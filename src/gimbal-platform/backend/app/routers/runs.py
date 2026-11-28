@@ -59,8 +59,10 @@ _INBOUND_FORBIDDEN_FIELDS = (
     ("graph", "graph"),
     # S8:项目凭证只对 JWT 手动执行开放(令牌范围只覆盖个人池)
     ("credential_source", "credentialSource"),
-    # 分层②:执行配置是个人(JWT)选择面,令牌不吃(同指纹不变量)
-    ("exec_config_id", "execConfigId"),
+    # 0072(计划切片 2):执行配置对令牌入口开放 —— 个人 Token 可显式
+    # 选本人个人行或当前项目行,项目 Token 只能显式选令牌所属项目的
+    # 行(派发面 _resolve_dispatch_exec_cfg fail-closed 校验);故
+    # execConfigId 不再列入令牌禁带清单。
 )
 # runOptions 只开放 stepTo(截断执行,无地址/凭证语义);其余键任何
 # 非缺省值都拒 —— 尤其 nRuns/parallel(资源面)与 debug(强制 server 链)。

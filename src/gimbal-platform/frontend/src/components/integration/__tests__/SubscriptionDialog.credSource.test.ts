@@ -34,6 +34,8 @@ const SUMMARY = {
   baseUrls: { fin: 'http://fin' },
   datasetName: null,
   cron: '*/5 * * * *',
+  execConfig: null,
+  execConfigOptions: [],
 }
 
 beforeEach(() => {
@@ -67,7 +69,8 @@ describe('S8 订阅凭证来源 + 0071 确认契约', () => {
     // 未编辑 → 不走 preview,单次提交 DTO + expectedFingerprint
     expect(pv).not.toHaveBeenCalled()
     expect(sub).toHaveBeenCalledWith(
-      9, { ...CONFIRMATION, credentialSource: 'project' }, 'fp-1')
+      9, { ...CONFIRMATION, credentialSource: 'project',
+           execConfigId: null }, 'fp-1')
   })
 
   it('编辑凭证来源 → 带 DTO 重取摘要(preview)再提交', async () => {
@@ -83,9 +86,11 @@ describe('S8 订阅凭证来源 + 0071 确认契约', () => {
     await flushPromises()
     // 编辑后(回显 project → 选 personal):preview 拿新指纹
     expect(pv).toHaveBeenCalledWith(
-      9, { ...CONFIRMATION, credentialSource: 'personal' })
+      9, { ...CONFIRMATION, credentialSource: 'personal',
+           execConfigId: null })
     expect(sub).toHaveBeenCalledWith(
-      9, { ...CONFIRMATION, credentialSource: 'personal' }, 'fp-2')
+      9, { ...CONFIRMATION, credentialSource: 'personal',
+           execConfigId: null }, 'fp-2')
   })
 
   it('私有/公共模板不显示选择,按回显 DTO 提交', async () => {
@@ -100,6 +105,38 @@ describe('S8 订阅凭证来源 + 0071 确认契约', () => {
     await w2.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
     expect(pv).not.toHaveBeenCalled()
-    expect(sub).toHaveBeenLastCalledWith(9, { ...CONFIRMATION }, 'fp-1')
+    expect(sub).toHaveBeenLastCalledWith(
+      9, { ...CONFIRMATION, execConfigId: null }, 'fp-1')
+  })
+
+  it('0072 执行配置绑定:改选配置 → preview 重取指纹再提交', async () => {
+    const sub = vi.spyOn(integrationApi, 'subscribeIntegrationTask')
+      .mockResolvedValue({ id: 9 } as never)
+    const pv = vi.spyOn(integrationApi, 'previewSubscriptionConfirmation')
+      .mockResolvedValue({ ...SUMMARY, fingerprint: 'fp-3' } as never)
+    vi.spyOn(integrationApi, 'fetchSubscriptionSummary')
+      .mockResolvedValue({
+        ...SUMMARY,
+        execConfigOptions: [
+          { id: 5, name: '商户B', scope: 'user', isDefault: false, revision: 2 },
+          { id: 6, name: '项目默认', scope: 'project', isDefault: true, revision: 0 },
+        ],
+      } as never)
+    const { w, open } = mountDlg({ projectCredentialsAvailable: true })
+    await open()
+    await flushPromises()
+    const sel = w.find('[data-testid="sub-exec-config"]')
+    expect(sel.exists()).toBe(true)
+    // 回显未显式绑定 → 首项(null 绑定值在 DOM 里呈文本形态)
+    expect((sel.element as HTMLSelectElement).selectedIndex).toBe(0)
+    expect((sel.element as HTMLSelectElement).value).toContain('未显式绑定')
+    await sel.setValue('5')
+    await w.find('[data-testid="sub-confirm"]').trigger('click')
+    await flushPromises()
+    // 改选 → 先带 DTO preview(指纹含新配置投影+版本)再提交
+    expect(pv).toHaveBeenCalledWith(9, { ...CONFIRMATION,
+      credentialSource: 'project', execConfigId: 5 })
+    expect(sub).toHaveBeenCalledWith(9, { ...CONFIRMATION,
+      credentialSource: 'project', execConfigId: 5 }, 'fp-3')
   })
 })

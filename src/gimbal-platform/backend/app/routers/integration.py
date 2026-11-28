@@ -1161,6 +1161,27 @@ class SubscriptionConfirmation(BaseModel):
     credentialSource: Literal["personal", "project"] | None = None
     schemeChoice: Literal["default", "explicit", "raw"] = "default"
     schemeId: str | None = Field(default=None, max_length=128)
+    # 0072(计划切片 2):执行配置绑定 —— 是绑定选择,不是七项确认输入
+    # (不入确认投影;身份由指纹的 exec_config 组块 = 投影 + revision
+    # 携带)。显式 = 本人个人行或模板项目行;缺省 = None,派发按模板
+    # 项目默认解析(同样 use 面 fail-closed)。
+    execConfigId: int | None = Field(default=None, ge=1)
+
+
+async def _resolve_binding(
+    db: AsyncSession, tpl: IntegrationTask, user: User, dto: dict,
+) -> tuple:
+    """0072:确认面的执行配置绑定解析(摘要/确认/派发同一实现
+    ``exec_config.bindable_config``)。返回 (row, block);无配置 =
+    (None, None)。解析失败 404 ``exec_config_not_found``(手动访问
+    返回 404,不降级)。"""
+    from ..services.exec_config import ExecConfigNotFound, bindable_config
+    try:
+        return await bindable_config(
+            db, user.id, tpl.project_id, dto.get("execConfigId"))
+    except ExecConfigNotFound as e:
+        raise _bad("exec_config_not_found",
+                   f"执行配置不可用或不属于你: {e}", 404) from None
 
 
 async def _apply_credential_default(
@@ -1182,7 +1203,8 @@ async def _summary_for(
     db: AsyncSession, tpl: IntegrationTask, user: User, dto: dict,
 ) -> dict:
     """摘要装载单一实现(GET summary 与 POST preview 共用):
-    cron/resultPolicy 校验 → 确认形态装载 → subscription_view。"""
+    cron/resultPolicy 校验 → 执行配置绑定解析(0072)→ 确认形态装载
+    → subscription_view(指纹含 exec_config 组块)→ 回显绑定与可选项。"""
     try:
         parse_cron(dto.get("triggerCron") or "")
     except CronError as e:
@@ -1194,12 +1216,14 @@ async def _summary_for(
         if tpl.scenario_id else None
     if scen is None:
         raise _bad("scenario_not_found", "场景不存在", 404)
+    # 0072:绑定解析先于装载(预览与执行同一解析;失败即拒,不降级)
+    cfg_row, cfg_block = await _resolve_binding(db, tpl, user, dto)
     from ..services.plate_client import PlateUnavailableError
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
-        return await integration_runner.subscription_view(
-            db, tpl, scen, shape)
+        out = await integration_runner.subscription_view(
+            db, tpl, scen, shape, exec_config=cfg_block)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message,
                    404 if e.code == "scenario_not_found" else 422) from None
@@ -1209,6 +1233,18 @@ async def _summary_for(
     except Exception as e:  # noqa: BLE001 — 别名查询失败 → 503(订阅面口径)
         raise _bad("alias_unavailable",
                    f"服务地址解析失败,暂不能订阅: {e}", 503) from None
+    # 回显(0072):绑定随 DTO 原样往返(前端编辑选择后带新值重取
+    # 摘要);resolved = 本次解析到的行(None = 无配置层);
+    # options = 可绑定清单(本人个人行 + 模板项目行)。
+    out["confirmation"]["execConfigId"] = dto.get("execConfigId")
+    out["execConfig"] = (
+        {"id": cfg_row.id, "name": cfg_row.name,
+         "revision": int(cfg_row.revision or 0)}
+        if cfg_row is not None else None)
+    from ..services.exec_config import bindable_options
+    out["execConfigOptions"] = await bindable_options(
+        db, user.id, tpl.project_id)
+    return out
 
 
 @router.get("/tasks/{task_id}/subscription-summary")
@@ -1314,14 +1350,20 @@ async def subscribe_task(
         raise _bad("cron_invalid", str(e)) from None
     if dto.get("resultPolicy") not in ("latest", "on_change"):
         raise _bad("result_policy_invalid", "resultPolicy ∈ latest | on_change")
+    # 0072:执行配置绑定解析(与摘要/派发同一实现;个人行归本人、
+    # 项目行归模板项目且当前有 use 面,默认行同样 fail-closed)——
+    # 失败即拒,不降级
+    cfg_row, cfg_block = await _resolve_binding(
+        db, tpl, user, body.confirmation.model_dump())
     # 确认形态装载 + 指纹(摘要/确认/派发同一实现;0071:方案由确认
-    # DTO 解析并固化 UID,不再是模板建议绑定)
+    # DTO 解析并固化 UID,不再是模板建议绑定;0072:指纹含 exec_config
+    # 组块 = 投影 + revision,绑定行内容变化即失配)
     from ..services.plate_client import PlateUnavailableError
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
         fp = await integration_runner.confirmation_fingerprint(
-            db, tpl, scen, shape)
+            db, tpl, scen, shape, exec_config=cfg_block)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message, 422) from None
     except PlateUnavailableError as e:
@@ -1347,7 +1389,8 @@ async def subscribe_task(
     if body.expectedFingerprint != fp:
         raise _bad(
             "consent_stale",
-            "模板内容已变更,请重新查看执行内容摘要后确认", 409)
+            "模板内容或执行配置已变更,请重新查看执行内容摘要后确认",
+            409)
     # 凭证来源按 **DTO 形态**判定(personal|project;投影内部已归一
     # 为存储语义 personal→NULL,不能拿投影值比对 —— 锁定腿会漏)
     cred_dto = (dto.get("credentialSource") or "personal")
@@ -1364,8 +1407,10 @@ async def subscribe_task(
         # M2b Q2:项目令牌注册模板的注册方订阅恒用项目凭证(M3)
         raise _bad("credential_source_locked",
                    "项目令牌注册的任务恒用项目凭证,不能切换为个人凭证", 409)
-    # 同意事实(整组四项)+ 调度字段:确认成功即同一事务一次写入;
-    # 0071 起名下有没有非终态 Execution 都一样(信号列消费随 3B)。
+    # 同意事实(整组四项)+ 调度字段 + 绑定(0072):确认成功即同一
+    # 事务一次写入;绑定时固化「绑定点看到的版本」快照(exec_config_
+    # revision)—— 之后绑定行内容变化由指纹的组块失配暂停,快照不
+    # 随行漂移(验收 9:旧快照保持原值,重确认才落新值)。
     from ..services.integration_runner import _now as _ir_now
     now = _ir_now()
     fields = {
@@ -1378,8 +1423,24 @@ async def subscribe_task(
         "scheme_choice": shape.confirmation["schemeChoice"],
         "scheme_id": shape.confirmation["schemeId"],
         "scheme_uid": shape.confirmation["schemeUid"],
+        # 0072:显式绑定 = 行 + 当时版本;未显式 = None(派发按模板
+        # 项目默认解析,默认漂移 C1→C2 由指纹组块收口 —— 解析到的默认
+        # 行只进指纹,不落绑定列)
+        "exec_config_id": (cfg_row.id
+                           if cfg_row is not None
+                           and dto.get("execConfigId") is not None
+                           else None),
+        "exec_config_revision": (int(cfg_row.revision or 0)
+                                 if cfg_row is not None
+                                 and dto.get("execConfigId") is not None
+                                 else 0),
         "consent_fingerprint": fp, "consented_at": now}
     sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+    # 0072:重绑审计 —— 绑定行(含 None→显式/显式→None)变化即记
+    # 时间线;投影与版本均相同的重绑指纹不变,闸面无事发生,只落这条
+    # 审计(计划:「重绑到投影和版本均相同的行只记审计」)。
+    prev_cfg_id = (sub.exec_config_id if sub is not None else None)
+    rebound_cfg = (prev_cfg_id != fields["exec_config_id"])
     was_reconfirm = False
     if sub is None:
         sub = IntegrationSubscription(
@@ -1429,6 +1490,14 @@ async def subscribe_task(
             db, actor_id=user.id, kind="integration.resumed",
             resource_type="integration", resource_id=str(tpl.id),
             detail={"name": tpl.name, "via": "reconfirm"},
+            coalesce=False)
+    if rebound_cfg:
+        # 0072:重绑审计(from/to = 绑定行 id,None = 未显式绑定走默认)
+        await activity_svc.record(
+            db, actor_id=user.id, kind="integration.exec_config_rebound",
+            resource_type="integration", resource_id=str(tpl.id),
+            detail={"name": tpl.name, "from": prev_cfg_id,
+                    "to": fields["exec_config_id"]},
             coalesce=False)
     return await _tpl_out_full(db, tpl, sub, user)
 

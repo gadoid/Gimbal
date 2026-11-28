@@ -3279,6 +3279,11 @@
             ],
             "title": "Description"
           },
+          "expectedRevision": {
+            "minimum": 0.0,
+            "title": "Expectedrevision",
+            "type": "integer"
+          },
           "name": {
             "anyOf": [
               {
@@ -3323,6 +3328,9 @@
             "title": "Tags"
           }
         },
+        "required": [
+          "expectedRevision"
+        ],
         "title": "ExecConfigUpdate",
         "type": "object"
       },
@@ -3344,6 +3352,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
           },
           "scope": {
             "default": "user",
@@ -8718,6 +8731,18 @@
               }
             ],
             "title": "Credentialsource"
+          },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
           },
           "outputMapping": {
             "additionalProperties": true,
@@ -14999,7 +15024,7 @@
         ]
       },
       "patch": {
-        "description": "整体替换式 PATCH。默认切换不在此面 —— POST /{id}/default\n原子切换。",
+        "description": "整体替换式 PATCH + 版本 CAS(计划切片 2 验收 8):\n``expectedRevision`` 必填(缺失 422),过期 409\n``exec_config_revision_conflict`` 带当前 revision。内容写面经\n统一服务(:func:`exec_config.update_content_with_cas`),revision\n由触发器推进。默认切换不在此面 —— POST /{id}/default 原子切换\n(is_default 非内容列,不推进版本)。",
         "operationId": "patch_exec_config_api_exec_configs__config_id__patch",
         "parameters": [
           {

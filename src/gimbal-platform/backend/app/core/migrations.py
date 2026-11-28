@@ -87,6 +87,10 @@ def ensure_schema_sync(async_url: str) -> None:
                 )
                 for stmt in INTEGRATION_TEMPLATE_REVISION_DDL:
                     conn.execute(_sa_text(stmt))
+                # 0072:ExecConfig 内容版本触发器(同单源,双路径一致)
+                from ..models.exec_config import EXEC_CONFIG_REVISION_DDL
+                for stmt in EXEC_CONFIG_REVISION_DDL:
+                    conn.execute(_sa_text(stmt))
             command.stamp(cfg, "head")
             return
 

@@ -309,6 +309,34 @@ async def materialize_graph(
         cred_project_id=cred_project_id)
         if auth_aliases else [])
 
+    # 0072(计划切片 2):graph 单元自治 + 项目默认配置 —— 各单元按
+    # **单元场景所属项目**解析项目默认(load_choice 单源,同手动执行;
+    # 无默认行 = 无配置层)。默认行存在而发起人无 use 面 → 拒(fail-
+    # closed,「默认失权被拒」),编排面按 exec_config_not_found 失败。
+    # 本片消费默认配置的 **carry 层**(覆盖/删除,验收 6 的 region/
+    # timeout/locale 一致性);默认行的换池绑定/圈定对 graph 单元的
+    # 折叠涉及逐单元身份物化链改造,随 3B Integration 事务链收口。
+    from .exec_config import (
+        ExecConfigNotFound,
+        carry_overrides_for,
+        carry_removals_for,
+        load_choice,
+    )
+    unit_exec: list[dict] = []
+    for r in resolved:
+        try:
+            _unit_cfg = await load_choice(
+                db, owner_id, r["scenario_row"].project_id, None)
+        except ExecConfigNotFound as e:
+            raise GraphDispatchError(
+                f"单元 {r['unit'].get('ref')} 执行配置不可用"
+                f"(exec_config_not_found): {e}") from None
+        _removals = carry_removals_for(_unit_cfg)
+        unit_exec.append({
+            "exec_overrides": carry_overrides_for(_unit_cfg),
+            "exec_removals": ({k: list(v) for k, v in _removals.items()}
+                              if _removals else None)})
+
     # carry **按单元**构建(carry 上下文按步骤下标索引,不能跨
     # 单元共用);单单元失败降 None 不阻塞。
     # 逐单元 carry 作用域:单元场景项目(UPC M2 起 scenarios.project_id
@@ -322,8 +350,9 @@ async def materialize_graph(
         [{"project_id": r["scenario_row"].project_id,
           "user_id": None,
           "env_id": unit_envs.get(r["unit"]["ref"]),
-          "bindings": unit_merged_bindings(graph_req, r["unit"])}
-         for r in resolved])
+          "bindings": unit_merged_bindings(graph_req, r["unit"]),
+          **unit_exec[i]}
+         for i, r in enumerate(resolved)])
 
     unit_payloads: dict[str, dict] = {}
     m2_info: dict | None = None

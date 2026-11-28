@@ -271,6 +271,12 @@ def _create_retired_tables(eng) -> None:
     environments.lines),退役表不会再演化。
     """
     with eng.begin() as conn:
+        # 0072(计划切片 2):create_all 预建的「未来表」integration_
+        # subscriptions 对 exec_configs 有 FK(NO ACTION),会挡住链上
+        # 0053 downgrade 的 drop_table(exec_configs)。时代造形一并
+        # 摘除(CASCADE 只带掉 FK);升回 0071 时守卫式建表重建。
+        conn.exec_driver_sql(
+            "DROP TABLE IF EXISTS integration_subscriptions CASCADE")
         conn.exec_driver_sql(
             "CREATE TABLE IF NOT EXISTS service_aliases ("
             " alias_name VARCHAR(128) PRIMARY KEY,"

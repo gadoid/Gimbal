@@ -289,6 +289,11 @@ async def _ensure_pool_schema() -> None:
             )
             for stmt in INTEGRATION_TEMPLATE_REVISION_DDL:
                 await conn.execute(text(stmt))
+            # 0072:ExecConfig 内容版本触发器同单源补挂(绑定与 CAS
+            # 都吃 revision —— 测试库推进行为必须与生产一致)
+            from app.models.exec_config import EXEC_CONFIG_REVISION_DDL
+            for stmt in EXEC_CONFIG_REVISION_DDL:
+                await conn.execute(text(stmt))
     finally:
         await build.dispose()
     _pool_built = True

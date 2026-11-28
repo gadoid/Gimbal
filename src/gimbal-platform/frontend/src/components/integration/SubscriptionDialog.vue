@@ -57,6 +57,22 @@
             </select>
           </label>
         </div>
+        <!-- 0072(计划切片 2):执行配置绑定 —— 显式选个人/项目配置,或
+             缺省走模板项目默认;改选后重取摘要(指纹含配置投影+版本) -->
+        <div v-if="(summary.execConfigOptions ?? []).length" class="sub-src">
+          <label class="sub-hint">
+            执行配置:
+            <select v-model="execConfigId" data-testid="sub-exec-config">
+              <option :value="null">
+                未显式绑定{{ summary.execConfig ? `(现按默认「${summary.execConfig.name}」解析)` : '(无项目默认,零配置执行)' }}
+              </option>
+              <option v-for="o in summary.execConfigOptions" :key="o.id" :value="o.id">
+                {{ o.name }}({{ o.scope === 'user' ? '个人' : '项目' }}
+                · v{{ o.revision }}{{ o.isDefault ? ' · 默认' : '' }})
+              </option>
+            </select>
+          </label>
+        </div>
       </template>
       <!-- 独立渲染(不挂 summary 的 else-if 链):409 重拉摘要后摘要与
            「请重新核对」提示需同时可见 -->
@@ -94,6 +110,8 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
 const summary = ref<SubscriptionSummary | null>(null)
 /** S8:凭证来源(随摘要回显的确认值初始化;重新订阅可切换) */
 const credSource = ref<'personal' | 'project'>('project')
+/** 0072:执行配置绑定(随摘要回显初始化;null = 未显式走项目默认) */
+const execConfigId = ref<number | null>(null)
 const loading = ref(false)
 const confirming = ref(false)
 const errText = ref('')
@@ -107,6 +125,9 @@ async function loadSummary(): Promise<void> {
     // 0071:回显是 DTO 形态(personal|project)—— 编辑前与回显一致
     const echoed = summary.value.confirmation.credentialSource
     credSource.value = echoed === 'project' ? 'project' : 'personal'
+    // 0072:绑定回显(未显式 = null)
+    execConfigId.value =
+      summary.value.confirmation.execConfigId ?? null
   } catch (e) {
     errText.value = integrationErr(e)
   } finally {
@@ -125,14 +146,19 @@ async function confirm(): Promise<void> {
     // 0071:单次提交确认 DTO 与 expectedFingerprint —— 凭证来源是
     // 七项确认输入之一,编辑后(与回显不一致)先带 DTO 重取摘要
     // (POST preview)拿新指纹;摘要之后内容又变会 409 consent_stale,
-    // 重拉摘要重新核对。
+    // 重拉摘要重新核对。0072:执行配置绑定同律 —— 改选(含改回未显式)
+    // 后指纹含新配置投影+版本,同样先 preview。
     const base = summary.value.confirmation
-    const confirmation: SubscriptionConfirmation =
-      props.projectCredentialsAvailable
+    const confirmation: SubscriptionConfirmation = {
+      ...(props.projectCredentialsAvailable
         ? { ...base, credentialSource: credSource.value }
-        : base
+        : base),
+      execConfigId: execConfigId.value,
+    }
     let expected = summary.value.fingerprint
-    if (confirmation.credentialSource !== base.credentialSource) {
+    if (confirmation.credentialSource !== base.credentialSource
+        || (confirmation.execConfigId ?? null)
+          !== (base.execConfigId ?? null)) {
       const preview = await previewSubscriptionConfirmation(
         props.taskId, confirmation)
       expected = preview.fingerprint

@@ -11,21 +11,29 @@
   权限:个人配置 use = 实际执行主体本人;项目配置 use = 项目执行面
   (§6 ``project.execute`` —— 含 private 属主/normal 三种成员角色)。
 * **个人默认不参与后端自动解析**(§11.2:仅交互预选;签核项「取消
-  个人默认自动回退」)—— 未显式时按**项目默认**行解析;无项目默认
+  个人默认自动回退」)—— 未显式时按**项目默认**行解析,且默认行
+  同样过 use 面(0072「默认失权被拒」:行存在而当前主体无
+  ``can_use_project_config`` → 拒绝,不降级为无配置);无项目默认
   行 → 无配置(全链回落零配置,显式传参才吃配置)。
 * **单选对配置的全部字段生效**(§11.2 验收例):选定配置整体替换
   项目默认配置 —— 绑定/圈定/carry 覆盖都只来自选定行;项目 Carry
   资源层(公共 < 项目)与配置层正交,照常参与。
 
-入口排除(§5 守则):令牌/编排(graph)/临时调用不吃执行配置 ——
-同指纹不变量与单元自治,在调用方(dispatch_run)闸。
+入口规则(0072,计划切片 2 —— 「令牌/编排/临时不吃」的旧排除随
+本片取消,load_choice 对所有入口生效):JWT 手动与个人 Token 以场景
+所属项目为目标项目(显式 = 本人个人行或当前项目行,缺省 = 项目默认);
+项目 Token 只能显式选当前项目的配置(受其 scope 与边界约束),缺省
+取项目默认;graph 显式携带由调用方 409 ``exec_config_unsupported``,
+各单元按单元场景所属项目取项目默认;临时调用无项目,只能显式选
+发起主体本人的个人配置,没有默认层。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.exec_config import ExecConfig
@@ -150,14 +158,15 @@ async def can_use_project_config(
     return role is not None
 
 
-async def load_choice(
+async def resolve_config_row(
     db: AsyncSession, user_id: int, project_id: int | None,
     config_id: int | None,
-) -> ExecConfigChoice | None:
-    """§11.2 单选解析(执行与预览同源):显式 → 本人个人行或当前项目
-    行(归属错误/不存在/无 use 权限 → :class:`ExecConfigNotFound`,
-    调用方 404,不降级);未显式 → 项目默认行(explicit=False);
-    无项目默认行 / 无项目语境 → None(零配置,显式传参才吃)。"""
+) -> ExecConfig | None:
+    """§11.2 单选的**行解析**(:func:`load_choice` 与订阅绑定共用,
+    规则不得漂移):显式 → 本人个人行或当前项目行;未显式 → 项目
+    默认行(**同样过 use 面**,0072「默认失权被拒」);无项目默认行 /
+    无项目语境 → None。归属错误/不存在/无 use 权限 →
+    :class:`ExecConfigNotFound`,不降级。"""
     if config_id is not None:
         row = await db.get(ExecConfig, config_id)
         if row is None:
@@ -172,14 +181,171 @@ async def load_choice(
                     or not await can_use_project_config(
                         db, user_id, row.project_id)):
                 raise ExecConfigNotFound(config_id)
-        return choice_of_row(row, explicit=True)
+        return row
     if project_id is None:
         return None
     row = (await db.execute(
         select(ExecConfig).where(
             ExecConfig.project_id == project_id,
             ExecConfig.is_default.is_(True)))).scalar()
-    return choice_of_row(row, explicit=False) if row is not None else None
+    if row is None:
+        return None
+    # 项目默认 use 面(fail-closed):行存在而当前主体无执行面 → 拒,
+    # 不降级为「无配置」—— 显式与默认同一条闸(计划切片 2)。
+    if not await can_use_project_config(db, user_id, project_id):
+        raise ExecConfigNotFound(row.id)
+    return row
+
+
+async def load_choice(
+    db: AsyncSession, user_id: int, project_id: int | None,
+    config_id: int | None,
+) -> ExecConfigChoice | None:
+    """§11.2 单选解析(执行与预览同源):显式 → 本人个人行或当前项目
+    行(归属错误/不存在/无 use 权限 → :class:`ExecConfigNotFound`,
+    调用方 404,不降级);未显式 → 项目默认行(explicit=False);
+    无项目默认行 / 无项目语境 → None(零配置,显式传参才吃)。"""
+    row = await resolve_config_row(db, user_id, project_id, config_id)
+    if row is None:
+        return None
+    return choice_of_row(row, explicit=config_id is not None)
+
+
+def execution_projection(row: ExecConfig) -> dict:
+    """最终执行投影(0072,计划切片 2):systems 的 service、aliases、
+    bindings、carryOverrides、carryRemovals,规范化排序后进指纹 ——
+    description/tags 不参与执行,不入投影(改说明不该触发重确认)。
+    canonical JSON 在指纹侧按 sort_keys 再兜底,此处显式排序让投影
+    形状本身稳定(排障对照友好)。"""
+    systems: list[dict] = []
+    raw = sorted(
+        (s for s in ((row.payload or {}).get("systems") or [])
+         if isinstance(s, dict)),
+        key=lambda s: str(s.get("service") or ""))
+    for s in raw:
+        systems.append({
+            "service": str(s.get("service") or ""),
+            "aliases": sorted(str(a) for a in (s.get("aliases") or [])
+                              if isinstance(a, str) and a.strip()),
+            "bindings": dict(sorted(
+                (k, v) for k, v in (s.get("bindings") or {}).items()
+                if isinstance(k, str) and isinstance(v, str) and v)),
+            "carryOverrides": dict(sorted(
+                (k, v) for k, v in (s.get("carryOverrides") or {}).items()
+                if isinstance(k, str))),
+            "carryRemovals": sorted(
+                str(p) for p in (s.get("carryRemovals") or [])
+                if isinstance(p, str) and p),
+        })
+    return {"systems": systems}
+
+
+def fingerprint_block(row: ExecConfig) -> dict:
+    """指纹的执行配置组块(计划切片 2):投影 + **revision**;不含
+    configId/name/is_default —— 重绑到投影与版本均相同的行指纹不变
+    (只记审计),设默认不推进版本、订阅不被迫重新确认。"""
+    return {"revision": int(row.revision or 0),
+            "projection": execution_projection(row)}
+
+
+async def bindable_config(
+    db: AsyncSession, holder_id: int, project_id: int | None,
+    config_id: int | None,
+) -> tuple[ExecConfig | None, dict | None]:
+    """§11.5 订阅绑定的解析(确认面与派发面同一实现):规则同
+    :func:`resolve_config_row`(个人行归 holder 本人、项目行归模板
+    项目且当前有 use 面;未显式 → 项目默认,同样 fail-closed)。
+    返回 ``(row, fingerprint_block)``;row=None = 无配置(无默认行/无
+    项目语境)。失败 → :class:`ExecConfigNotFound`,调用方按面映射
+    (确认面 404,派发面暂停 precheck_config)。"""
+    row = await resolve_config_row(db, holder_id, project_id, config_id)
+    if row is None:
+        return None, None
+    return row, fingerprint_block(row)
+
+
+class ExecConfigRevisionConflict(Exception):
+    """CAS 失配(计划切片 2 验收 8):``expected_revision`` 与当前版本
+    不一致 —— 409 ``exec_config_revision_conflict`` 并带当前 revision
+    (第二编辑会话据此保留草稿刷新比对)。"""
+
+    def __init__(self, config_id: int, current_revision: int) -> None:
+        super().__init__(
+            f"exec config revision conflict: {config_id}"
+            f" expected != {current_revision}")
+        self.config_id = config_id
+        self.current_revision = int(current_revision or 0)
+
+
+async def update_content_with_cas(
+    db: AsyncSession, config_id: int, *, expected_revision: int,
+    values: dict,
+) -> ExecConfig:
+    """ExecConfig 内容写面的**统一服务**(计划切片 2):payload、
+    name 等写点全部经此 —— 同一 UPDATE 按 ``expected_revision`` 匹配
+    (过期 → :class:`ExecConfigRevisionConflict`),revision 由触发器
+    推进、UPDATE 语句不自行写;RETURNING 取回新版本。名冲突
+    (IntegrityError)回滚后向上抛,调用方映射 409。"""
+    from sqlalchemy import update as _update
+
+    stmt = (_update(ExecConfig)
+            .where(ExecConfig.id == config_id,
+                   ExecConfig.revision == expected_revision)
+            .values(**values)
+            .returning(ExecConfig.revision))
+    try:
+        new_revision = (await db.execute(stmt)).scalar_one_or_none()
+        if new_revision is None:
+            await db.rollback()
+            current = (await db.execute(
+                select(ExecConfig.revision).where(
+                    ExecConfig.id == config_id))).scalar_one_or_none()
+            raise ExecConfigRevisionConflict(config_id, int(current or 0))
+        await db.commit()
+    except ExecConfigRevisionConflict:
+        raise
+    except IntegrityError:
+        await db.rollback()
+        raise
+    # 写后 refresh 取回(expire_on_commit=False → 显式 populate 才是
+    # 当前值;身份映射里的旧实例不带新版本)
+    return (await db.execute(
+        select(ExecConfig).where(ExecConfig.id == config_id)
+        .execution_options(populate_existing=True))).scalar_one()
+
+
+async def bound_subscription_count(db: AsyncSession, config_id: int) -> int:
+    """绑定引用计数(删除闸):被订阅绑定的行删除 → 409,提示先重绑
+    或退订(计划切片 2;FK NO ACTION 在库层兜底)。"""
+    from ..models.integration_subscription import IntegrationSubscription
+
+    return int((await db.execute(
+        select(func.count()).select_from(IntegrationSubscription).where(
+            IntegrationSubscription.exec_config_id == config_id))).scalar()
+        or 0)
+
+
+async def bindable_options(
+    db: AsyncSession, holder_id: int, project_id: int | None,
+) -> list[dict]:
+    """确认对话框的可绑定配置清单(0072):本人个人行 + 模板(或私有
+    空间)项目行。只暴露 id/name/scope/isDefault/revision —— 内容
+    投影按选择在摘要面解析,不在清单展开(配置内容不在摘要预载)。"""
+    def _opt(r: ExecConfig, scope: str) -> dict:
+        return {"id": r.id, "name": r.name, "scope": scope,
+                "isDefault": bool(r.is_default),
+                "revision": int(r.revision or 0)}
+
+    out = [_opt(r, "user") for r in (await db.execute(
+        select(ExecConfig).where(ExecConfig.principal_id == holder_id)
+        .order_by(ExecConfig.is_default.desc(),
+                  ExecConfig.name.asc()))).scalars().all()]
+    if project_id is not None:
+        out.extend(_opt(r, "project") for r in (await db.execute(
+            select(ExecConfig).where(ExecConfig.project_id == project_id)
+            .order_by(ExecConfig.is_default.desc(),
+                      ExecConfig.name.asc()))).scalars().all())
+    return out
 
 
 def carry_overrides_for(

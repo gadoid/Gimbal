@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     ForeignKey,
@@ -91,7 +92,43 @@ class ExecConfig(Base):
     #  description/tags 为配置级元信息(v7,列表识别用),执行链不消费)
     payload: Mapped[dict[str, Any]] = mapped_column(
         JsonVar, nullable=False, default=dict)
+    # 内容版本(0072,计划切片 2):行级触发器在内容列(name/payload)
+    # 变化时加一 —— ``is_default`` 与时间戳不推进(设一次默认不能让
+    # 同项目其他配置的订阅全部因版本失配被迫重新确认);UPDATE 语句
+    # 不自行写 revision,写后以 RETURNING/refresh 取回新版本。
+    revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         UtcDateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         UtcDateTime, server_default=func.now(), onupdate=func.now())
+
+
+#: revision 内容列登记(计划切片 2):只有这两列变化推进版本。
+EXEC_CONFIG_CONTENT_COLUMNS: tuple[str, ...] = ("name", "payload")
+
+#: revision 触发器 DDL(单源;迁移 0072 / ensure_schema_sync fresh
+#: 路径 / 测试 conftest 三处共用,与 INTEGRATION_TEMPLATE_REVISION_DDL
+#: 同纪律)。BEFORE UPDATE 行级触发器:内容列 IS DISTINCT FROM 才 +1。
+EXEC_CONFIG_REVISION_DDL: tuple[str, ...] = (
+    """
+    CREATE OR REPLACE FUNCTION exec_config_advance_revision()
+    RETURNS trigger AS $$
+    BEGIN
+      IF """
+    + "\n         OR ".join(
+        f"NEW.{c} IS DISTINCT FROM OLD.{c}"
+        for c in EXEC_CONFIG_CONTENT_COLUMNS)
+    + """ THEN
+        NEW.revision := COALESCE(NEW.revision, 0) + 1;
+      END IF;
+      RETURN NEW;
+    END $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS trg_exec_configs_revision ON exec_configs",
+    """
+    CREATE TRIGGER trg_exec_configs_revision
+    BEFORE UPDATE ON exec_configs
+    FOR EACH ROW EXECUTE FUNCTION exec_config_advance_revision()
+    """,
+)

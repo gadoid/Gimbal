@@ -158,7 +158,7 @@
 
             <!-- 元信息行(§8.10 表单态圈定集口径:N 服务 · M 换用 · K 缺装载) -->
             <p v-if="mode === 'edit' && selected" class="head-meta" data-testid="ec-head-meta">
-              {{ formServices.length }} 个服务节点 · {{ totalSwaps }} 条换用 · {{ missLoads }} 条缺装载
+              {{ formServices.length }} 个服务节点 · {{ totalSwaps }} 条换用 · {{ missLoads }} 条缺装载 · 草稿基线 v{{ draftRevision }}
             </p>
             <!-- 动作行(v8.2 归位):配置级动作(只读态)+ 取消/保存(常驻;
                  替代原底部 sticky 条 —— 保存作用于整张配置,不再分两处) -->
@@ -686,6 +686,7 @@ import TagPill from '@/components/TagPill.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/utils/toast'
+import { ApiError } from '@/api/httpError'
 import { confirmAction } from '@/utils/confirmAction'
 import { useAliasCache } from '@/utils/alias-cache'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
@@ -1295,12 +1296,17 @@ function isDirty(): boolean {
   return snapshot.value !== snapshotOf()
 }
 
+/** 0072(验收 8):草稿基线版本 —— 打开/回填表单时的 revision,保存
+ *  按它 CAS;409 冲突时保留草稿,展示服务端带回的当前版本供比对。 */
+const draftRevision = ref(0)
+
 function fillForm(c: ExecConfigRow): void {
   form.value = {
     name: c.name,
     description: c.description ?? '',
     tags: [...(c.tags ?? [])],
   }
+  draftRevision.value = c.revision ?? 0
   metaEditing.value = false
   sysRows.value = (c.systems ?? []).map((s) => ({
     service: s.service,
@@ -1499,13 +1505,27 @@ async function save(): Promise<void> {
       selectConfig(created.id)
       toast.success('配置已创建')
     } else if (selectedId.value != null) {
-      await updateExecConfig(selectedId.value, body)
+      // 0072(验收 8):按打开草稿时的版本 CAS;内容变化由后端触发器
+      // 推进 revision,selectConfig 回填即取到新版本
+      await updateExecConfig(selectedId.value, {
+        ...body, expectedRevision: draftRevision.value })
       await reload()
       selectConfig(selectedId.value)
       toast.success('配置已保存')
     }
     activeTab.value = tabBefore
-  } catch (e) { error.value = msg(e) } finally { saving.value = false }
+  } catch (e) {
+    // 0072(验收 8):409 版本冲突 —— 第二编辑会话保留未保存草稿,
+    // 提示服务端当前版本供比对(不自动覆盖、不丢表单态)
+    if (e instanceof ApiError
+        && e.hasCode('exec_config_revision_conflict')) {
+      const cur = (e.detail as { revision?: number } | undefined)?.revision
+      error.value = `该配置已被其他会话修改(当前版本 v${cur ?? '?'}),`
+        + '你的草稿已保留 —— 请核对差异后刷新再保存'
+    } else {
+      error.value = msg(e)
+    }
+  } finally { saving.value = false }
 }
 
 async function makeDefault(): Promise<void> {

@@ -99,7 +99,7 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
     await w.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
     expect(api.subscribeIntegrationTask)
-      .toHaveBeenCalledWith(9, { ...CONFIRMATION }, 'fp')
+      .toHaveBeenCalledWith(9, { ...CONFIRMATION, execConfigId: null }, 'fp')
     w.unmount()
   })
 

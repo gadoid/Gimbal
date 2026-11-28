@@ -1151,33 +1151,61 @@ async def _resolve_dispatch_exec_cfg(
     token: object | None, exec_replay: dict | None,
     scen_project_id: int | None,
 ) -> tuple:
-    """执行配置 §11.2 单选:JWT 手动场景执行吃执行配置(显式选定本人
-    个人行或当前项目行;未显式 → 项目默认行;个人默认不参与后端自动
-    解析);令牌(同指纹不变量)/编排 graph(单元自治)/临时调用不吃
-    —— 显式携带而不可用即拒,不静默忽略(似生效未生效)。
+    """执行配置 §11.2 单选(0072 全入口,计划切片 2 —— 「令牌/编排/
+    临时不吃」的旧排除随本片取消):Explicit > ProjectDefault > None
+    对所有容器一致,load_choice 单源解析(显式 = 本人个人行或当前
+    项目行;未显式 → 项目默认行,**默认行同样过 use 面,fail-closed**
+    —— 失权被拒不降级)。
+
+    各入口的目标项目与显式约束:
+    * JWT 手动 / 个人 Token:场景所属项目(显式可本人个人行或项目行);
+    * 项目 Token:令牌所属项目(显式**只能**该项目的行,受其 scope
+      与边界约束;区锁已保证场景 ∈ 该项目);
+    * graph:显式携带 409 ``exec_config_unsupported``(单元自治),各
+      单元按单元场景所属项目取项目默认(materialize_graph 内解析);
+    * adhoc(临时调用):无项目 —— 只能显式选发起主体本人的个人行,
+      没有默认层(项目行/默认解析对 adhoc 恒 None)。
+
+    解析失败(不存在/归属错误/无 use 权限)一律拒:手动 404,令牌与
+    编排调用按 ``exec_config_not_found`` 失败,不降级。
     ④ 分层:``exec_replay``(重跑)传入终值快照 —— 不回查配置行、
     不走解析(§7:配置后改不影响历史执行)。返回 (req_exec_id, exec_cfg)。
     """
     _req_exec_id = getattr(req, "exec_config_id", None)
     if (exec_replay or None) is not None:
         return exec_replay.get("execConfigId") or None, None
-    _exec_eligible = (token is None
-                      and getattr(req, "graph", None) is None
-                      and target.kind == "scenario")
-    if _req_exec_id is not None and not _exec_eligible:
+    _graph = getattr(req, "graph", None)
+    if _req_exec_id is not None and _graph is not None:
         raise Conflict(
             "exec_config_unsupported",
-            "执行配置只对个人(JWT)手动场景执行开放"
-            "(令牌/编排/临时调用不吃)")
-    if not _exec_eligible:
-        return _req_exec_id, None
+            "编排(graph)不支持显式执行配置:各单元按所属项目取项目"
+            "默认配置")
+    if _graph is not None:
+        # 单元级默认在 materialize_graph 内逐单元解析(项目 = 各单元
+        # 场景所属项目),顶层无单选
+        return None, None
     from .exec_config import ExecConfigNotFound, load_choice
+    if target.kind == "adhoc":
+        # 临时调用无项目:显式只能选发起主体本人的个人行(load_choice
+        # 对 project_id=None 的项目行显式选择即拒);没有默认层
+        if _req_exec_id is None:
+            return None, None
+        try:
+            return _req_exec_id, await load_choice(
+                db, user_id, None, _req_exec_id)
+        except ExecConfigNotFound as e:
+            raise NotFound("exec_config_not_found", str(e)) from None
+    # scenario(JWT / 个人 Token / 项目 Token):目标项目 = 场景所属
+    # 项目;项目 Token 显式只认令牌所属项目(与场景项目同区,区锁上游
+    # 已保证,此处钉死口径)
+    _proj = scen_project_id
+    if token is not None and getattr(token, "kind", None) == "project":
+        _proj = token.project_id
     try:
-        _exec_cfg = await load_choice(
-            db, user_id, scen_project_id, _req_exec_id)
+        return _req_exec_id, await load_choice(
+            db, user_id, _proj, _req_exec_id)
     except ExecConfigNotFound as e:
         raise NotFound("exec_config_not_found", str(e)) from None
-    return _req_exec_id, _exec_cfg
 
 
 async def _validated_bindings(db: AsyncSession, req: RunRequest) -> dict:

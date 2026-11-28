@@ -32,6 +32,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     ForeignKey,
     Index,
@@ -39,6 +40,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
@@ -81,6 +83,20 @@ class IntegrationSubscription(Base):
     scheme_choice: Mapped[str] = mapped_column(String(16), default="default")
     scheme_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     scheme_uid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # ── 执行配置绑定(0072,计划切片 2)─────────────────────────────
+    # 显式绑定的配置行(可空 = 未显式,派发按模板项目默认解析);真实
+    # FK NO ACTION —— 删除被绑定行由 API 面 409 拦(先重绑或退订),
+    # 库层不放行悬空引用。exec_config_revision = 绑定时看到的版本:
+    # 指纹投影含「投影 + revision」,绑定行内容变化(触发器 +1)即
+    # 失配暂停;重绑到投影与版本均相同的行只记审计(指纹不变)。
+    exec_config_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exec_configs.id",
+                    name="fk_integration_subscription_exec_config",
+                    ondelete="NO ACTION"),
+        nullable=True, index=True)
+    exec_config_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0"))
 
     # ── 同意事实(整组四项,重确认事务一次写入)────────────────────
     # 指纹投影见 integration_runner.consent_fingerprint_of:七项确认

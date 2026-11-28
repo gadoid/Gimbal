@@ -227,6 +227,26 @@ export interface SubscriptionConfirmation {
   credentialSource: 'personal' | 'project' | null
   schemeChoice: 'default' | 'explicit' | 'raw'
   schemeId: string | null
+  /** 0072(计划切片 2):执行配置绑定 —— 是绑定选择(不是七项确认
+   *  输入);null = 未显式,派发按模板项目默认解析。改选后须带 DTO
+   *  走 preview 重取摘要(指纹含配置投影 + revision)。 */
+  execConfigId?: number | null
+}
+
+/** 0072:摘要面回显的绑定解析结果(未显式且无项目默认 = null) */
+export interface SubscriptionExecConfigRef {
+  id: number
+  name: string
+  revision: number
+}
+
+/** 0072:可绑定配置选项(本人个人行 + 模板项目行) */
+export interface SubscriptionExecConfigOption {
+  id: number
+  name: string
+  scope: 'user' | 'project'
+  isDefault: boolean
+  revision: number
 }
 
 export interface SubscriptionSummary {
@@ -246,6 +266,10 @@ export interface SubscriptionSummary {
   baseUrls: Record<string, string>
   datasetName: string | null
   cron: string
+  /** 0072:本次解析到的执行配置(显式绑定或项目默认;null = 无配置层)
+   *  与可绑定清单(对话框选择用) */
+  execConfig?: SubscriptionExecConfigRef | null
+  execConfigOptions?: SubscriptionExecConfigOption[]
 }
 
 export async function fetchSubscriptionSummary(

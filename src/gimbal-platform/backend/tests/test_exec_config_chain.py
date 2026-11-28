@@ -574,8 +574,9 @@ async def test_rerun_replays_terminal_values(
     cfg1 = await _last_cfg()
     assert cfg1["execSlotMap"] == {_ALIAS: "merchant-b"}
 
-    # 首发后改配置:绑定换 auditor 条目
+    # 首发后改配置:绑定换 auditor 条目(0072:PATCH 按当时版本 CAS)
     r = await client.patch(f"/api/exec-configs/{cid}", headers=h, json={
+        "expectedRevision": 0,
         "systems": [{"service": _BASE, "bindings": {_ALIAS: "auditor"},
                      "carryOverrides": {}}]})
     assert r.status_code == 200, r.text

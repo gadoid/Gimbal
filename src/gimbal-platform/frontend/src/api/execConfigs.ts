@@ -26,6 +26,9 @@ export interface ExecConfigRow {
   id: number
   name: string
   isDefault: boolean
+  /** 内容版本(0072):内容变化(名称/载荷)由行级触发器推进;设默认
+   *  与时间戳写不推进。编辑保存按打开草稿时的版本 CAS。 */
+  revision: number
   /** 配置级元信息(v7,列表识别用;执行链不消费) */
   description?: string
   tags?: string[]
@@ -46,6 +49,10 @@ export interface ExecConfigCreateInput {
 }
 
 export interface ExecConfigUpdateInput {
+  /** CAS 版本(0072,验收 8):必填 —— 按打开草稿时的版本保存;
+   *  过期 409 exec_config_revision_conflict 带当前 revision,前端保留
+   *  未保存草稿供比对后重试。 */
+  expectedRevision: number
   name?: string
   /** None/缺省 = 不改;"" / [] = 显式清空 */
   description?: string

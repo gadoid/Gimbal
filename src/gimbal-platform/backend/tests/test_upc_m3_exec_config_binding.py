@@ -1,0 +1,577 @@
+"""切片 2(计划 0072,验收 8 + 验收 6 的 ExecConfig 腿 + 验收 9 的配置
+快照腿):订阅 ExecConfig 绑定与版本 CAS。
+
+- **验收 8**:ExecConfig 并发更新严格递增(触发器:API/原生 SQL 同律,
+  设默认与纯时间戳写不推进);PATCH 缺 expectedRevision 422、过期 409
+  ``exec_config_revision_conflict`` 带当前 revision(第二编辑会话保留
+  草稿由前端 vitest 验,见 ExecConfigsView 测试)。
+- **验收 6(ExecConfig 相关腿)**:绑定/重绑校验(个人归本人、项目归
+  模板项目 + use 面,默认行同样 fail-closed);修改内容使旧确认失效
+  (指纹含 exec_config 组块 = 投影 + revision);只设默认不推进其他配置
+  版本、订阅不被迫重新确认;未绑定时默认 C1→C2 改变投影 → 暂停;
+  重绑到投影与版本均相同的行只记审计(指纹不变,不迫使重确认);入口
+  正反:graph 显式带配置 409、adhoc 只认发起主体本人个人行;场景执行
+  rerun 沿用冻结终值(既有 test_exec_config_chain 钉住,不在此重放)。
+- **验收 9(配置快照腿,0072 可验部分)**:绑定时固化 exec_config_
+  revision;绑定行内容变化后旧快照保持原值,重确认才落新值;实际执行
+  版本的随行冻结随 3B 落地(执行行不存在,台账登记)。
+- **升级腿**:0071 → 0072 真实升级(列/FK/索引就位,触发器在升级后
+  的库上推进内容版本);fresh 双路径结构一致性由 test_upc_dual_path
+  钉住(全量套件内)。
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from alembic import command
+from app.core import db as db_module
+from app.models.exec_config import ExecConfig
+from sqlalchemy import create_engine, inspect, text
+
+from tests.helpers import make_draft, mk_normal_project, register_and_login
+from tests.test_scenario_composer_plate_integration import (  # noqa: F401
+    PlateMock,
+    plate_mock,
+)
+
+from .test_integration_consent_fixes import (
+    FULLS,
+    _inst,
+    _mk_normal_tid,
+    _normal_pid,
+    _user_id,
+)
+
+
+async def _subscribe_with(client, h, tid: int, exec_config_id: int | None):
+    """带执行配置绑定的确认流(与 SubscriptionDialog 同序):摘要 →
+    改绑选值 → preview 重取指纹 → subscribe 提交(预览/确认同解析)。"""
+    s = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=h)).json()
+    conf = {**s["confirmation"], "execConfigId": exec_config_id}
+    pv = await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=h, json=conf)
+    if pv.status_code != 200:
+        # 绑定解析失败(预览与执行同一解析):直接把错误面交给断言
+        return pv, {}
+    p = pv.json()
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe",
+        headers=h, json={"confirmation": conf,
+                         "expectedFingerprint": p["fingerprint"]})
+    return r, p
+
+
+async def _rebound_events(tpl_id: int) -> list[dict]:
+    from app.models.activity_event import ActivityEvent
+    from sqlalchemy import select as sa_select
+    async with db_module.SessionLocal() as db:
+        rows = (await db.execute(sa_select(ActivityEvent.detail).where(
+            ActivityEvent.kind == "integration.exec_config_rebound",
+            ActivityEvent.resource_id == str(tpl_id)))).scalars().all()
+    return [dict(x) for x in rows if x]
+
+
+# ── 验收 8:版本 CAS 与触发器 ─────────────────────────────────────
+
+
+async def test_revision_cas_and_concurrent_increment(client, fresh_db):
+    """验收 8:缺 expectedRevision 422;过期 409 带当前 revision;并发/
+    原生 SQL 更新严格递增;设默认与纯时间戳写不推进版本。"""
+    h = await register_and_login(client, "ecas_u", "pw123456")
+    row = (await client.post("/api/exec-configs", headers=h,
+                             json={"name": "a"})).json()
+    cid = row["id"]
+    assert row["revision"] == 0
+
+    # 缺 expectedRevision → 422
+    r = await client.patch(f"/api/exec-configs/{cid}", headers=h,
+                           json={"name": "a2"})
+    assert r.status_code == 422, r.text
+
+    # 过期版本 → 409 带当前 revision(0)
+    r = await client.patch(f"/api/exec-configs/{cid}", headers=h,
+                           json={"name": "a2", "expectedRevision": 5})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert d["code"] == "exec_config_revision_conflict"
+    assert d["revision"] == 0
+
+    # 顺序保存:严格 +1,旧版本随版本推进失效
+    rev = 0
+    for i in range(5):
+        r = await client.patch(f"/api/exec-configs/{cid}", headers=h, json={
+            "name": f"a{i}", "expectedRevision": rev})
+        assert r.status_code == 200, r.text
+        assert r.json()["revision"] == rev + 1
+        rev = r.json()["revision"]
+
+    # 并发原生 SQL 三路(行锁串行,触发器逐次推进)→ 终值 = 5 + 3
+    async def _raw(i: int) -> None:
+        async with db_module.SessionLocal() as s:
+            await s.execute(text(
+                "UPDATE exec_configs SET name = :n WHERE id = :i")
+                .bindparams(n=f"raw{i}", i=cid))
+            await s.commit()
+
+    await asyncio.gather(*[_raw(i) for i in range(3)])
+    r = await client.get(f"/api/exec-configs/{cid}", headers=h)
+    assert r.json()["revision"] == 8
+
+    # 设默认不推进版本(is_default 非内容列 —— 验收 6「只设默认」腿)
+    r = await client.post(f"/api/exec-configs/{cid}/default", headers=h)
+    assert r.status_code == 200 and r.json()["revision"] == 8
+
+    # 纯时间戳写不推进
+    async with db_module.SessionLocal() as s:
+        await s.execute(text(
+            "UPDATE exec_configs SET updated_at = now() WHERE id = :i")
+            .bindparams(i=cid))
+        await s.commit()
+    r = await client.get(f"/api/exec-configs/{cid}", headers=h)
+    assert r.json()["revision"] == 8
+
+
+def test_projection_normalization():
+    """投影规范化:systems 排序 + 组内键排序,组序无关即相等;
+    description/tags 不入投影(改说明不得触发重确认);指纹组块带
+    revision。"""
+    from app.services.exec_config import execution_projection, fingerprint_block
+
+    systems = [
+        {"service": "s1", "aliases": ["b", "a"],
+         "bindings": {"k2": "v2", "k1": "v1"},
+         "carryOverrides": {"z": "1", "a": None},
+         "carryRemovals": ["/b", "/a"]},
+        {"service": "s0", "bindings": {}, "carryOverrides": {},
+         "aliases": [], "carryRemovals": []},
+    ]
+    a = ExecConfig(id=1, name="a", revision=0, payload={
+        "systems": systems, "description": "甲", "tags": ["t"]})
+    b = ExecConfig(id=2, name="b", revision=0, payload={
+        "systems": [systems[1], systems[0]],
+        "description": "乙", "tags": ["u"]})
+    assert execution_projection(a) == execution_projection(b)
+    assert "description" not in str(execution_projection(a))
+    a.revision = 3
+    assert fingerprint_block(a)["revision"] == 3
+
+
+async def test_load_choice_default_use_gate(client, fresh_db):
+    """load_choice 对项目默认加 use 面:成员解析到默认行(explicit=
+    False);非成员/失权 → ExecConfigNotFound(默认失权被拒,不降级为
+    无配置);显式越权(他人个人行)同样拒。"""
+    from app.services.exec_config import ExecConfigNotFound, load_choice
+
+    await register_and_login(client, "ec_gate_a", "pw123456")
+    await register_and_login(client, "ec_gate_b", "pw123456")
+    await register_and_login(client, "ec_gate_c", "pw123456")
+    pid = await mk_normal_project("ec-gate", {
+        "ec_gate_a": "admin", "ec_gate_b": "member"})
+    ha = await register_and_login(client, "ec_gate_a", "pw123456")
+    row = (await client.post("/api/exec-configs", headers=ha, json={
+        "name": "dft", "scope": "project", "projectId": pid,
+        "isDefault": True})).json()
+    uid_b = await _user_id("ec_gate_b")
+    uid_c = await _user_id("ec_gate_c")
+    async with db_module.SessionLocal() as db:
+        ch = await load_choice(db, uid_b, pid, None)
+        assert ch is not None and ch.explicit is False
+        assert ch.config_id == row["id"]
+        with pytest.raises(ExecConfigNotFound):
+            await load_choice(db, uid_c, pid, None)
+        mine = ExecConfig(principal_id=uid_c, name="c-p",
+                          payload={"systems": []})
+        db.add(mine)
+        await db.commit()
+        with pytest.raises(ExecConfigNotFound):
+            await load_choice(db, uid_b, pid, mine.id)
+
+
+# ── 验收 6 + 9:绑定生命周期 ──────────────────────────────────────
+
+
+async def test_binding_lifecycle_pause_and_reconfirm(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """绑定点快照 → 内容变化暂停重确认 → 快照落新值(验收 6/9 主腿)。"""
+    plate_mock.fulls.update(FULLS)
+    u1 = await register_and_login(client, "ec_b1", "pw123456")
+    u2 = await register_and_login(client, "ec_b2", "pw123456")
+    tid = await _mk_normal_tid(client, u1, "sc-ecb", {"jira": "1.0#1"},
+                               owner="ec_b1", member="ec_b2")
+    uid2 = await _user_id("ec_b2")
+
+    # 摘要:未绑定时无配置层;本人尚无个人配置、模板项目无项目配置
+    # → 选项为空
+    s0 = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    assert s0["execConfig"] is None
+    assert s0["execConfigOptions"] == []
+
+    # 订阅者个人配置(带 carry 覆盖)建后选项可见(仅个人行)
+    cp = (await client.post("/api/exec-configs", headers=u2, json={
+        "name": "cp", "systems": [{"service": "jira-svc", "bindings": {},
+                                   "carryOverrides": {"x": "1"}}]})).json()
+    s0b = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    assert any(o["id"] == cp["id"] and o["scope"] == "user"
+               for o in s0b["execConfigOptions"])
+
+    r, p = await _subscribe_with(client, u2, tid, cp["id"])
+    assert r.status_code == 200, r.text
+    sub = await _inst(tid, uid2)
+    assert sub.exec_config_id == cp["id"]
+    assert sub.exec_config_revision == 0, "绑定时固化当时版本"
+    assert sub.consent_fingerprint == p["fingerprint"]
+
+    # 摘要回显绑定(round-trip:confirmation.execConfigId + resolved 行)
+    s1 = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    assert s1["confirmation"]["execConfigId"] == cp["id"]
+    assert s1["execConfig"]["id"] == cp["id"]
+    assert s1["execConfig"]["revision"] == 0
+
+    # 绑定显式配置后手动派发照常(指纹含组块,匹配)
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    assert (await _inst(tid, uid2)).state == "idle"
+
+    # 绑定行内容变化(carry 值 x: 1 → 2)→ 触发器 +1;订阅快照保持原值
+    r = await client.patch(f"/api/exec-configs/{cp['id']}", headers=u2,
+                           json={"expectedRevision": 0,
+                                 "systems": [{
+                                     "service": "jira-svc", "bindings": {},
+                                     "carryOverrides": {"x": "2"}}]})
+    assert r.status_code == 200 and r.json()["revision"] == 1
+    sub2 = await _inst(tid, uid2)
+    assert sub2.exec_config_revision == 0, "旧快照保持原值(验收 9)"
+
+    # 未重确认先派发 → 暂停 template_changed(修改内容使旧确认失效)
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    sub3 = await _inst(tid, uid2)
+    assert sub3.state == "paused"
+    assert sub3.paused_reason == "template_changed"
+
+    # 重确认:摘要(回填旧绑定)给新指纹,确认后快照落新值并恢复调度
+    s2 = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    assert s2["fingerprint"] != p["fingerprint"]
+    assert s2["execConfig"]["revision"] == 1
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe",
+        headers=u2, json={"confirmation": s2["confirmation"],
+                          "expectedFingerprint": s2["fingerprint"]})
+    assert r.status_code == 200, r.text
+    sub4 = await _inst(tid, uid2)
+    assert sub4.state == "idle"
+    assert sub4.exec_config_revision == 1, "重确认才落新值(验收 9)"
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    assert (await _inst(tid, uid2)).state == "idle"
+
+
+async def test_default_drift_rebind_audit_delete_guard(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """未绑定默认漂移暂停 / 重绑审计 / 删除闸 / 设默认不迫重确认。"""
+    plate_mock.fulls.update(FULLS)
+    u1 = await register_and_login(client, "ec_d1", "pw123456")
+    u2 = await register_and_login(client, "ec_d2", "pw123456")
+    tid = await _mk_normal_tid(client, u1, "sc-ecd", {"jira": "1.0#1"},
+                               owner="ec_d1", member="ec_d2")
+    uid2 = await _user_id("ec_d2")
+    pid = await _normal_pid("np-sc-ecd")
+
+    # 项目默认 C1(u1 = 项目 admin 建项目行)
+    c1 = (await client.post("/api/exec-configs", headers=u1, json={
+        "name": "c1", "scope": "project", "projectId": pid,
+        "isDefault": True, "systems": [{"service": "jira-svc",
+                                        "bindings": {},
+                                        "carryOverrides": {"x": "1"}}]})).json()
+
+    # 未显式绑定订阅:派发按项目默认解析,照常执行
+    r, _p = await _subscribe_with(client, u2, tid, None)
+    assert r.status_code == 200, r.text
+    sub = await _inst(tid, uid2)
+    assert sub.exec_config_id is None
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    assert (await _inst(tid, uid2)).state == "idle"
+
+    # 只设默认不推进其他配置版本:切默认到 C2,C1 revision 不动,
+    # 订阅因默认 C1→C2 改变投影而暂停(指纹组块失配)
+    c2 = (await client.post("/api/exec-configs", headers=u1, json={
+        "name": "c2", "scope": "project", "projectId": pid,
+        "systems": [{"service": "jira-svc", "bindings": {},
+                     "carryOverrides": {"x": "9"}}]})).json()
+    r = await client.post(f"/api/exec-configs/{c2['id']}/default",
+                          headers=u1)
+    assert r.status_code == 200
+    r = await client.get(f"/api/exec-configs/{c1['id']}", headers=u1)
+    assert r.json()["revision"] == 0, "设默认不推进其他配置的版本"
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    sub2 = await _inst(tid, uid2)
+    assert sub2.state == "paused"
+    assert sub2.paused_reason == "template_changed", (
+        f"默认 C1→C2 改变投影应暂停: {sub2.paused_reason}")
+
+    # 显式绑定 C1 → 删除被绑行 409(先重绑或退订);退绑后可删
+    s = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    conf = {**s["confirmation"], "execConfigId": c1["id"]}
+    p = (await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=u2, json=conf)).json()
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe",
+        headers=u2, json={"confirmation": conf,
+                          "expectedFingerprint": p["fingerprint"]})
+    assert r.status_code == 200, r.text
+    r = await client.delete(f"/api/exec-configs/{c1['id']}", headers=u1)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "exec_config_in_use"
+
+    # 重绑审计:显式绑 C1 已记 from=None → to=C1
+    events = await _rebound_events(tid)
+    assert any(e.get("from") is None and e.get("to") == c1["id"]
+               for e in events)
+
+    # 退绑(重确认 execConfigId=None)后删除放行;未绑定行可删
+    r, _p2 = await _subscribe_with(client, u2, tid, None)
+    assert r.status_code == 200, r.text
+    r = await client.delete(f"/api/exec-configs/{c1['id']}", headers=u1)
+    assert r.status_code == 204
+    events = await _rebound_events(tid)
+    assert any(e.get("from") == c1["id"] and e.get("to") is None
+               for e in events)
+
+
+async def test_rebind_same_projection_only_audit(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """重绑到投影与版本均相同的行:指纹不变(旧指纹提交不 409),
+    只记审计,派发照常 —— 不迫使重新确认。"""
+    plate_mock.fulls.update(FULLS)
+    u1 = await register_and_login(client, "ec_r1", "pw123456")
+    u2 = await register_and_login(client, "ec_r2", "pw123456")
+    tid = await _mk_normal_tid(client, u1, "sc-ecr", {"jira": "1.0#1"},
+                               owner="ec_r1", member="ec_r2")
+    uid2 = await _user_id("ec_r2")
+
+    systems = [{"service": "jira-svc", "bindings": {},
+                "carryOverrides": {"x": "1"}}]
+    a = (await client.post("/api/exec-configs", headers=u2,
+                           json={"name": "A", "systems": systems})).json()
+    b = (await client.post("/api/exec-configs", headers=u2,
+                           json={"name": "B", "systems": systems})).json()
+    assert a["revision"] == b["revision"] == 0
+
+    r, p = await _subscribe_with(client, u2, tid, a["id"])
+    assert r.status_code == 200, r.text
+
+    # 重绑 B:用 A 时刻的摘要指纹直接提交(投影与版本均相同 → 指纹
+    # 相同)—— 不是 consent_stale,闸面无事发生
+    s = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    conf = {**s["confirmation"], "execConfigId": b["id"]}
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe",
+        headers=u2, json={"confirmation": conf,
+                          "expectedFingerprint": s["fingerprint"]})
+    assert r.status_code == 200, r.text
+    sub = await _inst(tid, uid2)
+    assert sub.exec_config_id == b["id"]
+    assert sub.consent_fingerprint == p["fingerprint"], "指纹不变"
+    assert any(e.get("from") == a["id"] and e.get("to") == b["id"]
+               for e in await _rebound_events(tid)), "只记审计"
+
+    # 派发照常(不因重绑暂停)
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    assert (await _inst(tid, uid2)).state == "idle"
+
+
+async def test_invalid_bindings_rejected(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """绑定校验:他人个人行 / 他项目项目行 → 404 exec_config_not_found
+    (摘要/preview/确认同一解析);派发面归属错误 → 暂停 precheck_config。"""
+    plate_mock.fulls.update(FULLS)
+    u1 = await register_and_login(client, "ec_v1", "pw123456")
+    u2 = await register_and_login(client, "ec_v2", "pw123456")
+    tid = await _mk_normal_tid(client, u1, "sc-ecv", {"jira": "1.0#1"},
+                               owner="ec_v1", member="ec_v2")
+    uid2 = await _user_id("ec_v2")
+
+    # 属主(u1)的个人行:订阅者(u2)不可绑
+    other = (await client.post("/api/exec-configs", headers=u1,
+                               json={"name": "u1-p"})).json()
+    r, _ = await _subscribe_with(client, u2, tid, other["id"])
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "exec_config_not_found"
+
+    # 他项目的项目行:同样拒(项目配置只认模板项目)
+    pid2 = await mk_normal_project("ec-v2proj", {"ec_v1": "admin"})
+    far = (await client.post("/api/exec-configs", headers=u1, json={
+        "name": "far", "scope": "project", "projectId": pid2})).json()
+    r, _ = await _subscribe_with(client, u2, tid, far["id"])
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "exec_config_not_found"
+
+    # 派发面 fail-closed:绑定本人行后,把绑定行改指他人行(模拟失权/
+    # 归属错误的存量态)→ 手动派发暂停 precheck_config
+    mine = (await client.post("/api/exec-configs", headers=u2,
+                              json={"name": "u2-p"})).json()
+    r, _p = await _subscribe_with(client, u2, tid, mine["id"])
+    assert r.status_code == 200, r.text
+    async with db_module.SessionLocal() as db:
+        await db.execute(text(
+            "UPDATE integration_subscriptions SET exec_config_id = :c "
+            "WHERE template_id = :t AND holder_id = :h")
+            .bindparams(c=other["id"], t=tid, h=uid2))
+        await db.commit()
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
+    assert r.status_code == 200, r.text
+    sub = await _inst(tid, uid2)
+    assert sub.state == "paused"
+    assert sub.paused_reason == "precheck_config"
+    assert "执行配置" in (sub.last_error or "")
+
+
+# ── 验收 6:入口正反(graph / adhoc)──────────────────────────────
+
+
+async def test_graph_explicit_config_409(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """graph 显式携带 execConfigId → 409 exec_config_unsupported(不
+    静默忽略);不带则按单元所属项目取默认(本腿只钉 409 面,默认消费
+    由派发链与 s72 晋升用例覆盖)。"""
+    h = await register_and_login(client, "ec_g1", "pw123456")
+    r = await client.post("/api/scenarios", headers=h,
+                          json=make_draft("sc-ecg"))
+    assert r.status_code in (200, 201), r.text
+    r = await client.post("/api/runs", headers=h, json={
+        "scenarioId": "sc-ecg", "execConfigId": 1,
+        "graph": {"mode": "aggregate",
+                  "units": [{"ref": "a", "scenarioId": "sc-ecg"}]}})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "exec_config_unsupported"
+
+
+@pytest.fixture
+async def adhoc_ready(client, plate_mock: PlateMock) -> dict:  # noqa: F811
+    """临时调用布景(同 test_adhoc_run.ready:个人令牌 + 被调条目 +
+    属主账户 + plate 桩)。"""
+    from .inbound_fixtures import mk_user
+    from .test_adhoc_run import (
+        SVC,
+        _personal,
+        _plate_ready,
+        _seed_target,
+        _seed_user_auth,
+    )
+
+    await _seed_target()
+    await mk_user("ec_ad_u")
+    account_user = await _seed_user_auth("ec_ad_u")
+    h = await _personal(client, "ec_ad_u", scope_aliases=(SVC,),
+                        cred_usernames=(account_user,))
+    _plate_ready(plate_mock)
+    return h
+
+
+async def test_adhoc_personal_config_only(client, plate_mock, adhoc_ready,  # noqa: F811
+                                           monkeypatch):
+    """adhoc 无项目:显式只认发起主体本人个人行;项目行一律 404
+    exec_config_not_found(fail-closed,不降级)。"""
+    from .test_access_tokens import _user_id as _adhoc_uid
+    from .test_adhoc_run import _body, _patch_launch, _wait_terminal
+
+    cases: list[dict] = []
+    _patch_launch(monkeypatch, cases)   # 引擎桩(同 adhoc e2e 口径)
+    uid = await _adhoc_uid("ec_ad_u")
+    pid = await mk_normal_project("ec-adproj", {"ec_ad_u": "member"})
+    async with db_module.SessionLocal() as db:
+        mine = ExecConfig(principal_id=uid, name="p",
+                          payload={"systems": []})
+        proj = ExecConfig(project_id=pid, name="pj",
+                          payload={"systems": []})
+        db.add_all([mine, proj])
+        await db.commit()
+
+    r = await client.post("/api/runs", headers=adhoc_ready,
+                          json={**_body(), "execConfigId": mine.id})
+    assert r.status_code == 201, r.text
+    # 带个人配置的执行链真实走通(终态 done,而非仅受理)
+    ex = await _wait_terminal(r.json()["executionId"])
+    assert ex.status == "done", str(ex.config_json)[:300]
+    r = await client.post("/api/runs", headers=adhoc_ready,
+                          json={**_body(), "execConfigId": proj.id})
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "exec_config_not_found"
+
+
+# ── 升级腿:0071 → 0072 ──────────────────────────────────────────
+
+
+def test_0072_upgrade_leg() -> None:
+    """真实升级:列/FK/索引就位;触发器在升级后的库上推进内容版本;
+    存量行 revision 回填 0。"""
+    from .test_migrations import _cfg, _upgrade_to, temp_schema
+
+    with temp_schema() as (_schema, sync_url):
+        # ≤0071 时代起点(共享链重放入口:退役表/两层实例列时代造形
+        # 随 rev 自动补齐,0071 拆表后的链腿不再需要实例层造形)
+        _upgrade_to(sync_url, "0071_integration_split")
+        eng = create_engine(sync_url)
+        try:
+            with eng.begin() as conn:
+                conn.execute(text(
+                    "INSERT INTO users (username, display_name, "
+                    "password_hash, role, is_active, is_system, "
+                    "created_at, updated_at) "
+                    "VALUES ('u72', 'u72', 'x', 'user', true, false, "
+                    "now(), now())"))
+                uid = conn.execute(text(
+                    "SELECT id FROM users WHERE username = 'u72'")).scalar()
+                conn.execute(text(
+                    "INSERT INTO projects (name, kind, is_default, owner_id)"
+                    " VALUES ('sp72', 'private', true, :o)")
+                    .bindparams(o=uid))
+                conn.execute(text(
+                    "INSERT INTO exec_configs (principal_id, name, "
+                    "is_default, payload) VALUES (:o, 'ec72', false, "
+                    "'{\"systems\": []}'::jsonb)").bindparams(o=uid))
+        finally:
+            eng.dispose()
+
+        command.upgrade(_cfg(sync_url), "0072_exec_config_revision")
+        eng = create_engine(sync_url)
+        try:
+            insp = inspect(eng)
+            ec_cols = {c["name"]
+                       for c in insp.get_columns("exec_configs")}
+            assert "revision" in ec_cols
+            sub_cols = {c["name"] for c in insp.get_columns(
+                "integration_subscriptions")}
+            assert {"exec_config_id", "exec_config_revision"} <= sub_cols
+            fks = {fk["name"] for fk in insp.get_foreign_keys(
+                "integration_subscriptions")}
+            assert "fk_integration_subscription_exec_config" in fks
+            with eng.begin() as conn:
+                rev = conn.execute(text(
+                    "SELECT revision FROM exec_configs "
+                    "WHERE name = 'ec72'")).scalar()
+                assert rev == 0, "存量行回填 0"
+                conn.execute(text(
+                    "UPDATE exec_configs SET name = 'ec72x' "
+                    "WHERE name = 'ec72'"))
+                rev2 = conn.execute(text(
+                    "SELECT revision FROM exec_configs "
+                    "WHERE name = 'ec72x'")).scalar()
+                assert rev2 == 1, "升级后的库上触发器推进内容版本"
+        finally:
+            eng.dispose()

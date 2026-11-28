@@ -1015,6 +1015,8 @@ async def unit_carry_contexts(
     ({project_id, user_id, bindings};缺省 = 无第二层,只吃公共项目层)。
     §8.9 实例档:``env_id`` 键 = 该单元解析出的执行标签(env_mixed 已在
     派发前拦,单元级恒单值;缺省/None → 实例档跳过)。
+    0072(计划切片 2):``exec_overrides``/``exec_removals`` 键 = 该单元
+    项目默认配置的 carry 层(materialize_graph 逐单元解析后透传)。
     Suite 单元规格今日无 fieldStates 面(ui.fieldStates 是单场景执行链
     的 payload 面);后续编排单元带面时在此透传。
     """
@@ -1030,6 +1032,9 @@ async def unit_carry_contexts(
                     project_id=meta.get("project_id"),
                     user_id=meta.get("user_id"),
                     bindings=meta.get("bindings"),
+                    # 0072(计划切片 2):graph 单元的项目默认配置 carry 层
+                    exec_overrides=meta.get("exec_overrides"),
+                    exec_removals=meta.get("exec_removals"),
                     env_id=meta.get("env_id"))
         except Exception:  # noqa: BLE001 — 单单元降级,不阻塞全图
             logger.opt(exception=True).warning(

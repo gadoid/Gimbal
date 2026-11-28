@@ -16,6 +16,7 @@ import ExecConfigsView from '@/views/ExecConfigsView.vue'
 import { _resetAliasCacheForTest } from '@/utils/alias-cache'
 import * as ecApi from '@/api/execConfigs'
 import type { ExecConfigRow } from '@/api/execConfigs'
+import { ApiError } from '@/api/httpError'
 import * as envApi from '@/api/environments'
 import * as depApi from '@/api/deployments'
 import * as svcApi from '@/api/services'
@@ -122,7 +123,7 @@ function dispatchAliases(params?: { base?: string; q?: string; page_size?: numbe
 }
 
 const ROW: ExecConfigRow = {
-  id: 7, name: '商户B视角@UAT', isDefault: true,
+  id: 7, name: '商户B视角@UAT', isDefault: true, revision: 0,
   systems: [{
     service: 'fin-service',
     bindings: { 'fin-service.merchant-b': 'merchant-b' },
@@ -254,7 +255,7 @@ describe('ExecConfigsView', () => {
 
   it('v7 头卡两态:只读呈现名称/说明/标签;编辑态改说明并卡片级保存', async () => {
     const META: ExecConfigRow = {
-      id: 21, name: '元信息套', isDefault: true,
+      id: 21, name: '元信息套', isDefault: true, revision: 0,
       description: '商户B端回归主配置', tags: ['UAT', '核心'],
       systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
     }
@@ -289,7 +290,7 @@ describe('ExecConfigsView', () => {
 
   it('FE-05 在飞守卫:保存落定前按钮禁用且不双发(create 双击曾双 POST 撞名 409)', async () => {
     const META: ExecConfigRow = {
-      id: 21, name: '元信息套', isDefault: true,
+      id: 21, name: '元信息套', isDefault: true, revision: 0,
       description: 'd', tags: [],
       systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
     }
@@ -316,9 +317,38 @@ describe('ExecConfigsView', () => {
     w.unmount()
   })
 
+  it('0072 版本 CAS:409 冲突保留未保存草稿并提示服务端当前版本', async () => {
+    const META: ExecConfigRow = {
+      id: 21, name: '元信息套', isDefault: true, revision: 3,
+      description: 'd', tags: [],
+      systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
+    }
+    setup([META])
+    ec.updateExecConfig.mockRejectedValueOnce(new ApiError(
+      409, 'exec_config_revision_conflict', '执行配置已被其他会话修改',
+      { code: 'exec_config_revision_conflict', revision: 4,
+        message: '执行配置已被其他会话修改' }))
+    const w = await mountPage()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('第二会话的修改')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    // 按打开草稿时的版本提交(v3)
+    expect(ec.updateExecConfig).toHaveBeenCalledWith(21, expect.objectContaining({
+      expectedRevision: 3 }))
+    // 第二编辑会话草稿保留:输入值不回滚;提示带服务端当前版本(v4)
+    expect((w.get('[data-testid="ec-desc"]').element as HTMLInputElement).value)
+      .toBe('第二会话的修改')
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('v4')
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('草稿已保留')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(ec.listExecConfigs).toHaveBeenCalledTimes(1)   // 未重载列表
+    w.unmount()
+  })
+
   it('v7/v8.2 取消:放弃全部未保存改动,头卡与节点回到只读态', async () => {
     const META: ExecConfigRow = {
-      id: 22, name: '取消套', isDefault: false,
+      id: 22, name: '取消套', isDefault: false, revision: 0,
       description: '原说明', tags: [],
       systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
     }
@@ -339,7 +369,7 @@ describe('ExecConfigsView', () => {
 
   it('v7 左栏:标签 chips + 说明副行;搜索命中说明/标签', async () => {
     const META: ExecConfigRow = {
-      id: 23, name: '左栏元信息套', isDefault: true,
+      id: 23, name: '左栏元信息套', isDefault: true, revision: 0,
       description: '商户B端回归主配置', tags: ['UAT', '核心', '回归'],
       systems: [],
     }
@@ -361,7 +391,7 @@ describe('ExecConfigsView', () => {
   it('v4 左栏:套件列表渲染(默认徽章 + 副行计数)+ 点击切换选中', async () => {
     ec.listExecConfigs.mockResolvedValue([
       ROW,
-      { id: 9, name: '跨境链路@PRE', isDefault: false, systems: [
+      { id: 9, name: '跨境链路@PRE', isDefault: false, revision: 0, systems: [
         { service: 'crm', bindings: { 'crm.admin': 'admin' }, carryOverrides: {} },
       ] },
     ])
@@ -407,7 +437,7 @@ describe('ExecConfigsView', () => {
   })
 
   it('新建:勾选纳入 → 行上选「换用为」 → POST 载荷(§8.10 圈定集 + §8.2 无 env 位)', async () => {
-    const CREATED = { id: 8, name: '新配置', isDefault: false, systems: [] }
+    const CREATED = { id: 8, name: '新配置', isDefault: false, revision: 0, systems: [] }
     ec.createExecConfig.mockResolvedValue(CREATED)
     const w = await mountPage()
     // 保存后的 reload 返回含新配置的列表(选中新行需要它在列表里)
@@ -445,6 +475,7 @@ describe('ExecConfigsView', () => {
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
     expect(ec.updateExecConfig).toHaveBeenCalledWith(7, {
+      expectedRevision: 0,
       name: '商户B视角@UAT',
       description: '',
       tags: [],
@@ -465,7 +496,7 @@ describe('ExecConfigsView', () => {
   it('脏检查:有未保存改动 → 切换先确认;取消则不切换', async () => {
     ec.listExecConfigs.mockResolvedValue([
       ROW,
-      { id: 9, name: '变体', isDefault: false, systems: [] },
+      { id: 9, name: '变体', isDefault: false, revision: 0, systems: [] },
     ])
     vi.mocked(confirmAction).mockResolvedValueOnce(false)
     const w = await mountPage()
@@ -493,7 +524,7 @@ describe('ExecConfigsView', () => {
   it('无改动切换不拦截(confirmAction 不调用)', async () => {
     ec.listExecConfigs.mockResolvedValue([
       ROW,
-      { id: 9, name: '变体', isDefault: false, systems: [] },
+      { id: 9, name: '变体', isDefault: false, revision: 0, systems: [] },
     ])
     const w = await mountPage()
     await w.get('[data-testid="ec-list-row-9"]').trigger('click')
@@ -520,7 +551,7 @@ describe('ExecConfigsView', () => {
 
   it('移除节点后编辑态不串位:后继节点原位继承被移除节点的写面(回归钉)', async () => {
     const TWO: ExecConfigRow = {
-      id: 7, name: '双节点', isDefault: true,
+      id: 7, name: '双节点', isDefault: true, revision: 0,
       systems: [
         { service: 'fin-service',
           bindings: { 'fin-service.merchant-b': 'merchant-b' },
@@ -550,9 +581,9 @@ describe('ExecConfigsView', () => {
   it('设为默认/复制:有未保存改动先确认,取消则不发请求', async () => {
     // 「设为默认」钮只在非默认配置上渲染(v-if="!selected.isDefault")
     ec.listExecConfigs.mockResolvedValue([{ ...ROW, isDefault: false }])
-    const COPY = { id: 10, name: '副本', isDefault: false, systems: [] }
+    const COPY = { id: 10, name: '副本', isDefault: false, revision: 0, systems: [] }
     ec.setDefaultExecConfig.mockResolvedValue(
-      { id: 7, name: '默认套', isDefault: true, systems: [] })
+      { id: 7, name: '默认套', isDefault: true, revision: 0, systems: [] })
     ec.copyExecConfig.mockResolvedValue(COPY)
     const w = await mountPage()
     // 节点加入身份 → dirty(设默认/复制钮在头卡只读态动作行,meta
@@ -596,7 +627,7 @@ describe('ExecConfigsView', () => {
 
   it('存量 carry 含 null:只读视图显式标注,保存载荷 null 不丢真(回归钉)', async () => {
     const NULL_ROW: ExecConfigRow = {
-      id: 11, name: '含null配置', isDefault: true,
+      id: 11, name: '含null配置', isDefault: true, revision: 0,
       systems: [{
         service: 'fin-service',
         bindings: {},
@@ -615,6 +646,7 @@ describe('ExecConfigsView', () => {
     await flushPromises()
     // 保存载荷:null 原样保留(执行链照常消费)
     expect(ec.updateExecConfig).toHaveBeenCalledWith(11, {
+      expectedRevision: 0,
       name: '含null配置',
       description: '',
       tags: [],
@@ -642,7 +674,7 @@ describe('ExecConfigsView', () => {
 
   it('存量:声明 ∉ 注册表落存量绑定节;跨服务换用值落存量组,保存不丢', async () => {
     const LEGACY: ExecConfigRow = {
-      id: 13, name: '存量配置', isDefault: true,
+      id: 13, name: '存量配置', isDefault: true, revision: 0,
       systems: [{
         service: 'fin-service',
         bindings: { 'ghost.entry': 'admin', 'fin-service.merchant-b': 'admin' },
@@ -666,6 +698,7 @@ describe('ExecConfigsView', () => {
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
     expect(ec.updateExecConfig).toHaveBeenCalledWith(13, {
+      expectedRevision: 0,
       name: '存量配置',
       description: '',
       tags: [],
@@ -738,7 +771,7 @@ describe('ExecConfigsView', () => {
 
   it('服务不在主档 → 存量兜底 option 可见,保存不丢', async () => {
     const LEGACY_SVC: ExecConfigRow = {
-      id: 12, name: '存量服务配置', isDefault: true,
+      id: 12, name: '存量服务配置', isDefault: true, revision: 0,
       systems: [{ service: 'legacy-svc', bindings: {}, carryOverrides: {} }],
     }
     setup([LEGACY_SVC])
@@ -753,6 +786,7 @@ describe('ExecConfigsView', () => {
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
     expect(ec.updateExecConfig).toHaveBeenCalledWith(12, {
+      expectedRevision: 0,
       name: '存量服务配置',
       description: '',
       tags: [],
@@ -763,11 +797,11 @@ describe('ExecConfigsView', () => {
 
   it('设为默认 → POST /{id}/default + 刷新', async () => {
     ec.listExecConfigs.mockResolvedValue([
-      { id: 7, name: '默认套', isDefault: true, systems: [] },
-      { id: 9, name: '变体', isDefault: false, systems: [] },
+      { id: 7, name: '默认套', isDefault: true, revision: 0, systems: [] },
+      { id: 9, name: '变体', isDefault: false, revision: 0, systems: [] },
     ])
     ec.setDefaultExecConfig.mockResolvedValue(
-      { id: 9, name: '变体', isDefault: true, systems: [] })
+      { id: 9, name: '变体', isDefault: true, revision: 0, systems: [] })
     const w = await mountPage()
     await w.get('[data-testid="ec-list-row-9"]').trigger('click')
     await w.get('[data-testid="ec-set-default"]').trigger('click')
@@ -778,7 +812,7 @@ describe('ExecConfigsView', () => {
   })
 
   it('复制为新配置 → copyExecConfig(id, name) 并选中副本', async () => {
-    const COPY = { id: 10, name: '副本', isDefault: false, systems: ROW.systems }
+    const COPY = { id: 10, name: '副本', isDefault: false, revision: 0, systems: ROW.systems }
     ec.copyExecConfig.mockResolvedValue(COPY)
     const w = await mountPage()
     ec.listExecConfigs.mockResolvedValue([ROW, COPY])
@@ -793,8 +827,8 @@ describe('ExecConfigsView', () => {
 
   it('删除:两步确认 → DELETE 后回落首行', async () => {
     ec.listExecConfigs.mockResolvedValue([
-      { id: 7, name: '默认套', isDefault: true, systems: [] },
-      { id: 9, name: '变体', isDefault: false, systems: [] },
+      { id: 7, name: '默认套', isDefault: true, revision: 0, systems: [] },
+      { id: 9, name: '变体', isDefault: false, revision: 0, systems: [] },
     ])
     ec.deleteExecConfig.mockResolvedValue(undefined)
     const w = await mountPage()
@@ -865,7 +899,7 @@ describe('ExecConfigsView', () => {
 
   it('v4 Ping All:无部署行且无已装载换用条目 → 不发检测,提示无目标', async () => {
     // crm 无部署行;默认布景无账户(拨测目标空)→ 双目标皆空
-    setup([{ id: 14, name: '无目标配置', isDefault: true,
+    setup([{ id: 14, name: '无目标配置', isDefault: true, revision: 0,
       systems: [{ service: 'crm', bindings: {}, carryOverrides: {} }] }])
     const w = await mountPage()
     await openTab(w, 'readiness')
@@ -964,6 +998,7 @@ describe('ExecConfigsView', () => {
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
     expect(ec.updateExecConfig).toHaveBeenCalledWith(7, {
+      expectedRevision: 0,
       name: '商户B视角@UAT',
       description: '',
       tags: [],
@@ -980,7 +1015,7 @@ describe('ExecConfigsView', () => {
   it('§8.10 就绪度:未换用的所选条目也进装载面板(此前只看换用绑定)', async () => {
     // 圈定 merchant-sit(无换用、无账户)→ 面板出该行 + 缺账户 + 深链
     const CHOSEN: ExecConfigRow = {
-      id: 15, name: '圈定无换用', isDefault: true,
+      id: 15, name: '圈定无换用', isDefault: true, revision: 0,
       systems: [{ service: 'fin-service', aliases: ['merchant-sit'],
                   bindings: {}, carryOverrides: {} }],
     }
@@ -1044,6 +1079,7 @@ describe('ExecConfigsView', () => {
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
     expect(ec.updateExecConfig).toHaveBeenCalledWith(7, {
+      expectedRevision: 0,
       name: '商户B视角@UAT',
       description: '',
       tags: [],
@@ -1117,7 +1153,7 @@ describe('ExecConfigsView', () => {
 
   it('v8/v8.1 节点状态徽章组统一贴服务选框(未圈选 / 条目·换用·装载同位置)', async () => {
     // 未圈选态
-    setup([{ id: 31, name: '未圈定套', isDefault: false,
+    setup([{ id: 31, name: '未圈定套', isDefault: false, revision: 0,
       systems: [{ service: 'fin-service', aliases: [],
                   bindings: {}, carryOverrides: {} }] }])
     const w = await mountPage()

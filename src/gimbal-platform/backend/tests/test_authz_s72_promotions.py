@@ -71,7 +71,9 @@ async def _put_source_space_cfg(
         merged = [s for s in dft["systems"] if s["service"] != service]
         merged.append(entry)
         r = await client.patch(f"/api/exec-configs/{dft['id']}",
-                               headers=headers, json={"systems": merged})
+                               headers=headers, json={
+                                   "systems": merged,
+                                   "expectedRevision": dft["revision"]})
     else:
         r = await client.post("/api/exec-configs", headers=headers, json={
             "name": "源空间默认", "scope": "project", "projectId": space,

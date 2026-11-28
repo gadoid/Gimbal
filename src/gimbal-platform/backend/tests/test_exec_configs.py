@@ -66,13 +66,16 @@ async def test_exec_config_crud_roundtrip(client, fresh_db):
     assert r.status_code == 200 and len(r.json()) == 1
     assert r.json()[0]["id"] == cid
 
-    # PATCH:改名 + 换 systems
+    # PATCH:改名 + 换 systems(0072:expectedRevision 必填,内容变化
+    # 触发器推进 revision)
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u1, json={
+        "expectedRevision": row["revision"],
         "name": "商户B视角@UAT",
         "systems": [{"service": "crm", "bindings": {}, "carryOverrides": {}}]})
     assert r.status_code == 200, r.text
     assert r.json()["name"] == "商户B视角@UAT"
     assert r.json()["systems"][0]["service"] == "crm"
+    assert r.json()["revision"] == row["revision"] + 1
 
     # 重名 409(字典 detail,与常量池同款)
     r = await client.post("/api/exec-configs", headers=u1,
@@ -101,7 +104,7 @@ async def test_exec_config_environment_key_retired(client, fresh_db):
     cid = r.json()["id"]
 
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u2,
-                           json={"environmentId": 424242})
+                           json={"environmentId": 424242, "expectedRevision": 0})
     assert r.status_code == 200 and "environmentId" not in r.json()
 
 
@@ -166,7 +169,8 @@ async def test_exec_config_owner_isolation(client, fresh_db):
 
     for path, method, kwargs in [
         (f"/api/exec-configs/{row['id']}", "GET", {}),
-        (f"/api/exec-configs/{row['id']}", "PATCH", {"json": {"name": "x"}}),
+        (f"/api/exec-configs/{row['id']}", "PATCH",
+         {"json": {"name": "x", "expectedRevision": 0}}),
         (f"/api/exec-configs/{row['id']}/default", "POST", {}),
         (f"/api/exec-configs/{row['id']}/copy", "POST",
          {"json": {"name": "copy"}}),
@@ -228,32 +232,36 @@ async def test_exec_config_meta_description_tags(client, fresh_db):
 
     # 回归钉:只传 systems 的 PATCH 不得抹掉说明/标签(旧客户端/节点保存路径)
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u, json={
+        "expectedRevision": row["revision"],
         "systems": [{"service": "crm", "bindings": {}}]})
     assert r.status_code == 200, r.text
     assert r.json()["description"] == "商户B端回归主配置"
     assert r.json()["tags"] == ["UAT", "核心"]
     assert r.json()["systems"][0]["service"] == "crm"
+    rev = r.json()["revision"]
 
     # 显式清空
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u, json={
-        "description": "", "tags": []})
+        "expectedRevision": rev, "description": "", "tags": []})
     assert r.status_code == 200
     assert r.json()["description"] == "" and r.json()["tags"] == []
+    rev = r.json()["revision"]
 
     # 超长标签截断(20 字),空标签丢弃
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u, json={
-        "tags": ["x" * 30, ""]})
+        "expectedRevision": rev, "tags": ["x" * 30, ""]})
     assert r.status_code == 200
     assert r.json()["tags"] == ["x" * 20]
+    rev = r.json()["revision"]
 
-    # 说明超限 422
+    # 说明超限 422(校验失败零写入,版本不动)
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u, json={
-        "description": "d" * 2049})
+        "expectedRevision": rev, "description": "d" * 2049})
     assert r.status_code == 422
 
     # copy 携带元信息(deepcopy)
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u, json={
-        "description": "基线", "tags": ["PRE"]})
+        "expectedRevision": rev, "description": "基线", "tags": ["PRE"]})
     assert r.status_code == 200
     dup = (await client.post(f"/api/exec-configs/{cid}/copy", headers=u,
                              json={"name": "元信息副本"})).json()
@@ -275,16 +283,20 @@ async def test_exec_config_aliases_scope_semantics(client, fresh_db):
 
     # roundtrip:圈定集合原样回读
     r = await client.patch(f"/api/exec-configs/{row['id']}", headers=u, json={
+        "expectedRevision": row["revision"],
         "systems": [{"service": "fin", "aliases": ["fin.a", "fin.b"],
                      "bindings": {"fin.a": "a"}}]})
     assert r.status_code == 200, r.text
     assert r.json()["systems"][0]["aliases"] == ["fin.a", "fin.b"]
+    rev = r.json()["revision"]
 
     # 整体替换:再次 PATCH 不带 aliases → 清空(替换式,非合并)
     r = await client.patch(f"/api/exec-configs/{row['id']}", headers=u, json={
+        "expectedRevision": rev,
         "systems": [{"service": "fin", "bindings": {}}]})
     assert r.status_code == 200
     assert r.json()["systems"][0]["aliases"] == []
+    rev = r.json()["revision"]
 
     # 空串条目名 → 422(_SlotName min_length=1)
     r = await client.post("/api/exec-configs", headers=u, json={
@@ -293,6 +305,7 @@ async def test_exec_config_aliases_scope_semantics(client, fresh_db):
 
     # copy 携带 aliases(deepcopy)
     r = await client.patch(f"/api/exec-configs/{row['id']}", headers=u, json={
+        "expectedRevision": rev,
         "systems": [{"service": "fin", "aliases": ["fin.a"]}]})
     assert r.status_code == 200
     dup = (await client.post(f"/api/exec-configs/{row['id']}/copy", headers=u,
@@ -418,15 +431,16 @@ async def test_exec_config_bindings_write_gate(client, fresh_db):
     assert r.status_code == 201, r.text
     cid = r.json()["id"]
 
-    # PATCH 显式 systems:同口径拦截
+    # PATCH 显式 systems:同口径拦截(校验先于 CAS,版本不动)
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u, json={
+        "expectedRevision": 0,
         "systems": [{"service": "fin", "bindings": {"fin.a": "crm.y"}}]})
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "slot_alias_mismatch"
 
     # PATCH 不带 systems(合并式):不触发校验,改名放行
     r = await client.patch(f"/api/exec-configs/{cid}", headers=u,
-                           json={"name": "ok-2"})
+                           json={"name": "ok-2", "expectedRevision": 0})
     assert r.status_code == 200, r.text
 
 

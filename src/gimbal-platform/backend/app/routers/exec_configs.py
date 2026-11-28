@@ -78,8 +78,9 @@ class SystemSubConfig(BaseModel):
     # 生效**:派发/预检时换用后取用集 ⊄ 圈定集 → 409 identity_not_circled
     # (precheck_hard_gate 同一道门;行级 @slot 绑定同码);空 = 未圈定,
     # 存量兼容(等同白名单关闭)。生效行 = §11.2 单选(显式本人/项目行
-    # > 项目默认行;个人默认不参与后端解析);令牌/graph/adhoc 不吃
-    # 执行配置,天然不圈。重跑按首发快照照查。
+    # > 项目默认行;个人默认不参与后端解析;0072 起全入口生效 —— 令牌/
+    # adhoc 走同一单选,graph 单元吃项目默认的 carry 层)。重跑按首发
+    # 快照照查。
     aliases: list[_SlotName] = Field(
         default_factory=list, max_length=64,
         description="本配置采用的调用身份条目名(圈定即承诺:非空 = "
@@ -135,6 +136,10 @@ class ExecConfigCreate(BaseModel):
 
 
 class ExecConfigUpdate(BaseModel):
+    # CAS 版本(计划切片 2 验收 8):必填 —— 缺失 422;过期 409
+    # ``exec_config_revision_conflict`` 带当前 revision。按打开草稿时
+    # 的版本保存,409 保留未保存草稿由前端承接。
+    expectedRevision: int = Field(..., ge=0)
     name: str | None = Field(default=None, min_length=1, max_length=64)
     # None = 不改;""/[] = 显式清空(与 systems 的「整体替换式」同读法)
     description: _Description | None = None
@@ -155,6 +160,8 @@ class ExecConfigView(BaseModel):
     id: int
     name: str
     isDefault: bool
+    # 内容版本(0072):列表/详情返回,编辑保存按它 CAS
+    revision: int = 0
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     systems: list[SystemSubConfig]
@@ -165,6 +172,7 @@ def _view(row: ExecConfig) -> ExecConfigView:
     payload = row.payload or {}
     return ExecConfigView(
         id=row.id, name=row.name, isDefault=row.is_default,
+        revision=int(row.revision or 0),
         description=payload.get("description") or "",
         tags=payload.get("tags") or [],
         systems=payload.get("systems") or [],
@@ -366,9 +374,14 @@ async def patch_exec_config(
     user: CurrentUser,
     db: DbSession,
 ) -> ExecConfigView:
-    """整体替换式 PATCH。默认切换不在此面 —— POST /{id}/default
-    原子切换。"""
+    """整体替换式 PATCH + 版本 CAS(计划切片 2 验收 8):
+    ``expectedRevision`` 必填(缺失 422),过期 409
+    ``exec_config_revision_conflict`` 带当前 revision。内容写面经
+    统一服务(:func:`exec_config.update_content_with_cas`),revision
+    由触发器推进。默认切换不在此面 —— POST /{id}/default 原子切换
+    (is_default 非内容列,不推进版本)。"""
     row = await _access(db, config_id, user, write=True)
+    _name_before = row.name
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
         from ..services.service_aliases import (
@@ -380,8 +393,6 @@ async def patch_exec_config(
             raise HTTPException(status_code=422, detail={
                 "code": e.code, "message": e.message,
                 "service": e.service, "alias": e.alias})
-    if body.name is not None:
-        row.name = body.name
     # payload 合并式更新(v7):只传 systems 的旧客户端不得抹掉说明/标签;
     # description/tags 显式给值(含 ""/[])则覆盖,None = 保持。
     payload = dict(row.payload or {})
@@ -391,15 +402,30 @@ async def patch_exec_config(
         payload["description"] = body.description
     if body.tags is not None:
         payload["tags"] = body.tags
-    if body.systems is not None or body.description is not None \
-            or body.tags is not None:
-        row.payload = payload  # 整体赋值(JSON 列需赋值触发变更)
+    values: dict = {}
+    if body.name is not None:
+        values["name"] = body.name
+    if (body.systems is not None or body.description is not None
+            or body.tags is not None):
+        values["payload"] = payload
+    if not values:
+        # 无内容变化:零 UPDATE、版本不动(触发器按内容列判变,空写
+        # 也不该产生「同值 +1」的假版本)
+        return _view(row)
+    from ..services.exec_config import ExecConfigRevisionConflict, update_content_with_cas
     try:
-        await db.commit()
+        row = await update_content_with_cas(
+            db, config_id, expected_revision=body.expectedRevision,
+            values=values)
+    except ExecConfigRevisionConflict as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "exec_config_revision_conflict",
+                    "message": "执行配置已被其他会话修改,请先刷新草稿"
+                               "比对后再保存",
+                    "revision": e.current_revision}) from e
     except IntegrityError as e:
-        await db.rollback()
-        raise _name_conflict(body.name or row.name) from e
-    await db.refresh(row)
+        raise _name_conflict(body.name or _name_before) from e
     return _view(row)
 
 
@@ -458,6 +484,15 @@ async def delete_exec_config(
     config_id: int, user: CurrentUser, db: DbSession
 ) -> None:
     row = await _access(db, config_id, user, write=True)
+    # 0072(计划切片 2):被订阅绑定的行不可删 —— 先重绑或退订;
+    # FK NO ACTION 在库层兜底(API 面 409 提示处置),未绑定行照删。
+    from ..services.exec_config import bound_subscription_count
+    if await bound_subscription_count(db, config_id) > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "exec_config_in_use",
+                    "message": "该执行配置已被集成订阅绑定:请先在订阅里"
+                               "重绑其他配置或退订,再删除本行"})
     await db.delete(row)
     await db.commit()
 

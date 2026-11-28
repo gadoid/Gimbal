@@ -642,6 +642,7 @@ export interface ExecConfigCreate {
 
 export interface ExecConfigUpdate {
   description?: unknown | null
+  expectedRevision: number
   name?: unknown | null
   systems?: Array<SystemSubConfig> | null
   tags?: Array<unknown> | null
@@ -652,6 +653,7 @@ export interface ExecConfigView {
   id: number
   isDefault: boolean
   name: unknown
+  revision?: number
   scope?: unknown
   systems: Array<SystemSubConfig>
   tags?: Array<unknown>
@@ -1779,6 +1781,7 @@ export interface SubscribeRule {
 // 唯一合法默认,raw 无 UID;冻结设计「无唯一合法默认时禁止选第一条」)。
 export interface SubscriptionConfirmation {
   credentialSource?: "personal" | "project" | null
+  execConfigId?: number | null
   outputMapping?: Record<string, unknown>
   resultPolicy?: unknown
   schemeChoice?: "default" | "explicit" | "raw"

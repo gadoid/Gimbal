@@ -301,7 +301,7 @@ describe('IntegrationCenter — 集成页(P1)', () => {
     await w.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
     expect(api.subscribeIntegrationTask)
-      .toHaveBeenCalledWith(3, { ...CONFIRMATION }, 'fp')
+      .toHaveBeenCalledWith(3, { ...CONFIRMATION, execConfigId: null }, 'fp')
     w.unmount()
   })
 
@@ -335,7 +335,8 @@ describe('IntegrationCenter — 集成页(P1)', () => {
     expect(w.find('[data-testid="sub-dialog"]').text()).toContain('已刷新摘要')
     await w.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
-    expect(sub).toHaveBeenLastCalledWith(3, { ...CONFIRMATION }, 'fp-v2')
+    expect(sub).toHaveBeenLastCalledWith(
+      3, { ...CONFIRMATION, execConfigId: null }, 'fp-v2')
     w.unmount()
   })
 

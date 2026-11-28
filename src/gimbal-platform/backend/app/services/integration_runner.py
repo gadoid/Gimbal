@@ -468,6 +468,9 @@ def subscription_confirmation_prefill(
                                  else "personal"),
             "schemeChoice": sub.scheme_choice,
             "schemeId": sub.scheme_id,
+            # 0072:已绑定配置回填(未显式绑定 = None,派发按模板项目
+            # 默认解析);选择是绑定不是七项确认输入,不入确认投影
+            "execConfigId": sub.exec_config_id,
         }
     return {
         "triggerCron": tpl.trigger_cron,
@@ -479,6 +482,7 @@ def subscription_confirmation_prefill(
         "credentialSource": None,
         "schemeChoice": ("explicit" if tpl.scheme_id else "default"),
         "schemeId": tpl.scheme_id,
+        "execConfigId": None,
     }
 
 
@@ -489,6 +493,7 @@ def consent_fingerprint_of(
     scheme_identity: dict | None = None,
     target_identity: dict | None = None,
     confirmation: dict | None = None,
+    exec_config: dict | None = None,
 ) -> str:
     """订阅知情同意的内容指纹(小设计 §2.2.1;0071 起全链唯一哈希结构)。
 
@@ -552,6 +557,13 @@ def consent_fingerprint_of(
         "target": target_identity,
         # 七项确认输入(0071):确认面与派发面同源同值
         "confirmation": confirmation,
+        # 执行配置组块(0072,计划切片 2):``exec_config.fingerprint_
+        # block`` = 规范化投影(systems 的 service/aliases/bindings/
+        # carryOverrides/carryRemovals)+ revision。不含 configId 与
+        # name —— 重绑到投影与版本均相同的行指纹不变(只记审计);
+        # is_default 不推进版本,设默认不迫使重新确认;绑定行内容变化
+        # 或未绑定时默认 C1→C2 改变投影 → 失配暂停重确认。
+        "exec_config": exec_config,
         "dataset_row": row_dict,
         "cron": cron,
         "base_urls": dict(alias_urls or {}),
@@ -887,9 +899,12 @@ async def resolve_confirmation_shape(
 async def confirmation_fingerprint(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
+    exec_config: dict | None = None,
 ) -> str:
     """shape(装载行)→ 同意指纹(订阅摘要 / 重确认 / 派发前三个
-    计算点同一算法)。别名查询失败向上抛(确认面 503 口径)。"""
+    计算点同一算法)。``exec_config``(0072)= 绑定解析出的指纹组块
+    (:func:`exec_config.fingerprint_block`;无配置 = None)。别名
+    查询失败向上抛(确认面 503 口径)。"""
     # 目标身份先取快照:别名/绑定查询可能中途提交并使 ORM 行过期
     # (过期属性的同步读 = MissingGreenlet),快照必须落袋于任何
     # 内部 await 之前。
@@ -908,7 +923,8 @@ async def confirmation_fingerprint(
         alias_creds=hits, slot_bindings=slot_bindings,
         scheme_identity=await _scheme_identity_of(db, shape.scheme),
         target_identity=target_identity,
-        confirmation=shape.confirmation)
+        confirmation=shape.confirmation,
+        exec_config=exec_config)
 
 
 async def _scheme_of_subscription(
@@ -963,6 +979,7 @@ async def refresh_consent_fingerprint(
 async def subscription_view(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
+    exec_config: dict | None = None,
 ) -> dict:
     """订阅确认摘要(W0a③ + 0071):只暴露执行所需结构信息(步骤
     系统·方法·只读标记、凭证别名、服务地址、数据集名、cron),不含
@@ -983,7 +1000,8 @@ async def subscription_view(
     aliases = await _auth_aliases_of(db, scen.payload, shape.bindings)
     alias_urls = await _alias_urls_of(
         db, scen.payload, await _template_env(db, scen, shape.scheme_payload))
-    fp = await confirmation_fingerprint(db, tpl, scen, shape)
+    fp = await confirmation_fingerprint(
+        db, tpl, scen, shape, exec_config)
     meta_plate = (((definition_from_payload(scen.payload) or {}).get("meta") or {})
                   .get("plate") or {})
     steps = []
@@ -1511,6 +1529,21 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                     message="持有人已无目标场景执行权(模板已转为私有,"
                             "或已不在目标项目成员中)—— 执行已暂停;"
                             "满足条件后请重新确认订阅", lease=lease)
+            # 0072(计划切片 2):订阅执行配置绑定解析 —— 显式绑定按行,
+            # 未绑定按模板项目默认;与确认面同一实现(bindable_config),
+            # 归属/use 面校验 fail-closed,不降级为「无配置」:解析失败
+            # 暂停 precheck_config(修好绑定或重确认后 resume,恢复前
+            # 重验)。
+            from ..services.exec_config import ExecConfigNotFound, bindable_config
+            try:
+                _cfg_row, _cfg_block = await bindable_config(
+                    db, sub.holder_id, tpl.project_id, sub.exec_config_id)
+            except ExecConfigNotFound as e:
+                return await _finish(
+                    db, sub, tpl, "auth",
+                    f"执行配置不可用: {e} —— 订阅已暂停;请修复绑定"
+                    "或重新确认后恢复",
+                    pause_reason="precheck_config", lease=lease)
             # S2.1:模板环境(指纹与执行同一份,不吃持有人偏好)
             try:
                 tpl_env = await _template_env(db, scen, scheme_payload)
@@ -1540,14 +1573,50 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                     db, tpl, scen, scheme_payload, row_dict),
                 scheme_identity=await _scheme_identity_of(db, scheme),
                 target_identity=await _target_identity_of(db, tpl, scen),
-                confirmation=confirmation_of_subscription(sub))
+                confirmation=confirmation_of_subscription(sub),
+                exec_config=_cfg_block)
             if (sub.consent_fingerprint or "") != fp:
                 return await _pause_consent_changed(
                     db, sub, tpl,
                     paused_reason="template_changed",
-                    message="模板内容已变更(场景/方案/数据集/服务地址),"
-                            "请重新确认订阅后恢复执行",
+                    message="模板内容已变更(场景/方案/数据集/服务地址"
+                            "/执行配置),请重新确认订阅后恢复执行",
                     lease=lease)
+            # 0072:绑定的配置对执行生效(§11.2 单选对全部字段生效)——
+            # 换池取用(slot_overrides)、carry 覆盖/删除、圈定即承诺。
+            # 环境标签层保持模板口径(§2.1「同模板同指纹」,配置换用
+            # 只影响凭证池与 carry,确认/派发两面对称)。
+            from ..services.exec_config import choice_of_row as _cfg_choice_of
+            _cfg_choice = (_cfg_choice_of(_cfg_row, explicit=True)
+                           if _cfg_row is not None else None)
+            _cfg_slot: dict[str, str] = {}
+            if (_cfg_choice is not None and _cfg_choice.explicit
+                    and _cfg_choice.bindings):
+                from .service_aliases import slot_lookup_overrides as _slo
+                try:
+                    _cfg_slot = dict(await _slo(
+                        db,
+                        definition_from_payload(scen.payload).get("steps")
+                        or [], bindings, _cfg_choice.bindings))
+                except Exception as e:  # noqa: BLE001 — 换用解析失败按无换用
+                    logger.warning(
+                        "integration: 配置换用解析失败,按无换用执行:{}", e)
+                    _cfg_slot = {}
+            if _cfg_choice is not None and _cfg_choice.circled:
+                # 决策 1 圈定即承诺(与单场景派发同一道门):换用后取用集
+                # ⊄ 圈定集 → precheck_config 暂停(修圈定或重绑后 resume)
+                from .service_aliases import exec_auth_aliases_of_definition
+                _used = {_cfg_slot.get(a, a) for a in
+                         await exec_auth_aliases_of_definition(
+                             db, definition_from_payload(scen.payload),
+                             bindings)}
+                _off = sorted(_used - set(_cfg_choice.circled))
+                if _off:
+                    return await _finish(
+                        db, sub, tpl, "auth",
+                        f"绑定配置的圈定未覆盖取用身份: {','.join(_off)}"
+                        " —— 订阅已暂停;请修圈定或重绑后恢复",
+                        pause_reason="precheck_config", lease=lease)
 
             holder = sub.holder_id
             # M3 §8.5 预检硬门 —— webhook 定时路径(与 UI/JWT、access
@@ -1586,6 +1655,9 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
             # 链同一实现;resolve_mode="none" 的定案理由见 run_prepare 模块
             # docstring(集成声明域恒为完整钉修订,无 resolve+merge 必要)。
             _ui_fs = ((scen.payload or {}).get("ui") or {}).get("fieldStates") or {}
+            # 0072:选定配置的 carry 覆盖/删除(§11.4:被删键不回填;
+            # 与单场景链同一裁决函数,预览/执行/调度同源)
+            from ..services.exec_config import carry_overrides_for, carry_removals_for
             try:
                 prep = await prepare_exec(
                     db_module.SessionLocal, scen.payload,
@@ -1598,6 +1670,13 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                     environment=tpl_env,
                     # S4:carry 作用域(模板场景项目;私有区 → 持有人个人层)
                     project_id=scen.project_id,
+                    # 0072:绑定配置的换池取用与 carry 层(分层②)
+                    slot_overrides=_cfg_slot or None,
+                    exec_carry_overrides=carry_overrides_for(_cfg_choice),
+                    exec_carry_removals=(
+                        {k: list(v) for k, v in
+                         (carry_removals_for(_cfg_choice) or {}).items()}
+                        if _cfg_choice is not None else None),
                     # S8:订阅凭证来源 = 项目 → 模板所属项目的项目凭证池
                     cred_project_id=await instance_cred_project_id(
                         db, sub, tpl))
