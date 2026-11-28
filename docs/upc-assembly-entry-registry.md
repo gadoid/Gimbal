@@ -95,7 +95,7 @@ workbench 选方案 → 画布取数传参属前端 UI 批次。
 | AccessToken `principal_id` | §20.1 | 未实施 | 令牌 ↔ 身份主体显式列;现状经 `users`/`kind` 派生。待冻结稿字段语义 |
 | ExecConfig 单表 XOR + 单选序 | §5/§11.2/§20 | ✅ 已实施(0070) | `principal_id`/`project_id` 两真实 FK + XOR CHECK(`ck_exec_configs_owner_shape`);单选 Explicit > ProjectDefault > None,个人默认仅 UI 预选;`exec_config.use` 面见 `exec_config.can_use_project_config` |
 | Integration 拆表 | §5 终态 / §11.5 | 未实施(单表两层 + `ck_integration_task_shape` 形状约束) | 模板/实例分表,「禁止模板实例同表」;迁移 + 模型 + 全读写点 |
-| 项目删除状态机/默认空间切换端点 | §13.1 | 部分(删除/归档闸已落地,§13.1 状态机全貌 + 默认空间切换端点未实现) | 生命周期收口;「删除与派发竞争」并发用例随其落地 |
+| 项目删除状态机/默认空间切换端点 | §13.1 | 部分(删除/归档闸与默认空间切换端点已落地,见台账 §3.11.3;§13.1 状态机全貌未实现,计划切片 4) | 生命周期收口;「删除与派发竞争」并发用例随其落地 |
 | §11.1 五处旧开关移除 | §11.1/AC-09 | 3/5 已移除;本轮收口 #1 | #1 内置凭证:执行链(dispatch/编排/集成)已不吃内嵌基座(`run_prepare.built_in_users` 仅剩导出面 10-14 口径);#2 私有默认配置覆盖:随 §11.2 单选退役;#3 私有无项目 Carry / #4 私有无项目默认环境 / #5 属主绕过成员门:已移除 |
 | §11.4 Carry remove/递归合并 | §11.4 | 未实施 | `remove`(JSON Pointer,仅对象键路径)与对象递归合并需扩展 carry 值层承载结构(现扁平 `field_path → str\|null`);层序/层内键域/null 注入已符合 |
 | CLI/Agent 执行入口 | §20.3 execute 行 | 不适用(仓内 CLI = Plate 引擎本地直跑,不经平台 Scheme) | 未来若经 HTTP `/runs` 进平台则自动受 #1/#2 闸覆盖;登记表维护约定要求届时显式立行 |
