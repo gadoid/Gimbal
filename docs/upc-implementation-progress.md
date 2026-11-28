@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-28 续二(**切片 1C 落档**:公共模板 fork(D8)+ Suite 订阅延期闸(D13)(§3.29);提交 `b201ed6c`,Alembic head `0071`(本片无迁移,`source_template_*` 列随 0071 已建、本片接通读写),15432 全量 `2398 passed / 3 skipped / 0 failed`;前轮:切片 1A+1B 落档(§3.28,0071 拆表 + 确认 API,`49b575a7`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-28 续三(**切片 2 落档**:0072 订阅 ExecConfig 绑定与版本 CAS(§3.30);提交 `80f67d8e`,Alembic head `0072`,15432 全量 `2408 passed / 3 skipped / 0 failed`;前轮:切片 1C 落档(§3.29,fork + Suite 边界,`b201ed6c`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1428,3 +1428,90 @@ xdist 全量:`2398 passed / 3 skipped / 0 failed`(基线 2393 + 新增
 公共模板 = 纯目录面(直订/直调 409 引导 fork),Integration 的运行
 仍走旧路径(执行队列归 3A/3B);下一片 **2**(0072:订阅 ExecConfig
 绑定与版本 CAS,验收 8)。
+
+## 3.30 切片 2 落档:订阅 ExecConfig 绑定与版本 CAS(2026-11-28 续三)
+
+**迁移 0072(parent 0071,单链,守卫式)。** `exec_configs.revision
+BIGINT NOT NULL DEFAULT 0` + 行级触发器 `trg_exec_configs_revision`
+(内容列 = name/payload 变化加一;`is_default` 与时间戳不推进 —— 设
+一次默认不能让同项目其他配置的订阅因版本失配被迫重新确认)。触发器
+DDL 单源 = `app.models.exec_config.EXEC_CONFIG_REVISION_DDL`,迁移 /
+`ensure_schema_sync` fresh 路径 / 测试 conftest 三处共用(与 0071 的
+INTEGRATION_TEMPLATE_REVISION_DDL 同纪律)。`integration_subscriptions
+.exec_config_id` 真实 FK(ON DELETE NO ACTION)+ `exec_config_revision`
+(绑定点看到的版本快照)。场景 revision 列(`composer_scenarios.
+revision`)按计划属 0073(3A),本片只交付机制样式。
+
+**ExecConfig 写面统一服务 + CAS(验收 8)。** `services/exec_config.
+update_content_with_cas`:同一 UPDATE 按 `expectedRevision` 匹配、
+RETURNING 取回新版本(revision 由触发器推进,语句不自行写);
+`ExecConfigUpdate.expectedRevision` 必填(缺失 422),过期 409
+`exec_config_revision_conflict` 带当前 revision。列表/详情返回
+revision。被订阅绑定的行删除 409 `exec_config_in_use`(提示先重绑
+或退订;FK NO ACTION 库层兜底),未绑定行照删。第二编辑会话保留
+草稿由前端承接:ExecConfigsView 按打开草稿时的版本保存
+(`draftRevision` 随 fillForm 回填),409 不回滚表单态并提示服务端
+当前版本(「当前版本 v4…草稿已保留」);vitest 有钉。
+
+**指纹扩容与绑定语义(验收 6/9 的 0072 腿)。** `consent_fingerprint_
+of` 新增 `exec_config` 组块 = 规范化投影(systems 的 service/aliases/
+bindings/carryOverrides/carryRemovals,排序稳定)+ revision;**不含
+configId/name/is_default** —— 重绑到投影与版本均相同的行指纹不变,
+只记审计(`integration.exec_config_rebound` 时间线);设默认不迫
+重确认;绑定行内容变化或未显式绑定时默认 C1→C2 改变投影 → 派发指纹
+失配 → `template_changed` 暂停,重确认(回填旧绑定)才恢复并落新
+快照(旧快照保持原值,验收 9 的 0072 可验部分;实际执行版本的随行
+冻结随 3B 落地)。绑定选择走 `SubscriptionConfirmation.execConfigId`
+(DTO 随摘要回显往返;计划原文的 SubscribeIn.execConfigId 收敛到
+confirmation 内字段 —— preview 面与确认面同一 DTO,单源不改两处),
+摘要/preview/确认/派发四面同一解析(`bindable_config` = load_choice
+下沉 `resolve_config_row` 复用:个人行归 holder 本人、项目行归模板
+项目且当前有 use 面;解析到的默认行只进指纹不落绑定列)。摘要新增
+`execConfig`(本次解析行)与 `execConfigOptions`(本人个人行 + 模板
+项目行清单,对话框选择用)。
+
+**入口规则(「令牌/编排/临时不吃执行配置」的旧排除随本片取消)。**
+`load_choice` 对项目默认加 `can_use_project_config`(默认失权被拒,
+fail-closed 不降级为无配置;入口集成层面 run 权 ⟹ use 权,该闸在
+服务层单测钉住)。`_resolve_dispatch_exec_cfg` 重写:JWT 手动与个人
+Token 以场景所属项目为目标;项目 Token 显式只认令牌所属项目行;
+graph 显式携带 409 `exec_config_unsupported`(不静默忽略),各单元
+按单元场景所属项目取项目默认 —— 本片消费默认配置的 **carry 层**
+(materialize_graph 逐单元解析 → unit_carry_contexts 透传 exec_
+overrides/removals;验收 6 的 region/timeout/locale 一致性);默认行
+的换池绑定/圈定对 graph 单元的折叠涉及逐单元身份物化链改造,随 3B
+Integration 事务链收口(台账记此处限定)。adhoc 无项目,只能显式选
+发起主体本人个人行、没有默认层(项目行/越权一律 404
+`exec_config_not_found`;带个人配置的 adhoc 端到端 done 有钉)。
+`_INBOUND_FORBIDDEN_FIELDS` 解除 execConfigId(令牌面按上述规则
+fail-closed 校验)。场景执行 rerun 沿用冻结终值(既有 test_exec_
+config_chain 钉住,不重放)。订阅派发面:绑定解析失败(不存在/归属
+错误/无 use 面)→ 暂停 `precheck_config`(修好绑定或重确认后
+resume);绑定配置对执行生效(prepare_exec 的 slot_overrides + carry
+覆盖/删除;圈定即承诺,换用后取用集 ⊄ 圈定集 → precheck_config)。
+
+**测试与出口。** `test_upc_m3_exec_config_binding` 10 用例:验收 8
+全腿(API CAS 缺 422/过期 409 带当前版/顺序严格递增/并发原生 SQL
+三路各 +1/设默认与纯时间戳写不推进)、投影规范化(组序无关相等、
+description/tags 不入投影)、load_choice 默认 use 闸(成员/非成员/
+越权显式)、绑定生命周期(内容变化暂停 → 旧快照保持原值 → 重确认
+落新值恢复)、默认漂移 C1→C2 暂停 + 删除闸 + 重绑审计 + 退绑后可删、
+同投影同版重绑指纹不变只审计、无效绑定 404(他人个人行/他项目行)
++ 派发面归属错误暂停 precheck_config、graph 显式 409、adhoc 个人行
+done/项目行 404(引擎桩同 adhoc e2e 口径)、**0071→0072 真实升级腿**
+(列/FK/索引就位、存量行回填 0、升级后触发器推进)。迁移时代造形补
+摘未来表 integration_subscriptions(create_all 预建的 0072 FK 会挡住
+0053 downgrade 的 drop_table(exec_configs);升回 0071 时守卫式建表
+重建)。既有 PATCH 用例随契约补 expectedRevision(6 文件)。
+出口证据:15432 xdist 全量 **2408 passed / 3 skipped / 0 failed**
+(2398 基线 + 10 新);Ruff 独立 detached worktree 内容级对比 **零新增
+(2031 = 基线)**;vitest **1550 passed / 1 skipped** + vue-tsc 干净 +
+eslint 零新增(worktree 基线);契约快照与前端生成物重生(守卫 3
+passed;契约重生须在全部行数变更后做 —— 本片再次经历「先重生后改
+import 排版 → 漂移 → 重生」一轮,教训与 1C 同源);`git diff
+--check` 干净;开发库 5432 未动。
+
+**停点状态。** 「head 0072」达成:订阅可绑定执行配置、配置版本可
+CAS、全入口单选生效;下一片 **3A**(0073:平台结构与现有创建/读取
+调用方 —— executions 换形/source_type 改名/存量清空,验收 11),随后
+3C(AC-53 读权)、3B(认领派发恢复)。
