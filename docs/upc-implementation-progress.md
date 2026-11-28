@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**切片 3C 落档**:AC-53 历史读取 / execution_access 双键门(§3.32);提交 `3640d990`,15432 全量 `2441 passed / 3 skipped / 0 failed`,Ruff 1974 vs 基线 1977 零新增;前轮:切片 3A 落档(§3.31,0073 执行平台,`887bd335`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**核心包 server 契约落档**:执行器按键状态机(§3.33,随 0.2.0 发布);提交 `d323882d`,根套件 1248 绿 + 15432 后端全量 `2441 passed / 3 skipped / 0 failed`,Ruff 变更文件 ≤ 基线;前轮:切片 3C 落档(§3.32,`3640d990`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1709,3 +1709,94 @@ JWT-only(原 owner 闸端点本就不接令牌;v4 §2.2 默认不扩令牌面)�
 有直接证据(真实删除流转腿留切片 4);下一片按阶段表是**核心包
 server 契约**(按键去重/按键查询/按键封口,先于 3B 运行时代码发布),
 随后 **3B**(认领、派发与恢复)。
+
+## 3.33 核心包 server 契约落档:执行器按键状态机(2026-11-29 续二)
+
+**交付(计划切片 3B 开工依赖段 + D16;提交 `d323882d`,随核心版本
+0.2.0 发布)。** 核心包先改 server 契约,早于首个 3B 运行时提交,
+发布时平台尚未调用 —— 停点达成。
+
+- `RunsRequest` 新增 `executionId` 与 `fingerprint`(canonical 请求
+  指纹:覆盖冻结业务载荷/M2 身份/credential_version,排除幂等键、
+  实例凭据、端点和秘密;值由平台计算,执行器只登记与比较)。
+  `POST /runs` 进 `reg_lock` 一次完成「未封口、未登记或同键同指纹、
+  容量允许」的判定与登记(先校验后登记:鉴权与 M2/target/options
+  语义校验全在锁外,校验失败键保持未注册;会话/取消事件等纯内存
+  构造也移到锁外,临界区内只剩判定与两次字典写,登记即分配
+  runId)。同键同指纹幂等应答 200+原 runId(已结束附终态摘要);
+  异指纹 409 `execution_key_conflict`(带原 runId 与状态);已封口
+  409 `execution_key_closed`;容量 409 `one_run_at_a_time`(detail
+  由自由文本改为结构化 code);不带键的场景执行行为不变
+  (runId 照旧新发,不去重)。
+- 键索引(键→状态/runId/指纹/终态摘要/debugEnabled)保留到进程
+  退出;`_reap` 只回收注册表条目与事件缓冲,不删键索引 —— 跑完的
+  run 按键查询仍 finished,同键重发不产生第二个业务 run。
+- 收口唯一函数 `_finalize_run`:reg_lock 内一次写完键索引、注册表
+  条目、600s 回收定时三处(幂等:条目非 running 即 no-op)。正常
+  结束、执行异常(错误码=异常类名)、登记之后到线程成功启动之间的
+  任何异常(503 `run_start_failed`,含导入/构造,不只 Thread.start)
+  都经它 —— 无卡死 running,SSE/空闲退出/容量不堵。
+- 终态摘要(键索引驻留形态)定长有界无秘密:结束状态三种
+  (success/failed/cancelled)+ exit code 与计数(沿用状态端点
+  summary 字段组)+ 错误码 + `run.finished` 事件 data 原文的
+  sha256;details/outputs/步骤/日志/秘密不进键索引。
+- 新端点 `GET /runs/key/{executionId}`(按键查询)与
+  `POST /runs/key/{executionId}/seal`(按键封口):同组四态应答
+  unregistered/running/finished/closed;running/finished 附登记
+  指纹、与请求指纹不一致按 `execution_key_conflict` 409,
+  unregistered/closed 无登记事实不带指纹不比较;封口幂等,键已
+  登记不改状态、原样返回登记结果;鉴权先于一切(401 不进
+  reg_lock、不读状态、不写封口标记)。
+- `GET /runs/{id}` 状态端点从裸奔改为与 `POST /runs` 同一条鉴权
+  规则(配置凭据必须匹配,否则 401;未配置只允许回环 403)——
+  旧端点把状态/错误/details/outputs 给任何知道 runId 的人;
+  续流与取消沿用既有端点(SSE Last-Event-ID 不变)。
+- 契约随核心版本发布:版本 0.1.0→0.2.0(`version.py` + 根
+  pyproject 同步);`src/gimbal/contract/executor-openapi.json`
+  快照入库(随 wheel 发布,9 路径含两新端点),
+  `scripts/gen_executor_openapi.py gen/check` 双模式守卫。
+
+**测试与出口。** 新增 `tests/unit/debugger/test_server_exec_keys.py`
+15 用例:首发/重发幂等(running 与 finished 两态、首发不带重发字
+段)、同键异指纹 409(运行中与已结束两腿)、封口键 POST 409、容
+量 409 与收口后释放、不带键行为不变、按键查询四态 + 指纹三腿、
+键索引常驻(注册表回收后 GET /runs/{id} 404 而按键查询仍
+finished、重发仍原 runId)、封口幂等/已登记键封口不改状态/封口
+异指纹 409、按键两端点鉴权先于状态(401 后键仍 unregistered、
+未配置凭据非回环 403)、启动段异常 503(RuntimeControl 构造打
+桩:键收口 failed/run_start_failed、注册表同事务终态、重发幂等带
+摘要、容量随即释放)、摘要字段集 + cancelled 判定(单场景取消收
+口 error=1/halted=0,判定来自 `__scenario_cancelled__` 步骤行)。
+既有测试适配:`test_server_debug.py`(`_wait_finished` 环境感知带
+头、`test_unknown_run_404` 改三腿 401/401/404、暂停轮询带头)、
+`tests/integration/test_server_run.py`(`_wait_run` 带 HDRS)。
+出口证据:根核心套件 `1248 passed / 0 failed`(97.79s);
+integration server 三文件 `13 passed / 1 skipped`(skip 为 Linux
+语义既有);**15432 后端 xdist 全量 `2441 passed / 3 skipped /
+0 failed`(222.40s,与 3C 基线持平)** —— 本片零后端代码改动,
+平台契约 check 通过、前端生成物 noop;Ruff 变更文件违例数 ≤ HEAD
+基线(server/server_debug 持平、test_server_debug 11→10、
+test_server_run 4→4),新文件零违例;`git diff --check` 干净;
+alembic head 单链 0073(本片无迁移);开发库 5432 全程未动。
+
+**口径裁定与偏差登记。** ① 指纹比较口径:请求带指纹才比较
+(unregistered/closed 无登记事实本就不带;登记态缺省指纹同样无
+比较对象)—— POST/查询/封口三处同款,平台按契约恒带指纹,缺省
+仅为手动调试留口。② 容量判定读键索引运行中的键为主、注册表兜底
+覆盖不带键的场景执行(它们不进键索引;键索引是派发事实的常驻
+权威,注册表条目 600s 后回收)。③ 取消摘要判定扫 details 行而非
+计数:单场景协作取消收口是 error=1/halted=0(引擎口径),只看
+halted 计数会把取消误判成失败;details 只用于判定,不进摘要。
+④ 409 detail 由自由文本改结构化 code(`one_run_at_a_time` 等),
+平台现码不解析 detail 文本(SSE 链只看状态码),无兼容风险。
+⑤ `RunsCreated` 首发 response 带 `status/summary` null 字段
+(pydantic 序列化 None),重发命中才赋值 —— 契约快照如实收录。
+⑥ 契约快照落 `src/gimbal/contract/`(随 wheel 发布 = 「随核心
+版本发布 OpenAPI」),非平台 `contract/` 目录(那是后端 REST 面)。
+
+**停点状态。** 核心包契约停点出口达成:按键去重/查询/封口已随
+0.2.0 发布,平台尚未调用(3B 运行时代码未动);下一片按阶段表是
+**3B 平台运行时**(认领、派发与恢复:executor_instances/
+integration_cancellation_outbox 运行时语义,派发腿验收 7、
+10a–10g 新证据,按 3B 实现核对入口的九组模块实现,切片出口一次
+通过)。
