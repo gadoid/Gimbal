@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-28 续三(**切片 2 落档**:0072 订阅 ExecConfig 绑定与版本 CAS(§3.30);提交 `80f67d8e`,Alembic head `0072`,15432 全量 `2408 passed / 3 skipped / 0 failed`;前轮:切片 1C 落档(§3.29,fork + Suite 边界,`b201ed6c`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**切片 3A 落档**:0073 执行平台结构与现有创建/读取调用方(§3.31);提交 `887bd335`,Alembic head `0073`,15432 全量 `2425 passed / 3 skipped / 0 failed`;前轮:切片 2 落档(§3.30,ExecConfig 绑定与 CAS,`80f67d8e`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1515,3 +1515,117 @@ import 排版 → 漂移 → 重生」一轮,教训与 1C 同源);`git diff
 CAS、全入口单选生效;下一片 **3A**(0073:平台结构与现有创建/读取
 调用方 —— executions 换形/source_type 改名/存量清空,验收 11),随后
 3C(AC-53 读权)、3B(认领派发恢复)。
+
+## 3.31 切片 3A 落档:执行平台结构与现有创建/读取调用方(2026-11-29)
+
+**迁移 0073(parent 0072,单链,守卫式;head 0073)。** 执行行升级为
+运行注册表,一次建齐计划「执行行约束」表的全量结构:
+
+* **改名**:`executions.kind` → `source_type`(值迁移 scenario /
+  `suite`(原 suite_graph)/ `integration_subscription` / `ad_hoc`(原
+  adhoc)),`project_id` → `project_id_snapshot`,快照表 `snapshot` →
+  `source_snapshot`。`scenario_id` 改可空 —— 只有 scenario 形态填
+  (= source_id),占位写入(`suite-<id>` / `adhoc-<runId>`)退役,
+  payload/配方寻址仍用占位 id(`run_prepare.adhoc_placeholder_id`
+  不动)。
+* **新列**:来源三件套(source_id `String(128)` NOT NULL /
+  source_revision)、问责快照 `principal_id_snapshot`(列级 NOT NULL
+  无 FK)、项目双快照 `project_uid_snapshot`(Uuid)、Integration
+  软引用五列(subscription_id / template_id / template_revision /
+  exec_config_id / exec_config_revision)、派发协议族
+  (dispatch_state NOT NULL DEFAULT 'pending' + launch_id /
+  executor_instance_id / executor_instance_epoch / executor_run_id /
+  accepted_at / dispatch_reason)+ 快照表 `execution_context_snapshot`
+  (3B 解析 DTO 持久化面,0073 只建列)。
+* **约束族(迁移与 create_all 同形)**:八条 CHECK 文本单源 =
+  `app.models.execution.EXECUTION_CHECK_CONSTRAINTS`(ck_execution_
+  source / project_snapshot / source_revision / integration_columns /
+  dispatch_state / dispatch_reason / accepted / signing_status),
+  `__table_args__` 与迁移共同消费;`trg_execution_once_written`
+  行级触发器(DDL 单源 = `EXECUTION_ONCE_WRITTEN_DDL`,17 列一经
+  写入不可改不可清、同值重写放行)在迁移 / `ensure_schema_sync`
+  fresh 路径 / conftest 三处统一挂(与 0071/0072 同纪律)。
+* **新表**:`executor_instances`(实例登记:instance_id/端点/加密
+  认证引用/平台进程/进程标识(PID+创建时刻)/epoch/issued_count/
+  心跳/租约/状态;运行时语义 3B 接入)、
+  `integration_cancellation_outbox`(execution_id 唯一 + FK
+  RESTRICT、cancel_source(user/timeout/revocation)/请求快照/
+  attempts/next_attempt_at/status)。
+* **版本与凭证**:`composer_scenarios.revision BIGINT NOT NULL
+  DEFAULT 0` + 触发器(DDL 单源 = `SCENARIO_REVISION_DDL`;内容列
+  物理上只有 payload —— UI 与管理字段全在容器内;存量回填 0);
+  `auth_accounts.credential_version BIGINT NOT NULL DEFAULT 0`
+  (存量回填 0)。
+* **存量执行不迁移(计划裁定 D14)**:DELETE 全部存量 executions,
+  rows/steps/events/evidence/snapshots/jobs 随既有 CASCADE 清空,
+  webhook_deliveries.execution_id 按既有 FK 置空;不回填、不设历史
+  标记;磁盘案卷留给切片 15。
+
+**老迁移护栏补丁(fresh 腿空转语义保持)。** 0014/0040/0062 三枚
+历史迁移的存在性守卫补认新列名/新索引名(kind→source_type、
+project_id→project_id_snapshot、ix_executions_project_id→
+…_snapshot)与 0040 downgrade 对 executions 的跳过 —— 动作零改动,
+只让 fresh 链(baseline 按当前模型 create_all)继续正确空转。
+
+**创建服务统一。** `_create_execution` = executions 唯一 INSERT 入口
+(单场景/批量/suite/ad_hoc/后续 Integration 共用):source_type/
+source_id/principal_id 必填,scenario 来源强制项目双快照(服务内
+同拍解析 project_uid,半截快照 fail-closed)、suite 强制 suite_id、
+integration 强制 subscription/template、ad_hoc 强制无项目;
+RunTarget(`kind`→`source_type` + 新 `source_revision` 字段)与
+suites 路由的 `create_execution` 调用随同换口径:scenario 创建即记
+`str(composer_scenarios.revision)`、suite 记 `str(suite.rev)`、
+ad_hoc 恒空。
+
+**凭证写服务。** `services/credential_store`(auth_accounts 唯一写
+入口):`new_account`(INSERT 面,版本恒从 0 起)、`set_default`
+(同池同 system 旧默认原子清除,不推进版本)、`stage_update`(内容
+列 system/env_id/username/password_enc/token_type/expires_in/
+account_fields 任一**实**变更 → 同一 ORM UPDATE 带
+`credential_version = credential_version + 1`;同值重写不算变更)。
+auth_sessions 与 project_credentials 的创建/设默认/更新六处直写点
+全部改经该服务。
+
+**调用方与读面。** `ExecutionOut`/`ExecutionListItemOut` 字段
+`kind`→`source_type`(+ source_revision;scenario_id 可空下发);
+列表/summary/rerun 守卫/`deps.can_view_execution`/
+execution_store(批次视图 `sourceType`、streaks、display 投影)/
+webhook_outbox(回调 payload 字段名保留 `kind` —— 外部契约稳定,
+值随 0073 换新词)/Suite 三视图(`source_type == "suite"` 直接比较)
+全部换读新列;`NON_SCENARIO_KINDS` = {suite, ad_hoc,
+integration_subscription}。
+
+**测试与出口。** `test_upc_m3_platform_structure.py`(16 用例):
+schema 腿、约束族直接 SQL 逐条(NOT NULL 五列、缺问责快照、半截
+项目快照、非 Integration 携带派发/Integration 列、无签发 unknown、
+accepted 缺 runId、终态仍 unknown、签发三列同进同出)、once-written
+触发器(改写/清空 launch_id、principal、配置两列被拒,同值重写
+放行,非 immutable 列照常可写)、source_revision 生命周期(冻结前
+failed/canceled 可空、缺版本 running/done 被拒、合法链成功、ad_hoc
+全程可空)、创建服务契约、suite 记 rev、场景 revision 触发器 +
+8 路并发串行递增、凭证版本(个人池 API + 项目池 API + 服务级同值/
+设默认不推进)、scenario_id 可空贯穿读面。升级腿
+`test_0073_execution_platform_upgrade`(`_to_0072_execution_shape`
+时代造形 + 存量两形态执行 + 五张从属表 + 投递引用种子):断言存量
+清空、投递置空、改名落位、约束族/触发器/新表就位、版本列回填、
+场景触发器在升级后的库上推进、scenario 来源 running 行不满足未决
+谓词且 launch_id 恒空。存量执行种子统一经 `tests/execution_seed.
+mk_execution`(旧 kind 值自动换算,缺省项目落常量种子 id)。
+出口:15432 xdist 全量 `2425 passed / 3 skipped / 0 failed`;
+Ruff 1977 vs 基线 2031(零新增,触碰文件顺带收敛 54);契约快照与
+前端生成物重生;`git diff --check` 干净;vitest `1550 passed /
+1 skipped` 全绿、eslint 零输出、vue-tsc 干净。
+
+**口径裁定与偏差登记。** ① ck_execution_integration_columns 对
+ad_hoc 同样钉死派发列 —— M3 只有 Integration 进派发协议(计划
+原文),ck_execution_signing_status 的 ad_hoc 例外(先签发后冻结)
+在当前形态下不可达,留给后续切片放开时再验。② 回调 payload 字段名
+`kind` 保留(外部契约稳定),值改读 source_type。③ suite 视图
+(`SuiteLatestRun`/混排/rerun-failed)与前端 SuiteRunsTab 的通道
+字面量 `suite_graph`→`suite`,键名 `kind` 保留(展示语义)。④
+`_recover_stuck`/队列租约面本片未动(3B 接入墙钟与执行扫描)。
+
+**停点状态。** 「head 0073」达成:执行行换形、约束族与 once-written
+触发器就位、全部读写点换新口径、存量清空有升级腿证据;下一片
+**3C**(AC-53 历史读取:execution_access 双键门 + 全读面收敛,
+不依赖 3B),随后核心包契约与 3B(认领派发恢复)。
