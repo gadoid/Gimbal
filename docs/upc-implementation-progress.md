@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-28 续(**切片 1A+1B 落档**:0071 拆表 + 确认 API 七项契约 + SubscriptionDialog(§3.28);提交 `49b575a7`,Alembic head `0071`,15432 全量 `2393 passed / 3 skipped / 0 failed` + vitest 174 文件全绿;前轮:切片 −1 落档(§3.27,冻结设计勘误 `b2a86180` 切换改停机原地升级,计划 v38 定稿);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-28 续二(**切片 1C 落档**:公共模板 fork(D8)+ Suite 订阅延期闸(D13)(§3.29);提交 `b201ed6c`,Alembic head `0071`(本片无迁移,`source_template_*` 列随 0071 已建、本片接通读写),15432 全量 `2398 passed / 3 skipped / 0 failed`;前轮:切片 1A+1B 落档(§3.28,0071 拆表 + 确认 API,`49b575a7`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1353,3 +1353,78 @@ downgrade 断言是全库 `pg_constraint` 扫(xdist 并行他 schema 同名约�
 
 **停点状态。** 订阅模型、确认与重确认就绪,Integration 的运行仍走
 旧路径(执行队列归 3A/3B);下一片 **1C**(scenario 模板 fork,D8)。
+
+## 3.29 切片 1C 落档:公共模板 fork + Suite 边界(2026-11-28 续二)
+
+计划 v38 实现阶段表第 2 行第二切片,停点「fork 可用」:提交
+`b201ed6c`(无迁移 —— `source_template_id/version` 列随 0071 已建,
+本片接通读写与启用闸,模型注释「1C 启用闸接入」就此兑现)。公共
+scenario 模板自此有了订阅正路:**源读取、目标写入和复制授权后,在
+private 或 normal 生成本地模板并确定性映射目标 Scenario 与 Scheme,
+保留公共源的标识与版本**(§11.5「模板来源与实际执行项目」/ D8);
+Integration 的 Suite 订阅启用统一延期(D13)。
+
+**fork 端点(D8)。** `POST /api/integration/tasks/{id}/fork`(JWT 面):
+源须为公共项目模板(非公共 422 `template_not_public` —— 普通项目模板
+成员直接订阅、私有模板属主自有,无需 fork);目标缺省 = 本人默认私有
+空间,显式走 `ensure_can_create_in_project` 单点(公共 422/归档 409/
+非成员 404/项目用户只读 403),即「有写入和复制权限的项目」。确定性
+映射:`scenario_store.copy_scenario` 单点深拷场景 + 数据集 + 方案
+(跨属主剥内置凭证与数据集敏感列,拍板 #5 口径;方案绑定恒剥、
+blocked 继承,§20.3);`copy_schemes` 增返回 `{源方案 id: 副本方案
+id}` 映射(`copy_scenario` 增 `scheme_map_out` 出参,既有 7 调用方
+零影响)—— 本地模板建议方案按映射重挂,源建议已失效则置空走默认
+解析,不悬空。来源快照 `source_template_id/version` 落 **fork 时刻**
+的源 `revision`,分别从源 v1、v2 fork 的 A、B 永久保留各自版本,
+源模板后续演进不追溯(验收 7 前半);本地实际派发以**本地**模板
+revision 入指纹目标身份 —— 源建议值演进不推翻 A 的确认、不暂停本地
+派发(指纹重算一致 + 手动派发实走为证;派发事实行随 3A/3B 落
+executions 后由该两片补执行侧登记)。`_tpl_out` 出参加
+`sourceTemplateId/Version`;令牌注册台账(token_id/client_ref/callback)
+不随 fork —— 注册方的集成关系不外带。
+
+**首份订阅与依赖缺失禁启用(D8)。** `_seed_owner_subscription` 泛化
+`_seed_first_subscription(db, tpl, scen, *, holder_id, strict)`,创建面
+(holder=属主,strict=False)行为不变。fork 严格腿:解析失败(缺默认/
+建议方案失效)→ `template_changed`、方案 blocked(§20.3,与订阅确认
+闸同源)→ `scheme_blocked` —— 订阅行落库但 **paused 不进调度**
+(`enabled` 保留用户开关语义,与手动暂停同口径:`enabled=False` 是
+「撤下」语义,留给模板消失路径),指纹留空(run 面按未确认口径
+409 `subscription_required`);依赖修复后经摘要重新确认恢复(重确认
+清待确认暂停,既有口径)。实现注记:严格腿的 `rollback` 过期本会话
+全部实例,`tpl.id`/prefill 快照落袋于 try 前、出参组装前 refresh
+new_tpl/user —— MissingGreenlet 三处收口(pyflakes 参数遮蔽夹具名
+的 F811 按 consent_fixes 惯例参数行 noqa,新测试文件零违规)。
+
+**Suite 边界(D13)。** `_suite_gate`:target_type=suite 的
+summary/preview/subscribe/run/fork 统一 409
+`suite_subscription_deferred`(先于公共闸 —— 套件延期是更具体的终局
+答复;此前 suite 模板订阅读到 404 `scenario_not_found`),零逐成员
+订阅列预建;承接里程碑与切片在切片 8 登记台账时指定,Suite 编排执行
+本身不受影响。既有 suite_graph 只改成员时 `suite.rev` 推进的验证腿
+补齐:composition 整体保存只换成员顺序、`PATCH members/order`
+reorder-only 两条腿断言推进(加/移/清草稿/场景删除清理腿既有用例
+已盖)。公共直订/直调度 409 文案改指 fork 正路(错误码不变,
+`public_template_subscribe_forbidden`/`_dispatch_forbidden`)。
+
+**测试与出口。** `tests/test_upc_m3_fork.py` 四用例:A/B 来源版本
+稳定 + 本地派发版本独立记录 + 公共闸回归;目标授权四腿(缺省私有/
+member 201/user 403/公共 422/非公共源 422);依赖缺失禁启用(blocked
+副本继承 → paused `scheme_blocked` 零指纹 → 修复重确认恢复)+
+Suite 409 + 零订阅行。定向回归:integration 族 + copy 消费面
+(visibility_and_copy/shares/suites_copy/promotions×2/adaptation×2)
++ precheck/c2/s21/m2b_q1/grep 守卫共 153 用例全绿。15432 真实 PG
+xdist 全量:`2398 passed / 3 skipped / 0 failed`(基线 2393 + 新增
+5);Ruff 独立 detached worktree 内容级对比**零新增**(注意:基线
+对比须在仓库内 worktree 跑 —— Temp 目录丢配置发现,first-party
+推断不同会出假阳性);契约快照与前端生成物重生
+(openapi/error-codes + openapi.ts/errorCodes.ts,含 fork 端点与
+`suite_subscription_deferred` 等五码;首次重生后两处行数微调致
+快照漂移一次,重生后 `test_api_contract` 守卫绿);
+`git diff --check` 干净。**dev 库(gimbal-pg@5432)全程未动**;
+本片无前端交付,fork 的 UI 入口(集成中心动作位)随 M4 前端片。
+
+**停点状态。** 「fork 可用」达成:订阅模型、确认与 fork 正路就绪,
+公共模板 = 纯目录面(直订/直调 409 引导 fork),Integration 的运行
+仍走旧路径(执行队列归 3A/3B);下一片 **2**(0072:订阅 ExecConfig
+绑定与版本 CAS,验收 8)。
