@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 from app.core import db as db_module
 from app.models.composer_scenario import ComposerScenario
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from tests.helpers import make_draft, mk_normal_project, register_and_login
@@ -33,13 +34,15 @@ from tests.test_scenario_composer_plate_integration import (  # noqa: F401
 )
 
 async def _subscribe(client, h, tid: int):
-    """显式订阅 —— 先取摘要回传 fingerprint(P2.2 必填,缺失 422)。"""
-    fp = (await client.get(
+    """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
+    (单次提交 DTO 与 expectedFingerprint,服务端按 DTO 重算)。"""
+    s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     return await client.post(
         f"/api/integration/tasks/{tid}/subscribe",
-        headers=h, json={"fingerprint": fp})
+        headers=h, json={"confirmation": s["confirmation"],
+                         "expectedFingerprint": s["fingerprint"]})
 
 
 
@@ -126,11 +129,11 @@ async def _user_id(username: str) -> int:
             User.username == username))).scalars().one().id
 
 
-async def _inst(tpl_id: int, holder: int) -> IntegrationTask | None:
+async def _inst(tpl_id: int, holder: int) -> IntegrationSubscription | None:
     async with db_module.SessionLocal() as db:
-        return (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id == holder))).scalar()
+        return (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl_id,
+            IntegrationSubscription.holder_id == holder))).scalar()
 
 
 async def test_fingerprint_covers_row_account_columns(client, plate_mock):
@@ -298,26 +301,33 @@ async def test_subscribe_with_stale_fingerprint_409(client, plate_mock):
                                owner="fix_e", member="fix_f")
     uid2 = await _user_id("fix_f")
 
-    fp1 = (await client.get(
+    s1 = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u2)).json()["fingerprint"]
-    # 摘要看完后主人改内容(cron 入指纹投影)
+        headers=u2)).json()
+    fp1 = s1["fingerprint"]
+    # 摘要看完后主人改模板内容(cron 是建议值,但模板 revision 随内容
+    # 触发器推进 → 目标身份投影翻转 → 旧摘要失配,0071 同律生效)
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                            json={"triggerCron": "*/7 * * * *"})
     assert r.status_code == 200, r.text
 
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u2, json={"fingerprint": fp1})
+                          headers=u2, json={
+                              "confirmation": s1["confirmation"],
+                              "expectedFingerprint": fp1})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "consent_stale"
-    assert await _inst(tid, uid2) is None   # 409 不留半确认实例行
+    assert await _inst(tid, uid2) is None   # 409 不留半确认订阅行
 
-    fp2 = (await client.get(
+    s2 = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u2)).json()["fingerprint"]
+        headers=u2)).json()
+    fp2 = s2["fingerprint"]
     assert fp2 != fp1
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u2, json={"fingerprint": fp2})
+                          headers=u2, json={
+                              "confirmation": s2["confirmation"],
+                              "expectedFingerprint": fp2})
     assert r.status_code == 200, r.text
     assert (await _inst(tid, uid2)).consent_fingerprint == fp2
 
@@ -339,11 +349,17 @@ async def test_subscribe_without_fingerprint_422(client, plate_mock):
     assert r.status_code == 201, r.text
     tid = r.json()["id"]
 
-    # 不带 body / 带空指纹 → 均为 422,实例不建立
+    # 不带 body / 缺 expectedFingerprint → 均为 422,订阅不建立
+    # (0071:单次提交 DTO 与 expectedFingerprint,两者皆必填)
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe", headers=u2)
     assert r.status_code == 422, r.text
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u2, json={"fingerprint": ""})
+                          headers=u2, json={
+                              "confirmation": (await client.get(
+                                  f"/api/integration/tasks/{tid}/"
+                                  "subscription-summary",
+                                  headers=u2)).json()["confirmation"],
+                              "expectedFingerprint": ""})
     assert r.status_code == 422, r.text
     r = await client.get(f"/api/integration/tasks/{tid}", headers=u2)
     assert r.json()["instance"] is None
@@ -360,7 +376,6 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     from app.models import (AuthAccount, Environment, Service,
                             ServiceIdentity)
     from app.models.composer_run_scheme import ComposerRunScheme
-    from app.models.integration_task import IntegrationTask
     from app.models.user import User
     from app.services import integration_runner as ir
 
@@ -427,28 +442,46 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                            json={"schemeId": "rs-cfa"})
     assert r.status_code == 200, r.text
-    sm = (await client.get(
+    # 0071(D10):模板建议不覆盖已确认订阅 —— 换注入键须**重新确认**
+    # 显式选 rs-cfa(编辑后带 DTO 重取摘要),确认后注入键随之换
+    base = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
         headers=u1)).json()
+    conf_rs = dict(base["confirmation"],
+                   schemeChoice="explicit", schemeId="rs-cfa")
+    sm = (await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=u1, json=conf_rs)).json()
     assert sm["authAliases"] == ["svc2-other"]
+    r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
+                          headers=u1, json={
+                              "confirmation": conf_rs,
+                              "expectedFingerprint": sm["fingerprint"]})
+    assert r.status_code == 200, r.text
 
     # 回默认方案;svc2 条目无账户可解 → run 暂停 missing_credential
     await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                        json={"schemeId": ""})
-    # AC-50:owner 自有实例同受指纹闸 —— 部署地址布景晚于创建面指纹
-    # (别名地址集入指纹),先重确认再验 missing_credential 腿
-    _fp = (await client.get(
+    # 0071:改建议(清除绑定)后**重新确认回 default**才生效;owner
+    # 自有订阅同受指纹闸 —— 部署地址布景晚于上一轮确认,先按新 DTO
+    # 预览取指纹再确认,验 missing_credential 腿
+    _s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u1)).json()["fingerprint"]
+        headers=u1)).json()
+    _conf = dict(_s["confirmation"], credentialSource="personal",
+                 schemeChoice="default", schemeId=None)
+    _pv = (await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=u1, json=_conf)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u1, json={"fingerprint": _fp,
-                          "credentialSource": "personal"})
+                          headers=u1, json={
+                              "confirmation": _conf,
+                              "expectedFingerprint": _pv["fingerprint"]})
     assert r.status_code == 200, r.text
     await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
     async with dbm.SessionLocal() as db:
-        inst = (await db.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid,
-            IntegrationTask.holder_id.is_not(None)))).scalar()
+        inst = (await db.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalar()
         uid = (await db.execute(_sel(User).where(
             User.username == "cfa_a"))).scalars().one().id
     assert inst.paused_reason == "missing_credential"
@@ -465,11 +498,13 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     await ir.revive_paused_instances(user_id=uid)
     # 凭证默认命中集变化(补账户)→ 指纹翻转(S5/D4:换绑 = 订阅者应
     # 知情;owner 自有实例同受闸,AC-50)→ 先重确认再验物化注入腿
-    _fp2 = (await client.get(
+    _s2 = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u1)).json()["fingerprint"]
+        headers=u1)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u1, json={"fingerprint": _fp2})
+                          headers=u1, json={
+                              "confirmation": _s2["confirmation"],
+                              "expectedFingerprint": _s2["fingerprint"]})
     assert r.status_code == 200, r.text
     captured = {}
 
@@ -549,9 +584,8 @@ async def test_prepare_infra_failure_finishes_channel(
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
     assert r.status_code == 200, r.text
     async with db_module.SessionLocal() as db:
-        inst = (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tid,
-            IntegrationTask.holder_id.is_not(None)))).scalar()
+        inst = (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalar()
     assert inst.state == "idle"            # 不再卡 running 等租约回收
     assert inst.run_status == "channel"
     assert "执行准备失败" in (inst.last_error or "")
@@ -581,17 +615,16 @@ async def test_main_session_sql_error_finishes_channel(
         "projectId": _npid, "triggerCron": "*/5 * * * *",
         "resultPolicy": "latest"})).json()["id"]
 
-    # 补丁在创建后打:_load_exec_shape 也被创建面摘要(_tpl_out_full →
+    # 补丁在创建后打:_exec_shape_of_shape 装载也被创建面摘要(_tpl_out_full →
     # auth_aliases_view)复用,打早了连任务都建不出来;此处只覆盖
     # run_instance 的主会话路径
-    monkeypatch.setattr(ir, "_load_exec_shape", _bad_sql_shape)
+    monkeypatch.setattr(ir, "_exec_shape_of_scheme", _bad_sql_shape)
 
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
     assert r.status_code == 200, r.text      # 修复前:500(兜底二次失败)
     async with db_module.SessionLocal() as db:
-        inst = (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tid,
-            IntegrationTask.holder_id.is_not(None)))).scalar()
+        inst = (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalar()
     assert inst.state == "idle"            # 不再卡 running 等租约回收
     assert inst.run_status == "channel"
     assert "执行准备失败" in (inst.last_error or "")
@@ -626,9 +659,8 @@ async def test_manual_run_passes_lease(client, plate_mock, monkeypatch):
     assert r.status_code == 200, r.text
     assert captured.get("lease") is not None
     async with db_module.SessionLocal() as db:
-        inst = (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tid,
-            IntegrationTask.holder_id.is_not(None)))).scalar()
+        inst = (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalar()
     assert ensure_aware(captured["lease"]) == ensure_aware(inst.running_since)
 
 
@@ -643,13 +675,29 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
     await _mk_scenario(client, u1, "sc-fix4", {"jira": "1.0#1"})
     tid = (await client.post("/api/integration/tasks", headers=u1,
                              json=_task_body("sc-fix4"))).json()["id"]
-    uid1 = await _user_id("fix_g")
+    _uid1 = await _user_id("fix_g")   # 建用户语义保留(uid2 对照持有)
     uid2 = await _user_id("fix_h")
-    # 公共模板自 AC-50 起无订阅面 —— 漏网路径以 legacy 行直插模拟
+    # 公共模板自 AC-50 起无订阅面 —— 漏网路径以**已确认**的 legacy 行
+    # 直插模拟(0071:补齐固化 UID 与同意指纹,模拟确认面漏网的存量,
+    # 让漏网腿撞的是转私有权闸而非内容闸)
+    from app.models.composer_run_scheme import ComposerRunScheme
+    from app.services import integration_runner as ir
+
     async with db_module.SessionLocal() as db:
-        db.add(IntegrationTask(
-            name="legacy", owner_id=uid1, template_id=tid,
-            holder_id=uid2, state="idle", enabled=True))
+        tpl = await db.get(IntegrationTask, tid)
+        scen = (await db.execute(select(ComposerScenario).where(
+            ComposerScenario.scenario_id == tpl.scenario_id))).scalar_one()
+        drow = (await db.execute(select(ComposerRunScheme).where(
+            ComposerRunScheme.scenario_id == scen.scenario_id,
+            ComposerRunScheme.is_default == True))).scalar_one()
+        sub = IntegrationSubscription(
+            template_id=tid, holder_id=uid2, state="idle", enabled=True,
+            next_run_at=ir._now(),
+            scheme_choice="default", scheme_id=drow.scheme_id,
+            scheme_uid=str(drow.scheme_uid))
+        db.add(sub)
+        await db.flush()
+        await ir.refresh_consent_fingerprint(db, tpl, scen, sub)
         await db.commit()
     inst_id = (await _inst(tid, uid2)).id
 
@@ -660,7 +708,7 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
     # 漏网路径①:转私有那一刻在跑,回 idle 后再次被认领执行
     # (HTTP 面订阅者已 404 不可见,漏网面在调度器 → 直调 run_instance)
     async with db_module.SessionLocal() as db:
-        row = await db.get(IntegrationTask, inst_id)
+        row = await db.get(IntegrationSubscription, inst_id)
         row.state = "idle"      # 模拟运行结束回 idle
         await db.commit()
     await ir.run_instance(inst_id)
@@ -670,7 +718,7 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
     # 漏网路径②:缺凭证暂停的实例,订阅者补凭证 → 复活钩子只看暂停
     # 原因拉回 idle,下拍即撞同一道闸
     async with db_module.SessionLocal() as db:
-        row = await db.get(IntegrationTask, inst_id)
+        row = await db.get(IntegrationSubscription, inst_id)
         row.state = "paused"
         row.paused_reason = "missing_credential"
         await db.commit()
@@ -682,7 +730,7 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
 
 
 async def test_save_kind_precheck_uses_catalog_cache(
-    client, plate_mock,
+    client, plate_mock,  # noqa: F811
 ):
     """P3.1:kind 预检先读目录缓存 —— 目录行 kind=integration 而
     /api/system 回 sut(若走 HTTP 会被拒),声明 integration 保存成功

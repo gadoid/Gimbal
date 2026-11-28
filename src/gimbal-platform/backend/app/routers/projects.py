@@ -435,7 +435,6 @@ async def _detail_counts(db: AsyncSession, proj: Project) -> dict:
             Suite.project_id == proj.id)),
         "taskCount": await _count(select(IntegrationTask).where(
             IntegrationTask.project_id == proj.id,
-            IntegrationTask.template_id.is_(None),
             IntegrationTask.removed_at.is_(None))),
         "pendingPromotions": await _count(select(ProjectPromotion).where(
             ProjectPromotion.project_id == proj.id,
@@ -579,8 +578,7 @@ async def list_projects(user: CurrentUser, db: DbSession) -> list[ProjectOut]:
         task_n = await _group_n(
             select(IntegrationTask.project_id, func.count())
             .where(IntegrationTask.project_id.in_(pids),
-                   IntegrationTask.template_id.is_(None),
-                   IntegrationTask.removed_at.is_(None))
+                              IntegrationTask.removed_at.is_(None))
             .group_by(IntegrationTask.project_id))
         env_ids = {p.default_environment_id for p in projs
                    if p.default_environment_id is not None}
@@ -891,8 +889,7 @@ async def delete_project(
         ).scalar_one_or_none()
     if occupied is None:
         occupied = (await db.execute(_sel(IntegrationTask.id).where(
-            IntegrationTask.project_id == project_id,
-            IntegrationTask.template_id.is_(None)).limit(1))
+            IntegrationTask.project_id == project_id).limit(1))
         ).scalar_one_or_none()
     if occupied is None:
         occupied = (await db.execute(_sel(ReportDefinitionRow.id).where(

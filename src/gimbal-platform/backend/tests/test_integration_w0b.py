@@ -9,18 +9,21 @@ from sqlalchemy import select, update as sa_update
 
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from tests.helpers import make_draft, register_and_login
 
 async def _subscribe(client, h, tid: int):
-    """显式订阅 —— 先取摘要回传 fingerprint(P2.2 必填,缺失 422)。"""
-    fp = (await client.get(
+    """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
+    (单次提交 DTO 与 expectedFingerprint,服务端按 DTO 重算)。"""
+    s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     return await client.post(
         f"/api/integration/tasks/{tid}/subscribe",
-        headers=h, json={"fingerprint": fp})
+        headers=h, json={"confirmation": s["confirmation"],
+                         "expectedFingerprint": s["fingerprint"]})
 
 
 
@@ -39,11 +42,11 @@ async def _user_id(username: str) -> int:
             User.username == username))).scalars().one().id
 
 
-async def _inst(tpl_id: int, holder: int) -> IntegrationTask | None:
+async def _inst(tpl_id: int, holder: int) -> IntegrationSubscription | None:
     async with db_module.SessionLocal() as db:
-        return (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id == holder))).scalar()
+        return (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl_id,
+            IntegrationSubscription.holder_id == holder))).scalar()
 
 
 async def _mk_task(client, h, sid: str, *, owner: str,
@@ -89,13 +92,20 @@ async def test_consumer_fields_lifecycle(client):
     assert item["instance"] is None
 
     # 本人池通道:显式 personal(普通项目模板缺省 = 项目池,S8 模板缺省)
-    fp = (await client.get(
+    _sm = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u2)).json()["fingerprint"]
+        headers=u2)).json()
+    # 0071:凭证来源是七项确认输入之一 —— 编辑后带 DTO 重取摘要
+    # (POST preview),提交时回带该次指纹;沿用未编辑摘要的指纹会
+    # consent_stale(确认的必须是看到的那份)
+    _conf = dict(_sm["confirmation"], credentialSource="personal")
+    _pv = (await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=u2, json=_conf)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
                           headers=u2,
-                          json={"fingerprint": fp,
-                                "credentialSource": "personal"})
+                          json={"confirmation": _conf,
+                                "expectedFingerprint": _pv["fingerprint"]})
     assert r.status_code == 200, r.text
     item = await _item(client, u2, tid)
     assert item["subscribed"] is True
@@ -150,8 +160,8 @@ async def test_pause_resume_and_revive_scope(client):
     # 展示,评审 2026-11-05 收敛检查);凭证复活钩子不覆盖 manual
     stale = await _inst(tid, uid2)
     async with db_module.SessionLocal() as db:
-        await db.execute(sa_update(IntegrationTask).where(
-            IntegrationTask.id == stale.id).values(
+        await db.execute(sa_update(IntegrationSubscription).where(
+            IntegrationSubscription.id == stale.id).values(
                 last_error="上一轮运行失败:boom"))
         await db.commit()
     r = await client.post(
@@ -206,13 +216,13 @@ async def test_fail_streak_auto_pause_and_resume(client):
 
     async def set_streak(n: int):
         async with db_module.SessionLocal() as s:
-            row = await s.get(IntegrationTask, inst_id)
+            row = await s.get(IntegrationSubscription, inst_id)
             row.fail_streak = n
             await s.commit()
 
     async def run_fail():
         async with db_module.SessionLocal() as s:
-            await ir._finish(s, await s.get(IntegrationTask, inst_id),
+            await ir._finish(s, await s.get(IntegrationSubscription, inst_id),
                              await s.get(IntegrationTask, tid),
                              "transport", "网络连不通")
 
@@ -265,11 +275,11 @@ async def test_fail_streak_notifies_holder_only(client):
     inst_id = (await _inst(tid, uid2)).id
 
     async with db_module.SessionLocal() as s:
-        row = await s.get(IntegrationTask, inst_id)
+        row = await s.get(IntegrationSubscription, inst_id)
         row.fail_streak = ir.FAIL_STREAK_NOTIFY - 1
         await s.commit()
     async with db_module.SessionLocal() as s:
-        await ir._finish(s, await s.get(IntegrationTask, inst_id),
+        await ir._finish(s, await s.get(IntegrationSubscription, inst_id),
                          await s.get(IntegrationTask, tid),
                          "transport", "secret-host 连不通")
 

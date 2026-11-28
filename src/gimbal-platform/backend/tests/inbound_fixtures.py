@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 
@@ -13,6 +13,7 @@ from app.core import db as db_module
 from app.core.security import hash_password
 from app.models import Execution, User
 from app.models.access_token import AccessToken, AccessTokenScope
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.service_identity import ServiceIdentity
 from app.models.webhook_delivery import WebhookDelivery
@@ -121,7 +122,7 @@ async def mk_token(
 ) -> "tuple[int, str]":
     """直插一张令牌 + 范围行,返回 (id, 明文)。"""
     plaintext = at_svc.generate_plaintext()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if user_id is None:
         raise ValueError("token needs user_id (authz C1:platform 夹具退役)")
     async with db_module.SessionLocal() as s:
@@ -197,10 +198,12 @@ async def mk_task_pair(*, name="w-task", token_id=None,
                               project_id=tpl_project_id)
         s.add(tpl)
         await s.flush()
-        inst = IntegrationTask(
-            name=name, owner_id=owner_id, template_id=tpl.id,
-            holder_id=holder, state="running",
-            running_since=datetime.now(timezone.utc))
+        # 0071:种子行按「已确认」形态 —— raw 无方案(跳过 UID 闸,
+        # 令牌复核等后续闸面可直接驱动);指纹非空(认领面要求)
+        inst = IntegrationSubscription(
+            template_id=tpl.id, holder_id=holder, state="running",
+            running_since=datetime.now(UTC),
+            scheme_choice="raw", consent_fingerprint="seeded-fp")
         s.add(inst)
         await s.commit()
         return tpl.id, inst.id, owner_id

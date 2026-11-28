@@ -7,6 +7,9 @@ import sqlalchemy as sa
 
 from app.core import db as db_module
 from app.models.integration_task import IntegrationTask
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.user import User
 from app.services import access_token as at_svc
 
@@ -71,7 +74,7 @@ class TestChangePassword:
         await client.post("/api/auth/change-password", headers=h, json={
             "old_password": "pw123456", "new_password": "newpw12345"})
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.paused_reason == "token_invalidated"
         # 重新登录(旧密码已换)+ 重新生成 → 自动恢复
         login = await client.post("/api/auth/login", json={
@@ -81,7 +84,7 @@ class TestChangePassword:
                               headers=h2)
         assert r.status_code == 200
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "idle"
 
 
@@ -182,8 +185,8 @@ class TestDeleteUserDisposal:
             assert tpl.token_id is None
             # 原属主注册方实例已删(受让人启动时自建)
             n = (await s.execute(sa.select(sa.func.count()).select_from(
-                IntegrationTask).where(
-                    IntegrationTask.template_id == tpl_id))).scalar_one()
+                IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tpl_id))).scalar_one()
             assert n == 0
     async def test_publicize_personal_task_template_deleted(self, client):
         """publicize 个人模式模板:模板连同全部实例删除(方案 §3.6;
@@ -214,8 +217,8 @@ class TestDeleteUserDisposal:
         async with db_module.SessionLocal() as s:
             assert await s.get(IntegrationTask, tpl_id) is None
             n = (await s.execute(sa.select(sa.func.count()).select_from(
-                IntegrationTask).where(
-                    IntegrationTask.template_id == tpl_id))).scalar_one()
+                IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tpl_id))).scalar_one()
             assert n == 0
 
     async def test_purge_deletes_tasks(self, client):

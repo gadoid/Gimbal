@@ -253,13 +253,15 @@ async def test_integration_run_blocked_scheme_channel_finish(
     async with db_module.SessionLocal() as s:
         tpl = (await s.execute(select(IntegrationTask).where(
             IntegrationTask.id == tid))).scalar_one()
-        inst = await ir.ensure_instance(tpl, holder_id=tpl.owner_id)
-        await ir.run_instance(inst.id)
-        inst = await s.get(IntegrationTask, inst.id)
+        sub = await ir.get_subscription(s, tpl.id, tpl.owner_id)
+        assert sub is not None, "owner 订阅由创建面播种"
+        await ir.run_instance(sub.id)
+        # run_instance 在独立会话回写 —— 刷新身份映射里的旧对象
+        await s.refresh(sub)
         n_exec = (await s.execute(select(func.count()).select_from(
             Execution))).scalar_one()
-    assert inst.state == "paused"
-    assert inst.paused_reason == "scheme_blocked"
+    assert sub.state == "paused"
+    assert sub.paused_reason == "scheme_blocked"
     assert n_exec == 0, "blocked 方案不得派发(零外部派发)"
 
 
@@ -374,11 +376,13 @@ async def test_integration_subscribe_blocked_default_scheme_rejected(
             ComposerRunScheme.scenario_id == sid,
             ComposerRunScheme.is_default == True))).scalar_one()  # noqa: E712
     await _block(drow.scheme_id, uid)
-    fp = (await client.get(
+    _sm = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=h, json={"fingerprint": fp})
+                          headers=h, json={
+                              "confirmation": _sm["confirmation"],
+                              "expectedFingerprint": _sm["fingerprint"]})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "scheme_repair_required"
 
@@ -447,11 +451,13 @@ async def test_integration_resume_blocked_scheme_rejected(client: AsyncClient):
     tid = (await client.post("/api/integration/tasks", headers=h,
                              json=_task_body(sid, identityMode="personal"))).json()["id"]
     # 先订阅(方案 ready)→ 手动暂停(可恢复类)→ 方案转 blocked → 恢复 409
-    fp = (await client.get(
+    _sm = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=h, json={"fingerprint": fp})
+                          headers=h, json={
+                              "confirmation": _sm["confirmation"],
+                              "expectedFingerprint": _sm["fingerprint"]})
     assert r.status_code in (200, 201), r.text
     async with db_module.SessionLocal() as s:
         drow = (await s.execute(select(ComposerRunScheme).where(

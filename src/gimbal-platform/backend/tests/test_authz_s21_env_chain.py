@@ -359,14 +359,24 @@ async def test_template_env_by_identity_and_fingerprint_tracks(
         # 身份位胜出(dev),项目默认(sit)不抢 —— 模板不吃任何个人维度
         assert env == EnvChoice(dev, "identity")
 
-        fp1 = await integration_runner.consent_fingerprint_now(s, tpl, scen)
+        # 0071 确认契约:指纹 = shape(装载行)→ confirmation_fingerprint;
+        # schemeChoice=raw 不依赖场景默认方案
+        shape = await integration_runner.resolve_confirmation_shape(
+            s, tpl, scen, {"schemeChoice": "raw"})
+        fp1 = await integration_runner.confirmation_fingerprint(
+            s, tpl, scen, shape)
         row = await s.get(Deployment, dep_id)
         row.base_url = "http://dep-fp-v2"
         await s.commit()
-        fp2 = await integration_runner.consent_fingerprint_now(s, tpl, scen)
+        shape = await integration_runner.resolve_confirmation_shape(
+            s, tpl, scen, {"schemeChoice": "raw"})
+        fp2 = await integration_runner.confirmation_fingerprint(
+            s, tpl, scen, shape)
         assert fp1 != fp2                         # 部署地址变 → 指纹变
         row = await s.get(Deployment, dep_id)
         row.base_url = "http://dep-fp"
         await s.commit()
-        assert await integration_runner.consent_fingerprint_now(
-            s, tpl, scen) == fp1                  # 确定性
+        shape = await integration_runner.resolve_confirmation_shape(
+            s, tpl, scen, {"schemeChoice": "raw"})
+        assert await integration_runner.confirmation_fingerprint(
+            s, tpl, scen, shape) == fp1           # 确定性

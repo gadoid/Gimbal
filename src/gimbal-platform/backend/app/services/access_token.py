@@ -22,7 +22,7 @@ import hashlib
 import ipaddress
 import secrets
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 from loguru import logger
@@ -85,7 +85,7 @@ LEGACY_TOKEN_MESSAGE = (
 
 
 def now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class TokenAuthError(Exception):
@@ -602,54 +602,55 @@ async def host_is_private(host: str) -> bool:
 # ── 令牌 → 任务的暂停 / 恢复联动(§3.3/§3.4)────────────────────
 
 
-def remap_detach_pause(inst, message: str) -> None:
-    """§3.6 实例暂停规则(单一实现;解绑 D26 与删除用户处置共用):
+def remap_detach_pause(sub, message: str) -> None:
+    """§3.6 订阅暂停规则(单一实现;解绑 D26 与删除用户处置共用;
+    0071 起作用对象是订阅行):
 
     未暂停的置 manual;成因依赖令牌的暂停(``token_*`` 与
     ``resource_not_allowed`` —— 后者的作用条件就是 ``tpl.token_id``
     非空)改为 manual(token_id 已置空,成因不再成立);其余已暂停
     原因(scope_denied 等)原样保留,不用 manual 覆盖掉真实成因。
     """
-    if inst.state != "paused":
-        inst.state = "paused"
-        inst.paused_reason = "manual"
-        inst.last_error = message
-        inst.running_since = None
-    elif inst.paused_reason.startswith("token_") \
-            or inst.paused_reason == PAUSE_RESOURCE_NOT_ALLOWED:
-        inst.paused_reason = "manual"
-        inst.last_error = message
+    if sub.state != "paused":
+        sub.state = "paused"
+        sub.paused_reason = "manual"
+        sub.last_error = message
+        sub.running_since = None
+    elif sub.paused_reason.startswith("token_") \
+            or sub.paused_reason == PAUSE_RESOURCE_NOT_ALLOWED:
+        sub.paused_reason = "manual"
+        sub.last_error = message
 
 
 async def token_task_instances(
     db: AsyncSession, tok: AccessToken,
 ) -> "list[tuple[object, object]]":
-    """该令牌注册方自己的实例(#1–#4/#6 作用域,§3.3):holder = 模板
-    属主(= 令牌属主)的实例。订阅者实例不在列。
+    """该令牌注册方自己的订阅(#1–#4/#6 作用域,§3.3):holder = 模板
+    属主(= 令牌属主)的订阅。其他订阅者不在列。
     """
+    from ..models.integration_subscription import IntegrationSubscription
     from ..models.integration_task import IntegrationTask
 
     tpls = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id.is_(None),
         IntegrationTask.removed_at.is_(None),
         IntegrationTask.token_id == tok.id))).scalars().all()
     out: list[tuple[object, object]] = []
     for tpl in tpls:
-        inst = (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl.id,
-            IntegrationTask.holder_id == tpl.owner_id))).scalar()
-        if inst is not None:
-            out.append((tpl, inst))
+        sub = (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl.id,
+            IntegrationSubscription.holder_id == tpl.owner_id))).scalar()
+        if sub is not None:
+            out.append((tpl, sub))
     return out
 
 
 async def pause_token_instances(
     db: AsyncSession, tok: AccessToken, paused_reason: str, message: str,
 ) -> list[dict]:
-    """令牌失效/吊销/停用 → 暂停注册方实例 + ``integration.paused``
+    """令牌失效/吊销/停用 → 暂停注册方订阅 + ``integration.paused``
     回调 + 通知(点对点发令牌属主)。
 
-    已暂停的实例不动(不覆盖真实成因)。调用方负责 commit。
+    已暂停的订阅不动(不覆盖真实成因)。调用方负责 commit。
     """
     from ..core.timeutil import iso_utc_z
     from ..services.webhook_outbox import enqueue_integration_event
@@ -657,16 +658,16 @@ async def pause_token_instances(
     pairs = await token_task_instances(db, tok)
     names: list[dict] = []
     now = now_utc()
-    for tpl, inst in pairs:
-        if inst.state == "paused":
+    for tpl, sub in pairs:
+        if sub.state == "paused":
             continue
-        inst.state = "paused"
-        inst.paused_reason = paused_reason
-        inst.last_error = message[:500]
-        inst.running_since = None
+        sub.state = "paused"
+        sub.paused_reason = paused_reason
+        sub.last_error = message[:500]
+        sub.running_since = None
         try:
             await enqueue_integration_event(
-                db, tpl, inst, event_type="integration.paused",
+                db, tpl, sub, event_type="integration.paused",
                 fields={"reason": paused_reason, "message": message[:500],
                         "at": iso_utc_z(now)})
         except Exception as e:  # noqa: BLE001 — 回调构造失败不拦暂停(S4)
@@ -695,7 +696,7 @@ async def pause_token_instances(
 
 async def revive_token_tasks(db: AsyncSession, tok: AccessToken) -> None:
     """续期/重新生成 → 该令牌注册的 token_expired / token_invalidated
-    暂停实例自动恢复(§3.3 自动恢复,复活钩子同一机制)。best-effort。"""
+    暂停订阅自动恢复(§3.3 自动恢复,复活钩子同一机制)。best-effort。"""
     from ..services import integration_runner
 
     try:

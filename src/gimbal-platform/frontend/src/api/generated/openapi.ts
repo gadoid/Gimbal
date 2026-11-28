@@ -1427,6 +1427,20 @@ export interface RunScheme {
   serviceBindings?: Record<string, ServiceBinding>
 }
 
+// 方案读面响应模型(0071:从通用 object 改为带字段;payload
+// 投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的
+// 唯一键(§11.5)。
+export interface RunSchemeOut {
+  accountComboId?: number | null
+  isDefault: boolean
+  name: unknown
+  repairReason?: unknown | null
+  repairStatus: unknown
+  revision: number
+  schemeId: unknown
+  schemeUid: unknown
+}
+
 // RS4a 保存检查入参（§5.6）。
 export interface SaveCheckIn {
   scenarioId: unknown
@@ -1735,12 +1749,12 @@ export interface SubmitIn {
   targetRevision: unknown
 }
 
-// P2.2:订阅回传摘要里的 fingerprint —— 确认的必须是订阅者看到
-// 的那份内容;与当前计算值不一致 409,前端重拉摘要后再确认。
-// **必填**。
+// 确认提交(0071):单次提交确认 DTO 与 ``expectedFingerprint``
+// —— 服务端按 DTO 重算指纹,失配 409(摘要之后内容又变,不得沿用
+// 旧摘要确认;并发修改 state_mapping 同律)。
 export interface SubscribeIn {
-  credentialSource?: "personal" | "project" | null
-  fingerprint: unknown
+  confirmation: SubscriptionConfirmation
+  expectedFingerprint: unknown
 }
 
 export interface SubscribeRule {
@@ -1748,6 +1762,22 @@ export interface SubscribeRule {
   logs?: LogSelector | null
   sink: unknown
   where?: Record<string, unknown>
+}
+
+// 统一确认 DTO(D7,计划 1A+1B):七项确认输入。映射键序由服务端
+// canonical JSON 兜底(「映射按规范排序」)。schemeChoice 为 default、
+// explicit(带 schemeId)或 raw;schemeId 只用于请求寻址 —— 服务端
+// 在确认时解析出方案行并固化不可变 scheme_uid(default 必须解析到
+// 唯一合法默认,raw 无 UID;冻结设计「无唯一合法默认时禁止选第一条」)。
+export interface SubscriptionConfirmation {
+  credentialSource?: "personal" | "project" | null
+  outputMapping?: Record<string, unknown>
+  resultPolicy?: unknown
+  schemeChoice?: "default" | "explicit" | "raw"
+  schemeId?: unknown | null
+  stateMapping?: Record<string, unknown>
+  targetSystem?: unknown
+  triggerCron: unknown
 }
 
 // 整体保存(重构方案 PUT /suites/{id}/composition):模式、成员

@@ -282,6 +282,13 @@ async def _ensure_pool_schema() -> None:
             # UPC M1:容器不变量触发器同单源补挂(0067 挂迁移链)
             for stmt in PROJECT_CONTAINER_DDL:
                 await conn.execute(text(stmt))
+            # 0071:模板内容版本触发器同单源补挂(同意指纹的目标身份
+            # 取 revision —— 测试库必须有与生产一致的推进行为)
+            from app.models.integration_task import (
+                INTEGRATION_TEMPLATE_REVISION_DDL,
+            )
+            for stmt in INTEGRATION_TEMPLATE_REVISION_DDL:
+                await conn.execute(text(stmt))
     finally:
         await build.dispose()
     _pool_built = True

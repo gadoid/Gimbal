@@ -21,6 +21,8 @@ from .deployment import Deployment
 # create_all 看不到该表时由迁移用 sa.JSON 兜底建列,PG 上落成
 # json(模型口径 JsonVar=jsonb)。
 from .integration_task import IntegrationTask
+# 0071 拆表:订阅侧(七项确认输入 + 同意事实 + 调度状态)
+from .integration_subscription import IntegrationSubscription
 # 权限域新表
 from .permission import AuditLog, Notification, UserPref, UserStar
 # 场景域事件日志(时间线唯一数据源)
@@ -67,6 +69,7 @@ __all__ = [
     "CarryServiceBinding",
     "BoardCard",
     "IntegrationTask",
+    "IntegrationSubscription",
     "AuditLog",
     "Notification",
     "ActivityEvent",

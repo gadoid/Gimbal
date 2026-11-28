@@ -32,6 +32,7 @@ from ..models.composer_run_scheme import ComposerRunScheme
 from ..models.composer_scenario import ComposerScenario
 from ._error_mapping import not_found_404
 from ..schemas.scenario_composer import RunScheme
+
 from ..services import (account_combo, scenario_store, scheme_repair,
                         scheme_store)
 
@@ -83,7 +84,24 @@ def _combo_binding_error(e: account_combo.ComboError) -> HTTPException:
         "code": e.code, "message": e.message, **e.detail})
 
 
-@router.get("/{scenario_id}/run-schemes")
+class RunSchemeOut(BaseModel):
+    """方案读面响应模型(0071:从通用 object 改为带字段;payload
+    投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的
+    唯一键(§11.5)。"""
+    model_config = ConfigDict(extra="allow")
+
+    schemeUid: str
+    schemeId: str
+    name: str
+    isDefault: bool
+    accountComboId: int | None = None
+    repairStatus: str
+    repairReason: str | None = None
+    revision: int
+
+
+@router.get("/{scenario_id}/run-schemes",
+            response_model=list[RunSchemeOut])
 async def list_run_schemes(
     user: CurrentUser, db: DbSession, scenario_id: str,
 ) -> list[dict]:
@@ -112,7 +130,8 @@ def _wire(s, reasons: dict[str, str | None]) -> dict:
     return wire
 
 
-@router.post("/{scenario_id}/run-schemes", status_code=201)
+@router.post("/{scenario_id}/run-schemes", status_code=201,
+             response_model=RunSchemeOut)
 async def create_run_scheme(
     user: CurrentUser, db: DbSession, scenario_id: str, body: RunScheme,
 ) -> dict:
@@ -136,7 +155,8 @@ async def create_run_scheme(
         raise
 
 
-@router.put("/{scenario_id}/run-schemes/{scheme_id}")
+@router.put("/{scenario_id}/run-schemes/{scheme_id}",
+            response_model=RunSchemeOut)
 async def update_run_scheme(
     user: CurrentUser, db: DbSession, scenario_id: str, scheme_id: str,
     body: RunScheme,
@@ -256,7 +276,8 @@ async def _audit_repair(db, user, action: str, scheme_id: str,
         detail={"project_id": project_id})
 
 
-@router.post("/{scenario_id}/run-schemes/{scheme_id}/rebind-combo")
+@router.post("/{scenario_id}/run-schemes/{scheme_id}/rebind-combo",
+             response_model=RunSchemeOut)
 async def rebind_combo(
     user: CurrentUser, db: DbSession, scenario_id: str, scheme_id: str,
     body: RebindComboIn,
@@ -275,7 +296,8 @@ async def rebind_combo(
     return _wire(scheme, reasons)
 
 
-@router.post("/{scenario_id}/run-schemes/{scheme_id}/confirm-no-combo")
+@router.post("/{scenario_id}/run-schemes/{scheme_id}/confirm-no-combo",
+             response_model=RunSchemeOut)
 async def confirm_no_combo(
     user: CurrentUser, db: DbSession, scenario_id: str, scheme_id: str,
     body: ConfirmNoComboIn,

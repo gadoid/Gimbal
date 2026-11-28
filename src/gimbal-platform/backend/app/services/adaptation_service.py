@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -81,7 +81,7 @@ async def _plate_full_endpoint(endpoint_id: str) -> dict | None:
 
 def _utcnow() -> datetime:
     """naive-UTC(SQLite CURRENT_TIMESTAMP 亦为 UTC)。"""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 # ─── 检测:目录 diff(spec §5.1)─────────────────────────────────
@@ -1548,7 +1548,7 @@ async def _check_payload(
     )).scalars().all()
     for t in tasks:
         entry = {"type": "integration", "id": t.id, "name": t.name,
-                 "owner_id": t.holder_id or t.owner_id}
+                 "owner_id": t.owner_id}
         (refs_own if entry["owner_id"] == owner_id
          else refs_others).append(entry)
 

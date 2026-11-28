@@ -13,6 +13,9 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.core import db as db_module
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.integration_task import IntegrationTask
 from app.models.project import Project, ProjectMember
 from app.models.user import User
@@ -64,11 +67,11 @@ async def _mk_project_tpl(
     return owner_h, pid, r.json()["id"]
 
 
-async def _inst(tpl_id: int, holder: int) -> IntegrationTask | None:
+async def _inst(tpl_id: int, holder: int) -> IntegrationSubscription | None:
     async with db_module.SessionLocal() as db:
-        return (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id == holder))).scalar()
+        return (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl_id,
+            IntegrationSubscription.holder_id == holder))).scalar()
 
 
 async def test_removed_owner_patch_delete_404(client, plate_mock):
@@ -115,7 +118,7 @@ async def test_removed_owner_instance_gated_on_claim(client, plate_mock):
     # 闸必须独立于钩子兜死(与 test_made_private_gate_covers_leak_paths
     # 同法:直调 run_instance 绕过 HTTP 面)
     async with db_module.SessionLocal() as db:
-        row = await db.get(IntegrationTask, inst_id)
+        row = await db.get(IntegrationSubscription, inst_id)
         row.state = "idle"
         await db.commit()
     await ir.run_instance(inst_id)
@@ -171,17 +174,17 @@ async def test_instance_cred_project_id_requires_membership(
     uid = await _user_id("om_own4")
     async with db_module.SessionLocal() as db:
         tpl = await db.get(IntegrationTask, tid)
-        inst = await db.get(IntegrationTask, (await _inst(tid, uid)).id)
-        inst.credential_source = "project"
+        sub = await db.get(IntegrationSubscription, (await _inst(tid, uid)).id)
+        sub.credential_source = "project"
         await db.commit()
         # 成员内 → 项目池
-        assert await instance_cred_project_id(db, inst, tpl) == pid
+        assert await instance_cred_project_id(db, sub, tpl) == pid
     # 移出后 → None(不吃项目池;执行闸通常先拦,这是闸序外兜底)
     await client.delete(f"/api/projects/{pid}/members/{uid}",
                         headers=admin_h)
     async with db_module.SessionLocal() as db:
         tpl = await db.get(IntegrationTask, tid)
-        inst = await db.get(IntegrationTask, (await _inst(tid, uid)).id)
-        inst.state = "idle"   # 凭证闸与暂停态无关,直判
+        sub = await db.get(IntegrationSubscription, (await _inst(tid, uid)).id)
+        sub.state = "idle"   # 凭证闸与暂停态无关,直判
         await db.commit()
-        assert await instance_cred_project_id(db, inst, tpl) is None
+        assert await instance_cred_project_id(db, sub, tpl) is None

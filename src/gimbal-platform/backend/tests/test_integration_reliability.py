@@ -7,9 +7,12 @@ S2:投递三段式 —— 短事务领取(投递租约)+ 令牌分组并发发�
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.core import db as db_module
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.integration_task import IntegrationTask
 from app.models.webhook_delivery import WebhookDelivery
 from app.services import integration_runner as ir
@@ -28,13 +31,13 @@ class TestS3RecoverStuck:
         """同批两行:第一行收口中途抛异常(模拟 rollback)→ 第二行照常
         回收。旧实现共用会话时第一行的异常/回滚会波及第二行。"""
         await _seed_alias()
-        old = datetime.now(timezone.utc) - timedelta(
+        old = datetime.now(UTC) - timedelta(
             seconds=ir.RUN_LEASE_SECONDS + 60)
         ids = []
         for name in ("s3-a", "s3-b"):
             tpl_id, inst_id, _owner = await _mk_pair(name=name)
             async with db_module.SessionLocal() as s:
-                inst = await s.get(IntegrationTask, inst_id)
+                inst = await s.get(IntegrationSubscription, inst_id)
                 inst.running_since = old
                 await s.commit()
             ids.append(inst_id)
@@ -52,27 +55,27 @@ class TestS3RecoverStuck:
             n = await ir._recover_stuck(db)
         assert n == 1                     # 只有第二行成功
         async with db_module.SessionLocal() as s:
-            first = await s.get(IntegrationTask, ids[0])
-            second = await s.get(IntegrationTask, ids[1])
+            first = await s.get(IntegrationSubscription, ids[0])
+            second = await s.get(IntegrationSubscription, ids[1])
             assert first.state == "running"   # 第一行保持原状(独立事务)
             assert second.state == "idle"     # 第二行照常回收
             assert second.run_status == "timeout"
 
     async def test_template_removed_row_commits_independently(self, client):
-        old = datetime.now(timezone.utc) - timedelta(
+        old = datetime.now(UTC) - timedelta(
             seconds=ir.RUN_LEASE_SECONDS + 60)
         tpl_id, inst_id, _owner = await _mk_pair(name="s3-c")
         async with db_module.SessionLocal() as s:
             tpl = await s.get(IntegrationTask, tpl_id)
-            tpl.removed_at = datetime.now(timezone.utc)
-            inst = await s.get(IntegrationTask, inst_id)
+            tpl.removed_at = datetime.now(UTC)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.running_since = old
             await s.commit()
         async with db_module.SessionLocal() as db:
             n = await ir._recover_stuck(db)
         assert n == 1
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "idle"
             assert inst.run_status == "timeout"
 
@@ -181,7 +184,7 @@ class TestS2DeliveryLoop:
         # 租约到期 → 重新领取
         async with db_module.SessionLocal() as s:
             row = await s.get(WebhookDelivery, row_id)
-            row.next_retry_at = datetime.now(timezone.utc) - timedelta(
+            row.next_retry_at = datetime.now(UTC) - timedelta(
                 seconds=1)
             await s.commit()
         assert len(await wo._claim(db_module.SessionLocal)) == 1

@@ -440,7 +440,7 @@ async def reset_password(
     # ③ token_version + 1(旧 JWT access/refresh 整体失效)。
     # 临时密码仍返回给管理员一次(R8 定死:当前没有其他通道交给用户,
     # 方案接受「能接管、做不到悄悄接管」——审计 + 通知 + 强制改密在)。
-    from datetime import datetime, timezone as _tz
+    from datetime import UTC, datetime
 
     from sqlalchemy import update as _sa_update
 
@@ -453,7 +453,7 @@ async def reset_password(
         AccessToken.kind == at_svc.PERSONAL_KIND,
         AccessToken.revoked_at.is_(None),
         AccessToken.invalidated_at.is_(None),
-    ).values(invalidated_at=datetime.now(_tz.utc),
+    ).values(invalidated_at=datetime.now(UTC),
              invalidated_reason=at_svc.REASON_PASSWORD)
         .returning(AccessToken.id))
     hit_ids = list(res.scalars().all())
@@ -780,7 +780,6 @@ async def delete_user(
         from ..models.integration_task import IntegrationTask as _IT
 
         _refs = (await db.execute(select(_IT).where(
-            _IT.template_id.is_(None),
             _IT.removed_at.is_(None),
             _IT.is_platform_template.is_(True),
             _IT.scenario_id.in_(scenario_ids)))
@@ -901,6 +900,7 @@ async def delete_user(
     # owner_id/holder_id 外键无 ON DELETE —— 删除任何拥有模板或实例的
     # 用户都会违反外键而失败。处置沿用三选一,受让人沿用同一 transferee。
     from ..models.access_token import AccessToken
+    from ..models.integration_subscription import IntegrationSubscription
     from ..models.integration_task import IntegrationTask
     from ..services.webhook_outbox import fail_pending_of_token
 
@@ -914,7 +914,6 @@ async def delete_user(
         sa_delete(AccessToken).where(AccessToken.user_id == user_id))
 
     own_tpls = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id.is_(None),
         IntegrationTask.removed_at.is_(None),
         IntegrationTask.owner_id == user_id))).scalars().all()
     disposed_tasks: list[tuple[IntegrationTask, str]] = []
@@ -936,9 +935,9 @@ async def delete_user(
             if tpl.project_id in priv_ids:
                 tpl.project_id = transfee_space_id
             tpl.token_id = None
-            await db.execute(sa_delete(IntegrationTask).where(
-                IntegrationTask.template_id == tpl.id,
-                IntegrationTask.holder_id == user_id))
+            await db.execute(sa_delete(IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tpl.id,
+                IntegrationSubscription.holder_id == user_id))
             disposed_tasks.append((tpl, "transfer"))
         elif disposal == "publicize":
             # UPC §13:普通项目模板是项目资产,不删 —— 审计位接管
@@ -948,15 +947,15 @@ async def delete_user(
                     and tpl.project_id != _pub_pid):
                 tpl.owner_id = caller.id
                 tpl.token_id = None
-                await db.execute(sa_delete(IntegrationTask).where(
-                    IntegrationTask.template_id == tpl.id,
-                    IntegrationTask.holder_id == user_id))
+                await db.execute(sa_delete(IntegrationSubscription).where(
+                    IntegrationSubscription.template_id == tpl.id,
+                    IntegrationSubscription.holder_id == user_id))
                 disposed_tasks.append((tpl, "transfer"))
                 continue
-            holders = (await db.execute(select(IntegrationTask.holder_id).where(
-                IntegrationTask.template_id == tpl.id,
-                IntegrationTask.holder_id.is_not(None),
-                IntegrationTask.holder_id != user_id))).scalars().all()
+            holders = (await db.execute(
+                select(IntegrationSubscription.holder_id).where(
+                    IntegrationSubscription.template_id == tpl.id,
+                    IntegrationSubscription.holder_id != user_id))).scalars().all()
             for uid in holders:
                 try:
                     # commit=False(评审三轮 R3-1):处置内通知并入最终
@@ -977,8 +976,8 @@ async def delete_user(
                     # 通知失败按非 DB 错误吞掉继续;若确为 DB 级错误,
                     # 事务已中止,后续语句自然失败 → 整端点 500、零提交
                     # (连贯 fail-closed,无半处置残留)。
-            await db.execute(sa_delete(IntegrationTask).where(
-                IntegrationTask.template_id == tpl.id))
+            await db.execute(sa_delete(IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tpl.id))
             # 模板行本身也删(方案 §3.6:漏删会
             # 被下方 owner_id 统一更新挂到 __platform__ 名下,留下
             # 属主为系统用户的僵尸模板)
@@ -992,21 +991,21 @@ async def delete_user(
                     and tpl.project_id != _pub_pid):
                 tpl.owner_id = caller.id
                 tpl.token_id = None
-                await db.execute(sa_delete(IntegrationTask).where(
-                    IntegrationTask.template_id == tpl.id,
-                    IntegrationTask.holder_id == user_id))
+                await db.execute(sa_delete(IntegrationSubscription).where(
+                    IntegrationSubscription.template_id == tpl.id,
+                    IntegrationSubscription.holder_id == user_id))
                 disposed_tasks.append((tpl, "transfer"))
                 continue
-            await db.execute(sa_delete(IntegrationTask).where(
-                IntegrationTask.template_id == tpl.id))
+            await db.execute(sa_delete(IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tpl.id))
             await db.delete(tpl)
             disposed_tasks.append((tpl, "purge"))
 
     # 软删模板**直接删除** —— 不兜底挂到 __platform__
     #(挂靠行会污染平台模板的属主判定;平台模板改 is_platform_template
-    # 显式标记,0040 已迁移存量)。连带其实例行(卡片本就「已移除」)。
-    await db.execute(sa_delete(IntegrationTask).where(
-        IntegrationTask.template_id.in_(select(IntegrationTask.id).where(
+    # 显式标记,0040 已迁移存量)。连带其订阅行(卡片本就「已移除」)。
+    await db.execute(sa_delete(IntegrationSubscription).where(
+        IntegrationSubscription.template_id.in_(select(IntegrationTask.id).where(
             IntegrationTask.owner_id == user_id,
             IntegrationTask.removed_at.is_not(None)))))
     await db.execute(sa_delete(IntegrationTask).where(
@@ -1021,10 +1020,9 @@ async def delete_user(
             IntegrationTask.owner_id == user_id,
         ).values(owner_id=new_owner_id))
 
-    # 该用户持有的订阅者实例:三种处置一律删除
-    await db.execute(sa_delete(IntegrationTask).where(
-        IntegrationTask.template_id.is_not(None),
-        IntegrationTask.holder_id == user_id))
+    # 该用户持有的订阅行:三种处置一律删除
+    await db.execute(sa_delete(IntegrationSubscription).where(
+        IntegrationSubscription.holder_id == user_id))
 
     # 通用约束:凡是会删除场景或 suite 的处置,同时删除引用它们的模板
     # (publicize 场景转公共不删;suite 删除发生在 publicize/purge 两处置,
@@ -1042,12 +1040,11 @@ async def delete_user(
         if cond is not None:
             # publicize 上面已删全部本用户模板;suite/场景引用的模板兜底删
             dangling = (await db.execute(select(IntegrationTask).where(
-                IntegrationTask.template_id.is_(None),
                 IntegrationTask.removed_at.is_(None),
                 cond))).scalars().all()
             for tpl in dangling:
-                await db.execute(sa_delete(IntegrationTask).where(
-                    IntegrationTask.template_id == tpl.id))
+                await db.execute(sa_delete(IntegrationSubscription).where(
+                    IntegrationSubscription.template_id == tpl.id))
                 await db.delete(tpl)
 
     for tpl, how in disposed_tasks:

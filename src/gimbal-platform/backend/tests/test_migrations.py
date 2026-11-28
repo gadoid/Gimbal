@@ -109,6 +109,62 @@ def _add_legacy_alias_columns(eng) -> None:
             "REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED")
 
 
+def _add_legacy_integration_tier(eng) -> None:
+    """0071 拆表后的链兼容:补回拆表前两层形态的实例层列
+    (integration_tasks)与投递关联旧列(webhook_deliveries.instance_
+    id),供 ≤0070 时代的迁移语句(0030/0036–0041 等)按旧形态重放;
+    0071 链腿按存在性守卫照常拆形(清空实例行 → 删列 → 换绑投递 FK)。
+    仅测试造形用(与 _create_retired_tables 同纪律)。"""
+    with eng.begin() as conn:
+        conn.exec_driver_sql(
+            "ALTER TABLE integration_tasks "
+            "ADD COLUMN IF NOT EXISTS template_id INTEGER "
+            "REFERENCES integration_tasks(id), "
+            "ADD COLUMN IF NOT EXISTS holder_id INTEGER "
+            "REFERENCES users(id), "
+            "ADD COLUMN IF NOT EXISTS enabled BOOLEAN "
+            "NOT NULL DEFAULT true, "
+            "ADD COLUMN IF NOT EXISTS next_run_at TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS state VARCHAR(16) "
+            "NOT NULL DEFAULT 'idle', "
+            "ADD COLUMN IF NOT EXISTS paused_reason VARCHAR(32) "
+            "NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS running_since TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS last_outputs JSONB "
+            "NOT NULL DEFAULT '{}'::jsonb, "
+            "ADD COLUMN IF NOT EXISTS state_vars JSONB "
+            "NOT NULL DEFAULT '{}'::jsonb, "
+            "ADD COLUMN IF NOT EXISTS last_manual_run_at TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS fail_streak INTEGER "
+            "NOT NULL DEFAULT 0, "
+            "ADD COLUMN IF NOT EXISTS run_status VARCHAR(16) "
+            "NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS check_status VARCHAR(16) "
+            "NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS check_message TEXT "
+            "NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS check_changed_at TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS check_notified_status VARCHAR(16) "
+            "NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS check_notified_at TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS consent_fingerprint VARCHAR(64) "
+            "NOT NULL DEFAULT '', "
+            "ADD COLUMN IF NOT EXISTS consented_at TIMESTAMPTZ, "
+            "ADD COLUMN IF NOT EXISTS credential_source VARCHAR(16)")
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_integration_instance "
+            "ON integration_tasks (template_id, holder_id)")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_integration_due "
+            "ON integration_tasks (state, enabled, next_run_at)")
+        conn.exec_driver_sql(
+            "ALTER TABLE webhook_deliveries "
+            "ADD COLUMN IF NOT EXISTS instance_id INTEGER "
+            "REFERENCES integration_tasks(id) ON DELETE SET NULL")
+
+
 def _relax_project_zone(eng) -> None:
     """时代造形(UPC M2/0068 后):对象表 ``project_id`` 放回可空、摘
     M2 新增形状 CHECK —— 旧「空 = 私有区」时代(≤0067)的造数直插
@@ -336,6 +392,9 @@ def _upgrade_to(sync_url: str, rev: str) -> None:
     _eng = create_engine(sync_url)
     try:
         _create_retired_tables(_eng)
+        # 0071 拆表后:≤0070 时代的链腿需要两层形态的实例层列
+        if not rev.startswith("0071") and rev != _head():
+            _add_legacy_integration_tier(_eng)
         # UPC M2(0068 收口 NOT NULL 后):升到 0068 之前的 revision 时,
         # 对象表仍处「空 = 私有区」时代 —— 放回可空 + 摘 M2 形状
         # CHECK,后续迁移腿与时代造数才能按旧形态重放
@@ -363,6 +422,7 @@ def test_full_chain_from_empty():
         try:
             _add_legacy_visibility(_eng)
             _create_retired_tables(_eng)
+            _add_legacy_integration_tier(_eng)
         finally:
             _eng.dispose()
         command.upgrade(_cfg(sync_url), "head")
@@ -391,7 +451,7 @@ def test_full_chain_from_empty():
 # 口径对照 revive_paused_instances(评审 N10),范围仅实例、模板行不动
 # (评审 E4)。
 
-from datetime import datetime, timedelta, timezone  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -421,6 +481,8 @@ def _to_0035_shape(eng) -> None:
         conn.exec_driver_sql(
             "ALTER TABLE users DROP COLUMN must_change_password")
     _add_legacy_identity_mode(eng)
+    # 0071 拆表后:≤0035 时代两层实例列随造形补回(0036–0041 引用)
+    _add_legacy_integration_tier(eng)
 
 
 @pytest.mark.parametrize("seed", _ROLE_FORMS)
@@ -446,7 +508,7 @@ def test_0036_role_rename(seed):
                         username=row[0], display_name="", password_hash="x",
                         role=row[1],
                         is_system=(len(row) > 2 and row[2]),
-                        updated_at=(datetime.now(timezone.utc)
+                        updated_at=(datetime.now(UTC)
                                     - timedelta(hours=1)),
                     ))
                 s.commit()
@@ -468,7 +530,7 @@ def test_0036_role_rename(seed):
             assert {u: r for u, (r, _) in rows.items()} == expect, rows
             # updated_at 只在角色被改写的行上刷新;user 行与 is_system
             # 行不在 UPDATE 范围,必须保持原值(钉「不动」语义)。
-            cutoff = datetime.now(timezone.utc) - timedelta(minutes=30)
+            cutoff = datetime.now(UTC) - timedelta(minutes=30)
             for row in seed:
                 name, touched = row[0], row[1] in ("admin", "member") and not (
                     len(row) > 2 and row[2])
@@ -529,14 +591,28 @@ def test_0036_revives_token_owner_ineligible():
     from app.models.user import User
 
     def _tpl(name: str, owner: int) -> IntegrationTask:
+        # 0071 拆表:模板行只有目录/建议列;实例层字段随两层形态由
+        # 裸 SQL 落(见下方 _inst_sql)
         return IntegrationTask(
             name=name, owner_id=owner,
             target_type="scenario",
             scenario_id="sc-1", target_system="fin",
             trigger_cron="*/5 * * * *", result_policy="latest",
-            card_template="status", state="paused",
-            paused_reason="token_owner_ineligible",
-            run_status="ok", check_status="ok")
+            card_template="status")
+
+    def _inst_sql(s, name, owner, tpl_id, holder, reason, next_at):
+        # ≤0035 两层形态的实例行裸 SQL(ORM 模型已无实例列)
+        from sqlalchemy import text
+        s.execute(text(
+            "INSERT INTO integration_tasks "
+            "(name, owner_id, target_type, scenario_id, "
+            " trigger_cron, result_policy, target_system, "
+            " card_template, output_mapping, state_mapping, "
+            " state, paused_reason, next_run_at) "
+            "VALUES (:n, :o, 'scenario', 'sc-1', '*/5 * * * *', "
+            "        'latest', 'fin', 'status', "
+            "        '{}'::jsonb, '{}'::jsonb, 'paused', :pr, :nr)"
+        ).bindparams(n=name, o=owner, pr=reason, nr=next_at))
 
     with temp_schema() as (_schema, sync_url):
         eng = create_engine(sync_url)
@@ -544,6 +620,8 @@ def test_0036_revives_token_owner_ineligible():
             Base.metadata.create_all(eng)
             _create_retired_tables(eng)
             _relax_project_zone(eng)
+            # 0071 拆表:两层实例列先于种子补回(裸 SQL 种实例行)
+            _add_legacy_integration_tier(eng)
             with Session(eng) as s:
                 root = User(username="root", display_name="",
                             password_hash="x", role="admin")
@@ -556,19 +634,29 @@ def test_0036_revives_token_owner_ineligible():
                 tpl = _tpl("tpl", root.id)  # 模板行:同款暂停,必须不动
                 s.add(tpl)
                 s.flush()
-                past = datetime.now(timezone.utc) - timedelta(hours=2)
-                target = _tpl("inst_target", root.id)
-                target.template_id = tpl.id
-                target.holder_id = op.id
-                target.next_run_at = past
-                other = _tpl("inst_other", root.id)
-                other.template_id = tpl.id
-                # uq_integration_instance:(template_id, holder_id) 唯一
-                # —— 换一个 holder,保持两实例并存。
-                other.holder_id = worker.id
-                other.paused_reason = "missing_credential"
-                other.next_run_at = past
-                s.add_all([target, other])
+                # 模板行也带同款暂停(两层时代模板行有 state 列;
+                # ORM 模型已无该列 —— 裸 SQL 补)
+                from sqlalchemy import text as _t
+                s.execute(_t(
+                    "UPDATE integration_tasks SET state = 'paused', "
+                    "paused_reason = 'token_owner_ineligible' "
+                    "WHERE id = :i").bindparams(i=tpl.id))
+                past = datetime.now(UTC) - timedelta(hours=2)
+                # 两个实例行(uq:(template_id, holder_id) 唯一 ——
+                # 换 holder 保持并存);裸 SQL 按两层形态落
+                _inst_sql(s, "inst_target", root.id, tpl.id,
+                          op.id, "token_owner_ineligible", past)
+                _inst_sql(s, "inst_other", root.id, tpl.id,
+                          worker.id, "missing_credential", past)
+                # 实例行归属模板(裸 SQL 补外键位)
+                s.execute(_t(
+                    "UPDATE integration_tasks SET template_id = :t, "
+                    "holder_id = :h WHERE name = :n")
+                    .bindparams(t=tpl.id, h=op.id, n="inst_target"))
+                s.execute(_t(
+                    "UPDATE integration_tasks SET template_id = :t, "
+                    "holder_id = :h WHERE name = :n")
+                    .bindparams(t=tpl.id, h=worker.id, n="inst_other"))
                 s.commit()
             _to_0035_shape(eng)
             command.stamp(_cfg(sync_url), "0035_execution_steps")
@@ -657,6 +745,8 @@ def test_0038_platform_retire():
             Base.metadata.create_all(eng)
             _create_retired_tables(eng)
             _relax_project_zone(eng)
+            # 0071 拆表:两层实例列先于种子补回
+            _add_legacy_integration_tier(eng)
             with eng.begin() as c:
                 # 0052 CHECK(kind 形状)按当前模型建表即在 —— 模拟 0038 前
                 # 存量库(含平台令牌行)先摘掉
@@ -677,23 +767,29 @@ def test_0038_platform_retire():
                     target_type="scenario",
                     scenario_id="sc-1", target_system="fin",
                     trigger_cron="*/5 * * * *", result_policy="latest",
-                    card_template="status", state="idle")
+                    card_template="status")
                 s.add(tpl)
                 s.flush()
-                inst = IntegrationTask(
-                    name="plat-tpl", owner_id=root.id,
-                    template_id=tpl.id, holder_id=plat.id, state="idle")
-                sub_inst = IntegrationTask(
-                    name="plat-tpl", owner_id=root.id,
-                    template_id=tpl.id, holder_id=sub.id, state="idle")
-                s.add_all([inst, sub_inst])
+                # 0071: instance rows via raw SQL (two-tier era shape)
+                for _holder in (plat.id, sub.id):
+                    s.execute(text(
+                        "INSERT INTO integration_tasks "
+                        "(name, owner_id, template_id, holder_id, "
+                        " target_type, trigger_cron, result_policy, "
+                        " target_system, card_template, "
+                        " output_mapping, state_mapping, state) "
+                        "VALUES ('plat-tpl', :o, :t, :h, 'scenario', "
+                        "        '*/5 * * * *', 'latest', 'fin', "
+                        "        'status', '{}'::jsonb, '{}'::jsonb, "
+                        "        'idle')"
+                    ).bindparams(o=root.id, t=tpl.id, h=_holder))
                 # 对照:root 的个人公共模板 —— 属主不随平台模板改
                 own = IntegrationTask(
                     name="own-tpl", owner_id=root.id,
                     target_type="scenario",
                     scenario_id="sc-2", target_system="fin",
                     trigger_cron="*/5 * * * *", result_policy="latest",
-                    card_template="status", state="idle")
+                    card_template="status")
                 s.add(own)
                 # 平台凭证池(系统用户会话)与平台令牌。会话行走裸 SQL
                 # (AuthSession 模型已随 0057 退役,造形表在;别名=槽位
@@ -706,11 +802,11 @@ def test_0038_platform_retire():
                     " VALUES (:o, NULL, 'gitlab', '', 'gitlab',"
                     " 'https://git', 'u', 'p', 'Bearer', 7200, '{}', true)"),
                     {"o": plat.id})
-                from datetime import datetime, timedelta, timezone as _tz
+                from datetime import UTC, datetime, timedelta
                 s.add(AccessToken(kind="platform", name="pt",
                                   token_hash="x" * 64, token_hint="gtk-pt",
                                   user_id=plat.id, created_by=root.id,
-                                  expires_at=datetime.now(_tz.utc)
+                                  expires_at=datetime.now(UTC)
                                   + timedelta(days=1)))
                 s.commit()
                 plat_id, sub_id, root_id = plat.id, sub.id, root.id
@@ -765,10 +861,15 @@ def test_0038_platform_retire():
                             "WHERE template_id IS NULL AND name = 'plat-tpl'"))
             command.downgrade(_cfg(sync_url), "0037_report_def_maintainer")
             with eng.connect() as c:
+                # connamespace 限定当前 schema(与 0039 _ck 同口径):
+                # xdist 并行时其他 worker 的 0038 态同名约束会被全库扫
+                # 数进来 —— 既有缺陷,UPC 链路加大并发窗口后暴露
                 assert c.execute(text(
                     "SELECT count(*) FROM pg_constraint "
                     "WHERE conname = "
-                    "'ck_integration_identity_personal'")).scalar() == 0
+                    "'ck_integration_identity_personal' "
+                    "AND connamespace = "
+                    "current_schema()::regnamespace")).scalar() == 0
         finally:
             eng.dispose()
 
@@ -831,6 +932,8 @@ def _to_0039_shape(eng) -> None:
     composer_run_schemes 的 M2 列(0039 时代不存在)CASCADE 卸除 ——
     复合 FK/候选键随列退场;project_id 列同用 CASCADE(复合边依赖它)。"""
     _add_legacy_visibility(eng)
+    # 0071 拆表:≤0039 时代两层实例列随造形补回(0040/0041 引用)
+    _add_legacy_integration_tier(eng)
     with eng.begin() as conn:
         # M2 列先卸(依赖 suite/scenario 的 project_id 复合边随 CASCADE 收)
         conn.exec_driver_sql(
@@ -891,6 +994,8 @@ def test_0040_project_zone():
             Base.metadata.create_all(eng)
             _create_retired_tables(eng)
             _relax_project_zone(eng)
+            # 0071 拆表:两层实例列先于种子补回
+            _add_legacy_integration_tier(eng)
             with eng.begin() as c:
                 # 0052 CHECK(kind 形状)按当前模型建表即在 —— 模拟 0038 前
                 # 存量库(含平台令牌行)先摘掉
@@ -921,43 +1026,44 @@ def test_0040_project_zone():
                     name="个人公共", owner_id=author.id,
                     target_type="scenario", scenario_id="sc-pub",
                     target_system="fin", trigger_cron="*/5 * * * *",
-                    result_policy="latest", card_template="status",
-                    state="idle")
+                    result_policy="latest", card_template="status")
                 tpl_priv = IntegrationTask(  # 个人私有模板 —— 留在私有区
                     name="个人私有", owner_id=author.id,
                     target_type="scenario", scenario_id="sc-priv",
                     target_system="fin", trigger_cron="*/5 * * * *",
-                    result_policy="latest", card_template="status",
-                    state="idle")
+                    result_policy="latest", card_template="status")
                 tpl_platform = IntegrationTask(  # 平台模板(0038 归属形态)
                     name="平台模板", owner_id=plat.id,
                     target_type="scenario", scenario_id="sc-pub",
                     target_system="fin", trigger_cron="*/5 * * * *",
-                    result_policy="latest", card_template="status",
-                    state="idle")
+                    result_policy="latest", card_template="status")
                 tpl_refugee = IntegrationTask(  # 删用户软删后挂靠的模板
                     name="挂靠", owner_id=plat.id,
                     target_type="scenario", scenario_id="sc-pub",
                     target_system="fin", trigger_cron="*/5 * * * *",
                     result_policy="latest", card_template="status",
-                    state="idle", removed_at=datetime.now(timezone.utc))
+                    removed_at=datetime.now(UTC))
                 s.add_all([tpl_pub, tpl_priv, tpl_platform, tpl_refugee])
                 s.flush()
-                s.add_all([
-                    # 挂靠模板的他人订阅实例(「已移除」态死卡,随模板删)
-                    IntegrationTask(name="挂靠", owner_id=plat.id,
-                                    template_id=tpl_refugee.id,
-                                    holder_id=other.id, state="idle"),
-                    # 个人公共 / 平台模板的订阅实例 —— 保留
-                    IntegrationTask(name="个人公共", owner_id=author.id,
-                                    template_id=tpl_pub.id,
-                                    holder_id=other.id, state="idle"),
-                    IntegrationTask(name="平台模板", owner_id=plat.id,
-                                    template_id=tpl_platform.id,
-                                    holder_id=other.id, state="idle"),
-                    # 存量执行:project_id 不回填(可见性保持仅发起人)
-                    Execution(scenario_id="sc-pub", owner_id=author.id),
-                ])
+                # 0071:实例行按两层形态裸 SQL 落(挂靠/公共/平台三条)
+                for _t, _o, _n in (
+                        (tpl_refugee.id, plat.id, "挂靠"),
+                        (tpl_pub.id, author.id, "个人公共"),
+                        (tpl_platform.id, plat.id, "平台模板")):
+                    s.execute(text(
+                        "INSERT INTO integration_tasks "
+                        "(name, owner_id, template_id, holder_id, "
+                        " target_type, trigger_cron, result_policy, "
+                        " target_system, card_template, "
+                        " output_mapping, state_mapping, state) "
+                        "VALUES (:n, :o, :t, :h, 'scenario', "
+                        "        '*/5 * * * *', 'latest', 'fin', "
+                        "        'status', '{}'::jsonb, '{}'::jsonb, "
+                        "        'idle')"
+                    ).bindparams(n=_n, o=_o, t=_t, h=other.id))
+                # 存量执行:project_id 不回填(可见性保持仅发起人)
+                s.add(Execution(scenario_id="sc-pub",
+                                owner_id=author.id))
                 s.commit()
                 plat_id, author_id = plat.id, author.id
             _to_0039_shape(eng)
@@ -1131,7 +1237,7 @@ def test_0041_public_shadow_backfill():
                                     target_system="fin",
                                     trigger_cron="*/5 * * * *",
                                     result_policy="latest",
-                                    card_template="status", state="idle"),
+                                    card_template="status"),
                 ])
                 s.commit()
             # S1.9:ORM 构造不再传 visibility → SQL 设窗口期公共形态

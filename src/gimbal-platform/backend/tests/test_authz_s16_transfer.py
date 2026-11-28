@@ -2,6 +2,10 @@
 写权交接 / 模板连带 / 删用户联动(公共内容默认受让人 = 执行 Admin)。"""
 from __future__ import annotations
 
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
+from app.models.integration_task import IntegrationTask
 from httpx import AsyncClient
 
 from tests.helpers import make_draft, role_headers
@@ -9,10 +13,9 @@ from tests.helpers import make_draft, role_headers
 
 async def _uid(client: AsyncClient, h_roster: dict, username: str) -> int:
     # 直查 DB:roster 端点排除调用者本人,查自己会 StopIteration
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.user import User
+    from sqlalchemy import select as sa_select
 
     async with db_module.SessionLocal() as db:
         return (await db.execute(sa_select(User.id).where(
@@ -20,9 +23,8 @@ async def _uid(client: AsyncClient, h_roster: dict, username: str) -> int:
 
 
 async def _row(model, **filt):
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
+    from sqlalchemy import select as sa_select
 
     async with db_module.SessionLocal() as db:
         return (await db.execute(
@@ -75,11 +77,10 @@ class TestScenarioTransfer:
         assert r.status_code == 200, r.text
 
         # 通知与动态流(from/to)
-        from sqlalchemy import select as sa_sel
-
         from app.core import db as db_module
         from app.models.activity_event import ActivityEvent
         from app.models.permission import Notification
+        from sqlalchemy import select as sa_sel
 
         async with db_module.SessionLocal() as db:
             acts = (await db.execute(sa_sel(ActivityEvent).where(
@@ -150,8 +151,6 @@ class TestSuiteAndReportTransfer:
 class TestIntegrationTemplateTransfer:
     async def test_transfer_unbinds_token_and_clears_own_instances(
             self, client):
-        from app.models.integration_task import IntegrationTask
-
         h_m = await role_headers(client, "s16_im", role="user")
         h_new = await role_headers(client, "s16_inew", role="user")
         # 建订阅者用户(实例行直插用;公共模板无订阅面,AC-50)
@@ -178,9 +177,7 @@ class TestIntegrationTemplateTransfer:
         async with db_module.SessionLocal() as db:
             sub_uid = (await db.execute(_sel(_U.id).where(
                 _U.username == "s16_isub"))).scalar_one()
-            db.add(IntegrationTask(
-                name="legacy", owner_id=(await db.get(
-                    IntegrationTask, tid)).owner_id,
+            db.add(IntegrationSubscription(
                 template_id=tid, holder_id=sub_uid,
                 state="idle", enabled=True))
             await db.commit()
@@ -195,14 +192,13 @@ class TestIntegrationTemplateTransfer:
         assert tpl.owner_id == new_uid
         assert tpl.token_id is None, "注册令牌应解绑(回调停发)"
         # 订阅实例保留;原维护者自有实例(创建即订阅)被清
-        from sqlalchemy import select as sa_sel
-
         from app.core import db as db_module
+        from sqlalchemy import select as sa_sel
 
         async with db_module.SessionLocal() as db:
             insts = (await db.execute(sa_sel(
-                IntegrationTask.holder_id).where(
-                IntegrationTask.template_id == tid))).scalars().all()
+                IntegrationSubscription.holder_id).where(
+                IntegrationSubscription.template_id == tid))).scalars().all()
         assert insts == [await _uid(client, h_adm, "s16_isub")], insts
 
 

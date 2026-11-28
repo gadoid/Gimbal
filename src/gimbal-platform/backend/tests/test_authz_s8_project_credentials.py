@@ -23,6 +23,8 @@ import sqlalchemy as sa
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
 from app.models.auth_account import AuthAccount
+from app.models.integration_subscription import IntegrationSubscription
+from app.models.integration_task import IntegrationTask
 
 from .helpers import (
     make_draft, register_and_login, role_headers, wait_until as _wait,
@@ -368,31 +370,42 @@ class TestIntegrationProjectSource:
             db.add(ProjectMember(
                 project_id=pid, user_id=await _uid("s8_ib"), role="member"))
             await db.commit()
-        fp = (await client.get(
+        # 0071:凭证来源是确认输入 —— 改选后带 DTO 重取摘要再提交
+        _sm_b = (await client.get(
             f"/api/integration/tasks/{tid}/subscription-summary",
-            headers=h_b)).json()["fingerprint"]
+            headers=h_b)).json()
+        _conf_personal = dict(_sm_b["confirmation"],
+                              credentialSource="personal")
+        _pv_personal = (await client.post(
+            f"/api/integration/tasks/{tid}/subscription/preview",
+            headers=h_b, json=_conf_personal)).json()
         r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
                               headers=h_b,
-                              json={"fingerprint": fp,
-                                    "credentialSource": "personal"})
+                              json={"confirmation": _conf_personal,
+                                    "expectedFingerprint":
+                                        _pv_personal["fingerprint"]})
         assert r.status_code == 200, r.text
         inst = r.json()["instance"]
         assert inst["credentialSource"] == "personal"
-        # 再切回 project(重新订阅改来源)
-        fp = (await client.get(
-            f"/api/integration/tasks/{tid}/subscription-summary",
-            headers=h_b)).json()["fingerprint"]
+        # 再切回 project(重新确认改来源)
+        _conf_project = dict(_sm_b["confirmation"],
+                             credentialSource="project")
+        _pv_project = (await client.post(
+            f"/api/integration/tasks/{tid}/subscription/preview",
+            headers=h_b, json=_conf_project)).json()
         r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
                               headers=h_b,
-                              json={"fingerprint": fp,
-                                    "credentialSource": "project"})
+                              json={"confirmation": _conf_project,
+                                    "expectedFingerprint":
+                                        _pv_project["fingerprint"]})
         assert r.json()["instance"]["credentialSource"] == "project"
         # 非成员选 project → 409
         h_x = await register_and_login(client, "s8_ix", "pw123456")
         r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
                               headers=h_x,
-                              json={"fingerprint": fp,
-                                    "credentialSource": "project"})
+                              json={"confirmation": _conf_project,
+                                    "expectedFingerprint":
+                                        _pv_project["fingerprint"]})
         assert r.status_code in (404, 409)
 
     async def test_fingerprint_project_pool_and_revive(self, client):
@@ -403,33 +416,48 @@ class TestIntegrationProjectSource:
             db.add(ProjectMember(
                 project_id=pid, user_id=await _uid("s8_rb"), role="member"))
             await db.commit()
-        fp = (await client.get(
+        _sm_rb = (await client.get(
             f"/api/integration/tasks/{tid}/subscription-summary",
-            headers=h_b)).json()["fingerprint"]
+            headers=h_b)).json()
         r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                              headers=h_b, json={"fingerprint": fp})
+                              headers=h_b, json={
+                                  "confirmation": _sm_rb["confirmation"],
+                                  "expectedFingerprint":
+                                      _sm_rb["fingerprint"]})
         assert r.status_code == 200, r.text
         # ① 指纹 slot_bindings 取项目池:登记项目账户后指纹变化
         from app.models.composer_scenario import ComposerScenario
-        from app.models.integration_task import IntegrationTask
         from app.services import integration_runner as ir
+        from app.models.integration_subscription import (
+            IntegrationSubscription as _IS)
+
+        async def _fp_now(db, tpl, scen):
+            # 0071:指纹按订阅确认值装载(只读;不改 consented_at)
+            sub = (await db.execute(sa.select(_IS).where(
+                _IS.template_id == tpl.id,
+                _IS.holder_id == await _uid("s8_rb")))).scalar_one()
+            shape = await ir.resolve_confirmation_shape(
+                db, tpl, scen, ir.confirmation_of_subscription(sub))
+            return await ir.confirmation_fingerprint(db, tpl, scen, shape)
+
         async with db_module.SessionLocal() as db:
             tpl = await db.get(IntegrationTask, tid)
             scen = (await db.execute(sa.select(ComposerScenario).where(
                 ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
-            fp_before = await ir.consent_fingerprint_now(db, tpl, scen)
+            fp_before = await _fp_now(db, tpl, scen)
         await _mk_project_credential(pid)
         async with db_module.SessionLocal() as db:
             tpl = await db.get(IntegrationTask, tid)
             scen = (await db.execute(sa.select(ComposerScenario).where(
                 ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
-            fp_after = await ir.consent_fingerprint_now(db, tpl, scen)
+            fp_after = await _fp_now(db, tpl, scen)
         assert fp_before != fp_after
         # ② 复活:项目凭证源实例 missing_credential 暂停 → 凭证写面拉活
         async with db_module.SessionLocal() as db:
-            inst = (await db.execute(sa.select(IntegrationTask).where(
-                IntegrationTask.template_id == tid,
-                IntegrationTask.holder_id == await _uid("s8_rb"),
+            inst = (await db.execute(sa.select(
+                IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tid,
+                IntegrationSubscription.holder_id == await _uid("s8_rb"),
             ))).scalar_one()
             inst.state = "paused"
             inst.paused_reason = "missing_credential"
@@ -446,7 +474,7 @@ class TestIntegrationProjectSource:
                   "username": "u2", "password": "p12345"})
         assert r.status_code == 201, r.text
         async with db_module.SessionLocal() as db:
-            inst2 = await db.get(IntegrationTask, inst.id)
+            inst2 = await db.get(IntegrationSubscription, inst.id)
             await db.refresh(inst2)
             assert inst2.state == "idle"
 
@@ -458,11 +486,14 @@ class TestIntegrationProjectSource:
             db.add(ProjectMember(
                 project_id=pid, user_id=await _uid("s8_mb"), role="member"))
             await db.commit()
-        fp = (await client.get(
+        _sm_mb = (await client.get(
             f"/api/integration/tasks/{tid}/subscription-summary",
-            headers=h_b)).json()["fingerprint"]
+            headers=h_b)).json()
         r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                              headers=h_b, json={"fingerprint": fp})
+                              headers=h_b, json={
+                                  "confirmation": _sm_mb["confirmation"],
+                                  "expectedFingerprint":
+                                      _sm_mb["fingerprint"]})
         assert r.status_code == 200, r.text
         # 移出项目 → run_instance 对非成员停 made_private
         async with db_module.SessionLocal() as db:
@@ -471,19 +502,23 @@ class TestIntegrationProjectSource:
                 ProjectMember.project_id == pid,
                 ProjectMember.user_id == await _uid("s8_mb")))
             await db.commit()
-        from app.models.integration_task import IntegrationTask
+        from app.models.integration_subscription import (
+            IntegrationSubscription,
+        )
         from app.services import integration_runner as ir
         async with db_module.SessionLocal() as db:
-            inst_id = (await db.execute(sa.select(IntegrationTask.id).where(
-                IntegrationTask.template_id == tid,
-                IntegrationTask.holder_id == await _uid("s8_mb"),
+            inst_id = (await db.execute(sa.select(
+                IntegrationSubscription.id).where(
+                IntegrationSubscription.template_id == tid,
+                IntegrationSubscription.holder_id == await _uid("s8_mb"),
             ))).scalar_one()
         # 成员闸在暂停路径收口,不抛
         await ir.run_instance(inst_id)
         async with db_module.SessionLocal() as db:
-            inst = (await db.execute(sa.select(IntegrationTask).where(
-                IntegrationTask.template_id == tid,
-                IntegrationTask.holder_id == await _uid("s8_mb"),
+            inst = (await db.execute(sa.select(
+                IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tid,
+                IntegrationSubscription.holder_id == await _uid("s8_mb"),
             ))).scalar_one()
         assert inst.state == "paused"
         assert inst.paused_reason == "made_private"

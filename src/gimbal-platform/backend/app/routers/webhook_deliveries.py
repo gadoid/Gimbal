@@ -1,8 +1,9 @@
 """GET /api/webhook-deliveries — 回调投递排查面(webhook v4 §5.2)。
 
-按 ``executionId`` / ``instanceId`` / ``tokenId`` 过滤投递行(status /
-attempts / lastError / body),供令牌属主与 member+ 排查「回调发了没、
-为什么没收到」。
+按 ``executionId`` / ``subscriptionId`` / ``tokenId`` 过滤投递行
+(status / attempts / lastError / body),供令牌属主与 member+ 排查
+「回调发了没、为什么没收到」。0071 拆表:实例两层退役,集成关联改指
+订阅行(integration_subscriptions)。
 
 可见性(§2.3 矩阵;不可见与不存在同样 404,不泄露):
 
@@ -27,6 +28,7 @@ from ..core.deps import principal_or_user
 from ..core.timeutil import iso_utc_z
 from ..models.access_token import AccessToken
 from ..models.execution import Execution
+from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from ..models.webhook_delivery import WebhookDelivery
 from ..services.access_token import Principal
@@ -41,7 +43,7 @@ def _row_out(r: WebhookDelivery) -> dict:
     return {
         "id": r.id, "tokenId": r.token_id, "tokenName": r.token_name,
         "eventType": r.event_type,
-        "executionId": r.execution_id, "instanceId": r.instance_id,
+        "executionId": r.execution_id, "subscriptionId": r.subscription_id,
         "url": r.url, "status": r.status, "attempts": r.attempts,
         "lastError": r.last_error, "nextRetryAt": iso_utc_z(r.next_retry_at),
         "deliveredAt": iso_utc_z(r.delivered_at),
@@ -57,19 +59,19 @@ def _not_found() -> HTTPException:
 
 
 async def _target_token_of(
-    db: AsyncSession, execution_id: int | None, instance_id: int | None,
+    db: AsyncSession, execution_id: int | None, subscription_id: int | None,
     token_id: int | None,
 ) -> "AccessToken | None":
-    """行级权限跟着目标走,不跟着请求参数走:优先取执行/实例行携带的
+    """行级权限跟着目标走,不跟着请求参数走:优先取执行/订阅行携带的
     token_id;直接按 tokenId 查时校验调用方对该令牌的可见性。"""
     if execution_id is not None:
         ex = await db.get(Execution, execution_id)
         if ex is not None and ex.token_id is not None:
             return await db.get(AccessToken, ex.token_id)
-    if instance_id is not None:
-        inst = await db.get(IntegrationTask, instance_id)
-        if inst is not None and inst.template_id is not None:
-            tpl = await db.get(IntegrationTask, inst.template_id)
+    if subscription_id is not None:
+        sub = await db.get(IntegrationSubscription, subscription_id)
+        if sub is not None:
+            tpl = await db.get(IntegrationTask, sub.template_id)
             if tpl is not None and tpl.token_id is not None:
                 return await db.get(AccessToken, tpl.token_id)
     if token_id is not None:
@@ -89,28 +91,29 @@ async def list_deliveries(
     principal: PrincipalIn, db: DbSession,
     execution_id: Annotated[int | None, Query(
         alias="executionId", ge=1)] = None,
-    instance_id: Annotated[int | None, Query(
-        alias="instanceId", ge=1)] = None,
+    subscription_id: Annotated[int | None, Query(
+        alias="subscriptionId", ge=1)] = None,
     token_id: Annotated[int | None, Query(
         alias="tokenId", ge=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict:
     user = principal.user
-    if execution_id is None and instance_id is None and token_id is None:
+    if (execution_id is None and subscription_id is None
+            and token_id is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "filter_required",
-                    "message": "executionId / instanceId / tokenId "
+                    "message": "executionId / subscriptionId / tokenId "
                                "至少提供一个"})
     if getattr(principal, "is_token", False):
         # 令牌路径(§2.2):只看本令牌的投递行
         target = await _target_token_of(
-            db, execution_id, instance_id, principal.token_id)
+            db, execution_id, subscription_id, principal.token_id)
         if target is None or target.id != principal.token_id:
             raise _not_found()
         target_id = principal.token_id
     else:
-        target = await _target_token_of(db, execution_id, instance_id,
+        target = await _target_token_of(db, execution_id, subscription_id,
                                         token_id)
         if target is None:
             # 目标行不存在 / 目标非令牌发起(JWT 执行无投递)→ 404
@@ -124,8 +127,8 @@ async def list_deliveries(
     q = select(WebhookDelivery).where(WebhookDelivery.token_id == target_id)
     if execution_id is not None:
         q = q.where(WebhookDelivery.execution_id == execution_id)
-    if instance_id is not None:
-        q = q.where(WebhookDelivery.instance_id == instance_id)
+    if subscription_id is not None:
+        q = q.where(WebhookDelivery.subscription_id == subscription_id)
     rows = (await db.execute(
         q.order_by(WebhookDelivery.id.desc()).limit(limit))).scalars().all()
     return {"items": [_row_out(r) for r in rows]}
@@ -136,7 +139,7 @@ async def redeliver(
     delivery_id: int, principal: PrincipalIn, db: DbSession,
 ) -> dict:
     """人工补发:按 ``failed`` / ``delivered`` 的投递行**新建一行**
-    pending(同 token / event / execution / instance / url;body 同内容但
+    pending(同 token / event / execution / subscription / url;body 同内容但
     ``deliveryId`` 改为新行 id、附 ``redeliveredFrom``),交回投递循环
     重发;原行原样保留为历史。
 
@@ -166,7 +169,7 @@ async def redeliver(
     fresh = WebhookDelivery(
         token_id=row.token_id, token_name=row.token_name,
         event_type=row.event_type,
-        execution_id=row.execution_id, instance_id=row.instance_id,
+        execution_id=row.execution_id, subscription_id=row.subscription_id,
         url=row.url, body=row.body, status="pending", attempts=0)
     db.add(fresh)
     await db.flush()                      # 先拿新 id,再改写 body
@@ -187,7 +190,8 @@ async def redeliver(
         resource_id=str(row.token_id) if row.token_id is not None else None,
         detail={"delivery": row.id, "new_delivery": fresh.id,
                 "event_type": row.event_type,
-                "execution": row.execution_id, "instance": row.instance_id,
+                "execution": row.execution_id,
+                "subscription": row.subscription_id,
                 "url": row.url})
     await db.commit()
     await db.refresh(fresh)

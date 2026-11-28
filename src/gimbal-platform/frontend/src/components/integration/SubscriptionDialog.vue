@@ -77,8 +77,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import {
-  fetchSubscriptionSummary, subscribeIntegrationTask, integrationErr,
-  integrationErrCode, type SubscriptionSummary,
+  fetchSubscriptionSummary, previewSubscriptionConfirmation,
+  subscribeIntegrationTask, integrationErr, integrationErrCode,
+  type SubscriptionConfirmation, type SubscriptionSummary,
 } from '@/api/integration'
 import { toast } from '@/utils/toast'
 
@@ -91,7 +92,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
 
 const summary = ref<SubscriptionSummary | null>(null)
-/** S8:凭证来源(普通项目模板缺省 project;重新订阅可切换) */
+/** S8:凭证来源(随摘要回显的确认值初始化;重新订阅可切换) */
 const credSource = ref<'personal' | 'project'>('project')
 const loading = ref(false)
 const confirming = ref(false)
@@ -103,6 +104,9 @@ async function loadSummary(): Promise<void> {
   loading.value = true
   try {
     summary.value = await fetchSubscriptionSummary(props.taskId)
+    // 0071:回显是 DTO 形态(personal|project)—— 编辑前与回显一致
+    const echoed = summary.value.confirmation.credentialSource
+    credSource.value = echoed === 'project' ? 'project' : 'personal'
   } catch (e) {
     errText.value = integrationErr(e)
   } finally {
@@ -118,15 +122,22 @@ async function confirm(): Promise<void> {
   if (!summary.value) return   // 确认按钮本就禁用,守卫兜底
   confirming.value = true
   try {
-    // P2.2:带上摘要指纹(必填)—— 服务端确认「确认的 = 看到的」;
-    // 摘要之后内容变了会 409 consent_stale,重拉摘要重新核对。
-    // S8:只有普通项目模板带凭证来源(其余按模板缺省,不带字段)
-    if (props.projectCredentialsAvailable) {
-      await subscribeIntegrationTask(
-        props.taskId, summary.value.fingerprint, credSource.value)
-    } else {
-      await subscribeIntegrationTask(props.taskId, summary.value.fingerprint)
+    // 0071:单次提交确认 DTO 与 expectedFingerprint —— 凭证来源是
+    // 七项确认输入之一,编辑后(与回显不一致)先带 DTO 重取摘要
+    // (POST preview)拿新指纹;摘要之后内容又变会 409 consent_stale,
+    // 重拉摘要重新核对。
+    const base = summary.value.confirmation
+    const confirmation: SubscriptionConfirmation =
+      props.projectCredentialsAvailable
+        ? { ...base, credentialSource: credSource.value }
+        : base
+    let expected = summary.value.fingerprint
+    if (confirmation.credentialSource !== base.credentialSource) {
+      const preview = await previewSubscriptionConfirmation(
+        props.taskId, confirmation)
+      expected = preview.fingerprint
     }
+    await subscribeIntegrationTask(props.taskId, confirmation, expected)
     toast.success('已订阅 — 内容已确认,按周期执行')
     emit('done')
     emit('close')

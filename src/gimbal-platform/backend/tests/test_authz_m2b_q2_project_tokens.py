@@ -257,25 +257,35 @@ class TestIntegrationRegistration:
             "triggerCron": "0 3 * * *"})
         assert r.status_code == 201, r.text
         tpl_id = r.json()["id"]
+        from app.models.integration_subscription import (
+            IntegrationSubscription,
+        )
         from app.models.integration_task import IntegrationTask
         uid_a, uid_b = await _uid("q2_ia"), await _uid("q2_ib")
         async with db_module.SessionLocal() as db:
             tpl = await db.get(IntegrationTask, tpl_id)
             assert tpl.project_id == pid and tpl.owner_id == uid_a
             assert tpl.token_id == tid
-            inst = (await db.execute(sa.select(IntegrationTask).where(
-                IntegrationTask.template_id == tpl_id))).scalar_one()
+            inst = (await db.execute(sa.select(
+                IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tpl_id))).scalar_one()
             assert inst.holder_id == uid_a
             assert inst.credential_source == "project"
             inst_id = inst.id
         # 注册方实例切个人来源 → 409 credential_source_locked
-        fp = (await client.get(
+        # 0071:改选来源 → 带 DTO 预览再提交(锁定腿按 409 收口)
+        _sm_a = (await client.get(
             f"/api/integration/tasks/{tpl_id}/subscription-summary",
-            headers=h_a)).json()["fingerprint"]
+            headers=h_a)).json()
+        _conf_a = dict(_sm_a["confirmation"], credentialSource="personal")
+        _pv_a = (await client.post(
+            f"/api/integration/tasks/{tpl_id}/subscription/preview",
+            headers=h_a, json=_conf_a)).json()
         r = await client.post(f"/api/integration/tasks/{tpl_id}/subscribe",
                               headers=h_a, json={
-                                  "fingerprint": fp,
-                                  "credentialSource": "personal"})
+                                  "confirmation": _conf_a,
+                                  "expectedFingerprint":
+                                      _pv_a["fingerprint"]})
         assert r.status_code == 409
         assert r.json()["detail"]["code"] == "credential_source_locked"
         # 负责人(甲)移出项目 → 运行前复核暂停 token_holder_invalid
@@ -283,7 +293,7 @@ class TestIntegrationRegistration:
         from app.services import integration_runner as ir
         await ir.run_instance(inst_id)
         async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationTask, inst_id)
+            inst = await db.get(IntegrationSubscription, inst_id)
             assert inst.state == "paused"
             assert inst.paused_reason == "token_holder_invalid"
         # 乙接任(本人立即生效)→ 模板 / 实例迁到乙 + 复活
@@ -292,8 +302,8 @@ class TestIntegrationRegistration:
         assert r.status_code == 200, r.text
         async with db_module.SessionLocal() as db:
             tpl = await db.get(IntegrationTask, tpl_id)
-            inst = await db.get(IntegrationTask, inst_id)
+            inst = await db.get(IntegrationSubscription, inst_id)
         assert tpl.owner_id == uid_b
-        assert inst.holder_id == uid_b and inst.owner_id == uid_b
+        assert inst.holder_id == uid_b
         assert inst.credential_source == "project"
         assert inst.state == "idle"

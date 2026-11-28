@@ -8,7 +8,7 @@ JWT 管理者可解绑令牌。平台模板(属主 ``__platform__``)由 Admin+
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.db import get_db
 from ..core.deps import CurrentUser, principal_or_user
 from ..models.composer_scenario import ComposerScenario
+from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from ..models.user import User
 from ..services import access_token as at_svc
@@ -47,7 +48,7 @@ def _iso(dt: datetime | None) -> str | None:
     if dt is None:
         return None
     if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
     return dt.isoformat() + "Z"
 
 
@@ -104,43 +105,25 @@ def _token_owns(principal: Principal, tpl: IntegrationTask) -> bool:
             and tpl.token_id == principal.token_id)
 
 
-async def _my_instance(db: AsyncSession, tpl: IntegrationTask, user):
-    """当前用户的实例(**只读**,W0a① 播种收口):按 holder 查不建。"""
-    return (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id == tpl.id,
-        IntegrationTask.holder_id == user.id))).scalar()
+async def _my_subscription(db: AsyncSession, tpl: IntegrationTask, user):
+    """当前用户的订阅(**只读**,W0a① 播种收口:订阅即确认,不建行)。"""
+    return await integration_runner.get_subscription(db, tpl.id, user.id)
 
 
-async def _tpl_instance(db: AsyncSession, tpl_id: int,
-                       user=None, tpl=None):
-    """模板实例:按当前用户定位/创建(订阅即创建,方案 §4);user/tpl
-    缺省时取首个有持有人的实例(只读回包用)。"""
-    if user is not None and tpl is not None:
-        seeded = await integration_runner.ensure_instance(
-            tpl, holder_id=user.id)
-        return seeded
-    return (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id.is_not(None),
-    ).order_by(IntegrationTask.id))).scalars().first()
-
-
-async def _managed_instance(
+async def _managed_subscription(
     db: AsyncSession, tpl: IntegrationTask,
-) -> IntegrationTask | None:
-    """管理动作(解绑等)的目标实例 —— 注册方(属主)自己的实例
+) -> IntegrationSubscription | None:
+    """管理动作(解绑等)的目标订阅 —— 注册方(属主)自己的订阅
     (此前取「该模板 id 最小的实例」,只是靠创建顺序碰巧正确 ——
-    订阅者实例先建时暂停会落到别人头上的陷阱)。
+    订阅者订阅先建时暂停会落到别人头上的陷阱)。
     平台唯一实例分支随平台模式退役。"""
     holder = tpl.owner_id
     if holder is None:
         return None
-    return (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id == tpl.id,
-        IntegrationTask.holder_id == holder))).scalar()
+    return await integration_runner.get_subscription(db, tpl.id, holder)
 
 
-def _tpl_out(db_tpl: IntegrationTask, inst: IntegrationTask | None,
+def _tpl_out(db_tpl: IntegrationTask, sub: IntegrationSubscription | None,
              current: User, *, token: Any = None,
              auth_aliases: list[str] | None = None,
              subscribed: bool | None = None) -> dict:
@@ -157,6 +140,7 @@ def _tpl_out(db_tpl: IntegrationTask, inst: IntegrationTask | None,
         "targetType": db_tpl.target_type,
         "scenarioId": db_tpl.scenario_id,
         "suiteId": db_tpl.suite_id,
+        # 建议值(D7:模板只提供建议;确认值随订阅行,见 instance 确认面)
         "schemeId": db_tpl.scheme_id,
         "targetSystem": db_tpl.target_system,
         "triggerCron": db_tpl.trigger_cron,
@@ -164,7 +148,7 @@ def _tpl_out(db_tpl: IntegrationTask, inst: IntegrationTask | None,
         "resultPolicy": db_tpl.result_policy,
         "cardTemplate": db_tpl.card_template,
         "removed": db_tpl.removed_at is not None,
-        "instance": _inst_out(inst) if inst else None,
+        "instance": _sub_out(sub) if sub else None,
     }
     if auth_aliases is not None:
         # W0b④:消费面字段(创建/列表/订阅回显供 W1/W2 前端)
@@ -204,7 +188,7 @@ async def _missing_credentials(
 
 async def _tpl_out_full(
     db: AsyncSession, tpl: IntegrationTask,
-    inst: IntegrationTask | None, user: User,
+    sub: IntegrationSubscription | None, user: User,
 ) -> dict:
     """消费面组装:authAliases / missingCredentials / subscribed。
     missing 的持有人 = 当前查看者(「我缺什么」)。令牌面:tokenId/
@@ -215,44 +199,56 @@ async def _tpl_out_full(
     missing = await _missing_credentials(
         db, aliases, holder,
         project_id=(await integration_runner.instance_cred_project_id(
-            db, inst, tpl) if inst is not None else None))
-    subscribed = (inst is not None and inst.holder_id == user.id)
+            db, sub, tpl) if sub is not None else None))
+    subscribed = sub is not None
     token = await db.get(AccessToken, tpl.token_id) if tpl.token_id else None
-    out = _tpl_out(tpl, inst, user, token=token,
+    out = _tpl_out(tpl, sub, user, token=token,
                    auth_aliases=aliases, subscribed=subscribed)
     out["canManage"] = await _can_manage(db, user, tpl)
     # S8:普通项目模板可选凭证来源(项目 / 个人)
     out["projectCredentialsAvailable"] = (
         await integration_runner.normal_project_of(db, tpl) is not None)
-    if inst is not None:
-        out["instance"] = _inst_out(inst, missing=missing)
+    if sub is not None:
+        out["instance"] = _sub_out(sub, missing=missing)
     return out
 
 
-def _inst_out(inst: IntegrationTask | None,
-              *, missing: list[str] | None = None) -> dict:
-    if inst is None:
+def _sub_out(sub: IntegrationSubscription | None,
+             *, missing: list[str] | None = None) -> dict:
+    """订阅读面(0071):确认后的 cron/映射以订阅行为准;schemeUid
+    一并返回(§11.5:Scheme 身份的比较一律用它)。"""
+    if sub is None:
         return {"state": "none", "enabled": False,
                 "lastRunAt": None, "lastError": "", "pausedReason": "",
                 "nextRunAt": None, "failStreak": 0,
                 "runStatus": "", "checkStatus": "", "checkMessage": "",
-                "checkChangedAt": None, "missingCredentials": []}
+                "checkChangedAt": None, "missingCredentials": [],
+                "schemeUid": None}
     return {
-        "state": inst.state,
-        "enabled": inst.enabled,
-        "runStatus": inst.run_status or "",
-        "checkStatus": inst.check_status or "",
-        "checkMessage": inst.check_message or "",
-        "checkChangedAt": _iso(inst.check_changed_at),
-        "lastRunAt": _iso(inst.last_run_at),
-        "lastError": inst.last_error,
-        "pausedReason": inst.paused_reason,
-        "nextRunAt": _iso(inst.next_run_at),
-        "failStreak": inst.fail_streak,
+        "state": sub.state,
+        "enabled": sub.enabled,
+        "runStatus": sub.run_status or "",
+        "checkStatus": sub.check_status or "",
+        "checkMessage": sub.check_message or "",
+        "checkChangedAt": _iso(sub.check_changed_at),
+        "lastRunAt": _iso(sub.last_run_at),
+        "lastError": sub.last_error,
+        "pausedReason": sub.paused_reason,
+        "nextRunAt": _iso(sub.next_run_at),
+        "failStreak": sub.fail_streak,
         # W0b④:缺失别名全集(与暂停判定同口径 = 任一缺失即列)
         "missingCredentials": missing or [],
-        # S8:实例凭证来源(project = 项目凭证;personal = 持有人个人)
-        "credentialSource": inst.credential_source or "personal",
+        # S8:订阅凭证来源(project = 项目凭证;personal = 持有人个人)
+        "credentialSource": sub.credential_source or "personal",
+        # 确认值(订阅行固化;模板建议变化不覆盖)
+        "triggerCron": sub.trigger_cron,
+        "cronText": describe_cron(sub.trigger_cron),
+        "resultPolicy": sub.result_policy,
+        "targetSystem": sub.target_system,
+        # §11.5:固化身份;raw 无 UID
+        "schemeUid": sub.scheme_uid,
+        "schemeChoice": sub.scheme_choice,
+        "schemeId": sub.scheme_id,
     }
 
 
@@ -306,7 +302,6 @@ async def list_tasks(
     行数上去后按「场景/方案批量取 + 凭证池一次查」批量化。"""
     user = principal.user
     q = select(IntegrationTask).where(
-        IntegrationTask.template_id.is_(None),
         IntegrationTask.removed_at.is_(None),
     )
     if principal.is_token:
@@ -319,8 +314,9 @@ async def list_tasks(
     for t in rows:
         if not principal.is_token and not await _visible(db, user, t):
             continue
-        inst = await _my_instance(db, t, user)   # W0a①:列表只读不播种
-        out.append(await _tpl_out_full(db, t, inst, user))
+        sub = await integration_runner.get_subscription(
+            db, t.id, user.id)   # W0a①:列表只读不播种
+        out.append(await _tpl_out_full(db, t, sub, user))
     return {"items": out}
 
 
@@ -436,22 +432,53 @@ async def create_task(body: TaskIn, principal: PrincipalIn,
     db.add(tpl)
     await db.commit()
     await db.refresh(tpl)
-    inst = await integration_runner.ensure_instance(
-        tpl, holder_id=user.id)
-    if inst is not None:
-        # W0a③:owner 实例留底内容指纹(执行闸只对非 owner 生效);
-        # 别名查询失败不阻断创建(owner 无闸,best-effort)
-        try:
-            inst2 = await db.get(IntegrationTask, inst.id)
-            await integration_runner.refresh_consent(db, tpl, scen, inst2)
-            await db.commit()
-        except Exception as e:  # noqa: BLE001 — 留底是增强,失败不阻断创建
-            logger.warning("integration: owner 实例指纹留底失败,创建面继续:{}", e)
-            await db.rollback()
+    # W0a③(0071):创建面给属主播种确认订阅 —— DTO 取模板建议值,同意
+    # 事实整组写入;场景缺失/解析失败是增强,不阻断创建(best-effort)
+    sub = await _seed_owner_subscription(db, tpl, scen)
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
         "fn": "create", "task": tpl.id, "name": tpl.name,
         "scenario_id": tpl.scenario_id, "client_ref": tpl.client_ref})
-    return await _tpl_out_full(db, tpl, inst, user)
+    return await _tpl_out_full(db, tpl, sub, user)
+
+
+async def _seed_owner_subscription(
+    db: AsyncSession, tpl: IntegrationTask, scen: ComposerScenario | None,
+) -> IntegrationSubscription | None:
+    """创建面属主订阅播种(W0a③,0071):按模板建议值确认 —— 七项输入、
+    同意指纹与 consented_at 整组一次写入(建议值缺省凭证来源与订阅
+    确认同规则)。失败回滚不阻断创建(owner 播种是增强)。"""
+    if scen is None:
+        return None
+    try:
+        dto = await _apply_credential_default(
+            db, tpl, integration_runner.subscription_confirmation_prefill(tpl))
+        shape = await integration_runner.resolve_confirmation_shape(
+            db, tpl, scen, dto)
+        fp = await integration_runner.confirmation_fingerprint(
+            db, tpl, scen, shape)
+        from ..services.integration_runner import _now as _ir_now
+        now = _ir_now()
+        sub = IntegrationSubscription(
+            template_id=tpl.id, holder_id=tpl.owner_id,
+            trigger_cron=shape.confirmation["triggerCron"],
+            result_policy=shape.confirmation["resultPolicy"],
+            target_system=shape.confirmation["targetSystem"],
+            output_mapping=shape.confirmation["outputMapping"],
+            state_mapping=shape.confirmation["stateMapping"],
+            credential_source=shape.confirmation["credentialSource"],
+            scheme_choice=shape.confirmation["schemeChoice"],
+            scheme_id=shape.confirmation["schemeId"],
+            scheme_uid=shape.confirmation["schemeUid"],
+            consent_fingerprint=fp, consented_at=now,
+            state="idle", enabled=True, next_run_at=now)
+        db.add(sub)
+        await db.commit()
+        await db.refresh(sub)
+        return sub
+    except Exception as e:  # noqa: BLE001 — 播种是增强,失败不阻断创建
+        logger.warning("integration: owner 订阅播种失败,创建面继续:{}", e)
+        await db.rollback()
+        return None
 
 
 async def _require_scheme_ready(
@@ -539,12 +566,13 @@ async def _require_token_scope(
 async def get_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or tpl.template_id is not None or not (
+    if tpl is None or not (
             _token_owns(principal, tpl) if principal.is_token
             else await _visible(db, user, tpl)):
         raise _bad("not_found", "功能不存在", 404)
-    inst = await _my_instance(db, tpl, user)   # W0a①:详情只读不播种
-    return await _tpl_out_full(db, tpl, inst, user)
+    sub = await integration_runner.get_subscription(
+        db, tpl.id, user.id)   # W0a①:详情只读不播种
+    return await _tpl_out_full(db, tpl, sub, user)
 
 
 @router.patch("/tasks/{task_id}")
@@ -558,7 +586,7 @@ async def patch_task(
             "callback_path_invalid",
             "callbackPath 必须是以 / 开头的路径段(不含协议与主机)")
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or tpl.template_id is not None or tpl.removed_at is not None:
+    if tpl is None or tpl.removed_at is not None:
         raise _bad("not_found", "功能不存在", 404)
     if principal.is_token:
         # 令牌面(§2.2):只能改本令牌注册的任务;不满足 → 404。
@@ -597,12 +625,12 @@ async def patch_task(
             unbind_token_id = tpl.token_id
             tpl.token_id = None
             tpl.callback_path_override = None
-            # 目标实例显式定位:按身份模式取
-            # 属主/平台实例,不再取「id 最小的实例」(靠创建顺序)。
-            inst = await _managed_instance(db, tpl)
-            if inst is not None:
+            # 目标订阅显式定位:取注册方(属主)自己的订阅,不再取
+            # 「id 最小的实例」(靠创建顺序)。
+            sub = await _managed_subscription(db, tpl)
+            if sub is not None:
                 at_svc.remap_detach_pause(
-                    inst, "令牌已解绑,任务转由账号管理;启动后恢复调度")
+                    sub, "令牌已解绑,任务转由账号管理;启动后恢复调度")
             await db.commit()
             from ..models.access_token import AccessToken
             old_tok = await db.get(AccessToken, unbind_token_id)
@@ -613,7 +641,7 @@ async def patch_task(
                 resource_id=str(tpl.id), resource_name=tpl.name,
                 detail={"task": tpl.id, "token": unbind_token_id,
                         "token_name": old_tok.name if old_tok else None})
-            return await _tpl_out_full(db, tpl, inst, user)
+            return await _tpl_out_full(db, tpl, sub, user)
     if body.triggerCron is not None:
         try:
             parse_cron(body.triggerCron)
@@ -708,8 +736,8 @@ async def patch_task(
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
         "fn": "patch", "task": tpl.id, "name": tpl.name,
         "changed": sorted(body.model_fields_set)})
-    inst = await _tpl_instance(db, tpl.id)
-    return await _tpl_out_full(db, tpl, inst, user)
+    sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+    return await _tpl_out_full(db, tpl, sub, user)
 
 
 @router.delete("/tasks/{task_id}")
@@ -718,7 +746,7 @@ async def delete_task(task_id: int, principal: PrincipalIn, db: DbSession) -> di
     令牌(§2.2):只能删本令牌注册的,否则 404。"""
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or tpl.template_id is not None:
+    if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     if principal.is_token:
         if not _token_owns(principal, tpl):
@@ -728,7 +756,7 @@ async def delete_task(task_id: int, principal: PrincipalIn, db: DbSession) -> di
         raise _bad("not_found", "功能不存在", 404)
     elif not await _can_manage(db, user, tpl):
         raise _bad("forbidden", "只有模板管理者能删除", 403)
-    tpl.removed_at = datetime.now(timezone.utc)
+    tpl.removed_at = datetime.now(UTC)
     await db.commit()
     # 模板删除通知持有人(卡片转「已移除」态,但按 cron 等
     # 结果的用户只见「过期」—— 发一条人话通知)
@@ -762,8 +790,7 @@ async def platformize_task(
         raise _bad("not_found", "功能不存在", 404)
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if (tpl is None or tpl.template_id is not None
-            or tpl.removed_at is not None):
+    if (tpl is None or tpl.removed_at is not None):
         raise _bad("not_found", "功能不存在", 404)
     if not has_capability(user, "ops.write"):
         raise _bad("forbidden", "只有 Admin+ 能创建平台模板", 403)
@@ -799,8 +826,7 @@ async def transfer_task(
 
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if (tpl is None or tpl.template_id is not None
-            or tpl.removed_at is not None
+    if (tpl is None or tpl.removed_at is not None
             or tpl.project_id != await public_project_id(db)):
         raise _bad("not_found", "功能不存在", 404)
     if not await can(db, user, "integration_template", "transfer", tpl):
@@ -826,7 +852,7 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     注册时一致 —— 个人模式任务的令牌属主 = 任务属主。"""
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or tpl.template_id is not None or not (
+    if tpl is None or not (
             _token_owns(principal, tpl) if principal.is_token
             else await _visible(db, user, tpl)):
         raise _bad("not_found", "功能不存在", 404)
@@ -854,53 +880,51 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
                 "working_preview",
                 "场景声明 working(预览执行),集成任务拒绝触发:"
                 "请先在编排器钉定修订(外部服务不受影响)", 409)
-    # W0a①(P-1=b 播种收口):不隐式建实例 —— 未订阅 409 引导订阅
-    # 确认,不建不跑。
-    inst = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id == tpl.id,
-        IntegrationTask.holder_id == user.id))).scalar()
-    if inst is None:
+    # W0a①(P-1=b 播种收口):不隐式建订阅 —— 未订阅(或未完成确认)409
+    # 引导订阅确认,不建不跑。手动触发与调度认领同律:要求指纹非空。
+    sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+    if sub is None or not sub.consent_fingerprint:
         raise _bad(
             "subscription_required",
-            "尚未订阅该任务,请先订阅确认后再执行", 409)
+            "尚未订阅该任务(或尚未完成确认),请先订阅确认后再执行", 409)
     # naive utcnow() 与 PG 读回的 aware 时间相减必炸 —— now 侧直接取 aware UTC。
-    now = datetime.now(timezone.utc)
-    # 占用判定改条件更新(CAS)
-    if not integration_runner._inflight_ok(tpl, inst.holder_id):
+    now = datetime.now(UTC)
+    # 占用判定改条件更新(CAS);限流分组取订阅确认值(0071)
+    if not integration_runner._inflight_ok(sub.target_system, sub.holder_id):
         raise _bad("inflight_limit", "在飞实例数已达上限,稍后再试", 429)
     from sqlalchemy import update as sa_update
     claimed = (await db.execute(
-        sa_update(IntegrationTask)
-        .where(IntegrationTask.id == inst.id,
-               IntegrationTask.state != "running")
+        sa_update(IntegrationSubscription)
+        .where(IntegrationSubscription.id == sub.id,
+               IntegrationSubscription.state != "running")
         .values(last_manual_run_at=now, state="running",
                 running_since=now)
-        .returning(IntegrationTask.id))).scalar()
+        .returning(IntegrationSubscription.id))).scalar()
     if claimed is None:
         raise _bad("running", "该功能正在执行", 409)
     await db.commit()
-    integration_runner._inflight_add(tpl, inst.holder_id, 1)
+    integration_runner._inflight_add(sub.target_system, sub.holder_id, 1)
     try:
         # P0-3.1:占用 CAS 写入的 now 即租约令牌
-        result = await integration_runner.run_instance(inst.id, lease=now)
+        result = await integration_runner.run_instance(sub.id, lease=now)
     except Exception as e:  # noqa: BLE001 — run_instance 内部已收口;兜一层
         raise _bad("run_failed", str(e)[:300], 500) from None
     finally:
-        integration_runner._inflight_add(tpl, inst.holder_id, -1)
-    fresh = await db.get(IntegrationTask, inst.id)
+        integration_runner._inflight_add(sub.target_system, sub.holder_id, -1)
+    fresh = await db.get(IntegrationSubscription, sub.id)
     if fresh is not None:
         await db.refresh(fresh)   # run_instance 在独立会话回写,穿透本会话缓存
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
-        "fn": "run", "task": tpl.id, "name": tpl.name, "instance": inst.id,
+        "fn": "run", "task": tpl.id, "name": tpl.name, "subscription": sub.id,
         "run_status": (fresh.run_status or "") if fresh is not None else ""})
-    return {"result": result, "instance": _inst_out(fresh)}
+    return {"result": result, "instance": _sub_out(fresh)}
 
 
 # ── W0a(个人侧方案 §2):订阅知情同意 ────────────────────────────
 
 async def _subscribable(db: AsyncSession, tpl: IntegrationTask, user) -> None:
     """订阅面前置:模板行/可见/未删。"""
-    if tpl.template_id is not None or not await _visible(db, user, tpl):
+    if not await _visible(db, user, tpl):
         raise _bad("not_found", "功能不存在", 404)
 
 
@@ -944,21 +968,65 @@ async def scenario_preview(
     }
 
 
-@router.get("/tasks/{task_id}/subscription-summary")
-async def subscription_summary(
-    task_id: int, user: CurrentUser, db: DbSession,
+class SubscriptionConfirmation(BaseModel):
+    """统一确认 DTO(D7,计划 1A+1B):七项确认输入。映射键序由服务端
+    canonical JSON 兜底(「映射按规范排序」)。schemeChoice 为 default、
+    explicit(带 schemeId)或 raw;schemeId 只用于请求寻址 —— 服务端
+    在确认时解析出方案行并固化不可变 scheme_uid(default 必须解析到
+    唯一合法默认,raw 无 UID;冻结设计「无唯一合法默认时禁止选第一条」)。"""
+    triggerCron: str = Field(min_length=1, max_length=64)
+    resultPolicy: str = "latest"
+    targetSystem: str = Field(default="", max_length=64)
+    outputMapping: dict = Field(default_factory=dict)
+    stateMapping: dict = Field(default_factory=dict)
+    # authz M2a S8:凭证来源(仅普通项目模板可选 project;缺省 = 新订阅
+    # 按模板缺省 —— 普通项目模板 project,其余 personal;已有订阅
+    # 从自身取值)
+    credentialSource: Literal["personal", "project"] | None = None
+    schemeChoice: Literal["default", "explicit", "raw"] = "default"
+    schemeId: str | None = Field(default=None, max_length=128)
+
+
+async def _apply_credential_default(
+    db: AsyncSession, tpl: IntegrationTask, dto: dict,
 ) -> dict:
-    """订阅确认摘要(W0a③):步骤系统·方法·只读标记、所需凭证别名、
-    服务地址、数据集名、cron —— 结构信息 only。"""
-    tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None:
-        raise _bad("not_found", "功能不存在", 404)
-    await _subscribable(db, tpl, user)
+    """凭证来源缺省规则(S8):未显式给 source 的确认按模板缺省 ——
+    普通项目模板 → project,其余 personal;缺省**进指纹**(预览/确认/
+    派发同值)。返回新 dict,不改调用方原值。"""
+    if dto.get("credentialSource"):
+        return dict(dto)
+    out = dict(dto)
+    out["credentialSource"] = (
+        "project" if await integration_runner.normal_project_of(db, tpl)
+        else "personal")
+    return out
+
+
+async def _summary_for(
+    db: AsyncSession, tpl: IntegrationTask, user: User, dto: dict,
+) -> dict:
+    """摘要装载单一实现(GET summary 与 POST preview 共用):
+    cron/resultPolicy 校验 → 确认形态装载 → subscription_view。"""
+    try:
+        parse_cron(dto.get("triggerCron") or "")
+    except CronError as e:
+        raise _bad("cron_invalid", str(e)) from None
+    if dto.get("resultPolicy") not in ("latest", "on_change"):
+        raise _bad("result_policy_invalid", "resultPolicy ∈ latest | on_change")
+    scen = (await db.execute(select(ComposerScenario).where(
+        ComposerScenario.scenario_id == tpl.scenario_id))).scalar() \
+        if tpl.scenario_id else None
+    if scen is None:
+        raise _bad("scenario_not_found", "场景不存在", 404)
     from ..services.plate_client import PlateUnavailableError
     try:
-        return await integration_runner.subscription_view(db, tpl)
+        shape = await integration_runner.resolve_confirmation_shape(
+            db, tpl, scen, dto)
+        return await integration_runner.subscription_view(
+            db, tpl, scen, shape)
     except integration_runner.IntegrationRunError as e:
-        raise _bad(e.code, e.message, 404) from None
+        raise _bad(e.code, e.message,
+                   404 if e.code == "scenario_not_found" else 422) from None
     except PlateUnavailableError as e:
         raise _bad("plate_unavailable",
                    f"接口定义暂不可得,稍后再试: {e}", 502) from None
@@ -967,14 +1035,49 @@ async def subscription_summary(
                    f"服务地址解析失败,暂不能订阅: {e}", 503) from None
 
 
+@router.get("/tasks/{task_id}/subscription-summary")
+async def subscription_summary(
+    task_id: int, user: CurrentUser, db: DbSession,
+) -> dict:
+    """订阅确认摘要(W0a③ + 0071):步骤系统·方法·只读标记、所需凭证
+    别名、服务地址、数据集名、cron —— 结构信息 only。
+
+    缺省输入 = 已有订阅值;无订阅 = 模板建议值(首次预览从 Template
+    取建议,即便模板尚无订阅也可完成确认)。返回规范化 ``confirmation``
+    与 ``schemeUid`` —— 前端编辑后带 DTO 重取摘要(POST preview),
+    提交时回带 expectedFingerprint。"""
+    tpl = await db.get(IntegrationTask, task_id)
+    if tpl is None:
+        raise _bad("not_found", "功能不存在", 404)
+    await _subscribable(db, tpl, user)
+    sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+    dto = await _apply_credential_default(
+        db, tpl,
+        integration_runner.subscription_confirmation_prefill(tpl, sub))
+    return await _summary_for(db, tpl, user, dto)
+
+
+@router.post("/tasks/{task_id}/subscription/preview")
+async def subscription_preview(
+    task_id: int, user: CurrentUser, db: DbSession,
+    body: SubscriptionConfirmation,
+) -> dict:
+    """编辑后带 DTO 重取摘要(计划 1A+1B):按提交的确认输入装载执行
+    形态并重算指纹 —— 摘要、确认与派发指纹同一实现。"""
+    tpl = await db.get(IntegrationTask, task_id)
+    if tpl is None:
+        raise _bad("not_found", "功能不存在", 404)
+    await _subscribable(db, tpl, user)
+    dto = await _apply_credential_default(db, tpl, body.model_dump())
+    return await _summary_for(db, tpl, user, dto)
+
+
 class SubscribeIn(BaseModel):
-    """P2.2:订阅回传摘要里的 fingerprint —— 确认的必须是订阅者看到
-    的那份内容;与当前计算值不一致 409,前端重拉摘要后再确认。
-    **必填**。"""
-    fingerprint: str = Field(min_length=1)
-    # authz M2a S8:凭证来源(仅普通项目模板可选 project;缺省 = 新实例
-    # 按模板缺省 —— 普通项目模板 project,其余 personal;已有实例不变)
-    credentialSource: Literal["personal", "project"] | None = None
+    """确认提交(0071):单次提交确认 DTO 与 ``expectedFingerprint``
+    —— 服务端按 DTO 重算指纹,失配 409(摘要之后内容又变,不得沿用
+    旧摘要确认;并发修改 state_mapping 同律)。"""
+    confirmation: SubscriptionConfirmation
+    expectedFingerprint: str = Field(min_length=1)
 
 
 async def _registrant_locked(db: AsyncSession, tpl: IntegrationTask,
@@ -993,9 +1096,11 @@ async def subscribe_task(
     task_id: int, user: CurrentUser, db: DbSession,
     body: SubscribeIn,
 ) -> dict:
-    """显式订阅(W0a①/P-1=b):建立/刷新持有人实例 + 记录内容指纹与
-    确认时刻;对 template_changed/made_private 暂停的实例 = 重新确认
-    (刷新指纹并恢复调度)。幂等。**必须回传摘要 fingerprint**。"""
+    """显式订阅/重新确认(W0a① + 0071):按确认 DTO **整组写入**同意事实
+    (确认值、凭证来源、同意指纹、consented_at)与调度字段;对
+    template_changed/made_private/scheme_blocked 暂停的订阅 = 重新确认
+    (恢复调度)。运行中的订阅竞争失败返回 409 ``subscription_running``,
+    原指纹与凭证来源保持(条件更新零行即未写)。幂等。"""
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
@@ -1021,21 +1126,52 @@ async def subscribe_task(
             "target_zone_mismatch",
             "模板与执行目标不在同一项目(§11.5):请将模板迁入目标项目"
             "或重建模板后再确认订阅", 409)
-    # §20.3 schedule 启用/重新确认面:将生效方案 blocked → 409 ——
-    # 不把阻塞方案确认成可派发订阅(既有阻塞订阅由派发闸暂停,不自动恢复)。
-    await _require_scheme_ready(db, scen, tpl.scheme_id)
-    # P2.2:先按当前内容算指纹并与回传值比对
+    dto = await _apply_credential_default(
+        db, tpl, body.confirmation.model_dump())
     try:
-        current_fp = await integration_runner.consent_fingerprint_now(
-            db, tpl, scen)
+        parse_cron(dto.get("triggerCron") or "")
+    except CronError as e:
+        raise _bad("cron_invalid", str(e)) from None
+    if dto.get("resultPolicy") not in ("latest", "on_change"):
+        raise _bad("result_policy_invalid", "resultPolicy ∈ latest | on_change")
+    # 确认形态装载 + 指纹(摘要/确认/派发同一实现;0071:方案由确认
+    # DTO 解析并固化 UID,不再是模板建议绑定)
+    from ..services.plate_client import PlateUnavailableError
+    try:
+        shape = await integration_runner.resolve_confirmation_shape(
+            db, tpl, scen, dto)
+        fp = await integration_runner.confirmation_fingerprint(
+            db, tpl, scen, shape)
+    except integration_runner.IntegrationRunError as e:
+        raise _bad(e.code, e.message, 422) from None
+    except PlateUnavailableError as e:
+        raise _bad("plate_unavailable",
+                   f"接口定义暂不可得,稍后再试: {e}", 502) from None
     except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
         raise _bad("alias_unavailable",
                    f"服务地址解析失败,暂不能订阅: {e}", 503) from None
-    if body.fingerprint != current_fp:
+    # §20.3 schedule 启用/重新确认面:解析出的方案 blocked → 409 ——
+    # 不把阻塞方案确认成可派发订阅(既有阻塞订阅由派发闸暂停,不自动
+    # 恢复)。
+    if shape.scheme is not None:
+        from ..services import scheme_repair
+        try:
+            scheme_repair.require_ready(shape.scheme)
+        except scheme_repair.SchemeRepairRequired:
+            raise _bad(
+                "scheme_repair_required",
+                "运行方案处于待修复状态(组合依赖受阻),请先在方案修复"
+                "入口完成修复(§20.3)", 409) from None
+    # P2.2:按 DTO 重算的指纹与回传值比对 —— 失配 409(保存的即已
+    # 通过比对的那次指纹,不再二次重算,无「比对后、入库前」窗口)
+    if body.expectedFingerprint != fp:
         raise _bad(
             "consent_stale",
             "模板内容已变更,请重新查看执行内容摘要后确认", 409)
-    if body.credentialSource == "project":
+    # 凭证来源按 **DTO 形态**判定(personal|project;投影内部已归一
+    # 为存储语义 personal→NULL,不能拿投影值比对 —— 锁定腿会漏)
+    cred_dto = (dto.get("credentialSource") or "personal")
+    if cred_dto == "project":
         # S8:项目凭证只给普通项目模板的项目成员
         from ..services.zone import can_use_project_credentials
         if (await integration_runner.normal_project_of(db, tpl) is None
@@ -1043,41 +1179,65 @@ async def subscribe_task(
                     db, user.id, tpl.project_id)):
             raise _bad("credential_source_invalid",
                        "项目凭证只能用于你所在普通项目的集成模板", 409)
-    if (body.credentialSource == "personal"
+    if (cred_dto == "personal"
             and await _registrant_locked(db, tpl, user)):
-        # M2b Q2:项目令牌注册模板的注册方实例恒用项目凭证(M3)
+        # M2b Q2:项目令牌注册模板的注册方订阅恒用项目凭证(M3)
         raise _bad("credential_source_locked",
                    "项目令牌注册的任务恒用项目凭证,不能切换为个人凭证", 409)
-    inst = await integration_runner.ensure_instance(tpl, holder_id=user.id)
-    if inst is None:
-        raise _bad("instance_missing", "实例创建失败", 500)
-    inst = await db.get(IntegrationTask, inst.id)
-    if body.credentialSource is not None:
-        new_src = "project" if body.credentialSource == "project" else None
-        if new_src != inst.credential_source:
-            inst.credential_source = new_src
-            # 换凭证来源 = 补齐信号:凭证类暂停随之恢复(下拍重试)
-            if inst.state == "paused" and inst.paused_reason in (
-                    "missing_credential", "auth_failed"):
-                inst.state = "idle"
-                inst.paused_reason = ""
-                inst.next_run_at = datetime.now(timezone.utc)
-    # P1(复核):保存**已通过与回传值比对**的那次指纹 —— refresh_
-    # consent 的二次重算会打开「比对后、入库前」窗口:方案在该窗口被
-    # 同业务 ID 重建时,用户确认的 A、入库的 B,派发闸对 B 无感
+    # 同意事实(整组四项)+ 调度字段:确认成功即同一事务一次写入;
+    # 0071 起名下有没有非终态 Execution 都一样(信号列消费随 3B)。
     from ..services.integration_runner import _now as _ir_now
-    inst.consent_fingerprint = current_fp
-    inst.consented_at = _ir_now()
-    was_reconfirm = (inst.state == "paused" and inst.paused_reason in
-                     ("template_changed", "made_private", "scheme_blocked"))
-    if inst.state == "paused" and inst.paused_reason in (
-            "template_changed", "made_private", "scheme_blocked"):
-        inst.state = "idle"
-        inst.paused_reason = ""
-        inst.last_error = ""
-        inst.next_run_at = datetime.now(timezone.utc)
+    now = _ir_now()
+    fields = {
+        "trigger_cron": shape.confirmation["triggerCron"],
+        "result_policy": shape.confirmation["resultPolicy"],
+        "target_system": shape.confirmation["targetSystem"],
+        "output_mapping": shape.confirmation["outputMapping"],
+        "state_mapping": shape.confirmation["stateMapping"],
+        "credential_source": (None if cred_dto == "personal" else "project"),
+        "scheme_choice": shape.confirmation["schemeChoice"],
+        "scheme_id": shape.confirmation["schemeId"],
+        "scheme_uid": shape.confirmation["schemeUid"],
+        "consent_fingerprint": fp, "consented_at": now}
+    sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+    was_reconfirm = False
+    if sub is None:
+        sub = IntegrationSubscription(
+            template_id=tpl.id, holder_id=user.id,
+            enabled=True, state="idle", next_run_at=now, **fields)
+        db.add(sub)
+    else:
+        # 0071:确认写面条件更新(WHERE state <> 'running' RETURNING)——
+        # 运行竞争失败 409,原指纹与凭证来源保持;订阅状态门只管调度
+        # 字段,同意事实不因 running 被跳过之外的特殊形态。
+        from sqlalchemy import update as sa_update
+        claimed = (await db.execute(
+            sa_update(IntegrationSubscription)
+            .where(IntegrationSubscription.id == sub.id,
+                   IntegrationSubscription.state != "running")
+            .values(**fields)
+            .returning(IntegrationSubscription.id))).scalar()
+        if claimed is None:
+            raise _bad(
+                "subscription_running",
+                "该订阅正在执行,请在运行结束后重新确认", 409)
+        await db.refresh(sub)
+        was_reconfirm = (sub.state == "paused" and sub.paused_reason in (
+            "template_changed", "made_private", "scheme_blocked"))
+        if was_reconfirm:
+            # 重新确认 = 恢复调度(待确认类暂停清干净,立即排期)
+            sub.state = "idle"
+            sub.paused_reason = ""
+            sub.last_error = ""
+            sub.next_run_at = now
+        elif sub.state == "paused" and sub.paused_reason in (
+                "missing_credential", "auth_failed"):
+            # 换凭证来源 = 补齐信号:凭证类暂停随之恢复(下拍重试)
+            sub.state = "idle"
+            sub.paused_reason = ""
+            sub.next_run_at = now
     await db.commit()
-    await db.refresh(inst)
+    await db.refresh(sub)
     # 时间线:订阅(重新确认解除待确认暂停时,补记一条 resumed 配对)
     from ..services import activity as activity_svc
     await activity_svc.record(
@@ -1090,21 +1250,19 @@ async def subscribe_task(
             resource_type="integration", resource_id=str(tpl.id),
             detail={"name": tpl.name, "via": "reconfirm"},
             coalesce=False)
-    return await _tpl_out_full(db, tpl, inst, user)
+    return await _tpl_out_full(db, tpl, sub, user)
 
 
 @router.delete("/tasks/{task_id}/subscription", status_code=204)
 async def unsubscribe_task(
     task_id: int, user: CurrentUser, db: DbSession,
 ) -> None:
-    """退订(P-3):删持有人实例行(模板不动;重订 = 重新确认重建)。"""
+    """退订(P-3):删持有人订阅行(模板不动;重订 = 重新确认重建)。"""
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
-    row = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id == tpl.id,
-        IntegrationTask.holder_id == user.id))).scalar()
+    row = await integration_runner.get_subscription(db, tpl.id, user.id)
     if row is not None:
         await db.delete(row)
         await db.commit()
@@ -1116,26 +1274,26 @@ async def unsubscribe_task(
             detail={"name": tpl.name}, coalesce=False)
 
 
-async def _my_subscription(db: AsyncSession, tpl: IntegrationTask, user: User):
-    row = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id == tpl.id,
-        IntegrationTask.holder_id == user.id))).scalar()
+async def _my_subscription(
+    db: AsyncSession, tpl: IntegrationTask, user: User,
+) -> IntegrationSubscription:
+    row = await integration_runner.get_subscription(db, tpl.id, user.id)
     if row is None:
         raise _bad("subscription_not_found", "尚未订阅该任务", 404)
     return row
 
 
-async def _resume_instance(db: AsyncSession, tpl: IntegrationTask,
-                           inst: IntegrationTask, *, actor_id: int,
-                           via: str) -> None:
-    """「启动」的恢复逻辑(唯一实现):暂停实例回 idle、立即排期;
-    fail_streak 恢复即清零(重启失败阶梯);个人模式写时间线
+async def _resume_subscription(db: AsyncSession, tpl: IntegrationTask,
+                               sub: IntegrationSubscription, *, actor_id: int,
+                               via: str) -> None:
+    """「启动」的恢复逻辑(唯一实现):暂停订阅回 idle、立即排期;
+    fail_streak 恢复即清零(重启失败阶梯);写时间线
     ``integration.resumed``(``via`` 记恢复路径)。"""
-    if inst.paused_reason == "fail_streak":
-        inst.fail_streak = 0   # W4:启动即重置连续失败计数
-    inst.state = "idle"
-    inst.paused_reason = ""
-    inst.next_run_at = datetime.now(timezone.utc)
+    if sub.paused_reason == "fail_streak":
+        sub.fail_streak = 0   # W4:启动即重置连续失败计数
+    sub.state = "idle"
+    sub.paused_reason = ""
+    sub.next_run_at = datetime.now(UTC)
     await db.commit()
     from ..services import activity as activity_svc
     await activity_svc.record(
@@ -1162,29 +1320,28 @@ async def pause_my_subscription(
 ) -> dict:
     """W0b⑥(G-D):订阅者自暂停 —— paused/manual(凭证复活钩子不覆盖
     manual,只有本人 resume 可恢复)。幂等;调度面只认 idle,暂停即
-    不再被认领。W4:个人模式 owner 自有实例同走此口;平台模式对
-    member+ 开放 —— 操作平台唯一实例,其他用户 403。"""
+    不再被认领。W4:owner 自有订阅同走此口。"""
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
-    inst = await _my_subscription(db, tpl, user)
+    sub = await _my_subscription(db, tpl, user)
     # 复核 P1:已处于强制暂停(非 _RESUMABLE 家族:scheme_blocked /
     # template_changed / made_private / public_template / token_* /
     # missing_credential)的订阅**不得被手动暂停改写原因** —— 否则
     # 方案修复后原因已是 manual,普通恢复入口(方案已 ready)即可回
     # idle,绕过重新确认;指纹同值时派发前比对也补不回这次确认。
     # 幂等保持原原因返回(本就暂停,无写面)。
-    if inst.state == "paused" and inst.paused_reason not in _RESUMABLE:
-        return await _tpl_out_full(db, tpl, inst, user)
-    if inst.state != "paused" or inst.paused_reason != "manual":
-        inst.state = "paused"
-        inst.paused_reason = "manual"
+    if sub.state == "paused" and sub.paused_reason not in _RESUMABLE:
+        return await _tpl_out_full(db, tpl, sub, user)
+    if sub.state != "paused" or sub.paused_reason != "manual":
+        sub.state = "paused"
+        sub.paused_reason = "manual"
         # 清掉上一轮运行的失败说明:manual 横幅/快照的 lastError 面只该
         # 出解绑与处置写入的备注(remap_detach_pause),陈旧运行错误当
         # 暂停说明展示会误导;与重新确认
         # 解除暂停时的清空同口径。
-        inst.last_error = ""
+        sub.last_error = ""
         await db.commit()
         # 时间线:自暂停(状态确变才记,幂等重按不刷屏)
         from ..services import activity as activity_svc
@@ -1193,7 +1350,7 @@ async def pause_my_subscription(
             resource_type="integration", resource_id=str(tpl.id),
             detail={"name": tpl.name, "reason": "manual"},
             coalesce=False)
-    return await _tpl_out_full(db, tpl, inst, user)
+    return await _tpl_out_full(db, tpl, sub, user)
 
 
 @router.post("/tasks/{task_id}/subscription/resume")
@@ -1213,9 +1370,9 @@ async def resume_my_subscription(
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
-    inst = await _my_subscription(db, tpl, user)
-    reason = inst.paused_reason or ""
-    if inst.state == "paused" and reason not in _RESUMABLE:
+    sub = await _my_subscription(db, tpl, user)
+    reason = sub.paused_reason or ""
+    if sub.state == "paused" and reason not in _RESUMABLE:
         if reason == at_svc.PAUSE_TOKEN_REVOKED:
             hint = ("该暂停(token_revoked)不能由恢复操作解除:令牌已吊销"
                     "(终态),请先在集成详情「解绑令牌」转由账号管理")
@@ -1232,19 +1389,30 @@ async def resume_my_subscription(
                     "missing_credential 请补配凭证,"
                     "precheck_config 请先修正环境/地址/条目标签配置")
         raise _bad("resume_not_allowed", hint, 409)
-    # §20.3 schedule 启用面:恢复前核对将生效方案 —— blocked → 409
-    # (方案阻塞的实例由派发闸收口为 channel failed,不在 _RESUMABLE 列)。
-    if tpl.scenario_id:
+    # §20.3 schedule 启用面:恢复前核对**订阅确认的方案**(0071:按
+    # 固化 UID 取行,不再是模板建议绑定)—— blocked → 409(方案阻塞
+    # 的订阅由派发闸收口为 channel failed,不在 _RESUMABLE 列)。
+    if tpl.scenario_id and sub.scheme_choice != "raw":
         scen = (await db.execute(select(ComposerScenario).where(
             ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
         if scen is not None:
-            await _require_scheme_ready(db, scen, tpl.scheme_id)
-    if inst.state == "paused":
+            scheme = await integration_runner._scheme_of_subscription(
+                db, scen, sub)
+            if scheme is not None:
+                from ..services import scheme_repair
+                try:
+                    scheme_repair.require_ready(scheme)
+                except scheme_repair.SchemeRepairRequired:
+                    raise _bad(
+                        "scheme_repair_required",
+                        "运行方案处于待修复状态(组合依赖受阻),请先在"
+                        "方案修复入口完成修复(§20.3)", 409) from None
+    if sub.state == "paused":
         via = (reason if reason in ("fail_streak", "scope_denied",
                                     "resource_not_allowed")
                else "manual")
-        await _resume_instance(db, tpl, inst, actor_id=user.id, via=via)
-    return await _tpl_out_full(db, tpl, inst, user)
+        await _resume_subscription(db, tpl, sub, actor_id=user.id, via=via)
+    return await _tpl_out_full(db, tpl, sub, user)
 
 
 # ── 批量卡片接口(方案 §7 取数契约)─────────────────────────────
@@ -1265,24 +1433,26 @@ async def cards(body: CardsIn, user: CurrentUser, db: DbSession) -> dict:
         except ValueError:
             continue
         tpl = await db.get(IntegrationTask, tid)
-        if tpl is None or tpl.template_id is not None:
+        if tpl is None:
             out.append({"id": raw, "state": "removed"})
             continue
         if not await _visible(db, user, tpl):
             out.append({"id": raw, "state": "removed"})
             continue
-        inst = await _my_instance(db, tpl, user)   # W0a①:只读不播种
-        io = _inst_out(inst)
+        sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+        io = _sub_out(sub)   # W0a①:只读不播种,未订阅 → state none
         # W0b④:消费面字段(W3 凭证引导用:角标定位缺失别名)
         card_aliases = await integration_runner.auth_aliases_view(db, tpl)
         card_missing = await _missing_credentials(
             db, card_aliases, user.id,
             project_id=(await integration_runner.instance_cred_project_id(
-                db, inst, tpl) if inst is not None else None))
-        # Y4/方案 §7:卡片输出投影
-        raw_outputs = (getattr(inst, "last_outputs", None) or {}) \
-            if inst is not None else {}
-        om = tpl.output_mapping if isinstance(tpl.output_mapping, dict) else {}
+                db, sub, tpl) if sub is not None else None))
+        # Y4/方案 §7:卡片输出投影(0071:映射与 cron 都是订阅确认值)
+        raw_outputs = (getattr(sub, "last_outputs", None) or {}) \
+            if sub is not None else {}
+        om = (sub.output_mapping
+              if sub is not None and isinstance(sub.output_mapping, dict)
+              else {})
         card_outputs = {dst: raw_outputs[src]
                         for src, dst in om.items()
                         if isinstance(dst, str) and dst and src in raw_outputs} \
@@ -1291,8 +1461,7 @@ async def cards(body: CardsIn, user: CurrentUser, db: DbSession) -> dict:
         if io["lastRunAt"]:
             # I2 双触发过期(D10)
             stale = integration_runner.is_stale(
-                tpl.trigger_cron, inst.last_run_at
-                if inst is not None else None)
+                sub.trigger_cron, sub.last_run_at)
         out.append({
             "id": raw, "name": tpl.name, "state": io["state"],
             "enabled": io["enabled"],
@@ -1302,7 +1471,8 @@ async def cards(body: CardsIn, user: CurrentUser, db: DbSession) -> dict:
             "pausedReason": io["pausedReason"],
             "failStreak": io["failStreak"],
             "lastRunAt": io["lastRunAt"], "lastError": io["lastError"],
-            "cronText": describe_cron(tpl.trigger_cron),
+            "cronText": describe_cron(
+                sub.trigger_cron if sub is not None else tpl.trigger_cron),
             "stale": stale,
             "canManage": await _can_manage(db, user, tpl),
             "authAliases": card_aliases,

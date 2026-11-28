@@ -81,6 +81,12 @@ def ensure_schema_sync(async_url: str) -> None:
             with engine.begin() as conn:
                 for stmt in PROJECT_CONTAINER_DDL:
                     conn.execute(_sa_text(stmt))
+                # 0071:模板内容版本触发器(迁移链同单源,双路径一致)
+                from ..models.integration_task import (
+                    INTEGRATION_TEMPLATE_REVISION_DDL,
+                )
+                for stmt in INTEGRATION_TEMPLATE_REVISION_DDL:
+                    conn.execute(_sa_text(stmt))
             command.stamp(cfg, "head")
             return
 

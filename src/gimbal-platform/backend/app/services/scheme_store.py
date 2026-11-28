@@ -117,6 +117,9 @@ def _to_wire(row: ComposerRunScheme, *,
     # 随行;repairReason 由路由层经 §20.3 授权投影后注入(此处缺省
     # None = ready;内部精确原因不直接序列化)。
     return {
+        # 0071(计划 1A+1B):不可变 UID 随读面带出 —— Scheme 身份的
+        # 比较一律用它(订阅固化 scheme_uid;响应模型字段化见路由层)
+        "schemeUid": str(row.scheme_uid),
         "schemeId": row.scheme_id,
         "name": row.name,
         "isDefault": bool(row.is_default),

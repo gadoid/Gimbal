@@ -17,18 +17,16 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 
 from app.core import db as db_module
 from app.models import Notification
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.services import integration_runner as ir
 from tests.helpers import ensure_fk_users, register_and_login
-
-UTC = timezone.utc
-
 
 # ── §2.2 分类算法(纯函数)────────────────────────────────────────
 
@@ -145,14 +143,14 @@ async def _seed_pair(*, holder=1, owner=1,
         await s.flush()
         tpl_id = (await s.execute(sa.select(IntegrationTask.id).order_by(
             IntegrationTask.id.desc()))).scalars().first()
-        s.add(IntegrationTask(
-            name="v2用例", owner_id=owner, holder_id=holder,
-            template_id=tpl_id, enabled=True, state="idle",
+        s.add(IntegrationSubscription(
+            template_id=tpl_id, holder_id=holder, enabled=True,
+            state="idle", trigger_cron=cron,
             next_run_at=datetime(2026, 1, 1, tzinfo=UTC)))
         await s.commit()
-        inst_id = (await s.execute(sa.select(IntegrationTask.id).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id == holder))).scalars().first()
+        inst_id = (await s.execute(sa.select(IntegrationSubscription.id).where(
+            IntegrationSubscription.template_id == tpl_id,
+            IntegrationSubscription.holder_id == holder))).scalars().first()
     return tpl_id, inst_id
 
 
@@ -168,7 +166,7 @@ class TestFinishSemantics:
         await register_and_login(client, "v2_af", "pw123456")
         tpl_id, inst_id = await _seed_pair()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "",
                              check_status="fail", check_message="期望 A 实际 B",
@@ -186,12 +184,12 @@ class TestFinishSemantics:
         await register_and_login(client, "v2_kp", "pw123456")
         tpl_id, inst_id = await _seed_pair()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="pass",
                              outputs={"mr_count": 3})
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "transport", "connection refused",
                              outputs={"mr_count": 99})   # 通道抖动的部分输出
@@ -206,12 +204,12 @@ class TestFinishSemantics:
         await register_and_login(client, "v2_pm", "pw123456")
         tpl_id, inst_id = await _seed_pair()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             out = await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
             assert out["status"] == "passed"    # run=ok,哪怕 check=fail
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             out = await ir._finish(s, inst, tpl, "timeout", "")
             assert out["status"] == "failed"
@@ -225,7 +223,7 @@ class TestEdgeMergeNotifications:
         tpl_id, inst_id = await _seed_pair()
         before = await _notify_count()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="fail",
                              check_message="boom")
@@ -239,12 +237,12 @@ class TestEdgeMergeNotifications:
         await register_and_login(client, "v2_flip", "pw123456")
         tpl_id, inst_id = await _seed_pair()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
         before = await _notify_count()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="pass")
             assert inst.check_notified_status == "pass"
@@ -258,25 +256,25 @@ class TestEdgeMergeNotifications:
         tpl_id, inst_id = await _seed_pair(cron="*/5 * * * *")
         # 通知位:failing(已发),时间 = 刚刚 → 周期内
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.check_notified_status = "fail"
             inst.check_notified_at = datetime.now(UTC)
             inst.check_status = "fail"
             await s.commit()
         before = await _notify_count()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="pass")
             assert inst.check_notified_status == "fail"   # 差一拍:不回写
             assert await _notify_count() == before        # 节流:不发
         # 间隔已过(>5min 周期):下次执行补发
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.check_notified_at = datetime.now(UTC) - timedelta(minutes=10)
             await s.commit()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="pass")
             assert inst.check_notified_status == "pass"
@@ -287,19 +285,19 @@ class TestEdgeMergeNotifications:
         await register_and_login(client, "v2_none", "pw123456")
         tpl_id, inst_id = await _seed_pair()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
         before = await _notify_count()
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             # fail → none(删了断言):不发,也不动通知位
             await ir._finish(s, inst, tpl, "ok", "", check_status="none")
             assert inst.check_notified_status == "fail"
         # none → fail(又加回断言):与通知位同态,仍不发
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             tpl = await s.get(IntegrationTask, tpl_id)
             await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
         assert await _notify_count() == before
@@ -352,7 +350,7 @@ class TestCardsDualOutput:
         h = await register_and_login(client, "v2_cards", "pw123456")
         tpl_id, inst_id = await _seed_pair(cron="0 0 * * *")
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.run_status = "ok"
             inst.check_status = "fail"
             inst.check_message = "期望 SUCCESS 实际 FAILED"
@@ -376,70 +374,58 @@ class TestCardsDualOutput:
 
 class TestLegacyMapSql:
     async def test_legacy_rows_mapped(self, client):
-        """R-A:passed→ok;failed+auth_failed 暂停 → auth(不落 channel
-        —— 此暂停不按周期重试,错标最严重分类无法自愈);failed 其余 →
-        channel;timeout → timeout。模板行不动。
-
-        I3.5 后模型已无 last_status 列 —— 测试库用 ALTER 补回旧列、
-        以 SQL 造出生产库在 0024 迁移时的真实形状,再跑迁移原文 SQL。
-        """
+        """0024 的 last_status→run/check 映射在**旧两层形状**上验证:
+        0071 拆表后 integration_tasks 不再有实例行 —— 在一次性 scratch
+        schema 里复刻 0024 时代的表形(列含 template_id/holder_id/
+        paused_reason/last_status),执行迁移的 LEGACY_MAP_SQL 断言映射
+        语义不变;fresh/链腿的形状一致性由 0071 迁移自身保证。"""
         import importlib.util
         from pathlib import Path
-        mig_path = Path(__file__).resolve().parents[1] / "alembic" / \
-            "versions" / "0024_integration_run_check_split.py"
+
+        mig_path = (Path(__file__).resolve().parents[1] / "alembic" /
+                    "versions" / "0024_integration_run_check_split.py")
         spec = importlib.util.spec_from_file_location("mig0024", mig_path)
         mig = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mig)
 
-        await register_and_login(client, "v2_mig", "pw123456")
+        legacy = [
+            ("passed", "", "ok"),
+            ("failed", "auth_failed", "auth"),
+            ("failed", "", "channel"),
+            ("failed", "missing_credential", "channel"),
+            ("timeout", "", "timeout"),
+        ]
         async with db_module.SessionLocal() as s:
-            await ensure_fk_users(s, 1, 2, 3, 4, 5)
-            from tests.helpers import default_space_id
-
-            s.add(IntegrationTask(
-                name="tpl", owner_id=1,
-                project_id=await default_space_id(s, 1),
-                scenario_id="sc-v2-mig",
-                trigger_cron="*/5 * * * *"))
-            await s.flush()
-            tpl_id = (await s.execute(sa.select(IntegrationTask.id).order_by(
-                IntegrationTask.id.desc()))).scalars().first()
-            legacy = [
-                ("passed", "", "ok"),
-                ("failed", "auth_failed", "auth"),
-                ("failed", "", "channel"),
-                ("failed", "missing_credential", "channel"),
-                ("timeout", "", "timeout"),
-            ]
-            for i, (ls, pr, _) in enumerate(legacy):
-                s.add(IntegrationTask(
-                    name="i", owner_id=1, holder_id=i + 1,
-                    template_id=tpl_id, state="idle", paused_reason=pr))
-            await s.commit()
-
-            # 补回旧列并回填 legacy 值(模拟生产库在迁移前的形状)
             conn = await s.connection()
+            await conn.execute(sa.text("DROP SCHEMA IF EXISTS lg0024 CASCADE"))
+            await conn.execute(sa.text("CREATE SCHEMA lg0024"))
             await conn.execute(sa.text(
-                "ALTER TABLE integration_tasks "
-                "ADD COLUMN IF NOT EXISTS last_status VARCHAR(16) "
-                "DEFAULT ''"))
+                "CREATE TABLE lg0024.integration_tasks ("
+                "id serial PRIMARY KEY, template_id int, holder_id int,"
+                " state varchar(16) DEFAULT 'idle',"
+                " paused_reason varchar(32) DEFAULT '',"
+                " run_status varchar(16) DEFAULT '',"
+                " check_status varchar(16) DEFAULT '',"
+                " last_status varchar(16) DEFAULT '')"))
             await conn.execute(sa.text(
-                "UPDATE integration_tasks SET last_status='passed' "
-                "WHERE id=:i").bindparams(i=tpl_id))
-            for i, (ls, _, _) in enumerate(legacy):
+                "INSERT INTO lg0024.integration_tasks "
+                "(template_id, holder_id) VALUES (NULL, NULL)"))
+            for i, (_, pr, _) in enumerate(legacy):
                 await conn.execute(sa.text(
-                    "UPDATE integration_tasks SET last_status=:ls "
-                    "WHERE template_id=:t AND holder_id=:h").bindparams(
-                    ls=ls, t=tpl_id, h=i + 1))
+                    "INSERT INTO lg0024.integration_tasks "
+                    "(template_id, holder_id, paused_reason, last_status) "
+                    "VALUES (:t, :h, :pr, :ls)").bindparams(
+                    t=1, h=i + 1, pr=pr, ls=legacy[i][0]))
+            # 映射语句按 0024 原文(非限定表名)—— 钉 search_path 执行
+            await conn.execute(sa.text("SET search_path = lg0024"))
             for stmt in mig.LEGACY_MAP_SQL:
                 await conn.execute(sa.text(stmt))
-            await s.commit()
-        async with db_module.SessionLocal() as s:
-            conn = await s.connection()
+            await conn.execute(
+                sa.text("SET search_path = DEFAULT"))
             mapped = (await conn.execute(sa.text(
                 "SELECT holder_id, run_status, check_status, last_status "
-                "FROM integration_tasks WHERE template_id=:t").bindparams(
-                t=tpl_id))).all()
+                "FROM lg0024.integration_tasks "
+                "WHERE template_id IS NOT NULL"))).all()
             by_holder = {r[0]: (r[1], r[2], r[3]) for r in mapped}
             for i, (ls, _, run) in enumerate(legacy):
                 got_run, got_check, _ = by_holder[i + 1]
@@ -447,9 +433,10 @@ class TestLegacyMapSql:
                 assert got_check == "unknown"
             # 模板行不映射(run 空)
             tpl_row = (await conn.execute(sa.text(
-                "SELECT run_status FROM integration_tasks "
-                "WHERE id=:i").bindparams(i=tpl_id))).scalar()
+                "SELECT run_status FROM lg0024.integration_tasks "
+                "WHERE template_id IS NULL"))).scalar()
             assert tpl_row == ""
+            await conn.execute(sa.text("DROP SCHEMA lg0024 CASCADE"))
 
 
 # ── 节流周期口径(合入评估 §3-4:nf2-nf1,与过期判定双触发法同口径)──
@@ -459,14 +446,14 @@ class TestPeriodSeconds:
     def test_manual_run_mid_interval_not_shortened(self):
         """手动执行落在周期尾部不再把周期算短:整点 cron 前两分钟跑,
         旧「nf - 锚点」口径得 2 分钟(节流偏松),nf2 - nf1 恒为真实周期。"""
-        anchor = datetime(2026, 10, 15, 10, 58, tzinfo=timezone.utc)
+        anchor = datetime(2026, 10, 15, 10, 58, tzinfo=UTC)
         assert ir._period_seconds("0 * * * *", anchor) == 3600.0
         # 锚点恰在触发点上:两种口径等价,不回归
-        on_fire = datetime(2026, 10, 15, 11, 0, tzinfo=timezone.utc)
+        on_fire = datetime(2026, 10, 15, 11, 0, tzinfo=UTC)
         assert ir._period_seconds("0 * * * *", on_fire) == 3600.0
 
     def test_daily_and_fallback(self):
-        anchor = datetime(2026, 10, 15, 15, 30, tzinfo=timezone.utc)
+        anchor = datetime(2026, 10, 15, 15, 30, tzinfo=UTC)
         assert ir._period_seconds("0 3 * * *", anchor) == 86400.0
         assert ir._period_seconds("bogus-cron", anchor) == 3600.0   # 回退
         assert ir._period_seconds("0 * * * *", None) >= 60.0

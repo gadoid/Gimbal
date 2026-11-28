@@ -18,8 +18,8 @@ import sqlalchemy as sa
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
 from app.models import (
-    AuthAccount, Deployment, Environment, Execution, IntegrationTask,
-    Service, ServiceIdentity, SystemEnvInstance,
+    AuthAccount, Deployment, Environment, Execution, IntegrationSubscription,
+    IntegrationTask, Service, ServiceIdentity, SystemEnvInstance,
 )
 from app.services import scheme_store
 from tests.helpers import make_draft as _draft, register_and_login
@@ -334,11 +334,13 @@ async def test_path_webhook_scheduled_pauses(client, plate_mock: PlateMock):
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
     assert r.status_code == 200, r.text
     async with db_module.SessionLocal() as s:
-        inst = (await s.execute(sa.select(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
-        assert inst.state == "paused"
-        assert inst.paused_reason == "precheck_config"
-        assert "address_missing" in (inst.last_error or "")
+        # 0071 拆表:定时/手动命中门暂停的是属主订阅(创建面播种)
+        sub = (await s.execute(sa.select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid,
+            IntegrationSubscription.holder_id == uid))).scalars().one()
+        assert sub.state == "paused"
+        assert sub.paused_reason == "precheck_config"
+        assert "address_missing" in (sub.last_error or "")
 
 
 async def test_path_precheck_contract_fields(client, plate_mock: PlateMock):

@@ -49,12 +49,15 @@ def upgrade() -> None:
             sa.Column("must_change_password", sa.Boolean(),
                       nullable=False, server_default=sa.text("false")))
     # ③ W5:恢复 token_owner_ineligible 暂停的实例(仅实例,不动模板)。
-    bind.execute(sa.text(
-        "UPDATE integration_tasks SET state = 'idle', "
-        "paused_reason = '', next_run_at = now() "
-        "WHERE state = 'paused' "
-        "AND paused_reason = 'token_owner_ineligible' "
-        "AND template_id IS NOT NULL"))
+    # 时代守卫(0071 拆表起 fresh 基线为模板单层,无实例列;空转即可
+    # —— fresh 库没有实例行,链腿(旧两层形状)照常执行)。
+    if _has_column(bind, "integration_tasks", "state"):
+        bind.execute(sa.text(
+            "UPDATE integration_tasks SET state = 'idle', "
+            "paused_reason = '', next_run_at = now() "
+            "WHERE state = 'paused' "
+            "AND paused_reason = 'token_owner_ineligible' "
+            "AND template_id IS NOT NULL"))
 
 
 def downgrade() -> None:

@@ -10,6 +10,9 @@ import pytest  # noqa: E402
 from httpx import AsyncClient
 
 from app.core import db as db_module
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from tests.helpers import register_and_login
 
 
@@ -90,9 +93,8 @@ async def test_publicize_notification_failure_keeps_disposal(
                               card_template="status")
         s.add(tpl)
         await s.flush()
-        s.add(IntegrationTask(name="inst-1", owner_id=hid,
-                              template_id=tpl.id, holder_id=hid,
-                              card_template="status"))
+        s.add(IntegrationSubscription(
+            template_id=tpl.id, holder_id=hid))
         await s.commit()
         tpl_id = tpl.id
 
@@ -109,8 +111,8 @@ async def test_publicize_notification_failure_keeps_disposal(
     async with db_module.SessionLocal() as s:
         left = (await s.execute(_sel(IntegrationTask).where(
             IntegrationTask.id == tpl_id))).scalar_one_or_none()
-        insts = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id))).scalars().all()
+        insts = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl_id))).scalars().all()
         assert left is None and insts == []
         # 用户行本身已删
         assert (await s.execute(_sel(User).where(

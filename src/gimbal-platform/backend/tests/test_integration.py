@@ -18,6 +18,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.core import db as db_module
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from app.services.cron_expr import CronError, next_fire, parse_cron
@@ -27,13 +28,15 @@ from tests.test_scenario_composer_plate_integration import (  # noqa: F401
 )
 
 async def _subscribe(client, h, tid: int):
-    """显式订阅 —— 先取摘要回传 fingerprint(P2.2 必填,缺失 422)。"""
-    fp = (await client.get(
+    """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
+    (单次提交 DTO 与 expectedFingerprint,服务端按 DTO 重算)。"""
+    s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     return await client.post(
         f"/api/integration/tasks/{tid}/subscribe",
-        headers=h, json={"fingerprint": fp})
+        headers=h, json={"confirmation": s["confirmation"],
+                         "expectedFingerprint": s["fingerprint"]})
 
 
 
@@ -268,8 +271,8 @@ class TestIntegrationRouter:
         assert out["instance"]["checkStatus"] == "none"
         # E1:outputs 内敏感键被脱敏
         async with db_module.SessionLocal() as db:
-            inst = (await db.execute(select(IntegrationTask).where(
-                IntegrationTask.template_id == tid))).scalar()
+            inst = (await db.execute(select(IntegrationSubscription).where(
+                IntegrationSubscription.template_id == tid))).scalar()
             assert inst.last_outputs["token"] == "***"
             assert inst.last_outputs["order_id"] == "O1"
         # 冷却是平台模式专属;personal(W5 后唯一可建模式)无冷却 ——
@@ -334,11 +337,11 @@ class TestIntegrationRouter:
         from app.services import integration_runner as ir
         async with db_module.SessionLocal() as db:
             tpl = (await db.execute(select(IntegrationTask).where(
-                IntegrationTask.scenario_id == "sc-ig-wp2",
-                IntegrationTask.template_id.is_(None)))).scalar_one()
-            # personal 实例需显式 holder(订阅即创建)
-            inst = await ir.ensure_instance(tpl, holder_id=tpl.owner_id)
-            out = await ir.run_instance(inst.id)
+                IntegrationTask.scenario_id == "sc-ig-wp2"))).scalar_one()
+            # owner 订阅由创建面播种(已确认),直调运行闸验 working 兜底
+            sub = await ir.get_subscription(db, tpl.id, tpl.owner_id)
+            assert sub is not None
+            out = await ir.run_instance(sub.id)
         assert out["status"] == "failed"
         assert "拒绝触发" in (out.get("error") or "")
 
@@ -363,16 +366,17 @@ async def test_non_auth_failure_keeps_running(client):
         tpl_id = (await s.execute(
             __import__("sqlalchemy").select(IntegrationTask.id).order_by(
                 IntegrationTask.id.desc()))).scalars().first()
-        s.add(IntegrationTask(
-            name="普通失败", owner_id=1, holder_id=1, template_id=tpl_id,
+        s.add(IntegrationSubscription(
+            template_id=tpl_id, holder_id=1,
             enabled=True, state="idle"))
         await s.commit()
         inst_id = (await s.execute(
-            __import__("sqlalchemy").select(IntegrationTask.id).order_by(
-                IntegrationTask.id.desc()))).scalars().first()
+            __import__("sqlalchemy").select(
+                IntegrationSubscription.id).order_by(
+            IntegrationSubscription.id.desc()))).scalars().first()
 
     async with db_module.SessionLocal() as s:
-        inst = await s.get(IntegrationTask, inst_id)
+        inst = await s.get(IntegrationSubscription, inst_id)
         tpl = await s.get(IntegrationTask, tpl_id)
         await ir._finish(s, inst, tpl, "transport", "connect refused")
         assert inst.state == "idle" and inst.paused_reason in (None, "")
@@ -411,9 +415,8 @@ async def test_personal_mode_lifecycle(client):
     tid = r.json()["id"]
 
     async with db_module.SessionLocal() as s:
-        from app.models.integration_task import IntegrationTask
-        rows = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().all()
+        rows = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().all()
         # 创建即订阅:owner 的实例在(个人模式不建平台实例)
         assert len(rows) == 1 and rows[0].holder_id is not None
 
@@ -425,9 +428,8 @@ async def test_personal_mode_lifecycle(client):
     r = await _subscribe(client, u2, tid)
     assert r.status_code == 200, r.text
     async with db_module.SessionLocal() as s:
-        from app.models.integration_task import IntegrationTask
-        rows = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().all()
+        rows = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().all()
         assert len(rows) == 2                     # u1 + u2 各一份
 
 
@@ -448,13 +450,14 @@ async def test_personal_manual_run_no_cooldown(client, monkeypatch):
 
     calls = {"n": 0}
 
-    async def _fake_run(inst_id, *, lease=None):   # P0-3.1:端点恒传令牌
+    async def _fake_run(sub_id, *, lease=None):   # P0-3.1:端点恒传令牌
         calls["n"] += 1
         # 模拟 _finish 收口:state 回 idle(真链路在独立会话回写)
         from app.core import db as _dbm
-        from app.models.integration_task import IntegrationTask as _IT
+        from app.models.integration_subscription import (
+            IntegrationSubscription as _IS)
         async with _dbm.SessionLocal() as s:
-            row = await s.get(_IT, inst_id)
+            row = await s.get(_IS, sub_id)
             if row is not None:
                 row.state = "idle"
                 await s.commit()
@@ -472,7 +475,6 @@ async def test_missing_credential_pauses_and_revives(client, monkeypatch):
     paused/missing_credential;凭证补齐(复活钩子)→ idle。"""
     from app.core import db as db_module
     from sqlalchemy import select as _sel
-    from app.models.integration_task import IntegrationTask
     from app.services import integration_runner as ir
 
     u = await register_and_login(client, "p3_alice", "pw123456")
@@ -493,8 +495,8 @@ async def test_missing_credential_pauses_and_revives(client, monkeypatch):
     assert r.status_code == 200, r.text          # run_instance 内部收口
 
     async with db_module.SessionLocal() as s:
-        inst = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
+        inst = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
         assert inst.state == "paused"
         assert inst.paused_reason == "missing_credential"
 
@@ -502,8 +504,8 @@ async def test_missing_credential_pauses_and_revives(client, monkeypatch):
     assert await ir.revive_paused_instances(user_id=1) >= 1
     async with db_module.SessionLocal() as s:
         s.expire_all()
-        inst = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
+        inst = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
         assert inst.state == "idle"
 
 
@@ -531,21 +533,22 @@ async def test_state_mapping_cursor_roundtrip(client, monkeypatch):
     tid = r.json()["id"]
 
     async with db_module.SessionLocal() as s:
-        tpl = await s.get(IntegrationTask, tid)
-        tpl.state_mapping = {"updated_at": "since"}   # 输出键 → 状态键
-        # §11.5:模板行写 = 模板版本推进(入指纹)—— 同会话重确认订阅
+        # 0071:state_mapping 是七项确认输入之一 —— 游标映射写**订阅
+        # 确认值**;同会话按现值重封指纹(映射入指纹)
         from app.models.composer_scenario import ComposerScenario
         scen = (await s.execute(_sel(ComposerScenario).where(
-            ComposerScenario.scenario_id == tpl.scenario_id))).scalar_one()
-        inst0 = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
-        await ir.refresh_consent(s, tpl, scen, inst0)
+            ComposerScenario.scenario_id == "sc-p4"))).scalar_one()
+        sub = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
+        sub.state_mapping = {"updated_at": "since"}   # 输出键 → 状态键
+        tpl = await s.get(IntegrationTask, tid)
+        await ir.refresh_consent_fingerprint(s, tpl, scen, sub)
         await s.commit()
 
     # 直接驱动 _finish:命中键回写、未命中不动
     async with db_module.SessionLocal() as s:
-        inst = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
+        inst = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
         tpl = await s.get(IntegrationTask, tid)
         await ir._finish(s, inst, tpl, "ok", "",
                          check_status="pass",
@@ -585,8 +588,8 @@ async def test_state_mapping_cursor_roundtrip(client, monkeypatch):
     # 新输出回写推进游标
     async with db_module.SessionLocal() as s:
         s.expire_all()
-        inst = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
+        inst = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
         assert inst.state_vars == {"since": "2026-10-12T11:00:00Z"}
 
 
@@ -607,13 +610,12 @@ async def test_cards_output_projection(client):
 
     from app.core import db as db_module
     from sqlalchemy import select as _sel
-    from app.models.integration_task import IntegrationTask
+    # 0071:output_mapping 是七项确认输入之一 —— 投影取**订阅确认值**
     async with db_module.SessionLocal() as s:
-        inst = (await s.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
-        inst.last_outputs = {"mr_count": 7, "build": "ok", "secret": "***"}
-        tpl = await s.get(IntegrationTask, tid)
-        tpl.output_mapping = {"mr_count": "待评审数"}
+        sub = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
+        sub.last_outputs = {"mr_count": 7, "build": "ok", "secret": "***"}
+        sub.output_mapping = {"mr_count": "待评审数"}
         await s.commit()
 
     r = await client.post("/api/integration/cards", headers=u,
@@ -623,8 +625,9 @@ async def test_cards_output_projection(client):
     assert item["outputs"] == {"待评审数": 7}   # mapping 投影
 
     async with db_module.SessionLocal() as s:
-        tpl = await s.get(IntegrationTask, tid)
-        tpl.output_mapping = {}
+        sub = (await s.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
+        sub.output_mapping = {}
         await s.commit()
     r = await client.post("/api/integration/cards", headers=u,
                           json={"ids": [f"fn:{tid}"]})

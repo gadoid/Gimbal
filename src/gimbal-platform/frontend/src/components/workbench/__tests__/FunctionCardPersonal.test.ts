@@ -33,6 +33,13 @@ const DEF: WorkbenchCardDef = {
   component: () => Promise.resolve(FunctionCard),
 }
 
+// 0071 确认契约:摘要回显即确认值,提交单次 (id, confirmation, expectedFingerprint)
+const CONFIRMATION = {
+  triggerCron: '*/5 * * * *', resultPolicy: 'latest', targetSystem: '',
+  outputMapping: {}, stateMapping: {}, credentialSource: 'personal',
+  schemeChoice: 'default', schemeId: null,
+} satisfies api.SubscriptionConfirmation
+
 const push = vi.fn()
 
 async function mkRouter(): Promise<Router> {
@@ -77,7 +84,9 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
 
   it('未订阅的个人卡:订阅确认入口;确认后订阅接口被调', async () => {
     vi.mocked(api.fetchSubscriptionSummary).mockResolvedValue({
-      fingerprint: 'fp', steps: [], authAliases: [], baseUrls: {},
+      fingerprint: 'fp', schemeUid: null,
+      confirmation: { ...CONFIRMATION },
+      steps: [], authAliases: [], baseUrls: {},
       datasetName: null, cron: '*/5 * * * *',
     })
     vi.mocked(api.subscribeIntegrationTask).mockResolvedValue({ } as never)
@@ -89,13 +98,16 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
     expect(w.find('[data-testid="sub-dialog"]').exists()).toBe(true)
     await w.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
-    expect(api.subscribeIntegrationTask).toHaveBeenCalledWith(9, 'fp')
+    expect(api.subscribeIntegrationTask)
+      .toHaveBeenCalledWith(9, { ...CONFIRMATION }, 'fp')
     w.unmount()
   })
 
   it('待确认(内容已变更):重新确认入口;本人暂停:恢复入口', async () => {
     vi.mocked(api.fetchSubscriptionSummary).mockResolvedValue({
-      fingerprint: 'fp', steps: [], authAliases: [], baseUrls: {},
+      fingerprint: 'fp', schemeUid: null,
+      confirmation: { ...CONFIRMATION },
+      steps: [], authAliases: [], baseUrls: {},
       datasetName: null, cron: '*/5 * * * *',
     })
     const w = mountCard({ state: 'paused', pausedReason: 'template_changed' }, await mkRouter())

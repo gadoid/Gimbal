@@ -12,13 +12,15 @@ from tests.test_scenario_composer_plate_integration import (  # noqa: F401
 )
 
 async def _subscribe(client, h, tid: int):
-    """显式订阅 —— 先取摘要回传 fingerprint(P2.2 必填,缺失 422)。"""
-    fp = (await client.get(
+    """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
+    (单次提交 DTO 与 expectedFingerprint,服务端按 DTO 重算)。"""
+    s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     return await client.post(
         f"/api/integration/tasks/{tid}/subscribe",
-        headers=h, json={"fingerprint": fp})
+        headers=h, json={"confirmation": s["confirmation"],
+                         "expectedFingerprint": s["fingerprint"]})
 
 
 

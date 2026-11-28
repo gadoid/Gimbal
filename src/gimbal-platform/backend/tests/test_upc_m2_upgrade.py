@@ -25,6 +25,10 @@ _BACKEND = __import__("pathlib").Path(__file__).resolve().parents[1]
 
 
 def _to_0066_shape(eng) -> None:
+    # 0071 拆表后:0066 时代的两层实例列随造形补回(链腿 0067/0068
+    # 引用 template_id 谓词)
+    from .test_migrations import _add_legacy_integration_tier
+    _add_legacy_integration_tier(eng)
     """baseline(当前模型)→ 0066 时代形态:M2 列/复合边/候选键回退。
 
     suite_members 无 project_id、run_schemes 无 M2 六列(复合 FK 与

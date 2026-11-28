@@ -28,7 +28,7 @@ import hmac
 import json
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -46,7 +46,7 @@ _BATCH = 20
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ─── 写行(outbox;调用方 commit 前调用)───────────────────────────
@@ -71,7 +71,7 @@ async def _callback_target(
 async def _add_delivery(
     db: AsyncSession, *, token: Any, event_type: str, url: str,
     payload: dict, execution_id: int | None = None,
-    instance_id: int | None = None,
+    subscription_id: int | None = None,
 ) -> int:
     """插一行并 flush 拿 id —— payload 的 ``deliveryId`` 即行 id
     (``X-Gimbal-Delivery`` 去重键,重试不变)。
@@ -82,7 +82,7 @@ async def _add_delivery(
     row = WebhookDelivery(
         token_id=token.id, token_name=token.name or "",
         event_type=event_type, url=url,
-        execution_id=execution_id, instance_id=instance_id,
+        execution_id=execution_id, subscription_id=subscription_id,
         body="", status="pending", attempts=0)
     db.add(row)
     await db.flush()
@@ -191,27 +191,26 @@ async def _enqueue_execution_finished(
 
 
 async def enqueue_integration_event(
-    db: AsyncSession, tpl: Any, inst: Any, *,
+    db: AsyncSession, tpl: Any, sub: Any, *,
     event_type: str, fields: dict,
 ) -> "int | None":
     """``integration.run_finished`` / ``integration.paused`` 写行(§6)。
 
-    只有**注册方自己的实例**回调(D12 判定不变):个人模式 holder =
-    模板 owner,平台模式唯一实例本就是注册方的;订阅者实例按自身身份
-    运行,永不向原注册方回调。
+    只有**注册方自己的订阅**回调(D12 判定不变):holder = 模板
+    owner;订阅者按自身身份运行,永不向原注册方回调。
     """
     return await _guarded(
         event_type, _enqueue_integration_event,
-        db, tpl, inst, event_type=event_type, fields=fields)
+        db, tpl, sub, event_type=event_type, fields=fields)
 
 
 async def _enqueue_integration_event(
-    db: AsyncSession, tpl: Any, inst: Any, *,
+    db: AsyncSession, tpl: Any, sub: Any, *,
     event_type: str, fields: dict,
 ) -> "int | None":
     if tpl.token_id is None:
         return None
-    if inst.holder_id != tpl.owner_id:
+    if sub.holder_id != tpl.owner_id:
         return None
     token = await _load_token(db, tpl.token_id)
     target = await _callback_target(db, token, tpl.callback_path_override)
@@ -220,7 +219,10 @@ async def _enqueue_integration_event(
     payload = {
         "taskId": tpl.id,
         "taskName": tpl.name,
-        "instanceId": inst.id,
+        # 0071 拆表:实例两层退役,关联/载荷键改指订阅行
+        # (integration_subscriptions);存量投递已随 0071 清空,
+        # 调用方重新注册后按新契约解析
+        "subscriptionId": sub.id,
         "clientRef": tpl.client_ref,
         # 回调载荷契约字段:平台模式退役后恒 personal(外部注册方
         # 可能已解析该键,保留常量不删)
@@ -230,7 +232,7 @@ async def _enqueue_integration_event(
     }
     return await _add_delivery(
         db, token=token, event_type=event_type,
-        url=target[2], payload=payload, instance_id=inst.id)
+        url=target[2], payload=payload, subscription_id=sub.id)
 
 
 # ─── 签名与投递 ───────────────────────────────────────────────────
@@ -505,7 +507,7 @@ async def _worker_loop() -> None:
     while True:
         try:
             await asyncio.wait_for(_wake.wait(), timeout=10.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         _wake.clear()
         try:

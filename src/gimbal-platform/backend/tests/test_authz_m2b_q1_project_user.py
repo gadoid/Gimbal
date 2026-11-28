@@ -81,14 +81,16 @@ class TestProjectUserReadOnly:
         r = await client.post("/api/runs", headers=h_u, json=_run_payload(
             scenarioId="sc-q1r", dataSetIds=[], credentialSource="project"))
         assert r.status_code == 201, r.text
-        # 订阅项目集成模板(M2)
+        # 订阅项目集成模板(M2;0071 确认契约:摘要回显 DTO + 指纹单次提交)
         r = await client.get(
             f"/api/integration/tasks/{tid}/subscription-summary", headers=h_u)
         assert r.status_code == 200, r.text
+        summary = r.json()
         r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
                               headers=h_u, json={
-                                  "fingerprint": r.json()["fingerprint"],
-                                  "credentialSource": "project"})
+                                  "confirmation": summary["confirmation"],
+                                  "expectedFingerprint":
+                                      summary["fingerprint"]})
         assert r.status_code in (200, 201), r.text
 
 

@@ -24,8 +24,8 @@ _BACKEND = Path(__file__).resolve().parents[1]
 
 # 单源复用(test_migrations 是链测试的家):造形机制 + temp schema + 配置
 from tests.test_migrations import (  # noqa: E402
-    _add_legacy_visibility, _cfg, _create_retired_tables, _strip_upc_shapes,
-    temp_schema,
+    _add_legacy_integration_tier, _add_legacy_visibility, _cfg,
+    _create_retired_tables, _strip_upc_shapes, temp_schema,
 )
 
 # M2 起交付面扩展到全部对象表 + 组合/方案/成员复合约束(§20.4:
@@ -37,12 +37,15 @@ _COMPARE_TABLES = (
     "integration_tasks", "report_definitions",
     "scheme_repair_events", "scheme_repair_diagnosis",
     "scenario_asset_imports", "exec_configs",
+    "integration_subscriptions",
 )
-_TRIGGER_TABLES = ("projects", "project_members", "users")
+_TRIGGER_TABLES = ("projects", "project_members", "users",
+                "integration_tasks")
 
 # §20.6 复合 FK 取代 0042 同区触发器:suite_member_same_zone 不再
 # 在任一路径存在(链路径 0042 挂上、0068 摘除)
 _SHARED_FUNCTIONS = (
+    "integration_template_advance_revision",
     "project_member_kind_guard",
     "project_kind_immutable",
     "project_member_admin_invariant",
@@ -62,10 +65,12 @@ def _build_chain(sync_url: str) -> None:
     command.upgrade(_cfg(sync_url), "0001_baseline")
     engine = create_engine(sync_url)
     try:
-        # 时代造形(退役前三表 + visibility 列):历史增量引用的旧形态
+        # 时代造形(退役前三表 + visibility 列 + 0071 前两层实例列):
+        # 历史增量引用的旧形态
         _add_legacy_visibility(engine)
         _create_retired_tables(engine)
         _strip_upc_shapes(engine)
+        _add_legacy_integration_tier(engine)
     finally:
         engine.dispose()
     command.upgrade(_cfg(sync_url), "head")
@@ -74,6 +79,9 @@ def _build_chain(sync_url: str) -> None:
 def _build_fresh(sync_url: str) -> None:
     """路径 B:正式新库初始化 = create_all + 共享触发器 DDL + stamp。"""
     from app.core.db import Base
+    from app.models.integration_task import (
+        INTEGRATION_TEMPLATE_REVISION_DDL,
+    )
     from app.models.project import PROJECT_CONTAINER_DDL
 
     import app.models  # noqa: F401  注册所有模型
@@ -81,8 +89,12 @@ def _build_fresh(sync_url: str) -> None:
     engine = create_engine(sync_url, future=True)
     try:
         Base.metadata.create_all(engine, checkfirst=False)
+        # 共享触发器 DDL 单源补挂(ensure_schema_sync fresh 路径同款:
+        # 容器不变量 + 0071 模板内容版本触发器)
         with engine.begin() as conn:
             for stmt in PROJECT_CONTAINER_DDL:
+                conn.execute(text(stmt))
+            for stmt in INTEGRATION_TEMPLATE_REVISION_DDL:
                 conn.execute(text(stmt))
         command.stamp(_cfg(sync_url), "head")
     finally:

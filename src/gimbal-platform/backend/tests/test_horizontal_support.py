@@ -15,6 +15,9 @@ from sqlalchemy import select
 
 from app.core import db as db_module
 from app.models.activity_event import ActivityEvent
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.integration_task import IntegrationTask
 from app.models.permission import AuditLog, Notification
 from app.models.user import User
@@ -272,8 +275,7 @@ class TestIntegrationTimeline:
                 card_template="status")
             db.add(tpl)
             await db.flush()
-            db.add(IntegrationTask(
-                name=tpl.name, owner_id=tpl.owner_id,
+            db.add(IntegrationSubscription(
                 template_id=tpl.id, holder_id=holder_id, enabled=True,
                 state="paused", paused_reason="auth_failed"))
             await db.commit()

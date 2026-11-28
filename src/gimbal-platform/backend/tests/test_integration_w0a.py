@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest  # noqa: E402
 from app.core import db as db_module
 from app.models import Service
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.permission import Notification
 from app.models.user import User
@@ -28,13 +29,15 @@ from tests.test_scenario_composer_plate_integration import (  # noqa: F401
 
 
 async def _subscribe(client, h, tid: int):
-    """显式订阅 —— 先取摘要回传 fingerprint(P2.2 必填,缺失 422)。"""
-    fp = (await client.get(
+    """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
+    (单次提交 DTO 与 expectedFingerprint,服务端按 DTO 重算)。"""
+    s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     return await client.post(
         f"/api/integration/tasks/{tid}/subscribe",
-        headers=h, json={"fingerprint": fp})
+        headers=h, json={"confirmation": s["confirmation"],
+                         "expectedFingerprint": s["fingerprint"]})
 
 
 
@@ -95,11 +98,11 @@ def _arm_dispatch_counter(monkeypatch) -> dict:
     return calls
 
 
-async def _inst(tpl_id: int, holder: int) -> IntegrationTask | None:
+async def _inst(tpl_id: int, holder: int) -> IntegrationSubscription | None:
     async with db_module.SessionLocal() as db:
-        return (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id == holder))).scalar()
+        return (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl_id,
+            IntegrationSubscription.holder_id == holder))).scalar()
 
 
 async def _notify_count(user_id: int, keyword: str) -> int:
@@ -255,9 +258,8 @@ async def test_visibility_private_pauses_subscribers(client):
     uid2 = await _user_id("w0a_h")
     # 公共模板自 AC-50 起无订阅面 —— 联动暂停机制以 legacy 行直插模拟
     async with db_module.SessionLocal() as db:
-        db.add(IntegrationTask(
-            name="legacy", owner_id=uid1, template_id=tid,
-            holder_id=uid2, state="idle", enabled=True))
+        db.add(IntegrationSubscription(
+            template_id=tid, holder_id=uid2, state="idle", enabled=True))
         await db.commit()
 
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
@@ -291,15 +293,18 @@ async def test_unstamped_instance_treated_as_unconfirmed(client):
 
     # 直插无指纹实例(模拟清理遗漏的存量行)
     async with db_module.SessionLocal() as db:
-        db.add(IntegrationTask(
-            name="legacy", owner_id=await _user_id("w0a_i"),
+        db.add(IntegrationSubscription(
             template_id=tid, holder_id=uid2, state="idle", enabled=True))
         await db.commit()
 
+    # 0071:手动触发与调度认领同律要求指纹非空 —— 未确认行不执行,
+    # 返回 409 引导确认;行保持 idle(不改判、不暂停:确认面是唯一
+    # 写指纹的入口,未确认不是失败态)
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "subscription_required"
     inst = await _inst(tid, uid2)
-    assert inst.state == "paused" and inst.paused_reason == "template_changed"
+    assert inst.state == "idle" and inst.paused_reason == ""
 
 
 
@@ -422,11 +427,13 @@ async def test_public_template_direct_subscribe_rejected(client):
     # 可见但不可订阅
     r = await client.get(f"/api/integration/tasks/{tid}", headers=u2)
     assert r.status_code == 200, r.text
-    fp = (await client.get(
+    s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u2)).json()["fingerprint"]
+        headers=u2)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u2, json={"fingerprint": fp})
+                          headers=u2, json={
+                              "confirmation": s["confirmation"],
+                              "expectedFingerprint": s["fingerprint"]})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "public_template_subscribe_forbidden"
     assert await _inst(tid, uid2) is None
@@ -437,11 +444,13 @@ async def test_public_template_direct_subscribe_rejected(client):
     assert await _inst(tid, uid2) is None
     # 属主自订阅**统一拒**(复核 P2:属主新建自订阅只会被运行闸暂停
     # 成 public_template 死循环;公共模板 = 纯目录面,执行走复制)
-    fp1 = (await client.get(
+    s1 = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u1)).json()["fingerprint"]
+        headers=u1)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u1, json={"fingerprint": fp1})
+                          headers=u1, json={
+                              "confirmation": s1["confirmation"],
+                              "expectedFingerprint": s1["fingerprint"]})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "public_template_subscribe_forbidden"
 
@@ -455,11 +464,13 @@ async def test_public_template_direct_subscribe_rejected(client):
         "resultPolicy": "latest"})
     assert r.status_code in (200, 201), r.text
     tid2 = r.json()["id"]
-    fp2 = (await client.get(
+    s2 = (await client.get(
         f"/api/integration/tasks/{tid2}/subscription-summary",
-        headers=u2)).json()["fingerprint"]
+        headers=u2)).json()
     r = await client.post(f"/api/integration/tasks/{tid2}/subscribe",
-                          headers=u2, json={"fingerprint": fp2})
+                          headers=u2, json={
+                              "confirmation": s2["confirmation"],
+                              "expectedFingerprint": s2["fingerprint"]})
     assert r.status_code == 200, r.text
     inst2 = await _inst(tid2, uid2)
     assert inst2 is not None and inst2.consent_fingerprint
@@ -490,10 +501,10 @@ async def test_public_template_direct_dispatch_forbidden_owner_too(
     from app.services import integration_runner as ir
 
     async with db_module.SessionLocal() as s:
-        tpl = await s.get(IntegrationTask, tid)
-        inst = await ir.ensure_instance(tpl, holder_id=uid1)
-        inst_id = inst.id
-    await ir.run_instance(inst_id)
+        sub = await ir.get_subscription(s, tid, uid1)
+        assert sub is not None, "属主订阅由确认面落行"
+        sub_id = sub.id
+    await ir.run_instance(sub_id)
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "public_template"
@@ -554,12 +565,10 @@ async def test_blocked_scheme_pauses_subscription_until_reconfirm(
 
     # 定时领取同口径:回 idle 后再认领仍被闸暂停
     async with db_module.SessionLocal() as s:
-        row = await s.get(IntegrationTask, (await _inst(tid, uid1)).id)
+        row = await s.get(IntegrationSubscription, (await _inst(tid, uid1)).id)
         row.state = "idle"
         await s.commit()
-        tpl = await s.get(IntegrationTask, tid)
-        inst2 = await ir.ensure_instance(tpl, holder_id=uid1)
-    await ir.run_instance(inst2.id)
+    await ir.run_instance(row.id)
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "scheme_blocked"
@@ -600,9 +609,10 @@ async def test_fingerprint_target_project_change_requires_reconfirm(client):
     tid = await mk_normal_template(client, u1, owner="w0a_p",
                                    member="w0a_p", sid="sc-w0i", steps=STEPS)
     uid1 = await _user_id("w0a_p")
-    fp_old = (await client.get(
+    old_summary = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u1)).json()["fingerprint"]
+        headers=u1)).json()
+    fp_old = old_summary["fingerprint"]
     r = await _subscribe(client, u1, tid)
     assert r.status_code == 200, r.text
 
@@ -645,7 +655,9 @@ async def test_fingerprint_target_project_change_requires_reconfirm(client):
 
     # 旧预览指纹再确认 → 409(事务内重算不一致,保持原状态)
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u1, json={"fingerprint": fp_old})
+                          headers=u1, json={
+                              "confirmation": old_summary["confirmation"],
+                              "expectedFingerprint": fp_old})
     assert r.status_code == 409, r.text
 
     # 新指纹重新确认 → 恢复派发资格
@@ -665,9 +677,10 @@ async def test_fingerprint_scheme_revision_bump_requires_reconfirm(client):
     tid = await mk_normal_template(client, u1, owner="w0a_q",
                                    member="w0a_q", sid="sc-w0j", steps=STEPS)
     uid1 = await _user_id("w0a_q")
-    fp_old = (await client.get(
+    old_summary = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=u1)).json()["fingerprint"]
+        headers=u1)).json()
+    fp_old = old_summary["fingerprint"]
     r = await _subscribe(client, u1, tid)
     assert r.status_code == 200, r.text
 
@@ -700,7 +713,9 @@ async def test_fingerprint_scheme_revision_bump_requires_reconfirm(client):
 
     # 旧预览指纹再确认 → 409(事务内重算不一致)
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u1, json={"fingerprint": fp_old})
+                          headers=u1, json={
+                              "confirmation": old_summary["confirmation"],
+                              "expectedFingerprint": fp_old})
     assert r.status_code == 409, r.text
 
     # 新指纹重新确认 → 恢复派发资格
@@ -764,8 +779,13 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
         tpl = await s.get(IntegrationTask, tid)
         tpl.project_id = space_id
         await s.commit()
+    stale_summary = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u1)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=u1, json={"fingerprint": "stale"})
+                          headers=u1, json={
+                              "confirmation": stale_summary["confirmation"],
+                              "expectedFingerprint": "stale"})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "target_zone_mismatch"
 
@@ -777,11 +797,11 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
         tpl.project_id = pid
         scen = (await s.execute(select(ComposerScenario).where(
             ComposerScenario.scenario_id == "sc-sz"))).scalar_one()
-        inst = (await s.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tid,
-            IntegrationTask.holder_id == uid1))).scalars().one()
+        inst = (await s.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid,
+            IntegrationSubscription.holder_id == uid1))).scalars().one()
         inst_id = inst.id
-        await ir.refresh_consent(s, tpl, scen, inst)
+        await ir.refresh_consent_fingerprint(s, tpl, scen, inst)
         await s.commit()
     await ir.run_instance(inst_id)
     inst = await _inst(tid, uid1)
@@ -799,10 +819,10 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
         tpl.project_id = space_id
         scen = (await s.execute(select(ComposerScenario).where(
             ComposerScenario.scenario_id == "sc-sz"))).scalar_one()
-        inst = (await s.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tid,
-            IntegrationTask.holder_id == uid1))).scalars().one()
-        await ir.refresh_consent(s, tpl, scen, inst)
+        inst = (await s.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid,
+            IntegrationSubscription.holder_id == uid1))).scalars().one()
+        await ir.refresh_consent_fingerprint(s, tpl, scen, inst)
         await s.commit()
     await ir.run_instance(inst_id)
     inst = await _inst(tid, uid1)

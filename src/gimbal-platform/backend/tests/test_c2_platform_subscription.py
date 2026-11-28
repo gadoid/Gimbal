@@ -17,6 +17,7 @@ import pytest  # noqa: E402
 from httpx import AsyncClient
 
 from app.core import db as db_module
+from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from app.services import integration_runner as ir
@@ -35,13 +36,14 @@ async def _uid(username: str) -> int:
             User.username == username))).scalars().one()
 
 
-async def _inst(tpl_id: int, holder: int) -> IntegrationTask | None:
+async def _inst(tpl_id: int, holder: int) -> IntegrationSubscription | None:
+    """0071 拆表:订阅行按 (template_id, holder_id) 定位。"""
     from sqlalchemy import select as sa_select
 
     async with db_module.SessionLocal() as s:
-        return (await s.execute(sa_select(IntegrationTask).where(
-            IntegrationTask.template_id == tpl_id,
-            IntegrationTask.holder_id == holder))).scalar()
+        return (await s.execute(sa_select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl_id,
+            IntegrationSubscription.holder_id == holder))).scalar()
 
 
 # ── ① 静态令牌认证 ────────────────────────────────────────────────
@@ -182,11 +184,13 @@ class TestPlatformTemplateSubscription:
                                              sid="sc-c2b")
         await register_and_login(client, "c2_sub2")   # 建用户(legacy 行直插用)
         uid_sub = await _uid("c2_sub2")
-        # AC-50:公共模板无订阅面 —— legacy 行直插(迁移残留模拟)
+        # AC-50:公共模板无订阅面 —— legacy 订阅行直插(迁移残留模拟,
+        # 0071 形态:空表重建后手工残留行;raw + 已确认指纹,越过方案
+        # UID/同意闸,让公共分支的运行闸正面对决)
         async with db_module.SessionLocal() as s:
-            s.add(IntegrationTask(
-                name="legacy", owner_id=await _uid("c2_own"),
+            s.add(IntegrationSubscription(
                 template_id=tid, holder_id=uid_sub,
+                scheme_choice="raw", consent_fingerprint="legacy-fp",
                 state="idle", enabled=True))
             await s.commit()
         inst = await _inst(tid, uid_sub)

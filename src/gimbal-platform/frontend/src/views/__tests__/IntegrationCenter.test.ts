@@ -61,6 +61,13 @@ function mkTask(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTas
   }
 }
 
+// 0071 确认契约:摘要回显即确认值,提交单次 (id, confirmation, expectedFingerprint)
+const CONFIRMATION = {
+  triggerCron: '*/5 * * * *', resultPolicy: 'latest', targetSystem: '',
+  outputMapping: {}, stateMapping: {}, credentialSource: 'personal',
+  schemeChoice: 'default', schemeId: null,
+} satisfies api.SubscriptionConfirmation
+
 async function mountPage(isAdmin = false) {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -272,7 +279,8 @@ describe('IntegrationCenter — 集成页(P1)', () => {
                visibility: 'public', subscribed: false, instance: null }),
     ])
     vi.mocked(api.fetchSubscriptionSummary).mockResolvedValue({
-      fingerprint: 'fp',
+      fingerprint: 'fp', schemeUid: null,
+      confirmation: { ...CONFIRMATION },
       steps: [
         { service: 'jira', method: 'POST', path: '/issue', endpoint: null, readonly: false },
         { service: 'jira', method: 'GET', path: '/search', endpoint: null, readonly: true },
@@ -292,7 +300,8 @@ describe('IntegrationCenter — 集成页(P1)', () => {
     expect(txt).toContain('jira.local')
     await w.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
-    expect(api.subscribeIntegrationTask).toHaveBeenCalledWith(3, 'fp')
+    expect(api.subscribeIntegrationTask)
+      .toHaveBeenCalledWith(3, { ...CONFIRMATION }, 'fp')
     w.unmount()
   })
 
@@ -302,7 +311,8 @@ describe('IntegrationCenter — 集成页(P1)', () => {
                visibility: 'public', subscribed: false, instance: null }),
     ])
     vi.mocked(api.fetchSubscriptionSummary).mockResolvedValue({
-      fingerprint: 'fp-v2',
+      fingerprint: 'fp-v2', schemeUid: null,
+      confirmation: { ...CONFIRMATION },
       steps: [
         { service: 'jira', method: 'POST', path: '/issue', endpoint: null, readonly: false },
       ],
@@ -325,7 +335,7 @@ describe('IntegrationCenter — 集成页(P1)', () => {
     expect(w.find('[data-testid="sub-dialog"]').text()).toContain('已刷新摘要')
     await w.find('[data-testid="sub-confirm"]').trigger('click')
     await flushPromises()
-    expect(sub).toHaveBeenLastCalledWith(3, 'fp-v2')
+    expect(sub).toHaveBeenLastCalledWith(3, { ...CONFIRMATION }, 'fp-v2')
     w.unmount()
   })
 

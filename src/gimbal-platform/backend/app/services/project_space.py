@@ -78,6 +78,7 @@ async def dispose_private_assets(db: AsyncSession, project_ids: list[int]) -> No
     from ..models.composer_data_set import ComposerDataSet
     from ..models.composer_run_scheme import ComposerRunScheme
     from ..models.composer_scenario import ComposerScenario
+    from ..models.integration_subscription import IntegrationSubscription
     from ..models.integration_task import IntegrationTask
     from ..models.project_promotion import ProjectPromotion
     from ..models.report_definition import ReportDefinitionRow
@@ -97,9 +98,12 @@ async def dispose_private_assets(db: AsyncSession, project_ids: list[int]) -> No
         AccountCombo.project_id.in_(project_ids)))
     await db.execute(sa_delete(ReportDefinitionRow).where(
         ReportDefinitionRow.project_id.in_(project_ids)))
+    await db.execute(sa_delete(IntegrationSubscription).where(
+        IntegrationSubscription.template_id.in_(select(
+            IntegrationTask.id).where(
+            IntegrationTask.project_id.in_(project_ids)))))
     await db.execute(sa_delete(IntegrationTask).where(
-        IntegrationTask.project_id.in_(project_ids),
-        IntegrationTask.template_id.is_(None)))
+        IntegrationTask.project_id.in_(project_ids)))
     # 历史台账行随容器显式收口(P1-3;项目没了,幂等键与晋升记录无意义)
     await db.execute(sa_delete(ScenarioAssetImport).where(
         ScenarioAssetImport.project_id.in_(project_ids)))

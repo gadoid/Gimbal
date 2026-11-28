@@ -297,7 +297,10 @@ export function describeAuditDetail(row: AuditLogRow): string {
       return `删除用户:集成任务「${name}」处置为 ${s(d.disposal) || '?'}`
     }
     case 'webhook.redeliver': {
+      // 0071 拆表:集成关联审计键 instance → subscription(旧键历史行
+      // 保留识别)
       const target = d.execution != null ? `执行 #${String(d.execution)}`
+        : d.subscription != null ? `集成订阅 #${String(d.subscription)}`
         : d.instance != null ? `集成实例 #${String(d.instance)}` : ''
       return `补发令牌「${rid}」的回调 ${s(d.event_type)}${target ? `（${target}）` : ''}：投递 #${String(d.delivery ?? '')} → 新投递 #${String(d.new_delivery ?? '')}`
     }

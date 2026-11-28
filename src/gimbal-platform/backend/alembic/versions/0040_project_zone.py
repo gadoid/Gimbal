@@ -127,22 +127,30 @@ def upgrade() -> None:
             "AND project_id IS NULL"))
 
     # ④ 平台模板标记(removed_at IS NULL 排除软删挂靠行)
+    # 时代守卫:0071 拆表后 fresh 链无 template_id 列(全行皆模板),
+    # 「模板行」判据退化为仅 owner/removed_at —— 与 0068 守卫同类
+    _tpl_is = ("template_id IS NULL AND "
+               if "template_id" in {
+                   c["name"] for c in insp.get_columns("integration_tasks")}
+               else "")
     bind.execute(sa.text(
         "UPDATE integration_tasks SET is_platform_template = true "
-        "WHERE template_id IS NULL AND removed_at IS NULL "
+        f"WHERE {_tpl_is}removed_at IS NULL "
         "AND owner_id = " + _PLATFORM))
 
     # ⑤ 删软删挂靠模板:先删其实例(FK 无 ON DELETE 会拦),再删模板
     #   (未标记的 __platform__ 软删行;软删的平台模板步④已标记,保留)
-    bind.execute(sa.text(
-        "DELETE FROM integration_tasks WHERE template_id IN ("
-        "  SELECT id FROM integration_tasks"
-        "  WHERE template_id IS NULL AND removed_at IS NOT NULL "
-        "  AND is_platform_template = false"
-        "  AND owner_id = " + _PLATFORM + ")"))
+    # 时代守卫:无 template_id 即无实例层,前半跳过
+    if _tpl_is:
+        bind.execute(sa.text(
+            "DELETE FROM integration_tasks WHERE template_id IN ("
+            "  SELECT id FROM integration_tasks"
+            "  WHERE template_id IS NULL AND removed_at IS NOT NULL "
+            "  AND is_platform_template = false"
+            "  AND owner_id = " + _PLATFORM + ")"))
     bind.execute(sa.text(
         "DELETE FROM integration_tasks"
-        " WHERE template_id IS NULL AND removed_at IS NOT NULL "
+        f" WHERE {_tpl_is}removed_at IS NOT NULL "
         " AND is_platform_template = false"
         " AND owner_id = " + _PLATFORM))
 

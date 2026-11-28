@@ -48,13 +48,13 @@ async def transfer_maintenance(
     obj.owner_id = to_user.id
 
     if obj_type == "integration_template":
-        # 令牌解绑(回调停发)+ 原维护者自有实例删除;订阅实例不动
-        from ..models.integration_task import IntegrationTask
+        # 令牌解绑(回调停发)+ 原维护者自有订阅删除;其他订阅不动
+        from ..models.integration_subscription import IntegrationSubscription
 
         obj.token_id = None
-        await db.execute(sa_delete(IntegrationTask).where(
-            IntegrationTask.template_id == obj.id,
-            IntegrationTask.holder_id == old_owner_id))
+        await db.execute(sa_delete(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == obj.id,
+            IntegrationSubscription.holder_id == old_owner_id))
 
     await db.commit()
 

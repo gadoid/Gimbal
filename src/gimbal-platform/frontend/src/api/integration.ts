@@ -214,8 +214,27 @@ export async function fetchScenarioPreview(
 
 // ── W2(个人侧方案 §2):订阅 / 自管 ─────────────────────────────
 
+/** 七项确认输入(D7,0071):cron、resultPolicy、targetSystem、
+ * outputMapping、stateMapping、credentialSource 与 Scheme 选择;
+ * schemeId 只用于请求寻址 —— 服务端在确认时解析出方案行并固化
+ * 不可变 schemeUid(default 必须解析到唯一合法默认,raw 无 UID)。 */
+export interface SubscriptionConfirmation {
+  triggerCron: string
+  resultPolicy: string
+  targetSystem: string
+  outputMapping: Record<string, unknown>
+  stateMapping: Record<string, unknown>
+  credentialSource: 'personal' | 'project' | null
+  schemeChoice: 'default' | 'explicit' | 'raw'
+  schemeId: string | null
+}
+
 export interface SubscriptionSummary {
   fingerprint: string
+  /** 规范化确认回显(DTO 形态,可原样回传;编辑后带 DTO 走
+   * previewIntegrationTask 重取摘要) */
+  confirmation: SubscriptionConfirmation
+  schemeUid: string | null
   steps: {
     service: string
     method: string
@@ -237,20 +256,28 @@ export async function fetchSubscriptionSummary(
   return data
 }
 
+/** 0071:编辑后带 DTO 重取摘要(POST preview)—— 摘要、确认与派发
+ * 指纹同一实现;提交时回带该次 fingerprint。 */
+export async function previewSubscriptionConfirmation(
+  id: number,
+  confirmation: SubscriptionConfirmation,
+): Promise<SubscriptionSummary> {
+  const { data } = await http.post<SubscriptionSummary>(
+    `/integration/tasks/${id}/subscription/preview`, confirmation)
+  return data
+}
+
 export async function subscribeIntegrationTask(
   id: number,
-  /** P2.2:摘要返回的 fingerprint(必填)—— 服务端与当前内容比对,
-   * 不一致 409 consent_stale(确认的必须是看到的那份内容);
-   * 不带指纹的订阅没有「知情」凭据,服务端 422。 */
-  fingerprint: string,
-  /** authz M2a S8:凭证来源(仅普通项目模板可选 project —— 项目集成
-   * 默认用项目凭证;personal = 持有人个人凭证;缺省 = 建新实例按模板
-   * 缺省,已有实例不变) */
-  credentialSource?: 'personal' | 'project',
+  /** 0071:单次提交确认 DTO 与 expectedFingerprint —— 服务端按 DTO
+   * 重算,失配 409 consent_stale(摘要之后内容又变,不得沿用旧摘要
+   * 确认;并发修改同律)。 */
+  confirmation: SubscriptionConfirmation,
+  expectedFingerprint: string,
 ): Promise<IntegrationTaskItem> {
   const { data } = await http.post<IntegrationTaskItem>(
     `/integration/tasks/${id}/subscribe`,
-    credentialSource ? { fingerprint, credentialSource } : { fingerprint })
+    { confirmation, expectedFingerprint })
   return data
 }
 

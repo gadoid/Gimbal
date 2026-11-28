@@ -65,6 +65,11 @@ def _fk_names(bind, table: str) -> set[str]:
             if f["name"]}
 
 
+def _has_column(bind, table: str, name: str) -> bool:
+    return name in {c["name"]
+                   for c in sa.inspect(bind).get_columns(table)}
+
+
 def _has_table(bind, name: str) -> bool:
     return sa.inspect(bind).has_table(name)
 
@@ -247,32 +252,45 @@ def _backfill_report_definitions(bind) -> None:
 
 def _backfill_integration_templates(bind) -> None:
     """模板行归位:平台/系统用户的模板 → 公共项目(平台模板本就公开
-    共享);真人模板 → 默认私有空间。实例行恒空(principal 域)。"""
-    bind.execute(sa.text("""
+    共享);真人模板 → 默认私有空间。实例行恒空(principal 域)。
+    时代守卫(0071 拆表起 fresh 基线为模板单层,template_id 谓词不
+    成立 —— 模板行全集即归位对象,空转语义等价)。"""
+    _tpl_guard = ("template_id IS NULL AND "
+                  if _has_column(bind, "integration_tasks", "template_id")
+                  else "")
+    bind.execute(sa.text(f"""
         UPDATE integration_tasks it
            SET project_id = p.id
           FROM projects p
-         WHERE it.template_id IS NULL AND it.project_id IS NULL
+         WHERE it.{_tpl_guard}project_id IS NULL
            AND p.kind = 'public'
            AND EXISTS (SELECT 1 FROM users u
                         WHERE u.id = it.owner_id AND u.is_system)
     """))
-    bind.execute(sa.text("""
+    bind.execute(sa.text(f"""
         UPDATE integration_tasks it
            SET project_id = p.id
           FROM projects p
-         WHERE it.template_id IS NULL AND it.project_id IS NULL
+         WHERE it.{_tpl_guard}project_id IS NULL
            AND p.kind = 'private' AND p.is_default
            AND p.owner_id = it.owner_id
     """))
     # 实例行(有 template_id)恒空 —— 显式归一,防历史脏行
-    bind.execute(sa.text("""
-        UPDATE integration_tasks SET project_id = NULL
-         WHERE template_id IS NOT NULL
-    """))
+    # (fresh 单层无实例行,守卫空转)
+    if _has_column(bind, "integration_tasks", "template_id"):
+        bind.execute(sa.text("""
+            UPDATE integration_tasks SET project_id = NULL
+             WHERE template_id IS NOT NULL
+        """))
+    # 时代守卫:两层形态时模板行判 template_id IS NULL(时代判据),
+    # 收编后判 project_id IS NULL(新判据)—— 两者均不可归位即拒
+    _tpl_is = ("template_id IS NULL AND "
+               if _has_column(bind, "integration_tasks", "template_id")
+               else "")
     if bind.execute(sa.text(
-            "SELECT 1 FROM integration_tasks WHERE template_id IS NULL "
-            "AND project_id IS NULL LIMIT 1"
+            "SELECT 1 FROM integration_tasks "
+            f"WHERE {_tpl_is}"
+            "project_id IS NULL LIMIT 1"
     )).scalar_one_or_none() is not None:
         raise RuntimeError(
             "upc_0068_template_unplaceable: 存在无法归位的集成模板"
@@ -379,8 +397,11 @@ def upgrade() -> None:
     if rd_col["project_id"]["nullable"]:
         op.alter_column("report_definitions", "project_id", nullable=False)
 
-    if "ck_integration_task_shape" not in _constraints(
-            bind, "integration_tasks"):
+    # 时代守卫(0071 拆表起 fresh 基线为模板单层:两层形状 CHECK
+    # 引用的 template_id 列不存在,约束无从谈起 —— 空转)
+    if (_has_column(bind, "integration_tasks", "template_id")
+            and "ck_integration_task_shape" not in _constraints(
+                bind, "integration_tasks")):
         op.create_check_constraint(
             "ck_integration_task_shape", "integration_tasks",
             "(template_id IS NULL AND project_id IS NOT NULL) "

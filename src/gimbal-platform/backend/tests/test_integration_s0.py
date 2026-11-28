@@ -16,6 +16,9 @@ from sqlalchemy import select
 from app.core import db as db_module
 from app.models.composer_data_set import ComposerDataSet
 from app.models.composer_run_scheme import ComposerRunScheme
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from tests.helpers import make_draft, register_and_login
@@ -173,7 +176,7 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
         # 直改模板行(id == tid 且 template_id IS NULL;此前误选实例行)
         async with db_module.SessionLocal() as db:
             row = await db.get(IntegrationTask, tid)
-            assert row is not None and row.template_id is None
+            assert row is not None
             row.scheme_id = scheme_id
             await db.commit()
 
@@ -186,8 +189,8 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
     assert r.status_code == 200, r.text
     async with db_module.SessionLocal() as db:
-        inst_row = (await db.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
+        inst_row = (await db.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
     assert inst_row.state == "paused"
     assert inst_row.paused_reason == "template_changed"
     assert len(captured) == 0, "跨场景显式 Scheme 不得回落默认方案执行"
@@ -201,9 +204,9 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
         tpl_row = await db.get(IntegrationTask, tid)
         scen = (await db.execute(_sel(_CS).where(
             _CS.scenario_id == tpl_row.scenario_id))).scalar_one()
-        inst = (await db.execute(_sel(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
-        await ir.refresh_consent(db, tpl_row, scen, inst)
+        inst = (await db.execute(_sel(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
+        await ir.refresh_consent_fingerprint(db, tpl_row, scen, inst)
         await db.commit()
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
     assert r.status_code == 200, r.text
@@ -215,11 +218,20 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
     await _point_scheme("rs-own")
     # AC-50:owner 自有实例同受指纹闸 —— 换绑本场景方案 = 确认过的
     # 内容变更,重确认后再验注入
-    _fp = (await client.get(
+    # 0071:模板建议(换绑 rs-own)不覆盖已确认订阅 —— 显式选 rs-own
+    # 重新确认(编辑后带 DTO 预览),数据集行随方案注入
+    _sm = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
+    _conf = dict(_sm["confirmation"],
+                 schemeChoice="explicit", schemeId="rs-own")
+    _pv = (await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=h, json=_conf)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=h, json={"fingerprint": _fp})
+                          headers=h, json={
+                              "confirmation": _conf,
+                              "expectedFingerprint": _pv["fingerprint"]})
     assert r.status_code == 200, r.text
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
     assert r.status_code == 200, r.text
@@ -247,18 +259,20 @@ async def test_partial_missing_credential_pauses(client):
 
     # AC-50:owner 自有实例同受指纹闸 —— 凭证布景晚于创建面指纹
     # (别名凭证默认命中集入指纹),重确认后验 missing_credential
-    _fp = (await client.get(
+    _sm = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
-        headers=h)).json()["fingerprint"]
+        headers=h)).json()
     r = await client.post(f"/api/integration/tasks/{tid}/subscribe",
-                          headers=h, json={"fingerprint": _fp})
+                          headers=h, json={
+                              "confirmation": _sm["confirmation"],
+                              "expectedFingerprint": _sm["fingerprint"]})
     assert r.status_code == 200, r.text
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
     assert r.status_code == 200, r.text
 
     async with db_module.SessionLocal() as db:
-        inst = (await db.execute(select(IntegrationTask).where(
-            IntegrationTask.template_id == tid))).scalars().one()
+        inst = (await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tid))).scalars().one()
         assert inst.state == "paused"
         assert inst.paused_reason == "missing_credential"
         assert "jira" in (inst.last_error or "")

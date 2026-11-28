@@ -11,20 +11,20 @@ reason 前缀、对账 job canceled → 执行 canceled 不通知、集成租约
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 
 from app.core import db as db_module
 from app.models import Notification
 from app.models.execution import Execution
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.integration_task import IntegrationTask
 from app.services import integration_runner as ir
 from app.services import run_dispatcher as rd
 from tests.helpers import ensure_fk_users, register_and_login
-
-UTC = timezone.utc
-
 
 async def _seed_execution(*, status="running", passed=0, failed=0,
                           total=2, owner=1, kind="scenario") -> int:
@@ -160,17 +160,18 @@ class TestIntegrationRecoverStuck:
             await s.flush()
             tpl_id = (await s.execute(sa.select(IntegrationTask.id).order_by(
                 IntegrationTask.id.desc()))).scalars().first()
-            s.add(IntegrationTask(
-                name="n2集成", owner_id=1, holder_id=2,
-                template_id=tpl_id, enabled=True, state="running",
+            s.add(IntegrationSubscription(
+                template_id=tpl_id, holder_id=2, enabled=True,
+                state="running",
                 running_since=datetime(2026, 1, 1, tzinfo=UTC),
                 next_run_at=datetime(2026, 1, 1, tzinfo=UTC),
                 fail_streak=fail_streak,
-                run_status="ok"))
+                run_status="ok",
+                consent_fingerprint="seeded-fp"))
             await s.commit()
-            return (await s.execute(sa.select(IntegrationTask.id).where(
-                IntegrationTask.template_id == tpl_id,
-                IntegrationTask.holder_id == 2))).scalars().one()
+            return (await s.execute(sa.select(IntegrationSubscription.id).where(
+                IntegrationSubscription.template_id == tpl_id,
+                IntegrationSubscription.holder_id == 2))).scalars().one()
 
     async def test_recover_counts_streak_via_finish(self, client):
         inst_id = await self._seed_running_instance(fail_streak=0)
@@ -178,7 +179,7 @@ class TestIntegrationRecoverStuck:
             n = await ir._recover_stuck(db)
         assert n == 1
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "idle"
             assert inst.run_status == "timeout"
             assert inst.fail_streak == 1            # 经 _finish 累计
@@ -196,7 +197,7 @@ class TestIntegrationRecoverStuck:
         async with db_module.SessionLocal() as db:
             await ir._recover_stuck(db)
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             # 4+1=5 达 FAIL_STREAK_AUTO_PAUSE → 自动暂停
             assert inst.state == "paused"
             assert inst.paused_reason == "fail_streak"
@@ -322,16 +323,18 @@ class TestLeaseToken:
             await s.flush()
             tpl_id = (await s.execute(sa.select(IntegrationTask.id).order_by(
                 IntegrationTask.id.desc()))).scalars().first()
-            s.add(IntegrationTask(
-                name="租约", owner_id=1, holder_id=2,
-                template_id=tpl_id, enabled=True, state=state,
+            s.add(IntegrationSubscription(
+                template_id=tpl_id, holder_id=2, enabled=True,
+                state=state,
                 running_since=running_since,
                 next_run_at=datetime(2026, 1, 1, tzinfo=UTC),
-                fail_streak=0, run_status="ok"))
+                fail_streak=0, run_status="ok",
+                # 0071:调度认领要求指纹非空(未确认不派发)
+                consent_fingerprint="seeded-fp"))
             await s.commit()
-            return (await s.execute(sa.select(IntegrationTask.id).where(
-                IntegrationTask.template_id == tpl_id,
-                IntegrationTask.holder_id == 2))).scalars().one()
+            return (await s.execute(sa.select(IntegrationSubscription.id).where(
+                IntegrationSubscription.template_id == tpl_id,
+                IntegrationSubscription.holder_id == 2))).scalars().one()
 
     async def test_late_result_after_recovery_discarded(self, client):
         """回收(timeout 收口)后迟到的正常结果 → 丢弃:不覆写结果、
@@ -342,12 +345,12 @@ class TestLeaseToken:
             n = await ir._recover_stuck(db)
         assert n == 1
         async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationTask, inst_id)
+            inst = await db.get(IntegrationSubscription, inst_id)
             tpl = await db.get(IntegrationTask, inst.template_id)
             res = await ir._finish(db, inst, tpl, "ok", "", lease=old_lease)
         assert res["status"] == "discarded"
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "idle"
             assert inst.run_status == "timeout"   # 未被迟到的 ok 覆写
             assert inst.fail_streak == 1          # 未重复累计
@@ -359,12 +362,12 @@ class TestLeaseToken:
         new_lease = datetime.now(UTC)
         inst_id = await self._seed(running_since=new_lease)
         async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationTask, inst_id)
+            inst = await db.get(IntegrationSubscription, inst_id)
             tpl = await db.get(IntegrationTask, inst.template_id)
             res = await ir._finish(db, inst, tpl, "ok", "", lease=old_lease)
         assert res["status"] == "discarded"
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "running"        # 新一轮照跑
             assert inst.run_status == "ok"
 
@@ -375,14 +378,14 @@ class TestLeaseToken:
         new_lease = datetime.now(UTC)
         inst_id = await self._seed(running_since=new_lease)
         async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationTask, inst_id)
+            inst = await db.get(IntegrationSubscription, inst_id)
             tpl = await db.get(IntegrationTask, inst.template_id)
             res = await ir._pause_consent_changed(
                 db, inst, tpl, paused_reason="template_changed",
                 message="模板内容已变更", lease=old_lease)
         assert res["status"] == "discarded"
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "running"
             assert not inst.paused_reason   # 列默认空串,未被迟到暂停写入
 
@@ -391,12 +394,12 @@ class TestLeaseToken:
         lease = datetime.now(UTC)
         inst_id = await self._seed(running_since=lease)
         async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationTask, inst_id)
+            inst = await db.get(IntegrationSubscription, inst_id)
             tpl = await db.get(IntegrationTask, inst.template_id)
             res = await ir._finish(db, inst, tpl, "ok", "", lease=lease)
         assert res["status"] != "discarded"
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "idle" and inst.run_status == "ok"
 
     async def test_scheduler_claim_passes_lease(self, client, monkeypatch):
@@ -419,6 +422,6 @@ class TestLeaseToken:
         assert iid == inst_id and lease is not None
         from app.core.timeutil import ensure_aware
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
         assert ensure_aware(lease) == ensure_aware(inst.running_since)
         ir._inflight.clear()   # fake_spawn 不走 finally 减计数,手动清

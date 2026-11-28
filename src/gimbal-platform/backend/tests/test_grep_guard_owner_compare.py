@@ -8,7 +8,7 @@
 调用。S1.2 已收编场景 / suite / 数据集 / 运行方案 / 报告定义的写闸与
 列表读面到 ``can()`` / ``zone_read_clause``;冻结的存量按类:
 
-* 个人数据(终态):凭证会话 / 常量池 / 执行台账 / 集成实例(holder)
+* 个人数据(终态):凭证会话 / 常量池 / 执行台账 / 集成订阅(holder)
   / 环境注册表行 —— 本来只属于个人的对象,等值比较即终态;
 * 工具与镜头(终态):重名消解、cross_owner 脱敏判定、scope=mine
   浏览镜头、展示徽标(own/mine/canManage)、本人 KPI 过滤;
@@ -66,12 +66,11 @@ _ALLOWLIST: dict[str, int] = {
     'routers/executions.py:scope = Execution.owner_id == user.id': 1,
     'routers/integration.py:"canManage": db_tpl.owner_id == current.id,': 1,
     'routers/integration.py:"mine": db_tpl.owner_id == current.id,': 1,
-    'routers/integration.py:IntegrationTask.holder_id == holder))).scalar()': 1,
-    'routers/integration.py:IntegrationTask.holder_id == user.id))).scalar()': 4,
+    # 0071 拆表:订阅读面收编 integration_runner.get_subscription 单点,
+    # holder 等值比较只剩 holders 投影(模板属主徽标,终态)。
     'routers/integration.py:if has_capability(current, "ops.write") or db_tpl.owner_id == current.id:': 1,
     'routers/integration.py:if tpl.owner_id != user.id:': 1,
     'routers/integration.py:if tpl.token_id is None or tpl.owner_id != user.id:': 1,
-    'routers/integration.py:subscribed = (inst is not None and inst.holder_id == user.id)': 1,
     'routers/me.py:AuthAccount).where(AuthAccount.owner_id == user.id))).scalar_one())': 1,
     # A 级批次(2026-11-18):实例×凭证聚合端点的个人池计数(本人镜头)
     'routers/projects.py:.where(AuthAccount.owner_id == user.id,': 1,
@@ -82,8 +81,8 @@ _ALLOWLIST: dict[str, int] = {
     'routers/projects.py:return proj.owner_id == user.id': 2,
     'routers/me.py:ComposerScenario.owner_id == user.id,': 1,
     'routers/me.py:Execution.owner_id == user.id,': 2,
-    'routers/me.py:IntegrationTask.holder_id == user.id))': 1,
-    'routers/me.py:IntegrationTask.holder_id == user.id))).scalar_one())': 1,
+    'routers/me.py:IntegrationSubscription.holder_id == user.id))': 1,
+    'routers/me.py:IntegrationSubscription.holder_id == user.id))).scalar_one())': 1,
     'routers/project_tokens.py:AccessToken.holder_id == user_id,': 1,
     'routers/scenarios.py:.where(Execution.owner_id == user.id,': 1,
     'routers/scenarios.py:if row.owner_id is not None and row.owner_id != user.id:': 1,
@@ -100,8 +99,7 @@ _ALLOWLIST: dict[str, int] = {
     'routers/suites.py:if ex.owner_id != user.id:': 1,
     'routers/users.py:.where(ComposerScenario.owner_id == user_id)': 3,
     'routers/users.py:AccessToken.holder_id == target.id,': 1,
-    'routers/users.py:IntegrationTask.holder_id != user_id))).scalars().all()': 1,
-    'routers/users.py:IntegrationTask.holder_id == user_id))': 2,
+    'routers/users.py:IntegrationSubscription.holder_id != user_id))).scalars().all()': 1,
     'routers/users.py:IntegrationTask.owner_id == user_id))).scalars().all()': 1,
     'routers/users.py:IntegrationTask.owner_id == user_id,': 3,
     'routers/users.py:ReportDefinitionRow.owner_id == user_id)': 2,
@@ -113,7 +111,7 @@ _ALLOWLIST: dict[str, int] = {
     'routers/users.py:sa_update(Suite).where(Suite.owner_id == user_id)': 1,
     'routers/users.py:select(Execution).where(Execution.owner_id == user_id)': 1,
     'routers/users.py:select(Suite.id).where(Suite.owner_id == user_id))).scalars())': 1,
-    'services/access_token.py:IntegrationTask.holder_id == tpl.owner_id))).scalar()': 1,
+    'services/access_token.py:IntegrationSubscription.holder_id == tpl.owner_id))).scalar()': 1,
     'services/adaptation_service.py:(refs_own if su.owner_id == owner_id': 1,
     'services/adaptation_service.py:ComposerScenario.owner_id == owner_id': 1,
     'services/adaptation_service.py:stmt = stmt.where(ComposerScenario.owner_id == user_id)': 1,
@@ -122,9 +120,9 @@ _ALLOWLIST: dict[str, int] = {
     # .where(Execution.owner_id == owner_id) 行形收进 scope
     'services/execution_store.py:scope = (Execution.owner_id == owner_id if owner_id is not None': 1,
     # 01-03 §4.1(2026-11-24):owner 实例的成员复核分支选择(同上方
-    # ``_token`` 复核的「属主实例」面,终态类);移除联动的持有实例
-    # 检索(个人数据查询,同 ensure_instance 类)。
-    'services/maintenance_transfer.py:IntegrationTask.holder_id == old_owner_id))': 1,
+    # ``_token`` 复核的「属主实例」面,终态类);移除联动的持有订阅
+    # 检索(个人数据查询,同 get_subscription 单点)。
+    'services/maintenance_transfer.py:IntegrationSubscription.holder_id == old_owner_id))': 1,
     'services/project_promotion.py:elif scen.owner_id == src.owner_id:': 1,
     'services/project_promotion.py:if row.owner_id != applicant_id:': 2,
     # C1 切片2(2026-11-23):clientRef 幂等条件(预查/回查两处同款)去重进
@@ -141,23 +139,23 @@ _ALLOWLIST: dict[str, int] = {
     'services/scenario_store.py:cross_owner = src.owner_id != new_owner_id': 1,
     'services/share_ref_retire.py:ComposerScenario.owner_id == owner_id,': 1,
     'services/share_ref_retire.py:Suite.owner_id == owner_id,': 1,
-    'services/webhook_outbox.py:if inst.holder_id != tpl.owner_id:': 1,
-    'services/integration_runner.py:and (inst.holder_id != user_id': 1,
-    'services/integration_runner.py:IntegrationTask.holder_id == holder,': 2,
-    'services/integration_runner.py:mine = next((i for i in insts if i.holder_id == new_holder), None)': 1,
-    'services/integration_runner.py:reg = next((i for i in insts if i.holder_id == old_holder), None)': 1,
-    'services/integration_runner.py:if row_dict and inst.holder_id != scen.owner_id:': 1,
+    'services/webhook_outbox.py:if sub.holder_id != tpl.owner_id:': 1,
+    'services/integration_runner.py:and (sub.holder_id != user_id': 1,
+    'services/integration_runner.py:IntegrationSubscription.holder_id == holder_id))).scalar()': 1,
+    'services/integration_runner.py:mine = next((s for s in subs if s.holder_id == new_holder), None)': 1,
+    'services/integration_runner.py:reg = next((s for s in subs if s.holder_id == old_holder), None)': 1,
+    'services/integration_runner.py:if row_dict and sub.holder_id != scen.owner_id:': 1,
     # AC-50(2026-11-27):公共模板无订阅面 —— 成员门私有/公共两分支
     # 同形(仅属主);订阅闸拒非属主直订
-    'services/integration_runner.py:_member_ok = inst.holder_id == tpl.owner_id': 1,
-    'services/integration_runner.py:if _token is not None and inst.holder_id == tpl.owner_id:': 1,
-    'services/integration_runner.py:IntegrationTask.holder_id == user_id,': 1,
-    'services/integration_runner.py:IntegrationTask.holder_id != tpl.owner_id,': 2,
+    'services/integration_runner.py:_member_ok = sub.holder_id == tpl.owner_id': 1,
+    'services/integration_runner.py:if _token is not None and sub.holder_id == tpl.owner_id:': 1,
+    'services/integration_runner.py:IntegrationSubscription.holder_id == user_id,': 1,
+    'services/integration_runner.py:IntegrationSubscription.holder_id != tpl.owner_id,': 2,
     # ── UPC M2:用户处置面(按**被删用户**选资产集合 —— 属主域筛选,
     # 非权限判定)+ 执行闸的持有者=属主形(§4.1 成员复核分支)────────
     'routers/users.py:.where(ComposerScenario.owner_id == user_id)': 1,
     'routers/users.py:ComposerScenario.owner_id == user_id,': 2,
-    'routers/users.py:IntegrationTask.holder_id == user_id))': 4,
+    'routers/users.py:IntegrationSubscription.holder_id == user_id))': 4,
     'routers/users.py:ReportDefinitionRow.owner_id == user_id,': 4,
     'routers/users.py:Suite.owner_id == user_id,': 5,
     'routers/users.py:_Proj.kind == "private", _Proj.owner_id == user_id))).scalars())': 1,

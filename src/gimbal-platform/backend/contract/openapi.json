@@ -7172,6 +7172,68 @@
         "title": "RunScheme",
         "type": "object"
       },
+      "RunSchemeOut": {
+        "additionalProperties": true,
+        "description": "方案读面响应模型(0071:从通用 object 改为带字段;payload\n投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的\n唯一键(§11.5)。",
+        "properties": {
+          "accountComboId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accountcomboid"
+          },
+          "isDefault": {
+            "title": "Isdefault",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "repairReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repairreason"
+          },
+          "repairStatus": {
+            "title": "Repairstatus",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemeId": {
+            "title": "Schemeid",
+            "type": "string"
+          },
+          "schemeUid": {
+            "title": "Schemeuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schemeUid",
+          "schemeId",
+          "name",
+          "isDefault",
+          "repairStatus",
+          "revision"
+        ],
+        "title": "RunSchemeOut",
+        "type": "object"
+      },
       "SaveCheckIn": {
         "description": "RS4a 保存检查入参（§5.6）。",
         "properties": {
@@ -8541,31 +8603,20 @@
         "type": "object"
       },
       "SubscribeIn": {
-        "description": "P2.2:订阅回传摘要里的 fingerprint —— 确认的必须是订阅者看到\n的那份内容;与当前计算值不一致 409,前端重拉摘要后再确认。\n**必填**。",
+        "description": "确认提交(0071):单次提交确认 DTO 与 ``expectedFingerprint``\n—— 服务端按 DTO 重算指纹,失配 409(摘要之后内容又变,不得沿用\n旧摘要确认;并发修改 state_mapping 同律)。",
         "properties": {
-          "credentialSource": {
-            "anyOf": [
-              {
-                "enum": [
-                  "personal",
-                  "project"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Credentialsource"
+          "confirmation": {
+            "$ref": "#/components/schemas/SubscriptionConfirmation"
           },
-          "fingerprint": {
+          "expectedFingerprint": {
             "minLength": 1,
-            "title": "Fingerprint",
+            "title": "Expectedfingerprint",
             "type": "string"
           }
         },
         "required": [
-          "fingerprint"
+          "confirmation",
+          "expectedFingerprint"
         ],
         "title": "SubscribeIn",
         "type": "object"
@@ -8618,6 +8669,80 @@
           "sink"
         ],
         "title": "SubscribeRule",
+        "type": "object"
+      },
+      "SubscriptionConfirmation": {
+        "description": "统一确认 DTO(D7,计划 1A+1B):七项确认输入。映射键序由服务端\ncanonical JSON 兜底(「映射按规范排序」)。schemeChoice 为 default、\nexplicit(带 schemeId)或 raw;schemeId 只用于请求寻址 —— 服务端\n在确认时解析出方案行并固化不可变 scheme_uid(default 必须解析到\n唯一合法默认,raw 无 UID;冻结设计「无唯一合法默认时禁止选第一条」)。",
+        "properties": {
+          "credentialSource": {
+            "anyOf": [
+              {
+                "enum": [
+                  "personal",
+                  "project"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credentialsource"
+          },
+          "outputMapping": {
+            "additionalProperties": true,
+            "title": "Outputmapping",
+            "type": "object"
+          },
+          "resultPolicy": {
+            "default": "latest",
+            "title": "Resultpolicy",
+            "type": "string"
+          },
+          "schemeChoice": {
+            "default": "default",
+            "enum": [
+              "default",
+              "explicit",
+              "raw"
+            ],
+            "title": "Schemechoice",
+            "type": "string"
+          },
+          "schemeId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schemeid"
+          },
+          "stateMapping": {
+            "additionalProperties": true,
+            "title": "Statemapping",
+            "type": "object"
+          },
+          "targetSystem": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Targetsystem",
+            "type": "string"
+          },
+          "triggerCron": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Triggercron",
+            "type": "string"
+          }
+        },
+        "required": [
+          "triggerCron"
+        ],
+        "title": "SubscriptionConfirmation",
         "type": "object"
       },
       "SuiteCompositionIn": {
@@ -17193,7 +17318,7 @@
     },
     "/api/integration/tasks/{task_id}/subscribe": {
       "post": {
-        "description": "显式订阅(W0a①/P-1=b):建立/刷新持有人实例 + 记录内容指纹与\n确认时刻;对 template_changed/made_private 暂停的实例 = 重新确认\n(刷新指纹并恢复调度)。幂等。**必须回传摘要 fingerprint**。",
+        "description": "显式订阅/重新确认(W0a① + 0071):按确认 DTO **整组写入**同意事实\n(确认值、凭证来源、同意指纹、consented_at)与调度字段;对\ntemplate_changed/made_private/scheme_blocked 暂停的订阅 = 重新确认\n(恢复调度)。运行中的订阅竞争失败返回 409 ``subscription_running``,\n原指纹与凭证来源保持(条件更新零行即未写)。幂等。",
         "operationId": "subscribe_task_api_integration_tasks__task_id__subscribe_post",
         "parameters": [
           {
@@ -17253,7 +17378,7 @@
     },
     "/api/integration/tasks/{task_id}/subscription": {
       "delete": {
-        "description": "退订(P-3):删持有人实例行(模板不动;重订 = 重新确认重建)。",
+        "description": "退订(P-3):删持有人订阅行(模板不动;重订 = 重新确认重建)。",
         "operationId": "unsubscribe_task_api_integration_tasks__task_id__subscription_delete",
         "parameters": [
           {
@@ -17294,7 +17419,7 @@
     },
     "/api/integration/tasks/{task_id}/subscription-summary": {
       "get": {
-        "description": "订阅确认摘要(W0a③):步骤系统·方法·只读标记、所需凭证别名、\n服务地址、数据集名、cron —— 结构信息 only。",
+        "description": "订阅确认摘要(W0a③ + 0071):步骤系统·方法·只读标记、所需凭证\n别名、服务地址、数据集名、cron —— 结构信息 only。\n\n缺省输入 = 已有订阅值;无订阅 = 模板建议值(首次预览从 Template\n取建议,即便模板尚无订阅也可完成确认)。返回规范化 ``confirmation``\n与 ``schemeUid`` —— 前端编辑后带 DTO 重取摘要(POST preview),\n提交时回带 expectedFingerprint。",
         "operationId": "subscription_summary_api_integration_tasks__task_id__subscription_summary_get",
         "parameters": [
           {
@@ -17344,7 +17469,7 @@
     },
     "/api/integration/tasks/{task_id}/subscription/pause": {
       "post": {
-        "description": "W0b⑥(G-D):订阅者自暂停 —— paused/manual(凭证复活钩子不覆盖\nmanual,只有本人 resume 可恢复)。幂等;调度面只认 idle,暂停即\n不再被认领。W4:个人模式 owner 自有实例同走此口;平台模式对\nmember+ 开放 —— 操作平台唯一实例,其他用户 403。",
+        "description": "W0b⑥(G-D):订阅者自暂停 —— paused/manual(凭证复活钩子不覆盖\nmanual,只有本人 resume 可恢复)。幂等;调度面只认 idle,暂停即\n不再被认领。W4:owner 自有订阅同走此口。",
         "operationId": "pause_my_subscription_api_integration_tasks__task_id__subscription_pause_post",
         "parameters": [
           {
@@ -17387,6 +17512,66 @@
           }
         ],
         "summary": "Pause My Subscription",
+        "tags": [
+          "integration"
+        ]
+      }
+    },
+    "/api/integration/tasks/{task_id}/subscription/preview": {
+      "post": {
+        "description": "编辑后带 DTO 重取摘要(计划 1A+1B):按提交的确认输入装载执行\n形态并重算指纹 —— 摘要、确认与派发指纹同一实现。",
+        "operationId": "subscription_preview_api_integration_tasks__task_id__subscription_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Subscription Preview Api Integration Tasks  Task Id  Subscription Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Subscription Preview",
         "tags": [
           "integration"
         ]
@@ -22515,8 +22700,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/RunSchemeOut"
                   },
                   "title": "Response List Run Schemes Api Scenarios  Scenario Id  Run Schemes Get",
                   "type": "array"
@@ -22574,9 +22758,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Run Scheme Api Scenarios  Scenario Id  Run Schemes Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunSchemeOut"
                 }
               }
             },
@@ -22689,9 +22871,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Run Scheme Api Scenarios  Scenario Id  Run Schemes  Scheme Id  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunSchemeOut"
                 }
               }
             },
@@ -22757,9 +22937,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Confirm No Combo Api Scenarios  Scenario Id  Run Schemes  Scheme Id  Confirm No Combo Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunSchemeOut"
                 }
               }
             },
@@ -22825,9 +23003,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Rebind Combo Api Scenarios  Scenario Id  Run Schemes  Scheme Id  Rebind Combo Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunSchemeOut"
                 }
               }
             },
@@ -25656,7 +25832,7 @@
           },
           {
             "in": "query",
-            "name": "instanceId",
+            "name": "subscriptionId",
             "required": false,
             "schema": {
               "anyOf": [
@@ -25668,7 +25844,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Instanceid"
+              "title": "Subscriptionid"
             }
           },
           {
@@ -25733,7 +25909,7 @@
     },
     "/api/webhook-deliveries/{delivery_id}/redeliver": {
       "post": {
-        "description": "人工补发:按 ``failed`` / ``delivered`` 的投递行**新建一行**\npending(同 token / event / execution / instance / url;body 同内容但\n``deliveryId`` 改为新行 id、附 ``redeliveredFrom``),交回投递循环\n重发;原行原样保留为历史。\n\n为什么不是原地重置:接收端以 ``X-Gimbal-Delivery``(= 行 id)去重,\n同 id 重发会被正确实现的接收端当重复丢弃 —— 补发必须换新 id。body\n里的 ``deliveryId`` 必须跟着换。签名按当前令牌密钥现取。\n\n谁能点(§5.2,authz W4 后):个人令牌属主;平台令牌面 admin+。\nadmin 越属主旁路已删;令牌路径与其他用户一律 404(不泄露)。\n``pending`` 行(在飞/等待退避)409 ``already_pending``。",
+        "description": "人工补发:按 ``failed`` / ``delivered`` 的投递行**新建一行**\npending(同 token / event / execution / subscription / url;body 同内容但\n``deliveryId`` 改为新行 id、附 ``redeliveredFrom``),交回投递循环\n重发;原行原样保留为历史。\n\n为什么不是原地重置:接收端以 ``X-Gimbal-Delivery``(= 行 id)去重,\n同 id 重发会被正确实现的接收端当重复丢弃 —— 补发必须换新 id。body\n里的 ``deliveryId`` 必须跟着换。签名按当前令牌密钥现取。\n\n谁能点(§5.2,authz W4 后):个人令牌属主;平台令牌面 admin+。\nadmin 越属主旁路已删;令牌路径与其他用户一律 404(不泄露)。\n``pending`` 行(在飞/等待退避)409 ``already_pending``。",
         "operationId": "redeliver_api_webhook_deliveries__delivery_id__redeliver_post",
         "parameters": [
           {

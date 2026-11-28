@@ -23,6 +23,7 @@ from ..models.access_token import AccessToken
 from ..models.auth_account import AuthAccount
 from ..models.composer_scenario import ComposerScenario
 from ..models.execution import Execution
+from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from ..models.permission import Notification
 from ..services import access_token as at_svc
@@ -75,9 +76,8 @@ async def _stat_today_failed(db, user, *, since) -> int:
 
 async def _stat_subscribed_integrations(db, user) -> int:
     return int((await db.execute(select(func.count()).select_from(
-        IntegrationTask).where(
-            IntegrationTask.template_id.is_not(None),
-            IntegrationTask.holder_id == user.id))).scalar_one())
+        IntegrationSubscription).where(
+            IntegrationSubscription.holder_id == user.id))).scalar_one())
 
 
 async def _stat_auths(db, user) -> int:
@@ -103,9 +103,9 @@ async def me_summary(
     排序取前 3):``token_invalidated`` / ``integration_paused`` /
     ``token_expiring`` / ``execution_failures``。"""
     from ..core.timeutil import ensure_aware
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today_start = (now - timedelta(
         hours=now.hour, minutes=now.minute, seconds=now.second,
         microseconds=now.microsecond))
@@ -141,14 +141,12 @@ async def me_summary(
         paused_n = 0
         if tok.kind == at_svc.PERSONAL_KIND:
             paused_n = int((await db.execute(select(func.count())
-                .select_from(IntegrationTask).where(
-                    IntegrationTask.template_id.is_not(None),
-                    IntegrationTask.state == "paused",
-                    IntegrationTask.paused_reason.in_(
+                .select_from(IntegrationSubscription).where(
+                    IntegrationSubscription.state == "paused",
+                    IntegrationSubscription.paused_reason.in_(
                         (at_svc.PAUSE_TOKEN_INVALIDATED,)),
-                    IntegrationTask.template_id.in_(select(
+                    IntegrationSubscription.template_id.in_(select(
                         IntegrationTask.id).where(
-                        IntegrationTask.template_id.is_(None),
                         IntegrationTask.token_id == tok.id)),
                 ))).scalar_one())
         reason_label = {"password": "改密失效", "deactivated": "停用失效",
@@ -171,9 +169,9 @@ async def me_summary(
     # /integration/tasks/{id} 对实例 id 404),链接取 inst.template_id
     # 而非 inst.id。平台模板暂停对
     # admin+ 全员可见的并集分支随平台模式退役 —— 恒按本人持有过滤。
-    _paused_rows = await db.execute(select(IntegrationTask).where(
-        IntegrationTask.state == "paused",
-        IntegrationTask.holder_id == user.id))
+    _paused_rows = await db.execute(select(IntegrationSubscription).where(
+        IntegrationSubscription.state == "paused",
+        IntegrationSubscription.holder_id == user.id))
     paused_insts = _paused_rows.scalars().all()
     task_alert_reasons = (
         at_svc.PAUSE_TOKEN_REVOKED, at_svc.PAUSE_TOKEN_INVALIDATED,
@@ -190,17 +188,17 @@ async def me_summary(
         "fail_streak": "连续失败",
         "auth_failed": "凭证认证失败",
     }
-    for inst in paused_insts:
-        if inst.paused_reason not in task_alert_reasons:
+    for sub in paused_insts:
+        if sub.paused_reason not in task_alert_reasons:
             continue
-        tpl = await db.get(IntegrationTask, inst.template_id)
-        name = tpl.name if tpl is not None else f"#{inst.template_id}"
+        tpl = await db.get(IntegrationTask, sub.template_id)
+        name = tpl.name if tpl is not None else f"#{sub.template_id}"
+        pause_label = reason_labels.get(sub.paused_reason, "已暂停")
         alerts.append({
-            "id": f"integration_paused:{inst.id}",
+            "id": f"integration_paused:{sub.id}",
             "class": "integration_paused", "severity": "error",
-            "title": f"{name} {reason_labels.get(inst.paused_reason,
-                                                  '已暂停')}",
-            "action": "查看", "link": f"/integrations/{inst.template_id}"})
+            "title": f"{name} {pause_label}",
+            "action": "查看", "link": f"/integrations/{sub.template_id}"})
 
     # ── 访问令牌即将到期(warn;7 天内)──────────────────────────
     expiring = (await db.execute(select(AccessToken).where(

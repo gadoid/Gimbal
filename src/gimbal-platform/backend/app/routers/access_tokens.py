@@ -97,7 +97,6 @@ async def _task_counts(db: AsyncSession, token_ids: list[int]) -> dict[int, dict
     if not token_ids:
         return out
     tpls = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id.is_(None),
         IntegrationTask.removed_at.is_(None),
         IntegrationTask.token_id.in_(token_ids)))).scalars().all()
     by_token: dict[int, list[IntegrationTask]] = {}
@@ -435,7 +434,6 @@ async def token_detail(db: AsyncSession, tok: AccessToken) -> dict:
                      for rid, system, uname in rows}
     # 注册任务逐个预检
     tpls = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id.is_(None),
         IntegrationTask.removed_at.is_(None),
         IntegrationTask.token_id == tok.id)
         .order_by(IntegrationTask.id))).scalars().all()
@@ -596,7 +594,6 @@ async def put_scope_core(db: AsyncSession, user, tok: AccessToken,
     # 试算:以新范围对全部注册任务预检
     scope_aliases, scope_auths = await at.load_scope(db, tok.id)
     tpls = (await db.execute(select(IntegrationTask).where(
-        IntegrationTask.template_id.is_(None),
         IntegrationTask.removed_at.is_(None),
         IntegrationTask.token_id == tok.id))).scalars().all()
     unsatisfied: list[dict] = []

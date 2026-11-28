@@ -40,12 +40,15 @@ class WebhookDelivery(Base):
     token_name: Mapped[str] = mapped_column(String(64), default="")
     # execution.finished | integration.run_finished | integration.paused
     event_type: Mapped[str] = mapped_column(String(64))
-    # 关联执行/集成实例(排查用;目标行删除后投递台账保留,置 NULL)
+    # 关联执行/集成订阅(排查用;目标行删除后投递台账保留,置 NULL)。
+    # 0071 拆表:instance_id(integration_tasks 实例层)已退役,关联列
+    # 指向 integration_subscriptions(订阅行)。
     execution_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("executions.id", ondelete="SET NULL"),
         nullable=True)
-    instance_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("integration_tasks.id", ondelete="SET NULL"),
+    subscription_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("integration_subscriptions.id", ondelete="SET NULL",
+                            name="fk_webhook_deliveries_subscription_id"),
         nullable=True)
     # 冻结的回调 URL(写行时解析;别名后续改 base_url 不影响已写入的行)
     url: Mapped[str] = mapped_column(String(768))

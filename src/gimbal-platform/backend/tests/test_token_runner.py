@@ -14,6 +14,9 @@ import sqlalchemy as sa
 from app.core import db as db_module
 from app.models.access_token import AccessToken
 from app.models.integration_task import IntegrationTask
+from app.models.integration_subscription import (
+    IntegrationSubscription,
+)
 from app.models.user import User
 from app.services import access_token as at_svc
 from app.services import integration_runner as ir
@@ -24,13 +27,13 @@ from .inbound_fixtures import mk_task_pair, mk_token
 
 async def _pause_reason(inst_id: int) -> str:
     async with db_module.SessionLocal() as s:
-        inst = await s.get(IntegrationTask, inst_id)
+        inst = await s.get(IntegrationSubscription, inst_id)
         return f"{inst.paused_reason}" if inst.paused_reason else ""
 
 
 async def _result_of(inst_id: int):
     async with db_module.SessionLocal() as s:
-        inst = await s.get(IntegrationTask, inst_id)
+        inst = await s.get(IntegrationSubscription, inst_id)
         return inst.run_status, (inst.last_error or "")
 
 
@@ -39,7 +42,7 @@ class TestPreRunChecks:
         # lease = 认领时写入的 running_since(测试直调路径:取行上现值)
         from app.core.timeutil import ensure_aware
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             lease = ensure_aware(inst.running_since) \
                 if inst.running_since else None
         return await ir.run_instance(inst_id, lease=lease)
@@ -184,7 +187,7 @@ class TestResumeAndRevive:
 
         async def _set(reason: str):
             async with db_module.SessionLocal() as s:
-                inst = await s.get(IntegrationTask, inst_id)
+                inst = await s.get(IntegrationSubscription, inst_id)
                 inst.state = "paused"
                 inst.paused_reason = reason
                 await s.commit()
@@ -217,7 +220,7 @@ class TestResumeAndRevive:
                 User.username == "gr_m"))).scalar_one()
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.state = "paused"
             inst.paused_reason = "token_expired"
             await s.commit()
@@ -241,7 +244,7 @@ class TestResumeAndRevive:
                 User.username == "rn_m"))).scalar_one()
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.state = "paused"
             inst.paused_reason = "token_expired"
             await s.commit()
@@ -263,7 +266,7 @@ class TestUnbind:
         tid, _ = await mk_token(user_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.state = "paused"
             inst.paused_reason = reason
             await s.commit()
@@ -276,7 +279,7 @@ class TestUnbind:
         async with db_module.SessionLocal() as s:
             tpl = await s.get(IntegrationTask, tpl_id)
             assert tpl.token_id is None
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.paused_reason == "manual"
         # 解绑后可手动启动(死循环修复的判据)
         r2 = await client.post(
@@ -302,7 +305,7 @@ class TestUnbind:
         tid, _ = await mk_token(user_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             inst.state = "paused"
             inst.paused_reason = "scope_denied"
             await s.commit()
@@ -313,7 +316,7 @@ class TestUnbind:
                                headers=h_owner, json={"tokenId": None})
         assert r.status_code == 200, r.text
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.paused_reason == "scope_denied"
 
     async def test_jwt_unbind_d26(self, client):
@@ -335,7 +338,7 @@ class TestUnbind:
             tpl = await s.get(IntegrationTask, tpl_id)
             assert tpl.token_id is None
             assert tpl.callback_path_override is None
-            inst = await s.get(IntegrationTask, inst_id)
+            inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.paused_reason == "manual"
         # 令牌路径解绑 → 403
         tid2, plain2 = await mk_token(user_id=uid)
@@ -369,14 +372,12 @@ class TestUnbind:
             s.add(tpl)
             await s.flush()
             # 订阅者实例先建(id 更小)—— 旧实现会错拿到它
-            sub = IntegrationTask(name="w-sub", owner_id=uid,
-                                  template_id=tpl.id, holder_id=sub_id,
-                                  state="idle")
+            sub = IntegrationSubscription(
+                template_id=tpl.id, holder_id=sub_id, state="idle")
             s.add(sub)
             await s.flush()
-            own = IntegrationTask(name="w-sub", owner_id=uid,
-                                  template_id=tpl.id, holder_id=uid,
-                                  state="idle")
+            own = IntegrationSubscription(
+                template_id=tpl.id, holder_id=uid, state="idle")
             s.add(own)
             await s.commit()
             tpl_id, sub_iid, own_iid = tpl.id, sub.id, own.id
@@ -388,16 +389,16 @@ class TestUnbind:
                                headers=h_owner, json={"tokenId": None})
         assert r.status_code == 200, r.text
         async with db_module.SessionLocal() as s:
-            own_inst = await s.get(IntegrationTask, own_iid)
+            own_inst = await s.get(IntegrationSubscription, own_iid)
             assert own_inst.state == "paused"
             assert own_inst.paused_reason == "manual"
             # 订阅者实例不受解绑影响(订阅者自己的凭证与令牌无关)
-            sub_inst = await s.get(IntegrationTask, sub_iid)
+            sub_inst = await s.get(IntegrationSubscription, sub_iid)
             assert sub_inst.state == "idle"
             assert not sub_inst.paused_reason
 
 
 async def _state_of(inst_id: int) -> str:
     async with db_module.SessionLocal() as s:
-        inst = await s.get(IntegrationTask, inst_id)
+        inst = await s.get(IntegrationSubscription, inst_id)
         return inst.state if inst else ""
