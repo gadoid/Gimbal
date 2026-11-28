@@ -140,6 +140,10 @@ def _tpl_out(db_tpl: IntegrationTask, sub: IntegrationSubscription | None,
         "targetType": db_tpl.target_type,
         "scenarioId": db_tpl.scenario_id,
         "suiteId": db_tpl.suite_id,
+        # D8(1C):fork 来源快照 —— 永久保留 fork 时刻的公共源版本;
+        # 非 fork 模板为 None。软引用不设 FK,源删除不级联。
+        "sourceTemplateId": db_tpl.source_template_id,
+        "sourceTemplateVersion": db_tpl.source_template_version,
         # 建议值(D7:模板只提供建议;确认值随订阅行,见 instance 确认面)
         "schemeId": db_tpl.scheme_id,
         "targetSystem": db_tpl.target_system,
@@ -434,32 +438,49 @@ async def create_task(body: TaskIn, principal: PrincipalIn,
     await db.refresh(tpl)
     # W0a③(0071):创建面给属主播种确认订阅 —— DTO 取模板建议值,同意
     # 事实整组写入;场景缺失/解析失败是增强,不阻断创建(best-effort)
-    sub = await _seed_owner_subscription(db, tpl, scen)
+    sub = await _seed_first_subscription(
+        db, tpl, scen, holder_id=tpl.owner_id, strict=False)
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
         "fn": "create", "task": tpl.id, "name": tpl.name,
         "scenario_id": tpl.scenario_id, "client_ref": tpl.client_ref})
     return await _tpl_out_full(db, tpl, sub, user)
 
 
-async def _seed_owner_subscription(
+async def _seed_first_subscription(
     db: AsyncSession, tpl: IntegrationTask, scen: ComposerScenario | None,
+    *, holder_id: int, strict: bool,
 ) -> IntegrationSubscription | None:
-    """创建面属主订阅播种(W0a③,0071):按模板建议值确认 —— 七项输入、
-    同意指纹与 consented_at 整组一次写入(建议值缺省凭证来源与订阅
-    确认同规则)。失败回滚不阻断创建(owner 播种是增强)。"""
+    """首份订阅播种(W0a③,0071;1C 泛化):按模板建议值确认 —— 七项
+    输入、同意指纹与 consented_at 整组一次写入(建议值缺省凭证来源
+    与订阅确认同规则)。
+
+    ``strict=False``(创建面):失败回滚不阻断创建(owner 播种是增强)。
+    ``strict=True``(fork 面,D8):**依赖未就绪禁止启用** —— 解析失败
+    (缺默认/建议方案失效)或方案 blocked(§20.3,与订阅确认闸同源)
+    时订阅行仍落库但**不进调度**(paused,方案问题用 scheme_blocked、
+    其余用 template_changed;enabled 保持 True —— 撤下语义留给模板
+    消失路径,暂停即不被认领,与手动暂停同口径;暂存建议值、不落
+    指纹),修复后经摘要重新确认(重确认清待确认暂停,同既有口径)。
+    """
     if scen is None:
         return None
+    # 快照先行:严格腿的 except 会 rollback(过期本会话全部 ORM 实例),
+    # 之后同步读 tpl 属性 = 惰性加载炸 MissingGreenlet —— 落袋于 try 前
+    tpl_id = tpl.id
+    pre = integration_runner.subscription_confirmation_prefill(tpl)
     try:
-        dto = await _apply_credential_default(
-            db, tpl, integration_runner.subscription_confirmation_prefill(tpl))
+        dto = await _apply_credential_default(db, tpl, dict(pre))
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
+        if strict and shape.scheme is not None:
+            from ..services import scheme_repair
+            scheme_repair.require_ready(shape.scheme)
         fp = await integration_runner.confirmation_fingerprint(
             db, tpl, scen, shape)
         from ..services.integration_runner import _now as _ir_now
         now = _ir_now()
         sub = IntegrationSubscription(
-            template_id=tpl.id, holder_id=tpl.owner_id,
+            template_id=tpl_id, holder_id=holder_id,
             trigger_cron=shape.confirmation["triggerCron"],
             result_policy=shape.confirmation["resultPolicy"],
             target_system=shape.confirmation["targetSystem"],
@@ -475,10 +496,35 @@ async def _seed_owner_subscription(
         await db.commit()
         await db.refresh(sub)
         return sub
-    except Exception as e:  # noqa: BLE001 — 播种是增强,失败不阻断创建
-        logger.warning("integration: owner 订阅播种失败,创建面继续:{}", e)
+    except Exception as e:  # noqa: BLE001 — 见 docstring:非 strict 播种增强
+        if not strict:
+            logger.warning("integration: 订阅播种失败,创建面继续:{}", e)
+            await db.rollback()
+            return None
+        # fork 严格腿(D8):依赖未就绪 —— 订阅落库但不启用;暂存
+        # 建议值(未确认形态),指纹留空(run 面按未确认口径拒绝)
+        from ..services import scheme_repair
+        blocked = isinstance(e, scheme_repair.SchemeRepairRequired)
+        reason = "scheme_blocked" if blocked else "template_changed"
         await db.rollback()
-        return None
+        from ..services.integration_runner import _now as _ir_now
+        sub = IntegrationSubscription(
+            template_id=tpl_id, holder_id=holder_id,
+            trigger_cron=pre["triggerCron"],
+            result_policy=pre["resultPolicy"],
+            target_system=pre["targetSystem"],
+            output_mapping=pre["outputMapping"],
+            state_mapping=pre["stateMapping"],
+            credential_source=pre["credentialSource"],
+            scheme_choice=pre["schemeChoice"],
+            scheme_id=pre["schemeId"], scheme_uid=None,
+            consent_fingerprint=None, consented_at=None,
+            state="paused", enabled=True,
+            paused_reason=reason, last_error=f"fork 依赖未就绪: {e}")
+        db.add(sub)
+        await db.commit()
+        await db.refresh(sub)
+        return sub
 
 
 async def _require_scheme_ready(
@@ -861,15 +907,17 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
             raise _bad(
                 "token_owner_mismatch",
                 "令牌属主与任务属主不一致,不能触发他人任务", 403)
+    # D13(1C):Suite 模板启用面统一延期(先于公共闸 —— 更具体的答复)
+    _suite_gate(tpl)
     # AC-50(复核 P1 终裁):公共模板对**属主和非属主**都禁止直接调度
-    # —— 执行走「复制到本域 → 确认订阅」后的模板;属主自有的公共模板
+    # —— 执行走「fork 到本域 → 确认订阅」后的模板;属主自有的公共模板
     # 实例同样不经手动触发/定时领取直接派发
     from ..services.zone import public_project_id as _ppid_run
     if tpl.project_id == await _ppid_run(db):
         raise _bad(
             "public_template_dispatch_forbidden",
-            "公共模板不能直接调度(AC-50):请先复制到你的普通项目并"
-            "确认订阅", 409)
+            "公共模板不能直接调度(AC-50):请先 fork 到你的普通项目或"
+            "私有空间并确认订阅", 409)
     # A-4/W6 手动面前置闸(版本模型 §6):working 预览场景 409 拒触发,
     # 在建实例/占冷却之前;调度路径由 integration_runner 内部同款闸兜底。
     if tpl.scenario_id:
@@ -918,6 +966,134 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
         "fn": "run", "task": tpl.id, "name": tpl.name, "subscription": sub.id,
         "run_status": (fresh.run_status or "") if fresh is not None else ""})
     return {"result": result, "instance": _sub_out(fresh)}
+
+
+def _suite_gate(tpl: IntegrationTask) -> None:
+    """D13(切片 1C):Integration 的 Suite 订阅延期 —— 启用面统一
+    409,不预建逐成员订阅列(承接里程碑与切片在切片 8 登记台账时指定;
+    Suite 编排执行本身不受影响)。早于公共模板闸:套件延期是更具体的
+    终局答复。"""
+    if tpl.target_type == "suite":
+        raise _bad(
+            "suite_subscription_deferred",
+            "Integration 的 Suite 订阅已延期(切片 8 承接):"
+            "暂不能订阅或启用套件模板", 409)
+
+
+class ForkIn(BaseModel):
+    """公共模板 fork 入参(D8,1C):目标项目缺省 = 本人默认私有空间;
+    显式 = 有写入权限的普通项目(公共项目 422 —— 内容进公共项目只有
+    「发布」一条路)。name 缺省沿用源模板名。"""
+
+    projectId: int | None = None
+    name: str | None = Field(default=None, max_length=128)
+
+
+@router.post("/tasks/{task_id}/fork", status_code=201)
+async def fork_task(
+    task_id: int, user: CurrentUser, db: DbSession, body: ForkIn,
+) -> dict:
+    """公共模板 fork(计划 1C,D8):可读公共 scenario 模板 → 有写入和
+    复制权限的目标项目,**确定性映射**生成新目标(scenario_store.
+    copy_scenario 单点深拷场景+数据集+方案;跨属主副本不落内置凭证与
+    数据集敏感列)与**本地模板**(指向本地副本,建议方案按 copy_schemes
+    的新旧映射重挂;令牌注册台账不随 fork)+ 首份订阅。
+
+    来源快照永久落 source_template_id/version:分别从 v1、v2 fork 的
+    A、B 各自保留 fork 时刻的源版本,源模板后续演进不追溯;本地实际
+    派发以**本地**模板 revision 入指纹目标身份(§11.5)。依赖未就绪
+    (方案 blocked / 建议方案失效)→ 首份订阅落库但**不进调度**
+    (paused,strict 播种,修好后摘要重新确认);公共源直接订阅/调度
+    仍 409(AC-50)。
+    """
+    tpl = await db.get(IntegrationTask, task_id)
+    if tpl is None or not await _visible(db, user, tpl):
+        raise _bad("not_found", "功能不存在", 404)
+    _suite_gate(tpl)
+    # fork 面 = 公共模板专属(§11.5):普通项目模板成员直接订阅、私有
+    # 模板属主自有,无需 fork
+    from ..services.zone import public_project_id
+    if tpl.project_id != await public_project_id(db):
+        raise _bad(
+            "template_not_public",
+            "只能 fork 公共项目里的模板(私有/普通项目模板可直接订阅)",
+            422)
+    scen = (await db.execute(select(ComposerScenario).where(
+        ComposerScenario.scenario_id == tpl.scenario_id))).scalar() \
+        if tpl.scenario_id else None
+    if scen is None:
+        raise _bad("scenario_not_found", "场景不存在", 404)
+    # 目标写入 + 复制授权单点:缺省 = 本人默认私有空间;显式走创建门
+    # (公共 422 / 归档 409 / 非成员 404 / 项目用户只读 403)
+    if body.projectId is None:
+        from ..services.project_space import get_default_private_project
+        dest = await get_default_private_project(db, user.id)
+        if dest is None:
+            raise _bad("private_space_missing",
+                       "默认私有空间不存在,请显式指定目标项目", 422)
+    else:
+        from ..services.zone import ProjectCreateDenied, ensure_can_create_in_project
+        try:
+            dest = await ensure_can_create_in_project(
+                db, user.id, body.projectId)
+        except ProjectCreateDenied as e:
+            raise _bad(e.code, e.message, e.status) from None
+    # 来源快照(D8):fork 时刻的源 revision —— 永久保留,不随源演进
+    src_version = int(tpl.revision or 0)
+    from uuid import uuid4 as _uuid4
+    new_sid = f"{scen.scenario_id}-fork-{_uuid4().hex[:6]}"[:128]
+    # 确定性映射(方案绑定恒剥、阻塞继承,§20.3;fork 出参收新旧映射)
+    scheme_map: dict[str, str] = {}
+    from ..services import scenario_store
+    try:
+        await scenario_store.copy_scenario(
+            db, scen.scenario_id,
+            new_owner=user.display_name or user.username,
+            new_owner_id=user.id, new_sid=new_sid,
+            project_id=dest.id, scheme_map_out=scheme_map)
+    except KeyError as e:
+        raise _bad("scenario_not_found",
+                   f"场景不存在: {e}", 404) from None
+    except ValueError as e:
+        raise _bad("fork_copy_failed", f"复制失败: {e}", 409) from None
+    # 建议方案重挂:源建议失效(删除后 fork)→ 置空走默认解析,不悬空
+    new_tpl = IntegrationTask(
+        name=(body.name or tpl.name), owner_id=user.id,
+        target_type="scenario", scenario_id=new_sid,
+        scheme_id=(scheme_map.get(tpl.scheme_id)
+                   if tpl.scheme_id else None),
+        target_system=tpl.target_system, trigger_cron=tpl.trigger_cron,
+        result_policy=tpl.result_policy, card_template=tpl.card_template,
+        output_mapping=dict(tpl.output_mapping or {}),
+        state_mapping=dict(tpl.state_mapping or {}),
+        updated_by=user.id,
+        project_id=dest.id,
+        # D8 来源快照(软引用,不设 FK):A/B 永久保留各自源版本
+        source_template_id=tpl.id, source_template_version=src_version)
+    db.add(new_tpl)
+    await db.commit()
+    await db.refresh(new_tpl)
+    # 快照落袋(严格腿 rollback 会过期本会话全部实例 —— 源模板
+    # 不再刷新,时间线细节直接用快照值)
+    src_tid = tpl.id
+    new_scen = (await db.execute(select(ComposerScenario).where(
+        ComposerScenario.scenario_id == new_sid))).scalar()
+    # 首份订阅(fork 严格腿):依赖未就绪 → 落库不启用(D8)
+    sub = await _seed_first_subscription(
+        db, new_tpl, new_scen, holder_id=user.id, strict=True)
+    # 严格腿失败会 rollback(过期本会话全部实例;commit 不过期 ——
+    # expire_on_commit=False);时间线与出参组装前把涉及实例刷新回来,
+    # 否则同步属性读 = 惰性加载炸 MissingGreenlet
+    await db.refresh(new_tpl)
+    await db.refresh(user)
+    # 时间线(订阅面同源 activity;场景副本事件由 copy_scenario 记)
+    from ..services import activity as activity_svc
+    await activity_svc.record(
+        db, actor_id=user.id, kind="integration.forked",
+        resource_type="integration", resource_id=str(new_tpl.id),
+        detail={"name": new_tpl.name, "sourceTask": src_tid,
+                "sourceVersion": src_version, "scenario_id": new_sid})
+    return await _tpl_out_full(db, new_tpl, sub, user)
 
 
 # ── W0a(个人侧方案 §2):订阅知情同意 ────────────────────────────
@@ -1050,6 +1226,7 @@ async def subscription_summary(
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
+    _suite_gate(tpl)
     sub = await integration_runner.get_subscription(db, tpl.id, user.id)
     dto = await _apply_credential_default(
         db, tpl,
@@ -1068,6 +1245,7 @@ async def subscription_preview(
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
+    _suite_gate(tpl)
     dto = await _apply_credential_default(db, tpl, body.model_dump())
     return await _summary_for(db, tpl, user, dto)
 
@@ -1105,15 +1283,17 @@ async def subscribe_task(
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
+    # D13(1C):Suite 模板启用面统一延期(先于公共闸 —— 更具体的答复)
+    _suite_gate(tpl)
     # AC-50(复核 P2):公共模板**统一拒绝订阅**(属主也不例外)——
     # 属主自订阅新建后只会被运行闸暂停成 public_template(死循环:
-    # 重确认恢复 → 派发闸再暂停);公共模板 = 纯目录面,执行走「复制
-    # 到你的普通项目 → 确认订阅」后的本域模板
+    # 重确认恢复 → 派发闸再暂停);公共模板 = 纯目录面,执行走「fork
+    # 到本域 → 确认订阅」后的本域模板
     from ..services.zone import public_project_id as _ppid_sub
     if tpl.project_id == await _ppid_sub(db):
         raise _bad("public_template_subscribe_forbidden",
-                   "公共模板不能直接订阅:请先复制到你的普通项目,"
-                   "复制、映射并确认后订阅(AC-50)", 409)
+                   "公共模板不能直接订阅:请先 fork 到你的普通项目或"
+                   "私有空间,复制、映射并确认后订阅(AC-50)", 409)
     scen = (await db.execute(select(ComposerScenario).where(
         ComposerScenario.scenario_id == tpl.scenario_id))).scalar() \
         if tpl.scenario_id else None

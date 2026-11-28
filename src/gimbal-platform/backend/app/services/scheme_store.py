@@ -339,7 +339,7 @@ async def delete_scheme(
 
 async def copy_schemes(
     db: AsyncSession, src_scenario_id: str, dst_scenario_id: str,
-) -> None:
+) -> dict[str, str]:
     """逐行复制(重新分配 scheme_id)。不 commit — 调用方
     (scenario_store.copy_scenario)把它并进自己的事务。
 
@@ -352,6 +352,9 @@ async def copy_schemes(
     **阻塞继承** —— 源 blocked 则副本 blocked(同原因),普通复制
     不得通过空绑定清除 blocked;源 ready(含空绑定)副本 ready。
     新 scheme_uid 由库默认生成(不可复用身份,删除重建是新身份)。
+
+    返回 ``{源 scheme_id: 副本 scheme_id}``(1C:fork 按它确定性重挂
+    模板建议方案;既有调用方忽略返回值,不受影响)。
     """
     await db.execute(sa_delete(ComposerRunScheme).where(
         ComposerRunScheme.scenario_id == dst_scenario_id
@@ -361,9 +364,12 @@ async def copy_schemes(
         select(ComposerRunScheme)
         .where(ComposerRunScheme.scenario_id == src_scenario_id)
     )).scalars().all()
+    mapping: dict[str, str] = {}
     for r in rows:
+        new_id = await _next_scheme_id(db)
+        mapping[r.scheme_id] = new_id
         db.add(ComposerRunScheme(
-            scheme_id=await _next_scheme_id(db),
+            scheme_id=new_id,
             scenario_id=dst_scenario_id, name=r.name,
             project_id=dst_pid,
             is_default=r.is_default,
@@ -375,6 +381,7 @@ async def copy_schemes(
             repair_reason=r.repair_reason,
             payload=dict(r.payload or {}),
         ))
+    return mapping
 
 
 async def scheme_counts(db: AsyncSession) -> dict[str, int]:

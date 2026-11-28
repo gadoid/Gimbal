@@ -724,6 +724,9 @@ async def copy_scenario(
     new_sid: str | None = None,
     project_id: int | None = None,
     strip: str = "users",
+    # 1C(fork D8):可选出参 —— copy_schemes 的 {源方案 id: 副本方案 id}
+    # 映射;传入 dict 即被填(其余调用方不传,行为不变)。
+    scheme_map_out: dict[str, str] | None = None,
 ) -> Scenario:
     """深拷贝场景 + 数据集(替代 V1 公共库"复制到我的")。
 
@@ -803,8 +806,11 @@ async def copy_scenario(
             var_unlocks=list(ds.var_unlocks or []),
         ))
     # 方案随场景深拷贝 — 迁出 payload 后不再随 deepcopy 自动带走,
-    # 显式复制(新 scheme_id,仿上方 data_sets 循环)。
-    await scheme_store.copy_schemes(db, scenario_id, new_sid)
+    # 显式复制(新 scheme_id,仿上方 data_sets 循环)。映射透传给
+    # fork 调用方(确定性重挂模板建议方案)。
+    _scheme_map = await scheme_store.copy_schemes(db, scenario_id, new_sid)
+    if scheme_map_out is not None:
+        scheme_map_out.update(_scheme_map)
     await db.commit()
     # 事件落账(业务提交后):副本的创建事件归新属主的时间线。
     await activity.record(

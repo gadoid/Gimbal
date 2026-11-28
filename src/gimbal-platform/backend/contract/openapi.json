@@ -4107,6 +4107,36 @@
         "title": "FieldStatesValidateRequest",
         "type": "object"
       },
+      "ForkIn": {
+        "description": "公共模板 fork 入参(D8,1C):目标项目缺省 = 本人默认私有空间;\n显式 = 有写入权限的普通项目(公共项目 422 —— 内容进公共项目只有\n「发布」一条路)。name 缺省沿用源模板名。",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projectid"
+          }
+        },
+        "title": "ForkIn",
+        "type": "object"
+      },
       "GateDecl": {
         "additionalProperties": false,
         "properties": {
@@ -17221,6 +17251,66 @@
           }
         },
         "summary": "Patch Task",
+        "tags": [
+          "integration"
+        ]
+      }
+    },
+    "/api/integration/tasks/{task_id}/fork": {
+      "post": {
+        "description": "公共模板 fork(计划 1C,D8):可读公共 scenario 模板 → 有写入和\n复制权限的目标项目,**确定性映射**生成新目标(scenario_store.\ncopy_scenario 单点深拷场景+数据集+方案;跨属主副本不落内置凭证与\n数据集敏感列)与**本地模板**(指向本地副本,建议方案按 copy_schemes\n的新旧映射重挂;令牌注册台账不随 fork)+ 首份订阅。\n\n来源快照永久落 source_template_id/version:分别从 v1、v2 fork 的\nA、B 各自保留 fork 时刻的源版本,源模板后续演进不追溯;本地实际\n派发以**本地**模板 revision 入指纹目标身份(§11.5)。依赖未就绪\n(方案 blocked / 建议方案失效)→ 首份订阅落库但**不进调度**\n(paused,strict 播种,修好后摘要重新确认);公共源直接订阅/调度\n仍 409(AC-50)。",
+        "operationId": "fork_task_api_integration_tasks__task_id__fork_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fork Task Api Integration Tasks  Task Id  Fork Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Fork Task",
         "tags": [
           "integration"
         ]

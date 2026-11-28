@@ -257,3 +257,40 @@ async def test_access_and_capabilities(client: AsyncClient) -> None:
     d = (await client.get(f"/api/suites/{copy_id}", headers=carol)).json()
     assert d["access"] == "public" and d["canRun"] is False
     assert d["canEdit"] is False and d["canShare"] is False
+
+
+async def test_member_only_writes_advance_rev(client: AsyncClient) -> None:
+    """切片 1C(D13):suite_graph 只改成员时 suite.rev 也推进 ——
+    整体保存只换成员顺序、reorder 端点两条腿(模式与编排配置零变化,
+    加/移成员的推进腿已由上方用例覆盖)。"""
+    owner = await register_and_login(client, "cp_mo", "cp_mo_pass123")
+    await _mk(client, owner, "sc-mo-a")
+    await _mk(client, owner, "sc-mo-b")
+    await _mk(client, owner, "sc-mo-c")
+    sid = await _mk_suite(client, owner, "成员推进腿")
+
+    r = await client.put(f"/api/suites/{sid}/composition", headers=owner,
+                         json=_comp(0, [{"scenarioId": "sc-mo-a"},
+                                        {"scenarioId": "sc-mo-b"},
+                                        {"scenarioId": "sc-mo-c"}],
+                                    mode="chain"))
+    assert r.status_code == 200, r.text
+    rev1 = r.json()["rev"]
+    assert rev1 == 1
+
+    # 成员-only 整体保存:同模式同配置,只换成员顺序 → rev 推进
+    r = await client.put(
+        f"/api/suites/{sid}/composition", headers=owner,
+        json=_comp(rev1, [{"scenarioId": "sc-mo-b"},
+                          {"scenarioId": "sc-mo-c"},
+                          {"scenarioId": "sc-mo-a"}], mode="chain"))
+    assert r.status_code == 200, r.text
+    rev2 = r.json()["rev"]
+    assert rev2 == rev1 + 1, "只改成员顺序的整体保存必须推进 rev"
+
+    # reorder 端点(纯成员排序)→ rev 推进
+    r = await client.patch(
+        f"/api/suites/{sid}/members/order", headers=owner,
+        json={"scenarioIds": ["sc-mo-c", "sc-mo-a", "sc-mo-b"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["rev"] == rev2 + 1, "reorder-only 必须推进 rev"

@@ -793,6 +793,14 @@ export interface FieldStatesValidateRequest {
   field_states?: Record<string, unknown>
 }
 
+// 公共模板 fork 入参(D8,1C):目标项目缺省 = 本人默认私有空间;
+// 显式 = 有写入权限的普通项目(公共项目 422 —— 内容进公共项目只有
+// 「发布」一条路)。name 缺省沿用源模板名。
+export interface ForkIn {
+  name?: unknown | null
+  projectId?: number | null
+}
+
 export interface GateDecl {
   metric: Metric
   op?: Op
