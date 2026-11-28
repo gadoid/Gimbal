@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-28(切片 −1 落档:冻结裁定 D1–D17 登记为实施裁定 + v37/v38 修订记录(§3.27);冻结设计勘误(`b2a86180`)切换改停机原地升级;实施计划 = `docs/upc-m3-closeout-m4-plan.md` v38 定稿;当前提交 `d19ed567`,最近全量 `2393 passed / 2 skipped / 0 failed`(88b70214 起历史证据))
+> 最后更新:2026-11-28 续(**切片 1A+1B 落档**:0071 拆表 + 确认 API 七项契约 + SubscriptionDialog(§3.28);提交 `49b575a7`,Alembic head `0071`,15432 全量 `2393 passed / 3 skipped / 0 failed` + vitest 174 文件全绿;前轮:切片 −1 落档(§3.27,冻结设计勘误 `b2a86180` 切换改停机原地升级,计划 v38 定稿);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -30,7 +30,7 @@
 | AC-48 | ◐ 部分完成 | ExecConfig 层 remove + 两路径不回填 + 设计原例贯穿(§3.22–§3.24);低层 remove + 对象递归合并 = §11.4 值表扩展切片(计划切片 5) |
 | AC-49 | ✅ 单选样例已验 | `test_ac49_design_example_single_select_carries`(tests/test_exec_config_chain.py:654) |
 | §11.5 订阅配置一致性 / ExecConfig 绑定 | ⬜ 待实施 | 原登记「AC-49 订阅绑定」系编号误称(§3.26 勘误);计划切片 2 |
-| AC-50 | ✅ 既有验收证据 | §3.16–§3.21(公共模板统一拒/指纹身份组/同区三面/Scheme UID 删除重建);拆表(计划切片 1)后复跑 |
+| AC-50 | ✅ 既有验收证据 | §3.16–§3.21(公共模板统一拒/指纹身份组/同区三面/Scheme UID 删除重建);拆表后复跑 ✅(§3.28,c2 用例族随拆表移植全绿) |
 | AC-53 | ⬜ 待矩阵验收 | 直写状态读面(计划切片 3B)+ §13.1 状态机(切片 4)后回补流转腿 |
 | 复跑 M2 样例完整装配 | 保留既有通过记录(§3.11.1) | M3 最终合入后登记复跑提交(计划切片 8) |
 
@@ -1286,3 +1286,70 @@ v38 表为准。
 **验证**:纯文档轮,不改运行时行为,未执行测试回归;`git diff --check`
 干净;设计(`b2a86180`)、计划(`a355cf4f`)与台账对切换与 M5 的表述
 一致,台账内引用全部可达(§3.25 悬空已消)。
+
+## 3.28 切片 1A+1B 落档:0071 拆表 + 确认 API + SubscriptionDialog(2026-11-28 续)
+
+计划 v38 实现阶段表第 2 行首切片,停机切换路径的第一步(D15):提交
+`49b575a7`(单提交交付 DDL、runner、API 与前端确认对话框),Alembic
+head `0070 → 0071`。Integration 单表两层自此拆分:**模板**留在
+`integration_tasks`(目录 + 建议值 + 注册令牌/回调 + `revision`
+BIGINT 行级触发器 + `source_template_id/version`),**订阅**落新表
+`integration_subscriptions`(holder 非空、七项确认输入、同意事实四项、
+调度状态、3B 信号列 `resume_requested/reconfirmed_pending`)。
+
+**拆表与迁移(0071)。** 存量订阅与投递**不迁移**(D14):审计条数后
+清空实例行与 `webhook_deliveries`,`audit_logs` 落 `integration.split_clear`
+报告行;`webhook_deliveries.instance_id` FK 换绑
+`fk_webhook_deliveries_subscription_id`(ON DELETE SET NULL);实例层
+22 列退役后才清约束。revision 触发器 DDL 单源
+`INTEGRATION_TEMPLATE_REVISION_DDL`(0071/空库自举/conftest 三处共用),
+按 12 内容列推进,非内容写入(updated_by/removed_at/令牌列)不推进 ——
+同意指纹的目标身份自此取 revision(D2)。升级腿验收
+`tests/test_upc_m3_integration_split.py`:≤0070 两层形态真实升级,断言
+模板保留/清空计数/审计口径/FK 换绑/实例列退役/触发器在升级后的库上
+推进内容版本;fresh 链与双路径结构一致性由 test_upc_dual_path 扩展覆盖
+(新表 + 触发器 + 函数)。
+
+**确认 API(D7)。** 统一 `SubscriptionConfirmation` 七项输入(确认
+cron、result_policy、target_system、双映射、credential_source、
+schemeChoice default|explicit|raw + schemeId 寻址);服务端确认时解析并
+**固化不可变 `scheme_uid`**(default 须唯一合法默认否则 422
+`scheme_default_missing`;raw 无 UID),Scheme 身份比较一律走 UID。
+GET `subscription-summary`(既有订阅回显自身值,否则模板建议;
+凭证来源按 DTO 形回显 personal/project 保往返稳定)/ POST preview(编辑
+后重取指纹)/ subscribe(单次 DTO + `expectedFingerprint`,失配 409
+`consent_stale`);确认写面条件更新 `WHERE state <> 'running'`,竞争
+失败 409 `subscription_running` 且原指纹与凭证来源保持;同意事实四项
+(确认值、凭证来源、指纹、consented_at)同一事务整组写入(D10)。
+`/run-schemes` 读面随本片出 `schemeUid` 并改带字段 response_model,
+契约快照与前端生成物重生入库。
+
+**调度切换。** `_claim_due`/`ensure`/查询/重发/行级鉴权全部切至新表;
+认领与手动触发均要求指纹非空;派发按固化 UID 解析方案,UID 失效
+(删除/同号重建)→ 暂停 `template_changed` 保持(验收 5);创建面给属主
+播种确认订阅(W0a③ 延续)。前端 SubscriptionDialog:凭证来源选择随摘要
+回显,编辑后先 preview 取新指纹再单次提交;IntegrationCenter 与
+FunctionCardPersonal 断言随契约移植;auditText 兼容 `subscription` 键。
+
+**随片修葺(如实登记)。** ①fresh 链按当前模型建表后,0036/0040/0068
+的时代谓词先后暴露(0040 平台模板标记/软删清理的 `template_id` 判据、
+0068 归位核对与实例行规范化、0036 复活 SQL)—— 均补 `_has_column`
+守卫:无列即全行皆模板/跳过实例步,与既有 0030/0038 守卫同类,升级腿
+形态不变;②`tests/test_migrations.py::test_0038_platform_retire` 的
+downgrade 断言是全库 `pg_constraint` 扫(xdist 并行他 schema 同名约束会
+串数)—— 补 `connamespace = current_schema()` 限定,与 0039 `_ck` 同
+口径;③grep 守卫(test_grep_guard_owner_compare)白名单随 holder 等值
+比较换形同步(`IntegrationTask.holder` → `IntegrationSubscription.holder`,
+订阅读面收编 `get_subscription` 单点后三条条目删行);④新增代码 Ruff
+按独立基线(detached 内容对比)清零(54 项,含 UP017/UTC 别名一处
+热修复 —— `datetime` 类属性误写致 3.11 语义破坏,全量一次转红后修正)。
+
+**验证(切片出口)。** 15432 真实 PG xdist 全量:`2393 passed / 3 skipped
+/ 0 failed`;集成族约 25 文件 + c2/s21/m2b_q1/precheck/grep 守卫全部
+移植;`git diff --check` 干净;Ruff 新增违反为零(与 HEAD 内容级对比);
+前端 vitest 174 文件全绿(1548 passed / 1 skipped)+ eslint/typecheck
+零新增零失败;契约快照重生后 `test_api_contract` 守卫绿。**dev 库
+(gimbal-pg@5432)全程未动**(D15:停机原地升级,切换切片 15 单独准入)。
+
+**停点状态。** 订阅模型、确认与重确认就绪,Integration 的运行仍走
+旧路径(执行队列归 3A/3B);下一片 **1C**(scenario 模板 fork,D8)。
