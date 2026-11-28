@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**切片 3A 落档**:0073 执行平台结构与现有创建/读取调用方(§3.31);提交 `887bd335`,Alembic head `0073`,15432 全量 `2425 passed / 3 skipped / 0 failed`;前轮:切片 2 落档(§3.30,ExecConfig 绑定与 CAS,`80f67d8e`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**切片 3C 落档**:AC-53 历史读取 / execution_access 双键门(§3.32);提交 `3640d990`,15432 全量 `2441 passed / 3 skipped / 0 failed`,Ruff 1974 vs 基线 1977 零新增;前轮:切片 3A 落档(§3.31,0073 执行平台,`887bd335`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1629,3 +1629,83 @@ ad_hoc 同样钉死派发列 —— M3 只有 Integration 进派发协议(计划
 触发器就位、全部读写点换新口径、存量清空有升级腿证据;下一片
 **3C**(AC-53 历史读取:execution_access 双键门 + 全读面收敛,
 不依赖 3B),随后核心包契约与 3B(认领派发恢复)。
+
+## 3.32 切片 3C 落档:AC-53 历史读取 / execution_access 双键门(2026-11-29 续)
+
+**交付。** 新设 `app/services/execution_access.py`,把单行判定(原
+`core/deps.can_view_execution`)与列表 SQL 谓词(原
+`routers/executions.list_executions` 内联)收敛为一套(计划切片 3C,
+验收 12 / AC-53;冻结设计 §13.2 + D12):
+
+* **前置门**:`locate_project` 按 0073 双键(`project_uid_snapshot =
+  projects.project_uid AND project_id_snapshot = projects.id`)定位当前
+  项目行;无匹配(物理删除 / 同数字 ID 重建)→ 拒绝;状态非
+  active/archived(deleting / delete_failed)→ 拒绝
+  (`READABLE_PROJECT_STATUSES`)。
+* **当前主体读权**(§13.2「原执行人、原所有者及原成员身份均不单独
+  赋权」):JWT = 项目当前可见性(private 属主 ∨ normal 成员 ∨
+  public,复用 `can_view_project`);个人令牌 = 本令牌发起 ∧ 属主当前
+  读权(撤权连带失读);项目令牌 = 本令牌发起 ∧ 边界内。
+  **owner 旁路退役**(旧 `ex.owner_id == user.id → True` 删除);
+  Token 匹配仍须过前置门。
+* **ad_hoc 例外**(唯一无项目来源):以 `principal_id_snapshot` 定位,
+  本人(JWT)或本人**个人**令牌可读,其余(含项目令牌)拒绝。
+* **缺键 fail-closed**:非 ad_hoc 行缺任一键 → 拒绝;0073 约束下该行
+  落不了库,只在模块单元测试验证(计划口径,不作 PG fixture)。
+* SQL 侧:`visible_executions_clause(principal)`(与单行判定同口径:
+  JWT ad_hoc 本人 ∨ 存活可读项目 EXISTS;个人令牌另含 ad_hoc 本人腿;
+  项目令牌 = 本令牌 ∧ 边界内)+ `readable_project_exists_clause(
+  viewer_id)`(聚合复用的门谓词)。
+
+**读面接入。** detail / rows / events(VisibleExecution,判定换新)+
+ report + batch-summary(execution_store 换 import)+ 列表与计数
+(`total`/`failedTotal` 经 base 谓词)+ summary(项目面加生命周期 404
+与双键精确匹配;个人面 owner 范围叠加门)+ 失败链
+(`consecutive_failure_streaks` 新增 `extra` 谓词,链与行集同口径)+
+ events/counts、case-artifact(实际下载)、scenario-snapshot、
+events/logs 两路 SSE(原 OwnedExecution owner 闸 → 新 JWT 读面闸
+`get_readable_execution`)+ rerun(ReadableExecution 双权:历史读权 ∧
+can_run_scenario,目标项目非 active → 409 `project_not_active`,
+归档/删除态禁回放)。**SSE 每轮循环重验**(事件流每轮 `can_view`
+重判,日志流 `_tail` 失权返回哨兵关流)—— 失权静默关流,重连因
+同一判定 404。Suite 读面同步:`_latest_runs_by_suite` / `suite_runs`
+两视图叠加门谓词(聚合排除失权行),`rerun_failed_units` 补历史读权
+前置门(撤权/死项目行不再可重放)。
+
+**种子与语料。** `tests/execution_seed.py` 新增 `seed_execution(db,
+**kw)`:读面种子把双键解析到**真实**项目行(缺省 = 属主默认私有
+空间;显式 project_id 取真实 project_uid;属主无空间回落假对 ——
+仅 webhook 回调/取消闸等不查项目的消费面)。once-written 触发器使
+双键只能 INSERT 时给定(收归改写被 23514 拒),`test_execution_
+events_api` 的收归模式改为直插即带真实双键(`own=False` 保留无属主
+404 腿)。15 个读面语料文件换 `seed_execution`;S11 的「发起人自己
+200」断言按 §13.2 翻转为 404(原执行人不单独赋权)。
+
+**测试与出口。** 新增 `tests/test_upc_m3_execution_access.py`(16 用例):
+缺键 fail-closed 单元(双键全缺/半缺/ad_hoc 合法缺)、归档保留当前
+授权读取(rerun 409)、deleting/delete_failed 全读面 404 与列表/计数/
+summary 排除、物理删除(双键悬空)拒绝、同数字 ID 重建不继承旧记录
+(旧 404 / 新 200)、原执行人撤权(detail/list/counts/rerun 全失)、
+项目删除态下 Token 恰好匹配仍 404、属主撤权个人令牌连带失读、ad_hoc
+仅本人与本人个人令牌(JWT 本人/他人、本人/他人个人令牌四腿)、SSE
+两路中途撤权关流(无 done 帧)、rerun 双权齐过腿(dispatch_run 打桩
+—— 闸序断言,真实派发链由既有语料覆盖)、批次聚合排除死项目成员。
+生命周期用直写状态验证(计划口径:真实流转切片 4 补)。
+
+**口径裁定与偏差登记。** ① `rerun` 的项目态 409 先于 `can_run_scenario`
+判(后者同款判定会给笼统 403 not_owner;给精确错误码)。② rerun 双权
+的「目标执行权」沿用表 B scenario.run(项目关系),owner_id 列不参与
+(_ownership 既有裁定,非本片新设)。③ `get_readable_execution` 保持
+JWT-only(原 owner 闸端点本就不接令牌;v4 §2.2 默认不扩令牌面)。
+④ grep 守卫(owner 比较形状):`execution_access.py` 进豁免(谓词单点,
+与 project_access 同类);executions.py 的 summary owner-scope 条目换形
+(叠加门谓词)。⑤ 一次全量跑出现 `test_p35_rollout_fixes` 90s 终态
+超时与连接池清扫 OOM(负载瞬时,复跑通过;SSE 矩阵用例各 ~2-3s 睡眠
+节拍,rerun 正向腿打桩后无真实派发压力)。⑥ 本片无前端改动:契约
+重生仅 docstring/位点行号,前端生成物 noop;vitest/eslint 未跑
+(M4 片要求;本片 M3 后端)。
+
+**停点状态。** 3C 出口达成:全读面共用双键与生命周期门,AC-53 矩阵
+有直接证据(真实删除流转腿留切片 4);下一片按阶段表是**核心包
+server 契约**(按键去重/按键查询/按键封口,先于 3B 运行时代码发布),
+随后 **3B**(认领、派发与恢复)。
