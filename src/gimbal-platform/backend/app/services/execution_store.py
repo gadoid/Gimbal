@@ -59,11 +59,14 @@ async def scenario_display_map(
 def display_kwargs(
     e: Execution, disp: dict[str, tuple[str, bool]]
 ) -> dict:
-    """执行行 → (scenario_display_name, scenario_deleted) 响应 kwargs。"""
-    live, exists = disp.get(e.scenario_id, ("", False))
+    """执行行 → (scenario_display_name, scenario_deleted) 响应 kwargs。
+
+    0073:非 scenario 来源的 scenario_id 恒空 —— 活名查不到,展示回落
+    scenario_name 快照(suite 名 / 临时调用名),再回落空串。"""
+    live, exists = disp.get(e.scenario_id or "", ("", False))
     if live:
         return {"scenario_display_name": live, "scenario_deleted": False}
-    return {"scenario_display_name": e.scenario_name or e.scenario_id,
+    return {"scenario_display_name": e.scenario_name or e.scenario_id or "",
             "scenario_deleted": not exists}
 
 
@@ -81,7 +84,7 @@ async def snapshot_of(db: AsyncSession, execution_id: int) -> dict | None:
         select(ExecutionSnapshot).where(
             ExecutionSnapshot.execution_id == execution_id)
     )).scalar_one_or_none()
-    return row.snapshot if row is not None else None
+    return row.source_snapshot if row is not None else None
 
 
 async def snapshot_ids(db: AsyncSession, execution_ids: list[int]) -> set[int]:
@@ -245,7 +248,8 @@ def execution_out(
         consecutive_failures=consecutive_failures,
         scenario_display_name=scenario_display_name,
         scenario_deleted=scenario_deleted,
-        kind=e.kind or "scenario",
+        source_type=e.source_type or "scenario",
+        source_revision=e.source_revision,
         suite_id=e.suite_id,
         plate_pins=e.plate_pins,
         m2_hash=e.m2_hash,
@@ -332,7 +336,8 @@ def execution_list_item(
         consecutive_failures=consecutive_failures,
         scenario_display_name=scenario_display_name,
         scenario_deleted=scenario_deleted,
-        kind=e.kind or "scenario",
+        source_type=e.source_type or "scenario",
+        source_revision=e.source_revision,
         suite_id=e.suite_id,
         plate_pins=e.plate_pins,
         m2_hash=e.m2_hash,
@@ -363,7 +368,7 @@ async def consecutive_failure_streaks(
         raise ValueError(
             "consecutive_failure_streaks: owner_id / project_id 恰传其一")
     scope = (Execution.owner_id == owner_id if owner_id is not None
-             else Execution.project_id == project_id)
+             else Execution.project_id_snapshot == project_id)
     rows = (
         (
             await session.execute(
@@ -962,7 +967,8 @@ async def build_report(session: AsyncSession, ex: Execution) -> dict:
         "execution": {
             "id": ex.id, "scenarioId": ex.scenario_id,
             "scenarioName": ex.scenario_name or "", "status": ex.status,
-            "kind": ex.kind, "suiteId": ex.suite_id, "batchId": ex.batch_id,
+            "sourceType": ex.source_type,
+            "suiteId": ex.suite_id, "batchId": ex.batch_id,
             "startedAt": ex.started_at.isoformat() if ex.started_at else None,
             "finishedAt": ex.finished_at.isoformat() if ex.finished_at else None,
             "durationMs": duration_ms,

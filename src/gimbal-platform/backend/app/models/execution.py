@@ -1,4 +1,4 @@
-"""Execution model(V3)+ 执行快照/行级明细拆表(M2)。
+"""Execution model(V3)+ 执行快照/行级明细拆表(M2)+ 平台结构(0073)。
 
 Execution 是用户触发的场景执行:run_dispatcher 逐行 fan-out 经
 执行器 server 实例(``gimbal_server_session``,POST /runs + SSE;
@@ -13,14 +13,25 @@ M2(PG迁移方案 §2.2):
 * **台账三件套**:owner_id FK SET NULL + owner_name 快照(执行记录是
   审计级数据,必须比用户活得久,列表对孤儿行显示「已注销」)+
   scenario_name 快照(场景删了执行仍可读)。
+
+UPC M3 0073(计划切片 3A):执行行升级为运行注册表 —— ``kind`` 改名
+``source_type``(值 scenario/suite/integration_subscription/ad_hoc,原
+suite_graph/adhoc),``project_id`` 改名 ``project_id_snapshot`` 并补
+``project_uid_snapshot`` 双键;新增来源(source_id/source_revision)、
+问责(``principal_id_snapshot``,列级 NOT NULL 无 FK)、Integration
+软引用五列与派发协议列(dispatch_state 族)。八条 CHECK 与
+``trg_execution_once_written`` 触发器在迁移与 create_all 两路径同形:
+约束文本单源 = :data:`EXECUTION_CHECK_CONSTRAINTS`,触发器 DDL 单源 =
+:data:`EXECUTION_ONCE_WRITTEN_DDL`(迁移 / ensure_schema_sync fresh
+路径 / 测试 conftest 三处共用,与 0071/0072 同纪律)。
 """
 from __future__ import annotations
 
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, Float, ForeignKey, Index, Integer, String, Text, false,
-    func,
+    JSON, BigInteger, Boolean, CheckConstraint, Float, ForeignKey, Index, Integer,
+    String, Text, Uuid, false, func,
 )
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -34,6 +45,89 @@ STATUS_RUNNING = "running"
 STATUS_DONE = "done"
 STATUS_FAILED = "failed"
 STATUS_CANCELED = "canceled"
+
+# ── 0073:source_type 取值(原 kind;suite_graph→suite、adhoc→ad_hoc)──
+SOURCE_SCENARIO = "scenario"
+SOURCE_SUITE = "suite"
+SOURCE_INTEGRATION = "integration_subscription"
+SOURCE_ADHOC = "ad_hoc"
+
+# ── 0073:库级约束(迁移与 create_all 同形;条件全部 NULL 安全)──────
+# 守住的不变量见计划「执行行约束」表:来源必填可验证、项目双快照不半截、
+# 冻结后始终有实际版本、只有 Integration 进派发协议、签发标记三列同进
+# 同出、unknown 只落已签发行、accepted 必有 runId、先冻结后签发。
+EXECUTION_CHECK_CONSTRAINTS: tuple[tuple[str, str], ...] = (
+    ("ck_execution_source",
+     ("source_type IN ('scenario', 'suite', 'integration_subscription', 'ad_hoc') "
+     "AND ((source_type = 'scenario') = (scenario_id IS NOT NULL)) "
+     "AND (source_type <> 'scenario' OR scenario_id = source_id)")),
+    ("ck_execution_project_snapshot",
+     ("((project_id_snapshot IS NULL) = (project_uid_snapshot IS NULL)) "
+     "AND ((source_type = 'ad_hoc') = (project_id_snapshot IS NULL))")),
+    ("ck_execution_source_revision",
+     ("(source_type = 'ad_hoc' OR status IN ('queued', 'failed', 'canceled') "
+     "OR source_revision IS NOT NULL)")),
+    ("ck_execution_integration_columns",
+     ("((source_type = 'integration_subscription' "
+     "AND subscription_id IS NOT NULL AND template_id IS NOT NULL) "
+     "OR (source_type <> 'integration_subscription' "
+     "AND subscription_id IS NULL AND template_id IS NULL "
+     "AND template_revision IS NULL AND exec_config_id IS NULL "
+     "AND exec_config_revision IS NULL AND launch_id IS NULL "
+     "AND executor_instance_id IS NULL AND executor_instance_epoch IS NULL "
+     "AND executor_run_id IS NULL AND accepted_at IS NULL "
+     "AND dispatch_reason IS NULL AND dispatch_state = 'pending'))")),
+    ("ck_execution_dispatch_state",
+     ("dispatch_state IN ('pending', 'accepted', 'unknown') "
+     "AND ((launch_id IS NULL) = (executor_instance_id IS NULL)) "
+     "AND ((launch_id IS NULL) = (executor_instance_epoch IS NULL)) "
+     "AND (dispatch_state = 'pending' OR launch_id IS NOT NULL) "
+     "AND (status IN ('queued', 'running') OR dispatch_state <> 'unknown')")),
+    ("ck_execution_dispatch_reason",
+     ("(dispatch_reason IS NULL OR dispatch_reason IN "
+     "('response_lost', 'reconcile_unavailable', 'unknown_outcome')) "
+     "AND ((dispatch_state = 'unknown') = (dispatch_reason IS NOT NULL))")),
+    ("ck_execution_accepted",
+     ("((executor_run_id IS NULL) = (accepted_at IS NULL)) "
+     "AND (dispatch_state <> 'accepted' OR executor_run_id IS NOT NULL) "
+     "AND (executor_run_id IS NULL OR dispatch_state IN ('accepted', 'unknown'))")),
+    ("ck_execution_signing_status",
+     ("(launch_id IS NULL OR (status IS DISTINCT FROM 'queued' "
+     "AND (source_type = 'ad_hoc' OR source_revision IS NOT NULL)))")),
+)
+
+# ── 0073:一经写入不可改、不可清(只允许从 NULL 写入一次,同值重写放行)──
+# 覆盖列 = 签发标记(launch_id/executor_instance_id/executor_instance_
+# epoch)、问责快照、来源与项目快照、冻结的配置快照与实际版本 —— 收口门
+# 与 3C 读权矩阵都建立在它们之上,任何写面不得抹掉。
+EXECUTION_ONCE_WRITTEN_COLUMNS: tuple[str, ...] = (
+    "source_type", "source_id", "scenario_id",
+    "project_id_snapshot", "project_uid_snapshot", "principal_id_snapshot",
+    "subscription_id", "template_id", "template_revision",
+    "exec_config_id", "exec_config_revision", "source_revision",
+    "launch_id", "executor_instance_id", "executor_instance_epoch",
+    "executor_run_id", "accepted_at",
+)
+
+EXECUTION_ONCE_WRITTEN_DDL: tuple[str, ...] = (
+    "CREATE OR REPLACE FUNCTION execution_guard_once_written() "
+    "RETURNS trigger AS $fn$ "
+    "BEGIN "
+    "IF "
+    + " OR ".join(
+        f"(OLD.{c} IS NOT NULL AND NEW.{c} IS DISTINCT FROM OLD.{c})"
+        for c in EXECUTION_ONCE_WRITTEN_COLUMNS)
+    + " THEN "
+    "RAISE EXCEPTION 'execution_once_written: once-written column of "
+    "execution % cannot be changed or cleared', OLD.id "
+    "USING ERRCODE = '23514'; "
+    "END IF; "
+    "RETURN NEW; "
+    "END; $fn$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS trg_execution_once_written ON executions",
+    ("CREATE TRIGGER trg_execution_once_written BEFORE UPDATE ON executions "
+    "FOR EACH ROW EXECUTE FUNCTION execution_guard_once_written()"),
+)
 
 
 class Execution(Base):
@@ -78,41 +172,97 @@ class Execution(Base):
                   "token_id IS NULL AND client_ref IS NOT NULL"),
               sqlite_where=sa_text(
                   "token_id IS NULL AND client_ref IS NOT NULL")),
+        # 0073 约束族(文本单源 EXECUTION_CHECK_CONSTRAINTS,迁移与
+        # create_all 同形)
+        *(CheckConstraint(cond, name=name)
+          for name, cond in EXECUTION_CHECK_CONSTRAINTS),
     )
 
     # BIGINT:执行面所有外键的根
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    # ── 来源(0073:占位写入退役,scenario_id 只在 scenario 形态非空)──
+    # 库场景的业务 ID;suite/ad_hoc/integration 一律 NULL(ck_execution_
+    # source 钉死)。列表按场景筛选/重跳场景链接只看 scenario 形态。
+    scenario_id: Mapped[str | None] = mapped_column(
+        String(128), index=True, nullable=True)
     # 台账快照:场景删除后仍可读(空串 = 场景已删且名字不可考)
     scenario_name: Mapped[str] = mapped_column(String(255), default="")
-    # 执行形态(重构方案迁移 0014):scenario = 单场景/聚合批次成员;
-    # suite_graph = 编排执行(scenario_id 写占位 suite-<id>,不计入
-    # 任何成员场景的历史);adhoc = 临时调用(P3,设计 2026-11-02:入站
-    # 个人模式按 plate 锚点直接调一次接口,不先建场景;scenario_id 写
-    # 占位 adhoc-<runId>,快照存组装后的 payload)。与队列层
+    # 执行来源(0073,原 kind 列改名):scenario = 单场景/聚合批次成员;
+    # suite = 编排执行(原 suite_graph);integration_subscription =
+    # 订阅调度(3B 接入);ad_hoc = 临时调用(原 adhoc)。与队列层
     # execution_jobs.kind(cases/graph/debug)同名不同层、值域互斥。
-    # 存量行 scenario = 既有全部。
-    # 占位 id 约定(N3):非场景形态的 scenario_id 一律 <形态前缀>-<id>
-    # (suite-<id> / adhoc-<runId>);后续新增形态按同一规则在
-    # NON_SCENARIO_KINDS 登记,「是否挂真实场景」判定一律走
-    # is_scenario_backed,Suite 专属视图只认 kind == "suite_graph" 直接
-    # 比较(见集合注释的语义边界)。
-    kind: Mapped[str] = mapped_column(String(32), default="scenario")
+    source_type: Mapped[str] = mapped_column(String(32), default=SOURCE_SCENARIO)
+    # 来源定位(0073,列级 NOT NULL):scenario 写场景业务 ID(与
+    # scenario_id 同值,ck_execution_source 钉死);suite 写 Suite 数字
+    # 主键;integration_subscription 写订阅数字主键;ad_hoc 写本次调用
+    # 的 runId。来源必填、可验证,不再有占位写入。
+    source_id: Mapped[str] = mapped_column(String(128))
+    # 来源实际版本(冻结后始终保留;trg_execution_once_written 护住):
+    # scenario/suite 用十进制版本(composer_scenarios.revision / suite.
+    # rev);Integration 用 ``tpl:<template_revision>:fp:<指纹>``;ad_hoc
+    # 恒 NULL(ck_execution_source_revision 放行)。
+    source_revision: Mapped[str | None] = mapped_column(
+        String(128), nullable=True)
     # 编排执行的归属 Suite(聚合成员执行同样落 suite_id 供 21 页归并)。
     # 有意不加 FK:执行台账归执行人,历史不随 Suite 删除消失(21 页
     # 对已删 Suite 降级为纯文本名)。
     suite_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ── 问责快照(0073)──────────────────────────────────────────
     # 台账语义:人走执行留(SET NULL + 姓名快照;权限方案 §4.3)
     owner_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
     owner_name: Mapped[str] = mapped_column(String(128), default="")
-    # 项目区快照(M2a S1.0):派发时记场景所属项目,执行列表按项目过滤
-    # 不必联表;场景之后被删 / 下架不影响历史执行的可见性。无 FK——
-    # 对齐 suite_id 先例(台账不随对象删除消失);存量行不回填
-    # (历史执行可见性保持「仅发起人」,与迁移前一致)。
-    project_id: Mapped[int | None] = mapped_column(
+    # 实际发起主体(0073,列级 NOT NULL、无 FK):用户发起写本人、令牌
+    # 发起写令牌的问责主体(0075 起即 principal_id)、订阅调度写订阅
+    # 当时的 holder;owner_id 置空或用户删除都不触碰它,3C 的 ad_hoc
+    # 读权以它定位。由共用创建服务在 INSERT 时写入,trg_execution_
+    # once_written 禁止事后改写。
+    principal_id_snapshot: Mapped[int] = mapped_column(BigInteger)
+    # ── 项目双快照(0073,原 project_id 列改名;ad_hoc 双键为空)────
+    # 3C 的 AC-53 双键定位 = project_uid_snapshot = projects.project_uid
+    # AND project_id_snapshot = projects.id(同数字 ID 重建不复活)。
+    project_id_snapshot: Mapped[int | None] = mapped_column(
         Integer, nullable=True, index=True)
+    project_uid_snapshot: Mapped[str | None] = mapped_column(
+        Uuid, nullable=True)
+    # ── Integration 来源快照(0073,软引用不设 FK;活跃外键只在订阅行)──
+    # 只有 source_type='integration_subscription' 非空(ck_execution_
+    # integration_columns);exec_config_id/exec_config_revision 冻结派发
+    # 时实际解析到的配置与版本(订阅行上的绑定/快照是活跃面)。
+    subscription_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True)
+    template_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    template_revision: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True)
+    exec_config_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True)
+    exec_config_revision: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True)
+    # ── 派发协议(0073;M3 只有 Integration 接入,scenario/suite/ad_hoc
+    # 恒 pending、launch_id 与 dispatch_reason 为空,不满足未决谓词)───
+    # pending / accepted / unknown;列级 NOT NULL —— IN (...) 才判得出
+    # 真假,未决谓词(unknown ∨ (pending ∧ launch_id 非空))才落得住。
+    dispatch_state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending",
+        server_default=sa_text("'pending'"))
+    # 签发标记:签发短事务在 POST 之前提交写入,同时写入目标实例两列,
+    # 此后不可改、不可清(trg_execution_once_written);非空即表示可能
+    # 已向该实例发出请求 —— 收口门按它判定。
+    launch_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    executor_instance_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True)
+    executor_instance_epoch: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True)
+    # accepted 再写 runId 与墙钟起点;转 unknown 保留两者
+    executor_run_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        UtcDateTime, nullable=True)
+    # response_lost / reconcile_unavailable / unknown_outcome;只在
+    # dispatch_state='unknown' 时非空,离开 unknown 即清空
+    dispatch_reason: Mapped[str | None] = mapped_column(
+        String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_QUEUED)
     # queued / running(认证解析通过、行分发开始)/ done / failed / canceled
     # 批次键(执行设计 §1.2/§6):前端队列一次挑 N 条逐条发起时共用一个
@@ -162,10 +312,15 @@ class Execution(Base):
 
 
 class ExecutionSnapshot(Base):
-    """执行时场景快照(M2 拆表):dispatch 同拍复制的 payload 容器。
+    """执行时来源快照(M2 拆表;0073 列随主表改名/扩列)。
 
-    场景后改不影响历史单"当时跑了什么"的导出;敏感度与
-    composer_scenarios.payload 同级(读侧同按 owner 收紧),随执行整删。
+    ``source_snapshot``:dispatch 同拍复制的 payload 容器(场景/编排/
+    临时调用组装产物)—— 来源后改不影响历史单"当时跑了什么"的导出;
+    敏感度与 composer_scenarios.payload 同级(读侧同按 owner 收紧),
+    随执行整删。
+    ``execution_context_snapshot``:3B 的解析 DTO 持久化面(恢复期同键
+    重建直接取它,不再调 plate);0073 只建列,写面随 3B 接入。
+    一对一放本表 = 列表不加载大 JSON。
     """
 
     __tablename__ = "execution_snapshots"
@@ -174,7 +329,9 @@ class ExecutionSnapshot(Base):
         BigInteger, ForeignKey("executions.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    snapshot: Mapped[dict] = mapped_column(JsonVar, default=dict)
+    source_snapshot: Mapped[dict] = mapped_column(JsonVar, default=dict)
+    execution_context_snapshot: Mapped[dict | None] = mapped_column(
+        JsonVar, nullable=True)
 
 
 class ExecutionRow(Base):
@@ -387,27 +544,28 @@ class ExecutionJob(Base):
     )
 
 
-# 不挂在真实场景上的执行形态集合(N3):scenario_id 写占位
-# <前缀>-<id>(见 Execution.kind 列注释)。suite_graph = Suite 编排;
-# adhoc = 临时调用。
+# 不挂在真实场景上的执行来源集合(N3;0073 起读 source_type):suite =
+# Suite 编排(原 suite_graph);ad_hoc = 临时调用(原 adhoc);
+# integration_subscription = 订阅调度(3B 接入)。0073 起 scenario_id
+# 不再有占位写入 —— 非场景来源一律 NULL。
 #
 # 语义边界(修复方案 2026-11-01 §3.2 拆判定):本集合只回答「执行是否
 # 挂在真实场景上」(可否按场景筛选/按配方重跑),**不回答**「是不是
 # Suite 编排」—— Suite 专属视图(routers/suites 的最近运行/混排/
-# rerun-failed、前端 SuiteRunsTab)只认 kind == "suite_graph" 直接
-# 比较:那是 Suite 自身的展示语义,把新形态(如 adhoc)并入会让
+# rerun-failed、前端 SuiteRunsTab)只认 source_type == "suite" 直接
+# 比较:那是 Suite 自身的展示语义,把其他来源并入会让
 # Suite 页把临时调用当 Suite 运行展示、执行列表重跳 Suite 链接。
-NON_SCENARIO_KINDS = frozenset({"suite_graph", "adhoc"})
+NON_SCENARIO_KINDS = frozenset({"suite", "ad_hoc", "integration_subscription"})
 
 
-def is_scenario_backed(kind: str | None) -> bool:
-    """执行是否挂在**真实场景**上(缺省 kind 视为 "scenario",存量行
-    口径)—— 决定按场景筛选是否包含、能否按配方重跑、详情页是否链
+def is_scenario_backed(source_type: str | None) -> bool:
+    """执行是否挂在**真实场景**上(缺省 source_type 视为 "scenario")
+    —— 决定按场景筛选是否包含、能否按配方重跑、详情页是否链
     到场景。执行列表(routers/executions.py)的筛选与重跑守卫消费本
-    判定;临时调用等新形态加入 :data:`NON_SCENARIO_KINDS` 后自动获得
+    判定;后续新来源加入 :data:`NON_SCENARIO_KINDS` 后自动获得
     「不可按配方重跑」语义。
 
     与 execution_jobs.kind(cases/graph,队列分派轴)同名不同层的
     两条轴,勿混用。
     """
-    return (kind or "scenario") not in NON_SCENARIO_KINDS
+    return (source_type or SOURCE_SCENARIO) not in NON_SCENARIO_KINDS

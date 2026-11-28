@@ -6,18 +6,14 @@
 - 在途批次 → error + inFlight;空 Suite → suite_empty;全过 → ok=true。
 """
 from __future__ import annotations
-import pytest  # noqa: E402
-
-import asyncio
-import json
-import pathlib
 
 import sqlalchemy as sa
+from app.core import db as db_module
 from httpx import AsyncClient
 
-from app.core import db as db_module
-from app.models.execution import Execution
 from tests.helpers import make_draft, register_and_login
+
+from .execution_seed import mk_execution
 
 STEPS = [{
     "kind": "step", "description": "调用",
@@ -50,8 +46,9 @@ def _patch_convert(monkeypatch) -> None:
 
 def _patch_compile_error(monkeypatch, code: str, unit: str | None = None):
     """编译桩改为抛 CompileError(定位单元)。"""
-    from gimbal.compiler.errors import CompileError
     from app.routers import suites as suites_router
+
+    from gimbal.compiler.errors import CompileError
 
     def _raise(graph):
         raise CompileError(
@@ -229,7 +226,7 @@ async def test_validate_in_flight(client, monkeypatch):
     sid = await _mk_suite(client, h, "在途集")
     batch = f"suite-{sid}-running-x"
     async with db_module.SessionLocal() as s:
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id=f"suite-{sid}", owner_id=1, total_runs=1,
             scenario_name="在途集", batch_id=batch, status="running",
             kind="suite_graph", suite_id=sid))

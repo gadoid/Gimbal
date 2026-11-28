@@ -124,7 +124,8 @@ async def _dispatch(uid: int, sid: str, ds_id: str, *,
             RunRequest(scenarioId=sid, clientRef="circ", dataSetIds=[ds_id],
                        execConfigId=exec_config_id),
             rd.RunTarget(scenario_id=scen.scenario_id,
-                         payload=scen.payload or {}, kind="scenario"),
+                         payload=scen.payload or {},
+                         source_type="scenario"),
             exec_replay=exec_replay)
 
 
@@ -365,7 +366,8 @@ async def test_share_missing_name_hint(client, plate_mock):
                 RunRequest(scenarioId="sc-circ-8", clientRef="circ8",
                            dataSetIds=[ds_id]),
                 rd.RunTarget(scenario_id=scen.scenario_id,
-                             payload=scen.payload or {}, kind="scenario"))
+                             payload=scen.payload or {},
+                             source_type="scenario"))
     assert ei.value.code == "account_missing"
     assert "qa1" in ei.value.extra["aliases"]
     assert ei.value.extra["credentialSource"] == "personal"

@@ -93,6 +93,12 @@ def upgrade() -> None:
     # ② 加列(守卫:fresh 链 baseline 已带;索引/FK 名走自动命名,
     #    与模型 index=True / ForeignKey 落下的名字一致)
     for table in _ZONE_TABLES + ("executions",):
+        # 0073 起 executions.project_id 改名 project_id_snapshot —— fresh
+        # 链 baseline 已按新名建出,两名任一在即视为已应用(动作零改动)
+        if table == "executions" and any(
+                c["name"] in ("project_id", "project_id_snapshot")
+                for c in insp.get_columns(table)):
+            continue
         if "project_id" in {c["name"] for c in insp.get_columns(table)}:
             continue
         op.add_column(table, sa.Column("project_id", sa.Integer(),
@@ -161,6 +167,13 @@ def downgrade() -> None:
     # ③ 的反向:公开内容退回「visibility 影子」判定(列仍在且值未动,
     # 行为回到 0039 代码的读法);普通项目内容随两表删除一并失去挂靠
     for table in _ZONE_TABLES + ("executions",):
+        if table == "executions":
+            # 0073 起 executions.project_id 改名 project_id_snapshot ——
+            # fresh 链腿在终态形状上重放 downgrade 时该列不存在,整体跳过
+            # (老腿 project_id 仍在,照旧退场)
+            ex_cols = {c["name"] for c in insp.get_columns("executions")}
+            if "project_id" not in ex_cols:
+                continue
         bind.execute(sa.text(f"UPDATE {table} SET project_id = NULL"))
         # UPC M2(0068 复合边依赖该列):downgrade 腿在终态形状上重放时,
         # CASCADE 一并收掉引用该列的复合 FK/候选键(§20.2/§20.6 随列

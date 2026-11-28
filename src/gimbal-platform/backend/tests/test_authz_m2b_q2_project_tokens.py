@@ -170,7 +170,7 @@ class TestCalls:
         async with db_module.SessionLocal() as db:
             ex = await db.get(Execution, ex_id)
         assert ex.owner_id == await _uid("q2_ca")
-        assert ex.token_id == tid and ex.project_id == pid
+        assert ex.token_id == tid and ex.project_id_snapshot == pid
         assert ex.config_json["credentialSource"] == "project"
         assert ex.config_json["token"]["projectId"] == pid
         # 请求体带 credentialSource → 422(配方禁令不变)

@@ -5,10 +5,14 @@ import json
 
 from tests.helpers import (
     launch_ok as _ok,
+)
+from tests.helpers import (
     make_draft,
     register_and_login,
     wait_until,
 )
+
+from .execution_seed import mk_execution
 
 
 # ─── 测试基座(同 test_run_log_integrity / test_run_case_retention)──
@@ -18,10 +22,9 @@ async def _seed_execution(
 ) -> int:
     """Insert one Execution row; return its id."""
     from app.core import db as db_module
-    from app.models.execution import Execution
 
     async with db_module.SessionLocal() as session:
-        ex = Execution(
+        ex = mk_execution(
             scenario_id="sc-cancel",
             owner_id=owner_id,
             status=status,
@@ -36,10 +39,9 @@ async def _seed_execution(
 
 
 async def _get_execution(execution_id: int):
-    from sqlalchemy import select
-
     from app.core import db as db_module
     from app.models.execution import Execution
+    from sqlalchemy import select
 
     async with db_module.SessionLocal() as session:
         return (
@@ -83,7 +85,9 @@ def _jsonl_records(run_dispatcher) -> list:
 
 
 async def test_cancel_skips_remaining_rows(client, monkeypatch):
-    from app.services import plate_client as pc, run_dispatcher
+    from app.services import plate_client as pc
+    from app.services import run_dispatcher
+
     from tests import _fake_engine as fe  # B6③:假引擎缝(legacy 链退役)
 
     run_dispatcher.reset_cancel_state()
@@ -125,6 +129,7 @@ async def test_cancel_skips_remaining_rows(client, monkeypatch):
 
 async def test_cancel_terminal_conflicts(client, monkeypatch):
     from app.services import plate_client as pc
+
     from tests import _fake_engine as fe  # B6③:假引擎缝(legacy 链退役)
 
     headers = await register_and_login(client)
@@ -355,7 +360,7 @@ async def test_cancel_note_follows_job_form_and_ignored(client):
     await _seed_job(graph, kind="graph", status="running", chain="server")
     cr = await client.post(f"/api/executions/{graph}/cancel", headers=headers)
     assert cr.status_code == 200, cr.text
-    assert cr.json()["kind"] == "scenario"
+    assert cr.json()["source_type"] == "scenario"
     assert cr.json()["cancel_note"] == CANCEL_NOTE_GRAPH
     assert await detail_note(graph) == CANCEL_NOTE_GRAPH
     assert await list_note(graph) == CANCEL_NOTE_GRAPH
@@ -366,7 +371,9 @@ async def test_fanout_marks_running(client, monkeypatch):
     终态(done)覆盖 running。"""
     import asyncio
 
-    from app.services import plate_client as pc, run_dispatcher
+    from app.services import plate_client as pc
+    from app.services import run_dispatcher
+
     from tests import _fake_engine as fe  # B6③:假引擎缝(legacy 链退役)
 
     run_dispatcher.reset_cancel_state()

@@ -16,6 +16,7 @@ from app.models.execution import (
     Execution, ExecutionEvent, ExecutionEventEvidence, ExecutionRow,
 )
 from app.services import execution_store
+from .execution_seed import mk_execution
 
 
 def _event(seq: int, **labels) -> dict:
@@ -29,7 +30,7 @@ def _event(seq: int, **labels) -> dict:
 
 
 async def _mk_execution(db) -> int:
-    ex = Execution(scenario_id="sc-ev", owner_name="t")
+    ex = mk_execution(scenario_id="sc-ev", owner_name="t")
     db.add(ex)
     await db.commit()
     return ex.id
@@ -137,9 +138,9 @@ class TestRetention:
         from app.core.config import settings
         monkeypatch.setattr(settings, "EXEC_EVENTS_RETENTION_DAYS", 14)
 
-        old = Execution(scenario_id="sc-old", owner_name="t",
+        old = mk_execution(scenario_id="sc-old", owner_name="t",
                         finished_at=datetime.now(timezone.utc) - timedelta(days=30))
-        fresh = Execution(scenario_id="sc-new", owner_name="t",
+        fresh = mk_execution(scenario_id="sc-new", owner_name="t",
                           finished_at=datetime.now(timezone.utc))
         db.add_all([old, fresh])
         await db.commit()

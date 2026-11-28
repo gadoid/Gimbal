@@ -10,6 +10,8 @@ from httpx import AsyncClient
 
 from tests.helpers import register_and_login
 
+from .execution_seed import mk_execution
+
 
 async def _mk_user(client: AsyncClient, name: str) -> dict:
     return await register_and_login(client, name, f"{name}-pass-123")
@@ -152,7 +154,7 @@ async def test_batch_upsert_single_row_and_live_aggregate(client: AsyncClient):
 
         await ensure_fk_users(s, 1)  # PG 强制 FK:owner_id=1 需垫
         for i, st in enumerate(("done", "failed", "queued"), 1):
-            s.add(Execution(
+            s.add(mk_execution(
                 scenario_id=f"sc-b{i}", owner_id=1, status=st,
                 total_runs=1, passed=1 if st == "done" else 0,
                 failed=1 if st == "failed" else 0,
@@ -173,8 +175,8 @@ async def test_batch_upsert_single_row_and_live_aggregate(client: AsyncClient):
             s, user_id=1, batch_id="bt-notify-1", run_label="批次冒烟")
 
     async with db_module.SessionLocal() as s:
-        from sqlalchemy import select
         from app.models import Notification
+        from sqlalchemy import select
         rows = (await s.execute(select(Notification).where(
             Notification.batch_id == "bt-notify-1"))).scalars().all()
         assert len(rows) == 1, "同批必须合并为单条"
@@ -203,7 +205,7 @@ async def test_notify_finished_name_and_id(client: AsyncClient):
     """
     from app.core import db as db_module
     from app.models.composer_scenario import ComposerScenario
-    from app.models.execution import Execution, STATUS_DONE
+    from app.models.execution import STATUS_DONE, Execution
     from app.services.run_dispatcher import _notify_finished
 
     async with db_module.SessionLocal() as s:
@@ -225,7 +227,7 @@ async def test_notify_finished_name_and_id(client: AsyncClient):
             ("sc-notify-alive", ""),
             ("sc-notify-gone", ""),
         ):
-            s.add(Execution(
+            s.add(mk_execution(
                 scenario_id=sid, scenario_name=snap, owner_id=1,
                 status="running", total_runs=2, passed=2, failed=0,
                 batch_id=None, config_json={}))
@@ -242,8 +244,8 @@ async def test_notify_finished_name_and_id(client: AsyncClient):
             await _notify_finished(ex, STATUS_DONE)
 
     async with db_module.SessionLocal() as s:
-        from sqlalchemy import select
         from app.models import Notification
+        from sqlalchemy import select
         rows = {r.link: r for r in (await s.execute(
             select(Notification).where(Notification.link.in_(
                 [f"/executions/{i}" for i in exec_ids.values()])))).scalars()}

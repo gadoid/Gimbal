@@ -285,7 +285,7 @@ function latestRunText(r: SuiteLatestRun): string {
   const t = r.finishedAt || r.createdAt
   const when = t ? shortDateTime(t) : ''
   // Suite 专属视图:只认 suite_graph 直接比较(N3 拆判定,评审 §3.2)
-  const kind = r.kind === 'suite_graph' ? '编排' : '批次'
+  const kind = r.kind === 'suite' ? '编排' : '批次'
   return `${kind} · ${when}`
 }
 

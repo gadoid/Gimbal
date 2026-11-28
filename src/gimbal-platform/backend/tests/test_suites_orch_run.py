@@ -15,10 +15,10 @@ import json
 import pathlib
 
 import sqlalchemy as sa
-from httpx import AsyncClient
-
 from app.core import db as db_module
 from app.models.execution import Execution, ExecutionRow, ExecutionSnapshot
+from httpx import AsyncClient
+
 from tests.helpers import make_draft, register_and_login
 
 STEPS = [{
@@ -116,6 +116,7 @@ def _patch_pipeline(monkeypatch, events: list[dict]) -> list[dict]:
         return {"consumer": "platform", "converted": dict(scenario)}
 
     from app.services import plate_client as pc
+
     from tests import _fake_engine as fe
     monkeypatch.setattr(fe, "launch", _launch)   # B6③:假引擎缝
     monkeypatch.setattr(pc, "convert", _fake_convert)
@@ -141,15 +142,22 @@ async def test_orchestration_run_suite_graph(client, monkeypatch):
     ex = await _wait_final(out["executionId"])
     assert ex.status == "done"
 
-    # 归属(第 5 处):kind/suite_id/占位 scenario_id/台账名
-    assert ex.kind == "suite_graph" and ex.suite_id == sid
-    assert ex.scenario_id == f"suite-{sid}"
+    # 归属(第 5 处,0073 口径):source_type/suite_id/scenario_id 恒空,
+    # 来源 id = Suite 主键、版本 = suite.rev、台账名照旧
+    assert ex.source_type == "suite" and ex.suite_id == sid
+    assert ex.scenario_id is None
+    assert ex.source_id == str(sid)
+    from app.models.suite import Suite as _Suite
+    async with db_module.SessionLocal() as _db:
+        suite_rev = (await _db.execute(
+            sa.select(_Suite.rev).where(_Suite.id == sid))).scalar_one()
+    assert ex.source_revision == str(suite_rev)
     assert ex.scenario_name == "编排集"
 
     # 快照 = 入队时解析完成的 graph_spec + 当时 rev(不变量 5 证据)
     async with db_module.SessionLocal() as s:
         snap = (await s.execute(
-            sa.select(ExecutionSnapshot.snapshot).where(
+            sa.select(ExecutionSnapshot.source_snapshot).where(
                 ExecutionSnapshot.execution_id == ex.id))).scalar_one()
     assert snap["rev"] == 1 and snap["suiteId"] == sid
     assert snap["graphSpec"]["mode"] == "compose"
@@ -185,7 +193,8 @@ async def test_runs_endpoint_batches(client):
     finishedAt 取批内最晚(比较用原始 datetime —— 浏览器验收抓过
     datetime>str 的 500);单人执行单列。"""
     from datetime import datetime, timezone
-    from app.models.execution import Execution as Ex
+
+    from .execution_seed import mk_execution as Ex
 
     await register_and_login(client, "rb_boot", "rb_bootpass123")
     h = await register_and_login(client, "rb_owner", "rb_ownerpass123")
@@ -253,7 +262,7 @@ async def test_rerun_intercepted_and_runs_visibility(client, monkeypatch):
     # 属主:runs 逐条可见;被引用者(admin 同)只见自己发起的(空)
     r = await client.get(f"/api/suites/{sid}/runs", headers=owner)
     items = r.json()["items"]
-    assert len(items) == 1 and items[0]["kind"] == "suite_graph"
+    assert len(items) == 1 and items[0]["kind"] == "suite"
     assert items[0]["mode"] == "compose" and items[0]["status"] == "done"
 
     # S7.4:引用面退役 —— 非属主读 runs 404(此前引用者可读空清单)
@@ -352,7 +361,7 @@ async def test_list_latest_run_summary_own_initiated_only(client, monkeypatch):
 
     r = await client.get("/api/suites", headers=h, params={"scope": "mine"})
     item = next(x for x in r.json()["items"] if x["suiteId"] == sid)
-    assert item["latestRun"]["kind"] == "suite_graph"
+    assert item["latestRun"]["kind"] == "suite"
     assert item["latestRun"]["status"] == "done"
     assert item["latestRun"]["executionId"] > 0
     assert item["latestRun"]["batchId"].startswith(f"suite-{sid}-")

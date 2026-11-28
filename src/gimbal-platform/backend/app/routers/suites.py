@@ -134,12 +134,12 @@ async def _latest_runs_by_suite(
     for ex in rows:  # 新→旧:首见即该 Suite 最近一次
         if ex.suite_id in latest:
             continue
-        # kind 直接比较(N3 拆判定,评审 §3.2):本视图问的是「是不是
-        # Suite 编排」—— Suite 专属展示语义,只认 suite_graph,勿走
-        # is_scenario_backed(临时调用等新形态不是 Suite 运行)。
-        if ex.kind == "suite_graph":
+        # source_type 直接比较(N3 拆判定,评审 §3.2):本视图问的是
+        # 「是不是 Suite 编排」—— Suite 专属展示语义,只认 suite,勿走
+        # is_scenario_backed(临时调用等新来源不是 Suite 运行)。
+        if ex.source_type == "suite":
             latest[ex.suite_id] = {
-                "kind": "suite_graph", "status": ex.status,
+                "kind": "suite", "status": ex.status,
                 "executionId": ex.id, "batchId": ex.batch_id,
                 "createdAt": _iso(ex.created_at),
                 "finishedAt": _iso(ex.finished_at),
@@ -1040,8 +1040,13 @@ async def _run_orchestration(
     batch_id = f"suite-{suite.id}-{user.id}-{uuid4().hex[:12]}"
     execution = await create_execution(
         db,
-        # 占位(非 sc- 前缀,绝不命中真实场景的场景维度查询)
-        scenario_id=f"suite-{suite.id}",
+        # 0073:来源三件套 —— suite 挂 Suite 数字主键,suite.rev 为实际
+        # 版本;scenario_id 不再写占位(ck_execution_source:非 scenario
+        # 来源恒空)。问责快照 = 发起人。
+        source_type="suite",
+        source_id=str(suite.id),
+        source_revision=str(int(suite.rev or 0)),
+        principal_id=user.id,
         owner_id=user.id,
         total_runs=est,
         scenario_name=suite.name,
@@ -1057,8 +1062,9 @@ async def _run_orchestration(
                      **({"credentialSource": "project",
                          "credentialProjectId": cred_project_id}
                         if cred_project_id is not None else {})},
-        kind="suite_graph", suite_id=suite.id,
-        # S8:执行所属项目快照(S1.1 项目执行对成员可见)
+        suite_id=suite.id,
+        # S8:执行所属项目快照(S1.1 项目执行对成员可见;0073 起服务内
+        # 同拍解析 project_uid_snapshot 双键)
         project_id=suite.project_id,
     )
     await _eq.enqueue(db, execution.id, kind="graph", payload={
@@ -1729,11 +1735,11 @@ async def suite_runs(
     items: list[dict] = []
     batches: dict[str, dict] = {}
     for ex in rows:
-        # kind 直接比较(同 _latest_runs_by_suite:Suite 专属混排视图,
-        # 只认 suite_graph,与前端 SuiteRunsTab 同理由)
-        if ex.kind == "suite_graph":
+        # source_type 直接比较(同 _latest_runs_by_suite:Suite 专属
+        # 混排视图,只认 suite,与前端 SuiteRunsTab 同理由)
+        if ex.source_type == "suite":
             items.append({
-                "executionId": ex.id, "kind": "suite_graph",
+                "executionId": ex.id, "kind": "suite",
                 "batchId": ex.batch_id,
                 "mode": (ex.config_json or {}).get("mode"),
                 "status": ex.status,
@@ -1788,10 +1794,10 @@ async def rerun_failed_units(
     suite = await _load_suite(db, suite_id)
     await _require_run_async(db, user, suite)
     ex = await db.get(Execution, execution_id)
-    # kind 直接比较:rerun-failed 是 Suite 编排专属操作(按单元重跑),
-    # 只认 suite_graph(评审 §3.2 拆判定)。
+    # source_type 直接比较:rerun-failed 是 Suite 编排专属操作(按单元
+    # 重跑),只认 suite(评审 §3.2 拆判定)。
     if (ex is None or ex.suite_id != suite.id
-            or ex.kind != "suite_graph"):
+            or ex.source_type != "suite"):
         raise not_found_404("execution", str(execution_id))
     if ex.owner_id != user.id:
         raise HTTPException(status_code=403, detail={

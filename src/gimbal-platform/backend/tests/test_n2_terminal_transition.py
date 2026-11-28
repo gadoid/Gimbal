@@ -25,12 +25,13 @@ from app.models.integration_task import IntegrationTask
 from app.services import integration_runner as ir
 from app.services import run_dispatcher as rd
 from tests.helpers import ensure_fk_users, register_and_login
+from .execution_seed import mk_execution
 
 async def _seed_execution(*, status="running", passed=0, failed=0,
                           total=2, owner=1, kind="scenario") -> int:
     async with db_module.SessionLocal() as s:
         await ensure_fk_users(s, owner)
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id="sc-n2", owner_id=owner, total_runs=total,
             scenario_name="n2用例", status=status, kind=kind))
         await s.flush()

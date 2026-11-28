@@ -59,8 +59,8 @@
             >
               <td>{{ fmtTime(r.createdAt) }}</td>
               <td>
-                <span class="srt-channel" :class="{ orch: r.kind === 'suite_graph' }">
-                  {{ r.kind === 'suite_graph' ? '编排' : '批次' }}
+                <span class="srt-channel" :class="{ orch: r.kind === 'suite' }">
+                  {{ r.kind === 'suite' ? '编排' : '批次' }}
                 </span>
               </td>
               <td><span class="srt-status" :class="runStatusTone(r.status)">{{ statusLabel(r) }}</span></td>
@@ -68,7 +68,7 @@
               <td>{{ r.totalRuns }}</td>
               <td class="srt-ops" @click.stop>
                 <a
-                  v-if="r.kind === 'suite_graph' && r.executionId"
+                  v-if="r.kind === 'suite' && r.executionId"
                   :href="`/executions/${r.executionId}`"
                 >执行详情</a>
                 <a
@@ -76,7 +76,7 @@
                   :href="batchUrl(r.batchId)"
                 >查看批次</a>
                 <button
-                  v-if="r.kind === 'suite_graph' && isFailed(r)"
+                  v-if="r.kind === 'suite' && isFailed(r)"
                   type="button"
                   class="srt-rerun"
                   :data-testid="`suite-rerun-failed-${r.executionId}`"
@@ -86,7 +86,7 @@
                 >▸ 只重跑失败单元</button>
               </td>
             </tr>
-            <tr v-if="expanded(r) && r.kind === 'suite_graph'" class="srt-units-row">
+            <tr v-if="expanded(r) && r.kind === 'suite'" class="srt-units-row">
               <td colspan="6">
                 <!-- 判定门实测值(第 3 步):执行器 gates.evaluated 的结构化结论 -->
                 <div
@@ -188,7 +188,7 @@ function isFailed(r: SuiteRunItem): boolean {
 }
 
 function rowKey(r: SuiteRunItem, i: number): string {
-  return r.kind === 'suite_graph' ? `g-${r.executionId}` : `b-${r.batchId ?? i}`
+  return r.kind === 'suite' ? `g-${r.executionId}` : `b-${r.batchId ?? i}`
 }
 
 function statusLabel(r: SuiteRunItem): string {
@@ -196,7 +196,7 @@ function statusLabel(r: SuiteRunItem): string {
 }
 
 function stripTitle(r: SuiteRunItem): string {
-  return `${fmtTime(r.createdAt)} · ${r.kind === 'suite_graph' ? '编排执行' : '聚合批次'} · ${statusLabel(r)}`
+  return `${fmtTime(r.createdAt)} · ${r.kind === 'suite' ? '编排执行' : '聚合批次'} · ${statusLabel(r)}`
 }
 
 function fmtTime(v: string | null | undefined): string {
@@ -230,7 +230,7 @@ function gateText(g: {
 }
 
 function expanded(r: SuiteRunItem): boolean {
-  return r.kind === 'suite_graph' && r.executionId === expandedId.value
+  return r.kind === 'suite' && r.executionId === expandedId.value
 }
 
 function unitsOf(r: SuiteRunItem): UnitRow[] {
@@ -238,7 +238,7 @@ function unitsOf(r: SuiteRunItem): UnitRow[] {
 }
 
 async function toggleExpand(r: SuiteRunItem): Promise<void> {
-  if (r.kind !== 'suite_graph' || !r.executionId) return
+  if (r.kind !== 'suite' || !r.executionId) return
   if (expandedId.value === r.executionId) {
     expandedId.value = null
     return

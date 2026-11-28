@@ -3473,11 +3473,6 @@
             "title": "Id",
             "type": "integer"
           },
-          "kind": {
-            "default": "scenario",
-            "title": "Kind",
-            "type": "string"
-          },
           "m2_hash": {
             "anyOf": [
               {
@@ -3516,13 +3511,25 @@
             "type": "string"
           },
           "scenario_id": {
-            "title": "Scenario Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Id"
           },
           "skipped": {
             "default": 0,
             "title": "Skipped",
             "type": "integer"
+          },
+          "source_type": {
+            "default": "scenario",
+            "title": "Source Type",
+            "type": "string"
           },
           "started_at": {
             "anyOf": [
@@ -3748,11 +3755,6 @@
             ],
             "title": "Identity Mode"
           },
-          "kind": {
-            "default": "scenario",
-            "title": "Kind",
-            "type": "string"
-          },
           "m2_hash": {
             "anyOf": [
               {
@@ -3802,13 +3804,36 @@
             "type": "string"
           },
           "scenario_id": {
-            "title": "Scenario Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Id"
           },
           "skipped": {
             "default": 0,
             "title": "Skipped",
             "type": "integer"
+          },
+          "source_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Revision"
+          },
+          "source_type": {
+            "default": "scenario",
+            "title": "Source Type",
+            "type": "string"
           },
           "started_at": {
             "anyOf": [
@@ -15535,7 +15560,7 @@
     },
     "/api/executions/summary": {
       "get": {
-        "description": "顶部 KPI 带(执行设计 §3.5):Execution 计数器/时间戳就能算的量。\n\n口径 = 查询者自己的执行(owner 隔离,§5.1 — 聚合不得突破个体);\n窗口锚 ``created_at``(发起时间;queued/running 单 started_at 可空)。\n行级分布(耗时/失败原因)不落库,这里给不了(§0 纪律 3)。\n\n``projectId`` = 项目维度聚合:\n行集 = executions.project_id 快照列(全员发起,跨 owner);门 =\n:func:`can_view_project` 统一谓词(项目成员 ∨ 公共项目 ∨ 私有\n属主 —— AC-05/AC-51 同源,Admin+ 无旁路,平台管理员不因平台\n角色看见他人私有/普通项目执行面),\n不可见 404(不泄露存在性)。",
+        "description": "顶部 KPI 带(执行设计 §3.5):Execution 计数器/时间戳就能算的量。\n\n口径 = 查询者自己的执行(owner 隔离,§5.1 — 聚合不得突破个体);\n窗口锚 ``created_at``(发起时间;queued/running 单 started_at 可空)。\n行级分布(耗时/失败原因)不落库,这里给不了(§0 纪律 3)。\n\n``projectId`` = 项目维度聚合:\n行集 = executions.project_id_snapshot 快照列(全员发起,跨 owner);门 =\n:func:`can_view_project` 统一谓词(项目成员 ∨ 公共项目 ∨ 私有\n属主 —— AC-05/AC-51 同源,Admin+ 无旁路,平台管理员不因平台\n角色看见他人私有/普通项目执行面),\n不可见 404(不泄露存在性)。",
         "operationId": "executions_summary_api_executions_summary_get",
         "parameters": [
           {

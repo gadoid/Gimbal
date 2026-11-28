@@ -17,6 +17,7 @@ import sqlalchemy as sa
 
 from app.core import db as db_module
 from app.models.execution import Execution, ExecutionEvent as EE
+from .execution_seed import mk_execution
 
 
 def _logline(level: str = "INFO", message: str = "hi", **extra) -> dict:
@@ -29,7 +30,7 @@ def _logline(level: str = "INFO", message: str = "hi", **extra) -> dict:
 
 async def _seed_execution(config_json: dict | None = None) -> int:
     async with db_module.SessionLocal() as s:
-        ex = Execution(scenario_id="sc-stats", owner_name="t", status="running",
+        ex = mk_execution(scenario_id="sc-stats", owner_name="t", status="running",
                        total_runs=1, config_json=config_json or {})
         s.add(ex)
         await s.commit()

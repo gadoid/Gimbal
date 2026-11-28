@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from tests.helpers import make_draft, register_and_login
 
+from .execution_seed import mk_execution
+
 
 async def _mk_scenario(client, headers, sid: str):
     r = await client.post("/api/scenarios", headers=headers, json=make_draft(sid))
@@ -52,7 +54,7 @@ async def test_disposal_publicize(client):
         await s.commit()
         # 台账:victim 的一条执行
         from app.models.execution import Execution
-        s.add(Execution(scenario_id="sc-p2-pub", owner_id=victim["id"],
+        s.add(mk_execution(scenario_id="sc-p2-pub", owner_id=victim["id"],
                         owner_name="p2_pub_victim", status="passed",
                         total_runs=1, passed=1, failed=0, config_json={}))
         await s.commit()
@@ -171,7 +173,6 @@ async def test_disposal_purge(client):
 async def test_audit_logs_endpoint_and_trail(client):
     """审计:特权写落 trail,admin 分页查询 + 动作过滤;member 403。"""
     from app.core import db as db_module
-    from app.models.permission import AuditLog
     from app.services import audit as audit_svc
 
     admin = await _admin(client, "p2admin_a")
@@ -213,12 +214,13 @@ async def test_audit_logs_endpoint_and_trail(client):
 async def _seed_combo_bound_scheme(client, admin, victim, tag: str):
     """在 admin 默认空间经 API 建组合 + 场景 + 绑定方案,再整体搬进
     victim 默认空间(处置面按区判内容;§20.2 延迟复合 FK)。"""
-    from sqlalchemy import select, text as _t, update
-
     from app.core import db as db_module
     from app.models.account_combo import AccountCombo
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import text as _t
+    from sqlalchemy import update
+
     from tests.conftest import seed_identity_fixture
     from tests.helpers import default_space_id
 
@@ -273,13 +275,12 @@ async def test_disposal_severs_combo_bindings(client):
     """评审 H2 收口:绑定组合的方案随处置迁出私有空间时,组合绑定解离
     为 blocked(combo_missing)—— 不再撞 fk_scheme_combo_zone 让删号
     500;组合本身随私有容器处置消失;publicize 与 transfer 两分支。"""
-    from sqlalchemy import select
-
     from app.core import db as db_module
     from app.models.account_combo import AccountCombo
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.models.composer_scenario import ComposerScenario
     from app.services.zone import public_project_id
+    from sqlalchemy import select
 
     admin = await _admin(client, "p2h2admin")
 

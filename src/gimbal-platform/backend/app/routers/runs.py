@@ -257,7 +257,7 @@ async def _post_adhoc_run(
     principal: Principal, db: AsyncSession, body: RunRequest,
 ) -> RunResponse:
     """P3 临时调用分支:身份闸 → 配方字段禁令 → :func:`adhoc_run.
-    prepare_adhoc` → :func:`run_dispatcher.dispatch_target`(kind='adhoc',
+    prepare_adhoc` → :func:`run_dispatcher.dispatch_target`(source_type='ad_hoc',
     占位 id)。全部校验在建执行行之前,不通过即 4xx。
 
     v4:临时调用仅**个人令牌**(§3.1 ④ / D20);平台令牌与 JWT 均 403
@@ -308,7 +308,7 @@ async def _post_adhoc_run(
         raise _deny_token_scope(missing)
     target = run_dispatcher.RunTarget(
         scenario_id=run_prepare.adhoc_placeholder_id(run_id),
-        payload=payload, kind="adhoc")
+        payload=payload, source_type="ad_hoc")
     # §7.1 追溯:临时调用地址全部经 ③(标签部署地址;§8.2 链 =
     # 身份标签 > 平台默认);无内置认证、无范围外目标。EnvMixed →
     # 409(M3 §8.5;正常时序里 check_addresses 已先拦,此处兜底)。

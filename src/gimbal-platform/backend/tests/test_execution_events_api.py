@@ -15,6 +15,7 @@ from app.core import db as db_module
 from app.models.execution import Execution
 from app.services import execution_store
 from tests.helpers import register_and_login
+from .execution_seed import mk_execution
 
 
 def _ev(seq: int, **labels) -> dict:
@@ -29,7 +30,7 @@ def _ev(seq: int, **labels) -> dict:
 
 async def _seed_execution(headers_owner=None, *, client=None, status="done") -> int:
     async with db_module.SessionLocal() as s:
-        ex = Execution(scenario_id="sc-sse", owner_name="t", status=status,
+        ex = mk_execution(scenario_id="sc-sse", owner_name="t", status=status,
                        total_runs=1, passed=1)
         s.add(ex)
         await s.commit()

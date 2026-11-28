@@ -11,7 +11,8 @@ export type ExecutionServiceBinding = ServiceBinding & { authAlias?: string; url
 
 export interface Execution {
   id: number
-  scenario_id: string
+  /** 0073:只有 scenario 来源非空(其余来源恒 null,无占位 id)。 */
+  scenario_id: string | null
   status: ExecutionStatus
   total_runs: number
   passed: number
@@ -28,12 +29,15 @@ export interface Execution {
   scenario_display_name?: string
   /** 场景行已删(快照仍是审计权威,照常展示)。 */
   scenario_deleted?: boolean
-  /** Suite 层重构:kind=suite_graph = 编排执行(scenario_id 是占位
-   *  suite-<id>,scenario_display_name 是 Suite 名);聚合成员执行仍是
-   *  scenario、只多记 suite_id。P3:kind=adhoc = 入站临时调用(scenario_id
-   *  占位 adhoc-<runId>,scenario_name 为「临时调用 · 别名 · 锚点」;
-   *  非场景形态由 utils/executionKind 统一判定,列表不给占位 id 与重跑)。 */
-  kind?: string
+  /** 执行来源(0073 由 kind 改名):suite = 编排执行(scenario_id 恒
+   *  null,scenario_display_name 是 Suite 名),聚合成员执行仍是
+   *  scenario、只多记 suite_id;ad_hoc = 入站临时调用(scenario_id 恒
+   *  null,scenario_name 为「临时调用 · 别名 · 锚点」);integration_
+   *  subscription = 订阅调度(3B)。非场景来源由 utils/executionKind
+   *  统一判定,列表不给占位 id 与重跑。 */
+  source_type?: string
+  /** 来源实际版本(0073):scenario/suite = 十进制版本串;ad_hoc 恒 null。 */
+  source_revision?: string | null
   suite_id?: number | null
   config: {
     // V3 dispatcher 写入的配方键(run_dispatcher._create_execution,

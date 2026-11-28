@@ -42,7 +42,9 @@ def upgrade() -> None:
         with op.batch_alter_table("suites") as batch:
             batch.add_column(sa.Column("rev", sa.Integer, nullable=False,
                                        server_default="0"))
-    if not _has_column("executions", "kind"):
+    # 0073 起 kind 改名 source_type —— fresh 链 baseline 已按新名建出,
+    # 两名任一在即视为已应用(动作零改动,保持空转语义)
+    if not _has_column("executions", "kind")             and not _has_column("executions", "source_type"):
         with op.batch_alter_table("executions") as batch:
             batch.add_column(sa.Column("kind", sa.String(32), nullable=False,
                                        server_default="scenario"))

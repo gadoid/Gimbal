@@ -191,7 +191,8 @@ async def test_row_bindings_out_of_token_scope(
                 RunRequest(scenarioId="sc-q3t", clientRef="q3t",
                            dataSetIds=[ds_id]),
                 rd.RunTarget(scenario_id=scen.scenario_id,
-                             payload=scen.payload or {}, kind="scenario"),
+                             payload=scen.payload or {},
+                             source_type="scenario"),
                 token=tok)
     assert ei.value.code == "resource_not_allowed"
     assert ei.value.extra == {"aliases": ["acct-b"]}

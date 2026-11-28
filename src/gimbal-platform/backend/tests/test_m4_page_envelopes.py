@@ -5,9 +5,10 @@ q 下推(命中子串/前缀)、精确过滤、分页切片。旧「全量裸数
 形状已退役 —— 断言按信封取 items。
 """
 from __future__ import annotations
-import pytest  # noqa: E402
 
 from tests.helpers import register_and_login
+
+from .execution_seed import mk_execution
 
 
 async def _mk_auth(client, headers, name: str, token_type: str = "Bearer"):
@@ -94,14 +95,13 @@ async def test_constants_envelope_q_and_kind(client):
 async def test_executions_q_scenario_name_and_id_prefix(client):
     h = await register_and_login(client, "m4exec", "pw123456")
     from app.core import db as db_module
-    from app.models import Execution
 
     # 直插两条(读侧受测面;executions 无场景 FK,scenario_name 快照即可)
     async with db_module.SessionLocal() as s:
-        s.add(Execution(scenario_id="sc-m4-a", scenario_name="订单查询",
+        s.add(mk_execution(scenario_id="sc-m4-a", scenario_name="订单查询",
                         owner_id=1, status="passed", total_runs=1, passed=1,
                         failed=0, config_json={}))
-        s.add(Execution(scenario_id="sc-m4-b", scenario_name="委托创建",
+        s.add(mk_execution(scenario_id="sc-m4-b", scenario_name="委托创建",
                         owner_id=1, status="failed", total_runs=1, passed=0,
                         failed=1, config_json={}))
         await s.commit()
@@ -154,9 +154,10 @@ async def test_batches_envelope_status_and_page(client, plate):
         "id": EP, "version": "1.1.0",
         "request": {"declarations": [{"name": "amount", "state": "form"}]},
     }}
+    from uuid import uuid4
+
     from app.core import db as db_module
     from app.models.adaptation_batch import AdaptationBatch
-    from uuid import uuid4
 
     async with db_module.SessionLocal() as s:
         s.add(AdaptationBatch(

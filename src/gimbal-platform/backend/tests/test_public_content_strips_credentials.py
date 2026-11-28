@@ -457,7 +457,7 @@ class TestForeignExecutionDesensitized:
             await asyncio.sleep(0.05)
         assert cap, "fanout 未被调度"
         async with db_module.SessionLocal() as s:
-            snap = (await s.get(ExecutionSnapshot, eid)).snapshot
+            snap = (await s.get(ExecutionSnapshot, eid)).source_snapshot
         return cap[-1], snap
 
     async def test_member_executor_gets_desensitized_shapes(

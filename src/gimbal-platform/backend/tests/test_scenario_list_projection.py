@@ -13,6 +13,8 @@ import pytest
 
 from tests.helpers import make_draft, register_and_login
 
+from .execution_seed import mk_execution
+
 
 def _draft(sid: str, *, name: str = "n", module: str = "m1", author: str = "u",
            tags: list[str] | None = None, system: list[str] | None = None,
@@ -172,11 +174,10 @@ async def test_updated_within_window(client, bob):
 async def test_executions_envelope_and_config_removed(client, bob):
     # 造一条执行:不需要真跑,直接写库最小行(列表读侧投影的受测面)
     from app.core import db as db_module
-    from app.models import Execution
 
     await client.post("/api/scenarios", headers=bob, json=_draft("sc-m1-exec"))
     async with db_module.SessionLocal() as s:
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id="sc-m1-exec", owner_id=1, status="passed",
             total_runs=1, passed=1, failed=0,
             config_json={"schemeId": "sh-1", "schemeName": "冒烟", "nRuns": 3,
@@ -199,7 +200,7 @@ async def test_executions_envelope_and_config_removed(client, bob):
 
     # W19 新形态:runOptions dump 内层键 → configSummary 形状不变
     async with db_module.SessionLocal() as s:
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id="sc-m1-exec", owner_id=1, status="passed",
             total_runs=1, passed=1, failed=0,
             config_json={"schemeId": "sh-2", "schemeName": "新版",

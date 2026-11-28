@@ -294,6 +294,14 @@ async def _ensure_pool_schema() -> None:
             from app.models.exec_config import EXEC_CONFIG_REVISION_DDL
             for stmt in EXEC_CONFIG_REVISION_DDL:
                 await conn.execute(text(stmt))
+            # 0073:场景内容版本触发器 + 执行行 once-written 触发器
+            # (source_revision 冻结与收口门都建立在它们之上)
+            from app.models.composer_scenario import SCENARIO_REVISION_DDL
+            from app.models.execution import EXECUTION_ONCE_WRITTEN_DDL
+            for stmt in SCENARIO_REVISION_DDL:
+                await conn.execute(text(stmt))
+            for stmt in EXECUTION_ONCE_WRITTEN_DDL:
+                await conn.execute(text(stmt))
     finally:
         await build.dispose()
     _pool_built = True

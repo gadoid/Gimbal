@@ -18,6 +18,7 @@ from httpx import AsyncClient
 
 from app.services import run_dispatcher
 from tests.helpers import make_draft, register_and_login
+from .execution_seed import mk_execution
 
 STEPS = [{
     "call": {"view_hints": {"endpoint_id": "fin.order.add"}},
@@ -99,7 +100,7 @@ async def test_run_suite_dup_guard_per_initiator(client: AsyncClient) -> None:
             sa_select(User.id).where(User.username == "dg_bob")
         )).scalar_one()
         fake_batch = f"suite-{sid}-{bob_id}-deadbeef0000"
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id="sc-dg-a", scenario_name="sc-dg-a",
             owner_id=bob_id, owner_name="dg_bob",
             status="queued", total_runs=1, batch_id=fake_batch,

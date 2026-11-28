@@ -19,6 +19,7 @@ from app.models.execution import (
     Execution, ExecutionEvent, ExecutionRow, ExecutionStep,
 )
 from app.services import execution_store
+from .execution_seed import mk_execution
 
 
 def _step_end(seq: int, *, step_id="step-000", status="passed", unit="sc-1",
@@ -49,7 +50,7 @@ def _step_end(seq: int, *, step_id="step-000", status="passed", unit="sc-1",
 
 
 async def _mk_execution(db) -> int:
-    ex = Execution(scenario_id="sc-1", owner_name="t")
+    ex = mk_execution(scenario_id="sc-1", owner_name="t")
     db.add(ex)
     await db.commit()
     return ex.id

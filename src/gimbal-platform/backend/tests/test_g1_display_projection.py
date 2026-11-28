@@ -8,12 +8,12 @@
 """
 from __future__ import annotations
 
+from app.schemas.scenario_composer import ScenarioDraft
+from app.services import scenario_store
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from app.schemas.scenario_composer import ScenarioDraft
-from app.services import scenario_store
-
+from .execution_seed import mk_execution
 from .helpers import login_user, make_draft, register_and_login
 
 
@@ -44,10 +44,10 @@ async def _insert_execution(
     *, owner_id: int, scenario_id: str, scenario_name: str
 ) -> int:
     from app.core.db import SessionLocal
-    from app.models.execution import Execution, ExecutionRow
+    from app.models.execution import ExecutionRow
 
     async with SessionLocal() as s:
-        ex = Execution(
+        ex = mk_execution(
             scenario_id=scenario_id,
             scenario_name=scenario_name,
             owner_id=owner_id,
@@ -144,13 +144,13 @@ async def test_rows_dataset_name_projection(client: AsyncClient) -> None:
                          owner_id=alice)
     from app.core.db import SessionLocal
     from app.models.composer_data_set import ComposerDataSet
-    from app.models.execution import Execution, ExecutionRow
+    from app.models.execution import ExecutionRow
 
     async with SessionLocal() as s:
         s.add(ComposerDataSet(dataset_id="ds-g1", scenario_id="sc-g1-d",
                               name="登录矩阵", description="",
                               rows=[{"u": 1}], var_unlocks=[]))
-        ex = Execution(scenario_id="sc-g1-d", scenario_name="行名",
+        ex = mk_execution(scenario_id="sc-g1-d", scenario_name="行名",
                        owner_id=alice, status="done", total_runs=1, passed=1)
         s.add(ex)
         await s.flush()

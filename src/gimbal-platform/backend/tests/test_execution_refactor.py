@@ -24,11 +24,15 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
+from .execution_seed import mk_execution
 from .helpers import (
     launch_ok as _ok,
+)
+from .helpers import (
     make_draft as _draft,
+)
+from .helpers import (
     register_and_login as _register_and_login,
-    wait_until as _wait,
 )
 from .test_scenario_composer_plate_integration import (
     PlateMock,
@@ -70,10 +74,9 @@ async def _insert_execution(
     project_id: int | None = None,
 ) -> int:
     from app.core.db import SessionLocal
-    from app.models import Execution
 
     async with SessionLocal() as s:
-        ex = Execution(
+        ex = mk_execution(
             scenario_id=scenario_id,
             owner_id=owner_id,
             status=status,
@@ -142,10 +145,9 @@ async def test_summary_today_executions(client: AsyncClient) -> None:
     """今日执行次数(stitch 0-2 批次 2026-11-23):自然日锚 created_at
     (服务器时区零点),含进行中单,与 windowDays 统计窗相互独立。"""
     auth = await _register_and_login(client, "today_u", "todaypass123")
-    from sqlalchemy import select as sa_select
-
     from app.core.db import SessionLocal
     from app.models.user import User
+    from sqlalchemy import select as sa_select
 
     async with SessionLocal() as db:
         uid = (await db.execute(sa_select(User.id).where(
@@ -231,9 +233,8 @@ async def test_summary_public_project_visible_to_all(client: AsyncClient) -> Non
     公共项目无成员行,非 Admin+ 普通用户也能读项目口径 summary ——
     项目详情页头卡「运行成功率」对普通访客可见(此前恒 404 显「—」)。"""
     from app.core.db import SessionLocal
-    from sqlalchemy import select as _sel
-
     from app.models.project import Project
+    from sqlalchemy import select as _sel
 
     alice_auth = await _register_and_login(client, "alice", "alicepass123")
     guest_auth = await _register_and_login(client, "guest", "guestpass123")
@@ -404,13 +405,13 @@ async def test_rerun_rebuilds_recipe_from_config(
 async def test_rerun_missing_scenario_404(client: AsyncClient) -> None:
     auth = await _register_and_login(client)
     from app.core.db import SessionLocal
-    from app.models import Execution, User
+    from app.models import User
 
     async with SessionLocal() as s:
         alice = (
             await s.execute(select(User).where(User.username == "alice"))
         ).scalar_one()
-        ex = Execution(scenario_id="sc-gone", owner_id=alice.id, status="done",
+        ex = mk_execution(scenario_id="sc-gone", owner_id=alice.id, status="done",
                        total_runs=1, passed=1,
                        config_json={"runId": "r-x", "scenarioId": "sc-gone"})
         s.add(ex)

@@ -26,7 +26,7 @@ describe('SuiteRunsTab — 判定门实测值(21 页)', () => {
   it('展开失败的编排执行:判定门行显示 实测 op 阈值 ✓/✗ 与总结', async () => {
     vi.mocked(suitesApi.listSuiteRuns).mockResolvedValue([
       {
-        executionId: 77, kind: 'suite_graph', batchId: 'b-1', mode: 'compose',
+        executionId: 77, kind: 'suite', batchId: 'b-1', mode: 'compose',
         status: 'failed', totalRuns: 5, passed: 3, failed: 2, skipped: 0,
         createdAt: '2026-10-09T12:00:00Z', finishedAt: '2026-10-09T12:01:00Z',
         gatesEvaluated: {

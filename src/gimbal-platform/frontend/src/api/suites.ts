@@ -34,7 +34,7 @@ export interface SuiteModeConfig {
 export interface SuiteLatestRun {
   /** Suite 视图的编排通道字面量(后端硬编码 "suite_graph";N3 拆判定:
    * 这是 Suite 专属展示语义,不与「是否挂真实场景」的形态集合混用)。 */
-  kind: 'suite_graph' | 'batch'
+  kind: 'suite' | 'batch'
   status?: string
   executionId?: number
   batchId?: string | null
@@ -131,7 +131,7 @@ export interface RevConflict {
 export interface SuiteRunItem {
   executionId?: number
   /** Suite 混排视图通道字面量(同 SuiteLatestRun.kind,Suite 专属)。 */
-  kind: 'suite_graph' | 'batch' | 'single'
+  kind: 'suite' | 'batch' | 'single'
   batchId?: string | null
   mode?: string | null
   status: string

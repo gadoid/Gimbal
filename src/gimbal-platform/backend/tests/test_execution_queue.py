@@ -5,22 +5,21 @@ SKIP LOCKED(PG)保证,SQLite 测试链验证状态机本身。
 """
 from __future__ import annotations
 
-from datetime import timedelta
-
 from app.core import db as db_module
 from app.models.execution import Execution, ExecutionJob
 from app.services import execution_queue as eq
 
+from .execution_seed import mk_execution
+
 
 async def _seed_exec(owner_id: int, status: str = "queued") -> int:
-    from datetime import datetime, timezone
 
     async with db_module.SessionLocal() as s:
         # 2-5(2026-10-13):PG 强制 FK —— owner 用户与 job 的 execution
         # 行都必须真实存在(SQLite 默认不强制,此前裸 id 一直假绿)。
         from tests.helpers import ensure_fk_users
         await ensure_fk_users(s, owner_id)
-        ex = Execution(scenario_id="sc-q", owner_id=owner_id, status=status,
+        ex = mk_execution(scenario_id="sc-q", owner_id=owner_id, status=status,
                        total_runs=1, config_json={})
         s.add(ex)
         await s.commit()
@@ -43,7 +42,7 @@ async def _seed_job(execution_id: int, *, status: str = "queued",
             from tests.helpers import ensure_fk_users
             async with db_module.SessionLocal() as s:
                 await ensure_fk_users(s, 1)
-                s.add(Execution(scenario_id="sc-q", owner_id=1,
+                s.add(mk_execution(scenario_id="sc-q", owner_id=1,
                                 id=execution_id, status="running",
                                 total_runs=1, config_json={}))
                 await s.commit()

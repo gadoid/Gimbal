@@ -32,7 +32,6 @@ import copy
 import enum
 import hashlib
 import json
-import logging
 import os
 import re
 import shutil
@@ -53,22 +52,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..core.timeutil import utcnow as _utcnow
-from ..models import Execution, ExecutionSnapshot, User
+from ..models import Execution, ExecutionSnapshot, Project, User
+from ..models.composer_data_set import ComposerDataSet
+from ..models.composer_scenario import ComposerScenario
 from ..models.execution import (
     STATUS_CANCELED,
     STATUS_DONE,
     STATUS_FAILED,
     STATUS_QUEUED,
-    ExecutionJob,
     STATUS_RUNNING,
+    ExecutionJob,
 )
-from ..models.composer_data_set import ComposerDataSet
-from ..models.composer_scenario import ComposerScenario
-from ..schemas.scenario_composer import (RunRequest, RunResponse, ServiceBinding,
-                                        scrub_retired_bindings)
-from . import gimbal_launcher, plate_client
-from .run_params import RAW_SCHEME_ID
-from .auth_ref_scan import scan_auth_aliases
+from ..schemas.scenario_composer import (
+    RunRequest,
+    RunResponse,
+    ServiceBinding,
+    scrub_retired_bindings,
+)
+from . import gimbal_launcher, plate_client, run_prepare, service_aliases
 from .endpoint_declarations import declared_paths_of
 from .run_injection import (
     as_step_index,
@@ -77,7 +78,8 @@ from .run_injection import (
     injectable_universe,
 )
 from .run_materialize import materialize_run_copy
-from . import run_prepare, service_aliases
+from .run_params import RAW_SCHEME_ID
+
 # 装载准备(凭证清单/解析、compose、内置 users、数据集
 # 查找、prepare_exec 统一入口)迁往 run_prepare —— 本模块只做派发与
 # 执行编排;ResolvedAuth/AuthResolveError 亦由 run_prepare 定义。
@@ -235,7 +237,8 @@ async def execution_rows_page(
         start = (page - 1) * page_size
         return items[start : start + page_size], total
 
-    from sqlalchemy import func as sa_func, select as sa_select
+    from sqlalchemy import func as sa_func
+    from sqlalchemy import select as sa_select
 
     from ..models.execution import ExecutionRow
 
@@ -371,7 +374,8 @@ class _EventIngester:
         on_conflict_do_nothing 静默丢弃（重跑段事件整批丢失）。
         首次运行空表 → 起点不变（一次聚合查询的开销）。
         """
-        from sqlalchemy import func as _func, select as _select
+        from sqlalchemy import func as _func
+        from sqlalchemy import select as _select
 
         from ..models.execution import ExecutionEvent as _EE
         async with self._db_factory() as session:
@@ -455,7 +459,7 @@ class _EventIngester:
                          "eid": self._execution_id})
                     await session.commit()
                     self._stats_written = snap
-            except BaseException as e:  # noqa: BLE001
+            except BaseException as e:
                 # 失败/取消都要回填缓冲(下次冲刷重试),不丢这批事件/日志。
                 if not isinstance(e, asyncio.CancelledError):
                     logger.warning(
@@ -500,7 +504,7 @@ class _EventIngester:
             self._ticker.cancel()
             try:
                 await self._ticker
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            except (asyncio.CancelledError, Exception):
                 pass
             self._ticker = None
         if self._pending:
@@ -566,7 +570,7 @@ async def _persist_row_terminal(db_factory: Any, execution_id: int,
                 "run_error": state.run_error,
             }])
             await session.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "run_dispatcher: persist row terminal {}/{} failed: {}",
             execution_id, state.seq, e,
@@ -821,19 +825,23 @@ async def _check_env_consistency(
 class RunTarget:
     """派发目标(P3 临时调用 §六:``dispatch_run`` 拆两段的第一段产物)。
 
-    * ``scenario_id``:执行行的挂载 id —— 库场景即其 ``scenario_id``;
-      临时调用为占位 ``adhoc-<run_id>``(models.execution 非场景形态的
-      ``<形态前缀>-<id>`` 约定,与 ``suite-<id>`` 同款);
+    * ``scenario_id``:装载链的寻址 id —— 库场景即其 ``scenario_id``;
+      临时调用为占位 ``adhoc-<run_id>``(payload/配方寻址用;0073 起执行
+      行的 scenario_id 恒空,来源改记 source_type/source_id);
     * ``payload``:与库行 payload 同形的容器(``{definition, ...}``,
       ``definition_from_payload`` 解包);快照、扇出、注入清单都读它;
-    * ``kind``:进 ``Execution.kind``(scenario | adhoc)。
+    * ``source_type``:进 ``Execution.source_type``(0073 原kind 列;
+      scenario | ad_hoc);
+    * ``source_revision``:来源实际版本(0073):scenario = 场景内容
+      版本(composer_scenarios.revision)的十进制串;ad_hoc 恒 None。
 
     不带 owner_id:执行者(凭证池归属)始终是调用者 ``user_id``,派发链
     从不读场景属主 —— 加了反而会悄悄改掉 admin 代跑的语义。
     """
     scenario_id: str
     payload: dict
-    kind: str = "scenario"
+    source_type: str = "scenario"
+    source_revision: str | None = None
 
 
 async def dispatch_run(
@@ -883,7 +891,8 @@ async def dispatch_run(
     return await dispatch_target(
         db, user_id, req,
         RunTarget(scenario_id=scen.scenario_id,
-                  payload=scen.payload or {}, kind="scenario"),
+                  payload=scen.payload or {}, source_type="scenario",
+                  source_revision=str(int(getattr(scen, "revision", 0) or 0))),
         token=token, trace=trace,
         exec_replay=exec_replay, env_replay=env_replay)
 
@@ -1185,7 +1194,7 @@ async def _resolve_dispatch_exec_cfg(
         # 场景所属项目),顶层无单选
         return None, None
     from .exec_config import ExecConfigNotFound, load_choice
-    if target.kind == "adhoc":
+    if target.source_type == "ad_hoc":
         # 临时调用无项目:显式只能选发起主体本人的个人行(load_choice
         # 对 project_id=None 的项目行显式选择即拒);没有默认层
         if _req_exec_id is None:
@@ -1214,8 +1223,7 @@ async def _validated_bindings(db: AsyncSession, req: RunRequest) -> dict:
     """
     _bindings = {k: b.model_dump(by_alias=True)
                  for k, b in (req.service_bindings or {}).items()}
-    from .service_aliases import (BindingAliasInvalid,
-                                  validate_binding_aliases)
+    from .service_aliases import BindingAliasInvalid, validate_binding_aliases
     try:
         await validate_binding_aliases(db, _bindings)
     except BindingAliasInvalid as e:
@@ -1250,15 +1258,15 @@ async def _resolve_execution_env(
     carry/凭证/硬门坐标用(rerun 回放同样需要)。§6.3 环境告警(本次
     标签的版本线 vs 场景钉定)一并生成 —— 告警失败不阻塞执行,降级可见。
     """
-    from .env_chain import EnvChoice, EnvMixed, NO_ENV, resolve_execution_tag
+    from .env_chain import NO_ENV, EnvChoice, EnvMixed, resolve_execution_tag
     # 身份/项目坐标先集(rerun 回放也需要 project_id 供硬门地址/分区判定)
     _tag_names: list[str] = []
     _project_id: int | None = None
-    if target.kind == "adhoc":
+    if target.source_type == "ad_hoc":
         from . import service_aliases as _sa
         _tag_names = list(await _sa.exec_auth_aliases_of_definition(
             db, definition_from_payload(scenario_payload), bindings))
-    elif target.kind == "scenario":
+    elif target.source_type == "scenario":
         from sqlalchemy import select as _sel
         _project_id = (await db.execute(_sel(ComposerScenario.project_id).where(
             ComposerScenario.scenario_id == target.scenario_id))).scalar()
@@ -1284,7 +1292,7 @@ async def _resolve_execution_env(
     try:
         env_warnings = await _check_env_consistency(
             db, scenario_payload, env_choice.env_id)
-    except Exception as e:  # noqa: BLE001 — 告警失败不阻塞执行,但降级可见
+    except Exception as e:
         env_warnings = []
         logger.warning(
             "run_dispatcher: env consistency 告警生成失败(告警面置空): {}",
@@ -1395,8 +1403,7 @@ def _strip_cross_owner_payload(scenario_payload: dict, fanout_datasets: list):
     规则在 prepare_exec 本就当空,两者同口径)。返回脱敏后的
     (scenario_payload, fanout_datasets)。
     """
-    from .scenario_store import (
-        strip_builtin_credentials, strip_sensitive_columns)
+    from .scenario_store import strip_builtin_credentials, strip_sensitive_columns
     payload = strip_builtin_credentials(copy.deepcopy(scenario_payload))
     datasets = [
         {**fd, "rows": [(i, (strip_sensitive_columns([r])[0]
@@ -1499,7 +1506,7 @@ async def _dispatch_precheck_gate(
     专属链)不走此门。旧 auth_aliases_missing 缺失检查由门的
     identity_missing/account_missing 细分承接(码更准,文案承接)。
     """
-    if target.kind != "scenario" or getattr(req, "graph", None) is not None:
+    if target.source_type != "scenario" or getattr(req, "graph", None) is not None:
         return
     from ..routers.run_precheck import PrecheckGateError, precheck_hard_gate
     try:
@@ -1638,16 +1645,21 @@ async def _persist_dispatch_execution(
     try:
         return await _create_execution(
         db,
-        # (Case 层解散后执行的挂载点就是场景;临时调用为占位 id)。
-        scenario_id=target.scenario_id,
+        # 0073:来源三件套 —— scenario 挂载场景业务 id(= scenario_id);
+        # ad_hoc 挂载本次调用的 runId(执行行 scenario_id 恒空,占位
+        # 只留在 payload/配方寻址)。版本 = 创建时的场景内容版本。
+        source_type=target.source_type,
+        source_id=(target.scenario_id
+                   if target.source_type == "scenario" else run_id),
+        source_revision=target.source_revision,
+        # 问责快照(0073):两类现世入口的发起主体都是 user_id
+        # (令牌入口的 user_id 即令牌问责主体)。
+        principal_id=user_id,
         owner_id=user_id,
         # S8 审计「项目 + 发起人」:执行所属项目 = 场景项目快照
-        # (S1.1 项目执行对成员可见的数据源)
+        # (S1.1 项目执行对成员可见的数据源);ad_hoc 无项目
         project_id=scen_project_id,
         total_runs=total_runs,
-        # P3:执行形态(scenario | adhoc)—— 非场景形态登记在
-        # models.execution.NON_SCENARIO_KINDS,列表/重跑按它判定。
-        kind=target.kind,
         # 批次键(执行设计 §1.2):前端队列逐条发起时共用,执行记录归并用;
         # 单条发起为 None。列 + config_json 双落:列驱动筛选,config 驱动
         # 重跑配方的原样保真。
@@ -1915,12 +1927,12 @@ def _start_cancel_poller(db_factory: Any, execution_id: int, *,
                         if on_set is not None:
                             try:
                                 on_set()
-                            except Exception:  # noqa: BLE001
+                            except Exception:
                                 logger.exception(
                                     "run_dispatcher: cancel on_set 回调异常 {}",
                                     execution_id)
                         return
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             await asyncio.sleep(0.5)
 
@@ -1946,7 +1958,7 @@ async def _record_unit_cancel(db_factory: Any, execution_id: int,
             payload["unit_cancel"] = bool(capable)
             job.payload = payload
             await session.commit()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning(
             "run_dispatcher: record unit_cancel flag failed for {}",
             execution_id)
@@ -2070,7 +2082,7 @@ async def _fanout_graph(
         logger.error("run_dispatcher: graph materialize failed {}: {}",
                      execution_id, e)
         status = "plate_rejected"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("run_dispatcher: graph fanout crashed {}", execution_id)
         status = "dispatcher_error"
     finally:
@@ -2107,7 +2119,7 @@ async def _fanout_graph(
             async with db_factory() as session:
                 await _config_json_merge(session, execution_id, cfg_patch)
                 await session.commit()
-        except Exception as e:  # noqa: BLE001 — 结论留档 best-effort,降级可见
+        except Exception as e:
             logger.warning(
                 "run_dispatcher: cancel 结论留档失败(config_json 未含"
                 " cancelIgnored): {}", e)
@@ -2120,7 +2132,8 @@ async def _graph_prior_event_count(db_factory: Any, execution_id: int) -> int:
     """graph 恢复预检:执行已有事件数(存在即「已开跑」)。查询失败按
     无进度处理(可重跑)。
     """
-    from sqlalchemy import func as _f, select as _sel
+    from sqlalchemy import func as _f
+    from sqlalchemy import select as _sel
 
     from ..models.execution import ExecutionEvent as _EV
     try:
@@ -2128,7 +2141,7 @@ async def _graph_prior_event_count(db_factory: Any, execution_id: int) -> int:
             return (await session.execute(
                 _sel(_f.count()).select_from(_EV)
                 .where(_EV.execution_id == execution_id))).scalar()
-    except Exception:  # noqa: BLE001 — 查询失败按无进度处理(可重跑)
+    except Exception:
         return 0
 
 
@@ -2155,7 +2168,7 @@ async def _graph_recover_failed(db_factory: Any, execution_id: int,
                     "(at-most-once, no graph replay)"),
             }])
             await session.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "run_dispatcher: 恢复路径 graph 行留档失败(行台账缺失,"
             "终态不受影响): {}", e)
@@ -2215,7 +2228,7 @@ class _GraphCancelCtl:
                             "run_dispatcher: graph execution {} unit-level "
                             "cancel accepted by executor", self._execution_id)
                         return
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
             await asyncio.sleep(0.5)
 
@@ -2275,7 +2288,7 @@ async def _persist_graph_semantics(db_factory: Any, execution_id: int,
                 endpoints_used=graph_sem.get("endpoints_used") or {},
                 unanchored_services=(
                     graph_sem.get("unanchored_services") or []))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.opt(exception=True).warning(
             "run_dispatcher: graph 入库标准判定失败 (execution={})",
             execution_id)
@@ -2299,7 +2312,7 @@ async def _persist_graph_semantics(db_factory: Any, execution_id: int,
                 .where(Execution.id == execution_id)
                 .values(**_g_values))
             await _g_pin_sess.commit()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning(
             "graph plate_pins 回填失败 (execution={})", execution_id)
 
@@ -2442,7 +2455,7 @@ async def _persist_graph_rows(db_factory: Any, execution_id: int,
                  or _iso_to_dt(finished_ts)}
                 for r in rows_to_write])
             await session.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "run_dispatcher: graph 行留档失败(行台账缺失,计数照常): {}",
             e)
@@ -2492,7 +2505,7 @@ async def _persist_run_telemetry(db_factory, execution_id: int, prep) -> None:
                 _sem_s, meta_plate=prep.meta_plate,
                 endpoints_used=prep.endpoints_used,
                 unanchored_services=prep.unanchored_services)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.opt(exception=True).warning(
             'run_dispatcher: 入库标准判定失败 (execution={})', execution_id)
         baseline = None
@@ -2512,7 +2525,7 @@ async def _persist_run_telemetry(db_factory, execution_id: int, prep) -> None:
                     .where(Execution.id == execution_id)
                     .values(**_values))
                 await _pin_sess.commit()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning(
                 'plate_pins 回填失败 (execution={})', execution_id)
 
@@ -2539,7 +2552,7 @@ async def _drain_and_finalize(server_pool, ingester,
     if server_pool is not None:
         try:
             await server_pool.close()
-        except Exception as e:  # noqa: BLE001 — 收口失败可见(可能留引擎进程)
+        except Exception as e:
             logger.warning(
                 "run_dispatcher: server pool close 失败(可能留引擎进程,"
                 "execution={}): {}", execution_id, e)
@@ -2606,7 +2619,7 @@ async def _fanout(
         if server_pool is not None:
             try:
                 await server_pool.close()
-            except Exception as e:  # noqa: BLE001 — 收口失败可见(可能留引擎进程)
+            except Exception as e:
                 logger.warning(
                     "run_dispatcher: teardown server pool close 失败"
                     "(execution={}): {}", execution_id, e)
@@ -2638,7 +2651,7 @@ async def _fanout(
             engine_log_path=run_dir / "server-engine.log", cwd=run_dir,
             on_log=ingester.on_log,   # AD2:stderr 泵 → 本执行 ingester
             log_counters=ingester.pump_counters)  # S9:泵侧丢弃计数
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         await _teardown()
         # 池启动失败但 ingester 已 start(含启动期可能入缓冲的行):
         # finalize 收口,否则 ticker 任务泄漏(0.5s 周期冲刷永不停止)。
@@ -2848,7 +2861,7 @@ async def _fanout(
                 log_line["error"] = e.message
                 log_line["errors"] = list(e.errors or [])
                 logger.warning("run_dispatcher: plate rejected row {}/{}#{}: {}", row_src, row_idx, rep, e.message)
-            except Exception as e:  # noqa: BLE001  defensive — never let a row kill the fan-out
+            except Exception as e:
                 log_line["status"] = "dispatcher_error"
                 log_line["error"] = repr(e)
                 logger.exception("run_dispatcher: unexpected error row {}/{}#{}", row_src, row_idx, rep)
@@ -2904,10 +2917,10 @@ async def _fanout(
                 if server_pool is not None:
                     try:
                         await server_pool.close()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
                 await ingester.finalize()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning(
                     "run_dispatcher: fanout exception-path finalize failed "
                     "for {}", execution_id)
@@ -3017,7 +3030,7 @@ async def _record_m2_hash_once(db_factory: Any, execution_id: int,
                 .where(Execution.id == execution_id)
                 .values(m2_hash=str(m2_info["hash"])))
             await _m2_sess.commit()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.warning("m2_hash 回填失败 (execution={})", execution_id)
 
 
@@ -3170,7 +3183,7 @@ async def _load_done_rows(db_factory: Any, execution_id: int) -> dict:
                 .where(_ER.execution_id == execution_id))).all()
         return {int(s): st for s, st in _existing
                 if st in _FINAL_STATUSES}
-    except Exception as e:  # noqa: BLE001 — 查询失败按无断点处理(全量重跑)
+    except Exception as e:
         logger.warning(
             "run_dispatcher: 断点恢复查询失败,本单全量重跑"
             "(execution={}): {}", execution_id, e)
@@ -3216,7 +3229,7 @@ async def _mark_running(db_factory: Any, execution_id: int) -> None:
                 )
             )
             await session.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         # 观测性标记,失败不阻断 fanout(终态写入才是权威)。
         logger.warning(
             "run_dispatcher: mark running failed for execution {}: {}",
@@ -3253,7 +3266,7 @@ async def _fail_whole_execution(
                 session, execution_id,
                 {"authFailFast": {"error": str(error)[:512]}})
             await session.commit()
-    except Exception as e:  # noqa: BLE001 — 标记失败不影响 fail-fast 收尾
+    except Exception as e:
         logger.warning(
             "run_dispatcher: authFailFast marker failed for execution {}: {}",
             execution_id, e,
@@ -3270,7 +3283,7 @@ async def _append_log(path: Path, payload: dict) -> None:
     """
     try:
         await asyncio.to_thread(_append_jsonl, path, payload)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "run_dispatcher: failed to write JSONL log line for {}: {}",
             payload.get("runId"), e,
@@ -3302,7 +3315,7 @@ def _write_result_evidence(
         (case_dir / "result.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "run_dispatcher: failed to write result.json for {}: {}",
             case_dir, e,
@@ -3326,7 +3339,7 @@ async def _store_single_case_outputs(
             await _config_json_merge(session, execution_id,
                                      {"outputs": outputs})
             await session.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "run_dispatcher: single-case outputs for {} failed: {}",
             execution_id, e)
@@ -3372,7 +3385,7 @@ async def _bump_counters(
                 )
                 await session.commit()
             return
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if attempt == 2:
                 logger.error(
                     "run_dispatcher: counter bump failed twice for execution {}: {}",
@@ -3488,7 +3501,7 @@ async def transition_execution(
             if notify and ex.status != STATUS_CANCELED and ex.owner_id:
                 await _notify_finished(ex, ex.status)
             return TransitionResult.MOVED
-    except Exception as e:  # noqa: BLE001 — 迁移失败不炸调用方(重试见 transition_with_retry)
+    except Exception as e:
         logger.warning(
             "run_dispatcher: transition_execution {} -> {} failed: {}",
             execution_id, final_status, e)
@@ -3530,7 +3543,7 @@ async def _finalize_execution(
         await transition_with_retry(
             db_factory, execution_id, status,
             backfill_started_at=_utcnow())
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("run_dispatcher: failed to update execution {}: {}", execution_id, e)
     # spec §9.1:执行终态化 → 活跃行状态出清(读侧此后走 JSONL 回放)。
     # DB 写失败也出清 —— fanout 已收尾,残留的"活跃"行状态会永久盖住
@@ -3577,7 +3590,8 @@ async def _failure_digest(db: AsyncSession, execution_id: int) -> "str | None":
     缓冲即终态的场景,摘要靠 finalize 先冲刷余量才取得到(防回归用例
     钉住该顺序)。
     """
-    from sqlalchemy import and_, or_, select as _select
+    from sqlalchemy import and_, or_
+    from sqlalchemy import select as _select
 
     from ..models.execution import ExecutionEvent as EE
 
@@ -3640,8 +3654,8 @@ async def _notify_finished(ex: Execution, final_status: str) -> None:
     scenario_id(小字弱化)—— name + id 一起给。name 首选执行快照列;
     存量行快照为空时查活场景行补,场景已删则回落 id。
     """
-    from . import notifications as notify_svc
     from ..core import db as db_module
+    from . import notifications as notify_svc
     try:
         async with db_module.SessionLocal() as s2:
             # P2-5(webhook 设计 v3 §5.6/D8):平台模式执行的 owner 是
@@ -3670,7 +3684,7 @@ async def _notify_finished(ex: Execution, final_status: str) -> None:
                     # 不影响通知本身;无日志执行回落现状文案)
                     try:
                         digest = await _failure_digest(s2, ex.id)
-                    except Exception as e:  # noqa: BLE001
+                    except Exception as e:
                         logger.warning(
                             "run_dispatcher: failure digest for {} failed: {}",
                             ex.id, e)
@@ -3687,7 +3701,7 @@ async def _notify_finished(ex: Execution, final_status: str) -> None:
                     link=f"/executions/{ex.id}"
                          + ("?rows=failed" if final_status == STATUS_FAILED else ""),
                 )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("run_dispatcher: notify execution {} failed: {}",
                        ex.id, e)
 
@@ -3811,7 +3825,7 @@ async def filter_injection_entries(
     }
     # §5 例外:两侧同为该查表的缺省形(`set[str]` 的「只认 $ 根」),等价性一眼可判
     # —— 未预计算该步 ⇒ 与 entry_issues 内部的缺省 universe 同一张表。
-    _universe_of = lambda si: universe_by_step.get(si, {"$"})   # noqa: E731
+    _universe_of = lambda si: universe_by_step.get(si, {"$"})
 
     skipped_while_degraded: list[str] = []
     dangling_ids: list[str] = []
@@ -3868,9 +3882,8 @@ def _append_jsonl(path: Path, payload: dict) -> None:
 # 单行场景/数据集查询收敛到各自 store 的 get_row(全后端唯一实现)。
 # (这组底部导入服务于已迁走的 _coerce_row_value 与
 # _find_dataset_by_id 之间,随块搬移而失联 —— 回插于此。)
-from .run_semantics import INTEGRATION, PIN, UNDECLARED, WORKING, invalid_reason, ref_category
-from .scenario_store import get_row, steps_from_payload, definition_from_payload
-from .scenario_store import _meta_from_row  # noqa: PLC2701 台账快照列(M2)
+from .run_semantics import INTEGRATION, PIN, ref_category
+from .scenario_store import definition_from_payload, get_row, steps_from_payload
 
 
 def _jsonl_path() -> Path:
@@ -3973,18 +3986,18 @@ async def run_retention_maintenance() -> dict[str, int]:
                            "webhook_delivered": 0, "webhook_failed": 0}
     try:
         out["case_dirs"] = await asyncio.to_thread(sweep_stale_case_dirs)
-    except Exception as e:  # noqa: BLE001 — 旁路:单项失败不阻断其余
+    except Exception as e:
         logger.warning("retention: case dir sweep failed: {}", e)
         out["case_dirs"] = -1
     try:
         out["run_journals"] = await asyncio.to_thread(sweep_stale_run_journals)
-    except Exception as e:  # noqa: BLE001 — 旁路
+    except Exception as e:
         logger.warning("retention: run journal sweep failed: {}", e)
         out["run_journals"] = -1
     try:
         async with _session_factory() as session:
             out["events"] = await execution_store.purge_expired_events(session)
-    except Exception as e:  # noqa: BLE001 — 旁路
+    except Exception as e:
         logger.warning("retention: event purge failed: {}", e)
         out["events"] = -1
     # P2-3(webhook 设计 v3 §5.2):投递行保留期 —— delivered 30 天 /
@@ -3993,7 +4006,7 @@ async def run_retention_maintenance() -> dict[str, int]:
         from .webhook_outbox import cleanup_retention
         (out["webhook_delivered"],
          out["webhook_failed"]) = await cleanup_retention(_session_factory)
-    except Exception as e:  # noqa: BLE001 — 旁路
+    except Exception as e:
         logger.warning("retention: webhook delivery sweep failed: {}", e)
         out["webhook_delivered"] = out["webhook_failed"] = -1
     if any(out.values()):
@@ -4020,40 +4033,105 @@ def _write_case_file(case_dir: Path, scenario_dict: dict[str, Any]) -> Path:
 async def _create_execution(
     db: AsyncSession,
     *,
-    scenario_id: str,
+    source_type: str,
+    source_id: str,
     owner_id: int,
+    principal_id: int,
     total_runs: int,
     config_json: dict,
     scenario_snapshot: dict | None = None,
     batch_id: str | None = None,
     scenario_name: str = "",
-    kind: str = "scenario",
+    source_revision: str | None = None,
     suite_id: int | None = None,
     plate_pins: dict | None = None,
     token_id: int | None = None,
     client_ref: str | None = None,
     callback_path_override: str | None = None,
     project_id: int | None = None,
+    subscription_id: int | None = None,
+    template_id: int | None = None,
+    template_revision: int | None = None,
+    exec_config_id: int | None = None,
+    exec_config_revision: int | None = None,
 ) -> Execution:
-    """Insert an Execution row(+ 拆表后的快照行)。
+    """Insert an Execution row(+ 拆表后的快照行)—— executions 的唯一
+    INSERT 入口(0073,计划切片 3A:单场景、批量、suite、ad_hoc 与后续
+    Integration 共用;库级约束之外,入口先守住同一组不变量)。
 
-    M2:scenario_snapshot 大 JSON 移入 execution_snapshots(1:1),
-    executions 主表只留台账轻列(scenario_name/owner_name 快照)。
-    重构方案 0014:kind = scenario(默认)/ suite_graph(编排执行,
-    scenario_id 写占位 suite-<id>);suite_id 供 21 页归并,无 FK
-    (执行台账归执行人,历史不随 Suite 删除消失)。
-    token_id(webhook v4 §7.1):令牌调用台账;JWT 调用恒 None。
+    * M2:source_snapshot 大 JSON 移入 execution_snapshots(1:1),
+      executions 主表只留台账轻列(scenario_name/owner_name 快照)。
+    * 0073 来源:``source_type``/``source_id`` 必填 —— scenario 挂场景
+      业务 id(与 scenario_id 同值,ck_execution_source 钉死)、suite 挂
+      Suite 数字主键、ad_hoc 挂本次 runId、integration_subscription 挂
+      订阅主键;只有 scenario 填 scenario_id,占位写入已退役。
+    * 0073 问责:``principal_id`` 必填 → principal_id_snapshot(用户发起
+      写本人、令牌发起写问责主体、订阅调度写当时 holder)。
+    * 0073 项目双快照:``project_id`` 给定即解析 project_uid_snapshot
+      (双键定位,3C);ad_hoc 无项目。
+    * suite_id 供 21 页归并,无 FK(台账不随 Suite 删除消失)。
+    * token_id(webhook v4 §7.1):令牌调用台账;JWT 调用恒 None。
+    * Integration 五列(订阅/模板/配置快照)只对 integration_subscription
+      来源生效,3B 接入后由认领事务传入;其余来源必须留空
+      (ck_execution_integration_columns)。
     """
+    from ..models.execution import (
+        SOURCE_ADHOC,
+        SOURCE_INTEGRATION,
+        SOURCE_SCENARIO,
+        SOURCE_SUITE,
+    )
+    if source_type not in (SOURCE_SCENARIO, SOURCE_SUITE,
+                           SOURCE_INTEGRATION, SOURCE_ADHOC):
+        raise ValueError(f"_create_execution: 未知 source_type: {source_type!r}")
+    if not source_id:
+        raise ValueError("_create_execution: source_id 必填(来源必填,无占位)")
+    scenario_id: str | None = None
+    if source_type == SOURCE_SCENARIO:
+        scenario_id = source_id
+        if project_id is None:
+            raise ValueError("_create_execution: scenario 来源必须有项目快照")
+    elif source_type == SOURCE_ADHOC:
+        if project_id is not None:
+            raise ValueError("_create_execution: ad_hoc 来源无项目归属")
+    elif source_type == SOURCE_SUITE:
+        if suite_id is None:
+            raise ValueError("_create_execution: suite 来源必须带 suite_id")
+    else:  # integration_subscription(3B 接入)
+        if subscription_id is None or template_id is None:
+            raise ValueError(
+                "_create_execution: integration_subscription 来源必须带"
+                " subscription_id 与 template_id")
+    # 项目双快照同拍解析(3C 双键定位的写入侧)
+    project_uid: str | None = None
+    if project_id is not None:
+        project_uid = (await db.execute(
+            select(Project.project_uid).where(Project.id == project_id)
+        )).scalar_one_or_none()
+        if project_uid is None:
+            raise ValueError(
+                f"_create_execution: project {project_id} 不存在,双快照"
+                "不可半截")
     owner_name = (await db.execute(
         select(User.display_name, User.username).where(User.id == owner_id)
     )).first()
     ex = Execution(
         scenario_id=scenario_id,
         scenario_name=scenario_name,
-        kind=kind,
+        source_type=source_type,
+        source_id=source_id,
+        source_revision=source_revision,
         suite_id=suite_id,
         owner_id=owner_id,
+        principal_id_snapshot=principal_id,
         owner_name=(owner_name[0] or owner_name[1]) if owner_name else "",
+        project_id_snapshot=project_id,
+        project_uid_snapshot=project_uid,
+        subscription_id=subscription_id,
+        template_id=template_id,
+        template_revision=template_revision,
+        exec_config_id=exec_config_id,
+        exec_config_revision=exec_config_revision,
         status=STATUS_QUEUED,
         total_runs=total_runs,
         passed=0,
@@ -4064,13 +4142,12 @@ async def _create_execution(
         token_id=token_id,
         client_ref=client_ref,
         callback_path_override=callback_path_override,
-        project_id=project_id,
     )
     db.add(ex)
     await db.flush()  # 拿 execution.id,快照行同事务写入
     if scenario_snapshot:
         db.add(ExecutionSnapshot(
-            execution_id=ex.id, snapshot=scenario_snapshot))
+            execution_id=ex.id, source_snapshot=scenario_snapshot))
     await db.commit()
     await db.refresh(ex)
     return ex

@@ -93,7 +93,7 @@ async def executions_summary(
     行级分布(耗时/失败原因)不落库,这里给不了(§0 纪律 3)。
 
     ``projectId`` = 项目维度聚合:
-    行集 = executions.project_id 快照列(全员发起,跨 owner);门 =
+    行集 = executions.project_id_snapshot 快照列(全员发起,跨 owner);门 =
     :func:`can_view_project` 统一谓词(项目成员 ∨ 公共项目 ∨ 私有
     属主 —— AC-05/AC-51 同源,Admin+ 无旁路,平台管理员不因平台
     角色看见他人私有/普通项目执行面),
@@ -109,7 +109,7 @@ async def executions_summary(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": "not_found",
                         "message": f"project not found: {project_id}"})
-        scope = Execution.project_id == project_id
+        scope = Execution.project_id_snapshot == project_id
     else:
         scope = Execution.owner_id == user.id
     since = utcnow() - timedelta(days=window_days)
@@ -166,7 +166,8 @@ async def executions_summary(
         failed += row.failed
         if row.started_at is not None and row.finished_at is not None:
             durations.append((row.finished_at - row.started_at).total_seconds())
-        if row.status == STATUS_FAILED:
+        if row.status == STATUS_FAILED and row.scenario_id is not None:
+            # 0073:非 scenario 来源 scenario_id 恒空,不进「按场景」统计
             failed_scenario_ids.add(row.scenario_id)
     streaks = await execution_store.consecutive_failure_streaks(
         session,
@@ -178,7 +179,8 @@ async def executions_summary(
     repeat_scenarios = {
         row.scenario_id
         for row in window_rows
-        if row.status == STATUS_FAILED and streaks.get(row.id, 0) >= 3
+        if (row.status == STATUS_FAILED and row.scenario_id is not None
+            and streaks.get(row.id, 0) >= 3)
     }
     denom = passed + failed
     return ExecutionSummaryOut(
@@ -280,7 +282,7 @@ async def list_executions(
         from ..models.project import ProjectMember
         base = select(Execution).where(or_(
             Execution.owner_id == user.id,
-            Execution.project_id.in_(
+            Execution.project_id_snapshot.in_(
                 _sel(ProjectMember.project_id).where(
                     ProjectMember.user_id == user.id))))
     # 项目过滤:叠加在可见性之上 —— 可见性含
@@ -291,7 +293,7 @@ async def list_executions(
         and not getattr(principal, "is_token", False)
         and token_id is None)
     if project_scoped:
-        base = base.where(Execution.project_id == project_id)
+        base = base.where(Execution.project_id_snapshot == project_id)
     if q:
         # G1 扩口径:快照名/活名都可命中(改名后旧名仍可搜到历史执行);
         # 活名子查询套可见性谓词(吃 trgm),与展示投影同口径。
@@ -315,7 +317,7 @@ async def list_executions(
         # (N3:形态集合单源 NON_SCENARIO_KINDS,新增形态只改一处)
         from ..models.execution import NON_SCENARIO_KINDS
         base = base.where(Execution.scenario_id == scenario_id,
-                          Execution.kind.notin_(NON_SCENARIO_KINDS))
+                          Execution.source_type.notin_(NON_SCENARIO_KINDS))
     if status_filter:
         if status_filter not in _KNOWN_STATUSES:
             raise HTTPException(
@@ -915,12 +917,12 @@ async def rerun_execution(
     底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。"""
     # 重构方案:不挂真实场景的执行不按 config 重放(否则会只重跑第一个
     # 场景)。判定拆两问(§3.2):守卫问「是否挂在真实场景上」
-    # (is_scenario_backed);409 的错误码与 Suite 链接是 suite_graph
-    # 专属 —— 后续新形态(如 adhoc 临时调用)入 NON_SCENARIO_KINDS
-    # 后走通用错误码,不吃 Suite 链接(带 suiteId: null 的链接是错页)。
-    _kind = getattr(ex, "kind", None)
-    if not is_scenario_backed(_kind):
-        if _kind == "suite_graph":
+    # (is_scenario_backed);409 的错误码与 Suite 链接是 suite 来源
+    # 专属 —— 其他非场景来源(ad_hoc 等)走通用错误码,不吃 Suite
+    # 链接(带 suiteId: null 的链接是错页)。
+    _source_type = ex.source_type
+    if not is_scenario_backed(_source_type):
+        if _source_type == "suite":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={

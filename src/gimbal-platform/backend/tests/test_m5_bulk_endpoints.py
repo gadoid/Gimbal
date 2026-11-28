@@ -4,16 +4,17 @@ impact-bulk 随 A-6 清理(2026-10-12)删除 —— useInterfaceChange 退役。
 """
 from __future__ import annotations
 
-from tests.helpers import ensure_fk_users, make_draft, register_and_login
+from tests.helpers import make_draft, register_and_login
+
+from .execution_seed import mk_execution
 
 
 async def _mk_execution(s, *, sid, owner_id, scheme_id=None, status_="done",
                         seq_hint=0):
     from datetime import datetime, timedelta, timezone
 
-    from app.models.execution import Execution
 
-    s.add(Execution(
+    s.add(mk_execution(
         scenario_id=sid, owner_id=owner_id, status=status_,
         total_runs=1, passed=1 if status_ == "done" else 0,
         failed=0 if status_ == "done" else 1,
@@ -138,12 +139,11 @@ async def test_signals_trend_pins(client):
         default_sid = next(x["schemeId"] for x in schemes if x["isDefault"])
         d = {"scenarioId": "sc-m5-pins", "dataSetIds": [],
              "schemeId": default_sid}
-        from app.models.execution import Execution
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id="sc-m5-pins", owner_id=uid, status="done",
             total_runs=1, passed=1, failed=0, config_json=d,
             plate_pins=None))                       # 旧执行:未钉
-        s.add(Execution(
+        s.add(mk_execution(
             scenario_id="sc-m5-pins", owner_id=uid, status="done",
             total_runs=1, passed=1, failed=0, config_json=d,
             plate_pins={"fin": "1.0#1"}))           # 新执行:钉定

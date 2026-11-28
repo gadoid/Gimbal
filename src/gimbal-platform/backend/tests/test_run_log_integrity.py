@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from .execution_seed import mk_execution
+
 if TYPE_CHECKING:
     from app.models.execution import Execution
 
@@ -18,13 +20,12 @@ async def _seed_execution(
 ) -> int:
     """Insert one Execution row; return its id."""
     from app.core import db as db_module
-    from app.models.execution import Execution
 
     async with db_module.SessionLocal() as session:
         from .helpers import ensure_fk_users
 
         await ensure_fk_users(session, owner_id)  # PG 强制 FK:owner 需垫
-        ex = Execution(
+        ex = mk_execution(
             scenario_id="sc-integrity",
             owner_id=owner_id,
             status=status,
@@ -143,10 +144,10 @@ async def test_finalize_no_drift_when_consistent(fresh_db):
 
 async def test_dispatch_rejects_when_shutting_down(client, monkeypatch):
     import sqlalchemy as sa
-
     from app.core import db as db_module
     from app.models.execution import Execution
     from app.services import run_dispatcher
+
     from tests.helpers import make_draft, register_and_login
 
     headers = await register_and_login(client)

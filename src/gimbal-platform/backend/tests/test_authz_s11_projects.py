@@ -7,10 +7,11 @@ S1.2 才做写面 132 处归类 —— 本文件不测项目写面端点(写闸�
 """
 from __future__ import annotations
 
-import pytest
 from httpx import AsyncClient
 
 from tests.helpers import make_draft, role_headers
+
+from .execution_seed import mk_execution
 
 
 async def _mk_project(name: str, *, members: dict[str, str]) -> int:
@@ -22,10 +23,9 @@ async def _mk_project(name: str, *, members: dict[str, str]) -> int:
 
 
 async def _uid(username: str) -> int:
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.user import User
+    from sqlalchemy import select as sa_select
 
     async with db_module.SessionLocal() as db:
         return (await db.execute(sa_select(User.id).where(
@@ -38,11 +38,10 @@ async def _move_scenario_to_project(sid: str, pid: int | None) -> None:
     from app.core import db as db_module
 
     async with db_module.SessionLocal() as db:
-        from sqlalchemy import select as sa_select
-        from sqlalchemy import text as sa_text
-
         from app.models.composer_run_scheme import ComposerRunScheme
         from app.models.composer_scenario import ComposerScenario
+        from sqlalchemy import select as sa_select
+        from sqlalchemy import text as sa_text
         row = (await db.execute(sa_select(ComposerScenario).where(
             ComposerScenario.scenario_id == sid))).scalar_one()
         target = pid
@@ -67,10 +66,9 @@ def sa_update_helper(model, sid: str, target: int):
 
 
 async def _scenario_row(sid: str):
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import select as sa_select
 
     async with db_module.SessionLocal() as db:
         return (await db.execute(sa_select(ComposerScenario).where(
@@ -167,12 +165,11 @@ class TestExecutionProjectVisibility:
 
     async def _mk_exec(self, *, owner: str, project_id: int | None) -> int:
         from app.core import db as db_module
-        from app.models.execution import Execution
 
         async with db_module.SessionLocal() as db:
-            ex = Execution(scenario_id="sc-s11-x",
-                           owner_id=await _uid(owner))
-            ex.project_id = project_id
+            ex = mk_execution(scenario_id="sc-s11-x",
+                              owner_id=await _uid(owner),
+                              project_id=project_id)
             db.add(ex)
             await db.commit()
             return ex.id
@@ -202,10 +199,9 @@ class TestExecutionProjectVisibility:
 
     async def test_removed_member_loses_execution_view(
             self, client: AsyncClient):
-        from sqlalchemy import delete as sa_delete
-
         from app.core import db as db_module
         from app.models.project import ProjectMember
+        from sqlalchemy import delete as sa_delete
 
         await role_headers(client, "s11_run2", role="user")
         await role_headers(client, "s11_memb2", role="user")
@@ -300,6 +296,7 @@ class TestShadowWrite:
         orig = await _scenario_row("sc-s11-sh")
         # UPC M2:原件留在属主默认私有空间(真实容器;旧「置空」断言退役)
         from app.core import db as _dbm
+
         from tests.helpers import default_space_id
 
         async with _dbm.SessionLocal() as _s:
@@ -392,8 +389,8 @@ class TestProjectWriteZone:
         pid = await _mk_project("s12-proj3", members={"s12_mem3": "member"})
         await _move_scenario_to_project("sc-s12-c", pid)
         from app.core import db as db_module
-        from sqlalchemy import select as sa_select
         from app.models.suite import Suite
+        from sqlalchemy import select as sa_select
 
         async with db_module.SessionLocal() as db:
             row = (await db.execute(sa_select(Suite).where(
@@ -548,8 +545,8 @@ class TestProjectWriteZone:
         pid = await _mk_project("s12-proj3", members={"s12_mem3": "member"})
         await _move_scenario_to_project("sc-s12-c", pid)
         from app.core import db as db_module
-        from sqlalchemy import select as sa_select
         from app.models.suite import Suite
+        from sqlalchemy import select as sa_select
 
         async with db_module.SessionLocal() as db:
             row = (await db.execute(sa_select(Suite).where(
@@ -624,12 +621,10 @@ class TestS13PublishSemantics:
         r = await client.post("/api/scenarios", headers=h,
                               json=make_draft("sc-s13-mg"))
         assert r.status_code in (200, 201), r.text
-        from sqlalchemy import select as sa_select
-
-        from app.models.composer_scenario import ComposerScenario
-        from sqlalchemy import text as sa_text
-
         from app.models.composer_run_scheme import ComposerRunScheme
+        from app.models.composer_scenario import ComposerScenario
+        from sqlalchemy import select as sa_select
+        from sqlalchemy import text as sa_text
         from sqlalchemy import update as sa_upd
 
         async with db_module.SessionLocal() as db:
@@ -670,9 +665,8 @@ class TestS13PublishSemantics:
     async def test_suite_deep_copy_members_point_to_public_copies(
             self, client):
         from app.core import db as db_module
-        from sqlalchemy import select as sa_select
-
         from app.models.suite import Suite, SuiteMember
+        from sqlalchemy import select as sa_select
 
         h = await role_headers(client, "s13_sp", role="user")
         await client.post("/api/scenarios", headers=h,
@@ -735,10 +729,9 @@ class TestPublicProjectMemberGuard:
     async def _public_project(self) -> int:
         """取 0040 迁移种子的公共项目(uq_projects_public_kind:全库至多
         一个公共项目,测试 schema 由迁移自动种子)。"""
-        from sqlalchemy import select as sa_select
-
         from app.core import db as db_module
         from app.models.project import Project
+        from sqlalchemy import select as sa_select
 
         async with db_module.SessionLocal() as db:
             return (await db.execute(sa_select(Project.id).where(
@@ -752,10 +745,9 @@ class TestPublicProjectMemberGuard:
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "project_kind_no_members"
         # 守卫先行:不存在的用户也到不了 member_invalid 校验
-        from sqlalchemy import select as sa_select
-
         from app.core import db as db_module
         from app.models.project import ProjectMember
+        from sqlalchemy import select as sa_select
 
         async with db_module.SessionLocal() as db:
             rows = (await db.execute(sa_select(ProjectMember).where(
@@ -778,12 +770,11 @@ async def test_public_member_row_physically_rejected(client: AsyncClient):
     (remove_member 对公共放行删行)随触发器落地失去前提:残留行物理上
     无法产生,不再需要补救通道。负向:直插被拒,公共项目成员行恒空。"""
     import pytest
-    from sqlalchemy import select as sa_select
-    from sqlalchemy.exc import IntegrityError
-
     from app.core import db as db_module
     from app.models.project import Project, ProjectMember
     from app.models.user import User
+    from sqlalchemy import select as sa_select
+    from sqlalchemy.exc import IntegrityError
 
     await role_headers(client, "s11_pubadm3", role="admin")
     async with db_module.SessionLocal() as db:

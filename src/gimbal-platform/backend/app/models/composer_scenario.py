@@ -18,6 +18,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Computed,
     ForeignKey,
     Index,
@@ -29,6 +30,7 @@ from sqlalchemy import (
     func,
     literal,
 )
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.db import Base
@@ -39,6 +41,31 @@ from ._types import JsonVar, UtcDateTime
 def _meta(*keys: str):
     """``payload->definition->meta-><keys...>`` 的字面量路径段。"""
     return (literal("definition"), literal("meta"), *(literal(k) for k in keys))
+
+
+# ── UPC M3 0073(切片 3A):场景内容版本 ────────────────────────────
+# 内容列物理上只有 payload 一个 —— payload、UI 及管理字段(orchestration
+# /meta)全部住在容器内,payload 变更即全部内容变更;生成列与时间戳不
+# 推进(不是独立可写面)。推进机制与 0071/0072 的 revision 同款:行级
+# 触发器加一,覆盖 ORM/原生 SQL/导入与复制的全部写点,UPDATE 语句不
+# 自行写 revision。
+SCENARIO_CONTENT_COLUMNS: tuple[str, ...] = ("payload",)
+
+SCENARIO_REVISION_DDL: tuple[str, ...] = (
+    ("CREATE OR REPLACE FUNCTION scenario_advance_revision() "
+    "RETURNS trigger AS $fn$ "
+    "BEGIN "
+    "IF to_jsonb(NEW)->'payload' IS DISTINCT FROM to_jsonb(OLD)->'payload' THEN "
+    "NEW.revision := COALESCE(OLD.revision, 0) + 1; "
+    "END IF; "
+    "RETURN NEW; "
+    "END; $fn$ LANGUAGE plpgsql"),
+    ("DROP TRIGGER IF EXISTS trg_composer_scenarios_revision "
+    "ON composer_scenarios"),
+    ("CREATE TRIGGER trg_composer_scenarios_revision "
+    "BEFORE UPDATE ON composer_scenarios "
+    "FOR EACH ROW EXECUTE FUNCTION scenario_advance_revision()"),
+)
 
 
 class ComposerScenario(Base):
@@ -103,6 +130,10 @@ class ComposerScenario(Base):
     # source of truth for meta/steps/config/resource.  列表侧的 meta 投影
     # 由下方生成列自算(源存果算,DB 物化,应用不可写)。
     payload: Mapped[dict] = mapped_column(JsonVar, default=dict)
+    # 内容版本(0073):payload 变更时触发器加一,UPDATE 语句不自行写;
+    # 执行行的 source_revision(scenario 形态)取它。
+    revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=sa_text("0"))
 
     # ── 查询投影:STORED 生成列(§2.2;表达式按方言渲染)───────────────
     # 落库 meta 恒为归一后形态(scenario_store.create/update 写回校验后

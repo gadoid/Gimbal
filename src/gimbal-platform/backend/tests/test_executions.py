@@ -13,6 +13,7 @@ from __future__ import annotations
 from httpx import AsyncClient
 from sqlalchemy import select
 
+from .execution_seed import mk_execution
 from .helpers import register_and_login
 
 
@@ -30,13 +31,13 @@ async def _insert_execution(
 ) -> int:
     """Insert an Execution for alice."""
     from app.core.db import SessionLocal
-    from app.models import Execution, User
+    from app.models import User
 
     async with SessionLocal() as s:
         alice = (
             await s.execute(select(User).where(User.username == "alice"))
         ).scalar_one()
-        ex = Execution(
+        ex = mk_execution(
             scenario_id=scenario_id,
             owner_id=alice.id,
             status=status,
@@ -187,9 +188,9 @@ class TestExecutionVisibilityOwnerOnly:
             f"/api/executions/{eid}", headers=alice)).status_code == 200
 
     async def test_admin_batch_summary_of_others_is_404(self, client):
-        from tests.helpers import role_headers
-
         from app.core.db import SessionLocal
+
+        from tests.helpers import role_headers
 
         await _login_alice(client)  # _insert_execution 依赖 alice 在场
         await _insert_execution(status="done")
@@ -209,13 +210,12 @@ class TestExecutionVisibilityOwnerOnly:
         from tests.helpers import role_headers
 
         await _login_alice(client)  # 占掉首注
-        from sqlalchemy import select as _sel
-
-        from app.models import User
-        from .inbound_fixtures import mk_token
-
         # alice 的个人令牌(属主本人可按它过滤;admin 不行)
         from app.core.db import SessionLocal
+        from app.models import User
+        from sqlalchemy import select as _sel
+
+        from .inbound_fixtures import mk_token
 
         async with SessionLocal() as s:
             alice_id = (await s.execute(_sel(User.id).where(

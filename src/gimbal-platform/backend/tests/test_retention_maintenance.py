@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.models import Execution
 from app.models.execution import ExecutionEvent, ExecutionEventEvidence
 from app.services import execution_store, run_dispatcher
+from .execution_seed import mk_execution
 
 
 def _event(seq: int) -> dict:
@@ -36,11 +37,11 @@ async def db(fresh_db):
 async def test_purge_in_batches_until_done(db, monkeypatch):
     monkeypatch.setattr(settings, "EXEC_EVENTS_RETENTION_DAYS", 14)
     old_at = datetime.now(timezone.utc) - timedelta(days=30)
-    olds = [Execution(scenario_id=f"sc-old-{i}", owner_name="t",
+    olds = [mk_execution(scenario_id=f"sc-old-{i}", owner_name="t",
                       finished_at=old_at) for i in range(5)]
-    fresh = Execution(scenario_id="sc-fresh", owner_name="t",
+    fresh = mk_execution(scenario_id="sc-fresh", owner_name="t",
                       finished_at=datetime.now(timezone.utc))
-    running = Execution(scenario_id="sc-running", owner_name="t",
+    running = mk_execution(scenario_id="sc-running", owner_name="t",
                         finished_at=None)
     db.add_all([*olds, fresh, running])
     await db.commit()

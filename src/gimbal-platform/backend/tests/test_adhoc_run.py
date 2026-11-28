@@ -53,6 +53,7 @@ from .test_access_tokens import (
 )
 from ._fanout_stub import _capture_fanout
 from . import test_scenario_composer_plate_integration as _plate_it
+from .execution_seed import mk_execution
 
 PlateMock = _plate_it.PlateMock
 # pytest 按对象上的 fixture 标记注册(名称仍为 plate_mock);走模块属性
@@ -198,7 +199,7 @@ async def _execution(ex_id: int) -> Execution:
 
 async def _snapshot(ex_id: int) -> dict:
     async with db_module.SessionLocal() as s:
-        return (await s.execute(sa.select(ExecutionSnapshot.snapshot).where(
+        return (await s.execute(sa.select(ExecutionSnapshot.source_snapshot).where(
             ExecutionSnapshot.execution_id == ex_id))).scalar_one()
 
 
@@ -495,8 +496,11 @@ class TestExecution:
         assert r.json()["identityMode"] == "personal"
 
         ex = await _execution(ex_id)
-        assert ex.kind == "adhoc"
-        assert ex.scenario_id == f"adhoc-{run_id}"
+        assert ex.source_type == "ad_hoc"
+        # 0073:ad_hoc 执行行 scenario_id 恒空(占位写入退役,来源记
+        # source_id = runId)
+        assert ex.scenario_id is None
+        assert ex.source_id == run_id
         assert ex.scenario_name == f"临时调用 · {SVC} · {EP}"
         assert ex.token_id is not None
         assert (ex.config_json or {}).get("token", {}).get("kind") == "personal"
@@ -536,7 +540,8 @@ class TestExecution:
         assert len(rows) == 1
         body = body_of(rows[0])
         assert body["event"] == "execution.finished"
-        assert body["kind"] == "adhoc"
+        # 回调契约字段名保留 kind(外部契约稳定),值随 0073 换新词
+        assert body["kind"] == "ad_hoc"
         assert body["scenarioId"] is None
         assert body["clientRef"] == "agent-1"
         assert body["status"] == "done"
@@ -583,7 +588,7 @@ class TestExecution:
         h = await _register(client, "ad_owner")
         uid = await _user_id("ad_owner")
         async with db_module.SessionLocal() as s:
-            ex = Execution(scenario_id="adhoc-run-x", scenario_name="临时调用",
+            ex = mk_execution(scenario_id="adhoc-run-x", scenario_name="临时调用",
                            owner_id=uid, owner_name="ad_owner", status="done",
                            total_runs=1, kind="adhoc",
                            config_json={"runId": "run-x",
@@ -644,7 +649,10 @@ class TestDispatchSplitEquivalence:
             resp = await rd.dispatch_target(
                 db, uid, RunRequest(scenarioId="sc-eq", clientRef="b"),
                 RunTarget(scenario_id=scen.scenario_id,
-                          payload=scen.payload or {}, kind="scenario"))
+                          payload=scen.payload or {},
+                          source_type="scenario",
+                          source_revision=str(
+                              int(getattr(scen, "revision", 0) or 0))))
         await _wait(lambda: len(cap) == 2)
         ex2 = resp.execution_id
 
@@ -662,8 +670,8 @@ class TestDispatchSplitEquivalence:
         c1 = {k: v for k, v in e1.config_json.items() if k not in volatile_cfg}
         c2 = {k: v for k, v in e2.config_json.items() if k not in volatile_cfg}
         assert c1 == c2
-        assert (e1.kind, e1.scenario_id) == (e2.kind, e2.scenario_id) == (
-            "scenario", "sc-eq")
+        assert (e1.source_type, e1.scenario_id) == (
+            e2.source_type, e2.scenario_id) == ("scenario", "sc-eq")
         assert await _snapshot(ex1) == await _snapshot(ex2)
         # 键集与缺省值钉住(拆段不得增删配方键;counterDrift 是终态时
         # 对账标记,由 _capture_fanout 桩直接置终态引出,与派发无关)

@@ -7,14 +7,16 @@ delta + 响应字段。
 from __future__ import annotations
 
 from app.core import db as db_module
+
 from tests.helpers import register_and_login
+
+from .execution_seed import mk_execution
 
 
 async def _seed_exec(owner_id: int) -> int:
-    from app.models.execution import Execution
 
     async with db_module.SessionLocal() as s:
-        ex = Execution(scenario_id="sc-skip", owner_id=owner_id, status="done",
+        ex = mk_execution(scenario_id="sc-skip", owner_id=owner_id, status="done",
                        total_runs=3, passed=2, failed=1, config_json={})
         s.add(ex)
         await s.commit()
@@ -23,10 +25,9 @@ async def _seed_exec(owner_id: int) -> int:
 
 async def test_bump_counters_records_skipped(client):
     """_bump_counters 的 skipped delta 落库并可累加。"""
-    from sqlalchemy import select
-
     from app.models.execution import Execution
     from app.services.run_dispatcher import _bump_counters
+    from sqlalchemy import select
 
     await register_and_login(client, "skip1", "pw123456")
     eid = await _seed_exec(1)

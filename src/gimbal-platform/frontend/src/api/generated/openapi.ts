@@ -678,14 +678,14 @@ export interface ExecutionListItemOut {
   finished_at: unknown | null
   has_scenario_snapshot?: boolean
   id: number
-  kind?: unknown
   m2_hash?: unknown | null
   passed: number
   plate_pins?: Record<string, unknown> | null
   scenario_deleted?: boolean
   scenario_display_name?: unknown
-  scenario_id: unknown
+  scenario_id: unknown | null
   skipped?: number
+  source_type?: unknown
   started_at: unknown | null
   status: unknown
   suite_id?: number | null
@@ -723,15 +723,16 @@ export interface ExecutionOut {
   has_scenario_snapshot?: boolean
   id: number
   identity_mode?: unknown | null
-  kind?: unknown
   m2_hash?: unknown | null
   ownerName?: unknown | null
   passed: number
   plate_pins?: Record<string, unknown> | null
   scenario_deleted?: boolean
   scenario_display_name?: unknown
-  scenario_id: unknown
+  scenario_id: unknown | null
   skipped?: number
+  source_revision?: unknown | null
+  source_type?: unknown
   started_at: unknown | null
   status: unknown
   suite_id?: number | null

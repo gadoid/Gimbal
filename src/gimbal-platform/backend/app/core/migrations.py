@@ -91,6 +91,14 @@ def ensure_schema_sync(async_url: str) -> None:
                 from ..models.exec_config import EXEC_CONFIG_REVISION_DDL
                 for stmt in EXEC_CONFIG_REVISION_DDL:
                     conn.execute(_sa_text(stmt))
+                # 0073:执行行 once-written 触发器 + 场景内容版本触发器
+                # (约束族随 __table_args__ 建,触发器在此同单源补挂)
+                from ..models.composer_scenario import SCENARIO_REVISION_DDL
+                from ..models.execution import EXECUTION_ONCE_WRITTEN_DDL
+                for stmt in SCENARIO_REVISION_DDL:
+                    conn.execute(_sa_text(stmt))
+                for stmt in EXECUTION_ONCE_WRITTEN_DDL:
+                    conn.execute(_sa_text(stmt))
             command.stamp(cfg, "head")
             return
 

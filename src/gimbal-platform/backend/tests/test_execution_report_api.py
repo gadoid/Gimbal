@@ -9,12 +9,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
-from app.models.execution import Execution, ExecutionEvent, ExecutionRow
+from app.models.execution import ExecutionEvent, ExecutionRow
 from app.models.user import User
 from app.services import execution_store
+
 from tests.helpers import register_and_login
+
+from .execution_seed import mk_execution
 
 
 def _step_end(seq, *, row_seq=0, step_id="step-000", status="passed",
@@ -47,7 +49,7 @@ async def _me(username: str) -> int:
 
 async def _seed(owner_id: int, *, status="failed", batch_id=None) -> int:
     async with db_module.SessionLocal() as s:
-        ex = Execution(scenario_id="sc-r", scenario_name="报告场景",
+        ex = mk_execution(scenario_id="sc-r", scenario_name="报告场景",
                        owner_id=owner_id, owner_name="t", status=status,
                        total_runs=2, passed=1, failed=1, batch_id=batch_id,
                        started_at=datetime.now(timezone.utc) - timedelta(seconds=3),
@@ -117,7 +119,7 @@ class TestReport:
     async def test_report_without_steps(self, client):
         headers = await register_and_login(client)
         async with db_module.SessionLocal() as s:
-            ex = Execution(scenario_id="sc-old", owner_id=await _me("alice"),
+            ex = mk_execution(scenario_id="sc-old", owner_id=await _me("alice"),
                            owner_name="t", status="passed")
             s.add(ex)
             await s.commit()

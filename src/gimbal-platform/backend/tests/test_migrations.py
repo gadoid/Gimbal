@@ -385,6 +385,60 @@ def _create_retired_tables(eng) -> None:
                 "ON DELETE CASCADE")
 
 
+def _to_0072_execution_shape(eng) -> None:
+    """时代造形(0073 前执行面):executions/快照表/两张新表/场景版本列/
+    凭证版本列回 0072 时代形态 —— fresh 链 baseline 按当前模型建出终态,
+    不回退则 0073 的改名/清空/建约束增量全部被守卫空转(假绿)。仅测试
+    造形用 —— 产品面空库语义不变。"""
+    with eng.begin() as conn:
+        conn.exec_driver_sql(
+            "DROP TRIGGER IF EXISTS trg_execution_once_written ON executions")
+        conn.exec_driver_sql(
+            "DROP TRIGGER IF EXISTS trg_composer_scenarios_revision "
+            "ON composer_scenarios")
+        for ck in ("ck_execution_source", "ck_execution_project_snapshot",
+                   "ck_execution_source_revision",
+                   "ck_execution_integration_columns",
+                   "ck_execution_dispatch_state",
+                   "ck_execution_dispatch_reason", "ck_execution_accepted",
+                   "ck_execution_signing_status"):
+            conn.exec_driver_sql(
+                f"ALTER TABLE executions DROP CONSTRAINT IF EXISTS {ck}")
+        conn.exec_driver_sql(
+            "ALTER TABLE executions RENAME COLUMN source_type TO kind")
+        conn.exec_driver_sql(
+            "ALTER TABLE executions RENAME COLUMN project_id_snapshot "
+            "TO project_id")
+        conn.exec_driver_sql(
+            "DROP INDEX IF EXISTS ix_executions_project_id_snapshot")
+        for col in ("source_id", "source_revision", "principal_id_snapshot",
+                    "project_uid_snapshot", "subscription_id", "template_id",
+                    "template_revision", "exec_config_id",
+                    "exec_config_revision", "dispatch_state", "launch_id",
+                    "executor_instance_id", "executor_instance_epoch",
+                    "executor_run_id", "accepted_at", "dispatch_reason"):
+            conn.exec_driver_sql(
+                f"ALTER TABLE executions DROP COLUMN IF EXISTS {col} CASCADE")
+        conn.exec_driver_sql(
+            "ALTER TABLE executions ALTER COLUMN scenario_id SET NOT NULL")
+        conn.exec_driver_sql(
+            "ALTER TABLE execution_snapshots RENAME COLUMN source_snapshot "
+            "TO snapshot")
+        conn.exec_driver_sql(
+            "ALTER TABLE execution_snapshots DROP COLUMN IF EXISTS "
+            "execution_context_snapshot")
+        # 0073 新表(future-table 先例:同 integration_subscriptions)
+        conn.exec_driver_sql(
+            "DROP TABLE IF EXISTS integration_cancellation_outbox CASCADE")
+        conn.exec_driver_sql("DROP TABLE IF EXISTS executor_instances CASCADE")
+        conn.exec_driver_sql(
+            "ALTER TABLE composer_scenarios DROP COLUMN IF EXISTS revision"
+            " CASCADE")
+        conn.exec_driver_sql(
+            "ALTER TABLE auth_accounts DROP COLUMN IF EXISTS "
+            "credential_version CASCADE")
+
+
 def _upgrade_to(sync_url: str, rev: str) -> None:
     """空 schema → baseline → 时代造形 → 续升 ``rev``。
 
@@ -951,9 +1005,12 @@ def _to_0039_shape(eng) -> None:
                 f"ALTER TABLE composer_run_schemes DROP COLUMN IF EXISTS"
                 f" {col} CASCADE")
         for t in ("composer_scenarios", "suites", "integration_tasks",
-                  "report_definitions", "executions"):
+                  "report_definitions"):
             conn.exec_driver_sql(
                 f"ALTER TABLE {t} DROP COLUMN project_id CASCADE")
+        # executions 不参与:0073 起 project_id 改名 project_id_snapshot 且
+        # 模型形状固定 —— 0040 的执行列动作在 fresh 腿守卫空转,断言随列
+        # 名改读快照列(见 test_0040)。
         # 0039 形态:run_schemes 挂旧单列 scenario FK(复合边已随列退场)
         conn.exec_driver_sql(
             "ALTER TABLE composer_run_schemes ADD CONSTRAINT"
@@ -1067,8 +1124,16 @@ def test_0040_project_zone():
                         "        'status', '{}'::jsonb, '{}'::jsonb, "
                         "        'idle')"
                     ).bindparams(n=_n, o=_o, t=_t, h=other.id))
-                # 存量执行:project_id 不回填(可见性保持仅发起人)
-                s.add(Execution(scenario_id="sc-pub",
+                # 存量执行:project_id 不回填(可见性保持仅发起人)。
+                # 0073:种子走当前模型(来源/问责快照必填);projectless
+                # 场景执行是 0040 时代语义,先摘 ck_execution_project_
+                # snapshot 时代松绑(临时 schema 随测试销毁)
+                s.execute(text(
+                    "ALTER TABLE executions DROP CONSTRAINT IF EXISTS "
+                    "ck_execution_project_snapshot"))
+                s.add(Execution(scenario_id="sc-pub", source_id="sc-pub",
+                                source_type="scenario",
+                                principal_id_snapshot=author.id,
                                 owner_id=author.id))
                 s.commit()
                 plat_id, author_id = plat.id, author.id
@@ -1111,8 +1176,11 @@ def test_0040_project_zone():
                     "SELECT count(*) FROM project_members")).scalar() == 0
                 # ② 加列(对象表 + 执行快照)
                 for t in ("composer_scenarios", "suites", "integration_tasks",
-                          "report_definitions", "executions"):
+                          "report_definitions"):
                     assert "project_id" in _cols(c, t), t
+                # 0073:执行侧改读快照列(fresh 腿 0040 对 executions 守卫
+                # 空转,列自模型带来)
+                assert "project_id_snapshot" in _cols(c, "executions")
                 assert "is_platform_template" in _cols(c, "integration_tasks")
                 # ③ 公开内容迁入公共项目;私有不动;无主公共定义照迁
                 assert c.execute(text(
@@ -1143,10 +1211,10 @@ def test_0040_project_zone():
                     "SELECT count(*) FROM integration_tasks "
                     "WHERE template_id IS NOT NULL "
                     "AND project_id IS NOT NULL")).scalar() == 0
-                # executions 不回填
+                # executions 不回填(0073:改读快照列,0040 不触碰它)
                 assert c.execute(text(
                     "SELECT count(*) FROM executions "
-                    "WHERE project_id IS NOT NULL")).scalar() == 0
+                    "WHERE project_id_snapshot IS NOT NULL")).scalar() == 0
                 # ④ 平台模板标记:仅 live 平台属主行;个人公共模板不标
                 assert c.execute(text(
                     "SELECT is_platform_template FROM integration_tasks "
@@ -2462,3 +2530,183 @@ def test_0066_fresh_chain_noop():
                 assert _payload_udt(c) == "jsonb"
         finally:
             eng.dispose()
+
+
+def _seed_0072_legacy_execution_rows(c) -> None:
+    """0072 时代存量数据(直写,免 ORM 模型口径):用户/项目/场景/凭证/
+    两形态执行 + 五张从属表 + 投递引用。"""
+    from sqlalchemy import text as _text
+    c.execute(_text(
+        "INSERT INTO users (username, display_name, password_hash,"
+        " role, is_active, is_system) VALUES ('legacy_u', '旧用户', 'x',"
+        " 'user', true, false)"))
+    c.execute(_text(
+        "INSERT INTO projects (project_uid, name, kind, owner_id,"
+        " is_default, status)"
+        " SELECT gen_random_uuid(), '旧私有空间', 'private', id, true,"
+        " 'active' FROM users WHERE username = 'legacy_u'"))
+    c.execute(_text(
+        "INSERT INTO projects (project_uid, name, kind, status)"
+        " VALUES (gen_random_uuid(), '旧项目', 'normal', 'active')"))
+    c.execute(_text(
+        "INSERT INTO project_members (project_id, user_id, role)"
+        " SELECT p.id, u.id, 'admin' FROM projects p, users u"
+        " WHERE p.name = '旧项目' AND u.username = 'legacy_u'"))
+    c.execute(_text(
+        "INSERT INTO composer_scenarios (scenario_id, owner_name,"
+        " owner_id, project_id, payload, created_at, updated_at)"
+        " SELECT 'sc-legacy', '旧用户', u.id,"
+        " (SELECT id FROM projects WHERE name = '旧项目'), '{}'::jsonb,"
+        " now(), now() FROM users u WHERE u.username = 'legacy_u'"))
+    c.execute(_text(
+        "INSERT INTO environments (name, description, is_default,"
+        " created_at, updated_at)"
+        " VALUES ('旧环境', '', true, now(), now())"))
+    c.execute(_text(
+        "INSERT INTO auth_accounts (owner_id, system, env_id,"
+        " username, password_enc) SELECT u.id, 'svc',"
+        " (SELECT id FROM environments), 'u', 'x'"
+        " FROM users u WHERE u.username = 'legacy_u'"))
+    c.execute(_text(
+        "INSERT INTO executions (scenario_id, scenario_name, kind,"
+        " owner_id, owner_name, project_id, status, total_runs,"
+        " passed, failed, skipped, config_json)"
+        " SELECT 'sc-legacy', '旧执行', 'scenario', u.id, '旧用户',"
+        " (SELECT id FROM projects WHERE name = '旧项目'),"
+        " 'running', 1, 0, 0, 0, '{}'::jsonb"
+        " FROM users u WHERE u.username = 'legacy_u'"))
+    c.execute(_text(
+        "INSERT INTO executions (scenario_id, scenario_name, kind,"
+        " suite_id, owner_id, owner_name, project_id, status,"
+        " total_runs, passed, failed, skipped, config_json)"
+        " SELECT 'suite-9', '旧编排', 'suite_graph', 9, u.id,"
+        " '旧用户', (SELECT id FROM projects WHERE name = '旧项目'),"
+        " 'done', 2, 2, 0, 0, '{}'::jsonb"
+        " FROM users u WHERE u.username = 'legacy_u'"))
+    c.execute(_text(
+        "INSERT INTO execution_rows (execution_id, seq, unit_id, branch,"
+        " attempts, row_index, rep, status, case_dir)"
+        " SELECT id, 1, 'u', 'main', 1, 0, 0, 'passed', ''"
+        " FROM executions"))
+    c.execute(_text(
+        "INSERT INTO execution_events (execution_id, seq, ts, kind, payload)"
+        " SELECT id, 1, now(), 'event', '{}'::jsonb FROM executions"))
+    c.execute(_text(
+        "INSERT INTO execution_event_evidence (execution_id, seq, evidence)"
+        " SELECT id, 1, '{}'::jsonb FROM executions"))
+    c.execute(_text(
+        "INSERT INTO execution_snapshots (execution_id, snapshot)"
+        " SELECT id, '{}'::jsonb FROM executions"))
+    c.execute(_text(
+        "INSERT INTO execution_jobs (execution_id, status, kind, payload,"
+        " attempts, cancel_requested)"
+        " SELECT id, 'queued', 'cases', '{}'::jsonb, 0, false"
+        " FROM executions"))
+    c.execute(_text(
+        "INSERT INTO webhook_deliveries (token_id, token_name, event_type,"
+        " execution_id, url, body, status, attempts)"
+        " SELECT NULL, 't', 'execution.finished', id, 'http://x', '{}',"
+        " 'delivered', 0 FROM executions WHERE kind = 'scenario'"))
+
+
+def test_0073_execution_platform_upgrade():
+    """切片 3A(0073)升级腿:存量执行及从属行清空、kind/project_id 改名、
+    约束族 + once-written 触发器就位、新表/版本列落地、场景来源行不满足
+    未决谓词。fresh 双路径一致性由全量链腿与模型 create_all 钉住。"""
+    from alembic import command as _command
+    from sqlalchemy import create_engine as _create_engine
+    from sqlalchemy import inspect as _inspect
+    from sqlalchemy import text as _text
+
+    with temp_schema() as (_schema, sync_url):
+        _upgrade_to(sync_url, "0072_exec_config_revision")
+        _eng = _create_engine(sync_url)
+        try:
+            _to_0072_execution_shape(_eng)
+            with _eng.begin() as c:
+                _seed_0072_legacy_execution_rows(c)
+        finally:
+            _eng.dispose()
+        # 0073 真实执行
+        _command.upgrade(_cfg(sync_url), "head")
+
+        _eng = _create_engine(sync_url)
+        try:
+            insp = _inspect(_eng)
+            with _eng.connect() as c:
+                # ① 存量执行及从属行清空;投递引用按既有 FK 置空
+                for t in ("executions", "execution_rows", "execution_events",
+                          "execution_event_evidence",
+                          "execution_snapshots", "execution_jobs"):
+                    assert c.execute(_text(
+                        f"SELECT count(*) FROM {t}")).scalar_one() == 0, t
+                assert c.execute(_text(
+                    "SELECT count(*) FROM webhook_deliveries"
+                    " WHERE execution_id IS NOT NULL")).scalar_one() == 0
+                # ② 改名落位 + 可空化
+                cols = {r["name"] for r in insp.get_columns("executions")}
+                assert "source_type" in cols and "kind" not in cols
+                assert "project_id_snapshot" in cols
+                assert "project_id" not in cols
+                scn = {r["name"]: r for r in insp.get_columns("executions")}
+                assert scn["scenario_id"]["nullable"] is True
+                snap = {r["name"] for r in insp.get_columns(
+                    "execution_snapshots")}
+                assert "source_snapshot" in snap and "snapshot" not in snap
+                # ③ 约束族 + 新表
+                cks = {r["name"] for r in insp.get_check_constraints(
+                    "executions")}
+                assert {"ck_execution_source",
+                        "ck_execution_project_snapshot",
+                        "ck_execution_source_revision",
+                        "ck_execution_integration_columns",
+                        "ck_execution_dispatch_state",
+                        "ck_execution_dispatch_reason",
+                        "ck_execution_accepted",
+                        "ck_execution_signing_status"} <= cks
+                assert insp.has_table("executor_instances")
+                assert insp.has_table("integration_cancellation_outbox")
+                # ④ 版本/凭证列回填
+                assert c.execute(_text(
+                    "SELECT count(*) FROM composer_scenarios"
+                    " WHERE revision = 0")).scalar_one() == 1
+                assert c.execute(_text(
+                    "SELECT count(*) FROM auth_accounts"
+                    " WHERE credential_version = 0")).scalar_one() == 1
+                # ⑤ 场景触发器在升级后的库上推进
+                c.execute(_text(
+                    # 注:存量 payload 为 '{}',多级缺失路径 jsonb_set
+                    # 不建中间层 —— 用单级键验内容变更即可
+                    "UPDATE composer_scenarios SET payload ="
+                    " jsonb_set(payload, '{t}', to_jsonb('改名'::text))"))
+                assert c.execute(_text(
+                    "SELECT revision FROM composer_scenarios")
+                    ).scalar_one() == 1
+                # ⑥ scenario 来源的 running 行不满足未决谓词、launch_id 恒空
+                pu = c.execute(_text(
+                    "SELECT project_uid FROM projects"
+                    " WHERE name = '旧项目'")).scalar_one()
+                c.execute(_text(
+                    "INSERT INTO executions (source_type, source_id,"
+                    " scenario_id, principal_id_snapshot, project_id_snapshot,"
+                    " project_uid_snapshot, source_revision, status,"
+                    " total_runs, passed, failed, skipped, config_json,"
+                    " scenario_name, owner_name)"
+                    " VALUES ('scenario','sc-legacy','sc-legacy',1,1,:pu,"
+                    "'1','running',1,0,0,0,'{}'::jsonb,'新','新')"),
+                    {"pu": pu})
+                row = c.execute(_text(
+                    "SELECT dispatch_state, launch_id,"
+                    " (dispatch_state = 'unknown' OR"
+                    "  (dispatch_state = 'pending' AND"
+                    "   launch_id IS NOT NULL)) FROM executions")).one()
+                assert row == ("pending", None, False)
+                # ⑦ once-written 触发器在升级后的库上执法
+                import pytest as _pytest
+                from sqlalchemy.exc import IntegrityError as _IE
+                with _pytest.raises(_IE):
+                    c.execute(_text(
+                        "UPDATE executions SET principal_id_snapshot = 999"))
+                c.rollback()
+        finally:
+            _eng.dispose()

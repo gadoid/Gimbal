@@ -151,7 +151,7 @@ async def test_suite_orchestration_real_engine_e2e(
 
     ex = await _wait_final(eid)
     assert ex.status == "done", ex.status
-    assert ex.kind == "suite_graph"
+    assert ex.source_type == "suite"
     assert ex.passed == 2 and ex.failed == 0, (ex.passed, ex.failed)
     assert ex.config_json.get("chain") == "server"
     assert ex.config_json.get("mode") == "chain"

@@ -3,14 +3,16 @@ from __future__ import annotations
 
 from app.core import db as db_module
 from app.models.execution import ExecutionRow
+
 from tests.helpers import register_and_login
+
+from .execution_seed import mk_execution
 
 
 async def _seed_exec(owner_id: int) -> int:
-    from app.models.execution import Execution
 
     async with db_module.SessionLocal() as s:
-        ex = Execution(scenario_id="sc-m6", owner_id=owner_id, status="done",
+        ex = mk_execution(scenario_id="sc-m6", owner_id=owner_id, status="done",
                        total_runs=3, passed=2, failed=1, config_json={})
         s.add(ex)
         await s.commit()
@@ -103,9 +105,8 @@ async def test_persist_row_terminal_writes_db(client):
 async def test_row_run_error_roundtrip(client):
     """B3:行级失败原因入库 —— 直调终态落库 helper,failed 行带原因、
     passed 行 None;行页响应键 runError。"""
-    from sqlalchemy import select
-
     from app.services.run_dispatcher import RowState, _persist_row_terminal
+    from sqlalchemy import select
 
     h = await register_and_login(client, "b3rows", "pw123456")
     eid = await _seed_exec(1)

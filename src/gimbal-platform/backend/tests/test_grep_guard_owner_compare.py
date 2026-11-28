@@ -56,7 +56,9 @@ _ALLOWLIST: dict[str, int] = {
     # 旧 tt_counts 续行 .where(AuthAccount.owner_id == user.id) 同步换形删除
     'routers/auth_sessions.py:pool_clause = AuthAccount.owner_id == user.id': 1,
     'routers/auth_sessions.py:pool_clause = or_(AuthAccount.owner_id == user.id,': 1,
-    'routers/auth_sessions.py:AuthAccount.owner_id == user.id,': 3,
+    # 0073:auth_sessions 的置默认/清除并轨 services/credential_store
+    'routers/auth_sessions.py:AuthAccount.owner_id == user.id,': 1,
+    'services/credential_store.py:AuthAccount.owner_id == account.owner_id': 1,
     'routers/auth_sessions.py:if a is None or a.owner_id != owner_id:': 1,
     'routers/constants.py:base = select(ConstantEntry).where(ConstantEntry.owner_id == user.id)': 1,
     'routers/constants.py:if entry is None or entry.owner_id != owner_id:': 1,

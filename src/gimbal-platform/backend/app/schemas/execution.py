@@ -10,7 +10,8 @@ class ExecutionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    scenario_id: str
+    # 0073:只有 scenario 来源非空(其余来源恒 None,无占位)
+    scenario_id: str | None
     status: str
     total_runs: int
     passed: int
@@ -34,9 +35,13 @@ class ExecutionOut(BaseModel):
     # deleted = 场景行已删(快照仍是审计权威,不随删消失)。
     scenario_display_name: str = ""
     scenario_deleted: bool = False
-    # Suite 重构:归属标记(suite_graph = 编排执行;聚合成员执行仍是
-    # scenario、只多记 suite_id)。读侧据此区分展示与重跑语义。
-    kind: str = "scenario"
+    # Suite 重构(0073 改名):来源标记(suite = 编排执行;聚合成员
+    # 执行仍是 scenario、只多记 suite_id;ad_hoc = 入站临时调用)。
+    # 读侧据此区分展示与重跑语义。
+    source_type: str = "scenario"
+    # 来源实际版本(冻结后始终保留):scenario/suite = 十进制版本串;
+    # ad_hoc 恒 None
+    source_revision: str | None = None
     suite_id: int | None = None
     # RS3 §6.3(Release v4.4):版本台账面 —— 当时的生效修订表与构建
     # 身份;重跑将使用的修订由场景当前 meta.plate 决定,前端比对提示。
@@ -86,7 +91,8 @@ class ExecutionListItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: int
-    scenario_id: str
+    # 0073:只有 scenario 来源非空(其余来源恒 None,无占位)
+    scenario_id: str | None
     status: str
     total_runs: int
     passed: int
@@ -101,9 +107,9 @@ class ExecutionListItemOut(BaseModel):
     # G1 读侧投影(同 ExecutionOut 注释)
     scenario_display_name: str = ""
     scenario_deleted: bool = False
-    # Suite 重构:归属标记(同 ExecutionOut 注释;前端据此显示
+    # Suite 重构(0073 改名,同 ExecutionOut 注释;前端据此显示
     # 「Suite 运行」并把重跑转去运行 Suite)
-    kind: str = "scenario"
+    source_type: str = "scenario"
     suite_id: int | None = None
     # RS3 §6.3(Release v4.4):版本台账面 —— 当时的生效修订表与构建
     # 身份;重跑将使用的修订由场景当前 meta.plate 决定,前端比对提示。

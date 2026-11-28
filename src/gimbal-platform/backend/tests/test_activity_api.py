@@ -10,13 +10,14 @@ from datetime import datetime, timedelta, timezone
 
 from tests.helpers import make_draft, register_and_login
 
+from .execution_seed import mk_execution
+
 UTC = timezone.utc
 
 
 async def _mk_exec(s, *, sid, owner_id, status_="done", finished=None, started=None):
-    from app.models.execution import Execution
 
-    s.add(Execution(
+    s.add(mk_execution(
         scenario_id=sid, owner_id=owner_id, status=status_,
         total_runs=1, passed=1 if status_ == "done" else 0,
         failed=0 if status_ == "done" else 1,
@@ -197,10 +198,9 @@ async def test_activity_write_points_and_coalesce(client):
         "/api/scenarios/sc-f3/copy", headers=h)
     ).status_code == 201
 
-    from sqlalchemy import select
-
     from app.core import db as db_module
     from app.models import ActivityEvent
+    from sqlalchemy import select
 
     async with db_module.SessionLocal() as s:
         rows = (await s.execute(

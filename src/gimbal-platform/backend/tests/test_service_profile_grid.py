@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from app.core import db as db_module
 from app.models.adaptation_batch import AdaptationBatch
 from app.models.adaptation_op import AdaptationOp
-from app.models.execution import Execution
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import board_assembler, scenario_store
 
+from .execution_seed import mk_execution
 from .helpers import make_draft
 from .test_carry_api import _admin
 
@@ -75,7 +75,7 @@ async def _seed():
         )
 
         def _exec(sid, status, *, created, finished=None, failed=0, passed=2):
-            return Execution(scenario_id=sid, owner_id=1, status=status,
+            return mk_execution(scenario_id=sid, owner_id=1, status=status,
                              total_runs=2, passed=passed, failed=failed,
                              created_at=created, finished_at=finished)
 

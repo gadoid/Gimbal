@@ -29,10 +29,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import Path as PathParam
 from loguru import logger
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,8 +42,6 @@ from ..core.deps import CurrentUser
 from ..core.security import fernet_decrypt, fernet_encrypt
 from ..models import AuthAccount, Project, SystemEnvInstance
 from ..models.environment import Environment
-# r6 小项闸已上提单源(TOK-08a:个人池对齐同款),本地名保留免改调用点
-from ._password_gate import require_maskable_password as _require_maskable_password
 from ..schemas.auth_session import (
     AuthAccountCreateIn,
     AuthAccountOut,
@@ -51,6 +50,9 @@ from ..schemas.auth_session import (
 )
 from ..services import auth_probe
 from ..services.account_integrity import account_integrity_conflict
+
+# r6 小项闸已上提单源(TOK-08a:个人池对齐同款),本地名保留免改调用点
+from ._password_gate import require_maskable_password as _require_maskable_password
 from .auth_sessions import _login_urls_of, _to_out
 from .projects import _audit, _my_role
 
@@ -141,7 +143,7 @@ async def _after_write(db: AsyncSession, user, proj: Project, op: str,
     try:
         from ..services import integration_runner as _ir
         await _ir.revive_paused_instances(project_id=proj.id)
-    except Exception:  # noqa: BLE001 — 复活是增强
+    except Exception:
         logger.opt(exception=True).warning(
             "project credentials: revive hook failed")
 
@@ -188,7 +190,9 @@ async def create_project_credential(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "environment_not_found",
                     "message": f"environment not found: {payload.env_id}"})
-    a = AuthAccount(
+    # 0073:凭证行 INSERT 统一经 credential_store(版本恒从 0 起)
+    from ..services import credential_store
+    a = credential_store.new_account(
         owner_id=None, project_id=proj.id,
         system=payload.system, env_id=payload.env_id,
         username=payload.username,
@@ -223,13 +227,10 @@ async def create_project_credential(
 
 
 async def _set_default(db: AsyncSession, a: AuthAccount) -> None:
-    await db.execute(update(AuthAccount).where(
-        AuthAccount.project_id == a.project_id,
-        AuthAccount.system == a.system,
-        AuthAccount.id != a.id,
-        AuthAccount.is_default.is_(True),
-    ).values(is_default=False))
-    a.is_default = True
+    # 0073:设默认经 credential_store(个人池/项目池共用车辙;is_default
+    # 不推进版本)
+    from ..services import credential_store
+    await credential_store.set_default(db, a)
 
 
 @router.post("/{cid}/default", response_model=AuthAccountOut)
@@ -275,6 +276,9 @@ async def patch_project_credential(
         a.token_type = payload.token_type
     if payload.expires_in is not None:
         a.expires_in = payload.expires_in
+    # 0073:内容列实变更 → 同一 UPDATE 递增 credential_store 版本
+    from ..services import credential_store
+    credential_store.stage_update(a)
     try:
         await db.commit()
     except IntegrityError as e:

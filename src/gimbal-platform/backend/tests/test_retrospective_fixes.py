@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 from tests.helpers import make_draft, register_and_login
+
+from .execution_seed import mk_execution
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
 
@@ -41,14 +43,14 @@ async def test_public_search_matches_system(client):
 
 async def test_notifications_page_size_param_honored(client):
     """page_size(而非被忽略的 camel 键)生效:14 条通知,每页 10 → 首 10。"""
+
     from app.core import db as db_module
     from app.models.permission import Notification
-    from datetime import datetime, timezone
 
     h = await register_and_login(client, "retro2", "pw123456")
     # register_and_login 建的是最新用户;直接向其灌 14 条
-    from sqlalchemy import select
     from app.models.user import User
+    from sqlalchemy import select
     async with db_module.SessionLocal() as s:
         uid = (await s.execute(select(User.id)
                                .where(User.username == "retro2"))).scalar_one()
@@ -69,7 +71,6 @@ async def test_notifications_page_size_param_honored(client):
 async def test_activity_execution_event_carries_scenario_name(client):
     """执行事件带 scenarioName;历史行(空快照)为 None → 前端回退 id。"""
     from app.core import db as db_module
-    from app.models.execution import Execution
     from app.models.user import User
     from sqlalchemy import select
 
@@ -79,7 +80,7 @@ async def test_activity_execution_event_carries_scenario_name(client):
                                .where(User.username == "retro3"))).scalar_one()
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
-        s.add(Execution(scenario_id="sc-named", owner_id=uid, status="done",
+        s.add(mk_execution(scenario_id="sc-named", owner_id=uid, status="done",
                         total_runs=1, passed=1, scenario_name="下单场景",
                         started_at=now, finished_at=now, config_json={}))
         await s.commit()

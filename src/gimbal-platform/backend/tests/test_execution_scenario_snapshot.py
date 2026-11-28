@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 
-import sqlalchemy as sa
 from httpx import AsyncClient
 
-from tests.helpers import launch_ok as _ok, make_draft, register_and_login
+from tests.helpers import launch_ok as _ok
+from tests.helpers import make_draft, register_and_login
+
+from .execution_seed import mk_execution
 
 STEPS = [{
     "endpoint": "fin.order.add",
@@ -24,6 +26,7 @@ STEPS = [{
 def _launch_and_convert_mocks(monkeypatch, sent_convert: list | None = None):
     """launch 恒成功 + plate convert 原样回显(基线执行最小依赖)。"""
     from app.services import plate_client as pc
+
     from tests import _fake_engine as fe  # B6③:假引擎缝(legacy 链退役)
 
     async def _fake_launch(case_path, *, step_to=None, report_dir=None,
@@ -78,7 +81,7 @@ async def test_dispatch_snapshots_scenario_payload(
     async with db_module.SessionLocal() as s:
         row = await s.get(ExecutionSnapshot, execution_id)
         assert row is not None
-        snapshot = row.snapshot
+        snapshot = row.source_snapshot
         # 快照 = 执行时的 draft 容器(definition 含 authored 步骤原文)
         assert snapshot is not None
         assert snapshot["definition"]["meta"]["name"] == "快照版1"
@@ -94,7 +97,7 @@ async def test_dispatch_snapshots_scenario_payload(
         assert row_after is not None
         snap_after = await s.get(ExecutionSnapshot, execution_id)
         assert snap_after is not None
-        assert snap_after.snapshot["definition"]["meta"]["name"] == "快照版1"
+        assert snap_after.source_snapshot["definition"]["meta"]["name"] == "快照版1"
 
 
 async def test_snapshot_endpoint_owner_scoped(
@@ -133,10 +136,9 @@ async def test_snapshot_endpoint_404_for_rows_without_snapshot(
     headers = await register_and_login(client)
 
     from app.core import db as db_module
-    from app.models.execution import Execution
 
     async with db_module.SessionLocal() as s:
-        legacy = Execution(
+        legacy = mk_execution(
             scenario_id="sc-legacy",
             owner_id=1,
             status="done",

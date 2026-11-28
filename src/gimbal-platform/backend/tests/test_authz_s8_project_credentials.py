@@ -283,7 +283,7 @@ class TestManualRunProjectSource:
         from app.models.execution import Execution
         async with db_module.SessionLocal() as db:
             ex = await db.get(Execution, ex_id)
-            assert ex.project_id == pid
+            assert ex.project_id_snapshot == pid
 
     async def test_project_source_gates_and_missing_copy(
             self, client, plate_mock: PlateMock):

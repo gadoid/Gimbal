@@ -27,8 +27,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text,
-    UniqueConstraint, func, text,
+    BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String,
+    Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -78,6 +78,13 @@ class AuthAccount(Base):
         JsonVar, nullable=False, default=dict, server_default=text("'{}'"))
     is_default: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false"))
+    # 凭证内容版本(0073):password/token_type/expires_in/account_fields/
+    # system/env/username 任一变更在同一 UPDATE 递增 —— 写入口 =
+    # services/credential_store(个人池与项目池共用),is_default 与
+    # 时间戳不推进。3B 的秘密装载按 ``WHERE id=:id AND
+    # credential_version=:v`` 命中,握手在账户行锁下复验同一版本。
+    credential_version: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         UtcDateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

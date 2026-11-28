@@ -9,15 +9,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import update
-from sqlalchemy.exc import IntegrityError
-
 from app.core import db as db_module
 from app.models.board_card import BoardCard
-from app.models.execution import Execution
 from app.schemas.scenario_composer import ScenarioDraft
-from app.services import board_assembler, board_cards, scenario_store
+from app.services import board_assembler, scenario_store
+from sqlalchemy.exc import IntegrityError
 
+from .execution_seed import mk_execution
 from .helpers import make_draft, register_and_login
 from .test_carry_api import _admin
 
@@ -77,7 +75,7 @@ async def _seed():
         )
 
         def _exec(sid, status, *, created, failed=0, passed=2):
-            return Execution(scenario_id=sid, owner_id=1, status=status,
+            return mk_execution(scenario_id=sid, owner_id=1, status=status,
                              total_runs=2, passed=passed, failed=failed,
                              created_at=created, finished_at=created)
 

@@ -19,8 +19,10 @@ depends_on = None
 def upgrade() -> None:
     bind = op.get_bind()
     idx = {i["name"] for i in sa.inspect(bind).get_indexes("executions")}
-    if "ix_executions_project_id" in idx:
-        return  # fresh 链:baseline create_all 已含该索引
+    # 0073 起列改名 project_id_snapshot、索引随迁新名 —— 两名任一在
+    # 即视为已应用(动作零改动,保持 fresh 腿空转语义)
+    if {"ix_executions_project_id", "ix_executions_project_id_snapshot"} & idx:
+        return
 
     op.create_index("ix_executions_project_id", "executions", ["project_id"])
 

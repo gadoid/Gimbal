@@ -8,10 +8,9 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.core.security import hash_password
-from app.models import Execution, User
+from app.models import User
 from app.models.access_token import AccessToken, AccessTokenScope
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
@@ -19,11 +18,13 @@ from app.models.service_identity import ServiceIdentity
 from app.models.webhook_delivery import WebhookDelivery
 from app.services import access_token as at_svc
 
+from .execution_seed import mk_execution as _mk_exec
+
 
 async def seed_platform_user() -> int:
     async with db_module.SessionLocal() as db:
         uid = (await db.execute(
-            sa.select(User.id).where(User.is_system == True)  # noqa: E712
+            sa.select(User.id).where(User.is_system == True)
         )).scalar()
         if uid is None:
             u = User(username="__platform__", display_name="平台系统",
@@ -65,7 +66,8 @@ async def seed_alias(name: str = "agent-sys", *,
             row.env_id = env_id
         # M3 §8.5:主档行(system 派生)与实例登录口(login_missing 口径)
         # —— 幂等补齐,调用方已有则不覆盖
-        from app.models import Service as _Svc, SystemEnvInstance
+        from app.models import Service as _Svc
+        from app.models import SystemEnvInstance
         from sqlalchemy import select as _sel
         if (await s.execute(_sel(_Svc.id).where(
                 _Svc.name == name))).scalar_one_or_none() is None:
@@ -152,11 +154,11 @@ async def mk_execution(*, token_id=None, status="running", total=1,
                        **over) -> int:
     async with db_module.SessionLocal() as s:
         owner_id = (await s.execute(sa.select(User.id).where(
-            User.is_system == True))).scalar()  # noqa: E712
-        ex = Execution(scenario_id="sc-w", scenario_name="W",
-                       owner_id=owner_id, owner_name="平台系统",
-                       status=status, total_runs=total,
-                       token_id=token_id, config_json={}, **over)
+            User.is_system == True))).scalar()
+        ex = _mk_exec(scenario_id="sc-w", scenario_name="W",
+                     owner_id=owner_id, owner_name="平台系统",
+                     status=status, total_runs=total,
+                     token_id=token_id, config_json={}, **over)
         s.add(ex)
         await s.commit()
         return ex.id
@@ -168,7 +170,7 @@ async def mk_task_pair(*, name="w-task", token_id=None,
     async with db_module.SessionLocal() as s:
         if owner_id is None:
             owner = (await s.execute(sa.select(User.id).where(
-                User.is_system == False))).scalar()  # noqa: E712
+                User.is_system == False))).scalar()
             if owner is None:
                 u = User(username="w_owner", display_name="o",
                          password_hash=hash_password("x"), role="admin")
@@ -186,9 +188,8 @@ async def mk_task_pair(*, name="w-task", token_id=None,
         holder = owner_id
         # UPC M2:模板行挂真实容器(owner 的默认私有空间;
         # ck_integration_task_shape 钉死模板行 project_id 非空)
-        from sqlalchemy import select as _sel
-
         from app.models.project import Project as _Proj
+        from sqlalchemy import select as _sel
 
         tpl_project_id = (await s.execute(_sel(_Proj.id).where(
             _Proj.kind == "private", _Proj.is_default.is_(True),

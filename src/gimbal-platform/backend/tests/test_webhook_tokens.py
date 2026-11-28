@@ -26,6 +26,7 @@ from .inbound_fixtures import (
     allow_delivery_hosts, body_of, deliveries, mk_token,
 )
 from .test_access_tokens import _gtk, _register_role, _user_id
+from .execution_seed import mk_execution
 
 CB_URL = "https://cb.example.com/hook"   # 公网可解析,投递前地址检查过
 
@@ -200,7 +201,7 @@ class TestOutboxWrites:
         tid, _ = await mk_token(user_id=uid, name="nightly",
                                 callback_url=CB_URL, callback_secret="s")
         async with db_module.SessionLocal() as s:
-            ex = Execution(scenario_id="sc-ow", scenario_name="OW",
+            ex = mk_execution(scenario_id="sc-ow", scenario_name="OW",
                            owner_id=uid, owner_name="o",
                            status="queued", total_runs=1, token_id=tid,
                            config_json={})
@@ -222,7 +223,7 @@ class TestOutboxWrites:
         async with db_module.SessionLocal() as s:
             from .inbound_fixtures import mk_user
             uid = await mk_user("jwt_u")
-            ex = Execution(scenario_id="sc-j", scenario_name="J",
+            ex = mk_execution(scenario_id="sc-j", scenario_name="J",
                            owner_id=uid, owner_name="o",
                            status="queued", total_runs=1,
                            token_id=None, config_json={})

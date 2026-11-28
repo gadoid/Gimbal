@@ -19,6 +19,7 @@ from app.models.permission import Notification
 from app.services import execution_store
 from app.services.run_dispatcher import _failure_digest, _notify_finished, _mask_secrets
 from tests.helpers import register_and_login
+from .execution_seed import mk_execution
 
 _T0 = "2026-10-14T01:00:00+00:00"
 
@@ -41,7 +42,7 @@ async def _seed_failed_execution(client, *, batch_id=None) -> tuple[int, int]:
         from app.models.user import User
         me = (await s.execute(sa.select(User).order_by(User.id.desc())
                               )).scalars().first()
-        ex = Execution(scenario_id="sc-digest", owner_name="t", owner_id=me.id,
+        ex = mk_execution(scenario_id="sc-digest", owner_name="t", owner_id=me.id,
                        status="failed", total_runs=1, passed=0, failed=1,
                        batch_id=batch_id)
         s.add(ex)

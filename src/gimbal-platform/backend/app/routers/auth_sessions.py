@@ -18,9 +18,10 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Path as PathParam
 from loguru import logger
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -122,7 +123,7 @@ async def _revive(user_id: int) -> None:
     try:
         from ..services import integration_runner as _ir
         await _ir.revive_paused_instances(user_id)
-    except Exception as e:  # noqa: BLE001 — 恢复是增强,失败不阻断写面
+    except Exception as e:
         logger.warning("auth_sessions: 账户补齐信号恢复集成实例失败:{}", e)
 
 
@@ -260,7 +261,9 @@ async def create_auth(
             detail={"code": "environment_not_found",
                     "message": f"environment not found: {payload.env_id}"})
     # 账户实体键四元组唯一(DB NULLS NOT DISTINCT 兜并发)
-    a = AuthAccount(
+    # 0073:凭证行 INSERT 统一经 credential_store(版本恒从 0 起)
+    from ..services import credential_store
+    a = credential_store.new_account(
         owner_id=user.id,
         system=payload.system,
         env_id=payload.env_id,
@@ -305,14 +308,9 @@ async def set_default_account(
     """置为该 system 的默认账户(§8.3:ref_mode=default 条目的取用行,
     system 唯一);同 system 旧默认原子清除。"""
     a = await _get_owned(session, auth_id, user.id)
-    await session.execute(
-        update(AuthAccount).where(
-            AuthAccount.owner_id == user.id,
-            AuthAccount.system == a.system,
-            AuthAccount.id != a.id,
-            AuthAccount.is_default.is_(True),
-        ).values(is_default=False))
-    a.is_default = True
+    # 0073:设默认经 credential_store(is_default 不推进版本)
+    from ..services import credential_store
+    await credential_store.set_default(session, a)
     await session.commit()
     await session.refresh(a)
     return _to_out(a)
@@ -383,14 +381,8 @@ async def patch_auth(
     if payload.account_fields is not None:
         a.account_fields = payload.account_fields
     if payload.is_default:
-        await session.execute(
-            update(AuthAccount).where(
-                AuthAccount.owner_id == user.id,
-                AuthAccount.system == a.system,
-                AuthAccount.id != a.id,
-                AuthAccount.is_default.is_(True),
-            ).values(is_default=False))
-        a.is_default = True
+        from ..services import credential_store
+        await credential_store.set_default(session, a)
     if payload.password is not None:
         # 一处改密处处生效(决策 5):ref 该账户的全部条目下次执行生效
         a.password_enc = fernet_encrypt(payload.password)
@@ -398,6 +390,10 @@ async def patch_auth(
         a.token_type = payload.token_type
     if payload.expires_in is not None:
         a.expires_in = payload.expires_in
+    # 0073:内容列实变更 → 同一 UPDATE 递增 credential_version(更新面
+    # 统一经 credential_store,3B 的按版本装载/复验才成立)
+    from ..services import credential_store
+    credential_store.stage_update(a)
     try:
         await session.commit()
     except IntegrityError as e:

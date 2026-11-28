@@ -21,6 +21,7 @@ from app.models.execution import Execution, ExecutionEvent
 from app.models.user import User
 from app.services import run_dispatcher
 from tests.helpers import make_draft, register_and_login
+from .execution_seed import mk_execution
 
 _STEPS = [{
     "call": {"view_hints": {"endpoint_id": "fin.order.add"}},
@@ -185,7 +186,7 @@ async def test_gather_exception_still_closes_pump_and_finalizes(
     async with db_module.SessionLocal() as s:
         user = (await s.execute(
             sa.select(User).where(User.username == "trail2"))).scalar_one()
-        ex = Execution(scenario_id="sc-trail2", owner_id=user.id,
+        ex = mk_execution(scenario_id="sc-trail2", owner_id=user.id,
                        status="running", total_runs=1, scenario_name="t")
         s.add(ex)
         await s.commit()

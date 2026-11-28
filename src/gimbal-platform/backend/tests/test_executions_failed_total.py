@@ -7,15 +7,17 @@
 from __future__ import annotations
 
 from app.core import db as db_module
+
 from tests.helpers import register_and_login
+
+from .execution_seed import mk_execution
 
 
 async def _seed(owner_id: int, statuses: list[str]) -> None:
-    from app.models.execution import Execution
 
     async with db_module.SessionLocal() as s:
         for i, st in enumerate(statuses):
-            s.add(Execution(
+            s.add(mk_execution(
                 scenario_id=f"sc-ft-{i}", owner_id=owner_id, status=st,
                 total_runs=0, passed=0, failed=0, config_json={}))
         await s.commit()

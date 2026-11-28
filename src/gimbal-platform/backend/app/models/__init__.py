@@ -3,6 +3,8 @@ from .constant_entry import ConstantEntry
 from .execution import (
     Execution, ExecutionRow, ExecutionSnapshot, ExecutionJob, ExecutionStep,
 )
+# UPC M3 0073(切片 3A):执行运行时注册表(实例登记 + 取消 outbox)
+from .execution_runtime import ExecutorInstance, IntegrationCancellationOutbox
 from .composer_scenario import ComposerScenario
 from .composer_data_set import ComposerDataSet
 from .composer_run_scheme import ComposerRunScheme
@@ -56,6 +58,8 @@ __all__ = [
     "ExecutionRow",
     "ExecutionJob",
     "ExecutionSnapshot",
+    "ExecutorInstance",
+    "IntegrationCancellationOutbox",
     "ComposerScenario",
     "ComposerDataSet",
     "ComposerRunScheme",
