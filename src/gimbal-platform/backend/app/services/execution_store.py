@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from ..models import Execution, ExecutionSnapshot
 from ..models.execution import ExecutionEvent, ExecutionJob
@@ -353,12 +354,15 @@ def execution_list_item(
 async def consecutive_failure_streaks(
     session: AsyncSession, owner_id: int | None = None, *,
     project_id: int | None = None,
+    extra: ColumnElement[bool] | None = None,
 ) -> dict[int, int]:
     """execution id → 「连续第 N 次失败」(执行设计 §3.2 信号列)。
 
     口径:``owner_id`` = 同 owner 同 scenario;``project_id``
     = 项目快照行集内同 scenario 跨 owner 连败(项目聚合面
-    与行集同口径)。二者恰传其一。执行按 id 升序(= 时间序)连续计
+    与行集同口径)。二者恰传其一;``extra``(3C)叠加 §13.2 读门
+    谓词 —— 失败链与列表行集同口径,死项目/悬空双键行不进链。
+    执行按 id 升序(= 时间序)连续计
     失败,失败单自身计入 N;成功/取消单断链。一次轻行扫描(只取三列,
     倒序取最近 _STREAK_SCAN_LIMIT 条)内存里转回时间正序走一遍:失败
     链第 N 单记 N(最新单拿链长 — 「已经连挂 N 次」),非失败单不进
@@ -369,6 +373,8 @@ async def consecutive_failure_streaks(
             "consecutive_failure_streaks: owner_id / project_id 恰传其一")
     scope = (Execution.owner_id == owner_id if owner_id is not None
              else Execution.project_id_snapshot == project_id)
+    if extra is not None:
+        scope = and_(scope, extra)
     rows = (
         (
             await session.execute(
@@ -991,10 +997,11 @@ async def batch_summary(session: AsyncSession, principal: Any,
                         batch_id: str) -> dict:
     """B5:批次汇总——成员执行清单 + 状态计数 + 时间跨度。
 
-    成员逐个过执行可读判定(deps.can_view_execution),不可见的剔除,
+    成员逐个过执行可读判定(execution_access.can_view_execution,
+    §13.2 全矩阵),不可见的剔除,
     计数只算可见成员(不泄露批次里别人的执行)。
     """
-    from ..core.deps import can_view_execution
+    from ..services.execution_access import can_view_execution
 
     members = (await session.execute(
         select(Execution).where(Execution.batch_id == batch_id)

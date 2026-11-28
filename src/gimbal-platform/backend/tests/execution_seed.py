@@ -66,3 +66,38 @@ def mk_execution(**kw) -> Execution:
     if source_type != "ad_hoc":
         kw.setdefault("source_revision", "0")
     return Execution(**kw)
+
+
+async def seed_execution(db, **kw) -> Execution:
+    """读面种子(3C 起 §13.2 双键门):在 :func:`mk_execution` 之上把
+    项目双键解析到**真实**项目行 —— 缺省 = 属主默认私有空间(owner
+    即私有项目属主,可读);显式 ``project_id`` 须为真实项目(取其
+    ``project_uid``,同数字 ID 重建后的旧 uid 不复用)。
+
+    经 API/列表/详情/SSE 断言可见性的种子必须走本工厂;仅作外键
+    挂载、不经读面消费的行仍可用同步 ``mk_execution``(假双键不影响
+    库级约束,只会在读门下不可见 —— webhook 回调/取消闸不查项目)。
+    属主无默认私有空间时回落假种子对(系统用户等非登录主体)。
+    """
+    from app.models.project import Project
+    from sqlalchemy import select as _sel
+
+    pid = kw.pop("project_id", None)
+    source_type = _LEGACY_KIND_MAP.get(kw.get("kind"), kw.get("source_type"))
+    if source_type != "ad_hoc":
+        if pid is None:
+            space = (await db.execute(_sel(Project).where(
+                Project.owner_id == kw.get("owner_id"),
+                Project.kind == Project.KIND_PRIVATE)
+            )).scalars().first()
+            if space is not None:
+                pid, puid = space.id, space.project_uid
+        else:
+            proj = await db.get(Project, pid)
+            if proj is None:
+                raise LookupError(f"seed_execution: project {pid} 不存在")
+            puid = proj.project_uid
+        if pid is not None:
+            kw["project_id_snapshot"] = pid
+            kw["project_uid_snapshot"] = puid
+    return mk_execution(**kw)

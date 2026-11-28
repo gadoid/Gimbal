@@ -19,7 +19,8 @@
 
 豁免:``_ownership.py``(表 B / 谓词求值单点)、``zone.py``
 (zone_read_clause / apply_* 三区谓词单点)、``project_access.py``
-(UPC M1 项目可见性/关系解析单点 —— AC-51 同源谓词的家)。全部待收编行删空即终点。
+(UPC M1 项目可见性/关系解析单点 —— AC-51 同源谓词的家)、
+``execution_access.py``(3C §13.2 执行历史读权单点)。全部待收编行删空即终点。
 """
 from __future__ import annotations
 import pytest  # noqa: E402
@@ -62,10 +63,10 @@ _ALLOWLIST: dict[str, int] = {
     'routers/auth_sessions.py:if a is None or a.owner_id != owner_id:': 1,
     'routers/constants.py:base = select(ConstantEntry).where(ConstantEntry.owner_id == user.id)': 1,
     'routers/constants.py:if entry is None or entry.owner_id != owner_id:': 1,
-    'routers/executions.py:Execution.owner_id == user.id,': 1,
-    # A 级批次(2026-11-18):summary 重构为 scope 变量(owner/project 二选一),
-    # base 行收进 scope 形;行内容变 = 条目跟着换形
-    'routers/executions.py:scope = Execution.owner_id == user.id': 1,
+    # A 级批次(2026-11-18):summary 的 scope 变量(owner/project 二选一);
+    # 3C(2026-11-29)起 owner 范围叠加 §13.2 读门(gate)—— 本人 KPI
+    # 过滤仍是「范围」语义,行可见性由 execution_access 判
+    'routers/executions.py:scope = and_(Execution.owner_id == user.id, gate)': 1,
     'routers/integration.py:"canManage": db_tpl.owner_id == current.id,': 1,
     'routers/integration.py:"mine": db_tpl.owner_id == current.id,': 1,
     # 0071 拆表:订阅读面收编 integration_runner.get_subscription 单点,
@@ -170,7 +171,7 @@ def _scan() -> Counter:
     for sub in ("routers", "services"):
         for py in sorted((_APP / sub).rglob("*.py")):
             if py.name in ("_ownership.py", "zone.py", "project_access.py",
-                           "project_space.py"):
+                           "project_space.py", "execution_access.py"):
                 continue
             for line in py.read_text(encoding="utf-8").splitlines():
                 if any(rx.search(line) for rx in SHAPES):

@@ -8,9 +8,9 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..models.user import User
 from .db import get_db
 from .security import decode_token
-from ..models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
@@ -209,26 +209,12 @@ async def get_owned_execution(
 
 
 async def can_view_execution(principal, ex, session: AsyncSession) -> bool:
-    """执行可读判定(单一实现;get_visible_execution 与报告 / 批次汇总共用)。
-
-    执行及其子资源的可见面(authz W4 + M2a S1.1):
-    * 令牌:``execution.token_id == 当前令牌``(D8);
-    * JWT:发起人本人 ∨ **我所在普通项目的执行**(executions.
-      project_id_snapshot 派发快照;公共项目无执行,project_members 无
-      公共项目行,天然排除)。
-
-    admin/super_admin 的越属主旁路与「平台身份执行对 admin+ 可见」的
-    平台分支均已删(W4)——admin 排查走审计日志。
-    """
-    if getattr(principal, "is_token", False):
-        return ex.token_id == principal.token_id
-    if ex.owner_id == principal.user.id:
-        return True
-    if ex.project_id_snapshot is not None:
-        from ..services.zone import my_project_roles
-        return ex.project_id_snapshot in await my_project_roles(
-            session, principal.user.id)
-    return False
+    """执行历史读权(3C 起实现移驻 :mod:`app.services.execution_access`,
+    §13.2 全矩阵:双键定位 + 生命周期门 + 当前主体读权;ad_hoc 以
+    principal_id_snapshot 定位仅本人/本人个人令牌;原执行人/原所有者/
+    原成员身份不单独赋权)。本别名保留给既有 import 面。"""
+    from ..services.execution_access import can_view_execution as _can_view
+    return await _can_view(principal, ex, session)
 
 
 async def get_visible_execution(
@@ -236,13 +222,37 @@ async def get_visible_execution(
     session: Annotated[AsyncSession, Depends(get_db)],
     execution_id: Annotated[int, Path(ge=1)],
 ):
-    """执行可见性(webhook v4 §5.2/D8):只读三端点(detail/rows/events)。
+    """执行可见性(webhook v4 §5.2/D8 → 3C §13.2):只读端点统一闸。
 
-    判定见 :func:`can_view_execution`;不可见与不存在同为 404(不泄露存在性)。
+    判定见 :func:`app.services.execution_access.can_view_execution`;
+    不可见与不存在同为 404(不泄露存在性)。
     """
     from ..models.execution import Execution
 
     ex = await session.get(Execution, execution_id)
+    if ex is None or not await can_view_execution(principal, ex, session):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"execution not found: {execution_id}",
+        )
+    return ex
+
+
+async def get_readable_execution(
+    user: CurrentUser,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    execution_id: Annotated[int, Path(ge=1)],
+):
+    """JWT 读面统一闸(3C):原 owner-only 的读端点(下载/快照/日志与
+    事件 SSE/计数)收敛到 §13.2 历史读权 —— 判定与 detail 同源,仍只
+    认 JWT(v4 §2.2 新接口默认不接令牌,本组端点原本就不接)。不可见
+    与不存在同为 404。"""
+    from ..models.execution import Execution
+    from ..services.access_token import Principal
+    from ..services.execution_access import can_view_execution
+
+    ex = await session.get(Execution, execution_id)
+    principal = Principal(user=user, identity_mode="personal")
     if ex is None or not await can_view_execution(principal, ex, session):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

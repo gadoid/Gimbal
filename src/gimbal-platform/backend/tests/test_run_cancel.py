@@ -12,7 +12,7 @@ from tests.helpers import (
     wait_until,
 )
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 
 # ─── 测试基座(同 test_run_log_integrity / test_run_case_retention)──
@@ -24,7 +24,8 @@ async def _seed_execution(
     from app.core import db as db_module
 
     async with db_module.SessionLocal() as session:
-        ex = mk_execution(
+        ex = await seed_execution(
+            session,
             scenario_id="sc-cancel",
             owner_id=owner_id,
             status=status,

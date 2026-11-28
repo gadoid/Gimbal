@@ -11,7 +11,7 @@ from httpx import AsyncClient
 
 from tests.helpers import make_draft, role_headers
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 
 async def _mk_project(name: str, *, members: dict[str, str]) -> int:
@@ -160,16 +160,17 @@ class TestProjectReadZone:
 
 
 class TestExecutionProjectVisibility:
-    """can_view_execution 项目分支:成员可见项目执行;移出后不可见;
-    私有执行(快照空)仍只有发起人。"""
+    """execution_access(§13.2):成员可见项目执行;移出/失权后不可见;
+    私有空间执行仅属主;原执行人身份不单独赋权(3C)。"""
 
     async def _mk_exec(self, *, owner: str, project_id: int | None) -> int:
         from app.core import db as db_module
 
         async with db_module.SessionLocal() as db:
-            ex = mk_execution(scenario_id="sc-s11-x",
-                              owner_id=await _uid(owner),
-                              project_id=project_id)
+            ex = await seed_execution(
+                db, scenario_id="sc-s11-x",
+                owner_id=await _uid(owner),
+                project_id=project_id)
             db.add(ex)
             await db.commit()
             return ex.id
@@ -189,13 +190,14 @@ class TestExecutionProjectVisibility:
         r = await client.get("/api/executions", headers=h_mem)
         assert any(e["id"] == ex_id for e in r.json()["items"])
 
-        # 路人 404;发起人自己 200
+        # 路人 404;发起人(非成员)同样 404 —— §13.2:原执行人身份
+        # 不单独赋权,s11_run 从未是该普通项目成员即无当前读权(3C)
         h_out = await role_headers(client, "s11_outs", role="user")
         assert (await client.get(
             f"/api/executions/{ex_id}", headers=h_out)).status_code == 404
         h_run = await role_headers(client, "s11_run", role="user")
         assert (await client.get(
-            f"/api/executions/{ex_id}", headers=h_run)).status_code == 200
+            f"/api/executions/{ex_id}", headers=h_run)).status_code == 404
 
     async def test_removed_member_loses_execution_view(
             self, client: AsyncClient):

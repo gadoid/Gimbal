@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from tests.helpers import register_and_login
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 
 async def _mk_auth(client, headers, name: str, token_type: str = "Bearer"):
@@ -98,12 +98,14 @@ async def test_executions_q_scenario_name_and_id_prefix(client):
 
     # 直插两条(读侧受测面;executions 无场景 FK,scenario_name 快照即可)
     async with db_module.SessionLocal() as s:
-        s.add(mk_execution(scenario_id="sc-m4-a", scenario_name="订单查询",
-                        owner_id=1, status="passed", total_runs=1, passed=1,
-                        failed=0, config_json={}))
-        s.add(mk_execution(scenario_id="sc-m4-b", scenario_name="委托创建",
-                        owner_id=1, status="failed", total_runs=1, passed=0,
-                        failed=1, config_json={}))
+        s.add(await seed_execution(s, scenario_id="sc-m4-a",
+                                scenario_name="订单查询", owner_id=1,
+                                status="passed", total_runs=1, passed=1,
+                                failed=0, config_json={}))
+        s.add(await seed_execution(s, scenario_id="sc-m4-b",
+                                scenario_name="委托创建", owner_id=1,
+                                status="failed", total_runs=1, passed=0,
+                                failed=1, config_json={}))
         await s.commit()
 
     r = await client.get("/api/executions", headers=h, params={"page_size": 10})

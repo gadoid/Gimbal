@@ -15,7 +15,7 @@ from app.core import db as db_module
 from app.models.execution import Execution
 from app.services import execution_store
 from tests.helpers import register_and_login
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 
 def _ev(seq: int, **labels) -> dict:
@@ -28,38 +28,30 @@ def _ev(seq: int, **labels) -> dict:
     return d
 
 
-async def _seed_execution(headers_owner=None, *, client=None, status="done") -> int:
+async def _seed_execution(*, status="done", own: bool = True) -> int:
+    """own=True:直插即归当前注册用户(最新用户)+ 真实私有空间双键
+    (3C §13.2 读门 + once-written 触发器 —— 双键只在 INSERT 时给定,
+    收归改写走不得);own=False:无属主 + 假双键占位,对所有人 404。"""
+    from app.models.user import User
     async with db_module.SessionLocal() as s:
-        ex = mk_execution(scenario_id="sc-sse", owner_name="t", status=status,
-                       total_runs=1, passed=1)
+        me = None
+        if own:
+            me = (await s.execute(sa.select(User).order_by(User.id.desc())
+                                  )).scalars().first()
+        ex = await seed_execution(
+            s, scenario_id="sc-sse", owner_name="t", status=status,
+            total_runs=1, passed=1,
+            owner_id=me.id if me else None)
         s.add(ex)
         await s.commit()
         return ex.id
-
-
-async def _own_execution(eid: int) -> None:
-    """把执行收归当前注册用户(OwnedExecution 鉴权前提)。"""
-    from app.models.user import User
-    async with db_module.SessionLocal() as s:
-        me = (await s.execute(sa.select(User).order_by(User.id.desc())
-                              )).scalars().first()
-        (await s.get(Execution, eid)).owner_id = me.id
-        await s.commit()
 
 
 class TestQueryApi:
 
     async def test_events_query_filters(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution()
-        # 收归到当前用户(owner 校验)
-        from app.models.user import User
-        async with db_module.SessionLocal() as s:
-            me = (await s.execute(sa.select(User).order_by(User.id.desc())
-                                  )).scalars().first()
-            ex = await s.get(Execution, eid)
-            ex.owner_id = me.id
-            await s.commit()
+        eid = await _seed_execution(own=True, )
 
         async with db_module.SessionLocal() as s:
             await execution_store.insert_events(s, eid, [
@@ -91,7 +83,7 @@ class TestQueryApi:
         # 查询可见性:admin 全可见 —— 404 断言改用第二个非 admin 用户。
         await register_and_login(client)
         member = await register_and_login(client, "bob_event404", "pw123456")
-        eid = await _seed_execution()   # owner_id=None → 不属于任何人
+        eid = await _seed_execution(own=False)   # 无属主 → 对所有人 404
         r = await client.get(f"/api/executions/{eid}/events", headers=member)
         assert r.status_code == 404
         r = await client.get(f"/api/executions/{eid}/events/stream",
@@ -134,8 +126,7 @@ class TestSseStream:
 
     async def test_stream_delivers_events_then_done(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         async with db_module.SessionLocal() as s:
             await execution_store.insert_events(s, eid, [
                 _ev(1), _ev(2),
@@ -169,8 +160,7 @@ class TestSseStream:
     async def test_last_event_id_resume(self, client):
         """Last-Event-ID=2 → 只推 seq>2 的事件(断线续传不重复)。"""
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         async with db_module.SessionLocal() as s:
             await execution_store.insert_events(s, eid, [
                 _ev(1), _ev(2), _ev(3),
@@ -189,8 +179,7 @@ class TestSseStream:
     async def test_legacy_execution_without_events_closes_done(self, client):
         """终态但无事件流的存量执行:首轮空轮即 done,不悬挂。"""
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         frames = await self._collect(
             client, f"/api/executions/{eid}/events/stream", headers)
         assert any(f.get("event") == "done" for f in frames)
@@ -202,8 +191,7 @@ class TestTsPagination:
 
     async def test_after_ts_id_strict_pagination(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         base = datetime(2026, 10, 14, 4, 0, 0, tzinfo=timezone.utc)
         async with db_module.SessionLocal() as s:
             # 3 行同 ts(id 1<2<3)+2 行更晚:锚在中间行,应取同 ts 后者+晚行
@@ -228,8 +216,7 @@ class TestTsPagination:
 
     async def test_after_ts_invalid_rejected(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution()
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, )
         r = await client.get(
             f"/api/executions/{eid}/events", headers=headers,
             params={"after_ts": "not-a-time", "after_id": 1})
@@ -258,8 +245,7 @@ class TestAroundWindow:
     async def test_around_returns_anchor_and_both_windows(self, client):
         import urllib.parse
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_timeline(eid)
         # 取锚:L5(id 由静态查询)
         r = await client.get(f"/api/executions/{eid}/events",
@@ -285,8 +271,7 @@ class TestAroundWindow:
     async def test_around_filter_applies_to_all_segments(self, client):
         import urllib.parse
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_timeline(eid)
         r = await client.get(f"/api/executions/{eid}/events",
                              headers=headers, params={"kind": "log"})
@@ -306,8 +291,7 @@ class TestAroundWindow:
         无条件在场(NULL 不被级别筛排除;S1 锚点=失败事件)。"""
         import urllib.parse
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_timeline(eid)
         # 锚取事件行:ts=4s 的 step.end
         r = await client.get(f"/api/executions/{eid}/events",
@@ -325,8 +309,7 @@ class TestAroundWindow:
 
     async def test_around_bad_pair_rejected(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution()
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, )
         r = await client.get(
             f"/api/executions/{eid}/events", headers=headers,
             params={"around_ts": "2026-10-14T05:00:05+00:00"})   # 缺 around_id
@@ -375,8 +358,7 @@ class TestLogsStream:
 
     async def test_backfill_then_done_on_terminal(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_logs(eid, [(i, "INFO", f"m-{i}") for i in range(5)])
 
         frames, closed = await self._read(
@@ -391,8 +373,7 @@ class TestLogsStream:
 
     async def test_last_event_id_exact_resume_no_backfill(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_logs(eid, [(i, "INFO", f"m-{i}") for i in range(4)])
         # 找 m-1 的行 id(静态查询,ts 序返回)
         r = await client.get(f"/api/executions/{eid}/events",
@@ -409,8 +390,7 @@ class TestLogsStream:
 
     async def test_server_side_filter_level_min(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_logs(eid, [
             (1, "INFO", "info-row"), (2, "WARNING", "warn-row"),
             (3, "INFO", "info-row-2"), (4, "ERROR", "err-row")])
@@ -428,8 +408,7 @@ class TestLogsStream:
         的 id=2/3 永远落在 cursor 之下。id tail 三行全达。
         """
         headers = await register_and_login(client)
-        eid = await _seed_execution(status="done")
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, status="done")
         await self._seed_logs(eid, [
             (30, "INFO", "id1-ts30"),    # 先入库,ts 最晚
             (10, "INFO", "id2-ts10"),    # 后入库,ts 最早
@@ -462,13 +441,16 @@ class TestLogsStream:
             async def is_disconnected(self) -> bool:
                 return False
 
-        # 直调端点(传 ex 行)绕过 OwnedExecution 依赖,无需属主/登录
+        # 直调端点(传 ex 行 + 属主)绕过 ReadableExecution 依赖
         eid = await _seed_execution(status="running")
         await self._seed_logs(eid, [(i, "INFO", f"r-{i}") for i in range(3)])
         async with db_module.SessionLocal() as s:
             ex = await s.get(Execution, eid)
 
-            resp = await stream_execution_logs(ex=ex, request=_FakeRequest())
+            from app.models.user import User as _U
+            resp = await stream_execution_logs(
+                ex=ex, request=_FakeRequest(),
+                user=await s.get(_U, ex.owner_id))
             chunks: list[str] = []
 
             async def _collect() -> None:
@@ -513,8 +495,7 @@ class TestOrderingAxes:
 
     async def test_event_axis_is_seq(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution()
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, )
         await self._seed_mixed(eid)
         r = await client.get(f"/api/executions/{eid}/events",
                              headers=headers, params={"kind": "event"})
@@ -522,8 +503,7 @@ class TestOrderingAxes:
 
     async def test_log_axis_is_ts(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution()
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, )
         await self._seed_mixed(eid)
         r = await client.get(f"/api/executions/{eid}/events",
                              headers=headers, params={"kind": "log"})
@@ -533,8 +513,7 @@ class TestOrderingAxes:
 
     async def test_mixed_axis_is_ts(self, client):
         headers = await register_and_login(client)
-        eid = await _seed_execution()
-        await _own_execution(eid)
+        eid = await _seed_execution(own=True, )
         await self._seed_mixed(eid)
         r = await client.get(f"/api/executions/{eid}/events", headers=headers)
         ts_list = [i["ts"] for i in r.json()["items"]]

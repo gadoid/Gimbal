@@ -13,7 +13,7 @@ from __future__ import annotations
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 from .helpers import register_and_login
 
 
@@ -37,7 +37,8 @@ async def _insert_execution(
         alice = (
             await s.execute(select(User).where(User.username == "alice"))
         ).scalar_one()
-        ex = mk_execution(
+        ex = await seed_execution(
+            s,
             scenario_id=scenario_id,
             owner_id=alice.id,
             status=status,

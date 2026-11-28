@@ -24,7 +24,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 from .helpers import (
     launch_ok as _ok,
 )
@@ -76,7 +76,8 @@ async def _insert_execution(
     from app.core.db import SessionLocal
 
     async with SessionLocal() as s:
-        ex = mk_execution(
+        ex = await seed_execution(
+            s,
             scenario_id=scenario_id,
             owner_id=owner_id,
             status=status,
@@ -411,9 +412,10 @@ async def test_rerun_missing_scenario_404(client: AsyncClient) -> None:
         alice = (
             await s.execute(select(User).where(User.username == "alice"))
         ).scalar_one()
-        ex = mk_execution(scenario_id="sc-gone", owner_id=alice.id, status="done",
-                       total_runs=1, passed=1,
-                       config_json={"runId": "r-x", "scenarioId": "sc-gone"})
+        ex = await seed_execution(s, scenario_id="sc-gone", owner_id=alice.id,
+                               status="done", total_runs=1, passed=1,
+                               config_json={"runId": "r-x",
+                                            "scenarioId": "sc-gone"})
         s.add(ex)
         await s.commit()
         await s.refresh(ex)

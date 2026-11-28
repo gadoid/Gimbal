@@ -124,10 +124,14 @@ async def _latest_runs_by_suite(
     每 Suite 取最近一次。一次查询取窗口行,内存归并(每人 Suite 数有界)。"""
     if not suite_ids:
         return {}
+    # 3C(§13.2):聚合排除失权行 —— 本人发起仍只是**范围**,行还须
+    # 挂在当前可读的存活项目上(死项目/悬空双键不进「最近运行」)
+    from ..services.execution_access import readable_project_exists_clause
     rows = (await db.execute(
         select(Execution).where(
             Execution.suite_id.in_(suite_ids),
             Execution.owner_id == user.id,
+            readable_project_exists_clause(user.id),
         ).order_by(Execution.created_at.desc(), Execution.id.desc())
         .limit(400))).scalars().all()
     latest: dict[int, dict] = {}
@@ -1725,10 +1729,14 @@ async def suite_runs(
     供 21 页混排(标明通道)。"""
     suite = await _load_suite(db, suite_id)
     await _require_read_async(db, user, suite)
+    # 3C(§13.2):历次运行视图与「最近运行」同过读门(撤权/死项目/
+    # 悬空双键行从混排消失)
+    from ..services.execution_access import readable_project_exists_clause
     rows = (await db.execute(
         select(Execution).where(
             Execution.suite_id == suite.id,
             Execution.owner_id == user.id,
+            readable_project_exists_clause(user.id),
         ).order_by(Execution.created_at.desc(), Execution.id.desc())
         .limit(200))).scalars().all()
 
@@ -1791,13 +1799,18 @@ async def rerun_failed_units(
     重新运行**当前** Suite(上游随之重跑;Suite 此后的编排变更随本次
     生效)。只能对自己发起的执行操作(不变量 2,属主 / admin 同口径)。"""
     from ..models.execution import ExecutionRow
+    from ..services.access_token import Principal
+    from ..services.execution_access import can_view_execution
     suite = await _load_suite(db, suite_id)
     await _require_run_async(db, user, suite)
     ex = await db.get(Execution, execution_id)
     # source_type 直接比较:rerun-failed 是 Suite 编排专属操作(按单元
-    # 重跑),只认 suite(评审 §3.2 拆判定)。
+    # 重跑),只认 suite(评审 §3.2 拆判定)。3C(§13.2):与 rerun 同款
+    # 前置门 —— 历史读权先于发起人比较(撤权/死项目行不再可重放)。
     if (ex is None or ex.suite_id != suite.id
-            or ex.source_type != "suite"):
+            or ex.source_type != "suite"
+            or not await can_view_execution(
+                Principal(user=user, identity_mode="personal"), ex, db)):
         raise not_found_404("execution", str(execution_id))
     if ex.owner_id != user.id:
         raise HTTPException(status_code=403, detail={

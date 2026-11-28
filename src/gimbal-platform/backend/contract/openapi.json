@@ -15263,7 +15263,7 @@
     },
     "/api/executions": {
       "get": {
-        "description": "分页列表(默认 200,防无界全量)。与前端现状兼容。\n\nM1(§4.1):``page``/``page_size`` 是 Page 信封的正参(limit/offset\n保留为旧调用兼容;两者并传时 page 优先),信封补齐 page/pageSize。\n列表行形态去 ``config``(凭证引用面不随行下发,详情页保留),\n只带窄投影 ``configSummary``。\n\n``scenario_id`` 叠加在 owner 过滤之上(前端「上次运行」数据源)。\n执行设计 §3.4 增补:``status`` / 发起时间范围(锚 ``created_at``,\nqueued 单 started_at 可空不作锚)/ ``batch_id``(队列归并视图)筛选。\nM4(§6.3):``q`` 下推(scenario_name ILIKE / id 前缀)——列表页\n检索框不再拉全量在客户端过滤。\n\n令牌(webhook v4 §2.2):过滤面从「owner 本人」换成「token_id\n等于当前令牌」—— 只看本令牌发起的执行;JWT 调用行为不变。\n\n``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;\n平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。",
+        "description": "分页列表(默认 200,防无界全量)。与前端现状兼容。\n\nM1(§4.1):``page``/``page_size`` 是 Page 信封的正参(limit/offset\n保留为旧调用兼容;两者并传时 page 优先),信封补齐 page/pageSize。\n列表行形态去 ``config``(凭证引用面不随行下发,详情页保留),\n只带窄投影 ``configSummary``。\n\n``scenario_id`` 叠加在 owner 过滤之上(前端「上次运行」数据源)。\n执行设计 §3.4 增补:``status`` / 发起时间范围(锚 ``created_at``,\nqueued 单 started_at 可空不作锚)/ ``batch_id``(队列归并视图)筛选。\nM4(§6.3):``q`` 下推(scenario_name ILIKE / id 前缀)——列表页\n检索框不再拉全量在客户端过滤。\n\n令牌(webhook v4 §2.2):过滤面从「owner 本人」换成「token_id\n等于当前令牌」—— 只看本令牌发起的执行;JWT 调用行为不变。\n\n``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;\n平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。\n\n3C(§13.2/D12):基础谓词换 :func:`execution_access.\nvisible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权\n(ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,\n撤权/死项目/悬空双键行从列表与计数排除)。",
         "operationId": "list_executions_api_executions_get",
         "parameters": [
           {
@@ -15560,7 +15560,7 @@
     },
     "/api/executions/summary": {
       "get": {
-        "description": "顶部 KPI 带(执行设计 §3.5):Execution 计数器/时间戳就能算的量。\n\n口径 = 查询者自己的执行(owner 隔离,§5.1 — 聚合不得突破个体);\n窗口锚 ``created_at``(发起时间;queued/running 单 started_at 可空)。\n行级分布(耗时/失败原因)不落库,这里给不了(§0 纪律 3)。\n\n``projectId`` = 项目维度聚合:\n行集 = executions.project_id_snapshot 快照列(全员发起,跨 owner);门 =\n:func:`can_view_project` 统一谓词(项目成员 ∨ 公共项目 ∨ 私有\n属主 —— AC-05/AC-51 同源,Admin+ 无旁路,平台管理员不因平台\n角色看见他人私有/普通项目执行面),\n不可见 404(不泄露存在性)。",
+        "description": "顶部 KPI 带(执行设计 §3.5):Execution 计数器/时间戳就能算的量。\n\n口径 = 查询者自己的执行(owner 隔离,§5.1 — 聚合不得突破个体);\n窗口锚 ``created_at``(发起时间;queued/running 单 started_at 可空)。\n行级分布(耗时/失败原因)不落库,这里给不了(§0 纪律 3)。\n\n``projectId`` = 项目维度聚合:\n行集 = executions 双键快照列(全员发起,跨 owner);门 =\n:func:`can_view_project` 统一谓词(项目成员 ∨ 公共项目 ∨ 私有\n属主 —— AC-05/AC-51 同源,Admin+ 无旁路,平台管理员不因平台\n角色看见他人私有/普通项目执行面)+ §13.2 生命周期门(active/\narchived 可读,deleting/delete_failed 404)与双键精确匹配\n(同数字 ID 重建的旧快照行不计入),不可见 404(不泄露存在性)。\n个人口径(无 projectId):自己的执行 **且** 过 §13.2 前置门 ——\n死项目/悬空双键的行不再计数(AC-53:聚合不得绕门)。",
         "operationId": "executions_summary_api_executions_summary_get",
         "parameters": [
           {
@@ -15754,7 +15754,7 @@
     },
     "/api/executions/{execution_id}/case-artifact": {
       "get": {
-        "description": "白名单工件:engine.log(引擎日志)/ result.json(步骤级明细)。\ncase.json 刻意不暴露 — 含明文凭证,无前端消费场景。Task 13 前端消费。\n\nengine.log 按存在性回溯:先 case 目录(legacy 期执行写在 case 目录),\n缺失则回退 run 级 server-engine.log(server 链每执行一份,非\nper-case;B6③ 后新执行恒此形态),不 404(否则新执行也被前端判为\n「已过期清扫」,误导)。",
+        "description": "白名单工件:engine.log(引擎日志)/ result.json(步骤级明细)。\ncase.json 刻意不暴露 — 含明文凭证,无前端消费场景。Task 13 前端消费。\n\n3C(§13.2):实际下载在取件时鉴权 —— 原 owner 闸退役,历史读权\n与 detail 同源;归档保留当前授权读取,撤权/删除态/物理删除拒绝。\n\nengine.log 按存在性回溯:先 case 目录(legacy 期执行写在 case 目录),\n缺失则回退 run 级 server-engine.log(server 链每执行一份,非\nper-case;B6③ 后新执行恒此形态),不 404(否则新执行也被前端判为\n「已过期清扫」,误导)。",
         "operationId": "get_case_artifact_api_executions__execution_id__case_artifact_get",
         "parameters": [
           {
@@ -16320,7 +16320,7 @@
     },
     "/api/executions/{execution_id}/events/counts": {
       "get": {
-        "description": "按 category 聚合计数(日志分析页按类别分道的展示面)。",
+        "description": "按 category 聚合计数(日志分析页按类别分道的展示面)。\n\n3C:计数是聚合面 —— 与列表同过 §13.2 门(原 owner 闸退役,\n撤权/死项目行的计数不可见,AC-53「计数分别断言」)。",
         "operationId": "get_execution_event_counts_api_executions__execution_id__events_counts_get",
         "parameters": [
           {
@@ -16371,7 +16371,7 @@
     },
     "/api/executions/{execution_id}/events/stream": {
       "get": {
-        "description": "SSE 推送已入库事件(替代执行页轮询)。\n\n* ``Last-Event-ID`` 请求头续传(断线重连不重复不丢失);\n* 事件到达即推;无事件时 ~15s 心跳注释帧保活;\n* 终态 + run.finished 已推(或终态但本就无事件流的存量执行)\n  → 发 ``event: done`` 后关流;客户端断开即停。",
+        "description": "SSE 推送已入库事件(替代执行页轮询)。\n\n* ``Last-Event-ID`` 请求头续传(断线重连不重复不丢失);\n* 事件到达即推;无事件时 ~15s 心跳注释帧保活;\n* 终态 + run.finished 已推(或终态但本就无事件流的存量执行)\n  → 发 ``event: done`` 后关流;客户端断开即停;\n* 3C(§13.2/D12):建流即判历史读权(原 owner 闸退役),且\n  **每轮循环重验** —— 撤权/项目转入删除态/物理删除当场失权,\n  流静默关闭(重连会因同一判定 404)。",
         "operationId": "stream_execution_events_api_executions__execution_id__events_stream_get",
         "parameters": [
           {
@@ -16434,7 +16434,7 @@
     },
     "/api/executions/{execution_id}/logs/stream": {
       "get": {
-        "description": "日志行 SSE 流(结构化日志设计 AD5/§7)。\n\n* **tail 游标 = 入库序 ``id``**(Last-Event-ID 精确续传,不丢不重;\n  不用 (ts,id) —— ts 与入库先后不一致会稳态漏行);\n* ``backfill`` 仅服务**首次打开回看**(无 Last-Event-ID 时先推最近\n  N 行,0 关闭);重连不走 backfill;\n* 服务端筛选参数(与 /events 同面)——tail 只收过滤后的行;\n* 无新行 ~15s 心跳注释帧;终态且已排空 → ``event: done`` 收口\n  (§7 四步协议保证终态前日志已全部落库,done 后不会再有行);\n* 权限跟随执行可见性(§4 权限总则,OwnedExecution 同款)。",
+        "description": "日志行 SSE 流(结构化日志设计 AD5/§7)。\n\n* **tail 游标 = 入库序 ``id``**(Last-Event-ID 精确续传,不丢不重;\n  不用 (ts,id) —— ts 与入库先后不一致会稳态漏行);\n* ``backfill`` 仅服务**首次打开回看**(无 Last-Event-ID 时先推最近\n  N 行,0 关闭);重连不走 backfill;\n* 服务端筛选参数(与 /events 同面)——tail 只收过滤后的行;\n* 无新行 ~15s 心跳注释帧;终态且已排空 → ``event: done`` 收口\n  (§7 四步协议保证终态前日志已全部落库,done 后不会再有行);\n* 权限跟随执行可见性(§4 权限总则);3C(§13.2/D12):建流即判\n  历史读权(原 owner 闸退役),每轮 tail 重验 —— 失权静默关流。",
         "operationId": "stream_execution_logs_api_executions__execution_id__logs_stream_get",
         "parameters": [
           {
@@ -16640,7 +16640,7 @@
     },
     "/api/executions/{execution_id}/report": {
       "get": {
-        "description": "执行报告:概览 / 行(单元)分组步骤表 / 失败聚焦。\n\n打开时从 execution_steps 渲染(不读文本日志与事件表——事件 14 天\n清扫后报告不变)。可见性与执行详情同一判定(can_view_execution);\n新接口按 v4 §2.2 默认只认 JWT,不接访问令牌。",
+        "description": "执行报告:概览 / 行(单元)分组步骤表 / 失败聚焦。\n\n打开时从 execution_steps 渲染(不读文本日志与事件表——事件 14 天\n清扫后报告不变)。可见性与执行详情同一判定(execution_access.\ncan_view_execution,§13.2);新接口按 v4 §2.2 默认只认 JWT,\n不接访问令牌。",
         "operationId": "get_execution_report_api_executions__execution_id__report_get",
         "parameters": [
           {
@@ -16691,7 +16691,7 @@
     },
     "/api/executions/{execution_id}/rerun": {
       "post": {
-        "description": "按 ``config_json`` 里的完整配方重建一次发起(设计 §3.4:配方已存,\n重建即可)。语义与 ``POST /api/runs`` 完全同链(dispatch_run):同样过\nowner 闸、总量闸、数据集存在性 — 场景已删 / 数据集已删 / 方案参数\n越界分别 404/409,与新鲜发起一致。\n\n重跑是**新的一次独立发起**:不带原单批次键(原批归并视图不被新单\n混入),也不带 judgeDegraded 等上次运行的审计标记(那些描述上一次,\n不描述这一次)。注入条目 id 随配方一并重放(dispatch 侧悬空 skip 兜\n底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。",
+        "description": "按 ``config_json`` 里的完整配方重建一次发起(设计 §3.4:配方已存,\n重建即可)。语义与 ``POST /api/runs`` 完全同链(dispatch_run):同样过\nowner 闸、总量闸、数据集存在性 — 场景已删 / 数据集已删 / 方案参数\n越界分别 404/409,与新鲜发起一致。\n\n3C(§13.2)双权:历史读权(ReadableExecution,原 owner 闸退役)\n+ 实际目标的当前执行权(can_run_scenario ∧ 场景所在项目 active\n—— 归档/删除态/删除后禁止回放,撤权成员两权皆失)。\n\n重跑是**新的一次独立发起**:不带原单批次键(原批归并视图不被新单\n混入),也不带 judgeDegraded 等上次运行的审计标记(那些描述上一次,\n不描述这一次)。注入条目 id 随配方一并重放(dispatch 侧悬空 skip 兜\n底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。",
         "operationId": "rerun_execution_api_executions__execution_id__rerun_post",
         "parameters": [
           {
@@ -16807,7 +16807,7 @@
     },
     "/api/executions/{execution_id}/scenario-snapshot": {
       "get": {
-        "description": "执行时的场景 draft 容器({definition, orchestration})原样返回。\n\ndispatch 同拍快照(见 run_dispatcher._create_execution)— 场景此后\n被编辑不影响本端点内容。原样透传、不经 ScenarioDraft 重校验:快照是\n历史事实,schema 漂移不应让旧快照不可读(与 GET /scenarios/{id}/draft\n的校验语义不同,那是对\"活草稿\"的校验)。存量行无快照 → 404 带明确\ncode(前端据此区分\"无快照\"与\"无权限\",两者对用户都呈现为不可导出)。",
+        "description": "执行时的场景 draft 容器({definition, orchestration})原样返回。\n\n3C(§13.2):读面与 detail 同源(历史读权);原 owner 闸退役。\n\ndispatch 同拍快照(见 run_dispatcher._create_execution)— 场景此后\n被编辑不影响本端点内容。原样透传、不经 ScenarioDraft 重校验:快照是\n历史事实,schema 漂移不应让旧快照不可读(与 GET /scenarios/{id}/draft\n的校验语义不同,那是对\"活草稿\"的校验)。存量行无快照 → 404 带明确\ncode(前端据此区分\"无快照\"与\"无权限\",两者对用户都呈现为不可导出)。",
         "operationId": "get_scenario_snapshot_api_executions__execution_id__scenario_snapshot_get",
         "parameters": [
           {

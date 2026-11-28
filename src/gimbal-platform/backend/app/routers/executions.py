@@ -20,27 +20,30 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, status
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
-from fastapi.responses import PlainTextResponse, StreamingResponse
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
-from ..core.timeutil import ensure_aware
 from ..core.deps import (
-    CurrentUser, get_controllable_execution, get_owned_execution,
-    get_visible_execution, principal_or_user,
+    CurrentUser,
+    get_controllable_execution,
+    get_owned_execution,
+    get_readable_execution,
+    get_visible_execution,
+    principal_or_user,
 )
-from ..core.timeutil import utcnow
+from ..core.timeutil import ensure_aware, utcnow
 from ..models import Execution
 from ..models.execution import (
-    is_scenario_backed,
     STATUS_CANCELED,
     STATUS_DONE,
     STATUS_FAILED,
     STATUS_QUEUED,
     STATUS_RUNNING,
+    is_scenario_backed,
 )
 from ..schemas._debug_command import DebugCommand
 from ..schemas.execution import (
@@ -49,8 +52,7 @@ from ..schemas.execution import (
     ExecutionRowsOut,
     ExecutionSummaryOut,
 )
-from ..schemas.scenario_composer import (RunRequest, RunResponse,
-                                        scrub_retired_bindings)
+from ..schemas.scenario_composer import RunRequest, RunResponse, scrub_retired_bindings
 from ..services import execution_store, run_dispatcher, scenario_store
 from ..services.access_token import Principal
 from ..services.run_dispatcher import Conflict, NotFound
@@ -70,6 +72,7 @@ def _can_view_token(user, tok) -> bool:
 
 
 VisibleExecution = Annotated[Execution, Depends(get_visible_execution)]
+ReadableExecution = Annotated[Execution, Depends(get_readable_execution)]
 ControllableExecution = Annotated[Execution, Depends(get_controllable_execution)]
 PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 
@@ -93,25 +96,37 @@ async def executions_summary(
     行级分布(耗时/失败原因)不落库,这里给不了(§0 纪律 3)。
 
     ``projectId`` = 项目维度聚合:
-    行集 = executions.project_id_snapshot 快照列(全员发起,跨 owner);门 =
+    行集 = executions 双键快照列(全员发起,跨 owner);门 =
     :func:`can_view_project` 统一谓词(项目成员 ∨ 公共项目 ∨ 私有
     属主 —— AC-05/AC-51 同源,Admin+ 无旁路,平台管理员不因平台
-    角色看见他人私有/普通项目执行面),
-    不可见 404(不泄露存在性)。"""
+    角色看见他人私有/普通项目执行面)+ §13.2 生命周期门(active/
+    archived 可读,deleting/delete_failed 404)与双键精确匹配
+    (同数字 ID 重建的旧快照行不计入),不可见 404(不泄露存在性)。
+    个人口径(无 projectId):自己的执行 **且** 过 §13.2 前置门 ——
+    死项目/悬空双键的行不再计数(AC-53:聚合不得绕门)。"""
+    from ..services.execution_access import (
+        READABLE_PROJECT_STATUSES,
+        readable_project_exists_clause,
+    )
+
+    gate = readable_project_exists_clause(user.id)
     if project_id is not None:
         from ..models.project import Project
-
         from ..services.project_access import can_view_project
 
         proj = await session.get(Project, project_id)
-        if proj is None or not await can_view_project(session, user.id, proj):
+        if (proj is None or proj.status not in READABLE_PROJECT_STATUSES
+                or not await can_view_project(session, user.id, proj)):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": "not_found",
                         "message": f"project not found: {project_id}"})
-        scope = Execution.project_id_snapshot == project_id
+        # 双键精确匹配:只算「这个」项目实例的行(同 id 前任项目的
+        # 旧快照 uid 不符,天然排除)
+        scope = and_(Execution.project_id_snapshot == project_id,
+                     Execution.project_uid_snapshot == proj.project_uid)
     else:
-        scope = Execution.owner_id == user.id
+        scope = and_(Execution.owner_id == user.id, gate)
     since = utcnow() - timedelta(days=window_days)
 
     window_rows = (
@@ -173,6 +188,7 @@ async def executions_summary(
         session,
         owner_id=None if project_id is not None else user.id,
         project_id=project_id,
+        extra=None if project_id is not None else gate,
     )
     # 反复失败:窗内失败单里,所处失败链 ≥3 的 scenario(「反复」的阈值;
     # 计数去重到 scenario — 执行记录页的信号列才逐单展开)。
@@ -256,15 +272,22 @@ async def list_executions(
 
     ``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;
     平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。
+
+    3C(§13.2/D12):基础谓词换 :func:`execution_access.
+    visible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权
+    (ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,
+    撤权/死项目/悬空双键行从列表与计数排除)。
     """
+    from ..services.execution_access import visible_executions_clause
+
     user = principal.user
     if page is not None:
         page_size = page_size or 200
         limit = page_size
         offset = (page - 1) * page_size
+    visibility = visible_executions_clause(principal)
     if getattr(principal, "is_token", False):
-        base = select(Execution).where(
-            Execution.token_id == principal.token_id)
+        base = select(Execution).where(visibility)
     elif token_id is not None:
         from ..models.access_token import AccessToken
         tok = await session.get(AccessToken, token_id)
@@ -273,18 +296,12 @@ async def list_executions(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": "not_found",
                         "message": f"token not found: {token_id}"})
-        base = select(Execution).where(Execution.token_id == token_id)
+        # JWT 查他方令牌:token_id 过滤叠加**调用方**读权(§13.2
+        # 当前授权 —— 撤权属主的令牌执行不再对失权调用方可见)
+        base = select(Execution).where(
+            and_(Execution.token_id == token_id, visibility))
     else:
-        # S1.1:发起人本人 ∨ 我所在普通项目的执行(与
-        # can_view_execution 同口径;快照列免联表)
-        from sqlalchemy import select as _sel
-
-        from ..models.project import ProjectMember
-        base = select(Execution).where(or_(
-            Execution.owner_id == user.id,
-            Execution.project_id_snapshot.in_(
-                _sel(ProjectMember.project_id).where(
-                    ProjectMember.user_id == user.id))))
+        base = select(Execution).where(visibility)
     # 项目过滤:叠加在可见性之上 —— 可见性含
     # 「我所在项目」口径,显式 projectId 只是把集合收敛到单项目(JWT 面
     # 消费;令牌/ tokenId 面照旧个人口径,忽略该参数)。
@@ -362,10 +379,14 @@ async def list_executions(
     # 「连续第 N 次失败」信号(§3.2):一次轻行扫描算好全量失败链,
     # 逐单映射进列表行;detail 不带该字段(它是列表层的"值不值得点开")。
     # 项目过滤时链按项目行集算(跨 owner 同 scenario 连败),与行集同口径。
+    # 3C:链与行集同过 §13.2 门 —— 死项目/悬空双键行不进失败链。
+    from ..services.execution_access import readable_project_exists_clause
     streaks = await execution_store.consecutive_failure_streaks(
         session,
         owner_id=None if project_scoped else user.id,
         project_id=project_id if project_scoped else None,
+        extra=None if project_scoped
+        else readable_project_exists_clause(user.id),
     )
     # 快照存在性一次批量查(拆表设计:大 JSON 列不随行加载)
     with_snap = await execution_store.snapshot_ids(session, [e.id for e in rows])
@@ -446,10 +467,11 @@ async def get_execution_report(
     """执行报告:概览 / 行(单元)分组步骤表 / 失败聚焦。
 
     打开时从 execution_steps 渲染(不读文本日志与事件表——事件 14 天
-    清扫后报告不变)。可见性与执行详情同一判定(can_view_execution);
-    新接口按 v4 §2.2 默认只认 JWT,不接访问令牌。
+    清扫后报告不变)。可见性与执行详情同一判定(execution_access.
+    can_view_execution,§13.2);新接口按 v4 §2.2 默认只认 JWT,
+    不接访问令牌。
     """
-    from ..core.deps import can_view_execution
+    from ..services.execution_access import can_view_execution
     ex = await session.get(Execution, execution_id)
     if ex is None or not await can_view_execution(
             Principal(user=user, identity_mode="personal"), ex, session):
@@ -533,8 +555,9 @@ def _event_sse_line(ev) -> str:
 
 @router.get("/{execution_id}/events/stream")
 async def stream_execution_events(
-    ex: OwnedExecution,
+    ex: ReadableExecution,
     request: Request,
+    user: CurrentUser,
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
 ) -> StreamingResponse:
     """SSE 推送已入库事件(替代执行页轮询)。
@@ -542,13 +565,18 @@ async def stream_execution_events(
     * ``Last-Event-ID`` 请求头续传(断线重连不重复不丢失);
     * 事件到达即推;无事件时 ~15s 心跳注释帧保活;
     * 终态 + run.finished 已推(或终态但本就无事件流的存量执行)
-      → 发 ``event: done`` 后关流;客户端断开即停。
+      → 发 ``event: done`` 后关流;客户端断开即停;
+    * 3C(§13.2/D12):建流即判历史读权(原 owner 闸退役),且
+      **每轮循环重验** —— 撤权/项目转入删除态/物理删除当场失权,
+      流静默关闭(重连会因同一判定 404)。
     """
     import asyncio as _asyncio
 
     from ..core import db as db_module
     from ..models.execution import STATUS_CANCELED, STATUS_DONE, STATUS_FAILED
     from ..services import execution_store
+    from ..services.access_token import Principal
+    from ..services.execution_access import can_view_execution
 
     try:
         cursor = int(last_event_id) if last_event_id else 0
@@ -556,6 +584,7 @@ async def stream_execution_events(
         cursor = 0
     execution_id = ex.id
     terminal = (STATUS_DONE, STATUS_FAILED, STATUS_CANCELED)
+    viewer = Principal(user=user, identity_mode="personal")
 
     async def _gen():
         nonlocal cursor
@@ -573,7 +602,11 @@ async def stream_execution_events(
                     session, execution_id, kind="event",
                     after_seq=cursor, limit=500)
                 ex_row = await session.get(Execution, execution_id)
-                ex_status = ex_row.status if ex_row else STATUS_CANCELED
+                # 每轮重验读权(§13.2):失权即关流,不再推任何帧
+                if ex_row is None or not await can_view_execution(
+                        viewer, ex_row, session):
+                    return
+                ex_status = ex_row.status
             if events:
                 idle_ticks = 0
                 for ev in events:
@@ -619,8 +652,9 @@ def _log_sse_line(ev) -> str:
 
 @router.get("/{execution_id}/logs/stream")
 async def stream_execution_logs(
-    ex: OwnedExecution,
+    ex: ReadableExecution,
     request: Request,
+    user: CurrentUser,
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
     backfill: Annotated[int, Query(ge=0, le=2000)] = 200,
     level: str | None = None,
@@ -642,13 +676,16 @@ async def stream_execution_logs(
     * 服务端筛选参数(与 /events 同面)——tail 只收过滤后的行;
     * 无新行 ~15s 心跳注释帧;终态且已排空 → ``event: done`` 收口
       (§7 四步协议保证终态前日志已全部落库,done 后不会再有行);
-    * 权限跟随执行可见性(§4 权限总则,OwnedExecution 同款)。
+    * 权限跟随执行可见性(§4 权限总则);3C(§13.2/D12):建流即判
+      历史读权(原 owner 闸退役),每轮 tail 重验 —— 失权静默关流。
     """
     import asyncio as _asyncio
 
     from ..core import db as db_module
     from ..models.execution import STATUS_CANCELED, STATUS_DONE, STATUS_FAILED
     from ..services import execution_store
+    from ..services.access_token import Principal
+    from ..services.execution_access import can_view_execution
 
     try:
         cursor = int(last_event_id) if last_event_id else 0
@@ -659,6 +696,7 @@ async def stream_execution_logs(
     filters = dict(level=level, level_min=level_min, category=category,
                    module=module, service=service, unit=unit, step=step,
                    search=search)
+    viewer = Principal(user=user, identity_mode="personal")
 
     async def _tail(after_id: int, limit: int):
         async with db_module.SessionLocal() as session:
@@ -666,7 +704,10 @@ async def stream_execution_logs(
                 session, execution_id, kind="log", after_id=after_id,
                 order="id", limit=limit, **filters)
             ex_row = await session.get(Execution, execution_id)
-            return rows, (ex_row.status if ex_row else STATUS_CANCELED)
+            if ex_row is None or not await can_view_execution(
+                    viewer, ex_row, session):
+                return rows, None    # 失权信号:调用方直接关流
+            return rows, ex_row.status
 
     async def _gen():
         nonlocal cursor
@@ -686,6 +727,8 @@ async def stream_execution_logs(
             if await request.is_disconnected():
                 return
             rows, ex_status = await _tail(cursor, 500)
+            if ex_status is None:
+                return    # §13.2 每轮重验失权:静默关流
             if rows:
                 idle_ticks = 0
                 for ev in rows:
@@ -799,8 +842,11 @@ async def get_execution_events(
 
 
 @router.get("/{execution_id}/events/counts")
-async def get_execution_event_counts(ex: OwnedExecution, session: DbSession) -> dict:
-    """按 category 聚合计数(日志分析页按类别分道的展示面)。"""
+async def get_execution_event_counts(ex: ReadableExecution, session: DbSession) -> dict:
+    """按 category 聚合计数(日志分析页按类别分道的展示面)。
+
+    3C:计数是聚合面 —— 与列表同过 §13.2 门(原 owner 闸退役,
+    撤权/死项目行的计数不可见,AC-53「计数分别断言」)。"""
     from ..services import execution_store
 
     return {"byCategory": await execution_store.event_counts_by_category(session, ex.id)}
@@ -808,13 +854,16 @@ async def get_execution_event_counts(ex: OwnedExecution, session: DbSession) -> 
 
 @router.get("/{execution_id}/case-artifact", response_class=PlainTextResponse)
 async def get_case_artifact(
-    ex: OwnedExecution,
+    ex: ReadableExecution,
     session: DbSession,
     case: Annotated[str, Query(max_length=128)],
     file: Annotated[str, Query(max_length=32)],
 ) -> PlainTextResponse:
     """白名单工件:engine.log(引擎日志)/ result.json(步骤级明细)。
     case.json 刻意不暴露 — 含明文凭证,无前端消费场景。Task 13 前端消费。
+
+    3C(§13.2):实际下载在取件时鉴权 —— 原 owner 闸退役,历史读权
+    与 detail 同源;归档保留当前授权读取,撤权/删除态/物理删除拒绝。
 
     engine.log 按存在性回溯:先 case 目录(legacy 期执行写在 case 目录),
     缺失则回退 run 级 server-engine.log(server 链每执行一份,非
@@ -869,8 +918,10 @@ async def get_case_artifact(
 
 # ── scenario-snapshot(执行时场景快照,P-review)────────────────
 @router.get("/{execution_id}/scenario-snapshot")
-async def get_scenario_snapshot(ex: OwnedExecution, session: DbSession) -> dict:
+async def get_scenario_snapshot(ex: ReadableExecution, session: DbSession) -> dict:
     """执行时的场景 draft 容器({definition, orchestration})原样返回。
+
+    3C(§13.2):读面与 detail 同源(历史读权);原 owner 闸退役。
 
     dispatch 同拍快照(见 run_dispatcher._create_execution)— 场景此后
     被编辑不影响本端点内容。原样透传、不经 ScenarioDraft 重校验:快照是
@@ -902,7 +953,7 @@ async def delete_execution(
 @router.post("/{execution_id}/rerun", response_model=RunResponse,
              status_code=status.HTTP_201_CREATED)
 async def rerun_execution(
-    ex: OwnedExecution,
+    ex: ReadableExecution,
     user: CurrentUser,
     session: DbSession,
 ) -> RunResponse:
@@ -910,6 +961,10 @@ async def rerun_execution(
     重建即可)。语义与 ``POST /api/runs`` 完全同链(dispatch_run):同样过
     owner 闸、总量闸、数据集存在性 — 场景已删 / 数据集已删 / 方案参数
     越界分别 404/409,与新鲜发起一致。
+
+    3C(§13.2)双权:历史读权(ReadableExecution,原 owner 闸退役)
+    + 实际目标的当前执行权(can_run_scenario ∧ 场景所在项目 active
+    —— 归档/删除态/删除后禁止回放,撤权成员两权皆失)。
 
     重跑是**新的一次独立发起**:不带原单批次键(原批归并视图不被新单
     混入),也不带 judgeDegraded 等上次运行的审计标记(那些描述上一次,
@@ -980,7 +1035,20 @@ async def rerun_execution(
             },
         )
     # §8.2:rerun 的场景检查 ensure_owner → can_run_scenario(§7.6:
-    # 被分享人可 rerun 自己发起的执行;执行属主闸由 OwnedExecution 承担)。
+    # 被分享人可 rerun 自己发起的执行;历史读权闸由 ReadableExecution 承担)。
+    # §13.2:回放的目标执行权含项目态 —— 归档起禁止新执行,删除态/
+    # 物理删除同拒(与 zone 创建门同形 409 project_not_active)。先于
+    # can_run_scenario 判:归档/死项目给出精确错误码而非笼统 not_owner。
+    from ..models.project import Project
+    target_proj = await session.get(Project, scen.project_id)
+    if target_proj is None or target_proj.status != Project.STATUS_ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "project_not_active",
+                "message": (f"项目状态为 {target_proj.status if target_proj else '已删除'},"
+                            "禁止回放(§13.1)"),
+            })
     from ._ownership import can_run_scenario
     if not await can_run_scenario(
             session, user, scenario_id=scen.scenario_id,

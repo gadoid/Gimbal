@@ -10,15 +10,15 @@ from app.core import db as db_module
 
 from tests.helpers import register_and_login
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 
 async def _seed(owner_id: int, statuses: list[str]) -> None:
 
     async with db_module.SessionLocal() as s:
         for i, st in enumerate(statuses):
-            s.add(mk_execution(
-                scenario_id=f"sc-ft-{i}", owner_id=owner_id, status=st,
+            s.add(await seed_execution(
+                s, scenario_id=f"sc-ft-{i}", owner_id=owner_id, status=st,
                 total_runs=0, passed=0, failed=0, config_json={}))
         await s.commit()
 

@@ -194,7 +194,7 @@ async def test_runs_endpoint_batches(client):
     datetime>str 的 500);单人执行单列。"""
     from datetime import datetime, timezone
 
-    from .execution_seed import mk_execution as Ex
+    from .execution_seed import seed_execution as Ex
 
     await register_and_login(client, "rb_boot", "rb_bootpass123")
     h = await register_and_login(client, "rb_owner", "rb_ownerpass123")
@@ -213,14 +213,14 @@ async def test_runs_endpoint_batches(client):
         for i, (sidsc, fin) in enumerate((
                 ("sc-rb-1", base.replace(microsecond=100000)),
                 ("sc-rb-2", base.replace(microsecond=200000)))):
-            s.add(Ex(scenario_id=sidsc, scenario_name=sidsc, kind="scenario",
+            s.add(await Ex(s, scenario_id=sidsc, scenario_name=sidsc,
                      suite_id=sid, owner_id=uid, owner_name="rb_owner",
                      status="done", total_runs=1, passed=1, failed=0,
                      skipped=0, batch_id="suite-batch-1",
                      created_at=base, finished_at=fin,
                      config_json={"batchId": "suite-batch-1"}))
-        s.add(Ex(scenario_id="sc-rb-1", scenario_name="sc-rb-1",
-                 kind="scenario", suite_id=sid, owner_id=uid,
+        s.add(await Ex(s, scenario_id="sc-rb-1", scenario_name="sc-rb-1",
+                 suite_id=sid, owner_id=uid,
                  owner_name="rb_owner", status="done", total_runs=1,
                  passed=1, failed=0, skipped=0, batch_id=None,
                  created_at=base, finished_at=base,

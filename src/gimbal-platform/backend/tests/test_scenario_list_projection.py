@@ -13,7 +13,7 @@ import pytest
 
 from tests.helpers import make_draft, register_and_login
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 
 def _draft(sid: str, *, name: str = "n", module: str = "m1", author: str = "u",
@@ -177,7 +177,8 @@ async def test_executions_envelope_and_config_removed(client, bob):
 
     await client.post("/api/scenarios", headers=bob, json=_draft("sc-m1-exec"))
     async with db_module.SessionLocal() as s:
-        s.add(mk_execution(
+        s.add(await seed_execution(
+            s,
             scenario_id="sc-m1-exec", owner_id=1, status="passed",
             total_runs=1, passed=1, failed=0,
             config_json={"schemeId": "sh-1", "schemeName": "冒烟", "nRuns": 3,
@@ -200,7 +201,8 @@ async def test_executions_envelope_and_config_removed(client, bob):
 
     # W19 新形态:runOptions dump 内层键 → configSummary 形状不变
     async with db_module.SessionLocal() as s:
-        s.add(mk_execution(
+        s.add(await seed_execution(
+            s,
             scenario_id="sc-m1-exec", owner_id=1, status="passed",
             total_runs=1, passed=1, failed=0,
             config_json={"schemeId": "sh-2", "schemeName": "新版",

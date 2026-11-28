@@ -13,7 +13,7 @@ from app.services import scenario_store
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 from .helpers import login_user, make_draft, register_and_login
 
 
@@ -47,7 +47,8 @@ async def _insert_execution(
     from app.models.execution import ExecutionRow
 
     async with SessionLocal() as s:
-        ex = mk_execution(
+        ex = await seed_execution(
+            s,
             scenario_id=scenario_id,
             scenario_name=scenario_name,
             owner_id=owner_id,
@@ -150,8 +151,9 @@ async def test_rows_dataset_name_projection(client: AsyncClient) -> None:
         s.add(ComposerDataSet(dataset_id="ds-g1", scenario_id="sc-g1-d",
                               name="登录矩阵", description="",
                               rows=[{"u": 1}], var_unlocks=[]))
-        ex = mk_execution(scenario_id="sc-g1-d", scenario_name="行名",
-                       owner_id=alice, status="done", total_runs=1, passed=1)
+        ex = await seed_execution(s, scenario_id="sc-g1-d", scenario_name="行名",
+                               owner_id=alice, status="done", total_runs=1,
+                               passed=1)
         s.add(ex)
         await s.flush()
         s.add(ExecutionRow(execution_id=ex.id, seq=0, dataset_id="ds-g1",

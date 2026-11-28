@@ -14,7 +14,7 @@ from httpx import AsyncClient
 from tests.helpers import launch_ok as _ok
 from tests.helpers import make_draft, register_and_login
 
-from .execution_seed import mk_execution
+from .execution_seed import seed_execution
 
 STEPS = [{
     "endpoint": "fin.order.add",
@@ -138,7 +138,8 @@ async def test_snapshot_endpoint_404_for_rows_without_snapshot(
     from app.core import db as db_module
 
     async with db_module.SessionLocal() as s:
-        legacy = mk_execution(
+        legacy = await seed_execution(
+            s,
             scenario_id="sc-legacy",
             owner_id=1,
             status="done",
