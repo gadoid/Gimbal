@@ -1,6 +1,6 @@
 """Version information."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # 引擎能力声明(供外部方探测)。server 链经 healthz 的 cancel_scopes 上报;
 # legacy 链(单子进程 spawn)没有 HTTP 面,平台在读本地 gimbal 包时读本常量

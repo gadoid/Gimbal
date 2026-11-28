@@ -206,16 +206,58 @@ def _define_models() -> tuple[type, ...]:
 
         执行参数全部收进 ``options: RunOptions``（M2 A 类，D1 落实）；
         ``halt_at`` 并入 ``options.step_to``。
+
+        UPC 3B 契约（计划「执行器按键状态机」，随 0.2.0 发布）：
+        ``executionId`` = 平台执行键（幂等/去重键；场景执行不带，
+        行为不变）；``fingerprint`` = 平台侧 canonical 请求指纹
+        （覆盖冻结业务载荷、M2 身份与 credential_version，排除幂等键、
+        实例凭据、端点和秘密 —— 值由平台计算，执行器只登记与比较）。
         """
         target: dict = Field(..., description="Scenario/Suite/Graph dict（按 kind 分派）")
         options: "RunOptions | None" = Field(
             None, description="执行指令（M2 RunOptions；缺省全默认）")
         m2: M2Info | None = Field(
             None, description="构建身份（代际门，M2 §5.1）")
+        executionId: str | None = Field(
+            None, description="平台执行键（按键去重；场景执行不带）")
+        fingerprint: str | None = Field(
+            None, description="canonical 请求指纹（同键重发比较用）")
 
     class RunsCreated(BaseModel):
         runId: str
         debugEnabled: bool = False
+        # 按键重发（同键同指纹）的幂等应答：200 + 原 runId；finished 附
+        # 终态摘要（键索引形态，有界无秘密）。首发应答两字段为空。
+        status: str | None = Field(
+            None, description="重发命中时附：running/finished")
+        summary: dict | None = Field(
+            None, description="重发命中已结束时附：终态摘要")
+
+    class SealKeyRequest(BaseModel):
+        """POST /runs/key/{executionId}/seal 请求体（UPC 3B 契约）。
+
+        ``fingerprint`` 即 POST /runs 的 canonical 请求指纹：键已登记
+        时做 execution_key_conflict 比较；unregistered/closed 没有登记
+        事实，不做比较。
+        """
+        fingerprint: str | None = Field(
+            None, description="平台的 canonical 请求指纹（键已登记时比较）")
+
+    class ExecutionKeyResult(BaseModel):
+        """按键查询/按键封口共用应答（UPC 3B 执行器按键状态机）。
+
+        ``result`` ∈ unregistered | running | finished | closed；
+        running/finished 附登记时的 runId 与指纹，finished 另附终态摘要
+        （有界、不含秘密：结束状态三种、exit code 与计数、错误码、
+        run.finished 事件 data 原文的 sha256）；unregistered/closed 没有
+        登记事实，不带指纹。
+        """
+        result: str
+        runId: str | None = Field(None, description="登记 runId（running/finished）")
+        fingerprint: str | None = Field(
+            None, description="登记时的请求指纹（running/finished）")
+        summary: dict | None = Field(
+            None, description="终态摘要（finished）")
 
     class DebugCommandRequest(BaseModel):
         """N6（P3-04）：结构化调试命令（pydantic 校验即红线）。"""
@@ -246,12 +288,14 @@ def _define_models() -> tuple[type, ...]:
         output: list[str] = Field(default_factory=list)
 
     return (RunsRequest, RunsCreated,
+            SealKeyRequest, ExecutionKeyResult,
             DebugCommandRequest, DebugCommandResponse, CancelResponse,
             CancelRequest)
 
 
 _MODELS = _define_models()
 (RunsRequest, RunsCreated,
+ SealKeyRequest, ExecutionKeyResult,
  DebugCommandRequest, DebugCommandResponse, CancelResponse,
  CancelRequest) = _MODELS
 
@@ -273,7 +317,8 @@ def create_app(cli_ctx: CLIContext) -> "FastAPI":
     # ── v2.1 批次 E：异步 run + 调试会话 + SSE（独立模块，同 app 挂载）──
     from gimbal.core.server_debug import register_debug_endpoints
     register_debug_endpoints(app, cli_ctx, (
-        RunsRequest, RunsCreated, DebugCommandRequest, DebugCommandResponse,
+        RunsRequest, RunsCreated, SealKeyRequest, ExecutionKeyResult,
+        DebugCommandRequest, DebugCommandResponse,
     ))
 
     @app.get("/healthz")

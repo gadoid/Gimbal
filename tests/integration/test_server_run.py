@@ -70,7 +70,8 @@ def make_client():
 
 def _wait_run(client, run_id, timeout=10):
     for _ in range(timeout * 10):
-        r = client.get(f"/runs/{run_id}")
+        # UPC 3B:状态端点与 POST /runs 同鉴权 —— 带 HDRS
+        r = client.get(f"/runs/{run_id}", headers=HDRS)
         if r.status_code == 200 and r.json()["status"] != "running":
             return r.json()
         time.sleep(0.1)

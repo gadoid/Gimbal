@@ -69,9 +69,12 @@ def _capture_orig():
 
 
 def _wait_finished(client, run_id, timeout=15.0):
+    # UPC 3B:状态端点与 POST /runs 同一条鉴权 —— 环境配了 token 就带上
+    tok = os.environ.get("GIMBAL_SERVER_TOKEN")
+    headers = {"X-Gimbal-Token": tok} if tok else None
     deadline = time.time() + timeout
     while time.time() < deadline:
-        st = client.get(f"/runs/{run_id}").json()
+        st = client.get(f"/runs/{run_id}", headers=headers).json()
         if st["status"] != "running":
             return st
         time.sleep(0.1)
@@ -132,8 +135,13 @@ class TestAsyncRun:
             _wait_finished(client, rid, timeout=15)
 
     def test_unknown_run_404(self, client):
-        monkeypatch_env = None
-        assert client.get("/runs/nope").status_code == 404
+        # UPC 3B:状态端点与 POST /runs 同鉴权 —— fixture 配了 token,
+        # 无头/错头 401,带头才见 404
+        assert client.get("/runs/nope").status_code == 401
+        assert client.get(
+            "/runs/nope", headers={"X-Gimbal-Token": "wrong"}).status_code == 401
+        assert client.get(
+            "/runs/nope", headers={"X-Gimbal-Token": "unit-test"}).status_code == 404
 
 
 class TestDebugOverServer:
@@ -153,7 +161,9 @@ class TestDebugOverServer:
         deadline = time.time() + 10
         paused = False
         while time.time() < deadline:
-            st = client.get(f"/runs/{rid}").json()
+            # UPC 3B:状态端点同鉴权 —— 带 tok-1
+            st = client.get(f"/runs/{rid}",
+                            headers={"X-Gimbal-Token": "tok-1"}).json()
             if st["status"] == "running":
                 # 有暂停输出即可下发 continue
                 r2 = client.post(f"/runs/{rid}/debug",

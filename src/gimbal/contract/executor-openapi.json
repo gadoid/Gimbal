@@ -1,0 +1,1237 @@
+{
+  "components": {
+    "schemas": {
+      "CancelRequest": {
+        "description": "POST /runs/{id}/cancel 可选请求体（graph 单元级取消方案 2026-11-02 E1）。\n\nscope=step（缺省,C12 既有行为）:在飞场景在步骤边界停、未启动主体单元\n短路;scope=unit:只停调度 —— 在飞单元跑完(含其 n_runs × retry),未\n启动的主体单元记 cancelled,after 括号照常。同一 run 先 unit 后 step\n按更强的 step 生效,反向忽略。",
+        "properties": {
+          "scope": {
+            "default": "step",
+            "pattern": "^(step|unit)$",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "title": "CancelRequest",
+        "type": "object"
+      },
+      "CancelResponse": {
+        "description": "POST /runs/{id}/cancel：协作取消已请求（步骤边界/未启动单元生效）。",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "scope": {
+            "default": "step",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "runId"
+        ],
+        "title": "CancelResponse",
+        "type": "object"
+      },
+      "DebugCommand": {
+        "additionalProperties": false,
+        "description": "一条调试会话命令。\n\nkind 语义与拦截决策一一对应：\n  continue / step —— 放行（step 在 every_step 档位下=步进到下一暂停点，\n                      与 continue 同一 Decision，保留拼写便于前端表达）；\n  abort           —— 终止 run；\n  read            —— 查看最近调用证据（不产生 Decision，继续等下一条）；\n  write           —— 注入 scratch 变量后继续（仅 step.before 暂停点）；\n  patch           —— 补丁待发请求后继续（仅 call.before 暂停点）；\n  retry / skip    —— 仅 step.failed 暂停点。",
+        "properties": {
+          "kind": {
+            "enum": [
+              "continue",
+              "step",
+              "abort",
+              "read",
+              "write",
+              "patch",
+              "retry",
+              "skip"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "patch：JSONPath",
+            "title": "Path"
+          },
+          "value": {
+            "description": "write/patch：写入值",
+            "title": "Value"
+          },
+          "variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "write：变量名",
+            "title": "Variable"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DebugCommand",
+        "type": "object"
+      },
+      "DebugCommandRequest": {
+        "description": "N6（P3-04）：结构化调试命令（pydantic 校验即红线）。",
+        "properties": {
+          "command": {
+            "$ref": "#/components/schemas/DebugCommand",
+            "description": "调试命令（continue/step/abort/read/write/patch/retry/skip）"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "title": "DebugCommandRequest",
+        "type": "object"
+      },
+      "DebugCommandResponse": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "output": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Output",
+            "type": "array"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "title": "DebugCommandResponse",
+        "type": "object"
+      },
+      "DebugSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "breakpoints": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Breakpoints",
+            "type": "array"
+          },
+          "pause": {
+            "$ref": "#/components/schemas/Pause",
+            "default": "on_failure"
+          },
+          "wait_timeout": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "暂停等待上限（秒），超时按 abort",
+            "title": "Wait Timeout"
+          }
+        },
+        "title": "DebugSpec",
+        "type": "object"
+      },
+      "ExecutionKeyResult": {
+        "description": "按键查询/按键封口共用应答（UPC 3B 执行器按键状态机）。\n\n``result`` ∈ unregistered | running | finished | closed；\nrunning/finished 附登记时的 runId 与指纹，finished 另附终态摘要\n（有界、不含秘密：结束状态三种、exit code 与计数、错误码、\nrun.finished 事件 data 原文的 sha256）；unregistered/closed 没有\n登记事实，不带指纹。",
+        "properties": {
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "登记时的请求指纹（running/finished）",
+            "title": "Fingerprint"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "登记 runId（running/finished）",
+            "title": "Runid"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "终态摘要（finished）",
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "ExecutionKeyResult",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LogSelector": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "日志分类或通配（* / ?）",
+            "title": "Category"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最低日志级别（大小写不敏感）",
+            "title": "Level"
+          }
+        },
+        "title": "LogSelector",
+        "type": "object"
+      },
+      "M2Info": {
+        "description": "M2 §5.1 代际门：请求携带的构建身份（plate /convert 响应附带）。",
+        "properties": {
+          "generation": {
+            "default": 0,
+            "description": "m2_generation",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "hash": {
+            "default": "",
+            "description": "m2_hash",
+            "title": "Hash",
+            "type": "string"
+          }
+        },
+        "title": "M2Info",
+        "type": "object"
+      },
+      "Pause": {
+        "enum": [
+          "none",
+          "on_failure",
+          "every_step"
+        ],
+        "title": "Pause",
+        "type": "string"
+      },
+      "RunOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "debug": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebugSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "调试装载；约束：单单元且 n_runs=1"
+          },
+          "n_runs": {
+            "default": 1,
+            "description": "对 SuiteGraph 覆盖 graph policy",
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "N Runs",
+            "type": "integer"
+          },
+          "parallel": {
+            "default": 1,
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Parallel",
+            "type": "integer"
+          },
+          "step_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step From"
+          },
+          "step_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step To"
+          },
+          "subscribe": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SubscribeRule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscribe"
+          }
+        },
+        "title": "RunOptions",
+        "type": "object"
+      },
+      "RunsCreated": {
+        "properties": {
+          "debugEnabled": {
+            "default": false,
+            "title": "Debugenabled",
+            "type": "boolean"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "重发命中时附：running/finished",
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "重发命中已结束时附：终态摘要",
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "title": "RunsCreated",
+        "type": "object"
+      },
+      "RunsRequest": {
+        "description": "POST /runs（M2 §2.3 M10 改形）：``{target, options, m2?}``。\n\n执行参数全部收进 ``options: RunOptions``（M2 A 类，D1 落实）；\n``halt_at`` 并入 ``options.step_to``。\n\nUPC 3B 契约（计划「执行器按键状态机」，随 0.2.0 发布）：\n``executionId`` = 平台执行键（幂等/去重键；场景执行不带，\n行为不变）；``fingerprint`` = 平台侧 canonical 请求指纹\n（覆盖冻结业务载荷、M2 身份与 credential_version，排除幂等键、\n实例凭据、端点和秘密 —— 值由平台计算，执行器只登记与比较）。",
+        "properties": {
+          "executionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "平台执行键（按键去重；场景执行不带）",
+            "title": "Executionid"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "canonical 请求指纹（同键重发比较用）",
+            "title": "Fingerprint"
+          },
+          "m2": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/M2Info"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "构建身份（代际门，M2 §5.1）"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "执行指令（M2 RunOptions；缺省全默认）"
+          },
+          "target": {
+            "additionalProperties": true,
+            "description": "Scenario/Suite/Graph dict（按 kind 分派）",
+            "title": "Target",
+            "type": "object"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RunsRequest",
+        "type": "object"
+      },
+      "SealKeyRequest": {
+        "description": "POST /runs/key/{executionId}/seal 请求体（UPC 3B 契约）。\n\n``fingerprint`` 即 POST /runs 的 canonical 请求指纹：键已登记\n时做 execution_key_conflict 比较；unregistered/closed 没有登记\n事实，不做比较。",
+        "properties": {
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "平台的 canonical 请求指纹（键已登记时比较）",
+            "title": "Fingerprint"
+          }
+        },
+        "title": "SealKeyRequest",
+        "type": "object"
+      },
+      "SubscribeRule": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "事件类型或模式（fnmatch 通配）；None=不订阅事件",
+            "title": "Events"
+          },
+          "logs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LogSelector"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "日志选择器；None=不订阅日志"
+          },
+          "sink": {
+            "description": "输出通道：stdout | stderr | file:<path>",
+            "title": "Sink",
+            "type": "string"
+          },
+          "where": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "标签或事件字段 → 精确值或通配",
+            "title": "Where",
+            "type": "object"
+          }
+        },
+        "required": [
+          "sink"
+        ],
+        "title": "SubscribeRule",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Gimbal runner",
+    "version": "0.2.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Healthz Healthz Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Healthz"
+      }
+    },
+    "/runs": {
+      "post": {
+        "operationId": "start_run_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run"
+      }
+    },
+    "/runs/key/{execution_id}": {
+      "get": {
+        "description": "按键查询(UPC 3B):unregistered/running/finished/closed 四态。\n\n鉴权先于一切(失败 401,不进 reg_lock、不读状态)。查询结果\n不是终态依据 —— unregistered 只说明查询那一刻没有登记,封口\n才是(平台侧口径,见计划恢复窗口)。",
+        "operationId": "key_query_runs_key__execution_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "title": "Execution Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fingerprint",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fingerprint"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionKeyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Key Query"
+      }
+    },
+    "/runs/key/{execution_id}/seal": {
+      "post": {
+        "description": "按键封口(UPC 3B):键未注册才写入已封口;幂等(再封仍 closed)。\n\n键已登记的不改状态,原样返回登记结果(与按键查询同组应答)。\n鉴权失败 401,不进 reg_lock、不读状态、不写封口标记。",
+        "operationId": "key_seal_runs_key__execution_id__seal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "title": "Execution Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionKeyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Key Seal"
+      }
+    },
+    "/runs/{run_id}": {
+      "get": {
+        "operationId": "run_status_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Status Runs  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Status"
+      }
+    },
+    "/runs/{run_id}/cancel": {
+      "post": {
+        "description": "C12（P3-02）：协作取消。\n\nscope=step（缺省）置位外层取消事件 —— 在飞步骤完成后的步骤边界、未\n启动单元的调度边界生效；在飞的单笔请求不中断（至多跑满协议超时）。\nscope=unit（E1,2026-11-02）只置位 drain：调度器不再提交新主体单元，\n在飞单元跑完（含 n_runs × retry），after 括号照常。step 同时置位\ndrain（调度也停）；先 unit 后 step 升级，反向忽略。响应回显生效的\nscope（cancel 已置位 → step）。",
+        "operationId": "cancel_run_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run"
+      }
+    },
+    "/runs/{run_id}/debug": {
+      "post": {
+        "operationId": "debug_command_runs__run_id__debug_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebugCommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebugCommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Debug Command"
+      }
+    },
+    "/runs/{run_id}/debug/output": {
+      "get": {
+        "description": "C6（P3-04）：取回（并清空）调试会话输出缓冲。\n\n平台调试台轮询此端点转发暂停提示；与命令响应的 output 同源\n（后取者得增量，消费即清）。",
+        "operationId": "debug_output_runs__run_id__debug_output_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Debug Output Runs  Run Id  Debug Output Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Debug Output"
+      }
+    },
+    "/runs/{run_id}/events": {
+      "get": {
+        "description": "SSE 事件流：id = 事件 seq（S-5）；Last-Event-ID 续传从 seq+1 起。",
+        "operationId": "run_events_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Gimbal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gimbal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Events"
+      }
+    }
+  }
+}
