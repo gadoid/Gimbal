@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**核心包 server 契约落档**:执行器按键状态机(§3.33,随 0.2.0 发布);提交 `d323882d`,根套件 1248 绿 + 15432 后端全量 `2441 passed / 3 skipped / 0 failed`,Ruff 变更文件 ≤ 基线;前轮:切片 3C 落档(§3.32,`3640d990`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**切片 3B 落档**:认领、派发与恢复(§3.34,平台运行时九组模块 + 202 契约);提交 `75174f6f`,15432 后端全量 `2462 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件 185 ≤ 基线 272,vitest 1550 绿;前轮:核心包 server 契约落档(§3.33,`d323882d`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1800,3 +1800,130 @@ halted 计数会把取消误判成失败;details 只用于判定,不进摘要。
 integration_cancellation_outbox 运行时语义,派发腿验收 7、
 10a–10g 新证据,按 3B 实现核对入口的九组模块实现,切片出口一次
 通过)。
+
+## 3.34 切片 3B 落档:认领、派发与恢复(2026-11-29 续三)
+
+**交付(计划切片 3B 主体;提交 `75174f6f`)。** 平台运行时九组模块
+全部落盘,手动触发改 202 受理契约,执行器按键状态机(§3.33)接入
+生产链。
+
+- **认领事务**(`integration_dispatch.claim_scheduled/claim_manual`):
+  一个事务锁订阅 → 查无非终态执行 → idle→running CAS(手动腿
+  `state <> 'running'`)写 running_since → INSERT queued Execution
+  (source_type=integration_subscription、source_id=订阅 PK、
+  source_revision=`tpl:<rev>:fp:<指纹>`、principal/project 快照、
+  dispatch_state=pending)+ queued ExecutionJob(kind 列
+  ="integration",载荷只带 execution_id/subscription_id —— 不带
+  args)。在飞执行 → `IntegrationClaimError` → 路由 409
+  `subscription_has_open_execution`(detail 带 executionIds)。
+  认领路径不再调 run_instance(它保留为测试/legacy 管道,docstring
+  标注);integration_runner 的 `_claim_due` 改为委托认领事务,
+  `_spawn`/`_inflight` 簇退役。
+- **解析 DTO**(`parse_execution_context`):原 run_instance 前段的
+  全部闸(方案固化 UID/形态装载/token 复核/执行权/执行配置绑定/
+  同意指纹/precheck 硬门/prepare_exec/行账号列覆盖)移入 worker
+  段,失败按 `ParseFailure(run_status, error, pause_reason)` 经终态
+  事务收口 —— 暂停面与路由内联闸同口径(template_changed/
+  precheck_config/missing_credential…),解析段基础设施故障统一
+  channel「执行准备失败」。一次性不可变 DTO(确认值/execConfig 块/
+  schemeIdentity/aliasUrls/账户引用+credential_version/
+  slotOverrides/carry/convertedTarget/loginFacts)持久化于
+  `execution_snapshots.execution_context_snapshot`;恢复沿用 DTO 不
+  再调 plate;秘密由 `load_secrets` 按 `id+credential_version` 另装
+  (ResolvedAuth.binding_id = 账户行 id),DTO 零明文。
+- **冻结/取槽/签发**:`freeze_execution` 短事务(锁订阅→执行→任务
+  行,复验 running/queued/attempt,写 DTO 推进 running —— 旧
+  attempt 零写入,验收 10a);`acquire_for_execution` 槽上记
+  execution_id(执行借用归还);`issue_on_instance` 锁行 + 实例 FOR
+  UPDATE 复验,`issued_count ≥ EXEC_INSTANCE_ISSUE_THRESHOLD`(500)
+  → 回滚 + REBUILD(换代:旧进程确认退出后 register_instance
+  epoch+1、旧行 retired,再进签发)。
+- **握手**(持锁 POST,`EXEC_HANDSHAKE_TIMEOUT_SEC`=30s 上界):
+  按锁序复验(订阅 running/attempt/取消位→CANCELED 零 POST/epoch
+  匹配/holder is_active/账户行 FOR SHARE credential_version→
+  CREDENTIAL_CHANGED)→ POST /runs(executionId+fingerprint,
+  `gimbal_server_session.keyed_post_run`)。200 → accepted 同事务
+  绑定 runId+accepted_at;409 分类(one_run_at_a_time 退避重试/
+  execution_key_closed 收口/execution_key_conflict 先协作取消对端
+  观察结束再 failed);422/503 → failed 不重试;401 → 换代
+  interrupted;无响应/断连 → unknown/response_lost **同事务回队交
+  恢复窗口**(不依赖租约过期 sweep)。
+- **恢复窗口任务体**(`run_integration_job`/`_drive`,按 Execution
+  状态推进,不是盲重跑):queued/pending 冻结前 → 重解析;冻结后
+  未签发 → 沿用 DTO;signed-pending/unknown → 按键查询
+  (running/finished → 绑定 accepted + SSE 续流收口、不换实例不产生
+  第二个 run;unregistered → 封口收口或同键重发,由执行器按键
+  去重;closed → 按取消位/失败收口);epoch 失效 → interrupted 自动
+  收口;实例不可达累计 60s → 平台能终止的终止确认后 interrupted、
+  不能的登记 unknown_outcome(dispatch_state=unknown +
+  dispatch_reason=unknown_outcome 唯一持久判据,任务行移出队列)
+  交人工(`manual_disposition` 显式 risk_ack 后 interrupted 收口)。
+- **终态事务**(`finalize_execution`,credential ∈ attempt
+  (lock_parent_and_check_attempt 围栏)/epoch_invalidated/
+  manual_disposition):一个事务完成执行行终态(经内核
+  transition_execution_kernel,close_gate 放行)+ 订阅面
+  (`_apply_subscription_outcome` = `_finish` 移植归一:canceled/
+  interrupted 不计 fail_streak、不自动暂停;订阅 run_status 新增
+  "interrupted")+ run.finished 事件行 + rows 映射 + 任务行终态 +
+  outbox 清理 + 收口信号(reconfirmed_pending 指纹复核 /
+  resume_requested)。unknown 残态**先于内核终态写**清场(终态行
+  不得留 unknown,已绑 run 落 accepted、未绑落 pending —— 签发三元
+  组保持,审计面不动)。
+- **取消入口**(`request_execution_cancel`):置取消位;已 accepted
+  同事务登记 cancellation outbox(unique(execution_id)
+  first-writer-wins,source ∈ user/timeout/revocation);无活任务且
+  已签发未登记 unknown 的同事务回队。Outbox worker(`start/
+  stop_cancellation_worker`)租约 CAS + epoch 复验(失配按
+  interrupted 收口)投递协作取消。墙钟 `sweep_wall_clock` 按
+  accepted_at + RUN_LEASE_SECONDS 只登记协作取消
+  (source=timeout),不写终态。
+- **平台重启**(main.lifespan):`dispose_foreign_instances`(旧平台
+  进程:已退出→retire;存活→terminate 确认后 retire)→
+  `closeout_stale_instance_executions`(换代名下执行 interrupted,
+  不计 fail_streak)→ worker 池(integration 专用池
+  EXEC_INTEGRATION_WORKERS=2 + integration-sweep 周期)→ 取消
+  worker。改密/重置密码(auth/users 路由)锁序换为先暂停实例再写
+  token/user,单事务。
+- **202 契约与前端**:POST /api/integration/tasks/{id}/run → 202
+  {executionId, subscription};在飞 409;删除非终态执行 409
+  `execution_not_terminal`;重跑腿 rerun 同口径。前端
+  runIntegrationTask 返回 {executionId, subscription},功能卡/集成
+  中心/详情/项目视图受理即 toast「已受理」+ 跳 /executions/{id}。
+- **新证据**:`tests/test_upc_m3_dispatch_3b.py` 21 例(认领事务/
+  请求指纹覆盖与排除/签发阈值换代 + attempt 围栏/10a 取消回队 +
+  冻结 DTO 复用/10b·10d 断连对账绑定 + accepted 提交后应答丢失/
+  10c 换代竞争 interrupted/10e 取消四腿/10f 平台重启/10g 迟到 POST
+  与封口恢复/unknown_outcome 人工处置);`tests/integration_3b.py`
+  共享驱动面(seed_executor_instance/fake_executor_env/
+  drive_integration_job)。legacy 手动运行族十二文件迁移至 202+驱动
+  口径(解析闸面不变,断言移到收口后)。
+
+**实现中修复的生产缺陷**(测试迁移反逼):① carry 快照原按
+`__repr__` 降级序列化、消费端把 dict 直接传 `_apply_carry` —— 改为
+CarryContext 按字段展平存 DTO、`_carry_of_dto` 重建数据类;② 账户行
+FOR SHARE 误用 `with_for_update(False).with_for_share()`(无效 API)
+→ `with_for_update(read=True)`;③ 同意闸族暂停(template_changed/
+scheme_blocked/public_template/made_private)的「需要重新确认」直通
+通知在移植中丢失 → `_post_commit_effects` 补 consent 分支;④
+RESPONSE_LOST 后任务行无人认领 → 同事务回队;⑤ unknown 残态清场是
+死代码(dispatch_reason 恒非空)且晚于终态写,事务中途 autoflush 落
+「终态+unknown」违约组合 → 改为先清场再内核写;⑥ `_bind_accepted`
+转 accepted 未清 dispatch_reason(违约)且回滚后访问过期属性 →
+双双修复;⑦ executions 路由 JSONResponse 函数内导入致 F821(潜在
+运行时 500)→ 模块级导入。
+
+**出口证据。** 15432 后端 xdist 全量 **2462 passed / 3 skipped /
+0 failed(209.32s)**;test_upc_m3_dispatch_3b 21 绿;legacy 手动
+运行族定向回归 172 绿;test_migrations 25 绿(fresh create_all ≡
+升级腿);契约快照与前端生成物重生(IntegrationRunError 入
+error-codes);前端 vitest 1550 passed / 1 skipped、eslint 零违例;
+Ruff 新文件(executor_registry/integration_dispatch/integration_3b/
+test_upc_m3_dispatch_3b)零违例、变更文件 185 ≤ HEAD 基线 272;
+alembic 单链 0073(本片无迁移);`git diff --check` 干净;开发库
+5432 全程未动。
+
+**停点状态。** 3B 平台运行时出口达成(九组模块 + 派发腿验收 7 +
+10a–10g 全注入腿);下一片按阶段表是 **3B 后续收口面**(计划
+M4 阶段的运行时边界补验:凭证轮换中的派发、resume_requested 恢复
+路径、重跑腿当前绑定复核、执行器契约运行时检查),随后按 M4
+清单推进。
