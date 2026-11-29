@@ -66,9 +66,11 @@ async def _can_manage(db, user, tpl: IntegrationTask) -> bool:
     if user.id == tpl.owner_id:
         if tpl.is_platform_template:
             return True
-        from ..services.zone import (can_use_project_credentials,
-                                     my_private_projects,
-                                     public_project_id)
+        from ..services.zone import (
+            can_use_project_credentials,
+            my_private_projects,
+            public_project_id,
+        )
         if tpl.project_id == await public_project_id(db):
             return True
         # UPC M2:私有空间模板 = 空间所有者直通(旧 null 区分支退役)
@@ -86,8 +88,7 @@ async def _visible(db, user, tpl: IntegrationTask) -> bool:
     S7.0 —— 此前「project_id 非空即可见」把普通项目模板泄露给非成员)。"""
     if tpl.removed_at is not None:
         return False
-    from ..services.zone import (my_private_projects, my_project_roles,
-                                  public_project_id)
+    from ..services.zone import my_private_projects, my_project_roles, public_project_id
     if tpl.project_id == await public_project_id(db):
         return True
     if tpl.project_id in await my_project_roles(db, user.id):
@@ -361,8 +362,7 @@ async def create_task(body: TaskIn, principal: PrincipalIn,
             raise _bad("scenario_not_found",
                        f"场景不存在: {body.scenarioId}", 404)
     if body.projectId is not None:
-        from ..services.zone import (ProjectCreateDenied,
-                                     ensure_can_create_in_project)
+        from ..services.zone import ProjectCreateDenied, ensure_can_create_in_project
         try:
             await ensure_can_create_in_project(db, user.id, body.projectId)
         except ProjectCreateDenied as e:
@@ -762,8 +762,7 @@ async def patch_task(
                                "场景未发布到公共项目,先发布场景再公开模板",
                                422)
         # UPC M2:公开 = 公共项目;转私 = 维护者默认私有空间(真实容器)
-        from ..services.zone import (apply_private_zone, apply_public,
-                                     public_project_id)
+        from ..services.zone import apply_private_zone, apply_public, public_project_id
         if body.visibility == "public":
             apply_public(tpl, await public_project_id(db))
         else:
@@ -864,11 +863,10 @@ async def transfer_task(
     是维护者本人的公共维护权,更不能由机器身份代持)。"""
     if principal.is_token:
         raise _bad("not_found", "功能不存在", 404)
-    from ._ownership import can
-
     from ..models.user import User
     from ..services import maintenance_transfer as mt
     from ..services.zone import public_project_id
+    from ._ownership import can
 
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
@@ -1107,8 +1105,8 @@ async def scenario_preview(
     if scen is None:
         raise _bad("scenario_not_found", f"场景不存在: {scenarioId}", 404)
     # S1.3:预览与创建闸同口径(可执行判 ∨ 公共副本维护者)
-    from ._ownership import can, can_run_scenario
     from ..services.zone import public_project_id
+    from ._ownership import can, can_run_scenario
 
     if not (await can_run_scenario(
                 db, user, scenario_id=scen.scenario_id,
@@ -1438,14 +1436,27 @@ async def subscribe_task(
             enabled=True, state="idle", next_run_at=now, **fields)
         db.add(sub)
     else:
-        # 0071:确认写面条件更新(WHERE state <> 'running' RETURNING)——
-        # 运行竞争失败 409,原指纹与凭证来源保持;订阅状态门只管调度
-        # 字段,同意事实不因 running 被跳过之外的特殊形态。
+        # 0071:确认写面条件更新(WHERE … RETURNING)—— 运行竞争失败
+        # 409,原指纹与凭证来源保持。3B 订阅状态门细化(计划「重确认与
+        # 调度」):名下有非终态 Execution 的 running 同样放行 —— 同意
+        # 事实整组照写(与有没有非终态执行无关),但调度字段不动并置
+        # ``reconfirmed_pending``,由执行收口事务按当前内容重算比较;
+        # 仅无在飞执行的 running(认领并发竞争 / 残留态)落 409。
+        from sqlalchemy import or_ as sa_or
         from sqlalchemy import update as sa_update
+
+        from ..models.execution import Execution
+        from ..services.integration_dispatch import has_open_execution
         claimed = (await db.execute(
             sa_update(IntegrationSubscription)
-            .where(IntegrationSubscription.id == sub.id,
-                   IntegrationSubscription.state != "running")
+            .where(
+                IntegrationSubscription.id == sub.id,
+                sa_or(
+                    IntegrationSubscription.state != "running",
+                    IntegrationSubscription.id.in_(select(Execution.id).where(
+                        Execution.subscription_id
+                        == IntegrationSubscription.id,
+                        Execution.status.in_(("queued", "running"))))))
             .values(**fields)
             .returning(IntegrationSubscription.id))).scalar()
         if claimed is None:
@@ -1453,20 +1464,25 @@ async def subscribe_task(
                 "subscription_running",
                 "该订阅正在执行,请在运行结束后重新确认", 409)
         await db.refresh(sub)
-        was_reconfirm = (sub.state == "paused" and sub.paused_reason in (
-            "template_changed", "made_private", "scheme_blocked"))
-        if was_reconfirm:
-            # 重新确认 = 恢复调度(待确认类暂停清干净,立即排期)
-            sub.state = "idle"
-            sub.paused_reason = ""
-            sub.last_error = ""
-            sub.next_run_at = now
-        elif sub.state == "paused" and sub.paused_reason in (
-                "missing_credential", "auth_failed"):
-            # 换凭证来源 = 补齐信号:凭证类暂停随之恢复(下拍重试)
-            sub.state = "idle"
-            sub.paused_reason = ""
-            sub.next_run_at = now
+        if await has_open_execution(db, sub.id):
+            # 状态门:在飞执行期间的确认只落事实与信号,state、暂停
+            # 原因、due 全部不动(收口事务消费信号时再决定恢复与否)
+            sub.reconfirmed_pending = True
+        else:
+            was_reconfirm = (sub.state == "paused" and sub.paused_reason in (
+                "template_changed", "made_private", "scheme_blocked"))
+            if was_reconfirm:
+                # 重新确认 = 恢复调度(待确认类暂停清干净,立即排期)
+                sub.state = "idle"
+                sub.paused_reason = ""
+                sub.last_error = ""
+                sub.next_run_at = now
+            elif sub.state == "paused" and sub.paused_reason in (
+                    "missing_credential", "auth_failed"):
+                # 换凭证来源 = 补齐信号:凭证类暂停随之恢复(下拍重试)
+                sub.state = "idle"
+                sub.paused_reason = ""
+                sub.next_run_at = now
     await db.commit()
     await db.refresh(sub)
     # 时间线:订阅(重新确认解除待确认暂停时,补记一条 resumed 配对)
@@ -1661,6 +1677,14 @@ async def resume_my_subscription(
                         "运行方案处于待修复状态(组合依赖受阻),请先在"
                         "方案修复入口完成修复(§20.3)", 409) from None
     if sub.state == "paused":
+        # UPC 3B 订阅状态门(运行时边界用例):名下有非终态 Execution 时
+        # 恢复被拒 —— 收口后再启动;自动复活钩子同场景只置
+        # ``resume_requested`` 由收口事务消费,手动面给显式答复。
+        from ..services.integration_dispatch import has_open_execution
+        if await has_open_execution(db, sub.id):
+            raise _bad(
+                "subscription_has_open_execution",
+                "订阅名下存在未收口的执行,收口后才可恢复", 409)
         via = (reason if reason in ("fail_streak", "scope_denied",
                                     "resource_not_allowed")
                else "manual")

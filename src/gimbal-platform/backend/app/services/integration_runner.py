@@ -2328,6 +2328,7 @@ async def revive_paused_instances(
                 ("auth_failed", "missing_credential")))
         rows = (await db.execute(stmt)).scalars().all()
         revived = 0
+        signalled = 0
         revived_pairs: list[tuple[IntegrationSubscription, IntegrationTask]] = []
         for sub in rows:
             tpl = await db.get(IntegrationTask, sub.template_id)
@@ -2345,13 +2346,14 @@ async def revive_paused_instances(
                 # 订阅状态门:名下有非终态 Execution 时只置信号,
                 # 保留暂停原因与空 due;收口事务消费信号后才恢复
                 sub.resume_requested = True
+                signalled += 1
                 continue
             sub.state = "idle"
             sub.paused_reason = ""   # 列 NOT NULL:空串 = 无暂停原因
             sub.next_run_at = now
             revived += 1
             revived_pairs.append((sub, tpl))
-        if revived:
+        if revived or signalled:
             await db.commit()
             # 时间线 + 通知:自动恢复此前完全静默(暂停侧发通知,恢复侧
             # 没有 —— 持有人不知道任务已经自己跑起来了)

@@ -1206,12 +1206,22 @@ async def _apply_subscription_outcome(
     prev_run = sub.run_status or ""
     prev_outputs_json = _ir._json_of(sub.last_outputs)
     prev_last_run = sub.last_run_at
+    # ① 前捕获:执行在飞期间已落下的暂停(暂停写面/手动启动前的暂停)
+    # —— 本轮终态不自动恢复它(计划「收口时的信号消费」:恢复只经③
+    # resume_requested 信号或恢复入口)。dispatch_unknown 例外:非人工
+    # 暂停,未决收口后按正常恢复规则重算 due(恢复矩阵「自动恢复」类)
+    was_paused = (sub.state == "paused" and bool(sub.paused_reason)
+                  and sub.paused_reason != "dispatch_unknown")
 
     if run_status == "auth" and pause_reason is None:
         pause_reason = "auth_failed"
     if pause_reason:
         sub.state = "paused"
         sub.paused_reason = pause_reason
+    elif was_paused:
+        # 暂停保留到本轮终态:状态、原因不动,due 清空(不回调度)
+        sub.state = "paused"
+        sub.next_run_at = None
     else:
         sub.state = "idle"
     sub.running_since = None
@@ -1256,7 +1266,9 @@ async def _apply_subscription_outcome(
                 merged[dst] = new_outputs[src]
         sub.state_vars = merged
     try:
-        sub.next_run_at = next_fire(sub.trigger_cron, now)
+        if sub.state != "paused" or not was_paused:
+            # 在飞暂停保留分支不重算 due(上面已清空);其余照常重算
+            sub.next_run_at = next_fire(sub.trigger_cron, now)
     except Exception as e:  # noqa: BLE001
         logger.warning(
             "integration_dispatch: 订阅 %s 下次调度 cron 解析失败,顺延 1 小时:%s",
@@ -1402,7 +1414,8 @@ async def _consume_closeout_signals(db, sub, tpl, *,
     template_changed 暂停并清除信号,要求重新确认(重算装载失败同按
     失配 —— fail-closed,与同意闸同口径)。
     ③ resume_requested:清除信号,仅当①②没留下失败类暂停原因才恢复
-    idle 并重算 due。先重确认后恢复 —— 恢复的前提是同意有效。
+    idle 并重算 due(在飞暂停保留分支在此被信号拉回;本次收口新增了
+    失败类原因的,信号作废)。先重确认后恢复 —— 恢复的前提是同意有效。
     """
     if sub.reconfirmed_pending:
         sub.reconfirmed_pending = False
@@ -1412,10 +1425,13 @@ async def _consume_closeout_signals(db, sub, tpl, *,
             sub.paused_reason = "template_changed"
             sub.last_error = ("重确认之后 Scheme、配置或模板又变了,"
                               "请重新确认订阅")
+            sub.next_run_at = None
             failure_pause = True
     if sub.resume_requested:
         sub.resume_requested = False
-        if not failure_pause and sub.state == "idle":
+        if not failure_pause:
+            sub.state = "idle"
+            sub.paused_reason = ""
             sub.next_run_at = _utcnow()
     return failure_pause
 
