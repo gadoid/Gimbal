@@ -73,9 +73,28 @@ export async function convertDraftToExecutable(
 export const useScenarioDraftStore = defineStore('scenario-draft', () => {
   // ── 平台侧始终持有的进行中对象 ────────────────────────────────
   const draft = ref<DraftSnapshot | null>(null)
+  /** 草稿归属项目(UPC M4 切片 10):项目级失效按归属定点清理
+   *  (stores/project.ts 的 invalidateProject → clearFor),身份变化
+   *  全清走 clearAll。null = 无归属(个人空间草稿等):项目级失效
+   *  不清,身份变化清。既有调用方不传归属,行为零变化。 */
+  const draftProjectId = ref<number | null>(null)
 
-  function setDraft(snapshot: DraftSnapshot) {
+  function setDraft(snapshot: DraftSnapshot, projectId?: number) {
     draft.value = snapshot
+    draftProjectId.value = projectId ?? null
+  }
+
+  /** 项目级失效的定点清理:只清归属该项目的草稿。 */
+  function clearFor(projectId: number) {
+    if (draftProjectId.value !== projectId) return
+    draft.value = null
+    draftProjectId.value = null
+  }
+
+  /** 身份变化(guest / 换用户)的全清:与项目 context 同一触发源。 */
+  function clearAll() {
+    draft.value = null
+    draftProjectId.value = null
   }
 
   /** 平台 → Plate /convert (consumer="gimbal") → 返回纯可执行结构
@@ -128,7 +147,10 @@ export const useScenarioDraftStore = defineStore('scenario-draft', () => {
 
   return {
     draft,
+    draftProjectId,
     setDraft,
+    clearFor,
+    clearAll,
     fetchConverted,
     exportJson,
     exportYaml,

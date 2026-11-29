@@ -46,6 +46,29 @@ export function getProject(id: number): Promise<ProjectOut> {
   return http.get<ProjectOut>(`/projects/${id}`).then((r) => r.data)
 }
 
+/** §9 ProjectContext(UPC M4 切片 10):ProjectLayout 的统一上下文入口。
+ *  effectivePermissions = 主体关系求值;capabilities = 容器能力矩阵;
+ *  不返回秘密或全部对象级权限。可见性与列表同源:不可见统一 404 not_found
+ *  (项目级失效的判定源之一,见 stores/project.ts)。 */
+export interface ProjectContext {
+  id: number
+  uid: string
+  kind: string
+  name: string
+  isDefault: boolean
+  status: string
+  effectivePermissions: Record<string, boolean>
+  capabilities: Record<string, boolean>
+  configuration: {
+    defaultEnvironmentId: number | null
+    defaultEnvironmentName: string | null
+  }
+}
+
+export function getProjectContext(id: number): Promise<ProjectContext> {
+  return http.get<ProjectContext>(`/projects/${id}/context`).then((r) => r.data)
+}
+
 export function createProject(body: {
   name: string
   description?: string

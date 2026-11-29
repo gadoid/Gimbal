@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 9 · 异步列表完成** —— `useServerList.invalidate()`:参数变更立即递增 seq + 取消防抖,数据清空/保留由调用方指定(`{clear}`),卸载取消在飞;8 个新 vitest 钉子全绿(旧实现上 4 处真实失败验证),前端全量 175 文件 1569 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错;后端零改动,head `0076` 不变(§3.43);前轮:阶段 4 切片 8 M3 出口(§3.42)、切片 7 项目作用域 API(§3.41);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 10 · ProjectContext 完成** —— `getProjectContext` API + 新建 `stores/project.ts`:按项目缓存 + 每请求带 seq,重进一律重取且 ready 前读不到任何缓存内容;失效按寻址对象 + 结构化错误码判定 —— 项目级唯一来源 404 `not_found`(project 寻址),其余一律局部不清;401 归全局拦截器;auth 回 guest/换用户全清 context 与 draft store;16 个新 vitest 钉子全绿,前端全量 176 文件 1585 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错;后端零改动,head `0076` 不变(§3.44);前轮:切片 9 异步列表(§3.43)、切片 8 M3 出口(§3.42)、切片 7 项目作用域 API(§3.41);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -15,7 +15,7 @@
 | M1 容器与授权 | ✅ | `260b7138` + `8febbf26` | 多私有空间(AC-02)/ 项目列表与对象可见性一致(AC-51)/ 隔离结构 Suite 父端移动 / §20.4 双路径断言 —— 全过 |
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
-| M4 前端 | ◐ 切片 9 已交付(§3.43:异步列表防乱序机制),切片 10–14 待做(冻结稿已入库 c1446fe7) | 切片 9 提交(§3.43) | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
+| M4 前端 | ◐ 切片 9/10 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库),切片 11–14 待做(冻结稿已入库 c1446fe7) | 切片 9/10 提交(§3.43/§3.44) | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
 | M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
@@ -2822,3 +2822,109 @@ settings/项目下集合与计数的请求(读与写)返回 404 `not_found`,
 不闪现旧态;单步无权、对象删除、模块能力未开、角色不足都不清项目
 不清草稿;停留期间被移出 → 404 即错误态;令牌失效回登录页且重登后
 不闪现上一会话缓存。说「继续」即开工。
+
+## 3.44 阶段 5 · M4 前端切片 10:ProjectContext 仓库(2026-11-29 续十二)
+
+**计划锚点。** `docs/upc-m3-closeout-m4-plan.md` §三 表「10 ·
+ProjectContext」—— 实现:「`getProjectContext` 与 `stores/project.ts`
+按项目缓存,每次请求带 seq;切项目立即清旧展示,切换/卸载取消在飞。
+重新进入项目(刷新、深链接恢复、切回同一项目)一律重取 context;
+当前授权请求成功前,不渲染该项目的任何缓存内容……失效与否按请求
+寻址的对象和结构化错误码判定,不按状态码猜。项目级失效只有一种
+来源:寻址项目本身、它的 settings 或项目下集合与计数的请求(读与
+写)返回 404 `not_found`……其余一律局部处理,不清项目 context、不
+清草稿……401 不进局部分支(全局拦截器领地)……清空挂在身份变化上
+(auth 回 guest 或换用户),做法同 `useUserScopedStorage` 按用户名重
+绑。」
+
+**改动面(前端四文件,后端零改动)。**
+
+1. `src/gimbal-platform/frontend/src/api/projects.ts` —— 新增
+   `ProjectContext` 类型(§9 契约:effectivePermissions/capabilities/
+   configuration,可见性与列表同源)与 `getProjectContext(id)` →
+   `GET /projects/{id}/context`(切片 7 已冻结的后端端点,无 API 变化)。
+2. `src/gimbal-platform/frontend/src/stores/project.ts` —— 新建
+   `useProjectStore`(本片核心,四条行为纪律):
+   * **按项目缓存 + 每请求带 seq**:`entries[projectId]` 条目缓存
+     context 与模块数据槽;`fetchContext` 携带当次 seq,成功/失败回调
+     先比 seq,过期响应零写入(与切片 9 同一防乱序机制);
+   * **重进一律重取 + ready 门**:`enter()` 仅在当前绑定即该项目时视
+     为停留零重取;刷新/深链接/离开后切回一律 seq 递增 + 重拉;
+     `currentContext` 只在 `state === 'ready'` 时吐 context —— 项目
+     元数据、操作面、受限列表、草稿、错误态在授权请求成功前**读不到
+     即渲染不到**(靠构造,不靠调用方记得);失败进错误态;
+   * **失效判定单点** `reportFailure(projectId, err, scope)`:scope
+     由调用方按寻址声明('project' = 项目本身/settings/集合与计数;
+     'object' = 资源寻址含项目路径带对象 id 子资源)。项目级失效唯一
+     判定 = 404 + 结构化码 `not_found` 且 scope='project' →
+     `invalidateProject`:context 与模块数据清空、该项目 draft store
+     定点清除、在飞 seq 作废、进错误态(停留页面被移出走这条;
+     context 拉取自身 404 同路径)。其余一律局部仓库不动:403
+     `capability_forbidden`(模块能力未开)、`not_project_admin`(操
+     作级)、object 寻址 403/404(对象级)、业务 404 如
+     `environment_not_found`(操作级);401 不进任何局部分支;
+   * **身份变化全清**:watch `auth.status === 'guest' ? '' : username`
+     —— 回 guest(登出/刷新失败/fetchMe 401 经 `auth.clear()`)或换
+     用户(经 `setMe`)即清空全部项目 entries + `drafts.clearAll()`;
+   * 切换/卸载取消在飞:`enter()` 换绑前与 `leave()` 对旧绑定
+     `cancelInFlight`(state==='loading' 时 seq 递增)。
+3. `src/gimbal-platform/frontend/src/stores/scenario-draft.ts` ——
+   新增 `draftProjectId` 归属位与 `setDraft(snapshot, projectId?)`、
+   `clearFor(projectId)`(项目级失效定点清)、`clearAll()`(身份变化
+   全清);既有调用方不传归属 = 无归属(项目级失效不清、身份变化清),
+   行为零变化。
+4. `src/api/__tests__/projects.test.ts` —— 补 `getProjectContext`
+   路径钉(`GET /projects/7/context`)。
+
+**新用例与验收逐条对账。** `src/stores/__tests__/project.test.ts`
+(15 用例,全部新写)+ API 路径钉 1 例:
+
+| 验收/计划句 | 用例 | 结果 |
+|---|---|---|
+| 授权请求成功前不渲染任何缓存内容 | 「首次进入:成功前读不到任何缓存内容」—— loading 态 `currentContext` 恒 null | ✅ |
+| 重进一律重取(切回同一项目) | 「重进一律重取」+「重进的迟到旧响应零写入」(A₁ 在 A₂ 落地后到达不覆盖) | ✅✅ |
+| 同项目撤权后重新进入不闪现旧态 | 「撤权后重新进入:context 拉取 404 not_found → 项目错误态且清草稿」 | ✅ |
+| 换账号后相同深链接进入不闪现 | 「换用户:进入前全清,旧项目内容与草稿不闪现」—— entries 清空 + 重取 ready 前 null | ✅ |
+| 切项目立即清旧展示 | 「A ready 后进 B,B ready 前 currentContext 为 null」 | ✅ |
+| 切换/卸载取消在飞 | 「切换取消在飞:A 迟到响应零写入」+「卸载取消在飞」 | ✅✅ |
+| 停留期间被移出 → 404 即错误态 | 「project 寻址 404 not_found → 失效 context/模块数据/草稿并进错误态」+「失效取消在飞零写入」 | ✅✅ |
+| 单步无权/对象删除/能力未开/角色不足都不清项目不清草稿 | 「局部不清矩阵」5 分支:capability_forbidden(project/object)、not_project_admin、对象级 404、业务 404 environment_not_found —— state 保持 ready、context/模块数据/草稿全保 | ✅ |
+| 401 不进局部分支 | 「401:仓库不动状态」 | ✅ |
+| 身份变化全清 | 「回到 guest 全清」+「换用户全清」 | ✅✅ |
+| 草稿归属定点 | 「失效 A 不动归属 B 与无归属草稿;身份变化清无归属」 | ✅ |
+| 项目内停留零重取(缓存用途) | 「重复 enter 同一项目视为停留,不发新请求」 | ✅ |
+
+**回归钉真实性说明。** 本仓库为新建模块,无旧实现可对照,切片 9 的
+「旧代码回放真实失败」验证不适用 —— 上表即行为钉子本身;scenario-
+draft 增量为纯新增方法(存量 `setDraft` 签名向后兼容),存量
+scenario-composer.ensure.test.ts 复跑全绿确认行为保持。
+
+**出口证据(全绿)。**
+
+* vitest 全量:**176 文件 / 1585 passed / 1 skipped / 0 failed**
+  (较切片 9 +16:project store 15 钉 + API 路径钉 1)。
+* eslint(`npm run lint` = `eslint src`):**零输出零违规**(M4 门
+  「零新增」满足)。
+* vue-tsc(`npm run typecheck`,strict + noUnusedLocals):**零错**。
+* 后端零改动 → head `0076_project_disposal` 单链不变、零迁移;
+  后端全量证据沿用 §3.41 `2576 passed / 3 skipped / 0 failed`(同一
+  代码状态);Ruff、契约快照、前端生成物三件套无涉(getProjectContext
+  消费切片 7 已冻结端点,无 API 变化);`git diff --check` 干净;
+  开发库 5432 全程未动。
+* 切片 11/12 预留:ProjectLayout 挂载/参数变更调 `enter(projectId)`、
+  卸载调 `leave()`;模块调用方失败统一走 `reportFailure(pid, err,
+  scope)`;列表缓存经 `putModule`/`moduleOf` 落条目槽,项目级失效时
+  随条目一并清。
+
+**停点状态。** 阶段 5 · M4 前端进行中(9/10 ✅,剩 11–14)。下一片 =
+**切片 11 · ProjectLayout**:`/projects/:projectId/:module` 与七模块
+registry(scenarios/suites/account-combos/exec-configs/integrations/
+settings/access,模块表与旧路由迁移见计划表);模块内页签 `?tab=`
+query,重定向在守卫处理;业务组件依 capabilities 渲染;按项目隔离草
+稿、离开保护;支持导航分组、多私有空间与默认私有空间快捷入口。验收:
+切模块与恢复深链接时项目与页签一致;未保存草稿保持正确归属。旧路由
+去向:`/projects/:id` 与 `?tab=` 守卫重定向到 `/projects/:id/<module>`,
+目标模块对该 kind 不可见时落首个可见模块;`/scenarios/public`、
+`/suites/public` → 公共项目对应模块;`/scenarios/mine`、`/suites`、
+`/integrations`、`/exec-configs` 保留为跨项目聚合入口(显式携带实际
+归属)。说「继续」即开工。

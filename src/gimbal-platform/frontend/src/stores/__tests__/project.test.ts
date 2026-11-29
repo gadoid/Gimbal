@@ -1,0 +1,318 @@
+/**
+ * project store — 切片 10 ProjectContext 钉子(UPC M4)。
+ *
+ * 计划锚点(docs/upc-m3-closeout-m4-plan.md §三、切片 10):
+ *  「getProjectContext 与 stores/project.ts 按项目缓存,每次请求带 seq;
+ *    切项目立即清旧展示,切换/卸载取消在飞。重新进入项目一律重取
+ *    context;当前授权请求成功前,不渲染该项目的任何缓存内容……失效与
+ *    否按请求寻址的对象和结构化错误码判定:项目级失效只有 404 not_found
+ *    (project 寻址);其余一律局部处理不清项目、不清草稿;401 归全局
+ *    拦截器;身份变化(guest / 换用户)全清 context 与 draft store。」
+ *
+ * 验收逐条:
+ *  - 同项目撤权后重新进入、换账号后相同深链接进入:旧操作面/受限列表/
+ *    草稿/错误态不闪现(重进一律重取 + ready 前读不到缓存);
+ *  - 单步无权、对象删除、模块能力未开、成员角色不足都不清项目不清草稿;
+ *  - 停留页面期间被移出项目:project 寻址 404 not_found 即进错误态;
+ *  - 401 不进局部分支;身份变化全清。
+ *
+ * 注:本仓库是新建模块(无旧实现可对照),切片 9 的「旧代码上真实失败」
+ * 回归钉验证不适用 —— 以下用例即行为钉子本身。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { ApiError } from '@/api/httpError'
+import { useAuthStore } from '@/stores/auth'
+import { useScenarioDraftStore } from '@/stores/scenario-draft'
+import { useProjectStore } from '@/stores/project'
+import type { ProjectContext } from '@/api/projects'
+
+/** 手控时序的 context 拉取:每次调用压进一个 deferred。 */
+const gates: Array<{ resolve: (v: ProjectContext) => void; reject: (e: unknown) => void }> = []
+
+vi.mock('@/api/projects', () => ({
+  getProjectContext: vi.fn(
+    (_id: number): Promise<ProjectContext> => {
+      let resolve!: (v: ProjectContext) => void
+      let reject!: (e: unknown) => void
+      const p = new Promise<ProjectContext>((res, rej) => { resolve = res; reject = rej })
+      gates.push({ resolve, reject })
+      return p
+    },
+  ),
+}))
+
+function ctxOf(id: number, name: string): ProjectContext {
+  return {
+    id, uid: `pc-${id}`, kind: 'normal', name, isDefault: false, status: 'active',
+    effectivePermissions: { scenario_read: true },
+    capabilities: { scenario: true },
+    configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+  }
+}
+
+function apiErr(status: number, code: string): ApiError {
+  return new ApiError(status, code, `${status} ${code}`)
+}
+
+type DraftSnapshot = Parameters<ReturnType<typeof useScenarioDraftStore>['setDraft']>[0]
+function draftOf(): DraftSnapshot {
+  return { definition: {}, orchestration: {}, scenarioId: null } as unknown as DraftSnapshot
+}
+
+function login(username: string): void {
+  useAuthStore().setMe({
+    user: { id: 1, username, display_name: username, role: 'user', is_active: true } as never,
+    capabilities: [],
+  })
+}
+
+/** 进入并等到 ready(拉取成功落地)。 */
+async function enterReady(store: ReturnType<typeof useProjectStore>, id: number, name = 'P'): Promise<void> {
+  store.enter(id)
+  await vi.waitFor(() => expect(gates.length).toBeGreaterThanOrEqual(1))
+  gates[gates.length - 1]!.resolve(ctxOf(id, name))
+  await vi.waitFor(() => expect(store.entryOf(id)?.state).toBe('ready'))
+}
+
+describe('project store — 切片 10 ProjectContext', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    gates.length = 0
+    login('alice')
+  })
+
+  it('首次进入:授权请求成功前读不到任何缓存内容,成功后 ready', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    expect(store.currentEntry?.state).toBe('loading')
+    expect(store.currentContext).toBeNull() // 不渲染缓存(首次无缓存,但契约即此门)
+
+    gates[0]!.resolve(ctxOf(7, 'Alpha'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    expect(store.currentContext?.name).toBe('Alpha')
+    expect(store.currentId).toBe(7)
+  })
+
+  it('项目内停留零重取:重复 enter 同一项目视为停留,不发新请求', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7)
+    store.enter(7) // 项目内页签切换等
+    expect(gates.length).toBe(1)
+    expect(store.currentEntry?.state).toBe('ready')
+  })
+
+  it('切项目立即清旧展示:A ready 后进 B,B ready 前 currentContext 为 null', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7, 'Alpha')
+    expect(store.currentContext?.name).toBe('Alpha')
+
+    store.enter(8)
+    expect(store.currentId).toBe(8)
+    expect(store.currentEntry?.state).toBe('loading')
+    expect(store.currentContext).toBeNull() // 立即清旧展示:读不到 A 的任何内容
+
+    gates[1]!.resolve(ctxOf(8, 'Beta'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    expect(store.currentContext?.name).toBe('Beta')
+  })
+
+  it('切换取消在飞:A 在飞时切到 B,A 迟到响应零写入', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.enter(8) // 切换:A 的在飞作废
+    gates[1]!.resolve(ctxOf(8, 'Beta'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    gates[0]!.resolve(ctxOf(7, 'Ghost')) // A 迟到
+    await nextTick()
+    expect(store.entryOf(7)?.context).toBeNull() // 零写入
+    expect(store.entryOf(7)?.state).toBe('loading') // 旧完成回调不动状态
+    expect(store.currentContext?.name).toBe('Beta')
+  })
+
+  it('卸载取消在飞:leave 后落地的响应零写入', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.leave()
+    expect(store.currentId).toBeNull()
+    gates[0]!.resolve(ctxOf(7, 'Ghost'))
+    await nextTick()
+    expect(store.entryOf(7)?.context).toBeNull()
+    expect(store.currentContext).toBeNull()
+  })
+
+  it('重进一律重取:离开后切回同一项目发新请求,ready 前旧缓存不闪现', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7, 'Alpha')
+    store.leave()
+    store.enter(7) // 切回同一项目 = 重进
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    expect(store.currentEntry?.state).toBe('loading')
+    expect(store.currentContext).toBeNull() // 旧缓存(Alpha)不闪现
+
+    gates[1]!.resolve(ctxOf(7, 'Alpha-fresh'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    expect(store.currentContext?.name).toBe('Alpha-fresh')
+  })
+
+  it('重进的迟到旧响应零写入:A₁ 在 A₂ 落地后到达不覆盖', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.leave()
+    store.enter(7) // A₂
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    gates[1]!.resolve(ctxOf(7, 'A2'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    gates[0]!.resolve(ctxOf(7, 'A1-stale'))
+    await nextTick()
+    expect(store.currentContext?.name).toBe('A2') // 旧成功回调不覆盖
+  })
+
+  it('同项目撤权后重新进入:context 拉取 404 not_found → 项目错误态且清草稿', async () => {
+    const store = useProjectStore()
+    const drafts = useScenarioDraftStore()
+    await enterReady(store, 7)
+    drafts.setDraft(draftOf(), 7)
+
+    store.leave()
+    store.enter(7) // 撤权后重新进入
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    gates[1]!.reject(apiErr(404, 'not_found'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('error'))
+    expect(store.currentEntry?.errorKind).toBe('project')
+    expect(store.currentContext).toBeNull()
+    expect(drafts.draft).toBeNull() // 项目级失效:该项目草稿一并清
+  })
+
+  it('停留页面期间被移出:project 寻址 404 not_found → 失效 context/模块数据/草稿并进错误态', async () => {
+    const store = useProjectStore()
+    const drafts = useScenarioDraftStore()
+    await enterReady(store, 7)
+    store.putModule(7, 'scenarios', { items: ['s1'] })
+    drafts.setDraft(draftOf(), 7)
+    expect(store.moduleOf(7, 'scenarios')).toEqual({ items: ['s1'] })
+
+    store.reportFailure(7, apiErr(404, 'not_found'), 'project') // 列表/计数一返回即失效
+    expect(store.currentEntry?.state).toBe('error')
+    expect(store.currentEntry?.errorKind).toBe('project')
+    expect(store.currentContext).toBeNull() // context 失效
+    expect(store.moduleOf(7, 'scenarios')).toBeUndefined() // 模块数据一并失效
+    expect(drafts.draft).toBeNull() // 草稿清除
+  })
+
+  it('局部不清矩阵:能力未开/操作级/对象级/业务 404 都不清项目、不清草稿', async () => {
+    const cases: Array<[ApiError, 'project' | 'object', string]> = [
+      [apiErr(403, 'capability_forbidden'), 'project', '模块能力未开(Public 默认环境/项目 ExecConfig)'],
+      [apiErr(403, 'not_project_admin'), 'project', '成员角色不足(操作级)'],
+      [apiErr(404, 'not_found'), 'object', '对象删除(资源寻址)'],
+      [apiErr(403, 'capability_forbidden'), 'object', '对象级 403'],
+      [apiErr(404, 'environment_not_found'), 'project', '项目路径写请求的业务 404'],
+    ]
+    for (const [err, scope, label] of cases) {
+      setActivePinia(createPinia())
+      gates.length = 0
+      login('alice')
+      const store = useProjectStore()
+      const drafts = useScenarioDraftStore()
+      await enterReady(store, 7)
+      store.putModule(7, 'scenarios', { items: ['s1'] })
+      drafts.setDraft(draftOf(), 7)
+
+      store.reportFailure(7, err, scope)
+      expect(store.currentEntry?.state, label).toBe('ready') // 不进错误态
+      expect(store.currentContext?.name, label).toBe('P') // 不清 context
+      expect(store.moduleOf(7, 'scenarios'), label).toEqual({ items: ['s1'] }) // 不清模块数据
+      expect(drafts.draft, label).not.toBeNull() // 不清草稿
+    }
+  })
+
+  it('401 不进局部分支:仓库不动状态(登录失效归全局拦截器)', async () => {
+    const store = useProjectStore()
+    const drafts = useScenarioDraftStore()
+    await enterReady(store, 7)
+    drafts.setDraft(draftOf(), 7)
+
+    store.reportFailure(7, apiErr(401, 'unauthorized'), 'project')
+    expect(store.currentEntry?.state).toBe('ready')
+    expect(store.currentContext?.name).toBe('P')
+    expect(drafts.draft).not.toBeNull()
+  })
+
+  it('身份回到 guest:全部项目 context 与草稿一并清空', async () => {
+    const store = useProjectStore()
+    const drafts = useScenarioDraftStore()
+    await enterReady(store, 7)
+    drafts.setDraft(draftOf(), 7)
+
+    useAuthStore().clear() // 登出/刷新失败/fetchMe 401 都经它
+    await nextTick()
+    expect(store.currentId).toBeNull()
+    expect(store.entryOf(7)).toBeUndefined() // 全部项目 context 清空
+    expect(store.currentContext).toBeNull()
+    expect(drafts.draft).toBeNull() // draft store 一并清空
+  })
+
+  it('换用户:相同深链接进入前全清,旧项目内容与草稿不闪现', async () => {
+    const store = useProjectStore()
+    const drafts = useScenarioDraftStore()
+    await enterReady(store, 7, 'Alpha')
+    drafts.setDraft(draftOf(), 7)
+
+    login('bob') // 换账号(setMe 与 auth.clear 同一身份变化面)
+    await nextTick()
+    expect(store.entryOf(7)).toBeUndefined()
+    expect(drafts.draft).toBeNull()
+
+    // bob 用相同深链接进入:重取,ready 前读不到 alice 的任何缓存
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    expect(store.currentEntry?.state).toBe('loading')
+    expect(store.currentContext).toBeNull()
+    gates[1]!.resolve(ctxOf(7, 'Alpha-for-bob'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    expect(store.currentContext?.name).toBe('Alpha-for-bob')
+  })
+
+  it('草稿归属定点:失效 A 不动归属 B 与无归属的草稿', async () => {
+    const store = useProjectStore()
+    const drafts = useScenarioDraftStore()
+    await enterReady(store, 7)
+    await enterReady(store, 8)
+    drafts.setDraft(draftOf(), 8) // 归属 B
+    const personal = draftOf()
+    drafts.setDraft(personal) // 无归属(个人空间草稿),随后重建归属 B 的
+    drafts.setDraft(draftOf(), 8)
+
+    store.reportFailure(7, apiErr(404, 'not_found'), 'project') // A 失效
+    expect(store.entryOf(7)?.state).toBe('error')
+    expect(drafts.draft).not.toBeNull() // B 的草稿不动
+    expect(drafts.draftProjectId).toBe(8)
+
+    store.reportFailure(8, apiErr(404, 'not_found'), 'project')
+    expect(drafts.draft).toBeNull() // B 失效才清 B 的草稿
+
+    // 无归属草稿:项目级失效不清,身份变化清
+    drafts.setDraft(personal)
+    store.reportFailure(7, apiErr(404, 'not_found'), 'project')
+    expect(drafts.draft).not.toBeNull()
+    useAuthStore().clear()
+    await nextTick()
+    expect(drafts.draft).toBeNull()
+  })
+
+  it('项目级失效取消在飞:失效后落地的 context 响应零写入', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.reportFailure(7, apiErr(404, 'not_found'), 'project') // 停留期间失效
+    expect(store.currentEntry?.state).toBe('error')
+    gates[0]!.resolve(ctxOf(7, 'Ghost')) // 在飞响应此时才落地
+    await nextTick()
+    expect(store.entryOf(7)?.context).toBeNull() // seq 已作废,零写入
+    expect(store.currentEntry?.state).toBe('error')
+  })
+})

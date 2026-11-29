@@ -2,8 +2,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import http from '@/api/http'
 import {
-  listProjects, createProject, addMember, patchMember, removeMember,
-  transferMaintenance, platformizeTask,
+  listProjects, createProject, getProjectContext, addMember, patchMember,
+  removeMember, transferMaintenance, platformizeTask,
 } from '@/api/projects'
 
 vi.mock('@/api/http', () => ({
@@ -25,6 +25,12 @@ describe('api/projects', () => {
     mocked.get.mockResolvedValue({ data: [] })
     await listProjects()
     expect(mocked.get).toHaveBeenCalledWith('/projects')
+  })
+
+  it('getProjectContext → GET /projects/{id}/context(UPC M4 切片 10)', async () => {
+    mocked.get.mockResolvedValue({ data: { id: 7 } })
+    await getProjectContext(7)
+    expect(mocked.get).toHaveBeenCalledWith('/projects/7/context')
   })
 
   it('createProject 携带 firstAdminUserId', async () => {
