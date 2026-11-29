@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**切片 3B 收尾:主项 10 剩余腿落档**:迟到 POST 封口改道协作取消/键冲突取消重发与不可达回队/墙钟六腿/换代四腿/attempt 三结局/对账纠 idle/槽位找回/心跳围栏/RESTRICT/终态整笔回滚,27 用例 + 七处生产修复(§3.37,含签发并发行锁缺陷补抓);15432 后端全量 `2528 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件逐对齐平基线,契约仅行号图重生、openapi 与前端 noop;前轮:切片 3B 暂停类写面取消位接线(§3.36,`9b41ffee`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 4 切片 5 落档:Carry 值/墓碑与物化**:0074 Text→JSONB + removed 墓碑约束、严格 union DTO 贯通九面、JSON Pointer 点段 422/嵌套键 201、merge 递归逐叶 source、前端编辑页/CSV/promotion/exec-config union 适配,11 用例(§3.38);15432 后端全量 `2541 passed / 3 skipped / 0 failed`、前端 vitest `1561 passed / 1 skipped / 0 failed`,契约 +1 码(carry_pointer_invalid)与 openapi union 形重生;前轮:切片 3B 收尾(§3.37,`cf7fdd6c`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -2176,3 +2176,84 @@ assembly/lifecycle 98;新文件 27;全部 `-n0`);15432 静默 xdist 全量
 
 **停点状态。** 主项 10 十组用例全部有实测,3B 关账;阶段 4(M3 收
 尾:切片 5 Carry 值/墓碑/物化 0074 → 6 → 4 → 7 → 8)待令开工。
+
+---
+
+## 3.38 阶段 4 切片 5:Carry 值、墓碑与物化落档(2026-11-29 续六)
+
+**范围。** 计划 §切片 5(0074)全量:两张 carry 值表 value Text→JSONB
+(JsonVar;迁移 `CASE WHEN value IS NULL THEN 'null'::jsonb ELSE
+to_jsonb(value) END` 保旧 NULL 显式空与原文本字符串语义)+ `removed`
+墓碑列 + CHECK 互斥(文本单源 `app.models.carry_binding.
+_TOMBSTONE_CK`,迁移与 create_all 同式)+ 坐标唯一沿用(一坐标一事实,
+墓碑与值行不可并存)。严格 union DTO(`{"value": <JSON>}` |
+`{"removed": true}`,smart union + extra=forbid:裸值/双成员/空条目/
+多余键全 422)贯通:bindings/defaults 读写、列表(flat 合并视图墓碑
+弹坐标;rows 带 removed)/详情、PUT 整表替换(新建坐标回 **201**,纯
+替换 200)、`merge_carry_tiers`(双方对象按键递归**逐叶保存 source**,
+source 树与值树同构;其余整体覆盖;墓碑删坐标、细粒度层仍可重新
+定义)、ExecConfig carryOverrides(union + 存量裸形 str|null 兼容;
+墓碑条目归入 removals 体路径;投影原样透传指纹稳定)、adaptation
+(removeCarryBinding → 墓碑条目 = 删除此坐标更粗层不透出;apply 与
+rollback 期望态重放共用 `_carry_apply_entries` 单源)、promotion
+(冲突报告带 `sourceRemoved/projectRemoved`;裁决 `removed=true`
+采纳墓碑 → 目标层同写墓碑行)、import(接管字面值包值条目)、
+run_prepare(预览 defaults 过墓碑)/run_materialize(对象/数组/数字/
+布尔原样注入;显式 null 注 JSON null;模板串透传;存量字符串按契约
+type 宽松转换;预览与物化共享 merge_carry_tiers 单源 merged)。
+
+**JSON Pointer。** 写键 `/` 开头按指针归一(`~1`→`/`、`~0`→`~`,
+段切分后点分合并落 `$.` 面形存储,值表键与 plate 声明面同形保证
+注入匹配);段内字面点拒绝(`值表不能区分段内字面点`,/a.b → 422
+`carry_pointer_invalid`,/a/b 可创建 → 201)、空段/数组下标段/坏转义
+同拒;归一碰撞(/a/b 与 $.a.b 同址)422;GET 读面保持存储键(点分
+$. 面形,face/drift/CSV/提示零漂移)。
+
+**前端(同片)。** `carry.ts` union 类型 + `entryValue/entryDisplay`
+解码单源;编辑页 ServiceBindingEditor 行四态(无行/null/**墓碑**/值):
+「墓碑/取消墓碑」「清行」动作、继承层 placeholder 解码展示、
+object/array 行 JSON 编辑非法拦保存逐 path 提示;CSV 三件套加可选
+`removed` 列(模板/导出/导回墓碑保真,存量三列照旧);defaults 两处
+只读展示解码(墓碑「已删除」);ExecConfigsView 存量覆盖只读回写
+**raw 原样透传**(union 形不被行编辑态再编码破坏指纹);promotion
+对话框/面板 JSON 分型展示 + removed 裁决传递;生成契约(openapi.ts/
+errorCodes.ts)重生。Auths 深链用例 20s 超时稳定化(整页挂载在全量
+并发下偶发击穿 5s 默认,单跑恒绿,p35 flake 同类)。
+
+**用例(新文件 `test_upc_m3_slice5_carry_jsonb.py`,11 个):** ① 0074
+存量升级腿(0073 形 Text + SQL NULL fixture → JSONB:旧 NULL → JSON
+'null'+removed=false、文本 → JSON 字符串;CHECK 拒墓碑形、坐标唯一
+拒同坐标值行;downgrade 墓碑行删/JSON null 还原 SQL NULL/字符串还原
+原文本,information_schema 断言限定 current_schema);② union 往返
+两表分别验证(显式 null/墓碑/对象嵌数组/数组/数字;墓碑行 SQL NULL
+与显式 null JSONB null 分腿直查行;纯替换 200);③ 严格 union 拒形 +
+嵌套键 201/点段 422/~0~1 往返/归一碰撞/空段数组段坏转义;④ merge
+递归逐叶(值树与 source 树双断言)+ 整体覆盖双向 + 默认表墓碑 +
+同层 alias 重定义压墓碑;⑤ PUT→GET→build_carry_context→materialize
+全链往返(墓碑坐标不注入不回填,预览与物化同 merged);⑥ adaptation
+remove 落墓碑行(SQL NULL + removed)且回滚还原值行;⑦ promotion
+墓碑冲突(sourceRemoved)与采纳墓碑复制(目标层墓碑行);⑧ drift
+墓碑不入 bound + flat 视图弹坐标 + rows 带 removed 行;⑨ 物化分型
+(对象/数组/数字/布尔/null/模板/存量字符串宽松转换);⑩ exec-config
+union carryOverrides(值行拆 JSON、墓碑归 removals、存量裸形照常、
+投影原样透传)。
+
+**出口证据。** 定向回归绿(carry 全族 49 文件 `-n0`,650 用例;期间
+修复:exec_config_migration 三处 JSONB 时代种子与裸值 PUT、slice5
+迁移断言 information_schema 未限定 schema 在大运行中被并存 t_pool
+schema 混入);15432 静默 xdist 全量 `2541 passed / 3 skipped /
+0 failed`(2528 基线 + 13 净新增);契约重生:错误码 +1
+(`carry_pointer_invalid` 422)、行号图随迁,openapi carry 条目 union
+新形(CarryEntryValueOut/CarryEntryRemovedOut + exec-configs
+carryOverrides union),前端生成物重生后 vue-tsc 零错、vitest
+`1561 passed / 1 skipped / 0 failed`、eslint 零错;Ruff 新文件零违例、
+变更文件 25/25 逐对齐平基线(全零,detached-HEAD worktree 对比后
+清理);alembic 单链 head `0074_carry_value_jsonb`(fresh 链守卫式,
+0063 同款纪律);`git diff --check` 干净;开发库 5432 全程未动。
+
+**停点状态。** 阶段 4 按序推进一格:切片 5 关账。下一片 = **切片 6
+AccessToken 问责主体(0075)**:存量令牌清空 + 审计、principal_id
+NOT NULL 重定向(user_id 改名不留影子列)、holder_id 删除、
+ck_token_kind_shape 重定义、project_id 常态读写参与鉴权、换绑/停用/
+改密/删除按 principal_id、项目删除最小闭环、并发删除/换绑与失格
+拒绝(计划 §切片 6 + 验收 14)。说「继续」即开工。
