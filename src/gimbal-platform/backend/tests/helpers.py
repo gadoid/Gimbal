@@ -400,12 +400,25 @@ async def mk_normal_template(
                 User.username == uname))).scalar() is not None, \
                 f"mk_normal_template 前置:用户 {uname} 须先注册"
     draft = make_draft(sid, steps=steps)
-    r = await client.post("/api/scenarios", headers=owner_h, json=draft,
-                          params={"projectId": pid})
+    # UPC M4 切片 12(D6):项目内创建走项目路径;模板同 —— 全局
+    # POST 的 body.projectId / visibility=public 已 422 指路
+    r = await client.post(f"/api/projects/{pid}/scenarios",
+                          headers=owner_h, json=draft)
     assert r.status_code in (200, 201), r.text
-    r = await client.post("/api/integration/tasks", headers=owner_h, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=owner_h, json={
         "name": name, "scenarioId": sid, "identityMode": "personal",
-        "projectId": pid, "triggerCron": "*/5 * * * *",
+        "triggerCron": "*/5 * * * *",
         "resultPolicy": "latest"})
     assert r.status_code in (200, 201), r.text
     return r.json()["id"]
+
+
+async def http_public_project_id(client, headers: dict) -> int:
+    """HTTP 面取公共项目 id(GET /projects 含公共项目,AC-51 同源)。"""
+    r = await client.get("/api/projects", headers=headers)
+    assert r.status_code == 200, r.text
+    for p in r.json():
+        if p.get("kind") == "public":
+            return int(p["id"])
+    raise AssertionError("公共项目不在可见项目列表(布景缺公共项目)")

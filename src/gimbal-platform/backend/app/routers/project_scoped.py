@@ -36,14 +36,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.project import Project
-from ..schemas.carry import CarryMapIn, DefaultsIn, DefaultsOut, ServiceBindingsOut
+from ..schemas.carry import (
+    CarryMapIn,
+    DefaultsIn,
+    DefaultsOut,
+    DriftReport,
+    ServiceBindingsOut,
+    ServiceFieldsOut,
+)
 from ..schemas.scenario_composer import (
     RunRequest,
     RunResponse,
     Scenario,
     ScenarioDraft,
     ScenarioListOut,
-    ScenarioOptionsItem,
     ScenarioOptionsOut,
 )
 from ..schemas.suite import SuiteCreateIn, SuitePageOut, SuiteSummaryOut
@@ -119,58 +125,48 @@ def _face_error(e: Exception) -> HTTPException:
 async def list_project_scenarios(
     user: CurrentUser, db: DbSession, project_id: int,
     q: str | None = None,
+    system: str | None = None,
+    module: str | None = None,
+    priority: str | None = None,
+    tag: str | None = None,
+    author: str | None = None,
+    suite_id: Annotated[int | None, Query(alias="suiteId", ge=1)] = None,
+    updated_within: Literal["24h", "7d", "30d"] | None = None,
+    starred: bool | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     fields: Literal["options"] | None = None,
 ) -> ScenarioListOut | ScenarioOptionsOut:
-    """项目内场景列表(薄路由):可见性 = 项目可见(行级谓词 ≡ 项目
-    可见性,同集);排序服务端定死 ``updated_at DESC``;响应形状与全
-    局列表同源(scenario_store 投影 + zone 派生)。被替代:
-    ``GET /scenarios?projectId=``(切片 12 退役)。"""
-    proj = await _project(db, user, project_id)
-    from ..models.composer_scenario import ComposerScenario
+    """项目内场景列表(薄路由,M4 切片 12 加宽):筛选面与全局列表
+    **同一实现**(``_list_scenarios_core``,项目镜头参数钉死路径项目)
+    —— 检索/starred/按 Suite 反查/system/module/tag/author/priority/
+    updatedWithin 全下推,FilterPopover 项目口径不再降级;排序服务端
+    定死 ``updated_at DESC``。被替代:``GET /scenarios?projectId=``
+    (本切片退役)。"""
+    await _project(db, user, project_id)
+    from .scenarios import _list_scenarios_core as _core
 
-    clauses = [ComposerScenario.project_id == proj.id]
-    if q:
-        needle = f"%{q.strip()}%"
-        clauses.append(ComposerScenario.name.ilike(needle)
-                       | ComposerScenario.description.ilike(needle)
-                       | ComposerScenario.owner_name.ilike(needle))
-    rows = (await db.execute(
-        select(ComposerScenario).where(*clauses)
-        .order_by(ComposerScenario.updated_at.desc())
-    )).scalars().all()
-    total = len(rows)
-    start = (page - 1) * page_size
-    page_rows = rows[start:start + page_size]
-    from ..services import scenario_store, scheme_store, user_stars
-    from ..services.zone import derive_visibility, public_project_id
+    return await _core(
+        user=user, db=db, q=q, system=system, module=module,
+        priority=priority, tag=tag, author=author, visibility=None,
+        scope="all", suite_id=suite_id, updated_within=updated_within,
+        starred=starred, page=page, page_size=page_size, fields=fields,
+        project_id=project_id)
 
-    user_star_ids = await user_stars.star_ids(db, user.id)
-    if fields == "options":
-        pub = await public_project_id(db)
-        return ScenarioOptionsOut(
-            items=[ScenarioOptionsItem(
-                scenarioId=r.scenario_id,
-                name=scenario_store._meta_from_row(r).name,
-                visibility=("public" if r.project_id == pub
-                            else "private"),
-                owner=r.owner_name or "",
-            ) for r in page_rows],
-            total=total, page=page, pageSize=page_size)
-    ds_counts = await scenario_store.dataset_counts(db)
-    sch_counts = await scheme_store.scheme_counts(db)
-    items = [
-        scenario_store.to_list_item_shape(
-            r, starred_ids=user_star_ids,
-            data_set_count=ds_counts.get(r.scenario_id, 0),
-            scheme_count=sch_counts.get(r.scenario_id, 0),
-            visibility=await derive_visibility(db, r.project_id),
-        )
-        for r in page_rows
-    ]
-    return ScenarioListOut(items=items, total=total, page=page,
-                           pageSize=page_size)
+
+@router.get("/scenarios/facets")
+async def list_project_scenario_facets(
+    user: CurrentUser, db: DbSession, project_id: int,
+    q: str | None = None,
+) -> dict:
+    """项目内场景 facets(切片 12 新增,FilterPopover 项目口径的数据
+    源随列表迁移):与列表同口径下推 q,行集收敛到路径项目;读门 =
+    ``can_view_project``(核心内闸,与列表同源)。被替代:
+    ``GET /scenarios/facets?projectId=``(本切片退役)。"""
+    from .scenarios import _scenario_facets_core as _core
+
+    return await _core(user=user, db=db, q=q, visibility=None,
+                       scope="all", project_id=project_id)
 
 
 @router.post("/scenarios", response_model=Scenario,
@@ -184,10 +180,10 @@ async def create_project_scenario(
     (``resolve_content_target``;Admin+ 不旁路)。被替代:全局 POST
     带查询参数(切片 12 退役)。"""
     await _project(db, user, project_id)
-    from .scenarios import create_scenario as _global_create
+    from .scenarios import _create_scenario_core as _core
 
-    return await _global_create(user=user, db=db, body=body,
-                                response=response, project_id=project_id)
+    return await _core(user=user, db=db, body=body,
+                       response=response, project_id=project_id)
 
 
 class ProjectScenarioCopyIn(BaseModel):
@@ -267,9 +263,9 @@ async def list_project_suites(
     形状/搜索/最近运行与全局列表同一实现。被替代:
     ``GET /suites?projectId=``(切片 12 退役)。"""
     await _project(db, user, project_id)
-    from .suites import list_suites as _global_list
+    from .suites import _list_suites_core as _core
 
-    return await _global_list(
+    return await _core(
         user=user, db=db, scope="all", visibility=None,
         project_id=project_id, q=q, mode=mode, page=page,
         page_size=page_size)
@@ -282,15 +278,13 @@ async def create_project_suite(
     body: SuiteCreateIn,
 ) -> SuiteSummaryOut:
     """项目内新建用例集(薄路由):归属 = 路径项目;容量/草稿/重名闸
-    与全局 POST 同一实现。请求体 ``projectId`` 越权 → 422。被替代:
-    ``POST /suites``(body.projectId,切片 12 退役)。"""
+    与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路
+    (切片 12 随全局 body.projectId 退役)。"""
     await _project(db, user, project_id, write=True)
-    if body.projectId is not None and body.projectId != project_id:
-        raise _conflict("projectId 与路径项目不一致(路径 = 唯一归属)")
-    body.projectId = project_id
-    from .suites import create_suite as _global_create
+    from .suites import _create_suite_core as _core
 
-    return await _global_create(user=user, db=db, body=body)
+    return await _core(user=user, db=db, body=body,
+                       project_id=project_id)
 
 
 # ══ exec-configs(项目变体全操作面)═════════════════════════════════
@@ -347,20 +341,15 @@ async def create_project_exec_config(
     user: CurrentUser, db: DbSession, project_id: int,
     body: ExecConfigCreate,
 ) -> ExecConfigView:
-    """项目内新建执行配置(薄路由):scope 被路径钉死为 project;
-    引用校验/默认位/唯一约束与全局 POST 同一实现。请求体越权
-    (``scope:"user"`` 或他项目 ``projectId``)→ 422。被替代:
-    ``POST /exec-configs``(scope=project,切片 12 退役)。"""
+    """项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一
+    归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带
+    ``scope``/``projectId`` → schema 422 指路(切片 12 随全局
+    scope=project 退役)。"""
     await _project_config(db, user, project_id, write=True)
-    if body.scope != "project":
-        raise _conflict("项目路径下 scope 须为 project(路径 = 唯一归属)")
-    if body.projectId is not None and body.projectId != project_id:
-        raise _conflict("projectId 与路径项目不一致(路径 = 唯一归属)")
-    body.scope = "project"
-    body.projectId = project_id
-    from .exec_configs import create_exec_config as _g
+    from .exec_configs import create_exec_config_core as _core
 
-    return await _g(body=body, user=user, db=db)
+    return await _core(body=body, user=user, db=db, principal_id=None,
+                       project_id=project_id)
 
 
 @router.get("/exec-configs/{config_id}", response_model=ExecConfigView)
@@ -368,9 +357,10 @@ async def get_project_exec_config(
     user: CurrentUser, db: DbSession, project_id: int, config_id: int,
 ) -> ExecConfigView:
     await _config_in_project(db, user, project_id, config_id)
-    from .exec_configs import get_exec_config as _g
+    from .exec_configs import get_exec_config_core as _g
 
-    return await _g(config_id=config_id, user=user, db=db)
+    return await _g(config_id=config_id, user=user, db=db,
+                    allow_project=True)
 
 
 @router.patch("/exec-configs/{config_id}", response_model=ExecConfigView)
@@ -379,9 +369,10 @@ async def patch_project_exec_config(
     body: ExecConfigUpdate,
 ) -> ExecConfigView:
     await _config_in_project(db, user, project_id, config_id)
-    from .exec_configs import patch_exec_config as _g
+    from .exec_configs import patch_exec_config_core as _g
 
-    return await _g(config_id=config_id, body=body, user=user, db=db)
+    return await _g(config_id=config_id, body=body, user=user, db=db,
+                    allow_project=True)
 
 
 @router.post("/exec-configs/{config_id}/default",
@@ -390,9 +381,10 @@ async def set_default_project_exec_config(
     user: CurrentUser, db: DbSession, project_id: int, config_id: int,
 ) -> ExecConfigView:
     await _config_in_project(db, user, project_id, config_id)
-    from .exec_configs import set_default_exec_config as _g
+    from .exec_configs import set_default_exec_config_core as _g
 
-    return await _g(config_id=config_id, user=user, db=db)
+    return await _g(config_id=config_id, user=user, db=db,
+                    allow_project=True)
 
 
 @router.post("/exec-configs/{config_id}/copy", response_model=ExecConfigView,
@@ -402,9 +394,10 @@ async def copy_project_exec_config(
     body: ExecConfigCopyIn,
 ) -> ExecConfigView:
     await _config_in_project(db, user, project_id, config_id)
-    from .exec_configs import copy_exec_config as _g
+    from .exec_configs import copy_exec_config_core as _g
 
-    return await _g(config_id=config_id, body=body, user=user, db=db)
+    return await _g(config_id=config_id, body=body, user=user, db=db,
+                    allow_project=True)
 
 
 @router.delete("/exec-configs/{config_id}",
@@ -413,9 +406,9 @@ async def delete_project_exec_config(
     user: CurrentUser, db: DbSession, project_id: int, config_id: int,
 ) -> None:
     await _config_in_project(db, user, project_id, config_id)
-    from .exec_configs import delete_exec_config as _g
+    from .exec_configs import delete_exec_config_core as _g
 
-    await _g(config_id=config_id, user=user, db=db)
+    await _g(config_id=config_id, user=user, db=db, allow_project=True)
 
 
 @router.get("/exec-configs/{config_id}/drift")
@@ -423,9 +416,10 @@ async def drift_project_exec_config(
     user: CurrentUser, db: DbSession, project_id: int, config_id: int,
 ) -> dict:
     await _config_in_project(db, user, project_id, config_id)
-    from .exec_configs import exec_config_drift as _g
+    from .exec_configs import exec_config_drift_core as _g
 
-    return await _g(config_id=config_id, user=user, db=db)
+    return await _g(config_id=config_id, user=user, db=db,
+                    allow_project=True)
 
 
 # ══ carry(defaults / bindings / 实例档 / fields)════════════════════
@@ -556,7 +550,7 @@ async def put_project_carry_instance_bindings(
 @router.get("/carry/bindings/{service}/fields")
 async def get_project_carry_fields(
     service: str, user: CurrentUser, db: DbSession, project_id: int,
-) -> dict:
+) -> ServiceFieldsOut:
     """该服务 carry 面并集(配置页编辑数据源):门 = 本项目 carry 写
     面(编辑者才需要面;公共层 = Admin+)—— 与全局面(MemberUser)
     不同:私有/普通项目的项目层编辑者按项目角色放行。被替代:
@@ -566,6 +560,20 @@ async def get_project_carry_fields(
     from .carry import service_fields as _g
 
     return await _g(service=service, user=user, db=db)
+
+
+@router.get("/carry/drift", response_model=DriftReport)
+async def get_project_carry_drift(
+    user: CurrentUser, db: DbSession, project_id: int,
+) -> DriftReport:
+    """项目层漂移报告(切片 12 增补承接面):全局 ``GET /carry/drift``
+    随 scope 参数退役,层寻址走项目路径 —— 漂移是维护视图,分权与
+    carry 写面同口径(看层 = 能写层:公共层 Admin+、项目层项目管理员
+    ∨ Admin+ 旁路)。被替代:``GET /carry/drift?scope=...``。"""
+    scope, pid = await _carry_scope(db, user, project_id, write=True)
+    from .carry import drift as _g
+
+    return await _g(user=user, db=db, scope=scope, project_id=pid)
 
 
 # ══ integration-tasks(GET / POST / GET detail)═════════════════════
@@ -578,7 +586,7 @@ async def list_project_integration_tasks(
     ``_visible`` ≡ 项目可见性);形状与全局列表同一实现。被替代:
     ``GET /integration/tasks?projectId=``(切片 12 退役)。"""
     await _project(db, user, project_id)
-    from .integration import list_tasks as _g
+    from .integration import _list_tasks_core as _g
 
     return await _g(principal=_principal(user), db=db,
                     project_id=project_id)
@@ -594,7 +602,7 @@ async def create_project_integration_task(
     请求体越权 → 422。被替代:``POST /integration/tasks``
     (body.projectId / visibility=public 翻转,切片 12 退役)。"""
     proj = await _project(db, user, project_id, write=True)
-    from .integration import create_task as _g
+    from .integration import _create_task_core as _g
 
     if proj.kind == Project.KIND_PUBLIC:
         # 公共项目 = 平台模板创建面:visibility 必须为 public;归属键

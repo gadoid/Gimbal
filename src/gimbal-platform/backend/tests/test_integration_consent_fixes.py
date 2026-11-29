@@ -100,11 +100,12 @@ async def _mk_scenario(client, h, sid: str, plate: dict, *,
                        project_id: int | None = None) -> None:
     from .helpers import seed_service_runtime
     await seed_service_runtime("jira-svc")   # M3 §8.5:定时路径硬门地址落点
-    r = await client.post("/api/scenarios", headers=h,
+    # 切片 12(D6):项目内创建走项目路径(?projectId= 已 422 指路退役)
+    url = (f"/api/projects/{project_id}/scenarios"
+           if project_id is not None else "/api/scenarios")
+    r = await client.post(url, headers=h,
                           json=make_draft(sid, steps=ANCHORED_STEPS,
-                                          plate=plate, system=["jira"]),
-                          params=({"projectId": project_id}
-                                  if project_id is not None else {}))
+                                          plate=plate, system=["jira"]))
     assert r.status_code in (200, 201), r.text
     from .inbound_fixtures import publish_scenario
 
@@ -117,23 +118,27 @@ async def _mk_normal_tid(client, h, sid: str, plate: dict, *,
     = member)。公共模板直订已拒(AC-50),订阅语义用例迁此。"""
     from tests.helpers import mk_normal_project
 
-    await mk_normal_project(f"np-{sid}", {owner: "admin", member: "member"})
+    pid = await mk_normal_project(f"np-{sid}", {owner: "admin",
+                                                member: "member"})
     from .helpers import seed_service_runtime
     await seed_service_runtime("jira-svc")
-    r = await client.post("/api/scenarios", headers=h,
+    # 切片 12(D6):场景与模板都走项目路径(?projectId= / body.projectId
+    # 已 422 指路退役)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h,
                           json=make_draft(sid, steps=ANCHORED_STEPS,
-                                          plate=plate, system=["jira"]),
-                          params={"projectId": await _normal_pid(f"np-{sid}")})
+                                          plate=plate, system=["jira"]))
     assert r.status_code in (200, 201), r.text
-    r = await client.post("/api/integration/tasks", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h, json={
         "name": "fixes", "scenarioId": sid, "identityMode": "personal",
-        "projectId": await _normal_pid(f"np-{sid}"),
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
     assert r.status_code in (200, 201), r.text
     return r.json()["id"]
 
 
 async def _normal_pid(name: str) -> int:
+    """普通项目名 → id(跨文件布景共用:test_upc_m3_exec_config_binding
+    等按项目名取路径项目 id)。"""
     from app.models.project import Project
     from sqlalchemy import select as _sel
     async with db_module.SessionLocal() as db:
@@ -218,7 +223,13 @@ async def test_summary_fetches_binding_for_anchored_steps(
     u1 = await register_and_login(client, "fix_a", "pw123456")
     u2 = await register_and_login(client, "fix_b", "pw123456")
     await _mk_scenario(client, u1, "sc-fix1", {"jira": "1.0#1"})
-    tid = (await client.post("/api/integration/tasks", headers=u1,
+    # 切片 12(D6):公共模板走公共项目路径创建(全局 visibility=public
+    # 已 422 指路退役)
+    from tests.helpers import http_public_project_id
+
+    ppid = await http_public_project_id(client, u1)
+    tid = (await client.post(f"/api/projects/{ppid}/integration-tasks",
+                             headers=u1,
                              json=_task_body("sc-fix1"))).json()["id"]
 
     # 复现前提:钉定系统的锚点步骤,存储面 method/path 已被剥掉
@@ -363,8 +374,14 @@ async def test_subscribe_without_fingerprint_422(client, plate_mock):
     from .inbound_fixtures import publish_scenario
 
     await publish_scenario("sc-cfp")
-    r = await client.post("/api/integration/tasks", headers=u1, json=_task_body(
-        "sc-cfp", identityMode="personal",))
+    # 切片 12(D6):公共模板走公共项目路径创建(全局 visibility=public
+    # 已 422 指路退役)
+    from tests.helpers import http_public_project_id
+
+    ppid = await http_public_project_id(client, u1)
+    r = await client.post(f"/api/projects/{ppid}/integration-tasks",
+                          headers=u1,
+                          json=_task_body("sc-cfp", identityMode="personal"))
     assert r.status_code == 201, r.text
     tid = r.json()["id"]
 
@@ -380,7 +397,9 @@ async def test_subscribe_without_fingerprint_422(client, plate_mock):
                                   headers=u2)).json()["confirmation"],
                               "expectedFingerprint": ""})
     assert r.status_code == 422, r.text
-    r = await client.get(f"/api/integration/tasks/{tid}", headers=u2)
+    # 详情走项目路径(全局 GET /integration/tasks/{id} 已退役)
+    r = await client.get(f"/api/projects/{ppid}/integration-tasks/{tid}",
+                         headers=u2)
     assert r.json()["instance"] is None
 
 
@@ -406,25 +425,22 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     await register_and_login(client, "cfa_b", "pw123456")
     _pid = await mk_normal_project("np-cfa", {"cfa_a": "admin",
                                               "cfa_b": "member"})
-    r = await client.post("/api/scenarios", headers=u1, json=make_draft(
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= /
+    # body.projectId 已 422 指路退役)
+    r = await client.post(f"/api/projects/{_pid}/scenarios", headers=u1,
+                          json=make_draft(
         "sc-cfa", steps=[{
             "kind": "step",
             "call": {"protocol": "http", "service": "svc2",
-                     "method": "GET", "path": "/x", "headers": {}}},
-            {"kind": "step",
-             "call": {"protocol": "http", "service": "svc2",
-                      "method": "GET", "path": "/y", "headers": {}}},
-            ] if False else [{
-            "kind": "step",
-            "call": {"protocol": "http", "service": "svc2",
                      "method": "GET", "path": "/x", "headers": {}},
-            "request": {"kind": "request", "body": {}}, "strategy": []}]),
-        params={"projectId": _pid})
+            "request": {"kind": "request", "body": {}}, "strategy": []}]))
     assert r.status_code in (200, 201), r.text
-    tid = (await client.post("/api/integration/tasks", headers=u1, json={
+    r = await client.post(f"/api/projects/{_pid}/integration-tasks",
+                          headers=u1, json={
         "name": "cfa", "scenarioId": "sc-cfa", "identityMode": "personal",
-        "projectId": _pid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})).json()["id"]
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
+    assert r.status_code in (200, 201), r.text
+    tid = r.json()["id"]
 
     async with dbm.SessionLocal() as db:
         env = (await db.execute(_sel(Environment.id).where(
@@ -553,10 +569,11 @@ async def test_integration_passes_carry_context_to_materialize(
     _npid = await mk_normal_project("np-cfx", {"cfx_a": "admin"})
     await _mk_scenario(client, u1, "sc-cfx", {"jira": "1.0#1"},
                        project_id=_npid)
-    tid = (await client.post("/api/integration/tasks", headers=u1, json={
+    # 切片 12(D6):项目内模板走项目路径(body.projectId 已 422 指路退役)
+    tid = (await client.post(f"/api/projects/{_npid}/integration-tasks",
+                             headers=u1, json={
         "name": "cf", "scenarioId": "sc-cfx", "identityMode": "personal",
-        "projectId": _npid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})).json()["id"]
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})).json()["id"]
 
     # 3B:物化点在 dispatch 握手段(_post_body)—— 包装真实现捕获
     captured = {}
@@ -599,10 +616,11 @@ async def test_prepare_infra_failure_finishes_channel(
     _npid = await mk_normal_project("np-cfy", {"cfx_b": "admin"})
     await _mk_scenario(client, u1, "sc-cfy", {"jira": "1.0#1"},
                        project_id=_npid)
-    tid = (await client.post("/api/integration/tasks", headers=u1, json={
+    # 切片 12(D6):项目内模板走项目路径(body.projectId 已 422 指路退役)
+    tid = (await client.post(f"/api/projects/{_npid}/integration-tasks",
+                             headers=u1, json={
         "name": "cf", "scenarioId": "sc-cfy", "identityMode": "personal",
-        "projectId": _npid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})).json()["id"]
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})).json()["id"]
 
     # 3B:202 受理 + 任务体解析段兜底(不触执行器)
     await _run_task(client, u1, tid, monkeypatch)
@@ -633,10 +651,11 @@ async def test_main_session_sql_error_finishes_channel(
     _npid = await mk_normal_project("np-cfz", {"cfx_c": "admin"})
     await _mk_scenario(client, u1, "sc-cfz", {"jira": "1.0#1"},
                        project_id=_npid)
-    tid = (await client.post("/api/integration/tasks", headers=u1, json={
+    # 切片 12(D6):项目内模板走项目路径(body.projectId 已 422 指路退役)
+    tid = (await client.post(f"/api/projects/{_npid}/integration-tasks",
+                             headers=u1, json={
         "name": "cf", "scenarioId": "sc-cfz", "identityMode": "personal",
-        "projectId": _npid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})).json()["id"]
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})).json()["id"]
 
     # 补丁在创建后打:_exec_shape_of_shape 装载也被创建面摘要(_tpl_out_full →
     # auth_aliases_view)复用,打早了连任务都建不出来;此处只覆盖
@@ -666,10 +685,11 @@ async def test_manual_run_passes_lease(client, plate_mock, monkeypatch):
     _npid = await mk_normal_project("np-cfw", {"cfx_d": "admin"})
     await _mk_scenario(client, u1, "sc-cfw", {"jira": "1.0#1"},
                        project_id=_npid)
-    tid = (await client.post("/api/integration/tasks", headers=u1, json={
+    # 切片 12(D6):项目内模板走项目路径(body.projectId 已 422 指路退役)
+    tid = (await client.post(f"/api/projects/{_npid}/integration-tasks",
+                             headers=u1, json={
         "name": "cf", "scenarioId": "sc-cfw", "identityMode": "personal",
-        "projectId": _npid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})).json()["id"]
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})).json()["id"]
 
     from app.services import execution_queue as _eq
     monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
@@ -696,7 +716,13 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
     u1 = await register_and_login(client, "fix_g", "pw123456")
     await register_and_login(client, "fix_h", "pw123456")   # 建用户
     await _mk_scenario(client, u1, "sc-fix4", {"jira": "1.0#1"})
-    tid = (await client.post("/api/integration/tasks", headers=u1,
+    # 切片 12(D6):公共模板走公共项目路径创建(全局 visibility=public
+    # 已 422 指路退役)
+    from tests.helpers import http_public_project_id
+
+    ppid = await http_public_project_id(client, u1)
+    tid = (await client.post(f"/api/projects/{ppid}/integration-tasks",
+                             headers=u1,
                              json=_task_body("sc-fix4"))).json()["id"]
     _uid1 = await _user_id("fix_g")   # 建用户语义保留(uid2 对照持有)
     uid2 = await _user_id("fix_h")

@@ -10,16 +10,28 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import ScenariosPublic from '@/views/ScenariosPublic.vue'
 import * as composerApi from '@/api/scenario-composer'
+import * as projectsApi from '@/api/projects'
+import { useAuthStore } from '@/stores/auth'
 import { toastState } from '@/utils/toast'
 import type { Scenario } from '@/types/scenario-composer'
 
 vi.mock('@/api/scenario-composer', () => ({
   listScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+  // 切片 12:project 桶/公共原件项目执行面(factory 需覆盖模块消费的每个导出)
+  listProjectScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
   fetchScenarioFacets: vi.fn().mockResolvedValue({ modules: [], systems: [], tags: [], authors: [], priorities: [] }),
+  fetchProjectScenarioFacets: vi.fn().mockResolvedValue({ modules: [], systems: [], tags: [], authors: [], priorities: [] }),
   listDataSets: vi.fn().mockResolvedValue([{ datasetId: 'd1' }, { datasetId: 'd2' }]),
   runScenario: vi.fn().mockResolvedValue({ runId: 'r-1' }),
-  copyScenario: vi.fn(),
+  executeProjectScenario: vi.fn().mockResolvedValue({ runId: 'r-px' }),
+  copyProjectScenario: vi.fn(),
   starScenario: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/projects')>()),
+  // D5「复制到我的」的显式目标(切片 12:默认私有空间 id)
+  getDefaultPrivateSpaceId: vi.fn().mockResolvedValue(55),
 }))
 
 function scen(id: string, vis: 'private' | 'public'): Scenario {
@@ -127,14 +139,33 @@ describe('ScenariosPublic — 公共场景页', () => {
     w.unmount()
   })
 
-  it('「复制到我的」落 copyScenario 并把新副本提示出来', async () => {
-    vi.mocked(composerApi.copyScenario).mockResolvedValue(scen('sc-copy-1', 'private') as never)
-    const w = mountPage([scen('sc-p1', 'public')])
+  it('「复制到我的」= D5 项目作用域复制(源 = 行归属项目,目标 = 默认私有空间)', async () => {
+    vi.mocked(composerApi.copyProjectScenario).mockResolvedValue(
+      scen('sc-copy-1', 'private') as never)
+    const auth = useAuthStore()
+    auth.currentUser = { id: 9, username: 'u9', display_name: 'U9', role: 'user' } as never
+    const row = scen('sc-p1', 'public')
+    ;(row as { projectId?: number }).projectId = 42
+    const w = mountPage([row])
     await flushPromises()
     await menuItem(w, '复制到我的').trigger('click')
     await flushPromises()
-    expect(composerApi.copyScenario).toHaveBeenCalledWith('sc-p1')
+    expect(projectsApi.getDefaultPrivateSpaceId).toHaveBeenCalledWith(9)
+    expect(composerApi.copyProjectScenario).toHaveBeenCalledWith(
+      42, 'sc-p1', { targetProjectId: 55 })
     expect(toastState.items.some((t) => t.kind === 'success' && t.message.includes('sc-copy-1'))).toBe(true)
+    w.unmount()
+  })
+
+  it('「执行」公共原件(行带 projectId)走项目 execute 面;散行回落引擎面', async () => {
+    const row = scen('sc-px', 'public')
+    ;(row as { projectId?: number }).projectId = 42
+    const w = mountPage([row])
+    await flushPromises()
+    await menuItem(w, '执行').trigger('click')
+    await flushPromises()
+    expect(composerApi.executeProjectScenario).toHaveBeenCalledWith(
+      42, 'sc-px', { dataSetIds: ['d1', 'd2'] })
     w.unmount()
   })
 

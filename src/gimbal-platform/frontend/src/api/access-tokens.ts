@@ -79,6 +79,8 @@ export interface TokenTaskPrecheck {
   name: string
   cronText: string
   triggerCron: string
+  /** 行归属项目(切片 12:详情走项目路径,深链 ?projectId= 寻址) */
+  projectId?: number | null
   satisfied: boolean
   missing: TokenScopeMissingItem[]
   hint: string

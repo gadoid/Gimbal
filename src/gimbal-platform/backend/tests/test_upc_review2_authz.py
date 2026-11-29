@@ -28,7 +28,8 @@ async def test_archived_project_blocks_write_and_execute(
     h_mem = await register_and_login(client, "arc_mem", "pw123456")
     pid = await mk_normal_project("arc-proj", {
         "arc_own": "admin", "arc_mem": "member"})
-    await client.post(f"/api/scenarios?projectId={pid}",
+    # 切片 12(D6):项目内创建走项目路径
+    await client.post(f"/api/projects/{pid}/scenarios",
                       headers=h_mem, json=make_draft("sc-arc"))
 
     # 归档
@@ -340,11 +341,13 @@ async def test_facets_gate_matches_project_detail(client: AsyncClient):
         space = await default_space_id(s, uid)
         assert (await s.execute(select(Project.id).where(
             Project.id == space))).scalar_one() == space
-    r = await client.get(f"/api/scenarios/facets?projectId={space}",
+    # 切片 12:facets 走项目路径(全局 ?projectId= 已 422);
+    # 读门 = can_view_project(与项目详情同源)
+    r = await client.get(f"/api/projects/{space}/scenarios/facets",
                          headers=h_own)
     assert r.status_code == 200, r.text       # 属主照常
     r = await client.get(f"/api/projects/{space}", headers=_h_admin)
     assert r.status_code == 404, r.text       # 详情:Admin+ 非属主 404
-    r = await client.get(f"/api/scenarios/facets?projectId={space}",
+    r = await client.get(f"/api/projects/{space}/scenarios/facets",
                          headers=_h_admin)
     assert r.status_code == 404, r.text       # facets:同源 404(修前 200)

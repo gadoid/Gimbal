@@ -6,19 +6,29 @@ P1 口径:无发布(P2)、无引用(P2)—— publish/share 相关形态留后�
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class SuiteCreateIn(BaseModel):
     """name 可省略:服务端生成不重名的草稿名(「未命名 Suite N」,
-    重构方案:画布首次拖入创建草稿);带 name 的创建不是草稿。"""
+    重构方案:画布首次拖入创建草稿);带 name 的创建不是草稿。
+    UPC M4 切片 12(D6):全局 POST = 缺省归属面(创建者默认私有空间);
+    ``projectId`` 字段随项目路径退役 —— 请求体再带一律 422 指路
+    (不静默忽略,ProjectPatchIn._reject_default_env 同款)。"""
 
     name: str | None = Field(default=None, min_length=1, max_length=128)
     description: str = Field(default="", max_length=512)
-    # authz M2a S7.0:在该项目内新建(门 = 项目成员;公共项目 422)
-    projectId: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_project_id(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "projectId" in data:
+            raise ValueError(
+                "projectId 已退役:项目内新建走 "
+                "POST /projects/{id}/suites(路径 = 唯一归属)")
+        return data
 
 
 class SuitePatchIn(BaseModel):

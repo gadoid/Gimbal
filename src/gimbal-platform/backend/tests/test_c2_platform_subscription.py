@@ -142,13 +142,17 @@ class TestPlatformTemplateSubscription:
         uid_sub = await _uid("c2_sub")
         pid = await mk_normal_project("np-c2a", {"c2_own": "admin",
                                                  "c2_sub": "member"})
-        r = await client.post("/api/scenarios", headers=h_own, json=make_draft(
+        # 切片 12(D6):项目内场景/模板走项目路径(?projectId= 与
+        # body.projectId 全局面已退役 422 指路)
+        r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_own,
+                              json=make_draft(
             "sc-c2", steps=ANCHORED_STEPS, plate={"jira": "1.0#1"},
-            system=["jira"]), params={"projectId": pid})
+            system=["jira"]))
         assert r.status_code in (200, 201), r.text
-        r = await client.post("/api/integration/tasks", headers=h_own, json={
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_own, json={
             "name": "c2-np-tpl", "scenarioId": "sc-c2",
-            "identityMode": "personal", "projectId": pid,
+            "identityMode": "personal",
             "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
         assert r.status_code in (200, 201), r.text
         tid = r.json()["id"]
@@ -217,9 +221,17 @@ class TestPlatformTemplateMaintenance:
         h_user = await role_headers(client, "c2_mu", role="user")
         h_adm = await role_headers(client, "c2_ma", role="admin")
 
-        r = await client.get(f"/api/integration/tasks/{tid}", headers=h_user)
+        # 详情走项目路径(切片 12:全局 GET /integration/tasks/{id} 退役;
+        # 平台模板挂公共项目)
+        from app.services.zone import public_project_id as _ppid
+
+        async with db_module.SessionLocal() as s:
+            ppid = await _ppid(s)
+        r = await client.get(f"/api/projects/{ppid}/integration-tasks/{tid}",
+                             headers=h_user)
         assert r.status_code == 200 and r.json()["canManage"] is False
-        r = await client.get(f"/api/integration/tasks/{tid}", headers=h_adm)
+        r = await client.get(f"/api/projects/{ppid}/integration-tasks/{tid}",
+                             headers=h_adm)
         assert r.status_code == 200 and r.json()["canManage"] is True
 
         r = await client.patch(f"/api/integration/tasks/{tid}",
@@ -295,8 +307,10 @@ async def test_subscriber_run_strips_dataset_sensitive_columns(
     draft = make_draft("sc-c2ds", steps=ANCHORED_STEPS,
                        plate={"jira": "1.0#1"}, system=["jira"])
     draft["definition"]["config"]["vars"] = {"amount": 1, "password": ""}
-    r = await client.post("/api/scenarios", headers=h_own, json=draft,
-                          params={"projectId": pid})
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= 与
+    # body.projectId 全局面已退役 422 指路)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_own,
+                          json=draft)
     assert r.status_code in (200, 201), r.text
     r = await client.post("/api/scenarios/sc-c2ds/data-sets", headers=h_own,
                           json={"name": "ds", "rows": [
@@ -307,9 +321,10 @@ async def test_subscriber_run_strips_dataset_sensitive_columns(
             ComposerRunScheme.scenario_id == "sc-c2ds"))).scalars().first()
         sch.payload = {**(sch.payload or {}), "dataSetIds": [ds_id]}
         await s.commit()
-    r = await client.post("/api/integration/tasks", headers=h_own, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h_own, json={
         "name": "c2-ds-tpl", "scenarioId": "sc-c2ds",
-        "identityMode": "personal", "projectId": pid,
+        "identityMode": "personal",
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
     assert r.status_code in (200, 201), r.text
     tid = r.json()["id"]
@@ -352,16 +367,19 @@ async def test_subscriber_run_product_has_no_author_credentials(
                                               "c2_fps": "member"})
     draft = make_draft("sc-c2fp", steps=ANCHORED_STEPS,
                        plate={"jira": "1.0#1"}, system=["jira"])
-    r = await client.post("/api/scenarios", headers=h_own, json=draft,
-                          params={"projectId": pid})
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= 与
+    # body.projectId 全局面已退役 422 指路)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_own,
+                          json=draft)
     assert r.status_code in (200, 201), r.text
     from tests.helpers import seed_legacy_users
     await seed_legacy_users("sc-c2fp", {
         "jira-svc": {"url": "https://jira", "username": "author-acct",
                      "password": secret}})
-    r = await client.post("/api/integration/tasks", headers=h_own, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h_own, json={
         "name": "c2-fp-tpl", "scenarioId": "sc-c2fp",
-        "identityMode": "personal", "projectId": pid,
+        "identityMode": "personal",
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
     assert r.status_code in (200, 201), r.text
     tid = r.json()["id"]

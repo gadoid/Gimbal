@@ -65,11 +65,17 @@ async def _mk_public_scenario(client, h, sid: str) -> None:
 
 
 async def _mk_public_task(client, h, sid: str, **over) -> int:
+    """公共模板 = 公共项目路径创建面(切片 12:全局 POST 的
+    visibility=public 翻转已退役)。"""
+    from tests.helpers import http_public_project_id
+
+    pub = await http_public_project_id(client, h)
     body = {"name": "fk-src", "scenarioId": f"{sid}-public",
             "identityMode": "personal", "triggerCron": "*/5 * * * *",
             "resultPolicy": "latest", "visibility": "public"}
     body.update(over)
-    r = await client.post("/api/integration/tasks", headers=h, json=body)
+    r = await client.post(f"/api/projects/{pub}/integration-tasks",
+                          headers=h, json=body)
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
@@ -161,8 +167,11 @@ async def test_fork_pins_source_version_and_local_dispatch(
     assert r.status_code == 201, r.text
     out_b = r.json()
     assert out_b["sourceTemplateVersion"] == 1
+    # 详情 = 项目镜头(fork 缺省落本人默认私有空间;全局 GET 详情切片
+    # 12 退役)
     detail_a = (await client.get(
-        f"/api/integration/tasks/{tid_a}", headers=u2)).json()
+        f"/api/projects/{out['projectId']}/integration-tasks/{tid_a}",
+        headers=u2)).json()
     assert detail_a["sourceTemplateVersion"] == 0, "A 永久保留 v0"
 
     # 本地派发版本独立:源建议演进不推翻 A 的确认 —— 摘要指纹与
@@ -309,8 +318,9 @@ async def test_suite_template_enable_deferred(client):
         tid = (await db.execute(select(IntegrationTask).where(
             IntegrationTask.name == "suite-tpl"))).scalar_one().id
 
-    # 读面照常(列表/详情可见)
-    r = await client.get(f"/api/integration/tasks/{tid}", headers=u1)
+    # 读面照常(列表/详情可见;详情 = 项目镜头,全局 GET 详情已退役)
+    r = await client.get(
+        f"/api/projects/{proj_id}/integration-tasks/{tid}", headers=u1)
     assert r.status_code == 200, r.text
     assert r.json()["targetType"] == "suite"
     # 启用面统一 409(先于公共/场景闸)

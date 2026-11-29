@@ -21,7 +21,10 @@ import { useRoute } from 'vue-router'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
 import { useServerList } from '@/composables/useServerList'
 import { emptyFilters, isFiltering, type ScenarioFilters } from '@/utils/filters'
-import { fetchScenarioFacets, type ScenarioFacets } from '@/api/scenario-composer'
+import {
+  fetchProjectScenarioFacets, fetchScenarioFacets,
+  listProjectScenarios, type ScenarioFacets,
+} from '@/api/scenario-composer'
 import {
   createFilterGroup, deleteFilterGroup, listFilterGroups, type FilterGroup,
 } from '@/api/scenario-filter-groups'
@@ -65,13 +68,14 @@ export function useScenarioListView(
 
   const params = () => ({
     q: effQ() || undefined,
-    // 分桶下推:mine 桶恒 scope=private,public 桶维持 visibility=public,
-    // project 桶 = projectId 过滤(取代 scope/visibility)。
+    // 分桶下推(切片 12):mine 桶恒 scope=private,public 桶维持
+    // visibility=public;project 桶走项目路径(项目域由路径钉死,
+    // 参数面与全局同一实现)。
     ...(bucket === 'mine'
       ? { scope: 'private' as const }
       : bucket === 'public'
         ? { visibility: 'public' as const }
-        : { projectId: opts.projectId }),
+        : {}),
     // 「★ 仅看关注」只挂在 project 桶(场景库两页无此面)
     ...(bucket === 'project' && starred.value ? { starred: true } : {}),
     // 按所属 Suite 筛选(同样 project 桶
@@ -99,7 +103,11 @@ export function useScenarioListView(
   })()
 
   const list = useServerList<ScenarioListItem, ReturnType<typeof params>>({
-    fetch: (p) => store.fetchPage(p),
+    // 切片 12:project 桶 = 项目路径(全筛选面);mine/public 桶仍走
+    // store 通道(跨项目聚合保留面)。
+    fetch: (p) => (bucket === 'project'
+      ? listProjectScenarios(opts.projectId!, p)
+      : store.fetchPage(p)),
     params,
     pageSize: LIST_PAGE_SIZE,
     pagerKey: bucket === 'mine' ? 'scenarios-mine'
@@ -129,15 +137,16 @@ export function useScenarioListView(
 
   async function loadFacets(): Promise<void> {
     try {
-      facets.value = await fetchScenarioFacets(
-        // facets 端点只收 mine|all(恒 422 登记条的坑面):列表口径的
-        // private 在 facets 未实现,mine 桶这里下推 mine(只统计自己
-        // 创建的)—— 修前恒 422 静默回落池 uniq。
-        bucket === 'mine'
-          ? { q: effQ() || undefined, scope: 'mine' as const }
-          : bucket === 'public'
-            ? { q: effQ() || undefined, visibility: 'public' as const }
-            : { q: effQ() || undefined, projectId: opts.projectId })
+      facets.value = bucket === 'project'
+        // 切片 12:项目口径 facets 走项目路径(与列表同源实现)
+        ? await fetchProjectScenarioFacets(opts.projectId!, effQ() || undefined)
+        : await fetchScenarioFacets(
+          // facets 端点只收 mine|all(恒 422 登记条的坑面):列表口径的
+          // private 在 facets 未实现,mine 桶这里下推 mine(只统计自己
+          // 创建的)—— 修前恒 422 静默回落池 uniq。
+          bucket === 'mine'
+            ? { q: effQ() || undefined, scope: 'mine' as const }
+            : { q: effQ() || undefined, visibility: 'public' as const })
     } catch {
       facets.value = null
     }

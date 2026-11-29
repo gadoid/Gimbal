@@ -127,7 +127,8 @@ class TestCreateInProject:
     async def test_create_scenario_in_project(self, client: AsyncClient):
         h_m = await role_headers(client, "s70_cm", role="user")
         pid = await _mk_project("s70-create", members={"s70_cm": "member"})
-        r = await client.post("/api/scenarios?projectId=%d" % pid,
+        # 切片 12(D6):项目内创建走项目路径(全局 ?projectId= 已 422)
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_m, json=make_draft("sc-s70-in"))
         assert r.status_code in (200, 201), r.text
         from sqlalchemy import select as sa_select
@@ -148,15 +149,16 @@ class TestCreateInProject:
         pid = await _mk_project("s70-gate", members={"s70_cgm": "member"})
         ppid = await _public_project_id()
         # 非成员 404(不泄露存在性);Admin+ 非成员同样 404(D1)
-        r = await client.post("/api/scenarios?projectId=%d" % pid,
+        # (切片 12:项目路径创建,门语义不变)
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_x, json=make_draft("sc-s70-x1"))
         assert r.status_code == 404 and \
             r.json()["detail"]["code"] == "not_found"
-        r = await client.post("/api/scenarios?projectId=%d" % pid,
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_a, json=make_draft("sc-s70-x2"))
         assert r.status_code == 404
         # 公共项目 422:内容进公共项目只有「发布」一条路
-        r = await client.post("/api/scenarios?projectId=%d" % ppid,
+        r = await client.post(f"/api/projects/{ppid}/scenarios",
                               headers=h_m, json=make_draft("sc-s70-x3"))
         assert r.status_code == 422 and r.json()["detail"]["code"] == \
             "public_project_create_forbidden"
@@ -166,8 +168,9 @@ class TestCreateInProject:
         h_x = await role_headers(client, "s70_sx", role="user")
         pid = await _mk_project("s70-suite", members={"s70_sm": "member"})
         ppid = await _public_project_id()
-        r = await client.post("/api/suites", headers=h_m, json={
-            "name": "s70-in-proj", "projectId": pid})
+        # 切片 12(D6):项目内建套件走项目路径(body.projectId 已退役)
+        r = await client.post(f"/api/projects/{pid}/suites", headers=h_m,
+                              json={"name": "s70-in-proj"})
         assert r.status_code in (200, 201), r.text
         from sqlalchemy import select as sa_select
 
@@ -179,11 +182,11 @@ class TestCreateInProject:
                 Suite.name == "s70-in-proj"))).scalar_one()
             assert row.project_id == pid
         # 非成员 404;公共项目 422
-        r = await client.post("/api/suites", headers=h_x, json={
-            "name": "s70-x", "projectId": pid})
+        r = await client.post(f"/api/projects/{pid}/suites", headers=h_x,
+                              json={"name": "s70-x"})
         assert r.status_code == 404
-        r = await client.post("/api/suites", headers=h_m, json={
-            "name": "s70-x2", "projectId": ppid})
+        r = await client.post(f"/api/projects/{ppid}/suites", headers=h_m,
+                              json={"name": "s70-x2"})
         assert r.status_code == 422 and r.json()["detail"]["code"] == \
             "public_project_create_forbidden"
 
@@ -191,36 +194,38 @@ class TestCreateInProject:
         h_m = await role_headers(client, "s70_tm", role="user")
         h_x = await role_headers(client, "s70_tx", role="user")
         pid = await _mk_project("s70-task", members={"s70_tm": "member"})
-        r = await client.post("/api/scenarios?projectId=%d" % pid,
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_m, json=make_draft("sc-s70-t"))
         assert r.status_code in (200, 201), r.text
-        r = await client.post("/api/integration/tasks", headers=h_m, json={
+        # 切片 12(D6):项目内模板走项目路径(body.projectId 全局面已退役)
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_m, json={
             "name": "s70-proj-tpl", "scenarioId": "sc-s70-t",
-            "identityMode": "personal", "triggerCron": "0 3 * * *",
-            "projectId": pid})
+            "identityMode": "personal", "triggerCron": "0 3 * * *"})
         assert r.status_code == 201, r.text
         # 场景不在同一项目 → 422
         r2 = await client.post("/api/scenarios", headers=h_m,
                                json=make_draft("sc-s70-t2"))
         assert r2.status_code in (200, 201), r2.text
-        r = await client.post("/api/integration/tasks", headers=h_m, json={
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_m, json={
             "name": "s70-mismatch", "scenarioId": "sc-s70-t2",
-            "identityMode": "personal", "triggerCron": "0 3 * * *",
-            "projectId": pid})
+            "identityMode": "personal", "triggerCron": "0 3 * * *"})
         assert r.status_code == 422 and r.json()["detail"]["code"] == \
             "scenario_not_in_project"
-        # 非成员 → 404;与 visibility=public 互斥 → 422
-        r = await client.post("/api/integration/tasks", headers=h_x, json={
+        # 非成员 → 404;visibility=public 与普通项目路径不符 → 422
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_x, json={
             "name": "s70-x", "scenarioId": "sc-s70-t",
-            "identityMode": "personal", "triggerCron": "0 3 * * *",
-            "projectId": pid})
+            "identityMode": "personal", "triggerCron": "0 3 * * *"})
         assert r.status_code == 404
-        r = await client.post("/api/integration/tasks", headers=h_m, json={
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_m, json={
             "name": "s70-x2", "scenarioId": "sc-s70-t",
             "identityMode": "personal", "triggerCron": "0 3 * * *",
-            "projectId": pid, "visibility": "public"})
+            "visibility": "public"})
         assert r.status_code == 422 and r.json()["detail"]["code"] == \
-            "project_visibility_conflict"
+            "path_body_conflict"
 
 
 class TestIntegrationVisibility:
@@ -230,30 +235,32 @@ class TestIntegrationVisibility:
     async def _mk_project_tpl(self, client) -> tuple[dict, int, int]:
         h_m = await role_headers(client, "s70_ivm", role="user")
         pid = await _mk_project("s70-iv", members={"s70_ivm": "member"})
-        await client.post("/api/scenarios?projectId=%d" % pid,
+        await client.post(f"/api/projects/{pid}/scenarios",
                           headers=h_m, json=make_draft("sc-s70-iv"))
-        r = await client.post("/api/integration/tasks", headers=h_m, json={
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_m, json={
             "name": "s70-proj-tpl", "scenarioId": "sc-s70-iv",
-            "identityMode": "personal", "triggerCron": "0 3 * * *",
-            "projectId": pid})
+            "identityMode": "personal", "triggerCron": "0 3 * * *"})
         assert r.status_code == 201, r.text
         return h_m, pid, r.json()["id"]
 
     async def test_project_template_member_only(self, client: AsyncClient):
         h_m, pid, tpl_id = await self._mk_project_tpl(client)
         h_x = await role_headers(client, "s70_ivx", role="user")
-        # 非成员:详情 404、列表不可见
-        r = await client.get(f"/api/integration/tasks/{tpl_id}", headers=h_x)
+        # 非成员:详情 404、列表不可见(切片 12:模板详情 GET 走项目路径)
+        r = await client.get(
+            f"/api/projects/{pid}/integration-tasks/{tpl_id}", headers=h_x)
         assert r.status_code == 404
         lst = (await client.get("/api/integration/tasks",
                                 headers=h_x)).json()["items"]
         assert tpl_id not in [t["id"] for t in lst]
-        # 成员:详情可见;?projectId= 页签过滤只出本项目模板
+        # 成员:详情可见;项目路径页签过滤只出本项目模板(切片 12:
+        # ?projectId= 查询参数退役)
         assert (await client.get(
-            f"/api/integration/tasks/{tpl_id}", headers=h_m)).status_code \
-            == 200
+            f"/api/projects/{pid}/integration-tasks/{tpl_id}",
+            headers=h_m)).status_code == 200
         lst = (await client.get(
-            "/api/integration/tasks?projectId=%d" % pid,
+            f"/api/projects/{pid}/integration-tasks",
             headers=h_m)).json()["items"]
         assert [t["id"] for t in lst] == [tpl_id]
         assert lst[0]["projectId"] == pid
@@ -265,16 +272,21 @@ class TestIntegrationVisibility:
         r = await client.post("/api/scenarios/sc-s70-pv/publish",
                               headers=h_o)
         assert r.status_code == 200, r.text
-        r = await client.post("/api/integration/tasks", headers=h_o, json={
+        # 切片 12:公共模板走公共项目路径创建(visibility=public 翻转
+        # 在全局面已退役)
+        ppid = await _public_project_id()
+        r = await client.post(f"/api/projects/{ppid}/integration-tasks",
+                              headers=h_o, json={
             "name": "s70-pub-tpl", "scenarioId": "sc-s70-pv-public",
             "identityMode": "personal", "triggerCron": "0 3 * * *",
             "visibility": "public"})
         assert r.status_code == 201, r.text
         tpl_id = r.json()["id"]
         h_x = await role_headers(client, "s70_pvx", role="user")
+        # 公共项目路径详情 = 全员可读(切片 12:全局详情 GET 已收敛)
         assert (await client.get(
-            f"/api/integration/tasks/{tpl_id}", headers=h_x)).status_code \
-            == 200
+            f"/api/projects/{ppid}/integration-tasks/{tpl_id}",
+            headers=h_x)).status_code == 200
         lst = (await client.get("/api/integration/tasks",
                                 headers=h_x)).json()["items"]
         assert tpl_id in [t["id"] for t in lst]
@@ -292,7 +304,7 @@ class TestSlotStatus:
         draft = make_draft("sc-s70-slot", steps=[{
             "id": "s1", "kind": "step",
             "call": {"service": "fin", "path": "/x"}}])
-        r = await client.post("/api/scenarios?projectId=%d" % pid,
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_m, json=draft)
         assert r.status_code in (200, 201), r.text
         # 成员甲可解条目 fin(四件套直插;条目注册走 API 较重)
@@ -330,7 +342,7 @@ class TestScopePrivate:
         pid = await _mk_project("s70-sp", members={"s70_spm": "member"})
         await client.post("/api/scenarios", headers=h_m,
                           json=make_draft("sc-s70-priv"))
-        await client.post("/api/scenarios?projectId=%d" % pid,
+        await client.post(f"/api/projects/{pid}/scenarios",
                           headers=h_m, json=make_draft("sc-s70-proj"))
         r = await client.get("/api/scenarios?scope=private", headers=h_m)
         assert r.status_code == 200, r.text
@@ -340,9 +352,8 @@ class TestScopePrivate:
         r = await client.get("/api/scenarios?scope=mine", headers=h_m)
         ids = [it["meta"]["scenarioId"] for it in r.json()["items"]]
         assert set(ids) == {"sc-s70-priv", "sc-s70-proj"}
-        # projectId 过滤走项目页签
-        r = await client.get(
-            f"/api/scenarios?projectId={pid}", headers=h_m)
+        # 项目页签过滤走项目路径镜头(切片 12:?projectId= 退役)
+        r = await client.get(f"/api/projects/{pid}/scenarios", headers=h_m)
         ids = [it["meta"]["scenarioId"] for it in r.json()["items"]]
         assert ids == ["sc-s70-proj"]
 
@@ -351,8 +362,8 @@ class TestScopePrivate:
         pid = await _mk_project("s70-ssp", members={"s70_ssm": "member"})
         await client.post("/api/suites", headers=h_m,
                           json={"name": "s70-suite-priv"})
-        await client.post("/api/suites", headers=h_m, json={
-            "name": "s70-suite-proj", "projectId": pid})
+        await client.post(f"/api/projects/{pid}/suites", headers=h_m,
+                          json={"name": "s70-suite-proj"})
         r = await client.get("/api/suites?scope=private", headers=h_m)
         assert r.status_code == 200, r.text
         names = [it["name"] for it in r.json()["items"]]

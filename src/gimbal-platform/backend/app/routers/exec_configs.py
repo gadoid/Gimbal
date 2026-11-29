@@ -21,10 +21,10 @@ carryOverrides(业务参数值内联,null=显式注入 JSON null,与 carry_store
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -127,15 +127,24 @@ class ExecConfigCreate(BaseModel):
     systems: list[SystemSubConfig] = Field(default_factory=list,
                                            max_length=64)
     isDefault: bool = False
-    # ⑧:project scope(项目变体);projectId 与 scope=project 成对
-    scope: Literal["user", "project"] = "user"
-    projectId: int | None = Field(default=None, ge=1,
-                                  alias="projectId")
+    # UPC M4 切片 12(D6):全局 POST = 个人面;``scope``/``projectId``
+    # 随项目路径退役(POST /projects/{id}/exec-configs)—— 再带一律
+    # 422 指路(不静默忽略,_reject_default_env 同款)。
 
     @field_validator("tags", mode="before")
     @classmethod
     def _clean_tags(cls, v: list[str]) -> list[str]:
         return _dedupe_tags(v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_project_scope(cls, data: Any) -> Any:
+        if isinstance(data, dict) \
+                and ("scope" in data or "projectId" in data):
+            raise ValueError(
+                "scope/projectId 已退役:项目执行配置走 "
+                "POST /projects/{id}/exec-configs(路径 = 唯一归属)")
+        return data
 
 
 class ExecConfigUpdate(BaseModel):
@@ -247,9 +256,14 @@ async def _project_gate(db: AsyncSession, user, project_id: int | None,
 
 
 async def _access(db: AsyncSession, config_id: int, user,
-                  *, write: bool) -> ExecConfig:
-    """读 = 本人 ∨ 项目可见(成员/私有属主);写 = 本人(own row)∨
-    项目管理员/私有属主。"""
+                  *, write: bool,
+                  allow_project: bool = False) -> ExecConfig:
+    """行访问门(UPC M4 切片 12):全局行路径只服务**个人行**(本人);
+    项目行一律 404 ``not_found`` —— 项目变体走项目路径
+    ``/projects/{id}/exec-configs/{id}``(D6:路径 = 唯一归属,不留
+    双寻址)。``allow_project=True`` 仅项目路由薄委托传入,项目行的
+    读/写门 = ``_project_gate``(成员可读;写 = 项目管理员 ∨ Admin+
+    ∨ 私有属主)。"""
     row = await db.get(ExecConfig, config_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,
@@ -258,6 +272,12 @@ async def _access(db: AsyncSession, config_id: int, user,
         if row.principal_id != user.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND,
                                 f"exec config not found: {config_id}")
+    elif not allow_project:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail={"code": "not_found",
+                    "message": "exec config not found(项目执行配置"
+                               "走 /projects/{id}/exec-configs)"})
     else:
         await _project_gate(db, user, row.project_id, write=write)
     return row
@@ -305,18 +325,20 @@ async def _clear_default(db: AsyncSession,
 
 @router.get("", response_model=list[ExecConfigView])
 async def list_exec_configs(
-    user: CurrentUser, db: DbSession,
-    projectId: Annotated[int | None, Query(ge=1)] = None,
+    user: CurrentUser, db: DbSession, request: Request,
 ) -> Any:
-    """本人的执行配置(缺省);``?projectId=`` → 该项目的项目变体
-    (读 = 项目成员;默认在前,其余按名序)。"""
-    if projectId is not None:
-        pid = await _project_gate(db, user, projectId, write=False)
-        where = (ExecConfig.project_id == pid,)
-    else:
-        where = (ExecConfig.principal_id == user.id,)
+    """本人的执行配置(个人面,跨项目聚合保留清单)。项目变体走项目
+    路径 ``GET /projects/{id}/exec-configs``(切片 12:旧 ``?projectId=``
+    参数退役,再带 422 指路 —— 不静默忽略)。默认在前,其余按名序。"""
+    if request.query_params.get("projectId") is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "project_path_required",
+                    "message": "项目执行配置走项目路径 GET "
+                               "/projects/{id}/exec-configs(projectId "
+                               "查询参数已退役)"})
     rows = (await db.execute(
-        select(ExecConfig).where(*where)
+        select(ExecConfig).where(ExecConfig.principal_id == user.id)
         .order_by(ExecConfig.is_default.desc(), ExecConfig.name.asc())
     )).scalars().all()
     return [_view(r) for r in rows]
@@ -326,15 +348,23 @@ async def list_exec_configs(
 async def create_exec_config(
     body: ExecConfigCreate, user: CurrentUser, db: DbSession
 ) -> ExecConfigView:
-    if body.scope == "project":
-        pid = await _project_gate(db, user, body.projectId, write=True)
-        principal_id, project_id = None, pid
-    else:
-        principal_id, project_id = user.id, None
+    """新建个人执行配置(缺省归属面)。项目变体走项目路径
+    ``POST /projects/{id}/exec-configs``(切片 12:``scope``/``projectId``
+    请求体字段退役,再带 422 指路)。"""
+    return await create_exec_config_core(body=body, user=user, db=db,
+                                         principal_id=user.id,
+                                         project_id=None)
+
+
+async def create_exec_config_core(
+    body: ExecConfigCreate, user: CurrentUser, db: DbSession, *,
+    principal_id: int | None, project_id: int | None,
+) -> ExecConfigView:
+    """创建核心(个人面 + 项目薄路由共用同一实现;归属由调用方显式
+    传入 —— 路径 = 唯一归属)。"""
     # 写面闸:换用目标须存在且同基础服务,
     # 落库前拦(422 口径同 scenarios 的 binding 校验)
-    from ..services.service_aliases import (
-        BindingAliasInvalid, validate_slot_overrides)
+    from ..services.service_aliases import BindingAliasInvalid, validate_slot_overrides
     try:
         await validate_slot_overrides(db, {
             k: v for s in body.systems for k, v in s.bindings.items()})
@@ -367,7 +397,17 @@ async def create_exec_config(
 async def get_exec_config(
     config_id: int, user: CurrentUser, db: DbSession
 ) -> ExecConfigView:
-    return _view(await _access(db, config_id, user, write=False))
+    return await get_exec_config_core(config_id=config_id, user=user,
+                                      db=db, allow_project=False)
+
+
+async def get_exec_config_core(
+    config_id: int, user: CurrentUser, db: DbSession, *,
+    allow_project: bool,
+) -> ExecConfigView:
+    """详情核心(``allow_project`` 仅项目路由薄委托传 True)。"""
+    return _view(await _access(db, config_id, user, write=False,
+                               allow_project=allow_project))
 
 
 @router.patch("/{config_id}", response_model=ExecConfigView)
@@ -377,18 +417,32 @@ async def patch_exec_config(
     user: CurrentUser,
     db: DbSession,
 ) -> ExecConfigView:
+    return await patch_exec_config_core(config_id=config_id, body=body,
+                                        user=user, db=db,
+                                        allow_project=False)
+
+
+async def patch_exec_config_core(
+    config_id: int,
+    body: ExecConfigUpdate,
+    user: CurrentUser,
+    db: DbSession,
+    *,
+    allow_project: bool,
+) -> ExecConfigView:
     """整体替换式 PATCH + 版本 CAS(计划切片 2 验收 8):
     ``expectedRevision`` 必填(缺失 422),过期 409
     ``exec_config_revision_conflict`` 带当前 revision。内容写面经
     统一服务(:func:`exec_config.update_content_with_cas`),revision
     由触发器推进。默认切换不在此面 —— POST /{id}/default 原子切换
-    (is_default 非内容列,不推进版本)。"""
-    row = await _access(db, config_id, user, write=True)
+    (is_default 非内容列,不推进版本)。``allow_project`` 仅项目路由
+    薄委托传 True。"""
+    row = await _access(db, config_id, user, write=True,
+                        allow_project=allow_project)
     _name_before = row.name
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
-        from ..services.service_aliases import (
-            BindingAliasInvalid, validate_slot_overrides)
+        from ..services.service_aliases import BindingAliasInvalid, validate_slot_overrides
         try:
             await validate_slot_overrides(db, {
                 k: v for s in body.systems for k, v in s.bindings.items()})
@@ -436,11 +490,21 @@ async def patch_exec_config(
 async def set_default_exec_config(
     config_id: int, user: CurrentUser, db: DbSession
 ) -> ExecConfigView:
+    return await set_default_exec_config_core(config_id=config_id,
+                                              user=user, db=db,
+                                              allow_project=False)
+
+
+async def set_default_exec_config_core(
+    config_id: int, user: CurrentUser, db: DbSession, *,
+    allow_project: bool,
+) -> ExecConfigView:
     """置为默认(个人侧 = UI 交互预选位,后端执行链不自动解析 ——
     §11.2「个人默认仅交互预选」;项目侧 = 未显式时的项目默认单选位)。
     原子切换:同一事务先清旧默认再置新;部分唯一索引兜并发(撞索引
-    → 409)。"""
-    row = await _access(db, config_id, user, write=True)
+    → 409)。``allow_project`` 仅项目路由薄委托传 True。"""
+    row = await _access(db, config_id, user, write=True,
+                        allow_project=allow_project)
     await _clear_default(db, row.principal_id, row.project_id)
     row.is_default = True
     try:
@@ -463,9 +527,23 @@ async def copy_exec_config(
     user: CurrentUser,
     db: DbSession,
 ) -> ExecConfigView:
+    return await copy_exec_config_core(config_id=config_id, body=body,
+                                       user=user, db=db,
+                                       allow_project=False)
+
+
+async def copy_exec_config_core(
+    config_id: int,
+    body: ExecConfigCopyIn,
+    user: CurrentUser,
+    db: DbSession,
+    *,
+    allow_project: bool,
+) -> ExecConfigView:
     """复制为新命名配置(§4「新建可自现有配置复制」—— 跨配置字段
     复用的通道,决策 7 代价的补偿)。副本恒非默认、同 scope。"""
-    src = await _access(db, config_id, user, write=True)
+    src = await _access(db, config_id, user, write=True,
+                        allow_project=allow_project)
     row = ExecConfig(
         principal_id=src.principal_id, project_id=src.project_id,
         name=body.name, is_default=False,
@@ -486,7 +564,17 @@ async def copy_exec_config(
 async def delete_exec_config(
     config_id: int, user: CurrentUser, db: DbSession
 ) -> None:
-    row = await _access(db, config_id, user, write=True)
+    await delete_exec_config_core(config_id=config_id, user=user, db=db,
+                                  allow_project=False)
+
+
+async def delete_exec_config_core(
+    config_id: int, user: CurrentUser, db: DbSession, *,
+    allow_project: bool,
+) -> None:
+    """删除核心(``allow_project`` 仅项目路由薄委托传 True)。"""
+    row = await _access(db, config_id, user, write=True,
+                        allow_project=allow_project)
     # 0072(计划切片 2):被订阅绑定的行不可删 —— 先重绑或退订;
     # FK NO ACTION 在库层兜底(API 面 409 提示处置),未绑定行照删。
     from ..services.exec_config import bound_subscription_count
@@ -504,14 +592,24 @@ async def delete_exec_config(
 async def exec_config_drift(
     config_id: int, user: CurrentUser, db: DbSession
 ) -> dict:
+    return await exec_config_drift_core(config_id=config_id, user=user,
+                                        db=db, allow_project=False)
+
+
+async def exec_config_drift_core(
+    config_id: int, user: CurrentUser, db: DbSession, *,
+    allow_project: bool,
+) -> dict:
     """③ 关联枢纽:配置 carryOverrides vs plate carry 面的 diff。
 
     与 ``carry_store.carry_drift`` 同口径的轻量版 —— 键域 = **本配置
     覆盖的字段**(不是整张值表):``orphaned`` = 覆盖了但面已没有
     (配置漂移,应删改);``uncovered`` = 面上有而配置未覆盖(按层序
     合成的部分,提示可覆盖面)。plate 不可达 → ``plateReachable=
-    False``,调用方先看信号再渲染(不可达 ≠ 全漂移)。"""
-    row = await _access(db, config_id, user, write=False)
+    False``,调用方先看信号再渲染(不可达 ≠ 全漂移)。
+    ``allow_project`` 仅项目路由薄委托传 True。"""
+    row = await _access(db, config_id, user, write=False,
+                        allow_project=allow_project)
     # 聚合单源:此前整循环包在一个 try 里 ——
     # plate 抖动一次即误报全量 orphaned;单源内逐项隔离(/full 失败
     # = 该端点面缺席,不阻塞其余),与 carry_store.carry_drift 同源。

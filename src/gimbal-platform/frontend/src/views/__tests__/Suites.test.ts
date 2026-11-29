@@ -144,6 +144,8 @@ describe('SuiteLibrary — 列表(02)', () => {
     await flushPromises()
 
     await w.find('[data-testid="suite-filter-chain"]').trigger('click')
+    // 切片 9 范式(useServerList):参数变化先失效再拉,按新参数防抖 300ms
+    await new Promise((r) => setTimeout(r, 350))
     await flushPromises()
     expect(w.findAll('tr[data-testid^="suite-row-"]').length).toBe(1)
     // 筛选请求带上服务端参数(分页前过滤,不再只过滤当前页)
@@ -409,8 +411,9 @@ describe('SuitesPublic — 公共用例集(2026-10-10 IA 独立页)', () => {
     expect(row7.text()).toContain('alice')
     expect(w.find('[data-testid="suites-public-back-mine"]').attributes('href')).toBe('/suites')
 
-    // 模式筛选:请求带 mode=aggregate,只剩聚合
+    // 模式筛选:请求带 mode=aggregate,只剩聚合(切片 9 范式:防抖 300ms)
     await w.find('[data-testid="suites-public-filter-aggregate"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 350))
     await flushPromises()
     expect(w.findAll('article[data-testid^="public-suite-"]').length).toBe(1)
     expect(w.find('[data-testid="public-suite-8"]').exists()).toBe(true)

@@ -131,17 +131,19 @@ async def _seed_project_scenario(
     client, h, pid: int, sid: str = "sc-s8",
 ) -> None:
     await _seed_registry_base()
-    r = await client.post("/api/scenarios?projectId=%d" % pid,
+    # 切片 12(D6):项目内创建走项目路径(?projectId= 已退役)
+    r = await client.post(f"/api/projects/{pid}/scenarios",
                           headers=h, json=make_draft(sid, steps=[_STEP]))
     assert r.status_code in (200, 201), r.text
 
 
 async def _mk_project_tpl(client, h, pid: int, sid: str):
     await _seed_project_scenario(client, h, pid, sid)
-    r = await client.post("/api/integration/tasks", headers=h, json={
+    # 切片 12(D6):项目内模板走项目路径(body.projectId 全局面已退役)
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h, json={
         "name": "s8-proj-tpl", "scenarioId": sid,
-        "identityMode": "personal", "triggerCron": "0 3 * * *",
-        "projectId": pid})
+        "identityMode": "personal", "triggerCron": "0 3 * * *"})
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
@@ -352,7 +354,9 @@ class TestIntegrationProjectSource:
             self, client):
         h_owner, pid, tid = await self._seed_tpl(client)
         # 创建人自动实例:缺省项目来源;详情回显来源与可选项
-        r = await client.get(f"/api/integration/tasks/{tid}", headers=h_owner)
+        # (切片 12:模板详情 GET 走项目路径)
+        _detail = f"/api/projects/{pid}/integration-tasks/{tid}"
+        r = await client.get(_detail, headers=h_owner)
         assert r.status_code == 200, r.text
         out = r.json()
         assert out["projectCredentialsAvailable"] is True
@@ -361,7 +365,7 @@ class TestIntegrationProjectSource:
         # 条目 → 与模板引用 qa1 一并列入)
         assert out["instance"]["missingCredentials"] == ["qa1", "s8-alias"]
         await _mk_project_credential(pid)
-        r = await client.get(f"/api/integration/tasks/{tid}", headers=h_owner)
+        r = await client.get(_detail, headers=h_owner)
         assert r.json()["instance"]["missingCredentials"] == []
         # 成员乙订阅:缺省建为项目来源;显式 personal → 个人来源
         h_b = await register_and_login(client, "s8_ib", "pw123456")

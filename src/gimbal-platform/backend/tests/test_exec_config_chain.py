@@ -439,6 +439,8 @@ async def _mk_project(name: str, *, members: dict[str, str]) -> int:
 
 
 async def test_project_scope_crud_gates(client, fresh_db):
+    """UPC M4 切片 12(D6):项目执行配置走项目路径;全局个人面不再
+    收 scope/projectId(再带 422 指路),项目行经全局行路径一律 404。"""
     await register_and_login(client, "ec_pa", "pw123456")   # 项目管理员
     await register_and_login(client, "ec_pm", "pw123456")   # 成员
     await register_and_login(client, "ec_px", "pw123456")   # 局外人
@@ -447,10 +449,11 @@ async def test_project_scope_crud_gates(client, fresh_db):
     h_pa = await register_and_login(client, "ec_pa", "pw123456")
     h_pm = await register_and_login(client, "ec_pm", "pw123456")
     h_px = await register_and_login(client, "ec_px", "pw123456")
+    proj_face = f"/api/projects/{pid}/exec-configs"
 
     # 管理员建项目变体(默认)
-    r = await client.post("/api/exec-configs", headers=h_pa, json={
-        "name": "项目变体", "scope": "project", "projectId": pid,
+    r = await client.post(proj_face, headers=h_pa, json={
+        "name": "项目变体",
         "isDefault": True,
         "systems": [{"service": _BASE, "bindings": {},
                      "carryOverrides": {"$.pv": "proj"}}]})
@@ -459,26 +462,31 @@ async def test_project_scope_crud_gates(client, fresh_db):
     assert row["scope"] == "project" and row["isDefault"] is True
 
     # 成员可读;局外人 404(不泄露存在性);成员写 403
-    r = await client.get("/api/exec-configs", headers=h_pm,
-                         params={"projectId": pid})
+    r = await client.get(proj_face, headers=h_pm)
     assert r.status_code == 200 and len(r.json()) == 1
-    r = await client.get("/api/exec-configs", headers=h_px,
-                         params={"projectId": pid})
+    r = await client.get(proj_face, headers=h_px)
     assert r.status_code == 404
-    r = await client.delete(f"/api/exec-configs/{row['id']}", headers=h_pm)
+    r = await client.delete(f"{proj_face}/{row['id']}", headers=h_pm)
     assert r.status_code == 403
 
-    # scope=project 缺 projectId → 422;公共项目 → 409
+    # 退役面:全局 POST 再带 scope/projectId → 422 指路;
+    # 全局列表再带 projectId 查询参数 → 422 project_path_required;
+    # 公共项目路径 → 模块关闭 403 capability_forbidden
     r = await client.post("/api/exec-configs", headers=h_pa, json={
         "name": "无项目", "scope": "project"})
-    assert r.status_code == 422
+    assert r.status_code == 422, r.text
+    r = await client.get("/api/exec-configs", headers=h_pa,
+                         params={"projectId": pid})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "project_path_required"
     async with db_module.SessionLocal() as s:
         pub = (await s.execute(sa.select(sa.text("id")).select_from(
             sa.text("projects")).where(sa.text("kind = 'public'"))
         )).scalar()
-    r = await client.post("/api/exec-configs", headers=h_pa, json={
-        "name": "公共", "scope": "project", "projectId": pub})
-    assert r.status_code == 409
+    r = await client.post(f"/api/projects/{pub}/exec-configs",
+                          headers=h_pa, json={"name": "公共"})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "capability_forbidden"
 
     # 个人面不受影响:本人列表仍空(不含项目行)
     r = await client.get("/api/exec-configs", headers=h_pm)
@@ -521,12 +529,14 @@ async def test_project_zone_carry_chain_with_project_config(
             scope=("project", pid))
         await s.commit()
     await _seed_default_account(uid, "default-u", env_id=env)
-    # 项目默认配置:覆盖 $.pv;个人显式配置:覆盖 $.mine + 绑定换条目
-    await client.post("/api/exec-configs", headers=h, json={
-        "name": "项目变体", "scope": "project", "projectId": pid,
-        "isDefault": True,
+    # 项目默认配置(切片 12:项目行走项目路径):覆盖 $.pv;
+    # 个人显式配置:覆盖 $.mine + 绑定换条目
+    r = await client.post(f"/api/projects/{pid}/exec-configs", headers=h,
+                          json={
+        "name": "项目变体", "isDefault": True,
         "systems": [{"service": _BASE, "bindings": {},
                      "carryOverrides": {"$.pv": "proj-cfg"}}]})
+    assert r.status_code == 201, r.text
     personal = await _mk_config(
         uid, "个人显式", bindings={_ALIAS: "merchant-b"},
         carry={"mine": "personal"})

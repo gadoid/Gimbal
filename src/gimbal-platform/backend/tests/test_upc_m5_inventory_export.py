@@ -49,8 +49,8 @@ async def _seed(client: AsyncClient, tag: str):
                                     "n_runs": 1, "parallel": 1,
                                     "subscribe": None}})
     assert r.status_code == 201, r.text
-    # 普通项目场景(另一成员建)
-    r = await client.post(f"/api/scenarios?projectId={pid}", headers=h_b,
+    # 普通项目场景(另一成员建;切片 12:项目内创建走项目路径)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_b,
                           json=make_draft(f"sc-m5{tag}b", vars_map={"x": 0}))
     assert r.status_code in (200, 201), r.text
     return uid_a, uid_b, pid

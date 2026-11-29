@@ -30,13 +30,18 @@ async def _row(model, **filt):
 
 async def _mk_public_tpl(client, h_owner, sid: str, name: str) -> int:
     """建场景 → 发布(= 复制)→ 建公共模板引用副本 → 返回模板 id。"""
+    from tests.helpers import http_public_project_id
     from tests.inbound_fixtures import publish_scenario
 
     r = await client.post("/api/scenarios", headers=h_owner,
                           json=make_draft(sid))
     assert r.status_code in (200, 201), r.text
     copy_sid = await publish_scenario(sid)
-    r = await client.post("/api/integration/tasks", headers=h_owner, json={
+    # 切片 12(D6):公共模板走公共项目路径(全局 visibility=public
+    # 已 422 指路)
+    pid = await http_public_project_id(client, h_owner)
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h_owner, json={
         "name": name, "scenarioId": copy_sid,
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest",
         "visibility": "public"})

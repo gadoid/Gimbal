@@ -15,7 +15,12 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
-from tests.helpers import make_draft, role_headers
+from tests.helpers import (
+    default_space_id,
+    make_draft,
+    role_headers,
+    scenario_project_id,
+)
 
 _STEP = {
     "kind": "step",
@@ -64,10 +69,9 @@ async def test_update_with_users_rejected_on_new_form(
 async def test_update_legacy_row_users_allowed(client: AsyncClient):
     """存量判定:旧行 users 非空(遗留明文基座)→ PUT 放行(§7 只对
     新建生效,不锁存量编辑);显式清空也可(向新形态迁移)。"""
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import select as sa_select
     h = await role_headers(client, "pu_l")
     r = await client.post("/api/scenarios", headers=h, json=_draft("sc-pu-3"))
     assert r.status_code in (200, 201), r.text
@@ -96,10 +100,9 @@ async def test_update_legacy_row_users_allowed(client: AsyncClient):
 async def test_same_owner_copy_passes_gate_clean(client: AsyncClient):
     """拍板 #5:同属主「另存为」副本 = 新建且上游清空 → 恒过闸,
     副本 users 为空(存量原件不动)。"""
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import select as sa_select
     h = await role_headers(client, "pu_s")
     r = await client.post("/api/scenarios", headers=h, json=_draft("sc-pu-4"))
     assert r.status_code in (200, 201), r.text
@@ -115,8 +118,19 @@ async def test_same_owner_copy_passes_gate_clean(client: AsyncClient):
         payload["definition"] = defn
         row.payload = payload
         await s.commit()
-    r = await client.post("/api/scenarios/sc-pu-4/copy", headers=h,
-                          json={"name": "另存副本"})
+    # 切片 12(D5):另存为走项目路径复制 —— 源在本人默认私有空间,
+    # srcPid = target = 该空间
+    from app.models.user import User
+    from sqlalchemy import select as sa_select
+
+    async with db_module.SessionLocal() as s:
+        uid = (await s.execute(sa_select(User.id).where(
+            User.username == "pu_s"))).scalar_one()
+        space = await default_space_id(s, uid)
+        src_pid = await scenario_project_id(s, "sc-pu-4")
+    r = await client.post(
+        f"/api/projects/{src_pid}/scenarios/sc-pu-4/copy", headers=h,
+        json={"name": "另存副本", "targetProjectId": space})
     assert r.status_code == 201, r.text
     new_sid = r.json()["meta"]["scenarioId"]
     async with db_module.SessionLocal() as s:

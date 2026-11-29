@@ -129,17 +129,26 @@ class TestSuiteAndReportTransfer:
     async def test_report_definition_transfer(self, client):
         from app.models.report_definition import ReportDefinitionRow
 
+        from tests.helpers import http_public_project_id
+
         h_m = await role_headers(client, "s16_rm", role="user")
         h_new = await role_headers(client, "s16_rnew", role="user")
         h_adm = await role_headers(client, "s16_radm", role="admin")
         await role_headers(client, "s16_rnew2", role="user")
         new_uid = await _uid(client, h_adm, "s16_rnew")
-        # 建公共定义(建即公开快捷方式,入公共项目)
-        r = await client.post("/api/report-definitions", headers=h_m, json={
+        # 建公共定义:公共项目路径 = 治理面(Admin+;切片 12 后普通用户
+        # 不可直建)—— admin 建后先转给 h_m,再由维护者走原转移链
+        pub = await http_public_project_id(client, h_adm)
+        r = await client.post(f"/api/projects/{pub}/report-definitions",
+                              headers=h_adm, json={
             "name": "s16-rd", "description": "",
-            "selection": {}, "projection": {}, "public": True})
+            "selection": {}, "projection": {}})
         assert r.status_code in (200, 201), r.text
         did = r.json()["id"]
+        m_uid = await _uid(client, h_adm, "s16_rm")
+        r = await client.post(f"/api/report-definitions/{did}/transfer",
+                              headers=h_adm, json={"toUserId": m_uid})
+        assert r.status_code == 200, r.text
 
         r = await client.post(f"/api/report-definitions/{did}/transfer",
                               headers=h_m, json={"toUserId": new_uid})
@@ -159,10 +168,15 @@ class TestIntegrationTemplateTransfer:
         # 场景发布 → 公共模板引用副本(transfer = 仅公共项目模板的面)
         await client.post("/api/scenarios", headers=h_m,
                           json=make_draft("sc-s16-ig"))
+        from tests.helpers import http_public_project_id
         from tests.inbound_fixtures import publish_scenario
 
         publish_sid = await publish_scenario("sc-s16-ig")
-        r = await client.post("/api/integration/tasks", headers=h_m, json={
+        # 公共模板 = 公共项目路径创建面(切片 12:全局 POST 的
+        # visibility=public 翻转已退役)
+        pub = await http_public_project_id(client, h_m)
+        r = await client.post(f"/api/projects/{pub}/integration-tasks",
+                              headers=h_m, json={
             "name": "s16-tpl", "scenarioId": publish_sid,
             "triggerCron": "*/5 * * * *", "resultPolicy": "latest",
             "visibility": "public"})
@@ -206,7 +220,6 @@ class TestDisposalDefaultPublicTransferee:
     async def test_public_content_defaults_to_executing_admin(
             self, client):
         from app.models.composer_scenario import ComposerScenario
-        from app.models.suite import Suite
 
         h_adm = await role_headers(client, "s16_dadm", role="super_admin")
         h_victim = await role_headers(client, "s16_dv", role="user")

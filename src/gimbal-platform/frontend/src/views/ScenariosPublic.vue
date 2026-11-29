@@ -141,7 +141,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
-import { listDataSets, runScenario } from '@/api/scenario-composer'
+import {
+  executeProjectScenario, listDataSets, runScenario,
+} from '@/api/scenario-composer'
+import { getDefaultPrivateSpaceId } from '@/api/projects'
+import { useAuthStore } from '@/stores/auth'
 import { showError } from '@/utils/errorFallback'
 import { shortDateTime } from '@/utils/datetime'
 import { FollowCapError } from '@/composables/useFollowLayout'
@@ -234,24 +238,37 @@ function openDetail(row: ScenarioListItem) {
 }
 
 /** 验证执行:用场景锁死的默认 config 跑一次(其数据集全集,不改参数、
- *  不套方案 → 执行记录无 schemeId,即关注页公共原件的健康趋势来源)。 */
+ *  不套方案 → 执行记录无 schemeId,即关注页公共原件的健康趋势来源)。
+ *  切片 12:公共原件(行带 projectId)走项目 execute 面;无归属的
+ *  存量散行仍走引擎面(POST /runs 保留清单)。 */
 async function runPublic(row: ScenarioListItem) {
   const id = row.meta.scenarioId
   try {
     const sets = await listDataSets({ scenarioId: id })
-    const res = await runScenario({
-      scenarioId: id,
-      dataSetIds: sets.map((d) => d.datasetId),
-    })
+    const res = row.projectId != null
+      ? await executeProjectScenario(row.projectId, id, {
+        dataSetIds: sets.map((d) => d.datasetId),
+      })
+      : await runScenario({
+        scenarioId: id,
+        dataSetIds: sets.map((d) => d.datasetId),
+      })
     toast.success(`已发起验证执行 ${res.runId}`)
   } catch (e) {
     toast.error(`执行失败: ${(e as Error).message}`)
   }
 }
 
+/** 复制到我的(切片 12 D5:源 = 行归属项目,目标 = 我的默认私有空间)。 */
 async function copyToMine(row: ScenarioListItem) {
   try {
-    const saved = await store.copyScenario(row.meta.scenarioId)
+    const auth = useAuthStore()
+    const me = auth.currentUser?.id
+    if (me == null) throw new Error('未登录')
+    if (row.projectId == null) throw new Error('该场景没有项目归属,无法复制')
+    const target = await getDefaultPrivateSpaceId(me)
+    const saved = await store.copyProjectScenario(
+      row.projectId, row.meta.scenarioId, target)
     toast.success(`已复制到我的场景：${saved.meta.name || saved.meta.scenarioId}`)
   } catch (e) {
     showError('复制', undefined, (e as Error).message)

@@ -446,6 +446,8 @@ async def token_detail(db: AsyncSession, tok: AccessToken) -> dict:
             "id": tpl.id, "name": tpl.name,
             "cronText": describe_cron(tpl.trigger_cron),
             "triggerCron": tpl.trigger_cron,
+            # 切片 12:详情走项目路径 —— 行携带归属项目供深链寻址
+            "projectId": tpl.project_id,
             "satisfied": missing is None,
             "missing": [
                 {"kind": m.kind, "name": m.name, "deleted": m.deleted}

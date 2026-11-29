@@ -159,9 +159,10 @@ class TestSuiteRunWithProjectSource:
     async def _mk_suite(self, client, h, pid: int, mode: str) -> int:
         await _seed_project_scenario(client, h, pid, sid="sc-l1s-a")
         await _seed_project_scenario(client, h, pid, sid="sc-l1s-b")
-        r = await client.post("/api/suites", headers=h,
-                              json={"name": "l1-suite", "description": "",
-                                    "projectId": pid})
+        # 切片 12(D6):项目内新建走项目路径(全局 body.projectId 已
+        # 422 指路退役)
+        r = await client.post(f"/api/projects/{pid}/suites", headers=h,
+                              json={"name": "l1-suite", "description": ""})
         assert r.status_code in (200, 201), r.text
         sid = r.json()["suiteId"]
         r = await client.post(f"/api/suites/{sid}/members", headers=h,

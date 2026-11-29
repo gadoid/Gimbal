@@ -7,31 +7,30 @@
   <template v-else>
     <div class="slib-toolbar">
       <input
-        v-model="suiteQ"
+        v-model="q"
         class="slib-search"
         placeholder="按名称 / 描述 / 发布者搜索"
         data-testid="prj-suite-q"
-        @keyup.enter="loadSuites(1)"
       />
       <div class="seg-group" data-testid="prj-suite-mode-filter">
         <button
-          v-for="m in suiteModeFilters"
+          v-for="m in modeFilters"
           :key="m.key"
           type="button"
           class="seg-btn"
-          :class="{ on: suiteMode === m.key }"
+          :class="{ on: modeFilter === m.key }"
           :data-testid="`prj-suite-filter-${m.key || 'all'}`"
-          @click="suiteMode = m.key"
+          @click="modeFilter = m.key"
         >{{ m.label }}</button>
       </div>
       <span class="flex-1" />
       <button v-if="canWrite" type="button" class="slib-create" data-testid="prj-suite-new"
               @click="newSuiteInProject">在本项目新建用例集</button>
     </div>
-    <div v-if="!suiteLoaded" class="empty">加载中…</div>
-    <div v-else-if="suites.length" class="suite-grid">
+    <div v-if="loading" class="empty">加载中…</div>
+    <div v-else-if="items.length" class="suite-grid">
       <article
-        v-for="s in suites" :key="s.suiteId" class="suite-card"
+        v-for="s in items" :key="s.suiteId" class="suite-card"
         :data-testid="`prj-suite-${s.suiteId}`"
         @click="openSuite(s)"
       >
@@ -70,21 +69,21 @@
       <p>本项目还没有用例集。</p>
     </div>
     <Pagination
-      v-if="suiteTotal > 1"
-      v-model:page="suitePage"
-      v-model:page-size="suitePageSize"
-      :total="suiteTotal"
+      v-if="total > 1"
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :total="total"
       show-page-size show-jump
     />
   </template>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { createSuite, listSuites, runSuite, type SuiteSummary } from '@/api/suites'
+import { createProjectSuite, runSuite, type SuiteSummary } from '@/api/suites'
 import { MODE_LABEL } from '@/utils/suiteStructure'
-import { usePagerSize } from '@/composables/usePagerSize'
+import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
 import { Pagination } from '@/components/ui/pagination'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -100,55 +99,13 @@ const projectId = computed(() => props.context.id)
 const canWrite = computed(() =>
   props.context.effectivePermissions['project.content.write'] === true)
 
-// ── 用例集卡片流(原 ProjectDetailView 页签 suites,原样迁移)────────
-const suites = ref<SuiteSummary[]>([])
-const suiteQ = ref('')
-const suiteMode = ref('')
-const suitePage = ref(1)
-const suiteTotal = ref(0)
-const { pageSize: suitePageSize } = usePagerSize('prj-detail-suite', 12)
-const suiteLoaded = ref(false)
+// ── 用例集卡片流(切片 12 收敛:项目桶走项目路径列表,useServerList
+// 防乱序范式 —— 搜索防抖/模式切换/翻页由骨架接管)─────────────────
+const {
+  q, modeFilter, items, total, page, pageSize, loading, reload,
+} = useSuiteListView({ kind: 'project', projectId: projectId.value })
+const modeFilters = suiteModeFilters()
 const suiteRunning = ref<number | null>(null)
-
-const suiteModeFilters = [
-  { key: '', label: '全部' },
-  { key: 'aggregate', label: MODE_LABEL.aggregate },
-  { key: 'chain', label: MODE_LABEL.chain },
-  { key: 'fanout', label: MODE_LABEL.fanout },
-  { key: 'compose', label: MODE_LABEL.compose },
-]
-
-async function loadSuites(page = suitePage.value): Promise<void> {
-  if (projectId.value == null) return
-  suitePage.value = page
-  try {
-    const env = await listSuites({
-      projectId: projectId.value,
-      q: suiteQ.value.trim() || undefined,
-      mode: suiteMode.value || undefined,
-      page, page_size: suitePageSize.value,
-    })
-    suites.value = env.items
-    suiteTotal.value = env.total
-    suiteLoaded.value = true
-  } catch (e) {
-    // 防抖 watcher 以 void 调本函数 —— 无 catch
-    // = 未处理 rejection(UI 零提示且 suiteLoaded 不置位)。失败保留
-    // 旧列表(FE-02:失败≠空态),toast 点名。
-    toast.error(`用例集加载失败:${(e as Error).message}`)
-  }
-}
-
-// 搜索防抖 / 模式切换 / 翻页
-let suiteQTimer: ReturnType<typeof setTimeout> | undefined
-watch(suiteQ, () => {
-  clearTimeout(suiteQTimer)
-  suiteQTimer = setTimeout(() => void loadSuites(1), 300)
-})
-// 离开页面 300ms 内的输入不再触发已卸载组件的加载
-onBeforeUnmount(() => clearTimeout(suiteQTimer))
-watch(suiteMode, () => void loadSuites(1))
-watch(suitePageSize, () => void loadSuites(1))
 
 /** 最近执行徽章口径:有失败 → 坏;有通过 → 好;无记录 → 灰 */
 function latestRunTone(s: SuiteSummary): string {
@@ -174,7 +131,7 @@ async function runSuiteNow(s: SuiteSummary): Promise<void> {
 async function newSuiteInProject(): Promise<void> {
   if (projectId.value == null) return
   try {
-    const s = await createSuite({ projectId: projectId.value })
+    const s = await createProjectSuite(projectId.value)
     toast.success(`已在项目中创建用例集:${s.name}`)
     await router.push(`/suites/${s.suiteId}/compose`)
   } catch (e) {
@@ -185,7 +142,7 @@ function openSuite(s: SuiteSummary): void {
   void router.push(`/suites/${s.suiteId}`)
 }
 
-onMounted(() => { void loadSuites(1) })
+onMounted(() => { void reload() })
 </script>
 
 <style scoped>

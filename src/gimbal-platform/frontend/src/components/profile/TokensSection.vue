@@ -220,7 +220,7 @@
                         class="flex flex-col gap-1 rounded-md border border-signal-line bg-signal-card px-2.5 py-2 text-caption"
                       >
                         <div class="flex items-center gap-2.5">
-                          <RouterLink :to="`/integrations/${task.id}`" class="min-w-0 flex-1 truncate text-signal-ink hover:underline">
+                          <RouterLink :to="task.projectId != null ? `/integrations/${task.id}?projectId=${task.projectId}` : `/integrations/${task.id}`" class="min-w-0 flex-1 truncate text-signal-ink hover:underline">
                             {{ task.name }}
                           </RouterLink>
                           <span class="text-signal-ink/60">{{ task.cronText }}</span>
@@ -286,7 +286,7 @@
               class="flex items-center gap-2.5 rounded-md border border-signal-line bg-white px-2.5 py-2 text-[0.75rem]"
             >
               <span class="flex-1">{{ t.name }}</span>
-              <RouterLink :to="`/integrations/${t.id}`" class="text-signal hover:underline">打开</RouterLink>
+              <RouterLink :to="t.projectId != null ? `/integrations/${t.id}?projectId=${t.projectId}` : `/integrations/${t.id}`" class="text-signal hover:underline">打开</RouterLink>
             </div>
             <span class="text-caption text-signal-ink/60">解绑后任务改由你的账号管理，不再向这张令牌的回调地址推送事件。</span>
           </div>
@@ -669,14 +669,14 @@ async function doClearCallback() {
 
 // ── 吊销 ──────────────────────────────────────────────────────
 const revoking = ref<AccessTokenListItem | null>(null)
-const revokePending = ref<{ id: number; name: string }[]>([])
+const revokePending = ref<{ id: number; name: string; projectId?: number | null }[]>([])
 
 async function askRevoke(t: AccessTokenListItem) {
   revoking.value = t
   revokePending.value = []
   try {
     const d = await getAccessToken(t.id)
-    revokePending.value = d.tasks.map((x) => ({ id: x.id, name: x.name }))
+    revokePending.value = d.tasks.map((x) => ({ id: x.id, name: x.name, projectId: x.projectId }))
   } catch { /* 预检失败不拦吊销入口 */ }
 }
 

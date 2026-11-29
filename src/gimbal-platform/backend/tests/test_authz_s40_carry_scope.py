@@ -6,19 +6,17 @@ ${slot.X.field} 派发前替换 + 读写三面。
 API 分权。
 """
 from __future__ import annotations
-import pytest  # noqa: E402
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
-from app.models.project import Project, ProjectMember
 from app.models import Service, ServiceIdentity
+from app.models.project import Project, ProjectMember
 from app.services import carry_store
-from .test_scenario_composer_plate_integration import (  # noqa: F401
-    PlateMock, plate_mock)
 from app.services.carry_injection import build_carry_context
 
-from .helpers import make_draft as _draft, register_and_login, role_headers
+from .helpers import make_draft as _draft
+from .helpers import register_and_login, role_headers
+from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
 _STEP = {"kind": "step",
          "call": {"service": "fin-service", "method": "GET", "path": "/x"},
@@ -135,8 +133,8 @@ async def test_slot_ref_substitution(client, plate_mock, monkeypatch):
     h = await register_and_login(client, "s40slot", "pw123456")
     uid = await _uid("s40slot")
     async with db_module.SessionLocal() as s:
-        from app.core.security import fernet_encrypt
-        from app.models import AuthAccount, Environment
+        from app.models import AuthAccount
+
         from .conftest import seed_identity_fixture
         await seed_identity_fixture(
             s, alias="fin-service-q9", username="u", password="p",
@@ -180,51 +178,44 @@ async def test_slot_ref_substitution(client, plate_mock, monkeypatch):
 # ── ③ API 三面 ─────────────────────────────────────────────────────
 
 async def test_api_scope_read_filter_and_write_gates(client):
+
     adm = await role_headers(client, "s40adm", role="admin")
     usr = await role_headers(client, "s40usr", role="user")
     uid = await _uid("s40usr")
-    async with db_module.SessionLocal() as s:
-        proj = Project(name="s40-api-proj")
-        s.add(proj)
-        await s.flush()
-        from tests.helpers import add_project_admin
-        await add_project_admin(s, proj.id)   # UPC §20:出生即有 admin
-        await s.flush()
-        s.add(ProjectMember(project_id=proj.id, user_id=uid, role="member"))
-        await s.commit()
-        pid = proj.id
+    from tests.helpers import mk_normal_project
 
-    # global 写 = Admin+(普通用户 403)
-    r = await client.put("/api/carry/bindings/fin-service", headers=usr,
-                         params={"scope": "global"},
+    # 项目路径:可见性先行(Admin+ 非成员同样 404 不泄露存在性)——
+    # ops.write 写旁路只对可见项目生效 → s40adm 入成员表(admin)
+    pid = await mk_normal_project("s40-api-proj", {"s40usr": "member",
+                                                   "s40adm": "admin"})
+    pub_id = await _pub_id()
+    pub_face = f"/api/projects/{pub_id}/carry/bindings/fin-service"
+    proj_face = f"/api/projects/{pid}/carry/bindings/fin-service"
+
+    # 公共层(公共项目路径)写 = Admin+/ops.write(普通用户 403)
+    r = await client.put(pub_face, headers=usr,
                          json={"bindings": {"$.a": {"value": "x"}}})
     assert r.status_code == 403, r.text
-    r = await client.put("/api/carry/bindings/fin-service", headers=adm,
-                         params={"scope": "global"},
+    r = await client.put(pub_face, headers=adm,
                          json={"bindings": {"$.a": {"value": "pub"}}})
     assert r.status_code == 201, r.text  # 计划切片 5:新建坐标 → 201
-    # user 层:分层⑥已收编(422 指路 /exec-configs)
+    # 个人层随分层⑥退役(切片 12:整条层寻址路由退役 → 404 路由不存在)
+    r = await client.get("/api/carry/bindings/fin-service", headers=usr,
+                         params={"scope": "user"})
+    assert r.status_code == 404, r.text
     r = await client.put("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "user"},
                          json={"bindings": {"$.a": {"value": "mine"}}})
-    assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "carry_user_scope_retired"
-    # project 层:普通成员 403;缺 projectId 422;项目不存在 404;
-    # Admin+(ops.write)可写
-    r = await client.put("/api/carry/bindings/fin-service", headers=usr,
-                         params={"scope": "project"},
-                         json={"bindings": {"$.a": {"value": "p"}}})
-    assert r.status_code == 422, r.text
-    r = await client.put("/api/carry/bindings/fin-service", headers=usr,
-                         params={"scope": "project", "projectId": pid},
+    assert r.status_code == 404, r.text
+    # 项目层(项目路径):普通成员写 403(not_project_admin);
+    # 项目不存在 404;Admin+(ops.write)旁路可写
+    r = await client.put(proj_face, headers=usr,
                          json={"bindings": {"$.a": {"value": "p"}}})
     assert r.status_code == 403, r.text
-    r = await client.put("/api/carry/bindings/fin-service", headers=usr,
-                         params={"scope": "project", "projectId": 999},
-                         json={"bindings": {}})
+    r = await client.put("/api/projects/999/carry/bindings/fin-service",
+                         headers=usr, json={"bindings": {}})
     assert r.status_code == 404, r.text
-    r = await client.put("/api/carry/bindings/fin-service", headers=adm,
-                         params={"scope": "project", "projectId": pid},
+    r = await client.put(proj_face, headers=adm,
                          json={"bindings": {"$.a": {"value": "proj"}}})
     assert r.status_code == 201, r.text
 
@@ -232,17 +223,16 @@ async def test_api_scope_read_filter_and_write_gates(client):
     r = await client.get("/api/carry/bindings", headers=usr)
     assert r.status_code == 200, r.text
     out = r.json()
-    pub_id = await _pub_id()
     scopes = {(row["scope"], row["scopeId"]) for row in out["rows"]}
     assert scopes == {("project", pub_id), ("project", pid)}
     # flat 合并视图:项目层覆盖公共层同键(运行时 tier 同序)
     assert out["bindings"]["fin-service"]["$.a"] == {
         "value": "proj", "removed": False}
-    # 单服务读按层:project 层读回
-    r = await client.get("/api/carry/bindings/fin-service", headers=usr,
-                         params={"scope": "project", "projectId": pid})
+    # 单服务读按层:project 层读回(成员可读)
+    r = await client.get(proj_face, headers=usr)
+    assert r.status_code == 200, r.text
     assert r.json()["bindings"] == {"$.a": {"value": "proj",
-                                                    "removed": False}}
+                                            "removed": False}}
 
     # 无关用户看不到 s40usr 的个人层与该项目层
     other = await role_headers(client, "s40oth", role="user")
@@ -250,3 +240,6 @@ async def test_api_scope_read_filter_and_write_gates(client):
     scopes2 = {(row["scope"], row["scopeId"]) for row in r.json()["rows"]}
     # 无个人行/非成员:只见公共层(rows 只含有行的层)
     assert scopes2 == {("project", pub_id)}
+    # 非成员单服务读项目层 → 404(不泄露存在性)
+    r = await client.get(proj_face, headers=other)
+    assert r.status_code == 404, r.text

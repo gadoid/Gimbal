@@ -40,14 +40,15 @@ async def test_delete_notifies_subscribers(client):
 
     pid = await mk_normal_project("np-w2", {"w2_a": "admin",
                                             "w2_b": "member"})
-    r = await client.post("/api/scenarios", headers=u1,
-                          json=make_draft("sc-w2", steps=STEPS),
-                          params={"projectId": pid})
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= /
+    # body.projectId 已 422 指路退役)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=u1,
+                          json=make_draft("sc-w2", steps=STEPS))
     assert r.status_code in (200, 201), r.text
-    r = await client.post("/api/integration/tasks", headers=u1, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=u1, json={
         "name": "W2", "scenarioId": "sc-w2", "identityMode": "personal",
-        "projectId": pid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
     assert r.status_code == 201, r.text
     tid = r.json()["id"]
     r = await _subscribe(client, u2, tid)

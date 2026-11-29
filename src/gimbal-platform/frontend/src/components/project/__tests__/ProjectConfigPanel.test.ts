@@ -74,7 +74,7 @@ beforeEach(() => {
       ],
     }],
   })
-  vi.spyOn(scenApi, 'listScenarios').mockResolvedValue({
+  vi.spyOn(scenApi, 'listProjectScenarios').mockResolvedValue({
     items: [{ meta: { scenarioId: 'sc-1', name: '退款', system: [], module: '' } }],
     total: 1, page: 1, page_size: 100,
   } as never)
@@ -283,7 +283,7 @@ describe('ProjectConfigPanel — FE-02 读面降级', () => {
   })
 
   it('场景候选读取失败 → 指引去场景列表,不误报无场景', async () => {
-    vi.spyOn(scenApi, 'listScenarios').mockRejectedValue(new Error('down'))
+    vi.spyOn(scenApi, 'listProjectScenarios').mockRejectedValue(new Error('down'))
     const w = mountPanel()
     await flushPromises()
     expect(w.get('[data-testid="prj-config-scen-err"]').text()).toContain('场景候选读取失败')

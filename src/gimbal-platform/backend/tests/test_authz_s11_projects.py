@@ -700,14 +700,31 @@ class TestS13PublishSemantics:
 
     async def test_integration_publicize_requires_public_scenario(
             self, client):
-        """模板公开(创建与更新)要求引用场景已在公共项目,否则 422。"""
+        """模板公开(创建与更新)要求引用场景已在公共项目,否则 422。
+        切片 12:公共模板创建走公共项目路径 —— 全局面 visibility=public
+        翻转已 422 指路;公共闸本体在公共项目路径上钉住。"""
+        from app.core import db as db_module
+        from app.models.project import Project
+        from sqlalchemy import select as sa_select
+
         h = await role_headers(client, "s13_ig", role="user")
         await client.post("/api/scenarios", headers=h,
                           json=make_draft("sc-s13-ig"))
+        # 全局面翻转已退役:visibility=public 一律 422 指路项目路径
         body = {"name": "探针", "scenarioId": "sc-s13-ig",
                 "triggerCron": "*/5 * * * *", "resultPolicy": "latest",
                 "visibility": "public"}
         r = await client.post("/api/integration/tasks", headers=h, json=body)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == \
+            "integration_task_project_path_required"
+
+        # 公共项目路径:引用非公共场景 → 422 scenario_not_public(闸保留)
+        async with db_module.SessionLocal() as s:
+            pub = (await s.execute(sa_select(Project.id).where(
+                Project.kind == "public"))).scalar_one()
+        r = await client.post(f"/api/projects/{pub}/integration-tasks",
+                              headers=h, json=body)
         assert r.status_code == 422, r.text
         assert r.json()["detail"]["code"] == "scenario_not_public"
 

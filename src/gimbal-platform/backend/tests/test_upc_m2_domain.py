@@ -352,7 +352,11 @@ class TestSchemeBindingConvergence:
             await s.commit()
 
         # 复制到自己的另一空间:绑定恒剥;blocked 继承
-        r = await client.post("/api/scenarios/sc-m2cp/copy", headers=h)
+        # (切片 12(D5):复制走项目路径 —— 源在本人默认私有空间,
+        # srcPid = target = 该空间)
+        r = await client.post(
+            f"/api/projects/{space}/scenarios/sc-m2cp/copy", headers=h,
+            json={"targetProjectId": space})
         assert r.status_code in (200, 201), r.text
         copy_sid = r.json()["meta"]["scenarioId"]
         async with db_module.SessionLocal() as s:
@@ -667,7 +671,8 @@ class TestPrecheckRepairGate:
         uid_own = await _uid(client, "m2pre_own")
         pid = await mk_normal_project("m2pre-proj", {
             "m2pre_own": "admin", "m2pre_exec": "member"})
-        await client.post(f"/api/scenarios?projectId={pid}",
+        # 切片 12(D6):项目内创建走项目路径
+        await client.post(f"/api/projects/{pid}/scenarios",
                           headers=h_own, json=make_draft("sc-m2pre"))
         # 存量形态:场景携带明文内置凭证基座(§7 老行)
         await seed_legacy_users("sc-m2pre", {

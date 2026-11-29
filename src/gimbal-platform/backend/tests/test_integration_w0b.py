@@ -58,17 +58,24 @@ async def _mk_task(client, h, sid: str, *, owner: str,
     pid = await mk_normal_project(
         f"np-{sid}", {owner: "admin",
                       **{m: "member" for m in members}})
-    r = await client.post("/api/scenarios", headers=h,
-                          json=make_draft(sid, steps=AUTH_STEPS),
-                          params={"projectId": pid})
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= 与
+    # body.projectId 全局面已退役 422 指路)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h,
+                          json=make_draft(sid, steps=AUTH_STEPS))
     assert r.status_code in (200, 201), r.text
     body = {"name": "W0b", "scenarioId": sid, "identityMode": "personal",
-            "projectId": pid,
             "triggerCron": "*/5 * * * *", "resultPolicy": "latest"}
     body.update(over)
-    r = await client.post("/api/integration/tasks", headers=h, json=body)
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h, json=body)
     assert r.status_code == 201, r.text
     return r.json()["id"]
+
+
+async def _task_pid(tid: int) -> int:
+    """模板行所属项目(切片 12:详情走项目路径,pid = 行归属)。"""
+    async with db_module.SessionLocal() as db:
+        return (await db.get(IntegrationTask, tid)).project_id
 
 
 async def _item(client, h, tid: int) -> dict:
@@ -118,7 +125,9 @@ async def test_consumer_fields_lifecycle(client):
             db, alias="gitlab", username="u", password="p",
             service="svc", owner_id=uid2)
         await db.commit()
-    r = await client.get(f"/api/integration/tasks/{tid}", headers=u2)
+    r = await client.get(
+        f"/api/projects/{await _task_pid(tid)}/integration-tasks/{tid}",
+        headers=u2)
     assert r.status_code == 200, r.text
     assert r.json()["instance"]["missingCredentials"] == []
 

@@ -29,7 +29,7 @@ from app.services import carry_store
 from httpx import AsyncClient
 from sqlalchemy import select, text
 
-from .helpers import mk_normal_project, role_headers
+from .helpers import http_public_project_id, mk_normal_project, role_headers
 from .test_migrations import _cfg, _revision, _upgrade_to, temp_schema
 
 
@@ -164,7 +164,11 @@ async def test_union_roundtrip_bindings_and_defaults(client: AsyncClient):
     """{"value": null} / {"removed": true} / {"value": <对象|数组>}
     PUT→GET 往返;墓碑行 = SQL NULL + removed(分腿),显式 null =
     JSONB null + removed=false(分腿);纯替换 200。"""
+    from .helpers import http_public_project_id
+
     adm = await role_headers(client, "s5_adm", role="admin")
+    pub = await http_public_project_id(client, adm)
+    svc_face = f"/api/projects/{pub}/carry/bindings/s5-svc"
 
     entries = {
         "/app/code": {"value": None},                 # 显式 JSON null
@@ -173,10 +177,10 @@ async def test_union_roundtrip_bindings_and_defaults(client: AsyncClient):
         "/n": {"value": 42},                           # 数字
         "/gone": {"removed": True},                    # 墓碑
     }
-    r = await client.put("/api/carry/bindings/s5-svc", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": entries})
     assert r.status_code == 201, r.text   # 新建坐标 → 201(切片 5)
-    r = await client.get("/api/carry/bindings/s5-svc", headers=adm)
+    r = await client.get(svc_face, headers=adm)
     assert r.status_code == 200
     # 读面键 = 存储键($. 面形点分;/app/code → $.app.code)
     assert r.json()["bindings"] == {
@@ -203,17 +207,18 @@ async def test_union_roundtrip_bindings_and_defaults(client: AsyncClient):
     # 默认表同腿(两表分别验证)
     d = {"$.dnull": {"value": None}, "$.dobj": {"value": {"k": [3]}},
          "$.dtomb": {"removed": True}}
-    r = await client.put("/api/carry/defaults", headers=adm,
+    dft_face = f"/api/projects/{pub}/carry/defaults"
+    r = await client.put(dft_face, headers=adm,
                          json={"defaults": d})
     assert r.status_code == 201, r.text
-    r = await client.get("/api/carry/defaults", headers=adm)
+    r = await client.get(dft_face, headers=adm)
     assert r.json()["defaults"] == {
         "$.dnull": {"value": None, "removed": False},
         "$.dobj": {"value": {"k": [3]}, "removed": False},
         "$.dtomb": {"removed": True},
     }
     # 纯替换(无新坐标)→ 200
-    r = await client.put("/api/carry/defaults", headers=adm,
+    r = await client.put(dft_face, headers=adm,
                          json={"defaults": d})
     assert r.status_code == 200, r.text
 
@@ -222,50 +227,54 @@ async def test_union_roundtrip_bindings_and_defaults(client: AsyncClient):
 async def test_union_strict_rejects_and_pointer_keys(client: AsyncClient):
     """严格 union:裸值/双成员/空条目/多余键 422;嵌套键 /a/b 201;
     点段 /a.b 422(carry_pointer_invalid);~0/~1 往返;归一碰撞 422。"""
+    from .helpers import http_public_project_id
+
     adm = await role_headers(client, "s5_padm", role="admin")
+    pub = await http_public_project_id(client, adm)
+    svc_face = f"/api/projects/{pub}/carry/bindings/s5p"
     for bad in ({"$.x": "bare"}, {"$.x": None},
                 {"$.x": {"value": 1, "removed": True}}, {"$.x": {}},
                 {"$.x": {"removed": False}}, {"$.x": {"value": 1, "z": 2}}):
-        r = await client.put("/api/carry/bindings/s5p", headers=adm,
+        r = await client.put(svc_face, headers=adm,
                              json={"bindings": bad})
         assert r.status_code == 422, (bad, r.text)
 
     # 嵌套键可创建 201;点段 422(值表不能区分段内字面点)
-    r = await client.put("/api/carry/bindings/s5p", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": {"/a/b": {"value": 1}}})
     assert r.status_code == 201, r.text
-    r = await client.put("/api/carry/bindings/s5p", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": {"/a.b": {"value": 2}}})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "carry_pointer_invalid"
 
     # ~0/~1:段内字面 / 与 ~ 各归一段;读回存储键;再写同指针可替换
-    r = await client.put("/api/carry/bindings/s5p", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": {"/a~1b/c~0d": {"value": "esc"}}})
     assert r.status_code == 201, r.text
-    r = await client.get("/api/carry/bindings/s5p", headers=adm)
+    r = await client.get(svc_face, headers=adm)
     got = r.json()["bindings"]
     assert got["$." + "a/b" + "." + "c~d"] == {"value": "esc",
                                                "removed": False}
     # 先让两坐标都存在(esc PUT 整表替换不保留 /a/b —— 422 未落库)
-    r = await client.put("/api/carry/bindings/s5p", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": {"/a~1b/c~0d": {"value": "esc2"},
                                             "/a/b": {"value": 1}}})
     assert r.status_code == 201, r.text   # $.a.b 首建 → 201
-    r = await client.put("/api/carry/bindings/s5p", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": {"/a~1b/c~0d": {"value": "esc3"},
                                             "/a/b": {"value": 1}}})
     assert r.status_code == 200, r.text   # 无新坐标 → 纯替换 200
 
     # 归一碰撞:/a/b 与 $.a.b 同址 → 422
-    r = await client.put("/api/carry/bindings/s5p", headers=adm,
+    r = await client.put(svc_face, headers=adm,
                          json={"bindings": {"/a/b": {"value": 9},
                                             "$.a.b": {"value": 9}}})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "carry_pointer_invalid"
     # 其余非法指针:空段/数组下标段/坏转义
     for bad_key in ("/a//b", "/a/0", "/a~2b", "/"):
-        r = await client.put("/api/carry/bindings/s5p", headers=adm,
+        r = await client.put(svc_face, headers=adm,
                              json={"bindings": {bad_key: {"value": 1}}})
         assert r.status_code == 422, (bad_key, r.text)
 
@@ -411,10 +420,14 @@ async def test_api_put_get_materialize_roundtrip(fresh_db, plate):
     from httpx import ASGITransport
     from httpx import AsyncClient as _AC
 
+    from .helpers import http_public_project_id
+
     async with _AC(transport=ASGITransport(app=_get_app()),
                    base_url="http://t") as c:
         adm = await role_headers(c, "s5_rtm", role="admin")
-        r = await c.put("/api/carry/bindings/fin", headers=adm,
+        pub = await http_public_project_id(c, adm)
+        r = await c.put(f"/api/projects/{pub}/carry/bindings/fin",
+                        headers=adm,
                         json={"bindings": {
                             "/supplier": {"value": {"rows": [1]}},
                             "/rows": {"value": ["x"]},
@@ -552,11 +565,13 @@ async def test_drift_and_flat_view_skip_tombstones(client: AsyncClient):
     """墓碑是删除事实不是绑定值:drift bound 集不含墓碑;列表 flat
     合并视图弹坐标(rows 明细仍带 removed=true 行)。"""
     adm = await role_headers(client, "s5_dadm", role="admin")
-    r = await client.put("/api/carry/bindings/s5-drift", headers=adm,
+    pub = await http_public_project_id(client, adm)
+    r = await client.put(f"/api/projects/{pub}/carry/bindings/s5-drift",
+                         headers=adm,
                          json={"bindings": {"/live": {"value": "v"},
                                             "/dead": {"removed": True}}})
     assert r.status_code == 201, r.text
-    r = await client.get("/api/carry/drift", headers=adm)
+    r = await client.get(f"/api/projects/{pub}/carry/drift", headers=adm)
     assert r.status_code == 200, r.text
     # plate 不可达 → face 空,bound 全 orphaned;墓碑不得混入
     rep = r.json()

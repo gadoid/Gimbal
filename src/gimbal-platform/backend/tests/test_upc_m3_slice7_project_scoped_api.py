@@ -365,11 +365,12 @@ async def test_project_suites_faces(client):
     r = await client.post(f"/api/projects/{pid}/suites", headers=adm,
                           json={"name": "S7 套件"})
     assert r.status_code == 201, r.text
-    # 请求体越权改归属 422
+    # 请求体归属键退役(schema 422;切片 12:body.projectId 不再进套件面
+    # —— FastAPI 校验错,不再是旧路由 _conflict)
     r = await client.post(f"/api/projects/{pid}/suites", headers=adm,
                           json={"name": "S7 越权", "projectId": 999999})
     assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "path_body_conflict"
+    assert "退役" in r.text
     # 列表(项目域;他者 404)
     r = await client.get(f"/api/projects/{pid}/suites", headers=adm)
     assert r.status_code == 200, r.text
@@ -384,15 +385,15 @@ async def test_project_suites_faces(client):
 async def test_project_exec_configs_faces(client):
     adm = await role_headers(client, "s7_exe_adm2", role="user")
     pid = await mk_normal_project("s7-exc-norm", {"s7_exe_adm2": "admin"})
-    # scope 被路径钉死:body scope=user → 422
+    # scope/projectId 请求体键退役(切片 12):schema 422 指路(FastAPI
+    # 校验错,不再是旧路由 _conflict)
     r = await client.post(f"/api/projects/{pid}/exec-configs", headers=adm,
                           json={"name": "cfg-a", "scope": "user"})
     assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "path_body_conflict"
-    # 正腿创建(scope=project + projectId 由路径钉)
+    assert "退役" in r.text
+    # 正腿创建(归属 = 路径项目;请求体不再带 scope/projectId)
     r = await client.post(f"/api/projects/{pid}/exec-configs", headers=adm,
-                          json={"name": "cfg-a", "scope": "project",
-                                "isDefault": True})
+                          json={"name": "cfg-a", "isDefault": True})
     assert r.status_code == 201, r.text
     cfg = r.json()
     assert cfg["scope"] == "project"
@@ -422,8 +423,10 @@ async def test_project_exec_configs_public_module_gate(client):
     r = await client.get(f"/api/projects/{pub}/exec-configs", headers=usr)
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["code"] == "capability_forbidden"
+    # 干净请求体(schema 已无 scope/projectId 键)→ 能力闸 403 在校验后
+    # 真实命中(模块门覆盖;带 retired 键会先撞 schema 422)
     r = await client.post(f"/api/projects/{pub}/exec-configs", headers=usr,
-                          json={"name": "cfg-p", "scope": "project"})
+                          json={"name": "cfg-p"})
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["code"] == "capability_forbidden"
 

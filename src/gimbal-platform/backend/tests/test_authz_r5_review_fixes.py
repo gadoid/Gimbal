@@ -15,11 +15,10 @@
 from __future__ import annotations
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
+
 from .helpers import make_draft, register_and_login, role_headers
 from .inbound_fixtures import mk_token
-from .test_authz_s17_platform import _mk_public_tpl
 from .test_authz_s8_project_credentials import _mk_project, _uid
 from .test_scenario_composer_plate_integration import (  # noqa: F401
     PlateMock,
@@ -31,6 +30,33 @@ _USERS = {"qa1": {"username": "u", "password": "p", "token": "t"}}
 
 def _bearer(tok: str) -> dict:
     return {"Authorization": f"Bearer {tok}"}
+
+
+async def _mk_public_tpl(client, h_owner: dict, sid: str, name: str) -> int:
+    """建场景 → 发布(= 复制)→ 公共项目路径建公共模板 → 返回模板 id。
+
+    (切片 12:公共模板走公共项目路径创建;全局 visibility=public
+    翻转已 422 —— 不再借道 test_authz_s17_platform 的旧全局面布景。)
+    """
+    from app.models.project import Project
+    from sqlalchemy import select as sa_select
+
+    from tests.inbound_fixtures import publish_scenario
+
+    r = await client.post("/api/scenarios", headers=h_owner,
+                          json=make_draft(sid))
+    assert r.status_code in (200, 201), r.text
+    copy_sid = await publish_scenario(sid)
+    async with db_module.SessionLocal() as db:
+        pub = (await db.execute(sa_select(Project.id).where(
+            Project.kind == "public"))).scalar_one()
+    r = await client.post(f"/api/projects/{pub}/integration-tasks",
+                          headers=h_owner, json={
+        "name": name, "scenarioId": copy_sid,
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest",
+        "visibility": "public"})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
 
 
 # ── 2.1 platformize / transfer:令牌一律 404 ──────────────────────
@@ -151,7 +177,7 @@ class TestDataSetMemberListingAndSensitiveKeep:
                                                   "r5_db": "member"})
         draft = make_draft("sc-r5-ds", vars_map={
             "user": "u0", "password": "p0", "remark": "r0"})
-        r = await client.post(f"/api/scenarios?projectId={pid}",
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_a, json=draft)
         assert r.status_code in (200, 201), r.text
         r = await client.post("/api/scenarios/sc-r5-ds/data-sets",
@@ -212,7 +238,7 @@ class TestDataSetMemberListingAndSensitiveKeep:
                                                   "r6_db": "member"})
         draft = make_draft("sc-r6-ds", vars_map={
             "user": "u0", "password": "p0", "remark": "r0"})
-        r = await client.post(f"/api/scenarios?projectId={pid}",
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_a, json=draft)
         assert r.status_code in (200, 201), r.text
         r = await client.post("/api/scenarios/sc-r6-ds/data-sets",
@@ -283,21 +309,22 @@ class TestCarryProjectReadGate:
         h_x = await register_and_login(client, "r5_tx", "pw123456")
         pid = await _mk_project("r5-carry", members={"r5_ta": "admin",
                                                      "r5_tm": "member"})
-        # 项目管理员写项目层绑定
-        r = await client.put("/api/carry/bindings/r5-svc", headers=h_a,
-                             params={"scope": "project", "projectId": pid},
+        # 项目管理员写项目层绑定(切片 12:项目层走项目路径 —— 旧
+        # 全局面 ?scope=project&projectId= 已退役 404)
+        r = await client.put(f"/api/projects/{pid}/carry/bindings/r5-svc",
+                             headers=h_a,
                              json={"bindings": {"$.k": {"value": "proj"}}})
         assert r.status_code == 201, r.text   # 新建坐标 → 201(切片 5)
         # 非成员:单服务读 / defaults 读都 404(修前:200 带出项目层值)
         assert (await client.get(
-            "/api/carry/bindings/r5-svc", headers=h_x,
-            params={"scope": "project", "projectId": pid})).status_code == 404
+            f"/api/projects/{pid}/carry/bindings/r5-svc",
+            headers=h_x)).status_code == 404
         assert (await client.get(
-            "/api/carry/defaults", headers=h_x,
-            params={"scope": "project", "projectId": pid})).status_code == 404
+            f"/api/projects/{pid}/carry/defaults",
+            headers=h_x)).status_code == 404
         # 成员照读
-        r = await client.get("/api/carry/bindings/r5-svc", headers=h_m,
-                             params={"scope": "project", "projectId": pid})
+        r = await client.get(f"/api/projects/{pid}/carry/bindings/r5-svc",
+                             headers=h_m)
         assert r.status_code == 200
         assert r.json()["bindings"] == {"$.k": {"value": "proj",
                                                 "removed": False}}
@@ -343,10 +370,9 @@ class TestExportZoneRules:
         from app.models.composer_scenario import ComposerScenario as _CS
         from sqlalchemy import select as _sel
         async with db_module.SessionLocal() as s2:
+            from app.models.composer_run_scheme import ComposerRunScheme as _RS
             from sqlalchemy import text as _t
             from sqlalchemy import update as _u
-
-            from app.models.composer_run_scheme import ComposerRunScheme as _RS
             # §20.2:挂项目 = 专门事务(延迟复合 FK + 方案随迁)
             await s2.execute(_t(
                 "SET CONSTRAINTS fk_scheme_scenario_zone, "

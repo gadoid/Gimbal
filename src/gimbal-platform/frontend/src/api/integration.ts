@@ -130,36 +130,68 @@ export const PAUSED_REASON_TEXT: Record<string, { list: string; badge: string }>
   manual: { list: '已暂停(本人)', badge: '已暂停' },
 }
 
-/** S7.0:?projectId = 项目详情「集成任务」页签(可见性按成员收口)。 */
-export async function listIntegrationTasks(
-  projectId?: number,
-): Promise<IntegrationTaskItem[]> {
+/** 跨项目聚合面(切片 12 保留清单):我的私有 + 公共项目 + 我所在项目
+ *  (令牌主体只回本令牌注册的模板)。项目镜头走
+ *  :func:`listProjectIntegrationTasks`(路径 = 唯一归属;再带
+ *  ``?projectId=`` 后端 422 指路)。 */
+export async function listIntegrationTasks(): Promise<IntegrationTaskItem[]> {
   const { data } = await http.get<{ items: IntegrationTaskItem[] }>(
-    '/integration/tasks', { params: projectId != null ? { projectId } : undefined })
+    '/integration/tasks')
   return data.items
 }
 
-/** 集成详情(webhook v4 §8 原型 IntegrationDetail):GET /tasks/{id}
- *  出参与列表行同构(_tpl_out_full),含 instance/authAliases/
- *  missingCredentials/tokenId/tokenName。 */
-export async function getIntegrationTask(
-  id: number | string,
+/** 项目镜头列表(切片 7 薄路由):可见性 = 项目可见。 */
+export async function listProjectIntegrationTasks(
+  projectId: number,
+): Promise<IntegrationTaskItem[]> {
+  const { data } = await http.get<{ items: IntegrationTaskItem[] }>(
+    `/projects/${projectId}/integration-tasks`)
+  return data.items
+}
+
+/** 项目内模板详情(切片 12:全局 GET /integration/tasks/{id} 退役;
+ *  行须属于路径项目否则 404 not_found)。出参与列表行同构
+ *  (_tpl_out_full),含 instance/authAliases/missingCredentials/
+ *  tokenId/tokenName。 */
+export async function getProjectIntegrationTask(
+  projectId: number, id: number | string,
 ): Promise<IntegrationTaskItem> {
-  const { data } = await http.get<IntegrationTaskItem>(`/integration/tasks/${id}`)
+  const { data } = await http.get<IntegrationTaskItem>(
+    `/projects/${projectId}/integration-tasks/${id}`)
   return data
 }
 
+/** 个人区缺省归属创建(切片 12 收敛后的保留面):私有模板 + 场景在
+ *  本人默认私有空间(§11.5 同区闸);``projectId``/``visibility=public``
+ *  交互主体已退役 → 后端 422 指路项目路径。 */
 export async function createIntegrationTask(body: {
   name: string
   scenarioId: string
   schemeId?: string | null
   triggerCron?: string
   resultPolicy?: string
-  visibility?: string
   targetSystem?: string
 }): Promise<IntegrationTaskItem> {
   const { data } = await http.post<IntegrationTaskItem>(
-    '/integration/tasks', body)
+    '/integration/tasks', { ...body, visibility: 'private' })
+  return data
+}
+
+/** 项目内创建(切片 12:归属 = 路径项目;公共路径 visibility 须为
+ *  public,普通/私有路径禁止 public —— 后端裁,前端按项目 kind 传)。 */
+export async function createProjectIntegrationTask(
+  projectId: number, body: {
+    name: string
+    scenarioId: string
+    schemeId?: string | null
+    triggerCron?: string
+    resultPolicy?: string
+    visibility: 'private' | 'public'
+    targetSystem?: string
+  },
+): Promise<IntegrationTaskItem> {
+  const { data } = await http.post<IntegrationTaskItem>(
+    `/projects/${projectId}/integration-tasks`, body)
   return data
 }
 

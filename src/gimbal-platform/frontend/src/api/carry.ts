@@ -18,6 +18,7 @@
  * api/adaptations.ts:解构 `.data`,baseURL 已含 /api,路径不带前缀。
  */
 import http from '@/api/http'
+import { getPublicProjectId } from '@/api/projects'
 
 /** 计划切片 5(0074):值表条目 = {"value": <JSON>} | {"removed": true}
  *  严格 union;值行 value=null = 显式 JSON null,墓碑 = 删除此坐标
@@ -50,35 +51,34 @@ export function entryDisplay(e: CarryEntry | undefined): string {
   return JSON.stringify(v)
 }
 
-/** authz M2a S4 作用域:'global'(默认,公共项目层,Admin+)/'user'(个人层,
- * 本人)/'project'(项目层,项目管理员 —— S7.3 项目配置页签)。 */
-export type CarryScope = 'global' | 'user' | 'project'
+/** authz M2a S4 作用域(UPC M4 切片 12 改路径寻址):'global'(公共项目
+ * 层,Admin+ 写)/'project'(项目层,项目管理员 —— S7.3 项目配置页签)。
+ * 'user' 个人层已随决策 8 收编为默认执行配置,不再寻址。 */
+export type CarryScope = 'global' | 'project'
 
-/** scope 附加参:project 层必须带 projectId(后端 _resolve_scope)。 */
+/** scope 附加参:project 层必须带 projectId。 */
 export type ScopeTarget = { scope: CarryScope; projectId?: number }
 
-function scopeParams(target: ScopeTarget) {
-  if (target.scope === 'global') return {}
-  return { params: target.projectId != null
-    ? { scope: target.scope, projectId: target.projectId }
-    : { scope: target.scope } }
-}
 
-/** bindings 读写参数(scope;环境覆盖维已退役 §8.4 —— 只有基线层)。 */
-function bindingParams(target?: ScopeTarget) {
-  const params: Record<string, unknown> = {}
-  if (target && target.scope !== 'global') {
-    params.scope = target.scope
-    if (target.projectId != null) params.projectId = target.projectId
+/** 路径寻址(切片 12,D6:层寻址 = 项目路径,不留 ``?scope=`` 并行面):
+ *  project → /projects/{projectId}/carry/*;global → 公共项目路径
+ *  (公共项目 id 经 listProjects 进程内缓存解析)。 */
+async function carryBase(target: ScopeTarget = { scope: 'global' }):
+Promise<string> {
+  if (target.scope === 'project') {
+    if (target.projectId == null) {
+      throw new Error('project 层 carry 须显式 projectId(路径寻址)')
+    }
+    return `/projects/${target.projectId}/carry`
   }
-  return { params }
+  return `/projects/${await getPublicProjectId()}/carry`
 }
 
 export async function getDefaults(
   target: ScopeTarget = { scope: 'global' },
 ): Promise<CarryValues> {
   const { data } = await http.get<{ defaults: CarryValues }>(
-    '/carry/defaults', scopeParams(target))
+    `${await carryBase(target)}/defaults`)
   return data.defaults
 }
 
@@ -86,23 +86,23 @@ export async function putDefaults(
   defaults: CarryValues, target: ScopeTarget = { scope: 'global' },
 ): Promise<CarryValues> {
   const { data } = await http.put<{ defaults: CarryValues }>(
-    '/carry/defaults', { defaults }, scopeParams(target))
+    `${await carryBase(target)}/defaults`, { defaults })
   return data.defaults
 }
 
+/** 跨层并集读(跨项目聚合保留清单;编排器消费)。 */
 export async function getBindings(): Promise<Record<string, CarryValues>> {
   const { data } = await http.get<{ bindings: Record<string, CarryValues> }>(
     '/carry/bindings')
   return data.bindings
 }
 
-/** 单层读(scope 参数形态,项目/个人配置页用;不带 scope 的并集读走 getBindings)。 */
+/** 单层读(配置页编辑数据源;不带层寻址的并集读走 getBindings)。 */
 export async function getBindingsFor(
   service: string, target?: ScopeTarget,
 ): Promise<CarryValues> {
   const { data } = await http.get<{ bindings: CarryValues }>(
-    `/carry/bindings/${encodeURIComponent(service)}`,
-    bindingParams(target))
+    `${await carryBase(target)}/bindings/${encodeURIComponent(service)}`)
   return data.bindings
 }
 
@@ -110,12 +110,12 @@ export async function putBindings(
   service: string, bindings: CarryValues, target?: ScopeTarget,
 ): Promise<CarryValues> {
   const { data } = await http.put<{ bindings: CarryValues }>(
-    `/carry/bindings/${encodeURIComponent(service)}`,
-    { bindings }, bindingParams(target))
+    `${await carryBase(target)}/bindings/${encodeURIComponent(service)}`,
+    { bindings })
   return data.bindings
 }
 
-/** §8.9 实例档读写:坐标 = (scope, 系统名, 环境) —— 部署级默认值
+/** §8.9 实例档读写:坐标 = (层, 系统名, 环境) —— 部署级默认值
  * (测试/预发布/生产同字段不同值),值对该系统全部服务在本环境生效。
  * 键序:条目 > 实例 > 服务 > 层默认;字段面复用 getServiceFields(系统名
  * 键面 = 成员服务声明并集)。系统须在主档、(system, env) 须有实例行
@@ -124,8 +124,7 @@ export async function getBindingsForInstance(
   system: string, envId: number, target?: ScopeTarget,
 ): Promise<CarryValues> {
   const { data } = await http.get<{ bindings: CarryValues }>(
-    `/carry/bindings/${encodeURIComponent(system)}/instances/${envId}`,
-    bindingParams(target))
+    `${await carryBase(target)}/bindings/${encodeURIComponent(system)}/instances/${envId}`)
   return data.bindings
 }
 
@@ -133,8 +132,8 @@ export async function putBindingsInstance(
   system: string, envId: number, bindings: CarryValues, target?: ScopeTarget,
 ): Promise<CarryValues> {
   const { data } = await http.put<{ bindings: CarryValues }>(
-    `/carry/bindings/${encodeURIComponent(system)}/instances/${envId}`,
-    { bindings }, bindingParams(target))
+    `${await carryBase(target)}/bindings/${encodeURIComponent(system)}/instances/${envId}`,
+    { bindings })
   return data.bindings
 }
 
@@ -162,9 +161,11 @@ export interface ServiceFields {
   degraded: boolean
 }
 
-export async function getServiceFields(service: string): Promise<ServiceFields> {
+export async function getServiceFields(
+  service: string, target?: ScopeTarget,
+): Promise<ServiceFields> {
   const { data } = await http.get<ServiceFields>(
-    `/carry/bindings/${encodeURIComponent(service)}/fields`)
+    `${await carryBase(target)}/bindings/${encodeURIComponent(service)}/fields`)
   return data
 }
 
@@ -190,10 +191,10 @@ export interface DriftReport {
   scopeId?: number | null
 }
 
-/** S7.6 按层拉漂移:target 缺省 = 公共项目层(Admin+);project 层 =
- * 项目管理员;user 层 = 本人(分权与 carry 写面同口径)。 */
+/** S7.6 按层拉漂移(路径寻址):target 缺省 = 公共项目层(Admin+ 写门);
+ *  project 层 = 项目管理员(读门同写面 —— 漂移是维护视图)。 */
 export async function getDrift(target?: ScopeTarget): Promise<DriftReport> {
   const { data } = await http.get<DriftReport>(
-    '/carry/drift', target ? scopeParams(target) : undefined)
+    `${await carryBase(target)}/drift`)
   return data
 }

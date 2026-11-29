@@ -36,12 +36,14 @@
           <td>
             <div class="ig-name">
               <RouterLink
-                :to="`/integrations/${t.id}`" class="ig-name-link"
+                :to="`/integrations/${t.id}?projectId=${t.projectId ?? ''}`" class="ig-name-link"
                 :data-testid="`ig-name-${t.id}`"
                 :title="`查看「${t.name}」详情`"
               >{{ t.name }}</RouterLink>
               <span v-if="t.mine" class="ig-chip mine">我的</span>
               <span v-else class="ig-chip" :data-testid="`ig-vis-${t.id}`">{{ visibilityChip(t) }}</span>
+              <!-- 切片 12 显式归属(聚合入口冻结设计 §10):行归属项目名 -->
+              <span v-if="ownerLabel(t)" class="ig-chip" :data-testid="`ig-owner-${t.id}`">{{ ownerLabel(t) }}</span>
             </div>
             <!-- §8:任务常驻显示所属令牌(解绑入口在操作列的管理菜单里) -->
             <div
@@ -213,14 +215,16 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import UnbindTokenDialog from '@/components/integration/UnbindTokenDialog.vue'
 import {
-  listIntegrationTasks, createIntegrationTask, deleteIntegrationTask,
+  listIntegrationTasks, createIntegrationTask, createProjectIntegrationTask,
+  deleteIntegrationTask,
   runIntegrationTask, integrationErr, fetchScenarioPreview,
   unsubscribeIntegrationTask, pauseMySubscription, resumeMySubscription,
   RUN_BADGE_TEXT, CHECK_TEXT, runAbnormalOf, PAUSED_REASON_TEXT,
   type IntegrationTaskItem, type ScenarioPreview,
 } from '@/api/integration'
 import SubscriptionDialog from '@/components/integration/SubscriptionDialog.vue'
-import { listScenarioOptions, listRunSchemes } from '@/api/scenario-composer'
+import { getScenario, listScenarioOptions, listRunSchemes } from '@/api/scenario-composer'
+import { getPublicProjectId, listProjects, type ProjectOut } from '@/api/projects'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
 
@@ -394,10 +398,28 @@ function canPauseRow(t: IntegrationTaskItem): boolean {
 }
 
 /** 非本人模板的可见性标签(authz C1:平台放宽口径已退役,
- * 2026-11-06),不能再一律标「公共」;admin 看他人私有个人模板标「私有」。 */
+ *  2026-11-06),不能再一律标「公共」;admin 看他人私有个人模板标「私有」。 */
 function visibilityChip(t: IntegrationTaskItem): string {
   if (t.visibility === 'public') return '公共'
   return '私有'
+}
+
+// ── 显式归属(切片 12,聚合入口冻结设计 §10):行 → 归属项目名 ────
+const projectIndex = ref<Map<number, ProjectOut>>(new Map())
+onMounted(() => {
+  listProjects().then((rows) => {
+    projectIndex.value = new Map(rows.map((p) => [p.id, p]))
+  }).catch(() => { /* 归属名是装饰面:失败不阻塞列表 */ })
+})
+/** 行归属标签:公共项目 → 「平台公共」;我所在项目 → 项目名;
+ *  我的默认私有空间 → 「私有空间」;其余(无归属存量行)→ null。 */
+function ownerLabel(t: IntegrationTaskItem): string | null {
+  const pid = t.projectId
+  if (pid == null) return null
+  const p = projectIndex.value.get(pid)
+  if (p?.kind === 'public') return '平台公共'
+  if (p?.kind === 'private' && p.isDefault) return '私有空间'
+  return p?.name ?? null
 }
 
 // ── 新建 ───────────────────────────────────────────────────────
@@ -467,14 +489,39 @@ async function save(): Promise<void> {
   }
   creating.value = true
   try {
-    await createIntegrationTask({
+    // 切片 12(D6):归属 = 场景所属项目,创建走项目路径;个人区场景
+    // 私有模板走全局缺省归属面,公共模板走公共项目路径。
+    const body = {
       name: form.name.trim(),
       scenarioId: form.scenarioId,
       schemeId: form.schemeId || null,
       triggerCron: form.triggerCron.trim(),
       resultPolicy: form.resultPolicy,
-      visibility: form.visibility,
-    })
+      targetSystem: '',
+    }
+    const scen = await getScenario(form.scenarioId)
+    const scenPid = (scen as { projectId?: number | null }).projectId ?? null
+    if (scenPid != null) {
+      const proj = projectIndex.value.get(scenPid)
+        ?? await listProjects().then((rows) => {
+          projectIndex.value = new Map(rows.map((p) => [p.id, p]))
+          return projectIndex.value.get(scenPid)
+        })
+      if (proj?.kind === 'public') {
+        await createProjectIntegrationTask(scenPid, { ...body, visibility: 'public' })
+      } else {
+        if (form.visibility === 'public') {
+          formErr.value = '普通项目内的场景只能创建私有模板(公共模板须场景在公共项目)'
+          return
+        }
+        await createProjectIntegrationTask(scenPid, { ...body, visibility: 'private' })
+      }
+    } else if (form.visibility === 'public') {
+      const pubId = await getPublicProjectId()
+      await createProjectIntegrationTask(pubId, { ...body, visibility: 'public' })
+    } else {
+      await createIntegrationTask(body)
+    }
     toast.success('功能已创建 — 到工作台「添加卡片」把它加到板面')
     createOpen.value = false
     form.name = ''
@@ -489,10 +536,19 @@ async function save(): Promise<void> {
 const unbindTask = ref<IntegrationTaskItem | null>(null)
 
 onMounted(() => {
-  // ?task= 旧深链(令牌详情「打开」等历史入口)→ 集成详情页
+  // ?task= 旧深链(令牌详情「打开」等历史入口)→ 集成详情页(切片 12:
+  // 详情走项目路径,归属项目 id 从聚合列表行解析后携带)
   const qTask = Number(route.query.task || 0)
   if (qTask > 0) {
-    void router.replace(`/integrations/${qTask}`)
+    void (async () => {
+      await load()
+      const hit = tasks.value.find((t) => t.id === qTask)
+      if (hit?.projectId != null) {
+        await router.replace(`/integrations/${qTask}?projectId=${hit.projectId}`)
+        return
+      }
+      await router.replace('/integrations')
+    })()
     return
   }
   void load()

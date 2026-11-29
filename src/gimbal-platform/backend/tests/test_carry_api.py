@@ -1,6 +1,11 @@
-"""carry API 面(spec §3.2)— 读写权限分治 + 字段面聚合。"""
+"""carry API 面(spec §3.2)— 读写权限分治 + 字段面聚合。
+
+UPC M4 切片 12(D6):全局 carry 层寻址退役 —— 公共层 = 公共项目
+路径(本项目的主角 carry_admin 为首注 super_admin,过 ops.write 门)。
+"""
 from __future__ import annotations
 
+from .helpers import http_public_project_id
 from .test_scenario_visibility_and_copy import _member
 
 
@@ -14,15 +19,17 @@ async def _admin(client):
 async def test_defaults_roundtrip_and_null_row(client):
     """计划切片 5:严格 union(裸值 422);显式 null = {"value": null}。"""
     admin = await _admin(client)
-    r = await client.put("/api/carry/defaults", headers=admin,
+    pub = await http_public_project_id(client, admin)
+    base = f"/api/projects/{pub}/carry"
+    r = await client.put(f"{base}/defaults", headers=admin,
                          json={"defaults": {"$.appCode": {"value": "TRACE-V2"},
                                             "$.remark": {"value": None}}})
     assert r.status_code == 201, r.text   # 计划切片 5:新建坐标 → 201
-    r = await client.put("/api/carry/defaults", headers=admin,
+    r = await client.put(f"{base}/defaults", headers=admin,
                          json={"defaults": {"$.appCode": {"value": "TRACE-V2"},
                                             "$.remark": {"value": None}}})
     assert r.status_code == 200, r.text   # 纯替换(无新坐标)→ 200
-    r = await client.get("/api/carry/defaults", headers=admin)
+    r = await client.get(f"{base}/defaults", headers=admin)
     assert r.json()["defaults"] == {"$.appCode": {"value": "TRACE-V2",
                                                   "removed": False},
                                     "$.remark": {"value": None,
@@ -30,19 +37,23 @@ async def test_defaults_roundtrip_and_null_row(client):
     # 严格 union:裸值/双成员/空条目全拒
     for bad in ({"$.x": "bare"}, {"$.x": {"value": 1, "removed": True}},
                 {"$.x": {}}, {"$.x": {"removed": False}}):
-        r = await client.put("/api/carry/defaults", headers=admin,
+        r = await client.put(f"{base}/defaults", headers=admin,
                              json={"defaults": bad})
         assert r.status_code == 422, (bad, r.text)
 
 
 async def test_bindings_put_get_per_service(client):
     admin = await _admin(client)
-    r = await client.put("/api/carry/bindings/fin-service", headers=admin,
+    pub = await http_public_project_id(client, admin)
+    r = await client.put(f"/api/projects/{pub}/carry/bindings/fin-service",
+                         headers=admin,
                          json={"bindings": {"$.remark": {"value": "压测-张三"}}})
     assert r.status_code == 201, r.text   # 新建坐标 → 201(计划切片 5)
-    r = await client.get("/api/carry/bindings/fin-service", headers=admin)
+    r = await client.get(f"/api/projects/{pub}/carry/bindings/fin-service",
+                         headers=admin)
     assert r.json()["bindings"] == {"$.remark": {"value": "压测-张三",
                                                  "removed": False}}
+    # 可见层并集读面(GET /carry/bindings)保留清单,不含层参数
     r = await client.get("/api/carry/bindings", headers=admin)
     assert r.json()["bindings"] == {"fin-service": {
         "$.remark": {"value": "压测-张三", "removed": False}}}
@@ -50,9 +61,11 @@ async def test_bindings_put_get_per_service(client):
 
 async def test_write_requires_admin(client):
     member = await _member(client, "carry_mem")
-    r = await client.put("/api/carry/defaults", headers=member,
+    pub = await http_public_project_id(client, member)
+    r = await client.put(f"/api/projects/{pub}/carry/defaults", headers=member,
                          json={"defaults": {}})
     assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "capability_forbidden"
 
 
 async def test_service_fields_aggregates_carry_face(client, plate):
@@ -69,8 +82,10 @@ async def test_service_fields_aggregates_carry_face(client, plate):
          "description": "备注"},
     ]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     assert r.json()["fields"] == [
         {"path": "$.remark", "type": "string", "description": "备注",
@@ -90,8 +105,10 @@ async def test_service_fields_alias_key_normalizes_to_base(client, plate):
          "description": "备注"},
     ]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service-测试/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service-测试/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     assert r.json()["fields"] == [
         {"path": "$.remark", "type": "string", "description": "备注",
@@ -128,14 +145,17 @@ async def test_service_fields_system_key_aggregates_member_services(
              "description": "机构号"}]}},
     }
     admin = await _admin(client)
+    pub = await http_public_project_id(client, admin)
     # 系统键 fin → 成员服务面并集($.orgNo 来自 fin-report)
-    r = await client.get("/api/carry/bindings/fin/fields", headers=admin)
+    r = await client.get(f"/api/projects/{pub}/carry/bindings/fin/fields",
+                         headers=admin)
     assert r.status_code == 200, r.text
     assert [f["path"] for f in r.json()["fields"]] == ["$.orgNo", "$.remark"]
     assert r.json()["degraded"] is False
     # 服务名键照旧单面(即使存在同名系统也只看自己)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     assert [f["path"] for f in r.json()["fields"]] == ["$.remark"]
 
@@ -149,8 +169,10 @@ async def test_service_fields_bare_key_returns_empty_face(client, plate):
     plate.fulls = {"fin.ep1": {"request": {"declarations": [
         {"path": "$.remark", "state": "carry", "type": "string"}]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/ghost-svc-x/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/ghost-svc-x/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     assert r.json() == {"fields": [], "degraded": False}
 
@@ -164,8 +186,10 @@ async def test_service_fields_catalog_down_degrades_to_raw_key(client, plate):
     plate.fulls = {"fin.ep1": {"request": {"declarations": [
         {"path": "$.remark", "state": "carry", "type": "string"}]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     assert [f["path"] for f in r.json()["fields"]] == ["$.remark"]
 
@@ -189,8 +213,10 @@ async def test_service_fields_degraded_when_single_full_fails(client, plate):
     # ep3:列表有但 fulls 缺席 → 404 → None(端点已下架)。
     plate.full_down = {"fin.ep2"}
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["degraded"] is True
@@ -219,8 +245,10 @@ async def test_service_fields_tolerates_missing_declarations(client, plate):
         "fin.account": {"responses": {"200": {"status": 200}}},
     }
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["degraded"] is False
@@ -235,8 +263,10 @@ async def test_service_fields_502_when_plate_list_down(client, plate):
     循环内单端点 /full 失败的降级跳过由聚合测试覆盖,此处只提升列表级。"""
     plate.down = True
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 502, r.text
     assert r.json()["detail"]["code"] == "plate_unavailable"
 
@@ -244,28 +274,35 @@ async def test_service_fields_502_when_plate_list_down(client, plate):
 async def test_put_defaults_missing_body_is_422(client):
     """缺 body → FastAPI 422(而非 body=None → AttributeError 500)。"""
     admin = await _admin(client)
-    r = await client.put("/api/carry/defaults", headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.put(f"/api/projects/{pub}/carry/defaults", headers=admin)
     assert r.status_code == 422, r.text
 
 
 async def test_put_bindings_missing_body_is_422(client):
     admin = await _admin(client)
-    r = await client.put("/api/carry/bindings/fin-service", headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.put(f"/api/projects/{pub}/carry/bindings/fin-service",
+                         headers=admin)
     assert r.status_code == 422, r.text
 
 
 async def test_bindings_isolated_across_services(client):
     """跨服务隔离(Task 5 评审裁定):写 B 不得扰动 A 的行。"""
     admin = await _admin(client)
-    r = await client.put("/api/carry/bindings/svc-a", headers=admin,
+    pub = await http_public_project_id(client, admin)
+    r = await client.put(f"/api/projects/{pub}/carry/bindings/svc-a",
+                         headers=admin,
                          json={"bindings": {"$.a1": {"value": "A1"},
                                             "$.shared": {"value": "from-a"}}})
     assert r.status_code == 201, r.text
-    r = await client.put("/api/carry/bindings/svc-b", headers=admin,
+    r = await client.put(f"/api/projects/{pub}/carry/bindings/svc-b",
+                         headers=admin,
                          json={"bindings": {"$.b1": {"value": "B1"}}})
     assert r.status_code == 201, r.text
 
-    r = await client.get("/api/carry/bindings/svc-a", headers=admin)
+    r = await client.get(f"/api/projects/{pub}/carry/bindings/svc-a",
+                         headers=admin)
     assert r.json()["bindings"] == {"$.a1": {"value": "A1", "removed": False},
                                     "$.shared": {"value": "from-a",
                                                  "removed": False}}
@@ -296,8 +333,10 @@ async def test_service_fields_container_absorbs_children(client, plate):
          ]},
     ]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/bindings/fin-service/fields",
-                         headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(
+        f"/api/projects/{pub}/carry/bindings/fin-service/fields",
+        headers=admin)
     assert r.status_code == 200, r.text
     def _eps():
         return [{"id": "fin.ep1", "name": "", "method": "", "path": ""}]

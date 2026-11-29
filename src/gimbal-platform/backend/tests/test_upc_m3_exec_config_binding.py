@@ -43,10 +43,38 @@ from tests.test_scenario_composer_plate_integration import (  # noqa: F401
 from .test_integration_consent_fixes import (
     FULLS,
     _inst,
-    _mk_normal_tid,
     _normal_pid,
     _user_id,
 )
+
+
+async def _mk_normal_tid(client, h, tid_sid: str, plate: dict, *,
+                         owner: str, member: str) -> int:
+    """普通项目模板布景 —— consent_fixes 版 `_mk_normal_tid` 的项目
+    路径等价(UPC M4 切片 12:场景与模板创建走项目路径;全局
+    POST body.projectId 已退役)。布景形状(锚点步/修订钉/发布)与其
+    保持一致。"""
+    from tests.helpers import make_draft, mk_normal_project
+
+    from .helpers import seed_service_runtime
+    from .inbound_fixtures import publish_scenario
+    from .test_integration_consent_fixes import ANCHORED_STEPS
+
+    await mk_normal_project(f"np-{tid_sid}",
+                            {owner: "admin", member: "member"})
+    await seed_service_runtime("jira-svc")
+    pid = await _normal_pid(f"np-{tid_sid}")
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h,
+                          json=make_draft(tid_sid, steps=ANCHORED_STEPS,
+                                          plate=plate, system=["jira"]))
+    assert r.status_code in (200, 201), r.text
+    await publish_scenario(tid_sid)
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h, json={
+        "name": "fixes", "scenarioId": tid_sid, "identityMode": "personal",
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
+    assert r.status_code in (200, 201), r.text
+    return r.json()["id"]
 
 
 async def _subscribe_with(client, h, tid: int, exec_config_id: int | None):
@@ -190,9 +218,10 @@ async def test_load_choice_default_use_gate(client, fresh_db):
     pid = await mk_normal_project("ec-gate", {
         "ec_gate_a": "admin", "ec_gate_b": "member"})
     ha = await register_and_login(client, "ec_gate_a", "pw123456")
-    row = (await client.post("/api/exec-configs", headers=ha, json={
-        "name": "dft", "scope": "project", "projectId": pid,
-        "isDefault": True})).json()
+    # 切片 12:项目默认行走项目路径(全局 POST = 个人面,不再收归属)
+    row = (await client.post(f"/api/projects/{pid}/exec-configs",
+                             headers=ha, json={
+        "name": "dft", "isDefault": True})).json()
     uid_b = await _user_id("ec_gate_b")
     uid_c = await _user_id("ec_gate_c")
     async with db_module.SessionLocal() as db:
@@ -307,12 +336,12 @@ async def test_default_drift_rebind_audit_delete_guard(
     uid2 = await _user_id("ec_d2")
     pid = await _normal_pid("np-sc-ecd")
 
-    # 项目默认 C1(u1 = 项目 admin 建项目行)
-    c1 = (await client.post("/api/exec-configs", headers=u1, json={
-        "name": "c1", "scope": "project", "projectId": pid,
-        "isDefault": True, "systems": [{"service": "jira-svc",
-                                        "bindings": {},
-                                        "carryOverrides": {"x": "1"}}]})).json()
+    # 项目默认 C1(u1 = 项目 admin 建项目行;切片 12 走项目路径)
+    c1 = (await client.post(f"/api/projects/{pid}/exec-configs",
+                            headers=u1, json={
+        "name": "c1", "isDefault": True,
+        "systems": [{"service": "jira-svc", "bindings": {},
+                     "carryOverrides": {"x": "1"}}]})).json()
 
     # 未显式绑定订阅:派发按项目默认解析,照常执行
     r, _p = await _subscribe_with(client, u2, tid, None)
@@ -325,14 +354,16 @@ async def test_default_drift_rebind_audit_delete_guard(
 
     # 只设默认不推进其他配置版本:切默认到 C2,C1 revision 不动,
     # 订阅因默认 C1→C2 改变投影而暂停(指纹组块失配)
-    c2 = (await client.post("/api/exec-configs", headers=u1, json={
-        "name": "c2", "scope": "project", "projectId": pid,
+    c2 = (await client.post(f"/api/projects/{pid}/exec-configs",
+                            headers=u1, json={
+        "name": "c2",
         "systems": [{"service": "jira-svc", "bindings": {},
                      "carryOverrides": {"x": "9"}}]})).json()
-    r = await client.post(f"/api/exec-configs/{c2['id']}/default",
-                          headers=u1)
+    r = await client.post(
+        f"/api/projects/{pid}/exec-configs/{c2['id']}/default", headers=u1)
     assert r.status_code == 200
-    r = await client.get(f"/api/exec-configs/{c1['id']}", headers=u1)
+    r = await client.get(f"/api/projects/{pid}/exec-configs/{c1['id']}",
+                         headers=u1)
     assert r.json()["revision"] == 0, "设默认不推进其他配置的版本"
     # 默认漂移的暂停在任务体解析段收口(指纹组块失配)
     await _manual_run(client, u2, tid, monkeypatch)
@@ -354,7 +385,8 @@ async def test_default_drift_rebind_audit_delete_guard(
         headers=u2, json={"confirmation": conf,
                           "expectedFingerprint": p["fingerprint"]})
     assert r.status_code == 200, r.text
-    r = await client.delete(f"/api/exec-configs/{c1['id']}", headers=u1)
+    r = await client.delete(f"/api/projects/{pid}/exec-configs/{c1['id']}",
+                            headers=u1)
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "exec_config_in_use"
 
@@ -366,7 +398,8 @@ async def test_default_drift_rebind_audit_delete_guard(
     # 退绑(重确认 execConfigId=None)后删除放行;未绑定行可删
     r, _p2 = await _subscribe_with(client, u2, tid, None)
     assert r.status_code == 200, r.text
-    r = await client.delete(f"/api/exec-configs/{c1['id']}", headers=u1)
+    r = await client.delete(f"/api/projects/{pid}/exec-configs/{c1['id']}",
+                            headers=u1)
     assert r.status_code == 204
     events = await _rebound_events(tid)
     assert any(e.get("from") == c1["id"] and e.get("to") is None
@@ -435,10 +468,11 @@ async def test_invalid_bindings_rejected(
     assert r.status_code == 404, r.text
     assert r.json()["detail"]["code"] == "exec_config_not_found"
 
-    # 他项目的项目行:同样拒(项目配置只认模板项目)
+    # 他项目的项目行:同样拒(项目配置只认模板项目;切片 12:
+    # 项目行走项目路径)
     pid2 = await mk_normal_project("ec-v2proj", {"ec_v1": "admin"})
-    far = (await client.post("/api/exec-configs", headers=u1, json={
-        "name": "far", "scope": "project", "projectId": pid2})).json()
+    far = (await client.post(f"/api/projects/{pid2}/exec-configs",
+                             headers=u1, json={"name": "far"})).json()
     r, _ = await _subscribe_with(client, u2, tid, far["id"])
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "exec_config_not_found"

@@ -106,12 +106,10 @@ export const useScenarioComposerStore = defineStore('scenario-composer', {
       this.registryRev++
     },
 
-    async saveScenario(
-      scenarioId: string | null, draft: ScenarioDraft, projectId?: number,
-    ) {
+    async saveScenario(scenarioId: string | null, draft: ScenarioDraft) {
       const saved = scenarioId
         ? await api.updateScenario(scenarioId, draft)
-        : await api.createScenario(draft, projectId)
+        : await api.createScenario(draft)
       this.invalidate()
       return saved
     },
@@ -158,9 +156,15 @@ export const useScenarioComposerStore = defineStore('scenario-composer', {
       return saved
     },
 
-    async copyScenario(scenarioId: string) {
-      // 深拷贝返回新场景(恒 private);详情数据由调用方接管
-      const saved = await api.copyScenario(scenarioId)
+    /** D5 项目作用域复制(切片 12:全局面「复制到我的」退役;路径项目
+     *  = 源归属,目标 = 默认私有空间 id 由调用方解析传入)。 */
+    async copyProjectScenario(
+      projectId: number, scenarioId: string, targetProjectId: number,
+      name?: string,
+    ) {
+      const saved = await api.copyProjectScenario(projectId, scenarioId, {
+        targetProjectId, ...(name ? { name } : {}),
+      })
       this.invalidate()
       return saved
     },

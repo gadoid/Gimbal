@@ -180,12 +180,13 @@ export interface SuiteLookupItem {
   ownerName: string
 }
 
-/** 浏览镜头(§5.1;S7.0 口径):private = 我名下且未加入任何项目。 */
+/** 跨项目聚合面(§5.1;S7.0 口径):private = 我的私有空间内容,
+ *  public = 公共库页,mine = 我创建的镜头。UPC M4 切片 12(D6):项目
+ *  镜头不再收 ``projectId`` —— 走 :func:`listProjectSuites`(路径 =
+ *  唯一归属,再带 422 指路)。 */
 export async function listSuites(params?: {
   scope?: 'private' | 'mine' | 'all'
   visibility?: 'public'
-  /** S1.8 项目镜头:按区过滤 */
-  projectId?: number
   /** 服务端搜索(name/description 子串,大小写不敏感) */
   q?: string
   /** 运行模式过滤(aggregate/chain/fanout/compose) */
@@ -197,14 +198,37 @@ export async function listSuites(params?: {
   return data
 }
 
+/** 项目镜头列表(切片 12):scope 被路径钉死为项目域;搜索/模式/分页
+ *  与全局列表同一实现。 */
+export async function listProjectSuites(
+  projectId: number, params?: {
+    q?: string
+    mode?: string
+    page?: number
+    page_size?: number
+  },
+): Promise<SuitePage> {
+  const { data } = await http.get<SuitePage>(
+    `/projects/${projectId}/suites`, { params })
+  return data
+}
+
 /** name 省略 = 创建草稿(服务端生成不重名草稿名,画布首次拖入口径)。
- *  projectId(S7.0 D6)= 在项目内新建 —— 门 = 项目成员,公共项目 422。 */
+ *  缺省归属 = 创建者默认私有空间(§4 契约规则)。 */
 export async function createSuite(body: {
   name?: string
   description?: string
-  projectId?: number
 }): Promise<SuiteSummary> {
   const { data } = await http.post<SuiteSummary>('/suites', body)
+  return data
+}
+
+/** 项目内新建(切片 12:归属 = 路径项目,三 kind 统一门)。 */
+export async function createProjectSuite(
+  projectId: number, body: { name?: string; description?: string } = {},
+): Promise<SuiteSummary> {
+  const { data } = await http.post<SuiteSummary>(
+    `/projects/${projectId}/suites`, body)
   return data
 }
 

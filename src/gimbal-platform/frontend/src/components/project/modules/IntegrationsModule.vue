@@ -37,7 +37,7 @@
       </tr></thead>
       <tbody>
         <tr v-for="t in shownTasks" :key="t.id" class="slib-row"
-            :data-testid="`prj-task-${t.id}`" @click="$router.push(`/integrations/${t.id}`)">
+            :data-testid="`prj-task-${t.id}`" @click="$router.push(`/integrations/${t.id}?projectId=${projectId}`)">
           <td>
             <div class="sl-name">{{ t.name }}</div>
             <div class="sl-sid mono">TASK-{{ t.id }}</div>
@@ -56,7 +56,7 @@
                     :data-testid="`prj-task-run-${t.id}`"
                     @click="runTaskNow(t)">{{ taskRunning === t.id ? '执行中…' : '▶ 执行' }}</button>
             <button type="button" class="act-btn" :data-testid="`prj-task-detail-${t.id}`"
-                    @click="$router.push(`/integrations/${t.id}`)">详情</button>
+                    @click="$router.push(`/integrations/${t.id}?projectId=${projectId}`)">详情</button>
           </td>
         </tr>
       </tbody>
@@ -78,7 +78,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { listIntegrationTasks, runIntegrationTask, type IntegrationTaskItem } from '@/api/integration'
+import { listProjectIntegrationTasks, runIntegrationTask, type IntegrationTaskItem } from '@/api/integration'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import type { ProjectContext } from '@/api/projects'
@@ -122,7 +122,7 @@ const shownTasks = computed(() => {
 
 async function loadTasks(): Promise<void> {
   if (projectId.value == null) return
-  const items = await listIntegrationTasks(projectId.value)
+  const items = await listProjectIntegrationTasks(projectId.value)
   tasks.value = items
   taskLoaded.value = true
 }

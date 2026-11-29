@@ -195,8 +195,9 @@ async def test_project_pool_account_is_visible(client: AsyncClient,
     pid = await _mk_project("ad-proj-pool", members={"ad_pj": "member"})
     await _seed_account(None, account_username="u1", env=env,
                         project_id=pid)
+    # 切片 12(D6):项目内创建走项目路径
     r = await client.post(
-        f"/api/scenarios?projectId={pid}", headers=h,
+        f"/api/projects/{pid}/scenarios", headers=h,
         json=_draft("sc-ad-pj", "pay-pj", [_cfg("pay-pj", env=env)]))
     assert r.status_code in (200, 201), r.text
     assert r.json().get("newAuths") == ["pay-pj"]

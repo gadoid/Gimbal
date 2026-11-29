@@ -312,6 +312,7 @@ import { seedScenarioName } from '@/composables/useScenarioName'
 import { confirmAction, promptAction } from '@/utils/confirmAction'
 import { lintDraft } from '@/utils/draft-lint'
 import * as api from '@/api/scenario-composer'
+import { getDefaultPrivateSpaceId } from '@/api/projects'
 import { ApiError } from '@/api/http'
 import type {
   DataSetSelection, SchemeV2, SaveScenarioResult,
@@ -1030,9 +1031,19 @@ async function saveAs() {
       { inputValue: meta.value.name })
     if (input === null) return
     const name = input.trim()
+    // 切片 12 D5:复制走项目路径(源 = 场景归属项目,目标 = 我的默认
+    // 私有空间);重名 409(name_taken)按**目标项目域**给 suggestion。
+    const srcPid = (scenario.value as { projectId?: number | null } | null)
+      ?.projectId
+    if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
+    const me = authStore.currentUser?.id
+    if (me == null) throw new Error('未登录')
+    const targetProjectId = await getDefaultPrivateSpaceId(me)
     let saved: Scenario
     try {
-      saved = await api.copyScenario(id, name || undefined)
+      saved = await api.copyProjectScenario(srcPid, id, {
+        targetProjectId, ...(name ? { name } : {}),
+      })
     } catch (e) {
       if (e instanceof ApiError && e.status === 409
           && e.hasCode('name_taken')
@@ -1042,7 +1053,9 @@ async function saveAs() {
           `已有同名场景。使用「${suggestion}」创建副本?`,
           '重名确认', { type: 'info', confirmButtonText: '使用后缀名' })
         if (!ok) return false
-        saved = await api.copyScenario(id, suggestion)
+        saved = await api.copyProjectScenario(srcPid, id, {
+          targetProjectId, name: suggestion,
+        })
       } else {
         throw e
       }
@@ -1136,9 +1149,13 @@ async function saveDraft(advance = false, manual = true, silent = false): Promis
       result = await store.saveScenario(scenario.value.meta.scenarioId, draft)
     } else {
       // create:撞 id 时后端返 409 (scenario_id_exists),重生成 id 重试(最多 2 次)。
+      // 切片 12:?projectId= 深链 → 项目路径创建(归属 = 路径项目);
+      // 无深链 = 缺省归属面(创建者默认私有空间)。
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          result = await store.saveScenario(null, draft, createProjectId.value)
+          result = createProjectId.value != null
+            ? await api.createProjectScenario(createProjectId.value, draft)
+            : await store.saveScenario(null, draft)
           break
         } catch (e: any) {
           // 收窄到撞号本身(评审 P3-2):/|409/ 会把手配落池的
@@ -1247,9 +1264,16 @@ async function onDuplicate() {
   )
   if (!ok) return // 用户取消或 ESC 关闭
   try {
-    // 复制统一走服务端 copyScenario(生成唯一新 id),
-    // 不再本地拼 `${id}-copy`(重复复制会撞号)。
-    const saved = await store.copyScenario(scenario.value.meta.scenarioId)
+    // 复制统一走服务端(切片 12 D5:项目路径复制,目标 = 我的默认私有
+    // 空间;生成唯一新 id,不再本地拼 `${id}-copy`)。
+    const srcPid = (scenario.value as { projectId?: number | null } | null)
+      ?.projectId
+    if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
+    const me = authStore.currentUser?.id
+    if (me == null) throw new Error('未登录')
+    const target = await getDefaultPrivateSpaceId(me)
+    const saved = await store.copyProjectScenario(
+      srcPid, scenario.value.meta.scenarioId, target)
     toast.success('已复制')
     router.push(composerUrl(saved.meta.scenarioId))
   } catch (e) {

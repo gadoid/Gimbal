@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -294,17 +294,32 @@ class TaskPatch(BaseModel):
 
 
 @router.get("/tasks")
-async def list_tasks(
-    principal: PrincipalIn, db: DbSession,
-    project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
-) -> dict:
-    """可见模板:我的私有 + 公共项目(全员)+ 我所在项目(S7.0 三区,
-    ``_visible`` 同口径;Admin+ 管理视图全见);软删的不出;``?projectId=``
-    = 项目详情「集成任务」页签。令牌(§2.2):只回本令牌注册的模板。
+async def list_tasks(principal: PrincipalIn, db: DbSession,
+                     request: Request) -> dict:
+    """可见模板(跨项目聚合保留面):我的私有 + 公共项目(全员)+
+    我所在项目(S7.0 三区,``_visible`` 同口径;Admin+ 管理视图全见);
+    软删的不出。令牌(§2.2):只回本令牌注册的模板。项目镜头(切片 12
+    退役 ``?projectId=``)走项目路径 ``GET /projects/{id}/integration-tasks``;
+    再带 ``projectId`` 一律 422 指路(不静默忽略)。
 
     P3.2(已知欠账,暂记不修):每行算 authAliases / missingCredentials
     要单独装载场景 + 方案并查凭证池(N+1);当前数据量小可接受,
     行数上去后按「场景/方案批量取 + 凭证池一次查」批量化。"""
+    if request.query_params.get("projectId") is not None:
+        raise HTTPException(
+            422, detail={"code": "project_path_required",
+                         "message": "项目镜头走项目路径 GET "
+                                    "/projects/{id}/integration-tasks"
+                                    "(projectId 查询参数已退役)"})
+    return await _list_tasks_core(principal=principal, db=db,
+                                  project_id=None)
+
+
+async def _list_tasks_core(
+    principal: PrincipalIn, db: DbSession, *, project_id: int | None,
+) -> dict:
+    """列表核心(全局聚合面 + 项目薄路由共用同一实现;``project_id``
+    = 项目镜头,由项目路由显式传入)。"""
     user = principal.user
     q = select(IntegrationTask).where(
         IntegrationTask.removed_at.is_(None),
@@ -328,6 +343,29 @@ async def list_tasks(
 @router.post("/tasks", status_code=201)
 async def create_task(body: TaskIn, principal: PrincipalIn,
                       db: DbSession) -> dict:
+    """新建集成模板(UPC M4 切片 12 收敛后的保留面):
+
+    - **个人区缺省归属面**:交互主体 + 私有模板 + 场景在本人默认私有
+      空间(§11.5 同区闸不变);
+    - **项目令牌注册面**(§2.2 M5):令牌主体 ``body.projectId`` 钉死
+      本项目,zone 锁不泄露。
+
+    交互主体的 ``body.projectId`` 与 ``visibility=public`` 翻转随项目
+    路径退役 —— 一律 422 指路 ``POST /projects/{id}/integration-tasks``
+    (公共模板走公共项目路径,`_create_task_core` 同一实现)。"""
+    if not principal.is_token and (body.projectId is not None
+                                   or body.visibility == "public"):
+        raise _bad(
+            "integration_task_project_path_required",
+            "项目内/公共集成模板走项目路径创建:"
+            "POST /projects/{id}/integration-tasks", 422)
+    return await _create_task_core(body=body, principal=principal, db=db)
+
+
+async def _create_task_core(body: TaskIn, principal: PrincipalIn,
+                            db: DbSession) -> dict:
+    """创建核心(全局保留面 + 项目薄路由共用同一实现;公共路径 =
+    平台模板创建面由项目路由前置钉 visibility)。"""
     user = principal.user
     if body.callbackPath is not None \
             and not at_svc.valid_callback_path(body.callbackPath):
@@ -608,8 +646,10 @@ async def _require_token_scope(
                      for m in missing])
 
 
-@router.get("/tasks/{task_id}")
 async def get_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
+    """模板详情核心(UPC M4 切片 12:全局 ``GET /integration/tasks/{id}``
+    路由退役 —— 详情走项目路径 ``GET /projects/{id}/integration-tasks/
+    {id}``;本函数保留为项目薄路由的实现)。"""
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None or not (

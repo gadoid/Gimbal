@@ -137,8 +137,9 @@ async def test_facets_scope_mine(client, owner):
 
 
 async def test_facets_project_scope(client, owner):
-    """projectId facets(A 级批次 2026-11-18):行集收敛到项目快照列,
-    取代 scope/visibility 分桶;读门与项目详情同口径(非成员 404)。"""
+    """项目 facets(A 级批次 2026-11-18;切片 12 迁项目路径):行集收敛
+    到项目快照列,取代 scope/visibility 分桶;读门与项目详情同口径
+    (非成员 404);全局面带 projectId → 422 指路。"""
     from sqlalchemy import select, update
 
     from app.core import db as db_module
@@ -175,8 +176,13 @@ async def test_facets_project_scope(client, owner):
             .values(project_id=pid))
         await s.commit()
 
+    # 切片 12(D6):项目镜头走项目路径(全局 ?projectId= → 422 指路)
     r = await client.get("/api/scenarios/facets",
                          params={"projectId": pid}, headers=owner)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "project_path_required"
+    r = await client.get(f"/api/projects/{pid}/scenarios/facets",
+                         headers=owner)
     assert r.status_code == 200, r.text
     f = r.json()
     mods = {x["value"]: x["count"] for x in f["modules"]}
@@ -184,15 +190,14 @@ async def test_facets_project_scope(client, owner):
     syss = {x["value"]: x["count"] for x in f["systems"]}
     assert syss == {"order-svc": 1, "acct-svc": 1}
 
-    # q 叠加在项目口径上
-    r = await client.get("/api/scenarios/facets",
-                         params={"projectId": pid, "q": "订单"},
-                         headers=owner)
+    # q 叠加在项目口径上(项目面保留 q 下推)
+    r = await client.get(f"/api/projects/{pid}/scenarios/facets",
+                         params={"q": "订单"}, headers=owner)
     mods_q = {x["value"]: x["count"] for x in r.json()["modules"]}
     assert mods_q == {"trade": 1}
 
     # 非成员 404
     outsider = await register_and_login(client, "m3outsider", "m3-pass-123")
-    r = await client.get("/api/scenarios/facets",
-                         params={"projectId": pid}, headers=outsider)
+    r = await client.get(f"/api/projects/{pid}/scenarios/facets",
+                         headers=outsider)
     assert r.status_code == 404, r.text

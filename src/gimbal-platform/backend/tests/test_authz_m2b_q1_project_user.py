@@ -14,7 +14,10 @@ from __future__ import annotations
 from tests.helpers import make_draft, register_and_login, role_headers
 
 from .test_authz_s8_project_credentials import (
-    _STEP, _mk_project, _mk_project_credential, _mk_project_tpl,
+    _STEP,
+    _mk_project,
+    _mk_project_credential,
+    _mk_project_tpl,
     _seed_project_scenario,
 )
 from .test_run_m1_capabilities import _patch_launch_capture, _run_payload
@@ -32,18 +35,22 @@ class TestProjectUserReadOnly:
         assert (await client.get("/api/scenarios/sc-q1", headers=h_u)
                 ).status_code == 200
         # 新建场景 / suite / 集成模板:403 project_role_readonly
-        r = await client.post(f"/api/scenarios?projectId={pid}", headers=h_u,
+        # (切片 12(D6):项目内新建走项目路径;全局 ?projectId= /
+        # body.projectId 已 422 指路,只读闸断言对项目路径重表达)
+        r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_u,
                               json=make_draft("sc-q1-new", steps=[_STEP]))
         assert r.status_code == 403, r.text
         assert r.json()["detail"]["code"] == "project_role_readonly"
-        r = await client.post("/api/suites", headers=h_u, json={
-            "name": "q1-suite", "projectId": pid})
+        r = await client.post(f"/api/projects/{pid}/suites", headers=h_u,
+                              json={"name": "q1-suite"})
         assert r.status_code == 403, r.text
-        r = await client.post("/api/integration/tasks", headers=h_u, json={
+        assert r.json()["detail"]["code"] == "project_role_readonly"
+        r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                              headers=h_u, json={
             "name": "q1-tpl", "scenarioId": "sc-q1",
-            "identityMode": "personal", "triggerCron": "0 3 * * *",
-            "projectId": pid})
+            "identityMode": "personal", "triggerCron": "0 3 * * *"})
         assert r.status_code == 403, r.text
+        assert r.json()["detail"]["code"] == "project_role_readonly"
         # 改 / 删项目场景:403
         r = await client.put("/api/scenarios/sc-q1", headers=h_u,
                              json=make_draft("sc-q1", steps=[_STEP]))
@@ -58,9 +65,18 @@ class TestProjectUserReadOnly:
                                                  "sourceId": "sc-q1-priv"})
         assert r.status_code == 403, r.text
         assert r.json()["detail"]["code"] == "project_role_readonly"
-        # 复制到私有区:允许(M1)
-        r = await client.post("/api/scenarios/sc-q1/copy", headers=h_u,
-                              json={"newScenarioId": "sc-q1-mine"})
+        # 复制到私有区:允许(M1)(切片 12:复制走项目路径,目标 =
+        # 本人默认私有空间显式指定)
+        from app.core import db as db_module
+
+        from tests.helpers import default_space_id
+
+        from .test_authz_s8_project_credentials import _uid
+        async with db_module.SessionLocal() as db:
+            space_id = await default_space_id(db, await _uid("q1_u"))
+        r = await client.post(f"/api/projects/{pid}/scenarios/sc-q1/copy",
+                              headers=h_u,
+                              json={"targetProjectId": space_id})
         assert r.status_code == 201, r.text
         # 成员照旧能写
         r = await client.put("/api/scenarios/sc-q1", headers=h_m,

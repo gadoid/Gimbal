@@ -49,10 +49,8 @@ export interface ExecConfigCreateInput {
   tags?: string[]
   systems?: SystemSubConfig[]
   isDefault?: boolean
-  /** ⑧ 组级批次:project scope(项目变体;与 projectId 成对)。
-   *  读=项目成员,写=项目管理员;v1 链路只消费 carry 覆盖 */
-  scope?: 'user' | 'project'
-  projectId?: number
+  // UPC M4 切片 12(D6):scope/projectId 请求体字段退役 —— 个人面 =
+  // POST /exec-configs;项目变体走 createProjectExecConfig(路径唯一归属)
 }
 
 export interface ExecConfigUpdateInput {
@@ -67,14 +65,11 @@ export interface ExecConfigUpdateInput {
   systems?: SystemSubConfig[]
 }
 
-/** 配置列表(默认在前);重名 409(exec_config_name_exists)。
- *  缺省 = 本人配置;projectId 给定 = 该项目的项目变体(读=成员) */
-export function listExecConfigs(
-  projectId?: number,
-): Promise<ExecConfigRow[]> {
-  return http.get<ExecConfigRow[]>('/exec-configs', {
-    params: projectId != null ? { projectId } : {},
-  }).then(({ data }) => data)
+/** 配置列表(默认在前;重名 409 exec_config_name_exists)= 本人个人
+ *  配置(跨项目聚合保留清单里的「个人面」)。项目变体走
+ *  listProjectExecConfigs(切片 12:?projectId= 退役,再带 422 指路)。 */
+export function listExecConfigs(): Promise<ExecConfigRow[]> {
+  return http.get<ExecConfigRow[]>('/exec-configs').then(({ data }) => data)
 }
 
 export function createExecConfig(

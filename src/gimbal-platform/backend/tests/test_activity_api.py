@@ -6,13 +6,13 @@ F3 起 scenario 面走 activity_events(写入点:edit/rename/save_as;
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from tests.helpers import make_draft, register_and_login
 
 from .execution_seed import mk_execution
 
-UTC = timezone.utc
+UTC = UTC
 
 
 async def _mk_exec(s, *, sid, owner_id, status_="done", finished=None, started=None):
@@ -193,9 +193,21 @@ async def test_activity_write_points_and_coalesce(client):
     assert (await client.put(
         "/api/scenarios/sc-f3", headers=h, json=make_draft("sc-f3", name="Renamed"))
     ).status_code == 200
-    # 复制 → save_as(属新副本资源)
+    # 复制 → save_as(属新副本资源;切片 12(D5):复制走项目路径 ——
+    # 场景在本人默认私有空间,srcPid = target = 该空间)
+    from app.core import db as _db_module
+    from app.models.user import User
+    from sqlalchemy import select as _sel
+
+    from tests.helpers import default_space_id
+
+    async with _db_module.SessionLocal() as s:
+        uid = (await s.execute(_sel(User.id).where(
+            User.username == "f3w"))).scalar_one()
+        space = await default_space_id(s, uid)
     assert (await client.post(
-        "/api/scenarios/sc-f3/copy", headers=h)
+        f"/api/projects/{space}/scenarios/sc-f3/copy", headers=h,
+        json={"targetProjectId": space})
     ).status_code == 201
 
     from app.core import db as db_module

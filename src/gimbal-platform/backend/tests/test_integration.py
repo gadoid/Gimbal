@@ -172,7 +172,13 @@ class TestIntegrationRouter:
         _sid = await _mk_scenario(client, h, "sc-ig-ok", STEPS_GET,
                                   publish=True)
         # identityMode 是兼容字段(列已删,0039):显式传 personal 照常建
-        r = await client.post("/api/integration/tasks", headers=h,
+        # 切片 12(D6):公共模板走公共项目路径(全局 visibility=public
+        # 已 422 指路)
+        from tests.helpers import http_public_project_id
+
+        ppid = await http_public_project_id(client, h)
+        r = await client.post(f"/api/projects/{ppid}/integration-tasks",
+                              headers=h,
                               json=_task_body(_sid, visibility="public",
                                               identityMode="personal"))
         assert r.status_code == 201, r.text
@@ -185,9 +191,14 @@ class TestIntegrationRouter:
         h = await register_and_login(client, "ig_del", "ig_delpass123")
         _sid = await _mk_scenario(client, h, "sc-ig-del", STEPS_GET,
                                   publish=True)
-        r = await client.post("/api/integration/tasks", headers=h,
+        from tests.helpers import http_public_project_id
+
+        ppid = await http_public_project_id(client, h)
+        r = await client.post(f"/api/projects/{ppid}/integration-tasks",
+                              headers=h,
                               json=_task_body(_sid, visibility="public",
                                               identityMode="personal"))
+        assert r.status_code == 201, r.text
         tid = r.json()["id"]
         # 其他人可见公共模板
         h2 = await register_and_login(client, "ig_del2", "ig_del2pass123")
@@ -410,13 +421,15 @@ async def test_personal_mode_lifecycle(client):
         "call": {"protocol": "http", "service": "svc",
                  "method": "POST", "path": "/push", "headers": {}},
         "request": {"kind": "request", "body": {}}, "strategy": []}])
-    r = await client.post("/api/scenarios", headers=u1, json=draft,
-                          params={"projectId": pid})
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= 与
+    # body.projectId 全局面已退役 422 指路)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=u1,
+                          json=draft)
     assert r.status_code in (200, 201), r.text
-    r = await client.post("/api/integration/tasks", headers=u1, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=u1, json={
         "name": "p1", "scenarioId": "sc-p1", "identityMode": "personal",
-        "projectId": pid, "triggerCron": "*/5 * * * *",
-        "resultPolicy": "latest"})
+        "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})
     assert r.status_code == 201, r.text
     tid = r.json()["id"]
 

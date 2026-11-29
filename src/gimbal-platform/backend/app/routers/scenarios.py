@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter
-from fastapi import Depends, HTTPException, Query, Response, status
+from fastapi import Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,7 +35,6 @@ from ..schemas.scenario_composer import (
     PreviewPlateIn,
     PreviewPlateResponse,
     Scenario,
-    ScenarioCopyIn,
     ScenarioDraft,
     ScenarioListOut,
     ScenarioOptionsItem,
@@ -428,12 +427,36 @@ async def _service_scope_gate(db: DbSession, definition: dict) -> None:
 @router.post("", response_model=Scenario, status_code=status.HTTP_201_CREATED)
 async def create_scenario(
     user: CurrentUser, db: DbSession, body: ScenarioDraft,
-    response: Response,
-    project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
+    response: Response, request: Request,
 ) -> Scenario:
-    """新建场景(UPC M2 写入点收敛,``project_access.resolve_content_target``):
-    ``?projectId=`` = 在该项目内新建(三 kind 统一门,§21);缺省 =
-    创建者的**默认私有空间**(契约规则,非猜测 —— §4 每用户恰一个)。"""
+    """新建场景(缺省归属面):落创建者的**默认私有空间**(契约规则,
+    非猜测 —— §4 每用户恰一个)。项目内新建走项目路径
+    ``POST /projects/{id}/scenarios``(切片 12:旧 ``?projectId=``
+    查询参数退役,再带 422 指路 —— 不静默忽略)。"""
+    _reject_retired_project_param(request)
+    return await _create_scenario_core(user=user, db=db, body=body,
+                                       response=response)
+
+
+def _reject_retired_project_param(request: Request) -> None:
+    """切片 12:全局面 ``?projectId=`` 退役 —— 带参一律 422 指路项目
+    路径(FastAPI 对未声明查询参数默认静默忽略;缺省归属面静默忽略
+    会把「项目内新建」悄悄落进私有空间,D6 不留这种并行期陷阱)。"""
+    if request.query_params.get("projectId") is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "project_path_required",
+                    "message": "项目镜头/项目内创建走项目路径 "
+                               "/projects/{id}/...(projectId 查询参数"
+                               "已退役)"})
+
+
+async def _create_scenario_core(
+    user: CurrentUser, db: DbSession, body: ScenarioDraft,
+    response: Response, project_id: int | None = None,
+) -> Scenario:
+    """创建核心(全局缺省归属面 + 项目薄路由共用同一实现;
+    ``project_id`` = 路径项目,由项目路由显式传入)。"""
     owner = user.display_name or user.username
     from ..services.project_access import resolve_content_target
     from ..services.zone import ProjectCreateDenied
@@ -607,24 +630,37 @@ async def scenario_signals(
 async def scenario_facets(
     user: CurrentUser,
     db: DbSession,
+    request: Request,
     q: str | None = None,
     visibility: str | None = None,
     scope: Literal["mine", "all"] = "all",
-    # 项目详情场景页签 FilterPopover 的项目口径
-    project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
 ) -> dict:
     """五维 facets:modules/systems/tags/authors/priorities 可选值+计数。
 
     替代前端「全量拉回 FilterPopover unique」的 M1 过渡形态。PG 走
     GROUP BY + jsonb unnest;SQLite Python 兜底(方言分派同 list)。
     scope 与 list 同口径(§5.1):mine 只统计自己创建的;visibility=public
-    时 scope 不叠加。
+    时 scope 不叠加。项目口径走项目路径
+    ``GET /projects/{id}/scenarios/facets``(切片 12:旧 ``?projectId=``
+    查询参数退役,再带 422 指路)。
+    """
+    _reject_retired_project_param(request)
+    return await _scenario_facets_core(user=user, db=db, q=q,
+                                       visibility=visibility, scope=scope)
 
-    ``projectId``:行集收敛到项目快照列(取代 scope/visibility 分桶);
-    读门与 GET /projects/{id} **同源谓词**(``can_view_project``:成员 ∨
-    公共 ∨ 私有属主;评审 P2-13:修前残留「Admin+ 旁路」—— 平台管理员
-    凭 ops.write 可读他人私有空间的 facets,与项目详情 404 分裂)。
-    facets 是 list 的派生面,门不得松于 list。
+
+async def _scenario_facets_core(
+    user: CurrentUser,
+    db: DbSession,
+    q: str | None,
+    visibility: str | None,
+    scope: Literal["mine", "all"],
+    project_id: int | None = None,
+) -> dict:
+    """facets 核心(全局 mine/all 桶 + 项目薄路由共用同一实现;
+    ``project_id`` = 项目口径,读门与 GET /projects/{id} **同源谓词**
+    (``can_view_project``:成员 ∨ 公共 ∨ 私有属主;评审 P2-13:修前
+    残留「Admin+ 旁路」已修)。facets 是 list 的派生面,门不得松于 list。
     """
     if project_id is not None:
         from ..models.project import Project
@@ -657,6 +693,7 @@ async def scenario_facets(
 async def list_scenarios(
     user: CurrentUser,
     db: DbSession,
+    request: Request,
     q: str | None = None,
     system: str | None = None,
     module: str | None = None,
@@ -665,9 +702,6 @@ async def list_scenarios(
     author: str | None = None,
     visibility: str | None = None,
     scope: Literal["mine", "all", "private"] = "all",
-    # 补 alias —— 前端/项目页签发的是 projectId,缺 alias
-    # 时该过滤被静默忽略(区切换器起就漏了)
-    project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
     # 按所属 Suite 筛选:suite_members
     # 反查成员 scenario_id 集下推;空集恒假(筛选语义,不 404)
     suite_id: Annotated[int | None, Query(alias="suiteId", ge=1)] = None,
@@ -686,8 +720,8 @@ async def list_scenarios(
     属主过滤直接在 store 已加载的行上做(此前为 readable_ids 再跑
     一趟全表投影,单请求双全表扫描)。
 
-    ``scope=private``(authz M2a S7.0)= 我名下且未加入任何项目(「我的
-    场景」口径);项目内容走 ``project_id``(公共项目同样按 id)。
+    ``scope=private``(authz M2a S7.0/UPC M2)= 我的私有空间内容
+    (「我的场景」口径,真实容器)。
 
     浏览镜头(《Suite成员层、引用分享与浏览镜头-设计方案》§5.1):
     ``scope=mine`` = 只看自己创建的(含已发布),对 admin 同样生效——
@@ -701,7 +735,43 @@ async def list_scenarios(
     ``updated_at DESC``(§4.1,不接受任意 sort)。分页在 Python 侧切片
     ——M1 的服务端查询仍全表加载 payload,SQL 端过滤/排序是 M3 的事。
     ``fields=options`` 返回轻量元数据形态(选择器/名称映射专用)。
+
+    项目镜头(切片 12 退役 ``?projectId=``)走项目路径
+    ``GET /projects/{id}/scenarios``(同一实现,路径钉死项目域);
+    再带 ``projectId`` 一律 422 指路。
     """
+    _reject_retired_project_param(request)
+    return await _list_scenarios_core(
+        user=user, db=db, q=q, system=system, module=module,
+        priority=priority, tag=tag, author=author, visibility=visibility,
+        scope=scope, suite_id=suite_id, updated_within=updated_within,
+        starred=starred, page=page, page_size=page_size, fields=fields,
+        project_id=None)
+
+
+async def _list_scenarios_core(
+    user: CurrentUser,
+    db: DbSession,
+    *,
+    q: str | None,
+    system: str | None,
+    module: str | None,
+    priority: str | None,
+    tag: str | None,
+    author: str | None,
+    visibility: str | None,
+    scope: Literal["mine", "all", "private"],
+    suite_id: int | None,
+    updated_within: Literal["24h", "7d", "30d"] | None,
+    starred: bool | None,
+    page: int,
+    page_size: int,
+    fields: Literal["options"] | None,
+    project_id: int | None,
+) -> ScenarioListOut | ScenarioOptionsOut:
+    """列表核心(全局跨项目聚合面 + 项目薄路由共用同一实现;
+    ``project_id`` = 项目镜头,由项目路由显式传入 —— 读门
+    ``can_view_project``,facets 是其派生面)。"""
     # ── M3 方言分派(PG迁移方案 §7 M3)───────────────────────────────
     # PG:过滤/排序/分页全 SQL(生成列承载 WHERE,债 3 消除);
     # SQLite:Python 兜底(本地量小,正确性优先)。
@@ -1104,46 +1174,6 @@ async def unpublish_scenario(
     await _require_visibility_actor(db, user, row, verb="unpublish")
     raise HTTPException(  # pragma: no cover — 闸必拒
         403, detail="not_owner")
-
-
-@router.post(
-    "/{scenario_id}/copy", response_model=Scenario, status_code=status.HTTP_201_CREATED
-)
-async def copy_scenario_to_me(
-    user: CurrentUser, db: DbSession, scenario_id: str,
-    payload: ScenarioCopyIn | None = None,
-) -> Scenario:
-    """深拷贝场景+用例+数据集;新属主 = 调用者,visibility=private。
-    需要读权限(public 或自己的场景才可复制)。
-
-    带 ``name``(另存为):与本人已有场景重名 →
-    409 ``name_taken``,detail 带 ``suggestion``(计数后缀名),前端
-    确认后带 suggestion 重发;重名判定走 resolve_name_conflict 唯一实现。
-    """
-    row = await _load_row(db, scenario_id)
-    await _require_reader_async(db, user, row)
-    name = (payload.name if payload is not None else None) or ""
-    name = name.strip() or None
-    if name is not None:
-        resolved, taken = await scenario_store.resolve_name_conflict(
-            db, user.id, name)
-        if taken:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "name_taken", "suggestion": resolved},
-            )
-    try:
-        return await scenario_store.copy_scenario(
-            db,
-            scenario_id,
-            new_owner=user.display_name or user.username,
-            new_owner_id=user.id,
-            new_name=name,
-        )
-    except KeyError as e:
-        raise key_error_404(e)
-    except ValueError as e:
-        raise value_error_http(e, {"scenario_id_exists": 409})
 
 
 # ── 5) GET /{id} ───────────────────────────────────────────────────

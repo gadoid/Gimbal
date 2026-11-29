@@ -11,8 +11,8 @@ import asyncio
 import pytest
 from httpx import AsyncClient
 
-from .helpers import register_and_login as _register_and_login
 from .helpers import make_draft as _draft
+from .helpers import register_and_login as _register_and_login
 from .test_scenario_composer_plate_integration import (
     PlateMock,
     plate_mock,  # noqa: F401  pytest fixture re-export
@@ -130,13 +130,28 @@ async def test_copy_deep_copies_scenario_datasets(client: AsyncClient) -> None:
     )
     await _seed_ds(client, bob)
 
-    # 私有场景不可被复制
+    # 私有场景不可被复制(切片 12:全局 POST /copy 路由已退役 ——
+    # 无所属项目可走的项目路径,同样 404 不泄露)
     r = await client.post("/api/scenarios/sc-test/copy", headers=carol)
     assert r.status_code == 404
 
     await client.post("/api/scenarios/sc-test/publish", headers=bob)
-    # S1.3:公共读面 = 副本;carol 复制的是副本
-    r = await client.post("/api/scenarios/sc-test-public/copy", headers=carol)
+    # S1.3:公共读面 = 副本;carol 复制的是副本 —— D5 项目路径复制,
+    # 目标 = carol 默认私有空间(复制到我的)
+    from app.core import db as db_module
+    from app.models.user import User
+    from sqlalchemy import select as sa_select
+
+    from tests.helpers import default_space_id, scenario_project_id
+
+    async with db_module.SessionLocal() as s:
+        carol_uid = (await s.execute(sa_select(User.id).where(
+            User.username == "carol"))).scalar_one()
+        target = await default_space_id(s, carol_uid)
+        src_pid = await scenario_project_id(s, "sc-test-public")
+    r = await client.post(
+        f"/api/projects/{src_pid}/scenarios/sc-test-public/copy",
+        headers=carol, json={"targetProjectId": target})
     assert r.status_code == 201, r.text
     body = r.json()
     new_sid = body["meta"]["scenarioId"]
@@ -179,10 +194,9 @@ async def test_delete_scenario_clears_stars(client: AsyncClient) -> None:
     assert r.status_code in (403, 404)
     r = await client.delete("/api/scenarios/sc-test-public", headers=bob)
     assert r.status_code == 204
-    from sqlalchemy import select as _select
-
     from app.core import db as _db
     from app.models.permission import UserStar
+    from sqlalchemy import select as _select
 
     async with _db.SessionLocal() as _s:
         orphan = (await _s.execute(
@@ -232,6 +246,7 @@ async def test_run_step_to_passes_halt_at(
     await _seed_ds(client, bob)
 
     from app.services.gimbal_launcher import LaunchResult  # B6③ 清漏:旧 gl 别名已删
+
     from tests import _fake_engine as fe  # B6③:假引擎缝(legacy 链退役)
 
     calls: list[dict] = []
@@ -265,32 +280,52 @@ async def test_run_step_to_passes_halt_at(
 # ── F2(2026-09-23 批次):另存为自定义名 + 重名软校验 ───────────────
 async def test_save_as_custom_name_and_conflict_409(client: AsyncClient) -> None:
     """另存为带 name:无重名直接生效;重名 409 + 计数后缀 suggestion;
-    缺省 body 沿用 (副本) 后缀(向后兼容)。"""
+    缺省 body 沿用 (副本) 后缀(向后兼容)。
+
+    切片 12(D5):复制走项目路径 —— 源在 bob 默认私有空间,
+    srcPid = target = 该空间(复制到我的);重名软校验 = 目标项目域。"""
+    from app.core import db as db_module
+    from app.models.user import User
+    from sqlalchemy import select as sa_select
+
+    from tests.helpers import default_space_id
+
     bob = await _member(client, "bob")
     await client.post("/api/scenarios", headers=bob, json=_draft())
 
+    async with db_module.SessionLocal() as s:
+        bob_uid = (await s.execute(sa_select(User.id).where(
+            User.username == "bob"))).scalar_one()
+        space = await default_space_id(s, bob_uid)
+    _copy = f"/api/projects/{space}/scenarios/sc-test/copy"
+
     r = await client.post(
-        "/api/scenarios/sc-test/copy", headers=bob, json={"name": "另存一号"})
+        _copy, headers=bob,
+        json={"name": "另存一号", "targetProjectId": space})
     assert r.status_code == 201, r.text
     assert r.json()["meta"]["name"] == "另存一号"
 
     r = await client.post(
-        "/api/scenarios/sc-test/copy", headers=bob, json={"name": "另存一号"})
+        _copy, headers=bob,
+        json={"name": "另存一号", "targetProjectId": space})
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "name_taken"
     assert r.json()["detail"]["suggestion"] == "另存一号 (2)"
 
     # 按 suggestion 重发成功;再撞同名 → (3)
     r = await client.post(
-        "/api/scenarios/sc-test/copy", headers=bob, json={"name": "另存一号 (2)"})
+        _copy, headers=bob,
+        json={"name": "另存一号 (2)", "targetProjectId": space})
     assert r.status_code == 201, r.text
     r = await client.post(
-        "/api/scenarios/sc-test/copy", headers=bob, json={"name": "另存一号"})
+        _copy, headers=bob,
+        json={"name": "另存一号", "targetProjectId": space})
     assert r.status_code == 409
     assert r.json()["detail"]["suggestion"] == "另存一号 (3)"
 
-    # 缺省 body:旧「复制到我的」行为不变
-    r = await client.post("/api/scenarios/sc-test/copy", headers=bob)
+    # 缺省 body(仍须显式 target):旧「复制到我的」命名行为不变
+    r = await client.post(
+        _copy, headers=bob, json={"targetProjectId": space})
     assert r.status_code == 201, r.text
     assert r.json()["meta"]["name"] == "Test (副本)"
 

@@ -64,6 +64,16 @@
             <template v-if="envCap">默认环境 {{ context.configuration.defaultEnvironmentName || '未设置' }} · </template>
             {{ permissionSummary }}
           </p>
+          <!-- 头卡统计(切片 12 回归:计数随列表接入由项目面批量补齐;
+               执行两格 = 7 天窗口摘要,软失败显示 —)-->
+          <div class="prj-stats" data-testid="prj-stats">
+            <span class="stat"><i class="k">场景</i><b :data-testid="`prj-stat-scenarios`">{{ stats.scenarios ?? '—' }}</b></span>
+            <span class="stat"><i class="k">用例集</i><b>{{ stats.suites ?? '—' }}</b></span>
+            <span class="stat"><i class="k">集成任务</i><b>{{ stats.tasks ?? '—' }}</b></span>
+            <span class="stat"><i class="k">成员</i><b>{{ stats.members ?? '—' }}</b></span>
+            <span class="stat"><i class="k">成功率(7天)</i><b :data-testid="'prj-stat-passrate'">{{ passRateText }}</b></span>
+            <span class="stat"><i class="k">今日执行</i><b :data-testid="'prj-stat-today'">{{ stats.today ?? '—' }}</b></span>
+          </div>
         </div>
         <div class="prj-head-actions">
           <Button variant="outline" size="sm" data-testid="prj-history"
@@ -82,7 +92,10 @@
           class="tab"
           :class="{ on: module === m.key }"
           :data-testid="`prj-module-${m.key}`"
-        >{{ m.label }}</router-link>
+        >{{ m.label }}<span
+          v-if="moduleBadge(m.key) !== null"
+          class="tab-count"
+        >{{ moduleBadge(m.key) }}</span></router-link>
       </nav>
 
       <!-- ══ 模块内容(七模块注册表;key=projectId 跨项目强制重挂)══ -->
@@ -97,9 +110,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { Button } from '@/components/ui/button'
+import { getProject } from '@/api/projects'
+import { getExecutionsSummary } from '@/api/executions'
 import {
   firstVisibleModule, modulePath, moduleVisible, PROJECT_MODULES,
   type ProjectModuleKey,
@@ -220,6 +235,54 @@ function goAnalytics(): void {
   void router.push({ path: '/analytics', query: { projectId: String(projectId.value) } })
 }
 
+// ── 头卡统计 + 页签计数徽章(切片 12 回归项)──────────────────────
+// 计数源 = 项目详情批量统计面(getProject:scenarioCount/suiteCount/
+// taskCount/memberCount)+ 7 天执行摘要(软失败 = —);换项目在飞响应
+// 按 projectId 比对丢弃(AC-52 同源纪律:迟到写入零落地)。
+const stats = ref<{
+  scenarios: number | null
+  suites: number | null
+  tasks: number | null
+  members: number | null
+  today: number | null
+}>({ scenarios: null, suites: null, tasks: null, members: null, today: null })
+const passRate = ref<number | null>(null)
+const passRateText = computed(() =>
+  passRate.value == null ? '—' : `${Math.round(passRate.value * 100)}%`)
+
+watch([ready, () => context.value?.id], ([isReady, id]) => {
+  if (!isReady || id == null || projectId.value !== context.value?.id) return
+  stats.value = { scenarios: null, suites: null, tasks: null, members: null, today: null }
+  passRate.value = null
+  getProject(id).then((p) => {
+    if (projectId.value !== context.value?.id) return
+    stats.value = {
+      scenarios: p.scenarioCount ?? null,
+      suites: p.suiteCount ?? null,
+      tasks: p.taskCount ?? null,
+      members: p.memberCount ?? null,
+      today: stats.value.today,
+    }
+  }).catch(() => { /* 统计软失败:计数格显示 — */ })
+  getExecutionsSummary(7, id).then((s) => {
+    if (projectId.value !== context.value?.id) return
+    passRate.value = s.passRate
+    stats.value = { ...stats.value, today: s.todayExecutions }
+  }).catch(() => { /* 执行摘要软失败 */ })
+})
+
+/** 页签计数徽章(scenarios/suites/integrations/access 有计数源;
+ *  其余模块不挂徽章 = null 不渲染)。 */
+function moduleBadge(key: ProjectModuleKey): number | null {
+  switch (key) {
+    case 'scenarios': return stats.value.scenarios
+    case 'suites': return stats.value.suites
+    case 'integrations': return stats.value.tasks
+    case 'access': return stats.value.members
+    default: return null
+  }
+}
+
 // ── 模块导航与内容 ───────────────────────────────────────────────
 const visibleModules = computed(() =>
   context.value
@@ -300,6 +363,11 @@ onBeforeRouteLeave(async () => {
 .vis-badge.status-badge { color: var(--sl-warn); border-color: var(--sl-warn); }
 .prj-meta { margin: 0; font-size: 0.75rem; color: var(--sl-ink-3); }
 .prj-head-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
+/* ── 头卡统计(切片 12 回归;沿用旧详情页 .prj-stats 语义)──────── */
+.prj-stats { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.prj-stats .stat { display: inline-flex; align-items: baseline; gap: 0.3125rem; }
+.prj-stats .stat .k { font-style: normal; font-size: 0.6875rem; color: var(--sl-ink-3); }
+.prj-stats .stat b { font-size: 0.875rem; font-weight: 600; color: var(--sl-ink); font-variant-numeric: tabular-nums; }
 
 /* ── 模块导航(下划线活跃态;router-link 版旧页签样式)────────────── */
 .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--sl-line); }
@@ -313,4 +381,12 @@ onBeforeRouteLeave(async () => {
 }
 .tab:hover { color: var(--sl-ink); }
 .tab.on { color: var(--sl-accent); border-bottom-color: var(--sl-accent); font-weight: 600; }
+/* 页签计数徽章(切片 12 回归:计数随列表接入;无计数源不渲染) */
+.tab-count {
+  margin-left: 0.3125rem;
+  font-size: 0.6875rem;
+  color: var(--sl-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.tab.on .tab-count { color: var(--sl-accent); }
 </style>

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
@@ -273,18 +273,43 @@ async def _members_out(
 # ── CRUD ───────────────────────────────────────────────────────────
 @router.get("", response_model=SuitePageOut)
 async def list_suites(
-    user: CurrentUser, db: DbSession,
+    user: CurrentUser, db: DbSession, request: Request,
     scope: Literal["mine", "all", "private"] = "all",
     visibility: str | None = None,
-    # S7.0 修正:补 alias(同 scenarios 列表 —— projectId 缺 alias 被忽略)
-    project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
     q: str = Query(default="", max_length=128),
     mode: str = Query(default=""),
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> SuitePageOut:
-    """suite 列表。API 默认 all(向后兼容惯例);P1 无引用分享 →
-    非 admin 的 all ≡ mine(自己的);admin 的 all = 全量(治理)。"""
+    """suite 列表(跨项目聚合保留面:scope/visibility 分桶)。API 默认
+    all(向后兼容惯例);P1 无引用分享 → 非 admin 的 all ≡ mine(自己
+    的);admin 的 all = 全量(治理)。项目镜头(切片 12 退役
+    ``?projectId=``)走项目路径 ``GET /projects/{id}/suites``;再带
+    ``projectId`` 一律 422 指路(不静默忽略)。"""
+    if request.query_params.get("projectId") is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "project_path_required",
+                    "message": "项目镜头走项目路径 GET "
+                               "/projects/{id}/suites(projectId 查询"
+                               "参数已退役)"})
+    return await _list_suites_core(
+        user=user, db=db, scope=scope, visibility=visibility,
+        project_id=None, q=q, mode=mode, page=page, page_size=page_size)
+
+
+async def _list_suites_core(
+    user: CurrentUser, db: DbSession, *,
+    scope: Literal["mine", "all", "private"],
+    visibility: str | None,
+    project_id: int | None,
+    q: str,
+    mode: str,
+    page: int,
+    page_size: int,
+) -> SuitePageOut:
+    """列表核心(全局分桶 + 项目薄路由共用同一实现;``project_id`` =
+    项目镜头,由项目路由显式传入)。"""
     # 浏览镜头口径与场景库一致(§5.1):mine = owner 过滤,admin 同样生效。
     # P2 引用(§7.6):非 admin 的 all = public ∨ 自己的 ∨ 被引用的。
     # visibility=public(§5.1,场景列表同款):显式传时 scope 不叠加,
@@ -358,10 +383,22 @@ async def list_suites(
 async def create_suite(
     user: CurrentUser, db: DbSession, body: SuiteCreateIn,
 ) -> SuiteSummaryOut:
+    """新建用例集(缺省归属面):落创建者默认私有空间(契约规则,§4)。
+    项目内新建走项目路径 ``POST /projects/{id}/suites``(切片 12:请求体
+    ``projectId`` 随调用方迁移退役 —— 422 指路)。"""
+    return await _create_suite_core(user=user, db=db, body=body)
+
+
+async def _create_suite_core(
+    user: CurrentUser, db: DbSession, body: SuiteCreateIn,
+    project_id: int | None = None,
+) -> SuiteSummaryOut:
+    """创建核心(全局缺省归属面 + 项目薄路由共用同一实现;
+    ``project_id`` = 路径项目,由项目路由显式传入)。"""
     from ..services.project_access import resolve_content_target
     from ..services.zone import ProjectCreateDenied
     try:
-        target = await resolve_content_target(db, user.id, body.projectId)
+        target = await resolve_content_target(db, user.id, project_id)
     except ProjectCreateDenied as e:
         raise HTTPException(status_code=e.status, detail={
             "code": e.code, "message": e.message}) from None

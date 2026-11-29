@@ -53,16 +53,18 @@ async def _mk_project_tpl(
     members = {owner: "member", **(extra_members or {})}
     pid = await _mk_project(project, members=members)
     await seed_service_runtime("jira-svc")
-    r = await client.post(f"/api/scenarios?projectId={pid}", headers=owner_h,
+    # 切片 12(D6):项目内场景/模板走项目路径(?projectId= 与
+    # body.projectId 全局面已退役 422 指路)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=owner_h,
                           json=make_draft(f"sc-{project}",
                                           steps=ANCHORED_STEPS,
                                           plate={"jira": "1.0#1"},
                                           system=["jira"]))
     assert r.status_code in (200, 201), r.text
-    r = await client.post("/api/integration/tasks", headers=owner_h, json={
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=owner_h, json={
         "name": f"{project}-tpl", "scenarioId": f"sc-{project}",
-        "identityMode": "personal", "triggerCron": "0 3 * * *",
-        "projectId": pid})
+        "identityMode": "personal", "triggerCron": "0 3 * * *"})
     assert r.status_code == 201, r.text
     return owner_h, pid, r.json()["id"]
 

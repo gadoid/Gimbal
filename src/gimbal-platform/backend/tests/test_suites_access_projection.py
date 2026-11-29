@@ -28,8 +28,9 @@ async def _mk_project(name: str, *, members: dict[str, str]) -> int:
 async def _mk_project_suite(client, *, project: str, owner: str) -> tuple[int, int]:
     owner_h = await register_and_login(client, owner, "pw123456")
     pid = await _mk_project(project, members={owner: "member"})
-    r = await client.post("/api/suites", headers=owner_h, json={
-        "name": f"{project}-suite", "projectId": pid})
+    # 切片 12(D6):项目内新建走项目路径(全局 body.projectId 已 422 指路)
+    r = await client.post(f"/api/projects/{pid}/suites", headers=owner_h, json={
+        "name": f"{project}-suite"})
     assert r.status_code in (200, 201), r.text
     sid = r.json()["suiteId"]
     return sid, pid

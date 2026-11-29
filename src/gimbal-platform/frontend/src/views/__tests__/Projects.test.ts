@@ -24,7 +24,6 @@ import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
   listProjects: vi.fn(),
-  getProject: vi.fn(),
   getProjectContext: vi.fn(),
   createProject: vi.fn(),
   patchProject: vi.fn(),
@@ -40,6 +39,13 @@ vi.mock('@/api/projects', () => ({
   addMember: vi.fn(),
   patchMember: vi.fn(),
   removeMember: vi.fn(),
+  // 切片 12:Layout 头卡统计(项目详情批量计数)+ D5 复制目标解析
+  getProject: vi.fn().mockResolvedValue({
+    id: 7, name: '我的项目', kind: 'normal', description: '',
+    scenarioCount: 3, suiteCount: 2, taskCount: 1, memberCount: 2,
+  }),
+  getDefaultPrivateSpaceId: vi.fn().mockResolvedValue(55),
+  getPublicProjectId: vi.fn().mockResolvedValue(1),
 }))
 vi.mock('@/api/environments', () => ({
   listEnvironments: vi.fn().mockResolvedValue([]),
@@ -63,8 +69,15 @@ vi.mock('@/api/scenario-composer', () => ({
   listScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
   listDataSets: vi.fn().mockResolvedValue([{ datasetId: 'd1' }]),
   runScenario: vi.fn().mockResolvedValue({ runId: 'r-1' }),
+  // 切片 12:project 桶列表/项目口径 facets/项目 execute 面(D6 路径寻址)
+  listProjectScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+  executeProjectScenario: vi.fn().mockResolvedValue({ runId: 'r-px' }),
+  copyProjectScenario: vi.fn(),
   // A 级批次:场景页签共享骨架的 facets 数据源(项目口径)
   fetchScenarioFacets: vi.fn().mockResolvedValue({
+    modules: [], systems: [], tags: [], authors: [], priorities: [],
+  }),
+  fetchProjectScenarioFacets: vi.fn().mockResolvedValue({
     modules: [], systems: [], tags: [], authors: [], priorities: [],
   }),
 }))
@@ -84,11 +97,17 @@ vi.mock('@/api/executions', () => ({
 }))
 vi.mock('@/api/suites', () => ({
   listSuites: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 12 }),
+  // 切片 12:项目镜头列表/项目内新建(路径 = 唯一归属)
+  listProjectSuites: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 12 }),
+  createProjectSuite: vi.fn(),
   createSuite: vi.fn(),
   runSuite: vi.fn().mockResolvedValue({}),
 }))
 vi.mock('@/api/integration', () => ({
   listIntegrationTasks: vi.fn().mockResolvedValue([]),
+  // 切片 12:项目镜头列表(模块接项目路径)
+  listProjectIntegrationTasks: vi.fn().mockResolvedValue([]),
+  getProjectIntegrationTask: vi.fn(),
   runIntegrationTask: vi.fn().mockResolvedValue(
     { executionId: 606, subscription: { state: 'idle', enabled: true } }),
 }))
@@ -280,8 +299,9 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
   it('场景模块:模块导航依能力渲染;场景按 projectId 拉取,可「在本项目新建」', async () => {
     const { w } = await mountLayout('/projects/7/scenarios', MINE_ADMIN_CTX)
     expect(w.find('[data-testid="prj-detail-name"]').text()).toBe('我的项目')
-    expect(composerApi.listScenarios).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 7 }))
+    // 切片 12:project 桶走项目路径列表(路径 = 唯一归属)
+    expect(composerApi.listProjectScenarios).toHaveBeenCalledWith(
+      7, expect.objectContaining({ page: 1 }))
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(true)
     // 模块导航 = registry × capabilities(normal 全七可见;private 的
     // access 不可见由 private fixture 单测,这里断言 normal 全量)
@@ -327,7 +347,7 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
   })
 
   it('集成模块执行入口受 execution 能力约束:Public(能力关)只留详情', async () => {
-    vi.mocked(integrationApi.listIntegrationTasks).mockResolvedValue([
+    vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([
       { id: 42, name: '每日凌晨冒烟', ownerId: 1, mine: true, canManage: true,
         visibility: 'project', projectId: 1, targetType: 'scenario', scenarioId: 'sc-1',
         suiteId: null, schemeId: null, targetSystem: 'fin', triggerCron: '',
@@ -358,22 +378,21 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
     w.unmount()
   })
 
-  it('用例集模块:按 projectId 拉取 + 在本项目新建走 createSuite({projectId})', async () => {
-    vi.mocked(suitesApi.createSuite).mockResolvedValue(
+  it('用例集模块:项目路径拉取 + 在本项目新建走 createProjectSuite(切片 12)', async () => {
+    vi.mocked(suitesApi.createProjectSuite).mockResolvedValue(
       { suiteId: 11, name: 'x', isDraft: false } as never)
     const { w } = await mountLayout('/projects/7/suites', MINE_ADMIN_CTX)
-    expect(suitesApi.listSuites).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 7 }))
+    expect(suitesApi.listProjectSuites).toHaveBeenCalledWith(
+      7, expect.objectContaining({ page: 1 }))
     await w.find('[data-testid="prj-suite-new"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.createSuite).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 7 }))
+    expect(suitesApi.createProjectSuite).toHaveBeenCalledWith(7)
     w.unmount()
   })
 
-  it('集成模块:?projectId 过滤;执行入口受 execution 能力约束', async () => {
+  it('集成模块:项目路径列表(切片 12);执行入口受 execution 能力约束', async () => {
     const { w } = await mountLayout('/projects/7/integrations', MINE_ADMIN_CTX)
-    expect(integrationApi.listIntegrationTasks).toHaveBeenCalledWith(7)
+    expect(integrationApi.listProjectIntegrationTasks).toHaveBeenCalledWith(7)
     w.unmount()
   })
 
@@ -445,15 +464,15 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     scen?: unknown; suite?: unknown; task?: unknown[];
   }) {
     if (mocks.scen !== undefined) {
-      vi.mocked(composerApi.listScenarios).mockResolvedValue(
+      vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
         { items: [mocks.scen], total: 1, page: 1, pageSize: 20 } as never)
     }
     if (mocks.suite !== undefined) {
-      vi.mocked(suitesApi.listSuites).mockResolvedValue(
+      vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
         { items: [mocks.suite], total: 1, page: 1, pageSize: 12 } as never)
     }
     if (mocks.task !== undefined) {
-      vi.mocked(integrationApi.listIntegrationTasks).mockResolvedValue(mocks.task as never)
+      vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue(mocks.task as never)
     }
     return mountLayout(`/projects/7/${module}`, MINE_ADMIN_CTX)
   }
@@ -486,20 +505,20 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     expect(w.find('[data-testid="prj-scen-starred"]').exists()).toBe(true)
     expect(w.text()).toContain('P1')
     expect(w.text()).toContain('回归')
-    // 项目口径:列表与 facets 都带 projectId=7
-    expect(composerApi.listScenarios).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 7 }))
-    expect(composerApi.fetchScenarioFacets).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 7 }))
-    // ⋯ 菜单 teleport 到 body:执行 = listDataSets 全集 + runScenario
+    // 切片 12:列表与 facets 都走项目路径(项目域 = 7)
+    expect(composerApi.listProjectScenarios).toHaveBeenCalledWith(
+      7, expect.objectContaining({ page: 1 }))
+    expect(vi.mocked(composerApi.fetchProjectScenarioFacets).mock.calls.every(
+      (c) => c[0] === 7)).toBe(true)
+    // ⋯ 菜单 teleport 到 body:执行 = listDataSets 全集 + 项目 execute 面
     await w.find('[data-testid="prj-scen-more-sc-1"]').trigger('click')
     await flushPromises()
     const run = document.body.querySelector('[data-testid="prj-scen-run-sc-1"]') as HTMLElement
     expect(run).toBeTruthy()
     run.click()
     await flushPromises()
-    expect(composerApi.runScenario).toHaveBeenCalledWith(
-      expect.objectContaining({ scenarioId: 'sc-1', dataSetIds: ['d1'] }))
+    expect(composerApi.executeProjectScenario).toHaveBeenCalledWith(
+      7, 'sc-1', { dataSetIds: ['d1'] })
     w.unmount()
   })
 

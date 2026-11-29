@@ -1,7 +1,7 @@
 """scheme_store 单元测试:默认方案保证、CRUD 约束、复制。"""
 import pytest
-
 from app.services import scheme_store
+
 from .helpers import make_draft
 from .test_scenario_visibility_and_copy import _member
 
@@ -17,7 +17,6 @@ async def _mk_scenario(client, name: str = "s01") -> str:
 async def test_ensure_default_creates_one_row(client):
     _, sid = await _mk_scenario(client)
     from app.core.db import SessionLocal
-    from app.services import scenario_store as ss
 
     async with SessionLocal() as db:
         await scheme_store.ensure_default_scheme(db, sid)
@@ -107,7 +106,16 @@ def _scheme_body(name: str, **over) -> dict:
 
 async def test_copy_scenario_deep_copies_schemes(client):
     """场景深拷贝随带方案(I-1):copy_schemes 覆盖随 test_scheme_migration.py
-    删除而丢失 — 经 POST /copy 全链断言:方案数一致/名字一致/default 存在。"""
+    删除而丢失 — 经复制全链断言:方案数一致/名字一致/default 存在。
+
+    切片 12(D5):复制走项目路径 —— 场景在本人默认私有空间,
+    srcPid = target = 该空间(复制到我的)。"""
+    from app.core.db import SessionLocal
+    from app.models.user import User
+    from sqlalchemy import select as sa_select
+
+    from tests.helpers import default_space_id
+
     h, sid = await _mk_scenario(client)
     for name in ("冒烟", "回归"):
         r = await client.post(f"/api/scenarios/{sid}/run-schemes",
@@ -115,8 +123,14 @@ async def test_copy_scenario_deep_copies_schemes(client):
         assert r.status_code == 201, r.text
     src = (await client.get(f"/api/scenarios/{sid}/run-schemes", headers=h)).json()
 
-    # 属主可复制自己的私有场景(读权限放行);POST /copy 现有端点
-    r = await client.post(f"/api/scenarios/{sid}/copy", headers=h)
+    async with SessionLocal() as db:
+        uid = (await db.execute(sa_select(User.id).where(
+            User.username == "s01"))).scalar_one()
+        space = await default_space_id(db, uid)
+    # 属主可复制自己的私有场景(读权限放行)
+    r = await client.post(
+        f"/api/projects/{space}/scenarios/{sid}/copy", headers=h,
+        json={"targetProjectId": space})
     assert r.status_code == 201, r.text
     new_sid = r.json()["meta"]["scenarioId"]
 

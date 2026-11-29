@@ -330,7 +330,8 @@ async def test_share_missing_name_hint(client, plate_mock):
     pid = await _mk_project("circ-proj", members={
         "circ8o": "admin", "circ8g": "member"})
     await _seed_registry_base()
-    r = await client.post("/api/scenarios?projectId=%d" % pid, headers=owner,
+    # 切片 12(D6):项目内创建走项目路径
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=owner,
                           json=make_draft("sc-circ-8", steps=[_STEP],
                                           vars_map={"amount": "1"}))
     assert r.status_code in (200, 201), r.text

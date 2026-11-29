@@ -14,6 +14,8 @@ vi.mock('@/api/integration', async (importOriginal) => {
     ...actual,   // RUN_BADGE_TEXT / CHECK_TEXT / runAbnormalOf 用真值
     listIntegrationTasks: vi.fn(),
     createIntegrationTask: vi.fn(),
+    listProjectIntegrationTasks: vi.fn().mockResolvedValue([]),
+    createProjectIntegrationTask: vi.fn().mockResolvedValue(mkTask()),
     deleteIntegrationTask: vi.fn(),
     patchIntegrationTask: vi.fn(),
     runIntegrationTask: vi.fn(),
@@ -40,6 +42,13 @@ vi.mock('@/api/scenario-composer', () => ({
     items: [{ scenarioId: 'sc-probe', name: '平台探活' }], total: 1,
   }),
   listRunSchemes: vi.fn().mockResolvedValue([]),
+  // 切片 12:创建前解析场景归属(决定全局缺省面 vs 项目路径)
+  getScenario: vi.fn().mockResolvedValue({ scenarioId: 'sc-probe', projectId: null }),
+}))
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/projects')>()),
+  listProjects: vi.fn().mockResolvedValue([]),
+  getPublicProjectId: vi.fn().mockResolvedValue(5),
 }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -182,6 +191,55 @@ describe('IntegrationCenter — 集成页(P1)', () => {
     await flushPromises()
     expect(w.find('[data-testid="ig-form-err"]').text())
       .toContain('步骤 0(POST)')
+    w.unmount()
+  })
+
+  it('新建按场景归属走项目路径(切片 12):普通项目场景 → 项目路径私有;个人区场景 + 公共 → 公共项目路径;个人区 + 私有 → 全局缺省面', async () => {
+    vi.mocked(api.listIntegrationTasks).mockResolvedValue([])
+    const { getScenario } = await import('@/api/scenario-composer')
+
+    // ① 场景在普通项目 → 项目路径 + visibility=private(路径 = 唯一归属)
+    let w = await mountPage()
+    await w.find('[data-testid="ig-create"]').trigger('click')
+    await flushPromises()
+    vi.mocked(getScenario).mockResolvedValue({ scenarioId: 'sc-probe', projectId: 7 } as never)
+    await w.find('[data-testid="ig-form-name"]').setValue('普通项目任务')
+    await w.find('[data-testid="ig-form-scenario"]').setValue('sc-probe')
+    await w.find('[data-testid="ig-form-save"]').trigger('click')
+    await flushPromises()
+    expect(api.createProjectIntegrationTask).toHaveBeenCalledWith(7, expect.objectContaining({
+      name: '普通项目任务', scenarioId: 'sc-probe', visibility: 'private',
+    }))
+    expect(api.createIntegrationTask).not.toHaveBeenCalled()
+    w.unmount()
+
+    // ② 个人区场景 + 可见性 public → 公共项目路径 + visibility=public
+    w = await mountPage()
+    await w.find('[data-testid="ig-create"]').trigger('click')
+    await flushPromises()
+    vi.mocked(getScenario).mockResolvedValue({ scenarioId: 'sc-probe', projectId: null } as never)
+    await w.find('[data-testid="ig-form-name"]').setValue('公共模板')
+    await w.find('[data-testid="ig-form-scenario"]').setValue('sc-probe')
+    await w.find('[data-testid="ig-form-visibility"]').setValue('public')
+    await w.find('[data-testid="ig-form-save"]').trigger('click')
+    await flushPromises()
+    expect(api.createProjectIntegrationTask).toHaveBeenCalledWith(5, expect.objectContaining({
+      name: '公共模板', scenarioId: 'sc-probe', visibility: 'public',
+    }))
+    w.unmount()
+
+    // ③ 个人区场景 + 私有 → 全局缺省归属面(切片 12 保留清单)
+    w = await mountPage()
+    await w.find('[data-testid="ig-create"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="ig-form-name"]').setValue('私有任务')
+    await w.find('[data-testid="ig-form-scenario"]').setValue('sc-probe')
+    await w.find('[data-testid="ig-form-visibility"]').setValue('private')
+    await w.find('[data-testid="ig-form-save"]').trigger('click')
+    await flushPromises()
+    expect(api.createIntegrationTask).toHaveBeenCalledWith(expect.objectContaining({
+      name: '私有任务', scenarioId: 'sc-probe',
+    }))
     w.unmount()
   })
 

@@ -17,7 +17,8 @@ from httpx import AsyncClient
 
 from app.core import db as db_module
 from tests.helpers import (
-    make_draft, register_and_login, role_headers,
+    default_space_id, make_draft, register_and_login, role_headers,
+    scenario_project_id,
 )
 
 _GET_STEP = {
@@ -255,8 +256,18 @@ class TestStripping:
         await client.post(
             "/api/scenarios/sc-w6-sav/data-sets", headers=h,
             json={"name": "ds", "rows": [{"amount": 1, "password": "pw"}]})
-        r = await client.post("/api/scenarios/sc-w6-sav/copy", headers=h,
-                              json={"name": "my copy"})
+        # 切片 12(D5):另存为走项目路径复制 —— 源在本人默认私有空间,
+        # srcPid = target = 该空间(复制到我的的目标)
+        from app.models.user import User
+
+        async with db_module.SessionLocal() as s:
+            uid = (await s.execute(sa_select(User.id).where(
+                User.username == "sc_sav"))).scalar_one()
+            space = await default_space_id(s, uid)
+            src_pid = await scenario_project_id(s, "sc-w6-sav")
+        r = await client.post(
+            f"/api/projects/{src_pid}/scenarios/sc-w6-sav/copy",
+            headers=h, json={"name": "my copy", "targetProjectId": space})
         assert r.status_code == 201, r.text
         new_sid = r.json()["meta"]["scenarioId"]
 
@@ -539,13 +550,13 @@ async def test_suite_validate_reports_builtin_auth_shadowed(
     pid = r.json()["id"]
     await client.post(f"/api/projects/{pid}/members", headers=h_owner,
                       json={"userId": bob_id, "role": "member"})
+    # 切片 12(D6):项目内创建走项目路径(场景与套件)
     await client.post(
-        f"/api/scenarios?projectId={pid}", headers=h_owner,
+        f"/api/projects/{pid}/scenarios", headers=h_owner,
         json=_draft_with_users("sc-w6-sv"))
     await _inject_users("sc-w6-sv")
-    r = await client.post("/api/suites", headers=h_owner,
-                          json={"name": "w6-sv", "description": "",
-                                "projectId": pid})
+    r = await client.post(f"/api/projects/{pid}/suites", headers=h_owner,
+                          json={"name": "w6-sv", "description": ""})
     sid = r.json()["suiteId"]
     await client.post(f"/api/suites/{sid}/members", headers=h_owner,
                       json={"scenarioIds": ["sc-w6-sv"],})
@@ -594,8 +605,9 @@ async def _project_scenario(client, h_owner, owner_uname: str,
         "name": f"p-{member_uname}", "firstAdminUserId": owner_id})
     assert r.status_code == 201, r.text
     pid = r.json()["id"]
-    r = await client.post(
-        f"/api/scenarios?projectId={pid}", headers=h_owner, json=draft)
+    # 切片 12(D6):项目内创建走项目路径
+    r = await client.post(f"/api/projects/{pid}/scenarios",
+                          headers=h_owner, json=draft)
     assert r.status_code in (200, 201), r.text
     r = await client.post(f"/api/projects/{pid}/members", headers=h_owner,
                           json={"userId": member_id, "role": "member"})
@@ -612,10 +624,14 @@ def _echo_convert(monkeypatch):
 
 async def _mk_secret_scenario(client, h, sid: str, *, public: bool = False,
                                project_id: int | None = None):
-    """§3.5 闸落地后铺底走「干净 POST + 直写行注入」(模拟存量行)。"""
+    """§3.5 闸落地后铺底走「干净 POST + 直写行注入」(模拟存量行)。
+    切片 12:项目内创建走项目路径(全局 ?projectId= 已退役)。"""
     draft = make_draft(sid, steps=[_GET_STEP])
-    url = "/api/scenarios" + (f"?projectId={project_id}" if project_id else "")
-    r = await client.post(url, headers=h, json=draft)
+    if project_id is None:
+        r = await client.post("/api/scenarios", headers=h, json=draft)
+    else:
+        r = await client.post(f"/api/projects/{project_id}/scenarios",
+                              headers=h, json=draft)
     assert r.status_code in (200, 201), r.text
     await _inject_users(sid, dict(_SECRET_USERS))
     if public:

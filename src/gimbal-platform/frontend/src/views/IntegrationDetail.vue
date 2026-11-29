@@ -153,7 +153,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UnbindTokenDialog from '@/components/integration/UnbindTokenDialog.vue'
 import {
-  getIntegrationTask, runIntegrationTask, deleteIntegrationTask,
+  getProjectIntegrationTask, runIntegrationTask, deleteIntegrationTask,
   pauseMySubscription, resumeMySubscription, integrationErr,
   RUN_BADGE_TEXT, type IntegrationTaskItem,
 } from '@/api/integration'
@@ -172,10 +172,22 @@ const tokenDetail = ref<Awaited<ReturnType<typeof getAccessToken>> | null>(null)
 const running = ref(false)
 const unbindOpen = ref(false)
 const loadErr = ref('')
+/** 项目上下文(切片 12:详情走项目路径;?projectId= 由列表/令牌入口
+ *  携带 —— 行 projectId 任务身份的一部分)。 */
+const ctxProjectId = computed(() => {
+  const fromQuery = Number(route.query.projectId)
+  if (Number.isInteger(fromQuery) && fromQuery > 0) return fromQuery
+  return null
+})
 
 async function reload(): Promise<void> {
+  if (ctxProjectId.value == null) {
+    loadErr.value = '缺少项目上下文(?projectId=)—— 请从集成列表或项目模块重新进入'
+    return
+  }
   try {
-    task.value = await getIntegrationTask(route.params.taskId as string)
+    task.value = await getProjectIntegrationTask(
+      ctxProjectId.value, route.params.taskId as string)
     tokenDetail.value = null
     if (task.value.tokenId && task.value.canManage) {
       try {

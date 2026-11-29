@@ -82,8 +82,13 @@ async def _mk_scenario(client, h, sid: str) -> None:
 
 
 async def _mk_task(client, h, sid: str) -> int:
-    r = await client.post("/api/integration/tasks", headers=h,
-                          json=_task_body(sid))
+    # 切片 12(D6):公共模板走公共项目路径创建
+    # (全局 POST visibility=public 已 422 指路)
+    from tests.helpers import http_public_project_id
+
+    pid = await http_public_project_id(client, h)
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=h, json=_task_body(sid))
     assert r.status_code == 201, r.text
     return r.json()["id"]
 
@@ -433,9 +438,14 @@ async def test_public_template_direct_subscribe_rejected(client):
     await _mk_scenario(client, u1, "sc-w0f")
     tid = await _mk_task(client, u1, "sc-w0f")   # visibility=public 模板
     uid2 = await _user_id("w0a_l")
+    from tests.helpers import default_space_id, http_public_project_id
 
-    # 可见但不可订阅
-    r = await client.get(f"/api/integration/tasks/{tid}", headers=u2)
+    ppid = await http_public_project_id(client, u2)
+
+    # 可见但不可订阅(详情走项目路径;全局 GET /integration/tasks/{id}
+    # 已退役)
+    r = await client.get(f"/api/projects/{ppid}/integration-tasks/{tid}",
+                         headers=u2)
     assert r.status_code == 200, r.text
     s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
@@ -465,8 +475,12 @@ async def test_public_template_direct_subscribe_rejected(client):
     assert r.json()["detail"]["code"] == "public_template_subscribe_forbidden"
 
     # 正路:复制场景(fork)→ 建本域模板 → 订阅(复制、映射并确认)
+    # (切片 12:复制走项目路径,目标 = 本人默认私有空间)
+    async with db_module.SessionLocal() as db:
+        space_id = await default_space_id(db, uid2)
     copy_sid = (await client.post(
-        "/api/scenarios/sc-w0f-public/copy", headers=u2)
+        f"/api/projects/{ppid}/scenarios/sc-w0f-public/copy", headers=u2,
+        json={"targetProjectId": space_id})
     ).json()["meta"]["scenarioId"]
     r = await client.post("/api/integration/tasks", headers=u2, json={
         "name": "fork 模板", "scenarioId": copy_sid,
@@ -760,13 +774,14 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
     await register_and_login(client, "w0a_s", "pw123456")
     pid = await mk_normal_project("np-sz", {"w0a_r": "admin",
                                             "w0a_s": "member"})
-    r = await client.post("/api/scenarios", headers=u1,
+    # 切片 12(D6):项目内场景走项目路径创建(?projectId= 已退役)
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=u1,
                           json=make_draft("sc-sz", steps=STEPS,
-                                          plate={"svc": "1.0#1"}),
-                          params={"projectId": pid})
+                                          plate={"svc": "1.0#1"}))
     assert r.status_code in (200, 201), r.text
 
-    # ── 创建面:普通项目场景 + 缺省 projectId → 422(同区闸)
+    # ── 创建面:普通项目场景 + 缺省 projectId → 422(同区闸;
+    # 全局缺省只接受本人默认私有空间的场景)
     r = await client.post("/api/integration/tasks", headers=u1, json={
         "name": "SZ", "scenarioId": "sc-sz", "identityMode": "personal",
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest",
@@ -774,10 +789,11 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "scenario_not_in_project"
 
-    # 显式指定同区 projectId → 创建成功
-    r = await client.post("/api/integration/tasks", headers=u1, json={
-        "name": "SZ", "scenarioId": "sc-sz", "projectId": pid,
-        "identityMode": "personal",
+    # 显式指定同区 projectId → 创建成功(切片 12:走项目路径;
+    # 全局 body.projectId 已 422 指路)
+    r = await client.post(f"/api/projects/{pid}/integration-tasks",
+                          headers=u1, json={
+        "name": "SZ", "scenarioId": "sc-sz", "identityMode": "personal",
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest",
         "visibility": "private"})
     assert r.status_code == 201, r.text

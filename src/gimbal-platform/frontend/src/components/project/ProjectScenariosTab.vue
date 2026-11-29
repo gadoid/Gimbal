@@ -138,9 +138,13 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useScenarioListView } from '@/composables/useScenarioListView'
-import { listDataSets, runScenario } from '@/api/scenario-composer'
-import { listSuites, type SuiteSummary } from '@/api/suites'
+import {
+  executeProjectScenario, listDataSets,
+} from '@/api/scenario-composer'
+import { listProjectSuites, type SuiteSummary } from '@/api/suites'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
+import { getDefaultPrivateSpaceId } from '@/api/projects'
+import { useAuthStore } from '@/stores/auth'
 import { scenarioDetailUrl } from '@/utils/links'
 import { FollowCapError } from '@/composables/useFollowLayout'
 import { shortDateTime } from '@/utils/datetime'
@@ -176,12 +180,13 @@ const {
   loadGroups, applyGroup, saveGroup, removeGroup,
 } = useScenarioListView('project', { projectId: props.projectId })
 
-// 按所属 Suite 筛选的下拉源:本项目用例集(空项目/读失败都不渲染下拉)
+// 按所属 Suite 筛选的下拉源:本项目用例集(切片 12:项目路径列表;
+// 空项目/读失败都不渲染下拉)
 const suites = ref<SuiteSummary[]>([])
 onMounted(async () => {
   await load()
   try {
-    const page0 = await listSuites({ projectId: props.projectId, page_size: 100 })
+    const page0 = await listProjectSuites(props.projectId, { page_size: 100 })
     suites.value = page0.items
   } catch {
     suites.value = []   // 读失败 ≠ 无用例集:不渲染下拉,不给假口径
@@ -199,13 +204,13 @@ function openScenario(id: string): void {
   void router.push(scenarioDetailUrl(id))
 }
 
-/** 验证执行:与公共场景页同款(默认 config 全数据集,无 schemeId) */
+/** 验证执行(切片 12:项目场景走项目 execute 面 —— 路径 = 唯一归属;
+ *  默认 config 全数据集,无 schemeId) */
 async function runVerify(row: ScenarioListItem): Promise<void> {
   const id = row.meta.scenarioId
   try {
     const sets = await listDataSets({ scenarioId: id })
-    const res = await runScenario({
-      scenarioId: id,
+    const res = await executeProjectScenario(props.projectId, id, {
       dataSetIds: sets.map((d) => d.datasetId),
     })
     toast.success(`已发起验证执行 ${res.runId}`)
@@ -214,9 +219,15 @@ async function runVerify(row: ScenarioListItem): Promise<void> {
   }
 }
 
+/** 复制到我的(切片 12 D5:源 = 路径项目,目标 = 我的默认私有空间) */
 async function copyToMine(row: ScenarioListItem): Promise<void> {
   try {
-    const saved = await scenStore.copyScenario(row.meta.scenarioId)
+    const auth = useAuthStore()
+    const me = auth.currentUser?.id
+    if (me == null) throw new Error('未登录')
+    const target = await getDefaultPrivateSpaceId(me)
+    const saved = await scenStore.copyProjectScenario(
+      props.projectId, row.meta.scenarioId, target)
     toast.success(`已复制到我的场景：${saved.meta.name || saved.meta.scenarioId}`)
   } catch (e) {
     showError('复制', undefined, (e as Error).message)

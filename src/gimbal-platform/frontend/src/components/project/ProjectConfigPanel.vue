@@ -209,7 +209,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { getSlotStatus, type SlotStatusRow } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { entryDisplay, getDefaults, type ScopeTarget } from '@/api/carry'
-import { listScenarios } from '@/api/scenario-composer'
+import { listProjectScenarios } from '@/api/scenario-composer'
 import { showError } from '@/utils/errorFallback'
 import CarryDriftPanel from '@/components/carry/CarryDriftPanel.vue'
 import InstanceCredentialMatchPanel from '@/components/project/InstanceCredentialMatchPanel.vue'
@@ -315,7 +315,7 @@ async function loadScenOptions(pid: number): Promise<void> {
   let total = Infinity
   let page = 1
   while (out.length < total && page <= 10) {
-    const env = await listScenarios({ projectId: pid, page, page_size: 100 })
+    const env = await listProjectScenarios(pid, { page, page_size: 100 })
     total = env.total
     if (!env.items.length) break
     out.push(...env.items.map((s) => ({

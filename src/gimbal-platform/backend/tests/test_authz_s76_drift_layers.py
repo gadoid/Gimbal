@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
-from tests.helpers import register_and_login, role_headers
+from tests.helpers import http_public_project_id, register_and_login, role_headers
 
 # plate mock:fin-service 面只有 $.remark(其余绑定全 orphaned)
 _EP = {"id": "fin.ep1", "version": "1.0.0", "updated_at": None,
@@ -46,12 +46,17 @@ async def _put_carry(
     scope: str, service: str = "fin-service",
     project_id: int | None = None,
 ):
-    params: dict = {"scope": scope}
-    if project_id is not None:
-        params["projectId"] = project_id
+    """UPC M4 切片 12(D6):层寻址走项目路径 —— project = 项目路径;
+    global = 公共项目路径。"""
+    from .helpers import http_public_project_id
+
+    if scope == "project":
+        face = f"/api/projects/{project_id}/carry/bindings/{service}"
+    else:
+        pub = await http_public_project_id(client, headers)
+        face = f"/api/projects/{pub}/carry/bindings/{service}"
     return await client.put(
-        f"/api/carry/bindings/{service}", headers=headers,
-        params=params, json={"bindings": {
+        face, headers=headers, json={"bindings": {
             k: (v if isinstance(v, dict) else {"value": v})
             for k, v in entries.items()}})
 
@@ -76,23 +81,27 @@ class TestDriftLayers:
         plate.fulls = {"fin.ep1": _FACE}
         h_member = await role_headers(client, "s76_dm", role="user")
         h_admin = await role_headers(client, "s76_dad", role="admin")
-        # member 无参(默认 global)→ 403;admin → 200 带层标签
-        r = await client.get("/api/carry/drift", headers=h_member)
+        # 切片 12:公共层 = 公共项目路径(漂移是维护视图,分权 = 写面
+        # 同口径 —— member 403 capability_forbidden;admin 200 带层标签)
+        pub = await http_public_project_id(client, h_admin)
+        r = await client.get(f"/api/projects/{pub}/carry/drift",
+                             headers=h_member)
         assert r.status_code == 403, r.text
-        r = await client.get("/api/carry/drift", headers=h_admin)
+        r = await client.get(f"/api/projects/{pub}/carry/drift",
+                             headers=h_admin)
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["scope"] == "project"   # global 请求 → 公共项目层
         assert isinstance(body["scopeId"], int)
 
     async def test_user_layer_own_drift(self, client, plate):
-        """分层⑥(决策 8):个人层已收编为默认执行配置 —— drift 的
-        scope=user 读写面一律 422 指路(/exec-configs)。"""
+        """分层⑥(决策 8)+ 切片 12(D6):个人层已收编为默认执行配置
+        —— drift 的 scope=user 指路面随全局层寻址路由整体退役(404
+        路由不存在,原 422 carry_user_scope_retired 一并退役)。"""
         h = await role_headers(client, "s76_um", role="user")
         r = await client.get("/api/carry/drift", headers=h,
                              params={"scope": "user"})
-        assert r.status_code == 422, r.text
-        assert r.json()["detail"]["code"] == "carry_user_scope_retired"
+        assert r.status_code == 404, r.text
 
     async def test_project_layer_gate_matrix(self, client, plate):
         plate.items = [_EP]
@@ -106,14 +115,14 @@ class TestDriftLayers:
                          scope="project",
                          project_id=pid)
         # 普通成员 403;外人 404;项目管理员 200(层标签 = 本项目)
-        r = await client.get("/api/carry/drift", headers=h_member,
-                             params={"scope": "project", "projectId": pid})
+        r = await client.get(f"/api/projects/{pid}/carry/drift",
+                             headers=h_member)
         assert r.status_code == 403, r.text
-        r = await client.get("/api/carry/drift", headers=h_out,
-                             params={"scope": "project", "projectId": pid})
+        r = await client.get(f"/api/projects/{pid}/carry/drift",
+                             headers=h_out)
         assert r.status_code == 404, r.text
-        r = await client.get("/api/carry/drift", headers=h_admin,
-                             params={"scope": "project", "projectId": pid})
+        r = await client.get(f"/api/projects/{pid}/carry/drift",
+                             headers=h_admin)
         assert r.status_code == 200, r.text
         assert (r.json()["scope"], r.json()["scopeId"]) == ("project", pid)
         fin = next(s for s in r.json()["services"]

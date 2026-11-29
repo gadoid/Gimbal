@@ -37,10 +37,10 @@
       >+ 新建 Suite</button>
     </div>
 
-    <div v-if="status === 'loading'" class="slib-loading">加载中…</div>
-    <div v-else-if="status === 'error'" class="card-empty">
+    <div v-if="loading" class="slib-loading">加载中…</div>
+    <div v-else-if="error" class="card-empty">
       <p>加载失败</p>
-      <button type="button" class="cta" @click="load">重试</button>
+      <button type="button" class="cta" @click="reload">重试</button>
     </div>
     <div v-else-if="!items.length" class="card-empty">
       <p>还没有 Suite —— 新建一个,把场景归组并编排它们怎么跑</p>
@@ -182,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import SuiteRunPreflight from '@/components/suites/SuiteRunPreflight.vue'
@@ -192,12 +192,12 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
-  deleteSuite, deleteSuitePublish, forkPublicSuite, getSuite, listSuites,
+  deleteSuite, deleteSuitePublish, forkPublicSuite, getSuite,
   patchSuite, postSuitePublish, runSuite, suiteErrDetail,
   type SuiteLatestRun, type SuiteSummary,
 } from '@/api/suites'
 import PromotionDialog from '@/components/project/PromotionDialog.vue'
-import { usePagerSize } from '@/composables/usePagerSize'
+import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
 import { promptAction, confirmAction } from '@/utils/confirmAction'
@@ -209,70 +209,18 @@ const router = useRouter()
 // S7.2:加入项目(析出分析 → 直通复制 / 冲突转审批)
 const promoTarget = ref<SuiteSummary | null>(null)
 
-const q = ref('')
-const status = ref<'loading' | 'ready' | 'error'>('loading')
-const items = ref<SuiteSummary[]>([])
-const modeFilter = ref('')
-// 服务端分页(搜索/模式过滤也走服务端 —— 客户端只过滤当前页会跨页丢行)
-const total = ref(0)
-const page = ref(1)
-const { pageSize } = usePagerSize('suite-library', 10)
-
-const modeFilters = [
-  { key: '', label: '全部' },
-  { key: 'aggregate', label: MODE_LABEL.aggregate },
-  { key: 'chain', label: MODE_LABEL.chain },
-  { key: 'fanout', label: MODE_LABEL.fanout },
-  { key: 'compose', label: MODE_LABEL.compose },
-]
-
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
+// 列表骨架(切片 12 收敛):私有空间聚合页 = shared 骨架 private 桶
+// (useServerList 防乱序范式;搜索/模式筛选/分页全服务端)。
+const {
+  q, modeFilter, items, total, page, pageCount, loading, error,
+  pageSize, reload,
+} = useSuiteListView({ kind: 'private' })
+const modeFilters = suiteModeFilters()
+const load = reload
 
 // 计数走 count 常驻;说明收进问号悬浮。
 // 「全员视角」镜头退役:本页恒 scope=private,所有角色同一句说明。
-const subtitle = '一组场景及其运行编排 · 你创建的(草稿也在这里,带「草稿」标记)'
-
-// 搜索(防抖)/模式筛选 → 回第 1 页重拉;翻页直接拉
-let qTimer: ReturnType<typeof setTimeout> | undefined
-watch(q, () => {
-  clearTimeout(qTimer)
-  qTimer = setTimeout(() => {
-    if (page.value !== 1) page.value = 1
-    else void load()
-  }, 300)
-})
-watch(modeFilter, () => {
-  if (page.value !== 1) page.value = 1
-  else void load()
-})
-watch(page, () => void load())
-watch(pageSize, () => {
-  if (page.value !== 1) page.value = 1
-  else void load()
-})
-
-async function load(): Promise<void> {
-  status.value = 'loading'
-  try {
-    const env = await listSuites({
-      // S7.0 口径:「我的用例集」= 我名下且未加入任何项目
-      scope: 'private' as const,
-      q: q.value.trim() || undefined,
-      mode: modeFilter.value || undefined,
-      page: page.value, page_size: pageSize.value,
-    })
-    items.value = env.items
-    total.value = env.total
-    // 末页被删空 → 回收到有效页(与 AdaptationCenter 批次表同款)
-    if (env.items.length === 0 && page.value > 1) {
-      page.value = Math.max(1, Math.ceil(env.total / pageSize.value))
-      return
-    }
-    status.value = 'ready'
-  } catch {
-    status.value = 'error'
-  }
-}
+const subtitle = '一组场景及其运行编排 · 归属:我的私有空间(草稿也在这里,带「草稿」标记)'
 
 /** 行点击:进管理页;本人最近一次发起的运行失败 → 直接进运行记录页签。 */
 function openSuite(s: SuiteSummary): void {

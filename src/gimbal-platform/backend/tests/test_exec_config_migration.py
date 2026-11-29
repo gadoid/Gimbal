@@ -200,18 +200,20 @@ async def test_user_carry_layer_no_longer_a_tier(client, fresh_db):
 
 
 async def test_carry_api_user_scope_retired(client, fresh_db):
+    """分层⑥(决策 8)+ 切片 12(D6):个人层寻址退役 —— 全局
+    ``/carry/bindings/{service}`` 层寻址路由整体退役(404 路由不存在,
+    原 422 carry_user_scope_retired 指路面随之退役);可见层并集读
+    (GET /carry/bindings)保留且不含个人层。"""
     await register_and_login(client, "ec6a", "pw123456")
     h = await register_and_login(client, "ec6a", "pw123456")
     r = await client.get("/api/carry/bindings/fin-service", headers=h,
                          params={"scope": "user"})
-    assert r.status_code == 422
-    assert r.json()["detail"]["code"] == "carry_user_scope_retired"
+    assert r.status_code == 404
     r = await client.put("/api/carry/bindings/fin-service", headers=h,
                          params={"scope": "user"},
                          json={"bindings": {"$.a": {"value": "x"}}})
-    assert r.status_code == 422
-    assert r.json()["detail"]["code"] == "carry_user_scope_retired"
-    # 可见层并集不再含个人层
+    assert r.status_code == 404
+    # 可见层并集不再含个人层(读面保留清单)
     r = await client.get("/api/carry/bindings", headers=h)
     assert r.status_code == 200
     assert all(row["scope"] != "user" for row in r.json()["rows"])

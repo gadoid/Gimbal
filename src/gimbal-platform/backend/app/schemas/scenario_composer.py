@@ -384,17 +384,6 @@ class ExportOverlay(BaseModel):
                                                         alias="serviceBindings")
 
 
-class ScenarioCopyIn(BaseModel):
-    """POST /scenarios/{id}/copy 可选请求体(另存为)。
-
-    缺省(无 body)= 旧「复制到我的」行为,副本名沿用 ``(副本)`` 后缀;
-    带 ``name`` = 另存为,重名由端点 409 + suggestion 交前端确认
-    (软校验口径见 scenario_store.resolve_name_conflict)。
-    """
-
-    name: str | None = Field(default=None, min_length=1, max_length=64)
-
-
 class GraphControlSpec(BaseModel):
     """编排裁剪控制(重构方案):only = 试跑选中段(所选单元 + 传递
     上游,make 语义);toNode = 串联只跑到某一步。fromNode 刻意不收 ——

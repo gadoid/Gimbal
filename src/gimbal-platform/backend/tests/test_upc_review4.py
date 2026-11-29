@@ -166,7 +166,8 @@ async def _seed_exec_suite(client, tag: str):
     pid = await mk_normal_project(f"r5x-{tag}-proj", {
         f"r5x_{tag}_own": "admin", f"r5x_{tag}_exec": "member"})
     for suffix in ("a", "b"):
-        r = await client.post(f"/api/scenarios?projectId={pid}",
+        # 切片 12(D6):项目内创建走项目路径
+        r = await client.post(f"/api/projects/{pid}/scenarios",
                               headers=h_own,
                               json=make_draft(f"sc-r5x{tag}{suffix}",
                                               steps=STEPS))
@@ -200,9 +201,10 @@ async def _seed_exec_suite(client, tag: str):
             actor_id=uid_own, actor_name="seed")
         await s.commit()
 
+    # 切片 12(D6):项目内套件走项目路径(body.projectId 已退役)
     sid = (await client.post(
-        "/api/suites", headers=h_exec,
-        json={"name": "外部执行人编排", "projectId": pid})
+        f"/api/projects/{pid}/suites", headers=h_exec,
+        json={"name": "外部执行人编排"})
     ).json()["suiteId"]
     body = {"rev": 0, "mode": "compose",
             "members": [{"scenarioId": f"sc-r5x{tag}a"},

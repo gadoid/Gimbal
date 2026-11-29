@@ -20,7 +20,7 @@ from sqlalchemy import text
 from app.core import db as db_module
 from app.services import carry_store
 
-from .helpers import register_and_login
+from .helpers import http_public_project_id, register_and_login
 from .test_scenario_visibility_and_copy import _member
 
 
@@ -159,6 +159,8 @@ async def test_preview_chain_matches_execution(fresh_db, plate):
 async def test_api_instance_endpoints_gates(client, plate):
     from app.models import Environment, Service, SystemEnvInstance
 
+    from .helpers import http_public_project_id
+
     plate.services = []
     async with db_module.SessionLocal() as db:
         db.add(Service(name="fin-service", system="fin"))
@@ -170,44 +172,46 @@ async def test_api_instance_endpoints_gates(client, plate):
         db.add(SystemEnvInstance(system="fin", env_id=envs["UAT"]))
         await db.commit()
     admin = await _admin(client)
+    pub = await http_public_project_id(client, admin)
+    base = f"/api/projects/{pub}/carry/bindings"
 
     # 实例档读写回环(值对该系统全部服务在本环境生效)
     r = await client.put(
-        f"/api/carry/bindings/fin/instances/{envs['UAT']}", headers=admin,
+        f"{base}/fin/instances/{envs['UAT']}", headers=admin,
         json={"bindings": {"$.a": {"value": "inst"},
                            "$.n": {"value": None}}})
     assert r.status_code == 201, r.text   # 计划切片 5:新建坐标 → 201
     r = await client.get(
-        f"/api/carry/bindings/fin/instances/{envs['UAT']}", headers=admin)
+        f"{base}/fin/instances/{envs['UAT']}", headers=admin)
     assert r.json()["bindings"] == {"$.a": {"value": "inst", "removed": False},
                                     "$.n": {"value": None, "removed": False}}
 
     # 404:主档无该系统
     r = await client.put(
-        f"/api/carry/bindings/nosys/instances/{envs['UAT']}", headers=admin,
+        f"{base}/nosys/instances/{envs['UAT']}", headers=admin,
         json={"bindings": {}})
     assert r.status_code == 404
     # 404:系统在该环境没有实例行(实例是值的宿主)
     r = await client.put(
-        f"/api/carry/bindings/fin/instances/{envs['SIT']}", headers=admin,
+        f"{base}/fin/instances/{envs['SIT']}", headers=admin,
         json={"bindings": {}})
     assert r.status_code == 404
 
     # 裸系统键值表端点 422(系统档退场,指路实例档)
-    r = await client.get("/api/carry/bindings/fin", headers=admin)
+    r = await client.get(f"{base}/fin", headers=admin)
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "carry_system_key_retired"
-    r = await client.put("/api/carry/bindings/fin", headers=admin,
+    r = await client.put(f"{base}/fin", headers=admin,
                          json={"bindings": {}})
     assert r.status_code == 422
     # 服务名键照旧
-    r = await client.get("/api/carry/bindings/fin-service", headers=admin)
+    r = await client.get(f"{base}/fin-service", headers=admin)
     assert r.status_code == 200
 
-    # 写面守门:普通成员 403(与裸键写面同口径)
+    # 写面守门:普通成员 403(与裸键写面同口径;公共层 = ops.write 门)
     member = await _member(client, "carry_inst_mem")
     r = await client.put(
-        f"/api/carry/bindings/fin/instances/{envs['UAT']}", headers=member,
+        f"{base}/fin/instances/{envs['UAT']}", headers=member,
         json={"bindings": {}})
     assert r.status_code == 403
 
@@ -216,6 +220,8 @@ async def test_api_same_name_service_tier_still_writable(client, plate):
     """同名碰撞:键既是服务名又是系统名 —— 基线(服务档)与实例档
     两路都合法,行集靠 instance_env_id 区分。"""
     from app.models import Environment, Service, SystemEnvInstance
+
+    from .helpers import http_public_project_id
 
     plate.services = []
     async with db_module.SessionLocal() as db:
@@ -227,18 +233,20 @@ async def test_api_same_name_service_tier_still_writable(client, plate):
         db.add(SystemEnvInstance(system="pay", env_id=env))
         await db.commit()
     admin = await _admin(client)
+    pub = await http_public_project_id(client, admin)
+    base = f"/api/projects/{pub}/carry/bindings"
 
-    r = await client.put("/api/carry/bindings/pay", headers=admin,
+    r = await client.put(f"{base}/pay", headers=admin,
                          json={"bindings": {"$.a": {"value": "svc"}}})
     assert r.status_code == 201, r.text
     r = await client.put(
-        f"/api/carry/bindings/pay/instances/{env}", headers=admin,
+        f"{base}/pay/instances/{env}", headers=admin,
         json={"bindings": {"$.a": {"value": "inst"}}})
     assert r.status_code == 201, r.text
-    r = await client.get("/api/carry/bindings/pay", headers=admin)
+    r = await client.get(f"{base}/pay", headers=admin)
     assert r.json()["bindings"] == {"$.a": {"value": "svc", "removed": False}}
     r = await client.get(
-        f"/api/carry/bindings/pay/instances/{env}", headers=admin)
+        f"{base}/pay/instances/{env}", headers=admin)
     assert r.json()["bindings"] == {"$.a": {"value": "inst", "removed": False}}
 
 
@@ -272,7 +280,8 @@ async def test_drift_reports_instance_rows(client, plate):
             {"path": "$.orgNo", "state": "carry", "type": "string"}]}},
     }
     admin = await _admin(client)
-    r = await client.get("/api/carry/drift", headers=admin)
+    pub = await http_public_project_id(client, admin)
+    r = await client.get(f"/api/projects/{pub}/carry/drift", headers=admin)
     assert r.status_code == 200, r.text
     rows = r.json()["services"]
     inst_rows = [s for s in rows if s.get("instanceEnvId") == env]

@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 11 · ProjectLayout 完成** —— `/projects/:projectId/:module` + 七模块 registry(`router/projectModules.ts`,纯数据表:可见性 = 容器能力任一,kind 判断零散落);守卫同步重定向旧 `?tab=` 深链(页签同名保留;config → settings + legacy 标记),registry 外模块段剥回;`views/ProjectLayout.vue` 统一大容器:ready 门(切片 10 store 构造性延续)、落位修正在 context 就绪后(裸路径/不可见模块落首个可见;public 的 legacy config 分派 exec-configs)、草稿按项目隔离 + 离开保护;业务组件依 capabilities 渲染(Public 四模块、private 六模块、normal 七模块;集成执行入口受 execution 能力);exec-configs 模块 = 项目 ExecConfig 从零(切片 7 项目路径:list/新建/置默认/删除 + reportFailure 首个消费)+ 旧 config 页签 Carry 部分收编(ProjectConfigPanel 去默认环境节,写面移 settings 模块 PATCH /projects/{id}/settings 唯一写面 —— 顺带修掉 EditDialog 旧 PATCH 带 defaultEnvironmentId 的潜伏 422);Sidebar 多私有空间 + 默认私有空间快捷入口;删除 ProjectDetailView;前端全量 177 文件 1607 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错;后端零改动,head `0076` 不变(§3.45);前轮:切片 10(§3.44)、切片 9(§3.43)、切片 8(§3.42);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 12 · 列表接入完成** —— 「场景三处 / 套件两处」重复列表收敛 + 调用方整体迁切片 7 项目 API,同一提交退役 §3.41 登记 17 条被替代面中已无调用方的 15 条:GET/POST /scenarios?projectId(422 project_path_required 守卫,不静默)、全局「复制到我」POST /scenarios/{id}/copy(→ D5 项目 copy,targetProjectId = 默认私有空间)、suites projectId(查询参数 + 请求体)、exec-configs projectId / scope=project / 全局行路径项目行(个人面保留)、carry scope=global|project 全套路由 + fields MemberUser 面(→ /projects/{id}/carry/* 路径寻址;公共层 = 公共项目路径;并集读 GET /carry/bindings 保留)、integration tasks ?projectId(无参聚合面保留)/ 交互创建 projectId·public 翻转(令牌注册面与个人区缺省面保留)/ 全局任务详情(→ /projects/{id}/integration-tasks/{id} + ?projectId= 深链,令牌预检行带归属)、report-definitions 全局写面 POST/PUT/DELETE 含 public 旗标(→ 项目路径;GET 三区并集与 transfer 治理面保留);复裁保留:POST /runs scenarioId 腿(个人区场景 + Runner 批次引擎面)、POST /scenarios 无参缺省归属面、POST /suites 无参缺省归属面、GET /report-definitions 三区并集;承接面加宽:GET /projects/{id}/scenarios 全筛选面(薄路由委派同一实现)+ 新增 /projects/{id}/scenarios/facets + /projects/{id}/carry/drift(切片 7 缺口补齐);前端:useScenarioListView project 桶接项目路径与项目 facets、新 useSuiteListView 收敛 SuiteLibrary/SuitesPublic/SuitesModule 三处、ProjectScenariosTab 用例集下拉/验证执行(项目 execute 面)/复制到我的(D5)、CaseComposer 项目路径创建与 D5 另存为、IntegrationCenter 创建按场景归属分路 + 行归属 chip、IntegrationDetail ?projectId= 项目路径(令牌预检行带 projectId 深链)、carry.ts 路径寻址客户端(组件零改动)、ProjectLayout 头卡统计(场景/用例集/集成任务/成员 + 7 天成功率/今日执行)与页签计数徽章回归、聚合入口显式归属声明;AC-52 验收钉:场景模块项目桶跨项目(卸载后迟到响应零写入)与同项目连续筛选(防抖窗口内旧响应零写入)各一枚;15432 全量 **2576 passed / 3 skipped / 0 failed**(与 §3.41 基线同数),前端全量 178 文件 1611 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错,契约快照(−6 退役路径 / +2 承接面)与前端生成物重生,Ruff changed 全 ≤ 基线;开发库 5432 未动(§3.46);前轮:切片 11(§3.45)、切片 10(§3.44)、切片 9(§3.43);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | M1 容器与授权 | ✅ | `260b7138` + `8febbf26` | 多私有空间(AC-02)/ 项目列表与对象可见性一致(AC-51)/ 隔离结构 Suite 父端移动 / §20.4 双路径断言 —— 全过 |
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
-| M4 前端 | ◐ 切片 9/10/11 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块),切片 12–14 待做(冻结稿已入库 c1446fe7) | 切片 9/10/11 提交(§3.43/§3.44/§3.45) | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
+| M4 前端 | ◐ 切片 9/10/11/12 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役),切片 13–14 待做(冻结稿已入库 c1446fe7) | 切片 9–12 提交(§3.43–§3.46) | 三类空间 E2E + AC-52 异步乱序(跨项目/同项目钉已落 §3.46);ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
 | M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
@@ -3086,3 +3086,114 @@ loadSuites/loadTasks 及场景三处、套件两处重复列表,接切片 7 项�
 组件并显式携带实际归属(冻结设计 §10);头卡统计/页签计数徽章随列表
 接线回归。验收:跨项目与同项目连续筛选分别验证 AC-52。说「继续」即
 开工。
+
+## 3.46 阶段 5 · M4 前端切片 12:列表接入与被替代面退役(2026-11-29 续十四)
+
+**计划锚点。** 计划 §三 表行 12(「列表接入」)+ D6(项目作用域 API 是唯一正式契约,切片 12 迁移
+调用方同一提交退役被替代面,确需保留的跨项目聚合 API 单列登记)+ §3.41 末 17 条被替代面清单
+(「已无调用方的」在本片收口)+ 冻结设计 §10(跨项目聚合入口复用同一模块组件并显式携带实际归属)
++ AC-52(异步乱序;验收 = 跨项目与同项目连续筛选分别验证)。
+
+**十七条逐一处置(§3.41 清单 → 本片收口)。**
+退役(15 条,含参数级):①GET /scenarios?projectId= → 422 `project_path_required`(路由壳显式
+守卫,FastAPI 对未声明查询参数的静默忽略会造「项目内新建落私有空间」的并行期陷阱);②POST
+/scenarios?projectId= 同守卫;无参缺省归属面保留(§4 缺省归属 = 默认私有空间,登记复裁保留);
+③POST /scenarios/{id}/copy(复制到我)→ 整路由退役;替代 = D5 项目 copy
+(POST /projects/{id}/scenarios/{sid}/copy,targetProjectId 必填,前端「复制到我的」目标 =
+getDefaultPrivateSpaceId() 解析的默认私有空间 id —— 落点从 project_id NULL 的旧私有域改挂真实
+容器,与 scope=private 的 M2 语义一致);④POST /runs body.scenarioId 腿 → **复裁保留**(登记:
+个人区场景执行 + Runner 批次队列引擎面;项目场景执行迁项目 execute 面 —— ProjectScenariosTab
+验证执行与 ScenariosPublic 公共原件均已迁,散行回落引擎面);⑤⑥GET /suites?projectId=(422 守卫)
+/ POST /suites body.projectId(schema validator 422 指路,ProjectPatchIn._reject_default_env 同款);
+⑦⑧⑨exec-configs:GET 列表 projectId(422)/ POST scope=project + projectId 字段(schema 422)/
+全局行路径 GET/PATCH/default/copy/DELETE/drift 项目行 → 404 not_found(个人行面原样保留;
+`_access(allow_project)` 单开关,项目路由薄委托传 True,`_project_gate` 复验写门);
+⑩⑪⑫carry:defaults/bindings/{service}/bindings/{system}/instances/{envId}/drift/
+bindings/{service}/fields 六路由整体退役(函数壳保留为项目薄路由实现),scope 查询参数随路由消失;
+替代 = /projects/{id}/carry/* 路径寻址(公共层 = 公共项目路径,`_carry_scope` 路径映射不变);
+`GET /carry/bindings` 可见层并集保留(登记复裁:编排器消费);**承接缺口补齐**:`GET
+/projects/{id}/carry/drift` 本片新增(切片 7 carry 面未含 drift,退役前必须先有承接 —— 薄路由
+委派 drift 核心,分权与写面同口径:看层 = 能写层);⑬GET /integration/tasks?projectId=(422 守卫;
+无参三区列表保留 —— 集成中心即跨项目聚合入口,登记复裁);⑭POST /integration/tasks 收敛:
+交互主体带 projectId 或 visibility=public → 422 `integration_task_project_path_required` 指路;
+保留 = 项目令牌注册面(§2.2 M5,令牌主体 projectId 钉死本项目)+ 个人区缺省归属面(§11.5 同区闸
+不变);⑮GET /integration/tasks/{id} → 路由退役(函数保留为项目路由实现);详情 =
+/projects/{id}/integration-tasks/{id},前端经 `?projectId=` 携带项目上下文(列表行/令牌预检行均带
+归属 id;令牌烟测清单同步收敛);⑯report-definitions 全局写面 POST/PUT/DELETE(含 `public` 旗标
+翻转归属)→ 退役;GET 三区并集 / GET 详情 / POST transfer(公共维护者治理面)保留;写面 = 项目
+路径(切片 7 已交付,表 B 勘误谓词同源);⑰PATCH /projects/{id} defaultEnvironmentId 已 422
+(切片 7),本片清除前端类型残留。
+**承接面加宽(同一提交):** GET /projects/{id}/scenarios 从 `q/page/page_size` 加宽为全筛选面
+(starred/suiteId/system/module/tag/author/priority/updatedWithin —— 薄路由委派
+`_list_scenarios_core`,与全局面同一实现,D6「薄路由共用实现」原样成立;FilterPopover 项目口径
+不再降级)+ 新增 GET /projects/{id}/scenarios/facets(项目口径 facets,读门 can_view_project)。
+
+**前端改动面。**
+①api 层:scenario-composer(listProjectScenarios 全筛选面 / fetchProjectScenarioFacets /
+createProjectScenario / executeProjectScenario / copyProjectScenario;listScenarios/createScenario
+去 projectId;copyScenario 删除)、suites(listProjectSuites/createProjectSuite;listSuites/
+createSuite 去 projectId)、integration(listProjectIntegrationTasks/getProjectIntegrationTask/
+createProjectIntegrationTask;listIntegrationTasks 去参;getIntegrationTask 删除;全局 create 收窄
+个人面)、execConfigs(listExecConfigs 个人面签名;create 去 scope/projectId)、projects(
+patchProject 类型去 defaultEnvironmentId;新增 getDefaultPrivateSpaceId / getPublicProjectId
+解析器)、access-tokens(令牌预检行 + projectId)、**carry.ts 整体重写为路径寻址客户端**
+(ScopeTarget 语义保留:'project' → /projects/{projectId}/carry/*,'global' → 公共项目路径
+(进程内缓存解析)—— 五个消费组件(ServiceAliasDetail/ServiceAdmin/CarryDefaultsCard/
+AdaptationCenter/CaseComposerCanvas)与 ProjectConfigPanel/CarryDriftPanel **零改动**迁完)。②
+列表骨架:useScenarioListView project 桶接项目路径 + 项目 facets;新 useSuiteListView(切片 9
+useServerList 范式)收敛套件三处 —— SuiteLibrary(private 桶)/SuitesPublic(public 桶,模式计数
+留视图)/SuitesModule(project 桶,pagerKey 承袭 prj-detail-suite)。③视图接线:ProjectScenariosTab
+(用例集筛选下拉 → 项目路径;验证执行 → executeProjectScenario;复制到我的 → D5);CaseComposer
+(?projectId= 深链创建 → 项目路径;另存为/复制场景 → D5 copy);IntegrationCenter(创建按场景
+归属分路:普通项目场景 → 项目路径私有、公共项目场景/个人区+公共 → 公共项目路径 visibility=
+public、个人区+私有 → 全局缺省面;行归属 chip(平台公共/项目名/私有空间);详情深链带
+projectId;?task= 旧深链经聚合列表解析归属后跳详情);IntegrationDetail(?projectId= 项目路径
+取详情;缺上下文给指引错误态);IntegrationsModule(项目路径列表 + 详情深链);TokensSection
+(任务深链带 projectId)。④ProjectLayout:头卡统计回归(场景/用例集/集成任务/成员 = getProject
+批量计数 + 7 天成功率/今日执行 = getExecutionsSummary;跨项目在飞响应按 projectId 比对丢弃 ——
+AC-52 同源纪律)+ 页签计数徽章(scenarios/suites/integrations/access 四枚,无计数源不渲染)。
+⑤聚合入口显式归属(冻结设计 §10):ScenariosMine 副标题「归属:我的私有空间」、SuiteLibrary
+副标题、ExecConfigsView 副标题「归属:个人」、IntegrationCenter 行级归属 chip。⑥测试:新
+Ac52ScenarioListOrdering.test.ts 两钉(见验收);SuitesModule/IntegrationCenter/
+IntegrationDetail/ScenariosPublic/Suites/Projects/ProjectLayout/useScenarioListView/
+ProjectConfigPanel 测试随接线迁移;mock 工厂补齐新消费导出(切片 11 教训复用)。
+
+**AC-52 验收对账(验收:跨项目与同项目连续筛选分别验证)。**
+| 断言 | 钉 |
+|---|---|
+| 同项目连续筛选:首拉在飞时改词,防抖窗口内落地的旧响应零写入;防抖后新参数请求落 items | `Ac52ScenarioListOrdering.test.ts`(listProjectScenarios 首拉挂起 → setValue 退款 → 旧响应 resolve → 断言不含 stale 行;350ms 后新参数写入) |
+| 跨项目:项目 A 卸载后落地的响应零写入,项目 B 只消费 B 的数据 | 同文件(挂起 A → 卸载 → resolve A → 挂 B → 断言仅 B 行、末次调用 pid=8) |
+| 机制层(invalidate seq + 卸载作废)已有切片 9 钉子 | §3.43(8 钉)不变 |
+
+**登记承接(本片新登记/复裁)。**
+复裁保留清单(§3.41 保留清单的切片 12 复裁版):`GET /scenarios`(跨项目检索 + /signals +
+/facets,无 projectId)、`GET /suites`(scope/visibility 分桶)、`/exec-configs` 个人面(列表 +
+POST + 行路径个人行)、`GET /carry/bindings` 并集、`GET /integration/tasks` 无参三区列表、
+`GET /report-definitions` 三区并集 + transfer、`POST /runs` 引擎面 **含 scenarioId 腿**(个人区
+场景 + Runner 批次;M4 出口三类空间贯通时复裁)、`POST /scenarios` 与 `POST /suites` 无参缺省
+归属面(§4)、`POST /integration/tasks` 个人区缺省面 + 项目令牌注册面。新登记:项目 ExecConfig
+深度编辑器(评估结论:项目变体在 UI 历来不可编辑 —— 全局面从未提供项目行编辑,本片退役无回归;
+复用 ExecConfigsView 编辑工作台需拆组件,独立成片,登记承接,M7 前无双写面风险);报告定义 UI
+沿用 §3.45 登记(未排期);IntegrationCenter 任务列表 N+1(P3.2)沿用原欠账。
+
+**测试迁移。** 后端 21 个测试文件 + helpers 共迁 ~210 个调用点(四组并行:carry/exec 11 文件、
+integration/令牌 9 文件、场景/copy/authz 17 文件、report/fork 5 文件,收官 7 文件;helpers
+`mk_normal_template` 改项目路径 + 新增 `http_public_project_id`);退役面的负断言按新语义复现
+(422 `project_path_required` / 422 `integration_task_project_path_required` / schema 422 指路 /
+全局行路径项目行 404);代理迁移中发现并修复两处本片 app 疏漏(项目 suites 列表委托名未随拆分
+更新、exec-configs patch 核心未转发 allow_project)。
+
+**出口证据。** 15432 静默全量 xdist **2576 passed / 3 skipped / 0 failed**(与 §3.41 基线同数;
+两轮全量,首轮 21 失败暴露 7 个未迁文件 → 收官轮零失败);定向:43 文件合并 891 passed、
+切片 7 文件 19 passed、carry 六文件 52 passed、Ruff 复核组 584 passed;Ruff 基线对比:13 个
+回归文件 --fix(I001/UP017/F401)后 changed 全 ≤ 基线(app 侧 exec_configs 2→0、
+report_definitions 6→5);契约快照 `python scripts/gen_api_contract.py gen` +
+`python scripts/gen_frontend_contract.py` 重生(openapi.json 退役 6 路径形态(carry×5 + 全局
+copy)/新增 2(/projects/{id}/carry/drift、/projects/{id}/scenarios/facets),SuiteCreateIn
+文档串去空行避免生成物尾随空格);前端 vitest 全量 **178 文件 1611 passed / 1 skipped /
+0 failed**,eslint 零违规,vue-tsc 零错;`git diff --check` 干净;开发库 5432 全程未动;
+升级切换(切片 15)另行准入,head `0076` 不变。
+
+**停点状态。** 阶段 5 · M4 前端进行中(9–12 ✅,剩 13–14)。下一片 = **切片 13 · AccountCombo
+模块**:账户组合模块交付(切片 11 的占位组件落地;用切片 7 诊断/探测端点,不得 mock;组合创建
+和方案绑定分两笔事务;能力 = account_combo,Public 关闭由 registry 判定)。说「继续」即开工。

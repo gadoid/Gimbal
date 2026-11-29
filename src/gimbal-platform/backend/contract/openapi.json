@@ -3326,27 +3326,6 @@
             "title": "Name",
             "type": "string"
           },
-          "projectId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Projectid"
-          },
-          "scope": {
-            "default": "user",
-            "enum": [
-              "user",
-              "project"
-            ],
-            "title": "Scope",
-            "type": "string"
-          },
           "systems": {
             "items": {
               "$ref": "#/components/schemas/SystemSubConfig"
@@ -7013,131 +6992,6 @@
         "title": "RejectIn",
         "type": "object"
       },
-      "ReportDefinitionCreate": {
-        "description": "定义创建:接受完整 ReportDefinition 形态(选择/投影/呈现顶层\n展开)或 definition 键内嵌(平台内部形态)。",
-        "properties": {
-          "definition": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Definition"
-          },
-          "description": {
-            "default": "",
-            "title": "Description",
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "presentation": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Presentation"
-          },
-          "projection": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Projection"
-          },
-          "public": {
-            "default": false,
-            "title": "Public",
-            "type": "boolean"
-          },
-          "selection": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Selection"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "ReportDefinitionCreate",
-        "type": "object"
-      },
-      "ReportDefinitionUpdate": {
-        "properties": {
-          "definition": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Definition"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "public": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Public"
-          }
-        },
-        "title": "ReportDefinitionUpdate",
-        "type": "object"
-      },
       "ResolvePathsRequest": {
         "description": "B1 路径推断入参 — 透传 plate resolve-paths action 的 body。",
         "properties": {
@@ -7826,26 +7680,6 @@
           "meta"
         ],
         "title": "Scenario",
-        "type": "object"
-      },
-      "ScenarioCopyIn": {
-        "description": "POST /scenarios/{id}/copy 可选请求体(另存为)。\n\n缺省(无 body)= 旧「复制到我的」行为,副本名沿用 ``(副本)`` 后缀;\n带 ``name`` = 另存为,重名由端点 409 + suggestion 交前端确认\n(软校验口径见 scenario_store.resolve_name_conflict)。",
-        "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          }
-        },
-        "title": "ScenarioCopyIn",
         "type": "object"
       },
       "ScenarioDraft-Input": {
@@ -9246,7 +9080,7 @@
         "type": "object"
       },
       "SuiteCreateIn": {
-        "description": "name 可省略:服务端生成不重名的草稿名(「未命名 Suite N」,\n重构方案:画布首次拖入创建草稿);带 name 的创建不是草稿。",
+        "description": "name 可省略:服务端生成不重名的草稿名(「未命名 Suite N」,\n重构方案:画布首次拖入创建草稿);带 name 的创建不是草稿。\nUPC M4 切片 12(D6):全局 POST = 缺省归属面(创建者默认私有空间);\n``projectId`` 字段随项目路径退役 —— 请求体再带一律 422 指路\n(不静默忽略,ProjectPatchIn._reject_default_env 同款)。",
         "properties": {
           "description": {
             "default": "",
@@ -9266,18 +9100,6 @@
               }
             ],
             "title": "Name"
-          },
-          "projectId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Projectid"
           }
         },
         "title": "SuiteCreateIn",
@@ -13154,599 +12976,6 @@
         ]
       }
     },
-    "/api/carry/bindings/{service}": {
-      "get": {
-        "description": "读某键的生效绑定(基线层:条目/服务档键;系统档已退场 §8.9,\n实例档走 ``/bindings/{system}/instances/{envId}``)。",
-        "operationId": "get_bindings_api_carry_bindings__service__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "service",
-            "required": true,
-            "schema": {
-              "title": "Service",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceBindingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Get Bindings",
-        "tags": [
-          "carry"
-        ]
-      },
-      "put": {
-        "description": "替换坐标 = (scope, config_key, 基线行);系统档已退场(§8.9)。",
-        "operationId": "put_bindings_api_carry_bindings__service__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "service",
-            "required": true,
-            "schema": {
-              "title": "Service",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CarryMapIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceBindingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Put Bindings",
-        "tags": [
-          "carry"
-        ]
-      }
-    },
-    "/api/carry/bindings/{service}/fields": {
-      "get": {
-        "description": "该服务全部接口 carry 面并集:GET /api/endpoint?service= → 逐 id /full。\n任一端点 /full 失败(抛错或 404)→ degraded=True:面不完整,\n配置页整表替换保存会删不可见端点的绑定值,须据此禁存。\n\n键归一(配套方案 §2.3):``service`` 允许传别名全名 —— Plate 只认\n目录服务,先 ``derive_base`` 归一到 base 再过滤。裸声明键(目录内\n无此服务也无其 base)无面可言,返回空面且不标 degraded(空是确定\n结论,不是面不完整);目录本身不可得(services dim 失败 → 空集)时\n无从归一,原样过滤 —— 退化为修复前行为,而不是全局面瘫痪。\n\n三档键域的系统档(registry 重构 §1.7):键命中主档**系统名**(且自身\n不是已登记服务名)→ 面并集 = 该系统全部服务的声明并集(系统级值\n作用于系统内每个服务,面按并集给)。服务名键不受同名系统影响\n(写到别家服务的键上取不到值,并集面只会制造死值)。",
-        "operationId": "service_fields_api_carry_bindings__service__fields_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "service",
-            "required": true,
-            "schema": {
-              "title": "Service",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceFieldsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Service Fields",
-        "tags": [
-          "carry"
-        ]
-      }
-    },
-    "/api/carry/bindings/{system}/instances/{env_id}": {
-      "get": {
-        "description": "§8.9 实例档读:坐标 = (scope, 系统名, 环境) —— 部署级默认值\n(测试/预发布/生产同字段不同值);链序 条目 > 实例 > 服务 > 层默认。",
-        "operationId": "get_instance_bindings_api_carry_bindings__system__instances__env_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "system",
-            "required": true,
-            "schema": {
-              "title": "System",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "env_id",
-            "required": true,
-            "schema": {
-              "title": "Env Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceBindingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Get Instance Bindings",
-        "tags": [
-          "carry"
-        ]
-      },
-      "put": {
-        "description": "§8.9 实例档整表替换:值对该系统全部服务在本环境生效(实例 =\n系统 × 环境,非单服务);权限门与裸键写面同口径(层 + Admin+)。",
-        "operationId": "put_instance_bindings_api_carry_bindings__system__instances__env_id__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "system",
-            "required": true,
-            "schema": {
-              "title": "System",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "env_id",
-            "required": true,
-            "schema": {
-              "title": "Env Id",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CarryMapIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServiceBindingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Put Instance Bindings",
-        "tags": [
-          "carry"
-        ]
-      }
-    },
-    "/api/carry/defaults": {
-      "get": {
-        "operationId": "get_defaults_api_carry_defaults_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DefaultsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Get Defaults",
-        "tags": [
-          "carry"
-        ]
-      },
-      "put": {
-        "operationId": "put_defaults_api_carry_defaults_put",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DefaultsIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DefaultsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Put Defaults",
-        "tags": [
-          "carry"
-        ]
-      }
-    },
-    "/api/carry/drift": {
-      "get": {
-        "description": "S7.6 漂移按层:``global``(默认)= 公共项目层(Admin+);``project``\n= 项目层(项目管理员 ∨ Admin+);``user`` = 个人层(本人)。分权与\n写面同口径(``_resolve_scope(write=True)``)—— 漂移是维护视图,\n看层 = 能写层。",
-        "operationId": "drift_api_carry_drift_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "default": "global",
-              "pattern": "^(global|project|user)$",
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DriftReport"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Drift",
-        "tags": [
-          "carry"
-        ]
-      }
-    },
     "/api/catalog/services": {
       "get": {
         "description": "服务目录聚合(30s TTL 缓存)。",
@@ -15285,27 +14514,8 @@
     },
     "/api/exec-configs": {
       "get": {
-        "description": "本人的执行配置(缺省);``?projectId=`` → 该项目的项目变体\n(读 = 项目成员;默认在前,其余按名序)。",
+        "description": "本人的执行配置(个人面,跨项目聚合保留清单)。项目变体走项目\n路径 ``GET /projects/{id}/exec-configs``(切片 12:旧 ``?projectId=``\n参数退役,再带 422 指路 —— 不静默忽略)。默认在前,其余按名序。",
         "operationId": "list_exec_configs_api_exec_configs_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -15320,16 +14530,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "security": [
@@ -15343,6 +14543,7 @@
         ]
       },
       "post": {
+        "description": "新建个人执行配置(缺省归属面)。项目变体走项目路径\n``POST /projects/{id}/exec-configs``(切片 12:``scope``/``projectId``\n请求体字段退役,再带 422 指路)。",
         "operationId": "create_exec_config_api_exec_configs_post",
         "requestBody": {
           "content": {
@@ -15472,7 +14673,6 @@
         ]
       },
       "patch": {
-        "description": "整体替换式 PATCH + 版本 CAS(计划切片 2 验收 8):\n``expectedRevision`` 必填(缺失 422),过期 409\n``exec_config_revision_conflict`` 带当前 revision。内容写面经\n统一服务(:func:`exec_config.update_content_with_cas`),revision\n由触发器推进。默认切换不在此面 —— POST /{id}/default 原子切换\n(is_default 非内容列,不推进版本)。",
         "operationId": "patch_exec_config_api_exec_configs__config_id__patch",
         "parameters": [
           {
@@ -15530,7 +14730,6 @@
     },
     "/api/exec-configs/{config_id}/copy": {
       "post": {
-        "description": "复制为新命名配置(§4「新建可自现有配置复制」—— 跨配置字段\n复用的通道,决策 7 代价的补偿)。副本恒非默认、同 scope。",
         "operationId": "copy_exec_config_api_exec_configs__config_id__copy_post",
         "parameters": [
           {
@@ -15588,7 +14787,6 @@
     },
     "/api/exec-configs/{config_id}/default": {
       "post": {
-        "description": "置为默认(个人侧 = UI 交互预选位,后端执行链不自动解析 ——\n§11.2「个人默认仅交互预选」;项目侧 = 未显式时的项目默认单选位)。\n原子切换:同一事务先清旧默认再置新;部分唯一索引兜并发(撞索引\n→ 409)。",
         "operationId": "set_default_exec_config_api_exec_configs__config_id__default_post",
         "parameters": [
           {
@@ -15636,7 +14834,6 @@
     },
     "/api/exec-configs/{config_id}/drift": {
       "get": {
-        "description": "③ 关联枢纽:配置 carryOverrides vs plate carry 面的 diff。\n\n与 ``carry_store.carry_drift`` 同口径的轻量版 —— 键域 = **本配置\n覆盖的字段**(不是整张值表):``orphaned`` = 覆盖了但面已没有\n(配置漂移,应删改);``uncovered`` = 面上有而配置未覆盖(按层序\n合成的部分,提示可覆盖面)。plate 不可达 → ``plateReachable=\nFalse``,调用方先看信号再渲染(不可达 ≠ 全漂移)。",
         "operationId": "exec_config_drift_api_exec_configs__config_id__drift_get",
         "parameters": [
           {
@@ -17499,27 +16696,8 @@
     },
     "/api/integration/tasks": {
       "get": {
-        "description": "可见模板:我的私有 + 公共项目(全员)+ 我所在项目(S7.0 三区,\n``_visible`` 同口径;Admin+ 管理视图全见);软删的不出;``?projectId=``\n= 项目详情「集成任务」页签。令牌(§2.2):只回本令牌注册的模板。\n\nP3.2(已知欠账,暂记不修):每行算 authAliases / missingCredentials\n要单独装载场景 + 方案并查凭证池(N+1);当前数据量小可接受,\n行数上去后按「场景/方案批量取 + 凭证池一次查」批量化。",
+        "description": "可见模板(跨项目聚合保留面):我的私有 + 公共项目(全员)+\n我所在项目(S7.0 三区,``_visible`` 同口径;Admin+ 管理视图全见);\n软删的不出。令牌(§2.2):只回本令牌注册的模板。项目镜头(切片 12\n退役 ``?projectId=``)走项目路径 ``GET /projects/{id}/integration-tasks``;\n再带 ``projectId`` 一律 422 指路(不静默忽略)。\n\nP3.2(已知欠账,暂记不修):每行算 authAliases / missingCredentials\n要单独装载场景 + 方案并查凭证池(N+1);当前数据量小可接受,\n行数上去后按「场景/方案批量取 + 凭证池一次查」批量化。",
         "operationId": "list_tasks_api_integration_tasks_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -17532,16 +16710,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "List Tasks",
@@ -17550,6 +16718,7 @@
         ]
       },
       "post": {
+        "description": "新建集成模板(UPC M4 切片 12 收敛后的保留面):\n\n- **个人区缺省归属面**:交互主体 + 私有模板 + 场景在本人默认私有\n  空间(§11.5 同区闸不变);\n- **项目令牌注册面**(§2.2 M5):令牌主体 ``body.projectId`` 钉死\n  本项目,zone 锁不泄露。\n\n交互主体的 ``body.projectId`` 与 ``visibility=public`` 翻转随项目\n路径退役 —— 一律 422 指路 ``POST /projects/{id}/integration-tasks``\n(公共模板走公共项目路径,`_create_task_core` 同一实现)。",
         "operationId": "create_task_api_integration_tasks_post",
         "requestBody": {
           "content": {
@@ -17631,48 +16800,6 @@
           }
         },
         "summary": "Delete Task",
-        "tags": [
-          "integration"
-        ]
-      },
-      "get": {
-        "operationId": "get_task_api_integration_tasks__task_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Task Api Integration Tasks  Task Id  Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Task",
         "tags": [
           "integration"
         ]
@@ -19828,9 +18955,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Project Carry Fields Api Projects  Project Id  Carry Bindings  Service  Fields Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ServiceFieldsOut"
                 }
               }
             },
@@ -20097,6 +19222,54 @@
           }
         ],
         "summary": "Put Project Carry Defaults",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/carry/drift": {
+      "get": {
+        "description": "项目层漂移报告(切片 12 增补承接面):全局 ``GET /carry/drift``\n随 scope 参数退役,层寻址走项目路径 —— 漂移是维护视图,分权与\ncarry 写面同口径(看层 = 能写层:公共层 Admin+、项目层项目管理员\n∨ Admin+ 旁路)。被替代:``GET /carry/drift?scope=...``。",
+        "operationId": "get_project_carry_drift_api_projects__project_id__carry_drift_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriftReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Carry Drift",
         "tags": [
           "project-scoped"
         ]
@@ -20534,7 +19707,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建执行配置(薄路由):scope 被路径钉死为 project;\n引用校验/默认位/唯一约束与全局 POST 同一实现。请求体越权\n(``scope:\"user\"`` 或他项目 ``projectId``)→ 422。被替代:\n``POST /exec-configs``(scope=project,切片 12 退役)。",
+        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。",
         "operationId": "create_project_exec_config_api_projects__project_id__exec_configs_post",
         "parameters": [
           {
@@ -21899,7 +21072,7 @@
     },
     "/api/projects/{project_id}/scenarios": {
       "get": {
-        "description": "项目内场景列表(薄路由):可见性 = 项目可见(行级谓词 ≡ 项目\n可见性,同集);排序服务端定死 ``updated_at DESC``;响应形状与全\n局列表同源(scenario_store 投影 + zone 派生)。被替代:\n``GET /scenarios?projectId=``(切片 12 退役)。",
+        "description": "项目内场景列表(薄路由,M4 切片 12 加宽):筛选面与全局列表\n**同一实现**(``_list_scenarios_core``,项目镜头参数钉死路径项目)\n—— 检索/starred/按 Suite 反查/system/module/tag/author/priority/\nupdatedWithin 全下推,FilterPopover 项目口径不再降级;排序服务端\n定死 ``updated_at DESC``。被替代:``GET /scenarios?projectId=``\n(本切片退役)。",
         "operationId": "list_project_scenarios_api_projects__project_id__scenarios_get",
         "parameters": [
           {
@@ -21925,6 +21098,140 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "System"
+            }
+          },
+          {
+            "in": "query",
+            "name": "module",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Module"
+            }
+          },
+          {
+            "in": "query",
+            "name": "priority",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Priority"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "author",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Author"
+            }
+          },
+          {
+            "in": "query",
+            "name": "suiteId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Suiteid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "updated_within",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "24h",
+                    "7d",
+                    "30d"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Updated Within"
+            }
+          },
+          {
+            "in": "query",
+            "name": "starred",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Starred"
             }
           },
           {
@@ -22060,6 +21367,72 @@
           }
         ],
         "summary": "Create Project Scenario",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/scenarios/facets": {
+      "get": {
+        "description": "项目内场景 facets(切片 12 新增,FilterPopover 项目口径的数据\n源随列表迁移):与列表同口径下推 q,行集收敛到路径项目;读门 =\n``can_view_project``(核心内闸,与列表同源)。被替代:\n``GET /scenarios/facets?projectId=``(本切片退役)。",
+        "operationId": "list_project_scenario_facets_api_projects__project_id__scenarios_facets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Project Scenario Facets Api Projects  Project Id  Scenarios Facets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Scenario Facets",
         "tags": [
           "project-scoped"
         ]
@@ -22500,7 +21873,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建用例集(薄路由):归属 = 路径项目;容量/草稿/重名闸\n与全局 POST 同一实现。请求体 ``projectId`` 越权 → 422。被替代:\n``POST /suites``(body.projectId,切片 12 退役)。",
+        "description": "项目内新建用例集(薄路由):归属 = 路径项目;容量/草稿/重名闸\n与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路\n(切片 12 随全局 body.projectId 退役)。",
         "operationId": "create_project_suite_api_projects__project_id__suites_post",
         "parameters": [
           {
@@ -23582,93 +22955,9 @@
         "tags": [
           "report-definitions"
         ]
-      },
-      "post": {
-        "operationId": "create_definition_api_report_definitions_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReportDefinitionCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Definition Api Report Definitions Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Create Definition",
-        "tags": [
-          "report-definitions"
-        ]
       }
     },
     "/api/report-definitions/{definition_id}": {
-      "delete": {
-        "operationId": "delete_definition_api_report_definitions__definition_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "definition_id",
-            "required": true,
-            "schema": {
-              "title": "Definition Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Delete Definition",
-        "tags": [
-          "report-definitions"
-        ]
-      },
       "get": {
         "operationId": "get_definition_api_report_definitions__definition_id__get",
         "parameters": [
@@ -23712,63 +23001,6 @@
           }
         ],
         "summary": "Get Definition",
-        "tags": [
-          "report-definitions"
-        ]
-      },
-      "put": {
-        "operationId": "update_definition_api_report_definitions__definition_id__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "definition_id",
-            "required": true,
-            "schema": {
-              "title": "Definition Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReportDefinitionUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Definition Api Report Definitions  Definition Id  Put",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Update Definition",
         "tags": [
           "report-definitions"
         ]
@@ -24187,7 +23419,7 @@
     },
     "/api/scenarios": {
       "get": {
-        "description": "列表(Page 信封 + M1 响应投影,PG迁移方案 §4.1/§7 M1)。\n\n读侧收紧(authz W3 后全角色同镜头):public + 自己的 + 被引用的。可选\n``visibility=public|private`` 再过滤一层,供前端\"公共 / 我的\"分组\n标签使用。\n\n属主过滤直接在 store 已加载的行上做(此前为 readable_ids 再跑\n一趟全表投影,单请求双全表扫描)。\n\n``scope=private``(authz M2a S7.0)= 我名下且未加入任何项目(「我的\n场景」口径);项目内容走 ``project_id``(公共项目同样按 id)。\n\n浏览镜头(《Suite成员层、引用分享与浏览镜头-设计方案》§5.1):\n``scope=mine`` = 只看自己创建的(含已发布),对 admin 同样生效——\n镜头是查询偏好不动权限边界;API 默认 ``all`` 与现行行为完全一致,\n前端负责默认传 mine。``visibility=public`` 是公共页专用口径,\nscope 不叠加(公共页行为不变)。\n\n多值筛选参数(system/module/priority/tag/author)收逗号联合字符串,\n语义与前端 ``utils/filters.ts`` 对齐(system/tag=OR 携带,其余精确\n命中其一);``updated_within`` 锚 DB 行 updated_at。排序服务端定死\n``updated_at DESC``(§4.1,不接受任意 sort)。分页在 Python 侧切片\n——M1 的服务端查询仍全表加载 payload,SQL 端过滤/排序是 M3 的事。\n``fields=options`` 返回轻量元数据形态(选择器/名称映射专用)。",
+        "description": "列表(Page 信封 + M1 响应投影,PG迁移方案 §4.1/§7 M1)。\n\n读侧收紧(authz W3 后全角色同镜头):public + 自己的 + 被引用的。可选\n``visibility=public|private`` 再过滤一层,供前端\"公共 / 我的\"分组\n标签使用。\n\n属主过滤直接在 store 已加载的行上做(此前为 readable_ids 再跑\n一趟全表投影,单请求双全表扫描)。\n\n``scope=private``(authz M2a S7.0/UPC M2)= 我的私有空间内容\n(「我的场景」口径,真实容器)。\n\n浏览镜头(《Suite成员层、引用分享与浏览镜头-设计方案》§5.1):\n``scope=mine`` = 只看自己创建的(含已发布),对 admin 同样生效——\n镜头是查询偏好不动权限边界;API 默认 ``all`` 与现行行为完全一致,\n前端负责默认传 mine。``visibility=public`` 是公共页专用口径,\nscope 不叠加(公共页行为不变)。\n\n多值筛选参数(system/module/priority/tag/author)收逗号联合字符串,\n语义与前端 ``utils/filters.ts`` 对齐(system/tag=OR 携带,其余精确\n命中其一);``updated_within`` 锚 DB 行 updated_at。排序服务端定死\n``updated_at DESC``(§4.1,不接受任意 sort)。分页在 Python 侧切片\n——M1 的服务端查询仍全表加载 payload,SQL 端过滤/排序是 M3 的事。\n``fields=options`` 返回轻量元数据形态(选择器/名称映射专用)。\n\n项目镜头(切片 12 退役 ``?projectId=``)走项目路径\n``GET /projects/{id}/scenarios``(同一实现,路径钉死项目域);\n再带 ``projectId`` 一律 422 指路。",
         "operationId": "list_scenarios_api_scenarios_get",
         "parameters": [
           {
@@ -24315,23 +23547,6 @@
               ],
               "title": "Scope",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
             }
           },
           {
@@ -24470,27 +23685,8 @@
         ]
       },
       "post": {
-        "description": "新建场景(UPC M2 写入点收敛,``project_access.resolve_content_target``):\n``?projectId=`` = 在该项目内新建(三 kind 统一门,§21);缺省 =\n创建者的**默认私有空间**(契约规则,非猜测 —— §4 每用户恰一个)。",
+        "description": "新建场景(缺省归属面):落创建者的**默认私有空间**(契约规则,\n非猜测 —— §4 每用户恰一个)。项目内新建走项目路径\n``POST /projects/{id}/scenarios``(切片 12:旧 ``?projectId=``\n查询参数退役,再带 422 指路 —— 不静默忽略)。",
         "operationId": "create_scenario_api_scenarios_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -24536,7 +23732,7 @@
     },
     "/api/scenarios/facets": {
       "get": {
-        "description": "五维 facets:modules/systems/tags/authors/priorities 可选值+计数。\n\n替代前端「全量拉回 FilterPopover unique」的 M1 过渡形态。PG 走\nGROUP BY + jsonb unnest;SQLite Python 兜底(方言分派同 list)。\nscope 与 list 同口径(§5.1):mine 只统计自己创建的;visibility=public\n时 scope 不叠加。\n\n``projectId``:行集收敛到项目快照列(取代 scope/visibility 分桶);\n读门与 GET /projects/{id} **同源谓词**(``can_view_project``:成员 ∨\n公共 ∨ 私有属主;评审 P2-13:修前残留「Admin+ 旁路」—— 平台管理员\n凭 ops.write 可读他人私有空间的 facets,与项目详情 404 分裂)。\nfacets 是 list 的派生面,门不得松于 list。",
+        "description": "五维 facets:modules/systems/tags/authors/priorities 可选值+计数。\n\n替代前端「全量拉回 FilterPopover unique」的 M1 过渡形态。PG 走\nGROUP BY + jsonb unnest;SQLite Python 兜底(方言分派同 list)。\nscope 与 list 同口径(§5.1):mine 只统计自己创建的;visibility=public\n时 scope 不叠加。项目口径走项目路径\n``GET /projects/{id}/scenarios/facets``(切片 12:旧 ``?projectId=``\n查询参数退役,再带 422 指路)。",
         "operationId": "scenario_facets_api_scenarios_facets_get",
         "parameters": [
           {
@@ -24583,23 +23779,6 @@
               ],
               "title": "Scope",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
             }
           }
         ],
@@ -24982,71 +24161,6 @@
         "summary": "Export Asset Bundle",
         "tags": [
           "asset-bundles"
-        ]
-      }
-    },
-    "/api/scenarios/{scenario_id}/copy": {
-      "post": {
-        "description": "深拷贝场景+用例+数据集;新属主 = 调用者,visibility=private。\n需要读权限(public 或自己的场景才可复制)。\n\n带 ``name``(另存为):与本人已有场景重名 →\n409 ``name_taken``,detail 带 ``suggestion``(计数后缀名),前端\n确认后带 suggestion 重发;重名判定走 resolve_name_conflict 唯一实现。",
-        "operationId": "copy_scenario_to_me_api_scenarios__scenario_id__copy_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "scenario_id",
-            "required": true,
-            "schema": {
-              "title": "Scenario Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ScenarioCopyIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Scenario"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Copy Scenario To Me",
-        "tags": [
-          "scenarios"
         ]
       }
     },
@@ -26968,7 +26082,7 @@
     },
     "/api/suites": {
       "get": {
-        "description": "suite 列表。API 默认 all(向后兼容惯例);P1 无引用分享 →\n非 admin 的 all ≡ mine(自己的);admin 的 all = 全量(治理)。",
+        "description": "suite 列表(跨项目聚合保留面:scope/visibility 分桶)。API 默认\nall(向后兼容惯例);P1 无引用分享 → 非 admin 的 all ≡ mine(自己\n的);admin 的 all = 全量(治理)。项目镜头(切片 12 退役\n``?projectId=``)走项目路径 ``GET /projects/{id}/suites``;再带\n``projectId`` 一律 422 指路(不静默忽略)。",
         "operationId": "list_suites_api_suites_get",
         "parameters": [
           {
@@ -27000,23 +26114,6 @@
                 }
               ],
               "title": "Visibility"
-            }
-          },
-          {
-            "in": "query",
-            "name": "projectId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Projectid"
             }
           },
           {
@@ -27097,6 +26194,7 @@
         ]
       },
       "post": {
+        "description": "新建用例集(缺省归属面):落创建者默认私有空间(契约规则,§4)。\n项目内新建走项目路径 ``POST /projects/{id}/suites``(切片 12:请求体\n``projectId`` 随调用方迁移退役 —— 422 指路)。",
         "operationId": "create_suite_api_suites_post",
         "requestBody": {
           "content": {

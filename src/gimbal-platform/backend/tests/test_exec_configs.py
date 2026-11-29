@@ -463,12 +463,12 @@ async def test_exec_config_archived_space_write_frozen(client, fresh_db):
         "description": ""})).json()["id"] or space
     r = await client.post(f"/api/projects/{space}/archive", headers=h)
     assert r.status_code in (200, 201), r.text
-    r = await client.post("/api/exec-configs", headers=h, json={
-        "name": "归档空间配置", "scope": "project", "projectId": space,
-        "systems": []})
+    # UPC M4 切片 12:项目执行配置走项目路径(全局 POST = 个人面,
+    # body 带 scope/projectId → 422 指路)
+    r = await client.post(f"/api/projects/{space}/exec-configs", headers=h,
+                          json={"name": "归档空间配置", "systems": []})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "project_not_active"
     # 读面不冻结
-    r = await client.get("/api/exec-configs",
-                         params={"projectId": space}, headers=h)
+    r = await client.get(f"/api/projects/{space}/exec-configs", headers=h)
     assert r.status_code == 200, r.text

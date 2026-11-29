@@ -13,7 +13,7 @@ import { useAuthStore } from '@/stores/auth'
 vi.mock('@/api/integration', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/integration')>()
   return { ...actual,
-    getIntegrationTask: vi.fn(),
+    getProjectIntegrationTask: vi.fn(),
     patchIntegrationTask: vi.fn(),
     runIntegrationTask: vi.fn(),
     deleteIntegrationTask: vi.fn(),
@@ -50,7 +50,7 @@ async function mountPage() {
       { path: '/integrations', component: { template: '<div/>' } },
     ],
   })
-  router.push('/integrations/20')
+  router.push('/integrations/20?projectId=3')
   await router.isReady()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -75,7 +75,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
   beforeEach(() => vi.clearAllMocks())
 
   it('头 + 暂停横幅(token_revoked:解绑主按钮 + 启动置灰)+ 身份与令牌 + 最近运行(实例快照)', async () => {
-    vi.mocked(api.getIntegrationTask).mockResolvedValue(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
       instance: { ...mkTask().instance!, runStatus: 'ok', lastError: '' },
     }))
     const { getAccessToken } = await import('@/api/access-tokens')
@@ -116,7 +116,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
   })
 
   it('最近运行:运行异常时投影 runStatus 人话 + lastError', async () => {
-    vi.mocked(api.getIntegrationTask).mockResolvedValue(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
       instance: { ...mkTask().instance!, pausedReason: '', state: 'idle',
                   runStatus: 'auth', lastError: '凭证 gerrit-bot 认证失败(401)' },
     }))
@@ -128,7 +128,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
   })
 
   it('最近运行:从未运行 → 还未运行过,状态 —', async () => {
-    vi.mocked(api.getIntegrationTask).mockResolvedValue(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
       instance: { ...mkTask().instance!, pausedReason: '', state: 'idle',
                   lastRunAt: null, runStatus: '' },
     }))
@@ -139,7 +139,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
   })
 
   it('manual:横幅优先实例 lastError,缺省回通用文案(不再固定「已解绑令牌」)', async () => {
-    vi.mocked(api.getIntegrationTask).mockResolvedValueOnce(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
       tokenId: null, tokenName: null,
       instance: { ...mkTask().instance!, pausedReason: 'manual',
                   lastError: '属主账号已删除,任务待平台接管' },
@@ -149,7 +149,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
     expect(w1.text()).toContain('属主账号已删除,任务待平台接管')
     w1.unmount()
 
-    vi.mocked(api.getIntegrationTask).mockResolvedValueOnce(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
       tokenId: null, tokenName: null,
       instance: { ...mkTask().instance!, pausedReason: 'manual', lastError: '' },
     }))
@@ -163,7 +163,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
 
   it('令牌处置入口恒指个人设置(authz C1:平台令牌面退役)', async () => {
     // 个人令牌 + token_expired:去续期指向 /profile/tokens
-    vi.mocked(api.getIntegrationTask).mockResolvedValueOnce(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
       tokenKind: 'personal',
       instance: { ...mkTask().instance!, pausedReason: 'token_expired' },
     }))
@@ -174,7 +174,7 @@ describe('IntegrationDetail — 集成详情(原型对齐)', () => {
     w1.unmount()
 
     // 个人令牌 + token_invalidated:去重新生成仍指 /profile/tokens
-    vi.mocked(api.getIntegrationTask).mockResolvedValueOnce(mkTask({
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
       tokenKind: 'personal',
       instance: { ...mkTask().instance!, pausedReason: 'token_invalidated' },
     }))

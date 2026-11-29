@@ -658,8 +658,6 @@ export interface ExecConfigCreate {
   description?: unknown
   isDefault?: boolean
   name: unknown
-  projectId?: number | null
-  scope?: "user" | "project"
   systems?: Array<SystemSubConfig>
   tags?: Array<unknown>
 }
@@ -1420,25 +1418,6 @@ export interface RejectIn {
   reason: unknown
 }
 
-// 定义创建:接受完整 ReportDefinition 形态(选择/投影/呈现顶层
-// 展开)或 definition 键内嵌(平台内部形态)。
-export interface ReportDefinitionCreate {
-  definition?: Record<string, unknown> | null
-  description?: unknown
-  name: unknown
-  presentation?: Record<string, unknown> | null
-  projection?: Record<string, unknown> | null
-  public?: boolean
-  selection?: Record<string, unknown> | null
-}
-
-export interface ReportDefinitionUpdate {
-  definition?: Record<string, unknown> | null
-  description?: unknown | null
-  name?: unknown | null
-  public?: boolean | null
-}
-
 // B1 路径推断入参 — 透传 plate resolve-paths action 的 body。
 export interface ResolvePathsRequest {
   path_prefix?: unknown | null
@@ -1558,15 +1537,6 @@ export interface Scenario {
   steps?: Array<Record<string, unknown>>
   tags?: Array<unknown>
   visibility?: unknown
-}
-
-// POST /scenarios/{id}/copy 可选请求体(另存为)。
-// 
-// 缺省(无 body)= 旧「复制到我的」行为,副本名沿用 ``(副本)`` 后缀;
-// 带 ``name`` = 另存为,重名由端点 409 + suggestion 交前端确认
-// (软校验口径见 scenario_store.resolve_name_conflict)。
-export interface ScenarioCopyIn {
-  name?: unknown | null
 }
 
 // Platform draft container.
@@ -1887,10 +1857,12 @@ export interface SuiteCompositionIn {
 
 // name 可省略:服务端生成不重名的草稿名(「未命名 Suite N」,
 // 重构方案:画布首次拖入创建草稿);带 name 的创建不是草稿。
+// UPC M4 切片 12(D6):全局 POST = 缺省归属面(创建者默认私有空间);
+// ``projectId`` 字段随项目路径退役 —— 请求体再带一律 422 指路
+// (不静默忽略,ProjectPatchIn._reject_default_env 同款)。
 export interface SuiteCreateIn {
   description?: unknown
   name?: unknown | null
-  projectId?: number | null
 }
 
 export interface SuiteDetailOut {

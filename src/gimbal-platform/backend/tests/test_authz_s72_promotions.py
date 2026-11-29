@@ -39,13 +39,17 @@ async def _put_carry(
     client: AsyncClient, headers: dict, scope: str, service: str,
     entries: dict, *, project_id: int | None = None,
 ) -> None:
-    """写 carry 层(project=项目管理员经 API;公共层同理)。"""
-    params: dict = {"scope": scope, "service": service}
-    if project_id is not None:
-        params["projectId"] = project_id
+    """写 carry 层(UPC M4 切片 12:项目层 = 项目路径;公共层 =
+    公共项目路径)。"""
+    from .helpers import http_public_project_id
+
+    if scope == "project":
+        face = f"/api/projects/{project_id}/carry/bindings/fin"
+    else:
+        pub = await http_public_project_id(client, headers)
+        face = f"/api/projects/{pub}/carry/bindings/fin"
     r = await client.put(
-        "/api/carry/bindings/fin", headers=headers,
-        params=params, json={"bindings": {
+        face, headers=headers, json={"bindings": {
             k: (v if isinstance(v, dict) else {"value": v})
             for k, v in entries.items()}})
     assert r.status_code in (200, 201), r.text   # 新建坐标 → 201(切片 5)
@@ -56,7 +60,8 @@ async def _put_source_space_cfg(
 ) -> None:
     """源侧覆盖写进**申请人默认私有空间的容器默认执行配置**(§11.2
     单选:个人默认不参与后端解析,晋升冲突对照的源侧有效值 = 源容器
-    默认执行配置)。整组替换该服务的覆盖。"""
+    默认执行配置)。整组替换该服务的覆盖。UPC M4 切片 12:项目执行
+    配置走项目路径。"""
     from app.core import db as db_module
 
     from .helpers import default_space_id
@@ -65,20 +70,22 @@ async def _put_source_space_cfg(
     uid = me["user"]["id"]
     async with db_module.SessionLocal() as db:
         space = await default_space_id(db, uid)
-    rows = (await client.get("/api/exec-configs", headers=headers,
-                             params={"projectId": space})).json()
+    rows = (await client.get(f"/api/projects/{space}/exec-configs",
+                             headers=headers)).json()
     dft = next((c for c in rows if c["isDefault"]), None)
     entry = {"service": service, "bindings": {}, "carryOverrides": entries}
     if dft is not None:
         merged = [s for s in dft["systems"] if s["service"] != service]
         merged.append(entry)
-        r = await client.patch(f"/api/exec-configs/{dft['id']}",
-                               headers=headers, json={
-                                   "systems": merged,
-                                   "expectedRevision": dft["revision"]})
+        r = await client.patch(
+            f"/api/projects/{space}/exec-configs/{dft['id']}",
+            headers=headers, json={
+                "systems": merged,
+                "expectedRevision": dft["revision"]})
     else:
-        r = await client.post("/api/exec-configs", headers=headers, json={
-            "name": "源空间默认", "scope": "project", "projectId": space,
+        r = await client.post(f"/api/projects/{space}/exec-configs",
+                              headers=headers, json={
+            "name": "源空间默认",
             "isDefault": True, "systems": [entry]})
     assert r.status_code in (200, 201), r.text
 
@@ -260,8 +267,7 @@ class TestApprovalFlow:
         copy_id = r.json()["copy"]["scenarioId"]
         # 项目层收到 host=prod(合并写:未裁决路径不动 —— 项目层原本无 token)
         r = await client.get(
-            "/api/carry/bindings/fin", headers=h_adm,
-            params={"scope": "project", "projectId": pid})
+            f"/api/projects/{pid}/carry/bindings/fin", headers=h_adm)
         assert r.json()["bindings"]["host"] == {"value": "prod",
                                                 "removed": False}
         assert "token" not in r.json()["bindings"]

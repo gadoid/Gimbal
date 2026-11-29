@@ -4,7 +4,14 @@ from __future__ import annotations
 from app.core import db as db_module
 from app.services import carry_store
 
+from .helpers import http_public_project_id
 from .test_carry_api import _admin
+
+
+async def _drift(client, headers):
+    """切片 12:层寻址走项目路径(公共层 = 公共项目路径)。"""
+    pub = await http_public_project_id(client, headers)
+    return await client.get(f"/api/projects/{pub}/carry/drift", headers=headers)
 
 
 async def _seed():
@@ -25,7 +32,7 @@ async def test_drift_three_classes(client, plate):
         {"path": "$.remark", "state": "carry", "type": "string"},
         {"path": "$.new", "state": "carry", "type": "string"}]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/drift", headers=admin)
+    r = await _drift(client, admin)
     assert r.status_code == 200, r.text
     assert r.json()["plateReachable"] is True
     services = r.json()["services"]
@@ -44,7 +51,7 @@ async def test_drift_empty_when_aligned(client, plate):
         {"path": "$.remark", "state": "carry", "type": "string"},
         {"path": "$.old", "state": "carry", "type": "string"}]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/drift", headers=admin)
+    r = await _drift(client, admin)
     fin = next(s for s in r.json()["services"] if s["service"] == "fin-service")
     assert fin["orphaned"] == [] and fin["uncovered"] == []
 
@@ -58,7 +65,7 @@ async def test_drift_plate_down_flags_and_degrades(client, plate):
         await db.commit()
     plate.down = True
     admin = await _admin(client)
-    r = await client.get("/api/carry/drift", headers=admin)
+    r = await _drift(client, admin)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["plateReachable"] is False
@@ -84,7 +91,7 @@ async def test_drift_alias_key_diffed_against_base_face(client, plate):
     plate.fulls = {"fin.ep1": {"request": {"declarations": [
         {"path": "$.ok", "state": "carry", "type": "string"}]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/drift", headers=admin)
+    r = await _drift(client, admin)
     assert r.status_code == 200, r.text
     services = r.json()["services"]
     base_row = next(s for s in services if s["service"] == "fin-service")
@@ -110,7 +117,7 @@ async def test_drift_no_rename_suggestion_when_multiple_candidates(client, plate
         {"path": "$.new", "state": "carry", "type": "string"},
         {"path": "$.new2", "state": "carry", "type": "string"}]}}}
     admin = await _admin(client)
-    r = await client.get("/api/carry/drift", headers=admin)
+    r = await _drift(client, admin)
     assert r.status_code == 200, r.text
     fin = next(s for s in r.json()["services"] if s["service"] == "fin-service")
     assert fin["renamedSuggestions"] == []

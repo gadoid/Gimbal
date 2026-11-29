@@ -19,7 +19,9 @@ import type { RunOptions } from '@/types/m2'
 
 // ── scenarios ────────────────────────────────────────────────
 /** 列表筛选参数(M1 服务端化):多值维度收逗号联合字符串(与后端口径
- *  一致:system/tag=OR 携带,module/author/priority=精确命中其一)。 */
+ *  一致:system/tag=OR 携带,module/author/priority=精确命中其一)。
+ *  UPC M4 切片 12(D6):跨项目聚合面不再收 ``projectId`` —— 项目镜头
+ *  走 :func:`listProjectScenarios`(路径 = 唯一归属)。 */
 export interface ScenarioListParams {
   q?: string
   system?: string
@@ -28,11 +30,9 @@ export interface ScenarioListParams {
   tag?: string
   author?: string
   visibility?: 'public' | 'private'
-  /** S7.0 口径:private = 我名下且未加入任何项目(「我的场景」);
+  /** S7.0 口径:private = 我的私有空间内容(「我的场景」);
    *  all = 现行可见性上限(三区:自己的私有 + 我的项目 + 公共)。 */
   scope?: 'private' | 'mine' | 'all'
-  /** S7.0 项目页签:按项目过滤(与 visibility/scope 可叠加) */
-  projectId?: number
   updatedWithin?: '24h' | '7d' | '30d'
   /** 关注页/关注卡数据源(store 退位后 ?starred=true 服务端过滤)。 */
   starred?: boolean
@@ -44,6 +44,17 @@ export async function listScenarios(
   params: ScenarioListParams,
 ): Promise<ScenarioPage> {
   const { data } = await http.get<ScenarioPage>('/scenarios', { params })
+  return data
+}
+
+/** 项目镜头列表(切片 12:全筛选面与全局同一实现,项目域由路径钉死
+ *  —— 检索/starred/按 Suite 反查/多值维度全下推,FilterPopover 项目
+ *  口径不再降级)。 */
+export async function listProjectScenarios(
+  projectId: number, params: Omit<ScenarioListParams, 'scope' | 'visibility'>,
+): Promise<ScenarioPage> {
+  const { data } = await http.get<ScenarioPage>(
+    `/projects/${projectId}/scenarios`, { params })
   return data
 }
 
@@ -85,11 +96,18 @@ export async function fetchScenarioFacets(params: {
    *  列表的 private 口径,传 private 恒 422(facets-scope-mismatch 登记
    *  的坑面,类型面收窄到端点词表,防止再误用)。 */
   scope?: 'mine' | 'all'
-  /** 项目口径:项目详情场景页签;给定时取代
-   *  visibility/scope 分桶。 */
-  projectId?: number
 }): Promise<ScenarioFacets> {
   const { data } = await http.get<ScenarioFacets>('/scenarios/facets', { params })
+  return data
+}
+
+/** 项目口径 facets(切片 12 新增面,与列表同源实现):行集收敛到
+ *  路径项目,读门 = 项目可见(404 not_found)。 */
+export async function fetchProjectScenarioFacets(
+  projectId: number, q?: string,
+): Promise<ScenarioFacets> {
+  const { data } = await http.get<ScenarioFacets>(
+    `/projects/${projectId}/scenarios/facets`, { params: { q } })
   return data
 }
 
@@ -126,13 +144,25 @@ export async function getScenarioDraft(scenarioId: string): Promise<ScenarioDraf
   return data
 }
 
-/** projectId(S7.0 D6):在项目内新建 —— 门 = 项目成员,公共项目 422。 */
+/** 新建场景(缺省归属面):落创建者默认私有空间(§4 契约规则)。 */
 export async function createScenario(
-  draft: ScenarioDraft, projectId?: number,
+  draft: ScenarioDraft,
 ): Promise<SaveScenarioResult> {
-  const r = await http.post<Scenario>('/scenarios', draft, {
-    params: projectId != null ? { projectId } : undefined,
-  })
+  const r = await http.post<Scenario>('/scenarios', draft)
+  return {
+    scenario: r.data,
+    identityWarnings: identityWarningsOf(r),
+    baseWarnings: identityBaseWarningsOf(r),
+    serviceWarnings: serviceWarningsOf(r),
+  }
+}
+
+/** 项目内新建场景(切片 12:归属 = 路径项目;三 kind 统一门)。 */
+export async function createProjectScenario(
+  projectId: number, draft: ScenarioDraft,
+): Promise<SaveScenarioResult> {
+  const r = await http.post<Scenario>(
+    `/projects/${projectId}/scenarios`, draft)
   return {
     scenario: r.data,
     identityWarnings: identityWarningsOf(r),
@@ -302,15 +332,19 @@ export async function unpublishScenario(scenarioId: string): Promise<Scenario> {
   return data
 }
 
-/** 深拷贝场景+数据集到自己名下(新 id,恒 private)。
- * 另存为:带 name = 自定义副本名,与本人已有场景重名 →
- * 409 code='name_taken',ApiError.detail.suggestion 为计数后缀建议;
- * 不传 name = 旧「(副本)」后缀行为。 */
-export async function copyScenario(
-  scenarioId: string, name?: string,
+/** D5 项目作用域复制(切片 12:「复制到我的」全局面退役):路径项目
+ *  = 源归属;目标由 ``targetProjectId`` 显式指定(缺省 422 ——「复制到
+ *  我的」传默认私有空间 id)。带 ``name`` = 另存为,目标项目域重名 →
+ *  409 code='name_taken',ApiError.detail.suggestion 为计数后缀建议。 */
+export async function copyProjectScenario(
+  projectId: number, scenarioId: string,
+  opts: { name?: string; targetProjectId: number },
 ): Promise<Scenario> {
   const { data } = await http.post<Scenario>(
-    `/scenarios/${enc(scenarioId)}/copy`, name ? { name } : undefined)
+    `/projects/${projectId}/scenarios/${enc(scenarioId)}/copy`, {
+      targetProjectId: opts.targetProjectId,
+      ...(opts.name ? { name: opts.name } : {}),
+    })
   return data
 }
 
@@ -462,6 +496,18 @@ export interface RunScenarioResult {
 
 export async function runScenario(req: RunRequest): Promise<RunScenarioResult> {
   const { data } = await http.post<RunScenarioResult>('/runs', req)
+  return data
+}
+
+/** 项目内执行场景(切片 12:路径场景 = 唯一归属;执行能力门 §7,公共
+ *  项目 403 capability_forbidden)。``req`` 不带 scenarioId/steps ——
+ *  与路径不一致 409、临时调用链 422(后端裁)。 */
+export async function executeProjectScenario(
+  projectId: number, scenarioId: string,
+  req: Omit<RunRequest, 'scenarioId' | 'steps'>,
+): Promise<RunScenarioResult> {
+  const { data } = await http.post<RunScenarioResult>(
+    `/projects/${projectId}/scenarios/${enc(scenarioId)}/execute`, req)
   return data
 }
 

@@ -53,7 +53,8 @@ class TestExportRedaction:
         # 敏感列同样须声明为变量(数据集列 ⊆ 标量声明变量的契约面)
         draft["definition"]["config"]["vars"] = {
             "user": 1, "org": 1, "password": ""}
-        await client.post(f"/api/scenarios?projectId={pid}",
+        # 切片 12(D6):项目内创建走项目路径
+        await client.post(f"/api/projects/{pid}/scenarios",
                           headers=h_own, json=draft)
         r = await client.post("/api/scenarios/sc-m2red/data-sets",
                               headers=h_own,

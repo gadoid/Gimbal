@@ -431,7 +431,8 @@ watch(expandedInFlight, (id, _prev, onCleanup) => {
  *  计数走 PageHead count 常驻;视角说明收进问号悬浮);
  *  逐页收纳批把页脚徽章/默认方案口径段并入同一弹层,页脚不再常驻长说明。 */
 const BADGE_NOTE = '「次数」「并发」是卡片底部两个独立的小徽章,平时只显示当前值,点一下变成可编辑输入框直接改数字;不需要额外弹一整层面板。更深的参数还是要进方案管理去改。方案卡片左上角的「默认」标记指这个场景的默认方案——关注页的执行健康趋势只统计默认方案的执行结果,不跨方案聚合。'
-const pageSubtitle = computed(() => `你创建或拥有的编排\n\n${BADGE_NOTE}`)
+// 切片 12 显式归属(聚合入口,冻结设计 §10):本页 = 私有空间镜头
+const pageSubtitle = computed(() => `归属:我的私有空间 · 你创建或拥有的编排\n\n${BADGE_NOTE}`)
 
 const formatTime = shortDateTime
 

@@ -41,7 +41,9 @@ _SMOKE = [
     ("POST", "/api/integration/tasks", {
         "name": "t", "scenarioId": "sc-none", "identityMode": "personal"},
      404),   # 场景不存在(令牌属主 = 创建者)
-    ("GET", "/api/integration/tasks/999999", None, 404),
+    # 全局 GET /integration/tasks/{id} 已随切片 12 退役(详情走项目路径
+    # /projects/{id}/integration-tasks/{id};项目路由只认 JWT,不入令牌
+    # 冒烟清单)
     ("PATCH", "/api/integration/tasks/999999", {}, 404),
     ("DELETE", "/api/integration/tasks/999999", None, 404),
     ("POST", "/api/integration/tasks/999999/run", None, 404),

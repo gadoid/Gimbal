@@ -184,7 +184,7 @@ import { useRouter } from 'vue-router'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import { Pagination } from '@/components/ui/pagination'
 import { forkPublicSuite, listSuites, type SuiteSummary } from '@/api/suites'
-import { usePagerSize } from '@/composables/usePagerSize'
+import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
 import { shortDateTime } from '@/utils/datetime'
 import { MODE_LABEL } from '@/utils/suiteStructure'
 import { toast } from '@/utils/toast'
@@ -199,31 +199,18 @@ const pageTip = '已发布到公共库的 Suite —— 不可直接运行,复制
   + '\n\n'
   + '公共用例集没有「+ 新建」——创建永远发生在我的用例集,这里只做浏览与复用。复制得到的是完整深拷贝:编排结构、成员场景与数据集一并落地为自己的私有副本,与源互不影响;源后续的修改不会同步到副本。'
 
-const items = ref<SuiteSummary[]>([])
-const loading = ref(true)
-const error = ref(false)
-const q = ref('')
-const modeFilter = ref('')
-// 服务端分页(搜索含发布者名/模式过滤同样走服务端 —— q 由后端在
-// 分页前匹配 name/description/属主名,客户端不再二次过滤当前页)
-const total = ref(0)
-const page = ref(1)
-const { pageSize } = usePagerSize('suite-public', 10)
+// 列表骨架(切片 12 收敛):公共库页 = shared 骨架 public 桶
+// (useServerList 防乱序范式);模式计数仍在本视图(轻查询装饰面)。
+const {
+  q, modeFilter, items, total, page, pageCount, loading, error,
+  pageSize, reload,
+} = useSuiteListView({ kind: 'public' })
+const modeFilters = suiteModeFilters()
 /** 默认卡片视图(原型 _1);列表视图保留原表格列面 */
 const viewMode = ref<'grid' | 'list'>('grid')
 
-const modeFilters = [
-  { key: '', label: '全部' },
-  { key: 'aggregate', label: MODE_LABEL.aggregate },
-  { key: 'chain', label: MODE_LABEL.chain },
-  { key: 'fanout', label: MODE_LABEL.fanout },
-  { key: 'compose', label: MODE_LABEL.compose },
-]
-
 const filtering = computed(() =>
   Boolean(q.value.trim() || modeFilter.value))
-
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 
 const formatTime = shortDateTime
 function ownerInitial(s: SuiteSummary): string {
@@ -253,52 +240,12 @@ async function loadModeCounts(): Promise<void> {
   }
 }
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = false
-  try {
-    const env = await listSuites({
-      visibility: 'public',
-      q: q.value.trim() || undefined,
-      mode: modeFilter.value || undefined,
-      page: page.value, page_size: pageSize.value,
-    })
-    items.value = env.items
-    total.value = env.total
-    if (env.items.length === 0 && page.value > 1) {
-      page.value = Math.max(1, Math.ceil(env.total / pageSize.value))
-      return
-    }
-  } catch {
-    error.value = true
-  } finally {
-    loading.value = false
-  }
-}
-
-// 搜索(防抖)/模式筛选 → 回第 1 页重拉;翻页直接拉
+// 搜索(防抖)→ 模式计数随词刷新(列表重拉由骨架 params watch 接管)
 let qTimer: ReturnType<typeof setTimeout> | undefined
 watch(q, () => {
   clearTimeout(qTimer)
-  qTimer = setTimeout(() => {
-    if (page.value !== 1) page.value = 1
-    else void load()
-    void loadModeCounts()
-  }, 300)
+  qTimer = setTimeout(() => void loadModeCounts(), 300)
 })
-watch(modeFilter, () => {
-  if (page.value !== 1) page.value = 1
-  else void load()
-})
-watch(page, () => void load())
-watch(pageSize, () => {
-  if (page.value !== 1) page.value = 1
-  else void load()
-})
-
-function reload(): void {
-  void load()
-}
 
 async function forkPublic(s: SuiteSummary): Promise<void> {
   try {
@@ -311,7 +258,7 @@ async function forkPublic(s: SuiteSummary): Promise<void> {
 }
 
 onMounted(() => {
-  void load()
+  void reload()
   void loadModeCounts()
 })
 </script>

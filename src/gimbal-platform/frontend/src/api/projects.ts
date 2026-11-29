@@ -82,10 +82,33 @@ export function createProject(body: {
 export function patchProject(id: number, body: {
   name?: string
   description?: string
-  /** S7.3:默认环境(显式 null = 清空;后端按 model_fields_set 区分) */
-  defaultEnvironmentId?: number | null
 }): Promise<ProjectOut> {
   return http.patch<ProjectOut>(`/projects/${id}`, body).then((r) => r.data)
+}
+
+// ── 归属解析(切片 12:D5 复制「到我的」/ 公共层 carry 寻址)────────
+let cachedDefaultSpace: { userId: number; id: number } | null = null
+/** 调用者的默认私有空间 id(§4:每用户恰一个;「复制到我的」的显式
+ *  targetProjectId)。listProjects 同源可见性;按当前用户缓存。 */
+export async function getDefaultPrivateSpaceId(userId: number): Promise<number> {
+  if (cachedDefaultSpace?.userId === userId) return cachedDefaultSpace.id
+  const rows = await listProjects()
+  const hit = rows.find((p) => p.kind === 'private' && p.isDefault === true)
+  if (!hit) throw new Error('默认私有空间不存在(§4 契约违例)')
+  cachedDefaultSpace = { userId, id: hit.id }
+  return hit.id
+}
+
+let cachedPublicProject: number | null = null
+/** 公共项目 id(公共层 carry/模板寻址 = 公共项目路径;listProjects
+ *  对全员含公共项目,AC-51 同源)。进程内缓存。 */
+export async function getPublicProjectId(): Promise<number> {
+  if (cachedPublicProject != null) return cachedPublicProject
+  const rows = await listProjects()
+  const hit = rows.find((p) => p.kind === 'public')
+  if (!hit) throw new Error('公共项目不在可见项目列表')
+  cachedPublicProject = hit.id
+  return hit.id
 }
 
 /** S7.3 装载状态 = 成员凭证清单(只读不落库):项目场景引用的条目 ×

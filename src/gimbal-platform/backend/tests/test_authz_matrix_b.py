@@ -228,11 +228,11 @@ class TestScenarioPrivateNarrowed:
 class TestStewardUnpublish:
     async def test_admin_unpublish_others_public_audits_and_notifies(
             self, client: AsyncClient):
-        from sqlalchemy import select
-
         from app.core import db as db_module
         from app.models.permission import AuditLog, Notification
         from app.models.user import User
+        from sqlalchemy import select
+
         from tests.helpers import role_headers
 
         h_owner = await role_headers(client, "mb_upown")
@@ -272,11 +272,11 @@ class TestStewardUnpublish:
 
     async def test_admin_unpublish_others_private_404_and_no_notification(
             self, client: AsyncClient):
-        from sqlalchemy import select
-
         from app.core import db as db_module
         from app.models.permission import Notification
         from app.models.user import User
+        from sqlalchemy import select
+
         from tests.helpers import role_headers
 
         h_owner = await role_headers(client, "mb_pvown")
@@ -313,7 +313,6 @@ class TestStewardUnpublish:
 
 class TestSuiteNarrowed:
     async def _mk_suite(self, client, h_owner) -> int:
-        from tests.helpers import make_draft
 
         await _mk_scenario(client, h_owner, "sc-mb-su")
         r = await client.post("/api/suites", headers=h_owner,
@@ -344,11 +343,11 @@ class TestSuiteNarrowed:
 
     async def test_steward_unpublish_public_suite_notifies_and_audits(
             self, client: AsyncClient):
-        from sqlalchemy import select
-
         from app.core import db as db_module
         from app.models.permission import AuditLog, Notification
         from app.models.user import User
+        from sqlalchemy import select
+
         from tests.helpers import role_headers
 
         h_owner = await role_headers(client, "mb_supown")
@@ -415,18 +414,21 @@ class TestReportDefinitionMaintain:
 
     async def test_public_definition_owner_is_maintainer(
             self, client: AsyncClient):
-        """新建公共定义:owner = 创建者(公共 ≠ 无主),isPublic=True。"""
-        from sqlalchemy import select as sa_select
-
+        """新建公共定义:owner = 创建者(公共 ≠ 无主),isPublic=True。
+        (切片 12:公共创建 = 公共项目路径治理面,Admin+。)"""
         from app.core import db as db_module
         from app.models.report_definition import ReportDefinitionRow
         from app.services.zone import public_project_id
-        from tests.helpers import role_headers
+        from sqlalchemy import select as sa_select
 
-        h = await role_headers(client, "mb_rdown")
-        r = await client.post("/api/report-definitions", headers=h, json={
+        from tests.helpers import http_public_project_id, role_headers
+
+        h = await role_headers(client, "mb_rdown", role="admin")
+        pub = await http_public_project_id(client, h)
+        r = await client.post(f"/api/projects/{pub}/report-definitions",
+                              headers=h, json={
             "name": "mb-new-pub", "description": "",
-            "selection": {}, "projection": {}, "public": True})
+            "selection": {}, "projection": {}})
         assert r.status_code in (200, 201), r.text
         did = r.json()["id"]
         out = r.json()
@@ -440,56 +442,66 @@ class TestReportDefinitionMaintain:
     async def test_only_maintainer_edits_public_definition(
             self, client: AsyncClient):
         """编辑权 = 维护者:admin 与 super_admin 都不能改他人维护的
-        公共定义(W9-2 起编辑 = 维护者单判);维护者本人 200。"""
+        公共定义(W9-2 起编辑 = 维护者单判);维护者本人 200。
+        (切片 12:写面 = 公共项目路径;公共行人人可见 → 无权 403
+        不再以 404 掩盖。)"""
+        from app.core import db as db_module
+        from app.models.user import User
+        from app.services.zone import public_project_id
+        from sqlalchemy import select as sa_select
+
         from tests.helpers import role_headers
 
         h_owner = await role_headers(client, "mb_rdmt")
         uid = 1  # 由 role_headers 直插;真实 id 从 roster 取
-        from sqlalchemy import select as sa_select
-
-        from app.core import db as db_module
-        from app.models.user import User
-
         async with db_module.SessionLocal() as db:
             uid = (await db.execute(sa_select(User.id).where(
                 User.username == "mb_rdmt"))).scalar_one()
+            pub = await public_project_id(db)
         did = await self._mk_definition(
             client, public=True, owner_id=uid)
+        put = f"/api/projects/{pub}/report-definitions/{did}"
 
         for role, name in (("admin", "mb_rdadm"), ("super_admin", "mb_rdsup")):
             h = await role_headers(client, name, role=role)
-            r = await client.put(f"/api/report-definitions/{did}", headers=h,
-                                 json={"name": "stolen"})
-            assert r.status_code == 404, (role, r.text)
+            r = await client.put(put, headers=h, json={"name": "stolen"})
+            assert r.status_code == 403, (role, r.text)  # 可见无权(非维护者)
 
-        r = await client.put(f"/api/report-definitions/{did}", headers=h_owner,
+        r = await client.put(put, headers=h_owner,
                              json={"name": "maintainer-ok"})
         assert r.status_code == 200, r.text
 
-        # 下架(steward = ops.write ∧ 公共,与场景/suite 同口径):
-        # 普通用户 404;admin 204
+        # 下架(public_admin delete 面,与场景/suite 同口径):
+        # 普通用户可见无权 403;admin 204
         h = await role_headers(client, "mb_rdusr2", role="user")
-        r = await client.delete(f"/api/report-definitions/{did}", headers=h)
-        assert r.status_code == 404, r.text
+        r = await client.delete(put, headers=h)
+        assert r.status_code == 403, r.text
         h2 = await role_headers(client, "mb_rdadm2", role="admin")
-        r = await client.delete(f"/api/report-definitions/{did}", headers=h2)
+        r = await client.delete(put, headers=h2)
         assert r.status_code == 204, r.text
 
     async def test_legacy_ownerless_public_rows(
             self, client: AsyncClient):
         """遗留无主公共行(0037 回填 visibility=public,owner 保持 NULL):
-        全员可读、编辑面冻结(无人是维护者)、Admin+ 可下架。"""
+        全员可读、编辑面冻结(无人是维护者 → 可见无权 403)、Admin+
+        可下架(public_admin)。写面 = 公共项目路径(切片 12)。"""
+        from app.core import db as db_module
+        from app.services.zone import public_project_id
+
         from tests.helpers import role_headers
 
         did = await self._mk_definition(
             client, public=True, owner_id=None)
+        async with db_module.SessionLocal() as db:
+            pub = await public_project_id(db)
         h = await role_headers(client, "mb_rdtype", role="user")
         r = await client.get(f"/api/report-definitions/{did}", headers=h)
         assert r.status_code == 200, r.text
 
         h2 = await role_headers(client, "mb_rdsup3", role="super_admin")
-        r = await client.put(f"/api/report-definitions/{did}", headers=h2,
-                             json={"name": "frozen"})
-        assert r.status_code == 404, r.text     # 编辑冻结(写 = owner 单判)
-        r = await client.delete(f"/api/report-definitions/{did}", headers=h2)
-        assert r.status_code == 204, r.text     # 下架面(steward)
+        r = await client.put(f"/api/projects/{pub}/report-definitions/{did}",
+                             headers=h2, json={"name": "frozen"})
+        assert r.status_code == 403, r.text     # 编辑冻结(无人是维护者)
+        r = await client.delete(f"/api/projects/{pub}/report-definitions/{did}",
+                                headers=h2)
+        assert r.status_code == 204, r.text     # 下架面(public_admin)
