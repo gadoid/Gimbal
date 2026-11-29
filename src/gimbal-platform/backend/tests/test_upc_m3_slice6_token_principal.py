@@ -365,9 +365,10 @@ def test_0075_fresh_chain_noop():
         finally:
             eng.dispose()
         command.upgrade(_cfg(sync_url), "head")
-        # 0076 起 fresh 链 head 推进到项目删除进度表(切片 4);本测的
-        # 空转点仍看 0075:fresh baseline 即终态,数据不动、不写迁移审计
-        assert _revision(sync_url) == "0076_project_disposal"
+        # 0076/0077 起 fresh 链 head 依次推进(项目删除进度表、M5 形状
+        # 收敛);本测的空转点仍看 0075:fresh baseline 即终态,数据
+        # 不动、不写迁移审计
+        assert _revision(sync_url) == "0077_m5_shape_converge"
         eng = create_engine(sync_url)
         try:
             with eng.begin() as conn:

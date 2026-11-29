@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 14 · 三类空间完成 —— M4 vitest 出口全落** —— ①按 openapi.json 生成 JSON Schema 与运行时校验器:`gen_frontend_contract.py` 第三产物 `contractSchemas.ts`(11 种子 → ref 闭包 **20 schema**,单文档 `$defs` + ref 重写 `#/$defs`,draft 2020-12 = OpenAPI 3.1 同方言;`--check` 守卫随 targets),`validateContract.ts` 手写薄壳(ajv 8.20 入 devDependencies,仅测试引用不进应用运行时)②三类空间矩阵验收 19 钉:**真实 router/store/组件**(`@/router` 全路由表含守卫 + 真实 pinia + ProjectLayout/七模块原组件,仅 API 传输 mock),夹具先过契约校验器再喂组件,§7 能力矩阵逐位断言 —— capabilities 深等矩阵行(三 kind)、模块导航正反、access「开 ≠ 授权」页签按权限收、user 只读+执行、private 默认空间删除保护③归档只读:capabilities 不变(容器位)、写域全落 False、**执行入口收起**;删除错误态:409 `project_not_empty` 局部浮出项目不失效(409 ≠ 失效码),成功删除回列表④验收暴露两处真实缺口修复:三处 run 入口(场景/用例集/集成)此前只看容器能力,归档后仍渲染执行钮 → `projectModules.executionEntryEnabled`(执行能力 ∧ status=active)统一投影;ScenariosPublic 公共原件(带归属行)渲染执行项但后端项目 execute 面恒 403 → 行级门控收起,存量散行保留引擎面POST /runs(切片 12 复裁保留清单)⑤契约校验钉 23 个:RunSchemeOut 信封+payload 随行(1A+1B 带字段模型)、通用 object 负例逐条拒绝、ServiceBinding `additionalProperties: false` 拒退役 url 键、TS 桥接 4 处;后端零改动 head 0076,前端全量 **181 文件 1662 passed / 1 skipped / 0 failed**(基线 1620 → +42),eslint 零违规,vue-tsc 零错,无 API 变化 → 契约快照不动、新生成物 --check 一致,diff-check 干净,Ruff changed ≤ 基线,开发库 5432 未动(§3.48);AC-18「三类空间真实后端贯通」腿登记随 Integration Suite 承接切片(post-M5);前轮:切片 13(§3.47)、切片 12(§3.46)、切片 11(§3.45)、切片 10(§3.44)、切片 9(§3.43);实施计划 = docs/upc-m3-closeout-m4-plan.md)
+> 最后更新:2026-11-29(**阶段 6 · M5 切片 15 第一段:准入核查 + 停机原地升级演练完成** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);**真实切换(清空性破坏操作)待用户明确 go**;前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -16,7 +16,7 @@
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
 | M4 前端 | ● **切片 9–14 已全部交付**(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役;§3.47:AccountCombo 模块 —— 两笔事务「组合已创建/绑定未保存」+ 重试探测复用;§3.48:三类空间 —— 契约 JSON Schema + ajv 运行时校验器 + §7 矩阵逐位断言含归档只读/删除错误态,验收暴露的归档执行入口与公共原件执行项两缺口修复) | 切片 9–14 提交(§3.43–§3.48) | M4 vitest 出口全落:AC-16(切片 12 契约面)、AC-17(切片 10)、AC-18 乱序/§7 正反/运行时 schema 校验三类空间(切片 14);**AC-18「真实后端贯通」腿登记随 Integration Suite 承接切片(post-M5)**;升级切换(切片 15)另行准入 |
-| M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
+| M5 迁移与验证 | ◐ **切片 15 第一段完成:准入 + 演练全绿(数据两腿 + 案卷步);E2E 腿待自举编排器契约追赶;真实切换待用户 go**(§3.49) | `app-pg-20261129-231110-pre0067.dump`(回退备份) | 切换 = 停机原地升级(**实况 0066 一次升到 head = 0067..0077;计划「0070」已勘误**):准入 = M3/M4 全部合入 ✅、head 0076→0077 ✅、零在飞 ✅;演练先在 15432 另建库(gimbal_m5_rehearsal)完整走一遍 ✅(0067 → §20.6 整备 6 行 → head;断言 11/11;漂移门 0 拦截);切换停机、`pg_dump` 留回退备份 ✅(已备,切换时再取终备);出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20;E2E 腿随自举承接)。§3.13 三项只约束导出/导入能力(AC-35)
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
 **回归基线(截至 `88b70214`)**:全量 `2393 passed / 2 skipped / 0 failed`(真实 PG 测试库,xdist);
@@ -3340,3 +3340,107 @@ vitest 腿)全落。
 + pg_dump 留回退;出口 = 八类资产数据保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发
 令牌后端到端跑通 = 验收 20)—— **另行准入,须用户明确下令(含准入确认)后才开工**。
 M7 = 纯清理。
+
+---
+
+## 3.49 切片 15 第一段:M5 准入 + 停机原地升级演练(2026-11-29)
+
+**准入核查(计划「15 · 开发库升级切换」第 1 步)。** M3/M4 全部切片已合入
+(台账 §3.43–§3.48,head `76720c5a`);迁移链单父链核对
+0066→0067→…→0076 无分叉;dev 库(`gimbal` @ gimbal-pg 容器 —— 台账惯例
+「dev=5432」即容器内口,宿主映射 15432)实测停在 **`0066_incremental_model_align`**
+—— 计划/D15/台账多处写的「0070 一次升到 head」与实况不符(2026-11-24
+原地升级先例同型:当时实测 0064 vs 记录 0065,已勘误),**勘误:切换窗口
+= 0066 一次升到 head(0067..0077,含本段新增 0077)**。`pg_stat_activity`
+零在飞连接;平台/plate 无监听进程;`ensure_schema_sync` 启动守卫(落后
+即拒)全程未触发 —— dev 库准入前零写入。
+
+**回退备份。** `pg_dump -Fc` 全量 → `backend/app-pg-20261129-231110-pre0067.dump`
+(runbook §3 惯例命名;`*.dump` 已 gitignore);`pg_restore --list` 对账
+public **43 表无缺**;schema-only 快照 `D:/Gimbal/backups/m5-schema0066.sql`
+(补 `CREATE EXTENSION pg_trgm` + alembic_version 行,供漂移门恢复)。
+
+**演练库。** 15432 实例另建 `gimbal_m5_rehearsal`(不覆盖测试库),恢复
+转储后与 dev 逐位一致(0066 / users 20 / scenarios 65 / schemes 79 /
+executions 165 / tokens 0;public 43 表)。dev 库与 gimbal_test 全程未动。
+
+**§20.6 整备步(演练真实发现 ①)。** 0068 迁移前置核验在真实存量上拦下
+**6 行跨区 suite_members**:私有套件(3/6/7/15,属主 step2_probe /
+gimbal_boot 两个测试账号)引用**公共项目原件**(项目 1 = `public`「公共」,
+8 场景 4 属主 = 公共化原件,合法资产)。处置 = 解除成员行(不删套件与
+场景,公共目录不动;UPC 正道 = 1C fork)。新脚本
+`scripts/m5_switch_assertions.py` 子命令 `reconcile-suite-zone`(0067 后、
+0068 前执行;默认 dry-run,`--apply` 才删;审计入账 `upc_m5_zone_reconcile`,
+与 0071 `integration.split_clear` 同型)。首版规则(一律按属主默认空间)
+误删 5 行 —— 套件 2「下单到退款」**本就摆在公共项目**,修正为 0068 同款
+「既有 project_id 优先,否则属主默认空间」后精确 6 行;演练库自 dump
+重建干净重跑。
+
+**升级 + 断言。** 演练序列 = `upgrade 0067` → 整备(6 行解除 + 审计)→
+`upgrade head`(0068..0076 十连过)。断言脚本三子命令:
+* `snapshot`(只读):逐 public 表行数 + **逐列 md5 摘要**(json/jsonb
+  `::jsonb::text` 规范化;carry 两表按 0074 同款 CASE 预投影 —— 改写面
+  显式受检不豁免);
+* `assert`(验收 20 两腿机械化):revision=head、清零面为零(0071 订阅态
+  cleared=7 / 0073 执行族 165→0 / 0075 令牌)、行数逐一相等(projects
+  +19 默认空间、integration_tasks −7、suite_members −6 各按审计找平)、
+  **逐列摘要相等**、列退役仅 0070 设计内 exec_configs (scope, scope_id)、
+  新增 8 表如实列出 —— **PASS 11/11**(dev 6763 行资产逐列无损)。
+
+**漂移门(演练真实发现 ②)。** `check_migration_drift.py` 首次喂 **dev
+真实 schema0066 快照**(入库 fixture 还停在 0023,未随发版推进 —— 欠账
+登记):窗口 0067..head 终态与模型 **7 项漂移**,全为「真实存量路径守卫
+分叉」:① environments.description/created_at/updated_at 与 users.role
+(0015 时代可空列从未收紧;实测 0 NULL,零回填);② executor_instances
+0073 `create_table` 用 UniqueConstraint 建了模型声明的同名唯一 Index;
+③ 0015 旧索引 `ix_integration_templates` 模型早不声明、0071 拆表守卫
+路径漏摘。**新迁移 `0077_m5_shape_converge`**(fresh 守卫空转,存量路径
+治愈;downgrade 形状级对称)收敛;门复跑 **差异 0 项 / 拦截 0 项**。
+首版 0077 的建索引守卫被 PG 反射坑误跳过(唯一约束底层索引与约束同名,
+`get_indexes` 一并报出)→ 存在性检查移到删约束之后重反射;演练库
+downgrade→upgrade 双向验证。此前各切片漂移门用的都是 0023 老 fixture
+(旧路径 ≠ 真实存量路径),本段首次以真实转储过门。
+
+**案卷清理步演练(切换第 3 步)。** `data/runs/cases` 隔离副本
+(**21552 个 run 目录 / 109MB**)同款清空 → **0 残留 / 0 字节**;真实
+DATA_DIR 未动(21552 不变)。
+
+**运行时栈验证(E2E 前置)。** 演练后端(uvicorn :8000,DATABASE_URL→
+演练库,DATA_DIR→隔离目录)与 plate(:8890)按 `restart-services.ps1`
+同款双起成功;升级库过 `ensure_schema_sync` 启动守卫(head 一致);
+部署表 platform-probe / platform-service 正指 :8000(演练端口吻合);
+自举账号注册/登录通。**自举编排器契约漂移(登记承接)**:
+`gimbal-bootstrap` `_ensure_credential` 仍按退役的 url/alias 凭据形状打
+`/api/auths`,平台现行契约 = system/envId 坐标 + service_identities 条目
+按 ref 引用 —— 编排器需一轮契约追赶,E2E 腿(重新订阅 + 签发令牌 +
+场景执行 + Integration 调度)随之在演练与真实切换窗口各执行一次。
+
+**出口证据。** 后端变更 = 0077 迁移 + 两处迁移测试 head 钉推进
+(test_upc_m3_slice4/6 的 `_revision` 断言 0076→0077);全量
+`TEST_DATABASE_URL=15432/gimbal_test` xdist **2576 passed / 3 skipped /
+0 failed**(与基线同数);契约快照不动(`gen_frontend_contract --check`
+一致 —— 无 API 变化);Ruff 新文件零违例、changed ≤ 基线(detached
+worktree @ `76720c5a` 对比);`git diff --check` 干净;**开发库全程零
+写入**(pg_dump 只读;演练在另建库)。
+
+**登记。**
+* 勘误:计划「15 · 开发库升级切换」/ D15 / 台账 §5 与里程碑行的
+  「0070 一次升到 head」→ 实况 0066(切换窗口 = 0067..0077)。
+* 欠账:`check_migration_drift.py` 快照 fixture(schema-snapshot-0023.sql)
+  未随发版推进,历轮漂移门未覆盖真实存量路径;切换完成后以 0077 终态
+  重转储替换。
+* 欠账:dev 库三组 `t_mig_*` 测试残留 schema(1fda1aee/4cd2e748/
+  d59ebe57,46/48/46 表)惰性无害;切换窗口可顺手 DROP。
+* 承接:gimbal-bootstrap 编排器契约追赶(凭证 system/envId +
+  service_identities 条目)→ 完成切片 15 的 E2E 腿。
+* AC-18「真实后端贯通」腿维持原登记(migration ≥ 0077 已满足版本前提,
+  随 Integration Suite 承接切片)。
+
+**停点状态。** **切片 15 第一段完成(准入 ✅ / 演练 ✅:数据两腿 + 案卷
+清理步;E2E 腿待自举编排器契约追赶)。** 下一动作 = **真实切换**,待
+用户明确 go:① 停平台与调度(用户侧确认;现无监听)② `pg_dump` 终备
+③ `upgrade 0067` → `reconcile-suite-zone --apply`(解除 dev 同 6 行)→
+`upgrade head` ④ 清空 dev `DATA_DIR/runs/cases`(21552 目录,case.json
+含明文凭据)⑤ 断言(同脚本对 dev)⑥ 起服冒烟 + E2E(自举承接后)。
+切换为清空性破坏操作(执行族/订阅投递/令牌清零 + 案卷目录删除),
+**回退 = dump 重放**(runbook §5)。M7 = 纯清理。

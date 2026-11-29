@@ -155,7 +155,7 @@ def test_migration_0076_progress_table():
         finally:
             eng.dispose()
         command.upgrade(_cfg(sync_url), "head")
-        assert _revision(sync_url) == "0076_project_disposal"
+        assert _revision(sync_url) == "0077_m5_shape_converge"
         eng = create_engine(sync_url)
         try:
             insp = inspect(eng)
@@ -219,7 +219,7 @@ def test_migration_0076_progress_table():
             eng.dispose()
         # fresh 链守卫空转(baseline 即终态,再升 head 不重复建)
         command.upgrade(_cfg(sync_url), "head")
-        assert _revision(sync_url) == "0076_project_disposal"
+        assert _revision(sync_url) == "0077_m5_shape_converge"
         # downgrade 对称删表
         command.downgrade(_cfg(sync_url), "0075_token_principal")
         eng = create_engine(sync_url)
