@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 12 · 列表接入完成** —— 「场景三处 / 套件两处」重复列表收敛 + 调用方整体迁切片 7 项目 API,同一提交退役 §3.41 登记 17 条被替代面中已无调用方的 15 条:GET/POST /scenarios?projectId(422 project_path_required 守卫,不静默)、全局「复制到我」POST /scenarios/{id}/copy(→ D5 项目 copy,targetProjectId = 默认私有空间)、suites projectId(查询参数 + 请求体)、exec-configs projectId / scope=project / 全局行路径项目行(个人面保留)、carry scope=global|project 全套路由 + fields MemberUser 面(→ /projects/{id}/carry/* 路径寻址;公共层 = 公共项目路径;并集读 GET /carry/bindings 保留)、integration tasks ?projectId(无参聚合面保留)/ 交互创建 projectId·public 翻转(令牌注册面与个人区缺省面保留)/ 全局任务详情(→ /projects/{id}/integration-tasks/{id} + ?projectId= 深链,令牌预检行带归属)、report-definitions 全局写面 POST/PUT/DELETE 含 public 旗标(→ 项目路径;GET 三区并集与 transfer 治理面保留);复裁保留:POST /runs scenarioId 腿(个人区场景 + Runner 批次引擎面)、POST /scenarios 无参缺省归属面、POST /suites 无参缺省归属面、GET /report-definitions 三区并集;承接面加宽:GET /projects/{id}/scenarios 全筛选面(薄路由委派同一实现)+ 新增 /projects/{id}/scenarios/facets + /projects/{id}/carry/drift(切片 7 缺口补齐);前端:useScenarioListView project 桶接项目路径与项目 facets、新 useSuiteListView 收敛 SuiteLibrary/SuitesPublic/SuitesModule 三处、ProjectScenariosTab 用例集下拉/验证执行(项目 execute 面)/复制到我的(D5)、CaseComposer 项目路径创建与 D5 另存为、IntegrationCenter 创建按场景归属分路 + 行归属 chip、IntegrationDetail ?projectId= 项目路径(令牌预检行带 projectId 深链)、carry.ts 路径寻址客户端(组件零改动)、ProjectLayout 头卡统计(场景/用例集/集成任务/成员 + 7 天成功率/今日执行)与页签计数徽章回归、聚合入口显式归属声明;AC-52 验收钉:场景模块项目桶跨项目(卸载后迟到响应零写入)与同项目连续筛选(防抖窗口内旧响应零写入)各一枚;15432 全量 **2576 passed / 3 skipped / 0 failed**(与 §3.41 基线同数),前端全量 178 文件 1611 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错,契约快照(−6 退役路径 / +2 承接面)与前端生成物重生,Ruff changed 全 ≤ 基线;开发库 5432 未动(§3.46);前轮:切片 11(§3.45)、切片 10(§3.44)、切片 9(§3.43);实施计划 = docs/upc-m3-closeout-m4-plan.md)
+> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 13 · AccountCombo 模块完成** —— 切片 11 的账户组合占位组件落地为全量页面:①列表(默认标记/条目摘要/引用计数/版本)②新建与编辑(服务 → 身份条目;保存前消费切片 7 探测上下文端点,条目逐条诊断 + 同名候选,未登记/异基条目拦截保存,不得 mock)③绑定方案 —— 组合创建与方案绑定**分两笔事务**:tx1 = POST 组合 → 「组合已创建」横幅,tx2 = PUT /scenarios/{sid}/run-schemes/{schemeId}(wire 整包回传 + accountComboId + expectedRevision CAS,每次尝试重取方案 fresh revision,blocked 方案不可改绑 §20.3)失败 → 「绑定未保存」横幅并列显示,对话框保持、草稿不清、不显示为已保存;重试恒先探测 —— 同名同条目(exactMatch,按 service 排序比较 {service, alias} 对)才复用组合进入绑定步(create 恒一次),同名条目不同不得误复用(拦截改名指路,后端 409 兜底)④既有组合只读诊断(GET /{id}/diagnosis,聚合布尔零明文,项目池信号仅 normal)⑤删除被引用 409 account_combo_in_use → 引用方案清单内联(禁级联解绑);归属 = 当前路径项目不设归属单选,能力 = account_combo 由切片 11 registry 判定(Public 模块不可见),写面 = project.content.write;列表 404 not_found → reportFailure('project') 项目级失效(切片 10 契约);api/accountCombos.ts 八端点客户端,SchemeV2 补 accountComboId 显式契约(v4 §4.2「静默丢键」陷阱的显式化,workbench 整包回传恒携带);绑定候选 = 同项目场景(硬同区);后端零改动 head 0076,15432 全量 **2576 passed / 3 skipped / 0 failed**(与基线同数),前端全量 179 文件 1620 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错,无 API 变化 → 契约快照与前端生成物不动,diff-check 干净,开发库 5432 未动(§3.47);前轮:切片 12(§3.46)、切片 11(§3.45)、切片 10(§3.44)、切片 9(§3.43);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | M1 容器与授权 | ✅ | `260b7138` + `8febbf26` | 多私有空间(AC-02)/ 项目列表与对象可见性一致(AC-51)/ 隔离结构 Suite 父端移动 / §20.4 双路径断言 —— 全过 |
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
-| M4 前端 | ◐ 切片 9/10/11/12 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役),切片 13–14 待做(冻结稿已入库 c1446fe7) | 切片 9–12 提交(§3.43–§3.46) | 三类空间 E2E + AC-52 异步乱序(跨项目/同项目钉已落 §3.46);ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
+| M4 前端 | ◐ 切片 9/10/11/12/13 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役;§3.47:AccountCombo 模块 —— 两笔事务「组合已创建/绑定未保存」+ 重试探测复用),切片 14 待做(冻结稿已入库 c1446fe7) | 切片 9–13 提交(§3.43–§3.47) | 三类空间 E2E + AC-52 异步乱序(跨项目/同项目钉已落 §3.46);ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
 | M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
@@ -3197,3 +3197,70 @@ copy)/新增 2(/projects/{id}/carry/drift、/projects/{id}/scenarios/facets),Sui
 **停点状态。** 阶段 5 · M4 前端进行中(9–12 ✅,剩 13–14)。下一片 = **切片 13 · AccountCombo
 模块**:账户组合模块交付(切片 11 的占位组件落地;用切片 7 诊断/探测端点,不得 mock;组合创建
 和方案绑定分两笔事务;能力 = account_combo,Public 关闭由 registry 判定)。说「继续」即开工。
+
+
+## 3.47 阶段 5 · M4 前端切片 13:AccountCombo 模块(2026-11-29 续十五)
+
+**交付面。** 切片 11 模块表第 3 行的账户组合占位组件(AccountCombosModule)落地为全量页面,
+按组合 v4 契约(冻结设计 §5.1 + `01-06-account-combo-spec-v4-scheme-bound`)从零交付,归属
+= 当前路径项目(**不设归属单选**,§10);能力 = `account_combo` 由切片 11 纯数据 registry 判定
+(Public 关闭 → 模块不可见),写面 = `project.content.write`(私有属主 / normal admin+member,
+与后端 `_load_project(write=True)` WRITER_ROLES 同谓词)。五区块:
+
+1. **列表**:名称/描述、条目摘要(service → alias)、默认标记、引用计数(显式列 SQL 面)、
+   版本 revision;空态与失败态分离(FE-02)。
+2. **新建与编辑**:名称(项目内唯一)+ 描述 + 条目行(服务键 datalist + 身份条目 select,
+   候选 = 注册表同基条目;已删别名 disabled option 保值可见,重选即恢复)。编辑 = PATCH
+   **只带变更域**(后端整体替换式:None = 不改,entries 显式给值才整体替换)。
+3. **绑定方案**(两笔事务,见下)。
+4. **诊断**:既有组合 `GET /{id}/diagnosis` 只读 —— aliasRegistered/baseMatch/system/instanceCount/
+   myAccountsLoaded/projectAccountsAvailable/ok 聚合布尔,**零明文**(无账号字段);「已装载」为
+   Advisory 运行信号(执行池按 credentialSource 链,组合不决定凭证来源);项目池信号仅 normal
+   (§7 私有凭证池关闭,后端同口径)。
+5. **删除**:被引用 409 `account_combo_in_use` → error detail.schemes 内联引用方案清单
+   (方案名 + 所属场景),禁级联解绑(§5.1);设默认 = `POST /{id}/set-default`(旧默认自动摘除)。
+
+**两笔事务与重试语义(验收钉)。** 组合创建(tx1 = POST /projects/{id}/account-combos)与方案
+绑定(tx2 = PUT /scenarios/{sid}/run-schemes/{schemeId})显式分离,UI 各自反馈:
+
+- tx1 成功 → 「组合已创建」横幅(createdCombo 态,持久显示);tx2 失败 → 「绑定未保存」横幅
+  **并列**显示,对话框保持、表单草稿原样、不显示为已保存;组合已在库 → 列表即时刷新。
+- 绑定写面按 v4 §5.2 复用 `/run-schemes`(零新端点):wire 整包回传方案现值 + `accountComboId` +
+  `expectedRevision` CAS;**每次绑定尝试重取方案列表**(fresh revision,并发保存不静默覆盖);
+  `repairStatus = blocked` 方案禁选(改绑须经方案工作台修复命令,§20.3 的 409 兜底)。
+- **保存流恒先探测**(切片 7 真实端点 `POST …/probe-context`,草稿不落库,不得 mock):
+  条目逐条诊断 —— `ok = aliasRegistered ∧ baseMatch` 为假拦截保存并渲染诊断行;同名候选按
+  **service 排序**比较 `{service, alias}` 对,`exactMatch` 才复用 `matchingComboId` 进入绑定步
+  (重试路径 create 恒一次,不重复建);`nameExists ∧ ¬exactMatch` **不得误复用** —— 拦截并指路
+  改名(项目内名称唯一,后端 409 `account_combo_name_exists` 兜底)。重试改了条目同样拦下
+  (条目须与已建组合完全一致才可复用)。
+- 绑定候选 = **同项目场景**(`listProjectScenarios` 项目路径,硬同区 = combo.project_id ==
+  scenario.project_id,跨项目后端 422 `account_combo_scope_mismatch` 兜底)→ 场景运行方案。
+
+**配套改动。** `api/accountCombos.ts` 新客户端:八端点(list/create/get/patch/set-default/delete/
+probe-context/diagnosis),六域错误码已在生成物 union;`SchemeV2` 补 `accountComboId?: number | null`
+—— wire 本就携带(0071 显式列双向映射),类型显式化 = v4 §4.2「静默丢键」陷阱的显式化:方案
+工作台 save/rename/duplicate 的整包 spread 从此有类型钉(缺键 = 静默解绑)。工件防御:select
+v-model 在无匹配 option 时(jsdom selectedIndex=-1,真实浏览器不可达)写 undefined,
+`degradedAlias`/条目清洗面加 `?? ''` 守卫。
+
+**测试。** 9 个 vitest 钉(`AccountCombosModule.test.ts`):两笔事务并列反馈(草稿不显示为已保存)、
+重试先探测 + exactMatch 复用(create 恒一次)+ fresh revision 重绑成功关对话、同名条目不同
+不得误复用(create 不发)、条目诊断拦截保存(probe-context 消费契约)、删除 in-use 引用清单
+(行不消失)、绑定候选同项目 + blocked 禁选、列表 404 not_found = 项目级失效(reportFailure('project')
+→ store error,局部错误旗按构造不再亮 —— 错误面归 ProjectLayout ready 门)、设默认 + 诊断对话框
+零明文断言、编辑 PATCH 只带变更域 + 同名 409 指路。
+
+**出口证据。** 后端零改动(alembic head `0076_project_disposal` 不变);15432 定向回归
+(slice7 组合面/组合装配/M2 域/review4)54 passed;15432 静默全量 xdist **2576 passed /
+3 skipped / 0 failed**(与 §3.41 基线同数);前端 vitest 全量 **179 文件 1620 passed / 1 skipped /
+0 failed**,eslint 全量零违规,vue-tsc 零错;无 API 变化 → 契约快照与前端生成物不动;
+`git diff --check` 干净;开发库 5432 全程未动;升级切换(切片 15)另行准入。
+
+**停点状态。** 阶段 5 · M4 前端进行中(9–13 ✅,剩 14)。下一片 = **切片 14 · 三类空间**:
+vitest 使用真实 router/store/组件,按 openapi.json 生成 JSON Schema 与运行时校验器(所需依赖
+随本片加入 devDependencies),覆盖 ProjectContext、AccountCombo、RunScheme(RunScheme 响应自
+1A+1B 起是带字段模型,不再是通用 object);按冻结设计 §7 能力矩阵逐位断言,包含归档只读及
+删除错误态。验收:Private 非所有者不可见,所有者能见执行、组合、项目 Carry、默认环境与项目
+ExecConfig,无凭证池与边界 Token 入口;Public 无执行、组合、凭证/Token、项目 ExecConfig 入口,
+默认环境关闭,公共 Carry 可读;Normal 对 admin/member/user 分别验证。说「继续」即开工。

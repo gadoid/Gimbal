@@ -1,28 +1,878 @@
-<!-- AccountCombosModule.vue — 账户组合模块占位(UPC M4 切片 11 模块表
-     第 3 行;能力门 = account_combo 由 registry 判定,public 关闭 →
-     模块不可见)。本片只交付路由与模块面;页面按 v4 契约从零交付
-     (CRUD、设默认、诊断、引用与探测上下文)是切片 13,诊断与探测
-     上下文消费切片 7 的只读端点、不得 mock —— 占位说明如实标注,
-     不渲染任何假数据。 -->
+<!-- AccountCombosModule.vue — 账户组合模块(UPC M4 切片 11 模块表
+     第 3 行,切片 13 从零交付;能力门 = account_combo 由 registry
+     判定,Public 关闭 → 模块不可见)。
+
+     设计口径(冻结设计 §5.1/§10 + 组合 v4):
+     · 归属 = 当前路径项目,不设归属单选;私有 = 属主写,normal =
+       admin/member 写(WRITER_ROLES),Public 模块整体不可见。
+     · 区块:①组合列表(默认标记/条目摘要/引用计数/版本)
+       ②新建与编辑(服务 → 身份条目;保存前探测上下文 —— 切片 7
+         真实端点,不得 mock:条目逐条诊断 + 同名候选)
+       ③绑定方案(组合创建与方案绑定分两笔事务:tx1 = POST 组合,
+         tx2 = PUT /scenarios/{sid}/run-schemes/{schemeId} 携带
+         accountComboId;失败 UI 分别显示「组合已创建」「绑定未保存」,
+         草稿不显示为已保存)
+       ④诊断(既有组合只读诊断,聚合布尔零明文)
+       ⑤删除(被引用 409 account_combo_in_use + 引用方案清单,禁级联解绑)
+     · 重试语义(验收钉):保存流恒先探测 —— 同名候选按 service 排序
+       比较 {service, alias} 对,完全一致才复用组合进入绑定步;相同
+       名称但条目不同不得误复用(项目内名称唯一,后端 409 兜底)。 -->
 <template>
-  <div class="acb-empty" data-testid="prj-acb-placeholder">
-    <h2>账户组合</h2>
-    <p>
-      模块已按容器能力开启。页面(组合 CRUD、设默认、诊断与探测上下文)
-      随 UPC M4 切片 13 交付 —— 当前版本还没有可渲染的内容。
+  <section class="acb-section" data-testid="prj-acb-section">
+    <header class="acb-head">
+      <h2>账户组合</h2>
+      <p class="hint">
+        项目内共享的「服务 → 身份条目」映射,归属当前项目;运行方案经
+        accountComboId 绑定,组合改动传播到所有引用它的方案(默认项仅作
+        新方案预选提示)。
+      </p>
+    </header>
+
+    <div v-if="loading" class="hint">加载中…</div>
+    <p v-else-if="listError" class="hint" data-testid="prj-acb-err">
+      账户组合读取失败 —— 不代表项目没有组合,刷新重试。
     </p>
-  </div>
+    <template v-else>
+      <div v-if="canWrite" class="acb-actions">
+        <button type="button" class="act-btn primary" data-testid="prj-acb-new"
+                @click="openCreate">新建组合</button>
+      </div>
+
+      <!-- 删除冲突(409 in_use):引用方案清单,禁级联解绑(§5.1) -->
+      <div v-if="deleteConflict" class="acb-conflict" data-testid="prj-acb-inuse">
+        <p class="conflict-title">
+          「{{ deleteConflict.name }}」被 {{ deleteConflict.schemes.length }} 个方案引用,须先解绑或换绑后再删除。
+        </p>
+        <ul class="conflict-list">
+          <li v-for="s in deleteConflict.schemes" :key="`${s.scenarioId}/${s.schemeId}`">
+            方案「{{ s.schemeName }}」· 场景「{{ s.scenarioName }}」
+          </li>
+        </ul>
+        <button type="button" class="act-btn" data-testid="prj-acb-inuse-dismiss"
+                @click="deleteConflict = null">知道了</button>
+      </div>
+
+      <div v-if="rows.length" class="lib-card">
+        <table class="slib-table">
+          <thead><tr>
+            <th>组合</th>
+            <th>条目(服务 → 身份条目)</th>
+            <th style="width:6rem">默认</th>
+            <th style="width:7rem">引用方案</th>
+            <th style="width:5.5rem">版本</th>
+            <th style="width:21rem" class="c-center">操作</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in rows" :key="r.id" class="slib-row"
+                :data-testid="`prj-acb-${r.id}`">
+              <td>
+                <div class="sl-name">{{ r.name }}</div>
+                <div v-if="r.description" class="muted acb-desc">{{ r.description }}</div>
+              </td>
+              <td class="muted">
+                <span v-if="r.entries.length" class="acb-entries">
+                  <span v-for="(e, i) in r.entries" :key="`${e.service}/${e.alias}`"
+                        class="acb-entry"><code>{{ e.service }}</code> → {{ e.alias }}<template v-if="i < r.entries.length - 1">;</template></span>
+                </span>
+                <span v-else>—(空组合)</span>
+              </td>
+              <td><span v-if="r.isDefault" class="acb-default">默认</span><span v-else class="muted">—</span></td>
+              <td class="mono muted">{{ r.referenceCount }}</td>
+              <td class="mono muted">r{{ r.revision }}</td>
+              <td class="c-center" @click.stop>
+                <button v-if="canWrite" type="button" class="act-btn"
+                        :data-testid="`prj-acb-bind-${r.id}`"
+                        @click="openBind(r)">绑定方案</button>
+                <button v-if="canWrite" type="button" class="act-btn"
+                        :data-testid="`prj-acb-edit-${r.id}`"
+                        @click="openEdit(r)">编辑</button>
+                <button type="button" class="act-btn"
+                        :data-testid="`prj-acb-diag-${r.id}`"
+                        @click="openDiag(r)">诊断</button>
+                <button v-if="canWrite && !r.isDefault" type="button" class="act-btn"
+                        :disabled="busy" :data-testid="`prj-acb-default-${r.id}`"
+                        @click="setDefaultRow(r)">设为默认</button>
+                <button v-if="canWrite" type="button" class="act-btn danger"
+                        :disabled="busy" :data-testid="`prj-acb-del-${r.id}`"
+                        @click="removeRow(r)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="hint" data-testid="prj-acb-empty">
+        项目还没有账户组合{{ canWrite ? ' —— 新建后在方案工作台绑定使用' : '' }}。
+      </p>
+    </template>
+
+    <!-- ══ 新建 / 编辑 / 绑定 对话框(单容器三态)═════════════════ -->
+    <div v-if="dialog" class="acb-mask" @click.self="closeDialog">
+      <div class="acb-dialog" data-testid="prj-acb-dialog">
+        <h3>{{ dialog === 'create' ? '新建账户组合' : dialog === 'edit' ? `编辑:${editTarget?.name}` : `绑定方案:${bindTarget?.name}` }}</h3>
+        <p v-if="dialog !== 'bind'" class="hint">
+          归属 = 当前项目(不设归属单选);条目 = 服务键 → 已登记身份条目,
+          一条一服务。
+        </p>
+
+        <!-- 组合表单(create / edit)-->
+        <template v-if="dialog !== 'bind'">
+          <label class="f-row">名称
+            <input v-model="form.name" class="slib-search" maxlength="64"
+                   placeholder="组合名称(项目内唯一,≤64 字)"
+                   data-testid="prj-acb-name" />
+          </label>
+          <label class="f-row">描述
+            <input v-model="form.description" class="slib-search" maxlength="2048"
+                   placeholder="可选"
+                   data-testid="prj-acb-desc" />
+          </label>
+          <div class="f-row">
+            <span>条目</span>
+            <div class="acb-entry-rows" data-testid="prj-acb-entries">
+              <div v-for="(e, i) in form.entries" :key="i" class="acb-entry-row">
+                <input v-model="e.service" class="slib-search acb-svc" maxlength="128"
+                       list="acb-service-options" placeholder="服务键"
+                       :data-testid="`prj-acb-svc-${i}`" />
+                <datalist id="acb-service-options">
+                  <option v-for="s in serviceNames" :key="s" :value="s" />
+                </datalist>
+                <select v-model="e.alias" class="acb-alias"
+                        :data-testid="`prj-acb-alias-${i}`">
+                  <option value="" disabled>— 选择身份条目 —</option>
+                  <!-- 已删别名:disabled option 保值可见(重选即恢复)-->
+                  <option v-if="degradedAlias(e)" :value="e.alias" disabled>
+                    {{ e.alias }}(已删,请重选)
+                  </option>
+                  <option v-for="a in aliasCandidates(e.service)" :key="a"
+                          :value="a">{{ a }}</option>
+                </select>
+                <button type="button" class="act-btn danger" tabindex="-1"
+                        :data-testid="`prj-acb-entry-del-${i}`"
+                        @click="removeEntry(i)">移除</button>
+              </div>
+              <p v-if="!form.entries.length" class="hint">暂无条目 —— 空组合可先建后补。</p>
+            </div>
+            <button type="button" class="act-btn" data-testid="prj-acb-entry-add"
+                    @click="addEntry">+ 加一条</button>
+          </div>
+          <label v-if="dialog === 'create'" class="f-check">
+            <input v-model="form.isDefault" type="checkbox"
+                   data-testid="prj-acb-isdefault" /> 设为项目默认(仅作新方案预选提示)
+          </label>
+
+          <!-- ① 探测上下文(切片 7 真实端点;条目逐条诊断 + 同名候选)-->
+          <div v-if="probe" class="acb-probe" data-testid="prj-acb-probe">
+            <p v-if="probeBlocked" class="probe-block" data-testid="prj-acb-probe-block">
+              {{ probeBlocked }}
+            </p>
+            <p v-else-if="nameBlock" class="probe-block" data-testid="prj-acb-name-block">
+              {{ nameBlock }}
+            </p>
+            <table v-if="probe.entries.length" class="probe-table">
+              <thead><tr><th>服务</th><th>条目</th><th>注册</th><th>同基</th><th>系统/实例</th><th>我的账户</th><th v-if="isNormal">项目池</th></tr></thead>
+              <tbody>
+                <tr v-for="(d, i) in probe.entries" :key="i"
+                    :class="{ 'is-bad': !d.ok }"
+                    :data-testid="`prj-acb-probe-entry-${i}`">
+                  <td><code>{{ d.service }}</code></td>
+                  <td>{{ d.alias }}</td>
+                  <td :class="{ bad: !d.aliasRegistered }">{{ d.aliasRegistered ? '✓' : '未登记' }}</td>
+                  <td :class="{ bad: d.aliasRegistered && !d.baseMatch }">{{ d.baseMatch ? '✓' : '异基' }}</td>
+                  <td class="muted">{{ d.system ?? '—' }} / {{ d.instanceCount }}</td>
+                  <td :class="{ warn: !d.myAccountsLoaded }">
+                    {{ d.myAccountsLoaded ? '已装载' : '未装载(执行前需装载)' }}
+                  </td>
+                  <td v-if="isNormal" class="muted">
+                    {{ d.projectAccountsAvailable ? '可用' : '—' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">
+            探测上下文为只读(草稿不落库);「已装载」为运行信号 —— 执行池
+            按 credentialSource 链取账户,组合不决定凭证来源。
+          </p>
+        </template>
+
+        <!-- ② 绑定方案(create 可选 / bind 主体):同项目场景 → 方案 -->
+        <div v-if="showBind" class="f-row acb-bind" data-testid="prj-acb-bindzone">
+          <span>绑定方案(可选{{ dialog === 'bind' ? '' : ',保存组合后绑定' }})</span>
+          <div class="acb-bind-rows">
+            <select v-model="bindScenarioId" class="acb-alias" data-testid="prj-acb-bind-scenario"
+                    :disabled="scenarioLoading" @change="onBindScenarioChange">
+              <option value="" disabled>— 选择同项目场景 —</option>
+              <option v-for="s in scenarioOptions" :key="s.scenarioId"
+                      :value="s.scenarioId">{{ s.name }}</option>
+            </select>
+            <select v-model="bindSchemeId" class="acb-alias" data-testid="prj-acb-bind-scheme"
+                    :disabled="!bindScenarioId || schemeLoading">
+              <option value="" disabled>— 选择运行方案 —</option>
+              <option v-for="s in schemeOptions" :key="s.schemeId" :value="s.schemeId"
+                      :disabled="s.repairStatus === 'blocked'">
+                {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}{{ s.repairStatus === 'blocked' ? '(待修复,不可改绑)' : '' }}
+              </option>
+            </select>
+            <p v-if="bindScenarioId && !schemeLoading && !schemeOptions.length"
+               class="hint">该场景暂无运行方案。</p>
+          </div>
+          <p class="hint">组合与方案父场景须同项目(硬同区);blocked 方案须经
+            方案工作台修复命令改绑。</p>
+        </div>
+
+        <!-- ══ 两笔事务的状态横幅(验收钉:分别显示,草稿不显示为已保存)-->
+        <div v-if="createdCombo" class="acb-created" data-testid="prj-acb-created">
+          组合已创建:{{ createdCombo.name }}<span v-if="createdCombo.reused">(复用同名同条目组合)</span>
+        </div>
+        <div v-if="bindError" class="acb-binderror" data-testid="prj-acb-binderror">
+          绑定未保存:{{ bindError }}
+        </div>
+        <p v-if="formError" class="acb-formerror" data-testid="prj-acb-formerror">{{ formError }}</p>
+
+        <div class="f-actions">
+          <button type="button" class="act-btn" data-testid="prj-acb-cancel"
+                  :disabled="flowBusy" @click="closeDialog">取消</button>
+          <!-- 重试:createdCombo 在场且绑定失败 → 重试保存(先探测复用)-->
+          <button v-if="createdCombo && bindError" type="button" class="act-btn primary"
+                  data-testid="prj-acb-retry" :disabled="flowBusy" @click="saveCreate">重试保存</button>
+          <button v-else-if="dialog !== 'bind'" type="button" class="act-btn primary"
+                  data-testid="prj-acb-save" :disabled="flowBusy" @click="onSave">
+            {{ dialog === 'create' ? (hasBindTarget ? '创建并绑定' : '创建组合') : '保存修改' }}
+          </button>
+          <button v-else type="button" class="act-btn primary"
+                  data-testid="prj-acb-save" :disabled="flowBusy || !hasBindTarget"
+                  @click="saveBindOnly">绑定到方案</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ 诊断对话框(既有组合;聚合布尔零明文)═════════════════ -->
+    <div v-if="diagRow" class="acb-mask" @click.self="closeDiag">
+      <div class="acb-dialog" data-testid="prj-acb-diag-dialog">
+        <h3>诊断:{{ diagRow.name }}</h3>
+        <p class="hint">条目注册事实与解析信号(查看者 = 本人池;项目池仅普通项目)——
+          不含任何账号信息。</p>
+        <div v-if="diagLoading" class="hint">加载中…</div>
+        <table v-else-if="diag?.entries.length" class="probe-table">
+          <thead><tr><th>服务</th><th>条目</th><th>注册</th><th>同基</th><th>系统/实例</th><th>我的账户</th><th v-if="isNormal">项目池</th></tr></thead>
+          <tbody>
+            <tr v-for="(d, i) in diag.entries" :key="i" :class="{ 'is-bad': !d.ok }"
+                :data-testid="`prj-acb-diag-entry-${i}`">
+              <td><code>{{ d.service }}</code></td>
+              <td>{{ d.alias }}</td>
+              <td :class="{ bad: !d.aliasRegistered }">{{ d.aliasRegistered ? '✓' : '未登记' }}</td>
+              <td :class="{ bad: d.aliasRegistered && !d.baseMatch }">{{ d.baseMatch ? '✓' : '异基' }}</td>
+              <td class="muted">{{ d.system ?? '—' }} / {{ d.instanceCount }}</td>
+              <td :class="{ warn: !d.myAccountsLoaded }">
+                {{ d.myAccountsLoaded ? '已装载' : '未装载(执行前需装载)' }}
+              </td>
+              <td v-if="isNormal" class="muted">{{ d.projectAccountsAvailable ? '可用' : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else-if="diag" class="hint" data-testid="prj-acb-diag-empty">空组合 —— 无条目可诊断。</p>
+        <p v-else class="hint" data-testid="prj-acb-diag-err">诊断读取失败,请重试。</p>
+        <div class="f-actions">
+          <button type="button" class="act-btn" data-testid="prj-acb-diag-close"
+                  @click="closeDiag">关闭</button>
+        </div>
+      </div>
+    </div>
+  </section>
 </template>
 
-<style scoped>
-.acb-empty {
-  padding: 1rem;
-  background: var(--c-surface);
-  border: 1px dashed var(--sl-line);
-  border-radius: 0.625rem;
-  color: var(--sl-ink-3);
-  font-size: 0.8125rem;
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import {
+  createAccountCombo, deleteAccountCombo, getComboDiagnosis,
+  listAccountCombos, probeComboContext, setDefaultAccountCombo,
+  updateAccountCombo,
+  type AccountComboEntry, type AccountComboRow, type ComboProbeContext,
+} from '@/api/accountCombos'
+import { listAllAliases } from '@/api/service-aliases'
+import { listServices } from '@/api/services'
+import {
+  listProjectScenarios, listRunSchemes, updateRunScheme,
+  type SchemeV2,
+} from '@/api/scenario-composer'
+import { ApiError } from '@/api/httpError'
+import { useProjectStore } from '@/stores/project'
+import { confirmAction } from '@/utils/confirmAction'
+import { toast } from '@/utils/toast'
+import { showError } from '@/utils/errorFallback'
+import type { ProjectContext } from '@/api/projects'
+
+const props = defineProps<{ context: ProjectContext }>()
+
+const projectId = computed(() => props.context.id)
+/** 写面 = 内容写权(§6:私有属主 / normal admin+member;归档即关)。 */
+const canWrite = computed(() =>
+  props.context.effectivePermissions['project.content.write'] === true)
+/** 项目池信号仅 normal 项目(§7:私有凭证池关闭;后端同样只算 normal)。 */
+const isNormal = computed(() => props.context.kind === 'normal')
+
+const store = useProjectStore()
+const rows = ref<AccountComboRow[]>([])
+const loading = ref(true)
+/** 读失败(FE-02:失败≠空态);404 not_found(project 寻址)上报
+ *  reportFailure → 项目级失效进错误态,其余局部提示。 */
+const listError = ref(false)
+const busy = ref(false)
+
+async function reload(): Promise<void> {
+  loading.value = true
+  listError.value = false
+  try {
+    rows.value = await listAccountCombos(projectId.value)
+  } catch (e) {
+    store.reportFailure(projectId.value, e, 'project')
+    if (store.entryOf(projectId.value)?.state !== 'error') listError.value = true
+  } finally {
+    loading.value = false
+  }
 }
-.acb-empty h2 { margin: 0 0 0.375rem; font-size: 0.9375rem; color: var(--sl-ink); }
-.acb-empty p { margin: 0; line-height: 1.6; }
+
+onMounted(() => { void reload() })
+
+// ── 条目编辑辅助(注册表候选;注册表不可达 → 候选空,不阻塞编辑)──
+const serviceNames = ref<string[]>([])
+const aliasRows = ref<{ aliasName: string; baseService: string }[]>([])
+
+function aliasCandidates(service: string): string[] {
+  const s = service.trim()
+  if (!s) return []
+  return aliasRows.value.filter((a) => a.baseService === s)
+    .map((a) => a.aliasName)
+}
+
+/** 存量别名已不在注册表(被删)→ disabled option 保值可见可存。 */
+function degradedAlias(e: AccountComboEntry): boolean {
+  // select v-model 在无匹配 option 时(selectedIndex=-1)写 undefined —— 守卫
+  const a = (e.alias ?? '').trim()
+  return a !== '' && !aliasRows.value.some((r) => r.aliasName === a)
+}
+
+// ── 新建 / 编辑 / 绑定对话框(单容器三态)────────────────────────
+type DialogMode = 'create' | 'edit' | 'bind'
+const dialog = ref<DialogMode | null>(null)
+const editTarget = ref<AccountComboRow | null>(null)
+const bindTarget = ref<AccountComboRow | null>(null)
+
+const form = ref<{
+  name: string; description: string
+  entries: AccountComboEntry[]; isDefault: boolean
+}>({ name: '', description: '', entries: [], isDefault: false })
+
+/** 探测上下文(保存流与重试共用的判定源;切片 7 真实端点)。 */
+const probe = ref<ComboProbeContext | null>(null)
+const probeBlocked = ref('')
+const nameBlock = ref('')
+const formError = ref('')
+
+/** tx1 产物:「组合已创建」横幅的数据(reused = 探测复用,未再创建)。 */
+const createdCombo = ref<{ id: number; name: string; reused: boolean } | null>(null)
+/** tx2 失败:「绑定未保存」横幅。 */
+const bindError = ref('')
+const probing = ref(false)
+const saving = ref(false)
+const binding = ref(false)
+const flowBusy = computed(() => probing.value || saving.value || binding.value)
+
+/** create 模式下绑定区随表单出现;bind 模式只有绑定区。 */
+const showBind = computed(() => dialog.value === 'bind' || dialog.value === 'create')
+const bindScenarioId = ref('')
+const bindSchemeId = ref('')
+const scenarioOptions = ref<{ scenarioId: string; name: string }[]>([])
+const scenarioLoading = ref(false)
+const schemeOptions = ref<SchemeV2[]>([])
+const schemeLoading = ref(false)
+const hasBindTarget = computed(() => bindScenarioId.value !== '' && bindSchemeId.value !== '')
+
+function resetDialogState(): void {
+  probe.value = null
+  probeBlocked.value = ''
+  nameBlock.value = ''
+  formError.value = ''
+  createdCombo.value = null
+  bindError.value = ''
+  bindScenarioId.value = ''
+  bindSchemeId.value = ''
+  schemeOptions.value = []
+}
+
+function openCreate(): void {
+  editTarget.value = null
+  bindTarget.value = null
+  form.value = { name: '', description: '', entries: [emptyEntry()], isDefault: false }
+  resetDialogState()
+  dialog.value = 'create'
+  void loadBindSources()
+}
+
+function openEdit(r: AccountComboRow): void {
+  editTarget.value = r
+  bindTarget.value = null
+  form.value = {
+    name: r.name, description: r.description,
+    entries: r.entries.map((e) => ({ ...e })), isDefault: r.isDefault,
+  }
+  resetDialogState()
+  dialog.value = 'edit'
+}
+
+function openBind(r: AccountComboRow): void {
+  bindTarget.value = r
+  editTarget.value = null
+  resetDialogState()
+  dialog.value = 'bind'
+  void loadBindSources()
+}
+
+function closeDialog(): void {
+  if (flowBusy.value) return
+  dialog.value = null
+  editTarget.value = null
+  bindTarget.value = null
+}
+
+function emptyEntry(): AccountComboEntry {
+  return { service: '', alias: '' }
+}
+function addEntry(): void {
+  form.value.entries.push(emptyEntry())
+}
+function removeEntry(i: number): void {
+  form.value.entries.splice(i, 1)
+}
+
+/** 绑定候选:同项目场景(硬同区,跨项目后端 422 scope_mismatch 兜底)
+ *  → 场景的运行方案(blocked 不可改绑,§20.3)。 */
+async function loadBindSources(): Promise<void> {
+  if (scenarioOptions.value.length || scenarioLoading.value) return
+  scenarioLoading.value = true
+  try {
+    const page = await listProjectScenarios(projectId.value, { page: 1, page_size: 100 })
+    scenarioOptions.value = page.items.map((it) => ({
+      scenarioId: it.meta.scenarioId, name: it.meta.name,
+    }))
+  } catch { /* 候选空,不阻塞表单 */ } finally {
+    scenarioLoading.value = false
+  }
+}
+
+async function onBindScenarioChange(): Promise<void> {
+  bindSchemeId.value = ''
+  schemeOptions.value = []
+  const sid = bindScenarioId.value
+  if (!sid) return
+  schemeLoading.value = true
+  try {
+    schemeOptions.value = await listRunSchemes(sid)
+  } catch { /* 候选空 */ } finally {
+    schemeLoading.value = false
+  }
+}
+
+/** 保存流(create):探测 → (复用 ∨ 创建)= tx1 → 绑定 = tx2。
+ *  恒先探测 —— 这就是重试语义:同名同条目(exactMatch)才复用组合,
+ *  相同名称条目不同不得误复用(项目内名称唯一)。 */
+async function saveCreate(): Promise<void> {
+  if (flowBusy.value) return
+  bindError.value = ''
+  formError.value = ''
+  probeBlocked.value = ''
+  nameBlock.value = ''
+
+  const name = form.value.name.trim()
+  if (!name) { formError.value = '组合名称必填'; return }
+  const entries = form.value.entries
+    .map((e) => ({ service: (e.service ?? '').trim(), alias: (e.alias ?? '').trim() }))
+  if (entries.some((e) => !e.service || !e.alias)) {
+    formError.value = '每条条目须同时填写服务键与身份条目'
+    return
+  }
+  const services = new Set(entries.map((e) => e.service))
+  if (services.size !== entries.length) {
+    formError.value = '一条一服务:同一服务键不得重复'
+    return
+  }
+
+  // ① 探测上下文(切片 7 真实端点,不得 mock;草稿不落库)
+  probing.value = true
+  let ctx: ComboProbeContext
+  try {
+    ctx = await probeComboContext(projectId.value, { name, entries })
+  } catch (e) {
+    probing.value = false
+    showError('探测上下文', undefined, (e as Error).message)
+    return
+  }
+  probing.value = false
+  probe.value = ctx
+
+  const bad = ctx.entries.find((d) => !d.ok)
+  if (bad) {
+    probeBlocked.value = `条目 ${bad.service} → ${bad.alias} 不可保存:` +
+      (bad.aliasRegistered ? '别名与服务键不同基,须同基础服务' : '身份条目未登记')
+    return
+  }
+  if (ctx.nameExists && !ctx.exactMatch) {
+    // 相同名称但 {service, alias} 对不完全一致 → 不得误复用(重试改了
+    // 条目同样拦下);项目内名称唯一,继续创建只会 409 —— 在此指路改名。
+    nameBlock.value = '项目内已有同名组合但条目不同 —— 不得复用;' +
+      '组合名称项目内唯一,请修改名称或条目'
+    return
+  }
+
+  // ② tx1:复用(探测 exactMatch)或创建
+  if (!createdCombo.value) {
+    if (ctx.exactMatch && ctx.matchingComboId != null) {
+      createdCombo.value = { id: ctx.matchingComboId, name, reused: true }
+    } else {
+      saving.value = true
+      let row: AccountComboRow
+      try {
+        row = await createAccountCombo(projectId.value, {
+          name, description: form.value.description, entries,
+          isDefault: form.value.isDefault,
+        })
+      } catch (e) {
+        saving.value = false
+        if (e instanceof ApiError && e.hasCode('account_combo_name_exists')) {
+          formError.value = '创建失败:组合名称项目内唯一,请改名'
+        } else if (e instanceof ApiError && e.hasCode('account_combo_entry_invalid')) {
+          formError.value = '创建失败:条目形状或重复服务不合法'
+        } else {
+          showError('创建组合', undefined, (e as Error).message)
+        }
+        return
+      }
+      saving.value = false
+      createdCombo.value = { id: row.id, name: row.name, reused: false }
+    }
+  }
+  // tx1 落定(「组合已创建」横幅由 createdCombo 呈现);组合已在库,刷新列表
+  await reload()
+
+  // ③ tx2:绑定(可选;失败时组合保持已创建,UI 显示「绑定未保存」)
+  if (dialog.value === 'create' && hasBindTarget.value) {
+    binding.value = true
+    try {
+      await doBind(createdCombo.value.id, bindScenarioId.value, bindSchemeId.value)
+      binding.value = false
+      toast.success(`组合「${createdCombo.value.name}」已绑定方案`)
+      closeDialogAfterSuccess()
+      return
+    } catch (e) {
+      binding.value = false
+      // 两笔事务各自反馈:组合已创建 + 绑定未保存;草稿保持原样(不清表单、
+      // 不显示为已保存),「重试保存」先探测复用再重绑。
+      bindError.value = e instanceof Error ? e.message : String(e)
+      return
+    }
+  }
+  toast.success(createdCombo.value.reused
+    ? `已复用组合「${createdCombo.value.name}」`
+    : `已创建组合「${createdCombo.value.name}」`)
+  closeDialogAfterSuccess()
+}
+
+/** bind 模式:既有组合绑定方案(单笔事务;失败显示「绑定未保存」)。 */
+async function saveBindOnly(): Promise<void> {
+  if (flowBusy.value || !bindTarget.value || !hasBindTarget.value) return
+  bindError.value = ''
+  formError.value = ''
+  binding.value = true
+  try {
+    await doBind(bindTarget.value.id, bindScenarioId.value, bindSchemeId.value)
+    binding.value = false
+    toast.success(`组合「${bindTarget.value.name}」已绑定方案`)
+    await reload()
+    closeDialogAfterSuccess()
+  } catch (e) {
+    binding.value = false
+    bindError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+/** 绑定写面(组合 v4 §5.2:复用 /run-schemes,零新端点):整包回传方案
+ *  现值 + accountComboId + expectedRevision CAS;每次尝试重取方案列表
+ *  (fresh revision,并发保存不静默覆盖)。 */
+async function doBind(comboId: number, scenarioId: string, schemeId: string): Promise<void> {
+  const schemes = await listRunSchemes(scenarioId)
+  const scheme = schemes.find((s) => s.schemeId === schemeId)
+  if (!scheme) throw new Error('方案不存在或已被删除,请重新选择')
+  if (scheme.repairStatus === 'blocked') {
+    throw new Error('方案组合依赖待修复(blocked),须经方案工作台修复命令改绑')
+  }
+  const { schemeId: _s, isDefault: _d, repairStatus: _r, revision: _rev,
+          ...body } = scheme
+  await updateRunScheme(scenarioId, schemeId, {
+    ...body,
+    accountComboId: comboId,
+    expectedRevision: scheme.revision,
+  })
+}
+
+function closeDialogAfterSuccess(): void {
+  dialog.value = null
+  editTarget.value = null
+  bindTarget.value = null
+}
+
+// ── 编辑保存(PATCH 整体替换式:变更域显式给值)───────────────────
+async function saveEdit(): Promise<void> {
+  if (flowBusy.value || !editTarget.value) return
+  formError.value = ''
+  const name = form.value.name.trim()
+  if (!name) { formError.value = '组合名称必填'; return }
+  const entries = form.value.entries
+    .map((e) => ({ service: (e.service ?? '').trim(), alias: (e.alias ?? '').trim() }))
+  if (entries.some((e) => !e.service || !e.alias)) {
+    formError.value = '每条条目须同时填写服务键与身份条目'
+    return
+  }
+  if (new Set(entries.map((e) => e.service)).size !== entries.length) {
+    formError.value = '一条一服务:同一服务键不得重复'
+    return
+  }
+  const t = editTarget.value
+  const body: Parameters<typeof updateAccountCombo>[2] = {}
+  if (name !== t.name) body.name = name
+  if (form.value.description !== t.description) body.description = form.value.description
+  if (JSON.stringify(entries) !== JSON.stringify(t.entries)) body.entries = entries
+  if (Object.keys(body).length === 0) {
+    toast.info('没有变更')
+    closeDialogAfterSuccess()
+    return
+  }
+  saving.value = true
+  try {
+    await updateAccountCombo(projectId.value, t.id, body)
+    saving.value = false
+    toast.success('组合已保存')
+    await reload()
+    closeDialogAfterSuccess()
+  } catch (e) {
+    saving.value = false
+    if (e instanceof ApiError && e.hasCode('account_combo_name_exists')) {
+      formError.value = '保存失败:组合名称项目内唯一,请改名'
+    } else if (e instanceof ApiError && e.hasCode('account_combo_entry_invalid')) {
+      formError.value = '保存失败:条目形状或重复服务不合法'
+    } else {
+      showError('保存组合', undefined, (e as Error).message)
+    }
+  }
+}
+
+// 保存按钮分派:create/bind 走两笔事务流,edit 走 PATCH
+function onSave(): void {
+  if (dialog.value === 'edit') void saveEdit()
+  else void saveCreate()
+}
+
+// ── 设默认 / 删除 ────────────────────────────────────────────────
+/** 删除冲突(409 in_use):引用方案清单内联展示,禁级联解绑(§5.1)。 */
+interface InUseSchemeRef {
+  schemeId: string; schemeName: string
+  scenarioId: string; scenarioName: string
+}
+const deleteConflict = ref<{ name: string; schemes: InUseSchemeRef[] } | null>(null)
+
+async function setDefaultRow(r: AccountComboRow): Promise<void> {
+  busy.value = true
+  try {
+    await setDefaultAccountCombo(projectId.value, r.id)
+    toast.success(`已设为默认:${r.name}`)
+    await reload()
+  } catch (e) {
+    showError('设为默认', undefined, (e as Error).message)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function removeRow(r: AccountComboRow): Promise<void> {
+  const ok = await confirmAction(
+    `删除账户组合「${r.name}」?引用它的方案将失去组合映射(执行按层序回退)。`,
+    '删除账户组合',
+    { danger: true, confirmButtonText: '删除' },
+  )
+  if (!ok) return
+  busy.value = true
+  deleteConflict.value = null
+  try {
+    await deleteAccountCombo(projectId.value, r.id)
+    toast.success(`已删除:${r.name}`)
+    await reload()
+  } catch (e) {
+    if (e instanceof ApiError && e.hasCode('account_combo_in_use')) {
+      const raw = Array.isArray(e.detail?.schemes) ? e.detail?.schemes : []
+      deleteConflict.value = { name: r.name, schemes: raw as InUseSchemeRef[] }
+    } else {
+      showError('删除组合', undefined, (e as Error).message)
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+// ── 诊断对话框(既有组合;GET /{id}/diagnosis 只读,零明文)────────
+const diagRow = ref<AccountComboRow | null>(null)
+const diag = ref<ComboProbeContext | null>(null)
+const diagLoading = ref(false)
+
+async function openDiag(r: AccountComboRow): Promise<void> {
+  diagRow.value = r
+  diag.value = null
+  diagLoading.value = true
+  try {
+    diag.value = await getComboDiagnosis(projectId.value, r.id)
+  } catch { /* diag 保持 null → 错误态 */ } finally {
+    diagLoading.value = false
+  }
+}
+function closeDiag(): void {
+  diagRow.value = null
+  diag.value = null
+}
+
+// ── 注册表/目录自取(候选面;不可达静默 —— 候选空,不阻塞编辑)────
+onMounted(() => {
+  try {
+    listServices()
+      .then((l) => { serviceNames.value = l.services.map((s) => s.name) })
+      .catch(() => { /* 目录不可达 → 自由填写 */ })
+    listAllAliases()
+      .then((rs) => { aliasRows.value = rs })
+      .catch(() => { /* 注册表不可达 → 候选空 */ })
+  } catch { /* 同上 */ }
+})
+</script>
+
+<style scoped>
+.acb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem;
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.625rem;
+}
+.acb-head h2 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--sl-ink); }
+.hint { margin: 0; color: var(--sl-ink-3); font-size: 0.75rem; }
+.muted { color: var(--sl-ink-3); }
+.mono { font-family: var(--font-mono, monospace); }
+.acb-actions { display: flex; gap: 0.5rem; }
+.acb-desc {
+  font-size: 0.71875rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 24rem;
+}
+.acb-entries { display: flex; flex-direction: column; gap: 0.125rem; }
+.acb-entry { font-size: 0.75rem; }
+.acb-entry code {
+  font-family: var(--font-mono, monospace);
+  background: var(--soft-neutral-bg);
+  padding: 0 0.25rem; border-radius: 0.1875rem;
+}
+.acb-default {
+  font-size: 0.71875rem;
+  padding: 0.0625rem 0.5625rem;
+  border-radius: 62.4375rem;
+  color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+  border: 1px solid var(--sl-accent-soft-border, var(--sl-accent));
+}
+.c-center { text-align: center !important; }
+.act-btn {
+  height: 1.6875rem;
+  padding: 0 0.625rem;
+  margin-right: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--sl-ink);
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.375rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.act-btn:hover:not(:disabled) { border-color: var(--sl-accent); color: var(--sl-accent); }
+.act-btn.danger:hover:not(:disabled) { border-color: var(--sl-bad); color: var(--sl-bad); }
+.act-btn.primary { border-color: var(--sl-accent); color: var(--sl-accent); }
+.act-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 删除冲突面板 */
+.acb-conflict {
+  border: 1px solid #fca5a5; background: #fef2f2;
+  border-radius: 0.5rem; padding: 0.625rem 0.75rem;
+  display: flex; flex-direction: column; gap: 0.375rem;
+}
+.conflict-title { margin: 0; font-size: 0.8125rem; color: #b91c1c; font-weight: 600; }
+.conflict-list { margin: 0; padding-left: 1.125rem; font-size: 0.75rem; color: var(--sl-ink-2, var(--sl-ink)); }
+.conflict-list li { line-height: 1.6; }
+
+/* 对话框 */
+.acb-mask {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 4rem 1rem 2rem;
+}
+.acb-dialog {
+  width: min(46rem, 100%);
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.625rem;
+  padding: 1rem 1.125rem;
+  display: flex; flex-direction: column; gap: 0.625rem;
+  max-height: 80vh; overflow: auto;
+}
+.acb-dialog h3 { margin: 0; font-size: 0.9375rem; color: var(--sl-ink); }
+.f-row { display: flex; flex-direction: column; gap: 0.3125rem; font-size: 0.8125rem; color: var(--sl-ink); }
+.f-check { display: flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; color: var(--sl-ink); }
+.acb-entry-rows { display: flex; flex-direction: column; gap: 0.375rem; }
+.acb-entry-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.375rem; align-items: center; }
+.acb-svc, .acb-alias {
+  border: 1px solid var(--color-border-secondary, var(--sl-line));
+  border-radius: 0.25rem;
+  padding: 0.25rem 0.5rem; font-size: 0.8125rem; min-width: 0;
+  background: var(--c-surface); color: var(--color-text-primary, var(--sl-ink));
+}
+.acb-bind-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 0.375rem; }
+.acb-bind .hint { font-size: 0.6875rem; }
+
+/* 探测/诊断表 */
+.acb-probe, .acb-dialog .probe-table { display: flex; flex-direction: column; gap: 0.375rem; }
+.probe-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+.probe-table th, .probe-table td {
+  border-bottom: 1px solid var(--soft-neutral-bg);
+  padding: 0.3125rem 0.5rem; text-align: left;
+}
+.probe-table th { color: var(--sl-ink-3); font-weight: 600; }
+.probe-table tr.is-bad td { background: #fef2f2; }
+.probe-table td.bad { color: #b91c1c; font-weight: 600; }
+.probe-table td.warn { color: #92400e; }
+.probe-table code {
+  font-family: var(--font-mono, monospace);
+  background: var(--soft-neutral-bg);
+  padding: 0 0.25rem; border-radius: 0.1875rem;
+}
+
+/* 两笔事务横幅 */
+.acb-created {
+  border: 1px solid var(--sl-accent); background: var(--sl-accent-soft);
+  color: var(--sl-accent);
+  border-radius: 0.375rem; padding: 0.4375rem 0.625rem; font-size: 0.8125rem; font-weight: 600;
+}
+.acb-binderror {
+  border: 1px solid #fca5a5; background: #fef2f2;
+  color: #b91c1c;
+  border-radius: 0.375rem; padding: 0.4375rem 0.625rem; font-size: 0.8125rem; font-weight: 600;
+}
+.acb-formerror { margin: 0; color: #b91c1c; font-size: 0.75rem; }
+.probe-block { margin: 0; color: #b91c1c; font-size: 0.8125rem; }
+
+.f-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
 </style>

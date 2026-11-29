@@ -538,6 +538,10 @@ export interface SchemeV2 {
    *  expectedRevision 显式 CAS,并发保存不再最后写入覆盖 */
   repairStatus?: 'ready' | 'blocked' | null
   revision?: number
+  /** UPC M2(§16.1)/切片 13:绑定的账户组合(显式列双向映射,组合 v4
+   *  方案级绑定;null/缺省 = 解绑)。PUT 是整包替换 —— 保存/重命名/
+   *  复制随 wire 整包回传(缺键 = 静默解绑,v4 §4.2「静默丢键」陷阱)。 */
+  accountComboId?: number | null
 }
 
 /** 方案 → 执行配方:把方案锁定的选择/绑定/执行指令物化成 RunRequest,
