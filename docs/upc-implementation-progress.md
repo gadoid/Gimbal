@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**切片 3B 暂停类写面取消位接线落档**:撤销先赢/握手先赢屏障时序矩阵(§3.36,九族写面 × 两时序 21 用例 + 统一取消入口);15432 后端全量 `2501 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件 91 ≤ 基线 94,vitest 1550 绿;前轮:切片 3B 后续收口面(§3.35,`13779722`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**切片 3B 收尾:主项 10 剩余腿落档**:迟到 POST 封口改道协作取消/键冲突取消重发与不可达回队/墙钟六腿/换代四腿/attempt 三结局/对账纠 idle/槽位找回/心跳围栏/RESTRICT/终态整笔回滚,27 用例 + 七处生产修复(§3.37,含签发并发行锁缺陷补抓);15432 后端全量 `2528 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件逐对齐平基线,契约仅行号图重生、openapi 与前端 noop;前轮:切片 3B 暂停类写面取消位接线(§3.36,`9b41ffee`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -29,9 +29,9 @@
 |---|---|---|
 | AC-48 | ◐ 部分完成 | ExecConfig 层 remove + 两路径不回填 + 设计原例贯穿(§3.22–§3.24);低层 remove + 对象递归合并 = §11.4 值表扩展切片(计划切片 5) |
 | AC-49 | ✅ 单选样例已验 | `test_ac49_design_example_single_select_carries`(tests/test_exec_config_chain.py:654) |
-| §11.5 订阅配置一致性 / ExecConfig 绑定 | ⬜ 待实施 | 原登记「AC-49 订阅绑定」系编号误称(§3.26 勘误);计划切片 2 |
+| §11.5 订阅配置一致性 / ExecConfig 绑定 | ✅ 切片 2 已落 | §3.30(绑定/版本 CAS/0072 迁移);原「⬜ 待实施」系陈旧行,随 §3.37 刷新 |
 | AC-50 | ✅ 既有验收证据 | §3.16–§3.21(公共模板统一拒/指纹身份组/同区三面/Scheme UID 删除重建);拆表后复跑 ✅(§3.28,c2 用例族随拆表移植全绿) |
-| AC-53 | ⬜ 待矩阵验收 | 直写状态读面(计划切片 3B)+ §13.1 状态机(切片 4)后回补流转腿 |
+| AC-53 | ◐ 读面已矩阵验收 | 读面/双键/生命周期门 ✅(§3.32,切片 3C);真实删除流转腿待切片 4(§13.1 状态机);原「⬜ 待矩阵验收」系陈旧行,随 §3.37 刷新 |
 | 复跑 M2 样例完整装配 | 保留既有通过记录(§3.11.1) | M3 最终合入后登记复跑提交(计划切片 8) |
 
 ---
@@ -2087,3 +2087,92 @@ eslint 零输出;Ruff 新文件零违例、变更文件 91 ≤ 基线 94(I001 �
 下一片按 M4 清单推进(候选:主项 10 运行时边界用例的剩余腿 —— 迟到
 POST 与封口恢复 10g 的平台侧收口面、墙钟/换代/人工处置族,或验收表
 其余主项)。
+
+---
+
+## 3.37 切片 3B 收尾:主项 10 剩余腿落档(2026-11-29 续二)
+
+**范围。** §3.36 停点方向 (a):把计划 333–342 行「主项 10 的运行时
+边界用例」中尚缺的腿全部落地 —— 10g 平台侧收口面、墙钟族、换代族、
+attempt 上限三结局、对账纠 idle、槽位找回、心跳条件更新、终态事务
+整笔回滚与取消投递族。至此主项 10 十个用例组(10a–10g)全部有实测,
+**3B 彻底关账**,阶段 3(执行平台)整体收口。
+
+**生产修复(七处,`app/services/integration_dispatch.py` 为主)**:
+
+1. **封口应答分类(10g 迟到 POST 腿)**:`_seal_and_finalize` 原先
+   忽略封口应答一律写终态 —— 键已登记时执行器按契约**原样返回登记
+   结果**(running/finished + runId),现改走协作取消/续接:绑定
+   accepted(取消位在则同事务补 outbox)、finished 按摘要收口、
+   running 续流到实际结束;不按 canceled/failed 直接收口、零第二
+   POST。closed/应答丢失才按原终态收口。
+2. **键冲突处置腿**:`_resolve_key_conflict` 观察**不带指纹**(带
+   指纹恒 409 读不到状态);查到 running 即**重发取消**(应答丢失
+   场景);不可达单独计窗,超窗且 attempt 未达上限 → 任务行回队、
+   本执行**保持非终态**交恢复窗口(下一轮按键查询仍 409 即重新进入
+   取消-观察),达上限走不可达收口。可达但不结束的有界观察窗与不可
+   达窗**独立判定**(边界竞态修复:两条窗同时到点时原实现会漏进
+   finalize)。`_reconcile_signed` 新增 409 冲突路由(回队后的下一
+   轮重入取消-观察)。
+3. **签发并发行锁缺陷(补抓)**:`issue_on_instance` 里 `active_
+   instance` 的 SELECT 已把实例行装进会话身份映射,随后 `db.get(...
+   with_for_update)` 命中缓存**不发 FOR UPDATE** —— 两签发事务并发
+   到达同一实例时串行判定失效、计数可越过阈值。补 `populate_existing
+   =True`(SQLAlchemy 2.0 `Session.get` 语义),并发用例(一成一
+   REBUILD、计数恰一)即真行锁下验证。原顺序用例未暴露此缺陷。
+4. **取消投递 unreachable 不重试**:`deliver_pending_cancellations`
+   的认领与租约 CAS 只吃 `pending` 行,置为 `unreachable` 后永不再
+   被认领(与「退避重试」的既登记口径相悖)—— 认领面改为 pending+
+   unreachable,投递成功置 delivered;epoch 不符分支的实例行缺失腿
+   改按执行自己登记的实例行收口。
+5. **审计补齐**:`manual_disposition` 处置事实落审计(actor/reason/
+   riskAck,action=`integration.manual_disposition`);换代自动收口
+   对 unknown_outcome 执行记审计(action=`integration.unknown_
+   outcome_auto_closed`,原口径「不再等人工」但无留痕)。
+6. **订阅状态对账**:`reconcile_subscription_states`(scheduler_tick
+   每拍)—— 写面误置 idle 而名下仍有非终态 Execution 的按执行侧纠正
+   回 running 并记审计(`integration.subscription_reconciled`);
+   paused+非终态是撤销流设计中间态不动。
+7. **无签发任务 attempt 上限**:`_drive` 对未签发且认领数越过上限
+   (sweep 对 Integration 无条件回队)的任务行/Execution/订阅同事务
+   收口,订阅不停在 running。
+
+另:对账/观察轮询间隔收敛为 `_RECON_POLL_S` 常量(测试可调快);
+测试隔离补 `execution_queue.clear_cancel_hints()`(conftest 逐测
+收尾清取消快速通道 —— TRUNCATE RESTART IDENTITY 后 id 复用会串味,
+与该 fixture 已记载的 `_row_states` 同类隐患)。
+
+**用例(`tests/test_upc_m3_boundary_3b4.py`,27 例,六组)**:
+①10g 收口面 2(取消位+封口发现已登记 running→协作取消、finished→
+摘要收口);②键冲突 2(应答丢失重发至对端结束才 failed、对端不可达
+回队保持非终态+下一轮 409 重入取消-观察;对端事件不进事件流);
+③墙钟 5(到期只登记 timeout 协作取消+排队等槽不误伤、到期取消收尾
+归类 timeout、用户先取消仍 canceled、到期后用户取消仍 timeout、
+cancelIgnored 留痕);④换代 4(dispose 等退出前不推进 epoch/不收口/
+不认领、PID 复用不动进程直接按已退出换代、unknown_outcome 换代自动
+收口+审计+零第二 run、阈值并发串行判定+借回槽位不计数);⑤attempt
+三结局+无签发上限 4(未注册封口 channel failed、换代 interrupted、
+不可达无法终止 unknown_outcome 且此后认领/sweep/取消回队/异常回队/
+对账五面不触碰、无签发达上限三面同事务收口);⑥对账/槽位/心跳/终态
+原子性/投递/RESTRICT 10(纠 idle 带审计后续接到终态、paused 不动、
+槽位按执行找回且他槽不占死、旧 attempt 心跳不续租、已续租/已完成不
+回队、终态注入故障整笔回滚、无凭据薄封装对已签发零行、epoch 不符
+不投递转换代收口、unreachable 退避重试至 delivered、outbox RESTRICT
+拒删+收口后可删)。墙钟到期以「平台时钟前移」注入(accepted_at 是
+once-written 列,不能回写老化)。
+
+**出口证据。** 定向回归绿(3B 四文件 + execution_queue +
+platform_structure 109;integration 家族 + n2/graph_cancel/
+assembly/lifecycle 98;新文件 27;全部 `-n0`);15432 静默 xdist 全量
+`2528 passed / 3 skipped / 0 failed`(2501 基线 + 27 新用例;期间
+两轮全量 p35 用例偶发失败,复现定性为**并行 CPU 重活争抢造成的既有
+负载敏感 flake**(与 Ruff/worktree 并行时挂、静默时过),非本片
+回归);契约重生 error-codes.json 行号图漂移(303 码零增减、码值/状态
+/形状零变化),openapi 与前端生成物 noop(vitest/eslint 本片无前端
+改动不适用);Ruff 新文件零违例、变更文件逐对齐平基线
+(integration_dispatch+runner 15=15、execution_queue+conftest
+22=22,detached-HEAD worktree 对比);alembic 单链 0073(本片无
+迁移);`git diff --check` 干净;开发库 5432 全程未动。
+
+**停点状态。** 主项 10 十组用例全部有实测,3B 关账;阶段 4(M3 收
+尾:切片 5 Carry 值/墓碑/物化 0074 → 6 → 4 → 7 → 8)待令开工。
