@@ -190,7 +190,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
-const props = defineProps<{ project: { id: number }; canManage: boolean }>()
+const props = defineProps<{ projectId: number; canManage: boolean }>()
 
 const STATUS_LABEL: Record<string, string> = {
   active: '有效', expired: '已到期', invalidated: '已失效', revoked: '已吊销',
@@ -239,7 +239,7 @@ function toggle<T>(set: Set<T>, v: T): void {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const out = await listProjectTokens(props.project.id)
+    const out = await listProjectTokens(props.projectId)
     rows.value = out.items
     quota.value = out.quota
   } catch (e) {
@@ -251,8 +251,8 @@ async function load(): Promise<void> {
 
 async function loadSupport(): Promise<void> {
   const [m, c] = await Promise.all([
-    listMembers(props.project.id),
-    getProjectScopeCandidates(props.project.id),
+    listMembers(props.projectId),
+    getProjectScopeCandidates(props.projectId),
   ])
   members.value = m
   cand.value = c
@@ -281,7 +281,7 @@ async function openScope(t: ProjectTokenItem): Promise<void> {
   formError.value = ''
   try {
     await loadSupport()
-    const d = await getProjectToken(props.project.id, t.id)
+    const d = await getProjectToken(props.projectId, t.id)
     selAliases.value = new Set(d.scope.aliases)
     selAuths.value = new Set(d.scope.auths.map((a) => a.id))
   } catch (e) {
@@ -298,14 +298,14 @@ async function saveForm(): Promise<void> {
   const scope = { aliases: [...selAliases.value], authIds: [...selAuths.value] }
   try {
     if (formMode.value === 'create') {
-      const out = await createProjectToken(props.project.id, {
+      const out = await createProjectToken(props.projectId, {
         name: form.value.name.trim(), ttlDays: form.value.ttlDays,
         callbackUrl: form.value.callbackUrl.trim() || null,
         principalId: form.value.principalId || null, scope,
       })
       secret.value = { title: '项目令牌已签发', token: out.token, callbackSecret: out.callbackSecret }
     } else if (editing.value) {
-      await putProjectTokenScope(props.project.id, editing.value.id, scope)
+      await putProjectTokenScope(props.projectId, editing.value.id, scope)
       toast.success('令牌范围已更新')
     }
     formMode.value = null
@@ -319,7 +319,7 @@ async function saveForm(): Promise<void> {
 
 async function renew(t: ProjectTokenItem): Promise<void> {
   try {
-    await renewProjectToken(props.project.id, t.id, 90)
+    await renewProjectToken(props.projectId, t.id, 90)
     toast.success(`「${t.name}」已续期 90 天`)
     await load()
   } catch (e) {
@@ -335,7 +335,7 @@ async function regenerate(t: ProjectTokenItem): Promise<void> {
   )
   if (!ok) return
   try {
-    const out = await regenerateProjectToken(props.project.id, t.id)
+    const out = await regenerateProjectToken(props.projectId, t.id)
     secret.value = { title: '项目令牌已重新生成', token: out.token }
     await load()
   } catch (e) {
@@ -351,7 +351,7 @@ async function revoke(t: ProjectTokenItem): Promise<void> {
   )
   if (!ok) return
   try {
-    await revokeProjectToken(props.project.id, t.id)
+    await revokeProjectToken(props.projectId, t.id)
     toast.success('项目令牌已吊销')
     await load()
   } catch (e) {
@@ -361,7 +361,7 @@ async function revoke(t: ProjectTokenItem): Promise<void> {
 
 async function openHolder(t: ProjectTokenItem): Promise<void> {
   try {
-    members.value = await listMembers(props.project.id)
+    members.value = await listMembers(props.projectId)
   } catch (e) {
     showError('加载成员', e)
     return
@@ -374,7 +374,7 @@ async function saveHolder(): Promise<void> {
   const t = holderOf.value
   if (!t || !holderTarget.value) return
   try {
-    const out = await rebindProjectTokenHolder(props.project.id, t.id, holderTarget.value)
+    const out = await rebindProjectTokenHolder(props.projectId, t.id, holderTarget.value)
     toast.success(out.pending ? '已发送换绑请求,等待对方确认' : '负责人已更新')
     holderOf.value = null
     await load()
@@ -385,7 +385,7 @@ async function saveHolder(): Promise<void> {
 
 async function accept(t: ProjectTokenItem): Promise<void> {
   try {
-    await acceptProjectTokenHolder(props.project.id, t.id)
+    await acceptProjectTokenHolder(props.projectId, t.id)
     toast.success(`已接任「${t.name}」负责人`)
     await load()
   } catch (e) {
@@ -395,7 +395,7 @@ async function accept(t: ProjectTokenItem): Promise<void> {
 
 async function decline(t: ProjectTokenItem): Promise<void> {
   try {
-    await declineProjectTokenHolder(props.project.id, t.id)
+    await declineProjectTokenHolder(props.projectId, t.id)
     toast.info('已拒绝接任')
     await load()
   } catch (e) {
@@ -405,7 +405,7 @@ async function decline(t: ProjectTokenItem): Promise<void> {
 
 onMounted(load)
 // 跨项目直达(同路由复用组件)→ 令牌列表随项目重载
-watch(() => props.project.id, () => void load())
+watch(() => props.projectId, () => void load())
 </script>
 
 <style scoped>

@@ -37,7 +37,7 @@ const members: projectsApi.ProjectMember[] = [
 ]
 
 function mountPanel() {
-  return mount(ProjectMembersPanel, { props: { project: proj } })
+  return mount(ProjectMembersPanel, { props: { projectId: proj.id, projectName: proj.name } })
 }
 
 beforeEach(() => {

@@ -266,7 +266,7 @@ function openEdit(p: ProjectOut): void {
 }
 
 function openMembers(p: ProjectOut): void {
-  void router.push(`/projects/${p.id}?tab=members`)
+  void router.push(`/projects/${p.id}/access?tab=members`)
 }
 
 async function removeProject(p: ProjectOut): Promise<void> {
@@ -318,7 +318,7 @@ const onCreate = handleSubmit(async (values) => {
     })
     createOpen.value = false
     toast.success(`项目已创建:${created.name}`)
-    await router.push(`/projects/${created.id}?tab=members`)
+    await router.push(`/projects/${created.id}/access?tab=members`)
   } catch (e) {
     showError('创建项目', undefined, (e as Error).message)
   } finally {

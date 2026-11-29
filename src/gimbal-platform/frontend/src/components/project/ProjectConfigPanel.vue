@@ -1,14 +1,14 @@
-<!-- ProjectConfigPanel.vue — M2a S7.3 项目详情「配置」页签。
-     配置页逻辑(用户决策):一条配置 = 默认环境
-     标签;标签圈定注册簿「服务实例」,凭证按 (system, env) 与实例匹配
-     —— 新增「服务实例 × 凭证匹配」分区(InstanceCredentialMatchPanel,
-     现成端点拼装)。**手写配置空间退场**:carry 默认值改只读视图、
-     按键编辑(三档键 + ServiceBindingEditor)与项目执行配置(手写
-     service/field/value 变体)整节撤下;项目层值的写入口收敛为
-     「carry 同步(plate 漂移)」,实例/地址/登录口在服务注册维护,
-     凭证在项目凭证池 + 个人凭证管理。后端端点均保留(执行链仍消费)。
-     保留节:默认环境 / 实例×凭证匹配 / 默认值(只读) / 身份条目装载 /
-     项目凭证 / 生效预览 / carry 同步。公共项目:全局默认只读视图。
+<!-- ProjectConfigPanel.vue — 项目 Carry 与装配面(UPC M4 切片 11:
+     旧「配置」页签的 Carry 部分收敛进 exec-configs 模块;旧页签的
+     默认环境部分拆去 settings 模块 —— 本面板不再含默认环境节,其唯一
+     写面 PATCH /projects/{id}/settings 由 SettingsModule 消费)。
+     配置页逻辑(用户决策):一条配置 = 默认环境标签;标签圈定注册簿
+     「服务实例」,凭证按 (system, env) 与实例匹配 —— 「服务实例 ×
+     凭证匹配」分区(InstanceCredentialMatchPanel)。**手写配置空间
+     退场**:carry 默认值只读视图、按键编辑与项目执行配置(手写变体)
+     整节撤下;项目层值的写入口收敛为「carry 同步(plate 漂移)」。
+     保留节:实例×凭证匹配 / 默认值(只读) / 身份条目装载 / 项目凭证 /
+     生效预览 / carry 同步。公共项目:全局默认只读视图。
      写面守门:canManage(后端 _require_manage 同口径);漂移生成批
      同口径。 -->
 <template>
@@ -44,28 +44,7 @@
 
       <div class="cfg-body">
 
-      <!-- ① 默认环境(普通项目):链路 项目默认 > 个人偏好 > 默认环境 -->
-      <section v-if="!isPublic" id="prj-cfg-env" class="cfg-section">
-        <h2>默认环境</h2>
-        <p class="hint">
-          项目内容执行时的环境兜底(环境链:本次指定 &gt; 方案 &gt; <b>项目默认</b> &gt; 我的偏好 &gt; 默认环境)。
-        </p>
-        <div class="row">
-          <select v-model="envId" class="field-select" data-testid="prj-config-env" :disabled="!canManage">
-            <option value="">(未设置)</option>
-            <option v-for="e in envs" :key="e.id" :value="String(e.id)">
-              {{ e.name }}<template v-if="e.is_default"> · 默认</template>
-            </option>
-          </select>
-          <button
-            v-if="canManage" type="button" class="save-btn"
-            data-testid="prj-config-env-save" @click="saveEnv"
-          >保存默认环境</button>
-        </div>
-        <p v-if="envError" class="err" data-testid="prj-config-env-err">{{ envError }}</p>
-      </section>
-
-      <!-- ② 服务实例 × 凭证匹配(调整:一条配置圈定实例,
+      <!-- ① 服务实例 × 凭证匹配(调整:一条配置圈定实例,
            凭证按 (system, env) 匹配;数据 = 注册簿实例 + 部署地址 +
            项目/个人凭证池,全现成端点) -->
       <section v-if="!isPublic" id="prj-cfg-instances" class="cfg-section" data-testid="prj-inst-section">
@@ -75,8 +54,8 @@
           项目池与个人池凭证 —— 这就是项目内容的身份配置面。
         </p>
         <InstanceCredentialMatchPanel
-          :project-id="project.id"
-          :env-id="project.defaultEnvironmentId ?? null"
+          :project-id="projectId"
+          :env-id="defaultEnvironmentId"
           :can-manage="canManage"
           @register="goSection('prj-cfg-credentials')"
         />
@@ -159,7 +138,7 @@
       <!-- ④·5 项目凭证(S8):项目管理员维护,成员只读不见明文 -->
       <section v-if="!isPublic" id="prj-cfg-credentials" class="cfg-section">
         <h2>项目凭证</h2>
-        <ProjectCredentialsPanel :project="project" />
+        <ProjectCredentialsPanel :project="{ id: projectId }" />
       </section>
 
       <!-- ⑤ 生效预览(普通项目):选场景 → 逐值带来源 -->
@@ -220,33 +199,34 @@
 
 <script setup lang="ts">
 /**
- * ProjectConfigPanel —— 项目配置页签。
- * 数据面:patchProject(defaultEnvironmentId)/ getDefaults(只读)/
- * getSlotStatus / listScenarios(projectId);实例×凭证匹配与漂移各自
- * 组件内取数。写面守门:canManage(后端 _require_manage 同口径)。
+ * ProjectConfigPanel —— 项目 Carry 与装配面(exec-configs 模块内容;
+ * 默认环境节已拆去 settings 模块,写面 PATCH /projects/{id}/settings)。
+ * 数据面:getDefaults(只读)/ getSlotStatus / listScenarios(projectId);
+ * 实例×凭证匹配与漂移各自组件内取数。写面守门:canManage(后端
+ * _require_manage 同口径)。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import {
-  getSlotStatus, patchProject, type ProjectOut, type SlotStatusRow,
-} from '@/api/projects'
+import { getSlotStatus, type SlotStatusRow } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { entryDisplay, getDefaults, type ScopeTarget } from '@/api/carry'
 import { listScenarios } from '@/api/scenario-composer'
-import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import CarryDriftPanel from '@/components/carry/CarryDriftPanel.vue'
 import InstanceCredentialMatchPanel from '@/components/project/InstanceCredentialMatchPanel.vue'
 import ProjectCredentialsPanel from '@/components/project/ProjectCredentialsPanel.vue'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 
-const props = defineProps<{ project: ProjectOut }>()
-const emit = defineEmits<{ changed: [] }>()
+const props = defineProps<{
+  projectId: number
+  kind: string
+  canManage: boolean
+  defaultEnvironmentId: number | null
+}>()
 
-const isPublic = computed(() => props.project.kind === 'public')
-const canManage = computed(() => !!props.project.canManage)
+const isPublic = computed(() => props.kind === 'public')
 
 const projectTarget = computed<ScopeTarget>(() => (
-  { scope: 'project', projectId: props.project.id }))
+  { scope: 'project', projectId: props.projectId }))
 /** carry 默认值层:公共项目 = 全局(公共项目层);普通 = 项目层 */
 const defaultsTarget = computed<ScopeTarget>(() =>
   (isPublic.value ? { scope: 'global' } : projectTarget.value))
@@ -255,12 +235,10 @@ const defaultsTid = computed(() =>
 
 // ── 原型 _6:配置中心左栏导航(锚点;计数用已有数据如实填充)────
 // slots 在下方声明;computed 惰性求值,渲染时已初始化。
-const activeSection = ref(isPublic.value ? 'prj-cfg-carry' : 'prj-cfg-env')
+const activeSection = ref(isPublic.value ? 'prj-cfg-carry' : 'prj-cfg-instances')
 const navSections = computed(() => {
   const out: Array<{ id: string; title: string; hint: string; count: number | null }> = []
   if (!isPublic.value) {
-    out.push({ id: 'prj-cfg-env', title: '默认环境', hint: '项目内容执行的环境兜底',
-      count: props.project.defaultEnvironmentId != null ? 1 : 0 })
     out.push({ id: 'prj-cfg-instances', title: '实例 × 凭证', hint: '标签下实例与凭证匹配',
       count: null })
   }
@@ -282,31 +260,10 @@ function goSection(id: string): void {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-// ── ① 默认环境 ───────────────────────────────────────────────────
+// ── 环境名表(生效预览弹框消费;默认环境选择面在 settings 模块)──
 const envs = ref<EnvironmentRow[]>([])
-const envId = ref('')
-const envError = ref('')
-
 const envNames = computed<Record<number, string>>(() =>
   Object.fromEntries(envs.value.map((e) => [e.id, e.name])))
-
-watch(() => props.project.defaultEnvironmentId, (v) => {
-  envId.value = v != null ? String(v) : ''
-}, { immediate: true })
-
-async function saveEnv(): Promise<void> {
-  envError.value = ''
-  try {
-    await patchProject(props.project.id, {
-      // 显式空串 → null = 清空(model_fields_set 口径)
-      defaultEnvironmentId: envId.value === '' ? null : Number(envId.value),
-    })
-    toast.success('默认环境已保存')
-    emit('changed')
-  } catch (e) {
-    envError.value = String((e as Error).message ?? e)
-  }
-}
 
 // ── ③ 默认值(只读;手写编辑 2026-11-18 退场)─────────────────────
 const defaultsRows = ref<Array<{ k: string; v: string | null; removed: boolean }>>([])
@@ -382,10 +339,10 @@ async function loadAll(): Promise<void> {
     slotsError.value = false
     scenError.value = false
     jobs.push(
-      getSlotStatus(props.project.id)
+      getSlotStatus(props.projectId)
         .then((r) => { slots.value = r.slots })
         .catch(() => { slots.value = []; slotsError.value = true }),
-      loadScenOptions(props.project.id).catch(() => {
+      loadScenOptions(props.projectId).catch(() => {
         scenOptions.value = []
         scenCapped.value = false
         scenError.value = true
@@ -403,7 +360,7 @@ async function loadAll(): Promise<void> {
 
 onMounted(loadAll)
 // 跨项目直达(同路由复用组件)→ 各分区随项目重载
-watch(() => props.project.id, () => void loadAll())
+watch(() => props.projectId, () => void loadAll())
 </script>
 
 <style scoped>

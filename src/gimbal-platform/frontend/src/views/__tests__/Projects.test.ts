@@ -1,30 +1,63 @@
 /**
- * Projects — M2a S7.1 项目页 IA 回归。
- * 钉住:列表(公共置顶 + Admin+ 新建)、详情页签(场景/用例集/集成
- * 任务/成员按 canManage)、公共项目页签挂原公共页、旧公共深链重定向、
+ * Projects — M2a S7.1 项目页 IA 回归 + UPC M4 切片 11 模块化迁移。
+ * 钉住:列表(公共置顶 + Admin+ 新建)、ProjectLayout 七模块(模块导航
+ * 依能力渲染 / 场景与用例集模块挂原组件 / 集成任务模块 / access 模块
+ * 页签权限)、context 404 错误态、公共项目深链重定向到模块路径、
  * 在本项目新建(?projectId= 深链进编排器)。
+ * 页签计数徽章 / 头卡统计随切片 12 列表接入回归(本片头卡为 context
+ * 口径,不含内容计数)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import ProjectsView from '@/views/ProjectsView.vue'
-import ProjectDetailView from '@/views/ProjectDetailView.vue'
+import ProjectLayout from '@/views/ProjectLayout.vue'
 import PublicProjectRedirect from '@/views/PublicProjectRedirect.vue'
 import * as projectsApi from '@/api/projects'
 import * as composerApi from '@/api/scenario-composer'
 import * as suitesApi from '@/api/suites'
 import * as integrationApi from '@/api/integration'
+import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
+import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
   listProjects: vi.fn(),
   getProject: vi.fn(),
+  getProjectContext: vi.fn(),
   createProject: vi.fn(),
+  patchProject: vi.fn(),
+  deleteProject: vi.fn(),
+  archiveProject: vi.fn(),
+  restoreProject: vi.fn(),
+  getProjectSettings: vi.fn(),
+  patchProjectSettings: vi.fn(),
+  getSlotStatus: vi.fn().mockResolvedValue({ slots: [] }),
+  getInstanceCredentialMatches: vi.fn().mockResolvedValue(
+    { envId: null, canManage: false, instances: [] }),
   listMembers: vi.fn().mockResolvedValue([]),
   addMember: vi.fn(),
   patchMember: vi.fn(),
   removeMember: vi.fn(),
+}))
+vi.mock('@/api/environments', () => ({
+  listEnvironments: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('@/api/project-promotions', () => ({
+  listPromotions: vi.fn().mockResolvedValue({ items: [] }),
+  getPromotion: vi.fn(),
+  approvePromotion: vi.fn(),
+  rejectPromotion: vi.fn(),
+  withdrawPromotion: vi.fn(),
+}))
+vi.mock('@/api/project_tokens', () => ({
+  listProjectTokens: vi.fn().mockResolvedValue({ items: [], quota: { used: 0, limit: 0 } }),
+  getProjectScopeCandidates: vi.fn().mockResolvedValue({ aliases: [], auths: [] }),
+  createProjectToken: vi.fn(),
+}))
+vi.mock('@/api/project_credentials', () => ({
+  listProjectCredentials: vi.fn().mockResolvedValue({ items: [], canManage: false }),
 }))
 vi.mock('@/api/scenario-composer', () => ({
   listScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
@@ -42,7 +75,6 @@ vi.mock('@/api/scenario-filter-groups', () => ({
   deleteFilterGroup: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/api/executions', () => ({
-  // A 级批次:头卡运行成功率(项目维度聚合;软失败路径由实现兜)
   getExecutionsSummary: vi.fn().mockResolvedValue({
     windowDays: 7, totalExecutions: 4, totalRuns: 10, passedRuns: 9,
     failedRuns: 1, passRate: 0.9, avgDurationSec: 2, repeatFailureScenarios: 0,
@@ -63,6 +95,24 @@ vi.mock('@/api/integration', () => ({
 vi.mock('@/api/handoff', () => ({
   getRoster: vi.fn().mockResolvedValue({ items: [] }),
 }))
+vi.mock('@/api/execConfigs', () => ({
+  listProjectExecConfigs: vi.fn().mockResolvedValue([]),
+  createProjectExecConfig: vi.fn(),
+  deleteProjectExecConfig: vi.fn(),
+  setDefaultProjectExecConfig: vi.fn(),
+  listExecConfigs: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('@/api/carry', () => ({
+  getDefaults: vi.fn().mockResolvedValue({}),
+  getBindings: vi.fn().mockResolvedValue({}),
+  getDrift: vi.fn().mockResolvedValue({ services: [], plateReachable: true }),
+}))
+vi.mock('@/api/service-aliases', () => ({
+  listAllAliases: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('@/api/project_credentials', () => ({
+  listProjectCredentials: vi.fn().mockResolvedValue({ items: [], canManage: false }),
+}))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
@@ -76,16 +126,82 @@ const MINE = { id: 7, name: '我的项目', kind: 'normal', description: 'd', me
   myRole: 'member', canManage: false, scenarioCount: 3, suiteCount: 1, taskCount: 2,
   defaultEnvironmentId: null, defaultEnvironmentName: null }
 
+/** ProjectContext fixture(切片 11:Layout 只吃 context,不再 getProject)。 */
+function ctxOf(partial: Partial<ProjectContext> & { id: number }): ProjectContext {
+  const kind = partial.kind ?? 'normal'
+  const capsByKind: Record<string, Record<string, boolean>> = {
+    normal: {
+      scenario: true, suite: true, report_definition: true, integration_template: true,
+      account_combo: true, project_carry: true, project_default_environment: true,
+      project_exec_config: true, project_credential_pool: true, project_token: true,
+      execution: true, member_management: true, project_lifecycle: true,
+    },
+    public: {
+      scenario: true, suite: true, report_definition: true, integration_template: true,
+      account_combo: false, project_carry: true, project_default_environment: false,
+      project_exec_config: false, project_credential_pool: false, project_token: false,
+      execution: false, member_management: false, project_lifecycle: false,
+    },
+    private: {
+      scenario: true, suite: true, report_definition: true, integration_template: true,
+      account_combo: true, project_carry: true, project_default_environment: true,
+      project_exec_config: true, project_credential_pool: false, project_token: false,
+      execution: true, member_management: false, project_lifecycle: true,
+    },
+  }
+  const permsByKind: Record<string, Record<string, boolean>> = {
+    normal: {
+      'project.read': true, 'project.content.write': true, 'project.execute': true,
+      'project.member.manage': false, 'project.update': false, 'project.delete': false,
+      'project.token.manage': false, 'project.govern': false,
+      'project.credential.manage': false,
+    },
+    admin: {
+      'project.read': true, 'project.content.write': true, 'project.execute': true,
+      'project.member.manage': true, 'project.update': true, 'project.delete': false,
+      'project.token.manage': true, 'project.govern': false,
+      'project.credential.manage': true,
+    },
+    public: {
+      'project.read': true, 'project.content.write': false, 'project.execute': false,
+      'project.member.manage': false, 'project.update': false, 'project.delete': false,
+      'project.token.manage': false, 'project.govern': false,
+      'project.credential.manage': false,
+    },
+  }
+  const perms = kind === 'normal' && partial.effectivePermissions
+    ? partial.effectivePermissions
+    : (kind === 'public' ? permsByKind.public : permsByKind.normal)
+  return {
+    uid: `pc-${partial.id}`, kind, name: '我的项目', isDefault: false, status: 'active',
+    effectivePermissions: perms,
+    capabilities: capsByKind[kind],
+    configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+    ...partial,
+  }
+}
+
+/** admin 视角的 normal context(成员/令牌/设置模块内容可渲染)。 */
+const MINE_ADMIN_CTX = ctxOf({
+  id: 7,
+  effectivePermissions: {
+    'project.read': true, 'project.content.write': true, 'project.execute': true,
+    'project.member.manage': true, 'project.update': true, 'project.delete': false,
+    'project.token.manage': true, 'project.govern': false,
+    'project.credential.manage': true,
+  },
+})
+
 function makeRouter(): Router {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/projects', component: { template: '<div/>' } },
-      { path: '/projects/:id(\\d+)', component: { template: '<div/>' } },
+      { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', component: ProjectLayout },
       { path: '/composer/:scenarioId', component: { template: '<div/>' } },
       { path: '/scenarios/mine', component: { template: '<div/>' } },
       { path: '/suites', component: { template: '<div/>' } },
-      // 头卡「执行历史 / 监控指标」跳转落点(stitch 重建)
+      // 头卡「执行历史 / 监控指标」跳转落点
       { path: '/executions', component: { template: '<div/>' } },
       { path: '/analytics', component: { template: '<div/>' } },
       { path: '/suites/:rest(.*)', component: { template: '<div/>' } },
@@ -115,10 +231,27 @@ async function mountView(comp: typeof ProjectsView, opts: {
   return w
 }
 
+/** 挂 ProjectLayout:context mock 给定,路由落到指定模块路径。 */
+async function mountLayout(path: string, context: ProjectContext) {
+  vi.mocked(projectsApi.getProjectContext).mockResolvedValue(context)
+  const auth = useAuthStore()
+  auth.accessToken = 'tok'
+  auth.currentUser = {
+    id: 1, username: 'alice', display_name: 'Alice', role: 'user',
+  } as never
+  auth.capabilities = []
+  const router = makeRouter()
+  await router.push(path)
+  await router.isReady()
+  const w = mount(ProjectLayout, { global: { plugins: [router] } })
+  await flushPromises()
+  return { w, router }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.mocked(projectsApi.listProjects).mockReset()
-  vi.mocked(projectsApi.getProject).mockReset()
+  vi.mocked(projectsApi.getProjectContext).mockReset()
 })
 
 describe('ProjectsView — 项目列表', () => {
@@ -140,42 +273,42 @@ describe('ProjectsView — 项目列表', () => {
     expect(w.find('[data-testid="prj-create"]').exists()).toBe(true)
     w.unmount()
   })
+
 })
 
-describe('ProjectDetailView — 详情页签', () => {
-  it('普通项目:场景页签按 projectId 拉取,可「在本项目新建」', async () => {
-    vi.mocked(projectsApi.getProject).mockResolvedValue(MINE as never)
-    const router = makeRouter()
-    await router.push('/projects/7')
-    await router.isReady()
-    const w = await mountView(ProjectDetailView, { isAdmin: false, router })
+describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
+  it('场景模块:模块导航依能力渲染;场景按 projectId 拉取,可「在本项目新建」', async () => {
+    const { w } = await mountLayout('/projects/7/scenarios', MINE_ADMIN_CTX)
     expect(w.find('[data-testid="prj-detail-name"]').text()).toBe('我的项目')
     expect(composerApi.listScenarios).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: 7 }))
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(true)
-    expect(w.find('[data-testid="prj-tab-members"]').exists()).toBe(false)  // canManage=false
+    // 模块导航 = registry × capabilities(normal 全七可见;private 的
+    // access 不可见由 private fixture 单测,这里断言 normal 全量)
+    for (const key of ['scenarios', 'suites', 'account-combos', 'exec-configs',
+      'integrations', 'settings', 'access']) {
+      expect(w.find(`[data-testid="prj-module-${key}"]`).exists()).toBe(true)
+    }
     w.unmount()
   })
 
-  it('canManage:成员页签可见 + 页签计数来自详情端点', async () => {
-    const managed = { ...MINE, myRole: 'admin', canManage: true }
-    vi.mocked(projectsApi.getProject).mockResolvedValue(managed as never)
-    const router = makeRouter()
-    await router.push('/projects/7?tab=members')
-    await router.isReady()
-    const w = await mountView(ProjectDetailView, { isAdmin: false, router })
-    expect(w.find('[data-testid="prj-tab-members"]').exists()).toBe(true)
+  it('access 模块:member.manage 才见成员页签;页签 = ?tab= 持久', async () => {
+    const { w } = await mountLayout('/projects/7/access?tab=members', MINE_ADMIN_CTX)
+    expect(w.find('[data-testid="prj-access-tab-members"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-members-panel"]').exists()).toBe(true)
-    expect(w.find('[data-testid="prj-tab-scenarios"]').text()).toContain('3')
+    expect(w.find('[data-testid="prj-access-tab-tokens"]').exists()).toBe(true)
     w.unmount()
+
+    // 普通成员:members/tokens 页签按权限隐藏,promotions 可见
+    const { w: w2 } = await mountLayout('/projects/7/access', ctxOf({ id: 7 }))
+    expect(w2.find('[data-testid="prj-access-tab-members"]').exists()).toBe(false)
+    expect(w2.find('[data-testid="prj-access-tab-promotions"]').exists()).toBe(true)
+    expect(w2.find('[data-testid="prj-access-tab-tokens"]').exists()).toBe(false)
+    w2.unmount()
   })
 
-  it('公共项目:场景页签挂原公共场景页(visibility=public 口径)', async () => {
-    vi.mocked(projectsApi.getProject).mockResolvedValue(PUB as never)
-    const router = makeRouter()
-    await router.push('/projects/1')
-    await router.isReady()
-    const w = await mountView(ProjectDetailView, { isAdmin: false, router })
+  it('公共项目:场景模块挂原公共场景页(visibility=public 口径);模块导航四枚', async () => {
+    const { w } = await mountLayout('/projects/1/scenarios', ctxOf({ id: 1, kind: 'public', name: '公共' }))
     // 异步组件:等动态 import 落定后公共页挂载(不拉项目过滤列表)
     await vi.dynamicImportSettled()
     await flushPromises()
@@ -186,26 +319,49 @@ describe('ProjectDetailView — 详情页签', () => {
     expect(composerApi.listScenarios).not.toHaveBeenCalledWith(
       expect.objectContaining({ projectId: 1 }))
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(false)  // 公共不可直建
+    // 公共:account-combos / settings / access 关 → 模块导航不含
+    expect(w.find('[data-testid="prj-module-account-combos"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-module-settings"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-module-access"]').exists()).toBe(false)
     w.unmount()
   })
 
-  it('非成员/不存在:404 态回落项目列表链接', async () => {
-    // FE-08j:404 与加载失败分离 —— 桩带 status 供 httpStatusOf 判定
-    vi.mocked(projectsApi.getProject).mockRejectedValue(
-      Object.assign(new Error('Not Found'), { status: 404 }))
-    const w = await mountView(ProjectDetailView, { isAdmin: false, path: '/projects/99' })
-    expect(w.text()).toContain('项目不存在或无权访问')
+  it('集成模块执行入口受 execution 能力约束:Public(能力关)只留详情', async () => {
+    vi.mocked(integrationApi.listIntegrationTasks).mockResolvedValue([
+      { id: 42, name: '每日凌晨冒烟', ownerId: 1, mine: true, canManage: true,
+        visibility: 'project', projectId: 1, targetType: 'scenario', scenarioId: 'sc-1',
+        suiteId: null, schemeId: null, targetSystem: 'fin', triggerCron: '',
+        cronText: '每天 02:00', resultPolicy: '', cardTemplate: '', removed: false,
+        instance: { state: 'running', enabled: true, lastRunAt: null, lastError: '',
+          pausedReason: '', nextRunAt: null, failStreak: 0, runStatus: 'ok',
+          checkStatus: 'none', checkMessage: '', checkChangedAt: null } },
+    ] as never)
+    const { w } = await mountLayout('/projects/1/integrations', ctxOf({ id: 1, kind: 'public', name: '公共' }))
+    await flushPromises()
+    expect(w.find('[data-testid="prj-task-run-42"]').exists()).toBe(false)   // 执行关
+    expect(w.find('[data-testid="prj-task-detail-42"]').exists()).toBe(true) // 详情在
     w.unmount()
   })
 
-  it('用例集页签:按 projectId 拉取 + 在本项目新建走 createSuite({projectId})', async () => {
-    vi.mocked(projectsApi.getProject).mockResolvedValue(MINE as never)
+  it('context 404 not_found:项目级失效错误态(切片 10 store 接线)', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockRejectedValue(
+      new ApiError(404, 'not_found', 'Not Found'))
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice', role: 'user' } as never
+    const router = makeRouter()
+    await router.push('/projects/99/scenarios')
+    await router.isReady()
+    const w = mount(ProjectLayout, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(w.text()).toContain('项目不存在或已无权访问')
+    w.unmount()
+  })
+
+  it('用例集模块:按 projectId 拉取 + 在本项目新建走 createSuite({projectId})', async () => {
     vi.mocked(suitesApi.createSuite).mockResolvedValue(
       { suiteId: 11, name: 'x', isDraft: false } as never)
-    const router = makeRouter()
-    await router.push('/projects/7?tab=suites')
-    await router.isReady()
-    const w = await mountView(ProjectDetailView, { isAdmin: false, router })
+    const { w } = await mountLayout('/projects/7/suites', MINE_ADMIN_CTX)
     expect(suitesApi.listSuites).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: 7 }))
     await w.find('[data-testid="prj-suite-new"]').trigger('click')
@@ -215,19 +371,50 @@ describe('ProjectDetailView — 详情页签', () => {
     w.unmount()
   })
 
-  it('集成任务页签:?projectId 过滤', async () => {
-    vi.mocked(projectsApi.getProject).mockResolvedValue(MINE as never)
-    const router = makeRouter()
-    await router.push('/projects/7?tab=tasks')
-    await router.isReady()
-    const w = await mountView(ProjectDetailView, { isAdmin: false, router })
+  it('集成模块:?projectId 过滤;执行入口受 execution 能力约束', async () => {
+    const { w } = await mountLayout('/projects/7/integrations', MINE_ADMIN_CTX)
     expect(integrationApi.listIntegrationTasks).toHaveBeenCalledWith(7)
+    w.unmount()
+  })
+
+  it('settings 模块:默认环境写面 = PATCH /projects/{id}/settings(切片 7 唯一写面)', async () => {
+    const settings = { projectId: 7, defaultEnvironmentId: 7, defaultEnvironmentName: 'dev' }
+    vi.mocked(projectsApi.getProjectSettings).mockResolvedValue(settings)
+    const patchSettings = vi.mocked(projectsApi.patchProjectSettings)
+      .mockResolvedValue(settings)
+    const envApi = await import('@/api/environments')
+    vi.spyOn(envApi, 'listEnvironments').mockResolvedValue([
+      { id: 7, name: 'dev', description: '', lines: {}, owner_id: null, is_default: true },
+    ] as never)
+    vi.mocked(projectsApi.getProject).mockResolvedValue(MINE as never)
+    const { w } = await mountLayout('/projects/7/settings', MINE_ADMIN_CTX)
+    await flushPromises()
+    const sel = w.find('[data-testid="prj-settings-env-select"]')
+    expect((sel.element as HTMLSelectElement).value).toBe('7')
+    await sel.setValue('7')
+    await w.find('[data-testid="prj-settings-env-save"]').trigger('click')
+    await flushPromises()
+    expect(patchSettings).toHaveBeenCalledWith(7, { defaultEnvironmentId: 7 })
+    // 旧 PATCH /projects/{id} 不再携带 defaultEnvironmentId(422 面)
+    expect(projectsApi.patchProject).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('exec-configs 模块:列表走切片 7 项目路径', async () => {
+    const execApi = await import('@/api/execConfigs')
+    vi.mocked(execApi.listProjectExecConfigs).mockResolvedValue([])
+    const { w } = await mountLayout('/projects/7/exec-configs', MINE_ADMIN_CTX)
+    await flushPromises()
+    expect(execApi.listProjectExecConfigs).toHaveBeenCalledWith(7)
+    expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(true)
+    // carry/装配面(旧 config 页签的 Carry 部分)同模块渲染
+    expect(w.find('[data-testid="prj-carry-section"]').exists()).toBe(true)
     w.unmount()
   })
 })
 
-describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
-  // ── fixtures:普通项目三页签的行级形态 ──────────────────────────
+// ── 行级形态回归(自 ProjectDetailView stitch 重建迁移)────────────
+describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)', () => {
   const SCEN = {
     meta: {
       scenarioId: 'sc-1', name: '订单创建', description: '下单主链路', module: '订单',
@@ -254,11 +441,9 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     },
   }
 
-  async function mountTab(tab: string, mocks: {
-    scen?: unknown; suite?: unknown; task?: unknown[]; project?: unknown;
+  async function mountModule(module: string, mocks: {
+    scen?: unknown; suite?: unknown; task?: unknown[];
   }) {
-    if (mocks.project) vi.mocked(projectsApi.getProject).mockResolvedValue(mocks.project as never)
-    else vi.mocked(projectsApi.getProject).mockResolvedValue(MINE as never)
     if (mocks.scen !== undefined) {
       vi.mocked(composerApi.listScenarios).mockResolvedValue(
         { items: [mocks.scen], total: 1, page: 1, pageSize: 20 } as never)
@@ -270,23 +455,12 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     if (mocks.task !== undefined) {
       vi.mocked(integrationApi.listIntegrationTasks).mockResolvedValue(mocks.task as never)
     }
-    const router = makeRouter()
-    await router.push(`/projects/7?tab=${tab}`)
-    await router.isReady()
-    const w = await mountView(ProjectDetailView, { isAdmin: false, router })
-    return { w, router }
+    return mountLayout(`/projects/7/${module}`, MINE_ADMIN_CTX)
   }
 
-  it('头卡:统计四格(含运行成功率)+ 可见性徽章 + 执行历史/监控指标跳转带 projectId', async () => {
-    const { w, router } = await mountTab('scenarios', { scen: SCEN })
+  it('头卡:context 徽章 + 执行历史/监控指标跳转带 projectId', async () => {
+    const { w, router } = await mountModule('scenarios', { scen: SCEN })
     expect(w.find('[data-testid="prj-vis-badge"]').text()).toContain('成员可见')
-    const stats = w.find('[data-testid="prj-stats"]').text()
-    expect(stats).toContain('用例场景')
-    expect(stats).toContain('3')       // scenarioCount
-    expect(stats).toContain('1')       // suiteCount
-    expect(stats).toContain('2')       // memberCount
-    // A 级批次:项目维度聚合的运行成功率(mock passRate=0.9 → 90.0%)
-    expect(w.find('[data-testid="prj-stat-passrate"]').text()).toContain('90.0%')
     // 跳转带 projectId 过滤参(先 history:跳转后详情页卸载,再点不到)
     await w.find('[data-testid="prj-history"]').trigger('click')
     await flushPromises()
@@ -294,7 +468,7 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     expect(router.currentRoute.value.query.projectId).toBe('7')
     w.unmount()
     // 监控指标同口径
-    const again = await mountTab('scenarios', { scen: SCEN })
+    const again = await mountModule('scenarios', { scen: SCEN })
     await again.w.find('[data-testid="prj-metrics"]').trigger('click')
     await flushPromises()
     expect(again.router.currentRoute.value.path).toBe('/analytics')
@@ -302,8 +476,8 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     again.w.unmount()
   })
 
-  it('场景表:星标/FilterPopover(项目口径 facets)/分组/仅看关注;⋯ 执行走 数据集全集 + 无 schemeId', async () => {
-    const { w } = await mountTab('scenarios', { scen: SCEN })
+  it('场景模块行级:星标/筛选面/分组/⋯ 执行走 数据集全集 + 无 schemeId', async () => {
+    const { w } = await mountModule('scenarios', { scen: SCEN })
     expect(w.find('[data-testid="prj-scen-name-sc-1"]').text()).toBe('订单创建')
     expect(w.find('.star-btn').exists()).toBe(true)
     // A 级批次:筛选面 = 共享骨架(FilterPopover + FilterGroups + 仅看关注)
@@ -329,8 +503,8 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     w.unmount()
   })
 
-  it('用例集卡片流:模式/草稿/统计/发布者;执行走 runSuite', async () => {
-    const { w } = await mountTab('suites', { suite: SUITE })
+  it('用例集模块卡片流:模式/草稿/统计/发布者;执行走 runSuite', async () => {
+    const { w } = await mountModule('suites', { suite: SUITE })
     const card = w.find('[data-testid="prj-suite-11"]')
     expect(card.exists()).toBe(true)
     expect(card.text()).toContain('串联编排')
@@ -343,9 +517,10 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     w.unmount()
   })
 
-  it('集成任务表:TASK 标识 / Cron 触发徽章 / 下次触发 / 状态', async () => {
-    const { w } = await mountTab('tasks', { task: [TASK] })
+  it('集成模块任务表:TASK 标识 / Cron 触发徽章 / 下次触发 / 状态', async () => {
+    const { w } = await mountModule('integrations', { task: [TASK] })
     const row = w.find('[data-testid="prj-task-42"]')
+    expect(row.exists()).toBe(true)
     expect(row.text()).toContain('TASK-42')
     expect(row.text()).toContain('定时调度 (Cron)')
     expect(row.text()).toContain('下次')
@@ -353,11 +528,11 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     w.unmount()
   })
 
-  it('集成任务:原型 _3 的状态筛选 Tab + 搜索(客户端)', async () => {
+  it('集成模块:状态筛选 Tab + 搜索(客户端)', async () => {
     const paused = { ...TASK, id: 43, name: '契约校对', instance: {
       ...TASK.instance, state: 'paused', nextRunAt: null,
     } }
-    const { w } = await mountTab('tasks', { task: [TASK, paused] })
+    const { w } = await mountModule('integrations', { task: [TASK, paused] })
     expect(w.find('[data-testid="prj-task-filter-all"]').text()).toContain('2')
     expect(w.find('[data-testid="prj-task-filter-running"]').text()).toContain('1')
     expect(w.find('[data-testid="prj-task-filter-paused"]').text()).toContain('1')
@@ -374,34 +549,44 @@ describe('ProjectDetailView — stitch 重建(2026-11-18)', () => {
     expect(w.find('[data-testid="prj-task-43"]').exists()).toBe(true)
     w.unmount()
   })
-
-  it('加入申请 pending → 页签红徽章', async () => {
-    const { w } = await mountTab('scenarios', {
-      project: { ...MINE, pendingPromotions: 2 },
-    })
-    const cnt = w.find('[data-testid="prj-tab-promotions"]').find('.cnt.alert')
-    expect(cnt.exists()).toBe(true)
-    expect(cnt.text()).toBe('2')
-    w.unmount()
-  })
 })
 
-describe('PublicProjectRedirect — 旧公共深链兜底', () => {
-  it('解析公共项目后 replace 到项目页对应页签', async () => {
+describe('PublicProjectRedirect — 旧公共深链兜底(UPC M4 切片 11:模块路径)', () => {
+  it('解析公共项目后 replace 到项目 scenarios 模块', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
         { path: '/scenarios/public', component: PublicProjectRedirect,
           meta: { tab: 'scenarios' } },
-        { path: '/projects/:id(\\d+)', component: { template: '<div/>' } },
+        { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?',
+          component: { template: '<div/>' } },
       ],
     })
     await router.push('/scenarios/public')
     await router.isReady()
     mount(PublicProjectRedirect, { global: { plugins: [router] } })
     await flushPromises()
-    expect(router.currentRoute.value.fullPath).toBe('/projects/1?tab=scenarios')
+    expect(router.currentRoute.value.path).toBe('/projects/1/scenarios')
+  })
+
+  it('suites 深链 → 公共项目 suites 模块;解析失败回落项目列表', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/suites/public', component: PublicProjectRedirect,
+          meta: { tab: 'suites' } },
+        { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?',
+          component: { template: '<div/>' } },
+        { path: '/projects', component: { template: '<div/>' } },
+      ],
+    })
+    await router.push('/suites/public')
+    await router.isReady()
+    mount(PublicProjectRedirect, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/1/suites')
   })
 
   it('解析失败回落项目列表', async () => {
@@ -418,6 +603,6 @@ describe('PublicProjectRedirect — 旧公共深链兜底', () => {
     await router.isReady()
     mount(PublicProjectRedirect, { global: { plugins: [router] } })
     await flushPromises()
-    expect(router.currentRoute.value.fullPath).toBe('/projects')
+    expect(router.currentRoute.value.path).toBe('/projects')
   })
 })

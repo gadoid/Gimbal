@@ -1,9 +1,10 @@
-/**
- * ProjectConfigPanel —— S7.3 项目配置页签。
- * 普通项目:默认环境编辑(canManage)/项目层 carry 编辑器/装载状态/
- * 生效预览入口;公共项目:全局默认编辑器(原 /carry-config 落位),
- * 无默认环境与装载状态节(公共项目不可 PATCH、slot-status 422)。
- */
+/** ProjectConfigPanel —— 项目 Carry 与装配面(UPC M4 切片 11:旧
+ *  「配置」页签的 Carry 部分收敛进 exec-configs 模块;默认环境节已拆去
+ *  settings 模块,写面 PATCH /projects/{id}/settings,旧 PATCH 带
+ *  defaultEnvironmentId 现返回 422 —— 环境两用例随拆分迁出本文件,由
+ *  modules/__tests__/SettingsModule.test.ts 承接)。
+ *  普通项目:实例×凭证匹配/项目层 carry 只读/装载状态/生效预览;
+ *  公共项目:全局默认只读视图,无实例/装载/预览节。 */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -24,14 +25,12 @@ vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
-const proj: projectsApi.ProjectOut = {
-  id: 3, name: 'P3', kind: 'normal', description: '', memberCount: 2,
-  myRole: 'admin', canManage: true, defaultEnvironmentId: 7,
-  defaultEnvironmentName: 'dev', scenarioCount: 1, suiteCount: 0, taskCount: 0,
-}
-const projPublic: projectsApi.ProjectOut = {
-  ...proj, id: 1, kind: 'public', myRole: null, canManage: true,
-}
+/** 面板 props 已扁平化(UPC M4 切片 11:context 由 ProjectLayout 供给,
+ *  面板不再收整只 ProjectOut)。 */
+const panelProps = (id: number, kind: string, canManage = true,
+  defaultEnvironmentId: number | null = 7) => ({
+  projectId: id, kind, canManage, defaultEnvironmentId,
+})
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -93,40 +92,25 @@ afterEach(() => { document.body.innerHTML = '' })
 
 /** FE-07 备正:面板不读 route.query(?path 深链已随决策 2B 撤除);
  * router 仅满足子组件依赖 */
-function mountPanel(p = proj) {
+function mountPanel(p: { projectId: number; kind: string; canManage: boolean;
+  defaultEnvironmentId: number | null } = panelProps(3, 'normal')) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: { template: '<div/>' } }],
   })
   return mount(ProjectConfigPanel, {
-    props: { project: p },
+    props: p,
     global: { plugins: [router, createPinia()] },
     attachTo: document.body,
   })
 }
 
 describe('ProjectConfigPanel — 普通项目', () => {
-  it('默认环境:回显 + 保存走 patchProject(defaultEnvironmentId)', async () => {
-    const patch = vi.spyOn(projectsApi, 'patchProject').mockResolvedValue(proj)
+  it('默认环境节已拆去 settings 模块:面板不再渲染环境选择与保存', async () => {
     const w = mountPanel()
     await flushPromises()
-    const sel = w.find('[data-testid="prj-config-env"]')
-    expect((sel.element as HTMLSelectElement).value).toBe('7')
-    await sel.setValue('8')
-    await w.find('[data-testid="prj-config-env-save"]').trigger('click')
-    await flushPromises()
-    expect(patch).toHaveBeenCalledWith(3, { defaultEnvironmentId: 8 })
-    w.unmount()
-  })
-
-  it('默认环境:显式清空 → patchProject(null)', async () => {
-    const patch = vi.spyOn(projectsApi, 'patchProject').mockResolvedValue(proj)
-    const w = mountPanel()
-    await flushPromises()
-    await w.find('[data-testid="prj-config-env"]').setValue('')
-    await w.find('[data-testid="prj-config-env-save"]').trigger('click')
-    await flushPromises()
-    expect(patch).toHaveBeenCalledWith(3, { defaultEnvironmentId: null })
+    expect(w.find('[data-testid="prj-config-env"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-config-env-save"]').exists()).toBe(false)
     w.unmount()
   })
 
@@ -220,7 +204,7 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
   })
 
   it('公共项目不挂漂移节(公共层漂移在变更适配页)', async () => {
-    const w = mountPanel(projPublic)
+    const w = mountPanel(panelProps(1, 'public'))
     await flushPromises()
     expect(w.find('[data-testid="carry-drift-prj-cfg"]').exists()).toBe(false)
     expect(carryApi.getDrift).not.toHaveBeenCalled()
@@ -230,7 +214,7 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
 
 describe('ProjectConfigPanel — 公共项目', () => {
   it('只显全局默认编辑器;无默认环境/按服务/装载/预览节', async () => {
-    const w = mountPanel(projPublic)
+    const w = mountPanel(panelProps(1, 'public'))
     await flushPromises()
     expect(w.find('[data-testid="prj-config-env"]').exists()).toBe(false)
     // 编辑器 tid 锚:公共项目 = 全局层(prj-cfg-global-* 行),非项目层
@@ -259,7 +243,7 @@ describe('ProjectConfigPanel — S8 项目凭证/装载项目覆盖', () => {
   })
 
   it('公共项目无项目凭证节', async () => {
-    const w = mountPanel(projPublic)
+    const w = mountPanel(panelProps(1, 'public'))
     await flushPromises()
     expect(w.find('[data-testid="project-credentials"]').exists()).toBe(false)
   })
@@ -268,7 +252,7 @@ describe('ProjectConfigPanel — S8 项目凭证/装载项目覆盖', () => {
 describe('ProjectConfigPanel — ⑧ 项目执行配置(2026-11-18 退场)', () => {
   it('分区整体撤下:不再拉取 / 渲染(端点与存量数据保留,由执行链消费)', async () => {
     // 覆盖普通 + 公共两种项目形态
-    for (const p of [proj, projPublic]) {
+    for (const p of [panelProps(3, 'normal'), panelProps(1, 'public')]) {
       const w = mountPanel(p)
       await flushPromises()
       expect(w.find('[data-testid="prj-exec-configs"]').exists()).toBe(false)

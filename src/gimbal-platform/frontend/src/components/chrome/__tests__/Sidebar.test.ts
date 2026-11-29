@@ -13,8 +13,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Sidebar from '@/components/chrome/Sidebar.vue'
+import * as projectsApi from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
+
+vi.mock('@/api/projects', () => ({
+  listProjects: vi.fn().mockResolvedValue([]),
+}))
 
 function makeRouter() {
   return createRouter({
@@ -32,6 +37,7 @@ function makeRouter() {
       { path: '/admin/users', component: { template: '<div/>' } },
       { path: '/admin/projects', component: { template: '<div/>' } },
       { path: '/carry-config', component: { template: '<div/>' } },
+      { path: '/projects/:projectId(\d+)/:module([a-z-]+)?', component: { template: '<div/>' } },
     ],
   })
 }
@@ -281,5 +287,38 @@ describe('Sidebar — 整体折叠(« 钮:56px 图标轨道)', () => {
     expect(freshCollapse().collapsed.value).toBe(true)
     // 归位共享 ref,避免污染后续用例(重置后的模块是同一注册表实例)
     freshCollapse().collapsed.value = false
+  })
+})
+
+// ── UPC M4 切片 11:导航分组的多私有空间与默认私有空间快捷入口 ──
+describe('Sidebar — 私有空间快捷入口(UPC M4 切片 11)', () => {
+  it('默认私有空间置顶带「默认空间」标识,多私有空间逐项直达项目', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      { id: 9, name: '备用空间', kind: 'private', isDefault: false },
+      { id: 5, name: '主空间', kind: 'private', isDefault: true },
+      { id: 1, name: '公共', kind: 'public' },
+      { id: 7, name: '团队项目', kind: 'normal' },
+    ] as never)
+    const w = await mountSidebar({ isAdmin: false, path: '/home' })
+    const def = w.find('[data-testid="sb-space-5"]')
+    expect(def.exists()).toBe(true)
+    expect(def.text()).toContain('默认空间 · 主空间')
+    expect(def.attributes('href')).toBe('/projects/5')
+    const other = w.find('[data-testid="sb-space-9"]')
+    expect(other.exists()).toBe(true)
+    expect(other.text()).toContain('备用空间')
+    expect(other.attributes('href')).toBe('/projects/9')
+    // 公共/普通项目不进私有空间快捷入口(项目列表页承接)
+    expect(w.find('[data-testid="sb-space-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="sb-space-7"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('列表失败静默:只剩「项目」入口,不阻断导航', async () => {
+    vi.mocked(projectsApi.listProjects).mockRejectedValue(new Error('net'))
+    const w = await mountSidebar({ isAdmin: false, path: '/home' })
+    expect(w.find('[data-testid="sb-space-5"]').exists()).toBe(false)
+    expect(w.text()).toContain('项目')
+    w.unmount()
   })
 })

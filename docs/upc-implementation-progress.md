@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 10 · ProjectContext 完成** —— `getProjectContext` API + 新建 `stores/project.ts`:按项目缓存 + 每请求带 seq,重进一律重取且 ready 前读不到任何缓存内容;失效按寻址对象 + 结构化错误码判定 —— 项目级唯一来源 404 `not_found`(project 寻址),其余一律局部不清;401 归全局拦截器;auth 回 guest/换用户全清 context 与 draft store;16 个新 vitest 钉子全绿,前端全量 176 文件 1585 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错;后端零改动,head `0076` 不变(§3.44);前轮:切片 9 异步列表(§3.43)、切片 8 M3 出口(§3.42)、切片 7 项目作用域 API(§3.41);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 11 · ProjectLayout 完成** —— `/projects/:projectId/:module` + 七模块 registry(`router/projectModules.ts`,纯数据表:可见性 = 容器能力任一,kind 判断零散落);守卫同步重定向旧 `?tab=` 深链(页签同名保留;config → settings + legacy 标记),registry 外模块段剥回;`views/ProjectLayout.vue` 统一大容器:ready 门(切片 10 store 构造性延续)、落位修正在 context 就绪后(裸路径/不可见模块落首个可见;public 的 legacy config 分派 exec-configs)、草稿按项目隔离 + 离开保护;业务组件依 capabilities 渲染(Public 四模块、private 六模块、normal 七模块;集成执行入口受 execution 能力);exec-configs 模块 = 项目 ExecConfig 从零(切片 7 项目路径:list/新建/置默认/删除 + reportFailure 首个消费)+ 旧 config 页签 Carry 部分收编(ProjectConfigPanel 去默认环境节,写面移 settings 模块 PATCH /projects/{id}/settings 唯一写面 —— 顺带修掉 EditDialog 旧 PATCH 带 defaultEnvironmentId 的潜伏 422);Sidebar 多私有空间 + 默认私有空间快捷入口;删除 ProjectDetailView;前端全量 177 文件 1607 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错;后端零改动,head `0076` 不变(§3.45);前轮:切片 10(§3.44)、切片 9(§3.43)、切片 8(§3.42);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -15,7 +15,7 @@
 | M1 容器与授权 | ✅ | `260b7138` + `8febbf26` | 多私有空间(AC-02)/ 项目列表与对象可见性一致(AC-51)/ 隔离结构 Suite 父端移动 / §20.4 双路径断言 —— 全过 |
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
-| M4 前端 | ◐ 切片 9/10 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库),切片 11–14 待做(冻结稿已入库 c1446fe7) | 切片 9/10 提交(§3.43/§3.44) | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
+| M4 前端 | ◐ 切片 9/10/11 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块),切片 12–14 待做(冻结稿已入库 c1446fe7) | 切片 9/10/11 提交(§3.43/§3.44/§3.45) | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
 | M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
@@ -2928,3 +2928,161 @@ query,重定向在守卫处理;业务组件依 capabilities 渲染;按项目隔�
 `/suites/public` → 公共项目对应模块;`/scenarios/mine`、`/suites`、
 `/integrations`、`/exec-configs` 保留为跨项目聚合入口(显式携带实际
 归属)。说「继续」即开工。
+
+## 3.45 阶段 5 · M4 前端切片 11:ProjectLayout 与七模块(2026-11-29 续十三)
+
+**计划锚点。** `docs/upc-m3-closeout-m4-plan.md` §三 表「11 ·
+ProjectLayout」—— 实现:「`/projects/:projectId/:module` 与七模块
+registry;模块内页签使用 `?tab=` query,重定向在守卫处理。业务组件依
+capabilities 渲染。按项目隔离草稿,离开保护;支持导航分组、多私有空间
+与默认私有空间快捷入口。」验收:「切模块与恢复深链接时项目与页签一致;
+未保存草稿保持正确归属。」冻结设计 §10:ProjectLayout 是统一的大容器,
+领域模块是可复用控件;页面和操作由能力与权限渲染,不在业务组件散落
+kind 判断;以真实 project_id 作为路由、缓存、草稿及异步请求隔离键。
+
+**改动面(前端 20 文件,后端零改动)。**
+
+1. `src/router/projectModules.ts` —— 新建七模块 registry(**纯数据表**,
+   不 import 组件/仓库,守卫与 Layout 两侧共用):scenarios(场景能力)/
+   suites(套件)/ account-combos(账户组合)/ exec-configs(项目
+   ExecConfig ∨ 项目 Carry 任一,Public 的公共 Carry 因此保留)/
+   integrations(integration_template ∨ report_definition)/ settings
+   (默认环境 ∨ 生命周期)/ access(成员管理 ∨ 项目边界 Token)——
+   可见性入参 = ProjectContext.capabilities(§7 矩阵投影),kind 判断
+   零散落;`LEGACY_TAB_TO_MODULE` 旧键映射 + `firstVisibleModule` 兜底
+   顺序(registry 序,场景优先)。
+2. `src/router/index.ts` —— 路由置换:`/projects/:projectId(\\d+)` 详情
+   页退役 → `/projects/:projectId(\\d+)/:module([a-z-]+)?`(name
+   `project`,模块段可选)渲染 ProjectLayout;beforeEach 增项目路由静态
+   重定向:旧 `?tab=<key>` → 模块路径(scenarios/suites 同名直落;tasks
+   → integrations、members/promotions/tokens → access 且页签同名保留;
+   config → settings 并保留 `?tab=config` legacy 标记),registry 外
+   模块段剥回裸路径。守卫是同步的,kind/能力是运行时数据 —— kind 相关
+   修正归 Layout(见 3)。
+3. `src/views/ProjectLayout.vue` —— 新建统一大容器:**ready 门**(切片
+   10 store 的构造性延续,授权请求在途只有骨架,项目名/操作面/模块导航
+   全不可见);**落位修正在 context 就绪后**(watch ready×module×tab):
+   裸路径落首个可见模块(URL 规范化)、目标模块对该 kind 不可见落首个
+   可见模块、legacy `?tab=config` 按能力分派(默认环境能力关而 Carry
+   开 = public → exec-configs,否则留 settings 并清标记);**草稿按项目
+   隔离 + 离开保护**:onBeforeRouteLeave 仅当 `drafts.draftProjectId ===
+   projectId` 时 confirm(取消 = 留下草稿保住;确认放行;其它项目/无归
+   属草稿不拦),模块/页签切换是同记录参数与 query 变更不触发 —— 归属
+   不变;头卡 context 口径(名称/kind 徽章/默认空间/状态徽章/权限摘要
+   + 执行历史/监控指标带 projectId 跳转);错误态三分(loading/项目级
+   失效 prj-gone/其余可重试 retry = leave+enter 重取);挂载 enter、卸
+   载 leave、projectId 参数变更重进(ready 前旧项目内容不可见)。
+4. 七模块组件(`components/project/modules/`):scenarios(Public 挂
+   ScenariosPublic embedded,其余挂 ProjectScenariosTab)/ suites(同构;
+   私有/普通卡片流自 ProjectDetailView 原样迁移,补挂载首拉)/
+   account-combos(占位,如实标注切片 13 交付)/ exec-configs(**项目
+   ExecConfig 前端从零交付**:列表/新建/置默认/删除走切片 7 项目路径
+   `/projects/{id}/exec-configs`,scope 由路径钉死;区块门 =
+   project_exec_config;**reportFailure 首个真实消费**:集合读取失败按
+   scope='project' 上报,404 `not_found` 项目级失效进错误态、403 能力
+   门局部提示不清项目;+ 旧 config 页签 Carry 部分收编)/ integrations
+   (任务表迁移,执行入口受 execution 能力约束,详情不设门)/ settings
+   (默认环境读写同面 GET/PATCH `/projects/{id}/settings` + 名称描述
+   (getProject + ProjectEditDialog)+ 归档/恢复/删除(project.update /
+   project.delete 能力)+ 默认空间 isDefault 说明)/ access(页签
+   members(project.member.manage)/ promotions(成员可见自己的)/
+   tokens(project.token.manage),页签 = `?tab=`)。
+5. 面板拆分(旧 config 页签二分):`ProjectConfigPanel` → exec-configs
+   模块的 Carry/装配面(**默认环境节移除**,props 扁平化 projectId/kind/
+   canManage/defaultEnvironmentId);默认环境写面迁 `SettingsModule` 的
+   `patchProjectSettings`(切片 7 裁定的唯一写面);`ProjectEditDialog`
+   **移除默认环境字段** —— 顺带修掉潜伏 422:旧 PATCH `/projects/{id}`
+   再带 defaultEnvironmentId 自切片 7 起 422,列表页 ⋯ 菜单编辑默认
+   环境会撞上,本片随拆分根治;`ProjectMembersPanel`(projectId+
+   projectName)/ `ProjectTokensPanel`(projectId+canManage)props
+   扁平化(context 供给,不再收整只 ProjectOut)。
+6. `src/components/chrome/Sidebar.vue` —— 项目组增**多私有空间逐项**
+   与**默认私有空间快捷入口**(listProjects 静默拉取,失败 = 只剩「项
+   目」入口;isDefault 置顶 + HomeIcon 标识;kind 过滤后端可见性同源
+   AC-51;groups 改 computed 防异步 late-arrival 丢项)。
+7. 旧链接迁移:`ProjectsView`(成员管理直达 → `/projects/:id/
+   access?tab=members` ×2)、`IntegrationDetail`(项目令牌深链 →
+   access?tab=tokens;暂停横幅「去项目配置」→ exec-configs)、
+   `PublicProjectRedirect`(→ `/projects/:id/<module>`,meta.tab 经
+   registry 映射)。
+8. 删除 `views/ProjectDetailView.vue`(内容已七分:scenarios/suites/
+   integrations/access/settings/exec-configs 模块 + Layout 头卡)。
+9. api 层增补(消费已冻结契约,无 API 变化):`getProjectSettings`/
+   `patchProjectSettings`(切片 7 settings 聚合)、`archiveProject`/
+   `restoreProject`(M2 生命周期端点)、`listProjectExecConfigs`/
+   `createProjectExecConfig`/`deleteProjectExecConfig`/
+   `setDefaultProjectExecConfig`(切片 7 项目路径)、ProjectOut 补
+   `isDefault`(后端已返回,前端接口补位)。
+
+**新用例与验收逐条对账。** 新建 `views/__tests__/ProjectLayout.test.ts`
+(18 用例,真实路由表 + 真实守卫 + router-view 宿主挂载);重写
+`views/__tests__/Projects.test.ts`(19 用例,详情页签钉子全部迁至模块
+路径);Sidebar 增 2 钉;ProjectConfigPanel/Members/Tokens 测试随 props
+迁移(环境两用例迁 settings 模块写面):
+
+| 验收/计划句 | 用例 | 结果 |
+|---|---|---|
+| 旧 `?tab=` 守卫重定向,页签一致 | 「members → access?tab=members」「tasks → integrations?tab=tasks」 | ✅✅ |
+| config 跨模块键 | 「config → settings(Layout 分派)」+「public → exec-configs(Carry 保留)」+「normal 落 settings 标记清除」 | ✅✅✅ |
+| registry 外模块段不猜 | 「bogus 剥回裸路径」 | ✅ |
+| 恢复深链接时项目与页签一致 | 「裸路径 → 首个可见模块(URL 规范化)」+「private 的 access 不可见 → 落首个可见」+「public settings 不可见 → 落首个可见」 | ✅✅✅ |
+| 授权请求成功前不渲染缓存内容 | 「授权请求在途:骨架占位,无项目名/模块导航;resolve 后 ready」 | ✅ |
+| 项目级失效错误态(切片 10 消费) | 「context 404 not_found → prj-gone + 草稿定点清」 | ✅ |
+| 其余失败可重试 | 「503 → prj-load-failed,重试 leave+enter 重取 ready」 | ✅ |
+| 业务组件依 capabilities 渲染 | 「normal 七模块导航全量」「public 四模块(settings/access/account-combos 隐)」+「execution 能力关只留详情入口」+「access 页签 member.manage/token.manage 权限显隐」 | ✅✅✅ |
+| 切模块时项目与页签一致(草稿归属保持) | 「切模块不触发离开守卫:草稿原样保留且归属不变」 | ✅ |
+| 未保存草稿离开保护 | 「confirm 拦截,取消 = 留下」+「确认放行;其它项目的草稿不拦」 | ✅✅ |
+| 按项目隔离(重进 ready 门) | 「项目间切换 = 重进:B ready 前旧项目内容不可见」 | ✅ |
+| exec-configs 项目路径 + reportFailure | 「404 not_found(scope=project)→ 项目级失效进错误态」+「403 capability_forbidden → 局部提示不清项目」 | ✅✅ |
+| settings 唯一写面(切片 7 裁定) | 「默认环境保存走 PATCH /projects/{id}/settings;旧 PATCH 零调用」 | ✅ |
+| 多私有空间 + 默认空间快捷入口 | 「默认空间置顶带标识,公共/普通不进」「列表失败静默不阻断」 | ✅✅ |
+| 公共深链 → 模块路径 | 「/scenarios/public → /projects/:id/scenarios」「/suites/public → suites 模块」「解析失败回落列表」 | ✅✅✅ |
+
+**回归钉真实性说明。** ProjectDetailView 为被退役的存量实现,其行为
+钉子(场景/用例集/集成/页签权限/公共嵌入)全部迁至新结构下的等价断言
+(同 mock 面、同 testid、路径换模块路径)—— 存量行为保持的证据即迁移
+后全绿;头卡统计与页签计数徽章为唯一有意摘除面,登记如下。
+
+**登记承接(非本片遗留缺陷,均为计划结构所致)。**
+
+1. **头卡统计与页签计数徽章**(scenarioCount 等内容计数、运行成功率/
+   今日执行、加入申请红徽章)= 列表域数据:随切片 12「列表接入」回归
+   (切片 7 项目列表/context 不含计数,计数回归与列表接线同面)。
+2. **项目 ExecConfig 深度编辑器**(systems/carryOverrides 逐项编辑、
+   CAS 409 草稿保留对标个人面):本片交付列表面 + 新建/置默认/删除,
+   深度编辑登记承接切片 12 同期评估(切片 12 为列表接入收官片)。
+3. **报告定义 UI**(report_definition):后端 CRUD 已全(切片 7),
+   前端无排期 —— registry 能力位已就位,登记承接(暂无承接切片,与
+   Integration Suite 订阅同类「已登记未排期」)。
+4. account-combos 模块面 → 切片 13(占位如实标注,零假数据)。
+5. 跨项目聚合入口(/scenarios/mine、/suites、/integrations、
+   /exec-configs 复用同一模块组件并显式携带实际归属,冻结设计 §10)
+   → 切片 12 列表接入同片收敛(本片旧路由四条保持原样,计划口径
+   「保留为跨项目聚合入口」)。
+6. 组件级 `onBeforeRouteLeave` 只在 router-view 内注册(vue-router 4
+   matched-record 语义):生产路径天然满足;测试以 `<router-view />`
+   宿主挂载钉真。
+
+**出口证据(全绿)。**
+
+* 定向回归:17 文件 / **148 passed / 0 failed**(ProjectLayout 18 +
+  Projects 19 + Sidebar 17 + ConfigPanel 15 + Members/Tokens +
+  router 三件套 + stores)。
+* vitest 全量:**177 文件 / 1607 passed / 1 skipped / 0 failed**
+  (较切片 10 +22:Layout 新 18、Sidebar +2、Projects 重写净 +3、
+  ConfigPanel 环境 2 例迁出换拆分钉 1 例净 −1)。
+* eslint(`eslint src`):**零输出零违规**;vue-tsc(strict +
+  noUnusedLocals):**零错**;`git diff --check` 干净。
+* 后端零改动 → head `0076_project_disposal` 单链不变、零迁移;后端
+  全量证据沿用 §3.41 `2576 passed / 3 skipped / 0 failed`;Ruff、契约
+  快照、前端生成物三件套无涉(前端 api client 手写消费切片 7 已冻结
+  端点 + 已生成 ProjectContextOut);开发库 5432 全程未动。
+
+**停点状态。** 阶段 5 · M4 前端进行中(9/11 ✅,剩 12–14)。下一片 =
+**切片 12 · 列表接入**:收敛 ProjectDetailView(已退役,面迁模块)
+loadSuites/loadTasks 及场景三处、套件两处重复列表,接切片 7 项目 API,
+并在同一提交退役已无调用方的全局路径和旧 scope 参数(§3.41 登记 17
+条);把切片 9 防乱序规则推广至所有入口;跨项目聚合入口复用同一模块
+组件并显式携带实际归属(冻结设计 §10);头卡统计/页签计数徽章随列表
+接线回归。验收:跨项目与同项目连续筛选分别验证 AC-52。说「继续」即
+开工。

@@ -118,6 +118,43 @@ export function deleteExecConfig(id: number): Promise<void> {
   return http.delete(`/exec-configs/${id}`).then(() => undefined)
 }
 
+// ── 项目变体(切片 7 项目路径;M4 切片 11 exec-configs 模块消费)────
+// 路径项目 = 唯一归属:scope 由路径钉死,请求体必须带 scope:'project'
+// (后端 409 校验),projectId 不传(与路径不一致即 409)。
+// 读 = 项目成员,写 = 项目管理员;被替代的全局 `?projectId=` 参数随
+// 切片 12 调用方迁移退役 —— 新代码一律走项目路径。
+
+export function listProjectExecConfigs(
+  projectId: number,
+): Promise<ExecConfigRow[]> {
+  return http.get<ExecConfigRow[]>(`/projects/${projectId}/exec-configs`)
+    .then(({ data }) => data)
+}
+
+export function createProjectExecConfig(
+  projectId: number,
+  body: { name: string; description?: string; tags?: string[]; isDefault?: boolean },
+): Promise<ExecConfigRow> {
+  return http.post<ExecConfigRow>(`/projects/${projectId}/exec-configs`,
+    { ...body, scope: 'project' })
+    .then(({ data }) => data)
+}
+
+export function deleteProjectExecConfig(
+  projectId: number, configId: number,
+): Promise<void> {
+  return http.delete(`/projects/${projectId}/exec-configs/${configId}`)
+    .then(() => undefined)
+}
+
+export function setDefaultProjectExecConfig(
+  projectId: number, configId: number,
+): Promise<ExecConfigRow> {
+  return http.post<ExecConfigRow>(
+    `/projects/${projectId}/exec-configs/${configId}/default`)
+    .then(({ data }) => data)
+}
+
 /** ③ 关联枢纽:配置 carryOverrides vs plate 面的 diff(orphaned = 覆盖了
  * 但面已没有;uncovered = 面有而未覆盖=按层序合成的部分)。 */
 export interface ExecConfigDriftService {

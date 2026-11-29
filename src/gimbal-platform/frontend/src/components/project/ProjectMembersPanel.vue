@@ -164,7 +164,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import Papa from 'papaparse'
 import {
   listMembers, addMember, patchMember, removeMember,
-  type ProjectOut, type ProjectMember, type ProjectRole,
+  type ProjectMember, type ProjectRole,
 } from '@/api/projects'
 import { PROJECT_ROLE_LABEL, projectRoleLabel } from '@/utils/projectRole'
 import { getRoster } from '@/api/handoff'
@@ -175,7 +175,7 @@ import { toast } from '@/utils/toast'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
-const props = defineProps<{ project: ProjectOut }>()
+const props = defineProps<{ projectId: number; projectName: string }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const members = ref<ProjectMember[]>([])
@@ -238,7 +238,7 @@ const loadError = ref('')
 
 async function load(): Promise<void> {
   try {
-    members.value = await listMembers(props.project.id)
+    members.value = await listMembers(props.projectId)
     loadError.value = ''
   } catch (e) {
     loadError.value = String((e as Error)?.message ?? e)
@@ -268,7 +268,7 @@ function exportCsv(): void {
   }))
   const csv = '\uFEFF' + Papa.unparse(rows)
   const date = new Date().toISOString().slice(0, 10)
-  const safeName = props.project.name.replace(/[\\/:*?"<>|]/g, '_')
+  const safeName = props.projectName.replace(/[\\/:*?"<>|]/g, '_')
   downloadFile(`项目成员权限清单-${safeName}-${date}.csv`, csv,
     'text/csv;charset=utf-8')
   toast.success(`已导出 ${rows.length} 位成员的权限清单`)
@@ -279,7 +279,7 @@ async function add(): Promise<void> {
   mError.value = ''
   adding.value = true
   try {
-    await addMember(props.project.id, { userId: addUserId.value, role: addRole.value })
+    await addMember(props.projectId, { userId: addUserId.value, role: addRole.value })
     addUserId.value = 0
     addOpen.value = false
     toast.success('成员已添加')
@@ -296,7 +296,7 @@ async function changeRole(m: ProjectMember, ev: Event): Promise<void> {
   mError.value = ''
   const role = (ev.target as HTMLSelectElement).value as ProjectRole
   try {
-    await patchMember(props.project.id, m.userId, role)
+    await patchMember(props.projectId, m.userId, role)
     m.role = role
     toast.success(`${m.displayName || m.username} 已改为${PROJECT_ROLE_LABEL[role]}`)
     emit('changed')
@@ -314,7 +314,7 @@ async function rm(m: ProjectMember): Promise<void> {
   )
   if (!ok) return
   try {
-    await removeMember(props.project.id, m.userId)
+    await removeMember(props.projectId, m.userId)
     toast.success(`已移除 ${m.displayName || m.username}`)
     await load()
     emit('changed')
@@ -333,7 +333,7 @@ async function loadAll(): Promise<void> {
 onMounted(loadAll)
 // 跨项目直达(同路由复用组件,如浏览器回退 /projects/1?tab=members →
 // /projects/2)→ 重载,不再展示上一项目的成员/名册
-watch(() => props.project.id, () => void loadAll())
+watch(() => props.projectId, () => void loadAll())
 </script>
 
 <style scoped>

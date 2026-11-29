@@ -63,7 +63,7 @@ describe('Q2 项目令牌面板', () => {
     login(2)
     const accept = vi.spyOn(tokApi, 'acceptProjectTokenHolder')
       .mockResolvedValue({ id: 11, principalId: 2, holderPendingId: null })
-    const w = mount(ProjectTokensPanel, { props: { project: { id: 3 }, canManage: true } })
+    const w = mount(ProjectTokensPanel, { props: { projectId: 3, canManage: true } })
     await flushPromises()
     const card = w.find('[data-testid="prj-tok-11"]')
     expect(card.text()).toContain('负责人 A')
@@ -79,7 +79,7 @@ describe('Q2 项目令牌面板', () => {
     const create = vi.spyOn(tokApi, 'createProjectToken')
       .mockResolvedValue({ id: 12, token: 'gtk_xyz', callbackSecret: null })
     const w = mount(ProjectTokensPanel, {
-      props: { project: { id: 3 }, canManage: true },
+      props: { projectId: 3, canManage: true },
       attachTo: document.body,
       global: { stubs: { TokenSecretDialog: true } },
     })
@@ -108,7 +108,7 @@ describe('Q1 成员角色:项目用户', () => {
     const patch = vi.spyOn(projectsApi, 'patchMember')
       .mockResolvedValue({ ...MEMBERS[2], role: 'user' } as never)
     const w = mount(ProjectMembersPanel, {
-      props: { project: { id: 3, name: 'P', kind: 'normal', description: '', memberCount: 3, myRole: 'admin' } },
+      props: { projectId: 3, projectName: 'P' },
     })
     await flushPromises()
     const sel = w.find('[data-testid="prj-role-3"]')

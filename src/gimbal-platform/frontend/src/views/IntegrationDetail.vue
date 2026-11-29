@@ -232,7 +232,7 @@ const tokenStatus = computed(() => {
 const isProjectToken = computed(() => task.value?.tokenKind === 'project')
 const tokenManageTo = computed(() =>
   isProjectToken.value && task.value?.projectId
-    ? `/projects/${task.value.projectId}?tab=tokens` : '/profile/tokens')
+    ? `/projects/${task.value.projectId}/access?tab=tokens` : '/profile/tokens')
 
 // ── 暂停横幅(§3.3 分型;文案/动作逐变体对齐原型)────────────────
 interface BannerAction {
@@ -352,7 +352,7 @@ const banner = computed<{
           ? `项目凭证缺失条目：${(i.missingCredentials ?? t.authAliases ?? []).join('、') || '—'}。由项目管理员在项目配置页登记后自动恢复。`
           : `场景需要凭证而持有人凭证池缺失：${(i.missingCredentials ?? t.authAliases ?? []).join('、') || '—'}。到「凭证管理」配置后自动恢复。`,
         actions: [viaProject && projId
-          ? { label: '去项目配置', primary: true, to: `/projects/${projId}?tab=config` }
+          ? { label: '去项目配置', primary: true, to: `/projects/${projId}/exec-configs` }
           : { label: '去凭证管理', primary: true, to: '/auths' }],
       }
     }

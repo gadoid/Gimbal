@@ -1,0 +1,262 @@
+<!-- SettingsModule.vue — 项目设置模块(UPC M4 切片 11 模块表第 6 行;
+     可见 = project_default_environment ∨ project_lifecycle 由 registry
+     判定,public 全关 → 不可见)。收敛旧「配置」页签的默认环境部分 +
+     ProjectEditDialog(名称与描述)+ 归档与删除 + 默认空间。
+
+     写面口径(切片 7 裁定):默认环境唯一写面 = PATCH
+     /projects/{id}/settings(旧 PATCH 再带 defaultEnvironmentId 返回
+     422);名称/描述仍走 PATCH /projects/{id}(ProjectEditDialog 已
+     随拆分移除默认环境字段)。区块各自受对应能力控制:
+     默认环境 = project_default_environment;改名/描述/归档 =
+     project.update;删除 = project.delete;默认空间 = isDefault 只读
+     状态(切换入口随生命周期处置面交付)。 -->
+<template>
+  <div class="set-panel" data-testid="prj-settings-panel">
+    <!-- ① 默认环境(能力 = project_default_environment;Public 403 门
+         同后端 —— 模块表:项目默认环境能力) -->
+    <section v-if="envCap" class="set-section" data-testid="prj-settings-env">
+      <h2>默认环境</h2>
+      <p class="hint">
+        项目内容执行时的环境兜底(环境链:本次指定 &gt; 方案 &gt; <b>项目默认</b> &gt; 我的偏好 &gt; 默认环境)。
+      </p>
+      <div class="row">
+        <select v-model="envId" class="field-select" data-testid="prj-settings-env-select" :disabled="!canUpdate">
+          <option value="">(未设置)</option>
+          <option v-for="e in envs" :key="e.id" :value="String(e.id)">
+            {{ e.name }}<template v-if="e.is_default"> · 默认</template>
+          </option>
+        </select>
+        <button
+          v-if="canUpdate" type="button" class="save-btn"
+          data-testid="prj-settings-env-save" @click="saveEnv"
+        >保存默认环境</button>
+      </div>
+      <p v-if="envError" class="err" data-testid="prj-settings-env-err">{{ envError }}</p>
+    </section>
+
+    <!-- ② 名称与描述 + ③ 归档与删除(能力 = project.update / project.delete)-->
+    <section v-if="canUpdate || canDelete" class="set-section" data-testid="prj-settings-meta">
+      <h2>项目信息</h2>
+      <p class="hint">
+        <template v-if="detail?.description">{{ detail.description }}</template>
+        <template v-else>(无描述)</template>
+      </p>
+      <div class="row">
+        <button
+          v-if="canUpdate" type="button" class="save-btn"
+          data-testid="prj-settings-edit" @click="editOpen = true"
+        >编辑名称与描述</button>
+        <button
+          v-if="canUpdate && context.status === 'active'" type="button" class="ghost-btn"
+          data-testid="prj-settings-archive" @click="archive"
+        >归档项目</button>
+        <button
+          v-if="canUpdate && context.status === 'archived'" type="button" class="ghost-btn"
+          data-testid="prj-settings-unarchive" @click="unarchive"
+        >恢复为活跃</button>
+        <button
+          v-if="canDelete" type="button" class="danger-btn"
+          data-testid="prj-settings-delete" @click="removeProject"
+        >删除项目</button>
+      </div>
+      <p class="hint">
+        归档后项目冻结新写入与执行(§13.1),历史按授权可读;删除须先清空或迁走项目内容。
+      </p>
+    </section>
+
+    <!-- ④ 默认空间(isDefault 只读状态;仅私有空间有默认位) -->
+    <section v-if="context.isDefault" class="set-section" data-testid="prj-settings-default-space">
+      <h2>默认空间</h2>
+      <p class="hint">
+        这是你的<b>默认私有空间</b>:新建场景 / 用例集等未显式指定归属的内容,
+        一律落在这里(§4:每用户恰一个,缺省归属是契约规则)。
+      </p>
+    </section>
+
+    <!-- 编辑项目信息(ProjectEditDialog;默认环境字段已随拆分移去 ①) -->
+    <ProjectEditDialog
+      :open="editOpen"
+      :project="detail"
+      @update:open="editOpen = $event"
+      @saved="refresh"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  archiveProject, deleteProject, getProject, getProjectSettings,
+  patchProjectSettings, restoreProject, type ProjectOut,
+} from '@/api/projects'
+import { listEnvironments, type EnvironmentRow } from '@/api/environments'
+import { toast } from '@/utils/toast'
+import { showError } from '@/utils/errorFallback'
+import { confirmAction } from '@/utils/confirmAction'
+import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'
+import type { ProjectContext } from '@/api/projects'
+
+const props = defineProps<{ context: ProjectContext }>()
+const router = useRouter()
+
+const projectId = computed(() => props.context.id)
+const perms = computed(() => props.context.effectivePermissions)
+const envCap = computed(() => props.context.capabilities['project_default_environment'] === true)
+const canUpdate = computed(() => perms.value['project.update'] === true)
+const canDelete = computed(() => perms.value['project.delete'] === true)
+const defaultEnvironmentId = computed(() => props.context.configuration.defaultEnvironmentId)
+
+// ── ① 默认环境(读写同面 = GET/PATCH /projects/{id}/settings)──────
+const envs = ref<EnvironmentRow[]>([])
+const envId = ref('')
+const envError = ref('')
+
+// 初始化读 settings 聚合面(context.configuration 是挂载时快照,读面
+// 以 settings 端点为准;写面同端点 —— 切片 7 裁定的唯一写面)。
+onMounted(() => {
+  if (!envCap.value) return
+  getProjectSettings(projectId.value)
+    .then((s) => { envId.value = s.defaultEnvironmentId != null ? String(s.defaultEnvironmentId) : '' })
+    .catch(() => { envId.value = defaultEnvironmentId.value != null
+      ? String(defaultEnvironmentId.value) : '' })
+})
+
+async function saveEnv(): Promise<void> {
+  envError.value = ''
+  try {
+    // 显式空串 → null = 清空(后端按 model_fields_set 区分「未传=不动」)
+    const s = await patchProjectSettings(projectId.value, {
+      defaultEnvironmentId: envId.value === '' ? null : Number(envId.value),
+    })
+    envId.value = s.defaultEnvironmentId != null ? String(s.defaultEnvironmentId) : ''
+    toast.success('默认环境已保存')
+  } catch (e) {
+    envError.value = String((e as Error).message ?? e)
+  }
+}
+
+// ── ② 名称与描述 + 归档/删除(元数据仍走 getProject / PATCH /projects)
+const detail = ref<ProjectOut | null>(null)
+const editOpen = ref(false)
+
+async function refresh(): Promise<void> {
+  try {
+    detail.value = await getProject(projectId.value)
+  } catch { /* 保持旧值 */ }
+}
+
+async function archive(): Promise<void> {
+  const ok = await confirmAction(
+    `归档项目「${props.context.name}」?归档后冻结新写入与执行,可随时恢复。`,
+    '归档项目',
+    { confirmButtonText: '归档' },
+  )
+  if (!ok) return
+  try {
+    await archiveProject(projectId.value)
+    toast.success('项目已归档')
+    await refresh()
+  } catch (e) {
+    showError('归档项目', undefined, (e as Error).message)
+  }
+}
+
+async function unarchive(): Promise<void> {
+  try {
+    await restoreProject(projectId.value)
+    toast.success('项目已恢复为活跃')
+    await refresh()
+  } catch (e) {
+    showError('恢复项目', undefined, (e as Error).message)
+  }
+}
+
+async function removeProject(): Promise<void> {
+  const ok = await confirmAction(
+    `删除项目「${props.context.name}」?成员关系随项目消失;项目内有场景 / 用例集 / 集成任务时会被拒绝,须先清空或迁走。`,
+    '删除项目',
+    { danger: true, confirmButtonText: '删除' },
+  )
+  if (!ok) return
+  try {
+    await deleteProject(projectId.value)
+    toast.success(`项目已删除:${props.context.name}`)
+    await router.push('/projects')
+  } catch (e) {
+    showError('删除项目', undefined, (e as Error).message)
+  }
+}
+
+onMounted(() => {
+  void refresh()
+  if (envCap.value) {
+    listEnvironments().then((rows) => { envs.value = rows }).catch(() => { envs.value = [] })
+  }
+})
+</script>
+
+<style scoped>
+.set-panel { display: flex; flex-direction: column; gap: 1rem; }
+.set-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4375rem;
+  padding: 0.875rem 1rem;
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.625rem;
+}
+.set-section > h2 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--sl-ink); }
+.hint { margin: 0; color: var(--sl-ink-3); font-size: 0.75rem; }
+.hint b { color: var(--sl-ink); }
+.row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.field-select {
+  height: 2.125rem;
+  padding: 0 0.625rem;
+  font-size: 0.8125rem;
+  color: var(--sl-ink);
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.5rem;
+  outline: none;
+}
+.field-select:focus { border-color: var(--sl-accent); }
+.field-select:disabled { opacity: 0.6; cursor: not-allowed; }
+.save-btn {
+  height: 2.125rem;
+  padding: 0 0.875rem;
+  font-size: 0.78125rem;
+  font-weight: 600;
+  color: #fff;
+  background: var(--sl-accent);
+  border: none;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.save-btn:hover { background: #265fd4; }
+.ghost-btn {
+  height: 2.125rem;
+  padding: 0 0.875rem;
+  font-size: 0.78125rem;
+  color: var(--sl-ink);
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.ghost-btn:hover { border-color: var(--sl-accent); color: var(--sl-accent); }
+.danger-btn {
+  height: 2.125rem;
+  padding: 0 0.875rem;
+  font-size: 0.78125rem;
+  color: var(--sl-bad);
+  background: var(--c-surface);
+  border: 1px solid var(--sl-bad);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.danger-btn:hover { background: var(--sl-bad); color: #fff; }
+.err { color: var(--sl-bad); font-size: 0.78125rem; margin: 0; }
+</style>

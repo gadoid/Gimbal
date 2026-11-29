@@ -8,6 +8,7 @@
  */
 import { createRouter, createWebHistory, type RouteLocationGeneric } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { isModuleKey, legacyTabTarget } from '@/router/projectModules'
 
 /** D1 退役路由兜底:旧数据集深链/书签 → 方案工作台(能力承接处),不白屏 */
 const dataSetsFallback = (to: { params: Record<string, string | string[]> }) =>
@@ -227,16 +228,21 @@ export const routes = [
     component: () => import('@/views/DebugConsole.vue'),
     meta: { requiresAuth: true },
   },
-  // ── 项目(M2a S7.1 IA 修正:一级入口;公共项目 = 置顶默认项目) ──
+  // ── 项目(M2a S7.1 IA 修正:一级入口;公共项目 = 置顶默认项目)──
   {
     path: '/projects',
     component: () => import('@/views/ProjectsView.vue'),
     meta: { requiresAuth: true },
   },
   {
-    // 详情页签 ?tab=scenarios|suites|tasks|members(成员 = canManage)
-    path: '/projects/:id(\\d+)',
-    component: () => import('@/views/ProjectDetailView.vue'),
+    // UPC M4 切片 11(冻结设计 §10):统一大容器 ProjectLayout,
+    // `/projects/:projectId/:module` 七模块 registry(表见
+    // router/projectModules.ts);模块段可选 —— 裸路径由 Layout 在
+    // context 就绪后按能力落到首个可见模块(守卫是同步的,能力是
+    // 运行时数据)。旧 `?tab=` 深链重定向在守卫处理(beforeEach)。
+    path: '/projects/:projectId(\\d+)/:module([a-z-]+)?',
+    name: 'project',
+    component: () => import('@/views/ProjectLayout.vue'),
     meta: { requiresAuth: true },
   },
   {
@@ -354,6 +360,30 @@ router.beforeEach((to) => {
   const auth = useAuthStore()
   if (to.meta.requiresAuth && !auth.accessToken) {
     return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  // UPC M4 切片 11:项目路由的重定向在守卫处理(计划模块表「旧路由 →
+  // 去向」)。守卫是同步的,project kind / 能力是运行时数据 —— 这里只做
+  // 静态部分:① 旧 `?tab=<key>` 深链改写到模块路径(目标模块内页签
+  // 保留同名 ?tab=);② registry 外的模块段剥回裸路径,由 ProjectLayout
+  // 在 context 就绪后落首个可见模块(kind 不可见的修正也在 Layout)。
+  if (to.name === 'project') {
+    const id = String(to.params.projectId)
+    const moduleParam = to.params.module
+    if (typeof moduleParam === 'string' && moduleParam !== '') {
+      if (!isModuleKey(moduleParam)) {
+        const q = { ...to.query }
+        delete q.tab
+        return { path: `/projects/${id}`, query: q }
+      }
+    } else {
+      const legacy = legacyTabTarget(String(to.query.tab ?? ''))
+      if (legacy) {
+        const q = { ...to.query }
+        if (legacy.tab) q.tab = legacy.tab
+        else delete q.tab
+        return { path: `/projects/${id}/${legacy.module}`, query: q }
+      }
+    }
   }
   // authz W8:能力门(meta.requiresCap,表 A 能力名;取代 requiresRoles/
   // requiresAdmin)。后端同门 403 —— 这里只是 UX:无能力者不落到必 403

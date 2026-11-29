@@ -11,6 +11,8 @@ export interface ProjectOut {
   description: string
   memberCount: number
   myRole: string | null
+  /** UPC §4:默认私有空间标记(仅 private;UPC M4 切片 11 消费) */
+  isDefault?: boolean
   /** S7.0:请求者能否管理(项目管理员 ∨ Admin+;公共项目 = Admin+) */
   canManage?: boolean
   /** M2b Q1:请求者能否在项目内新建 / 修改(项目管理员 ∨ 成员;项目用户只读 + 执行) */
@@ -110,6 +112,39 @@ export function getSlotStatus(id: number): Promise<{ slots: SlotStatusRow[] }> {
 
 export function deleteProject(id: number): Promise<void> {
   return http.delete(`/projects/${id}`).then(() => undefined)
+}
+
+/** 归档(§13.1:归档冻结新写入与执行,历史按授权可读;UPC M4 切片 11
+ *  settings 模块消费)。后端返回归档后的 ProjectOut。 */
+export function archiveProject(id: number): Promise<ProjectOut> {
+  return http.post<ProjectOut>(`/projects/${id}/archive`).then((r) => r.data)
+}
+
+/** 恢复为活跃(archived → active;同一生命周期面)。 */
+export function restoreProject(id: number): Promise<ProjectOut> {
+  return http.post<ProjectOut>(`/projects/${id}/restore`).then((r) => r.data)
+}
+
+// ── settings 聚合读写(切片 7 契约;§9 之外唯一增量契约)──────────
+/** 默认环境的唯一写面(切片 7 裁定:旧 PATCH /projects/{id} 去掉
+ *  defaultEnvironmentId,再带即 422 —— M4 切片 11 settings 模块接本面)。 */
+export interface ProjectSettings {
+  projectId: number
+  defaultEnvironmentId: number | null
+  defaultEnvironmentName: string | null
+}
+
+export function getProjectSettings(id: number): Promise<ProjectSettings> {
+  return http.get<ProjectSettings>(`/projects/${id}/settings`).then((r) => r.data)
+}
+
+/** 显式传 null = 清空,未传 = 不动(后端按 model_fields_set 区分)。 */
+export function patchProjectSettings(
+  id: number,
+  body: { defaultEnvironmentId?: number | null },
+): Promise<ProjectSettings> {
+  return http.patch<ProjectSettings>(`/projects/${id}/settings`, body)
+    .then((r) => r.data)
 }
 
 export function listMembers(id: number): Promise<ProjectMember[]> {

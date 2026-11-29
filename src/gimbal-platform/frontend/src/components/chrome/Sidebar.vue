@@ -71,6 +71,7 @@
         :class="{ active: isActive(entry.path), 'opacity-[.42]': entry.disabled || entry.dimmed }"
         :title="entry.disabled ? (entry.disabledTitle ?? entry.label)
           : entry.dimmed ? (entry.dimmedTitle ?? entry.label) : undefined"
+        :data-testid="entry.testid"
       >
         <!-- 一级层次(组标签)两态都保留:折叠 = 居中小字(仅一级可见) -->
         <span
@@ -113,7 +114,7 @@
 
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { computed, h } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ArchiveIcon,
@@ -140,11 +141,26 @@ import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 import UserBadge from '@/components/chrome/UserBadge.vue'
+import { listProjects } from '@/api/projects'
 
 const auth = useAuthStore()
 const route = useRoute()
 
 const { collapsed, toggle } = useSidebarCollapse()
+
+// ── 私有空间快捷入口(UPC M4 切片 11)────────────────────────────
+// 列表静默拉取(失败 = 只剩「项目」入口,不阻断导航);默认私有空间
+// 置顶(isDefault,§4:每用户恰一个)。kind 过滤在前端做 —— 列表
+// 接口本身按可见性授权(AC-51),private 只会返回自己的。
+const privateProjects = ref<Array<{ id: number; name: string; isDefault?: boolean }>>([])
+onMounted(() => {
+  if (!auth.accessToken) return
+  listProjects()
+    .then((rows) => {
+      privateProjects.value = rows.filter((p) => p.kind === 'private')
+    })
+    .catch(() => { /* 快捷入口是增量 affordance,失败不提示 */ })
+})
 
 interface SidebarEntry {
   path: string
@@ -152,6 +168,8 @@ interface SidebarEntry {
   icon: Component
   /** authz W8:表 A 能力名 —— 只对持有者渲染(路由守卫同门兜底)。 */
   cap?: string
+  /** 测试锚(按需;静态组不设,私有空间快捷入口按项目 id 设)。 */
+  testid?: string
   /** 未落地入口:置灰且不可点(字段来源分析 — E2 未建,无页面可落)。 */
   disabled?: boolean
   disabledTitle?: string
@@ -160,6 +178,17 @@ interface SidebarEntry {
   dimmed?: boolean
   dimmedTitle?: string
 }
+
+const privateSpaceEntries = computed<SidebarEntry[]>(() =>
+  privateProjects.value
+    .slice()
+    .sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false))
+    .map((p) => ({
+      path: `/projects/${p.id}`,
+      label: p.isDefault ? `默认空间 · ${p.name}` : p.name,
+      icon: p.isDefault ? HomeIcon : BoxIcon,
+      testid: `sb-space-${p.id}`,
+    })))
 
 interface SidebarGroup {
   /** 组标签(null = 置顶的无组条目,如工作台)。 */
@@ -177,7 +206,9 @@ const ActivityLineIcon: Component = (_props, { attrs }) =>
 // 结构基准 = F-sitemap v2:服务组顺序(认证管理更名凭证
 // 管理并迁「我的」组)服务画像/变更适配/集成服务;
 // 常量池不进侧边栏(工作台卡片承接,/constants 仅深链可达)。
-const groups: SidebarGroup[] = [
+// groups 用 computed:私有空间快捷入口来自异步列表(UPC M4 切片 11),
+// setup 期快照会漏掉 late-arriving 的项目 —— 组表必须是响应式投影。
+const groups = computed<SidebarGroup[]>(() => [
   {
     label: null,
     entries: [
@@ -205,10 +236,14 @@ const groups: SidebarGroup[] = [
   },
   // 项目组(M2a S7.1 IA 修正):项目成为一级入口 —— 公共项目置顶,
   // 没加入任何项目的内容就是「私有」;「区」的概念不再出现在界面。
+  // UPC M4 切片 11(冻结设计 §10):导航分组支持多私有空间与默认
+  // 私有空间快捷入口 —— 私有空间逐项列出(默认空间置顶、HomeIcon
+  // 标识),点击直达该项目 ProjectLayout。
   {
     label: '项目',
     entries: [
       { path: '/projects', label: '项目', icon: BoxIcon },
+      ...privateSpaceEntries.value,
     ],
   },
   {
@@ -249,7 +284,7 @@ const groups: SidebarGroup[] = [
     // 一次性治理面,enforce 落地后可整页退役。
     { path: '/admin/users', label: '用户管理', icon: GearIcon, cap: 'users.manage' },
   ] },
-]
+])
 
 interface FlatEntry extends SidebarEntry {
   group: string | null
@@ -259,7 +294,7 @@ interface FlatEntry extends SidebarEntry {
 // authz W8:能力门条目只对持有者渲染(能力来自 /auth/me,表 A 求值;
 // 路由守卫 requiresCap 同门兜底)。
 const flatEntries = computed<FlatEntry[]>(() =>
-  groups.flatMap((g) =>
+  groups.value.flatMap((g) =>
     g.entries
       .filter((e) => !e.cap || auth.can(e.cap))
       .map((e, i) => ({ ...e, group: g.label, firstOfGroup: i === 0 })),
