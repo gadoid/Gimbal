@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**切片 3B 落档**:认领、派发与恢复(§3.34,平台运行时九组模块 + 202 契约);提交 `75174f6f`,15432 后端全量 `2462 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件 185 ≤ 基线 272,vitest 1550 绿;前轮:核心包 server 契约落档(§3.33,`d323882d`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**切片 3B 后续收口面落档**:运行时边界补验(§3.35,四组边界用例 + 四组生产修复);15432 后端全量 `2480 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件 18 ≤ 基线 24,vitest 1550 绿;前轮:切片 3B 落档(§3.34,`75174f6f`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -1927,3 +1927,87 @@ alembic 单链 0073(本片无迁移);`git diff --check` 干净;开发库
 M4 阶段的运行时边界补验:凭证轮换中的派发、resume_requested 恢复
 路径、重跑腿当前绑定复核、执行器契约运行时检查),随后按 M4
 清单推进。
+
+## 3.35 切片 3B 后续收口面:运行时边界补验(2026-11-29 续四)
+
+**交付(计划 M4 阶段表主项 10 的运行时边界用例四组;§3.34 停点
+续作)。** 以补验为主、顺带修复补验暴露的四组生产缺陷;新增
+`tests/test_upc_m3_boundary_3b2.py` 18 用例(复用 3B 驱动面 +
+本文件的所有者参数化种子与 S8 布景认证种子)。
+
+**四组用例(计划「主项 10 的运行时边界用例」)。**
+
+- **凭证轮换中的派发(6)**:模板 revision 解析前推进 → 指纹失配
+  暂停 template_changed、零外呼;冻结提交后推进 → 请求体与快照均
+  保持冻结值(POST 指纹 = 冻结 DTO 指纹、source_revision 锚旧版本、
+  执行照常成功);DTO 后秘密装载前轮换 → 旧版本装载零行(经恢复
+  窗口按键未注册 → 同键重发路径的握手装载 miss);装载之后、握手
+  之前轮换 → 打桩绕开装载版本过滤,单验握手持锁账户行 FOR SHARE
+  复验失配 → 零发送;两腿均按键封口后按
+  `credential_changed_during_dispatch` 失败收口、订阅不停(回
+  idle、重算 due);仅密码轮换(同账户行 version+1)摘要指纹同值;
+  账户删除重建(同名新 id)指纹翻转 → 派发闸暂停要求重新确认。
+- **收口信号 resume_requested / reconfirmed_pending(6)**:复活钩子
+  对名下有非终态执行的暂停订阅只置信号(暂停原因、空 due 不动),
+  收口消费后才恢复 idle;信号遇本次收口新增失败类暂停作废(直接经
+  终态事务收口 auth_failed 腿);手动恢复对在飞执行 409
+  `subscription_has_open_execution`、收口后放行;在飞期间重确认
+  整组写同意事实 + 置 `reconfirmed_pending`(state/due/consented_at
+  断言),收口按当前内容重算一致 → 清信号恢复;②失配腿(已签发后
+  置信号 + 推进 revision)→ 执行按冻结值成功、订阅暂停
+  template_changed;无在飞执行的 running 重确认 409
+  `subscription_running`、原指纹保持。
+- **重跑腿当前绑定复核(2)**:改 cron 重确认后重跑旧执行 → 202、
+  E2 冻结确认面 = 新确认值(零指纹失配);绑定执行配置跑通 E1 →
+  修订配置(触发器推进 revision)→ 重确认 → 重跑 → E2 冻结的
+  execConfig.revision = 新版本。
+- **执行器契约运行时检查 · 平台侧(4)**:握手 422 → Execution
+  failed、fail_streak+1、零业务 run;503 → failed 不重试(POST 恰
+  一次)、订阅记本轮失败;容量 409 → 回滚释放槽位同键退避重试(重
+  发 POST 同 executionId 同指纹,至多一个业务 run);
+  `reap_idle` 对名下有未消费 run 的实例不回收(收口后才回收)。
+
+**四组生产修复(补验暴露)。**
+
+1. 确认写面订阅状态门(`routers/integration.py`):条件更新收窄为
+   `state <> 'running' OR 名下有非终态执行` —— 在飞期间重确认从
+   409 改为整组写同意事实 + 置 `reconfirmed_pending`(调度字段不动,
+   恢复分支抑制);仅无在飞执行的 running(认领并发竞争/残留态)保
+   留 409 `subscription_running`。
+2. 手动恢复门(`routers/integration.py`):暂停订阅名下有非终态
+   Execution 时恢复 409(计划口径:手动面给显式答复;自动复活钩子
+   同场景只置信号 —— 两种写面都不把订阅置回 idle)。
+3. 收口信号消费补全(`integration_dispatch.py`):①`_apply_
+   subscription_outcome` 捕获 `was_paused` —— 执行在飞期间落下的
+   暂停不再被成功/取消/换代收口静默拉回 idle(状态、原因保留,due
+   清空;`dispatch_unknown` 例外:自动恢复类,未决收口后按正常规则
+   重算 due);③`resume_requested` 消费从「仅 idle 时重算 due」改为
+   「无①②新增失败类暂停即恢复 idle + 立即重算 due」(在飞暂停由
+   信号拉回;②失配时清 due)。
+4. 复活钩子信号提交(`integration_runner.py`):只置信号分支原先
+   不计入 `revived` → `revived == 0` 时**不提交**,信号静默丢失;
+   增加 `signalled` 计数并入提交条件(通知/时间线仍只随真实恢复)。
+
+**口径裁定。** 「暂停中的订阅可手动启动,名下有非终态 Execution 时
+被拒」按验收表落为恢复端点 409;计划 §「恢复矩阵」的「resume 与
+复活钩子…只置 resume_requested」按写面分派 —— 自动钩子置信号、
+手动入口显式拒绝,两者都不违反「不置回 idle」不变量。
+
+**残余(下片候选)。** 暂停类写面(自暂停/成员移除/用户停用/Token
+换绑/项目归档/模板软删/转私/目标下架/Scheme blocked)的取消位
+接线与「撤销先赢 / 握手先赢」屏障时序矩阵未在本片范围(计划行
+「暂停类写面照常置暂停态和取消位」);执行器契约的 600s 键索引
+驻留、按键 401、异指纹 409 等核心包侧腿已由 §3.33
+`test_server_exec_keys.py` 15 用例覆盖,本片只补平台侧四腿。
+
+**出口证据。** 15432 后端 xdist 全量 **2480 passed / 3 skipped /
+0 failed(356.89s;2462 基线 + 本片 18)**;定向回归 119 绿(3B
+两套 39 + 同意族 36 + 预检/配置链/fork 44);契约重生(error-codes
+行号图漂移,码值零变化;openapi 与前端生成物 noop);前端 vitest
+1550 passed / 1 skipped、eslint 零输出;Ruff 新文件零违例、变更
+文件 18 ≤ HEAD 基线 24;alembic 单链 0073(本片无迁移);
+`git diff --check` 干净;开发库 5432 全程未动。
+
+**停点状态。** 3B 后续收口面出口达成(四组边界用例 + 四组生产修
+复);下一片按 M4 清单推进(候选:暂停类写面取消位接线与撤销/
+握手屏障时序矩阵,即上节残余)。
