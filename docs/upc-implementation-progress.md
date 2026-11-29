@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 4 切片 4 落档:项目删除与外部处置**:0076 内部进度表 project_disposal_steps(步骤/对象台账/幂等退避/恢复点,FK RESTRICT)、§13.1 状态机真用 —— Quiescing 撤权停调度 + 统一取消入口处置运行任务、Disposing 停订阅/清秘密引用/处置 0075 Token、非终态 Execution → DeleteFailed 收口重试、Verifying 实态核实后物理删除、默认私有空间原子切换、每步业务写入/进度/outbox 同事务、恢复按实态对账、project.disposal 通知稳定键、两崩溃窗口与 AC-53 实态流转,9 用例(§3.40);15432 后端全量 `2557 passed / 3 skipped / 0 failed`、compare_metadata project_disposal 零差异、前端 vue-tsc/vitest/eslint 全零且生成物 noop;前轮:切片 6 AccessToken 问责主体(§3.39);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 4 切片 8 · M3 出口完成:只复跑与登记、零代码改动** —— 八项定向复跑 236 passed / 0 failed:M2 样例七面装配、装配入口清单全部负向、§11.2+AC-49、AC-48 含点键 422/嵌套键 201 新证据、AC-50+§11.5、AC-53+3C 矩阵、既有 suite_graph、3B 事务链(队列接入+实例换代);Integration Suite 订阅五面 409 `suite_subscription_deferred` 登记承接 = M5 切换后独立立项切片,AC-50 Suite 腿单列未验收(§3.42);head `0076` 不变;前轮:切片 7 项目作用域 API(§3.41);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -2656,3 +2656,90 @@ vitest 全绿、eslint 零错、生成物二轮 noop;`git diff --check`
 Integration 事务链(含队列接入与实例换代)与 3C 可见性矩阵;含点键
 422 与嵌套键 201 须有新证据;Integration Suite 订阅 409 过渡行为
 登记承接里程碑。说「继续」即开工。
+
+## 3.42 阶段 4 切片 8:M3 出口复跑与登记(2026-11-29 续十)
+
+**计划锚点。** 计划 §切片 8 + D13 + 验收 19。切片性质 = **只复跑与
+登记、不改代码**:代码状态 = 切片 7 `97830789`,本片工作树零代码
+改动(`git status` 干净)、零迁移、head `0076_project_disposal` 不变;
+唯一提交 = 本片台账提交(docs)。M3 出口判据(设计 §15 里程碑表
+「M3 执行装配」行)逐条对上:新执行契约(§3.31–3.41 各片)、全部
+装配入口负向测试、AC-48–50 + AC-53、复跑 M2 样例完整装配 —— 本次
+定向复跑即为出口证据;全量 2576/3/0 沿用 §3.41(同一代码状态,
+不重复全量)。
+
+**复跑登记表(逐项:用例 → 结果;复跑提交 = 本片登记提交;
+环境 15432 真实 PostgreSQL,静默)。**
+
+| # | 项(计划原文) | 用例(文件:数) | 结果 |
+|---|---|---|---|
+| 1 | M2 样例七面装配 | `test_upc_m3_combo_assembly.py`:7(六面垫底 token recipe/preview/precheck/graph unit/integration shape/suite 直跑 + `test_m2_sample_full_assembly_e2e`) | 7 passed |
+| 2 | 装配入口清单全部负向用例 | `test_upc_m3_assembly_gate.py`:13(dispatch_target 三腿/token recipe/preview/集成 channel 收口/suite 聚合 skipped + schedule 四写点 create/patch/subscribe/resume + unbound/clear 两默认腿) | 13 passed |
+| 3 | §11.2 一致性(单选/继承/项目 Carry)含 AC-49 | `test_exec_config_chain.py`:16(含 `test_ac49_design_example_single_select_carries`)+ `test_upc_m3_exec_config_binding.py`:10 + `test_upc_m3_exec_config_shape.py`:5 | 31 passed |
+| 4 | AC-48(§11.4 多键域)+ 含点键/嵌套键新证据 | `test_upc_m3_slice5_carry_jsonb.py`:11 + `test_exec_config_chain.py` 内 AC-48 两腿 `test_carry_removal_no_backfill_full_chain` / `test_carry_removal_pointer_write_validation`(计入 #3 的 16,不重复计数) | 13 passed(11+2) |
+| 5 | AC-50 + §11.5 一致性(订阅确认/暂停重确认/拆表) | `test_integration_w0a.py`:13 + `test_integration_consent_fixes.py`:13 + `test_integration_s0.py`:4 + `test_upc_m3_fork.py`:4 + `test_upc_m3_integration_split.py`:1 | 35 passed |
+| 6 | AC-53 + 3C 可见性矩阵 | `test_upc_m3_execution_access.py`:16 + `test_upc_m3_slice4_project_disposal.py`:9(含 DeleteFailed 拒读 + 物理删除双键悬空 404 实态腿) | 25 passed |
+| 7 | 既有 suite_graph(含成员变更 rev 推进,D13) | `test_graph_dispatch.py`:15 + `test_graph_version_ledger.py`:4 + `test_graph_cancel_unit.py`:8 | 27 passed |
+| 8 | 3B Integration 事务链(队列接入 + 实例换代) | `test_upc_m3_dispatch_3b.py`:21(手动认领/CAS/queued 行/`test_issued_count_threshold_rebuilds` 实例换代)+ `boundary_3b2/3b3/3b4`:18+21+27(epoch 换代/pid 复用/心跳栅栏/finalize 原子性/取消投递/订阅对账) | 87 passed |
+
+六批合计 **236 passed / 0 failed / 0 error**(collect-only 236 同数,
+分批与合计吻合)。唯一 warning = `dispatch_3b::test_post_lost_
+reconcile_binds_and_finishes` 内测试自定义的「post 响应丢失」模拟
+协程未 await(RuntimeWarning,有意仿真,既有);suite_graph 批的
+`connection_lost` 行 = 取消单元半关流日志,终局 27 passed。
+
+**含点键 422 与嵌套键 201 新证据(验收 19 硬性项,本次复跑实测)。**
+`test_upc_m3_slice5_carry_jsonb.py::test_union_strict_rejects_and_
+pointer_keys` + `test_exec_config_chain.py::test_carry_removal_*`:
+
+* 嵌套键 201:`PUT /api/carry/bindings/{svc}` `bindings:{"/a/b":
+  {"value":1}}` → **201**;同指针再写 → 200(替换);`/a~1b/c~0d`
+  转义往返读回 `$.a/b.c~d`;
+* 含点键 422:`"/a.b"` → **422 `carry_pointer_invalid`**(值表不能
+  区分段内字面点);`/a//b`、`/a/0`、`/a~2b`、`/` 及 `"/a/b"` ×
+  `"$.a.b"` 归一碰撞同样 422;
+* remove 面:`carryRemovals` 非法指针(`$.legacy`、`/~2x`、`/a/0`)
+  → 422;remove 后预览生效对象与 materialize 请求体都缺该键、其他
+  服务同名键保留、项目默认覆盖公共别名、父对象删除连带子键、高层
+  重建重定义(AC-48 五腿全落)。
+  (d19ed567 撤回的原型由切片 5 实施、本片复跑 —— 计划 §切片 −1
+  遗留义务就此收口。)
+
+**Integration Suite 订阅 409 过渡行为 + 承接指定(D13/验收 19)。**
+
+* 现状:目标 `target_type="suite"` 的集成模板,启用面五点
+  (`subscription-summary` / `subscription/preview` / `subscribe` /
+  `run` / `fork`)统一 **409 `suite_subscription_deferred`**
+  (`app/routers/integration.py:976 _suite_gate`,先于公共模板闸
+  —— 更具体的终局答复);resume 面不可达(套件模板永远无订阅行);
+  套件编排执行(suite_graph)与模板读写面不受影响。复跑证据:
+  `test_upc_m3_fork.py::test_suite_template_enable_deferred`
+  (五面 409 + 读面 200)。
+* **承接指定(本片裁定,替代 D13 的「切片 8 登记时指定」义务)**:
+  当前路线图内无交付位 —— M4(切片 9–14)为纯前端批次、M5(切片
+  15)准入钉死 head=`0076`(新功能迁移必然破坏准入)、M7 为纯清理
+  删旧;故承接 = **M5 切换完成后、M7 清理前独立立项的领域切片**
+  (另行准入;新迁移 ≥ `0077`,不占切片 15 准入;交付内容 = §11.5
+  「Suite 按所选成员逐一核验 / 按成员保存指纹」的逐成员订阅列预建
+  与套件 fork 映射)。立项前**视为无排期**。
+* **单列未验收**:AC-50 的 Suite 腿(逐成员指纹保存与派发逐一
+  核验)随上述承接切片交付,此前保持**未验收**;409
+  `suite_subscription_deferred` 在此期间为稳定对外契约。
+* 遗留文字:`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」
+  —— 本片不改代码,该文字以本节裁定为准,随承接切片立项(或切片
+  12 退役提交顺带)改正。
+
+**出口证据。** 定向复跑 236 passed / 0 failed(15432 静默;会话开工
+时 Docker Desktop 未运行、`gimbal-pg` 随之退出,启动后崩溃恢复
+(fsync 数据目录)约 40 s 完成,`max_locks_per_transaction=512`
+保持 —— 上一片登记的环境调整未失;开发库 5432 全程未动);全量
+沿用 §3.41 `2576 passed / 3 skipped / 0 failed`(同一代码状态,本片
+零改动);`git diff --check` 干净;head `0076_project_disposal`
+单链不变;Ruff/契约/前端三件套无涉(零代码零契约变化)。
+
+**停点状态。** **阶段 4 全部完成**(切片 5/6/4/7/8;M3 收口出口
+判据齐,含 D13 承接指定)。下一阶段 = **阶段 5 · M4 前端**,入口 =
+**切片 9 · 异步列表**(计划 §三 表首行):`useServerList.invalidate()`
+参数变更立即递增 seq、取消防抖,数据清空/保留由调用方指定,卸载
+取消在飞;验收 B 已选未发请求时 A 返回、A₁→B→A₂ 回到同一 ID、旧
+回调零副作用。说「继续」即开工。
