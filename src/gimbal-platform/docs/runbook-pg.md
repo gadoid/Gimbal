@@ -166,3 +166,20 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 ## 填充记录
 
 - 2026-09-21（M0-5）：骨架建立。基线实测 **630 passed / 208.95s**（sqlite 全量）。
+
+- **2026-11-30 01:1x — M5 切片 15 停机原地升级 0066 → 0077**(UPC v2.10 M5 真实切换,
+  演练 = §3.49/§3.50 两段全绿后执行;commit 9030a3bc/f8ff2374 链上缺陷修复在先):
+  实测 live 库停 **0066**(计划/D15「0070」勘误见 §3.49,切换窗口 = 0067..0077)。
+  终备 `app-pg-20261130-010149-pre-m5-switch.dump`(pg_restore --list 对账
+  public 43 表无缺)→ 清三组 t_mig_* 探针残留 schema(登记欠账)→
+  `upgrade 0067`(projects 20、默认私有空间 +19)→ `reconcile-suite-zone
+  --apply`(dry-run 预演 6 行与演练同数同形,精确解除,审计 upc_m5_zone_reconcile)
+  → `upgrade head` 十连过(0068..0077)→ 清 `DATA_DIR/runs/cases`(22279 目录
+  → 0,case.json 含明文凭证,计划第④步)→ `m5_switch_assertions.py assert`
+  **PASS 11/11**(head 0077、表 43→51 新增 8、清零面为零、审计找平
+  integration_tasks cleared=7 / detached=6 / 默认空间 +19、逐列摘要无损,
+  脚本 head 钉随版 0076→0077)→ 起服一次通过(ensure_schema_sync 接受 0077)
+  → E2E 四腿全绿:重新订阅 ✓、Integration 调度 execution 242 done passed=1 ✓、
+  签发令牌 id=1(0075 清零后首枚)✓、场景执行 execution 243 done passed=1 ✓
+  (验收 20 第三腿收口)。回滚 = dump 重放(§5)。演练库 gimbal_m5_rehearsal
+  保留至 M7 清理。

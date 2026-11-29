@@ -422,7 +422,7 @@ def main() -> int:
     p2 = sub.add_parser("assert", help="升级后逐项比对")
     p2.add_argument("--url", required=True)
     p2.add_argument("--pre", required=True)
-    p2.add_argument("--expect", default="0076_project_disposal")
+    p2.add_argument("--expect", default="0077_m5_shape_converge")
     p3 = sub.add_parser(
         "reconcile-suite-zone",
         help="0067→0068 整备:解除跨区 suite_members(默认 dry-run)")

@@ -3533,3 +3533,14 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 
 **停点**:E2E 四腿全绿坐实;下一动作 = 真实切换(runbook §4:pg_dump 终备 → 0067 → 整备 --apply → head → 清案卷 → 断言 → dev 起服冒烟 + E2E)。
 
+
+### 3.53 切片 15 第六段 —— M5 真实切换完成(0066 → 0077 停机原地升级)+ dev E2E 四腿全绿(commit 见台账尾部)
+
+**切换序列(runbook §4,演练同款)**:终备 `app-pg-20261130-010149-pre-m5-switch.dump`(1.12MB,pg_restore --list 对账 public 43 表无缺)→ 清三组 `t_mig_*` 探针残留 schema(登记欠账清理,46/47/49 对象 CASCADE)→ `upgrade 0067`(projects 20、默认私有空间 +19)→ `reconcile-suite-zone` dry-run 预演 **6 行**与演练同数同形((suite 3/6/6/7/15, sc-s2-login/order/pay/boot-smoke))→ `--apply` 精确解除 + 审计标记 → `upgrade head` **十连过**(0068→0077)→ 清 `DATA_DIR/runs/cases`(**22279 目录 → 0**,case.json 明文凭证清场,计划第④步)→ `m5_switch_assertions.py assert` **PASS 11/11**(head 0077、表 43→51 新增 8、清零面为零:执行族/投递/令牌、审计找平 integration_tasks cleared=7 / detached=6 / 默认空间 +19、资产逐列摘要无损;脚本默认 head 钉随版 0076→0077)→ dev 起服一次通过(`ensure_schema_sync` 接受 0077,pg_schema_behind 守卫按设计放行 head)。
+
+**dev E2E 四腿(验收 20 第三腿)**:E2E 脚本补注册分支(401 → `POST /api/auth/register` 带 display_name,新号 member 即可,全程 owner 面无需 admin)+ 场景执行腿(bootstrap 同款 `POST /api/runs {scenarioId, nRuns:1, parallel:1}`);部署表 platform-service → http://localhost:8000 既有行直接可用。结果:注册 sb_c4e823cea3(201)→ 默认私有空间 project=22 → 场景 sc-m5e2e-fe1c9a → 模板 task=36 → **重新订阅 ✓** → **Integration 调度 execution 242 done passed=1 ✓** → **签发令牌 id=1 ✓**(0075 清零后 dev 首枚,密文一次性返回)→ **场景执行 execution 243 done passed=1 ✓**。
+
+**M5 收官**:升级演练(§3.49)+ E2E 承接(§3.50)+ 两真缺陷收口(§3.51 run.finished 形状、§3.52 派发通道泄槽)+ 真实切换(本段)= 切片 15 全部出口落位;验收 20 三腿全过(演练两腿 + dev 第三腿)。遗留:M7 纯清理(演练库 gimbal_m5_rehearsal、D:/Gimbal/backups 中间产物、漂移门 fixture 以 0077 终态重转储);AC-18 真实后端贯通腿随 Integration Suite 订阅切片(post-M5)。
+
+**停点**:平台服务本地交付 —— 后端 :8000(dev 库)、plate :8890、前端 vite 启动中(§3.53)
+
