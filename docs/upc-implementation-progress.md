@@ -3518,3 +3518,18 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 
 **停点**:E2E 四腿全绿口径就绪;下一动作 = 真实切换(runbook §4 原地升级 + 整备 + 清理 + 断言),随后 dev 起服冒烟 + E2E(验收 20 第三腿)。
 
+
+### 3.52 切片 15 第五段 —— 派发通道泄槽缺陷:终态后槽位归还调用点补落(commit f8ff2374)
+
+**第二个真缺陷(活进程复跑暴露)**:run.finished 形状修复后,钉版订阅的执行能跑到引擎并 done,但一个进程内第三次派发起全部卡 running。演练库行级定位:311/312 卡在**签发前**(无 launch_id、无实例),堵在 `acquire_for_execution` 的条件等待 —— 通道池(2 槽)已被 309/310 占死。根因:3B 借还语义注释写明「收口后才归还(release_for_execution)」,但归还调用点**整个缺失**,只落在两条 retry 路径(`_drive` 的 CAPACITY 重试)→ 每次成功收口泄漏一槽,池两轮耗尽后所有后续派发永久挂起。回看昨日 305/307 泄光两槽 —— 308 的「永不收口」正是同一根因,与形状缺陷互为表里。
+
+**修复**:`finalize_execution` 的 moved 路径(唯一终态写面,含 canceled/failed/done/interrupted 各凭据腿)提交后补 `_ir.channels.release_for_execution(execution_id)`。幂等(无绑定该执行的槽零操作);**仅 moved 路径归还** —— 借回同槽的新 attempt 可能正在用,旧 attempt 的 already/lost_attempt 不许误放;unknown_outcome 不归还(执行仍非终态,人工处置收口时经同一函数归还)。新增收口归还回归钉(fresh `IntegrationChannels(size=1)` monkeypatch 单例:claim → 取槽绑定 → finalize(ok, 计数收平) → 槽位回池可再取)。
+
+**活进程证据**:后端重启装载修复后,残行 311/312 经恢复窗重认领(attempts=2)→ accepted → **done** passed=1;313 新派发 done(一个进程内第三次派发不再挂起 = 池不再泄漏);复跑 E2E:重新订阅(task 42)→ **execution 330 终态 done passed=1** → 签发令牌 —— 四腿全绿;314–326 三订阅并发每分钟轮转 13 执行全 done 零挂起。
+
+**E2E 脚本观测面修正**(脚本侧,不入库):executions 列表项键为蛇形 `source_type`(无 sourceType/sourceId),改按「订阅后新出现的 integration 源执行(id > 订阅前基线)」判定;列表信封是 dict,`(items or exs) if isinstance(exs, list) else []` 的三元优先级陷阱恒得空表,改为显式取 items。
+
+**出口**:定向 3b+3b4 52 全绿;全量 15432 xdist **2581/2/0**(新增 1 钉,零失败);Ruff 两文件 detached-HEAD 基线双侧全零;`git diff --check` 干净;契约快照不动。切换预检:dev `gimbal` 停 0066、零在飞连接(30 连接全在 test/rehearsal 库)。
+
+**停点**:E2E 四腿全绿坐实;下一动作 = 真实切换(runbook §4:pg_dump 终备 → 0067 → 整备 --apply → head → 清案卷 → 断言 → dev 起服冒烟 + E2E)。
+
