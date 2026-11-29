@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**切片 3B 后续收口面落档**:运行时边界补验(§3.35,四组边界用例 + 四组生产修复);15432 后端全量 `2480 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件 18 ≤ 基线 24,vitest 1550 绿;前轮:切片 3B 落档(§3.34,`75174f6f`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**切片 3B 暂停类写面取消位接线落档**:撤销先赢/握手先赢屏障时序矩阵(§3.36,九族写面 × 两时序 21 用例 + 统一取消入口);15432 后端全量 `2501 passed / 3 skipped / 0 failed`,Ruff 新文件零违例/变更文件 91 ≤ 基线 94,vitest 1550 绿;前轮:切片 3B 后续收口面(§3.35,`13779722`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -2011,3 +2011,79 @@ M4 阶段的运行时边界补验:凭证轮换中的派发、resume_requested �
 **停点状态。** 3B 后续收口面出口达成(四组边界用例 + 四组生产修
 复);下一片按 M4 清单推进(候选:暂停类写面取消位接线与撤销/
 握手屏障时序矩阵,即上节残余)。
+
+## 3.36 切片 3B 暂停类写面取消位接线:撤销先赢/握手先赢屏障时序矩阵(2026-11-29 续五)
+
+**提交 `9b41ffee`**(代码,+1116/−190,13 文件;本节为独立台账提交)。
+范围 = §3.35 残余:九类暂停/撤销写面的取消位接线与「撤销先提交则本
+次零发送 / 握手先取得锁则撤销待握手提交后走协作取消」两种屏障时序
+(计划行「锁序与启动授权」「暂停与清理」「订阅状态不变量」)。
+
+**统一取消入口原语(integration_dispatch)。** `open_execution_ids`
+(非终态执行判定输入,订阅状态门同源)/ `cancel_open_executions`
+(撤销写面**提交后**逐非终态执行经 `request_execution_cancel` 置取消位:
+已 accepted 的同事务登记 cancellation outbox、任务不在队列的回队;单
+执行失败回滚不波及同批)/ `pause_subscriptions_for_revocation`(两阶段:
+单事务内订阅按 id 升序 FOR UPDATE —— idle/running 置 paused+reason
+(已暂停不动,不覆盖真实成因),名下有非终态执行的清 due、保留
+running_since 并收集执行;提交后走取消面)/ `pause_scheme_blocked_
+subscriptions`(scheme_uid 选择 + scheme_choice≠raw,reason=
+scheme_blocked 与派发预检同枚举)。
+
+**九类写面接线。** ①自暂停端点(source=user);②成员移除
+`pause_instances_of_removed_member`(idle-only 扩到 idle+running);
+③用户停用(**锁序调换**:先订阅锁下逐令牌暂停注册方实例,再改用户
+与令牌行,同一事务一笔提交 —— 计划「现有用户停用路径须调换」落
+实;失效 UPDATE 的 RETURNING 面不再重复暂停);④改密(auth)/⑤admin
+强制失效 /⑥令牌吊销(经 `pause_token_instances`:在飞腿保留
+running_since、清 due,返回 `open_executions` 由调用方提交后取消);
+⑦Token 解绑(`remap_detach_pause` 增 `keep_running_since`);⑧模板转私
+`pause_subscriber_instances`(idle-only 扩到 idle+running);⑨模板软删
+与目标下架共用 `pause_retired_template_subscriptions`(template_changed,
+含 owner 自有订阅);⑩项目归档(归档端点提交后按 made_private 暂停
+项目内存活模板的订阅);⑪Scheme blocked(用户处置 `_sever_combo_
+bindings` 收集 blocked 方案 UID,提交后走 `pause_scheme_blocked_
+subscriptions`)。资产包导入恢复产生的 blocked 方案是新建行(新
+UID),不可能命中存量订阅,无需接线。
+
+**屏障时序矩阵(tests/test_upc_m3_boundary_3b3.py,21 用例)。**
+九族 = 自暂停 / 成员移除(项目 API)/ 用户停用(API,PATCH is_active)/
+Token 解绑(API tokenId:null)/ Token 吊销(API DELETE)/ 模板转私
+(API visibility:private,member 订阅)/ 模板软删(API DELETE)/
+目标下架(retire + 撤销面两步,与 scenarios/suites 路由同款)/ Scheme
+blocked(真实 `mark_blocked` 写面 + 撤销面):
+
+- **撤销先赢 ×9**:认领后(解析前)落撤销写面 → 断言暂停态+原因、
+  due 清空、running_since 保留、取消位已置、执行不写终态;驱动任务体
+  → **POST 零次**、canceled 收口、暂停保留到收口之后、outbox 清理、
+  fail_streak 不计;
+- **握手先赢 ×9**:推进到 accepted(解析→冻结→签发→握手 200)后落
+  撤销 → 取消位 + cancellation outbox(来源 revocation;自暂停为
+  user)→ worker 消费协作取消到终态 → 同上收口断言;
+- **细节 ×3**:idle 订阅自暂停面不变(无取消位副作用)、accepted
+  执行自暂停 outbox 恰一行来源 user、项目归档对 idle 订阅的基本暂停面。
+
+**口径裁定。** ①目标下架/模板软删的暂停原因沿用 `template_changed`
+(派发侧预检对已删模板同枚举,恢复类别表未列新码不得写入);②项目
+归档沿用 `made_private`(恢复路径 = 项目恢复后重新确认,与成员移除
+同口径);③撤销先赢的屏障由订阅状态门承担(握手复验 state≠running
+→ 零发送),不依赖握手逐项复验授权输入 —— 九族统一成立;④阶段一/
+阶段二之间的极窄竞争(暂停已提交、取消位未落)握手按 CREDENTIAL_
+_CHANGED 收口,was_paused 保留撤销原因,零发送不变量不受影响。
+⑤令牌三族布景补服务身份与默认账户绑定(S8 底座 + `_binding`),
+令牌范围含别名与账户 id(check_scope 确定性命中账户须在范围)。
+
+**出口证据。** 15432 后端 xdist 全量 **2501 passed / 3 skipped /
+0 failed(206.70s;2480 基线 + 本片 21)**;定向回归 296 绿(3B 两套
++ 边界 3b3 + w0a/owner/consent 90、token/user/auth 120、lifecycle/
+archive/delisting 76,全部 -n0);契约重生 error-codes 行号图漂移
+(303 码零增减、码值/状态/形状零变化;dynamic 55 行键随行号迁移),
+openapi 与前端生成物 noop;前端 vitest 1550 passed / 1 skipped、
+eslint 零输出;Ruff 新文件零违例、变更文件 91 ≤ 基线 94(I001 自动
+修复 6 处);alembic 单链 0073(本片无迁移);`git diff --check`
+干净;开发库 5432 全程未动。
+
+**停点状态。** 暂停类写面取消位接线出口达成(九族两时序 + 细节面);
+下一片按 M4 清单推进(候选:主项 10 运行时边界用例的剩余腿 —— 迟到
+POST 与封口恢复 10g 的平台侧收口面、墙钟/换代/人工处置族,或验收表
+其余主项)。
