@@ -5,11 +5,17 @@
  * {items,total,page,pageSize})+ 响应式筛选参数源;产出 items/total/
  * loading/error/page/setPage/pageCount/reload。
  *
- * 行为契约:
- *  - 筛选参数变化(含查询词)→ 300ms 防抖重拉(utils/debounce,全站
- *    第一个公共防抖)+ 页码自动重置 1;
+ * 行为契约(UPC M4 切片 9 定稿防乱序):
+ *  - 筛选参数变化(含查询词)→ **先失效再拉**:立即递增 seq + 取消防抖
+ *    (``invalidate()``,防抖窗口内落地的旧响应就地作废 —— 旧成功/失败/
+ *    完成回调一律不写 items/total/loading/error/URL、不弹提示),再页码
+ *    重置 1 + 按新参数重新防抖(utils/debounce,打字不逐请求);数据
+ *    清空/保留由调用方指定(参数变化默认保留旧数据灰屏等待,切上下文
+ *    由调用方显式 ``invalidate({ clear: true })``);
  *  - 翻页只拉目标页,翻页后 scrollTo(0);
  *  - 结果集变小后停在越界页 → 自动回拉末页;
+ *  - 卸载取消在飞请求(挂起防抖不再发,在飞回调作废 —— 卸载后落地
+ *    的响应零写入);
  *  - ``syncUrl`` 开启时 q/page 写回 router.replace(不进历史;防抖生效,
  *    打字不逐字 replace),刷新/分享/返回不丢状态;其余既有 query
  *    (?batch_id 等)原样保留,``readQuery()`` 提供初始态读回。
@@ -113,6 +119,26 @@ export function useServerList<T, P extends ServerListParams>(
 
   const debouncedLoad = debounce(() => { void load() }, opts.debounceMs ?? 300)
 
+  /**
+   * 失效:立即递增 seq(在飞与挂起的一切旧回调就地作废 —— load 的
+   * 成功/失败/finally 三路都先比 seq)+ 取消防抖(旧参数的挂起拉取
+   * 不再发)。不负责重拉 —— 后续拉取仍走参数 watch / 页码 watch /
+   * 显式 reload,由触发方自己接上。
+   *
+   * ``clear`` = 数据清空由调用方指定(UPC M4 切片 9):切上下文
+   * (换项目等)显式清 items/total/error,「切项目立即清理上一项目
+   * 的展示」;同列表换筛选默认保留旧数据灰屏等待,不清。
+   */
+  function invalidate(o: { clear?: boolean } = {}): void {
+    seq += 1
+    debouncedLoad.cancel()
+    if (o.clear) {
+      items.value = []
+      total.value = 0
+      error.value = null
+    }
+  }
+
   /** q/page 写回地址栏(replace 不进历史);其余既有 query 原样保留。 */
   function syncUrl(p: number, extra: ServerListParams): void {
     if (!route || !router) return
@@ -127,11 +153,14 @@ export function useServerList<T, P extends ServerListParams>(
     router.replace({ query: next })
   }
 
-  // 筛选参数变化 → 页码重置;页码本来就非 1 时由 page watch 立即拉,
-  // 否则防抖拉(打字不逐请求)。
+  // 筛选参数变化 → 先失效(seq 立即递增:防抖窗口内落地的旧响应就地
+  // 作废;挂起的旧防抖取消)+ 页码重置;页码本来就非 1 时由 page watch
+  // 立即拉,否则按新参数重新防抖拉(打字不逐请求)。清数据与否归调用
+  // 方 —— 参数变化默认保留旧数据。
   watch(
     () => signature(opts.params()),
     () => {
+      invalidate()
       if (page.value !== 1) page.value = 1
       else debouncedLoad()
     },
@@ -146,7 +175,9 @@ export function useServerList<T, P extends ServerListParams>(
     else void load()
   })
 
-  onBeforeUnmount(() => debouncedLoad.cancel())
+  // 卸载取消在飞请求:seq 递增使在飞回调作废(卸载后落地的响应零
+  // 写入 —— 不写状态、不弹提示、不写 URL),挂起防抖不再发。
+  onBeforeUnmount(() => invalidate())
 
   return {
     items, total, page, pageCount, loading, error,
@@ -160,6 +191,7 @@ export function useServerList<T, P extends ServerListParams>(
       if (clamped !== pageSize.value) pageSize.value = clamped
     },
     reload: load,
+    invalidate,
     /** syncUrl 时的初始态读回:深链/刷新恢复 q 与 page。 */
     readQuery(): { q: string; page: number } {
       const q = typeof route?.query.q === 'string' ? route.query.q : ''

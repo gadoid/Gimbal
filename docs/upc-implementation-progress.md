@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 4 切片 8 · M3 出口完成:只复跑与登记、零代码改动** —— 八项定向复跑 236 passed / 0 failed:M2 样例七面装配、装配入口清单全部负向、§11.2+AC-49、AC-48 含点键 422/嵌套键 201 新证据、AC-50+§11.5、AC-53+3C 矩阵、既有 suite_graph、3B 事务链(队列接入+实例换代);Integration Suite 订阅五面 409 `suite_subscription_deferred` 登记承接 = M5 切换后独立立项切片,AC-50 Suite 腿单列未验收(§3.42);head `0076` 不变;前轮:切片 7 项目作用域 API(§3.41);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 9 · 异步列表完成** —— `useServerList.invalidate()`:参数变更立即递增 seq + 取消防抖,数据清空/保留由调用方指定(`{clear}`),卸载取消在飞;8 个新 vitest 钉子全绿(旧实现上 4 处真实失败验证),前端全量 175 文件 1569 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错;后端零改动,head `0076` 不变(§3.43);前轮:阶段 4 切片 8 M3 出口(§3.42)、切片 7 项目作用域 API(§3.41);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -15,7 +15,7 @@
 | M1 容器与授权 | ✅ | `260b7138` + `8febbf26` | 多私有空间(AC-02)/ 项目列表与对象可见性一致(AC-51)/ 隔离结构 Suite 父端移动 / §20.4 双路径断言 —— 全过 |
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
-| M4 前端 | ⬜ 未开工(冻结稿已入库 c1446fe7,「待设计稿」阻塞解除) | — | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
+| M4 前端 | ◐ 切片 9 已交付(§3.43:异步列表防乱序机制),切片 10–14 待做(冻结稿已入库 c1446fe7) | 切片 9 提交(§3.43) | 三类空间 E2E + AC-52 异步乱序;ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
 | M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
@@ -2743,3 +2743,82 @@ pointer_keys` + `test_exec_config_chain.py::test_carry_removal_*`:
 参数变更立即递增 seq、取消防抖,数据清空/保留由调用方指定,卸载
 取消在飞;验收 B 已选未发请求时 A 返回、A₁→B→A₂ 回到同一 ID、旧
 回调零副作用。说「继续」即开工。
+
+## 3.43 阶段 5 · M4 前端切片 9:异步列表防乱序(2026-11-29 续十一)
+
+**计划锚点。** `docs/upc-m3-closeout-m4-plan.md` §三 表首行 —— 实现:
+「`useServerList.invalidate()` 在参数变更时立即递增 seq、取消防抖,
+数据清空/保留由调用方指定,卸载取消在飞请求。」验收:「B 已选而未
+发请求时 A 返回;A₁→B→A₂ 回到同一 ID。旧成功、失败及完成回调均不
+得改 items、total、loading、error、URL 或提示。」设计依据:冻结稿
+§6「列表请求以项目、模块、筛选、排序、页码及**请求序号**辨识;
+只有当前请求可写 items、total、loading、loaded 或显示错误;**防抖
+回调在上下文失效时取消**」(AC-52 的机制层,项目切换语义留切片
+10/12)。
+
+**改动面(前端两文件,后端零改动)。**
+
+1. `src/gimbal-platform/frontend/src/composables/useServerList.ts`
+   —— 新增公开 API `invalidate(options?: { clear?: boolean })`:
+   立即 `seq += 1`(load 的成功/失败/finally 三路都先比 seq,旧回调
+   就地作废)+ `debouncedLoad.cancel()`(旧参数挂起拉取不再发);
+   `clear: true` 由调用方指定清 items/total/error(切上下文场景),
+   默认保留旧数据灰屏等待(同列表换筛选)。不负责重拉 —— 后续拉取
+   仍走参数 watch / 页码 watch / 显式 reload,由触发方接上。
+2. 三处接线:参数签名 watch 回调**先 `invalidate()` 再**页码重置/
+   按新参数重新防抖(修复旧实现防抖窗口缺口 —— 旧 seq 只在防抖到点
+   后的 load() 里递增,窗口内落地的旧响应可整写 items/total/URL);
+   `onBeforeUnmount` 由只取消防抖改为 `invalidate()`(卸载取消在飞
+   —— 卸载后落地的响应零写入);头部行为契约注释同步改写。
+3. 现有公开面(items/total/page/loading/error/pageSize/setPage/
+   setPageSize/reload/readQuery)签名不变,五个既有消费方
+   (ScenariosMine/UsersAdmin/Auths/useScenarioListView/缓存 store)
+   零改动兼容。
+
+**新用例与验收逐条对账。** `src/composables/__tests__/
+useServerList.invalidate.test.ts`(8 用例,全部新写):
+
+| 验收句 | 用例 | 结果 |
+|---|---|---|
+| B 已选而未发请求时 A 返回 | 「B 已选而未发请求时 A 返回:B 的请求不发出,A₂ 重拉回同一 ID」—— B 从未发出(全部调用 q=A),A₂ 重拉回同数据同 URL | ✅ |
+| 旧成功回调零写入 | 「B 已选而未发请求时 A₁ 响应才返回:旧成功回调零写入」—— items/total 不写、loading 不动、error 空、URL 不 replace、提示不弹 | ✅ |
+| A₁→B→A₂ 回到同一 ID | 「A₁→B→A₂ 回到同一 ID:迟到的 A₁ 响应在 A₂ 落地后到达不得覆盖」—— items/total/loading 全保 A₂ 态 | ✅ |
+| 旧失败回调不写 error/不弹提示/不动 loading | 两例:B 未发时 A₁ 失败;B 落地后 A₁ 晚拒 —— error 恒 null、showError 恒不调、loading 恒不被旧 finally 改 | ✅✅ |
+| 数据清空/保留由调用方指定 | 「invalidate 数据清空/保留由调用方指定,并取消挂起防抖」—— 默认保留、`{clear:true}` 清 items/total/error、挂起防抖取消、清后 reload 正常 | ✅ |
+| 卸载取消在飞 | 「卸载取消在飞:挂起防抖不发,卸载后落地的响应零写入」—— 状态/URL/提示全零写入,卸载后动参数零拉取 | ✅ |
+| 参数变更页码重置路径(既有行为保持) | 「页码非 1 时参数变更:立即失效回页 1 直拉(不等防抖)」| ✅ |
+
+**回归钉真实性验证。** 新用例对改动前实现回放:**4/8 真实失败**
+(旧成功零写入、B 未发时旧失败、clear 语义、卸载取消)—— 恰为旧
+实现的防抖窗口缺口面;其余 4 例钉住既有正确行为(防抖聚合、页码
+重置直拉、新请求落地后旧响应丢弃)防回退。
+
+**出口证据(全绿)。**
+
+* vitest 全量:**175 文件 / 1569 passed / 1 skipped / 0 failed**
+  (1 skip 为存量);新文件 `useServerList.invalidate.test.ts` 8 用例
+  与既有 `useServerList.qclear.test.ts` 均绿。
+* eslint(`npm run lint` = `eslint src`):**零输出零违规**(新文件
+  零违例;M4 门「零新增」满足)。
+* vue-tsc(`npm run typecheck`,strict + noUnusedLocals):**零错**。
+* 后端零改动 → head `0076_project_disposal` 单链不变、零迁移;
+  后端全量证据沿用 §3.41 `2576 passed / 3 skipped / 0 failed`(同一
+  代码状态);Ruff、契约快照、前端生成物三件套无涉(无 API 变化,
+  不重生);`git diff --check` 干净(提交前复核);开发库 5432 全程
+  未动(本片无后端测试,未起 15432 负载)。
+* 切片 12 预留:防乱序规则推广至所有列表入口时直接消费本 API;
+  切片 10(切项目清旧展示)消费 `invalidate({ clear: true })`。
+
+**停点状态。** 阶段 5 · M4 前端进行中(9 ✅,剩 10–14)。下一片 =
+**切片 10 · ProjectContext**:`getProjectContext` 与
+`stores/project.ts` 按项目缓存,每次请求带 seq;切项目立即清旧展示,
+切换/卸载取消在飞;重新进入项目一律重取 context;当前授权请求成功
+前不渲染该项目任何缓存内容;项目级失效唯一来源 = 寻址项目本身/
+settings/项目下集合与计数的请求(读与写)返回 404 `not_found`,
+立即失效 context 与模块数据、清该项目 draft store 并进错误态;403
+按资源寻址/操作级区分一律局部处理;401 走全局拦截器;auth 回 guest
+或换用户时全项目 context 与 draft store 一并清空(同
+`useUserScopedStorage` 按用户名重绑)。验收:撤权重进/换账号深链接
+不闪现旧态;单步无权、对象删除、模块能力未开、角色不足都不清项目
+不清草稿;停留期间被移出 → 404 即错误态;令牌失效回登录页且重登后
+不闪现上一会话缓存。说「继续」即开工。
