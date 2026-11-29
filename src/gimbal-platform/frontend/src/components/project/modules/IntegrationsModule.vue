@@ -79,6 +79,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { listProjectIntegrationTasks, runIntegrationTask, type IntegrationTaskItem } from '@/api/integration'
+import { executionEntryEnabled } from '@/router/projectModules'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import type { ProjectContext } from '@/api/projects'
@@ -88,9 +89,10 @@ const router = useRouter()
 const formatTime = shortDateTime
 
 const projectId = computed(() => props.context.id)
-/** 执行能力(§7:public 关闭 —— 复制后执行):按钮级约束,详情不设门 */
+/** 执行入口(§7 执行/调度:public 关闭;§13.1:归档起冻结 —— 切片 14
+ *  统一判定 executionEntryEnabled,历史读面不受影响):按钮级约束 */
 const canExecute = computed(() =>
-  props.context.capabilities['execution'] === true)
+  executionEntryEnabled(props.context.capabilities, props.context.status))
 
 const tasks = ref<IntegrationTaskItem[]>([])
 const taskLoaded = ref(false)

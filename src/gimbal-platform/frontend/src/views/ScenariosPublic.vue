@@ -1,8 +1,9 @@
 <!-- ScenariosPublic.vue — 场景库 / 公共场景(统一模板库)。
      原 Scenarios.vue「公共编排」tab 拆出独立页:只读浏览 + 复用。
-     无新建入口;操作合并为 ⋯(执行 / 复制到我的)。定义本身只读。
-     embedded prop —— 项目详情页公共项目场景页签复用本页时
-     隐藏自身 PageHead(消除双页头),独立路由态不变。 -->
+     无新建入口;操作合并为 ⋯(复制到我的;执行仅存量散行 —— 切片 14:
+     公共项目执行关闭 §7,复制后执行,公共原件不渲染执行项)。
+     定义本身只读。embedded prop —— 项目详情页公共项目场景页签复用
+     本页时隐藏自身 PageHead(消除双页头),独立路由态不变。 -->
 <template>
   <section class="slib" :class="{ embedded }">
     <PageHead
@@ -111,7 +112,15 @@
                 <DropdownMenuTrigger class="more-btn" :data-testid="`pub-more-${row.meta.scenarioId}`" @click.stop>⋯</DropdownMenuTrigger>
                 <DropdownMenuContent align="end" class="sl-menu">
                   <DropdownMenuItem class="sl-menu-item" :data-testid="`pub-detail-${row.meta.scenarioId}`" @click="openDetail(row)">查看详情</DropdownMenuItem>
-                  <DropdownMenuItem class="sl-menu-item" :data-testid="`pub-run-${row.meta.scenarioId}`" @click="runPublic(row)">执行</DropdownMenuItem>
+                  <!-- §7 执行/调度:公共项目关闭(复制后执行)—— 带归属行
+                       (公共原件)不渲染执行项,后端项目 execute 面对公共
+                       项目本就 403 capability_forbidden(切片 14 前端投影);
+                       存量散行(无归属)保留引擎面 POST /runs(切片 12
+                       复裁保留清单)。 -->
+                  <DropdownMenuItem
+                    v-if="row.projectId == null" class="sl-menu-item"
+                    :data-testid="`pub-run-${row.meta.scenarioId}`" @click="runPublic(row)"
+                  >执行</DropdownMenuItem>
                   <DropdownMenuItem class="sl-menu-item" :data-testid="`pub-copy-${row.meta.scenarioId}`" @click="copyToMine(row)">复制到我的</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -142,7 +151,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
 import {
-  executeProjectScenario, listDataSets, runScenario,
+  listDataSets, runScenario,
 } from '@/api/scenario-composer'
 import { getDefaultPrivateSpaceId } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
@@ -170,10 +179,12 @@ defineProps<{ embedded?: boolean }>()
 
 const router = useRouter()
 
-/** 页头问号弹层 = 短定位 + 原页脚长说明(逐页收纳批:页脚不再常驻) */
-const pageTip = '团队共享的场景,定义本身只读:可直接执行(锁定默认 config)做验证,或“复制到我的”后再编辑'
+/** 页头问号弹层 = 短定位 + 原页脚长说明(逐页收纳批:页脚不再常驻;
+ *  切片 14:公共项目执行关闭(§7,复制后执行)—— 公共原件无执行项,
+ *  仅存量散行保留引擎面验证执行) */
+const pageTip = '团队共享的场景,定义本身只读:「复制到我的」后再编辑;存量无归属场景可用 ⋯「执行」做验证(公共项目执行已关闭 —— §7,复制后执行)'
   + '\n\n'
-  + '公共场景没有「+ 新建场景」——创建永远发生在我的场景,这里只做浏览/复用,避免两套编排入口混淆。公共场景不暴露「方案」这个概念——直接用 config 里写好的默认配置跑,没有多方案可选。要跑不同参数组合,先「复制到我的」再去方案管理拆场景。「执行」和「复制到我的」都收进「⋯」菜单里——执行只会用这个场景锁死的默认 config 跑,不能改参数,主要用途是验证公共场景里定义的步骤能不能正常跑通(尤其是变更适配提示接口有变更的时候,可以直接在这里跑一次确认),不是替代「复制到我的」之后的正式编排使用。'
+  + '公共场景没有「+ 新建场景」——创建永远发生在我的场景,这里只做浏览/复用,避免两套编排入口混淆。公共场景不暴露「方案」这个概念——要跑不同参数组合,先「复制到我的」再去方案管理拆场景。「执行」和「复制到我的」都收进「⋯」菜单:公共项目下的场景不再提供执行入口,只有存量无归属的散行保留验证执行(数据集全集、默认 config、不套方案),不是替代「复制到我的」之后的正式编排使用。'
 
 // 公共场景 = public 桶(与我的场景互补);骨架与我的场景共用一套。
 const {
@@ -237,22 +248,18 @@ function openDetail(row: ScenarioListItem) {
   router.push(scenarioDetailUrl(row.meta.scenarioId))
 }
 
-/** 验证执行:用场景锁死的默认 config 跑一次(其数据集全集,不改参数、
- *  不套方案 → 执行记录无 schemeId,即关注页公共原件的健康趋势来源)。
- *  切片 12:公共原件(行带 projectId)走项目 execute 面;无归属的
- *  存量散行仍走引擎面(POST /runs 保留清单)。 */
+/** 验证执行(仅存量散行;切片 14:公共原件无执行入口 —— §7 执行关闭,
+ *  复制后执行,后端项目 execute 面对 403 的前端投影):用场景锁死的
+ *  默认 config 跑一次(数据集全集,不套方案 → 执行记录无 schemeId)。
+ *  引擎面 POST /runs 是切片 12 复裁保留清单的 scenarioId 腿。 */
 async function runPublic(row: ScenarioListItem) {
   const id = row.meta.scenarioId
   try {
     const sets = await listDataSets({ scenarioId: id })
-    const res = row.projectId != null
-      ? await executeProjectScenario(row.projectId, id, {
-        dataSetIds: sets.map((d) => d.datasetId),
-      })
-      : await runScenario({
-        scenarioId: id,
-        dataSetIds: sets.map((d) => d.datasetId),
-      })
+    const res = await runScenario({
+      scenarioId: id,
+      dataSetIds: sets.map((d) => d.datasetId),
+    })
     toast.success(`已发起验证执行 ${res.runId}`)
   } catch (e) {
     toast.error(`执行失败: ${(e as Error).message}`)

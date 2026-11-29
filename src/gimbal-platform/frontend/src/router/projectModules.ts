@@ -75,6 +75,18 @@ export function moduleVisible(key: string, caps: ProjectCapabilities): boolean {
   return PROJECT_MODULES.some((m) => m.key === key && m.visible(caps))
 }
 
+/**
+ * 执行入口开关(§7 执行/调度 + §13.1 生命周期):容器能力开 ∧ 项目
+ * 活跃。归档起冻结新执行(后端各执行端点 409 ``project_not_active``),
+ * 前端入口按同一投影收起 —— 场景/用例集/集成模块的「▶ 执行」统一走
+ * 本判定,不散落;历史读面(执行历史)不受影响。
+ */
+export function executionEntryEnabled(
+  caps: ProjectCapabilities, status: string | undefined,
+): boolean {
+  return on(caps, 'execution') && status === 'active'
+}
+
 /** 首个可见模块(registry 顺序;三类空间至少场景可见,兜底 scenarios)。 */
 export function firstVisibleModule(caps: ProjectCapabilities): ProjectModuleKey {
   return (PROJECT_MODULES.find((m) => m.visible(caps))?.key ?? 'scenarios')

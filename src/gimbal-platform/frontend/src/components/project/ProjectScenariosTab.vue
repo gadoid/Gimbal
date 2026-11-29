@@ -110,7 +110,7 @@
                 <DropdownMenuTrigger class="more-btn" :data-testid="`prj-scen-more-${r.meta.scenarioId}`" @click.stop>⋯</DropdownMenuTrigger>
                 <DropdownMenuContent align="end" class="sl-menu">
                   <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-scen-detail-${r.meta.scenarioId}`" @click="openScenario(r.meta.scenarioId)">查看详情</DropdownMenuItem>
-                  <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-scen-run-${r.meta.scenarioId}`" @click="runVerify(r)">执行</DropdownMenuItem>
+                  <DropdownMenuItem v-if="canRun" class="sl-menu-item" :data-testid="`prj-scen-run-${r.meta.scenarioId}`" @click="runVerify(r)">执行</DropdownMenuItem>
                   <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-scen-copy-${r.meta.scenarioId}`" @click="copyToMine(r)">复制到我的</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -162,10 +162,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import type { ScenarioListItem } from '@/types/scenario-composer'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   projectId: number
   canWrite?: boolean
-}>()
+  /** 执行入口(§7 执行/调度;归档冻结 §13.1 —— 切片 14 由模块层按
+   *  executionEntryEnabled 统一投影;默认 true 兼容直挂面) */
+  canRun?: boolean
+}>(), { canRun: true })
 
 const router = useRouter()
 const scenStore = useScenarioComposerStore()

@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 13 · AccountCombo 模块完成** —— 切片 11 的账户组合占位组件落地为全量页面:①列表(默认标记/条目摘要/引用计数/版本)②新建与编辑(服务 → 身份条目;保存前消费切片 7 探测上下文端点,条目逐条诊断 + 同名候选,未登记/异基条目拦截保存,不得 mock)③绑定方案 —— 组合创建与方案绑定**分两笔事务**:tx1 = POST 组合 → 「组合已创建」横幅,tx2 = PUT /scenarios/{sid}/run-schemes/{schemeId}(wire 整包回传 + accountComboId + expectedRevision CAS,每次尝试重取方案 fresh revision,blocked 方案不可改绑 §20.3)失败 → 「绑定未保存」横幅并列显示,对话框保持、草稿不清、不显示为已保存;重试恒先探测 —— 同名同条目(exactMatch,按 service 排序比较 {service, alias} 对)才复用组合进入绑定步(create 恒一次),同名条目不同不得误复用(拦截改名指路,后端 409 兜底)④既有组合只读诊断(GET /{id}/diagnosis,聚合布尔零明文,项目池信号仅 normal)⑤删除被引用 409 account_combo_in_use → 引用方案清单内联(禁级联解绑);归属 = 当前路径项目不设归属单选,能力 = account_combo 由切片 11 registry 判定(Public 模块不可见),写面 = project.content.write;列表 404 not_found → reportFailure('project') 项目级失效(切片 10 契约);api/accountCombos.ts 八端点客户端,SchemeV2 补 accountComboId 显式契约(v4 §4.2「静默丢键」陷阱的显式化,workbench 整包回传恒携带);绑定候选 = 同项目场景(硬同区);后端零改动 head 0076,15432 全量 **2576 passed / 3 skipped / 0 failed**(与基线同数),前端全量 179 文件 1620 passed / 1 skipped / 0 failed,eslint 零违规,vue-tsc 零错,无 API 变化 → 契约快照与前端生成物不动,diff-check 干净,开发库 5432 未动(§3.47);前轮:切片 12(§3.46)、切片 11(§3.45)、切片 10(§3.44)、切片 9(§3.43);实施计划 = docs/upc-m3-closeout-m4-plan.md)
+> 最后更新:2026-11-29(**阶段 5 · M4 前端切片 14 · 三类空间完成 —— M4 vitest 出口全落** —— ①按 openapi.json 生成 JSON Schema 与运行时校验器:`gen_frontend_contract.py` 第三产物 `contractSchemas.ts`(11 种子 → ref 闭包 **20 schema**,单文档 `$defs` + ref 重写 `#/$defs`,draft 2020-12 = OpenAPI 3.1 同方言;`--check` 守卫随 targets),`validateContract.ts` 手写薄壳(ajv 8.20 入 devDependencies,仅测试引用不进应用运行时)②三类空间矩阵验收 19 钉:**真实 router/store/组件**(`@/router` 全路由表含守卫 + 真实 pinia + ProjectLayout/七模块原组件,仅 API 传输 mock),夹具先过契约校验器再喂组件,§7 能力矩阵逐位断言 —— capabilities 深等矩阵行(三 kind)、模块导航正反、access「开 ≠ 授权」页签按权限收、user 只读+执行、private 默认空间删除保护③归档只读:capabilities 不变(容器位)、写域全落 False、**执行入口收起**;删除错误态:409 `project_not_empty` 局部浮出项目不失效(409 ≠ 失效码),成功删除回列表④验收暴露两处真实缺口修复:三处 run 入口(场景/用例集/集成)此前只看容器能力,归档后仍渲染执行钮 → `projectModules.executionEntryEnabled`(执行能力 ∧ status=active)统一投影;ScenariosPublic 公共原件(带归属行)渲染执行项但后端项目 execute 面恒 403 → 行级门控收起,存量散行保留引擎面POST /runs(切片 12 复裁保留清单)⑤契约校验钉 23 个:RunSchemeOut 信封+payload 随行(1A+1B 带字段模型)、通用 object 负例逐条拒绝、ServiceBinding `additionalProperties: false` 拒退役 url 键、TS 桥接 4 处;后端零改动 head 0076,前端全量 **181 文件 1662 passed / 1 skipped / 0 failed**(基线 1620 → +42),eslint 零违规,vue-tsc 零错,无 API 变化 → 契约快照不动、新生成物 --check 一致,diff-check 干净,Ruff changed ≤ 基线,开发库 5432 未动(§3.48);AC-18「三类空间真实后端贯通」腿登记随 Integration Suite 承接切片(post-M5);前轮:切片 13(§3.47)、切片 12(§3.46)、切片 11(§3.45)、切片 10(§3.44)、切片 9(§3.43);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | M1 容器与授权 | ✅ | `260b7138` + `8febbf26` | 多私有空间(AC-02)/ 项目列表与对象可见性一致(AC-51)/ 隔离结构 Suite 父端移动 / §20.4 双路径断言 —— 全过 |
 | M2 领域服务/API | ✅ | `4523046a` | 统一契约无旧归属分支及 JSON 权威绑定 / 修复状态迁移 / §20.5 升级 fixtures / 诊断脱敏 / 正式 precheck 最小链路 / AC-45–47 —— 全过(46 补齐于 `42868c58`) |
 | M3 执行装配 | ◐ 主体收口(§20.3 全入口 + 组合垫底**八面全接** + 复核轮七至十一:§11.5 指纹身份/同区三面/公共模板统一拒 + §11.4 remove 已落;**出口逐项判定见下方表**) | `67bea2d1` + 复核轮 `2bab03c1`…`88b70214` | §20.3 闸全入口负向(6 测)+ 组合垫底八面(7 测 + 查询面 §7.1 6 测,含完整装配 e2e: blocked→修复→dispatch→done)+ 装配入口登记表 + graph_dispatch 死分支清理;切片 1–8 收口(见计划文档) |
-| M4 前端 | ◐ 切片 9/10/11/12/13 已交付(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役;§3.47:AccountCombo 模块 —— 两笔事务「组合已创建/绑定未保存」+ 重试探测复用),切片 14 待做(冻结稿已入库 c1446fe7) | 切片 9–13 提交(§3.43–§3.47) | 三类空间 E2E + AC-52 异步乱序(跨项目/同项目钉已落 §3.46);ProjectLayout/模块注册按冻结稿 §10 实施;切片 9–14(计划文档) |
+| M4 前端 | ● **切片 9–14 已全部交付**(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役;§3.47:AccountCombo 模块 —— 两笔事务「组合已创建/绑定未保存」+ 重试探测复用;§3.48:三类空间 —— 契约 JSON Schema + ajv 运行时校验器 + §7 矩阵逐位断言含归档只读/删除错误态,验收暴露的归档执行入口与公共原件执行项两缺口修复) | 切片 9–14 提交(§3.43–§3.48) | M4 vitest 出口全落:AC-16(切片 12 契约面)、AC-17(切片 10)、AC-18 乱序/§7 正反/运行时 schema 校验三类空间(切片 14);**AC-18「真实后端贯通」腿登记随 Integration Suite 承接切片(post-M5)**;升级切换(切片 15)另行准入 |
 | M5 迁移与验证 | ◐ **导出工具已实现;切换改停机原地升级,待 M3/M4 全部合入后执行**(D15,§3.27) | `67bea2d1`(§3.11.6,导出工具) | 切换 = 停机原地升级(`0070` 一次升到 head,中间 head 不承载真实流量):准入 = M3/M4 全部合入、head 0076;演练先在 15432 另建库完整走一遍;切换停机、`pg_dump` 留回退备份;出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20)。§3.13 三项登记**降级为只约束导出/导入能力**(AC-35),不再阻塞切换 |
 | M7 清理 | ⬜ 未开工 | — | DoD |
 
@@ -3264,3 +3264,79 @@ vitest 使用真实 router/store/组件,按 openapi.json 生成 JSON Schema 与�
 删除错误态。验收:Private 非所有者不可见,所有者能见执行、组合、项目 Carry、默认环境与项目
 ExecConfig,无凭证池与边界 Token 入口;Public 无执行、组合、凭证/Token、项目 ExecConfig 入口,
 默认环境关闭,公共 Carry 可读;Normal 对 admin/member/user 分别验证。说「继续」即开工。
+
+## 3.48 阶段 5 · M4 前端切片 14:三类空间(2026-11-29 续十六)
+
+**交付面。** M4 唯一出口切片(计划表「14 · 三类空间」):vitest 使用**真实 router/store/组件**
+(`@/router` 全路由表含守卫 + 真实 pinia(ProjectContext 仓库 + 草稿仓库)+ ProjectLayout/七模块
+原组件,仅 API 传输层 mock),按 openapi.json 生成 JSON Schema 与运行时校验器,覆盖
+ProjectContext、AccountCombo、RunScheme;§7 能力矩阵逐位断言,含归档只读及删除错误态。五块:
+
+1. **生成面**:`gen_frontend_contract.py` 第三产物 `src/api/generated/contractSchemas.ts` ——
+   11 个种子(ProjectContextOut / AccountComboView·Create·Update / ProbeContextOut·In /
+   ComboEntryDiagnosis / RunScheme·RunSchemeOut / ProjectSettingsOut / ExecConfigView)→
+   **ref 闭包自动收齐 20 个 schema**(复合模型 ComboEntry、AccountComboSchemeRef、
+   ProjectConfigurationSummary、DataSetSelection、ServiceBinding、SystemSubConfig、ProbeEntry、
+   _CarryEntryValue、_CarryEntryRemoved 随引用面入列;契约快照新增引用面闭包随动);单文档
+   `$defs` + ref 重写 `#/$defs/<name>`(ajv 单次编译就地可解);draft 2020-12(OpenAPI 3.1
+   同方言);`--check` 守卫随 targets(漂移非零退出)。
+2. **运行时校验器**:`validateContract.ts`(手写薄壳,消费生成物):ajv 8.20 —— 计划「所需依赖
+   随本片加入 devDependencies」(`^8.17.1`,实装 8.20.0);按 schema 名惰性编译缓存(根 = $ref
+   指针 + 全量 $defs),`contractErrors`(逐条错误清单)/`assertContract`(失败即抛)。ajv 是
+   devDependency:仅测试引用,不进应用运行时(应用侧禁止 import)。
+3. **三类空间矩阵验收**(`ProjectThreeZones.test.ts`,19 钉):夹具构造即过
+   `assertContract('ProjectContextOut')` 再喂组件;§7 逐位 —— 三 kind 的 capabilities 深等
+   矩阵行(None 序列化 False 同后端 `capabilities_of_kind` 投影);模块导航正反(private 六模块
+   无 access;public 四模块无组合/设置/access;normal 七模块全开);**开 ≠ 授权**(§7 注):
+   access 模块容器可见而页签按 effectivePermissions 收(admin = 成员/加入申请/令牌全开,
+   member/user = 仅加入申请);设置模块分区按权限收(env 能力开 ∧ canUpdate 才有保存钮,
+   member/user 选择器 disabled);user 只读 + 执行(§6 项目用户:新建/写面全无,场景 ⋯ 执行、
+   用例集 run、集成 run 全在);private 默认空间保护(isDefault → 无删除钮,非默认 → 删除在);
+   private 非所有者不可见(context 404 `not_found` → 项目级失效错误态 + 草稿定点清)。
+   Public:无执行入口(集成任务行只有详情、场景公共页 embedded 无执行项、公共用例集本就无
+   run 钮)、默认环境关闭(模块不可见 + 头卡无默认环境)、公共 Carry 可读(prj-carry-section
+   在而项目 ExecConfig 区块关)、无组合/凭证 Token 入口。删除错误态:409 `project_not_empty`
+   经 showError 局部浮出、store entry 保持 ready(409 不是失效码,失效码只有 404 `not_found`)、
+   页面原样;成功删除回项目列表。
+4. **归档只读(§13.1)**:capabilities 不变(容器位,模块导航仍在)而 effectivePermissions
+   写域全落 False(与后端 `effective_permissions` 的 `active` 门同口径)—— 头卡「已归档(只读)」
+   徽章、新建/组合/ExecConfig 写面全收、环境选择器只读、access 页签只剩加入申请
+   (member.manage = active)。
+5. **验收暴露的两处真实缺口修复(本片组件改动)**:
+   a. **归档执行入口**:场景(⋯ 菜单)/用例集(卡片)/集成(行)三处 run 入口此前只看容器能力
+   (`capabilities['execution']`),归档后依然渲染 —— 点了吃后端 409 `project_not_active`。
+   新增 `projectModules.executionEntryEnabled(caps, status)`(§7 执行/调度 ∧ §13.1 status
+   active)统一投影,三模块接同一判定;`ProjectScenariosTab` 新增 `canRun` prop(默认 true
+   兼容直挂面,ScenariosModule 传投影);历史读面(执行历史)不动。
+   b. **ScenariosPublic 公共原件执行项**:带归属行(公共项目场景)渲染执行项,但后端项目
+   execute 面对公共项目恒 403 `capability_forbidden`(§7 Public 执行关,复制后执行)。
+   行级门控:公共原件不渲染执行项;存量散行(无归属)保留引擎面 `POST /runs`(切片 12 复裁
+   保留清单的 scenarioId 腿),`runPublic` 收敛为引擎面单腿,`executeProjectScenario` 引用
+   移除;页头两段提示文案同口径更新。SuitesPublic 本就无执行钮(仅复制),不动。
+
+**测试。** 23 契约钉(`contractSchemas.test.ts`)+ 19 矩阵钉(`ProjectThreeZones.test.ts`)
++ `ScenariosPublic.test.ts` 公共原件钉重写(公共原件无执行项 + 散行引擎面 + 项目 execute 面
+零调用)。契约钉双向:契约 → 夹具(运行时:RunSchemeOut 信封 + payload 随行的真实形状过校验
+—— `additionalProperties: true` 与后端 `_wire` 同构,切片 13 doBind 整包回传的依据;通用
+object 负例 ≥5 缺字段逐条拒;accountComboId null ∪ 整数 ≥1;ServiceBinding
+`additionalProperties: false` 拒退役 url 键;name minLength 1;capabilities 位非布尔拒;
+缺 uid 拒)+ 夹具 → 生成 TS 类型(编译期桥接 4 处,ProjectContextOut/RunSchemeOut/RunScheme/
+AccountComboView 可赋性)。
+
+**出口证据。** 后端零改动(alembic head `0076_project_disposal` 不变,契约快照不动 →
+openapi.ts / errorCodes.ts noop);前端 vitest 全量 **181 文件 1662 passed / 1 skipped /
+0 failed**(基线 179 文件 1620/1/0 → +42),eslint 全量零违规,vue-tsc 零错;
+`gen_frontend_contract.py --check` 一致(含新生成物);Ruff changed 文件 ≤ 基线
+(gen_frontend_contract.py 前后均零违例);`git diff --check` 干净;开发库 5432 全程未动;
+升级切换(切片 15)另行准入。
+
+**登记。** AC-18 =「AC-52 乱序 + §7 能力正反断言 + 运行时 schema 校验 + 三类空间**真实后端
+贯通**」—— 本片交付前三腿(vitest);「真实后端贯通」腿登记随 **Integration Suite 订阅承接
+切片**(post-M5,migration ≥ 0077)执行。M4 vitest 出口(验收 16 列表收敛腿 / 17 / 18 的
+vitest 腿)全落。
+
+**停点状态。** **阶段 5 · M4 前端完成(9–14 ✅)。** 下一片 = **切片 15 · M5 停机原地升级**
+(head 0076 一次升到 head;准入 = M3/M4 全部合入、演练先在 15432 另建库完整走一遍、切换停机
++ pg_dump 留回退;出口 = 八类资产数据保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发
+令牌后端到端跑通 = 验收 20)—— **另行准入,须用户明确下令(含准入确认)后才开工**。
+M7 = 纯清理。

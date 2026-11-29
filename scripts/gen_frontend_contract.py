@@ -10,6 +10,12 @@
 * ``error-codes.json`` → ``src/api/generated/errorCodes.ts``
   —— ``ERROR_CODES``(as const:字符串码 + 数值商务码)、
   ``ApiErrorCode``(字符串码 union)、``NumericApiErrorCode``。
+* ``openapi.json`` → ``src/api/generated/contractSchemas.ts``
+  —— 运行时校验面(切片 14「三类空间」):ProjectContext /
+  AccountCombo / RunScheme 三族响应模型 + 模块面配置模型的 JSON
+  Schema(draft 2020-12,OpenAPI 3.1 同方言),种子 → ref 闭包自动
+  收齐复合模型;ref 重写为单文档 ``#/$defs`` 指针。消费方 =
+  ``validateContract.ts``(ajv;devDependency,仅测试)。
 
 生成幂等(重跑 diff 为零);``--check`` 模式与盘上文件比对,漂移
 非零退出(ext_gates 守卫位)。api 文件以 facade 模式逐步切换
@@ -24,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -34,6 +41,91 @@ _OPENAPI = _BACKEND / "contract" / "openapi.json"
 _ERROR_CODES = _BACKEND / "contract" / "error-codes.json"
 _OUT_OPENAPI = _FRONTEND / "src" / "api" / "generated" / "openapi.ts"
 _OUT_CODES = _FRONTEND / "src" / "api" / "generated" / "errorCodes.ts"
+_OUT_SCHEMAS = _FRONTEND / "src" / "api" / "generated" / "contractSchemas.ts"
+
+# 运行时校验面种子(切片 14 计划:「覆盖 ProjectContext、AccountCombo、
+# RunScheme」)。ref 闭包自动带上复合模型(ComboEntry /
+# AccountComboSchemeRef / ProjectConfigurationSummary)—— 契约快照给
+# 种子新增引用面时闭包随动,--check 守卫漂移即重生成。
+_CONTRACT_SEEDS = (
+    "ProjectContextOut",     # §9 ProjectContext(§7 能力矩阵投影的载体)
+    "AccountComboView",      # 组合 CRUD / 设默认 / 引用清单读面
+    "AccountComboCreate",    # 组合创建
+    "AccountComboUpdate",    # 组合编辑(PATCH 只带变更域)
+    "ProbeContextOut",       # 草稿探测(切片 7;同名/条目逐条)
+    "ProbeContextIn",        # 草稿探测入参
+    "ComboEntryDiagnosis",   # 条目逐条诊断(聚合布尔零明文)
+    "RunScheme",             # 方案 PUT 整包(§4.2 缺键 = 静默解绑的载体)
+    "RunSchemeOut",          # 方案读面(1A+1B 起带字段,非通用 object)
+    "ProjectSettingsOut",    # 默认环境读写同面(切片 7)
+    "ExecConfigView",        # 项目 ExecConfig 列表面
+)
+
+
+def _schema_closure(schemas: dict, seeds) -> dict:
+    """种子 → ref 闭包(契约快照内 ref 只指向 components/schemas)。"""
+    out: dict = {}
+    front = list(seeds)
+    while front:
+        name = front.pop()
+        if name in out:
+            continue
+        if name not in schemas:
+            raise SystemExit(
+                f"[gen-frontend-contract] 契约快照缺 schema: {name}")
+        s = schemas[name]
+        out[name] = s
+        for m in re.finditer(r'"#/(?:components/schemas|definitions)/([^"]+)"',
+                             json.dumps(s)):
+            ref = m.group(1)
+            if ref not in out:
+                front.append(ref)
+    return out
+
+
+def _rewrite_refs(node):
+    """``#/components/schemas/X`` → ``#/$defs/X``(单文档 $defs 指针)。"""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k == "$ref" and isinstance(v, str) \
+                    and v.startswith("#/components/schemas/"):
+                out[k] = "#/$defs/" + v.rsplit("/", 1)[-1]
+            else:
+                out[k] = _rewrite_refs(v)
+        return out
+    if isinstance(node, list):
+        return [_rewrite_refs(x) for x in node]
+    return node
+
+
+def _gen_contract_schemas(spec: dict) -> str:
+    schemas = spec.get("components", {}).get("schemas", {})
+    picked = _schema_closure(schemas, _CONTRACT_SEEDS)
+    doc = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "gimbal-contract-schemas",
+        "$defs": {name: _rewrite_refs(picked[name])
+                  for name in sorted(picked)},
+    }
+    lines = [
+        "// 由 scripts/gen_frontend_contract.py 从 backend/contract/openapi.json",
+        "// 生成 —— 勿手改;单源事实在后端契约快照(gen_api_contract.py)。",
+        "// 切片 14(三类空间):ProjectContext / AccountCombo / RunScheme 三族",
+        "// 响应模型 + 模块面配置模型的 JSON Schema(draft 2020-12,OpenAPI",
+        "// 3.1 同方言),ref 闭包随种子收齐;ref 已重写为 #/$defs 指针。",
+        "// 消费方:validateContract.ts(ajv;devDependency,仅测试引用)。",
+        "",
+        "export const CONTRACT_SCHEMA_DOC =",
+        "  "
+        + json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True)
+          .replace("\n", "\n  ")
+        + " as const",
+        "",
+        "export type ContractSchemaName = keyof typeof CONTRACT_SCHEMA_DOC['$defs']",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def _ts_name(name: str) -> str:
@@ -146,6 +238,7 @@ def main(check: bool) -> int:
     targets = [
         (_OUT_OPENAPI, _gen_openapi(spec)),
         (_OUT_CODES, _gen_codes(ec)),
+        (_OUT_SCHEMAS, _gen_contract_schemas(spec)),
     ]
     if check:
         drift = [str(p) for p, c in targets

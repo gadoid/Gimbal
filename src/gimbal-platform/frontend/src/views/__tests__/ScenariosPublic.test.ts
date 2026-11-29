@@ -157,15 +157,23 @@ describe('ScenariosPublic — 公共场景页', () => {
     w.unmount()
   })
 
-  it('「执行」公共原件(行带 projectId)走项目 execute 面;散行回落引擎面', async () => {
+  it('公共原件(行带 projectId)无执行项 —— §7 执行关闭,复制后执行(切片 14)', async () => {
+    // 公共原件必属公共项目,后端项目 execute 面恒 403 capability_forbidden
+    // —— 前端入口按同一投影收起;散行(无归属)仍渲染执行项走引擎面。
     const row = scen('sc-px', 'public')
     ;(row as { projectId?: number }).projectId = 42
-    const w = mountPage([row])
+    const w = mountPage([row, scen('sc-legacy', 'public')])
     await flushPromises()
+    expect(w.find('[data-testid="pub-run-sc-px"]').exists()).toBe(false)
+    // 存量散行:执行项仍在(切片 12 复裁保留的 POST /runs 腿)
+    expect(w.find('[data-testid="pub-run-sc-legacy"]').exists()).toBe(true)
+    // 执行只走引擎面:公共原件路径零项目 execute 调用
     await menuItem(w, '执行').trigger('click')
     await flushPromises()
-    expect(composerApi.executeProjectScenario).toHaveBeenCalledWith(
-      42, 'sc-px', { dataSetIds: ['d1', 'd2'] })
+    expect(composerApi.runScenario).toHaveBeenCalledWith({
+      scenarioId: 'sc-legacy', dataSetIds: ['d1', 'd2'],
+    })
+    expect(composerApi.executeProjectScenario).not.toHaveBeenCalled()
     w.unmount()
   })
 

@@ -56,7 +56,7 @@
         <footer class="sc-foot">
           <span class="sc-owner" :title="s.ownerName ?? undefined">{{ s.ownerName || '—' }}</span>
           <div class="sc-ops" @click.stop>
-            <button type="button" class="run-btn" :disabled="suiteRunning === s.suiteId"
+            <button v-if="canExecute" type="button" class="run-btn" :disabled="suiteRunning === s.suiteId"
                     :data-testid="`prj-suite-run-${s.suiteId}`"
                     @click="runSuiteNow(s)">{{ suiteRunning === s.suiteId ? '执行中…' : '▶ 执行' }}</button>
             <button type="button" class="view-btn" :data-testid="`prj-suite-view-${s.suiteId}`"
@@ -83,6 +83,7 @@ import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createProjectSuite, runSuite, type SuiteSummary } from '@/api/suites'
 import { MODE_LABEL } from '@/utils/suiteStructure'
+import { executionEntryEnabled } from '@/router/projectModules'
 import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
 import { Pagination } from '@/components/ui/pagination'
 import { toast } from '@/utils/toast'
@@ -98,6 +99,10 @@ const isPublic = computed(() => props.context.kind === 'public')
 const projectId = computed(() => props.context.id)
 const canWrite = computed(() =>
   props.context.effectivePermissions['project.content.write'] === true)
+/** 执行入口(§7 执行/调度;归档冻结 —— 切片 14 统一判定,与
+ *  integrations/scenarios 同一投影):按钮级约束 */
+const canExecute = computed(() =>
+  executionEntryEnabled(props.context.capabilities, props.context.status))
 
 // ── 用例集卡片流(切片 12 收敛:项目桶走项目路径列表,useServerList
 // 防乱序范式 —— 搜索防抖/模式切换/翻页由骨架接管)─────────────────
