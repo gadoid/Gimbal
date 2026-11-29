@@ -3083,7 +3083,7 @@
       "sites": [
         "app/routers/integration.py:1549",
         "app/routers/integration.py:1712",
-        "app/services/integration_dispatch.py:246"
+        "app/services/integration_dispatch.py:248"
       ],
       "statuses": [
         409
@@ -3116,7 +3116,7 @@
     "subscription_running": {
       "sites": [
         "app/routers/integration.py:1480",
-        "app/services/integration_dispatch.py:249"
+        "app/services/integration_dispatch.py:251"
       ],
       "statuses": [
         409
@@ -3685,7 +3685,7 @@
       "app/services/access_token.py:91 TokenAuthError",
       "app/services/account_combo.py:39 ComboError",
       "app/services/adhoc_run.py:48 AdhocRejected",
-      "app/services/integration_dispatch.py:119 IntegrationClaimError",
+      "app/services/integration_dispatch.py:121 IntegrationClaimError",
       "app/services/integration_runner.py:502 IntegrationRunError",
       "app/services/plate_client.py:60 PlateRejectedError",
       "app/services/project_promotion.py:33 PromotionError",

@@ -201,6 +201,16 @@ async def is_cancel_requested(db, execution_id: int) -> bool:
     return bool(row.scalar())
 
 
+def clear_cancel_hints() -> None:
+    """清空本进程取消快速通道(测试隔离用)。
+
+    TRUNCATE RESTART IDENTITY 后执行 id 复用,残留提示会把下一测的
+    同号执行误判为已取消(worker 启动前取消检查即命中)—— 与
+    ``_row_states`` 的跨测串味同类,逐测收尾清空。
+    """
+    _cancel_hint.clear()
+
+
 # ─── 孤儿回收 / 启动恢复 ──────────────────────────────────────
 
 async def sweep_stale(db, kinds: Sequence[str] | None = None) -> int:

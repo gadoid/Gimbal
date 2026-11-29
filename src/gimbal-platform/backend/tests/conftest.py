@@ -579,6 +579,8 @@ async def _isolate_execution_workers():
         await _eq.stop_workers(timeout_s=10.0)
     except Exception:  # noqa: BLE001 — 隔离兜底,失败不盖测试结果
         _eq.reset_worker_state()
+    # 取消快速通道同律:按 execution_id 的进程内缓存,id 复用会串味
+    _eq.clear_cancel_hints()
     _rd.reset_cancel_state()
 
 

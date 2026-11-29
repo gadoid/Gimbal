@@ -83,6 +83,8 @@ ISSUE_THRESHOLD = int(
 UNREACHABLE_WINDOW_S = float(
     getattr(settings, "EXEC_UNREACHABLE_WINDOW_S", 60.0))
 WALL_CLOCK_SEC = _ir.RUN_LEASE_SECONDS   # accepted 起算的墙钟上限
+# 对账/键冲突观察的轮询间隔(测试可调快)
+_RECON_POLL_S = 2.0
 
 # 手动触发的入站令牌契约变更面(计划 3B):不再同步等待,改走队列后
 # 返回 executionId(202)。
@@ -919,7 +921,10 @@ async def issue_on_instance(db, execution_id: int, attempts: int,
     inst = await active_instance(db, handle.instance_id)
     if inst is None:
         return IssueOutcome.STALE          # 实例行不在(换代中),调用方重取
-    inst = await db.get(type(inst), inst.id, with_for_update=True)
+    # populate_existing 必带:上一行 SELECT 已把实例行装进会话身份映射,
+    # 缺省会直接命中缓存而不发 FOR UPDATE —— 并发签发就不再串行判定
+    inst = await db.get(type(inst), inst.id, with_for_update=True,
+                        populate_existing=True)
     if inst.status != "active" or int(inst.issued_count) >= ISSUE_THRESHOLD:
         # 阈值到达:回滚本事务,调用方先换代再用新实例重新进入签发
         await db.rollback()
@@ -1907,6 +1912,15 @@ async def _drive(db_factory, execution_id: int, attempts: int) -> None:
                         error="取消请求先于签发,零业务 run",
                         cancel_source="user")
                     return
+                if attempts > _eq.MAX_ATTEMPTS:
+                    # 无签发标记的任务达上限(sweep 对 Integration 无条件
+                    # 回队,认领数越过上限仍没走到签发):任务行、Execution
+                    # 与订阅状态同事务收口,订阅不停在 running(主项 10)
+                    await finalize_execution(
+                        db_factory, execution_id, attempts=attempts,
+                        run_status="channel",
+                        error="任务认领达上限仍未签发,按失败收口")
+                    return
                 if dispatch_state == "pending" and ex_status == STATUS_QUEUED:
                     # 重新解析、冻结
                     dto = await _parse_or_finalize(
@@ -2067,8 +2081,9 @@ async def _classify_handshake(db_factory, execution_id: int, attempts: int,
         return "done"
     if result == HandshakeResult.CREDENTIAL_CHANGED:
         # 零发送:按键封口后失败收口,订阅不停,下一次到期重新解析
+        # (封口发现迟到 POST 已登记的改走续接,见 _seal_and_finalize)
         await _seal_and_finalize(
-            db_factory, execution_id, attempts, handle,
+            db_factory, execution_id, attempts, handle, dto=dto,
             run_status="failed",
             error="凭证在派发期间发生变化(credential_changed_during_"
                   "dispatch),本轮未执行;下一次到期重新解析")
@@ -2076,7 +2091,7 @@ async def _classify_handshake(db_factory, execution_id: int, attempts: int,
     if result == HandshakeResult.CANCELED:
         # 锁内复验到取消位:零 POST,按键封口后 canceled 收口
         await _seal_and_finalize(
-            db_factory, execution_id, attempts, handle,
+            db_factory, execution_id, attempts, handle, dto=dto,
             run_status="canceled", error="签发后、握手前取消,零业务 run",
             cancel_source="user")
         return "done"
@@ -2125,21 +2140,61 @@ async def _classify_handshake(db_factory, execution_id: int, attempts: int,
 async def _seal_and_finalize(db_factory, execution_id: int, attempts: int,
                              handle: ExecutorHandle, *,
                              run_status: str, error: str,
-                             cancel_source: str | None = None) -> None:
+                             cancel_source: str | None = None,
+                             dto: dict | None = None) -> None:
     """已签发未接受的失败/取消收口:先按键封口、后写终态(计划恢复
     窗口「已签发且未注册的执行一律先封口、后写终态」的对偶 —— 即使
-    POST 从未到达,封口保证此后不会再有这个键的业务 run)。"""
+    POST 从未到达,封口保证此后不会再有这个键的业务 run)。
+
+    封口应答分类(计划 10g:封口前被迟到的 POST 登记):键已登记的,
+    执行器**原样返回登记结果**(running/finished + runId),封口不改写
+    它 —— 此时改走协作取消/续接:绑定 accepted(取消位在则同事务补
+    outbox),finished 按摘要收口、running 续流到实际结束,**不按
+    canceled/failed 收口,也不产生第二个 run**;closed / 应答丢失才按
+    原终态收口。"""
     async with db_factory() as db:
         ex = await db.get(Execution, execution_id)
         key = ex.launch_id if ex is not None else None
     if key:
+        seal_resp = None
         try:
-            await handle.seal_key(key)
+            seal_resp = await handle.seal_key(key)
         except Exception as e:  # noqa: BLE001
             logger.warning(
                 "integration_dispatch: 封口应答丢失 execution %s: %s"
                 "(接手的 worker 重新查询得到 closed 即按此收口)",
                 execution_id, e)
+        registered = None
+        if seal_resp is not None and \
+                getattr(seal_resp, "status_code", None) == 200:
+            try:
+                body = seal_resp.json() or {}
+            except Exception as e:  # noqa: BLE001
+                logger.debug("integration_dispatch: 封口应答解析失败: %s", e)
+                body = {}
+            if body.get("result") in ("running", "finished") and body.get("runId"):
+                registered = body
+        if registered is not None:
+            run_id = str(registered["runId"])
+            ok = await _bind_accepted(db_factory, execution_id, attempts,
+                                      handle, run_id)
+            if ok:
+                async with db_factory() as db:
+                    cancel_bit = await _eq.is_cancel_requested(
+                        db, execution_id)
+                    live_dto = dto if dto is not None else \
+                        await load_frozen_dto(db, execution_id)
+                if registered["result"] == "finished":
+                    await _finalize_from_summary(
+                        db_factory, execution_id, attempts, handle, run_id,
+                        registered.get("summary") or {}, cancel_bit, live_dto)
+                else:
+                    await _consume_and_finalize(
+                        db_factory, execution_id, attempts, handle,
+                        run_id, live_dto or {})
+                return
+            # attempt 失配(旧 attempt 零写入):不动,交新 attempt 推进
+            return
     await finalize_execution(
         db_factory, execution_id, attempts=attempts,
         run_status=run_status, error=error, cancel_source=cancel_source)
@@ -2147,10 +2202,17 @@ async def _seal_and_finalize(db_factory, execution_id: int, attempts: int,
 
 async def _resolve_key_conflict(db_factory, execution_id: int,
                                 attempts: int, handle: ExecutorHandle,
-                                detail: dict) -> None:
-    """409 execution_key_conflict:对端 run 先协作取消、观察它结束、再
-    按 failed 收口;本执行保持非终态直到对端 run 确认结束。对端 run 的
-    事件不进本执行的事件流。"""
+                                detail: dict) -> str:
+    """409 execution_key_conflict(同键异指纹 —— 平台缺陷信号):对端
+    run 先协作取消、观察到结束、再按 failed 收口;本执行保持非终态直到
+    对端 run 确认结束。对端 run 的事件不进本执行的事件流。
+
+    观察按**不带指纹**的按键查询(带指纹恒 409,读不到状态):查到
+    running(取消应答丢失或尚未生效)→ 重发取消;查询不可达按不可达
+    窗口计 —— 累计超窗且 attempt 未达上限的,任务行回队、本执行保持
+    非终态交恢复窗口下一轮处置(下一轮按键查询仍 409 即重新进入本
+    路径);达上限的走不可达收口(能终止的终止换 interrupted,不能的
+    登记 unknown_outcome)。返回 "done"(已收口/已回队)。"""
     peer_run = detail.get("runId") or (detail.get("detail") or {}).get("runId")
     if peer_run:
         try:
@@ -2159,26 +2221,64 @@ async def _resolve_key_conflict(db_factory, execution_id: int,
             logger.warning(
                 "integration_dispatch: 对端 run 取消失败 execution %s: %s",
                 execution_id, e)
-        # 观察对端 run 到结束(按键查询,退避轮询,有界)
+        # 观察对端 run 到结束(不带指纹按键查询,退避轮询):可达但不
+        # 结束的有界观察(超窗按 failed 收口);不可达单独计窗,超窗走
+        # 不可达出口(回队保持非终态/达上限按不可达收口)—— 两条窗
+        # 独立判定,不因观察窗到期把不可达腿误按 failed 收口
         deadline = time.monotonic() + UNREACHABLE_WINDOW_S
-        while time.monotonic() < deadline:
+        unreachable_since: float | None = None
+        while True:
             async with db_factory() as db:
                 ex = await db.get(Execution, execution_id)
                 key = ex.launch_id if ex is not None else None
             if not key:
-                return
+                return "done"
             try:
                 r = await handle.key_query(key, None)
-                state = (r.json() or {}).get("result") if r is not None else None
+                unreachable_since = None
+                state = (r.json() or {}).get("result") \
+                    if r is not None else None
                 if state in ("finished", "closed", "unregistered"):
                     break
+                if state == "running":
+                    # 取消应答丢失或尚未生效:重发取消
+                    await handle.cancel_run(str(peer_run))
             except Exception as e:  # noqa: BLE001
                 logger.debug("integration_dispatch: 对端 run 观察失败: %s", e)
-            await asyncio.sleep(2.0)
+                if unreachable_since is None:
+                    unreachable_since = time.monotonic()
+            if unreachable_since is not None:
+                if time.monotonic() - unreachable_since >= \
+                        UNREACHABLE_WINDOW_S:
+                    return await _conflict_unreachable_exit(
+                        db_factory, execution_id, attempts,
+                        f"对端 run {peer_run} 不可达")
+            elif time.monotonic() > deadline:
+                break        # 可达但迟迟不结束:有界观察后按 failed 收口
+            await asyncio.sleep(_RECON_POLL_S)
     await finalize_execution(
         db_factory, execution_id, attempts=attempts,
         run_status="channel",
         error=f"执行键冲突(平台缺陷信号,对端 run {peer_run} 已确认结束)")
+
+
+async def _conflict_unreachable_exit(db_factory, execution_id: int,
+                                     attempts: int, note: str) -> str:
+    """键冲突观察的不可达出口:attempt 未达上限 → 回队保持非终态
+    (下一轮按键查询仍冲突即重新进入取消-观察);达上限 → 按实例
+    不可达分支收口(能终止的 interrupted,不能的 unknown_outcome)。"""
+    if attempts < _eq.MAX_ATTEMPTS:
+        async with db_factory() as db:
+            jid = await _job_id_of(db, execution_id)
+            if jid is not None:
+                ok = await _eq.release(
+                    db, jid, reason=f"key conflict; {note}"[:200],
+                    attempts=attempts)
+                await db.commit()
+                if ok:
+                    return "done"
+    return await _unreachable_closeout(db_factory, execution_id, attempts,
+                                       None)
 
 
 async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
@@ -2236,7 +2336,7 @@ async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
                 # (interrupted);不能的登记 unknown_outcome 交人工
                 return await _unreachable_closeout(
                     db_factory, execution_id, attempts, handle)
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(_RECON_POLL_S)
             continue
         body = {}
         try:
@@ -2245,6 +2345,13 @@ async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
             logger.debug("integration_dispatch: 按键应答解析失败: %s", e)
             body = {}
         code = getattr(r, "status_code", None)
+        if code == 409:
+            # 同键异指纹(平台缺陷信号):转取消-观察处置(重发取消、
+            # 观察对端 run 结束;不可达回队保持非终态)
+            dc = body.get("code") or (body.get("detail") or {}).get("code")
+            if dc == "execution_key_conflict":
+                return await _resolve_key_conflict(
+                    db_factory, execution_id, attempts, handle, body)
         if code == 401:
             # 实例凭据被拒 = 已换代 → interrupted 自动收口
             await finalize_execution(
@@ -2260,7 +2367,7 @@ async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
             # (验收 10b:不换实例、不产生第二个 run)
             run_id = body.get("runId")
             if not run_id:
-                await asyncio.sleep(2.0)
+                await asyncio.sleep(_RECON_POLL_S)
                 continue
             ok = await _bind_accepted(db_factory, execution_id, attempts,
                                        handle, str(run_id))
@@ -2280,9 +2387,10 @@ async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
         if state == "unregistered":
             # 查询那一刻没有登记 ≠ 此后不会再有业务 run;封口才是。
             if cancel_bit:
-                # 有取消位则封口后 canceled 收口,无业务 run
+                # 有取消位则封口后 canceled 收口(封口前被迟到的 POST
+                # 登记的,封口原样返回已登记,改走协作取消 —— 10g)
                 await _seal_and_finalize(
-                    db_factory, execution_id, attempts, handle,
+                    db_factory, execution_id, attempts, handle, dto=dto,
                     run_status="canceled",
                     error="恢复窗口按键确认未注册,封口后取消收口",
                     cancel_source="user")
@@ -2290,7 +2398,7 @@ async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
             if attempts >= _eq.MAX_ATTEMPTS:
                 # attempt 达上限仍未注册:封口后按 failed 收口并记原因
                 await _seal_and_finalize(
-                    db_factory, execution_id, attempts, handle,
+                    db_factory, execution_id, attempts, handle, dto=dto,
                     run_status="channel",
                     error="任务认领达上限仍未注册,按失败收口")
                 return "done"
@@ -2318,7 +2426,7 @@ async def _reconcile_signed(db_factory, execution_id: int, attempts: int,
         if time.monotonic() > deadline:
             return await _unreachable_closeout(
                 db_factory, execution_id, attempts, handle)
-        await asyncio.sleep(2.0)
+        await asyncio.sleep(_RECON_POLL_S)
 
 
 async def _bind_accepted(db_factory, execution_id: int, attempts: int,
@@ -2604,7 +2712,7 @@ async def manual_disposition(db_factory, execution_id: int, *,
     interrupted 收口旧执行;收口后订阅按正常恢复规则重算 due。处置人
     须为当前合格的 holder 本人、模板属主或项目管理员(admin 例外须单独
     记录 actor/reason/risk_ack —— 调用方路由层完成鉴权并把审计参数
-    传入)。"""
+    传入)。处置事实落审计(actor、reason、risk_ack 留痕,主项 10)。"""
     if not risk_ack:
         return "risk_ack_required"
     async with db_factory() as db:
@@ -2618,6 +2726,20 @@ async def manual_disposition(db_factory, execution_id: int, *,
         credential="manual_disposition",
         run_status="interrupted",
         error=f"人工处置收口(interrupted): {reason}"[:500])
+    if moved == "moved":
+        try:
+            from . import audit as audit_svc
+            async with db_factory() as db:
+                await audit_svc.record(
+                    db, actor_id=actor_id, actor_name="",
+                    action="integration.manual_disposition",
+                    resource_type="execution",
+                    resource_id=str(execution_id),
+                    detail={"reason": reason[:500], "riskAck": True})
+        except Exception as e:  # noqa: BLE001 — 审计是增强,收口已生效
+            logger.warning(
+                "integration_dispatch: 人工处置审计失败 execution %s: %s",
+                execution_id, e)
     return moved
 
 
@@ -2628,7 +2750,8 @@ async def closeout_stale_instance_executions(db_factory, instance_row_id: int
     """换代自动收口:实例 epoch 失效后,它名下已签发的执行一律自动收口
     为 interrupted(未注册的从未产生业务 run,运行中的随进程终止,已
     结束未被消费的结果随之丢失 —— 三者结果都确定),订阅按正常恢复
-    规则重算 due;已登记 unknown_outcome 的同样适用,不再等人工。"""
+    规则重算 due;已登记 unknown_outcome 的同样适用,不再等人工 ——
+    旧进程确认退出即结果确定,自动收口并记审计(主项 10)。"""
     from ..models.execution_runtime import ExecutorInstance
     n = 0
     async with db_factory() as db:
@@ -2636,11 +2759,11 @@ async def closeout_stale_instance_executions(db_factory, instance_row_id: int
         if inst is None:
             return 0
         rows = (await db.execute(
-            select(Execution.id).where(
+            select(Execution.id, Execution.dispatch_reason).where(
                 Execution.executor_instance_id == instance_row_id,
-                Execution.status.in_((STATUS_QUEUED, STATUS_RUNNING))))
-        ).scalars().all()
-    for exec_id in rows:
+                Execution.status.in_((STATUS_QUEUED, STATUS_RUNNING)))
+        )).all()
+    for exec_id, dispatch_reason in rows:
         res = await finalize_execution(
             db_factory, exec_id, attempts=None,
             credential="epoch_invalidated",
@@ -2648,6 +2771,22 @@ async def closeout_stale_instance_executions(db_factory, instance_row_id: int
             error="执行器实例换代(epoch 失效),按 interrupted 自动收口")
         if res == "moved":
             n += 1
+            if dispatch_reason == "unknown_outcome":
+                # unknown_outcome 的换代自动收口记审计(不再等人工)
+                try:
+                    from . import audit as audit_svc
+                    async with db_factory() as db:
+                        await audit_svc.record(
+                            db, actor_id=None, actor_name="system",
+                            action="integration.unknown_outcome_auto_closed",
+                            resource_type="execution",
+                            resource_id=str(exec_id),
+                            detail={"instance": instance_row_id,
+                                    "runStatus": "interrupted"})
+                except Exception as e:  # noqa: BLE001 — 审计是增强
+                    logger.warning(
+                        "integration_dispatch: unknown_outcome 换代收口"
+                        "审计失败 execution %s: %s", exec_id, e)
     return n
 
 
@@ -2678,6 +2817,44 @@ async def sweep_wall_clock(db) -> int:
                 "integration_dispatch: 墙钟登记取消失败 execution %s: %s",
                 exec_id, e)
             await db.rollback()
+    return n
+
+
+async def reconcile_subscription_states(db) -> int:
+    """订阅状态对账(周期,主项 10):订阅被写面误置 idle 而名下仍有
+    非终态 Execution 的,按执行侧纠正回 running 并记审计 —— 执行照常
+    续接(认领门本就拒绝重复认领,纠正的是订阅面的可见状态与
+    running_since);paused 且带非终态执行是撤销流的设计中间态,
+    不动(暂停保留到收口,恢复只经信号/重新确认)。调用方提交。"""
+    rows = (await db.execute(
+        select(IntegrationSubscription.id).where(
+            IntegrationSubscription.state == "idle",
+            select(Execution.id).where(
+                Execution.subscription_id == IntegrationSubscription.id,
+                Execution.status.in_((STATUS_QUEUED, STATUS_RUNNING)))
+            .exists()))).scalars().all()
+    if not rows:
+        return 0
+    from . import audit as audit_svc
+    n = 0
+    for sid in rows:
+        sub = await db.get(IntegrationSubscription, sid,
+                           with_for_update=True)
+        if sub is None or sub.state != "idle":
+            continue   # 行锁内复验:并发收口/纠正不重复计数
+        open_ids = await open_execution_ids(db, sid)
+        if not open_ids:
+            continue
+        sub.state = STATUS_RUNNING
+        sub.running_since = sub.running_since or _utcnow()
+        await audit_svc.record(
+            db, actor_id=None, actor_name="system",
+            action="integration.subscription_reconciled",
+            resource_type="integration_subscription",
+            resource_id=str(sid),
+            detail={"openExecutions": open_ids,
+                    "correctedFrom": "idle"}, commit=False)
+        n += 1
     return n
 
 
@@ -2733,17 +2910,19 @@ async def _cancellation_loop() -> None:
 
 
 async def deliver_pending_cancellations(limit: int = 20) -> int:
-    """以租约 CAS 认领 pending 行(退避时刻条件),按 executor_run_id 与
-    实例 epoch 解析 executor_instances 投递协作取消;epoch 不符不投递
-    (直接转换代收口);实例不可达置 unreachable + 退避重试。SSE 断连
-    不构成平台确认;outbox 只是投递机制 —— 终态事务同事务删除。"""
+    """以租约 CAS 认领 pending/unreachable 行(退避时刻条件),按
+    executor_run_id 与实例 epoch 解析 executor_instances 投递协作取消;
+    epoch 不符不投递(直接转换代收口);实例不可达置 unreachable +
+    退避重试(unreachable 行仍被认领重试,直至投递成功或执行收口)。
+    SSE 断连不构成平台确认;outbox 只是投递机制 —— 终态事务同事务删除。"""
     from ..core import db as db_module
     from ..models.execution_runtime import ExecutorInstance
     delivered = 0
     async with db_module.SessionLocal() as db:
         rows = (await db.execute(
             select(IntegrationCancellationOutbox).where(
-                IntegrationCancellationOutbox.status == "pending",
+                IntegrationCancellationOutbox.status.in_(
+                    ("pending", "unreachable")),
                 (IntegrationCancellationOutbox.next_attempt_at.is_(None)) |
                 (IntegrationCancellationOutbox.next_attempt_at <= _utcnow()))
             .limit(limit))).scalars().all()
@@ -2753,7 +2932,8 @@ async def deliver_pending_cancellations(limit: int = 20) -> int:
             res = await db.execute(
                 update(IntegrationCancellationOutbox)
                 .where(IntegrationCancellationOutbox.id == row.id,
-                       IntegrationCancellationOutbox.status == "pending")
+                       IntegrationCancellationOutbox.status.in_(
+                           ("pending", "unreachable")))
                 .values(next_attempt_at=_utcnow() + timedelta(seconds=30.0),
                         attempts=int(row.attempts) + 1))
             if res.rowcount:
@@ -2772,10 +2952,12 @@ async def deliver_pending_cancellations(limit: int = 20) -> int:
                         if ex.executor_instance_id else None)
                 if inst is None or inst.status != "active" or \
                         int(inst.epoch) != int(ex.executor_instance_epoch or -1):
-                    # epoch 不符不投递:直接按换代收口(interrupted)
+                    # epoch 不符不投递:直接按换代收口(interrupted);
+                    # 实例行缺失时按执行自己登记的实例行收口
                     await closeout_stale_instance_executions(
-                        db_module.SessionLocal, inst.id
-                        if inst is not None else -1)
+                        db_module.SessionLocal,
+                        inst.id if inst is not None
+                        else (ex.executor_instance_id or -1))
                     continue
                 ok = False
                 try:

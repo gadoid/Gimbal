@@ -2269,8 +2269,13 @@ async def scheduler_tick() -> dict:
     from . import integration_dispatch as _idp
     reaped = await channels.reap_idle()
     stuck = 0
+    reconciled = 0
     async with db_module.SessionLocal() as db:
         stuck = await _idp.sweep_wall_clock(db)
+        # 订阅状态对账(主项 10):写面误置 idle 而名下仍有非终态执行的,
+        # 按执行侧纠正回 running 并记审计(执行照常续接)
+        reconciled = await _idp.reconcile_subscription_states(db)
+        await db.commit()
     claimed: list[tuple[int, int]] = []
     engine = db_module.engine
     if engine.dialect.name == "postgresql":
@@ -2279,7 +2284,8 @@ async def scheduler_tick() -> dict:
                 text("SELECT pg_try_advisory_lock(:k)"), {"k": _SCHED_LOCK_KEY})
             ).scalar()
             if not got:
-                return {"claimed": [], "reaped": reaped, "stuck": stuck}
+                return {"claimed": [], "reaped": reaped,
+                        "stuck": stuck, "reconciled": reconciled}
             try:
                 async with db_module.SessionLocal() as db:
                     claimed = await _claim_due(db)
@@ -2290,7 +2296,8 @@ async def scheduler_tick() -> dict:
     else:
         async with db_module.SessionLocal() as db:
             claimed = await _claim_due(db)
-    return {"claimed": claimed, "reaped": reaped, "stuck": stuck}
+    return {"claimed": claimed, "reaped": reaped,
+            "stuck": stuck, "reconciled": reconciled}
 
 
 async def rebind_token_templates(
