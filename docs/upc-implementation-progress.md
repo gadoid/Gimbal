@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 6 · M5 切片 15 第一段:准入核查 + 停机原地升级演练完成** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);**真实切换(清空性破坏操作)待用户明确 go**;前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
+> 最后更新:2026-11-29(**阶段 6 · M5 切片 15 第一段:准入核查 + 停机原地升级演练完成** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数 (§3.49);⑧**E2E 承接段:自举编排器契约追赶完成,黄金链路 8/8 全绿(真实引擎端到端)= 场景执行腿 ✅;重新订阅 ✅、签发令牌 ✅;顺带修复真平台缺陷 integration-sweep 双重 import 错(该后台任务自 3B 注册以来从未成功运行)⑨Integration 调度腿:订阅/触发/派发闸全通、执行行进入 running 但派发管线长时间不收口 —— 3B 派发链专项排查登记(§3.50);真实切换待该腿收口,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);**真实切换(清空性破坏操作)待用户明确 go**;前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -3444,3 +3444,64 @@ worktree @ `76720c5a` 对比);`git diff --check` 干净;**开发库全程零
 含明文凭据)⑤ 断言(同脚本对 dev)⑥ 起服冒烟 + E2E(自举承接后)。
 切换为清空性破坏操作(执行族/订阅投递/令牌清零 + 案卷目录删除),
 **回退 = dump 重放**(runbook §5)。M7 = 纯清理。
+
+---
+
+## 3.50 切片 15 第三段:E2E 承接 —— 自举编排器契约追赶 + 场景执行腿全绿(2026-11-30)
+
+**承接 §3.49 登记的编排器契约追赶**(`src/gimbal-bootstrap`,六处契约面
+逐一落到平台现行形态;黄金链路 `--cases cases/golden_path.yaml --no-pause`
+**8/8 全绿** —— 建场景 → 运行 → 队列 → 引擎真实执行(HTTP 步 + 断言)→
+结果读回,**场景执行腿端到端打通**):
+
+1. **凭证面**:url/alias 形态 → system/envId 坐标账户(`POST /api/auths`)
+   + service_identities 条目按 ref 引用(`PUT /api/services/{svc}/instances`
+   一并补 platform-service 实例登录口与 `sb` 条目;条目已存在
+   service_instance_identity_taken 时去 identity 重试只补登录口;409 按
+   username+system 找回 PATCH 口令)。
+2. **场景纯引用容器**(REGISTRY_ONLY_SERVICES enforce):内嵌
+   config.services 地址退役,地址走部署表(platform-service@env1 已在表)。
+3. **接口锚点**:call.view_hints 已删(M3)→ `step.endpoint` 顶层锚点。
+4. **版本声明闸**:meta.plate 须给锚定系统修订 → 编排器钉
+   `{"platform": "1.0#1"}`(artifacts 平台线 1.0 修订 1;**working 行只许
+   预览执行,Integration 触发闸拒绝** —— 闸工作如设计,见下)。
+5. **路径模板参数**:step 级 pathParams 被 plate Scenario 拒
+   extra_forbidden;存储形态 = **call.path_params**(Release 6.2:call 只存
+   service/user/path_params,path/method 由 endpoint 契约补全)。
+6. **回读断言**:call.protocol 已不入库 → 改验 `steps[0].endpoint` 锚点;
+   `--cases` 支持单文件直跑。
+
+**运行时栈**:演练后端(:8000,DATABASE_URL→gimbal_m5_rehearsal,DATA_DIR→
+隔离目录)+ plate(:8890)按 `restart-services.ps1` 同款双起;部署表
+platform-probe/platform-service 正指 :8000。429 登录限速为注册/登录面
+速率窗口(等窗即过),非缺陷。
+
+**真平台缺陷修复(演练暴露)**:`integration-sweep` 后台任务双重 import
+错(`from ..core` 越出 app 包 + execution_queue 实在 app.services)——
+该任务自 3B 注册以来**每 tick 必崩、从未成功运行**,任务租约的过期回队
+恢复机制实际失效;全量测试未覆盖(仅活进程路径)。修复后活进程
+0 tick-fail。`app/main.py` 为 changed 文件:Ruff 6 项存量违例与基线持平
+(≤ 基线 ✅)。
+
+**Integration 调度腿(三绿一黄中的黄)**:重新订阅 ✅(摘要→指纹→确认
+三段协议走通;连败自动暂停 §20.3 行为如设计,恢复接口 ✅);调度循环
+每分钟触发 ✅;钉定修订后**过派发闸**、执行行创建并进入 running ✅ ——
+但**派发管线长时间不收口**:dispatch_state 停 pending、无 runId、无行
+无事件,kernel 报 counter drift(total=1 passed+failed=0)后执行终态
+failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项排查**:
+3B 派发链(integration_runner scheduler_tick → 队列认领 → 引擎装载)
+的静默失败点。
+
+**签发令牌腿 ✅**:`POST /api/access-tokens` 201,密文一次性返回。
+
+**出口证据。** 全量 `TEST_DATABASE_URL=15432/gimbal_test` xdist
+2575 passed + 1 failed(test_p35_rollout_fixes 恢复序测试,单文件复跑
+8/8 绿,与前两轮全量 2576/3/0 同总数 —— 判定 xdist 抖动,登记备查);
+契约快照不动;`gimbal-bootstrap` ruff 零违例;真实切换仍未执行,dev 库
+继续零写入。
+
+**停点状态。** E2E 四腿 = **三绿一黄**(场景执行 ✅ / 重新订阅 ✅ /
+签发令牌 ✅ / Integration 调度待 3B 派发链收口专项)。用户已定向
+「先补 E2E 再切」:下一动作 = ① 3B 派发链收口专项(黄腿转绿)② 真实
+切换(runbook §4:pg_dump 终备 → 0067 → reconcile --apply → head →
+清 dev 案卷 → 断言 → 起服冒烟 + E2E)。M7 = 纯清理。

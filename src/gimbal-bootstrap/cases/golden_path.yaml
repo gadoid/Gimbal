@@ -61,6 +61,8 @@ cases:
     steps:
       - method: GET
         path: /api/scenarios/${sb.scenario_id}
+        pathParams:
+          scenario_id: "${sb.scenario_id}"
         endpoint: platform.scenarios.get_by_scenario_id
         asserts:
           - {target: "$.call.response.status", operator: eq, expected: 200}
@@ -73,7 +75,9 @@ cases:
           # 下标必须走 bracket 记法：`.0` 求值器不认（报 Unexpected character
           # at position 27），只有 `[0]` 行。
           - {target: "$.call.response.body.steps[0].call.kind", operator: eq, expected: call}
-          - {target: "$.call.response.body.steps[0].call.protocol", operator: eq, expected: http}
+          # Release 6.2 存储形态:call 只存 service/user/path_params,协议
+          # 由 endpoint 契约隐含 —— 回读锚点改验 step.endpoint
+          - {target: "$.call.response.body.steps[0].endpoint", operator: eq, expected: platform.scenarios.get_by_scenario_id}
 
   - id: T5
     name: 建数据集
@@ -81,6 +85,8 @@ cases:
     steps:
       - method: POST
         path: /api/scenarios/${sb.scenario_id}/data-sets
+        pathParams:
+          scenario_id: "${sb.scenario_id}"
         endpoint: platform.scenarios.post_by_scenario_id_data_sets
         body:
           name: sb-dataset
@@ -96,6 +102,8 @@ cases:
     steps:
       - method: POST
         path: /api/scenarios/${sb.scenario_id}/run-schemes
+        pathParams:
+          scenario_id: "${sb.scenario_id}"
         endpoint: platform.scenarios.post_by_scenario_id_run_schemes
         body:
           name: sb-scheme

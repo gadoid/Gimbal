@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 SERVICE = "platform-service"
-SERVICE_URL = "http://127.0.0.1:8000"
 FIXED_CREATE_TIME = "2026-09-28T00:00:00Z"
 
 SCENARIO_ID_RE = re.compile(r"^sc-[a-z0-9-]+$")
@@ -216,29 +215,36 @@ def build_definition(
 
         eid = _resolve_endpoint(step, f"case {case['id']}")
 
-        steps.append({
+        call_out = {
+            "kind": "call",
+            "protocol": "http",
+            "service": SERVICE,
+            "method": step["method"],
+            "path": _render(step["path"], subs),
+            "headers": headers,
+        }
+        # plate 路径模板 {key} 占位值 —— 存储形态在 call.path_params
+        # (Release 6.2:call 只存 service/user/path_params;step 级
+        # pathParams 会被 plate Scenario 拒 extra_forbidden)
+        if step.get("pathParams"):
+            call_out["path_params"] = _render(step["pathParams"], subs)
+        step_out = {
             "kind": "step",
+            # 接口身份锚点 = step.endpoint（M3 起 view_hints 双读已删，
+            # 引擎 http-call 协议也不再收 view_hints 字段）
+            "endpoint": eid,
             # call 是唯一调用形态（v2.1 批次 F 退役了 step.api）。
             # plate 的 Step._reject_api_form 在 validate 期显式拒 api 形态，
             # 存量文件的迁移见 scripts/migrate_legacy_case.py；这里是生成器，
             # 直接按新形态产出，不走迁移。
-            "call": {
-                "kind": "call",
-                "protocol": "http",
-                "service": SERVICE,
-                "method": step["method"],
-                "path": _render(step["path"], subs),
-                "headers": headers,
-                # 接口身份：编辑器据此拉 plate 的 /full 拿字段面。缺了它，
-                # body 就是裸 JSON 文本框（见模块 docstring）。
-                "view_hints": {"endpoint_id": eid},
-            },
+            "call": call_out,
             "request": {
                 "kind": "request",
                 "body": _render(step.get("body", {}), subs),
             },
             "strategy": strategy,
-        })
+        }
+        steps.append(step_out)
 
     return {
         "kind": "scenario",
@@ -251,14 +257,19 @@ def build_definition(
             "author": sb_username,
             "owner": sb_username,
             "tags": case.get("tags", ["smoke"]),
+            # 版本声明闸:锚定系统须给 <line>#<n> 或 working
+            # 钉定修订:working 行只许预览执行,Integration 触发闸拒绝
+            # (集成派发要求 <line>#<n>;artifacts 平台线 1.0 修订 1)
+            "plate": {"platform": "1.0#1"},
             "version": "1.0.0",
             "createTime": FIXED_CREATE_TIME,
             "expire": False,
             "requirementRef": [],
             "system": ["platform"],
         },
+        # 服务地址不再内嵌(REGISTRY_ONLY_SERVICES enforce:场景只存
+        # 服务引用,地址在「服务注册」部署表按环境解析)
         "config": {
-            "services": {SERVICE: SERVICE_URL},
             "users": {},
             "timePolicy": {"kind": "record"},
             "vars": {},

@@ -216,8 +216,8 @@ def register_background_tasks() -> None:
     # 任务的任务体尚未按 attempt 围栏,扩围前置见计划);回队/失败 UPDATE
     # 带 status 与 heartbeat_at 条件,已续租或已完成的任务不被改回队列。
     async def _integration_sweep_once() -> None:
-        from ..core import db as db_module
-        from . import execution_queue as _eq
+        from .core import db as db_module
+        from .services import execution_queue as _eq
         async with db_module.SessionLocal() as session:
             n = await _eq.sweep_stale(session, kinds=("integration",))
             await session.commit()

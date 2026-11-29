@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from gimbal_bootstrap.case_builder import build_definition
+from gimbal_bootstrap.case_builder import SERVICE, build_definition
 from gimbal_bootstrap.platform_client import Platform, PlatformError
 
 BASE_URL = "http://127.0.0.1:8000"
@@ -64,50 +64,60 @@ CREDENTIAL_ALIAS = "sb"
 CREDENTIAL_URL = f"{BASE_URL}/api/auth/login"
 
 
+def _default_env_id(client: Platform) -> int:
+    _, envs = client.get("/api/environments")
+    for env in envs or []:
+        if env.get("is_default") or env.get("isDefault"):
+            return int(env["id"])
+    raise SystemExit("平台无默认环境，无法定位实例坐标")
+
+
 def _ensure_credential(client: Platform, username: str, password: str) -> str | None:
-    """在平台凭证池里备一条自举账号的凭证，返回它的 id（供跑完退役）。
+    """在平台凭证池里备一条自举账号的凭证，返回账户 id（供跑完退役）。
 
-    场景步骤头写的是 `${auth.sb.token}`（平台 auth_ref_scan 按 alias 扫描），
-    调度时从池里解析出这条凭证、塞进 config.users.sb，引擎再拿 auth.url
-    现登一次换 token。池里没有这条，alias 解析不出来，gimbal 直接
-    gimbal_rejected。
+    平台现行契约（身份注册表 enforce 后）：
+      * 账户（auth_accounts）= system/envId 坐标 + 口令密文；登录口不在
+        账户上，在服务实例（system_env_instances.login_url）上；
+      * 调用条目（service_identities）alias 全局唯一 → (base_service, env)，
+        ref_mode=default 时调度按属主在该 system 的默认账户解析。
 
+    所以备凭证 = ① 实例 PUT 补 platform-service 的登录口 + `sb` 条目
+    （幂等：条目已存在 service_instance_identity_taken 时去掉 identity
+    重试，只补登录口）② POST /api/auths 建账户（409 = 已有，按
+    username+system 找回 PATCH 口令）。场景步骤头的 `${auth.sb.token}`
+    由调度按 alias→条目→默认账户解析，引擎拿实例登录口现登换 token。
     池里存的是**口令**不是 token —— token 有有效期，存进去很快就废。
-
-    幂等：`AuthCredential` 对 (owner_id, alias) 有唯一约束，两个终端同时跑
-    会抢着建同一条 alias，第二个吃 409。那不是错误，是「别人先建好了」，
-    回头读出来改掉就行。
     """
-    _, listing = client.get("/api/auths")
-    body = {
-        "url": CREDENTIAL_URL,
-        "username": username,
-        "password": password,
-        "token_type": "Bearer",
-    }
-
-    def _patch_existing(items) -> str | None:
-        for item in (items or {}).get("items") or []:
-            if item.get("alias") == CREDENTIAL_ALIAS:
-                client.request("PATCH", f"/api/auths/{item['id']}", body)
-                return item.get("id")
-        return None
-
-    patched = _patch_existing(listing)
-    if patched:
-        return patched
+    env_id = _default_env_id(client)
+    inst_body = {"envId": env_id, "loginUrl": CREDENTIAL_URL}
     try:
-        _, created = client.post("/api/auths", {"alias": CREDENTIAL_ALIAS, **body})
+        client.put(
+            f"/api/services/{SERVICE}/instances",
+            {**inst_body, "identity": {"aliasName": CREDENTIAL_ALIAS,
+                                       "refMode": "default"}})
+    except PlatformError as exc:
+        if "service_instance_identity_taken" not in str(exc):
+            raise
+        client.put(f"/api/services/{SERVICE}/instances", inst_body)
+
+    body = {"system": SERVICE, "envId": env_id, "username": username,
+            "password": password, "tokenType": "Bearer"}
+    try:
+        _, created = client.post("/api/auths", body)
         return (created or {}).get("id")
     except PlatformError as exc:
         if exc.status != 409:
             raise
         # 有人抢先建了。重新读一遍按 id 改，不跟对方抢。
         _, listing = client.get("/api/auths")
-        patched = _patch_existing(listing)
-        if not patched:
-            raise
-        return patched
+        for item in (listing or {}).get("items") or []:
+            if (item.get("username") == username
+                    and item.get("system") == SERVICE):
+                client.request("PATCH", f"/api/auths/{item['id']}",
+                               {"password": password,
+                                "tokenType": "Bearer"})
+                return item.get("id")
+        raise
 
 
 def _retire_credential(client: Platform, credential_id: str | None) -> None:
@@ -421,9 +431,13 @@ def main() -> int:
     new_username = "sb_" + uuid.uuid4().hex[:8]
     new_password = "Sb" + uuid.uuid4().hex[:12] + "9"
     try:
-        cases: list[dict] = []
-        for path in sorted(Path(args.cases).glob("*.yaml")):
-            cases.extend(load_cases(path))
+        cases_root = Path(args.cases)
+        if cases_root.is_file():  # 单文件(如 golden_path.yaml)直跑
+            cases = list(load_cases(cases_root))
+        else:
+            cases = []
+            for path in sorted(cases_root.glob("*.yaml")):
+                cases.extend(load_cases(path))
         print(f"共 {len(cases)} 条用例\n")
 
         results = [
