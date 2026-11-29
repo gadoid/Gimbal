@@ -47,6 +47,7 @@ from app.models.permission import AuditLog
 from app.services import execution_queue as _eq
 from app.services import executor_registry, run_dispatcher
 from app.services import integration_dispatch as _idp
+from app.services import integration_runner as _ir
 
 from tests.integration_3b import seed_executor_instance
 from tests.test_upc_m3_dispatch_3b import (
@@ -767,6 +768,28 @@ class TestSlotReclaim:
         assert not slot_b.busy and slot_b.execution_id is None
         assert await channels.acquire_for_execution(303) in (
             slot_a, slot_b)
+
+    async def test_finalize_execution_releases_bound_slot(self, client,
+                                                          monkeypatch):
+        """收口归还钉(演练实证 305/309/310 收口即泄槽):执行终态(moved)
+        必须归还绑定槽位 —— 归还调用点此前缺失,GLOBAL_INFLIGHT_CAP=2 的
+        池两轮耗尽后,后续派发全部在 acquire_for_execution 永久挂起
+        (311/312 卡 running、308 永不收口的根因)。"""
+        from app.services.integration_runner import IntegrationChannels
+        _no_workers(monkeypatch)
+        fresh = IntegrationChannels(size=1)
+        monkeypatch.setattr(_ir, "channels", fresh)
+        _tpl_id, sub_id, _proj = await _seed_case(monkeypatch, name="slot1")
+        ex_id = await _claim_manual(sub_id)
+        slot = await fresh.acquire_for_execution(ex_id)
+        res = await _idp.finalize_execution(
+            db_module.SessionLocal, ex_id,
+            run_status="ok",
+            counts={"total": 1, "passed": 1, "failed": 0, "skipped": 0})
+        assert res == "moved"
+        assert not slot.busy and slot.execution_id is None
+        # 池回到可用:下一执行能取回同一槽
+        assert await fresh.acquire_for_execution(999999) is slot
 
 
 class TestHeartbeatFence:

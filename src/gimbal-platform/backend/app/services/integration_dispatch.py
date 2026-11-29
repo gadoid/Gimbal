@@ -1633,6 +1633,13 @@ async def finalize_execution(
         # 提交后取标量(detach 安全),时间线/通知在独立会话
         sub_id, tpl_id = ex.subscription_id, ex.template_id
     await _post_commit_effects(sub_id, tpl_id, summary)
+    # 槽位归还(3B 借还语义「收口后才归还」—— 归还调用点此前缺失:
+    # 每次成功收口泄漏一槽,GLOBAL_INFLIGHT_CAP=2 的池两轮耗尽后,后续
+    # 全部派发在 acquire_for_execution 的条件等待里永久挂起;演练实证
+    # 305/309/310 收口即泄槽,311/312 卡 running 的根因)。幂等:无绑定
+    # 该执行的槽即零操作;仅 "moved" 路径归还 —— 借回同槽的新 attempt
+    # 可能正在用,旧 attempt 的 already/lost_attempt 不许误放。
+    _ir.channels.release_for_execution(execution_id)
     await _trip("finalize_committed")
     return "moved"
 
