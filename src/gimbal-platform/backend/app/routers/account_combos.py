@@ -337,3 +337,77 @@ async def delete_account_combo(
     await db.commit()
     await _audit(db, user, "account_combo.delete", combo,
            {"revision": combo.revision})
+
+
+# ── 诊断与探测上下文(切片 7 增项;只读,M4 切片 13 前置)─────────────
+
+class ProbeEntry(BaseModel):
+    service: str
+    alias: str
+
+
+class ProbeContextIn(BaseModel):
+    """探测上下文入参(草稿探测,不落库):``name`` 缺省跳过候选探测;
+    entries 至多 64(与组合条目上限同)。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    entries: list[ProbeEntry] = Field(default_factory=list, max_length=64)
+
+
+class ComboEntryDiagnosis(BaseModel):
+    service: str | None = None
+    alias: str | None = None
+    aliasRegistered: bool = False
+    baseMatch: bool = False
+    system: str | None = None
+    instanceCount: int = 0
+    myAccountsLoaded: bool = False
+    projectAccountsAvailable: bool = False
+    ok: bool = False
+
+
+class ProbeContextOut(BaseModel):
+    projectId: int
+    nameExists: bool = False
+    exactMatch: bool = False
+    matchingComboId: int | None = None
+    entries: list[ComboEntryDiagnosis] = Field(default_factory=list)
+
+
+@router.post("/probe-context", response_model=ProbeContextOut)
+async def probe_account_combo_context(
+    user: CurrentUser, db: DbSession,
+    project_id: Annotated[int, PathParam(ge=1)],
+    body: ProbeContextIn,
+) -> ProbeContextOut:
+    """探测上下文(只读;POST 携带草稿,无任何副作用):项目可见者
+    可探测 —— 同名候选(按 service 排序比较 {service, alias} 对,
+    完全一致才 ``exactMatch`` = 可复用,切片 13 重试语义)+ 草稿条目
+    逐条诊断。被引用组合不可探测出账号信息(聚合布尔,零明文)。"""
+    proj = await _load_project(db, user, project_id, write=False)
+    entries = [e.model_dump() for e in body.entries]
+    name_exists, combo_id = await combo_svc.find_reuse_candidate(
+        db, proj, body.name, entries)
+    diagnosis = await combo_svc.diagnose_entries(db, proj, entries, user.id)
+    return ProbeContextOut(
+        projectId=proj.id, nameExists=name_exists,
+        exactMatch=combo_id is not None, matchingComboId=combo_id,
+        entries=[ComboEntryDiagnosis.model_validate(d) for d in diagnosis])
+
+
+@router.get("/{combo_id}/diagnosis", response_model=ProbeContextOut)
+async def diagnose_account_combo(
+    user: CurrentUser, db: DbSession,
+    project_id: Annotated[int, PathParam(ge=1)],
+    combo_id: Annotated[int, PathParam(ge=1)],
+) -> ProbeContextOut:
+    """既有组合诊断(只读):条目注册事实 + 解析信号(查看者 = 本人
+    池;项目池仅 normal 项目)。组合不存在/不属于路径项目 404。"""
+    proj, combo = await _load_combo(db, user, project_id, combo_id)
+    payload = (combo.payload or {}).get("entries") or []
+    entries = [e for e in payload if isinstance(e, dict)]
+    diagnosis = await combo_svc.diagnose_entries(db, proj, entries, user.id)
+    return ProbeContextOut(
+        projectId=proj.id, nameExists=True, exactMatch=False,
+        matchingComboId=combo.id,
+        entries=[ComboEntryDiagnosis.model_validate(d) for d in diagnosis])

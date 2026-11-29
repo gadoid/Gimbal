@@ -69,9 +69,9 @@ table_b:
     read:      [o, mem, pr]      # S7.4:ref 随引用分享退役
     write:     [o, con, mnt]
   report_definition:
-    read:      [o, pr]
-    write:     [o, mnt]       # W9-2 语义换轴:私有区属主 ∨ 公共项目维护者
-    delete:    [o, mnt, pa]   # 维护者撤下 ∨ Admin+ 下架(同场景/suite)
+    read:      [o, mem, pr]   # 切片 7 勘误:对齐场景/套件(Normal 项目成员可读)
+    write:     [o, con, mnt]  # 切片 7 勘误:补 contributor(可写角色;W9-2 换轴保留)
+    delete:    [o, con, mnt, pa]  # 切片 7 勘误:补 contributor(维护者撤下 ∨ Admin+ 下架)
     transfer:  [mnt, pa]
   # S1.6 登记(S1.7 全面收编读写面);私有模板无维护者语义不适用
   integration_template:

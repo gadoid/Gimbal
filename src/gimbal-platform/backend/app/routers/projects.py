@@ -24,10 +24,10 @@
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,9 +62,18 @@ class ProjectCreateIn(BaseModel):
 class ProjectPatchIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=2000)
-    # S2.2 环境链第二位(§11:身份标签 > 项目默认 > 平台默认);显式传
-    # null = 清空(未传 = 不动)
-    defaultEnvironmentId: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_default_env(cls, data: Any) -> Any:
+        """切片 7(计划 §切片 7):``defaultEnvironmentId`` 随旧 PATCH
+        退役 —— 默认环境唯一写面 = ``PATCH /projects/{id}/settings``。
+        旧客户端再带该字段 422 指路,**不静默忽略**(留第二个写面)。"""
+        if isinstance(data, dict) and "defaultEnvironmentId" in data:
+            raise ValueError(
+                "defaultEnvironmentId 已退役:默认环境唯一写面 = "
+                "PATCH /projects/{id}/settings(切片 7 契约增量)")
+        return data
 
 
 class MemberIn(BaseModel):
@@ -676,6 +685,81 @@ async def patch_project(
                         "message": f"项目名已被使用:{body.name}"}) from e
     if body.description is not None:
         proj.description = body.description
+    await db.commit()
+    await db.refresh(proj)
+    await _audit(db, user, "project.patched", proj, {})
+    return ProjectOut(
+        id=proj.id, uid=str(proj.project_uid), name=proj.name,
+        kind=proj.kind, description=proj.description,
+        isDefault=proj.is_default, status=proj.status,
+        memberCount=await _member_count(db, project_id),
+        myRole=await _my_role(db, user, project_id),
+        defaultEnvironmentId=proj.default_environment_id)
+
+
+# ── 项目设置(切片 7 契约增量;冻结设计 §9 之外)──────────────────────
+class ProjectSettingsOut(BaseModel):
+    """§9 ProjectConfigurationSummary 的可写面(默认环境唯一写面)。
+    名称/描述等元数据仍走 ``PATCH /projects/{id}``(切片 7 裁定)。"""
+
+    projectId: int
+    defaultEnvironmentId: int | None = None
+    defaultEnvironmentName: str | None = None
+
+
+async def _settings_out(db: AsyncSession, proj: Project) -> ProjectSettingsOut:
+    return ProjectSettingsOut(
+        projectId=proj.id,
+        defaultEnvironmentId=proj.default_environment_id,
+        defaultEnvironmentName=await _env_name(
+            db, proj.default_environment_id))
+
+
+class ProjectSettingsPatchIn(BaseModel):
+    """默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。
+    写门 = 项目管理面 + ``project_default_environment`` 能力(§7:Public
+    关闭,显式 403 ``capability_forbidden``,不给治理旁路)。"""
+
+    defaultEnvironmentId: int | None = Field(default=None, ge=1)
+
+
+async def _require_settings_capability(proj: Project) -> None:
+    """§7 能力门(模块面,GET/PATCH 同闸):``project_default_environment``
+    关闭的容器(Public)整个 settings 模块 403 —— M4 以该码判定「模块
+    能力未开」(计划切片 10),与项目失效(404)分开。"""
+    from ..policies import capability_enabled
+
+    if capability_enabled(proj.kind, "project_default_environment") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "capability_forbidden",
+                    "message": "公共项目未开放默认环境能力(§7 能力矩阵; "
+                               "settings 模块关闭)"})
+
+
+@router.get("/{project_id}/settings", response_model=ProjectSettingsOut)
+async def get_project_settings(
+    user: CurrentUser, db: DbSession, project_id: int,
+) -> ProjectSettingsOut:
+    """聚合设置读面(切片 7 新增契约):默认环境唯一权威。项目不可见
+    404 ``not_found``;能力门(Public)403 ``capability_forbidden``。"""
+    proj, _ = await _load_visible_project(db, user, project_id)
+    await _require_settings_capability(proj)
+    return await _settings_out(db, proj)
+
+
+@router.patch("/{project_id}/settings", response_model=ProjectSettingsOut)
+async def patch_project_settings(
+    user: CurrentUser, db: DbSession, project_id: int,
+    body: ProjectSettingsPatchIn,
+) -> ProjectSettingsOut:
+    """默认环境唯一写面(切片 7):管理面门(与改名同面,归档/deleting
+    封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。"""
+    proj, _ = await _load_visible_project(db, user, project_id)
+    await _require_manage(db, user, proj)
+    await _require_manage_locked(db, user, proj)      # R3-7 写点重验
+    _require_active(proj)                             # R3-6 归档闸
+    await _require_settings_capability(proj)
     if "defaultEnvironmentId" in body.model_fields_set:
         env_id = body.defaultEnvironmentId
         if env_id is not None:
@@ -688,16 +772,10 @@ async def patch_project(
         proj.default_environment_id = env_id
     await db.commit()
     await db.refresh(proj)
-    await _audit(db, user, "project.patched", proj,
+    await _audit(db, user, "project.settings_patched", proj,
                  {"defaultEnvironmentId": proj.default_environment_id}
                  if "defaultEnvironmentId" in body.model_fields_set else {})
-    return ProjectOut(
-        id=proj.id, uid=str(proj.project_uid), name=proj.name,
-        kind=proj.kind, description=proj.description,
-        isDefault=proj.is_default, status=proj.status,
-        memberCount=await _member_count(db, project_id),
-        myRole=await _my_role(db, user, project_id),
-        defaultEnvironmentId=proj.default_environment_id)
+    return await _settings_out(db, proj)
 
 
 # ── 生命周期(§13.1 状态机;M1 落列,流程随本里程碑交付)─────────────

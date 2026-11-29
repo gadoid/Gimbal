@@ -131,12 +131,15 @@ TABLE_B: dict[str, dict[str, frozenset[str]]] = {
         "read":      frozenset({"owner", "member", "public_reader"}),
         "write":     frozenset({"owner", "contributor", "maintainer"}),
     },
-    # W9-2 语义换轴:编辑 = 私有区属主 ∨ 公共项目维护者;下架(delete)
-    # = 维护者 ∨ Admin+(public_admin)
+    # W9-2 语义换轴 + UPC 切片 7 勘误(计划 §切片 7;M2 修订):谓词
+    # 对齐场景/套件 —— Normal 项目成员可读(read 补 member)、可写角色
+    # 可写(write/delete 补 contributor);下架(delete)的 Admin+ 面
+    # (public_admin)不变
     "report_definition": {
-        "read":      frozenset({"owner", "public_reader"}),
-        "write":     frozenset({"owner", "maintainer"}),
-        "delete":    frozenset({"owner", "maintainer", "public_admin"}),
+        "read":      frozenset({"owner", "member", "public_reader"}),
+        "write":     frozenset({"owner", "contributor", "maintainer"}),
+        "delete":    frozenset({"owner", "contributor", "maintainer",
+                                "public_admin"}),
         "transfer":  frozenset({"maintainer", "public_admin"}),
     },
     # S1.6 起登记(S1.7 全面收编读写面):转移维护者 = mnt ∨ pa,

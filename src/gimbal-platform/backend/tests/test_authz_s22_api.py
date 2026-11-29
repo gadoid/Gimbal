@@ -102,14 +102,23 @@ async def test_project_default_environment(client):
     pid = r.json()["id"]
     assert r.json()["defaultEnvironmentId"] is None
 
-    # 项目管理员可设;不存在的环境 422
+    # 切片 7:默认环境唯一写面 = PATCH /projects/{id}/settings;旧 PATCH
+    # 带 defaultEnvironmentId 一律 422(不静默忽略)
     r = await client.patch(f"/api/projects/{pid}", headers=member,
                            json={"defaultEnvironmentId": 99999})
     assert r.status_code == 422, r.text
-    r = await client.patch(f"/api/projects/{pid}", headers=member,
+    # 项目管理员可设;不存在的环境 422
+    r = await client.patch(f"/api/projects/{pid}/settings", headers=member,
+                           json={"defaultEnvironmentId": 99999})
+    assert r.status_code == 422, r.text
+    r = await client.patch(f"/api/projects/{pid}/settings", headers=member,
                            json={"defaultEnvironmentId": env})
+    assert r.status_code == 200, r.text
+    assert r.json()["defaultEnvironmentId"] == env
+    # GET 聚合读面(环境名投影)
+    r = await client.get(f"/api/projects/{pid}/settings", headers=member)
     assert r.status_code == 200 and r.json()["defaultEnvironmentId"] == env
-    # 只改名不动默认环境(未传 = 不动)
+    # 只改名不动默认环境(未传 = 不动;元数据面仍走 PATCH /projects)
     r = await client.patch(f"/api/projects/{pid}", headers=member,
                            json={"description": "x"})
     assert r.json()["defaultEnvironmentId"] == env
@@ -117,8 +126,9 @@ async def test_project_default_environment(client):
         assert await resolve_execution_tag(s, project_id=pid) == \
             EnvChoice(env, "project")
     # 显式 null = 清空
-    r = await client.patch(f"/api/projects/{pid}", headers=member,
+    r = await client.patch(f"/api/projects/{pid}/settings", headers=member,
                            json={"defaultEnvironmentId": None})
+    assert r.status_code == 200
     assert r.json()["defaultEnvironmentId"] is None
 
 

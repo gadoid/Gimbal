@@ -464,6 +464,18 @@ export interface ComboEntry {
   service: unknown
 }
 
+export interface ComboEntryDiagnosis {
+  alias?: unknown | null
+  aliasRegistered?: boolean
+  baseMatch?: boolean
+  instanceCount?: number
+  myAccountsLoaded?: boolean
+  ok?: boolean
+  projectAccountsAvailable?: boolean
+  service?: unknown | null
+  system?: unknown | null
+}
+
 // composition 的成员行:顺序即列表顺序(聚合发起序/串联链路序/
 // 扇出源在首位);role 见 suite_members.role。
 export interface CompositionMemberIn {
@@ -1251,6 +1263,26 @@ export interface PreviewPlateResponse {
   ok: boolean
 }
 
+// 探测上下文入参(草稿探测,不落库):``name`` 缺省跳过候选探测;
+// entries 至多 64(与组合条目上限同)。
+export interface ProbeContextIn {
+  entries?: Array<ProbeEntry>
+  name?: unknown | null
+}
+
+export interface ProbeContextOut {
+  entries?: Array<ComboEntryDiagnosis>
+  exactMatch?: boolean
+  matchingComboId?: number | null
+  nameExists?: boolean
+  projectId: number
+}
+
+export interface ProbeEntry {
+  alias: unknown
+  service: unknown
+}
+
 // §9 ProjectConfigurationSummary:非秘密配置摘要(不返回秘密)。
 export interface ProjectConfigurationSummary {
   defaultEnvironmentId?: number | null
@@ -1307,9 +1339,49 @@ export interface ProjectOut {
 }
 
 export interface ProjectPatchIn {
-  defaultEnvironmentId?: number | null
   description?: unknown | null
   name?: unknown | null
+}
+
+// 项目作用域创建:定义接受内嵌 definition 或顶层展开(与全局面
+// 同形);``public`` 旗标拒绝(422,不静默忽略)。
+export interface ProjectReportCreateIn {
+  definition?: Record<string, unknown> | null
+  description?: unknown
+  name: unknown
+  presentation?: Record<string, unknown> | null
+  projection?: Record<string, unknown> | null
+  selection?: Record<string, unknown> | null
+}
+
+// 项目作用域更新(PUT,合并式语义与全局面一致)。
+export interface ProjectReportPutIn {
+  definition?: Record<string, unknown> | null
+  description?: unknown | null
+  name?: unknown | null
+}
+
+// D5 复制入参:目标由 ``targetProjectId`` 显式指定(缺省不落默认
+// 私有空间 —— 与全局复制到我不同语义);``name`` 缺省保留 ``(副本)``
+// 后缀行为。
+export interface ProjectScenarioCopyIn {
+  name?: unknown | null
+  targetProjectId?: number | null
+}
+
+// §9 ProjectConfigurationSummary 的可写面(默认环境唯一写面)。
+// 名称/描述等元数据仍走 ``PATCH /projects/{id}``(切片 7 裁定)。
+export interface ProjectSettingsOut {
+  defaultEnvironmentId?: number | null
+  defaultEnvironmentName?: unknown | null
+  projectId: number
+}
+
+// 默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。
+// 写门 = 项目管理面 + ``project_default_environment`` 能力(§7:Public
+// 关闭,显式 403 ``capability_forbidden``,不给治理旁路)。
+export interface ProjectSettingsPatchIn {
+  defaultEnvironmentId?: number | null
 }
 
 export interface ProjectTokenCreateIn {

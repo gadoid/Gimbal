@@ -2379,6 +2379,75 @@
         "title": "ComboEntry",
         "type": "object"
       },
+      "ComboEntryDiagnosis": {
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "aliasRegistered": {
+            "default": false,
+            "title": "Aliasregistered",
+            "type": "boolean"
+          },
+          "baseMatch": {
+            "default": false,
+            "title": "Basematch",
+            "type": "boolean"
+          },
+          "instanceCount": {
+            "default": 0,
+            "title": "Instancecount",
+            "type": "integer"
+          },
+          "myAccountsLoaded": {
+            "default": false,
+            "title": "Myaccountsloaded",
+            "type": "boolean"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "projectAccountsAvailable": {
+            "default": false,
+            "title": "Projectaccountsavailable",
+            "type": "boolean"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          }
+        },
+        "title": "ComboEntryDiagnosis",
+        "type": "object"
+      },
       "CompositionMemberIn": {
         "description": "composition 的成员行:顺序即列表顺序(聚合发起序/串联链路序/\n扇出源在首位);role 见 suite_members.role。",
         "properties": {
@@ -6218,6 +6287,93 @@
         "title": "PreviewPlateResponse",
         "type": "object"
       },
+      "ProbeContextIn": {
+        "description": "探测上下文入参(草稿探测,不落库):``name`` 缺省跳过候选探测;\nentries 至多 64(与组合条目上限同)。",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ProbeEntry"
+            },
+            "maxItems": 64,
+            "title": "Entries",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ProbeContextIn",
+        "type": "object"
+      },
+      "ProbeContextOut": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ComboEntryDiagnosis"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "exactMatch": {
+            "default": false,
+            "title": "Exactmatch",
+            "type": "boolean"
+          },
+          "matchingComboId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matchingcomboid"
+          },
+          "nameExists": {
+            "default": false,
+            "title": "Nameexists",
+            "type": "boolean"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "title": "ProbeContextOut",
+        "type": "object"
+      },
+      "ProbeEntry": {
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "alias"
+        ],
+        "title": "ProbeEntry",
+        "type": "object"
+      },
       "ProjectConfigurationSummary": {
         "description": "§9 ProjectConfigurationSummary:非秘密配置摘要(不返回秘密)。",
         "properties": {
@@ -6479,18 +6635,6 @@
       },
       "ProjectPatchIn": {
         "properties": {
-          "defaultEnvironmentId": {
-            "anyOf": [
-              {
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defaultenvironmentid"
-          },
           "description": {
             "anyOf": [
               {
@@ -6518,6 +6662,205 @@
           }
         },
         "title": "ProjectPatchIn",
+        "type": "object"
+      },
+      "ProjectReportCreateIn": {
+        "description": "项目作用域创建:定义接受内嵌 definition 或顶层展开(与全局面\n同形);``public`` 旗标拒绝(422,不静默忽略)。",
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
+          "projection": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ProjectReportCreateIn",
+        "type": "object"
+      },
+      "ProjectReportPutIn": {
+        "description": "项目作用域更新(PUT,合并式语义与全局面一致)。",
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ProjectReportPutIn",
+        "type": "object"
+      },
+      "ProjectScenarioCopyIn": {
+        "description": "D5 复制入参:目标由 ``targetProjectId`` 显式指定(缺省不落默认\n私有空间 —— 与全局复制到我不同语义);``name`` 缺省保留 ``(副本)``\n后缀行为。",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "targetProjectId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetprojectid"
+          }
+        },
+        "title": "ProjectScenarioCopyIn",
+        "type": "object"
+      },
+      "ProjectSettingsOut": {
+        "description": "§9 ProjectConfigurationSummary 的可写面(默认环境唯一写面)。\n名称/描述等元数据仍走 ``PATCH /projects/{id}``(切片 7 裁定)。",
+        "properties": {
+          "defaultEnvironmentId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultenvironmentid"
+          },
+          "defaultEnvironmentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultenvironmentname"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "title": "ProjectSettingsOut",
+        "type": "object"
+      },
+      "ProjectSettingsPatchIn": {
+        "description": "默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。\n写门 = 项目管理面 + ``project_default_environment`` 能力(§7:Public\n关闭,显式 403 ``capability_forbidden``,不给治理旁路)。",
+        "properties": {
+          "defaultEnvironmentId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultenvironmentid"
+          }
+        },
+        "title": "ProjectSettingsPatchIn",
         "type": "object"
       },
       "ProjectTokenCreateIn": {
@@ -18880,6 +19223,65 @@
         ]
       }
     },
+    "/api/projects/{project_id}/account-combos/probe-context": {
+      "post": {
+        "description": "探测上下文(只读;POST 携带草稿,无任何副作用):项目可见者\n可探测 —— 同名候选(按 service 排序比较 {service, alias} 对,\n完全一致才 ``exactMatch`` = 可复用,切片 13 重试语义)+ 草稿条目\n逐条诊断。被引用组合不可探测出账号信息(聚合布尔,零明文)。",
+        "operationId": "probe_account_combo_context_api_projects__project_id__account_combos_probe_context_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeContextIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeContextOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Probe Account Combo Context",
+        "tags": [
+          "account-combos"
+        ]
+      }
+    },
     "/api/projects/{project_id}/account-combos/{combo_id}": {
       "delete": {
         "operationId": "delete_account_combo_api_projects__project_id__account_combos__combo_id__delete",
@@ -19053,6 +19455,65 @@
         ]
       }
     },
+    "/api/projects/{project_id}/account-combos/{combo_id}/diagnosis": {
+      "get": {
+        "description": "既有组合诊断(只读):条目注册事实 + 解析信号(查看者 = 本人\n池;项目池仅 normal 项目)。组合不存在/不属于路径项目 404。",
+        "operationId": "diagnose_account_combo_api_projects__project_id__account_combos__combo_id__diagnosis_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "combo_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Combo Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeContextOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Diagnose Account Combo",
+        "tags": [
+          "account-combos"
+        ]
+      }
+    },
     "/api/projects/{project_id}/account-combos/{combo_id}/set-default": {
       "post": {
         "operationId": "set_default_account_combo_api_projects__project_id__account_combos__combo_id__set_default_post",
@@ -19215,6 +19676,429 @@
         "summary": "Restore Asset Bundle",
         "tags": [
           "asset-bundles"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/carry/bindings/{service}": {
+      "get": {
+        "operationId": "get_project_carry_bindings_api_projects__project_id__carry_bindings__service__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceBindingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Carry Bindings",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "put": {
+        "operationId": "put_project_carry_bindings_api_projects__project_id__carry_bindings__service__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryMapIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceBindingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Put Project Carry Bindings",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/carry/bindings/{service}/fields": {
+      "get": {
+        "description": "该服务 carry 面并集(配置页编辑数据源):门 = 本项目 carry 写\n面(编辑者才需要面;公共层 = Admin+)—— 与全局面(MemberUser)\n不同:私有/普通项目的项目层编辑者按项目角色放行。被替代:\n``GET /carry/bindings/{service}/fields``(MemberUser 面,切片 12\n退役)。",
+        "operationId": "get_project_carry_fields_api_projects__project_id__carry_bindings__service__fields_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Carry Fields Api Projects  Project Id  Carry Bindings  Service  Fields Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Carry Fields",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/carry/bindings/{system}/instances/{env_id}": {
+      "get": {
+        "description": "实例档读面(坐标 = 系统 × 环境;层序 条目 > 实例 > 服务 > 层默认)。\n被替代:``GET /carry/bindings/{system}/instances/{envId}?scope=...``\n(切片 12 退役)。",
+        "operationId": "get_project_carry_instance_bindings_api_projects__project_id__carry_bindings__system__instances__env_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system",
+            "required": true,
+            "schema": {
+              "title": "System",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "env_id",
+            "required": true,
+            "schema": {
+              "title": "Env Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceBindingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Carry Instance Bindings",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "put": {
+        "description": "实例档整表替换(§8.9;权限门与裸键写面同口径,路径钉死)。\n被替代:``PUT /carry/bindings/{system}/instances/{envId}?scope=...``\n(切片 12 退役)。",
+        "operationId": "put_project_carry_instance_bindings_api_projects__project_id__carry_bindings__system__instances__env_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system",
+            "required": true,
+            "schema": {
+              "title": "System",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "env_id",
+            "required": true,
+            "schema": {
+              "title": "Env Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryMapIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceBindingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Put Project Carry Instance Bindings",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/carry/defaults": {
+      "get": {
+        "description": "项目层默认值读面(公共项目路径 = 公共层)。被替代:\n``GET /carry/defaults?scope=project&projectId=`` 与 ``?scope=global``\n(切片 12 退役;公共层 = 公共项目路径)。",
+        "operationId": "get_project_carry_defaults_api_projects__project_id__carry_defaults_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Carry Defaults",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "put": {
+        "description": "项目层默认值整表替换(写门与全局 ``?scope=`` 同源;路径钉死)。\n被替代:``PUT /carry/defaults?scope=...``(切片 12 退役)。",
+        "operationId": "put_project_carry_defaults_api_projects__project_id__carry_defaults_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Put Project Carry Defaults",
+        "tags": [
+          "project-scoped"
         ]
       }
     },
@@ -19598,6 +20482,461 @@
         ]
       }
     },
+    "/api/projects/{project_id}/exec-configs": {
+      "get": {
+        "description": "项目内执行配置列表(默认在前,其余按名序)。被替代:\n``GET /exec-configs?projectId=``(切片 12 退役;个人面保留 ——\n跨项目聚合保留清单)。",
+        "operationId": "list_project_exec_configs_api_projects__project_id__exec_configs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExecConfigView"
+                  },
+                  "title": "Response List Project Exec Configs Api Projects  Project Id  Exec Configs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Exec Configs",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "post": {
+        "description": "项目内新建执行配置(薄路由):scope 被路径钉死为 project;\n引用校验/默认位/唯一约束与全局 POST 同一实现。请求体越权\n(``scope:\"user\"`` 或他项目 ``projectId``)→ 422。被替代:\n``POST /exec-configs``(scope=project,切片 12 退役)。",
+        "operationId": "create_project_exec_config_api_projects__project_id__exec_configs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecConfigCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecConfigView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/exec-configs/{config_id}": {
+      "delete": {
+        "operationId": "delete_project_exec_config_api_projects__project_id__exec_configs__config_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "config_id",
+            "required": true,
+            "schema": {
+              "title": "Config Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Delete Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "get": {
+        "operationId": "get_project_exec_config_api_projects__project_id__exec_configs__config_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "config_id",
+            "required": true,
+            "schema": {
+              "title": "Config Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecConfigView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_project_exec_config_api_projects__project_id__exec_configs__config_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "config_id",
+            "required": true,
+            "schema": {
+              "title": "Config Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecConfigView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Patch Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/exec-configs/{config_id}/copy": {
+      "post": {
+        "operationId": "copy_project_exec_config_api_projects__project_id__exec_configs__config_id__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "config_id",
+            "required": true,
+            "schema": {
+              "title": "Config Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecConfigCopyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecConfigView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Copy Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/exec-configs/{config_id}/default": {
+      "post": {
+        "operationId": "set_default_project_exec_config_api_projects__project_id__exec_configs__config_id__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "config_id",
+            "required": true,
+            "schema": {
+              "title": "Config Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecConfigView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Set Default Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/exec-configs/{config_id}/drift": {
+      "get": {
+        "operationId": "drift_project_exec_config_api_projects__project_id__exec_configs__config_id__drift_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "config_id",
+            "required": true,
+            "schema": {
+              "title": "Config Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Drift Project Exec Config Api Projects  Project Id  Exec Configs  Config Id  Drift Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Drift Project Exec Config",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
     "/api/projects/{project_id}/instance-credential-matches": {
       "get": {
         "description": "服务实例 × 凭证匹配聚合(A 级批次):配置页「实例×凭证匹配」分区\n原由前端拼 5 路端点(instances/deployments/services/项目凭证/个人\n凭证),此处一次拉齐。行 = 环境下注册簿实例,按 (system, env) 拼\n部署地址与两池凭证 —— 与前端 MatchRow 形状对齐。\n\n门与项目凭证列表同口径:普通项目成员(Admin+ 非成员同 404);\n非管理员成员的 username 脱敏(_member_view 同款)。",
@@ -19653,6 +20992,173 @@
         "summary": "Instance Credential Matches",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/integration-tasks": {
+      "get": {
+        "description": "项目内集成模板列表(薄路由):可见性 = 项目可见(行级\n``_visible`` ≡ 项目可见性);形状与全局列表同一实现。被替代:\n``GET /integration/tasks?projectId=``(切片 12 退役)。",
+        "operationId": "list_project_integration_tasks_api_projects__project_id__integration_tasks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Project Integration Tasks Api Projects  Project Id  Integration Tasks Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Integration Tasks",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "post": {
+        "description": "项目内新建集成模板(薄路由):归属 = 路径项目;场景同区/方案\n就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面\n(visibility 须为 public);普通/私有路径 visibility 须非 public。\n请求体越权 → 422。被替代:``POST /integration/tasks``\n(body.projectId / visibility=public 翻转,切片 12 退役)。",
+        "operationId": "create_project_integration_task_api_projects__project_id__integration_tasks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Project Integration Task Api Projects  Project Id  Integration Tasks Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Project Integration Task",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/integration-tasks/{task_id}": {
+      "get": {
+        "description": "项目内模板详情:行须属于路径项目(否则 404);可见性/订阅摘要\n与全局详情同一实现。被替代:``GET /integration/tasks/{id}``\n(项目上下文由前端拼装,切片 12 收敛)。",
+        "operationId": "get_project_integration_task_api_projects__project_id__integration_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Integration Task Api Projects  Project Id  Integration Tasks  Task Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Integration Task",
+        "tags": [
+          "project-scoped"
         ]
       }
     },
@@ -20059,6 +21565,290 @@
         ]
       }
     },
+    "/api/projects/{project_id}/report-definitions": {
+      "get": {
+        "description": "项目内报告定义列表(读面 = 表 B read 勘误后谓词 ≡ 项目可见性;\n形状与全局面同源)。被替代:``GET /report-definitions`` 三区并集\n列表(跨项目聚合保留清单 —— 跨项目视图消费,切片 12 复裁)。",
+        "operationId": "list_project_report_definitions_api_projects__project_id__report_definitions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Project Report Definitions Api Projects  Project Id  Report Definitions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Report Definitions",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "post": {
+        "description": "项目内创建(归属 = 路径项目,创建时确定;三类项目同一路径,\n路径项目参与能力与写权校验)。被替代:``POST /report-definitions``\n(``public`` 标志翻转归属,切片 12 退役)。",
+        "operationId": "create_project_report_definition_api_projects__project_id__report_definitions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectReportCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Project Report Definition Api Projects  Project Id  Report Definitions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Project Report Definition",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/report-definitions/{definition_id}": {
+      "delete": {
+        "operationId": "delete_project_report_definition_api_projects__project_id__report_definitions__definition_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "definition_id",
+            "required": true,
+            "schema": {
+              "title": "Definition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Delete Project Report Definition",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "get": {
+        "description": "项目内详情(列表与详情同一项目成员可读策略 —— 切片 7 表 B\n勘误)。",
+        "operationId": "get_project_report_definition_api_projects__project_id__report_definitions__definition_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "definition_id",
+            "required": true,
+            "schema": {
+              "title": "Definition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Report Definition Api Projects  Project Id  Report Definitions  Definition Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Report Definition",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "put": {
+        "description": "项目内更新(定义属于路径项目 + 表 B write 勘误后谓词;可见但\n无操作权 403,不再以 404 掩盖)。被替代:``PUT /report-definitions/\n{id}`` 的项目外更新面保持至切片 12。",
+        "operationId": "put_project_report_definition_api_projects__project_id__report_definitions__definition_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "definition_id",
+            "required": true,
+            "schema": {
+              "title": "Definition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectReportPutIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Report Definition Api Projects  Project Id  Report Definitions  Definition Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Put Project Report Definition",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
     "/api/projects/{project_id}/restore": {
       "post": {
         "description": "恢复归档(§13.1:archived → active)。恢复是解冻,不受\n``project_not_active`` 闸(该闸管的是「归档中的写」)。\n\n门与归档同面:normal = 项目管理员;恢复后活跃 normal 须仍有有效\n管理员 —— API 面(调用者 = 在职 admin)恒满足;直写/竞态由库层\n延迟触发器 ``trg_project_admin_invariant``(④)在提交期兜底,\n冲突映射 409 ``project_admin_required``。private = 所有者;\npublic 不可归档故无恢复面。",
@@ -20107,6 +21897,315 @@
         ]
       }
     },
+    "/api/projects/{project_id}/scenarios": {
+      "get": {
+        "description": "项目内场景列表(薄路由):可见性 = 项目可见(行级谓词 ≡ 项目\n可见性,同集);排序服务端定死 ``updated_at DESC``;响应形状与全\n局列表同源(scenario_store 投影 + zone 派生)。被替代:\n``GET /scenarios?projectId=``(切片 12 退役)。",
+        "operationId": "list_project_scenarios_api_projects__project_id__scenarios_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "options",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fields"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ScenarioListOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ScenarioOptionsOut"
+                    }
+                  ],
+                  "title": "Response List Project Scenarios Api Projects  Project Id  Scenarios Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Scenarios",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "post": {
+        "description": "项目内新建场景(薄路由):目标 = 路径项目,归属由路径在创建时\n确定;三 kind 统一门与全局 ``POST /scenarios?projectId=`` 同一实现\n(``resolve_content_target``;Admin+ 不旁路)。被替代:全局 POST\n带查询参数(切片 12 退役)。",
+        "operationId": "create_project_scenario_api_projects__project_id__scenarios_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioDraft-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scenario"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Project Scenario",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/scenarios/{scenario_id}/copy": {
+      "post": {
+        "description": "项目作用域复制(D5,计划切片 0 裁定):路径项目必须是源对象\n归属(否则 404),目标 = ``targetProjectId``(缺省 422),过目标\n三 kind 创建门(能力 + 同区映射);重名软校验按目标项目域。\n被替代:``POST /scenarios/{id}/copy``(复制到我,切片 12 退役)。",
+        "operationId": "copy_project_scenario_api_projects__project_id__scenarios__scenario_id__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectScenarioCopyIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scenario"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Copy Project Scenario",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/scenarios/{scenario_id}/execute": {
+      "post": {
+        "description": "项目内执行场景(薄路由):目标 = 路径场景(须属于路径项目,\n否则 404);执行能力门(§7:公共项目关闭执行,403\n``capability_forbidden``);其余闸与派发 = ``POST /runs`` 同一实现\n(can_run_scenario / graph 单元授权 / 方案配方)。``steps`` 是无场\n景的临时调用链,不属于项目场景执行面 → 422。被替代:``POST /runs``\n(body.scenarioId;引擎面保留 —— 跨项目聚合保留清单)。",
+        "operationId": "execute_project_scenario_api_projects__project_id__scenarios__scenario_id__execute_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Execute Project Scenario",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
     "/api/projects/{project_id}/set-default": {
       "post": {
         "description": "切换默认私有空间(§4:每用户恰一个默认;唯一权威 =\n``uq_projects_private_default`` 部分唯一索引,AC-01)。\n\n原子换:旧默认先清标记、目标后置(索引即时校验,同事务两步换);\n目标须为本人 active 私有空间 —— 归档空间不可成为默认(新写入\n面会全被 ``project_not_active`` 冻结)。非 private(公共项目、\n普通项目)无默认语义 → 409。",
@@ -20150,6 +22249,110 @@
           }
         ],
         "summary": "Set Default Space",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/settings": {
+      "get": {
+        "description": "聚合设置读面(切片 7 新增契约):默认环境唯一权威。项目不可见\n404 ``not_found``;能力门(Public)403 ``capability_forbidden``。",
+        "operationId": "get_project_settings_api_projects__project_id__settings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Settings",
+        "tags": [
+          "projects"
+        ]
+      },
+      "patch": {
+        "description": "默认环境唯一写面(切片 7):管理面门(与改名同面,归档/deleting\n封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。",
+        "operationId": "patch_project_settings_api_projects__project_id__settings_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSettingsPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Patch Project Settings",
         "tags": [
           "projects"
         ]
@@ -20202,6 +22405,154 @@
         "summary": "Project Slot Status",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/suites": {
+      "get": {
+        "description": "项目内用例集列表(薄路由):scope 镜头被路径钉死为项目域;\n形状/搜索/最近运行与全局列表同一实现。被替代:\n``GET /suites?projectId=``(切片 12 退役)。",
+        "operationId": "list_project_suites_api_projects__project_id__suites_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuitePageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Suites",
+        "tags": [
+          "project-scoped"
+        ]
+      },
+      "post": {
+        "description": "项目内新建用例集(薄路由):归属 = 路径项目;容量/草稿/重名闸\n与全局 POST 同一实现。请求体 ``projectId`` 越权 → 422。被替代:\n``POST /suites``(body.projectId,切片 12 退役)。",
+        "operationId": "create_project_suite_api_projects__project_id__suites_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuiteCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Create Project Suite",
+        "tags": [
+          "project-scoped"
         ]
       }
     },

@@ -32,6 +32,7 @@ from .routers import (
     project_credentials,
     project_tokens,
     project_promotions,
+    project_scoped,
     projects,
     endpoint_catalog,
     executions,
@@ -293,6 +294,10 @@ def create_app() -> FastAPI:
     app.include_router(strategy_catalog.router, prefix="/api")
     app.include_router(constants.router, prefix="/api")
     app.include_router(projects.router, prefix="/api")
+    # 切片 7(D6):项目作用域 API —— 唯一正式契约的项目薄路由
+    # (scenarios/suites/exec-configs/carry/integration-tasks/
+    #  report-definitions;被替代全局面清单见台账 §3.41)
+    app.include_router(project_scoped.router, prefix="/api")
     # 提升流程(加入项目 / 加入申请)
     app.include_router(project_promotions.router, prefix="/api")
     # M2a S8:项目凭证(项目管理员维护,成员选用不见明文)

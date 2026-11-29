@@ -172,6 +172,9 @@ _ALLOWLIST: dict[str, int] = {
     # 先原子切换默认项 —— 与 project_space.get_default_private_project
     # 同语义的候选查询,非授权判定放宽)
     'services/project_disposal.py:Project.owner_id == proj.owner_id,': 1,
+    # 切片 7 组合诊断:本人池账户装载信号(§8.3 ref 解析;聚合布尔,
+    # 零明文零授权放宽 —— 查自己的账户行,非属主判定)
+    'services/account_combo.py:AuthAccount.owner_id == viewer_id,': 1,
 }
 
 

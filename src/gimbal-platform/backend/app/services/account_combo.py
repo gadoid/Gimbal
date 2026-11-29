@@ -270,6 +270,115 @@ async def delete_combo(db: AsyncSession, combo: AccountCombo) -> None:
     await db.flush()
 
 
+# ── 诊断与探测上下文(切片 7 增项;M4 切片 13 前置,只读)────────────
+
+async def diagnose_entries(
+    db: AsyncSession, project: Any, entries: list[dict],
+    viewer_id: int | None,
+) -> list[dict]:
+    """组合条目诊断(只读;探测上下文与既有组合详情共用):逐条目给
+    注册事实与解析信号 —— 别名已登记 ∧ 与服务键同基础服务(保存面
+    同源校验)、目标系统实例接入、本人/项目池账户装载(§8.3 ref 语义
+    同构,不给任何账号信息)。``ok`` = 结构可保存(registered ∧
+    baseMatch);运行信号为 Advisory,由前端提示「执行前需装载」。"""
+    out: list[dict] = []
+    if not entries:
+        return out
+    from ..models.auth_account import AuthAccount
+    from ..models.service import Service
+    from ..models.service_identity import ServiceIdentity
+    from ..models.system_env_instance import SystemEnvInstance
+
+    aliases = {e.get("alias") for e in entries
+               if isinstance(e.get("alias"), str)}
+    idents = {i.alias_name: i for i in (await db.execute(
+        select(ServiceIdentity).where(
+            ServiceIdentity.alias_name.in_(aliases or {"__none__"}))
+    )).scalars().all()} if aliases else {}
+    bases = {i.base_service for i in idents.values()}
+    system_of = dict((await db.execute(
+        select(Service.name, Service.system).where(
+            Service.name.in_(bases or {"__none__"})))).all()) if bases \
+        else {}
+    sysnames = {s for s in system_of.values() if s}
+    inst_counts = dict((await db.execute(
+        select(SystemEnvInstance.system, func.count())
+        .where(SystemEnvInstance.system.in_(sysnames or {"__none__"}))
+        .group_by(SystemEnvInstance.system))).all()) if sysnames else {}
+    # 本人池账户(ref 解析判定源;仅聚合信号,不回传账号)
+    my_accounts: list[AuthAccount] = []
+    if viewer_id is not None and sysnames:
+        my_accounts = list((await db.execute(
+            select(AuthAccount).where(
+                AuthAccount.owner_id == viewer_id,
+                AuthAccount.system.in_(sysnames)))).scalars().all())
+    proj_accounts: list[AuthAccount] = []
+    if project is not None and getattr(project, "kind", None) == "normal" \
+            and sysnames:
+        proj_accounts = list((await db.execute(
+            select(AuthAccount).where(
+                AuthAccount.project_id == project.id,
+                AuthAccount.system.in_(sysnames)))).scalars().all())
+
+    def _resolved(ident: ServiceIdentity | None, accounts: list) -> bool:
+        """ref 语义(§8.3 不校验标签;与 slot-status 判定同构)。"""
+        if ident is None:
+            return False
+        sysname = system_of.get(ident.base_service)
+        if not sysname:
+            return False
+        if ident.ref_mode == "username":
+            return any(a.system == sysname
+                       and a.username == ident.ref_username
+                       for a in accounts)
+        return any(a.system == sysname and a.is_default for a in accounts)
+
+    for e in entries:
+        service = e.get("service")
+        alias = e.get("alias")
+        ident = idents.get(alias) if isinstance(alias, str) else None
+        registered = ident is not None
+        base_match = bool(registered and ident.base_service == service)
+        sysname = system_of.get(ident.base_service) if registered else None
+        out.append({
+            "service": service,
+            "alias": alias,
+            "aliasRegistered": registered,
+            "baseMatch": base_match,
+            "system": sysname,
+            "instanceCount": int(inst_counts.get(sysname, 0))
+            if sysname else 0,
+            "myAccountsLoaded": _resolved(ident, my_accounts),
+            "projectAccountsAvailable": _resolved(ident, proj_accounts),
+            "ok": registered and base_match,
+        })
+    return out
+
+
+async def find_reuse_candidate(
+    db: AsyncSession, project: Any, name: str | None,
+    entries: list[dict],
+) -> tuple[bool, int | None]:
+    """同候选探测(切片 13 重试语义):当前项目按 name 查找;命中则按
+    **service 排序**比较 {service, alias} 对 —— 完全一致才算可复用
+    (相同名称但 alias 不同不得误复用;项目内名称唯一)。返回
+    (name_exists, matching_combo_id)。"""
+    if not name:
+        return False, None
+    combo = (await db.execute(select(AccountCombo).where(
+        AccountCombo.project_id == project.id,
+        AccountCombo.name == name))).scalar_one_or_none()
+    if combo is None:
+        return False, None
+    mine = sorted((e.get("service"), e.get("alias")) for e in entries
+                  if isinstance(e.get("service"), str)
+                  and isinstance(e.get("alias"), str))
+    theirs = sorted(_entries_map(combo).items())
+    if mine == theirs:
+        return True, combo.id
+    return True, None
+
+
 # ── 方案绑定闸(run-schemes 保存面;§16.1)──────────────────────────
 
 async def require_combo_bindable(
