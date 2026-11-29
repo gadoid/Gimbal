@@ -2023,6 +2023,13 @@ async def unpublish_suite(
         db, suite_id=copy_id)
     await db.delete(copy)
     await db.commit()
+    # UPC 3B 取消位接线:下架的撤销面 —— 软删模板的存量订阅按
+    # template_changed 暂停,名下非终态执行置取消位(撤销来源)
+    if tpls:
+        await _ir.pause_retired_template_subscriptions(
+            tpls,
+            message="引用的公共套件已下架,模板已移除,订阅随之失效;"
+                    "卡片会显示「已移除」,可自行删卡")
     for tpl in tpls:
         try:
             await _ir.notify_subscribers(

@@ -1707,6 +1707,104 @@ async def request_execution_cancel(
             "requeued": requeued, "unknown_outcome": unknown_outcome}
 
 
+# ── 暂停类写面的取消位接线(计划「暂停与清理」+ 订阅状态不变量)──
+
+async def open_execution_ids(db, subscription_id: int) -> list[int]:
+    """订阅名下非终态 Execution(按 id 升序)—— 订阅状态门与暂停类
+    写面取消位接线的共同判定输入。"""
+    return list((await db.execute(
+        select(Execution.id).where(
+            Execution.subscription_id == subscription_id,
+            Execution.status.in_((STATUS_QUEUED, STATUS_RUNNING)))
+        .order_by(Execution.id))).scalars().all())
+
+
+async def cancel_open_executions(
+    db, execution_ids, *, source: str = "revocation",
+    snapshot: dict | None = None,
+) -> int:
+    """撤销写面提交后的统一取消入口(计划「各撤销写面提交后调用同一
+    取消入口,不各自实现」):逐非终态执行置取消位 —— 已 accepted 的
+    同事务登记 cancellation outbox,任务不在队列的回队。必须在暂停
+    事务提交之后调用(request_execution_cancel 自带提交)。返回置上
+    取消位或回队的执行数。"""
+    n = 0
+    for ex_id in execution_ids:
+        try:
+            out = await request_execution_cancel(db, ex_id, source=source,
+                                                 snapshot=snapshot)
+            if out.get("cancel_requested") or out.get("requeued"):
+                n += 1
+        except Exception as e:  # noqa: BLE001 — 单执行失败不波及其余
+            logger.warning(
+                "integration_dispatch: 撤销置取消位失败 execution %s: %s",
+                ex_id, e)
+            await db.rollback()
+    return n
+
+
+async def pause_subscriptions_for_revocation(
+    db_factory, sub_ids, *, reason: str, message: str,
+    source: str = "revocation",
+) -> int:
+    """撤销类暂停写面的两阶段统一收口(计划:待对账执行遇暂停或撤销
+    只置取消位,订阅暂停、清 due、保留 running_since;暂停类写面照常
+    置暂停态和取消位)。
+
+    阶段一(单事务,订阅按 id 升序 FOR UPDATE):idle/running 置
+    paused + reason(已 paused 的不动,不覆盖真实成因);名下有非终态
+    Execution 的清 due、保留 running_since,并收集执行。
+    阶段二(阶段一提交后):逐执行经统一取消入口置取消位(已 accepted
+    的登记 cancellation outbox,任务不在队列的回队)。
+    返回置取消位的执行数;通知/时间线仍归调用方的家族逻辑。"""
+    ordered = sorted({int(s) for s in sub_ids})
+    open_ids: list[int] = []
+    if not ordered:
+        return 0
+    async with db_factory() as db:
+        for sid in ordered:
+            sub = await db.get(IntegrationSubscription, sid,
+                               with_for_update=True)
+            if sub is None:
+                continue
+            if sub.state != "paused":
+                sub.state = "paused"
+                sub.paused_reason = reason
+                sub.last_error = message[:500]
+            ids = await open_execution_ids(db, sid)
+            if ids:
+                # 在飞腿:清 due 不回调度;running_since 保留到收口
+                # (收口侧 was_paused 保留暂停,恢复只经信号/重新确认)
+                sub.next_run_at = None
+                open_ids.extend(ids)
+        await db.commit()
+    if open_ids:
+        async with db_factory() as db:
+            await cancel_open_executions(db, open_ids, source=source)
+    return len(open_ids)
+
+
+async def pause_scheme_blocked_subscriptions(db_factory, scheme_uids) -> int:
+    """Scheme blocked 写面(§20.3 状态机 [*]→Blocked)的撤销收口:
+    引用这些方案 UID 的订阅(scheme_choice 非 raw —— raw 无方案)按
+    ``scheme_blocked`` 暂停(恢复路径 = 修复后重新确认订阅,与派发侧
+    预检同枚举),名下非终态执行置取消位。返回置取消位的执行数。"""
+    uids = [str(u) for u in scheme_uids if u]
+    if not uids:
+        return 0
+    async with db_factory() as db:
+        sub_ids = list((await db.execute(
+            select(IntegrationSubscription.id).where(
+                IntegrationSubscription.scheme_uid.in_(uids),
+                IntegrationSubscription.scheme_choice != "raw",
+                IntegrationSubscription.state.in_(("idle", "running")),
+            ).order_by(IntegrationSubscription.id))).scalars().all())
+    return await pause_subscriptions_for_revocation(
+        db_factory, sub_ids, reason="scheme_blocked",
+        message="运行方案已置待修复(blocked),执行已暂停;"
+                "请在方案修复入口完成修复后重新确认订阅")
+
+
 # ── 恢复窗口任务体(不是盲重跑:按 Execution 状态推进)───────────
 
 async def run_integration_job(job: dict) -> None:

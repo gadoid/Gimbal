@@ -714,13 +714,18 @@ async def invalidate_token(
     tok.invalidated_at = now
     tok.invalidated_reason = at.REASON_ADMIN
     tok.invalidation_note = (body.note or "")[:500] or None
-    # 注册方实例按 §3.4 → token_invalidated 暂停 + 通知(处置说明随通知)
-    await at.pause_token_instances(
+    # 注册方实例按 §3.4 → token_invalidated 暂停 + 通知(处置说明随通知);
+    # UPC 3B:提交后经统一取消入口对名下非终态执行置取消位
+    _paused = await at.pause_token_instances(
         db, tok, at.PAUSE_TOKEN_INVALIDATED,
         "管理员已强制失效该令牌"
         + (f":{tok.invalidation_note}" if tok.invalidation_note else "")
         + ";重新生成后任务自动恢复")
     await db.commit()
+    if _paused["open_executions"]:
+        from ..services.integration_dispatch import cancel_open_executions
+        await cancel_open_executions(
+            db, _paused["open_executions"], source="revocation")
     await audit_svc.record(
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.invalidate", resource_type="access_token",
@@ -742,12 +747,18 @@ async def revoke_core(db: AsyncSession, user, tok: AccessToken) -> dict:
     if tok.revoked_at is not None:
         return {"id": tok.id, "revoked": True, "pendingTasks": []}
     tok.revoked_at = at.now_utc()
-    # 注册方实例暂停(token_revoked;由 JWT 管理者解绑后接管)
-    pending = await at.pause_token_instances(
+    # 注册方实例暂停(token_revoked;由 JWT 管理者解绑后接管);UPC 3B:
+    # 提交后经统一取消入口对名下非终态执行置取消位(撤销来源)
+    _paused = await at.pause_token_instances(
         db, tok, at.PAUSE_TOKEN_REVOKED,
         "令牌已吊销:经它注册的任务暂停;请在集成详情「解绑令牌」后"
         "由你接管;如只是轮换请用「重新生成」")
+    pending = _paused["names"]
     await db.commit()
+    if _paused["open_executions"]:
+        from ..services.integration_dispatch import cancel_open_executions
+        await cancel_open_executions(
+            db, _paused["open_executions"], source="revocation")
     await audit_svc.record(
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.revoke", resource_type="access_token",

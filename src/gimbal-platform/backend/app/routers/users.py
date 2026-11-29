@@ -34,11 +34,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.db import get_db
 from ..core.deps import AdminUser, CurrentUser, MemberUser
 from ..core.security import hash_password
-from ._ownership import has_capability, roles_with
-from ..models.user import User
-from ..services import access_token as at_svc
 from ..models.auth_account import AuthAccount
 from ..models.constant_entry import ConstantEntry
+from ..models.user import User
 from ..schemas.user import (
     UserCreateIn,
     UserDeleteIn,
@@ -46,6 +44,7 @@ from ..schemas.user import (
     UserOut,
     UserPatchIn,
 )
+from ..services import access_token as at_svc
 from ._codes import (
     ADMIN_REQUIRED,
     LAST_ADMIN,
@@ -57,6 +56,7 @@ from ._codes import (
     code_detail,
 )
 from ._name_checks import assert_name_available
+from ._ownership import has_capability, roles_with
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -313,6 +313,7 @@ async def patch_user(
         except Exception as e:  # noqa: BLE001 — 通知是增强,不阻断
             logger.warning("users: 角色变更通知失败,继续权限写面:{}", e)
     revoked_tokens = 0
+    _deact_open_ids: list[int] = []   # 停用面在飞执行(提交后置取消位)
     if "is_active" in data:
         # UPC §13:停用用户前,若其为某些活跃普通项目的最后一个有效
         # 管理员 → 409(须先交接或归档;DB 延迟约束触发器兜底)
@@ -330,6 +331,23 @@ async def patch_user(
                                        "须先交接管理员权限或归档项目",
                             "projectIds": sole_admin_of},
                 )
+        # UPC 3B 锁序:凡同时触及订阅与用户/令牌的写面,先在订阅锁下
+        # 处置订阅(逐令牌暂停注册方实例),再改用户与令牌行 —— 同一
+        # 事务一笔提交(旧顺序是先改用户与令牌、再暂停订阅,须调换);
+        # 在飞执行收集后,提交后经统一取消入口置取消位(撤销来源)。
+        if prev_active and not data["is_active"]:
+            from ..models.access_token import AccessToken
+            _deact_toks = (await db.execute(select(AccessToken).where(
+                AccessToken.user_id == target.id,
+                AccessToken.kind == at_svc.PERSONAL_KIND,
+                AccessToken.revoked_at.is_(None),
+                AccessToken.invalidated_at.is_(None),
+            ))).scalars().all()
+            for tok in _deact_toks:
+                _paused = await at_svc.pause_token_instances(
+                    db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
+                    "令牌因属主停用失效;属主重新启用后需重新生成令牌")
+                _deact_open_ids.extend(_paused["open_executions"])
         target.is_active = data["is_active"]
         # webhook v4 §3.6(D13):停用 → 本人全部个人令牌落库失效
         # (原因 deactivated;平台令牌属 __platform__,不受影响)——
@@ -352,14 +370,8 @@ async def patch_user(
                 .returning(AccessToken.id))
             hit_ids = list(res.scalars().all())
             revoked_tokens = len(hit_ids)
-            if hit_ids:
-                # 逐令牌暂停注册方实例 + 通知(§3.4)
-                toks = (await db.execute(select(AccessToken).where(
-                    AccessToken.id.in_(hit_ids)))).scalars().all()
-                for tok in toks:
-                    await at_svc.pause_token_instances(
-                        db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
-                        "令牌因属主停用失效;属主重新启用后需重新生成令牌")
+            # 订阅面已在上方锁序先行处置(逐令牌暂停+通知);此处仅落
+            # 令牌行失效,不再重复暂停面
             # M2b Q2:停用者负责的项目令牌 —— 不落库失效(认证派生拒绝),
             # 提醒各项目其余管理员换绑负责人
             from .project_tokens import notify_holder_lost
@@ -373,6 +385,10 @@ async def patch_user(
         target.password_hash = hash_password(data["new_password"])
 
     await db.commit()
+    if _deact_open_ids:
+        from ..services.integration_dispatch import cancel_open_executions
+        await cancel_open_executions(
+            db, _deact_open_ids, source="revocation")
     await db.refresh(target)
     from ..services import audit as audit_svc
 
@@ -463,14 +479,19 @@ async def reset_password(
         .returning(AccessToken.id))
     hit_ids = list(res.scalars().all())
     invalidated = len(hit_ids)
+    _open_ids: list[int] = []
     if hit_ids:
         toks = (await db.execute(select(AccessToken).where(
             AccessToken.id.in_(hit_ids)))).scalars().all()
         for tok in toks:
-            await at_svc.pause_token_instances(
+            _paused = await at_svc.pause_token_instances(
                 db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
                 "令牌因密码重置失效;重新生成后任务自动恢复")
+            _open_ids.extend(_paused["open_executions"])
     await db.commit()
+    if _open_ids:
+        from ..services.integration_dispatch import cancel_open_executions
+        await cancel_open_executions(db, _open_ids, source="revocation")
     from ..services import audit as audit_svc
 
     await audit_svc.record(
@@ -730,14 +751,15 @@ async def delete_user(
             .values(owner_id=caller.id))
 
     # ── 场景处置(三选一)─────────────────────────────────────────
+    _blocked_scheme_uids: list[str] = []   # blocked 方案 UID(提交后撤销面)
+
     async def _sever_combo_bindings(sids: list[str]) -> None:
         """组合绑定解离(UPC M2 §20.2/§13):迁出私有空间的方案,其绑定
         组合留在随容器处置删除的旧私有区 —— 不解离则 fk_scheme_combo_
         zone 在提交时拒绝(跨区失配/组合已删),管理员删除用户直接 500。
         按 §20.3 状态机置 blocked(combo_missing)+ 行级修复事件,与
         处置同事务;不猜测替代组合(受让人空间的重建走资产恢复通道)。"""
-        from ..models.scheme_repair import (
-            ACTION_DISPOSAL_BLOCKED, REASON_COMBO_MISSING)
+        from ..models.scheme_repair import ACTION_DISPOSAL_BLOCKED, REASON_COMBO_MISSING
         from ..services import scheme_repair as _repair
 
         rows = (await db.execute(
@@ -754,6 +776,7 @@ async def delete_user(
                 actor_id=caller.id, actor_name=caller_label,
                 note=f"user disposal {disposal}: 私有区组合随容器处置,"
                      "绑定解离待修复")
+            _blocked_scheme_uids.append(str(_s.scheme_uid))
 
     scenario_ids = list((await db.execute(
         select(ComposerScenario.scenario_id)
@@ -1115,6 +1138,13 @@ async def delete_user(
 
     await db.delete(target)
     await db.commit()
+    if _blocked_scheme_uids:
+        # UPC 3B 取消位接线:处置置 blocked 的方案,引用它们的存量订阅
+        # 暂停 scheme_blocked 并对名下非终态执行置取消位(撤销来源)
+        from ..core import db as _dbm
+        from ..services.integration_dispatch import pause_scheme_blocked_subscriptions
+        await pause_scheme_blocked_subscriptions(
+            _dbm.SessionLocal, _blocked_scheme_uids)
 
     # 处置后动作:转让通知 + 审计(特权写,权限方案 §6)
     # §3.6:场景**或集成任务**任一非空即发;任务逐个列出当前状态

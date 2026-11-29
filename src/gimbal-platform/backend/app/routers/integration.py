@@ -674,10 +674,22 @@ async def patch_task(
             # 目标订阅显式定位:取注册方(属主)自己的订阅,不再取
             # 「id 最小的实例」(靠创建顺序)。
             sub = await _managed_subscription(db, tpl)
+            _unbind_open_ids: list[int] = []
             if sub is not None:
+                # UPC 3B 取消位接线:在飞执行保留 running_since、清 due,
+                # 提交后经统一取消入口置取消位(撤销来源)
+                from ..services.integration_dispatch import open_execution_ids
+                _unbind_open_ids = await open_execution_ids(db, sub.id)
                 at_svc.remap_detach_pause(
-                    sub, "令牌已解绑,任务转由账号管理;启动后恢复调度")
+                    sub, "令牌已解绑,任务转由账号管理;启动后恢复调度",
+                    keep_running_since=bool(_unbind_open_ids))
+                if _unbind_open_ids:
+                    sub.next_run_at = None
             await db.commit()
+            if _unbind_open_ids:
+                from ..services.integration_dispatch import cancel_open_executions
+                await cancel_open_executions(
+                    db, _unbind_open_ids, source="revocation")
             from ..models.access_token import AccessToken
             old_tok = await db.get(AccessToken, unbind_token_id)
             await audit_svc.record(
@@ -803,6 +815,11 @@ async def delete_task(task_id: int, principal: PrincipalIn, db: DbSession) -> di
         raise _bad("forbidden", "只有模板管理者能删除", 403)
     tpl.removed_at = datetime.now(UTC)
     await db.commit()
+    # UPC 3B 取消位接线:软删的撤销面 —— 存量订阅(含 owner 自有)按
+    # template_changed 暂停,名下非终态执行置取消位(撤销来源)
+    await integration_runner.pause_retired_template_subscriptions(
+        [tpl], message="模板已被创建者删除,订阅随之失效;"
+                       "卡片会显示「已移除」,可自行删卡")
     # 模板删除通知持有人(卡片转「已移除」态,但按 cron 等
     # 结果的用户只见「过期」—— 发一条人话通知)
     await integration_runner.notify_subscribers(
@@ -1611,7 +1628,17 @@ async def pause_my_subscription(
         # 暂停说明展示会误导;与重新确认
         # 解除暂停时的清空同口径。
         sub.last_error = ""
+        # UPC 3B 取消位接线:名下有非终态 Execution 的(在飞/待对账)
+        # 清 due、保留 running_since,提交后经统一取消入口置取消位
+        # (用户来源);已 accepted 的登记 cancellation outbox 走协作取消
+        from ..services.integration_dispatch import open_execution_ids
+        _open_ids = await open_execution_ids(db, sub.id)
+        if _open_ids:
+            sub.next_run_at = None
         await db.commit()
+        if _open_ids:
+            from ..services.integration_dispatch import cancel_open_executions
+            await cancel_open_executions(db, _open_ids, source="user")
         # 时间线:自暂停(状态确变才记,幂等重按不刷屏)
         from ..services import activity as activity_svc
         await activity_svc.record(

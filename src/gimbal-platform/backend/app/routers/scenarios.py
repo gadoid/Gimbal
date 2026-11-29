@@ -937,6 +937,13 @@ async def _take_down_public_copy(
     for su in hit:
         await db.delete(su)
         await db.commit()
+    # UPC 3B 取消位接线:下架的撤销面 —— 软删模板的存量订阅按
+    # template_changed 暂停,名下非终态执行置取消位(撤销来源)
+    if tpls or suite_tpls:
+        await _ir.pause_retired_template_subscriptions(
+            tpls + suite_tpls,
+            message="引用的公共内容已下架,模板已移除,订阅随之失效;"
+                    "卡片会显示「已移除」,可自行删卡")
     # ④ 人话通知(best-effort,提交后)
     for tpl in tpls + suite_tpls:
         try:

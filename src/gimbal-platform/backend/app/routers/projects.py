@@ -39,7 +39,9 @@ from ..models.user import User
 from ..policies import capabilities_of_kind
 from ..services import project_access
 from ..services.project_space import (
-    count_valid_admins, create_private_space, dispose_private_containers,
+    count_valid_admins,
+    create_private_space,
+    dispose_private_containers,
 )
 from ._ownership import has_capability
 
@@ -735,6 +737,27 @@ async def archive_project(
     proj.status = Project.STATUS_ARCHIVED
     await db.commit()
     await _audit(db, user, "project.archived", proj, {})
+    # UPC 3B 取消位接线:归档的撤销面 —— 项目内存活模板的订阅按
+    # made_private 暂停(恢复路径 = 项目恢复后重新确认,与成员移除
+    # 同枚举),名下非终态执行置取消位(撤销来源)、清 due、保留
+    # running_since(在飞的按撤销协作取消收口)
+    from ..core import db as _dbm
+    from ..models.integration_subscription import IntegrationSubscription
+    from ..models.integration_task import IntegrationTask
+    from ..services.integration_dispatch import pause_subscriptions_for_revocation
+    _arch_sub_ids = list((await db.execute(
+        select(IntegrationSubscription.id).join(
+            IntegrationTask,
+            IntegrationTask.id == IntegrationSubscription.template_id)
+        .where(IntegrationTask.project_id == proj.id,
+               IntegrationTask.removed_at.is_(None),
+               IntegrationSubscription.state.in_(("idle", "running")))
+        .order_by(IntegrationSubscription.id))).scalars().all())
+    if _arch_sub_ids:
+        await pause_subscriptions_for_revocation(
+            _dbm.SessionLocal, _arch_sub_ids, reason="made_private",
+            message="模板所属项目已归档,执行已暂停;项目恢复后请重新"
+                    "确认订阅")
     return await _project_out(db, user, proj)
 
 

@@ -602,7 +602,8 @@ async def host_is_private(host: str) -> bool:
 # ── 令牌 → 任务的暂停 / 恢复联动(§3.3/§3.4)────────────────────
 
 
-def remap_detach_pause(sub, message: str) -> None:
+def remap_detach_pause(sub, message: str, *,
+                       keep_running_since: bool = False) -> None:
     """§3.6 订阅暂停规则(单一实现;解绑 D26 与删除用户处置共用;
     0071 起作用对象是订阅行):
 
@@ -610,12 +611,16 @@ def remap_detach_pause(sub, message: str) -> None:
     ``resource_not_allowed`` —— 后者的作用条件就是 ``tpl.token_id``
     非空)改为 manual(token_id 已置空,成因不再成立);其余已暂停
     原因(scope_denied 等)原样保留,不用 manual 覆盖掉真实成因。
-    """
+
+    UPC 3B 取消位接线:名下有非终态 Execution 的订阅暂停时保留
+    ``running_since``(调用方传 ``keep_running_since=True``),由收口
+    侧保留暂停、在飞执行按撤销协作取消。"""
     if sub.state != "paused":
         sub.state = "paused"
         sub.paused_reason = "manual"
         sub.last_error = message
-        sub.running_since = None
+        if not keep_running_since:
+            sub.running_since = None
     elif sub.paused_reason.startswith("token_") \
             or sub.paused_reason == PAUSE_RESOURCE_NOT_ALLOWED:
         sub.paused_reason = "manual"
@@ -650,13 +655,19 @@ async def pause_token_instances(
     """令牌失效/吊销/停用 → 暂停注册方订阅 + ``integration.paused``
     回调 + 通知(点对点发令牌属主)。
 
-    已暂停的订阅不动(不覆盖真实成因)。调用方负责 commit。
+    已暂停的订阅不动(不覆盖真实成因)。调用方负责 commit。UPC 3B
+    取消位接线:名下有非终态 Execution 的订阅保留 ``running_since``、
+    清 due,返回值带 ``open_executions``(非终态执行 id 列表)—— 调用
+    方在提交后经统一取消入口(:func:`integration_dispatch.
+    cancel_open_executions`)置取消位。
     """
     from ..core.timeutil import iso_utc_z
+    from ..services.integration_dispatch import open_execution_ids
     from ..services.webhook_outbox import enqueue_integration_event
 
     pairs = await token_task_instances(db, tok)
     names: list[dict] = []
+    open_executions: list[int] = []
     now = now_utc()
     for tpl, sub in pairs:
         if sub.state == "paused":
@@ -664,7 +675,13 @@ async def pause_token_instances(
         sub.state = "paused"
         sub.paused_reason = paused_reason
         sub.last_error = message[:500]
-        sub.running_since = None
+        ids = await open_execution_ids(db, sub.id)
+        if ids:
+            # 在飞腿:清 due、保留 running_since(收口侧保留暂停)
+            sub.next_run_at = None
+            open_executions.extend(ids)
+        else:
+            sub.running_since = None
         try:
             await enqueue_integration_event(
                 db, tpl, sub, event_type="integration.paused",
@@ -691,7 +708,7 @@ async def pause_token_instances(
                 title=title, body=body, link=link)
     except Exception as e:  # noqa: BLE001 — 通知是增强(D33 处置说明)
         logger.warning("access_token: 令牌失效属主通知失败,主面继续:{}", e)
-    return names
+    return {"names": names, "open_executions": open_executions}
 
 
 async def revive_token_tasks(db: AsyncSession, tok: AccessToken) -> None:

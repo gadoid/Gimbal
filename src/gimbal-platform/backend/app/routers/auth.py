@@ -236,11 +236,14 @@ async def change_password(
             AccessToken.revoked_at.is_(None),
             AccessToken.invalidated_at.is_(None),
         ))).scalars().all()
-        # 订阅面先于令牌行处置(锁序 Subscription → 其余行)
+        # 订阅面先于令牌行处置(锁序 Subscription → 其余行);UPC 3B:
+        # 收集在飞执行,提交后经统一取消入口置取消位
+        _open_ids: list[int] = []
         for tok in _toks_to_pause:
-            await at_svc.pause_token_instances(
+            _paused = await at_svc.pause_token_instances(
                 db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
                 "令牌因改密失效;重新生成后任务自动恢复")
+            _open_ids.extend(_paused["open_executions"])
         res = await db.execute(_sa_update(AccessToken).where(
             AccessToken.user_id == row.id,
             AccessToken.kind == at_svc.PERSONAL_KIND,
@@ -252,6 +255,9 @@ async def change_password(
     if payload.logout_others:
         row.token_version = int(row.token_version or 0) + 1
     await db.commit()
+    if payload.invalidate_tokens and _open_ids:
+        from ..services.integration_dispatch import cancel_open_executions
+        await cancel_open_executions(db, _open_ids, source="revocation")
     if invalidated:
         # §3.6:N 张访问令牌已因改密失效,需重新生成
         from ..services import audit as audit_svc

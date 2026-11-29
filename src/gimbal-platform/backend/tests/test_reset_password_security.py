@@ -180,6 +180,7 @@ class TestResetHistoricalTokens:
 
         async def _spy_pause(db, tok, reason, message):
             paused.append(tok.id)
+            return {"names": [], "open_executions": []}
 
         monkeypatch.setattr(at_svc, "pause_token_instances", _spy_pause)
         out = await _reset(client, "rp_hist")

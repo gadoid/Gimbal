@@ -1321,23 +1321,30 @@ async def pause_subscriber_instances(
     tpl: IntegrationTask, *, paused_reason: str, message: str,
 ) -> int:
     """W0a⑤(G-C):模板转 private 等 —— 暂停全部非 owner 订阅并
-    逐持有人通知;已暂停/运行中的不动(运行中跑完即停)。返回暂停数。"""
+    逐持有人通知;已暂停的不动(不覆盖真实成因)。UPC 3B 取消位接线:
+    running 订阅同样暂停(名下非终态执行经统一取消入口置取消位、
+    清 due、保留 running_since,在飞的按撤销协作取消收口)。
+    返回置取消位的执行数。"""
+    from . import integration_dispatch as _idp
     async with db_module.SessionLocal() as db:
-        rows = (await db.execute(select(IntegrationSubscription).where(
-            IntegrationSubscription.template_id == tpl.id,
-            IntegrationSubscription.holder_id != tpl.owner_id,
-            IntegrationSubscription.state == "idle",
-        ))).scalars().all()
-        for r in rows:
-            r.state = "paused"
-            r.paused_reason = paused_reason
-            r.last_error = message[:500]
-        await db.commit()
-        holders = [r.holder_id for r in rows]
-        name = tpl.name
+        sub_ids = list((await db.execute(
+            select(IntegrationSubscription.id).where(
+                IntegrationSubscription.template_id == tpl.id,
+                IntegrationSubscription.holder_id != tpl.owner_id,
+                IntegrationSubscription.state.in_(("idle", "running")),
+            ).order_by(IntegrationSubscription.id))).scalars().all())
+    cancelled = await _idp.pause_subscriptions_for_revocation(
+        db_module.SessionLocal, sub_ids,
+        reason=paused_reason, message=message)
+    name = tpl.name
+    async with db_module.SessionLocal() as db:
+        rows = ((await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.id.in_(sub_ids))))
+            .scalars().all()) if sub_ids else []
         for r in rows:
             await _record_activity(db, r, tpl, "integration.paused",
                                    {"reason": paused_reason})
+        holders = [r.holder_id for r in rows]
     for uid in holders:
         try:
             from .notifications import create_notification
@@ -1348,32 +1355,63 @@ async def pause_subscriber_instances(
                     body=message, link="/integrations")
         except Exception:
             logger.warning("integration: pause notify failed")
+    return cancelled
+
+
+async def pause_retired_template_subscriptions(
+    tpls, *, message: str,
+) -> int:
+    """模板软删/公共内容下架的撤销面(UPC 3B 取消位接线):软删模板的
+    存量订阅(含 owner 自有)按 template_changed 暂停(派发侧预检同
+    枚举),名下非终态执行经统一取消入口置取消位(撤销来源)、清 due、
+    保留 running_since。已暂停的不动。返回置取消位的执行数。"""
+    from . import integration_dispatch as _idp
+    n = 0
+    for tpl in tpls:
+        async with db_module.SessionLocal() as db:
+            sub_ids = list((await db.execute(
+                select(IntegrationSubscription.id).where(
+                    IntegrationSubscription.template_id == tpl.id,
+                    IntegrationSubscription.state.in_(("idle", "running")),
+                ).order_by(IntegrationSubscription.id))).scalars().all())
+        if sub_ids:
+            n += await _idp.pause_subscriptions_for_revocation(
+                db_module.SessionLocal, sub_ids,
+                reason="template_changed", message=message)
+    return n
 
 
 async def pause_instances_of_removed_member(project_id: int, user_id: int) -> int:
     """01-03 §4.1:成员移除联动 —— 暂停该成员在**本项目模板**上的全部
     订阅(owner 自有订阅含:属主身份不替代成员关系)。
 
-    W0a⑤ 同口径:只动 idle 行(运行中跑完即被执行前成员闸兜死);
     paused_reason 沿用 made_private(恢复路径 = 重新确认订阅,与
-    S8 执行闸同枚举)。执行闸是权威,本联动 = 即时收口 + 人话通知。"""
+    S8 执行闸同枚举)。UPC 3B 取消位接线:running 订阅同样暂停
+    (非终态执行置取消位、清 due、保留 running_since,在飞的按撤销
+    协作取消收口);已暂停的不动。执行闸是权威,本联动 = 即时收口 +
+    人话通知。返回暂停的订阅数。"""
+    from . import integration_dispatch as _idp
     async with db_module.SessionLocal() as db:
         tpl_ids = (await db.execute(select(IntegrationTask.id).where(
             IntegrationTask.project_id == project_id,
             IntegrationTask.removed_at.is_(None)))).scalars().all()
         if not tpl_ids:
             return 0
-        rows = (await db.execute(select(IntegrationSubscription).where(
-            IntegrationSubscription.template_id.in_(tpl_ids),
-            IntegrationSubscription.holder_id == user_id,
-            IntegrationSubscription.state == "idle"))).scalars().all()
-        msg = ("你已被移出模板所属项目,执行已暂停;重新加入项目后请"
-               "重新确认订阅")
-        for r in rows:
-            r.state = "paused"
-            r.paused_reason = "made_private"
-            r.last_error = msg[:500]
-        await db.commit()
+        sub_ids = list((await db.execute(
+            select(IntegrationSubscription.id).where(
+                IntegrationSubscription.template_id.in_(tpl_ids),
+                IntegrationSubscription.holder_id == user_id,
+                IntegrationSubscription.state.in_(("idle", "running")),
+            ).order_by(IntegrationSubscription.id))).scalars().all())
+    msg = ("你已被移出模板所属项目,执行已暂停;重新加入项目后请"
+           "重新确认订阅")
+    await _idp.pause_subscriptions_for_revocation(
+        db_module.SessionLocal, sub_ids,
+        reason="made_private", message=msg)
+    async with db_module.SessionLocal() as db:
+        rows = ((await db.execute(select(IntegrationSubscription).where(
+            IntegrationSubscription.id.in_(sub_ids))))
+            .scalars().all()) if sub_ids else []
         for r in rows:
             tpl = await db.get(IntegrationTask, r.template_id)
             await _record_activity(db, r, tpl, "integration.paused",
