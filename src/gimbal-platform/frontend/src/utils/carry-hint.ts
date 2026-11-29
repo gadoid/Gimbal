@@ -14,8 +14,12 @@
  * 别名派生),交集与优先级规则全部收敛在此 — 单测不挂 Vue。
  */
 
-/** carry 值表两层通用形状:dict 的 null = 显式 null 行,键缺席 = 未配置。 */
-export type CarryValues = Record<string, string | null>
+/** carry 值表两层通用形状(计划切片 5 union:{"value"} | {"removed"});
+ * 类型单源在 api/carry,此处仅转发别名。键缺席 = 未配置(本模块只看
+ * 键的存在性,与条目形状无关)。 */
+import type { CarryValues } from '@/api/carry'
+
+export type { CarryValues }
 
 /** 来源标签:绑定层(服务绑定)覆盖默认层(全局默认)。 */
 export type CarrySource = '别名绑定' | '服务绑定' | '全局默认'

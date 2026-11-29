@@ -291,9 +291,11 @@ export interface BatchSubmitIn {
 
 // S4 列表行级层标签(flat bindings 之外的可见层明细)。
 // ``serviceName`` = config_key(键域三级:条目/服务/系统,字段名沿
-// 旧兼容);环境覆盖维已退役(§8.4,2026-11-17)。
+// 旧兼容);环境覆盖维已退役(§8.4,2026-11-17)。计划切片 5:墓碑行
+// removed=true(值 SQL NULL;value 字段恒 None)。
 export interface BindingRowOut {
   fieldPath: unknown
+  removed?: boolean
   scope: unknown
   scopeId: number
   serviceName: unknown
@@ -301,7 +303,7 @@ export interface BindingRowOut {
 }
 
 export interface BindingsOut {
-  bindings?: Record<string, Record<string, unknown | null>>
+  bindings?: Record<string, Record<string, CarryEntryValueOut | CarryEntryRemovedOut>>
   rows?: Array<BindingRowOut>
 }
 
@@ -396,6 +398,15 @@ export interface CarryEndpointMini {
   path?: unknown
 }
 
+export interface CarryEntryRemovedOut {
+  removed: boolean
+}
+
+export interface CarryEntryValueOut {
+  removed?: boolean
+  value: unknown
+}
+
 export interface CarryFieldFace {
   description?: unknown
   endpoints?: Array<CarryEndpointMini>
@@ -404,7 +415,7 @@ export interface CarryFieldFace {
 }
 
 export interface CarryMapIn {
-  bindings?: Record<string, unknown | null>
+  bindings?: Record<string, _CarryEntryValue | _CarryEntryRemoved>
 }
 
 export interface CatalogEndpointRef {
@@ -561,17 +572,18 @@ export interface DebugSpec {
 
 export interface DecisionIn {
   path: unknown
+  removed?: boolean
   service: unknown
   sourceValue?: unknown | null
   use: "source" | "project"
 }
 
 export interface DefaultsIn {
-  defaults?: Record<string, unknown | null>
+  defaults?: Record<string, _CarryEntryValue | _CarryEntryRemoved>
 }
 
 export interface DefaultsOut {
-  defaults?: Record<string, unknown | null>
+  defaults?: Record<string, CarryEntryValueOut | CarryEntryRemovedOut>
   scope?: unknown | null
   scopeId?: number | null
 }
@@ -1614,7 +1626,7 @@ export interface ServiceBinding {
 }
 
 export interface ServiceBindingsOut {
-  bindings?: Record<string, unknown | null>
+  bindings?: Record<string, CarryEntryValueOut | CarryEntryRemovedOut>
   scope?: unknown | null
   scopeId?: number | null
 }
@@ -1896,7 +1908,7 @@ export interface SuiteSummaryOut {
 export interface SystemSubConfig {
   aliases?: Array<unknown>
   bindings?: Record<string, unknown>
-  carryOverrides?: Record<string, unknown | null>
+  carryOverrides?: Record<string, _CarryEntryValue | _CarryEntryRemoved | unknown | null>
   carryRemovals?: Array<unknown>
   service: unknown
 }
@@ -2028,6 +2040,17 @@ export interface ValidationError {
   loc: Array<unknown | number>
   msg: unknown
   type: unknown
+}
+
+// 墓碑:``{"removed": true}``(计划切片 5 请求形状表)。
+export interface _CarryEntryRemoved {
+  removed: boolean
+}
+
+// 值行:``{"value": <JSON>}``(removed 显式 false 或缺省)。
+export interface _CarryEntryValue {
+  removed?: boolean
+  value: unknown
 }
 
 // 运行控制(重构方案):only = 试跑选中段(所选单元 + 其上游,

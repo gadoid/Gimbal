@@ -694,7 +694,7 @@ import {
   listExecConfigs, createExecConfig, updateExecConfig,
   setDefaultExecConfig, copyExecConfig, deleteExecConfig,
   type ExecConfigRow, type SystemSubConfig,
-} from '@/api/execConfigs'
+ type CarryOverrideEntry } from '@/api/execConfigs'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { listDeployments, pingDeployment, type Deployment, type PingResult } from '@/api/deployments'
 import { listAll as listAllAuths, testConnection, type TestResult } from '@/api/auth_sessions'
@@ -707,7 +707,14 @@ import { useAuthStore } from '@/stores/auth'
 interface BindRow { alias: string; slot: string }
 /** 存量 carry 覆盖行(v3 只读保留):isNull=true 显式 JSON null;fillForm
  *  装载 → payloadOf 原样回写,不提供编辑(写面退场,执行链照常消费) */
-interface CarryRow { field: string; value: string; isNull: boolean }
+interface CarryRow {
+  field: string
+  value: string
+  isNull: boolean
+  /** 计划切片 5:union 条目原样(保存回写透传,不经行编辑态再编码) */
+  removed: boolean
+  raw: unknown
+}
 interface SysRow {
   service: string
   /** 圈定的调用身份条目名(声明侧,§8.10 管理范围):勾选集,不勾不进
@@ -1316,9 +1323,20 @@ function fillForm(c: ExecConfigRow): void {
     instanceFilter: '',
     pickQuery: '',
     binds: Object.entries(s.bindings ?? {}).map(([alias, slot]) => ({ alias, slot })),
-    // null 三态:null → isNull(修复旧实现 null 被折成 '' 存回的丢真)
+    // null 三态:null → isNull(修复旧实现 null 被折成 '' 存回的丢真)。
+    // 计划切片 5:条目可为 union({"value"}|{"removed"}),保留 raw 原样,
+    // 展示解码(entryDisplay 同式)—— 保存原样回写,union 形不破。
     carries: Object.entries(s.carryOverrides ?? {})
-      .map(([field, value]) => ({ field, value: value ?? '', isNull: value == null })),
+      .map(([field, value]) => ({
+        field,
+        value: decodeCarryText(value),
+        isNull: value === null
+          || (typeof value === 'object' && value !== null
+            && !('removed' in value) && (value as { value?: unknown }).value === null),
+        removed: typeof value === 'object' && value !== null
+          && 'removed' in value && (value as { removed?: unknown }).removed === true,
+        raw: value,
+      })),
   }))
   // 节点展开态复位(v4:默认全展开);两态复位(v6:默认只读)
   expanded.value = {}
@@ -1458,14 +1476,40 @@ function payloadOf(): SystemSubConfig[] {
           .map((b) => [b.alias, b.slot]),
       ),
       // v3:存量 carry 覆盖只读原样回写(isNull → null 保真;写面已
-      // 退场,执行链照常消费存量值)
+      // 退场,执行链照常消费存量值)。计划切片 5:union 条目(含墓碑)
+      // raw 原样透传,不得经行编辑态再编码
       carryOverrides: Object.fromEntries(
         s.carries
           .map((c) => ({ field: c.field.trim(), c }))
           .filter(({ field }) => field)
-          .map(({ field, c }) => [field, c.isNull ? null : c.value]),
+          .map(({ field, c }) => [field, (isUnionEntry(c.raw) ? c.raw
+            : c.isNull ? null : c.value) as CarryOverrideEntry | string | null]),
       ),
     }))
+}
+
+/** 计划切片 5:union 条目识别({"value"} | {"removed"} 两形)。 */
+function isUnionEntry(v: unknown): boolean {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const o = v as Record<string, unknown>
+  return o.removed === true || 'value' in o
+}
+
+/** 条目 → 展示文本(墓碑/对象/数组/标量;与 api/carry entryDisplay 同式)。 */
+function decodeCarryText(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'string') return v
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    if (o.removed === true) return '(墓碑)'
+    if ('value' in o) {
+      const inner = (o as { value: unknown }).value
+      if (inner === null) return 'null'
+      return typeof inner === 'object' ? JSON.stringify(inner) : String(inner)
+    }
+    return JSON.stringify(v)
+  }
+  return String(v)
 }
 
 async function reload(): Promise<void> {

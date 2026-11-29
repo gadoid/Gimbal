@@ -707,7 +707,7 @@ describe('CaseComposerCanvas — 右栏分流 + Type C(C3)', () => {
     // 裸声明服务 deriveBase=null → 运行时整步跳过注入(carry_injection
     // 失败短路)→ 徽标不得显示(不过度承诺)
     const { getDefaults } = await import('@/api/carry')
-    vi.mocked(getDefaults).mockResolvedValueOnce({ '$.remark': '默认备注' })
+    vi.mocked(getDefaults).mockResolvedValueOnce({ '$.remark': { value: '默认备注' } })
     const withEid = (svc: string): StepView => {
       const s = stepOf(svc)
       ;(s as any).endpoint = 'ep-carry'
@@ -2377,7 +2377,7 @@ describe('CaseComposerCanvas — 步骤卡片三处改造(2026-09-08)', () => {
 
   it('K3: carry 预拉 — 未点开的卡片进页即显徽标(点击补显=抖动根因)', async () => {
     const { getDefaults } = await import('@/api/carry')
-    vi.mocked(getDefaults).mockResolvedValueOnce({ '$.remark': '默认备注' })
+    vi.mocked(getDefaults).mockResolvedValueOnce({ '$.remark': { value: '默认备注' } })
     const { getFullEndpoint } = await import('@/api/scenario-composer')
     vi.mocked(getFullEndpoint).mockClear()
     // step[1] 服务挂目录(fin-service → base 可派生)+ ep-carry($.remark carry 面);

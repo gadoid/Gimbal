@@ -2590,7 +2590,7 @@ async def _fanout(
     scenario_project_id: int | None = None,
     cred_project_id: int | None = None,
     slot_map: dict[str, str] | None = None,
-    exec_carry_overrides: dict[str, dict[str, str | None]] | None = None,
+    exec_carry_overrides: dict[str, dict[str, Any]] | None = None,
     exec_carry_removals: dict[str, list[str]] | None = None,
     skip_carry: bool = False,
 ) -> None:

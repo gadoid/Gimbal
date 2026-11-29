@@ -51,8 +51,8 @@
                 <tr v-for="c in analysis.conflicts" :key="`${c.service}.${c.path}`">
                   <td>{{ c.service }}</td>
                   <td>{{ c.path }}</td>
-                  <td>{{ c.sourceValue ?? '(未设)' }}</td>
-                  <td>{{ c.projectValue ?? '(缺口)' }}</td>
+                  <td>{{ conflictText(c.sourceValue, c.sourceRemoved) }}</td>
+                  <td>{{ conflictText(c.projectValue, c.projectRemoved, '缺口') }}</td>
                 </tr>
               </tbody>
             </table>
@@ -113,6 +113,14 @@ const props = defineProps<{
   sourceName: string
 }>()
 const emit = defineEmits<{ close: []; done: [] }>()
+
+/** 计划切片 5:JSON 分型值展示(对象/数组 JSON 文本;墓碑/缺口标注)。 */
+function conflictText(v: unknown, removed?: boolean, empty = '未设'): string {
+  if (removed) return '已删除(墓碑)'
+  if (v === null || v === undefined) return `(${empty})`
+  if (typeof v === 'object') return JSON.stringify(v)
+  return String(v)
+}
 
 const auth = useAuthStore()
 const projectId = ref('')

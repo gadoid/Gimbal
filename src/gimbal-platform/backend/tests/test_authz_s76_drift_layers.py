@@ -51,7 +51,9 @@ async def _put_carry(
         params["projectId"] = project_id
     return await client.put(
         f"/api/carry/bindings/{service}", headers=headers,
-        params=params, json={"bindings": entries})
+        params=params, json={"bindings": {
+            k: (v if isinstance(v, dict) else {"value": v})
+            for k, v in entries.items()}})
 
 
 async def _notes(client: AsyncClient, type_: str) -> list:
@@ -100,7 +102,8 @@ class TestDriftLayers:
         h_out = await role_headers(client, "s76_po", role="user")
         pid = await _mk_project(
             "s76-dgate", members={"s76_pm": "member", "s76_pad": "admin"})
-        await _put_carry(client, h_admin, {"$.proj": "v"}, scope="project",
+        await _put_carry(client, h_admin, {"$.proj": {"value": "v"}},
+                         scope="project",
                          project_id=pid)
         # 普通成员 403;外人 404;项目管理员 200(层标签 = 本项目)
         r = await client.get("/api/carry/drift", headers=h_member,
@@ -172,7 +175,7 @@ class TestScopedCarryBatch:
         async with db_module.SessionLocal() as db:
             pub = await cs.public_scope(db)
             assert await cs.get_bindings(
-                db, "fin-service", ("project", pid)) == {"$.new": "proj"}
+                db, "fin-service", ("project", pid)) ==                 {"$.new": {"value": "proj"}}
             # 公共层未被触碰
             assert await cs.get_bindings(db, "fin-service", pub) == {}
 
@@ -182,7 +185,7 @@ class TestScopedCarryBatch:
         assert r.status_code == 200, r.text
         async with db_module.SessionLocal() as db:
             assert await cs.get_bindings(
-                db, "fin-service", ("project", pid)) == {"$.old": "proj"}
+                db, "fin-service", ("project", pid)) ==                 {"$.old": {"value": "proj"}}
 
     async def test_user_batch_and_mine_listing(self, client):
         """分层⑥(决策 8):个人层批随个人层退役 —— 开批 422 指路;
@@ -250,12 +253,13 @@ class TestShadowNotify:
         h_admin = await role_headers(client, "s76_sad", role="admin")
         h_padmin = await role_headers(client, "s76_spad", role="user")
         pid = await _mk_project("s76-shadow", members={"s76_spad": "admin"})
-        await _put_carry(client, h_padmin, {"$.host": "proj"},
+        await _put_carry(client, h_padmin, {"$.host": {"value": "proj"}},
                          scope="project", project_id=pid)
         # 公共层写 $.host(被项目层覆盖遮住)+ $.other(项目层没有)
         r = await _put_carry(client, h_admin,
-                             {"$.host": "v2", "$.other": "o"}, scope="global")
-        assert r.status_code == 200, r.text
+                             {"$.host": {"value": "v2"},
+                              "$.other": {"value": "o"}}, scope="global")
+        assert r.status_code == 201, r.text   # 新建坐标 → 201(切片 5)
         notes = await _notes(client, "carry.shadowed")
         assert len(notes) == 1
         n = notes[0]
@@ -267,9 +271,9 @@ class TestShadowNotify:
     async def test_project_layer_write_does_not_notify(self, client):
         h_padmin = await role_headers(client, "s76_qpad", role="user")
         pid = await _mk_project("s76-quiet", members={"s76_qpad": "admin"})
-        r = await _put_carry(client, h_padmin, {"$.a": "1"},
+        r = await _put_carry(client, h_padmin, {"$.a": {"value": "1"}},
                              scope="project", project_id=pid)
-        assert r.status_code == 200, r.text
+        assert r.status_code == 201, r.text   # 新建坐标 → 201(切片 5)
         assert await _notes(client, "carry.shadowed") == []
 
     async def test_public_batch_op_and_rollback_notify(self, client):

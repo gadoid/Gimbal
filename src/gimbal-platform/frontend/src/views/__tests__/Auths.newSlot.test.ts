@@ -42,7 +42,9 @@ async function mountPage() {
 }
 
 describe('Auths ?system 深链(分层③)', () => {
-  it('带 system → 新建表单打开且系统预填(实体键,账户无槽概念)', async () => {
+  // 整页挂载(全路由 + 服务注册表拉取),全量并发跑时 5s 默认超时
+  // 偶发击穿(与 p35 flake 同类的负载敏感;单跑恒绿)→ 20s
+  it('带 system → 新建表单打开且系统预填(实体键,账户无槽概念)', { timeout: 20000 }, async () => {
     routeQuery.system = 'fin-service'
     const w = await mountPage()
     const sys = document.body.querySelector<HTMLInputElement>('[data-testid="f-system"]')
@@ -50,7 +52,7 @@ describe('Auths ?system 深链(分层③)', () => {
     w.unmount()
   })
 
-  it('旧 ?newSlot= 兼容收敛到 system 预填位', async () => {
+  it('旧 ?newSlot= 兼容收敛到 system 预填位', { timeout: 20000 }, async () => {
     routeQuery.newSlot = 'maker'
     const w = await mountPage()
     const sys = document.body.querySelector<HTMLInputElement>('[data-testid="f-system"]')
@@ -58,7 +60,7 @@ describe('Auths ?system 深链(分层③)', () => {
     w.unmount()
   })
 
-  it('无深链参数 → 不自动打开表单', async () => {
+  it('无深链参数 → 不自动打开表单', { timeout: 20000 }, async () => {
     const w = await mountPage()
     expect(document.body.querySelector('[data-testid="f-system"]')).toBeNull()
     w.unmount()

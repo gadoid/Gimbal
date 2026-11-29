@@ -3,20 +3,25 @@
  * 解析 + 模板/导出编码 + 合并(服务绑定 face 门控 / 全局默认 upsert)。
  *
  * 固定格式:首行表头按名定位(列序任意),列集必须恰为
- * path / value / is_null;数据行 path 必须命中字段面,面外行跳过并报告
- * (契约门控会滤掉未声明字段,导了也不注入)。
+ * path / value / is_null(+ 可选 removed,计划切片 5 墓碑列:removed=1
+ * = 删除此坐标,该行 value/is_null 忽略;缺列 = 存量格式照旧);
+ * 数据行 path 必须命中字段面,面外行跳过并报告(契约门控会滤掉
+ * 未声明字段,导了也不注入)。
  *
- * 三态对齐 carry-entries:is_null=1 → 显式 JSON null(spec §3.1);
- * 空 value + is_null=0 → 合法空串值;path 缺席于 CSV = 不动该行。
+ * 形态对齐 carry-entries union:is_null=1 → {"value": null}(显式
+ * JSON null);removed=1 → {"removed": true}(墓碑);空 value +
+ * is_null=0 → 合法空串值;path 缺席于 CSV = 不动该行。
  * 行号一律指数据行(表头后第 N 行)。纯函数:单测不挂 Vue(模式同 carry-entries.ts)。
  */
 import type { ServiceCarryRow } from './carry-entries'
 
-/** 解析后的 CSV 数据行(value 恒为字符串,类型转换在注入时宽松进行)。 */
+/** 解析后的 CSV 数据行(value 恒为字符串,类型转换在保存编码时按
+ * face type 进行);removed=1 = 墓碑行。 */
 export interface ParsedCsvRow {
   path: string
   value: string
   isNull: boolean
+  removed: boolean
 }
 
 /** 合并报告:applied = 命中面并写入的行数;skippedUnknown = 面外 path 清单。 */
@@ -29,6 +34,7 @@ export interface CsvMergeReport {
 export class CarryCsvError extends Error {}
 
 const REQUIRED_COLUMNS = ['path', 'value', 'is_null'] as const
+const OPTIONAL_COLUMNS = ['removed'] as const
 
 /** RFC4180 分词:引号内逗号/换行是数据,"" 转义为 ";记录分隔 = 引号外换行。 */
 function splitRecords(text: string): string[][] {
@@ -94,13 +100,17 @@ export function parseCarryCsv(text: string): ParsedCsvRow[] {
   if (missing.length > 0) {
     throw new CarryCsvError(`表头缺少列: ${missing.join(', ')}(需恰为 path/value/is_null)`)
   }
-  const extra = header.filter((h) => !REQUIRED_COLUMNS.includes(h as (typeof REQUIRED_COLUMNS)[number]))
+  const extra = header.filter(
+    (h) => !REQUIRED_COLUMNS.includes(h as (typeof REQUIRED_COLUMNS)[number])
+      && !OPTIONAL_COLUMNS.includes(h as (typeof OPTIONAL_COLUMNS)[number]),
+  )
   if (extra.length > 0) {
     throw new CarryCsvError(`表头存在未知列: ${extra.join(', ')}(固定格式不容错列)`)
   }
   const pathIdx = header.indexOf('path')
   const valueIdx = header.indexOf('value')
   const nullIdx = header.indexOf('is_null')
+  const removedIdx = header.indexOf('removed')
 
   const out: ParsedCsvRow[] = []
   const seen = new Set<string>()
@@ -125,15 +135,27 @@ export function parseCarryCsv(text: string): ParsedCsvRow[] {
         `第 ${ri} 数据行 is_null 非法: ${rawNull}(仅 0/1/空)`,
       )
     }
+    // 计划切片 5:可选 removed 列(=1 墓碑;value/is_null 忽略)
+    let removed = false
+    if (removedIdx >= 0) {
+      const rawRemoved = rec[removedIdx].trim()
+      if (rawRemoved === '1') {
+        removed = true
+      } else if (rawRemoved !== '' && rawRemoved !== '0') {
+        throw new CarryCsvError(
+          `第 ${ri} 数据行 removed 非法: ${rawRemoved}(仅 0/1/空)`,
+        )
+      }
+    }
     const value = rec[valueIdx]
     // 模板安全规则:两空 = 未填 = 无操作(不建行)。显式空串走 is_null=0。
     // 没有这条,预填全字段面的模板会把未填行整批导成空串绑定。
-    if (value === '' && rawNull === '') continue
+    if (!removed && value === '' && rawNull === '') continue
     if (seen.has(path)) {
       throw new CarryCsvError(`重复 path: ${path}(第 ${ri} 数据行;dict 键折叠会静默覆盖)`)
     }
     seen.add(path)
-    out.push({ path, value, isNull })
+    out.push({ path, value, isNull, removed })
   }
   return out
 }
@@ -150,11 +172,16 @@ function escapeField(v: string): string {
  * 未绑定两空(导入时按无操作丢弃)。导出→不改→再导入 = 绑定态不变。
  */
 export function buildCarryTemplate(rows: readonly ServiceCarryRow[]): string {
-  const lines = ['path,value,is_null']
+  const lines = ['path,value,is_null,removed']
   for (const r of rows) {
+    if (r.isRemoved) {
+      // 计划切片 5:墓碑行 removed=1(value/is_null 空)
+      lines.push(`${escapeField(r.path)},,,1`)
+      continue
+    }
     const value = r.hasRow && !r.isNull ? r.value : ''
     const isNull = r.isNull ? '1' : r.hasRow && r.value === '' ? '0' : ''
-    lines.push(`${escapeField(r.path)},${escapeField(value)},${isNull}`)
+    lines.push(`${escapeField(r.path)},${escapeField(value)},${isNull},`)
   }
   return `${lines.join('\n')}\n`
 }
@@ -173,12 +200,19 @@ export function mergeCarryCsv(
       skippedUnknown.push(p.path)
       continue
     }
-    if (p.isNull) {
-      row.isNull = true
-      row.value = '' // 对齐 toggleNull:设 null 时值列失焦清空
-    } else {
+    if (p.removed) {
+      row.isRemoved = true
       row.isNull = false
-      row.value = p.value
+      row.value = ''
+    } else {
+      row.isRemoved = false
+      if (p.isNull) {
+        row.isNull = true
+        row.value = '' // 对齐 toggleNull:设 null 时值列失焦清空
+      } else {
+        row.isNull = false
+        row.value = p.value
+      }
     }
     row.hasRow = true // 导入值即建行(对齐 buildServiceEntries 的 B1 语义)
     applied += 1

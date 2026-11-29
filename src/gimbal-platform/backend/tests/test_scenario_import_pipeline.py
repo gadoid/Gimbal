@@ -194,7 +194,7 @@ async def test_land_create_branch(client, plate_mock: PlateMock):
             User.username == "admin0"))).scalar_one()
         binds = await carry_store.get_bindings(
             db, "fin-service-qa", scope=("user", importer))
-        assert binds == {"$.remark": "压测-李四"}
+        assert binds == {"$.remark": {"value": "压测-李四"}}
         audits = (await db.execute(select(AuditLog).where(
             AuditLog.resource_id == "fin-service-qa"))).scalars().all()
         assert {a.action for a in audits} >= {"alias.write", "carry.write"}
@@ -233,7 +233,7 @@ async def test_land_map_branch_never_deletes_uncovered(
     # 不向已有别名补值:fin-service 绑定仍只有 remark
     async with db_module.SessionLocal() as db:
         binds = await carry_store.get_bindings(db, "fin-service")
-        assert binds == {"$.remark": "压测-张三"}
+        assert binds == {"$.remark": {"value": "压测-张三"}}
 
 
 async def test_land_url_cleared_only_with_base_url(
@@ -539,7 +539,7 @@ async def test_consistent_values_cleared_only_from_own_carry_face(
             User.username == "admin0"))).scalar()
         binds = await carry_store.get_bindings(
             db, "fin-service-qa", scope=("user", uid))
-        assert binds == {"$.remark": "A"}
+        assert binds == {"$.remark": {"value": "A"}}
 
 
 async def test_consistent_values_reuse_and_map(client, plate_mock: PlateMock):

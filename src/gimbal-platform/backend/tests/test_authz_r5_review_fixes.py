@@ -286,8 +286,8 @@ class TestCarryProjectReadGate:
         # 项目管理员写项目层绑定
         r = await client.put("/api/carry/bindings/r5-svc", headers=h_a,
                              params={"scope": "project", "projectId": pid},
-                             json={"bindings": {"$.k": "proj"}})
-        assert r.status_code == 200, r.text
+                             json={"bindings": {"$.k": {"value": "proj"}}})
+        assert r.status_code == 201, r.text   # 新建坐标 → 201(切片 5)
         # 非成员:单服务读 / defaults 读都 404(修前:200 带出项目层值)
         assert (await client.get(
             "/api/carry/bindings/r5-svc", headers=h_x,
@@ -298,7 +298,9 @@ class TestCarryProjectReadGate:
         # 成员照读
         r = await client.get("/api/carry/bindings/r5-svc", headers=h_m,
                              params={"scope": "project", "projectId": pid})
-        assert r.status_code == 200 and r.json()["bindings"] == {"$.k": "proj"}
+        assert r.status_code == 200
+        assert r.json()["bindings"] == {"$.k": {"value": "proj",
+                                                "removed": False}}
 
 
 # ── r3二.3 导出守区规则 ──────────────────────────────────────────

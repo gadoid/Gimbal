@@ -1872,12 +1872,12 @@ def test_0046_carry_scope():
                     conn.execute(text(
                         "INSERT INTO carry_service_bindings (service_name, "
                         "field_path, value, updated_by_name, updated_at) "
-                        "VALUES (:s, :p, 'v', 'seed', now())"),
+                        "VALUES (:s, :p, '\"v\"', 'seed', now())"),
                         {"s": svc, "p": path})
                 conn.execute(text(
                     "INSERT INTO carry_global_defaults (field_path, value, "
                     "updated_by_name, updated_at) "
-                    "VALUES ('$.d', 'v', 'seed', now())"))
+                    "VALUES ('$.d', '\"v\"', 'seed', now())"))
 
             command.stamp(_cfg(sync_url), "0045_auth_slot_bindings")
             command.upgrade(_cfg(sync_url), "0046_carry_scope")
@@ -1906,14 +1906,14 @@ def test_0046_carry_scope():
                                 "(scope, scope_id, service_name, "
                                 "field_path, value, updated_by_name, "
                                 "updated_at) VALUES ('project', 1, 'fin', "
-                                "'$.a', 'x', 't', now())"))
+                                "'$.a', '\"x\"', 't', now())"))
                 with eng.connect() as c2:
                     with c2.begin():
                         c2.execute(text(
                             "INSERT INTO carry_service_bindings "
                             "(scope, scope_id, service_name, field_path, "
                             "value, updated_by_name, updated_at) VALUES "
-                            "('user', 1, 'fin', '$.a', 'mine', 't', "
+                            "('user', 1, 'fin', '$.a', '\"mine\"', 't', "
                             "now())"))
 
             command.downgrade(_cfg(sync_url), "0045_auth_slot_bindings")

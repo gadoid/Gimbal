@@ -585,7 +585,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:107"
+        "app/routers/carry.py:129"
       ],
       "statuses": [
         422
@@ -706,7 +706,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:70"
+        "app/routers/carry.py:92"
       ],
       "statuses": [
         403
@@ -718,6 +718,20 @@
       ],
       "statuses": []
     },
+    "carry_pointer_invalid": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
+      "sites": [
+        "app/routers/carry.py:75"
+      ],
+      "statuses": [
+        422
+      ]
+    },
     "carry_system_key_retired": {
       "shapes": [
         [
@@ -726,7 +740,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:126"
+        "app/routers/carry.py:154"
       ],
       "statuses": [
         422
@@ -740,7 +754,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:103"
+        "app/routers/carry.py:125"
       ],
       "statuses": [
         422
@@ -880,7 +894,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:242"
+        "app/routers/project_promotions.py:245"
       ],
       "statuses": [
         422
@@ -1135,8 +1149,8 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:280",
-        "app/routers/exec_configs.py:447"
+        "app/routers/exec_configs.py:283",
+        "app/routers/exec_configs.py:450"
       ],
       "statuses": [
         409
@@ -1150,7 +1164,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:491"
+        "app/routers/exec_configs.py:494"
       ],
       "statuses": [
         409
@@ -1178,7 +1192,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:264"
+        "app/routers/exec_configs.py:267"
       ],
       "statuses": [
         409
@@ -1210,7 +1224,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:421"
+        "app/routers/exec_configs.py:424"
       ],
       "statuses": [
         409
@@ -1609,8 +1623,8 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:124",
-        "app/services/project_promotion.py:502"
+        "app/routers/project_promotions.py:127",
+        "app/services/project_promotion.py:514"
       ],
       "statuses": [
         409,
@@ -1787,14 +1801,14 @@
       "sites": [
         "app/routers/account_combos.py:58",
         "app/routers/auth_sessions.py:186",
-        "app/routers/carry.py:81",
-        "app/routers/carry.py:92",
-        "app/routers/carry.py:143",
-        "app/routers/carry.py:151",
-        "app/routers/exec_configs.py:199",
-        "app/routers/exec_configs.py:209",
-        "app/routers/exec_configs.py:215",
-        "app/routers/exec_configs.py:223",
+        "app/routers/carry.py:103",
+        "app/routers/carry.py:114",
+        "app/routers/carry.py:171",
+        "app/routers/carry.py:179",
+        "app/routers/exec_configs.py:202",
+        "app/routers/exec_configs.py:212",
+        "app/routers/exec_configs.py:218",
+        "app/routers/exec_configs.py:226",
         "app/routers/executions.py:119",
         "app/routers/executions.py:294",
         "app/routers/executions.py:981",
@@ -1820,9 +1834,9 @@
         "app/routers/integration.py:1667",
         "app/routers/project_credentials.py:72",
         "app/routers/project_credentials.py:123",
-        "app/routers/project_promotions.py:95",
-        "app/routers/project_promotions.py:211",
-        "app/routers/project_promotions.py:329",
+        "app/routers/project_promotions.py:98",
+        "app/routers/project_promotions.py:214",
+        "app/routers/project_promotions.py:332",
         "app/routers/project_tokens.py:62",
         "app/routers/project_tokens.py:79",
         "app/routers/projects.py:152",
@@ -1915,9 +1929,9 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:233",
-        "app/routers/project_promotions.py:289",
-        "app/routers/project_promotions.py:334"
+        "app/routers/project_promotions.py:236",
+        "app/routers/project_promotions.py:292",
+        "app/routers/project_promotions.py:337"
       ],
       "statuses": [
         409
@@ -1931,8 +1945,8 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:96",
-        "app/routers/exec_configs.py:227",
+        "app/routers/carry.py:118",
+        "app/routers/exec_configs.py:230",
         "app/routers/project_credentials.py:111",
         "app/routers/project_tokens.py:80",
         "app/routers/projects.py:210",
@@ -2227,8 +2241,8 @@
       ],
       "sites": [
         "app/routers/auth_sessions.py:173",
-        "app/routers/carry.py:76",
-        "app/routers/exec_configs.py:193",
+        "app/routers/carry.py:98",
+        "app/routers/exec_configs.py:196",
         "app/routers/scenario_filter_groups.py:47"
       ],
       "statuses": [
@@ -2289,7 +2303,7 @@
       ],
       "sites": [
         "app/routers/account_combos.py:109",
-        "app/routers/exec_configs.py:238",
+        "app/routers/exec_configs.py:241",
         "app/routers/executions.py:1105",
         "app/routers/project_credentials.py:103",
         "app/routers/projects.py:266",
@@ -2433,7 +2447,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:203"
+        "app/routers/exec_configs.py:206"
       ],
       "statuses": [
         409
@@ -3030,8 +3044,8 @@
     },
     "source_deleted": {
       "sites": [
-        "app/services/project_promotion.py:485",
-        "app/services/project_promotion.py:496"
+        "app/services/project_promotion.py:497",
+        "app/services/project_promotion.py:508"
       ],
       "statuses": [
         409
@@ -3637,8 +3651,8 @@
     "app/routers/asset_packages.py:32": "e.code",
     "app/routers/auth_sessions.py:293": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
     "app/routers/auth_sessions.py:406": "_msg or '更新冲突:同系统同环境已存在同名账户'",
-    "app/routers/exec_configs.py:340": "e.code",
-    "app/routers/exec_configs.py:394": "e.code",
+    "app/routers/exec_configs.py:343": "e.code",
+    "app/routers/exec_configs.py:397": "e.code",
     "app/routers/executions.py:1152": "e.code",
     "app/routers/executions.py:1157": "e.code",
     "app/routers/executions.py:805": "f'bad_{prefix}_pair'",

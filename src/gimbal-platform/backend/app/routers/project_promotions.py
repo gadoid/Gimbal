@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi import Query as _Q  # noqa: F401 — 保持与兄弟路由一致的可读性
@@ -54,7 +54,10 @@ class DecisionIn(BaseModel):
     path: str
     # source = 采纳原件值(写入项目层);project = 保留项目层值
     use: Literal["source", "project"]
-    sourceValue: str | None = None
+    # 计划切片 5:值为 JSON 分型(对象/数组/数字/布尔/null 原样);
+    # sourceRemoved = 采纳原件的墓碑(源坐标已删除 → 项目层同写墓碑)
+    sourceValue: Any | None = None
+    removed: bool = False
 
 
 class ApproveIn(BaseModel):

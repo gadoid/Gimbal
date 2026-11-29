@@ -6,32 +6,32 @@ import {
 import type { DefaultCarryRow } from '../carry-csv'
 import type { ServiceCarryRow } from '../carry-entries'
 
-/** 标准形态:三列、path 在首列、LF、无 BOM。 */
+/** 标准形态:三列、path 在首列、LF、无 BOM(存量三列格式照旧)。 */
 const STD = 'path,value,is_null\n$.remark,对公备注,0\n$.action,,1\n$.notes,,0\n'
 
 describe('parseCarryCsv — 解析(表头按名定位 + RFC4180)', () => {
   it('标准形态:is_null 1→true、0→true 之外按 false;空 value 保留空串', () => {
     const rows = parseCarryCsv(STD)
     expect(rows).toEqual([
-      { path: '$.remark', value: '对公备注', isNull: false },
-      { path: '$.action', value: '', isNull: true },
-      { path: '$.notes', value: '', isNull: false },
+      { path: '$.remark', value: '对公备注', isNull: false, removed: false },
+      { path: '$.action', value: '', isNull: true, removed: false },
+      { path: '$.notes', value: '', isNull: false, removed: false },
     ])
   })
 
   it('表头按名定位:path 不在第一列(Excel 调过列序)也能解析', () => {
     const rows = parseCarryCsv('is_null,path,value\n0,$.remark,qa 备注\n')
-    expect(rows).toEqual([{ path: '$.remark', value: 'qa 备注', isNull: false }])
+    expect(rows).toEqual([{ path: '$.remark', value: 'qa 备注', isNull: false, removed: false }])
   })
 
   it('Excel 导出形态:UTF-8 BOM + CRLF 兼容', () => {
     const rows = parseCarryCsv('﻿path,value,is_null\r\n$.remark,r1,0\r\n')
-    expect(rows).toEqual([{ path: '$.remark', value: 'r1', isNull: false }])
+    expect(rows).toEqual([{ path: '$.remark', value: 'r1', isNull: false, removed: false }])
   })
 
   it('表头列名两侧空白容忍,数据 path 亦 trim;value 不 trim(空格是值的一部分)', () => {
     const rows = parseCarryCsv(' path , value , is_null \n $.remark ,  v ,0\n')
-    expect(rows).toEqual([{ path: '$.remark', value: '  v ', isNull: false }])
+    expect(rows).toEqual([{ path: '$.remark', value: '  v ', isNull: false, removed: false }])
   })
 
   it('RFC4180:引号字段内嵌换行 + 转义双引号("")→(")', () => {
@@ -39,13 +39,30 @@ describe('parseCarryCsv — 解析(表头按名定位 + RFC4180)', () => {
       'path,value,is_null\n"$.remark","多行\n值""引号""",0\n',
     )
     expect(rows).toEqual([
-      { path: '$.remark', value: '多行\n值"引号"', isNull: false },
+      { path: '$.remark', value: '多行\n值"引号"', isNull: false, removed: false },
     ])
   })
 
   it('RFC4180:引号内逗号不断列,value 含逗号原样保留', () => {
     const rows = parseCarryCsv('path,value,is_null\n$.remark,"a,b",0\n')
-    expect(rows).toEqual([{ path: '$.remark', value: 'a,b', isNull: false }])
+    expect(rows).toEqual([{ path: '$.remark', value: 'a,b', isNull: false, removed: false }])
+  })
+
+  it('可选 removed 列(计划切片 5):=1 墓碑行,value/is_null 忽略', () => {
+    const rows = parseCarryCsv(
+      'path,value,is_null,removed\n$.remark,v,0,\n$.gone,x,1,\n$.gone2,,0,1\n',
+    )
+    expect(rows).toEqual([
+      { path: '$.remark', value: 'v', isNull: false, removed: false },
+      { path: '$.gone', value: 'x', isNull: true, removed: false },
+      { path: '$.gone2', value: '', isNull: false, removed: true },
+    ])
+  })
+
+  it('removed 非法(非 0/1/空)→ 报行号拒绝', () => {
+    expect(() =>
+      parseCarryCsv('path,value,is_null,removed\n$.remark,a,0,yes\n'),
+    ).toThrow(/1/)
   })
 
   it('缺列整单拒绝:报出缺的列名', () => {
@@ -53,7 +70,7 @@ describe('parseCarryCsv — 解析(表头按名定位 + RFC4180)', () => {
     expect(() => parseCarryCsv('path,value\n$.remark,x\n')).toThrow(/is_null/)
   })
 
-  it('未知列整单拒绝:报出多余列名(固定格式不容错列)', () => {
+  it('未知列整单拒绝:报出多余列名(removed 之外不容错列)', () => {
     expect(() => parseCarryCsv('path,value,is_null,extra\n$.remark,x,0,y\n'))
       .toThrow(/extra/)
   })
@@ -78,50 +95,57 @@ describe('parseCarryCsv — 解析(表头按名定位 + RFC4180)', () => {
 
   it('尾随空行/空内容行跳过,不视为数据', () => {
     const rows = parseCarryCsv('path,value,is_null\n$.remark,a,0\n\n\n')
-    expect(rows).toEqual([{ path: '$.remark', value: 'a', isNull: false }])
+    expect(rows).toEqual([{ path: '$.remark', value: 'a', isNull: false, removed: false }])
   })
 
   it('模板安全规则:value 空 + is_null 空 → 该行不导入(未填 = 无操作)', () => {
     const rows = parseCarryCsv('path,value,is_null\n$.remark,,\n$.notes,n1,\n$.action,,0\n')
     // $.remark 两空 → 丢弃;$.notes 只填 value → 导入;$.action 显式 0 + 空 value → 空串
     expect(rows).toEqual([
-      { path: '$.notes', value: 'n1', isNull: false },
-      { path: '$.action', value: '', isNull: false },
+      { path: '$.notes', value: 'n1', isNull: false, removed: false },
+      { path: '$.action', value: '', isNull: false, removed: false },
     ])
+  })
+
+  it('墓碑行不受两空安全规则影响:removed=1 两空也导入', () => {
+    const rows = parseCarryCsv('path,value,is_null,removed\n$.gone,,,1\n')
+    expect(rows).toEqual([{ path: '$.gone', value: '', isNull: false, removed: true }])
   })
 })
 
 describe('buildCarryTemplate — 字段面 → 模板 CSV', () => {
   const FACE = (): ServiceCarryRow[] => [
-    { path: '$.remark', value: '已有值', isNull: false, hasRow: true },
-    { path: '$.action', value: '', isNull: true, hasRow: true },
-    { path: '$.notes', value: '', isNull: false, hasRow: true }, // 显式空串绑定
-    { path: '$.cancel_remark', value: '', isNull: false, hasRow: false }, // 未绑定
+    { path: '$.remark', type: 'string', value: '已有值', isNull: false, isRemoved: false, hasRow: true },
+    { path: '$.action', type: 'string', value: '', isNull: true, isRemoved: false, hasRow: true },
+    { path: '$.notes', type: 'string', value: '', isNull: false, isRemoved: false, hasRow: true }, // 显式空串绑定
+    { path: '$.gone', type: 'string', value: '', isNull: false, isRemoved: true, hasRow: true }, // 墓碑
+    { path: '$.cancel_remark', type: 'string', value: '', isNull: false, isRemoved: false, hasRow: false }, // 未绑定
   ]
 
-  it('面全量 path 入模板:已绑定带值,null 绑定 is_null=1,空串绑定显式 0,未绑定两空', () => {
+  it('面全量 path 入模板:值行带值/null=1/空串=0,墓碑 removed=1,未绑定两空', () => {
     expect(buildCarryTemplate(FACE())).toBe(
-      'path,value,is_null\n'
-      + '$.remark,已有值,\n'
-      + '$.action,,1\n'
-      + '$.notes,,0\n'
-      + '$.cancel_remark,,\n',
+      'path,value,is_null,removed\n'
+      + '$.remark,已有值,,\n'
+      + '$.action,,1,\n'
+      + '$.notes,,0,\n'
+      + '$.gone,,,1\n'
+      + '$.cancel_remark,,,\n',
     )
   })
 
   it('值含逗号/引号/换行时 RFC4180 转义', () => {
     const rows: ServiceCarryRow[] = [
-      { path: '$.remark', value: 'a,b\n"c"', isNull: false, hasRow: true },
+      { path: '$.remark', type: 'string', value: 'a,b\n"c"', isNull: false, isRemoved: false, hasRow: true },
     ]
     expect(buildCarryTemplate(rows)).toBe(
-      'path,value,is_null\n$.remark,"a,b\n""c""",\n',
+      'path,value,is_null,removed\n$.remark,"a,b\n""c""",,\n',
     )
   })
 
-  it('round-trip:模板导出 → 再导入 = 绑定态不变(未绑定行不建行)', () => {
+  it('round-trip:模板导出 → 再导入 = 绑定态不变(墓碑/未绑定行保持)', () => {
     const face = FACE()
     const reParsed = parseCarryCsv(buildCarryTemplate(face))
-    const target = FACE().map((r) => ({ ...r, value: '', isNull: false, hasRow: false }))
+    const target = FACE().map((r) => ({ ...r, value: '', isNull: false, isRemoved: false, hasRow: false }))
     mergeCarryCsv(target, reParsed)
     expect(target).toEqual(face)
   })
@@ -130,33 +154,39 @@ describe('buildCarryTemplate — 字段面 → 模板 CSV', () => {
 describe('mergeCarryCsv — 合并进字段面行', () => {
   /** 页面现场:面两行,一行已有绑定,一行全新。 */
   const FACE = (): ServiceCarryRow[] => [
-    { path: '$.remark', value: '旧值', isNull: false, hasRow: true },
-    { path: '$.notes', value: '', isNull: false, hasRow: false },
+    { path: '$.remark', type: 'string', value: '旧值', isNull: false, isRemoved: false, hasRow: true },
+    { path: '$.notes', type: 'string', value: '', isNull: false, isRemoved: false, hasRow: false },
   ]
 
   it('命中行:值覆盖;无行导入值 = 建行(hasRow=true,对齐 B1 语义)', () => {
     const rows = FACE()
     const report = mergeCarryCsv(rows, [
-      { path: '$.remark', value: '新值', isNull: false },
-      { path: '$.notes', value: 'n1', isNull: false },
+      { path: '$.remark', value: '新值', isNull: false, removed: false },
+      { path: '$.notes', value: 'n1', isNull: false, removed: false },
     ])
-    expect(rows[0]).toEqual({ path: '$.remark', value: '新值', isNull: false, hasRow: true })
-    expect(rows[1]).toEqual({ path: '$.notes', value: 'n1', isNull: false, hasRow: true })
+    expect(rows[0]).toEqual({ path: '$.remark', type: 'string', value: '新值', isNull: false, isRemoved: false, hasRow: true })
+    expect(rows[1]).toEqual({ path: '$.notes', type: 'string', value: 'n1', isNull: false, isRemoved: false, hasRow: true })
     expect(report.applied).toBe(2)
     expect(report.skippedUnknown).toEqual([])
   })
 
   it('is_null=1 行:isNull=true 且 value 清空(对齐 toggleNull:设 null 隐含建行)', () => {
     const rows = FACE()
-    mergeCarryCsv(rows, [{ path: '$.remark', value: '将被忽略', isNull: true }])
-    expect(rows[0]).toEqual({ path: '$.remark', value: '', isNull: true, hasRow: true })
+    mergeCarryCsv(rows, [{ path: '$.remark', value: '将被忽略', isNull: true, removed: false }])
+    expect(rows[0]).toEqual({ path: '$.remark', type: 'string', value: '', isNull: true, isRemoved: false, hasRow: true })
+  })
+
+  it('removed=1 行:isRemoved=true(墓碑态),is_null/值复位', () => {
+    const rows = FACE()
+    mergeCarryCsv(rows, [{ path: '$.remark', value: '忽略', isNull: true, removed: true }])
+    expect(rows[0]).toEqual({ path: '$.remark', type: 'string', value: '', isNull: false, isRemoved: true, hasRow: true })
   })
 
   it('面外 path:进 skippedUnknown 报告,行不动(契约门控会滤掉)', () => {
     const rows = FACE()
     const report = mergeCarryCsv(rows, [
-      { path: '$.ghost', value: 'x', isNull: false },
-      { path: '$.remark', value: 'ok', isNull: false },
+      { path: '$.ghost', value: 'x', isNull: false, removed: false },
+      { path: '$.remark', value: 'ok', isNull: false, removed: false },
     ])
     expect(report.applied).toBe(1)
     expect(report.skippedUnknown).toEqual(['$.ghost'])
@@ -168,27 +198,32 @@ describe('mergeCarryCsv — 合并进字段面行', () => {
 
 describe('buildBoundCsv — 服务绑定导出(仅已绑定行)', () => {
   const FACE = (): ServiceCarryRow[] => [
-    { path: '$.remark', value: '绑定值', isNull: false, hasRow: true },
-    { path: '$.action', value: '', isNull: true, hasRow: true },
-    { path: '$.notes', value: '', isNull: false, hasRow: true }, // 显式空串
-    { path: '$.cancel_remark', value: '', isNull: false, hasRow: false }, // 未绑定
+    { path: '$.remark', type: 'string', value: '绑定值', isNull: false, isRemoved: false, hasRow: true },
+    { path: '$.action', type: 'string', value: '', isNull: true, isRemoved: false, hasRow: true },
+    { path: '$.notes', type: 'string', value: '', isNull: false, isRemoved: false, hasRow: true }, // 显式空串
+    { path: '$.gone', type: 'string', value: '', isNull: false, isRemoved: true, hasRow: true }, // 墓碑
+    { path: '$.cancel_remark', type: 'string', value: '', isNull: false, isRemoved: false, hasRow: false }, // 未绑定
   ]
 
-  it('只导出 hasRow 行:null=1、显式空串=0,未绑定面字段不进文件', () => {
+  it('只导出 hasRow 行:null=1、显式空串=0、墓碑 removed=1,未绑定不进文件', () => {
     expect(buildBoundCsv(FACE())).toBe(
-      'path,value,is_null\n$.remark,绑定值,\n$.action,,1\n$.notes,,0\n',
+      'path,value,is_null,removed\n'
+      + '$.remark,绑定值,,\n'
+      + '$.action,,1,\n'
+      + '$.notes,,0,\n'
+      + '$.gone,,,1\n',
     )
   })
 
   it('无绑定行 = 纯表头(调用方据此禁用按钮)', () => {
     const none = FACE().map((r) => ({ ...r, hasRow: false }))
-    expect(buildBoundCsv(none)).toBe('path,value,is_null\n')
+    expect(buildBoundCsv(none)).toBe('path,value,is_null,removed\n')
   })
 
-  it('round-trip:导出 → 导回全 face = 未绑定行不动,绑定行原样恢复', () => {
+  it('round-trip:导出 → 导回全 face = 未绑定行不动,绑定/墓碑行原样恢复', () => {
     const face = FACE()
     const reParsed = parseCarryCsv(buildBoundCsv(face))
-    const target = FACE().map((r) => ({ ...r, value: '', isNull: false, hasRow: false }))
+    const target = FACE().map((r) => ({ ...r, value: '', isNull: false, isRemoved: false, hasRow: false }))
     mergeCarryCsv(target, reParsed)
     expect(target).toEqual(face)
   })
@@ -239,8 +274,8 @@ describe('mergeDefaultsCsv — 全局默认导入 upsert(无 face 门控)', () =
   it('已有 path 更新值,新 path 追加行;空白表内行不被撞', () => {
     const rows = ROWS()
     const report = mergeDefaultsCsv(rows, [
-      { path: '$.remark', value: '新值', isNull: false },
-      { path: '$.headers.X-Trace-Id', value: 'trace-9', isNull: false },
+      { path: '$.remark', value: '新值', isNull: false, removed: false },
+      { path: '$.headers.X-Trace-Id', value: 'trace-9', isNull: false, removed: false },
     ])
     expect(report).toEqual({ updated: 1, added: 1 })
     expect(rows).toEqual([
@@ -252,7 +287,7 @@ describe('mergeDefaultsCsv — 全局默认导入 upsert(无 face 门控)', () =
 
   it('is_null=1 行:isNull=true 且值清空(对齐表格「设 null」交互)', () => {
     const rows = ROWS()
-    mergeDefaultsCsv(rows, [{ path: '$.remark', value: '将被忽略', isNull: true }])
+    mergeDefaultsCsv(rows, [{ path: '$.remark', value: '将被忽略', isNull: true, removed: false }])
     expect(rows[0]).toEqual({ path: '$.remark', value: '', isNull: true })
   })
 

@@ -178,17 +178,27 @@ async def _carry_conflicts(
                  | set(src_layer) | set(tgt_layer) | set(pub))
         for path in sorted(str(p) for p in paths):
             def _eff(layer: dict, cfg: dict):
+                # 计划切片 5:layer = union 条目(墓碑 = 坐标已删除 →
+                # (None, removed=True));cfg = 配置覆盖值形(None=显式 null)
                 if path in cfg:
-                    return cfg[path]
+                    return cfg[path], False
                 if path in layer:
-                    return layer[path]
-                return pub.get(path)
-            src_v = _eff(src_layer, src_cfg)
-            tgt_v = _eff(tgt_layer, tgt_cfg)
-            if src_v != tgt_v:
+                    e = layer[path]
+                    return ((None, True) if e.get("removed")
+                            else (e["value"], False))
+                pe = pub.get(path)
+                if pe is None:
+                    return None, False
+                return ((None, True) if pe.get("removed")
+                        else (pe["value"], False))
+            src_v, src_rm = _eff(src_layer, src_cfg)
+            tgt_v, tgt_rm = _eff(tgt_layer, tgt_cfg)
+            if (src_v, src_rm) != (tgt_v, tgt_rm):
                 out.append({
                     "service": svc, "path": path,
                     "sourceValue": src_v, "projectValue": tgt_v,
+                    **({"sourceRemoved": True} if src_rm else {}),
+                    **({"projectRemoved": True} if tgt_rm else {}),
                 })
     return out
 
@@ -466,8 +476,10 @@ async def execute_promotion_copy(
     by_service: dict[str, dict[str, Any]] = {}
     for d in decisions:
         if d.get("use") == "source":
-            by_service.setdefault(d["service"], {})[d["path"]] = \
-                d.get("sourceValue")
+            # 计划切片 5:采纳墓碑(removed)写墓碑条目,其余包值条目
+            by_service.setdefault(d["service"], {})[d["path"]] = (
+                {"removed": True} if d.get("removed")
+                else {"value": d.get("sourceValue")})
     for svc, entries in by_service.items():
         current = await carry_store.get_bindings(
             db, svc, scope=("project", promo.project_id))

@@ -19,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
+from fastapi import Response
+
 from ..models.carry_binding import CarryServiceBinding
 from ..schemas.carry import (
     BindingsOut,
@@ -32,6 +34,7 @@ from ..schemas.carry import (
     ServiceFieldsOut,
 )
 from ..services import carry_store
+from ..services.carry_store import CarryPathError
 from ..services.field_state_resolution import carry_entries
 from ..services.plate_client import PlateUnavailableError
 from ._error_mapping import _plate_502
@@ -52,6 +55,25 @@ async def _notify_shadow(db, sc, service: str | None, old: dict,
             actor_name=actor_name)
     except Exception:  # noqa: BLE001 — 通知是增强,不是写面前置
         logger.opt(exception=True).warning("carry: shadow notify failed")
+
+
+def _entries_of(body_map: dict) -> dict[str, dict]:
+    """union DTO(模型实例)→ store 条目 dict(计划切片 5)。"""
+    return {k: e.model_dump() for k, e in (body_map or {}).items()}
+
+
+def _created_status(response: Response, old: dict, new_map: dict) -> None:
+    """PUT 整表替换的状态码(计划切片 5:``/a/b`` 可创建 201):新坐标
+    (归一后键集 − 旧键集)非空 → 201,纯替换/墓碑原位 → 200。"""
+    keys = {carry_store.normalize_path_key(k) for k in new_map}
+    if keys - set(old):
+        response.status_code = 201
+
+
+def _path_error(e: CarryPathError) -> HTTPException:
+    """坐标键非法(指针转义/空段/数组段/段内字面点/归一碰撞)→ 422。"""
+    return HTTPException(422, detail={
+        "code": "carry_pointer_invalid", "message": str(e)})
 
 
 async def _resolve_scope(
@@ -109,12 +131,18 @@ async def _resolve_scope(
         "message": "scope ∈ global | project | user"})
 
 
-def _svc_map(rows) -> dict[str, dict[str, str | None]]:
-    out: dict[str, dict[str, str | None]] = {}
+def _svc_map(rows) -> dict[str, dict[str, dict]]:
+    """flat 合并视图(行序 = tier 序,靠后者赢);计划切片 5:墓碑行
+    弹掉该坐标(更粗层贡献不再透出),值行落 union 条目。"""
+    out: dict[str, dict[str, dict]] = {}
     for r in rows:
         if r.instance_env_id:
             continue  # §8.9 实例行不进 flat 合并视图(逐实例维护面另读)
-        out.setdefault(r.config_key, {})[r.field_path] = r.value
+        svc = out.setdefault(r.config_key, {})
+        if r.removed:
+            svc.pop(r.field_path, None)
+        else:
+            svc[r.field_path] = {"value": r.value}
     return out
 
 
@@ -167,18 +195,23 @@ async def get_defaults(
 
 @router.put("/defaults", response_model=DefaultsOut)
 async def put_defaults(
-    user: CurrentUser, body: DefaultsIn, db=DbSession,
+    user: CurrentUser, body: DefaultsIn, db=DbSession, *, response: Response,
     scope: Annotated[str, Query(pattern="^(global|project|user)$")] = "global",
     project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
 ):
     sc = await _resolve_scope(db, user, scope, project_id, write=True)
-    old = await carry_store.get_defaults(db, sc)
-    await carry_store.put_defaults(
-        db, body.defaults,
-        updated_by_id=user.id,
-        updated_by_name=user.display_name or user.username,
-        scope=sc,
-    )
+    entries = _entries_of(body.defaults)
+    try:
+        old = await carry_store.get_defaults(db, sc)
+        await carry_store.put_defaults(
+            db, entries,
+            updated_by_id=user.id,
+            updated_by_name=user.display_name or user.username,
+            scope=sc,
+        )
+        _created_status(response, old, entries)
+    except CarryPathError as e:
+        raise _path_error(e) from e
     await db.commit()
     from ..services import audit as audit_svc
 
@@ -190,7 +223,7 @@ async def put_defaults(
                 "scope": sc[0], "scopeId": sc[1]},
     )
     # S7.6:公共层写 → 项目层同键遮蔽通知(非公共层内部直通)
-    await _notify_shadow(db, sc, None, old, body.defaults or {},
+    await _notify_shadow(db, sc, None, old, entries,
                          user.display_name or user.username)
     return DefaultsOut(defaults=await carry_store.get_defaults(db, sc),
                        scope=sc[0], scopeId=sc[1])
@@ -213,7 +246,7 @@ async def list_bindings(user: CurrentUser, db=DbSession):
         bindings=merged,
         rows=[{"scope": r.scope, "scopeId": r.scope_id,
                "serviceName": r.config_key, "fieldPath": r.field_path,
-               "value": r.value} for r in rows])
+               "value": r.value, "removed": r.removed} for r in rows])
 
 
 @router.get("/bindings/{service}", response_model=ServiceBindingsOut)
@@ -234,19 +267,25 @@ async def get_bindings(
 @router.put("/bindings/{service}", response_model=ServiceBindingsOut)
 async def put_bindings(
     service: str, user: CurrentUser, body: CarryMapIn, db=DbSession,
+    *, response: Response,
     scope: Annotated[str, Query(pattern="^(global|project|user)$")] = "global",
     project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
 ):
     """替换坐标 = (scope, config_key, 基线行);系统档已退场(§8.9)。"""
     sc = await _resolve_scope(db, user, scope, project_id, write=True)
     await _reject_pure_system_key(db, service)
-    old = await carry_store.get_bindings(db, service, sc)
-    await carry_store.put_bindings(
-        db, service, body.bindings,
-        updated_by_id=user.id,
-        updated_by_name=user.display_name or user.username,
-        scope=sc,
-    )
+    entries = _entries_of(body.bindings)
+    try:
+        old = await carry_store.get_bindings(db, service, sc)
+        await carry_store.put_bindings(
+            db, service, entries,
+            updated_by_id=user.id,
+            updated_by_name=user.display_name or user.username,
+            scope=sc,
+        )
+        _created_status(response, old, entries)
+    except CarryPathError as e:
+        raise _path_error(e) from e
     await db.commit()
     from ..services import audit as audit_svc
 
@@ -257,7 +296,7 @@ async def put_bindings(
         detail={"service": service, "scope": sc[0], "scopeId": sc[1]},
     )
     # S7.6:公共层写 → 项目层同键遮蔽通知(非公共层内部直通)
-    await _notify_shadow(db, sc, service, old, body.bindings or {},
+    await _notify_shadow(db, sc, service, old, entries,
                          user.display_name or user.username)
     return ServiceBindingsOut(
         bindings=await carry_store.get_bindings(db, service, sc),
@@ -284,7 +323,8 @@ async def get_instance_bindings(
 @router.put("/bindings/{system}/instances/{env_id}",
             response_model=ServiceBindingsOut)
 async def put_instance_bindings(
-    system: str, env_id: int, user: CurrentUser, body: CarryMapIn, db=DbSession,
+    system: str, env_id: int, user: CurrentUser, body: CarryMapIn,
+    db=DbSession, *, response: Response,
     scope: Annotated[str, Query(pattern="^(global|project|user)$")] = "global",
     project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
 ):
@@ -292,13 +332,18 @@ async def put_instance_bindings(
     系统 × 环境,非单服务);权限门与裸键写面同口径(层 + Admin+)。"""
     sc = await _resolve_scope(db, user, scope, project_id, write=True)
     await _require_instance_key(db, system, env_id)
-    old = await carry_store.get_instance_bindings(db, system, env_id, sc)
-    await carry_store.put_instance_bindings(
-        db, system, env_id, body.bindings,
-        updated_by_id=user.id,
-        updated_by_name=user.display_name or user.username,
-        scope=sc,
-    )
+    entries = _entries_of(body.bindings)
+    try:
+        old = await carry_store.get_instance_bindings(db, system, env_id, sc)
+        await carry_store.put_instance_bindings(
+            db, system, env_id, entries,
+            updated_by_id=user.id,
+            updated_by_name=user.display_name or user.username,
+            scope=sc,
+        )
+        _created_status(response, old, entries)
+    except CarryPathError as e:
+        raise _path_error(e) from e
     await db.commit()
     from ..services import audit as audit_svc
 
@@ -311,7 +356,7 @@ async def put_instance_bindings(
                 "scope": sc[0], "scopeId": sc[1]},
     )
     # S7.6:公共层写 → 项目层同键遮蔽通知(实例键坐标 = 系统×环境)
-    await _notify_shadow(db, sc, system, old, body.bindings or {},
+    await _notify_shadow(db, sc, system, old, entries,
                          user.display_name or user.username)
     return ServiceBindingsOut(
         bindings=await carry_store.get_instance_bindings(

@@ -993,7 +993,9 @@ async def land(
 async def carry_store_put(db, service_name: str, entries: dict, user) -> None:
     from . import carry_store
     # S4:导入写的 carry 行落导入人个人层(F3 语义:个人别名名下的
-    # 行迁为属主个人层;与 0046 迁移同口径)
+    # 行迁为属主个人层;与 0046 迁移同口径)。计划切片 5:接管字面值
+    # 包值条目(union 贯通;store 对裸值也兼容,此处显式收口)
+    entries = {k: {"value": v} for k, v in (entries or {}).items()}
     await carry_store.put_bindings(
         db, service_name, entries,
         updated_by_id=user.id,

@@ -671,7 +671,7 @@ async def prepare_exec(
     project_id: int | None = None,
     cred_project_id: int | None = None,
     slot_overrides: dict[str, str] | None = None,
-    exec_carry_overrides: dict[str, dict[str, str | None]] | None = None,
+    exec_carry_overrides: dict[str, dict[str, Any]] | None = None,
     exec_carry_removals: "dict[str, list[str]] | None" = None,
     skip_carry: bool = False,
 ) -> ExecPrep:
@@ -842,6 +842,7 @@ class EffectiveConfig:
     auths: dict[str, dict]                 # 槽名 → {bindingId, system, envId, isDefault, source}
     missing_auths: list[str]
     carry: dict[str, dict[str, dict]]      # raw svc → path → {value, source}
+    # (计划切片 5:value 为 JSON 分型;source 对象值 = 叶级 source 树)
     carry_defaults: dict[str, dict]        # path → {value, source}
 
 
@@ -853,7 +854,7 @@ async def resolve_effective_config(
     environment: Any = None,
     cred_project_id: int | None = None,
     slot_map: dict[str, str] | None = None,
-    exec_carry_overrides: dict[str, dict[str, str | None]] | None = None,
+    exec_carry_overrides: dict[str, dict[str, Any]] | None = None,
     exec_carry_removals: "dict[str, list[str]] | None" = None,
 ) -> EffectiveConfig:
     """组合环境/地址/条目装载/carry(预览与执行同源;见类注释)。
@@ -962,8 +963,10 @@ async def resolve_effective_config(
             defaults_by_tier=tier_defaults)
     defaults_out: dict[str, dict] = {}
     for t in tiers:
-        for path, value in tier_defaults[t].items():
-            defaults_out[path] = {"value": value,
+        for path, item in tier_defaults[t].items():
+            if item.get("removed"):
+                continue  # 计划切片 5:墓碑不产值(删除的坐标不展示)
+            defaults_out[path] = {"value": item["value"],
                                   "source": f"{t[0]}:{t[1]}"}
 
     return EffectiveConfig(

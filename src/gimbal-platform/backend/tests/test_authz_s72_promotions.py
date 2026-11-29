@@ -45,8 +45,10 @@ async def _put_carry(
         params["projectId"] = project_id
     r = await client.put(
         "/api/carry/bindings/fin", headers=headers,
-        params=params, json={"bindings": entries})
-    assert r.status_code == 200, r.text
+        params=params, json={"bindings": {
+            k: (v if isinstance(v, dict) else {"value": v})
+            for k, v in entries.items()}})
+    assert r.status_code in (200, 201), r.text   # 新建坐标 → 201(切片 5)
 
 
 async def _put_source_space_cfg(
@@ -260,7 +262,8 @@ class TestApprovalFlow:
         r = await client.get(
             "/api/carry/bindings/fin", headers=h_adm,
             params={"scope": "project", "projectId": pid})
-        assert r.json()["bindings"]["host"] == "prod"
+        assert r.json()["bindings"]["host"] == {"value": "prod",
+                                                "removed": False}
         assert "token" not in r.json()["bindings"]
         # 副本进项目;通知:申请人收到 approved
         from sqlalchemy import select as sa_select

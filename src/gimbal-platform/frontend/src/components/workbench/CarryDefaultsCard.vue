@@ -53,7 +53,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useCardSize } from './registry'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
-import { getDefaults } from '@/api/carry'
+import { entryDisplay, entryValue, getDefaults } from '@/api/carry'
 
 interface CarryRow { path: string; value: string; isNull: boolean }
 
@@ -71,12 +71,14 @@ const wbT = (suffix: string) => `wb-card-carry-${suffix}`
 onMounted(async () => {
   try {
     const map = await getDefaults()
+    // 计划切片 5:union 条目解码(墓碑 = 删除的坐标,不进卡片值列表)
     rows.value = Object.entries(map)
-      .map(([path, v]) => ({
-        path,
-        isNull: v === null || v === undefined || v === '',
-        value: v === null || v === undefined ? '' : String(v),
-      }))
+      .filter(([, v]) => !(v && 'removed' in v && v.removed))
+      .map(([path, v]) => {
+        const text = entryDisplay(v)
+        return { path, isNull: text === '' && entryValue(v) === null,
+                 value: text }
+      })
       .sort((a, b) => a.path.localeCompare(b.path))
   } catch {
     error.value = '默认值加载失败'

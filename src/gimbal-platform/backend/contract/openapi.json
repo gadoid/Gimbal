@@ -1569,11 +1569,16 @@
         "type": "object"
       },
       "BindingRowOut": {
-        "description": "S4 列表行级层标签(flat bindings 之外的可见层明细)。\n``serviceName`` = config_key(键域三级:条目/服务/系统,字段名沿\n旧兼容);环境覆盖维已退役(§8.4,2026-11-17)。",
+        "description": "S4 列表行级层标签(flat bindings 之外的可见层明细)。\n``serviceName`` = config_key(键域三级:条目/服务/系统,字段名沿\n旧兼容);环境覆盖维已退役(§8.4,2026-11-17)。计划切片 5:墓碑行\nremoved=true(值 SQL NULL;value 字段恒 None)。",
         "properties": {
           "fieldPath": {
             "title": "Fieldpath",
             "type": "string"
+          },
+          "removed": {
+            "default": false,
+            "title": "Removed",
+            "type": "boolean"
           },
           "scope": {
             "title": "Scope",
@@ -1589,9 +1594,7 @@
           },
           "value": {
             "anyOf": [
-              {
-                "type": "string"
-              },
+              {},
               {
                 "type": "null"
               }
@@ -1615,10 +1618,10 @@
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "type": "string"
+                    "$ref": "#/components/schemas/CarryEntryValueOut"
                   },
                   {
-                    "type": "null"
+                    "$ref": "#/components/schemas/CarryEntryRemovedOut"
                   }
                 ]
               },
@@ -2113,6 +2116,38 @@
         "title": "CarryEndpointMini",
         "type": "object"
       },
+      "CarryEntryRemovedOut": {
+        "properties": {
+          "removed": {
+            "const": true,
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "CarryEntryRemovedOut",
+        "type": "object"
+      },
+      "CarryEntryValueOut": {
+        "properties": {
+          "removed": {
+            "const": false,
+            "default": false,
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "CarryEntryValueOut",
+        "type": "object"
+      },
       "CarryFieldFace": {
         "properties": {
           "description": {
@@ -2149,10 +2184,10 @@
             "additionalProperties": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/_CarryEntryValue"
                 },
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/_CarryEntryRemoved"
                 }
               ]
             },
@@ -2846,15 +2881,18 @@
             "title": "Path",
             "type": "string"
           },
+          "removed": {
+            "default": false,
+            "title": "Removed",
+            "type": "boolean"
+          },
           "service": {
             "title": "Service",
             "type": "string"
           },
           "sourceValue": {
             "anyOf": [
-              {
-                "type": "string"
-              },
+              {},
               {
                 "type": "null"
               }
@@ -2884,10 +2922,10 @@
             "additionalProperties": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/_CarryEntryValue"
                 },
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/_CarryEntryRemoved"
                 }
               ]
             },
@@ -2904,10 +2942,10 @@
             "additionalProperties": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/CarryEntryValueOut"
                 },
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/CarryEntryRemovedOut"
                 }
               ]
             },
@@ -7937,10 +7975,10 @@
             "additionalProperties": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/CarryEntryValueOut"
                 },
                 {
-                  "type": "null"
+                  "$ref": "#/components/schemas/CarryEntryRemovedOut"
                 }
               ]
             },
@@ -9397,6 +9435,12 @@
             "additionalProperties": {
               "anyOf": [
                 {
+                  "$ref": "#/components/schemas/_CarryEntryValue"
+                },
+                {
+                  "$ref": "#/components/schemas/_CarryEntryRemoved"
+                },
+                {
                   "type": "string"
                 },
                 {
@@ -9404,7 +9448,7 @@
                 }
               ]
             },
-            "description": "{字段: 值} —— 该系统在此业务过程下带的参数; null = 显式注入 JSON null",
+            "description": "{字段: 条目} —— 该系统在此业务过程下带的参数;条目 = {\"value\": <JSON>}(null = 显式注入 JSON null) | {\"removed\": true}(墓碑 = 删除此坐标,计划切片 5严格 union);存量裸形(字符串/ null)兼容读写",
             "maxProperties": 64,
             "propertyNames": {
               "maxLength": 255,
@@ -10099,6 +10143,42 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "_CarryEntryRemoved": {
+        "additionalProperties": false,
+        "description": "墓碑:``{\"removed\": true}``(计划切片 5 请求形状表)。",
+        "properties": {
+          "removed": {
+            "const": true,
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "_CarryEntryRemoved",
+        "type": "object"
+      },
+      "_CarryEntryValue": {
+        "additionalProperties": false,
+        "description": "值行:``{\"value\": <JSON>}``(removed 显式 false 或缺省)。",
+        "properties": {
+          "removed": {
+            "const": false,
+            "default": false,
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "_CarryEntryValue",
         "type": "object"
       },
       "_SuiteRunIn": {

@@ -55,8 +55,10 @@ async def test_carry_ops_apply_and_snapshot(client):
         assert r.status_code == 200, r.text
 
     async with db_module.SessionLocal() as db:
-        assert await carry_store.get_bindings(db, "fin-service") == {"$.new": "v1"}
-        assert await carry_store.get_defaults(db) == {"$.appCode": "TRACE-V2"}
+        assert await carry_store.get_bindings(db, "fin-service") == {
+            "$.new": {"value": "v1"}}
+        assert await carry_store.get_defaults(db) == {
+            "$.appCode": {"value": "TRACE-V2"}}
         # 场景零触碰(D1):op 不寻址任何场景
         assert (await db.execute(select(ComposerScenario))).scalars().all() == []
 
@@ -83,7 +85,8 @@ async def test_carry_batch_rollback_restores(client):
                           headers=admin)
     assert r.status_code == 200, r.text
     async with db_module.SessionLocal() as db:
-        assert await carry_store.get_bindings(db, "fin-service") == {"$.old": "v1"}
+        assert await carry_store.get_bindings(db, "fin-service") == {
+            "$.old": {"value": "v1"}}
         statuses = {o.status for o in (await db.execute(
             select(AdaptationOp))).scalars()}
     assert statuses == {"applied", "skipped"}  # pending → skipped by rollback

@@ -96,8 +96,9 @@ def test_0054_migrates_user_layer_into_default_config():
             ("INSERT INTO carry_service_bindings (service_name, scope,"
              " scope_id, field_path, value, updated_by_id,"
              " updated_by_name)"
-             " VALUES ('fin-service', 'user', :u, '$.grade', 'B', NULL, 't'),"
-             "        ('crm-service',  'user', :u, '$.city', 'SZ', NULL, 't')",
+             " VALUES ('fin-service', 'user', :u, '$.grade', '\"B\"', NULL,"
+             " 't'),        ('crm-service',  'user', :u, '$.city', '\"SZ\"',"
+             " NULL, 't')",
              {"u": uid}),
             ("INSERT INTO exec_configs (scope, scope_id, name, is_default,"
              " environment_id, payload, created_at, updated_at)"
@@ -171,7 +172,8 @@ async def test_user_carry_layer_no_longer_a_tier(client, fresh_db):
         await s.execute(_t(
             "INSERT INTO carry_service_bindings (config_key, scope,"
             " scope_id, field_path, value, updated_by_name)"
-            " VALUES ('fin-service', 'user', :u, '$.a', 'stale', 't')"),
+            " VALUES ('fin-service', 'user', :u, '$.a', '\"stale\"',"
+            " 't')"),
             {"u": uid})
         await s.commit()
 
@@ -206,7 +208,7 @@ async def test_carry_api_user_scope_retired(client, fresh_db):
     assert r.json()["detail"]["code"] == "carry_user_scope_retired"
     r = await client.put("/api/carry/bindings/fin-service", headers=h,
                          params={"scope": "user"},
-                         json={"bindings": {"$.a": "x"}})
+                         json={"bindings": {"$.a": {"value": "x"}}})
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "carry_user_scope_retired"
     # 可见层并集不再含个人层

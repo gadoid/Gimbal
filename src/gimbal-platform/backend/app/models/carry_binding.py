@@ -1,8 +1,20 @@
-"""carry 值层存储(spec §3.1;重构 2026-11-16 坐标定死 §1.7)。
+"""carry 值层存储(spec §3.1;重构 2026-11-16 坐标定死 §1.7;UPC 计划
+切片 5(0074)起 value 迁 JSONB + 墓碑)。
 
-null 语义(写死):行存在即声明注入,value=NULL 注入 JSON null(显式空);
-行不存在才是"未配置",走降级链。值统一存 str(模板 ${var.x} 原样),
-注入时按契约 type 宽松转换。
+行 = 一坐标一事实,严格 union(计划切片 5 请求形状表):
+* 值行 ``removed=False``:``value`` 列存 JSON —— 字符串/数字/布尔/
+  对象/数组,``Value`` 为 JSON null(显式空)即「显式覆盖为空值」;
+  值为 None(Python)时 ORM 写 JSONB 'null' 用 ``JSON.NULL`` 标记,
+  防 None 被编成 SQL NULL;
+* 墓碑行 ``removed=True``:``value`` 为 **SQL NULL**(写面绕过 JSON
+  编码直接置 NULL)= 「删除此坐标」,更粗层的值不再透出,细粒度层
+  仍可重新定义(merge 见 carry_injection);
+* CHECK ``ck_carry_*_tombstone`` 钉死两形互斥;(removed AND value IS
+  NULL) OR (NOT removed AND value IS NOT NULL)。
+坐标键(``field_path``)仍是点分字符串(面形 ``$.a.b`` 主形,存量裸
+点分容忍);JSON Pointer 写键(/a/b,~0/~1)在 ``carry_store.
+normalize_path_key`` 归一 —— 值表键无法区分段内字面点,指针段含
+"." 拒绝(422)。
 
 配置坐标 = (scope, config_key, field_path):
 * scope 分层:公共项目层 < 项目层;``scope_id`` 多态指向
@@ -25,11 +37,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from ._types import UtcDateTime
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint, func, text
+from ._types import JsonVar, UtcDateTime
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.db import Base
+
+# 计划切片 5:墓碑互斥(removed ⇒ SQL NULL;值行 ⇒ value 非 SQL NULL,
+# 含 JSON null)。库级兜底,与迁移 0074 同名同式(fresh create_all 对齐)。
+_TOMBSTONE_CK = "(removed AND value IS NULL) OR (NOT removed AND value IS NOT NULL)"
 
 
 class CarryServiceBinding(Base):
@@ -39,6 +55,8 @@ class CarryServiceBinding(Base):
         # 0 避开 NULL 唯一性陷阱;同 config_key 两档并存靠该列区分)
         UniqueConstraint("scope", "scope_id", "config_key", "field_path",
                          "instance_env_id", name="uq_carry_svc_path"),
+        # 计划切片 5:值/墓碑互斥(一坐标一事实)
+        CheckConstraint(_TOMBSTONE_CK, name="ck_carry_svc_tombstone"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -59,7 +77,12 @@ class CarryServiceBinding(Base):
                                           default=0,
                                           server_default=text("0"))
     field_path: Mapped[str] = mapped_column(String(255))
-    value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 计划切片 5(0074):Text → JSONB(JsonVar);SQL NULL 仅墓碑
+    # (removed=True),值行的 JSON null 用 JSON.NULL 写入
+    value: Mapped["object | None"] = mapped_column(JsonVar, nullable=True)
+    removed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default=text("false"))
     # 三件套规范(§2.2):溯源列 FK SET NULL + 姓名快照
     updated_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -76,6 +99,7 @@ class CarryGlobalDefault(Base):
     __table_args__ = (
         UniqueConstraint("scope", "scope_id", "field_path",
                          name="uq_carry_default_path"),
+        CheckConstraint(_TOMBSTONE_CK, name="ck_carry_default_tombstone"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -86,7 +110,11 @@ class CarryGlobalDefault(Base):
     scope_id: Mapped[int] = mapped_column(Integer, nullable=False,
                                           default=0,
                                           server_default=text("0"))
-    value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 计划切片 5(0074):同绑定表,value JSONB + removed 墓碑
+    value: Mapped["object | None"] = mapped_column(JsonVar, nullable=True)
+    removed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default=text("false"))
     # 三件套规范(§2.2):溯源列 FK SET NULL + 姓名快照
     updated_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True

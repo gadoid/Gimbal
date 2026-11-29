@@ -45,21 +45,22 @@ async def test_store_instance_roundtrip_and_isolation(fresh_db):
             updated_by_id=None, updated_by_name="u")
         await db.commit()
         # 两档并存:基线读只见基线,实例读只见实例(env 坐标精确)
-        assert await carry_store.get_bindings(db, "fin") == {"$.a": "svc"}
+        assert await carry_store.get_bindings(db, "fin") == \
+            {"$.a": {"value": "svc"}}
         assert await carry_store.get_instance_bindings(db, "fin", 2) == \
-            {"$.a": "inst", "$.n": None}
+            {"$.a": {"value": "inst"}, "$.n": {"value": None}}
         assert await carry_store.get_instance_bindings(db, "fin", 1) == {}
         # 基线整表替换不波及实例行(同名碰撞:键同为 "fin")
         await carry_store.put_bindings(
             db, "fin", {"$.a": "svc2"},
             updated_by_id=None, updated_by_name="u")
         inst = await carry_store.get_instance_bindings(db, "fin", 2)
-        assert inst["$.a"] == "inst"
+        assert inst["$.a"] == {"value": "inst"}
         # 实例整表替换不波及基线
         await carry_store.put_instance_bindings(
             db, "fin", 2, {"$.x": "1"},
             updated_by_id=None, updated_by_name="u")
-        assert await carry_store.get_bindings(db, "fin") == {"$.a": "svc2"}
+        assert await carry_store.get_bindings(db, "fin") ==             {"$.a": {"value": "svc2"}}
         await db.commit()
 
 
@@ -173,11 +174,13 @@ async def test_api_instance_endpoints_gates(client, plate):
     # 实例档读写回环(值对该系统全部服务在本环境生效)
     r = await client.put(
         f"/api/carry/bindings/fin/instances/{envs['UAT']}", headers=admin,
-        json={"bindings": {"$.a": "inst", "$.n": None}})
-    assert r.status_code == 200, r.text
+        json={"bindings": {"$.a": {"value": "inst"},
+                           "$.n": {"value": None}}})
+    assert r.status_code == 201, r.text   # 计划切片 5:新建坐标 → 201
     r = await client.get(
         f"/api/carry/bindings/fin/instances/{envs['UAT']}", headers=admin)
-    assert r.json()["bindings"] == {"$.a": "inst", "$.n": None}
+    assert r.json()["bindings"] == {"$.a": {"value": "inst", "removed": False},
+                                    "$.n": {"value": None, "removed": False}}
 
     # 404:主档无该系统
     r = await client.put(
@@ -226,17 +229,17 @@ async def test_api_same_name_service_tier_still_writable(client, plate):
     admin = await _admin(client)
 
     r = await client.put("/api/carry/bindings/pay", headers=admin,
-                         json={"bindings": {"$.a": "svc"}})
-    assert r.status_code == 200, r.text
+                         json={"bindings": {"$.a": {"value": "svc"}}})
+    assert r.status_code == 201, r.text
     r = await client.put(
         f"/api/carry/bindings/pay/instances/{env}", headers=admin,
-        json={"bindings": {"$.a": "inst"}})
-    assert r.status_code == 200, r.text
+        json={"bindings": {"$.a": {"value": "inst"}}})
+    assert r.status_code == 201, r.text
     r = await client.get("/api/carry/bindings/pay", headers=admin)
-    assert r.json()["bindings"] == {"$.a": "svc"}
+    assert r.json()["bindings"] == {"$.a": {"value": "svc", "removed": False}}
     r = await client.get(
         f"/api/carry/bindings/pay/instances/{env}", headers=admin)
-    assert r.json()["bindings"] == {"$.a": "inst"}
+    assert r.json()["bindings"] == {"$.a": {"value": "inst", "removed": False}}
 
 
 async def test_drift_reports_instance_rows(client, plate):
@@ -327,7 +330,8 @@ def test_migration_0063_drops_system_rows_keeps_service_rows():
                         "INSERT INTO carry_service_bindings"
                         " (config_key, scope, scope_id, field_path, value,"
                         " updated_by_name)"
-                        " VALUES (:k, 'project', 0, '$.a', 'v', 'seed')"),
+                        " VALUES (:k, 'project', 0, '$.a', '\"v\"',"
+                        " 'seed')"),
                         {"k": key})
         finally:
             eng.dispose()
@@ -350,7 +354,8 @@ def test_migration_0063_drops_system_rows_keeps_service_rows():
                     "INSERT INTO carry_service_bindings"
                     " (config_key, scope, scope_id, field_path, value,"
                     " updated_by_name, instance_env_id)"
-                    " VALUES ('pay', 'project', 0, '$.a', 'v2', 'seed', 7)"))
+                    " VALUES ('pay', 'project', 0, '$.a', '\"v2\"',"
+                    " 'seed', 7)"))
                 cols = conn.execute(text(
                     "SELECT constraint_name FROM information_schema"
                     ".table_constraints WHERE constraint_name ="

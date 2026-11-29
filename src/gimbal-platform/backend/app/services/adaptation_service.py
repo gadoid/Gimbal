@@ -462,6 +462,36 @@ def carry_scope_of(batch: AdaptationBatch) -> "tuple[str, int] | None":
     return (batch.carry_scope, batch.carry_scope_id or 0)
 
 
+def _carry_apply_entries(entries: dict, kind: str, payload: dict) -> dict:
+    """carry op 的条目重放(**单源**:apply 落表与 rollback 期望态重放
+    共用,两路永不漂移)。计划切片 5 union 化:
+
+    * addCarryBinding → ``{"value": <JSON>}``;payload 带
+      ``removed: true`` 时写墓碑条目;
+    * removeCarryBinding → **墓碑条目**(计划切片 5:remove = 删除此
+      坐标,更粗层的值不再透出,细粒度层仍可重新定义 —— 不再 pop,
+      pop 行删除会让更粗层透出);已墓碑 = 幂等终态;
+    * renameCarryPath → src 条目挪 dst(src 行删除,语义沿旧 ——
+      改名不遮更粗层,旧名值回落原层)。
+
+    KeyError/ValueError = 冲突(路径缺/占),调用方各自映射。"""
+    out = dict(entries)
+    if kind == "renameCarryPath":
+        src, dst = payload["from"], payload["to"]
+        if src not in out:
+            raise KeyError(f"carry_path_not_found: {src}")
+        if dst in out:
+            raise ValueError(f"carry_path_conflict: {dst} already present")
+        out[dst] = out.pop(src)
+    elif kind == "addCarryBinding":
+        out[payload["path"]] = (
+            {"removed": True} if payload.get("removed") is True
+            else {"value": payload.get("value")})
+    else:  # removeCarryBinding
+        out[payload["path"]] = {"removed": True}
+    return out
+
+
 async def _apply_carry_op(db: AsyncSession, op: AdaptationOp,
                           payload: dict,
                           scope: "tuple[str, int] | None" = None,
@@ -477,59 +507,19 @@ async def _apply_carry_op(db: AsyncSession, op: AdaptationOp,
         raise ValueError(
             f"carry_system_key_retired: {service} — 系统档已退场(§8.9),"
             "按部署差异化写实例档;实例键适配 op 暂不支持,请人工处理")
-    if op.op_type == "renameCarryPath":
-        src, dst = payload["from"], payload["to"]
-        if service:
-            entries = await carry_store.get_bindings(db, service, scope)
-        else:
-            entries = await carry_store.get_defaults(db, scope)
-        if src not in entries:
-            raise KeyError(f"carry_path_not_found: {src}")
-        if dst in entries:
-            raise ValueError(f"carry_path_conflict: {dst} already present")
-        old = dict(entries)
-        entries[dst] = entries.pop(src)
-        if service:
-            await carry_store.put_bindings(
-                db, service, entries, scope=scope,
-                updated_by_id=None, updated_by_name="adaptation")
-        else:
-            await carry_store.put_defaults(
-                db, entries, scope=scope,
-                updated_by_id=None, updated_by_name="adaptation")
-    elif op.op_type == "addCarryBinding":
-        path, value = payload["path"], payload.get("value")
-        if service:
-            entries = await carry_store.get_bindings(db, service, scope)
-            old = dict(entries)
-            entries[path] = value
-            await carry_store.put_bindings(
-                db, service, entries, scope=scope,
-                updated_by_id=None, updated_by_name="adaptation")
-        else:
-            entries = await carry_store.get_defaults(db, scope)
-            old = dict(entries)
-            entries[path] = value
-            await carry_store.put_defaults(
-                db, entries, scope=scope,
-                updated_by_id=None, updated_by_name="adaptation")
-    else:  # removeCarryBinding
-        path = payload["path"]
-        if service:
-            entries = await carry_store.get_bindings(db, service, scope)
-        else:
-            entries = await carry_store.get_defaults(db, scope)
-        old = dict(entries)
-        entries.pop(path, None)  # 收敛:缺行 = 已达终态
-        if service:
-            await carry_store.put_bindings(
-                db, service, entries, scope=scope,
-                updated_by_id=None, updated_by_name="adaptation")
-        else:
-            await carry_store.put_defaults(
-                db, entries, scope=scope,
-                updated_by_id=None, updated_by_name="adaptation")
-    return (service, old, dict(entries))
+    entries = (await carry_store.get_bindings(db, service, scope)
+               if service else await carry_store.get_defaults(db, scope))
+    old = dict(entries)
+    new = _carry_apply_entries(entries, op.op_type, payload)
+    if service:
+        await carry_store.put_bindings(
+            db, service, new, scope=scope,
+            updated_by_id=None, updated_by_name="adaptation")
+    else:
+        await carry_store.put_defaults(
+            db, new, scope=scope,
+            updated_by_id=None, updated_by_name="adaptation")
+    return (service, old, new)
 
 
 async def open_carry_batch(db: AsyncSession, *, service: str | None,
@@ -861,14 +851,13 @@ async def _rollback_carry(db: AsyncSession, snap: AdaptationSnapshot,
         payload = {**(op.payload or {})}
         if payload.get("service") != service:
             continue
-        kind = op.op_type
-        if kind == "renameCarryPath":
-            if payload["from"] in expected:
-                expected[payload["to"]] = expected.pop(payload["from"])
-        elif kind == "addCarryBinding":
-            expected[payload["path"]] = payload.get("value")
-        else:
-            expected.pop(payload.get("path"), None)
+        # 期望态重放与 apply 共用同一函数(单源;KeyError/ValueError =
+        # 重放冲突 —— before 快照里 src 缺失等,与库态被批外编辑同判)
+        try:
+            expected = _carry_apply_entries(expected, op.op_type, payload)
+        except (KeyError, ValueError) as conflict:
+            raise _RollbackConflict(
+                f"replay_failed: op {op.id}: {conflict}") from conflict
     current = (await carry_store.get_bindings(db, service, scope)
                if service else await carry_store.get_defaults(db, scope))
     if current != expected:

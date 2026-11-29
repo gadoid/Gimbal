@@ -62,8 +62,9 @@ class ExecConfigChoice:
     explicit: bool
     # 别名全名 → 条目名(换池内取用;注入标签不变)
     bindings: dict[str, str] = field(default_factory=dict)
-    # 目录服务名 → {字段: 值|null=显式注入 null}
-    carry_overrides: dict[str, dict[str, str | None]] = field(
+    # 目录服务名 → {字段: JSON 值|null=显式注入 null}(计划切片 5:
+    # 值分型,对象/数组原样;union 值行的 tombstone 归入 removals)
+    carry_overrides: dict[str, dict[str, Any]] = field(
         default_factory=dict)
     # 目录服务名 → (carry 键,…)(§11.4 remove 指针解码后的平键;被删
     # 键从生效 carry 对象消失,预览/物化同源,不再回填)
@@ -100,12 +101,22 @@ def decode_carry_removal_pointer(pointer: str) -> str:
     return ".".join(parts)
 
 
+def _body_key(key: str) -> str:
+    """配置覆盖键 → 体路径($. 前缀剥除;与 merge 的键归一同式)。"""
+    return key[2:] if key.startswith("$.") else key
+
+
 def _flatten(systems: Any) -> tuple[dict[str, str],
-                                    dict[str, dict[str, str | None]],
+                                    dict[str, dict[str, Any]],
                                     dict[str, tuple[str, ...]],
                                     frozenset[str]]:
+    """payload systems → 链条值对象(计划切片 5 union 贯通):
+    carryOverrides 条目 = ``{"value"}`` | ``{"removed": true}`` 两形
+    (严格 union)或存量裸形(str | None)—— 三形都收;union 值行拆出
+    JSON 值(None = 显式注入 JSON null),tombstone 行归入该服务的
+    removals(体路径,与 carryRemovals 指针解码后的键同域)。"""
     bindings: dict[str, str] = {}
-    carries: dict[str, dict[str, str | None]] = {}
+    carries: dict[str, dict[str, Any]] = {}
     removals: dict[str, tuple[str, ...]] = {}
     circled: set[str] = set()
     for s in systems or []:
@@ -114,13 +125,29 @@ def _flatten(systems: Any) -> tuple[dict[str, str],
         for k, v in (s.get("bindings") or {}).items():
             if isinstance(k, str) and isinstance(v, str) and v:
                 bindings[k] = v
+        svc = str(s.get("service") or "")
         carry = s.get("carryOverrides")
         if isinstance(carry, dict) and carry:
-            carries[str(s.get("service") or "")] = dict(carry)
+            vals: dict[str, Any] = {}
+            rms: list[str] = []
+            for k, v in carry.items():
+                if not isinstance(k, str):
+                    continue
+                if isinstance(v, dict):
+                    if v.get("removed"):
+                        rms.append(_body_key(k))
+                        continue
+                    v = v.get("value")
+                vals[k] = v
+            if vals:
+                carries[svc] = vals
+            if rms:
+                removals[svc] = tuple(rms)
         rem = s.get("carryRemovals")
         if isinstance(rem, list) and rem:
-            removals[str(s.get("service") or "")] = tuple(
-                decode_carry_removal_pointer(p) for p in rem)
+            removals[svc] = tuple(
+                (removals.get(svc) or ())
+                + tuple(decode_carry_removal_pointer(p) for p in rem))
         for a in (s.get("aliases") or []):
             if isinstance(a, str) and a.strip():
                 circled.add(a.strip())
@@ -350,7 +377,7 @@ async def bindable_options(
 
 def carry_overrides_for(
     choice: ExecConfigChoice | None,
-) -> dict[str, dict[str, str | None]] | None:
+) -> dict[str, dict[str, Any]] | None:
     """选定配置的 carry 覆盖 —— 「选定执行配置层」的链位输入(§11.4:
     公共 < 项目 Carry 资源 < 选定执行配置覆盖)。单选语义下选定行即
     全部配置层;执行与预览共用本裁决,口径不得漂移。"""
@@ -371,7 +398,7 @@ def carry_removals_for(
 
 async def project_default_carry_overrides(
     db: AsyncSession, project_id: int | None,
-) -> dict[str, dict[str, str | None]] | None:
+) -> dict[str, dict[str, Any]] | None:
     """容器默认执行配置的 carry 覆盖(**分析面专用** —— 晋升冲突对照
     等非执行链读者;执行链的单选已含该行,不经过本函数)。确定性取
     默认行(容器管理员/属主维护;无默认行 = 无本层)。"""

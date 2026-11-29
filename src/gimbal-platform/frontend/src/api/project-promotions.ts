@@ -4,13 +4,21 @@
  */
 import http from './http'
 
+/** 计划切片 5:值为 JSON 分型(对象/数组/数字/布尔/null 原样)——
+ * wire 侧用 unknown 承载(展示层 conflictText 解码;递归 JSON 类型在
+ * vue-tsc 模板检查下展开过深)。 */
+export type PromotionJson = unknown
+
 export interface PromotionConflict {
   service: string
   path: string
-  /** 原件在私有区的有效值(公共层 < 个人层) */
-  sourceValue: string | null
-  /** 项目层有效值(null = 项目层缺口 —— 采纳原件值即补写) */
-  projectValue: string | null
+  /** 原件在源层的有效值(公共层 < 源容器层 < 源默认执行配置) */
+  sourceValue: PromotionJson | null
+  /** 项目层有效值(null = 项目层缺口/墓碑 —— 采纳原件值即补写) */
+  projectValue: PromotionJson | null
+  /** 计划切片 5:true = 该侧是墓碑(删除此坐标;采纳墓碑 → 目标层同写墓碑) */
+  sourceRemoved?: boolean
+  projectRemoved?: boolean
   scenarioId?: string   // 用例集提升:来自哪个成员场景
 }
 
@@ -93,7 +101,8 @@ export function getPromotion(id: number): Promise<PromotionOut> {
 
 export function approvePromotion(
   id: number, decisions: { service: string; path: string;
-    use: 'source' | 'project'; sourceValue?: string | null }[],
+    use: 'source' | 'project'; sourceValue?: PromotionJson | null;
+    removed?: boolean }[],
 ): Promise<PromotionOut> {
   return http.post(`/project-promotions/${id}/approve`, { decisions })
     .then((r) => r.data)

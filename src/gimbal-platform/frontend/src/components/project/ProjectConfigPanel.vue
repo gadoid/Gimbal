@@ -101,7 +101,8 @@
                   :data-testid="`${defaultsTid}-row-${i}`">
                 <td><span class="mono dk">{{ row.k }}</span></td>
                 <td>
-                  <code v-if="row.v === null" class="mono nullv">null(显式抹除)</code>
+                  <code v-if="row.removed" class="mono nullv">已删除(墓碑)</code>
+                  <code v-else-if="row.v === null" class="mono nullv">null(显式抹除)</code>
                   <code v-else class="mono">{{ row.v }}</code>
                 </td>
               </tr>
@@ -229,7 +230,7 @@ import {
   getSlotStatus, patchProject, type ProjectOut, type SlotStatusRow,
 } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
-import { getDefaults, type ScopeTarget } from '@/api/carry'
+import { entryDisplay, getDefaults, type ScopeTarget } from '@/api/carry'
 import { listScenarios } from '@/api/scenario-composer'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -308,7 +309,7 @@ async function saveEnv(): Promise<void> {
 }
 
 // ── ③ 默认值(只读;手写编辑 2026-11-18 退场)─────────────────────
-const defaultsRows = ref<Array<{ k: string; v: string | null }>>([])
+const defaultsRows = ref<Array<{ k: string; v: string | null; removed: boolean }>>([])
 const defaultsLoading = ref(true)
 /** 默认值读取失败(FE-02):失败≠该层为空 */
 const defaultsError = ref(false)
@@ -318,9 +319,15 @@ async function loadDefaults(): Promise<void> {
   defaultsError.value = false
   try {
     const d = await getDefaults(defaultsTarget.value)
+    // 计划切片 5:union 条目解码展示(墓碑 = 已删除坐标;对象/数组
+    // JSON 文本;null = 显式抹除)
     defaultsRows.value = Object.entries(d ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => ({ k, v: v ?? null }))
+      .map(([k, v]) => {
+        const removed = !!v && 'removed' in v && v.removed === true
+        const val = removed ? null : entryDisplay(v)
+        return { k, v: val === '' && !removed ? '' : val, removed }
+      })
   } catch {
     defaultsRows.value = []
     defaultsError.value = true

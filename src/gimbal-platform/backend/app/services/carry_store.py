@@ -1,6 +1,13 @@
-"""carry 值层读写(spec §3.2 API 的 store 面)。
+"""carry 值层读写(spec §3.2 API 的 store 面;计划切片 5 union 化)。
 
 PUT 语义 = 整体替换(行集 diff:删缺键、upsert 在键);调用方负责 commit。
+
+**值表条目(计划切片 5 严格 union)**:读写统一 ``{"value": <JSON>}`` |
+``{"removed": True}`` 两形 —— 值行存 JSON(字符串/数字/布尔/对象/数组/
+JSON null = 显式空),墓碑行 value 为 SQL NULL(写面用 ``null()`` 表达式
+绕过 ORM 对 None 的 JSON 编码)= 删除此坐标。兼容形态:调用方传裸值
+(str/None)按值行收(存量调用方零改动)。坐标键归一见
+:func:`normalize_path_key`(JSON Pointer 写键)。
 
 authz M2a S4 作用域分层:读写都带 ``scope``(('project', 项目id) |
 ('user', 用户id);公共项目行 = 旧全局层);``scope=None``(缺省)= 公共
@@ -10,12 +17,96 @@ authz M2a S4 作用域分层:读写都带 ``scope``(('project', 项目id) |
 """
 from __future__ import annotations
 
-from sqlalchemy import delete, select
+import re
+from typing import Any
+
+from sqlalchemy import delete, null, select
 
 from ..models.carry_binding import CarryGlobalDefault, CarryServiceBinding
 from .field_state_resolution import carry_face
 
 Scope = "tuple[str, int]"
+
+# 值表条目:{"value": <JSON>} | {"removed": True}(计划切片 5 严格 union;
+# 值行 value=None = JSON null 显式空,与墓碑的 SQL NULL 是两个事实)。
+
+
+class CarryPathError(ValueError):
+    """坐标键非法(指针转义/空段/数组下标段/段内字面点)—— 写面 422。"""
+
+
+_PTR_BAD_ESC = re.compile(r"~(?![01])")
+
+
+def normalize_path_key(key: str) -> str:
+    """写键归一(计划切片 5 JSON Pointer):``/`` 开头 = 指针形 ——
+    ``~1``→``/``、``~0``→``~``,段切分后点分合并,落 ``$.`` 前缀面形
+    (值表键与 plate 声明面同形,注入匹配 ``path not in bound`` 才命中);
+    其余(点分,存量形态,含 ``$.`` 前缀)原样透传。
+
+    指针段内字面点无法与段分隔区分(值表键是点分串)→ 拒绝 ——
+    ``/a.b`` 422,``/a/b`` 可创建;空段/数组下标段同理拒绝(数组位置
+    不是稳定坐标,值层合并按整值覆盖)。"""
+    if not isinstance(key, str) or not key:
+        raise CarryPathError(f"carry 坐标键须为非空字符串: {key!r}")
+    if not key.startswith("/"):
+        return key
+    segs: list[str] = []
+    for tok in key[1:].split("/"):
+        if "~" in tok and _PTR_BAD_ESC.search(tok):
+            raise CarryPathError(f"carry 指针转义非法(~ 后须 0/1): {key!r}")
+        tok = tok.replace("~1", "/").replace("~0", "~")
+        if not tok:
+            raise CarryPathError(f"carry 指针含空段: {key!r}")
+        if tok.isdigit():
+            raise CarryPathError(
+                f"carry 指针进入数组(下标段拒绝): {key!r}")
+        if "." in tok:
+            raise CarryPathError(
+                f"carry 指针段含字面点(值表键点分定段,无法区分): {key!r}")
+        segs.append(tok)
+    return "$." + ".".join(segs)
+
+
+def entry_of_row(row) -> dict:
+    """ORM 行 → 值表条目(严格 union):墓碑 → ``{"removed": True}``;
+    值行 → ``{"value": <JSON>}``(JSONB null 读回 None = 显式空)。"""
+    if row.removed:
+        return {"removed": True}
+    return {"value": row.value}
+
+
+def _rows_to_entries(rows) -> dict[str, dict]:
+    return {r.field_path: entry_of_row(r) for r in rows}
+
+
+def _normalize_entries(entries: dict | None) -> dict[str, dict]:
+    """调用方条目 → 存储条目:键归一(指针/点分)+ 形状收敛。
+    union 两形严格收;裸值(str/None 兼容形态)按值行收(存量调用方
+    零改动);归一后两键同址 → 拒绝(写法碰撞)。"""
+    out: dict[str, dict] = {}
+    for raw_key, e in (entries or {}).items():
+        key = normalize_path_key(raw_key)
+        if isinstance(e, dict) and e.get("removed"):
+            item: dict[str, Any] = {"removed": True}
+        elif isinstance(e, dict) and "value" in e:
+            item = {"value": e["value"]}
+        else:
+            item = {"value": e}
+        if key in out:
+            raise CarryPathError(
+                f"carry 坐标键归一后重复({raw_key!r} 与已收键同址)")
+        out[key] = item
+    return out
+
+
+def _bind_item(item: dict) -> dict:
+    """条目 → ORM 列值:墓碑 = SQL NULL(``null()`` 表达式绕过 ORM 对
+    None 的 JSON 编码,计划切片 5 请求形状表)+ removed;值行 None =
+    JSONB 'null'(none_as_null 缺省 False)。"""
+    if item.get("removed"):
+        return {"value": null(), "removed": True}
+    return {"value": item.get("value"), "removed": False}
 
 
 async def public_scope(db) -> "tuple[str, int]":
@@ -59,10 +150,11 @@ async def visible_scopes(db, user) -> "list[tuple[str, int]]":
 
 async def get_bindings(db, config_key: str,
                        scope: "tuple[str, int] | None" = None,
-                       ) -> dict[str, str | None]:
-    """键 → 生效绑定(注入读面;§8.9 只读基线行 = 条目/服务档,
+                       ) -> dict[str, dict]:
+    """键 → 生效绑定条目(注入读面;§8.9 只读基线行 = 条目/服务档,
     实例行由 :func:`get_instance_bindings` 单读)。层序/键域合并在
-    ``carry_injection.build_carry_context``。"""
+    ``carry_injection.build_carry_context``。**含墓碑行**(墓碑是值表
+    的一等事实,merge 靠它删更粗层坐标;消费面按需滤/弹)。"""
     scope = await _scoped(db, scope)
     rows = (await db.execute(
         select(CarryServiceBinding).where(
@@ -72,13 +164,13 @@ async def get_bindings(db, config_key: str,
             CarryServiceBinding.instance_env_id == 0,
         )
     )).scalars().all()
-    return {r.field_path: r.value for r in rows}
+    return _rows_to_entries(rows)
 
 
 async def put_bindings(
     db,
     config_key: str,
-    entries: dict[str, str | None],
+    entries: dict,
     *,
     updated_by_id: int | None,
     updated_by_name: str,
@@ -86,18 +178,20 @@ async def put_bindings(
 ) -> None:
     """整体替换(行集 diff):替换坐标 = (scope, config_key, 基线行)。
     §8.9:删除范围恒限 ``instance_env_id=0`` —— 同 config_key 的实例
-    行(服务名=系统名同名碰撞时两档并存)不受基线整表替换波及。"""
+    行(服务名=系统名同名碰撞时两档并存)不受基线整表替换波及。
+    条目 = union 两形(墓碑行原样落表;缺键 = 行删除)。"""
     scope = await _scoped(db, scope)
+    items = _normalize_entries(entries)
     await db.execute(delete(CarryServiceBinding).where(
         CarryServiceBinding.config_key == config_key,
         CarryServiceBinding.scope == scope[0],
         CarryServiceBinding.scope_id == scope[1],
         CarryServiceBinding.instance_env_id == 0))
-    for path, value in sorted(entries.items()):
+    for path, item in sorted(items.items()):
         db.add(CarryServiceBinding(
             config_key=config_key,
             scope=scope[0], scope_id=scope[1],
-            field_path=path, value=value,
+            field_path=path, **_bind_item(item),
             updated_by_id=updated_by_id, updated_by_name=updated_by_name,
         ))
 
@@ -105,8 +199,8 @@ async def put_bindings(
 async def get_instance_bindings(
     db, system: str, env_id: int,
     scope: "tuple[str, int] | None" = None,
-) -> dict[str, str | None]:
-    """实例键 → 生效绑定(§8.9 实例档;坐标 = (scope, 系统名, 环境))。"""
+) -> dict[str, dict]:
+    """实例键 → 生效绑定条目(§8.9 实例档;坐标 = (scope, 系统名, 环境))。"""
     scope = await _scoped(db, scope)
     rows = (await db.execute(
         select(CarryServiceBinding).where(
@@ -116,14 +210,14 @@ async def get_instance_bindings(
             CarryServiceBinding.instance_env_id == env_id,
         )
     )).scalars().all()
-    return {r.field_path: r.value for r in rows}
+    return _rows_to_entries(rows)
 
 
 async def put_instance_bindings(
     db,
     system: str,
     env_id: int,
-    entries: dict[str, str | None],
+    entries: dict,
     *,
     updated_by_id: int | None,
     updated_by_name: str,
@@ -131,45 +225,48 @@ async def put_instance_bindings(
 ) -> None:
     """实例键整体替换(§8.9;替换坐标 = (scope, 系统名, 环境))。"""
     scope = await _scoped(db, scope)
+    items = _normalize_entries(entries)
     await db.execute(delete(CarryServiceBinding).where(
         CarryServiceBinding.config_key == system,
         CarryServiceBinding.scope == scope[0],
         CarryServiceBinding.scope_id == scope[1],
         CarryServiceBinding.instance_env_id == env_id))
-    for path, value in sorted(entries.items()):
+    for path, item in sorted(items.items()):
         db.add(CarryServiceBinding(
             config_key=system,
             instance_env_id=env_id,
             scope=scope[0], scope_id=scope[1],
-            field_path=path, value=value,
+            field_path=path, **_bind_item(item),
             updated_by_id=updated_by_id, updated_by_name=updated_by_name,
         ))
 
 
 async def get_defaults(db, scope: "tuple[str, int] | None" = None,
-                       ) -> dict[str, str | None]:
+                       ) -> dict[str, dict]:
+    """层默认条目(含墓碑;merge 靠它删同层更粗档坐标)。"""
     scope = await _scoped(db, scope)
     rows = (await db.execute(select(CarryGlobalDefault).where(
         CarryGlobalDefault.scope == scope[0],
         CarryGlobalDefault.scope_id == scope[1]))).scalars().all()
-    return {r.field_path: r.value for r in rows}
+    return _rows_to_entries(rows)
 
 
 async def put_defaults(
     db,
-    entries: dict[str, str | None],
+    entries: dict,
     *,
     updated_by_id: int | None,
     updated_by_name: str,
     scope: "tuple[str, int] | None" = None,
 ) -> None:
     scope = await _scoped(db, scope)
+    items = _normalize_entries(entries)
     await db.execute(delete(CarryGlobalDefault).where(
         CarryGlobalDefault.scope == scope[0],
         CarryGlobalDefault.scope_id == scope[1]))
-    for path, value in sorted(entries.items()):
+    for path, item in sorted(items.items()):
         db.add(CarryGlobalDefault(
-            field_path=path, value=value,
+            field_path=path, **_bind_item(item),
             scope=scope[0], scope_id=scope[1],
             updated_by_id=updated_by_id, updated_by_name=updated_by_name,
         ))
@@ -236,6 +333,9 @@ async def carry_drift(db, scope: "tuple[str, int] | None" = None) -> dict:
     服务声明并集(与实例键面端点同构),``instanceEnvId`` 标注环境;
     基线行 diff 不受实例行混入影响。
 
+    计划切片 5:墓碑行不进 diff(bound 集)—— 墓碑是「删除此坐标」
+    的事实,不是绑定值;面声明仍显示 uncovered(值层删了,面在)。
+
     返回 ``{"services": [...], "plateReachable": bool}``。
     """
     from . import service_names
@@ -249,6 +349,8 @@ async def carry_drift(db, scope: "tuple[str, int] | None" = None) -> dict:
     bound_by_service: dict[str, set[str]] = {}
     bound_by_instance: dict[tuple[str, int], set[str]] = {}
     for r in rows:
+        if r.removed:
+            continue  # 墓碑非绑定值(计划切片 5)
         if r.instance_env_id:
             bound_by_instance.setdefault(
                 (r.config_key, r.instance_env_id), set()).add(r.field_path)

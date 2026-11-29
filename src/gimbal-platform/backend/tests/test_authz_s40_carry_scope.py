@@ -197,27 +197,27 @@ async def test_api_scope_read_filter_and_write_gates(client):
     # global 写 = Admin+(普通用户 403)
     r = await client.put("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "global"},
-                         json={"bindings": {"$.a": "x"}})
+                         json={"bindings": {"$.a": {"value": "x"}}})
     assert r.status_code == 403, r.text
     r = await client.put("/api/carry/bindings/fin-service", headers=adm,
                          params={"scope": "global"},
-                         json={"bindings": {"$.a": "pub"}})
-    assert r.status_code == 200, r.text
+                         json={"bindings": {"$.a": {"value": "pub"}}})
+    assert r.status_code == 201, r.text  # 计划切片 5:新建坐标 → 201
     # user 层:分层⑥已收编(422 指路 /exec-configs)
     r = await client.put("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "user"},
-                         json={"bindings": {"$.a": "mine"}})
+                         json={"bindings": {"$.a": {"value": "mine"}}})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "carry_user_scope_retired"
     # project 层:普通成员 403;缺 projectId 422;项目不存在 404;
     # Admin+(ops.write)可写
     r = await client.put("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "project"},
-                         json={"bindings": {"$.a": "p"}})
+                         json={"bindings": {"$.a": {"value": "p"}}})
     assert r.status_code == 422, r.text
     r = await client.put("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "project", "projectId": pid},
-                         json={"bindings": {"$.a": "p"}})
+                         json={"bindings": {"$.a": {"value": "p"}}})
     assert r.status_code == 403, r.text
     r = await client.put("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "project", "projectId": 999},
@@ -225,8 +225,8 @@ async def test_api_scope_read_filter_and_write_gates(client):
     assert r.status_code == 404, r.text
     r = await client.put("/api/carry/bindings/fin-service", headers=adm,
                          params={"scope": "project", "projectId": pid},
-                         json={"bindings": {"$.a": "proj"}})
-    assert r.status_code == 200, r.text
+                         json={"bindings": {"$.a": {"value": "proj"}}})
+    assert r.status_code == 201, r.text
 
     # 列表读:可见层并集(公共 + 我所在项目;个人层不再是值层)
     r = await client.get("/api/carry/bindings", headers=usr)
@@ -236,11 +236,13 @@ async def test_api_scope_read_filter_and_write_gates(client):
     scopes = {(row["scope"], row["scopeId"]) for row in out["rows"]}
     assert scopes == {("project", pub_id), ("project", pid)}
     # flat 合并视图:项目层覆盖公共层同键(运行时 tier 同序)
-    assert out["bindings"]["fin-service"]["$.a"] == "proj"
+    assert out["bindings"]["fin-service"]["$.a"] == {
+        "value": "proj", "removed": False}
     # 单服务读按层:project 层读回
     r = await client.get("/api/carry/bindings/fin-service", headers=usr,
                          params={"scope": "project", "projectId": pid})
-    assert r.json()["bindings"] == {"$.a": "proj"}
+    assert r.json()["bindings"] == {"$.a": {"value": "proj",
+                                                    "removed": False}}
 
     # 无关用户看不到 s40usr 的个人层与该项目层
     other = await role_headers(client, "s40oth", role="user")

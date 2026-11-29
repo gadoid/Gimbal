@@ -1,9 +1,12 @@
 /**
- * api/carry.ts —— carry 值层 client(spec §3.2)。
+ * api/carry.ts —— carry 值层 client(spec §3.2;计划切片 5 union 化)。
  *
  * 契约对齐后端 app/routers/carry.py + app/schemas/carry.py:
- * - 值表两层:服务绑定(覆盖)→ 全局默认;dict 的 null 值 = 显式 null 行,
- *   键缺席 = 未配置(spec §3.1)。
+ * - 值表两层:服务绑定(覆盖)→ 全局默认;条目 = {"value"} | {"removed"}
+ *   严格 union(裸值/双成员 422)—— {"value": null} = 显式 JSON null,
+ *   {"removed": true} = 墓碑(删除此坐标);键缺席 = 未配置。
+ * - 写键:JSON Pointer(/a/b,~0/~1)或点分(存量形态);指针段内
+ *   字面点 /a.b 422;新建坐标 PUT 回 201,纯替换 200。
  * - 读值表 CurrentUser(编排器提示,T14);写值表与 fields/drift 走
  *   AdminUser(配置页 T15 / 漂移面板 T16)。
  * - getDrift 返回完整 DriftReport:plate 不可达(plateReachable=False)时
@@ -15,9 +18,37 @@
  * api/adaptations.ts:解构 `.data`,baseURL 已含 /api,路径不带前缀。
  */
 import http from '@/api/http'
-import type { CarryValues } from '@/utils/carry-hint'
 
-export type { CarryValues }
+/** 计划切片 5(0074):值表条目 = {"value": <JSON>} | {"removed": true}
+ *  严格 union;值行 value=null = 显式 JSON null,墓碑 = 删除此坐标
+ *  (更粗层不再透出,细粒度层仍可重新定义)。 */
+export type CarryJson =
+  | string
+  | number
+  | boolean
+  | null
+  | CarryJson[]
+  | { [k: string]: CarryJson }
+
+export type CarryEntry = { value: CarryJson; removed?: false } | { removed: true }
+
+/** 值表条目映射(path → 条目);键 = 值表存储键($. 面形点分)。 */
+export type CarryValues = Record<string, CarryEntry>
+
+/** 值行取值:墓碑 → undefined(坐标已删除);值行 → JSON 值(null=显式空)。 */
+export function entryValue(e: CarryEntry | undefined): CarryJson | undefined {
+  if (!e || ('removed' in e && e.removed)) return undefined
+  return e.value
+}
+
+/** 展示编码:对象/数组 JSON 文本,其余 String(null → '')。 */
+export function entryDisplay(e: CarryEntry | undefined): string {
+  const v = entryValue(e)
+  if (v === undefined) return ''
+  if (v === null) return ''
+  if (typeof v === 'string') return v
+  return JSON.stringify(v)
+}
 
 /** authz M2a S4 作用域:'global'(默认,公共项目层,Admin+)/'user'(个人层,
  * 本人)/'project'(项目层,项目管理员 —— S7.3 项目配置页签)。 */

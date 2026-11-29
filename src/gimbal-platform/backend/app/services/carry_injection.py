@@ -63,6 +63,37 @@ def _step_service(step: dict) -> Any:
     return call.get("service") if isinstance(call, dict) else None
 
 
+def _merge_entry(prev: "dict | None", value: Any, source: str) -> dict:
+    """一个坐标落 merged(计划切片 5 合并语义):双方 value 均为对象
+    才按键递归(逐叶保存 source —— source 与 value 同构:对象值 =
+    叶级 source 树,标量 = 字符串);其余整体覆盖。"""
+    prev_value = prev["value"] if prev is not None else None
+    if isinstance(prev_value, dict) and isinstance(value, dict):
+        prev_source = prev["source"]
+        out_value, out_source = {}, {}
+        for k in set(prev_value) | set(value):
+            if k in value:
+                if (k in prev_value and isinstance(prev_value[k], dict)):
+                    sub = _merge_entry(
+                        {"value": prev_value[k],
+                         "source": (prev_source.get(k)
+                                    if isinstance(prev_source, dict)
+                                    else prev_source)},
+                        value[k], source)
+                    out_value[k] = sub["value"]
+                    out_source[k] = sub["source"]
+                else:
+                    out_value[k] = value[k]
+                    out_source[k] = source
+            else:
+                out_value[k] = prev_value[k]
+                out_source[k] = (prev_source.get(k)
+                                 if isinstance(prev_source, dict)
+                                 else prev_source)
+        return {"value": out_value, "source": out_source}
+    return {"value": value, "source": source}
+
+
 async def merge_carry_tiers(
     db: AsyncSession,
     tiers: list[tuple[str, int]],
@@ -71,7 +102,7 @@ async def merge_carry_tiers(
     alias_key: str | None,
     instance_key: str | None,
     env_id: int | None,
-    exec_overrides: dict[str, str | None] | None = None,
+    exec_overrides: dict[str, "str | None | Any"] | None = None,
     exec_removals: "list[str] | None" = None,
     defaults_by_tier: "dict[tuple[str, int], dict] | None" = None,
 ) -> dict[str, dict]:
@@ -89,6 +120,12 @@ async def merge_carry_tiers(
     value,预览消费全部(§5 守则「自证每个值的来路」)。
     ``env_id=None``(标签链全空/导入析出)→ 实例档跳过,不猜环境。
 
+    **值表条目与墓碑(计划切片 5)**:各层取回的是 union 条目
+    (``{"value"}`` | ``{"removed"}``)。墓碑 = 「删除此坐标」—— 弹掉
+    merged 现值(更粗层不再透出);细粒度层(层内更高档/更高层、
+    更细 tier、exec 覆盖)仍可重新定义。值行递归合并见
+    :func:`_merge_entry`。merged 恒无墓碑(墓碑不产值)。
+
     §11.4 remove(复核 P1):``exec_removals``(解码后的**请求体路径**)
     在值覆盖之后按序删除 —— 值表键带 $. 前缀两形并存,按体路径归一
     匹配,父对象删除连带子键;被删键从生效对象消失,预览与物化同源
@@ -102,9 +139,13 @@ async def merge_carry_tiers(
         t_def = (defaults_by_tier or {}).get(t)
         if t_def is None:
             t_def = await carry_store.get_defaults(db, t)
-        for path, value in t_def.items():
-            merged[path] = {"value": value,
-                            "source": f"{t[0]}:{t[1]}:defaults"}
+        for path, item in t_def.items():
+            if item.get("removed"):
+                merged.pop(path, None)   # 墓碑删坐标(计划切片 5)
+            else:
+                merged[path] = _merge_entry(
+                    merged.get(path), item["value"],
+                    f"{t[0]}:{t[1]}:defaults")
         t_base = await carry_store.get_bindings(db, base, t)
         t_inst = (await carry_store.get_instance_bindings(
             db, instance_key, env_id, t)
@@ -113,17 +154,20 @@ async def merge_carry_tiers(
                    if alias_key and alias_key != base else {})
         for path in set(t_base) | set(t_inst) | set(t_alias):
             if path in t_alias:
-                merged[path] = {"value": t_alias[path],
-                                "source": f"{t[0]}:{t[1]}:alias"}
+                item, source = t_alias[path], f"{t[0]}:{t[1]}:alias"
             elif path in t_inst:
-                merged[path] = {"value": t_inst[path],
-                                "source": f"{t[0]}:{t[1]}:instance:{env_id}"}
+                item, source = t_inst[path], f"{t[0]}:{t[1]}:instance:{env_id}"
             else:
-                merged[path] = {"value": t_base[path],
-                                "source": f"{t[0]}:{t[1]}:base"}
+                item, source = t_base[path], f"{t[0]}:{t[1]}:base"
+            if item.get("removed"):
+                merged.pop(path, None)   # 墓碑删坐标(计划切片 5)
+            else:
+                merged[path] = _merge_entry(merged.get(path), item["value"],
+                                            source)
     if exec_overrides:
         for path, value in exec_overrides.items():
-            merged[path] = {"value": value, "source": "exec_config"}
+            merged[path] = _merge_entry(merged.get(path), value,
+                                        "exec_config")
     for rem_path in exec_removals or []:
         # §11.4(复核 P1):指针按**最终请求体路径**寻址 —— 值表键可能
         # 带 $. 前缀(两形并存),按体路径归一匹配;父对象删除连带子键
@@ -148,7 +192,7 @@ async def build_carry_context(
     project_id: int | None = None,
     user_id: int | None = None,
     bindings: dict | None = None,
-    exec_overrides: dict[str, dict[str, str | None]] | None = None,
+    exec_overrides: dict[str, dict[str, Any]] | None = None,
     exec_removals: "dict[str, list[str]] | None" = None,
     env_id: int | None = None,
 ) -> CarryContext:
@@ -224,12 +268,15 @@ async def build_carry_context(
     # 锚点步骤的默认已随 merge_carry_tiers 入单源合并,物化层不再把
     # 本快照当回填源:被选中配置删除的键不得从这里回流)
     # 层默认按层预取一次(逐服务调用 merge —— 层默认与服务无关,
-    # 不预取 = 服务数 × 层数 N+1);global_defaults 快照 = 各层并集
+    # 不预取 = 服务数 × 层数 N+1);global_defaults 快照 = 各层并集;
+    # 计划切片 5:墓碑条目不入快照(删除的坐标不得经降级门控回流)
     tier_defaults = {t: await carry_store.get_defaults(db, t)
                      for t in tiers}
-    defaults: dict[str, str | None] = {}
+    defaults: dict[str, Any] = {}
     for t in tiers:
-        defaults = {**defaults, **tier_defaults[t]}
+        defaults = {**defaults,
+                    **{p: i["value"] for p, i in tier_defaults[t].items()
+                       if not i.get("removed")}}
     raw_services: dict[str, None] = {}
     for step in raw_steps:
         if not isinstance(step, dict):

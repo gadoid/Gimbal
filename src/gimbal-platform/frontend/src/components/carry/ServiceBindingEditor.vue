@@ -8,8 +8,12 @@
     本键 / 服务级(条目键时) / 默认值 / 无行(不注入),三态各有位置。
   env 覆盖开关已随环境降级轮退役(§8.4,2026-11-17)—— 写入坐标 =
   (scope, 键),只有基线层;需要按部署差异化时挂实例,不回环境层。
-  三态(hasRow/isNull/值)布尔列编码、CSV 三件套、degraded 保存门控、
-  R1-B1 编码修复全部原样(真源 utils/carry-entries + carry-csv)。
+  行四态(hasRow/isNull/isRemoved/值)布尔列编码、CSV 三件套(+可选
+  removed 列)、degraded 保存门控、R1-B1 编码修复原样(真源
+  utils/carry-entries + carry-csv)。计划切片 5(0074):值 = union 条目
+  ({"value"} | {"removed"});墓碑 = 删除此坐标(遮更粗层,细层可重
+  定义),清行 = 不写该键(透更粗层);object/array 行按 JSON 编辑,
+  非法拦保存。
 -->
 <template>
   <div class="svc-panel">
@@ -130,18 +134,21 @@
             <td>
               <Input
                 v-model="row.value"
-                :disabled="row.isNull"
+                :disabled="row.isNull || row.isRemoved"
                 :placeholder="valuePlaceholder(row)"
                 class="h-8"
               />
             </td>
             <td class="c-center">
               <div class="row-acts">
-                <button type="button" class="svc-link" @click="toggleNull(row)">
+                <button type="button" class="svc-link" :disabled="row.isRemoved" @click="toggleNull(row)">
                   {{ row.isNull ? '取消 null' : '设 null' }}
                 </button>
-                <button v-if="row.hasRow" type="button" class="svc-link danger" @click="removeBindingRow(row)">
-                  删行
+                <button type="button" class="svc-link danger" @click="toggleTombstone(row)">
+                  {{ row.isRemoved ? '取消墓碑' : '墓碑' }}
+                </button>
+                <button v-if="row.hasRow && !row.isRemoved" type="button" class="svc-link danger" @click="clearRow(row)">
+                  清行
                 </button>
               </div>
             </td>
@@ -180,13 +187,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
-import { buildServiceEntries, type ServiceCarryRow } from '@/utils/carry-entries'
+import { buildServiceEntries, rowTextOf, type ServiceCarryRow } from '@/utils/carry-entries'
 import {
   CarryCsvError, buildBoundCsv, buildCarryTemplate, mergeCarryCsv, parseCarryCsv,
 } from '@/utils/carry-csv'
 import {
-  getDefaults, getBindingsFor, putBindings, getServiceFields,
-  getBindingsForInstance, putBindingsInstance,
+  entryDisplay, entryValue, getDefaults, getBindingsFor, putBindings,
+  getServiceFields, getBindingsForInstance, putBindingsInstance,
   type CarryEndpointMini, type CarryFieldFace, type CarryValues, type ScopeTarget,
 } from '@/api/carry'
 import { Button } from '@/components/ui/button'
@@ -209,11 +216,12 @@ const props = defineProps<{
   target?: ScopeTarget
 }>()
 
-/** 行三态:hasRow=false 无行;isNull=true 显式 null;否则空串/字串值。
- *  拆布尔列是必须的 —— Input 的 v-model 会把 null 折叠成 '',空串/null/
- *  无行在输入框里不可区分;保存编码收敛在 buildServiceEntries(R1-B1)。 */
+/** 行四态:hasRow=false 无行(透更粗层);isNull=true 显式 JSON null;
+ *  isRemoved=true 墓碑(删除此坐标,遮更粗层,计划切片 5);否则
+ *  空串/字串/JSON 文本值。拆布尔列是必须的 —— Input 的 v-model 会把
+ *  null 折叠成 '',空串/null/墓碑/无行在输入框里不可区分;保存编码
+ *  收敛在 buildServiceEntries(R1-B1)。 */
 interface ServiceRow extends ServiceCarryRow {
-  type: string
   /** G6:贡献端点上下文(来自 face 折叠,展示 chip)。 */
   endpoints: CarryEndpointMini[]
   description: string
@@ -252,6 +260,13 @@ function sourceOf(row: ServiceRow): Source {
   return 'none'
 }
 
+/** 继承层条目的展示值(entryDisplay;墓碑 → 「已删除」标注)。 */
+function inheritText(entry: CarryValues[string] | undefined): string {
+  if (!entry) return ''
+  if ('removed' in entry && entry.removed) return '已删除(墓碑)'
+  return entryDisplay(entry)
+}
+
 function sourceLabel(row: ServiceRow): string {
   switch (sourceOf(row)) {
     case 'own': return ownLabel.value
@@ -267,25 +282,26 @@ function sourceLabel(row: ServiceRow): string {
 /** 无行时的 placeholder:透出继承层会注入什么(值本身,不改此处;
  * 实例模式只透层默认)。 */
 function valuePlaceholder(row: ServiceRow): string {
+  if (row.isRemoved) return '墓碑:本键删除此坐标(遮住更粗层)'
   if (row.isNull) return '显式 null(不注入值)'
   if (row.hasRow) return ''
   if (isInstance.value) {
     if (row.path in defaultsMap.value) {
-      const v = defaultsMap.value[row.path]
-      if (v === null) return '默认注入 null'
-      return v === '' ? '默认注入(空串)' : v
+      const text = inheritText(defaultsMap.value[row.path])
+      if (text === '已删除(墓碑)') return '默认层已删除此坐标'
+      return text === '' ? '默认注入(空串)' : `默认注入:${text}`
     }
     return '未配置(按 服务/条目 键与层默认合成)'
   }
   if (isAlias.value && row.path in baseBindings.value) {
-    const v = baseBindings.value[row.path]
-    if (v === null) return '服务级注入 null'
-    return v === '' ? '服务级注入(空串)' : `服务级注入:${v}`
+    const text = inheritText(baseBindings.value[row.path])
+    if (text === '已删除(墓碑)') return '服务级已删除此坐标'
+    return text === '' ? '服务级注入(空串)' : `服务级注入:${text}`
   }
   if (row.path in defaultsMap.value) {
-    const v = defaultsMap.value[row.path]
-    if (v === null) return '默认注入 null'
-    return v === '' ? '默认注入(空串)' : v
+    const text = inheritText(defaultsMap.value[row.path])
+    if (text === '已删除(墓碑)') return '默认层已删除此坐标'
+    return text === '' ? '默认注入(空串)' : `默认注入:${text}`
   }
   return '未配置(不注入)'
 }
@@ -310,14 +326,16 @@ async function reload(): Promise<void> {
     baseBindings.value = base
     rows.value = faceRes.fields.map((f: CarryFieldFace) => {
       const hasRow = f.path in bound
-      const boundValue = bound[f.path]
+      const entry = bound[f.path]
+      const removed = !!entry && 'removed' in entry && entry.removed === true
       return {
         path: f.path,
         type: f.type,
         description: f.description,
         endpoints: f.endpoints ?? [],
-        value: hasRow && boundValue !== null ? boundValue : '',
-        isNull: hasRow && boundValue === null,
+        value: hasRow && !removed ? rowTextOf(entry) : '',
+        isNull: hasRow && !removed && entryValue(entry) === null,
+        isRemoved: removed,
         hasRow,
       }
     })
@@ -333,7 +351,34 @@ async function reload(): Promise<void> {
 
 function toggleNull(row: ServiceRow) {
   row.isNull = !row.isNull
-  if (row.isNull) row.hasRow = true // 设 null 隐含建行
+  if (row.isNull) {
+    row.hasRow = true // 设 null 隐含建行
+    row.isRemoved = false
+  }
+}
+
+/** 墓碑(计划切片 5):删除此坐标 —— 更粗层不再透出,细粒度层仍可
+ *  重新定义;取消墓碑 = 清行(透更粗层)。 */
+function toggleTombstone(row: ServiceRow) {
+  if (row.isRemoved) {
+    row.isRemoved = false
+    row.isNull = false
+    row.value = ''
+    row.hasRow = false
+    return
+  }
+  row.isRemoved = true
+  row.isNull = false
+  row.value = ''
+  row.hasRow = true
+}
+
+/** 清行 = 保存时不再写入该 path → 整表替换删除,运行时回退更粗层。 */
+function clearRow(row: ServiceRow) {
+  row.hasRow = false
+  row.isNull = false
+  row.isRemoved = false
+  row.value = ''
 }
 
 // ── CSV 批量导入(表编辑动作,不自动保存)────────────────────
@@ -395,17 +440,15 @@ async function onCsvPicked(e: Event) {
   }
 }
 
-/** 删行 = 保存时不再写入该 path → 运行时回退继承层。 */
-function removeBindingRow(row: ServiceRow) {
-  row.hasRow = false
-  row.isNull = false
-  row.value = ''
-}
-
 async function save() {
   // 编码规则(R1-B1 修复):无行且无输入才跳过 —— hasRow=false 的行
-  // 输入框可编辑(透继承层 placeholder),用户填了值必须建行
-  const entries = buildServiceEntries(rows.value)
+  // 输入框可编辑(透继承层 placeholder),用户填了值必须建行;
+  // 计划切片 5:object/array 行 JSON 非法 → 拦保存并逐 path 提示
+  const { entries, invalid } = buildServiceEntries(rows.value)
+  if (invalid.length > 0) {
+    toast.error(`以下字段不是合法 JSON,保存已拦截:${invalid.join('、')}`)
+    return
+  }
   try {
     if (isInstance.value) {
       await putBindingsInstance(

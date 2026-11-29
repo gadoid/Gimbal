@@ -29,12 +29,13 @@ class CarryContext:
     * service_bindings:键 = step.call.service 原始引用串(可含别名前缀);
       值 = 该目录服务的 {path: value};值 None = 服务名解析失败,
       整步跳过(黄警由 dispatch 记)。
-    * global_defaults:path → value(全局默认表整表)。
+    * global_defaults:path → value(默认表整表;计划切片 5 起值为
+      JSON 分型,墓碑坐标不入快照 —— 删除的键不得经降级门控回流)。
     * 二期预留:数据集行值层插在服务绑定之前(订单组绑定,spec §8)。
     """
     step_fields: dict[int, dict[str, str]]
-    service_bindings: dict[str, dict[str, str | None] | None]
-    global_defaults: dict[str, str | None]
+    service_bindings: dict[str, "dict[str, Any] | None"]
+    global_defaults: dict[str, Any]
 
 
 def materialize_run_copy(
@@ -322,6 +323,8 @@ def _apply_carry(out: dict[str, Any], ctx: CarryContext) -> None:
                 coerced = None              # 绑定显式 null → 显式 JSON null
             elif isinstance(value, str) and "${" in value:
                 coerced = value             # 模板原样透传,gimbal 解析
+            elif isinstance(value, (dict, list, bool, int, float)):
+                coerced = value             # 计划切片 5:JSON 分型值原样注入
             else:
                 coerced = _coerce_carry_value(str(value), ftype)
             for tgt, key in _carry_targets(body, path):

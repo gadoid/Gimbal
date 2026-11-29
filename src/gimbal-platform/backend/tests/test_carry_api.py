@@ -12,24 +12,40 @@ async def _admin(client):
 
 
 async def test_defaults_roundtrip_and_null_row(client):
+    """计划切片 5:严格 union(裸值 422);显式 null = {"value": null}。"""
     admin = await _admin(client)
     r = await client.put("/api/carry/defaults", headers=admin,
-                         json={"defaults": {"$.appCode": "TRACE-V2",
-                                            "$.remark": None}})
-    assert r.status_code == 200, r.text
+                         json={"defaults": {"$.appCode": {"value": "TRACE-V2"},
+                                            "$.remark": {"value": None}}})
+    assert r.status_code == 201, r.text   # 计划切片 5:新建坐标 → 201
+    r = await client.put("/api/carry/defaults", headers=admin,
+                         json={"defaults": {"$.appCode": {"value": "TRACE-V2"},
+                                            "$.remark": {"value": None}}})
+    assert r.status_code == 200, r.text   # 纯替换(无新坐标)→ 200
     r = await client.get("/api/carry/defaults", headers=admin)
-    assert r.json()["defaults"] == {"$.appCode": "TRACE-V2", "$.remark": None}
+    assert r.json()["defaults"] == {"$.appCode": {"value": "TRACE-V2",
+                                                  "removed": False},
+                                    "$.remark": {"value": None,
+                                                 "removed": False}}
+    # 严格 union:裸值/双成员/空条目全拒
+    for bad in ({"$.x": "bare"}, {"$.x": {"value": 1, "removed": True}},
+                {"$.x": {}}, {"$.x": {"removed": False}}):
+        r = await client.put("/api/carry/defaults", headers=admin,
+                             json={"defaults": bad})
+        assert r.status_code == 422, (bad, r.text)
 
 
 async def test_bindings_put_get_per_service(client):
     admin = await _admin(client)
     r = await client.put("/api/carry/bindings/fin-service", headers=admin,
-                         json={"bindings": {"$.remark": "压测-张三"}})
-    assert r.status_code == 200, r.text
+                         json={"bindings": {"$.remark": {"value": "压测-张三"}}})
+    assert r.status_code == 201, r.text   # 新建坐标 → 201(计划切片 5)
     r = await client.get("/api/carry/bindings/fin-service", headers=admin)
-    assert r.json()["bindings"] == {"$.remark": "压测-张三"}
+    assert r.json()["bindings"] == {"$.remark": {"value": "压测-张三",
+                                                 "removed": False}}
     r = await client.get("/api/carry/bindings", headers=admin)
-    assert r.json()["bindings"] == {"fin-service": {"$.remark": "压测-张三"}}
+    assert r.json()["bindings"] == {"fin-service": {
+        "$.remark": {"value": "压测-张三", "removed": False}}}
 
 
 async def test_write_requires_admin(client):
@@ -242,18 +258,22 @@ async def test_bindings_isolated_across_services(client):
     """跨服务隔离(Task 5 评审裁定):写 B 不得扰动 A 的行。"""
     admin = await _admin(client)
     r = await client.put("/api/carry/bindings/svc-a", headers=admin,
-                         json={"bindings": {"$.a1": "A1", "$.shared": "from-a"}})
-    assert r.status_code == 200, r.text
+                         json={"bindings": {"$.a1": {"value": "A1"},
+                                            "$.shared": {"value": "from-a"}}})
+    assert r.status_code == 201, r.text
     r = await client.put("/api/carry/bindings/svc-b", headers=admin,
-                         json={"bindings": {"$.b1": "B1"}})
-    assert r.status_code == 200, r.text
+                         json={"bindings": {"$.b1": {"value": "B1"}}})
+    assert r.status_code == 201, r.text
 
     r = await client.get("/api/carry/bindings/svc-a", headers=admin)
-    assert r.json()["bindings"] == {"$.a1": "A1", "$.shared": "from-a"}
+    assert r.json()["bindings"] == {"$.a1": {"value": "A1", "removed": False},
+                                    "$.shared": {"value": "from-a",
+                                                 "removed": False}}
     r = await client.get("/api/carry/bindings", headers=admin)
     assert r.json()["bindings"] == {
-        "svc-a": {"$.a1": "A1", "$.shared": "from-a"},
-        "svc-b": {"$.b1": "B1"},
+        "svc-a": {"$.a1": {"value": "A1", "removed": False},
+                  "$.shared": {"value": "from-a", "removed": False}},
+        "svc-b": {"$.b1": {"value": "B1", "removed": False}},
     }
 
 

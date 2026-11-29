@@ -41,9 +41,9 @@ beforeEach(() => {
     { id: 8, name: 'sit', description: '', lines: {}, owner_id: null, is_default: false },
   ] as never)
   vi.spyOn(execApi, 'listExecConfigs').mockResolvedValue([])
-  vi.spyOn(carryApi, 'getDefaults').mockResolvedValue({ '$.a': 'v' })
+  vi.spyOn(carryApi, 'getDefaults').mockResolvedValue({ '$.a': { value: 'v' } })
   vi.spyOn(carryApi, 'putDefaults').mockResolvedValue({})
-  vi.spyOn(carryApi, 'getBindings').mockResolvedValue({ 'fin-service': { '$.a': '1' } })
+  vi.spyOn(carryApi, 'getBindings').mockResolvedValue({ 'fin-service': { '$.a': { value: '1' } } })
   // 三档键选择器选项面(registry C3b):条目注册表 + 主档
   vi.spyOn(aliasApi, 'listAllAliases').mockResolvedValue([
     { aliasName: 'fin-service-uat', baseService: 'fin-service', kind: 'plate',

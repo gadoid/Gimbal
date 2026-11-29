@@ -54,6 +54,7 @@ export const ERROR_CODES = {
   "capability_forbidden": true,
   "capability_required": true,
   "carry_binding_conflict": true,
+  "carry_pointer_invalid": true,
   "carry_system_key_retired": true,
   "carry_user_scope_retired": true,
   "circuit_open": true,

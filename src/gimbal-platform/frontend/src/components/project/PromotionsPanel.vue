@@ -101,8 +101,8 @@
               <tr v-for="c in approving?.conflicts ?? []" :key="`${c.service}.${c.path}`">
                 <td><span class="mono">{{ c.service }}</span></td>
                 <td><span class="mono">{{ c.path }}</span></td>
-                <td><span class="muted">{{ c.sourceValue ?? '(未设)' }}</span></td>
-                <td><span class="muted">{{ c.projectValue ?? '(缺口)' }}</span></td>
+                <td><span class="muted">{{ conflictText(c.sourceValue, c.sourceRemoved) }}</span></td>
+                <td><span class="muted">{{ conflictText(c.projectValue, c.projectRemoved, '缺口') }}</span></td>
                 <td>
                   <select v-model="decisions[`${c.service}.${c.path}`]" class="field-select w-full">
                     <option value="source">采纳原件值</option>
@@ -187,6 +187,14 @@ const shownItems = computed(() =>
     : items.value))
 const busy = ref(false)
 const approving = ref<PromotionOut | null>(null)
+/** 计划切片 5:JSON 分型值展示(对象/数组 JSON 文本;墓碑/缺口标注)。 */
+function conflictText(v: unknown, removed?: boolean, empty = '未设'): string {
+  if (removed) return '已删除(墓碑)'
+  if (v === null || v === undefined) return `(${empty})`
+  if (typeof v === 'object') return JSON.stringify(v)
+  return String(v)
+}
+
 const decisions = ref<Record<string, 'source' | 'project'>>({})
 const rejecting = ref<PromotionOut | null>(null)
 const rejectReason = ref('')
@@ -231,6 +239,9 @@ async function approve(): Promise<void> {
       service: c.service, path: c.path,
       use: decisions.value[`${c.service}.${c.path}`] ?? 'source',
       sourceValue: c.sourceValue,
+      // 计划切片 5:采纳原件墓碑 → removed 裁决(目标层同写墓碑)
+      ...(c.sourceRemoved && (decisions.value[`${c.service}.${c.path}`]
+        ?? 'source') === 'source' ? { removed: true } : {}),
     })))
     toast.success('已批准并复制进项目')
     approving.value = null

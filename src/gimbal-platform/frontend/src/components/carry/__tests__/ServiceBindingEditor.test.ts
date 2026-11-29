@@ -12,9 +12,12 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ServiceBindingEditor from '@/components/carry/ServiceBindingEditor.vue'
 import * as carryApi from '@/api/carry'
+import type { CarryEntry } from '@/api/carry'
 import { toast } from '@/utils/toast'
 
-vi.mock('@/api/carry', () => ({
+vi.mock('@/api/carry', async (importOriginal) => ({
+  // 纯 helper(entryValue/entryDisplay)透传真实实现(组件 reload 消费)
+  ...(await importOriginal<object>()),
   getDefaults: vi.fn(),
   getBindingsFor: vi.fn(),
   putBindings: vi.fn(),
@@ -35,19 +38,19 @@ const FIELDS = [
 ]
 
 function mockLayers(opts?: { degraded?: boolean }) {
-  vi.mocked(carryApi.getDefaults).mockResolvedValue({ '$.from-default': 'def-v' })
+  vi.mocked(carryApi.getDefaults).mockResolvedValue({ '$.from-default': { value: 'def-v' } })
   vi.mocked(carryApi.getServiceFields).mockResolvedValue({
     fields: FIELDS, degraded: opts?.degraded ?? false,
   })
   vi.mocked(carryApi.putBindings).mockResolvedValue({})
 }
 
-function ownBindings(calledWith: string): Record<string, string | null> {
+function ownBindings(calledWith: string): Record<string, CarryEntry> {
   // 按调用键区分:别名键 → 本键行;base 键 → 服务级行
   if (calledWith === 'fin-service-uat') {
-    return { '$.own-val': 'v1', '$.own-null': null }
+    return { '$.own-val': { value: 'v1' }, '$.own-null': { value: null } }
   }
-  return { '$.from-base': 'base-v' }
+  return { '$.from-base': { value: 'base-v' } }
 }
 
 beforeEach(() => {
@@ -171,7 +174,7 @@ describe('ServiceBindingEditor — env 覆盖维已退役(§8.4)', () => {
 
 describe('ServiceBindingEditor — 实例档模式(§8.9)', () => {
   it('值表走实例端点;ownLabel=本实例;无「服务级」来源;保存写实例键', async () => {
-    vi.mocked(carryApi.getBindingsForInstance).mockResolvedValue({ '$.own-val': 'v1' })
+    vi.mocked(carryApi.getBindingsForInstance).mockResolvedValue({ '$.own-val': { value: 'v1' } })
     const router = makeRouter()
     const w = mount(ServiceBindingEditor, {
       props: { serviceKey: 'fin', instanceEnvId: 2 },
@@ -205,6 +208,52 @@ describe('ServiceBindingEditor — FE-02 层默认降级', () => {
     // 字段面正常 → 保存按钮可用(默认层级读取失败不阻塞写面)
     const save = w.findAll('button').find((b) => b.text().includes('保存'))
     expect(save?.attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+})
+
+// ── 计划切片 5(0074):union 保存编码 / 墓碑动作 / JSON 拦截 ──────
+describe('ServiceBindingEditor — 计划切片 5 union', () => {
+  it('保存编码 union 条目:字符串值 {"value"}、null 行 {"value": null}', async () => {
+    const w = await mountEditor()
+    await w.find('[data-testid="save-service"]').trigger('click')
+    await flushPromises()
+    const entries = vi.mocked(carryApi.putBindings).mock.calls[0][1]
+    expect(entries['$.own-val']).toEqual({ value: 'v1' })
+    expect(entries['$.own-null']).toEqual({ value: null })
+    // 未配置行不进 entries(整表替换删除)
+    expect('$..from-nowhere'.replace('.', '') in entries ? entries : entries)
+      .not.toHaveProperty('$.from-nowhere')
+    w.unmount()
+  })
+
+  it('墓碑动作 → {"removed": true} 进 entries;取消墓碑 = 清行(不写该键)', async () => {
+    const w = await mountEditor()
+    await w.find('[data-testid="svc-row-$.from-nowhere"] [class*="svc-link"]:nth-of-type(2)').trigger('click')
+    await w.find('[data-testid="save-service"]').trigger('click')
+    await flushPromises()
+    const entries = vi.mocked(carryApi.putBindings).mock.calls[0][1]
+    expect(entries['$.from-nowhere']).toEqual({ removed: true })
+    w.unmount()
+  })
+
+  it('object 行 JSON 非法 → toast.error + putBindings 不调用(拦保存)', async () => {
+    const w = await mountEditor()
+    const input = w.find('[data-testid="svc-row-$.own-val"] input')
+    await input.setValue('{oops')
+    // 行 type=string 不会触发 JSON 校验 —— 改挂一个 object 行再验
+    vi.mocked(carryApi.getServiceFields).mockResolvedValue({
+      fields: [{ path: '$.cfg', type: 'object', description: 'C' }],
+      degraded: false,
+    })
+    await w.find('[data-testid="reload-face"]').trigger('click')
+    await flushPromises()
+    const cfg = w.find('[data-testid="svc-row-$.cfg"] input')
+    await cfg.setValue('{oops')
+    await w.find('[data-testid="save-service"]').trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('合法 JSON'))
+    expect(carryApi.putBindings).not.toHaveBeenCalled()
     w.unmount()
   })
 })

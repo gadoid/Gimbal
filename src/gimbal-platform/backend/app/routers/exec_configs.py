@@ -33,6 +33,7 @@ from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models import ExecConfig
 from ..models.project import Project
+from ..schemas.carry import CarryEntry
 
 router = APIRouter(prefix="/exec-configs", tags=["exec-configs"])
 
@@ -89,10 +90,12 @@ class SystemSubConfig(BaseModel):
     bindings: dict[_AliasName, _SlotName] = Field(
         default_factory=dict, max_length=64,
         description="{身份面(别名全名): 条目名} —— 覆盖条目解析序的配置层")
-    carryOverrides: dict[_CarryField, str | None] = Field(
+    carryOverrides: dict[_CarryField, CarryEntry | str | None] = Field(
         default_factory=dict, max_length=64,
-        description="{字段: 值} —— 该系统在此业务过程下带的参数;"
-                    " null = 显式注入 JSON null")
+        description="{字段: 条目} —— 该系统在此业务过程下带的参数;"
+                    "条目 = {\"value\": <JSON>}(null = 显式注入 JSON null)"
+                    " | {\"removed\": true}(墓碑 = 删除此坐标,计划切片 5"
+                    "严格 union);存量裸形(字符串/ null)兼容读写")
     carryRemovals: list[_CarryField] = Field(
         default_factory=list, max_length=64,
         description="§11.4 remove 指针(JSON Pointer,相对该服务对象:"

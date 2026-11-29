@@ -18,9 +18,16 @@ export interface SystemSubConfig {
   service: string
   aliases?: string[]
   bindings: Record<string, string>
-  /** null = 显式注入 JSON null(删键 = 不覆盖,走层序合成) */
-  carryOverrides: Record<string, string | null>
+  /** 计划切片 5:条目 = {"value": <JSON>} | {"removed": true} 严格
+   *  union(null = 显式注入 JSON null;存量裸形 str|null 兼容读写)。
+   *  删键 = 不覆盖,走层序合成 */
+  carryOverrides: Record<string, CarryOverrideEntry | string | null>
 }
+
+/** carryOverrides 条目 union(与 schemas/carry.CarryEntry 同形)。 */
+export type CarryOverrideEntry =
+  | { value: unknown; removed?: false }
+  | { removed: true }
 
 export interface ExecConfigRow {
   id: number
