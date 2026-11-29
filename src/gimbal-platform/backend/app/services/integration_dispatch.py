@@ -1105,10 +1105,18 @@ async def handshake(db_factory, execution_id: int, attempts: int,
 # ── 消费(SSE 续流;写面统一经 lock_parent_and_check_attempt)─────
 
 def _launch_fields_of_finished(ev: dict) -> dict:
-    """run.finished 事件 data → 计数/details(与 ServerSession 口径一致)。"""
-    data = ev.get("data") if isinstance(ev, dict) else {}
-    if not isinstance(data, dict):
-        data = {}
+    """run.finished 事件 → 计数/details。
+
+    执行器 SSE ``data:`` 帧即事件本体,计数字段在**顶层**(iter_run_events
+    yield 的就是已解析帧;演练库 execution 305 实证:按嵌套 ``data`` 读取
+    拿到空 fields,exit_code=None 使 classify_outcome 落兜底把全绿 run
+    误分类成 contract 失败)。嵌套 ``{"data": {...}}`` 形态保留兼容
+    (历史合成载荷)。
+    """
+    data = ev.get("data") if isinstance(ev, dict) else None
+    if not isinstance(data, dict) or \
+            ("exit_code" not in data and "total" not in data):
+        data = ev if isinstance(ev, dict) else {}
     return {
         "exit_code": data.get("exit_code"),
         "total": data.get("total"),

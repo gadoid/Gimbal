@@ -949,7 +949,7 @@ class TestCancellationDelivery:
             db_module.SessionLocal, ex_id, attempts=job["attempts"],
             run_status="canceled", cancel_source="user",
             run_finished_event=_FINISHED_CANCELLED,
-            details=_FINISHED_CANCELLED["data"]["details"])
+            details=_FINISHED_CANCELLED["details"])
         assert await _outbox_of(ex_id) == []
         async with db_module.SessionLocal() as s:
             await s.execute(text("DELETE FROM executions WHERE id = :i"),

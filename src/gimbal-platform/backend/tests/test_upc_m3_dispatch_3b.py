@@ -60,17 +60,20 @@ _STEPS = [{
     "request": {"kind": "request", "body": {}}, "strategy": [],
 }]
 
-_FINISHED_OK = {"event_type": "run.finished", "data": {
-    "exit_code": 0, "total": 1, "passed": 1, "failed": 0,
-    "skipped": 0, "attempts": 0,
-    "details": [{"scenario_id": "sc-3b", "status": "passed",
-                 "outputs": {"order_id": "O-3b"}}]}}
+# 执行器 SSE ``data:`` 帧的真实形状:计数字段在事件**顶层**(演练库
+# execution 305 实证;曾因按嵌套 data 读取把全绿 run 误分类成 contract
+# 失败,见 _launch_fields_of_finished 的形状兼容说明)
+_FINISHED_OK = {"event_type": "run.finished", "run": "run-flat-1", "seq": 10,
+                "exit_code": 0, "total": 1, "passed": 1, "failed": 0,
+                "skipped": 0, "attempts": 0,
+                "details": [{"scenario_id": "sc-3b", "status": "passed",
+                             "outputs": {"order_id": "O-3b"}}]}
 
-_FINISHED_CANCELLED = {"event_type": "run.finished", "data": {
-    "exit_code": 1, "total": 1, "passed": 0, "failed": 0,
-    "skipped": 0, "attempts": 0,
-    "details": [{"scenario_id": "sc-3b", "status": "cancelled",
-                 "outputs": {}}]}}
+_FINISHED_CANCELLED = {"event_type": "run.finished", "run": "run-flat-1",
+                       "seq": 10, "exit_code": 1, "total": 1, "passed": 0,
+                       "failed": 0, "skipped": 0, "attempts": 0,
+                       "details": [{"scenario_id": "sc-3b",
+                                    "status": "cancelled", "outputs": {}}]}
 
 
 class _Resp:
@@ -295,6 +298,40 @@ class TestRequestFingerprint:
             **base, "accounts": [{"alias": "x", "account_id": 7,
                                   "credential_version": 4}]})
         assert bumped != _idp.request_fingerprint(base)
+
+
+class TestLaunchFieldsShape:
+    """run.finished 事件形状解析钉:执行器 SSE 帧顶层字段优先,嵌套
+    data 兼容(演练实证:按嵌套读取把全绿 run 分类成 contract 失败)。
+
+    全绿 run(exit_code=0)经 classify_outcome 必须 ok,不得落 rule 7
+    兜底 contract —— 那是形状解析失败的指纹。
+    """
+
+    def test_flat_executor_frame_reads_top_level_fields(self):
+        fields = _idp._launch_fields_of_finished(_FINISHED_OK)
+        assert fields["exit_code"] == 0
+        assert fields["total"] == 1
+        assert fields["passed"] == 1
+        assert fields["details"][0]["scenario_id"] == "sc-3b"
+
+    def test_nested_legacy_frame_still_supported(self):
+        nested = {"event_type": "run.finished",
+                  "data": {"exit_code": 0, "total": 2, "passed": 2,
+                           "failed": 0, "skipped": 0, "details": []}}
+        fields = _idp._launch_fields_of_finished(nested)
+        assert fields["exit_code"] == 0
+        assert fields["total"] == 2
+
+    def test_passing_run_classifies_ok_not_contract_fallback(self):
+        run_status, check, _msg = _ir.classify_outcome(
+            launch_status="ok",
+            exit_code=_idp._launch_fields_of_finished(
+                _FINISHED_OK)["exit_code"],
+            details=_idp._launch_fields_of_finished(_FINISHED_OK)["details"],
+            has_assertions=True)
+        assert run_status == "ok"
+        assert check == "pass"
 
 
 # ══ 签发阈值 / 写面围栏 ═════════════════════════════════════════
