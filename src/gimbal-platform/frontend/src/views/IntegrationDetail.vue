@@ -401,12 +401,10 @@ async function runNow(): Promise<void> {
   running.value = true
   try {
     const out = await runIntegrationTask(t.id)
-    const inst = out.instance
-    const runTxt = inst?.runStatus
-      ? RUN_BADGE_TEXT[inst.runStatus] || '执行失败'
-      : (out.result.status === 'passed' ? '运行正常' : '执行失败')
-    toast.success(`「${t.name}」${runTxt}（${Math.round(out.result.durationMs / 100) / 10}s）`)
+    // UPC 3B:受理即返回 executionId(202),按钮改为查看执行详情
+    toast.success(`「${t.name}」已受理,执行 #${out.executionId} 已创建`)
     await reload()
+    void router.push(`/executions/${out.executionId}`)
   } catch (e) {
     toast.error(integrationErr(e))
   } finally {

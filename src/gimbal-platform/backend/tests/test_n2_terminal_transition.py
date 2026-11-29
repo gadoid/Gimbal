@@ -3,18 +3,18 @@
 覆盖:transition_execution 原子守卫(重复迁移无效、不重复通知)、
 派生状态(failed>0 → failed)、计数兜底、counterDrift、三个异常路径
 补通知(stuck / 启动对账 / graph 恢复口径共用同一函数)、canceled
-三类不发通知、集成 _recover_stuck 经 _finish 计 fail_streak/自动暂停;
-P0(webhook 设计 v3):三态返回与 FAILED 重试一次、周期对账宽限与
-reason 前缀、对账 job canceled → 执行 canceled 不通知、集成租约令牌
-(回收后/重认领后的迟到结果与迟到暂停均丢弃、匹配令牌正常收口、
-调度链传令牌)。
+三类不发通知;P0(webhook 设计 v3):三态返回与 FAILED 重试一次、周期
+对账宽限与 reason 前缀、对账 job canceled → 执行 canceled 不通知。
+UPC 3B 改形面:墙钟到期只登记协作取消(取消位 + outbox 来源
+timeout,first-writer-wins)不写终态;调度认领走认领事务(建 queued
+Execution 与 kind=integration 任务),租约判定改比较
+execution_jobs.attempts,迟到结果/迟到暂停照旧丢弃。
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.models import Notification
 from app.models.execution import Execution
@@ -24,8 +24,11 @@ from app.models.integration_subscription import (
 from app.models.integration_task import IntegrationTask
 from app.services import integration_runner as ir
 from app.services import run_dispatcher as rd
+
 from tests.helpers import ensure_fk_users, register_and_login
+
 from .execution_seed import mk_execution
+
 
 async def _seed_execution(*, status="running", passed=0, failed=0,
                           total=2, owner=1, kind="scenario") -> int:
@@ -146,16 +149,23 @@ class TestTransitionExecution:
 
 
 class TestIntegrationRecoverStuck:
+    """UPC 3B 改形:running_since 超租约的订阅回收退役 —— 墙钟上限改按
+    执行的 accepted_at 扫,到期只登记协作取消(取消位 + cancellation
+    outbox,来源 timeout),不直接写终态;终态仍由 worker 消费实际结束
+    写入。"""
 
     async def _seed_running_instance(self, *, fail_streak=0,
-                                     cron="*/5 * * * *") -> int:
+                                     cron="*/5 * * * *",
+                                     accepted_at=None) -> tuple[int, int]:
+        from app.models.execution import ExecutionJob
         async with db_module.SessionLocal() as s:
             await ensure_fk_users(s, 1, 2)
             from tests.helpers import default_space_id
 
+            proj_id = await default_space_id(s, 1)
             s.add(IntegrationTask(
                 name="n2集成", owner_id=1,
-                project_id=await default_space_id(s, 1),
+                project_id=proj_id,
                 scenario_id="sc-n2i",
                 trigger_cron=cron, result_policy="latest"))
             await s.flush()
@@ -169,40 +179,81 @@ class TestIntegrationRecoverStuck:
                 fail_streak=fail_streak,
                 run_status="ok",
                 consent_fingerprint="seeded-fp"))
-            await s.commit()
-            return (await s.execute(sa.select(IntegrationSubscription.id).where(
+            await s.flush()
+            from app.models.project import Project as _Proj
+            tpl_proj = await s.get(_Proj, proj_id)
+            sub_id = (await s.execute(sa.select(IntegrationSubscription.id)
+                                       .where(
                 IntegrationSubscription.template_id == tpl_id,
                 IntegrationSubscription.holder_id == 2))).scalars().one()
+            ex = Execution(
+                status="running", source_type="integration_subscription",
+                source_id=str(sub_id),
+                subscription_id=sub_id, template_id=tpl_id,
+                template_revision=1, principal_id_snapshot=2,
+                project_id_snapshot=proj_id,
+                project_uid_snapshot=(tpl_proj.project_uid
+                                      if tpl_proj is not None else None),
+                source_revision="tpl:1:fp:seeded-fp",
+                dispatch_state="accepted",
+                launch_id="seed-launch",
+                executor_instance_id=1, executor_instance_epoch=1,
+                executor_run_id="seed-run",
+                accepted_at=accepted_at or datetime(2026, 1, 1, tzinfo=UTC),
+                total_runs=1)
+            s.add(ex)
+            await s.flush()
+            s.add(ExecutionJob(
+                execution_id=ex.id, kind="integration", status="running",
+                payload={"execution_id": ex.id, "subscription_id": sub_id}))
+            await s.commit()
+            return sub_id, ex.id
 
-    async def test_recover_counts_streak_via_finish(self, client):
-        inst_id = await self._seed_running_instance(fail_streak=0)
+    async def test_wall_clock_registers_cooperative_cancel_only(self, client):
+        """到期只登记协作取消:取消位置位 + outbox(来源 timeout)恰好
+        一行;执行与订阅都不写终态 —— 终态由 worker 消费实际结束写入。"""
+        from app.models.execution import ExecutionJob
+        from app.models.execution_runtime import IntegrationCancellationOutbox
+        from app.services import integration_dispatch as _idp
+        sub_id, ex_id = await self._seed_running_instance()
         async with db_module.SessionLocal() as db:
-            n = await ir._recover_stuck(db)
+            n = await _idp.sweep_wall_clock(db)
         assert n == 1
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            assert inst.state == "idle"
-            assert inst.run_status == "timeout"
-            assert inst.fail_streak == 1            # 经 _finish 累计
-            assert inst.last_run_at is not None      # 经 _finish 回写
-            assert "租约超时" in (inst.last_error or "")
-            assert inst.next_run_at > datetime(2026, 1, 1, tzinfo=UTC)
-            # 上一轮 run=ok → timeout 是翻转,记 run_flipped 时间线
-            acts = (await s.execute(sa.text(
-                "SELECT COUNT(*) FROM activity_events "
-                "WHERE kind='integration.run_flipped'"))).scalar() or 0
-            assert acts >= 1
+            ex = await s.get(Execution, ex_id)
+            inst = await s.get(IntegrationSubscription, sub_id)
+            assert ex.status == "running"           # 不直接写终态
+            assert inst.state == "running"
+            job = (await s.execute(sa.select(ExecutionJob)
+                                    .where(ExecutionJob.execution_id == ex_id))
+                   ).scalar_one()
+            assert job.cancel_requested is True
+            out_rows = (await s.execute(sa.select(
+                IntegrationCancellationOutbox).where(
+                IntegrationCancellationOutbox.execution_id == ex_id))
+            ).scalars().all()
+            assert len(out_rows) == 1
+            assert out_rows[0].cancel_source == "timeout"
 
-    async def test_recover_auto_pauses_at_threshold(self, client):
-        inst_id = await self._seed_running_instance(fail_streak=4)
+    async def test_wall_clock_first_writer_wins_source(self, client):
+        """用户先取消、随后到期仍 canceled(first-writer-wins):
+        outbox 首行来源不被墙钟覆盖,至多一行。"""
+        from app.models.execution_runtime import IntegrationCancellationOutbox
+        from app.services import integration_dispatch as _idp
+        _sub_id, ex_id = await self._seed_running_instance()
         async with db_module.SessionLocal() as db:
-            await ir._recover_stuck(db)
+            out = await _idp.request_execution_cancel(
+                db, ex_id, source="user", snapshot={})
+            assert out["cancel_requested"]
+            n = await _idp.sweep_wall_clock(db)
+        assert n == 0 or n == 1   # 已有取消位,墙钟不重复登记来源
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            # 4+1=5 达 FAIL_STREAK_AUTO_PAUSE → 自动暂停
-            assert inst.state == "paused"
-            assert inst.paused_reason == "fail_streak"
-            assert inst.fail_streak == 5
+            rows = (await s.execute(sa.select(
+                IntegrationCancellationOutbox).where(
+                IntegrationCancellationOutbox.execution_id == ex_id))
+            ).scalars().all()
+            assert len(rows) == 1
+            assert rows[0].cancel_source == "user"
 
 
 # ─── P0-3.2:三态返回与重试(webhook 设计 v3)────────────────────────
@@ -338,23 +389,63 @@ class TestLeaseToken:
                 IntegrationSubscription.holder_id == 2))).scalars().one()
 
     async def test_late_result_after_recovery_discarded(self, client):
-        """回收(timeout 收口)后迟到的正常结果 → 丢弃:不覆写结果、
-        不重复累计 fail_streak(上线回调后即无重复 run_finished)。"""
-        old_lease = datetime(2026, 1, 1, tzinfo=UTC)
-        inst_id = await self._seed(running_since=old_lease)  # 已超租约
-        async with db_module.SessionLocal() as db:
-            n = await ir._recover_stuck(db)
-        assert n == 1
-        async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationSubscription, inst_id)
-            tpl = await db.get(IntegrationTask, inst.template_id)
-            res = await ir._finish(db, inst, tpl, "ok", "", lease=old_lease)
-        assert res["status"] == "discarded"
+        """UPC 3B 改形:回收不再直接写终态 —— 墙钟登记协作取消后执行
+        保持非终态,worker 消费实际结束写入终态(本测试直接驱动终态事务,
+        断言收口后订阅回 idle、outbox 行同事务清理)。"""
+        from app.models.execution import ExecutionJob
+        from app.models.execution_runtime import IntegrationCancellationOutbox
+        from app.services import integration_dispatch as _idp
+        sub_id = await self._seed(running_since=datetime(2026, 1, 1,
+                                                          tzinfo=UTC))
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            assert inst.state == "idle"
-            assert inst.run_status == "timeout"   # 未被迟到的 ok 覆写
-            assert inst.fail_streak == 1          # 未重复累计
+            tpl_row = (await s.execute(sa.select(IntegrationTask)
+                .where(IntegrationTask.name == "租约"))).scalar_one()
+            from app.models.project import Project as _Proj
+            tpl_proj = (await s.get(_Proj, tpl_row.project_id)
+                        if tpl_row.project_id is not None else None)
+            s.add(Execution(
+                status="running", source_type="integration_subscription",
+                source_id=str(sub_id),
+                subscription_id=sub_id, template_id=tpl_row.id,
+                template_revision=1, principal_id_snapshot=2,
+                project_id_snapshot=tpl_row.project_id,
+                project_uid_snapshot=(tpl_proj.project_uid
+                                      if tpl_proj is not None else None),
+                source_revision="tpl:1:fp:seeded-fp",
+                dispatch_state="accepted", launch_id="late-launch",
+                executor_instance_id=1, executor_instance_epoch=1,
+                executor_run_id="late-run",
+                accepted_at=datetime(2026, 1, 1, tzinfo=UTC),
+                total_runs=1))
+            await s.flush()
+            ex_id = (await s.execute(sa.select(Execution.id).order_by(
+                Execution.id.desc()))).scalars().first()
+            s.add(ExecutionJob(
+                execution_id=ex_id, kind="integration", status="queued",
+                payload={"execution_id": ex_id, "subscription_id": sub_id}))
+            await s.commit()
+        async with db_module.SessionLocal() as db:
+            n = await _idp.sweep_wall_clock(db)
+        assert n == 1
+        async with db_module.SessionLocal() as s:
+            ex = await s.get(Execution, ex_id)
+            assert ex.status == "running"       # 登记取消 ≠ 写终态
+        # worker 消费实际结束:终态事务收口(取消位 + outbox 同事务清理)
+        moved = await _idp.finalize_execution(
+            db_module.SessionLocal, ex_id, attempts=None,
+            credential="epoch_invalidated",
+            run_status="channel", error="按 interrupted 收口")
+        assert moved == "moved"
+        async with db_module.SessionLocal() as s:
+            ex = await s.get(Execution, ex_id)
+            inst = await s.get(IntegrationSubscription, sub_id)
+            assert ex.status == "failed"
+            assert inst.state == "idle"         # 订阅不再卡 running
+            rows = (await s.execute(sa.select(
+                IntegrationCancellationOutbox).where(
+                IntegrationCancellationOutbox.execution_id == ex_id))
+            ).scalars().all()
+            assert rows == []                    # 收口同事务清理 outbox
 
     async def test_late_result_after_reclaim_discarded(self, client):
         """回收后新一轮已认领(新令牌)→ 旧令牌的结果丢弃,新运行不被
@@ -404,25 +495,28 @@ class TestLeaseToken:
             assert inst.state == "idle" and inst.run_status == "ok"
 
     async def test_scheduler_claim_passes_lease(self, client, monkeypatch):
-        """调度链恒传令牌:_claim_due 返回 (id, running_since),
-        scheduler_tick → _spawn → run_instance(lease=…)。"""
-        import asyncio as _asyncio
-
-        captured: list = []
-
-        async def fake_spawn(iid, lease=None):
-            captured.append((iid, lease))
-
-        monkeypatch.setattr(ir, "_spawn", fake_spawn)
+        """UPC 3B 改形:调度认领走认领事务 —— _claim_due 返回
+        (订阅 id, execution_id),同事务建 queued Execution 与 queued 任务
+        (kind=integration);scheduler_tick 不再 _spawn 直调,执行由
+        Integration worker 池经队列驱动。"""
+        from app.models.execution import ExecutionJob
         inst_id = await self._seed(state="idle", running_since=None)
-        await ir.scheduler_tick()
-        for _ in range(3):          # create_task 的协程让一拍再断言
-            await _asyncio.sleep(0)
-        assert captured, "调度应认领到期实例"
-        iid, lease = captured[0]
-        assert iid == inst_id and lease is not None
-        from app.core.timeutil import ensure_aware
+        out = await ir.scheduler_tick()
+        assert out["claimed"], "调度应认领到期实例"
+        sub_id, exec_id = out["claimed"][0]
+        assert sub_id == inst_id
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
-        assert ensure_aware(lease) == ensure_aware(inst.running_since)
-        ir._inflight.clear()   # fake_spawn 不走 finally 减计数,手动清
+            assert inst.state == "running"
+            assert inst.running_since is not None
+            ex = await s.get(Execution, exec_id)
+            assert ex is not None
+            assert ex.source_type == "integration_subscription"
+            assert ex.dispatch_state == "pending"
+            assert ex.launch_id is None
+            assert ex.subscription_id == inst_id
+            job = (await s.execute(sa.select(ExecutionJob).where(
+                ExecutionJob.execution_id == exec_id))).scalar_one()
+            assert job.kind == "integration"
+            assert job.status == "queued"
+            assert job.payload["subscription_id"] == inst_id

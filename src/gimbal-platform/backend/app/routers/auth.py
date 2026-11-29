@@ -217,14 +217,30 @@ async def change_password(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "bad_old_password", "msg": "旧密码不正确"},
         )
+    # UPC 3B 锁序:凡同时触及订阅与用户/令牌的写面,先在订阅锁下处置
+    # 订阅(暂停注册方实例),再改其余行 —— 旧顺序是先提交用户与令牌、
+    # 再另开事务暂停订阅,撤销先提交会让在途握手按旧令牌放行。本处改
+    # 为同一事务、订阅面先写,一笔提交;提交后走通知与审计。
     row.password_hash = hash_password(payload.new_password)
     row.must_change_password = False
     invalidated = 0
+    _toks_to_pause = []
     if payload.invalidate_tokens:
         # 个人令牌全部落库失效(§3.6):停用/改密是仅有的两个失效入口;
         # 注册方实例按 §3.4 → token_invalidated 暂停并通知
         from ..models.access_token import AccessToken
         from sqlalchemy import update as _sa_update
+        _toks_to_pause = (await db.execute(_select(AccessToken).where(
+            AccessToken.user_id == row.id,
+            AccessToken.kind == at_svc.PERSONAL_KIND,
+            AccessToken.revoked_at.is_(None),
+            AccessToken.invalidated_at.is_(None),
+        ))).scalars().all()
+        # 订阅面先于令牌行处置(锁序 Subscription → 其余行)
+        for tok in _toks_to_pause:
+            await at_svc.pause_token_instances(
+                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
+                "令牌因改密失效;重新生成后任务自动恢复")
         res = await db.execute(_sa_update(AccessToken).where(
             AccessToken.user_id == row.id,
             AccessToken.kind == at_svc.PERSONAL_KIND,
@@ -255,17 +271,6 @@ async def change_password(
                 link="/profile#tokens")
         except Exception as e:  # noqa: BLE001 — 通知是增强,失败不阻断
             logger.warning("auth: 改密令牌失效通知失败,继续暂停面:{}", e)
-        # 逐令牌暂停注册方实例 + 通知(§3.4)
-        toks = (await db.execute(_select(AccessToken).where(
-            AccessToken.user_id == row.id,
-            AccessToken.kind == at_svc.PERSONAL_KIND,
-            AccessToken.invalidated_reason == at_svc.REASON_PASSWORD,
-            AccessToken.invalidated_at.is_not(None),
-        ))).scalars().all()
-        for tok in toks:
-            await at_svc.pause_token_instances(
-                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
-                "令牌因改密失效;重新生成后任务自动恢复")
         await db.commit()
     return _token_out(await db.get(User, row.id))
 

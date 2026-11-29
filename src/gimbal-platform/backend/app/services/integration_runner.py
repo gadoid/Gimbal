@@ -31,8 +31,8 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core import db as db_module
-from ..models.composer_scenario import ComposerScenario
 from ..models.composer_run_scheme import ComposerRunScheme
+from ..models.composer_scenario import ComposerScenario
 from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from ..models.user import User
@@ -151,9 +151,12 @@ async def _anchored_call_shape(
 
 # ── 集成线 v2(I2):运行状态 × 检查结论 分立(方案 §2.2/§2.3)─────
 
-# 规则 3:单元超时(plan.py)与协作取消(scenario_runner)的标记 —— 不经
+# 规则 3(UPC 3B 拆分):单元真实超时(plan.py)仍归 timeout;协作取消
+# (scenario_runner 的 error_phase=cancelled)不再一并归 timeout ——
+# 带取消位的按取消位与 outbox 来源在 integration_dispatch 判 canceled/
+# timeout,取消位未命中的按实际结果落账(落后续规则)。标记不经
 # calling 阶段类型化,error_kind 是 logic,不补会落兜底错判 contract
-_TIMEOUT_PHASES = frozenset({"timeout", "cancelled"})
+_TIMEOUT_PHASES = frozenset({"timeout"})
 # 规则 4:提取/前置失败 = 契约不符(被检系统结构变了);双拼写兼容
 # before_request/after_request(引擎 StrategyPhase 值)
 _CONTRACT_PHASES = frozenset({
@@ -256,7 +259,7 @@ def is_stale(tpl_cron: str, last_run_at: datetime | None,
         nf1 = next_fire(tpl_cron, lr)
         nf2 = next_fire(tpl_cron, nf1)
         return now > ensure_aware(nf2) + timedelta(seconds=STALE_GRACE_SECONDS)
-    except Exception as e:  # noqa: BLE001 — cron 坏 = 回退旧行为,降级可见
+    except Exception as e:
         logger.warning("integration: 过期判定 cron 解析失败,回退 1 小时口径:{}", e)
         return (now - lr) > timedelta(hours=1)
 
@@ -274,15 +277,17 @@ def _period_seconds(cron: str, anchor: datetime | None) -> float:
         nf1 = ensure_aware(next_fire(cron, base))
         nf2 = ensure_aware(next_fire(cron, nf1))
         return max(60.0, (nf2 - nf1).total_seconds())
-    except Exception as e:  # noqa: BLE001 — 解析失败回退 1 小时,降级可见
+    except Exception as e:
         logger.warning("integration: 通知节流周期 cron 解析失败,回退 3600s:{}", e)
         return 3600.0
 
 
-# ── 半常驻通道(评审 E4-A)───────────────────────────────────────
+# ── 半常驻通道(评审 E4-A;UPC 3B 槽位跟随 run)──────────────────
 
 class _ChannelSlot:
-    def __init__(self) -> None:
+    def __init__(self, instance_id: str) -> None:
+        # 稳定实例标识(重建不换名、换代际;签发/取消按本表解析)
+        self.instance_id = instance_id
         self.session: object | None = None
         self.last_used: datetime | None = None
         # 忙闲标记:「有会话」≠「忙」—— 半常驻
@@ -290,6 +295,13 @@ class _ChannelSlot:
         # 回落 slots[0],并发两次挤同一单 run server(409)并在异常分支
         # 关掉另一次正在用的会话。busy 只在借出期间为 True。
         self.busy: bool = False
+        # UPC 3B 取槽登记:取槽时就记下 execution_id —— 取槽之后、签发
+        # 之前 worker 死亡时,槽位 busy 却没有任何绑定,接手的 worker 再
+        # 取槽只能一直等;接手的 worker 与收口路径按执行找回并归还。
+        self.execution_id: int | None = None
+        # 当前代际实例行(ServerSession 拉起时登记;换代重置)
+        self.instance_row_id: int | None = None
+        self.epoch: int = 0
 
 
 class IntegrationChannels:
@@ -297,14 +309,19 @@ class IntegrationChannels:
     CHANNEL_IDLE_SECONDS 由调度循环收口(reap_idle)。单槽串行(引擎
     /runs 单 run 设计),槽间并行。
 
-    借还语义:``_acquire`` 在条件变量下独占一个空闲槽(优先已有会话的
-    热槽,其次冷槽),全忙则等待归还;``_release`` 归还并唤醒等待者。
+    借还语义(3B 槽位跟随 run):``_acquire_for_execution`` 在条件变
+    量下独占一个空闲槽并记下 execution_id;已签发执行的重发**借回原
+    槽位**(按执行找回,不换实例、不产生第二个 run);全忙则等待归还;
+    执行收口后才归还(release_for_execution)。旧 ``run_case`` 的借还
+    包住整次执行的方式退役(测试直调路径保留)。
+
     会话层异常只关闭**本次独占**的会话(其他槽不受影响)。
     """
 
     def __init__(self, size: int = GLOBAL_INFLIGHT_CAP) -> None:
         self.size = max(1, size)
-        self.slots = [_ChannelSlot() for _ in range(self.size)]
+        self.slots = [_ChannelSlot(f"integration-ch-{i}")
+                      for i in range(self.size)]
         self._cond = asyncio.Condition()
 
     async def _acquire(self) -> _ChannelSlot:
@@ -326,7 +343,79 @@ class IntegrationChannels:
             slot.last_used = _now()
             self._cond.notify()
 
+    # ── 3B:取槽记执行 / 借回 / 归还 ─────────────────────────
+
+    async def acquire_for_execution(self, execution_id: int) -> _ChannelSlot:
+        """取槽并登记 execution_id(签发绑定的实例借回原槽位续接)。"""
+        async with self._cond:
+            while True:
+                bound = [s for s in self.slots
+                         if s.execution_id == execution_id]
+                if bound:
+                    # 借回:接手的 worker 按签发时绑定的实例续接
+                    # (worker 死亡时槽位不归还;只认签发绑定会漏掉
+                    # 取槽后、签发前的窗口,故按 execution_id 找回)
+                    slot = bound[0]
+                    slot.busy = True
+                    return slot
+                free = [s for s in self.slots if not s.busy]
+                if free:
+                    warm = [s for s in free if s.session is not None]
+                    slot = (max(warm, key=lambda s: s.last_used or _now())
+                            if warm else free[0])
+                    slot.busy = True
+                    slot.execution_id = execution_id
+                    return slot
+                await self._cond.wait()
+
+    def release_for_execution(self, execution_id: int) -> None:
+        """执行收口后归还槽位(容量占用的回滚路径也走这里)。"""
+        self._cond_sync_notify(execution_id)
+
+    def _cond_sync_notify(self, execution_id: int) -> None:
+        for s in self.slots:
+            if s.execution_id == execution_id:
+                s.execution_id = None
+                s.busy = False
+                s.last_used = _now()
+        # notify 需在事件循环内;同步路径交给下一次异步取槽的等待者
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self._notify_waiters())
+
+    async def _notify_waiters(self) -> None:
+        async with self._cond:
+            self._cond.notify_all()
+
+    async def start_slot_session(self, slot: _ChannelSlot) -> object:
+        """拉起执行器并登记实例行(含 PID 与进程创建时刻;epoch 只在
+        旧进程确认退出后随重建原子加一 —— ServerSession.start 拉起新
+        进程,旧会话已由调用方 close 确认退出)。"""
+        from . import executor_registry
+        from .gimbal_server_session import ServerSession
+        sess = ServerSession()
+        await sess.start()
+        slot.session = sess
+        async with db_module.SessionLocal() as rdb:
+            row = await executor_registry.register_instance(
+                rdb, instance_id=slot.instance_id,
+                endpoint=sess.base_url, token=sess.token,
+                pid=sess.pid)
+            await rdb.commit()
+            slot.instance_row_id = row.id
+            slot.epoch = int(row.epoch)
+        return sess
+
+    def drop_slot_session(self, slot: _ChannelSlot) -> None:
+        """会话已由调用方关闭(换代路径):清槽引用,下次取槽重拉。"""
+        slot.session = None
+        slot.instance_row_id = None
+
     async def run_case(self, case_path: str | Path) -> object:
+        """旧借还入口(测试直调路径;生产派发走 integration_dispatch
+        的 acquire_for_execution + 握手/续接)。"""
         slot = await self._acquire()
         try:
             from .gimbal_server_session import ServerSession
@@ -343,7 +432,7 @@ class IntegrationChannels:
                 sess, slot.session = slot.session, None
                 try:
                     await sess.close()
-                except Exception as close_err:  # noqa: BLE001 — 收口失败可见
+                except Exception as close_err:
                     logger.warning(
                         "integration: 故障会话收口 close 失败(可能留进程):{}",
                         close_err)
@@ -352,20 +441,45 @@ class IntegrationChannels:
             await self._release(slot)
 
     async def reap_idle(self) -> int:
-        """回收空闲超时的会话 —— 借出中的槽不回收(长执行不被腰斩)。"""
+        """回收空闲超时的会话 —— 借出中的槽不回收(长执行不被腰斩)。
+
+        UPC 3B:实例上还有未被消费的 run(该实例名下的非终态执行)时
+        不回收 —— 旧实现只看槽位忙闲,worker 一死就会把仍在跑或已结束
+        未消费的执行器关掉;执行收口后才归还/可回收。
+        """
+        from sqlalchemy import select as _sel
+
+        from ..models.execution import Execution as _Ex
         to_close: list[object] = []
         async with self._cond:
             for s in self.slots:
-                if (not s.busy and s.session is not None
+                if not (not s.busy and s.session is not None
                         and s.last_used is not None
                         and (_now() - s.last_used).total_seconds()
                         > CHANNEL_IDLE_SECONDS):
-                    to_close.append(s.session)
-                    s.session = None
+                    continue
+                if s.instance_row_id is not None:
+                    try:
+                        async with db_module.SessionLocal() as rdb:
+                            open_row = (await rdb.execute(
+                                _sel(_Ex.id).where(
+                                    _Ex.executor_instance_id ==
+                                    s.instance_row_id,
+                                    _Ex.status.in_(("queued", "running")))
+                            )).first()
+                    except Exception as e:
+                        logger.debug("integration: 未消费 run 查库失败,"
+                                     "本槽保守不回收: %s", e)
+                        open_row = "unknown"
+                    if open_row is not None:
+                        continue   # 有未消费 run:不回收
+                to_close.append(s.session)
+                s.session = None
+                s.instance_row_id = None
         for sess in to_close:
             try:
                 await sess.close()
-            except Exception as e:  # noqa: BLE001 — 回收失败可见(可能留进程)
+            except Exception as e:
                 logger.warning("integration: 空闲会话回收 close 失败:{}", e)
         return len(to_close)
 
@@ -374,9 +488,10 @@ class IntegrationChannels:
             if s.session is not None:
                 try:
                     await s.session.close()
-                except Exception as e:  # noqa: BLE001 — 收口失败可见(可能留进程)
+                except Exception as e:
                     logger.warning("integration: close_all 会话收口失败:{}", e)
                 s.session = None
+                s.instance_row_id = None
 
 
 channels = IntegrationChannels()
@@ -660,7 +775,7 @@ async def _load_exec_shape(
 
 async def _template_env(db, scen: ComposerScenario,
                         scheme_payload: dict | None,
-                        identity_names: "list[str] | None" = None):
+                        identity_names: list[str] | None = None):
     """模板执行标签(§8.2,ADR-0003 #21):**有效身份标签 >
     场景项目默认 > 平台默认**。方案不携带环境链位;``identity_names`` =
     模板定义的有效身份集(调用方给;缺省现场解析)。
@@ -722,10 +837,8 @@ async def _slot_bindings_of(db, tpl: IntegrationTask,
 
     S8:普通项目模板取**项目凭证池**(项目集成默认用项目凭证;模板级
     不变量 —— 同模板同指纹,与实例来源无关)。"""
-    from .run_prepare import binding_ids_for
+    from .run_prepare import binding_ids_for, lookup_row_bindings, row_binding_refs
     from .service_aliases import credential_alias_hits
-
-    from .run_prepare import lookup_row_bindings, row_binding_refs
 
     hits = await credential_alias_hits(
         db, definition_from_payload(scen.payload).get("steps") or [],
@@ -1145,7 +1258,7 @@ async def _pause_consent_changed(
                 db, user_id=sub.holder_id, type_="integration",
                 title=f"集成任务「{tpl.name}」需要重新确认",
                 body=message, link="/integrations")
-    except Exception:  # noqa: BLE001 — 通知是增强
+    except Exception:
         logger.warning("integration: consent notify failed")
     return {"status": "paused", "durationMs": 0, "error": message}
 
@@ -1164,7 +1277,6 @@ async def retire_templates_for_public_target(
     from sqlalchemy import select
 
     from ..models.integration_task import IntegrationTask
-
     from ..services.zone import public_project_id as _ppid_retire
 
     conds = [
@@ -1200,7 +1312,7 @@ async def notify_subscribers(
                 await create_notification(
                     ndb, user_id=uid, type_="integration",
                     title=title, body=message, link="/integrations")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("integration: subscriber notify failed")
     return len(holders)
 
@@ -1234,7 +1346,7 @@ async def pause_subscriber_instances(
                     ndb, user_id=uid, type_="integration",
                     title=f"集成任务「{name}」已暂停",
                     body=message, link="/integrations")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("integration: pause notify failed")
 
 
@@ -1276,7 +1388,7 @@ async def pause_instances_of_removed_member(project_id: int, user_id: int) -> in
                     ndb, user_id=user_id, type_="integration",
                     title=f"{count} 个项目集成任务已暂停",
                     body=msg, link="/integrations")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("integration: member-removal notify failed")
     return count
 
@@ -1285,20 +1397,27 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
     """执行一个订阅并回写状态。不写执行记录;明文凭证只存在于
     materialize 产物与通道请求内(case 落临时目录,执行后删除)。
 
+    **UPC 3B:本函数保留为测试/兼容直驱管线** —— 生产派发全部改走
+    execution_queue(integration 任务)→ integration_dispatch 的恢复
+    驱动器(认领事务建 Execution,解析/冻结/签发/握手/消费按恢复窗口
+    推进);调度与手动触发不再直调本函数。
+
     0071:订阅行(integration_subscriptions)承载确认值与调度状态;
     方案按订阅固化的 ``scheme_uid`` 取行(:func:`_scheme_of_subscription`),
     同意闸按订阅行自己的七项确认值重算指纹。
 
     ``lease`` = 认领时写入的 ``running_since``(P0-3.1):经 :func:`_finish`
     / :func:`_pause_consent_changed` 的租约判定丢弃迟到结果;``None``
-    (测试直调)跳过判定。生产两条入口恒传:调度 ``_spawn``(认领返回)、
-    手动端点(占用 CAS 的 now)。
+    (测试直调)跳过判定。
 
     返回 {status, durationMs, error}(手动执行回显用)。
     """
     from . import plate_client
     from .run_prepare import (
-        AuthResolveError, MissingAuthAliases, compose_scenario, prepare_exec,
+        AuthResolveError,
+        MissingAuthAliases,
+        compose_scenario,
+        prepare_exec,
     )
 
     started = _now()
@@ -1367,9 +1486,9 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
             # #1–#4/#6 只作用于令牌注册方自己的订阅(holder = 模板属主);
             # 订阅者按自身 JWT 身份与凭证池运行(D19),不受注册令牌
             # 影响。
-            from . import access_token as at_svc
             from ..core.timeutil import ensure_aware as _ea
             from ..models.access_token import AccessToken
+            from . import access_token as at_svc
             _token: AccessToken | None = (
                 await db.get(AccessToken, tpl.token_id)
                 if tpl.token_id is not None else None)
@@ -1422,8 +1541,7 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                 # authz W5 删除 —— 所有注册用户可使用个人令牌;存量该
                 # 原因的暂停实例由 0036 迁移恢复,常量保留供历史展示)
                 # #6 超出令牌范围(缺项按 §3.3 分类:未授权 / 已删除)
-                from ..services.scenario_store import (
-                    definition_from_payload as _dfp)
+                from ..services.scenario_store import definition_from_payload as _dfp
                 _bindings = dict(scheme_payload.get("serviceBindings") or {})
                 _used = await at_svc.used_sets_for_definition(
                     db, _dfp(scen.payload), _bindings,
@@ -1460,7 +1578,6 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
             # _claim_due 再认领、missing_credential/auth_failed 暂停的订阅
             # 会被凭证复活钩子拉回调度;两条漏网路径都在这道闸兜死
             # (联动暂停降级为「提前通知」)。
-            from ..services.zone import public_project_id as _ppid_cg
 
             # S8:普通项目模板对仍是项目成员的持有人放行(「成员也可以
             # 订阅」);非成员(被移出项目)按转私有同口径暂停。
@@ -1547,7 +1664,7 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
             # S2.1:模板环境(指纹与执行同一份,不吃持有人偏好)
             try:
                 tpl_env = await _template_env(db, scen, scheme_payload)
-            except Exception as e:  # noqa: BLE001 — 环境查询失败按旧 ③ 行为
+            except Exception as e:
                 logger.warning("integration: 模板环境查询失败,按无环境解析:{}", e)
                 tpl_env = None
             # W0a③ 同意闸(恒生效,见上):按订阅行自己的七项确认值
@@ -1598,7 +1715,7 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                         db,
                         definition_from_payload(scen.payload).get("steps")
                         or [], bindings, _cfg_choice.bindings))
-                except Exception as e:  # noqa: BLE001 — 换用解析失败按无换用
+                except Exception as e:
                     logger.warning(
                         "integration: 配置换用解析失败,按无换用执行:{}", e)
                     _cfg_slot = {}
@@ -1628,7 +1745,9 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
             # 已放行)。tpl_env 传入门内复用;上方宽吞异常吞掉的混拼会在此
             # 重解析现形(不再静默降级无标签)。
             from ..routers.run_precheck import (
-                PrecheckGateError, _GATE_CREDENTIAL_CODES, precheck_hard_gate,
+                _GATE_CREDENTIAL_CODES,
+                PrecheckGateError,
+                precheck_hard_gate,
             )
             try:
                 await precheck_hard_gate(
@@ -1694,11 +1813,13 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                     pause_reason="missing_credential", lease=lease)
             # M2b Q3:首行账号列覆盖(与单场景派发同口径:池内同名绑定,
             # 缺失 / 环境不符 → 暂停 missing_credential,补齐后复活)
-            from .run_prepare import (apply_row_bindings,
-                                      lookup_row_bindings,
-                                      resolve_row_bindings,
-                                      row_binding_refs,
-                                      strip_row_binding_columns)
+            from .run_prepare import (
+                apply_row_bindings,
+                lookup_row_bindings,
+                resolve_row_bindings,
+                row_binding_refs,
+                strip_row_binding_columns,
+            )
             _refs = row_binding_refs(row_dict)
             if _refs:
                 _cred_pid = await instance_cred_project_id(db, sub, tpl)
@@ -1923,7 +2044,7 @@ async def _finish(
         sub.state_vars = merged
     try:
         sub.next_run_at = next_fire(sub.trigger_cron, now)
-    except Exception as e:  # noqa: BLE001 — cron 坏 = 顺延一小时,不炸调度
+    except Exception as e:
         logger.warning("integration: 订阅 {} 下次调度 cron 解析失败,顺延 1 小时:{}",
                        sub.id, e)
         sub.next_run_at = now + timedelta(hours=1)
@@ -2051,7 +2172,7 @@ async def _finish(
                     await create_notification(
                         ndb, user_id=uid, type_="integration",
                         title=title, body=body, link="/integrations")
-        except Exception:  # noqa: BLE001 — 通知是增强
+        except Exception:
             logger.warning("integration: notify failed")
     return {"status": "passed" if run_status == "ok" else "failed",
             "durationMs": duration_ms, "error": error}
@@ -2060,143 +2181,59 @@ async def _finish(
 # ── 调度(评审 E5:短持 advisory lock)────────────────────────────
 
 _SCHED_LOCK_KEY = 0x696E7473   # 'ints' — 集成调度固定锁号
-_inflight: dict[tuple[int, str], int] = {}   # (holder, system) → 计数
+# UPC 3B:进程内 _inflight 计数连同 _claim_due/_spawn 的读写一并删除
+# —— 每条订阅至多一个非终态 Execution 已由认领事务保证,总并发由
+# Integration worker 池的大小(= 通道数)约束;保留它会因为不再
+# _spawn 而只增不减。
 
 
-def _inflight_ok(target_system: str, holder_id: int | None) -> bool:
-    """在飞上限(0071:限流分组取**订阅确认值** target_system ——
-    模板建议值只是缺省,确认后以订阅行为准)。"""
-    total = sum(_inflight.values())
-    if total >= GLOBAL_INFLIGHT_CAP:
-        return False
-    if target_system and _inflight.get(
-            (holder_id or 0, target_system), 0) >= PER_HOLDER_SYSTEM_CAP:
-        return False
-    return True
+async def _claim_due(db, limit: int = 10) -> list[tuple[int, int]]:
+    """认领到期订阅(UPC 3B:一个事务内锁订阅、检查名下非终态
+    Execution、idle→running CAS、INSERT queued Execution 与 queued 任务
+    kind=integration)。返回 (订阅 id, execution_id);worker 经队列认领
+    任务,不直接调用 run_instance。
 
-
-def _inflight_add(target_system: str, holder_id: int | None, delta: int) -> None:
-    key = (holder_id or 0, target_system or "")
-    cur = _inflight.get(key, 0) + delta
-    if cur <= 0:
-        _inflight.pop(key, None)
-    else:
-        _inflight[key] = cur
-
-
-async def _recover_stuck(db) -> int:
-    """running_since 超租约 → 经 ``_finish`` 以 timeout 收口(N2 归一)。
-
-    此前直接写行绕过 ``_finish``:不计 fail_streak(连续超时永不触发
-    自动暂停)、不发任何通知、不动 last_run_at —— 是结果回写的旁路。
-    归一后租约超时与普通超时同口径:fail_streak 累计、达阈值自动
-    暂停、streak 通知照发。模板已删的订阅维持直接回 idle(模板不在
-    即无运行结果语义,_finish 也无处落)。
-
-    S3(修复方案 §6):两段式 —— 传入会话只查到期行的 ``(id,
-    running_since)`` 标量(不持 ORM 对象),逐行开**独立会话**收口。
-    同行内 ``_lease_alive`` 的行锁已在单个事务内;此前一批共用会话时,
-    某行收口中途 rollback(``_lease_alive`` 不命中 / 写库异常)会把
-    同批其他行的改动一起回滚。单行异常只记 warning,不影响其余行。
+    0071:调度认领要求**指纹非空**(未确认的订阅行不派发;确认面是
+    唯一写指纹的入口)。模板已删/移除的行停订阅(旧行为保留)。
     """
-    cutoff = _now() - timedelta(seconds=RUN_LEASE_SECONDS)
-    rows = (await db.execute(
-        select(IntegrationSubscription.id,
-               IntegrationSubscription.running_since).where(
-            IntegrationSubscription.state == "running",
-            IntegrationSubscription.running_since.is_not(None),
-            IntegrationSubscription.running_since < cutoff,
-        ).limit(20))).all()
-    n = 0
-    for sub_id, running_since in rows:
-        try:
-            async with db_module.SessionLocal() as row_db:
-                r = await row_db.get(IntegrationSubscription, sub_id)
-                if r is None:
-                    continue
-                tpl = await row_db.get(IntegrationTask, r.template_id)
-                if tpl is None or tpl.removed_at is not None:
-                    r.state = "idle"
-                    r.running_since = None
-                    r.run_status = "timeout"   # 租约超时是真实的「超时」面
-                    r.last_error = "运行租约超时,调度器回收(模板已删)"
-                    await row_db.commit()
-                    n += 1
-                    continue
-                # P0-3.1:以读到的 running_since 为令牌 —— 回收与迟到
-                # 结果经 _finish 的行锁判定互斥;读取与收口之间若真跑完
-                # (state≠running),本次回收被丢弃,不覆写真实结果
-                res = await _finish(
-                    row_db, r, tpl, "timeout", "运行租约超时,调度器回收",
-                    lease=running_since)
-                if res.get("status") != "discarded":
-                    n += 1
-        except Exception as e:  # noqa: BLE001 — 单行失败不波及同批
-            logger.warning(
-                "integration: stuck recovery for subscription {} failed: {}",
-                sub_id, e)
-    return n
-
-
-async def _claim_due(db, limit: int = 10) -> "list[tuple[int, datetime]]":
-    """认领到期订阅,返回 (订阅 id, 租约令牌) —— 令牌即本次写入的
-    ``running_since``,随 ``_spawn`` 传入 ``run_instance`` 做 P0-3.1
-    的迟到结果判定。0071:调度认领要求**指纹非空**(未确认的订阅行
-    不派发;确认面是唯一写指纹的入口)。"""
+    from . import integration_dispatch as _idp
     now = _now()
     rows = (await db.execute(
-        select(IntegrationSubscription).where(
+        select(IntegrationSubscription.id, IntegrationSubscription.template_id)
+        .where(
             IntegrationSubscription.state == "idle",
-            IntegrationSubscription.enabled == True,   # noqa: E712
+            IntegrationSubscription.enabled == True,
             IntegrationSubscription.consent_fingerprint != "",
             IntegrationSubscription.next_run_at.is_not(None),
             IntegrationSubscription.next_run_at <= now,
-        ).limit(limit))).scalars().all()
-    claimed: list[int] = []
-    for r in rows:
-        tpl = await db.get(IntegrationTask, r.template_id)
+        ).limit(limit))).all()
+    disabled = 0
+    for sub_id, tpl_id in rows:
+        tpl = await db.get(IntegrationTask, tpl_id)
         if tpl is None or tpl.removed_at is not None:
-            r.enabled = False      # 模板没了:停订阅
-            continue
-        if not _inflight_ok(r.target_system, r.holder_id):
-            r.next_run_at = now + timedelta(minutes=1)   # 超限顺延
-            continue
-        res = (await db.execute(
-            update(IntegrationSubscription)
-            .where(IntegrationSubscription.id == r.id,
-                   IntegrationSubscription.state == "idle")
-            .values(state="running", running_since=now)
-            .returning(IntegrationSubscription.id))).scalar()
-        if res is not None:
-            _inflight_add(r.target_system, r.holder_id, 1)
-            claimed.append((r.id, now))
-    await db.commit()
-    return claimed
-
-
-async def _spawn(subscription_id: int, lease=None) -> None:
-    target_system = ""
-    holder = None
-    try:
-        async with db_module.SessionLocal() as db:
-            sub = await db.get(IntegrationSubscription, subscription_id)
-            if sub is not None:
-                holder = sub.holder_id
-                target_system = sub.target_system or ""
-        await run_instance(subscription_id, lease=lease)
-    except Exception as e:  # noqa: BLE001 — 单订阅失败不炸调度循环
-        logger.warning("integration: run subscription {} failed: {}",
-                       subscription_id, e)
-    finally:
-        _inflight_add(target_system, holder, -1)
+            await db.execute(
+                update(IntegrationSubscription)
+                .where(IntegrationSubscription.id == sub_id)
+                .values(enabled=False))
+            disabled += 1
+    if disabled:
+        await db.commit()
+    return await _idp.claim_scheduled(db, limit=limit)
 
 
 async def scheduler_tick() -> dict:
-    """15s 一拍:通道空闲收口 → 僵尸回收 → (短持锁)认领到期实例。"""
+    """15s 一拍:通道空闲收口(实例名下有未消费 run 的不回收)→
+    墙钟登记(accepted 超 RUN_LEASE_SECONDS 只登记协作取消,不直接写
+    终态)→ (短持锁)认领到期实例入队。执行由 Integration worker 池
+    (integration-worker-*)经 execution_queue 认领任务驱动,本循环
+    不再 _spawn 直调;任务租约的孤儿回收交给周期 sweep_stale。
+    """
+    from . import integration_dispatch as _idp
     reaped = await channels.reap_idle()
+    stuck = 0
     async with db_module.SessionLocal() as db:
-        stuck = await _recover_stuck(db)
-    claimed: list[int] = []
+        stuck = await _idp.sweep_wall_clock(db)
+    claimed: list[tuple[int, int]] = []
     engine = db_module.engine
     if engine.dialect.name == "postgresql":
         async with engine.connect() as conn:
@@ -2215,8 +2252,6 @@ async def scheduler_tick() -> dict:
     else:
         async with db_module.SessionLocal() as db:
             claimed = await _claim_due(db)
-    for iid, lease in claimed:
-        asyncio.create_task(_spawn(iid, lease))
     return {"claimed": claimed, "reaped": reaped, "stuck": stuck}
 
 
@@ -2267,7 +2302,13 @@ async def revive_paused_instances(
 
     恢复 = state=idle + next_run_at=now(下拍调度即重试);paused_reason
     清空。manual 暂停的订阅不受影响。返回恢复条数(审计/日志用)。
+
+    UPC 3B 订阅状态门:恢复类写面在名下有非终态 Execution 时**只置
+    ``resume_requested``**(保留暂停原因、running_since 和空 due),
+    信号在执行收口时消费;没有非终态 Execution 且符合恢复条件时才恢复
+    idle 并重算 due。
     """
+    from . import integration_dispatch as _idp
     now = _now()
     async with db_module.SessionLocal() as db:
         stmt = select(IntegrationSubscription).where(
@@ -2300,6 +2341,11 @@ async def revive_paused_instances(
                     and (sub.holder_id != user_id
                          or sub.credential_source == "project")):
                 continue          # 他人更新凭证 ≠ 我的凭证恢复
+            if await _idp.has_open_execution(db, sub.id):
+                # 订阅状态门:名下有非终态 Execution 时只置信号,
+                # 保留暂停原因与空 due;收口事务消费信号后才恢复
+                sub.resume_requested = True
+                continue
             sub.state = "idle"
             sub.paused_reason = ""   # 列 NOT NULL:空串 = 无暂停原因
             sub.next_run_at = now
@@ -2328,6 +2374,6 @@ async def revive_paused_instances(
                                   "凭证已更新,此前因凭证问题暂停的任务"
                                   "已恢复调度"),
                             link="/integrations")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("integration: revive notify failed")
     return revived

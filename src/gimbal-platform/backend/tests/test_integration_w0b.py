@@ -3,16 +3,16 @@ missingCredentials / subscribed,任务行与卡片) + ⑥订阅者自管
 (pause/resume,paused/manual;复活钩子不覆盖 manual)。
 """
 from __future__ import annotations
-import pytest  # noqa: E402
-
-from sqlalchemy import select, update as sa_update
 
 from app.core import db as db_module
-from app.core.security import fernet_encrypt
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
+from sqlalchemy import select
+from sqlalchemy import update as sa_update
+
 from tests.helpers import make_draft, register_and_login
+
 
 async def _subscribe(client, h, tid: int):
     """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
@@ -138,7 +138,7 @@ async def test_cards_carry_consumer_fields(client):
     assert item["missingCredentials"] == ["gitlab"]
 
 
-async def test_pause_resume_and_revive_scope(client):
+async def test_pause_resume_and_revive_scope(client, monkeypatch):
     """⑥:自暂停 manual / 复活钩子不覆盖 manual / resume 仅 manual
     可恢复(template_changed → 409 引导重新订阅)/ 未订阅 404。"""
     from app.services import integration_runner as ir
@@ -183,12 +183,18 @@ async def test_pause_resume_and_revive_scope(client):
         f"/api/integration/tasks/{tid}/subscription/resume", headers=u2)
     assert r.status_code == 200, r.text
 
-    # template_changed 暂停不能 resume(引导重新订阅确认)
+    # template_changed 暂停不能 resume(引导重新订阅确认;3B:任务体闸)
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                            json={"triggerCron": "*/7 * * * *"})
     assert r.status_code == 200, r.text
+    from app.services import execution_queue as _eq
+
+    from tests.integration_3b import drive_integration_job
+    monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
+    _eq.reset_worker_state()
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
     assert (await _inst(tid, uid2)).paused_reason == "template_changed"
     r = await client.post(
         f"/api/integration/tasks/{tid}/subscription/resume", headers=u2)
@@ -262,6 +268,7 @@ async def test_fail_streak_notifies_holder_only(client):
     错误信息属私有区,Admin+ 不再收到(平台时期的群发兜底已退役)。"""
     from app.models.permission import Notification
     from app.services import integration_runner as ir
+
     from tests.helpers import role_headers
 
     u1 = await register_and_login(client, "w0b_sn1", "pw123456")

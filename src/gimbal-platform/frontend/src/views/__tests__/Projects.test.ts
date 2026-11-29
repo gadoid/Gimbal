@@ -57,7 +57,8 @@ vi.mock('@/api/suites', () => ({
 }))
 vi.mock('@/api/integration', () => ({
   listIntegrationTasks: vi.fn().mockResolvedValue([]),
-  runIntegrationTask: vi.fn().mockResolvedValue({ result: { status: 'ok', durationMs: 5, error: '' } }),
+  runIntegrationTask: vi.fn().mockResolvedValue(
+    { executionId: 606, subscription: { state: 'idle', enabled: true } }),
 }))
 vi.mock('@/api/handoff', () => ({
   getRoster: vi.fn().mockResolvedValue({ items: [] }),

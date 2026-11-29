@@ -175,9 +175,11 @@ export async function deleteIntegrationTask(id: number): Promise<void> {
   await http.delete(`/integration/tasks/${id}`)
 }
 
+/** UPC 3B:立即执行改走队列(202),受理即返回 executionId,
+ * 不再同步等待运行结果 —— 调用方跳转执行详情查看进度与结论。 */
 export async function runIntegrationTask(id: number): Promise<{
-  result: { status: string; durationMs: number; error: string }
-  instance: IntegrationInstance
+  executionId: number
+  subscription: IntegrationInstance
 }> {
   const { data } = await http.post(`/integration/tasks/${id}/run`)
   return data

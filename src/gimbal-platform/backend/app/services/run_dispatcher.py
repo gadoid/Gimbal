@@ -37,14 +37,15 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from loguru import logger
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy import text as sa_text
 from sqlalchemy import update as sqlalchemy_update
 from sqlalchemy.exc import IntegrityError
@@ -319,8 +320,8 @@ class _EventIngester:
         self._execution_id = execution_id
         self._events: list[dict] = []
         self._logs: list[dict] = []
-        self._pending: "set[asyncio.Task] | None" = None
-        self._ticker: "asyncio.Task | None" = None
+        self._pending: set[asyncio.Task] | None = None
+        self._ticker: asyncio.Task | None = None
         self._stopped = False
         # 结构化日志设计 AD2/AD5:_flush 全路径 single-flight 锁 ——
         # 阈值 task 与 ticker 直调可并发开两个事务,PG 按 INSERT 时刻
@@ -344,7 +345,7 @@ class _EventIngester:
         # 超限丢最旧计数(S9 批 5 接入 ingest_stats 快照;先行内存累计)
         self.logs_dropped_overflow = 0
         # 上次已落库快照(None = 尚未写过;ticker 以「计数脏」触发冲刷)
-        self._stats_written: "dict | None" = None
+        self._stats_written: dict | None = None
         # C12 修正：execution 级单调 seq 分配器——引擎 seq 是进程内
         # 计数，多 case（每 case 一个进程/run）会从 1 重来，直接落库
         # 会撞 (execution_id, seq) 唯一约束被静默丢弃（多行执行丢事件）。
@@ -547,7 +548,7 @@ async def _upsert_execution_rows(db: Any, rows: list[dict]) -> None:
 
 
 async def _persist_row_terminal(db_factory: Any, execution_id: int,
-                                state: "RowState") -> None:
+                                state: RowState) -> None:
     """行终态即落库:崩溃窗口不丢已终态行。
 
     best-effort —— 失败只记日志:活跃读侧的权威仍在内存 registry,
@@ -850,8 +851,8 @@ async def dispatch_run(
     req: RunRequest,
     *,
     preloaded_scenario: ComposerScenario | None = None,
-    token: "object | None" = None,
-    trace: "dict | None" = None,
+    token: object | None = None,
+    trace: dict | None = None,
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
 ) -> RunResponse:
@@ -904,8 +905,8 @@ async def dispatch_target(
     target: RunTarget,
     *,
     run_id: str | None = None,
-    token: "object | None" = None,
-    trace: "dict | None" = None,
+    token: object | None = None,
+    trace: dict | None = None,
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
 ) -> RunResponse:
@@ -1861,8 +1862,18 @@ async def run_job_from_payload(job: dict) -> None:
 
     payload 是 dispatch_run 校验后的完整快照（JSON 往返安全形态）；
     ServiceBinding 在此重建为模型（_fanout 消费面不变）。
+
+    UPC 3B:Integration 任务(kind=integration)在读取 ``payload["args"]``
+    之前分流到 integration_dispatch —— 其载荷只带 execution_id 与
+    subscription_id,任务体是按恢复窗口驱动的恢复驱动器,不是盲重跑。
     """
     p = job["payload"]
+    # 3B:Integration 任务按**列** kind 分流(载荷只带 execution_id 与
+    # subscription_id,不带 kind 键)
+    if job.get("kind") == "integration":
+        from . import integration_dispatch
+        await integration_dispatch.run_integration_job(job)
+        return
     args = dict(p["args"])
     if p["kind"] == "graph":
         # B6③:单链后配方不再携带链选择;升级前入队的存量配方(chain=legacy)
@@ -1907,7 +1918,7 @@ async def finalize_execution_if_stuck(execution_id: int, error: str) -> None:
 
 # ─── background fan-out ──────────────────────────────────────────
 def _start_cancel_poller(db_factory: Any, execution_id: int, *,
-                         on_set: Any = None) -> tuple[dict, "asyncio.Task"]:
+                         on_set: Any = None) -> tuple[dict, asyncio.Task]:
     """C11 取消轮询器(cases / graph 两链共用):DB 位 → 局部标志(0.5s 节拍)。
 
     返回 ``(cancel_local, task)``;``cancel_local["set"]`` 由消费点同步读,
@@ -2476,7 +2487,7 @@ async def _persist_graph_rows(db_factory: Any, execution_id: int,
 
 async def _fanout_auth_preflight(
     db_factory, owner_id: int, auth_aliases: list[str], datasets,
-    *, cred_project_id: "int | None", slot_map: "dict | None",
+    *, cred_project_id: int | None, slot_map: dict | None,
 ) -> tuple:
     """鉴权预检:owner 级解密一次 + 行账号列覆盖绑定(每 (槽, 绑定名)
     只解密一次)。解密失败 = AuthResolveError fail-fast(V1 严格语义,
@@ -2498,7 +2509,7 @@ async def _persist_run_telemetry(db_factory, execution_id: int, prep) -> None:
     """台账写:入库标准判定(A-3/W7)与 RS3 生效修订表 —— 与 pins 同点
     写,判定/写库失败均不阻断执行(台账性质;留默认值 = 未判定)。"""
     from . import run_semantics
-    baseline: "tuple[bool, str | None, dict] | None" = None
+    baseline: tuple[bool, str | None, dict] | None = None
     try:
         async with db_factory() as _sem_s:
             baseline = await run_semantics.assess_baseline(
@@ -2573,14 +2584,14 @@ async def _fanout(
     n_runs: int = 1,
     parallel: int = 1,
     service_bindings: dict[str, ServiceBinding] | None = None,
-    debug: "dict | None" = None,
+    debug: dict | None = None,
     scenario_owner_id: int | None = None,
     env_snapshot: dict | None = None,
     scenario_project_id: int | None = None,
     cred_project_id: int | None = None,
     slot_map: dict[str, str] | None = None,
     exec_carry_overrides: dict[str, dict[str, str | None]] | None = None,
-    exec_carry_removals: "dict[str, list[str]] | None" = None,
+    exec_carry_removals: dict[str, list[str]] | None = None,
     skip_carry: bool = False,
 ) -> None:
     """Per-row × per-repeat compose + convert + 执行器调用(恒 server 链)。
@@ -3401,106 +3412,149 @@ async def _bump_counters(
 
 
 class TransitionResult(enum.Enum):
-    """终态迁移三态返回(P0-3.2,webhook 设计 v3)。
+    """终态迁移返回(P0-3.2 三态 + UPC 3B 收口门)。
 
     bool 返回值若混判,会把「已终态」(幂等跳过,正常)与「写库失败」(异常,静默
-    等下次启动对账)混为同一个 False —— 回调上线后写失败的执行既无
-    终态也无回调,调用方无从分辨。三态拆开:只有 ``FAILED`` 需要调用方
+    等下次启动对账)混为同一个 False —— 回调上线后写失败的执行既无终态
+    也无回调,调用方无从分辨。三态拆开:只有 ``FAILED`` 需要调用方
     重试(:func:`transition_with_retry`),``MOVED`` 是回调/计数的唯一
-    依据,``ALREADY_TERMINAL`` 幂等跳过。"""
+    依据,``ALREADY_TERMINAL`` 幂等跳过。UPC 3B 增设 ``GATE_BLOCKED``:
+    收口门拦下(已签发执行遇到无收口凭据的调用方)—— 零行写入。"""
 
     MOVED = "moved"
     ALREADY_TERMINAL = "already_terminal"
     FAILED = "failed"
+    GATE_BLOCKED = "gate_blocked"
+
+
+def unsigned_close_gate(ex: Execution) -> bool:
+    """默认收口凭据:仅未签发(launch_id 为空)的执行可经薄封装收口。
+
+    已签发(launch_id 非空)的执行只有三类写入者能写终态:持有效租约
+    且 attempt 匹配的 worker、实例 epoch 已失效的自动收口、已登记
+    unknown_outcome 的人工处置(计划 3B「恢复窗口」)。薄封装的调用方
+    (reconcile_stale_executions / finalize_execution_if_stuck /
+    cancel 端点无活任务分支等)都没有凭据,对已签发执行零行。
+    """
+    return not ex.launch_id
+
+
+async def transition_execution_kernel(
+    db: Any, execution_id: int, final_status: str | None = None, *,
+    dispatcher_error: str | None = None,
+    count_fallback: bool = False,
+    reconciled_reason: str | None = None,
+    backfill_started_at: Any = None,
+    close_gate: Any | None = None,
+) -> TransitionResult:
+    """执行域**唯一**终态迁移的内核(UPC 3B 拆分)。
+
+    在调用方的事务与锁内工作(行锁 = ``SELECT FOR UPDATE``),**不提交、
+    不通知** —— 通知是提交后的动作,归调用方(Integration 终态事务的
+    通知与订阅状态在同一事务,场景任务路径继续用薄封装的提交后通知)。
+
+    ``close_gate`` 是收口门:可调用对象取执行行返回是否放行;``None``
+    表示调用方自带凭据(已在锁内复验 attempt / epoch 失效 / 处置记录)。
+    内核语义与既有原子守卫一致:已终态的执行不覆写(幂等跳过)。
+
+    收尾动作全部收敛在此,且只在真实迁移时发生(与薄封装既有语义
+    逐项相同):``final_status=None`` 严格推导 ``failed > 0 → failed``;
+    ``count_fallback`` 整单未分发按 failed=total;``backfill_started_at``
+    started_at 为空时回填;``dispatcher_error``/``reconciled_reason``
+    config_json 标记;counterDrift 校账(仅非 canceled);令牌发起的
+    execution.finished 投递行同事务写入。
+    """
+    try:
+        ex = await db.get(Execution, execution_id, with_for_update=True)
+        if ex is None or ex.status not in (STATUS_QUEUED, STATUS_RUNNING):
+            return TransitionResult.ALREADY_TERMINAL   # 已终态/行不存在
+        if close_gate is not None and not close_gate(ex):
+            return TransitionResult.GATE_BLOCKED        # 收口门:零行写入
+        ex.status = (final_status if final_status is not None else
+                     (STATUS_FAILED if (ex.failed or 0) > 0 else STATUS_DONE))
+        ex.finished_at = _utcnow()
+        if ex.started_at is None and backfill_started_at is not None:
+            ex.started_at = backfill_started_at
+        if count_fallback and not ex.failed and not ex.passed:
+            ex.failed = max(int(ex.total_runs or 0), 1)
+        cfg_patch: dict = {}
+        if dispatcher_error is not None:
+            cfg_patch["dispatcherError"] = str(dispatcher_error)[:512]
+        if reconciled_reason is not None:
+            cfg_patch["reconciled"] = {
+                "at": _utcnow().isoformat() + "Z",
+                "reason": reconciled_reason,
+            }
+        if (ex.status != STATUS_CANCELED
+                and ex.passed + ex.failed != ex.total_runs):
+            logger.error(
+                "run_dispatcher: counter drift execution {}: "
+                "total={} passed+failed={}",
+                execution_id, ex.total_runs, ex.passed + ex.failed,
+            )
+            cfg_patch["counterDrift"] = True
+        # :436 禁令同源 —— config_json 多写入者(stats/ conclusions /
+        # outputs / 本函数),整读整写互相覆盖;键级 || 合并单语句原子。
+        if cfg_patch:
+            await _config_json_merge(db, execution_id, cfg_patch)
+        # P2-2(webhook v4 §6):outbox 同事务写行 —— 令牌发起
+        # (有 token_id)且令牌配了回调地址时写 execution.finished
+        # 投递行;三条 canceled 路径也经本函数真实迁移,满足条件即
+        # 发 status=canceled(D11)。写行异常自然传播 → 终态与投递
+        # 行都不落库(「有终态无回调」不出现)。
+        if ex.token_id:
+            from .webhook_outbox import enqueue_execution_finished
+            await enqueue_execution_finished(db, ex)
+        return TransitionResult.MOVED
+    except Exception as e:
+        logger.warning(
+            "run_dispatcher: transition kernel {} -> {} failed: {}",
+            execution_id, final_status, e)
+        return TransitionResult.FAILED
 
 
 async def transition_execution(
-    db_factory: Any, execution_id: int, final_status: "str | None" = None, *,
-    dispatcher_error: "str | None" = None,
+    db_factory: Any, execution_id: int, final_status: str | None = None, *,
+    dispatcher_error: str | None = None,
     count_fallback: bool = False,
-    reconciled_reason: "str | None" = None,
+    reconciled_reason: str | None = None,
     backfill_started_at: Any = None,
     notify: bool = True,
-) -> "TransitionResult":
-    """执行域**唯一**终态迁移(N2 归一;P0-3.2 起三态返回)。
+) -> TransitionResult:
+    """薄封装(UPC 3B 拆分):自开会话 + 默认收口门 + 提交 + 提交后通知。
 
-    原子条件更新 ``WHERE status IN (queued, running)`` —— 已终态的执行
-    不覆写、不重复通知;返回 :class:`TransitionResult`(MOVED=真实迁移,
-    供调用方计数/记日志/写回调;ALREADY_TERMINAL=已终态或行不存在;
-    FAILED=写库失败,见 :func:`transition_with_retry`)。
-    六个历史写入点(正常收口/取消先于启动/任务体异常兜底/启动对账/
-    graph 恢复收口/cancel 端点无活任务)全部改经本函数。
-
-    收尾动作全部收敛在此,且只在真实迁移时发生:
-      * ``final_status=None`` → 严格规则 ``failed > 0 → failed``(SQL 内
-        原子推导,与收口前计数一致);
-      * ``count_fallback``:整单未分分发(passed=failed=0)按 failed=total
-        计(2-3 口径修正,取消先于启动不适用);
-      * ``backfill_started_at``:started_at 为空时回填(正常收口=now;
-        启动对账=created_at;取消类不回填 —— 从未启动);
-      * ``dispatcher_error`` / ``reconciled_reason``:config_json 标记;
-      * counterDrift 校账(仅非 canceled);
-      * 完成通知(独立会话 + 自吞异常):done/failed 且有 owner 才发 ——
-        N2-2 拍板:stuck 兜底/启动对账/graph 恢复收口三个异常路径也发
-        (静默会漏报),canceled 不发(用户自发的取消)。
+    场景任务路径继续用本封装;Integration 终态事务持订阅状态、通知与
+    webhook 行,凭本 attempt 直接调 :func:`transition_execution_kernel`。
+    没有收口凭据的调用方经默认门 :func:`unsigned_close_gate` 判定:
+    对已签发执行零行(返回 ``GATE_BLOCKED``)。
     """
+    notify_pending: tuple[int, str] | None = None
     try:
         async with db_factory() as session:
-            result = await session.execute(
-                sqlalchemy_update(Execution)
-                .where(Execution.id == execution_id,
-                       Execution.status.in_((STATUS_QUEUED, STATUS_RUNNING)))
-                .values(
-                    status=(final_status if final_status is not None else case(
-                        (Execution.failed > 0, STATUS_FAILED),
-                        else_=STATUS_DONE)),
-                    finished_at=_utcnow()))
-            if result.rowcount != 1:
-                return TransitionResult.ALREADY_TERMINAL   # 已终态/行不存在
+            res = await transition_execution_kernel(
+                session, execution_id, final_status,
+                dispatcher_error=dispatcher_error,
+                count_fallback=count_fallback,
+                reconciled_reason=reconciled_reason,
+                backfill_started_at=backfill_started_at,
+                close_gate=unsigned_close_gate)
+            if res is not TransitionResult.MOVED:
+                return res
             ex = await session.get(Execution, execution_id)
-            if ex is None:
-                return TransitionResult.ALREADY_TERMINAL
-            if ex.started_at is None and backfill_started_at is not None:
-                ex.started_at = backfill_started_at
-            if count_fallback and not ex.failed and not ex.passed:
-                ex.failed = max(int(ex.total_runs or 0), 1)
-            cfg_patch: dict = {}
-            if dispatcher_error is not None:
-                cfg_patch["dispatcherError"] = str(dispatcher_error)[:512]
-            if reconciled_reason is not None:
-                cfg_patch["reconciled"] = {
-                    "at": _utcnow().isoformat() + "Z",
-                    "reason": reconciled_reason,
-                }
-            if (ex.status != STATUS_CANCELED
-                    and ex.passed + ex.failed != ex.total_runs):
-                logger.error(
-                    "run_dispatcher: counter drift execution {}: "
-                    "total={} passed+failed={}",
-                    execution_id, ex.total_runs, ex.passed + ex.failed,
-                )
-                cfg_patch["counterDrift"] = True
-            # :436 禁令同源 —— config_json 多写入者(stats/ conclusions /
-            # outputs / 本函数),整读整写互相覆盖;键级 || 合并单语句原子。
-            if cfg_patch:
-                await _config_json_merge(session, execution_id, cfg_patch)
-            # P2-2(webhook v4 §6):outbox 同事务写行 —— 令牌发起
-            # (有 token_id)且令牌配了回调地址时写 execution.finished
-            # 投递行;三条 canceled 路径也经本函数真实迁移,满足条件即
-            # 发 status=canceled(D11)。写行异常自然传播 → 终态与投递
-            # 行都不落库(「有终态无回调」不出现)。
-            if ex.token_id:
-                from .webhook_outbox import enqueue_execution_finished
-                await enqueue_execution_finished(session, ex)
+            has_token = bool(ex.token_id)
             await session.commit()
-            if ex.token_id:
-                from .webhook_outbox import wake
-                wake()
-            # 通知口径:done/failed 且有 owner(N2-2:三个异常收口路径
-            # 也发;canceled 不发)。ex.status 为迁移后真值(含派生)。
-            if notify and ex.status != STATUS_CANCELED and ex.owner_id:
-                await _notify_finished(ex, ex.status)
-            return TransitionResult.MOVED
+        if has_token:
+            from .webhook_outbox import wake
+            wake()
+        # 通知口径:done/failed 且有 owner(N2-2:三个异常收口路径
+        # 也发;canceled 不发)。ex.status 为迁移后真值(含派生)。
+        if (notify and ex is not None and ex.owner_id
+                and ex.status != STATUS_CANCELED):
+            notify_pending = (ex.owner_id, ex.status)
+        if notify_pending is not None:
+            owner_id, status = notify_pending
+            await _notify_finished_by_id(owner_id, execution_id, status)
+        return TransitionResult.MOVED
     except Exception as e:
         logger.warning(
             "run_dispatcher: transition_execution {} -> {} failed: {}",
@@ -3508,15 +3562,28 @@ async def transition_execution(
         return TransitionResult.FAILED
 
 
+async def _notify_finished_by_id(owner_id: int, execution_id: int,
+                                 status: str) -> None:
+    """按 id 重读执行行发完成通知(提交后、独立会话、自吞异常)。"""
+    try:
+        async with _session_factory() as session:
+            ex = await session.get(Execution, execution_id)
+            if ex is not None:
+                await _notify_finished(ex, status)
+    except Exception as e:
+        logger.warning("run_dispatcher: notify finished {} failed: {}",
+                       execution_id, e)
+
+
 async def transition_with_retry(
-    db_factory: Any, execution_id: int, final_status: "str | None" = None,
+    db_factory: Any, execution_id: int, final_status: str | None = None,
     *, retry_delay: float = 1.0, **kw: Any,
-) -> "TransitionResult":
+) -> TransitionResult:
     """带一次重试的终态迁移(P0-3.2/设计 v3 P0-4)。
 
     只有 ``FAILED`` 重试(1 秒后一次),仍失败记 error 日志后返回;
-    ``ALREADY_TERMINAL`` 幂等跳过、``MOVED`` 直接返回。供六个调用点
-    共用,不各自散写重试。"""
+    ``ALREADY_TERMINAL`` / ``GATE_BLOCKED`` 幂等跳过(零行,不重试)、
+    ``MOVED`` 直接返回。供调用点共用,不各自散写重试。"""
     res = await transition_execution(db_factory, execution_id, final_status, **kw)
     if res is TransitionResult.FAILED:
         await asyncio.sleep(retry_delay)
@@ -3573,7 +3640,7 @@ def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-async def _failure_digest(db: AsyncSession, execution_id: int) -> "str | None":
+async def _failure_digest(db: AsyncSession, execution_id: int) -> str | None:
     """失败执行的两行式根因摘要(D6 定稿)。
 
     锚点 = ``step.failed`` 事件(每失败 unit 最新一条,最多 3 组);

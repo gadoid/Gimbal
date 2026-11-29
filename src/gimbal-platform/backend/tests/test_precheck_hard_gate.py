@@ -14,15 +14,22 @@ out_of_scope_targets 只记录、scope_missing 仍走 scheme_valid=False 软面
 from __future__ import annotations
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
 from app.models import (
-    AuthAccount, Deployment, Environment, Execution, IntegrationSubscription,
-    IntegrationTask, Service, ServiceIdentity, SystemEnvInstance,
+    AuthAccount,
+    Deployment,
+    Environment,
+    Execution,
+    IntegrationSubscription,
+    Service,
+    ServiceIdentity,
+    SystemEnvInstance,
 )
 from app.services import scheme_store
-from tests.helpers import make_draft as _draft, register_and_login
+
+from tests.helpers import make_draft as _draft
+from tests.helpers import register_and_login
 
 from ._fanout_stub import _capture_fanout
 from .test_run_m1_capabilities import _run_payload
@@ -61,7 +68,7 @@ async def _uid(username: str) -> int:
             {"u": username})).scalar()
 
 
-async def _seed_identity(alias: str, env_id: "int | None", *,
+async def _seed_identity(alias: str, env_id: int | None, *,
                          service: str = "svc") -> None:
     async with db_module.SessionLocal() as s:
         if (await s.execute(sa.select(Service.id).where(
@@ -314,10 +321,11 @@ async def test_path_sync_jwt_token_same_gate(client, plate_mock: PlateMock):
     assert det["credentialSource"] == "personal"
 
 
-async def test_path_webhook_scheduled_pauses(client, plate_mock: PlateMock):
-    """路径②:webhook 定时路径(integration_runner 装载前)命中门 →
-    实例暂停;标签/地址域码 → precheck_config(修好配置后人工 resume,
-    _RESUMABLE 已放行)。"""
+async def test_path_webhook_scheduled_pauses(
+        client, monkeypatch, plate_mock: PlateMock):
+    """路径②:webhook 定时路径(装载前)命中门 → 实例暂停;标签/
+    地址域码 → precheck_config(修好配置后人工 resume,
+    _RESUMABLE 已放行)。UPC 3B:预检闸移入任务体,面不变。"""
     h = await register_and_login(client, "hg_sch", "pw123456")
     uid = await _uid("hg_sch")
     env = await _env_id("hg-sch")
@@ -331,8 +339,14 @@ async def test_path_webhook_scheduled_pauses(client, plate_mock: PlateMock):
         "visibility": "private"})
     assert r.status_code == 201, r.text
     tid = r.json()["id"]
+    from app.services import execution_queue as _eq
+
+    from tests.integration_3b import drive_integration_job
+    monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
+    _eq.reset_worker_state()
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
     async with db_module.SessionLocal() as s:
         # 0071 拆表:定时/手动命中门暂停的是属主订阅(创建面播种)
         sub = (await s.execute(sa.select(IntegrationSubscription).where(

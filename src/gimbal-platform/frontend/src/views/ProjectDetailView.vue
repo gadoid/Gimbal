@@ -594,8 +594,9 @@ async function runTaskNow(t: IntegrationTaskItem): Promise<void> {
   taskRunning.value = t.id
   try {
     const res = await runIntegrationTask(t.id)
-    if (res.result.status === 'ok') toast.success(`执行成功:${t.name}`)
-    else toast.error(`执行异常:${res.result.error || res.result.status}`)
+    // UPC 3B:受理即返回 executionId(202),按钮改为查看执行详情
+    toast.success(`「${t.name}」已受理,执行 #${res.executionId} 已创建`)
+    void router.push(`/executions/${res.executionId}`)
   } catch (e) {
     toast.error(`执行失败:${(e as Error).message}`)
   } finally {

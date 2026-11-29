@@ -448,6 +448,11 @@ async def reset_password(
 
     target.must_change_password = True
     target.token_version = int(target.token_version or 0) + 1
+    # UPC 3B 锁序:先在订阅锁下处置订阅(逐令牌暂停注册方实例),再改
+    # 用户与令牌行 —— 同一事务一笔提交(旧顺序是先提交用户/令牌、再
+    # 另开事务暂停订阅)。RETURNING 只取本次 UPDATE 命中的行(:329
+    # 同文件教训:按 invalidated_reason 重取会把上一轮重置失效、尚未
+    # 重新生成的历史令牌再暂停一遍)。
     res = await db.execute(_sa_update(AccessToken).where(
         AccessToken.user_id == target.id,
         AccessToken.kind == at_svc.PERSONAL_KIND,
@@ -458,6 +463,13 @@ async def reset_password(
         .returning(AccessToken.id))
     hit_ids = list(res.scalars().all())
     invalidated = len(hit_ids)
+    if hit_ids:
+        toks = (await db.execute(select(AccessToken).where(
+            AccessToken.id.in_(hit_ids)))).scalars().all()
+        for tok in toks:
+            await at_svc.pause_token_instances(
+                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
+                "令牌因密码重置失效;重新生成后任务自动恢复")
     await db.commit()
     from ..services import audit as audit_svc
 
@@ -480,18 +492,8 @@ async def reset_password(
                   f"你的 {invalidated} 张个人令牌已同步失效(经它们注册的"
                   "任务已暂停,改密后到「个人设置 → 访问令牌」重新生成)"),
             link="/profile#security")
-    except Exception as e:  # noqa: BLE001 — 通知是增强,不阻断
+    except Exception as e:  # noqa:BLE001 — 通知是增强,不阻断
         logger.warning("users: 密码重置通知失败,继续令牌失效面:{}", e)
-    # 逐令牌暂停注册方实例(与自服务改密同款,§3.4)—— RETURNING 只
-    # 取本次 UPDATE 命中的行(:329 同文件教训:按 invalidated_reason
-    # 重取会把上一轮重置失效、尚未重新生成的历史令牌再暂停一遍)。
-    if hit_ids:
-        toks = (await db.execute(select(AccessToken).where(
-            AccessToken.id.in_(hit_ids)))).scalars().all()
-        for tok in toks:
-            await at_svc.pause_token_instances(
-                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
-                "令牌因密码重置失效;重新生成后任务自动恢复")
     await db.commit()
     return {
         "user_id": target.id,

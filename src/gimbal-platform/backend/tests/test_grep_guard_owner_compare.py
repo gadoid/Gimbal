@@ -154,6 +154,13 @@ _ALLOWLIST: dict[str, int] = {
     'services/integration_runner.py:if _token is not None and sub.holder_id == tpl.owner_id:': 1,
     'services/integration_runner.py:IntegrationSubscription.holder_id == user_id,': 1,
     'services/integration_runner.py:IntegrationSubscription.holder_id != tpl.owner_id,': 2,
+    # ── UPC M3 3B(2026-11-29):run_instance 的解析闸移植进
+    # integration_dispatch(同一批判定的同形拷贝,白名单随迁)──────
+    'services/integration_dispatch.py:_member_ok = sub.holder_id == tpl.owner_id': 1,
+    'services/integration_dispatch.py:if _token is not None and sub.holder_id == tpl.owner_id:': 1,
+    'services/integration_dispatch.py:if row_dict and sub.holder_id != scen.owner_id:': 1,
+    # rerun 分流按当前持有人取订阅(与 get_subscription 同域的持有者筛选)
+    'routers/executions.py:IntegrationSubscription.holder_id == user.id))).scalar_one_or_none()': 1,
     # ── UPC M2:用户处置面(按**被删用户**选资产集合 —— 属主域筛选,
     # 非权限判定)+ 执行闸的持有者=属主形(§4.1 成员复核分支)────────
     'routers/users.py:.where(ComposerScenario.owner_id == user_id)': 1,

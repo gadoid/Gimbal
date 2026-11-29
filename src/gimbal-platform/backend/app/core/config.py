@@ -109,6 +109,21 @@ class Settings(BaseSettings):
     EXEC_JOB_LEASE_SEC: float = 120.0
     # 认领次数上限(含首次):孤儿回收超过即失败收口(执行不可假设幂等)
     EXEC_JOB_MAX_ATTEMPTS: int = 2
+    # ── Integration 执行运行时(UPC 3B)────────────────────────
+    # Integration 独立 worker 池大小(= 半常驻通道数;长驻任务必须与
+    # 场景任务分池,否则一次订阅执行会占住唯一 worker 数小时)
+    EXEC_INTEGRATION_WORKERS: int = 2
+    # 握手等待上限(秒):持锁发出 POST /runs 后等应答的上限,须远小于
+    # 任务租约 —— 持锁期间心跳与取消请求都会被阻塞
+    EXEC_HANDSHAKE_TIMEOUT_SEC: float = 30.0
+    # 键索引规模上限:签发事务在实例行锁内判定 issued_count 达到阈值即
+    # 换代重建实例(键索引驻留执行器进程内存到退出,须封顶)
+    EXEC_INSTANCE_ISSUE_THRESHOLD: int = 500
+    # 实例不可达重试窗(秒):按键查询/握手连不上且 epoch 仍有效时,在
+    # 本认领内退避重试,累计达到才终止进程或登记 unknown_outcome
+    EXEC_UNREACHABLE_WINDOW_S: float = 60.0
+    # 周期 sweep 间隔(秒):sweep_stale 先只覆盖 Integration 任务
+    EXEC_SWEEP_INTERVAL_S: int = 30
     # ── suite 聚合模式运行(§6.3/§6.6)───────────────────────
     # 每人 suite 数 / 每个 suite 成员数(防 sprawl,超出 409)
     SUITE_CAP: int = 50

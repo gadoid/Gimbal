@@ -15628,6 +15628,7 @@
     },
     "/api/executions/{execution_id}": {
       "delete": {
+        "description": "UPC 3B:非终态 Execution 一律不可删除(409)—— 带取消 outbox 行\n的执行另有库级 RESTRICT 兜底;终态执行名下恒无 outbox 行,删除\n不需要连带处理。",
         "operationId": "delete_execution_api_executions__execution_id__delete",
         "parameters": [
           {
@@ -16691,7 +16692,7 @@
     },
     "/api/executions/{execution_id}/rerun": {
       "post": {
-        "description": "按 ``config_json`` 里的完整配方重建一次发起(设计 §3.4:配方已存,\n重建即可)。语义与 ``POST /api/runs`` 完全同链(dispatch_run):同样过\nowner 闸、总量闸、数据集存在性 — 场景已删 / 数据集已删 / 方案参数\n越界分别 404/409,与新鲜发起一致。\n\n3C(§13.2)双权:历史读权(ReadableExecution,原 owner 闸退役)\n+ 实际目标的当前执行权(can_run_scenario ∧ 场景所在项目 active\n—— 归档/删除态/删除后禁止回放,撤权成员两权皆失)。\n\n重跑是**新的一次独立发起**:不带原单批次键(原批归并视图不被新单\n混入),也不带 judgeDegraded 等上次运行的审计标记(那些描述上一次,\n不描述这一次)。注入条目 id 随配方一并重放(dispatch 侧悬空 skip 兜\n底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。",
+        "description": "按 ``config_json`` 里的完整配方重建一次发起(设计 §3.4:配方已存,\n重建即可)。语义与 ``POST /api/runs`` 完全同链(dispatch_run):同样过\nowner 闸、总量闸、数据集存在性 — 场景已删 / 数据集已删 / 方案参数\n越界分别 404/409,与新鲜发起一致。\n\n3C(§13.2)双权:历史读权(ReadableExecution,原 owner 闸退役)\n+ 实际目标的当前执行权(can_run_scenario ∧ 场景所在项目 active\n—— 归档/删除态/删除后禁止回放,撤权成员两权皆失)。\n\n重跑是**新的一次独立发起**:不带原单批次键(原批归并视图不被新单\n混入),也不带 judgeDegraded 等上次运行的审计标记(那些描述上一次,\n不描述这一次)。注入条目 id 随配方一并重放(dispatch 侧悬空 skip 兜\n底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。\n\nUPC 3B rerun 分流:Integration 执行不走 config 重放 —— 等同手动\n触发(202 + executionId),用**订阅当前确认值与当前配置绑定**重新\n解析并照常比较指纹(冻结设计 §11.5:每次派发均比较指纹),不沿用\n原执行冻结的配置与同意;改绑配置之后重跑旧执行用的是新绑定。",
         "operationId": "rerun_execution_api_executions__execution_id__rerun_post",
         "parameters": [
           {
@@ -17413,7 +17414,7 @@
     },
     "/api/integration/tasks/{task_id}/run": {
       "post": {
-        "description": "立即执行:平台模式任意可见者(冷却 60s);个人模式订阅者各自\n的实例(无冷却,方案 §3 操作表)。W0a① 起「点执行即订阅」收口:\n未订阅用户 409 引导走订阅确认。\n\n令牌(§2.2):只能触发本令牌注册的任务(否则 404),且身份须与\n注册时一致 —— 个人模式任务的令牌属主 = 任务属主。",
+        "description": "立即执行(UPC 3B:改走队列,**不再同步等待运行结果**)。\n\n与调度认领同律,只是 CAS 条件沿用 ``state <> 'running'``:暂停中的\n订阅可以手动启动,暂停原因保留到本轮终态;与调度认领一样要求名下\n无非终态 Execution。返回 executionId(202),调用方按 executionId\n轮询执行详情(入站令牌契约变更,随契约快照与集成文档同提交);\n前端手动执行按钮随本片改为查看执行详情。\n\n平台模式任意可见者;个人模式订阅者各自的实例(方案 §3 操作表)。\nW0a① 起「点执行即订阅」收口:未订阅用户 409 引导走订阅确认。\n\n令牌(§2.2):只能触发本令牌注册的任务(否则 404),且身份须与\n注册时一致 —— 个人模式任务的令牌属主 = 任务属主。",
         "operationId": "run_task_api_integration_tasks__task_id__run_post",
         "parameters": [
           {
@@ -17427,7 +17428,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17518,7 +17519,7 @@
     },
     "/api/integration/tasks/{task_id}/subscription": {
       "delete": {
-        "description": "退订(P-3):删持有人订阅行(模板不动;重订 = 重新确认重建)。",
+        "description": "退订(P-3):删持有人订阅行(模板不动;重订 = 重新确认重建)。\n\nUPC 3B:一切删除订阅行的写面都在订阅锁下复核 —— 存在非终态\nExecution 则 409 ``subscription_has_open_execution`` 并列出执行,\n收口后才删除。",
         "operationId": "unsubscribe_task_api_integration_tasks__task_id__subscription_delete",
         "parameters": [
           {

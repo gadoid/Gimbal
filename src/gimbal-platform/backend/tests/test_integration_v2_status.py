@@ -80,13 +80,17 @@ class TestClassifyOutcome:
             error_kind="transport")]) == ("transport", "unknown", "")
 
     def test_timeout_phase_markers_without_typed_kind(self):
-        # Q1:单元超时/协作取消标记不经 calling 类型化(kind=logic)
+        # Q1:单元超时标记不经 calling 类型化(kind=logic)
         assert _classify([_step(
             error="unit timeout", error_phase="timeout",
             error_kind="logic")]) == ("timeout", "unknown", "")
-        assert _classify([_step(
+        # UPC 3B 拆分:协作取消不再一并归 timeout —— 取消位未命中的按
+        # 实际结果落账(带取消位的 canceled/timeout 分类在
+        # integration_dispatch._finalize_from_event,按 outbox 来源判)
+        run, check, _msg = _classify([_step(
             error="cancelled", error_phase="cancelled",
-            error_kind="logic")]) == ("timeout", "unknown", "")
+            error_kind="logic")])
+        assert (run, check) != ("timeout", "unknown")
 
     def test_contract_preparing_extracting(self):
         # 依赖 I1 执行器修复;双拼写兼容

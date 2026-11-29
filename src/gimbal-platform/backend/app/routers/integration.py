@@ -888,14 +888,22 @@ async def transfer_task(
     return {"transferredTo": to_user.id, "taskId": task_id}
 
 
-@router.post("/tasks/{task_id}/run")
+@router.post("/tasks/{task_id}/run", status_code=202)
 async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
-    """立即执行:平台模式任意可见者(冷却 60s);个人模式订阅者各自
-    的实例(无冷却,方案 §3 操作表)。W0a① 起「点执行即订阅」收口:
-    未订阅用户 409 引导走订阅确认。
+    """立即执行(UPC 3B:改走队列,**不再同步等待运行结果**)。
+
+    与调度认领同律,只是 CAS 条件沿用 ``state <> 'running'``:暂停中的
+    订阅可以手动启动,暂停原因保留到本轮终态;与调度认领一样要求名下
+    无非终态 Execution。返回 executionId(202),调用方按 executionId
+    轮询执行详情(入站令牌契约变更,随契约快照与集成文档同提交);
+    前端手动执行按钮随本片改为查看执行详情。
+
+    平台模式任意可见者;个人模式订阅者各自的实例(方案 §3 操作表)。
+    W0a① 起「点执行即订阅」收口:未订阅用户 409 引导走订阅确认。
 
     令牌(§2.2):只能触发本令牌注册的任务(否则 404),且身份须与
     注册时一致 —— 个人模式任务的令牌属主 = 任务属主。"""
+    from ..services import integration_dispatch
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None or not (
@@ -919,7 +927,7 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
             "公共模板不能直接调度(AC-50):请先 fork 到你的普通项目或"
             "私有空间并确认订阅", 409)
     # A-4/W6 手动面前置闸(版本模型 §6):working 预览场景 409 拒触发,
-    # 在建实例/占冷却之前;调度路径由 integration_runner 内部同款闸兜底。
+    # 在建实例/占冷却之前;调度路径由 integration_dispatch 解析段同款闸兜底。
     if tpl.scenario_id:
         scen_row = (await db.execute(select(ComposerScenario).where(
             ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
@@ -935,37 +943,19 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
         raise _bad(
             "subscription_required",
             "尚未订阅该任务(或尚未完成确认),请先订阅确认后再执行", 409)
-    # naive utcnow() 与 PG 读回的 aware 时间相减必炸 —— now 侧直接取 aware UTC。
-    now = datetime.now(UTC)
-    # 占用判定改条件更新(CAS);限流分组取订阅确认值(0071)
-    if not integration_runner._inflight_ok(sub.target_system, sub.holder_id):
-        raise _bad("inflight_limit", "在飞实例数已达上限,稍后再试", 429)
-    from sqlalchemy import update as sa_update
-    claimed = (await db.execute(
-        sa_update(IntegrationSubscription)
-        .where(IntegrationSubscription.id == sub.id,
-               IntegrationSubscription.state != "running")
-        .values(last_manual_run_at=now, state="running",
-                running_since=now)
-        .returning(IntegrationSubscription.id))).scalar()
-    if claimed is None:
-        raise _bad("running", "该功能正在执行", 409)
-    await db.commit()
-    integration_runner._inflight_add(sub.target_system, sub.holder_id, 1)
+    # 认领事务(3B):锁订阅、复验名下无非终态 Execution、CAS、
+    # INSERT queued Execution 与 queued 任务;worker 经队列认领驱动。
     try:
-        # P0-3.1:占用 CAS 写入的 now 即租约令牌
-        result = await integration_runner.run_instance(sub.id, lease=now)
-    except Exception as e:  # noqa: BLE001 — run_instance 内部已收口;兜一层
-        raise _bad("run_failed", str(e)[:300], 500) from None
-    finally:
-        integration_runner._inflight_add(sub.target_system, sub.holder_id, -1)
-    fresh = await db.get(IntegrationSubscription, sub.id)
-    if fresh is not None:
-        await db.refresh(fresh)   # run_instance 在独立会话回写,穿透本会话缓存
+        execution_id = await integration_dispatch.claim_manual(db, sub)
+    except integration_dispatch.IntegrationClaimError as e:
+        raise _bad(e.code, e.message, 409) from None
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
-        "fn": "run", "task": tpl.id, "name": tpl.name, "subscription": sub.id,
-        "run_status": (fresh.run_status or "") if fresh is not None else ""})
-    return {"result": result, "instance": _sub_out(fresh)}
+        "fn": "run", "task": tpl.id, "name": tpl.name,
+        "subscription": sub.id, "executionId": execution_id})
+    await db.commit()
+    from ..services import execution_queue
+    execution_queue.ensure_workers()
+    return {"executionId": execution_id, "subscription": _sub_out(sub)}
 
 
 def _suite_gate(tpl: IntegrationTask) -> None:
@@ -1506,13 +1496,27 @@ async def subscribe_task(
 async def unsubscribe_task(
     task_id: int, user: CurrentUser, db: DbSession,
 ) -> None:
-    """退订(P-3):删持有人订阅行(模板不动;重订 = 重新确认重建)。"""
+    """退订(P-3):删持有人订阅行(模板不动;重订 = 重新确认重建)。
+
+    UPC 3B:一切删除订阅行的写面都在订阅锁下复核 —— 存在非终态
+    Execution 则 409 ``subscription_has_open_execution`` 并列出执行,
+    收口后才删除。"""
+    from ..models.execution import Execution
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     await _subscribable(db, tpl, user)
     row = await integration_runner.get_subscription(db, tpl.id, user.id)
     if row is not None:
+        open_ids = (await db.execute(
+            select(Execution.id).where(
+                Execution.subscription_id == row.id,
+                Execution.status.in_(("queued", "running"))))).scalars().all()
+        if open_ids:
+            raise _bad(
+                "subscription_has_open_execution",
+                "订阅名下存在未收口的执行,收口后才可退订",
+                409, executionIds=[int(i) for i in open_ids])
         await db.delete(row)
         await db.commit()
         # 时间线:退订(与 subscribed 成对)

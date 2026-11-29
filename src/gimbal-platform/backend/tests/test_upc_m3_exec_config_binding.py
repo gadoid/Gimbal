@@ -30,6 +30,11 @@ from app.models.exec_config import ExecConfig
 from sqlalchemy import create_engine, inspect, text
 
 from tests.helpers import make_draft, mk_normal_project, register_and_login
+from tests.integration_3b import (
+    drive_integration_job,
+    fake_executor_env,
+    seed_executor_instance,
+)
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     PlateMock,
     plate_mock,
@@ -63,6 +68,19 @@ async def _subscribe_with(client, h, tid: int, exec_config_id: int | None):
         headers=h, json={"confirmation": conf,
                          "expectedFingerprint": p["fingerprint"]})
     return r, p
+
+
+async def _manual_run(client, h, tid: int, monkeypatch) -> dict:
+    """手动派发(UPC 3B 契约):登记 fake 执行器并停用真实 worker 池,
+    POST 受理 202(返回 executionId/subscription)→ 同步驱动任务体
+    (解析 → 冻结 → 签发 → 握手 → 消费 → 收口)后再断言订阅面 ——
+    暂停原因(template_changed/precheck_config 等)由任务体解析段收口。"""
+    epoch = await seed_executor_instance()
+    fake_executor_env(monkeypatch, epoch=epoch)
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
+    return r.json()
 
 
 async def _rebound_events(tpl_id: int) -> list[dict]:
@@ -194,7 +212,8 @@ async def test_load_choice_default_use_gate(client, fresh_db):
 # ── 验收 6 + 9:绑定生命周期 ──────────────────────────────────────
 
 
-async def test_binding_lifecycle_pause_and_reconfirm(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+async def test_binding_lifecycle_pause_and_reconfirm(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
     """绑定点快照 → 内容变化暂停重确认 → 快照落新值(验收 6/9 主腿)。"""
     plate_mock.fulls.update(FULLS)
     u1 = await register_and_login(client, "ec_b1", "pw123456")
@@ -236,9 +255,10 @@ async def test_binding_lifecycle_pause_and_reconfirm(client, plate_mock):  # noq
     assert s1["execConfig"]["id"] == cp["id"]
     assert s1["execConfig"]["revision"] == 0
 
-    # 绑定显式配置后手动派发照常(指纹含组块,匹配)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 绑定显式配置后手动派发照常(指纹含组块,匹配);3B:202 受理后
+    # 同步驱动任务体,收口后订阅回 idle
+    out = await _manual_run(client, u2, tid, monkeypatch)
+    assert out["executionId"]
     assert (await _inst(tid, uid2)).state == "idle"
 
     # 绑定行内容变化(carry 值 x: 1 → 2)→ 触发器 +1;订阅快照保持原值
@@ -251,9 +271,9 @@ async def test_binding_lifecycle_pause_and_reconfirm(client, plate_mock):  # noq
     sub2 = await _inst(tid, uid2)
     assert sub2.exec_config_revision == 0, "旧快照保持原值(验收 9)"
 
-    # 未重确认先派发 → 暂停 template_changed(修改内容使旧确认失效)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 未重确认先派发 → 任务体解析段暂停 template_changed(修改内容使
+    # 旧确认失效;解析闸移入 worker,原因面不变)
+    await _manual_run(client, u2, tid, monkeypatch)
     sub3 = await _inst(tid, uid2)
     assert sub3.state == "paused"
     assert sub3.paused_reason == "template_changed"
@@ -272,12 +292,12 @@ async def test_binding_lifecycle_pause_and_reconfirm(client, plate_mock):  # noq
     sub4 = await _inst(tid, uid2)
     assert sub4.state == "idle"
     assert sub4.exec_config_revision == 1, "重确认才落新值(验收 9)"
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    await _manual_run(client, u2, tid, monkeypatch)
     assert (await _inst(tid, uid2)).state == "idle"
 
 
-async def test_default_drift_rebind_audit_delete_guard(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+async def test_default_drift_rebind_audit_delete_guard(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
     """未绑定默认漂移暂停 / 重绑审计 / 删除闸 / 设默认不迫重确认。"""
     plate_mock.fulls.update(FULLS)
     u1 = await register_and_login(client, "ec_d1", "pw123456")
@@ -299,8 +319,8 @@ async def test_default_drift_rebind_audit_delete_guard(client, plate_mock):  # n
     assert r.status_code == 200, r.text
     sub = await _inst(tid, uid2)
     assert sub.exec_config_id is None
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 未显式绑定默认行派发:3B 受理 202 后驱动任务体,照常收口回 idle
+    await _manual_run(client, u2, tid, monkeypatch)
     assert (await _inst(tid, uid2)).state == "idle"
 
     # 只设默认不推进其他配置版本:切默认到 C2,C1 revision 不动,
@@ -314,8 +334,8 @@ async def test_default_drift_rebind_audit_delete_guard(client, plate_mock):  # n
     assert r.status_code == 200
     r = await client.get(f"/api/exec-configs/{c1['id']}", headers=u1)
     assert r.json()["revision"] == 0, "设默认不推进其他配置的版本"
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 默认漂移的暂停在任务体解析段收口(指纹组块失配)
+    await _manual_run(client, u2, tid, monkeypatch)
     sub2 = await _inst(tid, uid2)
     assert sub2.state == "paused"
     assert sub2.paused_reason == "template_changed", (
@@ -353,7 +373,8 @@ async def test_default_drift_rebind_audit_delete_guard(client, plate_mock):  # n
                for e in events)
 
 
-async def test_rebind_same_projection_only_audit(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+async def test_rebind_same_projection_only_audit(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
     """重绑到投影与版本均相同的行:指纹不变(旧指纹提交不 409),
     只记审计,派发照常 —— 不迫使重新确认。"""
     plate_mock.fulls.update(FULLS)
@@ -391,13 +412,13 @@ async def test_rebind_same_projection_only_audit(client, plate_mock):  # noqa: F
     assert any(e.get("from") == a["id"] and e.get("to") == b["id"]
                for e in await _rebound_events(tid)), "只记审计"
 
-    # 派发照常(不因重绑暂停)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 派发照常(不因重绑暂停;3B:202 受理 + 同步驱动任务体)
+    await _manual_run(client, u2, tid, monkeypatch)
     assert (await _inst(tid, uid2)).state == "idle"
 
 
-async def test_invalid_bindings_rejected(client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+async def test_invalid_bindings_rejected(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
     """绑定校验:他人个人行 / 他项目项目行 → 404 exec_config_not_found
     (摘要/preview/确认同一解析);派发面归属错误 → 暂停 precheck_config。"""
     plate_mock.fulls.update(FULLS)
@@ -434,8 +455,8 @@ async def test_invalid_bindings_rejected(client, plate_mock):  # noqa: F811 — 
             "WHERE template_id = :t AND holder_id = :h")
             .bindparams(c=other["id"], t=tid, h=uid2))
         await db.commit()
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 派发面 fail-closed 的暂停在任务体解析段收口(precheck_config)
+    await _manual_run(client, u2, tid, monkeypatch)
     sub = await _inst(tid, uid2)
     assert sub.state == "paused"
     assert sub.paused_reason == "precheck_config"

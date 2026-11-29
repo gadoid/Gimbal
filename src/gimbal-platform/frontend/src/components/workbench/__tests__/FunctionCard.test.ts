@@ -25,6 +25,15 @@ vi.mock('@/api/integration', async (importOriginal) => {
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
+// UPC 3B:runNow 受理后跳执行详情 —— 测试挂载无真实路由,mock 掉
+// useRouter(部分 mock:组件链经 @/api/http → @/router 还引 createRouter)
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-router')>()
+  return {
+    ...actual,
+    useRouter: () => ({ push: vi.fn() }),
+  }
+})
 
 const DEF: WorkbenchCardDef = {
   id: 'fn:7', title: '保活', accent: 'gold',
@@ -181,8 +190,8 @@ describe('FunctionCard — 状态叠加(§7 卡片状态表)', () => {
 
   it('L 档立即执行:两段式回显(运行状态 · 检查结论)并刷新;失败走 toast', async () => {
     vi.mocked(api.runIntegrationTask).mockResolvedValue({
-      result: { status: 'failed', durationMs: 1200, error: '' },
-      instance: { state: 'idle', enabled: true,
+      executionId: 321,
+      subscription: { state: 'idle', enabled: true,
         lastRunAt: null, lastError: '', pausedReason: '',
         nextRunAt: null, failStreak: 0, runStatus: 'ok',
         checkStatus: 'fail', checkMessage: '期望 SUCCESS 实际 FAILED',
@@ -196,7 +205,7 @@ describe('FunctionCard — 状态叠加(§7 卡片状态表)', () => {
     expect(api.fetchFunctionCards).toHaveBeenCalledTimes(2)   // 挂载 + 执行后刷新
     const { toast } = await import('@/utils/toast')
     expect(toast.success).toHaveBeenCalledWith(
-      expect.stringContaining('运行正常 · 检查不通过'))
+      expect.stringContaining('已受理,执行 #321'))
     w.unmount()
   })
 })

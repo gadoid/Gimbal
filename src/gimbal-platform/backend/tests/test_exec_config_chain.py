@@ -6,24 +6,32 @@ registry 口径:配置绑定 = {服务/条目键: 换用条目名};注入标签 
 from __future__ import annotations
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
 from app.models import (
-    AuthAccount, Deployment, Environment, ExecConfig, Service,
+    AuthAccount,
+    Deployment,
+    Environment,
+    ExecConfig,
+    Service,
     ServiceIdentity,
 )
 from app.services import carry_store
 from app.services.carry_injection import build_carry_context
 from app.services.exec_config import (
-    ExecConfigNotFound, carry_overrides_for, load_choice,
+    ExecConfigNotFound,
+    carry_overrides_for,
+    load_choice,
 )
 from app.services.run_prepare import resolve_exec_auths
 
-from .helpers import make_draft as _draft, register_and_login, wait_until as _wait
+from .helpers import make_draft as _draft
+from .helpers import register_and_login
+from .helpers import wait_until as _wait
 from .test_run_m1_capabilities import _patch_launch_capture, _run_payload
 from .test_scenario_composer_plate_integration import (  # noqa: F401
-    PlateMock, plate_mock,
+    PlateMock,
+    plate_mock,
 )
 
 _BASE = "fin-service"
@@ -490,10 +498,9 @@ async def test_project_zone_carry_chain_with_project_config(
     # 场景挂进普通项目(成员本人 = 管理员,便于建项目变体)
     pid = await _mk_project("ec-pc-proj", members={"ec_pc": "admin"})
     async with db_module.SessionLocal() as s:
-        from sqlalchemy import text as _text
-
         from app.models.composer_run_scheme import ComposerRunScheme
         from app.models.composer_scenario import ComposerScenario
+        from sqlalchemy import text as _text
         # §20.2:跨项目移动 = 专门事务(延迟复合 FK + 方案随迁)
         await s.execute(_text(
             "SET CONSTRAINTS fk_scheme_scenario_zone, "
@@ -598,6 +605,7 @@ async def test_integration_never_resolves_exec_config(
     """集成链手动执行全过程中,执行配置解析入口(load_choice)不被触达
     —— 「同一模板全订阅者同一指纹」不变量的结构性守卫。"""
     from app.services import exec_config as _ec
+
     from .test_integration import STEPS_GET, _mk_scenario, _task_body
 
     calls: list[int] = []
@@ -610,8 +618,13 @@ async def test_integration_never_resolves_exec_config(
     monkeypatch.setattr(_ec, "load_choice", _spy)
     # run_dispatcher 以 ``from .exec_config import ... load_choice`` 局部
     # 导入 —— spy 落在模块属性上即可命中(dispatch_target 每次现取)
-    from app.services import integration_runner as ir
     from app.services import plate_client as pc
+
+    from tests.integration_3b import (
+        drive_integration_job,
+        fake_executor_env,
+        seed_executor_instance,
+    )
 
     h = await register_and_login(client, "ec_ig", "pw123456")
     sid = await _mk_scenario(client, h, "sc-ec-ig", STEPS_GET)
@@ -628,25 +641,14 @@ async def test_integration_never_resolves_exec_config(
         return {"consumer": "platform", "converted": dict(scenario)}
     monkeypatch.setattr(pc, "convert", _fake_convert)
 
-    class _FakeResult:
-        launch_status = "ok"
-        exit_code = 0
-        error = ""
-        details = [{"scenario_id": "sc-ig", "outputs": {}}]
-
-    class _FakeChannels:
-        async def run_case(self, case_path):
-            return _FakeResult()
-
-        async def reap_idle(self):
-            return 0
-    monkeypatch.setattr(ir, "channels", _FakeChannels())
-    monkeypatch.setattr(
-        ir, "materialize_run_copy",
-        lambda converted, **kw: dict(converted))
-
+    # UPC 3B:手动派发 202 受理 → 同步驱动任务体走完整链(fake 执行器
+    # 握手 200 + run.finished);集成链的配置装配只读订阅快照
+    # (bindable_config),不触 load_choice
+    epoch = await seed_executor_instance()
+    fake_executor_env(monkeypatch, epoch=epoch)
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
     assert calls == []    # 集成链从未触达执行配置解析
 
 
@@ -728,10 +730,10 @@ async def test_carry_removal_no_backfill_full_chain(client, plate_mock):
     * 项目默认覆盖公共别名;
     * 父对象删除(/headers)连带全部子键;
     * 高层重建:配置改值覆盖重新定义已删除的键。"""
-    from app.services.exec_config import (
-        carry_removals_for, carry_overrides_for, load_choice)
+    from app.services.exec_config import carry_overrides_for, carry_removals_for, load_choice
     from app.services.run_materialize import materialize_run_copy
     from app.services.run_prepare import resolve_effective_config
+
     from tests.helpers import mk_normal_project
 
     plate_mock.fulls["fin.a.get"] = _REMOVAL_DECL

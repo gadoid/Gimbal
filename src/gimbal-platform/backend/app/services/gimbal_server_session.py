@@ -23,21 +23,22 @@ docstring），本模块不再单靠协作式回收：
 """
 from __future__ import annotations
 
-import dataclasses
-
 import asyncio
+import dataclasses
 import json
 import os
 import secrets
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 from loguru import logger
 
 from ..core.config import settings
+
 # PDEATHSIG 助手实现在 gimbal_launcher(进程原语+LaunchResult 共用件;
 # 方向:本模块已依赖 launcher,反向放这里会循环导入)
 from .gimbal_launcher import LaunchResult, _arm_pdeathsig, _base_argv
@@ -52,9 +53,9 @@ _LOG_LEVEL_ORDER = ("TRACE", "DEBUG", "INFO", "SUCCESS",
 _STDIN_GRACE_SEC = 2.0
 
 
-async def _pump_stderr(stderr, log, on_log: "Callable[[dict], None] | None",
+async def _pump_stderr(stderr, log, on_log: Callable[[dict], None] | None,
                        min_level: str,
-                       counters: "dict | None" = None) -> None:
+                       counters: dict | None = None) -> None:
     """stderr 泵:逐行落文件(全量原始字节) + 解析 JSON 行回调 on_log。
 
     结构化日志设计 AD2/AD3:
@@ -104,7 +105,7 @@ async def _pump_stderr(stderr, log, on_log: "Callable[[dict], None] | None",
             continue
         try:
             on_log(d)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("ServerSession: on_log 回调异常(已忽略)")
     if log:
         log.close()
@@ -117,11 +118,11 @@ class ServerSession:
 
     def __init__(self) -> None:
         self.token = secrets.token_urlsafe(24)
-        self._proc: "asyncio.subprocess.Process | None" = None
+        self._proc: asyncio.subprocess.Process | None = None
         self._port: int | None = None
         self._base: str | None = None
         self._run_id: str | None = None      # 当前(最近)run
-        self._stderr_task: "asyncio.Task | None" = None
+        self._stderr_task: asyncio.Task | None = None
         # 执行器能力(healthz 上报;单元级取消方案 §6「可」项):旧执行器
         # body 无这些键 = 空版本/空能力,调用方按「不可单元级取消」处理 ——
         # 旧执行器会把 cancel scope=unit 当 step 执行且带 A0 缺陷。
@@ -130,10 +131,10 @@ class ServerSession:
 
     # ── 进程生命周期 ────────────────────────────────────────
 
-    async def start(self, *, engine_log_path: "Path | None" = None,
-                    cwd: "Path | str | None" = None,
-                    on_log: "Callable[[dict], None] | None" = None,
-                    log_counters: "dict | None" = None) -> None:
+    async def start(self, *, engine_log_path: Path | None = None,
+                    cwd: Path | str | None = None,
+                    on_log: Callable[[dict], None] | None = None,
+                    log_counters: dict | None = None) -> None:
         import socket as _s
         with _s.socket() as sk:
             sk.bind(("127.0.0.1", 0))
@@ -190,7 +191,7 @@ class ServerSession:
                         # 能力位;畸形 body 按空能力(保守)。
                         try:
                             info = r.json()
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             info = {}
                         if isinstance(info, dict):
                             v = info.get("version")
@@ -201,7 +202,7 @@ class ServerSession:
                                 self.cancel_scopes = tuple(
                                     s for s in scopes if isinstance(s, str))
                         return
-                except Exception:  # noqa: BLE001
+                except Exception:
                     await asyncio.sleep(0.15)
         await self.close()
         raise RuntimeError("server not ready within timeout")
@@ -230,7 +231,7 @@ class ServerSession:
         if proc.stdin is not None:
             try:
                 proc.stdin.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             try:
                 await asyncio.wait_for(proc.wait(), timeout=_STDIN_GRACE_SEC)
@@ -240,33 +241,33 @@ class ServerSession:
             try:
                 proc.terminate()
                 await asyncio.wait_for(proc.wait(), timeout=5.0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 try:
                     proc.kill()
                     await proc.wait()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
         if task is not None:
             await _quiet(task)
 
 
     @property
-    def run_id(self) -> "str | None":
+    def run_id(self) -> str | None:
         return self._run_id
 
     # ── 执行 / 取消 / 调试 ──────────────────────────────────
 
     async def run_case(
         self,
-        case_path: "Path | str",
+        case_path: Path | str,
         *,
-        halt_at: "int | None" = None,
+        halt_at: int | None = None,
         n_runs: int = 1,
         parallel: int = 1,
-        debug: "dict | None" = None,
-        m2_info: "dict | None" = None,
-        timeout: "float | None" = None,
-        on_event: "Callable[[dict], None] | None" = None,
+        debug: dict | None = None,
+        m2_info: dict | None = None,
+        timeout: float | None = None,
+        on_event: Callable[[dict], None] | None = None,
     ) -> LaunchResult:
         """一个 case：POST /runs → SSE 消费到 run.finished → LaunchResult。
 
@@ -286,7 +287,7 @@ class ServerSession:
         if m2_info is not None:
             body["m2"] = m2_info            # M2 §5.1 代际门
         to = timeout if timeout is not None else settings.GIMBAL_TIMEOUT_SEC
-        counts: "dict[str, Any] | None" = None
+        counts: dict[str, Any] | None = None
         error_text = ""
         try:
             async with httpx.AsyncClient(
@@ -302,13 +303,13 @@ class ServerSession:
                 self._run_id = r.json().get("runId")
                 counts = await self._consume_events(
                     c, self._run_id, on_event=on_event, timeout=to)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             error_text = f"{type(e).__name__}: {e}"
         if counts is None:
             try:
                 await self.cancel()
                 await asyncio.sleep(3.0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             return LaunchResult(launch_status="timeout", exit_code=None,
                                 error=error_text or "no run.finished")
@@ -324,7 +325,7 @@ class ServerSession:
         )
 
     async def _consume_events(self, client: httpx.AsyncClient, run_id: str, *,
-                              on_event: "Callable[[dict], None] | None",
+                              on_event: Callable[[dict], None] | None,
                               timeout: float) -> dict:
         """SSE 消费到流终；run.finished 的计数返回，事件逐条回调。
 
@@ -333,7 +334,7 @@ class ServerSession:
         """
         deadline = time.monotonic() + timeout + 30.0
         buf = ""
-        data_line: "str | None" = None
+        data_line: str | None = None
         async with client.stream(
             "GET", f"/runs/{run_id}/events",
             headers={"Accept": "text/event-stream"},
@@ -360,7 +361,7 @@ class ServerSession:
                         if on_event is not None:
                             try:
                                 on_event(ev)
-                            except Exception:  # noqa: BLE001
+                            except Exception:
                                 logger.warning(
                                     "ServerSession: on_event 回调异常(已忽略)")
                         if ev.get("event_type") == "run.finished":
@@ -386,7 +387,7 @@ class ServerSession:
                 r = await c.post(f"/runs/{self._run_id}/cancel",
                                  json={"scope": scope})
                 return r.status_code == 200 and bool(r.json().get("accepted"))
-        except Exception:  # noqa: BLE001
+        except Exception:
             return False
 
     async def debug_command(self, command: dict) -> dict:
@@ -402,7 +403,7 @@ class ServerSession:
             r.raise_for_status()
             return r.json()
 
-    async def debug_output(self) -> "list[str]":
+    async def debug_output(self) -> list[str]:
         """C6：取回（并清空）调试会话输出缓冲。"""
         if self._run_id is None:
             return []
@@ -414,12 +415,116 @@ class ServerSession:
             r.raise_for_status()
             return r.json().get("output") or []
 
+    # ── UPC 3B:Integration 握手 / 按键对账 / 续流(有界超时)─────────
 
-async def _quiet(task: "asyncio.Task") -> None:
+    @property
+    def pid(self) -> int | None:
+        """执行器子进程 PID(实例登记用;未启动为 None)。"""
+        return self._proc.pid if self._proc is not None else None
+
+    @property
+    def base_url(self) -> str | None:
+        return self._base
+
+    def is_alive(self) -> bool:
+        """进程句柄判活(本平台进程拉起的实例以句柄为准,不经探活)。"""
+        return self._proc is not None and self._proc.returncode is None
+
+    async def keyed_post_run(self, body: dict, *, timeout: float = 30.0
+                             ) -> httpx.Response:
+        """握手 POST /runs(UPC 3B:executionId + canonical 指纹按键去重)。
+
+        与 ``run_case`` 的差别:**不做非 200 即失败的包装、不跟随 SSE、
+        不做超时即取消的兜底** —— 握手分类(200/409 各型/422/503/401/
+        无响应)由 integration_dispatch 按计划口径处置;等待上限收敛到
+        远小于任务租约(持锁期间心跳和取消请求都会被阻塞)。
+        """
+        if self._proc is None:
+            raise RuntimeError("ServerSession not started")
+        target = body.get("target")
+        async with httpx.AsyncClient(
+                base_url=self._base,
+                timeout=httpx.Timeout(15.0, read=float(timeout)),
+                headers=self._headers()) as c:
+            return await c.post("/runs", json={
+                "target": target,
+                "options": body.get("options") or {},
+                "executionId": body.get("executionId"),
+                "fingerprint": body.get("fingerprint"),
+            })
+
+    async def key_query(self, execution_key: str,
+                        fingerprint: str | None = None
+                        ) -> httpx.Response:
+        """按键查询(UPC 3B 契约 GET /runs/key/{executionId})。"""
+        if self._proc is None:
+            raise RuntimeError("ServerSession not started")
+        params = {}
+        if fingerprint is not None:
+            params["fingerprint"] = fingerprint
+        async with httpx.AsyncClient(base_url=self._base, timeout=10.0,
+                                     headers=self._headers()) as c:
+            return await c.get(f"/runs/key/{execution_key}", params=params)
+
+    async def seal_key(self, execution_key: str) -> httpx.Response:
+        """按键封口(UPC 3B 契约 POST /runs/key/{executionId}/seal,
+        幂等;封口应答的 closed/unregistered/登记结果由调用方分类)。"""
+        if self._proc is None:
+            raise RuntimeError("ServerSession not started")
+        async with httpx.AsyncClient(base_url=self._base, timeout=10.0,
+                                     headers=self._headers()) as c:
+            return await c.post(f"/runs/key/{execution_key}/seal",
+                                json={})
+
+    async def iter_run_events(self, run_id: str | None = None,
+                              last_event_id: int | None = None):
+        """SSE 事件迭代器(续流;Last-Event-ID 从库内 max(seq) 续接)。
+
+        逐事件 yield 已解析的 dict(与 _consume_events 同帧解析);流结束
+        (缓冲回收/无 run.finished)自然收尾 —— 由调用方转按键摘要。
+        """
+        if self._proc is None:
+            raise RuntimeError("ServerSession not started")
+        rid = run_id if run_id is not None else self._run_id
+        if rid is None:
+            return
+        headers = {"Accept": "text/event-stream"}
+        if last_event_id is not None:
+            headers["Last-Event-ID"] = str(last_event_id)
+        async with httpx.AsyncClient(
+                base_url=self._base, timeout=httpx.Timeout(15.0, read=None),
+                headers=self._headers()) as c, c.stream("GET", f"/runs/{rid}/events",
+                            headers=headers) as resp:
+            resp.raise_for_status()
+            buf = ""
+            async for chunk in resp.aiter_text():
+                buf += chunk
+                while "\n" in buf:
+                    line, buf = buf.split("\n", 1)
+                    line = line.rstrip("\r")
+                    if line.startswith("data:"):
+                        payload = line[len("data:"):].strip()
+                        try:
+                            yield json.loads(payload)
+                        except Exception:
+                            yield {"event_type": "_unparsed",
+                                   "raw": payload[:400]}
+
+    async def cancel_run(self, run_id: str, *, scope: str = "step") -> bool:
+        """按 runId 协作取消(取消投递 outbox 用;与 cancel 同协议)。"""
+        saved = self._run_id
+        try:
+            self._run_id = str(run_id)
+            return await self.cancel(scope=scope)
+        finally:
+            self._run_id = saved
+
+
+async def _quiet(task: asyncio.Task) -> None:
     """等 stderr 泵收尾并吞掉已预期的异常(管道 EOF/取消)。"""
     try:
         await asyncio.wait_for(task, timeout=3.0)
-    except Exception:  # noqa: BLE001 — 进程被杀后泵的收尾异常皆预期
+    except Exception:
         pass
 
 
@@ -435,23 +540,23 @@ class ServerSessionPool:
 
     def __init__(self, *, size: int) -> None:
         self._size = max(1, int(size))
-        self._idle: "asyncio.Queue[ServerSession]" = asyncio.Queue()
+        self._idle: asyncio.Queue[ServerSession] = asyncio.Queue()
         self._live: list[ServerSession] = []
         self._started = 0            # 已冷启动槽位数（含失败回退）
-        self._engine_log_path: "Path | None" = None
-        self._cwd: "Path | str | None" = None
+        self._engine_log_path: Path | None = None
+        self._cwd: Path | str | None = None
         # 结构化日志 AD2:池生命周期=执行生命周期(决策 15),回调绑定本执行
         # 的 ingester 不存在跨执行路由错配;懒启动槽位在 _spawn 透传
-        self._on_log: "Callable[[dict], None] | None" = None
-        self._log_counters: "dict | None" = None
+        self._on_log: Callable[[dict], None] | None = None
+        self._log_counters: dict | None = None
         self._lock = asyncio.Lock()
 
     @property
-    def first(self) -> "ServerSession | None":
+    def first(self) -> ServerSession | None:
         """槽位 0 实例（调试会话注册用；``start`` 之后必有）。"""
         return self._live[0] if self._live else None
 
-    def _log_path(self, slot: int) -> "Path | None":
+    def _log_path(self, slot: int) -> Path | None:
         if self._engine_log_path is None:
             return None
         # 槽位 0 沿用 server-engine.log（单实例/调试的历史名），其余加序号
@@ -460,10 +565,10 @@ class ServerSessionPool:
         return self._engine_log_path.parent / (
             f"{self._engine_log_path.stem}-{slot}{self._engine_log_path.suffix}")
 
-    async def start(self, *, engine_log_path: "Path | None" = None,
-                    cwd: "Path | str | None" = None,
-                    on_log: "Callable[[dict], None] | None" = None,
-                    log_counters: "dict | None" = None) -> None:
+    async def start(self, *, engine_log_path: Path | None = None,
+                    cwd: Path | str | None = None,
+                    on_log: Callable[[dict], None] | None = None,
+                    log_counters: dict | None = None) -> None:
         """冷启动槽位 0（引擎不可用在此 fail-fast，与 C12 行为一致）。
 
         占位 ``_started=1`` —— 不占位的话首个 ``_acquire`` 会再起一个
@@ -497,7 +602,7 @@ class ServerSessionPool:
         return s
 
     async def _acquire(self) -> ServerSession:
-        spawn_slot: "int | None" = None
+        spawn_slot: int | None = None
         async with self._lock:
             if not self._idle.empty():
                 return self._idle.get_nowait()
@@ -513,7 +618,7 @@ class ServerSessionPool:
                 self._started -= 1     # 归还槽位，后续行重试冷启动
             raise
 
-    async def run_case(self, case_path: "Path | str", **kwargs: Any) -> LaunchResult:
+    async def run_case(self, case_path: Path | str, **kwargs: Any) -> LaunchResult:
         """借槽位实例执行一个 case（借出 → run_case → 归还）。"""
         s = await self._acquire()
         try:
@@ -530,6 +635,6 @@ class ServerSessionPool:
         for s in self._live:
             try:
                 await s.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         self._live.clear()

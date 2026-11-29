@@ -124,14 +124,38 @@ async def lifespan(app: FastAPI):
             logger.warning("lifespan: reconciled {} stale execution(s)", n_stale)
     except Exception as e:  # noqa: BLE001
         logger.error("lifespan: startup recovery failed: {}", e)
-    # 启动执行队列 worker(POST /api/runs 只入队;worker
-    # 经 FOR UPDATE SKIP LOCKED 认领驱动执行——重启后 queued 任务继续跑)。
+    # UPC 3B 启动顺序:先处置旧实例、确认进程退出后才换代,并收口它们
+    # 名下的执行 —— 处置完才启动 Integration worker 池并开放调度;重启
+    # 前已签发的执行全部按 interrupted 收口,订阅按正常恢复规则重算 due。
+    try:
+        from .services import executor_registry, integration_dispatch
+        async with db_module.SessionLocal() as session:
+            disposed = await executor_registry.dispose_foreign_instances(session)
+            await session.commit()
+        for row in disposed:
+            n = await integration_dispatch.closeout_stale_instance_executions(
+                db_module.SessionLocal, row.id)
+            if n:
+                logger.warning(
+                    "lifespan: 实例 {} epoch={} 换代收口 {} 条执行",
+                    row.instance_id, row.epoch, n)
+    except Exception as e:  # noqa: BLE001
+        logger.error("lifespan: 旧执行器实例处置失败: {}", e)
+    # 启动执行队列 worker(场景/graph 池 + Integration 独立池;POST
+    # /api/runs 只入队,worker 经 FOR UPDATE SKIP LOCKED 认领驱动执行
+    # ——重启后 queued 任务继续跑)。
     try:
         from .services import execution_queue
         execution_queue.reset_worker_state()
         execution_queue.start_workers()
     except Exception as e:  # noqa: BLE001
         logger.error("lifespan: execution queue workers failed to start: {}", e)
+    # 协作取消投递循环(UPC 3B:租约 CAS 认领 + 退避重试)
+    try:
+        from .services import integration_dispatch
+        integration_dispatch.start_cancellation_worker()
+    except Exception as e:  # noqa: BLE001
+        logger.error("lifespan: cancellation worker failed to start: {}", e)
     # 外部系统集成:后台任务注册表(草稿巡检并入)+ 集成
     # 调度循环 + 保留期维护 —— 注册集中在 register_background_tasks
     from .services import background_tasks
@@ -146,6 +170,12 @@ async def lifespan(app: FastAPI):
     finally:
         webhook_outbox.stop_worker()
         background_tasks.stop_all()
+        # 协作取消投递循环(UPC 3B)
+        try:
+            from .services import integration_dispatch
+            integration_dispatch.stop_cancellation_worker()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("lifespan: cancellation worker stop raised {}", e)
         # 优雅停止 worker(当前任务回队;等收口后清 plate 客户端)。
         n_dispatched = await drain_in_flight_dispatches()
         if n_dispatched:
@@ -178,8 +208,24 @@ def register_background_tasks() -> None:
             logger.info("draft sweeper: removed {} stale draft(s)", n)
 
     background_tasks.register("draft-sweeper", 3600, _draft_sweep_once)
-    # 集成调度循环(15s:半常驻通道收口 → 僵尸回收 → 短持锁认领到期实例)
+    # 集成调度循环(15s:半常驻通道收口(未消费 run 不回收)→ 墙钟登记
+    # → 短持锁认领到期实例入队;执行由 Integration worker 池驱动)
     background_tasks.register("integration-scheduler", 15, scheduler_tick)
+    # UPC 3B:任务租约的周期 sweep —— 先只覆盖 Integration 任务(场景
+    # 任务的任务体尚未按 attempt 围栏,扩围前置见计划);回队/失败 UPDATE
+    # 带 status 与 heartbeat_at 条件,已续租或已完成的任务不被改回队列。
+    async def _integration_sweep_once() -> None:
+        from ..core import db as db_module
+        from . import execution_queue as _eq
+        async with db_module.SessionLocal() as session:
+            n = await _eq.sweep_stale(session, kinds=("integration",))
+            await session.commit()
+        if n:
+            logger.info("integration sweep: requeued {} stale job(s)", n)
+    background_tasks.register(
+        "integration-sweep",
+        max(10, int(getattr(settings, "EXEC_SWEEP_INTERVAL_S", 30))),
+        _integration_sweep_once)
     # 保留期维护:事件面分批清扫 + case 案卷
     # (含明文凭证)+ 按日 JSONL —— 此前事件面零调用点、case 仅启动期一次
     background_tasks.register(

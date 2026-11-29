@@ -11,21 +11,22 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytest
-from httpx import AsyncClient
-from sqlalchemy import select
-
 from app.core import db as db_module
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from app.services.cron_expr import CronError, next_fire, parse_cron
+from httpx import AsyncClient
+from sqlalchemy import select
+
 from tests.helpers import make_draft, register_and_login
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
+
 
 async def _subscribe(client, h, tid: int):
     """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
@@ -56,9 +57,8 @@ STEPS_POST = [{
 
 async def _uid_of(username: str) -> int:
     from app.core import db as _dbm
-    from sqlalchemy import select as _sel
-
     from app.models.user import User
+    from sqlalchemy import select as _sel
     async with _dbm.SessionLocal() as s:
         return (await s.execute(_sel(User.id).where(
             User.username == username))).scalar_one()
@@ -98,7 +98,7 @@ async def _seed_platform_user() -> None:
     from app.core.security import hash_password
     async with db_module.SessionLocal() as db:
         exists = (await db.execute(
-            select(User).where(User.is_system == True))).scalar()  # noqa: E712
+            select(User).where(User.is_system == True))).scalar()
         if exists is None:
             db.add(User(
                 username="__platform__", display_name="平台系统",
@@ -110,7 +110,7 @@ async def _seed_platform_user() -> None:
 
 class TestCronExpr:
     def test_every_n_minutes(self):
-        m, h, dom, mon, dow = parse_cron("*/5 * * * *")
+        m, h, _dom, _mon, _dow = parse_cron("*/5 * * * *")
         assert m == {0, 5, 10, 55} | {x for x in range(0, 60, 5)}
         assert h == set(range(24))
 
@@ -229,56 +229,62 @@ class TestIntegrationRouter:
                               json=_task_body("sc-ig-run", identityMode="personal"))
         tid = r.json()["id"]
 
-        # 桩:plate convert 透传 + 通道回 passed
+        # 桩:plate convert 透传 + 假执行器(握手 200 + 一条 run.finished)
+        from app.models.execution import Execution as _Ex
         from app.services import plate_client as pc
-        from app.services import integration_runner as ir
+        from app.services import run_materialize as _rm
 
         async def _fake_convert(scenario):
             return {"consumer": "platform", "converted": dict(scenario)}
         monkeypatch.setattr(pc, "convert", _fake_convert)
-
-        class _FakeResult:
-            # I2:与 LaunchResult 真实字段对齐(launch_status/exit_code/
-            # details;旧 run_result counts-only 投影没有 status/details)
-            launch_status = "ok"
-            exit_code = 0
-            error = ""
-            # G2/Y2:outputs = details[].outputs(执行器已脱敏);顶层
-            # token 形态不再进 last_outputs(载荷不是业务输出)
-            details = [{"scenario_id": "sc-ka", "outputs": {
-                "token": "should-be-scrubbed",
-                "order_id": "O1"}}]
-
-        class _FakeChannels:
-            async def run_case(self, case_path):
-                return _FakeResult()
-
-            async def reap_idle(self):
-                return 0
-
-        monkeypatch.setattr(ir, "channels", _FakeChannels())
         # materialize 原样(不依赖真实 services 物化细节)
         monkeypatch.setattr(
-            ir, "materialize_run_copy",
+            _rm, "materialize_run_copy",
             lambda converted, **kw: dict(converted))
+        epoch = await _seed_executor_instance()
+        _fake_executor_env(
+            monkeypatch, epoch=epoch, finished={
+                "event_type": "run.finished", "data": {
+                    "exit_code": 0, "total": 1, "passed": 1,
+                    "failed": 0, "skipped": 0, "attempts": 0,
+                    # G2/Y2:outputs = details[].outputs(执行器已脱敏);
+                    # 顶层 token 形态不再进 last_outputs(载荷不是业务输出)
+                    "details": [{"scenario_id": "sc-ig-run",
+                                 "status": "passed",
+                                 "outputs": {
+                                     "token": "should-be-scrubbed",
+                                     "order_id": "O1"}}]}})
 
+        # UPC 3B:202 + executionId;在飞执行未收口前再点 → 409
         r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-        assert r.status_code == 200, r.text
-        out = r.json()
-        assert out["result"]["status"] == "passed"
-        # I3.5:旧 lastStatus 出参已删,新字段判 run/check
-        assert out["instance"]["runStatus"] == "ok"
-        assert out["instance"]["checkStatus"] == "none"
-        # E1:outputs 内敏感键被脱敏
+        assert r.status_code == 202, r.text
+        ex_id = r.json()["executionId"]
+        r2 = await client.post(f"/api/integration/tasks/{tid}/run",
+                               headers=h)
+        assert r2.status_code == 409, r2.text
+        assert r2.json()["detail"]["code"] == "subscription_has_open_execution"
+
+        # 同步驱动任务体:解析 → 冻结 → 签发 → 握手 → 消费 → 终态
+        await _drive_integration_job()
         async with db_module.SessionLocal() as db:
             inst = (await db.execute(select(IntegrationSubscription).where(
                 IntegrationSubscription.template_id == tid))).scalar()
+            assert inst.state == "idle"
+            # I3.5:新字段判 run/check
+            assert inst.run_status == "ok"
+            assert inst.check_status == "none"
+            # E1:outputs 内敏感键被脱敏
             assert inst.last_outputs["token"] == "***"
             assert inst.last_outputs["order_id"] == "O1"
-        # 冷却是平台模式专属;personal(W5 后唯一可建模式)无冷却 ——
-        # 60s 内再点照常执行(平台冷却面随 C1 退役)
+            ex = await db.get(_Ex, ex_id)
+            assert ex.status == "done"
+            assert (ex.total_runs, ex.passed, ex.failed) == (1, 1, 0)
+            assert ex.dispatch_state == "accepted"
+            assert ex.launch_id
+            assert ex.executor_run_id == "rk-1"
+        # personal(W5 后唯一可建模式)无冷却:上一轮收口后再点照常受理
         r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-        assert r.status_code == 200, r.text
+        assert r.status_code == 202, r.text
 
     async def test_manual_run_rejects_working_preview(self, client, plate_mock):
         """A-4/W6(版本模型 §6):任一受管系统 working(含未钉修订)→
@@ -433,9 +439,25 @@ async def test_personal_mode_lifecycle(client):
         assert len(rows) == 2                     # u1 + u2 各一份
 
 
+# ── UPC 3B:手动触发 202 契约的测试驱动面(共享面见 tests/integration_3b)──
+from tests.integration_3b import (
+    drive_integration_job as _drive_integration_job,
+)
+from tests.integration_3b import (
+    fake_executor_env as _fake_executor_env,
+)
+from tests.integration_3b import (
+    seed_executor_instance as _seed_executor_instance,
+)
+
+
 async def test_personal_manual_run_no_cooldown(client, monkeypatch):
-    """个人模式手动执行无冷却(方案 §3 操作表);平台模式 60s 冷却不变。"""
-    from app.services import integration_runner as ir
+    """个人模式手动执行无冷却(方案 §3 操作表);UPC 3B 改走队列(202),
+    上一轮收口后(含失败收口的暂停态)再次触发照常受理 —— 暂停中的
+    订阅可以手动启动,暂停原因保留到本轮终态。"""
+    from app.services import execution_queue as _eq0
+    monkeypatch.setattr(_eq0, "ensure_workers", lambda: None)
+    _eq0.reset_worker_state()   # 清掉同进程可能残留的真实 worker
 
     u = await register_and_login(client, "p2_alice", "pw123456")
     draft = make_draft("sc-p2", steps=[{
@@ -448,35 +470,34 @@ async def test_personal_manual_run_no_cooldown(client, monkeypatch):
         "sc-p2", identityMode="personal"))
     tid = r.json()["id"]
 
-    calls = {"n": 0}
-
-    async def _fake_run(sub_id, *, lease=None):   # P0-3.1:端点恒传令牌
-        calls["n"] += 1
-        # 模拟 _finish 收口:state 回 idle(真链路在独立会话回写)
-        from app.core import db as _dbm
-        from app.models.integration_subscription import (
-            IntegrationSubscription as _IS)
-        async with _dbm.SessionLocal() as s:
-            row = await s.get(_IS, sub_id)
-            if row is not None:
-                row.state = "idle"
-                await s.commit()
-        return {"status": "passed", "durationMs": 1, "error": ""}
-
-    monkeypatch.setattr(ir, "run_instance", _fake_run)
-    for _ in range(2):                       # 连点两次
-        r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u)
-        assert r.status_code == 200, r.text
-    assert calls["n"] == 2                   # 无冷却,两次都跑
+    # 服务未注册 runtime → 预检地址落点缺失,任务体按 precheck_config
+    # 收口(暂停态);暂停中的订阅再次手动启动照常受理(CAS state<>running)
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u)
+    assert r.status_code == 202, r.text
+    ex1 = r.json()["executionId"]
+    await _drive_integration_job()
+    from app.core import db as _dbm
+    from app.models.integration_subscription import IntegrationSubscription as _IS
+    from sqlalchemy import select as _sel
+    async with _dbm.SessionLocal() as s:
+        inst = (await s.execute(_sel(_IS).where(
+            _IS.template_id == tid))).scalars().one()
+        assert inst.state == "paused"
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u)
+    assert r.status_code == 202, r.text
+    ex2 = r.json()["executionId"]
+    assert ex2 != ex1                       # 无冷却:收口后新一轮照常创建
 
 
 async def test_missing_credential_pauses_and_revives(client, monkeypatch):
     """Y3/方案 §8:场景引 ${auth.*} 而订阅者无该凭证 → 实例
     paused/missing_credential;凭证补齐(复活钩子)→ idle。"""
     from app.core import db as db_module
-    from sqlalchemy import select as _sel
+    from app.services import execution_queue as _eq0
     from app.services import integration_runner as ir
-
+    from sqlalchemy import select as _sel
+    monkeypatch.setattr(_eq0, "ensure_workers", lambda: None)
+    _eq0.reset_worker_state()   # 清掉同进程可能残留的真实 worker
     u = await register_and_login(client, "p3_alice", "pw123456")
     draft = make_draft("sc-p3", steps=[{
         "kind": "step",
@@ -489,10 +510,11 @@ async def test_missing_credential_pauses_and_revives(client, monkeypatch):
         "sc-p3", identityMode="personal"))
     tid = r.json()["id"]
 
-    # run_instance 真跑(resolve 解不到凭证 → missing_credential);
+    # 任务体真跑(resolve 解不到凭证 → missing_credential 收口);
     # plate/通道不真发(precheck 之前就停在凭证段)
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u)
-    assert r.status_code == 200, r.text          # run_instance 内部收口
+    assert r.status_code == 202, r.text
+    await _drive_integration_job()              # 任务体内部收口
 
     async with db_module.SessionLocal() as s:
         inst = (await s.execute(_sel(IntegrationSubscription).where(
@@ -515,9 +537,9 @@ async def test_state_mapping_cursor_roundtrip(client, monkeypatch):
     """state_mapping 命中的输出回写 state_vars;下次执行注入为变量
     (调用点合并 —— 数据集行覆盖优先)。"""
     from app.core import db as db_module
-    from sqlalchemy import select as _sel
     from app.models.integration_task import IntegrationTask
     from app.services import integration_runner as ir
+    from sqlalchemy import select as _sel
 
     from .helpers import seed_service_runtime
     await seed_service_runtime("svc")   # M3 §8.5:定时路径硬门地址落点
@@ -556,34 +578,52 @@ async def test_state_mapping_cursor_roundtrip(client, monkeypatch):
                                   "other": "x"})
         assert inst.state_vars == {"since": "2026-10-12T10:00:00Z"}
 
-    # 注入链:run_instance 的组合调用点合并 state_vars(经通道产物断言)
+    # 注入链:任务体的解析组合调用点合并 state_vars(经 POST 载荷断言)
     seen: dict = {}
-
-    class _FakeResult:
-        launch_status = "ok"
-        exit_code = 0
-        error = ""
-        details = [{"scenario_id": "sc-p4", "outputs": {
-            "updated_at": "2026-10-12T11:00:00Z"}}]
-
-    class _FakeChannels:
-        async def run_case(self, case_path):
-            import json as _json
-            seen["case"] = _json.loads(
-                case_path.read_text(encoding="utf-8"))
-            return _FakeResult()
+    from app.services import plate_client as pc
+    from app.services import run_materialize as _rm
 
     async def _fake_convert(scenario):
         return {"consumer": "platform", "converted": dict(scenario)}
 
-    from app.services import plate_client as pc
-    monkeypatch.setattr(ir, "channels", _FakeChannels())
     monkeypatch.setattr(pc, "convert", _fake_convert)
+    monkeypatch.setattr(
+        _rm, "materialize_run_copy",
+        lambda converted, **kw: dict(converted))
+    epoch = await _seed_executor_instance()
+    _fake_executor_env(
+        monkeypatch, epoch=epoch, finished={
+            "event_type": "run.finished", "data": {
+                "exit_code": 0, "total": 1, "passed": 1,
+                "failed": 0, "skipped": 0, "attempts": 0,
+                "details": [{"scenario_id": "sc-p4", "status": "passed",
+                             "outputs": {
+                                 "updated_at":
+                                     "2026-10-12T11:00:00Z"}}]}})
+
+    async def _capture_post(body, *, timeout=30.0):
+        seen["target"] = body["target"]
+        class _R:
+            status_code = 200
+            def json(self):
+                return {"runId": "rk-p4"}
+        return _R()
+
+    import app.services.integration_dispatch as _idp_mod
+    _orig_acquire = _idp_mod._acquire_executor
+
+    async def _acquire_capture(execution_id):
+        handle = await _orig_acquire(execution_id)
+        handle.post_run = _capture_post
+        return handle
+
+    monkeypatch.setattr(_idp_mod, "_acquire_executor", _acquire_capture)
 
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u)
-    assert r.status_code == 200, r.text
-    # case.json 的 config.vars 带游标(since 注入)
-    vars_ = (seen.get("case") or {}).get("config", {}).get("vars", {})
+    assert r.status_code == 202, r.text
+    await _drive_integration_job()
+    # POST 载荷(compose+convert 产物)的 vars 带游标(since 注入)
+    vars_ = (seen.get("target") or {}).get("config", {}).get("vars", {})
     assert vars_.get("since") == "2026-10-12T10:00:00Z"
     # 新输出回写推进游标
     async with db_module.SessionLocal() as s:

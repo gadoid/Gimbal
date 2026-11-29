@@ -23,9 +23,22 @@ from app.models.user import User
 from sqlalchemy import select
 
 from tests.helpers import make_draft, mk_normal_template, register_and_login
+from tests.integration_3b import drive_integration_job
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
+
+
+async def _run_gate(client, h, tid: int, monkeypatch):
+    """手动派发触发同意闸(UPC 3B 契约):202 受理 → 同步驱动任务体,
+    解析闸在 worker 段收口(暂停/失败面与路由内联闸同口径)。"""
+    from app.services import execution_queue as _eq
+    monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
+    _eq.reset_worker_state()
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
+    return r
 
 
 async def _subscribe(client, h, tid: int):
@@ -82,19 +95,20 @@ async def _user_id(username: str) -> int:
 
 
 def _arm_dispatch_counter(monkeypatch) -> dict:
-    """在实际对外执行通道(channels.run_case)装调用计数(复核 P2:
-    run_instance 不写 Execution 行,零派发必须数真实外呼入口,不是
-    执行记录行数)。包装真实实现,闸失效时行为不变、计数可见。"""
-    from app.services import integration_runner as ir
+    """在真实对外派发入口(integration_dispatch.handshake,持锁 POST
+    /runs 的唯一通路)装调用计数(复核 P2:执行记录行不是外呼事实;
+    UPC 3B 起 run_instance 不再是派发入口)。包装真实实现,闸失效时
+    行为不变、计数可见。"""
+    from app.services import integration_dispatch as _idp
 
     calls = {"n": 0}
-    real = ir.channels.run_case
+    real = _idp.handshake
 
-    async def _counting(case_path, *a, **kw):
+    async def _counting(*a, **kw):
         calls["n"] += 1
-        return await real(case_path, *a, **kw)
+        return await real(*a, **kw)
 
-    monkeypatch.setattr(ir.channels, "run_case", _counting)
+    monkeypatch.setattr(_idp, "handshake", _counting)
     return calls
 
 
@@ -113,7 +127,7 @@ async def _notify_count(user_id: int, keyword: str) -> int:
                    or keyword in (n.body or ""))
 
 
-async def test_subscribe_flow_and_gate(client):
+async def test_subscribe_flow_and_gate(client, monkeypatch):
     """收口 + 同意闸主链:409 → 摘要 → 订阅(指纹)→ owner 改 cron →
     template_changed 暂停+通知 → 再订阅恢复 → 退订删行。"""
     u1 = await register_and_login(client, "w0a_alice", "pw123456")
@@ -149,12 +163,12 @@ async def test_subscribe_flow_and_gate(client):
     # 摘要指纹与实例指纹一致(同一投影)
     assert inst.consent_fingerprint == view["fingerprint"]
 
-    # owner 改 cron → 订阅者下次执行被闸(template_changed + 通知)
+    # owner 改 cron → 订阅者下次执行被闸(template_changed + 通知);
+    # 3B:202 受理后由任务体解析闸收口
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                            json={"triggerCron": "*/7 * * * *"})
     assert r.status_code == 200, r.text
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    await _run_gate(client, u2, tid, monkeypatch)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
@@ -162,8 +176,7 @@ async def test_subscribe_flow_and_gate(client):
 
     # owner 自有实例同受闸(AC-50 私有所有者自订阅覆盖):内容变更后
     # 照样 template_changed 暂停
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    await _run_gate(client, u1, tid, monkeypatch)
     inst1 = await _inst(tid, await _user_id("w0a_alice"))
     assert inst1.state == "paused"
     assert inst1.paused_reason == "template_changed"
@@ -189,7 +202,7 @@ async def test_subscribe_flow_and_gate(client):
     assert (await _inst(tid, uid2)).consent_fingerprint
 
 
-async def test_base_url_change_triggers_template_changed(client):
+async def test_base_url_change_triggers_template_changed(client, monkeypatch):
     """G-F:部署地址变更 → 指纹翻转 → 订阅者实例待确认(authz M2a S6:
     地址只来自部署表,别名 base_url 已删)。"""
     u1 = await register_and_login(client, "w0a_c", "pw123456")
@@ -209,12 +222,11 @@ async def test_base_url_change_triggers_template_changed(client):
     assert r.status_code == 200, r.text
     fp0 = (await _inst(tid, uid2)).consent_fingerprint
 
-    # 部署地址指向别的主机(G-F 向量)→ 下次执行前被闸
+    # 部署地址指向别的主机(G-F 向量)→ 下次执行前被闸(3B:任务体闸)
     async with db_module.SessionLocal() as db:
         await seed_deployment(db, "svc", "http://evil-host")
         await db.commit()
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    await _run_gate(client, u2, tid, monkeypatch)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
@@ -238,8 +250,7 @@ async def test_alias_query_failure_is_channel_not_consent(client, monkeypatch):
         raise RuntimeError("alias db down")
 
     monkeypatch.setattr(ir, "_alias_urls_of", _boom)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    await _run_gate(client, u2, tid, monkeypatch)
     inst = await _inst(tid, uid2)
     assert inst.paused_reason != "template_changed"   # 不是同意闸
     assert inst.run_status == "channel"
@@ -308,7 +319,8 @@ async def test_unstamped_instance_treated_as_unconfirmed(client):
 
 
 
-async def test_scheme_delete_recreate_same_content_reconfirms(client):
+async def test_scheme_delete_recreate_same_content_reconfirms(
+        client, monkeypatch):
     """AC-50(复核 P1):删默认方案、以**相同业务 ID、名称、revision 和
     内容**在同一场景重建(设计 §22 验收矩阵指定向量)—— 内容七要素
     全同,但不可变 scheme_uid 换代 → 订阅指纹翻转 → 派发前暂停
@@ -353,17 +365,15 @@ async def test_scheme_delete_recreate_same_content_reconfirms(client):
         "重建必须占回同一业务 ID(设计指定向量)"
     assert str(new_uid) != str(old_uid), "重建必须换代 uid(AC-50 前提)"
 
-    # 成员订阅腿(普通项目其他成员):零派发暂停
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 成员订阅腿(普通项目其他成员):零派发暂停(3B:任务体闸)
+    await _run_gate(client, u2, tid, monkeypatch)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
     assert inst.consent_fingerprint == fp0     # 未确认前不刷新
 
     # 私有所有者自订阅腿(AC-50 指定覆盖):owner 实例同样暂停
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    await _run_gate(client, u1, tid, monkeypatch)
     inst1 = await _inst(tid, uid1)
     assert inst1.state == "paused"
     assert inst1.paused_reason == "template_changed"
@@ -376,7 +386,8 @@ async def test_scheme_delete_recreate_same_content_reconfirms(client):
         assert inst.state == "idle" and inst.paused_reason == ""
 
 
-async def test_scheme_recreate_pauses_private_owner_self_subscription(client):
+async def test_scheme_recreate_pauses_private_owner_self_subscription(
+        client, monkeypatch):
     """AC-50 私有所有者自订阅腿:私有模板(引用本人私有场景),删默认
     方案以同业务 ID 同内容重建 → owner 自有实例派发前暂停
     (template_changed;此前 owner 豁免的旧口径与验收矩阵冲突,已收口)。"""
@@ -407,8 +418,7 @@ async def test_scheme_recreate_pauses_private_owner_self_subscription(client):
         s.add(ComposerRunScheme(**old))
         await s.commit()
 
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    await _run_gate(client, u1, tid, monkeypatch)
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
@@ -546,9 +556,8 @@ async def test_blocked_scheme_pauses_subscription_until_reconfirm(
             actor_id=uid1, actor_name="w0a_o")
         await s.commit()
 
-    # 手动触发 → 立即暂停,零派发
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    # 手动触发 → 立即暂停,零派发(3B:任务体闸)
+    await _run_gate(client, u1, tid, monkeypatch)
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "scheme_blocked"
@@ -593,7 +602,8 @@ async def test_blocked_scheme_pauses_subscription_until_reconfirm(
     assert (await _inst(tid, uid1)).state == "idle"
 
 
-async def test_fingerprint_target_project_change_requires_reconfirm(client):
+async def test_fingerprint_target_project_change_requires_reconfirm(
+        client, monkeypatch):
     """§11.5(复核 P1):确认指纹包含**实际目标项目**(id + 不可复用
     project_uid)—— 同 Scheme UID 的目标迁移(场景+方案行+模板行迁往
     另一普通项目,uid/修订/内容都不变)旧订阅派发即暂停、旧预览指纹
@@ -646,9 +656,9 @@ async def test_fingerprint_target_project_change_requires_reconfirm(client):
         assert (row2.scheme_uid, row2.revision, dict(row2.payload)) == \
             ident_before, "迁移不改 Scheme 身份/修订/内容"
 
-    # 旧订阅派发 → 目标指纹不符 → 暂停 template_changed(须重新确认)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    # 旧订阅派发 → 目标指纹不符 → 暂停 template_changed(须重新确认;
+    # 3B:任务体闸)
+    await _run_gate(client, u1, tid, monkeypatch)
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
@@ -666,7 +676,8 @@ async def test_fingerprint_target_project_change_requires_reconfirm(client):
     assert (await _inst(tid, uid1)).state == "idle"
 
 
-async def test_fingerprint_scheme_revision_bump_requires_reconfirm(client):
+async def test_fingerprint_scheme_revision_bump_requires_reconfirm(
+        client, monkeypatch):
     """§11.5(复核 P1):确认指纹包含**实际 Scheme 修订** —— 内容逐字
     相同、仅修订推进(+1)同样触发重确认:旧订阅派发即暂停、旧预览
     指纹再确认 409;新指纹重新确认后恢复。"""
@@ -705,8 +716,8 @@ async def test_fingerprint_scheme_revision_bump_requires_reconfirm(client):
         assert row2.payload == payload_before, "内容不变,仅修订推进"
 
     # 旧订阅派发 → 指纹不符(schemeRevision)→ 暂停 template_changed
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    # (3B:任务体闸)
+    await _run_gate(client, u1, tid, monkeypatch)
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"

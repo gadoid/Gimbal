@@ -19,19 +19,20 @@
   主人改字段态(步骤/修订/方案不动)即触发订阅者 template_changed。
 """
 from __future__ import annotations
-import pytest  # noqa: E402
-
-from sqlalchemy import select
 
 from app.core import db as db_module
 from app.models.composer_scenario import ComposerScenario
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
+from sqlalchemy import select
+
 from tests.helpers import make_draft, mk_normal_project, register_and_login
+from tests.integration_3b import drive_integration_job, fake_executor_env, seed_executor_instance
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
+
 
 async def _subscribe(client, h, tid: int):
     """显式订阅 —— 摘要回带 confirmation DTO 与指纹,按 0071 契约提交
@@ -43,6 +44,23 @@ async def _subscribe(client, h, tid: int):
         f"/api/integration/tasks/{tid}/subscribe",
         headers=h, json={"confirmation": s["confirmation"],
                          "expectedFingerprint": s["fingerprint"]})
+
+
+async def _run_task(client, h, tid: int, monkeypatch, *, executor=False):
+    """手动派发(UPC 3B 契约):202 受理(返回 executionId)→ 同步驱动
+    任务体。``executor=False`` 用于解析段收口腿(暂停/基础设施兜底,
+    不触执行器);``executor=True`` 登记 fake 执行器走完整握手链。"""
+    if executor:
+        epoch = await seed_executor_instance()
+        fake_executor_env(monkeypatch, epoch=epoch)
+    else:
+        from app.services import execution_queue as _eq
+        monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
+        _eq.reset_worker_state()
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
+    return r
 
 
 
@@ -116,8 +134,8 @@ async def _mk_normal_tid(client, h, sid: str, plate: dict, *,
 
 
 async def _normal_pid(name: str) -> int:
-    from sqlalchemy import select as _sel
     from app.models.project import Project
+    from sqlalchemy import select as _sel
     async with db_module.SessionLocal() as db:
         return (await db.execute(_sel(Project.id).where(
             Project.name == name))).scalar_one()
@@ -226,7 +244,7 @@ async def test_summary_fetches_binding_for_anchored_steps(
     }
 
 
-async def test_fingerprint_covers_meta_plate(client, plate_mock):
+async def test_fingerprint_covers_meta_plate(client, plate_mock, monkeypatch):
     """P2.1:主人换修订(步骤不变)→ 指纹翻转 → 订阅者待重新确认。"""
     plate_mock.fulls.update(FULLS)
     u1 = await register_and_login(client, "fix_c", "pw123456")
@@ -247,14 +265,15 @@ async def test_fingerprint_covers_meta_plate(client, plate_mock):
     assert (await client.post(
         "/api/scenarios/sc-fix2/publish", headers=u1)).status_code == 200
 
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 3B:202 受理后由任务体解析闸收口(指纹失配 → 暂停面不变)
+    await _run_task(client, u2, tid, monkeypatch)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
 
 
-async def test_fingerprint_covers_carry_field_states(client, plate_mock):
+async def test_fingerprint_covers_carry_field_states(
+        client, plate_mock, monkeypatch):
     """v1.12:主人改 ui.fieldStates(步骤/修订/方案全不动)→ 指纹翻转 →
     订阅者待重新确认。carry 面是执行内容(build_carry_context 的增量
     输入),v1.9 登记的已知后续项就此关闭。"""
@@ -284,8 +303,8 @@ async def test_fingerprint_covers_carry_field_states(client, plate_mock):
         headers=u2)).json()["fingerprint"]
     assert fp2 != fp1
 
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u2)
-    assert r.status_code == 200, r.text
+    # 3B:202 受理后由任务体解析闸收口(carry 面指纹失配)
+    await _run_task(client, u2, tid, monkeypatch)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused"
     assert inst.paused_reason == "template_changed"
@@ -370,14 +389,13 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     实现);方案绑定选条目 → 注入键随之换(authz M2a S6;条目模型
     无槽,键 = 条目名);缺可解账户按 S0② 暂停并列出;有账户则注入
     物化(resolved_auths 非空)。"""
-    from sqlalchemy import select as _sel
     from app.core import db as dbm
     from app.core.security import fernet_encrypt
-    from app.models import (AuthAccount, Environment, Service,
-                            ServiceIdentity)
+    from app.models import AuthAccount, Environment, Service, ServiceIdentity
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.models.user import User
     from app.services import integration_runner as ir
+    from sqlalchemy import select as _sel
 
     from .helpers import seed_service_runtime
     await seed_service_runtime("svc2")   # M3 §8.5:定时路径硬门地址落点
@@ -478,7 +496,8 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
                               "confirmation": _conf,
                               "expectedFingerprint": _pv["fingerprint"]})
     assert r.status_code == 200, r.text
-    await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
+    # 3B:202 受理后任务体解析闸收口(S0② 缺凭证暂停)
+    await _run_task(client, u1, tid, monkeypatch)
     async with dbm.SessionLocal() as db:
         inst = (await db.execute(_sel(IntegrationSubscription).where(
             IntegrationSubscription.template_id == tid))).scalar()
@@ -508,13 +527,17 @@ async def test_alias_default_credentials_unified(client, plate_mock, monkeypatch
     assert r.status_code == 200, r.text
     captured = {}
 
+    # 3B:物化点在 dispatch 握手段(_post_body),包装真实现捕获注入面
+    # (不再靠 raise 截断 —— fake 执行器可走完握手/消费/收口全链)
+    from app.services import run_materialize as _rm
+    _orig_mat = _rm.materialize_run_copy
+
     def _fake(converted, **kwargs):
         captured.update(kwargs)
-        raise RuntimeError("stop-before-channel")
+        return _orig_mat(converted, **kwargs)
 
-    monkeypatch.setattr(ir, "materialize_run_copy", _fake)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    monkeypatch.setattr(_rm, "materialize_run_copy", _fake)
+    await _run_task(client, u1, tid, monkeypatch, executor=True)
     assert captured.get("resolved_auths"), captured.get("carry_context")
 
 
@@ -524,7 +547,6 @@ async def test_integration_passes_carry_context_to_materialize(
     build_carry_context 的产物(此前传 None 跳过整层 —— 依赖 carry
     的场景创建单被业务层拒,误报「契约不符」);构建故障降级为 None
     不阻塞执行。"""
-    from app.services import integration_runner as ir
     import app.services.carry_injection as ci
 
     u1 = await register_and_login(client, "cfx_a", "pw123456")
@@ -536,25 +558,26 @@ async def test_integration_passes_carry_context_to_materialize(
         "projectId": _npid, "triggerCron": "*/5 * * * *",
         "resultPolicy": "latest"})).json()["id"]
 
+    # 3B:物化点在 dispatch 握手段(_post_body)—— 包装真实现捕获
     captured = {}
+    from app.services import run_materialize as _rm
+    _orig_mat = _rm.materialize_run_copy
 
     def _fake_materialize(converted, **kwargs):
         captured.update(kwargs)
-        raise RuntimeError("stop-before-channel")
+        return _orig_mat(converted, **kwargs)
 
-    monkeypatch.setattr(ir, "materialize_run_copy", _fake_materialize)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    monkeypatch.setattr(_rm, "materialize_run_copy", _fake_materialize)
+    await _run_task(client, u1, tid, monkeypatch, executor=True)
     assert captured.get("carry_context") is not None
 
     # 构建故障 → 降级为 None,链路仍走到物化(carry 是增强不是前置)
-    async def _boom(db, definition, ui_field_states=None):
+    async def _boom(db, definition, ui_field_states=None, **kw):
         raise RuntimeError("carry db down")
 
     monkeypatch.setattr(ci, "build_carry_context", _boom)
     captured.clear()
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    await _run_task(client, u1, tid, monkeypatch, executor=True)
     assert "carry_context" in captured
     assert captured["carry_context"] is None
 
@@ -581,8 +604,8 @@ async def test_prepare_infra_failure_finishes_channel(
         "projectId": _npid, "triggerCron": "*/5 * * * *",
         "resultPolicy": "latest"})).json()["id"]
 
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
+    # 3B:202 受理 + 任务体解析段兜底(不触执行器)
+    await _run_task(client, u1, tid, monkeypatch)
     async with db_module.SessionLocal() as db:
         inst = (await db.execute(select(IntegrationSubscription).where(
             IntegrationSubscription.template_id == tid))).scalar()
@@ -599,8 +622,8 @@ async def test_main_session_sql_error_finishes_channel(
     手动触发 500、实例照旧卡 running 等租约回收,兜底形同虚设)。
     兜底须先 rollback、再开新会话重载 inst/tpl 收口。替身在传入的
     主会话上执行坏 SQL,真正覆盖「事务中止」这一层。"""
-    from sqlalchemy import text as _sa_text
     from app.services import integration_runner as ir
+    from sqlalchemy import text as _sa_text
 
     async def _bad_sql_shape(db, scheme_id, scen):
         await db.execute(_sa_text("SELECT * FROM no_such_table_xyz"))
@@ -620,8 +643,9 @@ async def test_main_session_sql_error_finishes_channel(
     # run_instance 的主会话路径
     monkeypatch.setattr(ir, "_exec_shape_of_scheme", _bad_sql_shape)
 
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text      # 修复前:500(兜底二次失败)
+    # 3B:202 受理;解析段在任务体自持会话上撞坏 SQL → 兜底先回滚、
+    # 再开新会话收口(收口不依赖已中止的事务)
+    await _run_task(client, u1, tid, monkeypatch)
     async with db_module.SessionLocal() as db:
         inst = (await db.execute(select(IntegrationSubscription).where(
             IntegrationSubscription.template_id == tid))).scalar()
@@ -632,19 +656,11 @@ async def test_main_session_sql_error_finishes_channel(
 
 
 async def test_manual_run_passes_lease(client, plate_mock, monkeypatch):
-    """手动端点恒传租约令牌(P0-3.1,webhook 设计 v3):占用 CAS 写入的
-    now 即令牌,run_instance(lease=…) —— 与调度认领同口径,迟到的
-    手动结果不覆写后续运行。"""
-    from app.core.timeutil import ensure_aware
-    from app.services import integration_runner as ir
-
-    captured = {}
-
-    async def _fake_run(iid, *, lease=None):
-        captured["lease"] = lease
-        return {"status": "ok", "durationMs": 0, "error": ""}
-
-    monkeypatch.setattr(ir, "run_instance", _fake_run)
+    """手动触发与调度认领同口径(P0-3.1,UPC 3B 形态):认领事务的
+    占用 CAS 写入 running_since 即本轮令牌,执行行 queued/dispatch
+    pending;迟到结果的拦截由 attempt 栅(lock_parent_and_check_attempt)
+    承担(3B 套件 TestIssueAndFence 覆盖),此处锁手动腿的令牌面。"""
+    from app.models.execution import Execution
     plate_mock.fulls.update(FULLS)
     u1 = await register_and_login(client, "cfx_d", "pw123456")
     _npid = await mk_normal_project("np-cfw", {"cfx_d": "admin"})
@@ -655,13 +671,20 @@ async def test_manual_run_passes_lease(client, plate_mock, monkeypatch):
         "projectId": _npid, "triggerCron": "*/5 * * * *",
         "resultPolicy": "latest"})).json()["id"]
 
+    from app.services import execution_queue as _eq
+    monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
+    _eq.reset_worker_state()
     r = await client.post(f"/api/integration/tasks/{tid}/run", headers=u1)
-    assert r.status_code == 200, r.text
-    assert captured.get("lease") is not None
+    assert r.status_code == 202, r.text
+    ex_id = r.json()["executionId"]
     async with db_module.SessionLocal() as db:
         inst = (await db.execute(select(IntegrationSubscription).where(
             IntegrationSubscription.template_id == tid))).scalar()
-    assert ensure_aware(captured["lease"]) == ensure_aware(inst.running_since)
+        assert inst.running_since is not None, "认领 CAS 写入本轮令牌"
+        ex = await db.get(Execution, ex_id)
+        assert ex.status == "queued"
+        assert ex.dispatch_state == "pending"
+        assert not ex.launch_id, "签发前无 launch_id(未触执行器)"
 
 
 async def test_made_private_gate_covers_leak_paths(client, plate_mock):
@@ -681,7 +704,6 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
     # 直插模拟(0071:补齐固化 UID 与同意指纹,模拟确认面漏网的存量,
     # 让漏网腿撞的是转私有权闸而非内容闸)
     from app.models.composer_run_scheme import ComposerRunScheme
-    from app.services import integration_runner as ir
 
     async with db_module.SessionLocal() as db:
         tpl = await db.get(IntegrationTask, tid)
@@ -730,7 +752,7 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
 
 
 async def test_save_kind_precheck_uses_catalog_cache(
-    client, plate_mock,  # noqa: F811
+    client, plate_mock,
 ):
     """P3.1:kind 预检先读目录缓存 —— 目录行 kind=integration 而
     /api/system 回 sut(若走 HTTP 会被拒),声明 integration 保存成功

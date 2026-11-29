@@ -360,19 +360,10 @@ async function runNow(): Promise<void> {
   running.value = true
   try {
     const out = await runIntegrationTask(tid)
-    // 两段式回显:运行状态 · 检查结论(§2.5)
-    const inst = out.instance
-    const runTxt = inst?.runStatus
-      ? RUN_BADGE_TEXT[inst.runStatus] || '执行失败'
-      : (out.result.status === 'passed' ? '运行正常' : '执行失败')
-    let checkTxt = ''
-    if (inst?.checkStatus === 'fail') {
-      checkTxt = ` · 检查不通过${inst.checkMessage ? `:${inst.checkMessage.slice(0, 60)}` : ''}`
-    } else if (inst?.checkStatus === 'pass') {
-      checkTxt = ' · 检查通过'
-    }
-    toast.success(`已执行:${runTxt}${checkTxt}`)
+    // UPC 3B:受理即返回 executionId(202),按钮改为查看执行详情
+    toast.success(`已受理,执行 #${out.executionId} 已创建`)
     await load()
+    void router.push(`/executions/${out.executionId}`)
   } catch (e) {
     toast.error(integrationErr(e))
   } finally {

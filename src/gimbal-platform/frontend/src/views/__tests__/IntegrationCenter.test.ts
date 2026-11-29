@@ -145,8 +145,8 @@ describe('IntegrationCenter — 集成页(P1)', () => {
   it('立即执行回显两段式:运行状态 · 检查结论(§2.5)', async () => {
     vi.mocked(api.listIntegrationTasks).mockResolvedValue([mkTask()])
     vi.mocked(api.runIntegrationTask).mockResolvedValue({
-      result: { status: 'failed', durationMs: 800, error: '' },
-      instance: { ...mkTask().instance!,
+      executionId: 972,
+      subscription: { ...mkTask().instance!,
         runStatus: 'ok', checkStatus: 'fail',
         checkMessage: '期望 SUCCESS 实际 FAILED' },
     } as never)
@@ -155,7 +155,7 @@ describe('IntegrationCenter — 集成页(P1)', () => {
     await flushPromises()
     const { toast } = await import('@/utils/toast')
     expect(toast.success).toHaveBeenCalledWith(
-      expect.stringContaining('运行正常 · 检查不通过:期望 SUCCESS 实际 FAILED'))
+      expect.stringContaining('已受理,执行 #972'))
     w.unmount()
   })
 

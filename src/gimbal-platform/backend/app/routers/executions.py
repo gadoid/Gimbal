@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, status
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import String, and_, cast, func, or_, select
@@ -56,7 +56,6 @@ from ..schemas.scenario_composer import RunRequest, RunResponse, scrub_retired_b
 from ..services import execution_store, run_dispatcher, scenario_store
 from ..services.access_token import Principal
 from ..services.run_dispatcher import Conflict, NotFound
-from ._ownership import ensure_owner
 
 router = APIRouter(prefix="/executions", tags=["executions"])
 
@@ -452,7 +451,7 @@ async def get_execution(
         if row is not None:
             out.current_plate = ((row.payload or {}).get("definition")
                                  or {}).get("meta", {}).get("plate") or None
-    except Exception as e:  # noqa: BLE001 — 台账读失败不阻塞详情
+    except Exception as e:
         logger.warning("executions: current_plate 台账读失败,降级为空:{}", e)
         out.current_plate = None
     return out
@@ -793,8 +792,8 @@ async def get_execution_events(
     """
     from ..services import execution_store
 
-    ts_anchor: "datetime | None" = None
-    around_anchor: "tuple[datetime, int] | None" = None
+    ts_anchor: datetime | None = None
+    around_anchor: tuple[datetime, int] | None = None
     for prefix, holder in (("after", "ts"), ("around", "around")):
         ts_raw = after_ts if prefix == "after" else around_ts
         id_raw = after_id if prefix == "after" else around_id
@@ -946,10 +945,63 @@ async def delete_execution(
     ex: OwnedExecution,
     session: DbSession,
 ) -> None:
+    """UPC 3B:非终态 Execution 一律不可删除(409)—— 带取消 outbox 行
+    的执行另有库级 RESTRICT 兜底;终态执行名下恒无 outbox 行,删除
+    不需要连带处理。"""
+    if ex.status in (STATUS_QUEUED, STATUS_RUNNING):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "execution_not_terminal",
+                "message": "执行未收口(queued/running),不可删除;"
+                          "待收口或先取消",
+            },
+        )
     await execution_store.delete_execution(session, ex)
 
 
 # ── rerun(同配置重跑,执行设计 §3.4/§3.5)───────────────────────
+
+async def _rerun_integration(
+        ex: Execution, user, session) -> JSONResponse:
+    """Integration 执行的重跑分流(UPC 3B):走手动触发同律 —— 按当前
+    持有人的订阅当前确认值与当前配置绑定重新解析(重确认之后重跑旧执行
+    不触发指纹失配;改绑配置之后重跑旧执行用的是新绑定),返回 202 +
+    executionId,不回放原执行冻结快照。"""
+    from ..models.integration_subscription import IntegrationSubscription
+    from ..models.integration_task import IntegrationTask
+    from ..services import execution_queue, integration_dispatch
+    if ex.template_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "rerun_unsupported",
+                    "message": "该执行不挂集成模板,不能按 Integration 重跑"})
+    tpl = await session.get(IntegrationTask, ex.template_id)
+    if tpl is None or tpl.removed_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "not_found", "message": "功能不存在"})
+    sub = (await session.execute(
+        select(IntegrationSubscription).where(
+            IntegrationSubscription.template_id == tpl.id,
+            IntegrationSubscription.holder_id == user.id))).scalar_one_or_none()
+    if sub is None or not sub.consent_fingerprint:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "subscription_required",
+                    "message": "尚未订阅该任务(或尚未完成确认),"
+                               "请先订阅确认后再执行"})
+    try:
+        execution_id = await integration_dispatch.claim_manual(session, sub)
+    except integration_dispatch.IntegrationClaimError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": e.code, "message": e.message}) from None
+    execution_queue.ensure_workers()
+    return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content={
+        "executionId": execution_id})
+
+
 @router.post("/{execution_id}/rerun", response_model=RunResponse,
              status_code=status.HTTP_201_CREATED)
 async def rerun_execution(
@@ -969,13 +1021,21 @@ async def rerun_execution(
     重跑是**新的一次独立发起**:不带原单批次键(原批归并视图不被新单
     混入),也不带 judgeDegraded 等上次运行的审计标记(那些描述上一次,
     不描述这一次)。注入条目 id 随配方一并重放(dispatch 侧悬空 skip 兜
-    底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。"""
+    底 — 上次以后条目被删的重跑会少注入,JSONL/告警可见)。
+
+    UPC 3B rerun 分流:Integration 执行不走 config 重放 —— 等同手动
+    触发(202 + executionId),用**订阅当前确认值与当前配置绑定**重新
+    解析并照常比较指纹(冻结设计 §11.5:每次派发均比较指纹),不沿用
+    原执行冻结的配置与同意;改绑配置之后重跑旧执行用的是新绑定。
+    """
+    _source_type = ex.source_type
+    if _source_type == "integration_subscription":
+        return await _rerun_integration(ex, user, session)
     # 重构方案:不挂真实场景的执行不按 config 重放(否则会只重跑第一个
     # 场景)。判定拆两问(§3.2):守卫问「是否挂在真实场景上」
     # (is_scenario_backed);409 的错误码与 Suite 链接是 suite 来源
     # 专属 —— 其他非场景来源(ad_hoc 等)走通用错误码,不吃 Suite
     # 链接(带 suiteId: null 的链接是错页)。
-    _source_type = ex.source_type
     if not is_scenario_backed(_source_type):
         if _source_type == "suite":
             raise HTTPException(
@@ -1154,14 +1214,37 @@ async def cancel_execution(
     # 单元级取消方案 P4 顺带修:此前取消位只 execute 不 commit,DB 位从未
     # 落库,全靠进程内 _cancel_hint 快速通道兜着(单进程下无感;重启/多实例
     # 即丢,cancel_requested 投影也读不到)。
-    await session.commit()
-    if not live:
-        # N2:无活任务(job 终态或无 job 行)的僵尸单也走唯一终态迁移
-        # (原子守卫;取消不发通知,与另两处 canceled 收口同口径);
-        # P0-3.2:改带重试版(写失败重试一次)
-        await run_dispatcher.transition_with_retry(
-            run_dispatcher.session_factory, ex.id, STATUS_CANCELED)
-        await session.refresh(ex)
+    #
+    # UPC 3B:Integration 执行改经统一取消入口 —— 已 accepted 的同事务
+    # 登记 cancellation outbox(投递协作取消);任务不在队列的已签发未
+    # 登记 unknown_outcome 的同事务回队,由 worker 按键收口;无签发标记
+    # 且无活任务的走带订阅状态的终态事务。对已签发 Execution 一律不写
+    # 终态 —— 终态由 worker 消费实际结束写入。
+    if ex.source_type == "integration_subscription":
+        from ..services import integration_dispatch
+        out = await integration_dispatch.request_execution_cancel(
+            session, ex.id, source="user",
+            snapshot={"via": "execution_cancel_endpoint"})
+        live = bool(out.get("cancel_requested") or out.get("requeued"))
+        if not live and not out.get("accepted") and not ex.launch_id:
+            # 无签发标记、无活任务:按 canceled 收口(带订阅状态),
+            # 不留半程 running 订阅
+            await integration_dispatch.finalize_execution(
+                run_dispatcher.session_factory, ex.id,
+                run_status="canceled",
+                error="取消请求先于派发,零业务 run",
+                cancel_source="user")
+            await session.refresh(ex)
+        await session.commit()
+    else:
+        await session.commit()
+        if not live:
+            # N2:无活任务(job 终态或无 job 行)的僵尸单也走唯一终态迁移
+            # (原子守卫;取消不发通知,与另两处 canceled 收口同口径);
+            # P0-3.2:改带重试版(写失败重试一次)
+            await run_dispatcher.transition_with_retry(
+                run_dispatcher.session_factory, ex.id, STATUS_CANCELED)
+            await session.refresh(ex)
     from ..services import audit as audit_svc
     await audit_svc.record_inbound(session, principal, "inbound.run", detail={
         "fn": "cancel", "execution": ex.id})

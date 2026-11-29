@@ -1,6 +1,6 @@
 """S3 + S2 修复(修复方案 2026-11-01 §6/§7):执行与投递可靠性。
 
-S3:租约回收逐行独立会话 —— 单行异常/回滚不波及同批;
+S3(UPC 3B 改形):墙钟到期只登记协作取消,单行异常不波及同批;
 S2:投递三段式 —— 短事务领取(投递租约)+ 令牌分组并发发送 + 逐行
 回写;慢接收端不队头阻塞,同令牌组内按 id 串行(v4 领取键 token_id)。
 """
@@ -20,64 +20,93 @@ from app.services import webhook_outbox as wo
 
 from .helpers import register_and_login
 from .inbound_fixtures import (
-    allow_delivery_hosts, mk_pending, mk_task_pair as _mk_pair, mk_token,
-    seed_alias as _seed_alias,
+    allow_delivery_hosts,
+    mk_pending,
+    mk_token,
+)
+from .inbound_fixtures import (
+    mk_task_pair as _mk_pair,
 )
 
 
 class TestS3RecoverStuck:
-    async def test_second_row_survives_first_row_failure(
-            self, client, monkeypatch):
-        """同批两行:第一行收口中途抛异常(模拟 rollback)→ 第二行照常
-        回收。旧实现共用会话时第一行的异常/回滚会波及第二行。"""
-        await _seed_alias()
+    """UPC 3B 改形:running_since 租约回收退役 —— 墙钟按执行的
+    accepted_at 扫(含模板已删分支),到期只登记协作取消(取消位 +
+    cancellation outbox 来源 timeout),不写终态;单行异常不波及同批。"""
+
+    async def _seed_accepted(self, *, name, removed_tpl=False):
+        from app.models.execution import Execution, ExecutionJob
+        from app.models.project import Project
+        tpl_id, inst_id, _owner = await _mk_pair(name=name)
         old = datetime.now(UTC) - timedelta(
             seconds=ir.RUN_LEASE_SECONDS + 60)
-        ids = []
-        for name in ("s3-a", "s3-b"):
-            tpl_id, inst_id, _owner = await _mk_pair(name=name)
-            async with db_module.SessionLocal() as s:
-                inst = await s.get(IntegrationSubscription, inst_id)
-                inst.running_since = old
-                await s.commit()
-            ids.append(inst_id)
-        calls = {"n": 0}
-        orig = ir._finish
+        async with db_module.SessionLocal() as s:
+            tpl = await s.get(IntegrationTask, tpl_id)
+            if removed_tpl:
+                tpl.removed_at = datetime.now(UTC)
+            inst = await s.get(IntegrationSubscription, inst_id)
+            proj = await s.get(Project, tpl.project_id)                 if tpl.project_id is not None else None
+            ex = Execution(
+                status="running", source_type="integration_subscription",
+                source_id=str(inst_id), subscription_id=inst_id,
+                template_id=tpl_id, template_revision=tpl.revision or 1,
+                principal_id_snapshot=inst.holder_id or 0,
+                project_id_snapshot=tpl.project_id,
+                project_uid_snapshot=(proj.project_uid
+                                      if proj is not None else None),
+                source_revision=f"tpl:{tpl.revision or 1}:fp:"
+                                f"{inst.consent_fingerprint or ''}",
+                dispatch_state="accepted", launch_id=f"s3-{name}",
+                executor_instance_id=1, executor_instance_epoch=1,
+                executor_run_id=f"run-{name}", accepted_at=old,
+                total_runs=1)
+            s.add(ex)
+            await s.flush()
+            s.add(ExecutionJob(
+                execution_id=ex.id, kind="integration", status="running",
+                payload={"execution_id": ex.id,
+                         "subscription_id": inst_id}))
+            await s.commit()
+            return ex.id, inst_id
 
-        async def _flaky(db, inst, tpl, *a, **kw):
+    async def test_second_row_survives_first_row_failure(
+            self, client, monkeypatch):
+        """同批两行:第一行登记取消中途抛异常 → 第二行照常登记
+        (单行异常不波及同批;两行都不写终态)。"""
+        from app.services import integration_dispatch as _idp
+        ex_a, _ = await self._seed_accepted(name="s3-a")
+        ex_b, _ = await self._seed_accepted(name="s3-b")
+        calls = {"n": 0}
+        orig = _idp.request_execution_cancel
+
+        async def _flaky(db, execution_id, *, source="user",
+                          snapshot=None):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise RuntimeError("db blip")
-            return await orig(db, inst, tpl, *a, **kw)
+            return await orig(db, execution_id, source=source,
+                               snapshot=snapshot)
 
-        monkeypatch.setattr(ir, "_finish", _flaky)
+        monkeypatch.setattr(_idp, "request_execution_cancel", _flaky)
         async with db_module.SessionLocal() as db:
-            n = await ir._recover_stuck(db)
-        assert n == 1                     # 只有第二行成功
+            n = await _idp.sweep_wall_clock(db)
+        assert n == 1                     # 只有第二行登记成功
+        from app.models.execution import Execution as _Ex
         async with db_module.SessionLocal() as s:
-            first = await s.get(IntegrationSubscription, ids[0])
-            second = await s.get(IntegrationSubscription, ids[1])
-            assert first.state == "running"   # 第一行保持原状(独立事务)
-            assert second.state == "idle"     # 第二行照常回收
-            assert second.run_status == "timeout"
+            assert (await s.get(_Ex, ex_a)).status == "running"
+            assert (await s.get(_Ex, ex_b)).status == "running"
 
     async def test_template_removed_row_commits_independently(self, client):
-        old = datetime.now(UTC) - timedelta(
-            seconds=ir.RUN_LEASE_SECONDS + 60)
-        tpl_id, inst_id, _owner = await _mk_pair(name="s3-c")
-        async with db_module.SessionLocal() as s:
-            tpl = await s.get(IntegrationTask, tpl_id)
-            tpl.removed_at = datetime.now(UTC)
-            inst = await s.get(IntegrationSubscription, inst_id)
-            inst.running_since = old
-            await s.commit()
+        """墙钟含模板已删分支:模板移除的执行照常登记协作取消。"""
+        from app.models.execution import Execution as _Ex
+        from app.services import integration_dispatch as _idp
+        ex_id, _inst = await self._seed_accepted(name="s3-c",
+                                                 removed_tpl=True)
         async with db_module.SessionLocal() as db:
-            n = await ir._recover_stuck(db)
+            n = await _idp.sweep_wall_clock(db)
         assert n == 1
         async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            assert inst.state == "idle"
-            assert inst.run_status == "timeout"
+            assert (await s.get(_Ex, ex_id)).status == "running"
 
 
 # ── S2:投递三段式 ────────────────────────────────────────────────
@@ -91,7 +120,7 @@ class _Resp:
 class _SlowClient:
     """按 URL 延迟的替身:slow 主机挂起,快主机即时返回。"""
 
-    events: "list[tuple[str, float]]" = []
+    events: list[tuple[str, float]] = []
 
     def __init__(self, *a, **kw):
         pass

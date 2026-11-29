@@ -24,6 +24,11 @@ from app.models.user import User
 from sqlalchemy import select, text
 
 from tests.helpers import make_draft, mk_normal_project, register_and_login
+from tests.integration_3b import (
+    drive_integration_job,
+    fake_executor_env,
+    seed_executor_instance,
+)
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     PlateMock,
     plate_mock,
@@ -108,7 +113,7 @@ async def _repair_scheme(scenario_id: str) -> None:
 
 
 async def test_fork_pins_source_version_and_local_dispatch(
-        client, plate_mock):  # noqa: F811 — 夹具参数遮蔽同名导入(pyflakes 语义,consent_fixes 同款)
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽同名导入(pyflakes 语义,consent_fixes 同款)
     """验收 7 fork 腿:来源版本稳定 + 本地派发版本独立记录(D8)。
 
     A(v1 时 fork)与 B(v2 时 fork)各自保留来源版本;源建议值演进
@@ -166,9 +171,15 @@ async def test_fork_pins_source_version_and_local_dispatch(
         f"/api/integration/tasks/{tid_a}/subscription-summary",
         headers=u2)).json()
     assert s_a["fingerprint"] == sub_a.consent_fingerprint
+    # 手动派发(UPC 3B 契约):fake 执行器(握手 200 + 一条
+    # run.finished)→ POST 受理 202 → 同步驱动任务体收口
+    epoch = await seed_executor_instance()
+    fake_executor_env(monkeypatch, epoch=epoch)
     r = await client.post(f"/api/integration/tasks/{tid_a}/run",
                           headers=u2)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 202, r.text
+    assert r.json()["executionId"]
+    await drive_integration_job()
     fresh_a = await _inst(tid_a, uid2)
     assert fresh_a.state == "idle", (
         f"源演进不得使本地派发暂停: {fresh_a.paused_reason} / "

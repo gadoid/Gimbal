@@ -22,9 +22,22 @@ from app.models.integration_subscription import (
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from tests.helpers import make_draft, register_and_login
+from tests.integration_3b import drive_integration_job
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
+
+
+async def _run_task(client, h, tid: int, monkeypatch):
+    """手动派发(UPC 3B 契约):202 受理 → 同步驱动任务体
+    (解析/预检闸移入 worker 段,暂停面不变)。"""
+    from app.services import execution_queue as _eq
+    monkeypatch.setattr(_eq, "ensure_workers", lambda: None)
+    _eq.reset_worker_state()
+    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
+    assert r.status_code == 202, r.text
+    await drive_integration_job()
+    return r
 
 PLAIN_STEPS = [{
     "kind": "step", "description": "探活",
@@ -186,8 +199,7 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
     from .test_integration_w0a import _arm_dispatch_counter
     calls = _arm_dispatch_counter(monkeypatch)
     await _point_scheme("rs-foreign")
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 200, r.text
+    await _run_task(client, h, tid, monkeypatch)
     async with db_module.SessionLocal() as db:
         inst_row = (await db.execute(_sel(IntegrationSubscription).where(
             IntegrationSubscription.template_id == tid))).scalars().one()
@@ -208,8 +220,7 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
             IntegrationSubscription.template_id == tid))).scalars().one()
         await ir.refresh_consent_fingerprint(db, tpl_row, scen, inst)
         await db.commit()
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 200, r.text
+    await _run_task(client, h, tid, monkeypatch)
     # compose 被调到 = 没有因幽灵别名停在凭证段;注入变量为空 =
     # 默认方案(无数据集)未注入他场景数据集
     assert len(captured) == 1
@@ -233,12 +244,11 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
                               "confirmation": _conf,
                               "expectedFingerprint": _pv["fingerprint"]})
     assert r.status_code == 200, r.text
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 200, r.text
+    await _run_task(client, h, tid, monkeypatch)
     assert captured[-1] == {"who": "me"}
 
 
-async def test_partial_missing_credential_pauses(client):
+async def test_partial_missing_credential_pauses(client, monkeypatch):
     """S0②:两别名缺其一 → paused/missing_credential,一步不执行;
     last_error 只列缺失别名(S0 前此场景会照跑到步骤级报错)。"""
     h = await register_and_login(client, "s0_partial", "pw123456")
@@ -267,8 +277,7 @@ async def test_partial_missing_credential_pauses(client):
                               "confirmation": _sm["confirmation"],
                               "expectedFingerprint": _sm["fingerprint"]})
     assert r.status_code == 200, r.text
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 200, r.text
+    await _run_task(client, h, tid, monkeypatch)
 
     async with db_module.SessionLocal() as db:
         inst = (await db.execute(select(IntegrationSubscription).where(

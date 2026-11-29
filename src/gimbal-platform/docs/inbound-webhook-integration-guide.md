@@ -269,8 +269,12 @@ clientRef。对账查询:`GET /api/executions?clientRef=…`(可见性
   令牌,判定与 PATCH 同一规则 —— 只认本令牌注册的任务,否则 404;
 - `run` 时身份须与注册一致:平台任务须用平台令牌、个人任务须用属主
   本人令牌(错配 422 `identity_mode_conflict` / 403
-  `token_owner_mismatch`)。平台模式手动触发有 60s 冷却(409
-  `cooldown`),个人模式无;个人模式属主实例缺失时 409
+  `token_owner_mismatch`)。**立即执行是入站令牌契约变更面(UPC
+  M3 3B)**:`POST …/tasks/{id}/run` 不再同步等待运行结果,受理即
+  返回 `202 {executionId, subscription}`,调用方按 `executionId`
+  轮询 `GET /api/executions/{id}`;执行中重复触发 409
+  `subscription_has_open_execution`(detail 带在飞 `executionIds`),
+  收口后可再次触发;个人模式属主实例缺失时 409
   `subscription_required`;
 - **运行前复核**:令牌注册的任务每次实例运行前复核令牌状态与范围
   (六种暂停原因,§6.2);复核只作用于注册方自己的实例,订阅者实例
