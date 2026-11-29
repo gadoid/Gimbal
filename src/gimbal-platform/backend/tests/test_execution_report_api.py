@@ -154,7 +154,7 @@ class TestReport:
         await register_and_login(client)
         eid = await _seed(await _me("alice"))
         uid = await _me("alice")
-        _tid, plain = await mk_token(user_id=uid)
+        _tid, plain = await mk_token(principal_id=uid)
         r = await client.get(
             f"/api/executions/{eid}/report",
             headers={"Authorization": f"Bearer {plain}"})

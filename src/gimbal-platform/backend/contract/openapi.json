@@ -6534,7 +6534,13 @@
             ],
             "title": "Callbackurl"
           },
-          "holderId": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "principalId": {
             "anyOf": [
               {
                 "minimum": 1.0,
@@ -6544,13 +6550,7 @@
                 "type": "null"
               }
             ],
-            "title": "Holderid"
-          },
-          "name": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
+            "title": "Principalid"
           },
           "scope": {
             "$ref": "#/components/schemas/ScopeIn"

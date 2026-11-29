@@ -42,7 +42,7 @@ class TestPlatformizeTransferTokenDenied:
         h_adm = await role_headers(client, "r5_pz_adm", role="admin")
         tid = await _mk_public_tpl(client, h_own, "sc-r5-pz", "r5-tpl")
         # 个人令牌(Admin 名下)+ 项目令牌(Admin 为负责人)
-        _, personal = await mk_token(user_id=await _uid("r5_pz_adm"))
+        _, personal = await mk_token(principal_id=await _uid("r5_pz_adm"))
         pid = await _mk_project("r5-pz", members={"r5_pz_adm": "admin"})
         r = await client.post(f"/api/projects/{pid}/tokens", headers=h_adm,
                               json={"name": "r5-proj"})

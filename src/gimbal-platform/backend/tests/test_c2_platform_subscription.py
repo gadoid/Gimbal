@@ -90,7 +90,7 @@ class TestStaticTokenAuth:
         from tests.inbound_fixtures import mk_token
 
         await register_and_login(client, "c2_ib")
-        _, plain = await mk_token(user_id=await _uid("c2_ib"))
+        _, plain = await mk_token(principal_id=await _uid("c2_ib"))
         r = await client.get(
             "/api/executions", headers={"Authorization": f"Bearer {plain}"})
         assert r.status_code == 200, r.text

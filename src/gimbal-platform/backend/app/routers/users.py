@@ -338,7 +338,7 @@ async def patch_user(
         if prev_active and not data["is_active"]:
             from ..models.access_token import AccessToken
             _deact_toks = (await db.execute(select(AccessToken).where(
-                AccessToken.user_id == target.id,
+                AccessToken.principal_id == target.id,
                 AccessToken.kind == at_svc.PERSONAL_KIND,
                 AccessToken.revoked_at.is_(None),
                 AccessToken.invalidated_at.is_(None),
@@ -361,7 +361,7 @@ async def patch_user(
             # invalidated_reason==deactivated 重取会把上一轮停用
             # 失效、尚未重新生成的历史令牌再通知一遍)
             res = await db.execute(_sa_update(AccessToken).where(
-                AccessToken.user_id == target.id,
+                AccessToken.principal_id == target.id,
                 AccessToken.kind == at_svc.PERSONAL_KIND,
                 AccessToken.revoked_at.is_(None),
                 AccessToken.invalidated_at.is_(None),
@@ -377,7 +377,7 @@ async def patch_user(
             from .project_tokens import notify_holder_lost
             pids = (await db.execute(select(AccessToken.project_id).where(
                 AccessToken.kind == at_svc.PROJECT_KIND,
-                AccessToken.holder_id == target.id,
+                AccessToken.principal_id == target.id,
                 AccessToken.revoked_at.is_(None)).distinct())).scalars().all()
             for _pid in pids:
                 await notify_holder_lost(db, _pid, target.id)
@@ -470,7 +470,7 @@ async def reset_password(
     # 同文件教训:按 invalidated_reason 重取会把上一轮重置失效、尚未
     # 重新生成的历史令牌再暂停一遍)。
     res = await db.execute(_sa_update(AccessToken).where(
-        AccessToken.user_id == target.id,
+        AccessToken.principal_id == target.id,
         AccessToken.kind == at_svc.PERSONAL_KIND,
         AccessToken.revoked_at.is_(None),
         AccessToken.invalidated_at.is_(None),
@@ -927,16 +927,30 @@ async def delete_user(
     from ..models.access_token import AccessToken
     from ..models.integration_subscription import IntegrationSubscription
     from ..models.integration_task import IntegrationTask
+    from ..models.permission import AuditLog
     from ..services.webhook_outbox import fail_pending_of_token
 
-    # 个人令牌:删除前其 pending 投递显式置 failed(token_deleted),再随
-    # 用户整删(CASCADE);executions.token_id 等 SET NULL,追溯靠快照
+    # 令牌处置(0075 问责主体):个人令牌 + 本人持有的项目令牌
+    # (principal_id = 本人)一并处置 —— principal FK NO ACTION,不先
+    # 处置则删用户整笔拒绝;pending 投递显式置 failed(token_deleted),
+    # executions.token_id 等引用 SET NULL,追溯靠快照。处置审计同事务
+    # strict(db.add,flush 失败随整笔删除回滚,不留假事实)
+
     user_tokens = (await db.execute(select(AccessToken).where(
-        AccessToken.user_id == user_id))).scalars().all()
+        AccessToken.principal_id == user_id))).scalars().all()
     for tok in user_tokens:
         await fail_pending_of_token(db, tok.id, "token_deleted")
     await db.execute(
-        sa_delete(AccessToken).where(AccessToken.user_id == user_id))
+        sa_delete(AccessToken).where(AccessToken.principal_id == user_id))
+    if user_tokens:
+        db.add(AuditLog(
+            actor_id=caller.id,
+            actor_name=caller.display_name or caller.username,
+            action="token.dispose", resource_type="user",
+            resource_id=str(user_id),
+            detail={"reason": "user_deleted", "count": len(user_tokens),
+                    "tokens": [{"id": t.id, "name": t.name, "kind": t.kind}
+                               for t in user_tokens]}))
 
     own_tpls = (await db.execute(select(IntegrationTask).where(
         IntegrationTask.removed_at.is_(None),

@@ -300,7 +300,7 @@ class TestRevocationAndTokens:
         """Token 匹配也须过前置门:项目删除态下,恰好是发起令牌也 404。"""
         exec_id, _, _, pid = await _m3c_stage(client)
         from tests.inbound_fixtures import mk_token
-        tid, plain = await mk_token(user_id=exec_id, name="m3c-tok")
+        tid, plain = await mk_token(principal_id=exec_id, name="m3c-tok")
         eid = await _seed_proj_exec(owner_id=exec_id, project_id=pid,
                                     token_id=tid)
         # 门内:令牌照常读本令牌发起的执行
@@ -316,7 +316,7 @@ class TestRevocationAndTokens:
         """个人令牌随属主当前读权:属主撤权 → 令牌连带失读。"""
         exec_id, _, _, pid = await _m3c_stage(client)
         from tests.inbound_fixtures import mk_token
-        tid, plain = await mk_token(user_id=exec_id, name="m3c-tok2")
+        tid, plain = await mk_token(principal_id=exec_id, name="m3c-tok2")
         eid = await _seed_proj_exec(owner_id=exec_id, project_id=pid,
                                     token_id=tid)
         await _remove_member(pid, exec_id)
@@ -345,8 +345,8 @@ class TestAdhocPrincipalGate:
             f"/api/executions/{eid}", headers=h_peer)).status_code == 404
 
         from tests.inbound_fixtures import mk_token
-        _, mine = await mk_token(user_id=exec_id, name="m3c-mine")
-        _, theirs = await mk_token(user_id=peer_id, name="m3c-theirs")
+        _, mine = await mk_token(principal_id=exec_id, name="m3c-mine")
+        _, theirs = await mk_token(principal_id=peer_id, name="m3c-theirs")
         assert (await client.get(
             f"/api/executions/{eid}", headers=_gtk(mine))).status_code == 200
         assert (await client.get(

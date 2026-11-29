@@ -14,12 +14,18 @@ authz C1:平台令牌随平台模式退役,只承载个人令牌)。调用方不
   (改密/停用/admin 强制)已失效 →(重新生成)有效;吊销 = 终态只读。
   派生拒绝(属主角色 < member / 属主未启用)不落库,认证时按当前值判。
 
-**项目令牌**(``kind='project'``):以「项目用户」权限访问
-单个项目的外部调用身份;``user_id`` 恒 NULL(个人面 ``user_id == uid`` 的
-查询天然排除项目令牌,签发人被删也不会 CASCADE 掉项目令牌),
-``project_id`` 指向项目(无 FK,项目删除路由显式吊销);``holder_id`` =
-负责人(指定的一位项目管理员;问责 / 通知 / 执行记录属主;失格 = 认证时
-派生拒绝);``holder_pending_id`` = 换绑待新负责人确认。执行恒用项目凭证。
+**问责主体 principal_id**(UPC 0075,M2b Q2 收敛):两类令牌统一的
+问责 / 通知 / 执行记录属主 —— 个人令牌 = 属主本人,项目令牌 = 负责人
+(指定的一位项目管理员;失格 = 认证时派生拒绝)。NOT NULL + FK
+``ON DELETE NO ACTION``:删用户前必须先处置其名下令牌(个人 + 本人
+持有的项目令牌),直接 SQL 整笔拒绝,不存在 CASCADE 静默消失。
+``project_id`` FK ``ON DELETE RESTRICT``:删项目前必须先处置项目令牌。
+``holder_pending_id`` 只记录换绑待确认工作流(确认前令牌按原负责人
+状态继续可用),不是第二问责列。
+
+**项目令牌**(``kind='project'``):以「项目用户」权限访问单个项目的
+外部调用身份;``principal_id`` = 负责人,``project_id`` 指向项目;
+执行恒用项目凭证。
 """
 from __future__ import annotations
 
@@ -34,33 +40,38 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..core.db import Base
 from ._types import UtcDateTime
 
+#: ck_token_kind_shape 文本单源(迁移 0075 与 create_all 同形):
+#: 个人令牌 = 主体非空 ∧ 无项目;项目令牌 = 两者都非空
+_TOKEN_KIND_SHAPE_CK = (
+    "(kind = 'personal' AND principal_id IS NOT NULL"
+    " AND project_id IS NULL)"
+    " OR (kind = 'project' AND principal_id IS NOT NULL"
+    " AND project_id IS NOT NULL)")
+
 
 class AccessToken(Base):
     __tablename__ = "access_tokens"
     __table_args__ = (
-        # 认证按 hash 命中(唯一约束);列表按属主 + 吊销态过滤
-        Index("ix_access_tokens_user", "user_id", "revoked_at"),
-        # 个人令牌 = 属主非空 ∧ 无项目;项目令牌 = 属主空 ∧ 有项目
-        CheckConstraint(
-            "(kind = 'personal' AND user_id IS NOT NULL"
-            " AND project_id IS NULL)"
-            " OR (kind = 'project' AND user_id IS NULL"
-            " AND project_id IS NOT NULL)",
-            name="ck_token_kind_shape"),
+        # 认证按 hash 命中(唯一约束);列表按主体 + 吊销态过滤
+        Index("ix_access_tokens_principal", "principal_id", "revoked_at"),
+        # 个人令牌 = 主体非空 ∧ 无项目;项目令牌 = 两者都非空(0075
+        # 重定义:旧形状要求项目令牌属主列空,与问责主体互斥)
+        CheckConstraint(_TOKEN_KIND_SHAPE_CK, name="ck_token_kind_shape"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True,
                                     autoincrement=True)
-    # 令牌属主(随用户整删 CASCADE;C1 后恒本人)—— 项目令牌恒 NULL
-    user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
-    # M2b Q2 项目令牌:所属项目(无 FK,同 executions.project_id 快照口径)
+    # 问责主体(UPC 0075,原 user_id 改名):个人令牌 = 属主,项目令牌 =
+    # 负责人。NO ACTION:删用户先处置名下令牌,整笔拒绝不留 CASCADE 静默
+    principal_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="NO ACTION",
+                   name="fk_access_tokens_principal"), nullable=False)
+    # M2b Q2 项目令牌:所属项目(0075 起 FK RESTRICT —— 删项目先处置令牌)
     project_id: Mapped[int | None] = mapped_column(
-        Integer, index=True, nullable=True)
-    # 负责人(项目管理员;NULL = 待指派 → 认证派生拒绝)
-    holder_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    # 换绑待确认的新负责人(确认前令牌按原负责人状态继续可用)
+        Integer, ForeignKey("projects.id", ondelete="RESTRICT",
+                            name="fk_access_tokens_project"),
+        index=True, nullable=True)
+    # 换绑待确认的新负责人(只记录工作流;确认前令牌按原负责人状态可用)
     holder_pending_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     kind: Mapped[str] = mapped_column(String(16), default="personal")

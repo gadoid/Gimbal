@@ -149,21 +149,20 @@ def zone_locked_out(principal: "Principal", project_id: "int | None") -> bool:
 
 
 async def holder_problem(db: AsyncSession, tok: AccessToken) -> "str | None":
-    """项目令牌负责人派生判定(不落库):项目须为普通项目,负责人须存在、
-    启用、仍是该项目的项目管理员。返回失格文案;合格返回 None。"""
+    """项目令牌负责人派生判定(不落库):项目须为普通项目,问责主体
+    (principal_id = 负责人,0075)须存在、启用、仍是该项目的项目管理员。
+    返回失格文案;合格返回 None。"""
     from ..models.project import Project, ProjectMember
 
     proj = await db.get(Project, tok.project_id) if tok.project_id else None
     if proj is None or proj.kind != "normal":
         return "令牌所属项目不存在"
-    if tok.holder_id is None:
-        return "令牌待指派负责人"
-    holder = await db.get(User, tok.holder_id)
+    holder = await db.get(User, tok.principal_id)
     if holder is None or not holder.is_active:
         return "令牌负责人已停用或被删除,待换绑负责人"
     role = (await db.execute(select(ProjectMember.role).where(
         ProjectMember.project_id == tok.project_id,
-        ProjectMember.user_id == tok.holder_id))).scalar_one_or_none()
+        ProjectMember.user_id == tok.principal_id))).scalar_one_or_none()
     if role != ProjectMember.ROLE_ADMIN:
         return "令牌负责人已不是项目管理员,待换绑负责人"
     return None
@@ -209,7 +208,7 @@ async def authenticate(db: AsyncSession, plaintext: str) -> Principal:
     """``gtk_…`` → :class:`Principal`;失败抛 :class:`TokenAuthError`。
 
     校验链:hash 命中 → 未吊销(吊销与不存在同为 401 ``token_invalid``,
-    防探测)→ 未失效 → 未到期 → 按属主**当前**启用状态派生判定
+    防探测)→ 未失效 → 未到期 → 按问责主体**当前**启用状态派生判定
     (未启用 → 401)。成功即回写 ``last_used_at``(60s 节流;单次轻提交)。
     平台令牌的 ``__platform__`` 用户映射分支随平台模式退役。
     """
@@ -230,12 +229,13 @@ async def authenticate(db: AsyncSession, plaintext: str) -> Principal:
                              token=tok)
 
     if tok.kind == PROJECT_KIND:
-        # M2b Q2:项目令牌 —— 负责人派生判定(不落库;换绑后自动恢复)
+        # M2b Q2:项目令牌 —— 负责人(= principal_id,0075)派生判定
+        # (不落库;换绑后自动恢复)
         problem = await holder_problem(db, tok)
         if problem is not None:
             raise TokenAuthError(401, ERR_TOKEN_HOLDER_INVALID, problem,
                                  token=tok)
-        holder = await db.get(User, tok.holder_id)
+        holder = await db.get(User, tok.principal_id)
         _touch_last_used(tok, now)
         await _commit_touch(db)
         return Principal(user=holder, identity_mode=PROJECT_KIND, token=tok)
@@ -243,7 +243,7 @@ async def authenticate(db: AsyncSession, plaintext: str) -> Principal:
         # kind 只剩 personal / project(0038 删尽平台令牌)
         raise TokenAuthError(401, ERR_TOKEN_INVALID,
                              "令牌类型已退役", token=tok)
-    user = await db.get(User, tok.user_id)
+    user = await db.get(User, tok.principal_id)
     if user is None:
         raise TokenAuthError(401, ERR_TOKEN_INVALIDATED,
                              "令牌属主已被删除", token=tok)
@@ -516,9 +516,11 @@ def can_manage(user: User, token: AccessToken) -> bool:
 
     if is_project_token(token):
         # 项目令牌的完整管理面在 /projects/{pid}/tokens(项目管理员 ∨
-        # Admin+);同步判定只认负责人 ∨ Admin+
-        return user.id == token.holder_id or has_capability(user, "ops.write")
-    return user.id == token.user_id or has_capability(user, "users.manage")
+        # Admin+);同步判定只认负责人(= principal_id,0075)∨ Admin+
+        return user.id == token.principal_id or has_capability(
+            user, "ops.write")
+    return user.id == token.principal_id or has_capability(
+        user, "users.manage")
 
 
 def can_view(user: User, token: AccessToken) -> bool:
@@ -527,8 +529,9 @@ def can_view(user: User, token: AccessToken) -> bool:
     项目令牌:负责人 ∨ Admin+(同 :func:`can_manage`)。"""
     if is_project_token(token):
         from ..routers._ownership import has_capability
-        return user.id == token.holder_id or has_capability(user, "ops.write")
-    return token.user_id == user.id
+        return user.id == token.principal_id or has_capability(
+            user, "ops.write")
+    return token.principal_id == user.id
 
 
 # ── 回调主机白名单(§6)─────────────────────────────────────────
@@ -699,8 +702,8 @@ async def pause_token_instances(
     body = message + (f";任务:{label}" if names else "")
     from ..services.notifications import create_notification
     try:
-        recipient = tok.user_id if tok.user_id is not None else tok.holder_id
-        link = ("/profile#tokens" if tok.user_id is not None
+        recipient = tok.principal_id
+        link = ("/profile#tokens" if tok.kind == PERSONAL_KIND
                 else f"/projects/{tok.project_id}?tab=tokens")
         if recipient is not None:
             await create_notification(

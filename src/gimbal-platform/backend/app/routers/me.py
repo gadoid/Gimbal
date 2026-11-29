@@ -61,7 +61,7 @@ async def _stat_follows(db, user) -> int:
 async def _stat_tokens(db, user) -> int:
     return int((await db.execute(select(func.count()).select_from(
         AccessToken).where(
-            AccessToken.user_id == user.id,
+            AccessToken.principal_id == user.id,
             AccessToken.kind == at_svc.PERSONAL_KIND,
             AccessToken.revoked_at.is_(None)))).scalar_one())
 
@@ -133,7 +133,7 @@ async def me_summary(
 
     # ── 访问令牌失效(error)──────────────────────────────────────
     invalidated = (await db.execute(select(AccessToken).where(
-        AccessToken.user_id == user.id,
+        AccessToken.principal_id == user.id,
         AccessToken.kind == at_svc.PERSONAL_KIND,
         AccessToken.invalidated_at.is_not(None),
         AccessToken.revoked_at.is_(None)))).scalars().all()
@@ -202,7 +202,7 @@ async def me_summary(
 
     # ── 访问令牌即将到期(warn;7 天内)──────────────────────────
     expiring = (await db.execute(select(AccessToken).where(
-        AccessToken.user_id == user.id,
+        AccessToken.principal_id == user.id,
         AccessToken.kind == at_svc.PERSONAL_KIND,
         AccessToken.revoked_at.is_(None),
         AccessToken.invalidated_at.is_(None),

@@ -174,7 +174,7 @@ async def test_row_bindings_out_of_token_scope(
     ds_id = r.json()["datasetId"]
     # 令牌范围只含 acct-a:行绑定 acct-b 出圈 → 409(修复前 AttributeError)
     from .inbound_fixtures import mk_token
-    tok_id, _plain = await mk_token(user_id=uid, scope_auths=(id_a,))
+    tok_id, _plain = await mk_token(principal_id=uid, scope_auths=(id_a,))
 
     from app.models.access_token import AccessToken
     from app.services import run_dispatcher as rd

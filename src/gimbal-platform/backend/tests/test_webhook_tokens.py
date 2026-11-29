@@ -60,7 +60,7 @@ class TestMustSign:
         # 与投递面白名单(D16 复核)
         allow_delivery_hosts(monkeypatch)
         await _register_role(client, "wd_m", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("wd_m"),
+        tid, _ = await mk_token(principal_id=await _user_id("wd_m"),
                                 callback_url=CB_URL,
                                 callback_secret="sec-1")
         tok = await _token_row(tid)
@@ -99,7 +99,7 @@ class TestMustSign:
         """必带签名(§6):密钥为空 → failed(signing_key_missing),
         绝不无签名发送。"""
         await _register_role(client, "wd2_m", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("wd2_m"),
+        tid, _ = await mk_token(principal_id=await _user_id("wd2_m"),
                                 callback_url=CB_URL,
                                 callback_secret=None)
         tok = await _token_row(tid)
@@ -117,7 +117,7 @@ class TestMustSign:
         from sqlalchemy import delete as _del
         from app.models.access_token import AccessToken
         await _register_role(client, "wd_pt_gone", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("wd_pt_gone"), name="gone",
+        tid, _ = await mk_token(principal_id=await _user_id("wd_pt_gone"), name="gone",
                                 callback_url=CB_URL, callback_secret="s")
         did = await _mk_delivery(token_row=await _token_row(tid))
         async with db_module.SessionLocal() as s:
@@ -136,7 +136,7 @@ class TestMustSign:
 
     async def test_undecryptable_secret_fails(self, client):
         await _register_role(client, "wd3_m", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("wd3_m"),
+        tid, _ = await mk_token(principal_id=await _user_id("wd3_m"),
                                 callback_url=CB_URL)
         from app.models.access_token import AccessToken as _AT
         async with db_module.SessionLocal() as s:
@@ -156,7 +156,7 @@ class TestHostChecks:
     async def test_loopback_host_rejected(self, client, monkeypatch):
         from app.core.config import settings
         await _register_role(client, "wd_pt_lp", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("wd_pt_lp"), name="lp",
+        tid, _ = await mk_token(principal_id=await _user_id("wd_pt_lp"), name="lp",
                                 callback_url="https://cb.example.local/hook",
                                 callback_secret="s")
         tok = await _token_row(tid)
@@ -177,7 +177,7 @@ class TestHostChecks:
         终态失败(callback_host_not_allowed),不无限重试。"""
         from app.core.config import settings
         await _register_role(client, "wd_pt_wl", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("wd_pt_wl"), name="wl",
+        tid, _ = await mk_token(principal_id=await _user_id("wd_pt_wl"), name="wl",
                                 callback_url=CB_URL, callback_secret="s")
         tok = await _token_row(tid)
         did = await _mk_delivery(token_row=tok)
@@ -198,7 +198,7 @@ class TestOutboxWrites:
         from app.models.execution import Execution
         await _register_role(client, "ow_m", "admin")
         uid = await _user_id("ow_m")
-        tid, _ = await mk_token(user_id=uid, name="nightly",
+        tid, _ = await mk_token(principal_id=uid, name="nightly",
                                 callback_url=CB_URL, callback_secret="s")
         async with db_module.SessionLocal() as s:
             ex = mk_execution(scenario_id="sc-ow", scenario_name="OW",
@@ -239,10 +239,10 @@ class TestOutboxWrites:
 class TestListAndRedeliver:
     async def test_token_sees_only_own_deliveries(self, client):
         await _register_role(client, "dl_m", "admin")
-        t1, p1 = await mk_token(user_id=await _user_id("dl_m"),
+        t1, p1 = await mk_token(principal_id=await _user_id("dl_m"),
                                 callback_url=CB_URL, callback_secret="s")
         await _register_role(client, "wd_pt_other", "admin")
-        t2, p2 = await mk_token(user_id=await _user_id("wd_pt_other"), name="other",
+        t2, p2 = await mk_token(principal_id=await _user_id("wd_pt_other"), name="other",
                                 callback_url=CB_URL, callback_secret="s")
         tok1, tok2 = await _token_row(t1), await _token_row(t2)
         d1 = await _mk_delivery(token_row=tok1)
@@ -260,7 +260,7 @@ class TestListAndRedeliver:
     async def test_owner_redeliver_creates_new_row(self, client):
         h = await _register_role(client, "rd_m", "admin")
         uid = await _user_id("rd_m")
-        t1, _ = await mk_token(user_id=uid, callback_url=CB_URL,
+        t1, _ = await mk_token(principal_id=uid, callback_url=CB_URL,
                                callback_secret="s")
         tok = await _token_row(t1)
         async with db_module.SessionLocal() as s:
@@ -289,7 +289,7 @@ class TestListAndRedeliver:
         与补发旁路删除,一律 404(平台令牌面 C1 退役前维持 admin+)。"""
         await _register_role(client, "wa_m", "admin")
         uid = await _user_id("wa_m")
-        t1, _ = await mk_token(user_id=uid, callback_url=CB_URL,
+        t1, _ = await mk_token(principal_id=uid, callback_url=CB_URL,
                                callback_secret="s")
         tok = await _token_row(t1)
         d1 = await _mk_delivery(token_row=tok, status="failed")

@@ -73,7 +73,7 @@ def _require_manage(user: User, tok: AccessToken) -> None:
     (管理面)。旧口径「admin+ 可代管他人个人令牌 / 属主 user 角色仅
     吊销豁免」随签发开放一并收编 —— 代管是用户管理职责,归
     users.manage。authz C1:平台令牌分支随平台模式退役。"""
-    if tok.user_id == user.id or has_capability(user, "users.manage"):
+    if tok.principal_id == user.id or has_capability(user, "users.manage"):
         return
     raise _bad("token_not_found", f"令牌不存在: {tok.id}", 404)
 
@@ -134,7 +134,7 @@ async def _task_missing(
     used = await at.used_sets_for_definition(
         db, definition_from_payload(scen.payload), bindings,
         project_id=scen.project_id)
-    return await at.check_scope(db, tok, tok.user_id, used,
+    return await at.check_scope(db, tok, tok.principal_id, used,
                                 scope=(scope_aliases, scope_auths))
 
 
@@ -147,7 +147,7 @@ async def _task_bindings(db: AsyncSession, tpl, scen) -> dict:
 
 def _token_out(
     tok: AccessToken, *, scope: dict, tasks: dict,
-    owner_label: "str | None" = None, include_owner: bool = False,
+    principal_label: "str | None" = None, include_owner: bool = False,
 ) -> dict:
     out: dict[str, Any] = {
         "id": tok.id,
@@ -172,8 +172,8 @@ def _token_out(
         "taskCounts": tasks,
     }
     if include_owner:
-        out["ownerId"] = tok.user_id
-        out["ownerName"] = owner_label
+        out["principalId"] = tok.principal_id
+        out["principalName"] = principal_label
     return out
 
 
@@ -211,7 +211,7 @@ async def list_tokens(
         if kind == at.PERSONAL_KIND:
             q = q.where(AccessToken.kind == kind)
         if owner is not None:
-            q = q.where(AccessToken.user_id == owner)
+            q = q.where(AccessToken.principal_id == owner)
         if owner_name:
             # 转义 LIKE 通配符:输入里的 % / _ 按字面匹配(修复轮评审 P3-3)
             pat = "%" + (owner_name.replace("\\", "\\\\")
@@ -219,7 +219,7 @@ async def list_tokens(
             matched = (await db.execute(select(User.id).where(or_(
                 User.username.ilike(pat, escape="\\"),
                 User.display_name.ilike(pat, escape="\\"))))).scalars().all()
-            q = q.where(AccessToken.user_id.in_(matched or [-1]))
+            q = q.where(AccessToken.principal_id.in_(matched or [-1]))
         if status_filter in ("active", "expired", "invalidated", "revoked"):
             # 状态是派生值:先取全部再过滤(量级 = 全平台令牌数,可接受)
             rows = (await db.execute(q.order_by(AccessToken.id.desc()))).scalars().all()
@@ -229,7 +229,8 @@ async def list_tokens(
     else:
         if kind == at.PERSONAL_KIND:
             q = select(AccessToken).where(
-                AccessToken.kind == kind, AccessToken.user_id == user.id)
+                AccessToken.kind == kind,
+                AccessToken.principal_id == user.id)
         else:
             raise _bad("kind_invalid", "kind ∈ personal")
         rows = (await db.execute(q.order_by(AccessToken.id.desc()))).scalars().all()
@@ -239,12 +240,12 @@ async def list_tokens(
     include_owner = all_view
     labels: dict[int, str] = {}
     if include_owner:
-        labels = await _owner_labels(db, {r.user_id for r in rows})
+        labels = await _owner_labels(db, {r.principal_id for r in rows})
     items = [
         _token_out(r,
                    scope=scopes.get(r.id, {"aliases": 0, "auths": 0}),
                    tasks=tasks.get(r.id, {"total": 0, "unsatisfied": 0}),
-                   owner_label=labels.get(r.user_id),
+                   principal_label=labels.get(r.principal_id),
                    include_owner=include_owner)
         for r in rows
     ]
@@ -254,7 +255,7 @@ async def list_tokens(
     if all_view and owner is not None:
         active_n = (await db.execute(
             select(func.count()).select_from(AccessToken).where(
-                AccessToken.user_id == owner,
+                AccessToken.principal_id == owner,
                 AccessToken.kind == at.PERSONAL_KIND,
                 AccessToken.revoked_at.is_(None)))
         ).scalar_one()
@@ -337,7 +338,7 @@ async def create_token(
         select(User.id).where(User.id == owner_id).with_for_update())
     used = (await db.execute(select(func.count()).select_from(AccessToken)
         .where(AccessToken.kind == body.kind,
-               AccessToken.user_id == owner_id,
+               AccessToken.principal_id == owner_id,
                AccessToken.revoked_at.is_(None)))).scalar_one()
     if used >= at.TOKEN_LIMIT:
         raise _bad(at.ERR_TOKEN_LIMIT_REACHED,
@@ -346,7 +347,8 @@ async def create_token(
 
     plaintext = at.generate_plaintext()
     tok = AccessToken(
-        user_id=owner_id, kind=body.kind, name=body.name.strip()[:64],
+        principal_id=owner_id, kind=body.kind,
+        name=body.name.strip()[:64],
         token_hash=at.sha256_hex(plaintext),
         token_hint=at.token_hint_of(plaintext),
         expires_at=at.expire_at(body.ttlDays),
@@ -428,7 +430,7 @@ async def token_detail(db: AsyncSession, tok: AccessToken) -> dict:
     if scope_auths:
         rows = (await db.execute(select(
             AuthAccount.id, AuthAccount.system, AuthAccount.username).where(
-            _pool_clause(tok.user_id, tok.project_id),
+            _pool_clause(tok.principal_id, tok.project_id),
             AuthAccount.id.in_(scope_auths)))).all()
         auth_rows = {rid: f"{system}/{uname}"
                      for rid, system, uname in rows}
@@ -490,10 +492,10 @@ async def token_detail(db: AsyncSession, tok: AccessToken) -> dict:
         tok.id, {"aliases": 0, "auths": 0})
     tasks = {"total": len(tasks_out),
              "unsatisfied": sum(1 for t in tasks_out if not t["satisfied"])}
-    owner_labels = await _owner_labels(db, {tok.user_id})
+    owner_labels = await _owner_labels(db, {tok.principal_id})
     return {
         **_token_out(tok, scope=scopes, tasks=tasks,
-                     owner_label=owner_labels.get(tok.user_id),
+                     principal_label=owner_labels.get(tok.principal_id),
                      include_owner=True),
         "scope": {"aliases": sorted(scope_aliases),
                   "auths": [{"id": rid, "alias": auth_rows[rid]}
@@ -589,7 +591,7 @@ async def put_scope_core(db: AsyncSession, user, tok: AccessToken,
         at.ensure_active_for_write(tok)
     except at.TokenAuthError as e:
         raise _bad(e.code, e.message, e.status_code)
-    await _validate_scope_candidates(db, tok.user_id, body,
+    await _validate_scope_candidates(db, tok.principal_id, body,
                                      project_id=tok.project_id)
     # 试算:以新范围对全部注册任务预检
     scope_aliases, scope_auths = await at.load_scope(db, tok.id)

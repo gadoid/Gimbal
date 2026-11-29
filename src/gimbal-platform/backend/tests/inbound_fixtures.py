@@ -117,7 +117,8 @@ async def mk_user(username: str, *, role: str = "admin") -> int:
 
 
 async def mk_token(
-    *, kind: str = "personal", name: str = "t", user_id: int | None = None,
+    *, kind: str = "personal", name: str = "t",
+    principal_id: int | None = None,
     days: int = 30, revoked=False, invalidated=False,
     invalidate_reason: str = "password", scope_aliases=(), scope_auths=(),
     callback_url: str | None = None, callback_secret: str | None = None,
@@ -125,11 +126,11 @@ async def mk_token(
     """直插一张令牌 + 范围行,返回 (id, 明文)。"""
     plaintext = at_svc.generate_plaintext()
     now = datetime.now(UTC)
-    if user_id is None:
-        raise ValueError("token needs user_id (authz C1:platform 夹具退役)")
+    if principal_id is None:
+        raise ValueError("token needs principal_id (0075 问责主体)")
     async with db_module.SessionLocal() as s:
         tok = AccessToken(
-            user_id=user_id, kind=kind, name=name,
+            principal_id=principal_id, kind=kind, name=name,
             token_hash=at_svc.sha256_hex(plaintext),
             token_hint=at_svc.token_hint_of(plaintext),
             expires_at=now + timedelta(days=days),

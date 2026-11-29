@@ -35,14 +35,14 @@
           <b class="tok-name">{{ t.name }}</b>
           <span class="mono muted hint-tok">gtk_{{ t.tokenHint }}</span>
           <span class="svc-flag" :class="STATUS_TONE[t.status] ?? 'ink'">{{ STATUS_LABEL[t.status] ?? t.status }}</span>
-          <span v-if="!t.holderValid && t.status === 'active'" class="svc-flag amber"
-                data-testid="prj-tok-holder-invalid">{{ t.holderProblem || '负责人失格' }}</span>
+          <span v-if="!t.principalValid && t.status === 'active'" class="svc-flag amber"
+                data-testid="prj-tok-holder-invalid">{{ t.principalProblem || '负责人失格' }}</span>
           <span v-if="expiringSoon(t)" class="svc-flag amber" title="14 天内到期,请及时续期">临期</span>
         </div>
 
         <!-- 接任待办:本人是待确认负责人 → 升为主行 banner -->
         <div v-if="t.holderPendingId === myId && t.status !== 'revoked'" class="takeover">
-          <span>待你确认接任「{{ t.name }}」负责人 —— 确认前仍由 {{ t.holderName || '原负责人' }} 负责。</span>
+          <span>待你确认接任「{{ t.name }}」负责人 —— 确认前仍由 {{ t.principalName || '原负责人' }} 负责。</span>
           <span class="flex-1" />
           <Button size="xs" data-testid="prj-tok-accept" @click="accept(t)">确认接任</Button>
           <Button size="xs" variant="outline" data-testid="prj-tok-decline" @click="decline(t)">拒绝</Button>
@@ -50,7 +50,7 @@
 
         <!-- 次行:归属与用量明细 -->
         <div class="row-sub">
-          <span>负责人 {{ t.holderName || '—' }}</span>
+          <span>负责人 {{ t.principalName || '—' }}</span>
           <span v-if="t.holderPendingId" class="warn-text">待 {{ t.holderPendingName }} 确认接任</span>
           <span class="dot">·</span>
           <span>范围 {{ t.scopeCounts.aliases }} 别名 / {{ t.scopeCounts.auths }} 项目凭证</span>
@@ -98,7 +98,7 @@
               </label>
               <label class="field">
                 <span class="field-label">负责人</span>
-                <select v-model.number="form.holderId" class="field-input" data-testid="prj-tok-holder">
+                <select v-model.number="form.principalId" class="field-input" data-testid="prj-tok-holder">
                   <option v-for="a in admins" :key="a.userId" :value="a.userId">
                     {{ a.displayName || a.username }}
                   </option>
@@ -210,7 +210,7 @@ const cand = ref<ProjectScopeCandidates>({ aliases: [], auths: [] })
 
 const formMode = ref<'create' | 'scope' | null>(null)
 const editing = ref<ProjectTokenItem | null>(null)
-const form = ref({ name: '', ttlDays: 90, holderId: 0, callbackUrl: '' })
+const form = ref({ name: '', ttlDays: 90, principalId: 0, callbackUrl: '' })
 // vue-tsc 3(language-core #6322):静态属性值含 // 破坏 codegen → 常量绑定
 const PH_URL = 'https://…'
 const selAliases = ref(new Set<string>())
@@ -268,7 +268,7 @@ async function openCreate(): Promise<void> {
   }
   form.value = {
     name: '', ttlDays: 90, callbackUrl: '',
-    holderId: admins.value.some((a) => a.userId === myId.value)
+    principalId: admins.value.some((a) => a.userId === myId.value)
       ? (myId.value as number) : (admins.value[0]?.userId ?? 0),
   }
   selAliases.value = new Set()
@@ -301,7 +301,7 @@ async function saveForm(): Promise<void> {
       const out = await createProjectToken(props.project.id, {
         name: form.value.name.trim(), ttlDays: form.value.ttlDays,
         callbackUrl: form.value.callbackUrl.trim() || null,
-        holderId: form.value.holderId || null, scope,
+        principalId: form.value.principalId || null, scope,
       })
       secret.value = { title: '项目令牌已签发', token: out.token, callbackSecret: out.callbackSecret }
     } else if (editing.value) {
@@ -366,7 +366,7 @@ async function openHolder(t: ProjectTokenItem): Promise<void> {
     showError('加载成员', e)
     return
   }
-  holderTarget.value = t.holderId ?? admins.value[0]?.userId ?? 0
+  holderTarget.value = t.principalId ?? admins.value[0]?.userId ?? 0
   holderOf.value = t
 }
 

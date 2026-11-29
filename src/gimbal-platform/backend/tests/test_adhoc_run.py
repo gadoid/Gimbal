@@ -111,7 +111,7 @@ async def _personal(client, username: str, *,
                 AuthAccount.owner_id == uid,
                 AuthAccount.username.in_(cred_usernames)))).scalars().all()
             auth_ids = list(rows)
-    _, plain = await mk_token(user_id=uid,
+    _, plain = await mk_token(principal_id=uid,
                               scope_aliases=scope_aliases,
                               scope_auths=auth_ids,
                               callback_url="https://cb.example.com/agent/cb",

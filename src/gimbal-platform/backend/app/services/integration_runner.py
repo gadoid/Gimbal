@@ -1560,7 +1560,7 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                             pause_reason=at_svc.PAUSE_TOKEN_HOLDER_INVALID,
                             lease=lease)
                 else:
-                    _tok_owner = await db.get(User, _token.user_id)
+                    _tok_owner = await db.get(User, _token.principal_id)
                     if _tok_owner is None or not _tok_owner.is_active:
                         return await _finish(
                             db, sub, tpl, "auth",
@@ -1590,7 +1590,7 @@ async def run_instance(subscription_id: int, *, lease=None) -> dict:
                     # 凭证项(项目令牌的范围就是项目池,M2b Q2 照常核对)
                     _used.auths = []
                 _missing = await at_svc.check_scope(
-                    db, _token, _token.user_id, _used)
+                    db, _token, _token.principal_id, _used)
                 if _missing:
                     return await _finish(
                         db, sub, tpl, "auth",

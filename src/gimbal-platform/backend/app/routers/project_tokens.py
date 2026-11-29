@@ -10,7 +10,7 @@ Endpoints(前缀 ``/projects/{project_id}/tokens``;门 = 项目管理员,
 
 - GET  ``""``                    列表(含负责人 / 待确认 / 负责人是否合格)
 - GET  ``/scope-candidates``     范围候选 = 全部服务别名 + 本项目凭证
-- POST ``""``                    签发(holderId 缺省 = 发起人,须是项目
+- POST ``""``                    签发(principalId 缺省 = 发起人,须是项目
                                  管理员);明文只返回一次;每项目 5 枚
 - GET  ``/{tid}``                详情(范围 / 注册任务预检 / 最近调用)
 - POST ``/{tid}/renew`` · ``/regenerate`` · PUT ``/{tid}/scope`` ·
@@ -29,6 +29,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, status
 from loguru import logger
 from pydantic import BaseModel, Field
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,12 +112,14 @@ async def _holder_fields(db: AsyncSession, tok: AccessToken,
     problem = await at.holder_problem(db, tok)
     return {
         "projectId": tok.project_id,
-        "holderId": tok.holder_id,
-        "holderName": labels.get(tok.holder_id),
+        # 0075 问责主体:负责人 = principal_id 本尊(holder_id 列已删)
+        "principalId": tok.principal_id,
+        "principalName": labels.get(tok.principal_id),
+        # holderPendingId 只记录换绑待确认工作流(列保留)
         "holderPendingId": tok.holder_pending_id,
         "holderPendingName": labels.get(tok.holder_pending_id),
-        "holderValid": problem is None,
-        "holderProblem": problem,
+        "principalValid": problem is None,
+        "principalProblem": problem,
     }
 
 
@@ -144,7 +147,7 @@ async def list_project_tokens(
     ids = [r.id for r in rows]
     scopes = await pt._scope_counts(db, ids)
     tasks = await pt._task_counts(db, ids)
-    labels = await _labels(db, {r.holder_id for r in rows}
+    labels = await _labels(db, {r.principal_id for r in rows}
                            | {r.holder_pending_id for r in rows})
     items = []
     for r in rows:
@@ -184,8 +187,8 @@ class ProjectTokenCreateIn(BaseModel):
                          le=at.TOKEN_MAX_TTL_DAYS)
     callbackUrl: str | None = Field(default=None, max_length=512)
     scope: pt.ScopeIn = Field(default_factory=pt.ScopeIn)
-    # 负责人(缺省 = 发起人;须是本项目的项目管理员)
-    holderId: int | None = Field(default=None, ge=1)
+    # 问责主体 = 负责人(缺省 = 发起人;须是本项目的项目管理员)
+    principalId: int | None = Field(default=None, ge=1)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -194,8 +197,8 @@ async def create_project_token(
     project_id: int,
 ) -> dict:
     proj = await _manage_gate(db, user, project_id)
-    holder_id = body.holderId or user.id
-    if not await _is_project_admin(db, proj.id, holder_id):
+    principal_id = body.principalId or user.id
+    if not await _is_project_admin(db, proj.id, principal_id):
         raise _bad("holder_not_project_admin",
                    "负责人必须是本项目的项目管理员", 422)
     secret_plain: str | None = None
@@ -219,8 +222,10 @@ async def create_project_token(
                    f"项目令牌额度已满({at.TOKEN_LIMIT} 张,不含已吊销)", 409)
     plaintext = at.generate_plaintext()
     tok = AccessToken(
-        user_id=None, kind=at.PROJECT_KIND, project_id=proj.id,
-        holder_id=holder_id, name=body.name.strip()[:64],
+        # 0075:项目令牌直接写问责主体(原「user_id 空 + holder_id」双列
+        # 收敛为 principal_id 一列,ck_token_kind_shape 两者都非空)
+        principal_id=principal_id, kind=at.PROJECT_KIND,
+        project_id=proj.id, name=body.name.strip()[:64],
         token_hash=at.sha256_hex(plaintext),
         token_hint=at.token_hint_of(plaintext),
         expires_at=at.expire_at(body.ttlDays),
@@ -238,11 +243,12 @@ async def create_project_token(
         action="token.create", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
         detail={"kind": tok.kind, "project_id": proj.id,
-                "holder_id": holder_id, "ttl_days": body.ttlDays,
+                "principal_id": principal_id, "ttl_days": body.ttlDays,
                 "scope": {"aliases": body.scope.aliases,
                           "auth_ids": body.scope.authIds},
                 "callback_set": bool(body.callbackUrl)})
-    await _project_audit(db, user, proj, "create", tok, holderId=holder_id)
+    await _project_audit(db, user, proj, "create", tok,
+                         principalId=principal_id)
     return {"id": tok.id, "token": plaintext, "callbackSecret": secret_plain}
 
 
@@ -256,7 +262,7 @@ async def get_project_token(
     proj = await _manage_gate(db, user, project_id)
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.token_detail(db, tok)
-    labels = await _labels(db, {tok.holder_id, tok.holder_pending_id})
+    labels = await _labels(db, {tok.principal_id, tok.holder_pending_id})
     out.pop("ownerId", None)
     out.pop("ownerName", None)
     return {**out, **await _holder_fields(db, tok, labels)}
@@ -339,14 +345,40 @@ class HolderIn(BaseModel):
     userId: int = Field(ge=1)
 
 
-async def _apply_holder(db: AsyncSession, tok: AccessToken,
-                        new_holder: int) -> None:
-    """换绑生效:负责人改写 + 令牌注册模板迁移(同事务)+ 复活。"""
+async def _apply_holder(db: AsyncSession, tok: AccessToken, proj: Project,
+                        actor, new_holder: int) -> None:
+    """换绑生效(0075 问责主体):principal_id 改写 + 令牌注册模板迁移
+    + **提交前**资格行锁复验 + 同事务严格审计,一笔提交。
+
+    复验拿 ProjectMember 行锁、排在迁移钩子之后提交之前:与成员角色
+    写面(降级 / 移除)串行 —— 提交前读到非管理员即 409 整笔拒绝
+    (改写 / 迁移 / 审计全部回滚,零部分写入);认证侧派生拒绝
+    (holder_problem)仍是第二道防线。复活是提交后的增强,失败不追回。"""
+    from ..models.permission import AuditLog
     from ..services import integration_runner as ir
 
-    tok.holder_id = new_holder
+    old = tok.principal_id
+    tok.principal_id = new_holder
     tok.holder_pending_id = None
     await ir.rebind_token_templates(db, tok.id, new_holder)
+    # 提交前资格复验(ProjectMember 行锁):与成员角色写面(降级 /
+    # 移除)串行 —— 复验读到非管理员即 409,principal 改写 / 模板迁移 /
+    # 审计整笔回滚,零部分写入(入口处的快速预检挡不住检查后失格)
+    role = (await db.execute(select(ProjectMember.role).where(
+        ProjectMember.project_id == proj.id,
+        ProjectMember.user_id == new_holder).with_for_update())
+    ).scalar_one_or_none()
+    if role != ProjectMember.ROLE_ADMIN:
+        raise _bad("holder_not_project_admin",
+                   "新负责人已不是本项目的项目管理员,换绑未生效", 409)
+    # 同事务严格审计(0075:换绑与审计一笔提交,不吞错 —— flush 失败
+    # 随整笔换绑回滚,不留「已换绑、无审计」的假事实)
+    db.add(AuditLog(
+        actor_id=actor.id, actor_name=actor.display_name or actor.username,
+        action="project.token.write", resource_type="project",
+        resource_id=str(proj.id),
+        detail={"op": "holder", "tokenId": tok.id, "tokenName": tok.name,
+                "fromPrincipal": old, "toPrincipal": new_holder}))
     await db.commit()
     try:
         await ir.revive_paused_instances(token_id=tok.id)
@@ -379,31 +411,29 @@ async def rebind_holder(
         raise _bad("holder_not_project_admin",
                    "负责人必须是本项目的项目管理员", 422)
     link = f"/projects/{proj.id}?tab=tokens"
-    if body.userId == tok.holder_id:
+    if body.userId == tok.principal_id:
         tok.holder_pending_id = None
         await db.commit()
-        return {"id": tok.id, "holderId": tok.holder_id,
+        return {"id": tok.id, "principalId": tok.principal_id,
                 "holderPendingId": None, "pending": False}
     if body.userId == user.id:
-        # 换给自己:立即生效(本人即知情)
-        old = tok.holder_id
-        await _apply_holder(db, tok, body.userId)
-        await _project_audit(db, user, proj, "holder", tok,
-                             fromHolder=old, toHolder=body.userId)
+        # 换给自己:立即生效(本人即知情;审计在 _apply_holder 同事务)
+        old = tok.principal_id
+        await _apply_holder(db, tok, proj, user, body.userId)
         await _notify(db, old, f"项目令牌「{tok.name}」负责人已变更",
                       f"{user.display_name or user.username} 接任了负责人",
                       link)
-        return {"id": tok.id, "holderId": tok.holder_id,
+        return {"id": tok.id, "principalId": tok.principal_id,
                 "holderPendingId": None, "pending": False}
     tok.holder_pending_id = body.userId
     await db.commit()
     await _project_audit(db, user, proj, "holder_request", tok,
-                         toHolder=body.userId)
+                         toPrincipal=body.userId)
     await _notify(db, body.userId, f"请确认接任项目令牌「{tok.name}」负责人",
                   f"{user.display_name or user.username} 请你接任项目"
                   f"「{proj.name}」令牌「{tok.name}」的负责人;确认前令牌"
                   "仍由原负责人负责", link)
-    return {"id": tok.id, "holderId": tok.holder_id,
+    return {"id": tok.id, "principalId": tok.principal_id,
             "holderPendingId": tok.holder_pending_id, "pending": True}
 
 
@@ -426,14 +456,13 @@ async def accept_holder(
     if not await _is_project_admin(db, proj.id, user.id):
         raise _bad("holder_not_project_admin",
                    "你已不是本项目的项目管理员,无法接任", 409)
-    old = tok.holder_id
-    await _apply_holder(db, tok, user.id)
-    await _project_audit(db, user, proj, "holder_accept", tok,
-                         fromHolder=old, toHolder=user.id)
+    old = tok.principal_id
+    await _apply_holder(db, tok, proj, user, user.id)
     await _notify(db, old, f"项目令牌「{tok.name}」负责人已变更",
                   f"{user.display_name or user.username} 已确认接任负责人",
                   f"/projects/{proj.id}?tab=tokens")
-    return {"id": tok.id, "holderId": tok.holder_id, "holderPendingId": None}
+    return {"id": tok.id, "principalId": tok.principal_id,
+            "holderPendingId": None}
 
 
 @router.post("/{tid}/holder/decline")
@@ -444,24 +473,51 @@ async def decline_holder(
     tok.holder_pending_id = None
     await db.commit()
     await _project_audit(db, user, proj, "holder_decline", tok)
-    await _notify(db, tok.holder_id, f"项目令牌「{tok.name}」换绑被拒绝",
+    await _notify(db, tok.principal_id, f"项目令牌「{tok.name}」换绑被拒绝",
                   f"{user.display_name or user.username} 拒绝接任负责人",
                   f"/projects/{proj.id}?tab=tokens")
-    return {"id": tok.id, "holderId": tok.holder_id, "holderPendingId": None}
+    return {"id": tok.id, "principalId": tok.principal_id,
+            "holderPendingId": None}
 
 
 # ── 项目删除 / 负责人失格的联动(projects / users 路由调用)──────────
 
 
-async def revoke_all_for_project(db: AsyncSession, project_id: int) -> int:
-    """项目删除:吊销该项目全部未吊销令牌(调用方 commit)。"""
+async def dispose_tokens_for_project(db: AsyncSession, actor,
+                                     project_id: int) -> int:
+    """项目删除最小闭环(0075)的令牌处置段:pending 投递显式置
+    failed(token_deleted)后**删行**(0075 起 project_id FK RESTRICT,
+    行不删项目删不动;scopes 随 CASCADE,executions/integration_tasks/
+    webhook_deliveries 的 token_id 引用 FK SET NULL 保留台账)。
+
+    Token 处置审计**同事务 strict**:直接 ``db.add(AuditLog(...))`` +
+    flush,失败不吞 —— 异常上抛,调用方整笔回滚(项目、令牌、审计
+    全部回位);``project.deleted`` 主审计由调用方维持 M2 提交后语义。
+    调用方 commit。返回处置行数。"""
+    from ..models.permission import AuditLog
+    from ..services.webhook_outbox import fail_pending_of_token
+
     rows = (await db.execute(select(AccessToken).where(
         AccessToken.kind == at.PROJECT_KIND,
-        AccessToken.project_id == project_id,
-        AccessToken.revoked_at.is_(None)))).scalars().all()
-    now = at.now_utc()
+        AccessToken.project_id == project_id))).scalars().all()
     for tok in rows:
-        tok.revoked_at = now
+        await fail_pending_of_token(db, tok.id, "token_deleted")
+    await db.execute(sa_delete(AccessToken).where(
+        AccessToken.kind == at.PROJECT_KIND,
+        AccessToken.project_id == project_id))
+    if rows:
+        db.add(AuditLog(
+            actor_id=actor.id,
+            actor_name=actor.display_name or actor.username,
+            action="token.dispose", resource_type="project",
+            resource_id=str(project_id),
+            detail={"reason": "project_deleted", "count": len(rows),
+                    "tokens": [{"id": t.id, "name": t.name,
+                                "principalId": t.principal_id}
+                               for t in rows]}))
+        # strict:flush 失败(约束/列溢出/会话损坏)即整笔回滚,不留
+        # 「令牌已删、审计缺席」或反之的半截事实
+        await db.flush()
     return len(rows)
 
 
@@ -473,7 +529,7 @@ async def notify_holder_lost(db: AsyncSession, project_id: int,
         toks = (await db.execute(select(AccessToken).where(
             AccessToken.kind == at.PROJECT_KIND,
             AccessToken.project_id == project_id,
-            AccessToken.holder_id == user_id,
+            AccessToken.principal_id == user_id,
             AccessToken.revoked_at.is_(None)))).scalars().all()
         if not toks:
             return

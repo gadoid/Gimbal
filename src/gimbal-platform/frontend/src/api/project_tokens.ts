@@ -3,7 +3,8 @@
  *
  * 契约对齐后端 app/routers/project_tokens.py(前缀 /projects/{pid}/tokens):
  * - 项目令牌 = 以「项目用户」权限访问单个项目的外部调用身份,执行恒用
- *   项目凭证;负责人(holder)= 指定的一位项目管理员;
+ *   项目凭证;问责主体 principal(= 负责人,0075 改名)= 指定的
+ *   一位项目管理员;holderPending 只留换绑待确认工作流字段;
  * - 门 = 项目管理员 ∨ Admin+(公共项目 409);
  * - 换绑:目标 = 本人立即生效,否则待目标确认(accept / decline 仅目标本人)。
  * 明文与回调签名密钥只在签发 / 重新生成 / 轮换响应里出现一次。
@@ -16,13 +17,15 @@ import type {
 
 export interface ProjectTokenHolder {
   projectId: number
-  holderId: number | null
-  holderName: string | null
+  /** 0075 问责主体 = 负责人(原 holderId;holder_id 列随 0075 删) */
+  principalId: number
+  principalName: string | null
+  /** 换绑待确认工作流(列保留,确认前令牌按原负责人状态可用) */
   holderPendingId: number | null
   holderPendingName: string | null
   /** 负责人是否合格(存在 / 启用 / 仍是项目管理员);不合格 = 令牌 401 */
-  holderValid: boolean
-  holderProblem: string | null
+  principalValid: boolean
+  principalProblem: string | null
 }
 
 export type ProjectTokenItem = Omit<AccessTokenListItem, 'kind'> & {
@@ -61,7 +64,7 @@ export function createProjectToken(pid: number, body: {
   ttlDays?: number
   callbackUrl?: string | null
   scope: ScopePayload
-  holderId?: number | null
+  principalId?: number | null
 }): Promise<TokenCreatedOut> {
   return http.post<TokenCreatedOut>(base(pid), body).then((r) => r.data)
 }
@@ -95,7 +98,7 @@ export function revokeProjectToken(pid: number, id: number) {
 
 export interface HolderOut {
   id: number
-  holderId: number | null
+  principalId: number
   holderPendingId: number | null
   pending?: boolean
 }

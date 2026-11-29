@@ -941,9 +941,14 @@ async def delete_project(
     from ..models.auth_account import AuthAccount
     await db.execute(_del(AuthAccount).where(
         AuthAccount.project_id == project_id))
-    # M2b Q2:项目令牌随项目删除吊销(令牌行留档,终态只读)
-    from .project_tokens import revoke_all_for_project
-    await revoke_all_for_project(db, project_id)
+    # 0075 项目删除最小闭环 · Token 处置段:先撤引用(pending 投递置
+    # failed;executions/integration_tasks/webhook_deliveries 的 token_id
+    # FK SET NULL 保留台账),再删项目全部令牌行(project_id FK RESTRICT,
+    # 行不删项目删不动)。处置审计同事务 strict(db.add + flush,失败
+    # 异常上抛 —— 本路由不捕不吞,整笔回滚,项目与令牌全部回位);
+    # `project.deleted` 主审计仍在提交后(M2 语义)
+    from .project_tokens import dispose_tokens_for_project
+    await dispose_tokens_for_project(db, user, project_id)
     proj_id, proj_name = proj.id, proj.name      # 提交会过期实例;审计快照先行
     await db.delete(proj)
     await db.commit()

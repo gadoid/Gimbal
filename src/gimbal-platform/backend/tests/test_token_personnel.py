@@ -26,7 +26,7 @@ class TestChangePassword:
         # 两套登录(JWT)+ 一张令牌
         other = await client.post("/api/auth/login", json={
             "username": "cp_m", "password": "pw123456"})
-        _, plain = await mk_token(user_id=await _user_id("cp_m"))
+        _, plain = await mk_token(principal_id=await _user_id("cp_m"))
         r = await client.post("/api/auth/change-password", headers=h, json={
             "old_password": "pw123456", "new_password": "newpw12345"})
         assert r.status_code == 200, r.text
@@ -52,7 +52,7 @@ class TestChangePassword:
         h = await _register_role(client, "cp2_m", "admin")
         other = await client.post("/api/auth/login", json={
             "username": "cp2_m", "password": "pw123456"})
-        _, plain = await mk_token(user_id=await _user_id("cp2_m"))
+        _, plain = await mk_token(principal_id=await _user_id("cp2_m"))
         r = await client.post("/api/auth/change-password", headers=h, json={
             "old_password": "pw123456", "new_password": "newpw12345",
             "invalidateTokens": False, "logoutOthers": False})
@@ -69,7 +69,7 @@ class TestChangePassword:
         from .inbound_fixtures import mk_task_pair
         h = await _register_role(client, "cp4_m", "admin")
         uid = await _user_id("cp4_m")
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         await client.post("/api/auth/change-password", headers=h, json={
             "old_password": "pw123456", "new_password": "newpw12345"})
@@ -95,7 +95,7 @@ class TestDeactivation:
         await _register(client, "first_admin")  # 首注 admin
         h = await _register_role(client, "da_m", "admin")
         uid = await _user_id("da_m")
-        tid, plain = await mk_token(user_id=uid)
+        tid, plain = await mk_token(principal_id=uid)
         h_admin = await _admin_headers(client)
         r = await client.patch(f"/api/users/{uid}", headers=h_admin,
                                json={"is_active": False})
@@ -147,7 +147,7 @@ class TestDeleteUserDisposal:
         from .inbound_fixtures import mk_task_pair, mk_user
         await mk_user(username, role="admin")
         uid = await _user_id(username)
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(
             token_id=tid, owner_id=uid,
             name=f"{username}-task")

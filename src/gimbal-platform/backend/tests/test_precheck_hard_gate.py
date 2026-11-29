@@ -262,7 +262,7 @@ async def test_gate_precheck_soft_signals_stay_soft(client, plate_mock: PlateMoc
     from .inbound_fixtures import mk_token
     h = await register_and_login(client, "hg_soft", "pw123456")
     uid = await _uid("hg_soft")
-    tok_id, _plain = await mk_token(user_id=uid, scope_aliases=(),
+    tok_id, _plain = await mk_token(principal_id=uid, scope_aliases=(),
                                     scope_auths=[])
     # 条目 + 属主池账户(凭证范围目标;token 无范围 → 缺项)—— 软面
     # 预检不连坐,只报 scopeMissing

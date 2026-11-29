@@ -430,7 +430,8 @@ async def _precheck_one(
         used = await at_svc.used_sets_for_definition(
             db, definition_from_payload(raw_payload), bindings,
             project_id=scen.project_id)
-        missing = await at_svc.check_scope(db, token, token.user_id, used)
+        missing = await at_svc.check_scope(db, token, token.principal_id,
+                                           used)
         if missing:
             result.scope_missing = [
                 {"kind": m.kind, "name": m.name, "deleted": m.deleted}

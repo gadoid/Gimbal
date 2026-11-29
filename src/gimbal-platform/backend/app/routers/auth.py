@@ -231,7 +231,7 @@ async def change_password(
         from ..models.access_token import AccessToken
         from sqlalchemy import update as _sa_update
         _toks_to_pause = (await db.execute(_select(AccessToken).where(
-            AccessToken.user_id == row.id,
+            AccessToken.principal_id == row.id,
             AccessToken.kind == at_svc.PERSONAL_KIND,
             AccessToken.revoked_at.is_(None),
             AccessToken.invalidated_at.is_(None),
@@ -245,7 +245,7 @@ async def change_password(
                 "令牌因改密失效;重新生成后任务自动恢复")
             _open_ids.extend(_paused["open_executions"])
         res = await db.execute(_sa_update(AccessToken).where(
-            AccessToken.user_id == row.id,
+            AccessToken.principal_id == row.id,
             AccessToken.kind == at_svc.PERSONAL_KIND,
             AccessToken.revoked_at.is_(None),
             AccessToken.invalidated_at.is_(None),

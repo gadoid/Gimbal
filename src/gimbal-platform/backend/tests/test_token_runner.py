@@ -65,7 +65,7 @@ class TestPreRunChecks:
     async def test_token_revoked_pauses(self, client):
         uid_owner = await _uid("tr_owner")
         await self._scenario(owner_id=uid_owner)
-        tid, _ = await mk_token(user_id=uid_owner)
+        tid, _ = await mk_token(principal_id=uid_owner)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid,
                                                 owner_id=uid_owner)
         async with db_module.SessionLocal() as s:
@@ -78,7 +78,7 @@ class TestPreRunChecks:
     async def test_token_invalidated_pauses(self, client):
         uid = await _uid("ti_owner")
         await self._scenario(owner_id=uid)
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             tok = await s.get(AccessToken, tid)
@@ -91,7 +91,7 @@ class TestPreRunChecks:
     async def test_token_expired_pauses(self, client):
         uid = await _uid("te_owner")
         await self._scenario(owner_id=uid)
-        tid, _ = await mk_token(user_id=uid, days=-1)
+        tid, _ = await mk_token(principal_id=uid, days=-1)
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         await self._run(inst_id)
         assert await _pause_reason(inst_id) == "token_expired"
@@ -102,7 +102,7 @@ class TestPreRunChecks:
         存量该原因实例恢复)。"""
         uid = await _uid("to_owner", role="admin")
         await self._scenario(owner_id=uid)
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             u = await s.get(User, uid)
@@ -114,7 +114,7 @@ class TestPreRunChecks:
     async def test_owner_deactivated_pauses(self, client):
         uid = await _uid("td_owner")
         await self._scenario(owner_id=uid)
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             u = await s.get(User, uid)
@@ -150,7 +150,7 @@ class TestPreRunChecks:
                                    project_id=await default_space_id(s, uid),
                                    payload=scen_payload))
             await s.commit()
-        tid, _ = await mk_token(user_id=uid)      # 空范围
+        tid, _ = await mk_token(principal_id=uid)      # 空范围
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid,
                                                 name="sx")
         # 场景 id 对齐(sc-w → sc-sx)
@@ -178,7 +178,7 @@ class TestResumeAndRevive:
         from .test_access_tokens import _register_role
         h = await _register_role(client, "rv_m", "admin")
         uid = await _uid("rv_owner")
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         # 以属主身份操作(订阅面)
         login = await client.post("/api/auth/login", json={
@@ -263,7 +263,7 @@ class TestUnbind:
         from .test_access_tokens import _register_role
         await _register_role(client, "ub2_m", "admin")
         uid = await _uid("ub2_owner")
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
@@ -302,7 +302,7 @@ class TestUnbind:
         """§3.6:其余暂停原因(scope_denied)解绑后原样保留,不被
         manual 覆盖掉真实成因。"""
         uid = await _uid("ub3_owner")
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
@@ -325,7 +325,7 @@ class TestUnbind:
         from .test_access_tokens import _register_role
         h = await _register_role(client, "ub_m", "admin")
         uid = await _uid("ub_owner")
-        tid, plain = await mk_token(user_id=uid)
+        tid, plain = await mk_token(principal_id=uid)
         tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         # 属主 JWT 解绑(个人任务属主)
         login = await client.post("/api/auth/login", json={
@@ -341,7 +341,7 @@ class TestUnbind:
             inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.paused_reason == "manual"
         # 令牌路径解绑 → 403
-        tid2, plain2 = await mk_token(user_id=uid)
+        tid2, plain2 = await mk_token(principal_id=uid)
         async with db_module.SessionLocal() as s:
             tpl = await s.get(IntegrationTask, tpl_id)
             tpl.token_id = tid2
@@ -362,7 +362,7 @@ class TestUnbind:
         旧实现取「该模板 id 最小的实例」,正确只是靠创建顺序。"""
         uid = await _uid("ub5_owner")
         sub_id = await _uid("ub5_sub", role="user")
-        tid, _ = await mk_token(user_id=uid)
+        tid, _ = await mk_token(principal_id=uid)
         from tests.helpers import default_space_id
 
         async with db_module.SessionLocal() as s:

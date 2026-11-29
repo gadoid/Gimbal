@@ -31,8 +31,8 @@ const TOKEN = {
   invalidatedAt: null, revokedAt: null, lastUsedAt: null, createdAt: null,
   callbackUrl: null, callbackSecretSet: false, signingKeyUsable: null,
   scopeCounts: { aliases: 1, auths: 1 }, taskCounts: { total: 0, unsatisfied: 0 },
-  projectId: 3, holderId: 1, holderName: 'A', holderPendingId: 2,
-  holderPendingName: 'B', holderValid: false, holderProblem: '令牌负责人已不是项目管理员,待换绑负责人',
+  projectId: 3, principalId: 1, principalName: 'A', holderPendingId: 2,
+  holderPendingName: 'B', principalValid: false, principalProblem: '令牌负责人已不是项目管理员,待换绑负责人',
 }
 
 const MEMBERS = [
@@ -62,7 +62,7 @@ describe('Q2 项目令牌面板', () => {
   it('列表显示负责人 / 待确认 / 失格提示;待确认本人可接任', async () => {
     login(2)
     const accept = vi.spyOn(tokApi, 'acceptProjectTokenHolder')
-      .mockResolvedValue({ id: 11, holderId: 2, holderPendingId: null })
+      .mockResolvedValue({ id: 11, principalId: 2, holderPendingId: null })
     const w = mount(ProjectTokensPanel, { props: { project: { id: 3 }, canManage: true } })
     await flushPromises()
     const card = w.find('[data-testid="prj-tok-11"]')
@@ -95,7 +95,7 @@ describe('Q2 项目令牌面板', () => {
     await q('[data-testid="prj-tok-save"]').trigger('click')
     await flushPromises()
     expect(create).toHaveBeenCalledWith(3, expect.objectContaining({
-      name: 'deploy', holderId: 1,
+      name: 'deploy', principalId: 1,
       scope: { aliases: ['fin-a'], authIds: [21] },
     }))
     w.unmount()

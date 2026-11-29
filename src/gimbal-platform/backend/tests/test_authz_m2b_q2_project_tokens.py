@@ -32,11 +32,11 @@ def _bearer(tok: str) -> dict:
 
 
 async def _issue(client, h, pid: int, *, auth_ids: list[int],
-                 holder_id: int | None = None) -> tuple[int, str]:
+                 principal_id: int | None = None) -> tuple[int, str]:
     body = {"name": "ci", "scope": {"aliases": ["s8-alias"],
                                     "authIds": auth_ids}}
-    if holder_id is not None:
-        body["holderId"] = holder_id
+    if principal_id is not None:
+        body["principalId"] = principal_id
     r = await client.post(f"/api/projects/{pid}/tokens", headers=h, json=body)
     assert r.status_code == 201, r.text
     return r.json()["id"], r.json()["token"]
@@ -74,7 +74,7 @@ class TestManagement:
                 ).status_code == 404
         # 负责人须是项目管理员
         r = await client.post(base, headers=h_a, json={
-            "name": "t1", "holderId": await _uid("q2_gm")})
+            "name": "t1", "principalId": await _uid("q2_gm")})
         assert r.status_code == 422
         assert r.json()["detail"]["code"] == "holder_not_project_admin"
         r = await client.post(base, headers=h_a, json=body)
@@ -82,8 +82,8 @@ class TestManagement:
         tid = r.json()["id"]
         assert r.json()["token"].startswith("gtk_")
         out = (await client.get(base, headers=h_a)).json()
-        assert out["items"][0]["holderId"] == await _uid("q2_ga")
-        assert out["items"][0]["holderValid"] is True
+        assert out["items"][0]["principalId"] == await _uid("q2_ga")
+        assert out["items"][0]["principalValid"] is True
         assert out["items"][0]["kind"] == "project"
         # 个人令牌面:列表不出现、按 id 404
         mine = (await client.get("/api/access-tokens", headers=h_a)).json()
@@ -107,7 +107,8 @@ class TestManagement:
                 AuditLog.resource_type == "project",
                 AuditLog.resource_id == str(pid)))).scalars().all()
         assert "project.token.write" in acts
-        # 项目删除 → 令牌吊销
+        # 项目删除最小闭环(0075):令牌行整行处置(行已删)+
+        # token.dispose 严格审计同事务在案(不再是吊销留档)
         h_del = await role_headers(client, "q2_del", role="admin")
         pid2 = await _mk_project("q2-del", members={"q2_del": "admin"})
         r = await client.post(f"/api/projects/{pid2}/tokens", headers=h_del,
@@ -116,8 +117,14 @@ class TestManagement:
         assert (await client.delete(f"/api/projects/{pid2}", headers=h_del)
                 ).status_code == 204
         from app.models.access_token import AccessToken
+        from app.models.permission import AuditLog
         async with db_module.SessionLocal() as db:
-            assert (await db.get(AccessToken, tid2)).revoked_at is not None
+            assert await db.get(AccessToken, tid2) is None
+            disp = (await db.execute(sa.select(AuditLog).where(
+                AuditLog.action == "token.dispose",
+                AuditLog.resource_type == "project",
+                AuditLog.resource_id == str(pid2)))).scalars().all()
+            assert len(disp) == 1 and disp[0].detail["count"] == 1
 
 
 class TestCalls:

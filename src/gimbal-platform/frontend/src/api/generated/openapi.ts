@@ -1314,8 +1314,8 @@ export interface ProjectPatchIn {
 
 export interface ProjectTokenCreateIn {
   callbackUrl?: unknown | null
-  holderId?: number | null
   name: unknown
+  principalId?: number | null
   scope?: ScopeIn
   ttlDays?: number
 }

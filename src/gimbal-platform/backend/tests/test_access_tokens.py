@@ -152,7 +152,7 @@ class TestAuthFork:
 
     async def test_revoked_same_as_missing(self, client):
         uid = await _user_id((await _register(client, "rv_u")) and "rv_u")
-        tid, plain = await mk_token(user_id=uid, revoked=True)
+        tid, plain = await mk_token(principal_id=uid, revoked=True)
         r = await client.get("/api/executions", headers=_gtk(plain))
         assert r.status_code == 401
         assert r.json()["detail"]["code"] == "token_invalid"
@@ -164,7 +164,7 @@ class TestAuthFork:
     async def test_expired_401(self, client):
         await _register(client, "exp_u")
         uid = await _user_id("exp_u")
-        _, plain = await mk_token(user_id=uid, days=-1)
+        _, plain = await mk_token(principal_id=uid, days=-1)
         r = await client.get("/api/executions", headers=_gtk(plain))
         assert r.status_code == 401
         assert r.json()["detail"]["code"] == "token_expired"
@@ -172,7 +172,7 @@ class TestAuthFork:
     async def test_invalidated_401(self, client):
         await _register(client, "inv_u")
         uid = await _user_id("inv_u")
-        _, plain = await mk_token(user_id=uid, invalidated=True)
+        _, plain = await mk_token(principal_id=uid, invalidated=True)
         r = await client.get("/api/executions", headers=_gtk(plain))
         assert r.status_code == 401
         assert r.json()["detail"]["code"] == "token_invalidated"
@@ -184,14 +184,14 @@ class TestAuthFork:
         await _register(client, "role_first")   # 占首注(admin)
         from .inbound_fixtures import mk_user
         uid = await mk_user("role_u", role="user")
-        _, plain = await mk_token(user_id=uid)
+        _, plain = await mk_token(principal_id=uid)
         r = await client.get("/api/executions", headers=_gtk(plain))
         assert r.status_code == 200, r.text
 
     async def test_owner_deactivated_401(self, client):
         await _register(client, "deact_u")
         uid = await _user_id("deact_u")
-        _, plain = await mk_token(user_id=uid)
+        _, plain = await mk_token(principal_id=uid)
         async with db_module.SessionLocal() as s:
             row = await s.get(User, uid)
             row.is_active = False
@@ -211,7 +211,7 @@ class TestAuthFork:
         """令牌不能管理令牌(§2.2:D8)——管理端点只认 JWT → 401。"""
         await _register(client, "mgmt_u")
         uid = await _user_id("mgmt_u")
-        tid, plain = await mk_token(user_id=uid)
+        tid, plain = await mk_token(principal_id=uid)
         r = await client.get("/api/access-tokens", headers=_gtk(plain))
         assert r.status_code == 401
 
@@ -357,7 +357,7 @@ class TestLifecycle:
         await mk_user("lcg_u", role="user")
         async with db_module.SessionLocal() as s2:
             tok = await s2.get(AccessToken, tid)
-            tok.user_id = (await s2.execute(
+            tok.principal_id = (await s2.execute(
                 sa.select(User.id).where(User.username == "lcg_u"))
             ).scalar_one()
             await s2.commit()
@@ -458,12 +458,12 @@ class TestLifecycle:
             "kind": "personal", "name": "mine", "ttlDays": 30,
             "scope": {"aliases": [], "authIds": []}})
         # 第二人一张个人令牌(all 视图按属主过滤的靶子)
-        await mk_token(user_id=await _user_id("av2"), name="pt")
+        await mk_token(principal_id=await _user_id("av2"), name="pt")
         h_admin = await _admin_headers(client)
         r = await client.get("/api/access-tokens?all=1", headers=h_admin)
         assert r.status_code == 200
         items = r.json()["items"]
-        assert all("ownerName" in i for i in items)
+        assert all("principalName" in i for i in items)
         # member 不能用 all
         r = await client.get("/api/access-tokens?all=1", headers=h)
         assert r.status_code == 403
@@ -632,7 +632,7 @@ class TestRunScope:
             GET_STEP["call"], service="fin-test"))])
         await client.post("/api/scenarios", headers=h, json=draft2)
         _, plain = await mk_token(
-            user_id=await _user_id("rs1"),
+            principal_id=await _user_id("rs1"),
             scope_aliases=["wms-test"])       # 范围里有 wms,没有 fin
         r = await client.post("/api/runs", headers=_gtk(plain), json={
             "scenarioId": "sc-rs2"})
@@ -688,7 +688,7 @@ class TestRunScope:
             GET_STEP["call"], service="d1-svc"))])
         await client.post("/api/scenarios", headers=h, json=draft)
         # 反例:范围含标签 X 的 A,不含条目实际命中的 B → 403
-        _, plain = await mk_token(user_id=uid, scope_aliases=["d1-svc"],
+        _, plain = await mk_token(principal_id=uid, scope_aliases=["d1-svc"],
                                   scope_auths=[acc_x])
         r = await client.post("/api/runs", headers=_gtk(plain), json={
             "scenarioId": "sc-rsd1"})
@@ -705,7 +705,7 @@ class TestRunScope:
                 db_factory, execution_id, rd.STATUS_DONE)
 
         monkeypatch.setattr(rd, "_fanout", _fake_fanout)
-        _, plain2 = await mk_token(user_id=uid, scope_aliases=["d1-svc"],
+        _, plain2 = await mk_token(principal_id=uid, scope_aliases=["d1-svc"],
                                    scope_auths=[acc_y])
         r2 = await client.post("/api/runs", headers=_gtk(plain2), json={
             "scenarioId": "sc-rsd1"})
@@ -718,7 +718,7 @@ class TestRunScope:
         draft = _draft("sc-rs3", steps=[dict(GET_STEP, call=dict(
             GET_STEP["call"], service="gone-test"))])
         await client.post("/api/scenarios", headers=h, json=draft)
-        _, plain = await mk_token(user_id=await _user_id("rs2"),
+        _, plain = await mk_token(principal_id=await _user_id("rs2"),
                                   scope_aliases=["gone-test"])
         # 对象删除后范围行级联消失 → 缺项分类为「已删除」
         async with db_module.SessionLocal() as s:
@@ -741,7 +741,7 @@ class TestRunScope:
             GET_STEP["call"], service="ok-test"))])
         await client.post("/api/scenarios", headers=h, json=draft)
         # 条目服务键进注入清单 → 范围须同时含条目与可取用账户
-        tid, plain = await mk_token(user_id=await _user_id("rs3"),
+        tid, plain = await mk_token(principal_id=await _user_id("rs3"),
                                     scope_aliases=["ok-test"],
                                     scope_auths=[acc])
         from app.services import run_dispatcher as rd
@@ -779,7 +779,7 @@ class TestRunScope:
         draft = _draft("sc-rs5", steps=[GET_STEP])
         draft["definition"]["config"]["services"] = {"svc": "https://direct.local"}
         await client.post("/api/scenarios", headers=h, json=draft)
-        _, plain = await mk_token(user_id=await _user_id("rs4"))
+        _, plain = await mk_token(principal_id=await _user_id("rs4"))
         r = await client.post("/api/runs", headers=_gtk(plain), json={
             "scenarioId": "sc-rs5"})
         assert r.status_code == 403, r.text
@@ -804,14 +804,14 @@ class TestRunScope:
              "params": {"value": "${auth.setup-cred.password}"}}]
         await client.post("/api/scenarios", headers=h, json=draft)
         # 范围不含该凭证 → 403 resource_not_allowed(kind=auth)
-        _, plain = await mk_token(user_id=await _user_id("rs5"))
+        _, plain = await mk_token(principal_id=await _user_id("rs5"))
         r = await client.post("/api/runs", headers=_gtk(plain), json={
             "scenarioId": "sc-rs6"})
         assert r.status_code == 403
         assert {"kind": "auth", "name": "setup-cred",
                 "deleted": False} in r.json()["detail"]["missing"]
         # 纳入范围后放行
-        _, plain2 = await mk_token(user_id=await _user_id("rs5"),
+        _, plain2 = await mk_token(principal_id=await _user_id("rs5"),
                                    scope_auths=[cred_id, fs_acc],
                                    scope_aliases=["free-svc"])  # 终态:别名形态进范围,账户亦授权
         from app.services import run_dispatcher as rd
@@ -839,7 +839,7 @@ class TestPrecheck:
                               json={"name": "base", "payload": {}})
         assert r.status_code == 201, r.text
         scheme_id = r.json().get("schemeId") or r.json().get("id")
-        tid, plain = await mk_token(user_id=await _user_id("pc1"))
+        tid, plain = await mk_token(principal_id=await _user_id("pc1"))
         # 令牌路径自动以当前令牌预检
         r = await client.post("/api/run/precheck", headers=_gtk(plain), json=[
             {"scenarioId": "sc-pc1", "schemeId": scheme_id}])
@@ -859,7 +859,7 @@ class TestInterfaceFace:
     async def test_token_with_graph_422(self, client):
         """D20:令牌请求带 graph 一律 422(graph 为 JWT 专属)。"""
         h = await _register_role(client, "if1", "admin")
-        _, plain = await mk_token(user_id=await _user_id("if1"))
+        _, plain = await mk_token(principal_id=await _user_id("if1"))
         r = await client.post("/api/runs", headers=_gtk(plain), json={
             "graph": {"mode": "aggregate",
                       "units": [{"ref": "a", "scenarioId": "sc-x"}]}})
@@ -872,8 +872,8 @@ class TestInterfaceFace:
         """D25:令牌只能取消本令牌发起的执行;他人令牌 cancel 404。"""
         from .inbound_fixtures import mk_execution
         h = await _register_role(client, "if2", "admin")
-        tid_a, plain_a = await mk_token(user_id=await _user_id("if2"))
-        _, plain_b = await mk_token(user_id=await _user_id("if2"),
+        tid_a, plain_a = await mk_token(principal_id=await _user_id("if2"))
+        _, plain_b = await mk_token(principal_id=await _user_id("if2"),
                                     name="t-b")
         ex_id = await mk_execution(token_id=tid_a, status="running")
         # B 令牌看不到也取消不了 A 的执行
@@ -896,7 +896,7 @@ class TestInterfaceFace:
         draft = _draft("sc-rc1", steps=[dict(GET_STEP, call=dict(
             GET_STEP["call"], service="rc-test"))])
         await client.post("/api/scenarios", headers=h, json=draft)
-        tid, plain = await mk_token(user_id=await _user_id("if5"),
+        tid, plain = await mk_token(principal_id=await _user_id("if5"),
                                     scope_aliases=["rc-test"],
                                     scope_auths=[acc])
         # ① 成功调用一次
@@ -941,7 +941,7 @@ class TestInterfaceFace:
         # 无关令牌(if5b 用户的另一张)不含这些记录
         h_other = await _register_role(client, "if6", "admin")
         _, plain_other = await mk_token(
-            user_id=await _user_id("if6"), name="other")
+            principal_id=await _user_id("if6"), name="other")
         r = await client.get("/api/access-tokens", headers=h_other)
         other_id = r.json()["items"][0]["id"]
         r = await client.get(f"/api/access-tokens/{other_id}",
@@ -961,7 +961,7 @@ class TestScopeObjects:
         """
         await seed_alias("ren-a", base_url="https://ren.local")
         h = await _register_role(client, "so1", "admin")
-        tid, _ = await mk_token(user_id=await _user_id("so1"),
+        tid, _ = await mk_token(principal_id=await _user_id("so1"),
                                 scope_aliases=["ren-a"])
         async with db_module.SessionLocal() as s:
             row = (await s.execute(sa.select(ServiceIdentity).where(
@@ -999,7 +999,7 @@ class TestRegisterScopeGate:
             GET_STEP["call"], service="rg-out"))])
         await client.post("/api/scenarios", headers=h, json=draft)
         # 空范围令牌注册 → 422(缺项「未授权」)
-        _, plain = await mk_token(user_id=await _user_id("rg1"))
+        _, plain = await mk_token(principal_id=await _user_id("rg1"))
         r = await client.post("/api/integration/tasks", headers=_gtk(plain),
                               json={"name": "t", "scenarioId": "sc-rg1",
                                     "identityMode": "personal",
@@ -1010,7 +1010,7 @@ class TestRegisterScopeGate:
         assert detail["missing"] == [{"kind": "alias", "name": "rg-out",
                                       "deleted": False}]
         # 范围补齐 → 201;JWT 注册不受令牌范围约束
-        _, plain2 = await mk_token(user_id=await _user_id("rg1"),
+        _, plain2 = await mk_token(principal_id=await _user_id("rg1"),
                                    scope_aliases=["rg-out"])
         r = await client.post("/api/integration/tasks", headers=_gtk(plain2),
                               json={"name": "t2", "scenarioId": "sc-rg1",
@@ -1072,7 +1072,7 @@ class TestRegisterScopeGate:
             auth_in = (await s.execute(sa.select(AuthAccount.id).where(
                 AuthAccount.owner_id == uid,
                 AuthAccount.username == "auth-in"))).scalar_one()
-        _, plain = await mk_token(user_id=uid, scope_aliases=["rg-in"],
+        _, plain = await mk_token(principal_id=uid, scope_aliases=["rg-in"],
                                   scope_auths=[auth_in])
         r = await client.post("/api/integration/tasks", headers=_gtk(plain),
                               json={"name": "t", "scenarioId": "sc-rg2",
@@ -1108,7 +1108,7 @@ async def test_scope_row_exactly_one_enforced_in_model(client):
     async with db_module.SessionLocal() as s:
         uid = (await s.execute(sa.text(
             "SELECT id FROM users WHERE username = 's50scope'"))).scalar()
-    tok_id, _ = await mk_token(user_id=uid, name="shape")
+    tok_id, _ = await mk_token(principal_id=uid, name="shape")
     async with db_module.SessionLocal() as s:
         s.add(AccessTokenScope(token_id=tok_id))
         with pytest.raises(IntegrityError):

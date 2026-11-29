@@ -149,11 +149,11 @@ class TestS2DeliveryLoop:
         from tests.test_integration import _uid_of
 
         slow_tid, _ = await mk_token(name="slow",
-                                      user_id=await _uid_of("rl_slow"),
+                                      principal_id=await _uid_of("rl_slow"),
                                       callback_url="https://slow.example/cb",
                                       callback_secret="s")
         fast_tid, _ = await mk_token(name="fast",
-                                      user_id=await _uid_of("rl_fast"),
+                                      principal_id=await _uid_of("rl_fast"),
                                       callback_url="https://fast.example/cb",
                                       callback_secret="s")
         await mk_pending(token_id=slow_tid,
@@ -175,7 +175,7 @@ class TestS2DeliveryLoop:
         from tests.test_integration import _uid_of
 
         tid, _ = await mk_token(name="serial",
-                                user_id=await _uid_of("rl_serial"),
+                                principal_id=await _uid_of("rl_serial"),
                                 callback_url="https://cb.example.local/1",
                                 callback_secret="s")
         first = await mk_pending(token_id=tid,
@@ -197,7 +197,7 @@ class TestS2DeliveryLoop:
         from tests.test_integration import _uid_of
 
         tok_tid, _ = await mk_token(name="lease",
-                                     user_id=await _uid_of("rl_lease"))
+                                     principal_id=await _uid_of("rl_lease"))
         row_id = await mk_pending(token_id=tok_tid)
         # 只领取、发送阶段整体失败(模拟崩溃:进程在 writeback 前退出)
         jobs = await wo._claim(db_module.SessionLocal)
@@ -224,7 +224,7 @@ class TestS2DeliveryLoop:
         from tests.test_integration import _uid_of
 
         once_tid, _ = await mk_token(name="once",
-                                     user_id=await _uid_of("rl_once"),
+                                     principal_id=await _uid_of("rl_once"),
                                      callback_secret="s")
         await mk_pending(token_id=once_tid)
         calls = {"n": 0}

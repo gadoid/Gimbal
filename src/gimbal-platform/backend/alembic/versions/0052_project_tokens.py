@@ -37,8 +37,14 @@ def _has_check(bind, name: str) -> bool:
 
 def upgrade() -> None:
     bind = op.get_bind()
-    bind.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    # 时代守卫:``user_id`` 在 = 0075 前时代;0075 改名后的 fresh 链
+    # baseline 即终态(principal_id / 无 holder_id),本迁移整体空转 ——
+    # 仅按列存在性守卫会在 fresh 链把已随 0075 删除的 holder_id 加回来
+    # (0063 同款纪律的时代标记变体)
     cols = _cols(bind)
+    if "user_id" not in cols:
+        return
+    bind.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     if "project_id" not in cols:
         op.add_column("access_tokens", sa.Column(
             "project_id", sa.Integer(), nullable=True))
@@ -75,4 +81,5 @@ def downgrade() -> None:
         bind.execute(sa.text(
             "DROP INDEX IF EXISTS ix_access_tokens_project_id"))
         op.drop_column("access_tokens", "project_id")
-    op.alter_column("access_tokens", "user_id", nullable=False)
+    if "user_id" in cols:
+        op.alter_column("access_tokens", "user_id", nullable=False)

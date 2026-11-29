@@ -29,9 +29,9 @@ export interface AccessTokenListItem {
   signingKeyUsable: boolean | null
   scopeCounts: { aliases: number; auths: number }
   taskCounts: { total: number; unsatisfied: number }
-  /** admin `all=1` 视图附带 */
-  ownerId?: number
-  ownerName?: string
+  /** admin `all=1` 视图附带(0075:问责主体 = 属主本人) */
+  principalId?: number
+  principalName?: string
   /** 平台令牌列表附带:签发人(created_by;签发人已删/属主个人令牌不带) */
   issuerName?: string
 }

@@ -50,7 +50,7 @@ class TestResetPasswordSecurity:
         async with db_module.SessionLocal() as s:
             vid = (await s.execute(sa_select(User.id).where(
                 User.username == "rp_victim"))).scalar_one()
-        _tid, plain = await mk_token(user_id=vid)
+        _tid, plain = await mk_token(principal_id=vid)
 
         # ── 重置(靶子材料已就位:旧令牌 + 旧 JWT)─────────────────
         out = await _reset(client, "rp_victim")
@@ -163,17 +163,17 @@ class TestResetHistoricalTokens:
             exp = datetime.now(_tz.utc) + timedelta(days=30)
             # 历史 A:上一轮重置失效、未重新生成(仍 REASON_PASSWORD)
             s.add(AccessToken(
-                user_id=vid, kind=at_svc.PERSONAL_KIND, name="hist",
+                principal_id=vid, kind=at_svc.PERSONAL_KIND, name="hist",
                 token_hash="a" * 64, token_hint="hist", expires_at=exp,
                 invalidated_at=datetime.now(_tz.utc),
                 invalidated_reason=at_svc.REASON_PASSWORD))
             # 活跃 B:本轮重置将被失效的唯一目标
             s.add(AccessToken(
-                user_id=vid, kind=at_svc.PERSONAL_KIND, name="active",
+                principal_id=vid, kind=at_svc.PERSONAL_KIND, name="active",
                 token_hash="b" * 64, token_hint="active", expires_at=exp))
             await s.commit()
             b_id = (await s.execute(sa_select(AccessToken.id).where(
-                AccessToken.user_id == vid,
+                AccessToken.principal_id == vid,
                 AccessToken.name == "active"))).scalar_one()
 
         paused: list[int] = []

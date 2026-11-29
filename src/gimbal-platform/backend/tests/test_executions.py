@@ -221,7 +221,7 @@ class TestExecutionVisibilityOwnerOnly:
         async with SessionLocal() as s:
             alice_id = (await s.execute(_sel(User.id).where(
                 User.username == "alice"))).scalar_one()
-        tid, _plain = await mk_token(user_id=alice_id)
+        tid, _plain = await mk_token(principal_id=alice_id)
         h_admin = await role_headers(client, "ev_tsadm", role="super_admin")
         r = await client.get("/api/executions",
                              params={"tokenId": tid}, headers=h_admin)

@@ -410,7 +410,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                             "项目管理员换绑负责人后自动恢复",
                             pause_reason=at_svc.PAUSE_TOKEN_HOLDER_INVALID)
         else:
-            _tok_owner = await db.get(User, _token.user_id)
+            _tok_owner = await db.get(User, _token.principal_id)
             if _tok_owner is None or not _tok_owner.is_active:
                 raise _fail("auth",
                             f"令牌「{_token.name}」属主已停用,任务暂停;"
@@ -429,7 +429,8 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         if (sub.credential_source == "project"
                 and not at_svc.is_project_token(_token)):
             _used.auths = []
-        _missing = await at_svc.check_scope(db, _token, _token.user_id, _used)
+        _missing = await at_svc.check_scope(db, _token,
+                                            _token.principal_id, _used)
         if _missing:
             raise _fail("auth",
                         "超出令牌授权范围:" + at_svc.missing_hint(_missing),

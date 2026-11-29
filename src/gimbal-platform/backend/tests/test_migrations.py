@@ -865,7 +865,7 @@ def test_0038_platform_retire():
                 from datetime import UTC, datetime, timedelta
                 s.add(AccessToken(kind="platform", name="pt",
                                   token_hash="x" * 64, token_hint="gtk-pt",
-                                  user_id=plat.id, created_by=root.id,
+                                  principal_id=plat.id, created_by=root.id,
                                   expires_at=datetime.now(UTC)
                                   + timedelta(days=1)))
                 s.commit()
@@ -1028,7 +1028,10 @@ def _to_0039_shape(eng) -> None:
                   "scheme_repair_diagnosis", "scheme_repair_events",
                   "account_combos", "exec_configs"):
             conn.exec_driver_sql(f"DROP TABLE IF EXISTS {t} CASCADE")
-        conn.exec_driver_sql("DROP TABLE projects")
+        # 0075 起 access_tokens.project_id FK 挂 projects —— 0039 时代
+        # 无此 FK,CASCADE 摘除(令牌侧残留无 FK 的 project_id 列,该时代
+        # 腿的种子与断言不触及)
+        conn.exec_driver_sql("DROP TABLE projects CASCADE")
 
 
 def test_0040_project_zone():
@@ -1727,8 +1730,8 @@ def test_0045_auth_slot_bindings(aliases, want_systems):
                          "c": cred})
                 # 令牌 + 范围行(auth_id → 某 auth_session id)
                 conn.execute(text(
-                    "INSERT INTO access_tokens (user_id, kind, name, "
-                    "token_hash, token_hint, expires_at, created_at) "
+                    "INSERT INTO access_tokens (principal_id, kind, "
+                    "name, token_hash, token_hint, expires_at, created_at) "
                     "VALUES (:u, 'personal', 'tk', 'h1', 'h…', "
                     "now() + interval '7 days', now())"),
                     {"u": uids["u1"]})
@@ -2282,11 +2285,31 @@ def test_0052_project_tokens():
         try:
             _upgrade_to(sync_url, "0051_project_credentials")
             with eng.begin() as c:
+                # baseline 是当前模型(0075 形):先逆 0075 腿回 0074 形,
+                # 再落 0051 时代形态(无项目列 / holder 列 / CHECK)
                 c.execute(text("ALTER TABLE access_tokens DROP CONSTRAINT"
                                " IF EXISTS ck_token_kind_shape"))
-                for col in ("project_id", "holder_id", "holder_pending_id"):
+                c.execute(text("ALTER TABLE access_tokens DROP CONSTRAINT"
+                               " IF EXISTS fk_access_tokens_project"))
+                c.execute(text("ALTER TABLE access_tokens DROP CONSTRAINT"
+                               " IF EXISTS fk_access_tokens_principal"))
+                c.execute(text("ALTER TABLE access_tokens"
+                               " ALTER COLUMN principal_id DROP NOT NULL"))
+                c.execute(text("ALTER TABLE access_tokens"
+                               " RENAME COLUMN principal_id TO user_id"))
+                c.execute(text(
+                    "ALTER TABLE access_tokens ADD CONSTRAINT"
+                    " access_tokens_user_id_fkey FOREIGN KEY (user_id)"
+                    " REFERENCES users(id) ON DELETE CASCADE"))
+                c.execute(text("ALTER TABLE access_tokens"
+                               " DROP COLUMN IF EXISTS holder_pending_id"))
+                c.execute(text(
+                    "ALTER INDEX IF EXISTS ix_access_tokens_principal"
+                    " RENAME TO ix_access_tokens_user"))
+                for col in ("project_id", "holder_id"):
                     c.execute(text(
-                        f"ALTER TABLE access_tokens DROP COLUMN {col}"))
+                        "ALTER TABLE access_tokens DROP COLUMN IF EXISTS"
+                        f" {col}"))
                 c.execute(text("ALTER TABLE access_tokens"
                                " ALTER COLUMN user_id SET NOT NULL"))
                 c.execute(text(
@@ -2452,8 +2475,8 @@ def test_0066_incremental_model_align():
                     " base_service, env_id) VALUES ('t66-ident', 't66', :e)"),
                     {"e": env})
                 c.execute(text(
-                    "INSERT INTO access_tokens (user_id, kind, name,"
-                    " token_hash, token_hint, expires_at) VALUES"
+                    "INSERT INTO access_tokens (principal_id, kind, "
+                    "name, token_hash, token_hint, expires_at) VALUES"
                     " (:u, 'personal', 't66', 'h66', 'x',"
                     " now() + interval '1 day')"), {"u": uid})
                 c.execute(text(
