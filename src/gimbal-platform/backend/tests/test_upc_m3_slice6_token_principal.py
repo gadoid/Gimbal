@@ -365,7 +365,9 @@ def test_0075_fresh_chain_noop():
         finally:
             eng.dispose()
         command.upgrade(_cfg(sync_url), "head")
-        assert _revision(sync_url) == "0075_token_principal"
+        # 0076 起 fresh 链 head 推进到项目删除进度表(切片 4);本测的
+        # 空转点仍看 0075:fresh baseline 即终态,数据不动、不写迁移审计
+        assert _revision(sync_url) == "0076_project_disposal"
         eng = create_engine(sync_url)
         try:
             with eng.begin() as conn:
@@ -375,6 +377,9 @@ def test_0075_fresh_chain_noop():
                 assert conn.execute(text(
                     "SELECT count(*) FROM audit_logs WHERE action ="
                     " 'token.dispose'")).scalar() == 0
+                # 0076 空 腿:fresh baseline 已按模型建进度表,迁移守卫空转
+                insp2 = inspect(conn)
+                assert insp2.has_table("project_disposal_steps")
             insp = inspect(eng)
             cols = {c["name"] for c in insp.get_columns("access_tokens")}
             assert "principal_id" in cols and "holder_id" not in cols
@@ -576,8 +581,11 @@ class TestDisposal:
 
     async def test_project_delete_audit_failure_rolls_back_everything(
             self, client, monkeypatch):
-        """注入审计失败(dispose 的 db.add 塞入非 ORM 对象 → flush 抛)
-        → 整笔回滚:项目、令牌、投递、两类审计全部回位。"""
+        """0076 管线口径重写:注入审计失败(dispose 步 db.add 塞入非
+        ORM 对象 → 抛)→ dispose 步整笔回滚:令牌/投递回位、dispose
+        审计缺席,断点留在进度行;入口已提交(deleting),修复注入后
+        advance 按实态续跑 → 物理删除 + token.dispose/project.disposal/
+        project.deleted 补账。"""
         import app.models.permission as perm_mod
 
         h_del = await role_headers(client, "s6_pf", role="admin")
@@ -589,27 +597,70 @@ class TestDisposal:
                 self.kw = kw
 
         real_audit = perm_mod.AuditLog
-        monkeypatch.setattr(perm_mod, "AuditLog", _NotMapped)
-        from sqlalchemy.orm.exc import UnmappedInstanceError
-        with pytest.raises(UnmappedInstanceError):
-            # dispose 的 strict flush 失败,异常上抛(不吞)→ 整笔回滚
-            await client.delete(f"/api/projects/{pid}", headers=h_del)
-        monkeypatch.setattr(perm_mod, "AuditLog", real_audit)
+
+        class _SelectivelyBroken:
+            """入口/管线审计照常走真类;仅 token.dispose 处置审计给非
+            ORM 对象 —— dispose 步 strict flush 必炸(精准注入点)。"""
+
+            def __new__(cls, **kw):
+                if kw.get("action") == "token.dispose":
+                    return _NotMapped(**kw)
+                return real_audit(**kw)
+
+        monkeypatch.setattr(perm_mod, "AuditLog", _SelectivelyBroken)
+        # 入口(模块级绑定的 AuditLog)不受补丁影响 → 204;内联推进的
+        # dispose 步(函数内取补丁类)炸 → 端点吞为断点日志,worker 语义
+        r = await client.delete(f"/api/projects/{pid}", headers=h_del)
+        assert r.status_code == 204
         async with db_module.SessionLocal() as db:
             from app.models.project import Project
+            from app.models.project_disposal import ProjectDisposalStep
             from app.models.webhook_delivery import WebhookDelivery
             proj = await db.get(Project, pid)
-            assert proj is not None                    # 项目回位
+            assert proj is not None                    # 项目在(管线中)
+            assert proj.status == "deleting"           # 入口事实;dispose 未及置败
             tok = await db.get(AccessToken, tid)
-            assert tok is not None                     # 令牌回位
+            assert tok is not None                     # 令牌回位(处置整笔回滚)
             n_del = (await db.execute(select(WebhookDelivery.token_id)
                                       .where(WebhookDelivery.token_id == tid)
                                       )).scalars().all()
             assert n_del == []      # 本用例未挂投递,占位防误配
-            from app.models.permission import AuditLog
-            n_any = (await db.execute(select(AuditLog.id).where(
-                AuditLog.resource_type == "project",
-                AuditLog.resource_id == str(pid),
-                AuditLog.action.in_(("token.dispose", "project.deleted")),
+            # 审计查询用补丁前留存的真类(monkeypatch 仍生效中)
+            quiesce_actions = (await db.execute(select(real_audit.action)
+                .where(real_audit.resource_type == "project",
+                       real_audit.resource_id == str(pid),
+                       real_audit.action.in_(("token.dispose",
+                                              "project.deleted",
+                                              "project.disposal")))
+                )).scalars().all()
+            # quiesce 步已成功在案(project.disposal);dispose 审计缺席
+            assert quiesce_actions == ["project.disposal"]
+            # 入口审计走模块级真类:project.delete_started 已在案
+            n_started = (await db.execute(select(real_audit.id).where(
+                real_audit.resource_type == "project",
+                real_audit.resource_id == str(pid),
+                real_audit.action == "project.delete_started",
             ))).scalars().all()
-            assert n_any == []                         # 两类审计都缺席
+            assert len(n_started) == 1
+            n_steps = (await db.execute(select(ProjectDisposalStep)
+                                        .where(ProjectDisposalStep.project_id == pid)
+                                        )).scalars().all()
+            assert sorted(s.step for s in n_steps) == ["dispose", "quiesce",
+                                                       "verify"]
+        # 修复注入 → 实态续跑(advance 幂等重入):物理删除 + 补账
+        monkeypatch.setattr(perm_mod, "AuditLog", real_audit)
+        from app.services.project_disposal import advance_project
+        st = await advance_project(db_module.SessionLocal, pid)
+        assert st == "deleted"
+        async with db_module.SessionLocal() as db:
+            from app.models.project import Project
+            assert await db.get(Project, pid) is None
+            actions = (await db.execute(select(real_audit.action).where(
+                real_audit.resource_type == "project",
+                real_audit.resource_id == str(pid),
+                real_audit.action.in_(("token.dispose", "project.disposal",
+                                       "project.deleted")),
+            ))).scalars().all()
+            # quiesce/dispose 两条管线审计 + token.dispose + 主审计
+            assert sorted(actions) == ["project.deleted", "project.disposal",
+                                       "project.disposal", "token.dispose"]

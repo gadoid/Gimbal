@@ -171,6 +171,11 @@ async def _claim_run(db, sub_id: int, *, manual: bool) -> int | None:
     if tpl.project_id is not None:
         from ..models.project import Project as _Proj
         proj_row = await db.get(_Proj, tpl.project_id)
+        # 删除管线期(0076,§13.1:Deleting 起禁止调度)不再认领 ——
+        # quiesce 步已按 project_deleting 暂停订阅,本闸兜竞态与直写
+        if proj_row is not None and \
+                proj_row.status != _Proj.STATUS_ACTIVE:
+            return None
         proj_uid = proj_row.project_uid if proj_row is not None else None
     sub.state = STATUS_RUNNING
     sub.running_since = now

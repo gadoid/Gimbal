@@ -194,4 +194,9 @@ def downgrade() -> None:
         "DROP TABLE IF EXISTS scheme_repair_events CASCADE"))
     bind.execute(sa.text("DROP TABLE IF EXISTS account_combos CASCADE"))
     op.drop_table("project_members")
+    # 0076 起 project_disposal_steps 的 RESTRICT FK 挂 projects —— 本
+    # 时代不存在;downgrade 腿在终态形状上重放时先卸(真实链 0076 的
+    # downgrade 已先行删表,此处 IF EXISTS 空转),同上方 UPC M2 表口径
+    bind.execute(sa.text(
+        "DROP TABLE IF EXISTS project_disposal_steps CASCADE"))
     op.drop_table("projects")

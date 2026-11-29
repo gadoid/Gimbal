@@ -168,6 +168,10 @@ _ALLOWLIST: dict[str, int] = {
     'routers/users.py:Suite.owner_id == user_id,': 5,
     'routers/users.py:_Proj.kind == "private", _Proj.owner_id == user_id))).scalars())': 1,
     'routers/users.py:sa_update(Suite).where(Suite.owner_id == user_id)': 2,
+    # 0076 项目删除管线:默认私有空间接替者选取(§4 同主私有空间扫描,
+    # 先原子切换默认项 —— 与 project_space.get_default_private_project
+    # 同语义的候选查询,非授权判定放宽)
+    'services/project_disposal.py:Project.owner_id == proj.owner_id,': 1,
 }
 
 

@@ -461,16 +461,50 @@ async def delivery_once(db_factory: Any = None) -> int:
 
 
 async def fail_pending_of_token(db: AsyncSession, token_id: int,
-                                reason: str) -> int:
+                                reason: str, *,
+                                exclude_event: str | None = None) -> int:
     """删除用户流程专用(§3.6):令牌删除前把其 pending 投递显式置
-    failed —— 否则领取面的 ``token_id IS NOT NULL`` 会让它们永远挂着。"""
+    failed —— 否则领取面的 ``token_id IS NOT NULL`` 会让它们永远挂着。
+
+    ``exclude_event``:排除指定事件类型(项目删除管线给
+    ``project.disposal`` 通知留投递窗口 —— 它们的收口在 verify 步,
+    见 services.project_disposal)。"""
     from sqlalchemy import update as sa_update
+    conds = [WebhookDelivery.token_id == token_id,
+             WebhookDelivery.status == "pending"]
+    if exclude_event is not None:
+        conds.append(WebhookDelivery.event_type != exclude_event)
     res = await db.execute(
-        sa_update(WebhookDelivery)
-        .where(WebhookDelivery.token_id == token_id,
-               WebhookDelivery.status == "pending")
+        sa_update(WebhookDelivery).where(*conds)
         .values(status="failed", last_error=reason, next_retry_at=None))
     return int(res.rowcount or 0)
+
+
+async def enqueue_project_disposal(
+    db: AsyncSession, token: Any, payload: dict,
+) -> int | None:
+    """``project.disposal`` 写行(计划 §切片 4):项目删除管线 quiesce
+    步在业务写入同一事务调用(commit 前)。
+
+    通知稳定键 ``(projectId, step, 对象标识)`` 由 payload 自带
+    (``dedupeKey``);``deliveryId`` = 行 id,重发不变 —— 接收方按
+    ``X-Gimbal-Delivery`` / ``dedupeKey`` 去重。令牌必须仍有回调地址
+    (令牌随 dispose 步处置,投递窗口有限 —— 快路径下接收方以可查询
+    通道对账,限制登记台账)。"""
+    return await _guarded(
+        "project.disposal", _enqueue_project_disposal, db, token,
+        payload)
+
+
+async def _enqueue_project_disposal(
+    db: AsyncSession, token: Any, payload: dict,
+) -> int | None:
+    target = await _callback_target(db, token, None)
+    if target is None:
+        return None
+    return await _add_delivery(
+        db, token=token, event_type="project.disposal", url=target[2],
+        payload=payload)
 
 
 async def cleanup_retention(db_factory: Any = None) -> "tuple[int, int]":

@@ -239,6 +239,15 @@ def register_background_tasks() -> None:
         "execution-reconcile",
         max(30, settings.EXEC_RECONCILE_INTERVAL_S),
         periodic_reconcile_once)
+    # 项目删除管线(0076,计划 §切片 4):deleting / delete_failed 项目的
+    # 到期步骤推进(断点守卫 + 实态对账,恢复幂等)—— 入口内联推进是
+    # 快路径,本循环是崩溃恢复与 DeleteFailed 重试的唯一驱动
+    async def _project_disposal_once() -> None:
+        from .services.project_disposal import disposal_tick_once
+        n = await disposal_tick_once()
+        if n:
+            logger.debug("project-disposal: advanced {} project(s)", n)
+    background_tasks.register("project-disposal", 10, _project_disposal_once)
 
 
 def create_app() -> FastAPI:

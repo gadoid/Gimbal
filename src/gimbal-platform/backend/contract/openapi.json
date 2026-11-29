@@ -18632,7 +18632,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
-        "description": "删项目(§4/§13):private = 所有者,默认空间专门闸保护\n(default_space_protected);normal = 项目成员管理员 ∧ Admin+\n(§6 投影 ``project.delete = is_ops`` 于管理员分支 —— 授权删除面\n与授权创建同口径;可见性先行,Admin+ 非成员 404 不旁路);公共项目\n409。有内容 409(project_not_empty,不做级联删除,先清空或迁走);\n历史台账行(资产导入台账/晋升记录)无独立清理入口,随项目显式收口;\n成员行随 CASCADE 消失(项目没了,成员关系无意义)。",
+        "description": "删项目(§4/§13.1 删除状态机,0076):private = 所有者,默认空间\n先原子切换默认项(无活跃接替空间 → 409 default_space_protected,\n§4 每用户恰一默认);normal = 项目成员管理员 ∧ Admin+(§6 投影\n``project.delete = is_ops`` 于管理员分支;可见性先行,Admin+ 非成员\n404 不旁路);公共项目 409。有内容 409(project_not_empty,不做\n级联删除,先清空或迁走);历史台账行(资产导入台账/晋升记录)随\n入口显式收口。\n\n入口事务 = 外部状态 → deleting + 三步内部进度行 + 严格审计;\n外部处置(Quiescing 撤权停调度 / Disposing 停订阅、清秘密引用、\n处置 0075 Token / Verifying 核实后物理删除)由管线步收口\n(services.project_disposal,每步业务写入、进度、outbox 行同事务,\n恢复按实态对账)。204 = 删除已受理:清空项目由内联推进当场物理\n删除(与 M2 快路径等价);名下有非终态 Execution 等阻塞时项目转\ndelete_failed,worker 收口后自动重试。Deleting 起禁止新写入/授权/\n执行/调度(表 B 单源 + 各管理面闸 + _claim_run 调度门)。",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {

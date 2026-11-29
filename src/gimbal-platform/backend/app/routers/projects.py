@@ -184,7 +184,16 @@ async def _require_manage(
     私有 = 所有者(Admin+ 不旁路,他人不可见 → 404);
     普通 = 项目成员管理员(D1:Admin+ 非成员不旁路 —— 列表/详情看不到
     的项目,管理面同样 404;成员但非项目管理员 403);
-    公共 = Admin+(平台治理;public 不落成员行)。"""
+    公共 = Admin+(平台治理;public 不落成员行)。
+    0076(§13.1:Deleting 起禁止新写入/授权):deleting / delete_failed
+    一律 409 ``project_not_active``(删除管线期管理面封闭;archived
+    维持既有语义 —— 归档冻结的是表 B 写/执行面,由各自入口闸管)。"""
+    if project.status in (Project.STATUS_DELETING,
+                          Project.STATUS_DELETE_FAILED):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "project_not_active",
+                    "message": "项目正在删除流程中,管理面已封闭"})
     if project.kind == Project.KIND_PRIVATE:
         if project.owner_id != user.id:
             raise HTTPException(
@@ -859,31 +868,47 @@ async def set_default_space(
 async def delete_project(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> None:
-    """删项目(§4/§13):private = 所有者,默认空间专门闸保护
-    (default_space_protected);normal = 项目成员管理员 ∧ Admin+
-    (§6 投影 ``project.delete = is_ops`` 于管理员分支 —— 授权删除面
-    与授权创建同口径;可见性先行,Admin+ 非成员 404 不旁路);公共项目
-    409。有内容 409(project_not_empty,不做级联删除,先清空或迁走);
-    历史台账行(资产导入台账/晋升记录)无独立清理入口,随项目显式收口;
-    成员行随 CASCADE 消失(项目没了,成员关系无意义)。"""
+    """删项目(§4/§13.1 删除状态机,0076):private = 所有者,默认空间
+    先原子切换默认项(无活跃接替空间 → 409 default_space_protected,
+    §4 每用户恰一默认);normal = 项目成员管理员 ∧ Admin+(§6 投影
+    ``project.delete = is_ops`` 于管理员分支;可见性先行,Admin+ 非成员
+    404 不旁路);公共项目 409。有内容 409(project_not_empty,不做
+    级联删除,先清空或迁走);历史台账行(资产导入台账/晋升记录)随
+    入口显式收口。
+
+    入口事务 = 外部状态 → deleting + 三步内部进度行 + 严格审计;
+    外部处置(Quiescing 撤权停调度 / Disposing 停订阅、清秘密引用、
+    处置 0075 Token / Verifying 核实后物理删除)由管线步收口
+    (services.project_disposal,每步业务写入、进度、outbox 行同事务,
+    恢复按实态对账)。204 = 删除已受理:清空项目由内联推进当场物理
+    删除(与 M2 快路径等价);名下有非终态 Execution 等阻塞时项目转
+    delete_failed,worker 收口后自动重试。Deleting 起禁止新写入/授权/
+    执行/调度(表 B 单源 + 各管理面闸 + _claim_run 调度门)。"""
     proj, _ = await _load_visible_project(db, user, project_id)
     if proj.kind == Project.KIND_PRIVATE:
         # 行锁后复查默认位:并发 set-default 可在预检后提交,预检不含锁
         # 会漏掉「删除前刚成为默认」的窗口(§4 每用户恰一默认)
         await db.refresh(proj, with_for_update=True)
         if proj.is_default:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "default_space_protected",
-                        "message": "默认私有空间不可删除;须先原子切换默认"
-                                   "空间或走用户处置流程(§4/§13)"})
+            # 默认私有空间先原子切换默认项(§13.1):接替者 = 同主另一
+            # 活跃私有空间(最早创建优先,确定性);无接替 → 保护闸
+            from ..services.project_disposal import switch_default_away
+            if await switch_default_away(db, proj, user) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={"code": "default_space_protected",
+                            "message": "默认私有空间不可删除:没有可接替"
+                                       "的活跃私有空间(§4 每用户须恰一"
+                                       "默认);先创建另一个私有空间或走"
+                                       "用户处置流程"})
     elif proj.kind == Project.KIND_PUBLIC:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "public_project_protected",
                     "message": "公共项目不可删除"})
     else:
-        # normal:管理面(成员管理员;Admin+ 非成员已被可见性 404 挡住)
+        # normal:管理面(成员管理员;Admin+ 非成员已被可见性 404 挡住;
+        # _require_manage 同时封闭 deleting / delete_failed 的重复删除)
         await _require_manage(db, user, proj)
         await _require_manage_locked(db, user, proj)  # R3-7 写点重验
         if not has_capability(user, "ops.write"):
@@ -925,8 +950,8 @@ async def delete_project(
                     "message": "项目内仍有内容(场景/套件/组合/集成模板"
                                "/报告定义),需先清空或迁走再删除"})
     # 历史台账行随项目显式收口(§14.2 恢复台账 / §7.2 晋升记录):二者
-    # 都 FK 引用项目且非级联,又没有独立清理入口 —— 留在库里会让「内容
-    # 已清空」的项目在提交时撞 NO ACTION FK(M2 删除闸收口)
+    # 都 FK 引用项目且非级联,又没有独立清理入口 —— 留在库里会让
+    # Verifying 的依赖清零核实永不通过(M2 删除闸收口)
     from sqlalchemy import delete as _del
 
     from ..models.project_promotion import ProjectPromotion
@@ -936,32 +961,21 @@ async def delete_project(
         ScenarioAssetImport.project_id == project_id))
     await db.execute(_del(ProjectPromotion).where(
         ProjectPromotion.project_id == project_id))
-    # S8:项目账户随项目删除(FK NO ACTION —— 显式删,凭证是项目的配置
-    # 不是内容,不进内容闸)
-    from ..models.auth_account import AuthAccount
-    await db.execute(_del(AuthAccount).where(
-        AuthAccount.project_id == project_id))
-    # 0075 项目删除最小闭环 · Token 处置段:先撤引用(pending 投递置
-    # failed;executions/integration_tasks/webhook_deliveries 的 token_id
-    # FK SET NULL 保留台账),再删项目全部令牌行(project_id FK RESTRICT,
-    # 行不删项目删不动)。处置审计同事务 strict(db.add + flush,失败
-    # 异常上抛 —— 本路由不捕不吞,整笔回滚,项目与令牌全部回位);
-    # `project.deleted` 主审计仍在提交后(M2 语义)
-    from .project_tokens import dispose_tokens_for_project
-    await dispose_tokens_for_project(db, user, project_id)
-    proj_id, proj_name = proj.id, proj.name      # 提交会过期实例;审计快照先行
-    await db.delete(proj)
-    await db.commit()
-    # 审计在成功删除之后 —— audit.record 自带 commit,删除失败(回滚)
-    # 时不得留下「已删除」假审计(M2 顺序收口);实例已删,走快照直调
-    from ..services import audit as _audit_svc
+    # ── 0076 删除管线入口:状态 → deleting + 进度行 + 严格审计(同
+    # 事务);提交后内联推进 = 快路径(当场物理删除),失败不回滚入口
+    # —— 断点留在进度行,worker(10s)按实态对账续跑/DeleteFailed 重试
+    from ..core import db as _dbm
+    from ..services.project_disposal import advance_project, start_disposal
 
-    await _audit_svc.record(
-        db, actor_id=user.id,
-        actor_name=user.display_name or user.username,
-        action="project.deleted", resource_type="project",
-        resource_id=str(proj_id), resource_name=proj_name,
-        detail={"name": proj_name})
+    await start_disposal(db, user, proj)
+    await db.commit()
+    from loguru import logger
+    try:
+        await advance_project(_dbm.SessionLocal, project_id)
+    except Exception:  # noqa: BLE001 — 推进断点交还 worker,不吞入口事实
+        logger.opt(exception=True).warning(
+            "project delete: 内联推进失败,项目 {} 由删除管线 worker 续跑",
+            project_id)
 
 
 # ── 实例 × 凭证匹配 ────────────────────────

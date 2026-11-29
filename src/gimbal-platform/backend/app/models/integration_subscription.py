@@ -25,7 +25,10 @@
 (见 :mod:`integration_task` 旧 docstring 的分类表):运行结果唯一
 入口 = integration_runner._finish;运维态(暂停/复活钩子/订阅确认
 CAS)直接写 state;调度 CAS = _claim_due 与手动触发。新增写入点须回
-此登记。
+此登记 —— 0076 项目删除管线已登记:运维态直写 = services.
+project_disposal quiesce 步(项目模板名下订阅按 ``project_deleting``
+暂停、清 due;disposed 步删行),调度门兜底 = _claim_run 拒绝非
+active 项目。
 """
 from __future__ import annotations
 
@@ -111,11 +114,13 @@ class IntegrationSubscription(Base):
     next_run_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     # idle / running / paused
     state: Mapped[str] = mapped_column(String(16), default="idle")
-    # 暂停原因全集与拆表前一致:manual / fail_streak / made_private /
-    # template_changed / auth_failed / missing_credential / scope_denied /
-    # precheck_config / token_revoked / token_invalidated / token_expired /
-    # token_holder_invalid / resource_not_allowed / public_template /
-    # scheme_blocked
+    # 暂停原因全集与拆表前一致 + 0076 新增:manual / fail_streak /
+    # made_private / template_changed / auth_failed / missing_credential /
+    # scope_denied / precheck_config / token_revoked / token_invalidated /
+    # token_expired / token_holder_invalid / resource_not_allowed /
+    # public_template / scheme_blocked / project_deleting(项目删除管线
+    # quiesce 步的运维态直接写(services.project_disposal,新写入点按
+    # 上述分类登记);无恢复面 —— 项目物理删除后订阅行随之删除)
     paused_reason: Mapped[str] = mapped_column(String(32), default="")
     # 本次运行的租约令牌(P0-3.1:认领写入,_finish/_pause_consent_
     # changed 行锁比对,迟到结果丢弃)

@@ -73,6 +73,13 @@ async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
     # 走 _require_manage 的 Admin+ 旁路与凭证面自相矛盾);非成员 404,
     # 成员非管理员 403
     proj = await _load_normal_project(db, project_id)
+    # 0076(§13.1:Deleting 起禁止新写入):删除管线期管理面封闭
+    # (deleting / delete_failed;quiesce 已撤权,本闸兜入口与撤权间
+    # 的窗口与直写布景)
+    if proj.status in (Project.STATUS_DELETING,
+                       Project.STATUS_DELETE_FAILED):
+        raise _bad("project_not_active", "项目正在删除流程中,管理面已封闭",
+                   409)
     my_role = await _my_role(db, user, proj.id)
     if my_role == "admin":
         return proj
@@ -484,16 +491,25 @@ async def decline_holder(
 
 
 async def dispose_tokens_for_project(db: AsyncSession, actor,
-                                     project_id: int) -> int:
-    """项目删除最小闭环(0075)的令牌处置段:pending 投递显式置
-    failed(token_deleted)后**删行**(0075 起 project_id FK RESTRICT,
-    行不删项目删不动;scopes 随 CASCADE,executions/integration_tasks/
-    webhook_deliveries 的 token_id 引用 FK SET NULL 保留台账)。
+                                     project_id: int, *,
+                                     exclude_event: str | None = None) -> int:
+    """项目删除的令牌处置段(0075 最小闭环;0076 起由删除管线 dispose
+    步调用):pending 投递显式置 failed(token_deleted)后**删行**
+    (project_id FK RESTRICT,行不删项目删不动;scopes 随 CASCADE,
+    executions/integration_tasks/webhook_deliveries 的 token_id 引用
+    FK SET NULL 保留台账)。
+
+    ``exclude_event`` 给删除通知(``project.disposal``)留投递窗口:
+    它们的收口(failed(token_deleted))在管线 verify 步按 quiesce
+    台账的 deliveryId 集合做,不在此处一并打死(services.
+    project_disposal)。
 
     Token 处置审计**同事务 strict**:直接 ``db.add(AuditLog(...))`` +
     flush,失败不吞 —— 异常上抛,调用方整笔回滚(项目、令牌、审计
     全部回位);``project.deleted`` 主审计由调用方维持 M2 提交后语义。
-    调用方 commit。返回处置行数。"""
+    ``actor`` 为 None 时(管线步)审计 actor = project-disposal(与
+    0075 迁移审计 ``actor_name='migration'`` 同例)。调用方 commit。
+    返回处置行数。"""
     from ..models.permission import AuditLog
     from ..services.webhook_outbox import fail_pending_of_token
 
@@ -501,14 +517,16 @@ async def dispose_tokens_for_project(db: AsyncSession, actor,
         AccessToken.kind == at.PROJECT_KIND,
         AccessToken.project_id == project_id))).scalars().all()
     for tok in rows:
-        await fail_pending_of_token(db, tok.id, "token_deleted")
+        await fail_pending_of_token(db, tok.id, "token_deleted",
+                                    exclude_event=exclude_event)
     await db.execute(sa_delete(AccessToken).where(
         AccessToken.kind == at.PROJECT_KIND,
         AccessToken.project_id == project_id))
     if rows:
         db.add(AuditLog(
-            actor_id=actor.id,
-            actor_name=actor.display_name or actor.username,
+            actor_id=getattr(actor, "id", None),
+            actor_name=(actor.display_name or actor.username)
+            if actor is not None else "project-disposal",
             action="token.dispose", resource_type="project",
             resource_id=str(project_id),
             detail={"reason": "project_deleted", "count": len(rows),
