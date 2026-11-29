@@ -3505,3 +3505,16 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 「先补 E2E 再切」:下一动作 = ① 3B 派发链收口专项(黄腿转绿)② 真实
 切换(runbook §4:pg_dump 终备 → 0067 → reconcile --apply → head →
 清 dev 案卷 → 断言 → 起服冒烟 + E2E)。M7 = 纯清理。
+
+### 3.51 切片 15 第四段 —— 3B 派发链收口:run.finished 形状解析缺陷修复,Integration 调度腿转绿(commit 9030a3bc)
+
+**取证定根因(演练库行级,零猜测)**:backend-err.log 的 counter drift 日志属**钉版前**旧订阅每分钟触发的执行 301–304/306 —— `execution_jobs.last_error` 全部是「场景声明 working(预览执行),集成任务拒绝触发」,working 线闸工作如设计,非派发链缺陷。钉版后新建 task38 → **execution 305** 完整走通整条链:认领(attempts=1 单 claim)→ 解析 → 冻结(running)→ 拉起执行器实例 1 → 签发(launch_id)→ 握手 **accepted**(dispatch_state=accepted、executor_run_id 在库)→ 引擎真实执行**全绿**(事件流 11 条:GET /api/health → 200、step passed、run.finished `exit_code=0 total=1 passed=1 failed=0`)—— 但执行终态 **failed**、订阅 `run_status=contract`。
+
+**根因**:`_launch_fields_of_finished` 按嵌套 `ev["data"]` 读计数字段,而执行器 SSE `data:` 帧即事件本体、字段在**顶层**(`iter_run_events` yield 的就是已解析帧;演练库 payload 实证无 `data` 键、`exit_code` 在顶层)→ fields 全 None → `details=[]` → `classify_outcome` 落 rule 7 兜底 **contract** → failed;`counts` 全 0 覆盖 `total_runs`(0+0==0 连 counterDrift 标记都不留)。单测夹具喂的正是嵌套形状(与真实引擎形状漂移),故全绿不可见。executions 305/307(total_runs=0,无 drift 标)与订阅 3(fail_streak=2)逐位吻合。
+
+**修复**:`_launch_fields_of_finished` 顶层字段优先(以 `exit_code`/`total` 在场为判据),嵌套 `{"data": …}` 保留兼容;测试夹具 `_FINISHED_OK`/`_FINISHED_CANCELLED` 翻成真实扁平形状当回归钉(FakeHandle 默认事件路径全量随形),新增 `TestLaunchFieldsShape` 三钉(顶层读取/嵌套兼容/全绿 run 必判 ok 不落 contract 兜底),`boundary_3b4` 一处嵌套键直引随形。
+
+**出口**:定向 3b+3b4 51 全绿;全量 15432 xdist **2579/3/0**(基线 2576+3 新增钉,零失败零抖动);Ruff 三文件 detached-HEAD worktree 基线对比双侧全零;`git diff --check` 干净;契约快照不动;dev 库全程零写入。E2E 脚本第⑤步升级:轮询到终态并断言 `done` 且 `passed=1`(240s 上限),登录 401 自动走注册分支(为切换后 dev 全新库准备)。
+
+**停点**:E2E 四腿全绿口径就绪;下一动作 = 真实切换(runbook §4 原地升级 + 整备 + 清理 + 断言),随后 dev 起服冒烟 + E2E(验收 20 第三腿)。
+
