@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 4 切片 6 落档:AccessToken 问责主体 principal_id**:0075 存量令牌清空+审计、user_id 改名不留影子列 + FK NO ACTION、holder_id 删除、ck_token_kind_shape 重定义、project_id FK RESTRICT、换绑提交前行锁资格复验 + 同事务严格审计、删用户/项目删除最小闭环 strict 处置审计同事务、DTO principalId 面与前端同片,7 用例(§3.39);15432 后端全量 `2548 passed / 3 skipped / 0 failed`、前端 vitest `1561 passed / 1 skipped / 0 failed`、compare_metadata 链 head vs 模型 access_tokens 零差异;前轮:切片 5 Carry 值/墓碑与物化(§3.38,`4da18308`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 4 切片 4 落档:项目删除与外部处置**:0076 内部进度表 project_disposal_steps(步骤/对象台账/幂等退避/恢复点,FK RESTRICT)、§13.1 状态机真用 —— Quiescing 撤权停调度 + 统一取消入口处置运行任务、Disposing 停订阅/清秘密引用/处置 0075 Token、非终态 Execution → DeleteFailed 收口重试、Verifying 实态核实后物理删除、默认私有空间原子切换、每步业务写入/进度/outbox 同事务、恢复按实态对账、project.disposal 通知稳定键、两崩溃窗口与 AC-53 实态流转,9 用例(§3.40);15432 后端全量 `2557 passed / 3 skipped / 0 failed`、compare_metadata project_disposal 零差异、前端 vue-tsc/vitest/eslint 全零且生成物 noop;前轮:切片 6 AccessToken 问责主体(§3.39);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -2354,3 +2354,143 @@ delete_failed)+ 内部进度表(步骤/对象/幂等键/重试/恢复点)、Dele
 Execution → DeleteFailed 重试)、Verifying 核实后物理删除、默认私有
 空间原子切换、每步业务写入/进度/outbox 同事务、实态对账恢复、两崩溃
 窗口 + AC-53 实态流转(计划 §切片 4 + 验收 13)。说「继续」即开工。
+
+## 3.40 阶段 4 切片 4:项目删除与外部处置 0076 落档(2026-11-29 续八)
+
+**计划锚点。** `docs/upc-m3-closeout-m4-plan.md` §切片 4 + 验收 13
+(删除中断按实态续跑、outbox 重发后接收方业务效果唯一、无去重能力
+通道留限制)+ D12/AC-53 实态流转(3C 直写 → 本片真实删除流转);
+设计契约 §13.1 删除状态机(Deleting/Quiescing/Disposing/Verifying/
+DeleteFailed → Deleting 唯一回边)+ §13.2 双键。
+
+**迁移 0076(`0076_project_disposal`)。** 新表
+`project_disposal_steps`(内部进度表;外部状态沿用 projects.status,
+0067 已落列与 CHECK):step ∈ quiesce/dispose/verify(CHECK
+ck_project_disposal_step)、status ∈ pending/done/failed(CHECK
+ck_project_disposal_status)、(project_id, step) 唯一、(status,
+next_retry_at) 领取索引、objects JSONB 对象台账(恢复点/对账参考)、
+attempts/next_retry_at 指数退避(30s 起封顶 30min,不限次数)、
+initiated_by FK users SET NULL(物理删除后 project.deleted 主审计
+归属;用户先行删除回落 project-disposal)、project_id FK **RESTRICT**
+(进度行先于项目行删除,verify 步同事务清表删项目)。fresh 链守卫
+空转(baseline 即终态);downgrade 对称删表;0040.downgrade 补
+`DROP TABLE IF EXISTS project_disposal_steps CASCADE`(RESTRICT 挡
+重放腿的删 projects,同该迁移既有「时代外表先卸」口径,test_migrations
+0036 降级腿钉回绿)。写入纪律与恢复语义权威登记在
+`app/models/project_disposal.py` docstring(PROJECT_CONTAINER_DDL
+同款单源纪律)。
+
+**状态机(`app/services/project_disposal.py`)。** 入口
+`start_disposal`(DELETE 路由事务内:status → deleting + 三步
+pending 行 + `project.delete_started` 严格审计 db.add+flush)→
+`advance_project`(可重入推进:单步独立事务 + 断点守卫 + **实态
+对账**,进度行只定位断点不做事实源):
+- **quiesce(Quiescing)**:撤权(普通项目成员行删除;deleting 非
+  active,活跃-admin 触发器不再适用;成员通知同事务撤权前落库)→
+  停调度(项目模板订阅按 **project_deleting** 新原因暂停、清 due;
+  已 paused 不覆盖真实成因,订阅模型 docstring 登记运维态新写入点)→
+  outbox 通知行(事件 **`project.disposal`** 契约增量,稳定键
+  `dedupeKey=(projectId, step, object)`,deliveryId=行 id 重发不变)
+  → 同事务进度 done + `project.disposal` 严格审计(actor =
+  project-disposal,与 0075 迁移审计同例;不含秘密);提交后经
+  **统一取消入口** `cancel_open_executions` 处置运行任务
+  (source=revocation;崩溃由 dispose 对账补请求,取消位幂等)。
+- **dispose(Disposing)**:先按 §13.2 双键对账名下非终态 Execution
+  (queued/running)→ 有则该步转 DeleteFailed(objects 记执行 ids +
+  退避 + status=delete_failed),提交后再请求一轮取消,收口后重试;
+  无则同事务停订阅(删行;executions.subscription_id 无 FK,历史
+  快照保留)+ 清秘密引用(项目凭证池行删除;审计只计数不含秘密)+
+  处置 0075 Token(`dispose_tokens_for_project` 增
+  `exclude_event="project.disposal"` 给删除通知留投递窗口、支持
+  actor=None 管线形态;strict 同事务审计不变)+ 进度 done + 严格
+  审计。
+- **verify(Verifying)**:依赖清零核实(内容五表/恢复台账/订阅/
+  令牌/凭证/成员/非终态执行;事实源=实态,任一非零 → DeleteFailed
+  记 deps 清单)→ 同事务收口剩余 pending 删除通知(failed
+  token_deleted,按 quiesce 台账 deliveryId 集合)+ 删进度行 +
+  删项目行;`project.deleted` 主审计维持 M2 提交后语义
+  (audit.record,归属 = initiated_by,先行删除回落)。
+- **worker**:`disposal_tick_once`(10s,background_tasks 注册
+  "project-disposal")推进 due 管线;入口内联推进 = 快路径(清空
+  项目当场物理删除,与 M2 即删等价;既有用例口径不破),失败不
+  回滚入口、断点留进度行交还 worker。
+
+**Deleting 起禁止新写入/授权/执行/调度。** 表 B `can()` 的
+write/run 活跃闸(既有)+ `_require_manage`(projects.py)与
+project_tokens `_manage_gate` 增 deleting/delete_failed → 409
+`project_not_active`(状态闸先于角色,确定性);project_credentials
+既有 active 闸覆盖;执行授权 `can_run_scenario` 既有;调度门
+`_claim_run` 增项目非 active 拒认领(quiesce 暂停订阅之外兜竞态)。
+默认私有空间先原子切换默认项(`switch_default_away`:接替者 =
+同主最早**活跃**私有空间,先清旧后置新同 AC-01 序;审计
+`project.default_switched` reason=project_delete;无接替 → 409
+`default_space_protected`,§4 每非系统用户须恰一默认 —— 唯一空间
+不可自证接替,用户处置流程承接)。owner-compare 守卫白名单 +1
+(`Project.owner_id == proj.owner_id`,同主扫描,非授权放宽)。
+
+**用例(新文件 `test_upc_m3_slice4_project_disposal.py`,9 个)。**
+① 0076 迁移腿(0075 时代真腿:列/双 CHECK/唯一/领取索引/FK
+RESTRICT 反射/initiated_by;RESTRICT 拒带进度行的项目直删;fresh
+守卫空转;downgrade 对称删表);② 清空项目内联快路径(行/成员/
+令牌/进度行清零,审计链 delete_started → disposal×2 → deleted,
+成员通知在案);③ 非终态 Execution → delete_failed(对象台账 +
+退避记账)+ AC-53 实态读拒(delete_failed 拒历史读取、可查询通道
+200 出 status)+ 收口后 disposal_tick_once 实态续跑物理删除 +
+双键悬空 404;④ 崩溃窗口①(外部操作已完成但本地进度未写):执行
+已收口而 dispose 进度停在断点 → advance 按实态对账,统一取消入口
+零调用(不重复取消);⑤ 崩溃窗口②(发送成功但 delivered 未写):
+行仍 pending,租约清零后重发同一行,接收方两次同 deliveryId + 同
+dedupeKey(业务效果唯一);⑥ Quiescing 对账:已 paused
+(made_private)不覆盖真实成因、idle 按 project_deleting 暂停清
+due、成员撤权一次到位、订阅 ids 进台账,布景模板收口后管线走完;
+⑦ verify 依赖核实(杂散恢复台账行 → deps:ledger DeleteFailed,
+依赖清零 + 退避到期 → tick 物理删除);⑧ 默认空间原子切换(接替
+者成唯一默认、审计带 fromProjectId/reason);⑨ 删除管线期封闭面
+(令牌管理 409 状态闸先于角色、成员授权面 404 撤权封闭、到期
+订阅 claim_scheduled 拒认领保持 idle)。存量更新:切片 6 文件
+(fresh 链 head 断言改 0076、空转点保留 0075 口径 + 0076 空 腿
+断言;审计失败注入重写为管线语义 —— 入口审计不受补丁影响 204、
+dispose 步 strict flush 炸 → 整笔回滚断点在案、修复后 advance
+实态续跑补账四审计)、webhook_outbox(fail_pending_of_token 增
+exclude_event;新 enqueue_project_disposal)、契约快照重生
+(DELETE docstring + error-codes 行号引用,无形状变化)、前端
+生成物 noop、0040.downgrade 与 owner-compare 白名单(见上)。
+
+**台账限制登记(验收 13「无去重能力的通道留限制」)。**
+① webhook 通道的去重责任在接收方:平台保证 deliveryId(= 行 id)
+与 dedupeKey 稳定且重发不变,接收方不实现去重时,重发窗口内可能
+重复消费 —— 须以可查询通道(GET /projects/{id} 外部状态)对账;
+② `project.disposal` 通知为 best-effort:快路径(无阻塞)下令牌
+随 dispose 即刻处置,投递窗口可能归零(行按 token_deleted 收口),
+仅阻塞管线(delete_failed 存续期)保证窗口;③ 删除进度无人工重试
+入口:DeleteFailed 由 worker 指数退避自动重试(30s→30min 封顶,
+不限次数),非终态执行收口即续跑;④ quiesce 撤权后普通项目的
+删除中/失败态对 API 不可见(成员行已撤,可见性=成员),仅私有
+空间属主可经查询通道对账。
+
+**出口证据。** 定向回归多批全绿(切片 4 新 9 + 令牌/迁移/AC-53/
+lifecycle/container/integration/webhook/guard 族);15432 静默
+xdist 全量 **`2557 passed / 3 skipped / 0 failed`**(2548 基线 +
+9 净新增);compare_metadata(temp_schema 全链造形同口径)
+**project_disposal 零差异**(余 2 项既有 carry 唯一约束表达式
+噪声,切片 5 在档);alembic 单链 head `0076_project_disposal`
+(76 revision);Ruff 新文件零违例、变更文件逐对齐平基线
+(webhook_outbox 新增注解先超 2 → 去 UP037 引号回平);前端
+vue-tsc 零错、vitest `174 files / 1561 passed / 1 skipped /
+0 failed`、eslint 全量零错、生成物 noop;`git diff --check`
+干净(仅既有 CRLF 警示);开发库 5432 全程未动(期间仅重启
+15432 测试容器)。
+
+**停点状态。** 阶段 4 按序推进一格:切片 4 关账。下一片 =
+**切片 7 项目作用域 API**(计划 §切片 7):抽取服务 + 项目薄路由
+(冻结设计 §9 之外唯一新增契约 = GET/PATCH /projects/{id}/settings
+聚合设置,登记适配器;ProjectPatchIn 去 defaultEnvironmentId,旧
+字段 422 不静默)、默认环境写面唯一化(Public 显式拒绝)、账户
+组合诊断/探测上下文只读端点(切片 13 前置)、项目作用域
+scenarios/suites/exec-configs/carry(defaults、bindings、实例档
+与 fields)/integration-tasks/report-definitions(carry 的
+scope/projectId 查询参数随调用方迁移退役;report_definition 表 B
+勘误:read 补 member、write 补 contributor;copy 遵循 D5)、错误
+契约统一(不可见 404 not_found / 能力门 403 capability_forbidden)、
+被替代全局端点/旧参数单列清单交切片 12 同提交退役。说「继续」
+即开工。
