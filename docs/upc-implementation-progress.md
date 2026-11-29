@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-11-29(**阶段 4 切片 5 落档:Carry 值/墓碑与物化**:0074 Text→JSONB + removed 墓碑约束、严格 union DTO 贯通九面、JSON Pointer 点段 422/嵌套键 201、merge 递归逐叶 source、前端编辑页/CSV/promotion/exec-config union 适配,11 用例(§3.38);15432 后端全量 `2541 passed / 3 skipped / 0 failed`、前端 vitest `1561 passed / 1 skipped / 0 failed`,契约 +1 码(carry_pointer_invalid)与 openapi union 形重生;前轮:切片 3B 收尾(§3.37,`cf7fdd6c`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
+> 最后更新:2026-11-29(**阶段 4 切片 6 落档:AccessToken 问责主体 principal_id**:0075 存量令牌清空+审计、user_id 改名不留影子列 + FK NO ACTION、holder_id 删除、ck_token_kind_shape 重定义、project_id FK RESTRICT、换绑提交前行锁资格复验 + 同事务严格审计、删用户/项目删除最小闭环 strict 处置审计同事务、DTO principalId 面与前端同片,7 用例(§3.39);15432 后端全量 `2548 passed / 3 skipped / 0 failed`、前端 vitest `1561 passed / 1 skipped / 0 failed`、compare_metadata 链 head vs 模型 access_tokens 零差异;前轮:切片 5 Carry 值/墓碑与物化(§3.38,`4da18308`);实施计划 = `docs/upc-m3-closeout-m4-plan.md`)
 
 ---
 
@@ -2257,3 +2257,100 @@ NOT NULL 重定向(user_id 改名不留影子列)、holder_id 删除、
 ck_token_kind_shape 重定义、project_id 常态读写参与鉴权、换绑/停用/
 改密/删除按 principal_id、项目删除最小闭环、并发删除/换绑与失格
 拒绝(计划 §切片 6 + 验收 14)。说「继续」即开工。
+
+## 3.39 阶段 4 切片 6:AccessToken 问责主体 principal_id 落档(2026-11-29 续七)
+
+**迁移 0075(单链 0074 → 0075,fresh 链守卫空转)。** 存量访问令牌
+不迁移:审计条数(action `token.dispose`,detail 带 count)后清空
+`access_tokens`(scopes 随 CASCADE),`integration_tasks.token_id` /
+`webhook_deliveries.token_id` 显式置空(executions 已随 0073 清空,
+引用 FK 本就 SET NULL)—— 用户重新签发并重新注册模板回调。`user_id`
+直接 RENAME 为 `principal_id`(无影子列):NOT NULL,FK `users` 由
+CASCADE 改 **NO ACTION**(删用户必须先处置名下令牌,直接 SQL 整笔
+拒绝 —— CASCADE 会先级联删令牌、约束检查不到任何行);旧自动命名 FK
+删除重建为 `fk_access_tokens_principal`,目录零 user_id 残留。
+`holder_id` 随迁移删除(负责人 = principal_id 本尊;创建点从「user_id
+空 + holder_id」双列改直接写 principal_id),`holder_pending_id` 保留
+只记录换绑待确认工作流。`project_id` 加 FK `projects` **RESTRICT**
+(删项目先处置令牌)。`ck_token_kind_shape` 重定义(文本单源
+`app.models.access_token._TOKEN_KIND_SHAPE_CK`):个人 = 主体非空 ∧
+无项目、项目 = 两者都非空(旧形状要求项目令牌属主列空,原样施加会
+拒绝所有项目令牌)。索引 `ix_access_tokens_user` 随列改名
+`ix_access_tokens_principal`。0052 时代守卫补强:仅按列存在性守卫会
+在 fresh 链把已随 0075 删除的 holder_id 加回来 —— 以 `user_id` 在
+位为时代标记整体空转(0063 纪律的时代标记变体)。
+
+**模型与全部读写点切换(不留双主体并存期)。** 鉴权(`authenticate`:
+项目令牌负责人派生判定按 principal_id)、`holder_problem`(待指派态
+随 NOT NULL 消失)、`can_manage/can_view`、列表/详情/额度/范围校验/
+凭证池(access_tokens 路由)、me 统计与提醒、改密失效(auth)/密码
+重置(users)/停用失效 + 失格提醒(users)、run_precheck 范围预检、
+integration runner/dispatch 运行前复核 —— 全部切 principal_id。
+DTO 无残留:个人面 `ownerId/ownerName` → `principalId/principalName`,
+项目面 `holderId/holderName/holderValid/holderProblem` →
+`principalId/principalName/principalValid/principalProblem`
+(`holderPendingId/holderPendingName` 保留 = 换绑工作流字段);签发入参
+`holderId` → `principalId`。前端同片:`project_tokens.ts`/
+`access-tokens.ts` 类型、ProjectTokensPanel 失格旗标/负责人展示/签发
+表单、面板测试 mock,生成 openapi.ts 重生。
+
+**换绑(`_apply_holder`)。** principal_id 改写 + 令牌注册模板迁移 +
+**提交前**新负责人资格行锁复验(ProjectMember FOR UPDATE,与降级/
+移除写面串行;复验排在迁移钩子之后提交之前,入口快速预检挡不住
+检查后失格)→ 失格 409 整笔回滚(principal 改写/模板迁移/审计零残留)
++ **同事务严格审计**(直接 `db.add(AuditLog)`,不吞错 —— flush 失败
+随整笔换绑回滚)。停用/改密/删除按 principal_id:删用户先处置个人
+令牌 + 本人持有的项目令牌(pending 投递显式 failed(token_deleted),
+处置审计同事务 strict 在案)。
+
+**项目删除最小闭环(本片交付)。** `dispose_tokens_for_project`:
+撤引用(pending 投递置 failed;executions/integration_tasks/
+webhook_deliveries 的 token_id FK SET NULL 保留台账)→ 删项目全部
+令牌行(project_id FK RESTRICT,行不删项目删不动)→ `token.dispose`
+审计直接同事务 `db.add` + **flush**(失败异常上抛,调用方不捕不吞,
+整笔回滚:项目/令牌/审计全回位)→ 删项目;`project.deleted` 主审计
+维持 M2 提交后语义。
+
+**用例(新文件 `test_upc_m3_slice6_token_principal.py`,7 个):**
+① 0075 升级腿(0074 形 fixture:两类令牌 + 范围行 + 注册模板 +
+pending 投递 → 清空 + 引用置空 + 审计 count=3;列/FK/索引/CHECK
+断言;两类令牌放行、错形三腿(项目无项目/个人带项目/主体 NULL)拒;
+RESTRICT 拒直接删项目、NO ACTION 拒直接删用户(私有容器先处置后
+残留唯一引用 = 令牌)、处置后全链贯通;downgrade 形态还原 + 旧 CHECK
+还位,数据有损不复活);② fresh 链空转(baseline 即终态,数据不动、
+不写迁移审计);③ 换给自己立即生效 + 同事务严格审计
+(fromPrincipal/toPrincipal);④ 提交前资格复验:迁移钩子注入并发
+失格先赢 → 409、principal/审计整笔回滚、降级他事务保留;
+⑤ 删用户处置(个人 + 项目令牌行删、投递 failed、audit count=2 带
+kind 分型);⑥ 项目删除最小闭环(行已删、投递 failed + SET NULL、
+token.dispose 与 project.deleted 双审计在案);⑦ 审计失败注入
+(非 ORM 对象进 session → UnmappedInstanceError 上抛)→ 项目/令牌/
+两类审计全回位。存量更新:m2b_q2(DELETE 断言改「行已删 + strict
+审计在案」、DTO principalId 面)、inbound_fixtures.mk_token
+(user_id → principal_id,连带 14 个调用文件)、test_access_tokens
+(挪属主 leg + principalName)、reset_password_security(直插形)、
+grep_guard_owner_compare 白名单删两行 holder_id 条目(改名后形状
+不在守卫域)、test_migrations(0038 ORM 关键字、0039 造形 DROP
+projects CASCADE(0075 FK 挂靠)、0045/0066 时代种子列名、0052 时代
+造形补 0075 逆腿)。
+
+**出口证据。** 定向回归多批全绿(切片 6 新 7 + 令牌/集成/迁移/处置
+族约 1100 用例 `-n0`;期间修复:0052 fresh 链 holder_id 回加、种子
+缺私有空间/成员 admin 触发不变量、FK 动作反射读 options 子字典、
+升级清空后 NO ACTION 腿需重造令牌、users.py 重复导入 Ruff 超基线);
+15432 静默 xdist 全量 `2548 passed / 3 skipped / 0 failed`(2541
+基线 + 7 净新增);compare_metadata(链 head vs 模型,tests 助手
+同口径造形)**access_tokens 零差异**(9 项既有噪声均为 carry 唯一
+约束表达式与 server_default 反射,与本片无关);前端 vue-tsc 零错、
+vitest `174 files / 1561 passed / 1 skipped / 0 failed`、eslint 全量
+零错;Ruff 新文件零违例、变更文件 30/30 逐对齐平基线(users.py 先
+超 6 vs 1,去重导入后回平);alembic 单链 head `0075_token_principal`
+(75 revision);`git diff --check` 干净;开发库 5432 全程未动。
+
+**停点状态。** 阶段 4 按序推进一格:切片 6 关账。下一片 = **切片 4
+项目删除与外部处置(0076)**:外部状态机(active/archived/deleting/
+delete_failed)+ 内部进度表(步骤/对象/幂等键/重试/恢复点)、Deleting
+禁写、Quiescing 撤权停调度、Disposing 统一取消入口(名下非终态
+Execution → DeleteFailed 重试)、Verifying 核实后物理删除、默认私有
+空间原子切换、每步业务写入/进度/outbox 同事务、实态对账恢复、两崩溃
+窗口 + AC-53 实态流转(计划 §切片 4 + 验收 13)。说「继续」即开工。
