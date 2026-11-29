@@ -2494,3 +2494,165 @@ scope/projectId 查询参数随调用方迁移退役;report_definition 表 B
 契约统一(不可见 404 not_found / 能力门 403 capability_forbidden)、
 被替代全局端点/旧参数单列清单交切片 12 同提交退役。说「继续」
 即开工。
+
+
+## 3.41 阶段 4 切片 7:项目作用域 API 落档(2026-11-29 续九)
+
+**计划锚点。** `docs/upc-m3-closeout-m4-plan.md` §切片 7 + 验收 16
+(项目 API 腿)+ D5(copy 归属)与 D6(项目作用域 API 唯一正式契约,
+被替代面随切片 12 同提交退役);设计 §6/§7 授权与能力矩阵、§9
+ProjectContext、§21 路由规则(路径与父资源归属不一致拒绝;请求体不
+允许覆盖路径归属;不可见 404、无操作权 403、非法输入 422)。无库变
+更 —— 本片零迁移,head 保持 `0076_project_disposal`。
+
+**settings 聚合端点(冻结设计 §9 之外唯一新增契约,登记为增量)。**
+`GET/PATCH /projects/{id}/settings`(`ProjectSettingsOut/
+ProjectSettingsPatchIn`):默认环境唯一写面 —— 名称/描述等元数据仍走
+`PATCH /projects/{id}`;写门 = 管理面(`_require_manage` +
+`_require_manage_locked` + `_require_active`,归档/deleting 409
+`project_not_active`)+ §7 `project_default_environment` 能力门
+(Public 的 GET 与 PATCH 整模块 403 `capability_forbidden`,M4 切片
+10 以该码判定「模块能力未开」);环境不存在 422
+`environment_not_found`;审计 `project.settings_patched`。
+`ProjectPatchIn` 去 `defaultEnvironmentId`:model_validator(mode=
+"before") 显式拒该键 → 422 指路(不静默忽略,不留第二个写面);
+s22 API 用例同步改走 settings 面。
+
+**项目薄路由(`app/routers/project_scoped.py`,prefix
+`/projects/{project_id}`)。** 六域:scenarios(GET/POST/execute/
+copy)、suites(GET/POST)、exec-configs(全操作面:GET/POST/GET/
+PATCH/default/copy/DELETE/drift)、carry(defaults GET/PUT、
+bindings/{service} GET/PUT、bindings/{system}/instances/{env_id}
+GET/PUT、bindings/{service}/fields)、integration-tasks(GET/POST/
+GET 详情)、report-definitions(GET/POST/GET/PUT/DELETE)。实现形态
+= **薄路由**:与全局被替代面共用同一实现 —— 场景创建/套件创建/
+执行配置/集成任务/carry 委托既有处理函数(`?projectId=` 与 body
+归属键被路径钉死),报告定义读写走 `services/report_definitions.py`
+抽取,复制走 `services/scenario_faces.py`(D5 专属语义)。统一门
+`_project`:可见性 404 `not_found`(读写同判)→ 能力门 403
+`capability_forbidden`(模块关闭;§7 矩阵关闭的容器)→ 生命周期写
+闸 409 `project_not_active`(§13.1);请求体越权改归属 422
+`path_body_conflict`;可见但无操作权 403(角色域码
+`project_role_readonly` / `not_project_admin`)。
+
+**错误契约统一(登记)。** 项目不存在或对当前主体不可见 → 404
+`not_found`;模块能力门 → 403 `capability_forbidden`(M4 切片 10
+按这两码分别判定项目失效与模块关闭);归档/删除态写 → 409(与既有
+R3-6 面同码);角色不足 → 403;归属冲突 → 422。
+
+**copy 遵循 D5(`services/scenario_faces.copy_in_project`)。** 路径
+项目必须是源对象归属(否则 404 不泄露);目标由请求体
+`targetProjectId` 显式指定(缺省 422 `target_project_required`);
+目标过 `zone.ensure_can_create_in_project` 三 kind 统一创建门
+(能力 + 同区映射一次判清:私有属主 / 普通可写成员 / 公共 422
+`public_project_create_forbidden`);重名软校验按**目标项目**域
+(409 `name_taken` + `suggestion`);深拷贝复用
+`scenario_store.copy_scenario`(project_id 参数,users 恒剥)。
+
+**report-definitions 写面补齐 + 表 B 勘误。**
+`services/report_definitions.py`(ReportFaceError + validate_m2 单
+源,M2 保存面校验自路由抽取):创建归属 = 路径项目(三类项目同一
+路径;公共创建 = 治理面 Admin+,403 `capability_forbidden`;私有
+属主 / 普通可写成员);更新与删除要求定义属于路径项目(不符 404)+
+表 B 行谓词(`can()`),可见但无操作权 403。`_ownership.TABLE_B`
+`report_definition` 勘误:read `[o, mem, pr]`(补 member)、write
+`[o, con, mnt]`(补 contributor)、delete `[o, con, mnt, pa]`(补
+contributor)—— 对齐场景/套件;`tests/authz_expected.yaml` table_b
+同步(matrix 504 格对拍自动重推);全局面 GET 详情/PUT/DELETE 经
+`can()` 同享勘误谓词。请求体 `public` 旗标在项目作用域一律 422
+(归属翻转旧写法随全局写面切片 12 退役)。
+
+**账户组合诊断与探测上下文(只读;切片 13 前置)。**
+`services/account_combo.diagnose_entries`(逐条目:aliasRegistered /
+baseMatch / system / instanceCount / myAccountsLoaded /
+projectAccountsAvailable / ok = registered ∧ baseMatch;ref 解析
+判定与 slot-status 同构,聚合布尔零明文)+ `find_reuse_candidate`
+(项目内按 name 查找,命中按 **service 排序**比较 {service, alias}
+对,完全一致才 `exactMatch` —— 相同名称不同 alias 不得误复用,
+切片 13 重试语义)。端点:POST
+`/projects/{id}/account-combos/probe-context`(草稿探测,无副作用)
++ GET `/{combo_id}/diagnosis`。
+
+**Carry 作用域裁定(登记)。** 公共项目路径 = 公共层(读全员;写
+Admin+ 403 `capability_forbidden`);普通项目 = 项目层(读成员 404
+非成员;写项目管理员 ∨ Admin+ 旁路 —— 与全局 `?scope=` 同门);
+私有空间现实现未接入 carry 值层(`carry_store.visible_scopes` 无
+私有空间)→ 403 `capability_forbidden`(§7 私有 Carry 待开放,限制
+登记)。`fields` 面门 = 本项目 carry 写面(编辑者才需要面;全局面
+MemberUser 不放行私有/普通项目编辑者)。
+
+**被替代全局端点 / 旧参数清单(交切片 12 同提交退役,D6)。**
+被替代 → 项目作用域承接面:
+1. `GET /scenarios?projectId=` → `GET /projects/{id}/scenarios`;
+2. `POST /scenarios?projectId=` → `POST /projects/{id}/scenarios`;
+3. `POST /scenarios/{id}/copy`(复制到我,缺省落私有区)→
+   `POST /projects/{id}/scenarios/{id}/copy`(D5);
+4. `POST /runs`(body.scenarioId 场景执行)→
+   `POST /projects/{id}/scenarios/{id}/execute`;
+5. `GET /suites?projectId=` → `GET /projects/{id}/suites`;
+6. `POST /suites`(body.projectId)→ `POST /projects/{id}/suites`;
+7. `GET /exec-configs?projectId=` →
+   `GET /projects/{id}/exec-configs`;
+8. `POST /exec-configs`(scope=project)→
+   `POST /projects/{id}/exec-configs`;
+9. `/exec-configs/{id}` 及 default/copy/DELETE/drift 的项目行 →
+   `/projects/{id}/exec-configs/{id}`(个人行面保留);
+10. `/carry/*?scope=project&projectId=` →
+    `/projects/{id}/carry/*`;
+11. `/carry/*?scope=global` → `/projects/{公共项目id}/carry/*`
+    (公共层 = 公共项目的同一模块);
+12. `GET /carry/bindings/{service}/fields`(MemberUser 面)→
+    `/projects/{id}/carry/bindings/{service}/fields`;
+13. `GET /integration/tasks?projectId=` →
+    `GET /projects/{id}/integration-tasks`;
+14. `POST /integration/tasks`(body.projectId /
+    visibility=public 翻转)→
+    `POST /projects/{id}/integration-tasks`;
+15. `GET /integration/tasks/{id}`(项目上下文拼装)→
+    `GET /projects/{id}/integration-tasks/{id}`;
+16. `POST /report-definitions`(`public` 标志翻转归属)→
+    `POST /projects/{id}/report-definitions`;
+17. `PATCH /projects/{id}` 带 `defaultEnvironmentId` →
+    `PATCH /projects/{id}/settings`(本片已 422)。
+订阅/令牌/执行详情等 per-task/per-object 面本就对象寻址,不属于
+替代面。**确需保留的跨项目聚合 API 单列清单**(切片 12 复裁):
+`GET /scenarios`(跨项目检索 + /signals + /facets)、
+`GET /suites`(公共库页)、`/exec-configs` 个人面(scope=user)、
+`GET /carry/bindings`(可见层并集合并视图,编排器消费)、
+`GET /report-definitions`(三区并集列表)、`POST /runs`(引擎面:
+graph/adhoc/令牌入站)。
+
+**用例(`tests/test_upc_m3_slice7_project_scoped_api.py`,19 个)。**
+settings 四面(聚合读写 + 旧 PATCH 422 + Public 能力门 + 角色/
+归档/deleting 闸);项目 scenarios 列表/创建(私有 + 普通角色门 +
+查询参数忽略语义);copy D5 正腿/缺目标 422/跨路径 404/项目域重名
+409+suggestion/公共目标同区映射 422;execute 正腿(执行行实落 +
+launch 捕获)/body 越权 422/跨路径 404/公共能力门;suites 列表/
+创建 + body 越权;exec-configs 全操作面 + scope 钉死 + 跨项目行
+404 + Public 模块门;carry 项目层读写门/公共层/私有空间 403;
+integration-tasks 列表/创建/详情 + body 越权;report-definitions
+普通项目 admin/member/user 三角色(表 B 勘误语义)+ 跨项目 404 +
+公共创建治理面 + M2 形状闸;组合探测上下文(exactMatch 复用/
+同名不同 alias 不误复用/未登记别名/诊断信号/账户装载翻真/零明文)
++ 非成员 404;统一错误契约 404 扫描(八路径读写同判)。
+
+**出口证据。** 15432 静默全量 xdist **2576 passed / 3 skipped /
+0 failed**(基线 2557 + 新 19;前两轮全量间发 `asyncpg
+OutOfMemoryError: out of shared memory` —— PG 锁表溢出,测试容器
+`max_locks_per_transaction` 64 → 512(ALTER SYSTEM + restart,仅
+15432;开发库 5432 未动)后整轮零错);定向:authz 矩阵 504 对拍、s22
+settings 改写腿、s11/s16/s40、exec-configs、切片 4/6 项目域全绿;
+单链 head `0076_project_disposal` 不变(76 revision;本片零迁移);
+Ruff 新文件(project_scoped/report_definitions/scenario_faces/新
+用例)零违例、变更文件 19 = 基线 19 齐平(owner-compare 守卫补
+组合诊断本人池查询白名单 + 理由);契约重生:20 新路径 + 9 新
+schema + ProjectPatchIn 去字段,零路径删除;前端 vue-tsc 零错、
+vitest 全绿、eslint 零错、生成物二轮 noop;`git diff --check`
+干净;开发库 5432 全程未动。
+
+**停点状态。** 阶段 4 下一片 = **切片 8 · M3 出口**(计划 §切片 8):
+只复跑与登记、不改代码 —— M2 样例七面装配、装配入口清单全部负向
+用例、AC-48/49/50/53、§11.2 与 §11.5 一致性、既有 suite_graph、3B
+Integration 事务链(含队列接入与实例换代)与 3C 可见性矩阵;含点键
+422 与嵌套键 201 须有新证据;Integration Suite 订阅 409 过渡行为
+登记承接里程碑。说「继续」即开工。
