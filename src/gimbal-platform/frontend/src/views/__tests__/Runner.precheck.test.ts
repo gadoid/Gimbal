@@ -97,7 +97,7 @@ describe('Runner 预检行 · 内置凭证告警', () => {
     const warn = w.get('[data-testid="precheck-shadowed-0"]')
     expect(warn.text()).toContain('gitlab、jira')
     expect(warn.text()).toContain('内置凭证')
-    expect(warn.get('a').attributes('href')).toBe('/auths')
+    expect(warn.get('a').attributes('href')).toBe('/profile/credentials')
   })
 
   it('空清单(或旧后端无该字段)→ 不出告警', async () => {

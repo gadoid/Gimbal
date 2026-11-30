@@ -8,12 +8,12 @@
  * 1) **按项目缓存 + 每请求带 seq** —— 项目内停留(context 已就绪)零
  *    重取;每次 fetch 带当次 seq,store 侧成功/失败回调先比 seq,过期
  *    响应零写入(与切片 9 useServerList 同一防乱序机制)。
- * 2) **重进一律重取** —— enter() 只在「当前绑定即该项目」时视为停留
- *    不重取;刷新、深链接恢复、离开后切回同一项目都视为重进:seq 递增
- *    作废旧回调 + 重新拉取。授权请求成功前 **不渲染任何缓存内容**:
- *    ``currentContext`` 只在 state === 'ready' 时吐 context,项目元
- *    数据、操作面、受限列表、草稿和错误态都拿不到旧值(读不到 = 渲染
- *    不到,靠构造不靠调用方记得);失败进入错误态。
+ * 2) **重进一律重取** —— enter() 只在「当前绑定即该项目且 ProjectLayout
+ *    仍挂载」时视为停留不重取;离开项目路由只解绑并取消在飞,保留最近
+ *    项目供全局侧栏展示。重新进入项目时 seq 递增作废旧回调 + 重新拉取。
+ *    授权请求成功前 **不渲染任何缓存内容**:``currentContext`` 只在
+ *    state === 'ready' 时吐 context,项目元数据、操作面、受限列表、草稿和
+ *    错误态都拿不到旧值(读不到 = 渲染不到,靠构造不靠调用方记得);失败进入错误态。
  * 3) **失效按寻址对象 + 结构化错误码判定,不按状态码猜** ——
  *    ``reportFailure(projectId, err, scope)``:scope = 调用方声明的
  *    请求寻址('project' = 项目本身 / settings / 项目下集合与计数;
@@ -80,8 +80,10 @@ export const useProjectStore = defineStore('project', () => {
   const drafts = useScenarioDraftStore()
 
   const entries = ref<Record<number, ProjectEntry>>({})
-  /** 当前绑定(ProjectLayout 挂载的项目);null = 未绑定/已离开。 */
+  /** 当前或最近绑定项目;全局页面保留,身份变化时清空。 */
   const currentId = ref<number | null>(null)
+  /** ProjectLayout 是否仍挂载;离开项目路由后保留 currentId 但重新进入必须重取。 */
+  const layoutBound = ref(false)
 
   function ensureEntry(projectId: number): ProjectEntry {
     let e = entries.value[projectId]
@@ -137,27 +139,28 @@ export const useProjectStore = defineStore('project', () => {
   // ── 对外:进入 / 离开 ─────────────────────────────────────────
   /**
    * 绑定项目(ProjectLayout 挂载 / projectId 参数变更时调用)。
-   * 当前绑定即该项目 → 视为项目内停留(模块页签切换),零重取;
+   * 当前绑定即该项目且 Layout 仍挂载 → 视为项目内停留(模块切换),零重取;
    * 否则视为进入/重进:旧绑定取消在飞,当项目 seq 递增作废一切旧回调
-   * 后重新拉取(刷新、深链接、切回同一项目一律重取 context)。
+   * 后重新拉取(刷新、深链接、从全局页切回同一项目一律重取 context)。
    */
   function enter(projectId: number): void {
-    if (currentId.value === projectId) return
-    if (currentId.value !== null) cancelInFlight(currentId.value) // 切换取消在飞
+    if (currentId.value === projectId && layoutBound.value) return
+    if (currentId.value !== null) cancelInFlight(currentId.value)
     currentId.value = projectId
+    layoutBound.value = true
     const e = ensureEntry(projectId)
-    e.seq += 1 // 重进一律重取:旧缓存回调就地作废
+    e.seq += 1
     e.state = 'loading'
     e.errorKind = null
     e.errorMsg = null
     void fetchContext(projectId, e.seq)
   }
 
-  /** 解绑(ProjectLayout 卸载):取消在飞;缓存保留但重进必重取。 */
+  /** 解绑(ProjectLayout 卸载):取消在飞;保留最近项目供全局侧栏,重进必重取。 */
   function leave(): void {
     if (currentId.value === null) return
     cancelInFlight(currentId.value)
-    currentId.value = null
+    layoutBound.value = false
   }
 
   // ── 对外:失败上报(失效判定单点)────────────────────────────
@@ -196,6 +199,7 @@ export const useProjectStore = defineStore('project', () => {
     () => {
       entries.value = {}
       currentId.value = null
+      layoutBound.value = false
       drafts.clearAll()
     },
   )

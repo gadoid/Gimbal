@@ -1,4 +1,4 @@
-<!-- SuitesCard.vue — 工作台注册卡:我的用例集(→ /suites)。
+<!-- SuitesCard.vue — 工作台注册卡:用例集速览(→ 项目列表)。
      用例集组(IA 调整新增,此前无工作台摘要卡。
      计数徽标 = 服务端 total(§7 第 6 条与完整页同源);行深链管理页
      (与 SuiteLibrary 行点击同语义:最近运行失败直达运行记录页签)。
@@ -9,10 +9,10 @@
       <span class="chead-icon ci-blue">
         <SlibIcon name="stack" :size="14" />
       </span>
-      <span class="chead-title">我的用例集</span>
+      <span class="chead-title">用例集速览</span>
       <span class="chead-count">{{ total }}</span>
       <span class="chead-spacer" />
-      <router-link to="/suites" class="manage-link">我的用例集 →</router-link>
+      <router-link to="/projects" class="manage-link">选择项目 →</router-link>
     </header>
 
     <!-- S 档:只出结论 -->
@@ -44,8 +44,8 @@
         <p>用例集加载失败 — 稍后在用例集页重试</p>
       </div>
       <div v-else class="card-empty">
-        <p>还没有用例集 —— 把场景归组编排起来</p>
-        <router-link to="/suites" class="cta">去新建 →</router-link>
+        <p>还没有用例集 —— 先选择一个项目</p>
+        <router-link to="/projects" class="cta">选择项目 →</router-link>
       </div>
     </template>
   </div>

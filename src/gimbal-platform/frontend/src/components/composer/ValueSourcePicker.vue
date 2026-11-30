@@ -29,7 +29,7 @@
           <p class="vsp-error-msg">
             <code class="mono">{{ error.code }}</code> {{ error.message }}
           </p>
-          <router-link v-if="error.authExpired" to="/auths" class="vsp-auth-link">
+          <router-link v-if="error.authExpired" to="/profile/credentials" class="vsp-auth-link">
             到认证页刷新凭证
           </router-link>
           <button v-if="paramFields?.length" type="button"

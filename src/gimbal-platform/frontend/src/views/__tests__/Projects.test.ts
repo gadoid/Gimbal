@@ -73,6 +73,9 @@ vi.mock('@/api/scenario-composer', () => ({
   listProjectScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
   executeProjectScenario: vi.fn().mockResolvedValue({ runId: 'r-px' }),
   copyProjectScenario: vi.fn(),
+  listRunSchemes: vi.fn().mockResolvedValue([]),
+  listScenarioOptions: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 }),
+  getScenario: vi.fn(),
   // A 级批次:场景页签共享骨架的 facets 数据源(项目口径)
   fetchScenarioFacets: vi.fn().mockResolvedValue({
     modules: [], systems: [], tags: [], authors: [], priorities: [],
@@ -108,8 +111,19 @@ vi.mock('@/api/integration', () => ({
   // 切片 12:项目镜头列表(模块接项目路径)
   listProjectIntegrationTasks: vi.fn().mockResolvedValue([]),
   getProjectIntegrationTask: vi.fn(),
+  createIntegrationTask: vi.fn(),
+  createProjectIntegrationTask: vi.fn(),
   runIntegrationTask: vi.fn().mockResolvedValue(
     { executionId: 606, subscription: { state: 'idle', enabled: true } }),
+  deleteIntegrationTask: vi.fn(),
+  pauseMySubscription: vi.fn(),
+  resumeMySubscription: vi.fn(),
+  patchIntegrationTask: vi.fn(),
+  fetchScenarioPreview: vi.fn().mockResolvedValue({
+    authAliases: [], missingCredentials: [], workingPreview: false,
+  }),
+  integrationErr: vi.fn((e: unknown) => (e as Error).message || '错误'),
+  CHECK_TEXT: { pass: '检查通过', fail: '检查不通过', none: '无断言', unknown: '结论未知' },
 }))
 vi.mock('@/api/handoff', () => ({
   getRoster: vi.fn().mockResolvedValue({ items: [] }),
@@ -293,22 +307,30 @@ describe('ProjectsView — 项目列表', () => {
     w.unmount()
   })
 
+  it('?create=1 自动打开新建项目并清理查询参数', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    const router = makeRouter()
+    await router.push('/projects?create=1')
+    await router.isReady()
+    const w = await mountView(ProjectsView, { isAdmin: true, router })
+    await flushPromises()
+    expect(document.querySelector('[data-testid="prj-name"]')).toBeTruthy()
+    expect(router.currentRoute.value.query.create).toBeUndefined()
+    w.unmount()
+  })
+
 })
 
 describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
-  it('场景模块:模块导航依能力渲染;场景按 projectId 拉取,可「在本项目新建」', async () => {
+  it('场景模块:不再渲染项目内页签;场景按 projectId 拉取,可「在本项目新建」', async () => {
     const { w } = await mountLayout('/projects/7/scenarios', MINE_ADMIN_CTX)
     expect(w.find('[data-testid="prj-detail-name"]').text()).toBe('我的项目')
     // 切片 12:project 桶走项目路径列表(路径 = 唯一归属)
     expect(composerApi.listProjectScenarios).toHaveBeenCalledWith(
       7, expect.objectContaining({ page: 1 }))
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(true)
-    // 模块导航 = registry × capabilities(normal 全七可见;private 的
-    // access 不可见由 private fixture 单测,这里断言 normal 全量)
-    for (const key of ['scenarios', 'suites', 'account-combos', 'exec-configs',
-      'integrations', 'settings', 'access']) {
-      expect(w.find(`[data-testid="prj-module-${key}"]`).exists()).toBe(true)
-    }
+    expect(w.find('[data-testid="prj-tabs"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-module-content"]').exists()).toBe(true)
     w.unmount()
   })
 
@@ -327,7 +349,7 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
     w2.unmount()
   })
 
-  it('公共项目:场景模块挂原公共场景页(visibility=public 口径);模块导航四枚', async () => {
+  it('公共项目:场景模块挂原公共场景页(visibility=public 口径);项目内无模块页签', async () => {
     const { w } = await mountLayout('/projects/1/scenarios', ctxOf({ id: 1, kind: 'public', name: '公共' }))
     // 异步组件:等动态 import 落定后公共页挂载(不拉项目过滤列表)
     await vi.dynamicImportSettled()
@@ -339,10 +361,8 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
     expect(composerApi.listScenarios).not.toHaveBeenCalledWith(
       expect.objectContaining({ projectId: 1 }))
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(false)  // 公共不可直建
-    // 公共:account-combos / settings / access 关 → 模块导航不含
-    expect(w.find('[data-testid="prj-module-account-combos"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-module-settings"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-module-access"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-tabs"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-module-content"]').exists()).toBe(true)
     w.unmount()
   })
 

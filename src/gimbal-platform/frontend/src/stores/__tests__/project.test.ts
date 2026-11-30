@@ -132,26 +132,35 @@ describe('project store — 切片 10 ProjectContext', () => {
     expect(store.currentContext?.name).toBe('Beta')
   })
 
-  it('卸载取消在飞:leave 后落地的响应零写入', async () => {
+  it('解绑取消在飞:leave 后落地的响应零写入', async () => {
     const store = useProjectStore()
     store.enter(7)
     await vi.waitFor(() => expect(gates.length).toBe(1))
     store.leave()
-    expect(store.currentId).toBeNull()
+    expect(store.currentId).toBe(7) // 最近项目保留供全局侧栏
     gates[0]!.resolve(ctxOf(7, 'Ghost'))
     await nextTick()
     expect(store.entryOf(7)?.context).toBeNull()
     expect(store.currentContext).toBeNull()
   })
 
-  it('重进一律重取:离开后切回同一项目发新请求,ready 前旧缓存不闪现', async () => {
+  it('离开项目路由保留最近项目上下文供全局侧栏', async () => {
     const store = useProjectStore()
     await enterReady(store, 7, 'Alpha')
     store.leave()
-    store.enter(7) // 切回同一项目 = 重进
+    expect(store.currentId).toBe(7)
+    expect(store.currentContext?.name).toBe('Alpha')
+  })
+
+  it('重进一律重取:从全局页切回同一项目发新请求,ready 前旧缓存不闪现', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7, 'Alpha')
+    store.leave()
+    expect(store.currentContext?.name).toBe('Alpha')
+    store.enter(7)
     await vi.waitFor(() => expect(gates.length).toBe(2))
     expect(store.currentEntry?.state).toBe('loading')
-    expect(store.currentContext).toBeNull() // 旧缓存(Alpha)不闪现
+    expect(store.currentContext).toBeNull() // 重进授权完成前不展示旧缓存
 
     gates[1]!.resolve(ctxOf(7, 'Alpha-fresh'))
     await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))

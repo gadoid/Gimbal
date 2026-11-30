@@ -68,7 +68,7 @@ describe('SchemeRunConfigSection', () => {
     await flushPromises()
     expect(w.find('[data-testid="binding-pointer"]').exists()).toBe(true)
     expect(w.find('[data-testid="binding-pointer-link"]').attributes('href'))
-      .toBe('/exec-configs')
+      .toBe('/profile/exec-configs')
     expect(w.findAll('[data-testid="binding-alias"]').length).toBe(0)
     // §8.2 方案环境整体退役:不再渲染 param-env / env-pointer
     expect(w.find('[data-testid="env-pointer"]').exists()).toBe(false)

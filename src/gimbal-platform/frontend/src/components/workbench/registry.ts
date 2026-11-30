@@ -104,8 +104,8 @@ export const workbenchRegistry: WorkbenchCardDef[] = [
   },
   {
     id: 'my-scenarios',
-    title: '我的场景',
-    description: '私有编排速览 — 最近编辑直达 + 过期提醒',
+    title: '场景速览',
+    description: '最近编辑场景摘要 — 选择项目后进入管理',
     accent: 'blue',
     component: () => import('./MyScenariosCard.vue'),
   },
@@ -125,8 +125,8 @@ export const workbenchRegistry: WorkbenchCardDef[] = [
   },
   {
     id: 'suites',
-    title: '我的用例集',
-    description: '最近的用例集与运行状态,直达管理页',
+    title: '用例集速览',
+    description: '最近用例集与运行状态 — 选择项目后进入管理',
     accent: 'blue',
     component: () => import('./SuitesCard.vue'),
   },
@@ -146,10 +146,17 @@ export const workbenchRegistry: WorkbenchCardDef[] = [
   },
   {
     id: 'auths',
-    title: '凭证管理',
-    description: '凭证池概况 — 多少条、多少条已没人引用可清理',
+    title: '个人凭证',
+    description: '凭证池概况 — 跳转个人设置管理',
     accent: 'blue',
     component: () => import('./AuthSessionsCard.vue'),
+  },
+  {
+    id: 'integration-overview',
+    title: '集成概览',
+    description: '各项目集成任务的运行状态与最近结果',
+    accent: 'green',
+    component: () => import('./IntegrationOverviewCard.vue'),
   },
   {
     id: 'adaptations',

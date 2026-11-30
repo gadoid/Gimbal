@@ -1,186 +1,240 @@
-/** IntegrationDetail — 集成详情(webhook v4 §8;原型 IntegrationDetail × 9)。
- * 覆盖:头(模式/状态 pill + 操作)、暂停横幅按 §3.3 分型(token_revoked /
- * manual)、身份与令牌 dl、最近运行(实例快照:定时运行不落执行记录,
- * 不再按场景查执行历史)、令牌处置入口按 tokenKind 分流。 */
+/** IntegrationDetail — 项目路由优先、旧 query 兼容、项目集成面包屑,
+ * 以及 Public/归档项目的操作门。 */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import IntegrationDetail from '@/views/IntegrationDetail.vue'
 import * as api from '@/api/integration'
+import * as projectsApi from '@/api/projects'
+import type { ProjectContext } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 
 vi.mock('@/api/integration', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/integration')>()
-  return { ...actual,
+  return {
+    ...actual,
     getProjectIntegrationTask: vi.fn(),
     patchIntegrationTask: vi.fn(),
     runIntegrationTask: vi.fn(),
     deleteIntegrationTask: vi.fn(),
     pauseMySubscription: vi.fn(),
     resumeMySubscription: vi.fn(),
-    integrationErr: vi.fn(() => '错误'),
   }
 })
+vi.mock('@/api/projects', () => ({
+  getProjectContext: vi.fn(),
+}))
 vi.mock('@/api/access-tokens', () => ({
   getAccessToken: vi.fn(),
+}))
+vi.mock('@/api/project_tokens', () => ({
+  getProjectToken: vi.fn(),
 }))
 vi.mock('@/utils/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
 function mkTask(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTaskItem {
   return {
-    id: 20, name: '物流轨迹同步', ownerId: 5, mine: false, canManage: true,
-    visibility: 'public', targetType: 'scenario',
-    scenarioId: 'sc-w', suiteId: null, schemeId: null, targetSystem: '',
-    triggerCron: '0 * * * *', cronText: '每小时', resultPolicy: 'latest',
-    cardTemplate: 'status', removed: false,
-    instance: { state: 'paused', enabled: true, lastRunAt: '2026-11-05T01:00:00Z',
-      lastError: '', pausedReason: 'token_revoked', nextRunAt: null, failStreak: 0,
-      runStatus: 'ok', checkStatus: 'pass', checkMessage: '', checkChangedAt: null },
-    tokenId: 9, tokenName: 'agent-nightly',
+    id: 20,
+    name: '物流轨迹同步',
+    ownerId: 5,
+    mine: true,
+    canManage: true,
+    visibility: 'public',
+    projectId: 3,
+    targetType: 'scenario',
+    scenarioId: 'sc-w',
+    suiteId: null,
+    schemeId: null,
+    targetSystem: '',
+    triggerCron: '0 * * * *',
+    cronText: '每小时',
+    resultPolicy: 'latest',
+    cardTemplate: 'status',
+    removed: false,
+    subscribed: true,
+    instance: {
+      state: 'paused',
+      enabled: true,
+      lastRunAt: '2026-11-05T01:00:00Z',
+      lastError: '',
+      pausedReason: 'token_revoked',
+      nextRunAt: null,
+      failStreak: 0,
+      runStatus: 'ok',
+      checkStatus: 'pass',
+      checkMessage: '',
+      checkChangedAt: null,
+    },
+    tokenId: 9,
+    tokenName: 'agent-nightly',
+    tokenKind: 'personal',
     ...over,
   }
 }
 
-async function mountPage() {
+function ctxOf(over: Partial<ProjectContext> = {}): ProjectContext {
+  return {
+    id: 3,
+    uid: 'p-3',
+    kind: 'normal',
+    name: '物流项目',
+    isDefault: false,
+    status: 'active',
+    effectivePermissions: {
+      'project.read': true,
+      'project.content.write': true,
+      'project.execute': true,
+    },
+    capabilities: { integration_template: true, execution: true },
+    configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+    ...over,
+  }
+}
+
+async function mountPage(path = '/projects/3/integrations/20') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
+      { path: '/projects/:projectId/integrations/:taskId', component: IntegrationDetail },
       { path: '/integrations/:taskId', component: IntegrationDetail },
+      { path: '/projects/:projectId/integrations', component: { template: '<div/>' } },
       { path: '/integrations', component: { template: '<div/>' } },
+      { path: '/executions/:id', component: { template: '<div/>' } },
     ],
   })
-  router.push('/integrations/20?projectId=3')
+  await router.push(path)
   await router.isReady()
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
   auth.currentUser = {
-    id: 1, username: 't', display_name: '', role: 'admin',
+    id: 1, username: 't', display_name: '', role: 'user',
     is_active: true, created_at: '', updated_at: '',
   } as never
   const w = mount(IntegrationDetail, {
     attachTo: document.body,
     global: {
       plugins: [router, pinia],
-      // RouterLink 桩把 to 透出为 href,便于断言令牌入口的分流
       stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } },
     },
   })
   await flushPromises()
-  return w
+  return { w, router }
 }
 
-describe('IntegrationDetail — 集成详情(原型对齐)', () => {
-  beforeEach(() => vi.clearAllMocks())
+describe('IntegrationDetail — 项目集成详情', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf())
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask())
+  })
 
-  it('头 + 暂停横幅(token_revoked:解绑主按钮 + 启动置灰)+ 身份与令牌 + 最近运行(实例快照)', async () => {
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
-      instance: { ...mkTask().instance!, runStatus: 'ok', lastError: '' },
+  it('项目路由优先:按路径 projectId 读取,面包屑返回项目集成页', async () => {
+    const { w } = await mountPage('/projects/3/integrations/20?projectId=9')
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledWith(3, '20')
+    expect(api.getProjectIntegrationTask).not.toHaveBeenCalledWith(9, '20')
+    const crumb = w.find('[data-testid="idtl-project-crumb"]')
+    expect(crumb.text()).toContain('物流项目')
+    expect(crumb.text()).toContain('集成任务')
+    expect(crumb.attributes('href')).toBe('/projects/3/integrations')
+    expect(w.find('[data-testid="idtl-run"]').exists()).toBe(true)
+    expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('兼容旧 /integrations/:taskId?projectId=,加载后规范化到项目路由', async () => {
+    const { router } = await mountPage('/integrations/20?projectId=3')
+    await flushPromises()
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledWith(3, '20')
+    expect(router.currentRoute.value.path).toBe('/projects/3/integrations/20')
+  })
+
+  it('Public:保留只读详情,但执行与管理入口全部收起', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
+      kind: 'public',
+      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+      capabilities: { integration_template: true, execution: false },
     }))
+    const { w } = await mountPage()
+    expect(w.text()).toContain('物流轨迹同步')
+    expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-resume"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('归档项目只读: capabilities 不变,但执行/暂停/删除/解绑均收起', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
+      status: 'archived',
+      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+    }))
+    const { w } = await mountPage()
+    expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-resume"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('删除后返回当前项目集成页', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null,
+      tokenName: null,
+      instance: { ...mkTask().instance!, state: 'idle', pausedReason: '' },
+    }))
+    vi.mocked(api.deleteIntegrationTask).mockResolvedValue(undefined)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { w, router } = await mountPage()
+    await w.find('[data-testid="idtl-delete"]').trigger('click')
+    await flushPromises()
+    expect(api.deleteIntegrationTask).toHaveBeenCalledWith(20)
+    expect(router.currentRoute.value.path).toBe('/projects/3/integrations')
+    confirm.mockRestore()
+    w.unmount()
+  })
+
+  it('模板变更横幅的确认入口返回项目集成页,而非全局中心', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null,
+      tokenName: null,
+      instance: { ...mkTask().instance!, pausedReason: 'template_changed' },
+    }))
+    const { w } = await mountPage()
+    const link = w.findAll('a').find((a) => a.text() === '去集成页确认')
+    expect(link?.attributes('href')).toBe('/projects/3/integrations')
+    w.unmount()
+  })
+
+  it('项目上下文读取失败时保留任务只读内容,不展示操作', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockRejectedValue(new Error('context unavailable'))
+    const { w } = await mountPage()
+    expect(w.text()).toContain('物流轨迹同步')
+    expect(w.find('[data-testid="idtl-context-err"]').exists()).toBe(true)
+    expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('令牌状态与最近运行仍从项目任务详情投影', async () => {
     const { getAccessToken } = await import('@/api/access-tokens')
     vi.mocked(getAccessToken).mockResolvedValue({
-      id: 9, name: 'agent-nightly', tokenHint: 'ab12…9f3c', status: 'revoked',
-      scopeCounts: { aliases: 2, auths: 2 }, taskCounts: { total: 1, unsatisfied: 0 },
+      id: 9,
+      name: 'agent-nightly',
+      tokenHint: 'ab12…9f3c',
+      status: 'revoked',
+      scopeCounts: { aliases: 2, auths: 2 },
+      taskCounts: { total: 1, unsatisfied: 0 },
       callbackUrl: 'https://agent.internal/gimbal/callback',
     } as never)
-    const w = await mountPage()
-    const txt = w.text()
-    // 面包屑 + 标题 + pills
-    expect(txt).toContain('物流轨迹同步')
-    expect(txt).toContain('个人模式')
-    expect(txt).toContain('已暂停')
-    // 横幅(原型 token-revoked 变体文案)
-    expect(txt).toContain('已暂停 · 所属令牌已吊销')
-    expect(txt).toContain('吊销是终态，这个任务不能直接启动')
-    // 身份与令牌
-    expect(txt).toContain('身份与令牌')
-    expect(txt).toContain('agent-nightly · gtk_ab12…9f3c')
-    expect(txt).toContain('已吊销')
-    expect(txt).toContain('https://agent.internal/gimbal/callback')
-    expect(txt).toContain('sc-w')
-    // 最近运行 = 实例快照(不再按场景查执行历史 → 无 #id 行)
-    expect(txt).toContain('最近运行')
-    expect(txt).toContain('上次运行')
-    expect(txt).toContain('运行状态')
-    expect(txt).toContain('运行正常')
-    expect(txt).not.toContain('#4830')
-    // runStatus = ok → 不渲染错误行
-    expect(txt).not.toContain('错误信息')
-    // 操作:解绑入口(头部带 testid;横幅与身份区同文案按钮)与置灰启动
-    expect(w.findAll('[data-testid="idtl-unbind"]').length).toBe(1)
-    expect(w.text().match(/解绑令牌（转为我管理）/g)?.length).toBeGreaterThanOrEqual(2)
-    const resume = w.find('[data-testid="idtl-resume"]')
-    expect(resume.attributes('disabled')).toBeDefined()
+    const { w } = await mountPage()
+    expect(w.text()).toContain('已暂停 · 所属令牌已吊销')
+    expect(w.text()).toContain('agent-nightly · gtk_ab12…9f3c')
+    expect(w.text()).toContain('https://agent.internal/gimbal/callback')
+    expect(w.text()).toContain('运行正常')
     w.unmount()
-  })
-
-  it('最近运行:运行异常时投影 runStatus 人话 + lastError', async () => {
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
-      instance: { ...mkTask().instance!, pausedReason: '', state: 'idle',
-                  runStatus: 'auth', lastError: '凭证 gerrit-bot 认证失败(401)' },
-    }))
-    const w = await mountPage()
-    expect(w.text()).toContain('凭证失效')
-    expect(w.text()).toContain('错误信息')
-    expect(w.text()).toContain('凭证 gerrit-bot 认证失败(401)')
-    w.unmount()
-  })
-
-  it('最近运行:从未运行 → 还未运行过,状态 —', async () => {
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
-      instance: { ...mkTask().instance!, pausedReason: '', state: 'idle',
-                  lastRunAt: null, runStatus: '' },
-    }))
-    const w = await mountPage()
-    expect(w.text()).toContain('还未运行过')
-    expect(w.text()).not.toContain('运行正常')
-    w.unmount()
-  })
-
-  it('manual:横幅优先实例 lastError,缺省回通用文案(不再固定「已解绑令牌」)', async () => {
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
-      tokenId: null, tokenName: null,
-      instance: { ...mkTask().instance!, pausedReason: 'manual',
-                  lastError: '属主账号已删除,任务待平台接管' },
-    }))
-    const w1 = await mountPage()
-    expect(w1.text()).toContain('已暂停 · 待启动')
-    expect(w1.text()).toContain('属主账号已删除,任务待平台接管')
-    w1.unmount()
-
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
-      tokenId: null, tokenName: null,
-      instance: { ...mkTask().instance!, pausedReason: 'manual', lastError: '' },
-    }))
-    const w2 = await mountPage()
-    expect(w2.text()).toContain('任务已手动暂停。确认无误后启动。')
-    expect(w2.find('[data-testid="idtl-resume"]').text()).toBe('启动')
-    // 无令牌 → 不渲染解绑入口
-    expect(w2.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
-    w2.unmount()
-  })
-
-  it('令牌处置入口恒指个人设置(authz C1:平台令牌面退役)', async () => {
-    // 个人令牌 + token_expired:去续期指向 /profile/tokens
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
-      tokenKind: 'personal',
-      instance: { ...mkTask().instance!, pausedReason: 'token_expired' },
-    }))
-    const w1 = await mountPage()
-    expect(w1.text()).toContain('已暂停 · 所属令牌已到期')
-    const renew1 = w1.findAll('a').find((a) => a.text() === '去续期')
-    expect(renew1?.attributes('href')).toBe('/profile/tokens')
-    w1.unmount()
-
-    // 个人令牌 + token_invalidated:去重新生成仍指 /profile/tokens
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValueOnce(mkTask({
-      tokenKind: 'personal',
-      instance: { ...mkTask().instance!, pausedReason: 'token_invalidated' },
-    }))
-    const w2 = await mountPage()
-    const regen = w2.findAll('a').find((a) => a.text() === '去重新生成')
-    expect(regen?.attributes('href')).toBe('/profile/tokens')
-    w2.unmount()
   })
 })

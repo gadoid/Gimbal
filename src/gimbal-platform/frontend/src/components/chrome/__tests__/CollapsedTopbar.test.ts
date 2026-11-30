@@ -39,9 +39,10 @@ function scenario(name: string): Scenario {
 }
 
 // 模块级 route mock,按用例改写
-const mockRoute: { path: string; params: Record<string, string> } = {
+const mockRoute: { path: string; params: Record<string, string>; query: Record<string, string> } = {
   path: '/composer/sc-demo',
   params: { scenarioId: 'sc-demo' },
+  query: {},
 }
 
 vi.mock('vue-router', async (importOriginal) => {
@@ -55,6 +56,9 @@ vi.mock('vue-router', async (importOriginal) => {
 
 vi.mock('@/api/scenario-composer', () => ({
   getScenario: vi.fn(),
+}))
+vi.mock('@/api/projects', () => ({
+  listProjects: vi.fn().mockResolvedValue([]),
 }))
 
 function mountBar() {
@@ -72,6 +76,7 @@ describe('CollapsedTopbar — 统一面包屑', () => {
     setActivePinia(createPinia())
     mockRoute.path = '/composer/sc-demo'
     mockRoute.params = { scenarioId: 'sc-demo' }
+    mockRoute.query = {}
     vi.mocked(api.getScenario).mockResolvedValue(scenario('订单创建 e2e'))
   })
 
@@ -133,6 +138,9 @@ describe('CollapsedTopbar — 统一面包屑', () => {
     const w = mountBar()
     expect(w.find('.status-dot').exists()).toBe(true)
     expect(w.find('.brand-text').text()).toBe('platform')
+    const theme = w.get('[data-testid="theme-toggle"]')
+    expect(theme.text()).toBe('')
+    expect(theme.find('svg').exists()).toBe(true)
     w.unmount()
   })
 })

@@ -111,6 +111,7 @@
       <DialogContent class="max-w-[30rem]">
         <DialogHeader>
           <DialogTitle>新建项目</DialogTitle>
+          <DialogDescription class="sr-only">填写项目名称、描述和首个项目管理员。</DialogDescription>
         </DialogHeader>
         <form class="flex flex-col gap-3" @submit="onCreate">
           <FormField v-slot="{ componentField }" name="name">
@@ -173,8 +174,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toTypedSchema } from '@/utils/zod-typed-schema'
 import { z } from 'zod'
 import { useForm } from 'vee-validate'
@@ -191,12 +192,13 @@ import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { FormField, FormItem, FormLabel, FormControl, FormMessage, FormDescription } from '@/components/ui/form'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const auth = useAuthStore()
+const route = useRoute()
 const router = useRouter()
 const canCreate = computed(() => auth.can('ops.write'))
 
@@ -307,6 +309,12 @@ function openCreate(): void {
   createOpen.value = true
 }
 
+function openCreateFromQuery(): void {
+  if (route.query.create !== '1' || !canCreate.value) return
+  openCreate()
+  void router.replace({ path: '/projects', query: {} })
+}
+
 const onCreate = handleSubmit(async (values) => {
   if (creating.value) return
   creating.value = true
@@ -331,6 +339,10 @@ onMounted(async () => {
   if (canCreate.value) {
     try { roster.value = (await getRoster()).items } catch { roster.value = [] }
   }
+  openCreateFromQuery()
+})
+watch(() => route.query.create, (value) => {
+  if (value === '1') openCreateFromQuery()
 })
 </script>
 

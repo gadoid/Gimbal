@@ -12,7 +12,7 @@
     </header>
 
     <div class="flex flex-wrap items-start gap-6">
-      <ProfileSideNav class="sticky top-4" />
+      <ProfileSideNav class="sticky top-16" />
       <div class="flex min-w-0 max-w-[55rem] flex-1 flex-col gap-4">
         <RouterView />
       </div>

@@ -47,7 +47,7 @@ async function mkRouter(): Promise<Router> {
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: { template: '<div/>' } },
-      { path: '/auths', component: { template: '<div/>' } },
+      { path: '/profile/credentials', component: { template: '<div/>' } },
     ],
   })
   router.push('/')
@@ -139,7 +139,7 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
       .toContain('缺凭证')
     await w.find('[data-testid="fn-card-fn:9-badge"]').trigger('click')
     expect(push).toHaveBeenCalledWith({
-      path: '/auths', query: { q: 'gitlab' },
+      path: '/profile/credentials', query: { q: 'gitlab' },
     })
     w.unmount()
   })

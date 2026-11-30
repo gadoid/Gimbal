@@ -1,14 +1,8 @@
-<!-- Sidebar.vue — 四域侧边栏(重构方案 Phase 1:导航范式更换)+ 整体折叠。
-     结构基准 = F-sitemap:工作台入口置顶,我的 / 项目 / 服务(分组标签,
-     不可点)/ 执行 / 集成 / 平台分组;常量池不再占侧边栏坑位(工作台卡片 +
-     "管理"深链承接)。沿用 TopNav 的既有语义:能力门条目过滤
-     (用户管理 / 传递字段仅 admin 可见)与变更适配 pendingCount 徽标
-     (admin + >0 才显示)。常驻底部:用户身份 + 登出(UserBadge)。
+<!-- Sidebar.vue — 项目主视图侧边栏 + 整体折叠。
+     当前项目模块来自 ProjectContext 能力投影;全局功能独立分组。
      折叠态(« 钮切换,localStorage 持久化):200px → 56px 图标轨道 —
      brand 只留状态点;一级层次(组标签)保留小字;二级按钮只留图标,
-     悬浮 title 提示功能名;pendingCount 退化为图标角点。
-     颜色全部经 Signal token(@apply),组件内零散 hex 为零;暗底上的
-     灰阶用 Tailwind 标准 slate 阶(Signal 色板未定义暗底文字档)。 -->
+     悬浮 title 提示功能名。 -->
 <template>
   <aside
     class="sidebar fixed inset-y-0 left-0 z-[1000] flex flex-col bg-signal-sidebar text-slate-300 transition-[width] duration-200"
@@ -102,10 +96,9 @@
     </nav>
 
     <div
-      class="flex items-center justify-between gap-2 border-t border-white/10 py-3"
-      :class="collapsed ? 'flex-col px-0' : 'flex-col px-4'"
+      class="border-t border-white/10 py-3"
+      :class="collapsed ? 'px-0' : 'px-4'"
     >
-      <ThemeToggle :compact="collapsed" />
       <UserBadge :compact="collapsed" layout="footer" />
     </div>
 
@@ -114,18 +107,15 @@
 
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ArchiveIcon,
-  BellIcon,
-  BoxIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CounterClockwiseClockIcon,
   GearIcon,
   GridIcon,
-  HomeIcon,
   LayersIcon,
   PieChartIcon,
   LockClosedIcon,
@@ -134,33 +124,19 @@ import {
   PlayIcon,
   Share2Icon,
   StackIcon,
-  StarIcon,
 } from '@radix-icons/vue'
-import ThemeToggle from '@/components/chrome/ThemeToggle.vue'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 import UserBadge from '@/components/chrome/UserBadge.vue'
-import { listProjects } from '@/api/projects'
+import { PROJECT_MODULES, modulePath, type ProjectModuleKey } from '@/router/projectModules'
 
 const auth = useAuthStore()
+const projectStore = useProjectStore()
 const route = useRoute()
 
 const { collapsed, toggle } = useSidebarCollapse()
-
-// ── 私有空间快捷入口(UPC M4 切片 11)────────────────────────────
-// 列表静默拉取(失败 = 只剩「项目」入口,不阻断导航);默认私有空间
-// 置顶(isDefault,§4:每用户恰一个)。kind 过滤在前端做 —— 列表
-// 接口本身按可见性授权(AC-51),private 只会返回自己的。
-const privateProjects = ref<Array<{ id: number; name: string; isDefault?: boolean }>>([])
-onMounted(() => {
-  if (!auth.accessToken) return
-  listProjects()
-    .then((rows) => {
-      privateProjects.value = rows.filter((p) => p.kind === 'private')
-    })
-    .catch(() => { /* 快捷入口是增量 affordance,失败不提示 */ })
-})
 
 interface SidebarEntry {
   path: string
@@ -168,7 +144,7 @@ interface SidebarEntry {
   icon: Component
   /** authz W8:表 A 能力名 —— 只对持有者渲染(路由守卫同门兜底)。 */
   cap?: string
-  /** 测试锚(按需;静态组不设,私有空间快捷入口按项目 id 设)。 */
+  /** 测试锚(项目模块按 key 设)。 */
   testid?: string
   /** 未落地入口:置灰且不可点(字段来源分析 — E2 未建,无页面可落)。 */
   disabled?: boolean
@@ -178,17 +154,6 @@ interface SidebarEntry {
   dimmed?: boolean
   dimmedTitle?: string
 }
-
-const privateSpaceEntries = computed<SidebarEntry[]>(() =>
-  privateProjects.value
-    .slice()
-    .sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false))
-    .map((p) => ({
-      path: `/projects/${p.id}`,
-      label: p.isDefault ? `默认空间 · ${p.name}` : p.name,
-      icon: p.isDefault ? HomeIcon : BoxIcon,
-      testid: `sb-space-${p.id}`,
-    })))
 
 interface SidebarGroup {
   /** 组标签(null = 置顶的无组条目,如工作台)。 */
@@ -203,87 +168,50 @@ interface SidebarGroup {
 const ActivityLineIcon: Component = (_props, { attrs }) =>
   h(SlibIcon, { name: 'activity', size: 14, ...attrs })
 
-// 结构基准 = F-sitemap v2:服务组顺序(认证管理更名凭证
-// 管理并迁「我的」组)服务画像/变更适配/集成服务;
-// 常量池不进侧边栏(工作台卡片承接,/constants 仅深链可达)。
-// groups 用 computed:私有空间快捷入口来自异步列表(UPC M4 切片 11),
-// setup 期快照会漏掉 late-arriving 的项目 —— 组表必须是响应式投影。
+const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
+  scenarios: ArchiveIcon,
+  suites: StackIcon,
+  'account-combos': LayersIcon,
+  'exec-configs': MixerHorizontalIcon,
+  integrations: Share2Icon,
+  settings: GearIcon,
+  access: LockClosedIcon,
+}
+
+const projectEntries = computed<SidebarEntry[]>(() => {
+  const routeProjectId = Number(route.params.projectId ?? route.query.projectId)
+  const hasRouteProject = Number.isInteger(routeProjectId) && routeProjectId > 0
+  const current = projectStore.currentContext
+  const context = hasRouteProject && current?.id !== routeProjectId ? null : current
+  if (!context) return []
+  return PROJECT_MODULES
+    .filter((module) => module.visible(context.capabilities))
+    .map((module) => ({
+      path: modulePath(context.id, module.key),
+      label: module.label,
+      icon: MODULE_ICONS[module.key],
+      testid: `sb-project-${module.key}`,
+    }))
+})
+
 const groups = computed<SidebarGroup[]>(() => [
+  ...(projectEntries.value.length
+    ? [{ label: '项目', entries: projectEntries.value }]
+    : []),
   {
-    label: null,
-    entries: [
-      { path: '/home', label: '工作台', icon: HomeIcon },
-      // 通知(全员;审计 tab 在页内按 admin 显隐)
-      { path: '/notifications', label: '通知', icon: BellIcon },
-      // 执行配置分层①:全员 —— 置顶组语义 = 高频个人入口;
-      // 不放「服务」组避免与 Admin+ 管理面混层(设计方案 §4 入口裁定)
-      { path: '/exec-configs', label: '配置', icon: MixerHorizontalIcon },
-    ],
-  },
-  {
-    // 组更名「我的」—— 我的名下内容一组收口:场景 /
-    // 关注(原「场景」组)+ 场景集(原「用例集」组并入,页面同名)。
-    // 「公共场景 / 公共用例集」仍并入公共项目(S7.1 不变)。
-    // 凭证管理(原服务组「认证管理」,更名)迁入 ——
-    // 账户装载是执行人个人资产(凭证池按人归属),语义归「我的」。
-    label: '我的',
-    entries: [
-      { path: '/scenarios/follows', label: '关注', icon: StarIcon },
-      { path: '/scenarios/mine', label: '场景', icon: ArchiveIcon },
-      { path: '/suites', label: '场景集', icon: StackIcon },
-      { path: '/auths', label: '凭证管理', icon: LockClosedIcon },
-    ],
-  },
-  // 项目组(M2a S7.1 IA 修正):项目成为一级入口 —— 公共项目置顶,
-  // 没加入任何项目的内容就是「私有」;「区」的概念不再出现在界面。
-  // UPC M4 切片 11(冻结设计 §10):导航分组支持多私有空间与默认
-  // 私有空间快捷入口 —— 私有空间逐项列出(默认空间置顶、HomeIcon
-  // 标识),点击直达该项目 ProjectLayout。
-  {
-    label: '项目',
-    entries: [
-      { path: '/projects', label: '项目', icon: BoxIcon },
-      ...privateSpaceEntries.value,
-    ],
-  },
-  {
-    label: '服务',
+    label: '全局',
     entries: [
       { path: '/services', label: '服务画像', icon: GridIcon },
-      // 凭证管理(原「认证管理」)迁「我的」组 —— 账户
-      // 绑定是执行人个人资产;服务组回归纯「被调面」信息
-      // 分层⑥:「默认值」页与个人层均已退役(全局默认在公共项目「配置」
-      // 页签,个人默认在执行配置 /exec-configs)
       { path: '/adaptations', label: '变更适配', icon: ActivityLineIcon },
-      // 集成入服务组:不再单列成组,更名「集成服务」—
-      // 外部系统集成 P1:功能(定时任务 → 工作台卡片)+ 平台凭证
-      { path: '/integrations', label: '集成服务', icon: Share2Icon },
-      // 服务配置/服务注册两治理面挪出本组(并入一页,见
-      // 「平台」组)—— 服务组回归纯全员使用面
+      { path: '/integrations', label: '集成概览', icon: Share2Icon },
+      { path: '/run', label: '跨项目执行', icon: PlayIcon },
+      { path: '/field-trace', label: '字段来源分析', icon: MagnifyingGlassIcon, disabled: true, disabledTitle: '字段来源分析 — 待 E2a 落地(预测模式无前置,事实模式等执行时快照)' },
+      { path: '/executions', label: '执行记录', icon: CounterClockwiseClockIcon },
+      { path: '/analytics', label: '数据分析', icon: PieChartIcon, dimmed: true, dimmedTitle: '数据分析已延后 — 解锁前置:行级/步骤级结果落库。点进去看说明' },
+      { path: '/service-admin', label: '服务注册', icon: LayersIcon, cap: 'ops.write' },
+      { path: '/admin/users', label: '用户管理', icon: GearIcon, cap: 'users.manage' },
     ],
   },
-  // 执行组(执行设计 §0):执行器(/run)/ 执行记录;字段来源分析(E2a)
-  // 置灰不可点;数据分析(延后)置灰但可点 — §4.4:延后的东西藏起来会被
-  // 遗忘,留灰入口,点进去撞上那条说明;opacity .42,不加角标。
-  // (沿革:Suite 与集成迁出服务组,后集成再入。)
-  { label: '执行', entries: [
-    { path: '/run', label: '执行器', icon: PlayIcon },
-    { path: '/field-trace', label: '字段来源分析', icon: MagnifyingGlassIcon, disabled: true, disabledTitle: '字段来源分析 — 待 E2a 落地(预测模式无前置,事实模式等执行时快照)' },
-    { path: '/executions', label: '执行记录', icon: CounterClockwiseClockIcon },
-    { path: '/analytics', label: '数据分析', icon: PieChartIcon, dimmed: true, dimmedTitle: '数据分析已延后 — 解锁前置:行级/步骤级结果落库。点进去看说明' },
-  ] },
-  { label: '平台', entries: [
-    // 深度合并:原「服务配置」(身份面注册表)与「服务注册」
-    // (独立部署页)并为同一页 —— 服务为锚,身份面(以谁)+ 各环境地址
-    // (发到哪)两个切面;翻 11-11 IA P1 挪入服务组的旧案:合并后归
-    // 治理面,「平台」组=平台基础信息(服务注册 + 用户管理),「服务」
-    // 组回归纯全员使用面。写面 ops.write(admin+),读 API 全员(执行
-    // 配置枢纽/别名详情页只读引用)。
-    { path: '/service-admin', label: '服务注册', icon: LayersIcon, cap: 'ops.write' },
-    // 凭证清账向导(阶段 3):盘点/登记/清账指引 + enforce 就绪;
-    // 一次性治理面,enforce 落地后可整页退役。
-    { path: '/admin/users', label: '用户管理', icon: GearIcon, cap: 'users.manage' },
-  ] },
 ])
 
 interface FlatEntry extends SidebarEntry {

@@ -331,7 +331,7 @@ function badgeGo(): void {
   if (!badgeClickable.value) return
   // W3:凭证角标 → 「我的凭证」定位缺失别名(?q 预填搜索)
   const alias = data.value?.missingCredentials?.[0] || ''
-  void router.push({ path: '/auths', query: alias ? { q: alias } : {} })
+  void router.push({ path: '/profile/credentials', query: alias ? { q: alias } : {} })
 }
 
 async function doResume(): Promise<void> {

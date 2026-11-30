@@ -1,4 +1,4 @@
-<!-- MyScenariosCard.vue — 工作台注册卡:我的场景(→ /scenarios/mine)。
+<!-- MyScenariosCard.vue — 工作台注册卡:场景速览(→ 项目列表)。
      分桶谓词必须与完整页同源(visibility !== 'public'),§7 第 6 条:
      计数徽标与进入后的页面一致,不另写一套判定。
      三档密度(§4):S = 总数 + 过期数结论;M/L = 最近编辑的场景行 5/8。
@@ -9,16 +9,16 @@
       <span class="chead-icon ci-blue">
         <SlibIcon name="folder" :size="14" />
       </span>
-      <span class="chead-title">我的场景</span>
+      <span class="chead-title">场景速览</span>
       <span class="chead-count">{{ rows.length }}</span>
       <span class="chead-spacer" />
-      <router-link to="/scenarios/mine" class="manage-link">我的场景 →</router-link>
+      <router-link to="/projects" class="manage-link">选择项目 →</router-link>
     </header>
 
     <!-- S 档:只出结论 -->
     <div v-if="size === 'S'" class="s-body" :data-testid="wbT('s')">
       <div class="s-stats">
-        <p class="s-stat"><b>{{ rows.length }}</b>我的场景</p>
+        <p class="s-stat"><b>{{ rows.length }}</b>个场景</p>
         <p class="s-stat st-expired"><b>{{ expiredCount }}</b>已过期</p>
       </div>
     </div>
@@ -41,11 +41,11 @@
         </router-link>
       </div>
       <div v-else-if="failed" class="card-empty">
-        <p>场景加载失败 — 稍后在我的场景页重试</p>
+        <p>场景加载失败 — 稍后在项目场景页重试</p>
       </div>
       <div v-else class="card-empty">
-        <p>还没有属于你的场景 — 从空白开始编排</p>
-        <router-link to="/scenarios/mine" class="cta">去我的场景 →</router-link>
+        <p>还没有场景 — 先选择一个项目</p>
+        <router-link to="/projects" class="cta">选择项目 →</router-link>
       </div>
     </template>
   </div>

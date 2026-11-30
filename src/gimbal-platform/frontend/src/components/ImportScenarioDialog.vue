@@ -323,7 +323,7 @@ function goBind(e?: ImportAuthEntry): void {
         ? { system: e.system, ...(e.envId != null ? { envId: String(e.envId) } : {}) }
         : {})
   emit('close')
-  void router?.push({ path: '/auths', query })
+  void router?.push({ path: '/profile/credentials', query })
 }
 function openScenario(): void {
   if (result.value) emit('imported', result.value.scenarioId)

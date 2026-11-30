@@ -43,8 +43,8 @@
         <p>公共用例集加载失败 — 稍后在公共用例集页重试</p>
       </div>
       <div v-else class="card-empty">
-        <p>公共库还是空的 —— 在我的用例集「⋯」菜单发布后出现在这里</p>
-        <router-link to="/suites" class="cta">去我的用例集 →</router-link>
+        <p>公共库还是空的 —— 在项目用例集「⋯」菜单发布后出现在这里</p>
+        <router-link to="/projects" class="cta">选择项目 →</router-link>
       </div>
     </template>
   </div>

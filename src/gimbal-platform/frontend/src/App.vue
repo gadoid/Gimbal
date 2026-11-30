@@ -26,9 +26,10 @@
 
   <template v-else>
     <Sidebar />
+    <AppTopbar />
     <!-- 内容区让位宽度跟侧边栏折叠态走(200px ↔ 56px 图标轨道) -->
     <main
-      class="min-h-screen min-w-0 transition-[margin] duration-200"
+      class="min-h-screen min-w-0 pt-12 transition-[margin] duration-200"
       :class="sidebarCollapsed ? 'ml-[3.5rem]' : 'ml-[12.5rem]'"
     >
       <RouterView v-slot="{ Component }">
@@ -45,6 +46,7 @@ import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import Sidebar from '@/components/chrome/Sidebar.vue'
+import AppTopbar from '@/components/chrome/AppTopbar.vue'
 import CollapsedTopbar from '@/components/chrome/CollapsedTopbar.vue'
 import ToastHost from '@/components/chrome/ToastHost.vue'
 import ConfirmHost from '@/components/chrome/ConfirmHost.vue'

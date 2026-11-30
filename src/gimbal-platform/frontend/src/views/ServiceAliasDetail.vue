@@ -369,7 +369,7 @@
               凭证本体的建 / 测连通 / 轮换在凭证管理。
             </p>
             <div class="mt-2">
-              <Button variant="outline" size="sm" data-testid="open-auths" @click="router.push('/auths')">打开凭证管理</Button>
+              <Button variant="outline" size="sm" data-testid="open-auths" @click="router.push('/profile/credentials')">打开凭证管理</Button>
             </div>
           </div>
         </TabsContent>
@@ -418,7 +418,7 @@ const auth = useAuthStore()
 const canManage = computed(() => auth.can('ops.write'))
 const backLabel = computed(() => (canManage.value ? '返回服务注册' : '返回凭证管理'))
 function backFromDetail(): void {
-  router.push(canManage.value ? '/service-admin' : '/auths')
+  router.push(canManage.value ? '/service-admin' : '/profile/credentials')
 }
 
 const key = computed(() => String(route.params.alias ?? ''))

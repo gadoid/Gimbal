@@ -316,7 +316,7 @@ describe('ImportScenarioDialog S7.5 内置凭证 → 身份条目', () => {
     w.unmount()
   })
 
-  it('落库回报有条目 → 停在结果视图;未装载在前,去登记按坐标深链 /auths?system=&envId=', async () => {
+  it('落库回报有条目 → 停在结果视图;未装载在前,去登记按坐标深链 /profile/credentials?system=&envId=', async () => {
     importPrecheck.mockResolvedValue(pre())
     importScenario.mockResolvedValue({
       scenarioId: 'sc-import-abc', idMode: 'new',
@@ -349,12 +349,12 @@ describe('ImportScenarioDialog S7.5 内置凭证 → 身份条目', () => {
 
     await w.find('[data-testid="import-entry-go-fin-acct"]').trigger('click')
     expect(routerPush).toHaveBeenCalledWith(
-      { path: '/auths', query: { system: 'fin', envId: '7' } })
+      { path: '/profile/credentials', query: { system: 'fin', envId: '7' } })
     expect(w.emitted('close')).toBeTruthy()
 
     await w.find('[data-testid="import-entry-go-qa1"]').trigger('click')
     expect(routerPush).toHaveBeenLastCalledWith(
-      { path: '/auths', query: { q: 'qa1' } })
+      { path: '/profile/credentials', query: { q: 'qa1' } })
 
     await w.find('[data-testid="import-open-scenario"]').trigger('click')
     expect(w.emitted('imported')?.[0]).toEqual(['sc-import-abc'])

@@ -96,18 +96,18 @@ const greeting = HOUR < 6 ? '凌晨好' : HOUR < 11 ? '早上好' : HOUR < 13 ? 
 
 // ── 注册表(id 与后端 /me/summary、identity.card 的键对齐)────────
 const STAT_DEFS: Record<string, { label: string; to: string; hint?: string; danger?: boolean }> = {
-  private_scenarios: { label: '私有场景', to: '/scenarios/mine', hint: '点击进入我的场景' },
+  private_scenarios: { label: '私有场景', to: '/projects', hint: '进入默认私有空间' },
   follows: { label: '关注', to: '/scenarios/follows' },
   tokens: { label: '访问令牌', to: '/profile/tokens', hint: '有效令牌数' },
   today_failed: { label: '今日执行失败', to: '/executions?status=failed', danger: true },
   subscribed_integrations: { label: '订阅的集成任务', to: '/integrations', hint: '含已暂停' },
-  auths: { label: '我的凭证', to: '/auths' },
+  auths: { label: '我的凭证', to: '/profile/credentials' },
   unread: { label: '未读通知', to: '/notifications' },
 }
 
 const SHORTCUT_DEFS: Record<string, { label: string; to: string }> = {
   tokens: { label: '访问令牌', to: '/profile/tokens' },
-  auths: { label: '我的凭证', to: '/auths' },
+  auths: { label: '我的凭证', to: '/profile/credentials' },
   password: { label: '修改密码', to: '/profile/account' },
   notify: { label: '通知偏好', to: '/profile/account#notify' },
   create_token: { label: '创建令牌', to: '/profile/tokens' },

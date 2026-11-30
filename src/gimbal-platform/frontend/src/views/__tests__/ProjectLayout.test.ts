@@ -261,6 +261,8 @@ describe('ready 门与错误态', () => {
     await flushPromises()
     expect(document.querySelector('[data-testid="prj-detail-name"]')?.textContent)
       .toBe('我的项目')
+    expect(document.querySelector('[data-testid="prj-tabs"]')).toBeNull()
+    expect(document.querySelector('[data-testid="prj-module-content"]')).toBeTruthy()
   })
 
   it('context 404 not_found:项目级失效错误态 + 该项目草稿定点清除', async () => {

@@ -143,7 +143,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
           绑定已改由「执行配置」承载:在那里按系统维护 身份面 → 条目 与
           carry 业务参数,执行时选定配置即注入。方案只管内容侧(数据/步段/强度)。
         </p>
-        <a class="pointer-link" href="/exec-configs" data-testid="binding-pointer-link">去执行配置 ↗</a>
+        <a class="pointer-link" href="/profile/exec-configs" data-testid="binding-pointer-link">去执行配置 ↗</a>
       </div>
       <template v-else>
         <p class="hint legacy-note">

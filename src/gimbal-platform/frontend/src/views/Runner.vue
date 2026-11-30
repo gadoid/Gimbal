@@ -125,7 +125,7 @@
                     :data-testid="`precheck-shadowed-${i}`"
                   >
                     此场景依赖属主的内置凭证({{ item.precheck.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;
-                    <a class="pc-fix" @click.stop href="/auths">去「我的凭证」补齐 ↗</a>
+                    <a class="pc-fix" @click.stop href="/profile/credentials">去「我的凭证」补齐 ↗</a>
                   </span>
                   <span
                     v-if="item.precheck.missingAuths?.length"

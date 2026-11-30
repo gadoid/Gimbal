@@ -27,8 +27,8 @@ export const routes = [
   { path: '/scenarios', redirect: '/scenarios/mine' },
   {
     path: '/scenarios/mine',
-    component: () => import('@/views/ScenariosMine.vue'),
-    meta: { requiresAuth: true },
+    component: () => import('@/views/PrivateProjectRedirect.vue'),
+    meta: { requiresAuth: true, projectModule: 'scenarios' },
   },
   {
     // S7.1 IA 修正:公共场景并入公共项目(项目页场景页签);旧深链
@@ -130,12 +130,8 @@ export const routes = [
     meta: { requiresAuth: true },
   },
   {
-    // 执行配置(执行配置分层①):个人面·全员 —— 环境/条目
-    // 绑定/carry 覆盖的跨场景载体,唯一入口(决策 8 终局;「我的配置」
-    // 页随批次⑥退役后由本页承接)
     path: '/exec-configs',
-    component: () => import('@/views/ExecConfigsView.vue'),
-    meta: { requiresAuth: true },
+    redirect: '/profile/exec-configs',
   },
   {
     // 个人设置(P2-1;原型 Main/Tokens/CardSettings = 子页面而非同页
@@ -159,6 +155,8 @@ export const routes = [
       },
       // Main.html:账号(昵称/改密)+ 通知
       { path: 'account', component: () => import('@/views/ProfileAccount.vue') },
+      { path: 'credentials', component: () => import('@/views/Auths.vue') },
+      { path: 'exec-configs', component: () => import('@/views/ExecConfigsView.vue') },
       // Tokens.html:访问令牌(个人视角)
       { path: 'tokens', component: () => import('@/views/ProfileTokens.vue') },
       // CardSettings.html:工作台身份卡
@@ -166,13 +164,12 @@ export const routes = [
       // 分层⑥(决策 8):「我的配置」页退役 —— 三卡全迁执行配置
       // (/exec-configs):env 偏好收编 + 个人 carry 层收编 + 漂移面板
       // 迁配置详情;旧深链重定向(书签兼容)。
-      { path: 'config', redirect: '/exec-configs' },
+      { path: 'config', redirect: '/profile/exec-configs' },
     ],
   },
   {
     path: '/auths',
-    component: () => import('@/views/Auths.vue'),
-    meta: { requiresAuth: true },
+    redirect: '/profile/credentials',
   },
   {
     path: '/constants',
@@ -235,6 +232,11 @@ export const routes = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/projects/:projectId(\\d+)/integrations/:taskId(\\d+)',
+    component: () => import('@/views/IntegrationDetail.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     // UPC M4 切片 11(冻结设计 §10):统一大容器 ProjectLayout,
     // `/projects/:projectId/:module` 七模块 registry(表见
     // router/projectModules.ts);模块段可选 —— 裸路径由 Layout 在
@@ -246,13 +248,9 @@ export const routes = [
     meta: { requiresAuth: true },
   },
   {
-    // Suite(Suite 层重构:成员层 + 编排层单实体)。/suites = 场景集
-    // (02 独立成组;后并入侧栏「我的」组,页面更名场景集);
-    // /suites/:id = 管理页
-    // (20 编排 / 21 运行记录,含只读态)。旧 /suites/composer 已随重构删除。
     path: '/suites',
-    component: () => import('@/views/SuiteLibrary.vue'),
-    meta: { requiresAuth: true },
+    component: () => import('@/views/PrivateProjectRedirect.vue'),
+    meta: { requiresAuth: true, projectModule: 'suites' },
   },
   {
     // 公共用例集 → S7.1 IA 修正:并入公共项目(项目页用例集页签);

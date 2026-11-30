@@ -10,10 +10,10 @@
       <span class="chead-icon ci-blue">
         <SlibIcon name="lock" :size="14" />
       </span>
-      <span class="chead-title">凭证管理</span>
+      <span class="chead-title">个人凭证</span>
       <span class="chead-count">{{ rows.length }}</span>
       <span class="chead-spacer" />
-      <router-link to="/auths" class="manage-link">管理 →</router-link>
+      <router-link to="/profile/credentials" class="manage-link">个人设置 →</router-link>
     </header>
 
     <!-- S 档:只出结论(未被引用的账户是可以安全清掉的那批) -->
@@ -42,7 +42,7 @@
       </div>
       <div v-else class="card-empty">
         <p>还没有登录账户 — 按系统登记一条,身份条目即可装载</p>
-        <router-link to="/auths" class="cta">去登记 →</router-link>
+        <router-link to="/profile/credentials" class="cta">去登记 →</router-link>
       </div>
     </template>
   </div>

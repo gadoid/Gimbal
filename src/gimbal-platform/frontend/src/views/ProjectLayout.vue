@@ -20,8 +20,9 @@
         draftProjectId(切片 10);模块内切换(module/tab 变更)不触
         路由离开,草稿原样保留且归属不变;离开项目路由时若该项目存在
         未保存草稿,confirm 后才放行(未保存草稿保持正确归属)。
-     ④ **生命周期** —— 挂载 enter、卸载 leave(取消在飞);projectId
-        参数变更即重进(重取 context,ready 前旧项目内容不可见)。 -->
+     ④ **生命周期** —— 挂载 enter、卸载 leave(取消在飞并保留最近项目供
+        全局侧栏);projectId 参数变更即重进(重取 context,ready 前旧项目
+        内容不可见)。 -->
 <template>
   <section class="slib p-layout">
     <!-- ① 授权请求在途:不渲染任何缓存内容(骨架占位) -->
@@ -38,7 +39,7 @@
       <button type="button" class="retry-btn" data-testid="prj-retry" @click="retry">重试</button>
     </div>
 
-    <!-- ready:头卡 + 模块导航 + 模块内容 -->
+    <!-- ready:头卡 + 模块内容;模块导航由全局侧边栏承担 -->
     <template v-else-if="context">
       <!-- ══ 头卡(context 口径;内容计数随切片 12 列表接入回归)═══ -->
       <header class="prj-head" data-testid="prj-head">
@@ -83,21 +84,6 @@
         </div>
       </header>
 
-      <!-- ══ 模块导航(registry × capabilities;依能力渲染,不判 kind)══ -->
-      <nav class="tabs" data-testid="prj-tabs">
-        <router-link
-          v-for="m in visibleModules"
-          :key="m.key"
-          :to="modulePath(context.id, m.key)"
-          class="tab"
-          :class="{ on: module === m.key }"
-          :data-testid="`prj-module-${m.key}`"
-        >{{ m.label }}<span
-          v-if="moduleBadge(m.key) !== null"
-          class="tab-count"
-        >{{ moduleBadge(m.key) }}</span></router-link>
-      </nav>
-
       <!-- ══ 模块内容(七模块注册表;key=projectId 跨项目强制重挂)══ -->
       <component
         :is="activeComponent"
@@ -116,7 +102,7 @@ import { Button } from '@/components/ui/button'
 import { getProject } from '@/api/projects'
 import { getExecutionsSummary } from '@/api/executions'
 import {
-  firstVisibleModule, modulePath, moduleVisible, PROJECT_MODULES,
+  firstVisibleModule, modulePath, moduleVisible,
   type ProjectModuleKey,
 } from '@/router/projectModules'
 import { useProjectStore } from '@/stores/project'
@@ -235,7 +221,7 @@ function goAnalytics(): void {
   void router.push({ path: '/analytics', query: { projectId: String(projectId.value) } })
 }
 
-// ── 头卡统计 + 页签计数徽章(切片 12 回归项)──────────────────────
+// ── 头卡统计(切片 12 回归项)──────────────────────────────────────
 // 计数源 = 项目详情批量统计面(getProject:scenarioCount/suiteCount/
 // taskCount/memberCount)+ 7 天执行摘要(软失败 = —);换项目在飞响应
 // 按 projectId 比对丢弃(AC-52 同源纪律:迟到写入零落地)。
@@ -271,23 +257,7 @@ watch([ready, () => context.value?.id], ([isReady, id]) => {
   }).catch(() => { /* 执行摘要软失败 */ })
 })
 
-/** 页签计数徽章(scenarios/suites/integrations/access 有计数源;
- *  其余模块不挂徽章 = null 不渲染)。 */
-function moduleBadge(key: ProjectModuleKey): number | null {
-  switch (key) {
-    case 'scenarios': return stats.value.scenarios
-    case 'suites': return stats.value.suites
-    case 'integrations': return stats.value.tasks
-    case 'access': return stats.value.members
-    default: return null
-  }
-}
-
-// ── 模块导航与内容 ───────────────────────────────────────────────
-const visibleModules = computed(() =>
-  context.value
-    ? PROJECT_MODULES.filter((m) => m.visible(context.value!.capabilities))
-    : [])
+// ── 模块内容 ─────────────────────────────────────────────────────
 const activeComponent = computed(() => {
   const key = module.value
   return key && moduleVisible(key, context.value?.capabilities ?? {})
@@ -368,25 +338,4 @@ onBeforeRouteLeave(async () => {
 .prj-stats .stat { display: inline-flex; align-items: baseline; gap: 0.3125rem; }
 .prj-stats .stat .k { font-style: normal; font-size: 0.6875rem; color: var(--sl-ink-3); }
 .prj-stats .stat b { font-size: 0.875rem; font-weight: 600; color: var(--sl-ink); font-variant-numeric: tabular-nums; }
-
-/* ── 模块导航(下划线活跃态;router-link 版旧页签样式)────────────── */
-.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--sl-line); }
-.tab {
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  padding: 0.45rem 0.9rem;
-  font-size: 0.875rem;
-  color: var(--sl-ink-2);
-  text-decoration: none;
-}
-.tab:hover { color: var(--sl-ink); }
-.tab.on { color: var(--sl-accent); border-bottom-color: var(--sl-accent); font-weight: 600; }
-/* 页签计数徽章(切片 12 回归:计数随列表接入;无计数源不渲染) */
-.tab-count {
-  margin-left: 0.3125rem;
-  font-size: 0.6875rem;
-  color: var(--sl-ink-3);
-  font-variant-numeric: tabular-nums;
-}
-.tab.on .tab-count { color: var(--sl-accent); }
 </style>

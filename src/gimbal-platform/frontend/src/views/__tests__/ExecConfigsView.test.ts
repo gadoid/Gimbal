@@ -159,7 +159,7 @@ async function mountPage() {
       // 枢纽深链目标:服务注册(矩阵 + 服务子页;身份面入子页)
       { path: '/service-admin', component: { template: '<div/>' } },
       { path: '/service-admin/:alias', component: { template: '<div/>' } },
-      { path: '/auths', component: { template: '<div/>' } },
+      { path: '/profile/credentials', component: { template: '<div/>' } },
     ],
   })
   const w = mount(ExecConfigsView, { global: { plugins: [createPinia(), router] } })
@@ -765,7 +765,7 @@ describe('ExecConfigsView', () => {
     expect(w.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
       .toContain('缺账户')
     expect(w.get('[data-testid="ec-ident-auth-fin-service.merchant-b"]')
-      .attributes('href')).toBe('/auths?system=fin-service&envId=2')
+      .attributes('href')).toBe('/profile/credentials?system=fin-service&envId=2')
     w.unmount()
   })
 
@@ -926,7 +926,7 @@ describe('ExecConfigsView', () => {
     // 缺账户 + /auths 按装载坐标(system+envId)预填直达
     expect(w.get('[data-testid="ec-slot-miss-merchant-b"]').text()).toContain('缺账户')
     expect(w.get('[data-testid="ec-goto-auth-merchant-b"]').attributes('href'))
-      .toBe('/auths?system=fin-service&envId=2')
+      .toBe('/profile/credentials?system=fin-service&envId=2')
     // 装载坐标列(建账户的落点)
     expect(w.get('[data-testid="ec-hub-bindings"]').text())
       .toContain('fin-service × UAT · ref 默认')
@@ -1030,7 +1030,7 @@ describe('ExecConfigsView', () => {
     expect(row.text()).not.toContain('换用')
     expect(w.get('[data-testid="ec-slot-miss-merchant-sit"]').text()).toContain('缺账户')
     expect(w.get('[data-testid="ec-goto-auth-merchant-sit"]').attributes('href'))
-      .toBe('/auths?system=fin-service&envId=1')
+      .toBe('/profile/credentials?system=fin-service&envId=1')
     w.unmount()
   })
 

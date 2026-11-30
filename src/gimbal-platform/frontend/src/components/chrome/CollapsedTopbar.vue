@@ -19,6 +19,8 @@
       <span class="brand-text text-body font-semibold tracking-wide text-slate-50">platform</span>
     </router-link>
 
+    <ProjectSwitcher />
+
     <nav class="crumb flex min-w-0 flex-1 items-center gap-2 text-body" aria-label="面包屑">
       <template v-for="(seg, i) in segments" :key="`${seg.label}-${i}`">
         <span v-if="i > 0" class="crumb-sep text-slate-600">/</span>
@@ -40,6 +42,7 @@
 
 <script setup lang="ts">
 import ThemeToggle from '@/components/chrome/ThemeToggle.vue'
+import ProjectSwitcher from '@/components/chrome/ProjectSwitcher.vue'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import UserBadge from '@/components/chrome/UserBadge.vue'

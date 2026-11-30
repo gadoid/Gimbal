@@ -1096,7 +1096,7 @@ function authHrefOf(a: ServiceAliasRow): string {
   const sys = systemOfBase(a.baseService)
   if (sys) q.set('system', sys)
   if (a.envId != null) q.set('envId', String(a.envId))
-  return `/auths?${q.toString()}`
+  return `/profile/credentials?${q.toString()}`
 }
 function aliasTitle(a: ServiceAliasRow): string {
   const ref = a.refMode === 'username' ? `ref ${a.refUsername ?? '?'}` : 'ref 默认'

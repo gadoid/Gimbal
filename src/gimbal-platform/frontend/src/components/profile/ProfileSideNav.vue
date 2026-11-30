@@ -35,6 +35,10 @@ const onNotify = computed(() => onAccount.value && route.hash === '#notify')
 const items = computed(() => [
   { id: 'account', label: '账号', to: '/profile/account',
     active: onAccount.value && !onNotify.value },
+  { id: 'credentials', label: '个人凭证', to: '/profile/credentials',
+    active: route.path === '/profile/credentials' },
+  { id: 'exec-configs', label: '个人执行配置', to: '/profile/exec-configs',
+    active: route.path === '/profile/exec-configs' },
   { id: 'tokens', label: '访问令牌', to: '/profile/tokens',
     active: route.path === '/profile/tokens',
     badge: pendingCount.value ? `${pendingCount.value} 待处理` : '' },

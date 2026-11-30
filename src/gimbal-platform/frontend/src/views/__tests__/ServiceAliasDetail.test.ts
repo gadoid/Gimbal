@@ -109,7 +109,7 @@ async function mountAt(path: string): Promise<{ w: ReturnType<typeof mount>; rou
     routes: [
       { path: '/service-admin', component: { template: '<div />' } },
       { path: '/service-admin/:alias', component: ServiceAliasDetail },
-      { path: '/auths', component: { template: '<div />' } },
+      { path: '/profile/credentials', component: { template: '<div />' } },
       { path: '/services/:name', component: { template: '<div />' } },
     ],
   })
@@ -319,7 +319,7 @@ describe('ServiceAliasDetail — 条目模式', () => {
     const { w, router } = await mountAt('/service-admin/fin-service-uat')
     await w.get('[data-testid="back-admin"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/auths')
+    expect(router.currentRoute.value.path).toBe('/profile/credentials')
     w.unmount()
   })
 })

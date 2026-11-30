@@ -10,12 +10,19 @@
     <header class="idtl-head">
       <div class="flex flex-col gap-1">
         <span class="text-caption text-signal-ink/60">
-          <RouterLink class="idtl-link" to="/integrations">集成服务</RouterLink>
+          <RouterLink
+            v-if="projectIntegrationsPath"
+            class="idtl-link"
+            :to="projectIntegrationsPath"
+            data-testid="idtl-project-crumb"
+          >{{ projectName }} / 集成任务</RouterLink>
+          <span v-else>集成任务</span>
           / {{ task?.name }}
         </span>
         <div class="flex flex-wrap items-center gap-2.5">
           <h1 class="m-0 text-[1.375rem] leading-[1.875rem] font-semibold">{{ task?.name }}</h1>
-          <span class="idtl-pill ip-mode-pers">个人模式
+          <span class="idtl-pill" :class="task?.projectId != null ? 'ip-mode-project' : 'ip-mode-pers'">
+            {{ task?.projectId != null ? '项目模式' : '个人模式' }}
           </span>
           <span v-if="statePill" class="idtl-pill" :class="statePill.cls">{{ statePill.text }}</span>
         </div>
@@ -30,15 +37,19 @@
           data-testid="idtl-pause" @click="togglePause"
         >{{ isPaused ? '启动' : '暂停' }}</button>
         <button
-          v-if="task?.tokenId && task?.canManage" type="button" class="idtl-btn"
+          v-if="canUnbind" type="button" class="idtl-btn"
           data-testid="idtl-unbind" @click="unbindOpen = true"
         >解绑令牌（转为我管理）</button>
         <button
-          v-if="task?.canManage" type="button" class="idtl-btn danger"
+          v-if="canDelete" type="button" class="idtl-btn danger"
           data-testid="idtl-delete" @click="remove"
         >删除</button>
       </div>
     </header>
+
+    <p v-if="projectContextErr" class="idtl-context-err" data-testid="idtl-context-err">
+      {{ projectContextErr }}；任务内容仍可查看,操作入口已收起。
+    </p>
 
     <!-- 暂停横幅(§3.3 分型;文案/动作对齐原型 9 变体) -->
     <section v-if="banner" class="idtl-banner" :class="`tone-${banner.tone}`">
@@ -103,7 +114,7 @@
           <dd>{{ task?.cronText }}<span class="mono ml-1.5 text-signal-ink/60">{{ task?.triggerCron }}</span></dd>
         </dl>
         <div
-          v-if="task?.tokenId && task?.canManage"
+          v-if="canUnbind"
           class="mt-2.5 flex items-center gap-2.5 border-t border-[#EEF0F3] pt-2.5"
         >
           <span class="flex-1 text-[0.75rem] text-signal-ink/60">令牌退役或吊销后，可以把任务转为由你的账号管理</span>
@@ -126,7 +137,8 @@
               v-if="task?.instance?.credentialSource === 'project'"
               class="idtl-pill" data-testid="inst-cred-src"
             >项目凭证</span>
-            <template v-else>个人凭证</template>
+            <template v-else-if="task?.instance?.credentialSource === 'personal'">个人凭证</template>
+            <template v-else>—</template>
           </dd>
           <dt>运行状态</dt>
           <dd class="flex items-center gap-2">
@@ -142,6 +154,7 @@
     </div>
 
     <UnbindTokenDialog
+      v-if="canUnbind"
       :open="unbindOpen" :task="task"
       @close="unbindOpen = false" @done="reload"
     />
@@ -149,7 +162,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UnbindTokenDialog from '@/components/integration/UnbindTokenDialog.vue'
 import {
@@ -159,6 +172,8 @@ import {
 } from '@/api/integration'
 import { getAccessToken } from '@/api/access-tokens'
 import { getProjectToken } from '@/api/project_tokens'
+import { getProjectContext, type ProjectContext } from '@/api/projects'
+import { executionEntryEnabled } from '@/router/projectModules'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
@@ -168,42 +183,79 @@ const router = useRouter()
 useAuthStore()
 
 const task = ref<IntegrationTaskItem | null>(null)
+const projectContext = ref<ProjectContext | null>(null)
+const projectContextErr = ref('')
 const tokenDetail = ref<Awaited<ReturnType<typeof getAccessToken>> | null>(null)
 const running = ref(false)
 const unbindOpen = ref(false)
 const loadErr = ref('')
-/** 项目上下文(切片 12:详情走项目路径;?projectId= 由列表/令牌入口
- *  携带 —— 行 projectId 任务身份的一部分)。 */
+/** 项目详情路由优先;旧 /integrations/:taskId?projectId= 仅作兼容。 */
 const ctxProjectId = computed(() => {
+  const fromPath = Number(route.params.projectId)
+  if (Number.isInteger(fromPath) && fromPath > 0) return fromPath
   const fromQuery = Number(route.query.projectId)
   if (Number.isInteger(fromQuery) && fromQuery > 0) return fromQuery
   return null
 })
+const projectIntegrationsPath = computed(() =>
+  ctxProjectId.value == null ? '' : `/projects/${ctxProjectId.value}/integrations`)
+const projectName = computed(() =>
+  projectContext.value?.name ?? (ctxProjectId.value == null ? '' : `项目 #${ctxProjectId.value}`))
 
 async function reload(): Promise<void> {
+  loadErr.value = ''
+  projectContextErr.value = ''
+  projectContext.value = null
+  task.value = null
+  tokenDetail.value = null
   if (ctxProjectId.value == null) {
     loadErr.value = '缺少项目上下文(?projectId=)—— 请从集成列表或项目模块重新进入'
     return
   }
+  const projectId = ctxProjectId.value
   try {
-    task.value = await getProjectIntegrationTask(
-      ctxProjectId.value, route.params.taskId as string)
-    tokenDetail.value = null
-    if (task.value.tokenId && task.value.canManage) {
+    const loaded = await getProjectIntegrationTask(projectId, route.params.taskId as string)
+    task.value = loaded
+    if (loaded.tokenId && loaded.canManage) {
       try {
         // M2b Q2:项目令牌详情走项目管理面(个人令牌面对项目令牌 404)
-        tokenDetail.value = isProjectToken.value && task.value.projectId
-          ? (await getProjectToken(task.value.projectId, task.value.tokenId)) as unknown as typeof tokenDetail.value
-          : await getAccessToken(task.value.tokenId)
+        tokenDetail.value = isProjectToken.value && loaded.projectId
+          ? (await getProjectToken(loaded.projectId, loaded.tokenId)) as unknown as typeof tokenDetail.value
+          : await getAccessToken(loaded.tokenId)
       } catch { /* 令牌详情不可达 → 不展示状态/回调 */ }
     }
   } catch (e) {
     loadErr.value = integrationErr(e)
     toast.error(loadErr.value)
+    return
+  }
+
+  // context 是操作门:读取失败时不猜权限,只保留任务只读内容。
+  try {
+    projectContext.value = await getProjectContext(projectId)
+  } catch (e) {
+    projectContextErr.value = integrationErr(e)
+  }
+
+  // 旧链接加载成功后规范化到项目路由;项目路由本身不跳转。
+  if (!route.params.projectId && projectId > 0) {
+    skipCanonicalReload.value = true
+    await router.replace(`/projects/${projectId}/integrations/${route.params.taskId}`)
   }
 }
 
-onMounted(() => reload())
+const skipCanonicalReload = ref(false)
+onMounted(() => { void reload() })
+watch(
+  () => [route.params.projectId, route.params.taskId, route.query.projectId],
+  () => {
+    if (skipCanonicalReload.value) {
+      skipCanonicalReload.value = false
+      return
+    }
+    void reload()
+  },
+)
 
 // ── 状态 pill(原型:平台模式 #EEF4FF/#1F3B73;个人 #F6F8FC/#4A5A72;
 //    运行中绿;已暂停琥珀)────────────────────────────────────────
@@ -220,6 +272,7 @@ const statePill = computed<{ text: string; cls: string } | null>(() => {
 const identityText = computed(() => {
   const t = task.value
   if (!t) return '—'
+  if (t.projectId != null) return `${projectName.value}（项目集成身份）`
   return `${t.mine ? '我（场景属主）' : `属主 #${t.ownerId}`}（个人凭证 · 读写）`
 })
 
@@ -266,15 +319,23 @@ const banner = computed<{
   const t = task.value
   const i = t?.instance
   if (!t || !i || i.state !== 'paused') return null
-  const resume: BannerAction = { label: '启动', run: togglePause, testid: 'idtl-resume' }
+  const resume: BannerAction = {
+    label: '启动', run: togglePause, testid: 'idtl-resume',
+    disabled: !canTogglePause.value,
+  }
+  const unavailableResume: BannerAction[] = canTogglePause.value
+    ? [{ ...resume, disabled: true }] : []
+  const allowedResume: BannerAction[] = canTogglePause.value ? [resume] : []
   switch (i.pausedReason) {
     case 'token_revoked':
       return {
         tone: 'red', title: '已暂停 · 所属令牌已吊销',
         desc: '吊销是终态，这个任务不能直接启动。解绑令牌后由你接管，再启动。',
         actions: [
-          { label: '解绑令牌（转为我管理）', primary: true, run: () => { unbindOpen.value = true } },
-          { ...resume, disabled: true },
+          ...(canUnbind.value
+            ? [{ label: '解绑令牌（转为我管理）', primary: true, run: () => { unbindOpen.value = true } }]
+            : []),
+          ...unavailableResume,
         ],
       }
     case 'token_holder_invalid':
@@ -283,7 +344,7 @@ const banner = computed<{
         desc: '负责人已被移出项目、降级或停用。项目管理员在「项目令牌」页签换绑负责人后，任务自动恢复。',
         actions: [
           { label: '去换绑负责人', primary: true, to: tokenManageTo.value },
-          { ...resume, disabled: true },
+          ...unavailableResume,
         ],
       }
     case 'token_expired':
@@ -292,7 +353,7 @@ const banner = computed<{
         desc: '续期或重新生成令牌后，任务自动恢复。',
         actions: [
           { label: '去续期', primary: true, to: tokenManageTo.value },
-          { ...resume, disabled: true },
+          ...unavailableResume,
         ],
       }
     case 'token_invalidated':
@@ -301,14 +362,14 @@ const banner = computed<{
         desc: '令牌因改密、停用或管理员强制失效而不可用。令牌属主「重新生成」后，任务自动恢复。',
         actions: [
           { label: '去重新生成', primary: true, to: tokenManageTo.value },
-          { ...resume, disabled: true },
+          ...unavailableResume,
         ],
       }
     case 'token_owner_ineligible':
       return {
         tone: 'amber', title: '已暂停 · 令牌属主角色不足',
         desc: '个人令牌需要属主为成员及以上。管理员恢复角色后在这里启动。',
-        actions: [resume],
+        actions: canTogglePause.value ? [resume] : [],
       }
     case 'resource_not_allowed': {
       const missing = tokenDetail.value?.tasks.find((x) => x.id === t.id)?.missing ?? []
@@ -318,8 +379,8 @@ const banner = computed<{
         missing,
         actions: [
           { label: '编辑令牌范围', to: tokenManageTo.value },
-          { label: '去凭证管理', to: '/auths' },
-          resume,
+          { label: '去凭证管理', to: '/profile/credentials' },
+          ...allowedResume,
         ],
       }
     }
@@ -330,8 +391,8 @@ const banner = computed<{
         actions: [
           t.scenarioId
             ? { label: '去公开场景', primary: true, to: `/scenarios/${encodeURIComponent(t.scenarioId)}/detail` }
-            : { label: '去公开场景', primary: true, to: '/scenarios/mine' },
-          resume,
+            : { label: '去公开场景', primary: true, to: `/projects/${t.projectId ?? ctxProjectId.value}/scenarios` },
+          ...allowedResume,
         ],
       }
     case 'manual':
@@ -340,19 +401,19 @@ const banner = computed<{
       return {
         tone: 'neutral', title: '已暂停 · 待启动',
         desc: i.lastError || '任务已手动暂停。确认无误后启动。',
-        actions: [{ ...resume, primary: true }],
+        actions: canTogglePause.value ? [{ ...resume, primary: true }] : [],
       }
     case 'fail_streak':
       return {
         tone: 'amber', title: `已暂停 · 连续失败（${i.failStreak ?? '多'} 次）`,
         desc: '连续多次运行失败已自动暂停；处理故障后在这里启动。',
-        actions: [{ ...resume, primary: true }],
+        actions: canTogglePause.value ? [{ ...resume, primary: true }] : [],
       }
     case 'auth_failed':
       return {
         tone: 'amber', title: '已暂停 · 凭证失效',
         desc: '任务所用凭证认证失败。到「凭证管理」更新凭证后自动恢复。',
-        actions: [{ label: '去凭证管理', primary: true, to: '/auths' }],
+        actions: [{ label: '去凭证管理', primary: true, to: '/profile/credentials' }],
       }
     case 'missing_credential': {
       // S8:项目凭证源 → 指向项目配置页(只有项目管理员能补)
@@ -365,26 +426,26 @@ const banner = computed<{
           : `场景需要凭证而持有人凭证池缺失：${(i.missingCredentials ?? t.authAliases ?? []).join('、') || '—'}。到「凭证管理」配置后自动恢复。`,
         actions: [viaProject && projId
           ? { label: '去项目配置', primary: true, to: `/projects/${projId}/exec-configs` }
-          : { label: '去凭证管理', primary: true, to: '/auths' }],
+          : { label: '去凭证管理', primary: true, to: '/profile/credentials' }],
       }
     }
     case 'template_changed':
       return {
         tone: 'amber', title: '内容已变更 · 待确认',
-        desc: '模板属主修改了场景/方案/数据集/周期。到集成页「重新确认」后继续执行。',
-        actions: [{ label: '去集成页确认', primary: true, to: '/integrations' }],
+        desc: '模板属主修改了场景/方案/数据集/周期。到项目集成页「重新确认」后继续执行。',
+        actions: [{ label: '去集成页确认', primary: true, to: projectIntegrationsPath.value }],
       }
     case 'made_private':
       return {
         tone: 'amber', title: '已转私有 · 待确认',
-        desc: '模板属主把场景转为了私有。到集成页「重新确认」后继续执行。',
-        actions: [{ label: '去集成页确认', primary: true, to: '/integrations' }],
+        desc: '模板属主把场景转为了私有。到项目集成页「重新确认」后继续执行。',
+        actions: [{ label: '去集成页确认', primary: true, to: projectIntegrationsPath.value }],
       }
     default:
       return {
         tone: 'neutral', title: '已暂停',
         desc: i.lastError || '任务处于暂停状态。',
-        actions: [resume],
+        actions: canTogglePause.value ? [resume] : [],
       }
   }
 })
@@ -398,18 +459,32 @@ function missingHint(m: { kind: string; deleted: boolean }): string {
 
 // ── 操作(立即执行 / 暂停·启动 / 删除)────────────────────────────
 const isPaused = computed(() => task.value?.instance?.state === 'paused')
+const projectReady = computed(() =>
+  ctxProjectId.value != null && projectContext.value?.id === ctxProjectId.value)
+const canWriteProject = computed(() => {
+  const ctx = projectContext.value
+  return projectReady.value
+    && ctx?.status === 'active'
+    && ctx.capabilities['integration_template'] === true
+    && ctx.effectivePermissions['project.content.write'] === true
+})
 const canRun = computed(() => {
   const t = task.value
-  return !!t && (t.canManage || t.subscribed)
+  const ctx = projectContext.value
+  return !!t && projectReady.value && !!ctx
+    && executionEntryEnabled(ctx.capabilities, ctx.status)
+    && (t.canManage || t.subscribed === true)
 })
-const canTogglePause = computed(() => {
-  const t = task.value
-  return !!t && t.subscribed === true
-})
+const canTogglePause = computed(() =>
+  !!task.value && canWriteProject.value && task.value.subscribed === true)
+const canUnbind = computed(() =>
+  !!task.value && canWriteProject.value && task.value.canManage && !!task.value.tokenId)
+const canDelete = computed(() =>
+  !!task.value && canWriteProject.value && task.value.canManage)
 
 async function runNow(): Promise<void> {
   const t = task.value
-  if (!t || running.value) return
+  if (!t || !canRun.value || running.value) return
   running.value = true
   try {
     const out = await runIntegrationTask(t.id)
@@ -426,7 +501,7 @@ async function runNow(): Promise<void> {
 
 async function togglePause(): Promise<void> {
   const t = task.value
-  if (!t) return
+  if (!t || !canTogglePause.value) return
   try {
     if (isPaused.value) {
       await resumeMySubscription(t.id)
@@ -443,12 +518,12 @@ async function togglePause(): Promise<void> {
 
 async function remove(): Promise<void> {
   const t = task.value
-  if (!t) return
+  if (!t || !canDelete.value) return
   if (!window.confirm(`删除功能「${t.name}」?已添加的卡片会显示「已移除」。`)) return
   try {
     await deleteIntegrationTask(t.id)
     toast.success('已删除')
-    void router.replace('/integrations')
+    void router.replace(projectIntegrationsPath.value)
   } catch (e) {
     toast.error(integrationErr(e))
   }
@@ -473,12 +548,17 @@ const lastRunPill = computed<{ text: string; cls: string } | null>(() => {
 .idtl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .idtl-link { color: var(--color-signal, var(--sl-accent)); text-decoration: none; }
 .idtl-link:hover { text-decoration: underline; }
+.idtl-context-err {
+  margin: 0; padding: 0.625rem 0.75rem; border-radius: 0.375rem;
+  color: var(--sl-warn); background: rgb(245 158 11 / 8%);
+  border: 1px solid rgb(245 158 11 / 25%); font-size: 0.75rem;
+}
 
 .idtl-pill {
   font-size: 0.6875rem; font-weight: 600; padding: 0.125rem 0.5rem;
   border-radius: 624.9375rem; white-space: nowrap;
 }
-.ip-mode-plat { background: #eef4ff; color: #1f3b73; }
+.ip-mode-project { background: #eef4ff; color: #1f3b73; }
 .ip-mode-pers { background: #f6f8fc; color: #4a5a72; }
 .ip-ok { background: #e4f5ea; color: var(--sl-ok); }
 .ip-warn { background: #fef3c7; color: var(--sl-warn); }

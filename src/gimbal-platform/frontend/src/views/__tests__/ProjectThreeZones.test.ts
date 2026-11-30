@@ -82,6 +82,8 @@ vi.mock('@/api/scenario-composer', () => ({
   copyProjectScenario: vi.fn(),
   starScenario: vi.fn().mockResolvedValue(undefined),
   listRunSchemes: vi.fn().mockResolvedValue([]),
+  listScenarioOptions: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 }),
+  getScenario: vi.fn(),
   createRunScheme: vi.fn(),
   updateRunScheme: vi.fn(),
   deleteRunScheme: vi.fn(),
@@ -104,7 +106,18 @@ vi.mock('@/api/integration', () => ({
   listIntegrationTasks: vi.fn().mockResolvedValue([]),
   listProjectIntegrationTasks: vi.fn().mockResolvedValue([]),
   getProjectIntegrationTask: vi.fn(),
+  createIntegrationTask: vi.fn(),
+  createProjectIntegrationTask: vi.fn(),
   runIntegrationTask: vi.fn().mockResolvedValue({ executionId: 606 }),
+  deleteIntegrationTask: vi.fn(),
+  pauseMySubscription: vi.fn(),
+  resumeMySubscription: vi.fn(),
+  patchIntegrationTask: vi.fn(),
+  fetchScenarioPreview: vi.fn().mockResolvedValue({
+    authAliases: [], missingCredentials: [], workingPreview: false,
+  }),
+  integrationErr: vi.fn((e: unknown) => (e as Error).message || '错误'),
+  CHECK_TEXT: { pass: '检查通过', fail: '检查不通过', none: '无断言', unknown: '结论未知' },
 }))
 vi.mock('@/api/handoff', () => ({
   getRoster: vi.fn().mockResolvedValue({ items: [] }),
@@ -371,14 +384,11 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
     expect(store.currentContext?.capabilities).toEqual(MATRIX.private)
   })
 
-  it('模块导航:场景/用例集/组合/执行配置/集成/设置可见;无成员与令牌(access 关 = 无凭证池与边界 Token 入口)', async () => {
+  it('项目内不再渲染模块页签,由侧栏承担模块导航', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(
       ctxOf(5, 'private', 'owner', { isDefault: true }))
     await mountAt('/projects/5')
-    for (const key of ['scenarios', 'suites', 'account-combos', 'exec-configs', 'integrations', 'settings']) {
-      expect(tid(`prj-module-${key}`), key).toBeTruthy()
-    }
-    expect(tid('prj-module-access')).toBeNull()
+    expect(tid('prj-tabs')).toBeNull()
   })
 
   it('所有者能见:执行(场景 ⋯)/组合/项目 Carry/默认环境/项目 ExecConfig', async () => {
@@ -434,7 +444,7 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
     drafts.setDraft(draftOf(), 9)
     await mountAt('/projects/9/scenarios')
     expect(document.body.textContent).toContain('项目不存在或已无权访问')
-    expect(tid('prj-module-scenarios')).toBeNull()
+    expect(tid('prj-tabs')).toBeNull()
     expect(drafts.draft).toBeNull() // 失效定点清(切片 10 invalidateProject)
   })
 })
@@ -450,15 +460,10 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
     expect(store.currentContext?.capabilities).toEqual(MATRIX.public)
   })
 
-  it('无组合/设置/access 入口;场景/用例集/执行配置/集成在', async () => {
+  it('公共项目内不渲染模块页签,由侧栏按能力显示模块', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public', 'reader'))
     await mountAt('/projects/1')
-    expect(tid('prj-module-account-combos')).toBeNull()
-    expect(tid('prj-module-settings')).toBeNull()
-    expect(tid('prj-module-access')).toBeNull() // 无凭证/Token 入口
-    for (const key of ['scenarios', 'suites', 'exec-configs', 'integrations']) {
-      expect(tid(`prj-module-${key}`), key).toBeTruthy()
-    }
+    expect(tid('prj-tabs')).toBeNull()
   })
 
   it('无执行入口:集成任务行只有详情;场景/用例集公共页不渲染执行钮', async () => {
@@ -517,12 +522,10 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     }
   })
 
-  it('admin:七模块全可见;access 页签 = 成员/加入申请/令牌全开;设置写面在', async () => {
+  it('admin:项目内无模块页签;access 页签 = 成员/加入申请/令牌全开;设置写面在', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'normal', 'admin'))
     await mountAt('/projects/7')
-    for (const key of ['scenarios', 'suites', 'account-combos', 'exec-configs', 'integrations', 'settings', 'access']) {
-      expect(tid(`prj-module-${key}`), key).toBeTruthy()
-    }
+    expect(tid('prj-tabs')).toBeNull()
     await router.push('/projects/7/access')
     await flushPromises()
     expect(tid('prj-access-tab-members')).toBeTruthy()
@@ -605,11 +608,10 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     await mountAt('/projects/8')
   }
 
-  it('头卡徽章「已归档(只读)」;模块导航仍在(capabilities 是容器位)', async () => {
+  it('头卡徽章「已归档(只读)」;项目内不渲染模块页签', async () => {
     await mountArchived()
     expect(tid('prj-status-badge')!.textContent).toContain('已归档')
-    expect(tid('prj-module-scenarios')).toBeTruthy()
-    expect(tid('prj-module-access')).toBeTruthy() // 容器位不变;页签内收
+    expect(tid('prj-tabs')).toBeNull()
   })
 
   it('执行入口收起(§13.1 归档冻结执行):场景/用例集/集成三处 run 全无', async () => {

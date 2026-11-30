@@ -37,6 +37,14 @@ vi.mock('@/api/adaptations', () => ({
   errMsg: (_e: unknown, d: string) => d,
 }))
 vi.mock('@/api/auth_sessions', () => ({ list: vi.fn().mockResolvedValue([]), listAll: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/api/integration', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/integration')>(),
+  listIntegrationTasks: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  listProjects: vi.fn().mockResolvedValue([]),
+}))
 vi.mock('@/api/service-aliases', () => ({
   listAliases: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 200 }),
   listAllAliases: vi.fn().mockResolvedValue([]),
@@ -65,6 +73,7 @@ const CARD_ICON: Record<string, SlibIconName> = {
   'public-suites': 'globe',
   services: 'grid',
   auths: 'lock',
+  'integration-overview': 'share',
   adaptations: 'activity',
   runner: 'play',
   'service-aliases': 'layers',
@@ -80,7 +89,7 @@ describe('工作台卡头图标 = 功能页那颗', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
-    // authz W8:17 张卡含三张能力门卡 —— 注入表 A 全能力(super_admin)
+    // authz W8:18 张卡含三张能力门卡 —— 注入表 A 全能力(super_admin)
     const auth = useAuthStore()
     auth.currentUser = { id: 1, username: 'admin', display_name: 'A', role: 'super_admin' } as never
     auth.capabilities = ['users.manage', 'ops.write', 'alias.write']
@@ -90,9 +99,9 @@ describe('工作台卡头图标 = 功能页那颗', () => {
     expect(workbenchRegistry.map((d) => d.id).sort()).toEqual(Object.keys(CARD_ICON).sort())
   })
 
-  // 整棵 WorkbenchView + 17 张动态 import 卡在 Windows/jsdom 下 collect
+  // 整棵 WorkbenchView + 18 张动态 import 卡在 Windows/jsdom 下 collect
   // 久(默认 5s 存量超时),放宽到 30s
-  it('17 张卡的卡头图标全部由 SlibIcon 渲染,名字逐张钉死', async () => {
+  it('18 张卡的卡头图标全部由 SlibIcon 渲染,名字逐张钉死', async () => {
     const w = mount(WorkbenchView, {
       global: {
         plugins: [getActivePinia()!],
