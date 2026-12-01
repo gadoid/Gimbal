@@ -52,6 +52,12 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", "Noto Sans SC", monospace;
 
+  /* chrome 几何(壳层单一变量):顶栏高度 —— Topbar 自身、内容区让位
+     (App.vue pt-)、侧栏起点(Sidebar top-)三处同源消费;页面内部不得
+     各自猜顶栏高度(导航壳改造调研 01-01 §4.4)。规范 §7 建议 56px 待评审,
+     当前维持 48px;改值只动这一处。 */
+  --chrome-topbar-h: 3rem;
+
   /* accent(原 indigo;现为规范 primary 远山) */
   --accent: var(--proof-primary);
   --accent-hover: var(--proof-hover);

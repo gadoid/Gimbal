@@ -1,7 +1,7 @@
 <!-- Sidebar.vue — 项目主视图侧边栏 + 整体折叠。
      当前项目模块来自 ProjectContext 能力投影;全局功能独立分组。
-     布局贯通轴换:顶栏(AppTopbar)横贯全宽,本侧栏从顶栏下沿开始
-     (top-12,不再占据左上角);brand(Proof)归属顶栏,侧栏只留折叠钮。
+     布局贯通轴换:顶栏(Topbar)横贯全宽,本侧栏从顶栏下沿开始
+     (top = --chrome-topbar-h,不再占据左上角);brand(Proof)归属顶栏,侧栏只留折叠钮。
      上部项目身份区(SidebarProjectBlock):项目页头卡的项目名 / logo /
      统计项移入这里;头卡按钮「执行历史」退役(全局「执行记录」已承载),
      「监控指标」改为项目节末尾的置灰入口(指向数据分析延期说明页,
@@ -37,7 +37,7 @@
      过渡;本组件两处过渡类带 motion-reduce:transition-none)。 -->
 <template>
   <aside
-    class="sidebar fixed bottom-0 left-0 top-12 z-[1000] flex flex-col overflow-hidden bg-signal-sidebar text-nav-text transition-[width] duration-200 motion-reduce:transition-none"
+    class="sidebar fixed bottom-0 left-0 top-[var(--chrome-topbar-h)] z-[1000] flex flex-col overflow-hidden bg-signal-sidebar text-nav-text transition-[width] duration-200 motion-reduce:transition-none"
     :class="collapsed ? 'w-[3.5rem]' : 'w-[12.5rem]'"
   >
     <!-- 顶行整行即折叠钮:点击行任意位置完成折叠 / 展开(不局限小图标),hover 整行

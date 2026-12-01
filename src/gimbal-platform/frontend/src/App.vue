@@ -1,11 +1,14 @@
 <!-- App.vue — 布局壳(贯通轴换:左侧纵贯 → 顶栏横贯全宽,侧栏从顶栏
-     下沿开始 top-12;内容区让位 = 顶 pt-12 + 左随侧栏宽度)。
-     三态 chrome:
+     下沿开始;内容区让位 = 顶让 --chrome-topbar-h + 左随侧栏宽度)。
+     三态 chrome(顶栏两种认证态都是同一颗 Topbar):
      - 未认证:无 chrome,裸 router-view(登录/注册);
      - meta.chromeMode === 'collapsed'(编排器/方案工作台/断言注册表/
-       常量池等编辑流页):收起侧边栏,48px 收拢顶条承载统一面包屑;
-     - 默认 'full':贯通顶栏 + 侧栏 + 内容区两栏。
-     ToastHost / ConfirmHost 是全站单点,任何 chrome 态都在场。 -->
+       常量池等编辑流页):收起侧边栏,只留顶栏(面包屑 / 切换器 / 标签区 /
+       检索 / 操作区与 full 态完全同构);
+     - 默认 'full':顶栏 + 侧栏 + 内容区两栏。
+     ToastHost / ConfirmHost 是全站单点,任何 chrome 态都在场;内容区视图
+     经 ViewErrorBoundary 兜底(目标页渲染抛错 → 「页面加载失败」卡,
+     不再 out-in 空白)。 -->
 <template>
   <ToastHost />
   <ConfirmHost />
@@ -15,11 +18,13 @@
   </template>
 
   <template v-else-if="chromeMode === 'collapsed'">
-    <CollapsedTopbar />
-    <main class="min-h-screen pt-12">
+    <Topbar />
+    <main class="min-h-screen pt-[var(--chrome-topbar-h)]">
       <RouterView v-slot="{ Component }">
         <Transition name="page-fade" mode="out-in">
-          <component :is="Component" />
+          <ViewErrorBoundary :key="route.path">
+            <component :is="Component" />
+          </ViewErrorBoundary>
         </Transition>
       </RouterView>
     </main>
@@ -27,15 +32,17 @@
 
   <template v-else>
     <Sidebar />
-    <AppTopbar />
+    <Topbar />
     <!-- 内容区让位宽度跟侧边栏折叠态走(200px ↔ 56px 图标轨道) -->
     <main
-      class="min-h-screen min-w-0 pt-12 transition-[margin] duration-200"
+      class="min-h-screen min-w-0 pt-[var(--chrome-topbar-h)] transition-[margin] duration-200"
       :class="sidebarCollapsed ? 'ml-[3.5rem]' : 'ml-[12.5rem]'"
     >
       <RouterView v-slot="{ Component }">
         <Transition name="page-fade" mode="out-in">
-          <component :is="Component" />
+          <ViewErrorBoundary :key="route.path">
+            <component :is="Component" />
+          </ViewErrorBoundary>
         </Transition>
       </RouterView>
     </main>
@@ -47,10 +54,10 @@ import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import Sidebar from '@/components/chrome/Sidebar.vue'
-import AppTopbar from '@/components/chrome/AppTopbar.vue'
-import CollapsedTopbar from '@/components/chrome/CollapsedTopbar.vue'
+import Topbar from '@/components/chrome/Topbar.vue'
 import ToastHost from '@/components/chrome/ToastHost.vue'
 import ConfirmHost from '@/components/chrome/ConfirmHost.vue'
+import ViewErrorBoundary from '@/components/chrome/ViewErrorBoundary.vue'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 
 const auth = useAuthStore()

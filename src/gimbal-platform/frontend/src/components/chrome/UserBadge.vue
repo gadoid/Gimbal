@@ -1,5 +1,5 @@
-<!-- UserBadge.vue — chrome 顶栏右端的用户区(贯通顶栏 AppTopbar 与收拢顶条
-     CollapsedTopbar 共用同一颗:账号入口不随 chrome 态在「侧栏底部 ↔ 右上角」
+<!-- UserBadge.vue — 全站唯一顶栏(Topbar)右端的用户区(归一前贯通顶栏与收拢顶条
+     两态共用同一颗:账号入口不随 chrome 态在「侧栏底部 ↔ 右上角」
      之间换位)。
      横排单行 = 铃铛(NotificationBell)+ 身份下拉(用户名 + 用户类型):
      个人设置 / 访问令牌 / 登出。

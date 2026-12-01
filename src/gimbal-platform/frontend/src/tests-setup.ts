@@ -13,3 +13,12 @@ import { vi } from 'vitest'
 Element.prototype.hasPointerCapture = (() => false) as typeof Element.prototype.hasPointerCapture
 Element.prototype.setPointerCapture = vi.fn() as unknown as typeof Element.prototype.setPointerCapture
 Element.prototype.releasePointerCapture = vi.fn() as unknown as typeof Element.prototype.releasePointerCapture
+
+// jsdom 也未实现 ResizeObserver(顶栏面包屑 / 标签区的宽度跟随依赖)→ 最小桩:
+// 不回调(折叠规划在测试里由宽度桩直接驱动)
+class ResizeObserverStub {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+;(globalThis as Record<string, unknown>).ResizeObserver ??= ResizeObserverStub

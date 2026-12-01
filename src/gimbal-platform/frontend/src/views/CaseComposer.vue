@@ -25,7 +25,7 @@
           </svg>
         </button>
         <div class="title-block">
-          <!-- C 组去重:收拢模式下统一面包屑由 CollapsedTopbar
+          <!-- C 组去重:收拢模式下统一面包屑由顶栏(Topbar)
                承载,页面级 crumb 与之逐字重复 —— 收拢态隐藏,保留标题。 -->
           <div v-if="chromeMode !== 'collapsed'" class="crumb">
             <span @click="$router.push('/scenarios')">场景库</span>
@@ -352,7 +352,7 @@ const stepServiceKeys = computed(() =>
     .map((s) => stepService(s))
     .filter((k): k is string => !!k))
 const scenarioId = computed(() => route.params.scenarioId as string | undefined)
-/** 收拢态判定(C 组去重):统一面包屑在 CollapsedTopbar,页面 crumb 隐藏 */
+/** 收拢态判定(C 组去重):统一面包屑在顶栏(Topbar),页面 crumb 隐藏 */
 const chromeMode = computed(() => (route.meta?.chromeMode as 'full' | 'collapsed' | undefined) ?? 'full')
 const saving = ref(false)
 const dirty = ref(false)

@@ -32,6 +32,9 @@ export interface ProjectModuleDef {
   key: ProjectModuleKey
   /** 模块导航标签 */
   label: string
+  /** 顶栏面包屑段文案(与导航标签同源注册;多数同 label,场景模块在面包屑
+   *  语境用「场景库」) */
+  crumbLabel: string
   /** 模块可见 = 容器能力任一开启(入参 = ProjectContext.capabilities) */
   visible: (caps: ProjectCapabilities) => boolean
 }
@@ -41,33 +44,42 @@ const on = (caps: ProjectCapabilities, cap: string): boolean => caps[cap] === tr
 /** registry 顺序 = 「落首个可见模块」的兜底顺序(场景优先,与旧默认
  *  页签一致);可见性细则见文件头。 */
 export const PROJECT_MODULES: ProjectModuleDef[] = [
-  { key: 'scenarios', label: '场景 (用例)', visible: (c) => on(c, 'scenario') },
-  { key: 'suites', label: '用例集', visible: (c) => on(c, 'suite') },
-  { key: 'account-combos', label: '账户组合', visible: (c) => on(c, 'account_combo') },
+  { key: 'scenarios', label: '场景 (用例)', crumbLabel: '场景库', visible: (c) => on(c, 'scenario') },
+  { key: 'suites', label: '用例集', crumbLabel: '用例集', visible: (c) => on(c, 'suite') },
+  { key: 'account-combos', label: '账户组合', crumbLabel: '账户组合', visible: (c) => on(c, 'account_combo') },
   {
     key: 'exec-configs',
     label: '执行配置',
+    crumbLabel: '执行配置',
     visible: (c) => on(c, 'project_exec_config') || on(c, 'project_carry'),
   },
   {
     key: 'integrations',
     label: '集成任务',
+    crumbLabel: '集成任务',
     visible: (c) => on(c, 'integration_template') || on(c, 'report_definition'),
   },
   {
     key: 'settings',
     label: '项目设置',
+    crumbLabel: '项目设置',
     visible: (c) => on(c, 'project_default_environment') || on(c, 'project_lifecycle'),
   },
   {
     key: 'access',
     label: '成员与令牌',
+    crumbLabel: '成员与令牌',
     visible: (c) => on(c, 'member_management') || on(c, 'project_token'),
   },
 ]
 
 export function isModuleKey(k: string): k is ProjectModuleKey {
   return PROJECT_MODULES.some((m) => m.key === k)
+}
+
+/** 面包屑段文案(顶栏面包屑消费;未知 key 原样回显) */
+export function moduleCrumbLabel(key: string): string {
+  return PROJECT_MODULES.find((m) => m.key === key)?.crumbLabel ?? key
 }
 
 /** 单模块对该 context 是否可见(未知 key = false,调用方守卫已剥)。 */

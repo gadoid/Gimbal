@@ -6,6 +6,7 @@ import ProjectSwitcher from '@/components/chrome/ProjectSwitcher.vue'
 import { listProjects } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
+import { usePinnedProjects } from '@/composables/usePinnedProjects'
 
 vi.mock('@/api/projects', () => ({ listProjects: vi.fn() }))
 
@@ -36,6 +37,8 @@ async function mountSwitcher(path = '/projects/18/scenarios', isAdmin = true) {
 
 describe('ProjectSwitcher', () => {
   beforeEach(() => {
+    localStorage.clear()
+    usePinnedProjects().ids.value = []
     setActivePinia(createPinia())
     vi.mocked(listProjects).mockResolvedValue([
       { id: 18, name: '默认空间', kind: 'private', isDefault: true },
@@ -135,6 +138,33 @@ describe('ProjectSwitcher', () => {
   it('工作台无当前项目时显示选择项目', async () => {
     const { wrapper } = await mountSwitcher('/home')
     expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
+    wrapper.unmount()
+  })
+
+  it('☆ 与切换器同组:钉当前项目立即写入标签区,再点取消', async () => {
+    const { wrapper } = await mountSwitcher('/projects/18/scenarios')
+    const star = wrapper.get('[data-testid="project-pin-star"]')
+    expect(star.attributes('aria-pressed')).toBe('false')
+    await star.trigger('click')
+    expect(usePinnedProjects().ids.value).toEqual([18])
+    expect(star.attributes('aria-pressed')).toBe('true')
+    expect(JSON.parse(localStorage.getItem('chrome.pinned-projects:v1')!)).toEqual([18])
+    await star.trigger('click')
+    expect(usePinnedProjects().ids.value).toEqual([])
+    expect(star.attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('无当前项目时 ☆ 禁用;点 ☆ 会关闭已展开的下拉', async () => {
+    const home = await mountSwitcher('/home')
+    expect(home.wrapper.get('[data-testid="project-pin-star"]').attributes('disabled')).toBeDefined()
+    home.wrapper.unmount()
+
+    const { wrapper } = await mountSwitcher('/projects/18/scenarios')
+    await wrapper.get('[data-testid="project-switcher-trigger"]').trigger('click')
+    expect(wrapper.find('[data-testid="project-switcher-menu"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="project-pin-star"]').trigger('click')
+    expect(wrapper.find('[data-testid="project-switcher-menu"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

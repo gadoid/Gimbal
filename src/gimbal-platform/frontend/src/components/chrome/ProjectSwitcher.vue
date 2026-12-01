@@ -1,5 +1,5 @@
 <template>
-  <div ref="root" class="project-switcher">
+  <div ref="root" class="project-switcher flex items-center gap-1">
     <button
       type="button"
       class="switcher-trigger"
@@ -21,6 +21,21 @@
       <svg class="switcher-chevron" viewBox="0 0 12 12" aria-hidden="true">
         <path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
+    </button>
+
+    <!-- ☆ 与切换器同组:钉当前项目(已钉项目全部在标签区入列,含当前项目) -->
+    <button
+      type="button"
+      class="pin-star flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 disabled:cursor-default disabled:opacity-40"
+      :class="pinned ? 'text-nav-warning hover:bg-nav-text/5' : 'text-nav-muted hover:bg-nav-text/5 hover:text-nav-text'"
+      :disabled="activeProjectId == null"
+      :aria-pressed="pinned"
+      :aria-label="pinned ? '从标签区移除当前项目' : '把当前项目加入标签区'"
+      :title="pinned ? '从标签区移除当前项目' : '把当前项目加入标签区'"
+      data-testid="project-pin-star"
+      @click="onStar"
+    >
+      <StarIcon class="h-4 w-4" :fill="pinned ? 'currentColor' : 'none'" />
     </button>
 
     <div v-if="open" class="switcher-menu" role="menu" data-testid="project-switcher-menu">
@@ -78,14 +93,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { StarIcon } from '@radix-icons/vue'
 import { listProjects, type ProjectOut } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
+import { usePinnedProjects } from '@/composables/usePinnedProjects'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const projectStore = useProjectStore()
+const { isPinned, toggle } = usePinnedProjects()
 const root = ref<HTMLElement | null>(null)
 const projects = ref<ProjectOut[]>([])
 const loading = ref(false)
@@ -100,6 +118,7 @@ const routeProjectId = computed(() => {
   return Number.isInteger(id) && id > 0 ? id : null
 })
 const activeProjectId = computed(() => routeProjectId.value ?? projectStore.currentId)
+const pinned = computed(() => isPinned(activeProjectId.value))
 const current = computed(() =>
   projects.value.find((project) => project.id === activeProjectId.value)
   ?? (projectStore.currentContext?.id === activeProjectId.value ? projectStore.currentContext : null))
@@ -131,6 +150,13 @@ const groups = computed(() => {
 
 function kindLabel(kind: string): string {
   return kind === 'private' ? '私有' : kind === 'public' ? '公共' : '普通'
+}
+
+/** ☆:钉 / 取消钉当前项目;钉后立即在标签区入列(含当前项目) */
+function onStar(): void {
+  if (activeProjectId.value == null) return
+  toggle(activeProjectId.value)
+  open.value = false
 }
 
 async function loadProjects(): Promise<void> {
@@ -193,7 +219,7 @@ watch(open, (value) => { if (!value) query.value = '' })
 </script>
 
 <style scoped>
-.project-switcher { position: relative; min-width: 0; }
+.project-switcher { position: relative; display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
 .switcher-trigger {
   display: flex;
   align-items: center;
@@ -215,7 +241,7 @@ watch(open, (value) => { if (!value) query.value = '' })
 .switcher-menu {
   position: absolute;
   top: calc(100% + 0.375rem);
-  left: 0;
+  right: 0;
   z-index: 1200;
   width: 18rem;
   max-height: min(32rem, calc(100vh - 5rem));
