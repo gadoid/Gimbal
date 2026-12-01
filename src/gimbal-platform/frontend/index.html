@@ -7,6 +7,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- 规范 §5 字体预加载:Inter / JetBrains Mono 拉丁 wght 变量字体各一个(Vite 内容哈希);
+         中文分片按 unicode-range 按需拉,不预加载 -->
+    <link rel="preload" href="/src/assets/fonts/inter/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/src/assets/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#1F2A33" />
     <title>Proof · 见证</title>

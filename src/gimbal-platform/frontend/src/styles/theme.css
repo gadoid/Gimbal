@@ -38,15 +38,19 @@
   --color-border-tertiary: var(--proof-border);
   --color-border-secondary: var(--proof-control-border);
 
-  /* typography — system stacks so we don't ship a webfont in spec-1;
-     --font-sans 与 tailwind.config fontFamily.sans 同源(栈值上提为变量) */
-  /* 规范 §5:英文 Inter(未分发 webfont,系统栈回退)/ 中文 Noto Sans SC
-     (思源黑体)—— 显式列进栈,中文不再落到浏览器按语言猜的默认字体 */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter,
-    "Helvetica Neue", Arial, "Noto Sans", "Noto Sans SC", "Noto Sans CJK SC",
-    "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
-    "Liberation Mono", monospace;
+  /* typography — 规范 §5 字体(Proof Design V1.1):自托管 woff2 的 @font-face
+     在 fonts.css(Inter / JetBrains Mono)与 fonts-cjk.css(Noto Sans SC 分片);
+     --font-sans 与 tailwind.config fontFamily.sans 同源(栈值上提为变量)。
+     栈序:Inter 居首(拉丁 / 数字全平台一致;其分片只覆盖拉丁基本区,中文
+     自然落到下一位)→ Noto Sans SC(思源黑体,按 unicode-range 分片按需加载)
+     → 系统栈回退(-apple-system / Segoe UI…,中文 Noto CJK / 苹方 / 雅黑)。 */
+  --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK SC", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  /* 等宽:JetBrains Mono 居首;日志里的中文落到 Noto Sans SC(排在通用
+     monospace 之前,否则由浏览器自选 CJK 等宽体) */
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", "Noto Sans SC", monospace;
 
   /* accent(原 indigo;现为规范 primary 远山) */
   --accent: var(--proof-primary);

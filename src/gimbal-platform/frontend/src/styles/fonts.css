@@ -1,0 +1,31 @@
+/* fonts.css — 自托管 Web 字体(Proof Design V1.1 §5:英文 UI Inter,代码与日志
+   JetBrains Mono;中文 Noto Sans SC 的分片表在 fonts-cjk.css)。
+
+   字体文件来自 fontsource 官方 npm 包(同步 / 再生成见
+   src/assets/fonts/generate.py),三款均 SIL OFL 1.1,可随应用分发,许可文本
+   随各字体目录落地。Inter / JetBrains Mono 各取拉丁 wght 变量字体一个文件
+   (全字重 100–900,无合成粗体);URL 走相对路径交给 Vite 内容哈希 ——
+   nginx 对 woff2 一律 immutable 长缓存,文件名必须随内容变。
+
+   font-display: swap —— 先用系统栈出字,文件到位即换(内网 + 预加载,
+   首访闪替在百毫秒级,之后命中缓存)。族名 / 栈序见 theme.css
+   --font-sans / --font-mono(Inter 居首,中文落到 'Noto Sans SC')。 */
+
+/* 拉丁基本区 + 一般标点(与 fontsource latin 子集同范围) */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/inter/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}

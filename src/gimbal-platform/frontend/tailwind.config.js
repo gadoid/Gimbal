@@ -136,11 +136,11 @@ export default {
         },
       },
       fontFamily: {
-        // 与 theme.css --font-sans/--font-mono 同源;接入后 font-sans/font-mono
-        // utility 与 token 联动(此前同值纯属巧合)。scoped CSS 层仍走
-        // var(--font-mono, monospace)。
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Inter',
-          '"Helvetica Neue"', 'Arial', '"Noto Sans"', '"Noto Sans SC"', '"Noto Sans CJK SC"',
+        // 与 theme.css --font-sans/--font-mono 同源(规范 §5:Inter 居首 → Noto Sans SC
+        // → 系统栈;自托管 @font-face 见 src/styles/fonts*.css);接入后 font-sans/
+        // font-mono utility 与 token 联动。scoped CSS 层仍走 var(--font-mono, monospace)。
+        sans: ['"Inter"', '"Noto Sans SC"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto',
+          '"Helvetica Neue"', 'Arial', '"Noto Sans"', '"Noto Sans CJK SC"',
           '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
         mono: ['var(--font-mono, monospace)'],
       },
