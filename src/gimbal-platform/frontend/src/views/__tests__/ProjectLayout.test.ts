@@ -382,6 +382,18 @@ describe('草稿隔离与离开保护(验收:未保存草稿保持正确归属)'
     await flushPromises()
     expect(store.currentContext?.name).toBe('B 项目')
   })
+
+  it('挂载前 context 已就绪(App 预拉完成):裸路径 /projects/:id 立即落首个可见模块', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'private'))
+    const store = useProjectStore()
+    store.enter(7)
+    await flushPromises()
+    expect(store.currentContext?.id).toBe(7)
+
+    // 模拟 page-fade 离场完后 ProjectLayout 才挂载:ready 初始已为 true,仍须落到 scenarios
+    await mountAt('/projects/7')
+    expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
+  })
 })
 
 // ── exec-configs 模块的 reportFailure 接线(切片 12 前的首个消费者)─

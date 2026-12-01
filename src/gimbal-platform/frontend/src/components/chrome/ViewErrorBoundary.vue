@@ -22,7 +22,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineComponent, h, onErrorCaptured, ref } from 'vue'
+import { defineComponent, h, onErrorCaptured, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 /** 错误卡(独立组件:与 InnerView 异型,切换 = 整树换) */
@@ -66,6 +66,11 @@ const router = useRouter()
 
 const error = ref('')
 const renderKey = ref(0)
+
+// 同一布局级 viewKey 内导航(如项目内切模块 / 个人设置切页签)时自动清掉上一页的错误态
+watch(() => router?.currentRoute?.value?.fullPath, () => {
+  if (error.value) error.value = ''
+})
 
 onErrorCaptured((err) => {
   error.value = err instanceof Error ? err.message : String(err)

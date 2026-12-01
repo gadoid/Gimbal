@@ -92,6 +92,8 @@ export default {
           muted: 'rgb(var(--proof-dark-rgb-muted) / <alpha-value>)',
           primary: 'var(--proof-dark-primary)',
           'on-primary': 'var(--proof-dark-on-primary)',
+          // chrome 上的选中底(规范 §4.4 选中 = selected;常暗面取深色稳定名)
+          selected: 'var(--proof-dark-selected)',
           passed: 'var(--proof-dark-passed)',
           warning: 'var(--proof-dark-warning)',
           failed: 'var(--proof-dark-failed)',

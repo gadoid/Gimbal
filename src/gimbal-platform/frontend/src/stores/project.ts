@@ -146,19 +146,24 @@ export const useProjectStore = defineStore('project', () => {
   function enter(projectId: number): void {
     if (currentId.value === projectId && layoutBound.value) return
     if (currentId.value !== null) cancelInFlight(currentId.value)
-    currentId.value = projectId
-    layoutBound.value = true
+    // 先切 loading 再绑 currentId / layoutBound:避免重进同一项目时 sync watcher
+    // 在两行之间瞬时读到旧 ready 态的 currentContext。
     const e = ensureEntry(projectId)
     e.seq += 1
     e.state = 'loading'
     e.errorKind = null
     e.errorMsg = null
+    currentId.value = projectId
+    layoutBound.value = true
     void fetchContext(projectId, e.seq)
   }
 
-  /** 解绑(ProjectLayout 卸载):取消在飞;保留最近项目供全局侧栏,重进必重取。 */
-  function leave(): void {
+  /** 解绑(ProjectLayout 卸载):取消在飞;保留最近项目供全局侧栏,重进必重取。
+   *  传入 expectedId 时仅在当前绑定仍是该项目时解绑,避免快速切项目后旧实例卸载
+   *  误伤新项目的 layoutBound。 */
+  function leave(expectedId?: number): void {
     if (currentId.value === null) return
+    if (expectedId !== undefined && currentId.value !== expectedId) return
     cancelInFlight(currentId.value)
     layoutBound.value = false
   }
@@ -215,6 +220,7 @@ export const useProjectStore = defineStore('project', () => {
 
   return {
     currentId,
+    layoutBound: computed(() => layoutBound.value),
     currentEntry,
     currentContext,
     enter,

@@ -6,6 +6,7 @@
       :class="{ open }"
       :aria-expanded="open"
       aria-haspopup="menu"
+      :title="current?.name"
       data-testid="project-switcher-trigger"
       @click="toggleOpen"
     >
@@ -114,10 +115,12 @@ const searchInput = ref<HTMLInputElement | null>(null)
 
 const routeProjectId = computed(() => {
   const raw = route.params.projectId ?? route.query.projectId
-  const id = Number(raw)
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
   return Number.isInteger(id) && id > 0 ? id : null
 })
-const activeProjectId = computed(() => routeProjectId.value ?? projectStore.currentId)
+// 当前项目严格跟路由走(与 Sidebar / ProjectTabs 同源):离开项目回到工作台或
+// 全局页后恢复「选择项目」且禁用 ☆,不再粘滞之前访问的项目。
+const activeProjectId = routeProjectId
 const pinned = computed(() => isPinned(activeProjectId.value))
 const current = computed(() =>
   projects.value.find((project) => project.id === activeProjectId.value)
@@ -220,12 +223,15 @@ watch(open, (value) => { if (!value) query.value = '' })
 
 <style scoped>
 .project-switcher { position: relative; display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
+/* 定宽(theme.css --chrome-switcher-w 单一来源):名字 / 骨架 / 徽标的变化不改
+   触发器宽度 —— 右侧标签区起点与下拉锚点零位移。名字槽 flex: 1 吃满余宽,
+   类型徽标与箭头恒钉右缘;超长名字省略号,全名走触发器 title。 */
 .switcher-trigger {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  width: var(--chrome-switcher-w);
   height: 2rem;
-  max-width: 22rem;
   padding: 0 0.625rem;
   border: 1px solid rgb(var(--proof-rgb-nav-text) / 12%);
   border-radius: 0.5rem;
@@ -234,8 +240,9 @@ watch(open, (value) => { if (!value) query.value = '' })
   cursor: pointer;
 }
 .switcher-trigger:hover, .switcher-trigger.open { border-color: rgb(var(--proof-rgb-nav-text) / 28%); }
-.switcher-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; }
-.switcher-label-skeleton { width: 5rem; height: 0.75rem; border-radius: 0.25rem; background: rgb(var(--proof-rgb-nav-text) / 14%); }
+.switcher-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 0.8125rem; font-weight: 600; }
+/* 骨架填满名字槽(同 flex: 1):与名字态同一几何,箭头不跳位 */
+.switcher-label-skeleton { flex: 1; height: 0.75rem; border-radius: 0.25rem; background: rgb(var(--proof-rgb-nav-text) / 14%); }
 .switcher-kind { flex: none; color: rgb(var(--proof-dark-rgb-muted)); font-size: 0.6875rem; }
 .switcher-chevron { width: 0.75rem; height: 0.75rem; flex: none; color: rgb(var(--proof-dark-rgb-muted)); }
 .switcher-menu {

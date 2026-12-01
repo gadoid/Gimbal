@@ -22,7 +22,7 @@
     <main class="min-h-screen pt-[var(--chrome-topbar-h)]">
       <RouterView v-slot="{ Component }">
         <Transition name="page-fade" mode="out-in">
-          <ViewErrorBoundary :key="route.path">
+          <ViewErrorBoundary :key="viewKey">
             <component :is="Component" />
           </ViewErrorBoundary>
         </Transition>
@@ -40,7 +40,7 @@
     >
       <RouterView v-slot="{ Component }">
         <Transition name="page-fade" mode="out-in">
-          <ViewErrorBoundary :key="route.path">
+          <ViewErrorBoundary :key="viewKey">
             <component :is="Component" />
           </ViewErrorBoundary>
         </Transition>
@@ -50,9 +50,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import Sidebar from '@/components/chrome/Sidebar.vue'
 import Topbar from '@/components/chrome/Topbar.vue'
 import ToastHost from '@/components/chrome/ToastHost.vue'
@@ -61,11 +62,34 @@ import ViewErrorBoundary from '@/components/chrome/ViewErrorBoundary.vue'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 
 const auth = useAuthStore()
+const projectStore = useProjectStore()
 const route = useRoute()
 
 const { collapsed: sidebarCollapsed } = useSidebarCollapse()
 
 const chromeMode = computed(() => (route.meta.chromeMode as 'full' | 'collapsed' | undefined) ?? 'full')
+
+// 布局级视图键(2026-12-01 防抖):ProjectLayout / Profile / SuiteCompose 在子段变更时
+// 复用同一实例,避免 /projects/18 → /projects/18/scenarios(裸路径落首个模块)或模块切换
+// 把整树卸载重挂、触发二次 enter() 导致侧栏骨架双闪。
+const viewKey = computed(() => {
+  if (route.name === 'project') return 'project'
+  if (route.path.startsWith('/profile')) return 'profile'
+  if (route.path === '/suites/new' || /^\/suites\/\d+\/compose$/.test(route.path)) return 'suite-compose'
+  return route.path
+})
+
+// 进入项目路由即刻发起 context 拉取(与 page-fade 180ms 离场并行),不再干等旧页淡出
+// 才挂载 ProjectLayout 发起请求;ProjectLayout 挂载时再次 enter(pid) 因已绑定为幂等空操作。
+watch(
+  () => [auth.isAuthenticated, route.name, route.params.projectId] as const,
+  ([authed, name, rawId]) => {
+    if (!authed || name !== 'project') return
+    const pid = Number(Array.isArray(rawId) ? rawId[0] : rawId)
+    if (Number.isInteger(pid) && pid > 0) projectStore.enter(pid)
+  },
+  { immediate: true },
+)
 
 // 页面刷新后只恢复了 accessToken，currentUser 是 null。
 // 依赖 currentUser 的页面(如按 owner 过滤的场景库)需要先确认身份。

@@ -65,11 +65,11 @@
       >
         <template v-if="context">
           <h3
-            class="truncate text-body font-semibold text-nav-text"
+            class="h-[1.125rem] truncate text-body font-semibold leading-[1.125rem] text-nav-text"
             data-testid="prj-detail-name"
             :title="context.name"
           >{{ context.name }}</h3>
-          <div class="mt-1 flex flex-nowrap gap-1 overflow-hidden">
+          <div class="mt-1 flex h-[1.125rem] flex-nowrap items-center gap-1 overflow-hidden">
             <span
               class="inline-flex shrink-0 items-center gap-1 rounded-full border border-nav-text/15 bg-nav-text/5 px-1.5 text-micro leading-4 text-nav-text/85"
               data-testid="prj-vis-badge"
@@ -89,14 +89,14 @@
             <p class="truncate" data-testid="prj-meta" :title="metaText">{{ metaText }}</p>
           </div>
         </template>
-        <!-- 在途占位:与就绪态同一套行高(名称 18 / 徽章 16 / meta 16) -->
+        <!-- 在途占位:与就绪态逐像素同行高(名称 18 / 徽章 18 / meta 16) -->
         <template v-else>
-          <div class="h-[1.125rem]"><span class="skeleton h-3 w-20 rounded-sm" /></div>
-          <div class="mt-1 flex h-4 gap-1">
+          <div class="flex h-[1.125rem] items-center"><span class="skeleton h-3 w-20 rounded-sm" /></div>
+          <div class="mt-1 flex h-[1.125rem] items-center gap-1">
             <span class="skeleton h-3.5 w-[3.75rem] rounded-full" />
             <span class="skeleton h-3.5 w-12 rounded-full" />
           </div>
-          <div class="mt-1 h-4"><span class="skeleton h-3 w-24 rounded-sm" /></div>
+          <div class="mt-1 flex h-4 items-center"><span class="skeleton h-3 w-24 rounded-sm" /></div>
         </template>
       </div>
     </div>
@@ -115,12 +115,12 @@
             class="rounded-md bg-nav-text/[0.04] px-1 py-1 text-center"
             :title="cell.title"
           >
-            <dt class="truncate text-[0.5625rem] leading-3 text-nav-muted">
+            <dt class="h-3 truncate text-[0.5625rem] leading-3 text-nav-muted">
               <span v-if="context">{{ cell.label }}</span>
               <span v-else class="skeleton h-2.5 w-8" />
             </dt>
             <dd
-              class="text-body font-semibold tabular-nums text-nav-text"
+              class="h-[1.125rem] text-body font-semibold leading-[1.125rem] tabular-nums text-nav-text"
               :data-testid="cell.testid"
             >
               <template v-if="!context || statsLoading"><span class="skeleton inline-block h-3.5 w-7 align-middle" /></template>

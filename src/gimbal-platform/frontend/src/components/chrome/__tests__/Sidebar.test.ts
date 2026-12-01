@@ -118,6 +118,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(hrefs).not.toContain('/exec-configs')
     expect(wrapper.find('[data-testid="theme-toggle"]').exists()).toBe(false)
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -148,26 +149,78 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(hrefs).not.toContain('/projects/18/access')
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
     expect(wrapper.find('[data-testid="sb-project-scenarios"].active').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('离开项目路由进入全局页后保留项目模块', async () => {
+  it('离开项目进入工作台或全局页后不再粘滞旧项目,上部切回时钟月历', async () => {
+    const router = makeRouter()
     const wrapper = await mountSidebar({
       path: '/projects/18/scenarios',
       project: context('private'),
+      router,
     })
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+
+    // 跳回工作台(ProjectLayout 卸载触发 leave,但 store 仍保留最近项目缓存)
     useProjectStore().leave()
+    await router.push('/home')
     await flushPromises()
-    const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
-    expect(hrefs).toEqual(expect.arrayContaining([
-      '/projects/18/scenarios',
-      '/projects/18/suites',
-      '/projects/18/integrations',
-      '/services',
-      '/run',
-    ]))
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
+    const homeHrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
+    expect(homeHrefs).not.toContain('/projects/18/scenarios')
+    expect(homeHrefs).toEqual(expect.arrayContaining(['/services', '/run']))
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+
+    // 再切到全局页(/services):同样保持时钟月历 + 全局组,不闪现旧项目
+    await router.push('/services')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
     wrapper.unmount()
+  })
+
+  it('工作台重进同一项目:enter 前不闪现旧缓存,120ms 宽限内保持日历不瞬闪骨架,超时才出骨架', async () => {
+    vi.useFakeTimers()
+    try {
+      const router = makeRouter()
+      const wrapper = await mountSidebar({
+        path: '/projects/18/scenarios',
+        project: context('private'),
+        router,
+      })
+      // 离开项目回到工作台(store 仍留 18 的旧缓存,但 layoutBound = false)
+      useProjectStore().leave()
+      await router.push('/home')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
+
+      // 从工作台切回项目 18,但 enter() 尚未落地:不得闪旧缓存,120ms 内也不瞬闪骨架
+      await router.push('/projects/18')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="prj-detail-name"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
+
+      // 超过 120ms 仍在途 → 正常露出中性骨架
+      await vi.advanceTimersByTimeAsync(130)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(true)
+
+      // enter() 落地后一步换为真实项目
+      vi.mocked(projectsApi.getProjectContext).mockResolvedValue(context('private'))
+      useProjectStore().enter(18)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('路由项目切换时不闪现上一个项目模块;在途期渲染同几何占位(防抖:导航不跳)', async () => {

@@ -130,9 +130,17 @@ const ready = computed(() => context.value != null)
 const failed = computed(() => entry.value?.state === 'error')
 
 // ── 生命周期:挂载 enter / 卸载 leave / 换项目重进 ─────────────────
-onMounted(() => { store.enter(projectId.value) })
-watch(projectId, (id) => { if (Number.isInteger(id) && id > 0) store.enter(id) })
-onBeforeUnmount(() => { store.leave() })
+// 记下本实例最近绑定的项目 id:路由离开后 route.params.projectId 会先变 NaN,
+// 卸载时须传 boundProjectId 才能准确解绑本实例(同时不误伤已切入的新项目)。
+let boundProjectId: number | null = null
+function bindProject(id: number): void {
+  if (!Number.isInteger(id) || id <= 0) return
+  boundProjectId = id
+  store.enter(id)
+}
+onMounted(() => { bindProject(projectId.value) })
+watch(projectId, (id) => { bindProject(id) })
+onBeforeUnmount(() => { store.leave(boundProjectId ?? undefined) })
 
 /** 通用失败的重试:解绑再进入 = seq 递增重取(项目级失效不走这里)。 */
 function retry(): void {
@@ -167,7 +175,7 @@ watch([ready, module, () => route.query.tab], ([isReady, mod, tab]) => {
   if (!moduleVisible(mod, caps)) {
     void router.replace({ path: modulePath(projectId.value, firstVisibleModule(caps)) })
   }
-})
+}, { immediate: true })
 
 // ── 模块内容 ─────────────────────────────────────────────────────
 const activeComponent = computed(() => {

@@ -58,6 +58,12 @@
      当前维持 48px;改值只动这一处。 */
   --chrome-topbar-h: 3rem;
 
+  /* chrome 几何:项目切换器定宽(2026-12-01)。原为内容撑宽(仅 max-width),
+     切换项目时「名字 → 骨架 → 名字」与「类型徽标出现 / 消失」每次都改宽,
+     右侧标签区与下拉锚点跟着横移;定宽后几何与文案无关。名字槽约 8.6rem
+     (≈10 个中文字),超出省略号 + title 露全名;改值只动这一处。 */
+  --chrome-switcher-w: 13rem;
+
   /* accent(原 indigo;现为规范 primary 远山) */
   --accent: var(--proof-primary);
   --accent-hover: var(--proof-hover);

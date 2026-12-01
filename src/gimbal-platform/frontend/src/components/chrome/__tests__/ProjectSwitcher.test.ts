@@ -107,13 +107,14 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
-  it('全局页面保留最近项目并可直接返回', async () => {
+  it('离开项目进入全局页 / 工作台后不粘滞旧项目:显示选择项目、禁用 ☆,仍可在下拉切回', async () => {
     const { wrapper, router } = await mountSwitcher('/services')
     useProjectStore().currentId = 18
     await flushPromises()
-    expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('默认空间')
+    expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
+    expect(wrapper.get('[data-testid="project-pin-star"]').attributes('disabled')).toBeDefined()
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
-    expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).toContain('selected')
+    expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).not.toContain('selected')
     await wrapper.find('[data-testid="project-switcher-option-18"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects/18')

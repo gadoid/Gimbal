@@ -14,6 +14,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectTabs from '@/components/chrome/ProjectTabs.vue'
 import { usePinnedProjects, PINNED_MAX } from '@/composables/usePinnedProjects'
+import { useProjectStore } from '@/stores/project'
 
 const mockRoute: { path: string; params: Record<string, string>; query: Record<string, unknown> } = {
   path: '/projects/7/scenarios', params: { projectId: '7', module: 'scenarios' }, query: {},
@@ -123,6 +124,21 @@ describe('ProjectTabs', () => {
     await flushPromises()
     await w.get('[data-testid="project-tab-8"]').trigger('click')
     expect(push).toHaveBeenLastCalledWith('/projects/8')
+    w.unmount()
+  })
+
+  it('离开项目回到工作台后:不粘滞高亮旧项目,点击刚离开的已钉项目可直接跳回', async () => {
+    usePinnedProjects().toggle(7)
+    usePinnedProjects().toggle(8)
+    useProjectStore().currentId = 7
+    mockRoute.path = '/home'
+    mockRoute.params = {}
+    const w = await mountTabs()
+    const chip7 = w.get('[data-testid="project-tab-7"]')
+    expect(chip7.attributes('aria-current')).toBeUndefined()
+    expect(chip7.classes()).not.toContain('bg-nav-selected')
+    await chip7.trigger('click')
+    expect(push).toHaveBeenCalledWith('/projects/7')
     w.unmount()
   })
 

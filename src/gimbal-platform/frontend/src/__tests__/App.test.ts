@@ -7,13 +7,24 @@
  * 此处用 header.app-topbar 钉住「同构」。
  * 配套 router.meta.test.ts 钉住真实路由表的 chromeMode 标注。
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { defineComponent, h, onMounted, onUnmounted } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import App from '@/App.vue'
 import Topbar from '@/components/chrome/Topbar.vue'
 import { useAuthStore } from '@/stores/auth'
+import * as projectsApi from '@/api/projects'
+
+vi.mock('@/api/projects', () => ({
+  listProjects: vi.fn().mockResolvedValue([]),
+  getProjectContext: vi.fn().mockResolvedValue({
+    id: 18, name: '默认空间', kind: 'private', isDefault: true, status: 'active',
+    capabilities: { scenario: true, suite: true }, effectivePermissions: {}, configuration: {},
+  }),
+  getProject: vi.fn().mockRejectedValue(new Error('noop')),
+}))
 
 function makeRouter(initial: string) {
   return createRouter({
@@ -67,6 +78,46 @@ describe('App — 三态 chrome', () => {
     expect(w.get('header.app-topbar').classes()).toContain('z-[1001]')
     expect(w.get('[data-testid="topbar-breadcrumb"]').text()).toContain('常量池')
     expect(w.get('main').classes()).toContain('pt-[var(--chrome-topbar-h)]')
+    w.unmount()
+  })
+
+  it('项目路由裸路径落首个模块与模块切换复用同一视图实例,不整树重挂也不二次拉取 context', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockClear()
+    let mounts = 0
+    let unmounts = 0
+    const FakeProjectLayout = defineComponent({
+      setup() {
+        onMounted(() => { mounts += 1 })
+        onUnmounted(() => { unmounts += 1 })
+        return () => h('div', { class: 'fake-project-layout' })
+      },
+    })
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice' } as never
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/home', component: { template: '<div/>' }, meta: { requiresAuth: true } },
+        { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', name: 'project', component: FakeProjectLayout, meta: { requiresAuth: true } },
+      ],
+    })
+    await router.push('/projects/18')
+    await router.isReady()
+    const w = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(projectsApi.getProjectContext).toHaveBeenCalledTimes(1)
+
+    // 裸路径 → 首个模块 → 另一模块:viewKey 恒为 'project',实例不卸载重挂、不重复拉 context
+    await router.replace('/projects/18/scenarios')
+    await flushPromises()
+    await router.push('/projects/18/suites')
+    await flushPromises()
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(projectsApi.getProjectContext).toHaveBeenCalledTimes(1)
     w.unmount()
   })
 })

@@ -6,8 +6,9 @@
      · 品牌锁排最左(BrandLogo + 「Proof」,可点回工作台;规范 §1 应用侧只用 Proof)
      · 左侧固定区(顶栏 1/3):品牌锁排 + 全局面包屑;切换器锚在区尾
        (位置固定),面包屑超宽则中间折「…」;
-     · ProjectSwitcher(含 ☆)其后 ProjectTabs 在中间区吃满余宽(给标签更多
-       位置);搜索与操作区压最右;
+     · ProjectSwitcher(定宽,theme.css --chrome-switcher-w;含 ☆)其后 ProjectTabs
+       在中间区吃满余宽(给标签更多位置;切换器定宽 → 标签区起点不随项目名漂移);
+       搜索与操作区压最右;
      · 右端操作区(topbar-actions,gap-1):回到工作台 → 配色方案 → 通知 → 身份下拉,
        collapsed 态同样有工作台钮(两态操作区完全一致,账号入口不随 chrome 态换位)。
      几何:高度 / 内容区让位 / 侧栏起点同源 --chrome-topbar-h(theme.css 单一变量)。

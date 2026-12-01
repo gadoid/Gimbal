@@ -1,5 +1,10 @@
 <!-- Sidebar.vue — 项目主视图侧边栏 + 整体折叠。
-     当前项目模块来自 ProjectContext 能力投影;全局功能独立分组。
+     两态对称结构(2026-12-01 路由口径统一):
+     · 项目态(路由含 projectId:/projects/:id/... 或 /analytics?projectId=...):
+       上部渲染 SidebarProjectBlock + 「项目」能力模块组,下部「全局」组;
+     · 非项目态(工作台 /home 及全局页):不再粘滞之前访问的项目,上部改为
+       SidebarCalendarBlock(时钟 + 迷你月历,置于 .nav-scroll 顶部防矮屏挤掉
+       全局菜单),下部「全局」组。
      布局贯通轴换:顶栏(Topbar)横贯全宽,本侧栏从顶栏下沿开始
      (top = --chrome-topbar-h,不再占据左上角);brand(Proof)归属顶栏,侧栏只留折叠钮。
      上部项目身份区(SidebarProjectBlock):项目页头卡的项目名 / logo /
@@ -69,6 +74,10 @@
       :class="collapsed ? 'pr-0' : 'pr-2'"
       aria-label="主导航"
     >
+      <!-- 非项目态(工作台 / 全局页)上部对称占位:时钟 + 迷你月历。
+           置于滚动区顶部而非外置固定,矮屏下仍可顺畅滚到底部「全局」入口。 -->
+      <SidebarCalendarBlock v-if="showCalendar" :collapsed="collapsed" />
+
       <!-- 项目组占位:新项目 context 在途时的骨架(组标签 + 模块上限行数),
            就绪后原位换成真实条目 —— 全局组位置不跳 -->
       <div v-if="projectLoading" class="nav-skeleton" data-testid="sb-project-skeleton" aria-hidden="true">
@@ -137,7 +146,7 @@
 
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { computed, h } from 'vue'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ArchiveIcon,
@@ -159,6 +168,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 import SidebarProjectBlock from '@/components/chrome/SidebarProjectBlock.vue'
+import SidebarCalendarBlock from '@/components/chrome/SidebarCalendarBlock.vue'
 import { PROJECT_MODULES, modulePath, type ProjectModuleKey } from '@/router/projectModules'
 
 const auth = useAuthStore()
@@ -209,23 +219,65 @@ const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
   access: LockClosedIcon,
 }
 
-/** 侧栏口径的当前项目 context:离开项目路由进入全局页后保留最近项目
- *  (身份区与项目模块都留着);路由指向另一个项目而其 context 尚未就绪
- *  时为 null —— 不闪现上一个项目(与 ready 门同义:读不到 = 渲染不到)。 */
-const activeContext = computed(() => {
-  const routeProjectId = Number(route.params.projectId ?? route.query.projectId)
-  const hasRouteProject = Number.isInteger(routeProjectId) && routeProjectId > 0
-  const current = projectStore.currentContext
-  return hasRouteProject && current?.id !== routeProjectId ? null : current
+/** 当前路由携带的项目 id(严格按路由判定,与 ProjectSwitcher / ProjectTabs 同源)。 */
+const routeProjectId = computed<number | null>(() => {
+  const raw = route.params.projectId ?? route.query.projectId
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  return Number.isInteger(id) && id > 0 ? id : null
 })
 
-/** 路由指向某个项目而它的 context 尚未就绪:身份区与「项目」导航组都渲染
- *  同几何占位(不含上一个项目的信息),导航不跳。 */
-const projectLoading = computed(() => {
-  const routeProjectId = Number(route.params.projectId ?? route.query.projectId)
-  const hasRouteProject = Number.isInteger(routeProjectId) && routeProjectId > 0
-  return hasRouteProject && activeContext.value == null
+/** 侧栏口径的当前项目 context:严格跟路由走 —— 离开项目进入工作台 / 全局页后
+ *  归 null(不再粘滞上一个项目);在 /projects/... 路由下还要求 layoutBound 为真
+ *  (避免重进同一项目时在 page-fade 离场期间闪现旧缓存);路由指向新项目而其
+ *  context 尚未就绪时亦为 null(读不到 = 渲染不到)。 */
+const activeContext = computed(() => {
+  const pid = routeProjectId.value
+  if (pid == null) return null
+  if (route.path.startsWith('/projects/') && !projectStore.layoutBound) return null
+  const current = projectStore.currentContext
+  return current?.id === pid ? current : null
 })
+
+/** 工作台 / 全局页 → 项目切换时的短暂骨架延迟(ms):快接口(典型 < 120ms)下
+ *  日历直接一步换成真实项目模块,消除“日历 → 1 帧 8 行骨架把全局往下顶 → 真实
+ *  5/7 行又往上弹”的跳动;仅在「离开无项目态(日历不含任何项目信息)」时生效,
+ *  项目 A → 项目 B 或直达项目路由仍立即出中性骨架(读不到 = 渲染不到)。 */
+const ENTER_SKELETON_DELAY_MS = 120
+const holdCalendar = ref(false)
+let skeletonGraceTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearSkeletonGrace(): void {
+  if (skeletonGraceTimer !== null) {
+    clearTimeout(skeletonGraceTimer)
+    skeletonGraceTimer = null
+  }
+  holdCalendar.value = false
+}
+
+watch(routeProjectId, (next, prev) => {
+  clearSkeletonGrace()
+  if (prev == null && next != null && activeContext.value == null) {
+    holdCalendar.value = true
+    skeletonGraceTimer = setTimeout(() => {
+      skeletonGraceTimer = null
+      holdCalendar.value = false
+    }, ENTER_SKELETON_DELAY_MS)
+  }
+}, { flush: 'sync' })
+
+watch(activeContext, (ctx) => {
+  if (ctx != null) clearSkeletonGrace()
+}, { flush: 'sync' })
+
+onBeforeUnmount(clearSkeletonGrace)
+
+/** 路由指向某个项目而它的 context 尚未就绪(且已过工作台切入宽限):身份区与
+ *  「项目」导航组渲染同几何占位(不含上一个项目的信息),导航不跳。 */
+const projectLoading = computed(() =>
+  routeProjectId.value != null && activeContext.value == null && !holdCalendar.value)
+
+/** 非项目态(工作台 / 全局页)及工作台切入项目的 120ms 宽限期:上部显示时钟 + 迷你月历。 */
+const showCalendar = computed(() => routeProjectId.value == null || holdCalendar.value)
 
 /** 项目组骨架行数 = 七模块 + 监控指标(私有 / 普通项目的实际行数;公共项目
  *  少 2–3 行,就绪后全局组会上移几行 —— 比此前整组消失再长回仍少一次跳动)。 */

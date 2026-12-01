@@ -8,10 +8,15 @@
      折成「+N」(portal 下拉列出);规划 = 实测 chip 宽度 → 能放几颗,只切
      display。盒宽由弹性布局给出、与内容无关,不会因「+N」占满而量不到
      余宽(定宽是溢出规划不陷入死锁的前提)。
-     常暗 chrome:配色全走 tailwind nav.* 令牌。 -->
+     常暗 chrome:配色全走 tailwind nav.* 令牌。
+     视觉(2026-12-01 归一):chip 与切换器 / ☆ / 图标钮同高(h-8 / text-body),
+     无边框 —— 切换器保持为唯一描边控件;非当前 = nav-muted(同图标钮次级色),
+     悬停 = 雪 5% 底;当前 = nav-selected 实底(规范 §4.4 选中 = selected)。
+     字重恒 500(当前 / 非当前同宽,溢出规划实测的宽度不随切换漂移)。× 是 chip
+     内 16px 幽灵钮(悬停 / 聚焦露出),不悬出角外。 -->
 <template>
   <div v-if="tabs.length" class="project-tabs flex min-w-0 flex-1 items-center" data-testid="project-tabs">
-    <span class="mx-2 h-5 w-px shrink-0 bg-nav-text/15" aria-hidden="true" />
+    <span class="mr-3 h-5 w-px shrink-0 bg-nav-text/15" aria-hidden="true" />
       <!-- 标签盒按断点定宽(不是 max-width):盒宽与内容无关,折叠后不会因
            「+N」占满而量不到余宽(定宽是溢出规划不陷入死锁的前提) -->
       <div
@@ -24,7 +29,7 @@
             <button
               ref="moreEl"
               type="button"
-              class="tabs-more flex h-6 shrink-0 cursor-pointer items-center rounded-md border border-nav-text/12 bg-nav-text/4 px-1.5 text-caption text-nav-text/85 transition-colors hover:bg-nav-text/10 hover:text-nav-text"
+              class="tabs-more flex h-8 shrink-0 cursor-pointer items-center rounded-md px-2 text-body font-medium text-nav-muted transition-colors duration-150 hover:bg-nav-text/5 hover:text-nav-text"
               data-testid="project-tabs-more"
               :aria-label="`${hiddenCount} 个更多已钉项目`"
             >+{{ hiddenCount }}</button>
@@ -44,10 +49,10 @@
           v-for="(t, i) in tabs"
           :key="t.id"
           :ref="(el) => setChipRef(el, i)"
-          class="tab-chip group relative flex h-6 shrink-0 cursor-pointer items-center rounded-md border pl-2 pr-5 text-caption transition-colors"
+          class="tab-chip group relative flex h-8 shrink-0 cursor-pointer items-center rounded-md pl-2.5 pr-6 text-body font-medium transition-colors duration-150"
           :class="t.active
-            ? 'border-nav-primary/50 bg-nav-text/10 font-semibold text-nav-text'
-            : 'border-nav-text/12 bg-nav-text/4 text-nav-text/85 hover:bg-nav-text/10 hover:text-nav-text'"
+            ? 'bg-nav-selected text-nav-text'
+            : 'text-nav-muted hover:bg-nav-text/5 hover:text-nav-text'"
           :style="i >= shownCount ? 'display:none' : undefined"
           :title="t.name"
           :data-testid="`project-tab-${t.id}`"
@@ -58,9 +63,9 @@
           @keydown.enter.prevent="switchTo(t.id)"
         >
           <span class="max-w-[8rem] truncate">{{ t.name }}</span>
-          <!-- × 悬停露出:绝对定位覆盖右端,不参与宽度分配 -->
+          <!-- × 悬停露出:绝对定位落在 chip 内右端,不参与宽度分配(pr-6 预留其位) -->
           <span
-            class="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-nav-text text-nav opacity-0 transition-opacity group-hover:opacity-100"
+            class="absolute top-1/2 right-1 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-nav-text/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-nav-text/10 hover:text-nav-text"
             title="从标签区移除"
             role="button"
             :data-testid="`project-tab-close-${t.id}`"
@@ -79,22 +84,21 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useProjectNames } from '@/composables/useProjectNames'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
-import { useProjectStore } from '@/stores/project'
 import { isModuleKey } from '@/router/projectModules'
 
 const route = useRoute()
 const router = useRouter()
-const projectStore = useProjectStore()
 const { ids, unpin } = usePinnedProjects()
 const { nameOf } = useProjectNames()
 
-// 当前项目:与 ProjectSwitcher 同一口径(路由参数 → 最近绑定项目)
+// 当前项目:与 Sidebar / ProjectSwitcher 同一口径(严格按路由项目参数;
+// 离开项目进入工作台 / 全局页后不高亮任何标签,点任意已钉标签都可直接跳回)。
 const routeProjectId = computed(() => {
   const raw = route.params.projectId ?? route.query.projectId
-  const id = Number(raw)
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
   return Number.isInteger(id) && id > 0 ? id : null
 })
-const activeId = computed(() => routeProjectId.value ?? projectStore.currentId)
+const activeId = routeProjectId
 
 const tabs = computed(() => ids.value
   .map((id) => ({ id, name: nameOf(id) ?? `项目 #${id}`, active: id === activeId.value })))
@@ -119,7 +123,8 @@ const setChipRef = (el: unknown, i: number) => {
 const shownCount = ref(Number.MAX_SAFE_INTEGER)
 let chipWidths: number[] = []
 let moreWidth = 0
-const MORE_FALLBACK = 32
+/** 「+N」未渲染过时的估值:h-8 / px-2 / 13px 的「+N」约 34px,取整留余量 */
+const MORE_FALLBACK = 40
 /** gap-1 = 0.25rem,随根字号(page-scale)变 → 从计算样式取,不写死 px */
 const gapOf = (el: HTMLElement): number => parseFloat(getComputedStyle(el).columnGap) || 0
 
