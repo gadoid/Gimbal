@@ -1210,7 +1210,7 @@ onMounted(async () => {
   border: 0;
   background: none;
   font-size: 0.71875rem;
-  color: var(--sl-ink-3, #5b6472);
+  color: var(--sl-ink-3, var(--proof-muted));
   cursor: pointer;
 }
 .adv-toggle:hover { color: var(--sl-ink, var(--sl-ink)); }

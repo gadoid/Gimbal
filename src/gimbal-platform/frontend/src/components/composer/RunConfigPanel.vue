@@ -584,7 +584,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   display: block; font-size: 0.8125rem; font-weight: 600; color: var(--sl-ink);
   margin-bottom: 0.75rem;
 }
-.run-label .muted { font-weight: 400; color: #8B93A1; }
+.run-label .muted { font-weight: 400; color: var(--proof-muted); }
 
 /* ── 方案栏 v2(spec §7 + 执行设计 1 号原型:选中 = 深色实心 chip)── */
 .rd-scheme-chips {
@@ -597,7 +597,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   display: inline-flex; align-items: center; gap: 0.3125rem;
   padding: 0.375rem 0.875rem;
   border: 1.5px solid var(--sl-line); border-radius: 62.4375rem;
-  background: var(--c-surface); font-size: 0.75rem; color: #5B6472;
+  background: var(--c-surface); font-size: 0.75rem; color: var(--proof-muted);
   cursor: pointer; transition: all 0.15s;
 }
 .rd-chip:hover { border-color: var(--sl-accent); color: var(--sl-ink); }
@@ -611,14 +611,14 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 }
 .rd-chip.active .rd-chip-tag { background: rgba(255, 255, 255, .16); color: #fff; }
 .rd-chip-warn { font-size: 0.6875rem; color: var(--sl-bad); }
-.rd-chip.active .rd-chip-warn { color: #FCA5A5; }
+.rd-chip.active .rd-chip-warn { color: var(--proof-failed); }
 
 /* ── 默认方案态:基线提示 ──────────────────────────────────── */
 .rd-baseline-note {
   padding: 0.625rem 0.75rem; margin-bottom: 1.5rem;
-  border: 1.5px dashed rgba(47, 111, 237, .35); border-radius: 0.625rem;
-  background: #F6F8FC;
-  font-size: 0.75rem; color: #5B6472; line-height: 1.6;
+  border: 1.5px dashed rgb(var(--proof-rgb-primary) / .35); border-radius: 0.625rem;
+  background: var(--proof-subtle);
+  font-size: 0.75rem; color: var(--proof-muted); line-height: 1.6;
 }
 .rd-link { color: var(--sl-accent); cursor: pointer; }
 .rd-link:hover { text-decoration: underline; }
@@ -631,7 +631,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 }
 .rd-bind-row:last-child { margin-bottom: 0; }
 /* 降级(M2a S6):选中的别名已从注册表删除 — 标红不报废,退回服务键本身 */
-.rd-bind-row.is-degraded { border-color: #fca5a5; background: #fef2f2; }
+.rd-bind-row.is-degraded { border-color: rgb(var(--proof-rgb-failed) / 0.4); background: var(--proof-failed-bg); }
 .rd-bind-svc {
   min-width: 7.5rem; font-family: var(--font-mono);
   font-size: 0.75rem; font-weight: 600;
@@ -641,11 +641,11 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   border: 1px solid var(--sl-line); border-radius: 0.375rem;
   font-size: 0.75rem; background: var(--c-surface);
 }
-.rd-bind-row.is-degraded .rd-bind-user { border-color: #fca5a5; }
+.rd-bind-row.is-degraded .rd-bind-user { border-color: rgb(var(--proof-rgb-failed) / 0.4); }
 /* 无同基候选 → 静默说明代替下拉(用服务键本身) */
-.rd-bind-none { font-size: 0.6875rem; color: #8B93A1; }
-.rd-bind-warn { font-size: 0.6875rem; color: #b91c1c; white-space: nowrap; }
-.rd-empty { margin: 0.25rem 0 0; font-size: 0.75rem; color: #8B93A1; }
+.rd-bind-none { font-size: 0.6875rem; color: var(--proof-muted); }
+.rd-bind-warn { font-size: 0.6875rem; color: var(--proof-failed); white-space: nowrap; }
+.rd-empty { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--proof-muted); }
 
 /* 基础设置(stepTo / nRuns × parallel) */
 .adv-grid {
@@ -673,7 +673,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   font-size: 0.75rem; background: var(--c-surface);
 }
 .num-row .adv-input { width: 4.5rem; }
-.num-sep { font-size: 0.6875rem; color: #8B93A1; }
+.num-sep { font-size: 0.6875rem; color: var(--proof-muted); }
 
 /* ── 另存为方案(默认方案态)───────────────────────────────── */
 .rd-save-row { display: flex; align-items: center; gap: 0.5rem; }
@@ -692,21 +692,21 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 .rd-sum-row {
   display: flex; gap: 0.75rem; align-items: baseline;
   padding: 0.625rem 0;
-  border-bottom: 1px dashed #eef0f4;
+  border-bottom: 1px dashed var(--proof-border);
   font-size: 0.75rem;
 }
 .rd-sum-row:last-child { border-bottom: none; }
 .rd-sum-label {
-  min-width: 4rem; font-size: 0.75rem; font-weight: 600; color: #1a1d24;
+  min-width: 4rem; font-size: 0.75rem; font-weight: 600; color: var(--proof-text);
 }
-.rd-sum-value { flex: 1; min-width: 0; color: #3f4756; line-height: 1.8; }
+.rd-sum-value { flex: 1; min-width: 0; color: var(--proof-text); line-height: 1.8; }
 .rd-sum-bind {
   display: inline-block; margin: 0 0.375rem 0.125rem 0;
   font-family: var(--font-mono); font-size: 0.6875rem;
   background: var(--soft-neutral-bg); padding: 0.0625rem 0.375rem; border-radius: 0.25rem;
 }
 /* 降级(概要态,spec §9):绑定 alias 已删 — 底色微红 + 警示(与默认态 .is-degraded 同口径) */
-.rd-sum-bind.is-degraded { background: #fef2f2; color: #b91c1c; }
+.rd-sum-bind.is-degraded { background: var(--proof-failed-bg); color: var(--proof-failed); }
 .rd-sum-warn { margin-left: 0.25rem; font-family: inherit; }
 
 /* 失效横幅内的修复按钮 */
@@ -716,15 +716,15 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   display: flex; gap: 0.625rem; align-items: flex-start;
   padding: 0.75rem 0.875rem; border-radius: 0.5rem; margin-bottom: 1rem;
 }
-.run-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
-.run-error svg { flex-shrink: 0; color: #ef4444; margin-top: 0.125rem; }
+.run-error { background: var(--proof-failed-bg); border: 1px solid rgb(var(--proof-rgb-failed) / 0.4); color: var(--proof-failed); }
+.run-error svg { flex-shrink: 0; color: var(--proof-failed); margin-top: 0.125rem; }
 .err-title { font-weight: 600; font-size: 0.8125rem; }
 .err-msg { font-size: 0.75rem; margin-top: 0.125rem; font-family: var(--font-mono); }
-.run-success { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
-.run-success svg { flex-shrink: 0; color: #10b981; margin-top: 0.125rem; }
+.run-success { background: var(--proof-passed-bg); border: 1px solid rgb(var(--proof-rgb-passed) / 0.4); color: var(--proof-passed); }
+.run-success svg { flex-shrink: 0; color: var(--proof-passed); margin-top: 0.125rem; }
 .success-title { font-weight: 600; font-size: 0.8125rem; }
 .success-msg { font-size: 0.75rem; margin-top: 0.125rem; }
-.success-msg code { font-family: var(--font-mono); background: #dcfce7; padding: 0.0625rem 0.25rem; border-radius: 0.1875rem; }
+.success-msg code { font-family: var(--font-mono); background: var(--proof-passed-bg); padding: 0.0625rem 0.25rem; border-radius: 0.1875rem; }
 
 /* footer */
 .run-footer {
@@ -740,14 +740,14 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   font-size: 0.6875rem; font-weight: 500;
   background: var(--soft-accent-bg); color: var(--sl-accent);
 }
-.summary-chip.total { background: #E4F5EA; color: var(--sl-ok); }
+.summary-chip.total { background: var(--proof-passed-bg); color: var(--sl-ok); }
 /* 总量超闸(dispatch 409 too_many_runs)→ 红色警示,confirm 亦被拦 */
-.summary-chip.total.over { background: #FEE2E2; color: var(--sl-bad); }
+.summary-chip.total.over { background: var(--proof-failed-bg); color: var(--sl-bad); }
 .run-actions { display: flex; gap: 0.5rem; }
 
 .ghost-btn {
   background: transparent; border: 1px solid var(--sl-line); border-radius: 0.5rem;
-  padding: 0.5rem 0.875rem; font-size: 0.8125rem; color: #5B6472;
+  padding: 0.5rem 0.875rem; font-size: 0.8125rem; color: var(--proof-muted);
   cursor: pointer; transition: all 0.15s;
 }
 .ghost-btn:hover { background: #F3F5F8; }
@@ -755,12 +755,12 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 .primary-btn {
   display: inline-flex; align-items: center; gap: 0.375rem;
   background: var(--sl-accent);
-  color: #fff; border: none; border-radius: 0.5rem;
+  color: var(--proof-on-primary); border: none; border-radius: 0.5rem;
   padding: 0.5rem 1.125rem; font-size: 0.8125rem; font-weight: 600;
   cursor: pointer; transition: all 0.15s;
-  box-shadow: 0 1px 2px rgba(47, 111, 237, 0.25);
+  box-shadow: 0 1px 2px rgb(var(--proof-rgb-primary) / 0.25);
 }
-.primary-btn:hover:not(:disabled) { background: #275FD7; }
+.primary-btn:hover:not(:disabled) { background: var(--proof-light-primary); }
 .primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .spin { animation: spin 0.8s linear infinite; }

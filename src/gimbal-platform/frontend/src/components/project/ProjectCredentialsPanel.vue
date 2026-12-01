@@ -359,14 +359,14 @@ onMounted(async () => {
   padding: 0 0.75rem;
   font-size: 0.75rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--proof-on-primary);
   background: var(--sl-accent);
   border: none;
   border-radius: 0.375rem;
   cursor: pointer;
   white-space: nowrap;
 }
-.add-btn:hover { background: #265fd4; }
+.add-btn:hover { background: var(--proof-light-primary); }
 
 .cred-row:hover td { background: var(--sl-row-hover); }
 .cell-slot { display: flex; align-items: center; gap: 0.375rem; min-width: 0; flex-wrap: wrap; }

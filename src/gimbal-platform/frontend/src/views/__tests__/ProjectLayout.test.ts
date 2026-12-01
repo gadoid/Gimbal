@@ -249,18 +249,26 @@ describe('落位修正:裸路径 / kind 不可见 / legacy config', () => {
 
 // ── ready 门与错误态(切片 10 store 消费侧)────────────────────────
 describe('ready 门与错误态', () => {
-  it('授权请求在途:不渲染任何缓存内容(骨架占位,无项目名/模块导航)', async () => {
+  it('授权请求在途:不渲染任何缓存内容(骨架占位,无模块内容)', async () => {
     let resolveCtx!: (v: ProjectContext) => void
     vi.mocked(projectsApi.getProjectContext).mockImplementation(
       () => new Promise<ProjectContext>((res) => { resolveCtx = res }))
     await mountAt('/projects/7/scenarios')
-    expect(document.querySelector('[data-testid="prj-loading"]')).toBeTruthy()
-    expect(document.querySelector('[data-testid="prj-detail-name"]')).toBeNull()
+    const store = useProjectStore()
+    const loading = document.querySelector('[data-testid="prj-loading"]')!
+    expect(loading).toBeTruthy()
+    // 防抖:在途态是「与模块页同形」的骨架(页头 / 工具条 / 表格行),不再是一行文字
+    expect(loading.getAttribute('aria-busy')).toBe('true')
+    expect(loading.textContent).toContain('正在载入项目…')
+    expect(loading.querySelectorAll('.prj-skeleton .ps-row').length).toBe(6)
+    expect(loading.querySelector('.ps-head')).not.toBeNull()
+    expect(loading.querySelector('.ps-toolbar')).not.toBeNull()
+    expect(store.currentContext).toBeNull() // ready 前 context 读不到
+    expect(document.querySelector('[data-testid="prj-module-content"]')).toBeNull()
     expect(document.querySelector('[data-testid="prj-tabs"]')).toBeNull()
     resolveCtx(ctxOf(7))
     await flushPromises()
-    expect(document.querySelector('[data-testid="prj-detail-name"]')?.textContent)
-      .toBe('我的项目')
+    expect(store.currentContext?.name).toBe('我的项目')
     expect(document.querySelector('[data-testid="prj-tabs"]')).toBeNull()
     expect(document.querySelector('[data-testid="prj-module-content"]')).toBeTruthy()
   })
@@ -284,16 +292,20 @@ describe('ready 门与错误态', () => {
     expect(host).toBeTruthy()
     ;(document.querySelector('[data-testid="prj-retry"]') as HTMLElement).click()
     await flushPromises()
-    expect(document.querySelector('[data-testid="prj-detail-name"]')?.textContent)
-      .toBe('我的项目')
+    expect(useProjectStore().currentContext?.name).toBe('我的项目')
+    expect(document.querySelector('[data-testid="prj-module-content"]')).toBeTruthy()
   })
 
-  it('归档项目:头卡状态徽章(§13.1 归档只读提示)', async () => {
-    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(
-      ctxOf(7, 'normal', { status: 'archived' }))
+  it('项目页不再渲染头卡:项目名/logo/统计项已移入侧栏,页面也不再拉统计', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
     await mountAt('/projects/7/scenarios')
-    expect(document.querySelector('[data-testid="prj-status-badge"]')?.textContent)
-      .toContain('已归档')
+    for (const tid of ['prj-head', 'prj-detail-name', 'prj-avatar', 'prj-stats',
+      'prj-vis-badge', 'prj-meta', 'prj-history', 'prj-metrics']) {
+      expect(document.querySelector(`[data-testid="${tid}"]`)).toBeNull()
+    }
+    expect(document.querySelector('[data-testid="prj-module-content"]')).toBeTruthy()
+    // 统计拉取随头卡迁入侧栏身份区:项目页零统计请求(侧栏不在本宿主内)
+    expect(projectsApi.getProject).not.toHaveBeenCalled()
   })
 })
 

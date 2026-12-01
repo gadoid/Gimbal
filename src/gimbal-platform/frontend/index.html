@@ -1,14 +1,19 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <!-- Proof 品牌(Proof Design V1.1 §3.2):favicon = 16px 简化版标志,反白;
+         ICO 兜底不支持 SVG favicon 的环境;apple-touch-icon 供移动端加桌面 -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Gimbal Platform</title>
+    <meta name="theme-color" content="#1F2A33" />
+    <title>Proof · 见证</title>
     <script>
       // 首帧防闪:CSS 加载前恢复主题(useTheme 同键 gimbal-theme;
       // dark 或 system∧系统暗 → 写 data-theme,其余缺省 —— 与
-      // dual-theme.css 选择器单一覆盖面)
+      // proof.tokens.css 的深色选择器单一覆盖面)
       try {
         var t = localStorage.getItem('gimbal-theme') || 'system';
         if (t === 'dark' || (t === 'system' &&

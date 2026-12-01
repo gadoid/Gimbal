@@ -1,5 +1,11 @@
 <!-- NotificationBell.vue — 通知铃铛(P1b/M2.5,权限方案 §3.3)。
-     挂点:侧栏底部(UserBadge footer/compact,anchor-rail)、收拢顶条(bar)。
+     挂点:顶栏右端操作区第三颗图标钮(回到工作台 / 配色方案 / 通知 —— 三颗
+     同一规格紧凑排;经 UserBadge 挂载),其后是身份下拉。
+     面板横向范围 = 铃铛左缘 → 顶栏内容右缘(「铃铛这一列到最右边」):
+     align=start 贴铃铛左缘向右铺,宽度 = 打开时量出的这段跨度(铃铛右边
+     还有身份下拉,宽度随用户名长短浮动,不是定值);开着时随 resize 重量。
+     原侧栏底部落点(anchor-rail:锚整条侧栏、面板弹到侧栏右侧的隐形锚点)
+     随「用户区迁入顶栏」退役。
      30s 轮询 unread-count(不上长连接:活跃执行页已有 1s 轮询先例,
      为一个铃铛引入 WebSocket/SSE 不划算);顺带比对 roleVersion,
      变了 → refetch me(localStorage 角色快照的收敛钩子,§1.3 第六轮)。
@@ -8,93 +14,93 @@
      开关退役 —— 偏好管理收口到个人设置,弹层只管流水)。 -->
 <template>
   <Popover v-model:open="open">
-    <!-- 侧栏底部落点:320px 面板对 200px 侧栏,无论贴锚上弹还是左对齐
-         都会挤进导航轨。改锚整条侧栏、向右侧栏外(浅色内容区)弹出。 -->
-    <PopoverAnchor v-if="anchorRail" as-child>
-      <span class="rail-anchor" aria-hidden="true"></span>
-    </PopoverAnchor>
+    <!-- 顶栏图标钮统一规格(与回到工作台 / 配色方案同一串):
+         32×32、rounded-md、无边框、hover 白 5% 底;图标 16px。 -->
     <PopoverTrigger as-child>
       <button
-        class="relative h-[1.625rem] cursor-pointer rounded-chip border border-white/20 bg-transparent px-2 text-slate-300 transition-colors hover:border-signal hover:text-white"
+        ref="bellEl"
+        type="button"
+        class="relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-nav-muted transition-colors duration-150 hover:bg-nav-text/5 hover:text-nav-text"
         data-testid="notification-bell"
         aria-label="通知"
         @click="onOpen"
       >
-        <BellIcon class="size-3.5" />
+        <BellIcon class="h-4 w-4" />
         <span
           v-if="count > 0"
-          class="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-red-500 px-0.5 text-[0.5625rem] font-semibold text-white"
+          class="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-nav-failed px-0.5 text-[0.5625rem] font-semibold text-nav-on-primary"
           data-testid="notification-badge"
         >{{ count > 99 ? '99+' : count }}</span>
       </button>
     </PopoverTrigger>
-    <PopoverContent :side="anchorRail ? 'right' : 'bottom'" align="end" :side-offset="6" class="w-80 p-0">
-      <div class="flex items-center justify-between border-b px-3 py-2">
-        <span class="text-sm font-medium">通知</span>
-        <button
-          class="text-caption text-slate-500 hover:text-signal"
-          data-testid="notification-read-all"
-          @click="onReadAll"
-        >全部已读</button>
-      </div>
-
-      <div class="max-h-72 overflow-y-auto">
-        <div v-if="loading" class="px-3 py-4 text-caption text-slate-500">加载中…</div>
-        <div v-else-if="!items.length" class="px-3 py-4 text-caption text-slate-500">
-          暂无通知
+    <!-- portal 到 body = 根层叠上下文:默认 z-50 压不过侧栏 z-[1000] /
+         顶栏 z-[1001] → 菜单档 1200(Toast 3000 之下)。宽度不定值:
+         外层 w-auto 抱住内层按跨度量出的宽。 -->
+    <PopoverContent side="bottom" align="start" :side-offset="6" class="z-[1200] w-auto p-0">
+      <div class="bell-panel" :style="{ width: `${panelWidth}px` }">
+        <div class="flex items-center justify-between border-b px-3 py-2">
+          <span class="text-sm font-medium">通知</span>
+          <button
+            class="text-caption text-muted-foreground hover:text-primary"
+            data-testid="notification-read-all"
+            @click="onReadAll"
+          >全部已读</button>
         </div>
-        <button
-          v-for="n in items"
-          :key="n.id"
-          class="block w-full border-b border-slate-100 px-3 py-2 text-left transition-colors last:border-0 hover:bg-slate-50"
-          :class="{ 'bg-slate-50/60': !n.readAt }"
-          :data-testid="`notification-item-${n.id}`"
-          @click="onClickItem(n)"
-        >
-          <div class="flex items-center gap-1.5">
-            <span v-if="!n.readAt" class="size-1.5 shrink-0 rounded-full bg-signal" />
-            <span class="truncate text-body font-medium">{{ n.title }}</span>
+
+        <div class="max-h-72 overflow-y-auto">
+          <div v-if="loading" class="px-3 py-4 text-caption text-muted-foreground">加载中…</div>
+          <div v-else-if="!items.length" class="px-3 py-4 text-caption text-muted-foreground">
+            暂无通知
           </div>
-          <div class="mt-0.5 line-clamp-2 text-caption text-slate-500">{{ n.body }}</div>
-          <div class="mt-0.5 text-[0.625rem] text-slate-500">{{ relTime(n.createdAt) }}</div>
-        </button>
+          <button
+            v-for="n in items"
+            :key="n.id"
+            class="block w-full border-b border-border px-3 py-2 text-left transition-colors last:border-0 hover:bg-muted"
+            :class="{ 'bg-primary/10': !n.readAt }"
+            :data-testid="`notification-item-${n.id}`"
+            @click="onClickItem(n)"
+          >
+            <div class="flex items-center gap-1.5">
+              <span v-if="!n.readAt" class="size-1.5 shrink-0 rounded-full bg-signal" />
+              <span class="truncate text-body font-medium">{{ n.title }}</span>
+            </div>
+            <div class="mt-0.5 line-clamp-2 text-caption text-muted-foreground">{{ n.body }}</div>
+            <div class="mt-0.5 text-[0.625rem] text-muted-foreground">{{ relTime(n.createdAt) }}</div>
+          </button>
+        </div>
+
+        <!-- 弹层只留 30 条滚动,整页视图走通知中心 -->
+        <button
+          type="button"
+          class="block w-full border-t px-3 py-2 text-center text-caption text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          data-testid="bell-view-all"
+          @click="open = false; router.push('/notifications')"
+        >查看全部 →</button>
+
+        <!-- 类型开关的管理收口到个人设置:弹层不再内嵌
+             按 type 开关 —— 偏好是低频设置,混在通知流水里既挤占弹层
+             又让人误以为在这里调;个人设置 #notify 已有同一份偏好的
+             开关面板(身份卡「通知偏好」同锚点)。 -->
+        <button
+          type="button"
+          class="block w-full border-t px-3 py-2 text-center text-caption text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          data-testid="bell-manage"
+          @click="open = false; router.push('/profile/account#notify')"
+        >管理通知类型 →</button>
       </div>
-
-      <!-- 弹层只留 30 条滚动,整页视图走通知中心 -->
-      <button
-        type="button"
-        class="block w-full border-t px-3 py-2 text-center text-caption text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-700"
-        data-testid="bell-view-all"
-        @click="open = false; router.push('/notifications')"
-      >查看全部 →</button>
-
-      <!-- 类型开关的管理收口到个人设置:弹层不再内嵌
-           按 type 开关 —— 偏好是低频设置,混在通知流水里既挤占弹层
-           又让人误以为在这里调;个人设置 #notify 已有同一份偏好的
-           开关面板(身份卡「通知偏好」同锚点)。 -->
-      <button
-        type="button"
-        class="block w-full border-t px-3 py-2 text-center text-caption text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-700"
-        data-testid="bell-manage"
-        @click="open = false; router.push('/profile/account#notify')"
-      >管理通知类型 →</button>
     </PopoverContent>
   </Popover>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { BellIcon } from '@radix-icons/vue'
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import * as api from '@/api/notifications'
 import type { NotificationItem } from '@/api/notifications'
 import { useAuthStore } from '@/stores/auth'
 import { relTime } from '@/utils/datetime'
-
-/** 锚整条侧栏轨道、面板弹到侧栏右侧内容区(侧栏底部铃铛专用)。
- * 默认 false = 锚铃铛本身、向下弹(收拢顶条等常规落点)。 */
-defineProps<{ anchorRail?: boolean }>()
 
 const POLL_MS = 30_000
 
@@ -105,6 +111,19 @@ const loading = ref(false)
 const count = ref(0)
 const items = ref<NotificationItem[]>([])
 let timer: ReturnType<typeof setInterval> | null = null
+
+const bellEl = ref<HTMLElement | null>(null)
+/** 面板宽(px)= 顶栏内容右缘 − 铃铛左缘:点铃铛时量一次,开着时随 resize 重量。 */
+const panelWidth = ref(0)
+
+function measurePanel(): void {
+  const bell = bellEl.value
+  // 铃铛所在顶栏(<header>):其内容右缘 = 边框盒右缘 − 右内距
+  const bar = bell?.closest('header')
+  if (!bell || !bar) return
+  const inset = parseFloat(getComputedStyle(bar).paddingRight) || 0
+  panelWidth.value = bar.getBoundingClientRect().right - inset - bell.getBoundingClientRect().left
+}
 
 async function poll() {
   // authz W6 只能改密门:强制改密期间其余接口一律 403 —— 轮询停摆
@@ -139,6 +158,8 @@ async function loadList() {
 }
 
 function onOpen() {
+  // 几何先量(与 open 无关):面板随本次点击挂载时宽度即已就位
+  measurePanel()
   if (!open.value) return
   void loadList()
 }
@@ -161,25 +182,18 @@ async function onClickItem(n: NotificationItem) {
   }
 }
 
+// 开着时窗口变了,面板右缘跟顶栏走
+watch(open, (isOpen) => {
+  if (isOpen) window.addEventListener('resize', measurePanel)
+  else window.removeEventListener('resize', measurePanel)
+})
+
 onMounted(() => {
   void poll()
   timer = setInterval(poll, POLL_MS)
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  window.removeEventListener('resize', measurePanel)
 })
 </script>
-
-<style scoped>
-/* 撑满侧栏轨道的隐形锚点:包含块刻意取最近定位祖先 = 侧栏根(fixed),
-   与 DOM 层级无关 —— span 因此横跨侧栏全宽、贴其底缘,面板 side=right
-   即从侧栏右缘弹入内容区、底部对齐页脚。pointer-events 关掉,只做几何。 */
-.rail-anchor {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0.5rem;
-  height: 2.75rem;
-  pointer-events: none;
-}
-</style>

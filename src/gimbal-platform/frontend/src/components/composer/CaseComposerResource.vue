@@ -352,13 +352,13 @@ watch(local, () => {
 .row-name { flex: 1; }
 .row-name { background: var(--c-surface); }
 .kind-tag { padding: 0.125rem 0.5rem; border-radius: 0.25rem; font-size: 0.625rem; font-weight: 700; text-transform: uppercase; }
-.t-mock { background: #fef3c7; color: #92400e; }
-.t-file { background: #dbeafe; color: #1e40af; }
+.t-mock { background: var(--proof-warning-bg); color: var(--proof-warning); }
+.t-file { background: var(--proof-selected); color: var(--proof-active); }
 .row-del {
   width: 1.75rem; height: 1.75rem; background: transparent; border: none;
   border-radius: 0.25rem; color: var(--c-text-tertiary); font-size: 1.125rem; cursor: pointer;
 }
-.row-del:hover { background: #fef2f2; color: #ef4444; }
+.row-del:hover { background: var(--proof-failed-bg); color: var(--proof-failed); }
 
 .row-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.625rem 0.75rem; }
 .row-field { display: flex; flex-direction: column; gap: 0.25rem; }

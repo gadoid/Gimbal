@@ -352,11 +352,11 @@ onMounted(async () => {
 <style scoped>
 .soe { display: flex; flex-direction: column; gap: 0.75rem; }
 .soe-item {
-  border: 1px solid #fecaca; border-radius: 0.5rem; padding: 0.625rem 0.75rem;
+  border: 1px solid rgb(var(--proof-rgb-failed) / 0.4); border-radius: 0.5rem; padding: 0.625rem 0.75rem;
   background: var(--c-surface);
 }
 .soe-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
-.soe-ep { font-size: 0.75rem; font-weight: 600; color: #b91c1c; }
+.soe-ep { font-size: 0.75rem; font-weight: 600; color: var(--proof-failed); }
 .soe-step { font-size: 0.6875rem; color: var(--color-text-tertiary); }
 .soe-sel {
   width: 100%; padding: 0.375rem 0.5rem; border: 1px solid var(--sl-line);
@@ -371,10 +371,10 @@ onMounted(async () => {
 .soe-textarea { resize: vertical; }
 .soe-cross label { color: var(--sl-warn); font-weight: 600; }
 .soe-catalog-hint { font-size: 0.6875rem; color: var(--color-text-tertiary); margin: 0; }
-.soe-json-bad { border-color: #ef4444; }
-.soe-json-err { font-size: 0.6875rem; color: #ef4444; }
+.soe-json-bad { border-color: var(--proof-failed); }
+.soe-json-err { font-size: 0.6875rem; color: var(--proof-failed); }
 .soe-note { font-size: 0.6875rem; color: var(--color-text-tertiary); padding: 0.25rem 0; }
-.soe-skip { font-size: 0.6875rem; color: #f59e0b; padding: 0.25rem 0; }
+.soe-skip { font-size: 0.6875rem; color: var(--proof-warning); padding: 0.25rem 0; }
 .soe-substep { border-left: 2px solid var(--sl-line); padding-left: 0.625rem; margin: 0.5rem 0; }
 .soe-sub-head { font-size: 0.6875rem; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 0.25rem; }
 .soe-add {

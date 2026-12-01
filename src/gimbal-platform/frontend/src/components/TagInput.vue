@@ -75,7 +75,7 @@ defineExpose({ focus })
   min-height: 2rem;
   padding: 0.25rem 0.5rem;
   background: var(--c-surface);
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--proof-control-border);
   border-radius: 0.375rem;
   transition: border-color 0.2s;
 }
@@ -91,7 +91,7 @@ defineExpose({ focus })
   background: transparent;
   font-size: 0.8125rem;
   padding: 0.125rem 0.25rem;
-  color: var(--color-text-primary, #1f2933);
+  color: var(--color-text-primary, var(--proof-text));
 }
 .tag-input__input::placeholder {
   color: var(--color-text-tertiary, var(--color-text-tertiary));

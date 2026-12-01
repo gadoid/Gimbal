@@ -263,11 +263,11 @@ watch(local, (v) => {
   padding: 0.125rem 0.5rem; border-radius: 0.25rem;
   font-size: 0.6875rem; font-weight: 600;
 }
-.system-chip.s-fin { background: #dbeafe; color: #1e40af; }
-.system-chip.s-logi { background: #d1fae5; color: #065f46; }
-.system-chip.s-wms { background: #fef3c7; color: #92400e; }
-.system-chip.s-mall { background: #fce7f3; color: #9d174d; }
-.system-chip.s-common { background: #f3e8ff; color: #6b21a8; }
+.system-chip.s-fin { background: var(--proof-selected); color: var(--proof-active); }
+.system-chip.s-logi { background: var(--proof-passed-bg); color: var(--proof-passed); }
+.system-chip.s-wms { background: var(--proof-warning-bg); color: var(--proof-warning); }
+.system-chip.s-mall { background: var(--proof-failed-bg); color: var(--proof-failed); }
+.system-chip.s-common { background: var(--proof-blocked-bg); color: var(--proof-blocked); }
 
 .hint { display: block; font-size: 0.6875rem; color: var(--c-text-tertiary); margin-top: 0.25rem; }
 .opt-sys { font-weight: 500; }
@@ -283,7 +283,7 @@ watch(local, (v) => {
 .sys-chip {
   display: inline-flex; align-items: center; gap: 0.25rem;
   padding: 0.125rem 0.625rem; font-size: 0.71875rem;
-  color: #374151; border: 1px solid var(--sl-line); border-radius: 0.625rem;
+  color: var(--proof-text); border: 1px solid var(--sl-line); border-radius: 0.625rem;
   cursor: pointer; user-select: none;
 }
 .sys-chip.on { color: var(--sl-accent); border-color: var(--sl-accent); background: var(--soft-accent-bg); }

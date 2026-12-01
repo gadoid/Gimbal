@@ -11,7 +11,7 @@
       </p>
       <RouterLink
         to="/home"
-        class="rounded-md border border-signal-line bg-signal-card px-4 py-1.5 text-body text-signal no-underline hover:bg-[#E7EFFF]"
+        class="rounded-md border border-signal-line bg-signal-card px-4 py-1.5 text-body text-signal no-underline hover:bg-selected"
       >回工作台</RouterLink>
     </div>
   </ListPage>

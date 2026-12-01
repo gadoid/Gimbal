@@ -134,13 +134,25 @@ describe('CollapsedTopbar — 统一面包屑', () => {
     w.unmount()
   })
 
-  it('品牌信号点在场(收拢后唯一带走的身份符号)', () => {
+  it('品牌锁排在场:Proof 标志 + 「Proof」,后不出状态点(收拢后与贯通顶栏同一颗 BrandLogo)', () => {
     const w = mountBar()
-    expect(w.find('.status-dot').exists()).toBe(true)
-    expect(w.find('.brand-text').text()).toBe('platform')
+    expect(w.find('.status-dot').exists()).toBe(false)
+    expect(w.find('[data-testid="brand-logo"]').exists()).toBe(true)
+    expect(w.find('.brand-text').text()).toBe('Proof')
+    expect(w.get('[data-testid="topbar-brand"]').attributes('href')).toBe('/home')
     const theme = w.get('[data-testid="theme-toggle"]')
     expect(theme.text()).toBe('')
     expect(theme.find('svg').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('右端操作区:配色方案 → 通知铃铛紧凑同排(gap-1),与贯通顶栏同构', () => {
+    const w = mountBar()
+    const actions = w.get('[data-testid="topbar-actions"]')
+    expect(actions.classes()).toContain('gap-1')
+    const ids = [...actions.element.querySelectorAll('[data-testid]')]
+      .map((el) => el.getAttribute('data-testid'))
+    expect(ids.slice(0, 2)).toEqual(['theme-toggle', 'notification-bell'])
     w.unmount()
   })
 })

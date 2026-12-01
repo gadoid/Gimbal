@@ -145,13 +145,13 @@ async function onSchemeExport(s: SchemeV2) {
   align-items: center;
   justify-content: center;
   background: transparent;
-  border: 1px solid #e6e8ec;
+  border: 1px solid var(--proof-border);
   border-radius: 0.5rem;
-  color: #5a6273;
+  color: var(--proof-muted);
   cursor: pointer;
   transition: all 0.15s;
 }
-.se-trigger:hover:not(.se-disabled) { background: #f5f6fa; color: #1a1d24; }
+.se-trigger:hover:not(.se-disabled) { background: var(--proof-subtle); color: var(--proof-text); }
 .se-trigger:focus { outline: none; }
 .se-trigger.se-disabled { cursor: not-allowed; opacity: 0.45; }
 </style>

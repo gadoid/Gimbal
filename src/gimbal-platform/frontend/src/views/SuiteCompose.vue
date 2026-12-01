@@ -410,7 +410,7 @@ const flowEdges = computed<Edge[]>(() => {
     if (!nodeIdExists(a) || !nodeIdExists(b)) continue
     out.push({
       id: `slot:${key}`, source: a, target: b,
-      style: { stroke: '#4338ca', strokeWidth: 1.4, strokeDasharray: '5 4' },
+      style: { stroke: 'var(--proof-hover)', strokeWidth: 1.4, strokeDasharray: '5 4' },
     })
   }
   // 「开始」→ 入口单元(纯视觉;不参与推断)
@@ -1013,18 +1013,18 @@ defineExpose({ addEdge, addUnit })
   border: 1px solid transparent; border-radius: 0.375rem; padding: 0 0.375rem;
   margin-left: -0.375rem; background: transparent;
 }
-.scp-name:hover, .scp-name:focus { border-color: rgb(199 210 254); background: var(--c-surface); }
+.scp-name:hover, .scp-name:focus { border-color: rgb(var(--proof-rgb-primary) / 0.4); background: var(--c-surface); }
 .scp-save { font-size: 0.75rem; color: var(--color-text-secondary); }
 .scp-actions { display: flex; gap: 0.625rem; }
 .scp-ghost {
-  height: 2.25rem; padding: 0 0.875rem; border: 1px solid rgb(199 210 254);
+  height: 2.25rem; padding: 0 0.875rem; border: 1px solid rgb(var(--proof-rgb-primary) / 0.4);
   border-radius: 0.375rem; background: var(--accent-soft); color: var(--accent);
   font: inherit; font-weight: 600; cursor: pointer;
 }
 .scp-ghost:disabled { border-color: var(--color-border-tertiary); background: var(--c-surface); color: var(--color-text-tertiary); cursor: not-allowed; }
 .scp-primary {
   height: 2.25rem; padding: 0 1rem; border: 0; border-radius: 0.375rem;
-  background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  background: var(--accent); color: var(--proof-on-primary); font: inherit; font-weight: 600; cursor: pointer;
 }
 .scp-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -1070,8 +1070,8 @@ defineExpose({ addEdge, addUnit })
 .scp-empty span { font-size: 0.75rem; color: var(--color-text-secondary); }
 .scp-cycle {
   position: absolute; right: 0.875rem; bottom: 0.875rem; z-index: 5; max-width: 20rem;
-  padding: 0.5rem 0.625rem; border-radius: 0.375rem; background: #fee2e2; color: #991b1b;
-  font-size: 0.75rem; box-shadow: 0 1px 6px rgb(67 56 202 / 12%);
+  padding: 0.5rem 0.625rem; border-radius: 0.375rem; background: var(--proof-failed-bg); color: var(--proof-failed);
+  font-size: 0.75rem; box-shadow: 0 1px 6px rgb(var(--proof-rgb-primary) / 12%);
 }
 
 .scu {
@@ -1079,7 +1079,7 @@ defineExpose({ addEdge, addUnit })
   border: 1px solid var(--color-border-secondary); border-radius: 0.5rem; background: var(--c-surface); color: var(--color-text-primary);
   display: flex; flex-direction: column; justify-content: center; cursor: grab;
 }
-.scu.sel { border: 2px solid var(--accent); box-shadow: 0 1px 6px rgb(67 56 202 / 12%); }
+.scu.sel { border: 2px solid var(--accent); box-shadow: 0 1px 6px rgb(var(--proof-rgb-primary) / 12%); }
 .scu-ref { font-size: 0.6875rem; color: var(--accent); }
 .scu-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .scu-handle {
@@ -1098,7 +1098,7 @@ defineExpose({ addEdge, addUnit })
 .scs-label { color: var(--accent); font-size: 0.78125rem; font-weight: 600; }
 .scs-x { border: 0; background: none; color: var(--color-text-tertiary); cursor: pointer; font-size: 0.875rem; }
 .scstart {
-  width: 5.5rem; height: 2.5rem; border-radius: 624.9375rem; background: var(--color-text-primary); color: #f5f3ff;
+  width: 5.5rem; height: 2.5rem; border-radius: 624.9375rem; background: var(--color-text-primary); color: var(--proof-blocked);
   display: flex; align-items: center; justify-content: center; font-weight: 600;
 }
 
@@ -1134,7 +1134,7 @@ defineExpose({ addEdge, addUnit })
 }
 .scp-danger {
   height: 1.875rem; border: 1px solid var(--color-border-tertiary); border-radius: 0.375rem;
-  background: var(--c-surface); color: #ef4444; font: inherit; font-size: 0.75rem; cursor: pointer;
+  background: var(--c-surface); color: var(--proof-failed); font: inherit; font-size: 0.75rem; cursor: pointer;
 }
 
 .scp-fmask {
@@ -1151,7 +1151,7 @@ defineExpose({ addEdge, addUnit })
 .scp-fsummary {
   padding: 0.5rem 0.625rem; border-radius: 0.375rem; background: var(--surface-raised); font-size: 0.75rem;
 }
-.scp-fcheck { font-size: 0.75rem; color: #166534; }
+.scp-fcheck { font-size: 0.75rem; color: var(--proof-passed); }
 .scp-fcheck.bad { color: var(--sl-warn); }
 .scp-fafter { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; }
 .scp-fafter legend { font-weight: 500; color: var(--color-text-secondary); margin-bottom: 0.25rem; }

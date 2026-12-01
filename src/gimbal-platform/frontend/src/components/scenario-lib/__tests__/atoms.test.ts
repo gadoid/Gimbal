@@ -26,7 +26,7 @@ describe('StarToggle — 关注开关', () => {
   it('已关注 = 实心 + 「取消关注」;未关注 = 描边 + 「关注」', () => {
     const on = mount(StarToggle, { props: { starred: true } })
     expect(on.find('button').attributes('aria-label')).toBe('取消关注')
-    expect(on.find('svg').attributes('fill')).toBe('#EAB308')
+    expect(on.find('svg').attributes('fill')).toBe('var(--proof-accent)')
     const off = mount(StarToggle, { props: { starred: false } })
     expect(off.find('button').attributes('aria-label')).toBe('关注')
     expect(off.find('svg').attributes('fill')).toBe('none')

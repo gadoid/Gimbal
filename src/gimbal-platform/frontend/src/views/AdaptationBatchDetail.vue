@@ -248,7 +248,7 @@ const statusClass: Record<string, string> = {
   applied: 'bg-signal-done/10 text-signal-done',
   conflict: 'bg-signal-failed/10 text-signal-failed',
   skipped: 'bg-muted text-muted-foreground',
-  pending: 'bg-amber-50 text-amber-800',
+  pending: 'bg-warning-bg text-warning',
 }
 
 // authz W8(9.7 统一契约):403 按 code 分发 —— capability_forbidden
@@ -377,7 +377,7 @@ onMounted(reload)
 </script>
 
 <style scoped>
-/* 配色对齐服务区域基座令牌(此前残留 Element-Plus 蓝 #409eff 与灰阶) */
+/* 配色对齐服务区域基座令牌(此前残留 Element-Plus 蓝 var(--proof-primary) 与灰阶) */
 .hint { @apply text-label font-normal; color: var(--sl-ink-3); }
 .op-tag { margin-right: 0.25rem; }
 .chip {

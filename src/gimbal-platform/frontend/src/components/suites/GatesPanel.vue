@@ -327,28 +327,28 @@ function num(key: 'parallel' | 'nRuns', ev: Event): void {
 <style scoped>
 .gpan { display: flex; flex-direction: column; gap: 0.625rem; min-width: 0; }
 .gpan-group {
-  border: 1px solid rgb(100 116 139 / 22%); border-radius: 0.625rem;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 22%); border-radius: 0.625rem;
   padding: 0.625rem 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;
 }
 .gpan-group.off { opacity: .75; }
 .gpan-title { margin: 0; font-size: 0.78125rem; font-weight: 600; display: flex; gap: 0.5rem; align-items: center; }
-.gpan-count { font-size: 0.6875rem; color: rgb(100 116 139); font-weight: 400; }
+.gpan-count { font-size: 0.6875rem; color: var(--proof-muted); font-weight: 400; }
 .gpan-off-tag {
-  font-size: 0.6875rem; font-weight: 400; color: rgb(100 116 139);
-  border: 1px solid rgb(100 116 139 / 30%); border-radius: 62.4375rem; padding: 0.0625rem 0.5rem;
+  font-size: 0.6875rem; font-weight: 400; color: var(--proof-muted);
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); border-radius: 62.4375rem; padding: 0.0625rem 0.5rem;
 }
-.gpan-off-note { margin: 0; font-size: 0.71875rem; color: rgb(100 116 139); }
+.gpan-off-note { margin: 0; font-size: 0.71875rem; color: var(--proof-muted); }
 .gpan-row { display: flex; gap: 0.75rem; }
 .gpan-field { display: flex; align-items: center; gap: 0.375rem; font-size: 0.78125rem; }
-.gpan-field > span { color: rgb(100 116 139); }
+.gpan-field > span { color: var(--proof-muted); }
 .gpan input, .gpan select {
   width: 4rem; padding: 0.25rem 0.5rem; font-size: 0.75rem; border-radius: 0.375rem;
-  border: 1px solid rgb(100 116 139 / 35%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 35%); background: transparent; color: inherit;
 }
 .gpan select { width: auto; }
 .gpan input:disabled, .gpan select:disabled { opacity: .5; }
-.gpan-note { margin: 0; font-size: 0.71875rem; color: rgb(100 116 139); }
-.gpan-empty { font-size: 0.75rem; color: rgb(100 116 139); }
+.gpan-note { margin: 0; font-size: 0.71875rem; color: var(--proof-muted); }
+.gpan-empty { font-size: 0.75rem; color: var(--proof-muted); }
 .gpan-gate { display: flex; align-items: center; gap: 0.375rem; }
 .gpan-gate-chip {
   font-size: 0.75rem; padding: 0.25rem 0.625rem; border-radius: 62.4375rem;
@@ -357,7 +357,7 @@ function num(key: 'parallel' | 'nRuns', ev: Event): void {
 }
 .gpan-x {
   width: 1.25rem; height: 1.25rem; border-radius: 0.375rem; cursor: pointer;
-  border: 1px solid rgb(100 116 139 / 30%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); background: transparent; color: inherit;
   font-size: 0.75rem; line-height: 1; padding: 0;
 }
 .gpan-add { display: flex; gap: 0.375rem; align-items: center; flex-wrap: wrap; }
@@ -374,20 +374,20 @@ function num(key: 'parallel' | 'nRuns', ev: Event): void {
 }
 .gpan-check-body { display: flex; flex-direction: column; gap: 0.1875rem; flex: 1; min-width: 0; }
 .gpan-check .gpan-x { flex: none; }
-.gpan-check-on { font-size: 0.6875rem; color: rgb(100 116 139); }
+.gpan-check-on { font-size: 0.6875rem; color: var(--proof-muted); }
 .gpan-check-assert {
-  font-size: 0.71875rem; color: #334155; overflow: hidden;
+  font-size: 0.71875rem; color: var(--proof-text); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.gpan-title-sub { font-size: 0.6875rem; color: rgb(100 116 139); font-weight: 400; }
+.gpan-title-sub { font-size: 0.6875rem; color: var(--proof-muted); font-weight: 400; }
 
 .gpan-cform {
   display: flex; flex-direction: column; gap: 0.375rem;
-  padding: 0.625rem; border: 1px dashed rgb(100 116 139 / 35%);
+  padding: 0.625rem; border: 1px dashed rgb(var(--proof-rgb-muted) / 35%);
   border-radius: 0.5rem;
 }
-.gpan-form-cap { margin: 0.125rem 0 0; font-size: 0.6875rem; color: rgb(100 116 139); font-weight: 600; }
-.gpan-form-hint { margin: 0; font-size: 0.65625rem; color: rgb(100 116 139); }
+.gpan-form-cap { margin: 0.125rem 0 0; font-size: 0.6875rem; color: var(--proof-muted); font-weight: 600; }
+.gpan-form-hint { margin: 0; font-size: 0.65625rem; color: var(--proof-muted); }
 .gpan-form-row { display: flex; gap: 0.375rem; }
 .gpan-form-row select { flex: none; }
 .gpan-form-row input { flex: 1; min-width: 0; }
@@ -397,7 +397,7 @@ function num(key: 'parallel' | 'nRuns', ev: Event): void {
 .gpan-ref {
   font-family: ui-monospace, monospace; font-size: 0.6875rem; padding: 0.125rem 0.5rem;
   border-radius: 62.4375rem; cursor: pointer;
-  border: 1px solid rgb(100 116 139 / 35%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 35%); background: transparent; color: inherit;
 }
 .gpan-ref.on {
   color: var(--accent); background: var(--accent-soft);

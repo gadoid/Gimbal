@@ -10,40 +10,17 @@
 @tailwind utilities;
 
 /*
- * shadcn-vue 语义主题变量:值全部来自 Signal token(D-palette 核录),
- * 不用 shadcn 默认 slate 主题。组件用 bg-primary / border-input 等
- * 语义类消费;换肤只动这里。
- * secondary-foreground / accent-foreground 用 #265FD4(暂定 hover 深蓝档)。
+ * shadcn-vue 语义主题变量:2026-12-01 起色值不再经 HSL 三元组中转 ——
+ * tailwind.config.js 的语义色(background / primary / border / ring …)
+ * 直接引用 Proof 语义令牌 --proof-*(styles/proof/proof.tokens.css,由
+ * proof.tokens.json 生成;深浅由 html[data-theme="dark"] 翻转)。组件照旧
+ * 用 bg-primary / border-input 等语义类消费;换肤只动 token 源文件。
  *
- * 命名强制 --sd- 前缀(shadcn):这批值是裸 HSL 三元组,只能给
- * tailwind.config.js 的 hsl(var(--sd-*)) 包装消费;此前直接占用
- * --accent/--border/--input 等裸名,与 theme.css 的 hex 语义令牌
- * 同名互覆(main.ts 里本文件最后加载 → :root 三元组赢),所有
- * 直接 var(--accent) 消费者拿到非法颜色 → 透明塌陷(2da3fc37
- * hex 收编后集中爆发)。四族令牌(color-*、sl-*、c-*、sd-*)从此
- * 名字不相交;shadcn 注册表组件经 config 映射层吸收前缀。
+ * 历史注记:此前 --sd-* 裸 HSL 三元组与 theme.css 的 hex 语义令牌同名
+ * 互覆过(2da3fc37),故当时强制 --sd- 前缀;现在只剩圆角变量还在这里。
  */
 @layer base {
   :root {
-    --sd-background: 216 26% 96%;      /* canvas #F3F5F8 */
-    --sd-foreground: 215 27% 9%;       /* ink var(--sl-ink) */
-    --sd-card: 0 0% 100%;              /* card #FFFFFF */
-    --sd-card-foreground: 215 27% 9%;
-    --sd-popover: 0 0% 100%;
-    --sd-popover-foreground: 215 27% 9%;
-    --sd-primary: 220 84% 56%;         /* accent var(--sl-accent) */
-    --sd-primary-foreground: 0 0% 100%;
-    --sd-secondary: 220 100% 95%;      /* accent-soft var(--soft-accent-bg) */
-    --sd-secondary-foreground: 220 70% 49%;
-    --sd-muted: 216 20% 90%;           /* line var(--sl-line) 兼浅灰底 */
-    --sd-muted-foreground: 220 9% 46%; /* 冷灰中文字 */
-    --sd-accent: 220 100% 95%;         /* accent-soft var(--soft-accent-bg) */
-    --sd-accent-foreground: 220 70% 49%;
-    --sd-destructive: 0 72% 51%;       /* failed var(--sl-bad) */
-    --sd-destructive-foreground: 0 0% 100%;
-    --sd-border: 216 20% 90%;          /* line var(--sl-line) */
-    --sd-input: 216 20% 90%;
-    --sd-ring: 220 84% 56%;            /* accent */
     --sd-radius: 0.5rem;               /* E-scale:lg=8 空状态,md=6 表单,sm=4 chip */
   }
 }

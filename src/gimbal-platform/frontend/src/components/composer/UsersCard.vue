@@ -878,7 +878,7 @@ function errMsg(e: unknown): string {
   color: var(--c-accent, var(--accent));
   font-family: var(--font-mono, monospace);
   font-weight: 600;
-  background: var(--c-accent-soft, #eef2ff);
+  background: var(--c-accent-soft, var(--proof-selected));
   border-radius: 0.25rem;
 }
 
@@ -886,8 +886,8 @@ function errMsg(e: unknown): string {
   margin: 0 0 0.5rem;
   font-size: 0.75rem;
   line-height: 1.6;
-  color: #854d0e;
-  background: #fef9c3;
+  color: var(--proof-warning);
+  background: var(--proof-warning-bg);
   border-radius: 0.375rem;
   padding: 0.375rem 0.625rem;
 }
@@ -928,7 +928,7 @@ function errMsg(e: unknown): string {
   min-width: 0;
   height: 2rem;
   border-radius: 0.25rem;
-  border: 1px solid var(--color-border-secondary, #d1d5db);
+  border: 1px solid var(--color-border-secondary, var(--proof-control-border));
   background: var(--color-bg-primary, #fff);
   font-size: 0.75rem;
   padding: 0 0.25rem;
@@ -947,7 +947,7 @@ function errMsg(e: unknown): string {
   align-items: center;
   justify-content: center;
 }
-.uc-x:hover { background: #fef2f2; color: #ef4444; }
+.uc-x:hover { background: var(--proof-failed-bg); color: var(--proof-failed); }
 .uc-hint {
   margin: 0.25rem 0 0;
   font-size: 0.625rem;
@@ -957,7 +957,7 @@ function errMsg(e: unknown): string {
 
 .svc-pill {
   padding: 0.0625rem 0.375rem; border-radius: 0.25rem; font-size: 0.625rem;
-  background: var(--soft-neutral-bg, #f3f4f6);
+  background: var(--soft-neutral-bg, var(--proof-subtle));
   color: var(--c-text-secondary); white-space: nowrap;
 }
 
@@ -966,7 +966,7 @@ function errMsg(e: unknown): string {
   display: flex; height: 2.25rem; width: 100%;
   align-items: center; justify-content: space-between;
   border-radius: 0.375rem;
-  border: 1px solid var(--color-border-secondary, #d1d5db);
+  border: 1px solid var(--color-border-secondary, var(--proof-control-border));
   background: var(--color-bg-primary, #fff);
   padding: 0 0.5rem; font-size: 0.8125rem;
 }
@@ -991,8 +991,8 @@ function errMsg(e: unknown): string {
   margin: 0.5rem 0 0;
   padding: 0.375rem 0.625rem;
   font-size: 0.75rem;
-  border: 1px solid var(--color-border-tertiary, #e5e7eb);
-  background: var(--soft-neutral-bg, #f9fafb);
+  border: 1px solid var(--color-border-tertiary, var(--proof-border));
+  background: var(--soft-neutral-bg, var(--proof-subtle));
   border-radius: 0.375rem;
 }
 

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none">
+  <!-- Proof favicon · 16px 简化版(规范 §3.2:小尺寸可简化山峰细节,不删核心识别元素):
+       取景框 + 单峰 + 地平线,线宽加粗到 2 保小尺寸清晰。反白(浏览器深色标签栏亦可辨)。 -->
+  <g stroke="#F6F3EE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 7V3.6Q2 2 3.6 2H7M17 2h3.4Q22 2 22 3.6V7M22 17v3.4Q22 22 20.4 22H17M7 22H3.6Q2 22 2 20.4V17"/>
+    <path d="M4.6 17h14.8"/>
+    <path fill="#F6F3EE" d="M6.4 17L12 9.8l5.6 7.2z"/>
+  </g>
+</svg>

@@ -20,6 +20,7 @@ import * as suitesApi from '@/api/suites'
 import * as integrationApi from '@/api/integration'
 import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
@@ -324,7 +325,9 @@ describe('ProjectsView — 项目列表', () => {
 describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
   it('场景模块:不再渲染项目内页签;场景按 projectId 拉取,可「在本项目新建」', async () => {
     const { w } = await mountLayout('/projects/7/scenarios', MINE_ADMIN_CTX)
-    expect(w.find('[data-testid="prj-detail-name"]').text()).toBe('我的项目')
+    // 项目名/logo/统计项已移入侧栏身份区:项目页只渲染模块内容
+    expect(w.find('[data-testid="prj-head"]').exists()).toBe(false)
+    expect(useProjectStore().currentContext?.name).toBe('我的项目')
     // 切片 12:project 桶走项目路径列表(路径 = 唯一归属)
     expect(composerApi.listProjectScenarios).toHaveBeenCalledWith(
       7, expect.objectContaining({ page: 1 }))
@@ -497,22 +500,12 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     return mountLayout(`/projects/7/${module}`, MINE_ADMIN_CTX)
   }
 
-  it('头卡:context 徽章 + 执行历史/监控指标跳转带 projectId', async () => {
-    const { w, router } = await mountModule('scenarios', { scen: SCEN })
-    expect(w.find('[data-testid="prj-vis-badge"]').text()).toContain('成员可见')
-    // 跳转带 projectId 过滤参(先 history:跳转后详情页卸载,再点不到)
-    await w.find('[data-testid="prj-history"]').trigger('click')
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/executions')
-    expect(router.currentRoute.value.query.projectId).toBe('7')
+  it('头卡已移出项目页:无执行历史/监控指标按钮(执行历史退役,监控指标在侧栏项目节)', async () => {
+    const { w } = await mountModule('scenarios', { scen: SCEN })
+    expect(w.find('[data-testid="prj-head"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-history"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-metrics"]').exists()).toBe(false)
     w.unmount()
-    // 监控指标同口径
-    const again = await mountModule('scenarios', { scen: SCEN })
-    await again.w.find('[data-testid="prj-metrics"]').trigger('click')
-    await flushPromises()
-    expect(again.router.currentRoute.value.path).toBe('/analytics')
-    expect(again.router.currentRoute.value.query.projectId).toBe('7')
-    again.w.unmount()
   })
 
   it('场景模块行级:星标/筛选面/分组/⋯ 执行走 数据集全集 + 无 schemeId', async () => {

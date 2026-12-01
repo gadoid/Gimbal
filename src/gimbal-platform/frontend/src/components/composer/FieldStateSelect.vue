@@ -59,11 +59,11 @@ const emit = defineEmits<{
   outline: none;
 }
 .fss-sel:hover { border-color: var(--color-text-tertiary); }
-.fss-sel:focus { border-color: #6366f1; }
+.fss-sel:focus { border-color: var(--proof-primary); }
 /* 解析态色语:form 中性 / collapse 靛 / carry 青(值表传递) */
 .fss-sel.s-form { background: var(--soft-neutral-bg); color: var(--color-text-strong); }
-.fss-sel.s-collapse { background: #eef2ff; color: #4f46e5; }
-.fss-sel.s-carry { background: #f0fdfa; color: #0f766e; border-color: #99f6e4; }
+.fss-sel.s-collapse { background: var(--proof-selected); color: var(--proof-primary); }
+.fss-sel.s-carry { background: var(--proof-info-bg); color: var(--proof-info); border-color: rgb(var(--proof-rgb-info) / 0.4); }
 .fss-reset {
   width: 1rem; height: 1rem; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -71,5 +71,5 @@ const emit = defineEmits<{
   background: transparent; color: var(--color-text-tertiary);
   font-size: 0.625rem; line-height: 1; cursor: pointer; transition: all 0.15s;
 }
-.fss-reset:hover { border-color: #6ee7b7; color: #0f766e; background: #f0fdfa; }
+.fss-reset:hover { border-color: rgb(var(--proof-rgb-passed) / 0.4); color: var(--proof-info); background: var(--proof-info-bg); }
 </style>

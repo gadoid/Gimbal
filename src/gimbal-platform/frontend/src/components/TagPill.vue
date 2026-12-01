@@ -22,10 +22,10 @@ withDefaults(
   max-width: 100%;
   padding: 0.125rem 0.5rem;
   overflow: hidden;
-  color: #5b21b6;
+  color: var(--proof-blocked);
   white-space: nowrap;
   text-overflow: ellipsis;
-  background: #ede9fe;
+  background: var(--proof-blocked-bg);
   border-radius: 0.75rem;
 }
 

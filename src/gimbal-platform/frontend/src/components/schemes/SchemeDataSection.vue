@@ -372,7 +372,7 @@ async function submit() {
 </template>
 
 <style scoped>
-.acct-badge { font-size: 0.7rem; padding: 0 0.375rem; border-radius: 62.4375rem; background: rgb(37 99 235 / 8%); color: #1d4ed8; border: 1px solid rgb(37 99 235 / 25%); }
+.acct-badge { font-size: 0.7rem; padding: 0 0.375rem; border-radius: 62.4375rem; background: rgb(var(--proof-rgb-primary) / 8%); color: var(--proof-hover); border: 1px solid rgb(var(--proof-rgb-primary) / 25%); }
 /* 分区卡片:对齐平台卡片体系(CaseDataSetsList .card / 编辑器 .meta) */
 .wb-section {
   background: var(--c-surface); border: 1px solid var(--color-border-tertiary);
@@ -395,7 +395,7 @@ async function submit() {
 .dead-row {
   display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
   padding: 0.3125rem 0.625rem; font-size: 0.6875rem; color: var(--sl-warn);
-  background: #fffbeb; border: 1px solid #fde68a; border-radius: 0.375rem;
+  background: var(--proof-warning-bg); border: 1px solid rgb(var(--proof-rgb-warning) / 0.4); border-radius: 0.375rem;
 }
 
 /* tile 网格:平台卡片网格形制(CaseDataSetsList .grid auto-fill) */
@@ -404,10 +404,10 @@ async function submit() {
   background: var(--c-surface); border: 1px solid var(--color-border-tertiary); border-radius: 0.5rem;
   padding: 0.625rem 0.75rem; transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
-.ds-tile:hover { border-color: var(--accent); box-shadow: 0 1px 6px rgba(67, 56, 202, 0.12); }
+.ds-tile:hover { border-color: var(--accent); box-shadow: 0 1px 6px rgb(var(--proof-rgb-primary) / 0.12); }
 /* 选中态:浅 accent 底 + 左侧竖条(与左栏选中项同一语言) */
 .ds-tile.on {
-  border-color: var(--accent-soft-border); background: #f0f5ff;
+  border-color: var(--accent-soft-border); background: var(--proof-selected);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .ds-tile label {

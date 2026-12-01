@@ -361,7 +361,7 @@ onMounted(() => {
   border: 1px solid var(--sl-line);
 }
 .mode-chip.chain, .mode-chip.fanout, .mode-chip.compose {
-  color: #6d28d9; background: rgb(139 92 246 / 8%); border-color: rgb(139 92 246 / 30%);
+  color: var(--proof-blocked); background: rgb(var(--proof-rgb-blocked) / 8%); border-color: rgb(var(--proof-rgb-blocked) / 30%);
 }
 .draft-chip {
   font-size: 0.65625rem; font-weight: 600; padding: 0.0625rem 0.5rem;
@@ -392,7 +392,7 @@ onMounted(() => {
 .pc-owner .av {
   flex: none; width: 1.375rem; height: 1.375rem;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 0.625rem; font-weight: 700; color: #fff;
+  font-size: 0.625rem; font-weight: 700; color: var(--proof-on-primary);
   background: var(--sl-accent); border-radius: 50%;
 }
 .pc-ops { display: flex; gap: 0.375rem; }
@@ -423,7 +423,7 @@ onMounted(() => {
   border: 1px solid var(--sl-accent-soft-border, var(--sl-accent));
   white-space: nowrap;
 }
-.run-btn:hover { background: var(--sl-accent); color: #fff; }
+.run-btn:hover { background: var(--sl-accent); color: var(--proof-on-primary); }
 .slib-loading { color: var(--sl-ink-3); font-size: 0.8125rem; padding: 0.5rem 0.125rem; }
 .card-empty { padding: 2.125rem 0; text-align: center; color: var(--sl-ink-3); font-size: 0.8125rem; }
 .cta {

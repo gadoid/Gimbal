@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "tokens:build": "python3 src/styles/proof/generate_tokens.py",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

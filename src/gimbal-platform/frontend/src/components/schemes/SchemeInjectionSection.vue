@@ -121,19 +121,19 @@ function confirmQuick() {
 /* 快建行:dashed 软面板(基准 .add-card / dead-keys-bar 的浅底虚线语言) */
 .quick-row {
   display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0.75rem;
-  border: 1px dashed var(--accent-soft-border); border-radius: 0.375rem; background: #fafbff;
+  border: 1px dashed var(--accent-soft-border); border-radius: 0.375rem; background: var(--proof-selected);
 }
 .quick-row .qa-step { width: 6.875rem; flex: none; }
 .quick-row .qa-path { flex: 1; }
 
-/* 条目行:行距 + hover(平台行交互语言 #f8faff,AssertionRegistryEditor .are-row 同款) */
+/* 条目行:行距 + hover(平台行交互语言 var(--proof-selected),AssertionRegistryEditor .are-row 同款) */
 .inj-list { display: flex; flex-direction: column; gap: 0.125rem; }
 .inj-item {
   display: flex; align-items: center; gap: 0.5rem;
   padding: 0.4375rem 0.625rem; border-radius: 0.375rem; cursor: pointer; font-size: 0.8125rem;
   transition: background 0.15s ease;
 }
-.inj-item:hover { background: #f8faff; }
+.inj-item:hover { background: var(--proof-selected); }
 .inj-item input[type="checkbox"] { accent-color: var(--accent); }
 /* 死条目:禁选 + 灰显 + 删除线(hover 不给反馈 — 不可选的东西不该亮) */
 .inj-item.dead {

@@ -361,7 +361,7 @@ onMounted(() => {
 .ac-table th {
   text-align: left; font-size: 0.6875rem; font-weight: 600;
   color: var(--sl-th-ink, var(--sl-ink-soft, var(--color-text-secondary)));
-  background: var(--sl-th-bg, #f4f7fd); /* 实底:卡内滚动钉顶不透行 */
+  background: var(--sl-th-bg, var(--proof-selected)); /* 实底:卡内滚动钉顶不透行 */
   padding: 0.375rem 0.5rem; border-bottom: 1px solid var(--sl-line, var(--sl-line));
   white-space: nowrap;
   position: sticky; top: 0; z-index: 1;
@@ -369,7 +369,7 @@ onMounted(() => {
 .ac-table td {
   padding: 0.4375rem 0.5rem;
   border-bottom: 1px solid var(--sl-line, var(--soft-neutral-bg));
-  color: var(--sl-ink, #374151);
+  color: var(--sl-ink, var(--proof-text));
 }
 .ac-table tbody tr:hover { background: var(--surface-raised); }
 
@@ -380,11 +380,11 @@ onMounted(() => {
   white-space: nowrap;
 }
 .ac-chip-kind { background: var(--soft-neutral-bg); color: var(--color-text-strong); }
-.ac-chip-scope { background: rgb(37 99 235 / 8%); color: #1d4ed8; margin-left: 0.25rem; }
-.ac-chip-done { background: #f0fdf4; color: #16a34a; }
-.ac-chip-active { background: #eff6ff; color: #2563eb; }
-.ac-chip-open { background: #fffbeb; color: #d97706; }
-.ac-chip-muted { background: #f9fafb; color: #9ca3af; }
+.ac-chip-scope { background: rgb(var(--proof-rgb-primary) / 8%); color: var(--proof-hover); margin-left: 0.25rem; }
+.ac-chip-done { background: var(--proof-passed-bg); color: var(--proof-passed); }
+.ac-chip-active { background: var(--proof-selected); color: var(--proof-primary); }
+.ac-chip-open { background: var(--proof-warning-bg); color: var(--proof-warning); }
+.ac-chip-muted { background: var(--proof-subtle); color: var(--proof-muted); }
 
 /* carry 漂移 */
 .ac-drift-list { display: flex; flex-direction: column; gap: 0.375rem; }
@@ -396,11 +396,11 @@ onMounted(() => {
   font-size: 0.75rem; font-weight: 600;
   color: var(--sl-ink, var(--sl-ink)); margin-bottom: 0.25rem;
 }
-.ac-drift-ok { font-size: 0.75rem; color: #10b981; margin: 0; }
+.ac-drift-ok { font-size: 0.75rem; color: var(--proof-passed); margin: 0; }
 .ac-drift-checks { display: flex; flex-direction: column; gap: 0.1875rem; }
 .ac-drift-check {
   display: flex; align-items: center; gap: 0.375rem;
-  font-size: 0.75rem; color: var(--sl-ink, #374151); cursor: pointer;
+  font-size: 0.75rem; color: var(--sl-ink, var(--proof-text)); cursor: pointer;
 }
 
 /* 通用 */

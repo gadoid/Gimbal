@@ -52,7 +52,7 @@
           v-if="canCancel"
           variant="link"
           size="sm"
-          class="h-7 px-2 text-amber-700"
+          class="h-7 px-2 text-warning"
           @click="cancelExec"
         >取消</Button>
         <Button variant="link" size="sm" class="h-7 px-2" data-testid="goto-events"
@@ -599,8 +599,8 @@ onUnmounted(() => {
   display: inline-block; padding: 0.0625rem 0.5rem; border-radius: 0.25rem;
   font-size: 0.75rem; border: 1px solid var(--color-border-tertiary);
 }
-.pin-badge.pinned { background: #eff6ff; color: #1d4ed8; }
-.pin-badge.working { background: #fffbeb; color: var(--sl-warn); }
+.pin-badge.pinned { background: var(--proof-selected); color: var(--proof-hover); }
+.pin-badge.working { background: var(--proof-warning-bg); color: var(--sl-warn); }
 .warn-text { color: var(--sl-warn); font-weight: 600; }
 .dim { color: var(--color-text-secondary); }
 .step-to-pill {

@@ -134,15 +134,15 @@ function confirm() {
   cursor: pointer;
   font-size: 0.75rem;
 }
-.var-item:hover { border-color: var(--c-accent-soft-border, #c7d2fe); }
-.var-item.active { border-color: #4f46e5; background: #eef2ff; }
+.var-item:hover { border-color: var(--c-accent-soft-border, rgb(var(--proof-rgb-primary) / 0.4)); }
+.var-item.active { border-color: var(--proof-primary); background: var(--proof-selected); }
 /* extract 出身禁选(#7 分流):headers 无运行期注入通路 */
 .var-item.disabled { opacity: 0.5; cursor: not-allowed; }
 .var-item.disabled:hover { border-color: var(--c-border); }
 .split-hint {
   margin: 0.625rem 0 0; padding: 0.375rem 0.625rem; border-radius: 0.375rem;
-  background: #fffbeb; border: 1px solid #fde68a;
-  color: #92400e; font-size: 0.6875rem; line-height: 1.6;
+  background: var(--proof-warning-bg); border: 1px solid rgb(var(--proof-rgb-warning) / 0.4);
+  color: var(--proof-warning); font-size: 0.6875rem; line-height: 1.6;
 }
 .var-name {
   font-family: var(--font-mono);
@@ -159,8 +159,8 @@ function confirm() {
   font-weight: 700;
   text-align: center;
 }
-.var-badge.extract { background: #d1fae5; color: #065f46; }
-.var-badge.config { background: #eef2ff; color: var(--accent); }
+.var-badge.extract { background: var(--proof-passed-bg); color: var(--proof-passed); }
+.var-badge.config { background: var(--proof-selected); color: var(--accent); }
 .var-producer {
   color: var(--c-text-secondary);
   font-size: 0.6875rem;
@@ -182,8 +182,8 @@ function confirm() {
 .preview {
   padding: 0.125rem 0.375rem;
   border-radius: 0.25rem;
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--proof-passed-bg);
+  color: var(--proof-passed);
 }
 
 </style>

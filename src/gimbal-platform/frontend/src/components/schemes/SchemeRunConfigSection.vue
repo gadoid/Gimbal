@@ -242,9 +242,9 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 /* S7.3 生效预览入口(zone-head 行尾小按钮) */
 .preview-btn {
   border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; background: var(--c-surface);
-  padding: 0.125rem 0.75rem; font-size: 0.75rem; cursor: pointer; color: #334155;
+  padding: 0.125rem 0.75rem; font-size: 0.75rem; cursor: pointer; color: var(--proof-text);
 }
-.preview-btn:hover { border-color: #2563eb; color: #2563eb; }
+.preview-btn:hover { border-color: var(--proof-primary); color: var(--proof-primary); }
 .zone-name {
   font-size: 0.875rem; font-weight: 700; color: var(--color-text-primary);
   padding-left: 0.625rem; border-left: 3px solid var(--accent);
@@ -271,12 +271,12 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   font-family: var(--font-mono); font-size: 0.6875rem; color: var(--color-text-secondary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.svc-degraded { font-size: 0.6875rem; color: #b91c1c; }
+.svc-degraded { font-size: 0.6875rem; color: var(--proof-failed); }
 /* 无同基候选 → 静默说明代替下拉(用服务键本身) */
 .svc-noalias { font-size: 0.6875rem; color: var(--color-text-secondary); }
 /* 降级行(spec §9,M2a S6):别名已删 — 底色微红 + 警示文案(与 RunConfigPanel .is-degraded 同口径) */
-.bind-row.is-degraded { background: #fef2f2; }
-.bind-row.is-degraded .bind-alias { border-color: #fca5a5; }
+.bind-row.is-degraded { background: var(--proof-failed-bg); }
+.bind-row.is-degraded .bind-alias { border-color: rgb(var(--proof-rgb-failed) / 0.4); }
 .bind-alias {
   border: 1px solid var(--color-border-secondary); border-radius: 0.25rem;
   padding: 0.25rem 0.5rem; font-size: 0.8125rem; min-width: 0;
@@ -284,7 +284,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 }
 .bind-alias:focus {
   border-color: var(--accent); outline: none;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.15);
+  box-shadow: 0 0 0 2px rgb(var(--proof-rgb-primary) / 0.15);
 }
 
 /* ② 参数行:行距节奏(8px 行高步进) */
@@ -299,15 +299,15 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   padding: 0.0625rem 0.375rem; border-radius: 0.1875rem;
   color: var(--color-text-secondary); background: var(--soft-neutral-bg);
 }
-.total-chip.total-over { color: #b91c1c; background: #fef2f2; }
-.total-warn { margin: 0; color: #b91c1c; font-size: 0.75rem; }
+.total-chip.total-over { color: var(--proof-failed); background: var(--proof-failed-bg); }
+.total-warn { margin: 0; color: var(--proof-failed); font-size: 0.75rem; }
 
 .hint { color: var(--color-text-secondary); }
 /* 分层⑤:改指执行配置的指引卡(空方案)与存量提示 */
 .exec-pointer {
   display: flex; flex-direction: column; gap: 0.375rem;
   padding: 0.625rem 0.75rem; border: 1px dashed var(--color-border-tertiary);
-  border-radius: 0.5rem; background: #F6F8FC;
+  border-radius: 0.5rem; background: var(--proof-subtle);
 }
 .exec-pointer .hint { margin: 0; }
 .pointer-link { color: var(--sl-accent); font-size: 0.75rem; text-decoration: none; width: fit-content; }

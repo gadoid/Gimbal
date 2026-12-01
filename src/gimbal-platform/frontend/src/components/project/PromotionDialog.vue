@@ -194,7 +194,7 @@ async function submit(): Promise<void> {
 .field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
 .field select { padding: 0.375rem 0.5rem; border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-.tbl th, .tbl td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid #eef2f7; }
+.tbl th, .tbl td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--proof-border); }
 .ok { color: var(--sl-ok); font-size: 0.85rem; }
 .warn { color: var(--sl-warn); font-size: 0.85rem; }
 .warn ul { margin: 0.25rem 0 0 1rem; padding: 0; }
@@ -202,6 +202,6 @@ async function submit(): Promise<void> {
 .muted { color: var(--color-text-tertiary); font-size: 0.78rem; margin: 0; }
 .d-foot { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .btn { border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; padding: 0.35rem 0.9rem; background: var(--c-surface); cursor: pointer; font-size: 0.85rem; }
-.btn.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+.btn.primary { background: var(--proof-light-primary); color: #fff; border-color: var(--proof-primary); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 </style>

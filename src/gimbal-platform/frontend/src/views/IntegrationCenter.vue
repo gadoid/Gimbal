@@ -224,8 +224,8 @@ onMounted(() => {
 
 <style scoped>
 .ig-empty {
-  padding: 2rem 0; text-align: center; color: rgb(100 116 139);
-  border: 1px dashed rgb(100 116 139 / 30%); border-radius: 0.625rem;
+  padding: 2rem 0; text-align: center; color: var(--proof-muted);
+  border: 1px dashed rgb(var(--proof-rgb-muted) / 30%); border-radius: 0.625rem;
 }
 .ig-name { display: flex; align-items: center; gap: 0.375rem; font-weight: 500; flex-wrap: wrap; }
 .ig-name-link, .ig-project-link { color: inherit; text-decoration: none; }
@@ -233,27 +233,27 @@ onMounted(() => {
   color: var(--color-signal, var(--sl-accent)); text-decoration: underline;
 }
 .ig-project-link { font-weight: 500; }
-.ig-token { font-size: 0.71875rem; color: rgb(100 116 139); margin-top: 0.125rem; }
+.ig-token { font-size: 0.71875rem; color: var(--proof-muted); margin-top: 0.125rem; }
 .ig-chip {
   font-size: 0.6875rem; padding: 0.0625rem 0.5rem; border-radius: 62.4375rem; font-weight: 400;
-  color: rgb(100 116 139); border: 1px solid rgb(100 116 139 / 30%);
+  color: var(--proof-muted); border: 1px solid rgb(var(--proof-rgb-muted) / 30%);
 }
-.ig-chip.mine { color: var(--accent); border-color: var(--accent-soft-border, #c7d2fe); }
-.ig-sid { font-size: 0.71875rem; color: rgb(100 116 139); }
+.ig-chip.mine { color: var(--accent); border-color: var(--accent-soft-border, rgb(var(--proof-rgb-primary) / 0.4)); }
+.ig-sid { font-size: 0.71875rem; color: var(--proof-muted); }
 .ig-status { font-size: 0.78125rem; font-weight: 600; }
 .ig-status.ok { color: var(--sl-ok); }
 .ig-status.bad { color: var(--sl-bad); }
 .ig-status.run { color: var(--sl-accent); }
-.ig-status.muted { color: rgb(100 116 139); font-weight: 400; }
-.ig-result-time { font-size: 0.71875rem; color: rgb(100 116 139); margin-bottom: 0.125rem; }
+.ig-status.muted { color: var(--proof-muted); font-weight: 400; }
+.ig-result-time { font-size: 0.71875rem; color: var(--proof-muted); margin-bottom: 0.125rem; }
 .ig-ops { display: flex; justify-content: flex-end; align-items: center; gap: 0.375rem; }
 .ig-act {
   display: inline-flex; align-items: center; height: 1.6875rem; box-sizing: border-box;
   font-size: 0.75rem; padding: 0 0.75rem; border-radius: 0.375rem; cursor: pointer;
-  color: var(--accent); background: var(--accent-soft, #eef2ff);
-  border: 1px solid var(--accent-soft-border, #c7d2fe); text-decoration: none;
+  color: var(--accent); background: var(--accent-soft, var(--proof-selected));
+  border: 1px solid var(--accent-soft-border, rgb(var(--proof-rgb-primary) / 0.4)); text-decoration: none;
 }
 .ig-act:hover { filter: brightness(0.98); text-decoration: none; }
 .mono { font-family: ui-monospace, Menlo, monospace; }
-.muted { color: rgb(100 116 139); }
+.muted { color: var(--proof-muted); }
 </style>

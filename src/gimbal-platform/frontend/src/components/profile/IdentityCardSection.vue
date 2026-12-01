@@ -55,7 +55,7 @@
           v-for="a in ALERTS" :key="a.id"
           class="flex items-center gap-3 border-b border-signal-line py-3 last:border-0"
         >
-          <span class="h-2 w-2 flex-none rounded-full" :class="a.severity === 'error' ? 'bg-red-600' : a.severity === 'warn' ? 'bg-amber-600' : 'bg-signal'" />
+          <span class="h-2 w-2 flex-none rounded-full" :class="a.severity === 'error' ? 'bg-failed-light' : a.severity === 'warn' ? 'bg-warning-light' : 'bg-signal'" />
           <span class="flex min-w-0 flex-1 flex-col gap-1">
             <span>{{ a.label }}</span>
             <span class="text-caption leading-snug text-signal-ink/60">{{ a.hint }}</span>
@@ -76,7 +76,7 @@
             v-for="s in SHORTCUTS" :key="s.id" type="button"
             class="h-8 rounded-full border px-3.5 text-caption"
             :class="shortcutOn(s.id)
-              ? 'border-signal bg-[#E7EFFF] text-[#1F55C4]'
+              ? 'border-signal bg-selected text-primary'
               : 'border-signal-line bg-white text-signal-ink'"
             :aria-pressed="shortcutOn(s.id)"
             @click="toggleShortcut(s.id)"

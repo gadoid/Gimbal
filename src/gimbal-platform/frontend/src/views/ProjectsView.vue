@@ -407,7 +407,7 @@ watch(() => route.query.create, (value) => {
 .pc-badge.pub {
   background: var(--sl-accent-soft);
   color: var(--sl-accent);
-  border-color: rgb(47 111 237 / 30%);
+  border-color: rgb(var(--proof-rgb-primary) / 30%);
 }
 .pc-menu { flex: none; display: inline-flex; }
 

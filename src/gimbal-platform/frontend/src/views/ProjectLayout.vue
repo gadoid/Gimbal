@@ -22,85 +22,66 @@
         未保存草稿,confirm 后才放行(未保存草稿保持正确归属)。
      ④ **生命周期** —— 挂载 enter、卸载 leave(取消在飞并保留最近项目供
         全局侧栏);projectId 参数变更即重进(重取 context,ready 前旧项目
-        内容不可见)。 -->
+        内容不可见)。
+     ⑤ **头卡已移出项目页** —— 项目名 / logo / 徽章 / 统计项迁入侧栏上部
+     项目身份区(components/chrome/SidebarProjectBlock.vue),项目页只
+     渲染模块内容;原头卡「执行历史」退役(全局「执行记录」已承载),
+     「监控指标」改为侧栏项目节入口。
+     ⑥ **防抖(切换项目)** —— 在途态不再是一行文字:渲染与模块页同形的
+     骨架(页头 / 工具条 / 表格行;.slib 本身已有 min-height 占满视口),
+     就绪 / 失败 / 模块内容之间的切换包一层 Transition:离场零时长
+     (读不到 = 渲染不到,旧内容即刻让位),入场 150ms 淡入 —— 切项目、
+     切模块都是「原位换内容」,页面高度与滚动条状态不抖。 -->
 <template>
   <section class="slib p-layout">
-    <!-- ① 授权请求在途:不渲染任何缓存内容(骨架占位) -->
-    <p v-if="!ready && !failed" class="empty" data-testid="prj-loading">正在载入项目…</p>
-
-    <!-- 项目级失效(404 not_found):项目不存在或对当前主体不可见 -->
-    <p v-else-if="failed && entry?.errorKind === 'project'" class="empty" data-testid="prj-gone">
-      项目不存在或已无权访问。<router-link to="/projects">返回项目列表</router-link>
-    </p>
-
-    <!-- 其余失败(网络/5xx;401 已被全局拦截器接走):可重试,不清草稿 -->
-    <div v-else-if="failed" class="empty" data-testid="prj-load-failed">
-      <p>项目加载失败(网络或服务异常):{{ entry?.errorMsg }}</p>
-      <button type="button" class="retry-btn" data-testid="prj-retry" @click="retry">重试</button>
-    </div>
-
-    <!-- ready:头卡 + 模块内容;模块导航由全局侧边栏承担 -->
-    <template v-else-if="context">
-      <!-- ══ 头卡(context 口径;内容计数随切片 12 列表接入回归)═══ -->
-      <header class="prj-head" data-testid="prj-head">
-        <span class="prj-avatar" aria-hidden="true">{{ projectInitial }}</span>
-        <div class="prj-head-main">
-          <div class="prj-title-row">
-            <h2 class="prj-name" data-testid="prj-detail-name">{{ context.name }}</h2>
-            <span class="vis-badge" :class="badgeClass" data-testid="prj-vis-badge">
-              <i class="dot" />{{ badgeText }}
-            </span>
-            <span
-              v-if="context.isDefault"
-              class="vis-badge default-space"
-              data-testid="prj-default-badge"
-            >默认空间</span>
-            <span
-              v-if="context.status !== 'active'"
-              class="vis-badge status-badge"
-              data-testid="prj-status-badge"
-            >{{ statusText }}</span>
-          </div>
-          <p class="prj-meta" data-testid="prj-meta">
-            <template v-if="envCap">默认环境 {{ context.configuration.defaultEnvironmentName || '未设置' }} · </template>
-            {{ permissionSummary }}
-          </p>
-          <!-- 头卡统计(切片 12 回归:计数随列表接入由项目面批量补齐;
-               执行两格 = 7 天窗口摘要,软失败显示 —)-->
-          <div class="prj-stats" data-testid="prj-stats">
-            <span class="stat"><i class="k">场景</i><b :data-testid="`prj-stat-scenarios`">{{ stats.scenarios ?? '—' }}</b></span>
-            <span class="stat"><i class="k">用例集</i><b>{{ stats.suites ?? '—' }}</b></span>
-            <span class="stat"><i class="k">集成任务</i><b>{{ stats.tasks ?? '—' }}</b></span>
-            <span class="stat"><i class="k">成员</i><b>{{ stats.members ?? '—' }}</b></span>
-            <span class="stat"><i class="k">成功率(7天)</i><b :data-testid="'prj-stat-passrate'">{{ passRateText }}</b></span>
-            <span class="stat"><i class="k">今日执行</i><b :data-testid="'prj-stat-today'">{{ stats.today ?? '—' }}</b></span>
-          </div>
+    <Transition name="prj-swap" mode="out-in">
+      <!-- ① 授权请求在途:不渲染任何缓存内容(同形骨架占位) -->
+      <div v-if="!ready && !failed" key="loading" class="prj-loading" data-testid="prj-loading" aria-busy="true">
+        <p class="prj-loading-text">正在载入项目…</p>
+        <div class="prj-skeleton" aria-hidden="true">
+          <span class="ps-head">
+            <span class="ps-bar ps-h6 ps-w40" />
+            <span class="ps-bar ps-h4 ps-w16" />
+          </span>
+          <span class="ps-toolbar">
+            <span class="ps-bar ps-h8 ps-w56" />
+            <span class="ps-bar ps-h8 ps-w24" />
+            <span class="ps-bar ps-h8 ps-w24" />
+          </span>
+          <span v-for="i in 6" :key="i" class="ps-row">
+            <span class="ps-bar ps-h4 ps-w48" />
+            <span class="ps-bar ps-h4 ps-w20" />
+            <span class="ps-bar ps-h4 ps-w14" />
+          </span>
         </div>
-        <div class="prj-head-actions">
-          <Button variant="outline" size="sm" data-testid="prj-history"
-                  @click="goExecutions">执行历史</Button>
-          <Button size="sm" data-testid="prj-metrics"
-                  @click="goAnalytics">监控指标</Button>
-        </div>
-      </header>
+      </div>
 
-      <!-- ══ 模块内容(七模块注册表;key=projectId 跨项目强制重挂)══ -->
+      <!-- 项目级失效(404 not_found):项目不存在或对当前主体不可见 -->
+      <p v-else-if="failed && entry?.errorKind === 'project'" key="gone" class="empty" data-testid="prj-gone">
+        项目不存在或已无权访问。<router-link to="/projects">返回项目列表</router-link>
+      </p>
+
+      <!-- 其余失败(网络/5xx;401 已被全局拦截器接走):可重试,不清草稿 -->
+      <div v-else-if="failed" key="failed" class="empty" data-testid="prj-load-failed">
+        <p>项目加载失败(网络或服务异常):{{ entry?.errorMsg }}</p>
+        <button type="button" class="retry-btn" data-testid="prj-retry" @click="retry">重试</button>
+      </div>
+
+      <!-- ready:模块内容;项目身份与模块导航都在侧栏(头卡不在这里) -->
       <component
-        :is="activeComponent"
+        v-else-if="context"
         :key="context.id"
+        :is="activeComponent"
         :context="context"
         data-testid="prj-module-content"
       />
-    </template>
+    </Transition>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch, type Component } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
-import { Button } from '@/components/ui/button'
-import { getProject } from '@/api/projects'
-import { getExecutionsSummary } from '@/api/executions'
 import {
   firstVisibleModule, modulePath, moduleVisible,
   type ProjectModuleKey,
@@ -188,75 +169,6 @@ watch([ready, module, () => route.query.tab], ([isReady, mod, tab]) => {
   }
 })
 
-// ── 头卡(context 口径)─────────────────────────────────────────
-const projectInitial = computed(() => (context.value?.name?.trim()?.[0] ?? 'P').toUpperCase())
-const badgeText = computed(() => {
-  if (context.value?.kind === 'public') return '全员可见'
-  if (context.value?.kind === 'private') return '私有空间'
-  return '成员可见'
-})
-const badgeClass = computed(() => (context.value?.kind === 'public' ? 'public' : 'normal'))
-const statusText = computed(() => {
-  const s = context.value?.status
-  if (s === 'archived') return '已归档(只读)'
-  if (s === 'deleting') return '删除中'
-  if (s === 'delete_failed') return '删除失败'
-  return s === 'active' ? '' : (s ?? '')
-})
-const envCap = computed(() => context.value?.capabilities['project_default_environment'] === true)
-/** 权限摘要(一行;角色名从权限投影反推,不引入第二份角色判定) */
-const permissionSummary = computed(() => {
-  const p = context.value?.effectivePermissions ?? {}
-  if (p['project.member.manage']) return '项目管理员'
-  if (p['project.content.write']) return '成员(可写)'
-  if (p['project.execute']) return '项目用户(只读 + 执行)'
-  if (p['project.govern']) return '平台治理'
-  return '只读'
-})
-
-function goExecutions(): void {
-  void router.push({ path: '/executions', query: { projectId: String(projectId.value) } })
-}
-function goAnalytics(): void {
-  void router.push({ path: '/analytics', query: { projectId: String(projectId.value) } })
-}
-
-// ── 头卡统计(切片 12 回归项)──────────────────────────────────────
-// 计数源 = 项目详情批量统计面(getProject:scenarioCount/suiteCount/
-// taskCount/memberCount)+ 7 天执行摘要(软失败 = —);换项目在飞响应
-// 按 projectId 比对丢弃(AC-52 同源纪律:迟到写入零落地)。
-const stats = ref<{
-  scenarios: number | null
-  suites: number | null
-  tasks: number | null
-  members: number | null
-  today: number | null
-}>({ scenarios: null, suites: null, tasks: null, members: null, today: null })
-const passRate = ref<number | null>(null)
-const passRateText = computed(() =>
-  passRate.value == null ? '—' : `${Math.round(passRate.value * 100)}%`)
-
-watch([ready, () => context.value?.id], ([isReady, id]) => {
-  if (!isReady || id == null || projectId.value !== context.value?.id) return
-  stats.value = { scenarios: null, suites: null, tasks: null, members: null, today: null }
-  passRate.value = null
-  getProject(id).then((p) => {
-    if (projectId.value !== context.value?.id) return
-    stats.value = {
-      scenarios: p.scenarioCount ?? null,
-      suites: p.suiteCount ?? null,
-      tasks: p.taskCount ?? null,
-      members: p.memberCount ?? null,
-      today: stats.value.today,
-    }
-  }).catch(() => { /* 统计软失败:计数格显示 — */ })
-  getExecutionsSummary(7, id).then((s) => {
-    if (projectId.value !== context.value?.id) return
-    passRate.value = s.passRate
-    stats.value = { ...stats.value, today: s.todayExecutions }
-  }).catch(() => { /* 执行摘要软失败 */ })
-})
-
 // ── 模块内容 ─────────────────────────────────────────────────────
 const activeComponent = computed(() => {
   const key = module.value
@@ -285,6 +197,30 @@ onBeforeRouteLeave(async () => {
 <style scoped>
 .p-layout { display: flex; flex-direction: column; gap: 0.875rem; }
 .empty { color: var(--sl-ink-3); margin: 0; }
+/* 在途骨架:与模块页同形(页头 / 工具条 / 表格行),色取 Proof subtle / border,
+   无持续动画;.slib 的 min-height 已把页面高度占满,骨架只负责"看起来是同一个页面" */
+.prj-loading { display: flex; flex-direction: column; gap: 0.875rem; }
+.prj-loading-text { margin: 0; color: var(--sl-ink-3); font-size: 0.8125rem; }
+.prj-skeleton { display: flex; flex-direction: column; gap: 0.875rem; }
+.ps-bar { display: inline-block; border-radius: 0.375rem; background: var(--proof-subtle); }
+.ps-h4 { height: 1rem; } .ps-h6 { height: 1.5rem; } .ps-h8 { height: 2rem; }
+.ps-w14 { width: 3.5rem; } .ps-w16 { width: 4rem; } .ps-w20 { width: 5rem; }
+.ps-w24 { width: 6rem; } .ps-w40 { width: 10rem; } .ps-w48 { width: 12rem; } .ps-w56 { width: 14rem; }
+.ps-head { display: flex; align-items: baseline; gap: 0.625rem; }
+.ps-toolbar { display: flex; gap: 0.625rem; }
+.ps-row {
+  display: flex; align-items: center; gap: 1rem;
+  height: 2.5rem; padding: 0 0.875rem;
+  border-bottom: 1px solid var(--proof-border);
+}
+.ps-row .ps-bar + .ps-bar { margin-left: auto; }
+/* 内容切换:离场零时长(旧内容即刻让位),入场 150ms 淡入 */
+.prj-swap-enter-active { transition: opacity 0.15s ease; }
+.prj-swap-leave-active { transition: none; }
+.prj-swap-enter-from { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .prj-swap-enter-active { transition: none; }
+}
 .retry-btn {
   height: 2rem;
   padding: 0 0.875rem;
@@ -295,47 +231,5 @@ onBeforeRouteLeave(async () => {
   border-radius: 0.5rem;
   cursor: pointer;
 }
-.retry-btn:hover { background: var(--sl-accent); color: #fff; }
-
-/* ── 头卡(context 口径;沿用旧详情页的令牌化样式)───────────────── */
-.prj-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-  padding: 1rem 1.25rem;
-  background: var(--c-surface);
-  border: 1px solid var(--sl-line);
-  border-radius: 0.625rem;
-}
-.prj-avatar {
-  flex: none;
-  width: 3rem; height: 3rem;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 1.125rem; font-weight: 700; color: #fff;
-  background: var(--sl-accent);
-  border-radius: 0.625rem;
-}
-.prj-head-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-.prj-title-row { display: flex; align-items: center; gap: 0.625rem; flex-wrap: wrap; }
-.prj-name { margin: 0; font-size: 1.125rem; font-weight: 600; color: var(--sl-ink); }
-.vis-badge {
-  display: inline-flex; align-items: center; gap: 0.3125rem;
-  font-size: 0.71875rem;
-  padding: 0.125rem 0.5625rem;
-  border-radius: 62.4375rem;
-  border: 1px solid var(--sl-line);
-  background: var(--soft-neutral-bg);
-  color: var(--sl-ink-2);
-}
-.vis-badge .dot { width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--sl-ink-3); }
-.vis-badge.public .dot { background: var(--sl-ok); }
-.vis-badge.default-space { color: var(--sl-accent); border-color: var(--sl-accent-soft-border, var(--sl-accent)); }
-.vis-badge.status-badge { color: var(--sl-warn); border-color: var(--sl-warn); }
-.prj-meta { margin: 0; font-size: 0.75rem; color: var(--sl-ink-3); }
-.prj-head-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
-/* ── 头卡统计(切片 12 回归;沿用旧详情页 .prj-stats 语义)──────── */
-.prj-stats { display: flex; gap: 1.25rem; flex-wrap: wrap; }
-.prj-stats .stat { display: inline-flex; align-items: baseline; gap: 0.3125rem; }
-.prj-stats .stat .k { font-style: normal; font-size: 0.6875rem; color: var(--sl-ink-3); }
-.prj-stats .stat b { font-size: 0.875rem; font-weight: 600; color: var(--sl-ink); font-variant-numeric: tabular-nums; }
+.retry-btn:hover { background: var(--sl-accent); color: var(--proof-on-primary); }
 </style>

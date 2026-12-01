@@ -10,7 +10,7 @@
     <RouterLink
       v-for="item in items" :key="item.to" :to="item.to"
       class="flex items-center justify-between rounded-md px-3 py-2 text-body no-underline"
-      :class="isActive(item) ? 'bg-[#E7EFFF] font-semibold text-[#1F55C4]' : 'text-signal-ink hover:bg-signal-soft'"
+      :class="isActive(item) ? 'bg-selected font-semibold text-primary' : 'text-signal-ink hover:bg-signal-soft'"
       :aria-current="isActive(item) ? 'page' : undefined"
       :data-testid="`profile-nav-${item.id}`"
       @click="onReclick(item)"
@@ -80,7 +80,7 @@ onMounted(async () => {
   font-weight: 700;
   padding: 0 0.375rem;
   border-radius: 62.4375rem;
-  background: #fef3c7;
+  background: var(--proof-warning-bg);
   color: var(--sl-warn);
 }
 </style>

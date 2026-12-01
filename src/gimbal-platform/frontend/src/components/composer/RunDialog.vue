@@ -128,19 +128,19 @@ void emit
 .run-header {
   display: flex; align-items: flex-start; justify-content: space-between;
   padding: 1.5rem 1.75rem 1.25rem;
-  border-bottom: 1px solid #e6e8ec;
+  border-bottom: 1px solid var(--proof-border);
 }
 .run-header h2 { margin: 0 0 0.25rem; font-size: 1.25rem; }
-.run-header .muted { font-size: 0.8125rem; color: #5a6273; }
+.run-header .muted { font-size: 0.8125rem; color: var(--proof-muted); }
 .run-header .muted code { font-family: var(--font-mono); background: var(--soft-neutral-bg); padding: 0.0625rem 0.25rem; border-radius: 0.1875rem; }
 
 .icon-btn {
   width: 2rem; height: 2rem;
   display: flex; align-items: center; justify-content: center;
   background: transparent; border: none; border-radius: 0.375rem;
-  color: #5a6273; cursor: pointer; transition: all 0.15s;
+  color: var(--proof-muted); cursor: pointer; transition: all 0.15s;
 }
-.icon-btn:hover { background: #f5f6fa; color: #1a1d24; }
+.icon-btn:hover { background: var(--proof-subtle); color: var(--proof-text); }
 
 .run-body { padding: 1.25rem 1.75rem; flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 </style>

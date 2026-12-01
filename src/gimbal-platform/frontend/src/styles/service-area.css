@@ -11,10 +11,11 @@
 
 :root {
   /* 基座色板之外的两档:注入层的「服务级」用紫,与别名(蓝)/ 默认值(灰)
-     在同一架梯子上分得开;接口告警边框用淡红。 */
-  --sv-violet: #7c5cbf;
-  --sv-violet-soft: #f1ecfb;
-  --sv-bad-line: #f3cbcb;
+     在同一架梯子上分得开;接口告警边框用淡红。2026-12-01 起为 Proof
+     语义令牌别名(紫 → blocked 档,告警线 → failed 软底)。 */
+  --sv-violet: var(--proof-blocked);
+  --sv-violet-soft: var(--proof-blocked-bg);
+  --sv-bad-line: var(--proof-failed-bg);
 }
 
 /* ── 两栏壳:左 = 服务树(常驻),右 = 主内容 ─────────────────────
@@ -159,7 +160,7 @@
   transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
 }
 .svc-chip:hover { color: var(--sl-accent); border-color: var(--sl-accent); }
-.svc-chip.on { color: var(--sl-accent); background: var(--sl-accent-soft); border-color: #bcd0f7; }
+.svc-chip.on { color: var(--sl-accent); background: var(--sl-accent-soft); border-color: var(--proof-brand-mountain-300); }
 .svc-chip:disabled { color: var(--sl-ink-3); opacity: 0.5; cursor: default; }
 .svc-chip:disabled:hover { border-color: var(--sl-line); }
 .svc-chip .n {
@@ -257,7 +258,7 @@
 .svc-slots > span.warn { background: var(--sl-warn); }
 .svc-slots > span.bad { background: var(--sl-bad); }
 .svc-slots > span.na {
-  background: repeating-linear-gradient(45deg, #e4e8ee 0 3px, var(--sl-canvas) 3px 6px);
+  background: repeating-linear-gradient(45deg, var(--proof-border) 0 3px, var(--sl-canvas) 3px 6px);
 }
 
 /* ── 徽标 / 标记(键身份、层归属、状态)────────────────────────── */
@@ -336,7 +337,7 @@
   background: var(--sl-canvas);
   border: 1px solid var(--sl-line);
 }
-.svc-banner.warn { color: var(--sl-warn); background: var(--sl-warn-soft); border-color: #f0d9ac; }
+.svc-banner.warn { color: var(--sl-warn); background: var(--sl-warn-soft); border-color: var(--proof-brand-dawn-300); }
 .svc-banner.bad { color: var(--sl-bad); background: var(--sl-bad-soft); border-color: var(--sv-bad-line); }
 .svc-banner b { font-weight: 700; }
 
@@ -443,5 +444,5 @@
 }
 .svc-btn:hover { color: var(--sl-accent); border-color: var(--sl-accent); }
 .svc-btn:disabled { opacity: 0.5; cursor: default; }
-.svc-btn.primary { color: #fff; background: var(--sl-accent); border-color: var(--sl-accent); }
-.svc-btn.primary:hover { color: #fff; background: #265fd4; }
+.svc-btn.primary { color: var(--proof-on-primary); background: var(--sl-accent); border-color: var(--sl-accent); }
+.svc-btn.primary:hover { color: var(--proof-on-primary); background: var(--proof-hover); }

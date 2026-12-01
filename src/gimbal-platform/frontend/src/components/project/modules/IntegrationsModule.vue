@@ -418,8 +418,8 @@ onMounted(() => { void loadTasks() })
 .result-time { font-size: 0.71875rem; color: var(--sl-ink-3); margin-bottom: 0.125rem; }
 .readonly-note {
   margin: 0 0 0.625rem; padding: 0.5rem 0.75rem; border-radius: 0.375rem;
-  color: var(--sl-warn); background: rgb(245 158 11 / 8%);
-  border: 1px solid rgb(245 158 11 / 25%); font-size: 0.75rem;
+  color: var(--sl-warn); background: rgb(var(--proof-rgb-warning) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-warning) / 25%); font-size: 0.75rem;
 }
 .act-btn {
   height: 1.6875rem;

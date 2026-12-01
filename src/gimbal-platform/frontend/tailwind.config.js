@@ -2,114 +2,146 @@
 // ESM 导出:package.json 是 "type": "module"
 import tailwindcssAnimate from 'tailwindcss-animate'
 /*
- * Signal 视觉体系 Tailwind 配置(重构方案 Phase 0)。
+ * 视觉体系 Tailwind 配置(重构方案 Phase 0 立;2026-12-01 换 Proof 调色板)。
  *
- * Phase 3 起 preflight 已复位(双栈期结束,reset 全局生效);token
- * 全部录在这里,与 theme.css(Spec-1)并存。
+ * Phase 3 起 preflight 已复位(双栈期结束,reset 全局生效)。
  *
- * token 来源:D-palette / E-scale 原型图核录(2026-09-17)。
- * 未定项:
- * - accent 无 hover/pressed 分档(D-palette 未标)——按钮组件落地时补,走查(G-chrome)定稿;
- * - running 状态色 D-palette 未列(仅 signal 在线点 #22D3EE),沿用 status-colors.css;
- * - status 色已随批次 4 统一到 Signal(status-colors.css 与 token 同源)。
+ * 色值真源 = Proof Design V1.1(src/styles/proof/proof.tokens.json → 生成
+ * proof.tokens.css,规范 §10 三层:Primitive → Semantic → Component)。本文件
+ * **不写 hex**:每个颜色都是 --proof-* 语义令牌的引用,深浅主题由
+ * html[data-theme="dark"] 自动翻转,这里没有 dark: 分支。
+ *
+ * 调用面保持三类既有类名,业务组件零改动:
+ *  - signal.*   :Signal 原子层(表面 / 线 / 主色 / 状态经 --sig-* RGB 通道别名,
+ *                 <alpha-value> 保住 /NN 修饰 —— text-signal-ink/60 这类大量在用);
+ *  - shadcn 语义类:bg-background / text-muted-foreground / border-input /
+ *                 bg-primary / ring-ring …(ui/ 注册表组件消费);
+ *  - 状态语义类:text-passed / bg-failed-bg / text-warning …(规范 §4.3 执行与
+ *                 断言状态;带文字标签,不靠颜色单传状态)。
+ * nav.* = 常暗 chrome(侧栏 / 顶栏两套主题都是深底):取 --proof-dark-* 深色
+ * 稳定名,与当前主题无关。
+ * 字号 / 圆角 / 间距 / 阴影沿用 E-scale,不随换肤改动。
  */
 export default {
   content: ['./index.html', './src/**/*.{vue,ts}'],
   theme: {
     extend: {
       colors: {
-        // ── Signal 原子层(D-palette 核录;双主题改造 2026-11-15:表面类
-        // 值走 RGB 通道变量(--sig-*,白天通道在 dual-theme.css :root,
-        // 夜间覆盖于 html[data-theme=dark]),<alpha-value> 保住 /NN 修饰;
-        // sidebar/dot 恒定暗 chrome,不随主题翻转)─────────
-        // 冷灰中性阶
+        // ── Signal 原子层:RGB 通道别名 --sig-* 在 dual-theme.css(→ --proof-rgb-*)──
         signal: {
-          sidebar: '#0B0E14',
+          // 常暗 chrome 底(规范 nav:浅 #1F2A33 岩夜 / 深 #11191F)
+          sidebar: 'var(--proof-nav)',
           ink: 'rgb(var(--sig-ink) / <alpha-value>)',
           canvas: 'rgb(var(--sig-canvas) / <alpha-value>)',
           card: 'rgb(var(--sig-card) / <alpha-value>)',
           line: 'rgb(var(--sig-line) / <alpha-value>)',
-          // 电光蓝主色
+          // 主色(远山)
           DEFAULT: 'rgb(var(--sig-accent) / <alpha-value>)',
           soft: 'rgb(var(--sig-soft) / <alpha-value>)',
-          dot: '#22D3EE',
+          // 服务在线点(常暗 chrome 上 → 深色稳定名 passed)
+          dot: 'var(--proof-dark-passed)',
           // 状态色
           done: 'rgb(var(--sig-done) / <alpha-value>)',
           failed: 'rgb(var(--sig-failed) / <alpha-value>)',
           star: 'rgb(var(--sig-star) / <alpha-value>)',
-          // ── 执行设计附录补录(2026-09-20):此前无 token 归属的取值 ──
-          // 注:附录 carry/本别名底写 #E7EFFE,与既有 soft #E7EFFF 一位之差
-          // — 以既有 token 为准(视觉不可分),不另立第二值。
-          // 文字层级:次级 / 弱化(micro 图例、占位)
-          muted: '#5B6472',
-          faint: '#8B93A1',
-          // 分隔线 / 嵌套底(form 底同值)
-          hairline: '#EEF0F3',
-          // 表头三件套(scenario-lib 的 --sl-th-* 同值;此处供 utility 消费)
-          thbg: '#F6F8FC',
-          think: '#4A5A72',
-          thrule: '#2A3342',
-          // 待办 / 前置(琥珀;数据分析「延后」徽标同族)
-          warn: '#B45309',
-          warnsoft: '#FEF3C7',
+          // 文字层级:规范只定义 text / muted 两级,faint 并入 muted
+          muted: 'rgb(var(--proof-rgb-muted) / <alpha-value>)',
+          faint: 'rgb(var(--proof-rgb-muted) / <alpha-value>)',
+          // 分隔线 / 嵌套底
+          hairline: 'var(--proof-subtle)',
+          // 表头三件套
+          thbg: 'var(--proof-subtle)',
+          think: 'var(--proof-text)',
+          thrule: 'var(--proof-control-border)',
+          // 待办 / 前置(琥珀 → warning)
+          warn: 'rgb(var(--proof-rgb-warning) / <alpha-value>)',
+          warnsoft: 'rgb(var(--proof-rgb-warning-bg) / <alpha-value>)',
           // 通过底(与 done 前景配对)
-          passsoft: '#E4F5EA',
-          // 内容面青(数据集列 / 变量;蓝紫灰=配置面,青=内容面)
-          cyan: '#0E7490',
-          cyansoft: '#E0F2FE',
-          // 服务级紫底(与 domain.fin 前景配对;注入层·服务级)
-          svcsoft: '#F1ECFB',
+          passsoft: 'rgb(var(--proof-rgb-passed-bg) / <alpha-value>)',
+          // 内容面青(数据集列 / 变量):规范无青,归 info(远山)
+          cyan: 'rgb(var(--proof-rgb-info) / <alpha-value>)',
+          cyansoft: 'rgb(var(--proof-rgb-info-bg) / <alpha-value>)',
+          // 服务级紫底(注入层·服务级)→ blocked 档
+          svcsoft: 'rgb(var(--proof-rgb-blocked-bg) / <alpha-value>)',
         },
-        // 业务域 chip 独立分类色板(v3:与 accent/状态色彻底解耦)
+        // 业务域 chip 分类色板:规范 chart_1..5(§4.5 分类序列;chip 恒带文字
+        // 标签,分类色不得被解读为通过 / 失败)。三处域色(SystemChip /
+        // composer .c-ns-sys / 本表)自此同源。
         domain: {
-          fin: '#7C5CBF',
-          logi: '#2E8B9E',
-          wms: '#8A7D6B',
-          mall: '#B0568E',
-          common: '#6B7280',
+          fin: 'var(--proof-chart-4)',
+          logi: 'var(--proof-chart-1)',
+          wms: 'var(--proof-chart-3)',
+          mall: 'var(--proof-chart-5)',
+          common: 'var(--proof-pending)',
         },
-        // ── shadcn-vue 语义层(变量值来自 tailwind.css :root 的 --sd-*
-        // 三元组;sd- 前缀防与 legacy hex 令牌 --accent 等同名互覆)──
-        border: 'hsl(var(--sd-border))',
-        input: 'hsl(var(--sd-input))',
-        ring: 'hsl(var(--sd-ring))',
-        background: 'hsl(var(--sd-background))',
-        foreground: 'hsl(var(--sd-foreground))',
+        // ── Proof 状态语义(规范 §4.3):DEFAULT = 前景(随主题)/ bg = 软底(随主题)/
+        //    bright = 深色主题档(深底上的亮字,与主题无关)/ light = 浅色主题档
+        //    (实色底 + 硬编码白字的按钮 / 徽标在深色主题下仍要深底)。支持 /NN 透明度 ──
+        passed: { DEFAULT: 'rgb(var(--proof-rgb-passed) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-passed-bg) / <alpha-value>)', bright: 'var(--proof-dark-passed)', light: 'var(--proof-light-passed)' },
+        failed: { DEFAULT: 'rgb(var(--proof-rgb-failed) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-failed-bg) / <alpha-value>)', bright: 'var(--proof-dark-failed)', light: 'var(--proof-light-failed)' },
+        running: { DEFAULT: 'rgb(var(--proof-rgb-running) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-running-bg) / <alpha-value>)', bright: 'var(--proof-dark-running)', light: 'var(--proof-light-running)' },
+        warning: { DEFAULT: 'rgb(var(--proof-rgb-warning) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-warning-bg) / <alpha-value>)', bright: 'var(--proof-dark-warning)', light: 'var(--proof-light-warning)' },
+        blocked: { DEFAULT: 'rgb(var(--proof-rgb-blocked) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-blocked-bg) / <alpha-value>)', bright: 'var(--proof-dark-blocked)', light: 'var(--proof-light-blocked)' },
+        pending: { DEFAULT: 'rgb(var(--proof-rgb-pending) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-pending-bg) / <alpha-value>)', bright: 'var(--proof-dark-pending)', light: 'var(--proof-light-pending)' },
+        skipped: { DEFAULT: 'rgb(var(--proof-rgb-skipped) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-skipped-bg) / <alpha-value>)', bright: 'var(--proof-dark-skipped)', light: 'var(--proof-light-skipped)' },
+        info: { DEFAULT: 'rgb(var(--proof-rgb-info) / <alpha-value>)', bg: 'rgb(var(--proof-rgb-info-bg) / <alpha-value>)', bright: 'var(--proof-dark-info)', light: 'var(--proof-light-info)' },
+        // ── 常暗 chrome(侧栏 / 顶栏):深色稳定名,不随主题翻转 ──
+        nav: {
+          DEFAULT: 'var(--proof-nav)',
+          text: 'rgb(var(--proof-rgb-nav-text) / <alpha-value>)',
+          muted: 'rgb(var(--proof-dark-rgb-muted) / <alpha-value>)',
+          primary: 'var(--proof-dark-primary)',
+          'on-primary': 'var(--proof-dark-on-primary)',
+          passed: 'var(--proof-dark-passed)',
+          warning: 'var(--proof-dark-warning)',
+          failed: 'var(--proof-dark-failed)',
+        },
+        // 首字圆徽上的字(分类色板随主题深浅翻转,字色随之反相)
+        'avatar-ink': 'var(--avatar-ink)',
+        // ── shadcn-vue 语义层:直接引用 Proof 语义令牌(规范 §4.4 组件状态)──
+        border: 'var(--proof-border)',
+        input: 'var(--proof-control-border)',
+        ring: 'var(--proof-focus)',
+        background: 'var(--proof-bg)',
+        foreground: 'var(--proof-text)',
         primary: {
-          DEFAULT: 'hsl(var(--sd-primary))',
-          foreground: 'hsl(var(--sd-primary-foreground))',
+          DEFAULT: 'var(--proof-primary)',
+          foreground: 'var(--proof-on-primary)',
+          bright: 'var(--proof-dark-primary)',
+          light: 'var(--proof-light-primary)',
         },
         secondary: {
-          DEFAULT: 'hsl(var(--sd-secondary))',
-          foreground: 'hsl(var(--sd-secondary-foreground))',
+          DEFAULT: 'var(--proof-selected)',
+          foreground: 'var(--proof-text)',
         },
         destructive: {
-          DEFAULT: 'hsl(var(--sd-destructive))',
-          foreground: 'hsl(var(--sd-destructive-foreground))',
+          DEFAULT: 'var(--proof-failed)',
+          foreground: 'var(--proof-on-primary)',
         },
         muted: {
-          DEFAULT: 'hsl(var(--sd-muted))',
-          foreground: 'hsl(var(--sd-muted-foreground))',
+          DEFAULT: 'var(--proof-subtle)',
+          foreground: 'var(--proof-muted)',
         },
         accent: {
-          DEFAULT: 'hsl(var(--sd-accent))',
-          foreground: 'hsl(var(--sd-accent-foreground))',
+          DEFAULT: 'var(--proof-selected)',
+          foreground: 'var(--proof-text)',
         },
         popover: {
-          DEFAULT: 'hsl(var(--sd-popover))',
-          foreground: 'hsl(var(--sd-popover-foreground))',
+          DEFAULT: 'var(--proof-surface)',
+          foreground: 'var(--proof-text)',
         },
         card: {
-          DEFAULT: 'hsl(var(--sd-card))',
-          foreground: 'hsl(var(--sd-card-foreground))',
+          DEFAULT: 'var(--proof-surface)',
+          foreground: 'var(--proof-text)',
         },
       },
       fontFamily: {
         // 与 theme.css --font-sans/--font-mono 同源;接入后 font-sans/font-mono
         // utility 与 token 联动(此前同值纯属巧合)。scoped CSS 层仍走
         // var(--font-mono, monospace)。
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto',
-          '"Helvetica Neue"', 'Arial', '"Noto Sans"', 'sans-serif'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Inter',
+          '"Helvetica Neue"', 'Arial', '"Noto Sans"', '"Noto Sans SC"', '"Noto Sans CJK SC"',
+          '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
         mono: ['var(--font-mono, monospace)'],
       },
       fontSize: {

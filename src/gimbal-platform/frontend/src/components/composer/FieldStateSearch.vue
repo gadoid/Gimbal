@@ -114,12 +114,12 @@ function onFocusOut(e: FocusEvent): void {
   width: 13.75rem;
   padding: 0.125rem 0.5rem;
   font-size: 0.75rem;
-  border: 1px solid var(--el-border-color, #dcdfe6);
+  border: 1px solid var(--el-border-color, var(--proof-border));
   border-radius: 0.25rem;
   background: transparent;
   color: inherit;
 }
-.fss-search-input:focus { outline: none; border-color: var(--el-color-primary, #409eff); }
+.fss-search-input:focus { outline: none; border-color: var(--el-color-primary, var(--proof-primary)); }
 .fss-search-panel {
   outline: none; /* tabindex=-1 聚焦锚(点击面板空白不失焦),不显聚焦框 */
   position: absolute;
@@ -131,12 +131,12 @@ function onFocusOut(e: FocusEvent): void {
   min-width: 27.5rem;
   padding: 0.25rem 0.375rem;
   background: var(--el-bg-color-overlay, #fff);
-  border: 1px solid var(--el-border-color-light, #e4e7ed);
+  border: 1px solid var(--el-border-color-light, var(--proof-border));
   border-radius: 0.25rem;
   box-shadow: var(--el-box-shadow-light, 0 0 12px rgba(0, 0, 0, .12));
   font-size: 0.75rem;
 }
-.fss-search-more { padding: 0.125rem 0.25rem; color: var(--el-text-color-secondary, #909399); }
+.fss-search-more { padding: 0.125rem 0.25rem; color: var(--el-text-color-secondary, var(--proof-muted)); }
 .fss-search-row {
   display: flex;
   align-items: center;
@@ -144,14 +144,14 @@ function onFocusOut(e: FocusEvent): void {
   padding: 0.1875rem 0.25rem;
   border-radius: 0.1875rem;
 }
-.fss-search-row:hover { background: var(--el-fill-color-light, #f5f7fa); }
+.fss-search-row:hover { background: var(--el-fill-color-light, var(--proof-subtle)); }
 .fss-search-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fss-breadcrumb { color: var(--el-text-color-secondary, #909399); }
-.fss-search-type { margin-left: 0.25rem; color: var(--el-text-color-secondary, #909399); }
+.fss-breadcrumb { color: var(--el-text-color-secondary, var(--proof-muted)); }
+.fss-search-type { margin-left: 0.25rem; color: var(--el-text-color-secondary, var(--proof-muted)); }
 .fss-search-desc {
   flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--el-text-color-secondary, #909399);
+  color: var(--el-text-color-secondary, var(--proof-muted));
 }
 
 </style>

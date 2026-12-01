@@ -55,13 +55,13 @@
     <section v-if="banner" class="idtl-banner" :class="`tone-${banner.tone}`">
       <div class="flex flex-col gap-1">
         <span class="idtl-banner-title" :class="`tt-${banner.tone}`">{{ banner.title }}</span>
-        <span class="text-[0.75rem] text-[#4A5A72]">{{ banner.desc }}</span>
+        <span class="text-[0.75rem] text-muted-foreground">{{ banner.desc }}</span>
       </div>
       <!-- resource_not_allowed:缺项两类清单(令牌详情预检) -->
       <div v-if="banner.missing?.length" class="flex flex-col gap-1.5">
         <div
           v-for="m in banner.missing" :key="`${m.kind}:${m.name}`"
-          class="flex items-center gap-2.5 rounded-md border border-[#FECACA] bg-white px-2.5 py-1.5 text-[0.75rem]"
+          class="flex items-center gap-2.5 rounded-md border border-failed/40 bg-white px-2.5 py-1.5 text-[0.75rem]"
         >
           <span class="mono font-semibold">{{ m.name }}</span>
           <span class="idtl-pill" :class="m.deleted ? 'ip-warn' : 'ip-bad'">
@@ -115,7 +115,7 @@
         </dl>
         <div
           v-if="canUnbind"
-          class="mt-2.5 flex items-center gap-2.5 border-t border-[#EEF0F3] pt-2.5"
+          class="mt-2.5 flex items-center gap-2.5 border-t border-border pt-2.5"
         >
           <span class="flex-1 text-[0.75rem] text-signal-ink/60">令牌退役或吊销后，可以把任务转为由你的账号管理</span>
           <button type="button" class="idtl-btn" @click="unbindOpen = true">解绑令牌（转为我管理）</button>
@@ -147,7 +147,7 @@
           </dd>
           <template v-if="task?.instance?.lastError">
             <dt>错误信息</dt>
-            <dd class="text-[#B91C1C]">{{ task.instance.lastError }}</dd>
+            <dd class="text-failed">{{ task.instance.lastError }}</dd>
           </template>
         </dl>
       </section>
@@ -550,33 +550,33 @@ const lastRunPill = computed<{ text: string; cls: string } | null>(() => {
 .idtl-link:hover { text-decoration: underline; }
 .idtl-context-err {
   margin: 0; padding: 0.625rem 0.75rem; border-radius: 0.375rem;
-  color: var(--sl-warn); background: rgb(245 158 11 / 8%);
-  border: 1px solid rgb(245 158 11 / 25%); font-size: 0.75rem;
+  color: var(--sl-warn); background: rgb(var(--proof-rgb-warning) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-warning) / 25%); font-size: 0.75rem;
 }
 
 .idtl-pill {
   font-size: 0.6875rem; font-weight: 600; padding: 0.125rem 0.5rem;
   border-radius: 624.9375rem; white-space: nowrap;
 }
-.ip-mode-project { background: #eef4ff; color: #1f3b73; }
-.ip-mode-pers { background: #f6f8fc; color: #4a5a72; }
-.ip-ok { background: #e4f5ea; color: var(--sl-ok); }
-.ip-warn { background: #fef3c7; color: var(--sl-warn); }
-.ip-bad { background: #fee2e2; color: #b91c1c; }
-.ip-mute { background: #eef0f3; color: #5b6472; }
-.ip-run { background: var(--soft-accent-bg); color: #1f55c4; }
+.ip-mode-project { background: var(--proof-selected); color: var(--proof-active); }
+.ip-mode-pers { background: var(--proof-subtle); color: var(--proof-text); }
+.ip-ok { background: var(--proof-passed-bg); color: var(--sl-ok); }
+.ip-warn { background: var(--proof-warning-bg); color: var(--sl-warn); }
+.ip-bad { background: var(--proof-failed-bg); color: var(--proof-failed); }
+.ip-mute { background: var(--proof-subtle); color: var(--proof-muted); }
+.ip-run { background: var(--soft-accent-bg); color: var(--proof-hover); }
 
-/* 暂停横幅(原型:red #FEF2F2/#FECACA·#991B1B;amber #FFFBEB/#FDE68A·#92400E;neutral #F6F8FC/var(--sl-line)·var(--sl-ink)) */
+/* 暂停横幅(原型:red var(--proof-failed-bg)/var(--proof-failed-bg)·var(--proof-failed);amber var(--proof-warning-bg)/var(--proof-warning-bg)·var(--proof-warning);neutral var(--proof-subtle)/var(--sl-line)·var(--sl-ink)) */
 .idtl-banner {
   border-radius: 0.625rem; padding: 0.875rem 1.125rem;
   display: flex; flex-direction: column; gap: 0.625rem;
 }
-.tone-red { background: #fef2f2; border: 1px solid #fecaca; }
-.tone-amber { background: #fffbeb; border: 1px solid #fde68a; }
-.tone-neutral { background: #f6f8fc; border: 1px solid var(--sl-line); }
+.tone-red { background: var(--proof-failed-bg); border: 1px solid rgb(var(--proof-rgb-failed) / 0.4); }
+.tone-amber { background: var(--proof-warning-bg); border: 1px solid rgb(var(--proof-rgb-warning) / 0.4); }
+.tone-neutral { background: var(--proof-subtle); border: 1px solid var(--sl-line); }
 .idtl-banner-title { font-size: 0.875rem; font-weight: 600; }
-.tt-red { color: #991b1b; }
-.tt-amber { color: #92400e; }
+.tt-red { color: var(--proof-failed); }
+.tt-amber { color: var(--proof-warning); }
 .tt-neutral { color: var(--sl-ink); }
 
 .idtl-main { display: flex; flex-direction: column; gap: 1rem; }
@@ -589,7 +589,7 @@ const lastRunPill = computed<{ text: string; cls: string } | null>(() => {
   margin: 0; display: grid; grid-template-columns: 6rem minmax(0, 1fr);
   gap: 0.625rem 0.75rem; font-size: 0.75rem;
 }
-.idtl-dl dt { color: #5b6472; }
+.idtl-dl dt { color: var(--proof-muted); }
 .idtl-dl dd { margin: 0; }
 
 /* 按钮(原型 30px/6px;行内 12px) */
@@ -599,12 +599,12 @@ const lastRunPill = computed<{ text: string; cls: string } | null>(() => {
   color: var(--sl-ink); font-size: 0.75rem; font-weight: 500;
   cursor: pointer; text-decoration: none; box-sizing: border-box;
 }
-.idtl-btn:hover { background: #f6f8fc; }
-.idtl-btn.primary { border-color: var(--sl-accent); background: var(--sl-accent); color: #fff; }
-.idtl-btn.primary:hover { background: #1f55c4; }
+.idtl-btn:hover { background: var(--proof-subtle); }
+.idtl-btn.primary { border-color: var(--sl-accent); background: var(--sl-accent); color: var(--proof-on-primary); }
+.idtl-btn.primary:hover { background: var(--proof-light-primary); }
 .idtl-btn.danger { color: var(--sl-bad); }
 .idtl-btn.is-disabled, .idtl-btn:disabled {
-  color: #8b93a1; opacity: .7; cursor: not-allowed;
+  color: var(--proof-muted); opacity: .7; cursor: not-allowed;
 }
 .mono { font-family: var(--font-mono, monospace); }
 </style>

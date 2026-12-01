@@ -228,14 +228,14 @@ onMounted(() => {
   padding: 0 0.875rem;
   font-size: 0.78125rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--proof-on-primary);
   background: var(--sl-accent);
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   white-space: nowrap;
 }
-.save-btn:hover { background: #265fd4; }
+.save-btn:hover { background: var(--proof-light-primary); }
 .ghost-btn {
   height: 2.125rem;
   padding: 0 0.875rem;

@@ -2,19 +2,13 @@
      vee-validate 表单范式,方案 A 裁决 2026-09-17)。
      新栈:shadcn Form 族(vee-validate)+ zod schema + Input/Button/Alert;
      校验规则与旧 el-form :rules 逐条对齐,错误展示走 FormMessage
-     (destructive = Signal failed)。 -->
+     (destructive = failed)。
+     品牌(Proof Design V1.1 §7「登录」):页面本体只是表单卡;左侧品牌影像
+     与标语、Proof · 见证 锁排、Powered by Gimbal 都在 AuthShell 里(与注册 /
+     改密页同一壳),本页不再自带品牌头。 -->
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gradient-to-br from-signal-soft to-signal-canvas p-6">
+  <AuthShell>
     <div class="auth-card w-[23.75rem] max-w-full rounded-card border border-signal-line bg-signal-card px-7 pb-6 pt-7 shadow-sig-hover">
-      <!-- Brand header -->
-      <div class="mb-6 flex items-center gap-3">
-        <div class="h-9 w-9 shrink-0 rounded-lg bg-gradient-to-br from-signal to-signal-dot" aria-hidden="true"></div>
-        <div class="flex flex-col">
-          <div class="text-body font-semibold leading-tight text-signal-ink">Gimbal Platform</div>
-          <div class="mt-0.5 text-caption text-muted-foreground">用例配置 &amp; 执行平台 · v0.1</div>
-        </div>
-      </div>
-
       <!-- Title + subtitle -->
       <div class="mb-[1.125rem]">
         <div class="text-[1.25rem] font-semibold text-signal-ink">登录</div>
@@ -88,7 +82,7 @@
         <router-link to="/register" class="text-signal no-underline hover:underline">立即注册</router-link>
       </div>
     </div>
-  </div>
+  </AuthShell>
 </template>
 
 <script setup lang="ts">
@@ -103,6 +97,7 @@ import { FormField, FormItem, FormLabel, FormControl, FormMessage } from '@/comp
 import { useForm } from 'vee-validate'
 import { toast } from '@/utils/toast'
 import { useAuthStore } from '@/stores/auth'
+import AuthShell from '@/components/auth/AuthShell.vue'
 
 const auth = useAuthStore()
 const router = useRouter()

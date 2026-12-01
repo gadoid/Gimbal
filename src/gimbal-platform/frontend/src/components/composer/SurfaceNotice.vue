@@ -56,8 +56,8 @@ const emit = defineEmits<{ retry: []; close: [] }>()
   border: 1px solid transparent; border-radius: 0.375rem;
 }
 .surface-notice-text { flex: 1; }
-.surface-notice-degraded { color: #92400e; background: #fef3c7; border-color: #fcd34d; }
-.surface-notice-changed { color: var(--accent-hover); background: #eef2ff; border-color: #c7d2fe; }
+.surface-notice-degraded { color: var(--proof-warning); background: var(--proof-warning-bg); border-color: rgb(var(--proof-rgb-warning) / 0.4); }
+.surface-notice-changed { color: var(--accent-hover); background: var(--proof-selected); border-color: rgb(var(--proof-rgb-primary) / 0.4); }
 .surface-notice-retry {
   border: 1px solid currentColor; background: transparent; border-radius: 0.25rem;
   color: inherit; cursor: pointer; font-size: 0.75rem; padding: 0.125rem 0.625rem;

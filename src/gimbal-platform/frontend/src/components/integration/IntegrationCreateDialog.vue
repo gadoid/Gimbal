@@ -345,7 +345,7 @@ const projectIndex = ref<Map<number, ProjectOut>>(new Map())
 }
 .ig-primary {
   padding: 0.4375rem 1rem; border-radius: 0.375rem; cursor: pointer; font: inherit;
-  border: none; background: var(--accent); color: #fff; font-weight: 600;
+  border: none; background: var(--accent); color: var(--proof-on-primary); font-weight: 600;
 }
 .ig-primary:disabled, .ig-ghost:disabled { opacity: .5; cursor: not-allowed; }
 .mono { font-family: ui-monospace, Menlo, monospace; }

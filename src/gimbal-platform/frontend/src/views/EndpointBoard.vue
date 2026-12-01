@@ -349,8 +349,8 @@ const flowEdges = computed<Edge[]>(() => {
       source: e.from,
       target: e.to,
       style: dashed
-        ? { stroke: '#A8B0BC', strokeWidth: 1.3, strokeDasharray: '6 4' }
-        : { stroke: '#C7CDD6', strokeWidth: 1.4 },
+        ? { stroke: 'var(--proof-muted)', strokeWidth: 1.3, strokeDasharray: '6 4' }
+        : { stroke: 'var(--proof-border)', strokeWidth: 1.4 },
     }
   })
   // 告警链:红粗线 + 箭头(方向即因果,方案 §3.5)
@@ -361,7 +361,7 @@ const flowEdges = computed<Edge[]>(() => {
         source: t.path[i],
         target: t.path[i + 1],
         animated: true,
-        style: { stroke: '#DC2626', strokeWidth: 2.2 },
+        style: { stroke: 'var(--proof-failed)', strokeWidth: 2.2 },
         markerEnd: MarkerType.ArrowClosed,
       })
     }
@@ -519,21 +519,21 @@ onMounted(async () => {
   .board-rail > * { flex: 1; min-width: 0; }
 }
 
-/* ── 画布(方案「附」:#F7F9FB 底 + radial-gradient(#C8D1DB 1px) 18px)
+/* ── 画布(方案「附」:var(--proof-subtle) 底 + radial-gradient(var(--proof-border) 1px) 18px)
    双层 inset 阴影 = 卡的"垫边",让象限框不与画布边线黏在一起 ── */
 .board-canvas {
   position: relative;
   height: calc(100vh - 18.75rem);
   min-height: 32.5rem;
   overflow: hidden;
-  background: #f7f9fb;
-  border: 1px solid #aeb8c4;
+  background: var(--proof-subtle);
+  border: 1px solid var(--proof-muted);
   border-radius: 0.625rem;
-  box-shadow: inset 0 0 0 8px #dfe5ec, inset 0 0 0 9px #bfc8d3;
+  box-shadow: inset 0 0 0 8px var(--proof-border), inset 0 0 0 9px var(--proof-control-border);
 }
 .board-canvas :deep(.vue-flow__pane) {
-  background-color: #f7f9fb;
-  background-image: radial-gradient(#c8d1db 1px, transparent 1px);
+  background-color: var(--proof-subtle);
+  background-image: radial-gradient(var(--proof-border) 1px, transparent 1px);
   background-size: 18px 18px;
 }
 
@@ -572,7 +572,7 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border: 1px dashed #bcc6d2;
+  border: 1px dashed var(--proof-control-border);
   border-radius: 0.625rem;
 }
 .zone-label { font-size: 0.78125rem; font-weight: 600; color: var(--sl-ink-2); }
@@ -603,7 +603,7 @@ onMounted(async () => {
 }
 .lg { display: inline-flex; align-items: center; gap: 0.3125rem; }
 .lg-line { display: inline-block; width: 1rem; height: 0.125rem; background: var(--sl-star-off); }
-.lg-line.dashed { height: 0; border-top: 1px dashed #a8b0bc; background: none; }
+.lg-line.dashed { height: 0; border-top: 1px dashed var(--proof-muted); background: none; }
 .lg-line.trail { height: 0.125rem; background: var(--sl-bad); }
 
 /* ── 右栏内容 ────────────────────────────────────────────────── */

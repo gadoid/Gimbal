@@ -51,10 +51,10 @@ defineEmits<{ adapt: [] }>()
   display: flex; align-items: center; gap: 0.375rem;
 }
 .vh-icon { flex-shrink: 0; }
-.vh-info .vh-icon { color: #3b82f6; }
-.vh-warn .vh-icon { color: #f59e0b; }
-.vh-danger .vh-icon { color: #ef4444; }
-.vh-text { color: #374151; line-height: 1.4; }
+.vh-info .vh-icon { color: var(--proof-primary); }
+.vh-warn .vh-icon { color: var(--proof-warning); }
+.vh-danger .vh-icon { color: var(--proof-failed); }
+.vh-text { color: var(--proof-text); line-height: 1.4; }
 .vh-btn {
   margin-left: auto; border: none; background: none;
   color: var(--sl-accent); font-size: 0.75rem; font-weight: 500;

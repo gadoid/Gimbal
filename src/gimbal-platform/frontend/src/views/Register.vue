@@ -2,18 +2,10 @@
      vee-validate 表单范式,方案 A 裁决 2026-09-17)。
      校验真源 = zod schema(强度评分/两次一致/协议勾选,与旧 el-form
      rules 逐条对齐);强度条与规则清单为纯展示,读 useForm 的响应式
-     values。 -->
+     values。品牌面(Proof · 见证 / Powered by Gimbal)在 AuthShell,与登录页同壳。 -->
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gradient-to-br from-signal-soft to-signal-canvas p-6">
+  <AuthShell>
     <div class="auth-card w-[26.25rem] max-w-full rounded-card border border-signal-line bg-signal-card px-7 pb-6 pt-7 shadow-sig-hover">
-      <div class="mb-6 flex items-center gap-3">
-        <div class="h-9 w-9 shrink-0 rounded-lg bg-gradient-to-br from-signal to-signal-dot" aria-hidden="true"></div>
-        <div class="flex flex-col">
-          <div class="text-body font-semibold leading-tight text-signal-ink">Gimbal Platform</div>
-          <div class="mt-0.5 text-caption text-muted-foreground">用例配置 &amp; 执行平台 · v0.1</div>
-        </div>
-      </div>
-
       <div class="mb-[1.125rem]">
         <div class="text-[1.25rem] font-semibold text-signal-ink">创建账号</div>
         <div class="mt-1 text-caption text-signal">首位注册的用户将自动成为管理员，后续注册为普通成员</div>
@@ -146,7 +138,7 @@
         <router-link to="/login" class="text-signal no-underline hover:underline">直接登录</router-link>
       </div>
     </div>
-  </div>
+  </AuthShell>
 </template>
 
 <script setup lang="ts">
@@ -161,6 +153,7 @@ import { Alert, AlertTitle } from '@/components/ui/alert'
 import { FormField, FormItem, FormLabel, FormControl, FormMessage } from '@/components/ui/form'
 import { toast } from '@/utils/toast'
 import { useAuthStore } from '@/stores/auth'
+import AuthShell from '@/components/auth/AuthShell.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -233,7 +226,7 @@ const strengthLabel = computed(() => {
 
 const strengthLabelClass = computed(() => {
   if (passwordScore(pwd.value) >= 4) return 'text-signal-done'
-  if (passwordScore(pwd.value) === 3) return 'text-amber-500'
+  if (passwordScore(pwd.value) === 3) return 'text-warning'
   return 'text-signal-failed'
 })
 
@@ -242,7 +235,7 @@ function barClass(idx: number): string {
   const lit = score >= idx
   if (!lit) return 'bg-signal-line'
   if (score >= 4) return 'bg-signal-done'
-  if (score === 3) return 'bg-amber-500'
+  if (score === 3) return 'bg-warning-light'
   return 'bg-signal-failed/60'
 }
 

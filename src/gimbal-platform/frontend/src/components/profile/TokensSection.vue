@@ -43,7 +43,7 @@
     <!-- 创建表单(展开态) -->
     <form
       v-if="creating && canCreate"
-      class="flex flex-col gap-3.5 rounded-card border border-signal bg-signal-card p-5 shadow-[0_0_0_3px_#E7EFFF]"
+      class="flex flex-col gap-3.5 rounded-card border border-signal bg-signal-card p-5 shadow-[0_0_0_3px_var(--proof-selected)]"
       data-testid="token-create-form" @submit.prevent="submitCreate"
     >
       <h3 class="m-0 text-body font-semibold">新建访问令牌</h3>
@@ -104,7 +104,7 @@
       </fieldset>
 
       <div class="flex flex-wrap items-center gap-2">
-        <span class="text-caption text-amber-700">令牌等同账号密码：明文只展示一次</span>
+        <span class="text-caption text-warning">令牌等同账号密码：明文只展示一次</span>
         <div class="flex-grow" />
         <Button type="button" variant="outline" @click="creating = false">取消</Button>
         <Button type="submit" :disabled="creatingBusy || !form.name.trim()" data-testid="token-create-submit">
@@ -137,7 +137,7 @@
           <template v-for="t in items" :key="t.id">
             <tr
               class="cursor-pointer border-t border-signal-line hover:bg-signal-soft/50"
-              :class="t.status === 'revoked' ? 'bg-slate-50 text-signal-ink/60' : ''"
+              :class="t.status === 'revoked' ? 'bg-muted text-signal-ink/60' : ''"
               @click="toggleExpand(t.id)"
             >
               <td class="px-4 py-3">
@@ -271,14 +271,14 @@
           <DialogDescription>吊销是终态：令牌永久不可用，不能续期或重新生成，只保留查看</DialogDescription>
         </DialogHeader>
         <div class="flex flex-col gap-3.5">
-          <div class="flex items-start gap-2.5 rounded-lg border border-[#C7D7FB] bg-[#EEF4FF] px-3 py-2.5 text-[0.75rem] text-[#1F3B73]">
+          <div class="flex items-start gap-2.5 rounded-lg border border-[var(--proof-brand-mountain-300)] bg-selected px-3 py-2.5 text-[0.75rem] text-primary">
             <span class="font-semibold whitespace-nowrap">只是轮换？</span>
             <span>用「重新生成」：令牌 id 不变，旧明文立即作废，经它注册的定时任务不受影响。</span>
             <div class="flex-grow" />
             <button class="font-medium whitespace-nowrap text-signal hover:underline" @click="revokeToRegen">改为重新生成</button>
           </div>
-          <div v-if="revokePending.length" class="flex flex-col gap-2 rounded-lg border border-red-200 bg-red-50 p-3.5">
-            <span class="text-[0.75rem] font-semibold text-red-800">
+          <div v-if="revokePending.length" class="flex flex-col gap-2 rounded-lg border border-failed/40 bg-failed-bg p-3.5">
+            <span class="text-[0.75rem] font-semibold text-failed">
               经此令牌注册的 {{ revokePending.length }} 个任务将暂停，需要在集成详情「解绑令牌」后由你接管
             </span>
             <div
@@ -344,7 +344,7 @@
         >
           <span class="mono">当前：{{ detailOf(callbackEditing)!.callbackUrl }}</span>
           <button
-            class="text-red-600 hover:underline" :disabled="busy"
+            class="text-failed hover:underline" :disabled="busy"
             data-testid="token-callback-clear" @click="doClearCallback"
           >清除回调（保留密钥）</button>
         </div>
@@ -758,7 +758,7 @@ function hintOf(t: AccessTokenListItem): string {
   return ''
 }
 function hintClass(t: AccessTokenListItem): string {
-  if (t.signingKeyUsable === false) return 'text-red-600'
+  if (t.signingKeyUsable === false) return 'text-failed'
   return 'text-signal-ink/60'
 }
 
@@ -772,7 +772,7 @@ function taskSummary(t: AccessTokenListItem) {
     ? `${t.taskCounts.total}（${t.taskCounts.unsatisfied} 不满足）` : String(t.taskCounts.total)
 }
 function taskClass(t: AccessTokenListItem) {
-  if (t.taskCounts.unsatisfied) return 'text-amber-700'
+  if (t.taskCounts.unsatisfied) return 'text-warning'
   if (t.taskCounts.total) return ''
   return 'text-signal-ink'
 }
@@ -829,13 +829,13 @@ onMounted(() => void reload())
 .chip-toggle.is-on {
   border-color: var(--color-signal, var(--sl-accent));
   background: var(--soft-accent-bg);
-  color: #1f55c4;
+  color: var(--proof-hover);
 }
 .chip-pill {
   padding: 0.0625rem 0.5rem;
   border-radius: 62.4375rem;
   background: var(--soft-accent-bg);
-  color: #1f55c4;
+  color: var(--proof-hover);
   font-size: 0.6875rem;
 }
 .status-pill {
@@ -845,10 +845,10 @@ onMounted(() => void reload())
   border-radius: 62.4375rem;
   white-space: nowrap;
 }
-.st-active { background: #e4f5ea; color: var(--sl-ok); }
-.st-expired { background: #fef3c7; color: var(--sl-warn); }
-.st-invalidated { background: #fee2e2; color: #b91c1c; }
-.st-revoked { background: #eef0f3; color: #5b6472; }
+.st-active { background: var(--proof-passed-bg); color: var(--sl-ok); }
+.st-expired { background: var(--proof-warning-bg); color: var(--sl-warn); }
+.st-invalidated { background: var(--proof-failed-bg); color: var(--proof-failed); }
+.st-revoked { background: var(--proof-subtle); color: var(--proof-muted); }
 .badge-oos {
   font-size: 0.6875rem;
   padding: 0.0625rem 0.5rem;
@@ -870,10 +870,10 @@ onMounted(() => void reload())
   background: var(--c-surface); color: var(--sl-ink); font-size: 0.75rem; cursor: pointer;
 }
 .row-btn:first-child { margin-left: 0; }
-.row-btn:hover { background: #f6f8fc; }
+.row-btn:hover { background: var(--proof-subtle); }
 .row-btn:disabled { opacity: .5; cursor: not-allowed; }
 .row-btn-danger { color: var(--sl-bad); }
-.row-btn-primary { border-color: var(--sl-accent); background: var(--sl-accent); color: #fff; }
-.row-btn-primary:hover { background: #1f55c4; }
+.row-btn-primary { border-color: var(--sl-accent); background: var(--sl-accent); color: var(--proof-on-primary); }
+.row-btn-primary:hover { background: var(--proof-light-primary); }
 .mono { font-family: var(--font-mono, monospace); }
 </style>

@@ -193,32 +193,32 @@ async function confirm(): Promise<void> {
   box-shadow: 0 18px 50px rgb(15 23 42 / 25%);
 }
 .sub-dialog h2 { margin: 0; font-size: 1rem; }
-.sub-dialog h3 { margin: 0.25rem 0 0; font-size: 0.8125rem; color: rgb(51 65 85); }
-.sub-hint { margin: 0; font-size: 0.75rem; color: rgb(71 85 105); line-height: 1.7; }
+.sub-dialog h3 { margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--proof-text); }
+.sub-hint { margin: 0; font-size: 0.75rem; color: var(--proof-muted); line-height: 1.7; }
 .sub-err { margin: 0; font-size: 0.78125rem; color: var(--sl-bad); }
 .sub-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
 .sub-table th, .sub-table td {
-  text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid rgb(226 232 240);
+  text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--proof-border);
 }
 .sub-path { max-width: 12.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub-rw {
   font-size: 0.65625rem; padding: 0.0625rem 0.4375rem; border-radius: 62.4375rem;
   border: 1px solid; white-space: nowrap;
 }
-.sub-rw.rw { color: #b91c1c; background: rgb(239 68 68 / 10%); border-color: rgb(239 68 68 / 35%); font-weight: 600; }
-.sub-rw.ro { color: rgb(71 85 105); background: rgb(100 116 139 / 8%); border-color: rgb(100 116 139 / 30%); }
+.sub-rw.rw { color: var(--proof-failed); background: rgb(var(--proof-rgb-failed) / 10%); border-color: rgb(var(--proof-rgb-failed) / 35%); font-weight: 600; }
+.sub-rw.ro { color: var(--proof-muted); background: rgb(var(--proof-rgb-muted) / 8%); border-color: rgb(var(--proof-rgb-muted) / 30%); }
 .sub-src { margin: 0.625rem 0 0; }
 .sub-src select {
   margin-left: 0.375rem; padding: 0.25rem 0.5rem; border-radius: 0.5rem;
-  border: 1px solid rgb(100 116 139 / 30%); font-size: 0.75rem;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); font-size: 0.75rem;
 }
 .sub-acts { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .sub-ghost, .sub-primary {
   font-size: 0.8125rem; padding: 0.375rem 1rem; border-radius: 0.5rem; cursor: pointer;
 }
-.sub-ghost { background: none; border: 1px solid rgb(203 213 225); color: rgb(71 85 105); }
+.sub-ghost { background: none; border: 1px solid var(--proof-control-border); color: var(--proof-muted); }
 .sub-primary {
-  color: #fff; background: var(--accent); border: none;
+  color: var(--proof-on-primary); background: var(--accent); border: none;
 }
 .sub-primary:disabled { opacity: .5; cursor: not-allowed; }
 </style>

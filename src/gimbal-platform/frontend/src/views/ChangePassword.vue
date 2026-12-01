@@ -4,7 +4,7 @@
      required,守卫让用户直达唯一出口)。改密成功 → 写回新 JWT →
      fetchMe 清掉强制位 → 回 redirect 目标。 -->
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gradient-to-br from-signal-soft to-signal-canvas p-6">
+  <AuthShell>
     <div class="auth-card w-[25rem] max-w-full rounded-card border border-signal-line bg-signal-card px-7 pb-6 pt-7 shadow-sig-hover">
       <div class="mb-5">
         <div class="text-[1.25rem] font-semibold text-signal-ink">修改密码</div>
@@ -36,7 +36,7 @@
         </Button>
       </form>
     </div>
-  </div>
+  </AuthShell>
 </template>
 
 <script setup lang="ts">
@@ -47,6 +47,7 @@ import { changePassword } from '@/api/profile'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import AuthShell from '@/components/auth/AuthShell.vue'
 
 const route = useRoute()
 const router = useRouter()

@@ -1,106 +1,136 @@
 <!-- Sidebar.vue — 项目主视图侧边栏 + 整体折叠。
      当前项目模块来自 ProjectContext 能力投影;全局功能独立分组。
-     折叠态(« 钮切换,localStorage 持久化):200px → 56px 图标轨道 —
-     brand 只留状态点;一级层次(组标签)保留小字;二级按钮只留图标,
-     悬浮 title 提示功能名。 -->
+     布局贯通轴换:顶栏(AppTopbar)横贯全宽,本侧栏从顶栏下沿开始
+     (top-12,不再占据左上角);brand(Proof)归属顶栏,侧栏只留折叠钮。
+     上部项目身份区(SidebarProjectBlock):项目页头卡的项目名 / logo /
+     统计项移入这里;头卡按钮「执行历史」退役(全局「执行记录」已承载),
+     「监控指标」改为项目节末尾的置灰入口(指向数据分析延期说明页,
+     带 projectId;不进七模块 registry —— 它不是模块页)。
+     底部用户区(用户名→个人设置 / 铃铛 / 登出)迁入贯通顶栏右端
+     (UserBadge,与收拢顶条同一颗):侧栏只剩折叠钮 + 身份区 + 导航,
+     展开/折叠两态都不再有账号区,导航轨通到底。
+     ── 防抖(折叠 / 展开)──────────────────────────────────────────
+     折叠只做三件事:宽度过渡(200px → 56px)、文字淡出、项目区高度收拢;
+     **没有任何节点挂载 / 卸载,也没有任何元素换位置**:
+       · 图标轨中线恒定(28px = 折叠宽 56px / 2):导航左内距 pl-2 两态同值、
+         行 pl-3 两态同值 → 16px 图标中心恒在 8 + 12 + 8 = 28px;折叠行宽
+         2.5rem,图标自然居中,不靠 justify-center(文字若留在流里吃掉余宽,
+         居中就失效、图标贴左 —— 与上方项目头像错列);折叠钮整行居中、
+         身份区头像轨槽(SidebarProjectBlock)同一条中线,三者同列;
+       · 导航右内距展开 pr-2 / 折叠 pr-0:.nav-scroll 的 scrollbar-gutter 在
+         右侧恒留 0.5rem,折叠态若再叠 pr-2,高亮行框与组小字就比轨道中线
+         偏左 4px;归 0 后行框左右各留 0.5rem、与图标同心,过渡随宽度同步;
+       · 导航文字(.nav-text)不卸载:绝对定位锚在图标右侧(left = pl-3 +
+         图标 + 间距),不参与行的空间分配;折叠 = opacity 0 + 随行宽渐裁,
+         行高不变;
+         组标签 = 定高行(h-9)里两个叠放文字,展开左对齐 / 折叠居中小字,
+         只换透明度,字号与行高不再变;
+       · 项目身份区(SidebarProjectBlock)文字淡出 + 统计格用
+         grid-template-rows 1fr ↔ 0fr 随宽度同步收拢,导航不上下跳。
+     ── 防抖(切换项目)──────────────────────────────────────────────
+     路由指向另一个项目而 context 未就绪时 activeContext 为 null(读不到 =
+     渲染不到,不闪现上一个项目):此前身份区整块卸载 + 「项目」导航组消失,
+     就绪后再长回来 —— 导航上下跳两下。现在这段等待期渲染 **同几何的
+     中性占位**(身份区骨架 + 项目组骨架行,行数 = 七模块 + 监控指标上限),
+     不含上一个项目的任何信息,导航位置稳定;就绪后原位换成真实内容。
+     prefers-reduced-motion:宽度 / 高度过渡全关(theme.css 全局关按钮与页面
+     过渡;本组件两处过渡类带 motion-reduce:transition-none)。 -->
 <template>
   <aside
-    class="sidebar fixed inset-y-0 left-0 z-[1000] flex flex-col bg-signal-sidebar text-slate-300 transition-[width] duration-200"
+    class="sidebar fixed bottom-0 left-0 top-12 z-[1000] flex flex-col overflow-hidden bg-signal-sidebar text-nav-text transition-[width] duration-200 motion-reduce:transition-none"
     :class="collapsed ? 'w-[3.5rem]' : 'w-[12.5rem]'"
   >
-    <!-- brand 行:展开 = 状态点 + platform + 折叠钮;折叠 = 状态点 + 折叠钮纵排。
-         brand 可点 → 回工作台(/home);折叠态状态点承接同一入口。 -->
-    <div v-if="collapsed" class="flex flex-col items-center gap-2 pb-3 pt-3.5">
-      <router-link
-        to="/home"
-        class="status-dot flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-white/5"
-        title="回到工作台"
-        aria-label="回到工作台"
-        data-testid="sb-brand"
-      >
-        <span class="h-2 w-2 rounded-full bg-signal-dot"></span>
-      </router-link>
-      <button
-        type="button"
-        class="collapse-toggle flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors duration-150 hover:bg-white/5 hover:text-white"
-        :data-testid="'sb-expand'"
-        title="展开侧边栏"
-        aria-label="展开侧边栏"
-        @click="toggle"
-      >
-        <ChevronRightIcon class="h-3.5 w-3.5" />
-      </button>
-    </div>
-    <div v-else class="flex items-center gap-2 px-4 pb-3 pt-3.5">
-      <router-link
-        to="/home"
-        class="flex min-w-0 items-center gap-2 rounded-md py-0.5 pr-1 text-inherit no-underline transition-colors hover:bg-white/5"
-        title="回到工作台"
-        aria-label="回到工作台"
-        data-testid="sb-brand"
-      >
-        <span class="status-dot h-2 w-2 shrink-0 rounded-full bg-signal-dot" title="服务在线"></span>
-        <span class="text-body font-semibold tracking-wide text-slate-50">platform</span>
-      </router-link>
-      <span class="flex-1"></span>
-      <button
-        type="button"
-        class="collapse-toggle flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors duration-150 hover:bg-white/5 hover:text-white"
-        :data-testid="'sb-collapse'"
-        title="折叠侧边栏"
-        aria-label="折叠侧边栏"
-        @click="toggle"
-      >
-        <ChevronLeftIcon class="h-3.5 w-3.5" />
-      </button>
-    </div>
+    <!-- 顶行整行即折叠钮:点击行任意位置完成折叠 / 展开(不局限小图标),hover 整行
+         反馈。图标钉在图标轨中线(与下方导航图标同一列),折叠 = 翻转 180°,不位移。 -->
+    <button
+      type="button"
+      class="collapse-toggle flex w-full cursor-pointer items-center justify-center pb-3 pt-3.5 text-nav-muted transition-colors duration-150 hover:bg-nav-text/5 hover:text-nav-text"
+      :data-testid="collapsed ? 'sb-expand' : 'sb-collapse'"
+      :title="collapsed ? '展开侧边栏' : '折叠侧边栏'"
+      :aria-label="collapsed ? '展开侧边栏' : '折叠侧边栏'"
+      :aria-expanded="!collapsed"
+      @click="toggle"
+    >
+      <ChevronLeftIcon
+        class="h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none"
+        :class="collapsed ? 'rotate-180' : ''"
+      />
+    </button>
 
-    <nav class="nav-scroll flex-1 overflow-y-auto" :class="collapsed ? 'px-1.5' : 'px-2'">
+    <!-- 项目身份区(logo / 名称 / 徽章 / meta / 统计格):context 未就绪但路由
+         指向项目时渲染同几何占位(projectLoading),不闪现上一个项目 -->
+    <SidebarProjectBlock :context="activeContext" :loading="projectLoading" :collapsed="collapsed" />
+
+    <!-- 导航轨通到底(底部账号区已迁入顶栏);pb 给滚到底的末项留呼吸。
+         左内距 pl-2 两态同值 = 图标轨中线恒定;右内距展开 pr-2 / 折叠 pr-0
+         (让出 scrollbar-gutter 的 0.5rem,折叠态行框与图标同心;见文件头) -->
+    <nav
+      class="nav-scroll flex-1 overflow-y-auto pb-3 pl-2 transition-[padding-right] duration-200 motion-reduce:transition-none"
+      :class="collapsed ? 'pr-0' : 'pr-2'"
+      aria-label="主导航"
+    >
+      <!-- 项目组占位:新项目 context 在途时的骨架(组标签 + 模块上限行数),
+           就绪后原位换成真实条目 —— 全局组位置不跳 -->
+      <div v-if="projectLoading" class="nav-skeleton" data-testid="sb-project-skeleton" aria-hidden="true">
+        <span class="group-row relative block h-9">
+          <span class="group-label absolute left-2 top-4 text-caption text-nav-muted">项目</span>
+        </span>
+        <span v-for="i in SKELETON_ROWS" :key="i" class="relative flex h-8 items-center pl-3 pr-2">
+          <span class="skeleton h-4 w-4 rounded-sm" />
+          <span class="skeleton ml-2 h-3 flex-1 rounded-sm" />
+        </span>
+      </div>
+
       <component
         :is="entry.disabled ? 'span' : 'router-link'"
         v-for="entry in flatEntries"
-        :key="entry.path"
-        :to="entry.disabled ? undefined : entry.path"
+        :key="entryKey(entry)"
+        :to="entry.disabled ? undefined : linkOf(entry)"
         class="nav-item block rounded-md"
-        :class="{ active: isActive(entry.path), 'opacity-[.42]': entry.disabled || entry.dimmed }"
+        :class="{ active: isActive(entry), 'opacity-[.42]': entry.disabled || entry.dimmed }"
         :title="entry.disabled ? (entry.disabledTitle ?? entry.label)
           : entry.dimmed ? (entry.dimmedTitle ?? entry.label) : undefined"
+        :aria-label="collapsed ? entry.label : undefined"
         :data-testid="entry.testid"
       >
-        <!-- 一级层次(组标签)两态都保留:折叠 = 居中小字(仅一级可见) -->
-        <span
-          v-if="entry.firstOfGroup && entry.group"
-          class="group-label block select-none pb-1 pt-4 text-caption text-slate-500"
-          :class="collapsed ? 'px-0 text-center text-[0.5625rem] leading-tight' : 'px-2'"
-        >
-          {{ entry.group }}
+        <!-- 一级层次(组标签):定高行(h-9)里两个叠放文字 —— 展开态左对齐正文
+             (.group-label),折叠态居中小字(.group-label-mini),只换透明度 -->
+        <span v-if="entry.firstOfGroup && entry.group" class="group-row relative block h-9">
+          <span
+            class="group-label absolute left-2 top-4 select-none text-caption text-nav-muted transition-opacity duration-150 motion-reduce:transition-none"
+            :class="collapsed ? 'opacity-0' : 'opacity-100'"
+            :aria-hidden="collapsed ? 'true' : undefined"
+          >{{ entry.group }}</span>
+          <span
+            class="group-label-mini absolute inset-x-0 top-[1.125rem] select-none text-center text-[0.5625rem] leading-4 text-nav-muted transition-opacity duration-150 motion-reduce:transition-none"
+            :class="collapsed ? 'opacity-100' : 'opacity-0'"
+            aria-hidden="true"
+          >{{ entry.group }}</span>
         </span>
-        <!-- 二级按钮:折叠 = 只留图标,title 悬浮提示功能名 -->
+        <!-- 二级按钮:图标格钉在中线 —— 行两态同 pl-3(折叠行宽 2.5rem,图标
+             中心 0.5 + 0.75 + 0.5 = 1.75rem = 轨中线);文字绝对定位锚在图标
+             右侧、不参与行内分配(留在流里会吃掉余宽,图标就贴左)。文字不卸载:
+             折叠 = 淡出 + 随行宽渐裁(whitespace-nowrap 不换行 → 行高不变) -->
         <span
-          class="row relative flex h-8 items-center gap-2 rounded-md text-body transition-colors duration-150"
+          class="row relative flex h-8 items-center overflow-hidden rounded-md pl-3 pr-2 text-body transition-colors duration-150"
           :class="[
-            collapsed ? 'justify-center px-0' : 'px-2',
-            isActive(entry.path)
-              ? 'bg-white/10 font-semibold text-white'
+            isActive(entry)
+              ? 'bg-nav-text/10 font-semibold text-nav-text'
               : entry.disabled
-                ? 'cursor-default text-slate-300'
-                : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                ? 'cursor-default text-nav-text/70'
+                : 'text-nav-text/85 hover:bg-nav-text/5 hover:text-nav-text',
           ]"
           :title="collapsed ? entry.label : undefined"
-          :aria-label="collapsed ? entry.label : undefined"
         >
-          <component :is="entry.icon" class="nav-icon h-3.5 w-3.5 shrink-0" />
-          <span v-if="!collapsed" class="nav-text flex-1 whitespace-nowrap">{{ entry.label }}</span>
+          <component :is="entry.icon" class="nav-icon !h-4 !w-4 shrink-0" />
+          <span
+            class="nav-text absolute inset-y-0 left-9 right-0 flex items-center overflow-hidden whitespace-nowrap pr-2 transition-opacity duration-150 motion-reduce:transition-none"
+            :class="collapsed ? 'opacity-0' : 'opacity-100'"
+            :aria-hidden="collapsed ? 'true' : undefined"
+          >{{ entry.label }}</span>
         </span>
       </component>
     </nav>
-
-    <div
-      class="border-t border-white/10 py-3"
-      :class="collapsed ? 'px-0' : 'px-4'"
-    >
-      <UserBadge :compact="collapsed" layout="footer" />
-    </div>
 
   </aside>
 </template>
@@ -112,7 +142,6 @@ import { useRoute } from 'vue-router'
 import {
   ArchiveIcon,
   ChevronLeftIcon,
-  ChevronRightIcon,
   CounterClockwiseClockIcon,
   GearIcon,
   GridIcon,
@@ -129,7 +158,7 @@ import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
-import UserBadge from '@/components/chrome/UserBadge.vue'
+import SidebarProjectBlock from '@/components/chrome/SidebarProjectBlock.vue'
 import { PROJECT_MODULES, modulePath, type ProjectModuleKey } from '@/router/projectModules'
 
 const auth = useAuthStore()
@@ -140,6 +169,8 @@ const { collapsed, toggle } = useSidebarCollapse()
 
 interface SidebarEntry {
   path: string
+  /** 入口自带的 query(如监控指标带 projectId);缺省 = 不看 query。 */
+  query?: Record<string, string>
   label: string
   icon: Component
   /** authz W8:表 A 能力名 —— 只对持有者渲染(路由守卫同门兜底)。 */
@@ -166,7 +197,7 @@ interface SidebarGroup {
 // "看起来像但其实两个形状"的双份实现)。attrs(class)显式转发 ——
 // 函数式组件没有自动 attribute 继承。
 const ActivityLineIcon: Component = (_props, { attrs }) =>
-  h(SlibIcon, { name: 'activity', size: 14, ...attrs })
+  h(SlibIcon, { name: 'activity', size: 16, ...attrs })
 
 const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
   scenarios: ArchiveIcon,
@@ -178,20 +209,52 @@ const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
   access: LockClosedIcon,
 }
 
-const projectEntries = computed<SidebarEntry[]>(() => {
+/** 侧栏口径的当前项目 context:离开项目路由进入全局页后保留最近项目
+ *  (身份区与项目模块都留着);路由指向另一个项目而其 context 尚未就绪
+ *  时为 null —— 不闪现上一个项目(与 ready 门同义:读不到 = 渲染不到)。 */
+const activeContext = computed(() => {
   const routeProjectId = Number(route.params.projectId ?? route.query.projectId)
   const hasRouteProject = Number.isInteger(routeProjectId) && routeProjectId > 0
   const current = projectStore.currentContext
-  const context = hasRouteProject && current?.id !== routeProjectId ? null : current
+  return hasRouteProject && current?.id !== routeProjectId ? null : current
+})
+
+/** 路由指向某个项目而它的 context 尚未就绪:身份区与「项目」导航组都渲染
+ *  同几何占位(不含上一个项目的信息),导航不跳。 */
+const projectLoading = computed(() => {
+  const routeProjectId = Number(route.params.projectId ?? route.query.projectId)
+  const hasRouteProject = Number.isInteger(routeProjectId) && routeProjectId > 0
+  return hasRouteProject && activeContext.value == null
+})
+
+/** 项目组骨架行数 = 七模块 + 监控指标(私有 / 普通项目的实际行数;公共项目
+ *  少 2–3 行,就绪后全局组会上移几行 —— 比此前整组消失再长回仍少一次跳动)。 */
+const SKELETON_ROWS = PROJECT_MODULES.length + 1
+
+const projectEntries = computed<SidebarEntry[]>(() => {
+  const context = activeContext.value
   if (!context) return []
-  return PROJECT_MODULES
-    .filter((module) => module.visible(context.capabilities))
-    .map((module) => ({
-      path: modulePath(context.id, module.key),
-      label: module.label,
-      icon: MODULE_ICONS[module.key],
-      testid: `sb-project-${module.key}`,
-    }))
+  return [
+    ...PROJECT_MODULES
+      .filter((module) => module.visible(context.capabilities))
+      .map((module) => ({
+        path: modulePath(context.id, module.key),
+        label: module.label,
+        icon: MODULE_ICONS[module.key],
+        testid: `sb-project-${module.key}`,
+      })),
+    // 监控指标:未实现(数据分析延后),置灰保留 —— 点进去撞上那条说明;
+    // 带 projectId 与全局「数据分析」区分,激活判定按 query 让位。
+    {
+      path: '/analytics',
+      query: { projectId: String(context.id) },
+      label: '监控指标',
+      icon: PieChartIcon,
+      dimmed: true,
+      dimmedTitle: '监控指标未实现 — 随数据分析(跨执行聚合)一起落;点进去看说明',
+      testid: 'sb-project-metrics',
+    },
+  ]
 })
 
 const groups = computed<SidebarGroup[]>(() => [
@@ -229,32 +292,55 @@ const flatEntries = computed<FlatEntry[]>(() =>
   ),
 )
 
-function isActive(path: string): boolean {
-  if (route.path === path) return true
-  if (!route.path.startsWith(path + '/')) return false
-  // 前缀让位:存在更长前缀的入口时让给它(如 /suites 在 /suites/public
-  // 页不激活「场景集」,IA 调整引入的前缀包含关系)。
-  return !flatEntries.value.some(
-    (e) => e.path !== path && e.path.startsWith(path + '/'))
+/** router-link 目标:带 query 的入口(监控指标)用对象形式,其余纯路径。 */
+function linkOf(entry: SidebarEntry): string | { path: string; query: Record<string, string> } {
+  return entry.query ? { path: entry.path, query: entry.query } : entry.path
+}
+
+/** v-for 键:同路径可有多条入口(/analytics 全局数据分析 vs 项目监控指标),键并上 query。 */
+function entryKey(entry: SidebarEntry): string {
+  const q = entry.query ? `?${new URLSearchParams(entry.query).toString()}` : ''
+  return `${entry.path}${q}`
+}
+
+/** 路由命中:路径相同或为其子路径,且入口声明的 query 全部匹配。 */
+function hits(entry: SidebarEntry): boolean {
+  if (route.path !== entry.path && !route.path.startsWith(entry.path + '/')) return false
+  return Object.entries(entry.query ?? {}).every(([k, v]) => route.query[k] === v)
+}
+
+function isActive(entry: FlatEntry): boolean {
+  if (!hits(entry)) return false
+  // 让位规则:① 更长前缀的入口优先(如 /suites 在 /suites/public 页让给
+  // 它 —— IA 调整引入的前缀包含关系);② 同路径但更具体(带 query 且
+  // 命中)的入口优先(/analytics 在 ?projectId= 页让给项目「监控指标」)。
+  return !flatEntries.value.some((e) =>
+    e !== entry && hits(e) && (
+      e.path.startsWith(entry.path + '/')
+      || (e.path === entry.path
+        && Object.keys(e.query ?? {}).length > Object.keys(entry.query ?? {}).length)
+    ))
 }
 </script>
 
 <style scoped>
 /* 导航滑轨:与工作台时间线 .tl-scroll 同一范式(8px 车道挤成 2px 圆胶囊、
    轨道透明、hover 才加深一档、scrollbar-gutter 保住车道防条目跳宽),
-   滑块换白系贴 #0B0E14 深色 chrome —— 系统默认灰轨在暗侧栏上像贴错
-   系统的补丁。引擎分流原因见 ActivityTimeline 同款注释。 */
+   滑块取雪色通道贴岩夜深色 chrome(Proof nav)。引擎分流原因见
+   ActivityTimeline 同款注释。 */
 .nav-scroll { scrollbar-gutter: stable; }
 .nav-scroll::-webkit-scrollbar { width: 0.5rem; }
 .nav-scroll::-webkit-scrollbar-track { background: transparent; }
 .nav-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--proof-rgb-nav-text) / 14%);
   border: 3px solid transparent;
   background-clip: content-box;
   border-radius: 62.4375rem;
 }
-.nav-scroll:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.28); }
+.nav-scroll:hover::-webkit-scrollbar-thumb { background: rgb(var(--proof-rgb-nav-text) / 28%); }
 @supports (-moz-appearance: none) {
-  .nav-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent; }
+  .nav-scroll { scrollbar-width: thin; scrollbar-color: rgb(var(--proof-rgb-nav-text) / 16%) transparent; }
 }
+/* 占位骨架:雪色低透明条,无持续动画(规范:不使用装饰性持续动画) */
+.skeleton { display: inline-block; background: rgb(var(--proof-rgb-nav-text) / 10%); }
 </style>

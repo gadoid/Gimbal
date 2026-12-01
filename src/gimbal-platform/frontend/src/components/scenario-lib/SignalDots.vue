@@ -43,5 +43,5 @@ function isSwitch(i: number): boolean {
 
 <style scoped>
 /* W21 修订切换点:小圆点外圈蓝环 */
-.signal-dots i.switch { box-shadow: 0 0 0 2px #3b82f6; }
+.signal-dots i.switch { box-shadow: 0 0 0 2px var(--proof-primary); }
 </style>

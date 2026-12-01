@@ -79,54 +79,54 @@ function act(cmd: 'settings' | 'main' | 'before' | 'after' | 'remove'): void {
 <style scoped>
 .mrow {
   position: relative; display: flex; align-items: center; gap: 0.5rem;
-  padding: 0.375rem 0.625rem; border: 1px solid rgb(100 116 139 / 22%);
-  border-radius: 0.5rem; font-size: 0.78125rem; background: rgb(100 116 139 / 3%);
+  padding: 0.375rem 0.625rem; border: 1px solid rgb(var(--proof-rgb-muted) / 22%);
+  border-radius: 0.5rem; font-size: 0.78125rem; background: rgb(var(--proof-rgb-muted) / 3%);
   min-width: 0;
 }
 .mrow.hl { border-color: var(--accent); background: var(--accent-soft); }
-.mrow-idx { flex: none; color: rgb(100 116 139); font-size: 0.71875rem; width: 1rem; text-align: right; }
+.mrow-idx { flex: none; color: var(--proof-muted); font-size: 0.71875rem; width: 1rem; text-align: right; }
 .mrow-source {
   flex: none; font-size: 0.6875rem; line-height: 1; padding: 0.125rem 0.4375rem;
-  border-radius: 62.4375rem; color: #1d4ed8;
+  border-radius: 62.4375rem; color: var(--proof-hover);
   background: var(--accent-soft); border: 1px solid var(--accent-soft-border);
 }
 .mrow-name { flex: none; max-width: 11.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .mrow-sid {
   flex: 1; min-width: 3.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.6875rem; color: rgb(100 116 139);
+  font-size: 0.6875rem; color: var(--proof-muted);
 }
 .mrow-scheme {
   flex: none; font-size: 0.6875rem; padding: 0.125rem 0.4375rem; border-radius: 62.4375rem;
-  color: rgb(100 116 139); background: rgb(100 116 139 / 8%);
-  border: 1px solid rgb(100 116 139 / 25%);
+  color: var(--proof-muted); background: rgb(var(--proof-rgb-muted) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-muted) / 25%);
   max-width: 7.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .mrow-repeat {
-  flex: none; font-size: 0.6875rem; font-weight: 600; color: #1d4ed8;
+  flex: none; font-size: 0.6875rem; font-weight: 600; color: var(--proof-hover);
   padding: 0.125rem 0.375rem; border-radius: 0.375rem; background: var(--accent-soft);
 }
 .mrow-multirow {
   flex: none; font-size: 0.6875rem; color: var(--sl-warn);
-  background: rgb(245 158 11 / 10%); border: 1px solid rgb(245 158 11 / 40%);
+  background: rgb(var(--proof-rgb-warning) / 10%); border: 1px solid rgb(var(--proof-rgb-warning) / 40%);
   padding: 0.125rem 0.4375rem; border-radius: 62.4375rem; cursor: help;
 }
 .mrow-row {
   flex: none; font-size: 0.6875rem; font-family: ui-monospace, monospace;
-  color: var(--sl-ok); background: rgb(34 197 94 / 10%);
-  border: 1px solid rgb(34 197 94 / 40%); padding: 0.125rem 0.4375rem; border-radius: 62.4375rem;
+  color: var(--sl-ok); background: rgb(var(--proof-rgb-passed) / 10%);
+  border: 1px solid rgb(var(--proof-rgb-passed) / 40%); padding: 0.125rem 0.4375rem; border-radius: 62.4375rem;
 }
 .mrow-ops { flex: none; display: flex; gap: 0.25rem; }
 .mrow-ops button {
   width: 1.5rem; height: 1.375rem; border-radius: 0.375rem; cursor: pointer;
-  border: 1px solid rgb(100 116 139 / 30%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); background: transparent; color: inherit;
   font-size: 0.625rem; padding: 0;
 }
 .mrow-ops button:disabled { opacity: .35; cursor: not-allowed; }
 .mrow-menu {
   position: absolute; right: 0.5rem; top: calc(100% - 0.125rem); z-index: 20;
   display: flex; flex-direction: column; min-width: 8.125rem;
-  border: 1px solid rgb(100 116 139 / 30%); border-radius: 0.5rem;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); border-radius: 0.5rem;
   background: var(--c-bg, #fff); box-shadow: 0 6px 20px rgb(15 23 42 / 12%);
   padding: 0.25rem;
 }

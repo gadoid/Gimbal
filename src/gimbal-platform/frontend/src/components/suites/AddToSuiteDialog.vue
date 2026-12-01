@@ -127,13 +127,13 @@ async function submit(): Promise<void> {
   padding: 0.5rem 0.625rem; border-radius: 0.5rem; cursor: pointer;
   border: 1px solid transparent;
 }
-.ats-item:hover { background: rgb(100 116 139 / 8%); }
+.ats-item:hover { background: rgb(var(--proof-rgb-muted) / 8%); }
 .ats-item.on { border-color: var(--accent-soft-border); background: var(--accent-soft); }
 .ats-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ats-empty { padding: 0.75rem 0.25rem; font-size: 0.8125rem; color: var(--c-text-secondary, var(--color-text-secondary)); }
 .muted { color: var(--c-text-tertiary, var(--color-text-tertiary)); font-size: 0.75rem; }
 .linklike {
   background: none; border: none; padding: 0; cursor: pointer;
-  color: var(--c-accent, #2563eb); text-decoration: underline;
+  color: var(--c-accent, var(--proof-primary)); text-decoration: underline;
 }
 </style>

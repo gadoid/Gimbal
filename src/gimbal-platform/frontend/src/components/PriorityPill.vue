@@ -19,8 +19,8 @@ defineProps<{ priority: number | null | undefined }>()
   font-family: var(--font-mono, monospace);
   border-radius: 0.625rem;
 }
-.p0 { color: #b91c1c; background: #fee2e2; }
-.p1 { color: var(--sl-warn); background: #fef3c7; }
+.p0 { color: var(--proof-failed); background: var(--proof-failed-bg); }
+.p1 { color: var(--sl-warn); background: var(--proof-warning-bg); }
 .p2 { color: var(--color-text-strong); background: var(--soft-neutral-bg); }
 .p3 { color: var(--color-text-tertiary); background: var(--surface-raised); }
 

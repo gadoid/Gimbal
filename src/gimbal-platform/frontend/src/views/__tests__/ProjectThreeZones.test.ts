@@ -488,12 +488,11 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
     expect(document.querySelector('[data-testid^="prj-suite-run-"]')).toBeNull()
   })
 
-  it('默认环境关闭:settings 模块不可见(深链落首个可见)+ 头卡无默认环境', async () => {
+  it('默认环境关闭:settings 模块不可见(深链落首个可见)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public', 'reader'))
     await mountAt('/projects/1/settings')
     expect(router.currentRoute.value.path).toBe('/projects/1/scenarios') // 落首个可见
-    await mountAt('/projects/1/exec-configs')
-    expect(tid('prj-meta')!.textContent).not.toContain('默认环境')
+    // 「头卡无默认环境」随头卡迁入侧栏身份区(Sidebar.test 钉:public meta 无默认环境)
   })
 
   it('公共 Carry 可读;项目 ExecConfig 区块关闭', async () => {
@@ -608,9 +607,8 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     await mountAt('/projects/8')
   }
 
-  it('头卡徽章「已归档(只读)」;项目内不渲染模块页签', async () => {
+  it('项目内不渲染模块页签(「已归档」徽章随头卡迁入侧栏身份区,Sidebar.test 钉)', async () => {
     await mountArchived()
-    expect(tid('prj-status-badge')!.textContent).toContain('已归档')
     expect(tid('prj-tabs')).toBeNull()
   })
 

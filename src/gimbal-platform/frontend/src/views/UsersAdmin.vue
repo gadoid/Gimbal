@@ -305,14 +305,14 @@
               <RadioGroupItem value="publicize" data-testid="disposal-publicize" />
               <span class="flex flex-col gap-0.5">
                 <span class="text-body font-medium">转为公共库(推荐)</span>
-                <span class="m-0 text-caption text-slate-500">私有场景转为公共场景,署名保留原作者快照。</span>
+                <span class="m-0 text-caption text-muted-foreground">私有场景转为公共场景,署名保留原作者快照。</span>
               </span>
             </label>
             <label class="disposal-opt" :class="{ on: disposal === 'transfer' }">
               <RadioGroupItem value="transfer" data-testid="disposal-transfer" />
               <span class="flex flex-col gap-0.5">
                 <span class="text-body font-medium">转让给指定成员</span>
-                <span class="m-0 text-caption text-slate-500">场景归属改写(数据集/方案随场景走);个人别名转为团队共享;受让人收通知。</span>
+                <span class="m-0 text-caption text-muted-foreground">场景归属改写(数据集/方案随场景走);个人别名转为团队共享;受让人收通知。</span>
               </span>
             </label>
             <label class="disposal-opt" :class="{ on: disposal === 'purge' }">
@@ -325,7 +325,7 @@
           </RadioGroup>
 
           <label v-if="disposal === 'transfer'" class="flex flex-col gap-1">
-            <span class="text-caption text-slate-500">受让成员</span>
+            <span class="text-caption text-muted-foreground">受让成员</span>
             <Select v-model="transferTo">
               <SelectTrigger class="w-full" data-testid="transfer-to"><SelectValue placeholder="选择成员" /></SelectTrigger>
               <SelectContent>
@@ -449,7 +449,7 @@ function roleOf(u: UserOut): Role {
 function roleLabel(r: Role): string { return ROLE_LABELS[r] }
 function roleChipClass(r: Role): string {
   return r === 'super_admin' ? 'bg-signal-failed/10 text-signal-failed'
-    : r === 'admin' ? 'bg-blue-500/10 text-blue-600'
+    : r === 'admin' ? 'bg-info/10 text-info'
     : 'bg-signal-soft text-signal'
 }
 function canSetRole(row: UserOut, target: Role): boolean {
@@ -709,7 +709,7 @@ onMounted(async () => {
 
 <style scoped>
 .avatar {
-  @apply mr-1.5 inline-flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded-full text-[0.625rem] font-bold text-white;
+  @apply mr-1.5 inline-flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded-full text-[0.625rem] font-bold text-avatar-ink;
 }
 
 .username {
@@ -739,7 +739,7 @@ onMounted(async () => {
 
 /* 自现行浅绿底;停用行淡红底 + 用户名/昵称划线 */
 :deep(.self-row) {
-  background: rgba(34, 197, 94, 0.05);
+  background: rgb(var(--proof-rgb-passed) / 0.05);
 }
 
 :deep(.inactive-row .username),
@@ -767,5 +767,5 @@ onMounted(async () => {
   border-radius: 0.625rem;
   cursor: pointer;
 }
-.disposal-opt.on { border-color: var(--sl-accent); background: #f5f8ff; }
+.disposal-opt.on { border-color: var(--sl-accent); background: var(--proof-selected); }
 </style>

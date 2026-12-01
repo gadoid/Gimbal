@@ -169,8 +169,8 @@ onUnmounted(() => clearTimeout(pulseTimer))
   box-shadow: 0 1px 2px rgba(16, 21, 28, 0.06);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.accent-blue { --card-accent: var(--sl-accent); }
-.accent-green { --card-accent: var(--sl-ok); }
+.accent-primary { --card-accent: var(--sl-accent); }
+.accent-passed { --card-accent: var(--sl-ok); }
 .accent-gold { --card-accent: var(--sl-star); }
 
 .card-slot:hover .slot-frame {

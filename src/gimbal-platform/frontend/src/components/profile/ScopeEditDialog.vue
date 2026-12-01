@@ -34,8 +34,8 @@
             >{{ c.alias }}</button>
           </div>
 
-          <div v-if="unsatisfied.length" class="flex flex-col gap-2 rounded-lg border border-red-200 bg-red-50 p-3.5">
-            <span class="text-[0.75rem] font-semibold text-red-800">
+          <div v-if="unsatisfied.length" class="flex flex-col gap-2 rounded-lg border border-failed/40 bg-failed-bg p-3.5">
+            <span class="text-[0.75rem] font-semibold text-failed">
               收紧后，{{ unsatisfied.length }} 个已注册任务将不满足范围，会在下次运行前暂停
             </span>
             <div
@@ -177,6 +177,6 @@ async function save() {
 .chip-toggle.is-on {
   border-color: var(--color-signal, var(--sl-accent));
   background: var(--soft-accent-bg);
-  color: #1f55c4;
+  color: var(--proof-hover);
 }
 </style>

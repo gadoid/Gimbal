@@ -7,7 +7,7 @@
     <section id="account" class="overflow-hidden rounded-card border border-signal-line bg-signal-card">
       <div class="flex items-center gap-3.5 border-b border-signal-line px-5 py-4">
         <span
-          class="inline-flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold text-white"
+          class="inline-flex h-11 w-11 items-center justify-center rounded-full text-lg font-bold text-avatar-ink"
           :style="{ background: avatarColor(auth.currentUser?.id ?? 0) }"
         >{{ initialChar }}</span>
         <div class="flex min-w-0 flex-col gap-0.5">
@@ -16,8 +16,8 @@
         </div>
         <div class="flex-grow" />
         <span class="chip" :class="roleChipClass">{{ roleLabel }}</span>
-        <span v-if="!auth.currentUser?.is_active" class="chip bg-[#FEE2E2] text-[#B91C1C]">已停用</span>
-        <span v-else class="chip bg-[#E4F5EA] text-[#15803D]">启用中</span>
+        <span v-if="!auth.currentUser?.is_active" class="chip bg-failed-bg text-failed">已停用</span>
+        <span v-else class="chip bg-passed-bg text-passed">启用中</span>
       </div>
 
       <div class="grid grid-cols-1 gap-6 p-5 md:grid-cols-2">
@@ -114,7 +114,7 @@ const ROLE_LABELS: Record<string, string> = { user: '用户', member: '成员', 
 const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
 const roleChipClass = computed(() =>
   auth.role === 'super_admin' ? 'bg-signal-failed/10 text-signal-failed'
-    : auth.role === 'admin' ? 'bg-blue-500/10 text-blue-600'
+    : auth.role === 'admin' ? 'bg-info/10 text-info'
       : 'bg-signal-soft text-signal')
 const initialChar = computed(() =>
   (auth.currentUser?.display_name || auth.currentUser?.username || '?').slice(0, 1))

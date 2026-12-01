@@ -80,7 +80,7 @@ const allTypes = computed(() =>
   background: var(--c-surface); border: 1px solid var(--sl-line); border-radius: 0.625rem;
   transition: border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
 }
-.gal-item:hover { border-color: var(--sl-accent); box-shadow: 0 2px 8px rgba(47, 111, 237, 0.1); }
+.gal-item:hover { border-color: var(--sl-accent); box-shadow: 0 2px 8px rgb(var(--proof-rgb-primary) / 0.1); }
 /* 已添加:置灰不可点(类型清单仍可见) */
 .gal-item.added { opacity: 0.55; }
 .gal-item.added:hover { border-color: var(--sl-line); box-shadow: none; }

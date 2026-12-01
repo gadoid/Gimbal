@@ -60,10 +60,10 @@ const meta = computed(() => modeMeta(props.mode))
 <style scoped>
 .mbar {
   display: flex; align-items: center; gap: 0.875rem; flex-wrap: wrap;
-  padding: 0.625rem 0.875rem; border: 1px solid rgb(100 116 139 / 22%);
-  border-radius: 0.625rem; background: rgb(100 116 139 / 4%);
+  padding: 0.625rem 0.875rem; border: 1px solid rgb(var(--proof-rgb-muted) / 22%);
+  border-radius: 0.625rem; background: rgb(var(--proof-rgb-muted) / 4%);
 }
-.mbar-tag { font-size: 0.75rem; color: rgb(100 116 139); }
+.mbar-tag { font-size: 0.75rem; color: var(--proof-muted); }
 .mbar-seg {
   display: inline-flex; gap: 0.375rem; flex-wrap: wrap;
 }
@@ -79,12 +79,12 @@ const meta = computed(() => modeMeta(props.mode))
 .mbar-opt:disabled { cursor: not-allowed; opacity: .55; }
 .mbar-desc { flex: 1; min-width: 16.25rem; display: flex; flex-direction: column; gap: 0.125rem; }
 .mbar-explain { margin: 0; font-size: 0.78125rem; }
-.mbar-hint { margin: 0; font-size: 0.71875rem; color: rgb(100 116 139); }
+.mbar-hint { margin: 0; font-size: 0.71875rem; color: var(--proof-muted); }
 .mbar-right { display: flex; gap: 0.5rem; }
 .mbar-ghost {
   font-size: 0.75rem; padding: 0.3125rem 0.625rem; border-radius: 0.375rem; cursor: pointer;
-  color: rgb(100 116 139); background: transparent;
-  border: 1px solid rgb(100 116 139 / 30%); white-space: nowrap;
+  color: var(--proof-muted); background: transparent;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); white-space: nowrap;
 }
 .mbar-ghost:disabled { cursor: not-allowed; opacity: .5; }
 .canvas-link:not(:disabled) { color: var(--accent); border-color: var(--accent-soft-border); }

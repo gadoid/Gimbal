@@ -252,18 +252,18 @@ watch(() => props.scenarioId, (sid) => {
 .body { padding: 0.9rem 1.1rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.9rem; }
 .d-foot { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.7rem 1.1rem; border-top: 1px solid var(--color-border-tertiary); }
 .field label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; color: var(--color-text-strong); }
-select { padding: 0.375rem 0.5rem; border-radius: 0.5rem; border: 1px solid rgb(100 116 139 / 30%); background: transparent; }
+select { padding: 0.375rem 0.5rem; border-radius: 0.5rem; border: 1px solid rgb(var(--proof-rgb-muted) / 30%); background: transparent; }
 .ctx { font-size: 0.85rem; }
-section h4 { margin: 0 0 0.4rem; font-size: 0.85rem; color: #334155; }
+section h4 { margin: 0 0 0.4rem; font-size: 0.85rem; color: var(--proof-text); }
 .tbl { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-.tbl th, .tbl td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid #eef2f7; }
+.tbl th, .tbl td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--proof-border); }
 .tbl th { color: var(--color-text-secondary); font-weight: 500; }
 .mono { font-family: ui-monospace, monospace; font-size: 0.78rem; }
 .muted { color: var(--color-text-tertiary); font-size: 0.82rem; }
 .src { display: inline-block; margin-left: 0.375rem; font-size: 0.7rem; padding: 0.0625rem 0.5rem; border-radius: 62.4375rem; background: var(--soft-neutral-bg); color: var(--color-text-strong); border: 1px solid var(--color-border-tertiary); }
-.warn { background: rgb(245 158 11 / 10%); border: 1px solid rgb(245 158 11 / 40%); color: #92400e; border-radius: 0.5rem; padding: 0.5rem 0.7rem; font-size: 0.82rem; margin: 0; }
+.warn { background: rgb(var(--proof-rgb-warning) / 10%); border: 1px solid rgb(var(--proof-rgb-warning) / 40%); color: var(--proof-warning); border-radius: 0.5rem; padding: 0.5rem 0.7rem; font-size: 0.82rem; margin: 0; }
 .err { color: var(--sl-bad); font-size: 0.82rem; }
 .btn { border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; padding: 0.35rem 0.9rem; background: var(--c-surface); cursor: pointer; font-size: 0.85rem; }
-.btn.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+.btn.primary { background: var(--proof-light-primary); color: #fff; border-color: var(--proof-primary); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </style>

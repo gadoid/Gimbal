@@ -303,7 +303,7 @@ function onSlotCandidateChange(ev: Event) {
               </select>
               <Input v-else :model-value="cellDisplay(row, col).value"
                 :placeholder="cellDisplay(row, col).placeholder"
-                :style="numWarn(col, cellDisplay(row, col).value) ? { borderColor: '#f59e0b' } : undefined"
+                :style="numWarn(col, cellDisplay(row, col).value) ? { borderColor: 'var(--proof-warning)' } : undefined"
                 :title="numWarn(col, cellDisplay(row, col).value) ? '基线是数字,非数字值运行期将按字符串合入' : undefined"
                 class="h-7 dsg-input"
                 :data-testid="`ds-cell-${i}-${col.key}`"
@@ -336,7 +336,7 @@ function onSlotCandidateChange(ev: Event) {
   padding: 0.3125rem 0.625rem; font-size: 0.6875rem; border-radius: 0.375rem;
   color: var(--color-text-secondary, var(--color-text-strong)); background: var(--surface-raised); border: 1px solid var(--color-border-tertiary, var(--color-border-tertiary));
 }
-.dsg-bar.warn { color: var(--sl-warn); background: #fffbeb; border-color: #fde68a; }
+.dsg-bar.warn { color: var(--sl-warn); background: var(--proof-warning-bg); border-color: rgb(var(--proof-rgb-warning) / 0.4); }
 
 .dsg-scroll { max-height: 26.25rem; overflow: auto; border: 1px solid var(--color-border-tertiary, var(--color-border-tertiary)); border-radius: 0.5rem; }
 .dsg-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.75rem; }
@@ -353,20 +353,20 @@ function onSlotCandidateChange(ev: Event) {
 .dsg-gutter-2 { z-index: 3; }
 .dsg-desc { color: var(--color-text-tertiary, var(--color-text-tertiary)); font-weight: 400; font-size: 0.65625rem; max-width: 12.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsg-colhead { white-space: nowrap; }
-.dsg-name { font-family: var(--font-mono, ui-monospace, monospace); font-weight: 600; color: var(--color-text-primary, #0f172a); }
-.dsg-name.slot { color: #1d4ed8; }
-.dsg-ref { margin-left: 0.25rem; padding: 0 0.25rem; font-size: 0.5625rem; border-radius: 0.1875rem; background: #eef2ff; color: var(--accent); }
-.dsg-kind { margin-left: 0.25rem; padding: 0 0.25rem; font-size: 0.5625rem; border-radius: 0.1875rem; background: rgb(37 99 235 / 8%); color: #1d4ed8; }
-.dsg-lock { margin-left: 0.25rem; border: 0; background: none; font-size: 0.625rem; color: var(--accent, #4f46e5); cursor: pointer; padding: 0; }
+.dsg-name { font-family: var(--font-mono, ui-monospace, monospace); font-weight: 600; color: var(--color-text-primary, var(--proof-text)); }
+.dsg-name.slot { color: var(--proof-hover); }
+.dsg-ref { margin-left: 0.25rem; padding: 0 0.25rem; font-size: 0.5625rem; border-radius: 0.1875rem; background: var(--proof-selected); color: var(--accent); }
+.dsg-kind { margin-left: 0.25rem; padding: 0 0.25rem; font-size: 0.5625rem; border-radius: 0.1875rem; background: rgb(var(--proof-rgb-primary) / 8%); color: var(--proof-hover); }
+.dsg-lock { margin-left: 0.25rem; border: 0; background: none; font-size: 0.625rem; color: var(--accent, var(--proof-primary)); cursor: pointer; padding: 0; }
 .dsg-lock:hover { text-decoration: underline; }
 
 .dsg-baseline th, .dsg-baseline td { background: var(--surface-raised); color: var(--color-text-secondary, var(--color-text-strong)); }
 .dsg-baseline-cell { max-width: 12.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.6875rem; }
-.dsg-chip { padding: 0 0.3125rem; font-size: 0.5625rem; border-radius: 0.1875rem; background: #fce7f3; color: #be185d; font-weight: 700; }
+.dsg-chip { padding: 0 0.3125rem; font-size: 0.5625rem; border-radius: 0.1875rem; background: var(--proof-failed-bg); color: var(--proof-failed); font-weight: 700; }
 
 .dsg-cell { max-width: 13.75rem; }
-.dsg-cell.override-empty { box-shadow: inset 3px 0 0 #ef4444; }
-.dsg-cell.override-empty :deep(input) { color: #b91c1c; }
+.dsg-cell.override-empty { box-shadow: inset 3px 0 0 var(--proof-failed); }
+.dsg-cell.override-empty :deep(input) { color: var(--proof-failed); }
 select.dsg-slot-add, .dsg-cell select { height: 1.625rem; font-size: 0.71875rem; border: 1px solid var(--color-border-tertiary, var(--color-border-tertiary)); border-radius: 0.375rem; background: var(--c-surface); color: inherit; }
 
 .dsg-rowhead { display: flex; align-items: center; gap: 0.25rem; }

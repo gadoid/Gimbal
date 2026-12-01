@@ -1224,14 +1224,14 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
   padding: 0.125rem 0.375rem; border-radius: 0.25rem;
   font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
 }
-.phase-tag.setup { background: #d1fae5; color: #065f46; }
-.phase-tag.teardown { background: #fce7f3; color: #9d174d; }
+.phase-tag.setup { background: var(--proof-passed-bg); color: var(--proof-passed); }
+.phase-tag.teardown { background: var(--proof-failed-bg); color: var(--proof-failed); }
 .action-del {
   width: 1.5rem; height: 1.5rem; background: transparent; border: none; border-radius: 0.25rem;
   color: var(--c-text-tertiary); cursor: pointer; font-size: 1rem;
   display: inline-flex; align-items: center; justify-content: center;
 }
-.action-del:hover { background: #fef2f2; color: #ef4444; }
+.action-del:hover { background: var(--proof-failed-bg); color: var(--proof-failed); }
 
 /* vars / services 行 (c-kv-row 共享栅格) */
 .c-kv-row { margin-bottom: 0.25rem; }
@@ -1267,7 +1267,7 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
   color: var(--c-accent, var(--accent));
   font-family: var(--font-mono, monospace);
   font-weight: 600;
-  background: var(--c-accent-soft, #eef2ff);
+  background: var(--c-accent-soft, var(--proof-selected));
   border-radius: 0.25rem;
 }
 .users-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
@@ -1309,7 +1309,7 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
 /* 行内小徽标:实例面 pill / 在范围勾 / 警示字 */
 .svc-pill {
   padding: 0.0625rem 0.375rem; border-radius: 0.25rem; font-size: 0.625rem;
-  background: var(--soft-neutral-bg, #f3f4f6);
+  background: var(--soft-neutral-bg, var(--proof-subtle));
   color: var(--c-text-secondary); white-space: nowrap;
 }
 .svc-warn { color: var(--sl-warn); font-size: 0.6875rem; margin-left: 0.375rem; }
@@ -1320,7 +1320,7 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
   border-radius: 0.25rem; display: inline-flex;
   align-items: center; justify-content: center;
 }
-.svc-x:hover { background: #fef2f2; color: #ef4444; }
+.svc-x:hover { background: var(--proof-failed-bg); color: var(--proof-failed); }
 .pool-system {
   flex-shrink: 0; max-width: 16rem; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
@@ -1339,20 +1339,20 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
 .svc-form-row > .h-8 { flex: 1; }
 .svc-native {
   height: 2.25rem; border-radius: 0.375rem;
-  border: 1px solid var(--color-border-secondary, #d1d5db);
+  border: 1px solid var(--color-border-secondary, var(--proof-control-border));
   background: var(--color-bg-primary, #fff);
   padding: 0 0.5rem; font-size: 0.8125rem;
 }
 .pick-err { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--sl-bad); }
 .svc-degraded {
   margin-bottom: 0.5rem; padding: 0.375rem 0.625rem; font-size: 0.75rem;
-  border: 1px solid var(--color-border-tertiary, #e5e7eb);
-  background: var(--soft-neutral-bg, #f9fafb); border-radius: 0.375rem;
+  border: 1px solid var(--color-border-tertiary, var(--proof-border));
+  background: var(--soft-neutral-bg, var(--proof-subtle)); border-radius: 0.375rem;
 }
 .svc-migrate {
   margin-top: 0.75rem; padding: 0.625rem; border-radius: 0.375rem;
-  border: 1px solid rgb(251 191 36 / 40%);
-  background: var(--sl-warn-soft, rgb(251 191 36 / 8%));
+  border: 1px solid rgb(var(--proof-rgb-warning) / 40%);
+  background: var(--sl-warn-soft, rgb(var(--proof-rgb-warning) / 8%));
 }
 .svc-migrate-head { font-size: 0.75rem; color: var(--sl-warn); margin: 0 0 0.5rem; }
 .c-ns-grid { display: flex; flex-direction: column; gap: 0.75rem; }

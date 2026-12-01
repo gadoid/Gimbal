@@ -285,7 +285,7 @@ function hasKeys(v: unknown): boolean {
 .rp-kv { color: var(--color-text-secondary); }
 .rp-kv b { color: var(--color-text-primary); font-weight: 600; }
 .rp-failure {
-  padding: 0.875rem 1rem; background: var(--c-surface); border: 0.5px solid #fecaca;
+  padding: 0.875rem 1rem; background: var(--c-surface); border: 0.5px solid rgb(var(--proof-rgb-failed) / 0.4);
   border-left: 3px solid var(--sl-bad); border-radius: 0.5rem;
   display: flex; flex-direction: column; gap: 0.5rem;
 }
@@ -300,7 +300,7 @@ function hasKeys(v: unknown): boolean {
 .rp-pad { padding: 0.5rem 0.75rem; margin: 0; }
 .rp-call { margin: 0; color: var(--color-text-secondary); @apply text-label font-normal; }
 .rp-err {
-  margin: 0; padding: 0.375rem 0.625rem; color: #991b1b; background: #fef2f2;
+  margin: 0; padding: 0.375rem 0.625rem; color: var(--proof-failed); background: var(--proof-failed-bg);
   border-radius: 0.25rem; @apply text-label font-normal; white-space: pre-wrap; word-break: break-all;
 }
 .rp-tag { @apply text-micro font-semibold; display: inline-flex; padding: 0.125rem 0.5rem; border-radius: 0.25rem; white-space: nowrap; }
@@ -329,14 +329,14 @@ function hasKeys(v: unknown): boolean {
 .rp-group-title { @apply text-label font-semibold; color: var(--color-text-primary); }
 .rp-row-error {
   margin: 0; padding: 0.375rem 0.75rem; font-size: 0.75rem;
-  color: var(--color-text-danger, #b91c1c);
+  color: var(--color-text-danger, var(--proof-failed));
   background: var(--surface-raised);
   border-bottom: 0.5px solid var(--color-border-tertiary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.rp-row-fail td { background: #fffafa; }
+.rp-row-fail td { background: var(--proof-failed-bg); }
 .rp-call-cell { max-width: 22.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
-.rp-detail td { background: #fcfcfd; }
+.rp-detail td { background: var(--proof-subtle); }
 .rp-toggle { @apply text-label font-normal; color: var(--sl-accent); background: none; border: 0; cursor: pointer; padding: 0; }
 .rp-extracts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 0; }
 .rp-extracts dt { color: var(--color-text-secondary); }

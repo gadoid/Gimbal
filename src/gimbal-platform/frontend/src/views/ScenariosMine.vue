@@ -791,11 +791,11 @@ async function onCmd(cmd: string, row: ScenarioListItem) {
 .qr-card { background: var(--c-surface); border-radius: 0.75rem; padding: 1.1rem 1.3rem; width: min(23.75rem, 92vw); display: flex; flex-direction: column; gap: 0.7rem; }
 .qr-card h3 { margin: 0; font-size: 0.95rem; }
 .qr-sub { margin: 0; color: var(--color-text-secondary); font-size: 0.8rem; }
-.qr-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: #334155; }
+.qr-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--proof-text); }
 .qr-row select { border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; padding: 0.25rem 0.5rem; font-size: 0.8rem; }
 .qr-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .qr-actions button { border-radius: 0.375rem; padding: 0.25rem 0.75rem; font-size: 0.8rem; cursor: pointer; border: 1px solid var(--color-border-secondary); }
-.qr-actions .btn-primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+.qr-actions .btn-primary { background: var(--proof-light-primary); color: #fff; border-color: var(--proof-primary); }
 .qr-actions .btn-ghost { background: none; }
 
 /* 场景表行含描述行(~78px/行):列表卡定高档 ≈ 10.5 行(分页位置轮) */
@@ -810,8 +810,8 @@ async function onCmd(cmd: string, row: ScenarioListItem) {
   padding: 0.1875rem 0.5rem;
   border-radius: 62.4375rem;
   color: var(--sl-warn);
-  background: rgb(245 158 11 / 12%);
-  border: 1px solid rgb(245 158 11 / 45%);
+  background: rgb(var(--proof-rgb-warning) / 12%);
+  border: 1px solid rgb(var(--proof-rgb-warning) / 45%);
   cursor: help;
 }
 
@@ -826,17 +826,17 @@ async function onCmd(cmd: string, row: ScenarioListItem) {
   border-radius: 0.5rem;
   cursor: pointer;
   color: var(--sl-ok);
-  background: rgb(34 197 94 / 10%);
-  border: 1px solid rgb(34 197 94 / 45%);
+  background: rgb(var(--proof-rgb-passed) / 10%);
+  border: 1px solid rgb(var(--proof-rgb-passed) / 45%);
   white-space: nowrap;
 }
 .slib-addsuite:disabled {
   cursor: not-allowed;
   color: var(--c-text-tertiary, var(--color-text-tertiary));
   background: transparent;
-  border-color: rgb(100 116 139 / 25%);
+  border-color: rgb(var(--proof-rgb-muted) / 25%);
 }
-.slib-addsuite:not(:disabled):hover { background: rgb(34 197 94 / 18%); }
+.slib-addsuite:not(:disabled):hover { background: rgb(var(--proof-rgb-passed) / 18%); }
 
 /* 场景导入入口(与 addsuite 同排同尺,蓝系以示「流入」;member+ 可见) */
 .slib-import {
@@ -847,11 +847,11 @@ async function onCmd(cmd: string, row: ScenarioListItem) {
   border-radius: 0.5rem;
   cursor: pointer;
   color: var(--sl-accent);
-  background: rgb(47 111 237 / 8%);
-  border: 1px solid rgb(47 111 237 / 40%);
+  background: rgb(var(--proof-rgb-primary) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-primary) / 40%);
   white-space: nowrap;
 }
-.slib-import:hover { background: rgb(47 111 237 / 16%); }
+.slib-import:hover { background: rgb(var(--proof-rgb-primary) / 16%); }
 .hidden { display: none; }
 
 </style>

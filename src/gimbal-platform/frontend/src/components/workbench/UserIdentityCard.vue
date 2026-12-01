@@ -197,9 +197,9 @@ onMounted(async () => {
 .id-role.admin { @apply text-signal bg-signal-card; }
 
 .avatar {
-  @apply inline-flex items-center justify-center flex-none text-white;
+  @apply inline-flex items-center justify-center flex-none text-avatar-ink;
   width: 3.5rem; height: 3.5rem; font-size: 1.375rem; font-weight: 700; border-radius: 50%;
-  box-shadow: 0 0 0 4px white, 0 4px 14px rgba(16, 21, 28, 0.16);
+  box-shadow: 0 0 0 4px var(--proof-surface), 0 4px 14px rgba(16, 21, 28, 0.16);
 }
 
 /* 常驻统计:≤ 2 项单列两块;3 项三列;4 项两列网格(原型口径)。

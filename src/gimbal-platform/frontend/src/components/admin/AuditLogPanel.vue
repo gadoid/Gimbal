@@ -85,7 +85,7 @@
         </TableRow>
       </TableBody>
     </Table>
-    <p v-else-if="!loading" class="py-6 text-center text-body text-slate-500">暂无审计记录</p>
+    <p v-else-if="!loading" class="py-6 text-center text-body text-muted-foreground">暂无审计记录</p>
     <Pagination
       v-if="pageCount > 1 || total > 0"
       v-model:page="page"
@@ -178,23 +178,23 @@ onMounted(() => { void load() })
   border-radius: 0.375rem;
   background: var(--c-surface);
   font-size: 0.71875rem;
-  color: #5a6273;
+  color: var(--proof-muted);
   cursor: pointer;
 }
 .audit-filter:hover:not(:disabled) { color: var(--sl-accent); border-color: var(--sl-accent); }
-.audit-filter:disabled { color: #c4c9d2; cursor: default; }
+.audit-filter:disabled { color: var(--proof-muted); cursor: default; }
 .audit-refresh {
   padding: 0.125rem 0.625rem;
   border: 1px solid var(--color-border-tertiary, var(--sl-line));
   border-radius: 0.375rem;
   background: var(--c-surface);
   font-size: 0.71875rem;
-  color: #5a6273;
+  color: var(--proof-muted);
   cursor: pointer;
 }
 .audit-refresh:hover:not(:disabled) { color: var(--sl-accent); border-color: var(--sl-accent); }
-.audit-refresh:disabled { color: #c4c9d2; cursor: default; }
-.audit-detail-text { font-size: 0.75rem; color: #334155; }
+.audit-refresh:disabled { color: var(--proof-muted); cursor: default; }
+.audit-detail-text { font-size: 0.75rem; color: var(--proof-text); }
 .audit-raw { margin-top: 0.25rem; }
 .audit-raw summary {
   cursor: pointer;

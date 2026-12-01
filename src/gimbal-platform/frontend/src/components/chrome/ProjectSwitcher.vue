@@ -9,8 +9,14 @@
       data-testid="project-switcher-trigger"
       @click="toggleOpen"
     >
-      <span class="switcher-dot" aria-hidden="true" />
-      <span class="switcher-label">{{ currentLabel }}</span>
+      <!-- 切换在途:标签出定宽骨架,不闪「项目 #id」中间态(防抖:就绪后原位换名字) -->
+      <span
+        v-if="switching"
+        class="switcher-label switcher-label-skeleton"
+        data-testid="project-switcher-label-skeleton"
+        aria-label="项目加载中"
+      />
+      <span v-else class="switcher-label">{{ currentLabel }}</span>
       <span v-if="current" class="switcher-kind">{{ kindLabel(current.kind) }}</span>
       <svg class="switcher-chevron" viewBox="0 0 12 12" aria-hidden="true">
         <path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
@@ -24,6 +30,22 @@
         <button type="button" class="switcher-retry" @click="loadProjects">重试</button>
       </div>
       <template v-else>
+        <div class="switcher-search">
+          <input
+            ref="searchInput"
+            v-model="query"
+            type="search"
+            class="switcher-search-input"
+            placeholder="搜索项目"
+            aria-label="搜索项目"
+            data-testid="project-switcher-search"
+          >
+        </div>
+        <p
+          v-if="searching && !groups.length"
+          class="switcher-empty"
+          data-testid="project-switcher-search-empty"
+        >无匹配项目</p>
         <section v-for="group in groups" :key="group.key" class="switcher-group">
           <div class="switcher-group-label">{{ group.label }}</div>
           <button
@@ -45,7 +67,7 @@
       </template>
       <div class="switcher-footer">
         <button type="button" role="menuitem" class="switcher-action"
-                data-testid="project-switcher-all" @click="openProjects">查看全部项目</button>
+                data-testid="project-switcher-all" @click="openProjects">项目列表</button>
         <button v-if="canCreate" type="button" role="menuitem" class="switcher-action"
                 data-testid="project-switcher-create" @click="openCreate">+ 新建项目</button>
       </div>
@@ -54,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listProjects, type ProjectOut } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
@@ -69,6 +91,8 @@ const projects = ref<ProjectOut[]>([])
 const loading = ref(false)
 const error = ref(false)
 const open = ref(false)
+const query = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
 
 const routeProjectId = computed(() => {
   const raw = route.params.projectId ?? route.query.projectId
@@ -81,12 +105,29 @@ const current = computed(() =>
   ?? (projectStore.currentContext?.id === activeProjectId.value ? projectStore.currentContext : null))
 const currentLabel = computed(() =>
   current.value?.name ?? (activeProjectId.value ? `项目 #${activeProjectId.value}` : '选择项目'))
+/** 路由指向项目但名字还拿不到(context 在途)→ 骨架标签;项目级失效(error)
+ *  或拿不到项目 → 回退「项目 #id」文字,骨架不会永远挂着。 */
+const switching = computed(() => {
+  const id = activeProjectId.value
+  return id != null && !current.value && projectStore.entryOf(id)?.state !== 'error'
+})
 const canCreate = computed(() => auth.can('ops.write'))
-const groups = computed(() => [
-  { key: 'private', label: '私有项目', items: projects.value.filter((p) => p.kind === 'private') },
-  { key: 'public', label: '公共项目', items: projects.value.filter((p) => p.kind === 'public') },
-  { key: 'normal', label: '普通项目', items: projects.value.filter((p) => p.kind === 'normal') },
-])
+// 检索:名称子串匹配(大小写不敏感);空关键词 = 全量。检索态隐藏
+// 空分组(避免连排三行「暂无」),非检索态保留空分组提示。
+const searching = computed(() => query.value.trim() !== '')
+const filteredProjects = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return projects.value
+  return projects.value.filter((p) => p.name.toLowerCase().includes(q))
+})
+const groups = computed(() => {
+  const all = [
+    { key: 'public', label: '公共项目', items: filteredProjects.value.filter((p) => p.kind === 'public') },
+    { key: 'private', label: '私有项目', items: filteredProjects.value.filter((p) => p.kind === 'private') },
+    { key: 'normal', label: '普通项目', items: filteredProjects.value.filter((p) => p.kind === 'normal') },
+  ]
+  return searching.value ? all.filter((g) => g.items.length > 0) : all
+})
 
 function kindLabel(kind: string): string {
   return kind === 'private' ? '私有' : kind === 'public' ? '公共' : '普通'
@@ -106,7 +147,11 @@ async function loadProjects(): Promise<void> {
 
 async function toggleOpen(): Promise<void> {
   open.value = !open.value
-  if (open.value) await loadProjects()
+  if (open.value) {
+    await loadProjects()
+    // 加载完再聚焦(v-if 内的 input 需等渲染;失败态无 input,?. 兜底)
+    await nextTick(() => searchInput.value?.focus())
+  }
 }
 
 function choose(project: ProjectOut): void {
@@ -143,6 +188,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
 })
 watch(() => auth.currentUser?.username, () => { void loadProjects() })
+// 关闭即清检索:重开是新的会话,不留上次的过滤词
+watch(open, (value) => { if (!value) query.value = '' })
 </script>
 
 <style scoped>
@@ -154,17 +201,17 @@ watch(() => auth.currentUser?.username, () => { void loadProjects() })
   height: 2rem;
   max-width: 22rem;
   padding: 0 0.625rem;
-  border: 1px solid rgb(255 255 255 / 12%);
+  border: 1px solid rgb(var(--proof-rgb-nav-text) / 12%);
   border-radius: 0.5rem;
-  background: rgb(255 255 255 / 4%);
-  color: #f8fafc;
+  background: rgb(var(--proof-rgb-nav-text) / 4%);
+  color: var(--proof-nav-text);
   cursor: pointer;
 }
-.switcher-trigger:hover, .switcher-trigger.open { border-color: rgb(255 255 255 / 28%); }
-.switcher-dot { width: 0.375rem; height: 0.375rem; flex: none; border-radius: 999px; background: var(--sl-accent); }
+.switcher-trigger:hover, .switcher-trigger.open { border-color: rgb(var(--proof-rgb-nav-text) / 28%); }
 .switcher-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; }
-.switcher-kind { flex: none; color: rgb(148 163 184); font-size: 0.6875rem; }
-.switcher-chevron { width: 0.75rem; height: 0.75rem; flex: none; color: rgb(148 163 184); }
+.switcher-label-skeleton { width: 5rem; height: 0.75rem; border-radius: 0.25rem; background: rgb(var(--proof-rgb-nav-text) / 14%); }
+.switcher-kind { flex: none; color: rgb(var(--proof-dark-rgb-muted)); font-size: 0.6875rem; }
+.switcher-chevron { width: 0.75rem; height: 0.75rem; flex: none; color: rgb(var(--proof-dark-rgb-muted)); }
 .switcher-menu {
   position: absolute;
   top: calc(100% + 0.375rem);
@@ -180,6 +227,21 @@ watch(() => auth.currentUser?.username, () => { void loadProjects() })
   box-shadow: 0 12px 32px rgb(15 23 42 / 14%);
 }
 .switcher-group + .switcher-group { margin-top: 0.375rem; padding-top: 0.375rem; border-top: 1px solid var(--sl-line); }
+.switcher-search { padding: 0.25rem 0.375rem 0.375rem; }
+.switcher-search-input {
+  width: 100%;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--sl-line);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--sl-ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  outline: none;
+}
+.switcher-search-input::placeholder { color: var(--sl-ink-3); }
+.switcher-search-input:focus { border-color: var(--sl-accent); }
 .switcher-group-label { padding: 0.375rem 0.5rem; color: var(--sl-ink-3); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.04em; }
 .switcher-option {
   display: flex;

@@ -45,12 +45,15 @@ describe('ProjectSwitcher', () => {
     ] as never)
   })
 
-  it('按私有、公共、普通分组展示可见项目', async () => {
+  it('按公共、私有、普通分组展示可见项目', async () => {
     const { wrapper } = await mountSwitcher()
-    expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('默认空间')
-    await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    const trigger = wrapper.get('[data-testid="project-switcher-trigger"]')
+    expect(trigger.text()).toContain('默认空间')
+    // 项目名前不出状态点
+    expect(trigger.find('.switcher-dot').exists()).toBe(false)
+    await trigger.trigger('click')
     expect(wrapper.findAll('.switcher-group-label').map((node) => node.text())).toEqual([
-      '私有项目', '公共项目', '普通项目',
+      '公共项目', '私有项目', '普通项目',
     ])
     expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).toContain('selected')
     expect(wrapper.find('[data-testid="project-switcher-option-1"]').exists()).toBe(true)
@@ -77,9 +80,10 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
-  it('下拉底部承接查看全部项目与新建项目', async () => {
+  it('下拉底部承接项目列表与新建项目', async () => {
     const { wrapper, router } = await mountSwitcher()
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    expect(wrapper.get('[data-testid="project-switcher-all"]').text()).toBe('项目列表')
     await wrapper.find('[data-testid="project-switcher-all"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects')
@@ -113,9 +117,62 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
+  it('切换在途:项目名还拿不到时标签出定宽骨架,不闪「项目 #id」中间态(防抖);项目级失效回退文字', async () => {
+    // 路由指向 99,项目列表里没有它、store 也没有它的 context → 名字未知
+    const { wrapper } = await mountSwitcher('/projects/99/scenarios')
+    const trigger = wrapper.get('[data-testid="project-switcher-trigger"]')
+    expect(wrapper.find('[data-testid="project-switcher-label-skeleton"]').exists()).toBe(true)
+    expect(trigger.text()).not.toContain('项目 #')
+    expect(trigger.find('.switcher-kind').exists()).toBe(false)
+    // 项目级失效(404 not_found 进 error 态)→ 骨架让位给「项目 #99」文字,不永远挂着
+    useProjectStore().invalidateProject(99, '项目不存在或已无权访问')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="project-switcher-label-skeleton"]').exists()).toBe(false)
+    expect(trigger.text()).toContain('项目 #99')
+    wrapper.unmount()
+  })
+
   it('工作台无当前项目时显示选择项目', async () => {
     const { wrapper } = await mountSwitcher('/home')
     expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
+    wrapper.unmount()
+  })
+
+  it('检索按名称过滤并保留分组顺序,清空后恢复全量', async () => {
+    const { wrapper } = await mountSwitcher()
+    await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    const search = wrapper.get('[data-testid="project-switcher-search"]')
+    await search.setValue('空间')
+    // 命中「默认空间/备用空间」:仅私有组,顺序仍是公共→私有→普通的投影
+    expect(wrapper.findAll('.switcher-group-label').map((n) => n.text())).toEqual(['私有项目'])
+    expect(wrapper.findAll('.switcher-option').length).toBe(2)
+    await search.setValue('')
+    expect(wrapper.findAll('.switcher-group-label').map((n) => n.text())).toEqual([
+      '公共项目', '私有项目', '普通项目',
+    ])
+    expect(wrapper.findAll('.switcher-option').length).toBe(4)
+    wrapper.unmount()
+  })
+
+  it('检索无匹配时给出提示且不显示空分组', async () => {
+    const { wrapper } = await mountSwitcher()
+    await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="project-switcher-search"]').setValue('不存在')
+    expect(wrapper.find('[data-testid="project-switcher-search-empty"]').text()).toBe('无匹配项目')
+    expect(wrapper.findAll('.switcher-group').length).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('关闭下拉后重开,检索词已清空', async () => {
+    const { wrapper } = await mountSwitcher()
+    await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="project-switcher-search"]').setValue('团队')
+    expect(wrapper.findAll('.switcher-option').length).toBe(1)
+    await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    const search = wrapper.get('[data-testid="project-switcher-search"]')
+    expect((search.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.findAll('.switcher-option').length).toBe(4)
     wrapper.unmount()
   })
 })

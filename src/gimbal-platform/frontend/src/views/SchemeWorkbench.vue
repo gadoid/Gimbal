@@ -468,7 +468,7 @@ async function onDeleteDataSet(datasetId: string) {
   flex: none; font-size: 0.6875rem; font-weight: 600;
   padding: 0.0625rem 0.375rem; border-radius: 0.1875rem; white-space: nowrap;
 }
-.save-state.is-dirty { color: var(--sl-warn); background: #fef3c7; }
+.save-state.is-dirty { color: var(--sl-warn); background: var(--proof-warning-bg); }
 .save-state.is-clean { color: var(--color-text-secondary); background: var(--soft-neutral-bg); }
 .editor-ops { display: flex; gap: 0.5rem; flex: none; }
 

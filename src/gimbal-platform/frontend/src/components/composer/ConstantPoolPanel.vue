@@ -189,8 +189,8 @@ function insertValue(e: ConstantEntry): void {
   font-weight: 700;
   flex-shrink: 0;
 }
-.cp-badge.generator { background: #f3e8ff; color: #6b21a8; }
-.cp-badge.literal { background: var(--soft-neutral-bg); color: #334155; }
+.cp-badge.generator { background: var(--proof-blocked-bg); color: var(--proof-blocked); }
+.cp-badge.literal { background: var(--soft-neutral-bg); color: var(--proof-text); }
 .cp-key,
 .cp-value {
   font-family: var(--font-mono);

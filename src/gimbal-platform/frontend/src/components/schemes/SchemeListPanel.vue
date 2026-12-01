@@ -93,10 +93,10 @@ defineEmits<{
 }
 .scheme-item:hover {
   border-color: var(--accent);
-  box-shadow: 0 1px 6px rgba(67, 56, 202, 0.12);
+  box-shadow: 0 1px 6px rgb(var(--proof-rgb-primary) / 0.12);
 }
 .scheme-item.selected {
-  border-color: var(--accent-soft-border); background: #f0f5ff;
+  border-color: var(--accent-soft-border); background: var(--proof-selected);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .scheme-main { display: flex; align-items: center; gap: 0.375rem; }
@@ -118,7 +118,7 @@ defineEmits<{
 .scheme-meta { display: flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; }
 .tag-default {
   font-size: 0.625rem; font-weight: 600; padding: 0.0625rem 0.375rem; border-radius: 0.1875rem;
-  color: #065f46; background: #d1fae5; white-space: nowrap;
+  color: var(--proof-passed); background: var(--proof-passed-bg); white-space: nowrap;
 }
 .badge {
   font-size: 0.625rem; font-weight: 600; padding: 0.0625rem 0.375rem; border-radius: 0.1875rem;

@@ -640,11 +640,11 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
 .sm-meta { margin: 0; font-size: 0.75rem; color: var(--color-text-secondary); }
 .sm-draft-chip {
   font-size: 0.6875rem; font-weight: 500; padding: 0.125rem 0.5rem; border-radius: 62.4375rem;
-  color: var(--sl-warn); background: rgb(245 158 11 / 10%); border: 1px solid rgb(245 158 11 / 40%);
+  color: var(--sl-warn); background: rgb(var(--proof-rgb-warning) / 10%); border: 1px solid rgb(var(--proof-rgb-warning) / 40%);
 }
 .sm-pub-chip {
   font-size: 0.6875rem; font-weight: 500; padding: 0.125rem 0.5rem; border-radius: 62.4375rem;
-  color: var(--sl-ok); background: rgb(34 197 94 / 10%); border: 1px solid rgb(34 197 94 / 40%);
+  color: var(--sl-ok); background: rgb(var(--proof-rgb-passed) / 10%); border: 1px solid rgb(var(--proof-rgb-passed) / 40%);
 }
 .sm-head-actions { display: flex; align-items: center; gap: 0.5rem; }
 /* 运行主按钮(原型 20):44px 双行 indigo,副行浅 indigo */
@@ -652,7 +652,7 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
   display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
   gap: 0.0625rem; box-sizing: border-box; height: 2.75rem; padding: 0 1.125rem;
   border: none; border-radius: 0.375rem; cursor: pointer; line-height: 1.2;
-  color: #fff; background: var(--accent);
+  color: var(--proof-on-primary); background: var(--accent);
 }
 .sm-run:hover:not(:disabled) { background: var(--accent-hover); }
 .sm-run:disabled { opacity: .5; cursor: not-allowed; }
@@ -668,20 +668,20 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
   padding: 0.5rem 0.875rem; border-radius: 0.5rem; font-size: 0.78125rem;
 }
 .sm-banner.info {
-  color: #1d4ed8; background: rgb(59 130 246 / 8%);
-  border: 1px solid rgb(59 130 246 / 35%);
+  color: var(--proof-hover); background: rgb(var(--proof-rgb-primary) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-primary) / 35%);
 }
 .sm-banner.warn {
-  color: var(--sl-warn); background: rgb(245 158 11 / 8%);
-  border: 1px solid rgb(245 158 11 / 40%);
+  color: var(--sl-warn); background: rgb(var(--proof-rgb-warning) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-warning) / 40%);
 }
 .sm-banner.bad {
-  color: var(--sl-bad); background: rgb(220 38 38 / 6%);
-  border: 1px solid rgb(220 38 38 / 35%);
+  color: var(--sl-bad); background: rgb(var(--proof-rgb-failed) / 6%);
+  border: 1px solid rgb(var(--proof-rgb-failed) / 35%);
 }
 .sm-banner.draft {
-  color: var(--color-text-strong); background: rgb(100 116 139 / 6%);
-  border: 1px solid rgb(100 116 139 / 30%);
+  color: var(--color-text-strong); background: rgb(var(--proof-rgb-muted) / 6%);
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%);
 }
 .sm-banner-ops button, .sm-banner.draft button {
   font-size: 0.75rem; padding: 0.25rem 0.75rem; border-radius: 0.375rem; cursor: pointer;
@@ -716,7 +716,7 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
 .sm-menu {
   position: absolute; right: 2rem; top: 8.25rem; z-index: 31;
   display: flex; flex-direction: column; min-width: 10.625rem;
-  border: 1px solid rgb(100 116 139 / 30%); border-radius: 0.625rem;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); border-radius: 0.625rem;
   background: var(--c-bg, #fff); box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
   padding: 0.25rem;
 }
@@ -724,13 +724,13 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
   text-align: left; padding: 0.5rem 0.75rem; font-size: 0.8125rem; cursor: pointer;
   border: none; background: transparent; color: inherit; border-radius: 0.375rem;
 }
-.sm-menu button:hover:not(:disabled) { background: rgb(59 130 246 / 8%); }
+.sm-menu button:hover:not(:disabled) { background: rgb(var(--proof-rgb-primary) / 8%); }
 .sm-menu button:disabled { opacity: .45; cursor: not-allowed; }
 .sm-menu .danger { color: var(--sl-bad, var(--sl-bad)); }
-.sm-loading, .sm-empty { padding: 2.5rem 0; text-align: center; color: rgb(100 116 139); font-size: 0.8125rem; }
+.sm-loading, .sm-empty { padding: 2.5rem 0; text-align: center; color: var(--proof-muted); font-size: 0.8125rem; }
 .btn-primary {
   padding: 0.4375rem 1rem; font-size: 0.8125rem; font-weight: 600; border: none;
-  border-radius: 0.5rem; cursor: pointer; color: #fff; background: var(--accent);
+  border-radius: 0.5rem; cursor: pointer; color: var(--proof-on-primary); background: var(--accent);
 }
 .btn-secondary {
   padding: 0.4375rem 0.875rem; font-size: 0.8125rem; border-radius: 0.5rem; cursor: pointer;

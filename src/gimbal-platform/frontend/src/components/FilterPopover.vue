@@ -228,13 +228,13 @@ function resetFilters() {
   gap: 0.25rem;
   padding: 0.375rem 0.75rem;
   font-size: 0.75rem;
-  color: #374151;
+  color: var(--proof-text);
   background: var(--c-surface);
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--proof-control-border);
   border-radius: 0.375rem;
   cursor: pointer;
 }
-.fp-trigger:hover { color: #111827; border-color: #9ca3af; }
+.fp-trigger:hover { color: var(--proof-text); border-color: var(--proof-muted); }
 .fp-trigger.active {
   color: var(--sl-accent);
   border-color: var(--sl-accent);
@@ -269,7 +269,7 @@ function resetFilters() {
   font-size: 0.75rem;
   cursor: pointer;
 }
-.fp-link:disabled { color: #c4c9d2; cursor: not-allowed; }
+.fp-link:disabled { color: var(--proof-muted); cursor: not-allowed; }
 
 .filter-panel-form {
   display: flex;
@@ -301,7 +301,7 @@ function resetFilters() {
   gap: 0.25rem;
   padding: 0.125rem 0.5rem;
   font-size: 0.71875rem;
-  color: #374151;
+  color: var(--proof-text);
   border: 1px solid var(--sl-line);
   border-radius: 0.625rem;
   cursor: pointer;
@@ -317,11 +317,11 @@ function resetFilters() {
 /* facets 计数徽标:弱化的次级信息(池兜底时不渲染) */
 .fp-count {
   margin-left: 0.125rem;
-  color: #9ca3af;
+  color: var(--proof-muted);
   font-size: 0.625rem;
   font-variant-numeric: tabular-nums;
 }
-.fp-check:has(input:checked) .fp-count { color: #6f9bff; }
+.fp-check:has(input:checked) .fp-count { color: var(--proof-primary); }
 
 /* 分段钮(更新时间) */
 .seg { display: inline-flex; border: 1px solid var(--sl-line); border-radius: 0.375rem; overflow: hidden; }
@@ -331,9 +331,9 @@ function resetFilters() {
   background: transparent;
   border: none;
   cursor: pointer;
-  color: #5a6273;
+  color: var(--proof-muted);
 }
-.seg-btn.active { background: var(--sl-accent); color: #fff; font-weight: 600; }
+.seg-btn.active { background: var(--sl-accent); color: var(--proof-on-primary); font-weight: 600; }
 
 .filter-badge {
   display: inline-flex;
@@ -372,11 +372,11 @@ function resetFilters() {
   padding: 0.3125rem 0.875rem;
   font-size: 0.75rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--proof-on-primary);
   background: var(--sl-accent);
   border: none;
   border-radius: 0.375rem;
   cursor: pointer;
 }
-.fp-apply:hover { background: #265fd4; }
+.fp-apply:hover { background: var(--proof-light-primary); }
 </style>

@@ -1,61 +1,98 @@
 /* ──────────────────────────────────────────────────────────────────
  * theme.css — Spec-1 design tokens.
  *
- * Single source of truth for the gimbal-platform palette, typography,
- * and a few semantic accents.  All Element-Plus primary-color overrides
- * live in override.css and reference these variables.
+ * 2026-12-01 起调色板真源换成 Proof Design V1.1(styles/proof/
+ * proof.tokens.json → 生成 proof.tokens.css,main.ts 最先加载):本文件
+ * 的 --color-* / --accent* / 状态色 / --avatar-* 全部是 --proof-* 语义
+ * 令牌的 **别名**,不再写 hex;深浅主题由 --proof-* 自身翻转
+ * (html[data-theme="dark"]),这里不再需要夜间覆盖块。
+ *
+ * 映射口径(规范 §4.2 / §4.3):
+ *   - 文字两级:primary → text;secondary / tertiary → muted(规范只定义
+ *     text / muted 两级,tertiary 不再单独降一档 —— 全部达 AA);
+ *   - accent(indigo)族 → primary / hover / selected,软底边线用远山色阶
+ *     300(装饰档);
+ *   --red/--green/--amber → failed / passed / warning;
+ *   --avatar-N = 分类色(时间线圆点 / 首字圆徽):规范 chart_1..5 + 品牌
+ *     色阶三档补足 8 位,与状态色解耦。
+ * 旧的 Element-Plus override.css 已不存在;全站 typography 仍取这里。
  * ────────────────────────────────────────────────────────────────── */
 
 :root {
   /* surfaces */
-  --color-bg-primary: #ffffff;
-  --color-bg-secondary: #f5f3ee;
+  --color-bg-primary: var(--proof-bg);
+  --color-bg-secondary: var(--proof-subtle);
+  /* 兼容名(部分组件以 var(--color-bg, #fff) 兜底引用过,此前从未定义) */
+  --color-bg: var(--proof-surface);
 
-  /* text —— 日面阶梯整体下移一档(2026-11-23 对比度实证修复):原
-   * tertiary #94a3b8 在白底仅 2.56:1、暖次底 #f5f3ee 仅 2.31:1,连
-   * large-text 的 3:1 都不达;而原 secondary #64748b 在暖次底也只有
-   * 4.29:1 —— 三级色要达 AA 就不可能比次级色浅,单改三级会把层级
-   * 压平,故两级同移。新值在三个日面(白 / #f8fafc / #f5f3ee)全部
-   * AA:secondary 6.24 / 5.96 / 5.62,tertiary 5.05 / 4.83 / 4.55;
-   * 一级之差的层级与夜间阶梯(#9b9b9b / #909090,见 dual-theme.css)
-   * 同构。 */
-  --color-text-primary: #1f2933;
-  --color-text-secondary: #526276;
-  --color-text-tertiary: #607086;
+  /* text */
+  --color-text-primary: var(--proof-text);
+  --color-text-secondary: var(--proof-muted);
+  --color-text-tertiary: var(--proof-muted);
+  --color-text-strong: var(--proof-text);
+  --color-text-danger: var(--proof-failed);
+  --color-success: var(--proof-passed);
+  --color-danger: var(--proof-failed);
 
   /* borders */
-  --color-border-tertiary: #e2e8f0;
-  --color-border-secondary: #cbd5e1;
+  --color-border-tertiary: var(--proof-border);
+  --color-border-secondary: var(--proof-control-border);
 
   /* typography — system stacks so we don't ship a webfont in spec-1;
      --font-sans 与 tailwind.config fontFamily.sans 同源(栈值上提为变量) */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  /* 规范 §5:英文 Inter(未分发 webfont,系统栈回退)/ 中文 Noto Sans SC
+     (思源黑体)—— 显式列进栈,中文不再落到浏览器按语言猜的默认字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter,
+    "Helvetica Neue", Arial, "Noto Sans", "Noto Sans SC", "Noto Sans CJK SC",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
 
-  /* accent (indigo) */
-  --accent: #4338ca;
-  --accent-hover: #3730a3;
-  --accent-soft: #eef2ff;
-  --accent-soft-border: #c7d2fe;
+  /* accent(原 indigo;现为规范 primary 远山) */
+  --accent: var(--proof-primary);
+  --accent-hover: var(--proof-hover);
+  --accent-soft: var(--proof-selected);
+  --accent-soft-border: var(--proof-brand-mountain-300);
 
   /* status */
-  --red: #e24b4a;
-  --green: #22c55e;
-  --amber: #f59e0b;
+  --red: var(--proof-failed);
+  --green: var(--proof-passed);
+  --amber: var(--proof-warning);
+
+  /* 业务域分类色(系统 chip:fin / logi / wms / mall / common):规范 chart_1..5
+     分类序列(§4.5),前景 + 软底成对;与 tailwind domain.* 同源。chip 恒带
+     文字标签,分类色不得被解读为通过 / 失败。 */
+  --domain-fin: var(--proof-chart-4);
+  --domain-fin-bg: var(--proof-blocked-bg);
+  --domain-logi: var(--proof-chart-1);
+  --domain-logi-bg: var(--proof-info-bg);
+  --domain-wms: var(--proof-chart-3);
+  --domain-wms-bg: var(--proof-warning-bg);
+  --domain-mall: var(--proof-chart-5);
+  --domain-mall-bg: var(--proof-failed-bg);
+  --domain-common: var(--proof-pending);
+  --domain-common-bg: var(--proof-pending-bg);
 
   /* avatar — 用户首字圆徽的分类色板(与 accent / 状态色解耦,只用来
-     区分"这是哪个账号")。取模规则见 utils/avatarColor.ts。
-     与既有 token 同值的两档直接引用,不重复录字面量。 */
-  --avatar-1: var(--green);
-  --avatar-2: #3b82f6;
-  --avatar-3: #a855f7;
-  --avatar-4: var(--amber);
-  --avatar-5: #ef4444;
-  --avatar-6: #06b6d4;
-  --avatar-7: #8b5cf6;
-  --avatar-8: #ec4899;
+     区分"这是哪个账号")。取模规则见 utils/avatarColor.ts;时间线圆点
+     色板(useTimelineColors)同一套。前五位 = 规范 chart_1..5(随主题翻转:
+     浅色主题是深调、深色主题是浅调),后三位用品牌色阶补足(浅色取 700 档、
+     深色取 300 档);圆徽上的字走 --avatar-ink,随主题反相保对比。 */
+  --avatar-ink: var(--proof-on-primary);
+  --avatar-1: var(--proof-chart-1);
+  --avatar-2: var(--proof-chart-2);
+  --avatar-3: var(--proof-chart-3);
+  --avatar-4: var(--proof-chart-4);
+  --avatar-5: var(--proof-chart-5);
+  --avatar-6: var(--proof-brand-dawn-700);
+  --avatar-7: var(--proof-brand-mist-700);
+  --avatar-8: var(--proof-brand-mountain-900);
+}
+
+html[data-theme="dark"] {
+  --avatar-6: var(--proof-brand-dawn-300);
+  --avatar-7: var(--proof-brand-mist-300);
+  --avatar-8: var(--proof-brand-mountain-300);
 }
 
 body {
@@ -70,6 +107,14 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* 滚动条车道常驻:路由切换(page-fade out-in 有一帧空页)/ 项目切换在途 /
+   列表筛选时页面高度短时不足一屏,纵向滚动条消失又出现会让整个内容区
+   横向抖一下(经典滚动条 15px)。常驻车道后内容区宽度恒定;叠加式滚动条
+   (macOS 默认)本就不占位,无影响。登录 / 注册壳是两栏布局,不受居中偏移影响。 */
+html {
+  scrollbar-gutter: stable;
+}
+
 #app {
   min-height: 100vh;
 }
@@ -81,7 +126,7 @@ body {
   align-items: center;
 }
 .page-title .el-icon {
-  color: var(--accent, #4f46e5);
+  color: var(--accent);
   font-size: 1.25rem;
 }
 
@@ -120,13 +165,20 @@ button:active:not(:disabled) { transition: transform .08s ease; }
 /* 列表行悬停过渡(背景已有,补渐变) */
 .slib-table tbody tr, .srt-table tbody tr { transition: background-color .15s ease; }
 
-/* 减弱动效偏好:全关 */
+/* 减弱动效偏好:全关(含侧栏宽度 / 项目区高度过渡 —— 规范 §8 尊重
+   prefers-reduced-motion) */
 @media (prefers-reduced-motion: reduce) {
   .page-fade-enter-active, .page-fade-leave-active,
   .pop-enter-active, .pop-leave-active,
   button, .slib-table tbody tr, .srt-table tbody tr {
     transition: none !important;
     transform: none !important;
+    animation: none !important;
+  }
+  /* chrome 的宽度 / 高度 / 透明度 / 图标翻转:只关过渡,静态 transform 保留
+     (折叠态的箭头方向靠 rotate 180° 表达,不是动画) */
+  .sidebar, .sidebar *, main.transition-\[margin\] {
+    transition: none !important;
     animation: none !important;
   }
 }

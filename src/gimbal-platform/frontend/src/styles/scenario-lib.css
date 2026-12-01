@@ -11,33 +11,39 @@
  * 各自算一套色值一定会漂移,所以只有这一份。
  * ────────────────────────────────────────────────────────────────── */
 
-/* ── 色板(§五)────────────────────────────────────────────────── */
+/* ── 色板(§五)—— 2026-12-01 起全部是 Proof Design V1.1 语义令牌的别名
+   (真源 styles/proof/proof.tokens.json);深浅由 --proof-* 自身翻转,
+   夜间不再需要覆盖块。口径:accent → primary 远山;ok/bad/warn → passed /
+   failed / warning(规范 §4.3);ink 两级(规范只定义 text / muted);星标 =
+   品牌点缀晨光(accent,不是警告色)。────────────────────────────── */
 :root {
-  --sl-accent: #2f6fed;
-  --sl-accent-soft: #e7effe;
-  --sl-ok: #15803d;
-  --sl-ok-soft: #e4f5ea;
-  --sl-bad: #dc2626;
-  --sl-bad-soft: #fee2e2;
-  --sl-warn: #b45309;
-  --sl-warn-soft: #fef3e2;
-  --sl-ink: #10151c;
-  --sl-ink-2: #5b6472;
-  --sl-ink-3: #8b93a1;
-  --sl-line: #e1e5eb;
-  --sl-divider: #eef0f3;
-  --sl-canvas: #f3f5f8;
-  --sl-star: #eab308;
-  --sl-star-off: #c7cdd6;
-  /* 列表行悬停底(日间近白微蓝;夜面在 dual-theme.css 覆写为深色抬升) */
-  --sl-row-hover: #f7faff;
+  --sl-accent: var(--proof-primary);
+  --sl-accent-soft: var(--proof-selected);
+  --sl-accent-soft-border: var(--proof-brand-mountain-300);
+  --sl-ok: var(--proof-passed);
+  --sl-ok-soft: var(--proof-passed-bg);
+  --sl-bad: var(--proof-failed);
+  --sl-bad-soft: var(--proof-failed-bg);
+  --sl-warn: var(--proof-warning);
+  --sl-warn-soft: var(--proof-warning-bg);
+  --sl-ink: var(--proof-text);
+  --sl-ink-2: var(--proof-muted);
+  --sl-ink-3: var(--proof-muted);
+  --sl-ink-soft: var(--proof-muted);
+  --sl-line: var(--proof-border);
+  --sl-line-strong: var(--proof-control-border);
+  --sl-divider: var(--proof-subtle);
+  --sl-canvas: var(--proof-bg);
+  --sl-star: var(--proof-accent);
+  --sl-star-off: var(--proof-border);
+  --sl-success: var(--proof-passed);
+  /* 列表行悬停底 */
+  --sl-row-hover: var(--proof-subtle);
 
-  /* 表头三档(冷墨阶)。此前是「浅灰带 + 纯黑 700 字 + 2px 纯黑线」——
-     报纸味重,而且暖灰带压在冷白页底上显脏。换成偏冷的蓝白带、深海军蓝字、
-     细一档的墨线:层级没丢,颜色更沉。 */
-  --sl-th-bg: #f1f5fb;
-  --sl-th-ink: #3d5578;
-  --sl-th-rule: #2a3342;
+  /* 表头三档:抬升带 subtle / 正文色 / 控件边线档 */
+  --sl-th-bg: var(--proof-subtle);
+  --sl-th-ink: var(--proof-text);
+  --sl-th-rule: var(--proof-control-border);
 }
 
 .slib {
@@ -163,7 +169,7 @@
   padding: 0 1rem;
   font-size: 0.78125rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--proof-on-primary);
   background: var(--sl-accent);
   border: none;
   border-radius: 0.5rem;
@@ -171,7 +177,7 @@
   /* 工具条挤窄时主按钮不许换行 —— 「+ 新增认证」断成两行会读成两个动作 */
   white-space: nowrap;
 }
-.slib-create:hover { background: #265fd4; }
+.slib-create:hover { background: var(--proof-hover); }
 
 /* ── .lib-card 表格外层容器(§五 复用组件)──────────────────────
    2026-11-05 分页位置轮:容器定高 ≈ 10 行(短行家族 560px),每页行数
@@ -279,14 +285,14 @@
   font-weight: 600;
   color: var(--sl-accent);
   background: var(--sl-accent-soft);
-  border: 1px solid #bcd0f7;
+  border: 1px solid var(--proof-brand-mountain-300);
   border-radius: 62.4375rem;
   cursor: pointer;
   white-space: nowrap;
 }
 /* 选中态与展开态同色:都是"这条正被用着",不给第三个填充值。
    (.open = 方案内联面板展开;.on = 当前条件与该分组一致) */
-.schemes-chip:hover, .schemes-chip.open, .schemes-chip.on { background: #d8e6fd; }
+.schemes-chip:hover, .schemes-chip.open, .schemes-chip.on { background: var(--proof-selected); }
 .schemes-chip:disabled { opacity: 0.6; cursor: default; }
 .create-scheme-chip {
   display: inline-flex;
@@ -358,7 +364,7 @@
 
 /* ── 方案内联预览面板(展开行)────────────────────────────────── */
 .scheme-panel-row td {
-  background: #f4f8ff;
+  background: var(--proof-subtle);
   border-left: 3px solid var(--sl-accent);
   padding: 0.875rem 1rem;
 }
@@ -488,7 +494,7 @@
   text-align: center;
   color: var(--sl-accent);
   background: var(--c-surface);
-  border: 1px solid #bcd0f7;
+  border: 1px solid var(--proof-brand-mountain-300);
   border-radius: 0.5rem;
   text-decoration: none;
   font-size: 0.71875rem;
@@ -813,7 +819,7 @@
   border-radius: 0.4375rem;
   transition: background 0.12s ease;
 }
-.wrow:hover { background: #f6f8fa; }
+.wrow:hover { background: var(--proof-subtle); }
 .wrow-name {
   min-width: 0;
   font-weight: 600;
@@ -850,7 +856,7 @@
   font-weight: 600;
   color: var(--sl-accent);
   text-decoration: none;
-  border: 1px solid #bcd0f7;   /* accent 的中间调,色板里没有第二档 */
+  border: 1px solid var(--proof-brand-mountain-300);   /* accent 的中间调,色板里没有第二档 */
   border-radius: 0.375rem;
   transition: background 0.12s ease;
 }

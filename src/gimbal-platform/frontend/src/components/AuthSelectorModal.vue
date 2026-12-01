@@ -133,7 +133,7 @@ function confirm() {
 
 .origin-note {
   margin: 0.125rem 0 0;
-  color: var(--color-text-secondary, #6b7280);
+  color: var(--color-text-secondary, var(--proof-muted));
   font-size: 0.6875rem;
 }
 
@@ -151,7 +151,7 @@ function confirm() {
   background: transparent;
   border: none;
   cursor: pointer;
-  color: #5a6273;
+  color: var(--proof-muted);
 }
-.seg-btn.active { background: var(--sl-accent); color: #fff; font-weight: 600; }
+.seg-btn.active { background: var(--sl-accent); color: var(--proof-on-primary); font-weight: 600; }
 </style>

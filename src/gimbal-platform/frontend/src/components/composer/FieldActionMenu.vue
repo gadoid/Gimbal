@@ -216,13 +216,13 @@ function emitRegistry() { emit('fieldRegistry', props.field); emit('close') }
   position: static; transform: none;
   flex-shrink: 0;
   width: 1.875rem; height: auto; min-height: 1.625rem;
-  border: 1.5px solid var(--color-border-tertiary); border-radius: 0.5rem; background: #fafbfc;
-  color: #4f46e5; cursor: pointer;
+  border: 1.5px solid var(--color-border-tertiary); border-radius: 0.5rem; background: var(--proof-subtle);
+  color: var(--proof-primary); cursor: pointer;
   font-size: 0.8125rem; font-weight: 700; line-height: 1;
   display: flex; align-items: center; justify-content: center;
   transition: all 0.15s;
 }
-.fa-menu-btn:hover { background: #e0e7ff; border-color: #c7d2fe; color: var(--accent-hover); }
+.fa-menu-btn:hover { background: var(--proof-selected); border-color: rgb(var(--proof-rgb-primary) / 0.4); color: var(--accent-hover); }
 
 /* 就地浮层(与 FieldForm cand-list 同模式:绝对定位 + 阴影) */
 .fa-menu {
@@ -237,7 +237,7 @@ function emitRegistry() { emit('fieldRegistry', props.field); emit('close') }
   display: flex; align-items: center; gap: 0.5rem;
   padding: 0.375rem 0.625rem; border: none; border-radius: 0.375rem;
   background: transparent; cursor: pointer; font-size: 0.75rem;
-  text-align: left; color: #1a1d24;
+  text-align: left; color: var(--proof-text);
 }
 .fa-item:hover { background: var(--soft-neutral-bg); }
 .fa-item.disabled { opacity: 0.45; cursor: not-allowed; }
@@ -260,8 +260,8 @@ function emitRegistry() { emit('fieldRegistry', props.field); emit('close') }
   padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; text-align: center;
   font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
 }
-.fa-badge.extract { background: #d1fae5; color: #065f46; }
-.fa-badge.config { background: #eef2ff; color: var(--accent); }
+.fa-badge.extract { background: var(--proof-passed-bg); color: var(--proof-passed); }
+.fa-badge.config { background: var(--proof-selected); color: var(--accent); }
 .fa-src { font-size: 0.625rem; color: var(--color-text-tertiary); }
 .fa-ds-hint {
   margin: 0.125rem 0.25rem; font-size: 0.625rem; color: var(--sl-warn);

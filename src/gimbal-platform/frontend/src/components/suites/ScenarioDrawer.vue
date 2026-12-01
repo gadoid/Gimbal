@@ -81,13 +81,13 @@ onMounted(() => void load())
 <style scoped>
 .sdrw {
   display: flex; flex-direction: column; gap: 0.5rem; min-height: 7.5rem;
-  border: 1px solid rgb(100 116 139 / 22%); border-radius: 0.625rem;
-  padding: 0.625rem 0.75rem; background: rgb(100 116 139 / 4%);
+  border: 1px solid rgb(var(--proof-rgb-muted) / 22%); border-radius: 0.625rem;
+  padding: 0.625rem 0.75rem; background: rgb(var(--proof-rgb-muted) / 4%);
 }
 .sdrw-title { margin: 0; font-size: 0.78125rem; font-weight: 600; }
 .sdrw-search {
   padding: 0.4375rem 0.625rem; font-size: 0.78125rem; border-radius: 0.5rem;
-  border: 1px solid rgb(100 116 139 / 30%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); background: transparent; color: inherit;
 }
 .sdrw-list {
   margin: 0; padding: 0; list-style: none;
@@ -98,14 +98,14 @@ onMounted(() => void load())
   display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
   border-radius: 0.375rem; font-size: 0.78125rem; cursor: grab;
 }
-.sdrw-item:hover { background: rgb(59 130 246 / 8%); }
+.sdrw-item:hover { background: rgb(var(--proof-rgb-primary) / 8%); }
 .sdrw-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sdrw-in { flex: none; font-size: 0.6875rem; color: rgb(100 116 139); }
+.sdrw-in { flex: none; font-size: 0.6875rem; color: var(--proof-muted); }
 .sdrw-add {
   flex: none; width: 1.375rem; height: 1.375rem; border-radius: 0.375rem; cursor: pointer;
   border: 1px solid var(--accent-soft-border); color: var(--accent); background: transparent;
   font-size: 0.875rem; line-height: 1;
 }
-.sdrw-empty { font-size: 0.75rem; color: rgb(100 116 139); padding: 0.625rem 0; text-align: center; }
-.sdrw-note { margin: 0; font-size: 0.6875rem; color: rgb(100 116 139); }
+.sdrw-empty { font-size: 0.75rem; color: var(--proof-muted); padding: 0.625rem 0; text-align: center; }
+.sdrw-note { margin: 0; font-size: 0.6875rem; color: var(--proof-muted); }
 </style>

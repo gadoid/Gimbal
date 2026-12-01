@@ -194,9 +194,9 @@ onMounted(() => { void reload() })
   border: 1px solid var(--sl-line);
 }
 .mode-chip.chain, .mode-chip.fanout, .mode-chip.compose {
-  color: #6d28d9;
-  background: rgb(139 92 246 / 8%);
-  border-color: rgb(139 92 246 / 30%);
+  color: var(--proof-blocked);
+  background: rgb(var(--proof-rgb-blocked) / 8%);
+  border-color: rgb(var(--proof-rgb-blocked) / 30%);
 }
 .draft-chip {
   font-size: 0.65625rem;
@@ -248,7 +248,7 @@ onMounted(() => { void reload() })
   background: var(--sl-accent-soft);
   border: 1px solid var(--sl-accent-soft-border, var(--sl-accent));
 }
-.run-btn:hover:not(:disabled) { background: var(--sl-accent); color: #fff; }
+.run-btn:hover:not(:disabled) { background: var(--sl-accent); color: var(--proof-on-primary); }
 .run-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .view-btn {
   font-size: 0.75rem;

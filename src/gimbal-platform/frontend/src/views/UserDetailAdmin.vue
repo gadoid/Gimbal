@@ -122,10 +122,10 @@ onMounted(async () => {
   font-size: 0.6875rem; font-weight: 600; padding: 0.125rem 0.5rem;
   border-radius: 62.4375rem; white-space: nowrap;
   background: var(--color-signal-soft, var(--soft-accent-bg));
-  color: var(--color-signal, #1f55c4);
+  color: var(--color-signal, var(--proof-hover));
 }
-.udt-pill.is-on { background: #e4f5ea; color: var(--sl-ok); }
-.udt-pill.is-off { background: #eef0f3; color: #5b6472; }
+.udt-pill.is-on { background: var(--proof-passed-bg); color: var(--sl-ok); }
+.udt-pill.is-off { background: var(--proof-subtle); color: var(--proof-muted); }
 .udt-kv { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
 .udt-kv th {
   width: 6rem; text-align: left; font-weight: 500;

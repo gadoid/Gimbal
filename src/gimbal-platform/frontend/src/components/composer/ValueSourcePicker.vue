@@ -240,7 +240,7 @@ const filtered = computed(() => {
 }
 .vs-filter:focus {
   outline: none;
-  border-color: #4f46e5;
+  border-color: var(--proof-primary);
 }
 .vs-refresh {
   padding: 0.3125rem 0.75rem;
@@ -252,7 +252,7 @@ const filtered = computed(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.vs-refresh:hover:not(:disabled) { border-color: #4f46e5; }
+.vs-refresh:hover:not(:disabled) { border-color: var(--proof-primary); }
 .vs-refresh:disabled { opacity: 0.5; cursor: not-allowed; }
 /* §13.5 参数段:参数行 + 确认钮(靛蓝主行动色,与工具栏次级行动区分) */
 .vsp-params { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.5rem; }
@@ -261,7 +261,7 @@ const filtered = computed(() => {
 .vsp-param-row code { font-size: 0.6875rem; color: var(--c-text-secondary); }
 .vsp-param-query {
   align-self: flex-end; padding: 0.3125rem 0.875rem; font-size: 0.75rem;
-  border: 1px solid #4f46e5; border-radius: 0.375rem; background: #4f46e5;
+  border: 1px solid var(--proof-primary); border-radius: 0.375rem; background: var(--proof-light-primary);
   color: #fff; cursor: pointer;
 }
 .vsp-param-query:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -273,14 +273,14 @@ const filtered = computed(() => {
   line-height: 1.6;
 }
 .vsp-truncated {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  background: var(--proof-warning-bg);
+  border: 1px solid rgb(var(--proof-rgb-warning) / 0.4);
+  color: var(--proof-warning);
 }
 .vsp-stale {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--proof-failed-bg);
+  border: 1px solid rgb(var(--proof-rgb-failed) / 0.4);
+  color: var(--proof-failed);
 }
 .vsp-error {
   padding: 0.25rem 0;
@@ -289,15 +289,15 @@ const filtered = computed(() => {
   margin: 0 0 0.5rem;
   padding: 0.375rem 0.625rem;
   border-radius: 0.375rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--proof-failed-bg);
+  border: 1px solid rgb(var(--proof-rgb-failed) / 0.4);
+  color: var(--proof-failed);
   font-size: 0.75rem;
   line-height: 1.6;
 }
 .vsp-auth-link {
   font-size: 0.75rem;
-  color: #4f46e5;
+  color: var(--proof-primary);
 }
 .vsp-table {
   width: 100%;
@@ -323,7 +323,7 @@ const filtered = computed(() => {
   max-width: 15rem;
 }
 .vsp-row { cursor: pointer; }
-.vsp-row:hover td { background: #eef2ff; }
+.vsp-row:hover td { background: var(--proof-selected); }
 .vsp-empty {
   padding: 1.25rem 0;
   text-align: center;

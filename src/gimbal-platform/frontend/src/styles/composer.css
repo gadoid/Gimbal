@@ -175,7 +175,7 @@
   background: transparent; border: none; border-radius: 0.25rem;
   color: var(--c-text-tertiary); cursor: pointer; font-size: 1rem;
 }
-.c-kv-del:hover { background: #fef2f2; color: #ef4444; }
+.c-kv-del:hover { background: var(--proof-failed-bg); color: var(--proof-failed); }
 @media (max-width: 720px) {
   .c-kv-row { grid-template-columns: 1fr 1.75rem; }
   .c-kv-row .c-kv-sep { display: none; }
@@ -265,27 +265,32 @@
   background: var(--soft-neutral-bg);
   color: var(--color-text-strong);
 }
-.c-ns-sys.s-fin { background: #eef2ff; color: var(--accent); }
-.c-ns-sys.s-logi { background: #cffafe; color: #0e7490; }
-.c-ns-sys.s-wms { background: #f3e8ff; color: #6b21a8; }
-.c-ns-sys.s-mall { background: #fce7f3; color: #9d174d; }
+.c-ns-sys.s-fin { background: var(--domain-fin-bg); color: var(--domain-fin); }
+.c-ns-sys.s-logi { background: var(--domain-logi-bg); color: var(--domain-logi); }
+.c-ns-sys.s-wms { background: var(--domain-wms-bg); color: var(--domain-wms); }
+.c-ns-sys.s-mall { background: var(--domain-mall-bg); color: var(--domain-mall); }
 .c-ns-sys.s-common { background: var(--soft-neutral-bg); color: var(--color-text-strong); }
 .c-ns-count { font-size: 0.6875rem; color: var(--c-text-tertiary); }
 
-/* ── tokens (若 theme.css 已定义则引用, 否则在此落地) ── */
+/* ── tokens —— 2026-12-01 起全部是 Proof Design V1.1 语义令牌的别名
+   (真源 styles/proof/proof.tokens.json),深浅随 --proof-* 翻转:
+   surface/border/subtle 直取;输入底 = surface、输入边 = control_border
+   (规范 §4.4 组件映射);文字两级 text / muted;accent → primary。 ── */
 :root {
-  --c-surface: #ffffff;
-  --c-border: #e2e8f0;
-  --c-border-strong: #cbd5e1;
-  --c-divider: #f1f5f9;
-  --c-bg-secondary: #f8fafc;
-  --c-text: #1f2933;
-  /* 与 theme.css 日面阶梯同步(2026-11-23 对比度修复,实证见彼处注) */
-  --c-text-secondary: #526276;
-  --c-text-tertiary: #607086;
-  --c-field-bg: #f8fafc;
-  --c-field-border: #e2e8f0;
-  --c-accent: #4338ca;
-  --c-accent-soft: #eef2ff;
-  --c-accent-soft-border: #c7d2fe;
+  --c-surface: var(--proof-surface);
+  --c-border: var(--proof-border);
+  --c-border-strong: var(--proof-control-border);
+  --c-divider: var(--proof-subtle);
+  --c-bg-secondary: var(--proof-subtle);
+  --c-bg: var(--proof-surface);
+  --c-bg-primary: var(--proof-surface);
+  --c-text: var(--proof-text);
+  --c-text-primary: var(--proof-text);
+  --c-text-secondary: var(--proof-muted);
+  --c-text-tertiary: var(--proof-muted);
+  --c-field-bg: var(--proof-surface);
+  --c-field-border: var(--proof-control-border);
+  --c-accent: var(--proof-primary);
+  --c-accent-soft: var(--proof-selected);
+  --c-accent-soft-border: var(--proof-brand-mountain-300);
 }

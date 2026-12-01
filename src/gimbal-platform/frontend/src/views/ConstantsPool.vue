@@ -79,7 +79,7 @@
             <TableCell><code>{{ row.name }}</code></TableCell>
             <TableCell>
               <span class="chip" :class="row.entry_kind === 'generator'
-                ? 'bg-amber-50 text-amber-800' : 'bg-signal-soft text-signal'">
+                ? 'bg-warning-bg text-warning' : 'bg-signal-soft text-signal'">
                 {{ row.entry_kind === 'generator' ? '生成器' : '常量' }}
               </span>
             </TableCell>
@@ -561,13 +561,13 @@ function copySpec(): void {
 .params-table { @apply text-caption font-normal; width: 100%; border-collapse: collapse; }
 .params-table th,
 .params-table td { padding: 0.3125rem 0.5rem; text-align: left; }
-.params-table td { border-bottom: 1px solid var(--c-divider, #eef1f5); }
+.params-table td { border-bottom: 1px solid var(--c-divider, var(--proof-border)); }
 .params-table tbody tr:last-child td { border-bottom: none; }
 .example-row { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
 .example-json {
   @apply text-caption font-normal;
   font-family: var(--font-mono, monospace);
-  background: #f6f8fa;
+  background: var(--proof-subtle);
   border-radius: 0.375rem;
   padding: 0.375rem 0.625rem;
   margin: 0;
@@ -588,7 +588,7 @@ function copySpec(): void {
 .kind-chip {
   @apply text-caption font-normal;
   border: 1px solid var(--c-border, var(--sl-line));
-  background: #f6f8fa;
+  background: var(--proof-subtle);
   border-radius: 0.75rem;
   padding: 0.125rem 0.625rem;
   font-family: var(--font-mono, monospace);
@@ -608,9 +608,9 @@ function copySpec(): void {
   background: transparent;
   border: none;
   cursor: pointer;
-  color: #5a6273;
+  color: var(--proof-muted);
 }
-.seg-btn.active { background: var(--sl-accent); color: #fff; font-weight: 600; }
+.seg-btn.active { background: var(--sl-accent); color: var(--proof-on-primary); font-weight: 600; }
 .seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .param-hint { display: block; margin-top: 0.125rem; }
 .spec-preview { display: flex; align-items: center; gap: 0.5rem; width: 100%; }
@@ -618,7 +618,7 @@ function copySpec(): void {
   @apply text-caption font-normal;
   flex: 1;
   font-family: var(--font-mono, monospace);
-  background: #f6f8fa;
+  background: var(--proof-subtle);
   border-radius: 0.375rem;
   padding: 0.375rem 0.625rem;
   margin: 0;

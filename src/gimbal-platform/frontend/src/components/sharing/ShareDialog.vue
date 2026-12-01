@@ -125,7 +125,7 @@ async function confirm(): Promise<void> {
 
 <style scoped>
 .share-dialog { min-width: 26.25rem; }
-.section-label { font-size: 0.75rem; color: rgb(100 116 139); margin: 0.25rem 0; }
+.section-label { font-size: 0.75rem; color: var(--proof-muted); margin: 0.25rem 0; }
 .share-list {
   max-height: 13.75rem; overflow-y: auto; display: flex;
   flex-direction: column; gap: 0.25rem; margin: 0.5rem 0;
@@ -135,9 +135,9 @@ async function confirm(): Promise<void> {
   border-radius: 0.375rem; cursor: pointer; border: 1px solid transparent;
 }
 .share-item:hover { background: rgb(0 0 0 / 4%); }
-.share-item.picked { border-color: hsl(var(--sd-primary)); background: hsl(var(--sd-accent)); }
+.share-item.picked { border-color: var(--proof-primary); background: var(--proof-selected); }
 .share-item .who { display: flex; gap: 0.5rem; align-items: baseline; flex: 1; }
 .share-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.5rem; }
-.muted { color: rgb(100 116 139); }
+.muted { color: var(--proof-muted); }
 .small { font-size: 0.75rem; }
 </style>

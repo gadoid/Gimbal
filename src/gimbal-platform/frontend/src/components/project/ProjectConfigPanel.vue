@@ -482,14 +482,14 @@ watch(() => props.projectId, () => void loadAll())
   padding: 0 0.875rem;
   font-size: 0.78125rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--proof-on-primary);
   background: var(--sl-accent);
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   white-space: nowrap;
 }
-.save-btn:hover { background: #265fd4; }
+.save-btn:hover { background: var(--proof-light-primary); }
 .save-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ── 默认值只读视图 ───────────────────────────────────────────── */

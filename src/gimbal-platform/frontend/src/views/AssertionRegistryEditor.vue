@@ -633,30 +633,30 @@ async function save() {
   border-bottom: 1px solid var(--color-border-tertiary);
 }
 .are-row:last-child { border-bottom: none; }
-.are-row:hover { background: #f8faff; }
-.are-row.are-active { background: #f0f5ff; box-shadow: inset 2px 0 0 var(--accent); }
+.are-row:hover { background: var(--proof-selected); }
+.are-row.are-active { background: var(--proof-selected); box-shadow: inset 2px 0 0 var(--accent); }
 .are-row.are-dead { opacity: .55; }
 .are-row.are-legacy { opacity: .55; }
 .are-name { font-weight: 600; color: var(--color-text-primary); min-width: 6rem; }
 .are-anchor {
   font-family: var(--font-mono); font-size: 0.6875rem; color: var(--accent);
-  background: #eef2ff; border-radius: 0.1875rem; padding: 0.0625rem 0.375rem;
+  background: var(--proof-selected); border-radius: 0.1875rem; padding: 0.0625rem 0.375rem;
   white-space: nowrap;
 }
 .are-anchor-none { font-family: inherit; color: var(--color-text-secondary); background: var(--soft-neutral-bg); }
 .are-anchor-jump {
-  border: none; background: transparent; color: #7c3aed; cursor: pointer;
+  border: none; background: transparent; color: var(--proof-blocked); cursor: pointer;
   font-size: 0.75rem; padding: 0 0.125rem; margin-left: 0.125rem;
 }
-.are-anchor-jump:hover { color: #4c1d95; }
+.are-anchor-jump:hover { color: var(--proof-blocked); }
 .are-inject {
-  flex: 1; font-family: var(--font-mono); font-size: 0.6875rem; color: #334155;
+  flex: 1; font-family: var(--font-mono); font-size: 0.6875rem; color: var(--proof-text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .are-count { font-size: 0.6875rem; color: var(--color-text-secondary); white-space: nowrap; }
 .are-dead-mark {
   font-size: 0.625rem; font-weight: 700; color: var(--sl-warn);
-  background: #fef3c7; border-radius: 0.1875rem; padding: 0.0625rem 0.3125rem;
+  background: var(--proof-warning-bg); border-radius: 0.1875rem; padding: 0.0625rem 0.3125rem;
 }
 .are-legacy-mark {
   font-size: 0.625rem; font-weight: 700; color: var(--color-text-secondary);
@@ -670,7 +670,7 @@ async function save() {
   color: var(--color-text-secondary); cursor: pointer; font-size: 0.9375rem;
   display: inline-flex; align-items: center; justify-content: center;
 }
-.are-del:hover { background: #fef2f2; color: #ef4444; }
+.are-del:hover { background: var(--proof-failed-bg); color: var(--proof-failed); }
 
 /* ── 详情 ── */
 .are-detail {
@@ -685,10 +685,10 @@ async function save() {
 /* 聚焦态的删除口(全量态不出,删除仍由列表行的 × 承担) */
 .are-del-focus {
   margin-left: auto; padding: 0.1875rem 0.625rem; font-size: 0.75rem;
-  color: var(--sl-bad); background: var(--c-surface); border: 1px solid #fecaca; border-radius: 0.25rem;
+  color: var(--sl-bad); background: var(--c-surface); border: 1px solid rgb(var(--proof-rgb-failed) / 0.4); border-radius: 0.25rem;
   cursor: pointer; white-space: nowrap;
 }
-.are-del-focus:hover { background: #fef2f2; border-color: #ef4444; }
+.are-del-focus:hover { background: var(--proof-failed-bg); border-color: var(--proof-failed); }
 .are-anchor-none { font-size: 0.6875rem; }
 
 .are-sec { margin-top: 0.75rem; }
@@ -699,8 +699,8 @@ async function save() {
   padding: 0.25rem 0.5rem; font-size: 0.75rem; border-radius: 0.25rem;
 }
 .are-kv:hover { background: var(--surface-raised); }
-.are-kv code { font-family: var(--font-mono); color: #334155; }
-.are-kv .are-val { color: #0f172a; }
+.are-kv code { font-family: var(--font-mono); color: var(--proof-text); }
+.are-kv .are-val { color: var(--proof-text); }
 .are-sep { color: var(--color-text-secondary); }
 .are-kv .are-del { margin-left: auto; }
 
@@ -709,13 +709,13 @@ async function save() {
 .are-kind-select { width: 5.625rem; }
 .are-val-preview {
   font-family: var(--font-mono); font-size: 0.6875rem; color: var(--accent);
-  background: #eef2ff; border-radius: 0.1875rem; padding: 0.0625rem 0.375rem;
+  background: var(--proof-selected); border-radius: 0.1875rem; padding: 0.0625rem 0.375rem;
 }
 /* 送达面注记:引擎把该类值先当上下文引用读 / null 送不到 — 橙底软提示,
    不阻断编辑(条目照常保存,只是运行语义与字面直觉不同) */
 .are-val-note {
   margin-top: 0.375rem; font-size: 0.6875rem; line-height: 1.5;
-  color: #92400e; background: #fef3c7;
+  color: var(--proof-warning); background: var(--proof-warning-bg);
   border-radius: 0.25rem; padding: 0.25rem 0.5rem;
 }
 
@@ -734,7 +734,7 @@ async function save() {
   color: var(--accent); cursor: pointer; font-size: 0.75rem; padding: 0.3125rem 0.625rem;
   white-space: nowrap;
 }
-.are-add-inject:hover, .are-add-assert:hover { border-color: var(--accent); background: #f8faff; }
+.are-add-inject:hover, .are-add-assert:hover { border-color: var(--accent); background: var(--proof-selected); }
 
 /* 期望配对表 */
 .are-asserts {
@@ -746,8 +746,8 @@ async function save() {
 }
 .are-asserts td { border-bottom: 1px solid var(--color-border-tertiary); }
 .are-mode { font-size: 0.625rem; font-weight: 700; border-radius: 0.1875rem; padding: 0.0625rem 0.3125rem; }
-.are-mode.m-override { color: var(--sl-warn); background: #fef3c7; }
-.are-mode.m-append { color: #065f46; background: #d1fae5; }
+.are-mode.m-override { color: var(--sl-warn); background: var(--proof-warning-bg); }
+.are-mode.m-append { color: var(--proof-passed); background: var(--proof-passed-bg); }
 
 /* 隔离区条(I-01):原样保留的无法识别条目 —— 只展示,不可编辑 */
 .are-quarantine {

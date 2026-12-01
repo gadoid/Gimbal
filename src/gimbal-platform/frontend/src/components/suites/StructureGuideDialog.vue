@@ -271,7 +271,7 @@ const rules = [
 .sgd-noshow { display: flex; align-items: center; gap: 0.375rem; flex: 1 1 16.25rem; font-size: 0.75rem; color: var(--color-text-secondary); }
 .sgd-start {
   height: 2.25rem; padding: 0 1rem; border: 0; border-radius: 0.375rem;
-  background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
+  background: var(--accent); color: var(--proof-on-primary); font-weight: 600; cursor: pointer;
 }
 .muted { color: var(--color-text-secondary); }
 </style>

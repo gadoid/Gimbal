@@ -1,9 +1,10 @@
-<!-- App.vue — 布局壳(重构方案 Phase 1:导航范式更换)。
+<!-- App.vue — 布局壳(贯通轴换:左侧纵贯 → 顶栏横贯全宽,侧栏从顶栏
+     下沿开始 top-12;内容区让位 = 顶 pt-12 + 左随侧栏宽度)。
      三态 chrome:
      - 未认证:无 chrome,裸 router-view(登录/注册);
      - meta.chromeMode === 'collapsed'(编排器/方案工作台/断言注册表/
        常量池等编辑流页):收起侧边栏,48px 收拢顶条承载统一面包屑;
-     - 默认 'full':四域侧边栏 + 内容区两栏。
+     - 默认 'full':贯通顶栏 + 侧栏 + 内容区两栏。
      ToastHost / ConfirmHost 是全站单点,任何 chrome 态都在场。 -->
 <template>
   <ToastHost />

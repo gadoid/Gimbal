@@ -120,9 +120,9 @@ function onKeydown(e: KeyboardEvent) {
   padding: 0.25rem 0.5rem;
   font-size: 0.75rem;
   font-family: var(--font-mono);
-  color: var(--c-text-primary, #1f2937);
+  color: var(--c-text-primary, var(--proof-text));
   background: var(--c-bg-primary, #fff);
-  border: 1px solid var(--c-border, #d0d7de);
+  border: 1px solid var(--c-border, var(--proof-control-border));
   border-radius: 0.25rem;
 }
 .jpi-list {
@@ -136,7 +136,7 @@ function onKeydown(e: KeyboardEvent) {
   margin-top: 0.125rem;
   padding: 0.25rem;
   background: var(--c-bg-primary, #fff);
-  border: 1px solid var(--c-border, #d0d7de);
+  border: 1px solid var(--c-border, var(--proof-control-border));
   border-radius: 0.375rem;
   box-shadow: 0 6px 16px rgba(15, 23, 42, .12);
 }
@@ -152,13 +152,13 @@ function onKeydown(e: KeyboardEvent) {
   cursor: pointer;
   text-align: left;
 }
-.jpi-item:hover, .jpi-item.jpi-active { background: var(--c-bg-secondary, #f3f4f6); }
-.jpi-seg { font-family: var(--font-mono); font-size: 0.75rem; color: var(--c-text-primary, #1f2937); }
+.jpi-item:hover, .jpi-item.jpi-active { background: var(--c-bg-secondary, var(--proof-subtle)); }
+.jpi-seg { font-family: var(--font-mono); font-size: 0.75rem; color: var(--c-text-primary, var(--proof-text)); }
 .jpi-state {
   font-size: 0.625rem; padding: 0 0.25rem; border-radius: 0.1875rem;
-  background: var(--c-bg-secondary, #f3f4f6); color: var(--c-text-tertiary, #6b7280);
+  background: var(--c-bg-secondary, var(--proof-subtle)); color: var(--c-text-tertiary, var(--proof-muted));
 }
-.jpi-state.s-carry { background: #fef3c7; color: #92400e; }
-.jpi-kind { font-size: 0.625rem; color: var(--c-text-tertiary, #6b7280); }
-.jpi-count { font-size: 0.625rem; color: var(--c-text-tertiary, #6b7280); margin-left: auto; }
+.jpi-state.s-carry { background: var(--proof-warning-bg); color: var(--proof-warning); }
+.jpi-kind { font-size: 0.625rem; color: var(--c-text-tertiary, var(--proof-muted)); }
+.jpi-count { font-size: 0.625rem; color: var(--c-text-tertiary, var(--proof-muted)); margin-left: auto; }
 </style>

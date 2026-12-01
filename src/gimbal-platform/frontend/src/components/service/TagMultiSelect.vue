@@ -163,11 +163,11 @@ onBeforeUnmount(() => {
   text-align: left;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
-.tms-box:hover { border-color: var(--sl-line-strong, #cbd5e1); }
+.tms-box:hover { border-color: var(--sl-line-strong, var(--proof-control-border)); }
 .tms-box.open,
 .tms-box:focus-visible {
   border-color: var(--sl-accent);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 3px rgb(var(--proof-rgb-primary) / 0.12);
   outline: none;
 }
 .tms-box:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -182,8 +182,8 @@ onBeforeUnmount(() => {
   font-size: 0.6875rem;
   line-height: 1.4;
   color: var(--sl-ink);
-  background: var(--sl-accent-soft, #eef4ff);
-  border: 1px solid rgba(37, 99, 235, 0.18);
+  background: var(--sl-accent-soft, var(--proof-selected));
+  border: 1px solid rgb(var(--proof-rgb-primary) / 0.18);
 }
 .tms-chip .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -235,12 +235,12 @@ onBeforeUnmount(() => {
   padding: 0.3125rem 0.5rem;
   border-radius: 0.375rem;
   font-size: 0.78125rem;
-  color: var(--sl-ink-2, #334155);
+  color: var(--sl-ink-2, var(--proof-text));
   cursor: pointer;
   transition: background 0.1s;
 }
-.tms-opt:hover { background: var(--sl-row-hover, #f1f5f9); }
-.tms-opt.on { color: var(--sl-ink); background: var(--sl-accent-soft, #eef4ff); }
+.tms-opt:hover { background: var(--sl-row-hover, var(--proof-subtle)); }
+.tms-opt.on { color: var(--sl-ink); background: var(--sl-accent-soft, var(--proof-selected)); }
 .tms-check {
   position: absolute;
   width: 1px; height: 1px;
@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
   flex: none;
   width: 1rem;
   height: 1rem;
-  border: 1px solid var(--sl-line-strong, #cbd5e1);
+  border: 1px solid var(--sl-line-strong, var(--proof-control-border));
   border-radius: 0.3125rem;
   color: #fff;
   background: var(--c-surface);
@@ -297,5 +297,5 @@ onBeforeUnmount(() => {
   border-radius: 0.375rem;
   outline: none;
 }
-.tms-input:focus { border-color: var(--sl-accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+.tms-input:focus { border-color: var(--sl-accent); box-shadow: 0 0 0 3px rgb(var(--proof-rgb-primary) / 0.1); }
 </style>

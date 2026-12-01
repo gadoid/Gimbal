@@ -4,14 +4,22 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Sidebar from '@/components/chrome/Sidebar.vue'
 import * as projectsApi from '@/api/projects'
+import * as executionsApi from '@/api/executions'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 import type { ProjectContext } from '@/api/projects'
+import type { Router } from 'vue-router'
 
 vi.mock('@/api/projects', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
   getProjectContext: vi.fn(),
+  // 身份区统计格的计数源;默认软失败 → 格子显示 —(需要的用例各自设值)
+  getProject: vi.fn().mockRejectedValue(new Error('统计软失败(测试默认)')),
+}))
+// 身份区统计格的执行两格来源(7 天摘要);同上默认软失败
+vi.mock('@/api/executions', () => ({
+  getExecutionsSummary: vi.fn().mockRejectedValue(new Error('执行摘要软失败(测试默认)')),
 }))
 
 function makeRouter() {
@@ -53,6 +61,8 @@ function context(kind: 'private' | 'public' | 'normal' = 'private'): ProjectCont
     id: 18,
     name: kind === 'private' ? '默认空间' : kind === 'public' ? '公共' : '团队项目',
     kind,
+    // 每用户恰一个默认私有空间(§4):private 夹具即默认空间(身份区徽章消费)
+    isDefault: kind === 'private',
     status: 'active',
     capabilities: caps,
     effectivePermissions: {},
@@ -60,7 +70,9 @@ function context(kind: 'private' | 'public' | 'normal' = 'private'): ProjectCont
   } as unknown as ProjectContext
 }
 
-async function mountSidebar(opts: { isAdmin?: boolean; path?: string; project?: ProjectContext } = {}) {
+async function mountSidebar(
+  opts: { isAdmin?: boolean; path?: string; project?: ProjectContext; router?: Router } = {},
+) {
   const auth = useAuthStore()
   auth.accessToken = 'tok'
   auth.currentUser = {
@@ -76,7 +88,7 @@ async function mountSidebar(opts: { isAdmin?: boolean; path?: string; project?: 
     useProjectStore().enter(opts.project.id)
   }
 
-  const router = makeRouter()
+  const router = opts.router ?? makeRouter()
   await router.push(opts.path ?? '/home')
   await router.isReady()
   const wrapper = mount(Sidebar, { global: { plugins: [router] } })
@@ -95,6 +107,9 @@ describe('Sidebar — 项目/全局两分组', () => {
       '/services', '/adaptations', '/integrations',
       '/run', '/executions', '/analytics', '/service-admin', '/admin/users',
     ])
+    // brand(platform)已归属贯通顶栏:侧栏不再出现 brand 与回工作台入口
+    expect(wrapper.find('[data-testid="sb-brand"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('platform')
     expect(hrefs).not.toContain('/home')
     expect(hrefs).not.toContain('/projects')
     expect(hrefs).not.toContain('/scenarios/mine')
@@ -155,17 +170,33 @@ describe('Sidebar — 项目/全局两分组', () => {
     wrapper.unmount()
   })
 
-  it('路由项目切换时不闪现上一个项目模块', async () => {
+  it('路由项目切换时不闪现上一个项目模块;在途期渲染同几何占位(防抖:导航不跳)', async () => {
     const wrapper = await mountSidebar({
       path: '/projects/19/scenarios',
       project: context('private'),
     })
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     expect(hrefs).not.toContain('/projects/18/scenarios')
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    // 在途:项目组出骨架(组标签 + 模块上限行数 = 七模块 + 监控指标),全局组紧随其后
+    const skeleton = wrapper.get('[data-testid="sb-project-skeleton"]')
+    expect(skeleton.text()).toBe('项目')
+    expect(skeleton.element.children.length).toBe(8 + 1)
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+    // 身份区同门:新项目 context 未就绪 → 占位态(不含上一个项目的任何信息)
+    const block = wrapper.get('[data-testid="sb-project-block"]')
+    expect(block.classes()).toContain('is-placeholder')
+    expect(block.attributes('aria-busy')).toBe('true')
+    expect(wrapper.find('[data-testid="prj-detail-name"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="prj-avatar"]').text()).toBe('')
+    expect(wrapper.get('[data-testid="sb-project-block"]').text()).not.toContain('默认空间')
+    // 就绪后占位原位换成真实内容(骨架消失)
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue({ ...context('private'), id: 19 })
+    useProjectStore().enter(19)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间')
     wrapper.unmount()
   })
-
   it('公共项目按能力隐藏组合、设置与成员令牌', async () => {
     const wrapper = await mountSidebar({
       path: '/projects/1/scenarios',
@@ -196,7 +227,7 @@ describe('Sidebar — 项目/全局两分组', () => {
   })
 })
 
-describe('Sidebar — 折叠与身份', () => {
+describe('Sidebar — 折叠', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
@@ -207,20 +238,251 @@ describe('Sidebar — 折叠与身份', () => {
     localStorage.clear()
   })
 
-  it('折叠后保留图标与组标签,偏好落 localStorage', async () => {
+  it('折叠后保留图标与组标签,偏好落 localStorage;文字只淡出不卸载(防抖)', async () => {
     const wrapper = await mountSidebar({ isAdmin: true })
     await wrapper.find('[data-testid="sb-collapse"]').trigger('click')
     expect(wrapper.find('aside').classes()).toContain('w-[3.5rem]')
-    expect(wrapper.findAll('.nav-text').length).toBe(0)
+    // 折叠态 brand 同样不在侧栏(贯通顶栏承载)
+    expect(wrapper.find('[data-testid="sb-brand"]').exists()).toBe(false)
+    // 防抖:导航文字节点不卸载(行高不变),折叠 = 淡出 + 对辅助技术隐藏
+    const texts = wrapper.findAll('.nav-text')
+    expect(texts.length).toBeGreaterThan(0)
+    for (const t of texts) {
+      expect(t.classes()).toContain('opacity-0')
+      expect(t.attributes('aria-hidden')).toBe('true')
+    }
+    // 组标签:同一定高行里左对齐正文淡出、居中小字淡入(字号切换不再引发布局变化)
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.findAll('.group-label-mini').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.get('.group-label').classes()).toContain('opacity-0')
+    expect(wrapper.get('.group-label-mini').classes()).toContain('opacity-100')
+    // 链接的可访问名由 aria-label 承担(文字已 aria-hidden)
+    expect(wrapper.get('a.nav-item').attributes('aria-label')).toBe('服务画像')
     expect(localStorage.getItem('chrome.sidebar.collapsed:v1')).toBe('1')
     wrapper.unmount()
   })
-
-  it('身份徽章与个人设置入口仍在', async () => {
+  it('顶行整行即折叠钮:点击行任意位置完成折叠/展开;图标钉在图标轨中线只翻转(防抖)', async () => {
     const wrapper = await mountSidebar({ isAdmin: true })
-    expect(wrapper.find('[data-testid="user-badge-trigger"]').exists()).toBe(true)
-    expect(wrapper.find('.username').text()).toBe('Alice')
+    // 展开态:顶行按钮整行宽(不局限小图标);图标居中钉在图标轨中线(与下方导航图标同列)
+    const collapse = wrapper.get('[data-testid="sb-collapse"]')
+    expect(collapse.element.tagName).toBe('BUTTON')
+    expect(collapse.classes()).toContain('w-full')
+    expect(collapse.classes()).toContain('justify-center')
+    expect(collapse.classes()).not.toContain('justify-end')
+    expect(collapse.attributes('aria-expanded')).toBe('true')
+    expect(collapse.find('svg').classes()).not.toContain('rotate-180')
+    // 导航行两态同一左内距:pl-2 + pl-3 + 16px 图标 → 图标中心恒 28px(轨中线);
+    // 展开态右内距 pr-2;文字绝对定位锚在图标右侧,不参与行内分配
+    // (否则折叠态吃掉余宽,图标贴左)
+    const nav = wrapper.get('nav')
+    expect(nav.classes()).toContain('pl-2')
+    expect(nav.classes()).toContain('pr-2')
+    const row = wrapper.get('a.nav-item .row')
+    expect(row.classes()).toContain('pl-3')
+    expect(row.find('.nav-icon').classes()).toEqual(expect.arrayContaining(['!h-4', '!w-4']))
+    expect(row.get('.nav-text').classes()).toEqual(expect.arrayContaining(['absolute', 'left-9']))
+    await collapse.trigger('click')
+    // 折叠态:同一颗按钮换 testid,图标翻转 180°(不位移)
+    const expand = wrapper.get('[data-testid="sb-expand"]')
+    expect(expand.element.tagName).toBe('BUTTON')
+    expect(expand.classes()).toContain('w-full')
+    expect(expand.classes()).toContain('justify-center')
+    expect(expand.attributes('aria-expanded')).toBe('false')
+    expect(expand.find('svg').classes()).toContain('rotate-180')
+    // 折叠态左内距不变、右内距归 0(scrollbar-gutter 让出的 0.5rem 还给行框 →
+    // 高亮行框与组小字和图标同心);行不换内距、不靠 justify-center:图标位置与展开态逐像素相同
+    expect(wrapper.get('nav').classes()).toContain('pl-2')
+    expect(wrapper.get('nav').classes()).toContain('pr-0')
+    const collapsedRow = wrapper.get('a.nav-item .row')
+    expect(collapsedRow.classes()).toContain('pl-3')
+    expect(collapsedRow.classes()).not.toContain('justify-center')
+    expect(collapsedRow.get('.nav-text').classes()).toEqual(expect.arrayContaining(['absolute', 'left-9']))
+    await expand.trigger('click')
+    expect(wrapper.find('aside').classes()).toContain('w-[12.5rem]')
     wrapper.unmount()
+  })
+  it('用户区已迁入顶栏:两态都不再渲染身份徽章/铃铛/登出,导航轨通到底', async () => {
+    const wrapper = await mountSidebar({ isAdmin: true })
+    const userArea = (w: typeof wrapper) =>
+      ['user-badge-trigger', 'user-badge-profile', 'user-badge-logout', 'notification-bell']
+        .filter((id) => w.find(`[data-testid="${id}"]`).exists())
+    expect(userArea(wrapper)).toEqual([])
+    expect(wrapper.text()).not.toContain('Alice')
+    // aside 末子 = nav(底部账号区整个拿掉,不再是 border-t 页脚)
+    expect(wrapper.get('aside').element.lastElementChild?.tagName).toBe('NAV')
+    await wrapper.find('[data-testid="sb-collapse"]').trigger('click')
+    expect(userArea(wrapper)).toEqual([])
+    wrapper.unmount()
+  })
+})
+
+describe('Sidebar — 项目身份区(项目页头卡的项目名/logo/统计项移入侧栏)', () => {
+  const detail = (over: Record<string, unknown> = {}) => ({
+    id: 18, name: '默认空间', kind: 'private', description: '', memberCount: 5, myRole: null,
+    scenarioCount: 12, suiteCount: 4, taskCount: 3, ...over,
+  })
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+    useSidebarCollapse().collapsed.value = false
+    // 每个用例从软失败默认起步,需要的再各自设值(clearAllMocks 不清实现)
+    vi.mocked(projectsApi.getProject).mockRejectedValue(new Error('统计软失败'))
+    vi.mocked(executionsApi.getExecutionsSummary).mockRejectedValue(new Error('执行摘要软失败'))
+  })
+  afterEach(() => {
+    useSidebarCollapse().collapsed.value = false
+    localStorage.clear()
+  })
+
+  it('无项目上下文不渲染身份区,也不拉统计', async () => {
+    const wrapper = await mountSidebar({ isAdmin: true })
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(false)
+    expect(projectsApi.getProject).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('身份区 = logo/名称/可见性徽章/默认空间/meta + 六格统计(详情统计面 + 7 天执行摘要)', async () => {
+    vi.mocked(projectsApi.getProject).mockResolvedValue(detail() as never)
+    vi.mocked(executionsApi.getExecutionsSummary).mockResolvedValue(
+      { passRate: 0.956, todayExecutions: 8 } as never)
+    const wrapper = await mountSidebar({ path: '/projects/18/scenarios', project: context('private') })
+
+    expect(wrapper.get('[data-testid="prj-avatar"]').text()).toBe('默')
+    expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间')
+    expect(wrapper.get('[data-testid="prj-vis-badge"]').text()).toBe('私有空间')
+    expect(wrapper.find('[data-testid="prj-default-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="prj-status-badge"]').exists()).toBe(false) // active 不出状态徽章
+    expect(wrapper.get('[data-testid="prj-meta"]').text()).toBe('默认环境 未设置 · 只读')
+
+    expect(wrapper.get('[data-testid="prj-stat-scenarios"]').text()).toBe('12')
+    expect(wrapper.get('[data-testid="prj-stat-suites"]').text()).toBe('4')
+    expect(wrapper.get('[data-testid="prj-stat-tasks"]').text()).toBe('3')
+    expect(wrapper.get('[data-testid="prj-stat-members"]').text()).toBe('5')
+    expect(wrapper.get('[data-testid="prj-stat-passrate"]').text()).toBe('96%')
+    expect(wrapper.get('[data-testid="prj-stat-today"]').text()).toBe('8')
+    expect(projectsApi.getProject).toHaveBeenCalledWith(18)
+    expect(executionsApi.getExecutionsSummary).toHaveBeenCalledWith(7, 18)
+
+    // 头卡「执行历史」按钮退役:侧栏不出它(全局「执行记录」已承载)
+    expect(wrapper.findAll('a.nav-item').some((n) => n.text() === '执行历史')).toBe(false)
+    expect(wrapper.findAll('button').some((b) => b.text() === '执行历史')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('统计软失败:格子显示 —,不抛错也不进项目错误态', async () => {
+    const wrapper = await mountSidebar({ path: '/projects/18/scenarios', project: context('private') })
+    expect(wrapper.get('[data-testid="prj-stat-scenarios"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="prj-stat-passrate"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="prj-stat-today"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间') // 身份不受影响
+    expect(useProjectStore().entryOf(18)?.state).toBe('ready')
+    wrapper.unmount()
+  })
+
+  it('换项目:上一个项目在飞的统计响应按 id 丢弃(迟到写入零落地)', async () => {
+    const router = makeRouter()
+    let resolveA!: (v: projectsApi.ProjectOut) => void
+    vi.mocked(projectsApi.getProject).mockImplementationOnce(
+      () => new Promise<projectsApi.ProjectOut>((res) => { resolveA = res }))
+    const wrapper = await mountSidebar({ path: '/projects/18/scenarios', project: context('private'), router })
+    // 在途:格子是骨架条(不是「—」= 不可用),与就绪后的值区分开
+    const inFlight = wrapper.get('[data-testid="prj-stat-scenarios"]')
+    expect(inFlight.text()).toBe('')
+    expect(inFlight.find('.skeleton').exists()).toBe(true)
+
+    // 切到项目 19:context 就绪 → 重拉,19 的计数先落
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(
+      { ...context('normal'), id: 19, name: 'B 项目' })
+    vi.mocked(projectsApi.getProject).mockResolvedValue(detail({ id: 19, name: 'B 项目', kind: 'normal', scenarioCount: 2 }) as never)
+    await router.push('/projects/19/scenarios')
+    useProjectStore().enter(19)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('B 项目')
+    expect(wrapper.get('[data-testid="prj-stat-scenarios"]').text()).toBe('2')
+
+    // 18 的迟到响应到达:不得覆盖 19 的格子
+    resolveA(detail({ scenarioCount: 99 }) as never)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="prj-stat-scenarios"]').text()).toBe('2')
+    wrapper.unmount()
+  })
+
+  it('监控指标 = 项目节末尾的置灰入口(带 projectId 跳数据分析说明页);激活按 query 让位', async () => {
+    const router = makeRouter()
+    const wrapper = await mountSidebar({ path: '/projects/18/scenarios', project: context('private'), router })
+    const items = wrapper.findAll('a.nav-item')
+    const metrics = items.find((n) => n.attributes('data-testid') === 'sb-project-metrics')
+    expect(metrics).toBeDefined()
+    expect(metrics!.attributes('href')).toBe('/analytics?projectId=18')
+    expect(metrics!.text()).toBe('监控指标')
+    expect(metrics!.classes()).toContain('opacity-[.42]') // 未实现:置灰但可点进去看说明
+    const hrefs = items.map((n) => n.attributes('href'))
+    expect(hrefs.indexOf('/analytics?projectId=18')).toBeGreaterThan(hrefs.indexOf('/projects/18/settings'))
+    // 头卡「执行历史」退役:没有带 projectId 的执行历史入口,全局「执行记录」照旧
+    expect(hrefs).not.toContain('/executions?projectId=18')
+    expect(hrefs).toContain('/executions')
+
+    // 进入 ?projectId=18 的 analytics:项目「监控指标」高亮,全局「数据分析」让位
+    await router.push('/analytics?projectId=18')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sb-project-metrics"]').classes()).toContain('active')
+    const global = wrapper.findAll('a.nav-item').find((n) => n.text() === '数据分析')
+    expect(global!.attributes('href')).toBe('/analytics')
+    expect(global!.classes()).not.toContain('active')
+    wrapper.unmount()
+  })
+
+  it('折叠态只显示 logo(title 提示项目名):身份文字淡出、统计格收为 0 高 —— 节点不卸载,导航不跳(防抖)', async () => {
+    vi.mocked(projectsApi.getProject).mockResolvedValue(detail() as never)
+    const wrapper = await mountSidebar({ path: '/projects/18/scenarios', project: context('private') })
+    // 展开态 avatar 32px,文字列吃满余宽
+    expect(wrapper.get('[data-testid="prj-avatar"]').classes()).toEqual(expect.arrayContaining(['h-8', 'w-8']))
+    expect(wrapper.get('[data-testid="prj-detail-name"]').element.parentElement!.classList.contains('flex-1')).toBe(true)
+    await wrapper.find('[data-testid="sb-collapse"]').trigger('click')
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+    // 折叠态 avatar 缩档 32 → 20(不压过 16px 导航图标):本体缩、轨槽恒 32 宽
+    // 钉在行首 → 中心恒在轨中线(与导航图标同列);行几何两态同一(轨槽不位移)
+    const avatar = wrapper.get('[data-testid="prj-avatar"]')
+    expect(avatar.text()).toBe('默')
+    expect(avatar.attributes('title')).toBe('默认空间')
+    expect(avatar.classes()).toEqual(expect.arrayContaining(['h-5', 'w-5']))
+    expect(avatar.classes()).not.toContain('h-8')
+    const slot = avatar.element.parentElement!
+    expect(slot.classList.contains('w-8')).toBe(true)
+    const identityRow = slot.parentElement!
+    expect(identityRow.classList.contains('gap-2.5')).toBe(true)
+    expect(identityRow.classList.contains('overflow-hidden')).toBe(true)
+    // 文字列(名称 / 徽章 / meta)仍在 DOM:opacity 0 + aria-hidden,行高不变;仍吃余宽(折叠余宽 0)
+    const textCol = wrapper.get('[data-testid="prj-detail-name"]').element.parentElement!
+    expect(textCol.classList.contains('opacity-0')).toBe(true)
+    expect(textCol.classList.contains('flex-1')).toBe(true)
+    expect(textCol.getAttribute('aria-hidden')).toBe('true')
+    expect(wrapper.find('[data-testid="prj-vis-badge"]').exists()).toBe(true)
+    // 统计格:grid-template-rows 0fr(高度随宽度同步收拢)+ aria-hidden
+    const statsWrap = wrapper.get('[data-testid="prj-stats"]').element.parentElement!.parentElement!
+    expect(statsWrap.classList.contains('grid-rows-[0fr]')).toBe(true)
+    expect(statsWrap.getAttribute('aria-hidden')).toBe('true')
+    // 徽章行不换行、名称 / meta 单行截断:宽度过渡中行高恒定
+    expect(wrapper.get('[data-testid="prj-vis-badge"]').element.parentElement!.classList.contains('flex-nowrap')).toBe(true)
+    wrapper.unmount()
+  })
+  it('public 无默认环境能力 → meta 不出默认环境;归档项目出状态徽章', async () => {
+    vi.mocked(projectsApi.getProject).mockResolvedValue(
+      detail({ id: 1, name: '公共', kind: 'public', memberCount: 0 }) as never)
+    const pub = await mountSidebar({ path: '/projects/1/scenarios', project: { ...context('public'), id: 1 } })
+    expect(pub.get('[data-testid="prj-vis-badge"]').text()).toBe('全员可见')
+    expect(pub.get('[data-testid="prj-meta"]').text()).toBe('只读')
+    expect(pub.get('[data-testid="prj-meta"]').text()).not.toContain('默认环境')
+    expect(pub.find('[data-testid="prj-default-badge"]').exists()).toBe(false)
+    pub.unmount()
+
+    const archived = await mountSidebar({
+      path: '/projects/18/scenarios',
+      project: { ...context('normal'), id: 18, name: '团队项目', status: 'archived' },
+    })
+    expect(archived.get('[data-testid="prj-detail-name"]').text()).toBe('团队项目')
+    expect(archived.get('[data-testid="prj-status-badge"]').text()).toBe('已归档(只读)')
+    archived.unmount()
   })
 })

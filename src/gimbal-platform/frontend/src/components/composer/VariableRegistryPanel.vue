@@ -158,21 +158,21 @@ const unregisteredRefs = computed(() => {
   padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; text-align: center;
   font-family: var(--font-mono); font-size: 0.5625rem; font-weight: 700;
 }
-.vr-badge.extract { background: #d1fae5; color: #065f46; }
-.vr-badge.config { background: #eef2ff; color: var(--accent); }
+.vr-badge.extract { background: var(--proof-passed-bg); color: var(--proof-passed); }
+.vr-badge.config { background: var(--proof-selected); color: var(--accent); }
 .vr-producer { font-size: 0.625rem; color: var(--c-text-tertiary); white-space: nowrap; }
 /* 同名多产出黄标(promote 静默覆盖 → 提示后者生效) */
 .vr-dup {
   margin-left: 0.1875rem; padding: 0 0.25rem; border-radius: 0.1875rem;
-  background: #fef3c7; color: #92400e; font-size: 0.5625rem; font-weight: 600;
+  background: var(--proof-warning-bg); color: var(--proof-warning); font-size: 0.5625rem; font-weight: 600;
 }
 
 /* 未注册引用琥珀提示条(白卡上软底) */
 .vr-unregistered {
   margin: 0.75rem 0 0;
-  background: #fffbeb; border: 1px solid #fde68a; border-radius: 0.375rem;
+  background: var(--proof-warning-bg); border: 1px solid rgb(var(--proof-rgb-warning) / 0.4); border-radius: 0.375rem;
   padding: 0.375rem 0.5rem;
   font-size: 0.625rem; font-family: var(--font-mono);
-  color: #92400e; line-height: 1.6;
+  color: var(--proof-warning); line-height: 1.6;
 }
 </style>

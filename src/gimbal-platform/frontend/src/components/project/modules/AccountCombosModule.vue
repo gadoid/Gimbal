@@ -805,11 +805,11 @@ onMounted(() => {
 
 /* 删除冲突面板 */
 .acb-conflict {
-  border: 1px solid #fca5a5; background: #fef2f2;
+  border: 1px solid rgb(var(--proof-rgb-failed) / 0.4); background: var(--proof-failed-bg);
   border-radius: 0.5rem; padding: 0.625rem 0.75rem;
   display: flex; flex-direction: column; gap: 0.375rem;
 }
-.conflict-title { margin: 0; font-size: 0.8125rem; color: #b91c1c; font-weight: 600; }
+.conflict-title { margin: 0; font-size: 0.8125rem; color: var(--proof-failed); font-weight: 600; }
 .conflict-list { margin: 0; padding-left: 1.125rem; font-size: 0.75rem; color: var(--sl-ink-2, var(--sl-ink)); }
 .conflict-list li { line-height: 1.6; }
 
@@ -851,9 +851,9 @@ onMounted(() => {
   padding: 0.3125rem 0.5rem; text-align: left;
 }
 .probe-table th { color: var(--sl-ink-3); font-weight: 600; }
-.probe-table tr.is-bad td { background: #fef2f2; }
-.probe-table td.bad { color: #b91c1c; font-weight: 600; }
-.probe-table td.warn { color: #92400e; }
+.probe-table tr.is-bad td { background: var(--proof-failed-bg); }
+.probe-table td.bad { color: var(--proof-failed); font-weight: 600; }
+.probe-table td.warn { color: var(--proof-warning); }
 .probe-table code {
   font-family: var(--font-mono, monospace);
   background: var(--soft-neutral-bg);
@@ -867,12 +867,12 @@ onMounted(() => {
   border-radius: 0.375rem; padding: 0.4375rem 0.625rem; font-size: 0.8125rem; font-weight: 600;
 }
 .acb-binderror {
-  border: 1px solid #fca5a5; background: #fef2f2;
-  color: #b91c1c;
+  border: 1px solid rgb(var(--proof-rgb-failed) / 0.4); background: var(--proof-failed-bg);
+  color: var(--proof-failed);
   border-radius: 0.375rem; padding: 0.4375rem 0.625rem; font-size: 0.8125rem; font-weight: 600;
 }
-.acb-formerror { margin: 0; color: #b91c1c; font-size: 0.75rem; }
-.probe-block { margin: 0; color: #b91c1c; font-size: 0.8125rem; }
+.acb-formerror { margin: 0; color: var(--proof-failed); font-size: 0.75rem; }
+.probe-block { margin: 0; color: var(--proof-failed); font-size: 0.8125rem; }
 
 .f-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
 </style>

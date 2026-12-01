@@ -376,17 +376,17 @@ onMounted(() => void load())
 .slib-toolbar { display: flex; gap: 0.625rem; align-items: center; flex-wrap: wrap; }
 .slib-search {
   flex: none; width: 18.75rem; padding: 0.5rem 0.75rem; font-size: 0.8125rem;
-  border: 1px solid rgb(100 116 139 / 30%); border-radius: 0.5rem;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); border-radius: 0.5rem;
   background: transparent; color: inherit;
 }
 .slib-modes {
-  display: inline-flex; border: 1px solid rgb(100 116 139 / 25%);
+  display: inline-flex; border: 1px solid rgb(var(--proof-rgb-muted) / 25%);
   border-radius: 0.5rem; overflow: hidden;
 }
 .slib-mode {
   padding: 0.375rem 0.75rem; font-size: 0.78125rem; cursor: pointer;
   border: none; background: transparent; color: inherit;
-  border-right: 1px solid rgb(100 116 139 / 18%); white-space: nowrap;
+  border-right: 1px solid rgb(var(--proof-rgb-muted) / 18%); white-space: nowrap;
 }
 .slib-mode:last-child { border-right: none; }
 .slib-mode.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -397,48 +397,48 @@ onMounted(() => void load())
 .slib-create {
   margin-left: auto; padding: 0.5rem 0.875rem; font-size: 0.8125rem; font-weight: 600;
   white-space: nowrap; border-radius: 0.5rem; border: none; cursor: pointer;
-  color: #fff; background: var(--accent);
+  color: var(--proof-on-primary); background: var(--accent);
 }
 .slib-create:hover { background: var(--accent-hover); }
 .slib-create:disabled { opacity: .5; cursor: not-allowed; }
 /* overflow 交给全局 .lib-card(卡内滑轨,分页位置轮);这里只压边框圆角 */
-.lib-card { border: 1px solid rgb(100 116 139 / 22%); border-radius: 0.625rem; }
+.lib-card { border: 1px solid rgb(var(--proof-rgb-muted) / 22%); border-radius: 0.625rem; }
 .slib-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
 .slib-table th {
-  text-align: left; font-weight: 500; font-size: 0.75rem; color: rgb(100 116 139);
-  padding: 0.5rem 0.875rem; background: rgb(100 116 139 / 6%);
-  border-bottom: 1px solid rgb(100 116 139 / 15%);
+  text-align: left; font-weight: 500; font-size: 0.75rem; color: var(--proof-muted);
+  padding: 0.5rem 0.875rem; background: rgb(var(--proof-rgb-muted) / 6%);
+  border-bottom: 1px solid rgb(var(--proof-rgb-muted) / 15%);
 }
 .slib-row { cursor: pointer; }
-.slib-row td { padding: 0.5625rem 0.875rem; border-bottom: 1px solid rgb(100 116 139 / 10%); }
-.slib-row:hover { background: rgb(59 130 246 / 5%); }
+.slib-row td { padding: 0.5625rem 0.875rem; border-bottom: 1px solid rgb(var(--proof-rgb-muted) / 10%); }
+.slib-row:hover { background: rgb(var(--proof-rgb-primary) / 5%); }
 .slib-row:last-child td { border-bottom: none; }
 .sl-name { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
 .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sl-sid { font-size: 0.71875rem; color: rgb(100 116 139); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-sid { font-size: 0.71875rem; color: var(--proof-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .draft-chip {
   flex: none; font-size: 0.6875rem; padding: 0.125rem 0.5rem; border-radius: 62.4375rem;
-  color: var(--sl-warn); background: rgb(245 158 11 / 10%);
-  border: 1px solid rgb(245 158 11 / 40%);
+  color: var(--sl-warn); background: rgb(var(--proof-rgb-warning) / 10%);
+  border: 1px solid rgb(var(--proof-rgb-warning) / 40%);
 }
 /* proj-chip / pub-chip 样式随「全员视角」镜头退役移除(私有桶恒不可达) */
 .mode-chip {
   font-size: 0.71875rem; padding: 0.125rem 0.5625rem; border-radius: 62.4375rem;
   white-space: nowrap;
-  color: rgb(100 116 139); background: rgb(100 116 139 / 8%);
-  border: 1px solid rgb(100 116 139 / 22%);
+  color: var(--proof-muted); background: rgb(var(--proof-rgb-muted) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-muted) / 22%);
 }
 .mode-chip.chain, .mode-chip.fanout, .mode-chip.compose {
-  color: #6d28d9; background: rgb(139 92 246 / 8%); border-color: rgb(139 92 246 / 30%);
+  color: var(--proof-blocked); background: rgb(var(--proof-rgb-blocked) / 8%); border-color: rgb(var(--proof-rgb-blocked) / 30%);
 }
 .num { font-size: 0.78125rem; }
-.muted { color: rgb(100 116 139); font-size: 0.75rem; }
-.last-run { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.75rem; color: rgb(100 116 139); }
+.muted { color: var(--proof-muted); font-size: 0.75rem; }
+.last-run { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.75rem; color: var(--proof-muted); }
 .dot { width: 0.5625rem; height: 0.5625rem; border-radius: 0.1875rem; display: inline-block; }
-.dot.ok { background: rgb(34 197 94 / 75%); }
-.dot.bad { background: rgb(220 38 38 / 80%); }
-.dot.run { background: rgb(59 130 246 / 80%); }
-.dot.muted { background: rgb(100 116 139 / 35%); }
+.dot.ok { background: rgb(var(--proof-rgb-passed) / 75%); }
+.dot.bad { background: rgb(var(--proof-rgb-failed) / 80%); }
+.dot.run { background: rgb(var(--proof-rgb-primary) / 80%); }
+.dot.muted { background: rgb(var(--proof-rgb-muted) / 35%); }
 .ops { display: flex; gap: 0.5rem; align-items: center; }
 .run-btn {
   font-size: 0.75rem; padding: 0.25rem 0.75rem; border-radius: 0.375rem; cursor: pointer;
@@ -448,15 +448,15 @@ onMounted(() => void load())
 .run-btn:disabled { opacity: .4; cursor: not-allowed; }
 .more-btn {
   width: 1.625rem; height: 1.5rem; border-radius: 0.375rem; cursor: pointer;
-  border: 1px solid rgb(100 116 139 / 30%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); background: transparent; color: inherit;
   font-size: 0.75rem; padding: 0;
 }
 .ref-in-badge {
   font-size: 0.6875rem; padding: 0.125rem 0.5rem; border-radius: 62.4375rem; margin-left: 0.375rem;
-  color: var(--sl-ok); background: rgb(34 197 94 / 10%);
-  border: 1px solid rgb(34 197 94 / 40%); font-weight: 400;
+  color: var(--sl-ok); background: rgb(var(--proof-rgb-passed) / 10%);
+  border: 1px solid rgb(var(--proof-rgb-passed) / 40%); font-weight: 400;
 }
 .cta { color: var(--accent); background: none; border: none; cursor: pointer; font-size: 0.8125rem; }
-.card-empty { padding: 2.125rem 0; text-align: center; color: rgb(100 116 139); font-size: 0.8125rem; }
+.card-empty { padding: 2.125rem 0; text-align: center; color: var(--proof-muted); font-size: 0.8125rem; }
 .sl-menu-item.danger { color: var(--sl-bad, var(--sl-bad)); }
 </style>

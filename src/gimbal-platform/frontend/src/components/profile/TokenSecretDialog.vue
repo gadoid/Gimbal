@@ -10,7 +10,7 @@
       </DialogHeader>
 
       <div class="flex flex-col gap-4">
-        <div class="flex items-start gap-2.5 rounded-lg bg-amber-50 px-3 py-2.5 text-[0.75rem] text-amber-800">
+        <div class="flex items-start gap-2.5 rounded-lg bg-warning-bg px-3 py-2.5 text-[0.75rem] text-warning">
           <ExclamationTriangleIcon class="mt-0.5 h-4 w-4 flex-none" />
           <span>下面{{ secretKeys.length > 1 ? '两项' : '该项' }}只显示这一次，关闭后无法再查看；丢失请重新生成。</span>
         </div>

@@ -302,19 +302,19 @@ async function toggleStar(row: ScenarioListItem) {
 .slib.embedded { padding: 0; min-height: 0; max-width: none; margin: 0; }
 .slib { --lib-card-max: 53.125rem; }
 .sys-list { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.author { color: #5b6472; }
+.author { color: var(--proof-muted); }
 .row-expired td { opacity: 0.55; }
 
 /* D-3:公共 Suite 分区 + 场景行的所属 Suite chip */
 .suite-chip {
   flex: none; font-size: 0.6875rem; padding: 0.125rem 0.5rem; border-radius: 62.4375rem;
-  color: #6d28d9; background: rgb(139 92 246 / 8%);
-  border: 1px solid rgb(139 92 246 / 35%); text-decoration: none;
+  color: var(--proof-blocked); background: rgb(var(--proof-rgb-blocked) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-blocked) / 35%); text-decoration: none;
 }
-.suite-chip:hover { background: rgb(139 92 246 / 15%); }
+.suite-chip:hover { background: rgb(var(--proof-rgb-blocked) / 15%); }
 .pub-suite-filter {
   padding: 0.4375rem 0.625rem; font-size: 0.78125rem; border-radius: 0.5rem;
-  border: 1px solid rgb(100 116 139 / 30%); background: transparent; color: inherit;
+  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); background: transparent; color: inherit;
   max-width: 15rem;
 }
 </style>
