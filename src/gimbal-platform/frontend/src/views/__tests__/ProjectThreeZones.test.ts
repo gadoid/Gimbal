@@ -469,23 +469,31 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
   it('无执行入口:集成任务行只有详情;场景/用例集公共页不渲染执行钮', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public', 'reader'))
     vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([TASK] as never)
-    vi.mocked(composerApi.listScenarios).mockImplementation(async (params) => {
-      const items = params?.visibility === 'public' ? [{ ...SCEN, projectId: 1 }] : []
-      return { items, total: items.length, page: 1, pageSize: 20 } as never
-    })
+    vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
+      items: [{ ...SCEN, projectId: 1 }], total: 1, page: 1, pageSize: 20,
+    } as never)
+    vi.mocked(suitesApi.listProjectSuites).mockResolvedValue({
+      items: [SUITE], total: 1, page: 1, pageSize: 12,
+    } as never)
     await mountAt('/projects/1/integrations')
     expect(tid('prj-task-42')).toBeTruthy()
     expect(tid('prj-task-run-42')).toBeNull() // §7 执行关:run 钮收起
     expect(tid('prj-task-detail-42')).toBeTruthy() // 详情读面保留
 
-    // 场景模块 = 公共页 embedded:公共原件(带归属)无执行项(切片 14)
+    // 场景模块共用项目列表，公共原件无新建/执行项
     await router.push('/projects/1/scenarios')
     await flushPromises()
-    expect(tid('pub-run-sc-1')).toBeNull()
-    // 用例集模块 = 公共页 embedded:本就无执行钮(仅复制)
+    expect(tid('prj-scen-sc-1')).toBeTruthy()
+    expect(tid('prj-scen-new')).toBeNull()
+    expect(tid('prj-scen-run-sc-1')).toBeNull()
+    expect(vi.mocked(composerApi.listProjectScenarios).mock.calls.at(-1)?.[0]).toBe(1)
+    // 用例集模块共用项目列表，保留公共复制
     await router.push('/projects/1/suites')
     await flushPromises()
     expect(document.querySelector('[data-testid^="prj-suite-run-"]')).toBeNull()
+    expect(tid('prj-suite-new')).toBeNull()
+    expect(document.querySelector('[data-testid^="prj-suite-copy-"]')).toBeTruthy()
+    expect(vi.mocked(suitesApi.listProjectSuites).mock.calls.at(-1)?.[0]).toBe(1)
   })
 
   it('默认环境关闭:settings 模块不可见(深链落首个可见)', async () => {

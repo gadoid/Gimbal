@@ -1,10 +1,7 @@
-<!-- SuitesModule.vue — 用例集模块(UPC M4 切片 11 模块表第 2 行;能力门
-     = suite,由 registry 判定)。Public 项目挂原公共用例集页(embedded);
-     私有/普通项目的卡片流自 ProjectDetailView 原样迁移(收编旧「页签
-     suites」)。列表接入切片 7 项目 API 在切片 12(本片数据面不变)。 -->
+<!-- 三类项目共用的用例集列表；公共复制为领域操作，创建/执行按权限与能力显示。 -->
 <template>
-  <SuitesPublic v-if="isPublic" embedded />
-  <template v-else>
+  <div>
+    <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共用例集不可直接运行，复制到我的后即可编辑与运行。</p>
     <div class="slib-toolbar">
       <input
         v-model="q"
@@ -24,11 +21,16 @@
         >{{ m.label }}</button>
       </div>
       <span class="flex-1" />
+      <div class="seg-group" data-testid="prj-suite-view-toggle">
+        <button type="button" class="seg-btn" :class="{ on: viewMode === 'grid' }" @click="viewMode = 'grid'">卡片</button>
+        <button type="button" class="seg-btn" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
+      </div>
       <button v-if="canWrite" type="button" class="slib-create" data-testid="prj-suite-new"
               @click="newSuiteInProject">在本项目新建用例集</button>
     </div>
     <div v-if="loading" class="empty">加载中…</div>
-    <div v-else-if="items.length" class="suite-grid">
+    <div v-else-if="error" class="empty">加载失败 <button type="button" @click="reload">重试</button></div>
+    <div v-else-if="items.length" class="suite-grid" :class="{ 'suite-list': viewMode === 'list' }">
       <article
         v-for="s in items" :key="s.suiteId" class="suite-card"
         :data-testid="`prj-suite-${s.suiteId}`"
@@ -45,6 +47,7 @@
             <span class="k">用例场景</span>
             <span class="v">{{ s.memberCount }}</span>
           </div>
+          <div class="sc-stat"><span class="k">最近更新</span><span class="v">{{ s.updatedAt ? shortDateTime(s.updatedAt) : '—' }}</span></div>
           <!-- 最近执行(仅本人最近一次;原型的通过率/平均耗时无台账 → 排期) -->
           <div class="sc-stat">
             <span class="k">最近执行</span>
@@ -56,6 +59,7 @@
         <footer class="sc-foot">
           <span class="sc-owner" :title="s.ownerName ?? undefined">{{ s.ownerName || '—' }}</span>
           <div class="sc-ops" @click.stop>
+            <button v-if="isPublic" type="button" class="view-btn" :data-testid="`prj-suite-copy-${s.suiteId}`" @click="copyToMine(s)">复制到我的</button>
             <button v-if="canExecute" type="button" class="run-btn" :disabled="suiteRunning === s.suiteId"
                     :data-testid="`prj-suite-run-${s.suiteId}`"
                     @click="runSuiteNow(s)">{{ suiteRunning === s.suiteId ? '执行中…' : '▶ 执行' }}</button>
@@ -75,13 +79,14 @@
       :total="total"
       show-page-size show-jump
     />
-  </template>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { createProjectSuite, runSuite, type SuiteSummary } from '@/api/suites'
+import { createProjectSuite, forkPublicSuite, runSuite, type SuiteSummary } from '@/api/suites'
+import { shortDateTime } from '@/utils/datetime'
 import { MODE_LABEL } from '@/utils/suiteStructure'
 import { executionEntryEnabled } from '@/router/projectModules'
 import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
@@ -90,7 +95,6 @@ import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import type { ProjectContext } from '@/api/projects'
 
-const SuitesPublic = defineAsyncComponent(() => import('@/views/SuitesPublic.vue'))
 
 const props = defineProps<{ context: ProjectContext }>()
 const router = useRouter()
@@ -107,9 +111,10 @@ const canExecute = computed(() =>
 // ── 用例集卡片流(切片 12 收敛:项目桶走项目路径列表,useServerList
 // 防乱序范式 —— 搜索防抖/模式切换/翻页由骨架接管)─────────────────
 const {
-  q, modeFilter, items, total, page, pageSize, loading, reload,
+  q, modeFilter, items, total, page, pageSize, loading, error, reload,
 } = useSuiteListView({ kind: 'project', projectId: projectId.value })
 const modeFilters = suiteModeFilters()
+const viewMode = ref<'grid' | 'list'>('grid')
 const suiteRunning = ref<number | null>(null)
 
 /** 最近执行徽章口径:有失败 → 坏;有通过 → 好;无记录 → 灰 */
@@ -119,6 +124,16 @@ function latestRunTone(s: SuiteSummary): string {
   if ((r.failed ?? 0) > 0) return 'bad'
   if ((r.passed ?? 0) > 0) return 'ok'
   return 'none'
+}
+
+async function copyToMine(s: SuiteSummary): Promise<void> {
+  try {
+    const out = await forkPublicSuite(s.suiteId)
+    toast.success(`已复制为我的用例集「${out.suiteName}」(${out.memberCount} 个成员)`)
+    void router.push(`/suites/${out.suiteId}`)
+  } catch (e) {
+    showError('复制', undefined, (e as Error).message)
+  }
 }
 
 async function runSuiteNow(s: SuiteSummary): Promise<void> {
@@ -172,6 +187,7 @@ onMounted(() => { void reload() })
   grid-template-columns: repeat(auto-fill, minmax(21.25rem, 1fr));
   gap: 0.875rem;
 }
+.suite-list { grid-template-columns: 1fr; }
 .suite-card {
   display: flex;
   flex-direction: column;

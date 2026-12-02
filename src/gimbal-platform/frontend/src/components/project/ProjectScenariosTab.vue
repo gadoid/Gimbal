@@ -1,12 +1,4 @@
-<!-- ProjectScenariosTab.vue — 项目详情「场景 (用例)」页签(普通项目)。
-
-     改用场景库共享骨架 useScenarioListView 的
-     project 桶:检索 / FilterPopover(facets 项目口径)/ 筛选分组
-     (project 桶,按项目隔离)/ 分页全部下推服务端,与「我的 / 公共
-     场景」两页同一套心智模型;「★ 仅看关注」为 project 桶专属附加面
-     (starred 服务端过滤)。列面对齐公共场景页:星标 / 系统 / 模块 /
-     优先级 / 作者 / 标签 / 最后编辑 / ⋯(查看·执行·复制到我的)。
-     公共项目不走本组件(整页复用 ScenariosPublic embedded)。 -->
+<!-- 三类项目共用的场景列表；数据、筛选和复制均以 projectId 为边界。 -->
 <template>
   <div>
     <div class="slib-toolbar">

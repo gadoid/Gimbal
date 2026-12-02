@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Gimbal Platform · 交互演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f4f6fa; --panel: #fff; --raised: #f7f9fc; --ink: #172235;
+      --muted: #526276; --line: #dce3ed; --control: #7a899f; --blue: #2456c5;
+      --on-blue: #fff; --blue-soft: #eaf0ff; --good: #17643a; --good-bg: #e6f4ec;
+      --warn: #80510a; --warn-bg: #fff2d8; --bad: #a23439; --bad-bg: #fcebed;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #101622; --panel: #172131; --raised: #202d41; --ink: #e6edf7;
+      --muted: #a9b8cb; --line: #344359; --control: #8296b1; --blue: #9bb9ff;
+      --on-blue: #102044; --blue-soft: #26385d; --good: #83e4ac; --good-bg: #1b3c32;
+      --warn: #ffd684; --warn-bg: #48371e; --bad: #ffaba8; --bad-bg: #48272e;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--ink); background: var(--page); }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .52; }
+    :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(25px, 3vw, 34px); letter-spacing: -.03em; line-height: 1.2; }
+    h2 { font-size: 18px; }
+    h3 { font-size: 15px; }
+    small, .muted { color: var(--muted); }
+    small { font-size: 12px; }
+    code, .number { font-family: Consolas, ui-monospace, monospace; }
+    a { color: inherit; }
+    .shell { min-height: 100vh; display: grid; grid-template-columns: 224px minmax(0, 1fr); }
+    aside { padding: 25px 16px; background: #111c31; color: #e7eefc; display: flex; flex-direction: column; gap: 24px; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 0 7px; font-size: 19px; font-weight: 700; }
+    .brand-mark { width: 32px; height: 32px; border-radius: 9px; background: #3465db; display: grid; place-items: center; color: #fff; }
+    .brand small { display: block; color: #aab9d0; font-weight: 500; }
+    nav { display: grid; gap: 5px; }
+    nav button { display: flex; gap: 12px; align-items: center; width: 100%; min-height: 42px; text-align: left; padding: 8px 11px; border-radius: 8px; border: 1px solid transparent; color: #c9d5e9; background: transparent; }
+    nav button:hover { background: #1d2b46; }
+    nav button[aria-current="page"] { background: #23385d; border-color: #385587; color: #fff; }
+    .nav-icon { width: 18px; text-align: center; font-size: 17px; }
+    .sidebar-bottom { margin-top: auto; border-top: 1px solid #2d3b53; padding: 16px 7px 0; color: #aab9d0; font-size: 12px; }
+    .top { min-height: 60px; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .top .tools { gap: 8px; }
+    .avatar { border-radius: 50%; display: grid; place-items: center; width: 32px; height: 32px; background: var(--blue-soft); color: var(--blue); font-weight: 700; }
+    main { padding: 28px; max-width: 1400px; margin: auto; }
+    .row, .page-head, .tools { display: flex; align-items: center; gap: 12px; }
+    .page-head { justify-content: space-between; flex-wrap: wrap; margin-bottom: 22px; }
+    .page-head p { margin-top: 7px; }
+    .tools { flex-wrap: wrap; }
+    .stack { display: grid; gap: 16px; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; overflow: hidden; }
+    .pad { padding: 18px 20px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--control); border-radius: 7px; background: var(--panel); color: var(--ink); white-space: nowrap; }
+    .button:hover { background: var(--raised); }
+    .primary { background: var(--blue); color: var(--on-blue); border-color: var(--blue); font-weight: 650; }
+    .primary:hover { filter: brightness(.9); background: var(--blue); }
+    .link { min-height: 32px; padding: 3px 4px; border: 0; background: transparent; color: var(--blue); font-weight: 650; text-align: left; }
+    .pill { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 12px; white-space: nowrap; color: var(--blue); background: var(--blue-soft); }
+    .good { background: var(--good-bg); color: var(--good); }
+    .warn { background: var(--warn-bg); color: var(--warn); }
+    .bad { background: var(--bad-bg); color: var(--bad); }
+    .hero { position: relative; overflow: hidden; isolation: isolate; min-height: 210px; padding: 30px; background: #14274c; color: #fff; border-radius: 14px; display: grid; align-content: center; gap: 13px; }
+    .hero::after { content: ""; position: absolute; z-index: -1; width: 420px; height: 420px; right: -65px; top: -125px; pointer-events: none; background: repeating-radial-gradient(circle at center, #6595ff52 0 1px, transparent 2px 32px); mask-image: linear-gradient(100deg, transparent 3%, black 68%); transform: rotate(-18deg) scaleX(1.15); }
+    .hero p { color: #c6d5f6; }
+    .hero .button { border-color: #6484bb; background: #233b67; color: #fff; }
+    .hero .primary { border-color: #dce7ff; background: #dce7ff; color: #14274c; }
+    .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .metric { padding: 16px 20px; }
+    .metric strong { display: block; font-size: 28px; line-height: 1.2; margin-top: 4px; }
+    .item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+    .item:last-child { border-bottom: 0; }
+    .item small { display: block; }
+    .item button { flex-shrink: 0; }
+    .tabs { display: flex; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+    .tabs button { min-height: 44px; border: 0; border-bottom: 2px solid transparent; color: var(--muted); background: transparent; white-space: nowrap; padding: 0 3px; }
+    .tabs button[aria-pressed="true"] { color: var(--blue); border-bottom-color: var(--blue); font-weight: 700; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    label.field { display: grid; gap: 6px; font-weight: 600; min-width: 0; }
+    input, select { min-height: 38px; min-width: 0; padding: 6px 9px; border: 1px solid var(--control); border-radius: 6px; background: var(--panel); color: var(--ink); }
+    .check { display: inline-flex; align-items: center; gap: 7px; }
+    .check input { min-height: auto; accent-color: var(--blue); }
+    .notice { padding: 12px 14px; border-radius: 8px; }
+    .notice p { margin-top: 4px; }
+    .action-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 20px; border-top: 1px solid var(--line); }
+    pre { padding: 12px; margin: 0; border-radius: 7px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
+    dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(540px, calc(100vw - 32px)); padding: 0; }
+    dialog::backdrop { background: #111c3199; }
+    dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 18px; margin: 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    @media (max-width: 1050px) {
+      .shell { grid-template-columns: 66px minmax(0, 1fr); }
+      aside { padding-inline: 9px; }
+      .brand { justify-content: center; padding: 0; }
+      .brand-text, .nav-text, .sidebar-bottom { display: none; }
+      nav button { justify-content: center; }
+    }
+    @media (max-width: 740px) {
+      .shell { display: block; }
+      aside { display: block; padding: 8px 12px; }
+      aside .brand { display: none; }
+      nav { display: flex; overflow: auto; gap: 4px; }
+      nav button { width: auto; white-space: nowrap; min-height: 44px; }
+      .nav-text { display: inline; }
+      .nav-icon { display: none; }
+      .top { padding: 8px 14px; }
+      main { padding: 16px; }
+      .grid { grid-template-columns: minmax(0, 1fr); }
+      .hero { padding: 20px; min-height: 180px; }
+      .hero::after { opacity: .5; }
+      .metrics { gap: 7px; }
+      .metric { padding: 10px; }
+      .metric strong { font-size: 22px; }
+      .button { min-height: 44px; }
+      .tabs { overflow: auto; }
+    }
+    @media (max-width: 420px) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside aria-label="平台导航">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">◈</span><span class="brand-text">Gimbal<small>测试平台</small></span></div>
+      <nav id="nav" aria-label="主导航"></nav>
+      <div class="sidebar-bottom">交互演示 · 模拟数据</div>
+    </aside>
+    <div>
+      <header class="top">
+        <div id="crumb"></div>
+        <div class="tools">
+          <button id="theme" class="button" data-action="theme">深色</button>
+          <span class="avatar" aria-label="演示用户">林</span>
+        </div>
+      </header>
+      <main id="view" tabindex="-1"></main>
+    </div>
+  </div>
+  <div id="announcement" class="sr" role="status"></div>
+  <dialog id="preview" aria-labelledby="preview-title">
+    <div class="card-head"><h2 id="preview-title">生效配置</h2><form method="dialog"><button class="button">关闭</button></form></div>
+    <div id="preview-content" class="pad"></div>
+  </dialog>
+  <script>
+    const pages = {
+      home: ['工作台', '⌂'], project: ['项目', '▣'], assets: ['场景资产', '≡'],
+      runner: ['发起运行', '▷'], records: ['执行记录', '◷'],
+    }
+    const scenarios = [
+      { name: '创建订单', service: '订单服务', rows: 12, method: 'POST', path: '/orders' },
+      { name: '查询订单', service: '订单服务', rows: 6, method: 'GET', path: '/orders/{id}' },
+      { name: '取消订单', service: '订单服务', rows: 4, method: 'POST', path: '/orders/{id}/cancel' },
+    ]
+    const configurations = scenarios.map((_, index) => ({
+      scheme: 'regression', source: 'personal', queued: true, needsCheck: false, index,
+      combos: { regression: '测试账号组', smoke: '预发账号组' },
+    }))
+    const records = [{ id: 1042, index: 0, passed: 11, failed: 1, scheme: 'regression', source: 'project', assertion: '201', combo: '测试账号组' }]
+    const schemes = { regression: '回归方案', smoke: '冒烟方案' }
+    const sources = { personal: '个人凭证', project: '项目凭证' }
+    const state = {
+      scenario: 0, queueItem: 0, record: 1042, assetTab: '编排', recordTab: '概览',
+      step: 0, savedAssertion: '201', assertion: '201',
+      receipt: null,
+    }
+
+    const button = (label, action, style = 'button', attrs = '') =>
+      `<button type="button" class="${style}" data-action="${action}" ${attrs}>${label}</button>`
+    const pill = (label, tone = '') => `<span class="pill ${tone}">${label}</span>`
+    const heading = (title, detail, actions = '') =>
+      `<div class="page-head"><div><h1>${title}</h1><p class="muted">${detail}</p></div><div class="tools">${actions}</div></div>`
+    const tabs = (labels, current, action) =>
+      `<div class="tabs" role="group" aria-label="页面视图">${labels.map(label => button(label, action, '', `data-value="${label}" aria-pressed="${label === current}"`)).join('')}</div>`
+    const field = (label, name, options, selected) =>
+      `<label class="field">${label}<select name="${name}">${Object.entries(options).map(([value, title]) =>
+        `<option value="${value}" ${value === selected ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`
+    const statusFor = item => {
+      if (item.needsCheck) return ['待重新预检', 'warn']
+      if (item.index === 2 && item.source === 'personal') return ['缺少个人凭证', 'bad']
+      return ['可发起', 'good']
+    }
+    const rowCount = item => item.scheme === 'smoke' ? 1 : scenarios[item.index].rows
+    const go = page => { location.hash = page }
+    const announce = message => { document.querySelector('#announcement').textContent = message }
+    const currentPage = () => {
+      const key = location.hash.slice(1)
+      return Object.hasOwn(pages, key) || key === 'editor' || key === 'result' ? key : 'home'
+    }
+    const indexOf = element => Number(element.dataset.index)
+
+    function scenarioList() {
+      return scenarios.map(({ name, service, rows }, index) => `<div class="item scenario-row" data-index="${index}">
+        <div><strong>${name}</strong><small>${service} · ${rows} 条数据</small></div>
+        ${button('打开场景 →', 'editor', 'link', `data-index="${index}" aria-label="打开场景：${name}"`)}</div>`).join('')
+    }
+
+    function home() {
+      return `<div class="stack">
+        <section class="hero">
+          <div>项目工作台</div><h1>结算服务</h1><p>维护订单场景，发起回归测试并定位失败步骤。</p>
+          <div class="tools">${button('发起运行', 'runner', 'button primary')}${button('查看项目', 'project')}</div>
+        </section>
+        <section class="metrics" aria-label="项目概况">
+          <div class="card metric"><small>场景</small><strong class="number">3</strong></div>
+          <div class="card metric"><small>执行记录</small><strong class="number">${records.length}</strong></div>
+          <div class="card metric"><small>待修复执行</small><strong class="number">${records.filter(record => record.failed).length}</strong></div>
+        </section>
+        <div class="grid">
+          <section class="card"><div class="card-head"><h2>项目场景</h2>${button('查看全部', 'assets', 'link')}</div>${scenarioList()}</section>
+          <section class="card"><div class="card-head"><h2>最近执行</h2>${button('全部记录', 'records', 'link')}</div>${records.slice(0, 3).map(recordItem).join('')}</section>
+        </div>
+      </div>`
+    }
+
+    function project() {
+      return heading('结算服务', '普通项目 · 项目成员', button('发起运行', 'runner', 'button primary')) +
+        `<div class="grid"><section class="card"><div class="card-head"><h2>场景资产</h2></div>${scenarioList()}</section>
+        <section class="card pad stack"><h2>项目运行配置</h2><dl><dt>默认环境</dt><dd>测试环境</dd><dt>覆盖服务</dt><dd>订单服务</dd><dt>凭证池</dt><dd>项目凭证</dd></dl></section></div>`
+    }
+
+    function assets() {
+      return heading('场景资产', '结算服务 · 3 个场景', button('发起运行', 'runner', 'button primary')) +
+        `<section class="card"><div class="card-head"><label class="field">搜索场景<input id="search" type="search" placeholder="按场景或服务名称搜索"></label></div>
+        ${scenarioList()}<p id="empty-search" class="pad muted" hidden>没有匹配的场景。</p></section>`
+    }
+
+    function editor() {
+      const scenario = scenarios[state.scenario]
+      const item = configurations[state.scenario]
+      const editable = state.scenario === 0
+      const dirty = editable && state.assertion !== state.savedAssertion
+      const names = editable ? ['创建订单', '校验响应'] : [scenario.name]
+      const editingAssertion = editable && state.step === 1
+      const content = state.assetTab === '编排'
+        ? `<div class="grid pad">
+            <section class="card"><div class="card-head"><h2>步骤</h2></div>${names.map((name, index) =>
+              `<div class="item">${button(`${index + 1}. ${name}`, 'step', 'link', `data-index="${index}" aria-pressed="${state.step === index}"`)}</div>`).join('')}</section>
+            <section class="card pad stack"><h2>${names[state.step]}</h2>
+            ${editingAssertion ? field('期望 HTTP 状态码', 'assertion', { 200: '200 OK', 201: '201 Created', 202: '202 Accepted' }, state.assertion) : `<pre><code>${scenario.method} ${scenario.path}</code></pre>`}</section>
+          </div>`
+        : `<div class="pad stack"><div class="form-grid">${field('运行方案', 'scheme', schemes, item.scheme)}
+            ${field('账户组合', 'combo', { '测试账号组': '测试账号组', '预发账号组': '预发账号组' }, item.combos[item.scheme])}</div>
+            <p class="muted">本方案覆盖 ${rowCount(item)} 条数据。显式步骤身份优先于账户组合。</p></div>`
+      return heading(scenario.name, '结算服务 · 场景', button('配置本场景运行', 'run-one', 'button primary')) +
+        `<section class="card">${tabs(['编排', '运行方案'], state.assetTab, 'asset-tab')}${content}
+        <div class="action-bar"><span id="save-state" class="muted">${dirty ? '有未保存的断言' : '已保存'}</span>${button('保存断言', 'save', 'button', `id="save" ${dirty ? '' : 'disabled'}`)}</div></section>`
+    }
+
+    function runner() {
+      const queued = configurations.filter(item => item.queued)
+      const item = queued.find(entry => entry.index === state.queueItem) ?? queued[0]
+      const ready = queued.filter(entry => statusFor(entry)[1] === 'good')
+      const receipt = state.receipt
+      const receiptHTML = receipt ? `<div class="notice ${receipt.deferred ? 'warn' : 'good'}">
+        <strong>已受理 ${receipt.ids.length} 项${receipt.deferred ? `，${receipt.deferred} 项留在队列` : ''}</strong>
+        <div class="tools">${receipt.ids.map(id => button(`执行 #${id} →`, 'result', 'link', `data-index="${id}"`)).join('')}</div></div>` : ''
+      return heading('发起运行', '结算服务 · 配置每项运行并检查阻塞原因', button('重置演示队列', 'reset')) +
+        `<div class="stack">${receiptHTML}<div class="grid">
+          <section class="card"><div class="card-head"><h2>待发起队列</h2>${pill(`${queued.length} 项`)}</div>
+          ${queued.length ? queued.map(entry => {
+            const [label, tone] = statusFor(entry)
+            return `<div class="item"><div>${button(scenarios[entry.index].name, 'queue-item', 'link', `data-index="${entry.index}" aria-pressed="${entry === item}"`)}
+              <small>${schemes[entry.scheme]} · ${rowCount(entry)} 行</small></div>${pill(label, tone)}</div>`
+          }).join('') : '<div class="pad muted">队列已清空。可返回场景继续运行，或重置演示队列。</div>'}</section>
+          ${item ? `<section class="card">
+            <div class="card-head"><h2>${scenarios[item.index].name}</h2>${pill(...statusFor(item))}</div>
+            <div class="pad stack"><div class="form-grid">${field('运行方案', 'scheme', schemes, item.scheme)}${field('凭证来源', 'source', sources, item.source)}</div>
+            <dl><dt>数据行</dt><dd>${rowCount(item)} 行</dd><dt>账户组合</dt><dd>${item.combos[item.scheme]}</dd></dl>
+            ${statusFor(item)[1] === 'bad' ? '<div class="notice bad">个人凭证池缺少取消订单所需的身份。切换为项目凭证后可重新预检。</div>' : ''}
+            <div class="tools">${button('重新预检', 'check')}${button('查看生效配置', 'preview', 'link')}</div></div>
+          </section>` : ''}
+        </div><section class="card action-bar"><span>${ready.length} 项可发起 · ${queued.length - ready.length} 项待处理</span>
+        ${button(`发起 ${ready.length} 项`, 'launch', 'button primary', ready.length ? '' : 'disabled')}</section></div>`
+    }
+
+    function recordItem(record) {
+      return `<div class="item"><div>${button(scenarios[record.index].name, 'result', 'link', `data-index="${record.id}" aria-label="查看执行 #${record.id}"`)}<small>#${record.id} · ${schemes[record.scheme]}</small></div>
+        ${record.failed ? pill('1 行失败', 'bad') : pill('全部通过', 'good')}</div>`
+    }
+
+    function history() {
+      return heading('执行记录', '结算服务 · 场景运行结果', button('发起运行', 'runner', 'button primary')) +
+        `<section class="card"><div class="card-head"><h2>最近执行</h2></div>${records.map(recordItem).join('')}</section>`
+    }
+
+    function result() {
+      const record = records.find(entry => entry.id === state.record) ?? records[0]
+      const row = record.scheme === 'smoke' ? '01' : '07'
+      let content
+      if (state.recordTab === '执行配置') {
+        content = `<dl><dt>运行方案</dt><dd>${schemes[record.scheme]}</dd><dt>账户组合</dt><dd>${record.combo}</dd><dt>凭证来源</dt><dd>${sources[record.source]}</dd><dt>环境</dt><dd>测试环境</dd></dl>`
+      } else if (state.recordTab === '数据行' && record.failed) {
+        content = `<div class="stack"><h2>第 ${row} 行 · 校验响应</h2><div class="notice bad">HTTP 状态码断言失败。期望 ${record.assertion}，实际返回 200。</div><pre><code>POST /orders
+HTTP 200 OK
+assert status == ${record.assertion}   →   false</code></pre>${button('打开场景修正断言 →', 'fix', 'link', `data-index="${record.index}"`)}</div>`
+      } else {
+        content = `<p>${record.passed} 行通过，${record.failed} 行失败。</p>`
+      }
+      return heading(`执行 #${record.id}`, `${scenarios[record.index].name} · ${schemes[record.scheme]}`, button('返回执行记录', 'records')) +
+        `<div class="stack"><div class="card pad stack"><div class="row"><h2>执行完成</h2>${pill(`${record.passed} 行通过`, 'good')}${record.failed ? pill('1 行失败', 'bad') : ''}</div>
+        ${record.failed ? `<div class="notice bad"><strong>首个异常 · 第 ${row} 行 / 校验响应</strong><p>HTTP 状态码与断言不匹配。 ${button('查看失败步骤 →', 'failure', 'link')}</p></div>` : ''}</div>
+        <section class="card">${tabs(['概览', '数据行', '执行配置'], state.recordTab, 'record-tab')}<div class="pad">${content}</div></section></div>`
+    }
+
+    const renderers = { home, project, assets, editor, runner, records: history, result }
+    function render(focus = false) {
+      const page = currentPage()
+      const active = page === 'editor' ? 'assets' : page === 'result' ? 'records' : page
+      const nav = document.querySelector('#nav')
+      nav.innerHTML = Object.entries(pages).map(([key, [name, icon]]) =>
+        button(`<span class="nav-icon" aria-hidden="true">${icon}</span><span class="nav-text">${name}</span>`, key, '', `aria-label="${name}" ${active === key ? 'aria-current="page"' : ''}`)).join('')
+      document.querySelector('#crumb').textContent = `结算服务 / ${pages[active][0]}`
+      const view = document.querySelector('#view')
+      view.innerHTML = renderers[page]()
+      if (focus) view.focus()
+    }
+
+    document.addEventListener('click', event => {
+      const control = event.target.closest('[data-action]')
+      if (!control) return
+      const { action, value } = control.dataset
+      if (Object.hasOwn(pages, action)) { go(action); return }
+      const item = configurations[state.queueItem]
+      switch (action) {
+        case 'theme': {
+          const dark = document.documentElement.dataset.theme !== 'dark'
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+          control.textContent = dark ? '浅色' : '深色'
+          return
+        }
+        case 'editor':
+        case 'fix':
+          state.scenario = indexOf(control)
+          state.assetTab = '编排'
+          state.step = action === 'fix' ? 1 : 0
+          go('editor')
+          return
+        case 'asset-tab': state.assetTab = value; break
+        case 'step': state.step = indexOf(control); break
+        case 'save':
+          state.savedAssertion = state.assertion
+          announce('断言已保存')
+          break
+        case 'run-one':
+          configurations[state.scenario].queued = true
+          state.queueItem = state.scenario
+          state.receipt = null
+          go('runner')
+          return
+        case 'queue-item': state.queueItem = indexOf(control); break
+        case 'check':
+          item.needsCheck = false
+          announce(`预检结果：${statusFor(item)[0]}`)
+          break
+        case 'preview':
+          document.querySelector('#preview-content').innerHTML = `<dl><dt>运行方案</dt><dd>${schemes[item.scheme]}</dd>
+            <dt>环境</dt><dd>测试环境 · 项目默认</dd><dt>部署地址</dt><dd><code>https://orders.test.example</code></dd>
+            <dt>身份来源</dt><dd>${sources[item.source]} · ${item.combos[item.scheme]}</dd>
+            <dt>凭证装载</dt><dd>${item.index === 2 && item.source === 'personal' ? '未装载' : '已装载'}</dd></dl>`
+          document.querySelector('#preview').showModal()
+          return
+        case 'launch': {
+          const ids = []
+          for (const entry of configurations.filter(entry => entry.queued && statusFor(entry)[1] === 'good')) {
+            const id = records[0].id + 1
+            const failed = entry.index === 0 && state.savedAssertion !== '200' ? 1 : 0
+            records.unshift({
+              id, index: entry.index, failed, passed: rowCount(entry) - failed,
+              scheme: entry.scheme, source: entry.source, assertion: state.savedAssertion,
+              combo: entry.combos[entry.scheme],
+            })
+            entry.queued = false
+            ids.push(id)
+          }
+          state.receipt = { ids, deferred: configurations.filter(entry => entry.queued).length }
+          state.queueItem = configurations.find(entry => entry.queued)?.index ?? 0
+          announce(`已受理 ${ids.length} 项`)
+          break
+        }
+        case 'reset':
+          configurations.forEach(entry => Object.assign(entry, { scheme: 'regression', source: 'personal', queued: true, needsCheck: false }))
+          state.queueItem = 0
+          state.receipt = null
+          break
+        case 'result':
+          state.record = indexOf(control)
+          state.recordTab = '概览'
+          go('result')
+          return
+        case 'failure': state.recordTab = '数据行'; break
+        case 'record-tab': state.recordTab = value; break
+        default: return
+      }
+      render()
+      const replacement = [...document.querySelectorAll('#view [data-action]')].find(element =>
+        element.dataset.action === action && element.dataset.value === value && element.dataset.index === control.dataset.index)
+      if (replacement && !replacement.disabled) replacement.focus()
+      else document.querySelector('#view').focus()
+    })
+    document.addEventListener('change', ({ target }) => {
+      if (target.name === 'assertion') {
+        state.assertion = target.value
+        const dirty = state.assertion !== state.savedAssertion
+        document.querySelector('#save-state').textContent = dirty ? '有未保存的断言' : '已保存'
+        document.querySelector('#save').disabled = !dirty
+        return
+      }
+      const inRunner = currentPage() === 'runner'
+      const item = configurations[inRunner ? state.queueItem : state.scenario]
+      if (target.name === 'combo') {
+        item.combos[item.scheme] = target.value
+        item.needsCheck = true
+      } else if (target.name === 'scheme' || target.name === 'source') {
+        item[target.name] = target.value
+        item.needsCheck = true
+      } else return
+      render()
+      document.querySelector(`select[name="${target.name}"]`)?.focus()
+    })
+    document.addEventListener('input', ({ target }) => {
+      if (target.id !== 'search') return
+      const rows = [...document.querySelectorAll('.scenario-row')]
+      for (const row of rows) {
+        const { name, service } = scenarios[indexOf(row)]
+        row.hidden = !`${name} ${service}`.includes(target.value.trim())
+      }
+      document.querySelector('#empty-search').hidden = rows.some(row => !row.hidden)
+    })
+    window.addEventListener('hashchange', () => render(true))
+    render()
+  </script>
+</body>
+</html>
