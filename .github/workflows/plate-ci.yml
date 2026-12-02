@@ -107,6 +107,12 @@ jobs:
       # backend pytest 里有同口径用例(test_platform_api_doc_consistent)。
       - name: 平台 API 文档守卫 — 端点级对账
         run: python scripts/check_api_doc.py
+      # 附录 C 整训(2026-12-02):bootstrap 契约漂移静态门 —— 真源树
+      # (systems/platform md,方言内核直读) vs 平台 OpenAPI(进程内生成,
+      # DATABASE_URL 占位由 fixture 兜底);单向地板 = 真源登记 ⊆ 平台路由。
+      # 实测层(真实 HTTP + 自举账号)不在 CI,-k 排除只为显式。
+      - name: bootstrap 契约漂移静态门 — 真源树 vs OpenAPI
+        run: pytest src/gimbal-bootstrap/tests/test_contract_drift.py -k "not real_http"
       - name: 入库闸门 — plate check(规则编号即错误码)
         run: |
           set -e

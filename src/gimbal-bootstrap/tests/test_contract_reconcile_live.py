@@ -57,24 +57,13 @@ def client():
     return _login(_resolve_env("GIMBAL_SB_USERNAME"), _resolve_env("GIMBAL_SB_PASSWORD"))
 
 
-# A2 已删 Python 接口实例(方言真源取代)——本文件的 fixture 供给旧
-# 实例结构(e.api.*),整体前提已退役;整文件跳过留痕,继任随附录 C。
-try:
-    from gimbal_plate.systems.platform.endpoint import ALL_ENDPOINTS as _ALL  # noqa: F401
-except ImportError as e:  # 含"命名空间包可 import 但属性已删"的残留形态
-    if "gimbal_plate.systems" not in str(e):
-        raise  # gimbal_plate 自身 import 失败不是预期的退役形态——照常炸
-    pytest.skip(
-        "A2 已删 Python 接口实例;附录 C 契约工具待重定向",
-        allow_module_level=True,
-    )
-
-
 @pytest.fixture(scope="module")
 def by_route() -> dict:
-    from gimbal_plate.systems.platform.endpoint import ALL_ENDPOINTS as ALL_PLATFORM_ENDPOINTS
+    """真源树端点按路由坐标索引 —— 与用例编排同一条装载路径
+    (方言内核直读 systems/ 真源树,不走 plate HTTP)。"""
+    from gimbal_bootstrap.case_builder import CONTRACT_INDEX
 
-    return {(e.api.method, e.api.path): e for e in ALL_PLATFORM_ENDPOINTS}
+    return {(e.binding.method, e.binding.path): e for e in CONTRACT_INDEX.values()}
 
 
 @pytest.mark.skipif(not _configured(), reason="没配 GIMBAL_SB_USERNAME，跳过实测对账")
@@ -91,14 +80,19 @@ def test_every_declared_response_path_resolves_against_the_real_response(client,
     for method, path in PROBES:
         ep = by_route.get((method, path))
         if ep is None:
-            broken.append(f"{method} {path}：契约里没有这个端点")
+            broken.append(f"{method} {path}：真源树里没有这个端点")
             continue
         try:
             _, body = client.request(method, path)
         except PlatformError as exc:
             broken.append(f"{method} {path} → HTTP {exc.status}，端点打不通")
             continue
-        decls = [d.model_dump(mode="json") for d in ep.responses[200].declarations]
+        # 新模型 outcome 键为字符串(dialect/models.py:142,http 为三位数字)
+        response_spec = ep.responses.get("200")
+        if response_spec is None:
+            broken.append(f"{method} {path}：契约缺 200 outcome")
+            continue
+        decls = [d.model_dump(mode="json") for d in response_spec.declarations]
         report = reconcile(decls, body)
         checked += 1
         # misses 不拦：字段可选、或响应走了 anyOf 的另一条路（query 参数决定
@@ -127,7 +121,10 @@ def test_the_real_response_has_no_field_the_contract_never_declared(client, by_r
             _, body = client.request(method, path)
         except PlatformError:
             continue
-        decls = [d.model_dump(mode="json") for d in ep.responses[200].declarations]
+        response_spec = ep.responses.get("200")
+        if response_spec is None:
+            continue
+        decls = [d.model_dump(mode="json") for d in response_spec.declarations]
         report = reconcile(decls, body)
         known = KNOWN_GAPS.get((method, path), set())
         new_gaps += [

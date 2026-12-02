@@ -40,4 +40,5 @@ class TestQueryViews:
     def test_endpoint_count_total(self):
         # 149 → 198(141f2b1c 自举端点注册批 +49 platform,2026-10-12 补钉)
         # → 200(b3-7:+jira 2)→ 202(2026-11-06 B4/B5:+report/batch-summary 2)
-        assert len(ALL_ENDPOINTS) == 202
+        # → 177(2026-12-02 附录 C 整训:25 个项目作用域化退役端点 md 下架)
+        assert len(ALL_ENDPOINTS) == 177

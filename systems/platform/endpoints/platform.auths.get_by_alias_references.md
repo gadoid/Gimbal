@@ -13,11 +13,11 @@ id: platform.auths.get_by_alias_references
 system: platform
 service: platform-service
 name: Get References
-description: "反查面板:谁在用这个凭证名(配套方案 §1.3)。四类引用,读时实时\n扫(单一事实源,不建反向索引);计数照给、场景名按 can_read_scenario\n过滤(admin 全量 / public / owner),剩余 = hidden_count(§1.4)。\n名字命中 ≠ 对象引用 — 引用解析按执行者本人池,文案须如实。"
+description: "反查面板:谁在用这个账户(ref 条目清单 + 条目名聚合的场景引用)。\n读时实时扫(单一事实源,不建反向索引);场景名按 can_read_scenario\n过滤,剩余 = hidden_count。寻址已由凭证名(alias)改为账户 id(auth_id);\n身份条目已归一 system/envId 坐标(外部定义归一批),字段名为 camelCase。"
 binding:
   protocol: http
   method: GET
-  path: /api/auths/{alias}/references
+  path: /api/auths/{auth_id}/references
   auth: bearer
   body_type: none
 request: {}
@@ -25,66 +25,77 @@ responses:
   "200":
     description: Successful Response
     declarations:
-    - name: alias_refs
-      path: $.alias_refs
+    - name: identityRefs
+      path: $.identityRefs
       type: array
       ui_kind: json
       assertable: true
       children:
-      - name: alias_name
-        path: $.alias_refs.alias_name
+      - name: aliasName
+        path: $.identityRefs.aliasName
         type: string
         required: true
         ui_kind: text
         assertable: true
-      - name: base_service
-        path: $.alias_refs.base_service
+      - name: baseService
+        path: $.identityRefs.baseService
         type: string
         required: true
         ui_kind: text
         assertable: true
-      - name: group_tag
-        path: $.alias_refs.group_tag
+      - name: envId
+        path: $.identityRefs.envId
+        type: integer
+        required: true
+        ui_kind: number
+        assertable: true
+      - name: refMode
+        path: $.identityRefs.refMode
         type: string
         ui_kind: text
         assertable: true
-    - name: scenario_refs
-      path: $.scenario_refs
+      - name: refUsername
+        path: $.identityRefs.refUsername
+        type: string
+        ui_kind: text
+        assertable: true
+    - name: scenarioRefs
+      path: $.scenarioRefs
       type: object
       ui_kind: json
       assertable: true
       children:
       - name: hidden_count
-        path: $.scenario_refs.hidden_count
+        path: $.scenarioRefs.hidden_count
         type: integer
         ui_kind: number
         assertable: true
       - name: visible
-        path: $.scenario_refs.visible
+        path: $.scenarioRefs.visible
         type: array
         ui_kind: json
         assertable: true
         children:
         - name: kinds
-          path: $.scenario_refs.visible.kinds
+          path: $.scenarioRefs.visible.kinds
           type: array
           required: true
           ui_kind: json
           assertable: true
         - name: name
-          path: $.scenario_refs.visible.name
+          path: $.scenarioRefs.visible.name
           type: string
           required: true
           ui_kind: text
           assertable: true
-        - name: owner_id
-          path: $.scenario_refs.visible.owner_id
+        - name: ownerId
+          path: $.scenarioRefs.visible.ownerId
           type: integer
           required: true
           ui_kind: number
           assertable: true
-        - name: scenario_id
-          path: $.scenario_refs.visible.scenario_id
+        - name: scenarioId
+          path: $.scenarioRefs.visible.scenarioId
           type: string
           required: true
           ui_kind: text

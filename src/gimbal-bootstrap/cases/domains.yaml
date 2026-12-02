@@ -24,8 +24,11 @@ cases:
      steps: [{method: GET, path: /api/constants, endpoint: platform.constants.get_root,
               asserts: [{target: "$.call.response.status", operator: eq, expected: 200}]}]}
 
-  - {id: D06, name: carry 默认值, tags: [smoke],
-     steps: [{method: GET, path: /api/carry/defaults, endpoint: platform.carry.get_defaults,
+  # D06 旧形态 = GET /api/carry/defaults(全局默认值),该面随 UPC 切片 7/12
+  # 项目作用域化退役(项目层 = /api/projects/{id}/carry/*);carry 域烟雾
+  # 就近改指仍在役的全局绑定列表,项目作用域面待项目管线进编排器后补录。
+  - {id: D06, name: carry 绑定列表, tags: [smoke],
+     steps: [{method: GET, path: /api/carry/bindings, endpoint: platform.carry.get_bindings,
               asserts: [{target: "$.call.response.status", operator: eq, expected: 200}]}]}
 
   - {id: D07, name: 服务别名列表, tags: [smoke],

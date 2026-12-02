@@ -48,8 +48,15 @@ class FakePlatform:
             self.writes.append((method, path, body))
         if "case-artifact" in path:
             return 200, self._result
+        if f"{method} {path}" in self.responses:
+            return self.responses[f"{method} {path}"]
         if path in self.responses:
             return self.responses[path]
+        if path == "/api/environments":
+            # 身份注册表 enforce 后编排器定位实例坐标要先解析默认环境
+            # (_default_env_id)；假件没建模这条路时会拿到 {"ok": True}
+            # 并在 env.get 上炸 —— 测试没显式给就默认一条。
+            return 200, [{"id": 1, "name": "env1", "is_default": True}]
         return 200, {"ok": True}
 
     def get(self, path):
@@ -57,6 +64,10 @@ class FakePlatform:
 
     def post(self, path, body=None):
         return self.request("POST", path, body)
+
+    def put(self, path, body=None):
+        # 身份注册表 enforce 后，服务实例登录口走 PUT /api/services/{svc}/instances
+        return self.request("PUT", path, body)
 
     def delete(self, path):
         return self.request("DELETE", path)
@@ -188,30 +199,50 @@ def test_platform_error_becomes_a_reported_failure_not_a_crash():
 
 def test_bootstrap_creates_a_credential_pool_entry_for_the_sb_account():
     """场景步骤头写 ${auth.sb.token}，平台调度时按 alias 从凭证池解析。池里
-    没有 sb 这条，gimbal 就 gimbal_rejected。池里存的是**口令**不是 token ——
-    引擎拿 auth.url 现登一次换 token。"""
-    from gimbal_bootstrap.orchestrator import CREDENTIAL_URL, _ensure_credential
+    没有 sb 这条，gimbal 就 gimbal_rejected。池里存的是**口令**不是 token。
+
+    现行契约（身份注册表 enforce 后）：①PUT 服务实例补 platform-service
+    登录口 + `sb` 条目（identity.aliasName，refMode=default）；②POST
+    /api/auths 建账户 = system/envId 坐标 + 口令（登录口在实例上，不在
+    账户上）。"""
+    from gimbal_bootstrap.orchestrator import CREDENTIAL_URL, SERVICE, _ensure_credential
 
     client = FakePlatform()
-    _ensure_credential(client, "sb_abc", "Pw-12345678")
-    posts = [b for m, p, b in client.writes if m == "POST" and p == "/api/auths"]
-    assert posts == [{
-        "alias": "sb", "url": CREDENTIAL_URL,
+    cid = _ensure_credential(client, "sb_abc", "Pw-12345678")
+    puts = [(p, b) for m, p, b in client.writes if m == "PUT"]
+    assert puts == [("/api/services/platform-service/instances", {
+        "envId": 1, "loginUrl": CREDENTIAL_URL,
+        "identity": {"aliasName": "sb", "refMode": "default"},
+    })], puts
+    posts = [(p, b) for m, p, b in client.writes if m == "POST" and p == "/api/auths"]
+    assert posts == [("/api/auths", {
+        "system": SERVICE, "envId": 1,
         "username": "sb_abc", "password": "Pw-12345678",
-        "token_type": "Bearer",
-    }], posts
+        "tokenType": "Bearer",
+    })], posts
+    assert cid is None, "假件没给 created.id 时返回 None 是允许的（退役步跳过）"
 
 
 def test_bootstrap_reuses_an_existing_credential_instead_of_duplicating():
+    """POST /api/auths 吃 409（同名账户已存在）→ 按 username+system 找回 →
+    只 PATCH 口令，不重复建。"""
     from gimbal_bootstrap.orchestrator import _ensure_credential
 
-    client = FakePlatform({"/api/auths": (200, {"items": [
-        {"id": 7, "alias": "sb", "url": "http://127.0.0.1:8000/api/auth/login"}]})})
-    _ensure_credential(client, "sb_abc", "Pw-new")
+    class Exists(FakePlatform):
+        def post(self, path, body=None):
+            if path == "/api/auths":
+                self.calls.append(("POST", path))
+                self.writes.append(("POST", path, body))
+                raise PlatformError(409, {"detail": "alias 已存在"})
+            return FakePlatform.post(self, path, body)
+
+    client = Exists({"/api/auths": (200, {"items": [
+        {"id": 7, "username": "sb_abc", "system": "platform-service"}]})})
+    cid = _ensure_credential(client, "sb_abc", "Pw-new")
     patches = [(p, b) for m, p, b in client.writes if m == "PATCH"]
     assert [p for p, _ in patches] == ["/api/auths/7"], client.writes
-    assert patches[0][1]["username"] == "sb_abc"
-    assert not [c for c in client.writes if c[0] == "POST" and c[1] == "/api/auths"]
+    assert patches[0][1] == {"password": "Pw-new", "tokenType": "Bearer"}
+    assert cid == 7
 
 
 # --- 账号 -----------------------------------------------------------------
@@ -542,10 +573,10 @@ def test_bootstrap_credential_is_deleted_after_the_run(monkeypatch, tmp_path):
     """
     from gimbal_bootstrap import orchestrator
 
-    client = _run_main(
-        monkeypatch, tmp_path,
-        auths=[{"id": "a-1", "alias": "sb"}],
-    )
+    client = _run_main(monkeypatch, tmp_path)
+    # 现行契约：账户 id 来自 POST /api/auths 的 created（方法前缀键区分
+    # 同路径的 GET 列表）。假件不给 id 时退役步如实跳过（credential_id=None）。
+    client.responses["POST /api/auths"] = (201, {"id": "a-1"})
     assert orchestrator.main() == 0
 
     deletes = [i for i, (m, p) in enumerate(client.calls)
@@ -645,14 +676,9 @@ def test_every_case_hits_a_route_the_platform_actually_declares():
     import re
     from pathlib import Path
 
-    # A2 已删 Python 接口实例(方言真源取代)——路由存在性门待重定向
-    try:
-        from gimbal_plate.systems.platform.endpoint import ALL_ENDPOINTS as ALL_PLATFORM_ENDPOINTS
-    except ImportError as e:
-        if "gimbal_plate.systems" not in str(e):
-            raise  # gimbal_plate 自身 import 失败不是预期的退役形态——照常炸
-        pytest.skip("A2 已删 Python 接口实例;路由对账随附录 C 重定向")
-
+    # 真源 = 仓库根 systems/platform 真源树(附录 C 整训后);装载与用例
+    # 编排同一条路径(case_builder 方言内核直读),不走 plate HTTP。
+    from gimbal_bootstrap.case_builder import CONTRACT_INDEX
     from gimbal_bootstrap.orchestrator import load_cases
 
     def _shape(path: str) -> str:
@@ -660,8 +686,8 @@ def test_every_case_hits_a_route_the_platform_actually_declares():
         path = re.sub(r"\$\{[^}]+\}", "{}", path)
         return re.sub(r"\{[^}]+\}", "{}", path)
 
-    declared = {(ep.api.method.upper(), _shape(ep.api.path))
-                for ep in ALL_PLATFORM_ENDPOINTS}
+    declared = {(ep.binding.method.upper(), _shape(ep.binding.path))
+                for ep in CONTRACT_INDEX.values()}
 
     cases_dir = Path(__file__).resolve().parents[1] / "cases"
     missing = [
@@ -707,8 +733,8 @@ def test_username_is_only_remembered_after_the_login_works(tmp_path, monkeypatch
 
 
 def test_concurrent_first_creation_409_is_absorbed_not_raised():
-    """两个并发跑共用一个自举账号 → 抢着建同一条 alias → 一个吃 409
-    （AuthCredential 对 (owner_id, alias) 有唯一约束）。
+    """两个并发跑共用一个自举账号 → 抢着建同一条账户 → 一个吃 409
+    （账户 (system, envId, username) 唯一）。
 
     函数叫 `_ensure_`，就该是幂等的：第二个调用者不能死在这儿，更不能把
     整个 run 带走 —— 一条栈追踪，用户看不出是两个终端同时跑。"""
@@ -724,7 +750,8 @@ def test_concurrent_first_creation_409_is_absorbed_not_raised():
 
         def get(self, path):
             if path == "/api/auths" and ("POST", "/api/auths") in self.calls:
-                return 200, {"items": [{"id": 7, "alias": "sb"}]}
+                return 200, {"items": [
+                    {"id": 7, "username": "sb_abc", "system": "platform-service"}]}
             return FakePlatform.get(self, path)
 
     client = Racing()

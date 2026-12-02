@@ -5,8 +5,8 @@ JSONPath,数组展开下标),平台代理让前端只打一个 API 面。与
 test_generator_catalog_proxy.py 同构: plate ok / plate 5xx /
 连不上,验证信封解包与错误码映射(502 plate_unavailable)。
 
-action 名是连字符 ``resolve-paths``(fin 系统 endpoint dim 注册名,
-见 gimbal_plate/systems/fin/dimensions.py),不是下划线。
+action 名是连字符 ``resolve-paths``(plate dim action 注册名,
+见 gimbal_plate/loader.py 的 action 表),不是下划线。
 """
 from __future__ import annotations
 

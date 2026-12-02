@@ -57,6 +57,7 @@
 > - **O4（R4）**：系统名正则单一定义（`loader.SYSTEM_NAME_RE`，routes/CLI 引用）；loader 跳过不合规名字/逃逸符号链接时 `logging.warning` 留痕；CLI `check` 对不合规系统名直接阻塞（exit 2，说明「服务不会加载」），不再静默过 CI。
 > - **拍板**：内容无变化时再次发版**允许**（照常新号、不告警，diff 报 0）——已入 §8.2 N2 行。R5（PLATE_SYSTEMS_PATH 下构件仍写包位置仓库、副本树共用编号序列）登记进 S1.5 路径可配置条目。
 > 2026-10-08 评审存档：feat/plate-s1 的八轮实现评审已收敛并冻结为 **`claude/plate-s1-review.md`**（终态结论 = 建议合入 main；第 1–7 节反映当前状态，附录保留各轮原文）。合入后第一件事：确认真实环境 `plate_artifacts/*/releases/` 无缺 manifest 的空目录；S1.5 按该文档第 4 节的触发点表推进，起点建议「快照 + ref + 路径可配置」。
+> 2026-12-02 修订（附录 C 整训落地——契约工具重定向 + 退役结构清场）：漂移检测继任落地 = **真源树 vs 平台 OpenAPI 静态门**（`src/gimbal-bootstrap/tests/test_contract_drift.py`：真源经方言内核直读、与用例编排同装载路径；单向地板 + 条数防呆 + 路由碰撞 + 探针自声明；静态层挂入 plate-ci）。四个死引用测试点全部处置：test_contract_reconcile_live.py 与 test_orchestrator.py 路由存在性门改用真源树索引（EndpointSpec.binding / responses 键 = 字符串 outcome）；test_contract_definitions.py 删除（静态字段级门随 py 定义形态退役，字段级缺口由实测对账反向门承载）。首跑枚举 26 条真漂移并逐条核对：删 25 个退役路由端点 md（carry 全局 6 / adaptations 6 / shares 4 / integration platform-credentials 3 / report-definitions 全局写面 3 / handoff 1 / integration 任务详情 GET 1 / scenarios 全局 copy 1 —— 全局面随 UPC 切片 7/12 项目作用域化退役，项目作用域补录另行立项）；auths references 端点 md 按 OpenAPI 重写（寻址 `{alias}`→`{auth_id}`，响应 identityRefs/scenarioRefs camelCase 形态）；domains.yaml D06 改指 GET /api/carry/bindings。X2 twin_generator 整目录删除（≈2300 行 + 自带 tests，fin py 源退役后不可运行）；`src/gimbal_plate/systems/` 空命名空间树（201 个陈旧 .pyc，零受踪文件）清场。X1 contract_gen 保留中间形态不变（Agent 编写参考输入 + build_specs 供对账复用）。
 > 2026-10-11 修订十五（M2 反转文档同步 + 实施状态标注）：第 3 节「框架自描述是 plate 原有职责」修正为「plate 是框架自描述的发布与查询点；binding 由 plate 编写，其余以执行器为真源、plate 收录快照」（M2 §2.1）；第 2 节与 8.3 的执行器构件加载表述修正为「M2 构建期编入执行器，运行时离线加载的是 M1 构件」（M2 §1.1）；第 11 节批次 C 的「原样复制 + 契约测试」已由 M2 生成物取代（M2 §2.2）。实施状态：版本模型（RS0-RS2）、M2 反转（步骤 0-5）、平台切换（RS3）、适配中心字段级（RS4a）与结构级 op 后端（RS4b 部分）均已实现；环境告警（混合环境 + 版本线不一致）已实现。待实现：Suite 整体适配、导入导出 R19、前端镜像清理（plate.ts→m2.ts）、M2 代际迁移流程。
 > 2026-10-10 修订十四（版本模型与消费侧重构，指向新文档）：版本相关规则由 **`claude/plate-version-model.md`**（版本线 + 修订、已验证修订与生效修订、发布闸门按评审状态分级、祖先校验、发版流程）取代；消费侧与适配中心见 **`claude/plate-release-design.md` v4.0**。本文 7.1「多版本」、8.2 的 release_id 命名 / 冻结范围 / 引用闭包、8.3 全节、9.1 适配戳相关行、10.1 的 L3 / L4 以新文档为准；正文未逐句改写，以下各处加注。
 > 2026-10-10 修订十五（决策轮同步）：①7.1 删「plate 服务不可用时，平台可降级读本地构件做 convert」——降级要求平台持第二份投影实现，违反 C1 与 Release v4.1 的「投影只有一份实现」（D-6，Codfish）；可用性由 plate 自身保障，平台按修订的不过期缓存已缩小失败面。②6.6 step 分支表达力验证完成（D-1，2026-10-10）：**无需给 step 增加并行组**——真实语料零并行需求、执行器步骤本就顺序执行（条件分支/循环明示走插件层）、Suite 的 needs DAG 已承接单元级并行汇合；维持 note + transition 兜底，凭据 `claude/plate-step-branch-expressiveness.md`。③L1 定为多模式可配置、V5 定为 B 环境组表——见 `claude/plate-version-model.md` v1.1（2.4、5）与 Release v4.1（13.1）。
@@ -810,6 +811,8 @@ plate 重构后的能力与平台侧需要的功能一一接线如下（查询�
 | X4 | HTTP 动态注册系统（C1 `action_system_register`，内存态，重启即失）与 C2 同步占位 | plate HTTP 现有动作 | Markdown 为唯一真源时，系统必须对应文件 | S1 停用；随 HTTP 写入路径重新设计 |
 | X5 | `systems/fin/models.py`（pydantic 体类，供 `declare()`） | 两个 fin 接口仍在使用 | 方言迁移后不再需要 | 迁移时把 `declare()` 展开为声明树，之后删除 |
 | X6 | 执行器协议中立 vs 文档旧版「先只做 HTTP」 | 执行器已为通用请求过程 | 旧表述把 HTTP 写成范围限制 | 已修正第 6.2 节：Binding 联合与执行器协议注册一一对应 |
+
+> **2026-12-02 整训结案**：X1 = 继任静态门已落地（见顶部修订），contract_gen 保留为「Agent 编写参考输入」形态，contract_gen_py 已随 A2 退役；X2 = twin_generator 整目录删除（fin py 源退役后不可运行）；X5 = `systems/fin/models.py` 已随 A2 方言迁移删除；`src/gimbal_plate/systems/` 空命名空间树清场，bootstrap 四处死引用守卫全部撤除。
 
 ## 附录 D：使用指南（以「管理员管理成员」为例）
 

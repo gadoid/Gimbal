@@ -26,18 +26,20 @@ GOLDEN = {
 def test_every_step_carries_the_endpoint_id_the_composer_needs_to_render_its_form():
     """**这是「结构还是个 json」那一条的根因门。**
 
-    前端 `stepEndpointId()` 只认 `call.view_hints.endpoint_id`；拿不到就不拉
-    plate 的 `/full`，`requestNodes` 为空，于是 body 退回**裸 JSON 文本框** +
-    「该接口未声明请求字段契约」提示。契约定义得再全也没用 —— 用例组织这一侧
-    没把接口身份带过去，字段面就到不了编辑面。
+    step 必须带接口身份锚点 `endpoint`（M3 起 call.view_hints 双读已删，
+    引擎 http-call 协议也不收 view_hints 字段；前端 `stepEndpointId()` 改读
+    `step.endpoint`），拿不到就不拉 plate 的 `/full`，`requestNodes` 为空，
+    于是 body 退回**裸 JSON 文本框** + 「该接口未声明请求字段契约」提示。
+    契约定义得再全也没用 —— 用例组织这一侧没把接口身份带过去，字段面就
+    到不了编辑面。
 
-    平台自带的「从接口目录添加」路径（CaseComposerCanvas.onAddEndpoint）写的就是
-    这个 key，注释原话是「字段设计渲染/断言候选/数据集绑定都依赖此 key」。
-    自举生成的场景是手搓的 definition，绕开了那条路径，所以漏了。
+    平台自带的「从接口目录添加」路径写的就是这个 key，注释原话是「字段设计
+    渲染/断言候选/数据集绑定都依赖此 key」。自举生成的场景是手搓的
+    definition，绕开了那条路径，所以漏了。
     """
     d = build_definition(GOLDEN, sb_username="sb-t-user")
     for step in d["steps"]:
-        assert step["call"]["view_hints"]["endpoint_id"] == "platform.health.get_root"
+        assert step["endpoint"] == "platform.health.get_root"
 
 
 @pytest.mark.parametrize(
@@ -139,7 +141,7 @@ def test_every_case_file_step_is_bound_to_its_contract_entry():
                 continue
             for i, step in enumerate(d["steps"]):
                 steps += 1
-                eid = step["call"]["view_hints"]["endpoint_id"]
+                eid = step["endpoint"]
                 ep = CONTRACT_INDEX.get(eid)
                 if ep is None:
                     problems.append(f"{f.name} {case['id']} s{i}: {eid} 不在契约里")

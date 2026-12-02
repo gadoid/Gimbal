@@ -53,15 +53,26 @@ python -m gimbal_bootstrap.orchestrator
 ## 漂移检测
 
 ```bash
-python -m pytest tests/test_contract_drift.py   # A2 后按理由整文件跳过,继任随附录 C
+python -m pytest tests/test_contract_drift.py -k "not live"   # 静态层,无需登录,CI 已挂
+python -m pytest tests/test_contract_drift.py                 # 含实测层,需跑着的后端
 ```
 
 **单向**：契约里登记了、平台却没了的端点算漂移；平台多出来的端点不算 ——
 契约是地板，不是天花板。
 
-两层：静态层拿 `/openapi.json` 对账，无副作用无需登录；实测层用提权后的
-自举账号真打几个 GET，确认不只是 schema 上有而是真能通，需要
-`GIMBAL_SB_USERNAME` 和 `GIMBAL_SB_TOKEN`，没设就跳过。
+真源 = 仓库根 `systems/platform/endpoints/*.md`（人写人评），经方言内核直读
+（与用例编排同一条装载路径，不走 plate HTTP——常驻进程里是旧版本）。旧
+`gimbal_plate.systems` py 接口实例随 A2 方言迁移退役，附录 C 整训（2026-12-02）
+落地了本继任门。
+
+两层：静态层拿 `/openapi.json` 对账，无副作用无需登录（CI 挂的就是这层；
+另守条数防呆、路由碰撞、探针自声明）；实测层用提权后的自举账号真打几个
+GET，确认不只是 schema 上有而是真能通，需要 `GIMBAL_SB_USERNAME` 和
+`GIMBAL_SB_PASSWORD`，没设就跳过。
+
+字段级缺口由实测对账门承载（`tests/test_contract_reconcile_live.py` 的反向
+门：响应里有、契约没写的字段点名报缺）；旧的静态字段级门
+（test_contract_definitions）随 py 定义形态退役删除。
 
 ## 两条要记住的坑
 
