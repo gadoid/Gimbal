@@ -3,7 +3,7 @@
 > Unified Project Context(UPC)v2.10 · 实施进度与验收台账
 > 设计契约:**01-Gimbal-UPC-v2.10-Design.md(冻结稿)**,基线 main @ `3e71a998`
 > 实施分支:`feat/upc`(自基线派生;迁移链接在 `0066_incremental_model_align` 之后)
-> 最后更新:2026-12-02(**阶段 6 · M5 收官:切片 15 全部落位(§3.49 演练 → §3.50 E2E 承接 → §3.51/§3.52 两真缺陷收口 → §3.53 真实切换 0066→0077 + dev E2E 四腿全绿;验收 20 三腿全过)。遗留 = M7 纯清理(演练库 gimbal_m5_rehearsal/中间产物/漂移门 fixture 重转储)+ AC-18 真实后端贯通腿随 Integration Suite 订阅切片(立项前无排期)。当前主线已转入前端重设计(feat/project-first-nav-impl:UPC 交互稿/Proof 品牌/工作台卡片)。以下为 §3.49 演练段历史记录** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数 (§3.49);⑧**E2E 承接段:自举编排器契约追赶完成,黄金链路 8/8 全绿(真实引擎端到端)= 场景执行腿 ✅;重新订阅 ✅、签发令牌 ✅;顺带修复真平台缺陷 integration-sweep 双重 import 错(该后台任务自 3B 注册以来从未成功运行)⑨Integration 调度腿:订阅/触发/派发闸全通、执行行进入 running 但派发管线长时间不收口 —— 3B 派发链专项排查登记(§3.50);真实切换待该腿收口,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);真实切换已完成(§3.53,2026-11-30:0066→0077 停机原地升级,dev E2E 四腿全绿);前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
+> 最后更新:2026-12-02 晚(**项目模块轻量改造 P0 / P1 落地,§3.54**:寻址契约成文 + 守卫 `18da5ba4`、私有 Carry 开放 + 矩阵守卫 `7cb9bb96`、成员读面开放 `82204482`、recent-visits 一表两端点 + 迁移 **0078** `798d1e1e`;dev 库已随升 0078;回刷修正 recent-visits 一处时钟混用测试 + §3.42 遗留文字;下一批 P2 项目壳 v2。以下为同日早 M5 收官口径 —— **阶段 6 · M5 收官:切片 15 全部落位(§3.49 演练 → §3.50 E2E 承接 → §3.51/§3.52 两真缺陷收口 → §3.53 真实切换 0066→0077 + dev E2E 四腿全绿;验收 20 三腿全过)。遗留 = M7 纯清理(演练库 gimbal_m5_rehearsal/中间产物/漂移门 fixture 重转储)+ AC-18 真实后端贯通腿随 Integration Suite 订阅切片(立项前无排期)。当前主线已转入前端重设计(feat/project-first-nav-impl:UPC 交互稿/Proof 品牌/工作台卡片)。以下为 §3.49 演练段历史记录** —— ①准入:M3/M4 全部合入(§3.43–§3.48)、链 0066→…→0076 单父链无分叉、dev 库实测停 0066(计划/D15「0070」勘误,切换窗口 = 0067..0077)、零在飞连接、dev 全程零写入 ②回退备份 app-pg-20261129-231110-pre0067.dump(public 43 表对账无缺)③15432 另建 gimbal_m5_rehearsal 恢复转储逐位一致,演练 = 0067 → §20.6 整备(解除 6 行跨区 suite_members,私有套件引用公共原件,审计入账)→ head 十连过;断言脚本 scripts/m5_switch_assertions.py 三子命令,验收 20 两腿机械化:**PASS 11/11**(清零面/找平/逐列摘要/新增表,dev 6763 行资产逐列无损)④漂移门首喂 dev 真实 schema0066 快照拦下 **7 项真收敛缺陷**(fixture 停 0023 未随发版推进 = 欠账)→ 新迁移 **0077_m5_shape_converge** 收敛(fresh 守卫空转,downgrade 对称;PG 反射坑:约束底层索引同名 → 存在性检查移到删约束后),门复跑 0 拦截 + downgrade/upgrade 双向验证 ⑤案卷清理步演练:隔离副本 21552 目录 → 0 残留,真实 DATA_DIR 未动 ⑥E2E 前置:演练后端:8000 + plate:8890 双起、升级库过启动守卫、自举注册登录通;自举编排器契约漂移(url/alias 凭据 → system/envId + service_identities 条目)登记承接 ⑦后端变更出口:全量 15432 xdist 2576/3/0 与基线同数 (§3.49);⑧**E2E 承接段:自举编排器契约追赶完成,黄金链路 8/8 全绿(真实引擎端到端)= 场景执行腿 ✅;重新订阅 ✅、签发令牌 ✅;顺带修复真平台缺陷 integration-sweep 双重 import 错(该后台任务自 3B 注册以来从未成功运行)⑨Integration 调度腿:订阅/触发/派发闸全通、执行行进入 running 但派发管线长时间不收口 —— 3B 派发链专项排查登记(§3.50);真实切换待该腿收口,契约快照不动,Ruff 新文件零违例 changed ≤ 基线,diff-check 干净(§3.49);真实切换已完成(§3.53,2026-11-30:0066→0077 停机原地升级,dev E2E 四腿全绿);前轮:切片 14(§3.48)、切片 13(§3.47);实施计划 = docs/upc-m3-closeout-m4-plan.md)
 
 ---
 
@@ -18,10 +18,11 @@
 | M4 前端 | ● **切片 9–14 已全部交付**(§3.43:异步列表防乱序;§3.44:ProjectContext 仓库;§3.45:ProjectLayout 七模块;§3.46:列表接入 + 被替代面退役;§3.47:AccountCombo 模块 —— 两笔事务「组合已创建/绑定未保存」+ 重试探测复用;§3.48:三类空间 —— 契约 JSON Schema + ajv 运行时校验器 + §7 矩阵逐位断言含归档只读/删除错误态,验收暴露的归档执行入口与公共原件执行项两缺口修复) | 切片 9–14 提交(§3.43–§3.48) | M4 vitest 出口全落:AC-16(切片 12 契约面)、AC-17(切片 10)、AC-18 乱序/§7 正反/运行时 schema 校验三类空间(切片 14);**AC-18「真实后端贯通」腿登记随 Integration Suite 承接切片(post-M5)**;升级切换(切片 15)另行准入 |
 | M5 迁移与验证 | ✅ **切片 15 全部落位(§3.49–§3.53):演练全绿 → E2E 承接 → 两真缺陷收口(run.finished 形状/派发通道泄槽)→ 真实切换 0066→0077 + dev E2E 四腿全绿;验收 20 三腿全过** | 终备 `app-pg-20261130-010149-pre-m5-switch.dump`(回退备份;演练期备份 `app-pg-20261129-231110-pre0067.dump`) | 切换 = 停机原地升级(**实况 0066 一次升到 head = 0067..0077;计划「0070」已勘误**):准入 = M3/M4 全部合入 ✅、head 0076→0077 ✅、零在飞 ✅;演练先在 15432 另建库(gimbal_m5_rehearsal)完整走一遍 ✅(0067 → §20.6 整备 6 行 → head;断言 11/11;漂移门 0 拦截);切换停机、`pg_dump` 留回退备份 ✅(已备,切换时再取终备);出口 = 八类资产保留、运行与凭据数据为零、磁盘案卷已清、重新订阅与签发后端到端跑通(验收 20;E2E 腿随自举承接)。§3.13 三项只约束导出/导入能力(AC-35)
 | M7 清理 | ⬜ 未开工 | — | DoD |
+| 项目模块轻量改造(M5 后增设,非 §16 原阶段) | ● P0 ✅ / P1 ✅ / P2 ⬜ / P3 ⬜(设计 `claude/project-lite-design-2026-12-02.md`) | P0 `18da5ba4`;P1 `7cb9bb96` `82204482` `798d1e1e` | §3.54;DP-10 Suite 订阅切片独立并行、仍未立项 |
 
 **回归基线(截至 `88b70214`)**:全量 `2393 passed / 2 skipped / 0 failed`(真实 PG 测试库,xdist);
 契约快照(openapi/error-codes + 前端 openapi.ts/errorCodes.ts)已重生,守卫绿。
-**dev 库(gimbal-pg@5432)已于 §3.53 完成停机原地升级 0066→0077(终备 dump 见 M5 行,回滚 = dump 重放),切换后 dev E2E 四腿全绿。**
+**dev 库(gimbal-pg@5432)已于 §3.53 完成停机原地升级 0066→0077(终备 dump 见 M5 行,回滚 = dump 重放),切换后 dev E2E 四腿全绿。**(2026-12-02 晚再升 0077→**0078**,见 §3.54;head 现为 0078。)
 
 **M3 出口逐项判定**(可直接判定,不靠总测试数充当出口证据):
 
@@ -2725,9 +2726,10 @@ pointer_keys` + `test_exec_config_chain.py::test_carry_removal_*`:
 * **单列未验收**:AC-50 的 Suite 腿(逐成员指纹保存与派发逐一
   核验)随上述承接切片交付,此前保持**未验收**;409
   `suite_subscription_deferred` 在此期间为稳定对外契约。
-* 遗留文字:`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」
+* ~~遗留文字:`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」
   —— 本片不改代码,该文字以本节裁定为准,随承接切片立项(或切片
-  12 退役提交顺带)改正。
+  12 退役提交顺带)改正。~~ ✅ 2026-12-02 晚已改正(§3.54 回刷同批;
+  文案改「承接切片待立项」,契约快照钉的行号不动)。
 
 **出口证据。** 定向复跑 236 passed / 0 failed(15432 静默;会话开工
 时 Docker Desktop 未运行、`gimbal-pg` 随之退出,启动后崩溃恢复
@@ -3543,4 +3545,30 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 **M5 收官**:升级演练(§3.49)+ E2E 承接(§3.50)+ 两真缺陷收口(§3.51 run.finished 形状、§3.52 派发通道泄槽)+ 真实切换(本段)= 切片 15 全部出口落位;验收 20 三腿全过(演练两腿 + dev 第三腿)。遗留:M7 纯清理(演练库 gimbal_m5_rehearsal、D:/Gimbal/backups 中间产物、漂移门 fixture 以 0077 终态重转储);AC-18 真实后端贯通腿随 Integration Suite 订阅切片(post-M5)。
 
 **停点**:平台服务本地交付 —— 后端 :8000(dev 库)、plate :8890、前端 vite 启动中(§3.53)
+
+
+### 3.54 项目模块轻量改造 P0 / P1 落地登记 + 回刷修正(2026-12-02 晚)
+
+> 承接 `claude/project-lite-design-2026-12-02.md`(依用户「优先关键功能 /
+> 基础能力 / 不做重改造 / 留扩展」原则,自 12 设计点全量稿裁出;批次与
+> 待拍板见该文)。本节补登记当日已入库但未进台账的四个提交,并记录
+> 进度回刷时发现的一处测试构造缺陷。基线:分支 `feat/project-first-nav-impl`。
+
+| 批 | 提交 | 交付 |
+|---|---|---|
+| P0 | `18da5ba4` | DP-01:冻结稿 §9 寻址契约 R1–R4 成文(§24 勘误登记、§21 控制面留注);新守卫 `tests/test_project_addressing_contract.py` —— 递归平铺 `_IncludedRouter`(0.143 惰性注册,直遍 `app.routes` 会假绿),77 条项目前缀路由 AST 钉门 + projectId 查询参数封闭白名单 + 负例自检;DP-12:概念地图补「项目 / ProjectContext / 能力矩阵与表 B」三行,ADR 0003 登记 25 条真源 md 退役 |
+| P1 | `7cb9bb96` | DP-04 私有空间 Carry 值层开放:`_carry_scope` / `carry._resolve_scope` 私有分支先于普通项目成员判定与 ops.write 旁路(私有无成员行),非属主统一 404;`visible_scopes` 补属主私有空间;新守卫 `tests/test_capability_matrix_consistency.py`(探针映射打矩阵全部 True 格,抓「矩阵说开、API 关」矛盾) |
+| P1 | `82204482` | DP-05 成员列表读面开放:`list_members` 撤管理门(非成员 404 不泄露,写面不变);`utils/projectRole.ts` 单点 `PROJECT_ROLE_LABEL`,ProjectMembersPanel / ProjectsView / SidebarProjectBlock 归一 |
+| P1 | `798d1e1e` | DP-03 recent-visits:迁移 **0078_recent_visits**(纯加表;kind CHECK 一次写全 5 值,needs-attention 将来直接挂);`(principal, kind, object_id)` 唯一 upsert;`POST /api/me/visits` / `GET /api/me/recent-visits`;写可见性先决 404 不落行、读侧失权静默剔除、每主体 200 条裁剪;前端 `App.vue` 进项目写点(60s 同对象去抖)+ `api/visits.ts` + 契约快照重生(新错误码 `bad_visit_kind`) |
+
+**dev 库跟进**:拉取后起服被 `pg_schema_behind` 拒绝(live 0077 ≠ head 0078)→ 按 runbook §4 先备份 `app-pg-20261202-193226-pre0078.dump`(`pg_restore --list` 51 TABLE DATA 与 live 51 表对账无缺)再 `alembic upgrade head`;终态 51→52 表、全库总行数 13485 不变。记录见 `runbook-pg.md` §4(`7c4b2c57`)。
+
+**回刷时发现并修正(同批)**:
+
+1. `tests/test_recent_visits.py::test_prune_keeps_latest_200` 在本机必红。**裁剪实现无误**(复刻用例验证:206 → 200,新访问行保留为最新一条,裁掉最旧的 old-0…old-5,与原断言一致);红因是**测试构造混用两个时钟** —— 205 条旧行留空、落列的 `server_default=func.now()`(库时钟),新访问行由 `record_visit` 写 `datetime.now(UTC)`(宿主机时钟);本机 Docker(WSL2)容器时钟实测领先宿主机 2.6–2.9 s,两次请求间隔小于钟差时新行被判为最旧、首个被裁。修正 = 旧行显式写宿主机时钟的递增过去时间(与用例注释「visited_at 递增」一致,原代码从未设置)。生产不受影响:`record_visit` 恒显式写时间,server_default 仅作兜底。
+2. §3.42 遗留文字:`_suite_gate` docstring 与 409 文案「切片 8 承接」→ 按 §3.42 裁定改为「承接切片待立项」;docstring 保持 4 行,契约快照钉的 `integration.py:1022` 行号不动,契约无需重生。
+
+**出口证据(回刷复跑,真实 PG 测试库)**:定向 7 文件 **44 passed / 0 failed**(`test_recent_visits` 4 · `test_project_addressing_contract` 3 · `test_capability_matrix_consistency` 2 · `test_upc_m3_fork` 4 · `test_carry_api` 16 · `test_authz_s14_projects` 12 · `test_api_contract` 3,含契约快照守卫);`test_recent_visits` 连跑 4 轮全绿;Ruff 两文件 changed ≤ 基线(`integration.py` 存量 3 条不变,`test_recent_visits.py` 零违例);`git diff --check` 干净。原四提交说明未附全量数字,本节不代记;同日另有与 UPC 无关的三个提交(`4d32b6ae` 品牌中文名「见证」→「求索」、`3b9b031c` 全量 vitest 回绿、`7c4b2c57` runbook 记录)不在此登记。
+
+**停点**:P0 / P1 完;下一批 = **P2 项目壳 v2**(DP-06 概览轻版 / executions 模块 / 分组 + DP-07 四项),其后 P3 操作面一期;DP-10 Suite 订阅切片仍未立项(§3.42 裁定不变)。**环境提示**:WSL2 钟差未复位(回刷时实测仍 ~2.6 s),凡「库端 `now()` 与应用侧时间比较」的用例在本机都有同款风险。
 

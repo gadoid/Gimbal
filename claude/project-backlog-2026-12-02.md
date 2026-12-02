@@ -1,6 +1,7 @@
 # Gimbal 全项目待实现项盘点（2026-12-02）
 
 > 基线：`feat/project-first-nav-impl @ 14605f4c`（拉取自 origin，快进 3 提交）。
+> **进度回刷（2026-12-02 晚，对照 `7c4b2c57`）**：已落项原位标 ✅ + 提交号；当日落地序列 = 三类列表收敛 `0b8440af` → 附录 C 整训 `51a0403d` → 项目视角跨全局页延续 `65031da2` → 轻量改造 P0 `18da5ba4` / P1 `7cb9bb96`+`82204482`+`798d1e1e` → 品牌中文名「见证」→「求索」`4d32b6ae` → 全量 vitest 回绿 `3b9b031c`。批次口径以 `claude/project-lite-design-2026-12-02.md` 为准。
 > 盘点方式：三路并行代码核查（known-issues 全量 / plate+引擎+bootstrap / 平台后端+待拍板），交叉对照六份设计文档与实施台账；前端部分另有逐文件探查。
 > 口径：只列**仍未实现/未销账/待拍板**项；已收口项见 §0 勘误。文中文件引用均相对仓库根。
 
@@ -19,7 +20,7 @@
 | 结构化日志低优四项 | 三项有实现证据（CLI 前置 `src/gimbal/cli/main.py:87-96`、ingested 单点收口、digest NULL 语义显式化），挂账文本已消失 |
 | M5 真实切换 | 已完成（§3.53，dev E2E 四腿全绿）；台账文件头/M5 行/dev 库行的滞后表述已于本次回刷（见下） |
 
-> **来源文档同步（2026-12-02，未提交）**：上述滞后的来源表述已本次更新——
+> **来源文档同步（2026-12-02，已随 `7e98cc12` 提交）**：上述滞后的来源表述已更新——
 > ① `docs/upc-implementation-progress.md` 共 7 处：文件头「最后更新」→ M5 收官态、头部尾部「真实切换待用户 go」→ 已完成（§3.53）、§1 M3 行 ◐→✅（切片 1–8 + §3.42 复跑登记）、M3 出口表 AC-48 ◐→✅（切片 5 + 验收 19）、M3 出口表复跑行→✅（§3.42）、§1 M5 行 ◐→✅（§3.49–§3.53 全落位 + 终备 dump）、回归基线区「dev 库全程未动」→ 已完成 0066→0077；
 > ② `claude/structured-execution-logs-design.md` :200：CLI 日志前置标 ✅ 已随 AD8 批 5 落地（`src/gimbal/cli/main.py:87-96`）；
 > ③ `claude/remaining-backlog-2026-10-12.md` 两行：pydantic-settings S 级挂账 → ✅ 已销（口径「不引入」）、EXEC_CHAIN 行补记 legacy 链整体删除/键退役（ADR #23）。
@@ -29,11 +30,12 @@
 
 ## 1. 当前主战场：前端重设计
 
-### 1.1 进行中（本地未提交 WIP，测试已绿）
+### 1.1 ✅ 已提交（`0b8440af`，2026-12-02）
 
 - 三类项目场景/套件列表收敛：公共项目弃「公共页 embedded」改走项目 API（`listProjectScenarios` / `listProjectSuites` / `forkPublicSuite`）+ 公共复制操作 + 用例集卡片/列表双视图。
   涉及 `ProjectScenariosTab.vue` / `ScenariosModule.vue` / `SuitesModule.vue` / `ProjectThreeZones.test.ts`；测试 19/19 + 2/2 绿。
-- 待入库文件：`docs/UPC-Frontend-Interaction-Design-Draft.md`、`src/gimbal-platform/docs/frontend-redesign.md`、`public/redesign-demo.html`、`public/workbench-card-demo.html`。
+- ~~待入库文件~~ 已随同提交入库（4/4）：`docs/UPC-Frontend-Interaction-Design-Draft.md`、`src/gimbal-platform/docs/frontend-redesign.md`、`public/redesign-demo.html`、`public/workbench-card-demo.html`。
+- 上游漏改的兄弟断言 `Projects.test.ts:355` 已随 `3b9b031c` 改新口径（全量 vitest 196 文件 / 1795 passed / 0 failed）。
 
 ### 1.2 工作台卡片重构（设计稿 2026-12-01 定稿，状态「未实施」）
 
@@ -44,7 +46,7 @@
    - 缺失全局 8 张（标「新增」）：`projects`、`recent-visits`、`needs-attention`、`create-and-discover`、`personal-exec-configs`、`personal-tokens`、`endpoints`、`audit-logs`
    - 项目上下文 10 张全缺（无项目工作台视图；页面级 API 均已存在可复用）
    - 预留 2 张：`field-trace`、`analytics`（低优）
-3. **后端缺口仅 2 个聚合**：`recent-visits`（全库无访问追踪）、`needs-attention`（无聚合端点，可部分复用 `/me/summary` 告警面）；`audit-logs` 后端+前端 API 封装已就绪。
+3. **后端缺口仅 2 个聚合**：~~recent-visits（全库无访问追踪）~~ ✅ `798d1e1e`（迁移 0078，`recent_visits` 一表 + `POST /me/visits` / `GET /me/recent-visits`，`App.vue` 进项目写点）；`needs-attention`（无聚合端点，可部分复用 `/me/summary` 告警面）—— 轻量版已裁「缓」，待 visits 数据积累后再上；`audit-logs` 后端+前端 API 封装已就绪。
 4. **18 张既有卡全部需按新口径改造**（统一九态：loading/empty/filtered-empty/error/forbidden/stale/unavailable/archived/partial）；`integrations` 卡未合并（概览 + 动态 `fn:` 卡并存，设计收敛为一张）。
 5. 固定栏身份摘要 + 活动时间线已存在（硬编码 rail，符合设计）。
 
@@ -71,11 +73,11 @@
 
 ### 1.4 框架落地残项（UPC 交互稿阶段 2 尾巴）
 
-1. 切换器无「最近访问」分组（现按 kind 三组；只有手动钉选 ProjectTabs/localStorage）。
-2. ProjectSwitcher 切换走裸路径落首个可见模块，不保留当前模块（仅钉选 chip 保留）。
-3. 无「概览」模块、无项目级「执行记录」模块（现七模块 = 场景/用例集/账户组合/执行配置/集成任务/项目设置/成员与令牌，与交互稿 §5 模块组织不一致；报告定义现挂 integrations 模块下）。
-4. 全局搜索恒 `scope=all`，无「当前项目内/跨项目」显式范围切换。
-5. 离开保护不统一：CaseComposer 完整（含 beforeunload）；SuiteManage/SuiteCompose/SchemeWorkbench 无路由离开守卫；A→B 同记录换参 leave 语义 nuance 未钉测试。
+1. 切换器无「最近访问」分组（现按 kind 三组；只有手动钉选 ProjectTabs/localStorage）。**后端已备**（`798d1e1e`：visits 表 + 两端点 + `App.vue` 写点），前端 `ProjectSwitcher` 分组未接 → P2（DP-07）。
+2. ProjectSwitcher 切换走裸路径落首个可见模块，不保留当前模块（仅钉选 chip 保留）。→ P2（DP-07）。
+3. 无「概览」模块、无项目级「执行记录」模块（现七模块 = 场景/用例集/账户组合/执行配置/集成任务/项目设置/成员与令牌，与交互稿 §5 模块组织不一致；报告定义现挂 integrations 模块下）。→ P2（DP-06）。
+4. 全局搜索恒 `scope=all`，无「当前项目内/跨项目」显式范围切换。轻量版已裁「缓」（搜索 scope 是全局改造）。
+5. 离开保护不统一：CaseComposer 完整（含 beforeunload）；SuiteManage/SuiteCompose/SchemeWorkbench 无路由离开守卫；A→B 同记录换参 leave 语义 nuance 未钉测试。→ P2（DP-07 `useLeaveGuard` 抽取，`composables/` 下现无此文件）。
 6. rem 等比缩放未改稳定字号（仅 <1280px 冻结下限）；frontend-redesign §3 要求稳定字号+相对单位。
 7. 头像菜单缺个人凭证/个人执行配置直达项；个人账户组合入口随 §1.3-9。
 
@@ -87,8 +89,8 @@
 |---|---|
 | M7 纯清理 | 未开工：演练库 `gimbal_m5_rehearsal` 删除、`D:/Gimbal/backups` 中间产物、漂移门 fixture 以 0077 终态重转储 |
 | Integration Suite 订阅承接切片 | 立项前视为无排期（§3.42 裁定）：§11.5 逐成员订阅列预建 + 套件 fork 映射；**AC-50 Suite 腿未验收**、**AC-18「真实后端贯通」腿随它** |
-| 分支合入 | 领先 origin/main **73 commits**（UPC M1–M5 全部在内），main 未收编 |
-| 小项 | `_suite_gate` docstring 与 409 文案仍写「切片 8 承接」待改正（upc-progress 文件头滞后已于 2026-12-02 回刷 ✅） |
+| 分支合入 | 领先 origin/main **84 commits**（@ `7c4b2c57`；UPC M1–M5 全部在内），main 未收编 |
+| 小项 | ~~`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」待改正~~ ✅ 2026-12-02 晚已改正（按台账 §3.42 裁定：承接 = M5 切换完成后独立立项的领域切片，立项前无排期）；upc-progress 文件头滞后已于 2026-12-02 回刷 ✅ |
 
 ---
 
@@ -164,7 +166,7 @@
 
 ## 8. improvement-evaluations-20261124
 
-- 01-01 导航壳层、01-05 工作台卡模型：**正被当前分支承接**（README 滞后未更新）。
+- 01-01 导航壳层、01-05 工作台卡模型：**正被当前分支承接**（~~README 滞后未更新~~ README 已于 2026-12-02 晚同步：01-01 ◐ 进行中、01-05 ⬜ 后端前置 recent-visits 已落）。
 - 01-02 配置页与预设池：未做（原文 §8 五项待拍板是前置）。
 - 01-03 §5 项目能力缺口：场景菜单/导入策略、执行配置前端、报告定义——未实施留拍板。~~项目集成创建~~ **更正（2026-12-02，全量设计稿 §0）**：项目内集成新建/订阅/暂停/恢复/退订/解绑/删除/执行/详情均已接通（`IntegrationsModule.vue`、`IntegrationCreateDialog.vue`），此项过时勿再追。
 - 05 account-combo-final：README 标「未开工」**滞后**（M4 切片 13 已交付账户组合页面）；「待过目默认项 5 条」需核对是否已随切片 13 处置。
@@ -188,8 +190,8 @@
 
 ## 10. 建议执行顺序
 
-1. **WIP 收尾提交**（已绿，连同 4 件设计文档/demo 入库）
-2. **M7 纯清理**（小、独立、无风险；顺带回刷 upc-progress 文件头）
+1. ~~**WIP 收尾提交**~~ ✅ `0b8440af`（已绿，连同 4 件设计文档/demo 入库）
+2. **M7 纯清理**（小、独立、无风险；顺带回刷 upc-progress 文件头 ✅ 已随 `7e98cc12` 回刷）
 3. **工作台卡片重构**（先补 recent-visits / needs-attention 两个后端聚合，再落实例模型与 20 张缺失卡）
 4. **业务页面批次 2–4**（场景统一壳 → 执行详情首屏 → 治理页；可顺带 D3-D7/D9）
 5. **collector P0×2**（请求头 + 断言详情，报告可信度地基）
@@ -229,7 +231,9 @@
 3. **清理/收尾**：M7（演练库/backups/漂移门 fixture 重转储）+ known-issues 形式销条 + CI dispatch 销条。⚠️ 分支合入 main 建议提前到阶段 1 交互收口后拍板（A1 先例：里程碑后即合，73+ commits 的分支长度即风险）。
 4. **内容改造**（Plate/CLI/Agent/第三方集成）：入口拍板 = Jenkins 架构 8 项 → plate v2.x 六动作优先级 → suite 总案批次 7+ → C2 jsonpath（等 gimbal-core 拆分立项）→ 可观测性（排 AI native 后）→ E6 外部结果导入。
 
-近期动作：工作区三批未提交改动分票落袋——①前端 WIP（三类收敛 + 4 件设计文档/demo）②bootstrap 附录 C 整训（第六项全部）③文档回刷（台账 7 处/structured-logs/remaining-backlog/盘点文档）。
+~~近期动作：工作区三批未提交改动分票落袋~~ ✅ 三批均已落袋（2026-12-02）——①前端 WIP `0b8440af`（三类收敛 + 4 件设计文档/demo）②bootstrap 附录 C 整训 `51a0403d`（第六项全部）③文档回刷 `7e98cc12`（台账 7 处/structured-logs/remaining-backlog/盘点文档）。其后同日落地：`65031da2` 项目视角跨全局页延续、轻量改造 P0 `18da5ba4` + P1 `7cb9bb96`/`82204482`/`798d1e1e`（详见 `project-lite-design-2026-12-02.md` 批次表）。
+
+**当前停点（2026-12-02 晚）**：路径共识第 1 步的「本地 WIP 提交 → 轻量改造 P0/P1」已完成；下一动作 = **P2 项目壳 v2**（DP-06 概览轻版 / executions 模块 / 分组 + DP-07 四项），其后 P3 操作面一期；工作台卡片重构的两个后端前置中 recent-visits 已备、needs-attention 已裁缓。
 
 ---
 
