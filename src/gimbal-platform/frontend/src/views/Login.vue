@@ -4,7 +4,7 @@
      校验规则与旧 el-form :rules 逐条对齐,错误展示走 FormMessage
      (destructive = failed)。
      品牌(Proof Design V1.1 §7「登录」):页面本体只是表单卡;左侧品牌影像
-     与标语、Proof · 见证 锁排、Powered by Gimbal 都在 AuthShell 里(与注册 /
+     与标语、Proof · 求索 锁排、Powered by Gimbal 都在 AuthShell 里(与注册 /
      改密页同一壳),本页不再自带品牌头。 -->
 <template>
   <AuthShell>

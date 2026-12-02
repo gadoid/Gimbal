@@ -2,7 +2,7 @@
      vee-validate 表单范式,方案 A 裁决 2026-09-17)。
      校验真源 = zod schema(强度评分/两次一致/协议勾选,与旧 el-form
      rules 逐条对齐);强度条与规则清单为纯展示,读 useForm 的响应式
-     values。品牌面(Proof · 见证 / Powered by Gimbal)在 AuthShell,与登录页同壳。 -->
+     values。品牌面(Proof · 求索 / Powered by Gimbal)在 AuthShell,与登录页同壳。 -->
 <template>
   <AuthShell>
     <div class="auth-card w-[26.25rem] max-w-full rounded-card border border-signal-line bg-signal-card px-7 pb-6 pt-7 shadow-sig-hover">

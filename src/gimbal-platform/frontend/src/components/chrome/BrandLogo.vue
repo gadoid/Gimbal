@@ -5,7 +5,7 @@
      颜色走 currentColor:放在岩夜顶栏 / 品牌面上即反白,放在浅底即单黑,
      母版文件见 public/brand/(proof-logo.svg / -reverse.svg)。
      使用:顶栏与收拢顶条「图形 + Proof」(图形 24px 档,顶栏 3rem 高取
-     1.25rem);登录 / 注册 / 改密页走 AuthShell 的「图形 + Proof + 见证」锁排。
+     1.25rem);登录 / 注册 / 改密页走 AuthShell 的「图形 + Proof + 求索」锁排。
      无障碍:纯装饰,aria-hidden;品牌文字由紧随的 .brand-text 承载。 -->
 <template>
   <svg

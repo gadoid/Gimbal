@@ -4,7 +4,7 @@
  * 钉住:
  *  - 标志 BrandLogo:24 viewBox、线宽 1.8、取景框 + 地平线 + 山峰三段路径,
  *    颜色 currentColor,aria-hidden(装饰,品牌文字另承载);
- *  - 锁排 BrandLockup:图形 + Proof + 见证(登录 / 官网 / 发布材料用);
+ *  - 锁排 BrandLockup:图形 + Proof + 求索(登录 / 官网 / 发布材料用);
  *  - AuthShell:左品牌面(场景 + 锁排 + 标语 + Powered by Gimbal),右表单插槽;
  *    窄屏锁排在 DOM 里(显隐由媒体查询管);
  *  - 登录页用壳:不再出现「Gimbal Platform」旧品牌头。
@@ -52,16 +52,16 @@ describe('BrandLogo — 标志母版参数(规范 §3.1)', () => {
   })
 })
 
-describe('BrandLockup — 图形 + Proof + 见证', () => {
-  it('三段齐全、顺序正确,分隔线对辅助技术隐藏;可访问名 = Proof · 见证', () => {
+describe('BrandLockup — 图形 + Proof + 求索', () => {
+  it('三段齐全、顺序正确,分隔线对辅助技术隐藏;可访问名 = Proof · 求索', () => {
     const w = mount(BrandLockup)
     const lock = w.get('[data-testid="brand-lockup"]')
     expect(lock.attributes('role')).toBe('img')
-    expect(lock.attributes('aria-label')).toBe('Proof · 见证')
+    expect(lock.attributes('aria-label')).toBe('Proof · 求索')
     expect(lock.find('[data-testid="brand-logo"]').exists()).toBe(true)
     expect(w.get('.lockup-name').text()).toBe('Proof')
     expect(w.get('.lockup-divider').attributes('aria-hidden')).toBe('true')
-    expect(w.get('.lockup-cn').text()).toBe('见证')
+    expect(w.get('.lockup-cn').text()).toBe('求索')
     // 标准写法 Proof(展示性标题才用 PROOF;禁止 PROOF AI / ProofTest 等衍生名)
     expect(w.text()).not.toMatch(/PROOF|ProofTest|Gimbal/)
     w.unmount()
@@ -73,7 +73,7 @@ describe('AuthShell — 登录 / 注册 / 改密页共用壳(规范 §7「登录
     const w = mount(AuthShell, { slots: { default: '<form data-testid="x">表单</form>' } })
     const brand = w.get('.auth-brand')
     expect(brand.find('[data-testid="brand-scene"]').exists()).toBe(true)
-    expect(brand.get('[data-testid="brand-lockup"]').text()).toContain('见证')
+    expect(brand.get('[data-testid="brand-lockup"]').text()).toContain('求索')
     expect(brand.text()).toContain('Observe. Explore. Verify.')
     expect(brand.text()).toContain('于未知中探索，于实践中求证。')
     // 规范 §1:Powered by Gimbal 用于登录页和关于页

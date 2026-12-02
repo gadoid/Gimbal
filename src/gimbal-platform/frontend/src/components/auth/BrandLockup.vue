@@ -1,14 +1,14 @@
-<!-- BrandLockup.vue — 品牌锁排「图形 + Proof + 见证」(Proof Design V1.1 §3.2)。
+<!-- BrandLockup.vue — 品牌锁排「图形 + Proof + 求索」(Proof Design V1.1 §3.2)。
      登录 / 官网 / 发布材料用三段锁排(md:整体宽 180px 档,图形 24px);
      窄屏登录壳收成 sm(图形 20px);应用侧栏 / 顶栏只用「图形 + Proof」,
      不走本组件(见 chrome/Topbar)。标准写法 Proof(展示性标题
-     才用 PROOF),中文「见证」;分隔线 = 雪色 35%。颜色 currentColor,随父级。 -->
+     才用 PROOF),中文「求索」;分隔线 = 雪色 35%。颜色 currentColor,随父级。 -->
 <template>
-  <div class="brand-lockup" :class="size" role="img" aria-label="Proof · 见证" data-testid="brand-lockup">
+  <div class="brand-lockup" :class="size" role="img" aria-label="Proof · 求索" data-testid="brand-lockup">
     <BrandLogo :size="size" />
     <span class="lockup-name">Proof</span>
     <span class="lockup-divider" aria-hidden="true" />
-    <span class="lockup-cn">见证</span>
+    <span class="lockup-cn">求索</span>
   </div>
 </template>
 

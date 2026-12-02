@@ -5,7 +5,7 @@
  * - 壳层:fixed 横贯全宽、与侧栏同色、z-[1001](高于侧栏 z-[1000],切换器下拉
  *   不被展开态侧栏盖住)、高度消费 --chrome-topbar-h(壳层单一变量);
  * - 结构序(左 → 右):品牌锁排 │ 面包屑 │ 切换器 ☆ 标签 │ 检索 │ 操作区;
- * - 品牌锁排(Proof 标志 + 「Proof」,不出「见证」)最左,可点回工作台;
+ * - 品牌锁排(Proof 标志 + 「Proof」,不出「求索」)最左,可点回工作台;
  * - 面包屑全站贯通:项目模块页 / 编辑流页都有,无段页面退化为 spacer;
  * - 操作区两态同构:回到工作台 → 配色方案 → 通知 → 身份下拉,四颗同规格
  *   (32×32 / rounded-md / 无边框 / 图标 16px),collapsed 态也有工作台钮;
@@ -120,13 +120,13 @@ describe('Topbar — 壳层与结构序', () => {
     w.unmount()
   })
 
-  it('Proof 品牌锁排最左,可点回工作台(标志 + Proof,不出「见证」)', async () => {
+  it('Proof 品牌锁排最左,可点回工作台(标志 + Proof,不出「求索」)', async () => {
     const w = await mountTopbar()
     const brand = w.get('[data-testid="topbar-brand"]')
     expect(brand.attributes('href')).toBe('/home')
     expect(brand.attributes('aria-label')).toBe('回到工作台')
     expect(brand.text()).toBe('Proof')
-    expect(brand.text()).not.toContain('见证')
+    expect(brand.text()).not.toContain('求索')
     expect(brand.find('.status-dot').exists()).toBe(false)
     const logo = brand.get('[data-testid="brand-logo"]')
     expect(logo.attributes('viewBox')).toBe('0 0 24 24')
