@@ -352,17 +352,15 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
     w2.unmount()
   })
 
-  it('公共项目:场景模块挂原公共场景页(visibility=public 口径);项目内无模块页签', async () => {
+  it('公共项目:场景模块与普通/私有同一套项目列表(按 projectId 取数);不再挂公共页,项目内无模块页签', async () => {
     const { w } = await mountLayout('/projects/1/scenarios', ctxOf({ id: 1, kind: 'public', name: '公共' }))
-    // 异步组件:等动态 import 落定后公共页挂载(不拉项目过滤列表)
-    await vi.dynamicImportSettled()
     await flushPromises()
-    expect(w.find('[data-testid="pub-search"]').exists()).toBe(true)
-    // 公共页自己的拉取 = visibility=public(兼容别名),不带 projectId
-    expect(composerApi.listScenarios).toHaveBeenCalledWith(
-      expect.objectContaining({ visibility: 'public' }))
-    expect(composerApi.listScenarios).not.toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 1 }))
+    // 0b8440af:公共项目不再 embedded 公共页(同步组件,无动态 import 可等)
+    expect(w.find('[data-testid="pub-search"]').exists()).toBe(false)
+    // 走项目 API:按 projectId 边界取数;公共页的 visibility=public 拉取不再发生
+    expect(composerApi.listProjectScenarios).toHaveBeenCalledWith(
+      1, expect.objectContaining({ page: 1 }))
+    expect(composerApi.listScenarios).not.toHaveBeenCalled()
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(false)  // 公共不可直建
     expect(w.find('[data-testid="prj-tabs"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-module-content"]').exists()).toBe(true)

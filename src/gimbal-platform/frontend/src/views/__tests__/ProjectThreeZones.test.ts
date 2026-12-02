@@ -43,6 +43,13 @@ import { toast } from '@/utils/toast'
 import { assertContract } from '@/api/generated/validateContract'
 import type { ProjectContext } from '@/api/projects'
 
+// 真实 router/store/七模块原组件:首例导航现转整条模块图(单跑首例
+// ≈0.7s,全量并发 fork 争抢时实测 3.6~4s+,5s 默认超时偶发击穿 ——
+// 击穿后共享的真实 router 停在半途导航,后续用例连锁报 Invalid route
+// component)。档位同 Auths.newSlot → 20s;只作用本文件(forks 池每
+// 文件独立进程,不外溢)。
+vi.setConfig({ testTimeout: 20000 })
+
 vi.mock('@/api/projects', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
   getProject: vi.fn().mockResolvedValue({
