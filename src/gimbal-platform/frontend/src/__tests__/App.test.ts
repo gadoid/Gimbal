@@ -17,6 +17,7 @@ import Topbar from '@/components/chrome/Topbar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import * as projectsApi from '@/api/projects'
+import { recordVisit } from '@/api/visits'
 
 vi.mock('@/api/projects', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
@@ -25,6 +26,12 @@ vi.mock('@/api/projects', () => ({
     capabilities: { scenario: true, suite: true }, effectivePermissions: {}, configuration: {},
   }),
   getProject: vi.fn().mockRejectedValue(new Error('noop')),
+}))
+
+// DP-03 recent-visits 写点(App.vue 项目分支,kind=project)
+vi.mock('@/api/visits', () => ({
+  recordVisit: vi.fn().mockResolvedValue({}),
+  listRecentVisits: vi.fn(),
 }))
 
 function makeRouter(initial: string) {
@@ -213,5 +220,42 @@ describe('App — 路由 ↔ 项目视角(enter / release / resume)', () => {
     expect(projectsApi.getProjectContext).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(KEY)).toBeNull()
     expect(useProjectStore().currentId).toBeNull()
+  })
+
+  it('DP-03 recent-visits 写点:进项目记一次(kind=project);60s 同对象去抖;全局页/工作台不记', async () => {
+    // 独立项目 id(21):去抖 Map 是模块级,避开本文件其他用例的 18
+    vi.mocked(recordVisit).mockClear()
+    vi.mocked(projectsApi.getProjectContext).mockClear()
+    vi.useFakeTimers()
+    try {
+      setAuth()
+      const router = routerWith([{ path: '/services' }])
+      await router.push('/projects/21/scenarios')
+      await mountAt(router)
+      expect(recordVisit).toHaveBeenCalledTimes(1)
+      expect(recordVisit).toHaveBeenCalledWith(
+        { kind: 'project', objectId: '21' })
+
+      // 同项目换模块(窗口内)→ 不重复记
+      await router.push('/projects/21/suites')
+      await flushPromises()
+      expect(recordVisit).toHaveBeenCalledTimes(1)
+
+      // 全局页 / 工作台 → 不记
+      await router.push('/services')
+      await flushPromises()
+      await router.push('/home')
+      await flushPromises()
+      expect(recordVisit).toHaveBeenCalledTimes(1)
+
+      // 窗口过后重进同一项目 → 再记一次
+      vi.advanceTimersByTime(61_000)
+      await router.push('/projects/21/scenarios')
+      await flushPromises()
+      expect(recordVisit).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+    vi.mocked(recordVisit).mockClear()
   })
 })

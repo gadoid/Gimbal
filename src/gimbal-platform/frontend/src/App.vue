@@ -61,6 +61,20 @@ import ConfirmHost from '@/components/chrome/ConfirmHost.vue'
 import ViewErrorBoundary from '@/components/chrome/ViewErrorBoundary.vue'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
 import { WORKBENCH_PATH, toProjectId } from '@/composables/useActiveProject'
+import { recordVisit } from '@/api/visits'
+
+// DP-03 recent-visits 写点(P1 范围 = kind=project):进项目即记,
+// 60s 同对象去抖(服务端不做窗口 —— 重复访问是统计不是错误,去抖
+// 只省请求);fire-and-forget,失败静默(404 不可见等,不该打断导航)。
+const VISIT_DEBOUNCE_MS = 60_000
+const visitSentAt = new Map<string, number>()
+function recordProjectVisit(pid: number): void {
+  const key = `project:${pid}`
+  const now = Date.now()
+  if (now - (visitSentAt.get(key) ?? 0) < VISIT_DEBOUNCE_MS) return
+  visitSentAt.set(key, now)
+  void recordVisit({ kind: 'project', objectId: String(pid) }).catch(() => {})
+}
 
 const auth = useAuthStore()
 const projectStore = useProjectStore()
@@ -93,7 +107,10 @@ watch(
     if (!authed) return
     const pid = toProjectId(rawId)
     if (name === 'project') {
-      if (pid != null) projectStore.enter(pid)
+      if (pid != null) {
+        projectStore.enter(pid)
+        recordProjectVisit(pid)
+      }
       return
     }
     if (route.path === WORKBENCH_PATH) {

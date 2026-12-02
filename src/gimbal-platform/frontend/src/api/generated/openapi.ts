@@ -2086,6 +2086,11 @@ export interface ValidationError {
   type: unknown
 }
 
+export interface VisitIn {
+  kind: "scenario" | "suite" | "project" | "execution" | "integration_task"
+  objectId: unknown
+}
+
 // 墓碑:``{"removed": true}``(计划切片 5 请求形状表)。
 export interface _CarryEntryRemoved {
   removed: boolean

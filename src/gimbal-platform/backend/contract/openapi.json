@@ -10310,6 +10310,33 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VisitIn": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "scenario",
+              "suite",
+              "project",
+              "execution",
+              "integration_task"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "objectId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "objectId"
+        ],
+        "title": "VisitIn",
+        "type": "object"
+      },
       "_CarryEntryRemoved": {
         "additionalProperties": false,
         "description": "墓碑:``{\"removed\": true}``(计划切片 5 请求形状表)。",
@@ -17456,6 +17483,78 @@
         ]
       }
     },
+    "/api/me/recent-visits": {
+      "get": {
+        "description": "本人最近访问(倒序);已删/失权对象静默剔除,不 404 整表。\n\n``kind`` 过滤当前消费者 = 切换器「最近访问」分组(kind=project);\n其余 kind 的写点随各自消费页接入,API 现成。",
+        "operationId": "recent_visits_api_me_recent_visits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Recent Visits Api Me Recent Visits Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Recent Visits",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/summary": {
       "get": {
         "description": "身份卡统计与告警(§5.3)。``items`` 过滤统计项;告警恒返回。\n\n告警按类聚合(前端按 ``identity.card.alerts`` 开关过滤、按严重度\n排序取前 3):``token_invalidated`` / ``integration_paused`` /\n``token_expiring`` / ``execution_failures``。",
@@ -17512,6 +17611,55 @@
           }
         ],
         "summary": "Me Summary",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/visits": {
+      "post": {
+        "description": "记录一次访问(工作台/切换器「最近访问」数据源)。\n\n可见性先决(visit_store._resolve 复用既有谓词):不可见/不存在\n404 且**不落行**;前端同对象 60s 去抖(App.vue),此处不做窗口\n—— 重复访问即 visit_count 累加,是统计不是错误。",
+        "operationId": "record_visit_api_me_visits_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record Visit Api Me Visits Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Record Visit",
         "tags": [
           "me"
         ]

@@ -11,9 +11,10 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +27,7 @@ from ..models.execution import Execution
 from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from ..models.permission import Notification
+from ..models.recent_visit import VISIT_KINDS
 from ..services import access_token as at_svc
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -232,3 +234,48 @@ async def me_summary(
     severity_rank = {"error": 0, "warn": 1, "info": 2}
     alerts.sort(key=lambda a: severity_rank.get(a["severity"], 9))
     return {"stats": stats, "alerts": alerts}
+
+
+# ══ recent-visits(DP-03 轻量版,2026-12-02)══════════════════════
+
+class VisitIn(BaseModel):
+    kind: Literal["scenario", "suite", "project", "execution",
+                  "integration_task"]
+    objectId: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/visits")
+async def record_visit(body: VisitIn, user: CurrentUser,
+                       db: DbSession) -> dict:
+    """记录一次访问(工作台/切换器「最近访问」数据源)。
+
+    可见性先决(visit_store._resolve 复用既有谓词):不可见/不存在
+    404 且**不落行**;前端同对象 60s 去抖(App.vue),此处不做窗口
+    —— 重复访问即 visit_count 累加,是统计不是错误。
+    """
+    from ..services import visit_store
+
+    out = await visit_store.record_visit(db, user, body.kind, body.objectId)
+    await db.commit()
+    return out
+
+
+@router.get("/recent-visits")
+async def recent_visits(
+    user: CurrentUser, db: DbSession,
+    kind: str | None = Query(default=None),
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[dict]:
+    """本人最近访问(倒序);已删/失权对象静默剔除,不 404 整表。
+
+    ``kind`` 过滤当前消费者 = 切换器「最近访问」分组(kind=project);
+    其余 kind 的写点随各自消费页接入,API 现成。
+    """
+    from ..services import visit_store
+
+    if kind is not None and kind not in VISIT_KINDS:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "bad_visit_kind",
+                    "message": f"kind ∈ {' | '.join(VISIT_KINDS)}"})
+    return await visit_store.list_recent(db, user, kind, limit)

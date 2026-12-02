@@ -585,7 +585,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:128"
+        "app/routers/carry.py:138"
       ],
       "statuses": [
         422
@@ -600,6 +600,21 @@
       ],
       "sites": [
         "app/routers/executions.py:339"
+      ],
+      "statuses": [
+        422
+      ]
+    },
+    "bad_visit_kind": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
+      "sites": [
+        "app/routers/me.py:277",
+        "app/services/visit_store.py:119"
       ],
       "statuses": [
         422
@@ -691,7 +706,6 @@
         "app/routers/account_combos.py:84",
         "app/routers/project_scoped.py:97",
         "app/routers/project_scoped.py:442",
-        "app/routers/project_scoped.py:449",
         "app/routers/projects.py:215",
         "app/routers/projects.py:367",
         "app/routers/projects.py:733",
@@ -744,7 +758,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:153"
+        "app/routers/carry.py:163"
       ],
       "statuses": [
         422
@@ -758,7 +772,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:124"
+        "app/routers/carry.py:134"
       ],
       "statuses": [
         422
@@ -1563,10 +1577,10 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1293",
-        "app/routers/projects.py:1309",
-        "app/routers/projects.py:1363",
-        "app/routers/projects.py:1381"
+        "app/routers/projects.py:1296",
+        "app/routers/projects.py:1312",
+        "app/routers/projects.py:1366",
+        "app/routers/projects.py:1384"
       ],
       "statuses": [
         409
@@ -1607,7 +1621,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1240"
+        "app/routers/projects.py:1243"
       ],
       "statuses": [
         409
@@ -1621,7 +1635,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1232"
+        "app/routers/projects.py:1235"
       ],
       "statuses": [
         422
@@ -1808,10 +1822,11 @@
       "sites": [
         "app/routers/account_combos.py:58",
         "app/routers/auth_sessions.py:186",
-        "app/routers/carry.py:102",
-        "app/routers/carry.py:113",
-        "app/routers/carry.py:170",
-        "app/routers/carry.py:178",
+        "app/routers/carry.py:103",
+        "app/routers/carry.py:111",
+        "app/routers/carry.py:123",
+        "app/routers/carry.py:180",
+        "app/routers/carry.py:188",
         "app/routers/exec_configs.py:211",
         "app/routers/exec_configs.py:221",
         "app/routers/exec_configs.py:227",
@@ -1848,7 +1863,7 @@
         "app/routers/project_scoped.py:70",
         "app/routers/project_scoped.py:237",
         "app/routers/project_scoped.py:313",
-        "app/routers/project_scoped.py:641",
+        "app/routers/project_scoped.py:639",
         "app/routers/project_tokens.py:63",
         "app/routers/project_tokens.py:87",
         "app/routers/projects.py:161",
@@ -1857,8 +1872,8 @@
         "app/routers/projects.py:224",
         "app/routers/projects.py:269",
         "app/routers/projects.py:1119",
-        "app/routers/projects.py:1276",
-        "app/routers/projects.py:1350",
+        "app/routers/projects.py:1279",
+        "app/routers/projects.py:1353",
         "app/routers/report_definitions.py:90",
         "app/routers/report_definitions.py:94",
         "app/routers/report_definitions.py:127",
@@ -1955,10 +1970,10 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:117",
+        "app/routers/carry.py:127",
         "app/routers/exec_configs.py:239",
         "app/routers/project_credentials.py:111",
-        "app/routers/project_scoped.py:461",
+        "app/routers/project_scoped.py:459",
         "app/routers/project_tokens.py:88",
         "app/routers/projects.py:228",
         "app/routers/projects.py:274",
@@ -2296,8 +2311,8 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1226",
-        "app/routers/projects.py:1268"
+        "app/routers/projects.py:1229",
+        "app/routers/projects.py:1271"
       ],
       "statuses": [
         409
@@ -3773,6 +3788,6 @@
     ],
     "int_codes_module": "app/routers/_codes.py",
     "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常/helper 调用位点枚举,位点增删即契约变化;无码纯 message detail 不入面",
-    "scanned_files": 201
+    "scanned_files": 203
   }
 }

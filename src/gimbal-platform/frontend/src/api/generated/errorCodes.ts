@@ -45,6 +45,7 @@ export const ERROR_CODES = {
   "bad_pref_value": true,
   "bad_scope": true,
   "bad_status_filter": true,
+  "bad_visit_kind": true,
   "batch_not_found": true,
   "binding_alias_mismatch": true,
   "binding_alias_unknown": true,

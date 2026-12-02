@@ -37,6 +37,8 @@ from .project import Project, ProjectMember
 from .project_promotion import ProjectPromotion
 # 项目删除内部进度表(0076,计划 §切片 4;§13.1 删除状态机)
 from .project_disposal import ProjectDisposalStep
+# 本人最近访问(DP-03 轻量版,0078)
+from .recent_visit import RecentVisit
 # UPC M2:账户组合(§5/§20.2)+ Scheme 修复状态审计与诊断(§20.3)
 from .account_combo import AccountCombo
 from .scheme_repair import SchemeRepairEvent, SchemeRepairDiagnosis
