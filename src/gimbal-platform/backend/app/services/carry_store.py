@@ -137,14 +137,20 @@ async def _scoped(db, scope: "tuple[str, int] | None") -> "tuple[str, int]":
 
 
 async def visible_scopes(db, user) -> "list[tuple[str, int]]":
-    """读面可见作用域(10.5):公共项目 + 我所在项目。个人层随执行配置
-    分层⑥收编为默认执行配置(决策 8)—— 不再是 carry 值层。"""
-    from ..models.project import ProjectMember
+    """读面可见作用域(10.5):公共项目 + 我所在项目 + 我自己的私有
+    空间(DP-04 开放:§7 矩阵 ``project_carry[private] = True``,容器
+    能力随容器)。个人层随执行配置分层⑥收编为默认执行配置(决策 8)
+    —— 不再是 carry 值层。"""
+    from ..models.project import Project, ProjectMember
 
     scopes = [await public_scope(db)]
     pids = (await db.execute(select(ProjectMember.project_id).where(
         ProjectMember.user_id == user.id))).scalars().all()
-    scopes += [("project", p) for p in pids if ("project", p) not in scopes]
+    privs = (await db.execute(select(Project.id).where(
+        Project.kind == "private",
+        Project.owner_id == user.id))).scalars().all()
+    scopes += [("project", p) for p in [*privs, *pids]
+               if ("project", p) not in scopes]
     return scopes
 
 

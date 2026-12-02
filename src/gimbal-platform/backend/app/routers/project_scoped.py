@@ -431,9 +431,9 @@ async def _carry_scope(
     """carry 作用域解析(路径钉死)→ 全局处理函数的 (scope, projectId)
     查询参数:公共项目 = 公共层(读全员;写 Admin+,403
     capability_forbidden);普通项目 = 项目层(读成员;写项目管理员 ∨
-    Admin+ 旁路 —— 与全局 ``?scope=`` 同门);私有空间现实现未接入
-    carry 值层(``carry_store.visible_scopes`` 无私有空间)→ 模块面
-    403 capability_forbidden(§7 私有 Carry 待开放,台账登记)。"""
+    Admin+ 旁路 —— 与全局 ``?scope=`` 同门);私有空间 = 项目层
+    (DP-04 开放:属主读写 —— 可见性门已保证私有空间仅属主可达,
+    §7 矩阵 ``project_carry[private] = True``,容器能力随容器)。"""
     proj = await _project(db, user, project_id, write=write)
     from ._ownership import has_capability
 
@@ -446,11 +446,9 @@ async def _carry_scope(
                                    "维护"})
         return "global", None
     if proj.kind == Project.KIND_PRIVATE:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail={"code": "capability_forbidden",
-                    "message": "私有空间未接入项目 carry 值层(现实现:"
-                               "值层 = 公共项目 + 普通项目)"})
+        # DP-04:私有空间 = 项目层,属主读写(私有无成员行,不走下方
+        # 普通项目的管理员判定 —— 可见性门已保证仅属主可达)。
+        return "project", proj.id
     if write and not has_capability(user, "ops.write"):
         from ..models.project import ProjectMember
 

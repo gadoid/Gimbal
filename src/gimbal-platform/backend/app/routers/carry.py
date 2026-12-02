@@ -98,10 +98,20 @@ async def _resolve_scope(
                 "code": "project_id_required",
                 "message": "scope=project 需要 projectId"})
         from ..models.project import Project, ProjectMember
-        if await db.get(Project, project_id) is None:
+        proj = await db.get(Project, project_id)
+        if proj is None:
             raise HTTPException(404, detail={
                 "code": "not_found",
                 "message": f"project not found: {project_id}"})
+        if proj.kind == "private":
+            # DP-04:私有空间 carry 值层开放 —— 属主读写(§6 owner;
+            # 私有空间无成员行,不能按成员判定;Admin+ 不旁路私有,
+            # 先于下方 ops.write 旁路)。非属主统一 404 不泄露存在性。
+            if proj.owner_id != user.id:
+                raise HTTPException(404, detail={
+                    "code": "not_found",
+                    "message": f"project not found: {project_id}"})
+            return ("project", project_id)
         from ._ownership import has_capability
 
         if write and has_capability(user, "ops.write"):

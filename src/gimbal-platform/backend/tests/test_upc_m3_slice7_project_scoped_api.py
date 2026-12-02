@@ -464,15 +464,28 @@ async def test_project_carry_faces(client):
     r = await client.get(f"/api/projects/{pid}/carry/bindings/svc-a",
                          headers=adm)
     assert r.status_code == 200 and "$.timeout" in r.json()["bindings"]
-    # 私有空间未接入 carry 值层 → 403(模块面;台账登记)
+    # 私有空间 carry 值层开放(DP-04:§7 矩阵 project_carry[private]
+    # =True,容器能力;属主读写,他人不可见 → 404 不泄露存在性)
     owner = await role_headers(client, "s7_car_o", role="user")
     r = await client.post("/api/projects", headers=owner,
                           json={"name": "s7-car-priv", "kind": "private"})
     ppid = r.json()["id"]
     r = await client.get(f"/api/projects/{ppid}/carry/defaults",
                          headers=owner)
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "capability_forbidden"
+    assert r.status_code == 200, r.text
+    assert r.json()["scope"] == "project"
+    assert r.json()["scopeId"] == ppid
+    r = await client.put(f"/api/projects/{ppid}/carry/defaults",
+                         headers=owner,
+                         json={"defaults": {"$.priv": {"value": 9}}})
+    assert r.status_code in (200, 201), r.text
+    r = await client.get(f"/api/projects/{ppid}/carry/defaults",
+                         headers=owner)
+    assert r.json()["defaults"]["$.priv"]["value"] == 9
+    # 非属主对私有空间 carry 面 404(可见性门,不泄露存在性)
+    r = await client.get(f"/api/projects/{ppid}/carry/defaults",
+                         headers=other)
+    assert r.status_code == 404, r.text
 
 
 async def test_project_carry_public_layer(client):

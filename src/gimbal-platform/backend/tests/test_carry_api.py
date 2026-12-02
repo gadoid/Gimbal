@@ -347,3 +347,59 @@ async def test_service_fields_container_absorbs_children(client, plate):
          "endpoints": _eps()},
     ]
     assert r.json()["degraded"] is False
+
+
+async def test_private_space_carry_inherits_public_and_exec_overrides(client):
+    """DP-04 继承链:公共项目层 < 私有空间层 < 执行配置覆盖
+    (merge_carry_tiers 单源;字段级覆盖 + 墓碑 remove + exec_removals)。"""
+    from app.core import db as db_module
+    from app.models.user import User
+    from app.services import carry_injection, carry_store
+    from sqlalchemy import select
+
+    admin = await _admin(client)
+    pub = await http_public_project_id(client, admin)
+    # 公共层三坐标(其一将被私有层墓碑删、其一被 exec 覆盖)
+    r = await client.put(f"/api/projects/{pub}/carry/defaults", headers=admin,
+                         json={"defaults": {
+                             "$.base": {"value": "pub"},
+                             "$.over": {"value": "pub"},
+                             "$.gone": {"value": "pub"},
+                             "$.rm": {"value": "pub"}}})
+    assert r.status_code in (200, 201), r.text
+
+    # 属主建私有空间(每 owner 默认私有唯一 → 非默认命名空间)并写层
+    from .helpers import register_and_login
+    owner = await register_and_login(client, "carry_priv_o", "pw123456")
+    r = await client.post("/api/projects", headers=owner,
+                          json={"name": "carry-priv-space", "kind": "private"})
+    assert r.status_code in (200, 201), r.text
+    priv = r.json()["id"]
+    r = await client.put(f"/api/projects/{priv}/carry/defaults", headers=owner,
+                         json={"defaults": {
+                             "$.over": {"value": "priv"},
+                             "$.gone": {"removed": True}}})
+    assert r.status_code in (200, 201), r.text
+
+    async with db_module.SessionLocal() as db:
+        # 读面并集(DP-04):属主的可见作用域含自己的私有空间
+        u = (await db.execute(select(User).where(
+            User.username == "carry_priv_o"))).scalar_one()
+        scopes = await carry_store.visible_scopes(db, u)
+        assert ("project", priv) in scopes
+
+        # 继承链 = 注入链同款层序(公共 < 私有空间),顶上压执行配置
+        merged = await carry_injection.merge_carry_tiers(
+            db, [("project", pub), ("project", priv)],
+            base="fin-service", alias_key=None, instance_key=None,
+            env_id=None,
+            exec_overrides={"$.base": "exec"},
+            exec_removals=["$.rm"])
+    # 覆盖:私有层胜公共层;执行配置胜一切
+    assert merged["$.base"]["value"] == "exec"
+    assert merged["$.base"]["source"] == "exec_config"
+    assert merged["$.over"]["value"] == "priv"
+    assert merged["$.over"]["source"] == f"project:{priv}:defaults"
+    # 删除:私有层墓碑删公共层坐标;exec_removals 在覆盖后按序删
+    assert "$.gone" not in merged
+    assert "$.rm" not in merged
