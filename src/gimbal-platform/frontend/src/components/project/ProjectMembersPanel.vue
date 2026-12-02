@@ -20,19 +20,19 @@
         <span class="d">位协作成员</span>
       </div>
       <div class="mem-stat">
-        <span class="k">管理员</span>
+        <span class="k">{{ PROJECT_ROLE_LABEL.admin }}</span>
         <span class="v">{{ roleCount('admin') }}</span>
         <span class="d">成员与配置全量管辖</span>
       </div>
       <div class="mem-stat">
-        <span class="k">开发者</span>
+        <span class="k">{{ PROJECT_ROLE_LABEL.member }}</span>
         <span class="v">{{ roleCount('member') }}</span>
         <span class="d">场景构建与调试</span>
       </div>
       <div class="mem-stat">
-        <span class="k">只读</span>
-        <span class="v">{{ roleCount('user') }}</span>
+        <span class="k">{{ PROJECT_ROLE_LABEL.user }}</span>
         <span class="d">查看与执行</span>
+        <span class="v">{{ roleCount('user') }}</span>
       </div>
     </div>
 
@@ -195,9 +195,10 @@ const roleFilter = ref('')
 const q = ref('')
 const roleFilters = [
   { key: '', label: '全部' },
-  { key: 'admin', label: '管理员' },
-  { key: 'member', label: '开发者' },
-  { key: 'user', label: '只读' },
+  // DP-05 文案单点:Tab 标签与徽章/下拉/CSV 同表,不再第二份角色文案
+  { key: 'admin', label: PROJECT_ROLE_LABEL.admin },
+  { key: 'member', label: PROJECT_ROLE_LABEL.member },
+  { key: 'user', label: PROJECT_ROLE_LABEL.user },
 ]
 
 function roleCount(role: ProjectRole): number {

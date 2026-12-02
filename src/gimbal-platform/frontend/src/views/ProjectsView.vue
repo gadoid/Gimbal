@@ -57,9 +57,8 @@
         <div class="pc-top">
           <span class="pc-name" :title="p.name">{{ p.name }}</span>
           <span v-if="p.kind === 'public'" class="pc-badge pub" data-testid="prj-public-badge">公共</span>
-          <span v-else-if="p.myRole === 'admin'" class="pc-badge">管理</span>
-          <span v-else-if="p.myRole === 'user'" class="pc-badge">项目用户</span>
-          <span v-else-if="p.myRole" class="pc-badge">成员</span>
+          <!-- DP-05 文案单点:角色徽章与成员面板同表(项目管理员/开发者/只读成员) -->
+          <span v-else-if="p.myRole" class="pc-badge">{{ projectRoleLabel(p.myRole) }}</span>
           <span class="flex-1" />
           <!-- 整卡可点;菜单区止冒泡,点菜单不进详情 -->
           <span v-if="hasCardMenu(p)" class="pc-menu" @click.stop>
@@ -186,6 +185,7 @@ import { getRoster } from '@/api/handoff'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
+import { projectRoleLabel } from '@/utils/projectRole'
 import { confirmAction } from '@/utils/confirmAction'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'

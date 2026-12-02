@@ -163,12 +163,13 @@ const statusText = computed(() => {
 })
 /** 默认环境名只在能力开启时展示(public 关;与 settings 模块同门)。 */
 const envCap = computed(() => context.value?.capabilities['project_default_environment'] === true)
-/** 权限摘要(角色名从权限投影反推,不引入第二份角色判定) */
+/** 权限摘要(角色名从权限投影反推,不引入第二份角色判定;
+    角色名词汇与 DP-05 单点表一致:开发者 / 只读成员) */
 const permissionSummary = computed(() => {
   const p = context.value?.effectivePermissions ?? {}
   if (p['project.member.manage']) return '项目管理员'
-  if (p['project.content.write']) return '成员(可写)'
-  if (p['project.execute']) return '项目用户(只读 + 执行)'
+  if (p['project.content.write']) return '开发者(可写)'
+  if (p['project.execute']) return '只读成员(只读 + 执行)'
   if (p['project.govern']) return '平台治理'
   return '只读'
 })

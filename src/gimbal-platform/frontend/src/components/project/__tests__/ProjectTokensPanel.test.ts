@@ -102,8 +102,8 @@ describe('Q2 项目令牌面板', () => {
   })
 })
 
-describe('Q1 成员角色:项目用户', () => {
-  it('角色下拉含项目用户,改角色下发 user', async () => {
+describe('Q1 成员角色:项目用户(DP-05 文案 = 只读成员)', () => {
+  it('角色下拉含只读成员,改角色下发 user', async () => {
     vi.spyOn(handoffApi, 'getRoster').mockResolvedValue([] as never)
     const patch = vi.spyOn(projectsApi, 'patchMember')
       .mockResolvedValue({ ...MEMBERS[2], role: 'user' } as never)
@@ -112,7 +112,7 @@ describe('Q1 成员角色:项目用户', () => {
     })
     await flushPromises()
     const sel = w.find('[data-testid="prj-role-3"]')
-    expect(sel.findAll('option').map((o) => o.text())).toContain('项目用户')
+    expect(sel.findAll('option').map((o) => o.text())).toContain('只读成员')
     await sel.setValue('user')
     await flushPromises()
     expect(patch).toHaveBeenCalledWith(3, 3, 'user')

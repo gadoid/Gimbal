@@ -75,7 +75,7 @@ describe('ProjectMembersPanel — 资产计数 + CSV 导出(A 级批次)', () =>
     expect(content.startsWith('\uFEFF')).toBe(true)      // BOM:Excel 中文不乱码
     expect(content).toContain('姓名,用户名,项目角色,场景数,用例集数,加入时间')
     expect(content).toContain('Alice,alice,项目管理员,5,2,')
-    expect(content).toContain('Bob,bob,成员,0,1,')        // 全量:被筛掉的也在
+    expect(content).toContain('Bob,bob,开发者,0,1,')      // 全量:被筛掉的也在
     w.unmount()
   })
 

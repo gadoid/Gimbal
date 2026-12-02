@@ -1178,8 +1178,11 @@ async def instance_credential_matches(
 async def list_members(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> list[MemberOut]:
+    # DP-05:成员列表对成员开放只读(成员需要知道找谁审批;待拍板①
+    # 2026-12-02 裁定开放)—— 可见性门即成员门(非成员 404 不泄露);
+    # 写面三端点(添加/改角色/移除)仍走 _require_manage 不变。
+    # public 项目无成员行(§4 不变量)→ 恒空表;私有仅属主可达。
     proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
     rows = (await db.execute(
         select(ProjectMember, User)
         .join(User, User.id == ProjectMember.user_id)

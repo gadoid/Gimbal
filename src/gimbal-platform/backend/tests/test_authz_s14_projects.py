@@ -310,6 +310,34 @@ class TestMemberManagement:
         assert by_uid[mb_uid]["scenarioCount"] == 0
         assert by_uid[mb_uid]["suiteCount"] == 1
 
+    async def test_members_list_member_readable_dp05(self, client):
+        """DP-05(2026-12-02 拍板①):成员列表对成员开放只读
+        —— 成员需要知道找谁审批;非成员 404 不变;写面仍管理员专属。"""
+        h_admin, h_pa, h_mb, h_out, pid = await self._mk(client, "s14mr")
+        mb_uid = await _uid(client, h_admin, "s14mr_mb")
+        out_uid = await _uid(client, h_admin, "s14mr_out")
+        assert (await client.post(
+            f"/api/projects/{pid}/members", headers=h_pa,
+            json={"userId": mb_uid})).status_code == 201
+
+        # 普通成员可读(此前 _require_manage 403);路人 404 不泄露
+        r = await client.get(f"/api/projects/{pid}/members", headers=h_mb)
+        assert r.status_code == 200, r.text
+        roles = {m["userId"]: m["role"] for m in r.json()}
+        assert roles[mb_uid] == "member"
+        r = await client.get(f"/api/projects/{pid}/members", headers=h_out)
+        assert r.status_code == 404, r.text
+        # 平台 Admin+ 非成员(D1 不旁路)→ 404
+        r = await client.get(f"/api/projects/{pid}/members", headers=h_admin)
+        assert r.status_code == 404, r.text
+        # 写面不放宽:member 加人/改角色 403
+        r = await client.post(f"/api/projects/{pid}/members", headers=h_mb,
+                             json={"userId": out_uid})
+        assert r.status_code == 403, r.text
+        r = await client.patch(f"/api/projects/{pid}/members/{mb_uid}",
+                               headers=h_mb, json={"role": "admin"})
+        assert r.status_code == 403, r.text
+
     async def test_last_project_admin_protection(self, client):
         h_admin, h_pa, h_mb, h_out, pid = await self._mk(client, "s14m2")
         pa_uid = await _uid(client, h_admin, "s14m2_pa")
