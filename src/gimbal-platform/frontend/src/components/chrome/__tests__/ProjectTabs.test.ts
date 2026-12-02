@@ -13,6 +13,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectTabs from '@/components/chrome/ProjectTabs.vue'
+import { getProjectContext } from '@/api/projects'
 import { usePinnedProjects, PINNED_MAX } from '@/composables/usePinnedProjects'
 import { useProjectStore } from '@/stores/project'
 
@@ -30,6 +31,7 @@ vi.mock('@/api/projects', () => ({
     { id: 8, name: '项目 B', kind: 'private' },
     { id: 9, name: '项目 C', kind: 'public' },
   ]),
+  getProjectContext: vi.fn(),
 }))
 vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenu: { template: '<div><slot /></div>' },
@@ -139,6 +141,26 @@ describe('ProjectTabs', () => {
     expect(chip7.classes()).not.toContain('bg-nav-selected')
     await chip7.trigger('click')
     expect(push).toHaveBeenCalledWith('/projects/7')
+    w.unmount()
+  })
+
+  it('项目 → 全局页:延续最近项目(chip 高亮);进工作台(release)后不再高亮', async () => {
+    usePinnedProjects().toggle(7)
+    const store = useProjectStore()
+    vi.mocked(getProjectContext).mockResolvedValue({
+      id: 7, name: '项目 A', kind: 'normal', capabilities: {}, effectivePermissions: {}, configuration: {},
+    } as never)
+    store.enter(7)
+    await flushPromises()
+    store.leave() // ProjectLayout 卸载:只解绑,保留最近项目
+    mockRoute.path = '/services'
+    mockRoute.params = {}
+    const w = await mountTabs()
+    expect(w.get('[data-testid="project-tab-7"]').attributes('aria-current')).toBeDefined()
+
+    store.release()
+    await flushPromises()
+    expect(w.get('[data-testid="project-tab-7"]').attributes('aria-current')).toBeUndefined()
     w.unmount()
   })
 

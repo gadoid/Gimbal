@@ -3,12 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectSwitcher from '@/components/chrome/ProjectSwitcher.vue'
-import { listProjects } from '@/api/projects'
+import { getProjectContext, listProjects } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
 
-vi.mock('@/api/projects', () => ({ listProjects: vi.fn() }))
+vi.mock('@/api/projects', () => ({ listProjects: vi.fn(), getProjectContext: vi.fn() }))
 
 function makeRouter() {
   return createRouter({
@@ -107,17 +107,46 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
-  it('离开项目进入全局页 / 工作台后不粘滞旧项目:显示选择项目、禁用 ☆,仍可在下拉切回', async () => {
-    const { wrapper, router } = await mountSwitcher('/services')
-    useProjectStore().currentId = 18
+  it('项目 → 全局页:延续最近项目(名字仍显示、选项标当前、☆ 可用);进工作台(release)后恢复「选择项目」', async () => {
+    // 登录态先于项目就绪(与真实应用同序):store 的身份变化 watch 以用户名为键,
+    // 后设登录态会被当作换账号而全清
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice' } as never
+    const store = useProjectStore()
+    vi.mocked(getProjectContext).mockResolvedValue({
+      id: 18, name: '默认空间', kind: 'private', capabilities: {}, effectivePermissions: {}, configuration: {},
+    } as never)
+    store.enter(18)
     await flushPromises()
-    expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
-    expect(wrapper.get('[data-testid="project-pin-star"]').attributes('disabled')).toBeDefined()
+    store.leave() // ProjectLayout 卸载:只解绑,保留最近项目
+
+    const { wrapper } = await mountSwitcher('/services')
+    expect(wrapper.get('[data-testid="project-switcher-trigger"]').text()).toContain('默认空间')
+    expect(wrapper.get('[data-testid="project-pin-star"]').attributes('disabled')).toBeUndefined()
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
-    expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).not.toContain('selected')
-    await wrapper.find('[data-testid="project-switcher-option-18"]').trigger('click')
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/18')
+    expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).toContain('selected')
+    wrapper.unmount()
+
+    // 进工作台 = 退出项目视角(App 的路由 watch 调 release)
+    store.release()
+    const home = await mountSwitcher('/home')
+    expect(home.wrapper.get('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
+    expect(home.wrapper.get('[data-testid="project-pin-star"]').attributes('disabled')).toBeDefined()
+    home.wrapper.unmount()
+  })
+
+  it('全局页上恢复在途(刷新后 resume):标签即显示项目名,不闪「选择项目」', async () => {
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice' } as never
+    const store = useProjectStore()
+    vi.mocked(getProjectContext).mockReturnValue(new Promise(() => {}))
+    store.resume(18)
+    const { wrapper } = await mountSwitcher('/services')
+    const trigger = wrapper.get('[data-testid="project-switcher-trigger"]')
+    expect(trigger.text()).toContain('默认空间')
+    expect(trigger.text()).not.toContain('选择项目')
     wrapper.unmount()
   })
 

@@ -325,3 +325,129 @@ describe('project store — 切片 10 ProjectContext', () => {
     expect(store.currentEntry?.state).toBe('error')
   })
 })
+
+describe('project store — 项目视角跨全局页延续(release / resume)', () => {
+  const KEY = 'chrome.last-project:v1'
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    gates.length = 0
+    sessionStorage.clear()
+    login('alice')
+  })
+
+  it('enter 写入本标签页记忆;release(进工作台)退出项目视角并清记忆', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7, 'Alpha')
+    expect(sessionStorage.getItem(KEY)).toBe('7')
+
+    store.leave()
+    expect(store.currentId).toBe(7) // 只解绑:全局页仍延续
+    store.release()
+    expect(store.currentId).toBeNull()
+    expect(store.layoutBound).toBe(false)
+    expect(store.currentContext).toBeNull()
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('release 取消在飞:随后落地的响应零写入', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.release()
+    gates[0]!.resolve(ctxOf(7, 'Ghost'))
+    await nextTick()
+    expect(store.entryOf(7)?.context).toBeNull()
+    expect(store.currentId).toBeNull()
+  })
+
+  it('resume:currentId 为空(刷新后)→ 读记忆恢复,不绑 Layout;resuming 在途、落地后清', async () => {
+    const store = useProjectStore()
+    sessionStorage.setItem(KEY, '7')
+    store.resume()
+    expect(store.currentId).toBe(7)
+    expect(store.layoutBound).toBe(false)
+    expect(store.resuming).toBe(7)
+    expect(store.currentContext).toBeNull() // 授权成功前不渲染缓存
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    gates[0]!.resolve(ctxOf(7, 'Alpha'))
+    await vi.waitFor(() => expect(store.currentContext?.name).toBe('Alpha'))
+    expect(store.resuming).toBeNull()
+  })
+
+  it('resume(显式 id):切到该项目并改写记忆;同一项目已就绪 → 不动', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7, 'Alpha')
+    store.leave()
+
+    store.resume(8)
+    expect(store.currentId).toBe(8)
+    expect(sessionStorage.getItem(KEY)).toBe('8')
+    expect(store.currentContext).toBeNull() // 切项目立即清旧展示
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    gates[1]!.resolve(ctxOf(8, 'Beta'))
+    await vi.waitFor(() => expect(store.currentContext?.name).toBe('Beta'))
+    expect(store.resuming).toBeNull()
+
+    const before = gates.length
+    store.resume(8) // 已就绪:不发请求
+    expect(gates.length).toBe(before)
+  })
+
+  it('resume 悬挂续拉:leave 取消在飞后停在 loading,全局页上 resume 续拉而不是干等', async () => {
+    const store = useProjectStore()
+    store.enter(7)
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.leave() // 在飞被取消:停在 loading
+    expect(store.entryOf(7)?.state).toBe('loading')
+
+    store.resume()
+    expect(store.resuming).toBe(7)
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    gates[1]!.resolve(ctxOf(7, 'Alpha'))
+    await vi.waitFor(() => expect(store.currentContext?.name).toBe('Alpha'))
+    expect(store.resuming).toBeNull()
+  })
+
+  it('resume 幂等:恢复在途 / 已就绪 / Layout 自己的在途 → 都不重复发请求', async () => {
+    const store = useProjectStore()
+    sessionStorage.setItem(KEY, '7')
+    store.resume()
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    store.resume() // 恢复在途
+    expect(gates.length).toBe(1)
+
+    gates[0]!.resolve(ctxOf(7, 'Alpha'))
+    await vi.waitFor(() => expect(store.currentContext?.name).toBe('Alpha'))
+    store.resume() // 已就绪
+    expect(gates.length).toBe(1)
+
+    store.enter(8) // Layout 自己的在途(layoutBound = true)
+    await vi.waitFor(() => expect(gates.length).toBe(2))
+    store.resume(8)
+    expect(gates.length).toBe(2)
+  })
+
+  it('resume 失败:resuming 清、进错误态;身份变化清记忆', async () => {
+    const store = useProjectStore()
+    sessionStorage.setItem(KEY, '7')
+    store.resume()
+    await vi.waitFor(() => expect(gates.length).toBe(1))
+    gates[0]!.reject(new Error('boom'))
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('error'))
+    expect(store.resuming).toBeNull()
+    expect(store.currentContext).toBeNull()
+
+    login('bob')
+    await nextTick()
+    expect(store.currentId).toBeNull()
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('无记忆且无最近项目:resume 什么都不做', () => {
+    const store = useProjectStore()
+    store.resume()
+    expect(store.currentId).toBeNull()
+    expect(gates.length).toBe(0)
+  })
+})

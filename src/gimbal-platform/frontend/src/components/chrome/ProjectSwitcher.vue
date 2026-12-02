@@ -93,14 +93,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { StarIcon } from '@radix-icons/vue'
 import { listProjects, type ProjectOut } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
+import { useActiveProject } from '@/composables/useActiveProject'
 
-const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const projectStore = useProjectStore()
@@ -113,14 +113,9 @@ const open = ref(false)
 const query = ref('')
 const searchInput = ref<HTMLInputElement | null>(null)
 
-const routeProjectId = computed(() => {
-  const raw = route.params.projectId ?? route.query.projectId
-  const id = Number(Array.isArray(raw) ? raw[0] : raw)
-  return Number.isInteger(id) && id > 0 ? id : null
-})
-// 当前项目严格跟路由走(与 Sidebar / ProjectTabs 同源):离开项目回到工作台或
-// 全局页后恢复「选择项目」且禁用 ☆,不再粘滞之前访问的项目。
-const activeProjectId = routeProjectId
+// 当前项目与 Sidebar / ProjectTabs 同源(useActiveProject):路由项目;全局页上
+// 延续最近项目(交互稿 §7「顶部仍显示原项目」);进工作台 release 后恢复「选择项目」并禁用 ☆。
+const { routeProjectId, activeProjectId } = useActiveProject()
 const pinned = computed(() => isPinned(activeProjectId.value))
 const current = computed(() =>
   projects.value.find((project) => project.id === activeProjectId.value)

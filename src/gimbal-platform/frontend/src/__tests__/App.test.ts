@@ -11,10 +11,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { defineComponent, h, onMounted, onUnmounted } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import App from '@/App.vue'
 import Topbar from '@/components/chrome/Topbar.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import * as projectsApi from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
@@ -119,5 +120,98 @@ describe('App — 三态 chrome', () => {
     expect(unmounts).toBe(0)
     expect(projectsApi.getProjectContext).toHaveBeenCalledTimes(1)
     w.unmount()
+  })
+})
+
+describe('App — 路由 ↔ 项目视角(enter / release / resume)', () => {
+  const KEY = 'chrome.last-project:v1'
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sessionStorage.clear()
+    vi.mocked(projectsApi.getProjectContext).mockClear()
+  })
+
+  function setAuth(): void {
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice' } as never
+  }
+
+  function routerWith(routes: Array<{ path: string }>) {
+    return createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/home', component: { template: '<div/>' } },
+        { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', name: 'project', component: { template: '<div class="fake-project-layout"/>' } },
+        ...routes.map((r) => ({ ...r, component: { template: '<div/>' } })),
+      ],
+    })
+  }
+
+  async function mountAt(router: Router) {
+    await router.isReady()
+    const w = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    return w
+  }
+
+  it('项目 → 全局页:项目视角延续(侧栏仍是项目态);进工作台:release 退出并清记忆', async () => {
+    setAuth()
+    const store = useProjectStore()
+    const router = routerWith([{ path: '/services' }])
+    await router.push('/projects/18/scenarios')
+    const w = await mountAt(router)
+    expect(store.currentId).toBe(18)
+    expect(store.currentContext?.name).toBe('默认空间')
+    expect(sessionStorage.getItem(KEY)).toBe('18')
+
+    await router.push('/services')
+    await flushPromises()
+    expect(store.currentId).toBe(18)
+    expect(w.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+    expect(w.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+
+    await router.push('/home')
+    await flushPromises()
+    expect(store.currentId).toBeNull()
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+    expect(w.find('[data-testid="sb-project-block"]').exists()).toBe(false)
+    expect(w.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('全局页刷新后:按本标签页记忆 resume(不绑 Layout),侧栏出项目态', async () => {
+    setAuth()
+    sessionStorage.setItem(KEY, '18')
+    const router = routerWith([{ path: '/services' }])
+    await router.push('/services')
+    const w = await mountAt(router)
+    expect(projectsApi.getProjectContext).toHaveBeenCalledWith(18)
+    const store = useProjectStore()
+    expect(store.currentId).toBe(18)
+    expect(store.layoutBound).toBe(false)
+    expect(w.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('全局页 URL 带 ?projectId= → resume 该项目', async () => {
+    setAuth()
+    const router = routerWith([{ path: '/executions' }])
+    await router.push('/executions?projectId=18')
+    await mountAt(router)
+    expect(projectsApi.getProjectContext).toHaveBeenCalledWith(18)
+    expect(useProjectStore().currentId).toBe(18)
+  })
+
+  it('落在工作台:即使有记忆也不 resume,且清掉记忆', async () => {
+    setAuth()
+    sessionStorage.setItem(KEY, '18')
+    const router = routerWith([])
+    await router.push('/home')
+    await mountAt(router)
+    expect(projectsApi.getProjectContext).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+    expect(useProjectStore().currentId).toBeNull()
   })
 })

@@ -29,6 +29,7 @@ function makeRouter() {
       { path: '/home', component: { template: '<div/>' } },
       { path: '/projects', component: { template: '<div/>' } },
       { path: '/services', component: { template: '<div/>' } },
+      { path: '/services/:name', component: { template: '<div/>' } },
       { path: '/adaptations', component: { template: '<div/>' } },
       { path: '/integrations', component: { template: '<div/>' } },
       { path: '/run', component: { template: '<div/>' } },
@@ -97,7 +98,11 @@ async function mountSidebar(
 }
 
 describe('Sidebar — 项目/全局两分组', () => {
-  beforeEach(() => setActivePinia(createPinia()))
+  beforeEach(() => {
+    // 最近项目的本标签页记忆(sessionStorage):用例间清零
+    sessionStorage.clear()
+    setActivePinia(createPinia())
+  })
   afterEach(() => vi.clearAllMocks())
 
   it('侧栏只显示全局功能,不再显示项目列表、工作台或个人资产入口', async () => {
@@ -153,7 +158,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     wrapper.unmount()
   })
 
-  it('离开项目进入工作台或全局页后不再粘滞旧项目,上部切回时钟月历', async () => {
+  it('项目 → 全局页:项目视角延续 —— 身份区与项目组保留、被点的全局项高亮;进工作台才退出', async () => {
     const router = makeRouter()
     const wrapper = await mountSidebar({
       path: '/projects/18/scenarios',
@@ -163,8 +168,28 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
 
-    // 跳回工作台(ProjectLayout 卸载触发 leave,但 store 仍保留最近项目缓存)
+    // 跳到全局页(ProjectLayout 卸载触发 leave:只解绑,store 保留最近项目)
     useProjectStore().leave()
+    await router.push('/services')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+    const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
+    expect(hrefs).toEqual(expect.arrayContaining(['/projects/18/scenarios', '/services', '/run']))
+    // 项目模块不再高亮,被点的全局项高亮;项目菜单仍可返回
+    expect(wrapper.find('[data-testid="sb-project-scenarios"].active').exists()).toBe(false)
+    expect(wrapper.find('a.nav-item[href="/services"].active').exists()).toBe(true)
+
+    // 全局页的子页同样延续
+    await router.push('/services/checkout')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+    expect(wrapper.find('a.nav-item[href="/services"].active').exists()).toBe(true)
+
+    // 回工作台 = 退出项目视角(App 的路由 watch 调 release;本测试无 App,显式调用)
+    useProjectStore().release()
     await router.push('/home')
     await flushPromises()
     expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(false)
@@ -173,11 +198,85 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(homeHrefs).not.toContain('/projects/18/scenarios')
     expect(homeHrefs).toEqual(expect.arrayContaining(['/services', '/run']))
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    wrapper.unmount()
+  })
 
-    // 再切到全局页(/services):同样保持时钟月历 + 全局组,不闪现旧项目
+  it('粘滞的全局页 → 回同一项目:日历不闪现,在途出中性骨架,就绪后原位换回', async () => {
+    const router = makeRouter()
+    const wrapper = await mountSidebar({
+      path: '/projects/18/scenarios',
+      project: context('private'),
+      router,
+    })
+    useProjectStore().leave()
     await router.push('/services')
     await flushPromises()
-    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+
+    // 回项目 18,enter() 尚未落地:日历本就没显示 → 宽限不触发、不闪日历;
+    // 直接中性骨架(/projects/ 路径要求 layoutBound,不闪旧缓存)
+    await router.push('/projects/18/suites')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="prj-detail-name"]').exists()).toBe(false)
+
+    // enter() 落地 → 真实项目,用例集高亮
+    useProjectStore().enter(18)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间')
+    expect(wrapper.find('[data-testid="sb-project-suites"].active').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('全局页上恢复最近项目(刷新后 resume):在途出同几何骨架,就绪后换项目组', async () => {
+    vi.useFakeTimers()
+    try {
+      const router = makeRouter()
+      const wrapper = await mountSidebar({ path: '/services', router })
+      expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
+
+      sessionStorage.setItem('chrome.last-project:v1', '18')
+      let resolveCtx!: (ctx: ProjectContext) => void
+      vi.mocked(projectsApi.getProjectContext).mockReturnValue(
+        new Promise<ProjectContext>((resolve) => { resolveCtx = resolve }),
+      )
+      const store = useProjectStore()
+      store.resume()
+      await flushPromises()
+      expect(store.resuming).toBe(18)
+      // 日历已在显示时才开始恢复(悬挂续拉 / 带 ?projectId= 的深链):同「离开无项目态」
+      // 的 120ms 宽限 —— 先保持日历,不瞬闪骨架;刷新场景恢复先于首屏渲染,不经此宽限
+      await vi.advanceTimersByTimeAsync(130)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="prj-detail-name"]').exists()).toBe(false)
+
+      resolveCtx(context('private'))
+      await flushPromises()
+      expect(store.resuming).toBeNull()
+      expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
+      expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间')
+      expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('全局页上恢复失败(网络 / 5xx)回日历:不永远挂着骨架', async () => {
+    const router = makeRouter()
+    const wrapper = await mountSidebar({ path: '/services', router })
+    sessionStorage.setItem('chrome.last-project:v1', '18')
+    vi.mocked(projectsApi.getProjectContext).mockRejectedValue(new Error('boom'))
+    const store = useProjectStore()
+    store.resume()
+    await flushPromises()
+    expect(store.resuming).toBeNull()
+    expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
     wrapper.unmount()
@@ -192,8 +291,9 @@ describe('Sidebar — 项目/全局两分组', () => {
         project: context('private'),
         router,
       })
-      // 离开项目回到工作台(store 仍留 18 的旧缓存,但 layoutBound = false)
+      // 离开项目回到工作台(App 调 release 退出项目视角;此处显式调用)
       useProjectStore().leave()
+      useProjectStore().release()
       await router.push('/home')
       await flushPromises()
       expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)

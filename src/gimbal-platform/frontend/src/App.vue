@@ -60,6 +60,7 @@ import ToastHost from '@/components/chrome/ToastHost.vue'
 import ConfirmHost from '@/components/chrome/ConfirmHost.vue'
 import ViewErrorBoundary from '@/components/chrome/ViewErrorBoundary.vue'
 import { useSidebarCollapse } from '@/composables/sidebar-collapse'
+import { WORKBENCH_PATH, toProjectId } from '@/composables/useActiveProject'
 
 const auth = useAuthStore()
 const projectStore = useProjectStore()
@@ -79,14 +80,27 @@ const viewKey = computed(() => {
   return route.path
 })
 
-// 进入项目路由即刻发起 context 拉取(与 page-fade 180ms 离场并行),不再干等旧页淡出
-// 才挂载 ProjectLayout 发起请求;ProjectLayout 挂载时再次 enter(pid) 因已绑定为幂等空操作。
+// 路由 ↔ 项目视角(单点;口径见 composables/useActiveProject.ts):
+// · 项目路由:即刻发起 context 拉取(与 page-fade 180ms 离场并行),不再干等旧页淡出
+//   才挂载 ProjectLayout 发起请求;ProjectLayout 挂载时再次 enter(pid) 因已绑定为幂等空操作;
+// · 工作台:退出项目视角(release —— 交互稿 §4.2「点击 Gimbal 返回工作台并退出项目视角」);
+// · 其余(全局页):项目视角延续 —— URL 带 ?projectId= 则该项目,否则延续 / 恢复本标签页
+//   的最近项目(stores/project.ts resume)。layoutBound 纳入依赖:ProjectLayout 卸载(leave)
+//   后,全局页上若最近项目的在飞被取消,立即续拉。
 watch(
-  () => [auth.isAuthenticated, route.name, route.params.projectId] as const,
-  ([authed, name, rawId]) => {
-    if (!authed || name !== 'project') return
-    const pid = Number(Array.isArray(rawId) ? rawId[0] : rawId)
-    if (Number.isInteger(pid) && pid > 0) projectStore.enter(pid)
+  () => [auth.isAuthenticated, route.name, route.params.projectId, route.query.projectId, projectStore.layoutBound] as const,
+  ([authed, name, rawId, rawQueryId]) => {
+    if (!authed) return
+    const pid = toProjectId(rawId)
+    if (name === 'project') {
+      if (pid != null) projectStore.enter(pid)
+      return
+    }
+    if (route.path === WORKBENCH_PATH) {
+      projectStore.release()
+      return
+    }
+    projectStore.resume(pid ?? toProjectId(rawQueryId) ?? undefined)
   },
   { immediate: true },
 )

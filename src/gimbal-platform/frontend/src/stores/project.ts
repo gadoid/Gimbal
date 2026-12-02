@@ -10,7 +10,9 @@
  *    响应零写入(与切片 9 useServerList 同一防乱序机制)。
  * 2) **重进一律重取** —— enter() 只在「当前绑定即该项目且 ProjectLayout
  *    仍挂载」时视为停留不重取;离开项目路由只解绑并取消在飞,保留最近
- *    项目供全局侧栏展示。重新进入项目时 seq 递增作废旧回调 + 重新拉取。
+ *    项目供全局侧栏展示(项目视角跨全局页延续:进入工作台 release() 退出,
+ *    刷新后 resume() 按本标签页记忆或 URL ?projectId= 恢复)。重新进入项目时
+ *    seq 递增作废旧回调 + 重新拉取。
  *    授权请求成功前 **不渲染任何缓存内容**:``currentContext`` 只在
  *    state === 'ready' 时吐 context,项目元数据、操作面、受限列表、草稿和
  *    错误态都拿不到旧值(读不到 = 渲染不到,靠构造不靠调用方记得);失败进入错误态。
@@ -75,6 +77,29 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/** 本标签页最近进入的项目:项目视角跨全局页延续,刷新后据此恢复。
+ *  sessionStorage = 每标签页一份,关标签即失效(新标签页从无项目态开始);
+ *  身份变化与退出项目视角(进工作台)时清除。 */
+const LAST_PROJECT_KEY = 'chrome.last-project:v1'
+
+function readLastProject(): number | null {
+  try {
+    const n = Number(sessionStorage.getItem(LAST_PROJECT_KEY))
+    return Number.isInteger(n) && n > 0 ? n : null
+  } catch {
+    return null // 存储不可用(隐私模式等):不延续,不影响主流程
+  }
+}
+
+function writeLastProject(id: number | null): void {
+  try {
+    if (id == null) sessionStorage.removeItem(LAST_PROJECT_KEY)
+    else sessionStorage.setItem(LAST_PROJECT_KEY, String(id))
+  } catch {
+    // 同上:只是失去刷新后的延续
+  }
+}
+
 export const useProjectStore = defineStore('project', () => {
   const auth = useAuthStore()
   const drafts = useScenarioDraftStore()
@@ -84,6 +109,8 @@ export const useProjectStore = defineStore('project', () => {
   const currentId = ref<number | null>(null)
   /** ProjectLayout 是否仍挂载;离开项目路由后保留 currentId 但重新进入必须重取。 */
   const layoutBound = ref(false)
+  /** 全局页上正在恢复(不绑 Layout 地拉取)的项目 id;落地且序号仍匹配时清。 */
+  const resuming = ref<number | null>(null)
 
   function ensureEntry(projectId: number): ProjectEntry {
     let e = entries.value[projectId]
@@ -155,6 +182,8 @@ export const useProjectStore = defineStore('project', () => {
     e.errorMsg = null
     currentId.value = projectId
     layoutBound.value = true
+    resuming.value = null
+    writeLastProject(projectId)
     void fetchContext(projectId, e.seq)
   }
 
@@ -166,6 +195,65 @@ export const useProjectStore = defineStore('project', () => {
     if (expectedId !== undefined && currentId.value !== expectedId) return
     cancelInFlight(currentId.value)
     layoutBound.value = false
+  }
+
+  /** 退出项目视角(进入工作台):取消在飞、清最近项目与本标签页记忆。
+   *  身份变化另有全清(见下方 watch)。 */
+  function release(): void {
+    if (currentId.value !== null) cancelInFlight(currentId.value)
+    currentId.value = null
+    layoutBound.value = false
+    resuming.value = null
+    writeLastProject(null)
+  }
+
+  /** 不绑 Layout 地绑定并拉取(全局页上恢复项目视角):seq 递增作废旧回调;
+   *  resuming 记在飞的恢复,落地(成功或失败)且仍是同一序号时清。 */
+  function bindWithoutLayout(projectId: number): void {
+    if (currentId.value !== null && currentId.value !== projectId) cancelInFlight(currentId.value)
+    const e = ensureEntry(projectId)
+    e.seq += 1
+    e.state = 'loading'
+    e.errorKind = null
+    e.errorMsg = null
+    currentId.value = projectId
+    layoutBound.value = false
+    resuming.value = projectId
+    writeLastProject(projectId)
+    const mine = e.seq
+    void fetchContext(projectId, mine).finally(() => {
+      if (e.seq === mine && resuming.value === projectId) resuming.value = null
+    })
+  }
+
+  /**
+   * 全局页上恢复项目视角(进入全局路由时由 App 调用;可重复调用):
+   * - 显式 projectId(URL `?projectId=`,与 /analytics?projectId= 同一口径):不是当前
+   *   项目 → 切过去拉取;是当前项目 → 仅在不在途(错误 / 悬挂)时重试;
+   * - 否则已有最近项目:它的在飞被 leave() 取消后停在 loading(悬挂)→ 续拉;
+   *   已就绪 / Layout 自己的在途 / 恢复在途 → 不动;
+   * - 否则 currentId 为空(刷新后)→ 读本标签页记忆恢复。
+   */
+  function resume(projectId?: number): void {
+    if (projectId !== undefined) {
+      if (currentId.value === projectId) {
+        const e = entries.value[projectId]
+        const inFlight = e?.state === 'loading'
+          && (layoutBound.value || resuming.value === projectId)
+        if (e?.state === 'ready' || inFlight) return
+      }
+      bindWithoutLayout(projectId)
+      return
+    }
+    if (currentId.value !== null) {
+      const e = entries.value[currentId.value]
+      if (e?.state === 'loading' && !layoutBound.value && resuming.value !== currentId.value) {
+        bindWithoutLayout(currentId.value)
+      }
+      return
+    }
+    const last = readLastProject()
+    if (last !== null) bindWithoutLayout(last)
   }
 
   // ── 对外:失败上报(失效判定单点)────────────────────────────
@@ -205,6 +293,8 @@ export const useProjectStore = defineStore('project', () => {
       entries.value = {}
       currentId.value = null
       layoutBound.value = false
+      resuming.value = null
+      writeLastProject(null)
       drafts.clearAll()
     },
   )
@@ -221,10 +311,13 @@ export const useProjectStore = defineStore('project', () => {
   return {
     currentId,
     layoutBound: computed(() => layoutBound.value),
+    resuming: computed(() => resuming.value),
     currentEntry,
     currentContext,
     enter,
     leave,
+    release,
+    resume,
     reportFailure,
     invalidateProject,
     putModule,

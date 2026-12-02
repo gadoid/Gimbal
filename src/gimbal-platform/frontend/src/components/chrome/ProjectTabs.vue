@@ -84,6 +84,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useProjectNames } from '@/composables/useProjectNames'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
+import { useActiveProject } from '@/composables/useActiveProject'
 import { isModuleKey } from '@/router/projectModules'
 
 const route = useRoute()
@@ -91,14 +92,9 @@ const router = useRouter()
 const { ids, unpin } = usePinnedProjects()
 const { nameOf } = useProjectNames()
 
-// 当前项目:与 Sidebar / ProjectSwitcher 同一口径(严格按路由项目参数;
-// 离开项目进入工作台 / 全局页后不高亮任何标签,点任意已钉标签都可直接跳回)。
-const routeProjectId = computed(() => {
-  const raw = route.params.projectId ?? route.query.projectId
-  const id = Number(Array.isArray(raw) ? raw[0] : raw)
-  return Number.isInteger(id) && id > 0 ? id : null
-})
-const activeId = routeProjectId
+// 当前项目:与 Sidebar / ProjectSwitcher 同一口径(useActiveProject):路由项目,
+// 全局页上延续最近项目(chip 高亮);进工作台后不高亮任何标签,点任意已钉标签都可直接跳回。
+const { activeProjectId: activeId } = useActiveProject()
 
 const tabs = computed(() => ids.value
   .map((id) => ({ id, name: nameOf(id) ?? `项目 #${id}`, active: id === activeId.value })))
