@@ -258,6 +258,13 @@ POST   /projects/{project_id}/scenarios/{id}/copy
 
 路由为建议目标契约，最终 OpenAPI 在 M0 定稿。路径与父资源归属不一致拒绝；请求体不允许覆盖路径归属。分页、筛选、排序、并发 revision、错误码及审计统一。无访问权的私有对象与不存在对象采用一致的 404 策略；已可见但无操作权返回 403；引用冲突 409；非法输入 422。旧 scope 参数和旧接口直接退役，不提供业务兼容层。
 
+寻址契约（2026-12-02 补记：实施裁定 D6 与台账 §3.46 复裁的成文；守卫测试 `tests/test_project_addressing_contract.py` 钉住，违例必红）：
+
+- R1 项目路径承载集合与项目级动作：列表、创建、项目内执行、复制，以及项目作用域的配置、成员、令牌、凭证与审批。路径中的 `{project_id}` 是归属的唯一来源；请求体出现归属键一律 422 `path_body_conflict`。项目前缀路由必须过统一门（可见性 404 → 能力门 403 → 生命周期写闸 409），不允许旁路自证归属。
+- R2 对象路径承载单对象动作：读取、更新、删除、发布 / 下架、转移、导出、订阅。归属由对象行携带，鉴权 = 表 B 谓词 + 归档闸；路径项目与对象归属不符一律 404，不泄露存在性。
+- R3 隐式归属仅三个例外，且限交互面：`POST /scenarios`、`POST /suites`、`POST /integration/tasks` 无归属参数时落默认私有空间（§4「每用户恰一个默认空间」）。导入、CLI、Agent 与批量入口必须显式指定目标 project_id，API 不隐式猜测归属（§8 同源）。
+- R4 跨项目聚合读的过滤参数为封闭白名单，只减不增：`GET /executions` 与 `GET /executions/summary` 的 `projectId`、scenario-filter-groups 两处 `projectId`。adaptations 的 `scope` / `projectId`（请求体）是 carry 值表作用域选择器，经 `_resolve_scope` 分权，不属聚合过滤。全局面退役的 `?projectId=` 带参一律 422 指路项目路径，不静默忽略（exec-configs / suites / scenarios / integration-tasks 现行实现即为该口径）。
+
 ```typescript
 interface ProjectContext {
   id: number
@@ -803,7 +810,7 @@ suite_members 保留 (suite_id, scenario_id) 主键与成员角色，新增非�
 | control-plane/metrics | 脱敏聚合，不暴露可识别私有数据 |
 | control-plane/diagnostics | 独立审批、最小字段、限时授权、审计；默认关闭跨域读取 |
 
-控制面操作记录 actor、action、target、reason、decision、request_id、timestamp；不记录秘密。不可感知资源统一 404，可感知但无操作权 403，状态冲突 409，非法契约 422。控制面治理权限不隐式授予数据面读取。实现时实际端点逐项落实授权契约，仓库内 CLI、Plate、脚本随新接口更新。
+控制面操作记录 actor、action、target、reason、decision、request_id、timestamp；不记录秘密。不可感知资源统一 404，可感知但无操作权 403，状态冲突 409，非法契约 422。控制面治理权限不隐式授予数据面读取。实现时实际端点逐项落实授权契约，仓库内 CLI、Plate、脚本随新接口更新。控制面（control-plane/*）为治理增强预留端点族：截至 2026-12-02 平台零实现，随 §7.1 治理增强另行立项，不进 UPC 主线验收（见 §24 勘误登记 2026-12-02）。
 
 ## 22. 追加验收用例
 
@@ -872,6 +879,7 @@ v2.9 将订阅确认身份、默认候选内容保护、最终请求 Carry、历
 v2.10 的实施依据为 main @ 3e71a998；下列组合分支链接和旧版评审记录仅用于追溯需求和历史决策。
 
 - 勘误登记（2026-11-28，实施切片 −1）：切换路径由「重建开发库 + 场景导出/导入」改为「停机原地升级 + 导出/导入保留为资产可移植能力」（实施裁定 D15，见 `upc-m3-closeout-m4-plan.md`）。改写位：§14.1 处置决策、§14 标题、§14.3、§16 的 M0 与 M5 行、AC-13、§19、§18 开发数据行、§23 两处；题头基线注、交付方式表、§1 原则首条、§11.5 执行快照句与 §23 复核表的场景保护行一并按新口径统一。M5 收缩为升级演练与切换，原重建准入三项只约束导出/导入能力，不阻塞切换；§14.2 起的导出/导入流程随资产可移植能力保留。其余冻结内容不变。
+- 勘误登记（2026-12-02，项目定义轻量改造 P0 / DP-01）：§9 追加「寻址契约」（R1–R4）——实施裁定 D6 与台账 §3.46 的寻址复裁自此成文，台账 §3 开放项「§9 project-scoped 路径未全面切换」按 R1/R2 结案；守卫测试 `src/gimbal-platform/backend/tests/test_project_addressing_contract.py`（项目前缀路由统一门 AST 检查 + 全局路由 `projectId` 查询参数封闭白名单 + 人为违例负例必红）。同批：§21 control-plane 端点族标注「治理增强预留、当前零实现，随 §7.1 另行立项」。其余冻结内容不变。
 - 输入：`01-Gimbal-Unified-Project-Context-Requirements.md`（v1.1），`Gimbal-UPC-v2.1-Design.md`、`Gimbal-UPC-v2.2-Design.md`，`Gimbal-UPC-v2.3-Design.md`、`Gimbal-UPC-v2.4-Design.md`、`Gimbal-UPC-v2.5-Design.md`，以及后续评审、用户开发数据确认与场景保护讨论。
 - [Project 模型](https://github.com/gadoid/Gimbal/blob/feat/account-combo/src/gimbal-platform/backend/app/models/project.py)
 - [AccountCombo 模型](https://github.com/gadoid/Gimbal/blob/feat/account-combo/src/gimbal-platform/backend/app/models/account_combo.py)

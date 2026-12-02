@@ -42,6 +42,7 @@
 | 23 | legacy `run launch` 子进程执行链(`--cancel-file` 信号文件通道 / launch 信号量 / stdout 兜底面) | 2026-11-23 | server 链唯一:`execution_jobs` + worker 循环,取消走会话,取消落启动窗恒收敛,降级态由 `error` 字段承载 | 自举批(登记册 B6/C3 行;`EXEC_CHAIN` 配置键一并退役) |
 | 24 | steps 的 api 形态归一化(后端归一 + 前端双读) | v2.1 F-2a(2026-09) | 存储即终态:call 形态直接返回,前端 `stepCall()` 单读 `call`,后端零归一化 | spec《GIMBAL执行器重构-v2.1-融合实施案》F-2a |
 | 25 | 运行弹窗方案侧车的 prefix / mergePolicy / preset / auths 多选 chips | 2026-08-27 | 执行认证走条目引用链统一(注入清单 = 模板扫描 ∪ 绑定;认证选择器),方案不再携带凭证策略/前缀/预设与多选 chips(spec §10) | `770eea04` |
+| 26 | 全局面 25 条路由的契约真源 md(carry 全局 6 / adaptations 6 / shares 4 / integration platform-credentials 3 / report-definitions 全局写面 3 / handoff 1 / integration 任务详情 GET 1 / scenarios 全局 copy 1) | 2026-12-02 | 全局面随 UPC 切片 7/12 项目作用域化退役,md 悬空声明一并退场;继任守卫 = 真源树 vs OpenAPI 静态门(`src/gimbal-bootstrap/tests/test_contract_drift.py`,单向地板 + 条数防呆,静态层挂 plate-ci);项目作用域面的 md 补录另行立项 | 附录 C 整训(详记:`claude/plate-design.md` 2026-12-02 修订) |
 
 ## 各条详情
 
@@ -171,3 +172,9 @@ S7.4 share_refs(`43e24eff`,存量转私有,迁移 0049)/ §8.2 方案环境链�
 legacy `run launch` 链(自举批,登记册 B6/C3 行为权威档案)/ steps api
 形态归一化(v2.1 F-2a,存储即终态)—— 各行原/现语义与存量处置见表格
 列与对应墓碑注释原文(git blame 本提交前一版可查)。
+
+### 26. 全局面 25 条路由真源 md(2026-12-02,附录 C 整训)
+
+- **原语义**:`systems/platform/endpoints/` 为 25 个已退役的全局路由保留着 md 声明(carry 全局 6 / adaptations 6 / shares 4 / integration platform-credentials 3 / report-definitions 全局写面 3 / handoff 1 / integration 任务详情 GET 1 / scenarios 全局 copy 1)——路由本体已随 UPC 切片 7/12 项目作用域化退役,md 成为悬空声明。
+- **现语义**:25 个 md 删除;同批 auths references md 按 OpenAPI 重写(寻址 `{alias}`→`{auth_id}`,响应 identityRefs/scenarioRefs camelCase);`domains.yaml` D06 改指 `GET /api/carry/bindings`。真源树 177→152 条,三处计数钉带日期链更新;继任守卫 = 真源树 vs 平台 OpenAPI 静态门(`test_contract_drift.py`,单向地板 + 条数防呆 + 路由碰撞 + 探针自声明)。
+- **存量处置**:无数据迁移;项目作用域面(`/api/projects*`)的 md 补录另行立项。X2 `twin_generator` 整目录与 `src/gimbal_plate/systems/` 空命名空间树(201 个陈旧 .pyc)随本批清场。
