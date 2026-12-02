@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from app.core import db as db_module
 from app.models.recent_visit import RecentVisit
 from app.services import visit_store
@@ -91,10 +93,17 @@ async def test_prune_keeps_latest_200(client):
         from sqlalchemy import select
         uid = (await db.execute(select(User.id).where(
             User.username == "rv_u3"))).scalar_one()
-        # 陈旧行(visited_at 递增,直插绕过应用层校验只为构造体量)
+        # 陈旧行(visited_at 递增,直插绕过应用层校验只为构造体量)。
+        # 时间戳必须显式取自应用侧同一时钟(datetime.now(UTC)):留空会落
+        # 列的 server_default=func.now()(库时钟),而新访问行由 record_visit
+        # 写宿主机时钟 —— 两钟混用后「最新一行」的判定取决于容器与宿主机
+        # 的钟差(WSL2 实测可达数秒),新行会被当成最旧而首个被裁。
+        base = datetime.now(UTC)
         db.add_all(RecentVisit(
             principal_id=uid, kind="project", object_id=f"old-{i}",
-            project_id=None, visit_count=1) for i in range(205))
+            project_id=None, visit_count=1,
+            visited_at=base - timedelta(seconds=205 - i))
+            for i in range(205))
         await db.commit()
 
     r = await client.post("/api/projects", headers=h,

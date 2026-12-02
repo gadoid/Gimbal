@@ -1015,13 +1015,13 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
 
 def _suite_gate(tpl: IntegrationTask) -> None:
     """D13(切片 1C):Integration 的 Suite 订阅延期 —— 启用面统一
-    409,不预建逐成员订阅列(承接里程碑与切片在切片 8 登记台账时指定;
-    Suite 编排执行本身不受影响)。早于公共模板闸:套件延期是更具体的
-    终局答复。"""
+    409,不预建逐成员订阅列(承接 = M5 切换完成后独立立项的领域切片,
+    台账 §3.42 裁定,立项前无排期;Suite 编排执行本身不受影响)。
+    早于公共模板闸:套件延期是更具体的终局答复。"""
     if tpl.target_type == "suite":
         raise _bad(
             "suite_subscription_deferred",
-            "Integration 的 Suite 订阅已延期(切片 8 承接):"
+            "Integration 的 Suite 订阅暂未开放(承接切片待立项):"
             "暂不能订阅或启用套件模板", 409)
 
 
