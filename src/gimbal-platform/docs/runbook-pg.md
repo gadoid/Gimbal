@@ -98,6 +98,19 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-02 19:3x — 0078_recent_visits 原地升级**(本地部署轮,工作树
+  `798d1e1e`):拉取后起服被 `pg_schema_behind` 拒绝(live 库停在
+  **0077**,head 0078)。备份 `app-pg-20261202-193226-pre0078.dump`
+  (backend 目录,pg_restore --list 51 TABLE DATA 与 live 51 表对账无缺)
+  → backend 目录 `alembic upgrade head` 一步 0077→0078;终态核对:
+  public 51→52 表(新增 `recent_visits`:pkey / `uq_recent_visits_target` /
+  `ck_recent_visits_kind` / users·projects 两枚 CASCADE FK /
+  `ix_recent_visits_principal_visited`),全库总行数升级前后均 13485
+  (纯加表,存量零变更)。0078 带 downgrade,回滚 = downgrade 至 0077
+  或 dump 重放(§5)。附:本轮起服前 Docker Desktop 与容器 `gimbal-pg`
+  (restart=no)均处停止态 —— Docker 重启后库不随起,需先
+  `docker start gimbal-pg`。
+
 - **2026-11-24 00:0x — 0065_execution_row_run_error + 0066_incremental_model_align
   原地升级**(本地部署轮,commit `0ef83781`):实测 live 库停在 **0064**
   —— 11-23 两处「live 库在 0065 / 已备份升级」记录与实况不符(0065
