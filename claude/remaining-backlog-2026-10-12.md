@@ -46,7 +46,7 @@ W19(14241574 RunOptions 形状/上限64/Q4 折回)、W20(31e6a894 镜像清零:U
    - wheel 零 gimbal_plate ✅（pyproject 双平级 packages 已修）;
    - F3 补 check ✅（CI 已跑 schema,ext,py,ts;dbgcmd 已随 213c5ecb 后补）;
    - C1/C3 口径 ✅（随评审 R1 修复收口:跨文件冲突阻塞、同文件忽略）;
-   - **pydantic-settings 留 S 级挂账**:平台已用;原意为 plate 启动配置化（run_plate.py 现不读 dotenv）,半小时级,随下一批顺手做。
+   - **pydantic-settings ✅ 已销**(2026-12-02 核实:口径改「不引入」——run_plate.py launcher 局部自实现 `_load_dotenv`,不新增依赖)。
 
 ## 三、待拍板 —— 2026-10-12 全部收口
 
@@ -56,7 +56,7 @@ W19(14241574 RunOptions 形状/上限64/Q4 折回)、W20(31e6a894 镜像清零:U
 ## 四、已核实关闭的旧挂账（勿再追）
 
 - `$.response_status` 旧断言迁移：DB 内已 **0 条**（后续批次已迁移），挂账关闭（记忆已更新）。
-- EXEC_CHAIN：默认链已切 server（280 活体验证），放量完成。
+- EXEC_CHAIN：默认链已切 server（280 活体验证），放量完成；legacy 链已整体删除、`EXEC_CHAIN` 键退役（2026-12-02 核实，ADR #23）。
 
 ## 五、恢复工作的环境要点
 

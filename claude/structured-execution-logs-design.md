@@ -199,7 +199,8 @@ S9 计数）见 AD2 与 S9。DEBUG 级临时开闸（按执行覆盖）不做进
 引擎小项覆盖）+ uvicorn 4（层 2）+ **pre-setup loguru 1**（`start_server`
 行在 `configure_logging_from_cli` 之前打出，走 loguru 内建默认彩色 sink
 ——层 1 已如设计杀掉早期配置阶段及之后的 loguru 彩色，唯此 1 行例外，
-随引擎小项一并处理：CLI 入口前置早期日志初始化）。
+随引擎小项一并处理：CLI 入口前置早期日志初始化——✅ 已随 AD8 批 5 落地
+（`src/gimbal/cli/main.py:87-96` 前置 `configure_logging_from_cli`；2026-12-02 核实）。
 
 治理四层（各自一行级，文件保持原始字节审计原则不动）：
 1. **平台侧（零引擎改动，拿掉大头）**：`ServerSession.start` 的 spawn env

@@ -1,0 +1,236 @@
+# Gimbal 全项目待实现项盘点（2026-12-02）
+
+> 基线：`feat/project-first-nav-impl @ 14605f4c`（拉取自 origin，快进 3 提交）。
+> 盘点方式：三路并行代码核查（known-issues 全量 / plate+引擎+bootstrap / 平台后端+待拍板），交叉对照六份设计文档与实施台账；前端部分另有逐文件探查。
+> 口径：只列**仍未实现/未销账/待拍板**项；已收口项见 §0 勘误。文中文件引用均相对仓库根。
+
+---
+
+## 0. 勘误：以下旧挂账已收口，勿再追
+
+| 旧挂账 | 核实结果 |
+|---|---|
+| plate-s1 第四轮评估待执行 | 四~八轮评审全走完，**已合入 main**（N1 空值/冷启动 diff/wheel 零 gimbal_plate/F3 check/C1C3 等全落地） |
+| EXEC_CHAIN 灰度放量未执行 | **已收口**：legacy 链整体删除，server 唯一链，`EXEC_CHAIN` 键退役（`src/gimbal-platform/backend/app/services/run_dispatcher.py:1059`、ADR #23） |
+| $.response_status 53 条断言迁移 | DB 已 0 条，挂账关闭（现行口径 `docs/README.md:175`） |
+| 倒排索引断言侧 + via_var | 随外部接口登记批 X3 落地 |
+| bootstrap 契约追赶 | 黄金链路 8/8 全绿（台账 §3.50，2026-11-30） |
+| graph 中途取消长期语义 | 已拍板成文：协作式取消四问四答（`docs/architecture.md:303-316`） |
+| 结构化日志低优四项 | 三项有实现证据（CLI 前置 `src/gimbal/cli/main.py:87-96`、ingested 单点收口、digest NULL 语义显式化），挂账文本已消失 |
+| M5 真实切换 | 已完成（§3.53，dev E2E 四腿全绿）；台账文件头/M5 行/dev 库行的滞后表述已于本次回刷（见下） |
+
+> **来源文档同步（2026-12-02，未提交）**：上述滞后的来源表述已本次更新——
+> ① `docs/upc-implementation-progress.md` 共 7 处：文件头「最后更新」→ M5 收官态、头部尾部「真实切换待用户 go」→ 已完成（§3.53）、§1 M3 行 ◐→✅（切片 1–8 + §3.42 复跑登记）、M3 出口表 AC-48 ◐→✅（切片 5 + 验收 19）、M3 出口表复跑行→✅（§3.42）、§1 M5 行 ◐→✅（§3.49–§3.53 全落位 + 终备 dump）、回归基线区「dev 库全程未动」→ 已完成 0066→0077；
+> ② `claude/structured-execution-logs-design.md` :200：CLI 日志前置标 ✅ 已随 AD8 批 5 落地（`src/gimbal/cli/main.py:87-96`）；
+> ③ `claude/remaining-backlog-2026-10-12.md` 两行：pydantic-settings S 级挂账 → ✅ 已销（口径「不引入」）、EXEC_CHAIN 行补记 legacy 链整体删除/键退役（ADR #23）。
+> 其余 §0 项来源本已最新（remaining-backlog 销账记录、台账 §3.50、architecture.md）；`wiring-quality-audit` 等历史快照按惯例不改史。
+
+---
+
+## 1. 当前主战场：前端重设计
+
+### 1.1 进行中（本地未提交 WIP，测试已绿）
+
+- 三类项目场景/套件列表收敛：公共项目弃「公共页 embedded」改走项目 API（`listProjectScenarios` / `listProjectSuites` / `forkPublicSuite`）+ 公共复制操作 + 用例集卡片/列表双视图。
+  涉及 `ProjectScenariosTab.vue` / `ScenariosModule.vue` / `SuitesModule.vue` / `ProjectThreeZones.test.ts`；测试 19/19 + 2/2 绿。
+- 待入库文件：`docs/UPC-Frontend-Interaction-Design-Draft.md`、`src/gimbal-platform/docs/frontend-redesign.md`、`public/redesign-demo.html`、`public/workbench-card-demo.html`。
+
+### 1.2 工作台卡片重构（设计稿 2026-12-01 定稿，状态「未实施」）
+
+依据 `docs/workbench-card-refactor/`（40 卡注册表 + 单卡模板 + 添加卡片页）：
+
+1. **卡片实例模型未实现**：`WorkbenchCardInstance{id,type,name,mode:shallow|deep,size,selection}`、同类型重复添加、实例命名——现状 v3 模型 id 唯一不可重复；「添加卡片」是弹窗市场，设计稿是添加卡片页（目录页含模式/尺寸/初始选择配置）。
+2. **40 卡：20 存在 / 20 缺失**：
+   - 缺失全局 8 张（标「新增」）：`projects`、`recent-visits`、`needs-attention`、`create-and-discover`、`personal-exec-configs`、`personal-tokens`、`endpoints`、`audit-logs`
+   - 项目上下文 10 张全缺（无项目工作台视图；页面级 API 均已存在可复用）
+   - 预留 2 张：`field-trace`、`analytics`（低优）
+3. **后端缺口仅 2 个聚合**：`recent-visits`（全库无访问追踪）、`needs-attention`（无聚合端点，可部分复用 `/me/summary` 告警面）；`audit-logs` 后端+前端 API 封装已就绪。
+4. **18 张既有卡全部需按新口径改造**（统一九态：loading/empty/filtered-empty/error/forbidden/stale/unavailable/archived/partial）；`integrations` 卡未合并（概览 + 动态 `fn:` 卡并存，设计收敛为一张）。
+5. 固定栏身份摘要 + 活动时间线已存在（硬编码 rail，符合设计）。
+
+### 1.3 业务页面收敛（frontend-redesign 批次 2–4）
+
+**运行闭环（批次 2）**
+1. 场景详情统一壳完全未落地：标题栏（场景名+保存状态+预检/执行/更多）+ [场景编辑/运行方案/执行历史] 三页签；现状 = detail/composer/schemes/assertions 四个独立路由，「执行历史」页签不存在（退役归全局执行记录）。
+2. Runner 回执缺「结果未知」第三态（现成功/失败两态；防重入、失败项留队列已有；预检已有）。
+3. 执行详情页签结构不符：设计 [概览/数据行/事件与日志/报告/执行配置]，现 [实时日志/执行明细/报告]；「首个失败」定位不在首屏（埋在报告 tab）。
+
+**资产与编排（批次 3）**
+
+4. SuiteCompose 画布键盘替代操作未实现（零 keydown 处理）。
+5. 个人资产页统一规格（范围表达/最近执行状态列）未对齐。
+
+**服务与治理（批次 4）**
+
+6. 报告定义管理 UI 未实现（后端项目作用域 API 已交付）。
+7. IntegrationDetail 无 [运行记录/订阅/身份/令牌] 页签组织（现单页滚动 + 暂停横幅）。
+8. 执行记录页无项目下拉筛选器（仅深链 `?projectId=` chip；API 参数已有）。
+9. 个人「账户组合」页面不存在（UPC v4 组合范围三态；现仅项目模块）。
+
+已就绪底座：生效预览（EffectivePreviewDialog）、预检链、服务目录三级层级、AdaptationCenter、SuiteRunPreflight、项目七模块。
+
+### 1.4 框架落地残项（UPC 交互稿阶段 2 尾巴）
+
+1. 切换器无「最近访问」分组（现按 kind 三组；只有手动钉选 ProjectTabs/localStorage）。
+2. ProjectSwitcher 切换走裸路径落首个可见模块，不保留当前模块（仅钉选 chip 保留）。
+3. 无「概览」模块、无项目级「执行记录」模块（现七模块 = 场景/用例集/账户组合/执行配置/集成任务/项目设置/成员与令牌，与交互稿 §5 模块组织不一致；报告定义现挂 integrations 模块下）。
+4. 全局搜索恒 `scope=all`，无「当前项目内/跨项目」显式范围切换。
+5. 离开保护不统一：CaseComposer 完整（含 beforeunload）；SuiteManage/SuiteCompose/SchemeWorkbench 无路由离开守卫；A→B 同记录换参 leave 语义 nuance 未钉测试。
+6. rem 等比缩放未改稳定字号（仅 <1280px 冻结下限）；frontend-redesign §3 要求稳定字号+相对单位。
+7. 头像菜单缺个人凭证/个人执行配置直达项；个人账户组合入口随 §1.3-9。
+
+---
+
+## 2. UPC 主线（台账口径）
+
+| 项 | 状态 |
+|---|---|
+| M7 纯清理 | 未开工：演练库 `gimbal_m5_rehearsal` 删除、`D:/Gimbal/backups` 中间产物、漂移门 fixture 以 0077 终态重转储 |
+| Integration Suite 订阅承接切片 | 立项前视为无排期（§3.42 裁定）：§11.5 逐成员订阅列预建 + 套件 fork 映射；**AC-50 Suite 腿未验收**、**AC-18「真实后端贯通」腿随它** |
+| 分支合入 | 领先 origin/main **73 commits**（UPC M1–M5 全部在内），main 未收编 |
+| 小项 | `_suite_gate` docstring 与 409 文案仍写「切片 8 承接」待改正（upc-progress 文件头滞后已于 2026-12-02 回刷 ✅） |
+
+---
+
+## 3. 平台后端与集成
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| Jenkins/外部系统 | GitLab/Jenkins systems 批量入库未做（`systems/` 仅 common/fin/jira/platform）；`RunRequest.metadata` 字段不存在；外部系统架构设计 **8 项待拍板**（认证施加方式/执行通道数/历史保留 N 次/手动刷新冷却/MeterSphere 定位等） | `GIMBAL-外部系统集成架构设计.md:335-344`；`schemas/scenario_composer.py:454-560` |
+| Jenkins 接入增量 | PAT 归属、reports 列取端点、接入模板——评估已收敛未实施；E6 外部结果导入划出本期 | `docs/INTEGRATION-RUNBOOK.md`、10-16 评估 |
+| 报告定义 | 后端项目作用域 API 已交付，**前端零页面**（未产品化） | `improvement-evaluations-20261124/README.md:18` |
+| 契约守卫渐进 | 37 个 api 文件手写类型迁移 **0 进展**（guard 现覆盖 5 域：executions/suites/projects/users/auth_sessions）；hasCode 字面量替换渐进 | `api/generated/contractGuard.ts:112-114`；`TRANSITIONAL-REGISTRY.md:29` |
+| 注入溯源 | 批次 0-1 manifest（E2a+E2b）**待用户发起**才动 | `docs/wrapup-plan-20261123.md:49-50` |
+| stitch 计划 B/C 级后端缺口 | fork_count 被复制次数列 / 批量导入·导出·批量执行 / suite 通过率·平均耗时·优先级·收藏 / 集成任务统计卡·执行器集群 / promotions 批量审+审计过滤 / 成员工号·部门·最近活跃·用户组导入 / 四级角色（现仍三级） / 配置类型化兜底参数表·CSV·历史快照·告警分区·项目数据池——全部未做待排期 | `docs/project-detail-stitch-plan.md:55-113` |
+| service-registry | 决策 1（§8.10 白名单归一）设计定稿待拍板；REGISTRY_ONLY enforce 最终时点待拍板 | `docs/service-registry-progress.md:1276、:1454` |
+| registry 能力位前端 | 「已登记未排期」 | `docs/upc-implementation-progress.md:3055` |
+| 静态约束 J 区 | J-2 队列旧配方缺键语义/配方版本化未拍板；J-3 share_refs 无 ORM 模型（须先有消费者） | `docs/static-constraint-audit-20261123.md:92-98` |
+| 长期 defer | RLS（触发器在档）；可观测性 Prometheus/OTel（排 AI Native 之后）；op-log JSONL 是否入库（独立议题，重开条件在档） | `architecture.md` 可观测性边界；`run-journal/jsonl-append-race.md:105-111` |
+
+---
+
+## 4. plate 侧
+
+| 项 | 说明 | 证据 |
+|---|---|---|
+| API v2.x 六动作 | module/priority 聚合、tag 聚合、Mock 白名单、timePolicy/retry 预设集、Scenario 转换、联动计算；+ admin 路由 501 | `docs/PLATE-API-SURFACE.md:79-92、212-228、317` |
+| 故事 `paths` 动作 | 未实现（现有 `action_endpoint_resolve_paths` 同名不同义，实现须避开）；语料零需求 | `claude/plate-step-branch-expressiveness.md` §6 |
+| 负向分支 | 「X 未发生」触发不可表达，靠 note 片段兜底（按设计登记，非阻塞） | 同上 §4 |
+| fin 交叉检验 | fin deliverables 为空，step 分支验证无 fin 交叉检验（复核触发点在档） | 同上 §3 |
+| N6 | 迁移脚本对中间态旧戳误报「真源已变」（低优） | `claude/plate-s1-review.md:352` |
+
+---
+
+## 5. 引擎侧
+
+| 项 | 说明 | 证据 |
+|---|---|---|
+| suite 总案批次 7+ | matrix、poll/sql 触发、资源层+协议执行器、依赖反推——按需、无排期 | 总案 §6.2 批次表末行 |
+| 结构化日志三延后 | S10 跨执行对比最小形态（P2）、S11 脱敏策略 B（D7 挂起）、D4 按执行临时开 DEBUG 入库 | `claude/structured-execution-logs-design.md:4-7` |
+| C2 | jsonpath 三份实现语义归一，出口 = gimbal-core 拆分（等立项） | `TRANSITIONAL-REGISTRY.md:38` |
+| **collector 插件 8 缺陷** | 全开放：1.1 请求头不填 **P0**、1.2 断言无逐条详情 **P0**、1.3 失败 step 无 traceback、1.4 环境元信息缺失、1.5 scenario_id 可能为空、1.6 报告一次性写盘无流式、**1.7 报告未脱敏**、1.8 仅 JSON 单格式 | `docs/known-issues/plugins/collector/README.md` |
+| 模板替换语法限制 | 仅点号路径/无嵌套/无字面量转义/整串保类型——fail-fast 已落，按需立项 | `docs/known-issues/preprocessor/template-substitution.md` |
+| 文档化石 | `docs/modules/suite.md`、`scheduler.md` 仍写「预留桩模块未实现」，与代码现实（已实现）矛盾 | `docs/modules/suite.md:7、131` |
+
+---
+
+## 6. bootstrap 侧
+
+- ~~契约漂移检测测试整文件 skip；继任方案（真源树 vs OpenAPI 对账）等 plate-design 附录 C 评估~~ → **✅ 2026-12-02 附录 C 整训落地**（见 §6.1）。
+- ~~`gimbal_plate.systems` 死引用按「预期退役形态」测试化保留（与上同源）~~ → **✅ 同批清场**：四处死引用守卫全部撤除/重定向；`src/gimbal_plate/systems/` 空命名空间树（201 个陈旧 .pyc）删除；twin_generator 整目录删除（用户拍板）。
+- 用例面无欠账（golden_path 8 例 + domains 10 域 smoke 齐全；D06 随 carry 全局面退役改指 `GET /api/carry/bindings`）。
+
+### 6.1 附录 C 整训落地记录（2026-12-02）
+
+1. **继任门**：`tests/test_contract_drift.py` 重写为真源树（`systems/platform/endpoints/*.md`，方言内核直读、与用例编排同装载路径）vs 平台 OpenAPI（进程内生成，DATABASE_URL 占位兜底）；单向地板 + 条数防呆（≥150，实测 177→152）+ 路由碰撞 + 探针自声明；静态层挂入 plate-ci（`-k "not real_http"`）。
+2. **重定向**：`test_contract_reconcile_live.py`（by_route 改 CONTRACT_INDEX，`responses["200"]` 字符串键）；`test_orchestrator.py` 路由存在性门（同源）。字段级静态门（test_contract_definitions.py）删除（用户拍板），缺口由活体对账反向门承载。
+3. **首跑真漂移 26 条，逐条核对**：删 25 个退役路由 md（carry 全局 6 / adaptations 6 / shares 4 / platform-credentials 3 / report-definitions 全局写面 3 / handoff 1 / integration 任务详情 1 / scenarios 全局 copy 1——全局面随 UPC 切片 7/12 项目作用域化退役）；auths references md 按 OpenAPI 重写（`{alias}`→`{auth_id}`，identityRefs/scenarioRefs camelCase）；**项目作用域面的 md 补录（/api/projects/{id}/carry、report-definitions、scenarios copy 等）另行立项**。
+4. **清场**：`src/gimbal_plate/systems/`（201 个陈旧 .pyc + 空目录）删除；`src/gimbal-plate/tools/twin_generator/`（53 文件 ≈2300 行）git rm。
+5. **验证**：静态门 5/5 绿；bootstrap 全套零「retired structure」skip；`plate check --all` 零 finding；`gimbal_plate.systems` 代码侧仅存历史注释。
+
+---
+
+## 7. known-issues 开放面（约 45 条，按性质归堆）
+
+- **安全类**：collector 报告未脱敏（1.7）；datamodel-code-generator 0.28.5 的 9 条 PYSEC（修复版跨大版本，升级须重生全量生成物，pip-audit 门显式 ignore）；测试环境域名硬编码认证器（**转公开前必须处理**，私有环境拍板豁免在档）。
+- **外部依赖**：A2 GitHub GC 工单（旧凭证提交可按 SHA 取回，文案在仓外 rev2）；A3 78 处外部凭证轮换确认；B7 yz 认证器真实登录协议（现预置 token 直通，等 21eline 协议信息）。
+- **待用户**：A6 exists-property-hole 公开承诺文本（修订稿已写好未落盘，待过目）；A7 SQLite 时代本地文件（backend/data/app.db + 4 bak）归档删除；A4 CI 销条证据（一次 dispatch 或追认 push-run；main 顶部 e2819115 仍红）。
+- **E 区观察 8 条**：revoke_grants 按 source_promotion_id 整行删除（P3，**扩展「撤销已批准」前须先修**）；TOK-07 存量跨基础服务行；方案绑定告警缺 warnings 载体；adhoc/graph 缺槽闸文案并码；working「不一致」提示歧义；硬编码域名（同安全类）；判例降级可观测性等。
+- **platform 子目录 9 个开放文件**（其中 4 条为已接受取舍/裁定不需处理）：datamodel-codegen PYSEC 尾、judge-degraded 可观测性、LRU 回退窗、前端 4 moderate 审计（无修复版本，等上游）、children-shape 滞后注释、wildcard 归一缺口、stepCount 双基数、CaseComposerCatalog 零测试、候选下拉不统一（已评估不做）。
+- **D 区 UI 九项**：D1/D2/D8 已部分被新交互稿承接；**未承接**：D3 断点/适配页选择器化、D4 术语表+文案批、D5 页面内设计说明文字、D6 预填变量死数据警告、D7 未用系统适配页 250 条漂移折叠、D9 GET 步骤 query 标签回落。
+- **销条欠账（形式性，可顺带）**：ImportRejected 实质已闭未标销；B6 缺形式销条；children-shape 两处「待定取舍」滞后注释。
+
+---
+
+## 8. improvement-evaluations-20261124
+
+- 01-01 导航壳层、01-05 工作台卡模型：**正被当前分支承接**（README 滞后未更新）。
+- 01-02 配置页与预设池：未做（原文 §8 五项待拍板是前置）。
+- 01-03 §5 项目能力缺口：场景菜单/导入策略、项目集成创建、执行配置前端、报告定义——未实施留拍板。
+- 05 account-combo-final：README 标「未开工」**滞后**（M4 切片 13 已交付账户组合页面）；「待过目默认项 5 条」需核对是否已随切片 13 处置。
+
+---
+
+## 9. 集中待拍板清单（需要用户/团队动作）
+
+1. Integration Suite 订阅切片立项排期（阻塞 AC-50 Suite 腿 + AC-18 收口）
+2. 外部系统架构设计 8 项（Jenkins 集成前置）
+3. service-registry：决策 1 白名单归一 + REGISTRY_ONLY enforce 时点
+4. A6 承诺文本过目 / A7 SQLite 文件处置 / A4 CI 销条追认
+5. A2 GitHub GC 工单 + A3 凭证轮换（团队）
+6. J-2 队列配方版本化立项与否
+7. 注入溯源 E2a/E2b 是否发起
+8. 01-02 五项前置拍板；account-combo 默认 5 条核对
+9. D 区未承接六项（D3-D7、D9）是否随业务页面批次顺带
+10. stitch 计划 B/C 级缺口排期取舍
+
+---
+
+## 10. 建议执行顺序
+
+1. **WIP 收尾提交**（已绿，连同 4 件设计文档/demo 入库）
+2. **M7 纯清理**（小、独立、无风险；顺带回刷 upc-progress 文件头）
+3. **工作台卡片重构**（先补 recent-visits / needs-attention 两个后端聚合，再落实例模型与 20 张缺失卡）
+4. **业务页面批次 2–4**（场景统一壳 → 执行详情首屏 → 治理页；可顺带 D3-D7/D9）
+5. **collector P0×2**（请求头 + 断言详情，报告可信度地基）
+6. **Integration Suite 订阅切片立项**（AC-50/AC-18 收口前置）
+7. known-issues 形式销条欠账在任一批次顺带处理
+
+---
+
+## 11. 三桶视图（2026-12-02 与用户对齐的口径）
+
+剩余项按性质归三桶 + 一类事务：
+
+**桶 1 · 平台功能优化（非核心缺失，占比最大）**
+契约守卫 37 api 文件迁移与 hasCode 渐进；stitch B/C 级增强（批量操作/统计列/四级角色/兜底参数表等）；service-registry 决策 1 + enforce 时点；J-2/J-3；known-issues 约 40 条 P2/观察/缓议；M7 清理。
+桶内最接近核心：**collector P0×2**（请求头不填、断言无逐条详情——报告证据链可信度），建议桶内排最前。
+
+**桶 2 · 远期实现计划**
+- 集成：Jenkins/外部系统架构 8 项待拍板、systems 批量入库、`RunRequest.metadata`、E6 外部结果导入
+- Plate：API v2.x 六动作、故事 paths 动作、负向分支表达、admin 501
+- 引擎/CLI：suite 总案批次 7+（matrix/poll/sql/资源层/依赖反推）、结构化日志三延后（S10/S11B/D4）、C2 jsonpath 归一（等 gimbal-core 拆分）、可观测性（Prometheus/OTel）
+- Agent/AI native：Proof P4、路线图 P7/P9
+
+⚠️ **桶内单独拎出**：Integration Suite 订阅切片 = UPC 设计内的核心能力（现以 `suite_subscription_deferred` 409 过渡契约运行，AC-50 Suite 腿 + AC-18 真实后端腿挂其上）——全项目**唯一的核心功能缺口**，缺的是排期不是设计。
+
+**桶 3 · 页面交互改造**（= 前端重设计全部）
+框架残项 7 条（§1.4）；业务页面批次 2–4（§1.3：场景统一壳/运行闭环/治理页）；工作台卡片重构（§1.2：40 卡缺 20 + 实例模型）；D 区 UI 未承接 6 项（D3-D7/D9）；Proof P3 核心业务视觉；个人账户组合页 / 报告定义 UI（API 已备，纯前端缺页）。
+
+**不进三桶的事务类**（流程/安全，勿混入实现计划）：
+分支合入 main（73 commits）；CI dispatch 销条（A4）；GitHub GC 工单（A2）+ 78 处凭证轮换（A3，团队）；A6 承诺文本过目 / A7 SQLite 本地文件处置（用户事务）。
+
+---
+
+## 12. 执行路径共识（2026-12-02 与用户对齐）
+
+1. **平台核心功能 + 交互逻辑**：Suite 订阅切片立项（裁定原位 = M5 后 M7 前，设计已定稿 §3.42，迁移 ≥0077）；本地 WIP 提交 → 框架残项 7 条 → 业务页面批次 2→3→4。collector P0×2 在本阶段末顺带（报告证据链属核心闭环）。
+2. **工作台卡片重构**：前置 = recent-visits / needs-attention 两个后端聚合（全项目仅剩的后端缺口）。
+3. **清理/收尾**：M7（演练库/backups/漂移门 fixture 重转储）+ known-issues 形式销条 + CI dispatch 销条。⚠️ 分支合入 main 建议提前到阶段 1 交互收口后拍板（A1 先例：里程碑后即合，73+ commits 的分支长度即风险）。
+4. **内容改造**（Plate/CLI/Agent/第三方集成）：入口拍板 = Jenkins 架构 8 项 → plate v2.x 六动作优先级 → suite 总案批次 7+ → C2 jsonpath（等 gimbal-core 拆分立项）→ 可观测性（排 AI native 后）→ E6 外部结果导入。
+
+近期动作：工作区三批未提交改动分票落袋——①前端 WIP（三类收敛 + 4 件设计文档/demo）②bootstrap 附录 C 整训（第六项全部）③文档回刷（台账 7 处/structured-logs/remaining-backlog/盘点文档）。
+
+---
+
+*盘点方法备注：三条并行探查线 + 前端逐文件核查；所有「已收口」判定均有代码/文档行号证据。保存于记忆：`project-backlog-full-2026-12-02`。*
