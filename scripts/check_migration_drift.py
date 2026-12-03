@@ -26,7 +26,9 @@ SNAPSHOT_REF 之后的全部迁移,包括对它们的任何返工**。注意合�
 快照随发版推进(交付后重新转储替换 fixture);长期方案 = 迁移链压平为
 冻结静态 DDL baseline(此时本门退化为快照直接比对)。
 
-另:执行面序列类型单列断言(compare_metadata 不比对序列;0028)。
+另:执行面序列类型单列断言(compare_metadata 不比对序列;0028);
+服务端默认值自 0080 起纳入比对(``compare_server_default``,Alembic 默认
+不比 —— 存量库与模型 54 处默认值漂移此前在门前不可见,见台账 §3.58)。
 
 用法(CI,postgres 容器内 gimbal 是超级用户):
   python scripts/check_migration_drift.py \
@@ -44,6 +46,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -189,9 +192,17 @@ def main() -> int:
         # psycopg[binary] + asyncpg,没有 psycopg2 —— 裸 postgresql:// 会落到
         # psycopg2 方言直接 ImportError;与 alembic env 的 asyncpg→psycopg 翻译同口径)
         eng = create_engine(target_sync.replace("postgresql://", "postgresql+psycopg://", 1))
+        # Alembic 对生成列(Computed)只做粗比对并告警「cannot be modified」,
+        # 不产出差异项 —— 打开 compare_server_default 后的固定噪音
+        warnings.filterwarnings(
+            "ignore", message="Computed default on .* cannot be modified",
+            category=UserWarning)
         with eng.connect() as c:
+            # compare_server_default(0080 起):服务端默认值纳入比对
             diffs = compare_metadata(
-                MigrationContext.configure(c), Base.metadata)
+                MigrationContext.configure(
+                    c, opts={"compare_server_default": True}),
+                Base.metadata)
             # 序列类型(整体评审 2026-10-15 #10):compare_metadata 不比对
             # 序列,ALTER COLUMN 改 bigint 也不会带动 serial 序列 —— 单列
             # 一项断言:执行面序列在增量路径终态必须是 bigint

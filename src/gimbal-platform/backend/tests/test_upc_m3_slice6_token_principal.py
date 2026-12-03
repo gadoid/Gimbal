@@ -368,7 +368,7 @@ def test_0075_fresh_chain_noop():
         # 0076/0077 起 fresh 链 head 依次推进(项目删除进度表、M5 形状
         # 收敛);本测的空转点仍看 0075:fresh baseline 即终态,数据
         # 不动、不写迁移审计
-        assert _revision(sync_url) == "0079_project_bindings"
+        assert _revision(sync_url) == "0080_server_default_converge"
         eng = create_engine(sync_url)
         try:
             with eng.begin() as conn:
