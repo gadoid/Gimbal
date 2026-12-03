@@ -28,7 +28,8 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (APIRouter, Depends, HTTPException, Query, Request,
+                     Response, status)
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -186,6 +187,34 @@ async def create_project_scenario(
                        response=response, project_id=project_id)
 
 
+@router.post("/scenarios/import/precheck")
+async def import_project_scenario_precheck(
+    user: CurrentUser, db: DbSession, project_id: int, request: Request,
+) -> dict:
+    """项目内导入预检(薄路由,读门):分析口径与全局面同一实现
+    (``_precheck_core``);落库闸在导入端点,预检本身纯读。"""
+    await _project(db, user, project_id)
+    from .scenario_import import _precheck_core as _core
+
+    return await _core(db=db, user=user, request=request)
+
+
+@router.post("/scenarios/import", status_code=status.HTTP_201_CREATED)
+async def import_project_scenario(
+    user: CurrentUser, db: DbSession, project_id: int, request: Request,
+) -> dict:
+    """项目内导入场景(可执行 JSON 落库;薄路由):目标 = 路径项目(§9 R3
+    / §8:导入入口显式指定归属,不隐式猜默认空间);预检 / 映射 / 凭证
+    装载与全局面同一实现(``_land_core``),三 kind 创建门在
+    ``scenario_import.land()``(公共项目 422 / 只读成员 403,与手工新建
+    同码同形)。"""
+    await _project(db, user, project_id, write=True)
+    from .scenario_import import _land_core as _core
+
+    return await _core(db=db, user=user, request=request,
+                       project_id=project_id)
+
+
 class ProjectScenarioCopyIn(BaseModel):
     """D5 复制入参:目标由 ``targetProjectId`` 显式指定(缺省不落默认
     私有空间 —— 与全局复制到我不同语义);``name`` 缺省保留 ``(副本)``
@@ -259,7 +288,7 @@ async def list_project_suites(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> SuitePageOut:
-    """项目内用例集列表(薄路由):scope 镜头被路径钉死为项目域;
+    """项目内场景集列表(薄路由):scope 镜头被路径钉死为项目域;
     形状/搜索/最近运行与全局列表同一实现。被替代:
     ``GET /suites?projectId=``(切片 12 退役)。"""
     await _project(db, user, project_id)
@@ -277,7 +306,7 @@ async def create_project_suite(
     user: CurrentUser, db: DbSession, project_id: int,
     body: SuiteCreateIn,
 ) -> SuiteSummaryOut:
-    """项目内新建用例集(薄路由):归属 = 路径项目;容量/草稿/重名闸
+    """项目内新建场景集(薄路由):归属 = 路径项目;容量/草稿/重名闸
     与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路
     (切片 12 随全局 body.projectId 退役)。"""
     await _project(db, user, project_id, write=True)
@@ -641,6 +670,45 @@ async def get_project_integration_task(
             detail={"code": "not_found",
                     "message": f"task not found: {task_id}"})
     return await _g(task_id=task_id, principal=_principal(user), db=db)
+
+
+# ══ project-bindings(GET;概览右栏只读数据源,0079)═══════════════
+
+class ProjectBindingOut(BaseModel):
+    """§3.1 契约:服务集成 / 关联文档 / 快捷链接共用只读绑定面。"""
+
+    category: Literal["service", "document", "link"]
+    name: str
+    detail: str | None = None
+    url: str = Field(max_length=512)
+    sortOrder: int = 0
+
+
+class ProjectBindingsOut(BaseModel):
+    items: list[ProjectBindingOut] = Field(default_factory=list)
+
+
+@router.get("/bindings", response_model=ProjectBindingsOut)
+async def list_project_bindings(
+    user: CurrentUser, db: DbSession, project_id: int,
+) -> ProjectBindingsOut:
+    """项目资源绑定列表(只读):概览右栏服务集成 / 关联文档 / 快捷
+    链接的平铺数据源,前端按 category 分组渲染。读门 = 项目可见
+    (与成员列表同口径,非成员 404 不泄露);首版无写入面,数据由
+    种子 / 脚本带入(docs/project_view/项目概览设计方案-V1.2.md §3.1)。"""
+    from ..models.project_binding import ProjectBinding
+
+    await _project(db, user, project_id)
+    rows = (await db.execute(
+        select(ProjectBinding)
+        .where(ProjectBinding.project_id == project_id)
+        .order_by(ProjectBinding.category, ProjectBinding.sort_order,
+                  ProjectBinding.id))).scalars().all()
+    return ProjectBindingsOut(items=[
+        ProjectBindingOut(category=row.category, name=row.name,
+                          detail=row.detail, url=row.url,
+                          sortOrder=row.sort_order)
+        for row in rows])
 
 
 # ══ report-definitions(GET / POST / GET / PUT / DELETE)════════════

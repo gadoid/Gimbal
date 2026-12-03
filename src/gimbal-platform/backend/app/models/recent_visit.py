@@ -12,7 +12,7 @@ DP-03 轻量版(2026-12-02):记录与读取都走**既有**可见性谓词,不�
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     BigInteger,
@@ -60,6 +60,9 @@ class RecentVisit(Base):
     # 归属项目(可空:私有空间对象也带;纯个人面留空)
     project_id: Mapped[int | None] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=True)
+    # 应用时钟(与 visit_store.record_visit 同源);server_default 仅兜底
+    # 绕过 ORM 的直插 —— 两钟混用会让「最新一行」的判定随库 / 应用钟差翻转
     visited_at: Mapped[datetime] = mapped_column(
-        UtcDateTime, server_default=func.now())
+        UtcDateTime, default=lambda: datetime.now(UTC),
+        server_default=func.now())
     visit_count: Mapped[int] = mapped_column(Integer, default=1)

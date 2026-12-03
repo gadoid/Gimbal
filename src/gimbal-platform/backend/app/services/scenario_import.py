@@ -605,14 +605,28 @@ async def builtin_users_preview(db, definition: dict,
 async def land(
     db, *, definition: dict, mappings: list[dict] | None,
     id_mode: str, new_id: str | None, user,
+    project_id: int | None = None,
 ) -> dict:
     """一次性落库。plate 依赖(面/目录/convert)在事务外取完(P7-④),
     事务内只做本地读写;任何冲突整体回滚。
+
+    ``project_id``:目标项目(项目路径导入由路由显式传入);缺省 = 导入人
+    默认私有空间。三 kind 创建门走 ``resolve_content_target``(与手工新建
+    同一实现:公共项目 422 / 私有空间非属主 404 / 协作只读成员 403 /
+    归档 409),拒绝转译为 ImportRejected,且在任何 plate 调用与本地写
+    之前。
 
     mappings 项:{serviceKey, decision: reuse|map|create, createName?,
     credentialAlias?}——**无值覆盖字段**(P7-⑥:非敏感值照文件、敏感值
     不进 carry,均无用户改写)。
     """
+    from .project_access import resolve_content_target
+    from .zone import ProjectCreateDenied
+
+    try:
+        target = await resolve_content_target(db, user.id, project_id)
+    except ProjectCreateDenied as e:
+        raise ImportRejected(e.code, e.status, e.message) from None
     by_key: dict[str, dict] = {}
     for m in mappings or []:
         if (not isinstance(m, dict) or m.get("decision") not in
@@ -946,7 +960,7 @@ async def land(
     try:
         row = await scenario_store.create_in_transaction(
             db, draft, owner=user.display_name or user.username,
-            owner_id=user.id)
+            owner_id=user.id, project_id=target.id)
         await db.commit()
     except IntegrityError as e:
         # 按约束名分派:同事务还可能撞别名表

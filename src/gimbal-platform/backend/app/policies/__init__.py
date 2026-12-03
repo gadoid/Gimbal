@@ -62,3 +62,65 @@ def capabilities_of_kind(kind: str) -> dict[str, bool]:
     为 False —— 前端只消费布尔;区别保留在矩阵里。"""
     return {cap: (row[kind] is True)
             for cap, row in CAPABILITY_MATRIX.items()}
+
+
+# ── 对象行功能开关(§7 L3 治理策略在**对象行**上的投影)──────────────
+# 行级能力位(DP-08 一期)= 这张类型开关 ∧ 表 B 授权谓词 ∧ 行状态
+# (services/row_caps 单源求值)。它不是矩阵之外的第二套开关:每个功能
+# 格都以 CAPABILITY_MATRIX 为上界 —— ``run`` 以该类 ``execution`` 为界,
+# 其余以该类 ``scenario`` / ``suite`` 为界(跨表守卫 tests/test_row_caps.py)。
+# public 列的 False 是产品裁定(公共项目 = 只读模板库 + 维护者 / Admin+
+# 下架),比表 B 更窄;表 B 与其快照不因此改动。
+# 对象类型 → 功能 → kind 开关;行序即 §7 勘误登记的顺序。
+ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
+    "scenario": {
+        "edit":           {"private": True,  "public": False, "normal": True},
+        "schemes":        {"private": True,  "public": False, "normal": True},
+        "run":            {"private": True,  "public": False, "normal": True},
+        "export":         {"private": True,  "public": True,  "normal": True},
+        "exportByScheme": {"private": True,  "public": False, "normal": True},
+        "copy":           {"private": True,  "public": True,  "normal": True},
+        "copyInProject":  {"private": False, "public": False, "normal": True},
+        "share":          {"private": True,  "public": False, "normal": True},
+        "promote":        {"private": True,  "public": False, "normal": False},
+        "publish":        {"private": True,  "public": False, "normal": True},
+        "unpublish":      {"private": True,  "public": True,  "normal": False},
+        "transfer":       {"private": False, "public": True,  "normal": False},
+        "delete":         {"private": True,  "public": False, "normal": True},
+    },
+    "suite": {
+        "edit":       {"private": True,  "public": False, "normal": True},
+        "run":        {"private": True,  "public": False, "normal": True},
+        "copy":       {"private": True,  "public": True,  "normal": True},
+        "share":      {"private": True,  "public": False, "normal": True},
+        "promote":    {"private": True,  "public": False, "normal": False},
+        "publish":    {"private": True,  "public": False, "normal": True},
+        "unpublish":  {"private": True,  "public": True,  "normal": False},
+        "transfer":   {"private": False, "public": True,  "normal": False},
+        "delete":     {"private": True,  "public": False, "normal": True},
+    },
+}
+
+# 跨表守卫的界:功能格以哪一项 §7 能力为上界
+ROW_FEATURE_BOUND: dict[str, str] = {
+    "run": "execution",
+}
+
+
+def row_feature_enabled(obj_type: str, feature: str, kind: str) -> bool:
+    """对象行功能开关求值(集中注册、默认拒绝)。
+
+    未登记的对象类型 / 功能是编码错误(与 ``capability_enabled`` 同口径,
+    即刻 KeyError,不静默拒绝);kind 未知同样 KeyError。
+    """
+    row = ROW_FEATURES.get(obj_type)
+    if row is None:
+        raise KeyError(f"unknown row object: {obj_type!r}(ROW_FEATURES 未登记)")
+    switches = row.get(feature)
+    if switches is None:
+        raise KeyError(
+            f"unknown row feature: {obj_type}.{feature}(ROW_FEATURES 未登记)")
+    if kind not in (Project.KIND_PRIVATE, Project.KIND_PUBLIC,
+                    Project.KIND_NORMAL):
+        raise KeyError(f"unknown project kind: {kind!r}")
+    return switches[kind]

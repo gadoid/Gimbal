@@ -66,6 +66,23 @@ class SuiteMembersOrderIn(BaseModel):
     scenarioIds: list[str] = Field(..., min_length=1)
 
 
+class SuiteCapabilities(BaseModel):
+    """套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
+    (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍
+    各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。"""
+
+    edit: bool
+    run: bool
+    # ``copy`` 与 BaseModel.copy 同名,字段名加下划线、线上名保持 copy
+    copy_: bool = Field(alias="copy")
+    share: bool
+    promote: bool
+    publish: bool
+    unpublish: bool
+    transfer: bool
+    delete: bool
+
+
 class SuiteSummaryOut(BaseModel):
     suiteId: int
     name: str
@@ -80,11 +97,15 @@ class SuiteSummaryOut(BaseModel):
     # 最近运行摘要(重构方案 02 列):**只算本人发起**(不变量 2),
     # kind = suite_graph(编排)/ batch(聚合批次);无本人发起 = None。
     latestRun: dict | None = None
-    # 发布者名(display_name 优先;仅列表端点填充)—— 公共用例集页
+    # 发布者名(display_name 优先;仅列表端点填充)—— 公共场景集页
     # 「发布者」列,其余端点为 None 不受影响。
     ownerName: str | None = None
     # publish 回执:本次级联发布的成员(数据集一并公开,§7.9)
     publishedMembers: list[str] | None = None
+    # 行级能力位 + 公共副本存在性(项目镜头列表 / 详情 / 保存回包恒带;
+    # 全局聚合列表为 None)
+    capabilities: SuiteCapabilities | None = None
+    hasPublicCopy: bool | None = None
 
 
 class SuitePageOut(BaseModel):
@@ -123,6 +144,10 @@ class SuiteDetailOut(BaseModel):
     createdAt: str | None = None
     updatedAt: str | None = None
     members: list[SuiteMemberOut]
+    # 行级能力位(详情恒带)+ 公共副本存在性。上面的 access / canEdit /
+    # canRun / canShare 是同一判定的旧投影,前端以 capabilities 为准
+    capabilities: SuiteCapabilities | None = None
+    hasPublicCopy: bool | None = None
 
 
 class SuiteLookupItem(BaseModel):

@@ -3570,6 +3570,11 @@
             ],
             "title": "M2 Hash"
           },
+          "owner_name": {
+            "default": "",
+            "title": "Owner Name",
+            "type": "string"
+          },
           "passed": {
             "title": "Passed",
             "type": "integer"
@@ -6353,6 +6358,65 @@
         "title": "ProbeEntry",
         "type": "object"
       },
+      "ProjectBindingOut": {
+        "description": "§3.1 契约:服务集成 / 关联文档 / 快捷链接共用只读绑定面。",
+        "properties": {
+          "category": {
+            "enum": [
+              "service",
+              "document",
+              "link"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sortOrder": {
+            "default": 0,
+            "title": "Sortorder",
+            "type": "integer"
+          },
+          "url": {
+            "maxLength": 512,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "name",
+          "url"
+        ],
+        "title": "ProjectBindingOut",
+        "type": "object"
+      },
+      "ProjectBindingsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectBindingOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "ProjectBindingsOut",
+        "type": "object"
+      },
       "ProjectConfigurationSummary": {
         "description": "§9 ProjectConfigurationSummary:非秘密配置摘要(不返回秘密)。",
         "properties": {
@@ -6512,6 +6576,23 @@
             "default": false,
             "title": "Canwrite",
             "type": "boolean"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "createdBy": {
+            "default": "",
+            "title": "Createdby",
+            "type": "string"
           },
           "defaultEnvironmentId": {
             "anyOf": [
@@ -7570,6 +7651,16 @@
       "Scenario": {
         "description": "Read shape for a Scenario (list / detail / create response).",
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenarioCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "config": {
             "anyOf": [
               {
@@ -7587,6 +7678,17 @@
             "minimum": 0.0,
             "title": "Datasetcount",
             "type": "integer"
+          },
+          "hasPublicCopy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haspubliccopy"
           },
           "meta": {
             "$ref": "#/components/schemas/ScenarioMeta"
@@ -7680,6 +7782,80 @@
           "meta"
         ],
         "title": "Scenario",
+        "type": "object"
+      },
+      "ScenarioCapabilities": {
+        "description": "行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关\n(§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,\n端点仍各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。",
+        "properties": {
+          "copy": {
+            "title": "Copy",
+            "type": "boolean"
+          },
+          "copyInProject": {
+            "title": "Copyinproject",
+            "type": "boolean"
+          },
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "export": {
+            "title": "Export",
+            "type": "boolean"
+          },
+          "exportByScheme": {
+            "title": "Exportbyscheme",
+            "type": "boolean"
+          },
+          "promote": {
+            "title": "Promote",
+            "type": "boolean"
+          },
+          "publish": {
+            "title": "Publish",
+            "type": "boolean"
+          },
+          "run": {
+            "title": "Run",
+            "type": "boolean"
+          },
+          "schemes": {
+            "title": "Schemes",
+            "type": "boolean"
+          },
+          "share": {
+            "title": "Share",
+            "type": "boolean"
+          },
+          "transfer": {
+            "title": "Transfer",
+            "type": "boolean"
+          },
+          "unpublish": {
+            "title": "Unpublish",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "schemes",
+          "run",
+          "export",
+          "exportByScheme",
+          "copy",
+          "copyInProject",
+          "share",
+          "promote",
+          "publish",
+          "unpublish",
+          "transfer",
+          "delete"
+        ],
+        "title": "ScenarioCapabilities",
         "type": "object"
       },
       "ScenarioDraft-Input": {
@@ -7782,11 +7958,32 @@
       "ScenarioListItem": {
         "description": "列表行形态 — 响应投影:不含 steps/config/resource/orchestration\n(payload 重的字段),列表页只消费 meta 摘要 + 计数 + starred。\n\n服务端查询仍是全表加载 payload + Python 过滤(M1 不假装拿到 SQL 端\n过滤——那是 M3 生成列上线后的事);本形态砍的是**响应体**,不是查询。",
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenarioCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dataSetCount": {
             "default": 0,
             "minimum": 0.0,
             "title": "Datasetcount",
             "type": "integer"
+          },
+          "hasPublicCopy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haspubliccopy"
           },
           "meta": {
             "$ref": "#/components/schemas/ScenarioMeta"
@@ -9040,6 +9237,60 @@
         "title": "SubscriptionConfirmation",
         "type": "object"
       },
+      "SuiteCapabilities": {
+        "description": "套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关\n(§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍\n各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。",
+        "properties": {
+          "copy": {
+            "title": "Copy",
+            "type": "boolean"
+          },
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "promote": {
+            "title": "Promote",
+            "type": "boolean"
+          },
+          "publish": {
+            "title": "Publish",
+            "type": "boolean"
+          },
+          "run": {
+            "title": "Run",
+            "type": "boolean"
+          },
+          "share": {
+            "title": "Share",
+            "type": "boolean"
+          },
+          "transfer": {
+            "title": "Transfer",
+            "type": "boolean"
+          },
+          "unpublish": {
+            "title": "Unpublish",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "run",
+          "copy",
+          "share",
+          "promote",
+          "publish",
+          "unpublish",
+          "transfer",
+          "delete"
+        ],
+        "title": "SuiteCapabilities",
+        "type": "object"
+      },
       "SuiteCompositionIn": {
         "description": "整体保存(重构方案 PUT /suites/{id}/composition):模式、成员\n及顺序、编排配置一次落库;rev 乐观锁,冲突 409 附最新内容。",
         "properties": {
@@ -9151,6 +9402,16 @@
             ],
             "title": "Canshare"
           },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuiteCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "anyOf": [
               {
@@ -9165,6 +9426,17 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "hasPublicCopy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haspubliccopy"
           },
           "isDraft": {
             "default": false,
@@ -9462,6 +9734,16 @@
       },
       "SuiteSummaryOut": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuiteCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "anyOf": [
               {
@@ -9476,6 +9758,17 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "hasPublicCopy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haspubliccopy"
           },
           "isDraft": {
             "default": false,
@@ -18954,6 +19247,54 @@
         ]
       }
     },
+    "/api/projects/{project_id}/bindings": {
+      "get": {
+        "description": "项目资源绑定列表(只读):概览右栏服务集成 / 关联文档 / 快捷\n链接的平铺数据源,前端按 category 分组渲染。读门 = 项目可见\n(与成员列表同口径,非成员 404 不泄露);首版无写入面,数据由\n种子 / 脚本带入(docs/project_view/项目概览设计方案-V1.2.md §3.1)。",
+        "operationId": "list_project_bindings_api_projects__project_id__bindings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectBindingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Project Bindings",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
     "/api/projects/{project_id}/carry/bindings/{service}": {
       "get": {
         "operationId": "get_project_carry_bindings_api_projects__project_id__carry_bindings__service__get",
@@ -21586,6 +21927,106 @@
         ]
       }
     },
+    "/api/projects/{project_id}/scenarios/import": {
+      "post": {
+        "description": "项目内导入场景(可执行 JSON 落库;薄路由):目标 = 路径项目(§9 R3\n/ §8:导入入口显式指定归属,不隐式猜默认空间);预检 / 映射 / 凭证\n装载与全局面同一实现(``_land_core``),三 kind 创建门在\n``scenario_import.land()``(公共项目 422 / 只读成员 403,与手工新建\n同码同形)。",
+        "operationId": "import_project_scenario_api_projects__project_id__scenarios_import_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Project Scenario Api Projects  Project Id  Scenarios Import Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Import Project Scenario",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/scenarios/import/precheck": {
+      "post": {
+        "description": "项目内导入预检(薄路由,读门):分析口径与全局面同一实现\n(``_precheck_core``);落库闸在导入端点,预检本身纯读。",
+        "operationId": "import_project_scenario_precheck_api_projects__project_id__scenarios_import_precheck_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Project Scenario Precheck Api Projects  Project Id  Scenarios Import Precheck Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Import Project Scenario Precheck",
+        "tags": [
+          "project-scoped"
+        ]
+      }
+    },
     "/api/projects/{project_id}/scenarios/{scenario_id}/copy": {
       "post": {
         "description": "项目作用域复制(D5,计划切片 0 裁定):路径项目必须是源对象\n归属(否则 404),目标 = ``targetProjectId``(缺省 422),过目标\n三 kind 创建门(能力 + 同区映射);重名软校验按目标项目域。\n被替代:``POST /scenarios/{id}/copy``(复制到我,切片 12 退役)。",
@@ -21931,7 +22372,7 @@
     },
     "/api/projects/{project_id}/suites": {
       "get": {
-        "description": "项目内用例集列表(薄路由):scope 镜头被路径钉死为项目域;\n形状/搜索/最近运行与全局列表同一实现。被替代:\n``GET /suites?projectId=``(切片 12 退役)。",
+        "description": "项目内场景集列表(薄路由):scope 镜头被路径钉死为项目域;\n形状/搜索/最近运行与全局列表同一实现。被替代:\n``GET /suites?projectId=``(切片 12 退役)。",
         "operationId": "list_project_suites_api_projects__project_id__suites_get",
         "parameters": [
           {
@@ -22021,7 +22462,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建用例集(薄路由):归属 = 路径项目;容量/草稿/重名闸\n与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路\n(切片 12 随全局 body.projectId 退役)。",
+        "description": "项目内新建场景集(薄路由):归属 = 路径项目;容量/草稿/重名闸\n与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路\n(切片 12 随全局 body.projectId 退役)。",
         "operationId": "create_project_suite_api_projects__project_id__suites_post",
         "parameters": [
           {
@@ -23967,7 +24408,7 @@
     },
     "/api/scenarios/import": {
       "post": {
-        "description": "一次性落库(方案 §3.3):``{bundle, idMode?, newId?, mappings?}``。",
+        "description": "一次性落库(方案 §3.3):``{bundle, idMode?, newId?, mappings?}``。\n缺省落导入人默认私有空间;项目内导入走项目路径\n``POST /projects/{id}/scenarios/import``(目标由路径显式指定)。",
         "operationId": "import_scenario_api_scenarios_import_post",
         "responses": {
           "201": {
@@ -26342,7 +26783,7 @@
         ]
       },
       "post": {
-        "description": "新建用例集(缺省归属面):落创建者默认私有空间(契约规则,§4)。\n项目内新建走项目路径 ``POST /projects/{id}/suites``(切片 12:请求体\n``projectId`` 随调用方迁移退役 —— 422 指路)。",
+        "description": "新建场景集(缺省归属面):落创建者默认私有空间(契约规则,§4)。\n项目内新建走项目路径 ``POST /projects/{id}/suites``(切片 12:请求体\n``projectId`` 随调用方迁移退役 —— 422 指路)。",
         "operationId": "create_suite_api_suites_post",
         "requestBody": {
           "content": {
@@ -26587,8 +27028,8 @@
     },
     "/api/suites/{suite_id}/fork": {
       "post": {
-        "description": "深拷贝为自己名下的私有 Suite,含编排配置重映射(约束 8)。\n两类调用者(读闸后):公共读者「复制到我的」(公共可见);\n属主「⋯ 复制」自复制(02 页规格,私有 / 公共均可)。他人私有\nSuite 仍 404 —— 与「admin 不可代发分享」同原则,防借复制转\n内容。被引用者的「转为副本」走既有 POST /shares/{id}/fork。",
-        "operationId": "fork_public_suite_api_suites__suite_id__fork_post",
+        "description": "深拷贝为自己名下的私有 Suite,含编排配置重映射(约束 8)。\n读闸即复制闸:任意可读主体均可 —— 私有空间所有者「⋯ 复制」自复制、\n协作项目成员与公共读者「复制到我的」,与场景复制\n(``POST /projects/{id}/scenarios/{sid}/copy``)同一口径。副本落接收人\n默认私有空间,成员场景随副本归接收人(跨属主剥离内置凭证);他人\n私有 Suite 不可见,过不了读闸 → 404。被引用者的「转为副本」走既有\nPOST /shares/{id}/fork。空套件 409 ``suite_empty``。",
+        "operationId": "fork_suite_api_suites__suite_id__fork_post",
         "parameters": [
           {
             "in": "path",
@@ -26606,7 +27047,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Fork Public Suite Api Suites  Suite Id  Fork Post",
+                  "title": "Response Fork Suite Api Suites  Suite Id  Fork Post",
                   "type": "object"
                 }
               }
@@ -26629,7 +27070,7 @@
             "OAuth2PasswordBearer": []
           }
         ],
-        "summary": "Fork Public Suite",
+        "summary": "Fork Suite",
         "tags": [
           "suites"
         ]

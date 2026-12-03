@@ -12,9 +12,6 @@ P1 可见性:suite 恒 private(P2 才有发布入口)。读 = 属主 ∨ public 
 """
 from __future__ import annotations
 
-from ..services.run_semantics import (INTEGRATION, INVALID, PIN,
-    UNDECLARED, WORKING, invalid_reason, record_category, ref_category)
-
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -30,14 +27,31 @@ from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.execution import Execution
 from ..models.suite import Suite, SuiteMember
-from ._error_mapping import not_found_404
 from ..schemas.scenario_composer import RunRequest, scrub_retired_bindings
 from ..schemas.suite import (
-    SuiteCompositionIn, SuiteCreateIn, SuiteDetailOut, SuiteLookupItem,
-    SuiteMembersAddIn, SuiteMembersOrderIn, SuiteMemberOut, SuitePageOut,
-    SuitePatchIn, SuiteSummaryOut,
+    SuiteCompositionIn,
+    SuiteCreateIn,
+    SuiteDetailOut,
+    SuiteLookupItem,
+    SuiteMemberOut,
+    SuiteMembersAddIn,
+    SuiteMembersOrderIn,
+    SuitePageOut,
+    SuitePatchIn,
+    SuiteSummaryOut,
 )
-from ..services import run_dispatcher, scenario_store, scheme_store
+from ..services import row_caps, run_dispatcher, scenario_store, scheme_store, suite_copy
+from ..services.run_semantics import (
+    INTEGRATION,
+    INVALID,
+    PIN,
+    UNDECLARED,
+    WORKING,
+    invalid_reason,
+    record_category,
+    ref_category,
+)
+from ._error_mapping import not_found_404
 
 router = APIRouter(prefix="/suites", tags=["suites"])
 # 反查路由(prefix=/scenarios;与 run_schemes/data_sets 的嵌套先例同款,
@@ -103,9 +117,15 @@ def _is_draft(suite: Suite) -> bool:
 
 async def _summary(db: AsyncSession, suite: Suite, member_count: int,
                    latest_run: dict | None = None,
-                   owner_name: str | None = None) -> SuiteSummaryOut:
+                   owner_name: str | None = None, *,
+                   user: CurrentUser | None = None,
+                   caps: row_caps.RowCaps | None = None) -> SuiteSummaryOut:
+    """套件摘要;带主体即带行级能力位(列表由调用方批量求值后经 ``caps``
+    注入,单行端点传 ``user`` 现算)。"""
     from ..services.zone import derive_visibility
 
+    if caps is None and user is not None:
+        caps = await row_caps.for_row(db, user, "suite", suite)
     return SuiteSummaryOut(
         suiteId=suite.id, name=suite.name, description=suite.description,
         visibility=await derive_visibility(db, suite.project_id),
@@ -113,6 +133,8 @@ async def _summary(db: AsyncSession, suite: Suite, member_count: int,
         memberCount=member_count, rev=suite.rev, isDraft=_is_draft(suite),
         createdAt=_iso(suite.created_at), updatedAt=_iso(suite.updated_at),
         latestRun=latest_run, ownerName=owner_name,
+        capabilities=(caps.capabilities if caps is not None else None),
+        hasPublicCopy=(caps.has_public_copy if caps is not None else None),
     )
 
 
@@ -179,7 +201,7 @@ async def _access_and_caps(
     按 access='public' 渲染的「复制到我的」在普通项目 fork 404
     (必然失败入口)。修后:普通项目 = access 'member',edit/run 随
     表 B 真值;公共项目读者维持只读(先复制再跑,不变量 7)。"""
-    from ..services.zone import (my_private_projects, public_project_id)
+    from ..services.zone import my_private_projects, public_project_id
     from ._ownership import can
 
     if suite.project_id in await my_private_projects(db, user.id):
@@ -223,6 +245,7 @@ async def _detail_out(
 
     if members is None:
         members = await _ordered_members(db, suite.id)
+    caps = await row_caps.for_row(db, user, "suite", suite)
     out = SuiteDetailOut(
         suiteId=suite.id, name=suite.name, description=suite.description,
         visibility=await derive_visibility(db, suite.project_id),
@@ -231,6 +254,8 @@ async def _detail_out(
         modeConfig=suite.mode_config or {},
         createdAt=_iso(suite.created_at), updatedAt=_iso(suite.updated_at),
         members=await _members_out(db, members),
+        capabilities=caps.capabilities,
+        hasPublicCopy=caps.has_public_copy,
     )
     for k, v in (await _access_and_caps(db, user, suite)).items():
         setattr(out, k, v)
@@ -315,6 +340,7 @@ async def _list_suites_core(
     # visibility=public(§5.1,场景列表同款):显式传时 scope 不叠加,
     # 只出公共 Suite —— 公共库页口径(重构方案 D-3 公共 Suite 分区)。
     from sqlalchemy import select as _select
+
     from ..models.project import Project
     from ..services.zone import zone_read_clause
     if visibility == "public":
@@ -324,7 +350,7 @@ async def _list_suites_core(
     elif scope == "mine":
         clauses = [Suite.owner_id == user.id]   # 镜头(含我维护的公共副本)
     elif scope == "private":
-        # S7.0/UPC M2:「我的用例集」= 我的私有空间内容(真实容器)
+        # S7.0/UPC M2:「我的场景集」= 我的私有空间内容(真实容器)
         from ..services.zone import my_private_projects
 
         clauses = [Suite.project_id.in_(
@@ -364,16 +390,19 @@ async def _list_suites_core(
     start = (page - 1) * page_size
     page_rows = rows[start : start + page_size]
     latest = await _latest_runs_by_suite(db, user, [s.id for s in page_rows])
-    # 发布者名(公共用例集页「发布者」列):批量取一次,display_name 优先
+    # 发布者名(公共场景集页「发布者」列):批量取一次,display_name 优先
     from ..models.user import User
     owner_rows = (await db.execute(
         select(User.id, User.display_name, User.username).where(
             User.id.in_({s.owner_id for s in page_rows}))
     )).all() if page_rows else []
     owners = {r.id: (r.display_name or r.username) for r in owner_rows}
+    # 行级能力位:项目镜头列表恒带(批量一条查询);全局聚合面保持 null
+    caps_by_id = (await row_caps.attach(db, user, page_rows, "suite")
+                  if project_id is not None else {})
     items = [
         await _summary(db, s, await _member_count(db, s.id), latest.get(s.id),
-                 owners.get(s.owner_id))
+                       owners.get(s.owner_id), caps=caps_by_id.get(s.id))
         for s in page_rows
     ]
     return SuitePageOut(items=items, total=total, page=page, pageSize=page_size)
@@ -383,7 +412,7 @@ async def _list_suites_core(
 async def create_suite(
     user: CurrentUser, db: DbSession, body: SuiteCreateIn,
 ) -> SuiteSummaryOut:
-    """新建用例集(缺省归属面):落创建者默认私有空间(契约规则,§4)。
+    """新建场景集(缺省归属面):落创建者默认私有空间(契约规则,§4)。
     项目内新建走项目路径 ``POST /projects/{id}/suites``(切片 12:请求体
     ``projectId`` 随调用方迁移退役 —— 422 指路)。"""
     return await _create_suite_core(user=user, db=db, body=body)
@@ -446,7 +475,7 @@ async def _create_suite_core(
             db, actor_id=user.id, kind="suite.created",
             resource_type="suite", resource_id=str(suite.id),
             detail={"name": suite.name})
-    return await _summary(db, suite, 0)
+    return await _summary(db, suite, 0, user=user)
 
 
 @router.get("/{suite_id}", response_model=SuiteDetailOut)
@@ -486,7 +515,8 @@ async def patch_suite(
         suite.rev += 1
     await db.commit()
     await db.refresh(suite)
-    return await _summary(db, suite, await _member_count(db, suite.id))
+    return await _summary(db, suite, await _member_count(db, suite.id),
+                          user=user)
 
 
 @router.delete("/{suite_id}", status_code=204)
@@ -513,30 +543,32 @@ async def delete_suite(
 
 
 @router.post("/{suite_id}/fork", status_code=201)
-async def fork_public_suite(
+async def fork_suite(
     user: CurrentUser, db: DbSession, suite_id: int,
 ) -> dict:
     """深拷贝为自己名下的私有 Suite,含编排配置重映射(约束 8)。
-    两类调用者(读闸后):公共读者「复制到我的」(公共可见);
-    属主「⋯ 复制」自复制(02 页规格,私有 / 公共均可)。他人私有
-    Suite 仍 404 —— 与「admin 不可代发分享」同原则,防借复制转
-    内容。被引用者的「转为副本」走既有 POST /shares/{id}/fork。"""
+    读闸即复制闸:任意可读主体均可 —— 私有空间所有者「⋯ 复制」自复制、
+    协作项目成员与公共读者「复制到我的」,与场景复制
+    (``POST /projects/{id}/scenarios/{sid}/copy``)同一口径。副本落接收人
+    默认私有空间,成员场景随副本归接收人(跨属主剥离内置凭证);他人
+    私有 Suite 不可见,过不了读闸 → 404。被引用者的「转为副本」走既有
+    POST /shares/{id}/fork。空套件 409 ``suite_empty``。"""
     from ..services import audit as audit_svc
     from ..services.suite_copy import deep_copy_suite, suite_owner_display
-    suite = await _load_suite(db, suite_id)
-    await _require_read_async(db, user, suite)
-    is_owner = user.id == suite.owner_id
     from ..services.zone import public_project_id as _ppid_fork
 
-    if suite.project_id != await _ppid_fork(db) and not is_owner:
-        raise not_found_404("suite", str(suite_id))
+    suite = await _load_suite(db, suite_id)
+    await _require_read_async(db, user, suite)
+    in_public = suite.project_id == await _ppid_fork(db)
+    is_owner = user.id == suite.owner_id
     out = await deep_copy_suite(
         db, suite, user, await suite_owner_display(db, suite))
     await audit_svc.record(
         db, actor_id=user.id,
         actor_name=user.display_name or user.username,
-        action=(is_owner and suite.project_id != await _ppid_fork(db)
-                and "suite.owner_fork" or "suite.public_fork"),
+        action=("suite.public_fork" if in_public
+                else "suite.owner_fork" if is_owner
+                else "suite.project_fork"),
         resource_type="suite", resource_id=str(suite.id),
         resource_name=suite.name,
         detail={"copyId": out["suiteId"], "name": out["name"]})
@@ -1399,8 +1431,9 @@ def _executor_compile(graph: dict) -> list[dict]:
     测试边界:单测打桩此函数即可,不必伪造合法 gimbal 场景形状。
     """
     from pydantic import TypeAdapter
-    from gimbal.schema import RunUnion
+
     from gimbal.compiler.pipeline import compile_target, p_validate
+    from gimbal.schema import RunUnion
     target = TypeAdapter(RunUnion).validate_python(graph)
     plan = compile_target(target)
     errs: list[dict] = []
@@ -1890,19 +1923,6 @@ def _remap_config(cfg, sid_map: dict[str, str]):
     return sid_map.get(cfg, cfg) if isinstance(cfg, str) else cfg
 
 
-async def _find_public_suite_copy(db, suite_id: int):
-    """套件的公共副本(forked_from_id = 套件 id ∧ 公共项目)。"""
-    from ..services.zone import public_project_id
-
-    pid = await public_project_id(db)
-    if pid is None:
-        return None
-    return (await db.execute(
-        select(Suite).where(
-            Suite.forked_from_id == suite_id,
-            Suite.project_id == pid))).scalar_one_or_none()
-
-
 @router.post("/{suite_id}/publish", response_model=SuiteSummaryOut)
 async def publish_suite(
     user: CurrentUser, db: DbSession, suite_id: int,
@@ -1948,7 +1968,7 @@ async def publish_suite(
             "code": "public_project_missing",
             "message": "公共项目未初始化"})
     # 重发布:删旧副本(成员随 FK CASCADE)再重建
-    existing = await _find_public_suite_copy(db, suite.id)
+    existing = await suite_copy.find_public_suite_copy(db, suite.id)
     if existing is not None:
         await db.delete(existing)
         await db.flush()
@@ -1988,9 +2008,9 @@ async def publish_suite(
     await activity_svc.record(
         db, actor_id=actor_id, kind="suite.published",
         resource_type="suite", resource_id=str(suite.id),
-        detail={"name": suite.name, "publicCopyId": copy.id,
-                "cascaded": 0, **extra})
-    return await _summary(db, copy, len(members))
+            detail={"name": suite.name, "publicCopyId": copy.id,
+                    "cascaded": 0, **extra})
+    return await _summary(db, copy, len(members), user=user)
 
 
 @router.delete("/{suite_id}/publish", response_model=SuiteSummaryOut)
@@ -2010,8 +2030,8 @@ async def unpublish_suite(
     from ..services import audit as audit_svc
     from ..services import integration_runner as _ir
     from ..services import notifications as notify_svc
-    from ._ownership import can
     from ..services.zone import public_project_id
+    from ._ownership import can
 
     suite = await _load_suite(db, suite_id)
     pid = await public_project_id(db)
@@ -2019,7 +2039,7 @@ async def unpublish_suite(
     from ..services.zone import my_private_projects as _mpp_unpub
 
     if suite.project_id in await _mpp_unpub(db, user.id):
-        copy = await _find_public_suite_copy(db, suite.id)
+        copy = await suite_copy.find_public_suite_copy(db, suite.id)
         if copy is None:
             if not await can(db, user, "suite", "read", suite):
                 raise not_found_404("suite", str(suite_id))
@@ -2105,7 +2125,8 @@ async def unpublish_suite(
         db, actor_id=actor_id, kind="suite.unpublished",
         resource_type="suite", resource_id=str(suite.id),
         detail={"name": suite.name, "publicCopyId": copy_id, **extra})
-    return await _summary(db, suite, await _member_count(db, suite.id))
+    return await _summary(db, suite, await _member_count(db, suite.id),
+                          user=user)
 
 
 class TransferIn(BaseModel):
@@ -2118,11 +2139,10 @@ async def transfer_suite(
 ) -> dict:
     """S1-e 转移维护者(表 B suite.transfer = maintainer ∨
     public_admin;仅公共项目副本,私有/项目套件不适用)。"""
-    from ._ownership import can
-
     from ..models.user import User
     from ..services import maintenance_transfer as mt
     from ..services.zone import public_project_id
+    from ._ownership import can
 
     suite = await _load_suite(db, suite_id)
     if suite.project_id != await public_project_id(db):

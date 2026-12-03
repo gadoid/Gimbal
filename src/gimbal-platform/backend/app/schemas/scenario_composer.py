@@ -641,6 +641,29 @@ class StarIn(BaseModel):
 
 
 # ─── composite read-side shapes ────────────────────────────────────
+class ScenarioCapabilities(BaseModel):
+    """行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
+    (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,
+    端点仍各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。"""
+
+    model_config = _CAMEL
+
+    edit: bool
+    schemes: bool
+    run: bool
+    export: bool
+    exportByScheme: bool
+    # ``copy`` 与 BaseModel.copy 同名,字段名加下划线、线上名保持 copy
+    copy_: bool = Field(alias="copy")
+    copyInProject: bool
+    share: bool
+    promote: bool
+    publish: bool
+    unpublish: bool
+    transfer: bool
+    delete: bool
+
+
 class Scenario(BaseModel):
     """Read shape for a Scenario (list / detail / create response)."""
 
@@ -663,6 +686,11 @@ class Scenario(BaseModel):
     visibility: str = Field(default="private")
     # S7.1:所属项目 id(项目徽标;None = 私有)
     projectId: int | None = None
+    # 行级能力位 + 公共副本存在性:带 viewer 的读形态(详情 / 保存 / 新建 /
+    # 复制回包)恒带全 —— 前端以回包替换详情对象时不被覆盖成空;系统管道
+    # 调用(无主体)为 None。
+    capabilities: ScenarioCapabilities | None = None
+    hasPublicCopy: bool | None = None
     # 凭证治理行为规则④(阶段 2):本次保存手配新建的凭证引用名清单
     #(连带触发暂停集成实例复活);无新建 = None。读面(列表/详情)
     # 恒 None,只在 create/PUT 响应上出现。
@@ -691,6 +719,9 @@ class ScenarioListItem(BaseModel):
     visibility: str = Field(default="private")
     # S7.1:所属项目 id(项目徽标;null = 私有)
     projectId: int | None = None
+    # 行级能力位(项目镜头列表恒带;全局聚合列表为 null)+ 公共副本存在性
+    capabilities: ScenarioCapabilities | None = None
+    hasPublicCopy: bool | None = None
 
 
 class ScenarioOptionsItem(BaseModel):
@@ -742,6 +773,7 @@ __all__ = [
     "RunResponse",
     "RunScheme",
     "Scenario",
+    "ScenarioCapabilities",
     "ScenarioDraft",
     "ScenarioListItem",
     "ScenarioListOut",

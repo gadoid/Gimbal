@@ -112,7 +112,7 @@ async def test_public_fork_endpoint(client: AsyncClient) -> None:
                           headers=carol)).json()
     assert d["access"] == "owner" and d["modeConfig"]["units"]
 
-    # 列表出参带发布者名(公共用例集页「发布者」列;display_name 缺省
+    # 列表出参带发布者名(公共场景集页「发布者」列;display_name 缺省
     # 回落 username —— register_and_login 的 display_name = username)
     lst = (await client.get(
         "/api/suites?visibility=public", headers=carol)).json()

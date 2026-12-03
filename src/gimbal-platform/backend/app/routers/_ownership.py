@@ -160,6 +160,14 @@ def _pred_owner(user: Any, obj: Any,
     return pid in private_project_ids
 
 
+def is_row_owner(user: Any, row: Any) -> bool:
+    """行属主本人判定:主体 id 等于对象行的 owner_id。分享闸(§8.1,
+    admin 无豁免)与行级能力位 share 同此一口;与表 B 的 owner 谓词
+    不同 —— 后者看私有空间容器,不看行 owner_id。"""
+    uid = getattr(user, "id", None)
+    return uid is not None and uid == getattr(row, "owner_id", None)
+
+
 def can_pure(
     user: Any, obj_type: str, verb: str, obj: Any, *,
     public_project_id: int | None = None,
@@ -200,6 +208,11 @@ def can_pure(
     return False
 
 
+# 归档项目上冻结的动词(can() 归档冻结的唯一定义;行级能力位
+# services/row_caps 的冻结集与此同口径)
+_ARCHIVE_FROZEN_VERBS: tuple[str, ...] = ("write", "run", "delete", "publish")
+
+
 async def can(db, user: Any, obj_type: str, verb: str, obj: Any) -> bool:
     """表 B 求值(完整版)—— 对象级判定唯一入口。
 
@@ -219,8 +232,10 @@ async def can(db, user: Any, obj_type: str, verb: str, obj: Any) -> bool:
     if not ok:
         return False
     # §13.1(评审二轮 P1-5):归档起禁止**新写入**与新执行 —— 收敛到表 B
-    # 求值单源,不再只依赖创建闸与权限投影(修前归档项目成员 PUT 仍 200)
-    if verb in ("write", "run"):
+    # 求值单源,不再只依赖创建闸与权限投影。冻结的动词集 = 改内容
+    # (write)、新执行(run)、删除(delete)、发布(publish = 在公共项目
+    # 新建副本);读 / 复制 / 转移维护者不受影响。角色谓词不变。
+    if verb in _ARCHIVE_FROZEN_VERBS:
         pid = getattr(obj, "project_id", None)
         if pid is not None:
             from ..models.project import Project

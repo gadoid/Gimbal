@@ -9,7 +9,7 @@
 无冲突 → 立即复制进项目(strip="always":项目成员可读,内置凭证与
 数据集敏感列不落副本 —— 与发布复制同口径);有冲突 → pending 申请,
 批准时以**批准那一刻**的原件内容复制(decisions 先落项目层再复制,
-复制的执行从此吃项目层)。用例集提升:成员场景须已在目标项目
+复制的执行从此吃项目层)。场景集提升:成员场景须已在目标项目
 (reference)或私有随行(promote,冲突并入同一张申请单)。
 """
 from __future__ import annotations
@@ -132,10 +132,10 @@ async def _load_source(
             raise PromotionError(404, "not_found",
                                  f"suite not found: {source_id}")
         if row.owner_id != applicant_id:
-            raise PromotionError(403, "not_owner", "只能加入自己名下的用例集")
+            raise PromotionError(403, "not_owner", "只能加入自己名下的场景集")
         if row.project_id not in priv:
             raise PromotionError(
-                422, "source_not_private", "用例集已在项目中,不能再次加入")
+                422, "source_not_private", "场景集已在项目中,不能再次加入")
         return row
     raise PromotionError(422, "kind_invalid", "kind ∈ scenario | suite")
 
@@ -376,7 +376,7 @@ async def analyze_promotion(
         identity_entries = await _referenced_identity_entries(
             db, src.payload, project_id)
     else:
-        # 用例集:成员场景须已在目标项目(reference)或私有随行(promote);
+        # 场景集:成员场景须已在目标项目(reference)或私有随行(promote);
         # 其余(他人私有 / 别的项目 / 公共副本 / 已删)= 阻断项
         members = (await db.execute(select(SuiteMember).where(
             SuiteMember.suite_id == src.id).order_by(
@@ -501,12 +501,12 @@ async def execute_promotion_copy(
             await db.flush()
         return {"scenarioId": await _promote_scenario(
             db, src, promo.project_id)}
-    # 用例集:按批准那一刻重新核对成员计划(原件在申请期间可能改过)
+    # 场景集:按批准那一刻重新核对成员计划(原件在申请期间可能改过)
     suite = (await db.execute(select(Suite).where(
         Suite.id == int(promo.source_id)))).scalar_one_or_none()
     if suite is None:
         raise PromotionError(409, "source_deleted",
-                             "原用例集已删除,无法完成加入")
+                             "原场景集已删除,无法完成加入")
     analysis = await analyze_promotion(
         db, kind="suite", source_id=promo.source_id,
         project_id=promo.project_id, user=SimpleUser(promo.applicant_id))

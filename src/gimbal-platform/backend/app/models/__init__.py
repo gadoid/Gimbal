@@ -39,6 +39,8 @@ from .project_promotion import ProjectPromotion
 from .project_disposal import ProjectDisposalStep
 # 本人最近访问(DP-03 轻量版,0078)
 from .recent_visit import RecentVisit
+# 项目资源绑定(概览右栏只读数据源,0079)
+from .project_binding import ProjectBinding
 # UPC M2:账户组合(§5/§20.2)+ Scheme 修复状态审计与诊断(§20.3)
 from .account_combo import AccountCombo
 from .scheme_repair import SchemeRepairEvent, SchemeRepairDiagnosis
@@ -100,6 +102,7 @@ __all__ = [
     "SchemeRepairDiagnosis",
     "ScenarioAssetImport",
     "ProjectDisposalStep",
+    "ProjectBinding",
 ]
 
 from .report_definition import ReportDefinitionRow  # noqa: F401

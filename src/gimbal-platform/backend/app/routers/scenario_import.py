@@ -44,6 +44,23 @@ async def import_precheck(
     user: CurrentUser, db: DbSession, request: Request,
 ) -> dict:
     """纯读预检(方案 §3.1):结论走 200 信封,fatal 作为字段返回。"""
+    return await _precheck_core(db=db, user=user, request=request)
+
+
+@router.post("", status_code=201)
+async def import_scenario(
+    user: CurrentUser, db: DbSession, request: Request,
+) -> dict:
+    """一次性落库(方案 §3.3):``{bundle, idMode?, newId?, mappings?}``。
+    缺省落导入人默认私有空间;项目内导入走项目路径
+    ``POST /projects/{id}/scenarios/import``(目标由路径显式指定)。"""
+    return await _land_core(db=db, user=user, request=request)
+
+
+async def _precheck_core(
+    db: DbSession, user: CurrentUser, request: Request,
+) -> dict:
+    """预检核心(全局面 + 项目薄路由共用同一实现)。"""
     body = await _read(request)
     try:
         definition = scenario_import.bundle_definition(body)
@@ -53,11 +70,12 @@ async def import_precheck(
         raise _http(e) from e
 
 
-@router.post("", status_code=201)
-async def import_scenario(
-    user: CurrentUser, db: DbSession, request: Request,
+async def _land_core(
+    db: DbSession, user: CurrentUser, request: Request,
+    project_id: int | None = None,
 ) -> dict:
-    """一次性落库(方案 §3.3):``{bundle, idMode?, newId?, mappings?}``。"""
+    """落库核心(全局面 + 项目薄路由共用同一实现;``project_id`` = 路径
+    项目,由项目路由显式传入,三 kind 创建门在 land() 内)。"""
     body = await _read(request)
     try:
         definition = scenario_import.bundle_definition(body)
@@ -66,6 +84,6 @@ async def import_scenario(
             mappings=body.get("mappings"),
             id_mode=body.get("idMode") or "keep",
             new_id=body.get("newId"),
-            user=user)
+            user=user, project_id=project_id)
     except scenario_import.ImportRejected as e:
         raise _http(e) from e

@@ -199,4 +199,7 @@ def downgrade() -> None:
     # downgrade 已先行删表,此处 IF EXISTS 空转),同上方 UPC M2 表口径
     bind.execute(sa.text(
         "DROP TABLE IF EXISTS project_disposal_steps CASCADE"))
+    # 0078 recent_visits / 0079 project_bindings 的 FK 挂 projects —— 同上
+    bind.execute(sa.text("DROP TABLE IF EXISTS recent_visits CASCADE"))
+    bind.execute(sa.text("DROP TABLE IF EXISTS project_bindings CASCADE"))
     op.drop_table("projects")

@@ -83,7 +83,7 @@ async def copy_in_project(
             db, scenario_id,
             new_owner=user.display_name or user.username,
             new_owner_id=user.id, new_name=new_name,
-            project_id=target.id)
+            project_id=target.id, viewer=user)
     except KeyError as e:
         raise ScenarioFaceError(
             404, "not_found", f"scenario not found: {scenario_id}") from e

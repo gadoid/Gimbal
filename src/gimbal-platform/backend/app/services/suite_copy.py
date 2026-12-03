@@ -185,3 +185,29 @@ async def suite_owner_display(db: AsyncSession, suite: Suite) -> str:
     if row is None:
         return f"user-{suite.owner_id}"
     return row.display_name or row.username
+
+
+async def find_public_suite_copies(
+    db: AsyncSession, suite_ids: list[int],
+) -> dict[int, int]:
+    """套件公共副本批量查:``{原套件 id: 公共副本 id}``(forked_from_id =
+    原套件 id ∧ 公共项目)—— 行级能力位 hasPublicCopy / unpublish 的数据源,
+    列表一条查询不逐行打库。"""
+    from .zone import public_project_id
+
+    pid = await public_project_id(db)
+    if pid is None or not suite_ids:
+        return {}
+    rows = (await db.execute(
+        select(Suite.forked_from_id, Suite.id)
+        .where(Suite.forked_from_id.in_(suite_ids),
+               Suite.project_id == pid))).all()
+    return {forked_from: sid for forked_from, sid in rows}
+
+
+async def find_public_suite_copy(db: AsyncSession, suite_id: int) -> Suite | None:
+    """套件的公共副本(forked_from_id = 套件 id ∧ 公共项目);无 → None。"""
+    copy_id = (await find_public_suite_copies(db, [suite_id])).get(suite_id)
+    if copy_id is None:
+        return None
+    return await db.get(Suite, copy_id)

@@ -191,4 +191,4 @@ async def _finish(db: AsyncSession, ref: RefRow, *, kind: str,
 
 
 def kind_label(kind: str) -> str:
-    return "场景" if kind == "scenario" else "用例集"
+    return "场景" if kind == "scenario" else "场景集"

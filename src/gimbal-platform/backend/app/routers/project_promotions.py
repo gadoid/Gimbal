@@ -157,7 +157,7 @@ async def create_promotion(
             db, user_id=uid, type_="project_promotion.pending",
             title="加入申请待审批",
             body=f"{user.display_name or user.username} 申请把"
-                 f"{'场景' if body.kind == 'scenario' else '用例集'}"
+                 f"{'场景' if body.kind == 'scenario' else '场景集'}"
                  f" {body.sourceId} 加入项目(待裁决冲突 "
                  f"{len(analysis['conflicts'])} 项)",
             link=f"/projects/{project_id}?tab=promotions",
@@ -261,7 +261,7 @@ async def approve_promotion(
     await notify_svc.create_notification(
         db, user_id=promo.applicant_id, type_="project_promotion.approved",
         title="加入申请已批准",
-        body=f"{'场景' if promo.kind == 'scenario' else '用例集'} "
+        body=f"{'场景' if promo.kind == 'scenario' else '场景集'} "
              f"{promo.source_id} 已复制进项目(副本已就位)",
         link=f"/projects/{promo.project_id}",
         payload={"promotionId": promo.id}, commit=False)
@@ -301,7 +301,7 @@ async def reject_promotion(
     await notify_svc.create_notification(
         db, user_id=promo.applicant_id, type_="project_promotion.rejected",
         title="加入申请被驳回",
-        body=f"{'场景' if promo.kind == 'scenario' else '用例集'} "
+        body=f"{'场景' if promo.kind == 'scenario' else '场景集'} "
              f"{promo.source_id}:{body.reason}",
         link=f"/projects/{promo.project_id}",
         payload={"promotionId": promo.id}, commit=False)

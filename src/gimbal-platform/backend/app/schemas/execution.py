@@ -100,6 +100,11 @@ class ExecutionListItemOut(BaseModel):
     skipped: int = 0
     started_at: datetime | None
     finished_at: datetime | None
+    # P2-2 发起者台账快照(同 ExecutionOut.owner_name;owner 注销后由
+    # serializer 附「(已注销)」)。此前 serializer 已计算但本模型未声明,
+    # pydantic v2 默认忽略多余入参 → 出参静默丢弃;概览动态时间线
+    # (docs/project_view/项目概览设计方案-V1.2.md §3.2)按行消费。
+    owner_name: str = ""
     config_summary: dict = Field(default_factory=dict, alias="configSummary")
     has_scenario_snapshot: bool = False
     batch_id: str | None = None

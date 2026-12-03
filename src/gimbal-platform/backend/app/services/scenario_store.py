@@ -10,6 +10,7 @@ from __future__ import annotations
 from .run_semantics import INTEGRATION, PIN, UNDECLARED, WORKING, invalid_reason, record_category, ref_category
 
 from datetime import datetime, timedelta
+from typing import Any
 
 from loguru import logger
 
@@ -316,6 +317,7 @@ async def create(
     forked_from_id: str | None = None,
     forked_from_owner_name: str | None = None,
     forked_from_at: "datetime | None" = None,
+    viewer: Any = None,
 ) -> Scenario:
     """Insert a new scenario.  Raises ValueError on duplicate scenarioId.
 
@@ -326,6 +328,7 @@ async def create(
     审计/维护者快照);归属权威是 ``project_id``(UPC M2:真实容器)。
     区归属:缺省 = owner 的默认私有空间;显式归属由路由层经
     ``project_access.resolve_content_target`` 三 kind 统一校验。
+    ``viewer`` = 请求主体,传入则回包带行级能力位(to_read_shape)。
 
     提交包装器:常规创建/copy/fork/迁移脚本等既有调用方行为
     零变化;导入流水线走 :func:`create_in_transaction` 自管事务
@@ -350,7 +353,7 @@ async def create(
     # 场景创建即物化默认方案(工作台 spec §4.3/§5;
     # GET /run-schemes 侧的 ensure_default 是自愈兜底)。
     await scheme_store.ensure_default_scheme(db, row.scenario_id)
-    out = await to_read_shape(db, row)
+    out = await to_read_shape(db, row, viewer=viewer)
     # 凭证治理行为规则④:保存结果列出本次新建凭证(revive 由路由层
     # best-effort 触发,与 /auths create 同款)。
     if draft.auth_drafts:
@@ -365,6 +368,7 @@ async def update(
     *,
     user_id: int | None = None,
     new_owner: str = "",
+    viewer: Any = None,
 ) -> Scenario:
     """Replace an existing scenario.  Raises KeyError on miss.
 
@@ -481,7 +485,7 @@ async def update(
             db, actor_id=user_id, kind=activity.KIND_EDIT,
             resource_type="scenario", resource_id=scenario_id,
             detail={"name": server_owned.name})
-    out = await to_read_shape(db, row, user_id=user_id)
+    out = await to_read_shape(db, row, user_id=user_id, viewer=viewer)
     if draft.auth_drafts:
         out.new_auths = [d.name for d in draft.auth_drafts]
     return out
@@ -727,6 +731,9 @@ async def copy_scenario(
     # 1C(fork D8):可选出参 —— copy_schemes 的 {源方案 id: 副本方案 id}
     # 映射;传入 dict 即被填(其余调用方不传,行为不变)。
     scheme_map_out: dict[str, str] | None = None,
+    # 请求主体:传入则回包带行级能力位(复制入项目 / 复制到我的的回包
+    # 会替换前端详情对象)
+    viewer: Any = None,
 ) -> Scenario:
     """深拷贝场景 + 数据集(替代 V1 公共库"复制到我的")。
 
@@ -825,14 +832,15 @@ async def copy_scenario(
             **(activity_detail or {}),
         },
     )
-    return await to_read_shape(db, await _get_row(db, new_sid))
+    return await to_read_shape(db, await _get_row(db, new_sid), viewer=viewer)
 
 
 async def get(
-    db: AsyncSession, scenario_id: str, *, user_id: int | None = None
+    db: AsyncSession, scenario_id: str, *, user_id: int | None = None,
+    viewer: Any = None,
 ) -> Scenario:
     row = await _get_row(db, scenario_id)
-    return await to_read_shape(db, row, user_id=user_id)
+    return await to_read_shape(db, row, user_id=user_id, viewer=viewer)
 
 
 # ─── read side ────────────────────────────────────────────────────
@@ -1017,6 +1025,23 @@ async def find_public_copy(
             ComposerScenario.project_id == pid))).scalar_one_or_none()
 
 
+async def find_public_copies(
+    db: AsyncSession, scenario_ids: list[str],
+) -> dict[str, str]:
+    """批量版 find_public_copy:``{原件 id: 公共副本 id}``(行级能力位的
+    hasPublicCopy / unpublish 数据源,列表一条查询不逐行打库)。"""
+    from .zone import public_project_id
+
+    pid = await public_project_id(db)
+    if pid is None or not scenario_ids:
+        return {}
+    rows = (await db.execute(
+        select(ComposerScenario.forked_from_id, ComposerScenario.scenario_id)
+        .where(ComposerScenario.forked_from_id.in_(scenario_ids),
+               ComposerScenario.project_id == pid))).all()
+    return {forked_from: sid for forked_from, sid in rows}
+
+
 async def publish_copy(
     db: AsyncSession, scenario_id: str,
 ) -> "tuple[Scenario, bool]":
@@ -1089,12 +1114,17 @@ async def to_read_shape(
     user_id: int | None = None,
     data_set_count: int | None = None,
     scheme_count: int | None = None,
+    viewer: Any = None,
 ) -> Scenario:
     """Reconstruct the full Scenario response shape from DB row + joins.
 
     ``data_set_count`` may be precomputed by batch callers(list_scenarios
     的 GROUP BY);单行调用方缺省时这里现查。meta/tags project from the
-    payload (mirror columns retired); starred is per-user.
+    payload (mirror columns retired); starred is per-user。
+
+    ``viewer``(请求主体)传入即带行级能力位:会替换前端详情对象的回包
+    (详情 / 保存 / 新建 / 复制)都必须传,否则能力位被回包覆盖成空;
+    系统管道调用(无主体)不传,保持 None。
     """
     if data_set_count is None:
         # dataSetCount (sum of rowCount across datasets under the scenario)
@@ -1136,6 +1166,13 @@ async def to_read_shape(
     # = 'private',与公共页过滤/S1.9 对齐;旧宽口径见 to_list_item_shape)
     from .zone import derive_visibility
 
+    capabilities = None
+    has_public_copy = None
+    if viewer is not None:
+        from . import row_caps
+
+        caps = await row_caps.for_row(db, viewer, "scenario", row)
+        capabilities, has_public_copy = caps.capabilities, caps.has_public_copy
     return Scenario(
         meta=meta,
         steps=steps,
@@ -1149,6 +1186,8 @@ async def to_read_shape(
         starred=starred,
         visibility=await derive_visibility(db, row.project_id),
         projectId=row.project_id,
+        capabilities=capabilities,
+        hasPublicCopy=has_public_copy,
     )
 
 

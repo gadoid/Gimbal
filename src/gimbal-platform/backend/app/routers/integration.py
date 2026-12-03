@@ -1021,7 +1021,7 @@ def _suite_gate(tpl: IntegrationTask) -> None:
     if tpl.target_type == "suite":
         raise _bad(
             "suite_subscription_deferred",
-            "Integration 的 Suite 订阅暂未开放(承接切片待立项):"
+            "Integration 的 Suite 订阅暂未开放:"
             "暂不能订阅或启用套件模板", 409)
 
 

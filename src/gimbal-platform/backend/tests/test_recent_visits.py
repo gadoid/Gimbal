@@ -93,11 +93,10 @@ async def test_prune_keeps_latest_200(client):
         from sqlalchemy import select
         uid = (await db.execute(select(User.id).where(
             User.username == "rv_u3"))).scalar_one()
-        # 陈旧行(visited_at 递增,直插绕过应用层校验只为构造体量)。
-        # 时间戳必须显式取自应用侧同一时钟(datetime.now(UTC)):留空会落
-        # 列的 server_default=func.now()(库时钟),而新访问行由 record_visit
-        # 写宿主机时钟 —— 两钟混用后「最新一行」的判定取决于容器与宿主机
-        # 的钟差(WSL2 实测可达数秒),新行会被当成最旧而首个被裁。
+        # 陈旧行(visited_at 递增,直插绕过应用层校验只为构造体量)。时间戳
+        # 显式取自应用侧同一时钟(datetime.now(UTC)),与新访问行同源 ——
+        # 混入库时钟(列的 server_default)时「最新一行」的判定取决于库与
+        # 应用的钟差(可达数秒),新行会被当成最旧而首个被裁。
         base = datetime.now(UTC)
         db.add_all(RecentVisit(
             principal_id=uid, kind="project", object_id=f"old-{i}",
@@ -126,6 +125,27 @@ async def test_prune_keeps_latest_200(client):
     assert str(pid) in objs
     assert "old-0" not in objs and "old-5" not in objs
     assert "old-6" in objs
+
+
+async def test_orm_insert_without_timestamp_uses_app_clock(client):
+    """ORM 直插不带 visited_at → 落应用时钟(与 record_visit 同源),不落
+    库时钟:裁剪排序不因库 / 应用钟差而翻转。"""
+    await register_and_login(client, "rv_u5", "pw123456")
+    before = datetime.now(UTC)
+    async with db_module.SessionLocal() as db:
+        from app.models.user import User
+        from sqlalchemy import select
+        uid = (await db.execute(select(User.id).where(
+            User.username == "rv_u5"))).scalar_one()
+        db.add(RecentVisit(principal_id=uid, kind="project",
+                           object_id="clk-1", project_id=None,
+                           visit_count=1))
+        await db.flush()
+        after = datetime.now(UTC)
+        got = (await db.execute(select(RecentVisit.visited_at).where(
+            RecentVisit.object_id == "clk-1"))).scalar_one()
+        await db.commit()
+    assert before <= got <= after
 
 
 async def test_kind_filter_limit_and_bad_kind(client):

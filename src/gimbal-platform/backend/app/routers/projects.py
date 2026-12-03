@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -115,6 +116,12 @@ class ProjectOut(BaseModel):
     suiteCount: int = 0
     taskCount: int = 0
     pendingPromotions: int = 0
+    # V1.2 概览属性区(docs/project_view/项目概览设计方案-V1.2.md §3):
+    # 创建时间/创建人 —— 仅详情端点填,列表口径默认空(与
+    # pendingPromotions 同一先例)。createdBy 为显示名,平台哨兵
+    # (__platform__ 系统用户)归一为「平台」。
+    createdAt: datetime | None = None
+    createdBy: str = ""
 
 
 class ProjectConfigurationSummary(BaseModel):
@@ -431,7 +438,7 @@ def _can_write(user, proj: Project, my_role: str | None) -> bool:
 
 
 async def _detail_counts(db: AsyncSession, proj: Project) -> dict:
-    """S7.0 详情读面:默认环境名 + 场景 / 用例集 / 集成模板计数
+    """S7.0 详情读面:默认环境名 + 场景 / 场景集 / 集成模板计数
     (集成只数模板行,软删不计)+ 待审批加入申请数(页签徽标)。"""
     from ..models.composer_scenario import ComposerScenario
     from ..models.environment import Environment
@@ -641,6 +648,22 @@ async def project_context(
                 db, proj.default_environment_id)))
 
 
+async def _creator_label(db: AsyncSession, proj: Project) -> str:
+    """V1.2 概览属性区:创建人显示名(created_by 仅审计定位、不赋权,
+    见 ``models/project.py`` 列注释)。平台哨兵归一为「平台」;行被
+    SET NULL 清空或用户已删时返回空串,前端显示「未知」。"""
+    if proj.created_by is None:
+        return ""
+    row = (await db.execute(
+        select(User.username, User.display_name)
+        .where(User.id == proj.created_by))).first()
+    if row is None:
+        return ""
+    if row.username == "__platform__":
+        return "平台"
+    return row.display_name or row.username
+
+
 @router.get("/{project_id}", response_model=ProjectOut)
 async def get_project(
     user: CurrentUser, db: DbSession, project_id: int,
@@ -657,6 +680,8 @@ async def get_project(
         defaultEnvironmentId=proj.default_environment_id,
         canManage=_can_manage(user, proj, my_role),
         canWrite=_can_write(user, proj, my_role),
+        createdAt=proj.created_at,
+        createdBy=await _creator_label(db, proj),
         **await _detail_counts(db, proj))
 
 
@@ -694,7 +719,9 @@ async def patch_project(
         isDefault=proj.is_default, status=proj.status,
         memberCount=await _member_count(db, project_id),
         myRole=await _my_role(db, user, project_id),
-        defaultEnvironmentId=proj.default_environment_id)
+        defaultEnvironmentId=proj.default_environment_id,
+        createdAt=proj.created_at,
+        createdBy=await _creator_label(db, proj))
 
 
 # ── 项目设置(切片 7 契约增量;冻结设计 §9 之外)──────────────────────

@@ -481,7 +481,7 @@ async def _create_scenario_core(
     try:
         out = await scenario_store.create(
             db, body, owner=owner, owner_id=user.id, project_id=project_id,
-        )
+            viewer=user)
     except ValueError as e:
         # Pydantic validation errors already translated to 422 by FastAPI.
         raise value_error_http(e, {
@@ -840,6 +840,7 @@ async def _list_scenarios_core(
             )
             for r in page_rows
         ]
+        await _attach_row_caps(db, user, page_rows, items, project_id)
         return ScenarioListOut(
             items=items, total=total, page=page, pageSize=page_size)
 
@@ -920,7 +921,24 @@ async def _list_scenarios_core(
         )
         for r in page_rows
     ]
+    await _attach_row_caps(db, user, page_rows, items, project_id)
     return ScenarioListOut(items=items, total=total, page=page, pageSize=page_size)
+
+
+async def _attach_row_caps(
+    db: DbSession, user: CurrentUser, page_rows: list, items: list,
+    project_id: int | None,
+) -> None:
+    """项目镜头列表挂行级能力位(services/row_caps 批量求值);全局聚合
+    面保持 null —— 行菜单只在项目镜头渲染,不在聚合面二次推导角色。"""
+    if project_id is None or not page_rows:
+        return
+    from ..services import row_caps
+
+    caps = await row_caps.attach(db, user, page_rows, "scenario")
+    for item, r in zip(items, page_rows, strict=True):
+        item.capabilities = caps[r.scenario_id].capabilities
+        item.hasPublicCopy = caps[r.scenario_id].has_public_copy
 
 
 # ── 4) POST /{id}/star (static suffix — before /{id}) ──────────────
@@ -1061,7 +1079,8 @@ async def publish_scenario(
     if pid is not None and row.project_id == pid:
         # 已在公共项目(存量迁移行 / 副本本体):无原件可复制 → 空操作
         await _require_visibility_actor(db, user, row, verb="publish")
-        return await scenario_store.get(db, scenario_id, user_id=user.id)
+        return await scenario_store.get(
+            db, scenario_id, user_id=user.id, viewer=user)
     await _require_visibility_actor(db, user, row, verb="publish")
     republished = (await scenario_store.find_public_copy(
         db, scenario_id)) is not None
@@ -1127,7 +1146,8 @@ async def unpublish_scenario(
             resource_type="scenario", resource_id=scenario_id,
             detail={"name": row.name,
                     "publicCopyId": copy_row.scenario_id, **extra})
-        return await scenario_store.get(db, scenario_id, user_id=user.id)
+        return await scenario_store.get(
+            db, scenario_id, user_id=user.id, viewer=user)
 
     if pid is not None and row.project_id == pid:
         # 公共行:维护者撤下 / Admin+ 治理下架
@@ -1168,7 +1188,7 @@ async def unpublish_scenario(
             except Exception as e:  # noqa: BLE001 — 通知是 best-effort
                 logger.warning("scenarios: 属主下架通知失败(下架面继续):{}", e)
         return await scenario_store.get(
-            db, original_id, user_id=user.id)
+            db, original_id, user_id=user.id, viewer=user)
 
     # 普通项目场景:无下架语义(不在公共项目)→ 常规闸 403
     await _require_visibility_actor(db, user, row, verb="unpublish")
@@ -1184,7 +1204,8 @@ async def get_scenario(
     row = await _load_row(db, scenario_id)
     await _require_reader_async(db, user, row)
     try:
-        return await scenario_store.get(db, scenario_id, user_id=user.id)
+        return await scenario_store.get(
+            db, scenario_id, user_id=user.id, viewer=user)
     except KeyError as e:
         raise key_error_404(e)
 
@@ -1358,6 +1379,7 @@ async def put_scenario(
             body,
             user_id=user.id,
             new_owner=user.display_name or user.username,
+            viewer=user,
         )
     except KeyError as e:
         raise key_error_404(e)

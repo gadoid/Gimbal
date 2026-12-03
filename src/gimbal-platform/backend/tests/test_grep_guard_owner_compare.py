@@ -82,6 +82,11 @@ _ALLOWLIST: dict[str, int] = {
     # canManage/canWrite 徽标);个人默认空间处置是个人数据终态
     'routers/projects.py:if project.owner_id != user.id:': 1,
     'routers/projects.py:return proj.owner_id == user.id': 2,
+    # DP-04(2026-12-02):私有空间 Carry 值层 —— 私有无成员行,所有者即治理
+    # 者;写面属主闸(非属主 404 不泄露)与读面「我的私有空间」容器属主
+    # 筛选,与上方 projects.py 私有空间治理同类终态
+    'routers/carry.py:if proj.owner_id != user.id:': 1,
+    'services/carry_store.py:Project.owner_id == user.id))).scalars().all()': 1,
     'routers/me.py:ComposerScenario.owner_id == user.id,': 1,
     'routers/me.py:Execution.owner_id == user.id,': 2,
     'routers/me.py:IntegrationSubscription.holder_id == user.id))': 1,

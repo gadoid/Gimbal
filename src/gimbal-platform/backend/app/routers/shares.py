@@ -27,6 +27,7 @@ from ..schemas.share import ShareCopyOut, ShareCreateIn
 from ..services.suite_copy import deep_copy_suite
 from ..services import notifications as notify_svc
 from ..services import scenario_store
+from ._ownership import is_row_owner
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
@@ -68,7 +69,7 @@ async def create_share(
         if row is None:
             raise HTTPException(404, "scenario_not_found")
         # §8.1:发起分享 = 属主;admin 无豁免(防 admin 借分享转内容)
-        if user.id != row.owner_id:
+        if not is_row_owner(user, row):
             raise HTTPException(403, "not_owner")
         target = await _load_grantee(db, body.granteeUserId, user.id)
         resolved, _ = await scenario_store.resolve_name_conflict(
@@ -99,7 +100,7 @@ async def create_share(
         Suite.id == int(body.resourceId)))).scalar_one_or_none()
     if suite is None:
         raise HTTPException(404, "suite_not_found")
-    if user.id != suite.owner_id:
+    if not is_row_owner(user, suite):
         raise HTTPException(403, "not_owner")
     if (suite.mode_config or {}).get("draft"):
         raise HTTPException(409, {
