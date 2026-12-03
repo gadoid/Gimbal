@@ -10,11 +10,17 @@ vi.mock('@/utils/confirmAction', () => ({
   confirmAction: vi.fn(async () => true),
   promptAction: vi.fn(async () => null),
 }))
-vi.mock('vue-router', () => ({
-  // query.scheme 深链:刷新后自动选中「冒烟」(rs-002,非 default → 数据区可见)
-  useRoute: () => ({ params: { scenarioId: 'sc-wb' }, query: { scheme: 'rs-002' } }),
-  useRouter: () => ({ push }),
-}))
+vi.mock('vue-router', async (importOriginal) => {
+  // 真实导出铺底(...actual):SchemeWorkbench 经 useLeaveGuard 注册
+  // onBeforeRouteLeave / onBeforeRouteUpdate —— 裸 mock 不带这两个导出会抛
+  const actual = await importOriginal<typeof import('vue-router')>()
+  return {
+    ...actual,
+    // query.scheme 深链:刷新后自动选中「冒烟」(rs-002,非 default → 数据区可见)
+    useRoute: () => ({ params: { scenarioId: 'sc-wb' }, query: { scheme: 'rs-002' } }),
+    useRouter: () => ({ push }),
+  }
+})
 // 评审五轮 P2-7:冲突分支消费**真实错误模块**。ApiError / httpStatusOf
 // 已上提零依赖的 @/api/httpError(http.ts 顶部挂 @/router 整条链,故
 // axios 实例仍 mock,错误形状不再用 vi.hoisted 同形类模拟 —— 测试与

@@ -18,6 +18,7 @@ import type { AssertionEntry, AssertionRegistry } from '@/types/assertion-regist
 import { isLegacyEntry } from '@/types/assertion-registry'
 import { genEntryId } from '@/utils/assertion-registry'
 import { useRunAssembly } from '@/composables/useRunAssembly'
+import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { scenarioCaps } from '@/utils/rowActions'
 import { composerUrl, scenarioAssertionsUrl } from '@/utils/links'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
@@ -133,6 +134,22 @@ function discardDraft() {
   draft.value = selected.value ? structuredClone(toRaw(selected.value)) : null
   dirty.value = false
 }
+
+// ── 离开保护(DP-07 useLeaveGuard:全站同一口径):方案草稿是本地快照,
+//    没有自动保存 —— 路由离开 / 同记录换场景(A→B)/ 关页刷新都要拦;
+//    确认 = 保存并离开,保存失败留在页面。左栏切换选中方案的页内确认
+//    (onSelect)与操作前脏态闸(confirmDiscardForOps)不在此列。
+useLeaveGuard({
+  dirty: () => dirty.value,
+  recordKey: (r) => r.params.scenarioId,
+  title: '未保存的修改',
+  message: '当前方案有未保存的修改,离开将丢失这些修改。',
+  confirmOptions: { type: 'warning', confirmButtonText: '保存并离开', cancelButtonText: '留在本页' },
+  onConfirm: async () => {
+    await saveScheme()
+    return !dirty.value
+  },
+})
 
 /** 注入区条目行:id + 步骤/jsonpath 摘要(旧形状条目无 path,用 name 摘要)。 */
 const injectionEntries = computed(() => registry.value.entries.map((e) => ({

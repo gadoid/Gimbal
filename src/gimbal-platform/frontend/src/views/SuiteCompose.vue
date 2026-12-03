@@ -268,6 +268,7 @@ import {
   inferStructure, orderByStructure,
 } from '@/utils/suiteStructure'
 import { useSuiteSchemes } from '@/composables/useSuiteSchemes'
+import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import ScenarioDrawer from '@/components/suites/ScenarioDrawer.vue'
 import PageBack from '@/components/chrome/PageBack.vue'
@@ -594,6 +595,22 @@ async function save(): Promise<boolean> {
     return false
   }
 }
+
+// ── 离开保护(DP-07 useLeaveGuard:全站同一口径):自动保存是 800ms 防抖,
+//    失败后 3s 重试 —— 两个窗口内离开会丢改动;dirty 时拦截,确认 = 立即
+//    落盘再走,保存失败留在页面。recordKey 取库内 id:同记录换场景集(A→B)
+//    同样是离开;/suites/new 首次落库换 URL(new → id)发生在标脏之前,不拦。
+useLeaveGuard({
+  dirty: () => saveState.value === 'dirty',
+  recordKey: (r) => r.params.id,
+  title: '未保存的修改',
+  message: '当前场景集有尚未保存的改动,离开将丢失这些改动。',
+  confirmOptions: { type: 'warning', confirmButtonText: '保存并离开', cancelButtonText: '留在本页' },
+  onConfirm: async () => {
+    await save()
+    return saveState.value !== 'dirty'
+  },
+})
 
 // ── 拖入(抽屉 + 按钮同路径;空白 = 新单元,节点上 = 接在它后面)──
 function nameOf(sid: string): string {

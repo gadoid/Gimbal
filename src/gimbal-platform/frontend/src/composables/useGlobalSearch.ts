@@ -16,6 +16,7 @@ import { listProjects, type ProjectOut } from '@/api/projects'
 import { listScenarioOptions } from '@/api/scenario-composer'
 import { listSuites } from '@/api/suites'
 import { listExecutions } from '@/api/executions'
+import { projectKindShort } from '@/utils/projectKind'
 
 export type SearchGroupKey = 'projects' | 'scenarios' | 'suites' | 'executions'
 
@@ -35,8 +36,8 @@ export interface SearchSource {
 
 export const PER_GROUP = 5
 
-const kindLabel = (kind: string): string =>
-  kind === 'private' ? '私有' : kind === 'public' ? '公共' : '普通'
+// 类型副文案走 utils/projectKind 单点(私有 / 协作 / 公共)
+const kindLabel = projectKindShort
 
 export const DEFAULT_SEARCH_SOURCES: SearchSource[] = [
   {

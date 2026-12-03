@@ -9,7 +9,7 @@
     <PageHead
       icon="layers"
       title="项目"
-      subtitle="公共项目置顶 —— 团队共享的场景与场景集都在其中;普通项目按成员可见。"
+      subtitle="公共项目置顶 —— 团队共享的场景与场景集都在其中;协作项目按成员可见。"
       :count="projects.length ? `${projects.length} 个项目` : undefined"
       :meta="metaText"
     />

@@ -18,8 +18,9 @@
         部分)并清掉 legacy 标记。
      ③ **草稿按项目隔离 + 离开保护** —— 草稿归属 = draft store 的
         draftProjectId(切片 10);模块内切换(module/tab 变更)不触
-        路由离开,草稿原样保留且归属不变;离开项目路由时若该项目存在
-        未保存草稿,confirm 后才放行(未保存草稿保持正确归属)。
+        发路由离开,草稿原样保留且归属不变;离开项目路由、或同记录换
+        项目(切换器 / 标签区)时若该项目存在未保存草稿,confirm 后才
+        放行(未保存草稿保持正确归属)。
      ④ **生命周期** —— 挂载 enter、卸载 leave(取消在飞并保留最近项目供
         全局侧栏);projectId 参数变更即重进(重取 context,ready 前旧项目
         内容不可见)。
@@ -85,14 +86,14 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch, type Component } from 'vue'
-import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   PROJECT_MODULES, firstVisibleModule, isModuleKey, modulePath, moduleVisible,
   type ProjectModuleKey,
 } from '@/router/projectModules'
 import { useProjectStore } from '@/stores/project'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
-import { confirmAction } from '@/utils/confirmAction'
+import { useLeaveGuard } from '@/composables/useLeaveGuard'
 
 import OverviewModule from '@/components/project/modules/OverviewModule.vue'
 import ScenariosModule from '@/components/project/modules/ScenariosModule.vue'
@@ -202,19 +203,19 @@ const framed = computed(() => {
 })
 
 // ── 草稿按项目隔离:离开保护 ─────────────────────────────────────
-// 模块/页签切换是同一路由记录的参数与 query 变更,不触发本守卫 ——
-// 草稿原样保留且归属不变;真正离开项目路由(去列表/聚合页/别的项目
-// 项目间切换同记录但换 projectId)时,该项目有未保存草稿须确认。
+// 模块/页签切换是同一路由记录的 query / 模块段变化,不算离开 —— 草稿原样
+// 保留且归属不变;真正离开项目路由(去列表/聚合页),或**同记录换项目**
+// (/projects/7/:m → /projects/8/:m:切换器「保留模块」与标签区 chip 都走
+// 这条路径;vue-router 对参数变化只触发 update 不触发 leave,守卫须两道
+// 都守 —— useLeaveGuard 的 recordKey)时,该项目有未保存草稿须确认。
 // 草稿归属 = draft store 的 draftProjectId(切片 10);无归属草稿
-// (个人空间)不受项目离开保护,身份变化才清。
-onBeforeRouteLeave(async () => {
-  const pid = projectId.value
-  if (!drafts.draft || drafts.draftProjectId !== pid) return true
-  return await confirmAction(
-    '该项目有未保存的草稿,离开后草稿将丢失(草稿归属当前项目,不会带到其它项目)。',
-    '离开项目?',
-    { danger: true, confirmButtonText: '丢弃草稿并离开' },
-  )
+// (个人空间)不受项目离开保护,身份变化才清。关页 / 刷新走 beforeunload。
+useLeaveGuard({
+  dirty: () => Boolean(drafts.draft) && drafts.draftProjectId === projectId.value,
+  recordKey: (route) => route.params.projectId,
+  message: '该项目有未保存的草稿,离开后草稿将丢失(草稿归属当前项目,不会带到其它项目)。',
+  title: '离开项目?',
+  confirmOptions: { danger: true, confirmButtonText: '丢弃草稿并离开' },
 })
 </script>
 

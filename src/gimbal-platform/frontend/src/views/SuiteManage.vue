@@ -183,6 +183,7 @@ import { toast } from '@/utils/toast'
 import { promptAction, confirmAction } from '@/utils/confirmAction'
 import { modeMeta } from '@/utils/suiteStructure'
 import { useSuiteActions } from '@/composables/useSuiteActions'
+import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { useAuthStore } from '@/stores/auth'
 import {
   COPY_LABEL, suiteCaps, suiteRowActions, type ProjectKind, type RowActionGroup,
@@ -358,6 +359,22 @@ async function save(): Promise<void> {
     }
   }
 }
+
+// ── 离开保护(DP-07 useLeaveGuard:全站同一口径):自动保存是 800ms 防抖,
+//    失败后 3s 重试;两个窗口内离开会静默丢改动(卸载即清定时器)——
+//    dirty 时拦截,确认 = 立即落盘再走,保存失败留在页面。同记录换场景集
+//    (A→B)同样是离开;页签 ?tab= 变化不是。
+useLeaveGuard({
+  dirty: () => saveState.value === 'dirty',
+  recordKey: (r) => r.params.id,
+  title: '未保存的修改',
+  message: '当前场景集有尚未保存的改动,离开将丢失这些改动。',
+  confirmOptions: { type: 'warning', confirmButtonText: '保存并离开', cancelButtonText: '留在本页' },
+  onConfirm: async () => {
+    await save()
+    return saveState.value !== 'dirty'
+  },
+})
 
 // ── 成员 / 单元 / 配置突变 ─────────────────────────────────────
 function onDrawerAdd(scenarioId: string, role: MemberRole = 'main'): void {

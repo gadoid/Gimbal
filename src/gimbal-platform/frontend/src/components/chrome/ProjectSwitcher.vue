@@ -62,7 +62,12 @@
           class="switcher-empty"
           data-testid="project-switcher-search-empty"
         >无匹配项目</p>
-        <section v-for="group in groups" :key="group.key" class="switcher-group">
+        <section
+          v-for="group in groups"
+          :key="group.key"
+          class="switcher-group"
+          :data-testid="`project-switcher-group-${group.key}`"
+        >
           <div class="switcher-group-label">{{ group.label }}</div>
           <button
             v-for="project in group.items"
@@ -75,10 +80,12 @@
             @click="choose(project)"
           >
             <span class="option-name">{{ project.name }}</span>
-            <span v-if="project.isDefault" class="option-badge">默认</span>
+            <!-- 最近访问行跨类型混排,带类型徽标(交互稿 §4.1);类型组行不加(组名已表达) -->
+            <span v-if="group.key === 'recent'" class="option-badge">{{ kindLabel(project.kind) }}</span>
+            <span v-if="project.isDefault && group.key !== 'recent'" class="option-badge">默认</span>
             <span v-if="project.id === activeProjectId" class="option-check" aria-label="当前项目">✓</span>
           </button>
-          <p v-if="!group.items.length" class="switcher-empty">暂无{{ group.label }}</p>
+          <p v-if="!group.items.length && group.key !== 'recent'" class="switcher-empty">暂无{{ group.label }}</p>
         </section>
       </template>
       <div class="switcher-footer">
@@ -93,19 +100,24 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { StarIcon } from '@radix-icons/vue'
 import { listProjects, type ProjectOut } from '@/api/projects'
+import { listRecentVisits } from '@/api/visits'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
 import { useActiveProject } from '@/composables/useActiveProject'
+import { useProjectSwitch } from '@/composables/useProjectSwitch'
+import { PROJECT_KIND_LABEL, projectKindShort } from '@/utils/projectKind'
 
 const router = useRouter()
-const route = useRoute()
 const auth = useAuthStore()
 const projectStore = useProjectStore()
 const { isPinned, toggle } = usePinnedProjects()
+// 切项目落点(保留模块 / 分析组换 projectId / 资源详情落对应模块列表 /
+// 其余落概览)与标签区同一口径 —— 规则见 useProjectSwitch
+const { switchTo } = useProjectSwitch()
 const root = ref<HTMLElement | null>(null)
 const projects = ref<ProjectOut[]>([])
 const loading = ref(false)
@@ -116,7 +128,7 @@ const searchInput = ref<HTMLInputElement | null>(null)
 
 // 当前项目与 Sidebar / ProjectTabs 同源(useActiveProject):路由项目;全局页上
 // 延续最近项目(交互稿 §7「顶部仍显示原项目」);进工作台 release 后恢复「选择项目」并禁用 ☆。
-const { routeProjectId, activeProjectId } = useActiveProject()
+const { activeProjectId } = useActiveProject()
 const pinned = computed(() => isPinned(activeProjectId.value))
 const current = computed(() =>
   projects.value.find((project) => project.id === activeProjectId.value)
@@ -138,17 +150,57 @@ const filteredProjects = computed(() => {
   if (!q) return projects.value
   return projects.value.filter((p) => p.name.toLowerCase().includes(q))
 })
+
+// ── 最近访问分组(DP-07;交互稿 §4.1「项目较多时,下拉优先展示最近访问」)
+// 数据源 = recent-visits kind=project(App.vue 进项目即记);每次打开下拉
+// 现取,按访问序取前 RECENT_LIMIT 个。名称 / 类型 / 可见性以项目列表为准
+// —— 读侧已静默剔除失权项目,列表里再对不上的(已删 / 列表在途)同样不
+// 出。读失败 = 无此分组(统计性便利,不弹错);迟到响应按发起序丢弃。
+// 检索态整组不出:结果只按类型归组,同一项目不重复出现。──
+const RECENT_LIMIT = 5
+const recentIds = ref<number[]>([])
+let recentSeq = 0
+const recentProjects = computed(() => {
+  const byId = new Map(projects.value.map((p) => [p.id, p]))
+  return recentIds.value.flatMap((id) => {
+    const hit = byId.get(id)
+    return hit ? [hit] : []
+  })
+})
+async function loadRecent(): Promise<void> {
+  const seq = ++recentSeq
+  try {
+    const rows = await listRecentVisits({ kind: 'project', limit: RECENT_LIMIT })
+    if (seq !== recentSeq) return
+    recentIds.value = rows
+      .map((r) => Number(r.objectId))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  } catch {
+    if (seq === recentSeq) recentIds.value = []
+  }
+}
+
+/** 类型分组(公共置顶,与项目列表页同序);徽标文案走 utils/projectKind 单点。 */
+const KIND_GROUPS: Array<{ key: string; label: string; kind: ProjectOut['kind'] }> = [
+  { key: 'public', label: PROJECT_KIND_LABEL.public, kind: 'public' },
+  // 交互稿 §4.1 组名:私有空间无成员,列表里都是自己的
+  { key: 'private', label: '我的私有空间', kind: 'private' },
+  { key: 'normal', label: PROJECT_KIND_LABEL.normal, kind: 'normal' },
+]
 const groups = computed(() => {
   const all = [
-    { key: 'public', label: '公共项目', items: filteredProjects.value.filter((p) => p.kind === 'public') },
-    { key: 'private', label: '私有项目', items: filteredProjects.value.filter((p) => p.kind === 'private') },
-    { key: 'normal', label: '普通项目', items: filteredProjects.value.filter((p) => p.kind === 'normal') },
+    { key: 'recent', label: '最近访问', items: recentProjects.value },
+    ...KIND_GROUPS.map((g) => ({
+      key: g.key, label: g.label, items: filteredProjects.value.filter((p) => p.kind === g.kind),
+    })),
   ]
-  return searching.value ? all.filter((g) => g.items.length > 0) : all
+  if (searching.value) return all.filter((g) => g.key !== 'recent' && g.items.length > 0)
+  // 最近访问是快捷入口不是分类:空则整组不出;类型组保留「暂无」提示
+  return all.filter((g) => g.key !== 'recent' || g.items.length > 0)
 })
 
 function kindLabel(kind: string): string {
-  return kind === 'private' ? '私有' : kind === 'public' ? '公共' : '普通'
+  return projectKindShort(kind)
 }
 
 /** ☆:钉 / 取消钉当前项目;钉后立即在标签区入列(含当前项目) */
@@ -173,26 +225,17 @@ async function loadProjects(): Promise<void> {
 async function toggleOpen(): Promise<void> {
   open.value = !open.value
   if (open.value) {
-    await loadProjects()
+    await Promise.all([loadProjects(), loadRecent()])
     // 加载完再聚焦(v-if 内的 input 需等渲染;失败态无 input,?. 兜底)
     await nextTick(() => searchInput.value?.focus())
   }
 }
 
-/** 分析组页面(执行记录 / 集成列表;V1.2 §2,组名原「观测 / 记录」):
- *  切项目保留列表类型,原地替换 ?projectId=(页面范围条与重取由
- *  query watch 承接)。 */
-const OBSERVE_PATHS = new Set(['/executions', '/integrations'])
-
+/** 选项目:落点由 useProjectSwitch 统一决定(保留模块 / 概览 / 对应模块
+ *  列表);页面有未保存内容由该页离开保护拦截,这里不重复处理。 */
 function choose(project: ProjectOut): void {
   open.value = false
-  if (OBSERVE_PATHS.has(route.path)) {
-    void router.push({ path: route.path, query: { projectId: String(project.id) } })
-    return
-  }
-  if (project.id === routeProjectId.value) return
-  // 裸项目路径:ProjectLayout 就绪后落首个可见模块 = 概览(registry 首位)。
-  void router.push(`/projects/${project.id}`)
+  void switchTo(project.id)
 }
 
 function openProjects(): void {

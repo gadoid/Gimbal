@@ -47,16 +47,18 @@ export const routes = [
     // /composer/new         新建 (空白草稿)
     // /composer/:scenarioId 编辑已有
     // ?step=1..4            直接跳到某一步
+    // meta.projectModule(DP-07 切换规则):资源详情页声明所属模块 ——
+    // 切项目时落目标项目的对应模块列表(useProjectSwitch)。
     path: '/composer/:scenarioId',
     component: () => import('@/views/CaseComposer.vue'),
-    meta: { requiresAuth: true, chromeMode: 'collapsed' as const },
+    meta: { requiresAuth: true, chromeMode: 'collapsed' as const, projectModule: 'scenarios' },
   },
   {
     // /scenarios/:scenarioId/detail — 场景详情页(数据驱动的可读渲染,
     // 数据源 = composer_scenarios 读侧结构)
     path: '/scenarios/:scenarioId/detail',
     component: () => import('@/views/ScenarioDetailView.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectModule: 'scenarios' },
   },
   // 数据集独立路由已退役(D1,重构方案 Phase 2 批次 0):数据集是方案的
   // 实现模块,能力由方案工作台 SchemeDataSection 承接,不设独立入口。
@@ -73,13 +75,13 @@ export const routes = [
     // 断言管理编辑器 — 场景级注册表(spec v2 §7)
     path: '/scenarios/:scenarioId/assertions',
     component: () => import('@/views/AssertionRegistryEditor.vue'),
-    meta: { requiresAuth: true, chromeMode: 'collapsed' as const },
+    meta: { requiresAuth: true, chromeMode: 'collapsed' as const, projectModule: 'scenarios' },
   },
   {
     // /scenarios/:scenarioId/schemes — 方案工作台(spec 2026-09-14 §6)
     path: '/scenarios/:scenarioId/schemes',
     component: () => import('@/views/SchemeWorkbench.vue'),
-    meta: { requiresAuth: true, chromeMode: 'collapsed' as const },
+    meta: { requiresAuth: true, chromeMode: 'collapsed' as const, projectModule: 'scenarios' },
   },
   // FE-07(2026-11-20 审计,决策 2B):/carry-config 路由撤除 —— 终点
   // (ProjectConfigPanel)从不消费 ?path 深链,是一条断在中途的导航;
@@ -209,13 +211,15 @@ export const routes = [
   {
     path: '/executions/:id(\\d+)',
     component: () => import('@/views/Executions.vue'),
-    meta: { requiresAuth: true },
+    // meta.projectList(DP-07):执行详情属分析组「执行记录」—— 切项目时落
+    // 目标项目范围的执行记录列表(执行记录不是项目模块)
+    meta: { requiresAuth: true, projectList: '/executions' },
   },
   {
     // P2-07/C10:日志分析页(单执行事件/日志组合筛选)
     path: '/executions/:id(\\d+)/events',
     component: () => import('@/views/ExecutionEvents.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectList: '/executions' },
   },
   {
     // C6/P3-04:调试台(运行中调试执行的命令/输出/事件代理)。
@@ -223,7 +227,7 @@ export const routes = [
     //)
     path: '/executions/:id(\\d+)/debug',
     component: () => import('@/views/DebugConsole.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectList: '/executions' },
   },
   // ── 项目(M2a S7.1 IA 修正:一级入口;公共项目 = 置顶默认项目)──
   {
@@ -234,7 +238,7 @@ export const routes = [
   {
     path: '/projects/:projectId(\\d+)/integrations/:taskId(\\d+)',
     component: () => import('@/views/IntegrationDetail.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectModule: 'integrations' },
   },
   {
     // UPC M4 切片 11(冻结设计 §10):统一大容器 ProjectLayout,
@@ -271,12 +275,12 @@ export const routes = [
     path: '/suites/:id(\\d+)/compose',
     alias: '/suites/:id(new)',
     component: () => import('@/views/SuiteCompose.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectModule: 'suites' },
   },
   {
     path: '/suites/:id(\\d+)',
     component: () => import('@/views/SuiteManage.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectModule: 'suites' },
   },
   {
     // 集成(外部系统集成 P1):功能(定时任务 → 工作台卡片)+
@@ -291,7 +295,7 @@ export const routes = [
     // IntegrationCenter 重定向进来。
     path: '/integrations/:taskId',
     component: () => import('@/views/IntegrationDetail.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, projectModule: 'integrations' },
   },
   {
     // 数据分析(执行设计 §4:本期延后)— 说明页:前置(行级/步骤级结果

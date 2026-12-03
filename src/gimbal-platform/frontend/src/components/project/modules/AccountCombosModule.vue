@@ -261,7 +261,7 @@
     <div v-if="diagRow" class="acb-mask" @click.self="closeDiag">
       <div class="acb-dialog" data-testid="prj-acb-diag-dialog">
         <h3>诊断:{{ diagRow.name }}</h3>
-        <p class="hint">条目注册事实与解析信号(查看者 = 本人池;项目池仅普通项目)——
+        <p class="hint">条目注册事实与解析信号(查看者 = 本人池;项目池仅协作项目)——
           不含任何账号信息。</p>
         <div v-if="diagLoading" class="hint">加载中…</div>
         <table v-else-if="diag?.entries.length" class="probe-table">

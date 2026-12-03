@@ -78,19 +78,18 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useProjectNames } from '@/composables/useProjectNames'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
 import { useActiveProject } from '@/composables/useActiveProject'
-import { isModuleKey } from '@/router/projectModules'
+import { useProjectSwitch } from '@/composables/useProjectSwitch'
 
-const route = useRoute()
-const router = useRouter()
 const { ids, unpin } = usePinnedProjects()
 const { nameOf } = useProjectNames()
+// 切项目落点与切换器同一口径(保留模块 / 概览 / 对应模块列表)
+const { switchTo: switchProject } = useProjectSwitch()
 
 // 当前项目:与 Sidebar / ProjectSwitcher 同一口径(useActiveProject):路由项目,
 // 全局页上延续最近项目(chip 高亮);进工作台后不高亮任何标签,点任意已钉标签都可直接跳回。
@@ -99,13 +98,11 @@ const { activeProjectId: activeId } = useActiveProject()
 const tabs = computed(() => ids.value
   .map((id) => ({ id, name: nameOf(id) ?? `项目 #${id}`, active: id === activeId.value })))
 
-/** 切项目保留当前模块(模块键合法才算;其余落项目首页 → 首个可见模块);
- *  点当前项目的 chip = 原地,不发起重复导航 */
+/** 点当前项目的 chip = 原地,不发起重复导航;其余走 useProjectSwitch
+ *  (项目页保留模块,资源详情落对应模块列表,其余落项目首页 → 首个可见模块) */
 function switchTo(id: number): void {
   if (id === activeId.value) return
-  const module = typeof route.params.module === 'string' && isModuleKey(route.params.module)
-    ? route.params.module : ''
-  void router.push(module ? `/projects/${id}/${module}` : `/projects/${id}`)
+  void switchProject(id)
 }
 
 // ── 溢出规划:实测 chip 宽度 → 能放几颗,其余进「+N」────────────

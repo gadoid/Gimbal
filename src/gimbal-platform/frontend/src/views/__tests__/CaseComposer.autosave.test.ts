@@ -4,8 +4,10 @@
  * - 加载完成不触发伪 dirty 的自动保存(watch 在 loadScenario 赋值上也会触发);
  * - 保存进行中的编辑不被吞:保存完成后 dirty 保留,防抖再存最新草稿;
  * - 运行前 flush:dirty 未到防抖窗口即点运行 → 先保存再开弹窗/发起;
- * - 离开防线:dirty 时 beforeunload preventDefault;onBeforeRouteLeave 三选
- *   (保存并离开 / 放弃修改并离开 / ESC 留下)。
+ * - 离开防线(useLeaveGuard,DP-07 抽出):dirty 时 beforeunload preventDefault;
+ *   路由离开两态(保存并离开 / ESC 留下,v2.2 收敛);同记录换场景(A→B)
+ *   同样是离开被编辑的场景 —— 参数变化只触发 update,守卫靠 recordKey 补上;
+ *   query 变化(?step=)不是离开。
  *
  * 建件:真实 vue-router(memory history + router-view 挂载)而非模块 mock —
  * onBeforeRouteLeave 只在真实路由上下文注册。fake timers 仅 fake
@@ -277,6 +279,45 @@ describe('CaseComposer — 防抖自动保存', () => {
     await router.push('/scenarios')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/scenarios')
+    expect(confirmSpy).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('dirty + 同记录换场景(A→B)= 离开被编辑的场景:同样拦截;保存并离开 = 先存原场景再换', async () => {
+    vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario(false))
+    const update = vi.fn().mockResolvedValue(saved(sampleScenario(true)))
+    vi.spyOn(api, 'updateScenario').mockImplementation(update)
+    const w = await mountPage()
+    await w.find('button[role="switch"]').trigger('click')
+    await flushPromises()
+
+    // 取消 → 留在原场景(参数变化不触发 leave,守卫靠 recordKey 补上)
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(false)
+    await router.push('/composer/sc-other').catch(() => { /* 守卫中止导航 */ })
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/composer/sc-demo')
+    expect(update).not.toHaveBeenCalled()
+
+    // 保存并离开 → 先存原场景(sc-demo),再换到 B
+    vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(true)
+    await router.push('/composer/sc-other')
+    await flushPromises()
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0][0]).toBe('sc-demo')
+    expect(router.currentRoute.value.path).toBe('/composer/sc-other')
+    w.unmount()
+  })
+
+  it('dirty + query 变化(?step=)不是离开:不弹窗', async () => {
+    vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario(false))
+    const confirmSpy = vi.mocked(confirmModule.confirmAction)
+    const w = await mountPage()
+    await w.find('button[role="switch"]').trigger('click')
+    await flushPromises()
+
+    await router.push('/composer/sc-demo?step=2')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/composer/sc-demo?step=2')
     expect(confirmSpy).not.toHaveBeenCalled()
     w.unmount()
   })

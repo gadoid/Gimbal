@@ -17,8 +17,13 @@ import { getProjectContext } from '@/api/projects'
 import { usePinnedProjects, PINNED_MAX } from '@/composables/usePinnedProjects'
 import { useProjectStore } from '@/stores/project'
 
-const mockRoute: { path: string; params: Record<string, string>; query: Record<string, unknown> } = {
-  path: '/projects/7/scenarios', params: { projectId: '7', module: 'scenarios' }, query: {},
+const mockRoute: {
+  path: string
+  params: Record<string, string>
+  query: Record<string, unknown>
+  meta: Record<string, unknown>
+} = {
+  path: '/projects/7/scenarios', params: { projectId: '7', module: 'scenarios' }, query: {}, meta: {},
 }
 const push = vi.fn()
 vi.mock('vue-router', async (importOriginal) => {
@@ -88,6 +93,7 @@ describe('ProjectTabs', () => {
     usePinnedProjects().ids.value = []
     mockRoute.path = '/projects/7/scenarios'
     mockRoute.params = { projectId: '7', module: 'scenarios' }
+    mockRoute.meta = {}
     push.mockReset()
   })
 
@@ -122,10 +128,31 @@ describe('ProjectTabs', () => {
     expect(push).toHaveBeenCalledWith('/projects/8/scenarios')
     // 不在项目页(当前项目 ≠ 8)→ 落项目首页
     mockRoute.params = {}
-    mockRoute.path = '/executions'
+    mockRoute.path = '/services'
     await flushPromises()
     await w.get('[data-testid="project-tab-8"]').trigger('click')
     expect(push).toHaveBeenLastCalledWith('/projects/8')
+    w.unmount()
+  })
+
+  it('DP-07 切换规则与切换器同源:分析组列表换 projectId;资源详情落目标项目的对应模块列表', async () => {
+    usePinnedProjects().toggle(8)
+    const w = await mountTabs()
+    // 分析组列表(执行记录):保留列表类型,原地替换 ?projectId
+    mockRoute.params = {}
+    mockRoute.path = '/executions'
+    mockRoute.meta = {}
+    await flushPromises()
+    await w.get('[data-testid="project-tab-8"]').trigger('click')
+    expect(push).toHaveBeenLastCalledWith({ path: '/executions', query: { projectId: '8' } })
+
+    // 资源详情(编排器):目标项目的场景库
+    mockRoute.params = { scenarioId: 'sc-1' }
+    mockRoute.path = '/composer/sc-1'
+    mockRoute.meta = { projectModule: 'scenarios' }
+    await flushPromises()
+    await w.get('[data-testid="project-tab-8"]').trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/projects/8/scenarios')
     w.unmount()
   })
 

@@ -397,6 +397,35 @@ describe('草稿隔离与离开保护(验收:未保存草稿保持正确归属)'
     expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
   })
 
+  it('项目间切换(同记录换 projectId)有未保存草稿 → 同样确认(换参不触发 leave,守卫须补 update);取消 = 留在原项目', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/scenarios')
+    const drafts = useScenarioDraftStore()
+    drafts.setDraft(draftOf(), 7)
+
+    // 切换器「保留模块」与标签区 chip 都走这条路径:/projects/7/:m → /projects/8/:m
+    const nav = router.push('/projects/8/scenarios')
+    await vi.waitFor(() => expect(dialogState.current).not.toBeNull())
+    expect(dialogState.current?.title).toBe('离开项目?')
+    expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
+    cancelDialog()
+    await nav
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
+    expect(drafts.draft).not.toBeNull()
+    expect(drafts.draftProjectId).toBe(7)
+
+    // 确认 → 放行,草稿仍归原项目(不带到项目 8)
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(8))
+    const again = router.push('/projects/8/scenarios')
+    await vi.waitFor(() => expect(dialogState.current).not.toBeNull())
+    acceptDialog()
+    await again
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/8/scenarios')
+    expect(drafts.draftProjectId).toBe(7)
+  })
+
   it('项目间切换(同记录换 projectId)= 重进:ready 前旧项目内容不可见', async () => {
     vi.mocked(projectsApi.getProjectContext)
       .mockResolvedValueOnce(ctxOf(7, 'normal', { name: 'A 项目' }))

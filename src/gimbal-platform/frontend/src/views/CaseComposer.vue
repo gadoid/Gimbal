@@ -288,7 +288,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
 import ScenarioExportMenu from '@/components/ScenarioExportMenu.vue'
 import CaseComposerMeta from '@/components/composer/CaseComposerMeta.vue'
@@ -298,6 +298,7 @@ import CaseComposerCanvas from '@/components/composer/CaseComposerCanvas.vue'
 import RunDialog from '@/components/composer/RunDialog.vue'
 import ConstantPoolPanel from '@/components/composer/ConstantPoolPanel.vue'
 import { provideInsertTarget, useInsertTarget } from '@/composables/useInsertTarget'
+import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { useSystemPrefill } from '@/composables/useSystemPrefill'
 import { seedPoolVarIntoDefinition } from '@/utils/pool-var'
 import { deriveSystem } from '@/utils/service-alias'
@@ -776,33 +777,26 @@ const catalogNames = ref<Set<string>>(new Set())
 /** 目录权威映射 service → system(endpoint 条目自带 system 字段)。 */
 const systemByService = ref<Map<string, string>>(new Map())
 
-// ── 离开防线:dirty 时拦截(自动保存把窗口缩到 ≤2.5s,这里是兜底;
-//    新建未保存场景无自动保存,全靠这里)──────────────────────────
-function onBeforeUnload(e: BeforeUnloadEvent): void {
-  if (!dirty.value) return
-  e.preventDefault()
-  e.returnValue = ''   // 旧版 Chrome 要求显式赋值才弹原生提示
-}
-
-// 三选(distinguishCancelAndClose):确认=保存并离开;cancel=放弃修改并
-// 离开;ESC/关闭=留下。无名/未保存过的场景没有「保存并离开」可走 — 确认
-// 钮退化为直接离开。保存失败 → 留在页面(错误 toast 由 manual 路径弹出)。
-onBeforeRouteLeave(async () => {
-  if (!dirty.value) return true
-  const canSave = Boolean(scenario.value && meta.value.name)
-  // 原型修订 v2.2:未保存离开拦截走 confirmAction(两态收敛 —
-  // 原"放弃修改并离开"捷径取消,想放弃可先手动放弃再离开)
-  const ok = await confirmAction(
-    `当前有未保存的修改${canSave ? '' : '(场景尚未保存过)'},离开将丢失本次编辑。`,
-    '未保存的修改',
-    {
-      type: 'warning',
-      confirmButtonText: canSave ? '保存并离开' : '离开',
-      cancelButtonText: '留在本页',
-    },
-  )
-  if (!ok) return false                    // 取消/ESC → 留下
-  return canSave ? await saveDraft(false, false, false) : true
+// ── 离开防线(DP-07 useLeaveGuard:全站同一口径):dirty 时拦截(自动保存
+//    把窗口缩到 ≤2.5s,这里是兜底;新建未保存场景无自动保存,全靠这里)。
+//    确认 = 保存并离开;无名 / 未保存过的场景没有「保存并离开」可走 —— 确认
+//    钮退化为直接离开;保存失败 → 留在页面(错误 toast 由 manual 路径弹出)。
+//    recordKey = scenarioId:同记录换场景(A→B,检索面板 / 通知深链)同样是
+//    离开被编辑的场景;?step= / ?runScheme= 等 query 变化不是。
+//    原型修订 v2.2:未保存离开拦截走 confirmAction 两态收敛(原"放弃修改
+//    并离开"捷径取消,想放弃可先手动放弃再离开)。
+const canSaveDraft = computed(() => Boolean(scenario.value && meta.value.name))
+useLeaveGuard({
+  dirty: () => dirty.value,
+  recordKey: (route) => route.params.scenarioId,
+  title: '未保存的修改',
+  message: () => `当前有未保存的修改${canSaveDraft.value ? '' : '(场景尚未保存过)'},离开将丢失本次编辑。`,
+  confirmOptions: () => ({
+    type: 'warning',
+    confirmButtonText: canSaveDraft.value ? '保存并离开' : '离开',
+    cancelButtonText: '留在本页',
+  }),
+  onConfirm: () => (canSaveDraft.value ? saveDraft(false, false, false) : true),
 })
 
 // ── 回顶(step4 字段编辑器长页面;el-backtop 内建行为的等价自绘)──
@@ -862,7 +856,6 @@ onMounted(async () => {
   if (scenario.value) checkSystemMismatch()
   if (rootEl.value) inserter.start(rootEl.value)
   void constantsStore.ensureEntries().catch(() => {})
-  window.addEventListener('beforeunload', onBeforeUnload)
 })
 
 // 运行成功后跳详情页的延迟定时器 — 组件卸载时必须清除，否则用户在
@@ -877,7 +870,6 @@ onUnmounted(() => {
     clearTimeout(autoSaveTimer)
     autoSaveTimer = null
   }
-  window.removeEventListener('beforeunload', onBeforeUnload)
   inserter.stop()
 })
 

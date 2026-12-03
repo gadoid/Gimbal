@@ -140,7 +140,7 @@ describe('默认检索源 — 参数下推与命中映射', () => {
       total: 1, page: 1, pageSize: 5, failedTotal: 0,
     } as never)
     const by = Object.fromEntries(DEFAULT_SEARCH_SOURCES.map((s) => [s.key, s]))
-    expect(await by.projects!.search('订单')).toEqual([{ group: 'projects', label: '订单中心', sub: '普通', to: '/projects/1' }])
+    expect(await by.projects!.search('订单')).toEqual([{ group: 'projects', label: '订单中心', sub: '协作', to: '/projects/1' }])
     expect(await by.scenarios!.search('登录')).toEqual([{ group: 'scenarios', label: '登录验证', sub: '私有 · qa', to: '/scenarios/sc-1/detail' }])
     expect(composer.listScenarioOptions).toHaveBeenCalledWith({ q: '登录', scope: 'all', page_size: 5 })
     expect(await by.suites!.search('冒烟')).toEqual([{ group: 'suites', label: '冒烟集', sub: 'aggregate · 4 场景', to: '/suites/3' }])

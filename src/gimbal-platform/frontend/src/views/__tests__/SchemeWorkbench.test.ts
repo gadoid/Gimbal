@@ -5,10 +5,16 @@ import * as api from '@/api/scenario-composer'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
 
 const push = vi.hoisted(() => vi.fn())
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { scenarioId: 'sc-wb' }, query: {} }),
-  useRouter: () => ({ push }),
-}))
+vi.mock('vue-router', async (importOriginal) => {
+  // 真实导出铺底(...actual):SchemeWorkbench 经 useLeaveGuard 注册
+  // onBeforeRouteLeave / onBeforeRouteUpdate —— 裸 mock 不带这两个导出会抛
+  const actual = await importOriginal<typeof import('vue-router')>()
+  return {
+    ...actual,
+    useRoute: () => ({ params: { scenarioId: 'sc-wb' }, query: {} }),
+    useRouter: () => ({ push }),
+  }
+})
 vi.mock('@/api/http', () => ({ default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 
 const SCHEME_DEFAULT = {

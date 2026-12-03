@@ -4,11 +4,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectSwitcher from '@/components/chrome/ProjectSwitcher.vue'
 import { getProjectContext, listProjects } from '@/api/projects'
+import { listRecentVisits, type RecentVisitItem } from '@/api/visits'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
 
 vi.mock('@/api/projects', () => ({ listProjects: vi.fn(), getProjectContext: vi.fn() }))
+vi.mock('@/api/visits', () => ({ listRecentVisits: vi.fn(), recordVisit: vi.fn() }))
 
 function makeRouter() {
   return createRouter({
@@ -17,6 +19,10 @@ function makeRouter() {
       { path: '/home', component: { template: '<div/>' } },
       { path: '/projects', component: { template: '<div/>' } },
       { path: '/services', component: { template: '<div/>' } },
+      // 分析组列表 / 资源详情:带 DP-07 切换规则依赖的 meta(与真实路由表同标注)
+      { path: '/executions', component: { template: '<div/>' } },
+      { path: '/executions/:id', component: { template: '<div/>' }, meta: { projectList: '/executions' } },
+      { path: '/composer/:scenarioId', component: { template: '<div/>' }, meta: { projectModule: 'scenarios' } },
       { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', component: { template: '<div/>' } },
     ],
   })
@@ -46,9 +52,10 @@ describe('ProjectSwitcher', () => {
       { id: 1, name: '公共', kind: 'public' },
       { id: 7, name: '团队项目', kind: 'normal' },
     ] as never)
+    vi.mocked(listRecentVisits).mockReset().mockResolvedValue([])
   })
 
-  it('按公共、私有、普通分组展示可见项目', async () => {
+  it('按公共、私有空间、协作分组展示可见项目;无最近访问时不出该组', async () => {
     const { wrapper } = await mountSwitcher()
     const trigger = wrapper.get('[data-testid="project-switcher-trigger"]')
     expect(trigger.text()).toContain('默认空间')
@@ -56,22 +63,128 @@ describe('ProjectSwitcher', () => {
     expect(trigger.find('.switcher-dot').exists()).toBe(false)
     await trigger.trigger('click')
     expect(wrapper.findAll('.switcher-group-label').map((node) => node.text())).toEqual([
-      '公共项目', '私有项目', '普通项目',
+      '公共项目', '我的私有空间', '协作项目',
     ])
+    expect(wrapper.find('[data-testid="project-switcher-group-recent"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).toContain('selected')
     expect(wrapper.find('[data-testid="project-switcher-option-1"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="project-switcher-option-7"]').exists()).toBe(true)
+    // 类型徽标:普通 → 协作
+    expect(wrapper.get('[data-testid="project-switcher-trigger"]').text()).toContain('私有')
     wrapper.unmount()
   })
 
-  it('选择项目后进入项目根路径并由 ProjectLayout 修正模块', async () => {
+  it('DP-07 切换保留模块:项目模块页选其他项目 → 目标项目的同一模块(不可见由 ProjectLayout 修正)', async () => {
     const { wrapper, router } = await mountSwitcher()
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
     await wrapper.find('[data-testid="project-switcher-option-7"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/7')
+    expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
     expect(wrapper.find('[data-testid="project-switcher-menu"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('DP-07 切换规则:工作台 / 全局页 → 概览;资源详情 → 对应模块列表;分析组列表与执行详情 → 换项目范围', async () => {
+    // 工作台:目标项目概览(裸路径)
+    const home = await mountSwitcher('/home')
+    await home.wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await home.wrapper.find('[data-testid="project-switcher-option-7"]').trigger('click')
+    await flushPromises()
+    expect(home.router.currentRoute.value.path).toBe('/projects/7')
+    home.wrapper.unmount()
+
+    // 全局页:同上
+    const global = await mountSwitcher('/services')
+    await global.wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await global.wrapper.find('[data-testid="project-switcher-option-7"]').trigger('click')
+    await flushPromises()
+    expect(global.router.currentRoute.value.path).toBe('/projects/7')
+    global.wrapper.unmount()
+
+    // 资源详情(编排器):目标项目的场景库
+    const composer = await mountSwitcher('/composer/sc-1')
+    await composer.wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await composer.wrapper.find('[data-testid="project-switcher-option-7"]').trigger('click')
+    await flushPromises()
+    expect(composer.router.currentRoute.value.path).toBe('/projects/7/scenarios')
+    composer.wrapper.unmount()
+
+    // 分析组列表:保留列表类型,原地替换 ?projectId(其余筛选不带走)
+    const list = await mountSwitcher('/executions?projectId=18&status=failed')
+    await list.wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await list.wrapper.find('[data-testid="project-switcher-option-7"]').trigger('click')
+    await flushPromises()
+    expect(list.router.currentRoute.value.fullPath).toBe('/executions?projectId=7')
+    list.wrapper.unmount()
+
+    // 执行详情:目标项目范围的执行记录列表
+    const detail = await mountSwitcher('/executions/123')
+    await detail.wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+    await detail.wrapper.find('[data-testid="project-switcher-option-7"]').trigger('click')
+    await flushPromises()
+    expect(detail.router.currentRoute.value.fullPath).toBe('/executions?projectId=7')
+    detail.wrapper.unmount()
+  })
+
+  describe('最近访问分组(DP-07;数据源 = recent-visits kind=project)', () => {
+    function visit(objectId: string): RecentVisitItem {
+      return {
+        kind: 'project', objectId, title: `项目 ${objectId}`, projectId: Number(objectId),
+        visitedAt: '2026-12-03T00:00:00Z', visitCount: 1,
+      }
+    }
+
+    it('置顶展示、按访问序;行带类型徽标;列表里对不上的项目(已删 / 失权)不展示', async () => {
+      vi.mocked(listRecentVisits).mockResolvedValue([visit('7'), visit('18'), visit('999'), visit('19')])
+      const { wrapper, router } = await mountSwitcher()
+      // 挂载不取;每次打开下拉现取(与项目列表同拍)
+      expect(listRecentVisits).not.toHaveBeenCalled()
+      await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+      await flushPromises()
+      expect(listRecentVisits).toHaveBeenCalledWith({ kind: 'project', limit: 5 })
+      expect(wrapper.findAll('.switcher-group-label').map((node) => node.text())).toEqual([
+        '最近访问', '公共项目', '我的私有空间', '协作项目',
+      ])
+      const recent = wrapper.get('[data-testid="project-switcher-group-recent"]')
+      const rows = recent.findAll('.switcher-option')
+      expect(rows.map((r) => r.find('.option-name').text())).toEqual(['团队项目', '默认空间', '备用空间'])
+      // 类型徽标:协作 / 私有;当前项目 ✓ 同样标在最近访问行
+      expect(rows.map((r) => r.find('.option-badge').text())).toEqual(['协作', '私有', '私有'])
+      expect(rows[0]!.find('.option-check').exists()).toBe(false)
+      expect(rows[1]!.find('.option-check').exists()).toBe(true)
+      expect(rows[1]!.classes()).toContain('selected')
+      // 类型组照常全量(最近访问是快捷入口,不替代完整列表)
+      expect(wrapper.findAll('.switcher-option')).toHaveLength(7)
+      // 点最近访问行 = 切项目(保留模块)
+      await rows[0]!.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
+      wrapper.unmount()
+    })
+
+    it('检索态不出最近访问(结果只按类型归组,同一项目不重复)', async () => {
+      vi.mocked(listRecentVisits).mockResolvedValue([visit('7'), visit('18')])
+      const { wrapper } = await mountSwitcher()
+      await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="project-switcher-group-recent"]').exists()).toBe(true)
+      await wrapper.get('[data-testid="project-switcher-search"]').setValue('项目')
+      expect(wrapper.find('[data-testid="project-switcher-group-recent"]').exists()).toBe(false)
+      expect(wrapper.findAll('.switcher-option').map((n) => n.find('.option-name').text())).toEqual(['团队项目'])
+      wrapper.unmount()
+    })
+
+    it('读失败 = 无此分组,不弹错也不影响项目列表', async () => {
+      vi.mocked(listRecentVisits).mockRejectedValue(new Error('boom'))
+      const { wrapper } = await mountSwitcher()
+      await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="project-switcher-group-recent"]').exists()).toBe(false)
+      expect(wrapper.findAll('.switcher-group-label').map((node) => node.text())).toEqual([
+        '公共项目', '我的私有空间', '协作项目',
+      ])
+      wrapper.unmount()
+    })
   })
 
   it('每次打开下拉都会刷新项目列表', async () => {
@@ -203,12 +316,12 @@ describe('ProjectSwitcher', () => {
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
     const search = wrapper.get('[data-testid="project-switcher-search"]')
     await search.setValue('空间')
-    // 命中「默认空间/备用空间」:仅私有组,顺序仍是公共→私有→普通的投影
-    expect(wrapper.findAll('.switcher-group-label').map((n) => n.text())).toEqual(['私有项目'])
+    // 命中「默认空间/备用空间」:仅私有空间组,顺序仍是公共→私有→协作的投影
+    expect(wrapper.findAll('.switcher-group-label').map((n) => n.text())).toEqual(['我的私有空间'])
     expect(wrapper.findAll('.switcher-option').length).toBe(2)
     await search.setValue('')
     expect(wrapper.findAll('.switcher-group-label').map((n) => n.text())).toEqual([
-      '公共项目', '私有项目', '普通项目',
+      '公共项目', '我的私有空间', '协作项目',
     ])
     expect(wrapper.findAll('.switcher-option').length).toBe(4)
     wrapper.unmount()

@@ -302,7 +302,7 @@ async function createGlobalTask(body: {
       return createProjectIntegrationTask(scenPid, { ...body, visibility: 'public' })
     }
     if (form.visibility === 'public') {
-      throw new Error('普通项目内的场景只能创建项目内可见模板(公共模板须场景在公共项目)')
+      throw new Error('协作项目内的场景只能创建项目内可见模板(公共模板须场景在公共项目)')
     }
     return createProjectIntegrationTask(scenPid, { ...body, visibility: 'private' })
   }
