@@ -743,7 +743,7 @@ P1(均为「链统一了,喂进链的参数/快照错位」),先行修复:
   - 场景页签换共享骨架：新组件 `ProjectScenariosTab`（`useScenarioListView
     ('project', {projectId})`:检索/facets/分组/分页全下推 + 「★ 仅看关注」
     project 桶专属;列面不变）;
-  - `ProjectMembersPanel`：场景/用例集两列 + 「导出 CSV」
+  - `ProjectMembersPanel`：场景/场景集两列 + 「导出 CSV」
     （papaparse unparse + BOM,全量成员台账口径,不受前端筛选影响）;
   - `InstanceCredentialMatchPanel`：五路 Promise.all → 单聚合端点
     （含加载失败显式提示）;
@@ -2228,7 +2228,7 @@ scope 过滤保留)· 5173 实测(条目 `e2e-ref1` 直出 + 复制引用)。
   - **按所属 Suite 筛选**:场景列表 `?suiteId=`(suite_members 反查
     id 集 → PG `_filter_clauses` IN 下推 + Python 兜底双侧;空集/
     不存在 id 恒假返回空,不 404 不泄露存在性);前端 project 桶
-    工具条下拉 `prj-scen-suite`(下拉源 = 本项目用例集 `listSuites`,
+    工具条下拉 `prj-scen-suite`(下拉源 = 本项目场景集 `listSuites`,
     读失败不渲染 —— FE-02 纪律;`useScenarioListView` 增 `suiteId`
     ref 进 params,useServerList 的 params watch 自动回页 1)。
 - **契约面**:openapi.json/error-codes.json 快照重生(error-codes 仅

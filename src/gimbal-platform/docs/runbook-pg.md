@@ -98,6 +98,131 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-03 10:4x — 0079_project_bindings 原地升级**(共享开发机
+  `test-dev-server` / :8188 部署轮,工作树 = `b4150baa` + **未提交**的项目
+  概览实现(docs/project_view/项目概览设计方案-V1.2 全量:概览模块 +
+  观测分组 + `project_bindings` 只读绑定面)):迁移先行 —— live 停在
+  0078,head 0079。部署前预检:vue-tsc 0 / 前端全量 1795 passed /
+  后端定向 24 passed(概览 + 契约 + 迁移 head 钉)。备份
+  `backups/gimbal_pre_0079_20261203_104853.dump`(345K,pg_restore
+  --list 53 TABLE DATA 与 live 53 表逐一对账无缺)→ backend 目录
+  `alembic upgrade head` 一步 0078→0079;终态核对:public 53→54 表
+  (新增 `project_bindings`:pkey / `uq_project_bindings_target` /
+  `ck_project_bindings_category` / `ck_project_bindings_url_scheme` /
+  projects CASCADE FK / `ix_project_bindings_scope`,0 行),存量零变更
+  (纯加表)。前端 vite build 通过,`redesign-demo.html` /
+  `workbench-card-demo.html` 两设计稿页删后再发,旧包留
+  `dist.bak-20261203-1049`;仅重启 `gimbal-platform`(plate 零变更)。
+  探活:health 200、新端点 `/api/projects/1/bindings` 未登录 401 在位、
+  :8188 首页 200 且产物哈希 `index-BO9vz-Df.js` 与 dist 逐字一致
+  (登录态端到端未做)。0079 带 downgrade,回滚 = downgrade 至 0078 或
+  dump 重放(§5)。附:本轮工作树另含并行未提交改动(`row_caps.py` 等
+  场景集回归批,重启前 `from app.main import app` 导入自检通过;该批
+  归属另一工作流,提交时须与本轮分拆)。**10:5x 补充轮**:概览动态
+  时间线补发起者显示(后端 `owner_name` 台账快照 P2-2 既有出参,
+  前端漏消费):vue-tsc 0 / 概览相关 19 passed → 重建换包,旧包留
+  `dist.bak-20261203-1055`,:8188 产物哈希 `index-Cjyepid6.js` 一致,
+  后端零变更未重启。live 数据核对:带项目快照的执行仅项目 21 两行
+  (2026-12-02)——其余项目动态空态属数据面,非接线缺失。**11:0x 二补**:
+  「未知」真根因 = `ExecutionListItemOut` 未声明 `owner_name`(serializer
+  已算,pydantic v2 默认忽略多余入参 → 出参静默丢弃;详情模型
+  `ExecutionOut.owner_name` 一直有)——补列后序列化探针(live 两行)
+  实测 `'Administrator'`;契约快照 + 前端生成物重生,执行域 148 passed;
+  概览项目介绍区增 收藏 ☆(usePinnedProjects 顶栏同源)与 设置
+  (settings 模块按能力显隐)两钮;重启 gimbal-platform + 重建换包
+  (health 200 / 新端点 401 / :8188 哈希 `index-BivvgYWz.js` 一致,
+  旧包 `dist.bak-20261203-1102`)。**11:0x–11:1x 三轮小补**(纯前端):
+  概览收藏 ☆ 终态 = 未收藏原色描边 / 已收藏实心金色填充,金色与顶栏
+  切换器 pin-star 同一颗(`--proof-dark-warning`,暗色稳定名)—— 中途
+  一次「恒实心」误改已回退;重建换包 `index-7b8d4oM5.js`(途经
+  `index-WEpAdNy9.js`),后端未动,旧包 `dist.bak-20261203-1108`。
+  **四补**:编辑简介 / 设置改图标钮(Pencil1Icon / GearIcon,纯图标
+  补 aria-label + title),与 ☆ 同几何同 hover 语义;重建换包
+  `index-Brh6x8Zm.js`,后端未动。**五补(数据面,非部署)**:公共项目
+  (id=1)简介平台侧 SQL 直写落库 —— 写面按设计对全员关闭
+  (`patch_project` 409 `public_project_protected`),简介属系统侧资产,
+  落库与治理口径自洽;概览只读渲染(`white-space: pre-wrap`),无代码
+  变更、无重启,原值为 NULL(可清空回退);文案两轮收敛(治理细节段
+  按反馈精简为一句话)。**六补(纯前端)**:侧栏分组改名「观测 / 记录」
+  →「分析」(用户拍板;Sidebar 标签 + 21 测试断言 + 注释口径,
+  V1.2 稿与回归文档补命名修订注记,OBSERVE_PATHS 等内部标识不动);
+  vue-tsc 0 / Sidebar 21 passed → 重建换包 `index-D3Vf8bVt.js`,后端
+  未动,旧包 `dist.bak-20261203-1243`。**七补(纯前端)**:执行记录 /
+  集成列表的「当前范围」横幅精简为左上只读「数据范围」徽章(全局态
+  「数据范围：全局」,项目态「数据范围：<项目名>」;移除「查看全部
+  可见记录」回全局钮,集成侧保留「去管理」直达项目可写面 —— 回全局
+  走侧栏入口 / 无参深链,V1.2 §2 同步);Executions/Integration 两测
+  44 passed(徽章用例改写 + 新增全局态用例),vue-tsc 0 → 重建换包
+  `index-C9OdaYba.js`,后端未动,旧包 `dist.bak-20261203-1254`。
+  **七补追加**:徽章再从筛选行上方独立行移入页头标题行右侧
+  (执行记录走 ListPage `#actions`、集成列表走 PageHead `#right`,
+  「去管理」链接随行;V1.2 §2 位置措辞同步)→ 重建换包
+  `index-DSHcMO7T.js`,后端未动,旧包 `dist.bak-20261203-1258`。
+  **再追一轮**:徽章再移到标题组帮助问号后(两页头各加
+  `title-badge` 只读徽章位 —— ListPage 问号后 / PageHead 问号后、
+  count 前;集成列表「去管理」独留右端 `#right`)→ 重建换包
+  `index-oWmP-SIS.js`,后端未动,旧包 `dist.bak-20261203-1302`。
+  **补记 · 12:27 生效轮**(并行工作流「场景 / 场景集能力回归」接线批,
+  用户指示「执行全部生效」):后端重启(health 200、`alembic current`
+  = head 0079)+ 重建换包 `index-DSIMSNzv.js`(已被六补起的后续轮
+  覆盖),旧包 `dist.bak-20261203-1227`;批次内容见实施台账 §3.55。
+  **13:48 时间线对齐轮**(并行工作流,纯前端):项目动态时间线按
+  V1.2 §3 / §3.2 与演示页对齐 —— 事件改「头像 + 连接线」形态(动词
+  按状态、时刻只显 HH:mm、日头「今天 · 日期」)、时间窗改用户时区
+  日历天(近 N 天 = 今天 + 前 N−1 天)、过期响应丢弃 / 翻页失败保留
+  列表重试 / 重置单请求、动态区 `aria-live` 与末页焦点;vue-tsc 0 /
+  前端全量 1855 passed → 重建换包 `index-CWvFI0Bx.js`(:8188 入口与
+  懒加载块逐字节一致),后端未动,旧包 `dist.bak-20261203-1348`。
+  **15:0x 补删设计稿页(不换包、不重启)**:12:27 轮与 13:48 轮漏执行
+  下条 09:0x ④(其余各轮均已删),`redesign-demo.html` /
+  `workbench-card-demo.html` 自线上 dist 删除,两路径回落 SPA 壳
+  (1846 B),入口 `index-CWvFI0Bx.js` 未动。**后续每轮在暂存包
+  `dist.new-<stamp>` 里先删这两页再换包**;回滚到
+  `dist.bak-20261203-1243` 时两页会回来,须再删。同批的产品术语
+  「用例集」→「场景集」与遗留清理(台账 §3.54 补记、ADR 0003 #31)
+  补删当时只在工作区,15:18 生效轮上线(见下)。
+  **15:18 生效轮**(并行工作流「review 遗留清理 + 产品术语统一」,用户
+  指示「使用最新代码部署」;工作树 = `b4150baa` + 未提交改动,零新
+  迁移):部署前核对 —— 自 15:04(后端)/ 14:46(前端)后工作树无
+  源码变动,与已跑过的出口证据同态(后端全量 2628 passed / 2 skipped;
+  vue-tsc 0 / eslint 0 / 前端全量 1855 passed,`--maxWorkers=2` 口径,
+  默认并发整跑的负载敏感偶发见台账 §3.54 补记);重启前
+  `from app.main import app` 导入自检通过。前端:vue-tsc 0 / vite build
+  通过 → 暂存包 `dist.new-20261203-1517` 内删两设计稿页后换包,
+  入口 `index-BbyxnV93.js`(bundle 内「用例集」0 文件 / 「场景集」
+  10 文件;旧包 9 文件含「用例集」),:8188 全部 334 个文件逐个取回与
+  dist 逐字节一致,两设计稿路径回落 SPA 壳(1846 B);旧包留
+  `dist.bak-20261203-1517`(= 13:48 轮包,已不含两设计稿页,回滚
+  不带回)。后端:15:18:17 重启 `gimbal-platform`(plate 零变更未动),
+  约 4 秒 health 200、`alembic current` = head 0079、未登录探活
+  `/api/me/visits`(POST)/ `/api/me/recent-visits` /
+  `/api/projects/1/bindings` 401 在位;live `/openapi.json` 路由集与
+  契约快照逐路径一致(236 路径)、描述串已是新术语 —— 运行进程确认
+  吃到新代码(登录态端到端未做)。批次内容见台账 §3.54 补记。
+  **17:46 生效轮**(并行工作流「列表页统一固定骨架 + 间距归一」,纯
+  前端、零后端改动、零迁移,后端不重启;批次内容见台账 §3.56):部署
+  前核对 —— 自 15:18 轮后工作树前端源码变动全部出自本工作流(mtime
+  分段核对:16:02/16:37 为骨架批与走查修复,17:2x 为间距批),并行
+  会话自 15:04 起安静;出口证据同态(vue-tsc 0 / eslint 0 / 前端全量
+  200 文件 1873 passed + 1 skipped,`--maxWorkers=2`)。vue-tsc 0 /
+  vite build 通过 → 暂存包 `dist.new-20261203-1746` 内删两设计稿页
+  后换包,入口 `index-BbhATPhe.js`;:8188 入口 HTML 与 dist 逐字节
+  一致、`assets/index-BbhATPhe.js` 200 且 sha256 与本地构建产物相同、
+  两设计稿路径回落 SPA 壳、`/login` 200;后端未动(仍为 15:18 重启
+  的进程,head 0079)。旧包留 `dist.bak-20261203-1746`(= 15:18 轮包
+  `index-BbyxnV93.js`)。登录态人工视觉复核待做:sticky 表头在
+  `border-collapse` 下的墨线渲染、各列表面 1.25rem 呼吸间距。
+  **18:02 修正轮**(用户走查线上截图反馈两处点名面「还是贴得太近」):
+  根因 = 场景集 / 集成任务两模块 scoped 样式里各有一条历史
+  `.slib-toolbar { …; margin-bottom: 0 }`,scoped 特异性压过全局
+  1.25rem 归一 —— 17:46 轮间距盘点只核了全局 CSS,漏了组件内覆盖。
+  删去两处 `margin-bottom: 0`(下边距交还全局规则),受影响 95 用例
+  复跑绿 → 重建换包 `index-D06aqiQJ.js`(暂存包删两设计稿页),入口
+  HTML 逐字节一致、live CSS 仅余全局 `margin-bottom:1.25rem`(scoped
+  归零规则不再产出)、两设计稿路径回落 SPA 壳;后端未动,旧包
+  `dist.bak-20261203-1802`。教训记入台账 §3.56:间距归一要按渲染后的
+  级联核,不能只核源全局表。
+
 - **2026-12-03 09:0x — 0078_recent_visits 原地升级**(共享开发机
   `test-dev-server` / :8188 部署轮,工作树 `9d11fa22`,自 `798d1e1e`
   快进 6 提交):迁移先行 —— `alembic current` 实测 live 停在 **0077**,

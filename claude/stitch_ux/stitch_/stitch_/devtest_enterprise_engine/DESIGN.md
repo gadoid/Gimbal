@@ -143,14 +143,14 @@ The typographical hierarchy is engineered for high-density tabular records, code
 
 - **Primary UI & Text (`Inter`):** Applied across global controls, headers, buttons, navigation items, and descriptions. Provides exceptional horizontal density and vertical alignment with Asian and Latin character mixing.
 - **Code & Identifier Labels (`JetBrains Mono`):** Applied to scenario IDs (`sc-scenario-icxz4vrk3`), JSON expressions (`$.headers.X-Trace-Id`), HTTP verbs, status codes, and environment parameters.
-- **Numeric Counters:** Tab badges (e.g. `场景 2`, `用例集 0`) use tabular figures (`font-variant-numeric: tabular-nums`) to prevent horizontal jitter during dynamic queries and updates.
+- **Numeric Counters:** Tab badges (e.g. `场景 2`, `场景集 0`) use tabular figures (`font-variant-numeric: tabular-nums`) to prevent horizontal jitter during dynamic queries and updates.
 
 ## Layout & Spacing
 
 ### Layout Structure
 - **Sidebar (Fixed Chrome):** Fixed at `240px` expanded width, collapsible to `64px`. Anchored to the left with dark background `#141414`, full height (`100vh`), internal vertical scroll.
 - **Workspace Canvas (Fluid Grid):** Extends across the remainder of the viewport (`calc(100vw - 240px)`). The outer container uses `1.5rem` (`24px`) margin on standard enterprise displays (`1440px+`) and scales to `1rem` on compact displays (`1024px`).
-- **Header & Breadcrumbs Zone:** Fixed top operational bar housing project title, global status, and sub-module navigation tabs (`场景`, `用例集`, `集成任务`, `配置`).
+- **Header & Breadcrumbs Zone:** Fixed top operational bar housing project title, global status, and sub-module navigation tabs (`场景`, `场景集`, `集成任务`, `配置`).
 - **Toolbar & Filter Zone:** Compact horizontal bar featuring search inputs (`320px` max), quick filter segmented controls, preset selectors, and primary action buttons.
 - **Data Table Layout:** Full-width fluid table with fixed action column pinned to the right. Header height strictly `40px`, content row height `52px` (standard density) or `40px` (high-density compact mode).
 

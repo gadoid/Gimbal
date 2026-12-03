@@ -2729,7 +2729,8 @@ pointer_keys` + `test_exec_config_chain.py::test_carry_removal_*`:
 * ~~遗留文字:`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」
   —— 本片不改代码,该文字以本节裁定为准,随承接切片立项(或切片
   12 退役提交顺带)改正。~~ ✅ 2026-12-02 晚已改正(§3.54 回刷同批;
-  文案改「承接切片待立项」,契约快照钉的行号不动)。
+  文案改「承接切片待立项」,契约快照钉的行号不动;2026-12-03 对外文案再
+  收为「暂未开放」,见 §3.54 补记)。
 
 **出口证据。** 定向复跑 236 passed / 0 failed(15432 静默;会话开工
 时 Docker Desktop 未运行、`gimbal-pg` 随之退出,启动后崩溃恢复
@@ -3041,7 +3042,7 @@ kind 判断;以真实 project_id 作为路由、缓存、草稿及异步请求�
 | 公共深链 → 模块路径 | 「/scenarios/public → /projects/:id/scenarios」「/suites/public → suites 模块」「解析失败回落列表」 | ✅✅✅ |
 
 **回归钉真实性说明。** ProjectDetailView 为被退役的存量实现,其行为
-钉子(场景/用例集/集成/页签权限/公共嵌入)全部迁至新结构下的等价断言
+钉子(场景/场景集/集成/页签权限/公共嵌入)全部迁至新结构下的等价断言
 (同 mock 面、同 testid、路径换模块路径)—— 存量行为保持的证据即迁移
 后全绿;头卡统计与页签计数徽章为唯一有意摘除面,登记如下。
 
@@ -3145,13 +3146,13 @@ AdaptationCenter/CaseComposerCanvas)与 ProjectConfigPanel/CarryDriftPanel **零
 列表骨架:useScenarioListView project 桶接项目路径 + 项目 facets;新 useSuiteListView(切片 9
 useServerList 范式)收敛套件三处 —— SuiteLibrary(private 桶)/SuitesPublic(public 桶,模式计数
 留视图)/SuitesModule(project 桶,pagerKey 承袭 prj-detail-suite)。③视图接线:ProjectScenariosTab
-(用例集筛选下拉 → 项目路径;验证执行 → executeProjectScenario;复制到我的 → D5);CaseComposer
+(场景集筛选下拉 → 项目路径;验证执行 → executeProjectScenario;复制到我的 → D5);CaseComposer
 (?projectId= 深链创建 → 项目路径;另存为/复制场景 → D5 copy);IntegrationCenter(创建按场景
 归属分路:普通项目场景 → 项目路径私有、公共项目场景/个人区+公共 → 公共项目路径 visibility=
 public、个人区+私有 → 全局缺省面;行归属 chip(平台公共/项目名/私有空间);详情深链带
 projectId;?task= 旧深链经聚合列表解析归属后跳详情);IntegrationDetail(?projectId= 项目路径
 取详情;缺上下文给指引错误态);IntegrationsModule(项目路径列表 + 详情深链);TokensSection
-(任务深链带 projectId)。④ProjectLayout:头卡统计回归(场景/用例集/集成任务/成员 = getProject
+(任务深链带 projectId)。④ProjectLayout:头卡统计回归(场景/场景集/集成任务/成员 = getProject
 批量计数 + 7 天成功率/今日执行 = getExecutionsSummary;跨项目在飞响应按 projectId 比对丢弃 ——
 AC-52 同源纪律)+ 页签计数徽章(scenarios/suites/integrations/access 四枚,无计数源不渲染)。
 ⑤聚合入口显式归属(冻结设计 §10):ScenariosMine 副标题「归属:我的私有空间」、SuiteLibrary
@@ -3293,9 +3294,9 @@ ProjectContext、AccountCombo、RunScheme;§7 能力矩阵逐位断言,含归档
    access 模块容器可见而页签按 effectivePermissions 收(admin = 成员/加入申请/令牌全开,
    member/user = 仅加入申请);设置模块分区按权限收(env 能力开 ∧ canUpdate 才有保存钮,
    member/user 选择器 disabled);user 只读 + 执行(§6 项目用户:新建/写面全无,场景 ⋯ 执行、
-   用例集 run、集成 run 全在);private 默认空间保护(isDefault → 无删除钮,非默认 → 删除在);
+   场景集 run、集成 run 全在);private 默认空间保护(isDefault → 无删除钮,非默认 → 删除在);
    private 非所有者不可见(context 404 `not_found` → 项目级失效错误态 + 草稿定点清)。
-   Public:无执行入口(集成任务行只有详情、场景公共页 embedded 无执行项、公共用例集本就无
+   Public:无执行入口(集成任务行只有详情、场景公共页 embedded 无执行项、公共场景集本就无
    run 钮)、默认环境关闭(模块不可见 + 头卡无默认环境)、公共 Carry 可读(prj-carry-section
    在而项目 ExecConfig 区块关)、无组合/凭证 Token 入口。删除错误态:409 `project_not_empty`
    经 showError 局部浮出、store entry 保持 ready(409 不是失效码,失效码只有 404 `not_found`)、
@@ -3305,7 +3306,7 @@ ProjectContext、AccountCombo、RunScheme;§7 能力矩阵逐位断言,含归档
    徽章、新建/组合/ExecConfig 写面全收、环境选择器只读、access 页签只剩加入申请
    (member.manage = active)。
 5. **验收暴露的两处真实缺口修复(本片组件改动)**:
-   a. **归档执行入口**:场景(⋯ 菜单)/用例集(卡片)/集成(行)三处 run 入口此前只看容器能力
+   a. **归档执行入口**:场景(⋯ 菜单)/场景集(卡片)/集成(行)三处 run 入口此前只看容器能力
    (`capabilities['execution']`),归档后依然渲染 —— 点了吃后端 409 `project_not_active`。
    新增 `projectModules.executionEntryEnabled(caps, status)`(§7 执行/调度 ∧ §13.1 status
    active)统一投影,三模块接同一判定;`ProjectScenariosTab` 新增 `canRun` prop(默认 true
@@ -3566,9 +3567,65 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 **回刷时发现并修正(同批)**:
 
 1. `tests/test_recent_visits.py::test_prune_keeps_latest_200` 在本机必红。**裁剪实现无误**(复刻用例验证:206 → 200,新访问行保留为最新一条,裁掉最旧的 old-0…old-5,与原断言一致);红因是**测试构造混用两个时钟** —— 205 条旧行留空、落列的 `server_default=func.now()`(库时钟),新访问行由 `record_visit` 写 `datetime.now(UTC)`(宿主机时钟);本机 Docker(WSL2)容器时钟实测领先宿主机 2.6–2.9 s,两次请求间隔小于钟差时新行被判为最旧、首个被裁。修正 = 旧行显式写宿主机时钟的递增过去时间(与用例注释「visited_at 递增」一致,原代码从未设置)。生产不受影响:`record_visit` 恒显式写时间,server_default 仅作兜底。
-2. §3.42 遗留文字:`_suite_gate` docstring 与 409 文案「切片 8 承接」→ 按 §3.42 裁定改为「承接切片待立项」;docstring 保持 4 行,契约快照钉的 `integration.py:1022` 行号不动,契约无需重生。
+2. §3.42 遗留文字:`_suite_gate` docstring 与 409 文案「切片 8 承接」→ 按 §3.42 裁定改为「承接切片待立项」;docstring 保持 4 行,契约快照钉的 `integration.py:1022` 行号不动,契约无需重生(2026-12-03 对外文案去掉括号内的排期术语,见本节末补记)。
 
 **出口证据(回刷复跑,真实 PG 测试库)**:定向 7 文件 **44 passed / 0 failed**(`test_recent_visits` 4 · `test_project_addressing_contract` 3 · `test_capability_matrix_consistency` 2 · `test_upc_m3_fork` 4 · `test_carry_api` 16 · `test_authz_s14_projects` 12 · `test_api_contract` 3,含契约快照守卫);`test_recent_visits` 连跑 4 轮全绿;Ruff 两文件 changed ≤ 基线(`integration.py` 存量 3 条不变,`test_recent_visits.py` 零违例);`git diff --check` 干净。原四提交说明未附全量数字,本节不代记;同日另有与 UPC 无关的三个提交(`4d32b6ae` 品牌中文名「见证」→「求索」、`3b9b031c` 全量 vitest 回绿、`7c4b2c57` runbook 记录)不在此登记。
 
 **停点**:P0 / P1 完;下一批 = **P2 项目壳 v2**(DP-06 概览轻版 / executions 模块 / 分组 + DP-07 四项),其后 P3 操作面一期;DP-10 Suite 订阅切片仍未立项(§3.42 裁定不变)。**环境提示**:WSL2 钟差未复位(回刷时实测仍 ~2.6 s),凡「库端 `now()` 与应用侧时间比较」的用例在本机都有同款风险。
+
+**2026-12-03 补记(遗留清理,工作区未提交;15:18 已生效)**:
+
+1. 对外 409 文案收为「Integration 的 Suite 订阅暂未开放:暂不能订阅或启用套件模板」—— 排期口径(承接切片待立项)只留 docstring,不再进对外消息;错误码 / 位点不变,契约无需重生。
+2. `RecentVisit.visited_at` 补应用侧默认时钟(`default` 取 `datetime.now(UTC)`,与 `record_visit` 同源;`server_default` 仅兜底绕过 ORM 的直插),上述「同款风险」在 ORM 写入面关闭;新增回归钉 `test_orm_insert_without_timestamp_uses_app_clock`;零迁移。
+3. 产品术语「用例集」→「场景集」全仓统一(ADR 0003 #31),本文档同步。
+4. `tests/test_migrations.py::test_0036_role_rename` 三参数存量红:0078 `recent_visits`、0079 `project_bindings` 的 FK 挡住 0040 降级腿的 `DROP TABLE projects`(0078 落地时出口证据只有定向 7 文件,全量未跑)→ 按 0040 降级腿既有约定补 `DROP TABLE IF EXISTS … CASCADE` 两行;迁移测试模块 25 passed。
+
+**出口证据(同批,真实 PG 测试库)**:后端全量 **2628 passed / 2 skipped / 0 failed**;前端 vue-tsc 0 / eslint 0 / 全量 1855 passed / 1 skipped;契约快照重生仅 3 行描述变化。**环境提示**:前端默认并发整跑时 `SuiteCompose` / `ProjectScenariosTab` / `ExecConfigsView` 有随调度变化的负载敏感偶发(并发 2 worker 全绿),未在本批处理。
+
+**停点**:改动留工作区未提交;已按指示于 2026-12-03 15:18 生效(后端重启 + 换包 `index-BbyxnV93.js`,记录见 runbook-pg 0079 条 15:18 生效轮)。待拍板:Suite 的第三叫法「套件」(~35 处界面串 + ~10 条后端消息)是否并入「场景集」。
+
+### 3.55 场景 / 场景集能力回归 + ⋯ 菜单能力位接线批(2026-12-03,工作区未提交)
+
+> 承接 `claude/project-scenario-suite-regression-2026-12-03.md`(§四 ①②③ 已拍板;§五 = 功能项台账,接线 / 仍断线 / 需退役三分类,逐项状态与小结见 §5.9)。与并行推进的项目概览 P2 共用工作区,本批只动场景 / 场景集面;零迁移。基线:分支 `feat/project-first-nav-impl @ b4150baa`。
+
+| 面 | 交付 |
+|---|---|
+| 后端 · 能力位 | `policies.ROW_FEATURES`(§7 L3 在对象行上的投影,跨表守卫)→ `services/row_caps.py` 纯函数求值(类型开关 ∧ 表 B 谓词 ∧ 行状态),随场景 / 场景集列表、详情、保存 / 新建 / 复制回包下发 `capabilities` + `hasPublicCopy`;批量公共副本(`scenario_store.find_public_copies` / `suite_copy.find_public_suite_copies`)。只投影表 B,不新增授权逻辑 |
+| 后端 · 规则 | 套件 fork 改读闸(任意可读成员,副本落接收人默认私有空间;审计 `suite.project_fork`);`can()` 归档冻结动词扩为 write / run / delete / publish(`_ARCHIVE_FROZEN_VERBS`,授权收紧、表 B 不动);项目内 JSON 导入 `land(project_id)` + `POST /projects/{id}/scenarios/import(/precheck)`;行属主判定收口 `_ownership.is_row_owner`(分享闸与能力位 share 同一口) |
+| 前端 · 菜单 | `components/RowActionsMenu.vue` + `utils/rowActions.ts` 纯适配器(四段分组、子菜单、资源态置灰带 hint、整表无项不给空 ⋯);`ProjectScenariosTab` 四段菜单 + 导入 + 加入场景集(三种空态)+ 行勾选 + 方案展开(`ScenarioSchemeStrip`,`SchemeCard` 加 `canEdit` / `canRun`);`SuitesModule` / `SuiteManage` 全按能力位,运行先过 `SuiteRunPreflight`;套件动作收敛 `composables/useSuiteActions.ts` |
+| 前端 · 两态 | `CaseComposer`(`saveDraft` 唯一兜底:只读成员切步骤 / 防抖 / 开运行弹窗均不发原件写请求,运行服务端版本,另存为直接拷贝;新建按目标项目 `ProjectContext` 判创建权)、`SchemeWorkbench` 只读态、`SuiteCompose` 两态(加载失败留在本页重试、不给本地编排) |
+| 退役 | 四孤儿视图 `ScenariosMine` / `ScenariosPublic` / `SuiteLibrary` / `SuitesPublic` 及两份测试删除(ADR 0003 第 27–30 行);`canRun` prop 与三处本地判权分支退场 |
+| 文档 | 功能项台账 §五 38 ✅ / 4 🗑 / 1 收敛;冻结稿 §24 勘误登记(2026-12-03);ADR 0003 |
+
+**接线中顺手收口的两处**:复制外显时 ⋯ 菜单不再重复给(`SuitesModule` / `SuiteManage` 同口径);`SuiteCompose` 加载失败态下 `suiteId` 已随路由就位、拖入会出现保存不上去的幽灵节点 → `addUnit` 前置拦截。
+
+**出口证据**:后端真实 PG 全量 **2623 passed / 4 failed / 2 skipped** —— 失败四条均不属本批:`test_migrations.py::test_0036_role_rename` ×3 为存量红(降到 0035 时 `0040.downgrade` 删 `projects`,被 0078 `recent_visits` 与 0079 `project_bindings` 的 FK 挡住;自 `798d1e1e` 起即红),`test_scenario_composer_plate_integration.py::test_run_chain_convert_then_gimbal_execute` 为并行满载下的偶发(单跑 3/3 绿,首轮全量亦绿)。定向:纯矩阵 17 · 端点一致性 11 · 项目导入 4 · 守卫 17 绿;前端 vue-tsc / eslint 零输出,vitest 198 文件 **1843 passed**;契约重生后 `--check` 一致;Ruff 新文件零偏差、改动文件 ≤ 基线(`scenario_store.py` 补回缺失的 `typing.Any` 导入)。
+
+**回刷时发现的两处存量问题(已处理,可复核)**:`test_grep_guard_owner_compare` 自 `7cb9bb96`(DP-04)起即红 —— `carry.py` / `carry_store.py` 两处私有空间所有者判定未入白名单,本批按「私有空间治理,所有者即治理者」归类补录。
+
+**停点**:改动留工作区未提交;已按指示于 2026-12-03 12:27 生效(后端重启 + 换包,记录见 runbook-pg 0079 条补记)。仍断线 / 需退役清单见功能项文档 §5.9(A7 / A8 / A21 / B2 / B3 / B8 / D7 / E9 / E10 / E11;退役候选 D6 / D8 / E3 分桶 / E4)。
+
+### 3.56 列表页统一固定骨架:固定页头 → 滑轨列表体 → 固定分页底栏(2026-12-03 下午,工作区未提交)
+
+> 用户口径「所有存在列表样式的页面」:标题头固定、分页相关按钮(选页 / 向前 / 向后 / 每页条数 / 条数统计)固定在页面底部、列表展示单元定高、条目超出时滑轨内滚。范围三处取舍已拍板:无分页的单列表页**统一补客户端分页**;瓦片网格页(项目列表 / 服务列表 / 服务画像网格)**不纳入**(沿用 2026-09-23「瓦片网格非列表行」口径);复合页与详情内列表(常量池 / 适配中心 / 服务管理 / 执行器 / 执行日志分析 / 套件运行记录 / 身份条目页签 / 适配批次明细 / 项目动态 / 项目内执行配置)**本轮不动**,登记为后续单独重排。零迁移,纯前端批。
+
+**机制**(单源,见 `scenario-lib.css`「列表页骨架」注释块):
+
+| 件 | 交付 |
+|---|---|
+| 骨架结构类 | `.list-frame`(页根:视口高扣顶栏的纵向 flex,直接子元素不伸缩 → 页头 / 页签 / 工具条 / 横幅天然固定)+ `.list-frame__body`(唯一滚动单元,`flex:1` + `min-height` 兜底,带 `.lib-card` 时自带卡底、表头钉顶走既有规则)+ `.list-frame__foot`(底栏)+ `.list-frame__fill`(嵌套宿主:模块 / 面板根把纵向 flex 继续向下传)+ `.list-frame--inset`(嵌套宿主内高度吃宿主给定值)|
+| `components/ui/list/ListBody.vue` | 滑轨体组件;`card` 开关卡底,`resetKey`(翻页 / 换筛选)变化回轨顶 —— 骨架内文档不滚,`useServerList` 的 `window.scrollTo` 成为空操作 |
+| `ListPage` frame 模式 | props `frame / card / resetKey` + `#footer` 插槽;非 frame 用法逐字不变(工作台 / 执行器 / 常量池 / 适配批次明细 / 日志分析不受影响)|
+| `Pagination` bar 模式 | 恒渲染(含 0 条 / 单页,底栏位置不随数据跳变,顺带修掉场景库 / 场景集 `total > 1` 门控导致单页改不了每页条数);左侧 `第 a–b 条 · 共 N 条`(`#total` 插槽可换页面口径),右侧每页行数 + ‹ 页码 › + 跳转;inline 模式不变 |
+| 模块表 | `ProjectModuleDef.frame` 标记(scenario/suites/account-combos/integrations/access),`ProjectLayout` 根按当前模块挂 `.list-frame`;概览 / 执行配置 / 设置保持整页滚动 |
+| `useClientPager` | 新增第 4 参 `resetOn`(筛选签名变化 → 回页 1);不给则只做越界回落,既有调用方行为不变 |
+| shadcn `Table` | 新增 `wrapperClass`(包装层);滑轨内三处传 `overflow-visible` —— 包装层自带 `overflow-auto` 会让 sticky 表头以它为滚动容器而失效 |
+
+**逐面落位(12 个)**:执行记录、用户管理(`ListPage frame card` + KPI 带 / 筛选行入固定区);通知 + 审计面板(`.slib` + 页签固定,审计面板从整卡滚动拆为固定工具行 / 滑轨体 / 底栏);项目 · 场景库 / 场景集 / 账户组合 / 集成任务(`ProjectLayout` 骨架 + 模块 `list-frame__fill`,集成任务的卡内计数脚条迁入底栏 `#total`);项目 · 成员 / 加入申请 / 令牌(`AccessModule` 三面板,补客户端分页);集成列表(补分页,裸表归一带卡);凭证管理中心(改动最大:分组表拉平为「组头 / 行 / 展开行」展示单元序列后按单元分页,组内折叠与计数脚条口径保留;`Profile` 外壳改骨架宿主,内页 `--inset` 吃壳高)。
+
+**间距归一(骨架落地后的密度回访)**:固定头末行与滑轨体之间统一 **1.25rem 呼吸间距**(设计间距尺度 16px 档),固定头内部行距归一 **0.875rem**。改动点:`.slib-toolbar` 下边距 0.875 → 1.25(场景集 / 集成任务 / 场景库 / 集成列表 / 凭证 / 项目列表六处共用),`.slib-groups` 同步改回拉量;`ListPage` frame 滑轨体 `mt-3 → mt-5`(执行记录 / 用户管理);通知 `.nt-body` gap、审计工具行 `mb-3 → mb-5`;成员 / 加入申请 / 令牌 / 账户组合四面板根 gap 归 0.875 + 滑轨体 `margin-top` 补足 1.25(加入申请 0.75、令牌 / 组合原仅 0.625 ≈ 8px,最紧);集成任务归档横幅下边距 0.625 → 1.25;场景集公共说明行补头区行距。间距口径为 CSS 算术 + 单测 / typecheck / lint 门槛验证(vitest 受影响 18 文件 180 用例全过),未再起浏览器走查 —— 纯 margin / gap 改动,几何骨架未动,并入部署后人工视觉复核清单。**走查回打(17:46 包上线后用户截图反馈场景集 / 集成任务两处点名面「还是贴得太近」)**:根因是两模块 scoped 样式各有一条历史 `.slib-toolbar { …; margin-bottom: 0 }`,scoped 特异性压过全局归一 —— 间距盘点当时只核了全局 CSS、漏了组件内覆盖。删去两处 `margin-bottom: 0`(下边距交还全局 1.25rem),受影响 95 用例复跑绿,18:02 修正轮换包 `index-D06aqiQJ.js` 生效(记录见 runbook-pg 0079 条)。方法论修正:**间距归一要按渲染后的级联核,不能只核源全局表** —— 本节「逐面落位」里的全局改动点在 adopt 前应先 grep 组件内同名类覆盖。
+
+**出口证据**:vue-tsc 0 / eslint 0 / 契约无关;vitest 全量 **200 文件 1873 passed / 1 skipped**(`--maxWorkers=2`,新增 ListBody 3 · Pagination bar 6 · ListPage frame 3 · useClientPager resetOn 2 · 集成任务分页 1 · 凭证分页 1 · ProjectLayout 骨架 2 条用例);两处测试补 Pinia(setup 新增用户偏好依赖)。无头浏览器走查(仓库外临时 vite 配置 + 本机 mock 假会话,走查后已停服删档):1440×900 与 1280×720 双档 12 面全部达标 —— 文档零滚动、页头钉住不动、底栏精确贴底、表头钉顶、翻页回轨顶、区间统计正确、零控制台错误。走查抓到并已修的三处:① shadcn `Table` 包装层 `overflow-auto` 写死致表头不钉(加 `wrapperClass`);② 凭证页挂在个人设置外壳下、视口高度错从外壳顶起算致溢出(外壳改宿主 + `--inset`);③ 走查用的三端点信封形状差异是 mock 缺陷非产品缺陷(已修 mock 复验)。
+
+**停点**:改动留工作区未提交;已按指示于 2026-12-03 17:46 生效(纯前端批,后端未动:暂存包 `dist.new-20261203-1746` 删两设计稿页后换包 `index-BbhATPhe.js`,入口与资产逐字节核验、两设计稿路径回落 SPA 壳,记录见 runbook-pg 0079 条 17:46 生效轮;旧包 `dist.bak-20261203-1746`)。走查为无头浏览器 + mock 数据口径;登录态真实环境的视觉复核(尤其 sticky 表头在 `border-collapse` 下的墨线渲染与各面 1.25rem 呼吸间距,与 2026-11-05「分页位置轮」同一渲染路径)建议人工过一眼。待后续:复合页(常量池 / 适配中心 / 服务管理 / 执行器)与详情内列表(执行日志分析「加载更多」、套件运行记录、身份条目页签、适配批次明细、项目动态)的重排方案。
 

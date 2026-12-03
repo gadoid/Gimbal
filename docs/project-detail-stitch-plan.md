@@ -2,7 +2,7 @@
 
 > 分支 `feat/service-registry` · 2026-11-18
 > 设计源：`claude/stitch_ux/stitch_/stitch_/`（`_1.._6` 六屏 =「公共 (Public Project)」
-> 项目详情页的 用例集 / 场景 / 集成任务 / 加入申请 / 成员列表 / 项目配置 页签；
+> 项目详情页的 场景集 / 场景 / 集成任务 / 加入申请 / 成员列表 / 项目配置 页签；
 > 设计令牌 `devtest_enterprise_engine/DESIGN.md`）
 > 前例：ServiceAdmin 同套路重建（`docs/service-registry-progress.md` §M5 重做）
 
@@ -15,11 +15,11 @@
 
 | 原型屏 | 页签 | 实现 |
 |---|---|---|
-| _1.._6 项目信息区 | 头卡 | 字块 + 名称 + 可见性徽章 + 统计（场景/用例集/成员，`ProjectOut` 内容计数）+ 执行历史→`/executions`、监控指标→`/analytics` + 编辑/删除（原逻辑） |
+| _1.._6 项目信息区 | 头卡 | 字块 + 名称 + 可见性徽章 + 统计（场景/场景集/成员，`ProjectOut` 内容计数）+ 执行历史→`/executions`、监控指标→`/analytics` + 编辑/删除（原逻辑） |
 | _2 | 场景 (用例) | 公共项目复用 `ScenariosPublic`（新增 `embedded` prop 消除双页头）；普通项目表格对齐公共页列面：星标/系统/模块/优先级/作者/标签/最后编辑/⋯（查看·执行·复制到我的），筛选 = 搜索 + 优先级 + 仅看关注（`listScenarios` 现有参数），`ui/Pagination` |
-| _1 | 用例集 | 公共项目复用 `SuitesPublic`（embedded，同页按 _1 卡片流：模式徽章/草稿 chip/用例场景数/最近更新/发布者 + 复制到我的，表格保留为列表视图，模式筛选带计数）；普通项目卡片流：模式徽章（串联/聚合/扇出/依赖编排）+ 草稿 chip + 成员场景数 + 最近执行过/败（`latestRun`）+ 执行（`runSuite`）+ 查看，模式分段筛选 + 搜索防抖 + 分页 |
+| _1 | 场景集 | 公共项目复用 `SuitesPublic`（embedded，同页按 _1 卡片流：模式徽章/草稿 chip/用例场景数/最近更新/发布者 + 复制到我的，表格保留为列表视图，模式筛选带计数）；普通项目卡片流：模式徽章（串联/聚合/扇出/依赖编排）+ 草稿 chip + 成员场景数 + 最近执行过/败（`latestRun`）+ 执行（`runSuite`）+ 查看，模式分段筛选 + 搜索防抖 + 分页 |
 | _3 | 集成任务 | 列面：任务（TASK-{id} + 关联引用）/ 触发类型徽章（cron）/ cronText + 下次触发（`instance.nextRunAt`）/ 状态徽章 / 执行（`runIntegrationTask`）+ 详情深链；搜索 + 状态筛选 Tab（全部/运行中/已暂停，客户端计数） |
-| _4 | 加入申请 | `PromotionsPanel` 卡片化：状态筛选 Tab + 审批卡（冲突数/提交时间/处理时间/驳回理由）；**语义保持「场景/用例集加入项目」的内容审批** |
+| _4 | 加入申请 | `PromotionsPanel` 卡片化：状态筛选 Tab + 审批卡（冲突数/提交时间/处理时间/驳回理由）；**语义保持「场景/场景集加入项目」的内容审批** |
 | _5 | 成员列表 | `ProjectMembersPanel`：四张统计卡（总成员/管理员/开发者/只读，客户端聚合）+ 角色筛选 Tab + 搜索（前端过滤）+ 成员行（头像字/角色徽章+行内改角色/加入时间/移除）；添加成员 Dialog 原样 |
 | _6 | 项目配置 | `ProjectConfigPanel` 左侧「项目配置中心」导航栏（3/9 栅格、sticky、分区高亮、参数优先级准则）。**2026-11-18 晚配置页逻辑调整**：一条配置 = 默认环境标签；新增「服务实例 × 凭证匹配」分区（`InstanceCredentialMatchPanel`，注册簿实例 + 部署地址 + 项目/个人凭证池按 (system, env) 拼装，现成端点零后端改动）；**手写配置空间退场** —— carry 默认值改只读视图、按键编辑（三档键 + ServiceBindingEditor）与项目执行配置（手写变体）整节撤下，项目层值的写入口收敛为「carry 同步（plate 漂移）」；保留 默认环境 / 实例×凭证 / 默认值(只读) / 身份条目装载 / 项目凭证 / 生效预览 / carry 同步；后端端点与存量数据均保留（执行链仍消费） |
 
@@ -55,11 +55,11 @@
 | 被复制次数列 | 无字段（仅 forked_from_id 血缘）；公共页同口径留 `—` | B | 表格加一列（两处：普通/公共桶） |
 | Draft 副本徽章 | 场景无 draft 概念（仅 suite 有 isDraft） | C | 名称旁 chip |
 | ✅ facets 高级筛选（FilterPopover） | 已接回：`/scenarios/facets?projectId=`（读门同项目详情；2026-11-18） | A | 场景页签改共享骨架，FilterPopover 已上 |
-| ✅ 按所属 Suite 筛选 | 已接回:场景列表 `?suiteId=`(suite_members 反查下推;空集/不存在 id 恒假不 404;2026-11-23) | B | 工具条下拉 `prj-scen-suite`(project 桶专属,下拉源 = 本项目用例集;读失败不渲染) |
+| ✅ 按所属 Suite 筛选 | 已接回:场景列表 `?suiteId=`(suite_members 反查下推;空集/不存在 id 恒假不 404;2026-11-23) | B | 工具条下拉 `prj-scen-suite`(project 桶专属,下拉源 = 本项目场景集;读失败不渲染) |
 | 批量导入/导出、批量执行 | 导入仅单 bundle JSON 预检；导出仅单场景；无批量执行端点 | B | 工具条按钮 + 选中态列 |
 | ✅ 快速视图分组（存为分组） | 已接回：filter-groups `project` 桶（按项目 id 隔离，pref key `…project.<id>`；2026-11-18） | A | `useScenarioListView('project')` + `FilterGroups` 已上 |
 
-### 用例集页签（_1）
+### 场景集页签（_1）
 
 | 能力 | 缺口 | 级 | 前端落点 |
 |---|---|---|---|
@@ -81,7 +81,7 @@
 
 | 能力 | 缺口 | 级 | 说明 |
 |---|---|---|---|
-| 人员加入项目申请（工号/部门/申请角色/理由/SLA/开发者配额） | 现有 `ProjectPromotion` 是**内容**（场景/用例集）进项目的审批，非人员申请；模型无工号/部门/申请角色 | **C（先决策）** | 若立项需新模型 + User 表 department/employee_id 列 |
+| 人员加入项目申请（工号/部门/申请角色/理由/SLA/开发者配额） | 现有 `ProjectPromotion` 是**内容**（场景/场景集）进项目的审批，非人员申请；模型无工号/部门/申请角色 | **C（先决策）** | 若立项需新模型 + User 表 department/employee_id 列 |
 | 批量通过 / 批量驳回 / 转派 | 仅逐条端点 | B | 卡片多选 + 批量条 |
 | ◐ 审批流/权限变更审计（「完整审计流 128 条」） | **审批动作已入 audit log(2026-11-23)**:approve/reject 落 `promotion.approve`/`promotion.reject`(detail 带项目/kind/source/冲突数/reason;withdraw 申请人自操作不记,直通路径溯源走 promotion 行自身);admin 审计页动作表自动可见。**仍缺**:审计页无项目过滤、promotions 面板无入口按钮 | B | 面板入口按钮(后续) |
 | 权限矩阵规则页 | 完全缺失 | C | 「查看完整权限矩阵」入口 |
@@ -91,7 +91,7 @@
 | 能力 | 缺口 | 级 | 前端落点 |
 |---|---|---|---|
 | 工号 / 业务部门列 | User 模型无 department/employee_id | B | 成员单元格副行 |
-| ✅ 负责资产数量（场景/用例集 per 成员） | 已接回：`MemberOut.scenarioCount/suiteCount`（owner 归属 GROUP BY；2026-11-18） | A（成本低） | 成员表两列 `prj-mem-scen-/prj-mem-suite-` |
+| ✅ 负责资产数量（场景/场景集 per 成员） | 已接回：`MemberOut.scenarioCount/suiteCount`（owner 归属 GROUP BY；2026-11-18） | A（成本低） | 成员表两列 `prj-mem-scen-/prj-mem-suite-` |
 | 最近活跃时间 | 无 last_active 跟踪 | B | 同上 |
 | ✅ 导出成员权限清单 CSV | 已接回：papaparse unparse + BOM，全量成员口径（2026-11-18） | A | 工具条 `prj-mem-export` |
 | 从用户组批量导入 / 部门多选 | 无 user group 概念 | B | 添加成员 Dialog |

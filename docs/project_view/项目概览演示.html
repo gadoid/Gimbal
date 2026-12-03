@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof · 项目概览 V1.1</title>
+<style>
+/* Generated from proof.tokens.json; do not edit directly. */
+/* ── Primitive:品牌原色 ─────────────────────────────────────── */
+:root {
+  --proof-brand-ink: #1F2A33;
+  --proof-brand-mountain: #496C83;
+  --proof-brand-mist: #A7B7C2;
+  --proof-brand-dawn: #D6B08C;
+  --proof-brand-snow: #F6F3EE;
+  /* 品牌色阶(规范 §4.1;装饰 / 品牌展示专用,不替代语义色)*/
+  --proof-brand-ink-100: #D2D4D6;
+  --proof-brand-ink-300: #797F85;
+  --proof-brand-ink-500: #1F2A33;
+  --proof-brand-ink-700: #172026;
+  --proof-brand-ink-900: #10151A;
+  --proof-brand-mountain-100: #DBE2E6;
+  --proof-brand-mountain-300: #92A7B5;
+  --proof-brand-mountain-500: #496C83;
+  --proof-brand-mountain-700: #375162;
+  --proof-brand-mountain-900: #243642;
+  --proof-brand-mist-100: #EDF1F3;
+  --proof-brand-mist-300: #CAD4DA;
+  --proof-brand-mist-500: #A7B7C2;
+  --proof-brand-mist-700: #7D8992;
+  --proof-brand-mist-900: #545C61;
+  --proof-brand-dawn-100: #F7EFE8;
+  --proof-brand-dawn-300: #E6D0BA;
+  --proof-brand-dawn-500: #D6B08C;
+  --proof-brand-dawn-700: #A08469;
+  --proof-brand-dawn-900: #6B5846;
+  --proof-brand-snow-100: #FDFDFC;
+  --proof-brand-snow-300: #FAF8F5;
+  --proof-brand-snow-500: #F6F3EE;
+  --proof-brand-snow-700: #B8B6B2;
+  --proof-brand-snow-900: #7B7A77;
+  /* 品牌色阶 RGB 通道 */
+  --proof-brand-rgb-ink-100: 210 212 214;
+  --proof-brand-rgb-ink-300: 121 127 133;
+  --proof-brand-rgb-ink-500: 31 42 51;
+  --proof-brand-rgb-ink-700: 23 32 38;
+  --proof-brand-rgb-ink-900: 16 21 26;
+  --proof-brand-rgb-mountain-100: 219 226 230;
+  --proof-brand-rgb-mountain-300: 146 167 181;
+  --proof-brand-rgb-mountain-500: 73 108 131;
+  --proof-brand-rgb-mountain-700: 55 81 98;
+  --proof-brand-rgb-mountain-900: 36 54 66;
+  --proof-brand-rgb-mist-100: 237 241 243;
+  --proof-brand-rgb-mist-300: 202 212 218;
+  --proof-brand-rgb-mist-500: 167 183 194;
+  --proof-brand-rgb-mist-700: 125 137 146;
+  --proof-brand-rgb-mist-900: 84 92 97;
+  --proof-brand-rgb-dawn-100: 247 239 232;
+  --proof-brand-rgb-dawn-300: 230 208 186;
+  --proof-brand-rgb-dawn-500: 214 176 140;
+  --proof-brand-rgb-dawn-700: 160 132 105;
+  --proof-brand-rgb-dawn-900: 107 88 70;
+  --proof-brand-rgb-snow-100: 253 253 252;
+  --proof-brand-rgb-snow-300: 250 248 245;
+  --proof-brand-rgb-snow-500: 246 243 238;
+  --proof-brand-rgb-snow-700: 184 182 178;
+  --proof-brand-rgb-snow-900: 123 122 119;
+  /* ── Semantic · 浅色(缺省)──────────────────────────────── */
+  --proof-bg: #F6F3EE;
+  --proof-surface: #FFFFFF;
+  --proof-subtle: #F0F3F5;
+  --proof-text: #1F2A33;
+  --proof-muted: #536574;
+  --proof-border: #D7DFE5;
+  --proof-control-border: #75838D;
+  --proof-primary: #496C83;
+  --proof-on-primary: #FFFFFF;
+  --proof-hover: #3B596D;
+  --proof-active: #30495B;
+  --proof-focus: #356E9B;
+  --proof-selected: #E8EFF5;
+  --proof-disabled-bg: #EEF0F2;
+  --proof-disabled-text: #536574;
+  --proof-nav: #1F2A33;
+  --proof-nav-text: #F6F3EE;
+  --proof-accent: #D6B08C;
+  --proof-on-accent: #1F2A33;
+  --proof-passed: #39765A;
+  --proof-passed-bg: #E8F2EB;
+  --proof-failed: #AC4943;
+  --proof-failed-bg: #F9EBE9;
+  --proof-running: #496C83;
+  --proof-running-bg: #E8EFF5;
+  --proof-warning: #805414;
+  --proof-warning-bg: #FAF0DC;
+  --proof-blocked: #795E91;
+  --proof-blocked-bg: #F0EAF5;
+  --proof-pending: #596772;
+  --proof-pending-bg: #EEF0F2;
+  --proof-skipped: #625E58;
+  --proof-skipped-bg: #F1EFEB;
+  --proof-completed: #496C83;
+  --proof-completed-bg: #E8EFF5;
+  --proof-errored: #AC4943;
+  --proof-errored-bg: #F9EBE9;
+  --proof-cancelled: #625E58;
+  --proof-cancelled-bg: #F1EFEB;
+  --proof-unknown: #596772;
+  --proof-unknown-bg: #EEF0F2;
+  --proof-not-evaluated: #596772;
+  --proof-not-evaluated-bg: #EEF0F2;
+  --proof-queued: #596772;
+  --proof-queued-bg: #EEF0F2;
+  --proof-info: #496C83;
+  --proof-info-bg: #E8EFF5;
+  --proof-diff-add: #39765A;
+  --proof-diff-add-bg: #E8F2EB;
+  --proof-diff-remove: #AC4943;
+  --proof-diff-remove-bg: #F9EBE9;
+  --proof-chart-1: #496C83;
+  --proof-chart-2: #39765A;
+  --proof-chart-3: #805414;
+  --proof-chart-4: #795E91;
+  --proof-chart-5: #AC4943;
+  /* ── Semantic · 稳定名:深色(反白 / 常暗 chrome)与浅色(实色状态底)── */
+  --proof-dark-bg: #151D24;
+  --proof-dark-surface: #1F2A33;
+  --proof-dark-subtle: #283640;
+  --proof-dark-text: #E6EBEF;
+  --proof-dark-muted: #A7B7C2;
+  --proof-dark-border: #40515E;
+  --proof-dark-control-border: #8294A2;
+  --proof-dark-primary: #A7C8DD;
+  --proof-dark-on-primary: #1F2A33;
+  --proof-dark-hover: #BDD8E8;
+  --proof-dark-active: #91B5CD;
+  --proof-dark-focus: #A7C8DD;
+  --proof-dark-selected: #30495B;
+  --proof-dark-disabled-bg: #283640;
+  --proof-dark-disabled-text: #A7B7C2;
+  --proof-dark-nav: #11191F;
+  --proof-dark-nav-text: #F6F3EE;
+  --proof-dark-accent: #D6B08C;
+  --proof-dark-on-accent: #1F2A33;
+  --proof-dark-passed: #83B49B;
+  --proof-dark-passed-bg: #253C32;
+  --proof-dark-failed: #E38E85;
+  --proof-dark-failed-bg: #482D30;
+  --proof-dark-running: #A7C6DF;
+  --proof-dark-running-bg: #283D50;
+  --proof-dark-warning: #E2BB78;
+  --proof-dark-warning-bg: #453921;
+  --proof-dark-blocked: #C1AAD8;
+  --proof-dark-blocked-bg: #3B3048;
+  --proof-dark-pending: #A7B7C2;
+  --proof-dark-pending-bg: #283640;
+  --proof-dark-skipped: #AAA59E;
+  --proof-dark-skipped-bg: #343330;
+  --proof-dark-completed: #A7C6DF;
+  --proof-dark-completed-bg: #283D50;
+  --proof-dark-errored: #E38E85;
+  --proof-dark-errored-bg: #482D30;
+  --proof-dark-cancelled: #AAA59E;
+  --proof-dark-cancelled-bg: #343330;
+  --proof-dark-unknown: #A7B7C2;
+  --proof-dark-unknown-bg: #283640;
+  --proof-dark-not-evaluated: #A7B7C2;
+  --proof-dark-not-evaluated-bg: #283640;
+  --proof-dark-queued: #A7B7C2;
+  --proof-dark-queued-bg: #283640;
+  --proof-dark-info: #A7C6DF;
+  --proof-dark-info-bg: #283D50;
+  --proof-dark-diff-add: #83B49B;
+  --proof-dark-diff-add-bg: #253C32;
+  --proof-dark-diff-remove: #E38E85;
+  --proof-dark-diff-remove-bg: #482D30;
+  --proof-dark-chart-1: #A7C8DD;
+  --proof-dark-chart-2: #83B49B;
+  --proof-dark-chart-3: #E2BB78;
+  --proof-dark-chart-4: #C1AAD8;
+  --proof-dark-chart-5: #E38E85;
+  --proof-light-bg: #F6F3EE;
+  --proof-light-surface: #FFFFFF;
+  --proof-light-subtle: #F0F3F5;
+  --proof-light-text: #1F2A33;
+  --proof-light-muted: #536574;
+  --proof-light-border: #D7DFE5;
+  --proof-light-control-border: #75838D;
+  --proof-light-primary: #496C83;
+  --proof-light-on-primary: #FFFFFF;
+  --proof-light-hover: #3B596D;
+  --proof-light-active: #30495B;
+  --proof-light-focus: #356E9B;
+  --proof-light-selected: #E8EFF5;
+  --proof-light-disabled-bg: #EEF0F2;
+  --proof-light-disabled-text: #536574;
+  --proof-light-nav: #1F2A33;
+  --proof-light-nav-text: #F6F3EE;
+  --proof-light-accent: #D6B08C;
+  --proof-light-on-accent: #1F2A33;
+  --proof-light-passed: #39765A;
+  --proof-light-passed-bg: #E8F2EB;
+  --proof-light-failed: #AC4943;
+  --proof-light-failed-bg: #F9EBE9;
+  --proof-light-running: #496C83;
+  --proof-light-running-bg: #E8EFF5;
+  --proof-light-warning: #805414;
+  --proof-light-warning-bg: #FAF0DC;
+  --proof-light-blocked: #795E91;
+  --proof-light-blocked-bg: #F0EAF5;
+  --proof-light-pending: #596772;
+  --proof-light-pending-bg: #EEF0F2;
+  --proof-light-skipped: #625E58;
+  --proof-light-skipped-bg: #F1EFEB;
+  --proof-light-completed: #496C83;
+  --proof-light-completed-bg: #E8EFF5;
+  --proof-light-errored: #AC4943;
+  --proof-light-errored-bg: #F9EBE9;
+  --proof-light-cancelled: #625E58;
+  --proof-light-cancelled-bg: #F1EFEB;
+  --proof-light-unknown: #596772;
+  --proof-light-unknown-bg: #EEF0F2;
+  --proof-light-not-evaluated: #596772;
+  --proof-light-not-evaluated-bg: #EEF0F2;
+  --proof-light-queued: #596772;
+  --proof-light-queued-bg: #EEF0F2;
+  --proof-light-info: #496C83;
+  --proof-light-info-bg: #E8EFF5;
+  --proof-light-diff-add: #39765A;
+  --proof-light-diff-add-bg: #E8F2EB;
+  --proof-light-diff-remove: #AC4943;
+  --proof-light-diff-remove-bg: #F9EBE9;
+  --proof-light-chart-1: #496C83;
+  --proof-light-chart-2: #39765A;
+  --proof-light-chart-3: #805414;
+  --proof-light-chart-4: #795E91;
+  --proof-light-chart-5: #AC4943;
+  /* ── Component:组件引用层 ────────────────────────────────── */
+  --proof-component-button-bg: var(--proof-primary);
+  --proof-component-button-text: var(--proof-on-primary);
+  --proof-component-button-hover: var(--proof-hover);
+  --proof-component-button-active: var(--proof-active);
+  --proof-component-input-border: var(--proof-control-border);
+  --proof-component-input-bg: var(--proof-surface);
+  --proof-component-input-text: var(--proof-text);
+  --proof-component-table-header: var(--proof-subtle);
+  --proof-component-table-hover: var(--proof-subtle);
+  --proof-component-table-selected: var(--proof-selected);
+  --proof-component-sidebar-bg: var(--proof-nav);
+  --proof-component-sidebar-text: var(--proof-nav-text);
+  --proof-component-focus-ring: var(--proof-focus);
+  --proof-component-disabled-bg: var(--proof-disabled-bg);
+  --proof-component-disabled-text: var(--proof-disabled-text);
+  /* ── RGB 通道(Tailwind <alpha-value> 修饰):随主题 / 深色稳定名 ── */
+  --proof-rgb-bg: 246 243 238;
+  --proof-rgb-surface: 255 255 255;
+  --proof-rgb-subtle: 240 243 245;
+  --proof-rgb-text: 31 42 51;
+  --proof-rgb-muted: 83 101 116;
+  --proof-rgb-border: 215 223 229;
+  --proof-rgb-control-border: 117 131 141;
+  --proof-rgb-primary: 73 108 131;
+  --proof-rgb-on-primary: 255 255 255;
+  --proof-rgb-hover: 59 89 109;
+  --proof-rgb-active: 48 73 91;
+  --proof-rgb-focus: 53 110 155;
+  --proof-rgb-selected: 232 239 245;
+  --proof-rgb-disabled-bg: 238 240 242;
+  --proof-rgb-disabled-text: 83 101 116;
+  --proof-rgb-nav: 31 42 51;
+  --proof-rgb-nav-text: 246 243 238;
+  --proof-rgb-accent: 214 176 140;
+  --proof-rgb-on-accent: 31 42 51;
+  --proof-rgb-passed: 57 118 90;
+  --proof-rgb-passed-bg: 232 242 235;
+  --proof-rgb-failed: 172 73 67;
+  --proof-rgb-failed-bg: 249 235 233;
+  --proof-rgb-running: 73 108 131;
+  --proof-rgb-running-bg: 232 239 245;
+  --proof-rgb-warning: 128 84 20;
+  --proof-rgb-warning-bg: 250 240 220;
+  --proof-rgb-blocked: 121 94 145;
+  --proof-rgb-blocked-bg: 240 234 245;
+  --proof-rgb-pending: 89 103 114;
+  --proof-rgb-pending-bg: 238 240 242;
+  --proof-rgb-skipped: 98 94 88;
+  --proof-rgb-skipped-bg: 241 239 235;
+  --proof-rgb-completed: 73 108 131;
+  --proof-rgb-completed-bg: 232 239 245;
+  --proof-rgb-errored: 172 73 67;
+  --proof-rgb-errored-bg: 249 235 233;
+  --proof-rgb-cancelled: 98 94 88;
+  --proof-rgb-cancelled-bg: 241 239 235;
+  --proof-rgb-unknown: 89 103 114;
+  --proof-rgb-unknown-bg: 238 240 242;
+  --proof-rgb-not-evaluated: 89 103 114;
+  --proof-rgb-not-evaluated-bg: 238 240 242;
+  --proof-rgb-queued: 89 103 114;
+  --proof-rgb-queued-bg: 238 240 242;
+  --proof-rgb-info: 73 108 131;
+  --proof-rgb-info-bg: 232 239 245;
+  --proof-rgb-diff-add: 57 118 90;
+  --proof-rgb-diff-add-bg: 232 242 235;
+  --proof-rgb-diff-remove: 172 73 67;
+  --proof-rgb-diff-remove-bg: 249 235 233;
+  --proof-rgb-chart-1: 73 108 131;
+  --proof-rgb-chart-2: 57 118 90;
+  --proof-rgb-chart-3: 128 84 20;
+  --proof-rgb-chart-4: 121 94 145;
+  --proof-rgb-chart-5: 172 73 67;
+  --proof-dark-rgb-bg: 21 29 36;
+  --proof-dark-rgb-surface: 31 42 51;
+  --proof-dark-rgb-subtle: 40 54 64;
+  --proof-dark-rgb-text: 230 235 239;
+  --proof-dark-rgb-muted: 167 183 194;
+  --proof-dark-rgb-border: 64 81 94;
+  --proof-dark-rgb-control-border: 130 148 162;
+  --proof-dark-rgb-primary: 167 200 221;
+  --proof-dark-rgb-on-primary: 31 42 51;
+  --proof-dark-rgb-hover: 189 216 232;
+  --proof-dark-rgb-active: 145 181 205;
+  --proof-dark-rgb-focus: 167 200 221;
+  --proof-dark-rgb-selected: 48 73 91;
+  --proof-dark-rgb-disabled-bg: 40 54 64;
+  --proof-dark-rgb-disabled-text: 167 183 194;
+  --proof-dark-rgb-nav: 17 25 31;
+  --proof-dark-rgb-nav-text: 246 243 238;
+  --proof-dark-rgb-accent: 214 176 140;
+  --proof-dark-rgb-on-accent: 31 42 51;
+  --proof-dark-rgb-passed: 131 180 155;
+  --proof-dark-rgb-passed-bg: 37 60 50;
+  --proof-dark-rgb-failed: 227 142 133;
+  --proof-dark-rgb-failed-bg: 72 45 48;
+  --proof-dark-rgb-running: 167 198 223;
+  --proof-dark-rgb-running-bg: 40 61 80;
+  --proof-dark-rgb-warning: 226 187 120;
+  --proof-dark-rgb-warning-bg: 69 57 33;
+  --proof-dark-rgb-blocked: 193 170 216;
+  --proof-dark-rgb-blocked-bg: 59 48 72;
+  --proof-dark-rgb-pending: 167 183 194;
+  --proof-dark-rgb-pending-bg: 40 54 64;
+  --proof-dark-rgb-skipped: 170 165 158;
+  --proof-dark-rgb-skipped-bg: 52 51 48;
+  --proof-dark-rgb-completed: 167 198 223;
+  --proof-dark-rgb-completed-bg: 40 61 80;
+  --proof-dark-rgb-errored: 227 142 133;
+  --proof-dark-rgb-errored-bg: 72 45 48;
+  --proof-dark-rgb-cancelled: 170 165 158;
+  --proof-dark-rgb-cancelled-bg: 52 51 48;
+  --proof-dark-rgb-unknown: 167 183 194;
+  --proof-dark-rgb-unknown-bg: 40 54 64;
+  --proof-dark-rgb-not-evaluated: 167 183 194;
+  --proof-dark-rgb-not-evaluated-bg: 40 54 64;
+  --proof-dark-rgb-queued: 167 183 194;
+  --proof-dark-rgb-queued-bg: 40 54 64;
+  --proof-dark-rgb-info: 167 198 223;
+  --proof-dark-rgb-info-bg: 40 61 80;
+  --proof-dark-rgb-diff-add: 131 180 155;
+  --proof-dark-rgb-diff-add-bg: 37 60 50;
+  --proof-dark-rgb-diff-remove: 227 142 133;
+  --proof-dark-rgb-diff-remove-bg: 72 45 48;
+  --proof-dark-rgb-chart-1: 167 200 221;
+  --proof-dark-rgb-chart-2: 131 180 155;
+  --proof-dark-rgb-chart-3: 226 187 120;
+  --proof-dark-rgb-chart-4: 193 170 216;
+  --proof-dark-rgb-chart-5: 227 142 133;
+  --proof-light-rgb-bg: 246 243 238;
+  --proof-light-rgb-surface: 255 255 255;
+  --proof-light-rgb-subtle: 240 243 245;
+  --proof-light-rgb-text: 31 42 51;
+  --proof-light-rgb-muted: 83 101 116;
+  --proof-light-rgb-border: 215 223 229;
+  --proof-light-rgb-control-border: 117 131 141;
+  --proof-light-rgb-primary: 73 108 131;
+  --proof-light-rgb-on-primary: 255 255 255;
+  --proof-light-rgb-hover: 59 89 109;
+  --proof-light-rgb-active: 48 73 91;
+  --proof-light-rgb-focus: 53 110 155;
+  --proof-light-rgb-selected: 232 239 245;
+  --proof-light-rgb-disabled-bg: 238 240 242;
+  --proof-light-rgb-disabled-text: 83 101 116;
+  --proof-light-rgb-nav: 31 42 51;
+  --proof-light-rgb-nav-text: 246 243 238;
+  --proof-light-rgb-accent: 214 176 140;
+  --proof-light-rgb-on-accent: 31 42 51;
+  --proof-light-rgb-passed: 57 118 90;
+  --proof-light-rgb-passed-bg: 232 242 235;
+  --proof-light-rgb-failed: 172 73 67;
+  --proof-light-rgb-failed-bg: 249 235 233;
+  --proof-light-rgb-running: 73 108 131;
+  --proof-light-rgb-running-bg: 232 239 245;
+  --proof-light-rgb-warning: 128 84 20;
+  --proof-light-rgb-warning-bg: 250 240 220;
+  --proof-light-rgb-blocked: 121 94 145;
+  --proof-light-rgb-blocked-bg: 240 234 245;
+  --proof-light-rgb-pending: 89 103 114;
+  --proof-light-rgb-pending-bg: 238 240 242;
+  --proof-light-rgb-skipped: 98 94 88;
+  --proof-light-rgb-skipped-bg: 241 239 235;
+  --proof-light-rgb-completed: 73 108 131;
+  --proof-light-rgb-completed-bg: 232 239 245;
+  --proof-light-rgb-errored: 172 73 67;
+  --proof-light-rgb-errored-bg: 249 235 233;
+  --proof-light-rgb-cancelled: 98 94 88;
+  --proof-light-rgb-cancelled-bg: 241 239 235;
+  --proof-light-rgb-unknown: 89 103 114;
+  --proof-light-rgb-unknown-bg: 238 240 242;
+  --proof-light-rgb-not-evaluated: 89 103 114;
+  --proof-light-rgb-not-evaluated-bg: 238 240 242;
+  --proof-light-rgb-queued: 89 103 114;
+  --proof-light-rgb-queued-bg: 238 240 242;
+  --proof-light-rgb-info: 73 108 131;
+  --proof-light-rgb-info-bg: 232 239 245;
+  --proof-light-rgb-diff-add: 57 118 90;
+  --proof-light-rgb-diff-add-bg: 232 242 235;
+  --proof-light-rgb-diff-remove: 172 73 67;
+  --proof-light-rgb-diff-remove-bg: 249 235 233;
+  --proof-light-rgb-chart-1: 73 108 131;
+  --proof-light-rgb-chart-2: 57 118 90;
+  --proof-light-rgb-chart-3: 128 84 20;
+  --proof-light-rgb-chart-4: 121 94 145;
+  --proof-light-rgb-chart-5: 172 73 67;
+}
+/* ── Semantic · 深色(useTheme 写 html[data-theme=dark]):只覆盖随主题的
+   --proof-* 与 --proof-rgb-*;深色稳定名与色阶不随主题,留在 :root ── */
+[data-theme="dark"] {
+  --proof-bg: #151D24;
+  --proof-surface: #1F2A33;
+  --proof-subtle: #283640;
+  --proof-text: #E6EBEF;
+  --proof-muted: #A7B7C2;
+  --proof-border: #40515E;
+  --proof-control-border: #8294A2;
+  --proof-primary: #A7C8DD;
+  --proof-on-primary: #1F2A33;
+  --proof-hover: #BDD8E8;
+  --proof-active: #91B5CD;
+  --proof-focus: #A7C8DD;
+  --proof-selected: #30495B;
+  --proof-disabled-bg: #283640;
+  --proof-disabled-text: #A7B7C2;
+  --proof-nav: #11191F;
+  --proof-nav-text: #F6F3EE;
+  --proof-accent: #D6B08C;
+  --proof-on-accent: #1F2A33;
+  --proof-passed: #83B49B;
+  --proof-passed-bg: #253C32;
+  --proof-failed: #E38E85;
+  --proof-failed-bg: #482D30;
+  --proof-running: #A7C6DF;
+  --proof-running-bg: #283D50;
+  --proof-warning: #E2BB78;
+  --proof-warning-bg: #453921;
+  --proof-blocked: #C1AAD8;
+  --proof-blocked-bg: #3B3048;
+  --proof-pending: #A7B7C2;
+  --proof-pending-bg: #283640;
+  --proof-skipped: #AAA59E;
+  --proof-skipped-bg: #343330;
+  --proof-completed: #A7C6DF;
+  --proof-completed-bg: #283D50;
+  --proof-errored: #E38E85;
+  --proof-errored-bg: #482D30;
+  --proof-cancelled: #AAA59E;
+  --proof-cancelled-bg: #343330;
+  --proof-unknown: #A7B7C2;
+  --proof-unknown-bg: #283640;
+  --proof-not-evaluated: #A7B7C2;
+  --proof-not-evaluated-bg: #283640;
+  --proof-queued: #A7B7C2;
+  --proof-queued-bg: #283640;
+  --proof-info: #A7C6DF;
+  --proof-info-bg: #283D50;
+  --proof-diff-add: #83B49B;
+  --proof-diff-add-bg: #253C32;
+  --proof-diff-remove: #E38E85;
+  --proof-diff-remove-bg: #482D30;
+  --proof-chart-1: #A7C8DD;
+  --proof-chart-2: #83B49B;
+  --proof-chart-3: #E2BB78;
+  --proof-chart-4: #C1AAD8;
+  --proof-chart-5: #E38E85;
+  --proof-rgb-bg: 21 29 36;
+  --proof-rgb-surface: 31 42 51;
+  --proof-rgb-subtle: 40 54 64;
+  --proof-rgb-text: 230 235 239;
+  --proof-rgb-muted: 167 183 194;
+  --proof-rgb-border: 64 81 94;
+  --proof-rgb-control-border: 130 148 162;
+  --proof-rgb-primary: 167 200 221;
+  --proof-rgb-on-primary: 31 42 51;
+  --proof-rgb-hover: 189 216 232;
+  --proof-rgb-active: 145 181 205;
+  --proof-rgb-focus: 167 200 221;
+  --proof-rgb-selected: 48 73 91;
+  --proof-rgb-disabled-bg: 40 54 64;
+  --proof-rgb-disabled-text: 167 183 194;
+  --proof-rgb-nav: 17 25 31;
+  --proof-rgb-nav-text: 246 243 238;
+  --proof-rgb-accent: 214 176 140;
+  --proof-rgb-on-accent: 31 42 51;
+  --proof-rgb-passed: 131 180 155;
+  --proof-rgb-passed-bg: 37 60 50;
+  --proof-rgb-failed: 227 142 133;
+  --proof-rgb-failed-bg: 72 45 48;
+  --proof-rgb-running: 167 198 223;
+  --proof-rgb-running-bg: 40 61 80;
+  --proof-rgb-warning: 226 187 120;
+  --proof-rgb-warning-bg: 69 57 33;
+  --proof-rgb-blocked: 193 170 216;
+  --proof-rgb-blocked-bg: 59 48 72;
+  --proof-rgb-pending: 167 183 194;
+  --proof-rgb-pending-bg: 40 54 64;
+  --proof-rgb-skipped: 170 165 158;
+  --proof-rgb-skipped-bg: 52 51 48;
+  --proof-rgb-completed: 167 198 223;
+  --proof-rgb-completed-bg: 40 61 80;
+  --proof-rgb-errored: 227 142 133;
+  --proof-rgb-errored-bg: 72 45 48;
+  --proof-rgb-cancelled: 170 165 158;
+  --proof-rgb-cancelled-bg: 52 51 48;
+  --proof-rgb-unknown: 167 183 194;
+  --proof-rgb-unknown-bg: 40 54 64;
+  --proof-rgb-not-evaluated: 167 183 194;
+  --proof-rgb-not-evaluated-bg: 40 54 64;
+  --proof-rgb-queued: 167 183 194;
+  --proof-rgb-queued-bg: 40 54 64;
+  --proof-rgb-info: 167 198 223;
+  --proof-rgb-info-bg: 40 61 80;
+  --proof-rgb-diff-add: 131 180 155;
+  --proof-rgb-diff-add-bg: 37 60 50;
+  --proof-rgb-diff-remove: 227 142 133;
+  --proof-rgb-diff-remove-bg: 72 45 48;
+  --proof-rgb-chart-1: 167 200 221;
+  --proof-rgb-chart-2: 131 180 155;
+  --proof-rgb-chart-3: 226 187 120;
+  --proof-rgb-chart-4: 193 170 216;
+  --proof-rgb-chart-5: 227 142 133;
+}
+
+:root{--top:48px;--side:200px;--side-muted:#a7b7c2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--proof-bg);color:var(--proof-text);font:14px/1.55 Inter,"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button,a,select{cursor:pointer}
+a{color:inherit;text-decoration:none}
+button{border:0}
+:focus-visible{outline:2px solid var(--proof-focus);outline-offset:3px}
+[hidden]{display:none!important}
+h1,h2,h3,p,dl,dd{margin:0}
+svg{display:block;width:16px;height:16px;flex:none}
+.top{height:var(--top);position:sticky;top:0;z-index:4;display:grid;grid-template-columns:minmax(245px,1fr) minmax(0,1.6fr) auto;align-items:center;gap:16px;padding:0 16px;background:var(--proof-nav);color:var(--proof-nav-text);border-bottom:1px solid #f6f3ee1a}
+.top-left,.top-center,.top-tools,.brand,.crumb,.project-link{display:flex;align-items:center;gap:10px;min-width:0}
+.brand{font-size:15px;font-weight:680;letter-spacing:.02em;padding:4px 4px;gap:7px}
+.brand svg{width:21px;height:21px}
+.sep{width:1px;height:18px;background:#f6f3ee30;flex:none}
+.crumb{font-size:12px;gap:8px;color:var(--side-muted);white-space:nowrap;overflow:hidden}
+.crumb span{overflow:hidden;text-overflow:ellipsis}.crumb span:last-child{color:var(--proof-nav-text)}
+.top select{background:#ffffff0c;border:1px solid #f6f3ee30;color:inherit;border-radius:6px;height:30px;padding:0 8px;max-width:178px;min-width:140px;font-size:12px}
+.top select option{background:#263640;color:#f6f3ee}
+.project-link-area{display:flex;gap:4px;min-width:0;overflow:hidden}
+.project-link{font-size:12px;padding:4px 9px;border-bottom:1px solid transparent;color:var(--side-muted);white-space:nowrap}
+.project-link.active{border-color:var(--proof-accent);color:var(--proof-nav-text)}
+.top-tools{gap:4px}
+.icon-button{width:32px;height:32px;display:grid;place-items:center;background:transparent;color:var(--side-muted);border-radius:6px}
+.icon-button:hover,.brand:hover{background:#ffffff0c;color:var(--proof-nav-text)}
+.user{margin-left:6px;border-radius:50%;width:26px;height:26px;background:#496c83;color:#fff;display:grid;place-items:center;font-size:11px}
+.shell{display:grid;grid-template-columns:var(--side) minmax(0,1fr);align-items:start}
+.shell.compact{--side:56px}
+.sidebar{position:sticky;top:var(--top);height:calc(100dvh - var(--top));overflow:auto;background:var(--proof-nav);color:var(--proof-nav-text);padding:4px 8px 18px;scrollbar-width:thin}
+.sidebar :focus-visible,.top :focus-visible{outline-color:#a7c9e0;outline-offset:-2px}
+.collapse{display:grid;place-items:center;width:100%;height:32px;background:transparent;color:var(--side-muted);border-radius:5px;margin-bottom:6px}
+.collapse:hover{background:#ffffff0a}.compact .collapse svg{transform:rotate(180deg)}
+.project-block{padding:4px 4px 12px;border-bottom:1px solid #f6f3ee1b}
+.identity{display:flex;align-items:center;gap:9px;min-width:0}
+.project-avatar{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:#496c83;color:#fff;font-weight:650;flex:none}
+.identity-name{font-size:13px;font-weight:650;white-space:nowrap}
+.identity-meta{font-size:10px;color:var(--side-muted);white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:10px}
+.stats div{background:#ffffff08;border-radius:5px;text-align:center;padding:4px 1px;white-space:nowrap;display:flex;flex-direction:column-reverse}
+.stats dt{font-size:10px;color:var(--side-muted)}.stats dd{font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.nav-group{margin-top:11px}
+.nav-label{color:var(--side-muted);font-size:11px;padding:4px 8px 4px;white-space:nowrap}
+.nav-row{display:flex;align-items:center;gap:9px;padding:0 12px;height:32px;border-radius:6px;color:#f6f3eedb;white-space:nowrap;font-size:13px}
+.nav-row:hover{background:#f6f3ee0e}.nav-row[aria-current]{background:#f6f3ee1a;color:var(--proof-nav-text);font-weight:650}
+.compact .side-text,.compact .stats{display:none}.compact .nav-row{gap:0}.compact .nav-label{height:8px;padding:0}.compact .project-block{padding-left:4px}
+.calendar{padding:8px 5px 12px;border-bottom:1px solid #f6f3ee1b}.calendar strong{font-size:20px;letter-spacing:.03em}.calendar p{font-size:11px;color:var(--side-muted);margin-top:1px}
+main{width:100%;max-width:1480px;margin:0 auto;padding:48px 32px 54px;min-height:calc(100dvh - var(--top))}
+.page-head{display:flex;gap:10px;align-items:center;margin-bottom:19px}
+.page-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:6px;color:var(--proof-primary);background:var(--proof-selected)}
+h1{font-size:23px;line-height:1.35;letter-spacing:-.025em;font-weight:700}
+.surface,.list-panel{background:var(--proof-surface);border:1px solid var(--proof-border);border-radius:10px}
+.overview{display:grid;grid-template-columns:minmax(0,1fr) 276px;padding:0 24px}
+.overview-main{min-width:0;padding-right:24px}
+.context{min-width:0;border-left:1px solid var(--proof-border);padding-left:24px}
+.section{padding:23px 0}.section+.section{border-top:1px solid var(--proof-border)}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+h2{font-size:15px;line-height:1.5;font-weight:680}
+.description{max-width:66ch;color:var(--proof-muted);line-height:1.8}
+.text-btn,.plain-link{display:inline-flex;align-items:center;gap:5px;color:var(--proof-primary);background:transparent;padding:2px 0;font-size:12px}
+.text-btn:hover,.plain-link:hover{text-decoration:underline;text-underline-offset:3px}
+.filters{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:13px 0 11px}
+.control{background:var(--proof-surface);border:1px solid var(--proof-control-border);border-radius:6px;padding:4px 8px;min-height:31px;font-size:12px}
+.control:hover{border-color:var(--proof-primary)}
+.filters .text-btn{margin-left:3px}
+.day{display:flex;align-items:center;gap:10px;color:var(--proof-muted);font-size:12px;margin:14px 0 12px;font-weight:600}
+.day::after{content:"";height:1px;background:var(--proof-border);flex:1}
+.event{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:11px;padding:0 0 18px;position:relative;align-items:start}
+.event:not(:last-child)::before{content:"";position:absolute;left:14px;top:33px;bottom:4px;border-left:1px solid var(--proof-border)}
+.avatar{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--proof-selected);color:var(--proof-primary);font-size:12px;font-weight:650;flex:none}
+.avatar.warm{background:var(--proof-warning-bg);color:var(--proof-warning)}
+.event-title{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.event-title strong{font-size:13px}
+.event-role,time,.muted,.resource-type{color:var(--proof-muted);font-size:12px}
+.event p{margin-top:2px;font-size:13px;overflow-wrap:anywhere}
+.object-link{color:var(--proof-primary);font-weight:600}.object-link:hover{text-decoration:underline}
+.event time{padding-top:2px;font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:5px;border-radius:4px;padding:1px 6px;font-size:11px;white-space:nowrap}
+.badge::before{content:"";background:currentColor;width:5px;height:5px;border-radius:50%}
+.event .badge{margin-top:5px}
+.success{color:var(--proof-passed);background:var(--proof-passed-bg)}.failed{color:var(--proof-failed);background:var(--proof-failed-bg)}
+.pending{color:var(--proof-warning);background:var(--proof-warning-bg)}.neutral{color:var(--proof-muted);background:var(--proof-subtle)}
+.people{display:flex;flex-wrap:wrap;gap:6px;margin-top:13px}
+.properties{margin-top:10px}
+.properties div{display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px;min-height:27px;align-items:baseline;font-size:12px}
+.properties dt{color:var(--proof-muted)}
+.properties dd{text-align:right;overflow-wrap:anywhere}
+.context .section{padding:19px 0}
+.resource-row{display:flex;align-items:center;gap:9px;width:100%;min-height:49px;border-bottom:1px solid var(--proof-border);background:transparent;text-align:left;padding:4px 0}
+.resource-row:last-child{border-bottom:0}
+.resource-row:hover .resource-name{color:var(--proof-primary);text-decoration:underline}
+.resource-glyph{width:28px;height:28px;display:grid;place-items:center;background:var(--proof-subtle);border-radius:6px;color:var(--proof-primary)}
+.resource-name{display:block;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.resource-type{display:block;font-size:11px}.resource-arrow{color:var(--proof-muted);margin-left:auto}
+.scope{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:11px 15px;background:var(--proof-selected);border:1px solid var(--proof-border);border-radius:8px;margin-bottom:14px;font-size:13px}
+.scope strong{display:inline-flex;align-items:center;gap:7px}
+.list-tools{padding:12px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--proof-border)}
+.list-tools input{width:min(250px,100%)}
+.scroll-table{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+th,td{padding:11px 14px;border-bottom:1px solid var(--proof-border);font-size:13px}
+th{background:var(--proof-subtle);font-weight:650;font-size:12px;color:var(--proof-muted)}
+td:last-child,th:last-child{text-align:right}
+tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--proof-subtle)}
+.empty{color:var(--proof-muted);padding:24px 0;font-size:13px}.list-panel .empty{padding:22px 14px}
+.panel-body{padding:20px 24px}.panel-body p+p{margin-top:7px}
+.member-list{display:grid;gap:0}.member-line{display:flex;align-items:center;gap:9px;padding:10px 0;border-bottom:1px solid var(--proof-border)}.member-line:last-child{border:0}.member-line .muted{margin-left:auto}
+dialog{width:min(460px,calc(100% - 32px));border:1px solid var(--proof-border);border-radius:10px;background:var(--proof-surface);color:var(--proof-text);padding:20px;box-shadow:0 15px 50px #0002}
+dialog::backdrop{background:#10171c80}
+dialog .section-head{margin-bottom:13px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:17px}
+dialog textarea{display:block;width:100%;min-height:95px;margin-top:7px;resize:vertical}
+dialog p+p{margin-top:8px}
+.primary{background:var(--proof-primary);color:var(--proof-on-primary);border-color:var(--proof-primary)}
+@media(max-width:1090px){.overview{grid-template-columns:minmax(0,1fr) 235px}}
+@media(max-width:920px){main{padding:32px 22px}.overview{grid-template-columns:1fr}.overview-main{padding-right:0}.context{padding-left:0;border-left:0;border-top:1px solid var(--proof-border)}.top{grid-template-columns:minmax(180px,1fr) auto auto}.project-link{display:none}}
+@media(max-width:670px){.shell{--side:56px}.shell .side-text,.shell .stats,.collapse{display:none}.nav-label{height:8px;padding:0}.sidebar{padding-top:10px}.top{padding:0 8px;gap:7px;grid-template-columns:auto minmax(0,1fr) auto}.top-left .sep,.crumb{display:none}.top select{min-width:0;width:100%}.top-center{min-width:0}.top-tools .user{display:none}main{padding:23px 12px}.overview{padding:0 14px}.event{column-gap:7px}.event-role{font-size:11px}.page-head{margin-bottom:13px}h1{font-size:20px}.event time{font-size:11px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-left">
+    <a class="brand" href="#/home" aria-label="Proof 工作台"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7V3.6Q2 2 3.6 2H7M17 2h3.4Q22 2 22 3.6V7M22 17v3.4Q22 22 20.4 22H17M7 22H3.6Q2 22 2 20.4V17M4.6 17h14.8"/><path fill="currentColor" d="M6.4 17l4.4-6.8 2.1 4.1 2.3-2.5 3.4 5.2z"/></g></svg>Proof</a>
+    <span class="sep" aria-hidden="true"></span><div class="crumb" id="crumb" aria-label="当前位置"></div>
+  </div>
+  <div class="top-center">
+    <select id="switcher" aria-label="切换项目">
+      <option value="">工作台 · 全局视角</option><option value="trade">交易业务系统</option><option value="settlement">结算对账平台</option>
+    </select>
+    <div class="project-link-area" id="project-tabs"></div>
+  </div>
+  <div class="top-tools">
+    <a class="icon-button" href="#/home" title="回到工作台" aria-label="回到工作台" data-icon="home"></a>
+    <button class="icon-button" id="theme" title="切换配色" aria-label="切换配色" aria-pressed="false" data-icon="sun"></button>
+    <span class="user" title="陈晨（演示用户）">陈</span>
+  </div>
+</header>
+<div class="shell" id="shell">
+  <aside class="sidebar" aria-label="侧栏">
+    <button class="collapse" id="collapse" type="button" aria-label="折叠侧栏" aria-expanded="true" data-icon="left"></button>
+    <div id="sidebar-context"></div>
+    <nav id="nav" aria-label="主导航"></nav>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <form method="dialog" id="dialog-form">
+    <div class="section-head"><h2 id="dialog-title"></h2></div>
+    <div id="dialog-body"></div>
+    <div class="dialog-actions" id="dialog-actions"></div>
+  </form>
+</dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const icons = {
+  home:'<path d="m2 7 6-5 6 5v6.5H9.5v-4h-3v4H2z"/>',
+  sun:'<circle cx="8" cy="8" r="3"/><path d="M8 1v2m0 10v2M1 8h2m10 0h2M3 3l1.4 1.4m7.2 7.2L13 13M13 3l-1.4 1.4m-7.2 7.2L3 13"/>',
+  left:'<path d="m10 3-5 5 5 5"/>',
+  grid:'<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>',
+  file:'<path d="M4 2h5l3 3v9H4zM9 2v4h3M6 9h4m-4 2h4"/>',
+  layers:'<path d="m8 2 6 3-6 3-6-3zm-6 6 6 3 6-3m-12 3 6 3 6-3"/>',
+  sliders:'<path d="M2 4h12M2 8h12M2 12h12M5 2v4m5 0v4m-4 0v4"/>',
+  plug:'<path d="M5 2v4m6-4v4M4 6h8v2a4 4 0 0 1-8 0zm4 6v2"/>',
+  gear:'<circle cx="8" cy="8" r="2"/><path d="m7 2 2 0 .6 1.6 1.6.7 1.6-.5 1 1.7-1 1.3v1.9l1 1.3-1 1.7-1.6-.5-1.6.7L9 14H7l-.6-1.6-1.6-.7-1.6.5-1-1.7 1-1.3V7.3l-1-1.3 1-1.7 1.6.5 1.6-.7z"/>',
+  people:'<circle cx="6" cy="5" r="2"/><path d="M2 13v-1a4 4 0 0 1 8 0v1m1-10a2 2 0 0 1 0 4m1 2c1.5.4 2 1.6 2 3v1"/>',
+  clock:'<circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/>',
+  link:'<path d="m7 9 2-2m-4-1 2-2a3 3 0 0 1 4 4l-1 1m1 1-2 2a3 3 0 0 1-4-4l1-1"/>',
+  outward:'<path d="M6 4H3v9h9v-3M8 3h5v5m0-5L6 10"/>',
+  chart:'<path d="M2 2v12h12M5 11V7m3 4V4m3 7V6"/>',
+  tools:'<path d="m4 12 7-7m-7 7-1 1m8-8 2-2m-9 0 9 9M2 5l3-3"/>',
+};
+const icon = (name) => '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
+document.querySelectorAll('[data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
+const projects = {
+  trade:{name:'交易业务系统',symbol:'交',kind:'协作项目',role:'项目管理员',environment:'联调环境',properties:[['项目标识','TRADE-SYSTEM'],['项目负责人','陈晨'],['创建时间','2026-10-12']],stats:['24','8','3','4','96%','12'],
+    description:'负责交易系统的端到端质量保障，覆盖订单、支付和退款等核心链路。团队在这里维护测试场景和场景集，并跟踪联调与回归结果。',
+    people:[['陈晨','项目管理员'],['王宁','开发者'],['李越','开发者'],['周琪','只读成员']],
+    resources:[
+      {id:'outline',section:'services',name:'Outline',detail:'项目知识库 · Collection',icon:'layers',url:'https://example.com/outline/trade'},
+      {id:'guide',section:'documents',name:'交易链路接入指南',detail:'Outline · Document',icon:'file',url:'https://example.com/outline/trade-guide'},
+      {id:'refund',section:'documents',name:'退款流程与回归清单',detail:'Outline · Document',icon:'file',url:'https://example.com/outline/trade-refund'},
+      {id:'staging',section:'links',name:'联调环境',icon:'link',url:'https://example.com/trade-staging'},
+      {id:'api',section:'links',name:'交易 API 文档',icon:'link',url:'https://example.com/trade-api'},
+    ]},
+  settlement:{name:'结算对账平台',symbol:'结',kind:'协作项目',role:'只读成员',environment:'回归环境',properties:[['项目标识','SETTLEMENT'],['项目负责人','许言'],['创建时间','2026-10-26']],stats:['16','5','1','3','94%','6'],
+    description:'维护结算核对、差异处理和账单回归场景，集中跟进每日批次的核对结果。',
+    people:[['许言','项目管理员'],['林青','开发者'],['陈晨','只读成员']],
+    resources:[
+      {id:'guide',section:'documents',name:'对账值班手册',detail:'Outline · Document',icon:'file',url:'https://example.com/outline/settlement'},
+      {id:'staging',section:'links',name:'结算回归环境',icon:'link',url:'https://example.com/settlement-staging'},
+    ]},
+};
+const activities = [
+  ['trade',0,'14:36','王宁','开发者','执行','完成了','订单支付主干场景','通过','EX-2168'],
+  ['trade',0,'11:18','李越','开发者','建设','更新了','支付异常回归场景集','',''],
+  ['trade',0,'09:42','陈晨','项目管理员','协作','关联了','交易链路接入指南','','','guide'],
+  ['trade',1,'17:24','周琪','只读成员','执行','执行了','订单退款验证场景','失败','EX-2152'],
+  ['trade',1,'15:08','陈晨','项目管理员','治理','更新了','项目成员权限','',''],
+  ['trade',1,'10:16','王宁','开发者','执行','完成了','支付超时回归','通过','EX-2144'],
+  ['trade',3,'16:08','李越','开发者','建设','更新了','账户余额校验场景','',''],
+  ['trade',11,'10:08','陈晨','项目管理员','协作','关联了','项目知识库','','','outline'],
+  ['settlement',0,'13:22','林青','开发者','执行','完成了','日终账单差异核对','通过','EX-2165'],
+  ['settlement',1,'16:10','许言','项目管理员','协作','关联了','对账值班手册','','','guide'],
+  ['settlement',2,'09:18','林青','开发者','建设','更新了','差异补偿场景集','',''],
+];
+const tasks = [
+  ['', 'TASK-112','个人联调提醒','消息推送','启用','今天 15:00'],
+  ['trade','TASK-104','支付订单主链路每日回归','定时调度','启用','明天 08:30'],
+  ['trade','TASK-098','退款场景夜间验证','定时调度','暂停','—'],
+  ['trade','TASK-091','支付联调构建结果回调','Webhook','启用','—'],
+  ['settlement','TASK-087','日终差异对账监测','定时调度','启用','今天 19:00'],
+];
+const runs = activities.filter((row) => row[8]).concat([
+  ['',0,'10:12','陈晨','—','执行','完成了','本地联调自检','通过','EX-2161'],
+]).sort((a,b) => a[1]-b[1] || b[2].localeCompare(a[2]));
+const projectItems = [
+  ['overview','概览','grid'],['scenarios','场景','file'],['suites','场景集','layers'],
+  ['accounts','账户组合','people'],['config','执行配置','sliders'],['manage','集成任务','plug'],
+  ['settings','项目设置','gear'],['access','成员与令牌','people'],
+];
+const observeItems = [['executions','执行记录','clock'],['integrations','集成列表','plug']];
+const globalItems = [['profiles','服务画像','layers'],['adaptation','变更适配','tools']];
+const allItems = [...projectItems,...observeItems,...globalItems,['home','工作台','home']];
+const roles = ['项目管理员','开发者','只读成员'];
+const categories = ['执行','探索','建设','治理','协作'];
+const esc = (value) => String(value).replace(/[&<>"']/g,(c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const hash = (view,id='') => '#/'+view+(id ? '?projectId='+encodeURIComponent(id) : '');
+const titleFor = (view) => allItems.find(([key]) => key===view)?.[1] || '项目概览';
+const statusBadge = (status) => '<span class="badge '+({通过:'success',失败:'failed',启用:'success',暂停:'pending'}[status] || 'neutral')+'">'+esc(status)+'</span>';
+const avatar = (name,warm=false) => '<span class="avatar'+(warm?' warm':'')+'" title="'+esc(name)+'" aria-label="'+esc(name)+'">'+esc(name[0])+'</span>';
+const getProject = (id) => Object.hasOwn(projects,id) ? projects[id] : undefined;
+const scopeName = (id) => id ? getProject(id)?.name || '项目不可访问' : '全局 · 当前用户可见';
+const relativeDate = (days) => {
+  const date = new Date();
+  date.setDate(date.getDate()-days);
+  return (days===0?'今天 · ':days===1?'昨天 · ':'')+new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric'}).format(date);
+};
+let route;
+let focusMain = false;
+let selectedDescription = null;
+let activityLimit = 5;
+function readRoute() {
+  const [path, query] = (location.hash || '#/overview?projectId=trade').slice(2).split('?');
+  const id = new URLSearchParams(query).get('projectId') || '';
+  return {view:path || 'overview', id, valid:!id || Object.hasOwn(projects,id)};
+}
+function projectDestination(id) {
+  const keepView = observeItems.some(([key]) => key===route.view) || (id && projectItems.some(([key]) => key===route.view));
+  return hash(keepView ? route.view : id ? 'overview':'home',id);
+}
+function goto(url) {
+  if (location.hash === url) return;
+  focusMain = true;
+  location.hash = url;
+}
+function navGroup(label, items, id) {
+  return '<div class="nav-group"><div class="nav-label"><span class="side-text">'+label+'</span></div>'+items.map(([view,name,glyph]) =>
+    '<a class="nav-row" href="'+hash(view,id)+'" aria-label="'+name+'" title="'+name+'"'+(route.view===view?' aria-current="page"':'')+'>'+icon(glyph)+'<span class="side-text">'+name+'</span></a>'
+  ).join('')+'</div>';
+}
+function renderShell() {
+  const project = getProject(route.id);
+  $('switcher').value = project ? route.id : '';
+  $('crumb').innerHTML = (project?'<span>'+esc(project.name)+'</span><span aria-hidden="true">/</span>':'')+'<span>'+esc(titleFor(route.view))+'</span>';
+  $('project-tabs').innerHTML = Object.entries(projects).map(([id,item]) => '<a class="project-link'+(id===route.id?' active':'')+'" href="'+projectDestination(id)+'">'+item.name+'</a>').join('');
+  const statLabels = ['场景','场景集','集成任务','成员','7 天成功率','今日执行'];
+  $('sidebar-context').innerHTML = project ?
+    '<section class="project-block" aria-label="项目摘要"><div class="identity"><span class="project-avatar" title="'+project.name+'">'+project.symbol+'</span><div class="side-text"><div class="identity-name">'+project.name+'</div><div class="identity-meta">'+project.kind+' · '+project.role+'</div><div class="identity-meta">'+project.environment+'</div></div></div><dl class="stats">'+statLabels.map((label,i)=>'<div><dt>'+label+'</dt><dd>'+project.stats[i]+'</dd></div>').join('')+'</dl></section>' :
+    '<div class="calendar side-text"><strong>'+new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date())+'</strong><p>'+relativeDate(0)+'</p></div>';
+  $('nav').innerHTML = (project ? navGroup('项目',projectItems,route.id) : navGroup('工作台',[['home','工作台','home']],''))
+    + navGroup('观测 / 记录',observeItems,route.id) + navGroup('全局',globalItems,'');
+}
+const heading = (name,glyph) => '<div class="page-head"><span class="page-icon">'+icon(glyph)+'</span><h1>'+name+'</h1></div>';
+const options = (first,values) => '<option value="">'+first+'</option>'+values.map((label)=>'<option>'+esc(label)+'</option>').join('');
+const resourceSections = [
+  ['services','服务集成','暂未绑定外部服务。'],
+  ['documents','关联文档','暂无关联文档。'],
+  ['links','快捷链接','暂无快捷链接。'],
+];
+function resourceSection(resources, [key,title,empty]) {
+  const rows = resources.filter((resource) => resource.section===key);
+  return '<section class="section" aria-labelledby="resource-'+key+'">'
+    +'<div class="section-head"><h2 id="resource-'+key+'">'+title+'</h2></div>'
+    +(rows.map(({id,name,detail,icon:glyph}) => '<button type="button" class="resource-row" data-resource="'+id+'"><span class="resource-glyph">'+icon(glyph)+'</span><span><span class="resource-name">'+esc(name)+'</span>'+(detail?'<span class="resource-type">'+esc(detail)+'</span>':'')+'</span><span class="resource-arrow">'+icon('outward')+'</span></button>').join('') || '<p class="muted">'+empty+'</p>')+'</section>';
+}
+function overview(project) {
+  const members = project.people.map(([name],i) => avatar(name,i%3===1)).join('');
+  $('main').innerHTML = heading('项目概览','grid')+
+    '<div class="surface overview"><div class="overview-main"><section class="section"><div class="section-head"><h2>项目介绍</h2>'
+    +(project.role==='项目管理员'?'<button type="button" class="text-btn" data-edit>编辑简介</button>':'')+'</div><p class="description">'+esc(project.description)+'</p></section>'
+    +'<section class="section"><div class="section-head"><h2>项目动态</h2></div><div class="filters">'
+    +'<select class="control" id="activity-role" aria-label="事件发生时角色">'+options('全部角色',roles)+'</select>'
+    +'<select class="control" id="activity-person" aria-label="成员">'+options('全部成员',project.people.map(([name])=>name))+'</select>'
+    +'<select class="control" id="activity-type" aria-label="行为类别">'+options('全部行为',categories)+'</select>'
+    +'<select class="control" id="activity-days" aria-label="时间范围"><option value="7">最近 7 天</option><option value="1">今天</option><option value="30">最近 30 天</option></select>'
+    +'<button class="text-btn" type="button" id="reset">重置</button></div><div id="feed" aria-live="polite"></div><button type="button" class="control" id="more" hidden>加载更多</button></section></div>'
+    +'<aside class="context" aria-label="项目协作信息"><section class="section"><div class="section-head"><h2>项目属性</h2></div><dl class="properties">'+project.properties.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl></section>'
+    +'<section class="section"><div class="section-head"><h2>项目成员</h2><a class="plain-link" href="'+hash('access',route.id)+'">查看成员 ›</a></div><div class="people">'+members+'</div></section>'
+    +resourceSections.map((section)=>resourceSection(project.resources,section)).join('')+'</aside></div>';
+  const filterIds = ['activity-role','activity-person','activity-type','activity-days'];
+  const refresh = () => { activityLimit=5; renderFeed(); };
+  filterIds.forEach((id) => $(id).addEventListener('change',refresh));
+  $('reset').onclick = () => { filterIds.forEach((id) => { $(id).selectedIndex=0; }); refresh(); };
+  $('more').onclick = () => { activityLimit+=5; renderFeed(); if ($('more').hidden) $('feed').querySelector('article:last-child')?.focus({preventScroll:true}); };
+  refresh();
+}
+function renderFeed() {
+  const rows = activities.filter(([pid,day,,person,role,type]) =>
+    pid===route.id && day<Number($('activity-days').value) &&
+    (!$('activity-role').value || $('activity-role').value===role) &&
+    (!$('activity-person').value || $('activity-person').value===person) &&
+    (!$('activity-type').value || $('activity-type').value===type));
+  const groups = Map.groupBy(rows.slice(0,activityLimit),(row)=>row[1]);
+  $('feed').innerHTML = Array.from(groups,([day,items])=>'<div class="day">'+relativeDate(day)+'</div><div>'+items.map((row)=>{
+    const [pid,,time,person,role,,verb,object,status,execution,resource] = row;
+    const objectMarkup = execution ? '<a class="object-link" href="'+hash('executions',pid)+'&record='+execution+'">'+esc(object)+'</a>' :
+      resource!==undefined ? '<button type="button" class="text-btn object-link" data-resource="'+resource+'">'+esc(object)+'</button>' : esc(object);
+    return '<article class="event" tabindex="-1">'+avatar(person,person==='李越'||person==='许言')+'<div><div class="event-title"><strong>'+esc(person)+'</strong><span class="event-role">'+esc(role)+'</span></div><p>'+verb+' '+objectMarkup+'</p>'+(status?statusBadge(status):'')+'</div><time>'+time+'</time></article>';
+  }).join('')+'</div>').join('') || '<p class="empty">暂无符合条件的项目动态。</p>';
+  $('more').hidden = activityLimit>=rows.length;
+}
+function listPage(view) {
+  const execution = view==='executions';
+  const project = getProject(route.id);
+  $('main').innerHTML = heading(titleFor(view),execution?'clock':'plug')+
+    '<div class="scope"><strong>'+icon(route.id?'grid':'layers')+esc(scopeName(route.id))+'</strong>'
+    +(route.id?'<a class="plain-link" href="'+hash(view)+'">查看全部可见记录 ›</a>':'<span class="muted">切换项目可查看项目范围</span>')+'</div>'
+    +'<section class="list-panel" aria-label="'+titleFor(view)+'"><div class="list-tools"><input id="list-query" class="control" type="search" aria-label="搜索'+titleFor(view)+'" placeholder="按名称或编号搜索">'
+    +'<select class="control" id="list-status" aria-label="状态">'+options('全部状态',execution?['通过','失败']:['启用','暂停'])+'</select></div><div id="records" aria-live="polite"></div></section>';
+  const refresh = () => {
+    const query = $('list-query').value.trim().toLowerCase();
+    const status = $('list-status').value;
+    const rows = (execution ? runs : tasks).filter((row) => (!project || row[0]===route.id)
+      && (!query || (execution ? row[7]+' '+row[9] : row[2]+' '+row[1]).toLowerCase().includes(query))
+      && (!status || row[execution?8:4]===status));
+    const columns = execution?['执行对象','所属项目','发起人','状态','时间']:['集成任务','所属项目','触发类型','状态','下次触发'];
+    $('records').innerHTML = rows.length ? '<div class="scroll-table"><table><thead><tr>'+columns.map((label)=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'
+      +rows.map((row)=>{
+        const [pid,id,name,detail,state,schedule] = execution ? [row[0],row[9],row[7],row[3],row[8],relativeDate(row[1])+' '+row[2]] : row;
+        return '<tr><td><button class="text-btn object-link" data-record="'+id+'" type="button">'+esc(name)+'</button> <span class="muted">'+id+'</span></td>'
+          +'<td>'+esc(projects[pid]?.name || '私有空间')+'</td><td>'+esc(detail)+'</td><td>'+statusBadge(state)+'</td><td>'+esc(schedule)+'</td></tr>';
+      }).join('')+'</tbody></table></div>' : '<p class="empty">暂无符合条件的记录。</p>';
+  };
+  $('list-query').oninput = refresh;
+  $('list-status').onchange = refresh;
+  refresh();
+  const record = new URLSearchParams(location.hash.split('?')[1]).get('record');
+  if (record) openRecord(record);
+}
+function projectPane(project) {
+  if (route.view==='access') {
+    $('main').innerHTML = heading('项目成员','people')+'<section class="surface panel-body member-list" aria-label="成员列表">'+project.people.map(([name,role],i)=>'<div class="member-line">'+avatar(name,i%3===1)+'<strong>'+name+'</strong><span class="muted">'+role+'</span></div>').join('')+'</section>';
+    return;
+  }
+  $('main').innerHTML = heading(titleFor(route.view),allItems.find(([key])=>key===route.view)?.[2] || 'grid')+'<div class="surface panel-body"><p class="muted">此入口用于展示平台导航位置。</p>'
+    +(project?'<p><a class="plain-link" href="'+hash('overview',route.id)+'">返回项目概览 ›</a></p>':'')+'</div>';
+}
+function workbench() {
+  $('main').innerHTML = heading('工作台','home')+'<div class="surface panel-body"><div class="section-head"><h2>项目空间</h2></div>'+Object.entries(projects).map(([id, project])=>'<p><a class="plain-link" href="'+hash('overview',id)+'">'+esc(project.name)+' ›</a></p>').join('')+'</div>';
+}
+function showDialog(title,body,submit=false) {
+  $('dialog-title').textContent=title;
+  $('dialog-body').innerHTML=body;
+  $('dialog-actions').innerHTML='<button class="control" value="close">'+(submit?'取消':'关闭')+'</button>'+(submit?'<button class="control primary" type="submit" value="save">保存</button>':'');
+  if (!$('dialog').open) $('dialog').showModal();
+}
+function openRecord(id) {
+  const execution = route.view==='executions';
+  const row = (execution?runs:tasks).find((item)=>item[execution?9:1]===id && (!route.id || route.id===item[0]));
+  if (!row) return;
+  showDialog(row[execution?7:2],'<p class="muted">'+esc(id)+' · '+esc(projects[row[0]]?.name || '私有空间')+'</p><p>'+statusBadge(row[execution?8:4])+'</p>');
+}
+function render() {
+  if ($('dialog').open) $('dialog').close();
+  route=readRoute();
+  const project=getProject(route.id);
+  renderShell();
+  if (focusMain) $('main').focus({preventScroll:true});
+  if (!route.valid || (projectItems.some(([key])=>key===route.view) && !project)) {
+    $('main').innerHTML=heading('项目不可访问','grid')+'<div class="surface panel-body"><p>项目不存在或你没有访问权限。</p><p><a class="plain-link" href="#/home">返回工作台 ›</a></p></div>';
+  } else if (route.view==='overview') overview(project);
+  else if (route.view==='home') workbench();
+  else if (observeItems.some(([key])=>key===route.view)) listPage(route.view);
+  else projectPane(project);
+  if (focusMain) { window.scrollTo(0,0); focusMain=false; }
+}
+$('switcher').onchange = (event) => goto(projectDestination(event.target.value));
+$('collapse').onclick = () => {
+  const compact=$('shell').classList.toggle('compact');
+  $('collapse').setAttribute('aria-expanded',String(!compact));
+  $('collapse').setAttribute('aria-label',compact?'展开侧栏':'折叠侧栏');
+};
+$('theme').onclick = () => {
+  const dark=document.documentElement.dataset.theme!=='dark';
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  $('theme').setAttribute('aria-pressed',String(dark));
+};
+document.addEventListener('click',(event) => {
+  const internal=event.target.closest('a[href^="#/"]');
+  if(internal && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault(); goto(internal.getAttribute('href')); return;
+  }
+  const button=event.target.closest('button');
+  if(!button) return;
+  const project=getProject(route.id);
+  if(button.hasAttribute('data-edit') && project?.role==='项目管理员') {
+    selectedDescription=route.id;
+    showDialog('编辑项目介绍','<label for="description-edit">项目介绍</label><textarea id="description-edit" class="control" required maxlength="2000">'+esc(project.description)+'</textarea>',true);
+  }
+  if(button.hasAttribute('data-resource') && project) {
+    const resource=project.resources.find(({id}) => id===button.dataset.resource);
+    if (!resource) return;
+    const {name,detail,url}=resource;
+    showDialog(name,(detail?'<p>'+esc(detail)+'</p>':'')+'<p class="muted">演示地址</p><p><a class="plain-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(url)+' '+icon('outward')+'</a></p>');
+  }
+  if(button.hasAttribute('data-record')) openRecord(button.dataset.record);
+});
+$('dialog-form').addEventListener('submit',(event) => {
+  if(event.submitter?.value!=='save' || !selectedDescription) return;
+  event.preventDefault();
+  const value=$('description-edit').value.trim();
+  if(!value) return;
+  projects[selectedDescription].description=value;
+  selectedDescription=null;
+  $('dialog').close();
+  $('main').querySelector('.description').textContent=value;
+});
+$('dialog').addEventListener('close',()=>{selectedDescription=null;});
+window.addEventListener('hashchange',render);
+render();
+</script>
+</body>
+</html>

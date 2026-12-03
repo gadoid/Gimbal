@@ -3,7 +3,7 @@
 > 基线：`feat/project-first-nav-impl @ 7c4b2c57`（P0 / P1 已落地，项目视角跨全局页延续 `65031da2`、三类列表收敛 `0b8440af` 在场）。
 > 上游：`claude/project-lite-design-2026-12-02.md`（DP-06 / DP-07 / DP-08）、`claude/project-backlog-2026-12-02.md`、`docs/UPC-Frontend-Interaction-Design-Draft.md`、`docs/improvement-evaluations-20261124/01-03-project-capability-and-permissions.md`。
 > 优先级调整（2026-12-03 用户口径）：优先处理**场景 / 场景集能力回归**与**「⋯」操作按钮能力梳理**；同步评估**侧栏拨出只读观测独立 Section**（工作台看全局可见，选项目后看当前项目）。
-> 状态：**盘点与方案已核实代码成文，待 §4 四项拍板后开工实现**。
+> 状态：**盘点与方案已核实代码成文；①②③ 接线批次已落地（2026-12-03，改动留工作区未提交）**。§4 四项**均已于 2026-12-03 拍板**：①②③ 见 §五（功能项台账，38 项已接线 / 4 项已退役；仍断线与需退役清单见 §5.9，回归结果见 §5.10）；**④（观测分区与集成归属）**——采纳三分栏、集成选方案 A，随 `docs/project_view/项目概览设计方案-V1.2.md` 开工实现。
 
 ---
 
@@ -23,7 +23,7 @@
 | 列表 · 整行点击 | 私有页进编排器 `/composer/:id`；公共页进详情 `/scenarios/:id/detail` | 统一进详情页 `/scenarios/:id/detail` | ✅ **正向收敛**（防误入编辑，配合 `⋯` 里「编辑场景」进编排器即可） |
 | 列表 · 所属 Suite 筛选 | 公共页客户端过滤 + 行内 Suite chip（`ScenariosPublic.vue:28-37, 84-91`） | 顶部服务端下推 `suiteId` 下拉（更准）；无行内 Suite chip | ◐ 筛选已升级，行内 chip 可按需补 |
 
-### 1.2 场景集 / 用例集模块（`SuitesModule.vue` vs 老 `SuiteLibrary.vue` / `SuitesPublic.vue`）
+### 1.2 场景集 / 场景集模块（`SuitesModule.vue` vs 老 `SuiteLibrary.vue` / `SuitesPublic.vue`）
 
 | 维度 | 旧视图能力（来源） | 现 `SuitesModule.vue` 状态 | 回归定性 |
 |---|---|---|---|
@@ -73,7 +73,7 @@
 
 ### 2.2 场景行操作矩阵
 
-- **工具栏**：`+ 在本项目新建场景`（`canWrite && active`）、`导入场景`（`canWrite && active`）、勾选后 `加入用例集 (N)`（`canWrite && active`，`AddToSuiteDialog` 改为 `listProjectSuites(projectId)` 只列本项目用例集）。
+- **工具栏**：`+ 在本项目新建场景`（`canWrite && active`）、`导入场景`（`canWrite && active`）、勾选后 `加入场景集 (N)`（`canWrite && active`，`AddToSuiteDialog` 改为 `listProjectSuites(projectId)` 只列本项目场景集）。
 - **行外显**：星标 `★`、场景名（进详情）、方案展开 chip（`▾ N 个方案` / `+ 创建方案`，私有 / 协作可见）、行尾 `⋯`。
 
 | 分组 | 菜单项 | 私有空间 (active) | 协作 · 管理员 (active) | 协作 · 开发者 (active) | 协作 · 只读成员 (active) | 公共项目 | 归档项目 (任意) |
@@ -96,9 +96,9 @@
 > - **注 2**：私有空间里「复制到我的」语义含糊，改称「创建副本」（落同私有空间）；协作 / 公共项目保留「复制到我的」（落默认私有空间），协作有写权时另供「在本项目复制」。
 > - **注 3**：公共项目治理动作（维护者 / Admin+ 的「下架」「转移维护者」）建议：先保持公共项目行菜单纯只读 3 项（查看 / 导出 / 复制到我的），或对维护者 / Admin+ 仅多露「下架」；「转移维护者」留二期。
 
-### 2.3 场景集 / 用例集操作矩阵
+### 2.3 场景集 / 场景集操作矩阵
 
-- **工具栏**：搜索、模式筛选（可补计数）、卡片 ⇄ 真表格视图切换、`+ 在本项目新建用例集`（`canWrite && active`）。
+- **工具栏**：搜索、模式筛选（可补计数）、卡片 ⇄ 真表格视图切换、`+ 在本项目新建场景集`（`canWrite && active`）。
 - **卡片 / 表行外显**：`▶ 运行`（过 `SuiteRunPreflight` 预检，`memberCount === 0` 禁用；公共 / 归档隐藏）或 `复制到我的`（公共项目）+ `⋯` 菜单（点击卡片 / 行进管理页；最近运行失败直达 `?tab=runs`）。
 
 | 分组 | 菜单项 | 私有空间 (active) | 协作 · 管理员 (active) | 协作 · 开发者 (active) | 协作 · 只读成员 (active) | 公共项目 | 归档项目 |
@@ -129,11 +129,13 @@
 
 | 侧栏分组 | 出现时机 | 范围语义 | 包含页面 |
 |---|---|---|---|
-| **项目**（可维护资产） | 选中项目时 | 强制当前项目 | 概览（后续）、场景、用例集、账户组合、执行配置、**集成任务** *(见 §3.3)*、项目设置、成员与令牌 |
+| **项目**（可维护资产） | 选中项目时 | 强制当前项目 | 概览（后续）、场景、场景集、账户组合、执行配置、**集成任务** *(见 §3.3)*、项目设置、成员与令牌 |
 | **观测 / 记录**（只读为主，**新 Section**） | **常驻**（工作台与项目态都在） | **工作台进入 → 用户全局可见**<br>**选项目后进入 → 自动过滤为当前项目** | **执行记录**（`/executions`）、**数据分析**（合并原「监控指标」）、**字段来源分析**（灰占位）、*(可选：集成概览)* |
 | **全局**（平台共享目录与工具） | **常驻** | **永不隐式过滤**（真正跨项目共享，对齐交互稿 §7） | 服务画像、变更适配、跨项目执行（执行器）、服务注册（`ops.write`）、用户管理（`users.manage`） |
 
 ### 3.3 「集成列表」归属二选一
+
+> **拍板（2026-12-03）：选方案 A。** 项目组保留可写 `集成任务`；观测组放只读 `集成列表`（全局态 `GET /api/integration/tasks`，项目态 `GET /api/projects/{id}/integration-tasks`，行尾「去管理」直达项目集成任务）。首版观测组可用项为执行记录 + 集成列表，数据分析 / 字段来源分析为灰占位随组迁移；原「全局」组的执行记录、集成概览、数据分析随之去重，项目组置灰「监控指标」由观测组灰占位承接。**命名修订（2026-12-03）：该分组定名「分析」，本文「观测组 / 观测分区」均指此组，实现与 V1.2 稿已同步改名。**
 
 - **方案 A（推荐：资产写面与只读观测分离）**：
   - `集成任务`（含新建、订阅、暂停、退订、解绑、删除、执行）属项目可写资产，留在 **「项目」组**。
@@ -154,7 +156,180 @@
 
 | # | 议题 | 推荐方案 |
 |---|---|---|
-| ① | **场景 / 场景集回归范围** | 一次性齐活：后端行级 `capabilities` + 场景完整 `⋯` 菜单 + 行内方案展开 + 批量加入本项目 Suite + 项目内 JSON 导入（补 `POST /projects/{id}/scenarios/import`）+ 用例集完整 `⋯` 菜单 + 接回 `SuiteRunPreflight` 预检 + 真表格列表视图 + 未读分享徽标 |
-| ② | **公共项目 `⋯` 菜单口径** | 默认纯只读（查看 / 导出 JSON / 复制到我的）；维护者 / Admin+ 的「下架」可按需顺手开放，「转移维护者」留二期 |
-| ③ | **协作项目套件「复制到我的」** | 顺手放开后端允许协作项目可读成员将套件复制到自己默认私有空间，与场景复制体验对齐 |
-| ④ | **独立「观测 / 记录」Section 与集成归属** | 采纳三分栏（项目资产 / 观测记录 / 平台全局）；集成列表选 **方案 A**（项目保留可写 `集成任务`）或 **方案 B**（单入口随工作台/项目态切只读/可写） |
+| ① | **场景 / 场景集回归范围** | **已拍板（2026-12-03）**：核心 = 后端行级 `capabilities` + 场景 / 场景集完整 `⋯` 菜单（按项目类型开放 / 禁止）；回归 = 项目内 JSON 导入 + 批量加入本项目场景集 + 行内方案展开。**未选**（登记仍断线，见 §五）：场景集列表体验（真表格视图 / 模式计数 / 卡片去向）、未读分享徽标 |
+| ② | **公共项目 `⋯` 菜单口径** | **已拍板（2026-12-03）**：公共项目 = 只读（查看 / 导出 JSON / 复制到我的）+ 维护者 / Admin+ 可下架；「转移维护者」能力位本轮下发、菜单二期；公共副本就地编辑（维护者）是否收紧另议（§五 E9） |
+| ③ | **协作项目套件「复制到我的」** | **已拍板（2026-12-03）**：放开 —— 过读闸即可，任意可读成员可将套件复制到自己默认私有空间，与场景复制对齐 |
+| ④ | **独立「观测 / 记录」Section 与集成归属** | **已拍板（2026-12-03）**：采纳三分栏（项目资产 / 观测记录 / 平台全局）；集成列表选 **方案 A**（项目保留可写 `集成任务`，观测组为只读「集成列表」；首版可用项=执行记录+集成列表，数据分析 / 字段来源分析灰占位随组迁移）。口径详见 `docs/project_view/项目概览设计方案-V1.2.md` §1-§2 |
+
+---
+
+## 五、功能项台账与接线口径（2026-12-03 拍板后成文；接线批次已落地，状态已回刷，小结见 §5.9）
+
+> **口径**：能力位 = 类型开关 ∧ 授权谓词（表 B）∧ 行状态，即冻结稿 §7「能力 / 权限 / 资源约束三者分别求值」。
+> 处置三类：**接线**（本轮落地）/ **仍断线**（登记不做，后续批再议）/ **需退役**（本轮或清理批删除）。「不动」= 现状已对。
+> 状态列：⬜ 待接线 → ✅ 已接线；🗑 已退役。每项落地后回刷；退役项落地后注明去向（ADR 0003 登记）。
+> 纪律：默认不提交，改动留工作区；表 B 与 `tests/authz_expected.yaml` 不动；本轮零迁移。
+
+### 5.1 设计：类型开关表（`ROW_FEATURES`，`app/policies/__init__.py`）
+
+定性为 §7 L3 治理策略**在对象行上的投影**，不是矩阵之外的第二套开关（台账 M1）：冻结稿 §7 补勘误登记，并加跨表守卫（`run` ⇒ 该类 `execution` 开；其余功能 ⇒ 该类 `scenario` / `suite` 开）。public 列的 ✗ 是产品裁定，比表 B 更窄；表 B 及其快照不动。
+
+| 功能 | private | normal | public | 再由谁收窄（表 B 谓词 / 行状态） |
+|---|---|---|---|---|
+| edit / delete | ✓ | ✓ | ✗ | write / delete ∧ 项目 active |
+| run | ✓ | ✓ | ✗ | run ∧ 项目 active |
+| copy | ✓ | ✓ | ✓ | 场景 = copy；套件 = read（fork 读闸） |
+| copyInProject（仅场景） | ✗ | ✓ | ✗ | copy ∧ write ∧ active |
+| share | ✓ | ✓ | ✗ | 行 `owner_id` 本人（`POST /shares` 属主单判） |
+| promote | ✓ | ✗ | ✗ | owner 谓词 ∧ active |
+| publish | ✓ | ✓ | ✗ | publish ∧ active（协作仅项目管理员） |
+| unpublish | ✓ | ✗ | ✓ | 私有：已有公共副本 ∧ write；公共：unpublish ∧ 行有原件（`forked_from_id`） |
+| schemes / exportByScheme（仅场景） | ✓ | ✓ | ✗ | read |
+| transfer | ✗ | ✗ | ✓ | transfer（维护者 ∧ Admin+；菜单二期） |
+
+归档项目：edit / run / publish / promote / copyInProject / delete 全 false；查看 / 导出 / 复制保留。**能力位只表达授权**；资源态禁用（套件空成员 / 草稿 / 公共行无原件）由前端按行字段（`memberCount` / `isDraft`）禁用并说明原因。
+
+### 5.2 设计：取数点与两态
+
+- **下发点**：`GET /projects/{id}/scenarios` 列表项、`GET /projects/{id}/suites` 列表项、`GET /suites/{id}` 详情挂 `capabilities`；场景详情 / 保存 / 新建 / 复制四条会**替换前端详情对象**的路径同样带全（`get` / `update` / `create` / `copy_scenario`），防保存响应把能力位覆盖成空。全局聚合列表保持 `null`。
+- **已有对象两态**（`CaseComposer` / `SuiteCompose` / `SchemeWorkbench`）：所有保存入口最终由 `saveDraft` 按 `editable` 兜底，覆盖手动保存、切步骤自动保存、运行弹窗前冲刷、防抖自动保存；另存为方案按 `edit`；只读成员运行服务端版本、不发原件写请求。能力位加载失败**默认不可编辑**，不提前触发保存或错误重定向。
+- **新建对象**：消费目标项目的创建权限（与 `ensure_can_create_in_project` 同语义：kind / status / 所有权 / 成员角色），不再简化为「带 projectId 按成员角色」。
+
+### 5.3 A · 场景列表 `ProjectScenariosTab.vue`
+
+| # | 功能项 | 现状 | 处置 | 状态 |
+|---|---|---|---|---|
+| A1 | 搜索 / ★ 筛选 / 场景集下拉 / FilterPopover | 有 | 不动 | — |
+| A2 | 在本项目新建场景 | 有（`canWrite`） | 不动（容器级动作，沿用 `content.write`） | — |
+| A3 | 导入场景（JSON，含预检 / 服务映射 / 凭证装载） | 缺失 | **接线**（随 D5） | ✅ 已接线 |
+| A4 | 加入场景集 (N) + 行勾选 | 缺失 | **接线**（`AddToSuiteDialog` 加 `projectId`，目标按 `capabilities.edit` 过滤；空态分「尚未创建 / 无可写目标 / 加载失败」） | ✅ 已接线 |
+| A5 | 星标 / 整行进详情 | 有 | 不动 | — |
+| A6 | 方案展开 chip + 方案面板（方案卡 / 内联改次数并发 / 快捷运行） | 缺失 | **接线**（抽 `ScenarioSchemeStrip.vue`；`SchemeCard` 加 `canEdit` / `canRun`，卡片内编辑 / 运行 / 创建随能力位） | ✅ 已接线 |
+| A7 | 未读分享徽标 + 进入销账 | 缺失 | 仍断线（本轮未选） | — |
+| A8 | 行内所属场景集 chip | 缺失 | 仍断线（已有下拉筛选） | — |
+| A9 | ⋯ 查看详情 | 有 | **接线**（入四段菜单） | ✅ 已接线 |
+| A10 | ⋯ 编辑场景 / 重命名 | 缺失 | **接线**（`edit`） | ✅ 已接线 |
+| A11 | ⋯ 方案管理 | 缺失 | **接线**（`schemes`；只读成员只读看，落 A24） | ✅ 已接线 |
+| A12 | ⋯ 执行 | 有（`canRun` prop） | **接线**（改 `caps.run`；prop 退役见 E5） | ✅ 已接线 |
+| A13 | ⋯ 导出 JSON | 缺失 | **接线**（可读即显） | ✅ 已接线 |
+| A14 | ⋯ 按方案导出 | 缺失 | **接线**（`exportByScheme`） | ✅ 已接线 |
+| A15 | ⋯ 复制到我的 / 创建副本 | 有（无条件、不分场景） | **接线**（`copy`，文案按 kind） | ✅ 已接线 |
+| A16 | ⋯ 在本项目复制 | 缺失 | **接线**（`copyInProject`） | ✅ 已接线 |
+| A17 | ⋯ 分享… | 缺失 | **接线**（`share` = 行属主本人） | ✅ 已接线 |
+| A18 | ⋯ 加入项目…（晋升） | 缺失 | **接线**（`promote`，仅私有空间） | ✅ 已接线 |
+| A19 | ⋯ 发布到公共库 / 更新公共版 | 缺失 | **接线**（`publish` + `hasPublicCopy` 定文案） | ✅ 已接线 |
+| A20 | ⋯ 下架公共版 | 缺失 | **接线**（`unpublish`） | ✅ 已接线 |
+| A21 | ⋯ 转移维护者 | 后端有，无前端 | 仍断线（能力位本轮下发，菜单二期） | — |
+| A22 | ⋯ 删除 | 缺失 | **接线**（`delete`） | ✅ 已接线 |
+| A23 | `CaseComposer` 写处理器权限态 | 无统一门 | **接线**（§5.2 两态；验收：`edit=false、run=true` 时切步骤 / 开运行弹窗 / 执行均不发原件写请求且运行成功） | ✅ 已接线 |
+| A24 | `SchemeWorkbench` 只读态 | 无门 | **接线**（caps 取自 `getScenario` 详情；`edit=false` 隐藏保存 / 重命名 / 复制 / 删除 / 新建，数据集与注入段随只读） | ✅ 已接线 |
+✅ 已接线 |
+### 5.4 B · 场景集列表 `SuitesModule.vue`
+
+| # | 功能项 | 现状 | 处置 | 状态 |
+|---|---|---|---|---|
+| B1 | 搜索 / 模式筛选 / 新建场景集 | 有 | 不动 | — |
+| B2 | 卡片 ⇄ 列表切换（列表实为 1 列卡片） | 降级 | 仍断线（本轮未选） | — |
+| B3 | 模式按钮计数 / 公共规范条 | 缺失 | 仍断线（本轮未选） | — |
+| B4 | 公共说明条 | 有（按 kind） | 不动（说明性文案，非授权判断） | — |
+| B5 | 外显 ▶ 执行 | 裸调无预检、空成员可点 | **接线**（`caps.run` → 先过 `SuiteRunPreflight`，空成员禁用） | ✅ 已接线 |
+| B6 | 外显 复制到我的 | 仅公共项目 | **接线**（`caps.copy && !caps.run` 外显，否则进 ⋯）；**外显时 ⋯ 不再重复给**（`SuitesModule` / `SuiteManage` 同口径；`RowActionsMenu` 整表无项即不给空 ⋯） | ✅ 已接线 |
+| B7 | 外显 查看 | 有 | 不动 | — |
+| B8 | 卡片点击去向（失败直达运行页） | 恒跳详情 | 仍断线（本轮未选） | — |
+| B9 | ⋯ 进入画布编排 / 重命名 | 缺失 | **接线**（`edit`） | ✅ 已接线 |
+| B10 | ⋯ 复制 | 缺失 | **接线**（`copy`，随 D4） | ✅ 已接线 |
+| B11 | ⋯ 分享… | 缺失 | **接线**（`share`；草稿由行字段禁用） | ✅ 已接线 |
+| B12 | ⋯ 加入项目… | 缺失 | **接线**（`promote`） | ✅ 已接线 |
+| B13 | ⋯ 发布到公共库 | 缺失 | **接线**（`publish`；遇 422 `suite_member_not_public` 提示先发布成员场景） | ✅ 已接线 |
+| B14 | ⋯ 下架公共版 | 缺失 | **接线**（`unpublish`） | ✅ 已接线 |
+| B15 | ⋯ 删除 | 缺失 | **接线**（`delete`） | ✅ 已接线 |
+✅ 已接线 |
+### 5.5 C · 场景集详情与编排
+
+| # | 功能项 | 现状 | 处置 | 状态 |
+|---|---|---|---|---|
+| C1 | 头部运行 | `canRun` 旧投影（公共副本维护者被误判 owner → 死入口） | **接线**（改 `caps.run`，与列表外显同源） | ✅ 已接线 |
+| C2 | 头部 复制到我的 | `access === 'public'` | **接线**（`caps.copy && !caps.run`） | ✅ 已接线 |
+| C3 | ⋯ 重命名 / 分享 / 发布 / 下架 / 删除 | `access` + `visibility` 拼装（与公共副本模型脱节） | **接线**（换 `RowActionsMenu`，消费 `detail.capabilities`） | ✅ 已接线 |
+| C4 | 横幅 / 编排页只读重定向 | 有 | 不动 | — |
+| C5 | `SuiteCompose` 两态 | 仅 `d.canEdit` 重定向 | **接线**（§5.2 两态；加载失败不可编辑、不重定向）；**加载失败时画布不给本地编排**（`suiteId` 随路由就位、保存被兜底拦下，否则出现保存不上去的幽灵节点） | ✅ 已接线 |
+✅ 已接线 |；**加载失败时画布不给本地编排**（`suiteId` 随路由就位、保存被兜底拦下，否则出现保存不上去的幽灵节点） | ✅ 已接线 |
+### 5.6 D · 后端
+
+| # | 功能项 | 现状 | 处置 | 状态 |
+|---|---|---|---|---|
+| D1 | 行级能力位求值 + 下发 | 无 | **接线**（`services/row_caps.py`，只投影表 B，不新增授权逻辑） | ✅ 已接线 |
+| D2 | 类型开关表 `ROW_FEATURES` | 无 | **接线** + 冻结稿 §7 勘误登记 + 跨表守卫 | ✅ 已接线 |
+| D3 | 批量公共副本 | 场景单行版；套件版是路由内私有函数 | **接线**（两处批量化，套件版迁 services） | ✅ 已接线 |
+| D4 | 套件 fork 放开 | 非属主仅公共 | **接线**（已拍板：读闸即可） | ✅ 已接线 |
+| D5 | 项目内导入：`land(project_id)` + `POST /projects/{id}/scenarios/import(/precheck)` | 无 | **接线**（`resolve_content_target` 三 kind 门；`ProjectCreateDenied` → `ImportRejected` 同形转译） | ✅ 已接线 |
+| D6 | 全局 `POST /scenarios/import(/precheck)` | 隐式落默认空间，与 R3 / §8 相悖 | **需退役**（本轮保留；零产品消费者；退役 = 5 个测试文件迁项目路由后删端点，另起小切片） | — |
+| D7 | 资产包导入 `asset-bundles` 两端点 | 有，前端零引用 | 仍断线（二期评估是否替代 JSON 导入） | — |
+| D8 | `SuiteDetailOut.access` / `canShare` | 旧投影 | **需退役**（二期随 `capabilities` 收敛；`canEdit` / `canRun` 在 C5 切换后同批评估） | — |
+| D9 | 转移维护者端点 | 有 | 不动 | — |
+| D10 | 审计动作 `suite.project_fork` | 无 | **接线**（词表非强制，按兄弟动作惯例） | ✅ 已接线 |
+| D11 | 表 B / `authz_expected.yaml` 快照 | — | 不动 | — |
+| D12 | `can()` 归档冻结 | 仅 write / run（归档后 delete / publish 仍放行） | **接线**（扩至 write / delete / publish / run；**授权收紧**，表 B 角色谓词不变；核对受影响对象类型与调用点） | ✅ 已接线 |
+
+### 5.7 E · 遗留面
+
+| # | 功能项 | 现状 | 处置 | 状态 |
+|---|---|---|---|---|
+| E1 | `ScenariosMine` / `ScenariosPublic` / `SuiteLibrary` / `SuitesPublic` 四视图 | 孤儿（路由已不挂） | **需退役**（移植后删，ADR 0003 登记）；四视图与两份测试已删（工作区未提交），ADR 0003 已登记 | 🗑 已退役 |
+| E2 | 对应测试（`ScenariosMine.test.ts` / `ScenariosPublic.test.ts` / `Suites.test.ts` 前两段） | 钉旧行为 | **需退役**（方案面板 7 条移植到新组件测试；未读徽标 1 条随 A7 挂起）；方案面板 7 条已移植 `ProjectScenariosTab.test.ts`，未读徽标 1 条随 A7 挂起 | 🗑 已退役 |
+| E3 | `useSuiteListView.ts` | `SuitesModule` 在用 | 保留；其 private / public 两个分桶 **需退役** | 保留 · 分桶待退役 |
+| E4 | 旧路由 `/scenarios/mine`、`/scenarios/public`、`/suites`、`/suites/public` + 两个 Redirect 组件 | 重定向 | 仍断线 → M7 **需退役** | — |
+| E5 | `ProjectScenariosTab` 的 `canRun` prop | 被 `caps.run` 取代 | **需退役**（本轮一并删）；`ScenariosModule` 不再下传，`runVerify` 改看 `caps.run` | 🗑 已退役 |
+| E6 | 旧判断 `projectId == null` / `visibility !== 'public'` / `access` 拼菜单 | 失效 | **需退役**（随 E1、C3）；三处列表 / 详情菜单均只消费 `capabilities`，组件内无 kind / visibility / access 授权判断（说明性文案除外） | 🗑 已退役 |
+| E7 | 行 `visibility` 字段作授权输入 | 公共副本模型下原件恒 `private` | 不再用于授权；字段保留给分桶 | — |
+| E8 | `copyToMine` ×3 / fork ×4 / publish ×2 / run ×4 重复实现 | 重复 | **需退役**重复（收敛到 store / API 一处）；套件动作收敛到 `composables/useSuiteActions.ts`（列表与详情共用一份），场景动作只剩 `ProjectScenariosTab` 一份 | ✅ 已收敛 |
+| E9 | 公共副本就地编辑（维护者，详情页 / 编排器可达） | 表 B `write` 含 maintainer | 仍断线（收紧 = 授权变更，待拍板） | — |
+| E10 | 非默认私有空间内套件「同空间复制」 | fork 恒落默认私有空间 | 仍断线（需给 fork 加目标参数） | — |
+| E11 | API 层表 B 公共 `write` / `delete` 的 maintainer 收紧 | — | 仍断线（待拍板） | — |
+
+### 5.8 测试口径
+
+- **正向**：`tests/test_row_caps.py` 逐格断言类型开关表（私有属主 / 协作 admin·member·user / 公共读者·维护者·Admin+ / 归档）+ 跨表守卫；`tests/test_row_capabilities_consistency.py` 每个 True 格用对应主体**真打端点**，断言不返回 403 / 404 鉴权类错误，并补**维护者与 Admin 分离**的正向断言（只测 True 格发现不了误隐藏）。
+- **反向**（三类，不得把所有 False 等同端点拒绝）：授权拒绝 = False 格端点明确 403 / 404；产品隐藏 = 能力位 False 但端点放行（如协作项目原件下架、公共副本就地编辑）；资源约束 = 授权为真但对象态不满足（空套件 fork 409、草稿发布 409、公共行无原件下架 409）。
+- **D12**：用归档前本来有权的主体，断言归档后明确拒绝且数据不变，恢复 active 后可操作。
+- **前端**：`rowActions.test.ts` 六列矩阵逐格（25 条）；`ProjectScenariosTab.test.ts`（22 条：七列菜单矩阵 + 方案面板 7 条移植 + 导入 / 加入场景集接线）；`SuitesModule.test.ts`（11 条：能力位驱动卡片、预检门控、草稿置灰、动作）；`Suites.test.ts`（`SuiteManage` 8 条）；`CaseComposer.permissions.test.ts`（7 条：只读运行、另存为、新建三路）；`SuiteCompose.test.ts`（11 条：两态、加载失败、能力位刷新）。
+
+### 5.9 接线批次小结（2026-12-03 回刷）
+
+**已接线（38 项）**：后端 D1–D5 / D10 / D12；场景列表 A3 / A4 / A6 / A9–A20 / A22–A24；场景集列表 B5 / B6 / B9–B15；详情与编排 C1–C3 / C5。
+**已退役（4 项 + 1 收敛）**：E1 四孤儿视图、E2 对应测试、E5 `canRun` prop、E6 旧判权分支；E8 套件动作收敛到 `useSuiteActions`。
+改动全部留在工作区，未提交；零迁移。
+
+**仍断线（登记，后续批再议）**：
+
+| # | 功能项 | 断线原因 | 解法方向 |
+|---|---|---|---|
+| A7 | 未读分享徽标 + 进入销账 | 本轮未选 | 随分享面单独批 |
+| A8 | 行内所属场景集 chip | 已有下拉筛选，收益低 | 需要列表项带 `suiteIds` 投影 |
+| A21 | ⋯ 转移维护者 | 能力位 `transfer` 已下发，无前端 | 二期加菜单 + 接 `POST …/transfer` |
+| B2 / B3 / B8 | 卡片⇄列表降级、模式计数 / 公共规范条、卡片点击去向 | 本轮未选 | 原型还原批 |
+| D7 | 资产包导入 `asset-bundles` | 前端零引用 | 二期评估是否替代 JSON 导入 |
+| E9 / E11 | 公共副本就地编辑（维护者） | 表 B `write` 含 maintainer，收紧属授权变更 | 待拍板后改表 B（动快照） |
+| E10 | 非默认私有空间内套件「同空间复制」 | fork 恒落默认私有空间 | 给 fork 加目标参数 |
+
+**需退役（已登记，清理批执行）**：
+
+| # | 功能项 | 退役前置 |
+|---|---|---|
+| D6 | 全局 `POST /scenarios/import(/precheck)`（隐式落默认空间，与 R3 / §8 相悖） | 5 个测试文件迁到项目路由后删端点 |
+| D8 | `SuiteDetailOut.access` / `canShare`（`canEdit` / `canRun` 的编排页消费已切到能力位，仅剩 `SuiteManage` 说明性横幅） | 横幅改读能力位后一并删字段 |
+| E3 | `useSuiteListView` 的 private / public 两个分桶 | 无界面消费者，可直接删 |
+| E4 | 旧路由 `/scenarios/mine` 等四条 + 两个 Redirect 组件 | 确认无外链后删（M7） |
+
+**验证记录**：后端纯矩阵 17 + 端点一致性 11 + 项目导入 4 + 守卫 17 绿；前端 vue-tsc / eslint 零输出，vitest 198 文件 1843 通过；契约 `--check` 一致；ruff 新文件零偏差。真实 PG 全量回归结果见 §5.10。
+
+### 5.10 真实 PG 全量回归（2026-12-03）
+
+**2623 passed / 4 failed / 2 skipped**（`-n 4`，两轮）。失败四条均不属本批：
+
+| 失败用例 | 定性 | 依据 |
+|---|---|---|
+| `test_migrations.py::test_0036_role_rename` ×3（only_admin / mixed / only_platform） | 存量红，自 `798d1e1e`（0078）起 | 降到 0035 时 `0040.downgrade` 执行 `DROP TABLE projects`，被 `recent_visits_project_id_fkey`（0078）与 `project_bindings_project_id_fkey`（0079，概览 P2 在途）挡住；本批零迁移，未触碰 `test_migrations.py`。修法 = 降级前先摘这两张后于 0067 的表，随 0079 批处理 |
+| `test_scenario_composer_plate_integration.py::test_run_chain_convert_then_gimbal_execute` | 满载偶发 | 仅第二轮全量红；单跑 3/3 绿、首轮全量绿；相关文件未改动 |
+
+**首轮 5 失败中已归零的两条**：`test_api_contract::test_contract_snapshot_no_drift`（ruff 重排 `suites.py` 导入块后 `error-codes.json` 站点行号漂移，契约已重生）；`test_grep_guard_owner_compare::test_no_new_owner_comparisons`——本批 `row_caps.py` 的行属主比较改走 `_ownership.is_row_owner` 单点（`shares.py` 两处同口径并入），另补录 `carry.py` / `carry_store.py` 两处 DP-04 存量（该守卫自 `7cb9bb96` 起即红，按「私有空间治理，所有者即治理者」归类，可复核）。

@@ -18,8 +18,8 @@
 - [我的场景](02-global-cards/my-scenarios.md)
 - [公共场景](02-global-cards/public-scenarios.md)
 - [关注场景](02-global-cards/starred-scenarios.md)
-- [我的用例集](02-global-cards/my-suites.md)
-- [公共用例集](02-global-cards/public-suites.md)
+- [我的场景集](02-global-cards/my-suites.md)
+- [公共场景集](02-global-cards/public-suites.md)
 - [执行记录](02-global-cards/executions.md)
 - [日志分析](02-global-cards/log-analysis.md)
 - [集成任务](02-global-cards/integrations.md)
@@ -41,7 +41,7 @@
 ## 项目上下文卡片（10）
 
 - [项目场景](03-project-cards/project-scenarios.md)
-- [项目用例集](03-project-cards/project-suites.md)
+- [项目场景集](03-project-cards/project-suites.md)
 - [项目凭证](03-project-cards/project-credentials.md)
 - [账户组合](03-project-cards/account-combos.md)
 - [项目执行配置](03-project-cards/project-exec-configs.md)

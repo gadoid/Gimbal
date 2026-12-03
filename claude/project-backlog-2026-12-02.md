@@ -32,7 +32,7 @@
 
 ### 1.1 ✅ 已提交（`0b8440af`，2026-12-02）
 
-- 三类项目场景/套件列表收敛：公共项目弃「公共页 embedded」改走项目 API（`listProjectScenarios` / `listProjectSuites` / `forkPublicSuite`）+ 公共复制操作 + 用例集卡片/列表双视图。
+- 三类项目场景/套件列表收敛：公共项目弃「公共页 embedded」改走项目 API（`listProjectScenarios` / `listProjectSuites` / `forkPublicSuite`）+ 公共复制操作 + 场景集卡片/列表双视图。
   涉及 `ProjectScenariosTab.vue` / `ScenariosModule.vue` / `SuitesModule.vue` / `ProjectThreeZones.test.ts`；测试 19/19 + 2/2 绿。
 - ~~待入库文件~~ 已随同提交入库（4/4）：`docs/UPC-Frontend-Interaction-Design-Draft.md`、`src/gimbal-platform/docs/frontend-redesign.md`、`public/redesign-demo.html`、`public/workbench-card-demo.html`。
 - 上游漏改的兄弟断言 `Projects.test.ts:355` 已随 `3b9b031c` 改新口径（全量 vitest 196 文件 / 1795 passed / 0 failed）。
@@ -75,7 +75,7 @@
 
 1. 切换器无「最近访问」分组（现按 kind 三组；只有手动钉选 ProjectTabs/localStorage）。**后端已备**（`798d1e1e`：visits 表 + 两端点 + `App.vue` 写点），前端 `ProjectSwitcher` 分组未接 → P2（DP-07）。
 2. ProjectSwitcher 切换走裸路径落首个可见模块，不保留当前模块（仅钉选 chip 保留）。→ P2（DP-07）。
-3. 无「概览」模块、无项目级「执行记录」模块（现七模块 = 场景/用例集/账户组合/执行配置/集成任务/项目设置/成员与令牌，与交互稿 §5 模块组织不一致；报告定义现挂 integrations 模块下）。→ P2（DP-06）。
+3. 无「概览」模块、无项目级「执行记录」模块（现七模块 = 场景/场景集/账户组合/执行配置/集成任务/项目设置/成员与令牌，与交互稿 §5 模块组织不一致；报告定义现挂 integrations 模块下）。→ P2（DP-06）。
 4. 全局搜索恒 `scope=all`，无「当前项目内/跨项目」显式范围切换。轻量版已裁「缓」（搜索 scope 是全局改造）。
 5. 离开保护不统一：CaseComposer 完整（含 beforeunload）；SuiteManage/SuiteCompose/SchemeWorkbench 无路由离开守卫；A→B 同记录换参 leave 语义 nuance 未钉测试。→ P2（DP-07 `useLeaveGuard` 抽取，`composables/` 下现无此文件）。
 6. rem 等比缩放未改稳定字号（仅 <1280px 冻结下限）；frontend-redesign §3 要求稳定字号+相对单位。
@@ -90,7 +90,7 @@
 | M7 纯清理 | 未开工：演练库 `gimbal_m5_rehearsal` 删除、`D:/Gimbal/backups` 中间产物、漂移门 fixture 以 0077 终态重转储 |
 | Integration Suite 订阅承接切片 | 立项前视为无排期（§3.42 裁定）：§11.5 逐成员订阅列预建 + 套件 fork 映射；**AC-50 Suite 腿未验收**、**AC-18「真实后端贯通」腿随它** |
 | 分支合入 | 领先 origin/main **84 commits**（@ `7c4b2c57`；UPC M1–M5 全部在内），main 未收编 |
-| 小项 | ~~`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」待改正~~ ✅ 2026-12-02 晚已改正（按台账 §3.42 裁定：承接 = M5 切换完成后独立立项的领域切片，立项前无排期）；upc-progress 文件头滞后已于 2026-12-02 回刷 ✅ |
+| 小项 | ~~`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」待改正~~ ✅ 2026-12-02 晚已改正（按台账 §3.42 裁定：承接 = M5 切换完成后独立立项的领域切片，立项前无排期）；2026-12-03 对外文案去掉括号内的排期术语（台账 §3.54 补记）；upc-progress 文件头滞后已于 2026-12-02 回刷 ✅ |
 
 ---
 

@@ -43,6 +43,11 @@
 | 24 | steps 的 api 形态归一化(后端归一 + 前端双读) | v2.1 F-2a(2026-09) | 存储即终态:call 形态直接返回,前端 `stepCall()` 单读 `call`,后端零归一化 | spec《GIMBAL执行器重构-v2.1-融合实施案》F-2a |
 | 25 | 运行弹窗方案侧车的 prefix / mergePolicy / preset / auths 多选 chips | 2026-08-27 | 执行认证走条目引用链统一(注入清单 = 模板扫描 ∪ 绑定;认证选择器),方案不再携带凭证策略/前缀/预设与多选 chips(spec §10) | `770eea04` |
 | 26 | 全局面 25 条路由的契约真源 md(carry 全局 6 / adaptations 6 / shares 4 / integration platform-credentials 3 / report-definitions 全局写面 3 / handoff 1 / integration 任务详情 GET 1 / scenarios 全局 copy 1) | 2026-12-02 | 全局面随 UPC 切片 7/12 项目作用域化退役,md 悬空声明一并退场;继任守卫 = 真源树 vs OpenAPI 静态门(`src/gimbal-bootstrap/tests/test_contract_drift.py`,单向地板 + 条数防呆,静态层挂 plate-ci);项目作用域面的 md 补录另行立项 | 附录 C 整训(详记:`claude/plate-design.md` 2026-12-02 修订) |
+| 27 | 四个孤儿视图 `ScenariosMine` / `ScenariosPublic` / `SuiteLibrary` / `SuitesPublic` 及其测试(`ScenariosMine.test.ts` / `ScenariosPublic.test.ts` / `Suites.test.ts` 列表段) | 2026-12-03 | 项目视角列表承接:场景 = `ProjectScenariosTab`(四段 ⋯ 菜单 / 导入 / 加入场景集 / 方案展开),场景集 = `SuitesModule`;方案面板 7 条用例移植到 `ProjectScenariosTab.test.ts` | (工作区未提交;台账 `claude/project-scenario-suite-regression-2026-12-03.md` §5 E1 / E2) |
+| 28 | 列表 / 详情菜单的本地判权分支(`projectId == null` / `visibility !== 'public'` / `access` 拼菜单;`ProjectScenariosTab` 的 `canRun` prop;`copyToMine` ×3 / fork ×4 / publish ×2 / run ×4 重复实现) | 2026-12-03 | 后端行级能力位 `capabilities`(类型开关 `ROW_FEATURES` ∧ 表 B 谓词 ∧ 行状态)单源驱动;前端 `utils/rowActions.ts` 纯适配器 + `RowActionsMenu`;套件动作收敛到 `useSuiteActions`;组件内不再有授权性 kind / visibility / access 判断(说明性文案除外) | (工作区未提交;台账 §5 E5 / E6 / E8) |
+| 29 | 套件 fork 的「非属主仅公共」限制 | 2026-12-03 | 读闸即可:任意可读成员可复制,副本恒落接收人默认私有空间;审计动作 `suite.public_fork` / `suite.owner_fork` / `suite.project_fork` | (工作区未提交;台账 §5 D4) |
+| 30 | `can()` 归档冻结仅覆盖 write / run | 2026-12-03 | 冻结动词扩为 write / run / delete / publish(表 B 角色谓词不变);能力位在归档项目下 edit / run / publish / promote / copyInProject / delete 全 false,查看 / 导出 / 复制保留 | (工作区未提交;台账 §5 D12) |
+| 31 | 产品术语「用例集」(Suite 的中文界面叫法),以及界面里把单个场景叫「用例」的措辞 | 2026-12-03 | 场景与场景集都用「场景」:Suite 统一称「场景集」,场景统一称「场景」;产品面(界面文案 / 对外消息 / OpenAPI 描述 / 设计与盘点文档 / 测试断言)一次替换。作「测试用例」讲的「用例」与代码注释不在其内;已应用的迁移 `0048` 文档串保留原文 | (工作区未提交;15:18 生效,台账 §3.54 补记) |
 
 ## 各条详情
 
@@ -178,3 +183,20 @@ legacy `run launch` 链(自举批,登记册 B6/C3 行为权威档案)/ steps api
 - **原语义**:`systems/platform/endpoints/` 为 25 个已退役的全局路由保留着 md 声明(carry 全局 6 / adaptations 6 / shares 4 / integration platform-credentials 3 / report-definitions 全局写面 3 / handoff 1 / integration 任务详情 GET 1 / scenarios 全局 copy 1)——路由本体已随 UPC 切片 7/12 项目作用域化退役,md 成为悬空声明。
 - **现语义**:25 个 md 删除;同批 auths references md 按 OpenAPI 重写(寻址 `{alias}`→`{auth_id}`,响应 identityRefs/scenarioRefs camelCase);`domains.yaml` D06 改指 `GET /api/carry/bindings`。真源树 177→152 条,三处计数钉带日期链更新;继任守卫 = 真源树 vs 平台 OpenAPI 静态门(`test_contract_drift.py`,单向地板 + 条数防呆 + 路由碰撞 + 探针自声明)。
 - **存量处置**:无数据迁移;项目作用域面(`/api/projects*`)的 md 补录另行立项。X2 `twin_generator` 整目录与 `src/gimbal_plate/systems/` 空命名空间树(201 个陈旧 .pyc)随本批清场。
+
+### 27-30. 场景 / 场景集能力回归接线批(2026-12-03,工作区未提交)
+
+台账与逐项状态:`claude/project-scenario-suite-regression-2026-12-03.md` §五(5.9 小结列仍断线 / 需退役)。本批零迁移。
+
+- **27 · 四孤儿视图**:原语义 = `/scenarios/mine`、`/scenarios/public`、`/suites`、`/suites/public` 四条独立列表页,路由已重定向到 `ProjectLayout` 后不再挂载。现语义 = 项目视角两个列表模块承接,视图文件与两份测试删除;`Suites.test.ts` 收敛为 `SuiteManage` 8 条,列表行为改由 `SuitesModule.test.ts` 钉。存量处置 = 无数据影响;旧路由重定向与两个 Redirect 组件列为退役候选(E4)。
+- **28 · 本地判权分支**:原语义 = 三处菜单各自按 `projectId` / `visibility` / `access` 拼装,与公共副本模型(发布 = 拷贝到公共项目)脱节 —— 公共副本维护者被 `access` 误判 owner、`visibility === 'public'` 的原件恒不成立。现语义 = 后端 `services/row_caps.py` 把表 B 谓词投影成行级 `capabilities` 随列表 / 详情 / 保存回包下发,前端 `utils/rowActions.ts` 生成菜单,`RowActionsMenu` 渲染;资源态(空成员 / 草稿)在前端按行字段禁用并说明原因,能力位只表达授权。存量处置 = 无数据影响;`SuiteDetailOut.access` / `canShare` 旧投影列为退役候选(D8)。
+- **29 · fork 读闸**:原语义 = `POST /suites/{id}/fork` 非属主仅公共套件放行(404)。现语义 = 读闸即可,任意可读成员可复制,副本落接收人默认私有空间;空套件 409 `suite_empty`。存量处置 = 无;`test_suites_access_projection.py` 的 404 断言随规则翻转。
+- **30 · 归档冻结动词**:原语义 = 项目归档后 `can()` 只冻结 write / run,delete / publish 仍放行。现语义 = `_ARCHIVE_FROZEN_VERBS = ("write", "run", "delete", "publish")`,表 B 角色谓词不动(属授权收紧,非模型变更)。存量处置 = 无;归档项目的写 / 执行 / 发布 / 删除类能力位全 false。
+
+**退役候选(已登记、未执行,清理批另起切片)**:全局 `POST /scenarios/import(/precheck)`(隐式落默认空间,与冻结稿 R3 / §8 相悖;项目路由 `POST /projects/{id}/scenarios/import(/precheck)` 已接线)、`SuiteDetailOut.access` / `canShare`、`useSuiteListView` 的 private / public 两个分桶、旧路由四条重定向 + 两个 Redirect 组件。
+
+### 31. 产品术语「用例集」(2026-12-03,工作区未提交;15:18 生效)
+
+- **原语义**:同一个 Suite 对象在界面上有「用例集」(项目模块 / 工作台卡 / 面包屑)与「套件」(审计流水 / 时间线 / 搜索 / 后端对外消息)两种叫法;场景在编排器、执行记录、服务画像等处又被叫「用例」(用例前置 / 无用例覆盖 / 查看失败用例)。
+- **现语义**:产品名词 = 场景 / 场景集。「用例集」全仓替换为「场景集」(界面文案、后端对外消息、OpenAPI 描述、设计与盘点文档、测试断言);界面里把场景叫「用例」的措辞改为场景说法(删除确认按 `scenario_store.delete` 的实际级联改写为「数据集与方案」)。工程叙述里作「测试用例」讲的「用例」不变。
+- **存量处置**:无数据影响(术语不入库);历史提交说明与已应用的迁移 `0048` 文档串保留原文。**未一并处理**:「套件」是同一对象的第三种叫法(界面约 35 处 + 后端对外消息约 10 处),是否统一为「场景集」待拍板。
