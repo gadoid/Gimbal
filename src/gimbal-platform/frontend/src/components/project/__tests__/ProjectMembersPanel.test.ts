@@ -48,7 +48,7 @@ beforeEach(() => {
 })
 
 describe('ProjectMembersPanel — 资产计数 + CSV 导出(A 级批次)', () => {
-  it('成员行带场景/用例集计数列(端点新字段直渲染)', async () => {
+  it('成员行带场景/场景集计数列(端点新字段直渲染)', async () => {
     const w = mountPanel()
     await flushPromises()
     expect(w.find('[data-testid="prj-mem-scen-1"]').text()).toBe('5')
@@ -73,7 +73,7 @@ describe('ProjectMembersPanel — 资产计数 + CSV 导出(A 级批次)', () =>
     expect(filename.endsWith('.csv')).toBe(true)
     expect(mime).toContain('text/csv')
     expect(content.startsWith('\uFEFF')).toBe(true)      // BOM:Excel 中文不乱码
-    expect(content).toContain('姓名,用户名,项目角色,场景数,用例集数,加入时间')
+    expect(content).toContain('姓名,用户名,项目角色,场景数,场景集数,加入时间')
     expect(content).toContain('Alice,alice,项目管理员,5,2,')
     expect(content).toContain('Bob,bob,开发者,0,1,')      // 全量:被筛掉的也在
     w.unmount()

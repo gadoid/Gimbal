@@ -19,6 +19,9 @@ export interface Execution {
   failed: number
   started_at: string | null
   finished_at: string | null
+  /** 发起者台账快照(P2-2:owner 注销后后端附「(已注销)」);
+   *  项目概览动态时间线(V1.2 §3.2)消费。 */
+  owner_name?: string
   /** 执行时场景快照是否存在(存量行 false → 详情页"导出场景"置灰)。 */
   has_scenario_snapshot: boolean
   /** 批次键(执行设计 §1.2):队列逐条发起的 N 条共用;单条发起/历史行 null。 */

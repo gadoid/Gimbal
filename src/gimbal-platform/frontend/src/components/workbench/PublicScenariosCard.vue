@@ -65,7 +65,7 @@ const store = useScenarioComposerStore()
 
 const stampOf = (s: ScenarioListItem) => s.meta.updateTime || s.meta.createTime || ''
 
-// 与 ScenariosPublic.vue 同一谓词:public 才进本卡 —— §7 第 6 条计数同源。
+// 与公共项目场景列表同一谓词:public 才进本卡 —— §7 第 6 条计数同源。
 const rows = computed(() =>
   store.window
     .filter((s) => s.visibility === 'public')

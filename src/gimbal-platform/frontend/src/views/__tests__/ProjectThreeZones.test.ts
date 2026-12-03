@@ -75,6 +75,7 @@ vi.mock('@/api/projects', () => ({
   removeMember: vi.fn(),
   getDefaultPrivateSpaceId: vi.fn().mockResolvedValue(55),
   getPublicProjectId: vi.fn().mockResolvedValue(1),
+  listProjectBindings: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/api/scenario-composer', () => ({
   listScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
@@ -291,6 +292,33 @@ const SCEN = {
   dataSetCount: 1, schemeCount: 0, stepCount: 3, varCount: 0,
   tags: ['回归'], starred: false, visibility: 'private' as const, projectId: 7,
 }
+/** 行级能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表):行菜单与
+ *  方案展开只消费后端下发的能力位,夹具按主体列供料。 */
+const ROW_CAPS = {
+  privateOwner: {
+    edit: true, schemes: true, run: true, export: true, exportByScheme: true,
+    copy: true, copyInProject: false, share: true, promote: true, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  normalUser: {
+    edit: false, schemes: true, run: true, export: true, exportByScheme: true,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+  archivedWriter: {
+    edit: false, schemes: true, run: false, export: true, exportByScheme: true,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+  publicReader: {
+    edit: false, schemes: false, run: false, export: true, exportByScheme: false,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+}
+const scenWith = (caps: typeof ROW_CAPS[keyof typeof ROW_CAPS]) => ({
+  ...SCEN, capabilities: caps, hasPublicCopy: false,
+})
 const SUITE = {
   suiteId: 11, name: '电商主链路', description: '正向交易回归',
   visibility: 'private', projectId: 7, mode: 'chain', memberCount: 5,
@@ -298,6 +326,18 @@ const SUITE = {
   latestRun: { kind: 'suite' as const, passed: 3, failed: 0 },
   ownerName: 'alice',
 }
+/** 场景集行级能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表) */
+const SUITE_CAPS = {
+  publicReader: { edit: false, run: false, copy: true, share: false, promote: false,
+    publish: false, unpublish: false, transfer: false, delete: false },
+  normalUser: { edit: false, run: true, copy: true, share: false, promote: false,
+    publish: false, unpublish: false, transfer: false, delete: false },
+  archived: { edit: false, run: false, copy: true, share: false, promote: false,
+    publish: false, unpublish: false, transfer: false, delete: false },
+}
+const suiteWith = (caps: typeof SUITE_CAPS[keyof typeof SUITE_CAPS]) => ({
+  ...SUITE, capabilities: caps, hasPublicCopy: false,
+})
 const TASK = {
   id: 42, name: '每日凌晨冒烟', ownerId: 1, mine: true, canManage: true,
   visibility: 'project', projectId: 7, targetType: 'scenario',
@@ -401,7 +441,7 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
   it('所有者能见:执行(场景 ⋯)/组合/项目 Carry/默认环境/项目 ExecConfig', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(5, 'private', 'owner'))
     vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
-      { items: [SCEN], total: 1, page: 1, pageSize: 20 })
+      { items: [scenWith(ROW_CAPS.privateOwner)], total: 1, page: 1, pageSize: 20 })
     // 执行入口:场景行 ⋯ 菜单含「执行」
     await mountAt('/projects/5/scenarios')
     await tid('prj-scen-more-sc-1')!.click()
@@ -473,14 +513,14 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
     expect(tid('prj-tabs')).toBeNull()
   })
 
-  it('无执行入口:集成任务行只有详情;场景/用例集公共页不渲染执行钮', async () => {
+  it('无执行入口:集成任务行只有详情;场景/场景集公共页不渲染执行钮', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public', 'reader'))
     vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([TASK] as never)
     vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
       items: [{ ...SCEN, projectId: 1 }], total: 1, page: 1, pageSize: 20,
     } as never)
     vi.mocked(suitesApi.listProjectSuites).mockResolvedValue({
-      items: [SUITE], total: 1, page: 1, pageSize: 12,
+      items: [suiteWith(SUITE_CAPS.publicReader)], total: 1, page: 1, pageSize: 12,
     } as never)
     await mountAt('/projects/1/integrations')
     expect(tid('prj-task-42')).toBeTruthy()
@@ -494,7 +534,7 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
     expect(tid('prj-scen-new')).toBeNull()
     expect(tid('prj-scen-run-sc-1')).toBeNull()
     expect(vi.mocked(composerApi.listProjectScenarios).mock.calls.at(-1)?.[0]).toBe(1)
-    // 用例集模块共用项目列表，保留公共复制
+    // 场景集模块共用项目列表，保留公共复制
     await router.push('/projects/1/suites')
     await flushPromises()
     expect(document.querySelector('[data-testid^="prj-suite-run-"]')).toBeNull()
@@ -503,10 +543,10 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
     expect(vi.mocked(suitesApi.listProjectSuites).mock.calls.at(-1)?.[0]).toBe(1)
   })
 
-  it('默认环境关闭:settings 模块不可见(深链落首个可见)', async () => {
+  it('默认环境关闭:settings 模块不可见(深链落概览;registry 首位 = overview)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public', 'reader'))
     await mountAt('/projects/1/settings')
-    expect(router.currentRoute.value.path).toBe('/projects/1/scenarios') // 落首个可见
+    expect(router.currentRoute.value.path).toBe('/projects/1/overview') // 落首个可见
     // 「头卡无默认环境」随头卡迁入侧栏身份区(Sidebar.test 钉:public meta 无默认环境)
   })
 
@@ -575,9 +615,9 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
   it('user:只读 + 执行(§6 项目用户)—— 列表无新建/写面,执行入口与 run 钮全在', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'normal', 'user'))
     vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
-      { items: [SCEN], total: 1, page: 1, pageSize: 20 })
+      { items: [scenWith(ROW_CAPS.normalUser)], total: 1, page: 1, pageSize: 20 })
     vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
-      { items: [SUITE], total: 1, page: 1, pageSize: 12 })
+      { items: [suiteWith(SUITE_CAPS.normalUser)], total: 1, page: 1, pageSize: 12 })
     vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([TASK] as never)
 
     await mountAt('/projects/7/scenarios')
@@ -615,9 +655,9 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(
       ctxOf(8, 'normal', 'admin', { status: 'archived', name: '归档项目' }))
     vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
-      { items: [SCEN], total: 1, page: 1, pageSize: 20 })
+      { items: [scenWith(ROW_CAPS.archivedWriter)], total: 1, page: 1, pageSize: 20 })
     vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
-      { items: [SUITE], total: 1, page: 1, pageSize: 12 })
+      { items: [suiteWith(SUITE_CAPS.archived)], total: 1, page: 1, pageSize: 12 })
     vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([TASK] as never)
     await mountAt('/projects/8')
   }
@@ -627,7 +667,7 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     expect(tid('prj-tabs')).toBeNull()
   })
 
-  it('执行入口收起(§13.1 归档冻结执行):场景/用例集/集成三处 run 全无', async () => {
+  it('执行入口收起(§13.1 归档冻结执行):场景/场景集/集成三处 run 全无', async () => {
     await mountArchived()
     await router.push('/projects/8/scenarios')
     await flushPromises()

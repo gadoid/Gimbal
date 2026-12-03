@@ -105,12 +105,14 @@ describe('Sidebar — 项目/全局两分组', () => {
   })
   afterEach(() => vi.clearAllMocks())
 
-  it('侧栏只显示全局功能,不再显示项目列表、工作台或个人资产入口', async () => {
+  it('侧栏只显示分析与全局功能,不再显示项目列表、工作台或个人资产入口', async () => {
     const wrapper = await mountSidebar({ isAdmin: true })
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
+    // 分析组(V1.2 §1;原「观测 / 记录」)常驻:执行记录 + 集成列表可用,数据分析灰占位
+    // (字段来源分析 disabled 渲染为 span,不在 a.nav-item 之列)
     expect(hrefs).toEqual([
-      '/services', '/adaptations', '/integrations',
-      '/run', '/executions', '/analytics', '/service-admin', '/admin/users',
+      '/executions', '/integrations', '/analytics',
+      '/services', '/adaptations', '/run', '/service-admin', '/admin/users',
     ])
     // brand(platform)已归属贯通顶栏:侧栏不再出现 brand 与回工作台入口
     expect(wrapper.find('[data-testid="sb-brand"]').exists()).toBe(false)
@@ -122,7 +124,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(hrefs).not.toContain('/auths')
     expect(hrefs).not.toContain('/exec-configs')
     expect(wrapper.find('[data-testid="theme-toggle"]').exists()).toBe(false)
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['分析', '全局'])
     expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
     wrapper.unmount()
   })
@@ -152,7 +154,11 @@ describe('Sidebar — 项目/全局两分组', () => {
     ]))
     expect(hrefs).not.toContain('/projects')
     expect(hrefs).not.toContain('/projects/18/access')
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '分析', '全局'])
+    // 分析组项目态带 ?projectId= 范围(V1.2 §2)
+    expect(hrefs).toEqual(expect.arrayContaining([
+      '/executions?projectId=18', '/integrations?projectId=18',
+    ]))
     expect(wrapper.find('[data-testid="sb-project-scenarios"].active').exists()).toBe(true)
     expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
     wrapper.unmount()
@@ -174,7 +180,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(false)
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '分析', '全局'])
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     expect(hrefs).toEqual(expect.arrayContaining(['/projects/18/scenarios', '/services', '/run']))
     // 项目模块不再高亮,被点的全局项高亮;项目菜单仍可返回
@@ -197,7 +203,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     const homeHrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     expect(homeHrefs).not.toContain('/projects/18/scenarios')
     expect(homeHrefs).toEqual(expect.arrayContaining(['/services', '/run']))
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['分析', '全局'])
     wrapper.unmount()
   })
 
@@ -221,7 +227,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="prj-detail-name"]').exists()).toBe(false)
 
-    // enter() 落地 → 真实项目,用例集高亮
+    // enter() 落地 → 真实项目,场景集高亮
     useProjectStore().enter(18)
     await flushPromises()
     expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
@@ -260,7 +266,7 @@ describe('Sidebar — 项目/全局两分组', () => {
       expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="sb-project-block"]').exists()).toBe(true)
       expect(wrapper.get('[data-testid="prj-detail-name"]').text()).toBe('默认空间')
-      expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+      expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '分析', '全局'])
       wrapper.unmount()
     } finally {
       vi.useRealTimers()
@@ -278,7 +284,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(store.resuming).toBeNull()
     expect(wrapper.find('[data-testid="sb-project-skeleton"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="sb-calendar-block"]').exists()).toBe(true)
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['分析', '全局'])
     wrapper.unmount()
   })
 
@@ -330,11 +336,11 @@ describe('Sidebar — 项目/全局两分组', () => {
     })
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     expect(hrefs).not.toContain('/projects/18/scenarios')
-    // 在途:项目组出骨架(组标签 + 模块上限行数 = 七模块 + 监控指标),全局组紧随其后
+    // 在途:项目组出骨架(组标签 + 八模块行;+overview −监控指标 与旧几何同高),全局组紧随其后
     const skeleton = wrapper.get('[data-testid="sb-project-skeleton"]')
     expect(skeleton.text()).toBe('项目')
-    expect(skeleton.element.children.length).toBe(8 + 1)
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '全局'])
+    expect(skeleton.element.children.length).toBe(9)
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '分析', '全局'])
     // 身份区同门:新项目 context 未就绪 → 占位态(不含上一个项目的任何信息)
     const block = wrapper.get('[data-testid="sb-project-block"]')
     expect(block.classes()).toContain('is-placeholder')
@@ -405,12 +411,12 @@ describe('Sidebar — 折叠', () => {
       expect(t.attributes('aria-hidden')).toBe('true')
     }
     // 组标签:同一定高行里左对齐正文淡出、居中小字淡入(字号切换不再引发布局变化)
-    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['全局'])
-    expect(wrapper.findAll('.group-label-mini').map((label) => label.text())).toEqual(['全局'])
+    expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['分析', '全局'])
+    expect(wrapper.findAll('.group-label-mini').map((label) => label.text())).toEqual(['分析', '全局'])
     expect(wrapper.get('.group-label').classes()).toContain('opacity-0')
     expect(wrapper.get('.group-label-mini').classes()).toContain('opacity-100')
     // 链接的可访问名由 aria-label 承担(文字已 aria-hidden)
-    expect(wrapper.get('a.nav-item').attributes('aria-label')).toBe('服务画像')
+    expect(wrapper.get('a.nav-item').attributes('aria-label')).toBe('执行记录')
     expect(localStorage.getItem('chrome.sidebar.collapsed:v1')).toBe('1')
     wrapper.unmount()
   })
@@ -561,28 +567,28 @@ describe('Sidebar — 项目身份区(项目页头卡的项目名/logo/统计项
     wrapper.unmount()
   })
 
-  it('监控指标 = 项目节末尾的置灰入口(带 projectId 跳数据分析说明页);激活按 query 让位', async () => {
+  it('分析组:项目态入口带 ?projectId= 范围;数据分析灰占位承接原「监控指标」', async () => {
     const router = makeRouter()
     const wrapper = await mountSidebar({ path: '/projects/18/scenarios', project: context('private'), router })
     const items = wrapper.findAll('a.nav-item')
-    const metrics = items.find((n) => n.attributes('data-testid') === 'sb-project-metrics')
-    expect(metrics).toBeDefined()
-    expect(metrics!.attributes('href')).toBe('/analytics?projectId=18')
-    expect(metrics!.text()).toBe('监控指标')
-    expect(metrics!.classes()).toContain('opacity-[.42]') // 未实现:置灰但可点进去看说明
+    // 执行记录 / 集成列表:项目范围显式进 URL(V1.2 §2;点击 = 当前项目范围)
+    expect(items.find((n) => n.attributes('data-testid') === 'sb-observe-executions')?.attributes('href')).toBe('/executions?projectId=18')
+    expect(items.find((n) => n.attributes('data-testid') === 'sb-observe-integrations')?.attributes('href')).toBe('/integrations?projectId=18')
+    // 数据分析 = 原项目「监控指标」的承接位:置灰可点,同样带 projectId
+    const analytics = items.find((n) => n.text().includes('数据分析'))
+    expect(analytics?.attributes('href')).toBe('/analytics?projectId=18')
+    expect(analytics?.classes()).toContain('opacity-[.42]') // 未实现:置灰但可点进去看说明
+    // 分析组紧跟项目组(项目设置之后);全局组不再重复这些入口
     const hrefs = items.map((n) => n.attributes('href'))
-    expect(hrefs.indexOf('/analytics?projectId=18')).toBeGreaterThan(hrefs.indexOf('/projects/18/settings'))
-    // 头卡「执行历史」退役:没有带 projectId 的执行历史入口,全局「执行记录」照旧
-    expect(hrefs).not.toContain('/executions?projectId=18')
-    expect(hrefs).toContain('/executions')
+    expect(hrefs.indexOf('/executions?projectId=18')).toBeGreaterThan(hrefs.indexOf('/projects/18/settings'))
+    expect(hrefs).not.toContain('/executions')
+    expect(hrefs).not.toContain('/integrations')
 
-    // 进入 ?projectId=18 的 analytics:项目「监控指标」高亮,全局「数据分析」让位
+    // 进入 ?projectId=18 的 analytics:分析组「数据分析」高亮
     await router.push('/analytics?projectId=18')
     await flushPromises()
-    expect(wrapper.get('[data-testid="sb-project-metrics"]').classes()).toContain('active')
-    const global = wrapper.findAll('a.nav-item').find((n) => n.text() === '数据分析')
-    expect(global!.attributes('href')).toBe('/analytics')
-    expect(global!.classes()).not.toContain('active')
+    const analyticsNow = wrapper.findAll('a.nav-item').find((n) => n.text().includes('数据分析'))
+    expect(analyticsNow!.classes()).toContain('active')
     wrapper.unmount()
   })
 

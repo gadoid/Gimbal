@@ -72,3 +72,71 @@ describe('ListPage — slot 条件渲染', () => {
     w.unmount()
   })
 })
+
+/**
+ * frame = 列表页固定骨架(固定页头 → ListBody 滑轨体 → #footer 底栏)。
+ * 钉住:根挂 .list-frame 且不再带页底垫;默认插槽落 .list-frame__body,
+ * card 开关才挂 .lib-card;#footer 落 .list-frame__foot;不开 frame 逐字不变。
+ */
+describe('ListPage — frame(固定骨架)', () => {
+  it('根挂 list-frame、无 pb-6;默认插槽进 ListBody(card 才带 lib-card)', () => {
+    const bare = mount(ListPage, {
+      props: { title: 't', frame: true },
+      slots: { default: '<table data-testid="tbl"/>' },
+    })
+    const root = bare.find('div')
+    expect(root.classes()).toContain('list-frame')
+    expect(root.classes()).not.toContain('pb-6')
+    expect(root.classes()).toContain('max-w-[min(75rem,100%)]')
+    const body = bare.find('[data-testid="list-body"]')
+    expect(body.exists()).toBe(true)
+    expect(body.classes()).toContain('list-frame__body')
+    expect(body.classes()).not.toContain('lib-card')
+    expect(body.find('[data-testid="tbl"]').exists()).toBe(true)
+    expect(bare.find('footer').exists()).toBe(false)
+    bare.unmount()
+
+    const card = mount(ListPage, {
+      props: { title: 't', frame: true, card: true },
+      slots: { default: '<p/>' },
+    })
+    expect(card.find('[data-testid="list-body"]').classes()).toContain('lib-card')
+    card.unmount()
+  })
+
+  it('#footer 落底栏;页头 / lead / tabs / toolbar 都在滑轨体之外(固定区)', () => {
+    const w = mount(ListPage, {
+      props: { title: 't', frame: true },
+      slots: {
+        lead: '<p data-testid="lead-p"/>',
+        tabs: '<nav data-testid="tabs-nav"/>',
+        toolbar: '<input data-testid="tb-input"/>',
+        default: '<p data-testid="row-p"/>',
+        footer: '<nav data-testid="pager-nav">共 1 条</nav>',
+      },
+    })
+    const foot = w.find('footer.list-frame__foot')
+    expect(foot.exists()).toBe(true)
+    expect(foot.find('[data-testid="pager-nav"]').exists()).toBe(true)
+    const body = w.find('[data-testid="list-body"]')
+    expect(body.find('[data-testid="row-p"]').exists()).toBe(true)
+    for (const id of ['lead-p', 'tabs-nav', 'tb-input', 'pager-nav']) {
+      expect(body.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    }
+    expect(w.find('h1').text()).toBe('t')
+    w.unmount()
+  })
+
+  it('不开 frame:无 list-frame / 无 ListBody / 无 footer,默认插槽仍落 mt-3 容器', () => {
+    const w = mount(ListPage, {
+      props: { title: 't' },
+      slots: { default: '<p data-testid="row-p"/>', footer: '<p>不应渲染</p>' },
+    })
+    expect(w.find('div').classes()).toContain('pb-6')
+    expect(w.find('.list-frame').exists()).toBe(false)
+    expect(w.find('[data-testid="list-body"]').exists()).toBe(false)
+    expect(w.find('footer').exists()).toBe(false)
+    expect(w.find('div.mt-3 > [data-testid="row-p"]').exists()).toBe(true)
+    w.unmount()
+  })
+})

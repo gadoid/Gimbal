@@ -112,7 +112,7 @@ describe('ImportScenarioDialog 状态机', () => {
       ],
       idMode: 'new',
       newId: 'sc-import-abc',
-    })
+    }, { projectId: null })
     expect(w.emitted('imported')?.[0]).toEqual(['sc-import-abc'])
     w.unmount()
   })
@@ -142,7 +142,7 @@ describe('ImportScenarioDialog 状态机', () => {
       ],
       idMode: 'new',
       newId: 'sc-import-abc',
-    })
+    }, { projectId: null })
     w.unmount()
   })
 

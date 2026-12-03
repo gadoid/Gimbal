@@ -435,6 +435,39 @@ describe('Auths — 状态优先(组头聚合 · 只看问题)', () => {
     expect(w.find('[data-testid="sys-more-bulk"]').text()).toContain('收起')
     w.unmount()
   })
+
+  it('固定骨架分页:展示单元(组头 + 行)按页切片、组头随行;统计走账户口径', async () => {
+    // 30 个系统 × 各 1 个账户 = 60 个展示单元(每组「组头 + 行」),每页 50 → 2 页
+    const items = Array.from({ length: 30 }, (_, i) => ({
+      ...sample, id: i + 1, username: `u${i + 1}`,
+      system: `sys-${String(i).padStart(2, '0')}`,
+    }))
+    vi.spyOn(api, 'list').mockResolvedValue({
+      items, total: 30, page: 1, pageSize: 20, tokenTypeCounts: {},
+    } as never)
+    const w = mountPage()
+    await flushPromises()
+    // 首页 50 个单元 = 前 25 个系统的「组头 + 行」
+    expect(w.findAll('[data-testid^="sys-card-"]')).toHaveLength(25)
+    expect(w.findAll('[data-testid^="auth-row-"]')).toHaveLength(25)
+    expect(w.find('[data-testid="auth-row-26"]').exists()).toBe(false)
+    // 底栏统计按账户数报,不把组头单元算成「条」
+    expect(w.find('[data-testid="pager-stats"]').text()).toContain('共 30 条凭证记录')
+    expect(w.find('[data-testid="pager-stats"]').text()).not.toContain('共 60')
+    // 表格在滑轨体里,统计卡 / 工具条 / 分页条在滑轨外
+    const body = w.find('[data-testid="list-body"]')
+    expect(body.classes()).toContain('lib-card')
+    expect(body.find('[data-testid="auth-board"]').exists()).toBe(true)
+    expect(body.find('[data-testid="auth-search"]').exists()).toBe(false)
+    expect(body.find('[data-testid="pager"]').exists()).toBe(false)
+
+    await w.find('button[aria-label="第 2 页"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-testid^="sys-card-"]')).toHaveLength(5)
+    expect(w.find('[data-testid="auth-row-30"]').exists()).toBe(true)
+    expect(w.find('[data-testid="auth-row-1"]').exists()).toBe(false)
+    w.unmount()
+  })
 })
 
 // ── 渐进披露:高级区默认收起(v-show 字段常驻,校验不感知)─────────

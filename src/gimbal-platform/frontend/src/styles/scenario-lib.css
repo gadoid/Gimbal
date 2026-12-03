@@ -135,7 +135,8 @@
   display: flex;
   gap: 0.5rem;
   align-items: center;
-  margin-bottom: 0.875rem;
+  /* 列表与工具条之间的呼吸间距:骨架内外同值(骨架内列表体紧跟其后) */
+  margin-bottom: 1.25rem;
 }
 .slib-search {
   width: 27.5rem;
@@ -180,10 +181,10 @@
 .slib-create:hover { background: var(--proof-hover); }
 
 /* ── .lib-card 表格外层容器(§五 复用组件)──────────────────────
-   2026-11-05 分页位置轮:容器定高 ≈ 10 行(短行家族 560px),每页行数
-   超出定高时在卡内滚动(右侧滑轨),不再把页面撑长;行高的家族(场景
-   表含描述行,~78px/行)在页面根上抬 --lib-card-max。分页条随 Pagination
-   组件统一落右下角。 */
+   白底 + 描边 + 圆角 + 极浅阴影,自带滑轨:内容超过 --lib-card-max
+   (默认 35rem ≈ 10 行短行;行高的家族在页面根上抬)在卡内滚动,不把
+   页面撑长。落在列表页骨架里时由 .list-frame__body 承担(见下):卡高
+   改吃剩余视口高,不再受 --lib-card-max 约束。 */
 .lib-card {
   background: var(--c-surface);
   border: 1px solid var(--sl-line);
@@ -199,6 +200,56 @@
   top: 0;
   z-index: 1;
 }
+
+/* ── 列表页骨架:固定页头 → 滑轨列表体 → 固定分页底栏 ──────────────
+   .list-frame        页根:视口高(扣顶栏)的纵向 flex。直接子元素默认
+                      不伸缩 —— 页头 / 页签 / 工具条 / 横幅在上、分页条
+                      在下,列表怎么滚都不动;只有 .list-frame__body 吃
+                      剩余高度并在内部滚动,文档不再滚。
+   .list-frame__fill  中间承载层(模块组件 / 面板 / 页签内容的根):把纵向
+                      flex 继续向下传,让它自己的头 / 体 / 尾各就各位 ——
+                      ProjectLayout → 模块、通知页 → 审计面板靠它。
+   .list-frame__body  滑轨体,骨架内唯一滚动单元;带 .lib-card 时自带卡片
+                      底 / 描边,表头钉顶走上方 .lib-card 规则。min-height
+                      是超矮窗兜底:头部过高时页面整体回落窗口滚动,而不是
+                      把列表压没。
+   .list-frame__foot  底栏:分页条,不随列表滚动。
+   .list-frame__state 加在滑轨体内独占的空态 / 加载态 / 错误态块上,
+                      垂直居中。 */
+.list-frame {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--chrome-topbar-h));
+  height: calc(100dvh - var(--chrome-topbar-h));
+}
+.list-frame > *,
+.list-frame__fill > *,
+.list-frame__body > * {
+  flex: none;
+}
+.list-frame__fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.list-frame__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 12rem;
+  overflow: auto;
+}
+.list-frame__body.lib-card { max-height: none; }
+.list-frame__state { margin-block: auto; }
+.list-frame__foot { padding: 0.625rem 0.25rem 1rem; }
+.slib.list-frame {
+  min-height: 0;
+  padding-bottom: 0;
+}
+/* 嵌套宿主里的骨架(外层已定好可用高度,如个人设置壳包着凭证页):
+   高度改吃宿主给定值,不再自己扣顶栏 */
+.list-frame--inset { height: 100%; }
 
 /* ── 表头规范:冷蓝白带 + 深海军蓝字 + 细墨线(全站唯一实现)────────
    两个消费面共用这一条规则:`.slib-table`(设计系统表)与 `.sig-th`
@@ -325,8 +376,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
-  /* 贴在工具条下沿:工具条自带 14px 下边距,回拉一半当同行间距 */
-  margin: -0.4375rem 0 0.875rem;
+  /* 贴在工具条下沿:回拉工具条下边距的一半当同行间距 */
+  margin: -0.625rem 0 1.25rem;
 }
 .slib-groups-hint { font-size: 0.6875rem; color: var(--sl-ink-3); }
 .slib-groups-input {
@@ -452,6 +503,9 @@
 .mini-badge:focus-visible { outline: 2px solid var(--sl-accent); outline-offset: 1px; }
 .mini-badge:hover { border-color: var(--sl-accent); color: var(--sl-accent); }
 .mini-badge b { color: var(--sl-ink); font-weight: 700; }
+/* 只读态(行级能力位 edit=false):徽章不可点,仍显示当前值 */
+.mini-badge:disabled,
+.mini-badge:disabled:hover { cursor: default; border-color: transparent; color: var(--sl-ink-2); opacity: 0.85; }
 .mini-badge.editing {
   background: var(--c-surface);
   border-color: var(--sl-accent);

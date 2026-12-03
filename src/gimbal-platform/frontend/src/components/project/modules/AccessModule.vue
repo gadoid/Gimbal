@@ -3,7 +3,10 @@
      normal)。模块内页签 ?tab=:members(成员管理)/ promotions(加入
      申请)/ tokens(项目令牌)—— 与旧页签同名,守卫重定向原样透传。
      页签级权限:members = project.member.manage,tokens =
-     project.token.manage;promotions 成员可见自己的(后端按角色过滤)。 -->
+     project.token.manage;promotions 成员可见自己的(后端按角色过滤)。
+     落位 = 列表页固定骨架(registry frame):本组件是多根片段,页签条与
+     当前面板都是 ProjectLayout 骨架根的直接子元素 —— 页签条固定在上,
+     面板根挂 .list-frame__fill(头 / ListBody 滑轨体 / 分页底栏)。 -->
 <template>
   <nav class="tabs" data-testid="prj-access-tabs">
     <button

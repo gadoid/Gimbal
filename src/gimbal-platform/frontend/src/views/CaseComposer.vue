@@ -48,9 +48,10 @@
 
         <div class="topbar-actions">
           <!-- Status indicator -->
-          <!-- M2b Q1:项目用户只读 + 执行 —— 不自动保存、不显保存入口 -->
-          <span v-if="projectReadOnly" class="ro-pill" data-testid="composer-readonly">
-            项目用户 · 只读(可运行)
+          <!-- 只读态(行级能力位 edit=false / 新建目标不可写):不自动保存、
+               不显保存入口;已有场景仍可运行服务端版本 -->
+          <span v-if="!editable" class="ro-pill" data-testid="composer-readonly" :title="readonlyTitle">
+            {{ readonlyText }}
           </span>
           <div v-else class="save-state" :class="saveState">
             <span class="dot"></span>
@@ -210,16 +211,16 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
             预校验 Plate
           </button>
-          <button v-if="!projectReadOnly" class="primary-btn outline" :disabled="saving" @click="saveDraft(false)">
+          <button v-if="editable" class="primary-btn outline" :disabled="saving" @click="saveDraft(false)">
             <svg v-if="!saving" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/></svg>
             <svg v-else class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg>
             保存草稿
           </button>
-          <!-- 另存为 —— 先保存当前编辑再拷贝(副本 = 最新
-               草稿),成功后跳转打开副本,原场景不动;重名 409 弹确认走
-               suggestion。 -->
+          <!-- 另存为 —— 可编辑时先保存当前编辑再拷贝(副本 = 最新草稿);
+               只读但有复制权时直接拷贝服务端版本、不保存原件。成功后跳转
+               打开副本,原场景不动;重名 409 弹确认走 suggestion。 -->
           <button
-            v-if="scenarioId"
+            v-if="scenarioId && (editable || copyAllowed)"
             class="primary-btn outline"
             data-testid="save-as-btn"
             :disabled="saving || saveAsBusy"
@@ -312,7 +313,8 @@ import { seedScenarioName } from '@/composables/useScenarioName'
 import { confirmAction, promptAction } from '@/utils/confirmAction'
 import { lintDraft } from '@/utils/draft-lint'
 import * as api from '@/api/scenario-composer'
-import { getDefaultPrivateSpaceId } from '@/api/projects'
+import { getDefaultPrivateSpaceId, getProjectContext } from '@/api/projects'
+import { scenarioCaps } from '@/utils/rowActions'
 import { ApiError } from '@/api/http'
 import type {
   DataSetSelection, SchemeV2, SaveScenarioResult,
@@ -375,7 +377,7 @@ function scheduleAutoSave(): void {
 
 async function maybeAutoSave(): Promise<void> {
   if (!scenario.value || !meta.value.name || !dirty.value) return
-  if (projectReadOnly.value) return   // M2b Q1:项目用户无写权(后端 403)
+  if (!editable.value) return   // 只读态不自动保存(能力位 / 目标项目创建门)
   if (saving.value) {
     scheduleAutoSave()   // 手动/步进保存进行中 → 顺延一个窗口再试
     return
@@ -506,6 +508,11 @@ const runDialogOpen = ref(false)
  * projectId,新建态取 ?projectId= 深链;只认我所在的**普通**项目
  * (公共项目无项目凭证,私有区 null → 不显示凭证来源切换)。 */
 const authStore = useAuthStore()
+function requireCurrentUser(): { id: number } {
+  const me = authStore.currentUser?.id
+  if (me == null) throw new Error('未登录')
+  return { id: me }
+}
 const runProjectId = computed<number | null>(() => {
   const raw = (scenario.value as { projectId?: number | null } | null)
     ?.projectId ?? createProjectId.value ?? null
@@ -513,12 +520,56 @@ const runProjectId = computed<number | null>(() => {
   return authStore.projects.some((p) => p.id === raw && p.kind === 'normal')
     ? raw : null
 })
-/** M2b Q1:已存场景属普通项目且我在该项目是「项目用户」→ 只读 + 执行 */
+/** M2b Q1 旧投影:已存场景属普通项目且我在该项目是「项目用户」→ 只读 + 执行
+ *  (详情不带能力位的旧后端回落用;有能力位时以能力位为准) */
 const projectReadOnly = computed<boolean>(() => {
   const pid = (scenario.value as { projectId?: number | null } | null)?.projectId
   if (pid == null) return false
   return authStore.projects.some(
     (p) => p.id === pid && p.kind === 'normal' && p.role === 'user')
+})
+/** 详情回包的行级能力位(GET /scenarios/:id 与每次保存回包都带;以回包替换
+ *  scenario 时同步刷新)。 */
+const rowCaps = computed(() => scenario.value?.capabilities ?? null)
+/** 新建对象:目标项目的创建权限 —— 与后端 ensure_can_create_in_project 同语义,
+ *  经 ProjectContext 表达(kind / status / 所有权 / 成员角色 →
+ *  effectivePermissions['project.content.write'] ∧ active ∧ 非公共);无 ?projectId
+ *  深链 = 我的默认私有空间(创建门在首存端点兜底)。加载失败保持不可编辑。 */
+const newTargetWritable = ref<boolean | null>(createProjectId.value == null ? true : null)
+async function probeNewTarget(): Promise<void> {
+  const pid = createProjectId.value
+  if (!isNewScenario.value || pid == null) return
+  try {
+    const ctx = await getProjectContext(pid)
+    newTargetWritable.value = ctx.kind !== 'public' && ctx.status === 'active'
+      && ctx.effectivePermissions['project.content.write'] === true
+  } catch {
+    newTargetWritable.value = false
+  }
+}
+/** 两态可编辑位:已有对象 = 能力位 edit;新建对象 = 目标项目创建权限。
+ *  所有保存入口最终由 saveDraft 按它兜底(手动 / 切步骤自动保存 / 运行弹窗
+ *  前冲刷 / 防抖自动保存 / 另存为前保存 / 另存为方案)。 */
+const editable = computed<boolean>(() => {
+  if (scenario.value) {
+    return rowCaps.value ? scenarioCaps(rowCaps.value).edit : !projectReadOnly.value
+  }
+  return isNewScenario.value && newTargetWritable.value === true
+})
+const copyAllowed = computed(() =>
+  rowCaps.value ? scenarioCaps(rowCaps.value).copy : false)
+/** 运行入口:能力位 run(有位即以位为准;edit=false、run=true 是合法组合) */
+const runAllowed = computed(() =>
+  rowCaps.value ? scenarioCaps(rowCaps.value).run : true)
+const readonlyText = computed(() => {
+  if (scenario.value) return '只读 · 可运行'
+  return isNewScenario.value ? '只读 · 目标项目不可新建场景' : '只读 · 场景加载失败'
+})
+const readonlyTitle = computed(() => {
+  if (scenario.value) return '当前权限不可编辑此场景(可运行服务端版本、可另存为副本)'
+  return isNewScenario.value
+    ? '公共项目只读、项目已归档或无写权限 —— 请到有写权限的项目新建'
+    : '场景详情加载失败,保持只读;请刷新重试'
 })
 /** 深链预选(方案工作台「▶ 运行此方案」,阶段③):?runScheme=rs-xxx 传入;
  *  关窗即清 — 深链语义是一次性的,再次从「运行」入口打开不复活旧预选。 */
@@ -531,7 +582,7 @@ const runDispatching = ref(false)
 const lastRunId = ref<string | null>(null)
 const lastRunError = ref<string | null>(null)
 
-const canRun = computed(() => !!scenario.value && steps.value.length > 0)
+const canRun = computed(() => !!scenario.value && steps.value.length > 0 && runAllowed.value)
 
 /** stepTo 下拉的展示名:平台编排态 orchestration.steps[].name(plate Step 无 name) */
 const stepNames = computed(() => orchestration.value.steps.map((s) => s.name))
@@ -554,7 +605,8 @@ const {
  *  触发(含深链入口)。 */
 async function openRunDialog() {
   if (!scenarioId.value) return
-  if (scenario.value && dirty.value && meta.value.name) {
+  // 只读态运行服务端版本:不冲刷、不发原件写请求
+  if (scenario.value && dirty.value && meta.value.name && editable.value) {
     const flushed = await saveDraft(false, false, true)
     if (!flushed) return
   }
@@ -779,6 +831,9 @@ onMounted(async () => {
 
   if (scenarioId.value && scenarioId.value !== 'new') {
     await loadScenario()
+  } else {
+    // 新建对象:探测目标项目创建权限(判定前不可编辑,防抢跑首存)
+    void probeNewTarget()
   }
   if (wantsFocus) focusJump.value = { stepIdx: fs, strategyIdx: fy }
   // 工作台「▶ 运行此方案」深链(阶段③):?runScheme=rs-xxx 打开弹窗并预选。
@@ -983,8 +1038,9 @@ async function loadDataSets() {
 // ── navigation ──
 function onStepClick(idx: number) {
   if (idx === stepIdx.value) return
-  if (idx > stepIdx.value && dirty.value) {
-    // Auto-save before advancing(manual=false:自动保存不弹 lint 提醒,防步步弹窗)
+  if (idx > stepIdx.value && dirty.value && editable.value) {
+    // Auto-save before advancing(manual=false:自动保存不弹 lint 提醒,防步步弹窗);
+    // 只读态(edit=false、run=true 等)切步骤不触发保存
     saveDraft(false, false)
   }
   stepIdx.value = idx
@@ -1014,7 +1070,7 @@ function genScenarioId(name: string): string {
 // ── 另存为 ───────────────────────────────────────
 const saveAsBusy = ref(false)
 
-/** 先保存当前编辑(副本 = 最新草稿,不吃旧快照)→ POST /copy {name};
+/** 另存为 → 项目路径 copy {name}(入口门 = editable ∨ copyAllowed);
  * 重名 409(name_taken)→ 确认弹窗用服务端 suggestion 重发;成功跳转
  * 打开副本(原场景不动)。数据集/方案随行由既有 copy 语义保证。 */
 async function saveAs() {
@@ -1022,7 +1078,9 @@ async function saveAs() {
   if (!id || saveAsBusy.value) return
   saveAsBusy.value = true
   try {
-    if (!(await saveDraft(false, false, true))) {
+    // 可编辑:副本 = 最新草稿(先保存原件);只读:直接拷贝服务端版本,
+    // 不保存原件(只读成员无写权,运行/复制均按服务端版本)
+    if (editable.value && !(await saveDraft(false, false, true))) {
       toast.error('当前草稿保存失败,已中止另存为')
       return
     }
@@ -1036,9 +1094,12 @@ async function saveAs() {
     const srcPid = (scenario.value as { projectId?: number | null } | null)
       ?.projectId
     if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
-    const me = authStore.currentUser?.id
-    if (me == null) throw new Error('未登录')
-    const targetProjectId = await getDefaultPrivateSpaceId(me)
+    // 目标:私有空间「创建副本」= 同一空间;协作 / 公共「复制到我的」= 我的默认私有空间
+    const inNormalProject = authStore.projects.some((p) => p.id === srcPid)
+    const isPublic = scenario.value?.visibility === 'public'
+    const targetProjectId = !inNormalProject && !isPublic
+      ? srcPid
+      : await getDefaultPrivateSpaceId(requireCurrentUser().id)
     let saved: Scenario
     try {
       saved = await api.copyProjectScenario(srcPid, id, {
@@ -1073,6 +1134,11 @@ async function saveAs() {
  *  下次编辑重新调度 — 防后端掉线时每 2.5s 弹一次窗。
  *  返回是否成功 — openRunDialog/离开守卫据此决定「中止跑旧版/留在页面」。 */
 async function saveDraft(advance = false, manual = true, silent = false): Promise<boolean> {
+  // 兜底:只读态一律不落库(所有保存入口最终经此)
+  if (!editable.value) {
+    if (!silent) toast.warning(readonlyTitle.value)
+    return false
+  }
   if (!meta.value.name) {
     // scenarioId 不再前端必填校验:新建时自动生成,编辑时由路由回填并锁定。
     toast.warning('请先在 ① 基本信息 中填写 name')
@@ -1380,6 +1446,10 @@ async function onSaveAsScheme(body: Omit<SchemeV2, 'schemeId' | 'isDefault'>) {
   // (POST /api/scenarios/new/run-schemes 会 404);用持久化 scenario 的真实 id。
   if (!scenario.value) {
     toast.warning('场景尚未保存 — 请先保存场景,再另存为方案')
+    return
+  }
+  if (!editable.value) {
+    toast.warning('当前为只读,不可另存为方案')
     return
   }
   try {

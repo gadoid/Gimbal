@@ -12,6 +12,7 @@ import { toast } from '@/utils/toast'
 
 vi.mock('@/api/suites', () => ({
   listSuites: vi.fn(),
+  listProjectSuites: vi.fn(),
   addSuiteMembers: vi.fn(),
   // 重构:提交走 suiteErrDetail 透出后端 409 机器面;默认无 detail
   suiteErrDetail: vi.fn(() => null),
@@ -33,9 +34,9 @@ function suitesPage(items: unknown[] = []) {
   return { items, total: items.length, page: 1, pageSize: 100 } as never
 }
 
-function mountDialog() {
+function mountDialog(extra: { projectId?: number | null } = {}) {
   return mount(AddToSuiteDialog, {
-    props: { open: true, scenarios: SCENARIOS },
+    props: { open: true, scenarios: SCENARIOS, ...extra },
     attachTo: document.body,
     global: {
       stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } },
@@ -105,5 +106,66 @@ describe('AddToSuiteDialog', () => {
       '加入失败:suite member cap is 100')
     expect(w.emitted('update:open')).toBeUndefined()
     expect(w.emitted('added')).toBeUndefined()
+  })
+
+  // ── 项目内入口(DP-08 一期):本项目列表 + 目标写权限 + 三空态 ────────
+  describe('项目内入口', () => {
+    const EDIT = { edit: true, run: true, copy: true, share: false, promote: false,
+      publish: false, unpublish: false, transfer: false, delete: true }
+    const NO_EDIT = { ...EDIT, edit: false, delete: false }
+    const suite = (id: number, name: string, caps: unknown) => ({
+      suiteId: id, name, description: '', visibility: 'private', mode: 'aggregate',
+      memberCount: 1, createdAt: null, updatedAt: null, capabilities: caps,
+    })
+
+    beforeEach(() => {
+      vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(suitesPage([
+        suite(1, '管理员建的', NO_EDIT), suite(2, '我建的', EDIT),
+      ]))
+    })
+
+    it('走项目路径列表,只列可写目标(能力位 edit),提交选中项', async () => {
+      mountDialog({ projectId: 7 })
+      await flushPromises()
+      expect(suitesApi.listProjectSuites).toHaveBeenCalledWith(7, { page_size: 100 })
+      expect(suitesApi.listSuites).not.toHaveBeenCalled()
+      expect(q('[data-testid="add-to-suite-item-1"]')).toBeNull()
+      expect(q('[data-testid="add-to-suite-item-2"]')).not.toBeNull()
+      q('[data-testid="add-to-suite-item-2"] input')!.click()
+      await flushPromises()
+      q('[data-testid="add-to-suite-submit"]')!.click()
+      await flushPromises()
+      expect(suitesApi.addSuiteMembers).toHaveBeenCalledWith(2, ['sc-1', 'sc-2'])
+    })
+
+    it('空态三分:尚未创建 / 无可写目标 / 加载失败(可重试)', async () => {
+      vi.mocked(suitesApi.listProjectSuites).mockResolvedValueOnce(suitesPage())
+      mountDialog({ projectId: 7 })
+      await flushPromises()
+      expect(q('[data-testid="add-to-suite-empty"]')).not.toBeNull()
+      expect(q('[data-testid="add-to-suite-no-target"]')).toBeNull()
+      document.body.innerHTML = ''
+
+      vi.mocked(suitesApi.listProjectSuites).mockResolvedValueOnce(
+        suitesPage([suite(1, '只读的', NO_EDIT)]))
+      mountDialog({ projectId: 7 })
+      await flushPromises()
+      expect(q('[data-testid="add-to-suite-empty"]')).toBeNull()
+      expect(q('[data-testid="add-to-suite-no-target"]')).not.toBeNull()
+      expect(
+        (q('[data-testid="add-to-suite-submit"]') as HTMLButtonElement).disabled,
+      ).toBe(true)
+      document.body.innerHTML = ''
+
+      vi.mocked(suitesApi.listProjectSuites).mockRejectedValueOnce(new Error('boom'))
+      mountDialog({ projectId: 7 })
+      await flushPromises()
+      expect(q('[data-testid="add-to-suite-error"]')).not.toBeNull()
+      expect(q('[data-testid="add-to-suite-empty"]')).toBeNull()
+      q('[data-testid="add-to-suite-retry"]')!.click()
+      await flushPromises()
+      expect(q('[data-testid="add-to-suite-error"]')).toBeNull()
+      expect(q('[data-testid="add-to-suite-item-2"]')).not.toBeNull()
+    })
   })
 })

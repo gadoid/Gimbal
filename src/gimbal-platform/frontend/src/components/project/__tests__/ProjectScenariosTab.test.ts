@@ -1,0 +1,461 @@
+/**
+ * ProjectScenariosTab — 行级能力位驱动(六列矩阵)+ 方案内联预览(自场景库
+ * 旧页移植的 7 条)+ 导入 / 加入场景集接线。
+ * 菜单项只随后端下发的 capabilities 变;组件不出现 kind / visibility 的
+ * 授权判断(kind 只改文案)。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import ProjectScenariosTab from '@/components/project/ProjectScenariosTab.vue'
+import * as composerApi from '@/api/scenario-composer'
+import * as suitesApi from '@/api/suites'
+import type { ScenarioListItem, ScenarioCapabilities } from '@/types/scenario-composer'
+
+vi.mock('@/api/scenario-composer', () => {
+  const sch = (id: string, name: string, isDefault: boolean) => ({
+    schemeId: id, name, isDefault, dataSetSelection: [], injectionEntryIds: [],
+    serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+  })
+  return {
+    listProjectScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+    fetchProjectScenarioFacets: vi.fn().mockResolvedValue(
+      { modules: [], systems: [], tags: [], authors: [], priorities: [] }),
+    listRunSchemes: vi.fn().mockResolvedValue([
+      sch('s1', '标准回归', true), sch('s2', '边界值压测', false), sch('s3', '大促压测', false),
+      sch('s4', '夜间巡检', false), sch('s5', '冒烟', false),
+    ]),
+    updateRunScheme: vi.fn().mockResolvedValue({}),
+    runScenario: vi.fn().mockResolvedValue({ runId: 'run-1' }),
+    getScenarioDraft: vi.fn(),
+    schemeToRunRequest: (s: { schemeId: string; name: string; options: { n_runs: number; parallel: number } }, id: string) => ({
+      scenarioId: id, schemeId: s.schemeId, schemeName: s.name, runOptions: s.options,
+    }),
+    executeProjectScenario: vi.fn().mockResolvedValue({ runId: 'run-px' }),
+    listDataSets: vi.fn().mockResolvedValue([{ datasetId: 'd1' }]),
+    updateScenario: vi.fn(),
+  }
+})
+
+vi.mock('@/api/executions', () => ({
+  listExecutions: vi.fn().mockResolvedValue({
+    total: 3, page: 1, pageSize: 200,
+    items: [
+      { id: 5, scenario_id: 'sc-a', status: 'done', total_runs: 1, passed: 1, failed: 0, started_at: '2026-09-18T09:00:00', finished_at: '2026-09-18T10:00:00', has_scenario_snapshot: true, configSummary: { schemeId: 's1' } },
+      { id: 4, scenario_id: 'sc-a', status: 'done', total_runs: 1, passed: 1, failed: 0, started_at: '2026-09-17T09:00:00', finished_at: '2026-09-17T10:00:00', has_scenario_snapshot: true, configSummary: { schemeId: 's3' } },
+      { id: 3, scenario_id: 'sc-a', status: 'failed', total_runs: 1, passed: 0, failed: 1, started_at: '2026-09-16T09:00:00', finished_at: '2026-09-16T10:00:00', has_scenario_snapshot: true, configSummary: { schemeId: 's2' } },
+    ],
+  }),
+}))
+
+// 按方案导出走 plate /convert(经 scenario-draft store),单测不打真接口;
+// 下载工具依赖 URL.createObjectURL(jsdom 无),一并 mock。
+vi.mock('@/stores/scenario-draft', () => ({
+  convertDraftToExecutable: vi.fn().mockResolvedValue({ converted: true }),
+  schemeToOverlay: (s: { serviceBindings: Record<string, unknown> }) => ({ serviceBindings: s.serviceBindings }),
+}))
+vi.mock('@/utils/download', () => ({ downloadFile: vi.fn() }))
+vi.mock('@/api/suites', () => ({
+  listProjectSuites: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 }),
+  addSuiteMembers: vi.fn(),
+}))
+vi.mock('@/api/scenario-filter-groups', () => ({
+  listFilterGroups: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('@/api/projects', () => ({ getDefaultPrivateSpaceId: vi.fn().mockResolvedValue(55) }))
+
+// ── 能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表)──────────
+const CAPS = {
+  privateOwner: {
+    edit: true, schemes: true, run: true, export: true, exportByScheme: true,
+    copy: true, copyInProject: false, share: true, promote: true, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  normalPadmin: {
+    edit: true, schemes: true, run: true, export: true, exportByScheme: true,
+    copy: true, copyInProject: true, share: false, promote: false, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  normalMember: {
+    edit: true, schemes: true, run: true, export: true, exportByScheme: true,
+    copy: true, copyInProject: true, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: true,
+  },
+  normalUser: {
+    edit: false, schemes: true, run: true, export: true, exportByScheme: true,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+  publicReader: {
+    edit: false, schemes: false, run: false, export: true, exportByScheme: false,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+  publicMaintainer: {
+    edit: false, schemes: false, run: false, export: true, exportByScheme: false,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: true, transfer: true, delete: false,
+  },
+  archivedWriter: {
+    edit: false, schemes: true, run: false, export: true, exportByScheme: true,
+    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+} satisfies Record<string, ScenarioCapabilities>
+
+function row(
+  id: string, schemeCount = 0, caps: ScenarioCapabilities = CAPS.privateOwner,
+): ScenarioListItem {
+  return {
+    meta: {
+      scenarioId: id, name: id, description: '', module: 'm', priority: 1,
+      author: 'Alice', owner: 'Alice', tags: [], system: ['fin'],
+      updateTime: '2026-09-15T15:13:00',
+    },
+    dataSetCount: 0, schemeCount, stepCount: 1, varCount: 0,
+    tags: [], starred: false, visibility: 'private', projectId: 7,
+    capabilities: caps, hasPublicCopy: false,
+  }
+}
+
+function mountTab(
+  rows: ScenarioListItem[] = [],
+  props: { canWrite?: boolean; kind?: 'private' | 'normal' | 'public' } = {},
+) {
+  vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
+    { items: rows, total: rows.length, page: 1, pageSize: 20 } as never)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/projects/:id/scenarios', component: { template: '<div/>' } },
+      { path: '/composer/:scenarioId', component: { template: '<div/>' } },
+      { path: '/scenarios/:scenarioId/detail', component: { template: '<div/>' } },
+      { path: '/scenarios/:scenarioId/schemes', component: { template: '<div/>' } },
+    ],
+  })
+  return mount(ProjectScenariosTab, {
+    props: { projectId: 7, canWrite: true, kind: 'private', ...props },
+    global: {
+      plugins: [router],
+      stubs: {
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+        FilterPopover: { template: '<div/>' },
+        FilterGroups: { template: '<div/>' },
+        ImportScenarioDialog: {
+          props: ['open', 'bundle', 'projectId'],
+          template: '<div data-testid="import-stub" :data-open="String(open)" :data-pid="String(projectId)" />',
+        },
+        AddToSuiteDialog: {
+          props: ['open', 'scenarios', 'projectId'],
+          template: '<div data-testid="ats-stub" :data-open="String(open)" :data-pid="String(projectId)" />',
+        },
+        ShareDialog: { template: '<div/>' },
+        PromotionDialog: { template: '<div/>' },
+        DropdownMenu: { template: '<div><slot /></div>' },
+        DropdownMenuTrigger: { template: '<button><slot /></button>' },
+        DropdownMenuContent: { template: '<div><slot /></div>' },
+        DropdownMenuItem: { template: '<div><slot /></div>' },
+        DropdownMenuSeparator: { template: '<hr/>' },
+        DropdownMenuSub: { template: '<div><slot /></div>' },
+        DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
+        DropdownMenuSubContent: { template: '<div><slot /></div>' },
+      },
+    },
+  })
+}
+
+const tid = (w: ReturnType<typeof mountTab>, key: string, id = 'sc-a') =>
+  w.find(`[data-testid="prj-scen-${key}-${id}"]`)
+/** 打开行菜单后当前渲染的菜单项 key 集(不含子菜单项)。 */
+async function menuKeys(w: ReturnType<typeof mountTab>, id = 'sc-a'): Promise<string[]> {
+  await w.find(`[data-testid="prj-scen-more-${id}"]`).trigger('click')
+  await flushPromises()
+  return w.findAll('[data-testid^="prj-scen-"]')
+    .map((e) => e.attributes('data-testid')!)
+    .filter((t) => t.startsWith('prj-scen-') && t.endsWith(`-${id}`)
+      && t !== `prj-scen-${id}`          // 行本体
+      && !t.includes('-more-') && !t.includes('-name-') && !t.includes('-select-')
+      && !t.includes('-scheme-chip-') && !t.includes('-scheme-create-')
+      && !t.includes('-export-scheme-'))
+    .map((t) => t.slice('prj-scen-'.length, -(`-${id}`).length))
+}
+
+describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it.each([
+    ['私有属主', CAPS.privateOwner, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'share', 'promote', 'publish', 'delete']],
+    ['协作 · 项目管理员', CAPS.normalPadmin, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'copyInProject', 'publish', 'delete']],
+    ['协作 · 开发者', CAPS.normalMember, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'copyInProject', 'delete']],
+    ['协作 · 只读成员(edit=false、run=true)', CAPS.normalUser, ['detail', 'schemes', 'run', 'export', 'exportByScheme', 'copy']],
+    ['公共 · 读者', CAPS.publicReader, ['detail', 'export', 'copy']],
+    ['公共 · 维护者(下架在、运行 / 编辑不在)', CAPS.publicMaintainer, ['detail', 'export', 'copy', 'unpublish']],
+    ['归档', CAPS.archivedWriter, ['detail', 'schemes', 'export', 'exportByScheme', 'copy']],
+  ] as const)('%s', async (_name, caps, expected) => {
+    const w = mountTab([row('sc-a', 0, caps)])
+    await flushPromises()
+    expect(await menuKeys(w)).toEqual(expected)
+    w.unmount()
+  })
+
+  it('能力位缺失 = 只读:只剩查看详情', async () => {
+    const r = row('sc-a'); delete r.capabilities
+    const w = mountTab([r])
+    await flushPromises()
+    expect(await menuKeys(w)).toEqual(['detail'])
+    w.unmount()
+  })
+
+  it('文案只看 kind:私有「创建副本」、协作「复制到我的」;有公共版 → 更新公共版', async () => {
+    const w = mountTab([row('sc-a', 0, CAPS.normalMember)], { kind: 'normal' })
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
+    await flushPromises()
+    expect(tid(w, 'copy').text()).toBe('复制到我的')
+    expect(tid(w, 'copyInProject').text()).toBe('在本项目复制')
+    w.unmount()
+
+    const published = { ...row('sc-b', 0, CAPS.privateOwner), hasPublicCopy: true }
+    const w2 = mountTab([published])
+    await flushPromises()
+    await w2.find('[data-testid="prj-scen-more-sc-b"]').trigger('click')
+    await flushPromises()
+    expect(tid(w2, 'copy', 'sc-b').text()).toBe('创建副本')
+    expect(tid(w2, 'publish', 'sc-b').text()).toBe('更新公共版')
+    expect(w2.text()).toContain('已有公共版')
+    w2.unmount()
+  })
+
+  it('执行项走项目 execute 面(数据集全集 + 无 schemeId)', async () => {
+    const w = mountTab([row('sc-a', 0, CAPS.normalUser)], { canWrite: false, kind: 'normal' })
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
+    await flushPromises()
+    await tid(w, 'run').trigger('click')
+    await flushPromises()
+    expect(composerApi.executeProjectScenario).toHaveBeenCalledWith(
+      7, 'sc-a', { dataSetIds: ['d1'] })
+    w.unmount()
+  })
+
+  it('方案 chip 随能力位:公共不暴露;只读成员可展开(不可改但可跑)', async () => {
+    const pub = mountTab([row('sc-a', 5, CAPS.publicReader)])
+    await flushPromises()
+    expect(pub.find('[data-testid="prj-scen-scheme-chip-sc-a"]').exists()).toBe(false)
+    pub.unmount()
+
+    const ro = mountTab([row('sc-a', 5, CAPS.normalUser)], { canWrite: false, kind: 'normal' })
+    await flushPromises()
+    await ro.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    // 次数 / 并发徽章全部禁用(只读:edit=false),运行入口仍在(run=true)
+    expect(ro.findAll('.mini-badge').filter((b) => !(b.element as HTMLButtonElement).disabled).length).toBe(0)
+    expect(ro.find('.run-link').exists()).toBe(true)
+    await ro.find('.run-link').trigger('click')
+    await flushPromises()
+    // 协作项目:先选凭证来源
+    expect(ro.find('[data-testid="quickrun-cred"]').exists()).toBe(true)
+    await ro.find('[data-testid="quickrun-run"]').trigger('click')
+    await flushPromises()
+    expect(composerApi.runScenario).toHaveBeenCalledWith(
+      expect.objectContaining({ scenarioId: 'sc-a', schemeId: 's1' }))
+    ro.unmount()
+  })
+})
+
+describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('有方案的行显示 chip,无方案行显示虚线「+ 创建方案」', async () => {
+    const w = mountTab([row('sc-a', 5), row('sc-hello', 0)])
+    await flushPromises()
+    expect(w.text()).toContain('sc-a')
+    expect(w.text()).toContain('sc-hello')
+    expect(w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').text()).toContain('5 个方案')
+    expect(w.find('[data-testid="prj-scen-scheme-create-sc-hello"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('展开方案面板:≤3 卡 + 溢出 tile;默认徽章与最近执行状态', async () => {
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    const cards = w.findAll('.scheme-card')
+    expect(cards.length).toBe(3)
+    expect(cards[0].text()).toContain('默认')
+    expect(cards[0].text()).toContain('完成')
+    expect(cards[0].classes()).toContain('st-ok')
+    expect(cards[1].text()).toContain('失败')
+    expect(cards[1].classes()).toContain('st-bad')
+    expect(w.find('.scheme-manage-tile').text()).toContain('还有 2 个')
+    w.unmount()
+  })
+
+  it('并发内联编辑落 updateRunScheme', async () => {
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    const badge = w.findAll('.mini-badge').find((b) => b.text().includes('并发'))!
+    await badge.trigger('click')
+    const input = w.find('.mini-badge.editing input')
+    await input.setValue('4')
+    await input.trigger('blur')
+    await flushPromises()
+    expect(composerApi.updateRunScheme).toHaveBeenCalledWith('sc-a', 's1', expect.objectContaining({ options: expect.objectContaining({ parallel: 4 }) }))
+    w.unmount()
+  })
+
+  it('▶ 执行按方案物化 RunRequest 发起', async () => {
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    await w.find('.run-link').trigger('click')
+    await flushPromises()
+    expect(composerApi.runScenario).toHaveBeenCalledWith(
+      expect.objectContaining({ scenarioId: 'sc-a', schemeId: 's1' }),
+    )
+    w.unmount()
+  })
+
+  it('FE-01 在飞守卫:执行未落定时双击不双发,释放后可再发', async () => {
+    vi.mocked(composerApi.runScenario).mockClear()
+    let release!: (v: { runId: string }) => void
+    vi.mocked(composerApi.runScenario).mockReturnValueOnce(
+      new Promise((r) => { release = r as (v: { runId: string }) => void }))
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    const btn = w.find('.run-link')
+    await btn.trigger('click')
+    await btn.trigger('click')        // 在飞:per-scheme busy 集已含 → 早退
+    expect(composerApi.runScenario).toHaveBeenCalledTimes(1)
+    release({ runId: 'run-x' })
+    await flushPromises()
+    await btn.trigger('click')        // finally 已释放 → 可再发(非粘死)
+    expect(composerApi.runScenario).toHaveBeenCalledTimes(2)
+    release({ runId: 'run-y' })
+    await flushPromises()
+    w.unmount()
+  })
+
+  it('并发越界被拦下,不落 updateRunScheme', async () => {
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    const badge = w.findAll('.mini-badge').find((b) => b.text().includes('并发'))!
+    await badge.trigger('click')
+    const input = w.find('.mini-badge.editing input')
+    // 不清 mock 史 → 断言「调用数不增加」而非 not.toHaveBeenCalled
+    const put = vi.mocked(composerApi.updateRunScheme)
+    const before = put.mock.calls.length
+    await input.setValue('9999')      // 上限 64;input 的 max 只是装饰
+    await input.trigger('blur')
+    await flushPromises()
+    expect(put.mock.calls.length).toBe(before)
+    w.unmount()
+  })
+
+  it('按方案导出走行菜单子菜单 —— 同名方案以 schemeId 区分不串台', async () => {
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([
+      { schemeId: 'sX', name: '同名方案', isDefault: true, dataSetSelection: [],
+        injectionEntryIds: [], serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null } },
+      { schemeId: 'sY', name: '同名方案', isDefault: false, dataSetSelection: [],
+        injectionEntryIds: [], serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 2, parallel: 3, subscribe: null } },
+    ] as never)
+    const { downloadFile } = await import('@/utils/download')
+    const w = mountTab([row('sc-a', 2)])
+    await flushPromises()
+    // 打开行菜单 → 预取方案 → 子菜单项按 schemeId 渲染
+    await w.find('.more-btn').trigger('click')
+    await flushPromises()
+    const items = w.findAll('[data-testid^="prj-scen-export-scheme-"]')
+    const keys = items.map((i) => i.attributes('data-testid'))
+    // 以 name 为键时这里会是两个一模一样的 '同名方案' → 点第二个仍拿第一个
+    expect(keys).toContain('prj-scen-export-scheme-sX')
+    expect(keys).toContain('prj-scen-export-scheme-sY')
+    expect(new Set(keys).size).toBe(keys.length)
+    await items.find((i) => i.attributes('data-testid') === 'prj-scen-export-scheme-sY')!.trigger('click')
+    await flushPromises()
+    expect(downloadFile).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('再次展开强刷执行状态:「执行中」旧照在执行完成后不得残留', async () => {
+    const { listExecutions } = await import('@/api/executions')
+    const mk = (status: string, extra: Record<string, unknown> = {}) => ({
+      id: 9, scenario_id: 'sc-a', status, total_runs: 1, passed: 0, failed: 0,
+      started_at: '2026-09-23T09:00:00', finished_at: null,
+      has_scenario_snapshot: true, configSummary: { schemeId: 's1' }, ...extra,
+    })
+    vi.mocked(listExecutions).mockResolvedValue({
+      total: 1, page: 1, pageSize: 200, items: [mk('running')],
+    } as never)
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.scheme-card').text()).toContain('执行中')
+    // 服务端已终态(此时执行记录页能看到「已完成」)
+    vi.mocked(listExecutions).mockResolvedValue({
+      total: 1, page: 1, pageSize: 200,
+      items: [mk('done', { passed: 1, finished_at: '2026-09-23T09:01:00' })],
+    } as never)
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')   // 收起
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')   // 再展开 → 强刷拿新状态
+    await flushPromises()
+    const card = w.find('.scheme-card')
+    expect(card.text()).toContain('完成')
+    expect(card.classes()).toContain('st-ok')
+    w.unmount()
+  })
+})
+
+describe('ProjectScenariosTab · 导入 / 加入场景集接线', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('容器级动作随 canWrite:无写权不见新建 / 导入 / 加入场景集 / 勾选列', async () => {
+    const w = mountTab([row('sc-a')], { canWrite: false })
+    await flushPromises()
+    expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-scen-import"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-scen-add-suite"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-scen-select-sc-a"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('选 JSON 文件 → 导入确认单带本项目 projectId', async () => {
+    const w = mountTab([row('sc-a')])
+    await flushPromises()
+    expect(w.find('[data-testid="import-stub"]').attributes('data-pid')).toBe('7')
+    const file = { size: 10, text: async () => JSON.stringify({ scenarioId: 'x', meta: {}, steps: [] }) } as unknown as File
+    const input = w.find('[data-testid="prj-scen-import-file"]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    await input.trigger('change')
+    await flushPromises()
+    expect(w.find('[data-testid="import-stub"]').attributes('data-open')).toBe('true')
+    w.unmount()
+  })
+
+  it('勾选行 → 加入场景集 (N) → 弹窗带本项目 projectId', async () => {
+    const w = mountTab([row('sc-a'), row('sc-b')])
+    await flushPromises()
+    const btn = w.find('[data-testid="prj-scen-add-suite"]')
+    expect((btn.element as HTMLButtonElement).disabled).toBe(true)
+    await w.find('[data-testid="prj-scen-select-sc-a"]').setValue(true)
+    await w.find('[data-testid="prj-scen-select-sc-b"]').setValue(true)
+    expect(w.find('[data-testid="prj-scen-add-suite"]').text()).toContain('(2)')
+    await w.find('[data-testid="prj-scen-add-suite"]').trigger('click')
+    await flushPromises()
+    const stub = w.find('[data-testid="ats-stub"]')
+    expect(stub.attributes('data-open')).toBe('true')
+    expect(stub.attributes('data-pid')).toBe('7')
+    expect(suitesApi.listProjectSuites).toHaveBeenCalledWith(7, { page_size: 100 })
+    w.unmount()
+  })
+})

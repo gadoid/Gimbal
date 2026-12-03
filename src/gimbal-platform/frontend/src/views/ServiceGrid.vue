@@ -40,7 +40,7 @@
       <!-- 统计条 + 筛选 chip(§2.1):点一下即筛 -->
       <div class="svc-stats" data-testid="grid-stats">
         <b>{{ stats.total }}</b> 个接口 ·
-        <b>{{ stats.noCases }}</b> 个没有用例覆盖 ·
+        <b>{{ stats.noCases }}</b> 个没有场景覆盖 ·
         <b>{{ stats.hasAlarm }}</b> 个有未处理适配告警 ·
         <b>{{ stats.neverRun }}</b> 个从未执行
         <span class="svc-stat-sep"></span>
@@ -99,7 +99,7 @@
             <span class="na" title="需求关联:未接入(P2)"></span>
             <span
               :class="ep.signals.cases ? 'ok' : 'warn'"
-              :title="ep.signals.cases ? `有用例(${ep.caseCount} 个场景)` : '无用例'"
+              :title="ep.signals.cases ? `有场景覆盖(${ep.caseCount} 个场景)` : '无场景覆盖'"
             ></span>
             <span :class="lastRunClass(ep)" :title="lastRunTitle(ep)"></span>
             <span :class="{ bad: ep.signals.alarm }" :title="ep.signals.alarm ? '有未处理适配告警' : '无未处理告警'"></span>
@@ -146,7 +146,7 @@ const stats = computed(() => grid.value?.stats ?? EMPTY_STATS)
 
 const chips = computed(() => [
   { key: 'all' as FilterKey, label: '全部', count: stats.value.total },
-  { key: 'noCases' as FilterKey, label: '无用例覆盖', count: stats.value.noCases },
+  { key: 'noCases' as FilterKey, label: '无场景覆盖', count: stats.value.noCases },
   { key: 'hasAlarm' as FilterKey, label: '有告警', count: stats.value.hasAlarm },
   { key: 'neverRun' as FilterKey, label: '从未执行', count: stats.value.neverRun },
 ])

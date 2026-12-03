@@ -1,16 +1,16 @@
-/** Suite 层重构第 2 步:SuiteLibrary(02)与 SuiteManage(20/21/30)测试。
+/** SuiteManage — 管理页(20/21/30)测试。
  *
- * 覆盖:列表渲染(模式/成员/最近运行/草稿标记)+ 新建草稿直进管理页 +
- * 共享分区;管理页模式条与自动保存(composition 接线)、只读态(ref)
- * 隐藏编辑面、运行入口开预检、切模式确认丢弃 needs。 */
+ * 覆盖:模式条与自动保存(composition 接线)、只读态隐藏编辑面、运行入口
+ * 开预检、切模式确认丢弃 needs;⋯ 菜单与头部按钮按行级能力位渲染
+ * (DP-08 一期:组件只消费后端下发的 capabilities)。
+ * (列表页测试随孤儿视图退役迁至 ProjectScenariosTab / SuitesModule 组件测试) */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import SuiteLibrary from '@/views/SuiteLibrary.vue'
 import SuiteManage from '@/views/SuiteManage.vue'
-import SuitesPublic from '@/views/SuitesPublic.vue'
 import * as suitesApi from '@/api/suites'
+import type { SuiteCapabilities } from '@/api/suites'
 
 vi.mock('@/api/suites', () => ({
   listSuites: vi.fn(),
@@ -26,6 +26,8 @@ vi.mock('@/api/suites', () => ({
   forkPublicSuite: vi.fn(),
   suitesOfScenario: vi.fn(),
   validateSuite: vi.fn(),
+  postSuitePublish: vi.fn(),
+  deleteSuitePublish: vi.fn(),
   suiteErrDetail: vi.fn((e: unknown) => {
     const resp = (e as { response?: { data?: unknown } })?.response
     return (resp?.data as Record<string, unknown> | undefined) ?? null
@@ -58,7 +60,6 @@ function routerWith() {
     history: createMemoryHistory(),
     routes: [
       { path: '/suites', component: { template: '<div/>' } },
-      { path: '/suites/public', component: SuitesPublic },
       { path: '/suites/:id', component: SuiteManage },
       { path: '/suites/:id/compose', component: { template: '<div/>' } },
       { path: '/suites/new', component: { template: '<div/>' } },
@@ -77,10 +78,28 @@ function suiteItem(over: Partial<suitesApi.SuiteSummary> = {}): suitesApi.SuiteS
   }
 }
 
+/** 行级能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表) */
+const CAPS = {
+  privateOwner: {
+    edit: true, run: true, copy: true, share: true, promote: true, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  publicReader: {
+    edit: false, run: false, copy: true, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+  publicMaintainer: {
+    edit: false, run: false, copy: true, share: false, promote: false, publish: false,
+    unpublish: true, transfer: true, delete: false,
+  },
+} satisfies Record<string, SuiteCapabilities>
+
 function suiteDetail(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.SuiteDetail {
   return {
     ...suiteItem({ suiteId: 9, memberCount: 2, mode: 'aggregate' }),
+    // 旧投影字段保留给说明性横幅;入口门控只看 capabilities
     access: 'owner', canEdit: true, canRun: true, canShare: true,
+    capabilities: CAPS.privateOwner, hasPublicCopy: false,
     modeConfig: { units: {} },
     members: [
       { scenarioId: 'sc-login', name: '登录', module: 'fin', visibility: 'private',
@@ -94,134 +113,17 @@ function suiteDetail(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.Suite
 
 const linkStub = { props: ['to'], template: '<a :href="to"><slot /></a>' }
 
-describe('SuiteLibrary — 列表(02)', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-  })
-
-  it('渲染模式/草稿/最近运行;本人最近一次运行失败 → 行点击进 21', async () => {
-    vi.mocked(suitesApi.listSuites).mockResolvedValue({
-      items: [
-        suiteItem({ suiteId: 1, name: '冒烟集', mode: 'aggregate', memberCount: 5 }),
-        suiteItem({ suiteId: 2, name: '下单链路', mode: 'chain', memberCount: 3,
-          isDraft: true, latestRun: { kind: 'batch', status: 'failed', batchId: 'b-1' } }),
-      ],
-      total: 2, page: 1, pageSize: 100,
-    } as never)
-    const router = routerWith()
-    const push = vi.spyOn(router, 'push')
-    const w = mount(SuiteLibrary, {
-      global: { plugins: [router], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-
-    expect(w.find('[data-testid="suite-row-1"]').text()).toContain('聚合')
-    expect(w.find('[data-testid="suite-row-2"]').text()).toContain('串联')
-    expect(w.find('[data-testid="suite-row-2"]').text()).toContain('草稿')
-    await w.find('[data-testid="suite-row-2"]').trigger('click')
-    expect(push).toHaveBeenCalledWith('/suites/2?tab=runs')
-    w.unmount()
-  })
-
-  it('模式筛选过滤(服务端 mode 参数);「+ 新建 Suite」直进画布(/suites/new,不先落库)', async () => {
-    // 筛选已下推服务端:mock 按参数响应(与真实 /suites?mode= 同语义)
-    vi.mocked(suitesApi.listSuites).mockImplementation(async (params?: {
-      mode?: string; q?: string;
-    }) => {
-      const all = [
-        suiteItem({ suiteId: 1, mode: 'aggregate' }),
-        suiteItem({ suiteId: 2, mode: 'chain' }),
-      ]
-      const items = all.filter((s) => !params?.mode || s.mode === params.mode)
-      return { items, total: items.length, page: 1, pageSize: 20 } as never
-    })
-    const router = routerWith()
-    const push = vi.spyOn(router, 'push')
-    const w = mount(SuiteLibrary, {
-      global: { plugins: [router], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-
-    await w.find('[data-testid="suite-filter-chain"]').trigger('click')
-    // 切片 9 范式(useServerList):参数变化先失效再拉,按新参数防抖 300ms
-    await new Promise((r) => setTimeout(r, 350))
-    await flushPromises()
-    expect(w.findAll('tr[data-testid^="suite-row-"]').length).toBe(1)
-    // 筛选请求带上服务端参数(分页前过滤,不再只过滤当前页)
-    expect(suitesApi.listSuites).toHaveBeenLastCalledWith(
-      expect.objectContaining({ mode: 'chain' }))
-
-    await w.find('[data-testid="suite-create"]').trigger('click')
-    await flushPromises()
-    expect(suitesApi.createSuite).not.toHaveBeenCalled()
-    expect(push).toHaveBeenCalledWith('/suites/new')
-    w.unmount()
-  })
-
-  it('行菜单「分享…」与「复制」:分享开弹窗、复制走 fork;草稿均禁用、公共不显示分享', async () => {
-    vi.mocked(suitesApi.listSuites).mockResolvedValue({
-      items: [
-        suiteItem({ suiteId: 1, name: '冒烟集' }),
-        suiteItem({ suiteId: 2, name: '草稿集', isDraft: true }),
-        suiteItem({ suiteId: 3, name: '公共集', visibility: 'public' }),
-      ],
-      total: 3, page: 1, pageSize: 100,
-    } as never)
-    vi.mocked(suitesApi.forkPublicSuite).mockResolvedValue({
-      suiteId: 9, suiteName: '冒烟集 (1)', memberCount: 5, mode: 'aggregate',
-    } as never)
-    const router = routerWith()
-    // attachTo body:菜单面板与分享弹窗均 teleport 到 body,用 document 检索
-    const w = mount(SuiteLibrary, {
-      global: { plugins: [router], stubs: { RouterLink: linkStub } },
-      attachTo: document.body,
-    })
-    await flushPromises()
-    const q = (sel: string): HTMLElement | null => document.querySelector(sel)
-
-    // 正常行:菜单含「分享…」,点击打开分享弹窗(标题带 Suite 名)
-    await w.find('[data-testid="suite-row-more-1"]').trigger('click')
-    await flushPromises()
-    q('[data-testid="suite-row-share-1"]')!.dispatchEvent(
-      new MouseEvent('click', { bubbles: true }))
-    await flushPromises()
-    expect(q('.share-dialog')?.textContent).toContain('分享用例组:冒烟集')
-
-    // 正常行:「复制」走 fork 端点(属主自复制,02 ⋯ 菜单规格)
-    await w.find('[data-testid="suite-row-more-1"]').trigger('click')
-    await flushPromises()
-    q('[data-testid="suite-row-copy-1"]')!.dispatchEvent(
-      new MouseEvent('click', { bubbles: true }))
-    await flushPromises()
-    expect(suitesApi.forkPublicSuite).toHaveBeenCalledWith(1)
-
-    // 草稿行:复制/分享/发布菜单项均渲染但禁用(设计约束:草稿不可分享/发布、无需复制)
-    await w.find('[data-testid="suite-row-more-2"]').trigger('click')
-    await flushPromises()
-    expect(q('[data-testid="suite-row-copy-2"]')?.getAttribute('data-disabled'))
-      .toBeDefined()
-    expect(q('[data-testid="suite-row-share-2"]')?.getAttribute('data-disabled'))
-      .toBeDefined()
-    expect(q('[data-testid="suite-row-publish-2"]')?.getAttribute('data-disabled'))
-      .toBeDefined()
-
-    // 公共行:不出现分享与发布入口(与 SuiteManage ⋯ 菜单同口径);
-    // 复制保留(自复制)、下架入口在场
-    await w.find('[data-testid="suite-row-more-3"]').trigger('click')
-    await flushPromises()
-    expect(q('[data-testid="suite-row-share-3"]')).toBeNull()
-    expect(q('[data-testid="suite-row-copy-3"]')).not.toBeNull()
-    expect(q('[data-testid="suite-row-unpublish-3"]')).not.toBeNull()
-    expect(q('[data-testid="suite-row-publish-3"]')).toBeNull()
-
-    // 私有非草稿行:「发布到公共库」在场
-    await w.find('[data-testid="suite-row-more-1"]').trigger('click')
-    await flushPromises()
-    expect(q('[data-testid="suite-row-publish-1"]')).not.toBeNull()
-    w.unmount()
-  })
-})
+/** 打开 ⋯ 菜单(reka teleport 到 body)→ 当前渲染的菜单项 key 集。 */
+async function menuKeys(w: ReturnType<typeof mount>): Promise<string[]> {
+  await w.find('[data-testid="suite-manage-menu"]').trigger('click')
+  await flushPromises()
+  return [...document.body.querySelectorAll('[data-testid^="suite-manage-"]')]
+    .map((e) => e.getAttribute('data-testid')!)
+    .filter((t) => t !== 'suite-manage-menu' && !t.startsWith('suite-manage-menu-')
+      && !t.startsWith('suite-manage-name') && !t.startsWith('suite-manage-run')
+      && !t.startsWith('suite-manage-back'))
+    .map((t) => t.slice('suite-manage-'.length))
+}
 
 describe('SuiteManage — 管理页(20/21/30)', () => {
   beforeEach(() => {
@@ -275,10 +177,10 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     document.body.innerHTML = ''
   }, 15000)
 
-  it('只读态(public):隐藏抽屉与模式切换,横幅说明来源(S7.4:ref 形态退役)', async () => {
+  it('只读态(public):隐藏抽屉与模式切换,横幅说明来源;复制在、运行不在', async () => {
     const detail = suiteDetail({
       access: 'public', canEdit: false, canRun: false, canShare: false,
-      visibility: 'public',
+      visibility: 'public', capabilities: CAPS.publicReader,
     })
     const { w } = mountManage(detail)
     await flushPromises()
@@ -286,6 +188,71 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     expect(w.find('[data-testid="suite-scenario-drawer"]').exists()).toBe(false)
     expect(w.find('[data-testid="suite-mode-aggregate"]').attributes('disabled')).toBeDefined()
     expect(w.find('[data-testid="suite-readonly-banner"]').text()).toContain('公共 Suite')
+    // 头部:运行位 false → 复制外显(caps.copy && !caps.run)
+    expect(w.find('[data-testid="suite-manage-run"]').exists()).toBe(false)
+    expect(w.find('[data-testid="suite-public-fork"]').text()).toBe('复制到我的')
+    // 复制已在头部外显:⋯ 整表无项 → 不给空菜单(读者无下架 / 转移)
+    expect(w.find('[data-testid="suite-manage-menu"]').exists()).toBe(false)
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('⋯ 菜单与头部按钮按行级能力位渲染(属主 / 维护者两列)', async () => {
+    // 属主:可编辑 → 运行外显、复制进菜单;菜单 = 编排 / 重命名 / 复制 / 分享 /
+    // 加入项目 / 发布 / 删除
+    const own = mountManage(suiteDetail())
+    await flushPromises()
+    expect(own.w.find('[data-testid="suite-manage-run"]').exists()).toBe(true)
+    expect(own.w.find('[data-testid="suite-public-fork"]').exists()).toBe(false)
+    expect(await menuKeys(own.w)).toEqual([
+      'edit', 'rename', 'copy', 'share', 'promote', 'publish', 'delete'])
+    own.w.unmount()
+    document.body.innerHTML = ''
+
+    // 公共副本维护者:不可运行 → 复制外显;菜单只剩「下架公共版」、无编辑 / 删除
+    const maint = mountManage(suiteDetail({
+      access: 'public', canEdit: false, canRun: false, canShare: false,
+      visibility: 'public', capabilities: CAPS.publicMaintainer,
+    }))
+    await flushPromises()
+    expect(maint.w.find('[data-testid="suite-public-fork"]').text()).toBe('复制到我的')
+    expect(await menuKeys(maint.w)).toEqual(['unpublish'])
+    maint.w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('有公共版时发布文案为「更新公共版」,下架项在场', async () => {
+    const { w } = mountManage(suiteDetail({
+      hasPublicCopy: true,
+      capabilities: { ...CAPS.privateOwner, unpublish: true },
+    }))
+    await flushPromises()
+    await w.find('[data-testid="suite-manage-menu"]').trigger('click')
+    await flushPromises()
+    const publish = document.body.querySelector('[data-testid="suite-manage-publish"]')
+    expect(publish?.textContent).toContain('更新公共版')
+    expect(document.body.querySelector('[data-testid="suite-manage-unpublish"]')).toBeTruthy()
+    w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('下架走共享动作:确认后 deleteSuitePublish 并重读详情', async () => {
+    const { confirmAction } = await import('@/utils/confirmAction')
+    const detail = suiteDetail({
+      visibility: 'public', access: 'public', canEdit: false, canRun: false,
+      capabilities: CAPS.publicMaintainer,
+    })
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detail)
+    vi.mocked(suitesApi.deleteSuitePublish).mockResolvedValue(suiteItem())
+    const { w } = mountManage(detail)
+    await flushPromises()
+    await w.find('[data-testid="suite-manage-menu"]').trigger('click')
+    await flushPromises()
+    ;(document.body.querySelector('[data-testid="suite-manage-unpublish"]') as HTMLElement).click()
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalled()
+    expect(suitesApi.deleteSuitePublish).toHaveBeenCalledWith(9)
+    expect(suitesApi.getSuite).toHaveBeenCalledTimes(2)   // onMutated → load()
     w.unmount()
     document.body.innerHTML = ''
   })
@@ -369,114 +336,5 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     vi.useRealTimers()
     w.unmount()
     document.body.innerHTML = ''
-  })
-})
-
-describe('SuitesPublic — 公共用例集(2026-10-10 IA 独立页)', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-  })
-
-  it('列表渲染公共 Suite(含发布者列);搜索/模式筛选走服务端参数;空态提示发布入口', async () => {
-    // 筛选已下推服务端:mock 按参数响应(mode + q 匹配 name/desc/owner)
-    vi.mocked(suitesApi.listSuites).mockImplementation(async (params?: {
-      mode?: string; q?: string;
-    }) => {
-      const all = [
-        suiteItem({ suiteId: 7, name: '公共冒烟集', visibility: 'public', mode: 'chain', ownerName: 'alice' }),
-        suiteItem({ suiteId: 8, name: '回归集', visibility: 'public', mode: 'aggregate', ownerName: 'bob' }),
-      ]
-      const items = all
-        .filter((s) => !params?.mode || s.mode === params.mode)
-        .filter((s) => {
-          const n = (params?.q || '').toLowerCase()
-          return !n || s.name.toLowerCase().includes(n)
-            || (s.ownerName || '').toLowerCase().includes(n)
-        })
-      return { items, total: items.length, page: 1, pageSize: 20 } as never
-    })
-    const router = routerWith()
-    const w = mount(SuitesPublic, {
-      global: { plugins: [router], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-
-    // 数据源口径:visibility=public
-    expect(suitesApi.listSuites).toHaveBeenCalledWith(
-      expect.objectContaining({ visibility: 'public' }))
-    const row7 = w.find('[data-testid="public-suite-7"]')
-    expect(row7.text()).toContain('公共冒烟集')
-    expect(row7.text()).toContain('串联')
-    expect(row7.text()).toContain('alice')
-    expect(w.find('[data-testid="suites-public-back-mine"]').attributes('href')).toBe('/suites')
-
-    // 模式筛选:请求带 mode=aggregate,只剩聚合(切片 9 范式:防抖 300ms)
-    await w.find('[data-testid="suites-public-filter-aggregate"]').trigger('click')
-    await new Promise((r) => setTimeout(r, 350))
-    await flushPromises()
-    expect(w.findAll('article[data-testid^="public-suite-"]').length).toBe(1)
-    expect(w.find('[data-testid="public-suite-8"]').exists()).toBe(true)
-    expect(suitesApi.listSuites).toHaveBeenLastCalledWith(
-      expect.objectContaining({ mode: 'aggregate' }))
-
-    // 搜索(防抖 300ms 后发请求):发布者名可命中
-    await w.find('[data-testid="suites-public-filter-all"]').trigger('click')
-    await flushPromises()
-    await w.find('[data-testid="suites-public-search"]').setValue('bob')
-    await new Promise((r) => setTimeout(r, 350))
-    await flushPromises()
-    expect(w.findAll('article[data-testid^="public-suite-"]').length).toBe(1)
-    expect(suitesApi.listSuites).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: 'bob' }))
-    w.unmount()
-
-    vi.mocked(suitesApi.listSuites).mockResolvedValue({
-      items: [], total: 0, page: 1, pageSize: 100,
-    } as never)
-    const w2 = mount(SuitesPublic, {
-      global: { plugins: [routerWith()], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-    expect(w2.find('[data-testid="suites-public-empty"]').exists()).toBe(true)
-    w2.unmount()
-  })
-
-  it('「复制到我的」走 fork 并跳副本管理页', async () => {
-    vi.mocked(suitesApi.listSuites).mockResolvedValue({
-      items: [suiteItem({ suiteId: 7, visibility: 'public' })],
-      total: 1, page: 1, pageSize: 100,
-    } as never)
-    vi.mocked(suitesApi.forkPublicSuite).mockResolvedValue({
-      suiteId: 9, suiteName: '冒烟集 (1)', memberCount: 5, mode: 'aggregate',
-    } as never)
-    const router = routerWith()
-    const push = vi.spyOn(router, 'push')
-    const w = mount(SuitesPublic, {
-      global: { plugins: [router], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-
-    await w.find('[data-testid="public-suite-copy-7"]').trigger('click')
-    await flushPromises()
-    expect(suitesApi.forkPublicSuite).toHaveBeenCalledWith(7)
-    expect(push).toHaveBeenCalledWith('/suites/9')
-    w.unmount()
-  })
-
-  it('embedded:项目详情页嵌入态隐藏自身 PageHead,列表照常', async () => {
-    vi.mocked(suitesApi.listSuites).mockResolvedValue({
-      items: [suiteItem({ suiteId: 7, visibility: 'public', name: '公共冒烟集' })],
-      total: 1, page: 1, pageSize: 100,
-    } as never)
-    const w = mount(SuitesPublic, {
-      props: { embedded: true },
-      global: { plugins: [routerWith()], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-    expect(w.find('.slib-head').exists()).toBe(false)   // 双页头消除
-    expect(w.find('[data-testid="suites-public-search"]').exists()).toBe(true)
-    expect(w.text()).toContain('公共冒烟集')
-    w.unmount()
   })
 })

@@ -1,27 +1,34 @@
-<!-- AddToSuiteDialog.vue — 场景库批量「加入 Suite」的目标选择弹窗
-     (权限域二期 P1 尾巴①:《Suite成员层、引用分享与浏览镜头-设计方案》§6.5)。
+<!-- AddToSuiteDialog.vue — 场景列表批量「加入场景集」的目标选择弹窗。
+     勾选 N 个场景 → 本弹窗单选一个**可写入的**场景集 → POST /suites/{id}/members
+     批量加入。加成员能力本身已由场景集详情的成员选择器覆盖,本弹窗只是
+     反向入口(从场景侧聚到组)。
 
-     库侧入口增强:场景库勾选 N 个场景 → 本弹窗单选一个**自己的**
-     suite(scope=mine)→ POST /suites/{id}/members 批量加入。
-     加成员能力本身已由 SuiteDetail 的成员选择器覆盖(§6.5 主路径),
-     本弹窗只是反向入口(从场景侧聚到组)。
+     目标口径:带 ``projectId``(项目内列表)= 只列本项目场景集,且只列当前
+     主体可写的(行级能力位 ``capabilities.edit``,后端下发);缺省 = 旧全局面
+     (scope=mine)。空态三分:尚未创建 / 无可写目标 / 加载失败(可重试)。
 
-     安全边界(§6.3):成员必须是 suite 属主自己的场景 —— 调用方
-     (ScenariosMine)已在「我的」镜头下才开放勾选;若仍命中 404/409
-     (他人场景/超上限),原样 toast 后端人话。 -->
+     安全边界(§6.3 / §20.6):成员场景须与套件同项目;命中 404/409/422
+     (跨项目 / 超上限)原样 toast 后端人话。 -->
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent class="ats-dialog">
       <DialogHeader>
-        <DialogTitle>把 {{ scenarios.length }} 个场景加入 Suite</DialogTitle>
+        <DialogTitle>把 {{ scenarios.length }} 个场景加入场景集</DialogTitle>
       </DialogHeader>
 
-      <div v-if="loading" class="muted">加载 Suite 列表…</div>
+      <div v-if="loading" class="muted">加载场景集列表…</div>
+      <div v-else-if="loadFailed" class="ats-empty" data-testid="add-to-suite-error">
+        场景集列表加载失败。
+        <button type="button" class="linklike" data-testid="add-to-suite-retry" @click="loadTargets">重试</button>
+      </div>
       <template v-else>
-        <div v-if="!suites.length" class="ats-empty" data-testid="add-to-suite-empty">
-          你还没有 Suite —— 先到
-          <RouterLink to="/suites" class="linklike">Suite</RouterLink>
+        <div v-if="!allSuites.length" class="ats-empty" data-testid="add-to-suite-empty">
+          {{ inProject ? '本项目还没有场景集 —— 先到' : '你还没有 Suite —— 先到' }}
+          <RouterLink :to="suitesUrl" class="linklike">场景集</RouterLink>
           新建一个,再回来批量加入。
+        </div>
+        <div v-else-if="!suites.length" class="ats-empty" data-testid="add-to-suite-no-target">
+          本项目没有你可写入的场景集(加入成员需要项目管理员 / 开发者权限)。
         </div>
         <div v-else class="ats-list">
           <label
@@ -53,47 +60,66 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  addSuiteMembers, listSuites, suiteErrDetail, type SuiteSummary,
+  addSuiteMembers, listProjectSuites, listSuites, suiteErrDetail, type SuiteSummary,
 } from '@/api/suites'
 import { toast } from '@/utils/toast'
 
 const props = defineProps<{
   open: boolean
-  /** 待加入的场景(库侧勾选产物;id 唯一,名称仅用于结果文案兜底)。 */
+  /** 待加入的场景(列表勾选产物;id 唯一,名称仅用于结果文案兜底)。 */
   scenarios: { id: string; name: string }[]
+  /** 项目内入口:只列本项目、且当前主体可写的场景集;缺省 = 旧全局面 */
+  projectId?: number | null
 }>()
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  /** 加入成功:suite 摘要 + 实际提交数(调用方据此清勾选/跳转)。 */
+  /** 加入成功:场景集摘要 + 实际提交数(调用方据此清勾选/跳转)。 */
   added: [payload: { suiteId: number; suiteName: string; count: number }]
 }>()
 
 const loading = ref(false)
+const loadFailed = ref(false)
 const busy = ref(false)
-const suites = ref<SuiteSummary[]>([])
+/** 接口返回的全部候选项(空态「尚未创建 / 无可写目标」要区分总数) */
+const allSuites = ref<SuiteSummary[]>([])
 const picked = ref<number | null>(null)
+
+const inProject = computed(() => props.projectId != null)
+const suitesUrl = computed(() =>
+  inProject.value ? `/projects/${props.projectId}/suites` : '/suites')
+/** 可写目标:行级能力位 edit 为 true(全局面不下发能力位 → 不过滤) */
+const suites = computed(() =>
+  allSuites.value.filter((s) => s.capabilities?.edit !== false))
+
+async function loadTargets(): Promise<void> {
+  loading.value = true
+  loadFailed.value = false
+  try {
+    const page = inProject.value
+      ? await listProjectSuites(props.projectId!, { page_size: 100 })
+      : await listSuites({ scope: 'mine', page_size: 100 })
+    allSuites.value = page.items
+  } catch {
+    allSuites.value = []
+    loadFailed.value = true
+  } finally {
+    loading.value = false
+  }
+}
 
 watch(() => props.open, (open) => {
   if (!open) return
   picked.value = null
-  loading.value = true
-  listSuites({ scope: 'mine', page_size: 100 })
-    .then((page) => { suites.value = page.items })
-    .catch(() => {
-      suites.value = []
-      toast.error('Suite 列表加载失败,请重试')
-    })
-    .finally(() => { loading.value = false })
-}, { immediate: true })  // 挂载即开(库侧直接带 open=true 挂载)也能加载
+  void loadTargets()
+}, { immediate: true })  // 挂载即开(列表侧直接带 open=true 挂载)也能加载
 
-/** 提交:后端闸直否即透出人话(跨区/上限/非本人场景),无前端重试
- * 分支 —— 旧的「发布确认重提」分支随「不再级联代发布」退役(后端
- * 私有成员进公共 Suite 走 suite_member_cross_zone 422,先各自发布)。 */
+/** 提交:后端闸直否即透出人话(跨项目/上限/非本人场景),无前端重试
+ * 分支(私有成员进公共套件走 suite_member_cross_zone 422,先各自发布)。 */
 async function submit(): Promise<void> {
   if (picked.value == null || busy.value) return
   busy.value = true
@@ -109,8 +135,6 @@ async function submit(): Promise<void> {
     })
     emit('update:open', false)
   } catch (e) {
-    // 404 = 含非本人场景(§6.3);422 = 跨区/未发布;409 = 成员上限
-    // —— 后端人话直接透出
     const det = suiteErrDetail(e)
     toast.error(`加入失败:${(det?.message as string) || (e as Error).message}`)
   } finally {

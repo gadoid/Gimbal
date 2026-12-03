@@ -432,13 +432,13 @@ const valueRefNote = computed(() => {
   if (!e || isLegacyEntry(e)) return ''
   const v = e.value
   if (v === null || v === undefined) {
-    return '值为空(null)时送不到执行引擎 —— 导出时会丢掉它,这条用例一加载就失败。'
+    return '值为空(null)时送不到执行引擎 —— 导出时会丢掉它,这条场景一加载就失败。'
       + '请改用字符串表达(如空串 或 "null"),或删除本条。'
   }
   if (typeof v !== 'string') return ''
   if (v.startsWith('${') && v.endsWith('}')) {
     return '整串 ${...} 会被当作**变量引用**先展开,不是在运行时才替换:'
-      + '共享变量里没有同名变量 → 这条用例在开始前就失败;'
+      + '共享变量里没有同名变量 → 这条场景在开始前就失败;'
       + '有同名变量 → 实际写入的是**变量的值**,不是这里填的字面量;'
       + '变量恰好是 null → 会把 null 原样写入字段(裁定:null 是合法值,'
       + '要求必有值的场合请改用 $. 引用或加下游断言)。'

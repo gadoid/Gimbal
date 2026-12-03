@@ -45,4 +45,30 @@ describe('useClientPager', () => {
     expect(p.pageCount.value).toBe(1)
     expect(p.paged.value).toEqual([])
   })
+
+  it('resetOn 签名变化(换筛选)→ 回页 1;行源换了但签名没变则只做越界回落', async () => {
+    const rows = ref(Array.from({ length: 45 }, (_, i) => i))
+    const filter = ref('all')
+    const p = useClientPager(() => rows.value, 20, undefined, () => filter.value)
+    p.page.value = 3
+    await nextTick()
+    // 同一筛选下重拉(行源引用变了):页码不动
+    rows.value = [...rows.value]
+    await nextTick()
+    expect(p.page.value).toBe(3)
+    // 换筛选:回首页
+    filter.value = 'pending'
+    await nextTick()
+    expect(p.page.value).toBe(1)
+  })
+
+  it('不给 resetOn:筛选变化不强制回首页(只按越界回落)', async () => {
+    const rows = ref(Array.from({ length: 45 }, (_, i) => i))
+    const p = useClientPager(() => rows.value, 20)
+    p.page.value = 2
+    await nextTick()
+    rows.value = rows.value.slice(20, 45) // 收缩到 25 条,仍够 2 页
+    await nextTick()
+    expect(p.page.value).toBe(2)
+  })
 })

@@ -1,7 +1,7 @@
 /**
  * Projects — M2a S7.1 项目页 IA 回归 + UPC M4 切片 11 模块化迁移。
  * 钉住:列表(公共置顶 + Admin+ 新建)、ProjectLayout 七模块(模块导航
- * 依能力渲染 / 场景与用例集模块挂原组件 / 集成任务模块 / access 模块
+ * 依能力渲染 / 场景与场景集模块挂原组件 / 集成任务模块 / access 模块
  * 页签权限)、context 404 错误态、公共项目深链重定向到模块路径、
  * 在本项目新建(?projectId= 深链进编排器)。
  * 页签计数徽章 / 头卡统计随切片 12 列表接入回归(本片头卡为 context
@@ -106,6 +106,14 @@ vi.mock('@/api/suites', () => ({
   createProjectSuite: vi.fn(),
   createSuite: vi.fn(),
   runSuite: vi.fn().mockResolvedValue({}),
+  validateSuite: vi.fn().mockResolvedValue({
+    ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5, runCap: 1000,
+    gates: 0, degraded: false, inFlight: null, items: [],
+  }),
+  // 行操作共享实现(useSuiteActions)的写面:本文件不触发,占位防缺导出
+  patchSuite: vi.fn(), deleteSuite: vi.fn(), postSuitePublish: vi.fn(),
+  deleteSuitePublish: vi.fn(), forkPublicSuite: vi.fn(),
+  suiteErrDetail: vi.fn(() => null),
 }))
 vi.mock('@/api/integration', () => ({
   listIntegrationTasks: vi.fn().mockResolvedValue([]),
@@ -399,7 +407,7 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
     w.unmount()
   })
 
-  it('用例集模块:项目路径拉取 + 在本项目新建走 createProjectSuite(切片 12)', async () => {
+  it('场景集模块:项目路径拉取 + 在本项目新建走 createProjectSuite(切片 12)', async () => {
     vi.mocked(suitesApi.createProjectSuite).mockResolvedValue(
       { suiteId: 11, name: 'x', isDraft: false } as never)
     const { w } = await mountLayout('/projects/7/suites', MINE_ADMIN_CTX)
@@ -463,10 +471,21 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     },
     dataSetCount: 1, schemeCount: 0, stepCount: 3, varCount: 0,
     tags: ['回归'], starred: false, visibility: 'private' as const, projectId: 7,
+    // 行级能力位(后端下发;行菜单只消费它):私有空间属主
+    capabilities: {
+      edit: true, schemes: true, run: true, export: true, exportByScheme: true,
+      copy: true, copyInProject: false, share: true, promote: true, publish: true,
+      unpublish: false, transfer: false, delete: true,
+    },
+    hasPublicCopy: false,
   }
   const SUITE = {
     suiteId: 11, name: '电商主链路', description: '正向交易回归', visibility: 'private',
     projectId: 7, mode: 'chain', memberCount: 5, rev: 1, isDraft: true,
+    // 行级能力位(后端下发):私有空间属主
+    capabilities: { edit: true, run: true, copy: true, share: true, promote: true,
+      publish: true, unpublish: false, transfer: false, delete: true },
+    hasPublicCopy: false,
     createdAt: null, updatedAt: null, latestRun: { passed: 3, failed: 0 }, ownerName: 'alice',
   }
   const TASK = {
@@ -533,7 +552,7 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     w.unmount()
   })
 
-  it('用例集模块卡片流:模式/草稿/统计/发布者;执行走 runSuite', async () => {
+  it('场景集模块卡片流:模式/草稿/统计/发布者;执行先过预检再走 runSuite', async () => {
     const { w } = await mountModule('suites', { suite: SUITE })
     const card = w.find('[data-testid="prj-suite-11"]')
     expect(card.exists()).toBe(true)
@@ -541,9 +560,16 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     expect(card.text()).toContain('草稿')
     expect(card.text()).toContain('过 3 / 败 0')
     expect(card.text()).toContain('alice')
+    // 点「▶ 执行」先开预检(查依赖 / 凭证 / 估算 / 在途冲突),不直接发起
     await w.find('[data-testid="prj-suite-run-11"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.runSuite).toHaveBeenCalledWith(11)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(11)   // 缺省个人凭证
+    expect(suitesApi.runSuite).not.toHaveBeenCalled()
+    const start = document.body.querySelector('[data-testid="suite-preflight-run"]') as HTMLElement
+    expect(start).toBeTruthy()
+    start.click()
+    await flushPromises()
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(11, { credentialSource: 'personal' })
     w.unmount()
   })
 

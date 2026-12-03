@@ -5,7 +5,7 @@
 
      内容 = 原头卡除按钮外的全部:logo(首字母 avatar)、项目名、
      可见性 / 默认空间徽章、状态徽章 + 「默认环境 · 权限摘要」meta、
-     六格统计(场景 / 用例集 / 集成任务 / 成员 / 7 天成功率 / 今日执行)。
+     六格统计(场景 / 场景集 / 集成任务 / 成员 / 7 天成功率 / 今日执行)。
 
      数据口径与原头卡一致:计数源 = 项目详情批量统计面(getProject),
      执行两格 = 7 天执行摘要(getExecutionsSummary);两者软失败只显示
@@ -199,7 +199,7 @@ const passRateText = computed(() =>
 const dash = (v: number | null) => (v == null ? '—' : String(v))
 const cells = computed(() => [
   { key: 'scenarios', label: '场景', value: dash(stats.value.scenarios), testid: 'prj-stat-scenarios' },
-  { key: 'suites', label: '用例集', value: dash(stats.value.suites), testid: 'prj-stat-suites' },
+  { key: 'suites', label: '场景集', value: dash(stats.value.suites), testid: 'prj-stat-suites' },
   { key: 'tasks', label: '集成任务', value: dash(stats.value.tasks), testid: 'prj-stat-tasks' },
   { key: 'members', label: '成员', value: dash(stats.value.members), testid: 'prj-stat-members' },
   { key: 'passrate', label: '7天成功率', value: passRateText.value, testid: 'prj-stat-passrate', title: '近 7 天执行成功率' },

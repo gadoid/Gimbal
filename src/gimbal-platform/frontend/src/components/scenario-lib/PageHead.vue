@@ -1,5 +1,7 @@
 <!-- PageHead.vue — 全站列表页统一页头:.icon-badge(26×26 浅蓝底)+
      标题 + 问号悬浮说明;右侧 slot 放计数 / 动作。
+     title-badge = 问号后的只读徽章位(集成列表的「数据范围」等,
+     动作仍走 right)。
      形状不在这里画:图标抽进 SlibIcon,页头与工作台卡头共用同一份。
      原先只服务场景库三页(folder/globe/star),服务区域五页接同一套语言
      后一并收在这里;卡头也要同样的形状时,抽出去,不各画一遍。
@@ -15,6 +17,7 @@
       <div class="slib-title-row">
         <h2 class="slib-title" :data-testid="titleTestId">{{ title }}</h2>
         <QTip v-if="subtitle" :text="subtitle" />
+        <slot name="title-badge" />
         <span v-if="count" class="slib-count">{{ count }}</span>
       </div>
       <p v-if="meta" class="slib-sub">{{ meta }}</p>

@@ -107,6 +107,30 @@ export interface Scenario {
   /** 保存响应回带(阶段 2 §3.3):本次同事务新建的凭证/条目名清单;
    *  列表/详情读面恒 null。 */
   newAuths?: string[] | null
+  /** 行级能力位(DP-08 一期):详情 / 保存 / 新建 / 复制回包恒带 —— 以回包
+   *  替换详情对象时能力位不被覆盖成空;系统管道调用为 null。 */
+  capabilities?: ScenarioCapabilities | null
+  hasPublicCopy?: boolean | null
+}
+
+/** 行级能力位:类型开关 ∧ 表 B 授权谓词 ∧ 行状态,后端单源求值下发
+ *  (services/row_caps)。前端只消费、不自行拼 kind / visibility / projectId
+ *  判定;资源态禁用(套件空成员 / 草稿)由行字段另判,不进这里。 */
+export interface ScenarioCapabilities {
+  edit: boolean
+  schemes: boolean
+  run: boolean
+  export: boolean
+  exportByScheme: boolean
+  copy: boolean
+  copyInProject: boolean
+  share: boolean
+  promote: boolean
+  publish: boolean
+  unpublish: boolean
+  /** 本轮只下发(菜单二期) */
+  transfer: boolean
+  delete: boolean
 }
 
 // ─── M1 列表响应投影(PG迁移方案 §7 M1 / §4.1)──────────────────────
@@ -123,6 +147,9 @@ export interface ScenarioListItem {
   visibility: 'private' | 'public'
   /** S7.1:所属项目 id(项目徽标;null = 私有) */
   projectId?: number | null
+  /** 行级能力位:项目镜头列表恒带;全局聚合列表为 null(不在聚合面渲染行菜单) */
+  capabilities?: ScenarioCapabilities | null
+  hasPublicCopy?: boolean | null
 }
 
 /** Page 信封(§4.1 统一列表契约):全部列表端点的统一返回形状。 */

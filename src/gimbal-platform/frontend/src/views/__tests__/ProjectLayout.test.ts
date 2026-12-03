@@ -20,6 +20,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import router from '@/router'
+import { PROJECT_MODULES } from '@/router/projectModules'
 import * as projectsApi from '@/api/projects'
 import * as execApi from '@/api/execConfigs'
 import { ApiError } from '@/api/httpError'
@@ -56,6 +57,7 @@ vi.mock('@/api/projects', () => ({
   addMember: vi.fn(),
   patchMember: vi.fn(),
   removeMember: vi.fn(),
+  listProjectBindings: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/api/scenario-composer', () => ({
   listScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
@@ -74,6 +76,11 @@ vi.mock('@/api/suites', () => ({
 vi.mock('@/api/integration', () => ({
   listIntegrationTasks: vi.fn().mockResolvedValue([]),
   runIntegrationTask: vi.fn().mockResolvedValue({ executionId: 1 }),
+}))
+vi.mock('@/api/executions', () => ({
+  // OverviewModule 项目动态(§3.2:执行结果时间线)
+  listExecutions: vi.fn().mockResolvedValue(
+    { items: [], total: 0, page: 1, pageSize: 20, failedTotal: 0 }),
 }))
 vi.mock('@/api/execConfigs', () => ({
   listProjectExecConfigs: vi.fn().mockResolvedValue([]),
@@ -219,25 +226,25 @@ describe('守卫重定向(计划模块表「旧路由 → 去向」)', () => {
 
 // ── Layout 落位修正(context 就绪后按能力)────────────────────────
 describe('落位修正:裸路径 / kind 不可见 / legacy config', () => {
-  it('裸路径 → ready 后落首个可见模块(URL 规范化)', async () => {
+  it('裸路径 → ready 后落概览(registry 首位 = overview;V1.2 §1)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
     await mountAt('/projects/7')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
+    expect(router.currentRoute.value.path).toBe('/projects/7/overview')
   })
 
-  it('目标模块对该 kind 不可见 → 落首个可见模块(private 的 access)', async () => {
+  it('目标模块对该 kind 不可见 → 落概览(private 的 access)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(5, 'private'))
     await mountAt('/projects/5/access')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/5/scenarios')
+    expect(router.currentRoute.value.path).toBe('/projects/5/overview')
   })
 
-  it('public:settings 不可见 → 落首个可见模块;legacy config → exec-configs(Carry 保留)', async () => {
+  it('public:settings 不可见 → 落概览;legacy config → exec-configs(Carry 保留)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public'))
     await mountAt('/projects/1/settings')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/1/scenarios')
+    expect(router.currentRoute.value.path).toBe('/projects/1/overview')
 
     await router.push('/projects/1?tab=config')
     await flushPromises()
@@ -313,6 +320,26 @@ describe('ready 门与错误态', () => {
     expect(document.querySelector('[data-testid="prj-module-content"]')).toBeTruthy()
     // 统计拉取随头卡迁入侧栏身份区:项目页零统计请求(侧栏不在本宿主内)
     expect(projectsApi.getProject).not.toHaveBeenCalled()
+  })
+})
+
+// ── 列表型模块固定骨架:registry frame 标记 → 根挂 .list-frame ─────────
+describe('列表型模块固定骨架(registry frame 标记)', () => {
+  it('带标记的恰是五个列表型模块;场景库模块根挂 list-frame,分页条落底栏', async () => {
+    expect(PROJECT_MODULES.filter((m) => m.frame).map((m) => m.key)).toEqual([
+      'scenarios', 'suites', 'account-combos', 'integrations', 'access',
+    ])
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/scenarios')
+    expect(document.querySelector('section.slib.p-layout')!.classList.contains('list-frame')).toBe(true)
+    expect(document.querySelector('[data-testid="prj-module-content"]')).toBeTruthy()
+    expect(document.querySelector('.list-frame__foot [data-testid="pager"]')).toBeTruthy()
+  })
+
+  it('概览不带标记:根不挂 list-frame(保持整页滚动)', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/overview')
+    expect(document.querySelector('section.slib.p-layout')!.classList.contains('list-frame')).toBe(false)
   })
 })
 
@@ -397,9 +424,9 @@ describe('草稿隔离与离开保护(验收:未保存草稿保持正确归属)'
     await flushPromises()
     expect(store.currentContext?.id).toBe(7)
 
-    // 模拟 page-fade 离场完后 ProjectLayout 才挂载:ready 初始已为 true,仍须落到 scenarios
+    // 模拟 page-fade 离场完后 ProjectLayout 才挂载:ready 初始已为 true,仍须落到概览
     await mountAt('/projects/7')
-    expect(router.currentRoute.value.path).toBe('/projects/7/scenarios')
+    expect(router.currentRoute.value.path).toBe('/projects/7/overview')
   })
 })
 

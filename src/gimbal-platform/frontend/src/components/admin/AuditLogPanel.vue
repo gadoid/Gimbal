@@ -19,10 +19,12 @@
     按域 optgroup 分组(auditActionGroups),词表再长也只占一行。
   * 每页行数接入 usePagerSize('audit-logs') → 服务端偏好键 pager.sizes
     (与其他列表页同一套:镜像管首帧、PUT 防抖落库)。
+  落位 = 列表页固定骨架:工具行固定在上,表格在 ListBody 滑轨体里滚
+  (卡底 / 表头钉顶),分页条固定在下(含空态,底栏位置不跳)。
 -->
 <template>
-  <div class="lib-card p-4">
-    <div class="mb-3 flex flex-wrap items-center gap-2">
+  <div class="list-frame__fill">
+    <div class="mb-5 flex flex-wrap items-center gap-2">
       <span class="text-body font-semibold">特权写审计</span>
       <QTip text="特权写操作全量流水(用户 / 公告 / carry / 适配 / 场景 / 套件 / 分享 / 平台凭证 / 令牌…)" />
       <span class="flex-1"></span>
@@ -54,47 +56,51 @@
       >{{ loading ? '加载中…' : '↻ 刷新' }}</button>
     </div>
 
-    <Table v-if="rows.length">
-      <TableHeader>
-        <TableRow>
-          <TableHead class="w-[10rem]">时间</TableHead>
-          <TableHead class="w-[8.75rem]">操作者</TableHead>
-          <TableHead class="w-[8.125rem]">动作</TableHead>
-          <TableHead class="w-[12.5rem]">对象</TableHead>
-          <TableHead>详情</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        <TableRow v-for="row in rows" :key="row.id" :data-testid="`audit-row-${row.id}`">
-          <TableCell class="muted">{{ mediumDateTime(row.createdAt) }}</TableCell>
-          <TableCell>{{ row.actorName || (row.actorId ? `#${row.actorId}` : '系统') }}</TableCell>
-          <TableCell><span class="audit-chip" :title="row.action">{{ auditActionLabel(row.action) }}</span></TableCell>
-          <TableCell>
-            <template v-if="row.resourceType || row.resourceId">
-              <span :class="{ mono: !auditResourceName(row) }">{{ auditResourceText(row) }}</span>
-            </template>
-            <template v-else>—</template>
-          </TableCell>
-          <TableCell>
-            <div class="audit-detail-text">{{ describeAuditDetail(row) }}</div>
-            <details v-if="Object.keys(row.detail ?? {}).length" class="audit-raw" :data-testid="`audit-raw-${row.id}`">
-              <summary>原始数据</summary>
-              <pre>{{ JSON.stringify(row.detail, null, 2) }}</pre>
-            </details>
-          </TableCell>
-        </TableRow>
-      </TableBody>
-    </Table>
-    <p v-else-if="!loading" class="py-6 text-center text-body text-muted-foreground">暂无审计记录</p>
-    <Pagination
-      v-if="pageCount > 1 || total > 0"
-      v-model:page="page"
-      v-model:page-size="pageSize"
-      :total="total"
-      :disabled="loading"
-      show-page-size
-      show-jump
-    />
+    <ListBody card :reset-key="page">
+      <Table v-if="rows.length" wrapper-class="overflow-visible">
+        <TableHeader>
+          <TableRow>
+            <TableHead class="w-[10rem]">时间</TableHead>
+            <TableHead class="w-[8.75rem]">操作者</TableHead>
+            <TableHead class="w-[8.125rem]">动作</TableHead>
+            <TableHead class="w-[12.5rem]">对象</TableHead>
+            <TableHead>详情</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow v-for="row in rows" :key="row.id" :data-testid="`audit-row-${row.id}`">
+            <TableCell class="muted">{{ mediumDateTime(row.createdAt) }}</TableCell>
+            <TableCell>{{ row.actorName || (row.actorId ? `#${row.actorId}` : '系统') }}</TableCell>
+            <TableCell><span class="audit-chip" :title="row.action">{{ auditActionLabel(row.action) }}</span></TableCell>
+            <TableCell>
+              <template v-if="row.resourceType || row.resourceId">
+                <span :class="{ mono: !auditResourceName(row) }">{{ auditResourceText(row) }}</span>
+              </template>
+              <template v-else>—</template>
+            </TableCell>
+            <TableCell>
+              <div class="audit-detail-text">{{ describeAuditDetail(row) }}</div>
+              <details v-if="Object.keys(row.detail ?? {}).length" class="audit-raw" :data-testid="`audit-raw-${row.id}`">
+                <summary>原始数据</summary>
+                <pre>{{ JSON.stringify(row.detail, null, 2) }}</pre>
+              </details>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+      <p v-else-if="!loading" class="py-6 text-center text-body text-muted-foreground list-frame__state">暂无审计记录</p>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :disabled="loading"
+        bar
+        show-page-size
+        show-jump
+      />
+    </div>
   </div>
 </template>
 
@@ -102,6 +108,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { listAuditLogs, type AuditLogRow } from '@/api/admin'
 import QTip from '@/components/scenario-lib/QTip.vue'
+import { ListBody } from '@/components/ui/list'
 import { usePagerSize } from '@/composables/usePagerSize'
 import { mediumDateTime } from '@/utils/datetime'
 import {
@@ -119,7 +126,6 @@ const action = ref('')
 const loading = ref(false)
 const actions = ref<string[]>([])
 
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const actionGroups = computed(() => auditActionGroups(actions.value))
 
 async function load(): Promise<void> {

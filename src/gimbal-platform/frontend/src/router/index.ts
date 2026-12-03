@@ -253,7 +253,7 @@ export const routes = [
     meta: { requiresAuth: true, projectModule: 'suites' },
   },
   {
-    // 公共用例集 → S7.1 IA 修正:并入公共项目(项目页用例集页签);
+    // 公共场景集 → S7.1 IA 修正:并入公共项目(项目页场景集页签);
     // 旧深链重定向;:id 路由带 \d+ 约束,静态段不冲突。
     path: '/suites/public',
     component: () => import('@/views/PublicProjectRedirect.vue'),

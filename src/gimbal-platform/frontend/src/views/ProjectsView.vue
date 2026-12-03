@@ -1,7 +1,7 @@
 <!-- ProjectsView.vue — M2a S7.1:项目列表页(/projects,一级入口)。
      重塑:落全站 slib 设计系统(PageHead + slib-toolbar +
      卡片网格)。公共项目置顶(后端排序保证);卡片 = 名称/角色 + 描述 +
-     统计行(场景/用例集/集成任务,列表端点批量补齐)+ 默认环境名 +
+     统计行(场景/场景集/集成任务,列表端点批量补齐)+ 默认环境名 +
      ⋯ 菜单(编辑信息/成员管理/删除);整卡可点进详情,菜单事件止冒泡。
      Admin+ 的创建面收进 Dialog(原内联表单退役)。 -->
 <template>
@@ -9,7 +9,7 @@
     <PageHead
       icon="layers"
       title="项目"
-      subtitle="公共项目置顶 —— 团队共享的场景与用例集都在其中;普通项目按成员可见。"
+      subtitle="公共项目置顶 —— 团队共享的场景与场景集都在其中;普通项目按成员可见。"
       :count="projects.length ? `${projects.length} 个项目` : undefined"
       :meta="metaText"
     />
@@ -88,7 +88,7 @@
         <div class="pc-stats">
           <span class="pc-stat"><b>{{ p.scenarioCount ?? '—' }}</b>场景</span>
           <span class="pc-sep" />
-          <span class="pc-stat"><b>{{ p.suiteCount ?? '—' }}</b>用例集</span>
+          <span class="pc-stat"><b>{{ p.suiteCount ?? '—' }}</b>场景集</span>
           <span class="pc-sep" />
           <span class="pc-stat"><b>{{ p.taskCount ?? '—' }}</b>集成任务</span>
         </div>
@@ -273,7 +273,7 @@ function openMembers(p: ProjectOut): void {
 
 async function removeProject(p: ProjectOut): Promise<void> {
   const ok = await confirmAction(
-    `删除项目「${p.name}」?成员关系随项目消失;项目内有场景 / 用例集 / 集成任务时会被拒绝,须先清空或迁走。`,
+    `删除项目「${p.name}」?成员关系随项目消失;项目内有场景 / 场景集 / 集成任务时会被拒绝,须先清空或迁走。`,
     '删除项目',
     { danger: true, confirmButtonText: '删除' },
   )

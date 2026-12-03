@@ -11,7 +11,8 @@
      (username 硬确认 + 引用预取内联警示)/测试弹框(共享
      CredentialTestDialog)/反查侧板(身份条目 + 场景引用)原样。 -->
 <template>
-  <section class="slib">
+  <!-- inset:高度吃个人设置壳(list-frame)定好的可用高度,不再自扣顶栏 -->
+  <section class="slib list-frame list-frame--inset">
     <PageHead
       icon="lock"
       title="凭证管理中心"
@@ -61,7 +62,7 @@
       </div>
       <div class="stat-card">
         <div class="stat-top">
-          <span class="stat-label">场景及用例引用</span>
+          <span class="stat-label">场景引用</span>
           <span class="stat-ico"><SlibIcon name="share" :size="14" /></span>
         </div>
         <div class="stat-num">{{ statRefScenario }}<span class="stat-unit">处场景引用</span></div>
@@ -112,109 +113,110 @@
 
     <!-- 按 system 分组的账户表格:账户行 = 管理主体(组内平铺,无容器层)。
          0059 起默认按 (池, system) 唯一,组内无默认 = 该系统 default 型
-         条目取不到行(旧 (system,env) 聚合口径已随环境降级退役) -->
-    <div v-if="sysGroups.length" class="lib-card auth-table" data-testid="auth-board">
-      <table class="slib-table">
-        <thead>
-          <tr>
-            <th style="width:11rem">USERNAME / 账号</th>
-            <th style="width:9.25rem">状态</th>
-            <th style="width:7.5rem">凭证类型 (TYPE)</th>
-            <th>环境 / 登录地址</th>
-            <th style="width:10rem">引用依赖 (USAGE)</th>
-            <th style="width:9.5rem" class="th-acts">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <template v-for="g in sysGroups" :key="g.key">
+         条目取不到行(旧 (system,env) 聚合口径已随环境降级退役)。
+         列表体 = 固定骨架的滑轨体;分组结构拉平成展示单元序列(组头 /
+         账户行 / 展开行)后客户端分页 —— 分页按单元切,组头可能落在页尾 -->
+    <ListBody card :reset-key="`${page}|${filterSig}`">
+    <table v-if="displayUnits.length" class="slib-table" data-testid="auth-board">
+      <thead>
+        <tr>
+          <th style="width:11rem">USERNAME / 账号</th>
+          <th style="width:9.25rem">状态</th>
+          <th style="width:7.5rem">凭证类型 (TYPE)</th>
+          <th>环境 / 登录地址</th>
+          <th style="width:10rem">引用依赖 (USAGE)</th>
+          <th style="width:9.5rem" class="th-acts">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template v-for="u in paged" :key="u.key">
             <!-- 系统组头:系统名 + 组级健康聚合(测败/(system,env) 无默认
                  都是取用隐患,聚合到组头一眼看穿;3px 左缘色带承载组级状态) -->
-            <tr class="grp" :class="`tone-${g.tone}`" :data-testid="`sys-card-${g.key}`">
+            <tr v-if="u.kind === 'group'" class="grp" :class="`tone-${u.g.tone}`" :data-testid="`sys-card-${u.g.key}`">
               <td colspan="6">
                 <div class="grp-in">
                   <i class="grp-dot" aria-hidden="true" />
-                  <span class="grp-sys"><b class="mono">{{ g.system }}</b></span>
-                  <span class="grp-count">{{ g.binds.length }} 个账户</span>
+                  <span class="grp-sys"><b class="mono">{{ u.g.system }}</b></span>
+                  <span class="grp-count">{{ u.g.binds.length }} 个账户</span>
                   <!-- 未注册主档:登录口/身份条目坐标取不到,提示去服务注册补录 -->
                   <router-link
-                    v-if="svcLoaded && !registeredSystems.has(g.system)"
+                    v-if="svcLoaded && !registeredSystems.has(u.g.system)"
                     to="/service-admin" class="svc-flag amber"
-                    :data-testid="`sys-unreg-${g.key}`"
+                    :data-testid="`sys-unreg-${u.g.key}`"
                     title="主档未登记该系统 — 实例登录口/身份条目坐标取不到;点击去服务注册补录"
                   >未注册</router-link>
-                  <span v-if="svcDescOf(g.system)" class="grp-desc">{{ svcDescOf(g.system) }}</span>
-                  <span v-if="!g.hasDefault" class="svc-chip warn grp-chip" title="该系统没有默认账户 — ref_mode=default 的身份条目取不到行(0059 起默认按系统唯一)">无默认账户</span>
+                  <span v-if="svcDescOf(u.g.system)" class="grp-desc">{{ svcDescOf(u.g.system) }}</span>
+                  <span v-if="!u.g.hasDefault" class="svc-chip warn grp-chip" title="该系统没有默认账户 — ref_mode=default 的身份条目取不到行(0059 起默认按系统唯一)">无默认账户</span>
                   <span
-                    v-if="g.failCount" class="svc-flag red"
-                    :data-testid="`sys-fail-${g.key}`"
+                    v-if="u.g.failCount" class="svc-flag red"
+                    :data-testid="`sys-fail-${u.g.key}`"
                     title="本机记录:该系统存在上次测试失败的账户"
-                  >✕{{ g.failCount }} 测败</span>
+                  >✕{{ u.g.failCount }} 测败</span>
                   <span class="grp-gap" />
                   <button
-                    type="button" class="grp-add" :data-testid="`sys-add-${g.key}`"
-                    @click="openCreate(g.system)"
+                    type="button" class="grp-add" :data-testid="`sys-add-${u.g.key}`"
+                    @click="openCreate(u.g.system)"
                   >+ 登记该系统凭证</button>
                 </div>
               </td>
             </tr>
 
-            <template v-for="row in g.visible" :key="row.id">
-              <tr class="auth-row" :data-testid="`auth-row-${row.id}`">
+            <tr v-else-if="u.kind === 'row'" class="auth-row" :data-testid="`auth-row-${u.row.id}`">
                 <td>
                   <div class="cell-alias">
-                    <span class="mono alias-name">{{ row.username }}</span>
+                    <span class="mono alias-name">{{ u.row.username }}</span>
                     <span
-                      v-if="row.isDefault" class="svc-chip is-default"
-                      :data-testid="`default-chip-${row.id}`"
+                      v-if="u.row.isDefault" class="svc-chip is-default"
+                      :data-testid="`default-chip-${u.row.id}`"
                       title="default 型身份条目取用该系统的默认账户(0059 起按 (池, 系统) 唯一,跨环境共用)">默认</span>
                     <!-- 悬浮复制账号(原型 hover 才出现;触屏下也可点) -->
                     <button
                       type="button" class="copy-btn" title="复制 username"
-                      :data-testid="`copy-user-${row.id}`"
-                      @click="copyUsername(row.username)"
+                      :data-testid="`copy-user-${u.row.id}`"
+                      @click="copyUsername(u.row.username)"
                     >⧉</button>
                   </div>
                 </td>
                 <td>
                   <div class="cell-status">
                     <span
-                      v-if="testMemory[row.id]" class="svc-flag mem-flag"
-                      :class="testMemory[row.id].ok ? 'green' : 'red'"
-                      :data-testid="`test-mem-${row.id}`"
-                      :title="`上次测试:${testMemory[row.id].ok ? '成功' : '失败'} · ${shortDateTime(new Date(testMemory[row.id].at))}(本机记录)`"
-                    >{{ testMemory[row.id].ok ? '✓ 测通' : '✗ 测败' }} {{ shortDateTime(new Date(testMemory[row.id].at)) }}</span>
+                      v-if="testMemory[u.row.id]" class="svc-flag mem-flag"
+                      :class="testMemory[u.row.id].ok ? 'green' : 'red'"
+                      :data-testid="`test-mem-${u.row.id}`"
+                      :title="`上次测试:${testMemory[u.row.id].ok ? '成功' : '失败'} · ${shortDateTime(new Date(testMemory[u.row.id].at))}(本机记录)`"
+                    >{{ testMemory[u.row.id].ok ? '✓ 测通' : '✗ 测败' }} {{ shortDateTime(new Date(testMemory[u.row.id].at)) }}</span>
                     <span v-else class="muted">—</span>
                   </div>
                 </td>
                 <td>
                   <div class="cell-tt">
-                    <span class="svc-flag" :class="ttClass[row.token_type] ?? 'ink'">{{ row.token_type }}</span>
-                    <span class="muted tt-exp">{{ formatExpires(row.expires_in) }}</span>
+                    <span class="svc-flag" :class="ttClass[u.row.token_type] ?? 'ink'">{{ u.row.token_type }}</span>
+                    <span class="muted tt-exp">{{ formatExpires(u.row.expires_in) }}</span>
                   </div>
                 </td>
                 <td>
-                  <div class="tgt-env">{{ envName(row.envId) }}</div>
+                  <div class="tgt-env">{{ envName(u.row.envId) }}</div>
                   <div
-                    class="mono muted tgt-url" :title="row.loginUrl || '实例未配置登录地址(服务注册页「实例配置」维护)'"
-                  >{{ row.loginUrl || '— 实例未配置' }}</div>
+                    class="mono muted tgt-url" :title="u.row.loginUrl || '实例未配置登录地址(服务注册页「实例配置」维护)'"
+                  >{{ u.row.loginUrl || '— 实例未配置' }}</div>
                 </td>
                 <td>
                   <div class="cell-refs">
                     <!-- 引用方向:身份条目按 ref 装载本账户;场景经条目取到 -->
                     <button
-                      v-if="row.identityRefCount" type="button" class="svc-chip"
-                      :data-testid="`refs-open-${row.id}`"
-                      :title="`${row.identityRefCount} 个身份条目 ref 本账户 — 点击反查`"
-                      @click="openRefs(row)"
-                    >{{ row.identityRefCount }} 条目</button>
+                      v-if="u.row.identityRefCount" type="button" class="svc-chip"
+                      :data-testid="`refs-open-${u.row.id}`"
+                      :title="`${u.row.identityRefCount} 个身份条目 ref 本账户 — 点击反查`"
+                      @click="openRefs(u.row)"
+                    >{{ u.row.identityRefCount }} 条目</button>
                     <button
-                      v-if="row.scenarioRefCount" type="button" class="svc-chip"
-                      :data-testid="`refs-open-scenario-${row.id}`"
-                      :title="`${row.scenarioRefCount} 个场景引用装载本账户的条目,点击反查`"
-                      @click="openRefs(row)"
-                    >{{ row.scenarioRefCount }} 场景</button>
+                      v-if="u.row.scenarioRefCount" type="button" class="svc-chip"
+                      :data-testid="`refs-open-scenario-${u.row.id}`"
+                      :title="`${u.row.scenarioRefCount} 个场景引用装载本账户的条目,点击反查`"
+                      @click="openRefs(u.row)"
+                    >{{ u.row.scenarioRefCount }} 场景</button>
                     <span
-                      v-if="!row.identityRefCount && !row.scenarioRefCount" class="muted unref"
+                      v-if="!u.row.identityRefCount && !u.row.scenarioRefCount" class="muted unref"
                       title="身份条目与场景引用均为零(快照类不计)— 删除不触发 409 拦截"
                     >未被引用 · 可安全删除</span>
                   </div>
@@ -224,68 +226,78 @@
                     <!-- 高频操作升为一键:测试连通不进菜单(结果回写行内状态) -->
                     <button
                       type="button" class="svc-link"
-                      :data-testid="`auth-test-inline-${row.id}`"
-                      @click="runTest(row)"
+                      :data-testid="`auth-test-inline-${u.row.id}`"
+                      @click="runTest(u.row)"
                     >测试</button>
                     <button
                       type="button" class="svc-link muted-link"
-                      :data-testid="`auth-edit-inline-${row.id}`"
-                      @click="openEdit(row)"
+                      :data-testid="`auth-edit-inline-${u.row.id}`"
+                      @click="openEdit(u.row)"
                     >编辑</button>
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         class="more-btn"
                         aria-label="更多操作"
-                        :data-testid="`auth-more-${row.id}`"
+                        :data-testid="`auth-more-${u.row.id}`"
                       >⋯</DropdownMenuTrigger>
                       <DropdownMenuContent align="end" class="sl-menu">
                         <DropdownMenuItem
-                          v-if="!row.isDefault"
+                          v-if="!u.row.isDefault"
                           class="sl-menu-item" data-testid="auth-set-default"
-                          @click="makeDefault(row)"
+                          @click="makeDefault(u.row)"
                         >设为默认</DropdownMenuItem>
-                        <DropdownMenuItem class="sl-menu-item" data-testid="auth-edit" @click="openEdit(row)">编辑</DropdownMenuItem>
+                        <DropdownMenuItem class="sl-menu-item" data-testid="auth-edit" @click="openEdit(u.row)">编辑</DropdownMenuItem>
                         <DropdownMenuItem
                           class="sl-menu-item danger"
                           data-testid="auth-del"
-                          @click="openDelete(row)"
+                          @click="openDelete(u.row)"
                         >删除</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
                 </td>
               </tr>
-            </template>
 
-            <tr v-if="g.collapsible" class="grp-more">
+            <tr v-else-if="u.kind === 'more'" class="grp-more">
               <td colspan="6">
                 <button
                   type="button" class="more-link"
-                  :data-testid="`sys-more-${g.key}`" @click="toggleSys(g.key)"
-                >{{ expandedSys.has(g.key) ? '收起' : `还有 ${g.hiddenCount} 个账户` }}</button>
+                  :data-testid="`sys-more-${u.g.key}`" @click="toggleSys(u.g.key)"
+                >{{ expandedSys.has(u.g.key) ? '收起' : `还有 ${u.g.hiddenCount} 个账户` }}</button>
               </td>
             </tr>
-          </template>
-        </tbody>
-      </table>
-      <!-- 计数脚条(原型分页位):分组聚合需全量在端上,不做行分页,只报计数 -->
-      <div class="auth-foot">
-        <span data-testid="auths-foot-count">
-          显示 {{ filteredRows.length }} 条 · 共 {{ rowsTotal }} 条凭证记录<template v-if="statSystemCount">（覆盖 {{ statSystemCount }} 个系统）</template>
-        </span>
-        <span v-if="rowsTotal > 200" class="auth-foot-warn" data-testid="auths-foot-cap">
-          超过 200 条取数上限,仅展示前 200 条 — 请用搜索/筛选缩小范围
-        </span>
-      </div>
-    </div>
-
-    <div v-else-if="rowsLoading" class="py-10 text-center text-body text-muted-foreground">加载中…</div>
-    <div v-else class="empty-cta" data-testid="auths-empty">
+        </template>
+      </tbody>
+    </table>
+    <div v-else-if="rowsLoading" class="list-frame__state py-10 text-center text-body text-muted-foreground">加载中…</div>
+    <div v-else class="empty-cta list-frame__state" data-testid="auths-empty">
       <!-- 区分「没搜到」与「真空池」:带检索条件时空态不伪装成无数据
            (缺凭证深链 q= 条目名曾落到这里,看似「没有数据」) -->
       <p v-if="hasActiveFilter">没有匹配的账户 — 换个关键词或清除筛选</p>
       <p v-else>暂无账户 — 按系统登记登录账号</p>
       <Button variant="outline" size="sm" @click="openCreate()">+ 新增账户</Button>
+    </div>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="displayUnits.length"
+        bar
+        show-page-size
+        show-jump
+      >
+        <!-- 条数统计走账户口径:展示单元含组头 / 展开行,不拿来当「条」;
+             取数 200 封顶的提示随统计同列 -->
+        <template #total>
+          <span data-testid="auths-foot-count">
+            共 {{ filteredRows.length }} 条凭证记录<template v-if="statSystemCount">（覆盖 {{ statSystemCount }} 个系统）</template>
+          </span>
+          <span v-if="rowsTotal > 200" class="auth-foot-warn" data-testid="auths-foot-cap">
+            超过 200 条取数上限,仅展示前 200 条 — 请用搜索/筛选缩小范围
+          </span>
+        </template>
+      </Pagination>
     </div>
 
     <!-- ── 创建 / 编辑(定稿表单范式;账户四元组 = 实体键)────────── -->
@@ -573,6 +585,9 @@ import PageHead from '@/components/scenario-lib/PageHead.vue'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import CredentialTestDialog from '@/components/credential/CredentialTestDialog.vue'
 import { Button } from '@/components/ui/button'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
+import { useClientPager } from '@/composables/useClientPager'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -732,6 +747,31 @@ const sysGroups = computed<SysGroup[]>(() => {
     weight(y) - weight(x) || x.key.localeCompare(y.key))
 })
 const sysCount = computed(() => sysGroups.value.length)
+
+/** 展示单元:分组表拉平后的单层序列(组头 / 账户行 / 展开行),分页按单元
+ *  切片;组内折叠(每组的 visible / 展开行)先于拉平,不受分页影响。 */
+type DisplayUnit =
+  | { kind: 'group'; key: string; g: SysGroup }
+  | { kind: 'row'; key: string; row: AuthSession }
+  | { kind: 'more'; key: string; g: SysGroup }
+
+const displayUnits = computed<DisplayUnit[]>(() => {
+  const out: DisplayUnit[] = []
+  for (const g of sysGroups.value) {
+    out.push({ kind: 'group', key: `g:${g.key}`, g })
+    for (const row of g.visible) out.push({ kind: 'row', key: `r:${row.id}`, row })
+    if (g.collapsible) out.push({ kind: 'more', key: `m:${g.key}`, g })
+  }
+  return out
+})
+
+/** 任一筛选条件变化 → 回首页(搜索 / 类型走服务端重拉,系统 / 环境 /
+ *  只看问题在端上重滤)。 */
+const filterSig = computed(() => [
+  searchQuery.value, tokenTypeFilter.value, systemFilter.value, envFilter.value, problemOnly.value,
+].join('|'))
+const { page, pageSize, paged } = useClientPager(
+  () => displayUnits.value, 50, 'auths', () => filterSig.value)
 
 const metaText = computed(() => {
   const total = rowsTotal.value
@@ -1230,7 +1270,6 @@ onMounted(async () => {
 .native-select:focus { border-color: var(--sl-accent); }
 
 /* ── 按系统分组的账户表格(组级状态 = 分组头 3px 左缘色带)──────── */
-.auth-table { --lib-card-max: none; }   /* 分组随页面流,不卡内滚动 */
 .tb-select { height: 2.125rem; width: 8.75rem; font-size: 0.78125rem; flex: none; }
 
 .grp > td {
@@ -1372,17 +1411,7 @@ onMounted(async () => {
 .muted-link { color: var(--sl-ink-2); }
 .th-acts { text-align: right; }
 
-/* 计数脚条(原型分页位:分组需全量,不做行分页) */
-.auth-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border-top: 1px solid var(--sl-line);
-  font-size: 0.6875rem;
-  color: var(--sl-ink-3);
-}
+/* 取数 200 封顶提示(随底栏条数统计同列) */
 .auth-foot-warn { color: var(--sl-warn); }
 
 /* 弹窗:expires 人类可读提示 + 连通性验证 */

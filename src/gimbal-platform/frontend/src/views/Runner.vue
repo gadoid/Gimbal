@@ -70,7 +70,7 @@
         <div class="runner-card">
           <div class="zone-head">
             <span class="zone-name">执行队列</span>
-            <QTip text="卡片上没有状态标 — 用例与方案都是无状态的。能显示的两类信息都不是用例状态:预检结果绑在「用例 × 当前所选方案 × 当前绑定」上,换方案就变;影响面(引用的接口有未处理适配变更)来自适配事件,管理员可见,同样是普通文字行。" />
+            <QTip text="卡片上没有状态标 — 场景与方案都是无状态的。能显示的两类信息都不是场景状态:预检结果绑在「场景 × 当前所选方案 × 当前绑定」上,换方案就变;影响面(引用的接口有未处理适配变更)来自适配事件,管理员可见,同样是普通文字行。" />
             <span v-if="queue.length" class="queue-count mono">{{ queue.length }}</span>
             <span class="zone-spacer"></span>
             <span class="zone-hint">{{ queue.length ? '每条各自配方案,不是一个方案' : '空' }}</span>
@@ -91,7 +91,7 @@
                 <span class="queue-sid mono">{{ item.scenarioId }}</span>
                 <span v-if="item.payload" class="queue-custom" title="右栏应用过定制配置">已定制</span>
                 <span class="zone-spacer"></span>
-                <a class="queue-open" title="在编排页打开这条用例" @click.stop
+                <a class="queue-open" title="在编排页打开这条场景" @click.stop
                   :href="composerUrl(item.scenarioId)">打开编排 ↗</a>
               </div>
               <div class="queue-scheme">
@@ -190,7 +190,7 @@
         <!-- 批级执行策略:原型顶部灰条 — 状态 pill 常驻,长说明收进问号(§1.2) -->
         <div class="policy-strip">
           <span class="policy-pill">暂未支持</span>
-          <QTip text="批级执行策略(用例之间串行/并行、失败后停还是继续、整批统一绑定)本期不做 — 平台一次只发一条,没有承载它的数据结构;队列的真实含义 = 前端逐条顺序发起的 N 条独立执行。" />
+          <QTip text="批级执行策略(场景之间串行/并行、失败后停还是继续、整批统一绑定)本期不做 — 平台一次只发一条,没有承载它的数据结构;队列的真实含义 = 前端逐条顺序发起的 N 条独立执行。" />
         </div>
 
         <div v-if="!selectedItem" class="queue-empty">从队列里选一条,在这里配方案、绑定与参数。</div>
@@ -274,9 +274,9 @@ import { composerUrl, executionsBatchUrl, scenarioSchemesUrl } from '@/utils/lin
 const router = useRouter()
 
 /** 页头问号弹层 = 短定位 + 原页尾图例两段(逐页收纳批:页尾说明区不常驻) */
-const pageTip = '发起执行的地方:搭一条队列 — 每条选方案 → 补齐绑定 → 一次启动。以前这是编排页里的运行对话框,只能从单条用例进,独立成页之后队列才成立'
+const pageTip = '发起执行的地方:搭一条队列 — 每条选方案 → 补齐绑定 → 一次启动。以前这是编排页里的运行对话框,只能从单条场景进,独立成页之后队列才成立'
   + '\n\n'
-  + '设计重心从「单条运行对话框」变回「跑道 + 队列」。对话框是从某一条用例里弹出来的,天然只能跑一条;独立成页的唯一实质增益是「这次回归跑这 3 条」。批的真实含义:队列 = 前端逐条调 runScenario,N 条独立 execution 共用批次号在执行记录里归并;队列不落库,是一次性的挑选 — 要复用的是方案,「哪些用例一起跑」将来归套件。'
+  + '设计重心从「单条运行对话框」变回「跑道 + 队列」。对话框是从某一条场景里弹出来的,天然只能跑一条;独立成页的唯一实质增益是「这次回归跑这 3 条」。批的真实含义:队列 = 前端逐条调 runScenario,N 条独立 execution 共用批次号在执行记录里归并;队列不落库,是一次性的挑选 — 要复用的是方案,「哪些场景一起跑」将来归套件。'
   + '\n\n'
   + '预检走服务端(POST /run/precheck,判定复用 preview-plate 装配链):失效判定服务端唯一实现,队列 N 条不必各装配一次。单条执行的总量闸(rows × 注入条目 × nRuns ≤ 200)由后端 dispatch 拦截;队列的跨执行合计待定。'
 

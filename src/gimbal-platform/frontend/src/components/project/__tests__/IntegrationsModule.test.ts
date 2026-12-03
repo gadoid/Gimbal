@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
 import IntegrationsModule from '@/components/project/modules/IntegrationsModule.vue'
 import * as api from '@/api/integration'
 import * as composerApi from '@/api/scenario-composer'
@@ -131,6 +132,8 @@ async function mountModule(context = ctxOf()) {
 
 describe('IntegrationsModule — 项目集成任务', () => {
   beforeEach(() => {
+    // 列表客户端分页的「每页行数」走用户偏好层(依赖 auth store)
+    setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([taskOf()])
     vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
@@ -327,6 +330,35 @@ describe('IntegrationsModule — 项目集成任务', () => {
     expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-run-42"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('固定骨架分页:筛选结果每页 20 条;底栏统计挂载总数 + 筛选命中;换筛选回首页', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue(
+      Array.from({ length: 25 }, (_, i) => taskOf({ id: i + 1, name: `任务 ${i + 1}` })))
+    const { w } = await mountModule()
+    // 首页 20 行,其余在第 2 页;底栏恒在,统计走「挂载 / 筛选」口径
+    expect(w.findAll('[data-testid^="prj-task-"][class="slib-row"]')).toHaveLength(20)
+    expect(w.find('[data-testid="prj-task-21"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-task-foot"]').text()).toContain('共挂载 25 个集成任务')
+    expect(w.find('[data-testid="prj-task-foot"]').text()).not.toContain('当前筛选')
+    // 列表体在滑轨里,工具条与分页条在滑轨外
+    const body = w.find('[data-testid="list-body"]')
+    expect(body.classes()).toContain('lib-card')
+    expect(body.find('[data-testid="prj-task-q"]').exists()).toBe(false)
+    expect(body.find('[data-testid="pager"]').exists()).toBe(false)
+    expect(w.find('.list-frame__foot [data-testid="pager"]').exists()).toBe(true)
+
+    await w.find('button[aria-label="第 2 页"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-task-21"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-1"]').exists()).toBe(false)
+
+    // 在第 2 页上换筛选 → 回首页,统计补上筛选命中数
+    await w.find('[data-testid="prj-task-q"]').setValue('任务 2')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-task-20"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-foot"]').text()).toContain('当前筛选')
     w.unmount()
   })
 })

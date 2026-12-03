@@ -11,6 +11,12 @@ export interface ProjectOut {
   description: string
   memberCount: number
   myRole: string | null
+  /** 项目标识(§13.2 服务端生成 UID;详情端点填) */
+  uid?: string
+  /** V1.2 概览属性区:创建时间/创建人 —— 仅详情端点填;createdBy 为
+   *  显示名,平台哨兵已由后端归一为「平台」,空串 = 未知/未指定 */
+  createdAt?: string | null
+  createdBy?: string
   /** UPC §4:默认私有空间标记(仅 private;UPC M4 切片 11 消费) */
   isDefault?: boolean
   /** S7.0:请求者能否管理(项目管理员 ∨ Admin+;公共项目 = Admin+) */
@@ -172,6 +178,26 @@ export function patchProjectSettings(
 
 export function listMembers(id: number): Promise<ProjectMember[]> {
   return http.get<ProjectMember[]>(`/projects/${id}/members`).then((r) => r.data)
+}
+
+// ── 项目资源绑定(V1.2 概览右栏,只读;docs/project_view/…-V1.2 §3.1)──
+/** 绑定区块:service 服务集成 / document 关联文档 / link 快捷链接。 */
+export type ProjectBindingCategory = 'service' | 'document' | 'link'
+
+export interface ProjectBinding {
+  category: ProjectBindingCategory
+  name: string
+  detail: string | null
+  url: string
+  sortOrder: number
+}
+
+/** 平铺数据源,前端按 category 分组渲染;读门与成员列表同口径。 */
+export function listProjectBindings(
+  id: number,
+): Promise<{ items: ProjectBinding[] }> {
+  return http.get<{ items: ProjectBinding[] }>(`/projects/${id}/bindings`)
+    .then((r) => r.data)
 }
 
 export function addMember(

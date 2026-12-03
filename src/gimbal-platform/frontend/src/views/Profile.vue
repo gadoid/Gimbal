@@ -1,9 +1,12 @@
 <!-- Profile.vue — 个人设置 · 布局壳(webhook v4 §8;原型 Main /
      Tokens / CardSettings)。原型是每个分区一个子页面(左侧分区
      导航切换),不再是同页锚点滚动;头 = h1 + `用户名 · 角色`,
-     内容区由子路由渲染(account / tokens / card)。 -->
+     内容区由子路由渲染(account / tokens / card)。
+     壳即列表页骨架宿主(list-frame):凭证管理这类列表子页用
+     .list-frame--inset 吃本壳定好的可用高度;其余子页超出时
+     照旧整页滚动(骨架溢出可见,文档接管)。 -->
 <template>
-  <section class="slib">
+  <section class="slib list-frame">
     <header class="flex flex-col gap-0.5">
       <h1 class="m-0 text-[1.375rem] leading-[1.875rem] font-semibold">个人设置</h1>
       <span class="text-caption text-signal-ink/60">
@@ -11,9 +14,9 @@
       </span>
     </header>
 
-    <div class="flex flex-wrap items-start gap-6">
+    <div class="flex min-w-0 flex-1 flex-wrap items-start gap-6 min-h-0">
       <ProfileSideNav class="sticky top-16" />
-      <div class="flex min-w-0 max-w-[55rem] flex-1 flex-col gap-4">
+      <div class="flex min-w-0 max-w-[55rem] flex-1 flex-col gap-4 self-stretch">
         <RouterView />
       </div>
     </div>

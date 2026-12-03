@@ -58,15 +58,15 @@ it('统计条 + 全量瓦片渲染;四枚 chip 带计数', async () => {
   await flushPromises()
 
   expect(w.find('[data-testid="grid-stats"]').text()).toContain('4 个接口')
-  expect(w.find('[data-testid="grid-stats"]').text()).toContain('2 个没有用例覆盖')
+  expect(w.find('[data-testid="grid-stats"]').text()).toContain('2 个没有场景覆盖')
   expect(w.findAll('[data-testid^="grid-tile-"]')).toHaveLength(4)
-  expect(w.find('[data-testid="grid-chip-noCases"]').text()).toContain('无用例覆盖（2）')
+  expect(w.find('[data-testid="grid-chip-noCases"]').text()).toContain('无场景覆盖（2）')
   // 槽①占位恒在(斜纹格),四格恒为 4 段
   const slots = w.find('[data-testid="grid-slots-fin.order.add"]').findAll('span')
   expect(slots).toHaveLength(4)
 })
 
-it('chip 即筛:无用例覆盖只剩 2 块;从未执行只剩 2 块', async () => {
+it('chip 即筛:无场景覆盖只剩 2 块;从未执行只剩 2 块', async () => {
   vi.spyOn(api, 'fetchGrid').mockResolvedValue(sample)
   const w = await mountPage()
   await flushPromises()

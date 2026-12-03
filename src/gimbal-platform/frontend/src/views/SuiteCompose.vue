@@ -3,9 +3,17 @@
      拉到目标)、环拒绝(就地提示)、结构状态条(五条规则实时推断);
      右侧检查器复用 UnitSettings;「完成编排」命名转正并落管理页。
      规则:打开 /suites/new 不落库,首次拖入创建草稿并换 URL;
-     非 canEdit 访问 /suites/:id/compose 重定向到管理页只读态。 -->
+     已有对象按详情能力位 edit 决定可否编辑(false 访问 /suites/:id/compose
+     重定向到管理页只读态);新建对象以首次落库成功(目标项目创建门在
+     POST /suites)为可编辑;加载失败保持不可编辑、不重定向。 -->
 <template>
   <div v-if="loaded" class="scp" data-testid="suite-compose">
+    <!-- 加载失败:不可编辑、不重定向(不给假空态) -->
+    <div v-if="loadFailed" class="scp-loadfail bad" data-testid="suite-compose-load-error">
+      Suite 加载失败。
+      <button type="button" data-testid="suite-compose-retry" @click="loadExisting()">重试</button>
+      <RouterLink to="/suites">返回场景集</RouterLink>
+    </div>
     <!-- 页头:草稿名可改;试跑选中段 + 完成编排(原型 12/13) -->
     <header class="scp-head">
       <div class="scp-head-main">
@@ -248,7 +256,9 @@ import {
   createSuite, getSuite, patchSuite, putSuiteComposition, runSuite,
   suiteErrDetail, validateSuite,
   type MemberRole, type SuiteModeConfig, type SuiteUnitConfig,
+  type SuiteCapabilities,
 } from '@/api/suites'
+import { suiteCaps } from '@/utils/rowActions'
 import { ApiError } from '@/api/http'
 import { executionsBatchUrl } from '@/utils/links'
 import { toast } from '@/utils/toast'
@@ -282,6 +292,10 @@ function routeSuiteId(): number | null {
 
 // ── 状态 ────────────────────────────────────────────────────────
 const loaded = ref(false)
+/** 两态可编辑位:已有对象 = 详情能力位 edit;新建对象 = 首次落库成功(目标项目
+ *  创建门在 POST /suites,与手工新建同码)。所有保存入口最终由 save() 按它兜底。 */
+const editable = ref(false)
+const loadFailed = ref(false)
 const suiteId = ref<number | null>(routeSuiteId())
 const rev = ref(0)
 const isDraft = ref(true)
@@ -429,37 +443,49 @@ function nodeIdExists(id: string): boolean {
   return mainIds.value.includes(id) || slots.value.some((s) => s.id === id)
 }
 
-// ── 加载(/suites/:id/compose;非 canEdit 重定向管理页只读态)─────
+// ── 加载(/suites/:id/compose)───────────────────────────────────
 onMounted(async () => {
   const routeId = routeSuiteId()
   if (routeId === null) {
+    // 新建对象:首次落库成功前不可编辑(ensureSuite 建草稿后翻开)
     loaded.value = true
     // 隐私模式/禁用存储下 getItem 会抛 — 引导弹层只是增强,不让页面挂掉
     try { if (!localStorage.getItem(GUIDE_OFF_KEY)) guideOpen.value = true } catch { /* 存储不可达 → 不弹引导 */ }
     return
   }
+  await loadExisting(routeId)
+})
+
+/** 已有对象:能力位 edit=false → 管理页只读态;加载失败 → 不可编辑、
+ *  不重定向(重试留在本页)。 */
+async function loadExisting(routeId: number | null = routeSuiteId()): Promise<void> {
+  if (routeId === null) return
+  loadFailed.value = false
   try {
     const d = await getSuite(routeId)
-    if (!d.canEdit) {
+    applyDetail(d)
+    loaded.value = true
+    if (!editable.value) {
       void router.replace(`/suites/${d.suiteId}`)
       return
     }
-    applyDetail(d)
-    loaded.value = true
     void loadFirstEditBanner()
   } catch {
-    toast.error('Suite 加载失败')
-    void router.replace('/suites')
+    loadFailed.value = true
+    loaded.value = true
   }
-})
+}
 
 function applyDetail(d: {
   suiteId: number; name: string; description: string; visibility: string
   isDraft?: boolean; rev: number; mode: string
   projectId?: number | null
+  capabilities?: SuiteCapabilities | null
   members: { scenarioId: string; name: string; role: MemberRole }[]
   modeConfig: SuiteModeConfig | null
 }): void {
+  // 详情带能力位:可编辑位随每次整包替换刷新(冲突重拉的 latest 同样带)
+  if (d.capabilities) editable.value = suiteCaps(d.capabilities).edit
   suppressSave = true
   suiteId.value = d.suiteId
   suiteProjectId.value = d.projectId ?? null
@@ -494,7 +520,7 @@ async function loadFirstEditBanner(): Promise<void> {
 // ── 名称(草稿名可直接改;patch 落库)────────────────────────────
 function onNameChange(): Promise<void> {
   const trimmed = name.value.trim()
-  if (!suiteId.value || !trimmed) return Promise.resolve()
+  if (!suiteId.value || !trimmed || !editable.value) return Promise.resolve()
   return patchSuite(suiteId.value, { name: trimmed }).then(() => {
     toast.success('已重命名')
   }).catch((e) => {
@@ -507,7 +533,7 @@ function onNameChange(): Promise<void> {
 watch([members, units, edges, positions], () => markDirty(), { deep: true })
 
 function markDirty(): void {
-  if (suppressSave || !suiteId.value) return
+  if (suppressSave || !suiteId.value || !editable.value) return
   saveState.value = 'dirty'
   if (saveTimer !== null) window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, AUTOSAVE_MS)
@@ -515,7 +541,8 @@ function markDirty(): void {
 
 async function save(): Promise<boolean> {
   const id = suiteId.value
-  if (!id || saveState.value !== 'dirty') return true
+  // 兜底:不可编辑态一律不落库(所有保存入口最终经此)
+  if (!id || !editable.value || saveState.value !== 'dirty') return !editable.value ? false : true
   if (!sessionConfirmed && firstEditBanner) {
     const banner = firstEditBanner
     const ok = await confirmAction(
@@ -548,6 +575,7 @@ async function save(): Promise<boolean> {
       modeConfig: { units: cleanedUnits, canvas: positions.value },
     })
     rev.value = out.rev
+    if (out.capabilities) editable.value = suiteCaps(out.capabilities).edit
     saveState.value = 'clean'
     return true
   } catch (e) {
@@ -583,6 +611,8 @@ async function ensureSuite(): Promise<boolean> {
     rev.value = s.rev
     name.value = s.name
     visibility.value = s.visibility
+    // 首次落库成功 = 目标项目创建门已过,此后可编辑
+    editable.value = true
     // 同一路由记录的 alias 导航:组件实例复用,本地画布状态不丢
     await router.replace(`/suites/${s.suiteId}/compose`)
     return true
@@ -599,6 +629,12 @@ async function addUnit(
 ): Promise<void> {
   if (memberIdSet.value.has(scenarioId)) {
     toast.info('该场景已在画布上')
+    return
+  }
+  // 已有对象加载失败:suiteId 已随路由就位,但画布是空的假态 —— 不给本地
+  //  编排(否则出现保存不上去的幽灵节点),重试成功后再编
+  if (loadFailed.value) {
+    toast.error('Suite 尚未加载成功,无法编排;请先重试加载')
     return
   }
   if (!await ensureSuite()) return
@@ -997,6 +1033,18 @@ defineExpose({ addEdge, addUnit })
 </script>
 
 <style scoped>
+.scp-loadfail {
+  display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+  margin: 0.5rem 0 0.75rem; padding: 0.625rem 0.875rem; border-radius: 0.5rem;
+  font-size: 0.8125rem;
+}
+.scp-loadfail.bad { color: var(--sl-bad, #b91c1c); background: rgb(239 68 68 / 10%); }
+.scp-loadfail button,
+.scp-loadfail a {
+  border: 1px solid currentColor; border-radius: 0.375rem; background: transparent;
+  padding: 0.125rem 0.625rem; font-size: 0.75rem; cursor: pointer; color: inherit;
+  text-decoration: none;
+}
 /* 容器与管理页/列表页同款节奏(.slib 规范:1480 居中 + 56/32/48) */
 .scp {
   box-sizing: border-box; max-width: 92.5rem; min-width: 0;

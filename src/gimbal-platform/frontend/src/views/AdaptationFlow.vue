@@ -152,11 +152,11 @@
                     || checkResult.references.others.length" class="mf-item">
           <span class="mf-label">引用检查</span>
           <div class="issue-line" v-for="r in checkResult.references.own" :key="`o-${r.id}`">
-            自己的{{ r.type === 'suite' ? '用例集' : '集成任务' }}：{{ r.name }}
+            自己的{{ r.type === 'suite' ? '场景集' : '集成任务' }}：{{ r.name }}
           </div>
           <div class="issue-line warn" v-for="r in checkResult.references.others"
                :key="`t-${r.id}`">
-            他人的{{ r.type === 'suite' ? '用例集' : '集成任务' }}：{{ r.name }}（直接保存将通知其所有者）
+            他人的{{ r.type === 'suite' ? '场景集' : '集成任务' }}：{{ r.name }}（直接保存将通知其所有者）
           </div>
         </div>
 

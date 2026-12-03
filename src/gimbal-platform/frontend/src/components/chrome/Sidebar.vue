@@ -10,9 +10,13 @@
      布局贯通轴换:顶栏(Topbar)横贯全宽,本侧栏从顶栏下沿开始
      (top = --chrome-topbar-h,不再占据左上角);brand(Proof)归属顶栏,侧栏只留折叠钮。
      上部项目身份区(SidebarProjectBlock):项目页头卡的项目名 / logo /
-     统计项移入这里;头卡按钮「执行历史」退役(全局「执行记录」已承载),
-     「监控指标」改为项目节末尾的置灰入口(指向数据分析延期说明页,
-     带 projectId;不进七模块 registry —— 它不是模块页)。
+     统计项移入这里;头卡按钮「执行历史」退役(观测组「执行记录」已承载)。
+     ── 分析分组(V1.2;docs/project_view/项目概览设计方案-V1.2 §1;
+     原名「观测 / 记录」,2026-12-03 拍板改「分析」)──
+     「项目」「全局」之间常驻第三个分组:执行记录 + 集成列表可用,数据分析 /
+     字段来源分析灰占位;项目态入口带 ?projectId=(范围显式进 URL),原
+     「全局」组的执行记录 / 集成概览 / 数据分析移入本组后原组去重,项目组
+     置灰「监控指标」由本组数据分析灰占位承接。
      底部用户区(用户名→个人设置 / 铃铛 / 登出)迁入贯通顶栏右端
      (UserBadge,与收拢顶条同一颗):侧栏只剩折叠钮 + 身份区 + 导航,
      展开/折叠两态都不再有账号区,导航轨通到底。
@@ -154,6 +158,7 @@ import {
   ArchiveIcon,
   ChevronLeftIcon,
   CounterClockwiseClockIcon,
+  DashboardIcon,
   GearIcon,
   GridIcon,
   LayersIcon,
@@ -212,6 +217,7 @@ const ActivityLineIcon: Component = (_props, { attrs }) =>
   h(SlibIcon, { name: 'activity', size: 16, ...attrs })
 
 const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
+  overview: DashboardIcon,
   scenarios: ArchiveIcon,
   suites: StackIcon,
   'account-combos': LayersIcon,
@@ -274,32 +280,54 @@ const projectLoading = computed(() =>
 /** 非项目态及切入项目的 120ms 宽限期:上部显示时钟 + 迷你月历。 */
 const showCalendar = computed(() => calendarMode.value || holdCalendar.value)
 
-/** 项目组骨架行数 = 七模块 + 监控指标(私有 / 普通项目的实际行数;公共项目
- *  少 2–3 行,就绪后全局组会上移几行 —— 比此前整组消失再长回仍少一次跳动)。 */
-const SKELETON_ROWS = PROJECT_MODULES.length + 1
+/** 项目组骨架行数 = 八模块(公共项目少 2–3 行,就绪后全局组会上移几行 ——
+ *  比此前整组消失再长回仍少一次跳动)。观测组结构常驻,不吃骨架。 */
+const SKELETON_ROWS = PROJECT_MODULES.length
 
 const projectEntries = computed<SidebarEntry[]>(() => {
   const context = activeContext.value
   if (!context) return []
+  return PROJECT_MODULES
+    .filter((module) => module.visible(context.capabilities))
+    .map((module) => ({
+      path: modulePath(context.id, module.key),
+      label: module.label,
+      icon: MODULE_ICONS[module.key],
+      testid: `sb-project-${module.key}`,
+    }))
+})
+
+/** 分析组(常驻;V1.2 §1 拍板,组名 2026-12-03 改「分析」:可用入口
+ *  首版 = 执行记录 + 集成列表,
+ *  数据分析 / 字段来源分析灰占位随组)。范围显式进 URL:项目态入口带
+ *  ?projectId=(点击 = 当前项目范围;全局态不带);页面范围条可一键回
+ *  全局。原「全局」组的执行记录 / 集成概览 / 数据分析 / 字段来源分析
+ *  移入本组后原组去重;项目组置灰「监控指标」由本组数据分析灰占位承接。 */
+const observeEntries = computed<SidebarEntry[]>(() => {
+  const context = activeContext.value
+  const scoped = context ? { query: { projectId: String(context.id) } } : {}
   return [
-    ...PROJECT_MODULES
-      .filter((module) => module.visible(context.capabilities))
-      .map((module) => ({
-        path: modulePath(context.id, module.key),
-        label: module.label,
-        icon: MODULE_ICONS[module.key],
-        testid: `sb-project-${module.key}`,
-      })),
-    // 监控指标:未实现(数据分析延后),置灰保留 —— 点进去撞上那条说明;
-    // 带 projectId 与全局「数据分析」区分,激活判定按 query 让位。
     {
-      path: '/analytics',
-      query: { projectId: String(context.id) },
-      label: '监控指标',
-      icon: PieChartIcon,
+      path: '/executions', ...scoped,
+      label: '执行记录', icon: CounterClockwiseClockIcon,
+      testid: 'sb-observe-executions',
+    },
+    {
+      path: '/integrations', ...scoped,
+      label: '集成列表', icon: Share2Icon,
+      testid: 'sb-observe-integrations',
+    },
+    {
+      path: '/analytics', ...scoped,
+      label: '数据分析', icon: PieChartIcon,
       dimmed: true,
-      dimmedTitle: '监控指标未实现 — 随数据分析(跨执行聚合)一起落;点进去看说明',
-      testid: 'sb-project-metrics',
+      dimmedTitle: '数据分析已延后 — 解锁前置:行级/步骤级结果落库。点进去看说明',
+    },
+    {
+      path: '/field-trace',
+      label: '字段来源分析', icon: MagnifyingGlassIcon,
+      disabled: true,
+      disabledTitle: '字段来源分析 — 待 E2a 落地(预测模式无前置,事实模式等执行时快照)',
     },
   ]
 })
@@ -308,16 +336,13 @@ const groups = computed<SidebarGroup[]>(() => [
   ...(projectEntries.value.length
     ? [{ label: '项目', entries: projectEntries.value }]
     : []),
+  { label: '分析', entries: observeEntries.value },
   {
     label: '全局',
     entries: [
       { path: '/services', label: '服务画像', icon: GridIcon },
       { path: '/adaptations', label: '变更适配', icon: ActivityLineIcon },
-      { path: '/integrations', label: '集成概览', icon: Share2Icon },
       { path: '/run', label: '跨项目执行', icon: PlayIcon },
-      { path: '/field-trace', label: '字段来源分析', icon: MagnifyingGlassIcon, disabled: true, disabledTitle: '字段来源分析 — 待 E2a 落地(预测模式无前置,事实模式等执行时快照)' },
-      { path: '/executions', label: '执行记录', icon: CounterClockwiseClockIcon },
-      { path: '/analytics', label: '数据分析', icon: PieChartIcon, dimmed: true, dimmedTitle: '数据分析已延后 — 解锁前置:行级/步骤级结果落库。点进去看说明' },
       { path: '/service-admin', label: '服务注册', icon: LayersIcon, cap: 'ops.write' },
       { path: '/admin/users', label: '用户管理', icon: GearIcon, cap: 'users.manage' },
     ],

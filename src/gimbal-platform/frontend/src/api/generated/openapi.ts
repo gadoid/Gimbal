@@ -701,6 +701,7 @@ export interface ExecutionListItemOut {
   has_scenario_snapshot?: boolean
   id: number
   m2_hash?: unknown | null
+  owner_name?: unknown
   passed: number
   plate_pins?: Record<string, unknown> | null
   scenario_deleted?: boolean
@@ -1281,6 +1282,19 @@ export interface ProbeEntry {
   service: unknown
 }
 
+// §3.1 契约:服务集成 / 关联文档 / 快捷链接共用只读绑定面。
+export interface ProjectBindingOut {
+  category: "service" | "document" | "link"
+  detail?: unknown | null
+  name: unknown
+  sortOrder?: number
+  url: unknown
+}
+
+export interface ProjectBindingsOut {
+  items?: Array<ProjectBindingOut>
+}
+
 // §9 ProjectConfigurationSummary:非秘密配置摘要(不返回秘密)。
 export interface ProjectConfigurationSummary {
   defaultEnvironmentId?: number | null
@@ -1319,6 +1333,8 @@ export interface ProjectCredentialListOut {
 export interface ProjectOut {
   canManage?: boolean
   canWrite?: boolean
+  createdAt?: unknown | null
+  createdBy?: unknown
   defaultEnvironmentId?: number | null
   defaultEnvironmentName?: unknown | null
   description: unknown
@@ -1524,8 +1540,10 @@ export interface SaveCheckIn {
 
 // Read shape for a Scenario (list / detail / create response).
 export interface Scenario {
+  capabilities?: ScenarioCapabilities | null
   config?: Record<string, unknown> | null
   dataSetCount?: number
+  hasPublicCopy?: boolean | null
   meta: ScenarioMeta
   newAuths?: Array<unknown> | null
   orchestration?: Orchestration | null
@@ -1537,6 +1555,25 @@ export interface Scenario {
   steps?: Array<Record<string, unknown>>
   tags?: Array<unknown>
   visibility?: unknown
+}
+
+// 行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
+// (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,
+// 端点仍各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。
+export interface ScenarioCapabilities {
+  copy: boolean
+  copyInProject: boolean
+  delete: boolean
+  edit: boolean
+  export: boolean
+  exportByScheme: boolean
+  promote: boolean
+  publish: boolean
+  run: boolean
+  schemes: boolean
+  share: boolean
+  transfer: boolean
+  unpublish: boolean
 }
 
 // Platform draft container.
@@ -1576,7 +1613,9 @@ export interface ScenarioDraft_Output {
 // 服务端查询仍是全表加载 payload + Python 过滤(M1 不假装拿到 SQL 端
 // 过滤——那是 M3 生成列上线后的事);本形态砍的是**响应体**,不是查询。
 export interface ScenarioListItem {
+  capabilities?: ScenarioCapabilities | null
   dataSetCount?: number
+  hasPublicCopy?: boolean | null
   meta: ScenarioMeta
   projectId?: number | null
   schemeCount?: number
@@ -1846,6 +1885,21 @@ export interface SubscriptionConfirmation {
   triggerCron: unknown
 }
 
+// 套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
+// (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍
+// 各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。
+export interface SuiteCapabilities {
+  copy: boolean
+  delete: boolean
+  edit: boolean
+  promote: boolean
+  publish: boolean
+  run: boolean
+  share: boolean
+  transfer: boolean
+  unpublish: boolean
+}
+
 // 整体保存(重构方案 PUT /suites/{id}/composition):模式、成员
 // 及顺序、编排配置一次落库;rev 乐观锁,冲突 409 附最新内容。
 export interface SuiteCompositionIn {
@@ -1870,8 +1924,10 @@ export interface SuiteDetailOut {
   canEdit?: boolean | null
   canRun?: boolean | null
   canShare?: boolean | null
+  capabilities?: SuiteCapabilities | null
   createdAt?: unknown | null
   description: unknown
+  hasPublicCopy?: boolean | null
   isDraft?: boolean
   memberCount: number
   members: Array<SuiteMemberOut>
@@ -1933,8 +1989,10 @@ export interface SuiteSubmitIn {
 }
 
 export interface SuiteSummaryOut {
+  capabilities?: SuiteCapabilities | null
   createdAt?: unknown | null
   description: unknown
+  hasPublicCopy?: boolean | null
   isDraft?: boolean
   latestRun?: Record<string, unknown> | null
   memberCount: number

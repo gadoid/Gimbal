@@ -43,18 +43,18 @@
           <span class="sm-run-sub">{{ channelDesc }}</span>
         </button>
         <button
-          v-else-if="detail.access === 'public'"
+          v-else-if="canCopy"
           type="button"
           class="btn-secondary"
           data-testid="suite-public-fork"
-          @click="forkPublic"
-        >复制到我的</button>
-        <button
-          type="button"
-          class="sm-more"
-          data-testid="suite-manage-menu"
-          @click="menuOpen = !menuOpen"
-        >⋯</button>
+          @click="forkToMine(detail)"
+        >{{ copyLabel }}</button>
+        <RowActionsMenu
+          :groups="menuGroups"
+          trigger-test-id="suite-manage-menu"
+          :item-test-id="(key: string) => `suite-manage-${key}`"
+          @select="(key: string) => onMenuSelect(key)"
+        />
       </div>
     </div>
 
@@ -131,35 +131,12 @@
       </TabsContent>
     </Tabs>
 
-    <!-- ⋯ 菜单 -->
-    <div v-if="menuOpen" class="sm-menu-mask" @click="menuOpen = false" />
-    <div v-if="menuOpen" class="sm-menu" data-testid="suite-manage-menu-panel">
-      <button v-if="canEdit" type="button" @click="rename">重命名</button>
-      <button
-        v-if="canShare && detail.visibility !== 'public'"
-        type="button" :disabled="detail.isDraft"
-        :title="detail.isDraft ? '草稿不可分享 —— 完成编排后可分享' : ''"
-        @click="shareOpen = true"
-      >分享…</button>
-      <button
-        v-if="(detail.access === 'owner' || detail.access === 'admin') && detail.visibility !== 'public'"
-        type="button" :disabled="detail.isDraft"
-        :title="detail.isDraft ? '草稿不可发布 —— 完成编排后可发布' : ''"
-        data-testid="suite-publish-menu"
-        @click="publish"
-      >发布到公共库</button>
-      <button
-        v-else-if="(detail.access === 'owner' || detail.access === 'admin') && detail.visibility === 'public'"
-        type="button" @click="unpublish"
-      >下架为私有</button>
-      <button v-if="canEdit" type="button" class="danger" data-testid="suite-delete" @click="remove">删除</button>
-    </div>
-
-    <!-- 运行预检(30) -->
+    <!-- 运行预检(30);协作项目可选项目凭证 -->
     <SuiteRunPreflight
       v-model:open="preflightOpen"
       :suite-id="detail.suiteId"
       :running="running"
+      :project-id="projectCredentialScope"
       @run="onRun"
       @locate="locateFromPreflight"
     />
@@ -167,10 +144,15 @@
     <!-- 四种结构说明(原型 11,画布/管理页共用) -->
     <StructureGuideDialog v-model="guideOpen" />
 
-    <!-- 分享弹窗(P2 已落地组件) -->
-    <ShareDialog
-      v-model:open="shareOpen"
-      :resource="shareResource"
+    <!-- 分享(仅副本模式)/ 加入项目(析出分析 → 直通复制 / 冲突转审批) -->
+    <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
+    <PromotionDialog
+      :open="!!promoTarget"
+      kind="suite"
+      :source-id="promoTarget?.id ?? ''"
+      :source-name="promoTarget?.name ?? ''"
+      @close="promoTarget = null"
+      @done="load"
     />
   </section>
 </template>
@@ -189,18 +171,22 @@ import PageBack from '@/components/chrome/PageBack.vue'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import SuiteRunsTab from '@/components/suites/SuiteRunsTab.vue'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
+import PromotionDialog from '@/components/project/PromotionDialog.vue'
+import RowActionsMenu from '@/components/RowActionsMenu.vue'
 import {
-  deleteSuite, deleteSuitePublish, forkPublicSuite, getSuite,
-  patchSuite, postSuitePublish, putSuiteComposition, runSuite,
-  suiteErrDetail,
+  getSuite, patchSuite, putSuiteComposition, suiteErrDetail,
   type MemberRole, type SuiteDetail, type SuiteMode, type SuiteModeConfig,
   type SuiteUnitConfig,
 } from '@/api/suites'
 import { ApiError } from '@/api/http'
 import { toast } from '@/utils/toast'
 import { promptAction, confirmAction } from '@/utils/confirmAction'
-import { executionsBatchUrl } from '@/utils/links'
 import { modeMeta } from '@/utils/suiteStructure'
+import { useSuiteActions } from '@/composables/useSuiteActions'
+import { useAuthStore } from '@/stores/auth'
+import {
+  COPY_LABEL, suiteCaps, suiteRowActions, type ProjectKind, type RowActionGroup,
+} from '@/utils/rowActions'
 
 const AUTOSAVE_MS = 800
 const RUN_CAP = 1000
@@ -212,9 +198,6 @@ const router = useRouter()
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const detail = ref<SuiteDetail | null>(null)
 const tab = ref((route.query.tab === 'runs' ? 'runs' : 'compose'))
-const menuOpen = ref(false)
-const shareOpen = ref(false)
-const preflightOpen = ref(false)
 const guideOpen = ref(false)
 
 /** 大改依赖结构 → 画布(12);保存后回到管理页。 */
@@ -222,7 +205,6 @@ function openCanvas(): void {
   if (!detail.value) return
   void router.push(`/suites/${detail.value.suiteId}/compose`)
 }
-const running = ref(false)
 
 // ── 可编辑本地态(显式突变 → 标脏;load 时整包替换)──────────────
 const mode = ref<SuiteMode>('aggregate')
@@ -237,9 +219,40 @@ const conflictFlag = ref(false)
 let saveTimer: number | null = null
 let suppressSave = false
 
-const canEdit = computed(() => !!detail.value?.canEdit)
-const canRun = computed(() => !!detail.value?.canRun)
-const canShare = computed(() => !!detail.value?.canShare)
+/** 行级能力位(后端下发)单源驱动:编辑 / 运行 / 复制 / 分享 / 发布 / 下架 /
+ *  删除入口只看它;access / visibility 只用于说明性横幅文案。 */
+const caps = computed(() => suiteCaps(detail.value?.capabilities))
+const canEdit = computed(() => caps.value.edit)
+const canRun = computed(() => caps.value.run)
+const canCopy = computed(() => caps.value.copy)
+/** 文案用:所属项目的 kind(私有「创建副本」/ 其余「复制到我的」)。
+ *  公共副本按 visibility;协作项目 = 我的项目清单里的成员关系;其余 = 私有空间。 */
+const kind = computed<ProjectKind>(() => {
+  const d = detail.value
+  if (!d) return 'normal'
+  if (d.visibility === 'public') return 'public'
+  const hit = useAuthStore().projects.find((p) => p.id === d.projectId)
+  return hit && (hit.kind as string) !== 'private' ? 'normal' : 'private'
+})
+const copyLabel = computed(() => COPY_LABEL[kind.value])
+/** 协作项目(我为其成员)运行前可选项目凭证;其余 null = 只显个人 */
+const projectCredentialScope = computed<number | null>(() =>
+  kind.value === 'normal' ? (detail.value?.projectId ?? null) : null)
+/** 详情页自身即「查看 / 管理」:菜单去掉 detail 项;复制已在头部外显时
+ *  (可复制且不可运行)菜单不再重复给。 */
+const menuGroups = computed<RowActionGroup[]>(() => {
+  const copyExternal = canCopy.value && !canRun.value
+  return suiteRowActions(detail.value?.capabilities, {
+    kind: kind.value,
+    hasPublicCopy: detail.value?.hasPublicCopy === true,
+    isDraft: !!detail.value?.isDraft,
+  })
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((i) => i.key !== 'detail' && !(copyExternal && i.key === 'copy')),
+    }))
+    .filter((g) => g.items.length > 0)
+})
 const memberIds = computed(() => new Set(members.value.map((m) => m.scenarioId)))
 const mainMembers = computed(() =>
   members.value.filter((m) => m.role === 'main').map((m) => m.scenarioId)
@@ -424,35 +437,32 @@ async function switchMode(next: SuiteMode): Promise<void> {
 }
 
 // ── 运行(先过预检;聚合 → 批次视图,编排 → 执行详情)────────────
+const {
+  preflightOpen, preflightId, running, shareOpen, shareTarget, promoTarget,
+  forkToMine, onPreflightRun, onMenuSelect: runMenuAction,
+} = useSuiteActions({ onMutated: () => void load() })
+
 function openPreflight(): void {
+  const d = detail.value
+  if (!d) return
   if (saveState.value === 'dirty') void save()
+  preflightId.value = d.suiteId
   preflightOpen.value = true
 }
 
-async function onRun(): Promise<void> {
+function onRun(credentialSource: 'personal' | 'project'): void {
+  void onPreflightRun(credentialSource, {
+    beforeRun: async () => { if (saveState.value === 'dirty') await save() },
+    control: mode.value === 'chain' && stepTo.value ? { toNode: stepTo.value } : {},
+  })
+}
+
+async function onMenuSelect(key: string): Promise<void> {
   const d = detail.value
-  if (!d || running.value) return
-  running.value = true
-  try {
-    if (saveState.value === 'dirty') await save()
-    const control: { only?: string[]; toNode?: string } = {}
-    if (mode.value === 'chain' && stepTo.value) control.toNode = stepTo.value
-    const r = await runSuite(d.suiteId, Object.keys(control).length ? control : undefined)
-    preflightOpen.value = false
-    if ('started' in r) {
-      if (r.skipped.length) toast.error(`${r.skipped.length} 个成员被跳过(原因见批次)`)
-      toast.success(`批次已发起:${r.started.length} 个执行`)
-      void router.push(executionsBatchUrl(r.batchId))
-    } else {
-      toast.success(`编排执行已发起(#${r.executionId},${r.units} 个单元)`)
-      void router.push(`/executions/${r.executionId}`)
-    }
-  } catch (e) {
-    const det = suiteErrDetail(e)
-    toast.error(`运行失败:${(det?.message as string) || (e as Error).message}`)
-  } finally {
-    running.value = false
-  }
+  if (!d) return
+  if (key === 'edit') return openCanvas()
+  const deleted = await runMenuAction(d, key)
+  if (deleted) void router.push('/suites')
 }
 
 // ── 定位(预检 / 运行记录 → 编排页签高亮成员)───────────────────
@@ -490,9 +500,8 @@ const readonlyBanner = computed<{ text: string; tone: string } | null>(() => {
     return { text: '公共 Suite —— 只读;先「复制到我的」,在副本上运行或编辑', tone: 'info' }
   }
   if (d.access === 'member' && !canEdit.value) {
-    // §4.2:普通项目只读成员 —— 可运行,编辑需项目可写角色;
-    // 不给「复制到我的」(普通项目非属主 fork 404,必然失败入口已撤)
-    return { text: '项目成员视角:可运行;编辑需项目可写角色', tone: 'info' }
+    // 普通项目只读成员:可运行、可复制到我的;编辑需项目可写角色
+    return { text: '项目成员视角:可运行、可复制到我的;编辑需项目可写角色', tone: 'info' }
   }
   return null
 })
@@ -507,29 +516,7 @@ async function confirmFirstEdit(): Promise<boolean> {
   return ok
 }
 
-// ── ⋯ 菜单动作 ────────────────────────────────────────────────
-const shareResource = computed(() => detail.value ? {
-  type: 'suite' as const, id: String(detail.value.suiteId), name: detail.value.name,
-} : null)
-
-async function rename(): Promise<void> {
-  menuOpen.value = false
-  const d = detail.value
-  if (!d) return
-  const name = await promptAction('Suite 名称(1–128 字符)', '重命名 Suite',
-    { inputValue: d.name })
-  if (name === null) return
-  const trimmed = name.trim()
-  if (!trimmed || trimmed === d.name) return
-  try {
-    const out = await patchSuite(d.suiteId, { name: trimmed })
-    detail.value = { ...detail.value, ...out } as SuiteDetail
-    toast.success(`已重命名为 ${trimmed}`)
-  } catch (e) {
-    toast.error(`重命名失败:${(e as Error).message}`)
-  }
-}
-
+// ── 草稿转正 ⋯ 菜单的其余动作在 useSuiteActions ────────────────
 async function finishDraft(): Promise<void> {
   const d = detail.value
   if (!d) return
@@ -544,71 +531,6 @@ async function finishDraft(): Promise<void> {
     toast.success(`「${trimmed}」已完成编排,可发布 / 分享`)
   } catch (e) {
     toast.error(`转正失败:${(e as Error).message}`)
-  }
-}
-
-async function publish(): Promise<void> {
-  menuOpen.value = false
-  const d = detail.value
-  if (!d) return
-  const privates = d.members.filter((m) => m.visibility !== 'public')
-  const msg = privates.length
-    ? `发布到公共库?以下 ${privates.length} 个未发布成员及其数据集将一并公开:${privates.map((m) => m.name).join('、')}`
-    : '发布到公共库?所有成员均已公开。'
-  const ok = await confirmAction(msg, '发布到公共库',
-    { type: 'warning', confirmButtonText: '发布', cancelButtonText: '取消' })
-  if (!ok) return
-  try {
-    const out = await postSuitePublish(d.suiteId)
-    const cascaded = (out.publishedMembers ?? []).length
-    toast.success(cascaded ? `已发布(级联公开了 ${cascaded} 个成员)` : '已发布到公共库')
-    await load()
-  } catch (e) {
-    toast.error(`发布失败:${(e as Error).message}`)
-  }
-}
-
-async function unpublish(): Promise<void> {
-  menuOpen.value = false
-  const ok = await confirmAction('下架 Suite?成员场景的公共状态独立保留。', '下架为私有',
-    { type: 'warning', confirmButtonText: '下架', cancelButtonText: '取消' })
-  if (!ok || !detail.value) return
-  try {
-    await deleteSuitePublish(detail.value.suiteId)
-    toast.success('已下架为私有')
-    await load()
-  } catch (e) {
-    toast.error(`下架失败:${(e as Error).message}`)
-  }
-}
-
-async function remove(): Promise<void> {
-  menuOpen.value = false
-  const d = detail.value
-  if (!d) return
-  const ok = await confirmAction(
-    `删除 Suite「${d.name}」?成员场景不受影响。`,
-    '删除 Suite',
-    { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
-  if (!ok) return
-  try {
-    await deleteSuite(d.suiteId)
-    toast.success('Suite 已删除')
-    void router.push('/suites')
-  } catch (e) {
-    toast.error(`删除失败:${(e as Error).message}`)
-  }
-}
-
-async function forkPublic(): Promise<void> {
-  const d = detail.value
-  if (!d) return
-  try {
-    const out = await forkPublicSuite(d.suiteId)
-    toast.success(`已复制为我的 Suite「${out.suiteName}」(${out.memberCount} 个成员)`)
-    void router.push(`/suites/${out.suiteId}`)
-  } catch (e) {
-    toast.error(`复制失败:${(e as Error).message}`)
   }
 }
 
@@ -658,11 +580,6 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
 .sm-run:disabled { opacity: .5; cursor: not-allowed; }
 .sm-run-main { font-size: 0.8125rem; font-weight: 600; }
 .sm-run-sub { font-size: 0.6875rem; color: var(--accent-soft-border); }
-.sm-more {
-  width: 2.25rem; height: 2.25rem; border-radius: 0.375rem; cursor: pointer;
-  border: 1px solid var(--color-border-tertiary); background: var(--c-surface); color: inherit;
-  font-size: 0.9375rem;
-}
 .sm-banner {
   display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
   padding: 0.5rem 0.875rem; border-radius: 0.5rem; font-size: 0.78125rem;
@@ -712,21 +629,6 @@ onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) }
   .sm-cols { grid-template-columns: 12.5rem minmax(0, 1fr); }
   .sm-cols > :nth-child(3) { grid-column: 1 / -1; }
 }
-.sm-menu-mask { position: fixed; inset: 0; z-index: 30; }
-.sm-menu {
-  position: absolute; right: 2rem; top: 8.25rem; z-index: 31;
-  display: flex; flex-direction: column; min-width: 10.625rem;
-  border: 1px solid rgb(var(--proof-rgb-muted) / 30%); border-radius: 0.625rem;
-  background: var(--c-bg, #fff); box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
-  padding: 0.25rem;
-}
-.sm-menu button {
-  text-align: left; padding: 0.5rem 0.75rem; font-size: 0.8125rem; cursor: pointer;
-  border: none; background: transparent; color: inherit; border-radius: 0.375rem;
-}
-.sm-menu button:hover:not(:disabled) { background: rgb(var(--proof-rgb-primary) / 8%); }
-.sm-menu button:disabled { opacity: .45; cursor: not-allowed; }
-.sm-menu .danger { color: var(--sl-bad, var(--sl-bad)); }
 .sm-loading, .sm-empty { padding: 2.5rem 0; text-align: center; color: var(--proof-muted); font-size: 0.8125rem; }
 .btn-primary {
   padding: 0.4375rem 1rem; font-size: 0.8125rem; font-weight: 600; border: none;

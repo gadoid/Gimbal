@@ -46,8 +46,8 @@
       <div class="moved-row">
         <span class="moved-tag">已在别处</span>
         <span class="moved-body">
-          「从未被执行的用例」这个覆盖盲区
-          <span class="moved-dim">— 服务画像的热力网格,② 格「无用例覆盖」</span>
+          「从未被执行的场景」这个覆盖盲区
+          <span class="moved-dim">— 服务画像的热力网格,② 格「无场景覆盖」</span>
         </span>
         <router-link class="moved-link" to="/services" data-testid="analytics-goto-services">去服务画像 →</router-link>
       </div>
@@ -59,7 +59,7 @@
       <div class="wait-row">
         <span class="wait-tag">数据已就绪</span>
         <div class="wait-body">
-          <div class="wait-name">失败原因构成 — 配置类 vs 用例类</div>
+          <div class="wait-name">失败原因构成 — 配置类 vs 场景类</div>
           <p class="wait-desc">
             断言失败 / 字段注入 / 连接认证 / 超时。这条切分是这一页存在的最强理由:它直接决定下一步去服务注册还是去编排页,
             而且只有平台算得出来 — 行级失败原因已在 <code class="mono">execution_rows.run_error</code>,
@@ -77,7 +77,7 @@
       <div class="wait-row">
         <span class="wait-tag">数据已就绪</span>
         <div class="wait-body">
-          <div class="wait-name">不稳定用例的步骤级粒度</div>
+          <div class="wait-name">不稳定场景的步骤级粒度</div>
           <p class="wait-desc">翻转次数在 execution 级算得出;步骤级结果在 <code class="mono">execution_steps</code>,不必再解析 result.json。</p>
         </div>
       </div>

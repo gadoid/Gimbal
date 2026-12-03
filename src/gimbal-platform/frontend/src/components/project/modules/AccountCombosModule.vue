@@ -18,7 +18,7 @@
        比较 {service, alias} 对,完全一致才复用组合进入绑定步;相同
        名称但条目不同不得误复用(项目内名称唯一,后端 409 兜底)。 -->
 <template>
-  <section class="acb-section" data-testid="prj-acb-section">
+  <section class="acb-section list-frame__fill" data-testid="prj-acb-section">
     <header class="acb-head">
       <h2>账户组合</h2>
       <p class="hint">
@@ -28,8 +28,8 @@
       </p>
     </header>
 
-    <div v-if="loading" class="hint">加载中…</div>
-    <p v-else-if="listError" class="hint" data-testid="prj-acb-err">
+    <div v-if="loading" class="hint list-frame__state">加载中…</div>
+    <p v-else-if="listError" class="hint list-frame__state" data-testid="prj-acb-err">
       账户组合读取失败 —— 不代表项目没有组合,刷新重试。
     </p>
     <template v-else>
@@ -52,8 +52,9 @@
                 @click="deleteConflict = null">知道了</button>
       </div>
 
-      <div v-if="rows.length" class="lib-card">
-        <table class="slib-table">
+      <!-- 列表体:固定骨架的滑轨体(客户端分页);区块卡即列表卡,不再叠卡底 -->
+      <ListBody card class="acb-rail" :reset-key="page">
+      <table v-if="rows.length" class="slib-table">
           <thead><tr>
             <th>组合</th>
             <th>条目(服务 → 身份条目)</th>
@@ -63,7 +64,7 @@
             <th style="width:21rem" class="c-center">操作</th>
           </tr></thead>
           <tbody>
-            <tr v-for="r in rows" :key="r.id" class="slib-row"
+            <tr v-for="r in paged" :key="r.id" class="slib-row"
                 :data-testid="`prj-acb-${r.id}`">
               <td>
                 <div class="sl-name">{{ r.name }}</div>
@@ -98,11 +99,21 @@
               </td>
             </tr>
           </tbody>
-        </table>
-      </div>
-      <p v-else class="hint" data-testid="prj-acb-empty">
+      </table>
+      <p v-else class="hint list-frame__state" data-testid="prj-acb-empty">
         项目还没有账户组合{{ canWrite ? ' —— 新建后在方案工作台绑定使用' : '' }}。
       </p>
+      </ListBody>
+      <div class="list-frame__foot">
+        <Pagination
+          v-model:page="page"
+          v-model:page-size="pageSize"
+          :total="rows.length"
+          bar
+          show-page-size
+          show-jump
+        />
+      </div>
     </template>
 
     <!-- ══ 新建 / 编辑 / 绑定 对话框(单容器三态)═════════════════ -->
@@ -297,6 +308,9 @@ import {
 } from '@/api/scenario-composer'
 import { ApiError } from '@/api/httpError'
 import { useProjectStore } from '@/stores/project'
+import { useClientPager } from '@/composables/useClientPager'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
 import { confirmAction } from '@/utils/confirmAction'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -313,6 +327,8 @@ const isNormal = computed(() => props.context.kind === 'normal')
 
 const store = useProjectStore()
 const rows = ref<AccountComboRow[]>([])
+/** 列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
+const { page, pageSize, paged } = useClientPager(() => rows.value, 20, 'prj-account-combos')
 const loading = ref(true)
 /** 读失败(FE-02:失败≠空态);404 not_found(project 寻址)上报
  *  reportFailure → 项目级失效进错误态,其余局部提示。 */
@@ -754,7 +770,7 @@ onMounted(() => {
 .acb-section {
   display: flex;
   flex-direction: column;
-  gap: 0.625rem;
+  gap: 0.875rem;
   padding: 0.875rem 1rem;
   background: var(--c-surface);
   border: 1px solid var(--sl-line);
@@ -762,6 +778,9 @@ onMounted(() => {
 }
 .acb-head h2 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--sl-ink); }
 .hint { margin: 0; color: var(--sl-ink-3); font-size: 0.75rem; }
+/* 固定骨架内区块卡本身就是列表卡:滑轨体保留 .lib-card 的表头钉顶规则,
+   不再叠一层卡底 / 描边;末行固定区与列表之间 0.875(容器 gap)+0.375=1.25rem */
+.acb-section .acb-rail { border: 0; box-shadow: none; background: transparent; border-radius: 0; margin-top: 0.375rem; }
 .muted { color: var(--sl-ink-3); }
 .mono { font-family: var(--font-mono, monospace); }
 .acb-actions { display: flex; gap: 0.5rem; }

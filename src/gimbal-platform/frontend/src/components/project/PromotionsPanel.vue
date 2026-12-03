@@ -5,19 +5,19 @@
      overlay → ui/Dialog;撤回走 confirmAction。
      按 stitch 原型重排:状态筛选 Tab(全部/待审批/已
      通过/已驳回/已撤回,客户端过滤)+ 卡片式审批流(类型/来源/冲突数/
-     状态徽章/提交时间/驳回理由/操作)。注意:本面板是「场景/用例集加入
+     状态徽章/提交时间/驳回理由/操作)。注意:本面板是「场景/场景集加入
      项目」的内容审批 —— 原型画的「人员申请加入项目(工号/部门/角色/
      批量通过/转派/审计流)」是另一套模型,后端不存在,排期见
      docs/project-detail-stitch-plan.md。 -->
 <template>
-  <div class="panel" data-testid="prj-promotions">
+  <div class="panel list-frame__fill" data-testid="prj-promotions">
     <!-- ══ 原型 _4 · 说明头(语义:内容审批,不是人员加入申请)════ -->
     <header class="promo-head" data-testid="promo-head">
       <span class="ph-icon" aria-hidden="true">✓</span>
       <div class="ph-main">
         <div class="ph-title">项目内容协同审批</div>
         <p>
-          私有场景 / 用例集加入本项目需管理员审批:批准按<b>当前原件内容</b>
+          私有场景 / 场景集加入本项目需管理员审批:批准按<b>当前原件内容</b>
           复制进项目,冲突项逐条裁决;申请人可在本页撤回自己的待审批申请。
         </p>
       </div>
@@ -38,18 +38,20 @@
       </div>
     </div>
 
-    <p v-if="loading" class="muted">加载中…</p>
-    <div v-else-if="loadError" class="empty-cta" data-testid="promo-load-error">
+    <!-- 列表体:固定骨架的滑轨体,审批卡片在其中滚动;筛选结果客户端分页 -->
+    <ListBody :reset-key="`${page}:${statusFilter}`">
+    <p v-if="loading" class="muted list-frame__state">加载中…</p>
+    <div v-else-if="loadError" class="empty-cta list-frame__state" data-testid="promo-load-error">
       <p>申请列表加载失败:{{ loadError }}
         <button type="button" class="svc-link" @click="load">重试</button></p>
     </div>
     <div v-else-if="shownItems.length" class="promo-list">
       <article
-        v-for="p in shownItems" :key="p.id" class="promo-card"
+        v-for="p in paged" :key="p.id" class="promo-card"
         :data-testid="`promo-row-${p.id}`"
       >
         <header class="pc-head">
-          <span class="kind-chip">{{ p.kind === 'scenario' ? '场景' : '用例集' }}</span>
+          <span class="kind-chip">{{ p.kind === 'scenario' ? '场景' : '场景集' }}</span>
           <span class="src mono" :title="p.sourceId">{{ p.sourceId }}</span>
           <span class="status-badge" :class="p.status">{{ STATUS_LABEL[p.status] }}</span>
         </header>
@@ -79,10 +81,21 @@
         </footer>
       </article>
     </div>
-    <div v-else class="empty-cta">
+    <div v-else class="empty-cta list-frame__state">
       <p>{{ statusFilter
         ? '该状态下没有申请 —— 换个状态筛选看看'
-        : '暂无加入申请 —— 在私有场景 / 用例集的「⋯」菜单里发起「加入项目」。' }}</p>
+        : '暂无加入申请 —— 在私有场景 / 场景集的「⋯」菜单里发起「加入项目」。' }}</p>
+    </div>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="shownItems.length"
+        bar
+        show-page-size
+        show-jump
+      />
     </div>
 
     <!-- 裁决对话框:逐项选 采纳原件值(写入项目层)/ 保留项目层值 -->
@@ -157,6 +170,9 @@ import { confirmAction } from '@/utils/confirmAction'
 import { shortDateTime } from '@/utils/datetime'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
+import { useClientPager } from '@/composables/useClientPager'
 
 const props = defineProps<{ projectId: number; canManage: boolean }>()
 const auth = useAuthStore()
@@ -185,6 +201,9 @@ const shownItems = computed(() =>
   (statusFilter.value
     ? items.value.filter((p) => p.status === statusFilter.value)
     : items.value))
+/** 筛选结果客户端分页;换状态筛选回首页。 */
+const { page, pageSize, paged } = useClientPager(
+  () => shownItems.value, 20, 'prj-promotions', () => statusFilter.value)
 const busy = ref(false)
 const approving = ref<PromotionOut | null>(null)
 /** 计划切片 5:JSON 分型值展示(对象/数组 JSON 文本;墓碑/缺口标注)。 */
@@ -296,7 +315,9 @@ onMounted(load)
 </script>
 
 <style scoped>
-.panel { display: flex; flex-direction: column; gap: 0.75rem; }
+.panel { display: flex; flex-direction: column; gap: 0.875rem; }
+/* 筛选 Tab 与审批卡列表之间的呼吸间距:0.875(容器 gap) + 0.375 = 1.25rem */
+.list-frame__body { margin-top: 0.375rem; }
 .muted { color: var(--sl-ink-3); font-size: 0.78125rem; }
 .mono { font-family: var(--font-mono, monospace); }
 

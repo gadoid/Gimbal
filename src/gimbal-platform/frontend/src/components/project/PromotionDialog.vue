@@ -9,7 +9,7 @@
       </header>
 
       <p class="hint">
-        {{ kind === 'scenario' ? '场景' : '用例集' }} <b>{{ sourceName }}</b>
+        {{ kind === 'scenario' ? '场景' : '场景集' }} <b>{{ sourceName }}</b>
         将复制进目标项目(原件保留在私有区,可继续使用)。
       </p>
 

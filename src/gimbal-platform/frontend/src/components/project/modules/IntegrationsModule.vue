@@ -2,7 +2,7 @@
      创建/管理受 integration_template + 项目写权约束;执行另受 execution
      能力与活跃状态约束(Public 无执行能力,归档项目只读)。 -->
 <template>
-  <div>
+  <div class="list-frame__fill">
     <div class="slib-toolbar">
       <input
         v-model="taskQ"
@@ -35,13 +35,14 @@
       项目已归档,集成任务只读。
     </p>
 
-    <div v-if="!taskLoaded" class="empty">加载中…</div>
-    <div v-else-if="taskError" class="empty" data-testid="prj-task-error">{{ taskError }}</div>
-    <div v-else-if="shownTasks.length" class="lib-card">
-      <table class="slib-table">
+    <!-- 列表体:固定骨架的滑轨体(卡底 / 表头钉顶);筛选结果客户端分页 -->
+    <ListBody card :reset-key="`${page}|${taskQ}|${taskState}`">
+    <div v-if="!taskLoaded" class="empty list-frame__state">加载中…</div>
+    <div v-else-if="taskError" class="empty list-frame__state" data-testid="prj-task-error">{{ taskError }}</div>
+    <table v-else-if="shownTasks.length" class="slib-table">
         <thead><tr>
           <th>集成任务</th>
-          <th>关联场景 / 用例集</th>
+          <th>关联场景 / 场景集</th>
           <th style="width:8.75rem">触发类型</th>
           <th style="width:10.625rem">调度 / 下次触发</th>
           <th style="width:8.75rem">最近结果</th>
@@ -49,7 +50,7 @@
           <th style="width:16rem" class="c-center">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-for="t in shownTasks" :key="t.id" class="slib-row"
+          <tr v-for="t in paged" :key="t.id" class="slib-row"
               :data-testid="`prj-task-${t.id}`" @click="openDetail(t)">
             <td>
               <button type="button" class="task-name-link" @click.stop="openDetail(t)">{{ t.name }}</button>
@@ -120,19 +121,31 @@
           </tr>
         </tbody>
       </table>
-      <div class="task-foot" data-testid="prj-task-foot">
-        <span class="muted">共挂载 {{ tasks.length }} 个集成任务</span>
-        <span v-if="taskQ.trim() || taskState" class="muted">
-          · 当前筛选 {{ shownTasks.length }} 项
-        </span>
-      </div>
-    </div>
-    <div v-else class="empty-cta">
+    <div v-else class="empty-cta list-frame__state">
       <p v-if="tasks.length">当前筛选没有匹配的集成任务 —— 换个关键词或状态。</p>
       <p v-else>
         本项目还没有集成任务<template v-if="canCreate"> —— 新建后定时执行,结果进入工作台卡片。</template>
         <template v-else>。</template>
       </p>
+    </div>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="shownTasks.length"
+        bar
+        show-page-size
+        show-jump
+      >
+        <!-- 挂载总数 + 筛选命中数:分页只切筛选结果,总数不被筛选吞掉 -->
+        <template #total>
+          <span class="muted" data-testid="prj-task-foot">
+            共挂载 {{ tasks.length }} 个集成任务
+            <template v-if="taskQ.trim() || taskState"> · 当前筛选 {{ shownTasks.length }} 项</template>
+          </span>
+        </template>
+      </Pagination>
     </div>
 
     <IntegrationCreateDialog
@@ -177,6 +190,9 @@ import {
   type IntegrationTaskItem,
 } from '@/api/integration'
 import { executionEntryEnabled } from '@/router/projectModules'
+import { useClientPager } from '@/composables/useClientPager'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import type { ProjectContext } from '@/api/projects'
@@ -231,6 +247,9 @@ const shownTasks = computed(() => {
   }
   return out
 })
+/** 筛选结果客户端分页(列表一次拉全,切片在端上);换筛选回首页。 */
+const { page, pageSize, paged } = useClientPager(
+  () => shownTasks.value, 20, 'prj-integrations', () => `${taskQ.value}|${taskState.value}`)
 
 async function loadTasks(): Promise<void> {
   taskError.value = ''
@@ -368,7 +387,8 @@ onMounted(() => { void loadTasks() })
 </script>
 
 <style scoped>
-.slib-toolbar { display: flex; gap: 0.625rem; align-items: center; flex-wrap: wrap; margin-bottom: 0; }
+/* 下边距吃全局 .slib-toolbar 的 1.25rem 呼吸间距,此处不覆盖 */
+.slib-toolbar { display: flex; gap: 0.625rem; align-items: center; flex-wrap: wrap; }
 .toolbar-spacer { flex: 1; }
 .seg-group { display: flex; border: 1px solid var(--sl-line); border-radius: 0.5rem; overflow: hidden; }
 .seg-btn {
@@ -390,14 +410,6 @@ onMounted(() => { void loadTasks() })
   font-variant-numeric: tabular-nums;
 }
 .seg-btn.on .stn { color: var(--sl-accent); }
-.task-foot {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  padding: 0.5rem 0.875rem;
-  border-top: 1px solid var(--sl-line);
-  font-size: 0.71875rem;
-}
 .c-center { text-align: center !important; }
 .mono { font-family: var(--font-mono, monospace); }
 .trigger-chip {
@@ -417,7 +429,8 @@ onMounted(() => { void loadTasks() })
 .task-actions { white-space: nowrap; }
 .result-time { font-size: 0.71875rem; color: var(--sl-ink-3); margin-bottom: 0.125rem; }
 .readonly-note {
-  margin: 0 0 0.625rem; padding: 0.5rem 0.75rem; border-radius: 0.375rem;
+  /* 横幅是归档项目下的末行固定区,与列表之间同走 1.25rem 呼吸间距 */
+  margin: 0 0 1.25rem; padding: 0.5rem 0.75rem; border-radius: 0.375rem;
   color: var(--sl-warn); background: rgb(var(--proof-rgb-warning) / 8%);
   border: 1px solid rgb(var(--proof-rgb-warning) / 25%); font-size: 0.75rem;
 }

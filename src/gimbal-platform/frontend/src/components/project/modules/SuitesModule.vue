@@ -1,7 +1,10 @@
-<!-- 三类项目共用的用例集列表；公共复制为领域操作，创建/执行按权限与能力显示。 -->
+<!-- 三类项目共用的场景集列表。外显按钮与 ⋯ 菜单的门控全部来自后端下发的
+     行级能力位(capabilities):组件只消费,不自行按 kind 判断;文案差异
+     (创建副本 / 复制到我的)只看 kind。运行先过预检;动作实现在
+     useSuiteActions(与详情页共用一份)。 -->
 <template>
-  <div>
-    <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共用例集不可直接运行，复制到我的后即可编辑与运行。</p>
+  <div class="list-frame__fill">
+    <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共场景集不可直接运行，复制到我的后即可编辑与运行。</p>
     <div class="slib-toolbar">
       <input
         v-model="q"
@@ -26,10 +29,12 @@
         <button type="button" class="seg-btn" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
       </div>
       <button v-if="canWrite" type="button" class="slib-create" data-testid="prj-suite-new"
-              @click="newSuiteInProject">在本项目新建用例集</button>
+              @click="newSuiteInProject">在本项目新建场景集</button>
     </div>
-    <div v-if="loading" class="empty">加载中…</div>
-    <div v-else-if="error" class="empty">加载失败 <button type="button" @click="reload">重试</button></div>
+    <!-- 列表体:固定骨架的滑轨体,卡片网格在其中滚动;加载 / 失败 / 空态同在其中 -->
+    <ListBody :reset-key="page">
+    <div v-if="loading" class="empty list-frame__state">加载中…</div>
+    <div v-else-if="error" class="empty list-frame__state">加载失败 <button type="button" @click="reload">重试</button></div>
     <div v-else-if="items.length" class="suite-grid" :class="{ 'suite-list': viewMode === 'list' }">
       <article
         v-for="s in items" :key="s.suiteId" class="suite-card"
@@ -39,12 +44,13 @@
         <header class="sc-tags">
           <span class="mode-chip" :class="s.mode">{{ MODE_LABEL[s.mode] || s.mode }}编排</span>
           <span v-if="s.isDraft" class="draft-chip">草稿</span>
+          <span v-if="s.hasPublicCopy" class="pub-chip">已有公共版</span>
         </header>
         <h3 class="sc-name">{{ s.name }}</h3>
         <p class="sc-desc">{{ s.description || '—' }}</p>
         <div class="sc-stats">
           <div class="sc-stat">
-            <span class="k">用例场景</span>
+            <span class="k">成员场景</span>
             <span class="v">{{ s.memberCount }}</span>
           </div>
           <div class="sc-stat"><span class="k">最近更新</span><span class="v">{{ s.updatedAt ? shortDateTime(s.updatedAt) : '—' }}</span></div>
@@ -59,25 +65,61 @@
         <footer class="sc-foot">
           <span class="sc-owner" :title="s.ownerName ?? undefined">{{ s.ownerName || '—' }}</span>
           <div class="sc-ops" @click.stop>
-            <button v-if="isPublic" type="button" class="view-btn" :data-testid="`prj-suite-copy-${s.suiteId}`" @click="copyToMine(s)">复制到我的</button>
-            <button v-if="canExecute" type="button" class="run-btn" :disabled="suiteRunning === s.suiteId"
+            <!-- 外显最多两个高频安全动作:运行(可跑即外显)/ 复制(不可跑时外显);
+                 其余进 ⋯ -->
+            <button v-if="capsOf(s).run" type="button" class="run-btn"
+                    :disabled="s.memberCount === 0"
+                    :title="s.memberCount === 0 ? '空场景集无可执行成员' : undefined"
                     :data-testid="`prj-suite-run-${s.suiteId}`"
-                    @click="runSuiteNow(s)">{{ suiteRunning === s.suiteId ? '执行中…' : '▶ 执行' }}</button>
+                    @click="openPreflight(s)"
+            >▶ 执行</button>
+            <button v-if="capsOf(s).copy && !capsOf(s).run" type="button" class="view-btn"
+                    :data-testid="`prj-suite-copy-${s.suiteId}`" @click="forkToMine(s)"
+            >{{ copyLabel }}</button>
             <button type="button" class="view-btn" :data-testid="`prj-suite-view-${s.suiteId}`"
                     @click="openSuite(s)">查看</button>
+            <RowActionsMenu
+              v-if="groupsOf(s).length"
+              :groups="groupsOf(s)"
+              :trigger-test-id="`prj-suite-more-${s.suiteId}`"
+              :item-test-id="(key: string) => `prj-suite-${key}-${s.suiteId}`"
+              @select="(key: string) => onMenuSelect(s, key)"
+            />
           </div>
         </footer>
       </article>
     </div>
-    <div v-else class="empty-cta">
-      <p>本项目还没有用例集。</p>
+    <div v-else class="empty-cta list-frame__state">
+      <p>本项目还没有场景集。</p>
     </div>
-    <Pagination
-      v-if="total > 1"
-      v-model:page="page"
-      v-model:page-size="pageSize"
-      :total="total"
-      show-page-size show-jump
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        bar
+        show-page-size show-jump
+      />
+    </div>
+
+    <!-- 运行预检(查依赖 / 凭证 / 估算 / 在途冲突)→ 发起后按模式跳批次或执行详情 -->
+    <SuiteRunPreflight
+      v-model:open="preflightOpen"
+      :suite-id="preflightId"
+      :running="running"
+      :project-id="projectId"
+      @run="onPreflightRun"
+      @locate="preflightOpen = false"
+    />
+    <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
+    <PromotionDialog
+      :open="!!promoTarget"
+      kind="suite"
+      :source-id="promoTarget?.id ?? ''"
+      :source-name="promoTarget?.name ?? ''"
+      @close="promoTarget = null"
+      @done="reload"
     />
   </div>
 </template>
@@ -85,14 +127,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { createProjectSuite, forkPublicSuite, runSuite, type SuiteSummary } from '@/api/suites'
+import { createProjectSuite, type SuiteSummary } from '@/api/suites'
 import { shortDateTime } from '@/utils/datetime'
 import { MODE_LABEL } from '@/utils/suiteStructure'
-import { executionEntryEnabled } from '@/router/projectModules'
 import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
-import { Pagination } from '@/components/ui/pagination'
+import { useSuiteActions } from '@/composables/useSuiteActions'
+import { COPY_LABEL, suiteCaps, suiteRowActions, type ProjectKind } from '@/utils/rowActions'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
+import RowActionsMenu from '@/components/RowActionsMenu.vue'
+import SuiteRunPreflight from '@/components/suites/SuiteRunPreflight.vue'
+import ShareDialog from '@/components/sharing/ShareDialog.vue'
+import PromotionDialog from '@/components/project/PromotionDialog.vue'
 import type { ProjectContext } from '@/api/projects'
 
 
@@ -103,19 +151,29 @@ const isPublic = computed(() => props.context.kind === 'public')
 const projectId = computed(() => props.context.id)
 const canWrite = computed(() =>
   props.context.effectivePermissions['project.content.write'] === true)
-/** 执行入口(§7 执行/调度;归档冻结 —— 切片 14 统一判定,与
- *  integrations/scenarios 同一投影):按钮级约束 */
-const canExecute = computed(() =>
-  executionEntryEnabled(props.context.capabilities, props.context.status))
+/** 只影响文案(创建副本 / 复制到我的);授权判断一律来自行级能力位 */
+const kind = computed<ProjectKind>(() =>
+  props.context.kind === 'private' || props.context.kind === 'public'
+    ? props.context.kind : 'normal')
+const copyLabel = computed(() => COPY_LABEL[kind.value])
+/** 行级能力位(后端下发);缺失(旧缓存)= 只读 */
+const capsOf = (s: SuiteSummary) => suiteCaps(s.capabilities)
+/** ⋯ 菜单:复制已外显(可复制且不可运行)时菜单不再重复给;空段已剔除 */
+function groupsOf(s: SuiteSummary) {
+  const c = capsOf(s)
+  const copyExternal = c.copy && !c.run
+  return suiteRowActions(s.capabilities, { kind: kind.value, hasPublicCopy: s.hasPublicCopy === true, isDraft: s.isDraft })
+    .map((g) => ({ ...g, items: g.items.filter((i) => !(copyExternal && i.key === 'copy')) }))
+    .filter((g) => g.items.length > 0)
+}
 
-// ── 用例集卡片流(切片 12 收敛:项目桶走项目路径列表,useServerList
+// ── 场景集卡片流(切片 12 收敛:项目桶走项目路径列表,useServerList
 // 防乱序范式 —— 搜索防抖/模式切换/翻页由骨架接管)─────────────────
 const {
   q, modeFilter, items, total, page, pageSize, loading, error, reload,
 } = useSuiteListView({ kind: 'project', projectId: projectId.value })
 const modeFilters = suiteModeFilters()
 const viewMode = ref<'grid' | 'list'>('grid')
-const suiteRunning = ref<number | null>(null)
 
 /** 最近执行徽章口径:有失败 → 坏;有通过 → 好;无记录 → 灰 */
 function latestRunTone(s: SuiteSummary): string {
@@ -126,36 +184,28 @@ function latestRunTone(s: SuiteSummary): string {
   return 'none'
 }
 
-async function copyToMine(s: SuiteSummary): Promise<void> {
-  try {
-    const out = await forkPublicSuite(s.suiteId)
-    toast.success(`已复制为我的用例集「${out.suiteName}」(${out.memberCount} 个成员)`)
-    void router.push(`/suites/${out.suiteId}`)
-  } catch (e) {
-    showError('复制', undefined, (e as Error).message)
-  }
-}
+const {
+  preflightOpen, preflightId, running, shareOpen, shareTarget, promoTarget,
+  openPreflight, forkToMine, onPreflightRun, onMenuSelect: runAction,
+} = useSuiteActions({ onMutated: () => void reload() })
 
-async function runSuiteNow(s: SuiteSummary): Promise<void> {
-  suiteRunning.value = s.suiteId
-  try {
-    await runSuite(s.suiteId)
-    toast.success(`已发起用例集执行:${s.name}`)
-  } catch (e) {
-    toast.error(`执行失败:${(e as Error).message}`)
-  } finally {
-    suiteRunning.value = null
+async function onMenuSelect(s: SuiteSummary, key: string): Promise<void> {
+  if (key === 'detail') return openSuite(s)
+  if (key === 'edit') {
+    void router.push(`/suites/${s.suiteId}/compose`)
+    return
   }
+  await runAction(s, key)
 }
 
 async function newSuiteInProject(): Promise<void> {
   if (projectId.value == null) return
   try {
     const s = await createProjectSuite(projectId.value)
-    toast.success(`已在项目中创建用例集:${s.name}`)
+    toast.success(`已在项目中创建场景集:${s.name}`)
     await router.push(`/suites/${s.suiteId}/compose`)
   } catch (e) {
-    showError('创建用例集', undefined, (e as Error).message)
+    showError('创建场景集', undefined, (e as Error).message)
   }
 }
 function openSuite(s: SuiteSummary): void {
@@ -166,8 +216,9 @@ onMounted(() => { void reload() })
 </script>
 
 <style scoped>
-/* 从 ProjectDetailView 迁移的工具条与卡片流样式(.slib-* 基座全局已有) */
-.slib-toolbar { display: flex; gap: 0.625rem; align-items: center; flex-wrap: wrap; margin-bottom: 0; }
+/* 从 ProjectDetailView 迁移的工具条与卡片流样式(.slib-* 基座全局已有);
+   下边距吃全局 .slib-toolbar 的 1.25rem 呼吸间距,此处不覆盖 */
+.slib-toolbar { display: flex; gap: 0.625rem; align-items: center; flex-wrap: wrap; }
 .seg-group { display: flex; border: 1px solid var(--sl-line); border-radius: 0.5rem; overflow: hidden; }
 .seg-btn {
   padding: 0.4375rem 0.75rem;
@@ -222,6 +273,13 @@ onMounted(() => { void reload() })
   background: var(--sl-warn-soft);
   color: var(--sl-warn);
 }
+.pub-chip {
+  font-size: 0.65625rem;
+  padding: 0.0625rem 0.5rem;
+  border-radius: 62.4375rem;
+  color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+}
 .sc-name { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--sl-ink); }
 .sc-desc {
   margin: 0;
@@ -254,7 +312,7 @@ onMounted(() => { void reload() })
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sc-ops { display: flex; gap: 0.5rem; }
+.sc-ops { display: flex; gap: 0.5rem; align-items: center; }
 .run-btn {
   font-size: 0.75rem;
   padding: 0.25rem 0.75rem;
@@ -278,5 +336,7 @@ onMounted(() => { void reload() })
 .view-btn:hover { border-color: var(--sl-accent); color: var(--sl-accent); }
 
 .empty { color: var(--sl-ink-3); margin: 0; }
+/* 公共说明行贴在工具条上方,留头区行距(滑轨体内的空态不吃这条) */
+.list-frame__fill > .empty { margin: 0 0 0.875rem; }
 .empty-cta { color: var(--sl-ink-3); }
 </style>

@@ -1,0 +1,306 @@
+/**
+ * SuitesModule — 三类项目共用的场景集列表。外显按钮与 ⋯ 菜单只随后端下发的
+ * 行级能力位变(组件不按 kind 判权,kind 只改复制文案);运行先过预检;
+ * 资源态(空成员 / 草稿)由行字段在前端禁用并说明原因,能力位不删项。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import SuitesModule from '@/components/project/modules/SuitesModule.vue'
+import * as suitesApi from '@/api/suites'
+import type { ProjectContext } from '@/api/projects'
+import type { SuiteCapabilities, SuiteSummary } from '@/api/suites'
+
+vi.mock('@/api/suites', () => ({
+  listProjectSuites: vi.fn(),
+  listSuites: vi.fn(),
+  createProjectSuite: vi.fn(),
+  createSuite: vi.fn(),
+  patchSuite: vi.fn(),
+  deleteSuite: vi.fn(),
+  runSuite: vi.fn(),
+  forkPublicSuite: vi.fn(),
+  validateSuite: vi.fn(),
+  postSuitePublish: vi.fn(),
+  deleteSuitePublish: vi.fn(),
+  suiteErrDetail: vi.fn((e: unknown) => {
+    const resp = (e as { response?: { data?: unknown } })?.response
+    return (resp?.data as Record<string, unknown> | undefined) ?? null
+  }),
+}))
+vi.mock('@/utils/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}))
+vi.mock('@/utils/confirmAction', () => ({
+  confirmAction: vi.fn().mockResolvedValue(true),
+  promptAction: vi.fn().mockResolvedValue(null),
+}))
+
+/** 行级能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表) */
+const CAPS = {
+  privateOwner: {
+    edit: true, run: true, copy: true, share: true, promote: true, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  normalPadmin: {
+    edit: true, run: true, copy: true, share: true, promote: false, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  publicReader: {
+    edit: false, run: false, copy: true, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+  archivedOwner: {
+    edit: false, run: false, copy: true, share: true, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+} satisfies Record<string, SuiteCapabilities>
+
+function suiteItem(
+  over: Partial<SuiteSummary> = {}, caps: SuiteCapabilities = CAPS.privateOwner,
+): SuiteSummary {
+  return {
+    suiteId: 9, name: '冒烟集', description: '上线前', visibility: 'private',
+    mode: 'aggregate', memberCount: 5, rev: 3, isDraft: false,
+    createdAt: null, updatedAt: null, latestRun: null,
+    capabilities: caps, hasPublicCopy: false,
+    ...over,
+  }
+}
+
+function ctxOf(kind: 'private' | 'normal' | 'public'): ProjectContext {
+  return {
+    id: 5, uid: 'pc-5', kind, name: '项目', isDefault: kind === 'private',
+    status: 'active', effectivePermissions: { 'project.content.write': kind !== 'public' },
+    capabilities: {}, configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
+  }
+}
+
+const stubs = {
+  // 菜单原语内联渲染(不 teleport),菜单项直接在本组件树里检索
+  DropdownMenu: { template: '<div><slot /></div>' },
+  DropdownMenuTrigger: { template: '<button><slot /></button>' },
+  DropdownMenuContent: { template: '<div><slot /></div>' },
+  DropdownMenuItem: { template: '<div><slot /></div>' },
+  DropdownMenuSeparator: { template: '<hr/>' },
+  DropdownMenuSub: { template: '<div><slot /></div>' },
+  DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
+  DropdownMenuSubContent: { template: '<div><slot /></div>' },
+  ShareDialog: {
+    props: ['open', 'resource'],
+    template: '<div v-if="open" data-testid="share-stub">{{ resource?.name }}</div>',
+  },
+  PromotionDialog: {
+    props: ['open', 'kind', 'sourceId', 'sourceName'],
+    template: '<div v-if="open" data-testid="promo-stub">{{ kind }}:{{ sourceName }}</div>',
+  },
+}
+
+async function mountModule(
+  rows: SuiteSummary[], kind: 'private' | 'normal' | 'public' = 'private') {
+  setActivePinia(createPinia())
+  vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
+    { items: rows, total: rows.length, page: 1, pageSize: 12 } as never)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/projects/:id/suites', component: { template: '<div/>' } },
+      { path: '/suites/:id', component: { template: '<div/>' } },
+      { path: '/suites/:id/compose', component: { template: '<div/>' } },
+      { path: '/executions', component: { template: '<div/>' } },
+    ],
+  })
+  const push = vi.spyOn(router, 'push')
+  // attachTo body:预检弹窗 teleport 目标(document 检索,Suites.test 同款惯例)
+  const w = mount(SuitesModule, {
+    props: { context: ctxOf(kind) },
+    attachTo: document.body,
+    global: { plugins: [router], stubs },
+  })
+  await flushPromises()
+  return { w, push }
+}
+type Mounted = Awaited<ReturnType<typeof mountModule>>
+
+/** 打开某行的 ⋯ 菜单 → 当前渲染的菜单项 key 集。菜单项由原语桩内联渲染为
+ *  div;卡片本体(article)与卡片自身按钮(button)不算菜单项。 */
+async function menuKeys(w: Mounted['w'], id = 9): Promise<string[]> {
+  await w.find(`[data-testid="prj-suite-more-${id}"]`).trigger('click')
+  await flushPromises()
+  return w.findAll('[data-testid^="prj-suite-"]')
+    .filter((e) => e.element.tagName === 'DIV' && e.attributes('data-testid')!.endsWith(`-${id}`))
+    .map((t) => t.attributes('data-testid')!.slice('prj-suite-'.length, -(`-${id}`).length))
+}
+const menuItem = (w: Mounted['w'], key: string, id = 9) =>
+  w.find(`[data-testid="prj-suite-${key}-${id}"]`)
+const body = (selector: string) =>
+  new DOMWrapper(document.querySelector(selector) as HTMLElement)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  document.body.innerHTML = ''
+})
+
+describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
+  it('可运行行:执行外显、复制进菜单;菜单 = 编排 / 重命名 / 执行 / 复制 / 分享 / 加入项目 / 发布 / 删除', async () => {
+    const { w } = await mountModule([suiteItem()])
+    expect(w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(true)
+    expect(w.find('button[data-testid="prj-suite-copy-9"]').exists()).toBe(false)
+    expect(w.find('[data-testid="suites-public-note"]').exists()).toBe(false)
+    expect(await menuKeys(w)).toEqual([
+      'detail', 'edit', 'rename', 'run', 'copy', 'share', 'promote', 'publish', 'delete'])
+    w.unmount()
+  })
+
+  it('不可运行行(公共读者 / 归档):复制外显(文案随 kind)、执行不在;外显后菜单不再重复给', async () => {
+    const pub = await mountModule([suiteItem({}, CAPS.publicReader)], 'public')
+    expect(pub.w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
+    expect(pub.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('复制到我的')
+    expect(pub.w.find('[data-testid="suites-public-note"]').exists()).toBe(true)
+    expect(await menuKeys(pub.w)).toEqual(['detail'])   // 复制已外显,菜单不重复
+    pub.w.unmount()
+
+    // 归档项目属主:执行 / 编辑 / 发布冻结,分享与复制保留
+    const arch = await mountModule([suiteItem({}, CAPS.archivedOwner)], 'private')
+    expect(arch.w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
+    expect(arch.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('创建副本')
+    expect(await menuKeys(arch.w)).toEqual(['detail', 'share'])
+    arch.w.unmount()
+  })
+
+  it('外显复制直接 fork 并进副本;菜单「进入画布编排」跳 compose', async () => {
+    vi.mocked(suitesApi.forkPublicSuite).mockResolvedValue(
+      { suiteId: 12, suiteName: '冒烟集 (副本)', memberCount: 5, mode: 'aggregate' })
+    const pub = await mountModule([suiteItem({}, CAPS.publicReader)], 'public')
+    await pub.w.find('button[data-testid="prj-suite-copy-9"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.forkPublicSuite).toHaveBeenCalledWith(9)
+    expect(pub.push).toHaveBeenCalledWith('/suites/12')
+    pub.w.unmount()
+
+    const own = await mountModule([suiteItem()])
+    await menuKeys(own.w)
+    await menuItem(own.w, 'edit').trigger('click')
+    await flushPromises()
+    expect(own.push).toHaveBeenCalledWith('/suites/9/compose')
+    own.w.unmount()
+  })
+
+  it('草稿:分享 / 发布 / 加入项目在菜单里置灰并说明原因(资源约束不删项)', async () => {
+    const { w } = await mountModule(
+      [suiteItem({ isDraft: true, memberCount: 0 }, CAPS.normalPadmin)], 'normal')
+    const keys = await menuKeys(w)
+    expect(keys).toContain('share')
+    expect(keys).toContain('publish')
+    expect(menuItem(w, 'share').attributes('disabled')).toBe('true')
+    expect(menuItem(w, 'share').attributes('title')).toContain('草稿不可分享')
+    expect(menuItem(w, 'publish').attributes('disabled')).toBe('true')
+    expect(menuItem(w, 'publish').attributes('title')).toContain('草稿不可发布')
+    w.unmount()
+  })
+
+  it('能力位缺失(旧回包)= 只读:只剩查看', async () => {
+    const { w } = await mountModule([{ ...suiteItem(), capabilities: undefined }])
+    expect(w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
+    expect(w.find('button[data-testid="prj-suite-copy-9"]').exists()).toBe(false)
+    expect(await menuKeys(w)).toEqual(['detail'])
+    w.unmount()
+  })
+})
+
+describe('SuitesModule — 动作', () => {
+  it('执行先过预检:切项目凭证按项目口径 validate,确认后带凭证来源发起', async () => {
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 5, estimatedRuns: 5,
+      runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    vi.mocked(suitesApi.runSuite).mockResolvedValue(
+      { batchId: 3, started: [{ executionId: 1 }], skipped: [] } as never)
+    const { w, push } = await mountModule([suiteItem()])
+    await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
+    await flushPromises()
+    // 默认个人凭证:validate 不带参(与后端缺省同义)
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.runSuite).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="suite-preflight-summary"]')?.textContent)
+      .toContain('5 个单元')
+
+    await body('[data-testid="pf-cred-source"]').setValue('project')
+    await flushPromises()
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(9, 'project')
+    await body('[data-testid="suite-preflight-run"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(9, { credentialSource: 'project' })
+    expect(push).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('空场景集:执行按钮置灰并说明;不弹预检', async () => {
+    const { w } = await mountModule([suiteItem({ memberCount: 0 })])
+    const run = w.find('[data-testid="prj-suite-run-9"]')
+    expect((run.element as HTMLButtonElement).disabled).toBe(true)
+    expect(run.attributes('title')).toContain('空场景集')
+    await run.trigger('click')
+    await flushPromises()
+    expect(suitesApi.validateSuite).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('菜单删除:确认后 deleteSuite 并重拉列表', async () => {
+    const { w } = await mountModule([suiteItem()])
+    vi.mocked(suitesApi.deleteSuite).mockResolvedValue(undefined as never)
+    await menuKeys(w)
+    await menuItem(w, 'delete').trigger('click')
+    await flushPromises()
+    expect(suitesApi.deleteSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.listProjectSuites).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+
+  it('发布遇成员未发布:点名待发布成员,不报泛化错误', async () => {
+    vi.mocked(suitesApi.postSuitePublish).mockRejectedValue(Object.assign(
+      new Error('成员场景未发布'), { response: { status: 422, data: {
+        code: 'suite_member_not_public', message: '成员场景未发布',
+        pendingMembers: ['登录'], pending: ['sc-login'],
+      } } }))
+    const { toast } = await import('@/utils/toast')
+    const { w } = await mountModule([suiteItem()])
+    await menuKeys(w)
+    await menuItem(w, 'publish').trigger('click')
+    await flushPromises()
+    expect(suitesApi.postSuitePublish).toHaveBeenCalledWith(9)
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('登录')
+    w.unmount()
+  })
+
+  it('分享 / 加入项目打开弹窗并带目标', async () => {
+    const first = await mountModule([suiteItem()])
+    await menuKeys(first.w)
+    await menuItem(first.w, 'share').trigger('click')
+    await flushPromises()
+    expect(first.w.find('[data-testid="share-stub"]').text()).toBe('冒烟集')
+    first.w.unmount()
+
+    const second = await mountModule([suiteItem()])
+    await menuKeys(second.w)
+    await menuItem(second.w, 'promote').trigger('click')
+    await flushPromises()
+    expect(second.w.find('[data-testid="promo-stub"]').text()).toBe('suite:冒烟集')
+    second.w.unmount()
+  })
+
+  it('列表加载失败给重试;重试成功上屏', async () => {
+    vi.mocked(suitesApi.listProjectSuites).mockRejectedValueOnce(new Error('network'))
+    const { w } = await mountModule([suiteItem()])
+    expect(w.text()).toContain('加载失败')
+    vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
+      { items: [suiteItem()], total: 1, page: 1, pageSize: 12 } as never)
+    const retry = w.findAll('button').find((b) => b.text() === '重试')!
+    await retry.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-suite-9"]').exists()).toBe(true)
+    w.unmount()
+  })
+})

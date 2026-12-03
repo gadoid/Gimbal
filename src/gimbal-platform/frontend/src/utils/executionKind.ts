@@ -6,7 +6,7 @@
  * 来源落地时加进本集合 —— 组件不散写这条判定。
  *
  * 「是不是 Suite 编排」是**另一个问题**:Suite 专属视图
- * (SuiteRunsTab / SuiteLibrary / 执行列表的 Suite 链接)按需直接比较
+ * (SuiteRunsTab / 场景集列表 / 执行列表的 Suite 链接)按需直接比较
  * `source_type === 'suite'`(与后端 suites 路由保留直接比较同理由 —
  * 那是 Suite 自身的展示语义,其他来源不该被当成 Suite 运行)。
  */

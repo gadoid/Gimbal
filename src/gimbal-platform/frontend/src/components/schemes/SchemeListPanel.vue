@@ -1,5 +1,6 @@
 <script setup lang="ts">
-/** 方案工作台左栏:列表(默认置顶)、选中、新建、重命名/复制/删除。 */
+/** 方案工作台左栏:列表(默认置顶)、选中、新建、重命名/复制/删除。
+ *  readonly(父场景能力位 edit=false):只看可选,不显新建与行操作。 */
 import type { SchemeV2 } from '@/api/scenario-composer'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,6 +11,7 @@ defineProps<{
   schemes: SchemeV2[]          // default 已置顶(后端保证)
   selectedId: string | null
   loading?: boolean
+  readonly?: boolean
 }>()
 defineEmits<{
   select: [schemeId: string]
@@ -37,7 +39,7 @@ defineEmits<{
       >
         <div class="scheme-main">
           <span class="scheme-name">{{ s.name }}</span>
-          <span class="scheme-ops" @click.stop>
+          <span v-if="!readonly" class="scheme-ops" @click.stop>
             <DropdownMenu>
               <DropdownMenuTrigger class="more-btn" title="更多操作">⋯</DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -61,9 +63,9 @@ defineEmits<{
     </ul>
     <div v-if="!schemes.length" class="empty-state">
       <p>还没有方案 — 默认方案始终全量基线执行,可复制派生微调。</p>
-      <Button size="sm" variant="outline" @click="$emit('create')">+ 新建方案</Button>
+      <Button v-if="!readonly" size="sm" variant="outline" @click="$emit('create')">+ 新建方案</Button>
     </div>
-    <footer class="list-footer">
+    <footer v-if="!readonly" class="list-footer">
       <Button size="sm" @click="$emit('create')">+ 新建方案</Button>
     </footer>
   </aside>

@@ -97,3 +97,78 @@ describe('Pagination — 分页条', () => {
     expect(w.find('[data-testid="pager-jump"]').exists()).toBe(false)
   })
 })
+
+/**
+ * bar = 列表页固定骨架的底栏模式。
+ * 钉住:0 条 / 单页恒渲染(底栏位置不随数据跳变)、左侧区间统计、
+ * #total 插槽替换统计、单页也能改每页行数;inline 用例见上。
+ */
+describe('Pagination — bar(固定底栏)', () => {
+  it('0 条与单页都渲染:统计回显总数,前后钮禁用', () => {
+    const zero = mount(Pagination, { props: { page: 1, total: 0, pageSize: 20, bar: true } })
+    expect(zero.find('nav').exists()).toBe(true)
+    expect(zero.find('[data-testid="pager-stats"]').text()).toBe('共 0 条')
+    expect((zero.find('button[aria-label="上一页"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((zero.find('button[aria-label="下一页"]').element as HTMLButtonElement).disabled).toBe(true)
+    zero.unmount()
+
+    const one = mount(Pagination, { props: { page: 1, total: 8, pageSize: 20, bar: true } })
+    expect(one.find('[data-testid="pager-stats"]').text()).toBe('第 1–8 条 · 共 8 条')
+    expect((one.find('button[aria-label="下一页"]').element as HTMLButtonElement).disabled).toBe(true)
+    one.unmount()
+  })
+
+  it('区间统计跟页码走;页码越界按钳位后的末页报', () => {
+    const w = mount(Pagination, { props: { page: 2, total: 45, pageSize: 20, bar: true } })
+    expect(w.find('[data-testid="pager-stats"]').text()).toBe('第 21–40 条 · 共 45 条')
+    w.unmount()
+
+    const last = mount(Pagination, { props: { page: 3, total: 45, pageSize: 20, bar: true } })
+    expect(last.find('[data-testid="pager-stats"]').text()).toBe('第 41–45 条 · 共 45 条')
+    last.unmount()
+
+    const over = mount(Pagination, { props: { page: 9, total: 45, pageSize: 20, bar: true } })
+    expect(over.find('[data-testid="pager-stats"]').text()).toBe('第 41–45 条 · 共 45 条')
+    over.unmount()
+  })
+
+  it('#total 插槽替换默认统计(页面自己的口径)', () => {
+    const w = mount(Pagination, {
+      props: { page: 1, total: 12, pageSize: 20, bar: true },
+      slots: { total: '<span data-testid="mine">共挂载 12 个集成任务</span>' },
+    })
+    expect(w.find('[data-testid="pager-stats"]').text()).toBe('共挂载 12 个集成任务')
+    expect(w.text()).not.toContain('共 12 条')
+    w.unmount()
+  })
+
+  it('bar + showPageSize:单页也有每页行数选择器,换值 emit', async () => {
+    const w = mount(Pagination, {
+      props: { page: 1, total: 3, pageSize: 20, bar: true, showPageSize: true },
+    })
+    const sel = w.find('[data-testid="pager-size"]')
+    expect(sel.exists()).toBe(true)
+    await sel.setValue('50')
+    expect(w.emitted('update:pageSize')?.[0]).toEqual([50])
+    w.unmount()
+  })
+
+  it('bar + showJump:多页才有跳转输入', () => {
+    const single = mount(Pagination, {
+      props: { page: 1, total: 3, pageSize: 20, bar: true, showJump: true },
+    })
+    expect(single.find('[data-testid="pager-jump"]').exists()).toBe(false)
+    single.unmount()
+
+    const multi = mount(Pagination, {
+      props: { page: 1, total: 45, pageSize: 20, bar: true, showJump: true },
+    })
+    expect(multi.find('[data-testid="pager-jump"]').exists()).toBe(true)
+    multi.unmount()
+  })
+
+  it('inline 模式不受 bar 用例影响:单页仍整体不渲染', () => {
+    const w = mount(Pagination, { props: { page: 1, total: 8, pageSize: 20 } })
+    expect(w.find('nav').exists()).toBe(false)
+  })
+})

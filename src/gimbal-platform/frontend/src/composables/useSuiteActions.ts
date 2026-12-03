@@ -1,0 +1,195 @@
+// useSuiteActions.ts — 场景集行操作的单一实现(项目场景集列表与详情页共用)。
+//
+// 覆盖 ⋯ 菜单与外显按钮背后的动作:运行(先过预检)、复制(fork 落我的默认
+// 私有空间)、重命名、分享、加入项目、发布、下架、删除。入口是否出现由
+// 行级能力位(utils/rowActions)决定;这里只做动作与错误人话,不判权。
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  deleteSuite, deleteSuitePublish, forkPublicSuite, patchSuite, postSuitePublish,
+  runSuite, suiteErrDetail,
+} from '@/api/suites'
+import { executionsBatchUrl } from '@/utils/links'
+import { toast } from '@/utils/toast'
+import { showError } from '@/utils/errorFallback'
+import { confirmAction, promptAction } from '@/utils/confirmAction'
+
+export interface SuiteActionTarget {
+  suiteId: number
+  name: string
+  hasPublicCopy?: boolean | null
+}
+
+export function useSuiteActions(opts: {
+  /** 写动作成功后的回调(列表重拉 / 详情重读) */
+  onMutated?: () => unknown
+} = {}) {
+  const router = useRouter()
+
+  // ── 运行:预检 → 分流跳转 ──────────────────────────────────────
+  const preflightOpen = ref(false)
+  const preflightId = ref(0)
+  const running = ref(false)
+
+  function openPreflight(s: SuiteActionTarget): void {
+    preflightId.value = s.suiteId
+    preflightOpen.value = true
+  }
+
+  async function onPreflightRun(
+    credentialSource?: 'personal' | 'project',
+    hooks: {
+      /** 发起前置(管理页:冲刷未保存改动) */
+      beforeRun?: () => Promise<void>
+      /** 试跑控制(only = 选中段;toNode = 串联只跑到某一步) */
+      control?: { only?: string[]; toNode?: string }
+    } = {},
+  ): Promise<void> {
+    if (!preflightId.value || running.value) return
+    running.value = true
+    try {
+      if (hooks.beforeRun) await hooks.beforeRun()
+      const r = await runSuite(preflightId.value, {
+        ...hooks.control,
+        ...(credentialSource ? { credentialSource } : {}),
+      })
+      preflightOpen.value = false
+      if ('started' in r) {
+        if (r.skipped.length) toast.error(`${r.skipped.length} 个成员被跳过(原因见批次)`)
+        toast.success(`批次已发起:${r.started.length} 个执行`)
+        void router.push(executionsBatchUrl(r.batchId))
+      } else {
+        toast.success(`编排执行已发起(#${r.executionId},${r.units} 个单元)`)
+        void router.push(`/executions/${r.executionId}`)
+      }
+    } catch (e) {
+      toast.error(`运行失败:${suiteErrDetail(e)?.message || (e as Error).message}`)
+    } finally {
+      running.value = false
+    }
+  }
+
+  // ── 复制(fork):落我的默认私有空间 ──────────────────────────────
+  async function forkToMine(s: SuiteActionTarget): Promise<void> {
+    try {
+      const out = await forkPublicSuite(s.suiteId)
+      toast.success(`已创建副本「${out.suiteName}」(${out.memberCount} 个成员)`)
+      void router.push(`/suites/${out.suiteId}`)
+    } catch (e) {
+      showError('复制', undefined, suiteErrDetail(e)?.message || (e as Error).message)
+    }
+  }
+
+  // ── 重命名(软校验:同名由后端 409 suite_name_conflict 透出)──────
+  async function rename(s: SuiteActionTarget): Promise<void> {
+    const name = await promptAction('场景集名称(1–128 字符)', '重命名场景集', { inputValue: s.name })
+    if (name === null) return
+    const trimmed = name.trim()
+    if (!trimmed || trimmed === s.name) return
+    try {
+      await patchSuite(s.suiteId, { name: trimmed })
+      toast.success(`已重命名为 ${trimmed}`)
+      opts.onMutated?.()
+    } catch (e) {
+      showError('重命名', undefined, suiteErrDetail(e)?.message || (e as Error).message)
+    }
+  }
+
+  // ── 发布 / 下架 ────────────────────────────────────────────────
+  async function publish(s: SuiteActionTarget): Promise<void> {
+    const ok = await confirmAction(
+      s.hasPublicCopy
+        ? `确认更新场景集 ${s.name} 的公共版？公共副本将被本版本覆盖。`
+        : `确认发布场景集 ${s.name} 到公共库？成员场景须已发布;发布后所有登录用户可见。`,
+      s.hasPublicCopy ? '更新公共版' : '发布到公共库',
+      { type: 'info', confirmButtonText: s.hasPublicCopy ? '更新' : '发布', cancelButtonText: '取消' },
+    )
+    if (!ok) return
+    try {
+      await postSuitePublish(s.suiteId)
+      toast.success(s.hasPublicCopy ? '已更新公共版' : '已发布')
+      opts.onMutated?.()
+    } catch (e) {
+      const det = suiteErrDetail(e)
+      // 成员场景未发布(不再级联代发布):按 pendingMembers 点名先发布成员
+      if (det?.code === 'suite_member_not_public') {
+        const pending = (det.pendingMembers as string[] | undefined) ?? []
+        toast.error(`有场景尚未发布,请先在场景列表发布:${pending.join('、')}`)
+        return
+      }
+      showError('发布', undefined, det?.message || (e as Error).message)
+    }
+  }
+
+  async function unpublish(s: SuiteActionTarget): Promise<void> {
+    const ok = await confirmAction(
+      `确认下架场景集 ${s.name} 的公共版？公共副本将被删除,他人列表立即移除;原件不受影响。`,
+      '下架公共版',
+      { type: 'warning', confirmButtonText: '下架', cancelButtonText: '取消' },
+    )
+    if (!ok) return
+    try {
+      await deleteSuitePublish(s.suiteId)
+      toast.success('已下架公共版')
+      opts.onMutated?.()
+    } catch (e) {
+      showError('下架', undefined, suiteErrDetail(e)?.message || (e as Error).message)
+    }
+  }
+
+  /** 删除;返回是否成功(详情页据此离开,失败留在原页)。 */
+  async function remove(s: SuiteActionTarget): Promise<boolean> {
+    const ok = await confirmAction(
+      `确认删除场景集 ${s.name}？成员场景不受影响,操作不可撤销。`,
+      '删除场景集',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+    if (!ok) return false
+    try {
+      await deleteSuite(s.suiteId)
+      toast.success(`已删除：${s.name}`)
+      opts.onMutated?.()
+      return true
+    } catch (e) {
+      showError('删除', undefined, suiteErrDetail(e)?.message || (e as Error).message)
+      return false
+    }
+  }
+
+  // ── 分享 / 加入项目(弹窗由宿主渲染;这里只管开关与目标)──────────
+  const shareOpen = ref(false)
+  const shareTarget = ref<{ type: 'suite'; id: string; name: string } | null>(null)
+  const promoTarget = ref<{ id: string; name: string } | null>(null)
+
+  function openShare(s: SuiteActionTarget): void {
+    shareTarget.value = { type: 'suite', id: String(s.suiteId), name: s.name }
+    shareOpen.value = true
+  }
+  function openPromotion(s: SuiteActionTarget): void {
+    promoTarget.value = { id: String(s.suiteId), name: s.name }
+  }
+
+  /** ⋯ 菜单分发(detail / edit 由宿主按路由上下文处理);返回是否已删除。 */
+  async function onMenuSelect(s: SuiteActionTarget, key: string): Promise<boolean> {
+    switch (key) {
+      case 'run': await openPreflight(s); return false
+      case 'copy': await forkToMine(s); return false
+      case 'rename': await rename(s); return false
+      case 'share': openShare(s); return false
+      case 'promote': openPromotion(s); return false
+      case 'publish': await publish(s); return false
+      case 'unpublish': await unpublish(s); return false
+      case 'delete': return remove(s)
+    }
+    return false
+  }
+
+  return {
+    preflightOpen, preflightId, running,
+    openPreflight, onPreflightRun,
+    forkToMine, rename, publish, unpublish, remove,
+    shareOpen, shareTarget, openShare,
+    promoTarget, openPromotion,
+    onMenuSelect,
+  }
+}

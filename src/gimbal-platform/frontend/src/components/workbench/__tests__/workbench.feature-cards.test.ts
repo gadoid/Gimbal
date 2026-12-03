@@ -111,7 +111,7 @@ beforeEach(async () => {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('功能页卡登记(§7 第 2 条:registry 集中注册)', () => {
-  it('普通用户:公共卡进网格(含新增的用例集×2/通知),三张能力门卡完全不出现', async () => {
+  it('普通用户:公共卡进网格(含新增的场景集×2/通知),三张能力门卡完全不出现', async () => {
     const w = mountPage()
     await waitCard(w, 'services')
     for (const id of ['services', 'auths', 'adaptations', 'runner',

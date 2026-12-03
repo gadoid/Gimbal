@@ -8,7 +8,7 @@
      收敛为「续期」+ ⋯ 菜单;三个自绘 modal → ui/Dialog;重新生成/吊销
      走 confirmAction(原生 confirm 退役)。 -->
 <template>
-  <div class="ptp" data-testid="project-tokens">
+  <div class="ptp list-frame__fill" data-testid="project-tokens">
     <div class="head">
       <span class="label">项目令牌</span>
       <span class="quota" :class="{ full: quota.used >= quota.limit }" data-testid="prj-tok-quota">
@@ -22,13 +22,15 @@
       外部系统(CI / Agent)用项目令牌只能读和执行本项目内容,恒用项目凭证;负责人须是项目管理员,
       失格(移出 / 降级 / 停用)时令牌暂不可用,换绑后自动恢复。
     </p>
-    <p v-if="loading" class="hint">加载中…</p>
-    <div v-else-if="!rows.length" class="empty-cta" data-testid="prj-tok-empty">
+    <!-- 列表体:固定骨架的滑轨体,令牌卡片在其中滚动;客户端分页 -->
+    <ListBody :reset-key="page">
+    <p v-if="loading" class="hint list-frame__state">加载中…</p>
+    <div v-else-if="!rows.length" class="empty-cta list-frame__state" data-testid="prj-tok-empty">
       <p>尚未签发项目令牌。</p>
       <Button v-if="canManage" variant="outline" size="sm" @click="openCreate">+ 签发令牌</Button>
     </div>
     <div v-else class="list">
-      <div v-for="t in rows" :key="t.id" class="tok-card" :class="{ dead: t.status === 'revoked' }"
+      <div v-for="t in paged" :key="t.id" class="tok-card" :class="{ dead: t.status === 'revoked' }"
            :data-testid="`prj-tok-${t.id}`">
         <!-- 主行:身份 + 状态 -->
         <div class="row-main">
@@ -77,6 +79,17 @@
           </DropdownMenu>
         </div>
       </div>
+    </div>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="rows.length"
+        bar
+        show-page-size
+        show-jump
+      />
     </div>
 
     <!-- 签发 / 编辑范围(原生控件:选择器/勾选集走轻量面) -->
@@ -188,6 +201,9 @@ import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
+import { useClientPager } from '@/composables/useClientPager'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 const props = defineProps<{ projectId: number; canManage: boolean }>()
@@ -202,6 +218,8 @@ const STATUS_TONE: Record<string, string> = {
 const auth = useAuthStore()
 const myId = computed(() => auth.currentUser?.id ?? null)
 const rows = ref<ProjectTokenItem[]>([])
+/** 令牌列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
+const { page, pageSize, paged } = useClientPager(() => rows.value, 20, 'prj-tokens')
 const quota = ref({ used: 0, limit: 5 })
 const loading = ref(true)
 const members = ref<ProjectMember[]>([])
@@ -409,7 +427,9 @@ watch(() => props.projectId, () => void load())
 </script>
 
 <style scoped>
-.ptp { display: flex; flex-direction: column; gap: 0.625rem; }
+.ptp { display: flex; flex-direction: column; gap: 0.875rem; }
+/* 说明行与令牌卡列表之间的呼吸间距:0.875(容器 gap) + 0.375 = 1.25rem */
+.list-frame__body { margin-top: 0.375rem; }
 .head { display: flex; align-items: center; gap: 0.625rem; }
 .label { font-size: 0.8125rem; font-weight: 600; color: var(--sl-ink); }
 .quota {

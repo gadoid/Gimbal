@@ -86,7 +86,7 @@ const filtered = computed(() => {
     || u.display_name.toLowerCase().includes(kw))
 })
 const typeLabel = computed(() =>
-  props.resource?.type === 'suite' ? '用例组' : '场景')
+  props.resource?.type === 'suite' ? '场景集' : '场景')
 
 watch(() => props.open, (open) => {
   if (!open || !props.resource) return

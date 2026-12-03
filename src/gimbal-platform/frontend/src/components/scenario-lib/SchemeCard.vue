@@ -19,8 +19,10 @@
         v-if="editing !== 'nRuns'"
         type="button"
         class="mini-badge"
-        :aria-label="`修改执行次数(当前 ${scheme.options.n_runs})`"
-        @click.stop="startEdit('nRuns')"
+        :disabled="!canEdit"
+        :aria-label="canEdit ? `修改执行次数(当前 ${scheme.options.n_runs})` : `执行次数 ${scheme.options.n_runs}`"
+        :title="canEdit ? undefined : '只读:当前权限不可修改方案'"
+        @click.stop="canEdit && startEdit('nRuns')"
       >次数 <b>{{ scheme.options.n_runs }}</b></button>
       <span v-else class="mini-badge editing">
         <input
@@ -39,8 +41,10 @@
         v-if="editing !== 'parallel'"
         type="button"
         class="mini-badge"
-        :aria-label="`修改并发数(当前 ${scheme.options.parallel})`"
-        @click.stop="startEdit('parallel')"
+        :disabled="!canEdit"
+        :aria-label="canEdit ? `修改并发数(当前 ${scheme.options.parallel})` : `并发数 ${scheme.options.parallel}`"
+        :title="canEdit ? undefined : '只读:当前权限不可修改方案'"
+        @click.stop="canEdit && startEdit('parallel')"
       >并发 <b>{{ scheme.options.parallel }}</b></button>
       <span v-else class="mini-badge editing">
         <input
@@ -55,7 +59,7 @@
           @keyup.esc="cancel"
         />
       </span>
-      <button type="button" class="run-link" :disabled="running"
+      <button v-if="canRun" type="button" class="run-link" :disabled="running"
         @click.stop="$emit('run', scheme)">{{ running ? '执行中…' : '▶ 执行' }}</button>
     </div>
   </div>
@@ -67,13 +71,17 @@ import { toast } from '@/utils/toast'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import { relTime } from '@/utils/datetime'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   scheme: SchemeV2
   lastRun: { status: string; at: string | null } | null
   /** FE-01:该方案的执行在飞中(宿主 doRunScheme busy 集)→ 按钮禁用,
    *  双击不再重复派发(对被绑第三方是真实重复副作用)。 */
   running?: boolean
-}>()
+  /** 行级能力位:次数 / 并发可改(父场景 edit);运行入口(父场景 run)。
+   *  只读成员 = 不可改但可跑(edit=false、run=true 是合法组合)。 */
+  canEdit?: boolean
+  canRun?: boolean
+}>(), { canEdit: true, canRun: true })
 const emit = defineEmits<{
   run: [scheme: SchemeV2]
   update: [scheme: SchemeV2, patch: { nRuns?: number; parallel?: number }]

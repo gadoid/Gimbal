@@ -2,8 +2,10 @@
  *
  * 覆盖:空白画布自动弹 11 说明 +「从空白开始」关闭;首次拖入创建草稿
  * 并换 URL(同记录 alias,组件复用);连线推断(串联/环拒绝);完成编排
- * 命名转正(patchSuite clearDraft)→ 进管理页;非属主访问画布路由
- * 重定向到管理页;已有 Suite 按 mode 回归合成画布连线。
+ * 命名转正(patchSuite clearDraft)→ 进管理页;两态可编辑位:已有对象按
+ * 详情能力位 edit(edit=false 访问画布路由重定向到管理页;无能力位回包同样
+ * 不放行),保存回包 edit=false 后不再落库;加载失败留在本页重试、不拿新草稿
+ * 顶替;新建对象以首次落库成功为可编辑。
  * jsdom 无法模拟连线手势:addEdge 经 defineExpose 作为测试边界驱动。 */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
@@ -80,10 +82,23 @@ function draftSummary(over: Partial<suitesApi.SuiteSummary> = {}): suitesApi.Sui
   }
 }
 
+/** 行级能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表) */
+const CAPS = {
+  privateOwner: {
+    edit: true, run: true, copy: true, share: true, promote: true, publish: true,
+    unpublish: false, transfer: false, delete: true,
+  },
+  readonlyMember: {
+    edit: false, run: true, copy: true, share: false, promote: false, publish: false,
+    unpublish: false, transfer: false, delete: false,
+  },
+} satisfies Record<string, suitesApi.SuiteCapabilities>
+
 function detailOf(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.SuiteDetail {
   return {
     ...draftSummary({ suiteId: 5, name: '下单链', rev: 4, mode: 'chain' }),
     access: 'owner', canEdit: true, canRun: true, canShare: true,
+    capabilities: CAPS.privateOwner, hasPublicCopy: false,
     modeConfig: { units: {} },
     members: [
       { scenarioId: 'sc-a', name: 'A', module: 'fin', visibility: 'private',
@@ -277,28 +292,136 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
     w.unmount()
   })
 
-  it('非属主访问画布路由 → 重定向到管理页只读态', async () => {
-    vi.mocked(suitesApi.getSuite).mockResolvedValue(
-      // S7.4:ref 只读形态退役,非属主重定向用公共形态钉
-      detailOf({ canEdit: false, access: 'public', visibility: 'public' }))
-    const router = routerAt('/suites/5/compose')
-    await router.isReady()
-    const replace = vi.spyOn(router, 'replace')
-    const w = mount(SuiteCompose, {
-      global: { plugins: [router], stubs: { RouterLink: linkStub } },
-    })
-    await flushPromises()
-    expect(replace).toHaveBeenCalledWith('/suites/5')
-    w.unmount()
+  it('只读成员(edit=false)访问画布路由 → 重定向到管理页只读态;无能力位回包同样不放行', async () => {
+    const cases: Partial<suitesApi.SuiteDetail>[] = [
+      { canEdit: false, access: 'public', visibility: 'public', capabilities: CAPS.readonlyMember },
+      // 能力位缺失(旧回包)= 不可编辑(fail-closed)
+      { capabilities: null },
+    ]
+    for (const over of cases) {
+      vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf(over))
+      const router = routerAt('/suites/5/compose')
+      await router.isReady()
+      const replace = vi.spyOn(router, 'replace')
+      const w = mount(SuiteCompose, {
+        global: { plugins: [router], stubs: { RouterLink: linkStub } },
+      })
+      await flushPromises()
+      expect(replace).toHaveBeenCalledWith('/suites/5')
+      expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
+      w.unmount()
+      vi.restoreAllMocks()
+    }
   })
 
   it('已有 Suite 按 mode 回归合成画布连线:chain → 状态条直接识别为串联', async () => {
+    vi.useFakeTimers()
     vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
-    const { w } = await mountCompose('/suites/5/compose')
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(detailOf({ rev: 5 }))
+    const { w, router } = await mountCompose('/suites/5/compose')
+    const replace = vi.spyOn(router, 'replace')
     expect(w.find('[data-testid="suite-compose-node-sc-a"]').exists()).toBe(true)
     const status = w.find('[data-testid="suite-compose-status"]').text()
     expect(status).toContain('串联')
     expect(status).toContain('2 单元')
+    // 可编辑:改动经自动保存落库
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    vi.advanceTimersByTime(900)
+    vi.advanceTimersByTime(900)
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)
+    expect(replace).not.toHaveBeenCalled()
+    w.unmount()
+    vi.useRealTimers()
+  })
+})
+
+describe('SuiteCompose — 加载失败与可编辑位刷新', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    localStorage.setItem('suite-compose-guide-off', '1')
+    vi.useFakeTimers()
+  })
+
+  it('详情加载失败:留在本页给重试,不重定向、不新建草稿顶替;重试成功后可编排', async () => {
+    vi.mocked(suitesApi.getSuite).mockRejectedValueOnce(new Error('network'))
+    const { w, router } = await mountCompose('/suites/5/compose')
+    const replace = vi.spyOn(router, 'replace')
+
+    expect(w.find('[data-testid="suite-compose-load-error"]').text()).toContain('加载失败')
+    expect(replace).not.toHaveBeenCalled()
+    // 加载失败时拖入:不上屏、不落库(不给保存不上去的幽灵节点),就地提示
+    const { toast } = await import('@/utils/toast')
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.createSuite).not.toHaveBeenCalled()
+    expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="suite-compose-node-sc-login"]').exists()).toBe(false)
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('尚未加载成功')
+
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(detailOf({ rev: 5 }))
+    await w.find('[data-testid="suite-compose-retry"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.getSuite).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid="suite-compose-load-error"]').exists()).toBe(false)
+    expect(w.find('[data-testid="suite-compose-node-sc-a"]').exists()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
+
+    // 重试成功 = 可编辑:拖入经自动保存落库
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    vi.advanceTimersByTime(900)
+    vi.advanceTimersByTime(900)
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)
+    w.unmount()
+    vi.useRealTimers()
+  })
+
+  it('保存回包能力位 edit=false(权限被收回)→ 此后改动不再落库', async () => {
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(
+      detailOf({ rev: 5, capabilities: CAPS.readonlyMember }))
+    const { w } = await mountCompose('/suites/5/compose')
+
+    const flush = async () => {
+      vi.advanceTimersByTime(900)
+      vi.advanceTimersByTime(900)
+      await flushPromises()
+    }
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    await flush()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)
+
+    // 回包 edit=false:后续拖入 / 改名都不再发写请求
+    await w.find('[data-testid="suite-drawer-add-sc-order"]').trigger('click')
+    await flushPromises()
+    await flush()
+    const name = w.find('[data-testid="suite-compose-name"]')
+    await name.setValue('改名')
+    await name.trigger('change')
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)
+    expect(suitesApi.patchSuite).not.toHaveBeenCalled()
+    w.unmount()
+    vi.useRealTimers()
+  })
+
+  it('新建:首次落库(创建门)失败 → 不上屏、不换 URL;成功后翻开可编辑', async () => {
+    vi.mocked(suitesApi.createSuite).mockRejectedValueOnce(
+      Object.assign(new Error('forbidden'), { response: { data: { code: 'project_create_denied' } } }))
+    const { w, router } = await mountCompose('/suites/new')
+    const replace = vi.spyOn(router, 'replace')
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.createSuite).toHaveBeenCalledTimes(1)
+    expect(w.find('[data-testid="suite-compose-node-sc-login"]').exists()).toBe(false)
+    expect(w.find('[data-testid="suite-compose-empty"]').exists()).toBe(true)
+    expect(replace).not.toHaveBeenCalled()
     w.unmount()
   })
 })

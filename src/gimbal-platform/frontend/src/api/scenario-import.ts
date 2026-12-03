@@ -113,9 +113,19 @@ export interface ImportMapping {
   createName?: string
 }
 
-export function importPrecheck(bundle: unknown): Promise<ImportPrecheck> {
+/** 导入目标:带 ``projectId`` 走项目路径(§9 R3:导入入口显式指定归属,
+ *  三 kind 创建门在落库端点);缺省 = 全局面(落导入人默认私有空间)。 */
+function importBase(projectId?: number | null): string {
+  return projectId != null
+    ? `/projects/${projectId}/scenarios/import`
+    : '/scenarios/import'
+}
+
+export function importPrecheck(
+  bundle: unknown, opts: { projectId?: number | null } = {},
+): Promise<ImportPrecheck> {
   return http
-    .post<ImportPrecheck>('/scenarios/import/precheck', { bundle })
+    .post<ImportPrecheck>(`${importBase(opts.projectId)}/precheck`, { bundle })
     .then((r) => r.data)
 }
 
@@ -124,8 +134,8 @@ export function importScenario(payload: {
   mappings?: ImportMapping[]
   idMode?: 'keep' | 'new'
   newId?: string
-}): Promise<ImportResult> {
+}, opts: { projectId?: number | null } = {}): Promise<ImportResult> {
   return http
-    .post('/scenarios/import', payload)
+    .post(importBase(opts.projectId), payload)
     .then((r) => r.data)
 }

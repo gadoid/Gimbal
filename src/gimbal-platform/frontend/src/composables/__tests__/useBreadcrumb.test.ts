@@ -29,7 +29,7 @@ describe('buildCrumbs — 项目族', () => {
     expect(segs[0]!.to).toBe('/projects/7')
     expect(segs[0]!.kind).toBe('root')
     expect(segs[1]!.to).toBeUndefined()
-    expect(labels('/projects/7/suites', { projectId: '7', module: 'suites' })[1]).toBe('用例集')
+    expect(labels('/projects/7/suites', { projectId: '7', module: 'suites' })[1]).toBe('场景集')
     expect(labels('/projects/7/access', { projectId: '7', module: 'access' })[1]).toBe('成员与令牌')
   })
 
@@ -84,18 +84,18 @@ describe('buildCrumbs — 场景族(编辑流 + 详情)', () => {
 })
 
 describe('buildCrumbs — 套件族', () => {
-  it('套件管理:项目名 / 用例集 / 套件名(末段不可点)', () => {
+  it('套件管理:项目名 / 场景集 / 套件名(末段不可点)', () => {
     const segs = crumbs('/suites/3', { id: '3' })
-    expect(segs.map((s) => s.label)).toEqual(['项目 A', '用例集', '冒烟集'])
+    expect(segs.map((s) => s.label)).toEqual(['项目 A', '场景集', '冒烟集'])
     expect(segs[1]!.to).toBe('/projects/7/suites')
     expect(segs[2]!.to).toBeUndefined()
   })
 
   it('套件编排:… / 套件名(可点)/ 编排;未解析回退「套件 #id」', () => {
     const segs = crumbs('/suites/3/compose', { id: '3' })
-    expect(segs.map((s) => s.label)).toEqual(['项目 A', '用例集', '冒烟集', '编排'])
+    expect(segs.map((s) => s.label)).toEqual(['项目 A', '场景集', '冒烟集', '编排'])
     expect(segs[2]!.to).toBe('/suites/3')
-    expect(labels('/suites/55', { id: '55' })).toEqual(['私有空间', '用例集', '套件 #55'])
+    expect(labels('/suites/55', { id: '55' })).toEqual(['私有空间', '场景集', '套件 #55'])
   })
 })
 

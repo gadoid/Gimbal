@@ -68,7 +68,7 @@
     <section v-if="context.isDefault" class="set-section" data-testid="prj-settings-default-space">
       <h2>默认空间</h2>
       <p class="hint">
-        这是你的<b>默认私有空间</b>:新建场景 / 用例集等未显式指定归属的内容,
+        这是你的<b>默认私有空间</b>:新建场景 / 场景集等未显式指定归属的内容,
         一律落在这里(§4:每用户恰一个,缺省归属是契约规则)。
       </p>
     </section>
@@ -174,7 +174,7 @@ async function unarchive(): Promise<void> {
 
 async function removeProject(): Promise<void> {
   const ok = await confirmAction(
-    `删除项目「${props.context.name}」?成员关系随项目消失;项目内有场景 / 用例集 / 集成任务时会被拒绝,须先清空或迁走。`,
+    `删除项目「${props.context.name}」?成员关系随项目消失;项目内有场景 / 场景集 / 集成任务时会被拒绝,须先清空或迁走。`,
     '删除项目',
     { danger: true, confirmButtonText: '删除' },
   )

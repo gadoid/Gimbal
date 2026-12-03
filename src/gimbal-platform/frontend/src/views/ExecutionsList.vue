@@ -18,8 +18,18 @@
      * 原型页尾图例(台账定位 + 信号口径)与 KPI 口径行已并入页头/KPI 带
        的问号弹层(逐页收纳),页内不再常驻说明段 -->
 <template>
-  <ListPage title="执行记录" icon="history" width="wide"
+  <ListPage title="执行记录" icon="history" width="wide" frame card :reset-key="page"
     :subtitle="pageTip">
+    <!-- 分析组数据范围徽章(原范围条,2026-12-03 三轮精简:只读徽章,
+         移入标题组问号后;范围由 URL 承载(?projectId=),回全局走侧栏入口 / 深链) -->
+    <template #title-badge>
+      <span class="scope-badge" data-testid="exec-scope-badge">
+        数据范围：{{ filterProjectId ? projectScopeName : '全局' }}
+      </span>
+    </template>
+    <!-- KPI 带 / 筛选行 / 批次横幅都落固定区(toolbar):列表体在滑轨里滚,
+         这三段与页头、底部分页条都不动 -->
+    <template #toolbar>
     <!-- ── KPI 带(§3.5;一张白卡,竖线分隔;execution 级量)────────── -->
     <div v-if="summary" class="kpi-band" data-testid="exec-kpi-band">
       <div class="kpi">
@@ -52,7 +62,7 @@
       </div>
       <!-- 指标口径:原 kpi-foot 常驻行,逐页收纳批收进问号弹层 -->
       <div class="kpi-tip">
-        <QTip text="计数为本人口径(owner 硬隔离,聚合不突破个体)· 通过率由筛选结果重算:搜执行号 = 该单用例口径,批次 = 批内全部执行 · 点「查询」生效 · 列表每 10s 刷新" />
+        <QTip text="计数为本人口径(owner 硬隔离,聚合不突破个体)· 通过率由筛选结果重算:搜执行号 = 该单条执行口径,批次 = 批内全部执行 · 点「查询」生效 · 列表每 10s 刷新" />
       </div>
     </div>
 
@@ -60,7 +70,7 @@
          改制:筛选条件改动不再即时生效,统一点「查询」发起
          (选中即查询会连打请求,且看不出哪个条件组合产出了当前列表);
          批次 chip 来自信号列点选,选 + 查一步到位,仍即时生效。 -->
-    <div class="filter-row">
+    <div class="filter-row w-full">
       <input v-model="query" class="filter-search" data-testid="exec-filter-search"
         placeholder="搜索场景 / 执行号" @keyup.enter="applyFilters" />
       <select v-model="filterStatus" class="filter-select" data-testid="exec-filter-status">
@@ -77,11 +87,6 @@
         批次 {{ filterBatch }}
         <button class="batch-clear" title="清除批次筛" @click="clearBatch">×</button>
       </span>
-      <!-- 项目详情头卡深链 ?projectId=,chip 可清除 -->
-      <span v-if="filterProjectId" class="batch-chip" data-testid="exec-project-chip">
-        项目 #{{ filterProjectId }}
-        <button class="batch-clear" title="清除项目筛" data-testid="exec-project-clear" @click="clearProject">×</button>
-      </span>
       <Button size="sm" class="h-7" data-testid="exec-apply" @click="applyFilters">查询</Button>
       <span class="filter-spacer"></span>
       <span class="filter-count">
@@ -91,17 +96,17 @@
 
     <!-- 批次汇总横幅——批次筛生效时显示
          成员状态计数与时间跨度(只算本人可见的成员) -->
-    <div v-if="appliedBatch && batchInfo" class="batch-banner mt-3.5" data-testid="exec-batch-banner">
+    <div v-if="appliedBatch && batchInfo" class="batch-banner w-full" data-testid="exec-batch-banner">
       <span class="batch-banner-title">批次 {{ batchInfo.batchId }}</span>
       <span>共 {{ batchInfo.total }} 条</span>
       <span v-for="(n, st) in batchInfo.counts" :key="st"
             :class="['batch-count', `status-${st}`]">{{ executionStatusText(String(st)) }} {{ n }}</span>
       <span class="batch-span">{{ batchSpanText }}</span>
     </div>
+    </template>
 
-    <div v-if="store.loading && store.list.length === 0" class="loading-state mt-3.5">加载中…</div>
-    <div v-else-if="filtered.length > 0" class="lib-card mt-3.5">
-      <Table class="exec-table min-w-[73.75rem] table-fixed">
+    <div v-if="store.loading && store.list.length === 0" class="loading-state list-frame__state">加载中…</div>
+    <Table v-else-if="filtered.length > 0" class="exec-table min-w-[73.75rem] table-fixed" wrapper-class="overflow-visible">
         <TableHeader>
           <TableRow>
             <TableHead class="w-[7%]">#</TableHead>
@@ -164,7 +169,7 @@
                   type="button"
                   class="fail-link"
                   :data-testid="`exec-failed-${row.id}`"
-                  title="查看失败用例"
+                  title="查看失败明细"
                   @click.stop="open(row.id, true)"
                 >{{ row.failed }}</button>
                 <template v-else>{{ row.failed }}</template>
@@ -252,29 +257,27 @@
           </TableRow>
         </template>
       </TableBody>
-      </Table>
-    </div>
+    </Table>
 
-    <Alert v-else-if="store.lastError" variant="destructive" class="mt-3.5">
+    <Alert v-else-if="store.lastError" variant="destructive" class="list-frame__state">
       <AlertTitle>加载执行记录失败：{{ store.lastError }}</AlertTitle>
     </Alert>
-    <div v-else class="empty-state mt-3.5">
+    <div v-else class="empty-state list-frame__state">
       <p>暂无执行记录 — 在执行器组一队,或在场景编排页点「运行」</p>
       <Button variant="outline" size="sm" class="mt-2" @click="router.push(runnerUrl())">去执行器</Button>
     </div>
 
-    <!-- 原固定 limit 200 截断 → 服务端真分页 -->
-    <div v-if="pageCount > 1 || store.total > 0" class="exec-pager">
+    <!-- 原固定 limit 200 截断 → 服务端真分页;底栏恒在(空态也占位) -->
+    <template #footer>
       <Pagination
         v-model:page="page"
         v-model:page-size="pageSize"
         :total="store.total"
+        bar
         show-page-size
         show-jump
       />
-    </div>
-
-    <!-- ═══ 页尾图例已并入页头问号弹层(逐页收纳批) ═══════════ -->
+    </template>
   </ListPage>
 </template>
 
@@ -294,6 +297,7 @@ import { executionStatusText, isTerminalExecutionStatus } from '@/utils/executio
 import { isScenarioBacked } from '@/utils/executionKind'
 import { executionUrl, runnerUrl } from '@/utils/links'
 import { showError } from '@/utils/errorFallback'
+import { getProject } from '@/api/projects'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Alert, AlertTitle } from '@/components/ui/alert'
@@ -348,7 +352,7 @@ const scopeStats = computed(() => {
 const rateScopeLabel = computed(() => {
   if (appliedBatch.value) return `批次 ${shortBatch(appliedBatch.value)} 内全部执行`
   const q = appliedQ.value.trim()
-  if (/^\d+$/.test(q)) return `执行号 ${q}* 的全部用例`
+  if (/^\d+$/.test(q)) return `执行号 ${q}* 的全部执行`
   return '当前筛选到的执行'
 })
 
@@ -394,7 +398,6 @@ const appliedBatch = ref(filterBatch.value)
 //    每页行数存用户偏好)───────────────────────────────────────────
 const page = ref(1)
 const { pageSize } = usePagerSize('executions', 10)
-const pageCount = computed(() => Math.max(1, Math.ceil(store.total / pageSize.value)))
 watch(page, () => { void fetchFiltered().catch(() => undefined) })
 watch(pageSize, () => {
   if (page.value !== 1) page.value = 1
@@ -487,10 +490,27 @@ function clearBatch() {
   filterBatch.value = ''
   applyFilters()
 }
-function clearProject() {
-  filterProjectId.value = null
-  applyFilters()
-}
+
+// V1.2 §2:分析组入口范围由 URL 显式承载 —— 侧栏分析组入口(项目态带
+// ?projectId=)与顶部切换器在分析组页原地换范围都是同实例 query 变更,
+// 这里统一同步为筛选并从第一页重读。
+watch(() => route.query.projectId, (v) => {
+  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : null
+  if (n === filterProjectId.value) return
+  filterProjectId.value = n
+  if (page.value !== 1) page.value = 1 // watch(page) 拉取
+  else void fetchFiltered()
+})
+
+/** 分析组数据范围徽章的项目名(§3.4 防迷路:显示名而非裸编号);拉取失败
+ *  回落「项目 #N」。 */
+const projectScopeName = ref('')
+watch(filterProjectId, (id) => {
+  projectScopeName.value = id != null ? `项目 #${id}` : ''
+  if (id == null) return
+  getProject(id).then((p) => { projectScopeName.value = p.name })
+    .catch(() => undefined)
+}, { immediate: true })
 
 /** 窄列里的批号截断(b-<ts36>-<rand4> → 尾段即可辨认) */
 function shortBatch(b: string): string {
@@ -612,7 +632,7 @@ onUnmounted(() => {
 /* ── KPI 带(§3.5 原型:一张白卡,指标间细竖线)─────────────────── */
 .kpi-band {
   display: flex; flex-wrap: wrap;
-  margin-top: 0.875rem;
+  width: 100%;
   background: var(--c-surface); border: 1px solid var(--sl-line); border-radius: 0.625rem;
   box-shadow: 0 1px 2px rgba(16, 21, 28, 0.04);
 }
@@ -640,7 +660,8 @@ onUnmounted(() => {
 /* ── 筛选行 ─────────────────────────────────────────────────────── */
 .filter-row {
   display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
-  margin-top: 0.75rem;
+  width: 100%;
+  margin-top: 0.375rem;
 }
 .filter-search {
   width: 13.125rem; padding: 0.3125rem 0.625rem; font-size: 0.75rem;
@@ -694,6 +715,20 @@ onUnmounted(() => {
 .batch-clear {
   border: none; background: transparent; cursor: pointer;
   color: inherit; font-size: 0.75rem; line-height: 1; padding: 0 0.125rem;
+}
+/* 分析组数据范围徽章(原范围条,2026-12-03 两轮精简):只读 pill,挂在
+   页头标题行右侧(ListPage #actions),不承载回全局动作(范围由
+   URL 承载,侧栏入口 / 深链即回全局)。 */
+.scope-badge {
+  display: inline-flex; align-items: center;
+  padding: 0.1875rem 0.5625rem;
+  border: 1px solid var(--sl-line);
+  border-radius: 999px;
+  background: var(--soft-neutral-bg);
+  color: var(--sl-ink-3);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 /* ── 单元格:场景 / 方案 / 开始 ─────────────────────────────────── */
@@ -781,7 +816,6 @@ onUnmounted(() => {
 .mono { font-family: var(--font-mono, monospace); }
 .dim { color: var(--proof-muted); }
 
-.exec-pager { display: flex; justify-content: flex-end; margin-top: 0.625rem; }
 </style>
 
 <style src="@/styles/status-colors.css"></style>

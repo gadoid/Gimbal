@@ -19,7 +19,7 @@ export interface PromotionConflict {
   /** 计划切片 5:true = 该侧是墓碑(删除此坐标;采纳墓碑 → 目标层同写墓碑) */
   sourceRemoved?: boolean
   projectRemoved?: boolean
-  scenarioId?: string   // 用例集提升:来自哪个成员场景
+  scenarioId?: string   // 场景集提升:来自哪个成员场景
 }
 
 export interface PromotionMemberPlan {

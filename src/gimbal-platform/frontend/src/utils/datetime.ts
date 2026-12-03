@@ -27,6 +27,18 @@ export function shortDateTime(v?: string | Date): string {
   })
 }
 
+/** 仅时刻(HH:mm,本地时区,24 小时制):已按日分组的列表(项目动态
+ *  时间线)用,日期由日头承载,不在此重复。hourCycle 钉 h23 —— 个别
+ *  引擎在 hour12:false 下把零点写成「24:00」。 */
+export function shortTime(v?: string | Date | null): string {
+  if (!v) return '—'
+  const d = typeof v === 'string' ? new Date(v) : v
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleTimeString('zh-CN', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
+}
+
 /** 中长绝对时间(YYYY-MM-DD HH:mm,本地时区)。toISOString 会把 +8 的
  *  早上显示成前一天下午 — 审计/台账这类要看准确时刻的列一律用本函数。 */
 export function mediumDateTime(v?: string | Date): string {

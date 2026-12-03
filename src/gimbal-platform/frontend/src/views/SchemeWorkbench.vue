@@ -18,6 +18,7 @@ import type { AssertionEntry, AssertionRegistry } from '@/types/assertion-regist
 import { isLegacyEntry } from '@/types/assertion-registry'
 import { genEntryId } from '@/utils/assertion-registry'
 import { useRunAssembly } from '@/composables/useRunAssembly'
+import { scenarioCaps } from '@/utils/rowActions'
 import { composerUrl, scenarioAssertionsUrl } from '@/utils/links'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
 import SchemeDataSection from '@/components/schemes/SchemeDataSection.vue'
@@ -33,6 +34,7 @@ const scenarioId = route.params.scenarioId as string
  *  唯一来源;本页只消费(注入区快建仍经 updateScenario 整包 PUT,直接写
  *  装配体的 registry/draft ref — 同一份状态,无第二落点)。 */
 const {
+  scenario,
   draft: scenarioDraft,
   registry,
   dataSets,
@@ -53,6 +55,14 @@ const varLocks = computed(() => scenarioDraft.value?.definition?.config?.var_loc
 
 const loading = ref(false)
 const selectedId = ref<string | null>(null)
+
+/** 只读态:父场景行级能力位(详情回包);edit=false → 保存 / 重命名 / 复制 /
+ *  删除 / 新建与数据集维护全部收起,编辑区整体禁用;run 独立(只读可跑)。
+ *  详情不带能力位的旧后端回落为可编辑。 */
+const canEdit = computed(() => scenario.value?.capabilities
+  ? scenarioCaps(scenario.value.capabilities).edit : true)
+const canRun = computed(() => scenario.value?.capabilities
+  ? scenarioCaps(scenario.value.capabilities).run : true)
 
 const selected = computed(() =>
   schemes.value.find((s) => s.schemeId === selectedId.value) ?? null)
@@ -87,6 +97,7 @@ const draftParallel = computed<number>({
 })
 
 async function saveScheme() {
+  if (!canEdit.value) return   // 只读态兜底
   if (!draft.value || saving.value) return
   saving.value = true
   try {
@@ -143,6 +154,7 @@ async function onQuickCreate(
   q: { stepIndex: number; jsonpath: string },
   onDone: (ok: boolean) => void,
 ) {
+  if (!canEdit.value) { onDone(false); return }   // 只读态兜底
   if (!scenarioDraft.value) {
     toast.error('快建条目失败:场景草稿未加载')
     onDone(false)
@@ -194,6 +206,7 @@ async function confirmDiscardForOps(): Promise<boolean> {
 
 /** 重命名:prompt 新名 → 以存储载荷(name 除外)整包 PUT → 刷新。 */
 async function onRename(s: SchemeV2) {
+  if (!canEdit.value) return   // 只读态兜底
   if (!(await confirmDiscardForOps())) return
   const name = await promptAction('方案名称', '重命名方案', { inputValue: s.name })
   if (name === null) return
@@ -223,6 +236,7 @@ async function onRename(s: SchemeV2) {
 
 /** 复制派生:深拷贝载荷 + 原名「 副本」→ create → 刷新并选中新副本。 */
 async function onDuplicate(s: SchemeV2) {
+  if (!canEdit.value) return   // 只读态兜底
   if (!(await confirmDiscardForOps())) return
   try {
     const { schemeId: _s, isDefault: _d, ...body } = structuredClone(toRaw(s))
@@ -238,6 +252,7 @@ async function onDuplicate(s: SchemeV2) {
 /** 删除:confirmAction 确认 → deleteRunScheme → 刷新;删中选中项回落置顶
  *  (default)。405 = default 系统位不可删(左栏本就不给入口,此处兜底)。 */
 async function onDelete(s: SchemeV2) {
+  if (!canEdit.value) return   // 只读态兜底
   if (!(await confirmDiscardForOps())) return
   const ok = await confirmAction(`删除方案「${s.name}」?此操作不可恢复。`, '删除方案',
     { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
@@ -279,6 +294,7 @@ async function refresh() {
 }
 
 async function onCreate() {
+  if (!canEdit.value) return   // 只读态兜底
   if (!(await confirmDiscardForOps())) return   // 脏态闸同 rename/duplicate/delete(终审 M-1)
   try {
     const made = await createRunScheme(scenarioId, {
@@ -316,6 +332,7 @@ async function reloadDataSets() {
  *  剪枝直接改 draft,deep watch 会把方案标脏 — 这是有意的:剪枝后的
  *  选中集需要保存才生效(用户没编辑方案但方案变脏,答案在这里)。 */
 async function onDeleteDataSet(datasetId: string) {
+  if (!canEdit.value) return   // 只读态兜底
   if (!draft.value) return
   try {
     await deleteDataSet(datasetId)
@@ -340,11 +357,15 @@ async function onDeleteDataSet(datasetId: string) {
         <Button variant="outline" size="sm" @click="router.push(composerUrl(scenarioId))">编排器</Button>
       </div>
     </header>
+    <p v-if="!canEdit" class="hint wb-readonly" data-testid="scheme-readonly">
+      只读:当前权限不可修改此场景的方案(可查看{{ canRun ? '、可运行' : '' }})。
+    </p>
     <div class="wb-body">
       <SchemeListPanel
         :schemes="schemes"
         :selected-id="selectedId"
         :loading="loading"
+        :readonly="!canEdit"
         @select="onSelect"
         @create="onCreate"
         @rename="onRename"
@@ -356,63 +377,67 @@ async function onDeleteDataSet(datasetId: string) {
           <header class="editor-head">
             <div class="editor-title">
               <h3>{{ draft.name }}</h3>
-              <span class="save-state" :class="dirty ? 'is-dirty' : 'is-clean'">
+              <span v-if="canEdit" class="save-state" :class="dirty ? 'is-dirty' : 'is-clean'">
                 {{ dirty ? '未保存' : '已保存' }}
               </span>
             </div>
             <div class="editor-ops">
-              <Button data-testid="save-scheme" size="sm"
+              <Button v-if="canEdit" data-testid="save-scheme" size="sm"
                 :disabled="!dirty || saving" @click="saveScheme">{{ saving ? '保存中…' : '保存' }}</Button>
-              <Button data-testid="discard-scheme" size="sm" variant="outline"
+              <Button v-if="canEdit" data-testid="discard-scheme" size="sm" variant="outline"
                 :disabled="!dirty" @click="discardDraft">放弃</Button>
               <!-- 阶段③:RunDialog v2 深链 — ?runScheme= 选中方案 id,编排器
                    onMounted 打开弹窗并预选(读后 replace 清 query)。composerUrl
-                   已含 ?step=1,故用 & 追加。dirty 禁用:跑的须与看见的一致 -->
-              <Button data-testid="run-scheme"
+                   已含 ?step=1,故用 & 追加。dirty 禁用:跑的须与看见的一致;
+                   运行位独立于编辑位(只读成员可跑) -->
+              <Button v-if="canRun" data-testid="run-scheme"
                 :disabled="dirty" title="先保存再运行"
                 @click="router.push(composerUrl(scenarioId) + '&runScheme=' + encodeURIComponent(draft.schemeId))">▶ 运行此方案</Button>
             </div>
           </header>
-          <SchemeDataSection
-            v-if="!draft.isDefault"
-            v-model="draft.dataSetSelection"
-            :data-sets="dataSets"
-            :scenario-id="scenarioId"
-            :config-vars="configVars"
-            :var-locks="varLocks"
-            :steps="steps"
-            @saved="reloadDataSets"
-            @delete="onDeleteDataSet"
-          />
-          <SchemeInjectionSection
-            v-if="!draft.isDefault"
-            v-model="draft.injectionEntryIds"
-            :entries="injectionEntries"
-            :dead-ids="injectionDeadIds"
-            :locked="registrySaving"
-            @quick-create="onQuickCreate"
-            @manage="onManageAssertions"
-          />
-          <p v-if="draft.isDefault" class="hint">默认方案不可编辑数据区(始终全量基线执行)。</p>
-          <!-- 运行配置区:所有方案可见(default 亦然,spec §6)— 绑定/参数/
-               预埋均为方案级字段;变更经 update:* 直写 draft,深 watch 即脏 -->
-          <SchemeRunConfigSection
-            v-if="draft"
-            v-model:service-bindings="draft.serviceBindings"
-            v-model:step-to="draftStepTo"
-            v-model:n-runs="draftNRuns"
-            v-model:parallel="draftParallel"
-            :service-rows="serviceRows"
-            :step-count="stepCount"
-            :step-names="stepNames"
-            :scenario-id="scenarioId"
-            :scheme-id="draft.isDefault ? undefined : draft.schemeId"
-          />
+          <!-- 编辑区:只读态整体禁用(fieldset disabled 一刀切,各分区不再各自判权) -->
+          <fieldset class="wb-editor-body" :disabled="!canEdit">
+            <SchemeDataSection
+              v-if="!draft.isDefault"
+              v-model="draft.dataSetSelection"
+              :data-sets="dataSets"
+              :scenario-id="scenarioId"
+              :config-vars="configVars"
+              :var-locks="varLocks"
+              :steps="steps"
+              @saved="reloadDataSets"
+              @delete="onDeleteDataSet"
+            />
+            <SchemeInjectionSection
+              v-if="!draft.isDefault"
+              v-model="draft.injectionEntryIds"
+              :entries="injectionEntries"
+              :dead-ids="injectionDeadIds"
+              :locked="registrySaving"
+              @quick-create="onQuickCreate"
+              @manage="onManageAssertions"
+            />
+            <p v-if="draft.isDefault" class="hint">默认方案不可编辑数据区(始终全量基线执行)。</p>
+            <!-- 运行配置区:所有方案可见(default 亦然,spec §6)— 绑定/参数/
+                 预埋均为方案级字段;变更经 update:* 直写 draft,深 watch 即脏 -->
+            <SchemeRunConfigSection
+              v-if="draft"
+              v-model:service-bindings="draft.serviceBindings"
+              v-model:step-to="draftStepTo"
+              v-model:n-runs="draftNRuns"
+              v-model:parallel="draftParallel"
+              :service-rows="serviceRows"
+              :step-count="stepCount"
+              :step-names="stepNames"
+              :scenario-id="scenarioId"
+              :scheme-id="draft.isDefault ? undefined : draft.schemeId"
+            />
+          </fieldset>
         </template>
         <div v-else class="wb-empty">
           <div class="wb-empty">
             <p>选择左侧方案</p>
-            <Button variant="outline" size="sm" @click="onCreate">+ 新建方案</Button>
+            <Button v-if="canEdit" variant="outline" size="sm" @click="onCreate">+ 新建方案</Button>
           </div>
         </div>
       </div>
@@ -452,6 +477,12 @@ async function onDeleteDataSet(datasetId: string) {
 }
 /* 编辑区:外框退役 — 各分区自带卡片,直接以统一节奏(16px)排列 */
 .wb-editor { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+/* 编辑区主体:只读禁用容器(fieldset 只借 disabled 语义,不显边框) */
+.wb-editor-body {
+  display: flex; flex-direction: column; gap: 1rem; min-width: 0;
+  border: none; padding: 0; margin: 0;
+}
+.wb-readonly { margin: 0 0 0.75rem; }
 
 /* 编辑头:方案名 + 保存状态 + 操作(底边框分隔,AssertionRegistryEditor 详情头同款) */
 .editor-head {

@@ -23,6 +23,7 @@ import {
   type NotificationItem, type SwitchableType,
 } from '@/api/notifications'
 import AuditLogPanel from '@/components/admin/AuditLogPanel.vue'
+import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { usePagerSize } from '@/composables/usePagerSize'
 import { mediumDateTime } from '@/utils/datetime'
@@ -39,7 +40,6 @@ const loading = ref(false)
 const page = ref(1)
 const { pageSize } = usePagerSize('notifications', 20)
 const total = ref(0)
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 
 const typeLabel = (t: string) =>
   NOTIFICATION_TYPE_LABELS[t as SwitchableType] ?? t
@@ -96,7 +96,7 @@ const hasUnread = computed(() => unread.value > 0)
 </script>
 
 <template>
-  <section class="slib nt-page">
+  <section class="slib nt-page list-frame">
     <PageHead icon="bell" title="通知"
       :meta="`未读 ${unread} 条 · 按时间倒序`"
       subtitle="未读优先展示;通知类型可在「个人资料 → 通知偏好」按类关闭">
@@ -119,7 +119,8 @@ const hasUnread = computed(() => unread.value > 0)
       </template>
     </PageHead>
 
-    <div class="nt-body">
+    <!-- 固定骨架:页签固定,列表体在滑轨里滚,分页条固定在底栏 -->
+    <div class="nt-body list-frame__fill">
       <div class="nt-tabs" data-testid="nt-tabs">
         <button
           type="button"
@@ -139,50 +140,52 @@ const hasUnread = computed(() => unread.value > 0)
       </div>
 
       <!-- ── 通知 tab:时间线卡片 ─────────────────────────────── -->
-      <div v-if="tab === 'notify'" class="nt-list">
-        <p v-if="!items.length && !loading" class="nt-empty">
-          还没有通知 —— 执行完成、分享、公告都会出现在这里。
-        </p>
+      <template v-if="tab === 'notify'">
+        <ListBody class="gap-2" :reset-key="page">
+          <p v-if="!items.length && !loading" class="nt-empty list-frame__state">
+            还没有通知 —— 执行完成、分享、公告都会出现在这里。
+          </p>
 
-        <button
-          v-for="n in items"
-          v-else
-          :key="n.id"
-          type="button"
-          class="nt-card"
-          :class="{ unread: !n.readAt }"
-          :data-testid="`nt-item-${n.id}`"
-          @click="open(n)"
-        >
-          <div class="nt-card-head">
-            <span class="nt-type">{{ typeLabel(n.type) }}</span>
-            <span class="nt-title">{{ n.title }}</span>
-            <span v-if="!n.readAt" class="nt-unread-dot" title="未读"></span>
-          </div>
-          <p v-if="n.body" class="nt-body">{{ n.body }}</p>
-          <span class="nt-time">{{ mediumDateTime(n.createdAt) }}</span>
-        </button>
-
-        <div class="nt-pager">
+          <button
+            v-for="n in items"
+            v-else
+            :key="n.id"
+            type="button"
+            class="nt-card"
+            :class="{ unread: !n.readAt }"
+            :data-testid="`nt-item-${n.id}`"
+            @click="open(n)"
+          >
+            <div class="nt-card-head">
+              <span class="nt-type">{{ typeLabel(n.type) }}</span>
+              <span class="nt-title">{{ n.title }}</span>
+              <span v-if="!n.readAt" class="nt-unread-dot" title="未读"></span>
+            </div>
+            <p v-if="n.body" class="nt-body">{{ n.body }}</p>
+            <span class="nt-time">{{ mediumDateTime(n.createdAt) }}</span>
+          </button>
+        </ListBody>
+        <div class="list-frame__foot">
           <Pagination
-            v-if="pageCount > 1 || total > 0"
             v-model:page="page"
             v-model:page-size="pageSize"
             :total="total"
+            bar
             show-page-size
             show-jump
           />
         </div>
-      </div>
+      </template>
 
-      <!-- ── 审计 tab(仅 admin):复用面板,数据口径不变 ───────── -->
-      <div v-if="tab === 'audit' && auth.can('users.manage')">
-        <AuditLogPanel />
+      <!-- ── 审计 tab(仅 admin):复用面板,数据口径不变;面板自带
+           固定工具行 / 滑轨体 / 分页底栏 ─────────────────────── -->
+      <template v-if="tab === 'audit' && auth.can('users.manage')">
         <p class="nt-note">
           审计只记特权写(角色变更/删号/重置密码/公告/carry/适配/别名);
           「我的资源发生过什么」看工作台时间线。
         </p>
-      </div>
+        <AuditLogPanel />
+      </template>
     </div>
   </section>
 </template>
@@ -190,7 +193,7 @@ const hasUnread = computed(() => unread.value > 0)
 <style scoped>
 /* 容器/页头/主色全部走全站规范:根节点挂全局 .slib(1480 三壳标准),
    主按钮 indigo --accent 系,卡片 lib-card 同款边框与圆角。 */
-.nt-body { display: flex; flex-direction: column; gap: 0.875rem; margin-top: 0.875rem; }
+.nt-body { display: flex; flex-direction: column; gap: 1.25rem; margin-top: 0.875rem; }
 .nt-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid rgb(var(--proof-rgb-muted) / 15%); }
 .nt-tab {
   border: none; background: none; cursor: pointer;
@@ -214,7 +217,6 @@ const hasUnread = computed(() => unread.value > 0)
 }
 .nt-action.ghost:hover { background: rgb(0 0 0 / 4%); }
 .nt-action:disabled { opacity: .5; cursor: not-allowed; }
-.nt-list { display: flex; flex-direction: column; gap: 0.5rem; }
 .nt-card {
   text-align: left; border: 1px solid rgb(var(--proof-rgb-muted) / 22%); border-radius: 0.625rem;
   background: transparent; padding: 0.625rem 0.875rem; cursor: pointer;
@@ -235,6 +237,5 @@ const hasUnread = computed(() => unread.value > 0)
 .nt-empty {
   padding: 2.125rem 0; text-align: center; color: var(--proof-muted); font-size: 0.8125rem;
 }
-.nt-pager { display: flex; justify-content: flex-end; margin-top: 0.25rem; }
 .nt-note { font-size: 0.75rem; color: var(--proof-muted); margin-top: 0.5rem; }
 </style>

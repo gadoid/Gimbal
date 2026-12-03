@@ -8,7 +8,7 @@
      的按用户钻取面;原全局平铺令牌 tab 已退役),列表开 syncUrl 保证
      钻取返回不丢搜索/页码。 -->
 <template>
-  <ListPage title="用户管理" icon="gear" width="wide" :meta="metaText">
+  <ListPage title="用户管理" icon="gear" width="wide" frame card :reset-key="listPage" :meta="metaText">
     <template #actions>
       <Button variant="outline" size="sm" data-testid="announce-btn" @click="announceOpen = true">
         发布公告
@@ -31,9 +31,8 @@
       <Button data-testid="open-create" @click="openCreate">+ 创建用户</Button>
     </template>
 
-    <div v-if="visibleUsers.length" class="lib-card mt-1">
-      <Table>
-        <TableHeader>
+    <Table v-if="visibleUsers.length" wrapper-class="overflow-visible">
+      <TableHeader>
           <TableRow>
             <TableHead>用户名</TableHead>
             <TableHead>昵称</TableHead>
@@ -116,29 +115,30 @@
             </DropdownMenu>
           </TableCell>
         </TableRow>
-      </TableBody>
-      </Table>
-    </div>
+    </TableBody>
+    </Table>
 
-    <div v-else-if="list.loading.value" class="slib-loading">
+    <div v-else-if="list.loading.value" class="slib-loading list-frame__state">
       加载中…
     </div>
     <!-- 空态 = 引导 CTA(Signal 规范),非虚线占位 -->
-    <div v-else class="empty-cta" data-testid="users-empty">
+    <div v-else class="empty-cta list-frame__state" data-testid="users-empty">
       <p>暂无用户</p>
       <Button variant="outline" size="sm" @click="openCreate">创建第一个用户</Button>
     </div>
 
-    <Pagination
-      v-if="listPageCount > 1 || usersTotal > 0"
-      v-model:page="listPage"
-      :page-size="listPageSize"
-      :total="usersTotal"
-      :page-sizes="[5, 20, 50, 100, 200]"
-      show-page-size
-      show-jump
-      @update:page-size="list.setPageSize"
-    />
+    <template #footer>
+      <Pagination
+        v-model:page="listPage"
+        :page-size="listPageSize"
+        :total="usersTotal"
+        :page-sizes="[5, 20, 50, 100, 200]"
+        bar
+        show-page-size
+        show-jump
+        @update:page-size="list.setPageSize"
+      />
+    </template>
 
 
     <!-- ── 创建用户:定稿表单范式(useForm + zod)───────────────── -->
@@ -418,7 +418,6 @@ const list = useServerList<UserOut, Record<string, string | number | boolean | u
 const visibleUsers = computed(() => list.items.value)
 const usersTotal = computed(() => list.total.value)
 const listPage = list.page
-const listPageCount = computed(() => list.pageCount.value)
 const listPageSize = computed(() => list.pageSize.value)
 async function reloadList(): Promise<void> {
   await list.reload()

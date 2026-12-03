@@ -11,7 +11,7 @@
      组批量导入/四级角色后端无字段,不渲染(排期见
      docs/project-detail-stitch-plan.md)。 -->
 <template>
-  <div class="panel" data-testid="prj-members-panel">
+  <div class="panel list-frame__fill" data-testid="prj-members-panel">
     <!-- ══ 原型 _5 · 成员统计卡(客户端聚合)═══════════════════ -->
     <div class="mem-stats" data-testid="prj-mem-stats">
       <div class="mem-stat">
@@ -62,12 +62,14 @@
       <Button size="sm" data-testid="prj-add-open" @click="openAdd">+ 添加成员</Button>
     </div>
 
-    <div v-if="loadError" class="empty-note" data-testid="prj-mem-error">
+    <!-- 列表体:固定骨架的滑轨体(卡底 / 表头钉顶);筛选结果客户端分页 -->
+    <ListBody card :reset-key="`${page}|${roleFilter}|${q}`">
+    <div v-if="loadError" class="empty-note list-frame__state" data-testid="prj-mem-error">
       成员列表加载失败:{{ loadError }}
       <button type="button" class="svc-link" @click="reload">重试</button>
     </div>
-    <div v-else-if="!members.length" class="empty-note">还没有成员。</div>
-    <div v-else-if="!shownMembers.length" class="empty-note">没有匹配的成员 — 换个关键词或角色筛选。</div>
+    <div v-else-if="!members.length" class="empty-note list-frame__state">还没有成员。</div>
+    <div v-else-if="!shownMembers.length" class="empty-note list-frame__state">没有匹配的成员 — 换个关键词或角色筛选。</div>
     <table v-else class="slib-table">
       <thead>
         <tr>
@@ -75,13 +77,13 @@
           <th style="width:9.375rem">项目角色</th>
           <!-- 负责资产数:owner 归属聚合 -->
           <th style="width:5.625rem" class="c-center">场景数</th>
-          <th style="width:5.625rem" class="c-center">用例集数</th>
+          <th style="width:5.625rem" class="c-center">场景集数</th>
           <th style="width:8.75rem">加入时间</th>
           <th style="width:5rem" />
         </tr>
       </thead>
       <tbody>
-        <tr v-for="m in shownMembers" :key="m.userId" :data-testid="`prj-member-${m.userId}`">
+        <tr v-for="m in paged" :key="m.userId" :data-testid="`prj-member-${m.userId}`">
           <td>
             <div class="m-cell">
               <span class="m-avatar" aria-hidden="true">{{ memberInitial(m) }}</span>
@@ -114,6 +116,17 @@
         </tr>
       </tbody>
     </table>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="shownMembers.length"
+        bar
+        show-page-size
+        show-jump
+      />
+    </div>
     <p v-if="mError" class="err" data-testid="prj-merr">{{ mError }}</p>
 
     <!-- 添加成员:用户 + 角色(带职责说明);原型 _5 的部门多选/通知
@@ -174,6 +187,9 @@ import { downloadFile } from '@/utils/download'
 import { toast } from '@/utils/toast'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
+import { useClientPager } from '@/composables/useClientPager'
 
 const props = defineProps<{ projectId: number; projectName: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -216,6 +232,9 @@ const shownMembers = computed(() => {
   }
   return out
 })
+/** 筛选结果客户端分页(成员一次拉全,切片在端上);换筛选回首页。 */
+const { page, pageSize, paged } = useClientPager(
+  () => shownMembers.value, 20, 'prj-members', () => `${roleFilter.value}|${q.value}`)
 
 function memberInitial(m: ProjectMember): string {
   return (m.displayName || m.username || '?').trim().slice(0, 1).toUpperCase()
@@ -264,7 +283,7 @@ function exportCsv(): void {
     用户名: csvSafe(m.username),
     项目角色: projectRoleLabel(m.role) || m.role,
     场景数: m.scenarioCount ?? 0,
-    用例集数: m.suiteCount ?? 0,
+    场景集数: m.suiteCount ?? 0,
     加入时间: m.addedAt ? shortDateTime(m.addedAt) : '',
   }))
   const csv = '\uFEFF' + Papa.unparse(rows)
@@ -339,6 +358,8 @@ watch(() => props.projectId, () => void loadAll())
 
 <style scoped>
 .panel { display: flex; flex-direction: column; gap: 0.875rem; }
+/* 筛选行与成员表之间的呼吸间距:0.875(容器 gap) + 0.375 = 1.25rem */
+.list-frame__body { margin-top: 0.375rem; }
 
 /* ── 原型 _5 · 统计卡 ─────────────────────────────────────────── */
 .mem-stats {

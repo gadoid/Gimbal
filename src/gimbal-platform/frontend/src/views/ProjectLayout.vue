@@ -31,9 +31,13 @@
      骨架(页头 / 工具条 / 表格行;.slib 本身已有 min-height 占满视口),
      就绪 / 失败 / 模块内容之间的切换包一层 Transition:离场零时长
      (读不到 = 渲染不到,旧内容即刻让位),入场 150ms 淡入 —— 切项目、
-     切模块都是「原位换内容」,页面高度与滚动条状态不抖。 -->
+     切模块都是「原位换内容」,页面高度与滚动条状态不抖。
+     ⑦ **列表型模块固定骨架** —— registry 标 frame 的模块(场景库 /
+        场景集 / 账户组合 / 集成任务 / 成员与令牌),根挂 .list-frame:
+        模块的工具条固定在上、分页条固定在下、列表体吃剩余视口高并在
+        内部滚动;概览 / 执行配置 / 设置 不受影响。 -->
 <template>
-  <section class="slib p-layout">
+  <section class="slib p-layout" :class="{ 'list-frame': framed }">
     <Transition name="prj-swap" mode="out-in">
       <!-- ① 授权请求在途:不渲染任何缓存内容(同形骨架占位) -->
       <div v-if="!ready && !failed" key="loading" class="prj-loading" data-testid="prj-loading" aria-busy="true">
@@ -83,13 +87,14 @@
 import { computed, onBeforeUnmount, onMounted, watch, type Component } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import {
-  firstVisibleModule, modulePath, moduleVisible,
+  PROJECT_MODULES, firstVisibleModule, isModuleKey, modulePath, moduleVisible,
   type ProjectModuleKey,
 } from '@/router/projectModules'
 import { useProjectStore } from '@/stores/project'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
 import { confirmAction } from '@/utils/confirmAction'
 
+import OverviewModule from '@/components/project/modules/OverviewModule.vue'
 import ScenariosModule from '@/components/project/modules/ScenariosModule.vue'
 import SuitesModule from '@/components/project/modules/SuitesModule.vue'
 import AccountCombosModule from '@/components/project/modules/AccountCombosModule.vue'
@@ -98,8 +103,9 @@ import IntegrationsModule from '@/components/project/modules/IntegrationsModule.
 import SettingsModule from '@/components/project/modules/SettingsModule.vue'
 import AccessModule from '@/components/project/modules/AccessModule.vue'
 
-/** 模块 key → 组件(七模块注册表的渲染侧;表数据本身在 projectModules)。 */
+/** 模块 key → 组件(八模块注册表的渲染侧;表数据本身在 projectModules)。 */
 const MODULE_COMPONENTS: Record<ProjectModuleKey, Component> = {
+  overview: OverviewModule,
   scenarios: ScenariosModule,
   suites: SuitesModule,
   'account-combos': AccountCombosModule,
@@ -165,7 +171,8 @@ watch([ready, module, () => route.query.tab], ([isReady, mod, tab]) => {
     return
   }
 
-  // 裸路径 → 首个可见模块(URL 规范化,深链接与切模块保持一致)。
+  // 裸路径 → 首个可见模块(URL 规范化;registry 首位 = overview,
+  // 即切换器/裸路径默认落概览,V1.2 §1)。
   if (mod === undefined) {
     void router.replace({ path: modulePath(projectId.value, firstVisibleModule(caps)) })
     return
@@ -183,6 +190,15 @@ const activeComponent = computed(() => {
   return key && moduleVisible(key, context.value?.capabilities ?? {})
     ? MODULE_COMPONENTS[key as ProjectModuleKey]
     : undefined
+})
+
+/** 列表型模块(registry 的 frame 标记):根挂 .list-frame,模块内部用
+ *  .list-frame__fill / ListBody / .list-frame__foot 分头 / 体 / 尾
+ *  (scenario-lib.css「列表页骨架」);其余模块保持整页滚动。 */
+const framed = computed(() => {
+  const key = module.value
+  return activeComponent.value !== undefined && key !== undefined && isModuleKey(key)
+    && PROJECT_MODULES.find((m) => m.key === key)?.frame === true
 })
 
 // ── 草稿按项目隔离:离开保护 ─────────────────────────────────────

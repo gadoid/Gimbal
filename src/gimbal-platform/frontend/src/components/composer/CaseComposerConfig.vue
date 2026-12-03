@@ -94,8 +94,8 @@
       <div class="c-card-head">
         <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
         <div>
-          <h3>用例前置 (setup)</h3>
-          <p class="c-head-desc">用例开始前执行 — 准备数据 / 启动 mock / 清理状态</p>
+          <h3>场景前置 (setup)</h3>
+          <p class="c-head-desc">场景开始前执行 — 准备数据 / 启动 mock / 清理状态</p>
         </div>
       </div>
       <div v-if="!setupList.length" class="c-empty">
@@ -128,8 +128,8 @@
       <div class="c-card-head">
         <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6"/></svg>
         <div>
-          <h3>用例后置 (teardown)</h3>
-          <p class="c-head-desc">用例结束后执行 — 清理数据 / 关闭 mock</p>
+          <h3>场景后置 (teardown)</h3>
+          <p class="c-head-desc">场景结束后执行 — 清理数据 / 关闭 mock</p>
         </div>
       </div>
       <div v-if="!teardownList.length" class="c-empty">
@@ -163,7 +163,7 @@
         <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <div>
           <h3>共享变量 (vars) — 按 <code class="c-code">&lt;system&gt;.key</code> 命名空间分组</h3>
-          <p class="c-head-desc">用例级共享 — 在 ④ 步骤编辑 中可用 <code class="c-code">${var.x}</code> 引用</p>
+          <p class="c-head-desc">场景级共享 — 在 ④ 步骤编辑 中可用 <code class="c-code">${var.x}</code> 引用</p>
         </div>
       </div>
       <div v-if="!varsRows.length" class="c-empty">

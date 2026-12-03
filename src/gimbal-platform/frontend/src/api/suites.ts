@@ -58,8 +58,25 @@ export interface SuiteSummary {
   createdAt: string | null
   updatedAt: string | null
   latestRun?: SuiteLatestRun | null
-  /** 发布者名(display_name 优先;仅列表端点填充)—— 公共用例集页 */
+  /** 发布者名(display_name 优先;仅列表端点填充)—— 公共场景集页 */
   ownerName?: string | null
+  /** 行级能力位(DP-08 一期,后端 services/row_caps 单源求值):项目镜头
+   *  列表 / 详情 / 保存回包恒带;全局聚合列表为 null。 */
+  capabilities?: SuiteCapabilities | null
+  hasPublicCopy?: boolean | null
+}
+
+/** 套件行级能力位:类型开关 ∧ 表 B 授权谓词 ∧ 行状态。transfer 本轮只下发。 */
+export interface SuiteCapabilities {
+  edit: boolean
+  run: boolean
+  copy: boolean
+  share: boolean
+  promote: boolean
+  publish: boolean
+  unpublish: boolean
+  transfer: boolean
+  delete: boolean
 }
 
 export interface SuitePage {

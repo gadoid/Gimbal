@@ -40,7 +40,7 @@
           <span class="text-label font-medium text-signal-ink">预览</span>
           <code class="preview mono">{{ templatePreview }}</code>
           <p class="preview-hint">
-            运行时由 executor 解密并替换 — 仅当本用例「执行用认证」列表包含
+            运行时由 executor 解密并替换 — 仅当本场景「执行用认证」列表包含
             <code class="mono">{{ alias }}</code> 时才生效。
           </p>
         </div>

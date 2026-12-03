@@ -230,7 +230,13 @@ import {
 } from '@/api/scenario-import'
 import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ open: boolean; bundle: Record<string, unknown> | null }>()
+/** ``projectId``:项目内导入(目标 = 路径项目,三 kind 创建门在落库端点);
+ *  缺省 = 全局面(落导入人默认私有空间)。 */
+const props = withDefaults(defineProps<{
+  open: boolean
+  bundle: Record<string, unknown> | null
+  projectId?: number | null
+}>(), { projectId: null })
 const emit = defineEmits<{ close: []; imported: [scenarioId: string] }>()
 
 const auth = useAuthStore()
@@ -350,7 +356,7 @@ async function runPrecheck(): Promise<void> {
   if (!props.bundle) return
   loading.value = true
   try {
-    precheck.value = await importPrecheck(props.bundle)
+    precheck.value = await importPrecheck(props.bundle, { projectId: props.projectId })
     result.value = null
     decisions.value = {}
     createNames.value = {}
@@ -384,7 +390,7 @@ async function onConfirm(): Promise<void> {
       ...(effectiveNewId.value
         ? { idMode: 'new' as const, newId: effectiveNewId.value }
         : {}),
-    })
+    }, { projectId: props.projectId })
     if (hasReport(res)) {
       result.value = res
       return

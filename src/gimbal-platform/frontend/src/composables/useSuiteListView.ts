@@ -1,13 +1,12 @@
 /**
- * useSuiteListView.ts — 用例集列表视图的共用骨架(UPC M4 切片 12:
- * 「套件两处重复列表」收敛 —— SuiteLibrary(私有空间聚合页)、
- * SuitesPublic(公共库页)、SuitesModule(项目模块卡片流)原是三套
- * 手写 page/total/watcher,这里统一到 useServerList(切片 9 防乱序
- * 范式:筛选参数变化先失效再拉,防抖窗口内落地的旧响应零写入)。
+ * useSuiteListView.ts — 场景集列表视图的共用骨架(UPC M4 切片 12:
+ * 套件列表收敛 —— 现由项目模块卡片流 SuitesModule 消费;page/total/
+ * watcher 统一到 useServerList(切片 9 防乱序范式:筛选参数变化先失效
+ * 再拉,防抖窗口内落地的旧响应零写入)。
  *
  * 与 useScenarioListView 同一心智模型:分桶由调用方声明 ——
- *  - private:/suites 跨项目聚合入口(我的私有空间,kept API scope=private);
- *  - public:公共库页(visibility=public,kept API);
+ *  - private:/suites 跨项目聚合面(kept API scope=private;当前无界面消费者);
+ *  - public:/suites 公共聚合面(visibility=public,kept API;当前无界面消费者);
  *  - project:项目模块(项目路径 GET /projects/{id}/suites —— 切片 12
  *    项目镜头,`?projectId=` 退役)。
  *

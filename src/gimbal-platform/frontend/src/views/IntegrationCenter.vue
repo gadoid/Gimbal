@@ -1,12 +1,34 @@
-<!-- IntegrationCenter.vue — 跨项目集成只读概览。
-     创建、执行、删除、订阅与令牌管理均收敛到项目集成模块/详情页。 -->
+<!-- IntegrationCenter.vue — 集成列表(分析分组;V1.2 §2,组名原「观测 / 记录」)。
+     只读:全局态 = 全部可见任务(GET /integration/tasks);项目态 =
+     ?projectId= 显式承载范围(GET /projects/{id}/integration-tasks,
+     数据范围徽章只读呈现 + 「去管理」直达项目集成任务,回全局走侧栏
+     入口 / 深链)。创建、执行、删除、订阅与令牌管理均收敛到项目集成
+     模块/详情页(方案 A)。
+     落位 = 列表页固定骨架:页头与工具条固定,表格在 ListBody 滑轨体里滚
+     (卡底 / 表头钉顶),分页条固定在底栏;列表一次拉全,客户端分页。 -->
 <template>
-  <section class="slib">
+  <section class="slib list-frame">
     <PageHead
       icon="share"
-      title="集成概览"
-      subtitle="跨项目只读概览;创建与执行请进入对应项目的集成任务页"
-    />
+      title="集成列表"
+      :subtitle="pageSubtitle"
+    >
+      <!-- 分析组数据范围徽章(原范围条,2026-12-03 三轮精简:只读、去回
+           全局钮,移入标题组问号后;「去管理」直达本项目可写面留右端。
+           范围由 URL 承载(?projectId=),回全局走侧栏入口 / 深链)。 -->
+      <template #title-badge>
+        <span class="scope-badge" data-testid="ig-scope-banner">
+          数据范围：{{ scopeProjectId != null ? scopeProjectName : '全局' }}
+        </span>
+      </template>
+      <template #right>
+        <RouterLink
+          v-if="scopeProjectId != null"
+          class="ig-act" :to="`/projects/${scopeProjectId}/integrations`"
+          data-testid="ig-scope-manage"
+        >去管理</RouterLink>
+      </template>
+    </PageHead>
 
     <div class="slib-toolbar">
       <input
@@ -17,12 +39,15 @@
       />
     </div>
 
-    <div v-if="loading" class="slib-loading">加载中…</div>
-    <div v-else-if="loadError" class="ig-empty" data-testid="ig-load-error">
+    <ListBody card :reset-key="`${page}|${q}|${scopeProjectId ?? ''}`">
+    <div v-if="loading" class="slib-loading list-frame__state">加载中…</div>
+    <div v-else-if="loadError" class="ig-empty list-frame__state" data-testid="ig-load-error">
       {{ loadError }}
     </div>
-    <div v-else-if="!filtered.length" class="ig-empty" data-testid="ig-empty">
-      暂无集成任务 —— 请进入对应项目,在「集成任务」模块创建。
+    <div v-else-if="!filtered.length" class="ig-empty list-frame__state" data-testid="ig-empty">
+      {{ scopeProjectId != null
+        ? '该项目暂无你有权查看的集成任务。'
+        : '暂无集成任务 —— 请进入对应项目,在「集成任务」模块创建。' }}
     </div>
     <table v-else class="slib-table">
       <thead>
@@ -32,7 +57,7 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="t in filtered" :key="t.id" :data-testid="`ig-row-${t.id}`">
+        <tr v-for="t in paged" :key="t.id" :data-testid="`ig-row-${t.id}`">
           <td>
             <RouterLink
               v-if="t.projectId != null"
@@ -93,15 +118,29 @@
         </tr>
       </tbody>
     </table>
+    </ListBody>
+    <div class="list-frame__foot">
+      <Pagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="filtered.length"
+        bar
+        show-page-size
+        show-jump
+      />
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
+import { ListBody } from '@/components/ui/list'
+import { Pagination } from '@/components/ui/pagination'
+import { useClientPager } from '@/composables/useClientPager'
 import {
-  listIntegrationTasks, integrationErr,
+  listIntegrationTasks, listProjectIntegrationTasks, integrationErr,
   RUN_BADGE_TEXT, CHECK_TEXT, runAbnormalOf, PAUSED_REASON_TEXT,
   type IntegrationTaskItem,
 } from '@/api/integration'
@@ -127,11 +166,31 @@ const filtered = computed(() => {
   })
 })
 
+// ── 分析组范围(V1.2 §2:URL 显式承载;顶部切换器原地换范围)──
+const scopeProjectId = computed(() => {
+  const v = route.query.projectId
+  return typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : null
+})
+/** 筛选结果客户端分页(列表一次拉全,切片在端上);换关键词 / 换范围回首页。 */
+const { page, pageSize, paged } = useClientPager(
+  () => filtered.value, 20, 'integrations', () => `${q.value}|${scopeProjectId.value ?? ''}`)
+const scopeProjectName = computed(() => {
+  const pid = scopeProjectId.value
+  if (pid == null) return ''
+  return projectIndex.value.get(pid)?.name ?? `项目 #${pid}`
+})
+const pageSubtitle = computed(() => scopeProjectId.value != null
+  ? '当前项目的只读集成列表;创建与执行请进入本项目的集成任务页'
+  : '跨项目只读概览;创建与执行请进入对应项目的集成任务页')
+
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    tasks.value = await listIntegrationTasks()
+    const pid = scopeProjectId.value
+    tasks.value = pid != null
+      ? await listProjectIntegrationTasks(pid)
+      : await listIntegrationTasks()
   } catch (e) {
     loadError.value = integrationErr(e)
     toast.error(loadError.value)
@@ -139,6 +198,9 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
+
+// 同实例换范围(侧栏分析组入口 / 顶部切换器):加载中即隐藏旧项目数据(§2)。
+watch(scopeProjectId, () => { void load() })
 
 function projectName(t: IntegrationTaskItem): string {
   if (t.projectId == null) return '私有空间'
@@ -223,6 +285,20 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* 分析组数据范围徽章(原范围条,2026-12-03 两轮精简):只读 pill,挂在
+   页头标题行右侧(PageHead #right,「去管理」链接随行);不承载回全局
+   动作(范围由 URL 承载,侧栏入口 / 深链即回全局)。 */
+.scope-badge {
+  display: inline-flex; align-items: center;
+  padding: 0.1875rem 0.5625rem;
+  border: 1px solid var(--sl-line);
+  border-radius: 999px;
+  background: var(--soft-neutral-bg);
+  color: var(--sl-ink-3);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
 .ig-empty {
   padding: 2rem 0; text-align: center; color: var(--proof-muted);
   border: 1px dashed rgb(var(--proof-rgb-muted) / 30%); border-radius: 0.625rem;

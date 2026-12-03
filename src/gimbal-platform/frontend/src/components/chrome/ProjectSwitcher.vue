@@ -93,7 +93,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { StarIcon } from '@radix-icons/vue'
 import { listProjects, type ProjectOut } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
@@ -102,6 +102,7 @@ import { usePinnedProjects } from '@/composables/usePinnedProjects'
 import { useActiveProject } from '@/composables/useActiveProject'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const projectStore = useProjectStore()
 const { isPinned, toggle } = usePinnedProjects()
@@ -178,9 +179,19 @@ async function toggleOpen(): Promise<void> {
   }
 }
 
+/** 分析组页面(执行记录 / 集成列表;V1.2 §2,组名原「观测 / 记录」):
+ *  切项目保留列表类型,原地替换 ?projectId=(页面范围条与重取由
+ *  query watch 承接)。 */
+const OBSERVE_PATHS = new Set(['/executions', '/integrations'])
+
 function choose(project: ProjectOut): void {
   open.value = false
+  if (OBSERVE_PATHS.has(route.path)) {
+    void router.push({ path: route.path, query: { projectId: String(project.id) } })
+    return
+  }
   if (project.id === routeProjectId.value) return
+  // 裸项目路径:ProjectLayout 就绪后落首个可见模块 = 概览(registry 首位)。
   void router.push(`/projects/${project.id}`)
 }
 

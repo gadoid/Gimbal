@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
 import IntegrationCenter from '@/views/IntegrationCenter.vue'
 import * as api from '@/api/integration'
 import * as projectsApi from '@/api/projects'
@@ -83,6 +84,8 @@ async function mountPage(path = '/integrations') {
 
 describe('IntegrationCenter — 跨项目只读概览', () => {
   beforeEach(() => {
+    // 列表客户端分页的「每页行数」走用户偏好层(依赖 auth store)
+    setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.mocked(projectsApi.listProjects).mockResolvedValue([
       { id: 7, name: '订单项目', kind: 'normal' },

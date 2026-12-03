@@ -65,7 +65,7 @@ const store = useScenarioComposerStore()
 
 const stampOf = (s: ScenarioListItem) => s.meta.updateTime || s.meta.createTime || ''
 
-// 与 ScenariosMine.vue 同一谓词:非 public 即我的 —— §7 第 6 条,卡上
+// 与项目场景列表同一谓词:非 public 即我的 —— §7 第 6 条,卡上
 // 计数必须与点进完整页看到的条数一致。filter 已产新数组,sort 不碰 store。
 const rows = computed(() =>
   store.window

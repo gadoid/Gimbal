@@ -901,7 +901,7 @@ describe('ExecutionsList — ?projectId= 项目过滤(A 级批次 2026-11-18)', 
     vi.clearAllMocks()
   })
 
-  it('项目详情头卡深链:chip 呈现;列表与 KPI 带同口径传 projectId;清除 chip 后不再带参', async () => {
+  it('项目详情头卡深链:数据范围徽章显示项目;列表与 KPI 带同口径传 projectId', async () => {
     vi.mocked(listExecutions).mockResolvedValue({
       items: [], total: 2, page: 1, pageSize: 10, failedTotal: 1 } as never)
     vi.mocked(getExecutionsSummary).mockResolvedValue({
@@ -915,18 +915,29 @@ describe('ExecutionsList — ?projectId= 项目过滤(A 级批次 2026-11-18)', 
     const w = mount(ExecutionsList, { global: { plugins: [router] } })
     await flushPromises()
 
-    // chip 可见,列表 + KPI 都带项目口径
-    expect(w.get('[data-testid="exec-project-chip"]').text()).toContain('项目 #7')
+    // 徽章只读呈现项目范围(名未就绪回退裸编号);列表 + KPI 都带项目口径
+    expect(w.get('[data-testid="exec-scope-badge"]').text()).toContain('数据范围：项目 #7')
     expect(listExecutions).toHaveBeenLastCalledWith(
       expect.objectContaining({ projectId: 7, page: 1, pageSize: 10 }))
     expect(getExecutionsSummary).toHaveBeenCalledWith(7, 7)
+    w.unmount()
+  })
 
-    // 清除 chip → 不再带 projectId(回个人 + 我所在项目全量口径)
-    await w.get('[data-testid="exec-project-clear"]').trigger('click')
+  it('全局态:数据范围徽章显示「全局」,不带 projectId', async () => {
+    vi.mocked(listExecutions).mockResolvedValue({
+      items: [], total: 0, page: 1, pageSize: 10, failedTotal: 0 } as never)
+    vi.mocked(getExecutionsSummary).mockResolvedValue({
+      windowDays: 7, totalExecutions: 0, totalRuns: 0, passedRuns: 0,
+      failedRuns: 0, passRate: null, avgDurationSec: null,
+      repeatFailureScenarios: 0, activeExecutions: 0, todayExecutions: 0,
+    })
+    const router = makeRouter()
+    router.push('/executions')
+    await router.isReady()
+    const w = mount(ExecutionsList, { global: { plugins: [router] } })
     await flushPromises()
-    expect(w.find('[data-testid="exec-project-chip"]').exists()).toBe(false)
-    expect(listExecutions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1, pageSize: 10 }))
+
+    expect(w.get('[data-testid="exec-scope-badge"]').text()).toContain('数据范围：全局')
     expect(vi.mocked(listExecutions).mock.lastCall?.[0]).not.toHaveProperty('projectId')
     w.unmount()
   })

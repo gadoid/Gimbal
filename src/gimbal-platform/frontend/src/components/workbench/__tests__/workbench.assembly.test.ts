@@ -299,7 +299,7 @@ describe('工作台新卡 — 我的场景 / 公共场景(场景库三页拆分)
   const MIXED = [
     { meta: { scenarioId: 'm-1', name: '我的A', module: '订单', updateTime: '2026-09-10T00:00:00Z' },
       visibility: 'private' },
-    // visibility 缺省 → 与 ScenariosMine.vue 的 `!== 'public'` 同判定,归我的
+    // visibility 缺省 → 与场景列表的 `!== 'public'` 同判定,归我的
     { meta: { scenarioId: 'm-2', name: '过期B', module: '物流',
       updateTime: '2026-09-09T00:00:00Z', expire: true } },
     { meta: { scenarioId: 'p-1', name: '公共A', author: 'bob', updateTime: '2026-09-11T00:00:00Z' },

@@ -1,4 +1,4 @@
-<!-- PublicProjectRedirect.vue — M2a S7.1:旧「公共场景/公共用例集」
+<!-- PublicProjectRedirect.vue — M2a S7.1:旧「公共场景/公共场景集」
      深链兜底 —— 公共项目 id 是运行时数据,重定向组件挂载后解析再
      replace 到项目模块路径;解析失败回落项目列表(公共项目恒置顶)。
      UPC M4 切片 11:目标 = /projects/:id/<module>(七模块表;路由
