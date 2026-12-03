@@ -98,6 +98,30 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-03 09:0x — 0078_recent_visits 原地升级**(共享开发机
+  `test-dev-server` / :8188 部署轮,工作树 `9d11fa22`,自 `798d1e1e`
+  快进 6 提交):迁移先行 —— `alembic current` 实测 live 停在 **0077**,
+  head 0078,未等起服被 `pg_schema_behind` 拒绝。部署前预检:vue-tsc 0 /
+  vite build 通过 / 后端定向 17 passed。备份
+  `backups/gimbal_pre_0078_20261203_090634.dump`(仓库根 backups 目录,
+  539K,pg_restore --list 52 TABLE DATA 与 live 52 表逐一对账无缺)→
+  backend 目录 `alembic upgrade head` 一步 0077→0078;终态核对:public
+  52→53 表(新增 `recent_visits`:pkey / `uq_recent_visits_target` /
+  `ck_recent_visits_kind` / users·projects 两枚 CASCADE FK /
+  `ix_recent_visits_principal_visited`,0 行),全库总行数升级前后均 6227
+  (纯加表,存量零变更)。前端 dist 换新后仅重启 `gimbal-platform`(plate
+  代码零变更未动):优雅停机排空 3 个在飞 dispatcher,约 3 秒 health
+  200,新端点 `/api/me/visits`、`/api/me/recent-visits` 未登录探活 401
+  在位(登录态端到端未做)。0078 带 downgrade,回滚 = downgrade 至 0077
+  或 dump 重放(§5)。附(本机与其他环境四处不同,勿照搬):①库是系统
+  服务 postgresql-16,非容器 `gimbal-pg`,无 `docker start` 前置;②对账
+  基数以本机 live 为准(升级前 52 表,非 51);③**备份核对勿以 postgres
+  身份跑 `pg_restore --list`** —— `/root` 对该用户不可读(权限不够),
+  若压掉 stderr 会得到「0 条」的假阴性;该命令只读文件,root 直跑即可;
+  ④vite 产物含 `redesign-demo.html` / `workbench-card-demo.html` 两个
+  设计稿页,发布前删除;旧包留
+  `/opt/gimbal-platform/frontend/dist.bak-20261203-0907`。
+
 - **2026-12-02 19:3x — 0078_recent_visits 原地升级**(本地部署轮,工作树
   `798d1e1e`):拉取后起服被 `pg_schema_behind` 拒绝(live 库停在
   **0077**,head 0078)。备份 `app-pg-20261202-193226-pre0078.dump`
