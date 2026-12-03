@@ -98,6 +98,50 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-03 22:4x — 0079→0080 原地升级**(本机 Windows 开发机,同下条
+  20:0x 的本地拓扑;工作树 = `69b66516` + **未提交**的 0080 迁移):起因 =
+  台账 §3.57 登记的服务端默认值漂移 54 处(处置见台账 §3.58)。live 停
+  0079、head 0080。按本节三步走:停后端 → pg_dump 备份
+  `app-pg-20261203-224008-pre0080.dump`(341K,backend 目录;`pg_restore --list`
+  53 TABLE DATA 与 live 53 表按名对账无缺)→ `alembic upgrade head` 一步
+  0079→0080(纯元数据:52 列 DROP DEFAULT + `exec_configs.created_at /
+  updated_at` SET DEFAULT now())。终态核对:`alembic current` =
+  `0080_server_default_converge (head)`;public 53 表、逐表精确行数前后
+  一致(5,620 行 —— 0080 零数据读写);带默认值列 153 → 103(摘掉的 52
+  列与迁移清单逐一同名,其余表达式零变化);起服 `Application startup
+  complete`、`/api/health` 200。缺陷实证:备份还原到临时库回放 ORM 同款
+  INSERT(不带两时间戳列)→ `created_at` NOT NULL(应用内包成 409);live
+  上 `POST /api/exec-configs` → 201。0080 带 downgrade,回滚 = downgrade
+  至 0079 或 dump 重放(§5)。
+  **同轮前序(22:2x–22:3x,M5 E2E 残留清除,台账 §3.58)**:沙箱账号
+  `sb_c4e823cea3`(id 45)名下每分钟触发的集成订阅(989 次执行 / ≈10.9k
+  事件行)先按「手动暂停」同款落库止血,后连同账号一并经应用删除路径
+  清除(`execution_store.delete_execution` ×989 + `delete_user(disposal=
+  purge)`,actor = admin id 1);备份 `app-pg-20261203-222722-pre-e2e-cleanup.dump`
+  (945K,53↔53 对账);全库精确行数 18,182 → 5,614。另两个一次性账号
+  (`e2e_dryrun_6b59fc` id 46、`zz0080probe_f32ca3` id 47)为脚本 / 缺陷
+  验证临时注册,均已同路径清除 —— `audit_logs` 留 `user.delete` 三条。
+
+- **2026-12-03 20:0x — 0078→0079 原地升级**(本机 Windows 开发机部署轮,工作树
+  = `69b66516` 干净检出;三件套 = Plate :8890 / 后端 :8000 单进程 / vite dev
+  :5173,`src/restart-services.ps1` 起的本地拓扑,非 :8188 部署契约):拉取后
+  live 停 0078、head 0079。按本节三步走:停后端 → pg_dump 备份
+  `app-pg-20261203-200055-pre0079.dump`(819K,backend 目录;`pg_restore --list`
+  52 TABLE DATA 与 live 52 表逐一对账无缺)→ `alembic upgrade head` 一步
+  0078→0079。终态核对:`alembic current` = `0079_project_bindings (head)`;
+  public 52→53 表(新增 `project_bindings`,约束 / 唯一键 / 索引齐备,0 行);
+  全库总行数 18,182 不变(逐表行数前后对账仅多 `project_bindings|0`);
+  `/api/health` 200、live OpenAPI 236 路径 = 契约快照、
+  `/api/projects/{id}/bindings` 与 `/api/me/recent-visits` 未登录 401 在位。
+  0079 带 downgrade,回滚 = downgrade 至 0078 或 dump 重放(§5)。
+  **22:1x 补记(M7 纯清理,台账 §3.57)**:同实例 DROP 演练库
+  `gimbal_m5_rehearsal`(0077 终态 / 51 表 / 0 连接;可由
+  `app-pg-20261129-231110-pre0067.dump` + 迁移链 + 整备步复现);dev 库
+  `gimbal` 与 `gimbal_test` 未动。漂移门 fixture 同轮重转储为
+  `scripts/fixtures/schema-snapshot-0079.sql`(取自本机 dev 库;0023 退役),
+  门脚本比对步改 psycopg 3 后本机复跑 0 拦截(Windows 无 psql:PATH 放
+  psql 垫片把 `-f` 文件经 stdin 喂给容器内 psql)。
+
 - **2026-12-03 10:4x — 0079_project_bindings 原地升级**(共享开发机
   `test-dev-server` / :8188 部署轮,工作树 = `b4150baa` + **未提交**的项目
   概览实现(docs/project_view/项目概览设计方案-V1.2 全量:概览模块 +

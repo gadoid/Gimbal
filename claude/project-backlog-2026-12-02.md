@@ -73,11 +73,13 @@
 
 ### 1.4 框架落地残项（UPC 交互稿阶段 2 尾巴）
 
-1. 切换器无「最近访问」分组（现按 kind 三组；只有手动钉选 ProjectTabs/localStorage）。**后端已备**（`798d1e1e`：visits 表 + 两端点 + `App.vue` 写点），前端 `ProjectSwitcher` 分组未接 → P2（DP-07）。
-2. ProjectSwitcher 切换走裸路径落首个可见模块，不保留当前模块（仅钉选 chip 保留）。→ P2（DP-07）。
-3. 无「概览」模块、无项目级「执行记录」模块（现七模块 = 场景/场景集/账户组合/执行配置/集成任务/项目设置/成员与令牌，与交互稿 §5 模块组织不一致；报告定义现挂 integrations 模块下）。→ P2（DP-06）。
+> 2026-12-03 回刷：第 1 / 2 / 3 / 5 项已落地（第 1 / 2 / 5 项 = DP-07 四项，台账 §3.57，改动留工作区未提交；第 3 项随概览首版 + 分析组落地，台账 §3.55–3.56）。余项 = 4 / 6 / 7。
+
+1. ~~切换器无「最近访问」分组（现按 kind 三组；只有手动钉选 ProjectTabs/localStorage）。~~ ✅ 2026-12-03：`ProjectSwitcher` 置顶「最近访问」（`GET /me/recent-visits?kind=project&limit=5`，检索态不出；行带类型徽标）—— 台账 §3.57。
+2. ~~ProjectSwitcher 切换走裸路径落首个可见模块，不保留当前模块（仅钉选 chip 保留）。~~ ✅ 2026-12-03：落点规则单源 `composables/useProjectSwitch.ts`，切换器与标签区共用，交互稿 §4.2 五行表逐行落（模块页保留模块 / 资源详情落对应模块列表 / 分析组列表换 projectId / 其余落概览）—— 台账 §3.57。
+3. ~~无「概览」模块、无项目级「执行记录」模块（现七模块……）。~~ ✅ 2026-12-03：`overview` 模块（迁移 0079）+ 侧栏「分析」组承接项目级执行记录（`/executions?projectId=`，设计修订 V1.2）—— 台账 §3.55–3.56；现八模块。
 4. 全局搜索恒 `scope=all`，无「当前项目内/跨项目」显式范围切换。轻量版已裁「缓」（搜索 scope 是全局改造）。
-5. 离开保护不统一：CaseComposer 完整（含 beforeunload）；SuiteManage/SuiteCompose/SchemeWorkbench 无路由离开守卫；A→B 同记录换参 leave 语义 nuance 未钉测试。→ P2（DP-07 `useLeaveGuard` 抽取，`composables/` 下现无此文件）。
+5. ~~离开保护不统一：CaseComposer 完整（含 beforeunload）；SuiteManage/SuiteCompose/SchemeWorkbench 无路由离开守卫；A→B 同记录换参 leave 语义 nuance 未钉测试。~~ ✅ 2026-12-03：`composables/useLeaveGuard.ts`（leave + 同记录换参 + beforeunload）接入 CaseComposer / ProjectLayout / SuiteManage / SuiteCompose / SchemeWorkbench 五页；A→B 语义钉测试，并修掉 ProjectLayout 换项目守卫失效、场景集 800ms 防抖窗口丢改动两处真缺陷 —— 台账 §3.57。
 6. rem 等比缩放未改稳定字号（仅 <1280px 冻结下限）；frontend-redesign §3 要求稳定字号+相对单位。
 7. 头像菜单缺个人凭证/个人执行配置直达项；个人账户组合入口随 §1.3-9。
 
@@ -87,7 +89,7 @@
 
 | 项 | 状态 |
 |---|---|
-| M7 纯清理 | 未开工：演练库 `gimbal_m5_rehearsal` 删除、`D:/Gimbal/backups` 中间产物、漂移门 fixture 以 0077 终态重转储 |
+| ~~M7 纯清理~~ ✅ 2026-12-03（台账 §3.57；残留清账 §3.58） | 三项全落：演练库 `gimbal_m5_rehearsal` 已删；`D:/Gimbal/backups` M5 中间产物 12 项送回收站（回滚转储 / psql 垫片未动）；漂移门 fixture 重转储 **0079**（`scripts/fixtures/schema-snapshot-0079.sql`，0023 退役；门脚本比对步改 psycopg 3）。**残留已清（同日深夜，台账 §3.58）**：沙箱账号 `sb_c4e823cea3` 与其 989 次定时器执行经应用删除路径清除（dev 库 18,182 → 5,614 行）；去口令 E2E 脚本入库 `scripts/m5_e2e_acceptance.py`（凭据只走环境变量，自带退订收尾）。**登记欠账已销**：服务端默认值漂移 **54 处**（原误记 55）由迁移 **0080** 收敛，漂移门打开默认值比对。**未核查**：共享开发机 :8188 是否同样留有 `sb_*` 沙箱账号的每分钟订阅 |
 | Integration Suite 订阅承接切片 | 立项前视为无排期（§3.42 裁定）：§11.5 逐成员订阅列预建 + 套件 fork 映射；**AC-50 Suite 腿未验收**、**AC-18「真实后端贯通」腿随它** |
 | 分支合入 | 领先 origin/main **84 commits**（@ `7c4b2c57`；UPC M1–M5 全部在内），main 未收编 |
 | 小项 | ~~`_suite_gate` docstring 与 409 文案仍写「切片 8 承接」待改正~~ ✅ 2026-12-02 晚已改正（按台账 §3.42 裁定：承接 = M5 切换完成后独立立项的领域切片，立项前无排期）；2026-12-03 对外文案去掉括号内的排期术语（台账 §3.54 补记）；upc-progress 文件头滞后已于 2026-12-02 回刷 ✅ |
@@ -191,7 +193,7 @@
 ## 10. 建议执行顺序
 
 1. ~~**WIP 收尾提交**~~ ✅ `0b8440af`（已绿，连同 4 件设计文档/demo 入库）
-2. **M7 纯清理**（小、独立、无风险；顺带回刷 upc-progress 文件头 ✅ 已随 `7e98cc12` 回刷）
+2. ~~**M7 纯清理**~~ ✅ 2026-12-03（台账 §3.57；小、独立、无风险；顺带回刷 upc-progress 文件头 ✅ 已随 `7e98cc12` 回刷）
 3. **工作台卡片重构**（先补 recent-visits / needs-attention 两个后端聚合，再落实例模型与 20 张缺失卡）
 4. **业务页面批次 2–4**（场景统一壳 → 执行详情首屏 → 治理页；可顺带 D3-D7/D9）
 5. **collector P0×2**（请求头 + 断言详情，报告可信度地基）
@@ -205,7 +207,7 @@
 剩余项按性质归三桶 + 一类事务：
 
 **桶 1 · 平台功能优化（非核心缺失，占比最大）**
-契约守卫 37 api 文件迁移与 hasCode 渐进；stitch B/C 级增强（批量操作/统计列/四级角色/兜底参数表等）；service-registry 决策 1 + enforce 时点；J-2/J-3；known-issues 约 40 条 P2/观察/缓议；M7 清理。
+契约守卫 37 api 文件迁移与 hasCode 渐进；stitch B/C 级增强（批量操作/统计列/四级角色/兜底参数表等）；service-registry 决策 1 + enforce 时点；J-2/J-3；known-issues 约 40 条 P2/观察/缓议；~~M7 清理~~（✅ 2026-12-03）。
 桶内最接近核心：**collector P0×2**（请求头不填、断言无逐条详情——报告证据链可信度），建议桶内排最前。
 
 **桶 2 · 远期实现计划**
@@ -228,12 +230,12 @@
 
 1. **平台核心功能 + 交互逻辑**：Suite 订阅切片立项（裁定原位 = M5 后 M7 前，设计已定稿 §3.42，迁移 ≥0077）；本地 WIP 提交 → 框架残项 7 条 → 业务页面批次 2→3→4。collector P0×2 在本阶段末顺带（报告证据链属核心闭环）。
 2. **工作台卡片重构**：前置 = recent-visits / needs-attention 两个后端聚合（全项目仅剩的后端缺口）。
-3. **清理/收尾**：M7（演练库/backups/漂移门 fixture 重转储）+ known-issues 形式销条 + CI dispatch 销条。⚠️ 分支合入 main 建议提前到阶段 1 交互收口后拍板（A1 先例：里程碑后即合，73+ commits 的分支长度即风险）。
+3. **清理/收尾**：~~M7（演练库/backups/漂移门 fixture 重转储）~~ ✅ 2026-12-03 + known-issues 形式销条 + CI dispatch 销条。⚠️ 分支合入 main 建议提前到阶段 1 交互收口后拍板（A1 先例：里程碑后即合，73+ commits 的分支长度即风险）。
 4. **内容改造**（Plate/CLI/Agent/第三方集成）：入口拍板 = Jenkins 架构 8 项 → plate v2.x 六动作优先级 → suite 总案批次 7+ → C2 jsonpath（等 gimbal-core 拆分立项）→ 可观测性（排 AI native 后）→ E6 外部结果导入。
 
 ~~近期动作：工作区三批未提交改动分票落袋~~ ✅ 三批均已落袋（2026-12-02）——①前端 WIP `0b8440af`（三类收敛 + 4 件设计文档/demo）②bootstrap 附录 C 整训 `51a0403d`（第六项全部）③文档回刷 `7e98cc12`（台账 7 处/structured-logs/remaining-backlog/盘点文档）。其后同日落地：`65031da2` 项目视角跨全局页延续、轻量改造 P0 `18da5ba4` + P1 `7cb9bb96`/`82204482`/`798d1e1e`（详见 `project-lite-design-2026-12-02.md` 批次表）。
 
-**当前停点（2026-12-02 晚）**：路径共识第 1 步的「本地 WIP 提交 → 轻量改造 P0/P1」已完成；下一动作 = **P2 项目壳 v2**（DP-06 概览轻版 / executions 模块 / 分组 + DP-07 四项），其后 P3 操作面一期；工作台卡片重构的两个后端前置中 recent-visits 已备、needs-attention 已裁缓。
+**当前停点（2026-12-03 深夜回刷）**：P2 项目壳 v2 的 DP-06 概览 / 分组 / 列表骨架与 DP-07 四项均已落地（台账 §3.55–3.57），P3 一期（行级能力位 + 行菜单 + 项目内导入）已落；同日深夜清掉 M5 E2E 残留并以迁移 **0080** 收敛服务端默认值（台账 §3.58：本机 dev 库已在 0080、后端已重启过启动守卫）。DP-07 + 0080 两批改动均留工作区未提交；共享开发机库仍在 0079 —— 拉取本批后须先原地升级再起服。下一动作待拍板 = Suite 订阅切片立项（DP-10）。
 
 ---
 
