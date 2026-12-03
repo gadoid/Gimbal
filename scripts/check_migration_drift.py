@@ -33,7 +33,8 @@ SNAPSHOT_REF 之后的全部迁移,包括对它们的任何返工**。注意合�
       --url postgresql://gimbal:gimbal@localhost:5432/gimbal
 
 本地受限环境(gimbal 无建库权限的 dev PG)加 --schema 走独立 schema +
-search_path(仅 --from-ref 模式);--keep 保留临时对象排障。
+search_path(仅 --from-ref 模式);--keep 保留临时对象排障。Windows 无
+psql 时可放一个 psql 垫片进 PATH(把 -f 文件经 stdin 喂给容器内 psql)。
 """
 from __future__ import annotations
 
@@ -55,13 +56,14 @@ EXEC_FACE_SEQUENCES = {
 }
 BACKEND = ROOT / "src" / "gimbal-platform" / "backend"
 
-# 交付点快照(2026-10-14 结构化日志批 5 收口 = alembic 0023_ext_schema_json;
-# 0024+ 全部在窗口内)。发版时推进到此交付提交。
-SNAPSHOT_REF = "41a8b5af"
+# 交付点快照(M7 清理 2026-12-03:交付点 98b57215 = alembic
+# 0079_project_bindings,取自 dev 库真实存量路径终态;0080+ 全部在窗口内
+# —— 0024..0079 已随发版收进快照,原 0023 快照退役)。发版时推进到此交付提交。
+SNAPSHOT_REF = "98b57215"
 # 默认快照源 = 入库的 schema-only 转储(整体评审 2026-10-15):worktree 复跑
 # 历史代码会被已下架的历史依赖卡住(passlib/python-jose,ImportError),
 # 转储恢复不执行任何历史代码,且可直接换成生产/dev 库的真实转储(更保真)。
-SNAPSHOT_SQL = ROOT / "scripts" / "fixtures" / "schema-snapshot-0023.sql"
+SNAPSHOT_SQL = ROOT / "scripts" / "fixtures" / "schema-snapshot-0079.sql"
 
 
 def _fail(msg: str) -> None:
@@ -183,7 +185,10 @@ def main() -> int:
         from app import models  # noqa: F401 — 注册全部表
         from app.core.db import Base
 
-        eng = create_engine(target_sync)
+        # 比对用同步引擎:显式走项目声明的 psycopg 3(backend/pyproject 只装
+        # psycopg[binary] + asyncpg,没有 psycopg2 —— 裸 postgresql:// 会落到
+        # psycopg2 方言直接 ImportError;与 alembic env 的 asyncpg→psycopg 翻译同口径)
+        eng = create_engine(target_sync.replace("postgresql://", "postgresql+psycopg://", 1))
         with eng.connect() as c:
             diffs = compare_metadata(
                 MigrationContext.configure(c), Base.metadata)
