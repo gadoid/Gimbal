@@ -98,6 +98,30 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-04 09:0x — 拉取 `fef23bb0` 重新部署(0079→0080 + 换包)**(共享
+  开发机 `test-dev-server` / :8188,用户指示「拉最新代码重新部署」;工作树
+  `fef23bb0`,自昨日推送的 `69b66516` 快进 7 提交,其中后端仅 0080 迁移 +
+  测试 + 漂移门脚本,应用代码零变化):后端按本节三步走 —— 停服
+  `gimbal-platform` → 备份 `backups/gimbal_pre_0080_20261204_090426.dump`
+  (341K,`pg_restore --list` 54 TABLE DATA 与 live 54 表按名对账无缺)→
+  `alembic upgrade head` 一步 0079→0080(纯元数据)。终态核对:`alembic
+  current` = `0080_server_default_converge (head)`;52 个被摘默认值列逐列
+  查目录全部 `<NULL>`、`exec_configs.created_at / updated_at` 均
+  `now()`(52/0 与 2/2 符合迁移口径);带默认值列共 146 —— 差异留档:
+  本机比另一台机的 0080 后终态(103)多 43 处,均为模型本身声明的
+  server_default(nextval 主键 / now() 时间戳 / 状态字面量),非 54 处漂移
+  清单内。漂移门脚本在本机因应用角色无建临时库权限跑不到比较步
+  (`FAIL: 临时对象建不出来`),属环境限制非漂移,已以逐列目录核对替代。
+  起服约 4 秒 active、`/api/health` 200、未登录探活 `POST
+  /api/me/visits` / `GET /api/projects/1/bindings` 401 在位。0080 带
+  downgrade,回滚 = downgrade 至 0079 或 dump 重放(§5)。前端:拉取侧
+  门槛 vue-tsc 0 / vitest **205 文件 1912 passed + 1 skipped**
+  (`--maxWorkers=2`,新增离开保护 / 切换规则用例)→ vite build → 暂存包
+  `dist.new-20261204-0916` 内删两设计稿页后换包,入口
+  `index-CN56WKVA.js`;:8188 入口 HTML 与 dist 逐字节一致、js/css 资产
+  sha256 与构建产物相同、两设计稿路径回落 SPA 壳、`/login` 200;旧包留
+  `dist.bak-20261204-0916`(= 昨日 18:02 轮 `index-D06aqiQJ.js`)。
+
 - **2026-12-03 22:4x — 0079→0080 原地升级**(本机 Windows 开发机,同下条
   20:0x 的本地拓扑;工作树 = `69b66516` + 当时尚未提交的 0080 迁移,现 `2ec48d47`):起因 =
   台账 §3.57 登记的服务端默认值漂移 54 处(处置见台账 §3.58)。live 停
