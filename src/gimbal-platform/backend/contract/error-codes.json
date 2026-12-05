@@ -652,7 +652,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:91"
+        "app/authz/gates.py:98"
       ],
       "statuses": [
         403
@@ -724,7 +724,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:163",
+        "app/authz/gates.py:170",
         "app/core/deps.py:141",
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:209",
@@ -932,7 +932,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:271"
+        "app/routers/project_promotions.py:293"
       ],
       "statuses": [
         422
@@ -961,7 +961,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:752"
+        "app/routers/projects.py:755"
       ],
       "statuses": [
         409
@@ -975,7 +975,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:840"
+        "app/routers/projects.py:843"
       ],
       "statuses": [
         409
@@ -989,7 +989,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:901"
+        "app/routers/projects.py:904"
       ],
       "statuses": [
         409
@@ -1003,7 +1003,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:860"
+        "app/routers/projects.py:863"
       ],
       "statuses": [
         409
@@ -1171,7 +1171,7 @@
         "app/routers/deployments.py:140",
         "app/routers/project_credentials.py:181",
         "app/routers/project_credentials.py:256",
-        "app/routers/projects.py:708",
+        "app/routers/projects.py:711",
         "app/routers/services.py:735"
       ],
       "statuses": [
@@ -1582,7 +1582,7 @@
         "app/routers/access_tokens.py:235",
         "app/routers/access_tokens.py:277",
         "app/routers/access_tokens.py:318",
-        "app/services/project_promotion.py:140"
+        "app/services/project_promotion.py:110"
       ],
       "statuses": [
         422
@@ -1596,10 +1596,10 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1204",
-        "app/routers/projects.py:1220",
-        "app/routers/projects.py:1275",
-        "app/routers/projects.py:1293"
+        "app/routers/projects.py:1207",
+        "app/routers/projects.py:1223",
+        "app/routers/projects.py:1278",
+        "app/routers/projects.py:1296"
       ],
       "statuses": [
         409
@@ -1640,7 +1640,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1157"
+        "app/routers/projects.py:1160"
       ],
       "statuses": [
         409
@@ -1654,7 +1654,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1149"
+        "app/routers/projects.py:1152"
       ],
       "statuses": [
         422
@@ -1669,8 +1669,8 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:149",
-        "app/services/project_promotion.py:514"
+        "app/routers/project_promotions.py:179",
+        "app/services/project_promotion.py:485"
       ],
       "statuses": [
         409,
@@ -1839,7 +1839,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:85",
+        "app/authz/gates.py:92",
         "app/routers/carry.py:113",
         "app/routers/carry.py:133",
         "app/routers/carry.py:145",
@@ -1871,10 +1871,7 @@
         "app/routers/integration.py:1760",
         "app/routers/project_credentials.py:80",
         "app/routers/project_credentials.py:115",
-        "app/routers/project_promotions.py:99",
-        "app/routers/project_promotions.py:110",
-        "app/routers/project_promotions.py:236",
-        "app/routers/project_promotions.py:358",
+        "app/routers/project_promotions.py:112",
         "app/routers/project_scoped.py:78",
         "app/routers/project_scoped.py:280",
         "app/routers/project_scoped.py:359",
@@ -1883,18 +1880,17 @@
         "app/routers/project_tokens.py:90",
         "app/routers/projects.py:171",
         "app/routers/projects.py:186",
-        "app/routers/projects.py:1187",
-        "app/routers/projects.py:1262",
+        "app/routers/projects.py:1190",
+        "app/routers/projects.py:1265",
         "app/routers/report_definitions.py:90",
         "app/routers/report_definitions.py:94",
         "app/routers/report_definitions.py:127",
         "app/routers/report_definitions.py:130",
         "app/routers/scenarios.py:675",
         "app/routers/webhook_deliveries.py:56",
-        "app/services/project_promotion.py:59",
-        "app/services/project_promotion.py:69",
-        "app/services/project_promotion.py:119",
-        "app/services/project_promotion.py:132",
+        "app/services/project_promotion.py:55",
+        "app/services/project_promotion.py:89",
+        "app/services/project_promotion.py:102",
         "app/services/scenario_faces.py:47",
         "app/services/scenario_faces.py:88",
         "app/services/zone.py:121"
@@ -1947,8 +1943,8 @@
         "app/routers/suites.py:2123",
         "app/routers/suites.py:2127",
         "app/routers/suites.py:2136",
-        "app/services/project_promotion.py:122",
-        "app/services/project_promotion.py:135"
+        "app/services/project_promotion.py:92",
+        "app/services/project_promotion.py:105"
       ],
       "statuses": [
         403
@@ -1962,9 +1958,9 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:262",
-        "app/routers/project_promotions.py:318",
-        "app/routers/project_promotions.py:363"
+        "app/routers/project_promotions.py:284",
+        "app/routers/project_promotions.py:345",
+        "app/routers/project_promotions.py:390"
       ],
       "statuses": [
         409
@@ -1978,8 +1974,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:149",
-        "app/services/project_promotion.py:89"
+        "app/routers/carry.py:149"
       ],
       "statuses": [
         403
@@ -2267,8 +2262,8 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:806",
-        "app/routers/projects.py:817"
+        "app/routers/projects.py:809",
+        "app/routers/projects.py:820"
       ],
       "statuses": [
         409
@@ -2299,7 +2294,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:1033"
+        "app/routers/projects.py:1036"
       ],
       "statuses": [
         409
@@ -2329,7 +2324,7 @@
       "sites": [
         "app/routers/projects.py:289",
         "app/routers/projects.py:325",
-        "app/routers/projects.py:632"
+        "app/routers/projects.py:635"
       ],
       "statuses": [
         409
@@ -2343,12 +2338,12 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:104",
-        "app/authz/gates.py:110",
+        "app/authz/gates.py:111",
+        "app/authz/gates.py:117",
         "app/routers/carry.py:122",
         "app/routers/executions.py:1113",
         "app/routers/integration.py:116",
-        "app/routers/project_promotions.py:114",
+        "app/routers/project_promotions.py:127",
         "app/routers/project_scoped.py:113",
         "app/services/scheme_repair.py:289"
       ],
@@ -2378,7 +2373,7 @@
         ]
       ],
       "sites": [
-        "app/routers/projects.py:944"
+        "app/routers/projects.py:947"
       ],
       "statuses": [
         409
@@ -2399,14 +2394,6 @@
       ],
       "statuses": [
         422
-      ]
-    },
-    "project_role_readonly": {
-      "sites": [
-        "app/services/project_promotion.py:72"
-      ],
-      "statuses": [
-        403
       ]
     },
     "project_token_public_forbidden": {
@@ -2506,8 +2493,14 @@
       ]
     },
     "public_project_promote_forbidden": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
       "sites": [
-        "app/services/project_promotion.py:62"
+        "app/services/project_promotion.py:57"
       ],
       "statuses": [
         422
@@ -3074,8 +3067,8 @@
     },
     "source_deleted": {
       "sites": [
-        "app/services/project_promotion.py:497",
-        "app/services/project_promotion.py:508"
+        "app/services/project_promotion.py:468",
+        "app/services/project_promotion.py:479"
       ],
       "statuses": [
         409
@@ -3083,8 +3076,8 @@
     },
     "source_not_private": {
       "sites": [
-        "app/services/project_promotion.py:124",
-        "app/services/project_promotion.py:137"
+        "app/services/project_promotion.py:94",
+        "app/services/project_promotion.py:107"
       ],
       "statuses": [
         422

@@ -29,6 +29,11 @@
 写点的并发保护由 ``lock_project_write()`` 承担:沿用既有锁序(项目行 →
 成员行升序),锁内重读角色与状态,再过一遍权限与生命周期。
 
+两样配套,都不是完整的门::func:`permits` 只回答资格(权限步会不会放行,
+不抛错),给过了可见性门的读面按资格分流;:func:`require_qualified` 是去掉
+能力门与生命周期的三步闸,只给「按写键判资格的预览 / 读面」与收缩动作用,
+使用处有允许清单。扩张动作一律走 :func:`require_project`。
+
 本模块不经 ``app.authz`` 包级导出:它依赖 ``services.project_access``,
 而后续切片里 ``project_access`` 的投影要反过来读表 C —— 两头都从包级
 拿就会成环。调用方直接 ``from ..authz.gates import require_project``。
@@ -72,6 +77,8 @@ _DENIAL_HINTS: dict[str, str] = {
     "token.hold": "只有现任项目管理员可以接任项目令牌负责人",
     "token.holder.decline": "只有被邀请接任的人可以处理这条邀请",
     "public.govern": "公共库的这一面由技术运营(Admin+)维护",
+    "promotion.request": "只有项目管理员和项目成员可以发起加入项目",
+    "promotion.approve": "只有项目管理员可以裁决加入申请",
     "content.create": "只有项目管理员和项目成员可以在这里新建内容",
     "content.write": "只有项目管理员和项目成员可以修改这里的内容",
     "content.delete": "只有项目管理员和项目成员可以删除这里的内容",
@@ -124,7 +131,7 @@ def _check_permission(key: str, who: Subject, project: Project,
     if verdict is Bound.ROW and not row_ok:
         raise ValueError(
             f"行为 {key} 在{project.kind}项目上由行级管辖,项目级闸无从判起;"
-            "行上的操作走 require_row(),或核对行事实后传 row_ok=True")
+            "行上的操作权由行级谓词判,或核对行事实后传 row_ok=True")
     if verdict is Bound.DENY:
         raise _forbidden(key)
 
@@ -171,6 +178,47 @@ async def require_project(
                       row_ok=row_ok)
     if frozen(effective, proj.status):
         raise _frozen(proj, frozen_as)
+    return proj
+
+
+async def permits(
+    db: AsyncSession, subject: Any, project: Project, key: str, *,
+    row_ok: bool = False,
+) -> bool:
+    """权限步会不会放行:表 C 直接命中为真,拒绝为假。``row_ok`` 与
+    :func:`require_project` 同义 —— 行级那一段另有负责时,行级管辖也算放行。
+
+    只回答资格,不看可见性、容器约束、能力门与生命周期,也不抛错。给已经
+    过了可见性门、只按资格分流的读面用(列表里谁见全部、详情给谁看)。"""
+    who = _who(subject)
+    verdict = bound(key, who, ProjectScope(project),
+                    await AuthzContext.load(db, who))
+    if verdict is Bound.ROW:
+        return row_ok
+    return verdict is Bound.DIRECT
+
+
+async def require_qualified(
+    db: AsyncSession, subject: Any, project_id: int, key: str, *,
+    closed: Mapping[str, HTTPException] | None = None,
+) -> Project:
+    """可见性 404 → 容器不适用 → 权限 403。不看能力门与生命周期。
+
+    给两类端点用,不拿它绕开生命周期做扩张动作:
+
+    * **按写键判资格的读面 / 预览**:析出分析是发起加入前的预览,资格与
+      发起相同(可写成员),但预览不落库,归档项目上仍可看。
+    * **收缩动作**:表 C 还没给它单列「收缩」档的键 —— 加入申请的驳回,
+      资格同裁决键 ``promotion.approve``,归档后仍可驳回。
+
+    使用处登记在 ``tests/test_authz_gates.py`` 的允许清单里(只减不增)。"""
+    who = _who(subject)
+    proj = await db.get(Project, project_id)
+    if proj is None or not await can_view_project(db, who.id, proj):
+        raise _not_found(project_id)
+    if closed and proj.kind in closed:
+        raise closed[proj.kind]
+    _check_permission(key, who, proj, await AuthzContext.load(db, who))
     return proj
 
 

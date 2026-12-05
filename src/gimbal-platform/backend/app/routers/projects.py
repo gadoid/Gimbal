@@ -414,9 +414,12 @@ async def project_slot_status(
     from ..models.service import Service
     from ..models.service_identity import ServiceIdentity
     from ..models.user import User
-    from ..services.project_promotion import require_member
+    from ..services.project_promotion import NO_JOIN
 
-    await require_member(db, project_id, user.id)
+    # 门 = project.read(授权体系 1e:成员门 require_member 退役;容器约束
+    # 与加入申请面同一条 —— 私有空间 404、公共项目 422)
+    await require_project(db, user, project_id, "project.read",
+                          closed=NO_JOIN)
     scen_rows = (await db.execute(select(ComposerScenario.scenario_id,
                                          ComposerScenario.payload).where(
         ComposerScenario.project_id == project_id))).all()

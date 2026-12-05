@@ -47,47 +47,17 @@ class SimpleUser:
         self.id = user_id
 
 
-async def require_member(
-    db: AsyncSession, project_id: int, user_id: int, *,
-    writable: bool = False,
-) -> Project:
-    """目标项目门:普通项目 + 主体是其成员(公共项目只有「发布」一条路)。
-    ``writable=True``(提升 = 往项目里写内容):项目用户(只读 + 执行,
-    M2b Q1)→ 403 ``project_role_readonly``。"""
-    proj = await db.get(Project, project_id)
-    if proj is None:
-        raise PromotionError(404, "not_found",
-                             f"project not found: {project_id}")
-    if proj.kind == "public":
-        raise PromotionError(
-            422, "public_project_promote_forbidden",
-            "公共项目不接受「加入」—— 请使用「发布」")
-    role = (await db.execute(select(ProjectMember.role).where(
-        ProjectMember.project_id == project_id,
-        ProjectMember.user_id == user_id))).scalar_one_or_none()
-    if role is None:
-        raise PromotionError(404, "not_found",
-                             f"project not found: {project_id}")
-    if writable and role not in ProjectMember.WRITER_ROLES:
-        raise PromotionError(403, "project_role_readonly",
-                             "项目用户只能读和执行项目内容,不能加入内容")
-    return proj
-
-
-async def require_project_admin(
-    db: AsyncSession, project_id: int, user,
-) -> None:
-    """裁决门(与项目层 carry 写面同口径):项目管理员 ∨ Admin+。"""
-    from ..routers._ownership import has_capability
-
-    if has_capability(user, "ops.write"):
-        return
-    ids = list((await db.execute(select(ProjectMember.user_id).where(
-        ProjectMember.project_id == project_id,
-        ProjectMember.role == ProjectMember.ROLE_ADMIN))).scalars().all())
-    if user.id not in ids:
-        raise PromotionError(403, "not_project_admin",
-                             "只有项目管理员可以裁决加入申请")
+#: 「加入项目」不适用的容器(与主体无关,排在资格之前):私有空间没有「加入」
+#: 这回事,对属主也回与不存在同形的 404;公共项目的内容只有「发布」一条路。
+#: 门本身在路由层走统一门(``authz.gates``,表 C ``promotion.request`` /
+#: ``promotion.approve``;授权体系切片 1e),这里是端点登记给它的容器约束。
+NO_JOIN: dict[str, HTTPException] = {
+    Project.KIND_PRIVATE: HTTPException(404, detail={
+        "code": "not_found", "message": "project not found"}),
+    Project.KIND_PUBLIC: HTTPException(422, detail={
+        "code": "public_project_promote_forbidden",
+        "message": "公共项目不接受「加入」—— 请使用「发布」"}),
+}
 
 
 async def project_admin_ids(db: AsyncSession, project_id: int) -> list[int]:
@@ -366,8 +336,9 @@ async def analyze_promotion(
     db: AsyncSession, *, kind: str, source_id: str,
     project_id: int, user,
 ) -> dict:
-    """析出分析(创建申请前的前置预览,与创建同口径)。"""
-    await require_member(db, project_id, user.id, writable=True)
+    """析出分析(创建申请前的前置预览,与创建同口径)。项目门在路由层:
+    ``POST …/promotions/analyze`` 与 ``POST …/promotions`` 各自过统一门
+    (表 C ``promotion.request``),这里不再判。"""
     src = await _load_source(db, kind, source_id, user.id)
     blockers: list[dict] = []
     if kind == "scenario":

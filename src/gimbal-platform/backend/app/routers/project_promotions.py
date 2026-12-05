@@ -7,7 +7,23 @@
 * ``GET /projects/{pid}/promotions`` — 项目管理员见全部,成员见自己。
 * ``GET|POST /project-promotions/{id}`` — 详情 / 批准(逐项裁决,
   以批准那一刻的原件内容复制)/ 驳回(须理由)/ 撤回(申请人)。
+
+**门**(授权体系切片 1e,统一门读表 C):
+
+* 析出分析与发起:资格同 ``promotion.request``(普通项目的可写角色)。
+  分析是预览,不落库,归档项目上仍可看;发起是扩张动作,归档起 409。
+* 列表:项目成员(``project.read``),项目管理员见全部,其余只见自己的。
+* 批准与驳回:资格同 ``promotion.approve``(项目管理员)。批准是扩张
+  动作,归档起 409;驳回是收缩动作,归档后仍可 —— 表 C 没有给驳回单列
+  键,所以它走不看生命周期的 ``require_qualified``。
+* 撤回:申请人本人,不看项目。
+* 平台 admin 不旁路(D1):非成员的平台 admin 看不到列表,也批准、驳回
+  不了;以成员身份待在项目里但不是项目管理员时,与其余成员同。
+
+「加入」只对普通项目成立:私有空间与公共项目是容器约束(见
+``project_promotion.NO_JOIN``),对谁都回同一个结果,排在资格之前。
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -19,20 +35,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import permits, require_project, require_qualified
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..core.timeutil import iso_utc_z
-from ..models.project import Project
 from ..models.project_promotion import ProjectPromotion
 from ..services import audit as audit_svc
 from ..services import notifications as notify_svc
 from ..services.project_promotion import (
+    NO_JOIN,
     PromotionError,
     analyze_promotion,
     execute_promotion_copy,
     project_admin_ids,
-    require_member,
-    require_project_admin,
     source_changed_since,
 )
 
@@ -93,34 +108,48 @@ def _promo_out(promo: ProjectPromotion, *, changed: bool | None = None,
     return out
 
 
+def _promo_not_found(promo_id: int) -> HTTPException:
+    return HTTPException(404, detail={
+        "code": "not_found", "message": f"promotion not found: {promo_id}"})
+
+
 async def _load_promo(db: AsyncSession, promo_id: int) -> ProjectPromotion:
     promo = await db.get(ProjectPromotion, promo_id)
     if promo is None:
-        raise HTTPException(404, detail={
-            "code": "not_found", "message": f"promotion not found: {promo_id}"})
+        raise _promo_not_found(promo_id)
     return promo
 
 
-async def _require_active_project(db: AsyncSession, project_id: int) -> None:
-    """A3(归档冻结): 加入申请的发起与批准 = 往项目里写内容(场景副本 /
-    Carry 采纳值 / 授权行 / 申请行),项目须 active(§13.1;与创建闸同码
-    ``project_not_active``,409)。驳回与撤回是收缩类动作,不设此门。"""
-    proj = await db.get(Project, project_id)
-    if proj is None:
-        raise HTTPException(404, detail={
-            "code": "not_found",
-            "message": f"project not found: {project_id}"})
-    if proj.status != Project.STATUS_ACTIVE:
-        raise HTTPException(409, detail={
-            "code": "project_not_active",
-            "message": f"项目状态为 {proj.status},归档起禁止发起或批准"
-                       "加入项目申请"})
+def _frozen(status: str) -> HTTPException:
+    """发起与批准在归档项目上的 409(A3:两者都是往项目里写内容 —— 场景
+    副本 / Carry 采纳值 / 授权行 / 申请行,§13.1)。驳回与撤回是收缩类动作,
+    不设此门。删除流程中的封闭由统一门给码,不看这个覆盖。"""
+    return HTTPException(409, detail={
+        "code": "project_not_active",
+        "message": f"项目状态为 {status},归档起禁止发起或批准"
+                   "加入项目申请"})
+
+
+async def _hide_missing(gate, promo_id: int):
+    """按申请 id 寻址的端点:项目对主体不可见时,回「申请不存在」—— 与
+    ``_load_promo`` 同形,不借申请 id 探测项目的存在性。其余拒绝照常
+    (无资格 403、归档 409)。返回门放行的项目。"""
+    try:
+        return await gate
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise _promo_not_found(promo_id) from None
+        raise
 
 
 @router.post("/projects/{project_id}/promotions/analyze")
 async def analyze(
     user: CurrentUser, db: DbSession, project_id: int, body: AnalyzeIn,
 ) -> dict:
+    """析出分析:发起前的预览。资格与发起相同(``promotion.request``),但
+    预览不落库,归档项目上仍可看 —— 走不看生命周期的 ``require_qualified``。"""
+    await require_qualified(db, user, project_id, "promotion.request",
+                            closed=NO_JOIN)
     try:
         return await analyze_promotion(
             db, kind=body.kind, source_id=body.sourceId,
@@ -133,12 +162,13 @@ async def analyze(
 async def create_promotion(
     user: CurrentUser, db: DbSession, project_id: int, body: CreateIn,
 ) -> dict:
-    """发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。"""
-    # A3(归档冻结): 补项目状态门 —— 成员门先行(非成员 404 / 只读成员
-    # 403 不变),其后判项目状态:归档 / deleting 一律 409,直通复制与
-    # pending 申请两条路径一并冻结(修前两路都不查项目状态)
-    await require_member(db, project_id, user.id, writable=True)
-    await _require_active_project(db, project_id)
+    """发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。
+
+    门 = ``promotion.request``(可见性 404 → 容器约束 → 可写角色 403 →
+    归档 / 删除态 409):发起是往项目里写内容,直通复制与 pending 申请
+    两条路径一并冻结(A3)。"""
+    await require_project(db, user, project_id, "promotion.request",
+                          closed=NO_JOIN, frozen_as=_frozen)
     try:
         analysis = await analyze_promotion(
             db, kind=body.kind, source_id=body.sourceId,
@@ -195,23 +225,15 @@ async def list_promotions(
     status: Annotated[str | None, _Q(pattern="^(pending|approved|rejected|"
                                               "withdrawn)$")] = None,
 ) -> dict:
-    """项目管理员(∨ Admin+)见全部;成员见自己的申请。Admin+ 非成员
-    亦可见全部(与下方 sees_all/裁决门
-    require_project_admin 同口径;此前 require_member 对其 404,页面
-    渲染了裁决按钮却拉不到列表)。"""
-    from ._ownership import has_capability
-
-    try:
-        await require_member(db, project_id, user.id)
-    except PromotionError as e:
-        # 仅放行「非成员 404 × Admin+」;公共项目 422 等其余原样
-        if e.status_code != 404 or not has_capability(user, "ops.write"):
-            raise
+    """项目成员可读(``project.read``,归档项目上仍可读);项目管理员见全部,
+    其余成员只见自己的申请。平台 admin 不旁路(D1):非成员的平台 admin
+    404;以成员身份待在项目里但不是项目管理员时,与其余成员同。"""
+    proj = await require_project(db, user, project_id, "project.read",
+                                 closed=NO_JOIN)
+    sees_all = await permits(db, user, proj, "promotion.approve")
     stmt = select(ProjectPromotion).where(
         ProjectPromotion.project_id == project_id)
 
-    sees_all = has_capability(user, "ops.write") or user.id in \
-        await project_admin_ids(db, project_id)
     if not sees_all:
         stmt = stmt.where(ProjectPromotion.applicant_id == user.id)
     if status:
@@ -224,17 +246,16 @@ async def list_promotions(
 @router.get("/project-promotions/{promo_id}")
 async def get_promotion(user: CurrentUser, db: DbSession, promo_id: int,
                         ) -> dict:
+    """详情:申请人本人随时可看(不看项目 —— 被移出项目后仍看得到自己的
+    申请);其余人须项目可见且有裁决资格(``promotion.approve``),否则与
+    不存在同形(404)。读不冻结:归档项目上仍看得到。"""
     promo = await _load_promo(db, promo_id)
-    allowed = promo.applicant_id == user.id
-    if not allowed:
-        try:
-            await require_project_admin(db, promo.project_id, user)
-            allowed = True
-        except PromotionError:
-            pass
-    if not allowed:
-        raise HTTPException(404, detail={
-            "code": "not_found", "message": f"promotion not found: {promo_id}"})
+    if promo.applicant_id != user.id:
+        proj = await _hide_missing(
+            require_project(db, user, promo.project_id, "project.read"),
+            promo_id)
+        if not await permits(db, user, proj, "promotion.approve"):
+            raise _promo_not_found(promo_id)
     return _promo_out(
         promo,
         changed=await source_changed_since(db, promo)
@@ -246,13 +267,14 @@ async def approve_promotion(
     user: CurrentUser, db: DbSession, promo_id: int, body: ApproveIn,
 ) -> dict:
     """批准:以**批准那一刻**的原件内容复制;use=source 的裁决先落
-    项目层(合并写)。decisions 须覆盖全部冲突路径。"""
+    项目层(合并写)。decisions 须覆盖全部冲突路径。
+
+    门 = ``promotion.approve``(项目管理员;平台 admin 不旁路,D1):项目
+    不可见 404、无资格 403;批准是扩张动作,归档 / 删除态 409(A3)。"""
     promo = await _load_promo(db, promo_id)
-    await require_project_admin(db, promo.project_id, user)
-    # A3(归档冻结): 批准 = 以批准那一刻的原件内容复制进项目 + 采纳值写
-    # 项目层,补项目状态门。排在裁决门之后:无权者仍 403,不拿项目状态
-    # 当存在性 / 生命周期探针(修前归档项目仍可批准)
-    await _require_active_project(db, promo.project_id)
+    await _hide_missing(
+        require_project(db, user, promo.project_id, "promotion.approve",
+                        frozen_as=_frozen), promo_id)
     # 行锁串行化裁决 —— 读-判-写在无锁下存在
     # TOCTOU(并发双批 → execute_promotion_copy 双份副本 + 双份 grants);
     # 同事务持锁至 commit,状态判定与复制原子化(先例 integration_runner
@@ -310,8 +332,13 @@ async def approve_promotion(
 async def reject_promotion(
     user: CurrentUser, db: DbSession, promo_id: int, body: RejectIn,
 ) -> dict:
+    """驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台
+    admin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉
+    等恢复后再处理(A3)。"""
     promo = await _load_promo(db, promo_id)
-    await require_project_admin(db, promo.project_id, user)
+    await _hide_missing(
+        require_qualified(db, user, promo.project_id, "promotion.approve"),
+        promo_id)
     # C9:行锁串行化裁决(同 approve 口径)
     await db.refresh(promo, with_for_update=True)
     if promo.status != "pending":
@@ -354,9 +381,9 @@ async def withdraw_promotion(
     user: CurrentUser, db: DbSession, promo_id: int,
 ) -> dict:
     promo = await _load_promo(db, promo_id)
+    # 申请人本人:行事实,不看项目资格与状态(收缩动作,被移出项目后仍可撤回)
     if promo.applicant_id != user.id:
-        raise HTTPException(404, detail={
-            "code": "not_found", "message": f"promotion not found: {promo_id}"})
+        raise _promo_not_found(promo_id)
     # C9:行锁串行化撤回(同 approve/reject 口径)
     await db.refresh(promo, with_for_update=True)
     if promo.status != "pending":

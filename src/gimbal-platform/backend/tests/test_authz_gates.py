@@ -1,11 +1,13 @@
-"""统一门(授权体系实现方案 §4.3):``require_project()`` 与
-``lock_project_write()``。
+"""统一门(授权体系实现方案 §4.3):``require_project()``、
+``permits()``、``require_qualified()`` 与 ``lock_project_write()``。
 
 端点层面的行为由 HTTP 特征网格钉住(``test_authz_gates_grid.py``:11 种
 身份 × 8 种容器状态,逐格对表 C)。这里钉门自己的机制 —— 网格够不到、
 或者网格过了也不代表机制还在的几处:
 
 * 顺序:容器不适用先于权限;能力门先于权限;权限先于生命周期;
+* 资格:``permits`` 只答权限步;``require_qualified`` 没有能力门与生命周期
+  两步,使用处有允许清单(只减不增);
 * 三态:落进行级管辖即刻 ``ValueError``(方案 9.6),不静默放行也不静默
   拒绝;
 * 生命周期冻结的码:删除流程中的封闭优先于端点的专用码;
@@ -153,6 +155,105 @@ async def test_subject_accepts_user_principal_or_subject(client):
         with pytest.raises(ValueError, match="platform role"):
             await require_project(db, SimpleNamespace(id=uid, role="root"),
                                   pid, "member.manage")
+
+
+# ── 资格:permits 与 require_qualified ────────────────────────────────
+
+async def test_permits_answers_the_permission_step_only(client):
+    """``permits`` 只回答权限步:直接命中为真、拒绝为假;行级管辖看
+    ``row_ok``(与 ``require_project`` 同义),不抛 ``ValueError``。可见性、
+    容器约束与生命周期都不归它管 —— 归档的项目上照样只按表 C 回答。"""
+    await mk_user_with_space("gt_q_user")
+    await mk_user_with_space("gt_q_member")
+    await mk_user_with_space("gt_q_admin")
+    await role_headers(client, "gt_q_ops", role="admin")     # 平台 admin,非成员
+    pid = await mk_normal_project("gt-permits", {
+        "gt_q_user": ProjectMember.ROLE_USER,
+        "gt_q_member": ProjectMember.ROLE_MEMBER,
+        "gt_q_admin": ProjectMember.ROLE_ADMIN})
+    pub = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_q_user"))
+        member = await db.get(User, await _uid("gt_q_member"))
+        admin = await db.get(User, await _uid("gt_q_admin"))
+        ops = await db.get(User, await _uid("gt_q_ops"))
+        proj = await db.get(Project, pid)
+        # 裁决键:项目管理员为真,其余成员为假
+        assert await G.permits(db, admin, proj, "promotion.approve") is True
+        assert await G.permits(db, member, proj, "promotion.approve") is False
+        # 读键:成员为真;平台 admin 不是成员,为假(D1:不旁路)
+        assert await G.permits(db, member, proj, "project.read") is True
+        assert await G.permits(db, user, proj, "project.read") is True
+        assert await G.permits(db, ops, proj, "project.read") is False
+        # 行级管辖(普通项目上如 execution.delete:成员进行级,项目管理员直接
+        # 命中):门里是编程错误,这里只看 row_ok;row_ok 救不回真正的拒绝
+        assert await G.permits(db, admin, proj, "execution.delete") is True
+        assert await G.permits(db, member, proj, "execution.delete") is False
+        assert await G.permits(db, member, proj, "execution.delete",
+                               row_ok=True) is True
+        assert await G.permits(db, member, proj, "promotion.approve",
+                               row_ok=True) is False
+        # 容器约束不归它管:公共项目上「发起加入」无人有资格(表 C 的格是 —)
+        assert await G.permits(db, ops, await db.get(Project, pub),
+                               "promotion.request") is False
+        # 生命周期不归它管:归档后资格不变
+        await db.execute(update(Project).where(Project.id == pid).values(
+            status=Project.STATUS_ARCHIVED))
+        await db.commit()
+        assert await G.permits(db, admin, proj, "promotion.approve") is True
+        assert await G.permits(db, member, proj, "promotion.approve") is False
+
+
+async def test_qualified_gate_has_no_capability_or_lifecycle_step(client):
+    """``require_qualified`` = 可见性 404 → 容器不适用 → 权限 403,没有能力门
+    与生命周期:归档项目上,有资格的人照样过(预览 / 收缩动作用的闸),
+    同一个人走 ``require_project`` 是 409。没资格的成员 403、非成员 404
+    (可见性先行,不泄露存在性);扩张动作不走它 —— 使用处另有允许清单
+    (``test_qualified_gate_is_used_only_where_registered``)。"""
+    await mk_user_with_space("gt_ql_user")
+    await mk_user_with_space("gt_ql_member")
+    await mk_user_with_space("gt_ql_admin")
+    await role_headers(client, "gt_ql_out")
+    pid = await mk_normal_project("gt-qualified", {
+        "gt_ql_user": ProjectMember.ROLE_USER,
+        "gt_ql_member": ProjectMember.ROLE_MEMBER,
+        "gt_ql_admin": ProjectMember.ROLE_ADMIN})
+    async with db_module.SessionLocal() as db:
+        await db.execute(update(Project).where(Project.id == pid).values(
+            status=Project.STATUS_ARCHIVED))
+        await db.commit()
+    pub = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        admin = await db.get(User, await _uid("gt_ql_admin"))
+        member = await db.get(User, await _uid("gt_ql_member"))
+        user = await db.get(User, await _uid("gt_ql_user"))
+        out = await db.get(User, await _uid("gt_ql_out"))
+        assert (await G.require_qualified(
+            db, admin, pid, "promotion.approve")).id == pid
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, admin, pid, "promotion.approve")
+        assert _codes(e) == (409, "project_not_active")
+        with pytest.raises(HTTPException) as e:
+            await G.require_qualified(db, member, pid, "promotion.approve")
+        assert _codes(e) == (403, "behavior_forbidden")
+        with pytest.raises(HTTPException) as e:
+            await G.require_qualified(db, out, pid, "promotion.request")
+        assert _codes(e) == (404, "not_found")
+        # 行级管辖同样是编程错误,不因少了生命周期一步就放行(成员在
+        # execution.delete 上进行级);项目用户在裁决键上是普通的 403
+        with pytest.raises(ValueError, match="行级管辖"):
+            await G.require_qualified(db, member, pid, "execution.delete")
+        with pytest.raises(HTTPException) as e:
+            await G.require_qualified(db, user, pid, "promotion.approve")
+        assert _codes(e) == (403, "behavior_forbidden")
+        # 容器不适用仍排在资格之前
+        closed = {Project.KIND_PUBLIC: HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "public_project_promote_forbidden", "message": "—"})}
+        with pytest.raises(HTTPException) as e:
+            await G.require_qualified(db, admin, pub, "promotion.request",
+                                      closed=closed)
+        assert _codes(e) == (422, "public_project_promote_forbidden")
 
 
 # ── 生命周期冻结的码 ──────────────────────────────────────────────────
@@ -304,12 +405,12 @@ def test_every_project_write_endpoint_reverifies_inside_the_lock():
     assert "patch_project" in checked and "remove_member" in checked   # 守卫自检:确实扫到了
 
 
-_GATES = ("require_project", "lock_project_write")
+_GATES = ("require_project", "require_qualified", "permits", "lock_project_write")
 
 
 def _gate_keys(tree: ast.AST) -> set[str]:
-    """最终会传给统一门(``require_project`` / ``lock_project_write``)的表 C
-    键,三种写法都要追到:
+    """最终会传给门(``require_project`` / ``require_qualified`` / ``permits``
+    / ``lock_project_write``)的表 C 键,三种写法都要追到:
 
     * 字面量实参;
     * 在本文件里被赋成表 C 键字面量的变量(``key = "a" if write else "b"``);
@@ -372,7 +473,52 @@ def test_every_behavior_used_by_routers_has_a_denial_hint():
     used: set[str] = set()
     for py in sorted(Path(projects.__file__).parent.glob("*.py")):
         used |= _gate_keys(ast.parse(py.read_text(encoding="utf-8")))
-    # 守卫自检:字面量实参、「先赋值再传」、「经助手函数转发」三种写法都扫到了
-    assert {"project.update", "exec_config.manage", "token.revoke"} <= used
+    # 守卫自检:字面量实参、「先赋值再传」、「经助手函数转发」三种写法都扫到了;
+    # 经 _hide_missing 包一层的调用(按申请 id 寻址的端点)、传给 permits
+    # 分流用的键(列表 / 详情的「见全部」)也要扫到
+    assert {"project.update", "exec_config.manage", "token.revoke",
+            "promotion.request", "promotion.approve"} <= used
     missing = sorted(k for k in used if k not in G._DENIAL_HINTS)
     assert not missing, f"这些行为键的拒绝提示缺人话:{missing}"
+
+
+#: ``require_qualified`` 不看生命周期,只能用在登记过的端点(扩张动作一律走
+#: ``require_project``)。新增一处须随切片评审说明;键是 (文件, 所在函数)。
+_QUALIFIED_SITES: set[tuple[str, str]] = {
+    ("project_promotions.py", "analyze"),           # 析出分析:发起前的预览,不落库
+    ("project_promotions.py", "reject_promotion"),  # 驳回:收缩动作
+}
+
+
+def _qualified_sites(tree: ast.AST, rel: str) -> set[tuple[str, str]]:
+    """文件里调用 ``require_qualified`` 的位置,记最内层的函数名。"""
+    sites: set[tuple[str, str]] = set()
+
+    def visit(node: ast.AST, fn: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn = node.name
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+              and node.func.id == "require_qualified"):
+            sites.add((rel, fn))
+        for child in ast.iter_child_nodes(node):
+            visit(child, fn)
+
+    visit(tree, "<module>")
+    return sites
+
+
+def test_qualified_gate_is_used_only_where_registered():
+    """不看生命周期的闸只许用在登记过的两处:按写键判资格的预览 / 读面,
+    与收缩动作。拿它做扩张动作(归档项目上仍能写)是绕开生命周期,即红。"""
+    routers = Path(projects.__file__).parent
+    found: set[tuple[str, str]] = set()
+    for sub in (routers, routers.parent / "services"):
+        for py in sorted(sub.glob("*.py")):
+            found |= _qualified_sites(ast.parse(py.read_text(encoding="utf-8")), py.name)
+    assert found == _QUALIFIED_SITES
+    # 守卫自检:嵌套函数记最内层;属性调用(x.require_qualified)不算
+    sample = ("async def outer():\n"
+              "    async def inner():\n"
+              "        require_qualified(db, u, 1, 'a')\n"
+              "    g.require_qualified(db, u, 1, 'a')\n")
+    assert _qualified_sites(ast.parse(sample), "s.py") == {("s.py", "inner")}

@@ -187,7 +187,6 @@ export const ERROR_CODES = {
   "project_not_archived": true,
   "project_not_empty": true,
   "project_path_required": true,
-  "project_role_readonly": true,
   "project_token_public_forbidden": true,
   "project_visibility_conflict": true,
   "projection_not_found": true,

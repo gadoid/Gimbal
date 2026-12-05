@@ -19,10 +19,67 @@ async def _mk_project(name: str, *, members: dict[str, str]) -> int:
     return await mk_normal_project(name, members)
 
 
+async def _promo_call(client: AsyncClient, method: str, promo_id: int,
+                      headers: dict, *, suffix: str = "",
+                      payload: dict | None = None):
+    """按申请 id 寻址的面:详情(后缀空)/ ``/approve`` / ``/reject``。"""
+    kw = {"json": payload} if payload is not None else {}
+    return await getattr(client, method)(
+        f"/api/project-promotions/{promo_id}{suffix}", headers=headers, **kw)
+
+
+def _not_found_shape(r) -> tuple:
+    """404 的形状:状态码、错误码、去掉尾部 id 的提示 —— 比对「按申请 id
+    寻址的面」对无资格的人是否与真的不存在同形。"""
+    d = r.json()["detail"]
+    return r.status_code, d["code"], d["message"].rsplit(" ", 1)[0]
+
+
+async def test_container_constraints_on_every_face(client: AsyncClient):
+    """「加入」只对普通项目成立:列表、析出分析、发起、槽位状态共用同一条
+    容器约束(``project_promotion.NO_JOIN``),排在资格之前 —— 私有空间
+    404(属主自己也不行),公共项目 422 ``public_project_promote_forbidden``
+    (公共库只有「发布」一条路;平台 admin 也一样)。"""
+    from app.core import db as db_module
+
+    from tests.helpers import default_space_id, http_public_project_id
+
+    h_u = await role_headers(client, "s72_cc", role="user")
+    h_pa = await role_headers(client, "s72_ccpa", role="admin")
+    body = {"kind": "scenario", "sourceId": "sc-no-such"}
+    for h in (h_u, h_pa):
+        me = (await client.get("/api/auth/me", headers=h)).json()
+        async with db_module.SessionLocal() as db:
+            space = await default_space_id(db, me["user"]["id"])
+        pub = await http_public_project_id(client, h)
+        # 私有空间:属主看得见,但「加入」不适用 —— 404(与不可见同形)
+        for path in (f"/api/projects/{space}/promotions",
+                     f"/api/projects/{space}/slot-status"):
+            r = await client.get(path, headers=h)
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"]["code"] == "not_found"
+        for path in (f"/api/projects/{space}/promotions/analyze",
+                     f"/api/projects/{space}/promotions"):
+            r = await client.post(path, headers=h, json=body)
+            assert r.status_code == 404, r.text
+        # 公共项目:人人可见,「加入」不适用 —— 422,与主体无关
+        for path in (f"/api/projects/{pub}/promotions/analyze",
+                     f"/api/projects/{pub}/promotions"):
+            r = await client.post(path, headers=h, json=body)
+            assert r.status_code == 422, r.text
+            assert r.json()["detail"]["code"] == "public_project_promote_forbidden"
+        for path in (f"/api/projects/{pub}/promotions",
+                     f"/api/projects/{pub}/slot-status"):
+            r = await client.get(path, headers=h)
+            assert r.status_code == 422, r.text
+            assert r.json()["detail"]["code"] == "public_project_promote_forbidden"
+
+
 async def test_list_gate_admin_plus_non_member(client: AsyncClient):
-    """列表门 ∨ Admin+(2026-11-19 复核补,与 docstring/裁决门对齐):
-    Admin+ 非成员可见全部(空列表也是 200,不再 404 —— 此前页面渲染
-    了裁决按钮却拉不到列表);普通非成员仍 404(不泄露存在性)。"""
+    """列表读 ``project.read``,全量只给有裁决权的人(授权体系切片 1e,
+    表 C ``promotion.approve``):成员只看自己的申请;非成员一律 404,
+    与不存在同形 —— 平台 Admin+ 不再旁路(2026-11-19 的「Admin+ 非成员
+    可见全部」随 D1 退役),不泄露存在性。"""
     h_m = await role_headers(client, "s72_lm", role="user")
     h_adm = await role_headers(client, "s72_la", role="admin")
     h_x = await role_headers(client, "s72_lx", role="user")
@@ -30,7 +87,7 @@ async def test_list_gate_admin_plus_non_member(client: AsyncClient):
     r = await client.get(f"/api/projects/{pid}/promotions", headers=h_m)
     assert r.status_code == 200 and r.json()["items"] == []
     r = await client.get(f"/api/projects/{pid}/promotions", headers=h_adm)
-    assert r.status_code == 200 and r.json()["items"] == []
+    assert r.status_code == 404
     r = await client.get(f"/api/projects/{pid}/promotions", headers=h_x)
     assert r.status_code == 404
 
@@ -218,12 +275,14 @@ class TestNoConflictDirectCopy:
 
 class TestApprovalFlow:
     async def _apply_with_conflict(
-        self, client: AsyncClient,
+            self, client: AsyncClient, *,
+            extra_members: dict[str, str] | None = None,
     ) -> tuple[dict, dict, int, dict]:
         h_m = await role_headers(client, "s72_fm", role="user")
         h_adm = await role_headers(client, "s72_fad", role="user")
         pid = await _mk_project(
-            "s72-flow", members={"s72_fm": "member", "s72_fad": "admin"})
+            "s72-flow", members={"s72_fm": "member", "s72_fad": "admin"}
+            | (extra_members or {}))
         await client.post("/api/scenarios", headers=h_m,
                           json=_draft_with_carry("sc-s72-f"))
         await _put_source_space_cfg(client, h_m, "fin",
@@ -308,15 +367,17 @@ class TestApprovalFlow:
         h_m, h_adm, pid, out = await self._apply_with_conflict(client)
         promo_id = out["promotionId"]
         h_other = await role_headers(client, "s72_fo", role="user")
-        # 非项目管理员不能裁决;申请人不能自批
+        # 非成员不能裁决:与不存在同形(404,不泄露申请存在性);项目管理员
+        # 以外的成员(含申请人)看得到项目,但表 C 判 403、不能自批
         r = await client.post(
             f"/api/project-promotions/{promo_id}/approve",
             headers=h_other, json={"decisions": []})
-        assert r.status_code == 403
+        assert r.status_code == 404
         r = await client.post(
             f"/api/project-promotions/{promo_id}/approve",
             headers=h_m, json={"decisions": []})
         assert r.status_code == 403
+        assert r.json()["detail"]["behavior"] == "promotion.approve"
         # 驳回须理由;申请人收到 rejected
         r = await client.post(
             f"/api/project-promotions/{promo_id}/reject", headers=h_adm,
@@ -343,6 +404,63 @@ class TestApprovalFlow:
         r = await client.post(
             f"/api/project-promotions/{promo_id}/withdraw", headers=h_m)
         assert r.status_code == 409
+
+    async def test_decide_faces_are_project_admin_only(
+            self, client: AsyncClient):
+        """裁决面的资格 = 表 C ``promotion.approve``(项目管理员;平台 admin
+        不旁路,D1 —— 授权体系切片 1e):
+
+        * 列表:项目管理员见全部,其余成员只见自己的;非成员 404。
+        * 详情:申请人本人与项目管理员可读;其余人与不存在同形 —— 状态码、
+          错误码、提示(去掉尾部 id)都一样,不借申请 id 探测。
+        * 批准 / 驳回:项目管理员以外一律做不成 —— 其余成员 403(看得到
+          项目,项目对他不是秘密),非成员 404(与不存在同形);申请仍是
+          pending。"""
+        h_peer = await role_headers(client, "s72_fp", role="user")  # 成员,非管理员
+        h_m, h_adm, pid, out = await self._apply_with_conflict(
+            client, extra_members={"s72_fp": "member"})
+        promo_id = out["promotionId"]
+        h_x = await role_headers(client, "s72_fx", role="user")     # 非成员
+        h_pa = await role_headers(client, "s72_fpa", role="admin")  # 平台 admin,非成员
+        ghost = 999999
+        # 列表:管理员见全部;申请人只见自己的;同项目的其余成员见不到别人的
+        for h in (h_adm, h_m):
+            r = await client.get(f"/api/projects/{pid}/promotions", headers=h)
+            assert [p["id"] for p in r.json()["items"]] == [promo_id], r.text
+        r = await client.get(f"/api/projects/{pid}/promotions", headers=h_peer)
+        assert r.status_code == 200 and r.json()["items"] == [], r.text
+        for h in (h_x, h_pa):
+            assert (await client.get(
+                f"/api/projects/{pid}/promotions", headers=h)
+            ).status_code == 404
+        # 详情:申请人本人、项目管理员可读;其余人与不存在同形
+        for h in (h_m, h_adm):
+            assert (await _promo_call(
+                client, "get", promo_id, h)).status_code == 200
+        ghost_r = await _promo_call(client, "get", ghost, h_peer)
+        assert ghost_r.status_code == 404, ghost_r.text
+        for h in (h_peer, h_x, h_pa):
+            r = await _promo_call(client, "get", promo_id, h)
+            assert _not_found_shape(r) == _not_found_shape(ghost_r), r.text
+        # 批准 / 驳回:没资格的成员 403;非成员(含平台 admin)与不存在同形
+        for suffix, payload in (("/approve", {"decisions": []}),
+                                ("/reject", {"reason": "探测"})):
+            for h in (h_peer, h_m):
+                r = await _promo_call(client, "post", promo_id, h,
+                                      suffix=suffix, payload=payload)
+                assert r.status_code == 403, r.text
+                assert r.json()["detail"]["behavior"] == "promotion.approve"
+            ghost_r = await _promo_call(client, "post", ghost, h_x,
+                                        suffix=suffix, payload=payload)
+            assert ghost_r.status_code == 404, ghost_r.text
+            for h in (h_x, h_pa):
+                r = await _promo_call(client, "post", promo_id, h,
+                                      suffix=suffix, payload=payload)
+                assert _not_found_shape(r) == _not_found_shape(ghost_r), (
+                    suffix, r.text)
+        # 一次都没做成:申请仍 pending
+        r = await _promo_call(client, "get", promo_id, h_adm)
+        assert r.status_code == 200 and r.json()["status"] == "pending"
 
     async def test_withdraw(self, client: AsyncClient):
         h_m, h_adm, pid, out = await self._apply_with_conflict(client)

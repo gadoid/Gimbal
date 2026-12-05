@@ -2,9 +2,9 @@
 
 钉子(只读 + 执行):
 * 读 / 复制 / 执行 / 选用项目凭证 / 订阅项目集成 —— 与成员同;
-* 新建(场景 / suite / 集成模板)403 ``behavior_forbidden``(表 C
-  ``content.create``;提升进项目暂仍是 ``project_role_readonly``,随 1e 收编);
-  改 / 删项目场景 403;
+* 新建(场景 / suite / 集成模板 / 提升进项目)403 ``behavior_forbidden``
+  (表 C ``content.create`` / ``promotion.request``;授权体系切片 1d / 1e,
+  角色域码退役);改 / 删项目场景 403;
 * 成员管理:可加为 / 改为项目用户;管理员降级为项目用户同样过「最后
   一个管理员」保护;``canWrite`` 输出三态。
 表 B 全叉积在 test_authz_matrix_b(``{_P: "user"}`` 主体)。
@@ -67,7 +67,8 @@ class TestProjectUserReadOnly:
                               headers=h_u, json={"kind": "scenario",
                                                  "sourceId": "sc-q1-priv"})
         assert r.status_code == 403, r.text
-        assert r.json()["detail"]["code"] == "project_role_readonly"
+        assert r.json()["detail"]["code"] == "behavior_forbidden"
+        assert r.json()["detail"]["behavior"] == "promotion.request"
         # 复制到私有区:允许(M1)(切片 12:复制走项目路径,目标 =
         # 本人默认私有空间显式指定)
         from app.core import db as db_module

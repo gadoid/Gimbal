@@ -18250,6 +18250,7 @@
     },
     "/api/project-promotions/{promo_id}": {
       "get": {
+        "description": "详情:申请人本人随时可看(不看项目 —— 被移出项目后仍看得到自己的\n申请);其余人须项目可见且有裁决资格(``promotion.approve``),否则与\n不存在同形(404)。读不冻结:归档项目上仍看得到。",
         "operationId": "get_promotion_api_project_promotions__promo_id__get",
         "parameters": [
           {
@@ -18299,7 +18300,7 @@
     },
     "/api/project-promotions/{promo_id}/approve": {
       "post": {
-        "description": "批准:以**批准那一刻**的原件内容复制;use=source 的裁决先落\n项目层(合并写)。decisions 须覆盖全部冲突路径。",
+        "description": "批准:以**批准那一刻**的原件内容复制;use=source 的裁决先落\n项目层(合并写)。decisions 须覆盖全部冲突路径。\n\n门 = ``promotion.approve``(项目管理员;平台 admin 不旁路,D1):项目\n不可见 404、无资格 403;批准是扩张动作,归档 / 删除态 409(A3)。",
         "operationId": "approve_promotion_api_project_promotions__promo_id__approve_post",
         "parameters": [
           {
@@ -18359,6 +18360,7 @@
     },
     "/api/project-promotions/{promo_id}/reject": {
       "post": {
+        "description": "驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台\nadmin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉\n等恢复后再处理(A3)。",
         "operationId": "reject_promotion_api_project_promotions__promo_id__reject_post",
         "parameters": [
           {
@@ -21045,7 +21047,7 @@
     },
     "/api/projects/{project_id}/promotions": {
       "get": {
-        "description": "项目管理员(∨ Admin+)见全部;成员见自己的申请。Admin+ 非成员\n亦可见全部(与下方 sees_all/裁决门\nrequire_project_admin 同口径;此前 require_member 对其 404,页面\n渲染了裁决按钮却拉不到列表)。",
+        "description": "项目成员可读(``project.read``,归档项目上仍可读);项目管理员见全部,\n其余成员只见自己的申请。平台 admin 不旁路(D1):非成员的平台 admin\n404;以成员身份待在项目里但不是项目管理员时,与其余成员同。",
         "operationId": "list_promotions_api_projects__project_id__promotions_get",
         "parameters": [
           {
@@ -21110,7 +21112,7 @@
         ]
       },
       "post": {
-        "description": "发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。",
+        "description": "发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。\n\n门 = ``promotion.request``(可见性 404 → 容器约束 → 可写角色 403 →\n归档 / 删除态 409):发起是往项目里写内容,直通复制与 pending 申请\n两条路径一并冻结(A3)。",
         "operationId": "create_promotion_api_projects__project_id__promotions_post",
         "parameters": [
           {
@@ -21170,6 +21172,7 @@
     },
     "/api/projects/{project_id}/promotions/analyze": {
       "post": {
+        "description": "析出分析:发起前的预览。资格与发起相同(``promotion.request``),但\n预览不落库,归档项目上仍可看 —— 走不看生命周期的 ``require_qualified``。",
         "operationId": "analyze_api_projects__project_id__promotions_analyze_post",
         "parameters": [
           {

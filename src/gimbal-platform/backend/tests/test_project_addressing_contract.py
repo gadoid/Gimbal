@@ -30,12 +30,13 @@ DOORS = frozenset({
     "_load_project",          # 存在性装载 + 后随角色/可见性判定
     "require_project",        # authz/gates.py 统一门(可见性 → 容器不适用
                               # → 能力门 → 表 C 权限 → 生命周期;切片 1b 起
-                              # 取代 projects.py 的 _require_manage 族)
+                              # 取代 projects.py 的 _require_manage 族,1e 起
+                              # 取代 project_promotion 的 require_member)
+    "require_qualified",      # authz/gates.py 三步闸(可见性 → 容器不适用 →
+                              # 权限;预览 / 读面与收缩动作用)
     "_manage_gate",           # project_tokens / project_credentials
     "_pending_gate",          # project_tokens 负责人换绑三件的前置门
     "can_view_project",       # services/project_access.py 直呼
-    "require_member",         # services/project_promotion.py 成员门(404)
-    "require_project_admin",  # services/project_promotion.py 裁决门(403)
     "resolve_content_target", # services/project_access.py 创建目标门
     "resolve_import_target",  # services/asset_packages.py 导入目标门
 })

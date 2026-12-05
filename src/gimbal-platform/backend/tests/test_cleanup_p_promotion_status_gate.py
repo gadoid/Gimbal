@@ -48,6 +48,8 @@ async def test_create_promotion_on_archived_project_is_409(client):
     r = await client.post(face, headers=h_dev, json=body)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "project_not_active"
+    # 提示是这一面自己的话(不是通用的「禁止管理写入」)
+    assert "禁止发起或批准" in r.json()["detail"]["message"]
     # 成员门先于状态门:非成员 404,不拿归档状态当探针
     r = await client.post(face, headers=h_out, json=body)
     assert r.status_code == 404, r.text
@@ -96,6 +98,7 @@ async def test_approve_promotion_on_archived_project_is_409(client):
                           headers=h_adm, json=decisions)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "project_not_active"
+    assert "禁止发起或批准" in r.json()["detail"]["message"]
     async with db_module.SessionLocal() as s:
         promo = await s.get(ProjectPromotion, promo_id)
         assert promo.status == "pending"
@@ -107,11 +110,12 @@ async def test_approve_promotion_on_archived_project_is_409(client):
     assert r.status_code == 200, r.text
     assert r.json()["bindings"] == {
         "host": {"value": "prod-proj", "removed": False}}
-    # 裁决门先于状态门:申请人(非项目管理员)仍 403
+    # 裁决门先于状态门:申请人(非项目管理员)仍 403(表 C
+    # ``promotion.approve``,授权体系切片 1e:角色域码退役)
     r = await client.post(f"/api/project-promotions/{promo_id}/approve",
                           headers=h_dev, json=decisions)
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "not_project_admin"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
     # 收缩类不受状态门影响:驳回照常
     r = await client.post(f"/api/project-promotions/{promo_id}/reject",
                           headers=h_adm, json={"reason": "项目已归档"})

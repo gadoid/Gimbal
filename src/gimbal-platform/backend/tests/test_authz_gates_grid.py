@@ -119,6 +119,10 @@ class Endpoint:
     public_key: str | None = None
     #: 请求体里要换成每格唯一的串的占位(新建类探针会真建行,键不能撞)
     unique: str | None = None
+    #: 门不看生命周期:预览 / 读面与收缩动作走 require_qualified
+    qualified: bool = False
+    #: 无资格与不存在同形(按行 id 寻址的端点不借行 id 探测项目的存在性)
+    hidden: bool = False
 
 
 _PUBLIC_PROTECTED = (409, "public_project_protected")
@@ -131,6 +135,12 @@ _NO_TOKENS = {"public": (409, "public_project_no_tokens"),
 _NO_DIRECT_CREATE = {"public": (422, "public_project_create_forbidden")}
 #: §7 能力矩阵对公共项目关闭账户组合(容器约束,回 422)
 _NO_COMBOS = {"public": (422, "account_combo_capability_disabled")}
+#: 「加入项目」只对普通项目成立:私有空间(对属主也是 404)、公共项目(422)
+_NO_JOIN = {"private": (404, "not_found"),
+            "public": (422, "public_project_promote_forbidden")}
+#: 私有 / 公共容器里没有加入申请这回事:按申请 id 寻址的端点先装载申请,
+#: 装不到即 404(与主体无关)
+_NO_PROMOTIONS = {"private": (404, "not_found"), "public": (404, "not_found")}
 _MISS = (404, "not_found")                 # 探针:不存在的子资源
 _TOK_MISS = (404, "token_not_found")       # 探针:不存在的令牌(过门之后)
 
@@ -311,6 +321,30 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("ac_diagnosis", "GET", "/account-combos/999999/diagnosis",
              "project.read", closed=_NO_COMBOS,
              passes=(404, "account_combo_not_found")),
+    # ── 切片 1e:加入申请。析出分析与发起:资格同 promotion.request(可写角色)——
+    # 分析是预览,不看生命周期;发起是扩张,归档起 409。探针用不存在的来源场景
+    # (过门后 404)。按申请 id 寻址的端点在普通项目里造一条待裁决申请
+    # (seed="pm";申请人 = joiner,不在被测身份里,所以走的都是「非申请人」那条
+    # 路)。详情:无资格与不存在同形(404);批准 / 驳回:可见但无资格的成员
+    # 403(成员本来就知道申请存在),项目不可见 404。批准带一项冲突、空裁决 → 过门后 422
+    # decisions_mismatch;驳回是收缩动作,不看生命周期 ──
+    Endpoint("pm_analyze", "POST", "/promotions/analyze", "promotion.request",
+             {"kind": "scenario", "sourceId": "sc-grid-none"}, closed=_NO_JOIN,
+             qualified=True, passes=_MISS),
+    Endpoint("pm_create", "POST", "/promotions", "promotion.request",
+             {"kind": "scenario", "sourceId": "sc-grid-none"}, closed=_NO_JOIN,
+             passes=_MISS),
+    Endpoint("pm_list", "GET", "/promotions", "project.read", closed=_NO_JOIN),
+    Endpoint("pm_get", "GET", "", "promotion.approve", seed="pm",
+             closed=_NO_PROMOTIONS, qualified=True, hidden=True,
+             query="/project-promotions/{pm}"),
+    Endpoint("pm_approve", "POST", "", "promotion.approve",
+             {"decisions": []}, seed="pm", closed=_NO_PROMOTIONS,
+             query="/project-promotions/{pm}/approve",
+             passes=(422, "decisions_mismatch")),
+    Endpoint("pm_reject", "POST", "", "promotion.approve", {"reason": "grid"},
+             seed="pm", closed=_NO_PROMOTIONS, qualified=True,
+             query="/project-promotions/{pm}/reject"),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -476,6 +510,51 @@ class Grid:
         await db.execute(delete(AccountCombo).where(
             AccountCombo.project_id == pid, AccountCombo.name == "grid"))
 
+    async def _seed_pm(self, pid: int, kind: str) -> int:
+        """在普通项目里造一条待裁决的加入申请(申请人 = joiner,不在被测身份
+        里;带一项冲突,空裁决必 422 decisions_mismatch)。私有 / 公共容器
+        没有加入申请:不造,路径上的 id 用不存在的值(先装载申请即 404)。"""
+        if kind != Project.KIND_NORMAL:
+            return 999999
+        from app.models.project_promotion import ProjectPromotion
+
+        async with db_module.SessionLocal() as db:
+            await self._delete_pm(db, pid)
+            row = ProjectPromotion(
+                project_id=pid, kind="scenario", source_id="sc-grid-pm",
+                applicant_id=self.uid["joiner"], status="pending",
+                conflicts=[{"service": "gridsvc", "path": "$.a",
+                            "sourceValue": "s", "projectValue": "p"}])
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    async def _clear_pm(self, pid: int) -> None:
+        async with db_module.SessionLocal() as db:
+            await self._delete_pm(db, pid)
+            await db.commit()
+
+    async def _delete_pm(self, db, pid: int) -> None:
+        """连带清掉驳回留下的通知与审计行 —— 别的用例数「全部驳回审计恰好
+        一条」,网格不能给它添行。"""
+        from app.models.permission import AuditLog, Notification
+        from app.models.project_promotion import ProjectPromotion
+
+        promo_ids = [str(i) for i in (await db.execute(
+            select(ProjectPromotion.id).where(
+                ProjectPromotion.project_id == pid,
+                ProjectPromotion.source_id == "sc-grid-pm"))).scalars().all()]
+        if promo_ids:
+            await db.execute(delete(AuditLog).where(
+                AuditLog.action == "promotion.reject",
+                AuditLog.resource_id.in_(promo_ids)))
+        await db.execute(delete(Notification).where(
+            Notification.user_id == self.uid["joiner"],
+            Notification.type.in_(["project_promotion.rejected",
+                                   "project_promotion.approved"])))
+        await db.execute(delete(ProjectPromotion).where(
+            ProjectPromotion.id.in_([int(i) for i in promo_ids])))
+
     async def call(self, ep: Endpoint, state: str, subject: str
                    ) -> tuple[int, str | None]:
         pid = await self.container(state)
@@ -488,6 +567,8 @@ class Grid:
             ids["rd"] = await self._seed_rd(pid)
         elif ep.seed == "ac":
             ids["ac"] = await self._seed_ac(pid)
+        elif ep.seed == "pm":
+            ids["pm"] = await self._seed_pm(pid, STATES[state][0])
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -499,8 +580,8 @@ class Grid:
                 self._seq += 1
                 body = json.loads(json.dumps(body).replace(
                     ep.unique, f"{ep.unique[:-2]}-{self._run}{self._seq}"))
-        url = (f"/api{ep.query.format(pid=pid)}" if ep.query is not None
-               else f"{PREFIX}/{pid}{path}")
+        url = (f"/api{ep.query.format(pid=pid, **ids)}"
+               if ep.query is not None else f"{PREFIX}/{pid}{path}")
         try:
             r = await self.client.request(
                 ep.method, url, headers=self.headers[subject], json=body)
@@ -514,6 +595,8 @@ class Grid:
                 await self._clear_rd(pid)
             elif ep.seed == "ac" or ep.name == "ac_create":
                 await self._clear_ac(pid)
+            elif ep.seed == "pm":
+                await self._clear_pm(pid)
         try:
             payload = r.json()
         except ValueError:
@@ -596,8 +679,8 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
     if verdict is B.Bound.ROW and not ep.row:
         raise AssertionError(f"{ep.name}: 项目级闸遇到行级管辖(应改走行级闸)")
     if verdict is B.Bound.DENY:
-        return (403, "behavior_forbidden")
-    if B.frozen(effective_key(ep, kind), status):
+        return (404, "not_found") if ep.hidden else (403, "behavior_forbidden")
+    if not ep.qualified and B.frozen(effective_key(ep, kind), status):
         # 删除流程中的管理面封闭始终是 project_not_active(比端点的专用码具体)
         return (409, "project_not_active" if status in CLOSING else ep.frozen_code)
     return after_gate(ep, state, subject)
