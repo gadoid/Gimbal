@@ -14,7 +14,8 @@
 
 **上界求值返回三态,不返回布尔**:纯 ``row`` 格在投影里为假,在行上是
 「待行级判断」;``pa ∨ row`` 格要区分「直接命中 ``pa``」与「落进行级
-判断」。三态只在求值器与两个生成函数之间流转,业务代码不接触它。
+判断」。三态只在求值器与几个生成函数之间流转(``project_behaviors``、
+:func:`row_allowed`、门里的 ``permits``),业务代码不接触它。
 
 生命周期(§3.5)按动作逐个登记:读档不冻结;扩张档仅 active;收缩档
 active 与 archived。``deleting`` / ``delete_failed`` 两态管理面封闭,
@@ -235,6 +236,20 @@ def bound(key: str, subject: Any, scope: ProjectScope, ctx: Any) -> Bound:
     if direct:
         return Bound.DIRECT
     return Bound.ROW if row else Bound.DENY
+
+
+def row_allowed(key: str, subject: Any, scope: ProjectScope, ctx: Any, *,
+                row_ok: bool) -> bool:
+    """行能力位的公式(§3.6):上界非拒绝 ∧ 行级授权条件。
+
+    ``row_ok`` 是行级授权条件求值之后的结果(由调用方按行事实求,这里不看
+    行):直接命中上界的不受它约束;落进行级管辖(``ROW``)的看它;拒绝
+    (``DENY``)为假。带行级管辖的格 —— 项目级闸无从判起的那一类 —— 要判
+    行上的资格就走这里,业务代码不自己解释三态。"""
+    verdict = bound(key, subject, scope, ctx)
+    if verdict is Bound.DIRECT:
+        return True
+    return verdict is Bound.ROW and row_ok
 
 
 def frozen(key: str, status: str) -> bool:

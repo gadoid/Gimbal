@@ -16,7 +16,8 @@ from ..models import Execution, ExecutionSnapshot
 from ..models.execution import ExecutionEvent, ExecutionJob
 from ..models.composer_scenario import ComposerScenario
 from ..models.execution import STATUS_FAILED, STATUS_QUEUED, STATUS_RUNNING
-from ..schemas.execution import ExecutionListItemOut, ExecutionOut
+from ..schemas.execution import (
+    ExecutionCapabilities, ExecutionListItemOut, ExecutionOut)
 
 async def scenario_display_map(
     db: AsyncSession, user, scenario_ids: list[str]
@@ -233,7 +234,10 @@ def execution_out(
     uncancelable_graph: bool = False,
     cancel_requested: bool = False,
     job_form: str = "cases",
+    capabilities: ExecutionCapabilities | None = None,
 ) -> ExecutionOut:
+    """详情形态。``capabilities``(取消 / 删除 / 重跑的资格)由调用方按当前
+    主体求值(``execution_access.action_capabilities``);不传即三位全假。"""
     return ExecutionOut(
         id=e.id,
         scenario_id=e.scenario_id,
@@ -264,6 +268,7 @@ def execution_out(
                                  cancel_requested=cancel_requested),
         cancel_requested=cancel_requested,
         cancel_note=cancel_note(e, form=job_form, cancel_requested=cancel_requested),
+        capabilities=capabilities or ExecutionCapabilities(),
         token_id=e.token_id or None,
         identity_mode=((e.config_json or {}).get("token") or {}).get("kind")
         if e.token_id else None,
@@ -310,6 +315,7 @@ def execution_list_item(
     uncancelable_graph: bool = False,
     cancel_requested: bool = False,
     job_form: str = "cases",
+    capabilities: ExecutionCapabilities | None = None,
 ) -> ExecutionListItemOut:
     """列表行形态(M1):响应去 config,只带窄投影 config_summary。
 
@@ -348,6 +354,7 @@ def execution_list_item(
                                  cancel_requested=cancel_requested),
         cancel_requested=cancel_requested,
         cancel_note=cancel_note(e, form=job_form, cancel_requested=cancel_requested),
+        capabilities=capabilities or ExecutionCapabilities(),
     )
 
 

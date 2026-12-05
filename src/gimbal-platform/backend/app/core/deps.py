@@ -265,30 +265,7 @@ async def get_readable_execution(
     return ex
 
 
-async def get_controllable_execution(
-    principal: Annotated["object", Depends(principal_or_user)],
-    session: Annotated[AsyncSession, Depends(get_db)],
-    execution_id: Annotated[int, Path(ge=1)],
-):
-    """写面(取消)的令牌分流版(§5.2/D25)。
-
-    * 令牌:``execution.token_id == 当前令牌``(D25 —— 只能取消本令牌
-      发起的执行);
-    * JWT:owner 本人。
-
-    平台分支已删(authz W4):admin+ 不再可取消平台身份的他人执行。
-    不满足一律 404(不泄露存在性)。
-    """
-    from ..models.execution import Execution
-
-    ex = await session.get(Execution, execution_id)
-    if ex is not None:
-        if getattr(principal, "is_token", False):
-            if ex.token_id == principal.token_id:
-                return ex
-        elif ex.owner_id == principal.user.id:
-            return ex
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"execution not found: {execution_id}",
-    )
+# 写面(取消 / 删除)不再有专用依赖:入口是可见性(上面的两个闸),资格与
+# 写点的锁在处理函数里由 services.execution_access.require_execution_action
+# 判(授权体系实现方案 §4.6)。原先按「owner 本人 / 本令牌发起」取行的
+# get_controllable_execution 随之退役。

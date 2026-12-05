@@ -870,12 +870,25 @@ class TestInterfaceFace:
 
     async def test_cancel_isolated_by_token(self, client):
         """D25:令牌只能取消本令牌发起的执行;他人令牌 cancel 404。"""
-        from .inbound_fixtures import mk_execution
+        from .execution_seed import seed_execution
         h = await _register_role(client, "if2", "admin")
-        tid_a, plain_a = await mk_token(principal_id=await _user_id("if2"))
-        _, plain_b = await mk_token(principal_id=await _user_id("if2"),
-                                    name="t-b")
-        ex_id = await mk_execution(token_id=tid_a, status="running")
+        uid = await _user_id("if2")
+        tid_a, plain_a = await mk_token(principal_id=uid)
+        _, plain_b = await mk_token(principal_id=uid, name="t-b")
+        # 执行要定得了域才谈得上取消(授权体系 1g-③):挂在属主的默认私有空间里,
+        # 由 A 令牌发起 —— 定位不到项目的行对谁都 404(见 1g 专项)
+        from app.models.execution import ExecutionJob
+
+        async with db_module.SessionLocal() as s:
+            ex = await seed_execution(s, owner_id=uid, token_id=tid_a,
+                                      scenario_id="sc-if2", owner_name="if2",
+                                      status="running", total_runs=1)
+            s.add(ex)
+            await s.flush()
+            s.add(ExecutionJob(execution_id=ex.id, status="running",
+                               kind="cases", payload={}))
+            await s.commit()
+            ex_id = ex.id
         # B 令牌看不到也取消不了 A 的执行
         r = await client.post(f"/api/executions/{ex_id}/cancel",
                               headers=_gtk(plain_b))

@@ -6,6 +6,22 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ExecutionCapabilities(BaseModel):
+    """执行记录三个动作的资格(授权体系实现方案 §4.6,切片 1g-③):由后端
+    求值,前端据此显隐按钮,不再按发起人或状态自推。
+
+    只回答资格,不含状态类的资源约束:``cancel`` 还要行上的 ``cancelable``
+    (执行处于可取消的状态);``delete`` 要求执行已收口(端点 409
+    ``execution_not_terminal``)。``rerun`` 是「按这条记录重新发起」的资格:
+    场景来源 = 对目标场景有当前执行权且其项目 active,不限发起人;集成来源 =
+    订阅持有人本人且已确认;Suite 编排与入站临时调用不支持重跑,恒假。
+    """
+
+    cancel: bool = False
+    delete: bool = False
+    rerun: bool = False
+
+
 class ExecutionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -65,12 +81,15 @@ class ExecutionOut(BaseModel):
     # 取消 —— 执行器跑完在飞单元后停,期间 cancel_requested=True 表示「取消中
     # (等待当前单元完成)」。Suite 编排与 POST /api/runs 带 graph 都按任务体
     # kind/链判断(后者执行 kind 仍是 scenario)。
+    # 这是**状态事实**,不看主体:取消按钮 = capabilities.cancel(资格)∧ 本位。
     cancelable: bool = False
     cancel_requested: bool = False
     # 取消说明文案(服务端给,前端原样显示):取消中 → 等待的是在飞单元(graph)
     # 还是当前行(cases);终态且 config.cancelIgnored → 解释为何点了取消仍按
     # 真实结果收口。按任务体形态而非 Execution.kind 区分(同 cancelable 注释)。
     cancel_note: str | None = None
+    # 取消 / 删除 / 重跑的资格(同 ExecutionCapabilities 注释)
+    capabilities: ExecutionCapabilities = Field(default_factory=ExecutionCapabilities)
     # webhook v4 §7.1:令牌只读投影 —— 经哪张令牌(token_id/tokenName,
     # config.token 快照)、以谁身份(personal=属主 / platform=平台)、
     # 对账键。JWT 发起的执行皆 None;令牌面板按 tokenId 过滤。
@@ -127,6 +146,8 @@ class ExecutionListItemOut(BaseModel):
     cancelable: bool = False
     cancel_requested: bool = False
     cancel_note: str | None = None
+    # 取消 / 删除 / 重跑的资格(同 ExecutionOut 注释)
+    capabilities: ExecutionCapabilities = Field(default_factory=ExecutionCapabilities)
 
 
 class ExecutionListOut(BaseModel):

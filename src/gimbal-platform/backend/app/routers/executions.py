@@ -29,7 +29,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.db import get_db
 from ..core.deps import (
     CurrentUser,
-    get_controllable_execution,
     get_owned_execution,
     get_readable_execution,
     get_visible_execution,
@@ -47,13 +46,14 @@ from ..models.execution import (
 )
 from ..schemas._debug_command import DebugCommand
 from ..schemas.execution import (
+    ExecutionCapabilities,
     ExecutionListOut,
     ExecutionOut,
     ExecutionRowsOut,
     ExecutionSummaryOut,
 )
 from ..schemas.scenario_composer import RunRequest, RunResponse, scrub_retired_bindings
-from ..services import execution_store, run_dispatcher, scenario_store
+from ..services import execution_access, execution_store, run_dispatcher, scenario_store
 from ..services.access_token import Principal
 from ..services.run_dispatcher import Conflict, NotFound
 
@@ -61,10 +61,12 @@ router = APIRouter(prefix="/executions", tags=["executions"])
 
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
+# owner 闸:调试台代理(执行器 token 不出后端)仍只认发起人本人
 OwnedExecution = Annotated[Execution, Depends(get_owned_execution)]
-# 入站分流版可见性(D8,webhook 设计 v3 §5.6):detail/rows/events 三个
-# 只读查询端点用;写面(删除/重跑/调试)仍走 owner 闸。取消(收尾评审
-# G2)单列:入站按 caller 别名、JWT 仍 owner 本人。
+# 入站分流版可见性(D8,webhook 设计 v3 §5.6):detail/rows/events 等只读
+# 查询端点与取消用;资格(取消 / 删除)在处理函数里由
+# execution_access.require_execution_action 判(授权体系实现方案 §4.6),写点的
+# 锁也在那里取。删除与重跑只认 JWT(ReadableExecution)。
 def _can_view_token(user, tok) -> bool:
     from ..services.access_token import can_view
     return can_view(user, tok)
@@ -72,7 +74,6 @@ def _can_view_token(user, tok) -> bool:
 
 VisibleExecution = Annotated[Execution, Depends(get_visible_execution)]
 ReadableExecution = Annotated[Execution, Depends(get_readable_execution)]
-ControllableExecution = Annotated[Execution, Depends(get_controllable_execution)]
 PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 
 _KNOWN_STATUSES = frozenset({
@@ -397,6 +398,8 @@ async def list_executions(
     uncancelable = await execution_store.uncancelable_graph_ids(session, active_ids)
     cancel_req = await execution_store.cancel_requested_ids(session, active_ids)
     forms = await execution_store.active_job_forms(session, list(cancel_req))
+    # 取消 / 删除 / 重跑的资格(§4.6):按当前主体逐行求值,批量定域
+    caps = await execution_access.action_capabilities(session, principal, rows)
     items = [
         execution_store.execution_list_item(
             e,
@@ -405,6 +408,7 @@ async def list_executions(
             uncancelable_graph=e.id in uncancelable,
             cancel_requested=e.id in cancel_req,
             job_form=forms.get(e.id, "cases"),
+            capabilities=ExecutionCapabilities(**caps[e.id]),
             **execution_store.display_kwargs(e, disp),
         )
         for e in rows
@@ -434,12 +438,15 @@ async def get_execution(
                   if active else set())
     forms = (await execution_store.active_job_forms(session, [ex.id])
              if cancel_req else {})
+    # 取消 / 删除 / 重跑的资格(§4.6;与列表同一求值)
+    caps = (await execution_access.action_capabilities(session, principal, [ex]))[ex.id]
     out = execution_store.execution_out(
         ex,
         has_scenario_snapshot=await execution_store.has_snapshot(session, ex.id),
         uncancelable_graph=ex.id in uncancelable,
         cancel_requested=ex.id in cancel_req,
         job_form=forms.get(ex.id, "cases"),
+        capabilities=ExecutionCapabilities(**caps),
         **execution_store.display_kwargs(ex, disp),
     )
     # 修订台账:重跑将使用哪套修订 = 场景**当前**声明的 meta.plate
@@ -950,12 +957,20 @@ async def get_scenario_snapshot(
 # ── delete ─────────────────────────────────────────────────────
 @router.delete("/{execution_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_execution(
-    ex: OwnedExecution,
+    ex: ReadableExecution,
+    user: CurrentUser,
     session: DbSession,
 ) -> None:
-    """UPC 3B:非终态 Execution 一律不可删除(409)—— 带取消 outbox 行
-    的执行另有库级 RESTRICT 兜底;终态执行名下恒无 outbox 行,删除
-    不需要连带处理。"""
+    """删除一条已收口的执行(授权体系实现方案 §4.6,切片 1g-③):先定域 ——
+    个人域(入站临时调用)= 发起人本人;项目域 = 表 C 的 ``execution.delete``
+    (项目管理员,或发起人本人的成员;D5),由 :func:`require_execution_action`
+    过统一门并锁内重验。只认 JWT。不可见 / 定位失败 / 项目在删除流程中 404,
+    可见但无资格 403。
+
+    UPC 3B:非终态 Execution 一律不可删除(409)—— 带取消 outbox 行的执行另有
+    库级 RESTRICT 兜底;终态执行名下恒无 outbox 行,删除不需要连带处理。"""
+    await execution_access.require_execution_action(
+        session, Principal(user=user, identity_mode="personal"), ex, "delete")
     if ex.status in (STATUS_QUEUED, STATUS_RUNNING):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1169,14 +1184,19 @@ async def rerun_execution(
 # ── cancel ──────────────────────────────────────────────────────
 @router.post("/{execution_id}/cancel", response_model=ExecutionOut)
 async def cancel_execution(
-    ex: ControllableExecution,
+    ex: VisibleExecution,
     session: DbSession,
     principal: PrincipalIn,
 ) -> ExecutionOut:
     """C11 协作式取消：写 execution_jobs.cancel_requested 位。
 
-    令牌可取消本令牌发起的执行(D25:execution.token_id == 当前令牌);
-    取消后照常回调 ``execution.finished(status=canceled)``。
+    资格(授权体系实现方案 §4.6,切片 1g-③)由
+    :func:`execution_access.require_execution_action` 判,写点的锁也在那里取:
+    个人域(入站临时调用)= 发起人本人或发起的那枚令牌(D25:
+    ``execution.token_id == 当前令牌``);项目域 = 表 C 的 ``execution.cancel``
+    (项目管理员,或发起人本人的成员;D5)。不可见 / 定位失败 / 项目在删除
+    流程中 404,可见但无资格 403。取消后照常回调 ``execution.finished
+    (status=canceled)``。
 
     可取消态 = queued | running（worker 在任务起点/行边界消费 DB 位，
     收敛为 canceled）；无活任务（job 终态或无 job 行——重启僵尸）的
@@ -1196,6 +1216,7 @@ async def cancel_execution(
     执行状态判断(物化窗口执行仍 queued)。job 仍
     queued 的 graph 两条链都照常取消。
     """
+    await execution_access.require_execution_action(session, principal, ex, "cancel")
     if ex.status not in (STATUS_QUEUED, STATUS_RUNNING):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1262,9 +1283,11 @@ async def cancel_execution(
     # 前端 toast 原样显示);僵尸单已终态化,无取消中态
     forms = (await execution_store.active_job_forms(session, [ex.id])
              if live else {})
+    caps = (await execution_access.action_capabilities(session, principal, [ex]))[ex.id]
     return execution_store.execution_out(
         ex, cancel_requested=bool(live),
         job_form=forms.get(ex.id, "cases"),
+        capabilities=ExecutionCapabilities(**caps),
         **execution_store.display_kwargs(ex, disp))
 
 

@@ -203,7 +203,7 @@
               <div class="flex items-center justify-center gap-0.5">
                 <Button variant="link" size="sm" class="h-7 px-2" @click.stop="open(row.id)">详情</Button>
                 <Button
-                  v-if="row.cancelable"
+                  v-if="row.capabilities?.cancel && row.cancelable"
                   variant="link" size="sm" class="h-7 px-2 text-warning"
                   @click.stop="cancel(row)"
                 >取消</Button>
@@ -239,18 +239,22 @@
                       :data-testid="`exec-rerun-suite-${row.id}`"
                       @click="router.push(`/suites/${row.suite_id}`)"
                     >重新运行 Suite</Button>
+                    <!-- 重跑按钮读行能力位 rerun(授权体系切片 1g-③:资格由后端
+                         按当前主体求值,不再按来源自判);在飞的单不出按钮。 -->
                     <Button
-                      v-else-if="isScenarioBacked(row.source_type) && row.status !== 'queued' && row.status !== 'running'"
+                      v-else-if="row.capabilities?.rerun && row.status !== 'queued' && row.status !== 'running'"
                       variant="outline" size="sm" class="h-7" :data-testid="`exec-rerun-${row.id}`"
                       :disabled="rerunningId === row.id"
                       @click="rerun(row)"
-                    >{{ rerunningId === row.id ? '重跑中…' : '同配置重跑' }}</Button>
+                    >{{ rerunningId === row.id ? '重跑中…' : isIntegrationRun(row) ? '按订阅重跑' : '同配置重跑' }}</Button>
                     <Button variant="outline" size="sm" class="h-7" disabled
                       title="字段来源分析(事实模式)依赖执行时 carry 快照落库 — 前置① 未落地,入口先留位置">
                       用这次执行做来源分析
                     </Button>
                   </div>
-                  <p class="expand-note">重跑按当时的完整配方(config_json)重新发起,是一次独立执行,不进原批次。</p>
+                  <p class="expand-note">{{ isIntegrationRun(row)
+                    ? '集成任务的重跑等同手动触发:按订阅当前的确认值与配置绑定重新发起,不回放原执行冻结的配置。'
+                    : '重跑按当时的完整配方(config_json)重新发起,是一次独立执行,不进原批次。' }}</p>
                 </div>
               </div>
             </TableCell>
@@ -539,36 +543,46 @@ const rerunningId = ref<number | null>(null)
 
 /** Suite 层重构:编排执行(成员场景历史不含它,重跑转去运行 Suite)。
  * N3 拆判定(评审 §3.2):Suite 链接/标签是 Suite 专属展示语义,直接
- * 比较 source_type === 'suite'(与 SuiteRunsTab 同理由);「是否挂真实
- * 场景」(场景 id 显示 / 同配置重跑)走 utils/executionKind 的
- * isScenarioBacked 形态集合判定 —— 临时调用(adhoc)等非场景形态
- * 落地时不给占位 id 展示、不给必 409 的重跑按钮。 */
+ * 比较 source_type === 'suite'(与 SuiteRunsTab 同理由)。重跑入口读行能力位
+ * capabilities.rerun(授权体系切片 1g-③):临时调用(adhoc)恒 false、不给必
+ * 409 的按钮;集成来源按订阅当前确认值重跑,文案与场景来源的「同配置重跑」分开。 */
 
 function isSuiteGraph(row: ExecutionListItem): boolean {
   return row.source_type === 'suite'
+}
+
+function isIntegrationRun(row: ExecutionListItem): boolean {
+  return row.source_type === 'integration_subscription'
 }
 
 async function rerun(row: ExecutionListItem) {
   rerunningId.value = row.id
   try {
     const resp = await rerunExecution(row.id)
-    toast.success(`重跑已发起: ${resp.runId} — 新执行 #${resp.executionId}`)
+    toast.success(resp.runId
+      ? `重跑已发起: ${resp.runId} — 新执行 #${resp.executionId}`
+      : `已按订阅当前确认值发起:新执行 #${resp.executionId}`)
     await fetchFiltered().catch(() => undefined)
     router.push(executionUrl(resp.executionId))
   } catch (e) {
-    const status = (e as { status?: number }).status
-    if (status === 404) showError('重跑', undefined, '场景或数据集已被删除,原配方无法重建')
-    else if (status === 409) showError('重跑', undefined, '配方超出平台总量闸(单次最多 200 次运行)')
-    else showError('重跑', e)
+    const err = e as { status?: number; detail?: { message?: unknown } }
+    if (err.status === 404) {
+      showError('重跑', undefined, '场景或数据集已被删除,原配方无法重建')
+    } else if (err.status === 409 && !isIntegrationRun(row)) {
+      showError('重跑', undefined, '配方超出平台总量闸(单次最多 200 次运行)')
+    } else {
+      // 集成来源的 409 是认领冲突(订阅在飞 / 并发),服务端 message 有说明,原样透出
+      showError('重跑', e)
+    }
   } finally {
     rerunningId.value = null
   }
 }
 
-/** P4 协作式取消:按服务端 cancelable 标志显示;说明文案(等在飞单元还是
- *  当前行)由服务端按任务体形态给,toast 原样显示、不按 kind 自推。409 =
- *  点击时单子已终态(竞态),或 running 的 graph 链不支持中途取消 —— 后者
- *  服务端 message 有说明,原样透出。 */
+/** P4 协作式取消:资格(capabilities.cancel)∧ 状态(cancelable,服务端给)
+ *  都为真才出按钮;说明文案(等在飞单元还是当前行)由服务端按任务体形态给,
+ *  toast 原样显示、不按 kind 自推。409 = 点击时单子已终态(竞态),或 running
+ *  的 graph 链不支持中途取消 —— 后者服务端 message 有说明,原样透出。 */
 async function cancel(row: ExecutionListItem) {
   try {
     const res = await cancelExecution(row.id)

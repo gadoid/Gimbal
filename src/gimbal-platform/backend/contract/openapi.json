@@ -3473,6 +3473,28 @@
         "title": "ExecConfigView",
         "type": "object"
       },
+      "ExecutionCapabilities": {
+        "description": "执行记录三个动作的资格(授权体系实现方案 §4.6,切片 1g-③):由后端\n求值,前端据此显隐按钮,不再按发起人或状态自推。\n\n只回答资格,不含状态类的资源约束:``cancel`` 还要行上的 ``cancelable``\n(执行处于可取消的状态);``delete`` 要求执行已收口(端点 409\n``execution_not_terminal``)。``rerun`` 是「按这条记录重新发起」的资格:\n场景来源 = 对目标场景有当前执行权且其项目 active,不限发起人;集成来源 =\n订阅持有人本人且已确认;Suite 编排与入站临时调用不支持重跑,恒假。",
+        "properties": {
+          "cancel": {
+            "default": false,
+            "title": "Cancel",
+            "type": "boolean"
+          },
+          "delete": {
+            "default": false,
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "rerun": {
+            "default": false,
+            "title": "Rerun",
+            "type": "boolean"
+          }
+        },
+        "title": "ExecutionCapabilities",
+        "type": "object"
+      },
       "ExecutionListItemOut": {
         "description": "列表行形态(M1 响应投影,PG迁移方案 §2.2 债 4 补刀):去 ``config``\n—— ``config_json`` 是凭证引用面(injectedAuths/serviceBindings),整列\n随每行列表下发是敏感面泄漏;详情页保留完整 ``config``。\n\n``config_summary`` 是列表 UI 既有的四个非敏感展示字段的窄投影\n(schemeName/nRuns/parallel/stepTo/authFailFast),不携带凭证引用。",
         "properties": {
@@ -3523,6 +3545,9 @@
             "default": false,
             "title": "Cancelable",
             "type": "boolean"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ExecutionCapabilities"
           },
           "configSummary": {
             "additionalProperties": true,
@@ -3765,6 +3790,9 @@
             "default": false,
             "title": "Cancelable",
             "type": "boolean"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ExecutionCapabilities"
           },
           "client_ref": {
             "anyOf": [
@@ -15523,7 +15551,7 @@
     },
     "/api/executions/{execution_id}": {
       "delete": {
-        "description": "UPC 3B:非终态 Execution 一律不可删除(409)—— 带取消 outbox 行\n的执行另有库级 RESTRICT 兜底;终态执行名下恒无 outbox 行,删除\n不需要连带处理。",
+        "description": "删除一条已收口的执行(授权体系实现方案 §4.6,切片 1g-③):先定域 ——\n个人域(入站临时调用)= 发起人本人;项目域 = 表 C 的 ``execution.delete``\n(项目管理员,或发起人本人的成员;D5),由 :func:`require_execution_action`\n过统一门并锁内重验。只认 JWT。不可见 / 定位失败 / 项目在删除流程中 404,\n可见但无资格 403。\n\nUPC 3B:非终态 Execution 一律不可删除(409)—— 带取消 outbox 行的执行另有\n库级 RESTRICT 兜底;终态执行名下恒无 outbox 行,删除不需要连带处理。",
         "operationId": "delete_execution_api_executions__execution_id__delete",
         "parameters": [
           {
@@ -15606,7 +15634,7 @@
     },
     "/api/executions/{execution_id}/cancel": {
       "post": {
-        "description": "C11 协作式取消：写 execution_jobs.cancel_requested 位。\n\n令牌可取消本令牌发起的执行(D25:execution.token_id == 当前令牌);\n取消后照常回调 ``execution.finished(status=canceled)``。\n\n可取消态 = queued | running（worker 在任务起点/行边界消费 DB 位，\n收敛为 canceled）；无活任务（job 终态或无 job 行——重启僵尸）的\nqueued/running 立即终态化。终态单 409。server 链的在飞 run 由\nworker 侧 cancel 端点协作收口（步骤边界生效）。\n\ngraph(Suite 编排 / ``POST /api/runs`` 带 graph;单元级取消方案 2026-11-02\n+ §6「可」项能力门禁 2026-11-03):\n写取消位后由 ``_fanout_graph`` 下发单元级取消 —— server 链向执行器发\n``cancel(scope=unit)``、legacy 链写 ``--cancel-file`` 信号文件 —— 在飞\n单元跑完、未启动主体记 cancelled、after 照常,最终 canceled;\n主体已全部启动则按真实结果收口并留 ``config.cancelIgnored``。\n**无单元级取消能力**的 graph 已认领(job running)仍 409\n``not_cancelable`` —— 能力位 ``job payload[\"unit_cancel\"]`` 由 spawn 期\n探测(server 链读 healthz cancel_scopes,旧执行器空能力;legacy 链读\n本地 gimbal FEATURES,GIMBAL_BIN 外部安装保守 False);按 job 状态而非\n执行状态判断(物化窗口执行仍 queued)。job 仍\nqueued 的 graph 两条链都照常取消。",
+        "description": "C11 协作式取消：写 execution_jobs.cancel_requested 位。\n\n资格(授权体系实现方案 §4.6,切片 1g-③)由\n:func:`execution_access.require_execution_action` 判,写点的锁也在那里取:\n个人域(入站临时调用)= 发起人本人或发起的那枚令牌(D25:\n``execution.token_id == 当前令牌``);项目域 = 表 C 的 ``execution.cancel``\n(项目管理员,或发起人本人的成员;D5)。不可见 / 定位失败 / 项目在删除\n流程中 404,可见但无资格 403。取消后照常回调 ``execution.finished\n(status=canceled)``。\n\n可取消态 = queued | running（worker 在任务起点/行边界消费 DB 位，\n收敛为 canceled）；无活任务（job 终态或无 job 行——重启僵尸）的\nqueued/running 立即终态化。终态单 409。server 链的在飞 run 由\nworker 侧 cancel 端点协作收口（步骤边界生效）。\n\ngraph(Suite 编排 / ``POST /api/runs`` 带 graph;单元级取消方案 2026-11-02\n+ §6「可」项能力门禁 2026-11-03):\n写取消位后由 ``_fanout_graph`` 下发单元级取消 —— server 链向执行器发\n``cancel(scope=unit)``、legacy 链写 ``--cancel-file`` 信号文件 —— 在飞\n单元跑完、未启动主体记 cancelled、after 照常,最终 canceled;\n主体已全部启动则按真实结果收口并留 ``config.cancelIgnored``。\n**无单元级取消能力**的 graph 已认领(job running)仍 409\n``not_cancelable`` —— 能力位 ``job payload[\"unit_cancel\"]`` 由 spawn 期\n探测(server 链读 healthz cancel_scopes,旧执行器空能力;legacy 链读\n本地 gimbal FEATURES,GIMBAL_BIN 外部安装保守 False);按 job 状态而非\n执行状态判断(物化窗口执行仍 queued)。job 仍\nqueued 的 graph 两条链都照常取消。",
         "operationId": "cancel_execution_api_executions__execution_id__cancel_post",
         "parameters": [
           {

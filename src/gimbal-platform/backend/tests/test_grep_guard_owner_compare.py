@@ -245,12 +245,12 @@ _ALLOWLIST: dict[str, int] = {
     # 零明文零授权放宽 —— 查自己的账户行,非属主判定)
     'services/account_combo.py:AuthAccount.owner_id == viewer_id,': 1,
     # 实现评审 9.2②(2026-12-05):操作数反写形状与 core/ 目录纳入扫描后
-    # 的存量,四处不改写 —— core.deps 两处是执行台账的发起人判定(执行
-    # 属主语义;不让 core 反向依赖 routers._ownership);users.py 一处是
-    # 删用户处置的 SET NULL(按属主批量置空,不是主体判定);run_precheck
+    # 的存量,四处不改写 —— core.deps 一处是执行台账的发起人判定(执行属主
+    # 语义;不让 core 反向依赖 routers._ownership;取消面的那一处随授权体系
+    # 切片 1g-③ 退役,发起人判定归 services/execution_access);users.py 一处
+    # 是删用户处置的 SET NULL(按属主批量置空,不是主体判定);run_precheck
     # 一处比的是执行人 id 与场景属主 id 两个标量
     'core/deps.py:if ex is None or ex.owner_id != user.id:': 1,
-    'core/deps.py:elif ex.owner_id == principal.user.id:': 1,
     'routers/users.py:sa_update(Environment).where(Environment.owner_id == user_id)': 1,
     'routers/run_precheck.py:or executor_id == scen_row.owner_id):': 1,
 }

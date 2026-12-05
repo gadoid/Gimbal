@@ -114,6 +114,9 @@ class Endpoint:
     seed: str | None = None
     #: 键由行级管辖(表 C 的格是 row):行事实由造数保证,门只判可见性与生命周期
     row: bool = False
+    #: ``row`` 的行事实只对这些身份成立(造数的行属主);其余落进 ROW 的可见
+    #: 身份无资格 —— 403。不设 = 行事实对落进 ROW 的身份都成立
+    row_subjects: tuple[str, ...] | None = None
     #: 公共库上另取的键(端点在公共库上没有表 C 的内容键可用的场合,如报告
     #: 定义:没有发布这条路,由平台治理面直接维护)
     public_key: str | None = None
@@ -123,6 +126,9 @@ class Endpoint:
     qualified: bool = False
     #: 无资格与不存在同形(按行 id 寻址的端点不借行 id 探测项目的存在性)
     hidden: bool = False
+    #: 不可见 / 定位失败的 404 带的码。项目面统一是 not_found;执行端点沿用纯
+    #: 字符串 detail(没有 code),记 None —— 形状是既有的,本切片不改
+    miss_code: str | None = "not_found"
     #: 只在这些容器状态上跑(与容器状态无关的面:公共层开批、个人层存量批)
     only: tuple[str, ...] = ()
     #: 运维面(适配中心,按批 / op 的 id 寻址,不在项目前缀下):平台 Admin+ 读
@@ -486,6 +492,19 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              closed={"private": (404, "not_found"),
                      "normal": (404, "not_found")},
              passes=(422, "transferee_invalid")),
+    # 执行记录的取消 / 删除(授权体系切片 1g-③):按执行 id 寻址,不在项目前缀下。
+    # 先定域再求值 —— 执行双键定位到的项目就是这一格的容器;项目在删除流程中
+    # 定域为冻结,读、取消、删除一律拒绝(对谁都 404,见 expected)。造数:容器里
+    # 别人(writer)发起的一条场景执行 —— 取消用 running(带一条活的 cases 任务行,
+    # 取消只写取消位,不触发僵尸收口),删除用终态;发起人本人那一腿只对 writer
+    # 成立(row_subjects),项目管理员那一腿是 D5。个人域(ad_hoc)与令牌主体由专项
+    # 用例钉(tests/test_authz_1g_execution_actions.py)──
+    Endpoint("ex_cancel", "POST", "", "execution.cancel", seed="ex_run",
+             row=True, row_subjects=("writer",), miss_code=None,
+             query="/executions/{ex_run}/cancel"),
+    Endpoint("ex_delete", "DELETE", "", "execution.delete", seed="ex_done",
+             row=True, row_subjects=("writer",), miss_code=None,
+             query="/executions/{ex_done}", passes=(204, None)),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -773,6 +792,38 @@ class Grid:
                 IntegrationTask.id == tid))
             await db.commit()
 
+    async def _seed_ex(self, pid: int, *, running: bool) -> int:
+        """在容器里造一条 writer 发起的场景执行(双键 = 容器)。``running``:
+        带一条活的 cases 任务行 —— 取消只写取消位,不触发僵尸收口(那条路
+        走另一个会话工厂,不在本格的事务里);False:终态(删除要求终态)。"""
+        from app.models.execution import ExecutionJob
+
+        from tests.execution_seed import seed_execution
+
+        async with db_module.SessionLocal() as db:
+            self._n += 1
+            ex = await seed_execution(
+                db, owner_id=self.uid["writer"], project_id=pid,
+                scenario_id=f"sc-grid-ex-{self._n}", owner_name="grid",
+                status="running" if running else "done",
+                total_runs=1, passed=0 if running else 1)
+            db.add(ex)
+            await db.flush()
+            if running:
+                db.add(ExecutionJob(execution_id=ex.id, status="running",
+                                    kind="cases", payload={}))
+            await db.commit()
+            return ex.id
+
+    async def _clear_ex(self, eid: int | None) -> None:
+        from app.models.execution import Execution, ExecutionJob
+
+        async with db_module.SessionLocal() as db:
+            await db.execute(delete(ExecutionJob).where(
+                ExecutionJob.execution_id == eid))
+            await db.execute(delete(Execution).where(Execution.id == eid))
+            await db.commit()
+
     async def _clear_opened(self) -> None:
         """开批探针会真建批(默认空间与公共项目是单例),用完即清。"""
         from app.models.adaptation_batch import AdaptationBatch
@@ -806,6 +857,10 @@ class Grid:
                 pid, STATES[state][2] or "writer")
         elif ep.seed == "itp":
             ids["itp"] = await self._seed_it(pid, "writer", platform=True)
+        elif ep.seed == "ex_run":
+            ids["ex_run"] = await self._seed_ex(pid, running=True)
+        elif ep.seed == "ex_done":
+            ids["ex_done"] = await self._seed_ex(pid, running=False)
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -840,6 +895,8 @@ class Grid:
                 await self._clear_cb(ids.get(ep.seed))
             elif ep.seed in ("it", "itp"):
                 await self._clear_it(ids.get(ep.seed))
+            elif ep.seed in ("ex_run", "ex_done"):
+                await self._clear_ex(ids.get(ep.seed))
             elif ep.name in ("cb_open_project", "cb_open_global"):
                 await self._clear_opened()
         try:
@@ -953,8 +1010,12 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
             # 运维面「门在取数之前」:非 Admin+ 的无资格与不存在同形,不借批 / op
             # 的 id 探测项目与批次的存在性
             return (403, "capability_forbidden")
+    if ep.seed in ("ex_run", "ex_done") and status in CLOSING:
+        # 执行先定域:项目在删除流程中 → 冻结,读、取消、删除一律拒绝(与不
+        # 存在同形;可见性这一步就已经不过)
+        return (404, ep.miss_code)
     if not visible(state, subject):
-        return (404, "not_found")
+        return (404, ep.miss_code)
     if ep.key is None:
         return (200, None)
     if kind in ep.closed:
@@ -964,8 +1025,12 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
     verdict = table_c_bound(ep, state, subject)
     if verdict is B.Bound.ROW and not ep.row:
         raise AssertionError(f"{ep.name}: 项目级闸遇到行级管辖(应改走行级闸)")
+    if verdict is B.Bound.ROW and ep.row_subjects is not None \
+            and subject not in ep.row_subjects:
+        # 行事实(发起人本人)只对造数的属主成立;其余落进 ROW 的可见身份无资格
+        return (403, "behavior_forbidden")
     if verdict is B.Bound.DENY:
-        return (404, "not_found") if ep.hidden else (403, "behavior_forbidden")
+        return (404, ep.miss_code) if ep.hidden else (403, "behavior_forbidden")
     if not ep.qualified and B.frozen(effective_key(ep, kind), status):
         # 删除流程中的管理面封闭始终是 project_not_active(比端点的专用码具体)
         return (409, "project_not_active" if status in CLOSING else ep.frozen_code)

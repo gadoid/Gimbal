@@ -57,7 +57,12 @@
         >取消</Button>
         <Button variant="link" size="sm" class="h-7 px-2" data-testid="goto-events"
                 @click="gotoEvents">日志分析</Button>
-        <Button variant="link" size="sm" class="h-7 px-2 text-signal-failed" @click="removeExec">删除</Button>
+        <Button
+          v-if="canDelete"
+          variant="link" size="sm" class="h-7 px-2 text-signal-failed"
+          data-testid="exec-delete"
+          @click="removeExec"
+        >删除</Button>
       </div>
     </template>
 
@@ -257,10 +262,18 @@ const failureReason = computed(() => {
   return '未记录顶层原因 — 逐步失败定位见「报告」失败聚焦与「日志分析」'
 })
 
-// P4 协作式取消:按服务端 cancelable 标志):queued
-// 恒可取消;running 仅 cases 链可取消(行边界收敛),graph 链不消费取消位
-// → 按钮不显示;终态为 false。
-const canCancel = computed(() => !!execStore.detail?.cancelable)
+// P4 协作式取消:资格 ∧ 状态(授权体系切片 1g-③)。资格读行能力位
+// capabilities.cancel(服务端按当前主体求值:项目管理员,或发起人本人的成员);
+// 状态读 cancelable(不看主体):queued 恒可取消;running 仅 cases 链可取消
+// (行边界收敛),graph 链不消费取消位 → 按钮不显示;终态为 false。
+const canCancel = computed(() =>
+  !!execStore.detail?.capabilities?.cancel && !!execStore.detail?.cancelable)
+
+// 删除:资格读行能力位 capabilities.delete;状态条件在这里合成 —— 端点只删
+// 已收口的执行(409 execution_not_terminal),在飞的单不出按钮。
+const canDelete = computed(() =>
+  !!execStore.detail?.capabilities?.delete
+  && isTerminalExecutionStatus(execStore.detail.status))
 
 /** 'YYYY-MM-DDTHH:MM:SS' → 'HH:MM:SS'(与列表页同款字符串切片)。 */
 function fmtTime(iso: string | null): string {

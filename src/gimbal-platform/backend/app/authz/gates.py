@@ -51,7 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.project import Project, ProjectMember
 from ..services.project_access import can_view_project
-from .behaviors import Bound, ProjectScope, bound, frozen
+from .behaviors import Bound, ProjectScope, bound, frozen, row_allowed
 from .context import AuthzContext
 from .subjects import Subject, subject_of
 
@@ -95,6 +95,8 @@ _DENIAL_HINTS: dict[str, str] = {
     "content.write": "只有项目管理员和项目成员可以修改这里的内容",
     "content.delete": "只有项目管理员和项目成员可以删除这里的内容",
     "execute": "只有项目成员可以执行",
+    "execution.cancel": "只有项目管理员或发起这条执行的成员可以取消它(私有空间为属主)",
+    "execution.delete": "只有项目管理员或发起这条执行的成员可以删除它(私有空间为属主)",
 }
 
 _CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)
@@ -106,7 +108,9 @@ def _not_found(project_id: int) -> HTTPException:
         detail={"code": "not_found", "message": f"project not found: {project_id}"})
 
 
-def _forbidden(behavior: str) -> HTTPException:
+def behavior_forbidden(behavior: str) -> HTTPException:
+    """权限步拒绝的 403。门自己抛;执行记录的取消 / 删除在门外先核对行事实,
+    落进行级管辖却不是发起人本人时也用它 —— 同一个码、同一句提示。"""
     return HTTPException(
         status.HTTP_403_FORBIDDEN,
         detail={"code": "behavior_forbidden", "behavior": behavior,
@@ -145,7 +149,7 @@ def _check_permission(key: str, who: Subject, project: Project,
             f"行为 {key} 在{project.kind}项目上由行级管辖,项目级闸无从判起;"
             "行上的操作权由行级谓词判,或核对行事实后传 row_ok=True")
     if verdict is Bound.DENY:
-        raise _forbidden(key)
+        raise behavior_forbidden(key)
 
 
 async def require_project(
@@ -203,11 +207,8 @@ async def permits(
     只回答资格,不看可见性、容器约束、能力门与生命周期,也不抛错。给已经
     过了可见性门、只按资格分流的读面用(列表里谁见全部、详情给谁看)。"""
     who = _who(subject)
-    verdict = bound(key, who, ProjectScope(project),
-                    await AuthzContext.load(db, who))
-    if verdict is Bound.ROW:
-        return row_ok
-    return verdict is Bound.DIRECT
+    return row_allowed(key, who, ProjectScope(project),
+                       await AuthzContext.load(db, who), row_ok=row_ok)
 
 
 async def require_qualified(

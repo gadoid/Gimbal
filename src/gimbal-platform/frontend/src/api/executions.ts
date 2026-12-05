@@ -9,6 +9,23 @@ export type ExecutionStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancel
  *  历史执行可能仍是 legacy {authAlias,url} — 展示层只读不回写。 */
 export type ExecutionServiceBinding = ServiceBinding & { authAlias?: string; url?: string }
 
+/** 执行记录三个动作的资格(授权体系切片 1g-③):后端按当前主体求值,列表行与
+ *  详情是同一次求值;前端据此显隐按钮,不按发起人或项目角色自推。
+ *
+ *  只回答资格,不含状态条件 —— 取消还要可取消的状态(cancelable),删除要求执行
+ *  已收口(端点 409 execution_not_terminal)。 */
+export interface ExecutionCapabilities {
+  /** 取消:项目域 = 项目管理员,或发起人本人的成员;私有空间为属主;个人域
+   *  (入站临时调用)= 发起人本人或发起的那枚令牌。 */
+  cancel: boolean
+  /** 删除:同取消的资格,只认 JWT。 */
+  delete: boolean
+  /** 重跑:场景来源 = 对目标场景有当前执行权(不限发起人)且目标场景仍在;集成
+   *  来源 = 订阅持有人本人且已确认、模板仍在;两者都要求项目 active(扩张动作);
+   *  Suite 编排与临时调用恒为 false。 */
+  rerun: boolean
+}
+
 export interface Execution {
   id: number
   /** 0073:只有 scenario 来源非空(其余来源恒 null,无占位 id)。 */
@@ -124,10 +141,10 @@ export interface Execution {
   current_plate?: Record<string, string> | null
   /** B-3:失败原因(终态失败单 = dispatcherError;成功/运行中 null) */
   error?: string | null
-  /** 可取消标志(服务端给,前端不按 status 自推):
-   *  graph 链(Suite 编排 / POST /api/runs 带 graph)任务体一经认领即 false
-   *  (不看执行状态,不消费取消位,cancel 端点同口径 409);其余 queued/
-   *  running 为 true。 */
+  /** 可取消**状态位**(服务端给,前端不按 status 自推;不看主体,资格另见
+   *  capabilities.cancel):graph 链(Suite 编排 / POST /api/runs 带 graph)任务体
+   *  一经认领即 false(不看执行状态,不消费取消位,cancel 端点同口径 409);其余
+   *  queued/running 为 true。 */
   cancelable?: boolean
   /** 取消中(单元级取消方案 P4):取消位已写、任务仍活 —— graph 要等在飞
    *  单元跑完才收口,期间 running && cancel_requested 显示「取消中」、按钮隐藏。 */
@@ -144,6 +161,8 @@ export interface Execution {
   identity_mode?: 'personal' | null
   token_name?: string | null
   client_ref?: string | null
+  /** 取消 / 删除 / 重跑的资格(见 ExecutionCapabilities)。 */
+  capabilities?: ExecutionCapabilities
 
 }
 
@@ -382,10 +401,12 @@ export function getExecutionsSummary(
     .then((r) => r.data)
 }
 
-/** 同配置重跑(§3.4):按 config_json 重建配方,新的一次独立发起(不带原批)。 */
-export function rerunExecution(id: number): Promise<{ runId: string; executionId: number }> {
+/** 同配置重跑(§3.4):按 config_json 重建配方,新的一次独立发起(不带原批)。
+ *  集成来源的执行走另一条分流:等同手动触发(202),响应只有 executionId、
+ *  没有 runId —— 所以 runId 是可选的。 */
+export function rerunExecution(id: number): Promise<{ runId?: string; executionId: number }> {
   return http
-    .post<{ runId: string; executionId: number }>(`/executions/${id}/rerun`)
+    .post<{ runId?: string; executionId: number }>(`/executions/${id}/rerun`)
     .then((r) => r.data)
 }
 

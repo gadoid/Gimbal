@@ -9,8 +9,11 @@
  *  3. The stepTo pill renders as 1-based "执行到第 N 步".
  *  4. No V1 per-run surface (runs table / log panel / report dialog)
  *     is present.
- *  5. Cancel button: visible for non-terminal (queued/running) rows,
- *     calls cancelExecution then refreshes; hidden once terminal.
+ *  5. Cancel button: visible for non-terminal (queued/running) rows
+ *     when the viewer is qualified, calls cancelExecution then
+ *     refreshes; hidden once terminal. (授权体系切片 1g-③:资格读能力位
+ *     capabilities.cancel,状态读 cancelable;各格见
+ *     Executions.capabilities.test.ts)
  *  6. started_at / finished_at render in the header.
  *  7. (T13) 行级明细已退役(2026-11-12):由报告分组表 + 实时日志/
  *     日志分析承接;?rows=failed 失败数字入口落「报告」tab。
@@ -254,6 +257,8 @@ describe('Executions.vue — P1 detail upgrades', () => {
     started_at: '2026-08-26T01:02:03',
     finished_at: null,
     cancelable: true,
+    // 取消 = 资格(能力位)∧ 状态位;资格的各格见 Executions.capabilities.test.ts
+    capabilities: { cancel: true, delete: false, rerun: false },
   } satisfies Execution
 
   it('running 单显示取消按钮;点击 → cancelExecution + 重新拉详情', async () => {

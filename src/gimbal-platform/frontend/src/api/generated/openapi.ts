@@ -681,6 +681,18 @@ export interface ExecConfigView {
   tags?: Array<unknown>
 }
 
+// 执行记录三个动作的资格(授权体系实现方案 §4.6,切片 1g-③):由后端
+// 求值,前端据此显隐按钮,不再按发起人或状态自推。
+// 
+// 只回答资格,不含状态类的资源约束:``cancel`` 还要行上的 ``cancelable``
+// (执行处于可取消的状态);``delete`` 要求执行已收口(端点 409
+// ``execution_not_terminal``)。``rerun`` 是「按这条记录重新发起」的资格:
+export interface ExecutionCapabilities {
+  cancel?: boolean
+  delete?: boolean
+  rerun?: boolean
+}
+
 // 列表行形态(M1 响应投影,PG迁移方案 §2.2 债 4 补刀):去 ``config``
 // —— ``config_json`` 是凭证引用面(injectedAuths/serviceBindings),整列
 // 随每行列表下发是敏感面泄漏;详情页保留完整 ``config``。
@@ -694,6 +706,7 @@ export interface ExecutionListItemOut {
   cancel_note?: unknown | null
   cancel_requested?: boolean
   cancelable?: boolean
+  capabilities?: ExecutionCapabilities
   configSummary?: Record<string, unknown>
   consecutive_failures?: number
   failed: number
@@ -736,6 +749,7 @@ export interface ExecutionOut {
   cancel_note?: unknown | null
   cancel_requested?: boolean
   cancelable?: boolean
+  capabilities?: ExecutionCapabilities
   client_ref?: unknown | null
   config: Record<string, unknown>
   consecutive_failures?: number
