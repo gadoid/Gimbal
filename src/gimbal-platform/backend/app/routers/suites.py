@@ -2099,8 +2099,10 @@ async def unpublish_suite(
 ) -> SuiteSummaryOut:
     """下架 = 删除套件公共副本(S1.3)。三条路径与场景下架同构:
 
-    * 私有原件上调用:找到其公共副本删除(属主动作;成员场景的公共
-      副本不受影响 —— 各自独立);
+    * 原件上调用(私有空间 / 普通项目):找到其公共副本删除 —— 下架权 =
+      发布权(D3,授权体系 1d)。此前只有私有空间的原件走得到这条路径,
+      普通项目的原件直接 403「无下架语义」,与场景不一致(成员场景的
+      公共副本不受影响 —— 各自独立);
     * 公共副本上调用:maintainer ∨ public_admin 直接删;
     * 存量迁入的无原件公共行 409(先复制到私有区留底)。
 
@@ -2113,22 +2115,21 @@ async def unpublish_suite(
     suite = await _load_suite(db, suite_id)
     pid = await public_project_id(db)
 
-    from ..services.zone import my_private_projects as _mpp_unpub
-
-    if suite.project_id in await _mpp_unpub(db, user.id):
+    if pid is None or suite.project_id != pid:
+        if not await can(db, user, "suite", "read", suite):
+            raise not_found_404("suite", str(suite_id))
         copy = await suite_copy.find_public_suite_copy(db, suite.id)
         if copy is None:
-            if not await can(db, user, "suite", "read", suite):
-                raise not_found_404("suite", str(suite_id))
             raise HTTPException(status_code=403, detail={
                 "code": "not_owner",
                 "message": "该套件没有公共副本(未发布)"})
-        if not await can(db, user, "suite", "write", suite):
+        if not await can(db, user, "suite", "publish", suite):
             raise HTTPException(status_code=403, detail={
                 "code": "not_owner",
-                "message": "only the suite's owner can unpublish it"})
+                "message": "unpublishing the public copy takes the same "
+                           "right as publishing it"})
         copy_id = copy.id
-    elif pid is not None and suite.project_id == pid:
+    else:
         if not await can(db, user, "suite", "read", suite):
             raise not_found_404("suite", str(suite_id))
         if not await can(db, user, "suite", "unpublish", suite):
@@ -2144,13 +2145,6 @@ async def unpublish_suite(
         copy = suite
         suite = await _load_suite(db, copy.forked_from_id)
         copy_id = copy.id
-    else:
-        # 普通项目套件:无下架语义 → 403
-        if not await can(db, user, "suite", "read", suite):
-            raise not_found_404("suite", str(suite_id))
-        raise HTTPException(status_code=403, detail={
-            "code": "not_owner",
-            "message": "项目套件不在公共项目,无下架语义"})
 
     # S10(实现评审): 撤销面抽成 _take_down_public_suite_copy —— 直接
     # DELETE 公共副本的端点与之共用同一级联(此前只有下架端点走得到)

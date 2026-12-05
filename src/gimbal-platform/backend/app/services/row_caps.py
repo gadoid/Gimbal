@@ -61,8 +61,9 @@ def evaluate(
         if in_public:
             # 公共行:维护者 ∨ Admin+ 撤下副本;无原件的存量行无对象可回
             return row.forked_from_id is not None and can("unpublish")
-        # 原件:下架它的公共副本 = 对原件的写动作,须已有副本
-        return has_public_copy and can("write")
+        # 原件:下架它的公共副本 = 与发布同权(D3,授权体系 1d:此前按 write
+        # 判,可写角色发不了却能下架),且须已有副本
+        return has_public_copy and can("publish")
 
     if kind is None:
         return dict.fromkeys(features, False)

@@ -516,23 +516,61 @@ async def test_suite_public_cells_maintainer_unpublish(client):
 
 # ══ G · 反向三类 ════════════════════════════════════════════════════
 
+async def test_unpublish_takes_the_publish_right_on_originals(client):
+    """D3(授权体系 1d):下架权 = 发布权。协作项目的原件,开发者发不了、
+    也下架不了,位与端点一致 —— 此前位恒 False(类型开关)而端点按 write
+    对开发者放行,是登记在「产品隐藏」里的倒挂。套件同形,且此前普通项目
+    的套件原件根本走不到下架(直接 403「无下架语义」),与场景不一致。"""
+    padm = await role_headers(client, "rc_d3_a", role="user")
+    dev = await role_headers(client, "rc_d3_m", role="user")
+    maker = await role_headers(client, "rc_d3_o", role="user")
+    pid = await mk_normal_project("sc-rc-d3", {"rc_d3_o": "member",
+                                               "rc_d3_m": "member",
+                                               "rc_d3_a": "admin"})
+    await _mk_sc(client, pid, maker, "sc-rc-d3-n")
+    sid = await _mk_suite(client, pid, maker, "sc-rc-d3-suite",
+                          member_sids=["sc-rc-d3-n"])
+    # 开发者:发布与下架都拒,两位都是 False
+    assert (await client.post("/api/scenarios/sc-rc-d3-n/publish",
+                              headers=dev)).status_code in AUTHZ_REJECTED
+    assert (await client.post("/api/scenarios/sc-rc-d3-n/unpublish",
+                              headers=dev)).status_code in AUTHZ_REJECTED
+    assert (await client.delete(f"/api/suites/{sid}/publish",
+                                headers=dev)).status_code in AUTHZ_REJECTED
+    sc_caps = (await _caps(client, dev, pid, "sc-rc-d3-n"))
+    assert sc_caps["publish"] is False and sc_caps["unpublish"] is False
+    # 项目管理员:发布 → 下架位翻 True → 端点放行
+    assert (await client.post("/api/scenarios/sc-rc-d3-n/publish",
+                              headers=padm)).status_code == 200
+    assert (await _caps(client, padm, pid,
+                        "sc-rc-d3-n"))["unpublish"] is True
+    # 已有公共副本之后,开发者的下架位仍是 False(位不按 write 给),端点也拒
+    assert (await _caps(client, dev, pid,
+                        "sc-rc-d3-n"))["unpublish"] is False
+    assert (await client.post("/api/scenarios/sc-rc-d3-n/unpublish",
+                              headers=dev)).status_code in AUTHZ_REJECTED
+    assert (await client.post(f"/api/suites/{sid}/publish",
+                              headers=padm)).status_code == 200
+    # 套件:项目管理员可经原件下架(此前 403「无下架语义」);开发者仍拒
+    assert (await client.delete(f"/api/suites/{sid}/publish",
+                                headers=dev)).status_code in AUTHZ_REJECTED
+    r = await client.delete(f"/api/suites/{sid}/publish", headers=padm)
+    assert r.status_code == 200, r.text
+    # 场景下架后位回 False(没有公共副本了)
+    assert (await client.post("/api/scenarios/sc-rc-d3-n/unpublish",
+                              headers=padm)).status_code == 200
+    assert (await _caps(client, padm, pid,
+                        "sc-rc-d3-n"))["unpublish"] is False
+
+
 async def test_product_hidden_cells_endpoint_still_allows(client):
     """产品隐藏:能力位 False(类型开关),端点按表 B 放行。前端不渲染,
-    授权未收紧(收紧需改表 B,另议)。"""
+    授权未收紧(收紧需改表 B,另议)。只剩一格:维护者就地编辑 / 删除公共
+    副本(原「协作项目原件的 unpublish 位」那一格随 D3 对齐,见上一个用例)。"""
     owner = await role_headers(client, "rc_ph_o", role="user")
-    padm = await role_headers(client, "rc_ph_a", role="user")
-    pid = await mk_normal_project("sc-rc-ph", {"rc_ph_o": "member",
-                                            "rc_ph_a": "admin"})
     space = await _space(client, owner)
-    await _mk_sc(client, pid, owner, "sc-rc-ph-n")
     await _mk_sc(client, space, owner, "sc-rc-ph-p")
-    # ① 协作项目原件:unpublish 位 False,但项目管理员可下架其公共副本
-    assert (await client.post("/api/scenarios/sc-rc-ph-n/publish",
-                              headers=padm)).status_code == 200
-    assert (await _caps(client, padm, pid, "sc-rc-ph-n"))["unpublish"] is False
-    assert (await client.post("/api/scenarios/sc-rc-ph-n/unpublish",
-                              headers=padm)).status_code == 200
-    # ② 维护者就地编辑 / 删除公共副本:位 False(公共只读),端点放行
+    # 维护者就地编辑 / 删除公共副本:位 False(公共只读),端点放行
     assert (await client.post("/api/scenarios/sc-rc-ph-p/publish",
                               headers=owner)).status_code == 200
     caps = await _caps(client, owner, await _pub_pid(client, owner),

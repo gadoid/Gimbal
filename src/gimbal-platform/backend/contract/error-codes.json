@@ -1922,8 +1922,8 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:1455",
-        "app/routers/suites.py:2188"
+        "app/routers/scenarios.py:1457",
+        "app/routers/suites.py:2182"
       ],
       "statuses": [
         403
@@ -1943,8 +1943,7 @@
         "app/routers/suites.py:98",
         "app/routers/suites.py:2123",
         "app/routers/suites.py:2127",
-        "app/routers/suites.py:2135",
-        "app/routers/suites.py:2151",
+        "app/routers/suites.py:2136",
         "app/services/project_promotion.py:122",
         "app/services/project_promotion.py:135"
       ],
@@ -2135,7 +2134,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:279",
-        "app/routers/scenarios.py:1549"
+        "app/routers/scenarios.py:1551"
       ],
       "statuses": [
         502
@@ -2157,7 +2156,7 @@
         "app/routers/endpoint_catalog.py:154",
         "app/routers/endpoint_catalog.py:313",
         "app/routers/scenarios.py:292",
-        "app/routers/scenarios.py:1561"
+        "app/routers/scenarios.py:1563"
       ],
       "statuses": [
         422,
@@ -2182,7 +2181,7 @@
         "app/routers/integration.py:1462",
         "app/routers/runs.py:292",
         "app/routers/scenarios.py:284",
-        "app/routers/scenarios.py:1554",
+        "app/routers/scenarios.py:1556",
         "app/routers/strategy_catalog.py:60",
         "app/services/query_view_runner.py:107",
         "app/services/query_view_runner.py:116",
@@ -2455,8 +2454,8 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:1189",
-        "app/routers/suites.py:2140"
+        "app/routers/scenarios.py:1191",
+        "app/routers/suites.py:2141"
       ],
       "statuses": [
         409
@@ -3549,8 +3548,8 @@
       "sites": [
         "app/routers/integration.py:985",
         "app/routers/report_definitions.py:135",
-        "app/routers/scenarios.py:1463",
-        "app/routers/suites.py:2194"
+        "app/routers/scenarios.py:1465",
+        "app/routers/suites.py:2188"
       ],
       "statuses": [
         422

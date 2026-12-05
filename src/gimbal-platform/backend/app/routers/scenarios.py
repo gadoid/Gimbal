@@ -1156,19 +1156,21 @@ async def unpublish_scenario(
     pid = await public_project_id(db)
 
     if row.project_id != pid:
-        # 私有空间原件(UPC M2:真实容器,旧「project_id 空」分支退役):
-        # 删它的公共副本(没有 → 常规闸 403,行为同旧)
+        # 私有空间 / 普通项目的原件(UPC M2:真实容器,旧「project_id 空」
+        # 分支退役):删它的公共副本。下架权 = 发布权(D3,授权体系 1d):
+        # 此前按 write 判 —— 普通项目里可写角色发不了却能下架。没有公共
+        # 副本 → 常规闸 403,行为同旧
         copy_row = await scenario_store.find_public_copy(db, scenario_id)
         if copy_row is None:
             await _require_visibility_actor(
                 db, user, row, verb="unpublish")
             raise HTTPException(  # pragma: no cover — 闸必拒
                 403, detail="not_owner")
-        if not await can(db, user, "scenario", "write", row):
+        if not await can(db, user, "scenario", "publish", row):
             raise HTTPException(
                 403,
-                detail="not_owner: only the scenario's owner can "
-                       "unpublish it")
+                detail="not_owner: unpublishing the public copy takes the "
+                       "same right as publishing it")
         await _take_down_public_copy(
             db, user, copy_row=copy_row, original_id=scenario_id)
         from ..services import activity as activity_svc

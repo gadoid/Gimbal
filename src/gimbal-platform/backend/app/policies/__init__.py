@@ -71,6 +71,9 @@ def capabilities_of_kind(kind: str) -> dict[str, bool]:
 # 其余以该类 ``scenario`` / ``suite`` 为界(跨表守卫 tests/test_row_caps.py)。
 # public 列的 False 是产品裁定(公共项目 = 只读模板库 + 维护者 / Admin+
 # 下架),比表 B 更窄;表 B 与其快照不因此改动。
+# unpublish 的 normal 列为 True(授权体系 1d / D3:下架权 = 发布权):普通
+# 项目的原件下架自己的公共副本,此前位恒假而端点对项目管理员放行
+# (test_row_capabilities_consistency 登记过的「产品隐藏」),位与端点对齐。
 # 对象类型 → 功能 → kind 开关;行序即 §7 勘误登记的顺序。
 ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
     "scenario": {
@@ -84,7 +87,7 @@ ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
         "share":          {"private": True,  "public": False, "normal": True},
         "promote":        {"private": True,  "public": False, "normal": False},
         "publish":        {"private": True,  "public": False, "normal": True},
-        "unpublish":      {"private": True,  "public": True,  "normal": False},
+        "unpublish":      {"private": True,  "public": True,  "normal": True},
         "transfer":       {"private": False, "public": True,  "normal": False},
         "delete":         {"private": True,  "public": False, "normal": True},
     },
@@ -95,7 +98,7 @@ ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
         "share":      {"private": True,  "public": False, "normal": True},
         "promote":    {"private": True,  "public": False, "normal": False},
         "publish":    {"private": True,  "public": False, "normal": True},
-        "unpublish":  {"private": True,  "public": True,  "normal": False},
+        "unpublish":  {"private": True,  "public": True,  "normal": True},
         "transfer":   {"private": False, "public": True,  "normal": False},
         "delete":     {"private": True,  "public": False, "normal": True},
     },
