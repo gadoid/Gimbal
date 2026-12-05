@@ -430,6 +430,66 @@ async def test_reading_a_carry_batch_does_not_lock(client, lock_log):
     await _drop_batch(batch_id)
 
 
+async def _seed_mismatched_scenario_op(
+        pid: int, operator: str, scenario_id: str) -> tuple[str, int]:
+    """在项目层 carry 批上造一条错挂的场景 op(状态 conflict):应用停在状态机,
+    不写任何行;门与锁落在这条 op 触到的目标项目与批所在项目上。"""
+    from uuid import uuid4
+
+    from app.models.adaptation_batch import AdaptationBatch
+    from app.models.adaptation_op import AdaptationOp
+
+    batch_id = f"wlb-{uuid4().hex[:12]}"
+    async with db_module.SessionLocal() as db:
+        db.add(AdaptationBatch(
+            batch_id=batch_id, kind="carry", carry_scope="project",
+            carry_scope_id=pid, endpoint_id="carry:wl", from_version="-",
+            to_version="-", status="rolled_back",
+            operator_id=await _uid(operator), operator_name="wl"))
+        op = AdaptationOp(batch_id=batch_id, op_type="renameVar",
+                          scenario_id=scenario_id,
+                          payload={"path": "$.a", "value": "wl"},
+                          status="conflict")
+        db.add(op)
+        await db.flush()
+        op_id = op.id
+        await db.commit()
+        return batch_id, op_id
+
+
+@pytest.mark.parametrize("where", ["lower", "higher"])
+async def test_carry_batch_locks_scope_and_targets_in_id_order(
+        client, lock_log, where):
+    """取锁次序:批所在项目与目标项目一起按 id 升序取。场景 op 错挂在 carry 批
+    上时,这次写同时落在批所在项目与 op 触到的目标项目上 —— 目标项目的 id 比
+    批所在项目小就先锁它,大就后锁它。先锁批所在项目、再锁目标项目的话,两个
+    批互相把对方的项目当目标时,两笔并发会各持其一等对方。探针是一条 conflict
+    的错挂 op:应用停在状态机,不写任何行。"""
+    who = f"wl_lo_{where}"
+    headers = await role_headers(client, who, role="admin")    # 走得到错挂的 op
+    ids = {}
+    for name in ("wl-lo-first", "wl-lo-scope", "wl-lo-last"):   # 依次建:id 递增
+        ids[name] = await mk_normal_project(name, {who: _ADMIN})
+    scope = ids["wl-lo-scope"]
+    target = ids["wl-lo-first" if where == "lower" else "wl-lo-last"]
+    sid = f"sc-wl-lo-{where}"
+    r = await client.post(f"/api/projects/{target}/scenarios", headers=headers,
+                          json=make_draft(sid))
+    assert r.status_code == 201, r.text
+    batch_id, op_id = await _seed_mismatched_scenario_op(scope, who, sid)
+    lock_log.clear()                                 # 建场景的锁不算
+
+    r = await client.post(f"/api/adaptations/ops/{op_id}/apply", headers=headers)
+
+    assert r.status_code == 409, r.text
+    scope_lock = (scope, "carry.batch.manage", None)
+    target_lock = (target, "content.write", None)
+    want = ([target_lock, scope_lock] if where == "lower"
+            else [scope_lock, target_lock])
+    assert lock_log == want, (r.status_code, r.text, lock_log)
+    await _drop_batch(batch_id)
+
+
 # ── 集成模板的写端点(写点锁内重验第三步)─────────────────────────────
 
 _CONFIRM = {"triggerCron": "*/5 * * * *", "resultPolicy": "latest",
