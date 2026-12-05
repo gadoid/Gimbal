@@ -46,7 +46,7 @@ vi.mock('@/api/projects', () => ({
 function ctxOf(id: number, name: string): ProjectContext {
   return {
     id, uid: `pc-${id}`, kind: 'normal', name, isDefault: false, status: 'active',
-    effectivePermissions: { scenario_read: true },
+    effectivePermissions: { 'project.read': true },
     capabilities: { scenario: true },
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
   }

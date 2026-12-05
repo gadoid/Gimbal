@@ -9,8 +9,10 @@
      整节撤下;项目层值的写入口收敛为「carry 同步(plate 漂移)」。
      保留节:实例×凭证匹配 / 默认值(只读) / 身份条目装载 / 项目凭证 /
      生效预览 / carry 同步。公共项目:全局默认只读视图。
-     写面守门:canManage(后端 _require_manage 同口径);漂移节全员可看
-     (后端读 carry.read,授权体系 1c / B5),生成批同写面。 -->
+     写面守门读表 C 的键(父级按 context 传入,授权体系切片 1g):凭证的
+     登记与维护 = canManageCredential(credential.manage),carry 同步的
+     生成批 = canOpenBatch(carry.batch.manage)—— 与后端写门同键;漂移节
+     全员可看(后端读 carry.read,授权体系 1c / B5)。 -->
 <template>
   <div class="panel" data-testid="prj-config-panel">
     <!-- ══ 原型 _6 · 配置中心(左栏导航 + 右侧分区)════════════════ -->
@@ -56,7 +58,7 @@
         <InstanceCredentialMatchPanel
           :project-id="projectId"
           :env-id="defaultEnvironmentId"
-          :can-manage="canManage"
+          :can-manage="canManageCredential"
           @register="goSection('prj-cfg-credentials')"
         />
       </section>
@@ -138,7 +140,7 @@
       <!-- ④·5 项目凭证(S8):项目管理员维护,成员只读不见明文 -->
       <section v-if="!isPublic" id="prj-cfg-credentials" class="cfg-section">
         <h2>项目凭证</h2>
-        <ProjectCredentialsPanel :project="{ id: projectId }" />
+        <ProjectCredentialsPanel :project="{ id: projectId }" :can-manage="canManageCredential" />
       </section>
 
       <!-- ⑤ 生效预览(普通项目):选场景 → 逐值带来源 -->
@@ -167,11 +169,11 @@
 
       <!-- ⑥ carry 同步(项目层 vs plate;手写退场后项目层值的唯一写入口)。
            漂移读 carry.read(B5 / 动线稿议题 7:结构 diff,没有值,成员都可
-           只读观测);勾选生成批是写,门 = 项目管理员(canManage)——
-           非管理员不渲染勾选与「生成批」 -->
+           只读观测);勾选生成批是写,门 = carry.batch.manage(私有空间属主 /
+           项目管理员)—— 没有这一位的不渲染勾选与「生成批」 -->
       <section v-if="!isPublic" id="prj-cfg-drift" class="cfg-section">
         <h2>carry 同步(项目层 ← plate)</h2>
-        <p v-if="canManage" class="hint">
+        <p v-if="canOpenBatch" class="hint">
           本项目层绑定值 vs plate 字段面的三类 diff;勾选生成的值表批只作用于项目层(公共层/个人层互不影响)—— 手写编辑退场后,这里是项目层值的维护入口。
         </p>
         <p v-else class="hint" data-testid="prj-cfg-drift-readonly">
@@ -180,7 +182,7 @@
         <CarryDriftPanel
           title="项目层绑定 vs plate 面"
           :target="projectTarget"
-          :can-open-batch="canManage"
+          :can-open-batch="canOpenBatch"
           tid="prj-cfg"
         />
       </section>
@@ -207,8 +209,8 @@
  * ProjectConfigPanel —— 项目 Carry 与装配面(exec-configs 模块内容;
  * 默认环境节已拆去 settings 模块,写面 PATCH /projects/{id}/settings)。
  * 数据面:getDefaults(只读)/ getSlotStatus / listScenarios(projectId);
- * 实例×凭证匹配与漂移各自组件内取数。写面守门:canManage(后端
- * _require_manage 同口径)。
+ * 实例×凭证匹配与漂移各自组件内取数。写面守门由父级按表 C 传入:
+ * canManageCredential(credential.manage)/ canOpenBatch(carry.batch.manage)。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { getSlotStatus, type SlotStatusRow } from '@/api/projects'
@@ -224,7 +226,10 @@ import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue
 const props = defineProps<{
   projectId: number
   kind: string
-  canManage: boolean
+  /** 项目凭证的登记与维护(表 C credential.manage) */
+  canManageCredential: boolean
+  /** carry 同步的生成批(表 C carry.batch.manage) */
+  canOpenBatch: boolean
   defaultEnvironmentId: number | null
 }>()
 

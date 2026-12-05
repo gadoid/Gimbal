@@ -110,7 +110,7 @@ async def test_public_fork_endpoint(client: AsyncClient) -> None:
     assert out["mode"] == "compose" and out["memberCount"] == 2
     d = (await client.get(f"/api/suites/{out['suiteId']}",
                           headers=carol)).json()
-    assert d["access"] == "owner" and d["modeConfig"]["units"]
+    assert d["capabilities"]["edit"] is True and d["modeConfig"]["units"]
 
     # 列表出参带发布者名(公共场景集页「发布者」列;display_name 缺省
     # 回落 username —— register_and_login 的 display_name = username)
@@ -130,7 +130,7 @@ async def test_public_fork_endpoint(client: AsyncClient) -> None:
     assert out2["suiteName"].startswith("私有集")
     d2 = (await client.get(f"/api/suites/{out2['suiteId']}",
                            headers=owner)).json()
-    assert d2["access"] == "owner" and d2["visibility"] == "private"
+    assert d2["capabilities"]["edit"] is True and d2["visibility"] == "private"
     assert [m["scenarioId"] for m in d2["members"]] != ["sc-pf-1"]
 
     # 他人对私有 Suite → 404(仅公共或属主可复制)

@@ -67,8 +67,9 @@ function ctxOf(overrides: Partial<ProjectContext> = {}): ProjectContext {
     id: 7, uid: 'p-7', kind: 'normal', name: 'N7', isDefault: false,
     status: 'active',
     effectivePermissions: {
-      'project.read': true, 'project.content.write': true,
-      'project.execute': true,
+      'project.read': true, 'content.create': true, 'content.write': true,
+      'content.delete': true,
+      'execute': true,
     },
     capabilities: { account_combo: true, scenario: true, suite: true },
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },

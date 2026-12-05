@@ -97,7 +97,6 @@ const CAPS = {
 function detailOf(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.SuiteDetail {
   return {
     ...draftSummary({ suiteId: 5, name: '下单链', rev: 4, mode: 'chain' }),
-    access: 'owner', canEdit: true, canRun: true, canShare: true,
     capabilities: CAPS.privateOwner, hasPublicCopy: false,
     modeConfig: { units: {} },
     members: [
@@ -294,7 +293,7 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
 
   it('只读成员(edit=false)访问画布路由 → 重定向到管理页只读态;无能力位回包同样不放行', async () => {
     const cases: Partial<suitesApi.SuiteDetail>[] = [
-      { canEdit: false, access: 'public', visibility: 'public', capabilities: CAPS.readonlyMember },
+      { visibility: 'public', capabilities: CAPS.readonlyMember },
       // 能力位缺失(旧回包)= 不可编辑(fail-closed)
       { capabilities: null },
     ]

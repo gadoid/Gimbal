@@ -461,7 +461,7 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "ProjectContextOut": {
-        "description": "§9 ProjectContext:前端 ProjectLayout 的统一上下文入口。\n\neffectivePermissions = 主体关系求值(§6);capabilities = 容器\n能力矩阵(§7)。不返回秘密或全部对象级权限;对象状态约束由资源\n接口及后端实时判断。",
+        "description": "§9 ProjectContext:前端 ProjectLayout 的统一上下文入口。\n\neffectivePermissions = 表 C 的项目级行为投影(``project_behaviors()``,\n已按生命周期冻结)—— 项目内动作的唯一出口;capabilities = 容器能力\n矩阵(§7)。不返回秘密或全部对象级权限;行上的按钮读行能力位,对象\n状态约束由资源接口及后端实时判断。``myRole`` 只用于展示与筛选文案。",
         "properties": {
           "capabilities": {
             "additionalProperties": {
@@ -491,6 +491,17 @@ export const CONTRACT_SCHEMA_DOC =
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "myRole": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Myrole"
           },
           "name": {
             "title": "Name",

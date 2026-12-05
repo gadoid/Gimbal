@@ -41,7 +41,7 @@ import { dialogState, acceptDialog } from '@/utils/confirmAction'
 import { showError } from '@/utils/errorFallback'
 import { toast } from '@/utils/toast'
 import { assertContract } from '@/api/generated/validateContract'
-import type { ProjectContext } from '@/api/projects'
+import type { ProjectBehaviors, ProjectContext } from '@/api/projects'
 
 // 真实 router/store/七模块原组件:首例导航现转整条模块图(单跑首例
 // ≈0.7s,全量并发 fork 争抢时实测 3.6~4s+,5s 默认超时偶发击穿 ——
@@ -68,7 +68,7 @@ vi.mock('@/api/projects', () => ({
     { projectId: 0, defaultEnvironmentId: null, defaultEnvironmentName: null }),
   getSlotStatus: vi.fn().mockResolvedValue({ slots: [] }),
   getInstanceCredentialMatches: vi.fn().mockResolvedValue(
-    { envId: null, canManage: false, instances: [] }),
+    { envId: null, instances: [] }),
   listMembers: vi.fn().mockResolvedValue([]),
   addMember: vi.fn(),
   patchMember: vi.fn(),
@@ -174,7 +174,7 @@ vi.mock('@/api/project_tokens', () => ({
   createProjectToken: vi.fn(),
 }))
 vi.mock('@/api/project_credentials', () => ({
-  listProjectCredentials: vi.fn().mockResolvedValue({ items: [], canManage: false }),
+  listProjectCredentials: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/api/accountCombos', () => ({
   listAccountCombos: vi.fn().mockResolvedValue([]),
@@ -219,48 +219,61 @@ const MATRIX = {
 type Kind = keyof typeof MATRIX
 
 /**
- * effectivePermissions(§6 授权矩阵的项目级投影;与后端
- * project_access.effective_permissions 同口径):role = private:owner /
- * public:reader / normal:admin|member|user;status ≠ active 时写域与
- * 执行全关;normal delete = 平台 ops(opts.isOps);private delete =
- * 非默认空间。
+ * effectivePermissions(§6 授权矩阵的项目级投影;与后端表 C
+ * app/authz/behaviors.py 的项目级投影同口径 —— 授权体系切片 1g 起键名即表 C
+ * 的键):role = private:owner / public:reader / normal:admin|member|user;
+ * status ≠ active 时扩张档全关;normal delete = 平台 ops(opts.isOps)。
+ * 默认空间不可删是端点的资源约束(409),不进权限位 —— 界面自己看 isDefault。
  */
 function permsFor(
   kind: Kind, role: string, status = 'active',
   opts: { isDefault?: boolean; isOps?: boolean } = {},
-): Record<string, boolean> {
+): ProjectBehaviors {
   const active = status === 'active'
-  const p: Record<string, boolean> = {
+  const p: ProjectBehaviors = {
     'project.read': false, 'project.update': false, 'project.delete': false,
-    'project.member.manage': false, 'project.execute': false,
-    'project.content.write': false, 'project.credential.manage': false,
-    'project.token.manage': false, 'project.govern': false,
+    'member.read': false, 'member.manage': false, 'execute': false,
+    'content.create': false, 'content.write': false, 'credential.manage': false,
+    'token.manage': false, 'public.govern': false,
   }
   if (kind === 'private' && role === 'owner') {
     p['project.read'] = true
     p['project.update'] = active
-    p['project.delete'] = opts.isDefault !== true
-    p['project.execute'] = active
-    p['project.content.write'] = active
+    p['project.delete'] = status !== 'deleting' && status !== 'delete_failed'
+    p['execute'] = active
+    p['content.create'] = active
+    p['content.write'] = active
+    p['carry.read'] = true
+    p['carry.write'] = active
+    p['carry.batch.manage'] = active
+    p['exec_config.manage'] = active
   } else if (kind === 'public') {
-    p['project.read'] = true // 公共读者;ops 治理另叠加 govern(本片不展开)
+    // 公共读者:全员基线两位(可读 + 公共 Carry 只读);ops 治理另叠加
+    // public.govern(本片不展开)
+    p['project.read'] = true
+    p['carry.read'] = true
   } else if (role === 'admin') {
     p['project.read'] = true
     p['project.update'] = active
     p['project.delete'] = opts.isOps === true
-    p['project.member.manage'] = active
-    p['project.execute'] = active
-    p['project.content.write'] = active
-    p['project.credential.manage'] = active
-    p['project.token.manage'] = active
+    p['member.read'] = true
+    p['member.manage'] = active
+    p['execute'] = active
+    p['content.create'] = active
+    p['content.write'] = active
+    p['credential.manage'] = active
+    p['token.manage'] = active
   } else if (role === 'member') {
     p['project.read'] = true
-    p['project.execute'] = active
-    p['project.content.write'] = active
+    p['member.read'] = true
+    p['execute'] = active
+    p['content.create'] = active
+    p['content.write'] = active
   } else if (role === 'user') {
-    // M2b Q1 项目用户:只读 + 执行
+    // M2b Q1 项目用户:只读 + 执行;成员列表对全体成员开放(member.read)
     p['project.read'] = true
-    p['project.execute'] = active
+    p['member.read'] = true
+    p['execute'] = active
   }
   return p
 }
@@ -457,7 +470,7 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
     await router.push('/projects/5/exec-configs')
     await flushPromises()
     expect(tid('prj-xc-section')).toBeTruthy()
-    expect(tid('prj-xc-create')).toBeTruthy() // project.update(属主) → 新建(门控①)
+    expect(tid('prj-xc-create')).toBeTruthy() // exec_config.manage(属主)→ 新建(门控①)
     expect(tid('prj-carry-section')).toBeTruthy()
 
     // 默认环境(settings 模块;canUpdate → 选择器可用 + 保存钮)
@@ -592,14 +605,14 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     expect(tid('prj-settings-delete')).toBeNull() // delete = 平台 ops(admin 非 ops)
   })
 
-  it('member:写面在(组合/场景新建),ExecConfig 只读(门控①);access 只落加入申请;设置环境只读', async () => {
+  it('member:写面在(组合/场景新建),ExecConfig 只读(门控①);access 的成员页签可读但无管理动作、无令牌页签;设置环境只读', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'normal', 'member'))
     await mountAt('/projects/7/account-combos')
-    expect(tid('prj-acb-new')).toBeTruthy() // content.write
+    expect(tid('prj-acb-new')).toBeTruthy() // content.create
     await router.push('/projects/7/exec-configs')
     await flushPromises()
-    // 门控①:执行配置写面读项目管理位(canManage)—— 开发者虽有 content.write
-    // 也不见新建钮(原钉「开发者可见」即缺陷本身:点下去必 403)
+    // 门控①:执行配置写面读表 C 的 exec_config.manage —— 开发者虽有
+    // content.write 也不见新建钮(原钉「开发者可见」即缺陷本身:点下去必 403)
     expect(tid('prj-xc-create')).toBeNull()
     await router.push('/projects/7/settings')
     await flushPromises()
@@ -609,7 +622,11 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     expect(tid('prj-settings-meta')).toBeNull() // 无改名/归档
     await router.push('/projects/7/access')
     await flushPromises()
-    expect(tid('prj-access-tab-members')).toBeNull() // member.manage false
+    // 成员列表对全体成员开放(member.read;授权体系切片 1g 前页签只对项目管理员
+    // 显示,与后端不一致);管理动作另看 member.manage
+    expect(tid('prj-access-tab-members')).toBeTruthy()
+    expect(tid('prj-members-panel')).toBeTruthy()
+    expect(tid('prj-add-open')).toBeNull() // member.manage false → 无「添加成员」
     expect(tid('prj-access-tab-tokens')).toBeNull() // token.manage false
     expect(tid('prj-access-tab-promotions')).toBeTruthy()
   })
@@ -623,8 +640,8 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([TASK] as never)
 
     await mountAt('/projects/7/scenarios')
-    expect(tid('prj-scen-new')).toBeNull() // content.write false
-    // ⋯ 菜单:执行在(project.execute),复制到我的在
+    expect(tid('prj-scen-new')).toBeNull() // content.create false
+    // ⋯ 菜单:执行在(execute),复制到我的在
     await tid('prj-scen-more-sc-1')!.click()
     await flushPromises()
     expect(tid('prj-scen-run-sc-1')).toBeTruthy()
@@ -687,7 +704,7 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     expect(tid('prj-task-detail-42')).toBeTruthy() // 详情读面保留
   })
 
-  it('写面收起:新建/组合/ExecConfig/归档按钮全无;环境只读;access 页签只剩加入申请', async () => {
+  it('写面收起:新建/组合/ExecConfig/归档按钮全无;环境只读;access 的成员页签可读但无管理动作', async () => {
     await mountArchived()
     await router.push('/projects/8/scenarios')
     await flushPromises()
@@ -708,7 +725,10 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     expect(tid('prj-settings-env-save')).toBeNull()
     await router.push('/projects/8/access')
     await flushPromises()
-    expect(tid('prj-access-tab-members')).toBeNull() // member.manage 活跃位关
+    // 读面不冻结:成员列表归档仍可读(member.read 是 read 档);管理动作随
+    // 扩张档关闭(member.manage)
+    expect(tid('prj-access-tab-members')).toBeTruthy()
+    expect(tid('prj-add-open')).toBeNull()
     expect(tid('prj-access-tab-promotions')).toBeTruthy()
   })
 })

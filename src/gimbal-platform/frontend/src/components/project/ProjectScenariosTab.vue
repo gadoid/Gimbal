@@ -34,7 +34,7 @@
       <FilterPopover v-model="filters" :pool="filterableRows" :facets="facets" />
       <!-- 批量加入本项目场景集(目标 = 本项目可写的场景集;成员须与套件同项目) -->
       <button
-        v-if="canWrite"
+        v-if="canCreate"
         type="button"
         class="slib-addsuite"
         data-testid="prj-scen-add-suite"
@@ -46,7 +46,7 @@
       >加入场景集{{ selectedCount ? ` (${selectedCount})` : '' }}</button>
       <!-- 导入「导出 JSON」产物:目标 = 本项目(三 kind 创建门在落库端点) -->
       <button
-        v-if="canWrite"
+        v-if="canCreate"
         type="button"
         class="slib-import"
         data-testid="prj-scen-import"
@@ -62,7 +62,7 @@
         @change="onImportFile"
       />
       <span class="flex-1" />
-      <button v-if="canWrite" type="button" class="slib-create" data-testid="prj-scen-new"
+      <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-scen-new"
               @click="newScenarioInProject">在本项目新建场景</button>
     </div>
 
@@ -84,7 +84,7 @@
     <div v-if="loading" class="empty list-frame__state">加载中…</div>
     <table v-else-if="paged.length" class="slib-table">
         <thead><tr>
-          <th v-if="canWrite" style="width:1.875rem" class="c-center">
+          <th v-if="canCreate" style="width:1.875rem" class="c-center">
             <input
               type="checkbox"
               data-testid="prj-scen-select-page"
@@ -107,7 +107,7 @@
             <tr class="slib-row"
                 :data-testid="`prj-scen-${r.meta.scenarioId}`"
                 @click="openScenario(r.meta.scenarioId)">
-              <td v-if="canWrite" class="c-center" @click.stop>
+              <td v-if="canCreate" class="c-center" @click.stop>
                 <input
                   type="checkbox"
                   :data-testid="`prj-scen-select-${r.meta.scenarioId}`"
@@ -178,7 +178,7 @@
               </td>
             </tr>
             <tr v-if="expandedId === r.meta.scenarioId" class="scheme-panel-row" @click.stop>
-              <td :colspan="canWrite ? 10 : 9">
+              <td :colspan="canCreate ? 10 : 9">
                 <div v-if="schemesLoadingId === r.meta.scenarioId" class="empty">方案加载中…</div>
                 <ScenarioSchemeStrip
                   v-else
@@ -198,7 +198,7 @@
     <div v-else class="empty-cta list-frame__state">
       <p>{{ filtering
         ? '没有匹配的场景 — 换个关键词,或清掉筛选条件'
-        : `本项目还没有场景${canWrite ? ' —— 点右上「在本项目新建场景」或「导入场景」开始' : ''}。` }}</p>
+        : `本项目还没有场景${canCreate ? ' —— 点右上「在本项目新建场景」或「导入场景」开始' : ''}。` }}</p>
     </div>
     </ListBody>
     <div class="list-frame__foot">
@@ -281,11 +281,13 @@ import type { ScenarioListItem } from '@/types/scenario-composer'
 
 const props = withDefaults(defineProps<{
   projectId: number
-  canWrite?: boolean
+  /** 能否在本项目新建 / 导入场景、批量加入场景集(容器级动作 = 表 C
+   *  content.create,父级按项目 context 传入;缺位 = 只读) */
+  canCreate?: boolean
   /** 只影响文案(创建副本 / 复制到我的)与协作项目的凭证来源选择;
    *  授权判断一律来自行级能力位 */
   kind?: ProjectKind
-}>(), { canWrite: false, kind: 'private' })
+}>(), { canCreate: false, kind: 'private' })
 
 const router = useRouter()
 const scenStore = useScenarioComposerStore()

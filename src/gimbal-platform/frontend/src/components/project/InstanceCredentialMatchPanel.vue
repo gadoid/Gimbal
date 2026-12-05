@@ -88,6 +88,8 @@ const props = defineProps<{
   projectId: number
   /** 当前标签(项目默认环境);null = 未设置 */
   envId: number | null
+  /** 能否登记凭证(表 C credential.manage,父级按项目 context 传入;
+   *  聚合接口不再带面级 canManage —— 授权体系切片 1g) */
   canManage: boolean
 }>()
 defineEmits<{ register: [] }>()

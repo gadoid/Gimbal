@@ -140,7 +140,7 @@ async def test_archived_project_blocks_management_writes(
     r = await client.get(f"/api/projects/{pid}/context", headers=h_own)
     assert r.status_code == 200, r.text
     perms = r.json()["effectivePermissions"]
-    assert perms["project.member.manage"] is False
+    assert perms["member.manage"] is False
     assert perms["project.update"] is False
 
 

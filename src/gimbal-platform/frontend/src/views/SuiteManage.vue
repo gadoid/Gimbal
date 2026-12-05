@@ -500,23 +500,24 @@ function onReran(r: { executionId: number }): void {
 }
 
 // ── 公共横幅与首改提示(§7.11;引用横幅不复存在,ADR-0003 #20)──
+// 门控一律读行级能力位(授权体系切片 1g:旧的 access / canEdit / canRun 投影
+// 退役;缺位 = 只读)。「改得动」与「只读」两种横幅互斥,都以 edit 位为准。
 let sessionConfirmed = false
 
 const liveBanner = computed<string | null>(() => {
   const d = detail.value
-  if (!d || d.access !== 'owner') return null
-  if (d.visibility === 'public') return '此 Suite 已公开,改动立即对所有人可见'
-  return null
+  // 能改公共 Suite 的人:改动立即对所有人可见(首改前另弹确认)
+  if (!d || d.visibility !== 'public' || !canEdit.value) return null
+  return '此 Suite 已公开,改动立即对所有人可见'
 })
 
 const readonlyBanner = computed<{ text: string; tone: string } | null>(() => {
   const d = detail.value
-  if (!d || d.access === 'owner') return null
-  if (d.access === 'admin') return { text: '管理员视角:治理只读(下架 / 删除走 ⋯ 菜单)', tone: 'info' }
-  if (d.access === 'public') {
+  if (!d || canEdit.value) return null
+  if (d.visibility === 'public') {
     return { text: '公共 Suite —— 只读;先「复制到我的」,在副本上运行或编辑', tone: 'info' }
   }
-  if (d.access === 'member' && !canEdit.value) {
+  if (canRun.value) {
     // 普通项目只读成员:可运行、可复制到我的;编辑需项目可写角色
     return { text: '项目成员视角:可运行、可复制到我的;编辑需项目可写角色', tone: 'info' }
   }

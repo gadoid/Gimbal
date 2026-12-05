@@ -1,9 +1,11 @@
 <!-- AccessModule.vue — 成员与令牌模块(UPC M4 切片 11 模块表第 7 行;
      能力门 = member_management ∨ project_token 由 registry 判定,仅
-     normal)。模块内页签 ?tab=:members(成员管理)/ promotions(加入
+     normal)。模块内页签 ?tab=:members(成员列表)/ promotions(加入
      申请)/ tokens(项目令牌)—— 与旧页签同名,守卫重定向原样透传。
-     页签级权限:members = project.member.manage,tokens =
-     project.token.manage;promotions 成员可见自己的(后端按角色过滤)。
+     页签级权限读表 C(授权体系切片 1g):members 页签 = member.read(成员
+     列表接口对全体成员开放,此前页签只对项目管理员显示 —— 与后端不一致),
+     页签内的管理动作 = member.manage;tokens = token.manage;promotions
+     成员可见自己的(后端按角色过滤)。
      落位 = 列表页固定骨架(registry frame):本组件是多根片段,页签条与
      当前面板都是 ProjectLayout 骨架根的直接子元素 —— 页签条固定在上,
      面板根挂 .list-frame__fill(头 / ListBody 滑轨体 / 分页底栏)。 -->
@@ -24,11 +26,12 @@
     v-if="tab === 'members'"
     :project-id="projectId"
     :project-name="context.name"
+    :can-manage="canManage"
   />
   <PromotionsPanel
     v-else-if="tab === 'promotions'"
     :project-id="projectId"
-    :can-manage="canManage"
+    :can-manage="canApprove"
   />
   <ProjectTokensPanel
     v-else-if="tab === 'tokens'"
@@ -53,22 +56,26 @@ type TabKey = 'members' | 'promotions' | 'tokens'
 
 const projectId = computed(() => props.context.id)
 const perms = computed(() => props.context.effectivePermissions)
-const canManage = computed(() => perms.value['project.member.manage'] === true)
-const tokenManage = computed(() => perms.value['project.token.manage'] === true)
+/** 成员列表页签:全体成员可读(member.read);管理动作另看 member.manage */
+const canReadMembers = computed(() => perms.value['member.read'] === true)
+const canManage = computed(() => perms.value['member.manage'] === true)
+const tokenManage = computed(() => perms.value['token.manage'] === true)
+/** 加入申请的审批位(批准 / 驳回):表 C promotion.approve */
+const canApprove = computed(() => perms.value['promotion.approve'] === true)
 
 const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() => [
-  ...(canManage.value ? [{ key: 'members' as const, label: '成员列表' }] : []),
+  ...(canReadMembers.value ? [{ key: 'members' as const, label: '成员列表' }] : []),
   { key: 'promotions' as const, label: '加入申请' },
-  ...(perms.value['project.token.manage'] === true
+  ...(tokenManage.value
     ? [{ key: 'tokens' as const, label: '项目令牌' }] : []),
 ])
-/** 页签 ?tab=(模块表:模块内页签使用 query);非法/缺省 = 管理者落成员,
- *  其余落加入申请 —— 与旧页签的缺省口径一致。 */
+/** 页签 ?tab=(模块表:模块内页签使用 query);非法/缺省 = 看得到成员
+ *  列表的落成员,其余落加入申请 —— 与旧页签的缺省口径一致。 */
 const tab = computed<TabKey>(() => {
   const t = String(route.query.tab ?? '')
   if ((['members', 'promotions', 'tokens'] as const).includes(t as TabKey)
       && visibleTabs.value.some((x) => x.key === (t as TabKey))) return t as TabKey
-  return canManage.value ? 'members' : 'promotions'
+  return canReadMembers.value ? 'members' : 'promotions'
 })
 
 function switchTab(key: TabKey): void {

@@ -47,8 +47,10 @@ async def test_composition_save_and_rev_conflict(
     await _mk(client, owner, "sc-cp-c")
     sid = await _mk_suite(client, owner, "编排集")
     detail = (await client.get(f"/api/suites/{sid}", headers=owner)).json()
-    assert detail["rev"] == 0 and detail["access"] == "owner"
-    assert detail["canEdit"] and detail["canRun"] and detail["canShare"]
+    assert detail["rev"] == 0
+    assert (detail["capabilities"]["edit"],        # 属主:可编排 / 可跑 / 可分享
+            detail["capabilities"]["run"],
+            detail["capabilities"]["share"]) == (True, True, True)
 
     cfg = {"units": {
         "sc-cp-b": {"ref": "auth"},
@@ -255,8 +257,9 @@ async def test_access_and_capabilities(client: AsyncClient) -> None:
     assert r.status_code == 200, r.text
     copy_id = r.json()["suiteId"]
     d = (await client.get(f"/api/suites/{copy_id}", headers=carol)).json()
-    assert d["access"] == "public" and d["canRun"] is False
-    assert d["canEdit"] is False and d["canShare"] is False
+    assert d["visibility"] == "public"
+    assert (d["capabilities"]["run"], d["capabilities"]["edit"],   # 只读
+            d["capabilities"]["share"]) == (False, False, False)
 
 
 async def test_member_only_writes_advance_rev(client: AsyncClient) -> None:

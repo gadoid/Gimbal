@@ -26,10 +26,13 @@ vi.mock('@/utils/toast', () => ({
 }))
 
 /** 面板 props 已扁平化(UPC M4 切片 11:context 由 ProjectLayout 供给,
- *  面板不再收整只 ProjectOut)。 */
-const panelProps = (id: number, kind: string, canManage = true,
+ *  面板不再收整只 ProjectOut)。写面的两个位由父级按表 C 传入(授权体系
+ *  切片 1g):manage 同时给 credential.manage 与 carry.batch.manage;要分开
+ *  测时直接传对象。 */
+const panelProps = (id: number, kind: string, manage = true,
   defaultEnvironmentId: number | null = 7) => ({
-  projectId: id, kind, canManage, defaultEnvironmentId,
+  projectId: id, kind, canManageCredential: manage, canOpenBatch: manage,
+  defaultEnvironmentId,
 })
 
 beforeEach(() => {
@@ -52,7 +55,7 @@ beforeEach(() => {
   // 实例 × 凭证匹配(A 级批次 2026-11-18):聚合端点一次拉齐
   // (原 5 路前端拼装下沉;项目池凭证 envId=1 ≠ 标签 7 → 服务端过滤后不进行)
   vi.spyOn(projectsApi, 'getInstanceCredentialMatches').mockResolvedValue({
-    envId: 7, canManage: true,
+    envId: 7,
     instances: [{
       system: 'fin', tags: ['dev'], loginUrl: 'http://fin-login', line: 'v2',
       addresses: [{ service: 'fin-service', baseUrl: 'http://fin-api' }],
@@ -84,7 +87,6 @@ beforeEach(() => {
       token_type: 'Bearer', expires_in: 7200, created_at: '', updated_at: '',
       password_masked: '<REDACTED>', isDefault: true, loginUrl: 'http://a',
     }],
-    canManage: true,
   } as never)
 })
 
@@ -92,8 +94,8 @@ afterEach(() => { document.body.innerHTML = '' })
 
 /** FE-07 备正:面板不读 route.query(?path 深链已随决策 2B 撤除);
  * router 仅满足子组件依赖 */
-function mountPanel(p: { projectId: number; kind: string; canManage: boolean;
-  defaultEnvironmentId: number | null } = panelProps(3, 'normal')) {
+function mountPanel(p: { projectId: number; kind: string; canManageCredential: boolean;
+  canOpenBatch: boolean; defaultEnvironmentId: number | null } = panelProps(3, 'normal')) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: { template: '<div/>' } }],
@@ -220,6 +222,34 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
     expect(panel.find('[data-action="drift-generate"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-cfg-drift-readonly"]').text()).toContain('只读观测')
     expect(open).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('两个写面各读各的位:能开批但管不了凭证 → 无「登记凭证」,有勾选生成', async () => {
+    const w = mountPanel({
+      projectId: 3, kind: 'normal', canManageCredential: false, canOpenBatch: true,
+      defaultEnvironmentId: 7,
+    })
+    await flushPromises()
+    expect(w.find('[data-testid="prj-inst-row-fin"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-inst-reg-fin"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-cfg-drift-readonly"]').exists()).toBe(false)
+    const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
+    expect(panel.find('input[type="checkbox"]').exists()).toBe(true)
+    expect(panel.find('[data-action="drift-generate"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('两个写面各读各的位:管得了凭证但开不了批 → 有「登记凭证」,漂移只读', async () => {
+    const w = mountPanel({
+      projectId: 3, kind: 'normal', canManageCredential: true, canOpenBatch: false,
+      defaultEnvironmentId: 7,
+    })
+    await flushPromises()
+    expect(w.find('[data-testid="prj-inst-reg-fin"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-cfg-drift-readonly"]').exists()).toBe(true)
+    const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
+    expect(panel.find('input[type="checkbox"]').exists()).toBe(false)
     w.unmount()
   })
 

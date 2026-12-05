@@ -79,7 +79,7 @@ function saved(s: Scenario) {
 function ctxOf(over: Partial<ProjectContext>): ProjectContext {
   return {
     id: 5, uid: 'pc-5', kind: 'normal', name: '协作项目', isDefault: false,
-    status: 'active', effectivePermissions: { 'project.content.write': true },
+    status: 'active', effectivePermissions: { 'content.create': true, 'content.write': true },
     capabilities: {}, configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
     ...over,
   }

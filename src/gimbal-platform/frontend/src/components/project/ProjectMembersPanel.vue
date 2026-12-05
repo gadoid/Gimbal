@@ -1,5 +1,7 @@
 <!-- ProjectMembersPanel.vue — 项目成员管理面板(从 ProjectsAdmin 抽出;
-     项目管理员 ∨ Admin+ 用,canManage 由父级守门;末位项目管理员保护由
+     全体成员可看,管理动作(添加 / 改角色 / 移除)由父级按表 C 的
+     member.manage 守门(canManage;授权体系切片 1g 起成员列表页签对全体
+     成员开放,管不了的只看徽章);末位项目管理员保护由
      后端 409 兜底,错误内联展示)。重塑:落 slib 表格 + 添加
      成员收进 Dialog(角色三选带说明);角色仍为行内原生 Select(高频
      快路径);移除走 confirmAction;新增「加入时间」列(addedAt 一直
@@ -59,7 +61,7 @@
            papaparse unparse + BOM,Excel 打开中文不乱码) -->
       <Button v-if="members.length" variant="outline" size="sm" data-testid="prj-mem-export"
               @click="exportCsv">导出 CSV</Button>
-      <Button size="sm" data-testid="prj-add-open" @click="openAdd">+ 添加成员</Button>
+      <Button v-if="canManage" size="sm" data-testid="prj-add-open" @click="openAdd">+ 添加成员</Button>
     </div>
 
     <!-- 列表体:固定骨架的滑轨体(卡底 / 表头钉顶);筛选结果客户端分页 -->
@@ -79,7 +81,7 @@
           <th style="width:5.625rem" class="c-center">场景数</th>
           <th style="width:5.625rem" class="c-center">场景集数</th>
           <th style="width:8.75rem">加入时间</th>
-          <th style="width:5rem" />
+          <th v-if="canManage" style="width:5rem" />
         </tr>
       </thead>
       <tbody>
@@ -94,11 +96,12 @@
             </div>
           </td>
           <td>
-            <!-- 行内改角色 = 快路径(末位管理员保护由后端 409 兜底) -->
+            <!-- 行内改角色 = 快路径(末位管理员保护由后端 409 兜底);
+                 管不了成员的只看徽章 -->
             <span class="role-badge" :class="m.role" :data-testid="`prj-role-badge-${m.userId}`">
               {{ projectRoleLabel(m.role) }}
             </span>
-            <select :value="m.role" class="role-select" :data-testid="`prj-role-${m.userId}`"
+            <select v-if="canManage" :value="m.role" class="role-select" :data-testid="`prj-role-${m.userId}`"
                     aria-label="改角色" @change="changeRole(m, $event)">
               <option v-for="r in ROLES" :key="r" :value="r">{{ PROJECT_ROLE_LABEL[r] }}</option>
             </select>
@@ -111,7 +114,7 @@
           </td>
           <td><span class="muted">{{ m.addedAt ? shortDateTime(m.addedAt) : '—' }}</span></td>
           <td>
-            <button type="button" class="rm-btn" :data-testid="`prj-rm-${m.userId}`" @click="rm(m)">移除</button>
+            <button v-if="canManage" type="button" class="rm-btn" :data-testid="`prj-rm-${m.userId}`" @click="rm(m)">移除</button>
           </td>
         </tr>
       </tbody>
@@ -191,7 +194,13 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
 
-const props = defineProps<{ projectId: number; projectName: string }>()
+const props = defineProps<{
+  projectId: number
+  projectName: string
+  /** 能否管理成员(表 C member.manage;归档起为假):false = 只读列表,
+   *  不出添加 / 改角色 / 移除 */
+  canManage?: boolean
+}>()
 const emit = defineEmits<{ changed: [] }>()
 
 const members = ref<ProjectMember[]>([])

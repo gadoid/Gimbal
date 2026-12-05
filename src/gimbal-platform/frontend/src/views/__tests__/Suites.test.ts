@@ -97,8 +97,8 @@ const CAPS = {
 function suiteDetail(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.SuiteDetail {
   return {
     ...suiteItem({ suiteId: 9, memberCount: 2, mode: 'aggregate' }),
-    // 旧投影字段保留给说明性横幅;入口门控只看 capabilities
-    access: 'owner', canEdit: true, canRun: true, canShare: true,
+    // 旧的 access / canEdit / canRun / canShare 投影已退役(授权体系切片 1g):
+    // 入口门控与横幅都只看 capabilities
     capabilities: CAPS.privateOwner, hasPublicCopy: false,
     modeConfig: { units: {} },
     members: [
@@ -179,7 +179,6 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
 
   it('只读态(public):隐藏抽屉与模式切换,横幅说明来源;复制在、运行不在', async () => {
     const detail = suiteDetail({
-      access: 'public', canEdit: false, canRun: false, canShare: false,
       visibility: 'public', capabilities: CAPS.publicReader,
     })
     const { w } = mountManage(detail)
@@ -197,6 +196,28 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     document.body.innerHTML = ''
   })
 
+  it('横幅只读行级能力位(授权体系切片 1g:旧的 access 投影退役)—— edit 位定「改得动 / 只读」', async () => {
+    // 能改公共 Suite 的人(公共库维护者):「改动立即对所有人可见」,不出只读横幅
+    const live = mountManage(suiteDetail({
+      visibility: 'public', capabilities: { ...CAPS.privateOwner, run: false },
+    }))
+    await flushPromises()
+    expect(live.w.find('[data-testid="suite-live-banner"]').text()).toContain('已公开')
+    expect(live.w.find('[data-testid="suite-readonly-banner"]').exists()).toBe(false)
+    live.w.unmount()
+    document.body.innerHTML = ''
+
+    // 普通项目只读成员(可运行、不可改):成员视角横幅
+    const member = mountManage(suiteDetail({
+      visibility: 'private', capabilities: { ...CAPS.publicReader, run: true },
+    }))
+    await flushPromises()
+    expect(member.w.find('[data-testid="suite-readonly-banner"]').text()).toContain('项目成员视角')
+    expect(member.w.find('[data-testid="suite-live-banner"]').exists()).toBe(false)
+    member.w.unmount()
+    document.body.innerHTML = ''
+  })
+
   it('⋯ 菜单与头部按钮按行级能力位渲染(属主 / 维护者两列)', async () => {
     // 属主:可编辑 → 运行外显、复制进菜单;菜单 = 编排 / 重命名 / 复制 / 分享 /
     // 加入项目 / 发布 / 删除
@@ -211,7 +232,6 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
 
     // 公共副本维护者:不可运行 → 复制外显;菜单只剩「下架公共版」、无编辑 / 删除
     const maint = mountManage(suiteDetail({
-      access: 'public', canEdit: false, canRun: false, canShare: false,
       visibility: 'public', capabilities: CAPS.publicMaintainer,
     }))
     await flushPromises()
@@ -239,7 +259,7 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
   it('下架走共享动作:确认后 deleteSuitePublish 并重读详情', async () => {
     const { confirmAction } = await import('@/utils/confirmAction')
     const detail = suiteDetail({
-      visibility: 'public', access: 'public', canEdit: false, canRun: false,
+      visibility: 'public',
       capabilities: CAPS.publicMaintainer,
     })
     vi.mocked(suitesApi.getSuite).mockResolvedValue(detail)

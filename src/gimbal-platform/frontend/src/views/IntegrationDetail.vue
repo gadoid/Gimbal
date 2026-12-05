@@ -468,12 +468,13 @@ function missingHint(m: { kind: string; deleted: boolean }): string {
 const isPaused = computed(() => task.value?.instance?.state === 'paused')
 const projectReady = computed(() =>
   ctxProjectId.value != null && projectContext.value?.id === ctxProjectId.value)
-const canWriteProject = computed(() => {
+/** 模板的写面(解绑 / 删除)= 模板能力 ∧ 表 C integration.manage(与后端
+ *  管理门同键;授权体系切片 1g 前读项目写权)。扩张档,归档起由投影冻结。 */
+const canManageProject = computed(() => {
   const ctx = projectContext.value
   return projectReady.value
-    && ctx?.status === 'active'
-    && ctx.capabilities['integration_template'] === true
-    && ctx.effectivePermissions['project.content.write'] === true
+    && ctx?.capabilities['integration_template'] === true
+    && ctx.effectivePermissions['integration.manage'] === true
 })
 const canRun = computed(() => {
   const t = task.value
@@ -488,9 +489,9 @@ const canTogglePause = computed(() =>
   projectReady.value
   && canToggleSubscriptionPause(task.value, projectContext.value?.status))
 const canUnbind = computed(() =>
-  !!task.value && canWriteProject.value && task.value.canManage && !!task.value.tokenId)
+  !!task.value && canManageProject.value && task.value.canManage && !!task.value.tokenId)
 const canDelete = computed(() =>
-  !!task.value && canWriteProject.value && task.value.canManage)
+  !!task.value && canManageProject.value && task.value.canManage)
 
 async function runNow(): Promise<void> {
   const t = task.value

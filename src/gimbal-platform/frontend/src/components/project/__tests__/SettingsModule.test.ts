@@ -55,9 +55,9 @@ function ctxOf(
 const READ_ONLY: Record<string, boolean> = {
   'project.read': true, 'project.update': false, 'project.delete': false,
   'project.restore': false,
-  'project.member.manage': false, 'project.execute': false,
-  'project.content.write': false, 'project.credential.manage': false,
-  'project.token.manage': false, 'project.govern': false,
+  'member.manage': false, 'execute': false,
+  'content.create': false, 'content.write': false, 'credential.manage': false,
+  'token.manage': false, 'public.govern': false,
 }
 
 /** 归档态:restore 位按调用方给;delete 位缺省为假(non-ops 的项目管理员)。 */

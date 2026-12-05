@@ -34,26 +34,6 @@ responses:
   "200":
     description: Successful Response
     declarations:
-    - name: access
-      path: $.access
-      type: string
-      ui_kind: text
-      assertable: true
-    - name: canEdit
-      path: $.canEdit
-      type: boolean
-      ui_kind: boolean
-      assertable: true
-    - name: canRun
-      path: $.canRun
-      type: boolean
-      ui_kind: boolean
-      assertable: true
-    - name: canShare
-      path: $.canShare
-      type: boolean
-      ui_kind: boolean
-      assertable: true
     - name: createdAt
       path: $.createdAt
       type: string

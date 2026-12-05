@@ -107,7 +107,12 @@ const projectId = computed(() => props.context.id)
 const perms = computed(() => props.context.effectivePermissions)
 const envCap = computed(() => props.context.capabilities['project_default_environment'] === true)
 const canUpdate = computed(() => perms.value['project.update'] === true)
-const canDelete = computed(() => perms.value['project.delete'] === true)
+// 表 C 的 project.delete 只回答「有没有资格」(私有空间属主 / 带运维权限的
+// 项目管理员)。默认空间不可删是资源约束,不进权限位 —— 端点另判 409
+// default_space_protected,这里不出必然失败的入口(授权体系切片 1g 前旧
+// 投影把这一条烤进了权限位)。
+const canDelete = computed(
+  () => perms.value['project.delete'] === true && !props.context.isDefault)
 // 表 C `project.restore`:私有空间属主 / 普通项目管理员,仅归档时为真(后端
 // 投影求值)。S7:此前借 project.delete 位出恢复按钮,而普通项目上该位还要求
 // ops.write —— 不带运维权限的项目管理员归档了自己的项目后,接口允许恢复、

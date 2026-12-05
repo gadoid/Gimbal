@@ -35,6 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz import AuthzContext, project_behaviors, subject_of
 from ..authz.gates import lock_project_write, require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
@@ -103,15 +104,12 @@ class ProjectOut(BaseModel):
     # 请求者在本项目的角色(admin = 项目管理员;None = 非成员 ——
     # 私有空间所有者不是成员行,治理由 owner_id 表达)
     myRole: str | None = None
+    # 请求者在本项目有资格做的行为(表 C 的完整键集,已按生命周期冻结)——
+    # 前端据此显隐入口,与 context 的 effectivePermissions 同源;行上的按钮
+    # 读行能力位,后端仍是权威。角色只用于展示,不再由前端拿角色判权
+    behaviors: dict[str, bool]
     # S2.2:项目默认环境(环境链第二位;None = 未设置)
     defaultEnvironmentId: int | None = None
-    # 请求者能否管理(私有 = 所有者;普通 = 项目管理员 ∨ Admin+;
-    # 公共 = Admin+)—— 前端据此显隐成员管理 / 配置编辑
-    canManage: bool = False
-    # M2b Q1:请求者能否在项目内新建 / 修改内容(私有 = 所有者;
-    # 普通项目 = 项目管理员 ∨ 项目成员;公共 = 恒 False,内容进公共
-    # 项目只有「发布」一条路)—— 前端据此显隐写入口,后端仍是权威
-    canWrite: bool = False
     # S7.0 读面:默认环境名 + 各类内容计数(页签徽标数据源)。
     # 列表端点也批量补齐(项目卡片统计行;待审批计数仅详情端点填)
     defaultEnvironmentName: str | None = None
@@ -137,9 +135,10 @@ class ProjectConfigurationSummary(BaseModel):
 class ProjectContextOut(BaseModel):
     """§9 ProjectContext:前端 ProjectLayout 的统一上下文入口。
 
-    effectivePermissions = 主体关系求值(§6);capabilities = 容器
-    能力矩阵(§7)。不返回秘密或全部对象级权限;对象状态约束由资源
-    接口及后端实时判断。
+    effectivePermissions = 表 C 的项目级行为投影(``project_behaviors()``,
+    已按生命周期冻结)—— 项目内动作的唯一出口;capabilities = 容器能力
+    矩阵(§7)。不返回秘密或全部对象级权限;行上的按钮读行能力位,对象
+    状态约束由资源接口及后端实时判断。``myRole`` 只用于展示与筛选文案。
     """
 
     id: int
@@ -148,6 +147,7 @@ class ProjectContextOut(BaseModel):
     name: str
     isDefault: bool
     status: str
+    myRole: str | None = None
     effectivePermissions: dict[str, bool]
     capabilities: dict[str, bool]
     configuration: ProjectConfigurationSummary
@@ -296,7 +296,8 @@ async def create_project(
             kind=proj.kind, description=proj.description,
             isDefault=proj.is_default, status=proj.status,
             defaultEnvironmentId=proj.default_environment_id,
-            myRole=None, canManage=True, canWrite=True)
+            myRole=None,
+            behaviors=await _project_behaviors(db, user, proj))
 
     # normal:Admin+(§4 授权创建)
     if not has_capability(user, "ops.write"):
@@ -337,35 +338,32 @@ async def create_project(
                       isDefault=proj.is_default, status=proj.status,
                       memberCount=1,
                       myRole=(await _my_role(db, user, proj.id)),
+                      behaviors=await _project_behaviors(db, user, proj),
                       defaultEnvironmentId=proj.default_environment_id)
 
 
-def _can_manage(user, proj: Project, my_role: str | None) -> bool:
-    """管理权(``ProjectOut.canManage``,旧投影;切片 1g 换成表 C 的
-    ``behaviors``):私有 = 所有者;普通 = 项目成员管理员(Admin+ 非成员
-    不旁路,D1/§6);公共 = Admin+。评审四轮 P1-1:归档起管理写冻结 ——
-    投影与闸同收敛(§13.1)。"""
-    if proj.status != Project.STATUS_ACTIVE:
-        return False
-    if proj.kind == Project.KIND_PRIVATE:
-        return proj.owner_id == user.id
-    if proj.kind == Project.KIND_PUBLIC:
-        return has_capability(user, "ops.write")
-    # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
-    return my_role == ProjectMember.ROLE_ADMIN
+def _behaviors_of(user, proj: Project, ctx: AuthzContext) -> dict[str, bool]:
+    """请求者在 proj 上的表 C 投影(``project_behaviors``,已按生命周期
+    冻结):``ProjectOut.behaviors`` 与 context 的 ``effectivePermissions``
+    同源。求值是纯函数,上下文由调用方装载。"""
+    return project_behaviors(subject_of(user), proj, ctx)
 
 
-def _can_write(user, proj: Project, my_role: str | None) -> bool:
-    """项目内写权(M2b Q1,与表 B contributor 同口径):私有 = 所有者;
-    普通项目 = 项目管理员 ∨ 项目成员(项目用户只读 + 执行);
-    公共项目只走「发布」,恒 False。归档起冻结(§13.1,评审 P1-1)。"""
-    if proj.status != Project.STATUS_ACTIVE:
-        return False
-    if proj.kind == Project.KIND_PRIVATE:
-        return proj.owner_id == user.id
-    if proj.kind == Project.KIND_PUBLIC:
-        return False
-    return my_role in ProjectMember.WRITER_ROLES
+def _ctx_of(roles: dict[int, str]) -> AuthzContext:
+    """求值用的最小上下文:表 C 的谓词只查主体在角色表里的项、容器的
+    kind / owner_id / status 与主体的平台角色,用不到私有空间集合与公共
+    项目 id(已经取到角色表的调用点走这里,不另起查询)。"""
+    return AuthzContext(project_roles=roles, private_project_ids=frozenset(),
+                       public_project_id=None)
+
+
+async def _project_behaviors(
+    db: AsyncSession, user, proj: Project,
+) -> dict[str, bool]:
+    """单个项目的投影:装载一次上下文(角色表、私有空间集合、公共项目 id
+    都有会话级缓存,同一请求里不重复查)。"""
+    who = subject_of(user)
+    return _behaviors_of(user, proj, await AuthzContext.load(db, who))
 
 
 async def _detail_counts(db: AsyncSession, proj: Project) -> dict:
@@ -548,14 +546,17 @@ async def list_projects(user: CurrentUser, db: DbSession) -> list[ProjectOut]:
                 select(Environment.id, Environment.name)
                 .where(Environment.id.in_(env_ids)))).all()}
 
+    # 表 C 投影:求值是纯函数,上下文直接用上面取到的角色表(不逐行打库;
+    # 谓词只读角色表、容器的 kind / owner_id / status 与主体的平台角色)
+    ctx = AuthzContext(project_roles=roles, private_project_ids=frozenset(),
+                       public_project_id=None)
     return [ProjectOut(
         id=p.id, uid=str(p.project_uid), name=p.name, kind=p.kind,
         description=p.description, isDefault=p.is_default, status=p.status,
         memberCount=counts.get(p.id, 0),
         myRole=roles.get(p.id),
+        behaviors=_behaviors_of(user, p, ctx),
         defaultEnvironmentId=p.default_environment_id,
-        canManage=_can_manage(user, p, roles.get(p.id)),
-        canWrite=_can_write(user, p, roles.get(p.id)),
         defaultEnvironmentName=env_names.get(p.default_environment_id)
         if p.default_environment_id is not None else None,
         scenarioCount=scenario_n.get(p.id, 0),
@@ -573,8 +574,8 @@ async def project_context(
     return ProjectContextOut(
         id=proj.id, uid=str(proj.project_uid), kind=proj.kind,
         name=proj.name, isDefault=proj.is_default, status=proj.status,
-        effectivePermissions=project_access.effective_permissions(
-            user, proj, my_role),
+        myRole=my_role,
+        effectivePermissions=await _project_behaviors(db, user, proj),
         capabilities=capabilities_of_kind(proj.kind),
         configuration=ProjectConfigurationSummary(
             defaultEnvironmentId=proj.default_environment_id,
@@ -612,8 +613,7 @@ async def get_project(
         memberCount=await _member_count(db, project_id),
         myRole=my_role,
         defaultEnvironmentId=proj.default_environment_id,
-        canManage=_can_manage(user, proj, my_role),
-        canWrite=_can_write(user, proj, my_role),
+        behaviors=await _project_behaviors(db, user, proj),
         createdAt=proj.created_at,
         createdBy=await _creator_label(db, proj),
         **await _detail_counts(db, proj))
@@ -647,6 +647,7 @@ async def patch_project(
         isDefault=proj.is_default, status=proj.status,
         memberCount=await _member_count(db, project_id),
         myRole=await _my_role(db, user, project_id),
+        behaviors=await _project_behaviors(db, user, proj),
         defaultEnvironmentId=proj.default_environment_id,
         createdAt=proj.created_at,
         createdBy=await _creator_label(db, proj))
@@ -731,6 +732,7 @@ async def _project_out(db, user, proj: Project) -> "ProjectOut":
         isDefault=proj.is_default, status=proj.status,
         memberCount=await _member_count(db, proj.id),
         myRole=await _my_role(db, user, proj.id),
+        behaviors=await _project_behaviors(db, user, proj),
         defaultEnvironmentId=proj.default_environment_id)
 
 
@@ -1003,7 +1005,6 @@ class MatchInstanceOut(BaseModel):
 
 class InstanceCredentialMatchOut(BaseModel):
     envId: int
-    canManage: bool
     instances: list[MatchInstanceOut] = Field(default_factory=list)
 
 
@@ -1039,12 +1040,12 @@ async def instance_credential_matches(
                     "message": "私有/公共项目没有项目凭证池"
                                "(公共内容由订阅者用自己的凭证执行;私有"
                                "空间凭证为个人池)"})
-    # 评审五轮 P2-2:与 list_project_credentials 同一投影 —— 归档项目
-    # 管理面冻结(§13.1),canManage=False 且 username 脱敏,不再向
-    # 归档管理员暴露管理能力与账号名
-    # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
-    can_manage = (role == ProjectMember.ROLE_ADMIN
-                  and proj.status == Project.STATUS_ACTIVE)
+    # 评审五轮 P2-2:与 list_project_credentials 同一口径 —— 归档项目
+    # 管理面冻结(§13.1),管不了凭证就看不到账号名(username 脱敏),不再向
+    # 归档管理员暴露管理能力与账号名。管不管得了读表 C 的 credential.manage
+    # (与凭证写门同一个键;前端读 context 的同一个投影,这里不再下发)
+    can_manage = _behaviors_of(
+        user, proj, _ctx_of({project_id: role} if role else {}))["credential.manage"]
 
     inst_rows = (await db.execute(
         select(SystemEnvInstance).where(
@@ -1090,8 +1091,7 @@ async def instance_credential_matches(
             personalCount=mine_counts.get(inst.system, 0),
         )
         for inst in inst_rows]
-    return InstanceCredentialMatchOut(
-        envId=env_id, canManage=can_manage, instances=instances)
+    return InstanceCredentialMatchOut(envId=env_id, instances=instances)
 
 
 # ── 成员管理 ───────────────────────────────────────────────────────

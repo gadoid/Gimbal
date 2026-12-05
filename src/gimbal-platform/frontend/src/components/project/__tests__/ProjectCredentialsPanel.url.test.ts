@@ -31,7 +31,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
   vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({
-    items: [CRED], canManage: true,
+    items: [CRED],
   } as never)
   vi.spyOn(credApi, 'patchProjectCredential').mockResolvedValue(CRED)
   // 环境名拉取(listEnvironments)未 mock → 真实请求拒绝,面板静默回落 #id
@@ -39,7 +39,7 @@ beforeEach(() => {
 
 async function openEdit() {
   const w = mount(ProjectCredentialsPanel, {
-    props: { project: { id: 5 } },
+    props: { project: { id: 5 }, canManage: true },
     attachTo: document.body,
   })
   await flushPromises()

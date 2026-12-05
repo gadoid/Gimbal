@@ -533,8 +533,9 @@ const projectReadOnly = computed<boolean>(() => {
  *  scenario 时同步刷新)。 */
 const rowCaps = computed(() => scenario.value?.capabilities ?? null)
 /** 新建对象:目标项目的创建权限 —— 与后端 ensure_can_create_in_project 同语义,
- *  经 ProjectContext 表达(kind / status / 所有权 / 成员角色 →
- *  effectivePermissions['project.content.write'] ∧ active ∧ 非公共);无 ?projectId
+ *  经 ProjectContext 表达(kind / status / 所有权 / 成员角色 → 表 C 的
+ *  effectivePermissions['content.create'] ∧ active ∧ 非公共;授权体系切片 1g
+ *  前读旧键 project.content.write,两者只在公共库上不同);无 ?projectId
  *  深链 = 我的默认私有空间(创建门在首存端点兜底)。加载失败保持不可编辑。 */
 const newTargetWritable = ref<boolean | null>(createProjectId.value == null ? true : null)
 async function probeNewTarget(): Promise<void> {
@@ -543,7 +544,7 @@ async function probeNewTarget(): Promise<void> {
   try {
     const ctx = await getProjectContext(pid)
     newTargetWritable.value = ctx.kind !== 'public' && ctx.status === 'active'
-      && ctx.effectivePermissions['project.content.write'] === true
+      && ctx.effectivePermissions['content.create'] === true
   } catch {
     newTargetWritable.value = false
   }

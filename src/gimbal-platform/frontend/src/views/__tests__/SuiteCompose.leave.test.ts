@@ -67,7 +67,6 @@ function summaryOf(over: Partial<suitesApi.SuiteSummary> = {}): suitesApi.SuiteS
 function detailOf(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.SuiteDetail {
   return {
     ...summaryOf(),
-    access: 'owner', canEdit: true, canRun: true, canShare: true,
     capabilities: CAPS_OWNER, hasPublicCopy: false,
     modeConfig: { units: {} },
     members: [

@@ -121,7 +121,7 @@ function row(
 
 function mountTab(
   rows: ScenarioListItem[] = [],
-  props: { canWrite?: boolean; kind?: 'private' | 'normal' | 'public' } = {},
+  props: { canCreate?: boolean; kind?: 'private' | 'normal' | 'public' } = {},
 ) {
   vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
     { items: rows, total: rows.length, page: 1, pageSize: 20 } as never)
@@ -135,7 +135,7 @@ function mountTab(
     ],
   })
   return mount(ProjectScenariosTab, {
-    props: { projectId: 7, canWrite: true, kind: 'private', ...props },
+    props: { projectId: 7, canCreate: true, kind: 'private', ...props },
     global: {
       plugins: [router],
       stubs: {
@@ -228,7 +228,7 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
   })
 
   it('执行项走项目 execute 面(数据集全集 + 无 schemeId)', async () => {
-    const w = mountTab([row('sc-a', 0, CAPS.normalUser)], { canWrite: false, kind: 'normal' })
+    const w = mountTab([row('sc-a', 0, CAPS.normalUser)], { canCreate: false, kind: 'normal' })
     await flushPromises()
     await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
     await flushPromises()
@@ -245,7 +245,7 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
     expect(pub.find('[data-testid="prj-scen-scheme-chip-sc-a"]').exists()).toBe(false)
     pub.unmount()
 
-    const ro = mountTab([row('sc-a', 5, CAPS.normalUser)], { canWrite: false, kind: 'normal' })
+    const ro = mountTab([row('sc-a', 5, CAPS.normalUser)], { canCreate: false, kind: 'normal' })
     await flushPromises()
     await ro.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
     await flushPromises()
@@ -419,8 +419,8 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
 describe('ProjectScenariosTab · 导入 / 加入场景集接线', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('容器级动作随 canWrite:无写权不见新建 / 导入 / 加入场景集 / 勾选列', async () => {
-    const w = mountTab([row('sc-a')], { canWrite: false })
+  it('容器级动作随 canCreate(表 C content.create):无权不见新建 / 导入 / 加入场景集 / 勾选列', async () => {
+    const w = mountTab([row('sc-a')], { canCreate: false })
     await flushPromises()
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-scen-import"]').exists()).toBe(false)

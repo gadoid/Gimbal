@@ -65,7 +65,6 @@ function detailOf(over: Partial<suitesApi.SuiteDetail> = {}): suitesApi.SuiteDet
     suiteId: 9, name: '冒烟集', description: '', visibility: 'private',
     mode: 'aggregate', memberCount: 2, rev: 3, isDraft: false,
     createdAt: null, updatedAt: null, latestRun: null,
-    access: 'owner', canEdit: true, canRun: true, canShare: true,
     capabilities: CAPS_OWNER, hasPublicCopy: false,
     modeConfig: { units: {} },
     members: [

@@ -28,7 +28,7 @@
         <button type="button" class="seg-btn" :class="{ on: viewMode === 'grid' }" @click="viewMode = 'grid'">卡片</button>
         <button type="button" class="seg-btn" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
       </div>
-      <button v-if="canWrite" type="button" class="slib-create" data-testid="prj-suite-new"
+      <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-suite-new"
               @click="newSuiteInProject">在本项目新建场景集</button>
     </div>
     <!-- 列表体:固定骨架的滑轨体,卡片网格在其中滚动;加载 / 失败 / 空态同在其中 -->
@@ -149,8 +149,11 @@ const router = useRouter()
 
 const isPublic = computed(() => props.context.kind === 'public')
 const projectId = computed(() => props.context.id)
-const canWrite = computed(() =>
-  props.context.effectivePermissions['project.content.write'] === true)
+/** 「在本项目新建场景集」= 容器级创建(表 C content.create,与后端创建门
+ *  同键;授权体系切片 1g 前读旧键 project.content.write)。行上的动作一律
+ *  读行级能力位。 */
+const canCreate = computed(() =>
+  props.context.effectivePermissions['content.create'] === true)
 /** 只影响文案(创建副本 / 复制到我的);授权判断一律来自行级能力位 */
 const kind = computed<ProjectKind>(() =>
   props.context.kind === 'private' || props.context.kind === 'public'

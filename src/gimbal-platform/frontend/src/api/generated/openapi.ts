@@ -962,7 +962,6 @@ export interface ImportCatalogOut {
 }
 
 export interface InstanceCredentialMatchOut {
-  canManage: boolean
   envId: number
   instances?: Array<MatchInstanceOut>
 }
@@ -1304,9 +1303,10 @@ export interface ProjectConfigurationSummary {
 
 // §9 ProjectContext:前端 ProjectLayout 的统一上下文入口。
 // 
-// effectivePermissions = 主体关系求值(§6);capabilities = 容器
-// 能力矩阵(§7)。不返回秘密或全部对象级权限;对象状态约束由资源
-// 接口及后端实时判断。
+// effectivePermissions = 表 C 的项目级行为投影(``project_behaviors()``,
+// 已按生命周期冻结)—— 项目内动作的唯一出口;capabilities = 容器能力
+// 矩阵(§7)。不返回秘密或全部对象级权限;行上的按钮读行能力位,对象
+// 状态约束由资源接口及后端实时判断。``myRole`` 只用于展示与筛选文案。
 export interface ProjectContextOut {
   capabilities: Record<string, boolean>
   configuration: ProjectConfigurationSummary
@@ -1314,6 +1314,7 @@ export interface ProjectContextOut {
   id: number
   isDefault: boolean
   kind: unknown
+  myRole?: unknown | null
   name: unknown
   status: unknown
   uid: unknown
@@ -1327,13 +1328,11 @@ export interface ProjectCreateIn {
 }
 
 export interface ProjectCredentialListOut {
-  canManage?: boolean
   items?: Array<AuthAccountOut>
 }
 
 export interface ProjectOut {
-  canManage?: boolean
-  canWrite?: boolean
+  behaviors: Record<string, boolean>
   createdAt?: unknown | null
   createdBy?: unknown
   defaultEnvironmentId?: number | null
@@ -1922,10 +1921,6 @@ export interface SuiteCreateIn {
 }
 
 export interface SuiteDetailOut {
-  access?: unknown | null
-  canEdit?: boolean | null
-  canRun?: boolean | null
-  canShare?: boolean | null
   capabilities?: SuiteCapabilities | null
   createdAt?: unknown | null
   description: unknown

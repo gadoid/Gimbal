@@ -134,18 +134,12 @@ class SuiteDetailOut(BaseModel):
     memberCount: int
     rev: int = 0
     isDraft: bool = False
-    # P2/重构:前端不自己推导角色 —— access(owner/admin/ref/public)
-    # 与能力位(§7.6 判定;public 不可运行=不变量 7,ref 不可改)
-    access: str | None = None
-    canEdit: bool | None = None
-    canRun: bool | None = None
-    canShare: bool | None = None
     modeConfig: dict | None = None
     createdAt: str | None = None
     updatedAt: str | None = None
     members: list[SuiteMemberOut]
-    # 行级能力位(详情恒带)+ 公共副本存在性。上面的 access / canEdit /
-    # canRun / canShare 是同一判定的旧投影,前端以 capabilities 为准
+    # 行级能力位(详情恒带)+ 公共副本存在性。入口显隐一律读能力位;
+    # 旧的 access / canEdit / canRun / canShare 投影已退役(授权体系切片 1g)
     capabilities: SuiteCapabilities | None = None
     hasPublicCopy: bool | None = None
 

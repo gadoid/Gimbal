@@ -110,7 +110,9 @@ class TestMultiplePrivateSpaces:
         assert r.status_code == 201, r.text
         body = r.json()
         assert body["kind"] == "private" and body["isDefault"] is False
-        assert body["canManage"] is True and body["canWrite"] is True
+        assert body["behaviors"]["project.update"] is True
+        assert body["behaviors"]["content.write"] is True
+        assert "canManage" not in body and "canWrite" not in body   # 旧投影退役
         # 默认空间仍是唯一默认(AC-02:默认唯一)
         spaces = await _private_spaces(client, h)
         assert sorted(p["isDefault"] for p in spaces) == [False, True]
@@ -439,11 +441,15 @@ class TestProjectContextProjection:
         perms = ctx["effectivePermissions"]
         assert perms["project.read"] is True
         assert perms["project.update"] is True
-        assert perms["project.delete"] is False  # 默认空间保护
-        assert perms["project.execute"] is True
-        assert perms["project.content.write"] is True
-        assert perms["project.member.manage"] is False  # §6:Owner 无成员治理
-        assert perms["project.credential.manage"] is False  # §7:私有池关
+        # 默认空间保护是资源约束,不进权限位(表 C,方案 §3.4):位只回答
+        # 「有没有资格」,删除端点另判 409 default_space_protected
+        # (test_default_space_delete_forbidden)。切片 1g 前这里烤成了假。
+        assert perms["project.delete"] is True
+        assert perms["execute"] is True
+        assert perms["content.write"] is True
+        assert perms["member.manage"] is False  # §6:Owner 无成员治理
+        assert perms["credential.manage"] is False  # §7:私有池关
+        assert ctx["myRole"] is None             # 私有空间不落成员行
         caps = ctx["capabilities"]
         assert caps["account_combo"] is True
         assert caps["execution"] is True
@@ -458,17 +464,20 @@ class TestProjectContextProjection:
             await client.get("/api/projects", headers=h)).json()
             if p["kind"] == "public")
         ctx = await self._context(client, h, pub["id"])
-        assert ctx["effectivePermissions"] == {
-            **ctx["effectivePermissions"], "project.read": True}
-        assert ctx["effectivePermissions"]["project.govern"] is False
+        # 公共库读者:整张表 C 投影只有全员基线两位 —— 可读 + 公共 Carry
+        # 只读(切片 1g:旧断言只钉了 read 一格)
+        assert {k for k, v in ctx["effectivePermissions"].items() if v} \
+            == {"project.read", "carry.read"}
+        assert ctx["myRole"] is None                # 公共库不落成员行
         assert ctx["capabilities"]["execution"] is False
         assert ctx["capabilities"]["account_combo"] is False
         assert ctx["capabilities"]["project_carry"] is True  # 公共基线
         # Admin+ = 公共治理者:治理位开,但不是所有者/成员
         h_admin = await role_headers(client, "upc_ctx_admin", role="admin")
         ctx_admin = await self._context(client, h_admin, pub["id"])
-        assert ctx_admin["effectivePermissions"]["project.govern"] is True
+        assert ctx_admin["effectivePermissions"]["public.govern"] is True
         assert ctx_admin["effectivePermissions"]["project.update"] is False
+        assert ctx_admin["myRole"] is None          # 公共治理者不是成员
 
     async def test_normal_roles_context(self, client: AsyncClient):
         h_admin = await role_headers(client, "upc_ctx_nadmin", role="admin")
@@ -486,17 +495,20 @@ class TestProjectContextProjection:
                                   json={"userId": uid, "role": role})
             assert r.status_code == 201, r.text
         ctx_admin = await self._context(client, h_admin, pid)
-        assert ctx_admin["effectivePermissions"]["project.member.manage"] is True
-        assert ctx_admin["effectivePermissions"]["project.credential.manage"] is True
+        assert ctx_admin["effectivePermissions"]["member.manage"] is True
+        assert ctx_admin["effectivePermissions"]["credential.manage"] is True
+        assert ctx_admin["myRole"] == "admin"
         assert ctx_admin["capabilities"]["project_credential_pool"] is True
         assert ctx_admin["capabilities"]["member_management"] is True
         ctx_m = await self._context(client, h_m, pid)
-        assert ctx_m["effectivePermissions"]["project.content.write"] is True
-        assert ctx_m["effectivePermissions"]["project.member.manage"] is False
+        assert ctx_m["effectivePermissions"]["content.write"] is True
+        assert ctx_m["effectivePermissions"]["member.manage"] is False
+        assert ctx_m["myRole"] == "member"
         ctx_u = await self._context(client, h_u, pid)
         assert ctx_u["effectivePermissions"]["project.read"] is True
-        assert ctx_u["effectivePermissions"]["project.execute"] is True
-        assert ctx_u["effectivePermissions"]["project.content.write"] is False
+        assert ctx_u["effectivePermissions"]["execute"] is True
+        assert ctx_u["effectivePermissions"]["content.write"] is False
+        assert ctx_u["myRole"] == "user"
 
     async def test_deactivate_sole_admin_returns_409(
             self, client: AsyncClient):

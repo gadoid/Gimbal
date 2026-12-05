@@ -38,3 +38,14 @@ None: access = "public"` —— 普通项目与公共项目不分:
 
 跨区复制策略(普通项目成员 fork 放开还是维持 404)未定 ——
 `canShare=False` 是保守投影,拍板后随 §5 一批调整。
+
+
+## 3. 后续:投影整体退役(2026-12-06,授权体系切片 1g)
+
+上文的修法(`access='member'` + `canEdit / canRun / canShare`)是一份与行能力位
+并行的手写投影。授权体系切片 1g 把它整体退役:`_access_and_caps` 删除,
+`SuiteDetailOut` 不再下发这四个字段,详情页的入口显隐与只读 / 防误伤横幅
+一律读行级能力位 `capabilities`(单源;普通项目只读成员 = `edit=false ∧
+run=true`)。回归仍在 `tests/test_suites_access_projection.py`(断言改读
+能力位,并钉住旧键不再下发);真源树四个套件端点文档同步撤掉这四条声明。
+跨区复制策略仍未定,「不给必然失败的入口」由能力位的 `share` / `copy` 表达。

@@ -30,9 +30,11 @@
       执行配置读取失败 —— 不代表项目没有配置,刷新重试。
     </p>
     <template v-else>
-      <!-- 门控①:写面(新建 / 设默认 / 删除)改读同文件的 canManage(项目管理位)——
-           content.write 对开发者也为真,照它渲染则点下去必 403(后端 S6 补了角色判定) -->
-      <div v-if="canManage" class="xc-create">
+      <!-- 门控①:写面(新建 / 设默认 / 删除)读表 C 的 exec_config.manage(与
+           后端写门同一个键)—— content.write 对开发者也为真,照它渲染则点下去
+           必 403(后端 S6 补了角色判定;前端此前自己拼「三键任一」,切片 1g
+           改读这一个键) -->
+      <div v-if="canManageExecConfig" class="xc-create">
         <input
           v-model="xcName"
           class="slib-search"
@@ -65,10 +67,10 @@
                 {{ r.systems.length }} 个系统 · {{ carryOverrideCount(r) }} 项覆盖
               </td>
               <td class="c-center" @click.stop>
-                <button v-if="canManage && !r.isDefault" type="button" class="act-btn"
+                <button v-if="canManageExecConfig && !r.isDefault" type="button" class="act-btn"
                         :disabled="xcBusy" :data-testid="`prj-xc-default-${r.id}`"
                         @click="setDefaultXc(r)">设为默认</button>
-                <button v-if="canManage" type="button" class="act-btn danger"
+                <button v-if="canManageExecConfig" type="button" class="act-btn danger"
                         :disabled="xcBusy" :data-testid="`prj-xc-del-${r.id}`"
                         @click="removeXc(r)">删除</button>
               </td>
@@ -87,7 +89,8 @@
     v-if="carryCap"
     :project-id="projectId"
     :kind="context.kind"
-    :can-manage="canManage"
+    :can-manage-credential="canManageCredential"
+    :can-open-batch="canOpenBatch"
     :default-environment-id="defaultEnvironmentId"
     data-testid="prj-carry-section"
   />
@@ -113,11 +116,17 @@ const projectId = computed(() => props.context.id)
 const caps = computed(() => props.context.capabilities)
 const execConfigCap = computed(() => caps.value['project_exec_config'] === true)
 const carryCap = computed(() => caps.value['project_carry'] === true)
-/** 写面 = 项目管理(§6:私有 owner / normal admin;归档起关闭) */
-const canManage = computed(() =>
-  props.context.effectivePermissions['project.member.manage'] === true
-  || props.context.effectivePermissions['project.govern'] === true
-  || props.context.effectivePermissions['project.update'] === true)
+/** 写面各读表 C 的那一个键(与后端写门同键;归档起由投影冻结):
+ *  项目执行配置 = exec_config.manage(私有 owner / normal admin);
+ *  项目凭证的登记 = credential.manage(normal admin);
+ *  carry 同步生成批 = carry.batch.manage(私有 owner / normal admin)。
+ *  此前是一个「三键任一」的合成位,三类写面共用。 */
+const canManageExecConfig = computed(() =>
+  props.context.effectivePermissions['exec_config.manage'] === true)
+const canManageCredential = computed(() =>
+  props.context.effectivePermissions['credential.manage'] === true)
+const canOpenBatch = computed(() =>
+  props.context.effectivePermissions['carry.batch.manage'] === true)
 const defaultEnvironmentId = computed(() =>
   props.context.configuration.defaultEnvironmentId)
 

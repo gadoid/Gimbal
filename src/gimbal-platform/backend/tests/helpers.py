@@ -102,6 +102,15 @@ async def role_headers(
     return await login_user(client, username, password)
 
 
+async def context_behaviors(client: AsyncClient, headers: dict, pid: int) -> dict:
+    """项目级行为投影(表 C):``GET /projects/{id}/context`` 的
+    ``effectivePermissions``,已按生命周期冻结。授权体系切片 1g 起前端据此
+    显隐入口(面级的 canManage / canWrite 投影已退役),测试跟着读这里。"""
+    r = await client.get(f"/api/projects/{pid}/context", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["effectivePermissions"]
+
+
 def make_draft(
     scenario_id: str = "sc-test",
     *,

@@ -3,6 +3,8 @@
  * 权限清单 CSV 导出(papaparse unparse + downloadFile,全量成员口径)。
  * 角色行内改成员已有覆盖在 views/__tests__/Projects.test.ts
  * (prj-tab-members)与 ProjectTokensPanel.test.ts,不重复。
+ * 管理动作的守门(授权体系切片 1g):成员列表页签对全体成员开放
+ * (member.read),添加 / 改角色 / 移除由父级按 member.manage 传入 canManage。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -26,7 +28,7 @@ vi.mock('@/utils/confirmAction', () => ({
 
 const proj: projectsApi.ProjectOut = {
   id: 3, name: 'P3', kind: 'normal', description: '', memberCount: 2,
-  myRole: 'admin', canManage: true,
+  myRole: 'admin', behaviors: { 'member.read': true, 'member.manage': true },
 }
 
 const members: projectsApi.ProjectMember[] = [
@@ -36,8 +38,10 @@ const members: projectsApi.ProjectMember[] = [
     addedAt: '2026-11-02T10:00:00Z', scenarioCount: 0, suiteCount: 1 },
 ]
 
-function mountPanel() {
-  return mount(ProjectMembersPanel, { props: { projectId: proj.id, projectName: proj.name } })
+function mountPanel(canManage = false) {
+  return mount(ProjectMembersPanel, {
+    props: { projectId: proj.id, projectName: proj.name, canManage },
+  })
 }
 
 beforeEach(() => {
@@ -102,6 +106,29 @@ describe('ProjectMembersPanel — 资产计数 + CSV 导出(A 级批次)', () =>
     const w = mountPanel()
     await flushPromises()
     expect(w.find('[data-testid="prj-mem-export"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('ProjectMembersPanel — 管理动作按 member.manage 守门(授权体系切片 1g)', () => {
+  it('管不了成员的(canManage 缺省):只读列表 —— 列表与导出都在,无添加 / 改角色 / 移除', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.findAll('[data-testid^="prj-member-"]').length).toBe(2)
+    expect(w.find('[data-testid="prj-role-badge-1"]').text()).toBe('项目管理员')
+    expect(w.find('[data-testid="prj-mem-export"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-add-open"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-role-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-rm-1"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('项目管理员(canManage):添加 / 行内改角色 / 移除都在', async () => {
+    const w = mountPanel(true)
+    await flushPromises()
+    expect(w.find('[data-testid="prj-add-open"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-role-1"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-rm-2"]').exists()).toBe(true)
     w.unmount()
   })
 })

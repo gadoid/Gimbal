@@ -167,7 +167,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
-const props = defineProps<{ project: { id: number } }>()
+const props = defineProps<{
+  project: { id: number }
+  /** 能否维护(表 C credential.manage,父级按项目 context 传入;归档起
+   *  由投影冻结为假)。列表接口不再带面级 canManage(授权体系切片 1g)。 */
+  canManage?: boolean
+}>()
 
 /** token_type → 徽标配色档(与个人凭证页同族) */
 const ttClass: Record<string, string> = {
@@ -175,7 +180,6 @@ const ttClass: Record<string, string> = {
 }
 
 const rows = ref<AuthSession[]>([])
-const canManage = ref(false)
 const loading = ref(true)
 const envNames = ref<Record<number, string>>({})
 const envs = ref<Array<{ id: number; name: string }>>([])
@@ -211,7 +215,6 @@ async function load(): Promise<void> {
   try {
     const out = await listProjectCredentials(props.project.id)
     rows.value = out.items
-    canManage.value = out.canManage
   } catch (e) {
     showError('加载项目凭证', e)
   } finally {

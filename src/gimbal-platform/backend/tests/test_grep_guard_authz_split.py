@@ -33,12 +33,15 @@ PLATFORM_DOMAIN: dict[str, int] = {
     # 集成模板随切片 1f 收编(3 → 2 → 1):只剩 _tpl_out 里「注册方的
     # tokenId / clientRef 对属主与 Admin+ 可见」这一处展示投影
     "app/routers/integration.py": 1,
-    "app/routers/projects.py": 2,
+    # 项目投影随切片 1g 收编(2 → 1):canManage 的公共库分支改读表 C 的
+    # public.govern,只剩「normal 项目的创建 = Admin+」这一处
+    "app/routers/projects.py": 1,
     "app/routers/query_views.py": 1,
     "app/routers/users.py": 3,
     "app/services/access_token.py": 1,
     "app/services/adaptation_service.py": 1,
-    "app/services/project_access.py": 1,
+    # services/project_access.py 随切片 1g 出清单(1 → 0):旧 10 键投影
+    # effective_permissions() 里手写的 is_ops 随函数退役,改读表 C
     "app/services/scenario_import.py": 1,
 }
 

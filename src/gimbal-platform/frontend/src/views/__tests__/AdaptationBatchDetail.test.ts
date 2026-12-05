@@ -213,13 +213,25 @@ describe('AdaptationBatchDetail', () => {
     w.unmount()
   })
 
-  it('分层 carry 批:项目层批落在本人的私有空间 → 属主有操作面(清理 1e)', async () => {
+  /** 项目列表行(授权体系切片 1g:每行带表 C 的项目级投影 behaviors)。 */
+  function projectRow(id: number, kind: 'private' | 'normal', batchManage: boolean) {
+    return {
+      id, name: `P${id}`, kind, description: '', memberCount: 1,
+      myRole: kind === 'private' ? null : batchManage ? 'admin' : 'member',
+      behaviors: { 'carry.batch.manage': batchManage },
+    } as never
+  }
+
+  /** 按给定的批次详情挂载(getBatch 的 mock 换成该详情)。 */
+  async function mountPageWith(d: typeof detail) {
+    vi.spyOn(api, 'getBatch').mockResolvedValue(d)
+    return mountPage()
+  }
+
+  it('分层 carry 批:项目层批落在本人的私有空间 → 属主有操作面(表 C carry.batch.manage)', async () => {
     login(false)                       // 无 ops.write
     useAuthStore().projects = []       // 私有空间不在 auth.projects 里
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([
-      { id: 77, name: '我的空间', kind: 'private', isDefault: true,
-        role: null } as never,
-    ])
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(77, 'private', true)])
     vi.spyOn(api, 'getBatch').mockResolvedValue({
       ...detail, carryScope: 'project', carryScopeId: 77,
     })
@@ -231,14 +243,12 @@ describe('AdaptationBatchDetail', () => {
     w.unmount()
   })
 
-  it('分层 carry 批:项目层批不是本人空间、也不是项目管理员 → 只读视图', async () => {
+  it('分层 carry 批:项目层批上只是普通成员(无 carry.batch.manage)→ 只读视图', async () => {
     login(false)
     useAuthStore().projects = []
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([
-      { id: 88, name: '别的项目', kind: 'normal', role: null } as never,
-    ])
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(88, 'normal', false)])
     vi.spyOn(api, 'getBatch').mockResolvedValue({
-      ...detail, carryScope: 'project', carryScopeId: 77,
+      ...detail, carryScope: 'project', carryScopeId: 88,
     })
     const w = await mountPage()
 
@@ -247,10 +257,10 @@ describe('AdaptationBatchDetail', () => {
     w.unmount()
   })
 
-  it('分层 carry 批:项目层批的本项目管理员 → 有操作面(既有口径)', async () => {
+  it('分层 carry 批:项目层批的本项目管理员 → 有操作面(读列表下发的位,不读 /auth/me 的角色快照)', async () => {
     login(false)
-    useAuthStore().projects = [
-      { id: 5, name: 'P', kind: 'normal', role: 'admin' }]
+    useAuthStore().projects = []       // 角色快照故意留空:判定不读 auth.projects
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(5, 'normal', true)])
     vi.spyOn(api, 'getBatch').mockResolvedValue({
       ...detail, carryScope: 'project', carryScopeId: 5,
     })
@@ -259,5 +269,24 @@ describe('AdaptationBatchDetail', () => {
     expect(w.find('[data-action="construct"]').exists()).toBe(true)
     expect(w.text()).not.toContain('只读视图')
     w.unmount()
+  })
+
+  it('平台 admin 不加分:不是项目管理员的 Admin+ 对项目层批只读;别人的个人层批同样只读(写批不旁路)', async () => {
+    login(true)
+    useAuthStore().projects = [{ id: 5, name: 'P', kind: 'normal', role: 'member' }]
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(5, 'normal', false)])
+    const project = await mountPageWith({
+      ...detail, carryScope: 'project', carryScopeId: 5,
+    })
+    expect(project.find('[data-action="construct"]').exists()).toBe(false)
+    expect(project.text()).toContain('只读视图')
+    project.unmount()
+
+    // 个人层批:Admin+ 写不得(与不存在同形)—— 此前 Admin+ 一律有操作面
+    const personal = await mountPageWith({
+      ...detail, carryScope: 'user', carryScopeId: 2,
+    })
+    expect(personal.find('[data-action="construct"]').exists()).toBe(false)
+    personal.unmount()
   })
 })

@@ -52,7 +52,7 @@ vi.mock('@/api/projects', () => ({
     { projectId: 0, defaultEnvironmentId: null, defaultEnvironmentName: null }),
   getSlotStatus: vi.fn().mockResolvedValue({ slots: [] }),
   getInstanceCredentialMatches: vi.fn().mockResolvedValue(
-    { envId: null, canManage: false, instances: [] }),
+    { envId: null, instances: [] }),
   listMembers: vi.fn().mockResolvedValue([]),
   addMember: vi.fn(),
   patchMember: vi.fn(),
@@ -109,7 +109,7 @@ vi.mock('@/api/project_tokens', () => ({
   createProjectToken: vi.fn(),
 }))
 vi.mock('@/api/project_credentials', () => ({
-  listProjectCredentials: vi.fn().mockResolvedValue({ items: [], canManage: false }),
+  listProjectCredentials: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -145,10 +145,10 @@ function ctxOf(id: number, kind: 'normal' | 'private' | 'public' = 'normal',
     name: kind === 'public' ? '公共' : '我的项目',
     isDefault: kind === 'private', status: 'active',
     effectivePermissions: {
-      'project.read': true, 'project.content.write': true, 'project.execute': true,
-      'project.member.manage': kind === 'normal', 'project.update': true,
-      'project.delete': false, 'project.token.manage': kind === 'normal',
-      'project.govern': false, 'project.credential.manage': true,
+      'project.read': true, 'content.create': true, 'content.write': true, 'execute': true,
+      'member.manage': kind === 'normal', 'project.update': true,
+      'project.delete': false, 'token.manage': kind === 'normal',
+      'public.govern': false, 'credential.manage': true,
     },
     capabilities: caps[kind],
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },

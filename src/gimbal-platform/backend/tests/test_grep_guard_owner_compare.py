@@ -12,7 +12,7 @@
 * 个人数据(终态):凭证会话 / 常量池 / 执行台账 / 集成订阅(holder)
   / 环境注册表行 —— 本来只属于个人的对象,等值比较即终态;
 * 工具与镜头(终态):重名消解、cross_owner 脱敏判定、scope=mine
-  浏览镜头、展示徽标(own/mine/canManage)、本人 KPI 过滤;
+  浏览镜头、展示徽标(own/mine)、本人 KPI 过滤;
 * 通知 / 审计分支(终态):越属主下架才通知/入审计的分支,非权限闸;
 * 删用户处置(cat3,终态):users.py 处置段;
 * 待收编(非终态,随切片删行):integration 模板闸(S1.7)、shares
@@ -146,11 +146,10 @@ _ALLOWLIST: dict[str, int] = {
     # A 级批次(2026-11-18):实例×凭证聚合端点的个人池计数(本人镜头)
     'routers/projects.py:.where(AuthAccount.owner_id == user.id,': 1,
     # UPC M1(§4/§6):私有空间治理 = 所有者关系(owner_id)判定 —— private
-    # 不落成员行,所有者即治理者,与对象属主单判同类终态(delete/管理闸/
-    # canManage/canWrite 徽标);个人默认空间处置是个人数据终态。
-    # (管理闸里的那一处随授权体系切片 1b 收编:表 C 的 o 谓词复用
-    # _ownership.is_row_owner_id,不再在路由里写比较)
-    'routers/projects.py:return proj.owner_id == user.id': 2,
+    # 不落成员行,所有者即治理者,与对象属主单判同类终态;个人默认空间处置
+    # 是个人数据终态。(管理闸里的那一处随授权体系切片 1b 收编:表 C 的 o
+    # 谓词复用 _ownership.is_row_owner_id;canManage / canWrite 徽标的两处
+    # 随切片 1g 退役 —— 投影改读表 C,路由里不再写比较)
     # DP-04(2026-12-02):私有空间 Carry 值层 —— 私有无成员行,所有者即治理
     # 者;读面「我的私有空间」容器属主筛选,与上方 projects.py 私有空间治理
     # 同类终态。(写面属主闸 routers/carry.py:_resolve_scope 的那一处随授权
@@ -166,9 +165,8 @@ _ALLOWLIST: dict[str, int] = {
     'routers/scenarios.py:own = row.owner_id == user.id': 1,
     'routers/scenarios.py:readable = [r for r in readable if r.owner_id == user.id]': 1,
     'routers/suites.py:Execution.owner_id == runner_id,': 1,
-    # UPC M2:普通/公共项目内容的创建人位(access 投影提示,实际写权
-    # 仍由表 B 把关)
-    'routers/suites.py:elif suite.owner_id == user.id:': 1,
+    # (UPC M2 的创建人位 —— 套件详情 access 投影 —— 随授权体系切片 1g
+    # 退役:入口显隐读行级能力位,实际写权由表 B 把关)
     'routers/suites.py:Execution.owner_id == user.id,': 2,
     'routers/suites.py:clauses = [Suite.owner_id == user.id]   # 镜头(含我维护的公共副本)': 1,
     'routers/suites.py:if copy.owner_id != user.id:': 1,

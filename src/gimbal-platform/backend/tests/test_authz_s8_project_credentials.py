@@ -27,7 +27,8 @@ from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 
 from .helpers import (
-    make_draft, register_and_login, role_headers, wait_until as _wait,
+    context_behaviors, make_draft, register_and_login, role_headers,
+    wait_until as _wait,
 )
 from .test_run_m1_capabilities import _patch_launch_capture, _run_payload
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
@@ -180,15 +181,19 @@ class TestCredentialCrudGates:
         assert out["isDefault"] is True  # 该 (system,env) 首账户即默认
         assert out["password_masked"] == "<REDACTED>"
         cid = out["id"]
-        # 列表:成员可见但没有用户名;管理员可见用户名;canManage 位
+        # 列表:成员可见但没有用户名;管理员可见用户名。管理位读 context 的
+        # credential.manage(列表不再下发 canManage;授权体系切片 1g)
         r = await client.get(base, headers=h_member)
         assert r.status_code == 200
         items = r.json()["items"]
         assert len(items) == 1 and items[0]["username"] == ""
-        assert r.json()["canManage"] is False
+        assert "canManage" not in r.json()
+        assert (await context_behaviors(client, h_member, pid)
+                )["credential.manage"] is False
         r = await client.get(base, headers=h_admin)
         assert r.json()["items"][0]["username"] == "u1"
-        assert r.json()["canManage"] is True
+        assert (await context_behaviors(client, h_admin, pid)
+                )["credential.manage"] is True
         # 非成员列表 404
         assert (await client.get(base, headers=h_out)).status_code == 404
         # patch(换密)+ 换默认 + 删除走管理员

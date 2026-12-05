@@ -17,7 +17,12 @@ from __future__ import annotations
 import sqlalchemy as sa
 from app.core import db as db_module
 
-from .helpers import make_draft, register_and_login, role_headers
+from .helpers import (
+    context_behaviors,
+    make_draft,
+    register_and_login,
+    role_headers,
+)
 from .inbound_fixtures import mk_token
 from .test_authz_s8_project_credentials import _mk_project, _uid
 from .test_scenario_composer_plate_integration import (  # noqa: F401
@@ -157,13 +162,18 @@ class TestProjectCredentialUrlPasswordAndGate:
                                    )).status_code == 404
         assert (await client.post(f"{base}/{cid}/test",
                                   headers=h_ops)).status_code == 404
-        # 成员读面不受影响(无用户名视图);项目管理员照旧全权
+        # 成员读面不受影响(无用户名视图);项目管理员照旧全权。管理位读
+        # context 的 credential.manage(列表不再下发 canManage)
         r = await client.get(base, headers=h_m)
         assert r.status_code == 200
-        assert r.json()["items"][0]["username"] == "" \
-            and r.json()["canManage"] is False
+        assert r.json()["items"][0]["username"] == ""
+        assert "canManage" not in r.json()
+        assert (await context_behaviors(client, h_m, pid)
+                )["credential.manage"] is False
         assert (await client.get(base, headers=h_a)
-                ).json()["canManage"] is True
+                ).json()["items"][0]["username"] == "u1"
+        assert (await context_behaviors(client, h_a, pid)
+                )["credential.manage"] is True
 
 
 # ── r3二.1 数据集:成员可列同事 + 保存不丢敏感列 ──────────────────

@@ -12,7 +12,11 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
-from tests.helpers import register_and_login_as, role_headers
+from tests.helpers import (
+    context_behaviors,
+    register_and_login_as,
+    role_headers,
+)
 
 
 async def _uid(client: AsyncClient, token_headers: dict, username: str) -> int:
@@ -83,7 +87,9 @@ async def test_match_matrix_admin_vs_member_view(client, fresh_db):
                          params={"envId": env}, headers=h_pa)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["envId"] == env and body["canManage"] is True
+    assert body["envId"] == env and "canManage" not in body   # 面级投影退役
+    assert (await context_behaviors(client, h_pa, pid)
+            )["credential.manage"] is True
     assert len(body["instances"]) == 1
     row = body["instances"][0]
     assert row["system"] == "fin" and row["loginUrl"] == "https://sit.fin.local/auth"
@@ -95,12 +101,14 @@ async def test_match_matrix_admin_vs_member_view(client, fresh_db):
                                           "isDefault": True}]
     assert row["personalCount"] == 0              # pa 本人没有个人凭证
 
-    # 成员视图:canManage=false、username 脱敏、个人池计数 = 1
+    # 成员视图:username 脱敏、个人池计数 = 1(管理位读 context,为假)
     r = await client.get(f"/api/projects/{pid}/instance-credential-matches",
                          params={"envId": env}, headers=h_mb)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["canManage"] is False
+    assert "canManage" not in body
+    assert (await context_behaviors(client, h_mb, pid)
+            )["credential.manage"] is False
     row = body["instances"][0]
     assert row["projectCredentials"][0]["username"] == ""
     assert row["personalCount"] == 1

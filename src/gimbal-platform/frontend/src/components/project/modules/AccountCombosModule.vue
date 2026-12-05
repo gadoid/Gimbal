@@ -33,7 +33,7 @@
       账户组合读取失败 —— 不代表项目没有组合,刷新重试。
     </p>
     <template v-else>
-      <div v-if="canWrite" class="acb-actions">
+      <div v-if="canCreate" class="acb-actions">
         <button type="button" class="act-btn primary" data-testid="prj-acb-new"
                 @click="openCreate">新建组合</button>
       </div>
@@ -93,7 +93,7 @@
                 <button v-if="canWrite && !r.isDefault" type="button" class="act-btn"
                         :disabled="busy" :data-testid="`prj-acb-default-${r.id}`"
                         @click="setDefaultRow(r)">设为默认</button>
-                <button v-if="canWrite" type="button" class="act-btn danger"
+                <button v-if="canDelete" type="button" class="act-btn danger"
                         :disabled="busy" :data-testid="`prj-acb-del-${r.id}`"
                         @click="removeRow(r)">删除</button>
               </td>
@@ -101,7 +101,7 @@
           </tbody>
       </table>
       <p v-else class="hint list-frame__state" data-testid="prj-acb-empty">
-        项目还没有账户组合{{ canWrite ? ' —— 新建后在方案工作台绑定使用' : '' }}。
+        项目还没有账户组合{{ canCreate ? ' —— 新建后在方案工作台绑定使用' : '' }}。
       </p>
       </ListBody>
       <div class="list-frame__foot">
@@ -319,9 +319,16 @@ import type { ProjectContext } from '@/api/projects'
 const props = defineProps<{ context: ProjectContext }>()
 
 const projectId = computed(() => props.context.id)
-/** 写面 = 内容写权(§6:私有属主 / normal admin+member;归档即关)。 */
+/** 写面各读表 C 的那一个键(与后端三道门同键;授权体系切片 1g 前三个
+ *  动作共用旧键 project.content.write):新建 = content.create,绑定方案 /
+ *  编辑 / 设默认 = content.write,删除 = content.delete。§6:私有属主 /
+ *  normal 可写角色;归档即关(三个键都是扩张档)。 */
+const canCreate = computed(() =>
+  props.context.effectivePermissions['content.create'] === true)
 const canWrite = computed(() =>
-  props.context.effectivePermissions['project.content.write'] === true)
+  props.context.effectivePermissions['content.write'] === true)
+const canDelete = computed(() =>
+  props.context.effectivePermissions['content.delete'] === true)
 /** 项目池信号仅 normal 项目(§7:私有凭证池关闭;后端同样只算 normal)。 */
 const isNormal = computed(() => props.context.kind === 'normal')
 

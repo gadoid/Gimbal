@@ -198,35 +198,30 @@ const detail = ref<api.BatchDetail | null>(null)
 const loaded = ref(false)
 const adminOnly = ref(false)
 
-/** 本人的私有空间 id(listProjects 同源可见性:私有空间只对属主可见,
- *  列表里出现即本人所有)。批次详情只带作用域 id,要另查。 */
-const ownPrivateSpaceIds = ref<ReadonlySet<number>>(new Set())
+/** 有资格操作其 carry 批的项目(表 C carry.batch.manage:私有空间属主 /
+ *  项目管理员 / 公共库 = Admin+)。项目列表与 listProjects 同源可见(私有
+ *  空间只对属主可见),每行带 behaviors。批次详情只带作用域 id,要另查。 */
+const batchManagePids = ref<ReadonlySet<number>>(new Set())
 
-async function loadOwnPrivateSpaces(): Promise<void> {
+async function loadBatchManageProjects(): Promise<void> {
   try {
     const rows = await listProjects()
-    ownPrivateSpaceIds.value = new Set(
-      rows.filter((p) => p.kind === 'private').map((p) => p.id))
-  } catch { /* 取不到按「不是本人空间」处理;后端闸照旧,只是不出按钮 */ }
+    batchManagePids.value = new Set(
+      rows.filter((p) => p.behaviors['carry.batch.manage'] === true).map((p) => p.id))
+  } catch { /* 取不到按「没有资格」处理;后端闸照旧,只是不出按钮 */ }
 }
 
-/** S7.6:分层 carry 批的属主操作面 —— Admin+ ∨(个人层批 = 本人 ∨
- *  项目层批 = 本人是该项目管理员 ∨ 项目层批落在本人的私有空间;后端
- *  _require_batch_access 同口径)。私有空间不落成员行、auth.projects 里
- *  也没有它:只按成员角色判,属主看得到批却没有操作面(与后端同一次漂移,
- *  清理 1e)。 */
+/** S7.6:分层 carry 批的属主操作面,与后端 _require_batch_write 同口径:
+ *  场景批 = 平台域(Admin+);个人层批 = 本人;项目层批(含私有空间、公共库)
+ *  = 该项目上表 C 的 carry.batch.manage。授权体系切片 1g 前是「Admin+ ∨
+ *  本人 ∨ 项目管理员角色快照(auth.projects)∨ 本人的私有空间」两套判定 ——
+ *  角色快照变更后不刷新会误判;平台 admin 不是项目管理员时也出操作面,而
+ *  后端自切片 1c 起写批不旁路(点下去 403)。 */
 const canOperate = computed(() => {
-  if (auth.can('ops.write')) return true
   const d = detail.value
-  if (!d?.carryScope) return false
+  if (!d?.carryScope) return auth.can('ops.write')
   if (d.carryScope === 'user') return d.carryScopeId === auth.currentUser?.id
-  if (d.carryScope === 'project') {
-    const scopeId = d.carryScopeId
-    if (scopeId != null && ownPrivateSpaceIds.value.has(scopeId)) return true
-    return auth.projects.some(
-      (p) => p.id === scopeId && p.role === 'admin')
-  }
-  return false
+  return d.carryScopeId != null && batchManagePids.value.has(d.carryScopeId)
 })
 const selectedOps = ref<OpOut[]>([])
 const constructOpen = ref(false)
@@ -393,7 +388,7 @@ defineExpose({ selectedOps, startMerge })
 
 onMounted(() => {
   void reload()
-  void loadOwnPrivateSpaces()
+  void loadBatchManageProjects()
 })
 </script>
 

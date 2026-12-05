@@ -66,7 +66,7 @@ async function mountTab(projectId: number) {
     await router.isReady()
   }
   return mount(ProjectScenariosTab, {
-    props: { projectId, canWrite: true },
+    props: { projectId, canCreate: true },
     global: { plugins: [router] },
   })
 }

@@ -35,7 +35,7 @@ vi.mock('@/api/projects', () => ({
   patchProjectSettings: vi.fn(),
   getSlotStatus: vi.fn().mockResolvedValue({ slots: [] }),
   getInstanceCredentialMatches: vi.fn().mockResolvedValue(
-    { envId: null, canManage: false, instances: [] }),
+    { envId: null, instances: [] }),
   listMembers: vi.fn().mockResolvedValue([]),
   addMember: vi.fn(),
   patchMember: vi.fn(),
@@ -64,7 +64,7 @@ vi.mock('@/api/project_tokens', () => ({
   createProjectToken: vi.fn(),
 }))
 vi.mock('@/api/project_credentials', () => ({
-  listProjectCredentials: vi.fn().mockResolvedValue({ items: [], canManage: false }),
+  listProjectCredentials: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/api/scenario-composer', () => ({
   listScenarios: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
@@ -153,7 +153,7 @@ vi.mock('@/api/service-aliases', () => ({
   listAllAliases: vi.fn().mockResolvedValue([]),
 }))
 vi.mock('@/api/project_credentials', () => ({
-  listProjectCredentials: vi.fn().mockResolvedValue({ items: [], canManage: false }),
+  listProjectCredentials: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -163,9 +163,11 @@ vi.mock('@/utils/errorFallback', () => ({
 }))
 
 const PUB = { id: 1, name: '公共', kind: 'public', description: '', memberCount: 0,
-  myRole: null, canManage: false }
+  myRole: null, behaviors: { 'project.read': true, 'carry.read': true } }
 const MINE = { id: 7, name: '我的项目', kind: 'normal', description: 'd', memberCount: 2,
-  myRole: 'member', canManage: false, scenarioCount: 3, suiteCount: 1, taskCount: 2,
+  myRole: 'member', scenarioCount: 3, suiteCount: 1, taskCount: 2,
+  behaviors: { 'project.read': true, 'member.read': true, 'content.create': true,
+    'content.write': true, 'execute': true },
   defaultEnvironmentId: null, defaultEnvironmentName: null }
 
 /** ProjectContext fixture(切片 11:Layout 只吃 context,不再 getProject)。 */
@@ -193,22 +195,24 @@ function ctxOf(partial: Partial<ProjectContext> & { id: number }): ProjectContex
   }
   const permsByKind: Record<string, Record<string, boolean>> = {
     normal: {
-      'project.read': true, 'project.content.write': true, 'project.execute': true,
-      'project.member.manage': false, 'project.update': false, 'project.delete': false,
-      'project.token.manage': false, 'project.govern': false,
-      'project.credential.manage': false,
+      'project.read': true, 'member.read': true,
+      'content.create': true, 'content.write': true, 'execute': true,
+      'member.manage': false, 'project.update': false, 'project.delete': false,
+      'token.manage': false, 'public.govern': false,
+      'credential.manage': false,
     },
     admin: {
-      'project.read': true, 'project.content.write': true, 'project.execute': true,
-      'project.member.manage': true, 'project.update': true, 'project.delete': false,
-      'project.token.manage': true, 'project.govern': false,
-      'project.credential.manage': true,
+      'project.read': true, 'member.read': true,
+      'content.create': true, 'content.write': true, 'execute': true,
+      'member.manage': true, 'project.update': true, 'project.delete': false,
+      'token.manage': true, 'public.govern': false,
+      'credential.manage': true,
     },
     public: {
-      'project.read': true, 'project.content.write': false, 'project.execute': false,
-      'project.member.manage': false, 'project.update': false, 'project.delete': false,
-      'project.token.manage': false, 'project.govern': false,
-      'project.credential.manage': false,
+      'project.read': true, 'content.create': false, 'content.write': false, 'execute': false,
+      'member.manage': false, 'project.update': false, 'project.delete': false,
+      'token.manage': false, 'public.govern': false,
+      'credential.manage': false,
     },
   }
   const perms = kind === 'normal' && partial.effectivePermissions
@@ -227,10 +231,11 @@ function ctxOf(partial: Partial<ProjectContext> & { id: number }): ProjectContex
 const MINE_ADMIN_CTX = ctxOf({
   id: 7,
   effectivePermissions: {
-    'project.read': true, 'project.content.write': true, 'project.execute': true,
-    'project.member.manage': true, 'project.update': true, 'project.delete': false,
-    'project.token.manage': true, 'project.govern': false,
-    'project.credential.manage': true,
+    'project.read': true, 'member.read': true,
+    'content.create': true, 'content.write': true, 'execute': true,
+    'member.manage': true, 'project.update': true, 'project.delete': false,
+    'token.manage': true, 'public.govern': false,
+    'credential.manage': true,
   },
 })
 
@@ -316,6 +321,43 @@ describe('ProjectsView — 项目列表', () => {
     w.unmount()
   })
 
+  it('卡片 ⋯ 菜单的每一项读 behaviors 里自己那一个键(授权体系切片 1g)', async () => {
+    const cases = [
+      // 项目管理员:编辑 / 成员管理在;删除要另带运维位(夹具未带)→ 不在
+      { id: 21, over: { myRole: 'admin', behaviors: { 'project.update': true, 'member.manage': true } },
+        menu: true, edit: true, members: true, del: false },
+      // 只读成员:三项都没有 → 整卡不出 ⋯
+      { id: 22, over: { myRole: 'user', behaviors: { 'project.update': false, 'member.manage': false } },
+        menu: false, edit: false, members: false, del: false },
+      // 私有空间属主:编辑在、删除在;私有空间没有成员管理(此前合成位 canManage
+      // 会出一条点进去不存在的「成员管理」)
+      { id: 23, over: { kind: 'private', myRole: null, behaviors: { 'project.update': true, 'project.delete': true } },
+        menu: true, edit: true, members: false, del: true },
+      // 默认空间:位为真,但端点必 409 default_space_protected —— 不出必然失败的入口
+      { id: 24, over: { kind: 'private', isDefault: true, myRole: null,
+        behaviors: { 'project.update': true, 'project.delete': true } },
+        menu: true, edit: true, members: false, del: false },
+    ]
+    const inBody = (tid: string) => !!document.body.querySelector(`[data-testid="${tid}"]`)
+    for (const c of cases) {
+      vi.mocked(projectsApi.listProjects).mockResolvedValue(
+        [PUB, { ...MINE, ...c.over, id: c.id }] as never)
+      const w = await mountView(ProjectsView, { isAdmin: true })
+      // 公共库整卡不出菜单(表 C 给平台 Admin+ 的公共库 member.manage 不是成员管理)
+      expect(w.find('[data-testid="prj-more-1"]').exists()).toBe(false)
+      const more = w.find(`[data-testid="prj-more-${c.id}"]`)
+      expect(more.exists()).toBe(c.menu)
+      if (c.menu) {
+        await more.trigger('click')
+        await flushPromises()
+        expect(inBody(`prj-edit-${c.id}`)).toBe(c.edit)
+        expect(inBody(`prj-members-${c.id}`)).toBe(c.members)
+        expect(inBody(`prj-del-${c.id}`)).toBe(c.del)
+      }
+      w.unmount()
+    }
+  })
+
   it('?create=1 自动打开新建项目并清理查询参数', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
     const router = makeRouter()
@@ -345,16 +387,20 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
     w.unmount()
   })
 
-  it('access 模块:member.manage 才见成员页签;页签 = ?tab= 持久', async () => {
+  it('access 模块:成员页签对全体成员开放(member.read);令牌页签读 token.manage;页签 = ?tab= 持久', async () => {
     const { w } = await mountLayout('/projects/7/access?tab=members', MINE_ADMIN_CTX)
     expect(w.find('[data-testid="prj-access-tab-members"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-members-panel"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-add-open"]').exists()).toBe(true)   // 管理员:有添加成员
     expect(w.find('[data-testid="prj-access-tab-tokens"]').exists()).toBe(true)
     w.unmount()
 
-    // 普通成员:members/tokens 页签按权限隐藏,promotions 可见
+    // 普通成员:成员页签可读(授权体系切片 1g 前只对项目管理员显示,与后端不一致),
+    // 但没有管理动作;tokens 页签按权限隐藏,promotions 可见
     const { w: w2 } = await mountLayout('/projects/7/access', ctxOf({ id: 7 }))
-    expect(w2.find('[data-testid="prj-access-tab-members"]').exists()).toBe(false)
+    expect(w2.find('[data-testid="prj-access-tab-members"]').exists()).toBe(true)
+    expect(w2.find('[data-testid="prj-members-panel"]').exists()).toBe(true)
+    expect(w2.find('[data-testid="prj-add-open"]').exists()).toBe(false)
     expect(w2.find('[data-testid="prj-access-tab-promotions"]').exists()).toBe(true)
     expect(w2.find('[data-testid="prj-access-tab-tokens"]').exists()).toBe(false)
     w2.unmount()

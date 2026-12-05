@@ -1,8 +1,9 @@
 """01-03 §4.2 回归:套件能力投影按普通/公共项目分权。
 
-普通项目非属主成员:``access='member'``,canEdit/canRun 随表 B 真值,
-canShare 恒 False(分享是行属主单判);公共读者只读不变量 7。行级
-能力位(``capabilities``)的逐格矩阵在 tests/test_row_caps.py。
+普通项目非属主成员:行级能力位 ``capabilities`` 的 edit / run 随表 B
+真值,share 恒 False(分享是行属主单判);公共读者只读不变量 7。详情
+旧的 access / canEdit / canRun / canShare 投影随授权体系切片 1g 退役 ——
+入口显隐一律读能力位(单源)。逐格矩阵在 tests/test_row_caps.py。
 """
 from __future__ import annotations
 
@@ -12,6 +13,9 @@ from app.models.user import User
 from sqlalchemy import select
 
 from tests.helpers import register_and_login, role_headers
+
+#: 套件详情退役的旧投影键(授权体系切片 1g;入口显隐改读 capabilities)
+RETIRED = ("access", "canEdit", "canRun", "canShare")
 
 
 async def _mk_project(name: str, *, members: dict[str, str]) -> int:
@@ -55,22 +59,25 @@ async def test_project_member_capability_matrix(client):
             db.add(ProjectMember(project_id=pid, user_id=uid, role=role))
         await db.commit()
 
+    def caps(d: dict) -> dict:
+        """详情的能力位;顺带钉住旧投影的四个键不再下发(切片 1g)。"""
+        for retired in RETIRED:
+            assert retired not in d, retired
+        return d["capabilities"]
+
     owner_h = await register_and_login(client, "sp_own1", "pw123456")
-    d = await _detail(client, owner_h, sid)
-    assert d["access"] == "owner" and d["canEdit"] and d["canRun"] and d["canShare"]
+    c = caps(await _detail(client, owner_h, sid))
+    assert (c["edit"], c["run"], c["share"]) == (True, True, True), c
 
     # 项目管理员 / 项目成员(表 B contributor):可写可跑,无分享位
+    # (跨区复制策略未定:不给必然失败的入口位)
     for h in (padm, mem):
-        d = await _detail(client, h, sid)
-        assert d["access"] == "member", d
-        assert d["canEdit"] is True and d["canRun"] is True
-        assert d["canShare"] is False, "跨区复制策略未定:不给必然失败入口"
+        c = caps(await _detail(client, h, sid))
+        assert (c["edit"], c["run"], c["share"]) == (True, True, False), c
 
     # 项目只读用户(user 角色):可跑不可写(表 B run=member / write=contributor)
-    d = await _detail(client, usr, sid)
-    assert d["access"] == "member"
-    assert d["canRun"] is True and d["canEdit"] is False
-    assert d["canShare"] is False
+    c = caps(await _detail(client, usr, sid))
+    assert (c["run"], c["edit"], c["share"]) == (True, False, False), c
 
 
 async def test_project_member_fork_passes_read_gate(client):
@@ -88,8 +95,9 @@ async def test_project_member_fork_passes_read_gate(client):
         await db.commit()
     # 成员视角:详情可读(读闸表 B member)、可复制、无分享位
     d = await _detail(client, mem_h, sid)
-    assert d["access"] == "member" and d["canShare"] is False
+    assert not set(RETIRED) & set(d)
     assert d["capabilities"]["copy"] is True
+    assert d["capabilities"]["share"] is False
     # fork 过读闸;空套件 = 资源约束(非鉴权拒绝)
     r = await client.post(f"/api/suites/{sid}/fork", headers=mem_h)
     assert r.status_code == 409, r.text
@@ -97,6 +105,16 @@ async def test_project_member_fork_passes_read_gate(client):
     # 非成员:不可见 → 404
     assert (await client.post(
         f"/api/suites/{sid}/fork", headers=outsider)).status_code == 404
+
+
+async def test_detail_schema_dropped_retired_projection(client):
+    """切片 1g:详情形态只带 capabilities —— OpenAPI 的 SuiteDetailOut
+    不再有 access / canEdit / canRun / canShare(前端类型由同一份契约生成)。"""
+    from app.main import app
+
+    props = app.openapi()["components"]["schemas"]["SuiteDetailOut"]["properties"]
+    assert not set(RETIRED) & set(props)
+    assert "capabilities" in props
 
 
 async def test_non_member_detail_404(client):

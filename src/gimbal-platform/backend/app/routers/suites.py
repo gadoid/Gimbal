@@ -181,62 +181,6 @@ async def _latest_runs_by_suite(
     return latest
 
 
-async def zone_member_pids(db, user_id):
-    from ..services.zone import my_project_roles
-
-    return await my_project_roles(db, user_id)
-
-
-async def _access_and_caps(
-    db: AsyncSession, user: CurrentUser, suite: Suite,
-) -> dict:
-    """§7.6 判定投影(重构方案:前端不自己推导角色)。调用前读闸
-    须已过;access 为 None 仅发生在私有非属主(项目成员经表 B member
-    在读闸放行,此处补投影)。admin 与公共读者同权(Admin+ 仅
-    剩下架公共对象,服务端 public_admin 判定,不进此投影)。
-
-    修前「project_id 非空即 public」是普通
-    项目概念诞生前的投影 —— 普通项目非属主成员被误标公共只读
-    (canEdit/canRun 恒 False,而写闸走表 B contributor 放行),且前端
-    按 access='public' 渲染的「复制到我的」在普通项目 fork 404
-    (必然失败入口)。修后:普通项目 = access 'member',edit/run 随
-    表 B 真值;公共项目读者维持只读(先复制再跑,不变量 7)。"""
-    from ..services.zone import my_private_projects, public_project_id
-    from ._ownership import can
-
-    if suite.project_id in await my_private_projects(db, user.id):
-        access = "owner"        # 私有空间所有者(真实所有权)
-    elif suite.owner_id == user.id:
-        # 创建人位(普通/公共项目内容的维护与入口提示;实际写权仍由
-        # 表 B 把关 —— 被移出项目的创建人可见性先行 404)
-        access = "owner"
-    elif suite.project_id == await public_project_id(db):
-        access = "public"
-    elif suite.project_id in await zone_member_pids(db, user.id):
-        access = "member"
-    else:
-        access = None
-    if access is None:
-        return {}
-    if access == "member":
-        return {
-            "access": "member",
-            # 表 B suite.write = contributor(项目可写角色)/ run = member
-            "canEdit": await can(db, user, "suite", "write", suite),
-            "canRun": await can(db, user, "suite", "run", suite),
-            # 跨区复制策略未定(普通项目非属主 fork 404)—— 不给
-            # 必然失败的入口位
-            "canShare": False,
-        }
-    return {
-        "access": access,
-        # 写 = 属主(表 B suite.write);public 先复制再跑(不变量 7)
-        "canEdit": access == "owner",
-        "canRun": access == "owner",
-        "canShare": access == "owner",
-    }
-
-
 async def _detail_out(
     db: AsyncSession, user: CurrentUser, suite: Suite,
     members: list[SuiteMember] | None = None,
@@ -257,8 +201,6 @@ async def _detail_out(
         capabilities=caps.capabilities,
         hasPublicCopy=caps.has_public_copy,
     )
-    for k, v in (await _access_and_caps(db, user, suite)).items():
-        setattr(out, k, v)
     return out
 
 

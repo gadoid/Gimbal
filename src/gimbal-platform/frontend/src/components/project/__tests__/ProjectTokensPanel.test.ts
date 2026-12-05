@@ -2,7 +2,9 @@
  * ProjectTokensPanel / ProjectMembersPanel —— authz M2b。
  * Q2 项目令牌:列表(负责人 / 失格提示)、签发(范围 = 别名 + 项目凭证,
  * 负责人缺省本人)、待确认负责人本人见「确认接任」。
- * Q1 项目用户:成员角色下拉含「项目用户」,改角色下发 role='user'。
+ * Q1 项目用户:成员角色下拉含「项目用户」,改角色下发 role='user'(管理动作
+ * 由父级按表 C member.manage 传入 canManage —— 授权体系切片 1g 起成员列表
+ * 对全体成员开放,管不了的只看徽章)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
@@ -108,7 +110,7 @@ describe('Q1 成员角色:项目用户(DP-05 文案 = 只读成员)', () => {
     const patch = vi.spyOn(projectsApi, 'patchMember')
       .mockResolvedValue({ ...MEMBERS[2], role: 'user' } as never)
     const w = mount(ProjectMembersPanel, {
-      props: { projectId: 3, projectName: 'P' },
+      props: { projectId: 3, projectName: 'P', canManage: true },
     })
     await flushPromises()
     const sel = w.find('[data-testid="prj-role-3"]')

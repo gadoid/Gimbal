@@ -65,7 +65,7 @@
               </td>
               <td class="ac-nowrap">{{ (b as any).operatorName || '—' }}</td>
               <td class="mono ac-nowrap">{{ formatDate(b.createdAt) }}</td>
-              <td v-if="auth.can('ops.write') || ownsScopedBatch(b)" class="ac-center">
+              <td v-if="canReadBatch(b)" class="ac-center">
                 <router-link :to="`/adaptations/batches/${b.batchId}`" class="ac-link">详情</router-link>
               </td>
             </tr>
@@ -147,6 +147,7 @@ import { toast } from '@/utils/toast'
 import * as api from '@/api/adaptations'
 import type { BatchOut } from '@/api/adaptations'
 import { getDrift, type ServiceDrift } from '@/api/carry'
+import { listProjects } from '@/api/projects'
 import {
   canGenerateCarryBatch, checkedServices, driftCheckOptions,
   hasCarryDrift, parseCarryChecked,
@@ -224,13 +225,28 @@ function formatDate(iso: string): string {
   try { return new Date(iso).toLocaleDateString() } catch { return iso }
 }
 
-/** S7.6:分层 carry 批属主(个人层 = 本人 / 项目层 = 本人任项目管理员)
- * 也给「详情」入口(后端 _require_batch_access 同口径)。 */
-function ownsScopedBatch(b: BatchOut): boolean {
+/** 有资格操作其 carry 批的项目(表 C carry.batch.manage:私有空间属主 /
+ *  项目管理员 / 公共库 = Admin+)。项目列表与 listProjects 同源可见,每行带
+ *  behaviors;授权体系切片 1g 前读 /auth/me 里的项目角色快照 —— 角色变更后
+ *  不刷新会误判,也漏了私有空间属主。 */
+const batchManagePids = ref<ReadonlySet<number>>(new Set())
+
+async function loadBatchManageProjects(): Promise<void> {
+  try {
+    const rows = await listProjects()
+    batchManagePids.value = new Set(
+      rows.filter((p) => p.behaviors['carry.batch.manage'] === true).map((p) => p.id))
+  } catch { /* 取不到按「没有资格」处理;后端闸照旧,只是不出入口 */ }
+}
+
+/** 批次「详情」入口,与后端 _require_batch_read 同口径:Admin+ 读不设限
+ *  (场景批 = 平台域);分层 carry 批 = 个人层本人 ∨ 项目层该项目上的
+ *  carry.batch.manage(读 = 资格,不看生命周期)。 */
+function canReadBatch(b: BatchOut): boolean {
+  if (auth.can('ops.write')) return true
   if (!b.carryScope) return false
   if (b.carryScope === 'user') return b.carryScopeId === auth.currentUser?.id
-  return auth.projects.some(
-    (p) => p.id === b.carryScopeId && p.role === 'admin')
+  return b.carryScopeId != null && batchManagePids.value.has(b.carryScopeId)
 }
 
 // ── carry 漂移面板 ──────────────────────────────────────────────
@@ -300,6 +316,7 @@ async function openCarryBatchFromDrift(): Promise<void> {
 onMounted(() => {
   void loadBatches(auth.can('ops.write') ? undefined : 'mine')
   if (auth.can('ops.write')) void loadCarryDrift()
+  void loadBatchManageProjects()
 })
 </script>
 

@@ -512,7 +512,8 @@ describe('Sidebar — 项目身份区(项目页头卡的项目名/logo/统计项
     expect(wrapper.get('[data-testid="prj-vis-badge"]').text()).toBe('私有空间')
     expect(wrapper.find('[data-testid="prj-default-badge"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="prj-status-badge"]').exists()).toBe(false) // active 不出状态徽章
-    expect(wrapper.get('[data-testid="prj-meta"]').text()).toBe('默认环境 未设置 · 只读')
+    // 私有空间进入者即属主:摘要读 myRole / kind(授权体系切片 1g)
+    expect(wrapper.get('[data-testid="prj-meta"]').text()).toBe('默认环境 未设置 · 属主(可写)')
 
     expect(wrapper.get('[data-testid="prj-stat-scenarios"]').text()).toBe('12')
     expect(wrapper.get('[data-testid="prj-stat-suites"]').text()).toBe('4')
@@ -646,15 +647,15 @@ describe('Sidebar — 项目身份区(项目页头卡的项目名/logo/统计项
   })
 
   it('文案②:权限摘要按空间语义取名 —— 私有空间属主显示「属主(可写)」,协作项目角色文案不变', async () => {
-    // 私有空间属主(后端投影:read / update / delete / execute / content.write,
-    // 无 member.manage)—— 此前落到 content.write 分支被叫成「开发者(可写)」
+    // 私有空间属主(不落成员行,myRole = null;表 C:read / update / delete /
+    // execute / content.*)—— 此前落到 content.write 分支被叫成「开发者(可写)」
     const owner = await mountSidebar({
       path: '/projects/18/scenarios',
       project: {
         ...context('private'),
         effectivePermissions: {
           'project.read': true, 'project.update': true, 'project.delete': true,
-          'project.execute': true, 'project.content.write': true,
+          'execute': true, 'content.create': true, 'content.write': true,
         },
       },
     })
@@ -663,13 +664,13 @@ describe('Sidebar — 项目身份区(项目页头卡的项目名/logo/统计项
     expect(owner.get('[data-testid="prj-meta"]').text()).not.toContain('开发者')
     owner.unmount()
 
-    // 协作项目的开发者:同一 content.write 分支,文案不变
+    // 协作项目的开发者(角色文案读 myRole):文案不变
     const member = await mountSidebar({
       path: '/projects/7/scenarios',
       project: {
-        ...context('normal'), id: 7, name: '团队项目',
+        ...context('normal'), id: 7, name: '团队项目', myRole: 'member',
         effectivePermissions: {
-          'project.read': true, 'project.execute': true, 'project.content.write': true,
+          'project.read': true, 'execute': true, 'content.create': true, 'content.write': true,
         },
       },
     })

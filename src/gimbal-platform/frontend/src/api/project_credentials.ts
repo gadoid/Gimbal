@@ -3,18 +3,19 @@
  *
  * 契约对齐后端 app/routers/project_credentials.py(registry 重构对称化):
  * - 项目凭证 = 归属项目的登录账户(auth_accounts.project_id;system,
- *   env, username) 唯一;只有项目管理员(∨ Admin+)能写,成员只读且
- *   **无用户名**(username='',密码恒掩码;无明文出口);
+ *   env, username) 唯一;只有项目管理员能写(表 C credential.manage,
+ *   Admin+ 不旁路),成员只读且 **无用户名**(username='',密码恒掩码;
+ *   无明文出口);
  * - 一处改密处处生效(条目 ref 共享);登录地址在环境×系统实例;
  * - 公共项目 409 public_project_no_credentials(无成员,凭证无意义)。
  */
 import http from './http'
 import type { AuthSession, AuthSessionCreateIn, AuthSessionPatchIn, TestResult } from './auth_sessions'
 
+/** 列表回包。面级 canManage 随授权体系切片 1g 退役:写面的显隐读项目
+ *  context 的 credential.manage(与后端写门同一个键)。 */
 export interface ProjectCredentialList {
   items: AuthSession[]
-  /** 请求者能否维护(项目管理员 ∨ Admin+)—— 前端据此显隐写面 */
-  canManage: boolean
 }
 
 function base(projectId: number): string {

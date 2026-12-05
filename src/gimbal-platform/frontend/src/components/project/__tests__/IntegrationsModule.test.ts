@@ -40,17 +40,21 @@ vi.mock('@/utils/toast', () => ({
 }))
 
 function ctxOf(over: Partial<ProjectContext> = {}): ProjectContext {
+  // 表 C 的扩张档键(integration.create / manage / execute)归档起由后端投影
+  // 冻结为假 —— 夹具按同一口径给值(组件不再自己判活跃)
+  const status = over.status ?? 'active'
+  const live = status === 'active'
   return {
     id: 7,
     uid: 'p-7',
     kind: 'normal',
     name: '订单项目',
     isDefault: false,
-    status: 'active',
+    status,
     effectivePermissions: {
       'project.read': true,
-      'project.content.write': true,
-      'project.execute': true,
+      'integration.create': live, 'integration.manage': live,
+      'execute': live,
     },
     capabilities: { integration_template: true, execution: true },
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
@@ -163,7 +167,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
     w.unmount()
   })
 
-  it('创建按钮 = integration_template ∩ 项目写权 ∩ active', async () => {
+  it('创建按钮 = integration_template ∩ integration.create(归档由投影冻结)', async () => {
     let { w } = await mountModule()
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(true)
     w.unmount()
@@ -175,7 +179,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
     w.unmount()
 
     ;({ w } = await mountModule(ctxOf({
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': true },
+      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': true },
     })))
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(false)
     w.unmount()
@@ -219,7 +223,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
     ])
     const { w } = await mountModule(ctxOf({
       kind: 'public',
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
       capabilities: { integration_template: true, execution: false },
     }))
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(false)
@@ -235,7 +239,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
   it('归档项目只读:创建/执行/暂停/删除/解绑均收起,详情保留', async () => {
     const { w } = await mountModule(ctxOf({
       status: 'archived',
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
     }))
     expect(w.find('[data-testid="prj-task-readonly"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(false)
@@ -286,7 +290,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
     ])
     const { w } = await mountModule(ctxOf({
       kind: 'public',
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
       capabilities: { integration_template: true, execution: false },
     }))
     await w.find('[data-testid="prj-task-sub-42"]').trigger('click')
@@ -310,7 +314,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
     vi.mocked(api.unsubscribeIntegrationTask).mockResolvedValue(undefined)
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { w } = await mountModule(ctxOf({
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': true },
+      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': true },
     }))
     await w.find('[data-testid="prj-task-pause-42"]').trigger('click')
     await flushPromises()
@@ -324,7 +328,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
 
   it('项目用户只读 + 执行:无创建/删除,可执行已有订阅任务', async () => {
     const { w } = await mountModule(ctxOf({
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': true },
+      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': true },
     }))
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(false)
@@ -341,7 +345,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
       taskOf({ id: 43, name: '他人任务', canManage: false, subscribed: true }),
     ])
     const { w } = await mountModule(ctxOf({
-      effectivePermissions: { 'project.read': true, 'project.content.write': true, 'project.execute': true },
+      effectivePermissions: { 'project.read': true, 'integration.create': true, 'integration.manage': true, 'execute': true },
     }))
     // 有项目写权 + 是模板管理者:删除在,但没订阅就没有暂停入口
     expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(true)

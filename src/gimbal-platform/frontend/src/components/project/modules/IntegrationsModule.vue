@@ -1,6 +1,7 @@
 <!-- IntegrationsModule.vue — 项目集成任务模块。
-     创建/管理受 integration_template + 项目写权约束;执行另受 execution
-     能力与活跃状态约束(Public 无执行能力,归档项目只读)。 -->
+     新建受 integration_template 能力 + 表 C integration.create 约束,管理
+     (解绑 / 删除)读 integration.manage(与后端两道门同键);执行另受
+     execution 能力约束(Public 无执行能力;归档起两个键由投影冻结,只读)。 -->
 <template>
   <div class="list-frame__fill">
     <div class="slib-toolbar">
@@ -205,12 +206,17 @@ const router = useRouter()
 const formatTime = shortDateTime
 
 const projectId = computed(() => props.context.id)
+/** 新建集成任务 = 模板能力 ∧ 表 C integration.create(私有空间属主 / 普通
+ *  项目可写角色;授权体系切片 1g 改读这一个键,与后端创建门同键)。 */
 const canCreate = computed(() =>
   props.context.capabilities['integration_template'] === true
-  && props.context.effectivePermissions['project.content.write'] === true
-  && props.context.status === 'active')
-/** 模板/订阅写面:项目写权 + 模板能力 + 活跃;归档只读。 */
-const canManageProject = computed(() => canCreate.value)
+  && props.context.effectivePermissions['integration.create'] === true)
+/** 模板写面(解绑 / 删除)= 模板能力 ∧ 表 C integration.manage(切片 1f:
+ *  普通项目由属主制改为可写角色制,与后端管理门同键)。两个键都是扩张档,
+ *  归档起由投影冻结为假,不再另判活跃。 */
+const canManageProject = computed(() =>
+  props.context.capabilities['integration_template'] === true
+  && props.context.effectivePermissions['integration.manage'] === true)
 /** 订阅 / 退订属于个人执行面:活跃项目内可操作自己的实例(暂停 / 恢复的
  *  判据另见 utils/integrationSubscription)。 */
 const canManageSubscription = computed(() => props.context.status === 'active')

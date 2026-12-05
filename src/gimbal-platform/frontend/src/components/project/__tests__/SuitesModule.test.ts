@@ -72,7 +72,7 @@ function suiteItem(
 function ctxOf(kind: 'private' | 'normal' | 'public'): ProjectContext {
   return {
     id: 5, uid: 'pc-5', kind, name: '项目', isDefault: kind === 'private',
-    status: 'active', effectivePermissions: { 'project.content.write': kind !== 'public' },
+    status: 'active', effectivePermissions: { 'content.create': kind !== 'public', 'content.write': kind !== 'public' },
     capabilities: {}, configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
   }
 }

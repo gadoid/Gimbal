@@ -6,7 +6,8 @@
   (表 C ``content.create`` / ``promotion.request``;授权体系切片 1d / 1e,
   角色域码退役);改 / 删项目场景 403;
 * 成员管理:可加为 / 改为项目用户;管理员降级为项目用户同样过「最后
-  一个管理员」保护;``canWrite`` 输出三态。
+  一个管理员」保护;详情 ``behaviors["content.write"]`` 输出三态
+  (授权体系切片 1g:canWrite / canManage 投影退役)。
 表 B 全叉积在 test_authz_matrix_b(``{_P: "user"}`` 主体)。
 """
 
@@ -125,11 +126,13 @@ class TestMemberManagement:
                               json={"userId": uid_u, "role": "user"})
         assert r.status_code in (200, 201), r.text
         assert r.json()["role"] == "user"
-        # canWrite:管理员 True / 项目用户 False
+        # 项目内写权(表 C content.write):管理员 True / 项目用户 False
         assert (await client.get(f"/api/projects/{pid}", headers=h_a)
-                ).json()["canWrite"] is True
+                ).json()["behaviors"]["content.write"] is True
         out = (await client.get(f"/api/projects/{pid}", headers=h_u)).json()
-        assert out["myRole"] == "user" and out["canWrite"] is False
+        assert out["myRole"] == "user"
+        assert out["behaviors"]["content.write"] is False
+        assert "canWrite" not in out and "canManage" not in out   # 旧投影退役
         # 唯一管理员降级为项目用户 → 拒绝(最后一个管理员)
         r = await client.patch(f"/api/projects/{pid}/members/{uid_a}",
                                headers=h_a, json={"role": "user"})

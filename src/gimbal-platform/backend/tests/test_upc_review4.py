@@ -9,15 +9,17 @@ from httpx import AsyncClient
 from sqlalchemy import select, text as sa_text
 
 from app.core import db as db_module
-from tests.helpers import make_draft, mk_normal_project, register_and_login, \
-    role_headers, seed_legacy_users
+from tests.helpers import (
+    context_behaviors, make_draft, mk_normal_project, register_and_login,
+    role_headers, seed_legacy_users,
+)
 
 
 # ── P1-1:归档项目 remove_member 与投影 ─────────────────────────────
 
 async def test_archived_project_blocks_remove_member(client: AsyncClient):
     """修前 remove 缺 active 闸:归档后仍可撤销成员访问并联动暂停实例。
-    收口后与 add/patch 同口径 409;列表 canManage 投影同步 False。"""
+    收口后与 add/patch 同口径 409;详情 behaviors 的 member.manage 同步 False。"""
     from app.models.project import Project
     from sqlalchemy import update as sa_update
 
@@ -37,10 +39,11 @@ async def test_archived_project_blocks_remove_member(client: AsyncClient):
                             headers=h_own)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "project_not_active"
-    # 读面投影:canManage 收敛 False
+    # 读面投影:member.manage 收敛 False(表 C;canManage 已退役)
     r = await client.get(f"/api/projects/{pid}", headers=h_own)
     assert r.status_code == 200, r.text
-    assert r.json()["canManage"] is False
+    assert r.json()["behaviors"]["member.manage"] is False
+    assert "canManage" not in r.json()
 
 
 # ── P1-2:归档项目凭证管理写 ────────────────────────────────────────
@@ -48,7 +51,7 @@ async def test_archived_project_blocks_remove_member(client: AsyncClient):
 async def test_archived_project_blocks_credential_writes(
         client: AsyncClient):
     """运行时探针已证修前归档项目新建凭证 201。收口后四类写(经统一
-    _manage_gate)409 project_not_active;列表 canManage False。"""
+    _manage_gate)409 project_not_active;context 的 credential.manage False。"""
     from app.models.project import Project
     from sqlalchemy import update as sa_update
 
@@ -74,7 +77,9 @@ async def test_archived_project_blocks_credential_writes(
     assert r.json()["detail"]["code"] == "project_not_active"
     r = await client.get(f"/api/projects/{pid}/credentials", headers=h_own)
     assert r.status_code == 200, r.text
-    assert r.json()["canManage"] is False
+    assert "canManage" not in r.json()
+    assert (await context_behaviors(client, h_own, pid)
+            )["credential.manage"] is False
 
 
 # ── P2-3:资产包 schemeId 唯一 + selection 形状 ─────────────────────

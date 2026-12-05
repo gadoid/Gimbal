@@ -66,17 +66,17 @@
               <DropdownMenuTrigger class="more-btn" aria-label="项目操作" :data-testid="`prj-more-${p.id}`">⋯</DropdownMenuTrigger>
               <DropdownMenuContent align="end" class="sl-menu">
                 <DropdownMenuItem
-                  v-if="p.canManage && p.kind !== 'public'"
+                  v-if="canEditInfo(p)"
                   class="sl-menu-item" :data-testid="`prj-edit-${p.id}`"
                   @click="openEdit(p)"
                 >编辑信息</DropdownMenuItem>
                 <DropdownMenuItem
-                  v-if="p.canManage && p.kind !== 'public'"
+                  v-if="canManageMembers(p)"
                   class="sl-menu-item" :data-testid="`prj-members-${p.id}`"
                   @click="openMembers(p)"
                 >成员管理</DropdownMenuItem>
                 <DropdownMenuItem
-                  v-if="canCreate && p.kind !== 'public'"
+                  v-if="canDeleteProject(p)"
                   class="sl-menu-item danger" :data-testid="`prj-del-${p.id}`"
                   @click="removeProject(p)"
                 >删除项目</DropdownMenuItem>
@@ -254,9 +254,23 @@ function open(p: ProjectOut): void {
   void router.push(`/projects/${p.id}`)
 }
 
-// ── 卡片 ⋯ 菜单(编辑/成员/删除;公共项目后端保护,入口不展示)─────
+// ── 卡片 ⋯ 菜单(编辑 / 成员管理 / 删除):每一项读列表下发的 behaviors(表 C
+//    的项目级投影)里自己那一个键 —— 授权体系切片 1g 前是 canManage 合成位 +
+//    平台能力。公共库整卡不出菜单:表 C 给平台 Admin+ 的公共库 member.manage
+//    是「清理遗留行」的语义,不是成员管理入口 ─────────────────────────────
+function canEditInfo(p: ProjectOut): boolean {
+  return p.behaviors['project.update'] === true
+}
+function canManageMembers(p: ProjectOut): boolean {
+  return p.kind !== 'public' && p.behaviors['member.manage'] === true
+}
+function canDeleteProject(p: ProjectOut): boolean {
+  // 默认空间不可删是资源约束(端点另判 409 default_space_protected),表 C 的
+  // project.delete 只回答「有没有资格」—— 不出必然失败的入口
+  return p.behaviors['project.delete'] === true && !p.isDefault
+}
 function hasCardMenu(p: ProjectOut): boolean {
-  return Boolean((p.canManage && p.kind !== 'public') || (canCreate.value && p.kind !== 'public'))
+  return canEditInfo(p) || canManageMembers(p) || canDeleteProject(p)
 }
 
 const editOpen = ref(false)

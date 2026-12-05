@@ -83,8 +83,8 @@ function ctxOf(over: Partial<ProjectContext> = {}): ProjectContext {
     status: 'active',
     effectivePermissions: {
       'project.read': true,
-      'project.content.write': true,
-      'project.execute': true,
+      'integration.manage': true,
+      'execute': true,
     },
     capabilities: { integration_template: true, execution: true },
     configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
@@ -153,7 +153,7 @@ describe('IntegrationDetail — 项目集成详情', () => {
   it('Public:保留只读详情,但执行与管理入口全部收起', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
       kind: 'public',
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+      effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': false },
       capabilities: { integration_template: true, execution: false },
     }))
     // 门控②:暂停 / 启动改读订阅者自管判据(本人已订阅 ∧ 活跃),不再靠
@@ -173,7 +173,7 @@ describe('IntegrationDetail — 项目集成详情', () => {
   it('归档项目只读: capabilities 不变,但执行/暂停/删除/解绑均收起', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
       status: 'archived',
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
+      effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': false },
     }))
     const { w } = await mountPage()
     expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
@@ -186,7 +186,7 @@ describe('IntegrationDetail — 项目集成详情', () => {
 
   it('门控②:暂停 / 启动是订阅者自管 —— 无项目写权的订阅者可启动自己的实例(与列表页同源)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
-      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': true },
+      effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': true },
     }))
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
       canManage: false, tokenId: null, tokenName: null,

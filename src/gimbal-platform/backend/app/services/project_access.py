@@ -1,38 +1,36 @@
 """UPC-03(M1):项目可见性与授权关系解析(v2.10 §6)。
 
-三件事,项目列表(GET /projects)、/auth/me、详情与 context、对象读取
-全部同源,AC-51 对照的就是这里:
+项目列表(GET /projects)、/auth/me、详情与 context、对象读取全部同源,
+AC-51 对照的就是这里:
 
 * :func:`visible_projects_clause` —— SQL 可见性谓词(单点):
   private 属主 ∨ normal 成员 ∨ public。**无 Admin+ 全量旁路** —— 平台
   管理员不因平台角色看见他人私有空间(§6 授权矩阵:「Private 其他
   用户(含平台管理员)」全否;§15 /auth/me、/projects 按授权过滤)。
-* :func:`project_relation` —— 关系解析:Owner 是所有权关系(owner_id),
-  Admin 是授权角色(成员行);同一事实不重复存储。
-* :func:`effective_permissions` —— 主体 × 容器的有效权限投影(§9
-  ProjectContext.effectivePermissions);能力开关(§7 矩阵)由
-  :mod:`app.policies` 独立求值,二者相乘才是最终判定,此处不重复登记。
+* :func:`can_view_project` —— 逐项目的可见判定,与上面的谓词同口径。
+* :func:`relation_of_project` —— 免查成员表的关系投影(私有空间所有权 /
+  公共库读者);表 B 的 owner 谓词与私有空间创建门共用本判定。
 
-对象级权限(场景/套件 CRUD)仍走 routers/_ownership.py 表 B,M2
-资源迁移时统一收编;本模块先立项目级口径。
+主体 × 容器的有效权限(§9 ProjectContext.effectivePermissions、
+``ProjectOut.behaviors``)不再在这里手写:授权体系切片 1g 起读表 C 的
+项目级投影 ``authz.project_behaviors()``,与各端点的门是同一份登记。
+
+对象级权限(场景/套件 CRUD)仍走 routers/_ownership.py 表 B 与行能力位。
 """
 from __future__ import annotations
-
-from typing import Any
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..models.project import Project, ProjectMember
-from ..routers._ownership import has_capability
 from . import zone
 
 
 def relation_of_project(project: Project, user_id: int) -> str | None:
-    """免查成员表的同步关系投影(private 所有权 / public_reader);
-    normal 的成员关系须查角色表,走 :func:`project_relation`。表 B
-    owner 谓词与私有空间创建门共用本判定(所有权比较单点)。"""
+    """免查成员表的同步关系投影(private 所有权 / public_reader);normal
+    的成员关系须查角色表,不走这里。表 B owner 谓词与私有空间创建门共用
+    本判定(所有权比较单点)。"""
     if project.kind == Project.KIND_PRIVATE:
         return "owner" if project.owner_id == user_id else None
     if project.kind == Project.KIND_PUBLIC:
@@ -88,102 +86,3 @@ async def can_view_project(
     if project.kind == Project.KIND_PUBLIC:
         return True
     return project.id in await zone.my_project_roles(db, user_id)
-
-
-def project_relation(user_id: int, project: Project,
-                     my_role: str | None) -> str | None:
-    """关系解析(§6):owner | member:<role> | public_reader | None。
-
-    无关系 = 未授权(默认拒绝);平台角色(public 治理、Admin+)不是
-    项目关系,由 :func:`effective_permissions` 独立叠加。"""
-    if project.kind == Project.KIND_PRIVATE:
-        return "owner" if project.owner_id == user_id else None
-    if project.kind == Project.KIND_PUBLIC:
-        return "public_reader"
-    if my_role is not None:
-        return f"member:{my_role}"
-    return None
-
-
-def effective_permissions(
-    user: Any, project: Project, my_role: str | None,
-) -> dict[str, bool]:
-    """主体 × 容器的有效权限(§6 授权矩阵的项目级投影)。
-
-    生命周期:status ≠ active 时新写入与新执行一律关(§13.1 归档禁止
-    新写入和新执行,历史按授权可读)。平台 ops.write 只叠加公共项目
-    治理(public 治理者),**不给任何私有/普通项目旁路**(§6 Control
-    Plane / Data Plane 分离)。
-
-    口径与已实现 API 对齐:归档/删除状态机端点随 M2 生命周期交付,
-    本期 delete 表达「已实现删除闸的通过者」(private 属主非默认空间;
-    normal 仍为平台 ops.write —— §4「授权删除」与「授权创建」同一
-    授权面);archive 键随端点落地再加入,不提前许诺。
-
-    ``project.restore`` 按表 C(私有空间属主 / 普通项目管理员,仅 archived
-    为真),与 restore 端点的管理门同口径。此前前端借 ``project.delete`` 位
-    出恢复按钮,而普通项目上该位还要求 ops.write —— 不带运维权限的项目
-    管理员归档了自己的项目后,接口允许恢复、界面没有入口(S7)。
-    """
-    active = project.status == Project.STATUS_ACTIVE
-    archived = project.status == Project.STATUS_ARCHIVED
-    relation = project_relation(user.id, project, my_role)
-    # B10: 平台角色判定走表 A 单源(ops.write = admin + super_admin),不再写角色字面量元组
-    is_ops = has_capability(user, "ops.write")
-    perms: dict[str, bool] = {
-        "project.read": relation is not None,
-        "project.update": False,
-        "project.delete": False,
-        "project.restore": False,
-        "project.member.manage": False,
-        "project.execute": False,
-        "project.content.write": False,
-        "project.credential.manage": False,
-        "project.token.manage": False,
-        "project.govern": False,
-    }
-
-    if project.kind == Project.KIND_PRIVATE:
-        if relation == "owner":
-            perms.update({
-                "project.read": True,
-                # §13.1(评审 P1-5):归档起禁止新写入 —— 投影与注释同口径
-                "project.update": active,
-                # 默认空间删除受专门闸保护(§4:默认空间不得直接删除)
-                "project.delete": not project.is_default,
-                "project.restore": archived,
-                "project.execute": active,
-                "project.content.write": active,
-            })
-    elif project.kind == Project.KIND_PUBLIC:
-        if relation == "public_reader":
-            perms["project.read"] = True
-        if is_ops:  # 公共项目治理(发布/下架/公共 Carry 基线,§6/§7)
-            perms.update({"project.read": True, "project.govern": True})
-    else:  # normal:成员治理(§6:Admin=授权角色,与所有权无关)
-        if my_role == ProjectMember.ROLE_ADMIN:
-            perms.update({
-                "project.read": True,
-                # §13.1(评审 P1-5):归档起禁止新写入
-                "project.update": active,
-                # §4「授权删除」= 平台授权面(与授权创建同口径)
-                "project.delete": is_ops,
-                # 恢复归档 = 解冻,归档起才有意义;不要求 ops.write
-                "project.restore": archived,
-                # §13.1(评审三轮 R3-6):归档起禁止成员管理写入
-                "project.member.manage": active,
-                "project.execute": active,
-                "project.content.write": active,
-                "project.credential.manage": active,
-                "project.token.manage": active,
-            })
-        elif my_role == ProjectMember.ROLE_MEMBER:
-            perms.update({
-                "project.read": True,
-                "project.execute": active,
-                "project.content.write": active,
-            })
-        elif my_role == ProjectMember.ROLE_USER:
-            # M2b Q1 项目用户:只读 + 执行
-            perms.update({"project.read": True, "project.execute": active})
-    return perms

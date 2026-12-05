@@ -71,9 +71,6 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 class ProjectCredentialListOut(BaseModel):
     items: list[AuthAccountOut] = Field(default_factory=list)
-    # 请求者能否维护(表 C ``credential.manage`` = 项目管理员,归档起冻结;
-    # 旧投影字段,切片 1g 换成前端直接读行为键)—— 前端据此显隐写面
-    canManage: bool = False
 
 
 def _not_found(project_id: int) -> HTTPException:
@@ -163,18 +160,19 @@ async def list_project_credentials(
     proj = await require_project(db, user, project_id, "credential.read",
                                  closed=_closed(project_id))
     # 管理位与写端点的门同口径(表 C ``credential.manage``:项目管理员,
-    # 归档起冻结 —— 评审四轮 P1-2)
+    # 归档起冻结 —— 评审四轮 P1-2),这里只用来决定账号名脱不脱敏。写面的
+    # 显隐由前端读 context 的同一个投影(切片 1g:不再下发 canManage)
     who = subject_of(user)
     can_manage = project_behaviors(
         who, proj, await AuthzContext.load(db, who))["credential.manage"]
     rows = (await db.execute(select(AuthAccount).where(
         AuthAccount.project_id == proj.id).order_by(
-            AuthAccount.system, AuthAccount.id))).scalars().all()
+        AuthAccount.system, AuthAccount.id))).scalars().all()
     urls = await _login_urls_of(db, list(rows))
     items = [_to_out(a, login_url=urls.get(a.id, "")) for a in rows]
     if not can_manage:
         items = [_member_view(o) for o in items]
-    return ProjectCredentialListOut(items=items, canManage=can_manage)
+    return ProjectCredentialListOut(items=items)
 
 
 # ── create ──────────────────────────────────────────────────────

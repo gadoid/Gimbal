@@ -4,6 +4,31 @@ import http from './http'
 /** 项目角色:admin 项目管理员 / member 成员 / user 项目用户(M2b Q1,只读 + 执行) */
 export type ProjectRole = 'admin' | 'member' | 'user'
 
+/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 35 键是同一份
+ *  登记(授权体系切片 1g:effectivePermissions 从旧的 10 键投影切到表 C)。
+ *  写成联合类型:用了退役的旧键(如 project.member.manage)或键名写错,
+ *  vue-tsc 编译期就红,不会静默读成 false。 */
+export type ProjectBehavior =
+  | 'project.read' | 'project.update' | 'project.settings' | 'project.archive'
+  | 'project.restore' | 'project.delete'
+  | 'member.read' | 'member.manage'
+  | 'promotion.request' | 'promotion.approve'
+  | 'token.read' | 'token.manage' | 'token.revoke' | 'token.hold'
+  | 'token.holder.decline'
+  | 'credential.read' | 'credential.manage'
+  | 'carry.read' | 'carry.write' | 'carry.batch.manage'
+  | 'exec_config.manage'
+  | 'content.create' | 'content.write' | 'content.delete' | 'content.publish'
+  | 'content.unpublish' | 'content.transfer'
+  | 'execute' | 'execution.cancel' | 'execution.delete'
+  | 'integration.create' | 'integration.manage' | 'integration.subscribe'
+  | 'integration.subscription.manage'
+  | 'public.govern'
+
+/** 项目级行为投影:后端恒下发全键集(已按生命周期冻结);测试桩可以只给
+ *  关心的键。缺位一律按 false(只读)处理。 */
+export type ProjectBehaviors = Partial<Record<ProjectBehavior, boolean>>
+
 export interface ProjectOut {
   id: number
   name: string
@@ -19,10 +44,12 @@ export interface ProjectOut {
   createdBy?: string
   /** UPC §4:默认私有空间标记(仅 private;UPC M4 切片 11 消费) */
   isDefault?: boolean
-  /** S7.0:请求者能否管理(项目管理员 ∨ Admin+;公共项目 = Admin+) */
-  canManage?: boolean
-  /** M2b Q1:请求者能否在项目内新建 / 修改(项目管理员 ∨ 成员;项目用户只读 + 执行) */
-  canWrite?: boolean
+  /** 请求者在本项目有资格做的行为(表 C 的完整键集;与 context 的
+   *  effectivePermissions 同源)—— 列表卡片上的入口据此显隐。旧的
+   *  canManage / canWrite 两个合成位随授权体系切片 1g 退役:卡片菜单的
+   *  每一项读自己那一个键(编辑 = project.update,成员管理 = member.manage,
+   *  删除 = project.delete) */
+  behaviors: ProjectBehaviors
   defaultEnvironmentId?: number | null
   /** 读面(S7.0):默认环境名 + 内容计数 —— 列表端点批量补齐;
    * pendingPromotions(待审批加入申请数)仅详情端点填 */
@@ -55,8 +82,10 @@ export function getProject(id: number): Promise<ProjectOut> {
 }
 
 /** §9 ProjectContext(UPC M4 切片 10):ProjectLayout 的统一上下文入口。
- *  effectivePermissions = 主体关系求值;capabilities = 容器能力矩阵;
- *  不返回秘密或全部对象级权限。可见性与列表同源:不可见统一 404 not_found
+ *  effectivePermissions = 表 C 的项目级行为投影(项目内动作的唯一出口;
+ *  授权体系切片 1g 起键名即表 C 的键);capabilities = 容器能力矩阵;
+ *  不返回秘密或全部对象级权限 —— 行上的按钮读行能力位。myRole 只用于
+ *  展示与筛选文案,不拿来判权。可见性与列表同源:不可见统一 404 not_found
  *  (项目级失效的判定源之一,见 stores/project.ts)。 */
 export interface ProjectContext {
   id: number
@@ -65,7 +94,10 @@ export interface ProjectContext {
   name: string
   isDefault: boolean
   status: string
-  effectivePermissions: Record<string, boolean>
+  /** 请求者在本项目的角色(admin / member / user);非成员(私有空间所有者、
+   *  公共库读者)为 null —— 私有空间不落成员行,治理由表 C 的 o 谓词表达 */
+  myRole?: string | null
+  effectivePermissions: ProjectBehaviors
   capabilities: Record<string, boolean>
   configuration: {
     defaultEnvironmentId: number | null
@@ -259,9 +291,10 @@ export interface MatchInstance {
   personalCount: number
 }
 
+/** 实例 × 凭证匹配聚合。面级 canManage 随授权体系切片 1g 退役:能不能登记
+ *  读 context 的 credential.manage(与凭证写门是同一个键)。 */
 export interface InstanceCredentialMatch {
   envId: number
-  canManage: boolean
   instances: MatchInstance[]
 }
 

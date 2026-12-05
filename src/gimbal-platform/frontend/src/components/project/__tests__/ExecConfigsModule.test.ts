@@ -1,17 +1,19 @@
 /**
  * ExecConfigsModule — 项目执行配置区块的写面门控(authz 实现评审 前端门控①)。
  *
- * 写面(新建 / 设默认 / 删除)此前读 project.content.write —— 开发者
- * (member)也有该位,于是看得见按钮、点下去必 403(后端创建 / 改删面是
- * 项目管理员判定,S6 补齐)。现改读同文件的 canManage(项目管理位:
- * member.manage ∨ govern ∨ update)。读面不变:成员照常看列表。
+ * 写面(新建 / 设默认 / 删除)读表 C 的 exec_config.manage(授权体系切片 1g:
+ * 与后端写门同键 —— 私有空间属主 / 项目管理员,归档起由投影冻结)。此前是
+ * 一个「member.manage ∨ public.govern ∨ project.update」的合成位;更早读
+ * project.content.write —— 开发者(member)也有该位,看得见按钮、点下去必
+ * 403。读面不变:成员照常看列表。Carry 装配面的两个写面位各读各的键
+ * (credential.manage / carry.batch.manage),在下面单独钉。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExecConfigsModule from '@/components/project/modules/ExecConfigsModule.vue'
 import * as api from '@/api/execConfigs'
-import type { ProjectContext } from '@/api/projects'
+import type { ProjectBehaviors, ProjectContext } from '@/api/projects'
 import type { ExecConfigRow } from '@/api/execConfigs'
 
 vi.mock('@/api/execConfigs', () => ({
@@ -29,7 +31,7 @@ vi.mock('@/utils/confirmAction', () => ({
 }))
 
 function ctxOf(
-  effectivePermissions: Record<string, boolean>,
+  effectivePermissions: ProjectBehaviors,
   over: Partial<ProjectContext> = {},
 ): ProjectContext {
   return {
@@ -43,14 +45,16 @@ function ctxOf(
   }
 }
 
-/** 权限投影夹具(与后端 effective_permissions 同口径)。 */
+/** 权限投影夹具(与后端表 C 的项目级投影同口径)。 */
 const DEVELOPER = ctxOf({
-  'project.read': true, 'project.content.write': true, 'project.execute': true,
+  'project.read': true, 'member.read': true, 'content.create': true,
+  'content.write': true, 'execute': true,
 })
 const ADMIN = ctxOf({
-  'project.read': true, 'project.content.write': true, 'project.execute': true,
-  'project.update': true, 'project.member.manage': true,
-  'project.credential.manage': true, 'project.token.manage': true,
+  'project.read': true, 'member.read': true, 'member.manage': true,
+  'content.create': true, 'content.write': true, 'execute': true,
+  'project.update': true, 'exec_config.manage': true,
+  'credential.manage': true, 'carry.batch.manage': true, 'token.manage': true,
 })
 
 function rowOf(id: number, over: Partial<ExecConfigRow> = {}): ExecConfigRow {
@@ -66,7 +70,7 @@ async function mountModule(context: ProjectContext) {
   return w
 }
 
-describe('ExecConfigsModule — 写面门控读项目管理位(门控①)', () => {
+describe('ExecConfigsModule — 写面门控读 exec_config.manage(门控①)', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
@@ -75,7 +79,7 @@ describe('ExecConfigsModule — 写面门控读项目管理位(门控①)', () =
     ])
   })
 
-  it('开发者(content.write):列表可读,新建 / 设默认 / 删除全无', async () => {
+  it('开发者(无 exec_config.manage):列表可读,新建 / 设默认 / 删除全无', async () => {
     const w = await mountModule(DEVELOPER)
     // 读面照常:区块与两行配置都在
     expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(true)
@@ -100,26 +104,38 @@ describe('ExecConfigsModule — 写面门控读项目管理位(门控①)', () =
     w.unmount()
   })
 
-  it('私有空间属主(project.update,无 member.manage):写面在', async () => {
+  it('私有空间属主(exec_config.manage,无 member.manage):写面在', async () => {
     const w = await mountModule(ctxOf({
-      'project.read': true, 'project.content.write': true,
-      'project.execute': true, 'project.update': true, 'project.delete': true,
+      'project.read': true, 'content.create': true, 'content.write': true,
+      'execute': true, 'project.update': true, 'project.delete': true,
+      'exec_config.manage': true,
     }, { kind: 'private', isDefault: true }))
     expect(w.find('[data-testid="prj-xc-create"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-xc-del-2"]').exists()).toBe(true)
     w.unmount()
   })
 
-  it('归档项目:写域全关,写面随之全收', async () => {
+  it('归档项目:扩张档由投影冻结,写面随之全收', async () => {
     const w = await mountModule(ctxOf({
-      'project.read': true, 'project.content.write': false,
-      'project.execute': false, 'project.update': false,
-      'project.member.manage': false,
+      'project.read': true, 'content.create': false, 'content.write': false,
+      'execute': false, 'project.update': false,
+      'member.manage': false, 'exec_config.manage': false,
     }, { status: 'archived' }))
     expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-xc-create"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-xc-default-2"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-xc-del-2"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('Carry 装配面的两个写面位各读各的键:凭证 = credential.manage,开批 = carry.batch.manage', async () => {
+    const w = await mountModule(ctxOf({
+      'project.read': true, 'credential.manage': true, 'carry.batch.manage': false,
+    }, { capabilities: { project_exec_config: true, project_carry: true } }))
+    const panel = w.find('project-config-panel-stub')
+    expect(panel.exists()).toBe(true)
+    expect(panel.attributes('canmanagecredential')).toBe('true')
+    expect(panel.attributes('canopenbatch')).toBe('false')
     w.unmount()
   })
 })

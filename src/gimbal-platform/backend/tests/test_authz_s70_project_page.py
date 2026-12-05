@@ -2,7 +2,8 @@
 按成员、scope=private。
 
 IA 修正(2026-11-09)的读面落点:项目成为一级入口 —— 公共项目置顶
-全员可见;普通项目非成员 404;canManage 前端不再自拼。写面 = D6
+全员可见;普通项目非成员 404;列表 / 详情下发表 C 的 behaviors,前端
+不再自拼 canManage(授权体系切片 1g)。写面 = D6
 「项目内可直接新建」:场景 / 场景集 / 集成模板收 ``projectId``,门 =
 项目成员(公共项目 422 —— 进公共项目只有「发布」一条路,S1.3)。
 集成模板可见性按成员收口是**行为修正**:此前「project_id 非空即可见」
@@ -50,15 +51,17 @@ class TestProjectsReadFace:
         # 公共项目恒置顶;我的默认私有空间在列;别人的普通项目不可见
         assert items[0]["kind"] == "public"
         assert items[0]["myRole"] is None
-        assert items[0]["canManage"] is False
+        assert items[0]["behaviors"]["public.govern"] is False
+        assert "canManage" not in items[0] and "canWrite" not in items[0]
         assert [it["name"] for it in items[1:]] == ["默认空间", "s70-mine"]
         assert q_id not in [it["id"] for it in items]
         mine = next(it for it in items if it["name"] == "s70-mine")
-        assert mine["myRole"] == "member" and mine["canManage"] is False
+        assert mine["myRole"] == "member"
+        assert mine["behaviors"]["member.manage"] is False
 
     async def test_list_admin_no_bypass_ac51(self, client: AsyncClient):
         """AC-51:Admin+ 不旁路 —— 他人普通项目/私有空间均不可枚举;
-        自己的空间可管理(公共项目 = Admin+ 治理位)。"""
+        自己的空间可管理(公共项目 = Admin+ 治理位;读表 C 的 behaviors)。"""
         h_admin = await role_headers(client, "s70_adm", role="admin")
         await role_headers(client, "s70_x1", role="user")
         other_pid = await _mk_project("s70-other", members={"s70_x1": "member"})
@@ -68,11 +71,11 @@ class TestProjectsReadFace:
         assert "s70-other" not in names and names[0] == "公共"
         assert other_pid not in [it["id"] for it in r.json()]
         mine = next(it for it in r.json() if it["kind"] == "private")
-        assert mine["canManage"] is True  # 自己的空间
+        assert mine["behaviors"]["project.update"] is True   # 自己的空间
         pub = r.json()[0]
-        assert pub["canManage"] is True   # 公共项目 = Admin+ 治理位
-        assert all(it["canManage"] is False for it in r.json()[1:]
-                   if it["kind"] == "normal")
+        assert pub["behaviors"]["public.govern"] is True     # 公共库治理位
+        assert all(it["behaviors"]["member.manage"] is False
+                   for it in r.json()[1:] if it["kind"] == "normal")
 
     async def test_project_admin_can_manage_member_cannot(
             self, client: AsyncClient):
@@ -84,16 +87,17 @@ class TestProjectsReadFace:
         r = await client.get(f"/api/projects/{pid}",
                              headers=await role_headers(
                                  client, "s70_pa", role="user"))
-        assert r.json()["canManage"] is True
+        assert r.json()["behaviors"]["member.manage"] is True
         r = await client.get(f"/api/projects/{pid}",
                              headers=await role_headers(
                                  client, "s70_pm", role="user"))
-        assert r.json()["canManage"] is False
-        # 公共项目:无成员行 → 只有 Admin+ 可管理
+        assert r.json()["behaviors"]["member.manage"] is False
+        # 公共项目:无成员行 → 只有 Admin+ 有治理位(表 C public.govern)
         ppid = await _public_project_id()
-        assert (await client.get(
-            f"/api/projects/{ppid}", headers=h_admin)).json()["canManage"] \
-            is True
+        pub = (await client.get(
+            f"/api/projects/{ppid}", headers=h_admin)).json()
+        assert pub["behaviors"]["public.govern"] is True
+        assert pub["myRole"] is None
 
     async def test_get_normal_project_visibility(self, client: AsyncClient):
         h_m = await role_headers(client, "s70_gm", role="user")

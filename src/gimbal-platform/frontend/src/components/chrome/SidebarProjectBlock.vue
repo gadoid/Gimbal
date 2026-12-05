@@ -163,17 +163,22 @@ const statusText = computed(() => {
 })
 /** 默认环境名只在能力开启时展示(public 关;与 settings 模块同门)。 */
 const envCap = computed(() => context.value?.capabilities['project_default_environment'] === true)
-/** 权限摘要(角色名从权限投影反推,不引入第二份角色判定;
-    角色名词汇与 DP-05 单点表一致:开发者 / 只读成员) */
+/** 权限摘要:角色文案读 myRole(只用于展示;授权体系切片 1g —— 此前从
+    权限投影反推角色,不引入第二份角色判定)。归档起写位冻结,摘要随之收敛
+    为只读;公共库没有成员行,只看治理位 —— 表 C 给平台 Admin+ 的公共库
+    member.manage 是「清理遗留行」的语义,不当管理员位用。角色名词汇与
+    DP-05 单点表一致:开发者 / 只读成员 */
 const permissionSummary = computed(() => {
-  const p = context.value?.effectivePermissions ?? {}
-  if (p['project.member.manage']) return '项目管理员'
-  // 文案②:私有空间无成员,进入者即属主 —— 不套协作项目的「开发者」
-  if (p['project.content.write']) {
-    return context.value?.kind === 'private' ? '属主(可写)' : '开发者(可写)'
+  const ctx = context.value
+  if (ctx?.kind === 'public') {
+    return ctx.effectivePermissions['public.govern'] ? '平台治理' : '只读'
   }
-  if (p['project.execute']) return '只读成员(只读 + 执行)'
-  if (p['project.govern']) return '平台治理'
+  if (!ctx || ctx.status !== 'active') return '只读'
+  // 文案②:私有空间无成员,进入者即属主 —— 不套协作项目的「开发者」
+  if (ctx.kind === 'private') return '属主(可写)'
+  if (ctx.myRole === 'admin') return '项目管理员'
+  if (ctx.myRole === 'member') return '开发者(可写)'
+  if (ctx.effectivePermissions['execute']) return '只读成员(只读 + 执行)'
   return '只读'
 })
 const metaText = computed(() => {

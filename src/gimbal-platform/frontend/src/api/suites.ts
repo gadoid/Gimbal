@@ -96,13 +96,10 @@ export interface SuiteMemberItem {
   addedAt: string | null
 }
 
+/** 套件详情。旧的 access / canEdit / canRun / canShare 投影随授权体系切片
+ *  1g 退役:入口显隐一律读行级能力位 capabilities(单源;属主与非属主
+ *  成员的差别体现在 edit / run / share 三位上)。 */
 export interface SuiteDetail extends SuiteSummary {
-  /** §4.2:member = 普通项目非属主成员(access 按普通/公共
-   *  项目分权投影;canEdit/canRun 随表 B 真值,不再被误标公共只读)。 */
-  access: 'owner' | 'admin' | 'member' | 'public' | null  // 引用分享退场(ADR-0003 #20),恒四值
-  canEdit: boolean | null
-  canRun: boolean | null
-  canShare: boolean | null
   modeConfig: SuiteModeConfig | null
   members: SuiteMemberItem[]
 }

@@ -10,7 +10,9 @@ from httpx import AsyncClient
 from sqlalchemy import text as sa_text
 
 from app.core import db as db_module
-from tests.helpers import mk_normal_project, register_and_login, role_headers
+from tests.helpers import (
+    context_behaviors, mk_normal_project, register_and_login, role_headers,
+)
 from tests.test_suites_validate import _mk, _patch_convert
 from tests.test_upc_review4 import (  # noqa: F401  布景/探针单源
     _counting_resolve, _interleaved, _seed_exec_suite, _uid_of)
@@ -79,8 +81,9 @@ async def test_archived_credential_write_no_lifecycle_probe(client):
 # ── P2-2:实例凭证聚合与凭证列表同一投影 ────────────────────────────
 
 async def test_archived_instance_credential_matches_frozen(client):
-    """P2-2:归档项目的实例×凭证聚合 canManage=False 且 username 脱敏
-    (修前归档管理员仍见 canManage=true + 明文账号名)。"""
+    """P2-2:归档项目的实例×凭证聚合 username 脱敏、context 的
+    credential.manage 为假(修前归档管理员仍见 canManage=true + 明文账号名;
+    面级 canManage 随授权体系切片 1g 退役,管理位读 context)。"""
     from app.core.security import fernet_encrypt
     from app.models.auth_account import AuthAccount
     from app.models.environment import Environment
@@ -107,7 +110,9 @@ async def test_archived_instance_credential_matches_frozen(client):
         headers=h_own)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["canManage"] is False            # 修前 True
+    assert "canManage" not in body                # 面级投影退役
+    assert (await context_behaviors(client, h_own, pid)
+            )["credential.manage"] is False         # 修前:归档管理员仍可管
     creds = [c for i in body["instances"]
              for c in i["projectCredentials"]]
     assert creds, "布景缺项目凭证行"
