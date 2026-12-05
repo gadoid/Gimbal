@@ -27,7 +27,9 @@
 成员本来就 404。
 
 写点的并发保护由 ``lock_project_write()`` 承担:沿用既有锁序(项目行 →
-成员行升序),锁内重读角色与状态,再过一遍权限与生命周期。
+成员行升序),锁内重读角色与状态,再过一遍权限与生命周期。写端点的入口是
+:func:`require_project_write`(过门之后立刻锁内重验,选项与 ``require_project``
+一一对应);不看生命周期的收缩动作用 :func:`require_qualified_write`。
 
 两样配套,都不是完整的门::func:`permits` 只回答资格(权限步会不会放行,
 不抛错),给过了可见性门的读面按资格分流;:func:`require_qualified` 是去掉
@@ -243,6 +245,8 @@ async def lock_project_write(
     db: AsyncSession, subject: Any, project: Project, key: str, *,
     target_user_id: int | None = None,
     frozen_as: Callable[[str], HTTPException] | None = None,
+    row_ok: bool = False, public_key: str | None = None,
+    lifecycle: bool = True,
 ) -> None:
     """写点的锁内重验:先锁项目行,再按 ``user_id`` 升序锁操作者与目标
     成员行;锁内重读角色与状态,重新过权限与生命周期两步。
@@ -252,7 +256,14 @@ async def lock_project_write(
     两名管理员互改时不会各持己行等对方行(锁环)。P2-5:先锁项目行,把
     同项目的成员写全序化,并发自降级不会双双越过末位管理员保护。
 
-    会话缓存的角色表是锁前读的,这里不能用;角色一律取锁内的行。"""
+    会话缓存的角色表是锁前读的,这里不能用;角色一律取锁内的行。表 C 的
+    ``o`` 读项目行上的属主、``pa`` 读主体的平台角色,锁内的这份最小上下文
+    只为角色类谓词(``mem`` / ``con`` / ``pad`` / ``pr``)给角色。
+
+    ``row_ok`` 与 ``public_key`` 跟 :func:`require_project` 同义:锁内求值
+    的必须是门外那一次的同一个有效键、同一副行级口径。``lifecycle=False``
+    只重验资格、不看状态 —— 给不看生命周期的收缩动作用(与
+    :func:`require_qualified` 配对)。"""
     who = _who(subject)
     await db.refresh(project, with_for_update=True)
     roles: dict[int, str] = {}
@@ -267,7 +278,55 @@ async def lock_project_write(
         if mine is None:
             raise _not_found(project.id)     # 锁前锁后之间被移出:与不可见同口径
         roles[project.id] = mine.role
-    _check_permission(key, who, project, AuthzContext(
-        project_roles=roles, private_project_ids=frozenset(), public_project_id=None))
-    if frozen(key, project.status):
+    effective = (public_key if public_key is not None
+                 and project.kind == Project.KIND_PUBLIC else key)
+    _check_permission(effective, who, project, AuthzContext(
+        project_roles=roles, private_project_ids=frozenset(), public_project_id=None),
+        row_ok=row_ok)
+    if lifecycle and frozen(effective, project.status):
         raise _frozen(project, frozen_as)
+
+
+async def require_project_write(
+    db: AsyncSession, subject: Any, project_id: int, key: str, *,
+    capability: str | None = None,
+    closed: Mapping[str, HTTPException] | None = None,
+    frozen_as: Callable[[str], HTTPException] | None = None,
+    row_ok: bool = False,
+    public_key: str | None = None,
+    target_user_id: int | None = None,
+) -> Project:
+    """写端点的入口::func:`require_project` 过门之后立刻
+    :func:`lock_project_write`(同一组选项)。锁外的判定只是预检,写点的
+    授权以锁内重读的角色与状态为准;锁持有到请求的事务结束,处理函数在
+    这之后才装载行、判端点自己的约束、写。
+
+    锁排在过门之后、其余判定之前:门外的拒绝不占锁;过了门就算之后被
+    端点自己的约束挡下,也只多持有一小会儿。处理函数若中途 ``commit``
+    (提交即释放锁),落库那次写之前要再调一次 :func:`lock_project_write`。
+
+    使用处由 ``tests/test_authz_write_lock_guard.py`` 盯着:经统一门的写
+    端点要么到这里(或自己接锁),要么在尚未覆盖的清单里,清单只减不增。"""
+    proj = await require_project(
+        db, subject, project_id, key, capability=capability, closed=closed,
+        frozen_as=frozen_as, row_ok=row_ok, public_key=public_key)
+    await lock_project_write(
+        db, subject, proj, key, target_user_id=target_user_id,
+        frozen_as=frozen_as, row_ok=row_ok, public_key=public_key)
+    return proj
+
+
+async def require_qualified_write(
+    db: AsyncSession, subject: Any, project_id: int, key: str, *,
+    closed: Mapping[str, HTTPException] | None = None,
+    row_ok: bool = False,
+) -> Project:
+    """:func:`require_qualified` + 锁内重验(只重验资格,不看生命周期)。
+    给收缩动作用:表 C 还没给它单列收缩档的键。与 ``require_qualified``
+    一样,使用处登记在 ``tests/test_authz_gates.py`` 的允许清单里
+    (只减不增)。"""
+    proj = await require_qualified(
+        db, subject, project_id, key, closed=closed, row_ok=row_ok)
+    await lock_project_write(
+        db, subject, proj, key, row_ok=row_ok, lifecycle=False)
+    return proj

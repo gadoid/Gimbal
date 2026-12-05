@@ -1,5 +1,7 @@
 """统一门(授权体系实现方案 §4.3):``require_project()``、
-``permits()``、``require_qualified()`` 与 ``lock_project_write()``。
+``permits()``、``require_qualified()`` 与 ``lock_project_write()``,以及写端点
+的两个入口 ``require_project_write()`` / ``require_qualified_write()``
+(过门之后立刻锁内重验;接入情况由 ``test_authz_write_lock_guard.py`` 盯着)。
 
 端点层面的行为由 HTTP 特征网格钉住(``test_authz_gates_grid.py``:11 种
 身份 × 8 种容器状态,逐格对表 C)。这里钉门自己的机制 —— 网格够不到、
@@ -35,7 +37,8 @@ from app.models.user import User
 from app.routers import projects
 from app.services.access_token import Principal
 from fastapi import HTTPException, status
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import DBAPIError
 
 from tests.helpers import mk_normal_project, mk_user_with_space, role_headers
 
@@ -375,6 +378,129 @@ async def test_lock_rereads_status_committed_after_the_gate(client):
         await a.close()
 
 
+# ── 锁内重验的三个口径,与写端点的两个入口 ──────────────────────────
+
+async def _assert_row_locked(pid: int):
+    """另一个会话对项目行 NOWAIT 加锁必须失败 —— 被测会话确实持有这把锁。
+    只看「没报错」证明不了锁在:去掉入口里的锁,这条会红。"""
+    async with db_module.SessionLocal() as b:
+        with pytest.raises(DBAPIError) as e:
+            await b.execute(text(
+                "SELECT id FROM projects WHERE id = :pid FOR UPDATE NOWAIT"), {"pid": pid})
+        assert getattr(e.value.orig, "sqlstate", None) == "55P03"    # lock_not_available
+
+
+async def _assert_row_not_locked(pid: int):
+    async with db_module.SessionLocal() as b:
+        await b.execute(text("SELECT id FROM projects WHERE id = :pid FOR UPDATE NOWAIT"),
+                        {"pid": pid})
+
+
+async def test_lock_passes_row_governed_key_only_with_row_ok(client):
+    """公共库上格为行级的键(表 C ``content.write`` = row):锁内求值与门外同
+    一个口径 —— 没人负责行级那一段就是编程错误,带了 ``row_ok`` 才放行。"""
+    await role_headers(client, "gt_row_plain")
+    pid = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_row_plain"))
+        proj = await db.get(Project, pid)
+        with pytest.raises(ValueError, match="行级管辖"):
+            await lock_project_write(db, user, proj, "content.write")
+        await lock_project_write(db, user, proj, "content.write", row_ok=True)
+
+
+async def test_lock_uses_the_public_key_on_the_public_library(client):
+    """``public_key`` 与门外同义:报告定义在公共库另取 ``public.govern``。锁内
+    不换键就是另一个结论(content.create 在公共库没有内容,谁都拒)。"""
+    await role_headers(client, "gt_pk_plain")
+    await role_headers(client, "gt_pk_ops", role="admin")
+    pid = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        plain = await db.get(User, await _uid("gt_pk_plain"))
+        ops = await db.get(User, await _uid("gt_pk_ops"))
+        proj = await db.get(Project, pid)
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(db, ops, proj, "content.create")
+        assert _codes(e) == (403, "behavior_forbidden")
+        await lock_project_write(db, ops, proj, "content.create",
+                                 public_key="public.govern")
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(db, plain, proj, "content.create",
+                                     public_key="public.govern")
+        assert _codes(e) == (403, "behavior_forbidden")
+        assert e.value.detail["behavior"] == "public.govern"
+
+
+async def test_lock_can_reverify_qualification_without_lifecycle(client):
+    """收缩动作只重验资格:过门后项目被归档,按键的扩张档锁内回 409;
+    ``lifecycle=False`` 时归档不构成拒绝(资格那一步照判)。"""
+    await mk_user_with_space("gt_shrink")
+    pid = await mk_normal_project("gt-shrink", {"gt_shrink": ProjectMember.ROLE_ADMIN})
+    a, user, proj = await _gate_passed("gt_shrink", pid, "promotion.approve")
+    try:
+        async with db_module.SessionLocal() as b:
+            await b.execute(update(Project).where(
+                Project.id == pid).values(status=Project.STATUS_ARCHIVED))
+            await b.commit()
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(a, user, proj, "promotion.approve")
+        assert _codes(e) == (409, "project_not_active")
+        await lock_project_write(a, user, proj, "promotion.approve", lifecycle=False)
+    finally:
+        await a.close()
+
+
+async def test_write_entry_gates_then_holds_the_project_row_lock(client):
+    """``require_project_write`` = 过门 + 锁内重验:有资格的人拿到项目行,
+    并且项目行确实被锁住;门外的拒绝不占锁(只读成员停在 403)。"""
+    await mk_user_with_space("gt_writer")
+    await mk_user_with_space("gt_w_reader")
+    pid = await mk_normal_project("gt-writer", {
+        "gt_writer": ProjectMember.ROLE_ADMIN,
+        "gt_w_reader": ProjectMember.ROLE_USER})
+    a = db_module.SessionLocal()
+    try:
+        user = await a.get(User, await _uid("gt_writer"))
+        proj = await G.require_project_write(a, user, pid, "content.create")
+        assert proj.id == pid
+        await _assert_row_locked(pid)
+    finally:
+        await a.close()
+    async with db_module.SessionLocal() as db:
+        reader = await db.get(User, await _uid("gt_w_reader"))
+        with pytest.raises(HTTPException) as e:
+            await G.require_project_write(db, reader, pid, "content.create")
+        assert _codes(e) == (403, "behavior_forbidden")
+        await _assert_row_not_locked(pid)
+
+
+async def test_qualified_write_entry_locks_and_still_checks_qualification(client):
+    """``require_qualified_write``:不看生命周期(归档项目上照常过),资格照判
+    (只读成员 403),并且持有项目行的锁。"""
+    await mk_user_with_space("gt_qw")
+    await mk_user_with_space("gt_qw_reader")
+    pid = await mk_normal_project("gt-qualified-write", {
+        "gt_qw": ProjectMember.ROLE_ADMIN,
+        "gt_qw_reader": ProjectMember.ROLE_USER})
+    async with db_module.SessionLocal() as b:
+        await b.execute(update(Project).where(
+            Project.id == pid).values(status=Project.STATUS_ARCHIVED))
+        await b.commit()
+    a = db_module.SessionLocal()
+    try:
+        user = await a.get(User, await _uid("gt_qw"))
+        proj = await G.require_qualified_write(a, user, pid, "promotion.approve")
+        assert proj.id == pid
+        await _assert_row_locked(pid)
+    finally:
+        await a.close()
+    async with db_module.SessionLocal() as db:
+        reader = await db.get(User, await _uid("gt_qw_reader"))
+        with pytest.raises(HTTPException) as e:
+            await G.require_qualified_write(db, reader, pid, "promotion.approve")
+        assert _codes(e) == (403, "behavior_forbidden")
+
+
 # ── 静态守卫:写端点不得漏掉锁内重验 ───────────────────────────────────
 
 def _http_methods(fn: ast.AsyncFunctionDef) -> set[str]:
@@ -411,7 +537,8 @@ def test_every_project_write_endpoint_reverifies_inside_the_lock():
     assert "patch_project" in checked and "remove_member" in checked   # 守卫自检:确实扫到了
 
 
-_GATES = ("require_project", "require_qualified", "permits", "lock_project_write")
+_GATES = ("require_project", "require_qualified", "permits", "lock_project_write",
+          "require_project_write", "require_qualified_write")
 
 
 def _gate_keys(tree: ast.AST) -> set[str]:
@@ -500,14 +627,15 @@ _QUALIFIED_SITES: set[tuple[str, str]] = {
 
 
 def _qualified_sites(tree: ast.AST, rel: str) -> set[tuple[str, str]]:
-    """文件里调用 ``require_qualified`` 的位置,记最内层的函数名。"""
+    """文件里调用 ``require_qualified``(含带锁的 ``require_qualified_write``)
+    的位置,记最内层的函数名。"""
     sites: set[tuple[str, str]] = set()
 
     def visit(node: ast.AST, fn: str) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             fn = node.name
         elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-              and node.func.id == "require_qualified"):
+              and node.func.id in ("require_qualified", "require_qualified_write")):
             sites.add((rel, fn))
         for child in ast.iter_child_nodes(node):
             visit(child, fn)
