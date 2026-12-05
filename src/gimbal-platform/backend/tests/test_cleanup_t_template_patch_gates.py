@@ -151,25 +151,42 @@ class TestArchivedProjectPatch:
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "project_not_active"
 
-    async def test_judging_order_member_403_outsider_404(self, client):
-        """判序(R1):归档项目上 —— 非属主成员可见但无权 → 403(先于状态
-        409);非成员不可感知 → 404(先于一切);不向无权者泄露项目状态。"""
-        owner_h, member_h, tid, _pid = await _project_template(
+    async def test_judging_order_readonly_403_writable_409_outsider_404(self, client):
+        """判序(R1):归档项目上 —— 只读成员可见但无资格 → 403(先于状态
+        409);非成员不可感知 → 404(先于一切);不向无权者泄露项目状态。
+        切片 1f-① 起非属主的可写成员也有管理资格(方案 D4):过门后停在
+        状态门 409,不再是 403。"""
+        owner_h, member_h, tid, pid = await _project_template(
             client, owner="t9a3_o", member="t9a3_m", sid="sc-t9a3")
+        await register_and_login(client, "t9a3_r", "pw123456")
+        readonly_h = await login_user(client, "t9a3_r", "pw123456")
+        from app.models.project import ProjectMember
+        from app.models.user import User
+
+        async with db_module.SessionLocal() as s:
+            uid = (await s.execute(sa.select(User.id).where(
+                User.username == "t9a3_r"))).scalar_one()
+            s.add(ProjectMember(project_id=pid, user_id=uid,
+                                role=ProjectMember.ROLE_USER))
+            await s.commit()
         await register_and_login(client, "t9a3_x", "pw123456")
         outsider_h = await login_user(client, "t9a3_x", "pw123456")
-        pid = (await _tpl_of(tid)).project_id
         r = await client.post(f"/api/projects/{pid}/archive", headers=owner_h)
         assert r.status_code == 200, r.text
 
         r = await client.patch(f"/api/integration/tasks/{tid}",
-                               headers=member_h, json={"name": "成员改名"})
+                               headers=readonly_h, json={"name": "只读改名"})
         assert r.status_code == 403, r.text
-        assert r.json()["detail"]["code"] == "forbidden"
+        assert r.json()["detail"]["code"] == "behavior_forbidden"
+        r = await client.patch(f"/api/integration/tasks/{tid}",
+                               headers=member_h, json={"name": "成员改名"})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "project_not_active"
         r = await client.patch(f"/api/integration/tasks/{tid}",
                                headers=outsider_h, json={"name": "外人改名"})
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "not_found"
+        assert (await _tpl_of(tid)).name != "成员改名"     # 零写入
 
     async def test_archived_private_space_patch_409(self, client):
         """私有空间(非默认)归档同闸:空间内模板 PATCH → 409。"""

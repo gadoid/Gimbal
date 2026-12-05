@@ -136,7 +136,6 @@ _ALLOWLIST: dict[str, int] = {
     # 3C(2026-11-29)起 owner 范围叠加 §13.2 读门(gate)—— 本人 KPI
     # 过滤仍是「范围」语义,行可见性由 execution_access 判
     'routers/executions.py:scope = and_(Execution.owner_id == user.id, gate)': 1,
-    'routers/integration.py:"canManage": db_tpl.owner_id == current.id,': 1,
     'routers/integration.py:"mine": db_tpl.owner_id == current.id,': 1,
     # 0071 拆表:订阅读面收编 integration_runner.get_subscription 单点,
     # holder 等值比较只剩 holders 投影(模板属主徽标,终态)。

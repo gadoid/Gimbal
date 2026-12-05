@@ -3,8 +3,9 @@
 
 《GIMBAL-外部系统集成架构设计》§9 + webhook v4 §5.2:模板软删;
 令牌注册的任务按 ``token_id`` 隔离(令牌只能管理本令牌注册的);
-JWT 管理者可解绑令牌。平台模板(属主 ``__platform__``)由 Admin+
-维护(``_can_manage``);平台凭证面随平台模式退役。
+JWT 管理者可解绑令牌。模板的改与删读表 C ``integration.manage``
+(授权体系切片 1f-①,见 :func:`_require_manage`);平台凭证面随平台模式
+退役。
 """
 from __future__ import annotations
 
@@ -17,11 +18,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import permits, require_project, require_qualified
 from ..core.db import get_db
 from ..core.deps import CurrentUser, principal_or_user
 from ..models.composer_scenario import ComposerScenario
 from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
+from ..models.project import Project
 from ..models.user import User
 from ..services import access_token as at_svc
 from ..services import audit as audit_svc
@@ -29,7 +32,7 @@ from ..services import integration_runner
 from ..services.access_token import Principal
 from ..services.cron_expr import CronError, describe_cron, parse_cron
 from ..services.run_semantics import working_preview
-from ._ownership import has_capability
+from ._ownership import can, has_capability
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
@@ -52,44 +55,75 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() + "Z"
 
 
-async def _can_manage(db, user, tpl: IntegrationTask) -> bool:
-    """模板改动权(S1.7 收编 D10 显式标记):属主 ∨ 平台模板 ×
-    ops.write —— 平台模板的写权 = 公共项目的项目管理员(Admin+)。
-    判定不再比对 ``__platform__`` 属主:删用户软删模板挂靠到
-    ``__platform__`` 的行与真正的平台模板靠
-    ``is_platform_template`` 区分,软删挂靠行不再被误判为可管理。
+#: 公共库上改 / 删被行级挡下时的人话(公共模板人人可见,无权即 403)
+_MANAGE_HINT = {
+    "patch": "公共模板只有维护者能修改(平台模板:技术运营)",
+    "delete": "公共模板只有维护者能删除(平台模板:技术运营)",
+}
 
-    **普通项目模板的属主身份不再替代当前
-    成员关系** —— 被移出项目的创建者,模板已不可见(``_visible`` 前置
-    → 404),亦不得凭已知 ID 修改/删除。私有模板(属主自留地)与
-    公共项目模板(无成员概念)沿用属主直通。"""
-    # 守卫补形状(实现评审):属主判定走单源 is_row_owner(此前写成「值在
-    # 前」的等值比较,操作数反写同属属主比较冻结形状)
-    from ._ownership import is_row_owner
 
-    if is_row_owner(user, tpl):
-        if tpl.is_platform_template:
-            return True
-        from ..services.zone import (
-            can_use_project_credentials,
-            my_private_projects,
-            public_project_id,
-        )
-        if tpl.project_id == await public_project_id(db):
-            return True
-        # UPC M2:私有空间模板 = 空间所有者直通(旧 null 区分支退役)
-        if tpl.project_id in await my_private_projects(db, user.id):
-            return True
-        # §4.1:普通项目模板 —— 属主也须是当前项目成员
-        return await can_use_project_credentials(db, user.id, tpl.project_id)
-    return (bool(tpl.is_platform_template)
-            and has_capability(user, "ops.write"))
+def _tpl_frozen(project_status: str) -> HTTPException:
+    """生命周期冻结的 409(与项目面统一门同码 ``project_not_active``;文案
+    沿用集成模板这一面的说法)。"""
+    return _bad(
+        "project_not_active",
+        f"项目状态为 {project_status},归档起禁止修改或删除集成模板(§13.1)",
+        409)
+
+
+async def _may_manage(db, user, tpl: IntegrationTask) -> bool:
+    """有没有模板管理权的布尔形态(列表 / 详情 / 卡片的 ``canManage`` 投影):
+    权限步(表 C ``integration.manage``)会放行,且公共库的行级那一段成立。
+    不看生命周期 —— 归档项目上按钮照旧显示,请求由门回 409(与改面切换前
+    一致;投影随生命周期冻结是切片 1g 的事)。"""
+    if tpl.project_id is None:
+        return False
+    proj = await db.get(Project, tpl.project_id)
+    if proj is None or not await permits(
+            db, user, proj, "integration.manage", row_ok=True):
+        return False
+    return proj.kind != Project.KIND_PUBLIC or await can(
+        db, user, "integration_template", "write", tpl)
+
+
+async def _require_manage(
+    db, principal: Principal, tpl: IntegrationTask, *, face: str = "patch",
+    shrink: bool = False,
+) -> None:
+    """模板管理门(授权体系切片 1f-①,方案 §4.4 / 附 A):改与删同门。
+
+    * 令牌主体只认本令牌注册的行 —— 行事实「注册令牌」
+      (:data:`app.authz.row_rules.ROW_FACTS`,由 :func:`_token_owns` 求值):
+      不满足 404,不泄露存在性。令牌身份之外还要叠负责人在这个项目里的
+      资格,表 C 的格照常判(§3.9:令牌匹配是收窄规则,不替代项目资格)。
+    * 项目级上界 = 表 C ``integration.manage``:私有空间属主、普通项目
+      可写角色(D4:属主不留特权)、公共库整格交给行级。改与删是扩张动作,
+      归档 / 删除态 409。``shrink`` 给「只解绑令牌」用(停回调、实例暂停,
+      收缩动作,归档项目上照常可做),走不看生命周期的三步闸。
+    * 公共库的行级那一段紧随门后:表 B ``integration_template.write`` ——
+      现任维护者,或平台模板 × Admin+(谓词 ``platform_admin``)。私有空间
+      与普通项目的行级结论与项目级的格重合,门已经判过,不再判一遍。
+    """
+    if tpl.project_id is None or (
+            principal.is_token and not _token_owns(principal, tpl)):
+        raise _bad("not_found", "功能不存在", 404)
+    if shrink:
+        proj = await require_qualified(
+            db, principal, tpl.project_id, "integration.manage", row_ok=True)
+    else:
+        proj = await require_project(
+            db, principal, tpl.project_id, "integration.manage",
+            frozen_as=_tpl_frozen, row_ok=True)
+    if proj.kind == Project.KIND_PUBLIC and not await can(
+            db, principal.user, "integration_template", "write", tpl):
+        raise _bad("forbidden", _MANAGE_HINT[face], 403)
 
 
 async def _visible(db, user, tpl: IntegrationTask) -> bool:
-    """模板可见判定(列表/详情/立即执行/关注卡/订阅前置共用):私有模板
-    = 属主;公共项目模板 = 全员;普通项目模板 = 项目成员(authz M2a
-    S7.0 —— 此前「project_id 非空即可见」把普通项目模板泄露给非成员)。"""
+    """模板可见判定(列表/详情/立即执行/关注卡/订阅前置共用;随切片 1f-②
+    改读 ``project.read``):私有模板 = 属主;公共项目模板 = 全员;普通项目
+    模板 = 项目成员(authz M2a S7.0 —— 此前「project_id 非空即可见」把普通
+    项目模板泄露给非成员)。"""
     if tpl.removed_at is not None:
         return False
     from ..services.zone import my_private_projects, my_project_roles, public_project_id
@@ -101,27 +135,11 @@ async def _visible(db, user, tpl: IntegrationTask) -> bool:
     return tpl.project_id in await my_private_projects(db, user.id)
 
 
-async def _require_project_active(
-    db: AsyncSession, tpl: IntegrationTask,
-) -> None:
-    """A3:集成模板写面的归档冻结(§13.1,与项目面统一门同码 409
-    ``project_not_active``)—— 模板所在项目非 active 即拒。须排在可见性
-    (404)与管理权(403)判定之后(判序:不可感知先于状态冲突)。"""
-    from ..models.project import Project
-
-    if tpl.project_id is None:
-        return
-    proj = await db.get(Project, tpl.project_id)
-    if proj is not None and proj.status != Project.STATUS_ACTIVE:
-        raise _bad(
-            "project_not_active",
-            f"项目状态为 {proj.status},归档起禁止修改集成模板(§13.1)", 409)
-
-
 def _token_owns(principal: Principal, tpl: IntegrationTask) -> bool:
     """令牌面的可见/管理判定(§2.2):只认**本令牌**注册的模板,已软删
-    的不出;不满足一律 404(不泄露存在性)。``_visible``/``_can_manage``
-    对系统用户恒为真,不能用于令牌面。"""
+    的不出;不满足一律 404(不泄露存在性)。``_visible`` 对系统用户恒为真,
+    不能用于令牌面。这就是行事实「注册令牌」的求值
+    (:data:`app.authz.row_rules.ROW_FACTS`)。"""
     return (tpl.removed_at is None
             and tpl.token_id is not None
             and tpl.token_id == principal.token_id)
@@ -154,7 +172,7 @@ def _tpl_out(db_tpl: IntegrationTask, sub: IntegrationSubscription | None,
         "name": db_tpl.name,
         "ownerId": db_tpl.owner_id,
         "mine": db_tpl.owner_id == current.id,
-        "canManage": db_tpl.owner_id == current.id,
+        # canManage 是管理权投影,由 _tpl_out_full 按表 C 算(_may_manage)
         "visibility": ("public" if db_tpl.project_id is not None else "private"),
         # S7.0 三区:普通项目模板与公共模板在 visibility 里同为 "public",
         # projectId 让前端区分所属项目(项目页签徽标)
@@ -230,7 +248,7 @@ async def _tpl_out_full(
     token = await db.get(AccessToken, tpl.token_id) if tpl.token_id else None
     out = _tpl_out(tpl, sub, user, token=token,
                    auth_aliases=aliases, subscribed=subscribed)
-    out["canManage"] = await _can_manage(db, user, tpl)
+    out["canManage"] = await _may_manage(db, user, tpl)
     # S8:普通项目模板可选凭证来源(项目 / 个人)
     out["projectCredentialsAvailable"] = (
         await integration_runner.normal_project_of(db, tpl) is not None)
@@ -696,83 +714,70 @@ async def patch_task(
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None or tpl.removed_at is not None:
         raise _bad("not_found", "功能不存在", 404)
-    if principal.is_token:
-        # 令牌面(§2.2):只能改本令牌注册的任务;不满足 → 404。
-        # 令牌不能解绑自己(D26:解绑 = 转 JWT 管理)。
-        if not _token_owns(principal, tpl):
-            raise _bad("not_found", "功能不存在", 404)
-        if "tokenId" in body.model_fields_set:
+    # 管理门(切片 1f-①):令牌面只认本令牌注册的行(不满足 → 404);项目级
+    # 上界 + 生命周期见 _require_manage。§4.1:被移出项目的属主对模板已不可
+    # 见,凭已知 ID 修改 = 404(不泄露存在性),由门的可见性步回。
+    # 「只解绑」是收缩类(停回调、实例暂停):归档项目上照常可做,不看生命周期;
+    # 与其它字段同批的 PATCH 仍按扩张冻结整体 409(其余字段本就不落库)。
+    unbind_only = ("tokenId" in body.model_fields_set
+                   and not (body.model_fields_set - {"tokenId"}))
+    await _require_manage(db, principal, tpl, shrink=unbind_only)
+    if principal.is_token and "tokenId" in body.model_fields_set:
+        # 令牌不能解绑自己(D26:解绑 = 转 JWT 管理)
+        raise _bad(
+            "token_unbind_not_allowed",
+            "令牌路径不能解绑任务;解绑请由 JWT 管理者在集成详情操作",
+            403)
+    if body.visibility == "private" and tpl.is_platform_template:
+        # 资源约束,与主体种类无关:令牌注册的模板被公开 / 转为平台模板后
+        # 令牌绑定并不剥离,此前这道闸只在 JWT 分支里有,令牌面能把平台模板
+        # 转回私有(切片 1f-① 顺手补上)
+        raise _bad("platform_template_public",
+                   "平台模板恒为公共,不能转私有(不再需要可删除)",
+                   409)
+    if not principal.is_token and "tokenId" in body.model_fields_set:
+        # 解绑:token_id 置空、停回调、按 §3.6 实例暂停规则处置
+        # (钩子不再拉起,之后手动启动;平台任务仍受 #5 与只读闸)。
+        # token_*/resource_not_allowed 暂停同样改 manual —— 否则
+        # 恢复接口 409 提示「先解绑」,解绑后仍 409,死循环。
+        if body.tokenId is not None:
             raise _bad(
-                "token_unbind_not_allowed",
-                "令牌路径不能解绑任务;解绑请由 JWT 管理者在集成详情操作",
-                403)
-        # A3:归档冻结 —— 令牌面同闸(项目令牌的认证派生不看项目状态)
-        await _require_project_active(db, tpl)
-    else:
-        # §4.1:不可见前置(与读面同判)—— 被移出项目的属主对模板已
-        # 不可见,凭已知 ID 修改 = 404(不泄露存在性),与 _visible 口径一致
-        if not await _visible(db, user, tpl):
-            raise _bad("not_found", "功能不存在", 404)
-        if not await _can_manage(db, user, tpl):
-            raise _bad("forbidden", "只有模板属主(平台模板:Admin+)"
-                         "能修改", 403)
-        if (body.visibility == "private"
-                and tpl.is_platform_template):
-            raise _bad("platform_template_public",
-                       "平台模板恒为公共,不能转私有(不再需要可删除)",
-                       409)
-        if "tokenId" in body.model_fields_set:
-            # 解绑:token_id 置空、停回调、按 §3.6 实例暂停规则处置
-            # (钩子不再拉起,之后手动启动;平台任务仍受 #5 与只读闸)。
-            # token_*/resource_not_allowed 暂停同样改 manual —— 否则
-            # 恢复接口 409 提示「先解绑」,解绑后仍 409,死循环。
-            if body.tokenId is not None:
-                raise _bad(
-                    "token_rebind_not_allowed",
-                    "tokenId 只能解绑(传 null);绑定关系在创建时确定")
-            if tpl.token_id is None:
-                raise _bad("token_not_bound", "该任务未绑定令牌", 409)
-            # 收缩类放行只限「只解绑」:与其它字段同批的 PATCH 仍按扩张
-            # 冻结整体 409(此分支提前返回,其余字段本就不落库)。
-            if body.model_fields_set - {"tokenId"}:
-                await _require_project_active(db, tpl)
-            unbind_token_id = tpl.token_id
-            tpl.token_id = None
-            tpl.callback_path_override = None
-            # 目标订阅显式定位:取注册方(属主)自己的订阅,不再取
-            # 「id 最小的实例」(靠创建顺序)。
-            sub = await _managed_subscription(db, tpl)
-            _unbind_open_ids: list[int] = []
-            if sub is not None:
-                # UPC 3B 取消位接线:在飞执行保留 running_since、清 due,
-                # 提交后经统一取消入口置取消位(撤销来源)
-                from ..services.integration_dispatch import open_execution_ids
-                _unbind_open_ids = await open_execution_ids(db, sub.id)
-                at_svc.remap_detach_pause(
-                    sub, "令牌已解绑,任务转由账号管理;启动后恢复调度",
-                    keep_running_since=bool(_unbind_open_ids))
-                if _unbind_open_ids:
-                    sub.next_run_at = None
-            await db.commit()
+                "token_rebind_not_allowed",
+                "tokenId 只能解绑(传 null);绑定关系在创建时确定")
+        if tpl.token_id is None:
+            raise _bad("token_not_bound", "该任务未绑定令牌", 409)
+        unbind_token_id = tpl.token_id
+        tpl.token_id = None
+        tpl.callback_path_override = None
+        # 目标订阅显式定位:取注册方(属主)自己的订阅,不再取
+        # 「id 最小的实例」(靠创建顺序)。
+        sub = await _managed_subscription(db, tpl)
+        _unbind_open_ids: list[int] = []
+        if sub is not None:
+            # UPC 3B 取消位接线:在飞执行保留 running_since、清 due,
+            # 提交后经统一取消入口置取消位(撤销来源)
+            from ..services.integration_dispatch import open_execution_ids
+            _unbind_open_ids = await open_execution_ids(db, sub.id)
+            at_svc.remap_detach_pause(
+                sub, "令牌已解绑,任务转由账号管理;启动后恢复调度",
+                keep_running_since=bool(_unbind_open_ids))
             if _unbind_open_ids:
-                from ..services.integration_dispatch import cancel_open_executions
-                await cancel_open_executions(
-                    db, _unbind_open_ids, source="revocation")
-            from ..models.access_token import AccessToken
-            old_tok = await db.get(AccessToken, unbind_token_id)
-            await audit_svc.record(
-                db, actor_id=user.id,
-                actor_name=user.display_name or user.username,
-                action="token.task.unbind", resource_type="integration",
-                resource_id=str(tpl.id), resource_name=tpl.name,
-                detail={"task": tpl.id, "token": unbind_token_id,
-                        "token_name": old_tok.name if old_tok else None})
-            return await _tpl_out_full(db, tpl, sub, user)
-        # A3:归档冻结(§13.1)—— 可见 ∧ 有管理权之后判状态,归档 / 删除态
-        # 409。排在解绑分支之后:解绑是收缩类(停回调、实例暂停),生命周期
-        # 口径「扩张冻结 / 收缩放行」,归档项目上照常可做;带其它字段的
-        # PATCH(含与解绑同批)仍整体 409。
-        await _require_project_active(db, tpl)
+                sub.next_run_at = None
+        await db.commit()
+        if _unbind_open_ids:
+            from ..services.integration_dispatch import cancel_open_executions
+            await cancel_open_executions(
+                db, _unbind_open_ids, source="revocation")
+        from ..models.access_token import AccessToken
+        old_tok = await db.get(AccessToken, unbind_token_id)
+        await audit_svc.record(
+            db, actor_id=user.id,
+            actor_name=user.display_name or user.username,
+            action="token.task.unbind", resource_type="integration",
+            resource_id=str(tpl.id), resource_name=tpl.name,
+            detail={"task": tpl.id, "token": unbind_token_id,
+                    "token_name": old_tok.name if old_tok else None})
+        return await _tpl_out_full(db, tpl, sub, user)
     if body.triggerCron is not None:
         try:
             parse_cron(body.triggerCron)
@@ -886,19 +891,12 @@ async def patch_task(
 @router.delete("/tasks/{task_id}")
 async def delete_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     """软删:卡片走「已移除」态,订阅者可见可自行删卡。
-    令牌(§2.2):只能删本令牌注册的,否则 404。"""
-    user = principal.user
+    令牌(§2.2):只能删本令牌注册的,否则 404。管理门同 PATCH(切片
+    1f-①):删是扩张动作,归档 / 删除态项目上 409。"""
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None:
+    if tpl is None or tpl.removed_at is not None:
         raise _bad("not_found", "功能不存在", 404)
-    if principal.is_token:
-        if not _token_owns(principal, tpl):
-            raise _bad("not_found", "功能不存在", 404)
-    elif not await _visible(db, user, tpl):
-        # §4.1:同 PATCH —— 不可见先于管理判定,404 不泄露存在性
-        raise _bad("not_found", "功能不存在", 404)
-    elif not await _can_manage(db, user, tpl):
-        raise _bad("forbidden", "只有模板管理者能删除", 403)
+    await _require_manage(db, principal, tpl, face="delete")
     tpl.removed_at = datetime.now(UTC)
     await db.commit()
     # UPC 3B 取消位接线:软删的撤销面 —— 存量订阅(含 owner 自有)按
@@ -1871,7 +1869,7 @@ async def cards(body: CardsIn, user: CurrentUser, db: DbSession) -> dict:
             "cronText": describe_cron(
                 sub.trigger_cron if sub is not None else tpl.trigger_cron),
             "stale": stale,
-            "canManage": await _can_manage(db, user, tpl),
+            "canManage": await _may_manage(db, user, tpl),
             "authAliases": card_aliases,
             "missingCredentials": card_missing,
             "outputs": card_outputs,

@@ -30,7 +30,7 @@ TABLE_B_EVALUATOR = "app/routers/_ownership.py"
 PLATFORM_DOMAIN: dict[str, int] = {
     "app/routers/access_tokens.py": 4,
     "app/routers/adaptations.py": 3,
-    "app/routers/integration.py": 3,
+    "app/routers/integration.py": 2,
     "app/routers/projects.py": 2,
     "app/routers/query_views.py": 1,
     "app/routers/users.py": 3,
@@ -107,11 +107,13 @@ def test_has_capability_lives_only_in_the_three_allowed_places():
     found = {rel: n for rel, n in found.items() if n}
     table_b = found.pop(TABLE_B_EVALUATOR, 0)
 
-    # 一、表 B 的 public_admin 谓词:恰一处,且在求值器 can_pure 里
+    # 一、表 B 的两个平台谓词(public_admin、platform_admin):各恰一处,且都在
+    # 求值器 can_pure 里。platform_admin 随切片 1f-① 新增:平台模板标记是行
+    # 事实,public_admin 看不到行,所以单列一个
     tree = next(t for rel, t in trees if rel == TABLE_B_EVALUATOR)
     calls = capability_calls(tree)
-    assert table_b == 1
-    assert [enclosing_functions(tree, c) for c in calls] == [["can_pure"]]
+    assert table_b == 2
+    assert [enclosing_functions(tree, c) for c in calls] == [["can_pure"], ["can_pure"]]
 
     # 二、平台域清单:双向相等
     grew = {rel: n for rel, n in found.items() if n > PLATFORM_DOMAIN.get(rel, 0)}

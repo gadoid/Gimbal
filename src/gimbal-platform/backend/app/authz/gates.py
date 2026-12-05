@@ -81,6 +81,8 @@ _DENIAL_HINTS: dict[str, str] = {
     "promotion.approve": "只有项目管理员可以裁决加入申请",
     "carry.batch.manage": "只有项目管理员可以管理这个项目的 carry 批"
                           "(私有空间为属主;公共层为技术运营 Admin+)",
+    "integration.manage": "只有项目里可写角色的成员可以管理这个项目的"
+                          "集成模板(私有空间为属主;公共库为模板维护者)",
     "content.create": "只有项目管理员和项目成员可以在这里新建内容",
     "content.write": "只有项目管理员和项目成员可以修改这里的内容",
     "content.delete": "只有项目管理员和项目成员可以删除这里的内容",
@@ -203,6 +205,7 @@ async def permits(
 async def require_qualified(
     db: AsyncSession, subject: Any, project_id: int, key: str, *,
     closed: Mapping[str, HTTPException] | None = None,
+    row_ok: bool = False,
 ) -> Project:
     """可见性 404 → 容器不适用 → 权限 403。不看能力门与生命周期。
 
@@ -212,7 +215,11 @@ async def require_qualified(
       发起相同(可写成员),但预览不落库,归档项目上仍可看;Carry 批的
       详情只有管得了这层 carry 的人读得到,读归档项目的批次不因此 409。
     * **收缩动作**:表 C 还没给它单列「收缩」档的键 —— 加入申请的驳回,
-      资格同裁决键 ``promotion.approve``,归档后仍可驳回。
+      资格同裁决键 ``promotion.approve``,归档后仍可驳回;集成模板的
+      「只解绑令牌」,资格同 ``integration.manage``,归档项目上照常可做。
+
+    ``row_ok`` 与 :func:`require_project` 同义(公共库的格是 ``row`` 的键,
+    行级那一段另有负责时才放行)。
 
     使用处登记在 ``tests/test_authz_gates.py`` 的允许清单里(只减不增)。"""
     who = _who(subject)
@@ -221,7 +228,8 @@ async def require_qualified(
         raise _not_found(project_id)
     if closed and proj.kind in closed:
         raise closed[proj.kind]
-    _check_permission(key, who, proj, await AuthzContext.load(db, who))
+    _check_permission(key, who, proj, await AuthzContext.load(db, who),
+                      row_ok=row_ok)
     return proj
 
 

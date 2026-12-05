@@ -31,12 +31,18 @@ from typing import Any, NamedTuple
 from ..routers._ownership import TABLE_B
 from .behaviors import TABLE_C
 
-#: 行事实(方案 §3.6 行事实清单里,场景 / 场景集这一族用到的三个)。
-#: ``has_original`` 是对清单的补充:无原件的存量公共行,下架无对象可回。
+#: 行事实(方案 §3.6 行事实清单 —— 全仓只此一张)。场景 / 场景集这一族用到
+#: 前三个;``has_original`` 是对清单的补充:无原件的存量公共行,下架无对象可回。
+#: ``registered_token`` 是令牌主体的行归属(§3.9 / §4.8:令牌身份不进表 C,以
+#: 行事实进入行级授权条件,叠在人或负责人的项目资格之上)—— 集成模板上今天
+#: 由 ``routers/integration._token_owns`` 求值;行能力位的求值器
+#: (``services/row_caps``)还没接这一类对象,随第 2 期扩展。
 ROW_FACTS: dict[str, str] = {
     "row_owner": "行属主本人(owner_id 等于主体 id)",
     "has_public_copy": "原件已有公共副本",
     "has_original": "公共行有原件(forked_from_id 非空)",
+    "registered_token": "行由主体的这枚令牌注册(行的 token_id 等于主体的 "
+                        "token_id;已软删的行不算)",
 }
 
 #: 行级授权条件:嵌套元组,首项是来源(``table_b`` / ``fact`` / ``and`` /

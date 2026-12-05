@@ -29,6 +29,7 @@ _ABBR = {
     "o": "owner", "ref": "ref", "mem": "member", "con": "contributor",
     "pad": "padmin",
     "mnt": "maintainer", "pr": "public_reader", "pa": "public_admin",
+    "pla": "platform_admin",
 }
 
 
@@ -93,6 +94,11 @@ def _expected_from_snapshot(preds, *, uid, role, memberships, obj):
         if abbr == "pa" and zone == _PUBLIC \
                 and "ops.write" in _CAPS[role]:
             return True
+        # 切片 1f-①:平台模板标记是行事实 —— 只对带标记的公共行成立
+        if (abbr == "pla" and zone == _PUBLIC
+                and getattr(obj, "is_platform_template", False)
+                and "ops.write" in _CAPS[role]):
+            return True
     return False
 
 
@@ -116,6 +122,21 @@ def _matrix_cases():
                          "公共"),
                         (SimpleNamespace(owner_id=None, project_id=_PUBLIC),
                          "遗留无主公共(0037)"),
+                    ]
+                elif obj_type == "integration_template":
+                    states = [  # 平台模板标记(行事实)是 platform_admin 的入口
+                        (SimpleNamespace(owner_id=1, project_id=_PRIV,
+                                         is_platform_template=False),
+                         "私有"),
+                        (SimpleNamespace(owner_id=1, project_id=_P,
+                                         is_platform_template=False),
+                         "普通项目"),
+                        (SimpleNamespace(owner_id=1, project_id=_PUBLIC,
+                                         is_platform_template=False),
+                         "公共"),
+                        (SimpleNamespace(owner_id=1, project_id=_PUBLIC,
+                                         is_platform_template=True),
+                         "公共·平台模板"),
                     ]
                 else:
                     states = [

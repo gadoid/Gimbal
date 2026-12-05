@@ -17082,7 +17082,7 @@
     },
     "/api/integration/tasks/{task_id}": {
       "delete": {
-        "description": "软删:卡片走「已移除」态,订阅者可见可自行删卡。\n令牌(§2.2):只能删本令牌注册的,否则 404。",
+        "description": "软删:卡片走「已移除」态,订阅者可见可自行删卡。\n令牌(§2.2):只能删本令牌注册的,否则 404。管理门同 PATCH(切片\n1f-①):删是扩张动作,归档 / 删除态项目上 409。",
         "operationId": "delete_task_api_integration_tasks__task_id__delete",
         "parameters": [
           {

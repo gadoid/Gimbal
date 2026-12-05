@@ -36,6 +36,8 @@ roles_with:
 #   mnt  maintainer   公共项目对象的 owner_id(S1-b:公共项目写权跟维护者)
 #   pr   public_reader 对象在公共项目(全员可读)
 #   pa   public_admin  对象在公共项目 ∧ ops.write(取代 W3 steward)
+#   pla  platform_admin 对象在公共项目 ∧ 是平台模板(行事实 is_platform_template)
+#                       ∧ ops.write(集成模板专有,切片 1f-①)
 # 人工审定期望:
 #   * admin/super_admin 对他人**私有**对象没有任何动词(全 404/403)
 #   * 唯一的越属主能力 = public_admin 下架公共项目对象(scenario/suite.
@@ -74,8 +76,13 @@ table_b:
     write:     [o, con, mnt]  # 切片 7 勘误:补 contributor(可写角色;W9-2 换轴保留)
     delete:    [o, con, mnt, pa]  # 切片 7 勘误:补 contributor(维护者撤下 ∨ Admin+ 下架)
     transfer:  [mnt, pa]
-  # S1.6 登记(S1.7 全面收编读写面);私有模板无维护者语义不适用
+  # 切片 1f-①(方案 §4.4 / D4):改 / 删的管理权跟项目角色 —— 普通项目由属主制
+  # 改为可写角色制,属主不留特权;公共库整格交给行级(维护者,或平台模板的
+  # 平台 admin)。转移维护者仅公共项目模板(私有模板无维护者语义不适用)
   integration_template:
+    read:      [o, mem, pr]
+    write:     [o, con, mnt, pla]
+    delete:    [o, con, mnt, pla]
     transfer:  [mnt, pa]
 # ─────────────────────────────────────────────────────────────────────────────
 # 表 C(授权体系实现方案 §3.4,2026-12-04 拍板后的终值;切片 1a 登记):

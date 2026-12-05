@@ -91,6 +91,9 @@ def has_capability(user: Any, cap: str) -> bool:
 #   public_reader 对象在公共项目(全员可读)
 #   public_admin  对象在公共项目 ∧ ops.write(Admin+ 的公共治理,
 #             取代 W3 的 steward:下架公共对象,R6 不变)
+#   platform_admin 对象在公共项目 ∧ 是平台模板(行事实 is_platform_template)
+#             ∧ ops.write —— 集成模板专有:公共库的改、删整格交给行级,
+#             Admin+ 的入口只对平台模板开(切片 1f-①)
 # 数据集行上没有 project_id:读随父场景(§7.4 引用闭包,实际判定走
 # can_read_scenario_row / 父场景 can());运行方案行 M2 起携带从父场景
 # 派生的 project_id,判定与父场景动词同形。
@@ -148,9 +151,18 @@ TABLE_B: dict[str, dict[str, frozenset[str]]] = {
                                 "public_admin"}),
         "transfer":  frozenset({"maintainer", "public_admin"}),
     },
-    # S1.6 起登记(S1.7 全面收编读写面):转移维护者 = mnt ∨ pa,
-    # 仅公共项目模板(私有模板无维护者语义,走删用户处置的转让)
+    # 集成模板(授权体系切片 1f-①,方案 §4.4 / D4):改、删的管理权跟项目
+    # 角色走 —— 普通项目由属主制改为可写角色制,属主不留特权;私有空间与
+    # 公共库不变。公共库整格交给行级:现任维护者,或平台模板开放给平台
+    # admin(谓词 platform_admin —— 平台模板标记是行事实,public_admin 看不到
+    # 行,所以单列)。转移维护者 = mnt ∨ pa,仅公共项目模板(私有模板无维护者
+    # 语义,走删用户处置的转让)
     "integration_template": {
+        "read":      frozenset({"owner", "member", "public_reader"}),
+        "write":     frozenset({"owner", "contributor", "maintainer",
+                                "platform_admin"}),
+        "delete":    frozenset({"owner", "contributor", "maintainer",
+                                "platform_admin"}),
         "transfer":  frozenset({"maintainer", "public_admin"}),
     },
 }
@@ -207,6 +219,10 @@ def can_pure(
         if "maintainer" in preds and _user_matches(user, obj.owner_id):
             return True
         if "public_admin" in preds and has_capability(user, "ops.write"):
+            return True
+        if ("platform_admin" in preds
+                and getattr(obj, "is_platform_template", False)
+                and has_capability(user, "ops.write")):
             return True
     elif pid is not None and project_roles:
         role_here = project_roles.get(pid)

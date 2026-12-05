@@ -254,6 +254,12 @@ async def test_qualified_gate_has_no_capability_or_lifecycle_step(client):
             await G.require_qualified(db, admin, pub, "promotion.request",
                                       closed=closed)
         assert _codes(e) == (422, "public_project_promote_forbidden")
+        # ``row_ok`` 与 require_project 同义(切片 1f-①):公共库上格是 row 的键,
+        # 行级那一段没人负责时即刻 ValueError;带了 row_ok 才放行
+        with pytest.raises(ValueError, match="行级管辖"):
+            await G.require_qualified(db, member, pub, "integration.manage")
+        assert (await G.require_qualified(
+            db, member, pub, "integration.manage", row_ok=True)).id == pub
 
 
 # ── 生命周期冻结的码 ──────────────────────────────────────────────────
@@ -489,6 +495,7 @@ _QUALIFIED_SITES: set[tuple[str, str]] = {
     ("project_promotions.py", "analyze"),           # 析出分析:发起前的预览,不落库
     ("project_promotions.py", "reject_promotion"),  # 驳回:收缩动作
     ("adaptations.py", "_require_batch_access"),    # Carry 批的读:按写键判资格
+    ("integration.py", "_require_manage"),          # 集成模板的「只解绑令牌」:收缩动作
 }
 
 

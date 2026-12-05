@@ -56,7 +56,8 @@ class IntegrationTask(Base):
     # visibility 列随 0043 删除;API 的 visibility 入参语义不变
     #(公开 ⇔ project_id=公共项目,创建/更新走 zone.apply_*)。
     # 项目区:公共项目 = 公开模板(可订阅);普通项目模板对成员可见。
-    # _can_manage 判定平台模板用下方 is_platform_template,不比对属主。
+    # 管理门(routers/integration._require_manage)判平台模板用下方
+    # is_platform_template(表 B 谓词 platform_admin),不比对属主。
     project_id: Mapped[int | None] = mapped_column(
         ForeignKey("projects.id"), nullable=True, index=True)
     # 「平台维护的保活模板」与「个人发布的公共模板」的

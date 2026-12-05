@@ -396,6 +396,26 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              {"opType": "addCarryBinding", "payload": {"path": "$.a", "value": "g"}},
              seed="cbp", query="/adaptations/batches/{cbp}/ops",
              only=("N_active",), personal=True, passes=_STATE_409),
+    # ── 切片 1f-①:集成模板的改 / 删(按模板 id 寻址,不在项目前缀下)。资格 =
+    # 表 C integration.manage,按模板所在的项目判:私有空间 = 属主、普通项目 =
+    # 可写角色(D4:属主不留特权)、公共库 = 行级管辖(表 B integration_template.
+    # write:维护者 ∨ 平台模板的 Admin+),写在 after_gate。改与删都是扩张动作,
+    # 归档起 409(删此前不过状态门)。造数(seed="it"):容器里一个模板,属主 =
+    # writer(私有容器 = 容器属主,不在被测身份之外);公共库另有一个平台模板
+    # (seed="itp",只在 U_active)。改的探针带一个非法 cron —— 过门之后 422
+    # cron_invalid,不写任何行;删真软删,用完即清 ──
+    Endpoint("tp_patch", "PATCH", "", "integration.manage", {"triggerCron": "grid"},
+             seed="it", row=True, query="/integration/tasks/{it}",
+             passes=(422, "cron_invalid")),
+    Endpoint("tp_delete", "DELETE", "", "integration.manage", seed="it", row=True,
+             query="/integration/tasks/{it}", passes=(200, None)),
+    Endpoint("tpp_patch", "PATCH", "", "integration.manage",
+             {"triggerCron": "grid"}, seed="itp", row=True,
+             query="/integration/tasks/{itp}", only=("U_active",),
+             passes=(422, "cron_invalid")),
+    Endpoint("tpp_delete", "DELETE", "", "integration.manage", seed="itp",
+             row=True, query="/integration/tasks/{itp}", only=("U_active",),
+             passes=(200, None)),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -659,6 +679,30 @@ class Grid:
                 db, AdaptationBatch.batch_id == batch_id)
             await db.commit()
 
+    async def _seed_it(self, pid: int, owner: str, *, platform: bool = False
+                       ) -> int:
+        """在容器里造一个集成模板(属主 = ``owner``;``platform`` = 平台模板
+        标记,公共库上行级管辖的第二个入口)。订阅与执行都不造:删的探针
+        真软删,暂停订阅 / 通知订阅者两步无事可做。"""
+        from app.models.integration_task import IntegrationTask
+
+        async with db_module.SessionLocal() as db:
+            row = IntegrationTask(
+                name="grid", owner_id=self.uid[owner], target_type="scenario",
+                scenario_id="sc-grid-none", project_id=pid,
+                is_platform_template=platform)
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    async def _clear_it(self, tid: int | None) -> None:
+        from app.models.integration_task import IntegrationTask
+
+        async with db_module.SessionLocal() as db:
+            await db.execute(delete(IntegrationTask).where(
+                IntegrationTask.id == tid))
+            await db.commit()
+
     async def _clear_opened(self) -> None:
         """开批探针会真建批(默认空间与公共项目是单例),用完即清。"""
         from app.models.adaptation_batch import AdaptationBatch
@@ -686,6 +730,12 @@ class Grid:
             ids["cb"], ids["op"] = await self._seed_cb(pid)
         elif ep.seed == "cbp":
             ids["cbp"], ids["op"] = await self._seed_cbp()
+        elif ep.seed == "it":
+            # 模板属主 = writer(可写成员);私有容器 = 容器属主(别人不可见)
+            ids["it"] = await self._seed_it(
+                pid, STATES[state][2] or "writer")
+        elif ep.seed == "itp":
+            ids["itp"] = await self._seed_it(pid, "writer", platform=True)
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -718,6 +768,8 @@ class Grid:
                 await self._clear_pm(pid)
             elif ep.seed in ("cb", "cbp"):
                 await self._clear_cb(ids.get(ep.seed))
+            elif ep.seed in ("it", "itp"):
+                await self._clear_it(ids.get(ep.seed))
             elif ep.name in ("cb_open_project", "cb_open_global"):
                 await self._clear_opened()
         try:
@@ -763,8 +815,11 @@ def table_c_bound(ep: Endpoint, state: str, subject: str) -> B.Bound:
 #: 行维护者(造数 = writer)在三类容器都可写;普通项目的可写角色是贡献者
 #: (只在普通项目);公共库上 Admin+ 可下架(steward),不可编辑
 _RD_CONTRIBUTORS = frozenset({"writer", "pad", "ops_writer", "ops_pad"})
-_RD_STEWARDS = frozenset(name for name, role in SUBJECT_ROLES.items()
-                         if role != "user")
+#: 平台 Admin+(表 A 的 ops.write:admin 与 super_admin)。报告定义的下架面
+#: (steward)与集成平台模板的管理面(表 B 谓词 platform_admin)都读它
+_OPS_ADMINS = frozenset(name for name, role in SUBJECT_ROLES.items()
+                        if role != "user")
+_RD_STEWARDS = _OPS_ADMINS
 
 
 def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
@@ -785,6 +840,12 @@ def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]
         if ep.name == "rd_delete" and kind == "public":
             allowed = allowed | _RD_STEWARDS
         return ep.passes if subject in allowed else (403, "not_maintainer")
+    if ep.seed in ("it", "itp") and kind == Project.KIND_PUBLIC:
+        # 集成模板在公共库整格交给行级(表 B integration_template.write):
+        # 维护者(造数 = writer),或平台模板 ∧ Admin+(谓词 platform_admin)。
+        # 私有空间与普通项目的行级结论与项目级的格重合,门已经判过
+        allowed = {"writer"} | (_OPS_ADMINS if ep.seed == "itp" else set())
+        return ep.passes if subject in allowed else (403, "forbidden")
     return ep.passes
 
 
