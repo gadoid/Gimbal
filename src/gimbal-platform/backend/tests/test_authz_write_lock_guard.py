@@ -386,14 +386,10 @@ def _half_locked(modules: dict | None = None) -> list[str]:
 
 
 #: 尚未接入锁内重验的写端点:模块短名 → 处理函数名。接入一处删一行。
-#: (写点锁内重验第二步:project_scoped 的薄路由与创建门薄壳;第三步:集成模板;
-#: 第四步:令牌 / 凭证 / 账户组合)
-UNLOCKED: dict[str, set[str]] = {
-    "adaptations": {"open_carry_batch", "create_op", "apply_op", "skip_op",
-                    "patch_op", "rollback_batch"},
-    "project_promotions": {"create_promotion", "approve_promotion",
-                           "reject_promotion"},
-}
+#: 已清空:经统一门的写端点至此全部接入(第二步 project_scoped 的薄路由与
+#: 创建门薄壳;第三步集成模板;第四步令牌 / 凭证 / 账户组合;第五步加入
+#: 申请 + 适配批)。清里留着已接入的条目、或新出现未接入的端点,都红。
+UNLOCKED: dict[str, set[str]] = {}
 
 #: 被算成带锁、但仍有「过了门没上锁」路径的写端点:(模块短名, 处理函数名) →
 #: 为什么留着。每条都是一个已知的缺口,登记是为了让它显眼;补上之后删一行。

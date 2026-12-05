@@ -11584,7 +11584,7 @@
     },
     "/api/adaptations/batches/{batch_id}/ops": {
       "post": {
-        "description": "人工补 op(renameVar / 数据集 op —— 自动草案之外,§5.4)。\n\nauthz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集\nop 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行\n适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的\n访问门 = carry 写面同口径(``_require_batch_access``)。S3(实现评审):\n场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员\n只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。切片 1e-③:平台\nadmin 挂场景 / 数据集 op 另受目标项目上界约束(``content.write``)。",
+        "description": "人工补 op(renameVar / 数据集 op —— 自动草案之外,§5.4)。\n\nauthz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集\nop 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行\n适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的\n访问门 = carry 写面同口径(``_require_batch_write``)。S3(实现评审):\n场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员\n只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。切片 1e-③:平台\nadmin 挂场景 / 数据集 op 另受目标项目上界约束(``content.write``)。",
         "operationId": "create_op_api_adaptations_batches__batch_id__ops_post",
         "parameters": [
           {
@@ -18300,7 +18300,7 @@
     },
     "/api/project-promotions/{promo_id}/approve": {
       "post": {
-        "description": "批准:以**批准那一刻**的原件内容复制;use=source 的裁决先落\n项目层(合并写)。decisions 须覆盖全部冲突路径。\n\n门 = ``promotion.approve``(项目管理员;平台 admin 不旁路,D1):项目\n不可见 404、无资格 403;批准是扩张动作,归档 / 删除态 409(A3)。",
+        "description": "批准:以**批准那一刻**的原件内容复制;use=source 的裁决先落\n项目层(合并写)。decisions 须覆盖全部冲突路径。\n\n门 = ``promotion.approve``(项目管理员;平台 admin 不旁路,D1):项目\n不可见 404、无资格 403;批准是扩张动作,归档 / 删除态 409(A3)。过门\n之后锁内重验(写点锁内重验):角色与状态在项目行锁内重读,申请行的裁决\n锁在其后。",
         "operationId": "approve_promotion_api_project_promotions__promo_id__approve_post",
         "parameters": [
           {
@@ -18360,7 +18360,7 @@
     },
     "/api/project-promotions/{promo_id}/reject": {
       "post": {
-        "description": "驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台\nadmin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉\n等恢复后再处理(A3)。",
+        "description": "驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台\nadmin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉\n等恢复后再处理(A3)。过门之后锁内重验(锁内只重验资格)。",
         "operationId": "reject_promotion_api_project_promotions__promo_id__reject_post",
         "parameters": [
           {
@@ -21112,7 +21112,7 @@
         ]
       },
       "post": {
-        "description": "发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。\n\n门 = ``promotion.request``(可见性 404 → 容器约束 → 可写角色 403 →\n归档 / 删除态 409):发起是往项目里写内容,直通复制与 pending 申请\n两条路径一并冻结(A3)。",
+        "description": "发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。\n\n门 = ``promotion.request``(可见性 404 → 容器约束 → 可写角色 403 →\n归档 / 删除态 409):发起是往项目里写内容,直通复制与 pending 申请\n两条路径一并冻结(A3)。过门之后锁内重验(写点锁内重验)。",
         "operationId": "create_promotion_api_projects__project_id__promotions_post",
         "parameters": [
           {

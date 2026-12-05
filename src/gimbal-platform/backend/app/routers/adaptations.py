@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import require_project, require_qualified
+from ..authz.gates import require_project_write, require_qualified
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.adaptation_op import AdaptationOp
@@ -60,27 +60,12 @@ def _batch_not_found(batch_id: str | None) -> HTTPException:
         "code": "not_found", "message": f"batch not found: {batch_id}"})
 
 
-async def _require_batch_access(
-    db, user, batch_id: str | None, *, write: bool = False,
-) -> bool:
-    """批次访问门(授权体系切片 1e:Carry 批读表 C ``carry.batch.manage``)。
-
-    * carry 批按**批的作用域项目**判:私有空间 = 属主,普通项目 = 项目管理员,
-      公共层 = Admin+。读 = 资格(不看生命周期:读归档项目的批次不 409);写 =
-      资格 + 生命周期(扩张档,归档 / 删除态 409)。平台 admin 写不旁路 ——
-      写批就是写那一层的 carry(D1 / 方案 F.1):不是属主、不是项目管理员的
-      Admin+ 与其余人同,项目不可见 404。
-    * 个人层批(层已退役,只剩存量行):本人;Admin+ 读得到、写不得(与私有空间
-      同口径)。
-    * 批次与漂移对平台 admin 保持可见:Admin+ 的读不设限。
-    * 其余(场景批、不存在的 id、对 carry 批无资格的非 Admin+):403
-      ``capability_forbidden(ops.write)`` —— 运维面的既有契约,门在取数之前:
-      普通用户对不存在的 id 也先 403,不借批 / op 的 id 探测项目与批次的存在性;
-      Admin+ 过门后才是 404。场景 / 数据集 op 另受目标项目上界约束
-      (切片 1e-③,见 :func:`_require_targets_writable`)。
-
-    返回主体是不是平台 Admin+ —— 过了门的人里只有平台 admin 才走得到场景批与
-    错挂的场景 op,调用方据此决定要不要再判目标项目上界。"""
+async def _batch_scope(
+    db, user, batch_id: str | None, *, write: bool,
+) -> tuple[bool, bool, int | None]:
+    """批次访问的前置判定(不含门调用;读 / 写两个门共用)。返回(是不是平台
+    Admin+, 要不要过项目门, 批的作用域项目 id)—— 该拒的在这里就拒,用不到
+    项目门的直接放行。"""
     from ..core.deps import capability_error
     from ..models.adaptation_batch import AdaptationBatch
     from ._ownership import has_capability
@@ -90,29 +75,73 @@ async def _require_batch_access(
     if batch is None or batch.kind != "carry":
         if not is_ops:
             raise capability_error("ops.write")
-        return is_ops
+        return is_ops, False, None
     if batch.carry_scope == "user":
         if batch.carry_scope_id == user.id or (is_ops and not write):
-            return is_ops
+            return is_ops, False, None
         if is_ops:
             raise _batch_not_found(batch_id)      # 写个人层:不旁路,与不存在同形
         raise capability_error("ops.write")
     if is_ops and not write:
-        return is_ops                             # 批次对平台 admin 保持可见
-    scope_pid = await adaptation_service.carry_scope_project_id(db, batch)
+        return is_ops, False, None                # 批次对平台 admin 保持可见
+    return is_ops, True, await adaptation_service.carry_scope_project_id(db, batch)
+
+
+def _rethrow_unless_invisible(e: HTTPException, is_ops: bool) -> None:
+    """门的可见性 404 对非 Admin+ 换成能力门 403 —— 与不存在的批同形(门在
+    取数之前,不借批 / op 的 id 探测项目的存在性);其余照常抛。"""
+    from ..core.deps import capability_error
+
+    if e.status_code == 404 and not is_ops:
+        raise capability_error("ops.write") from None
+    raise e
+
+
+async def _require_batch_read(db, user, batch_id: str | None) -> bool:
+    """批次访问门(读;授权体系切片 1e:Carry 批读表 C ``carry.batch.manage``)。
+
+    * carry 批按**批的作用域项目**判:私有空间 = 属主,普通项目 = 项目管理员,
+      公共层 = Admin+。读 = 资格(不看生命周期:读归档项目的批次不 409)。
+    * 个人层批(层已退役,只剩存量行):本人;Admin+ 读得到(与私有空间同口径)。
+    * 批次与漂移对平台 admin 保持可见:Admin+ 的读不设限。
+    * 其余(场景批、不存在的 id、对 carry 批无资格的非 Admin+):403
+      ``capability_forbidden(ops.write)`` —— 运维面的既有契约,门在取数之前:
+      普通用户对不存在的 id 也先 403,不借批 / op 的 id 探测项目与批次的存在性;
+      Admin+ 过门后才是 404。
+
+    返回主体是不是平台 Admin+。写端点走 :func:`_require_batch_write` ——
+    读 / 写各走各的函数,不在一个函数里按形参分叉:写点锁内重验的静态守卫
+    按路径看每个写端点的出口,分不清调用点的实参。"""
+    is_ops, gate, scope_pid = await _batch_scope(db, user, batch_id, write=False)
+    if not gate:
+        return is_ops
     try:
-        if write:
-            if scope_pid is None:
-                raise _batch_not_found(batch_id)
-            await require_project(db, user, scope_pid, "carry.batch.manage",
-                                  frozen_as=_carry_frozen)
-        else:
-            await require_qualified(db, user, scope_pid, "carry.batch.manage")
+        await require_qualified(db, user, scope_pid, "carry.batch.manage")
     except HTTPException as e:
-        if e.status_code == 404 and not is_ops:
-            # 非 Admin+ 看不到作用域项目:与不存在的批同形(门在取数之前)
-            raise capability_error("ops.write") from None
-        raise
+        _rethrow_unless_invisible(e, is_ops)
+    return is_ops
+
+
+async def _require_batch_write(db, user, batch_id: str | None) -> bool:
+    """批次访问门(写;写点锁内重验):资格 + 生命周期(扩张档,归档 / 删除态
+    409),过门之后立刻锁内重验。平台 admin 写不旁路 —— 写批就是写那一层的
+    carry(D1 / 方案 F.1):不是属主、不是项目管理员的 Admin+ 与其余人同,项目
+    不可见 404;个人层批 Admin+ 写不得(与不存在同形)。读的口径见
+    :func:`_require_batch_read`。
+
+    返回主体是不是平台 Admin+ —— 过了门的人里只有平台 admin 才走得到场景批与
+    错挂的场景 op,调用方据此决定要不要再判目标项目上界
+    (:func:`_require_targets_writable`,切片 1e-③)。"""
+    is_ops, gate, scope_pid = await _batch_scope(db, user, batch_id, write=True)
+    if not gate:
+        return is_ops
+    try:
+        if scope_pid is None:
+            raise _batch_not_found(batch_id)
+        await require_project_write(db, user, scope_pid, "carry.batch.manage",
+                                    frozen_as=_carry_frozen)
+    except HTTPException as e:
+        _rethrow_unless_invisible(e, is_ops)
     return is_ops
 
 
@@ -127,7 +156,8 @@ async def _require_targets_writable(db, user, project_ids) -> None:
     * 私有空间:不由批次代改 —— 挂 op 由服务层的 D5 闸回 409 并通知属主,
       这里跳过,免得把那条回答改成 404。
 
-    只对平台 admin 判(调用方拿 ``_require_batch_access`` 的返回值决定):
+    过门之后锁内重验(写点锁内重验):批所在项目的锁护不住目标项目的角色与
+    状态。只对平台 admin 判(调用方拿 ``_require_batch_write`` 的返回值决定):
     非 Admin+ 能过批次访问门的只有项目层 carry 批的项目管理员,他们挂错了族
     的场景 op 由服务层的 S3 闸回 403 capability_forbidden,回答保持不变。
     五个写面(挂 op / 应用 / 跳过 / 改 payload / 回滚)同门:挂上去的 op,别人
@@ -138,23 +168,23 @@ async def _require_targets_writable(db, user, project_ids) -> None:
         proj = await db.get(Project, pid)
         if proj is None or proj.kind == Project.KIND_PRIVATE:
             continue
-        await require_project(db, user, pid, "content.write", row_ok=True)
+        await require_project_write(db, user, pid, "content.write", row_ok=True)
 
 
 async def _require_op_access(
-    db, user, op_id: int, *, write: bool = True,
+    db, user, op_id: int,
 ) -> None:
-    """op 级端点的门:op → 所属批次 → ``_require_batch_access``;写面另判 op
-    触到的场景所属项目的上界。op 级端点全是写(应用 / 跳过 / 改 payload),
-    缺省 ``write=True``。op 不存在时非 Admin+ 仍按能力门 403(不泄露存在性),
-    Admin+ 由取数路径 404。"""
+    """op 级端点的门(写):op → 所属批次 → ``_require_batch_write``;另判 op
+    触到的场景所属项目的上界。op 级端点全是写(应用 / 跳过 / 改 payload)。
+    op 不存在时非 Admin+ 仍按能力门 403(不泄露存在性),Admin+ 由取数路径
+    404。"""
     op = (await db.execute(
         select(AdaptationOp).where(AdaptationOp.id == op_id)
     )).scalar_one_or_none()
-    # ops_face:调用方是平台 Admin+(由 _require_batch_access 从表 A 判定并带回)
-    ops_face = await _require_batch_access(
-        db, user, op.batch_id if op is not None else None, write=write)
-    if write and ops_face and op is not None:
+    # ops_face:调用方是平台 Admin+(由 _require_batch_write 从表 A 判定并带回)
+    ops_face = await _require_batch_write(
+        db, user, op.batch_id if op is not None else None)
+    if ops_face and op is not None:
         await _require_targets_writable(db, user, await adaptation_service.op_target_project_ids(
             db, op_type=op.op_type, scenario_id=op.scenario_id))
 
@@ -206,8 +236,8 @@ async def open_carry_batch(
             "message": "scope=project 需要 projectId"})
     scope = (("project", body.project_id) if body.scope == "project"
              else await carry_store.public_scope(db))
-    await require_project(db, user, scope[1], "carry.batch.manage",
-                          frozen_as=_carry_frozen)
+    await require_project_write(db, user, scope[1], "carry.batch.manage",
+                                frozen_as=_carry_frozen)
     detail = await adaptation_service.open_carry_batch(
         db, service=body.service, operator_id=user.id, scope=scope,
     )
@@ -251,7 +281,7 @@ async def list_batches(
 
 @router.get("/batches/{batch_id}", response_model=BatchDetail)
 async def get_batch(batch_id: str, user: CurrentUser, db: DbSession) -> BatchDetail:
-    await _require_batch_access(db, user, batch_id)
+    await _require_batch_read(db, user, batch_id)
     try:
         detail = await adaptation_service.get_batch_detail(
             db, batch_id, viewer=user)
@@ -269,11 +299,11 @@ async def create_op(
     authz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集
     op 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行
     适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的
-    访问门 = carry 写面同口径(``_require_batch_access``)。S3(实现评审):
+    访问门 = carry 写面同口径(``_require_batch_write``)。S3(实现评审):
     场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员
     只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。切片 1e-③:平台
     admin 挂场景 / 数据集 op 另受目标项目上界约束(``content.write``)。"""
-    ops_face = await _require_batch_access(db, user, batch_id, write=True)
+    ops_face = await _require_batch_write(db, user, batch_id)
     if ops_face:
         await _require_targets_writable(
             db, user, await adaptation_service.op_target_project_ids(
@@ -373,7 +403,7 @@ async def rollback_batch(
     切片 1e-③:回滚要求是它触到的每一个项目的可写成员(表 C content.write),
     任一不满足整批拒;私有场景与公共库的口径见 ``_require_targets_writable``。
     """
-    ops_face = await _require_batch_access(db, user, batch_id, write=True)
+    ops_face = await _require_batch_write(db, user, batch_id)
     if ops_face:
         await _require_targets_writable(
             db, user, await adaptation_service.batch_target_project_ids(db, batch_id))

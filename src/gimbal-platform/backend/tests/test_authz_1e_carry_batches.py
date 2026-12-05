@@ -294,7 +294,7 @@ async def test_scope_constraints_precede_qualification(client):
 async def test_access_gate_shape_without_http(client):
     """访问门自己的形状(不起 HTTP):场景批与不存在的 id 是运维面的 ops.write
     —— 非 Admin+ 403 capability_forbidden,Admin+ 过门(取数路径再 404)。"""
-    from app.routers.adaptations import _require_batch_access
+    from app.routers.adaptations import _require_batch_write
 
     await role_headers(client, "cb_gate_u", role="user")
     await role_headers(client, "cb_gate_a", role="admin")
@@ -303,8 +303,8 @@ async def test_access_gate_shape_without_http(client):
         admin = await db.get(User, await _uid("cb_gate_a"))
         for batch_id in ("no-such-batch", None):
             with pytest.raises(HTTPException) as e:
-                await _require_batch_access(db, anyone, batch_id, write=True)
+                await _require_batch_write(db, anyone, batch_id)
             assert e.value.status_code == 403
             assert e.value.detail["code"] == "capability_forbidden"
             assert e.value.detail["capability"] == "ops.write"
-            await _require_batch_access(db, admin, batch_id, write=True)
+            await _require_batch_write(db, admin, batch_id)

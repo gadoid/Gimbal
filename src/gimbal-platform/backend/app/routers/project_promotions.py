@@ -35,7 +35,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import permits, require_project, require_qualified
+from ..authz.gates import (
+    permits,
+    require_project,
+    require_project_write,
+    require_qualified,
+    require_qualified_write,
+)
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..core.timeutil import iso_utc_z
@@ -166,9 +172,9 @@ async def create_promotion(
 
     门 = ``promotion.request``(可见性 404 → 容器约束 → 可写角色 403 →
     归档 / 删除态 409):发起是往项目里写内容,直通复制与 pending 申请
-    两条路径一并冻结(A3)。"""
-    await require_project(db, user, project_id, "promotion.request",
-                          closed=NO_JOIN, frozen_as=_frozen)
+    两条路径一并冻结(A3)。过门之后锁内重验(写点锁内重验)。"""
+    await require_project_write(db, user, project_id, "promotion.request",
+                                closed=NO_JOIN, frozen_as=_frozen)
     try:
         analysis = await analyze_promotion(
             db, kind=body.kind, source_id=body.sourceId,
@@ -270,11 +276,13 @@ async def approve_promotion(
     项目层(合并写)。decisions 须覆盖全部冲突路径。
 
     门 = ``promotion.approve``(项目管理员;平台 admin 不旁路,D1):项目
-    不可见 404、无资格 403;批准是扩张动作,归档 / 删除态 409(A3)。"""
+    不可见 404、无资格 403;批准是扩张动作,归档 / 删除态 409(A3)。过门
+    之后锁内重验(写点锁内重验):角色与状态在项目行锁内重读,申请行的裁决
+    锁在其后。"""
     promo = await _load_promo(db, promo_id)
     await _hide_missing(
-        require_project(db, user, promo.project_id, "promotion.approve",
-                        frozen_as=_frozen), promo_id)
+        require_project_write(db, user, promo.project_id, "promotion.approve",
+                              frozen_as=_frozen), promo_id)
     # 行锁串行化裁决 —— 读-判-写在无锁下存在
     # TOCTOU(并发双批 → execute_promotion_copy 双份副本 + 双份 grants);
     # 同事务持锁至 commit,状态判定与复制原子化(先例 integration_runner
@@ -334,10 +342,10 @@ async def reject_promotion(
 ) -> dict:
     """驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台
     admin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉
-    等恢复后再处理(A3)。"""
+    等恢复后再处理(A3)。过门之后锁内重验(锁内只重验资格)。"""
     promo = await _load_promo(db, promo_id)
     await _hide_missing(
-        require_qualified(db, user, promo.project_id, "promotion.approve"),
+        require_qualified_write(db, user, promo.project_id, "promotion.approve"),
         promo_id)
     # C9:行锁串行化裁决(同 approve 口径)
     await db.refresh(promo, with_for_update=True)

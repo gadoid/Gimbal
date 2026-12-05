@@ -16,7 +16,7 @@ from app.core import db as db_module
 from app.models.project import Project, ProjectMember
 from app.services import zone
 from app.services.project_space import get_default_private_project
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError
 
 from tests.helpers import (
@@ -140,6 +140,9 @@ _SCOPED = [
      "content.write", None),
     ("ac-delete", "DELETE", "/account-combos/999993", None, "content.delete",
      None),
+    # 第五步:加入申请(发起;不存在的来源场景做探针,过门后 404)
+    ("pm-create", "POST", "/promotions",
+     {"kind": "scenario", "sourceId": "sc-wl-none"}, "promotion.request", None),
 ]
 
 
@@ -277,6 +280,154 @@ async def test_credential_probe_does_not_lock(client, lock_log):
 
     assert r.status_code == 404, r.text                     # 探针:不存在的凭证
     assert lock_log == []
+
+
+# ── 加入申请与适配批(写点锁内重验第五步)─────────────────────────────
+
+#: 适配中心挂 op 的请求体
+_CARRY_BODY = {"opType": "addCarryBinding", "payload": {"path": "$.a", "value": "g"}}
+#: (标签, 方法, 相对 /api/adaptations 的路径)
+_CARRY_FACES = [
+    ("create-op", "POST", "/batches/{cb}/ops"),
+    ("rollback", "POST", "/batches/{cb}/rollback"),
+    ("apply", "POST", "/ops/{op}/apply"),
+    ("skip", "POST", "/ops/{op}/skip"),
+    ("patch-op", "PATCH", "/ops/{op}"),
+]
+
+
+async def _drop_batch(batch_id: str) -> None:
+    """用完即删:op、快照、批次行(别的用例数批次的清单,不能给它添行)。"""
+    from app.models.adaptation_batch import AdaptationBatch
+    from app.models.adaptation_op import AdaptationOp
+    from app.models.adaptation_snapshot import AdaptationSnapshot
+
+    async with db_module.SessionLocal() as db:
+        await db.execute(delete(AdaptationOp).where(
+            AdaptationOp.batch_id == batch_id))
+        await db.execute(delete(AdaptationSnapshot).where(
+            AdaptationSnapshot.batch_id == batch_id))
+        await db.execute(delete(AdaptationBatch).where(
+            AdaptationBatch.batch_id == batch_id))
+        await db.commit()
+
+
+async def _seed_carry_batch(pid: int, operator: str) -> str:
+    """在项目层造一个 carry 批:状态 rolled_back,带一条 conflict 的 op —— 过门
+    之后每个写面都停在状态机,不写任何行。"""
+    from uuid import uuid4
+
+    from app.models.adaptation_batch import AdaptationBatch
+    from app.models.adaptation_op import AdaptationOp
+
+    batch_id = f"wlb-{uuid4().hex[:12]}"
+    async with db_module.SessionLocal() as db:
+        db.add(AdaptationBatch(
+            batch_id=batch_id, kind="carry", carry_scope="project",
+            carry_scope_id=pid, endpoint_id="carry:wl", from_version="-",
+            to_version="-", status="rolled_back",
+            operator_id=await _uid(operator), operator_name="wl"))
+        db.add(AdaptationOp(batch_id=batch_id, op_type="addCarryBinding",
+                            payload={"path": "$.a", "value": "wl"},
+                            status="conflict"))
+        await db.commit()
+        return batch_id
+
+
+@pytest.mark.parametrize("face,status,key,body", [
+    ("approve", "pending", "promotion.approve", {"decisions": []}),   # 空裁决:422
+    ("reject", "approved", "promotion.approve", {"reason": "wl"}),    # 非待裁决:409
+])
+async def test_promotion_decisions_lock_their_project(
+        client, lock_log, face, status, key, body):
+    """裁决面:批准(扩张,看生命周期)与驳回(收缩,不看生命周期)都在过门之后
+    锁内重验;探针落在锁之后。驳回用一条非待裁决的申请 —— 真驳回会写审计与
+    通知,别的用例在数。"""
+    from app.models.project_promotion import ProjectPromotion
+
+    await role_headers(client, "wl_pm_applicant")             # 申请人:不在被测身份里
+    who = f"wl_pm_{face}"
+    headers = await role_headers(client, who)
+    pid = await mk_normal_project(f"wl-pm-{face}", {who: _ADMIN})
+    async with db_module.SessionLocal() as db:
+        row = ProjectPromotion(
+            project_id=pid, kind="scenario", source_id=f"sc-wl-pm-{pid}",
+            applicant_id=await _uid("wl_pm_applicant"), status=status,
+            conflicts=[{"service": "wl", "path": "$.a",
+                        "sourceValue": "s", "projectValue": "p"}])
+        db.add(row)
+        await db.commit()
+        pmid = row.id
+    lock_log.clear()
+
+    r = await client.post(f"/api/project-promotions/{pmid}/{face}",
+                          headers=headers, json=body)
+
+    assert r.status_code in (409, 422), r.text
+    assert (pid, key, None) in lock_log, (r.status_code, r.text, lock_log)
+    async with db_module.SessionLocal() as db:                # 用完即删
+        await db.execute(delete(ProjectPromotion).where(ProjectPromotion.id == pmid))
+        await db.commit()
+
+
+@pytest.mark.parametrize("face,method,suffix", _CARRY_FACES,
+                         ids=[row[0] for row in _CARRY_FACES])
+async def test_carry_batch_writes_lock_their_scope_project(
+        client, lock_log, face, method, suffix):
+    """carry 批的写面(运维面,按批 / op 的 id 寻址):门与锁落在批的作用域
+    项目上;探针停在锁之后的状态机。"""
+    from app.models.adaptation_op import AdaptationOp
+
+    await role_headers(client, "wl_cb_operator")             # 开批人:不在被测身份里
+    who = f"wl_cb_{face.replace('-', '_')}"
+    headers = await role_headers(client, who)
+    pid = await mk_normal_project(f"wl-cb-{face}", {who: _ADMIN})
+    batch_id = await _seed_carry_batch(pid, "wl_cb_operator")
+    async with db_module.SessionLocal() as db:
+        op_id = (await db.execute(select(AdaptationOp.id).where(
+            AdaptationOp.batch_id == batch_id))).scalar_one()
+    lock_log.clear()
+
+    body = (_CARRY_BODY if face == "create-op"
+            else {"payload": {}} if face == "patch-op" else None)
+    r = await client.request(
+        method, f"/api/adaptations{suffix.format(cb=batch_id, op=op_id)}",
+        headers=headers, json=body)
+
+    assert r.status_code == 409, r.text
+    assert (pid, "carry.batch.manage", None) in lock_log, (r.status_code, r.text,
+                                                           lock_log)
+    await _drop_batch(batch_id)
+
+
+async def test_opening_a_project_carry_batch_locks_the_project(client, lock_log):
+    """开项目层 carry 批:过门之后锁内重验;批真的建出来,用完即删。"""
+    headers = await role_headers(client, "wl_cb_opening")
+    pid = await mk_normal_project("wl-cb-opening", {"wl_cb_opening": _ADMIN})
+
+    r = await client.post("/api/adaptations/carry-batches", headers=headers,
+                          json={"service": "wl-cb-opening", "scope": "project",
+                                "projectId": pid})
+
+    assert r.status_code == 201, r.text
+    assert (pid, "carry.batch.manage", None) in lock_log, (r.status_code, r.text,
+                                                           lock_log)
+    await _drop_batch(r.json()["batchId"])
+
+
+async def test_reading_a_carry_batch_does_not_lock(client, lock_log):
+    """读批是读面:过资格门,不上锁。"""
+    await role_headers(client, "wl_cb_reader_op")
+    reader = await role_headers(client, "wl_cb_reader")
+    pid = await mk_normal_project("wl-cb-read", {"wl_cb_reader": _ADMIN})
+    batch_id = await _seed_carry_batch(pid, "wl_cb_reader_op")
+    lock_log.clear()
+
+    r = await client.get(f"/api/adaptations/batches/{batch_id}", headers=reader)
+
+    assert r.status_code == 200, r.text
+    assert lock_log == []
+    await _drop_batch(batch_id)
 
 
 # ── 集成模板的写端点(写点锁内重验第三步)─────────────────────────────

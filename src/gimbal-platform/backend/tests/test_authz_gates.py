@@ -621,7 +621,7 @@ def test_every_behavior_used_by_routers_has_a_denial_hint():
 _QUALIFIED_SITES: set[tuple[str, str]] = {
     ("project_promotions.py", "analyze"),           # 析出分析:发起前的预览,不落库
     ("project_promotions.py", "reject_promotion"),  # 驳回:收缩动作
-    ("adaptations.py", "_require_batch_access"),    # Carry 批的读:按写键判资格
+    ("adaptations.py", "_require_batch_read"),       # Carry 批的读:按写键判资格
     ("integration.py", "_require_manage"),          # 集成模板的「只解绑令牌」:收缩动作
 }
 

@@ -193,7 +193,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:661",
+        "app/routers/adaptations.py:691",
         "app/services/suite_version.py:72"
       ],
       "statuses": [
@@ -763,7 +763,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:199"
+        "app/routers/adaptations.py:229"
       ],
       "statuses": [
         422
@@ -903,7 +903,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:293"
+        "app/routers/project_promotions.py:301"
       ],
       "statuses": [
         422
@@ -1638,7 +1638,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:179",
+        "app/routers/project_promotions.py:185",
         "app/services/project_promotion.py:485"
       ],
       "statuses": [
@@ -1829,7 +1829,7 @@
         "app/routers/integration.py:1875",
         "app/routers/project_credentials.py:80",
         "app/routers/project_credentials.py:124",
-        "app/routers/project_promotions.py:112",
+        "app/routers/project_promotions.py:118",
         "app/routers/project_scoped.py:243",
         "app/routers/project_scoped.py:323",
         "app/routers/project_scoped.py:637",
@@ -1915,9 +1915,9 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:284",
-        "app/routers/project_promotions.py:345",
-        "app/routers/project_promotions.py:390"
+        "app/routers/project_promotions.py:292",
+        "app/routers/project_promotions.py:353",
+        "app/routers/project_promotions.py:398"
       ],
       "statuses": [
         409
@@ -2220,7 +2220,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:204",
+        "app/routers/adaptations.py:234",
         "app/routers/auth_sessions.py:174",
         "app/routers/exec_configs.py:196",
         "app/routers/scenario_filter_groups.py:47"
@@ -2286,7 +2286,7 @@
         "app/routers/adaptations.py:53",
         "app/routers/executions.py:1113",
         "app/routers/integration.py:77",
-        "app/routers/project_promotions.py:127",
+        "app/routers/project_promotions.py:133",
         "app/services/scheme_repair.py:289"
       ],
       "statuses": [

@@ -21,7 +21,7 @@ from __future__ import annotations
 from app.authz.gates import permits, require_project
 from app.core import db as db_module
 from app.models import AdaptationOp, User
-from app.routers.adaptations import _require_batch_access
+from app.routers.adaptations import _require_batch_read, _require_batch_write
 from app.services import carry_store as cs
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -251,10 +251,10 @@ async def test_open_gate_and_access_gate_agree(client):
                 qualified = await permits(
                     db, users[name], await db.get(Project, scope_id),
                     "carry.batch.manage")
-                read = await _passes(_require_batch_access(
+                read = await _passes(_require_batch_read(
                     db, users[name], batch_id))
-                written = await _passes(_require_batch_access(
-                    db, users[name], batch_id, write=True))
+                written = await _passes(_require_batch_write(
+                    db, users[name], batch_id))
                 assert opened is want, (name, scope_id, "开批入口的门")
                 assert qualified is want, (name, scope_id, "表 C 的资格")
                 assert read is want, (name, scope_id, "访问门(读)")
