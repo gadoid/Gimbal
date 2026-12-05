@@ -511,14 +511,15 @@ def can_manage(user: User, token: AccessToken) -> bool:
     属主(任意角色)∨ users.manage(管理面)。消费面:run_precheck 的
     tokenId 预检(user 属主自己的令牌可按其范围预检)。
     平台令牌分支随平台模式退役。
-    """
+
+    项目令牌(授权体系 1c / B16,D12):运行面与管理面同口径,只认负责人
+    (= principal_id,0075)本人 —— 不再放行平台 admin:管理面路由本就「Admin+
+    不旁路」,两处口径相反时,非成员的平台 admin 能按任意项目令牌的范围做
+    预检。完整管理面在 /projects/{pid}/tokens(项目管理员)。"""
     from ..routers._ownership import has_capability
 
     if is_project_token(token):
-        # 项目令牌的完整管理面在 /projects/{pid}/tokens(项目管理员 ∨
-        # Admin+);同步判定只认负责人(= principal_id,0075)∨ Admin+
-        return user.id == token.principal_id or has_capability(
-            user, "ops.write")
+        return user.id == token.principal_id
     return user.id == token.principal_id or has_capability(
         user, "users.manage")
 
@@ -526,11 +527,10 @@ def can_manage(user: User, token: AccessToken) -> bool:
 def can_view(user: User, token: AccessToken) -> bool:
     """读面:自己的令牌。authz W4:super_admin 越属主旁路删除 ——
     他人个人令牌对 admin/super_admin 同样不可见,排查走审计。
-    项目令牌:负责人 ∨ Admin+(同 :func:`can_manage`)。"""
+    项目令牌:负责人本人(同 :func:`can_manage`;B16 起不再放行平台 admin,
+    投递面 ``webhook_deliveries`` 以此为闸)。"""
     if is_project_token(token):
-        from ..routers._ownership import has_capability
-        return user.id == token.principal_id or has_capability(
-            user, "ops.write")
+        return user.id == token.principal_id
     return token.principal_id == user.id
 
 

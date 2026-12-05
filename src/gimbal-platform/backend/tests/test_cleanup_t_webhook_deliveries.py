@@ -9,8 +9,11 @@
 本包只收投递面:``routers/webhook_deliveries._may_view_token`` 对项目令牌
 只认负责人本人;非负责人(平台 admin / super_admin、同项目的其他项目管理员)
 按本端点既有契约与 R1 口径一律 404(不可见与不存在同形状,不泄露令牌与
-投递的存在性;与个人令牌非属主 404 同口径)。``can_view`` 本身(预检 /
-执行展示)留待第 1 期 B16,这里不碰 —— 对照腿钉住个人令牌面不变。
+投递的存在性;与个人令牌非属主 404 同口径)。
+
+授权体系 1c / B16(第二个类):``can_view`` 与 ``can_manage`` 本身对项目令牌
+也改成负责人本人 —— 运行面(按 tokenId 预检)不再放行平台 admin,投递面的
+本地绕行随之撤掉,回到判定单点;个人令牌面不变。
 """
 from __future__ import annotations
 
@@ -141,3 +144,76 @@ class TestProjectTokenDeliveriesHolderOnly:
         assert r.status_code == 404, r.text
         r = await _redeliver(client, did, h_other)
         assert r.status_code == 404, r.text
+
+
+class TestB16RuntimeFacePrincipalOnly:
+    """授权体系 1c / B16:项目令牌运行面(``can_manage`` / ``can_view``)与管理面
+    同口径 —— 只认负责人本人。修前对项目令牌放行 ops.write,而管理面路由
+    「Admin+ 不旁路」,两处口径相反。"""
+
+    def test_can_view_and_can_manage_project_token_principal_only(self):
+        from types import SimpleNamespace
+
+        from app.services import access_token as at
+
+        tok = SimpleNamespace(kind=at.PROJECT_KIND, principal_id=7)
+        me = SimpleNamespace(id=7, role="user")
+        assert at.can_view(me, tok) is True
+        assert at.can_manage(me, tok) is True
+        for other in (SimpleNamespace(id=8, role="admin"),
+                      SimpleNamespace(id=9, role="super_admin")):
+            assert at.can_view(other, tok) is False
+            assert at.can_manage(other, tok) is False
+        # 个人令牌面不变:属主可见;代管归 users.manage(超管),admin 不行
+        mine = SimpleNamespace(kind="personal", principal_id=7)
+        super_admin = SimpleNamespace(id=9, role="super_admin")
+        admin = SimpleNamespace(id=8, role="admin")
+        assert at.can_view(me, mine) is True
+        assert at.can_view(super_admin, mine) is False
+        assert at.can_manage(super_admin, mine) is True
+        assert at.can_manage(admin, mine) is False
+
+    async def test_precheck_by_token_id_needs_principal(self, client):
+        """JWT 按 ``?tokenId`` 预检「自己可管理的令牌」:修前非成员的平台
+        admin 能按任意项目令牌的范围预检;现在不可管理 = 当作没传(不带
+        范围预检,不 404)。负责人本人照常按令牌范围预检。"""
+        from .inbound_fixtures import seed_alias
+        from .test_access_tokens import GET_STEP, _draft
+
+        await seed_alias("b16-alias", base_url="https://b16.local")
+        # 平台 admin:自己的个人场景(读得到),不是下面那个项目的成员
+        h_ops = await role_headers(client, "b16_ops", role="admin")
+        # 项目管理员:令牌负责人
+        h_holder = await register_and_login(client, "b16_holder", "pw123456")
+        pid = await mk_normal_project("np-b16", {"b16_holder": "admin"})
+        tid, _plain = await _mk_project_token(client, h_holder, pid)
+
+        async def _scheme(h: dict, scen: str) -> tuple[str, str]:
+            draft = _draft(scen, steps=[dict(GET_STEP, call=dict(
+                GET_STEP["call"], service="b16-alias"))])
+            r = await client.post("/api/scenarios", headers=h, json=draft)
+            assert r.status_code in (200, 201), r.text
+            r = await client.post(f"/api/scenarios/{scen}/run-schemes",
+                                  headers=h, json={"name": "base", "payload": {}})
+            assert r.status_code == 201, r.text
+            return scen, r.json().get("schemeId") or r.json().get("id")
+
+        ops_scen = await _scheme(h_ops, "sc-b16-ops")
+        holder_scen = await _scheme(h_holder, "sc-b16-holder")
+        missing = [{"kind": "alias", "name": "b16-alias", "deleted": False}]
+
+        async def _precheck(h: dict, scen: tuple[str, str], *, by_token: bool):
+            url = "/api/run/precheck" + (f"?tokenId={tid}" if by_token else "")
+            r = await client.post(url, headers=h, json=[
+                {"scenarioId": scen[0], "schemeId": scen[1]}])
+            assert r.status_code == 200, r.text
+            item = r.json()[0]
+            assert item["found"] is True, item        # 场景读得到,结论才有意义
+            return item["scopeMissing"]
+
+        # 对照:不带 tokenId 不按范围预检
+        assert await _precheck(h_ops, ops_scen, by_token=False) == []
+        # 非负责人的平台 admin:令牌不可管理 → 同不带 tokenId
+        assert await _precheck(h_ops, ops_scen, by_token=True) == []
+        # 负责人本人:按令牌范围预检(令牌没授权这个别名 → 报缺)
+        assert await _precheck(h_holder, holder_scen, by_token=True) == missing

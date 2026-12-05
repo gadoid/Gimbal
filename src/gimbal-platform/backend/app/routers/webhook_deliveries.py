@@ -80,20 +80,15 @@ async def _target_token_of(
 
 
 def _may_view_token(user, tok: "AccessToken | None") -> bool:
-    """JWT 面对目标令牌的可见性:个人令牌属主 / 项目令牌负责人本人
-    (authz W4:越属主旁路删除,个人令牌判定单点 =
-    services.access_token.can_view)。
+    """JWT 面对目标令牌的可见性:个人令牌属主 / 项目令牌负责人本人。判定
+    单点 = services.access_token.can_view(authz W4:越属主旁路删除)。
 
     S11(实现评审):项目令牌在投递面只认负责人本人(D12:项目令牌运行面与
-    管理面同口径)—— ``can_view`` 对项目令牌放行 ops.write 的分支在投递
-    面不取(非成员平台 admin 枚举 tokenId 即可读他人投递);``can_view``
-    本身(预检 / 执行展示)留待第 1 期 B16 收编,这里不动它。"""
-    from ..services.access_token import can_view, is_project_token
-    if tok is None:
-        return False
-    if is_project_token(tok):
-        return user.id == tok.principal_id
-    return can_view(user, tok)
+    管理面同口径)—— 非成员平台 admin 枚举 tokenId 即可读他人投递。当时
+    ``can_view`` 对项目令牌放行 ops.write,这里本地绕行;授权体系 1c / B16
+    把 ``can_view`` 本身改成负责人本人后,绕行撤掉,回到单点。"""
+    from ..services.access_token import can_view
+    return tok is not None and can_view(user, tok)
 
 
 @router.get("")
