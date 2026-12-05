@@ -20198,7 +20198,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。外层门 = ``project.read``;创建门 = 修改门\n(项目管理员;私有空间属主),在 ``_project_gate``(表 C\nexec_config.manage,含锁内重验)。",
+        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。外层门 = ``project.read``;创建门 = 修改门\n(项目管理员;私有空间属主),在 ``_project_gate_write``(表 C\nexec_config.manage,含锁内重验)。",
         "operationId": "create_project_exec_config_api_projects__project_id__exec_configs_post",
         "parameters": [
           {

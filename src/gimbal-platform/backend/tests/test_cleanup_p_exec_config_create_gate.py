@@ -4,7 +4,7 @@
 (含只读)可建,且 ``isDefault=true`` 会先清掉项目现有默认位
 (``create_exec_config_core`` 内的 ``_clear_default``)—— 只读成员可抢占
 项目默认位,而自己永远改不了。修后创建面复用修改门
-``_project_gate(write=True)`` 的角色段(项目管理员;私有空间属主)。
+``_project_gate_write`` 的角色段(项目管理员;私有空间属主)。
 
 授权体系切片 1c 起这道门读表 C 的 ``exec_config.manage``,拒绝的码从
 ``not_project_admin`` 换成 ``behavior_forbidden``;同时去掉平台 admin 的

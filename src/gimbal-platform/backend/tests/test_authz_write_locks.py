@@ -110,6 +110,8 @@ _SCOPED = [
      "public.govern"),
     ("rd-put", "PUT", "/report-definitions/999993", {}, "content.write", None),
     ("rd-delete", "DELETE", "/report-definitions/999993", None, "content.delete", None),
+    ("xc-create", "POST", "/exec-configs", {"name": "wl-xc"},
+     "exec_config.manage", None),
 ]
 
 
@@ -162,6 +164,38 @@ async def test_copy_locks_the_target_project_only_when_qualified(
         assert r.status_code == 403, r.text
         assert lock_log == []
     assert all(entry[0] != pid for entry in lock_log)    # 来源只读,不锁
+
+
+#: (标签, 方法, 相对 /exec-configs/{xc} 的路径, 请求体)—— 按行寻址的四个面
+_XC_ROWS = [
+    ("patch", "PATCH", "", {"expectedRevision": 0}),
+    ("default", "POST", "/default", None),
+    ("copy", "POST", "/copy", {"name": "wl-xc-copy"}),
+    ("delete", "DELETE", "", None),
+]
+
+
+@pytest.mark.parametrize("tag,method,suffix,body", _XC_ROWS,
+                         ids=[row[0] for row in _XC_ROWS])
+async def test_exec_config_row_writes_lock_their_project(
+        client, lock_log, tag, method, suffix, body):
+    """执行配置按行寻址的写面(项目变体):薄路由先过读门核对行归属,写门与
+    锁在写核心里(行是项目行才过门)。先造一行,探针落在锁之后。"""
+    who = f"wl_xc_{tag}"
+    headers = await role_headers(client, who)
+    pid = await mk_normal_project(f"wl-xc-{tag}", {who: _ADMIN})
+    r = await client.post(f"/api/projects/{pid}/exec-configs", headers=headers,
+                          json={"name": f"wl-xc-{tag}"})
+    assert r.status_code == 201, r.text
+    lock_log.clear()                                # 新建那一次锁不算
+
+    r = await client.request(
+        method, f"/api/projects/{pid}/exec-configs/{r.json()['id']}{suffix}",
+        headers=headers, json=body)
+
+    assert r.status_code < 500, r.text
+    assert (pid, "exec_config.manage", None) in lock_log, (r.status_code, r.text,
+                                                           lock_log)
 
 
 # ── 集成模板的写端点(写点锁内重验第三步)─────────────────────────────

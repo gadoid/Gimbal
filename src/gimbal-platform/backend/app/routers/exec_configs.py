@@ -29,7 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import lock_project_write, require_project
+from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models import ExecConfig
@@ -191,35 +191,46 @@ def _view(row: ExecConfig) -> ExecConfigView:
         scope="user" if row.principal_id is not None else "project")
 
 
-async def _project_gate(db: AsyncSession, user, project_id: int | None,
-                        *, write: bool) -> int:
-    """项目归属门,走统一门(授权体系实现方案 §4.3):读 = 任意成员 / 私有
-    空间属主(表 C ``project.read``);写 = 项目管理员 / 私有空间属主(表 C
-    ``exec_config.manage`` —— 归档起冻结,锁内重验角色与状态)。
-
-    §7 的模块能力门(``project_exec_config``)由项目路由先行判过:公共项目
-    在那里就是 403 ``capability_forbidden``。写面不再有平台 admin 旁路
-    (D1 / 方案十 R3:需要处理时先被项目管理员加为成员)。"""
+async def _require_project_id(project_id: int | None) -> None:
     if project_id is None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "project_id_required",
                     "message": "scope=project 需要 projectId"})
-    key = "exec_config.manage" if write else "project.read"
-    proj = await require_project(db, user, project_id, key)
-    if write:
-        await lock_project_write(db, user, proj, key)
+
+
+async def _project_gate(db: AsyncSession, user, project_id: int | None) -> int:
+    """项目归属门(读),走统一门(授权体系实现方案 §4.3):任意成员 / 私有
+    空间属主(表 C ``project.read``)。写端点走 :func:`_project_gate_write`:
+    读 / 写各走各的函数,不在一个函数里按形参分叉 —— 写点锁内重验的静态
+    守卫按路径看每个写端点的出口,分叉的读写门会被只过门的那一侧拖成
+    「半锁」。
+
+    §7 的模块能力门(``project_exec_config``)由项目路由先行判过:公共项目
+    在那里就是 403 ``capability_forbidden``。"""
+    await _require_project_id(project_id)
+    await require_project(db, user, project_id, "project.read")
     return project_id
 
 
-async def _access(db: AsyncSession, config_id: int, user,
-                  *, write: bool,
-                  allow_project: bool = False) -> ExecConfig:
-    """行访问门(UPC M4 切片 12):全局行路径只服务**个人行**(本人);
+async def _project_gate_write(db: AsyncSession, user,
+                              project_id: int | None) -> int:
+    """项目归属门(写):项目管理员 / 私有空间属主(表 C
+    ``exec_config.manage`` —— 归档起冻结),过门之后锁内重验角色与状态。
+    写面没有平台 admin 旁路(D1 / 方案十 R3:需要处理时先被项目管理员
+    加为成员)。"""
+    await _require_project_id(project_id)
+    await require_project_write(db, user, project_id, "exec_config.manage")
+    return project_id
+
+
+async def _row_scope(db: AsyncSession, config_id: int, user, *,
+                     allow_project: bool) -> tuple[ExecConfig, int | None]:
+    """行归属(UPC M4 切片 12):全局行路径只服务**个人行**(本人);
     项目行一律 404 ``not_found`` —— 项目变体走项目路径
     ``/projects/{id}/exec-configs/{id}``(D6:路径 = 唯一归属,不留
-    双寻址)。``allow_project=True`` 仅项目路由薄委托传入,项目行的
-    读/写门 = ``_project_gate``(成员可读;写 = 项目管理员 ∨ 私有属主)。"""
+    双寻址)。返回 (行, 所在项目 id):个人行的项目 id 为 ``None``。
+    ``allow_project=True`` 仅项目路由薄委托传入。"""
     row = await db.get(ExecConfig, config_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,
@@ -228,14 +239,35 @@ async def _access(db: AsyncSession, config_id: int, user,
         if row.principal_id != user.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND,
                                 f"exec config not found: {config_id}")
-    elif not allow_project:
+        return row, None
+    if not allow_project:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
             detail={"code": "not_found",
                     "message": "exec config not found(项目执行配置"
                                "走 /projects/{id}/exec-configs)"})
-    else:
-        await _project_gate(db, user, row.project_id, write=write)
+    return row, row.project_id
+
+
+async def _access(db: AsyncSession, config_id: int, user,
+                  *, allow_project: bool = False) -> ExecConfig:
+    """行访问门(读):个人行只服务本人;项目行的门 = ``_project_gate``
+    (成员可读)。写端点走 :func:`_access_write`(读 / 写各走各的函数)。"""
+    row, project_id = await _row_scope(db, config_id, user,
+                                       allow_project=allow_project)
+    if project_id is not None:
+        await _project_gate(db, user, project_id)
+    return row
+
+
+async def _access_write(db: AsyncSession, config_id: int, user, *,
+                        allow_project: bool = False) -> ExecConfig:
+    """行访问门(写):个人行同读;项目行的门 = ``_project_gate_write``
+    (项目管理员 ∨ 私有属主;过门之后锁内重验)。"""
+    row, project_id = await _row_scope(db, config_id, user,
+                                       allow_project=allow_project)
+    if project_id is not None:
+        await _project_gate_write(db, user, project_id)
     return row
 
 
@@ -362,7 +394,7 @@ async def get_exec_config_core(
     allow_project: bool,
 ) -> ExecConfigView:
     """详情核心(``allow_project`` 仅项目路由薄委托传 True)。"""
-    return _view(await _access(db, config_id, user, write=False,
+    return _view(await _access(db, config_id, user,
                                allow_project=allow_project))
 
 
@@ -393,8 +425,8 @@ async def patch_exec_config_core(
     由触发器推进。默认切换不在此面 —— POST /{id}/default 原子切换
     (is_default 非内容列,不推进版本)。``allow_project`` 仅项目路由
     薄委托传 True。"""
-    row = await _access(db, config_id, user, write=True,
-                        allow_project=allow_project)
+    row = await _access_write(db, config_id, user,
+                               allow_project=allow_project)
     _name_before = row.name
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
@@ -459,8 +491,8 @@ async def set_default_exec_config_core(
     §11.2「个人默认仅交互预选」;项目侧 = 未显式时的项目默认单选位)。
     原子切换:同一事务先清旧默认再置新;部分唯一索引兜并发(撞索引
     → 409)。``allow_project`` 仅项目路由薄委托传 True。"""
-    row = await _access(db, config_id, user, write=True,
-                        allow_project=allow_project)
+    row = await _access_write(db, config_id, user,
+                               allow_project=allow_project)
     await _clear_default(db, row.principal_id, row.project_id)
     row.is_default = True
     try:
@@ -498,8 +530,8 @@ async def copy_exec_config_core(
 ) -> ExecConfigView:
     """复制为新命名配置(§4「新建可自现有配置复制」—— 跨配置字段
     复用的通道,决策 7 代价的补偿)。副本恒非默认、同 scope。"""
-    src = await _access(db, config_id, user, write=True,
-                        allow_project=allow_project)
+    src = await _access_write(db, config_id, user,
+                               allow_project=allow_project)
     row = ExecConfig(
         principal_id=src.principal_id, project_id=src.project_id,
         name=body.name, is_default=False,
@@ -529,8 +561,8 @@ async def delete_exec_config_core(
     allow_project: bool,
 ) -> None:
     """删除核心(``allow_project`` 仅项目路由薄委托传 True)。"""
-    row = await _access(db, config_id, user, write=True,
-                        allow_project=allow_project)
+    row = await _access_write(db, config_id, user,
+                               allow_project=allow_project)
     # 0072(计划切片 2):被订阅绑定的行不可删 —— 先重绑或退订;
     # FK NO ACTION 在库层兜底(API 面 409 提示处置),未绑定行照删。
     from ..services.exec_config import bound_subscription_count
@@ -564,7 +596,7 @@ async def exec_config_drift_core(
     合成的部分,提示可覆盖面)。plate 不可达 → ``plateReachable=
     False``,调用方先看信号再渲染(不可达 ≠ 全漂移)。
     ``allow_project`` 仅项目路由薄委托传 True。"""
-    row = await _access(db, config_id, user, write=False,
+    row = await _access(db, config_id, user,
                         allow_project=allow_project)
     # 聚合单源:此前整循环包在一个 try 里 ——
     # plate 抖动一次即误报全量 orphaned;单源内逐项隔离(/full 失败
