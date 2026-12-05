@@ -10,8 +10,17 @@
 #      远端服务器部署配置。
 #   3. plate fin 系统端点文档串里的原始 curl 带一个口令(注释称「已脱敏」,
 #      实际未脱净;该段已在后续提交删除,仅存于历史)。
+#   4. 第 1、2 条之外另有 4 行落在合并提交上(074b6871、2ab1152f):扫描门自
+#      2026-12-05 起连合并提交一起扫(--diff-merges=first-parent),同一份泄露
+#      经合并进入主干时,会在合并提交上按「相对第一父提交」再报一遍。指纹带
+#      提交号,所以须逐条登记;文件、规则、行号与上面几条一一对应,是重复,
+#      不是新泄露。
 
+074b6871653d516405bd2ebbfd480560b4363b53:src/gimbal-platform/backend/.env:generic-api-key:6
+074b6871653d516405bd2ebbfd480560b4363b53:src/gimbal-platform/backend/.env.example:generic-api-key:3
+074b6871653d516405bd2ebbfd480560b4363b53:src/gimbal-platform/docs/superpowers/plans/2026-07-12-gimbal-platform-spec1.md:generic-api-key:224
 255ffe515e9253c833dfe828a469f97c577063fc:src/gimbal-platform/backend/.env.example:generic-api-key:3
+2ab1152fff3e823732803031f41263c180529dfb:src/gimbal-platform/backend/.env:generic-api-key:6
 2c70a12b82ef911fe850938dbaf644e9a0eb3930:src/gimbal-platform/backend/.env.example:generic-api-key:3
 2c70a12b82ef911fe850938dbaf644e9a0eb3930:src/gimbal-platform/backend/.env:generic-api-key:6
 37679b0693a5a9eb6f40e2ff2cadeb2b50dad797:src/gimbal-platform/backend/.env.example:generic-api-key:8
