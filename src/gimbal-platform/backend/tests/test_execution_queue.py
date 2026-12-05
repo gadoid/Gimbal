@@ -143,6 +143,44 @@ async def test_sweep_stale_fails_at_attempts_cap(client):
         assert job.status == "failed"
 
 
+async def test_finish_lands_only_on_own_claim(client):
+    """finish 带 running(与 attempt)条件:迟到的收尾不碰已回队、或已被
+    新 attempt 认领的任务行;本次认领自己的收尾照常。"""
+    eid = await _seed_exec(1, status="running")
+    jid = await _seed_job(eid)
+
+    async def _job_state(s) -> tuple[str, int]:
+        s.expire_all()
+        job = await s.get(ExecutionJob, jid)
+        return job.status, job.attempts
+
+    async with db_module.SessionLocal() as s:
+        first = await eq.claim_next(s)
+        assert first["id"] == jid and first["attempts"] == 1
+        await s.commit()
+
+        # 任务已被 sweep 回队:旧 attempt 迟到的收尾落空,仍是 queued
+        assert await eq.release(s, jid, attempts=1) is True
+        await s.commit()
+        assert await eq.finish(s, jid, "done") is False
+        await s.commit()
+        assert await _job_state(s) == ("queued", 1)
+
+        # 已被新 attempt 认领:旧 attempt 的收尾不把它标成完成
+        second = await eq.claim_next(s)
+        assert second["attempts"] == 2
+        await s.commit()
+        assert await eq.finish(s, jid, "done", attempts=1) is False
+        await s.commit()
+        assert await _job_state(s) == ("running", 2)
+
+        # 本次认领自己的收尾照常落库;已终态的行不再被改写
+        assert await eq.finish(s, jid, "done", attempts=2) is True
+        await s.commit()
+        assert await _job_state(s) == ("done", 2)
+        assert await eq.finish(s, jid, "failed", attempts=2) is False
+
+
 async def test_startup_recovery_keeps_queued_and_fails_jobless(client, monkeypatch):
     """重启恢复:queued 任务继续执行(job 留存);无 job 的僵尸执行收口 failed。"""
     from app.services import run_dispatcher as rd

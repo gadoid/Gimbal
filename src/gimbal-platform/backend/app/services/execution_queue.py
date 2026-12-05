@@ -31,8 +31,8 @@ worker 在行边界/任务起点收敛为 canceled 终态;Integration 任务**�
 
 ExecutionJob.status 写入点全量(本模块内,别处零写入;新增写入点须回
 此登记):enqueue(建行 queued) / claim_next(running) / finish(done|
-failed|canceled) / release(worker 优雅关闭回队 queued) / sweep_stale
-(回队)。执行行的终态写入一律经 run_dispatcher 的终态迁移内核
+failed|canceled;带 running 与本次认领 attempt 条件) / release(worker
+优雅关闭回队 queued) / sweep_stale(回队)。执行行的终态写入一律经 run_dispatcher 的终态迁移内核
 (transition_execution 及其收口门),不经本模块。
 """
 from __future__ import annotations
@@ -149,12 +149,25 @@ async def heartbeat(db, job_id: int, attempts: int) -> bool:
 
 
 async def finish(db, job_id: int, status: str,
-                 last_error: str | None = None) -> None:
-    await db.execute(
-        update(ExecutionJob)
-        .where(ExecutionJob.id == job_id)
-        .values(status=status, heartbeat_at=_utcnow(),
-                last_error=last_error))
+                 last_error: str | None = None,
+                 *, attempts: int | None = None) -> bool:
+    """任务终态落库,返回是否改到了行。
+
+    条件是 ``status='running'``;给出 ``attempts`` 时再要求仍是本次认领
+    的 attempt(与 heartbeat / release / sweep_stale 同口径)。任务体返回
+    到这句收尾之间有窗口:事件循环被任务体卡过租约的任务已被 sweep
+    回队、另一 worker 认领重跑,此时按 id 无条件更新会把在跑的新
+    attempt 标成完成(它之后崩溃就再没人回队),或把已回队的行改回终态
+    (再无人认领)。迟到的收尾落空才是对的。
+    """
+    stmt = update(ExecutionJob).where(
+        ExecutionJob.id == job_id,
+        ExecutionJob.status == "running")
+    if attempts is not None:
+        stmt = stmt.where(ExecutionJob.attempts == attempts)
+    res = await db.execute(stmt.values(
+        status=status, heartbeat_at=_utcnow(), last_error=last_error))
+    return bool(res.rowcount)
 
 
 async def release(db, job_id: int, *, reason: str = "",
@@ -313,7 +326,8 @@ async def _execute_job(job: dict) -> None:
             # 体的收口事务或 release 决定(任务体刚回队的行不许被改成
             # done —— 恢复窗口的 worker 还要按它续接)。
             async with db_module.SessionLocal() as session:
-                await finish(session, job["id"], "done")
+                await finish(session, job["id"], "done",
+                             attempts=job["attempts"])
                 await session.commit()
     except asyncio.CancelledError:
         # 优雅关闭:当前任务回队(行边界已执行的行保持终态,
@@ -333,7 +347,9 @@ async def _execute_job(job: dict) -> None:
         else:
             logger.exception("execution_queue: job %s failed", job["id"])
             async with db_module.SessionLocal() as session:
-                await finish(session, job["id"], "failed", last_error=str(exc)[:2000])
+                await finish(session, job["id"], "failed",
+                             last_error=str(exc)[:2000],
+                             attempts=job["attempts"])
                 await session.commit()
             # 任务体异常时执行行由任务体自身收口;此处兜底标 failed
             # (幂等守卫在 transition_execution 内:已终态的不再改、
@@ -375,7 +391,8 @@ async def _worker_loop(idx: int, kinds: Sequence[str],
                         from . import run_dispatcher as rd
                         await rd.finalize_canceled_before_start(job)
                         async with db_module.SessionLocal() as session:
-                            await finish(session, job["id"], "canceled")
+                            await finish(session, job["id"], "canceled",
+                                         attempts=job["attempts"])
                             await session.commit()
                         continue
                 except Exception:

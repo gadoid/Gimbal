@@ -2108,7 +2108,7 @@ async def _drive(db_factory, execution_id: int, attempts: int) -> None:
                 async with db_factory() as fdb:
                     jid = await _job_id_of(fdb, execution_id)
                     if jid is not None:
-                        await _eq.finish(fdb, jid, "done")
+                        await _eq.finish(fdb, jid, "done", attempts=attempts)
                         await fdb.commit()
                 return
             if (ex.dispatch_state == "unknown"
