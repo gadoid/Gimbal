@@ -200,8 +200,9 @@ async def change_password(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenOut:
     """自服务改密(webhook v4 §3.6):核验旧密码 → 写新哈希;两个可选
-    动作默认勾选 —— ``invalidateTokens``:本人全部个人令牌落库失效
-    (原因 password,平台令牌不受影响),N > 0 时发站内通知;
+    动作默认勾选 —— ``invalidateTokens``:本人全部个人令牌与其负责的
+    项目令牌落库失效(原因 password,平台令牌不受影响),N > 0 时发站内
+    通知;
     ``logoutOthers``:token_version + 1 并返回新 JWT(其他会话的
     access/refresh 因 tv 过期全体 401)。审计按特权写口径不记(本人
     常规自管);令牌失效面走 token.invalidate 审计。"""
@@ -224,6 +225,7 @@ async def change_password(
     row.password_hash = hash_password(payload.new_password)
     row.must_change_password = False
     invalidated = 0
+    _proj_n = 0
     _toks_to_pause = []
     if payload.invalidate_tokens:
         # 个人令牌全部落库失效(§3.6):停用/改密是仅有的两个失效入口;
@@ -252,6 +254,15 @@ async def change_password(
         ).values(invalidated_at=at_svc.now_utc(),
                  invalidated_reason=at_svc.REASON_PASSWORD))
         invalidated = int(res.rowcount or 0)
+        # D14(清理;按方案建议先行落地,未经裁定):本人负责的项目令牌
+        # 同口径失效(与个人令牌同一个开关)—— 修前只失效个人令牌,
+        # 持有旧密码的人注册的项目令牌照常可用
+        from .project_tokens import invalidate_holder_tokens_on_password_change
+
+        _proj_n, _proj_open = await invalidate_holder_tokens_on_password_change(
+            db, row.id)
+        invalidated += _proj_n
+        _open_ids.extend(_proj_open)
     if payload.logout_others:
         row.token_version = int(row.token_version or 0) + 1
     await db.commit()
@@ -273,7 +284,9 @@ async def change_password(
                 db, user_id=row.id, type_="integration",
                 title=f"{invalidated} 张访问令牌已因改密失效",
                 body="经它们注册的任务已暂停;如需继续使用,请到"
-                     "「个人设置 → 访问令牌」重新生成(完成后任务自动恢复)",
+                     "「个人设置 → 访问令牌」重新生成(完成后任务自动恢复)"
+                     + (";你负责的项目令牌同理,到对应项目的「项目令牌」页"
+                        "重新生成" if _proj_n else ""),
                 link="/profile#tokens")
         except Exception as e:  # noqa: BLE001 — 通知是增强,失败不阻断
             logger.warning("auth: 改密令牌失效通知失败,继续暂停面:{}", e)

@@ -12341,7 +12341,7 @@
     },
     "/api/auth/change-password": {
       "post": {
-        "description": "自服务改密(webhook v4 §3.6):核验旧密码 → 写新哈希;两个可选\n动作默认勾选 —— ``invalidateTokens``:本人全部个人令牌落库失效\n(原因 password,平台令牌不受影响),N > 0 时发站内通知;\n``logoutOthers``:token_version + 1 并返回新 JWT(其他会话的\naccess/refresh 因 tv 过期全体 401)。审计按特权写口径不记(本人\n常规自管);令牌失效面走 token.invalidate 审计。",
+        "description": "自服务改密(webhook v4 §3.6):核验旧密码 → 写新哈希;两个可选\n动作默认勾选 —— ``invalidateTokens``:本人全部个人令牌与其负责的\n项目令牌落库失效(原因 password,平台令牌不受影响),N > 0 时发站内\n通知;\n``logoutOthers``:token_version + 1 并返回新 JWT(其他会话的\naccess/refresh 因 tv 过期全体 401)。审计按特权写口径不记(本人\n常规自管);令牌失效面走 token.invalidate 审计。",
         "operationId": "change_password_api_auth_change_password_post",
         "requestBody": {
           "content": {

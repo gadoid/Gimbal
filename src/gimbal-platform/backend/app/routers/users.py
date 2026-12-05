@@ -435,14 +435,15 @@ async def patch_user(
             for _pid in pids:
                 await notify_holder_lost(db, _pid, target.id)
     _reset_invalidated = 0
+    _reset_project_invalidated = 0
     _reset_open_ids: list[int] = []   # 改密三件套在飞执行(提交后置取消位)
     if "new_password" in data:
         # A4(④):经 PATCH 改他人密码并入重置密码三件套(走 reset-password
         # 入口的同一实现)—— 此前只写哈希:不失效令牌、不踢会话、不置强制
         # 改密,等于一条静默接管通道。本人自改已在上方拒(①)。
         target.password_hash = hash_password(data["new_password"])
-        _reset_invalidated, _reset_open_ids = await _reset_password_effects(
-            db, target)
+        (_reset_invalidated, _reset_project_invalidated, _reset_open_ids,
+         ) = await _reset_password_effects(db, target)
 
     await db.commit()
     if _deact_open_ids:
@@ -452,7 +453,8 @@ async def patch_user(
     if "new_password" in data:
         await _finish_password_reset(
             db, caller, target,
-            invalidated=_reset_invalidated, open_ids=_reset_open_ids)
+            invalidated=_reset_invalidated, open_ids=_reset_open_ids,
+            project_invalidated=_reset_project_invalidated)
     await db.refresh(target)
     from ..services import audit as audit_svc
 
@@ -481,18 +483,20 @@ async def patch_user(
 # ── 重置密码三件套(reset-password 入口与 PATCH 改他人密码共用)────────
 async def _reset_password_effects(
     db: AsyncSession, target: User,
-) -> tuple[int, list[int]]:
+) -> tuple[int, int, list[int]]:
     """authz W6(方案 10.1):重置不再是接管通道 —— 三件套:
     ① must_change_password(只能改密门,deps.CurrentUser 403
        password_change_required,白名单 /auth/me//auth/refresh/
        /auth/change-password);
-    ② 本人全部个人令牌落库失效(REASON_PASSWORD,与自服务改密同款);
+    ② 本人全部个人令牌与其负责的项目令牌落库失效(REASON_PASSWORD,
+       与自服务改密同款;项目令牌见下方 D14 一段);
     ③ token_version + 1(旧 JWT access/refresh 整体失效)。
 
     A4(④):三件套的唯一实现 —— ``POST /users/{id}/reset-password`` 与
     ``PATCH /users/{id}`` 的 ``new_password``(改他人)都经此,后者此前
     是一条只写哈希的独立改密路径。只写不提交(调用方同事务一笔提交);
-    返回 ``(失效令牌数, 提交后待置取消位的在飞执行 id)``。
+    返回 ``(失效的个人令牌数, 失效的项目令牌数, 提交后待置取消位的在飞
+    执行 id)``。
     """
     from datetime import UTC, datetime
 
@@ -503,35 +507,41 @@ async def _reset_password_effects(
     target.must_change_password = True
     target.token_version = int(target.token_version or 0) + 1
     # UPC 3B 锁序:先在订阅锁下处置订阅(逐令牌暂停注册方实例),再改
-    # 用户与令牌行 —— 同一事务一笔提交(旧顺序是先提交用户/令牌、再
-    # 另开事务暂停订阅)。RETURNING 只取本次 UPDATE 命中的行(同文件
-    # 停用面的教训:按 invalidated_reason 重取会把上一轮重置失效、尚未
-    # 重新生成的历史令牌再暂停一遍)。
-    res = await db.execute(_sa_update(AccessToken).where(
+    # 令牌行 —— 同一事务一笔提交(旧顺序是先提交用户/令牌、再另开事务
+    # 暂停订阅)。只取尚未失效的令牌(同文件停用面的教训:按
+    # invalidated_reason 重取会把上一轮重置失效、尚未重新生成的历史令牌
+    # 再暂停一遍)。与自服务改密、停用两个入口同序:先暂停,后落库。
+    toks = (await db.execute(select(AccessToken).where(
         AccessToken.principal_id == target.id,
         AccessToken.kind == at_svc.PERSONAL_KIND,
         AccessToken.revoked_at.is_(None),
         AccessToken.invalidated_at.is_(None),
-    ).values(invalidated_at=datetime.now(UTC),
-             invalidated_reason=at_svc.REASON_PASSWORD)
-        .returning(AccessToken.id))
-    hit_ids = list(res.scalars().all())
-    invalidated = len(hit_ids)
+    ).order_by(AccessToken.id))).scalars().all()
     _open_ids: list[int] = []
-    if hit_ids:
-        toks = (await db.execute(select(AccessToken).where(
-            AccessToken.id.in_(hit_ids)))).scalars().all()
-        for tok in toks:
-            _paused = await at_svc.pause_token_instances(
-                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
-                "令牌因密码重置失效;重新生成后任务自动恢复")
-            _open_ids.extend(_paused["open_executions"])
-    return invalidated, _open_ids
+    for tok in toks:
+        _paused = await at_svc.pause_token_instances(
+            db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
+            "令牌因密码重置失效;重新生成后任务自动恢复")
+        _open_ids.extend(_paused["open_executions"])
+    if toks:
+        await db.execute(_sa_update(AccessToken).where(
+            AccessToken.id.in_([t.id for t in toks]),
+            AccessToken.invalidated_at.is_(None),
+        ).values(invalidated_at=datetime.now(UTC),
+                 invalidated_reason=at_svc.REASON_PASSWORD))
+    # D14(清理;按方案建议先行落地,未经裁定):本人负责的项目令牌同口径
+    # 失效 —— 修前只失效个人令牌,持有旧密码的人注册的项目令牌照常可用
+    from .project_tokens import invalidate_holder_tokens_on_password_change
+
+    project_invalidated, _proj_open = (
+        await invalidate_holder_tokens_on_password_change(db, target.id))
+    _open_ids.extend(_proj_open)
+    return len(toks), project_invalidated, _open_ids
 
 
 async def _finish_password_reset(
     db: AsyncSession, caller: User, target: User, *,
-    invalidated: int, open_ids: list[int],
+    invalidated: int, open_ids: list[int], project_invalidated: int = 0,
 ) -> None:
     """重置密码的提交后收尾(A4④:两个入口共用):在飞执行置取消位 +
     审计 ``user.reset_password`` + 通知本人。"""
@@ -557,7 +567,10 @@ async def _finish_password_reset(
             title="密码已被管理员重置",
             body=("管理员重置了你的密码,请使用临时密码登录后立即修改;"
                   f"你的 {invalidated} 张个人令牌已同步失效(经它们注册的"
-                  "任务已暂停,改密后到「个人设置 → 访问令牌」重新生成)"),
+                  "任务已暂停,改密后到「个人设置 → 访问令牌」重新生成)"
+                  + (f";你负责的 {project_invalidated} 张项目令牌也已失效"
+                     "(到对应项目的「项目令牌」页重新生成,或换绑负责人)"
+                     if project_invalidated else "")),
             link="/profile#security")
     except Exception as e:  # noqa:BLE001 — 通知是增强,不阻断
         logger.warning("users: 密码重置通知失败,继续令牌失效面:{}", e)
@@ -601,10 +614,12 @@ async def reset_password(
     # _finish_password_reset。临时密码仍返回给管理员一次(R8 定死:当前
     # 没有其他通道交给用户,方案接受「能接管、做不到悄悄接管」—— 审计 +
     # 通知 + 强制改密在)。
-    invalidated, _open_ids = await _reset_password_effects(db, target)
+    invalidated, project_invalidated, _open_ids = await _reset_password_effects(
+        db, target)
     await db.commit()
     await _finish_password_reset(
-        db, caller, target, invalidated=invalidated, open_ids=_open_ids)
+        db, caller, target, invalidated=invalidated, open_ids=_open_ids,
+        project_invalidated=project_invalidated)
     await db.commit()
     return {
         "user_id": target.id,

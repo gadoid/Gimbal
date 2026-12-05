@@ -567,3 +567,56 @@ async def notify_holder_lost(db: AsyncSession, project_id: int,
                           f"/projects/{project_id}?tab=tokens")
     except Exception:  # noqa: BLE001
         logger.opt(exception=True).warning("notify_holder_lost failed")
+
+
+async def invalidate_holder_tokens_on_password_change(
+    db: AsyncSession, user_id: int,
+) -> "tuple[int, list[int]]":
+    """D14(清理;按方案建议先行落地,未经裁定):密码被重置或本人改密时,
+    本人负责的项目令牌与个人令牌同口径失效。
+
+    修前只有个人令牌失效(``kind = personal``):持有旧密码的人注册的项目
+    令牌照常可用,重置密码断不掉它 —— 项目令牌能注册集成模板与入站回调,
+    等于一条绕过改密的后门。与个人令牌同序处置:先暂停注册方实例(UPC 3B
+    锁序:订阅面先于令牌行),再落库失效(原因 password;重新生成后任务
+    自动恢复),最后提醒各项目其余管理员。
+
+    只写不提交(调用方同事务一笔提交);给管理员的通知是增强,不影响
+    失效面。返回 ``(失效令牌数, 提交后待置取消位的在飞执行 id)``。"""
+    from sqlalchemy import update as _sa_update
+
+    toks = (await db.execute(select(AccessToken).where(
+        AccessToken.kind == at.PROJECT_KIND,
+        AccessToken.principal_id == user_id,
+        AccessToken.revoked_at.is_(None),
+        AccessToken.invalidated_at.is_(None),
+    ).order_by(AccessToken.id))).scalars().all()
+    if not toks:
+        return 0, []
+    open_executions: list[int] = []
+    names_by_project: dict["int | None", list[str]] = {}
+    for tok in toks:
+        paused = await at.pause_token_instances(
+            db, tok, at.PAUSE_TOKEN_INVALIDATED,
+            "令牌因负责人密码已变更而失效;重新生成后任务自动恢复")
+        open_executions.extend(paused["open_executions"])
+        names_by_project.setdefault(tok.project_id, []).append(tok.name)
+    await db.execute(_sa_update(AccessToken).where(
+        AccessToken.id.in_([t.id for t in toks]),
+        AccessToken.invalidated_at.is_(None),
+    ).values(invalidated_at=at.now_utc(),
+             invalidated_reason=at.REASON_PASSWORD))
+    for pid, names in names_by_project.items():
+        admins = (await db.execute(select(ProjectMember.user_id).where(
+            ProjectMember.project_id == pid,
+            ProjectMember.role == ProjectMember.ROLE_ADMIN,
+            ProjectMember.user_id != user_id))).scalars().all()
+        label = "、".join(f"「{n}」" for n in names)
+        for aid in admins:
+            await _notify(
+                db, aid, "项目令牌已因负责人改密失效,待重新生成",
+                f"令牌 {label} 的负责人更改或重置了密码,令牌已同步失效、"
+                "经它注册的任务已暂停;请在项目令牌页重新生成(任务自动"
+                "恢复),或先换绑负责人再重新生成",
+                f"/projects/{pid}?tab=tokens")
+    return len(toks), open_executions

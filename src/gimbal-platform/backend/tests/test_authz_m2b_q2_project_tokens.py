@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
 
-from .helpers import make_draft, register_and_login, role_headers
+from .helpers import login_user, make_draft, register_and_login, role_headers
 from .test_authz_s8_project_credentials import (
     _STEP, _mk_project, _mk_project_credential, _seed_project_scenario, _uid,
 )
@@ -239,12 +239,26 @@ class TestCalls:
         # 非待确认人 accept → 404
         assert (await client.post(f"{base}/holder/accept", headers=h_a)
                 ).status_code == 404
-        # 负责人改密不影响项目令牌
+        # 负责人改密与项目令牌(D14,清理;按方案建议先行落地,未经裁定)。
+        # 修前的规则是「不影响」:持有旧密码的人注册的令牌绕过改密继续
+        # 可用。现在与个人令牌同一个开关 —— 默认失效(401
+        # token_invalidated),``invalidateTokens`` 关掉才不动;失效后由
+        # 项目管理员重新生成即恢复。专项用例见
+        # test_cleanup_d14_project_tokens_on_password_change.py。
         r = await client.post("/api/auth/change-password", headers=h_b, json={
-            "old_password": "pw123456", "new_password": "Pw654321!x"})
+            "old_password": "pw123456", "new_password": "Pw654321!x",
+            "invalidateTokens": False})
         assert r.status_code == 200, r.text
         assert (await client.post("/api/runs/preview", headers=hb, json={
             "scenarioId": "sc-q2h"})).status_code == 200
+        h_b = await login_user(client, "q2_hb", "Pw654321!x")   # logoutOthers 默认开
+        r = await client.post("/api/auth/change-password", headers=h_b, json={
+            "old_password": "Pw654321!x", "new_password": "Pw123456!x"})
+        assert r.status_code == 200, r.text
+        r = await client.post("/api/runs/preview", headers=hb,
+                              json={"scenarioId": "sc-q2h"})
+        assert r.status_code == 401
+        assert r.json()["detail"]["code"] == "token_invalidated"
 
 
 class TestIntegrationRegistration:

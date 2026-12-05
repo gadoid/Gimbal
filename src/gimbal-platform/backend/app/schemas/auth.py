@@ -52,8 +52,8 @@ class ChangePasswordIn(BaseModel):
     旧密码必须核验;新密码复用注册强度(PasswordField 同源)。两个
     可选动作均默认勾选:
 
-    * ``invalidateTokens`` — 本人全部个人令牌落库失效(原因 password),
-      平台令牌不受影响;
+    * ``invalidateTokens`` — 本人全部个人令牌与其负责的项目令牌落库失效
+      (原因 password),平台令牌不受影响;
     * ``logoutOthers`` — ``users.token_version`` + 1 并返回新 JWT(access
       与 refresh 都带 tv,refresh 比对不等即 401)。
     """

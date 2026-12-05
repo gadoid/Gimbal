@@ -62,7 +62,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:672"
+        "app/routers/users.py:687"
       ],
       "statuses": [
         403
@@ -94,7 +94,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:593"
+        "app/routers/users.py:606"
       ],
       "statuses": [
         403
@@ -111,8 +111,8 @@
       "sites": [
         "app/routers/users.py:181",
         "app/routers/users.py:260",
-        "app/routers/users.py:588",
-        "app/routers/users.py:652"
+        "app/routers/users.py:601",
+        "app/routers/users.py:667"
       ],
       "statuses": [
         404
@@ -127,7 +127,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:658"
+        "app/routers/users.py:673"
       ],
       "statuses": [
         409
@@ -144,7 +144,7 @@
       "sites": [
         "app/routers/users.py:303",
         "app/routers/users.py:317",
-        "app/routers/users.py:681"
+        "app/routers/users.py:696"
       ],
       "statuses": [
         409
@@ -543,7 +543,7 @@
         ]
       ],
       "sites": [
-        "app/routers/auth.py:216"
+        "app/routers/auth.py:217"
       ],
       "statuses": [
         422
@@ -2217,7 +2217,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:921"
+        "app/routers/users.py:936"
       ],
       "statuses": [
         409
@@ -3393,7 +3393,7 @@
       ],
       "sites": [
         "app/routers/users.py:267",
-        "app/routers/users.py:665"
+        "app/routers/users.py:680"
       ],
       "statuses": [
         409
@@ -3539,7 +3539,7 @@
       ],
       "sites": [
         "app/core/deps.py:32",
-        "app/routers/auth.py:314"
+        "app/routers/auth.py:327"
       ],
       "statuses": [
         401
@@ -3660,7 +3660,7 @@
       ],
       "sites": [
         "app/routers/users.py:370",
-        "app/routers/users.py:698"
+        "app/routers/users.py:713"
       ],
       "statuses": [
         409
