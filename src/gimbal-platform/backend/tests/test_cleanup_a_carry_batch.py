@@ -8,8 +8,10 @@ scenarioId,写目标却是 datasetId。修后:op 族须与批次 kind 对应,错
 ops.write(create 与存量 op 的 apply 同闸);数据集 op 校验父场景。
 
 A3(Carry 面):Carry 项目层写与 carry 批操作在归档项目上照写不误 ——
-``_resolve_scope(write=True)`` 补生命周期闸(开批入口),apply / 回滚落库前
-按写目标所属项目判状态,冻结 → 409 ``project_not_active``。
+开批入口补生命周期闸,apply / 回滚落库前按写目标所属项目判状态,冻结 →
+409 ``project_not_active``。(授权体系切片 1e:开批入口与批次访问门改读
+表 C ``carry.batch.manage``,生命周期在 authz.gates.require_project 里判;
+服务层按写目标判状态的那一道留作兜底)
 """
 from __future__ import annotations
 

@@ -7,6 +7,11 @@ impact-summary、refs-drift 五个 working 全局目录口径的读面已删除
 C10 unindexed-steps。
 
 批次生命周期端点(batches / ops / apply / rollback)在本文件。
+
+分权(授权体系切片 1e):Carry 批的开批与访问门读表 C ``carry.batch.manage``
+(app/authz/gates.py —— 私有空间 = 属主,普通项目 = 项目管理员,公共层 =
+Admin+;写受生命周期闸,归档起 409)。平台 admin 对批次只读可见、写不旁路。
+批次列表 / 缺索引步骤清单仍是 ops.write 的平台运维面(方案 2.1)。
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import require_project, require_qualified
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.adaptation_op import AdaptationOp
@@ -31,7 +37,7 @@ from ..schemas.adaptations import (
     RollbackReport,
     UnindexedStepOut,
 )
-from ..services import adaptation_service
+from ..services import adaptation_service, carry_store
 from ..services.endpoint_ref_index import unindexed_steps as collect_unindexed
 from ..services.plate_client import PlateUnavailableError
 from ._error_mapping import _plate_502, key_error_404, value_error_http
@@ -41,79 +47,69 @@ router = APIRouter(prefix="/adaptations", tags=["adaptations"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-async def _may_manage_scope_project(db, user, project_id: int) -> bool:
-    """项目层 carry 批的管理资格(表 C ``carry.batch.manage``:私有空间格 =
-    属主,普通项目格 = 项目管理员;Admin+ 由调用方先行放行)。
-
-    与开批入口 ``carry._resolve_scope(write=True)`` 同口径。DP-04 把私有
-    空间的 carry 值层开放给属主时只改了开批门,这里仍在查成员行 —— 私有
-    空间不落成员行,属主自己开的批自己 403,``?scope=mine`` 也看不到,批成
-    孤儿(实现评审 1e)。只判资格、不判生命周期:读归档项目的批次不因此
-    409,写的冻结由服务层按写目标所属项目判(A3)。"""
-    from ..models.project import Project, ProjectMember
-    from ..services.project_access import relation_of_project
-
-    proj = await db.get(Project, project_id)
-    if proj is None:
-        return False
-    if proj.kind == Project.KIND_PRIVATE:
-        # 所有权比较走关系解析单点(属主比较守卫)
-        return relation_of_project(proj, user.id) == "owner"
-    role = (await db.execute(select(ProjectMember.role).where(
-        ProjectMember.project_id == project_id,
-        ProjectMember.user_id == user.id))).scalar_one_or_none()
-    return role == ProjectMember.ROLE_ADMIN
+def _carry_frozen(project_status: str) -> HTTPException:
+    """Carry 批写面的 409(A3:写批就是写那一层的 carry,与 Carry 项目层写同码
+    同话)。删除流程中的封闭由统一门给码,不看这个覆盖。"""
+    return HTTPException(409, detail={
+        "code": "project_not_active",
+        "message": f"项目状态为 {project_status},归档起禁止 carry 写入(§13.1)"})
 
 
-async def _is_private_space_batch(db, batch) -> bool:
-    """批次的写目标是否为私有空间(项目层 carry 批的作用域项目是私有空间)。
-    其余批次(非 carry 批、公共层批、普通项目层批、个人层批)恒 False。"""
-    from ..models.project import Project
-
-    if (batch is None or batch.kind != "carry"
-            or batch.carry_scope != "project" or not batch.carry_scope_id):
-        return False
-    proj = await db.get(Project, batch.carry_scope_id)
-    return proj is not None and proj.kind == Project.KIND_PRIVATE
+def _batch_not_found(batch_id: str | None) -> HTTPException:
+    return HTTPException(404, detail={
+        "code": "not_found", "message": f"batch not found: {batch_id}"})
 
 
 async def _require_batch_access(
     db, user, batch_id: str | None, *, write: bool = False,
 ) -> None:
-    """S7.6:分层 carry 批的批次访问门 —— ops.write(非 carry 批与公共层
-    carry 批)之外,项目层批 = 该项目管理员(私有空间 = 属主),个人层批 =
-    本人。
+    """批次访问门(授权体系切片 1e:Carry 批读表 C ``carry.batch.manage``)。
 
-    其余一律 403 ``capability_forbidden(ops.write)``(W3/D5 既有契约:门在
-    取数之前,普通用户对不存在的 id 也先 403;Admin+ 过门后才是 404)。
-
-    ``write=True``(挂 op / 应用 / 跳过 / 改 payload / 回滚)且批次落在私有
-    空间时,写私有空间的批等于写该空间的 carry 层,交给 carry 写面的同一道
-    门:属主放行,其余含 Admin+ 一律 404,归档 409。Admin+ 对批次保持可见
-    (读不设限),写不旁路私有(方案 1.3;表 C ``carry.batch.manage`` 私有
-    空间格 = 属主)。此前这道门对 ops.write 无条件放行,平台 admin 能给属主
-    开的批挂 op 再应用,写进他人私有空间的 carry 层 —— 而直接写同一张表是
-    404(修 1e 时探针实测)。"""
+    * carry 批按**批的作用域项目**判:私有空间 = 属主,普通项目 = 项目管理员,
+      公共层 = Admin+。读 = 资格(不看生命周期:读归档项目的批次不 409);写 =
+      资格 + 生命周期(扩张档,归档 / 删除态 409)。平台 admin 写不旁路 ——
+      写批就是写那一层的 carry(D1 / 方案 F.1):不是属主、不是项目管理员的
+      Admin+ 与其余人同,项目不可见 404。
+    * 个人层批(层已退役,只剩存量行):本人;Admin+ 读得到、写不得(与私有空间
+      同口径)。
+    * 批次与漂移对平台 admin 保持可见:Admin+ 的读不设限。
+    * 其余(场景批、不存在的 id、对 carry 批无资格的非 Admin+):403
+      ``capability_forbidden(ops.write)`` —— 运维面的既有契约,门在取数之前:
+      普通用户对不存在的 id 也先 403,不借批 / op 的 id 探测项目与批次的存在性;
+      Admin+ 过门后才是 404。场景批的 apply 与回滚另受目标项目上界约束
+      (切片 1e-③)。"""
     from ..core.deps import capability_error
     from ..models.adaptation_batch import AdaptationBatch
     from ._ownership import has_capability
 
     batch = await db.get(AdaptationBatch, batch_id) if batch_id else None
-    if has_capability(user, "ops.write"):
-        if write and await _is_private_space_batch(db, batch):
-            from .carry import _resolve_scope
-
-            await _resolve_scope(db, user, "project", batch.carry_scope_id,
-                                 write=True)
+    is_ops = has_capability(user, "ops.write")
+    if batch is None or batch.kind != "carry":
+        if not is_ops:
+            raise capability_error("ops.write")
         return
-    if batch is not None and batch.kind == "carry":
-        if batch.carry_scope == "user" and batch.carry_scope_id == user.id:
+    if batch.carry_scope == "user":
+        if batch.carry_scope_id == user.id or (is_ops and not write):
             return
-        if (batch.carry_scope == "project" and batch.carry_scope_id
-                and await _may_manage_scope_project(
-                    db, user, batch.carry_scope_id)):
-            return
-    raise capability_error("ops.write")
+        if is_ops:
+            raise _batch_not_found(batch_id)      # 写个人层:不旁路,与不存在同形
+        raise capability_error("ops.write")
+    if is_ops and not write:
+        return                                    # 批次对平台 admin 保持可见
+    scope_pid = await adaptation_service.carry_scope_project_id(db, batch)
+    try:
+        if write:
+            if scope_pid is None:
+                raise _batch_not_found(batch_id)
+            await require_project(db, user, scope_pid, "carry.batch.manage",
+                                  frozen_as=_carry_frozen)
+        else:
+            await require_qualified(db, user, scope_pid, "carry.batch.manage")
+    except HTTPException as e:
+        if e.status_code == 404 and not is_ops:
+            # 非 Admin+ 看不到作用域项目:与不存在的批同形(门在取数之前)
+            raise capability_error("ops.write") from None
+        raise
 
 
 async def _require_op_access(
@@ -159,15 +155,26 @@ async def open_carry_batch(
     """开 carry 值表批(漂移面板入口,spec §7);ops 经既有
     POST /batches/{id}/ops,apply/rollback 走既有逐条/整批端点。
 
-    S7.6 按层:``scope``/``projectId`` 选值表作用域(缺省 = 公共项目层),
-    分权与 carry 写面同口径(``_resolve_scope(write=True)``)—— 公共层
-    = Admin+,项目层 = 项目管理员,个人层 = 本人。"""
-    from .carry import _resolve_scope
-
-    sc = await _resolve_scope(db, user, body.scope or "global",
-                              body.project_id, write=True)
+    门 = 表 C ``carry.batch.manage``(授权体系切片 1e,与批次的访问门同一个
+    键):``scope`` / ``projectId`` 选值表作用域 —— 缺省 / global = 公共层
+    (Admin+),project = 项目层(私有空间 = 属主,普通项目 = 项目管理员);开批是
+    扩张动作,归档 / 删除态 409(A3)。``scope=user`` 的个人层已收编为默认执行
+    配置(决策 8):422 指路,这是作用域本身的约束,排在资格之前。"""
+    if body.scope == "user":
+        raise HTTPException(422, detail={
+            "code": "carry_user_scope_retired",
+            "message": "个人 carry 层已收编为默认执行配置 —— 请在"
+                       "/exec-configs 的默认配置里维护覆盖值"})
+    if body.scope == "project" and body.project_id is None:
+        raise HTTPException(422, detail={
+            "code": "project_id_required",
+            "message": "scope=project 需要 projectId"})
+    scope = (("project", body.project_id) if body.scope == "project"
+             else await carry_store.public_scope(db))
+    await require_project(db, user, scope[1], "carry.batch.manage",
+                          frozen_as=_carry_frozen)
     detail = await adaptation_service.open_carry_batch(
-        db, service=body.service, operator_id=user.id, scope=sc,
+        db, service=body.service, operator_id=user.id, scope=scope,
     )
     return BatchDetail.model_validate(detail)
 

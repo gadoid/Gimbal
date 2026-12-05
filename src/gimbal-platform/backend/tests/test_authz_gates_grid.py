@@ -123,6 +123,15 @@ class Endpoint:
     qualified: bool = False
     #: 无资格与不存在同形(按行 id 寻址的端点不借行 id 探测项目的存在性)
     hidden: bool = False
+    #: 只在这些容器状态上跑(与容器状态无关的面:公共层开批、个人层存量批)
+    only: tuple[str, ...] = ()
+    #: 运维面(适配中心,按批 / op 的 id 寻址,不在项目前缀下):平台 Admin+ 读
+    #: 不设限(批次与漂移对其保持可见);非 Admin+ 的无资格与不存在同形 ——
+    #: 403 capability_forbidden,门在取数之前
+    ops_face: bool = False
+    #: 个人层的批(层已退役,只剩存量行;造数的属主不在被测身份里):本人以外
+    #: 无资格;Admin+ 读得到、写不得
+    personal: bool = False
 
 
 _PUBLIC_PROTECTED = (409, "public_project_protected")
@@ -143,6 +152,11 @@ _NO_JOIN = {"private": (404, "not_found"),
 _NO_PROMOTIONS = {"private": (404, "not_found"), "public": (404, "not_found")}
 _MISS = (404, "not_found")                 # 探针:不存在的子资源
 _TOK_MISS = (404, "token_not_found")       # 探针:不存在的令牌(过门之后)
+#: 开批探针用的 carry 服务名:网格自己建的批展示锚是 ``carry:<它>``,按它清
+_CB_OPEN_SERVICE = "grid-cb-open"
+#: 适配批写端点过门后被状态机挡下的结果:``value_error_http`` 的 detail 是纯字符串
+#: (没有 code 字段),所以是 (409, None)
+_STATE_409 = (409, None)
 
 #: 尚未收编的端点(``key=None``)只比可见性,其余照旧。
 ENDPOINTS: tuple[Endpoint, ...] = (
@@ -345,6 +359,43 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("pm_reject", "POST", "", "promotion.approve", {"reason": "grid"},
              seed="pm", closed=_NO_PROMOTIONS, qualified=True,
              query="/project-promotions/{pm}/reject"),
+    # ── 切片 1e-②:Carry 批(适配中心,不在项目前缀下)。资格 = 表 C
+    # carry.batch.manage,按批的作用域项目判:私有空间 = 属主、普通项目 = 项目
+    # 管理员、公共层 = Admin+。开批是扩张动作(归档起 409);批次的读不看生命
+    # 周期(读归档项目的批次不 409),写看。造数(seed="cb"):在容器的作用域上放
+    # 一个 rolled_back 的批 + 一条 conflict 的 op —— 过门之后每个写端点都在状态机
+    # 处被挡,不写任何行。开批端点真建批,展示锚固定,用完即清 ──
+    Endpoint("cb_open_project", "POST", "", "carry.batch.manage",
+             {"service": _CB_OPEN_SERVICE, "scope": "project", "projectId": 0},
+             query="/adaptations/carry-batches", passes=(201, None)),
+    Endpoint("cb_open_global", "POST", "", "carry.batch.manage",
+             {"service": _CB_OPEN_SERVICE}, query="/adaptations/carry-batches",
+             only=("U_active",), passes=(201, None)),
+    Endpoint("cb_get", "GET", "", "carry.batch.manage", seed="cb",
+             query="/adaptations/batches/{cb}", ops_face=True, qualified=True),
+    Endpoint("cb_create_op", "POST", "", "carry.batch.manage",
+             {"opType": "addCarryBinding", "payload": {"path": "$.a", "value": "g"}},
+             seed="cb", query="/adaptations/batches/{cb}/ops", ops_face=True,
+             passes=_STATE_409),
+    Endpoint("cb_apply", "POST", "", "carry.batch.manage", seed="cb",
+             query="/adaptations/ops/{op}/apply", ops_face=True,
+             passes=_STATE_409),
+    Endpoint("cb_skip", "POST", "", "carry.batch.manage", seed="cb",
+             query="/adaptations/ops/{op}/skip", ops_face=True,
+             passes=_STATE_409),
+    Endpoint("cb_patch", "PATCH", "", "carry.batch.manage", {"payload": {}},
+             seed="cb", query="/adaptations/ops/{op}", ops_face=True,
+             passes=_STATE_409),
+    Endpoint("cb_rollback", "POST", "", "carry.batch.manage", seed="cb",
+             query="/adaptations/batches/{cb}/rollback", ops_face=True,
+             passes=_STATE_409),
+    Endpoint("cbp_get", "GET", "", "carry.batch.manage", seed="cbp",
+             query="/adaptations/batches/{cbp}", only=("N_active",),
+             personal=True),
+    Endpoint("cbp_create_op", "POST", "", "carry.batch.manage",
+             {"opType": "addCarryBinding", "payload": {"path": "$.a", "value": "g"}},
+             seed="cbp", query="/adaptations/batches/{cbp}/ops",
+             only=("N_active",), personal=True, passes=_STATE_409),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -555,10 +606,72 @@ class Grid:
         await db.execute(delete(ProjectPromotion).where(
             ProjectPromotion.id.in_([int(i) for i in promo_ids])))
 
+    async def _seed_cb(self, pid: int) -> tuple[str, int]:
+        """在容器的作用域上造一个 carry 批:状态 rolled_back,带一条 conflict 的
+        op —— 过门之后每个写端点都在状态机处被挡,不写任何行。"""
+        return await self._seed_batch("project", pid, "gridcb")
+
+    async def _seed_cbp(self) -> tuple[str, int]:
+        """个人层 carry 批(层已退役,只剩存量行;属主 = joiner,不在被测身份里)。"""
+        return await self._seed_batch("user", self.uid["joiner"], "gridcbp")
+
+    async def _seed_batch(self, scope: str, scope_id: int, tag: str
+                          ) -> tuple[str, int]:
+        from app.models.adaptation_batch import AdaptationBatch
+        from app.models.adaptation_op import AdaptationOp
+
+        batch_id = f"{tag}-{uuid4().hex[:12]}"
+        async with db_module.SessionLocal() as db:
+            db.add(AdaptationBatch(
+                batch_id=batch_id, kind="carry", carry_scope=scope,
+                carry_scope_id=scope_id, endpoint_id=f"carry:{tag}",
+                from_version="-", to_version="-", status="rolled_back",
+                # 详情响应的 operatorId 必填:开批人 = joiner(不在被测身份里)
+                operator_id=self.uid["joiner"], operator_name="grid"))
+            op = AdaptationOp(batch_id=batch_id, op_type="addCarryBinding",
+                              payload={"path": "$.a", "value": "grid"},
+                              status="conflict")
+            db.add(op)
+            await db.commit()
+            return batch_id, op.id
+
+    @staticmethod
+    async def _delete_batches(db, *where) -> None:
+        """按批删干净:op、快照、批次行。"""
+        from app.models.adaptation_batch import AdaptationBatch
+        from app.models.adaptation_op import AdaptationOp
+        from app.models.adaptation_snapshot import AdaptationSnapshot
+
+        ids = select(AdaptationBatch.batch_id).where(*where)
+        await db.execute(delete(AdaptationOp).where(
+            AdaptationOp.batch_id.in_(ids)))
+        await db.execute(delete(AdaptationSnapshot).where(
+            AdaptationSnapshot.batch_id.in_(ids)))
+        await db.execute(delete(AdaptationBatch).where(*where))
+
+    async def _clear_cb(self, batch_id: str | None) -> None:
+        if batch_id is None:
+            return
+        from app.models.adaptation_batch import AdaptationBatch
+
+        async with db_module.SessionLocal() as db:
+            await self._delete_batches(
+                db, AdaptationBatch.batch_id == batch_id)
+            await db.commit()
+
+    async def _clear_opened(self) -> None:
+        """开批探针会真建批(默认空间与公共项目是单例),用完即清。"""
+        from app.models.adaptation_batch import AdaptationBatch
+
+        async with db_module.SessionLocal() as db:
+            await self._delete_batches(
+                db, AdaptationBatch.endpoint_id == f"carry:{_CB_OPEN_SERVICE}")
+            await db.commit()
+
     async def call(self, ep: Endpoint, state: str, subject: str
                    ) -> tuple[int, str | None]:
         pid = await self.container(state)
-        ids: dict[str, int] = {}
+        ids: dict[str, int | str] = {}
         if ep.seed == "xc":
             ids["xc"] = await self._seed_xc(pid)
         elif ep.seed == "tok":
@@ -569,6 +682,10 @@ class Grid:
             ids["ac"] = await self._seed_ac(pid)
         elif ep.seed == "pm":
             ids["pm"] = await self._seed_pm(pid, STATES[state][0])
+        elif ep.seed == "cb":
+            ids["cb"], ids["op"] = await self._seed_cb(pid)
+        elif ep.seed == "cbp":
+            ids["cbp"], ids["op"] = await self._seed_cbp()
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -576,6 +693,8 @@ class Grid:
             body = dict(ep.body)
             if "userId" in body:
                 body["userId"] = self.uid["joiner"]
+            if "projectId" in body:
+                body["projectId"] = pid          # 开批探针:项目层 = 本格的容器
             if ep.unique is not None:
                 self._seq += 1
                 body = json.loads(json.dumps(body).replace(
@@ -597,6 +716,10 @@ class Grid:
                 await self._clear_ac(pid)
             elif ep.seed == "pm":
                 await self._clear_pm(pid)
+            elif ep.seed in ("cb", "cbp"):
+                await self._clear_cb(ids.get(ep.seed))
+            elif ep.name in ("cb_open_project", "cb_open_global"):
+                await self._clear_opened()
         try:
             payload = r.json()
         except ValueError:
@@ -667,6 +790,23 @@ def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]
 
 def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
     kind, status, _owner, _default = STATES[state]
+    is_ops = SUBJECT_ROLES[subject] != "user"
+    if ep.personal:
+        # 个人层的批没有项目可判:本人以外无资格(与不存在同形);Admin+ 读
+        # 得到、写不得(不旁路私有,与私有空间的批同口径)
+        if not is_ops:
+            return (403, "capability_forbidden")
+        if ep.method == "GET":
+            return after_gate(ep, state, subject)
+        return (404, "not_found")
+    if ep.ops_face:
+        if is_ops and ep.method == "GET":
+            # 批次与漂移对平台 admin 保持可见:读不设限
+            return after_gate(ep, state, subject)
+        if not is_ops and not visible(state, subject):
+            # 运维面「门在取数之前」:非 Admin+ 的无资格与不存在同形,不借批 / op
+            # 的 id 探测项目与批次的存在性
+            return (403, "capability_forbidden")
     if not visible(state, subject):
         return (404, "not_found")
     if ep.key is None:
@@ -688,6 +828,8 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
 
 def cells(ep: Endpoint):
     for state in STATES:
+        if ep.only and state not in ep.only:
+            continue
         for subject in SUBJECT_ROLES:
             yield f"{ep.name}|{state}|{subject}", state, subject
 

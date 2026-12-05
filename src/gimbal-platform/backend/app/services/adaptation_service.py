@@ -271,12 +271,13 @@ async def _ensure_project_active(
             "归档起禁止适配写入(§13.1)")
 
 
-async def _carry_scope_project_id(
+async def carry_scope_project_id(
     db: AsyncSession, batch: AdaptationBatch,
 ) -> int | None:
-    """carry 批写目标的容器项目:公共层批(作用域 NULL)= 公共项目;项目层
-    批 = 作用域项目;个人层批无项目(None)。未种子公共项目的防御值 0
-    同按 None。"""
+    """carry 批的容器项目:公共层批(作用域 NULL 的存量行与经开批入口落的
+    ``("project", 公共项目)`` 同义)= 公共项目;项目层批 = 作用域项目;个人层
+    批无项目(None)。未种子公共项目的防御值 0 同按 None。路由的批次访问门按
+    它取表 C ``carry.batch.manage`` 的格(授权体系切片 1e)。"""
     sc = carry_scope_of(batch)
     if sc is None:
         return (await carry_store.public_scope(db))[1] or None
@@ -290,7 +291,7 @@ async def _op_project_id(
     寻址场景所属项目(数据集随父场景,一致性由 _apply_dataset_op 把关)。
     寻址实体已不存在 → None(既有 not_found / conflict 路径报告)。"""
     if op.op_type in CARRY_OPS:
-        return await _carry_scope_project_id(db, batch)
+        return await carry_scope_project_id(db, batch)
     if not op.scenario_id:
         return None
     row = await scenario_store.get_row(db, op.scenario_id)
@@ -300,11 +301,11 @@ async def _op_project_id(
 async def _snapshot_project_id(
     db: AsyncSession, snap: AdaptationSnapshot, batch: AdaptationBatch,
 ) -> int | None:
-    """回滚实体的容器项目(A3 判定面):carry_* 同 _carry_scope_project_id;
+    """回滚实体的容器项目(A3 判定面):carry_* 同 carry_scope_project_id;
     dataset = 父场景所属项目;scenario / scenario_copy(回滚 = 删副本)=
     场景所属项目。实体已不存在 → None(既有 conflict 路径报告)。"""
     if snap.entity_type in ("carry_binding", "carry_default"):
-        return await _carry_scope_project_id(db, batch)
+        return await carry_scope_project_id(db, batch)
     if snap.entity_type == "dataset":
         d = await data_set_store.get_row(db, snap.entity_id)
         if d is None:
@@ -1053,8 +1054,9 @@ async def list_batches_for_owner(
             ProjectMember.user_id == owner_id,
             ProjectMember.role == ProjectMember.ROLE_ADMIN)
     )).scalars().all()
-    # 私有空间不落成员行,属主即其项目层 carry 批的管理人(与批次访问门
-    # routers/adaptations._may_manage_scope_project 同口径)。所有权过滤走
+    # 私有空间不落成员行,属主即其项目层 carry 批的管理人(表 C
+    # carry.batch.manage:私有空间 = 属主,普通项目 = 项目管理员,与批次
+    # 访问门同口径)。所有权过滤走
     # 可见性谓词单点:对私有空间,可见即属主。
     own_space_ids = (await db.execute(
         select(Project.id).where(

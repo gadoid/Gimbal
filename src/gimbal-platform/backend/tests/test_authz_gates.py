@@ -477,7 +477,8 @@ def test_every_behavior_used_by_routers_has_a_denial_hint():
     # 经 _hide_missing 包一层的调用(按申请 id 寻址的端点)、传给 permits
     # 分流用的键(列表 / 详情的「见全部」)也要扫到
     assert {"project.update", "exec_config.manage", "token.revoke",
-            "promotion.request", "promotion.approve"} <= used
+            "promotion.request", "promotion.approve",
+            "carry.batch.manage"} <= used
     missing = sorted(k for k in used if k not in G._DENIAL_HINTS)
     assert not missing, f"这些行为键的拒绝提示缺人话:{missing}"
 
@@ -487,6 +488,7 @@ def test_every_behavior_used_by_routers_has_a_denial_hint():
 _QUALIFIED_SITES: set[tuple[str, str]] = {
     ("project_promotions.py", "analyze"),           # 析出分析:发起前的预览,不落库
     ("project_promotions.py", "reject_promotion"),  # 驳回:收缩动作
+    ("adaptations.py", "_require_batch_access"),    # Carry 批的读:按写键判资格
 }
 
 
@@ -508,7 +510,7 @@ def _qualified_sites(tree: ast.AST, rel: str) -> set[tuple[str, str]]:
 
 
 def test_qualified_gate_is_used_only_where_registered():
-    """不看生命周期的闸只许用在登记过的两处:按写键判资格的预览 / 读面,
+    """不看生命周期的闸只许用在登记过的位置:按写键判资格的预览 / 读面,
     与收缩动作。拿它做扩张动作(归档项目上仍能写)是绕开生命周期,即红。"""
     routers = Path(projects.__file__).parent
     found: set[tuple[str, str]] = set()

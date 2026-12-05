@@ -7,9 +7,9 @@
 ``carry.read`` / ``carry.write`` —— 项目层读 = 成员、写 = 项目管理员,
 公共层读 = 全员、写 = 技术运营,私有空间 = 属主;写受生命周期闸,归档起
 409 ``project_not_active``),核心函数只按调用方给的层坐标取数。
-``?scope=`` 查询参数的入口已随 UPC M4 切片 12 退役;``_resolve_scope``
-只为 Carry 批保留(见其 docstring)。``?scope=user`` 个人层已收编为默认
-执行配置(决策 8)。
+``?scope=`` 查询参数的入口已随 UPC M4 切片 12 退役;Carry 批的作用域解析与
+资格门在 routers/adaptations.py(表 C ``carry.batch.manage``,切片 1e)。
+``?scope=user`` 个人层已收编为默认执行配置(决策 8)。
 
 读面(10.5):列表返回**可见层并集**(公共项目 + 我所在项目 + 我的私有
 空间);响应带逐行 scope 标签,flat `bindings` 仍为合并视图(编排器提示
@@ -76,90 +76,6 @@ def _path_error(e: CarryPathError) -> HTTPException:
     """坐标键非法(指针转义/空段/数组段/段内字面点/归一碰撞)→ 422。"""
     return HTTPException(422, detail={
         "code": "carry_pointer_invalid", "message": str(e)})
-
-
-async def _resolve_scope(
-    db, user, scope: str, project_id: int | None,
-    *, write: bool,
-) -> tuple[str, int]:
-    """查询参数 → 作用域元组 + 分权 —— **只剩 Carry 批两个调用点**
-    (``adaptations.open_carry_batch`` 的请求体入口,与
-    ``_require_batch_access`` 对私有空间批的写门)。carry 自己的读写核心
-    已改为直接接收层坐标,判权在项目路由的统一门(表 C ``carry.read`` /
-    ``carry.write``);这里自带的这份「项目管理员 ∨ Admin+」判定随 Carry
-    批收编(``carry.batch.manage``,切片 1e)退场。
-
-    读面:global/user 不设门(可见层并集在端点内过滤);project = 项目成员
-    (r3二.2:项目层 carry 是项目内共享值,非成员 404)。写面:global=
-    ops.write(MemberUser 已挡)、project=项目管理员 ∨ Admin+、user=
-    本人;项目层写面另受生命周期闸(非 active → 409
-    ``project_not_active``,A3)。"""
-    if scope == "global":
-        from ._ownership import has_capability
-
-        if write and not has_capability(user, "ops.write"):
-            raise HTTPException(403, detail={
-                "code": "capability_required",
-                "message": "全局(公共项目)层 carry 由 Admin+ 维护"})
-        return await carry_store.public_scope(db)
-    if scope == "project":
-        if project_id is None:
-            raise HTTPException(422, detail={
-                "code": "project_id_required",
-                "message": "scope=project 需要 projectId"})
-        from ..models.project import Project, ProjectMember
-        proj = await db.get(Project, project_id)
-        if proj is None:
-            raise HTTPException(404, detail={
-                "code": "not_found",
-                "message": f"project not found: {project_id}"})
-
-        def _layer() -> tuple[str, int]:
-            # A3(实现评审): 归档 / 删除态项目冻结 carry 项目层写入(§13.1,
-            # 与 zone 创建闸同码 409)。判序:可见性(404)→ 角色(403)→ 状态
-            # —— 属主 / Admin+ 旁路 / 项目管理员三条放行路径汇到这里再判
-            if write and proj.status != Project.STATUS_ACTIVE:
-                raise HTTPException(409, detail={
-                    "code": "project_not_active",
-                    "message": f"项目状态为 {proj.status},"
-                               "归档起禁止 carry 写入(§13.1)"})
-            return ("project", project_id)
-
-        if proj.kind == "private":
-            # DP-04:私有空间 carry 值层开放 —— 属主读写(§6 owner;
-            # 私有空间无成员行,不能按成员判定;Admin+ 不旁路私有,
-            # 先于下方 ops.write 旁路)。非属主统一 404 不泄露存在性。
-            if proj.owner_id != user.id:
-                raise HTTPException(404, detail={
-                    "code": "not_found",
-                    "message": f"project not found: {project_id}"})
-            return _layer()
-        from ._ownership import has_capability
-
-        if write and has_capability(user, "ops.write"):
-            return _layer()   # Admin+ 写旁路照旧(漂移同门)
-        role = (await db.execute(select(ProjectMember.role).where(
-            ProjectMember.project_id == project_id,
-            ProjectMember.user_id == user.id))).scalar_one_or_none()
-        if role is None:
-            raise HTTPException(404, detail={
-                "code": "not_found",
-                "message": f"project not found: {project_id}"})
-        if write and role != ProjectMember.ROLE_ADMIN:
-            raise HTTPException(403, detail={
-                "code": "not_project_admin",
-                "message": "项目层 carry 由项目管理员维护"})
-        return _layer()
-    if scope == "user":
-        # 决策 8(执行配置分层⑥):个人层已收编为默认执行配置 —— 迁后
-        # 停读、不做双源回落;本面 422 指路,不再接受读写
-        raise HTTPException(422, detail={
-            "code": "carry_user_scope_retired",
-            "message": "个人 carry 层已收编为默认执行配置 —— 请在"
-                       "/exec-configs 的默认配置里维护覆盖值"})
-    raise HTTPException(422, detail={
-        "code": "bad_scope",
-        "message": "scope ∈ global | project | user"})
 
 
 def _svc_map(rows) -> dict[str, dict[str, dict]]:

@@ -6,7 +6,8 @@ DP-04 把私有空间的 carry 值层开放给属主时只改了开批门
 的批自己 403、``?scope=mine`` 也看不到。界面上踩得到:执行配置页签的漂移
 面板对私有空间可见,「生成批」之后跳批次详情即 403。
 
-修后访问门与开批门同口径(表 C ``carry.batch.manage`` 私有空间格 = 属主)。
+修后访问门与开批门同口径(表 C ``carry.batch.manage`` 私有空间格 = 属主;
+授权体系切片 1e 起两道闸是 authz.gates.require_project 上的同一个键)。
 不扩权:非属主照旧 403 且不泄露存在性;场景 op 挂 carry 批仍要 ops.write
 (S3);归档空间的写冻结仍由服务层 A3 判。
 
@@ -17,9 +18,9 @@ DP-04 把私有空间的 carry 值层开放给属主时只改了开批门
 """
 from __future__ import annotations
 
+from app.authz.gates import permits, require_project
 from app.core import db as db_module
 from app.models import AdaptationOp, User
-from app.routers import carry as carry_router
 from app.routers.adaptations import _require_batch_access
 from app.services import carry_store as cs
 from fastapi import HTTPException
@@ -214,7 +215,9 @@ async def test_archived_space_batch_readable_but_writes_frozen(client):
 
 async def test_open_gate_and_access_gate_agree(client):
     """对非 Admin+ 的每个身份:能开某项目层的批 ⇔ 能过该层批次的访问门。
-    两道闸各写一份判定是漂移的根源,这里把它们钉在一起。"""
+    两道闸各写一份判定是漂移的根源。授权体系切片 1e 起它们是同一个
+    ``require_project(…, "carry.batch.manage")``,这里改成钉「三处读同一个
+    键」:开批入口的门、表 C 的资格、批次访问门的读与写。"""
     from app.models.project import Project, ProjectMember
 
     owner = await role_headers(client, "pe_ag_own", role="user")
@@ -243,12 +246,19 @@ async def test_open_gate_and_access_gate_agree(client):
         ]
         for batch_id, scope_id, expected in cases:
             for name, want in expected.items():
-                opened = await _passes(carry_router._resolve_scope(
-                    db, users[name], "project", scope_id, write=True))
-                accessed = await _passes(_require_batch_access(
+                opened = await _passes(require_project(
+                    db, users[name], scope_id, "carry.batch.manage"))
+                qualified = await permits(
+                    db, users[name], await db.get(Project, scope_id),
+                    "carry.batch.manage")
+                read = await _passes(_require_batch_access(
                     db, users[name], batch_id))
-                assert opened is want, (name, scope_id, "open gate")
-                assert accessed is want, (name, scope_id, "access gate")
+                written = await _passes(_require_batch_access(
+                    db, users[name], batch_id, write=True))
+                assert opened is want, (name, scope_id, "开批入口的门")
+                assert qualified is want, (name, scope_id, "表 C 的资格")
+                assert read is want, (name, scope_id, "访问门(读)")
+                assert written is want, (name, scope_id, "访问门(写)")
 
 
 async def test_platform_admin_sees_but_cannot_write_private_space_batch(client):

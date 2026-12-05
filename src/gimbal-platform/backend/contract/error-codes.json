@@ -193,7 +193,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:608",
+        "app/routers/adaptations.py:615",
         "app/services/suite_version.py:72"
       ],
       "statuses": [
@@ -586,20 +586,6 @@
         422
       ]
     },
-    "bad_scope": {
-      "shapes": [
-        [
-          "code",
-          "message"
-        ]
-      ],
-      "sites": [
-        "app/routers/carry.py:160"
-      ],
-      "statuses": [
-        422
-      ]
-    },
     "bad_status_filter": {
       "shapes": [
         [
@@ -652,7 +638,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:98"
+        "app/authz/gates.py:100"
       ],
       "statuses": [
         403
@@ -724,27 +710,13 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:170",
+        "app/authz/gates.py:172",
         "app/core/deps.py:141",
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:209",
         "app/routers/project_scoped.py:107",
         "app/routers/projects.py:303",
         "app/services/scenario_import.py:646"
-      ],
-      "statuses": [
-        403
-      ]
-    },
-    "capability_required": {
-      "shapes": [
-        [
-          "code",
-          "message"
-        ]
-      ],
-      "sites": [
-        "app/routers/carry.py:101"
       ],
       "statuses": [
         403
@@ -778,7 +750,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:185"
+        "app/routers/carry.py:101"
       ],
       "statuses": [
         422
@@ -792,7 +764,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:156"
+        "app/routers/adaptations.py:164"
       ],
       "statuses": [
         422
@@ -1839,12 +1811,10 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:92",
-        "app/routers/carry.py:113",
-        "app/routers/carry.py:133",
-        "app/routers/carry.py:145",
-        "app/routers/carry.py:202",
-        "app/routers/carry.py:210",
+        "app/authz/gates.py:94",
+        "app/routers/adaptations.py:59",
+        "app/routers/carry.py:118",
+        "app/routers/carry.py:126",
         "app/routers/exec_configs.py:232",
         "app/routers/executions.py:119",
         "app/routers/executions.py:294",
@@ -1964,20 +1934,6 @@
       ],
       "statuses": [
         409
-      ]
-    },
-    "not_project_admin": {
-      "shapes": [
-        [
-          "code",
-          "message"
-        ]
-      ],
-      "sites": [
-        "app/routers/carry.py:149"
-      ],
-      "statuses": [
-        403
       ]
     },
     "param_graph_conflict": {
@@ -2277,8 +2233,8 @@
         ]
       ],
       "sites": [
+        "app/routers/adaptations.py:169",
         "app/routers/auth_sessions.py:174",
-        "app/routers/carry.py:107",
         "app/routers/exec_configs.py:204",
         "app/routers/scenario_filter_groups.py:47"
       ],
@@ -2338,9 +2294,9 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:111",
-        "app/authz/gates.py:117",
-        "app/routers/carry.py:122",
+        "app/authz/gates.py:113",
+        "app/authz/gates.py:119",
+        "app/routers/adaptations.py:53",
         "app/routers/executions.py:1113",
         "app/routers/integration.py:116",
         "app/routers/project_promotions.py:127",

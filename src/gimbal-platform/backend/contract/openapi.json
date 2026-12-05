@@ -11700,7 +11700,7 @@
     },
     "/api/adaptations/carry-batches": {
       "post": {
-        "description": "开 carry 值表批(漂移面板入口,spec §7);ops 经既有\nPOST /batches/{id}/ops,apply/rollback 走既有逐条/整批端点。\n\nS7.6 按层:``scope``/``projectId`` 选值表作用域(缺省 = 公共项目层),\n分权与 carry 写面同口径(``_resolve_scope(write=True)``)—— 公共层\n= Admin+,项目层 = 项目管理员,个人层 = 本人。",
+        "description": "开 carry 值表批(漂移面板入口,spec §7);ops 经既有\nPOST /batches/{id}/ops,apply/rollback 走既有逐条/整批端点。\n\n门 = 表 C ``carry.batch.manage``(授权体系切片 1e,与批次的访问门同一个\n键):``scope`` / ``projectId`` 选值表作用域 —— 缺省 / global = 公共层\n(Admin+),project = 项目层(私有空间 = 属主,普通项目 = 项目管理员);开批是\n扩张动作,归档 / 删除态 409(A3)。``scope=user`` 的个人层已收编为默认执行\n配置(决策 8):422 指路,这是作用域本身的约束,排在资格之前。",
         "operationId": "open_carry_batch_api_adaptations_carry_batches_post",
         "requestBody": {
           "content": {

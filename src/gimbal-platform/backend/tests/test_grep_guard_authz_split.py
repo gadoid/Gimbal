@@ -30,7 +30,6 @@ TABLE_B_EVALUATOR = "app/routers/_ownership.py"
 PLATFORM_DOMAIN: dict[str, int] = {
     "app/routers/access_tokens.py": 4,
     "app/routers/adaptations.py": 3,
-    "app/routers/carry.py": 2,
     "app/routers/integration.py": 3,
     "app/routers/projects.py": 2,
     "app/routers/query_views.py": 1,
