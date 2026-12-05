@@ -6,9 +6,11 @@
   project_kind_no_credentials)之前先过 _load_visible_project;
 * ② services/zone.py ensure_can_create_in_project:创建闸的状态 409 挪到
   可见性 404 之后(9 处调用一并收口,其中 5 个入口不经 _project 门);
-* ③ routers/project_tokens.py _manage_gate:状态 409 挪到成员判定之后。
+* ③ routers/project_tokens.py 管理门:状态 409 挪到成员判定之后(授权
+  体系 1c 起走统一门,再改为先权限后状态:可见的非管理员成员是 403)。
 
-可见主体的判定结果不变(类型冲突 409 / 状态 409 先于角色 403)。
+可见主体的判定结果不变(类型冲突 409 / 状态 409 先于角色 403;③ 除外,
+见上)。
 """
 from __future__ import annotations
 
@@ -191,14 +193,16 @@ class TestCreateGateOrder:
         assert r.json()["detail"]["code"] == "project_not_active"
 
 
-# ── ③ routers/project_tokens.py _manage_gate ─────────────────────
+# ── ③ routers/project_tokens.py 管理门 ───────────────────────────
 class TestProjectTokensGateOrder:
     @pytest.mark.parametrize("status", ["deleting", "delete_failed"])
     async def test_non_member_is_404_member_still_409(self, client, status):
         """直写布景「入口已提交、撤权未落」的窗口(成员行仍在):非成员
         (含 Admin+ 非成员)→ 404(修前 409 project_not_active,生命周期
-        探针);成员(任意角色)→ 状态闸 409 不变,且先于角色 403。撤权后
-        的原成员经真实删除流转 → 404,见
+        探针);项目管理员 → 状态闸 409 不变。授权体系 1c 起门走统一门,
+        判序是先权限后状态:非管理员成员拿到的是 403 behavior_forbidden,
+        不再是 409 —— 状态对可见成员也不再是探针。撤权后的原成员经真实
+        删除流转 → 404,见
         test_upc_m3_slice4_project_disposal.TestDeletingBlocksFaces。"""
         h_adm = await role_headers(client, "cp9_adm", role="user")
         h_mem = await role_headers(client, "cp9_mem", role="user")
@@ -208,18 +212,22 @@ class TestProjectTokensGateOrder:
             "cp9_adm": "admin", "cp9_mem": "member", "cp9_ro": "user"})
         await _set_status(pid, status)
         url = f"/api/projects/{pid}/tokens"
+        body = {"name": "probe"}
 
-        r = await client.get(url, headers=h_ops)
+        r = await client.post(url, headers=h_ops, json=body)
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "not_found"
-        for h in (h_adm, h_mem, h_ro):
-            r = await client.get(url, headers=h)
-            assert r.status_code == 409, r.text
-            assert r.json()["detail"]["code"] == "project_not_active"
+        for h in (h_mem, h_ro):
+            r = await client.post(url, headers=h, json=body)
+            assert r.status_code == 403, r.text
+            assert r.json()["detail"]["code"] == "behavior_forbidden"
+        r = await client.post(url, headers=h_adm, json=body)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "project_not_active"
 
     async def test_active_project_outcomes_unchanged(self, client):
-        """判序调整不动 active 面的判定:非成员 404 / 成员非管理员 403 /
-        项目管理员 200。"""
+        """判序调整不动 active 面的判定:非成员 404 / 成员非管理员 403
+        (授权体系 1c 起码是 behavior_forbidden,带行为键)/ 项目管理员 200。"""
         h_adm = await role_headers(client, "cp9_badm", role="user")
         h_mem = await role_headers(client, "cp9_bmem", role="user")
         h_out = await role_headers(client, "cp9_bout", role="user")
@@ -231,6 +239,7 @@ class TestProjectTokensGateOrder:
         assert r.status_code == 404, r.text
         r = await client.get(url, headers=h_mem)
         assert r.status_code == 403, r.text
-        assert r.json()["detail"]["code"] == "not_project_admin"
+        assert r.json()["detail"]["code"] == "behavior_forbidden"
+        assert r.json()["detail"]["behavior"] == "token.read"
         r = await client.get(url, headers=h_adm)
         assert r.status_code == 200, r.text

@@ -23048,6 +23048,7 @@
     },
     "/api/projects/{project_id}/tokens/{tid}/holder/decline": {
       "post": {
+        "description": "拒绝接任:待接任本人即可(行级管辖的收缩动作 —— 被邀请后遭降级的人\n仍应能拒绝;令牌已吊销时拒绝也无害,只是清掉待定标记)。",
         "operationId": "decline_holder_api_projects__project_id__tokens__tid__holder_decline_post",
         "parameters": [
           {

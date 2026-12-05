@@ -13,7 +13,9 @@
 * 权限步读表 C:直接命中放行;拒绝回 403 ``behavior_forbidden``,带
   ``behavior`` 键,与 ``capability_forbidden`` 同形。落进行级管辖
   (``ROW``)是调用方的编程错误,即刻 ``ValueError`` —— 行级管辖的主体没有
-  项目级门槛可判,放过去等于没判;行上的操作走 ``require_row()``。
+  项目级门槛可判,放过去等于没判;行上的操作走 ``require_row()``。唯一的
+  例外是调用方已经核对过行事实(``row_ok=True``,如「待接任本人」):行上
+  的操作权由此成立,门只管可见性、容器约束与生命周期。
 * 生命周期步读表 C 该键的档:冻结回 409 ``project_not_active``。端点可以
   给一个更具体的码(恢复端点:``project_not_archived``);删除流程中的
   管理面封闭不看这个覆盖,始终是 ``project_not_active``。
@@ -62,6 +64,11 @@ _DENIAL_HINTS: dict[str, str] = {
     "carry.read": "只有项目成员可以查看项目层 carry",
     "carry.write": "只有项目管理员可以修改项目层 carry(私有空间为属主;"
                    "公共层为技术运营 Admin+)",
+    "token.read": "只有项目管理员可以查看项目令牌",
+    "token.manage": "只有项目管理员可以维护项目令牌",
+    "token.revoke": "只有项目管理员可以吊销项目令牌",
+    "token.hold": "只有现任项目管理员可以接任项目令牌负责人",
+    "token.holder.decline": "只有被邀请接任的人可以处理这条邀请",
 }
 
 _CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)
@@ -105,12 +112,12 @@ def _who(subject: Any) -> Subject:
 
 
 def _check_permission(key: str, who: Subject, project: Project,
-                      ctx: AuthzContext) -> None:
+                      ctx: AuthzContext, *, row_ok: bool = False) -> None:
     verdict = bound(key, who, ProjectScope(project), ctx)
-    if verdict is Bound.ROW:
+    if verdict is Bound.ROW and not row_ok:
         raise ValueError(
             f"行为 {key} 在{project.kind}项目上由行级管辖,项目级闸无从判起;"
-            "行上的操作走 require_row()")
+            "行上的操作走 require_row(),或核对行事实后传 row_ok=True")
     if verdict is Bound.DENY:
         raise _forbidden(key)
 
@@ -120,6 +127,7 @@ async def require_project(
     capability: str | None = None,
     closed: Mapping[str, HTTPException] | None = None,
     frozen_as: Callable[[str], HTTPException] | None = None,
+    row_ok: bool = False,
 ) -> Project:
     """可见性 404 → 容器不适用 409 → 能力门 403 → 权限 403 → 生命周期 409。
 
@@ -128,6 +136,8 @@ async def require_project(
     ``closed`` 是「容器类型 → 异常」:端点在这些容器里根本不适用。
     ``frozen_as`` 是生命周期冻结时的专用异常工厂(入参为项目状态);
     端点在工厂里写字面量的 ``code``,错误码契约扫描才看得见。
+    ``row_ok`` 表示键由行级管辖而调用方已核对行事实(表 C 的格是
+    ``row``);之后仍过生命周期。
     """
     who = _who(subject)
     proj = await db.get(Project, project_id)
@@ -144,7 +154,8 @@ async def require_project(
                 detail={"code": "capability_forbidden",
                         "message": f"项目类别 {proj.kind} 未开放能力 "
                                    f"{capability}(§7 能力矩阵;模块关闭)"})
-    _check_permission(key, who, proj, await AuthzContext.load(db, who))
+    _check_permission(key, who, proj, await AuthzContext.load(db, who),
+                      row_ok=row_ok)
     if frozen(key, proj.status):
         raise _frozen(proj, frozen_as)
     return proj

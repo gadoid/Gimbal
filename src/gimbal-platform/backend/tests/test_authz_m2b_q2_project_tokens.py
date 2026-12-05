@@ -66,6 +66,21 @@ async def _set_role(pid: int, username: str, role: str | None) -> None:
         await db.commit()
 
 
+async def _set_status(pid: int, status: str) -> None:
+    from app.models.project import Project
+    async with db_module.SessionLocal() as db:
+        await db.execute(sa.update(Project).where(
+            Project.id == pid).values(status=status))
+        await db.commit()
+
+
+async def _issue_plain(client, h, pid: int) -> int:
+    r = await client.post(f"/api/projects/{pid}/tokens", headers=h,
+                          json={"name": "t"})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
 class TestManagement:
     async def test_gates_and_personal_face_hidden(self, client):
         h_a = await register_and_login(client, "q2_ga", "pw123456")
@@ -132,6 +147,105 @@ class TestManagement:
                 AuditLog.resource_type == "project",
                 AuditLog.resource_id == str(pid2)))).scalars().all()
             assert len(disp) == 1 and disp[0].detail["count"] == 1
+
+
+class TestUnifiedGate:
+    """授权体系 1c(项目令牌改读表 C)之后的生命周期与被邀请人门。HTTP 特征
+    网格(tests/test_authz_gates_grid.py)逐格钉过,那是临时文件(1h 删);
+    这里是留下的那颗钉子。"""
+
+    @pytest.mark.parametrize("status", ["archived", "deleting"])
+    async def test_issue_face_frozen_read_and_revoke_stay(self, client, status):
+        """签发类(token.manage,扩张)归档起 409 project_not_active —— 修前
+        归档项目上签发、续期、换绑、接任都能做(令牌门只封删除中)。吊销
+        (token.revoke)是收缩:归档后仍可,删除流程中封闭。查看(token.read)
+        与拒绝接任(token.holder.decline,收缩)不冻结。"""
+        h_a = await register_and_login(client, "q2l_a", "pw123456")
+        h_c = await register_and_login(client, "q2l_c", "pw123456")
+        pid = await _mk_project("q2-life", members={
+            "q2l_a": "admin", "q2l_c": "admin"})
+        base = f"/api/projects/{pid}/tokens"
+        tid = await _issue_plain(client, h_a, pid)
+        # 归档前发起换绑给另一位管理员 → 待确认(接任面布景)
+        r = await client.put(f"{base}/{tid}/holder", headers=h_a,
+                             json={"userId": await _uid("q2l_c")})
+        assert r.status_code == 200 and r.json()["pending"] is True, r.text
+        await _set_status(pid, status)
+
+        frozen = [("POST", "", {"name": "t2"}),
+                  ("POST", f"/{tid}/renew", {"ttlDays": 30}),
+                  ("POST", f"/{tid}/regenerate", None),
+                  ("PUT", f"/{tid}/holder", {"userId": await _uid("q2l_c")})]
+        for method, path, body in frozen:
+            r = await client.request(method, base + path, headers=h_a, json=body)
+            assert r.status_code == 409, (path, r.text)
+            assert r.json()["detail"]["code"] == "project_not_active", path
+        # 接任是扩张:被邀请人现任项目管理员,项目不 active → 409
+        r = await client.post(f"{base}/{tid}/holder/accept", headers=h_c)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "project_not_active"
+        # 查看不冻结
+        assert (await client.get(base, headers=h_a)).status_code == 200
+        # 吊销:归档后仍可(收缩);删除流程中封闭
+        r = await client.delete(f"{base}/{tid}", headers=h_a)
+        if status == "archived":
+            assert r.status_code == 200, r.text
+        else:
+            assert r.status_code == 409, r.text
+            assert r.json()["detail"]["code"] == "project_not_active"
+        # 拒绝接任是收缩:归档后仍可;删除流程中封闭
+        r = await client.post(f"{base}/{tid}/holder/decline", headers=h_c)
+        assert r.status_code == (200 if status == "archived" else 409), r.text
+
+    async def test_holder_invite_visible_to_invitee_who_must_stay_member(
+            self, client):
+        """接任 / 拒绝接任的旧门没有任何可见性判定:被移出项目的被邀请人
+        照样能拒绝接任(改了令牌行),接任则 409 暴露令牌存在。现在:不是被
+        邀请人 404;被邀请人已被移出项目 404;被邀请人还在项目里但已降级
+        → 接任 403 behavior_forbidden(上界 token.hold),拒绝 200(不要求
+        任何资格)。"""
+        h_a = await register_and_login(client, "q2h_a", "pw123456")
+        h_b = await register_and_login(client, "q2h_b", "pw123456")
+        h_x = await register_and_login(client, "q2h_x", "pw123456")
+        pid = await _mk_project("q2-hold", members={"q2h_a": "admin",
+                                                    "q2h_b": "admin"})
+        base = f"/api/projects/{pid}/tokens"
+        tid = await _issue_plain(client, h_a, pid)
+        r = await client.put(f"{base}/{tid}/holder", headers=h_a,
+                             json={"userId": await _uid("q2h_b")})
+        assert r.status_code == 200 and r.json()["pending"] is True, r.text
+        not_invitee = [(f"{base}/{tid}/holder/accept", h_a),
+                       (f"{base}/{tid}/holder/decline", h_a),
+                       (f"{base}/{tid}/holder/accept", h_x),
+                       (f"{base}/{tid}/holder/decline", h_x)]
+        for url, h in not_invitee:
+            r = await client.post(url, headers=h)
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"]["code"] == "token_not_found"
+
+        # 被邀请后遭降级:接任 403(此前 409 holder_not_project_admin),拒绝仍可
+        await _set_role(pid, "q2h_b", "member")
+        r = await client.post(f"{base}/{tid}/holder/accept", headers=h_b)
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["code"] == "behavior_forbidden"
+        assert r.json()["detail"]["behavior"] == "token.hold"
+        r = await client.post(f"{base}/{tid}/holder/decline", headers=h_b)
+        assert r.status_code == 200, r.text
+
+        # 被邀请后遭移出:邀请随项目的可见性一起消失,两个动作都 404
+        await _set_role(pid, "q2h_b", "admin")
+        r = await client.put(f"{base}/{tid}/holder", headers=h_a,
+                             json={"userId": await _uid("q2h_b")})
+        assert r.status_code == 200 and r.json()["pending"] is True, r.text
+        await _set_role(pid, "q2h_b", None)
+        for url in (f"{base}/{tid}/holder/accept", f"{base}/{tid}/holder/decline"):
+            r = await client.post(url, headers=h_b)
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"]["code"] == "not_found"
+        from app.models.access_token import AccessToken
+        async with db_module.SessionLocal() as db:
+            row = await db.get(AccessToken, tid)
+            assert row.holder_pending_id == await _uid("q2h_b")   # 待定标记没被改动
 
 
 class TestCalls:

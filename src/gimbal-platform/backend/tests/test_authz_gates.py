@@ -304,11 +304,19 @@ def test_every_project_write_endpoint_reverifies_inside_the_lock():
     assert "patch_project" in checked and "remove_member" in checked   # 守卫自检:确实扫到了
 
 
+_GATES = ("require_project", "lock_project_write")
+
+
 def _gate_keys(tree: ast.AST) -> set[str]:
-    """传给统一门(``require_project`` / ``lock_project_write``)的表 C 键:
-    字面量实参,或在本文件里被赋成表 C 键字面量的变量
-    (``key = "a" if write else "b"`` 之后传 ``key``)。审计动作名等与键
-    同名的字面量(``action="token.revoke"``)不传给门,不算。"""
+    """最终会传给统一门(``require_project`` / ``lock_project_write``)的表 C
+    键,三种写法都要追到:
+
+    * 字面量实参;
+    * 在本文件里被赋成表 C 键字面量的变量(``key = "a" if write else "b"``);
+    * 经助手函数转发:助手把形参 ``key`` 原样传给门,调用点传给该形参的
+      字面量(令牌面的 ``_manage_gate(db, user, pid, "token.read")``)。
+
+    审计动作名等与键同名的字面量(``action="token.revoke"``)不传给门,不算。"""
     bound: dict[str, set[str]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
@@ -318,16 +326,41 @@ def _gate_keys(tree: ast.AST) -> set[str]:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     bound.setdefault(target.id, set()).update(keys)
+    funcs = [n for n in ast.walk(tree)
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     used: set[str] = set()
-    for node in ast.walk(tree):
+    forward: dict[str, set[str]] = {}       # 助手函数名 → 被转发给门的形参名
+    for fn in funcs:
+        params = fn.args.args + fn.args.kwonlyargs
+        names = [p.arg for p in params]
+        for node in ast.walk(fn):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in _GATES):
+                continue
+            args = [*node.args, *(kw.value for kw in node.keywords)]
+            for arg in args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    used.add(arg.value)
+                elif isinstance(arg, ast.Name):
+                    used |= bound.get(arg.id, set())
+                    if arg.id in names:
+                        forward.setdefault(fn.name, set()).add(arg.id)
+    for node in ast.walk(tree):             # 调用点:传给被转发形参的字面量
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id in ("require_project", "lock_project_write")):
+                and node.func.id in forward):
             continue
-        for arg in (*node.args, *(kw.value for kw in node.keywords)):
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                used.add(arg.value)
-            elif isinstance(arg, ast.Name):
-                used |= bound.get(arg.id, set())
+        callee = next(f for f in funcs if f.name == node.func.id)
+        names = [p.arg for p in callee.args.args]
+        for pname in forward[node.func.id]:
+            i = names.index(pname) if pname in names else None
+            if i is not None and i < len(node.args):
+                arg = node.args[i]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    used.add(arg.value)
+            for kw in node.keywords:
+                if kw.arg == pname and isinstance(kw.value, ast.Constant) \
+                        and isinstance(kw.value.value, str):
+                    used.add(kw.value.value)
     return used & set(B.TABLE_C)
 
 
@@ -339,7 +372,7 @@ def test_every_behavior_used_by_routers_has_a_denial_hint():
     used: set[str] = set()
     for py in sorted(Path(projects.__file__).parent.glob("*.py")):
         used |= _gate_keys(ast.parse(py.read_text(encoding="utf-8")))
-    # 守卫自检:字面量实参与「先赋值再传」两种写法都扫到了
-    assert {"project.update", "exec_config.manage"} <= used
+    # 守卫自检:字面量实参、「先赋值再传」、「经助手函数转发」三种写法都扫到了
+    assert {"project.update", "exec_config.manage", "token.revoke"} <= used
     missing = sorted(k for k in used if k not in G._DENIAL_HINTS)
     assert not missing, f"这些行为键的拒绝提示缺人话:{missing}"

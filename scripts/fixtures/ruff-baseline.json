@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 3082,
+  "total": 3081,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -219,7 +219,7 @@
     "src/gimbal-platform/backend/tests/test_auth_session_composition.py": 2,
     "src/gimbal-platform/backend/tests/test_auth_sessions.py": 1,
     "src/gimbal-platform/backend/tests/test_authz_m2b_q1_project_user.py": 1,
-    "src/gimbal-platform/backend/tests/test_authz_m2b_q2_project_tokens.py": 9,
+    "src/gimbal-platform/backend/tests/test_authz_m2b_q2_project_tokens.py": 8,
     "src/gimbal-platform/backend/tests/test_authz_m2b_q3_dataset_accounts.py": 8,
     "src/gimbal-platform/backend/tests/test_authz_r5_review_fixes.py": 1,
     "src/gimbal-platform/backend/tests/test_authz_r6_review_fixes.py": 5,

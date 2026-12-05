@@ -4,21 +4,30 @@
 'project'``):区锁到本项目、执行恒用项目凭证;负责人(holder)是指定的
 一位项目管理员,承担问责 / 通知,执行记录属主 = 调用时的负责人。
 
-Endpoints(前缀 ``/projects/{project_id}/tokens``;门 = 项目管理员,
-与 S8 项目凭证同门:r5-2.2 口径 Admin+ 不旁路 —— 令牌是项目的,
-不是平台的;非成员 404、成员非管理员 403;公共项目 409):
+Endpoints(前缀 ``/projects/{project_id}/tokens``)。门走统一门
+(``authz.gates.require_project``,授权体系实现方案 §4.3),端点只声明表 C 的
+行为键 —— 项目管理员,Admin+ 不旁路(令牌是项目的,不是平台的;非成员
+404、成员非管理员 403 ``behavior_forbidden``;公共项目 409):
 
 - GET  ``""``                    列表(含负责人 / 待确认 / 负责人是否合格)
+                                  ── ``token.read``
 - GET  ``/scope-candidates``     范围候选 = 全部服务别名 + 本项目凭证
+                                  ── ``token.read``
 - POST ``""``                    签发(principalId 缺省 = 发起人,须是项目
                                  管理员);明文只返回一次;每项目 5 枚
 - GET  ``/{tid}``                详情(范围 / 注册任务预检 / 最近调用)
 - POST ``/{tid}/renew`` · ``/regenerate`` · PUT ``/{tid}/scope`` ·
   PUT ``/{tid}/callback`` · POST ``/{tid}/callback-secret/rotate`` ·
-  DELETE ``/{tid}``              与个人令牌同语义(复用 access_tokens 核心)
-- PUT  ``/{tid}/holder``         换绑:目标 = 发起人 → 立即生效;否则待
-                                 目标确认(M4)
-- POST ``/{tid}/holder/accept`` · ``/decline``  仅待确认的新负责人本人
+  PUT  ``/{tid}/holder``         以上签发类 ── ``token.manage``:扩张,归档起
+                                 冻结(409 ``project_not_active``,D6)
+- DELETE ``/{tid}``              吊销 ── ``token.revoke``:收缩,归档后仍可
+                                  (与个人令牌同语义,复用 access_tokens 核心)
+- POST ``/{tid}/holder/accept``  接任 ── ``token.hold``(现任项目管理员;扩张)
+- POST ``/{tid}/holder/decline`` 拒绝接任 ── ``token.holder.decline``:行级
+                                  管辖的收缩动作,待接任本人即可,不要求
+                                  管理员资格,归档后仍可
+- 换绑(发起) ── ``token.manage``:目标 = 发起人 → 立即生效;否则待目标
+  确认(M4)
 
 写面另记审计 ``project.token.write``(资源 = 项目;detail = op / 令牌 id)。
 """
@@ -34,6 +43,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.access_token import AccessToken
@@ -44,7 +54,7 @@ from ..models.user import User
 from ..services import access_token as at
 from ..services import audit as audit_svc
 from . import access_tokens as pt
-from .projects import _audit, _my_role
+from .projects import _audit
 
 router = APIRouter(prefix="/projects/{project_id}/tokens",
                    tags=["project-tokens"])
@@ -59,6 +69,7 @@ def _bad(code: str, message: str, status_code: int = 422) -> HTTPException:
 
 
 async def _load_normal_project(db: AsyncSession, project_id: int) -> Project:
+    """存在性 + 容器约束(公共项目没有项目令牌),不判权。"""
     proj = await db.get(Project, project_id)
     if proj is None:
         raise _bad("not_found", f"project not found: {project_id}", 404)
@@ -68,29 +79,27 @@ async def _load_normal_project(db: AsyncSession, project_id: int) -> Project:
     return proj
 
 
-async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
-    # r5-2.2 同口径(S8 项目凭证 _manage_gate):管理门 = 项目管理员,
-    # Admin+ 不旁路 —— 令牌是项目的,不是平台的(此前
-    # 走 _require_manage 的 Admin+ 旁路与凭证面自相矛盾);非成员 404,
-    # 成员非管理员 403
-    proj = await _load_normal_project(db, project_id)
-    my_role = await _my_role(db, user, proj.id)
-    if my_role is None:
-        raise _bad("not_found", f"project not found: {project_id}", 404)
-    # A5(判序族③): 状态 409 挪到成员判定之后 —— 不可见项目恒 404(修前
-    # 状态闸排在最前,非成员探测 deleting 项目得 409 而非 404,成了
-    # 生命周期探针);可见成员的判定结果不变(409 仍先于角色 403)
-    # 0076(§13.1:Deleting 起禁止新写入):删除管线期管理面封闭
-    # (deleting / delete_failed;quiesce 已撤权,本闸兜入口与撤权间
-    # 的窗口与直写布景)
-    if proj.status in (Project.STATUS_DELETING,
-                       Project.STATUS_DELETE_FAILED):
-        raise _bad("project_not_active", "项目正在删除流程中,管理面已封闭",
-                   409)
-    # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
-    if my_role == ProjectMember.ROLE_ADMIN:
-        return proj
-    raise _bad("not_project_admin", "只有项目管理员能维护项目令牌", 403)
+def _closed(project_id: int) -> dict[str, HTTPException]:
+    """项目令牌只在普通项目上有意义:公共项目 409;私有空间不落成员行,
+    属主与其他人一样是 404(旧契约如此)。都与主体无关,由统一门排在权限
+    之前回答。"""
+    return {
+        Project.KIND_PUBLIC: _bad(
+            "public_project_no_tokens",
+            "公共项目没有项目令牌(无成员;外部调用请用个人令牌)", 409),
+        Project.KIND_PRIVATE: _bad(
+            "not_found", f"project not found: {project_id}", 404),
+    }
+
+
+async def _manage_gate(db: AsyncSession, user, project_id: int,
+                       key: str) -> Project:
+    """令牌面管理门,走统一门:查看 ``token.read``、签发类 ``token.manage``、
+    吊销 ``token.revoke``(表 C:项目管理员;Admin+ 不旁路)。签发类是扩张,
+    归档起冻结(D6);吊销是收缩,归档后仍可;删除流程中管理面封闭。
+    非成员 404;成员非管理员 403 ``behavior_forbidden``(先权限后状态)。"""
+    return await require_project(db, user, project_id, key,
+                                 closed=_closed(project_id))
 
 
 async def _get_ptoken(db: AsyncSession, proj: Project, tid: int) -> AccessToken:
@@ -151,7 +160,7 @@ async def _project_audit(db, user, proj: Project, op: str,
 async def list_project_tokens(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.read")
     rows = (await db.execute(select(AccessToken).where(
         AccessToken.kind == at.PROJECT_KIND,
         AccessToken.project_id == proj.id).order_by(
@@ -178,7 +187,7 @@ async def project_scope_candidates(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> dict:
     """范围候选(重构:别名 → 身份条目;凭证 → 项目池账户)。"""
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.read")
     aliases = (await db.execute(select(ServiceIdentity.alias_name).order_by(
         ServiceIdentity.alias_name))).scalars().all()
     rows = (await db.execute(select(
@@ -208,7 +217,7 @@ async def create_project_token(
     body: ProjectTokenCreateIn, user: CurrentUser, db: DbSession,
     project_id: int,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     principal_id = body.principalId or user.id
     if not await _is_project_admin(db, proj.id, principal_id):
         raise _bad("holder_not_project_admin",
@@ -271,7 +280,7 @@ async def create_project_token(
 async def get_project_token(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.read")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.token_detail(db, tok)
     labels = await _labels(db, {tok.principal_id, tok.holder_pending_id})
@@ -285,7 +294,7 @@ async def renew_project_token(
     body: pt.TokenRenewIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.renew_core(db, user, tok, body)
     await _project_audit(db, user, proj, "renew", tok)
@@ -296,7 +305,7 @@ async def renew_project_token(
 async def regenerate_project_token(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.regenerate_core(db, user, tok)
     await _project_audit(db, user, proj, "regenerate", tok)
@@ -308,7 +317,7 @@ async def put_project_token_scope(
     body: pt.ScopeIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId, dryRun: bool = False,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.put_scope_core(db, user, tok, body, dry_run=dryRun)
     if not dryRun:
@@ -321,7 +330,7 @@ async def put_project_token_callback(
     body: pt.CallbackIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.put_callback_core(db, user, tok, body)
     await _project_audit(db, user, proj, "callback", tok)
@@ -332,7 +341,7 @@ async def put_project_token_callback(
 async def rotate_project_token_secret(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.rotate_secret_core(db, user, tok)
     await _project_audit(db, user, proj, "rotate_secret", tok)
@@ -343,7 +352,7 @@ async def rotate_project_token_secret(
 async def revoke_project_token(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.revoke")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.revoke_core(db, user, tok)
     await _project_audit(db, user, proj, "revoke", tok)
@@ -415,7 +424,7 @@ async def rebind_holder(
     body: HolderIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     if tok.revoked_at is not None:
         raise _bad(at.ERR_TOKEN_REVOKED, "令牌已吊销(终态只读)", 409)
@@ -450,11 +459,20 @@ async def rebind_holder(
 
 
 async def _pending_gate(db: AsyncSession, user, project_id: int,
-                        tid: int) -> tuple[Project, AccessToken]:
+                        tid: int, *, key: str) -> tuple[Project, AccessToken]:
+    """待接任面的门。行事实先行:邀请只对被邀请人可见 —— 不是待接任本人
+    一律 404,不泄露令牌与邀请的存在性(此前这道门没有任何可见性与资格
+    判定,被移出项目的被邀请人照样能拒绝接任)。随后过统一门(``key``):
+    可见性(被移出项目 → 404)→ 容器约束 → 上界(接任 ``token.hold`` = 现任
+    项目管理员;拒绝 ``token.holder.decline`` 是行级管辖,不要求管理员资格
+    —— 行事实已在上面核对,故 ``row_ok``)→ 生命周期(接任是扩张,归档起
+    冻结;拒绝是收缩,归档后仍可)。"""
     proj = await _load_normal_project(db, project_id)
     tok = await _get_ptoken(db, proj, tid)
     if tok.holder_pending_id != user.id:
         raise _bad("token_not_found", f"令牌不存在: {tid}", 404)
+    await require_project(db, user, project_id, key, closed=_closed(project_id),
+                          row_ok=True)
     return proj, tok
 
 
@@ -462,12 +480,13 @@ async def _pending_gate(db: AsyncSession, user, project_id: int,
 async def accept_holder(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj, tok = await _pending_gate(db, user, project_id, tid)
+    # 现任项目管理员由门判:被降级的接任人 403 behavior_forbidden(此前
+    # 409 holder_not_project_admin);提交前成员行锁内的资格复验仍在
+    # _apply_holder(并发下降级 → 409,不变)
+    proj, tok = await _pending_gate(db, user, project_id, tid,
+                                    key="token.hold")
     if tok.revoked_at is not None:
         raise _bad(at.ERR_TOKEN_REVOKED, "令牌已吊销(终态只读)", 409)
-    if not await _is_project_admin(db, proj.id, user.id):
-        raise _bad("holder_not_project_admin",
-                   "你已不是本项目的项目管理员,无法接任", 409)
     old = tok.principal_id
     await _apply_holder(db, tok, proj, user, user.id)
     await _notify(db, old, f"项目令牌「{tok.name}」负责人已变更",
@@ -481,7 +500,10 @@ async def accept_holder(
 async def decline_holder(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj, tok = await _pending_gate(db, user, project_id, tid)
+    """拒绝接任:待接任本人即可(行级管辖的收缩动作 —— 被邀请后遭降级的人
+    仍应能拒绝;令牌已吊销时拒绝也无害,只是清掉待定标记)。"""
+    proj, tok = await _pending_gate(db, user, project_id, tid,
+                                    key="token.holder.decline")
     tok.holder_pending_id = None
     await db.commit()
     await _project_audit(db, user, proj, "holder_decline", tok)

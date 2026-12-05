@@ -108,15 +108,20 @@ class Endpoint:
     frozen_code: str = "project_not_active"
     #: 以查询参数寻址项目的端点(不在 /projects/{pid} 前缀下):带 {pid} 占位
     query: str | None = None
-    #: 发请求前在容器里造一行,行的 id 以 {xc} 代入路径(用完即清)
+    #: 发请求前在容器里造一行,行的 id 以 {xc} / {tok} 代入路径(用完即清)
     seed: str | None = None
+    #: 键由行级管辖(表 C 的格是 row):行事实由造数保证,门只判可见性与生命周期
+    row: bool = False
 
 
 _PUBLIC_PROTECTED = (409, "public_project_protected")
 _NO_MEMBERS = (409, "project_kind_no_members")
 _NO_CREDENTIALS = {"public": (409, "public_project_no_credentials"),
                    "private": (404, "not_found")}
+_NO_TOKENS = {"public": (409, "public_project_no_tokens"),
+              "private": (404, "not_found")}
 _MISS = (404, "not_found")                 # 探针:不存在的子资源
+_TOK_MISS = (404, "token_not_found")       # 探针:不存在的令牌(过门之后)
 
 #: 尚未收编的端点(``key=None``)只比可见性,其余照旧。
 ENDPOINTS: tuple[Endpoint, ...] = (
@@ -206,6 +211,35 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              capability="project_carry"),
     Endpoint("cy_drift", "GET", "/carry/drift", "carry.read",
              capability="project_carry"),
+    # ── 切片 1c:项目令牌(只在普通项目上有意义:公共 409、私有 404 登记为
+    # closed)。按令牌寻址的写端点用不存在的令牌做探针(过门后 404
+    # token_not_found);接任 / 拒绝接任的行事实是「待接任本人」,所以先造
+    # 一枚待接任 = 被测身份的令牌(seed="tok"),行事实成立后再看项目级的门 ──
+    Endpoint("tk_list", "GET", "/tokens", "token.read", closed=_NO_TOKENS),
+    Endpoint("tk_candidates", "GET", "/tokens/scope-candidates", "token.read",
+             closed=_NO_TOKENS),
+    Endpoint("tk_create", "POST", "/tokens", "token.manage", {"name": "grid"},
+             closed=_NO_TOKENS, passes=(201, None)),
+    Endpoint("tk_get", "GET", "/tokens/999999", "token.read",
+             closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_renew", "POST", "/tokens/999999/renew", "token.manage",
+             {"ttlDays": 30}, closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_regenerate", "POST", "/tokens/999999/regenerate", "token.manage",
+             closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_scope", "PUT", "/tokens/999999/scope", "token.manage", {},
+             closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_callback", "PUT", "/tokens/999999/callback", "token.manage", {},
+             closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_rotate_secret", "POST", "/tokens/999999/callback-secret/rotate",
+             "token.manage", closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_revoke", "DELETE", "/tokens/999999", "token.revoke",
+             closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_rebind", "PUT", "/tokens/999999/holder", "token.manage",
+             {"userId": 1}, closed=_NO_TOKENS, passes=_TOK_MISS),
+    Endpoint("tk_accept", "POST", "/tokens/{tok}/holder/accept", "token.hold",
+             closed=_NO_TOKENS, seed="tok"),
+    Endpoint("tk_decline", "POST", "/tokens/{tok}/holder/decline",
+             "token.holder.decline", closed=_NO_TOKENS, seed="tok", row=True),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -280,10 +314,54 @@ class Grid:
             await db.execute(delete(ExecConfig).where(ExecConfig.project_id == pid))
             await db.commit()
 
+    async def _seed_tok(self, pid: int, pending_uid: int) -> int:
+        """在容器里造一枚项目令牌:负责人 = pad,待接任 = 被测身份(单例容器
+        先清后造)。只认名字 ``grid`` 的行,免得误删别的用例留在单例里的数据。"""
+        from datetime import UTC, datetime, timedelta
+
+        from app.models.access_token import AccessToken
+        from app.services import access_token as at
+
+        plain = at.generate_plaintext()
+        async with db_module.SessionLocal() as db:
+            await self._delete_tok(db, pid)
+            row = AccessToken(
+                principal_id=self.uid["pad"], kind=at.PROJECT_KIND,
+                project_id=pid, name="grid",
+                token_hash=at.sha256_hex(plain),
+                token_hint=at.token_hint_of(plain),
+                expires_at=datetime.now(UTC) + timedelta(days=30),
+                holder_pending_id=pending_uid)
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    async def _clear_tok(self, pid: int) -> None:
+        async with db_module.SessionLocal() as db:
+            await self._delete_tok(db, pid)
+            await db.commit()
+
+    @staticmethod
+    async def _delete_tok(db, pid: int) -> None:
+        from app.models.access_token import AccessToken, AccessTokenScope
+
+        mine = select(AccessToken.id).where(
+            AccessToken.project_id == pid,
+            AccessToken.kind == "project", AccessToken.name == "grid")
+        await db.execute(delete(AccessTokenScope).where(
+            AccessTokenScope.token_id.in_(mine)))
+        await db.execute(delete(AccessToken).where(
+            AccessToken.project_id == pid,
+            AccessToken.kind == "project", AccessToken.name == "grid"))
+
     async def call(self, ep: Endpoint, state: str, subject: str
                    ) -> tuple[int, str | None]:
         pid = await self.container(state)
-        ids = {"xc": await self._seed_xc(pid)} if ep.seed == "xc" else {}
+        ids: dict[str, int] = {}
+        if ep.seed == "xc":
+            ids["xc"] = await self._seed_xc(pid)
+        elif ep.seed == "tok":
+            ids["tok"] = await self._seed_tok(pid, self.uid[subject])
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -299,6 +377,8 @@ class Grid:
         finally:
             if ep.seed == "xc":
                 await self._clear_xc(pid)
+            elif ep.seed == "tok":
+                await self._clear_tok(pid)
         try:
             payload = r.json()
         except ValueError:
@@ -356,7 +436,7 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
     if ep.capability is not None and capability_enabled(kind, ep.capability) is not True:
         return (403, "capability_forbidden")
     verdict = table_c_bound(ep, state, subject)
-    if verdict is B.Bound.ROW:
+    if verdict is B.Bound.ROW and not ep.row:
         raise AssertionError(f"{ep.name}: 项目级闸遇到行级管辖(应改走行级闸)")
     if verdict is B.Bound.DENY:
         return (403, "behavior_forbidden")

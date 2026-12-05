@@ -587,7 +587,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:161"
+        "app/routers/carry.py:160"
       ],
       "statuses": [
         422
@@ -645,7 +645,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:77"
+        "app/authz/gates.py:84"
       ],
       "statuses": [
         403
@@ -682,7 +682,7 @@
       "sites": [
         "app/routers/access_tokens.py:325",
         "app/routers/access_tokens.py:653",
-        "app/routers/project_tokens.py:220"
+        "app/routers/project_tokens.py:229"
       ],
       "statuses": [
         422
@@ -717,7 +717,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:142",
+        "app/authz/gates.py:152",
         "app/core/deps.py:141",
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:209",
@@ -738,7 +738,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:102"
+        "app/routers/carry.py:101"
       ],
       "statuses": [
         403
@@ -758,7 +758,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:78"
+        "app/routers/carry.py:77"
       ],
       "statuses": [
         422
@@ -772,7 +772,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:186"
+        "app/routers/carry.py:185"
       ],
       "statuses": [
         422
@@ -786,7 +786,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:157"
+        "app/routers/carry.py:156"
       ],
       "statuses": [
         422
@@ -1408,10 +1408,9 @@
     },
     "holder_not_project_admin": {
       "sites": [
-        "app/routers/project_tokens.py:214",
-        "app/routers/project_tokens.py:384",
-        "app/routers/project_tokens.py:423",
-        "app/routers/project_tokens.py:469"
+        "app/routers/project_tokens.py:223",
+        "app/routers/project_tokens.py:393",
+        "app/routers/project_tokens.py:432"
       ],
       "statuses": [
         409,
@@ -1834,13 +1833,13 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:71",
+        "app/authz/gates.py:78",
         "app/routers/account_combos.py:58",
-        "app/routers/carry.py:114",
-        "app/routers/carry.py:134",
-        "app/routers/carry.py:146",
-        "app/routers/carry.py:203",
-        "app/routers/carry.py:211",
+        "app/routers/carry.py:113",
+        "app/routers/carry.py:133",
+        "app/routers/carry.py:145",
+        "app/routers/carry.py:202",
+        "app/routers/carry.py:210",
         "app/routers/exec_configs.py:232",
         "app/routers/executions.py:119",
         "app/routers/executions.py:294",
@@ -1875,8 +1874,8 @@
         "app/routers/project_scoped.py:267",
         "app/routers/project_scoped.py:345",
         "app/routers/project_scoped.py:653",
-        "app/routers/project_tokens.py:64",
-        "app/routers/project_tokens.py:79",
+        "app/routers/project_tokens.py:75",
+        "app/routers/project_tokens.py:90",
         "app/routers/projects.py:171",
         "app/routers/projects.py:186",
         "app/routers/projects.py:1187",
@@ -1977,8 +1976,7 @@
         ]
       ],
       "sites": [
-        "app/routers/carry.py:150",
-        "app/routers/project_tokens.py:93",
+        "app/routers/carry.py:149",
         "app/services/project_promotion.py:89"
       ],
       "statuses": [
@@ -2283,7 +2281,7 @@
       ],
       "sites": [
         "app/routers/auth_sessions.py:174",
-        "app/routers/carry.py:108",
+        "app/routers/carry.py:107",
         "app/routers/exec_configs.py:204",
         "app/routers/scenario_filter_groups.py:47"
       ],
@@ -2343,15 +2341,14 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:90",
-        "app/authz/gates.py:96",
+        "app/authz/gates.py:97",
+        "app/authz/gates.py:103",
         "app/routers/account_combos.py:109",
-        "app/routers/carry.py:123",
+        "app/routers/carry.py:122",
         "app/routers/executions.py:1113",
         "app/routers/integration.py:116",
         "app/routers/project_promotions.py:114",
         "app/routers/project_scoped.py:105",
-        "app/routers/project_tokens.py:88",
         "app/services/scheme_repair.py:289",
         "app/services/zone.py:128"
       ],
@@ -2503,7 +2500,8 @@
     },
     "public_project_no_tokens": {
       "sites": [
-        "app/routers/project_tokens.py:66"
+        "app/routers/project_tokens.py:77",
+        "app/routers/project_tokens.py:87"
       ],
       "statuses": [
         409
@@ -3448,7 +3446,7 @@
     "token_limit_reached": {
       "sites": [
         "app/routers/access_tokens.py:344",
-        "app/routers/project_tokens.py:233"
+        "app/routers/project_tokens.py:242"
       ],
       "statuses": [
         409
@@ -3468,8 +3466,8 @@
         "app/routers/access_tokens.py:68",
         "app/routers/access_tokens.py:78",
         "app/routers/access_tokens.py:709",
-        "app/routers/project_tokens.py:100",
-        "app/routers/project_tokens.py:457"
+        "app/routers/project_tokens.py:109",
+        "app/routers/project_tokens.py:473"
       ],
       "statuses": [
         404
@@ -3494,8 +3492,8 @@
     "token_revoked": {
       "sites": [
         "app/routers/access_tokens.py:713",
-        "app/routers/project_tokens.py:421",
-        "app/routers/project_tokens.py:467",
+        "app/routers/project_tokens.py:430",
+        "app/routers/project_tokens.py:489",
         "app/services/access_token.py:739"
       ],
       "statuses": [
