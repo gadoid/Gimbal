@@ -33,7 +33,6 @@ PLATFORM_DOMAIN: dict[str, int] = {
     "app/routers/carry.py": 2,
     "app/routers/integration.py": 3,
     "app/routers/project_promotions.py": 2,
-    "app/routers/project_scoped.py": 2,
     "app/routers/projects.py": 2,
     "app/routers/query_views.py": 1,
     "app/routers/users.py": 3,

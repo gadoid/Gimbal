@@ -442,7 +442,7 @@ async def test_project_carry_faces(client):
     r = await client.put(f"/api/projects/{pid}/carry/defaults", headers=adm,
                          json={"defaults": {"$.appCode": {"value": 1}}})
     assert r.status_code in (200, 201), r.text
-    # 成员可读;非管理员写 403
+    # 成员可读;非管理员写 403(表 C carry.write:项目管理员)
     r = await client.get(f"/api/projects/{pid}/carry/defaults", headers=mem)
     assert r.status_code == 200, r.text
     assert r.json()["scope"] == "project"
@@ -451,7 +451,8 @@ async def test_project_carry_faces(client):
     r = await client.put(f"/api/projects/{pid}/carry/defaults", headers=mem,
                          json={"defaults": {"$.other": {"value": 2}}})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "not_project_admin"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    assert r.json()["detail"]["behavior"] == "carry.write"
     # 非成员 404
     other = await role_headers(client, "s7_car_x", role="user")
     r = await client.get(f"/api/projects/{pid}/carry/defaults", headers=other)
@@ -489,8 +490,9 @@ async def test_project_carry_faces(client):
 
 
 async def test_project_carry_public_layer(client):
-    """公共项目路径 = 公共层(旧 ?scope=global 的承接面):读全员,
-    写 Admin+。"""
+    """公共项目路径 = 公共层(旧 ?scope=global 的承接面):读全员,写
+    Admin+(表 C carry.write 公共库格 = 平台 admin;拒绝码是权限步的
+    behavior_forbidden)。"""
     usr = await role_headers(client, "s7_car_pub", role="user")
     adm = await role_headers(client, "s7_car_padm", role="admin")
     pub = await _pub_pid()
@@ -499,7 +501,7 @@ async def test_project_carry_public_layer(client):
     r = await client.put(f"/api/projects/{pub}/carry/defaults", headers=usr,
                          json={"defaults": {"$.p.q": {"value": 1}}})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "capability_forbidden"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
     r = await client.put(f"/api/projects/{pub}/carry/defaults", headers=adm,
                          json={"defaults": {"$.p.q": {"value": 1}}})
     assert r.status_code in (200, 201), r.text

@@ -56,6 +56,12 @@ _DENIAL_HINTS: dict[str, str] = {
     "project.delete": "只有项目管理员且具备技术运营权限(Admin+)可以删除项目"
                       "(私有空间为属主)",
     "member.manage": "只有项目管理员可以管理成员",
+    "credential.read": "只有项目成员可以查看项目凭证",
+    "credential.manage": "只有项目管理员可以维护项目凭证",
+    "exec_config.manage": "只有项目管理员可以修改项目执行配置(私有空间为属主)",
+    "carry.read": "只有项目成员可以查看项目层 carry",
+    "carry.write": "只有项目管理员可以修改项目层 carry(私有空间为属主;"
+                   "公共层为技术运营 Admin+)",
 }
 
 _CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)

@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.project import Project
@@ -462,44 +463,11 @@ async def drift_project_exec_config(
 
 # ══ carry(defaults / bindings / 实例档 / fields)════════════════════
 
-async def _carry_scope(
-    db: AsyncSession, user: CurrentUser, project_id: int, *,
-    write: bool,
-) -> tuple[str, int | None]:
-    """carry 作用域解析(路径钉死)→ 全局处理函数的 (scope, projectId)
-    查询参数:公共项目 = 公共层(读全员;写 Admin+,403
-    capability_forbidden);普通项目 = 项目层(读成员;写项目管理员 ∨
-    Admin+ 旁路 —— 与全局 ``?scope=`` 同门);私有空间 = 项目层
-    (DP-04 开放:属主读写 —— 可见性门已保证私有空间仅属主可达,
-    §7 矩阵 ``project_carry[private] = True``,容器能力随容器)。"""
-    proj = await _project(db, user, project_id, write=write)
-    from ._ownership import has_capability
-
-    if proj.kind == Project.KIND_PUBLIC:
-        if write and not has_capability(user, "ops.write"):
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                detail={"code": "capability_forbidden",
-                        "message": "全局(公共项目)层 carry 由 Admin+ "
-                                   "维护"})
-        return "global", None
-    if proj.kind == Project.KIND_PRIVATE:
-        # DP-04:私有空间 = 项目层,属主读写(私有无成员行,不走下方
-        # 普通项目的管理员判定 —— 可见性门已保证仅属主可达)。
-        return "project", proj.id
-    if write and not has_capability(user, "ops.write"):
-        from ..models.project import ProjectMember
-
-        role = (await db.execute(select(ProjectMember.role).where(
-            ProjectMember.project_id == proj.id,
-                ProjectMember.user_id == user.id))).scalar_one_or_none()
-        # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
-        if role != ProjectMember.ROLE_ADMIN:
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                detail={"code": "not_project_admin",
-                        "message": "项目层 carry 由项目管理员维护"})
-    return "project", proj.id
+def _carry_layer(proj: Project) -> tuple[str, int]:
+    """容器 → carry 值表层坐标(只做映射,不判权):三类容器的值都落在
+    自己的项目层,公共项目的那一层即公共层(旧「全局层」的形态,
+    ``carry_store.public_scope`` 解析到的同一坐标)。"""
+    return ("project", proj.id)
 
 
 @router.get("/carry/defaults", response_model=DefaultsOut)
@@ -509,10 +477,11 @@ async def get_project_carry_defaults(
     """项目层默认值读面(公共项目路径 = 公共层)。被替代:
     ``GET /carry/defaults?scope=project&projectId=`` 与 ``?scope=global``
     (切片 12 退役;公共层 = 公共项目路径)。"""
-    scope, pid = await _carry_scope(db, user, project_id, write=False)
+    proj = await require_project(db, user, project_id, "carry.read",
+                                 capability="project_carry")
     from .carry import get_defaults as _g
 
-    return await _g(user=user, db=db, scope=scope, project_id=pid)
+    return await _g(db=db, sc=_carry_layer(proj))
 
 
 @router.put("/carry/defaults", response_model=DefaultsOut)
@@ -520,24 +489,25 @@ async def put_project_carry_defaults(
     user: CurrentUser, body: DefaultsIn, db: DbSession, project_id: int,
     *, response: Response,
 ) -> DefaultsOut:
-    """项目层默认值整表替换(写门与全局 ``?scope=`` 同源;路径钉死)。
-    被替代:``PUT /carry/defaults?scope=...``(切片 12 退役)。"""
-    scope, pid = await _carry_scope(db, user, project_id, write=True)
+    """项目层默认值整表替换。被替代:``PUT /carry/defaults?scope=...``
+    (切片 12 退役)。"""
+    proj = await require_project(db, user, project_id, "carry.write",
+                                 capability="project_carry")
     from .carry import put_defaults as _g
 
     return await _g(user=user, body=body, db=db, response=response,
-                    scope=scope, project_id=pid)
+                    sc=_carry_layer(proj))
 
 
 @router.get("/carry/bindings/{service}", response_model=ServiceBindingsOut)
 async def get_project_carry_bindings(
     service: str, user: CurrentUser, db: DbSession, project_id: int,
 ) -> ServiceBindingsOut:
-    scope, pid = await _carry_scope(db, user, project_id, write=False)
+    proj = await require_project(db, user, project_id, "carry.read",
+                                 capability="project_carry")
     from .carry import get_bindings as _g
 
-    return await _g(service=service, user=user, db=db, scope=scope,
-                    project_id=pid)
+    return await _g(service=service, db=db, sc=_carry_layer(proj))
 
 
 @router.put("/carry/bindings/{service}", response_model=ServiceBindingsOut)
@@ -545,11 +515,12 @@ async def put_project_carry_bindings(
     service: str, user: CurrentUser, body: CarryMapIn, db: DbSession,
     project_id: int, *, response: Response,
 ) -> ServiceBindingsOut:
-    scope, pid = await _carry_scope(db, user, project_id, write=True)
+    proj = await require_project(db, user, project_id, "carry.write",
+                                 capability="project_carry")
     from .carry import put_bindings as _g
 
     return await _g(service=service, user=user, body=body, db=db,
-                    response=response, scope=scope, project_id=pid)
+                    response=response, sc=_carry_layer(proj))
 
 
 @router.get("/carry/bindings/{system}/instances/{env_id}",
@@ -561,11 +532,12 @@ async def get_project_carry_instance_bindings(
     """实例档读面(坐标 = 系统 × 环境;层序 条目 > 实例 > 服务 > 层默认)。
     被替代:``GET /carry/bindings/{system}/instances/{envId}?scope=...``
     (切片 12 退役)。"""
-    scope, pid = await _carry_scope(db, user, project_id, write=False)
+    proj = await require_project(db, user, project_id, "carry.read",
+                                 capability="project_carry")
     from .carry import get_instance_bindings as _g
 
-    return await _g(system=system, env_id=env_id, user=user, db=db,
-                    scope=scope, project_id=pid)
+    return await _g(system=system, env_id=env_id, db=db,
+                    sc=_carry_layer(proj))
 
 
 @router.put("/carry/bindings/{system}/instances/{env_id}",
@@ -577,23 +549,24 @@ async def put_project_carry_instance_bindings(
     """实例档整表替换(§8.9;权限门与裸键写面同口径,路径钉死)。
     被替代:``PUT /carry/bindings/{system}/instances/{envId}?scope=...``
     (切片 12 退役)。"""
-    scope, pid = await _carry_scope(db, user, project_id, write=True)
+    proj = await require_project(db, user, project_id, "carry.write",
+                                 capability="project_carry")
     from .carry import put_instance_bindings as _g
 
     return await _g(system=system, env_id=env_id, user=user, body=body,
-                    db=db, response=response, scope=scope, project_id=pid)
+                    db=db, response=response, sc=_carry_layer(proj))
 
 
 @router.get("/carry/bindings/{service}/fields")
 async def get_project_carry_fields(
     service: str, user: CurrentUser, db: DbSession, project_id: int,
 ) -> ServiceFieldsOut:
-    """该服务 carry 面并集(配置页编辑数据源):门 = 本项目 carry 写
-    面(编辑者才需要面;公共层 = Admin+)—— 与全局面(MemberUser)
-    不同:私有/普通项目的项目层编辑者按项目角色放行。被替代:
+    """该服务 carry 面并集(配置页编辑数据源)。门 = ``carry.read``(B5 /
+    动线稿议题 7:只读接口不走写门 —— 面只有字段声明,没有值)。被替代:
     ``GET /carry/bindings/{service}/fields``(MemberUser 面,切片 12
     退役)。"""
-    await _carry_scope(db, user, project_id, write=True)
+    await require_project(db, user, project_id, "carry.read",
+                          capability="project_carry")
     from .carry import service_fields as _g
 
     return await _g(service=service, user=user, db=db)
@@ -603,14 +576,16 @@ async def get_project_carry_fields(
 async def get_project_carry_drift(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> DriftReport:
-    """项目层漂移报告(切片 12 增补承接面):全局 ``GET /carry/drift``
-    随 scope 参数退役,层寻址走项目路径 —— 漂移是维护视图,分权与
-    carry 写面同口径(看层 = 能写层:公共层 Admin+、项目层项目管理员
-    ∨ Admin+ 旁路)。被替代:``GET /carry/drift?scope=...``。"""
-    scope, pid = await _carry_scope(db, user, project_id, write=True)
+    """项目层漂移报告(切片 12 增补承接面;公共项目路径 = 公共层)。门 =
+    ``carry.read``(B5 / 动线稿议题 7:漂移是结构 diff,只有字段路径、没有
+    值,只读成员可看;此前与写面同门)。生成批仍是写,走
+    ``POST /adaptations/carry-batches`` 自己的门。被替代:
+    ``GET /carry/drift?scope=...``。"""
+    proj = await require_project(db, user, project_id, "carry.read",
+                                 capability="project_carry")
     from .carry import drift as _g
 
-    return await _g(user=user, db=db, scope=scope, project_id=pid)
+    return await _g(db=db, sc=_carry_layer(proj))
 
 
 # ══ integration-tasks(GET / POST / GET detail)═════════════════════

@@ -63,12 +63,15 @@ async def test_bindings_put_get_per_service(client):
 
 
 async def test_write_requires_admin(client):
+    """公共层写 = 平台 admin(表 C carry.write 公共库格);非 admin 的
+    拒绝来自权限步,码是 behavior_forbidden。"""
     member = await _member(client, "carry_mem")
     pub = await http_public_project_id(client, member)
     r = await client.put(f"/api/projects/{pub}/carry/defaults", headers=member,
                          json={"defaults": {}})
     assert r.status_code == 403
-    assert r.json()["detail"]["code"] == "capability_forbidden"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    assert r.json()["detail"]["behavior"] == "carry.write"
 
 
 async def test_service_fields_aggregates_carry_face(client, plate):

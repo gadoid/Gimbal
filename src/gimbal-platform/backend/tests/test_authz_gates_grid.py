@@ -183,6 +183,29 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("auth_source_project", "GET", "", "credential.read",
              closed=_NO_CREDENTIALS,
              query="/auths?source=project&project_id={pid}"),
+    # ── 切片 1c:Carry(项目路径)。§7 能力 project_carry 对三类容器都开。
+    # 写探针:默认值 / 服务档用过门后在落库前才 422 的非法坐标键(指针段含
+    # 字面点),不写任何行;实例档用主档里没有的系统 → 过门后 404。
+    # B5(动线稿议题 7):字段表与漂移是只读接口,读 carry.read ──
+    Endpoint("cy_defaults", "GET", "/carry/defaults", "carry.read",
+             capability="project_carry"),
+    Endpoint("cy_put_defaults", "PUT", "/carry/defaults", "carry.write",
+             {"defaults": {"/a.b": {"value": "grid"}}}, capability="project_carry",
+             passes=(422, "carry_pointer_invalid")),
+    Endpoint("cy_bindings", "GET", "/carry/bindings/gridsvc", "carry.read",
+             capability="project_carry"),
+    Endpoint("cy_put_bindings", "PUT", "/carry/bindings/gridsvc", "carry.write",
+             {"bindings": {"/a.b": {"value": "grid"}}}, capability="project_carry",
+             passes=(422, "carry_pointer_invalid")),
+    Endpoint("cy_instances", "GET", "/carry/bindings/gridsys/instances/999999",
+             "carry.read", capability="project_carry", passes=_MISS),
+    Endpoint("cy_put_instances", "PUT",
+             "/carry/bindings/gridsys/instances/999999", "carry.write",
+             {"bindings": {}}, capability="project_carry", passes=_MISS),
+    Endpoint("cy_fields", "GET", "/carry/bindings/gridsvc/fields", "carry.read",
+             capability="project_carry"),
+    Endpoint("cy_drift", "GET", "/carry/drift", "carry.read",
+             capability="project_carry"),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后

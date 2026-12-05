@@ -1,8 +1,9 @@
 """M2a S7.6:漂移与适配批次按层 + 公共层改动 → 项目层遮蔽通知。
 
 三个钉子:
-* drift 按层:``?scope=global|project|user``(分权 = carry 写面同口径:
-  公共层 Admin+、项目层项目管理员、个人层本人);响应带层标签。
+* drift 按层:公共层 = 公共项目路径、项目层 = 项目路径;分权读表 C
+  ``carry.read``(授权体系 1c / B5:漂移是结构 diff,没有值 —— 公共层
+  全员、项目层成员可看;此前与写面同门);响应带层标签。
 * carry 批带作用域:开批/快照/apply/rollback 全链落对应层;批次访问门
   随层(项目层批 = 项目管理员;个人层批 = 本人;Admin+ 不旁路);
   ``?scope=mine`` 含本人的分层 carry 批。
@@ -76,17 +77,17 @@ async def _notes(client: AsyncClient, type_: str) -> list:
 
 class TestDriftLayers:
 
-    async def test_global_layer_admin_only_and_label(self, client, plate):
+    async def test_global_layer_readable_with_label(self, client, plate):
         plate.items = [_EP]
         plate.fulls = {"fin.ep1": _FACE}
         h_member = await role_headers(client, "s76_dm", role="user")
         h_admin = await role_headers(client, "s76_dad", role="admin")
-        # 切片 12:公共层 = 公共项目路径(漂移是维护视图,分权 = 写面
-        # 同口径 —— member 403 capability_forbidden;admin 200 带层标签)
+        # 切片 12:公共层 = 公共项目路径。B5:漂移读 carry.read —— 普通成员
+        # 也看得到公共层的结构 diff(此前 403 capability_forbidden)
         pub = await http_public_project_id(client, h_admin)
         r = await client.get(f"/api/projects/{pub}/carry/drift",
                              headers=h_member)
-        assert r.status_code == 403, r.text
+        assert r.status_code == 200, r.text
         r = await client.get(f"/api/projects/{pub}/carry/drift",
                              headers=h_admin)
         assert r.status_code == 200, r.text
@@ -103,7 +104,9 @@ class TestDriftLayers:
                              params={"scope": "user"})
         assert r.status_code == 404, r.text
 
-    async def test_project_layer_gate_matrix(self, client, plate):
+    async def test_project_layer_read_gate(self, client, plate):
+        """B5:漂移读 ``carry.read`` —— 只读成员可看(结构 diff,只有字段
+        路径、没有值);外人 404;项目管理员 200(层标签 = 本项目)。"""
         plate.items = [_EP]
         plate.fulls = {"fin.ep1": _FACE}
         h_member = await role_headers(client, "s76_pm", role="user")
@@ -114,10 +117,10 @@ class TestDriftLayers:
         await _put_carry(client, h_admin, {"$.proj": {"value": "v"}},
                          scope="project",
                          project_id=pid)
-        # 普通成员 403;外人 404;项目管理员 200(层标签 = 本项目)
         r = await client.get(f"/api/projects/{pid}/carry/drift",
                              headers=h_member)
-        assert r.status_code == 403, r.text
+        assert r.status_code == 200, r.text
+        member_view = r.json()
         r = await client.get(f"/api/projects/{pid}/carry/drift",
                              headers=h_out)
         assert r.status_code == 404, r.text
@@ -128,6 +131,9 @@ class TestDriftLayers:
         fin = next(s for s in r.json()["services"]
                    if s["service"] == "fin-service")
         assert fin["orphaned"] == ["$.proj"]
+        # 成员看到的是同一份结构 diff;报告里没有任何值可泄露
+        assert member_view == r.json()
+        assert not any("value" in s for s in member_view["services"])
 
 
 # ── ② carry 批带作用域 ───────────────────────────────────────────

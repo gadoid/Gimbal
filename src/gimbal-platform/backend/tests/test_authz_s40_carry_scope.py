@@ -207,11 +207,13 @@ async def test_api_scope_read_filter_and_write_gates(client):
                          params={"scope": "user"},
                          json={"bindings": {"$.a": {"value": "mine"}}})
     assert r.status_code == 404, r.text
-    # 项目层(项目路径):普通成员写 403(not_project_admin);
-    # 项目不存在 404;Admin+(ops.write)旁路可写
+    # 项目层(项目路径):普通成员写 403(表 C carry.write →
+    # behavior_forbidden);项目不存在 404;项目管理员可写 —— 平台 admin
+    # 不再旁路,这里 s40adm 能写是因为它以项目管理员身份在成员表里
     r = await client.put(proj_face, headers=usr,
                          json={"bindings": {"$.a": {"value": "p"}}})
     assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
     r = await client.put("/api/projects/999/carry/bindings/fin-service",
                          headers=usr, json={"bindings": {}})
     assert r.status_code == 404, r.text

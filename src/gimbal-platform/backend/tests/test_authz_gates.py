@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.authz import Subject
+from app.authz import behaviors as B
 from app.authz import gates as G
 from app.authz.gates import lock_project_write, require_project
 from app.core import db as db_module
@@ -301,3 +302,44 @@ def test_every_project_write_endpoint_reverifies_inside_the_lock():
     checked = [fn.name for fn in tree.body if isinstance(fn, ast.AsyncFunctionDef)
                and _http_methods(fn) & {"PATCH", "POST", "DELETE"}]
     assert "patch_project" in checked and "remove_member" in checked   # 守卫自检:确实扫到了
+
+
+def _gate_keys(tree: ast.AST) -> set[str]:
+    """传给统一门(``require_project`` / ``lock_project_write``)的表 C 键:
+    字面量实参,或在本文件里被赋成表 C 键字面量的变量
+    (``key = "a" if write else "b"`` 之后传 ``key``)。审计动作名等与键
+    同名的字面量(``action="token.revoke"``)不传给门,不算。"""
+    bound: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            keys = {n.value for n in ast.walk(node.value)
+                    if isinstance(n, ast.Constant)
+                    and isinstance(n.value, str) and n.value in B.TABLE_C}
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    bound.setdefault(target.id, set()).update(keys)
+    used: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("require_project", "lock_project_write")):
+            continue
+        for arg in (*node.args, *(kw.value for kw in node.keywords)):
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                used.add(arg.value)
+            elif isinstance(arg, ast.Name):
+                used |= bound.get(arg.id, set())
+    return used & set(B.TABLE_C)
+
+
+def test_every_behavior_used_by_routers_has_a_denial_hint():
+    """传给门的每个表 C 键都得有人话。``behavior_forbidden`` 的
+    ``message`` 是前端直接提示给用户的,缺了会露出「没有在这个项目里
+    执行 credential.manage 的权限」这种给开发者看的话(切片 1c 的前两步
+    就漏了)。"""
+    used: set[str] = set()
+    for py in sorted(Path(projects.__file__).parent.glob("*.py")):
+        used |= _gate_keys(ast.parse(py.read_text(encoding="utf-8")))
+    # 守卫自检:字面量实参与「先赋值再传」两种写法都扫到了
+    assert {"project.update", "exec_config.manage"} <= used
+    missing = sorted(k for k in used if k not in G._DENIAL_HINTS)
+    assert not missing, f"这些行为键的拒绝提示缺人话:{missing}"

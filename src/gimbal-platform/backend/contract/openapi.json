@@ -19417,7 +19417,7 @@
     },
     "/api/projects/{project_id}/carry/bindings/{service}/fields": {
       "get": {
-        "description": "该服务 carry 面并集(配置页编辑数据源):门 = 本项目 carry 写\n面(编辑者才需要面;公共层 = Admin+)—— 与全局面(MemberUser)\n不同:私有/普通项目的项目层编辑者按项目角色放行。被替代:\n``GET /carry/bindings/{service}/fields``(MemberUser 面,切片 12\n退役)。",
+        "description": "该服务 carry 面并集(配置页编辑数据源)。门 = ``carry.read``(B5 /\n动线稿议题 7:只读接口不走写门 —— 面只有字段声明,没有值)。被替代:\n``GET /carry/bindings/{service}/fields``(MemberUser 面,切片 12\n退役)。",
         "operationId": "get_project_carry_fields_api_projects__project_id__carry_bindings__service__fields_get",
         "parameters": [
           {
@@ -19660,7 +19660,7 @@
         ]
       },
       "put": {
-        "description": "项目层默认值整表替换(写门与全局 ``?scope=`` 同源;路径钉死)。\n被替代:``PUT /carry/defaults?scope=...``(切片 12 退役)。",
+        "description": "项目层默认值整表替换。被替代:``PUT /carry/defaults?scope=...``\n(切片 12 退役)。",
         "operationId": "put_project_carry_defaults_api_projects__project_id__carry_defaults_put",
         "parameters": [
           {
@@ -19718,7 +19718,7 @@
     },
     "/api/projects/{project_id}/carry/drift": {
       "get": {
-        "description": "项目层漂移报告(切片 12 增补承接面):全局 ``GET /carry/drift``\n随 scope 参数退役,层寻址走项目路径 —— 漂移是维护视图,分权与\ncarry 写面同口径(看层 = 能写层:公共层 Admin+、项目层项目管理员\n∨ Admin+ 旁路)。被替代:``GET /carry/drift?scope=...``。",
+        "description": "项目层漂移报告(切片 12 增补承接面;公共项目路径 = 公共层)。门 =\n``carry.read``(B5 / 动线稿议题 7:漂移是结构 diff,只有字段路径、没有\n值,只读成员可看;此前与写面同门)。生成批仍是写,走\n``POST /adaptations/carry-batches`` 自己的门。被替代:\n``GET /carry/drift?scope=...``。",
         "operationId": "get_project_carry_drift_api_projects__project_id__carry_drift_get",
         "parameters": [
           {

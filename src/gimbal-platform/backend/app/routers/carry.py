@@ -1,20 +1,25 @@
-"""carry 配置面路由(spec §3.2):读 CurrentUser(编排器提示要用),
-写面按层分权(authz M2a S4):``?scope=global``(默认,兼容旧客户端)=
-公共项目层,ops.write;``?scope=project&projectId=`` = 项目层,项目管理员
-(Admin+ 旁路同门;项目非 active 时冻结写入 → 409 ``project_not_active``,
-A3);``?scope=user`` 个人层已收编为默认执行配置(决策 8),读写一律 422
-指路。字段面聚合走 plate /full。
+"""carry 配置面(spec §3.2)。本模块自己只有一条真路由:``GET /carry/bindings``
+(可见层并集清单,编排器提示在用);其余是项目路径
+``/projects/{id}/carry/*``(routers/project_scoped.py)调用的读写核心,
+字段面聚合走 plate /full。
 
-读面(10.5):列表/单服务读返回**可见层并集**(公共项目 + 我所在项目;
-项目层对非成员 404);响应带逐行 scope 标签,flat `bindings` 仍为合并视图
-(编排器提示的既有消费面零变化)。
+分权不在核心函数里:项目路径走统一门(app/authz/gates.py,表 C
+``carry.read`` / ``carry.write`` —— 项目层读 = 成员、写 = 项目管理员,
+公共层读 = 全员、写 = 技术运营,私有空间 = 属主;写受生命周期闸,归档起
+409 ``project_not_active``),核心函数只按调用方给的层坐标取数。
+``?scope=`` 查询参数的入口已随 UPC M4 切片 12 退役;``_resolve_scope``
+只为 Carry 批保留(见其 docstring)。``?scope=user`` 个人层已收编为默认
+执行配置(决策 8)。
+
+读面(10.5):列表返回**可见层并集**(公共项目 + 我所在项目 + 我的私有
+空间);响应带逐行 scope 标签,flat `bindings` 仍为合并视图(编排器提示
+的既有消费面零变化)。
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from loguru import logger
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
@@ -76,10 +81,16 @@ def _path_error(e: CarryPathError) -> HTTPException:
 async def _resolve_scope(
     db, user, scope: str, project_id: int | None,
     *, write: bool,
-) -> "tuple[str, int]":
-    """查询参数 → 作用域元组 + 分权。读面:global/user 不设门(可见层
-    并集在端点内过滤);project = 项目成员(r3二.2:项目层 carry 是
-    项目内共享值,非成员 404 —— 此前读面完全不设门)。写面:global=
+) -> tuple[str, int]:
+    """查询参数 → 作用域元组 + 分权 —— **只剩 Carry 批两个调用点**
+    (``adaptations.open_carry_batch`` 的请求体入口,与
+    ``_require_batch_access`` 对私有空间批的写门)。carry 自己的读写核心
+    已改为直接接收层坐标,判权在项目路由的统一门(表 C ``carry.read`` /
+    ``carry.write``);这里自带的这份「项目管理员 ∨ Admin+」判定随 Carry
+    批收编(``carry.batch.manage``,切片 1e)退场。
+
+    读面:global/user 不设门(可见层并集在端点内过滤);project = 项目成员
+    (r3二.2:项目层 carry 是项目内共享值,非成员 404)。写面:global=
     ops.write(MemberUser 已挡)、project=项目管理员 ∨ Admin+、user=
     本人;项目层写面另受生命周期闸(非 active → 409
     ``project_not_active``,A3)。"""
@@ -103,7 +114,7 @@ async def _resolve_scope(
                 "code": "not_found",
                 "message": f"project not found: {project_id}"})
 
-        def _layer() -> "tuple[str, int]":
+        def _layer() -> tuple[str, int]:
             # A3(实现评审): 归档 / 删除态项目冻结 carry 项目层写入(§13.1,
             # 与 zone 创建闸同码 409)。判序:可见性(404)→ 角色(403)→ 状态
             # —— 属主 / Admin+ 旁路 / 项目管理员三条放行路径汇到这里再判
@@ -202,25 +213,21 @@ async def _require_instance_key(db, system: str, env_id: int) -> None:
                        "先在服务注册接入实例(登记登录口/API 地址)"})
 
 
-async def get_defaults(
-    user: CurrentUser, db=DbSession,
-    scope: str = "global", project_id: int | None = None,
-):
+async def get_defaults(db=DbSession, *, sc: tuple[str, int]):
     """默认值读核心(UPC M4 切片 12:全局 ``GET /carry/defaults`` 路由
-    退役 —— 层寻址走项目路径 ``/projects/{id}/carry/*``;公共层 =
-    公共项目路径。本函数保留为项目薄路由实现,``scope`` 由
-    ``_carry_scope`` 从路径解析)。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=False)
+    退役 —— 层寻址走项目路径 ``/projects/{id}/carry/*``;公共层 = 公共
+    项目路径。判权在项目路由的统一门(``carry.read``),``sc`` 是调用方
+    解析好的层坐标 —— 核心函数只取数,不再自带一道门。"""
     return DefaultsOut(defaults=await carry_store.get_defaults(db, sc),
                        scope=sc[0], scopeId=sc[1])
 
 
 async def put_defaults(
     user: CurrentUser, body: DefaultsIn, db=DbSession, *, response: Response,
-    scope: str = "global", project_id: int | None = None,
+    sc: tuple[str, int],
 ):
-    """默认值写核心(路由退役同上;项目薄路由实现)。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=True)
+    """默认值写核心(路由退役同上;项目薄路由实现;门 = 统一门
+    ``carry.write``)。"""
     entries = _entries_of(body.defaults)
     try:
         old = await carry_store.get_defaults(db, sc)
@@ -271,15 +278,14 @@ async def list_bindings(user: CurrentUser, db=DbSession):
 
 
 async def get_bindings(
-    service: str, user: CurrentUser, db=DbSession,
-    scope: str = "global", project_id: int | None = None,
+    service: str, db=DbSession, *, sc: tuple[str, int],
 ):
     """读某键的生效绑定核心(UPC M4 切片 12:全局
     ``GET /carry/bindings/{service}`` 路由退役 —— 层寻址走项目路径;
     本函数保留为项目薄路由实现;不带 scope 的跨层并集读 =
     ``GET /carry/bindings``(list_bindings,保留清单)。基线层:条目/
-    服务档键;系统档已退场 §8.9,实例档走实例路径)。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=False)
+    服务档键;系统档已退场 §8.9,实例档走实例路径)。门 = 统一门
+    ``carry.read``;``sc`` 是调用方解析好的层坐标。"""
     await _reject_pure_system_key(db, service)
     return ServiceBindingsOut(
         bindings=await carry_store.get_bindings(db, service, sc),
@@ -288,12 +294,10 @@ async def get_bindings(
 
 async def put_bindings(
     service: str, user: CurrentUser, body: CarryMapIn, db=DbSession,
-    *, response: Response,
-    scope: str = "global", project_id: int | None = None,
+    *, response: Response, sc: tuple[str, int],
 ):
-    """替换坐标 = (scope, config_key, 基线行)核心(路由退役同上);
-    系统档已退场(§8.9)。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=True)
+    """替换坐标 = (scope, config_key, 基线行)核心(路由退役同上;
+    门 = 统一门 ``carry.write``);系统档已退场(§8.9)。"""
     await _reject_pure_system_key(db, service)
     entries = _entries_of(body.bindings)
     try:
@@ -325,13 +329,12 @@ async def put_bindings(
 
 
 async def get_instance_bindings(
-    system: str, env_id: int, user: CurrentUser, db=DbSession,
-    scope: str = "global", project_id: int | None = None,
+    system: str, env_id: int, db=DbSession, *, sc: tuple[str, int],
 ):
     """§8.9 实例档读核心(路由退役同 get_bindings;项目薄路由实现):
     坐标 = (scope, 系统名, 环境) —— 部署级默认值(测试/预发布/生产
-    同字段不同值);链序 条目 > 实例 > 服务 > 层默认。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=False)
+    同字段不同值);链序 条目 > 实例 > 服务 > 层默认。门 = 统一门
+    ``carry.read``。"""
     await _require_instance_key(db, system, env_id)
     return ServiceBindingsOut(
         bindings=await carry_store.get_instance_bindings(
@@ -341,13 +344,11 @@ async def get_instance_bindings(
 
 async def put_instance_bindings(
     system: str, env_id: int, user: CurrentUser, body: CarryMapIn,
-    db=DbSession, *, response: Response,
-    scope: str = "global", project_id: int | None = None,
+    db=DbSession, *, response: Response, sc: tuple[str, int],
 ):
     """§8.9 实例档整表替换核心(路由退役同上):值对该系统全部服务
     在本环境生效(实例 = 系统 × 环境,非单服务);权限门与裸键写面
-    同口径(层 + Admin+)。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=True)
+    同口径(统一门 ``carry.write``)。"""
     await _require_instance_key(db, system, env_id)
     entries = _entries_of(body.bindings)
     try:
@@ -381,16 +382,12 @@ async def put_instance_bindings(
         scope=sc[0], scopeId=sc[1])
 
 
-async def drift(
-    user: CurrentUser, db=DbSession,
-    scope: str = "global", project_id: int | None = None,
-):
+async def drift(db=DbSession, *, sc: tuple[str, int]):
     """S7.6 漂移按层核心(UPC M4 切片 12:全局 ``GET /carry/drift`` 路由
-    退役 —— 层寻址走项目路径;项目薄路由实现)。``global`` = 公共项目
-    层(Admin+);``project`` = 项目层(项目管理员 ∨ Admin+);``user``
-    = 个人层(本人)。分权与写面同口径(``_resolve_scope(write=True)``)
-    —— 漂移是维护视图,看层 = 能写层。"""
-    sc = await _resolve_scope(db, user, scope, project_id, write=True)
+    退役 —— 层寻址走项目路径;项目薄路由实现)。``sc`` 是调用方解析好的
+    层坐标(公共项目路径 = 公共层)。门在项目路由:``carry.read``(B5 /
+    动线稿议题 7)—— 此前与写面同门(「看层 = 能写层」);漂移报告是
+    结构 diff,只有字段路径、没有值,只读成员可看。"""
     raw = await carry_store.carry_drift(db, scope=sc)
     return DriftReport(
         plateReachable=raw["plateReachable"],
