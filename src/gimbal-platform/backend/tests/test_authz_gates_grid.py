@@ -43,7 +43,7 @@ from app.core import db as db_module
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.policies import capability_enabled
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from tests.helpers import role_headers
 
@@ -108,6 +108,8 @@ class Endpoint:
     frozen_code: str = "project_not_active"
     #: 以查询参数寻址项目的端点(不在 /projects/{pid} 前缀下):带 {pid} 占位
     query: str | None = None
+    #: 发请求前在容器里造一行,行的 id 以 {xc} 代入路径(用完即清)
+    seed: str | None = None
 
 
 _PUBLIC_PROTECTED = (409, "public_project_protected")
@@ -158,6 +160,26 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("cred_test", "POST", "/credentials/999999/test", "credential.manage",
              closed=_NO_CREDENTIALS, passes=_MISS),
     # 检索面(GET /auth?source=project):门与凭证列表同源
+    # ── 切片 1c:执行配置(项目路径;写探针要一条真行,用不存在的行会在
+    # 写闸之前就 404)。§7 能力 project_exec_config 对公共项目关闭 ──
+    Endpoint("xc_list", "GET", "/exec-configs", "project.read",
+             capability="project_exec_config"),
+    Endpoint("xc_get", "GET", "/exec-configs/{xc}", "project.read",
+             capability="project_exec_config", seed="xc"),
+    Endpoint("xc_drift", "GET", "/exec-configs/{xc}/drift", "project.read",
+             capability="project_exec_config", seed="xc"),
+    Endpoint("xc_create", "POST", "/exec-configs", "exec_config.manage",
+             {"name": "grid-new"}, capability="project_exec_config",
+             passes=(201, None)),
+    Endpoint("xc_patch", "PATCH", "/exec-configs/{xc}", "exec_config.manage",
+             {"expectedRevision": 0}, capability="project_exec_config", seed="xc"),
+    Endpoint("xc_default", "POST", "/exec-configs/{xc}/default", "exec_config.manage",
+             capability="project_exec_config", seed="xc"),
+    Endpoint("xc_copy", "POST", "/exec-configs/{xc}/copy", "exec_config.manage",
+             {"name": "grid-copy"}, capability="project_exec_config", seed="xc",
+             passes=(201, None)),
+    Endpoint("xc_delete", "DELETE", "/exec-configs/{xc}", "exec_config.manage",
+             capability="project_exec_config", seed="xc", passes=(204, None)),
     Endpoint("auth_source_project", "GET", "", "credential.read",
              closed=_NO_CREDENTIALS,
              query="/auths?source=project&project_id={pid}"),
@@ -217,10 +239,30 @@ class Grid:
             await db.commit()
             return proj.id
 
+    async def _seed_xc(self, pid: int) -> int:
+        """在容器里造一条项目执行配置(默认空间与公共项目是单例,先清后造)。"""
+        from app.models.exec_config import ExecConfig
+
+        async with db_module.SessionLocal() as db:
+            await db.execute(delete(ExecConfig).where(ExecConfig.project_id == pid))
+            row = ExecConfig(project_id=pid, name="grid")
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    async def _clear_xc(self, pid: int) -> None:
+        from app.models.exec_config import ExecConfig
+
+        async with db_module.SessionLocal() as db:
+            await db.execute(delete(ExecConfig).where(ExecConfig.project_id == pid))
+            await db.commit()
+
     async def call(self, ep: Endpoint, state: str, subject: str
                    ) -> tuple[int, str | None]:
         pid = await self.container(state)
-        path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"])
+        ids = {"xc": await self._seed_xc(pid)} if ep.seed == "xc" else {}
+        path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
+                              **ids)
         body = None
         if ep.body is not None:
             body = dict(ep.body)
@@ -228,8 +270,12 @@ class Grid:
                 body["userId"] = self.uid["joiner"]
         url = (f"/api{ep.query.format(pid=pid)}" if ep.query is not None
                else f"{PREFIX}/{pid}{path}")
-        r = await self.client.request(
-            ep.method, url, headers=self.headers[subject], json=body)
+        try:
+            r = await self.client.request(
+                ep.method, url, headers=self.headers[subject], json=body)
+        finally:
+            if ep.seed == "xc":
+                await self._clear_xc(pid)
         try:
             payload = r.json()
         except ValueError:

@@ -195,7 +195,6 @@ export const ERROR_CODES = {
   "public_project_create_forbidden": true,
   "public_project_missing": true,
   "public_project_no_credentials": true,
-  "public_project_no_exec_configs": true,
   "public_project_no_tokens": true,
   "public_project_promote_forbidden": true,
   "public_project_protected": true,

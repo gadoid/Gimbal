@@ -323,8 +323,10 @@ async def _project_config(
     write: bool,
 ) -> Project:
     """ExecConfig 模块门:§7 ``project_exec_config``(Public 关闭 → 403
-    capability_forbidden,M4 以此判定模块关闭)+ 可见性 + 写闸。"""
-    return await _project(db, user, project_id, write=write,
+    capability_forbidden,M4 以此判定模块关闭)+ 可见性。项目级的行为键
+    (读 ``project.read`` / 写 ``exec_config.manage``)与生命周期由
+    ``exec_configs._project_gate`` 经统一门判 —— 顺序是先权限后状态。"""
+    return await _project(db, user, project_id,
                           capability="project_exec_config")
 
 
@@ -374,11 +376,10 @@ async def create_project_exec_config(
     归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带
     ``scope``/``projectId`` → schema 422 指路(切片 12 随全局
     scope=project 退役)。创建门 = 修改门(项目管理员;私有空间属主)。"""
-    await _project_config(db, user, project_id, write=True)
-    # S6(实现评审): 创建面补角色判定 —— 复用修改门的 _project_gate(write=True)
-    # 角色段(normal = 项目管理员;private = 属主)。可见性/能力/状态已由
-    # 上行 _project 判过,此处补的是角色段与锁内状态复查。修前创建面无
-    # 角色判定:只读成员可建,且 isDefault=true 会先清掉项目现有默认位
+    await _project_config(db, user, project_id, write=False)
+    # S6(实现评审): 创建面与修改门同一道门(_project_gate(write=True):
+    # 表 C exec_config.manage,含锁内重验)。修前创建面无角色判定:只读
+    # 成员可建,且 isDefault=true 会先清掉项目现有默认位
     # (create_exec_config_core 内的 _clear_default)
     from .exec_configs import _project_gate as _role_gate
 

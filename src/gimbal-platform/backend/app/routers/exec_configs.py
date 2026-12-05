@@ -29,10 +29,10 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import lock_project_write, require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models import ExecConfig
-from ..models.project import Project
 from ..schemas.carry import CarryEntry
 
 router = APIRouter(prefix="/exec-configs", tags=["exec-configs"])
@@ -193,65 +193,22 @@ def _view(row: ExecConfig) -> ExecConfigView:
 
 async def _project_gate(db: AsyncSession, user, project_id: int | None,
                         *, write: bool) -> int:
-    """project 归属门:读 = 可见(成员/私有属主),写 = 项目管理员 ∨
-    Admin+(普通项目,与 carry 项目层同门)/ 私有空间属主(§7:私有
-    项目 ExecConfig 开 —— 容器配置可隔离同一用户的多个空间);公共
-    项目拒建(同项目凭证裁定);归档项目拒写(R3-6 同面)。"""
-    from ..models.project import ProjectMember
-    from ..services.project_access import can_view_project
-    from ._ownership import has_capability
+    """项目归属门,走统一门(授权体系实现方案 §4.3):读 = 任意成员 / 私有
+    空间属主(表 C ``project.read``);写 = 项目管理员 / 私有空间属主(表 C
+    ``exec_config.manage`` —— 归档起冻结,锁内重验角色与状态)。
 
+    §7 的模块能力门(``project_exec_config``)由项目路由先行判过:公共项目
+    在那里就是 403 ``capability_forbidden``。写面不再有平台 admin 旁路
+    (D1 / 方案十 R3:需要处理时先被项目管理员加为成员)。"""
     if project_id is None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "project_id_required",
                     "message": "scope=project 需要 projectId"})
-    proj = await db.get(Project, project_id)
-    if proj is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND,
-                            detail={"code": "not_found",
-                                    "message": "project not found"})
-    if proj.kind == "public":
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail={"code": "public_project_no_exec_configs",
-                    "message": "公共项目不设项目执行配置(carry 全局默认"
-                               "已在公共项目「配置」页签)"})
-    if not await can_view_project(db, user.id, proj):
-        raise HTTPException(status.HTTP_404_NOT_FOUND,
-                            detail={"code": "not_found",
-                                    "message": "project not found"})
-    if proj.kind == "private":
-        # 私有空间:属主即容器治理面;他人不可见已由 can_view_project 拦
-        if proj.owner_id != user.id:
-            raise HTTPException(status.HTTP_404_NOT_FOUND,
-                                detail={"code": "not_found",
-                                        "message": "project not found"})
-    elif write and not has_capability(user, "ops.write"):
-        role = (await db.execute(select(ProjectMember.role).where(
-            ProjectMember.project_id == project_id,
-            ProjectMember.user_id == user.id))).scalar_one_or_none()
-        if role is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND,
-                                detail={"code": "not_found",
-                                        "message": "project not found"})
-        if role != ProjectMember.ROLE_ADMIN:
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                detail={"code": "not_project_admin",
-                        "message": "项目执行配置由项目管理员维护"})
-    # 归档闸(§13.1 生命周期冻结):先归属/角色后 active —— 不可见恒
-    # 404,归档态不作存在性探针(r5-2.2 同拍,与项目凭证管理门一致)。
-    # 写面行锁后复查(set-default 同款):归档可在预检与提交之间落定,
-    # 无锁检查存在 TOCTOU 窗口(复核 P2)
+    key = "exec_config.manage" if write else "project.read"
+    proj = await require_project(db, user, project_id, key)
     if write:
-        await db.refresh(proj, with_for_update=True)
-        if proj.status != Project.STATUS_ACTIVE:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail={"code": "project_not_active",
-                        "message": f"项目状态为 {proj.status},"
-                                   "归档起禁止执行配置管理写(§13.1)"})
+        await lock_project_write(db, user, proj, key)
     return project_id
 
 
@@ -262,8 +219,7 @@ async def _access(db: AsyncSession, config_id: int, user,
     项目行一律 404 ``not_found`` —— 项目变体走项目路径
     ``/projects/{id}/exec-configs/{id}``(D6:路径 = 唯一归属,不留
     双寻址)。``allow_project=True`` 仅项目路由薄委托传入,项目行的
-    读/写门 = ``_project_gate``(成员可读;写 = 项目管理员 ∨ Admin+
-    ∨ 私有属主)。"""
+    读/写门 = ``_project_gate``(成员可读;写 = 项目管理员 ∨ 私有属主)。"""
     row = await db.get(ExecConfig, config_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,
