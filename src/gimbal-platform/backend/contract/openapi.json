@@ -17016,7 +17016,7 @@
     },
     "/api/integration/tasks": {
       "get": {
-        "description": "可见模板(跨项目聚合保留面):我的私有 + 公共项目(全员)+\n我所在项目(S7.0 三区,``_visible`` 同口径;Admin+ 管理视图全见);\n软删的不出。令牌(§2.2):只回本令牌注册的模板。项目镜头(切片 12\n退役 ``?projectId=``)走项目路径 ``GET /projects/{id}/integration-tasks``;\n再带 ``projectId`` 一律 422 指路(不静默忽略)。\n\nP3.2(已知欠账,暂记不修):每行算 authAliases / missingCredentials\n要单独装载场景 + 方案并查凭证池(N+1);当前数据量小可接受,\n行数上去后按「场景/方案批量取 + 凭证池一次查」批量化。",
+        "description": "可见模板(跨项目聚合保留面):我的私有 + 公共项目(全员)+\n我所在项目(S7.0 三区,``_readable`` 同口径;Admin+ 管理视图全见);\n软删的不出。令牌(§2.2):只回本令牌注册的模板。项目镜头(切片 12\n退役 ``?projectId=``)走项目路径 ``GET /projects/{id}/integration-tasks``;\n再带 ``projectId`` 一律 422 指路(不静默忽略)。\n\nP3.2(已知欠账,暂记不修):每行算 authAliases / missingCredentials\n要单独装载场景 + 方案并查凭证池(N+1);当前数据量小可接受,\n行数上去后按「场景/方案批量取 + 凭证池一次查」批量化。",
         "operationId": "list_tasks_api_integration_tasks_get",
         "responses": {
           "200": {

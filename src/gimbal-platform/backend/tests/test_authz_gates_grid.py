@@ -416,6 +416,52 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("tpp_delete", "DELETE", "", "integration.manage", seed="itp",
              row=True, query="/integration/tasks/{itp}", only=("U_active",),
              passes=(200, None)),
+    # ── 切片 1f-②:集成模板的读面与订阅面(按模板 id 寻址)。读面 = 表 C
+    # project.read(详情 / 订阅摘要 / 预览 / fork 的来源侧;归档项目上照常可看);
+    # 立即执行 / 确认订阅 / 启动是扩张动作 integration.subscribe(归档起 409);
+    # 退订 / 自暂停是收缩动作 integration.subscription.manage(收缩档:活动与
+    # 归档可做,删除态 409;行级 = 自己的订阅)。公共模板没有订阅这回事:立即
+    # 执行 / 确认订阅是各自的 409(登记为容器约束),退订无事可做 204,
+    # 暂停 / 启动是 404 subscription_not_found。
+    # 造数同 seed="it"(场景 id 不存在):过门之后摘要 / 预览 / 确认 / fork(公共库)
+    # 停在 404 scenario_not_found,立即执行停在 409 subscription_required,
+    # 退订 / 暂停 / 启动停在 404 subscription_not_found,fork(非公共)停在
+    # 422 template_not_public —— 都不写任何行。退订没有订阅行时无事可做
+    # (204,幂等),公共模板上也一样 ──
+    Endpoint("tr_get", "GET", "", "project.read", seed="it",
+             query="/projects/{pid}/integration-tasks/{it}"),
+    Endpoint("tr_summary", "GET", "", "project.read", seed="it",
+             query="/integration/tasks/{it}/subscription-summary",
+             passes=(404, "scenario_not_found")),
+    Endpoint("tr_preview", "POST", "", "project.read",
+             {"triggerCron": "*/5 * * * *"}, seed="it",
+             query="/integration/tasks/{it}/subscription/preview",
+             passes=(404, "scenario_not_found")),
+    Endpoint("tr_run", "POST", "", "integration.subscribe", seed="it",
+             query="/integration/tasks/{it}/run",
+             closed={"public": (409, "public_template_dispatch_forbidden")},
+             passes=(409, "subscription_required")),
+    Endpoint("tr_subscribe", "POST", "", "integration.subscribe",
+             {"confirmation": {"triggerCron": "*/5 * * * *"},
+              "expectedFingerprint": "grid"}, seed="it",
+             query="/integration/tasks/{it}/subscribe",
+             closed={"public": (409, "public_template_subscribe_forbidden")},
+             passes=(404, "scenario_not_found")),
+    Endpoint("tr_unsubscribe", "DELETE", "", "integration.subscription.manage",
+             seed="it", row=True,
+             query="/integration/tasks/{it}/subscription",
+             closed={"public": (204, None)}, passes=(204, None)),
+    Endpoint("tr_pause", "POST", "", "integration.subscription.manage",
+             seed="it", row=True,
+             query="/integration/tasks/{it}/subscription/pause",
+             closed={"public": (404, "subscription_not_found")},
+             passes=(404, "subscription_not_found")),
+    Endpoint("tr_resume", "POST", "", "integration.subscribe", seed="it",
+             query="/integration/tasks/{it}/subscription/resume",
+             closed={"public": (404, "subscription_not_found")},
+             passes=(404, "subscription_not_found")),
+    Endpoint("tr_fork", "POST", "", "project.read", {}, seed="it",
+             query="/integration/tasks/{it}/fork"),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -840,7 +886,12 @@ def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]
         if ep.name == "rd_delete" and kind == "public":
             allowed = allowed | _RD_STEWARDS
         return ep.passes if subject in allowed else (403, "not_maintainer")
-    if ep.seed in ("it", "itp") and kind == Project.KIND_PUBLIC:
+    if ep.name == "tr_fork":
+        # fork 只对公共模板成立(422 指路);公共库里造数的场景不存在,停在 404
+        return ((404, "scenario_not_found") if kind == Project.KIND_PUBLIC
+                else (422, "template_not_public"))
+    if ep.name in ("tp_patch", "tp_delete", "tpp_patch", "tpp_delete") \
+            and kind == Project.KIND_PUBLIC:
         # 集成模板在公共库整格交给行级(表 B integration_template.write):
         # 维护者(造数 = writer),或平台模板 ∧ Admin+(谓词 platform_admin)。
         # 私有空间与普通项目的行级结论与项目级的格重合,门已经判过

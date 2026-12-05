@@ -83,6 +83,9 @@ _DENIAL_HINTS: dict[str, str] = {
                           "(私有空间为属主;公共层为技术运营 Admin+)",
     "integration.manage": "只有项目里可写角色的成员可以管理这个项目的"
                           "集成模板(私有空间为属主;公共库为模板维护者)",
+    "integration.subscribe": "只有项目成员可以订阅、确认或启动这个项目的"
+                             "集成模板(私有空间为属主)",
+    "integration.subscription.manage": "只有订阅本人可以暂停或退订自己的订阅",
     "content.create": "只有项目管理员和项目成员可以在这里新建内容",
     "content.write": "只有项目管理员和项目成员可以修改这里的内容",
     "content.delete": "只有项目管理员和项目成员可以删除这里的内容",

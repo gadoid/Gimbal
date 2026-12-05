@@ -4,11 +4,13 @@
 《GIMBAL-外部系统集成架构设计》§9 + webhook v4 §5.2:模板软删;
 令牌注册的任务按 ``token_id`` 隔离(令牌只能管理本令牌注册的);
 JWT 管理者可解绑令牌。模板的改与删读表 C ``integration.manage``
-(授权体系切片 1f-①,见 :func:`_require_manage`);平台凭证面随平台模式
-退役。
+(授权体系切片 1f-①,见 :func:`_require_manage`);读面与订阅面读
+``project.read`` / ``integration.subscribe`` / ``integration.subscription.manage``
+(切片 1f-②,见 :func:`_require_readable`);平台凭证面随平台模式退役。
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -31,6 +33,7 @@ from ..services import audit as audit_svc
 from ..services import integration_runner
 from ..services.access_token import Principal
 from ..services.cron_expr import CronError, describe_cron, parse_cron
+from ..services.project_access import can_view_project
 from ..services.run_semantics import working_preview
 from ._ownership import can, has_capability
 
@@ -119,26 +122,61 @@ async def _require_manage(
         raise _bad("forbidden", _MANAGE_HINT[face], 403)
 
 
-async def _visible(db, user, tpl: IntegrationTask) -> bool:
-    """模板可见判定(列表/详情/立即执行/关注卡/订阅前置共用;随切片 1f-②
-    改读 ``project.read``):私有模板 = 属主;公共项目模板 = 全员;普通项目
-    模板 = 项目成员(authz M2a S7.0 —— 此前「project_id 非空即可见」把普通
-    项目模板泄露给非成员)。"""
-    if tpl.removed_at is not None:
+def _tpl_missing() -> HTTPException:
+    """模板不存在的回答(这一面的 404 形状;不可见与不存在同形)。"""
+    return _bad("not_found", "功能不存在", 404)
+
+
+async def _readable(db, user, tpl: IntegrationTask) -> bool:
+    """模板对这个人可见吗(列表 / 卡片逐行过滤用;授权体系切片 1f-②):
+    未软删,且所在项目他看得到 —— 与统一门的可见性步同源
+    (:func:`app.services.project_access.can_view_project`:私有空间属主、
+    公共库全员、普通项目成员,Admin+ 不旁路)。表 C ``project.read`` 的格与
+    可见性逐一重合,逐行过滤不必再走一遍门。"""
+    if tpl.removed_at is not None or tpl.project_id is None:
         return False
-    from ..services.zone import my_private_projects, my_project_roles, public_project_id
-    if tpl.project_id == await public_project_id(db):
-        return True
-    if tpl.project_id in await my_project_roles(db, user.id):
-        return True
-    # UPC M2:私有空间模板的可见判定 = 空间所有权(Admin+ 不旁路)
-    return tpl.project_id in await my_private_projects(db, user.id)
+    proj = await db.get(Project, tpl.project_id)
+    return proj is not None and await can_view_project(db, user.id, proj)
+
+
+async def _require_readable(
+    db, principal, tpl: IntegrationTask, *, key: str = "project.read",
+    closed: Mapping[str, HTTPException] | None = None,
+) -> Project:
+    """单个模板面上的门(授权体系切片 1f-②):模板所在项目的统一门,按
+    ``key`` 判可见性、容器约束、权限与生命周期。
+
+    * 令牌主体只认本令牌注册的行(行事实「注册令牌」);已软删的行对谁都
+      不可见。不可见沿用这一面的 404 形状(与不存在同形,不泄露存在性)。
+    * ``key``:读面 ``project.read``(读档,任何状态可读);订阅面的扩张动作
+      ``integration.subscribe``(确认、启动:仅活动);收缩动作
+      ``integration.subscription.manage``(退订、自暂停:收缩档,活动与归档
+      可做、删除态冻结)。生命周期一律按键自己的档判,不走不看生命周期的
+      ``require_qualified`` —— 那是给表 C 还没单列收缩档的键用的。订阅面的
+      行级那一段是「自己的订阅」,由随后的 ``_my_subscription`` 判,所以带
+      ``row_ok``。
+    * ``closed``:公共模板没有订阅这回事(AC-50),各端点自己的回答。"""
+    if tpl.removed_at is not None or tpl.project_id is None or (
+            getattr(principal, "is_token", False)
+            and not _token_owns(principal, tpl)):
+        raise _tpl_missing()
+    try:
+        return await require_project(
+            db, principal, tpl.project_id, key, closed=closed, row_ok=True)
+    except HTTPException as e:
+        if e.status_code == 404 and (
+                not isinstance(e.detail, dict)
+                or e.detail.get("code") == "not_found"):
+            # 只换门自己的可见性 404;端点登记的容器约束(closed)原样抛
+            raise _tpl_missing() from None
+        raise
 
 
 def _token_owns(principal: Principal, tpl: IntegrationTask) -> bool:
     """令牌面的可见/管理判定(§2.2):只认**本令牌**注册的模板,已软删
-    的不出;不满足一律 404(不泄露存在性)。``_visible`` 对系统用户恒为真,
-    不能用于令牌面。这就是行事实「注册令牌」的求值
+    的不出;不满足一律 404(不泄露存在性)。按项目可见性判的读门
+    (``_readable`` / ``_require_readable``)不能用于令牌面。这就是行事实
+    「注册令牌」的求值
     (:data:`app.authz.row_rules.ROW_FACTS`)。"""
     return (tpl.removed_at is None
             and tpl.token_id is not None
@@ -336,7 +374,7 @@ class TaskPatch(BaseModel):
 async def list_tasks(principal: PrincipalIn, db: DbSession,
                      request: Request) -> dict:
     """可见模板(跨项目聚合保留面):我的私有 + 公共项目(全员)+
-    我所在项目(S7.0 三区,``_visible`` 同口径;Admin+ 管理视图全见);
+    我所在项目(S7.0 三区,``_readable`` 同口径;Admin+ 管理视图全见);
     软删的不出。令牌(§2.2):只回本令牌注册的模板。项目镜头(切片 12
     退役 ``?projectId=``)走项目路径 ``GET /projects/{id}/integration-tasks``;
     再带 ``projectId`` 一律 422 指路(不静默忽略)。
@@ -371,7 +409,7 @@ async def _list_tasks_core(
     rows = (await db.execute(q.order_by(IntegrationTask.id.desc()))).scalars().all()
     out = []
     for t in rows:
-        if not principal.is_token and not await _visible(db, user, t):
+        if not principal.is_token and not await _readable(db, user, t):
             continue
         sub = await integration_runner.get_subscription(
             db, t.id, user.id)   # W0a①:列表只读不播种
@@ -692,10 +730,9 @@ async def get_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     {id}``;本函数保留为项目薄路由的实现)。"""
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or not (
-            _token_owns(principal, tpl) if principal.is_token
-            else await _visible(db, user, tpl)):
-        raise _bad("not_found", "功能不存在", 404)
+    if tpl is None:
+        raise _tpl_missing()
+    await _require_readable(db, principal, tpl)
     sub = await integration_runner.get_subscription(
         db, tpl.id, user.id)   # W0a①:详情只读不播种
     return await _tpl_out_full(db, tpl, sub, user)
@@ -1006,10 +1043,9 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     from ..services import integration_dispatch
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or not (
-            _token_owns(principal, tpl) if principal.is_token
-            else await _visible(db, user, tpl)):
-        raise _bad("not_found", "功能不存在", 404)
+    if tpl is None:
+        raise _tpl_missing()
+    await _require_readable(db, principal, tpl)
     if principal.is_token:
         if tpl.owner_id != user.id:
             raise _bad(
@@ -1019,13 +1055,14 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     _suite_gate(tpl)
     # AC-50(复核 P1 终裁):公共模板对**属主和非属主**都禁止直接调度
     # —— 执行走「fork 到本域 → 确认订阅」后的模板;属主自有的公共模板
-    # 实例同样不经手动触发/定时领取直接派发
-    from ..services.zone import public_project_id as _ppid_run
-    if tpl.project_id == await _ppid_run(db):
-        raise _bad(
+    # 实例同样不经手动触发/定时领取直接派发。手动触发是扩张动作(表 C
+    # integration.subscribe,切片 1f-②):归档 / 删除态项目 409
+    await _require_readable(
+        db, principal, tpl, key="integration.subscribe",
+        closed={"public": _bad(
             "public_template_dispatch_forbidden",
             "公共模板不能直接调度(AC-50):请先 fork 到你的普通项目或"
-            "私有空间并确认订阅", 409)
+            "私有空间并确认订阅", 409)})
     # A-4/W6 手动面前置闸(版本模型 §6):working 预览场景 409 拒触发,
     # 在建实例/占冷却之前;调度路径由 integration_dispatch 解析段同款闸兜底。
     if tpl.scenario_id:
@@ -1097,8 +1134,9 @@ async def fork_task(
     仍 409(AC-50)。
     """
     tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None or not await _visible(db, user, tpl):
-        raise _bad("not_found", "功能不存在", 404)
+    if tpl is None:
+        raise _tpl_missing()
+    await _require_readable(db, user, tpl)
     _suite_gate(tpl)
     # fork 面 = 公共模板专属(§11.5):普通项目模板成员直接订阅、私有
     # 模板属主自有,无需 fork
@@ -1188,10 +1226,19 @@ async def fork_task(
 
 # ── W0a(个人侧方案 §2):订阅知情同意 ────────────────────────────
 
-async def _subscribable(db: AsyncSession, tpl: IntegrationTask, user) -> None:
-    """订阅面前置:模板行/可见/未删。"""
-    if not await _visible(db, user, tpl):
-        raise _bad("not_found", "功能不存在", 404)
+async def _subscribable(
+    db: AsyncSession, tpl: IntegrationTask, user, *, key: str = "project.read",
+    on_public: HTTPException | None = None,
+) -> None:
+    """订阅面前置(授权体系切片 1f-②):模板所在项目的统一门。摘要与预览是
+    读面(``project.read``,归档项目上照常可看);退订与自暂停是收缩动作
+    (``integration.subscription.manage``:收缩档,活动与归档可做、删除态
+    冻结);公共模板没有订阅这回事(AC-50),各端点自己的回答登记在
+    ``on_public``。确认与「启动」是扩张动作,各端点在套件延期闸之后再过
+    一次 ``integration.subscribe``(见 :func:`subscribe_task`)。"""
+    await _require_readable(
+        db, user, tpl, key=key,
+        closed={"public": on_public} if on_public is not None else None)
 
 
 @router.get("/scenario-preview")
@@ -1414,12 +1461,14 @@ async def subscribe_task(
     # AC-50(复核 P2):公共模板**统一拒绝订阅**(属主也不例外)——
     # 属主自订阅新建后只会被运行闸暂停成 public_template(死循环:
     # 重确认恢复 → 派发闸再暂停);公共模板 = 纯目录面,执行走「fork
-    # 到本域 → 确认订阅」后的本域模板
-    from ..services.zone import public_project_id as _ppid_sub
-    if tpl.project_id == await _ppid_sub(db):
-        raise _bad("public_template_subscribe_forbidden",
-                   "公共模板不能直接订阅:请先 fork 到你的普通项目或"
-                   "私有空间,复制、映射并确认后订阅(AC-50)", 409)
+    # 到本域 → 确认订阅」后的本域模板。确认(新订阅 / 重新确认)是扩张动作
+    # (表 C integration.subscribe,切片 1f-②):归档 / 删除态项目 409
+    await _require_readable(
+        db, user, tpl, key="integration.subscribe",
+        closed={"public": _bad(
+            "public_template_subscribe_forbidden",
+            "公共模板不能直接订阅:请先 fork 到你的普通项目或"
+            "私有空间,复制、映射并确认后订阅(AC-50)", 409)})
     scen = (await db.execute(select(ComposerScenario).where(
         ComposerScenario.scenario_id == tpl.scenario_id))).scalar() \
         if tpl.scenario_id else None
@@ -1623,26 +1672,32 @@ async def unsubscribe_task(
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
-    await _subscribable(db, tpl, user)
+    proj = await _require_readable(db, user, tpl)   # 可见性:不可见与不存在同形
+    if proj.kind != Project.KIND_PUBLIC:
+        # 退订是收缩动作(表 C integration.subscription.manage):活动与归档可做,
+        # 删除态冻结。公共模板没有订阅这回事,无事可做(204),不判
+        await _require_readable(
+            db, user, tpl, key="integration.subscription.manage")
     row = await integration_runner.get_subscription(db, tpl.id, user.id)
-    if row is not None:
-        open_ids = (await db.execute(
-            select(Execution.id).where(
-                Execution.subscription_id == row.id,
-                Execution.status.in_(("queued", "running"))))).scalars().all()
-        if open_ids:
-            raise _bad(
-                "subscription_has_open_execution",
-                "订阅名下存在未收口的执行,收口后才可退订",
-                409, executionIds=[int(i) for i in open_ids])
-        await db.delete(row)
-        await db.commit()
-        # 时间线:退订(与 subscribed 成对)
-        from ..services import activity as activity_svc
-        await activity_svc.record(
-            db, actor_id=user.id, kind="integration.unsubscribed",
-            resource_type="integration", resource_id=str(tpl.id),
-            detail={"name": tpl.name}, coalesce=False)
+    if row is None:
+        return          # 没有自己的订阅行:无事可做(幂等)
+    open_ids = (await db.execute(
+        select(Execution.id).where(
+            Execution.subscription_id == row.id,
+            Execution.status.in_(("queued", "running"))))).scalars().all()
+    if open_ids:
+        raise _bad(
+            "subscription_has_open_execution",
+            "订阅名下存在未收口的执行,收口后才可退订",
+            409, executionIds=[int(i) for i in open_ids])
+    await db.delete(row)
+    await db.commit()
+    # 时间线:退订(与 subscribed 成对)
+    from ..services import activity as activity_svc
+    await activity_svc.record(
+        db, actor_id=user.id, kind="integration.unsubscribed",
+        resource_type="integration", resource_id=str(tpl.id),
+        detail={"name": tpl.name}, coalesce=False)
 
 
 async def _my_subscription(
@@ -1699,7 +1754,11 @@ async def pause_my_subscription(
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
-    await _subscribable(db, tpl, user)
+    # 自暂停是收缩动作:活动与归档项目上照常可做,删除态冻结;公共模板没有
+    # 订阅这回事
+    await _subscribable(
+        db, tpl, user, key="integration.subscription.manage",
+        on_public=_bad("subscription_not_found", "尚未订阅该任务", 404))
     sub = await _my_subscription(db, tpl, user)
     # 复核 P1:已处于强制暂停(非 _RESUMABLE 家族:scheme_blocked /
     # template_changed / made_private / public_template / token_* /
@@ -1756,7 +1815,11 @@ async def resume_my_subscription(
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
-    await _subscribable(db, tpl, user)
+    # 「启动」重新开启调度,是扩张动作:归档 / 删除态项目 409(表 C
+    # integration.subscribe);公共模板没有订阅这回事
+    await _subscribable(
+        db, tpl, user, key="integration.subscribe",
+        on_public=_bad("subscription_not_found", "尚未订阅该任务", 404))
     sub = await _my_subscription(db, tpl, user)
     reason = sub.paused_reason or ""
     if sub.state == "paused" and reason not in _RESUMABLE:
@@ -1831,7 +1894,7 @@ async def cards(body: CardsIn, user: CurrentUser, db: DbSession) -> dict:
         if tpl is None:
             out.append({"id": raw, "state": "removed"})
             continue
-        if not await _visible(db, user, tpl):
+        if not await _readable(db, user, tpl):
             out.append({"id": raw, "state": "removed"})
             continue
         sub = await integration_runner.get_subscription(db, tpl.id, user.id)
