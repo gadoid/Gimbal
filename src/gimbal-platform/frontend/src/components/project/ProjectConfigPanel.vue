@@ -9,8 +9,8 @@
      整节撤下;项目层值的写入口收敛为「carry 同步(plate 漂移)」。
      保留节:实例×凭证匹配 / 默认值(只读) / 身份条目装载 / 项目凭证 /
      生效预览 / carry 同步。公共项目:全局默认只读视图。
-     写面守门:canManage(后端 _require_manage 同口径);漂移生成批
-     同口径。 -->
+     写面守门:canManage(后端 _require_manage 同口径);漂移节全员可看
+     (后端读 carry.read,授权体系 1c / B5),生成批同写面。 -->
 <template>
   <div class="panel" data-testid="prj-config-panel">
     <!-- ══ 原型 _6 · 配置中心(左栏导航 + 右侧分区)════════════════ -->
@@ -166,16 +166,21 @@
       </section>
 
       <!-- ⑥ carry 同步(项目层 vs plate;手写退场后项目层值的唯一写入口)。
-           写面门 = 项目管理员(canManage;后端 drift 端点走 write 门,
-           普通成员拉取必 403 —— 前端渲染面与之对齐,不再恒弹错误) -->
-      <section v-if="canManage && !isPublic" id="prj-cfg-drift" class="cfg-section">
+           漂移读 carry.read(B5 / 动线稿议题 7:结构 diff,没有值,成员都可
+           只读观测);勾选生成批是写,门 = 项目管理员(canManage)——
+           非管理员不渲染勾选与「生成批」 -->
+      <section v-if="!isPublic" id="prj-cfg-drift" class="cfg-section">
         <h2>carry 同步(项目层 ← plate)</h2>
-        <p class="hint">
+        <p v-if="canManage" class="hint">
           本项目层绑定值 vs plate 字段面的三类 diff;勾选生成的值表批只作用于项目层(公共层/个人层互不影响)—— 手写编辑退场后,这里是项目层值的维护入口。
+        </p>
+        <p v-else class="hint" data-testid="prj-cfg-drift-readonly">
+          本项目层绑定值 vs plate 字段面的三类 diff(只读观测);生成同步批需要项目管理员。
         </p>
         <CarryDriftPanel
           title="项目层绑定 vs plate 面"
           :target="projectTarget"
+          :can-open-batch="canManage"
           tid="prj-cfg"
         />
       </section>

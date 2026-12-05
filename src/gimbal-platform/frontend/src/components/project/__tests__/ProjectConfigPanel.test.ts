@@ -203,6 +203,26 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
     w.unmount()
   })
 
+  it('非项目管理员:漂移节只读观测(拉得到漂移,无勾选与生成批)', async () => {
+    /** B5 / 动线稿议题 7:后端漂移读 carry.read,成员都看得到;前端渲染面
+     *  跟上 —— 以前整节只对 canManage 渲染,普通成员点了导航锚点滚不到。 */
+    const adaptApi = await import('@/api/adaptations')
+    const open = vi.spyOn(adaptApi, 'openCarryBatch').mockResolvedValue(
+      { batchId: 'bt-x', ops: [], snapshots: [] } as never)
+    const w = mountPanel(panelProps(3, 'normal', false))
+    await flushPromises()
+    expect(carryApi.getDrift).toHaveBeenCalledWith({ scope: 'project', projectId: 3 })
+    const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
+    expect(panel.exists()).toBe(true)
+    expect(panel.text()).toContain('孤儿绑定 $.old')
+    expect(panel.find('[data-testid="drift-readonly-item"]').exists()).toBe(true)
+    expect(panel.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(panel.find('[data-action="drift-generate"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-cfg-drift-readonly"]').text()).toContain('只读观测')
+    expect(open).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('公共项目不挂漂移节(公共层漂移在变更适配页)', async () => {
     const w = mountPanel(panelProps(1, 'public'))
     await flushPromises()

@@ -1,7 +1,9 @@
 <!-- CarryDriftPanel.vue — M2a S7.6:分层 carry 漂移面板(项目配置页 /
      我的配置复用)。数据 = getDrift(target);勾选生成作用域化的 carry 批
-     (openCarryBatch(service, target)),跳批次详情页应用。分权后端同
-     carry 写面:项目层 = 项目管理员,个人层 = 本人。
+     (openCarryBatch(service, target)),跳批次详情页应用。
+     分权读表 C carry.read(授权体系 1c / B5):漂移是结构 diff,只有字段
+     路径、没有值,成员都看得到;开批是写,门在 carry 批自己那边 ——
+     canOpenBatch=false 时只读观测(不渲染勾选与「生成批」)。
      §8.9:instanceEnvId 非空的行 = 实例档(系统×环境)diff —— 只读
      呈现,不进适配批(实例键适配 op 为后续缺口)。 -->
 <template>
@@ -15,6 +17,7 @@
           data-action="drift-refresh" @click="load"
         >{{ loading ? '刷新中…' : '刷新' }}</button>
         <button
+          v-if="canOpenBatch"
           type="button" class="btn primary" data-action="drift-generate"
           :disabled="!canGenerate || generating"
           @click="generate"
@@ -47,10 +50,17 @@
         <template v-else>
           <p v-if="!hasCarryDrift(s)" class="ok">✓ 无漂移</p>
           <div v-else class="checks">
-            <label v-for="opt in driftCheckOptions(s)" :key="opt.key" class="check">
-              <input v-model="checked" type="checkbox" :value="opt.key" :disabled="!plateReachable" />
-              {{ opt.text }}
-            </label>
+            <template v-if="canOpenBatch">
+              <label v-for="opt in driftCheckOptions(s)" :key="opt.key" class="check">
+                <input v-model="checked" type="checkbox" :value="opt.key" :disabled="!plateReachable" />
+                {{ opt.text }}
+              </label>
+            </template>
+            <template v-else>
+              <p v-for="opt in driftCheckOptions(s)" :key="opt.key" class="check" data-testid="drift-readonly-item">
+                {{ opt.text }}
+              </p>
+            </template>
           </div>
         </template>
       </div>
@@ -75,11 +85,13 @@ import {
 } from '@/utils/carry-drift'
 import { toast } from '@/utils/toast'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   title: string
   target: ScopeTarget
   tid: string
-}>()
+  /** 能否开批(写):false = 只读观测,不渲染勾选与「生成批」 */
+  canOpenBatch?: boolean
+}>(), { canOpenBatch: true })
 
 const router = useRouter()
 const drift = ref<ServiceDrift[]>([])
@@ -93,7 +105,7 @@ const total = computed(() =>
   drift.value.reduce((n, s) =>
     n + s.orphaned.length + s.uncovered.length + s.renamedSuggestions.length, 0))
 const canGenerate = computed(() =>
-  canGenerateCarryBatch(plateReachable.value, checked.value.length))
+  props.canOpenBatch && canGenerateCarryBatch(plateReachable.value, checked.value.length))
 
 async function load(): Promise<void> {
   loading.value = true
