@@ -12,7 +12,7 @@ import pytest
 from app.core import db as db_module
 from app.services import query_view_runner as run
 from tests.conftest import seed_identity_fixture
-from tests.helpers import default_space_id, register_and_login
+from tests.helpers import default_space_id, register_and_login, role_headers
 
 from tests.test_query_views_route import (  # noqa: F401  布景单源
     _IDX, _call_step, _install_plate, _save_scenario,
@@ -231,12 +231,16 @@ async def test_rows_credential_source_project_channel(client, monkeypatch):
         headers=h)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "credential_source_invalid"
-    # 显式覆盖通道 + project → 409(无场景语境)
+    # 显式覆盖通道 + project → 409(无场景语境)。显式通道要 ops.write
+    # (D13),这一半用运维身份调;普通用户先被能力门拒,见
+    # test_cleanup_d13_service_url_gate.py
+    h_ops = await role_headers(client, "q71e_ops", role="admin")
     r = await client.get(
         "/api/query-views/v1/rows",
         params={"service_url": "http://sut", "credentialSource": "project"},
-        headers=h)
+        headers=h_ops)
     assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "credential_source_invalid"
 
 
 async def test_pool_dimension_isolates_sessions_and_cache():

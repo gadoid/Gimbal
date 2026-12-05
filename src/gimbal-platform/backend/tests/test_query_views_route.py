@@ -1,9 +1,20 @@
-"""rows 路由:鉴权门 / 参数 / 错误形状(spec §4.1/§6.1)。"""
+"""rows 路由:鉴权门 / 参数 / 错误形状(spec §4.1/§6.1)。
+
+显式 ``service_url`` 通道要 ``ops.write``(D13):走这条通道的用例一律用
+运维身份 ``_ops_headers`` —— 它们钉的是通道内部的参数校验与装载路径。
+「谁能用这条通道」另钉在 ``test_cleanup_d13_service_url_gate.py``;上下文
+通道(``scenarioId + stepIndex``)的用例仍是普通用户。
+"""
 import httpx
 import pytest
 
 from app.services import query_view_runner as run
-from tests.helpers import register_and_login
+from tests.helpers import register_and_login, role_headers
+
+
+async def _ops_headers(client, username: str) -> dict[str, str]:
+    """运维身份(admin = 表 A 里带 ops.write 的角色)。"""
+    return await role_headers(client, username, role="admin")
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +53,7 @@ async def test_ok_shape(client, monkeypatch):
     _install_plate(monkeypatch, _IDX)
     monkeypatch.setattr(httpx, "request", lambda m, u, **kw: httpx.Response(
         200, json={"d": [{"nm": "x"}]}))
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_ok")
     r = await client.get("/api/query-views/v1/rows",
                          params={"service_url": "http://sut"}, headers=h)
     assert r.status_code == 200
@@ -54,7 +65,7 @@ async def test_ok_shape(client, monkeypatch):
 
 async def test_unknown_view_404_shape(client, monkeypatch):
     _install_plate(monkeypatch, _IDX)
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_unknown")
     r = await client.get("/api/query-views/nope/rows",
                          params={"service_url": "http://sut"}, headers=h)
     assert r.status_code == 404
@@ -75,7 +86,7 @@ async def test_missing_service_url_422(client, monkeypatch):
 async def test_bearer_without_alias_422(client, monkeypatch):
     idx = [dict(_IDX[0], auth="bearer")]
     _install_plate(monkeypatch, idx)
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_noalias")
     r = await client.get("/api/query-views/v1/rows",
                          params={"service_url": "http://sut"}, headers=h)
     assert r.status_code == 422
@@ -91,7 +102,7 @@ async def test_bearer_credential_loader_path(client, monkeypatch):
     """
     idx = [dict(_IDX[0], auth="bearer")]
     _install_plate(monkeypatch, idx)
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_loader")
     uid = (await client.get("/api/auth/me", headers=h)).json()["user"]["id"]
     from app.core import db as db_module
     from .conftest import seed_identity_fixture
@@ -131,7 +142,7 @@ async def test_index_proxy_shape(client, monkeypatch):
 
 
 async def test_rows_params_bad_json_422(client):
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_badjson")
     r = await client.get("/api/query-views/customer_part/rows",
                          params={"service_url": "http://sut",
                                  "params": "not-json"}, headers=h)
@@ -140,7 +151,7 @@ async def test_rows_params_bad_json_422(client):
 
 
 async def test_rows_params_non_object_422(client):
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_nonobj")
     r = await client.get("/api/query-views/customer_part/rows",
                          params={"service_url": "http://sut",
                                  "params": "[1]"}, headers=h)
@@ -149,7 +160,7 @@ async def test_rows_params_non_object_422(client):
 
 async def test_rows_params_non_scalar_value_422(client):
     """§13.7 手工逃生口:参数值须为标量 —— dict/list/null 污染下游序列化。"""
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_nonscalar")
     r = await client.get("/api/query-views/customer_part/rows",
                          params={"service_url": "http://sut",
                                  "params": '{"a":[1]}'}, headers=h)
@@ -163,7 +174,7 @@ async def test_rows_service_mismatch_422(client, monkeypatch):
     """视图声明 service=svc,调用步骤 service=other → 跨端点错配拒
     (否则请求打到 other 服务的 URL 上打 svc 端点的 path)。"""
     _install_plate(monkeypatch, _IDX)
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_mismatch")
     r = await client.get("/api/query-views/v1/rows",
                          params={"service_url": "http://sut",
                                  "service": "other"}, headers=h)
@@ -175,7 +186,7 @@ async def test_rows_service_match_ok(client, monkeypatch):
     _install_plate(monkeypatch, _IDX)   # v1 service=svc
     monkeypatch.setattr(httpx, "request", lambda m, u, **kw: httpx.Response(
         200, json={"d": [{"nm": "x"}]}))
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_match")
     r = await client.get("/api/query-views/v1/rows",
                          params={"service_url": "http://sut",
                                  "service": "svc"}, headers=h)
@@ -187,7 +198,7 @@ async def test_rows_service_absent_no_check(client, monkeypatch):
     _install_plate(monkeypatch, _IDX)
     monkeypatch.setattr(httpx, "request", lambda m, u, **kw: httpx.Response(
         200, json={"d": [{"nm": "x"}]}))
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_nosvc")
     r = await client.get("/api/query-views/v1/rows",
                          params={"service_url": "http://sut"}, headers=h)
     assert r.status_code == 200, r.text
@@ -206,7 +217,7 @@ async def test_rows_params_passes_click_params(client, monkeypatch):
         return run.RowsResult(name, [], False, "t", False, False)
 
     monkeypatch.setattr(run, "fetch_rows", fake_fetch)
-    h = await register_and_login(client)
+    h = await _ops_headers(client, "qv_ops_click")
     r = await client.get("/api/query-views/customer_part/rows",
                          params={"service_url": "http://s", "service": "svc",
                                  "params": '{"customer_id":"1"}'}, headers=h)

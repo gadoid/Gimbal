@@ -557,9 +557,9 @@
         ]
       ],
       "sites": [
-        "app/routers/query_views.py:132",
-        "app/routers/query_views.py:136",
-        "app/routers/query_views.py:143"
+        "app/routers/query_views.py:141",
+        "app/routers/query_views.py:145",
+        "app/routers/query_views.py:152"
       ],
       "statuses": [
         422
@@ -836,8 +836,8 @@
       ],
       "sites": [
         "app/routers/integration.py:1495",
-        "app/routers/query_views.py:119",
-        "app/routers/query_views.py:124",
+        "app/routers/query_views.py:128",
+        "app/routers/query_views.py:133",
         "app/routers/runs.py:497",
         "app/routers/runs.py:505",
         "app/routers/suites.py:1092",
@@ -2575,7 +2575,7 @@
         ]
       ],
       "sites": [
-        "app/routers/query_views.py:93",
+        "app/routers/query_views.py:102",
         "app/services/query_context.py:99"
       ],
       "statuses": [
@@ -3707,8 +3707,8 @@
     "app/routers/project_credentials.py:220": "_code",
     "app/routers/project_credentials.py:292": "_code if _msg else 'update_conflict'",
     "app/routers/project_scoped.py:120": "e.code",
-    "app/routers/query_views.py:105": "e.code",
-    "app/routers/query_views.py:156": "e.code",
+    "app/routers/query_views.py:114": "e.code",
+    "app/routers/query_views.py:165": "e.code",
     "app/routers/run_schemes.py:253": "e.code",
     "app/routers/run_schemes.py:78": "e.code",
     "app/routers/run_schemes.py:84": "e.code",

@@ -10,6 +10,9 @@ CurrentUser 鉴权(查询身份是场景执行账号,不是平台用户自己)�
   #13;新场景 config.services 恒空 ⇒ 恒 service_url_required);
 * **显式覆盖通道**:`service_url` 直传保留(调试/私有 SUT 直连),
   给定时跳过上下文解析。两通道都缺 → ``query_context_required``。
+  这条通道要 ``ops.write``:四条「让后端向某台主机发请求」的路径里,只有
+  它的目标地址由调用方自己填;其余三条(上下文通道取数、部署测速、登录
+  拨测)的目标都来自登记表,而登记地址的入口一律要 ``ops.write``。
 """
 from __future__ import annotations
 
@@ -22,9 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthSession
 from app.core.db import get_db
-from app.core.deps import CurrentUser
+from app.core.deps import CurrentUser, capability_error
 from app.services import query_context, query_view_runner
 from app.services.run_prepare import _materialize_identities, _resolve_identities
+
+from ._ownership import has_capability
 
 router = APIRouter(prefix="/query-views", tags=["query-views"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -88,6 +93,10 @@ async def get_rows(
     # ── 地址来源(01-04):显式覆盖优先,上下文解析兜底,双缺拒绝 ──
     cred_owner_id, ctx_service = user.id, service   # 凭证装载身份 = 请求人(S2)
     cred_project_id: "int | None" = None
+    if service_url and not has_capability(user, "ops.write"):
+        # 显式地址 = 调用方自填出站目标,与登记地址的入口同口径(模块 docstring);
+        # 判在参数组合校验之前:无权用这条通道的主体,先看到的是「无权」
+        raise capability_error("ops.write")
     if not service_url:
         if scenario_id is None or step_index is None:
             raise HTTPException(status_code=422, detail={

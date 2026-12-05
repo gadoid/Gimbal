@@ -26,7 +26,9 @@ from app.services import query_view_runner as run
 from sqlalchemy import select as sa_select
 
 from tests.conftest import seed_identity_fixture
-from tests.helpers import make_draft, mk_normal_project, register_and_login
+from tests.helpers import (
+    make_draft, mk_normal_project, register_and_login, role_headers,
+)
 from tests.inbound_fixtures import publish_scenario
 from tests.test_query_views_route import _IDX, _call_step, _install_plate
 
@@ -175,10 +177,14 @@ async def test_public_copy_query_never_touches_maintainer_credentials(
 
 async def test_router_passes_requester_as_credential_owner(client, monkeypatch):
     """路由契约:上下文通道(行属主 = 维护者的公共副本)与显式
-    service_url 通道传给 runner 的 owner_id 都是请求人本人。"""
+    service_url 通道传给 runner 的 owner_id 都是请求人本人。
+
+    显式通道要 ops.write(D13):这一半换成运维身份调,契约不变。"""
     h_maint, h_reader = await _plain_users(client, "q2c_maint", "q2c_reader")
     maint_id = await _uid("q2c_maint")
     reader_id = await _uid("q2c_reader")
+    h_ops = await role_headers(client, "q2c_ops", role="admin")
+    ops_id = await _uid("q2c_ops")
     r = await client.post("/api/scenarios", headers=h_maint,
                           json=make_draft("sc-q2-own", steps=[_call_step("svc")]))
     assert r.status_code == 201, r.text
@@ -206,6 +212,6 @@ async def test_router_passes_requester_as_credential_owner(client, monkeypatch):
                          headers=h_reader)
     assert r.status_code == 200, r.text
     r = await client.get("/api/query-views/v1/rows",
-                         params={"service_url": "http://sut"}, headers=h_reader)
+                         params={"service_url": "http://sut"}, headers=h_ops)
     assert r.status_code == 200, r.text
-    assert captured == [reader_id, reader_id]
+    assert captured == [reader_id, ops_id]
