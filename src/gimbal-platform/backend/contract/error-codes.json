@@ -62,7 +62,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:669"
+        "app/routers/users.py:672"
       ],
       "statuses": [
         403
@@ -112,7 +112,7 @@
         "app/routers/users.py:181",
         "app/routers/users.py:260",
         "app/routers/users.py:588",
-        "app/routers/users.py:649"
+        "app/routers/users.py:652"
       ],
       "statuses": [
         404
@@ -127,7 +127,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:655"
+        "app/routers/users.py:658"
       ],
       "statuses": [
         409
@@ -144,7 +144,7 @@
       "sites": [
         "app/routers/users.py:303",
         "app/routers/users.py:317",
-        "app/routers/users.py:678"
+        "app/routers/users.py:681"
       ],
       "statuses": [
         409
@@ -2217,7 +2217,7 @@
         ]
       ],
       "sites": [
-        "app/routers/users.py:908"
+        "app/routers/users.py:921"
       ],
       "statuses": [
         409
@@ -3393,7 +3393,7 @@
       ],
       "sites": [
         "app/routers/users.py:267",
-        "app/routers/users.py:662"
+        "app/routers/users.py:665"
       ],
       "statuses": [
         409
@@ -3647,6 +3647,12 @@
     "user_last_project_admin": {
       "shapes": [
         [
+          "archivedProjectIds",
+          "code",
+          "message",
+          "projectIds"
+        ],
+        [
           "code",
           "message",
           "projectIds"
@@ -3654,7 +3660,7 @@
       ],
       "sites": [
         "app/routers/users.py:370",
-        "app/routers/users.py:689"
+        "app/routers/users.py:698"
       ],
       "statuses": [
         409

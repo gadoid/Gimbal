@@ -27860,7 +27860,7 @@
     },
     "/api/users/{user_id}": {
       "delete": {
-        "description": "Delete ``user_id``(P2-2:资源处置三选一)。\n\nAuthorization: admin only — a non-admin can never delete another account\n(403/4031).  Self-delete is separately refused below (409/code 4091),\nso effectively \"admin deleting someone else\".\n\nConstraints (both 409):\n* caller cannot delete themselves (code 4091).\n* cannot delete the last remaining admin (code 4092).\n\n处置(权限方案 §4.3):``publicize`` 私有场景转公共库(默认,署名\n保留 owner_name 快照)/ ``transfer`` 转让给指定成员(数据集/方案\n随场景走,个人别名转共享,受让人收 resource_transferred 通知)/\n``purge`` 一并删除。执行台账恒保留(outlive 用户:owner_id 置空 +\nowner_name 快照,展示「已注销」);case 目录按 owner 定位 runId\n当场清扫(case.json 含注入后明文凭证,不等 14 天周期)。",
+        "description": "Delete ``user_id``(P2-2:资源处置三选一)。\n\nAuthorization: admin only — a non-admin can never delete another account\n(403/4031).  Self-delete is separately refused below (409/code 4091),\nso effectively \"admin deleting someone else\".\n\nConstraints (both 409):\n* caller cannot delete themselves (code 4091).\n* cannot delete the last remaining admin (code 4092).\n* cannot delete someone who is the last admin of a normal project,\n  archived projects included (``user_last_project_admin``): an\n  archived project with no admin can never be restored or deleted.\n\n处置(权限方案 §4.3):``publicize`` 私有场景转公共库(默认,署名\n保留 owner_name 快照)/ ``transfer`` 转让给指定成员(数据集/方案\n随场景走,个人别名转共享,受让人收 resource_transferred 通知)/\n``purge`` 一并删除。执行台账恒保留(outlive 用户:owner_id 置空 +\nowner_name 快照,展示「已注销」);case 目录按 owner 定位 runId\n当场清扫(case.json 含注入后明文凭证,不等 14 天周期)。",
         "operationId": "delete_user_api_users__user_id__delete",
         "parameters": [
           {

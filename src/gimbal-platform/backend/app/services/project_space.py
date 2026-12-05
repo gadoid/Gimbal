@@ -154,27 +154,34 @@ async def dispose_private_containers(db: AsyncSession, user_id: int) -> int:
     return int(res.rowcount or 0)
 
 
-async def count_valid_admins(db: AsyncSession, project_id: int) -> int:
+async def count_valid_admins(
+    db: AsyncSession, project_id: int, *, exclude_user_id: "int | None" = None,
+) -> int:
     """项目有效管理员数(与触发器 project_member_admin_invariant 同口径:
-    role=admin ∧ 用户在场 ∧ is_active ∧ 非系统用户)。"""
+    role=admin ∧ 用户在场 ∧ is_active ∧ 非系统用户)。``exclude_user_id``
+    = 把这个人的 admin 行视作不存在(问的是「拿掉他之后还剩几名」)。"""
+    conds = [
+        ProjectMember.project_id == project_id,
+        ProjectMember.role == ProjectMember.ROLE_ADMIN,
+        User.is_active.is_(True),
+        User.is_system.is_(False),
+    ]
+    if exclude_user_id is not None:
+        conds.append(ProjectMember.user_id != exclude_user_id)
     return (await db.execute(
         select(func.count()).select_from(ProjectMember)
         .join(User, User.id == ProjectMember.user_id)
-        .where(
-            ProjectMember.project_id == project_id,
-            ProjectMember.role == ProjectMember.ROLE_ADMIN,
-            User.is_active.is_(True),
-            User.is_system.is_(False),
-        ))).scalar_one()
+        .where(*conds))).scalar_one()
 
 
 async def projects_where_sole_valid_admin(
     db: AsyncSession, user_id: int,
 ) -> list[int]:
     """该用户是**唯一**有效 admin 的活跃 normal 项目(§13:最后一个
-    有效管理员离职前必须交接或归档)。停用/删除用户的 409 预检数据源
-    —— DB 侧延迟约束触发器(0067)是权威,这里负责把 IntegrityError
-    翻译成人话 409。"""
+    有效管理员离职前必须交接或归档)。停用用户的 409 预检数据源 ——
+    DB 侧延迟约束触发器(0067)是权威,这里负责把 IntegrityError 翻译成
+    人话 409。只看活跃项目、只认「该用户本人仍是有效管理员」:停用可逆
+    (重新启用该账号,项目自动恢复可管理),不必为归档项目拦停用。"""
     pids = (await db.execute(
         select(Project.id).where(
             Project.kind == Project.KIND_NORMAL,
@@ -185,3 +192,37 @@ async def projects_where_sole_valid_admin(
         ))).scalars().all()
     return [pid for pid in pids
             if await count_valid_admins(db, pid) == 1]
+
+
+async def projects_losing_last_admin(
+    db: AsyncSession, user_id: int,
+) -> "tuple[list[int], list[int]]":
+    """把该用户拿掉后不再有有效管理员的普通项目,``(活跃, 归档)`` 两份
+    id。删除用户的 409 预检数据源。
+
+    与 :func:`projects_where_sole_valid_admin` 的两点差别,都来自「删除
+    不可逆、停用可逆」:
+
+    * 归档项目也算。归档项目失去最后一名管理员后,没有人能恢复它
+      (恢复要项目管理员),也没有人能删除它(平台 admin 对项目管理面无
+      旁路),内容永久冻结在库里。修前删除与停用的预检都只看活跃项目,
+      这是清理时补上的。
+    * 该用户已停用时也算。他的 admin 行已不算「有效」,但只要人还在,
+      重新启用他就还能把项目救回来;删掉就不能了。
+
+    删除管线中的项目(deleting / delete_failed)不算 —— 它们正在消失。
+    DB 触发器(0067)只覆盖活跃项目,归档项目全靠这里。"""
+    pids = (await db.execute(
+        select(Project.id, Project.status).where(
+            Project.kind == Project.KIND_NORMAL,
+            Project.status.in_((Project.STATUS_ACTIVE, Project.STATUS_ARCHIVED)),
+            Project.id.in_(select(ProjectMember.project_id).where(
+                ProjectMember.role == ProjectMember.ROLE_ADMIN,
+                ProjectMember.user_id == user_id)),
+        ))).all()
+    active: list[int] = []
+    archived: list[int] = []
+    for pid, status in sorted(pids):
+        if await count_valid_admins(db, pid, exclude_user_id=user_id) == 0:
+            (archived if status == Project.STATUS_ARCHIVED else active).append(pid)
+    return active, archived

@@ -633,6 +633,9 @@ async def delete_user(
     Constraints (both 409):
     * caller cannot delete themselves (code 4091).
     * cannot delete the last remaining admin (code 4092).
+    * cannot delete someone who is the last admin of a normal project,
+      archived projects included (``user_last_project_admin``): an
+      archived project with no admin can never be restored or deleted.
 
     处置(权限方案 §4.3):``publicize`` 私有场景转公共库(默认,署名
     保留 owner_name 快照)/ ``transfer`` 转让给指定成员(数据集/方案
@@ -681,18 +684,28 @@ async def delete_user(
             )
 
     # UPC §13:普通项目最后一个有效管理员离职前必须交接管理员权限
-    # 或归档 —— DB 延迟约束触发器兜底,这里先给人话 409
-    from ..services.project_space import projects_where_sole_valid_admin
+    # 或归档 —— DB 延迟约束触发器兜底,这里先给人话 409。
+    # D15(清理;按方案建议 A 先行落地,未经裁定):删除路径的预检扩到
+    # 归档项目 —— 归档项目失去最后一名管理员后没人能恢复、也没人能
+    # 删除(两件事都要项目管理员),内容永久冻结。停用路径不扩:停用
+    # 可逆(重新启用该账号,项目自动恢复可管理),见上方 is_active 分支。
+    from ..services.project_space import projects_losing_last_admin
 
-    sole_admin_of = await projects_where_sole_valid_admin(db, target.id)
-    if sole_admin_of:
+    _blocked_active, _blocked_archived = await projects_losing_last_admin(
+        db, target.id)
+    if _blocked_active or _blocked_archived:
+        _blocked = _blocked_active + _blocked_archived
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "user_last_project_admin",
-                    "message": "该用户是普通项目的最后一个有效管理员"
-                               f"(项目 {sole_admin_of}),须先交接管理员"
-                               "权限或归档项目",
-                    "projectIds": sole_admin_of},
+                    "message": "该用户是普通项目的最后一个管理员"
+                               f"(项目 {_blocked}),删除前须先交接管理员权限"
+                               + (";其中已归档的项目须先恢复再交接"
+                                  "(该用户已停用时先重新启用),否则删除后"
+                                  "它们将无法恢复或删除"
+                                  if _blocked_archived else ""),
+                    "projectIds": _blocked,
+                    "archivedProjectIds": _blocked_archived},
         )
 
     # 受让人校验(transfer):在场且非目标本人
