@@ -245,7 +245,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Handle, Position, VueFlow } from '@vue-flow/core'
 import type { Connection, Edge, Node, NodeDragEvent } from '@vue-flow/core'
@@ -330,6 +330,7 @@ const runProjectId = computed<number | null>(() => {
 const saveState = ref<'clean' | 'dirty' | 'saving'>('clean')
 let saveTimer: number | null = null
 let suppressSave = false
+let disposed = false
 let sessionConfirmed = false
 let firstEditBanner: string | null = null
 
@@ -506,8 +507,12 @@ function applyDetail(d: {
   for (const sid of main) {
     positions.value[sid] ??= computeAutoPos(sid)
   }
-  suppressSave = false
   saveState.value = 'clean'
+  // 抑制标志要撑到 watch 回调真正执行的那一刻:回调是异步刷新的,同步
+  // 复位会让上面的加载赋值被当成用户改动 —— 打开页面即触发一次自动
+  // 保存(推进 rev),立刻离开时已卸载的实例照样保存。nextTick 的回调
+  // 排在本轮刷新之后,届时再解除
+  void nextTick(() => { suppressSave = false })
 }
 
 async function loadFirstEditBanner(): Promise<void> {
@@ -534,11 +539,22 @@ function onNameChange(): Promise<void> {
 watch([members, units, edges, positions], () => markDirty(), { deep: true })
 
 function markDirty(): void {
-  if (suppressSave || !suiteId.value || !editable.value) return
+  if (disposed || suppressSave || !suiteId.value || !editable.value) return
   saveState.value = 'dirty'
   if (saveTimer !== null) window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, AUTOSAVE_MS)
 }
+
+// 卸载:不让定时器活得比组件久。防抖窗口内的改动立即落盘(不再由已卸载
+// 的实例 800ms 后补发),失败后的重试定时器一并取消。
+onBeforeUnmount(() => {
+  disposed = true
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer)
+    saveTimer = null
+    if (saveState.value === 'dirty') void save()
+  }
+})
 
 async function save(): Promise<boolean> {
   const id = suiteId.value
@@ -589,7 +605,7 @@ async function save(): Promise<boolean> {
     }
     saveState.value = 'dirty'
     toast.error(`保存失败:${(det?.message as string) || (e as Error).message}`)
-    if (saveTimer === null) {
+    if (saveTimer === null && !disposed) {
       saveTimer = window.setTimeout(() => { saveTimer = null; void save() }, 3000)
     }
     return false

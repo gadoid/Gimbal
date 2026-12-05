@@ -425,3 +425,70 @@ describe('SuiteCompose — 加载失败与可编辑位刷新', () => {
     w.unmount()
   })
 })
+
+describe('SuiteCompose — 加载不等于改动(自动保存只在用户改动之后)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    localStorage.clear()
+    document.body.innerHTML = ''
+  })
+
+  // 回归:applyDetail 用同步标志抑制自动保存,但 watch 回调异步执行,回调
+  // 真正跑的时候标志已经复位 —— 打开页面 800ms 后保存一次(推进 rev),
+  // 立刻离开时已卸载的实例照样保存。真时钟下才看得见(本文件前面的用例
+  // 用完假时钟不复位,这里显式切回)。
+  it('打开可编辑 Suite,不做任何改动:不触发自动保存', async () => {
+    vi.useRealTimers()
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(detailOf({ rev: 5 }))
+    const { w } = await mountCompose('/suites/5/compose')
+    await new Promise((r) => setTimeout(r, 1000))      // 超过自动保存的防抖
+    expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('打开后立刻离开:卸载后不再保存', async () => {
+    vi.useRealTimers()
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(detailOf({ rev: 5 }))
+    const { w } = await mountCompose('/suites/5/compose')
+    w.unmount()
+    await new Promise((r) => setTimeout(r, 1000))
+    expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
+  })
+
+  // 卸载不让定时器活得比组件久:窗口内的改动立即落盘一次,之后不再补发
+  it('改动还在防抖窗口内时卸载:立即落库一次,卸载后不再补发', async () => {
+    vi.useFakeTimers()
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(detailOf({ rev: 5 }))
+    const { w } = await mountCompose('/suites/5/compose')
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()    // 还在防抖里
+    w.unmount()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)   // 卸载即落盘
+    await flushPromises()                                           // 落盘的回包处理完
+    vi.advanceTimersByTime(5000)
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)   // 之后没有补发
+    vi.useRealTimers()
+  })
+
+  it('卸载时的落盘失败:不再由已卸载的实例重试', async () => {
+    vi.useFakeTimers()
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.putSuiteComposition).mockRejectedValueOnce(new Error('network down'))
+    const { w } = await mountCompose('/suites/5/compose')
+    await w.find('[data-testid="suite-drawer-add-sc-login"]').trigger('click')
+    await flushPromises()
+    w.unmount()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)   // 卸载时试了一次
+    await flushPromises()                                           // 失败分支跑完(该排重试了)
+    vi.advanceTimersByTime(30000)
+    await flushPromises()
+    expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)   // 没有重试
+    vi.useRealTimers()
+  })
+})
