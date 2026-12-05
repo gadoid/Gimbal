@@ -256,10 +256,10 @@
         ]
       ],
       "sites": [
-        "app/routers/account_combos.py:95",
-        "app/routers/account_combos.py:253",
-        "app/routers/account_combos.py:280",
-        "app/routers/account_combos.py:300",
+        "app/routers/account_combos.py:105",
+        "app/routers/account_combos.py:263",
+        "app/routers/account_combos.py:290",
+        "app/routers/account_combos.py:310",
         "app/services/account_combo.py:407"
       ],
       "statuses": [
@@ -675,7 +675,7 @@
       "sites": [
         "app/routers/access_tokens.py:325",
         "app/routers/access_tokens.py:653",
-        "app/routers/project_tokens.py:229"
+        "app/routers/project_tokens.py:240"
       ],
       "statuses": [
         422
@@ -1140,8 +1140,8 @@
         "app/routers/auth_sessions.py:256",
         "app/routers/auth_sessions.py:372",
         "app/routers/deployments.py:140",
-        "app/routers/project_credentials.py:181",
-        "app/routers/project_credentials.py:256",
+        "app/routers/project_credentials.py:190",
+        "app/routers/project_credentials.py:265",
         "app/routers/projects.py:711",
         "app/routers/services.py:735"
       ],
@@ -1383,9 +1383,9 @@
     },
     "holder_not_project_admin": {
       "sites": [
-        "app/routers/project_tokens.py:223",
-        "app/routers/project_tokens.py:393",
-        "app/routers/project_tokens.py:432"
+        "app/routers/project_tokens.py:234",
+        "app/routers/project_tokens.py:404",
+        "app/routers/project_tokens.py:443"
       ],
       "statuses": [
         409,
@@ -1828,7 +1828,7 @@
         "app/routers/integration.py:1814",
         "app/routers/integration.py:1875",
         "app/routers/project_credentials.py:80",
-        "app/routers/project_credentials.py:115",
+        "app/routers/project_credentials.py:124",
         "app/routers/project_promotions.py:112",
         "app/routers/project_scoped.py:243",
         "app/routers/project_scoped.py:323",
@@ -3381,7 +3381,7 @@
     "token_limit_reached": {
       "sites": [
         "app/routers/access_tokens.py:344",
-        "app/routers/project_tokens.py:242"
+        "app/routers/project_tokens.py:253"
       ],
       "statuses": [
         409
@@ -3401,8 +3401,8 @@
         "app/routers/access_tokens.py:68",
         "app/routers/access_tokens.py:78",
         "app/routers/access_tokens.py:709",
-        "app/routers/project_tokens.py:109",
-        "app/routers/project_tokens.py:473"
+        "app/routers/project_tokens.py:120",
+        "app/routers/project_tokens.py:486"
       ],
       "statuses": [
         404
@@ -3427,8 +3427,8 @@
     "token_revoked": {
       "sites": [
         "app/routers/access_tokens.py:713",
-        "app/routers/project_tokens.py:430",
-        "app/routers/project_tokens.py:489",
+        "app/routers/project_tokens.py:441",
+        "app/routers/project_tokens.py:503",
         "app/services/access_token.py:739"
       ],
       "statuses": [
@@ -3605,7 +3605,7 @@
     "app/routers/access_tokens.py:595": "e.code",
     "app/routers/access_tokens.py:647": "e.code",
     "app/routers/access_tokens.py:686": "e.code",
-    "app/routers/account_combos.py:219": "e.code",
+    "app/routers/account_combos.py:229": "e.code",
     "app/routers/account_combos.py:77": "e.code",
     "app/routers/asset_packages.py:32": "e.code",
     "app/routers/auth_sessions.py:290": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
@@ -3622,8 +3622,8 @@
     "app/routers/integration.py:1423": "e.code",
     "app/routers/integration.py:1565": "e.code",
     "app/routers/integration.py:522": "e.code",
-    "app/routers/project_credentials.py:211": "_code",
-    "app/routers/project_credentials.py:283": "_code if _msg else 'update_conflict'",
+    "app/routers/project_credentials.py:220": "_code",
+    "app/routers/project_credentials.py:292": "_code if _msg else 'update_conflict'",
     "app/routers/project_scoped.py:92": "e.code",
     "app/routers/query_views.py:114": "e.code",
     "app/routers/query_views.py:165": "e.code",

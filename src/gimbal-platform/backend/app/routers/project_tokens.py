@@ -43,7 +43,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import require_project
+from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.access_token import AccessToken
@@ -94,12 +94,23 @@ def _closed(project_id: int) -> dict[str, HTTPException]:
 
 async def _manage_gate(db: AsyncSession, user, project_id: int,
                        key: str) -> Project:
-    """令牌面管理门,走统一门:查看 ``token.read``、签发类 ``token.manage``、
-    吊销 ``token.revoke``(表 C:项目管理员;Admin+ 不旁路)。签发类是扩张,
-    归档起冻结(D6);吊销是收缩,归档后仍可;删除流程中管理面封闭。
-    非成员 404;成员非管理员 403 ``behavior_forbidden``(先权限后状态)。"""
+    """令牌面管理门(读),走统一门:查看 ``token.read``(表 C:项目管理员;
+    Admin+ 不旁路)。非成员 404;成员非管理员 403 ``behavior_forbidden``
+    (先权限后状态)。签发类与吊销走 :func:`_manage_gate_write` —— 读 / 写
+    各走各的函数,不在一个函数里按形参分叉:写点锁内重验的静态守卫按路径看
+    每个写端点的出口,合在一起分不清。"""
     return await require_project(db, user, project_id, key,
                                  closed=_closed(project_id))
+
+
+async def _manage_gate_write(db: AsyncSession, user, project_id: int,
+                             key: str) -> Project:
+    """令牌面管理门(写;写点锁内重验):签发类 ``token.manage``、吊销
+    ``token.revoke``(表 C:项目管理员;Admin+ 不旁路)。签发类是扩张,归档起
+    冻结(D6);吊销是收缩,归档后仍可;删除流程中管理面封闭。与读面同一道
+    门,过门之后立刻锁内重验 —— 锁紧跟在门后,持有到请求的事务结束。"""
+    return await require_project_write(db, user, project_id, key,
+                                       closed=_closed(project_id))
 
 
 async def _get_ptoken(db: AsyncSession, proj: Project, tid: int) -> AccessToken:
@@ -217,7 +228,7 @@ async def create_project_token(
     body: ProjectTokenCreateIn, user: CurrentUser, db: DbSession,
     project_id: int,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     principal_id = body.principalId or user.id
     if not await _is_project_admin(db, proj.id, principal_id):
         raise _bad("holder_not_project_admin",
@@ -294,7 +305,7 @@ async def renew_project_token(
     body: pt.TokenRenewIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.renew_core(db, user, tok, body)
     await _project_audit(db, user, proj, "renew", tok)
@@ -305,7 +316,7 @@ async def renew_project_token(
 async def regenerate_project_token(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.regenerate_core(db, user, tok)
     await _project_audit(db, user, proj, "regenerate", tok)
@@ -317,7 +328,7 @@ async def put_project_token_scope(
     body: pt.ScopeIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId, dryRun: bool = False,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.put_scope_core(db, user, tok, body, dry_run=dryRun)
     if not dryRun:
@@ -330,7 +341,7 @@ async def put_project_token_callback(
     body: pt.CallbackIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.put_callback_core(db, user, tok, body)
     await _project_audit(db, user, proj, "callback", tok)
@@ -341,7 +352,7 @@ async def put_project_token_callback(
 async def rotate_project_token_secret(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.rotate_secret_core(db, user, tok)
     await _project_audit(db, user, proj, "rotate_secret", tok)
@@ -352,7 +363,7 @@ async def rotate_project_token_secret(
 async def revoke_project_token(
     user: CurrentUser, db: DbSession, project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.revoke")
+    proj = await _manage_gate_write(db, user, project_id, "token.revoke")
     tok = await _get_ptoken(db, proj, tid)
     out = await pt.revoke_core(db, user, tok)
     await _project_audit(db, user, proj, "revoke", tok)
@@ -424,7 +435,7 @@ async def rebind_holder(
     body: HolderIn, user: CurrentUser, db: DbSession,
     project_id: int, tid: TokenId,
 ) -> dict:
-    proj = await _manage_gate(db, user, project_id, "token.manage")
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
     tok = await _get_ptoken(db, proj, tid)
     if tok.revoked_at is not None:
         raise _bad(at.ERR_TOKEN_REVOKED, "令牌已吊销(终态只读)", 409)
@@ -466,13 +477,15 @@ async def _pending_gate(db: AsyncSession, user, project_id: int,
     可见性(被移出项目 → 404)→ 容器约束 → 上界(接任 ``token.hold`` = 现任
     项目管理员;拒绝 ``token.holder.decline`` 是行级管辖,不要求管理员资格
     —— 行事实已在上面核对,故 ``row_ok``)→ 生命周期(接任是扩张,归档起
-    冻结;拒绝是收缩,归档后仍可)。"""
+    冻结;拒绝是收缩,归档后仍可)。
+
+    接任与拒绝都是写:过门之后立刻锁内重验(写点锁内重验)。"""
     proj = await _load_normal_project(db, project_id)
     tok = await _get_ptoken(db, proj, tid)
     if tok.holder_pending_id != user.id:
         raise _bad("token_not_found", f"令牌不存在: {tid}", 404)
-    await require_project(db, user, project_id, key, closed=_closed(project_id),
-                          row_ok=True)
+    await require_project_write(db, user, project_id, key,
+                                closed=_closed(project_id), row_ok=True)
     return proj, tok
 
 
@@ -482,7 +495,8 @@ async def accept_holder(
 ) -> dict:
     # 现任项目管理员由门判:被降级的接任人 403 behavior_forbidden(此前
     # 409 holder_not_project_admin);提交前成员行锁内的资格复验仍在
-    # _apply_holder(并发下降级 → 409,不变)
+    # _apply_holder —— 过门起本人成员行已上锁,另一事务的降级排在这笔
+    # 之后(写点锁内重验);复验留着兜不经这道锁的写面
     proj, tok = await _pending_gate(db, user, project_id, tid,
                                     key="token.hold")
     if tok.revoked_at is not None:

@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import require_project
+from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.account_combo import AccountCombo
@@ -80,10 +80,20 @@ def _combo_error(e: combo_svc.ComboError) -> HTTPException:
 async def _load_project(
     db: AsyncSession, user: CurrentUser, project_id: int, *, key: str,
 ) -> Project:
-    """统一门(可见性 404 → 公共项目 422 → 表 C ``key`` → 生命周期 409)。
-    ``key``:读面 ``project.read``;改 / 换默认 ``content.write``;删除
-    ``content.delete``。新建走创建门(``resolve_content_target``)。"""
+    """统一门(读;可见性 404 → 公共项目 422 → 表 C ``key`` → 生命周期
+    409)。``key``:读面 ``project.read``。改 / 换默认 / 删除走
+    :func:`_load_project_write`;新建走创建门(``resolve_content_target``)。"""
     return await require_project(db, user, project_id, key, closed=_NO_COMBOS)
+
+
+async def _load_project_write(
+    db: AsyncSession, user: CurrentUser, project_id: int, *, key: str,
+) -> Project:
+    """统一门(写;写点锁内重验):与 :func:`_load_project` 同一道门,过门之后
+    立刻锁内重验。``key``:改 / 换默认 ``content.write``;删除
+    ``content.delete``。读 / 写各走各的函数 —— 写点锁内重验的静态守卫按路径
+    看每个写端点的出口,不在一个函数里按形参分叉。"""
+    return await require_project_write(db, user, project_id, key, closed=_NO_COMBOS)
 
 
 async def _load_combo(
@@ -247,7 +257,7 @@ async def update_account_combo(
     combo_id: Annotated[int, PathParam(ge=1)],
     body: AccountComboUpdate,
 ) -> AccountComboView:
-    await _load_project(db, user, project_id, key="content.write")
+    await _load_project_write(db, user, project_id, key="content.write")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(
@@ -274,7 +284,7 @@ async def set_default_account_combo(
     project_id: Annotated[int, PathParam(ge=1)],
     combo_id: Annotated[int, PathParam(ge=1)],
 ) -> AccountComboView:
-    await _load_project(db, user, project_id, key="content.write")
+    await _load_project_write(db, user, project_id, key="content.write")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(
@@ -294,7 +304,7 @@ async def delete_account_combo(
     project_id: Annotated[int, PathParam(ge=1)],
     combo_id: Annotated[int, PathParam(ge=1)],
 ) -> None:
-    await _load_project(db, user, project_id, key="content.delete")
+    await _load_project_write(db, user, project_id, key="content.delete")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(

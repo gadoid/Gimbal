@@ -23,7 +23,7 @@ from __future__ import annotations
 import pytest
 from app.core import db as db_module
 from app.models.access_token import AccessToken
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from .helpers import mk_normal_project, role_headers
 from .test_migrations import _cfg, _revision, _upgrade_to, temp_schema
@@ -438,8 +438,13 @@ class TestRebind:
 
     async def test_rebind_precommit_recheck_rejects_and_rolls_back(
             self, client, monkeypatch):
-        """提交前资格复验:迁移钩子里并发失格(降级)先赢 → 409,
-        principal 改写 / 模板迁移 / 审计整笔回滚,零部分写入。"""
+        """提交前资格复验:迁移钩子里失格(降级)→ 409,principal 改写 /
+        模板迁移 / 审计整笔回滚,零部分写入。
+
+        失格走请求自己的会话(同一事务)。写点锁内重验之后,换负责人从过门
+        起持有项目行与本人成员行的锁(换给自己:新负责人就是操作者),另一
+        事务的降级提交不进来 —— 只会排队等这笔记完;入口预检之后、提交之前
+        还能失格的,只剩同一事务里的改写。"""
         from app.services import integration_runner as ir
 
         h_a = await role_headers(client, "s6_rc", role="user")
@@ -453,13 +458,10 @@ class TestRebind:
 
         async def _demote_midflight(db, token_id, new_holder):
             # 注入「复验前失格先赢」:迁移钩子返回前把新负责人降级
-            async with db_module.SessionLocal() as s:
-                m = (await s.execute(
-                    select(ProjectMember).where(
-                        ProjectMember.project_id == pid,
-                        ProjectMember.user_id == new_holder))).scalar_one()
-                m.role = ProjectMember.ROLE_MEMBER
-                await s.commit()
+            await db.execute(update(ProjectMember).where(
+                ProjectMember.project_id == pid,
+                ProjectMember.user_id == new_holder).values(
+                role=ProjectMember.ROLE_MEMBER))
 
         monkeypatch.setattr(ir, "rebind_token_templates",
                             _demote_midflight)
@@ -479,7 +481,7 @@ class TestRebind:
             m = (await db.execute(select(ProjectMember.role).where(
                 ProjectMember.project_id == pid,
                 ProjectMember.user_id == uid_b))).scalar_one()
-            assert m == ProjectMember.ROLE_MEMBER   # 降级(另一事务)在
+            assert m == ProjectMember.ROLE_ADMIN     # 同事务的降级随整笔回滚
             audits_after = (await db.execute(select(AuditLog.id).where(
                 AuditLog.resource_type == "project",
                 AuditLog.resource_id == str(pid)))).scalars().all()

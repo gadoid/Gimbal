@@ -43,7 +43,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz import AuthzContext, project_behaviors, subject_of
-from ..authz.gates import require_project
+from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..core.security import fernet_decrypt, fernet_encrypt
@@ -98,12 +98,21 @@ def _closed(project_id: int) -> dict[str, HTTPException]:
 
 
 async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
-    """管理面门(表 C ``credential.manage``:项目管理员;归档起冻结凭证
-    管理写 —— 评审四轮 P1-2,凭证是执行配置)。非成员 404;成员非管理员
-    403 ``behavior_forbidden``;顺序是先权限后状态(评审五轮 P2-1:不可见
-    的项目恒 404,归档态不当成存在性探针)。"""
+    """管理位门(读;拨测用。表 C ``credential.manage``:项目管理员;Admin+ 不
+    旁路)。非成员 404;成员非管理员 403 ``behavior_forbidden``;顺序是先权限
+    后状态(评审五轮 P2-1:不可见的项目恒 404,归档态不当成存在性探针)。
+    写端点走 :func:`_manage_gate_write` —— 读 / 写各走各的函数:写点锁内
+    重验的静态守卫按路径看每个写端点的出口,拨测不该被带上锁。"""
     return await require_project(db, user, project_id, "credential.manage",
                                  closed=_closed(project_id))
+
+
+async def _manage_gate_write(db: AsyncSession, user, project_id: int) -> Project:
+    """管理面门(写;写点锁内重验。表 C ``credential.manage``:项目管理员;归档
+    起冻结凭证管理写 —— 评审四轮 P1-2,凭证是执行配置)。与读面同一道门,过门
+    之后立刻锁内重验。"""
+    return await require_project_write(db, user, project_id, "credential.manage",
+                                       closed=_closed(project_id))
 
 
 # r6 小项闸已上提单源(_password_gate;本地名经由顶部 import 保留)
@@ -175,7 +184,7 @@ async def create_project_credential(
     payload: AuthAccountCreateIn, user: CurrentUser, db: DbSession,
     project_id: int,
 ) -> AuthAccountOut:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate_write(db, user, project_id)
     _require_maskable_password(payload.password)
     if await db.get(Environment, payload.env_id) is None:
         raise HTTPException(
@@ -230,7 +239,7 @@ async def set_default_project_credential(
     user: CurrentUser, db: DbSession, project_id: int,
     cid: Annotated[int, PathParam(ge=1)],
 ) -> AuthAccountOut:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
     await _set_default(db, a)
     await db.commit()
@@ -245,7 +254,7 @@ async def patch_project_credential(
     payload: AuthAccountPatchIn, user: CurrentUser, db: DbSession,
     project_id: int, cid: Annotated[int, PathParam(ge=1)],
 ) -> AuthAccountOut:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
     _require_maskable_password(payload.password)
     if "system" in payload.model_fields_set:
@@ -293,7 +302,7 @@ async def delete_project_credential(
     user: CurrentUser, db: DbSession, project_id: int,
     cid: Annotated[int, PathParam(ge=1)],
 ) -> None:
-    proj = await _manage_gate(db, user, project_id)
+    proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
     snapshot = SimpleNamespace(
         id=a.id, system=a.system, username=a.username)

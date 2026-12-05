@@ -386,24 +386,13 @@ def _half_locked(modules: dict | None = None) -> list[str]:
 
 
 #: 尚未接入锁内重验的写端点:模块短名 → 处理函数名。接入一处删一行。
-#: (写点锁内重验第二步:project_scoped 的薄路由与创建门薄壳;第三步:集成模板)
+#: (写点锁内重验第二步:project_scoped 的薄路由与创建门薄壳;第三步:集成模板;
+#: 第四步:令牌 / 凭证 / 账户组合)
 UNLOCKED: dict[str, set[str]] = {
-    "account_combos": {"update_account_combo", "set_default_account_combo",
-                       "delete_account_combo"},
     "adaptations": {"open_carry_batch", "create_op", "apply_op", "skip_op",
                     "patch_op", "rollback_batch"},
-    "project_credentials": {"create_project_credential",
-                            "set_default_project_credential",
-                            "patch_project_credential",
-                            "delete_project_credential",
-                            "test_project_credential"},
     "project_promotions": {"create_promotion", "approve_promotion",
                            "reject_promotion"},
-    "project_tokens": {"create_project_token", "renew_project_token",
-                       "regenerate_project_token", "put_project_token_scope",
-                       "put_project_token_callback",
-                       "rotate_project_token_secret", "revoke_project_token",
-                       "rebind_holder", "accept_holder", "decline_holder"},
 }
 
 #: 被算成带锁、但仍有「过了门没上锁」路径的写端点:(模块短名, 处理函数名) →
@@ -420,6 +409,7 @@ UNLOCKED_PATHS: dict[tuple[str, str], str] = {
 READ_LIKE: dict[tuple[str, str], str] = {
     ("account_combos", "probe_account_combo_context"): "账户组合的上下文探针:纯读",
     ("integration", "subscription_preview"): "订阅确认前的预览:纯读",
+    ("project_credentials", "test_project_credential"): "拨测:用项目凭据探实例登录口,不落库",
     ("project_promotions", "analyze"): "析出分析:发起加入前的预览,不落库",
     ("project_scoped", "import_project_scenario_precheck"): "导入预检:纯读",
 }

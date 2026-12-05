@@ -112,6 +112,34 @@ _SCOPED = [
     ("rd-delete", "DELETE", "/report-definitions/999993", None, "content.delete", None),
     ("xc-create", "POST", "/exec-configs", {"name": "wl-xc"},
      "exec_config.manage", None),
+    # 第四步:令牌 / 凭证 / 账户组合。按 id 寻址的写面用不存在的行做探针 ——
+    # 门与锁在取行之前,锁之后才 404
+    ("tk-create", "POST", "/tokens", {"name": "wl-tok"}, "token.manage", None),
+    ("tk-renew", "POST", "/tokens/999993/renew", {"ttlDays": 30},
+     "token.manage", None),
+    ("tk-regenerate", "POST", "/tokens/999993/regenerate", None,
+     "token.manage", None),
+    ("tk-scope", "PUT", "/tokens/999993/scope", {}, "token.manage", None),
+    ("tk-callback", "PUT", "/tokens/999993/callback", {}, "token.manage", None),
+    ("tk-rotate", "POST", "/tokens/999993/callback-secret/rotate", None,
+     "token.manage", None),
+    ("tk-revoke", "DELETE", "/tokens/999993", None, "token.revoke", None),
+    ("tk-rebind", "PUT", "/tokens/999993/holder", {"userId": 1},
+     "token.manage", None),
+    ("cred-create", "POST", "/credentials",
+     {"system": "wl", "envId": 999993, "username": "wl", "password": "wl-pass"},
+     "credential.manage", None),
+    ("cred-default", "POST", "/credentials/999993/default", None,
+     "credential.manage", None),
+    ("cred-patch", "PATCH", "/credentials/999993", {}, "credential.manage", None),
+    ("cred-delete", "DELETE", "/credentials/999993", None,
+     "credential.manage", None),
+    ("ac-patch", "PATCH", "/account-combos/999993", {"description": "wl"},
+     "content.write", None),
+    ("ac-default", "POST", "/account-combos/999993/set-default", None,
+     "content.write", None),
+    ("ac-delete", "DELETE", "/account-combos/999993", None, "content.delete",
+     None),
 ]
 
 
@@ -196,6 +224,59 @@ async def test_exec_config_row_writes_lock_their_project(
     assert r.status_code < 500, r.text
     assert (pid, "exec_config.manage", None) in lock_log, (r.status_code, r.text,
                                                            lock_log)
+
+
+async def _seed_pending_token(pid: int, principal_name: str,
+                              pending_uid: int) -> int:
+    """在项目里造一枚项目令牌:负责人 = principal_name,待接任 = pending_uid。"""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.access_token import AccessToken
+    from app.services import access_token as at
+
+    plain = at.generate_plaintext()
+    async with db_module.SessionLocal() as db:
+        tok = AccessToken(
+            principal_id=await _uid(principal_name), kind=at.PROJECT_KIND,
+            project_id=pid, name="wl-pending",
+            token_hash=at.sha256_hex(plain), token_hint=at.token_hint_of(plain),
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+            holder_pending_id=pending_uid)
+        db.add(tok)
+        await db.commit()
+        return tok.id
+
+
+@pytest.mark.parametrize("face,key", [
+    ("accept", "token.hold"),               # 接任:现任项目管理员(扩张)
+    ("decline", "token.holder.decline"),    # 拒绝:待接任本人即可(收缩)
+])
+async def test_pending_holder_faces_lock_their_project(client, lock_log, face, key):
+    """待接任的两个面:行事实(待接任本人)先于门;过门之后锁内重验。"""
+    await role_headers(client, "wl_hold_principal")              # 造数的负责人
+    holder = await role_headers(client, f"wl_hold_{face}")       # 接任人:项目管理员
+    pid = await mk_normal_project(f"wl-hold-{face}", {f"wl_hold_{face}": _ADMIN})
+    tid = await _seed_pending_token(pid, "wl_hold_principal",
+                                    await _uid(f"wl_hold_{face}"))
+    lock_log.clear()
+
+    r = await client.post(f"/api/projects/{pid}/tokens/{tid}/holder/{face}",
+                          headers=holder)
+
+    assert r.status_code == 200, r.text
+    assert (pid, key, None) in lock_log, (r.status_code, r.text, lock_log)
+
+
+async def test_credential_probe_does_not_lock(client, lock_log):
+    """拨测是纯读(用项目凭据探实例登录口,不落库):过管理位的门,不上锁。"""
+    headers = await role_headers(client, "wl_cred_probe")
+    pid = await mk_normal_project("wl-cred-probe", {"wl_cred_probe": _ADMIN})
+
+    r = await client.post(f"/api/projects/{pid}/credentials/999993/test",
+                          headers=headers)
+
+    assert r.status_code == 404, r.text                     # 探针:不存在的凭证
+    assert lock_log == []
 
 
 # ── 集成模板的写端点(写点锁内重验第三步)─────────────────────────────
