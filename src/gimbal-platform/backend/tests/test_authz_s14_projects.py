@@ -178,10 +178,11 @@ class TestProjectCrud:
         # Admin+ 旁路,普通用户同样不可见)
         assert (await client.delete(
             f"/api/projects/{pid}", headers=h_usr)).status_code == 404
-        # 成员管理员但无 ops.write → 403(授权删除面,§4/§6)
+        # 成员管理员但无 ops.write → 403(表 C ``project.delete`` 普通项目列
+        # 的第二签;旧码 capability_forbidden 随授权体系切片 1b 并入权限步)
         r = await client.delete(f"/api/projects/{pid}", headers=h_pa)
         assert r.status_code == 403, r.text
-        assert r.json()["detail"]["code"] == "capability_forbidden"
+        assert r.json()["detail"]["code"] == "behavior_forbidden"
         # 成员管理员 ∧ Admin+ → 清空后删除 204;详情随项目消失
         r = await client.delete(f"/api/projects/{pid}", headers=h_admin)
         assert r.status_code == 204, r.text

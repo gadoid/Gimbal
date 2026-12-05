@@ -115,11 +115,12 @@ async def test_member_manage_serialized_on_operator_row(
         await s1.close()
         await s2.close()
 
-    # ② 降级已提交 → pa 的新管理请求被写点重验拒绝
+    # ② 降级已提交 → pa 的新管理请求被写点重验拒绝(表 C 权限步:
+    # behavior_forbidden;旧码 not_project_admin 随授权体系切片 1b 退役)
     r = await client.post(f"/api/projects/{pid}/members",
                           headers=h_pa, json={"userId": out_uid})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "not_project_admin"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
 
 
 async def _uid_by(client: AsyncClient, username: str) -> int:

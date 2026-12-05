@@ -28,8 +28,9 @@ DOORS = frozenset({
     "_project",               # routers/project_scoped.py 统一门
     "_load_visible_project",  # routers/projects.py 可见性门
     "_load_project",          # 存在性装载 + 后随角色/可见性判定
-    "_require_manage",        # 管理面门
-    "_require_manage_locked", # 管理面门（写点锁内重验）
+    "require_project",        # authz/gates.py 统一门(可见性 → 容器不适用
+                              # → 能力门 → 表 C 权限 → 生命周期;切片 1b 起
+                              # 取代 projects.py 的 _require_manage 族)
     "_manage_gate",           # project_tokens / project_credentials
     "_pending_gate",          # project_tokens 负责人换绑三件的前置门
     "can_view_project",       # services/project_access.py 直呼

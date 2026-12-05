@@ -1,0 +1,178 @@
+"""统一门(授权体系实现方案 §4.3):项目级闸只此一处。
+
+``require_project()`` 是项目面上带行为键的端点的入口,顺序固定:
+
+    可见性 404 → 容器不适用 409 → 能力门 403 → 权限 403 → 生命周期 409
+
+* 可见性与列表同源(``project_access.can_view_project``),不可见统一 404,
+  不泄露私有空间的存在性。
+* 「容器不适用」是端点自己登记的资源约束(公共项目不可修改、私有 / 公共
+  项目没有成员……)。它与主体无关 —— 人人都不可能做成,所以排在权限之前,
+  对谁都回同一个 409(方案 §3.4:资源约束由端点判,返回 409)。
+* 能力门沿用 ``capability_forbidden`` 契约(§7 矩阵,模块关闭)。
+* 权限步读表 C:直接命中放行;拒绝回 403 ``behavior_forbidden``,带
+  ``behavior`` 键,与 ``capability_forbidden`` 同形。落进行级管辖
+  (``ROW``)是调用方的编程错误,即刻 ``ValueError`` —— 行级管辖的主体没有
+  项目级门槛可判,放过去等于没判;行上的操作走 ``require_row()``。
+* 生命周期步读表 C 该键的档:冻结回 409 ``project_not_active``。端点可以
+  给一个更具体的码(恢复端点:``project_not_archived``);删除流程中的
+  管理面封闭不看这个覆盖,始终是 ``project_not_active``。
+
+与收编前的一处顺序差异(方案 §4.3):旧管理门对删除中的项目先回 409 再
+判角色,这里先判权限。效果相同 —— 删除管线第一步已撤掉全部成员行,前
+成员本来就 404。
+
+写点的并发保护由 ``lock_project_write()`` 承担:沿用既有锁序(项目行 →
+成员行升序),锁内重读角色与状态,再过一遍权限与生命周期。
+
+本模块不经 ``app.authz`` 包级导出:它依赖 ``services.project_access``,
+而后续切片里 ``project_access`` 的投影要反过来读表 C —— 两头都从包级
+拿就会成环。调用方直接 ``from ..authz.gates import require_project``。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..models.project import Project, ProjectMember
+from ..services.project_access import can_view_project
+from .behaviors import Bound, ProjectScope, bound, frozen
+from .context import AuthzContext
+from .subjects import Subject, subject_of
+
+#: 权限步拒绝时的人话。前端把 ``message`` 直接提示给用户,所以不写成
+#: 「行为 project.update 不可用」这种给开发者看的话。用语按方案 D11:
+#: 项目管理员 / 技术运营,不出现裸的「管理员」。随收编的键补齐。
+_DENIAL_HINTS: dict[str, str] = {
+    "project.read": "只有项目成员可以查看这个项目",
+    "project.update": "只有项目管理员可以修改项目(私有空间为属主)",
+    "project.settings": "只有项目管理员可以修改项目设置(私有空间为属主)",
+    "project.archive": "只有项目管理员可以归档项目(私有空间为属主)",
+    "project.restore": "只有项目管理员可以恢复项目(私有空间为属主)",
+    "project.delete": "只有项目管理员且具备技术运营权限(Admin+)可以删除项目"
+                      "(私有空间为属主)",
+    "member.manage": "只有项目管理员可以管理成员",
+}
+
+_CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)
+
+
+def _not_found(project_id: int) -> HTTPException:
+    return HTTPException(
+        status.HTTP_404_NOT_FOUND,
+        detail={"code": "not_found", "message": f"project not found: {project_id}"})
+
+
+def _forbidden(behavior: str) -> HTTPException:
+    return HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        detail={"code": "behavior_forbidden", "behavior": behavior,
+                "message": _DENIAL_HINTS.get(
+                    behavior, f"没有在这个项目里执行 {behavior} 的权限")})
+
+
+def _frozen(project: Project,
+            specific: Callable[[str], HTTPException] | None = None) -> HTTPException:
+    """生命周期冻结的 409。删除流程中的管理面封闭最具体,不看端点的专用
+    码;``specific`` 是端点自己的异常工厂(入参为项目状态),没有就用通用
+    的 ``project_not_active``。"""
+    if project.status in _CLOSING:
+        return HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "project_not_active",
+                    "message": "项目正在删除流程中,管理面已封闭"})
+    if specific is not None:
+        return specific(project.status)
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "project_not_active",
+                "message": f"项目状态为 {project.status},"
+                           "归档起禁止管理写入(§13.1)"})
+
+
+def _who(subject: Any) -> Subject:
+    return subject if isinstance(subject, Subject) else subject_of(subject)
+
+
+def _check_permission(key: str, who: Subject, project: Project,
+                      ctx: AuthzContext) -> None:
+    verdict = bound(key, who, ProjectScope(project), ctx)
+    if verdict is Bound.ROW:
+        raise ValueError(
+            f"行为 {key} 在{project.kind}项目上由行级管辖,项目级闸无从判起;"
+            "行上的操作走 require_row()")
+    if verdict is Bound.DENY:
+        raise _forbidden(key)
+
+
+async def require_project(
+    db: AsyncSession, subject: Any, project_id: int, key: str, *,
+    capability: str | None = None,
+    closed: Mapping[str, HTTPException] | None = None,
+    frozen_as: Callable[[str], HTTPException] | None = None,
+) -> Project:
+    """可见性 404 → 容器不适用 409 → 能力门 403 → 权限 403 → 生命周期 409。
+
+    ``subject`` 是 ``User``、``Principal`` 或 :class:`Subject`。
+    ``capability`` 是 §7 矩阵里的模块能力名,``None`` 表示不设能力门。
+    ``closed`` 是「容器类型 → 异常」:端点在这些容器里根本不适用。
+    ``frozen_as`` 是生命周期冻结时的专用异常工厂(入参为项目状态);
+    端点在工厂里写字面量的 ``code``,错误码契约扫描才看得见。
+    """
+    who = _who(subject)
+    proj = await db.get(Project, project_id)
+    if proj is None or not await can_view_project(db, who.id, proj):
+        raise _not_found(project_id)
+    if closed and proj.kind in closed:
+        raise closed[proj.kind]
+    if capability is not None:
+        from ..policies import capability_enabled
+
+        if capability_enabled(proj.kind, capability) is not True:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                detail={"code": "capability_forbidden",
+                        "message": f"项目类别 {proj.kind} 未开放能力 "
+                                   f"{capability}(§7 能力矩阵;模块关闭)"})
+    _check_permission(key, who, proj, await AuthzContext.load(db, who))
+    if frozen(key, proj.status):
+        raise _frozen(proj, frozen_as)
+    return proj
+
+
+async def lock_project_write(
+    db: AsyncSession, subject: Any, project: Project, key: str, *,
+    target_user_id: int | None = None,
+    frozen_as: Callable[[str], HTTPException] | None = None,
+) -> None:
+    """写点的锁内重验:先锁项目行,再按 ``user_id`` 升序锁操作者与目标
+    成员行;锁内重读角色与状态,重新过权限与生命周期两步。
+
+    评审二轮 P1-7:操作者自己的成员行加行锁,与并发的降级 / 移除串行 ——
+    锁前读到的角色在写入点可能已经作废。P2-8:带上目标行并按 id 排序,
+    两名管理员互改时不会各持己行等对方行(锁环)。P2-5:先锁项目行,把
+    同项目的成员写全序化,并发自降级不会双双越过末位管理员保护。
+
+    会话缓存的角色表是锁前读的,这里不能用;角色一律取锁内的行。"""
+    who = _who(subject)
+    await db.refresh(project, with_for_update=True)
+    roles: dict[int, str] = {}
+    if project.kind == Project.KIND_NORMAL:
+        ids = {who.id} | ({target_user_id} if target_user_id else set())
+        rows = (await db.execute(
+            select(ProjectMember).where(
+                ProjectMember.project_id == project.id,
+                ProjectMember.user_id.in_(ids)).order_by(
+                ProjectMember.user_id).with_for_update())).scalars().all()
+        mine = next((r for r in rows if r.user_id == who.id), None)
+        if mine is None:
+            raise _not_found(project.id)     # 锁前锁后之间被移出:与不可见同口径
+        roles[project.id] = mine.role
+    _check_permission(key, who, project, AuthzContext(
+        project_roles=roles, private_project_ids=frozenset(), public_project_id=None))
+    if frozen(key, project.status):
+        raise _frozen(project, frozen_as)

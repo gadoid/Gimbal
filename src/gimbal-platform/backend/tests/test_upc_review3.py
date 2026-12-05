@@ -178,7 +178,9 @@ async def test_project_patch_delete_locked_reverify(client: AsyncClient):
     r = await client.patch(f"/api/projects/{pid}", headers=h_pa,
                            json={"description": "偷改"})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "not_project_admin"
+    # 表 C 权限步的码(旧码 not_project_admin 随授权体系切片 1b 退役)
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    assert r.json()["detail"]["behavior"] == "project.update"
     r = await client.delete(f"/api/projects/{pid}", headers=h_pa)
     assert r.status_code == 403, r.text
 

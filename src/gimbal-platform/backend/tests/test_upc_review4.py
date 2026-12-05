@@ -365,7 +365,8 @@ async def test_save_and_repair_concurrent_no_500(client: AsyncClient):
 # ── P2-8:成员管理在途并发(真交错,无死锁 500)─────────────────────
 
 def _barrier_lock(monkeypatch):
-    """评审五轮 P2-6:锁交错 barrier —— 包装 ``_require_manage_locked``:
+    """评审五轮 P2-6:锁交错 barrier —— 包装 ``lock_project_write``(统一门
+    的锁内重验,授权体系切片 1b 之前是 ``_require_manage_locked``):
     第 1 个调用者锁到手后挂起(事务不提交 → 行/项目锁不释放);第 2+
     个调用者**入场即上报**(随即真阻塞在锁上)。主测据此编排确定性
     交错:「一方持锁、另一方等待」,不再依赖裸 gather 的巧合时序。"""
@@ -375,19 +376,19 @@ def _barrier_lock(monkeypatch):
     a_locked = asyncio.Event()
     b_entered = asyncio.Event()
     release = asyncio.Event()
-    real_lock = projects_mod._require_manage_locked
+    real_lock = projects_mod.lock_project_write
 
-    async def barrier(db, user, project, *, target_user_id=None):
+    async def barrier(db, user, project, key, **kwargs):
         calls["n"] += 1
         n = calls["n"]
         if n > 1:
             b_entered.set()          # 后到者已入场,即将阻塞在锁上
-        await real_lock(db, user, project, target_user_id=target_user_id)
+        await real_lock(db, user, project, key, **kwargs)
         if n == 1:
             a_locked.set()           # 先到者持锁、事务未提交
             await asyncio.wait_for(release.wait(), 10)
 
-    monkeypatch.setattr(projects_mod, "_require_manage_locked", barrier)
+    monkeypatch.setattr(projects_mod, "lock_project_write", barrier)
     return a_locked, b_entered, release
 
 

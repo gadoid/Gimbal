@@ -1393,8 +1393,9 @@ export interface ProjectSettingsOut {
 }
 
 // 默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。
-// 写门 = 项目管理面 + ``project_default_environment`` 能力(§7:Public
-// 关闭,显式 403 ``capability_forbidden``,不给治理旁路)。
+// 写门 = 项目设置的行为键 ``project.settings`` + §7 能力门的
+// ``project_default_environment``(Public 关闭,显式 403
+// ``capability_forbidden``,不给治理旁路)。
 export interface ProjectSettingsPatchIn {
   defaultEnvironmentId?: number | null
 }

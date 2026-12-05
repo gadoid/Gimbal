@@ -1,0 +1,303 @@
+"""统一门(授权体系实现方案 §4.3):``require_project()`` 与
+``lock_project_write()``。
+
+端点层面的行为由 HTTP 特征网格钉住(``test_authz_gates_grid.py``:11 种
+身份 × 8 种容器状态,逐格对表 C)。这里钉门自己的机制 —— 网格够不到、
+或者网格过了也不代表机制还在的几处:
+
+* 顺序:容器不适用先于权限;能力门先于权限;权限先于生命周期;
+* 三态:落进行级管辖即刻 ``ValueError``(方案 9.6),不静默放行也不静默
+  拒绝;
+* 生命周期冻结的码:删除流程中的封闭优先于端点的专用码;
+* 锁内重验读的是锁内的行,不是锁前读进会话缓存的角色与状态(P1-7 /
+  P2-5 / R3-7 要堵的竞态)。
+
+竞态用两个会话真造:会话 A 过门之后,会话 B 提交降级 / 移除 / 归档,
+再看 A 的锁内重验。不改代码时全绿;把重验拿掉、或改读缓存,对应的
+测试必须转红。
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from app.authz import Subject
+from app.authz import gates as G
+from app.authz.gates import lock_project_write, require_project
+from app.core import db as db_module
+from app.models.project import Project, ProjectMember
+from app.models.user import User
+from app.routers import projects
+from app.services.access_token import Principal
+from fastapi import HTTPException, status
+from sqlalchemy import delete, select, update
+
+from tests.helpers import mk_normal_project, mk_user_with_space, role_headers
+
+
+async def _uid(username: str) -> int:
+    async with db_module.SessionLocal() as db:
+        return (await db.execute(
+            select(User.id).where(User.username == username))).scalar_one()
+
+
+async def _public_pid() -> int:
+    async with db_module.SessionLocal() as db:
+        return (await db.execute(
+            select(Project.id).where(Project.kind == Project.KIND_PUBLIC))
+        ).scalar_one()
+
+
+def _codes(exc: pytest.ExceptionInfo[HTTPException]) -> tuple[int, str | None]:
+    detail = exc.value.detail
+    return exc.value.status_code, detail.get("code") if isinstance(detail, dict) else None
+
+
+# ── 顺序 ─────────────────────────────────────────────────────────────
+
+async def test_container_closed_is_answered_before_permission(client):
+    """「公共项目不可修改」与主体无关:没有技术运营权限的人拿到的也是
+    同一个 409,而不是「你没有资格」的 403。不登记容器约束时,同一个人
+    才落到权限步。"""
+    await role_headers(client, "gt_plain")
+    pid = await _public_pid()
+    closed = {Project.KIND_PUBLIC: HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "public_project_protected", "message": "公共项目不可修改"})}
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_plain"))
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, user, pid, "project.update", closed=closed)
+        assert _codes(e) == (409, "public_project_protected")
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, user, pid, "project.update")
+        assert _codes(e) == (403, "behavior_forbidden")
+        assert e.value.detail["behavior"] == "project.update"
+        assert "项目管理员" in e.value.detail["message"]      # 给人看的提示
+
+
+async def test_capability_gate_precedes_permission(client):
+    """§7 能力矩阵关闭的容器,任何人(含平台 admin)都是能力门的
+    ``capability_forbidden`` —— 前端按这个码分支,不因主体而异。"""
+    await role_headers(client, "gt_ops", role="admin")
+    pid = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_ops"))
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, user, pid, "project.settings",
+                                  capability="project_default_environment")
+        assert _codes(e) == (403, "capability_forbidden")
+
+
+async def test_permission_precedes_lifecycle(client):
+    """先判权限再判状态:没有资格的人拿到 403,即使项目同时处于冻结态。"""
+    await mk_user_with_space("gt_reader")
+    pid = await mk_normal_project("gt-perm-first", {"gt_reader": ProjectMember.ROLE_USER})
+    async with db_module.SessionLocal() as db:
+        await db.execute(update(Project).where(
+            Project.id == pid).values(status=Project.STATUS_ARCHIVED))
+        await db.commit()
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_reader"))
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, user, pid, "project.update")
+        assert _codes(e) == (403, "behavior_forbidden")
+        # 同一个人命中谓词的键(``execute``:任意成员,扩张档)才走到生命
+        # 周期步,拿到的是 409
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, user, pid, "execute")
+        assert _codes(e) == (409, "project_not_active")
+
+
+# ── 三态 ─────────────────────────────────────────────────────────────
+
+async def test_row_governed_behavior_is_a_programming_error(client):
+    """落进行级管辖的行为没有项目级门槛可判:即刻 ``ValueError``,不放行
+    也不当成拒绝。主体直接命中谓词的(``pa``)照常放行。"""
+    await role_headers(client, "gt_row_plain")
+    await role_headers(client, "gt_row_ops", role="admin")
+    pid = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        plain = await db.get(User, await _uid("gt_row_plain"))
+        with pytest.raises(ValueError, match="行级管辖"):
+            await require_project(db, plain, pid, "content.delete")
+        ops = await db.get(User, await _uid("gt_row_ops"))
+        assert (await require_project(db, ops, pid, "content.delete")).id == pid
+
+
+async def test_unknown_key_or_missing_project(client):
+    await role_headers(client, "gt_missing")
+    pid = await _public_pid()
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_missing"))
+        with pytest.raises(KeyError, match="表 C 未登记"):
+            await require_project(db, user, pid, "project.teleport")
+        with pytest.raises(HTTPException) as e:
+            await require_project(db, user, 10 ** 9, "project.read")
+        assert _codes(e) == (404, "not_found")
+
+
+async def test_subject_accepts_user_principal_or_subject(client):
+    """``User``、``Principal``、``Subject`` 三种入参同一个结论。"""
+    uid = await mk_user_with_space("gt_three")
+    pid = await mk_normal_project("gt-three", {"gt_three": ProjectMember.ROLE_ADMIN})
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, uid)
+        principal = Principal(user=user, identity_mode="personal")
+        subject = Subject(id=uid, platform_role="user")
+        for who in (user, principal, subject):
+            assert (await require_project(db, who, pid, "member.manage")).id == pid
+        with pytest.raises(ValueError, match="platform role"):
+            await require_project(db, SimpleNamespace(id=uid, role="root"),
+                                  pid, "member.manage")
+
+
+# ── 生命周期冻结的码 ──────────────────────────────────────────────────
+
+def _restore_not_archived(project_status: str) -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "project_not_archived",
+                "message": f"项目状态为 {project_status},仅归档项目可恢复"})
+
+
+def test_frozen_code_prefers_closing_over_endpoint_specific():
+    """端点的专用码只在「删除流程之外」的冻结态生效;删除流程中的管理面
+    封闭更具体,始终是 ``project_not_active``。"""
+    active = SimpleNamespace(status=Project.STATUS_ACTIVE)
+    archived = SimpleNamespace(status=Project.STATUS_ARCHIVED)
+    for proj in (active, archived):
+        exc = G._frozen(proj, _restore_not_archived)
+        assert (exc.status_code, exc.detail["code"]) == (409, "project_not_archived")
+        assert proj.status in exc.detail["message"]
+    for status_value in (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED):
+        exc = G._frozen(SimpleNamespace(status=status_value), _restore_not_archived)
+        assert (exc.status_code, exc.detail["code"]) == (409, "project_not_active")
+        assert "删除流程" in exc.detail["message"]
+    # 没有专用码的端点:通用的 project_not_active,文案带状态
+    exc = G._frozen(archived)
+    assert (exc.status_code, exc.detail["code"]) == (409, "project_not_active")
+    assert "archived" in exc.detail["message"]
+
+
+# ── 锁内重验:读锁内的行,不读会话缓存 ─────────────────────────────────
+
+async def _gate_passed(username: str, pid: int, key: str):
+    """会话 A 过门(角色 / 状态在这时读进会话缓存),返回 (会话, 用户,
+    项目)。会话保持打开,由调用方关闭。"""
+    a = db_module.SessionLocal()
+    try:
+        user = await a.get(User, await _uid(username))
+        proj = await require_project(a, user, pid, key)
+    except BaseException:
+        await a.close()
+        raise
+    return a, user, proj
+
+
+async def test_lock_accepts_when_nothing_changed(client):
+    await mk_user_with_space("gt_keep")
+    pid = await mk_normal_project("gt-keep", {"gt_keep": ProjectMember.ROLE_ADMIN})
+    a, user, proj = await _gate_passed("gt_keep", pid, "member.manage")
+    try:
+        await lock_project_write(a, user, proj, "member.manage")
+    finally:
+        await a.close()
+
+
+async def test_lock_rereads_role_committed_after_the_gate(client):
+    """过门时是项目管理员(会话缓存里也是);提交前被降级 —— 锁内重读
+    到的是降级后的角色,写点拒绝。读缓存就会放行。"""
+    await mk_user_with_space("gt_demoted")
+    await mk_user_with_space("gt_keep2")          # 末位管理员之外的另一名
+    pid = await mk_normal_project("gt-demoted", {"gt_demoted": ProjectMember.ROLE_ADMIN,
+                                                 "gt_keep2": ProjectMember.ROLE_ADMIN})
+    a, user, proj = await _gate_passed("gt_demoted", pid, "member.manage")
+    try:
+        async with db_module.SessionLocal() as b:
+            await b.execute(update(ProjectMember).where(
+                ProjectMember.project_id == pid,
+                ProjectMember.user_id == user.id,
+            ).values(role=ProjectMember.ROLE_MEMBER))
+            await b.commit()
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(a, user, proj, "member.manage")
+        assert _codes(e) == (403, "behavior_forbidden")
+    finally:
+        await a.close()
+
+
+async def test_lock_rejects_member_removed_after_the_gate(client):
+    await mk_user_with_space("gt_removed")
+    await mk_user_with_space("gt_keep3")          # 末位管理员之外的另一名
+    pid = await mk_normal_project("gt-removed", {"gt_removed": ProjectMember.ROLE_ADMIN,
+                                                 "gt_keep3": ProjectMember.ROLE_ADMIN})
+    a, user, proj = await _gate_passed("gt_removed", pid, "member.manage")
+    try:
+        async with db_module.SessionLocal() as b:
+            await b.execute(delete(ProjectMember).where(
+                ProjectMember.project_id == pid,
+                ProjectMember.user_id == user.id))
+            await b.commit()
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(a, user, proj, "member.manage")
+        assert _codes(e) == (404, "not_found")          # 与不可见同口径
+    finally:
+        await a.close()
+
+
+async def test_lock_rereads_status_committed_after_the_gate(client):
+    """过门时项目是 active;提交前被归档 —— 锁内重读到 archived,写点
+    按生命周期档拒绝(归档起禁止管理写入)。"""
+    await mk_user_with_space("gt_arch")
+    pid = await mk_normal_project("gt-arch", {"gt_arch": ProjectMember.ROLE_ADMIN})
+    a, user, proj = await _gate_passed("gt_arch", pid, "project.update")
+    try:
+        assert proj.status == Project.STATUS_ACTIVE
+        async with db_module.SessionLocal() as b:
+            await b.execute(update(Project).where(
+                Project.id == pid).values(status=Project.STATUS_ARCHIVED))
+            await b.commit()
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(a, user, proj, "project.update")
+        assert _codes(e) == (409, "project_not_active")
+    finally:
+        await a.close()
+
+
+# ── 静态守卫:写端点不得漏掉锁内重验 ───────────────────────────────────
+
+def _http_methods(fn: ast.AsyncFunctionDef) -> set[str]:
+    """装饰器 ``@router.patch(...)`` 里的 HTTP 方法(在属性名上,不在参数里)。"""
+    return {
+        deco.func.attr.upper()
+        for deco in fn.decorator_list
+        if isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute)}
+
+
+def test_every_project_write_endpoint_reverifies_inside_the_lock():
+    """``routers/projects.py`` 里每个过 ``require_project`` 的写端点
+    (PATCH / POST / DELETE)都必须接着调 ``lock_project_write``:锁外的
+    判定只是预检,写点的授权以锁内重读的角色与状态为准(R3-7 / P1-7 /
+    P2-5)。顺序上重验须在过门之后。"""
+    tree = ast.parse(Path(projects.__file__).read_text(encoding="utf-8"))
+    missing, out_of_order = [], []
+    for fn in tree.body:
+        if not isinstance(fn, ast.AsyncFunctionDef):
+            continue
+        if not _http_methods(fn) & {"PATCH", "POST", "DELETE"}:
+            continue
+        order = [n.func.id for n in ast.walk(fn)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                 and n.func.id in ("require_project", "lock_project_write")]
+        if order and order[0] == "require_project" and "lock_project_write" not in order:
+            missing.append(fn.name)
+        elif order and order[0] == "lock_project_write":
+            out_of_order.append(fn.name)
+    assert not missing, f"写端点没有锁内重验:{missing}"
+    assert not out_of_order, f"锁内重验排在过门之前:{out_of_order}"
+    checked = [fn.name for fn in tree.body if isinstance(fn, ast.AsyncFunctionDef)
+               and _http_methods(fn) & {"PATCH", "POST", "DELETE"}]
+    assert "patch_project" in checked and "remove_member" in checked   # 守卫自检:确实扫到了

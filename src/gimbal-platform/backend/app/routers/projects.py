@@ -7,17 +7,19 @@
   ``services.project_access.visible_projects_clause`` —— 私有空间仅
   所有者可见,**Admin+ 不旁路**(AC-51;§6「Private 其他用户(含
   平台管理员)」全否)。不可见统一 404,不泄露存在性。
-* **管理面**(§6/AC-51:与可见性同源,无普通项目旁路):private =
-  所有者(owner_id,无成员行;Admin+ 不旁路);normal = 项目成员管理员
-  (D1:Admin+ 非成员不旁路 —— 看不到的项目管理面同样 404);public =
-  仅 Admin+(系统治理)。项目管理员(role=admin)管理本项目成员;
-  **末位项目管理员保护** —— 最后一个有效 admin 不能被移除或降级
-  (与 DB 触发器同口径:在职 ∧ 非系统;API 预检同源,不再撞 500)。
+* **管理面**(§6/AC-51:与可见性同源,无普通项目旁路):规则在表 C
+  (``app/authz/behaviors.py``,授权体系实现方案 §3.4),端点只声明行为键,
+  门走 ``authz.gates.require_project`` —— 可见性 404 → 容器不适用 409 →
+  能力门 403 → 权限 403 → 生命周期 409。private = 所有者(owner_id,无
+  成员行;Admin+ 不旁路);normal = 项目成员管理员(D1:Admin+ 非成员不
+  旁路 —— 看不到的项目管理面同样 404);公共项目的治理格只登记给平台
+  admin。项目管理员(role=admin)管理本项目成员;**末位项目管理员保护**
+  —— 最后一个有效 admin 不能被移除或降级(与 DB 触发器同口径:在职 ∧
+  非系统;API 预检同源,不再撞 500)。
 * **删除**:private = 所有者,默认空间受专门闸保护(§4);normal =
-  项目成员管理员 ∧ Admin+(§6 投影 ``project.delete = is_ops`` 于
-  管理员分支 —— 授权删除面与授权创建同口径),有内容 409
-  ``project_not_empty``(不做级联删除);历史台账行(资产导入台账/
-  晋升记录)随项目显式清理;公共项目不可删不可改 kind。
+  项目成员管理员 ∧ Admin+(表 C ``project.delete`` 普通项目列的两个签),
+  有内容 409 ``project_not_empty``(不做级联删除);历史台账行(资产
+  导入台账/晋升记录)随项目显式清理;公共项目不可删不可改 kind。
 * **成员关系**:private/public 不落成员行(触发器钉死);普通成员行
   只增不改权限边界:读面由表 B / zone_read_clause 派生。审计:建/删/
   成员变更入审计(admin 面)。
@@ -33,6 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import lock_project_write, require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
 from ..models.project import Project, ProjectMember
@@ -193,106 +196,32 @@ async def _my_role(db: AsyncSession, user, project_id: int) -> str | None:
         ProjectMember.user_id == user.id))).scalar_one_or_none()
 
 
-async def _require_manage(
-    db: AsyncSession, user, project: Project,
-) -> None:
-    """管理面门(§6/AC-51:与可见性同源,无普通项目旁路):
-    私有 = 所有者(Admin+ 不旁路,他人不可见 → 404);
-    普通 = 项目成员管理员(D1:Admin+ 非成员不旁路 —— 列表/详情看不到
-    的项目,管理面同样 404;成员但非项目管理员 403);
-    公共 = Admin+(平台治理;public 不落成员行)。
-    0076(§13.1:Deleting 起禁止新写入/授权):deleting / delete_failed
-    一律 409 ``project_not_active``(删除管线期管理面封闭;archived
-    维持既有语义 —— 归档冻结的是表 B 写/执行面,由各自入口闸管)。"""
-    if project.status in (Project.STATUS_DELETING,
-                          Project.STATUS_DELETE_FAILED):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "project_not_active",
-                    "message": "项目正在删除流程中,管理面已封闭"})
-    if project.kind == Project.KIND_PRIVATE:
-        if project.owner_id != user.id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "not_found",
-                        "message": f"project not found: {project.id}"})
-        return
-    if project.kind == Project.KIND_PUBLIC:
-        if not has_capability(user, "ops.write"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"code": "capability_forbidden",
-                        "message": "公共项目治理需要技术运营权限(Admin+)"})
-        return
-    my_role = await _my_role(db, user, project.id)
-    if my_role == ProjectMember.ROLE_ADMIN:
-        return
-    if my_role is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "not_found",
-                    "message": f"project not found: {project.id}"})
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail={"code": "not_project_admin",
-                "message": "只有项目管理员能管理项目"})
+def _public_protected(message: str) -> dict[str, HTTPException]:
+    """公共项目是平台治理对象:恒 active、不可修改 / 归档 / 恢复 / 删除。
+    这是不进表 C 的资源约束(方案 §3.4),由端点判、返回 409;与主体无关,
+    所以登记为「容器不适用」排在权限之前 —— 平台 admin 与普通用户拿到
+    同一个回答。"""
+    return {Project.KIND_PUBLIC: HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "public_project_protected", "message": message})}
 
 
-async def _require_manage_locked(
-    db: AsyncSession, user, project: Project,
-    *, target_user_id: int | None = None,
-) -> None:
-    """评审二轮 P1-7(TOCTOU):管理**写点**的角色重验 —— 操作者自己的
-    成员行 ``SELECT ... FOR UPDATE``,与并发的降级/移除同锁串行;锁内
-    读到的角色才是写入点的真实授权(修前检查-写入间的降级窗口可让
-    在途请求完成成员变更)。仅 normal 项目有成员行;公共项目治理走
-    ops.write(无成员行,上游已判),私有空间属主单判。
-
-    评审四轮 P2-8:``target_user_id`` 提供时,操作者与**目标**行按
-    ``user_id`` 升序一次锁定 —— 目标行随写获取的旧法在两名管理员
-    互改时各持己行等对方行,可成锁环(死锁,一方 40P01 500)。
-    固定全序锁 = 串行化且无环。
-
-    评审五轮 P2-5:成员写点**先锁项目行** —— 两名管理员并发自降级/
-    自移除时各只锁己行,都读到「还有两名管理员」双双放行,后提交者
-    撞延迟约束触发器 ``trg_project_member_admin_invariant`` → 未映射
-    500。项目行锁把同项目的成员写全序化:后到者在锁内重读到前者已
-    提交的降级,末位保护按真实计数拒绝。锁序 projects → project_members
-    全仓一致(project_tokens 治理面同样先锁项目行),无环。"""
-    if project.kind != Project.KIND_NORMAL:
-        return
-    await db.refresh(project, with_for_update=True)
-    ids = {user.id}
-    if target_user_id:
-        ids.add(target_user_id)
-    rows = (await db.execute(
-        select(ProjectMember).where(
-            ProjectMember.project_id == project.id,
-            ProjectMember.user_id.in_(ids)).order_by(
-            ProjectMember.user_id).with_for_update()
-    )).scalars().all()
-    mine = next((r for r in rows if r.user_id == user.id), None)
-    if mine is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "not_found",
-                    "message": f"project not found: {project.id}"})
-    if mine.role != ProjectMember.ROLE_ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "not_project_admin",
-                    "message": "只有项目管理员能管理项目"})
+def _no_members(message: str) -> dict[str, HTTPException]:
+    """「private / public 不落成员行」(§4/§20,库层触发器兜底直写)——
+    只有 normal 有成员概念。同样是与主体无关的资源约束,先于权限。"""
+    return {kind: HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "project_kind_no_members", "message": message})
+        for kind in (Project.KIND_PRIVATE, Project.KIND_PUBLIC)}
 
 
-def _require_active(project: Project) -> None:
-    """评审三轮 R3-6:归档起禁止**管理写入**(§13.1;创建闸同码
-    ``project_not_active``,409)。读面与删除治理面不在此列。"""
-    if project.status != Project.STATUS_ACTIVE:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "project_not_active",
-                    "message": f"项目状态为 {project.status},"
-                               "归档起禁止管理写入(§13.1)"})
+def _restore_not_archived(project_status: str) -> HTTPException:
+    """恢复端点在生命周期冻结时的专用码:比 ``project_not_active`` 具体。
+    ``code`` 写成字面量,错误码契约扫描才看得见。"""
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "project_not_archived",
+                "message": f"项目状态为 {project_status},仅归档项目可恢复"})
 
 
 async def _member_count(db: AsyncSession, project_id: int) -> int:
@@ -412,9 +341,10 @@ async def create_project(
 
 
 def _can_manage(user, proj: Project, my_role: str | None) -> bool:
-    """管理权(与 ``_require_manage`` 同口径):私有 = 所有者;
-    普通 = 项目成员管理员(Admin+ 非成员不旁路,D1/§6);公共 = Admin+。
-    评审四轮 P1-1:归档起管理写冻结 —— 投影与闸同收敛(§13.1)。"""
+    """管理权(``ProjectOut.canManage``,旧投影;切片 1g 换成表 C 的
+    ``behaviors``):私有 = 所有者;普通 = 项目成员管理员(Admin+ 非成员
+    不旁路,D1/§6);公共 = Admin+。评审四轮 P1-1:归档起管理写冻结 ——
+    投影与闸同收敛(§13.1)。"""
     if proj.status != Project.STATUS_ACTIVE:
         return False
     if proj.kind == Project.KIND_PRIVATE:
@@ -690,15 +620,9 @@ async def get_project(
 async def patch_project(
     user: CurrentUser, db: DbSession, project_id: int, body: ProjectPatchIn,
 ) -> ProjectOut:
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    await _require_manage_locked(db, user, proj)      # R3-7 写点重验
-    _require_active(proj)                             # R3-6 归档闸
-    if proj.kind == Project.KIND_PUBLIC:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "public_project_protected",
-                    "message": "公共项目不可修改"})
+    proj = await require_project(db, user, project_id, "project.update",
+                                 closed=_public_protected("公共项目不可修改"))
+    await lock_project_write(db, user, proj, "project.update")   # R3-7 写点重验
     if body.name is not None and body.name != proj.name:
         proj.name = body.name
         try:
@@ -745,24 +669,14 @@ async def _settings_out(db: AsyncSession, proj: Project) -> ProjectSettingsOut:
 
 class ProjectSettingsPatchIn(BaseModel):
     """默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。
-    写门 = 项目管理面 + ``project_default_environment`` 能力(§7:Public
-    关闭,显式 403 ``capability_forbidden``,不给治理旁路)。"""
+    写门 = 项目设置的行为键 ``project.settings`` + §7 能力门的
+    ``project_default_environment``(Public 关闭,显式 403
+    ``capability_forbidden``,不给治理旁路)。"""
 
     defaultEnvironmentId: int | None = Field(default=None, ge=1)
 
 
-async def _require_settings_capability(proj: Project) -> None:
-    """§7 能力门(模块面,GET/PATCH 同闸):``project_default_environment``
-    关闭的容器(Public)整个 settings 模块 403 —— M4 以该码判定「模块
-    能力未开」(计划切片 10),与项目失效(404)分开。"""
-    from ..policies import capability_enabled
-
-    if capability_enabled(proj.kind, "project_default_environment") is not True:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "capability_forbidden",
-                    "message": "公共项目未开放默认环境能力(§7 能力矩阵; "
-                               "settings 模块关闭)"})
+_SETTINGS_CAPABILITY = "project_default_environment"
 
 
 @router.get("/{project_id}/settings", response_model=ProjectSettingsOut)
@@ -771,8 +685,8 @@ async def get_project_settings(
 ) -> ProjectSettingsOut:
     """聚合设置读面(切片 7 新增契约):默认环境唯一权威。项目不可见
     404 ``not_found``;能力门(Public)403 ``capability_forbidden``。"""
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_settings_capability(proj)
+    proj = await require_project(db, user, project_id, "project.read",
+                                 capability=_SETTINGS_CAPABILITY)
     return await _settings_out(db, proj)
 
 
@@ -781,13 +695,11 @@ async def patch_project_settings(
     user: CurrentUser, db: DbSession, project_id: int,
     body: ProjectSettingsPatchIn,
 ) -> ProjectSettingsOut:
-    """默认环境唯一写面(切片 7):管理面门(与改名同面,归档/deleting
+    """默认环境唯一写面(切片 7):管理面门(与改名同键族,归档/deleting
     封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。"""
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    await _require_manage_locked(db, user, proj)      # R3-7 写点重验
-    _require_active(proj)                             # R3-6 归档闸
-    await _require_settings_capability(proj)
+    proj = await require_project(db, user, project_id, "project.settings",
+                                 capability=_SETTINGS_CAPABILITY)
+    await lock_project_write(db, user, proj, "project.settings")   # R3-7 写点重验
     if "defaultEnvironmentId" in body.model_fields_set:
         env_id = body.defaultEnvironmentId
         if env_id is not None:
@@ -826,22 +738,16 @@ async def archive_project(
     """归档(§13.1:active → archived,归档起冻结新写入/新执行 —— 各
     写入/执行入口的 ``project_not_active`` 闸已在 R3-6/评审四轮收口)。
 
-    门:normal = 项目管理员(锁内重验,与成员写同序);private = 所有者;
-    public 恒 active 不可归档。**默认私有空间不可归档**(trg_user_default_
-    space_invariant 只保存在性;默认空间是场景创建的缺省落点,归档会让
-    该用户所有缺省写入面冻结 —— 须先 set-default 换默认再归档)。"""
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    if proj.kind == Project.KIND_PUBLIC:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "public_project_protected",
-                    "message": "公共项目不可归档(平台治理对象恒可用)"})
-    await _require_manage_locked(db, user, proj)    # P2-5/P2-8 锁内重验
-    if proj.kind == Project.KIND_PRIVATE:
-        # 私有空间无成员行 → 显式锁项目行串行化生命周期写
-        await db.refresh(proj, with_for_update=True)
-    _require_active(proj)     # 已归档/deleting → 409(状态机单向闸)
+    门(表 C ``project.archive``):normal = 项目管理员(锁内重验,与成员写
+    同序);private = 所有者;public 恒 active 不可归档。**默认私有空间
+    不可归档**(trg_user_default_space_invariant 只保存在性;默认空间是
+    场景创建的缺省落点,归档会让该用户所有缺省写入面冻结 —— 须先
+    set-default 换默认再归档)。"""
+    proj = await require_project(
+        db, user, project_id, "project.archive",
+        closed=_public_protected("公共项目不可归档(平台治理对象恒可用)"))
+    # P2-5/P2-8 锁内重验;私有空间无成员行,锁项目行即串行化生命周期写
+    await lock_project_write(db, user, proj, "project.archive")
     if proj.kind == Project.KIND_PRIVATE and proj.is_default:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -880,30 +786,20 @@ async def archive_project(
 async def restore_project(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> ProjectOut:
-    """恢复归档(§13.1:archived → active)。恢复是解冻,不受
-    ``project_not_active`` 闸(该闸管的是「归档中的写」)。
+    """恢复归档(§13.1:archived → active)。门 = 表 C ``project.restore``
+    (私有空间属主 / 项目管理员,仅 archived 可做 —— 未归档时回 409
+    ``project_not_archived``,比通用的 ``project_not_active`` 具体)。
 
-    门与归档同面:normal = 项目管理员;恢复后活跃 normal 须仍有有效
-    管理员 —— API 面(调用者 = 在职 admin)恒满足;直写/竞态由库层
-    延迟触发器 ``trg_project_admin_invariant``(④)在提交期兜底,
-    冲突映射 409 ``project_admin_required``。private = 所有者;
-    public 不可归档故无恢复面。"""
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    if proj.kind == Project.KIND_PUBLIC:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "public_project_protected",
-                    "message": "公共项目恒 active,无恢复面"})
-    await _require_manage_locked(db, user, proj)
-    if proj.kind == Project.KIND_PRIVATE:
-        await db.refresh(proj, with_for_update=True)
-    if proj.status != Project.STATUS_ARCHIVED:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "project_not_archived",
-                    "message": f"项目状态为 {proj.status},"
-                               "仅归档项目可恢复"})
+    恢复后活跃 normal 须仍有有效管理员 —— API 面(调用者 = 在职 admin)
+    恒满足;直写/竞态由库层延迟触发器 ``trg_project_admin_invariant``
+    (④)在提交期兜底,冲突映射 409 ``project_admin_required``。public
+    不可归档故无恢复面。"""
+    proj = await require_project(
+        db, user, project_id, "project.restore",
+        closed=_public_protected("公共项目恒 active,无恢复面"),
+        frozen_as=_restore_not_archived)
+    await lock_project_write(db, user, proj, "project.restore",
+                             frozen_as=_restore_not_archived)
     if proj.kind == Project.KIND_NORMAL:
         # 人话前置检(与触发器④同口径);提交期触发器兜并发竞态
         if await count_valid_admins(db, project_id) < 1:
@@ -939,16 +835,17 @@ async def set_default_space(
     目标须为本人 active 私有空间 —— 归档空间不可成为默认(新写入
     面会全被 ``project_not_active`` 冻结)。非 private(公共项目、
     普通项目)无默认语义 → 409。"""
-    proj, _ = await _load_visible_project(db, user, project_id)
-    if proj.kind != Project.KIND_PRIVATE:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+    proj = await require_project(
+        db, user, project_id, "project.update",
+        closed={kind: HTTPException(
+            status.HTTP_409_CONFLICT,
             detail={"code": "default_space_private_only",
                     "message": "默认空间语义仅适用于私有空间"
                                "(普通/公共项目无默认概念)"})
-    # _load_visible_project 对 private 已是所有者判定(他人不可见 404)
-    await db.refresh(proj, with_for_update=True)    # 串行化并发切换
-    _require_active(proj)   # 锁后复查:归档可在预检与加锁之间提交(§4)
+            for kind in (Project.KIND_PUBLIC, Project.KIND_NORMAL)})
+    # 锁项目行串行化并发切换;锁内复查生命周期 —— 归档可在预检与加锁
+    # 之间提交(§4),锁前读到的状态在写入点可能已经作废
+    await lock_project_write(db, user, proj, "project.update")
     if proj.is_default:
         return await _project_out(db, user, proj)        # 幂等:已是默认
     from ..services.project_space import get_default_private_project
@@ -974,13 +871,12 @@ async def set_default_space(
 async def delete_project(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> None:
-    """删项目(§4/§13.1 删除状态机,0076):private = 所有者,默认空间
-    先原子切换默认项(无活跃接替空间 → 409 default_space_protected,
-    §4 每用户恰一默认);normal = 项目成员管理员 ∧ Admin+(§6 投影
-    ``project.delete = is_ops`` 于管理员分支;可见性先行,Admin+ 非成员
-    404 不旁路);公共项目 409。有内容 409(project_not_empty,不做
-    级联删除,先清空或迁走);历史台账行(资产导入台账/晋升记录)随
-    入口显式收口。
+    """删项目(§4/§13.1 删除状态机,0076)。门 = 表 C ``project.delete``:
+    private = 所有者,默认空间先原子切换默认项(无活跃接替空间 → 409
+    default_space_protected,§4 每用户恰一默认);normal = 项目成员管理员 ∧
+    Admin+(普通项目列的两个签;可见性先行,Admin+ 非成员 404 不旁路);
+    公共项目 409。有内容 409(project_not_empty,不做级联删除,先清空
+    或迁走);历史台账行(资产导入台账/晋升记录)随入口显式收口。
 
     入口事务 = 外部状态 → deleting + 三步内部进度行 + 严格审计;
     外部处置(Quiescing 撤权停调度 / Disposing 停订阅、清秘密引用、
@@ -990,44 +886,25 @@ async def delete_project(
     删除(与 M2 快路径等价);名下有非终态 Execution 等阻塞时项目转
     delete_failed,worker 收口后自动重试。Deleting 起禁止新写入/授权/
     执行/调度(表 B 单源 + 各管理面闸 + _claim_run 调度门)。"""
-    proj, _ = await _load_visible_project(db, user, project_id)
-    if proj.kind == Project.KIND_PRIVATE:
-        # 行锁后复查默认位:并发 set-default 可在预检后提交,预检不含锁
-        # 会漏掉「删除前刚成为默认」的窗口(§4 每用户恰一默认)
-        await db.refresh(proj, with_for_update=True)
-        # H5+C11(实现评审): 私有分支补生命周期闸 —— deleting / delete_failed
-        # 的重复 DELETE 一律 409(normal 分支由 _require_manage 封闭;修前
-        # 私有分支无状态闸,重复删除再插三步进度行撞唯一索引
-        # uq_project_disposal_step → 500)。复用管理面门;锁后判定,状态
-        # 为行锁内重读值(archived 仍可删,语义同 normal 分支)
-        await _require_manage(db, user, proj)
-        if proj.is_default:
-            # 默认私有空间先原子切换默认项(§13.1):接替者 = 同主另一
-            # 活跃私有空间(最早创建优先,确定性);无接替 → 保护闸
-            from ..services.project_disposal import switch_default_away
-            if await switch_default_away(db, proj, user) is None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={"code": "default_space_protected",
-                            "message": "默认私有空间不可删除:没有可接替"
-                                       "的活跃私有空间(§4 每用户须恰一"
-                                       "默认);先创建另一个私有空间或走"
-                                       "用户处置流程"})
-    elif proj.kind == Project.KIND_PUBLIC:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "public_project_protected",
-                    "message": "公共项目不可删除"})
-    else:
-        # normal:管理面(成员管理员;Admin+ 非成员已被可见性 404 挡住;
-        # _require_manage 同时封闭 deleting / delete_failed 的重复删除)
-        await _require_manage(db, user, proj)
-        await _require_manage_locked(db, user, proj)  # R3-7 写点重验
-        if not has_capability(user, "ops.write"):
+    proj = await require_project(db, user, project_id, "project.delete",
+                                 closed=_public_protected("公共项目不可删除"))
+    # 锁内重验,两件事都要看锁后重读的值:默认位(并发 set-default 可在
+    # 预检后提交,§4 每用户恰一默认)与生命周期(deleting / delete_failed
+    # 的重复 DELETE 一律 409 —— 修前私有分支无状态闸,重复删除再插三步
+    # 进度行撞唯一索引 uq_project_disposal_step → 500;archived 仍可删)
+    await lock_project_write(db, user, proj, "project.delete")   # R3-7 写点重验
+    if proj.kind == Project.KIND_PRIVATE and proj.is_default:
+        # 默认私有空间先原子切换默认项(§13.1):接替者 = 同主另一
+        # 活跃私有空间(最早创建优先,确定性);无接替 → 保护闸
+        from ..services.project_disposal import switch_default_away
+        if await switch_default_away(db, proj, user) is None:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"code": "capability_forbidden",
-                        "message": "删除普通项目需要技术运营权限(Admin+)"})
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "default_space_protected",
+                        "message": "默认私有空间不可删除:没有可接替"
+                                   "的活跃私有空间(§4 每用户须恰一"
+                                   "默认);先创建另一个私有空间或走"
+                                   "用户处置流程"})
     # 内容闸:六张对象表任一挂靠即拒(UPC M2:账户组合进闸,AC-22)
     from sqlalchemy import select as _sel
 
@@ -1220,8 +1097,11 @@ async def list_members(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> list[MemberOut]:
     # DP-05:成员列表对成员开放只读(成员需要知道找谁审批;待拍板①
-    # 2026-12-02 裁定开放)—— 可见性门即成员门(非成员 404 不泄露);
-    # 写面三端点(添加/改角色/移除)仍走 _require_manage 不变。
+    # 2026-12-02 裁定开放)—— 可见性门即成员门(非成员 404 不泄露)。
+    # 写面三端点(添加/改角色/移除)走表 C 的 ``member.manage``。
+    # 本端点尚未收到 ``member.read`` 下:表 C 里私有空间与公共库不开放
+    # 成员读,收编后这两类容器会从空表变成 403 —— 须与前端页签(改读
+    # ``member.read``,方案 §5.3)同一次上线,排在切片 1g。
     # public 项目无成员行(§4 不变量)→ 恒空表;私有仅属主可达。
     proj, _ = await _load_visible_project(db, user, project_id)
     rows = (await db.execute(
@@ -1259,18 +1139,11 @@ async def list_members(
 async def add_member(
     user: CurrentUser, db: DbSession, project_id: int, body: MemberIn,
 ) -> MemberOut:
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    await _require_manage_locked(db, user, proj,          # P1-7 + P2-8
-                                 target_user_id=body.userId)
-    _require_active(proj)                             # R3-6 归档闸
-    # 成员行守卫:不变量「private/public 不落成员行」(§4/§20,触发器
-    # 兜底直插绕过应用层的写)—— 只有 normal 有成员概念
-    if proj.kind != Project.KIND_NORMAL:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "project_kind_no_members",
-                    "message": "私有/公共项目无成员概念,不可添加成员"})
+    proj = await require_project(
+        db, user, project_id, "member.manage",
+        closed=_no_members("私有/公共项目无成员概念,不可添加成员"))
+    await lock_project_write(db, user, proj, "member.manage",   # P1-7 + P2-8
+                             target_user_id=body.userId)
     target = await db.get(User, body.userId)
     if target is None or not target.is_active or target.is_system:
         raise HTTPException(
@@ -1302,17 +1175,11 @@ async def patch_member(
     user: CurrentUser, db: DbSession, project_id: int,
     member_user_id: int, body: MemberPatchIn,
 ) -> MemberOut:
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    await _require_manage_locked(db, user, proj,          # P1-7 + P2-8
-                                 target_user_id=member_user_id)
-    _require_active(proj)                             # R3-6 归档闸
-    # 成员行守卫(与 add_member 同闸同码;private/public 不落成员行)
-    if proj.kind != Project.KIND_NORMAL:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "project_kind_no_members",
-                    "message": "私有/公共项目无成员概念,不可修改成员"})
+    proj = await require_project(
+        db, user, project_id, "member.manage",
+        closed=_no_members("私有/公共项目无成员概念,不可修改成员"))
+    await lock_project_write(db, user, proj, "member.manage",   # P1-7 + P2-8
+                             target_user_id=member_user_id)
     m = (await db.execute(select(ProjectMember).where(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == member_user_id))).scalar_one_or_none()
@@ -1375,18 +1242,19 @@ async def patch_member(
 async def remove_member(
     user: CurrentUser, db: DbSession, project_id: int, member_user_id: int,
 ) -> None:
-    proj, _ = await _load_visible_project(db, user, project_id)
-    await _require_manage(db, user, proj)
-    await _require_manage_locked(db, user, proj,          # P1-7 + P2-8
-                                 target_user_id=member_user_id)
-    # 评审四轮 P1-1:remove 同样受归档闸(与 add/patch 同口径)——
-    # 公共项目恒 active(恰一行、不可删不可改),B1 遗留行清理通道
-    # 不受影响;归档 normal 项目撤销成员访问 = 管理写,冻结。
-    _require_active(proj)                             # R3-6 归档闸
-    # 公共项目**不设** add/patch 守卫同款 409:
+    proj = await require_project(db, user, project_id, "member.manage")
+    await lock_project_write(db, user, proj, "member.manage",   # P1-7 + P2-8
+                             target_user_id=member_user_id)
+    # 评审四轮 P1-1:remove 同样受归档闸(与 add/patch 同口径,由表 C
+    # ``member.manage`` 的扩张档管)—— 公共项目恒 active(恰一行、不可删
+    # 不可改),B1 遗留行清理通道不受影响;归档 normal 项目撤销成员访问 =
+    # 管理写,冻结。
+    #
+    # 公共项目**不设** add/patch 同款的「容器不适用」409:
     # remove 是 B1 窗口期遗留成员行的唯一 API 补救通道 —— 全闸会把病害
-    # 锁进库(can_run_scenario 纯查成员表,残留行即活越权面)。放行删除 =
-    # 朝「公共项目无成员行」不变量收敛;存量行当前为 0,守卫语义不变。
+    # 锁进库(can_run_scenario 纯查成员表,残留行即活越权面)。表 C 给公共库
+    # 的 ``member.manage`` 登记的就是这一格(pa,「仅清理遗留行」)。放行
+    # 删除 = 朝「公共项目无成员行」不变量收敛;存量行当前为 0,语义不变。
     m = (await db.execute(select(ProjectMember).where(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == member_user_id))).scalar_one_or_none()

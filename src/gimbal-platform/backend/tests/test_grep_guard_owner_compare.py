@@ -148,8 +148,9 @@ _ALLOWLIST: dict[str, int] = {
     'routers/projects.py:.where(AuthAccount.owner_id == user.id,': 1,
     # UPC M1(§4/§6):私有空间治理 = 所有者关系(owner_id)判定 —— private
     # 不落成员行,所有者即治理者,与对象属主单判同类终态(delete/管理闸/
-    # canManage/canWrite 徽标);个人默认空间处置是个人数据终态
-    'routers/projects.py:if project.owner_id != user.id:': 1,
+    # canManage/canWrite 徽标);个人默认空间处置是个人数据终态。
+    # (管理闸里的那一处随授权体系切片 1b 收编:表 C 的 o 谓词复用
+    # _ownership.is_row_owner_id,不再在路由里写比较)
     'routers/projects.py:return proj.owner_id == user.id': 2,
     # DP-04(2026-12-02):私有空间 Carry 值层 —— 私有无成员行,所有者即治理
     # 者;写面属主闸(非属主 404 不泄露)与读面「我的私有空间」容器属主

@@ -6905,7 +6905,7 @@
         "type": "object"
       },
       "ProjectSettingsPatchIn": {
-        "description": "默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。\n写门 = 项目管理面 + ``project_default_environment`` 能力(§7:Public\n关闭,显式 403 ``capability_forbidden``,不给治理旁路)。",
+        "description": "默认环境(§11 环境链第二位):显式传 null = 清空,未传 = 不动。\n写门 = 项目设置的行为键 ``project.settings`` + §7 能力门的\n``project_default_environment``(Public 关闭,显式 403\n``capability_forbidden``,不给治理旁路)。",
         "properties": {
           "defaultEnvironmentId": {
             "anyOf": [
@@ -18543,7 +18543,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
-        "description": "删项目(§4/§13.1 删除状态机,0076):private = 所有者,默认空间\n先原子切换默认项(无活跃接替空间 → 409 default_space_protected,\n§4 每用户恰一默认);normal = 项目成员管理员 ∧ Admin+(§6 投影\n``project.delete = is_ops`` 于管理员分支;可见性先行,Admin+ 非成员\n404 不旁路);公共项目 409。有内容 409(project_not_empty,不做\n级联删除,先清空或迁走);历史台账行(资产导入台账/晋升记录)随\n入口显式收口。\n\n入口事务 = 外部状态 → deleting + 三步内部进度行 + 严格审计;\n外部处置(Quiescing 撤权停调度 / Disposing 停订阅、清秘密引用、\n处置 0075 Token / Verifying 核实后物理删除)由管线步收口\n(services.project_disposal,每步业务写入、进度、outbox 行同事务,\n恢复按实态对账)。204 = 删除已受理:清空项目由内联推进当场物理\n删除(与 M2 快路径等价);名下有非终态 Execution 等阻塞时项目转\ndelete_failed,worker 收口后自动重试。Deleting 起禁止新写入/授权/\n执行/调度(表 B 单源 + 各管理面闸 + _claim_run 调度门)。",
+        "description": "删项目(§4/§13.1 删除状态机,0076)。门 = 表 C ``project.delete``:\nprivate = 所有者,默认空间先原子切换默认项(无活跃接替空间 → 409\ndefault_space_protected,§4 每用户恰一默认);normal = 项目成员管理员 ∧\nAdmin+(普通项目列的两个签;可见性先行,Admin+ 非成员 404 不旁路);\n公共项目 409。有内容 409(project_not_empty,不做级联删除,先清空\n或迁走);历史台账行(资产导入台账/晋升记录)随入口显式收口。\n\n入口事务 = 外部状态 → deleting + 三步内部进度行 + 严格审计;\n外部处置(Quiescing 撤权停调度 / Disposing 停订阅、清秘密引用、\n处置 0075 Token / Verifying 核实后物理删除)由管线步收口\n(services.project_disposal,每步业务写入、进度、outbox 行同事务,\n恢复按实态对账)。204 = 删除已受理:清空项目由内联推进当场物理\n删除(与 M2 快路径等价);名下有非终态 Execution 等阻塞时项目转\ndelete_failed,worker 收口后自动重试。Deleting 起禁止新写入/授权/\n执行/调度(表 B 单源 + 各管理面闸 + _claim_run 调度门)。",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {
@@ -19142,7 +19142,7 @@
     },
     "/api/projects/{project_id}/archive": {
       "post": {
-        "description": "归档(§13.1:active → archived,归档起冻结新写入/新执行 —— 各\n写入/执行入口的 ``project_not_active`` 闸已在 R3-6/评审四轮收口)。\n\n门:normal = 项目管理员(锁内重验,与成员写同序);private = 所有者;\npublic 恒 active 不可归档。**默认私有空间不可归档**(trg_user_default_\nspace_invariant 只保存在性;默认空间是场景创建的缺省落点,归档会让\n该用户所有缺省写入面冻结 —— 须先 set-default 换默认再归档)。",
+        "description": "归档(§13.1:active → archived,归档起冻结新写入/新执行 —— 各\n写入/执行入口的 ``project_not_active`` 闸已在 R3-6/评审四轮收口)。\n\n门(表 C ``project.archive``):normal = 项目管理员(锁内重验,与成员写\n同序);private = 所有者;public 恒 active 不可归档。**默认私有空间\n不可归档**(trg_user_default_space_invariant 只保存在性;默认空间是\n场景创建的缺省落点,归档会让该用户所有缺省写入面冻结 —— 须先\nset-default 换默认再归档)。",
         "operationId": "archive_project_api_projects__project_id__archive_post",
         "parameters": [
           {
@@ -21513,7 +21513,7 @@
     },
     "/api/projects/{project_id}/restore": {
       "post": {
-        "description": "恢复归档(§13.1:archived → active)。恢复是解冻,不受\n``project_not_active`` 闸(该闸管的是「归档中的写」)。\n\n门与归档同面:normal = 项目管理员;恢复后活跃 normal 须仍有有效\n管理员 —— API 面(调用者 = 在职 admin)恒满足;直写/竞态由库层\n延迟触发器 ``trg_project_admin_invariant``(④)在提交期兜底,\n冲突映射 409 ``project_admin_required``。private = 所有者;\npublic 不可归档故无恢复面。",
+        "description": "恢复归档(§13.1:archived → active)。门 = 表 C ``project.restore``\n(私有空间属主 / 项目管理员,仅 archived 可做 —— 未归档时回 409\n``project_not_archived``,比通用的 ``project_not_active`` 具体)。\n\n恢复后活跃 normal 须仍有有效管理员 —— API 面(调用者 = 在职 admin)\n恒满足;直写/竞态由库层延迟触发器 ``trg_project_admin_invariant``\n(④)在提交期兜底,冲突映射 409 ``project_admin_required``。public\n不可归档故无恢复面。",
         "operationId": "restore_project_api_projects__project_id__restore_post",
         "parameters": [
           {
@@ -22264,7 +22264,7 @@
         ]
       },
       "patch": {
-        "description": "默认环境唯一写面(切片 7):管理面门(与改名同面,归档/deleting\n封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。",
+        "description": "默认环境唯一写面(切片 7):管理面门(与改名同键族,归档/deleting\n封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。",
         "operationId": "patch_project_settings_api_projects__project_id__settings_patch",
         "parameters": [
           {
