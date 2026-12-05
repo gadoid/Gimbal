@@ -1830,9 +1830,9 @@
         "app/routers/project_credentials.py:80",
         "app/routers/project_credentials.py:115",
         "app/routers/project_promotions.py:112",
-        "app/routers/project_scoped.py:242",
-        "app/routers/project_scoped.py:321",
-        "app/routers/project_scoped.py:635",
+        "app/routers/project_scoped.py:243",
+        "app/routers/project_scoped.py:322",
+        "app/routers/project_scoped.py:636",
         "app/routers/project_tokens.py:75",
         "app/routers/project_tokens.py:90",
         "app/routers/projects.py:171",
@@ -1850,7 +1850,7 @@
         "app/services/project_promotion.py:102",
         "app/services/scenario_faces.py:47",
         "app/services/scenario_faces.py:88",
-        "app/services/zone.py:124"
+        "app/services/zone.py:127"
       ],
       "statuses": [
         404
@@ -2033,7 +2033,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_scoped.py:78"
+        "app/routers/project_scoped.py:79"
       ],
       "statuses": [
         422
@@ -3624,7 +3624,7 @@
     "app/routers/integration.py:485": "e.code",
     "app/routers/project_credentials.py:211": "_code",
     "app/routers/project_credentials.py:283": "_code if _msg else 'update_conflict'",
-    "app/routers/project_scoped.py:91": "e.code",
+    "app/routers/project_scoped.py:92": "e.code",
     "app/routers/query_views.py:114": "e.code",
     "app/routers/query_views.py:165": "e.code",
     "app/routers/run_schemes.py:253": "e.code",
@@ -3657,7 +3657,7 @@
     "app/services/scenario_import.py:910": "code",
     "app/services/scenario_import.py:980": "code",
     "app/services/scheme_repair.py:327": "e.code",
-    "app/services/zone.py:131": "e.detail['code']"
+    "app/services/zone.py:136": "e.detail['code']"
   },
   "meta": {
     "coded_exception_classes": [

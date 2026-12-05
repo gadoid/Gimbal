@@ -163,14 +163,14 @@ def _gated_writes(modules: dict) -> dict[tuple[str, str], tuple[set[str], str]]:
 
 
 #: 尚未接入锁内重验的写端点:模块短名 → 处理函数名。接入一处删一行。
+#: (写点锁内重验第二步:project_scoped 的薄路由与创建门薄壳已接入,清空)
 UNLOCKED: dict[str, set[str]] = {
-    "account_combos": {"create_account_combo", "update_account_combo",
-                       "set_default_account_combo", "delete_account_combo"},
+    "account_combos": {"update_account_combo", "set_default_account_combo",
+                       "delete_account_combo"},
     "adaptations": {"open_carry_batch", "create_op", "apply_op", "skip_op",
                     "patch_op", "rollback_batch"},
-    "asset_packages": {"restore_asset_bundle"},
-    "integration": {"create_task", "patch_task", "delete_task", "platformize_task",
-                    "transfer_task", "run_task", "fork_task", "subscribe_task",
+    "integration": {"patch_task", "delete_task", "platformize_task",
+                    "transfer_task", "run_task", "subscribe_task",
                     "unsubscribe_task", "pause_my_subscription",
                     "resume_my_subscription"},
     "project_credentials": {"create_project_credential",
@@ -180,23 +180,11 @@ UNLOCKED: dict[str, set[str]] = {
                             "test_project_credential"},
     "project_promotions": {"create_promotion", "approve_promotion",
                            "reject_promotion"},
-    "project_scoped": {"create_project_scenario", "import_project_scenario",
-                       "copy_project_scenario", "execute_project_scenario",
-                       "create_project_suite", "put_project_carry_defaults",
-                       "put_project_carry_bindings",
-                       "put_project_carry_instance_bindings",
-                       "create_project_integration_task",
-                       "create_project_report_definition",
-                       "put_project_report_definition",
-                       "delete_project_report_definition"},
     "project_tokens": {"create_project_token", "renew_project_token",
                        "regenerate_project_token", "put_project_token_scope",
                        "put_project_token_callback",
                        "rotate_project_token_secret", "revoke_project_token",
                        "rebind_holder", "accept_holder", "decline_holder"},
-    "scenario_import": {"import_scenario"},
-    "scenarios": {"create_scenario"},
-    "suites": {"create_suite"},
 }
 
 #: 以写方法暴露、实际纯读的端点:(模块短名, 处理函数名) → 为什么不锁。
@@ -213,9 +201,11 @@ def test_every_write_endpoint_through_the_gate_reverifies_inside_the_lock():
     里登记过。"""
     gated = _gated_writes(MODULES)
     locked = {k for k, (hit, _m) in gated.items() if LOCK in hit}
-    # 守卫自检:确实扫到了 —— 项目面九个写端点与执行配置的项目路径都带锁
-    assert {"patch_project", "remove_member", "archive_project"} <= {
-        name for _mod, name in locked}
+    # 守卫自检:确实扫到了 —— 项目面九个写端点与执行配置的项目路径都带锁;
+    # 项目薄路由的写端点(场景新建 / carry 默认值 / 报告定义删除)也带锁
+    assert {"patch_project", "remove_member", "archive_project",
+            "create_project_scenario", "put_project_carry_defaults",
+            "delete_project_report_definition"} <= {name for _mod, name in locked}
     assert sum(1 for mod, _n in locked if mod == "exec_configs") == 4
     missing = sorted(
         f"{mod}.{name}" for (mod, name), (hit, _m) in gated.items()

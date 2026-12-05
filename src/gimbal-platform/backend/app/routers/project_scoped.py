@@ -7,7 +7,8 @@ copy)、suites(GET/POST)、exec-configs、carry(defaults、bindings/
 account-combos/tokens/members/promotions 不在此列(各自模块)。
 
 **错误契约**(计划 §切片 7,全域统一;授权体系切片 1d 起项目级的闸读
-表 C,经 ``authz.gates.require_project``):
+表 C,经 ``authz.gates.require_project``;写端点经 ``require_project_write``,
+过门之后锁内重验):
 
 * 项目不存在或对当前主体不可见 → 404 ``not_found``(读与写同判,
   不泄露存在性;M4 以此判定「项目失效」);
@@ -39,7 +40,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import require_project
+from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.project import Project
@@ -152,7 +153,7 @@ async def create_project_scenario(
     确定;门 = ``content.create``(私有空间属主 / 普通项目可写角色;公共
     项目路径不能直接新建,422),Admin+ 不旁路;处理函数的创建门同判。被
     替代:全局 POST 带查询参数(切片 12 退役)。"""
-    await require_project(db, user, project_id, "content.create",
+    await require_project_write(db, user, project_id, "content.create",
                           closed=NO_DIRECT_CREATE)
     from .scenarios import _create_scenario_core as _core
 
@@ -180,7 +181,7 @@ async def import_project_scenario(
     / §8:导入入口显式指定归属,不隐式猜默认空间);门 = ``content.create``
     (与手工新建同门:公共项目路径 422 / 只读成员 403 behavior_forbidden);
     预检 / 映射 / 凭证装载与全局面同一实现(``_land_core``)。"""
-    await require_project(db, user, project_id, "content.create",
+    await require_project_write(db, user, project_id, "content.create",
                           closed=NO_DIRECT_CREATE)
     from .scenario_import import _land_core as _core
 
@@ -233,7 +234,7 @@ async def execute_project_scenario(
     (can_run_scenario / graph 单元授权 / 方案配方)。``steps`` 是无场
     景的临时调用链,不属于项目场景执行面 → 422。被替代:``POST /runs``
     (body.scenarioId;引擎面保留 —— 跨项目聚合保留清单)。"""
-    proj = await require_project(db, user, project_id, "execute",
+    proj = await require_project_write(db, user, project_id, "execute",
                                  capability="execution")
     from ..services import scenario_store
 
@@ -286,7 +287,7 @@ async def create_project_suite(
     (与新建场景同门,公共项目路径 422);容量/草稿/重名闸与全局 POST
     同一实现。请求体再带 ``projectId`` → schema 422 指路(切片 12 随
     全局 body.projectId 退役)。"""
-    await require_project(db, user, project_id, "content.create",
+    await require_project_write(db, user, project_id, "content.create",
                           closed=NO_DIRECT_CREATE)
     from .suites import _create_suite_core as _core
 
@@ -469,7 +470,7 @@ async def put_project_carry_defaults(
 ) -> DefaultsOut:
     """项目层默认值整表替换。被替代:``PUT /carry/defaults?scope=...``
     (切片 12 退役)。"""
-    proj = await require_project(db, user, project_id, "carry.write",
+    proj = await require_project_write(db, user, project_id, "carry.write",
                                  capability="project_carry")
     from .carry import put_defaults as _g
 
@@ -493,7 +494,7 @@ async def put_project_carry_bindings(
     service: str, user: CurrentUser, body: CarryMapIn, db: DbSession,
     project_id: int, *, response: Response,
 ) -> ServiceBindingsOut:
-    proj = await require_project(db, user, project_id, "carry.write",
+    proj = await require_project_write(db, user, project_id, "carry.write",
                                  capability="project_carry")
     from .carry import put_bindings as _g
 
@@ -527,7 +528,7 @@ async def put_project_carry_instance_bindings(
     """实例档整表替换(§8.9;权限门与裸键写面同口径,路径钉死)。
     被替代:``PUT /carry/bindings/{system}/instances/{envId}?scope=...``
     (切片 12 退役)。"""
-    proj = await require_project(db, user, project_id, "carry.write",
+    proj = await require_project_write(db, user, project_id, "carry.write",
                                  capability="project_carry")
     from .carry import put_instance_bindings as _g
 
@@ -594,7 +595,7 @@ async def create_project_integration_task(
     ``integration.create``(授权体系切片 1f-③):私有空间属主、普通项目可写
     角色;公共库整格交给行级(引用的公共场景的维护者,由创建核心判)。
     扩张动作,归档起 409;先权限后状态。"""
-    proj = await require_project(
+    proj = await require_project_write(
         db, user, project_id, "integration.create", row_ok=True)
     from .integration import _create_task_core as _g
 
@@ -764,7 +765,7 @@ async def create_project_report_definition(
     没有「发布」这条路,由平台治理面直接维护 —— 公共库上另取
     ``public.govern``(Admin+)。被替代:``POST /report-definitions``
     (``public`` 标志翻转归属,切片 12 退役)。"""
-    proj = await require_project(db, user, project_id, "content.create",
+    proj = await require_project_write(db, user, project_id, "content.create",
                                  public_key="public.govern")
     try:
         row = await report_svc.create_in_project(
@@ -802,7 +803,7 @@ async def put_project_report_definition(
     行级管辖,门放行后由行闸(表 B write)判:非维护者 403
     ``not_maintainer``。定义须属于路径项目。被替代:
     ``PUT /report-definitions/{id}`` 的项目外更新面保持至切片 12。"""
-    proj = await require_project(db, user, project_id, "content.write",
+    proj = await require_project_write(db, user, project_id, "content.write",
                                  row_ok=True)
     try:
         row = await report_svc.update_in_project(
@@ -822,7 +823,7 @@ async def delete_project_report_definition(
 ) -> None:
     """项目内删除。门 = ``content.delete``(同更新;公共库上 Admin+ 直接
     命中,其余交行闸 —— 表 B delete:维护者与 Admin+ 可撤下)。"""
-    proj = await require_project(db, user, project_id, "content.delete",
+    proj = await require_project_write(db, user, project_id, "content.delete",
                                  row_ok=True)
     try:
         await report_svc.delete_in_project(db, user, proj, definition_id)

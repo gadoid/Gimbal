@@ -114,9 +114,12 @@ async def ensure_can_create_in_project(
     属主 / 普通项目可写角色;Admin+ 不旁路,D1)→ 归档起禁止新写入 409
     (§13.1)。先权限后状态:归档项目里无资格的人回 403,有资格的回 409。
 
+    过门之后锁内重验(写点的并发保护):项目行与操作者的成员行加锁、重读
+    角色与状态;锁持有到调用方的事务结束。显式指定项目的创建路径都经这里。
+
     拒绝仍以 :class:`ProjectCreateDenied`(status / code / message)抛出,
     各调用方转译成自己的 HTTP 或域错误。返回校验过的项目行。"""
-    from ..authz.gates import require_project
+    from ..authz.gates import lock_project_write, require_project
     from ..models.user import User
 
     user = await db.get(User, user_id)
@@ -124,8 +127,10 @@ async def ensure_can_create_in_project(
         raise ProjectCreateDenied(404, "not_found",
                                   f"project not found: {project_id}")
     try:
-        return await require_project(db, user, project_id, key,
+        proj = await require_project(db, user, project_id, key,
                                      closed=NO_DIRECT_CREATE)
+        await lock_project_write(db, user, proj, key)
+        return proj
     except HTTPException as e:
         raise ProjectCreateDenied(
             e.status_code, e.detail["code"], e.detail["message"]) from None
