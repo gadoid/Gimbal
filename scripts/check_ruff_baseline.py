@@ -89,10 +89,11 @@ def main(argv: list[str] | None = None) -> int:
     version = ruff_version()
     cur = collect()
     if args.update:
+        # 显式 LF:Windows 上缺省按平台换行写,工作区与索引不一致
         BASELINE.write_text(json.dumps(
             {"ruff": version, "scope": list(SCOPE), "total": sum(cur.values()),
              "files": dict(sorted(cur.items()))}, ensure_ascii=False,
-            indent=2) + "\n", encoding="utf-8")
+            indent=2) + "\n", encoding="utf-8", newline="\n")
         print(f"基线已写入 {BASELINE.relative_to(REPO).as_posix()}:"
               f"ruff {version},{len(cur)} 个文件,{sum(cur.values())} 条")
         return 0

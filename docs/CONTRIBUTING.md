@@ -31,6 +31,7 @@
 | 前端 | `npm run test -- --run` + `npm run typecheck` + `npm run lint` | 全绿 + vue-tsc 零错 + ESLint 零错 |
 | 密钥 | CI「密钥扫描门」(gitleaks 全历史;本地同款:`.gitleaks.toml` + `.gitleaksignore`) | 无新增命中;历史既有命中见 `.gitleaksignore` |
 | lint | CI「ruff 基线门」(本地同款:`python scripts/check_ruff_baseline.py`,用 `requirements.lock` 里的 ruff) | 逐文件只减不增;清掉欠账后 `--update` 下调基线并同提交 |
+| 覆盖率 | CI「覆盖率(仅度量)」(本地同款:`pip install pytest-cov==7.1.0` 后给后端全量加 `--cov=src/gimbal-platform/backend/app --cov-report=term`) | 只度量不拦;2026-12-05 基线 `app/` 行覆盖 70%(services 77%、routers 51%) |
 | 生成物 | `python scripts/gen_m2.py check --targets schema,ext,py,ts,dbgcmd` | 无漂移 |
 | 契约 | `plate check --all --json` | 零 finding |
 
