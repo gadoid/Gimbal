@@ -316,6 +316,38 @@ async def _snapshot_project_id(
     return row.project_id if row is not None else None
 
 
+async def op_target_project_ids(
+    db: AsyncSession, *, op_type: str, scenario_id: str | None,
+) -> list[int]:
+    """场景 / 数据集 op 触到的场景所属项目(路由的目标项目上界用,授权体系
+    切片 1e-③)。carry op 不寻址场景 —— 它们的作用域项目由批次的访问门判;
+    实体已不存在 → 空(由既有的 not_found / conflict 路径报告)。"""
+    if op_type in CARRY_OPS or not scenario_id:
+        return []
+    row = await scenario_store.get_row(db, scenario_id)
+    return [row.project_id] if row is not None and row.project_id is not None else []
+
+
+async def batch_target_project_ids(db: AsyncSession, batch_id: str) -> list[int]:
+    """回滚会触到的场景 / 数据集 / 副本所属项目(与 A3 的判定面同一套解析;
+    carry 快照的作用域项目由批次的访问门判,不计入)。批不存在 → 空。"""
+    batch = await db.get(AdaptationBatch, batch_id)
+    if batch is None:
+        return []
+    snapshots = (await db.execute(
+        select(AdaptationSnapshot).where(
+            AdaptationSnapshot.batch_id == batch_id)
+    )).scalars().all()
+    pids: set[int] = set()
+    for snap in snapshots:
+        if snap.entity_type in ("carry_binding", "carry_default"):
+            continue
+        pid = await _snapshot_project_id(db, snap, batch)
+        if pid is not None:
+            pids.add(pid)
+    return sorted(pids)
+
+
 async def apply_op(db: AsyncSession, op_id: int, *, operator=None) -> dict:
     """应用一条 pending op;applied 重放幂等返回终态。
 

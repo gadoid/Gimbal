@@ -325,13 +325,15 @@ class TestD5GateProjectScenarios:
                               json=make_draft("sc-s11-d5"))
         assert r.status_code in (200, 201), r.text
         await role_headers(client, "s11_bmem", role="user")
+        # 操作的平台 admin 须是目标项目的可写成员(1e-③ 的目标项目上界)
+        h_adm = await role_headers(client, "s11_badm", role="admin")
         pid = await _mk_project("s11-projd5",
-                                members={"s11_bmem": "member"})
+                                members={"s11_bmem": "member",
+                                         "s11_badm": "member"})
         await _move_scenario_to_project("sc-s11-d5", pid)
 
         from tests.test_authz_wrapup import _open_carry_batch
 
-        h_adm = await role_headers(client, "s11_badm", role="admin")
         bid = await _open_carry_batch(client, h_adm)
         r = await client.post(f"/api/adaptations/batches/{bid}/ops",
                               headers=h_adm,

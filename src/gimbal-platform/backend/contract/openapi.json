@@ -11584,7 +11584,7 @@
     },
     "/api/adaptations/batches/{batch_id}/ops": {
       "post": {
-        "description": "人工补 op(renameVar / 数据集 op —— 自动草案之外,§5.4)。\n\nauthz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集\nop 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行\n适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的\n访问门 = carry 写面同口径(``_require_batch_access``)。S3(实现评审):\n场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员\n只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。",
+        "description": "人工补 op(renameVar / 数据集 op —— 自动草案之外,§5.4)。\n\nauthz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集\nop 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行\n适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的\n访问门 = carry 写面同口径(``_require_batch_access``)。S3(实现评审):\n场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员\n只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。切片 1e-③:平台\nadmin 挂场景 / 数据集 op 另受目标项目上界约束(``content.write``)。",
         "operationId": "create_op_api_adaptations_batches__batch_id__ops_post",
         "parameters": [
           {
@@ -11642,7 +11642,7 @@
     },
     "/api/adaptations/batches/{batch_id}/rollback": {
       "post": {
-        "description": "整批回滚:before+重放乐观比对,冲突实体跳过不盲写。\n\nforce(M4/R27):RS4a 批次提交后场景被编辑过时,编辑者确认放弃\n这些修改后带 force 还原快照。",
+        "description": "整批回滚:before+重放乐观比对,冲突实体跳过不盲写。\n\nforce(M4/R27):RS4a 批次提交后场景被编辑过时,编辑者确认放弃\n这些修改后带 force 还原快照。\n\n切片 1e-③:回滚要求是它触到的每一个项目的可写成员(表 C content.write),\n任一不满足整批拒;私有场景与公共库的口径见 ``_require_targets_writable``。",
         "operationId": "rollback_batch_api_adaptations_batches__batch_id__rollback_post",
         "parameters": [
           {

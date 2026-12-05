@@ -87,7 +87,10 @@ async def test_apply_scenario_op_keeps_ui_field_states(client):
     ui 缺键回落 default {} —— 存量 ui.fieldStates 被静默清空。"""
     adm = await role_headers(client, "ca_ui_adm", role="admin")
     mem = await role_headers(client, "ca_ui_mem", role="user")
-    pid = await mk_normal_project("ca-ui", {"ca_ui_mem": "member"})
+    # 操作者须是目标项目的可写成员(授权体系切片 1e-③:平台 admin 另受目标
+    # 项目上界约束,不再是成员就旁路)
+    pid = await mk_normal_project(
+        "ca-ui", {"ca_ui_mem": "member", "ca_ui_adm": "member"})
     sid = await _project_scenario(client, mem, pid, "sc-ca-ui")
     ui = {"fieldStates": {"0": {"$.amount": "carry"}}}
     async with db_module.SessionLocal() as s:
@@ -119,8 +122,11 @@ async def test_apply_scenario_op_frozen_on_archived_project(client):
     adm = await role_headers(client, "ca_a3_adm", role="admin")
     pad = await role_headers(client, "ca_a3_apad", role="user")
     mem = await role_headers(client, "ca_a3_amem", role="user")
-    pid = await mk_normal_project("ca-a3-apply", {"ca_a3_apad": "admin",
-                                                  "ca_a3_amem": "member"})
+    # 操作者同是项目的可写成员(授权体系切片 1e-③:目标项目上界先于这里
+    # 要测的状态门,非成员的平台 admin 在门口就是 404)
+    pid = await mk_normal_project("ca-a3-apply", {
+        "ca_a3_apad": "admin", "ca_a3_amem": "member",
+        "ca_a3_adm": "member"})
     sid = await _project_scenario(client, mem, pid, "sc-ca-a3-apply")
     batch_id = await _open_batch(client, adm)
     op = await _add_op(client, adm, batch_id, {

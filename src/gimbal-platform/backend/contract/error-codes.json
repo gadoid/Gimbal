@@ -193,7 +193,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:615",
+        "app/routers/adaptations.py:661",
         "app/services/suite_version.py:72"
       ],
       "statuses": [
@@ -764,7 +764,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:164"
+        "app/routers/adaptations.py:199"
       ],
       "statuses": [
         422
@@ -2233,7 +2233,7 @@
         ]
       ],
       "sites": [
-        "app/routers/adaptations.py:169",
+        "app/routers/adaptations.py:204",
         "app/routers/auth_sessions.py:174",
         "app/routers/exec_configs.py:204",
         "app/routers/scenario_filter_groups.py:47"

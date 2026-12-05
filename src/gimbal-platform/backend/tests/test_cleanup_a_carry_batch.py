@@ -164,7 +164,10 @@ async def test_dataset_op_rejects_dataset_outside_addressed_scenario(client):
     r = await client.post("/api/scenarios", headers=victim, json=make_draft(
         "sc-ca-s3-private", steps=[_step()], system=["fin"], vars_map=_VARS))
     assert r.status_code == 201, r.text
-    pid = await mk_normal_project("ca-s3-ds", {"ca_s3_dsm": "member"})
+    # adm 同是项目的可写成员(1e-③:平台 admin 须是目标项目的可写成员,
+    # 否则在这道门就被拒,走不到本用例要测的数据集校验)
+    pid = await mk_normal_project(
+        "ca-s3-ds", {"ca_s3_dsm": "member", "ca_s3_dsa": "member"})
     sid = await _project_scenario(client, member, pid, "sc-ca-s3-ds")
     async with db_module.SessionLocal() as s:
         s.add(ComposerDataSet(dataset_id="ds-ca-own", scenario_id=sid,
