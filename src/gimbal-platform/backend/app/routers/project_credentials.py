@@ -9,14 +9,19 @@ NULL)。修订总原则 1:唯一的共享账户;只有项目管理员能录入 /
 
 Endpoints(前缀 ``/projects/{project_id}/credentials``):
 
-- GET                 列表 —— 项目成员(非成员 404,Admin+ 不旁路)
-- POST                新建 —— 项目管理员(``_manage_gate``);(system,
+- GET                 列表 —— 任意成员(表 C ``credential.read``;非成员
+                      404,Admin+ 不旁路)
+- POST                新建 —— 项目管理员(表 C ``credential.manage``);(system,
                       env, username) 唯一;密码 ≥6 位(r6 掩码阈值)
 - PATCH  /{cid}       修改 —— 同上;一处改密处处生效(条目 ref 共享)
 - POST   /{cid}/default  同 system 原子换默认(0059 起默认按
   (池, system) 唯一,清旧默认不看 env)—— 同上
 - DELETE /{cid}       删除 —— 同上(依赖它的项目源实例下次执行暂停)
 - POST   /{cid}/test  拨测 —— 实例 login_url + 账户凭据(§4.3)
+
+门走统一门 ``authz.gates.require_project``(授权体系实现方案 §4.3):可见性
+404 → 容器不适用 → 表 C 权限(拒绝 403 ``behavior_forbidden``)→ 生命周期
+(归档起冻结管理写,409 ``project_not_active``)。
 
 公共项目:409 ``public_project_no_credentials``。明文唯一出口 = 拨测。
 登录地址(url)已上提实例(system_env_instances.login_url)—— 账户
@@ -37,12 +42,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz import AuthzContext, project_behaviors, subject_of
+from ..authz.gates import require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..core.security import fernet_decrypt, fernet_encrypt
 from ..models import AuthAccount, Project, SystemEnvInstance
 from ..models.environment import Environment
-from ..models.project import ProjectMember
 from ..schemas.auth_session import (
     AuthAccountCreateIn,
     AuthAccountOut,
@@ -55,7 +61,7 @@ from ..services.account_integrity import account_integrity_conflict
 # r6 小项闸已上提单源(TOK-08a:个人池对齐同款),本地名保留免改调用点
 from ._password_gate import require_maskable_password as _require_maskable_password
 from .auth_sessions import _login_urls_of, _to_out
-from .projects import _audit, _my_role
+from .projects import _audit
 
 router = APIRouter(prefix="/projects/{project_id}/credentials",
                    tags=["project-credentials"])
@@ -65,7 +71,8 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 class ProjectCredentialListOut(BaseModel):
     items: list[AuthAccountOut] = Field(default_factory=list)
-    # 请求者能否维护(项目管理员 ∨ Admin+)—— 前端据此显隐写面
+    # 请求者能否维护(表 C ``credential.manage`` = 项目管理员,归档起冻结;
+    # 旧投影字段,切片 1g 换成前端直接读行为键)—— 前端据此显隐写面
     canManage: bool = False
 
 
@@ -76,43 +83,27 @@ def _not_found(project_id: int) -> HTTPException:
                 "message": f"project not found: {project_id}"})
 
 
-async def _load_normal_project(db: AsyncSession, project_id: int) -> Project:
-    proj = await db.get(Project, project_id)
-    if proj is None:
-        raise _not_found(project_id)
-    if proj.kind == "public":
-        raise HTTPException(
+def _closed(project_id: int) -> dict[str, HTTPException]:
+    """这个端点族只在普通项目上有意义:公共项目没有项目凭证;私有空间
+    不落成员行,属主与其他人一样是 404(旧契约如此)。都与主体无关,由
+    统一门排在权限之前回答。"""
+    return {
+        Project.KIND_PUBLIC: HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "public_project_no_credentials",
                     "message": "公共项目没有项目凭证(公共内容由订阅者用"
-                               "自己的凭证执行)"})
-    return proj
+                               "自己的凭证执行)"}),
+        Project.KIND_PRIVATE: _not_found(project_id),
+    }
 
 
 async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
-    # 存在性先于公共项目判定:r5-2.2 管理门 = 项目管理员,Admin+ 不旁路;
-    # 非成员 404,成员非管理员 403
-    proj = await _load_normal_project(db, project_id)
-    my_role = await _my_role(db, user, proj.id)
-    if my_role == ProjectMember.ROLE_ADMIN:
-        # 评审四轮 P1-2:归档起禁止凭证管理写(§13.1 —— 凭证是执行配置,
-        # 冻结面含替换/删除;运行时探针已证修前归档项目仍可建凭证 201)。
-        # 评审五轮 P2-1:归档闸放在**角色之后** —— 修前非成员访问归档
-        # 项目拿到 409 + 具体状态,访问 active 项目却是 404,归档态成了
-        # 项目存在性/生命周期探针;先角色后 active 让不可见项目恒 404。
-        if proj.status != Project.STATUS_ACTIVE:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "project_not_active",
-                        "message": f"项目状态为 {proj.status},"
-                                   "归档起禁止管理写入(§13.1)"})
-        return proj
-    if my_role is None:
-        raise _not_found(project_id)
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail={"code": "not_project_admin",
-                "message": "只有项目管理员能维护项目凭证"})
+    """管理面门(表 C ``credential.manage``:项目管理员;归档起冻结凭证
+    管理写 —— 评审四轮 P1-2,凭证是执行配置)。非成员 404;成员非管理员
+    403 ``behavior_forbidden``;顺序是先权限后状态(评审五轮 P2-1:不可见
+    的项目恒 404,归档态不当成存在性探针)。"""
+    return await require_project(db, user, project_id, "credential.manage",
+                                 closed=_closed(project_id))
 
 
 # r6 小项闸已上提单源(_password_gate;本地名经由顶部 import 保留)
@@ -159,14 +150,14 @@ def _member_view(out: AuthAccountOut) -> AuthAccountOut:
 async def list_project_credentials(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> ProjectCredentialListOut:
-    proj = await _load_normal_project(db, project_id)
-    role = await _my_role(db, user, proj.id)
-    if role is None:
-        # r5-2.2:Admin+ 非成员同 404 —— 凭证是项目的,读面不因平台
-        # 角色放宽(管理面已同口径收口)
-        raise _not_found(project_id)
-    # 评审四轮 P1-2:归档起冻结管理面,投影与闸同口径
-    can_manage = role == ProjectMember.ROLE_ADMIN and proj.status == "active"
+    # r5-2.2:Admin+ 非成员同 404 —— 凭证是项目的,读面不因平台角色放宽
+    proj = await require_project(db, user, project_id, "credential.read",
+                                 closed=_closed(project_id))
+    # 管理位与写端点的门同口径(表 C ``credential.manage``:项目管理员,
+    # 归档起冻结 —— 评审四轮 P1-2)
+    who = subject_of(user)
+    can_manage = project_behaviors(
+        who, proj, await AuthzContext.load(db, who))["credential.manage"]
     rows = (await db.execute(select(AuthAccount).where(
         AuthAccount.project_id == proj.id).order_by(
             AuthAccount.system, AuthAccount.id))).scalars().all()

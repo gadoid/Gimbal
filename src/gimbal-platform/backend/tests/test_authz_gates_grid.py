@@ -1,36 +1,37 @@
-"""HTTP 层特征网格(授权体系实现方案 §9.3,第 1 期临时):项目与成员端点。
+"""HTTP 层特征网格(授权体系实现方案 §9.3,第 1 期临时):项目面上的端点。
 
 闸收编的风险是「意外改变行为」(方案十 R1)。读代码推不全 —— 各端点
-自己的容器约束(公共项目不可改、私有 / 公共项目无成员概念、默认空间只在
-私有空间有意义)在旧代码里的位置不统一,有的在角色门之前,有的在之后。
+自己的容器约束在旧代码里的位置不统一,有的在角色门之前,有的在之后。
 
 所以对每个格子真发一次请求,把 (status, code) 与**表 C 的结论**逐格比较。
 收编后的统一顺序,每一步都有确定的结果:
 
     不可见              → 404 not_found
-    容器不适用该端点    → 409(端点自己的专用码,与主体无关,先于权限)
+    容器不适用该端点    → 端点登记的结果(与主体无关,先于权限)
     §7 能力矩阵关闭      → 403 capability_forbidden
     表 C 不开放 / 无资格 → 403 behavior_forbidden
-    生命周期冻结         → 409 project_not_active(恢复端点:project_not_archived)
-    其余                → 端点自己的约束 / 成功
+    生命周期冻结         → 409 project_not_active(端点可给更具体的码)
+    其余                → 端点自己的约束 / 成功(或探针未命中)
 
 「容器不适用」排在权限之前是一条有意的决定:人人都不可能做成的动作,对
-谁都回同一个具体的 409,比回「你没有资格」准确;方案 §3.4 也把资源约束
-划给端点判、返回 409。
+谁都回同一个具体的回答,比回「你没有资格」准确;方案 §3.4 也把资源约束
+划给端点判。
 
-差异必须恰好是登记过的那几格,双向断言:冒出未登记的差异即红;登记过
-的差异消失也红。每收编一族端点,把它的旧码从登记表里划掉;切片 1h 删掉
-本文件。
+每收编一族端点:先在 ``ENDPOINTS`` 里登记它(带旧的容器约束与过门后的
+结果),用 ``AUTHZ_GRID_DUMP`` 录下旧契约,算出并登记将变的格子;切换后
+再录一次,两份实测的差异必须恰好是登记过的那些。差异双向断言:冒出未
+登记的差异即红;登记过的差异消失也红。切片 1h 删掉本文件。
 
-网格:11 种身份 × 8 种容器状态 × 12 个端点。每个格子用一个新建的容器
-(默认空间与公共项目是单例,复用),请求体取最不影响状态的写法。
+网格:若干身份 × 8 种容器状态 × ``ENDPOINTS``。每个格子用一个新建的容器
+(默认空间与公共项目是单例,复用),请求体取最不影响状态的写法 —— 写
+端点尽量用「过门之后必然 404」的探针(不存在的子资源),只测门。
 
-``AUTHZ_GRID_DUMP=<path>`` 把实际结果写成 YAML,用来审阅旧契约。
+``AUTHZ_GRID_DUMP=<path>`` 把实际结果写成 YAML。
 """
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -88,6 +89,8 @@ STATES: dict[str, tuple[str, str, str | None, bool]] = {
     "N_deleting": ("normal", "deleting", None, False),
 }
 
+CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)
+
 
 @dataclass(frozen=True)
 class Endpoint:
@@ -97,48 +100,68 @@ class Endpoint:
     key: str | None                        # 表 C 的行为键;None = 尚未收编
     body: dict | None = None
     capability: str | None = None          # §7 能力矩阵里的模块能力
+    #: 容器类型 → 该端点在这种容器里根本不适用时的结果(与主体无关)
+    closed: dict[str, tuple[int, str | None]] = field(default_factory=dict)
+    #: 过门之后的结果:成功,或「探针未命中」的 404
+    passes: tuple[int, str | None] = (200, None)
+    #: 生命周期冻结时的码(默认通用的 project_not_active)
+    frozen_code: str = "project_not_active"
+    #: 以查询参数寻址项目的端点(不在 /projects/{pid} 前缀下):带 {pid} 占位
+    query: str | None = None
 
 
-#: 尚未收编的端点(``key=None``)只比可见性,其余照旧。成员列表留给 1g 与
-#: 前端一起切:前端页签改读 ``member.read`` 之前,私有空间与公共库上这个
-#: 接口回空表,收编后会变成 403。
+_PUBLIC_PROTECTED = (409, "public_project_protected")
+_NO_MEMBERS = (409, "project_kind_no_members")
+_NO_CREDENTIALS = {"public": (409, "public_project_no_credentials"),
+                   "private": (404, "not_found")}
+_MISS = (404, "not_found")                 # 探针:不存在的子资源
+
+#: 尚未收编的端点(``key=None``)只比可见性,其余照旧。
 ENDPOINTS: tuple[Endpoint, ...] = (
+    # ── 切片 1b:项目与成员 ──
     Endpoint("get", "GET", "", "project.read"),
-    Endpoint("patch", "PATCH", "", "project.update", {"description": "grid"}),
+    Endpoint("patch", "PATCH", "", "project.update", {"description": "grid"},
+             closed={"public": _PUBLIC_PROTECTED}),
     Endpoint("get_settings", "GET", "/settings", "project.read",
              capability="project_default_environment"),
     Endpoint("patch_settings", "PATCH", "/settings", "project.settings", {},
              capability="project_default_environment"),
-    Endpoint("archive", "POST", "/archive", "project.archive"),
-    Endpoint("restore", "POST", "/restore", "project.restore"),
-    Endpoint("set_default", "POST", "/set-default", "project.update"),
-    Endpoint("delete", "DELETE", "", "project.delete"),
+    Endpoint("archive", "POST", "/archive", "project.archive",
+             closed={"public": _PUBLIC_PROTECTED}),
+    Endpoint("restore", "POST", "/restore", "project.restore",
+             closed={"public": _PUBLIC_PROTECTED}, frozen_code="project_not_archived"),
+    Endpoint("set_default", "POST", "/set-default", "project.update",
+             closed={"public": (409, "default_space_private_only"),
+                     "normal": (409, "default_space_private_only")}),
+    Endpoint("delete", "DELETE", "", "project.delete",
+             closed={"public": _PUBLIC_PROTECTED}),
+    # 成员列表留给 1g 与前端一起切:前端页签改读 member.read 之前,私有空间
+    # 与公共库上这个接口回空表,收编后会变成 403。
     Endpoint("list_members", "GET", "/members", None),
     Endpoint("add_member", "POST", "/members", "member.manage",
-             {"userId": 0, "role": ProjectMember.ROLE_MEMBER}),
+             {"userId": 0, "role": ProjectMember.ROLE_MEMBER},
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS},
+             passes=(201, None)),
     Endpoint("patch_member", "PATCH", "/members/{writer}", "member.manage",
-             {"role": ProjectMember.ROLE_MEMBER}),
+             {"role": ProjectMember.ROLE_MEMBER},
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS}),
     Endpoint("remove_member", "DELETE", "/members/{reader}", "member.manage"),
+    # ── 切片 1c:项目凭证(写端点用不存在的凭证做探针)──
+    Endpoint("cred_list", "GET", "/credentials", "credential.read",
+             closed=_NO_CREDENTIALS),
+    Endpoint("cred_default", "POST", "/credentials/999999/default",
+             "credential.manage", closed=_NO_CREDENTIALS, passes=_MISS),
+    Endpoint("cred_patch", "PATCH", "/credentials/999999", "credential.manage",
+             {}, closed=_NO_CREDENTIALS, passes=_MISS),
+    Endpoint("cred_delete", "DELETE", "/credentials/999999", "credential.manage",
+             closed=_NO_CREDENTIALS, passes=(404, "not_found")),
+    Endpoint("cred_test", "POST", "/credentials/999999/test", "credential.manage",
+             closed=_NO_CREDENTIALS, passes=_MISS),
+    # 检索面(GET /auth?source=project):门与凭证列表同源
+    Endpoint("auth_source_project", "GET", "", "credential.read",
+             closed=_NO_CREDENTIALS,
+             query="/auths?source=project&project_id={pid}"),
 )
-
-#: 端点在哪些容器里根本不适用 → 专用的 409 码(与主体无关,先于权限)
-CLOSED: dict[str, dict[str, str]] = {
-    "patch": {"public": "public_project_protected"},
-    "archive": {"public": "public_project_protected"},
-    "restore": {"public": "public_project_protected"},
-    "set_default": {"public": "default_space_private_only",
-                    "normal": "default_space_private_only"},
-    "delete": {"public": "public_project_protected"},
-    "add_member": {"private": "project_kind_no_members",
-                   "public": "project_kind_no_members"},
-    "patch_member": {"private": "project_kind_no_members",
-                     "public": "project_kind_no_members"},
-}
-
-#: 生命周期冻结时的码:默认 project_not_active;恢复端点沿用更具体的那个。
-#: 删除流程中的管理面封闭始终是 project_not_active(比「仅归档可恢复」具体)
-FROZEN_CODE: dict[str, str] = {"restore": "project_not_archived"}
-CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
 #: 每一格都应当真的按上面的顺序走,届时从这里删掉。
@@ -203,9 +226,10 @@ class Grid:
             body = dict(ep.body)
             if "userId" in body:
                 body["userId"] = self.uid["joiner"]
+        url = (f"/api{ep.query.format(pid=pid)}" if ep.query is not None
+               else f"{PREFIX}/{pid}{path}")
         r = await self.client.request(
-            ep.method, f"{PREFIX}/{pid}{path}",
-            headers=self.headers[subject], json=body)
+            ep.method, url, headers=self.headers[subject], json=body)
         try:
             payload = r.json()
         except ValueError:
@@ -238,19 +262,18 @@ def table_c_bound(ep: Endpoint, state: str, subject: str) -> B.Bound:
 
 
 def after_gate(ep: Endpoint, state: str) -> tuple[int, str | None]:
-    """表 C 放行之后端点自己的约束(资源约束与状态机)。None 表示成功。"""
+    """表 C 放行之后端点自己的、随容器状态而变的结果(资源约束与状态
+    机);不随状态变的用 ``ep.passes``。"""
     kind, _status, _owner, is_default = STATES[state]
     if ep.name == "archive":
         return (409, "default_space_not_archivable") if is_default else (200, None)
     if ep.name == "delete":
         return (409, "default_space_protected") if is_default else (204, None)
-    if ep.name == "add_member":
-        return (201, None)
     if ep.name == "remove_member":
         # 私有 / 公共项目不落成员行;公共库上平台 admin 走到这里(清理
         # 遗留行的通道),找不到行即 404
         return (204, None) if kind == Project.KIND_NORMAL else (404, "not_found")
-    return (200, None)
+    return ep.passes
 
 
 def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
@@ -259,8 +282,8 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
         return (404, "not_found")
     if ep.key is None:
         return (200, None)
-    if kind in CLOSED.get(ep.name, {}):
-        return (409, CLOSED[ep.name][kind])
+    if kind in ep.closed:
+        return ep.closed[kind]
     if ep.capability is not None and capability_enabled(kind, ep.capability) is not True:
         return (403, "capability_forbidden")
     verdict = table_c_bound(ep, state, subject)
@@ -269,8 +292,8 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
     if verdict is B.Bound.DENY:
         return (403, "behavior_forbidden")
     if B.frozen(ep.key, status):
-        code = FROZEN_CODE.get(ep.name, "project_not_active")
-        return (409, "project_not_active" if status in CLOSING else code)
+        # 删除流程中的管理面封闭始终是 project_not_active(比端点的专用码具体)
+        return (409, "project_not_active" if status in CLOSING else ep.frozen_code)
     return after_gate(ep, state)
 
 

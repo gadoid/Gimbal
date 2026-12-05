@@ -163,9 +163,10 @@ async def list_auths(
     口径,与执行链「单池互斥选一」(credential_source)无涉 —— 有序
     池回退不存在,合并去重也无从谈起(两池行本就是不同实体)。
     项目池行 **username 对成员可见**(按名引用必需;``_member_view``
-    掩码只在 /projects/{id}/credentials 管理面保留)。门:非成员 404、
-    公共项目 409 ``public_project_no_credentials``(与项目凭证面同源);
-    Admin+ 非成员不旁路。``env_id`` 精确过滤(执行标签同键域)。
+    掩码只在 /projects/{id}/credentials 管理面保留)。门与项目凭证面同源:
+    任意项目成员可读(表 C ``credential.read``)、非成员 404、公共项目 409
+    ``public_project_no_credentials``;Admin+ 非成员不旁路。``env_id`` 精确
+    过滤(执行标签同键域)。
     """
     pool_clause = AuthAccount.owner_id == user.id
     if source in ("project", "all"):
@@ -176,17 +177,13 @@ async def list_auths(
                         "message": "source=project/all 时须提供 project_id"})
         # 惰性导入:project_credentials 模块顶层反向 import 本文件,
         # 顶层互引成环(与 _revive 的惰性同款纪律)
-        from .project_credentials import _load_normal_project
-        from .projects import _my_role
+        from ..authz.gates import require_project
+        from .project_credentials import _closed
 
-        proj = await _load_normal_project(session, project_id)
-        # 非成员 404(Admin+ 不旁路)—— 凭证是项目的,读面不因平台
-        # 角色放宽;_load_normal_project 未命中时自带 404
-        if await _my_role(session, user, proj.id) is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "not_found",
-                        "message": f"project not found: {project_id}"})
+        # 凭证是项目的,读面不因平台角色放宽;不可见统一 404
+        proj = await require_project(
+            session, user, project_id, "credential.read",
+            closed=_closed(project_id))
         if source == "project":
             pool_clause = AuthAccount.project_id == proj.id
         else:
