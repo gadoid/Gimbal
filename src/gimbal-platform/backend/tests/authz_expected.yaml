@@ -144,3 +144,36 @@ table_c_platform_role_cells:
   - content.unpublish.public
   - content.transfer.public
   - public.govern.public
+
+# 行能力位登记(方案 §3.6,授权体系切片 1d):每位 = 项目级上界(表 C 键)
+# + 行级授权条件。条件只有三种来源:表 B 谓词 [table_b, 动词]、行事实
+# [fact, 名字]、两者的合取 [and, 甲, 乙];[by_side, 公共副本侧, 原件侧]
+# 按行所在的那一侧取条件。按对象类型分别登记(场景集没有 copy 动词)。
+# 与方案 §3.6 的表逐行对应;多一行少一行、改一格都红。
+# 与方案原文的两处出入(以代码事实为准,见台账 §3.62):表中列了 rename,
+# 场景没有这一位;下架的公共副本侧还要求「有原件」。
+row_rules:
+  scenario:
+    edit:           {bound: content.write, row: [table_b, write]}
+    schemes:        {bound: project.read, row: [table_b, read]}
+    run:            {bound: execute, row: [table_b, run]}
+    export:         {bound: project.read, row: [table_b, read]}
+    exportByScheme: {bound: project.read, row: [table_b, read]}
+    copy:           {bound: project.read, row: [table_b, copy]}
+    copyInProject:  {bound: content.write, row: [and, [table_b, copy], [table_b, write]]}
+    share:          {bound: project.read, row: [and, [table_b, read], [fact, row_owner]]}
+    promote:        {bound: promotion.request, row: [table_b, read]}
+    publish:        {bound: content.publish, row: [table_b, publish]}
+    unpublish:      {bound: content.unpublish, row: [by_side, [and, [fact, has_original], [table_b, unpublish]], [and, [fact, has_public_copy], [table_b, publish]]]}
+    transfer:       {bound: content.transfer, row: [table_b, transfer]}
+    delete:         {bound: content.delete, row: [table_b, delete]}
+  suite:
+    edit:       {bound: content.write, row: [table_b, write]}
+    run:        {bound: execute, row: [table_b, run]}
+    copy:       {bound: project.read, row: [table_b, read]}
+    share:      {bound: project.read, row: [and, [table_b, read], [fact, row_owner]]}
+    promote:    {bound: promotion.request, row: [table_b, read]}
+    publish:    {bound: content.publish, row: [table_b, publish]}
+    unpublish:  {bound: content.unpublish, row: [by_side, [and, [fact, has_original], [table_b, unpublish]], [and, [fact, has_public_copy], [table_b, publish]]]}
+    transfer:   {bound: content.transfer, row: [table_b, transfer]}
+    delete:     {bound: content.delete, row: [table_b, delete]}
