@@ -30,6 +30,7 @@
 | 执行器 | `python -m pytest tests/unit tests/integration -q` | 全绿 |
 | 前端 | `npm run test -- --run` + `npm run typecheck` + `npm run lint` | 全绿 + vue-tsc 零错 + ESLint 零错 |
 | 密钥 | CI「密钥扫描门」(gitleaks 全历史;本地同款:`.gitleaks.toml` + `.gitleaksignore`) | 无新增命中;历史既有命中见 `.gitleaksignore` |
+| lint | CI「ruff 基线门」(本地同款:`python scripts/check_ruff_baseline.py`,用 `requirements.lock` 里的 ruff) | 逐文件只减不增;清掉欠账后 `--update` 下调基线并同提交 |
 | 生成物 | `python scripts/gen_m2.py check --targets schema,ext,py,ts,dbgcmd` | 无漂移 |
 | 契约 | `plate check --all --json` | 零 finding |
 

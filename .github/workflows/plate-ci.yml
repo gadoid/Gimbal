@@ -89,6 +89,13 @@ jobs:
         run: |
           pip install -q pyflakes
           python -m pyflakes src/gimbal src/gimbal_plate src/gimbal-platform/backend/app src/gimbal-platform/backend/tests scripts 2>&1 | grep -E "undefined name" && exit 1 || true
+      # 清理终验 2026-12-05(建议 4):ruff 基线门 —— 全仓 ruff 有三千多条
+      # 历史欠账,此前没有一道门看着它,回潮无人知。按文件记基线,单向
+      # 棘轮:某文件变多即红;变少也要同步下调基线(scripts/fixtures/
+      # ruff-baseline.json),否则清掉的债能在别的改动里悄悄回来。ruff 取
+      # requirements.lock 钉的版本,基线与版本绑定,升 lock 时一并重生。
+      - name: ruff 基线门 — 逐文件只减不增
+        run: python scripts/check_ruff_baseline.py
       # 供应链审计门(auth 加固批第②步,known-issue auth/login-rate-limit-gap):
       # Python 侧依赖审计 —— 审已装环境(= lock 精确版本),editable 本仓
       # 两包跳过(自有代码不在 PyPI)。与前端 npm audit 门同阈值思路:
