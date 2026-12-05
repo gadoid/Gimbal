@@ -3710,3 +3710,58 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 6. **历史遗留(早于本批,未动,待拍板)**:stash ×3(11-15 及更早,`feat/plate-s1` / `feat/executor-v2.1-fusion` 的工作存档与 WIP);`gimbal_test` 库 5 个探针 schema(`s7dbg` / `ztest` / `zprobe` / `zprobe2` / `t_drift_0075_chk`,合计 5 张小表,不影响测试 —— 测试各用随机临时 schema);仓库内被忽略的旧产物:根目录 `backend-fulltest-*.log` ×5(11-16)、`gimbal-tmp/`(281 个被忽略文件,多为 09-28 的 `.bak`)、`backup/gimbal-pre-downgrade-20261126.dump`(11-26);`%TEMP%` 下 `gimbal-ci-env` / `gimbal-ci-scripts` / `gimbal-deploy-20261124` 等(11-23 ~ 11-29)。另:`origin` 的 fetch 走 SSH(经 443 端口)当晚被重置,push 走 HTTPS 正常 —— 不影响推送,`git fetch` / `pull` 前需留意。
 
 **停点**:已提交推送 —— 迁移 0080 + 新测试 + head 钉 ×3 + 门脚本默认值比对 `2ec48d47`,E2E 脚本 `7d0d3fbd`,文档 `18d28cd1` / `dd14f2f6`。本机 dev 库已在 0080,后端 :8000 已重启过启动守卫。12-04 凌晨补记:按「提交推送,确认本地无残留」清点 —— 代码与文档截至 `dd14f2f6` 已全部在远端(工作区干净、无未推送提交),清掉发现 5 的测试案卷与 `%TEMP%\gimbal-deploy`;历史遗留见发现 6,待拍板。 2026-12-04 09:0x 共享开发机(:8188)按「拉最新代码重新部署」同步生效:`fef23bb0` 快进 7 提交,停服→备份(`gimbal_pre_0080_20261204_090426.dump`,54 表对账无缺)→`alembic upgrade head` 0079→0080 → 起服 health 200;52 被摘列逐列目录核对全 `<NULL>`、exec_configs 两列 now()(漂移门脚本因本机应用角色无建临时库权限跑不到比较步,以逐列核对替代);前端 vue-tsc 0 / vitest 205 文件 1912 passed → 换包 `index-CN56WKVA.js`,旧包 `dist.bak-20261204-0916`。记录见 runbook-pg 2026-12-04 条。
+
+### 3.59 授权体系第 1 期 · 切片 1a:表 C 落地,外加两道工程门(2026-12-05)
+
+> 承接 `claude/authz-unified-model-impl-plan-2026-12-04.md` 第八章(第 1 期)与贯穿项「开工时登记本节」。基线 = 第 0 期清理终验提交 `fc085fb5`。本节先落两道工程门,再落切片 1a。全部只在本地提交,未推送。
+
+**① 工程门(先于 1a,与授权无关)**
+
+- ruff 基线门 `4ec4d62f`:`scripts/check_ruff_baseline.py` 把存量欠账按文件记成基线(`scripts/fixtures/ruff-baseline.json`,ruff 0.17.0,532 个文件 3085 条),之后**逐文件只减不增** —— 某文件比基线多即红;比基线少也红,提示下调基线(棘轮不收紧,清掉的债会在别的改动里回来);ruff 版本与基线不同即红。范围与 CI 的未定义名称守卫一致(执行器、plate、bootstrap、平台后端、脚本)加迁移目录。
+- 覆盖率度量 `667e5d6f`:CI 加一步平台后端行覆盖(`continue-on-error`,只度量不拦,产物上传),**没有任何阈值**。首个基线(2026-12-05,本机同口径跑全量):`app/` 70%(27,876 语句,未覆盖 8,403);services 76.9%、routers 51.0%、core 86.2%、auth 59.4%、schemas 99.3%、models 99.7%。
+
+**② 切片 1a:表 C 登记、求值器、人工审定快照、守卫 —— 不改任何闸**
+
+新包 `app/authz/`(四个模块,380 行):
+
+| 模块 | 内容 |
+|---|---|
+| `subjects.py` | `Subject`(操作者、平台角色、主体类型、令牌身份、令牌区锁、账号类型)与 `subject_of()`(`User` / `Principal` → 主体;未登记的平台角色、令牌类型即刻抛错) |
+| `context.py` | `AuthzContext`:求值要用的三样关系事实(普通项目成员角色表、拥有的私有空间集合、公共项目 id),`load()` 包装 `services/zone.py` 的三个装载函数,沿用会话缓存 |
+| `behaviors.py` | 表 C:35 个行为键 × 私有空间 / 公共库 / 普通项目三列,加「无项目」列(只放三个执行键)与六个生命周期档;`bound()` 三态求值(直接命中 / 待行级判断 / 拒绝);`project_behaviors()` 项目级投影(直接命中为真,再按生命周期档冻结) |
+| `__init__.py` | 只导出业务代码该用的名字;三态 `Bound` 不导出 |
+
+快照:`tests/authz_expected.yaml` 加 `table_c` 段(35 行)与 `table_c_platform_role_cells` 段(8 格),**照方案 §3.4 的表手抄**,不从代码生成 —— 与单源对拍不一致即红。
+
+守卫:
+
+- 新增切分守卫 `tests/test_grep_guard_authz_split.py`:`has_capability(...)` 只允许出现在三类位置(`app/authz/`、表 B 的 `public_admin` 谓词、一份带计数的平台域文件清单,16 个文件 33 处,只减不增);三态 `Bound` 只在 `app/authz/` 内出现。对代码(AST)求值,注释里的不算。
+- 既有两份守卫(角色字面量、属主比较)的扫描范围加 `authz`:范围自检在新增顶层包时会红(设计如此),新包归类进**扫描范围**而不是豁免 —— 它同样不许写角色字面量、不许另写属主比较。表 C 的 `o` 谓词为此复用 `_ownership.is_row_owner_id`,不在包内重写 `== owner_id`。
+
+等价性(方案 §9.3,临时文件 `tests/test_authz_table_c_equivalence.py`,1g 删):旧的 10 键投影 `effective_permissions()` 与表 C 在固定网格(9 个主体 × 12 个容器状态 × 10 个键 = 1080 格)上逐格比较,差异必须恰好等于登记过的 10 格,双向断言:
+
+| 差异 | 格数 | 原因 |
+|---|---|---|
+| 默认私有空间 `project.delete`:旧假 → 新真 | 2 | 「默认空间不可直接删」是资源约束,由端点判 409,不再烤进权限位 |
+| `deleting` / `delete_failed` 下 `project.delete`:旧真 → 新假 | 4 | 管理面封闭(§3.5),旧行为在这两态仍把删除位给成真 |
+| 公共库 `member.manage`:旧假 → 新真(平台 admin 四种身份) | 4 | 表 C 登记的是 `pa`(「仅清理遗留行」),旧投影没有这一位。**1g 切换投影时须核对**前端不得因此给平台 admin 多出公共库的成员管理入口 |
+
+求值器的一条设计:`hit()` 不判容器类型。每个谓词只登记在自己容器的格里(`o` 只在私有空间列、`mem` / `con` / `pad` 只在普通项目列、`pr` / `pa` 只在公共库列),取格那一步已经定了容器;这条形状不变量由 `test_predicates_live_only_in_their_container_kind` 钉死,往别的容器加谓词先在它那里红。
+
+**出口证据**:
+
+- 新增 3 个测试文件共 79 例(表 C 快照与求值 72、等价性 4、切分守卫 3)。定向 6 个文件(含相邻的角色字面量守卫、属主比较守卫、表 A 快照)**145 passed**。
+- 后端全量(xdist 缺省参数)**2970 passed / 2 skipped**(3 分 39 秒)。上一基线 2883 + ruff 门自带 8 + 本切片 79 = 2970,对得上。
+- 变异验证 42 点(`gimbal-tmp/cleanup/mutate_authz_1a.py`、`mutate_authz_1a_b.py`,被改文件事后按字节复原并核对摘要,探针文件用后删除):登记 6、谓词 12、三态与生命周期 5、主体与上下文 6、等价性 2、守卫探针 7、形状不变量 4 —— **39 个非等价变异全部因断言失败转红**;另 3 个是等价变异(去掉 `mem` / `con` / `o` 里的容器类型检查,测试全绿):那三处检查本就空转,处理是删掉冗余代码并加上述不变量测试,第二轮用 4 个「往别的容器加谓词」的探针确认不变量测试会红。
+- ruff 0.17.0:新文件 0 发现;ruff 基线门通过(基线未动)。
+- 契约:`gen_api_contract.py check`(重生了 `error-codes.json` 的 `scanned_files` 205 → 209 —— 新包 4 个模块,错误码扫描器数的是 `app/` 下全部文件;openapi 无变化)、`gen_frontend_contract.py --check`、`check_api_doc.py` 均一致。
+- 前端:本切片零改动。前端树与 `fc085fb5` 的全量验证(vue-tsc 0 / eslint 0 / vitest 1959 passed)之间 `git diff` 为空,未重跑。
+
+**发现登记 / 待办**:
+
+1. **双录抓到一处真错**:`project.read` 的公共库列,方案 §3.4 是 `o | pr | mem`,单源抄成了 `—`(等于「任何人都读不了公共库」),手抄快照则把 `pr` 挪进了普通项目列 —— 两处错得不一样,逐行回方案原文才定下来。冒烟结果里「公共库普通用户只剩 `carry.read`」当时就该起疑。其余 34 行与方案一致。
+2. 本切片只做项目内求值。留待后续切片:统一门 `gates.py`(`require_project`,1b);表 B 与表 C 共用一个命中函数(方案 §4.2,待表 B 被触及时做);`row_allowed()` / `deny_reason()`(行能力位);「无项目」列的求值(执行定域,方案 §4.6)。
+3. 生成文件的 lint 欠账:`src/gimbal/schema/_m2.py` 与平台后端的同名副本各 103 条(共 206 条,全是 `typing.List` → `list` 一类的 pyupgrade 规则)。两个文件由 `scripts/gen_m2.py` 调 datamodel-codegen 生成并带哈希,本机没装该生成器,无法带新参数重生成;**未动**,待定处置(基线门里显式豁免生成文件,或在能跑生成器的环境里改生成参数)。
+4. 第 1 期出口里还有 1b–1h 七个切片未开始(见方案第八章表)。1b 的范围已读清:`routers/projects.py` 的管理门族(`_require_manage` / `_require_manage_locked` / `_require_active` / `_require_settings_capability`)与成员三写;两个旧错误码 `not_project_admin` / `project_role_readonly` 退役,后端测试里引用它们的行(grep 计数 12 + 13 = 25 行,含注释;方案 §4.3 记为 18 处断言,收编时逐处核对)与前端生成的 `errorCodes.ts` 随之变。
+
+**停点**:本地提交(未推送)。下一个切片是 1b(容器与成员)。

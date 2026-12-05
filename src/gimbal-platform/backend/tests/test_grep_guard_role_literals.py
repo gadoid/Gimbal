@@ -33,8 +33,9 @@ ALLOWLIST 删一行**;白名单只减不增 —— 双断言:新增即红(增量
 ⑥⑦ 须另一侧是取值写法才算;``super_admin`` 只有一种含义,单独出现即红。
 
 扫描范围(9.2③):``routers`` / ``services`` 加 ``core`` / ``schemas`` /
-``models``。守卫自检:每个新形状配「命中 / 不命中」样例,样例是本文件
-里的字符串,不落在被扫目录。
+``models``,第 1 期(授权体系实现方案)起加 ``authz`` —— 表 C 求值器
+同样只读表 A,不许写角色字面量。守卫自检:每个新形状配「命中 / 不命中」
+样例,样例是本文件里的字符串,不落在被扫目录。
 """
 from __future__ import annotations
 
@@ -46,10 +47,11 @@ import pytest
 
 _APP = Path(__file__).resolve().parents[1] / "app"
 
-# 9.2③: 扫描范围由 routers / services 扩到 core / schemas / models。范围外
-# 显式登记:auth(被测系统的登录认证器,无判权代码)、policies(能力矩阵
-# 单源)、main.py(装配)—— app/ 下新增顶层包时范围自检会红,须显式归类
-_SCAN_DIRS = ("routers", "services", "core", "schemas", "models")
+# 9.2③: 扫描范围由 routers / services 扩到 core / schemas / models;授权
+# 体系第 1 期加 authz(表 C 求值器)。范围外显式登记:auth(被测系统的
+# 登录认证器,无判权代码)、policies(能力矩阵单源)、main.py(装配)——
+# app/ 下新增顶层包时范围自检会红,须显式归类
+_SCAN_DIRS = ("routers", "services", "core", "schemas", "models", "authz")
 _OUT_OF_SCOPE = ("auth", "policies", "main.py")
 
 _ROLE_LIT = r'["\'](user|admin|super_admin|member)["\']'

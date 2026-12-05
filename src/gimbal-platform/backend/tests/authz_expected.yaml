@@ -77,3 +77,70 @@ table_b:
   # S1.6 登记(S1.7 全面收编读写面);私有模板无维护者语义不适用
   integration_template:
     transfer:  [mnt, pa]
+# ─────────────────────────────────────────────────────────────────────────────
+# 表 C(授权体系实现方案 §3.4,2026-12-04 拍板后的终值;切片 1a 登记):
+# 项目级行为上界 —— 「这个主体在这个项目里,有没有资格做这一类事」。
+# 单源 = app/authz/behaviors.py 的 TABLE_C;改一格就是一次产品决定:先改
+# 方案 §3.4 的表并评审,再同步单源与本段,两边对拍不一致即红。
+#
+# 格 = 备选项的列表(析取);备选项内以「∧」连接合取项,括号只是可读性。
+#   o    私有空间属主          mem  普通项目任意成员
+#   con  可写角色              pad  项目管理员
+#   pr   公共库读者            pa   公共库 ∧ 平台能力 ops.write
+#   row  行级管辖(前置谓词命中后交给行级授权条件;项目级投影里恒假)
+#   ops.write  表 A 的平台能力,只出现在 project.delete 普通项目列
+#   —    该容器不开放此行为
+# 列:private 私有空间 / public 公共库 / normal 普通项目 / none 无项目
+# (第四列只放执行键;发起规则由主体类型表 §3.9 规定)/ life 生命周期档。
+# 生命周期档(§3.5):读 = 不冻结;扩张 = 仅 active;收缩 = active 与 archived;
+# 「仅 active」「仅 archived」「active 与 archived」是生命周期动作各自的档。
+# 行尾的 D 编号是裁定的出处(方案 §十二),格值即终值。
+table_c:
+  project.read:                    {private: ["o"], public: ["pr"], normal: ["mem"], none: ["—"], life: 读}
+  project.update:                  {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}
+  project.settings:                {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}
+  project.archive:                 {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 仅 active}
+  project.restore:                 {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 仅 archived}
+  project.delete:                  {private: ["o"], public: ["—"], normal: ["pad ∧ ops.write"], none: ["—"], life: active 与 archived}
+  member.read:                     {private: ["—"], public: ["—"], normal: ["mem"], none: ["—"], life: 读}
+  member.manage:                   {private: ["—"], public: ["pa"], normal: ["pad"], none: ["—"], life: 扩张}   # 公共库的 pa 仅清理遗留行
+  promotion.request:               {private: ["o"], public: ["—"], normal: ["con"], none: ["—"], life: 扩张}
+  promotion.approve:               {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}   # D1
+  token.read:                      {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 读}
+  token.manage:                    {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}   # D6
+  token.revoke:                    {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 收缩}   # D6
+  token.hold:                      {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 随 token.manage}
+  token.holder.decline:            {private: ["—"], public: ["—"], normal: ["row"], none: ["—"], life: 收缩}
+  credential.read:                 {private: ["—"], public: ["—"], normal: ["mem"], none: ["—"], life: 读}
+  credential.manage:               {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}
+  carry.read:                      {private: ["o"], public: ["pr"], normal: ["mem"], none: ["—"], life: 读}
+  carry.write:                     {private: ["o"], public: ["pa"], normal: ["pad"], none: ["—"], life: 扩张}   # D1
+  carry.batch.manage:              {private: ["o"], public: ["pa"], normal: ["pad"], none: ["—"], life: 扩张}
+  exec_config.manage:              {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}   # D2
+  content.create:                  {private: ["o"], public: ["—"], normal: ["con"], none: ["—"], life: 扩张}
+  content.write:                   {private: ["o"], public: ["row"], normal: ["con"], none: ["—"], life: 扩张}
+  content.delete:                  {private: ["o"], public: ["row", "pa"], normal: ["con"], none: ["—"], life: 扩张}
+  content.publish:                 {private: ["o"], public: ["row"], normal: ["pad"], none: ["—"], life: 扩张}
+  content.unpublish:               {private: ["o"], public: ["row", "pa"], normal: ["pad"], none: ["—"], life: 扩张}   # D3
+  content.transfer:                {private: ["—"], public: ["row", "pa"], normal: ["—"], none: ["—"], life: 读}
+  execute:                         {private: ["o"], public: ["—"], normal: ["mem"], none: ["仅个人令牌（主体类型表 §3.9）"], life: 扩张}
+  execution.cancel:                {private: ["o"], public: ["—"], normal: ["pad", "(mem ∧ row)"], none: ["row"], life: 收缩}   # D5
+  execution.delete:                {private: ["o"], public: ["—"], normal: ["pad", "(mem ∧ row)"], none: ["row"], life: 扩张}   # D5
+  integration.create:              {private: ["o"], public: ["row"], normal: ["con"], none: ["—"], life: 扩张}
+  integration.manage:              {private: ["o"], public: ["row"], normal: ["con"], none: ["—"], life: 扩张}   # D4
+  integration.subscribe:           {private: ["o"], public: ["—"], normal: ["mem"], none: ["—"], life: 扩张}
+  integration.subscription.manage: {private: ["o"], public: ["—"], normal: ["row"], none: ["—"], life: 收缩}
+  public.govern:                   {private: ["—"], public: ["pa"], normal: ["—"], none: ["—"], life: 读}
+
+# 含平台角色的格(「键.容器」):恰为这几处 —— project.delete 普通项目列的
+# 第二签,与公共库各治理格里的 pa(方案 §3.4「平台角色在表 C 里只以两种
+# 形态出现」)。多一格少一格都红。
+table_c_platform_role_cells:
+  - project.delete.normal
+  - member.manage.public
+  - carry.write.public
+  - carry.batch.manage.public
+  - content.delete.public
+  - content.unpublish.public
+  - content.transfer.public
+  - public.govern.public

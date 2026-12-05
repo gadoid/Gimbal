@@ -38,8 +38,9 @@
 文档串里的示例不算。
 
 扫描范围(9.2③):``routers`` / ``services`` 加 ``core`` / ``schemas`` /
-``models``。守卫自检:反写形状配「命中 / 不命中」样例,样例是本文件里的
-字符串,不落在被扫目录。
+``models``,第 1 期(授权体系实现方案)起加 ``authz`` —— 表 C 的 ``o``
+谓词复用 ``is_row_owner_id``,不在包内另写比较,故不设豁免。守卫自检:
+反写形状配「命中 / 不命中」样例,样例是本文件里的字符串,不落在被扫目录。
 """
 from __future__ import annotations
 import pytest  # noqa: E402
@@ -51,10 +52,11 @@ from pathlib import Path
 
 _APP = Path(__file__).resolve().parents[1] / "app"
 
-# 9.2③: 扫描范围由 routers / services 扩到 core / schemas / models。范围外
+# 9.2③: 扫描范围由 routers / services 扩到 core / schemas / models;授权
+# 体系第 1 期加 authz(表 C 求值器,属主比较复用 _ownership 的单点)。范围外
 # 显式登记:auth(被测系统的登录认证器,无判权代码)、policies(能力矩阵
 # 单源)、main.py(装配)—— app/ 下新增顶层包时范围自检会红,须显式归类
-_SCAN_DIRS = ("routers", "services", "core", "schemas", "models")
+_SCAN_DIRS = ("routers", "services", "core", "schemas", "models", "authz")
 _OUT_OF_SCOPE = ("auth", "policies", "main.py")
 
 SHAPES = (
