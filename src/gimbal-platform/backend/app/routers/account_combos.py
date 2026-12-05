@@ -9,14 +9,20 @@ Endpoints(前缀 ``/projects/{project_id}/account-combos``,同项目凭证
 先例;§9 建议契约):
 
 - GET                  列表 —— 项目可见者;含引用计数(显式列 SQL)
-- POST                 新建 —— 项目内容写权(private 属主 / normal 可写
-                       成员);公共项目 422(§7 能力关闭,API 同样拒绝)
+- POST                 新建 —— 创建门 ``content.create``(私有空间属主 /
+                       normal 可写角色);公共项目 422
 - GET  /{combo_id}     详情 + 引用方案清单(编辑/删除前差异确认)
 - PATCH /{combo_id}    改名/描述/条目(逐条保存面校验;仅条目变化
                        revision +1)
 - POST /{combo_id}/set-default   换默认(旧默认自动摘除)
 - DELETE /{combo_id}   删除 —— 被引用 409 ``account_combo_in_use`` +
                        引用方案清单(in-use 复核与删除同事务)
+
+**门**(授权体系切片 1d):项目级的事实经统一门 ``authz.gates.require_project``
+读表 C —— 读面 ``project.read``;新建 ``content.create``;改 / 换默认
+``content.write``;删除 ``content.delete``。归档起读面不冻结、写面 409
+``project_not_active``。§7 能力矩阵对公共项目关闭账户组合:这是容器约束,
+对谁都回 422 ``account_combo_capability_disabled``。
 
 审计:account_combo.create/update/set_default/delete(治理面);
 方案绑定/解绑随 run-schemes 写面记录。
@@ -31,11 +37,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.gates import require_project
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.account_combo import AccountCombo
 from ..models.composer_run_scheme import ComposerRunScheme
-from ..models.project import Project, ProjectMember
+from ..models.project import Project
+from ..policies import capability_enabled
 from ..services import account_combo as combo_svc
 from ..services import audit as audit_svc
 from ..services import project_access
@@ -46,19 +54,22 @@ router = APIRouter(prefix="/projects/{project_id}/account-combos",
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
+#: §7 能力矩阵对哪些容器关闭账户组合(目前只有公共项目)。这是容器约束 ——
+#: 与主体无关,人人都不可能做成 —— 登记给统一门,排在权限之前;码沿用既有
+#: 契约(评审二轮 P2-8:明确 422,不 500、不 404)
+_NO_COMBOS: dict[str, HTTPException] = {
+    kind: HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail={"code": "account_combo_capability_disabled",
+                "message": f"{kind} 项目未开放账户组合能力(§7 能力矩阵)"})
+    for kind in Project.KINDS
+    if capability_enabled(kind, "account_combo") is not True}
+
 # 引用键长度对齐既有列口径:service 键 = 目录服务名(String(128)),
 # alias = service_identities.alias_name(String(128))。
 _ServiceName = Annotated[str, Field(min_length=1, max_length=128)]
 _AliasName = Annotated[str, Field(min_length=1, max_length=128)]
 _Description = Annotated[str, Field(max_length=2048)]
-
-
-def _not_found(project_id: int) -> HTTPException:
-    """项目不可见/不存在统一 404(§21,不泄露存在性)。"""
-    return HTTPException(
-        status.HTTP_404_NOT_FOUND,
-        detail={"code": "not_found",
-                "message": f"project not found: {project_id}"})
 
 
 def _combo_error(e: combo_svc.ComboError) -> HTTPException:
@@ -67,57 +78,18 @@ def _combo_error(e: combo_svc.ComboError) -> HTTPException:
 
 
 async def _load_project(
-    db: AsyncSession, user: CurrentUser, project_id: int, *,
-    write: bool,
+    db: AsyncSession, user: CurrentUser, project_id: int, *, key: str,
 ) -> Project:
-    """读门 = 项目可见;写门 = 内容写权(private 属主 / normal 可写
-    成员;Admin+ 非成员不旁路);能力闸(§7:公共 422)统一在此。"""
-    proj = await db.get(Project, project_id)
-    if proj is None or not await project_access.can_view_project(
-            db, user.id, proj):
-        raise _not_found(project_id)
-    if write:
-        if proj.kind == Project.KIND_PRIVATE:
-            if not await project_access.can_view_project(db, user.id, proj):
-                raise _not_found(project_id)
-            if project_access.relation_of_project(proj, user.id) != "owner":
-                raise HTTPException(
-                    status.HTTP_403_FORBIDDEN,
-                    detail={"code": "capability_forbidden",
-                            "message": "仅私有空间所有者可维护组合"})
-        else:
-            role = (await db.execute(select(ProjectMember.role).where(
-                ProjectMember.project_id == project_id,
-                ProjectMember.user_id == user.id))).scalar_one_or_none()
-            if role is None:
-                raise _not_found(project_id)
-            if role not in ProjectMember.WRITER_ROLES:
-                raise HTTPException(
-                    status.HTTP_403_FORBIDDEN,
-                    detail={"code": "project_role_readonly",
-                            "message": "项目用户只能读和执行项目内容,"
-                                       "不能维护组合"})
-    # 评审二轮 P2-8:能力闸的域错误此前只在写路径被翻译 —— 读路径
-    # (列表/详情)未捕获直接 500。统一映射为明确 422(§7:公共项目
-    # 组合面不开放)
-    try:
-        combo_svc._check_capability(proj.kind)  # §7 关闭即 API 拒绝
-    except combo_svc.ComboError as e:
-        raise _combo_error(e) from None
-    if write and proj.status != Project.STATUS_ACTIVE:
-        # 评审三轮 R3-6:归档起禁止管理写入(与创建闸同码 409)
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail={"code": "project_not_active",
-                    "message": f"项目状态为 {proj.status},"
-                               "归档起禁止管理写入(§13.1)"})
-    return proj
+    """统一门(可见性 404 → 公共项目 422 → 表 C ``key`` → 生命周期 409)。
+    ``key``:读面 ``project.read``;改 / 换默认 ``content.write``;删除
+    ``content.delete``。新建走创建门(``resolve_content_target``)。"""
+    return await require_project(db, user, project_id, key, closed=_NO_COMBOS)
 
 
 async def _load_combo(
     db: AsyncSession, user: CurrentUser, project_id: int, combo_id: int,
 ) -> tuple[Project, AccountCombo]:
-    proj = await _load_project(db, user, project_id, write=False)
+    proj = await _load_project(db, user, project_id, key="project.read")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(
@@ -207,7 +179,7 @@ async def list_account_combos(
     user: CurrentUser, db: DbSession,
     project_id: Annotated[int, PathParam(ge=1)],
 ) -> list[AccountComboView]:
-    await _load_project(db, user, project_id, write=False)
+    await _load_project(db, user, project_id, key="project.read")
     combos = (await db.execute(
         select(AccountCombo).where(AccountCombo.project_id == project_id)
         .order_by(AccountCombo.is_default.desc(), AccountCombo.name)
@@ -275,7 +247,7 @@ async def update_account_combo(
     combo_id: Annotated[int, PathParam(ge=1)],
     body: AccountComboUpdate,
 ) -> AccountComboView:
-    await _load_project(db, user, project_id, write=True)
+    await _load_project(db, user, project_id, key="content.write")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(
@@ -302,7 +274,7 @@ async def set_default_account_combo(
     project_id: Annotated[int, PathParam(ge=1)],
     combo_id: Annotated[int, PathParam(ge=1)],
 ) -> AccountComboView:
-    await _load_project(db, user, project_id, write=True)
+    await _load_project(db, user, project_id, key="content.write")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(
@@ -322,7 +294,7 @@ async def delete_account_combo(
     project_id: Annotated[int, PathParam(ge=1)],
     combo_id: Annotated[int, PathParam(ge=1)],
 ) -> None:
-    await _load_project(db, user, project_id, write=True)
+    await _load_project(db, user, project_id, key="content.delete")
     combo = await db.get(AccountCombo, combo_id)
     if combo is None or combo.project_id != project_id:
         raise HTTPException(
@@ -384,7 +356,7 @@ async def probe_account_combo_context(
     可探测 —— 同名候选(按 service 排序比较 {service, alias} 对,
     完全一致才 ``exactMatch`` = 可复用,切片 13 重试语义)+ 草稿条目
     逐条诊断。被引用组合不可探测出账号信息(聚合布尔,零明文)。"""
-    proj = await _load_project(db, user, project_id, write=False)
+    proj = await _load_project(db, user, project_id, key="project.read")
     entries = [e.model_dump() for e in body.entries]
     name_exists, combo_id = await combo_svc.find_reuse_candidate(
         db, proj, body.name, entries)

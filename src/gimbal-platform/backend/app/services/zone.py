@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,7 +82,7 @@ async def can_use_project_credentials(
 
 
 class ProjectCreateDenied(Exception):
-    """项目内新建被拒(调用方映射 HTTP:404 / 403 / 422)。"""
+    """项目内新建被拒(调用方映射 HTTP:404 / 403 / 409 / 422)。"""
 
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -90,52 +91,41 @@ class ProjectCreateDenied(Exception):
         self.message = message
 
 
+#: 公共项目不能直接新建内容(内容进公共项目只有「发布」一条路)。这是资源
+#: 约束 —— 与主体无关,人人都不可能做成 —— 所以登记给统一门的 ``closed``,
+#: 排在权限之前(方案 §3.4)。项目路径的内容端点与创建门共用这一处登记。
+NO_DIRECT_CREATE: dict[str, HTTPException] = {
+    Project.KIND_PUBLIC: HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail={"code": "public_project_create_forbidden",
+                "message": "公共项目不能直接新建 —— 请在私有空间创建后发布"}),
+}
+
+
 async def ensure_can_create_in_project(
     db: AsyncSession, user_id: int, project_id: int,
 ) -> "Project":
-    """项目内新建门(UPC M2:三 kind 统一口径,资源创建目标解析的单
-    校验点):项目须存在(404)、公共项目 422(内容进公共项目只有
-    「发布」一条路;public 全员可见、恒 active)、**可见性先行**
-    (private 仅所有者 / normal 须成员,非所有者与非成员 404 不泄露
-    存在性)、状态 active(§13.1 归档起禁止新写入,409)、normal 须
-    可写成员(项目用户只读 403,D1:Admin+ 不旁路)。返回校验过的项目行。"""
-    proj = await db.get(Project, project_id)
-    if proj is None:
+    """项目内新建门(UPC M2:三 kind 统一口径,资源创建目标解析的单校验点)
+    —— ``authz.gates.require_project`` 上 ``content.create`` 的薄壳(授权
+    体系切片 1d):可见性 404 → 公共项目不能直接新建 422 → 表 C(私有空间
+    属主 / 普通项目可写角色;Admin+ 不旁路,D1)→ 归档起禁止新写入 409
+    (§13.1)。先权限后状态:归档项目里无资格的人回 403,有资格的回 409。
+
+    拒绝仍以 :class:`ProjectCreateDenied`(status / code / message)抛出,
+    各调用方转译成自己的 HTTP 或域错误。返回校验过的项目行。"""
+    from ..authz.gates import require_project
+    from ..models.user import User
+
+    user = await db.get(User, user_id)
+    if user is None:
         raise ProjectCreateDenied(404, "not_found",
                                   f"project not found: {project_id}")
-    # A5(判序族②): 可见性判定先于状态判定 —— 本闸被 9 处调用,其中 5 个
-    # 入口(account_combos / integration / scenario_import / asset_package
-    # 等)不经 _project 门;修前状态 409 排在最前,非成员/非属主探测
-    # archived 项目得 409 而非 404(存在性探针)。public 全员可见(恒
-    # active),类型判定照旧先行
-    if proj.kind == Project.KIND_PUBLIC:
+    try:
+        return await require_project(db, user, project_id, "content.create",
+                                     closed=NO_DIRECT_CREATE)
+    except HTTPException as e:
         raise ProjectCreateDenied(
-            422, "public_project_create_forbidden",
-            "公共项目不能直接新建 —— 请在私有空间创建后发布")
-    if proj.kind == Project.KIND_PRIVATE:
-        # owner 比较单点在 project_space/表 B 谓词;此处是创建门的一部分
-        from .project_access import relation_of_project
-
-        if relation_of_project(proj, user_id) != "owner":
-            raise ProjectCreateDenied(404, "not_found",
-                                      f"project not found: {project_id}")
-    else:
-        role = (await my_project_roles(db, user_id)).get(project_id)
-        if role is None:
-            raise ProjectCreateDenied(404, "not_found",
-                                      f"project not found: {project_id}")
-    if proj.status != Project.STATUS_ACTIVE:
-        raise ProjectCreateDenied(
-            409, "project_not_active",
-            f"项目状态为 {proj.status},禁止新写入(§13.1)")
-    if proj.kind == Project.KIND_PRIVATE:
-        return proj
-    if role not in ProjectMember.WRITER_ROLES:
-        # M2b Q1:项目用户只读 + 执行(项目可见,无写权 → 403)
-        raise ProjectCreateDenied(
-            403, "project_role_readonly",
-            "项目用户只能读和执行项目内容,不能新建")
-    return proj
+            e.status_code, e.detail["code"], e.detail["message"]) from None
 
 
 def zone_read_clause(model, viewer_id: int):

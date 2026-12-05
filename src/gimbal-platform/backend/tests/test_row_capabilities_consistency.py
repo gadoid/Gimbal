@@ -214,7 +214,8 @@ async def test_normal_readonly_member_edit_false_run_true(client):
     r = await client.post(f"/api/projects/{pid}/scenarios/sc-rc-nu-src/copy",
                           headers=usr, json={"targetProjectId": pid})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "project_role_readonly"
+    # 目标创建门(授权体系 1d:统一门 content.create 的薄壳 → behavior_forbidden)
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
 
 
 # ══ C · 公共项目:读者只读;维护者与 Admin+ 分离 ══════════════════════

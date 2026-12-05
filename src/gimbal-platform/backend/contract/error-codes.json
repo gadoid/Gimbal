@@ -207,7 +207,14 @@
       "statuses": []
     },
     "account_combo_capability_disabled": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
       "sites": [
+        "app/routers/account_combos.py:61",
         "app/services/account_combo.py:149",
         "app/services/scheme_repair.py:295"
       ],
@@ -249,10 +256,10 @@
         ]
       ],
       "sites": [
-        "app/routers/account_combos.py:123",
-        "app/routers/account_combos.py:281",
-        "app/routers/account_combos.py:308",
-        "app/routers/account_combos.py:328",
+        "app/routers/account_combos.py:95",
+        "app/routers/account_combos.py:253",
+        "app/routers/account_combos.py:280",
+        "app/routers/account_combos.py:300",
         "app/services/account_combo.py:407"
       ],
       "statuses": [
@@ -721,8 +728,7 @@
         "app/core/deps.py:141",
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:209",
-        "app/routers/account_combos.py:84",
-        "app/routers/project_scoped.py:116",
+        "app/routers/project_scoped.py:107",
         "app/routers/projects.py:303",
         "app/services/scenario_import.py:646"
       ],
@@ -1834,7 +1840,6 @@
       ],
       "sites": [
         "app/authz/gates.py:85",
-        "app/routers/account_combos.py:58",
         "app/routers/carry.py:113",
         "app/routers/carry.py:133",
         "app/routers/carry.py:145",
@@ -1870,10 +1875,10 @@
         "app/routers/project_promotions.py:110",
         "app/routers/project_promotions.py:236",
         "app/routers/project_promotions.py:358",
-        "app/routers/project_scoped.py:77",
-        "app/routers/project_scoped.py:289",
-        "app/routers/project_scoped.py:368",
-        "app/routers/project_scoped.py:680",
+        "app/routers/project_scoped.py:78",
+        "app/routers/project_scoped.py:280",
+        "app/routers/project_scoped.py:359",
+        "app/routers/project_scoped.py:671",
         "app/routers/project_tokens.py:75",
         "app/routers/project_tokens.py:90",
         "app/routers/projects.py:171",
@@ -1892,9 +1897,7 @@
         "app/services/project_promotion.py:132",
         "app/services/scenario_faces.py:47",
         "app/services/scenario_faces.py:88",
-        "app/services/zone.py:104",
-        "app/services/zone.py:120",
-        "app/services/zone.py:125"
+        "app/services/zone.py:121"
       ],
       "statuses": [
         404
@@ -2092,7 +2095,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_scoped.py:85"
+        "app/routers/project_scoped.py:86"
       ],
       "statuses": [
         422
@@ -2342,14 +2345,12 @@
       "sites": [
         "app/authz/gates.py:104",
         "app/authz/gates.py:110",
-        "app/routers/account_combos.py:109",
         "app/routers/carry.py:122",
         "app/routers/executions.py:1113",
         "app/routers/integration.py:116",
         "app/routers/project_promotions.py:114",
-        "app/routers/project_scoped.py:122",
-        "app/services/scheme_repair.py:289",
-        "app/services/zone.py:128"
+        "app/routers/project_scoped.py:113",
+        "app/services/scheme_repair.py:289"
       ],
       "statuses": [
         409
@@ -2401,16 +2402,8 @@
       ]
     },
     "project_role_readonly": {
-      "shapes": [
-        [
-          "code",
-          "message"
-        ]
-      ],
       "sites": [
-        "app/routers/account_combos.py:95",
-        "app/services/project_promotion.py:72",
-        "app/services/zone.py:135"
+        "app/services/project_promotion.py:72"
       ],
       "statuses": [
         403
@@ -2469,8 +2462,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_scoped.py:93",
-        "app/services/zone.py:112"
+        "app/services/zone.py:98"
       ],
       "statuses": [
         422
@@ -3677,8 +3669,8 @@
     "app/routers/access_tokens.py:595": "e.code",
     "app/routers/access_tokens.py:647": "e.code",
     "app/routers/access_tokens.py:686": "e.code",
-    "app/routers/account_combos.py:247": "e.code",
-    "app/routers/account_combos.py:66": "e.code",
+    "app/routers/account_combos.py:219": "e.code",
+    "app/routers/account_combos.py:77": "e.code",
     "app/routers/asset_packages.py:32": "e.code",
     "app/routers/auth_sessions.py:290": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
     "app/routers/auth_sessions.py:403": "_msg or '更新冲突:同系统同环境已存在同名账户'",
@@ -3696,7 +3688,7 @@
     "app/routers/integration.py:428": "e.code",
     "app/routers/project_credentials.py:211": "_code",
     "app/routers/project_credentials.py:283": "_code if _msg else 'update_conflict'",
-    "app/routers/project_scoped.py:138": "e.code",
+    "app/routers/project_scoped.py:129": "e.code",
     "app/routers/query_views.py:114": "e.code",
     "app/routers/query_views.py:165": "e.code",
     "app/routers/run_schemes.py:253": "e.code",
@@ -3728,7 +3720,8 @@
     "app/services/scenario_import.py:630": "e.code",
     "app/services/scenario_import.py:910": "code",
     "app/services/scenario_import.py:980": "code",
-    "app/services/scheme_repair.py:327": "e.code"
+    "app/services/scheme_repair.py:327": "e.code",
+    "app/services/zone.py:128": "e.detail['code']"
   },
   "meta": {
     "coded_exception_classes": [
@@ -3753,7 +3746,7 @@
       "app/services/service_aliases.py:315 BindingAliasInvalid",
       "app/services/service_scope.py:27 ServiceScopeError",
       "app/services/suite_version.py:20 SuiteVersionError",
-      "app/services/zone.py:83 ProjectCreateDenied"
+      "app/services/zone.py:84 ProjectCreateDenied"
     ],
     "helpers": [
       "app/routers/_name_checks.py:assert_name_available",

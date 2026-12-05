@@ -63,6 +63,7 @@ from ..schemas.suite import SuiteCreateIn, SuitePageOut, SuiteSummaryOut
 from ..services import project_access, scenario_faces
 from ..services import report_definitions as report_svc
 from ..services.access_token import Principal
+from ..services.zone import NO_DIRECT_CREATE
 from .exec_configs import ExecConfigCopyIn, ExecConfigCreate, ExecConfigUpdate, ExecConfigView
 from .integration import TaskIn
 
@@ -85,16 +86,6 @@ def _conflict(message: str) -> HTTPException:
     return HTTPException(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail={"code": "path_body_conflict", "message": message})
-
-
-#: 内容进公共项目只有「发布」一条路:公共项目路径上直接新建一律 422。这是
-#: 资源约束(与主体无关),由端点登记给统一门,排在权限之前(方案 §3.4)
-_NO_DIRECT_CREATE: dict[str, HTTPException] = {
-    "public": HTTPException(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        detail={"code": "public_project_create_forbidden",
-                "message": "公共项目不能直接新建 —— 请在私有空间创建后发布"}),
-}
 
 
 async def _project(
@@ -200,7 +191,7 @@ async def create_project_scenario(
     项目路径不能直接新建,422),Admin+ 不旁路;处理函数的创建门同判。被
     替代:全局 POST 带查询参数(切片 12 退役)。"""
     await require_project(db, user, project_id, "content.create",
-                          closed=_NO_DIRECT_CREATE)
+                          closed=NO_DIRECT_CREATE)
     from .scenarios import _create_scenario_core as _core
 
     return await _core(user=user, db=db, body=body,
@@ -228,7 +219,7 @@ async def import_project_scenario(
     (与手工新建同门:公共项目路径 422 / 只读成员 403 behavior_forbidden);
     预检 / 映射 / 凭证装载与全局面同一实现(``_land_core``)。"""
     await require_project(db, user, project_id, "content.create",
-                          closed=_NO_DIRECT_CREATE)
+                          closed=NO_DIRECT_CREATE)
     from .scenario_import import _land_core as _core
 
     return await _core(db=db, user=user, request=request,
@@ -334,7 +325,7 @@ async def create_project_suite(
     同一实现。请求体再带 ``projectId`` → schema 422 指路(切片 12 随
     全局 body.projectId 退役)。"""
     await require_project(db, user, project_id, "content.create",
-                          closed=_NO_DIRECT_CREATE)
+                          closed=NO_DIRECT_CREATE)
     from .suites import _create_suite_core as _core
 
     return await _core(user=user, db=db, body=body,

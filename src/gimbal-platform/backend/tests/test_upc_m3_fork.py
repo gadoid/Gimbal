@@ -223,11 +223,12 @@ async def test_fork_destination_gates(client):
                           headers=u2, json={"projectId": pid})
     assert r.status_code == 201, r.text
     assert r.json()["projectId"] == pid
-    # 项目用户(只读):403 project_role_readonly
+    # 项目用户(只读):403(授权体系 1d 起创建门是统一门 content.create 的
+    # 薄壳,回 behavior_forbidden)
     r = await client.post(f"/api/integration/tasks/{tid}/fork",
                           headers=u3, json={"projectId": pid})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "project_role_readonly"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
     # 公共项目:422(内容进公共项目只有「发布」一条路)
     async with db_module.SessionLocal() as db:
         from app.models.project import Project

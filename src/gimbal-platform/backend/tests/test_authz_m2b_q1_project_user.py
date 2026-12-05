@@ -2,8 +2,8 @@
 
 钉子(只读 + 执行):
 * 读 / 复制 / 执行 / 选用项目凭证 / 订阅项目集成 —— 与成员同;
-* 新建(场景 / suite)403 ``behavior_forbidden``(表 C ``content.create``;
-  集成模板与提升进项目暂仍是 ``project_role_readonly``,随 1f / 1e 收编);
+* 新建(场景 / suite / 集成模板)403 ``behavior_forbidden``(表 C
+  ``content.create``;提升进项目暂仍是 ``project_role_readonly``,随 1e 收编);
   改 / 删项目场景 403;
 * 成员管理:可加为 / 改为项目用户;管理员降级为项目用户同样过「最后
   一个管理员」保护;``canWrite`` 输出三态。
@@ -35,9 +35,8 @@ class TestProjectUserReadOnly:
         # 读:200
         assert (await client.get("/api/scenarios/sc-q1", headers=h_u)
                 ).status_code == 200
-        # 新建场景 / suite:403 behavior_forbidden(授权体系切片 1d:项目路径
-        # 的门读表 C content.create,角色域码退役);集成模板的创建门随
-        # 切片 1f 收编,暂仍是 project_role_readonly
+        # 新建场景 / suite / 集成模板:403 behavior_forbidden(授权体系切片
+        # 1d:项目路径的门与创建门都读表 C content.create,角色域码退役)
         # (切片 12(D6):项目内新建走项目路径;全局 ?projectId= /
         # body.projectId 已 422 指路,只读闸断言对项目路径重表达)
         r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_u,
@@ -54,7 +53,7 @@ class TestProjectUserReadOnly:
             "name": "q1-tpl", "scenarioId": "sc-q1",
             "identityMode": "personal", "triggerCron": "0 3 * * *"})
         assert r.status_code == 403, r.text
-        assert r.json()["detail"]["code"] == "project_role_readonly"
+        assert r.json()["detail"]["code"] == "behavior_forbidden"
         # 改 / 删项目场景:403
         r = await client.put("/api/scenarios/sc-q1", headers=h_u,
                              json=make_draft("sc-q1", steps=[_STEP]))

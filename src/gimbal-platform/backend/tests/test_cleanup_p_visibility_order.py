@@ -95,14 +95,16 @@ class TestInstanceCredentialMatchesOrder:
         assert r.json()["detail"]["code"] == "not_found"
 
 
-# ── ② services/zone.py 创建闸(9 处调用的单点) ────────────────────
+# ── ② services/zone.py 创建闸(9 处调用的单点;授权体系 1d 起是统一门
+#    content.create 的薄壳,判序 = 可见性 → 容器约束 → 权限 → 状态)─────
 class TestCreateGateOrder:
     @pytest.mark.parametrize(
         "status", ["archived", "deleting", "delete_failed"])
     async def test_invisible_project_is_404_regardless_of_status(
             self, fresh_db, status):
-        """非成员 / 非属主 → 404(修前 409 project_not_active);可见主体
-        (成员任意角色 / 属主)→ 状态 409 不变,且先于角色 403。"""
+        """非成员 / 非属主 → 404(修前 409 project_not_active);可见且有
+        资格的成员 / 属主 → 状态 409;可见但无资格的成员(项目用户)→
+        403 —— 先权限后状态,授权体系 1d 起不再回 409。"""
         adm = await mk_user_with_space("cp2_adm")
         ro = await mk_user_with_space("cp2_ro")
         out = await mk_user_with_space("cp2_out")
@@ -121,11 +123,14 @@ class TestCreateGateOrder:
                 with pytest.raises(ProjectCreateDenied) as ei:
                     await ensure_can_create_in_project(s, out, target)
                 assert (ei.value.status, ei.value.code) == (404, "not_found")
-            for viewer in (adm, ro):
-                with pytest.raises(ProjectCreateDenied) as ei:
-                    await ensure_can_create_in_project(s, viewer, pid)
-                assert (ei.value.status, ei.value.code) == (
-                    409, "project_not_active")
+            with pytest.raises(ProjectCreateDenied) as ei:
+                await ensure_can_create_in_project(s, adm, pid)
+            assert (ei.value.status, ei.value.code) == (
+                409, "project_not_active")
+            with pytest.raises(ProjectCreateDenied) as ei:
+                await ensure_can_create_in_project(s, ro, pid)
+            assert (ei.value.status, ei.value.code) == (
+                403, "behavior_forbidden")
             with pytest.raises(ProjectCreateDenied) as ei:
                 await ensure_can_create_in_project(s, adm, space_id)
             assert (ei.value.status, ei.value.code) == (
@@ -133,7 +138,8 @@ class TestCreateGateOrder:
 
     async def test_active_project_outcomes_unchanged(self, fresh_db):
         """判序调整不动 active 面的判定:公共 422 / 非成员与非属主 404 /
-        只读成员 403 / 可写成员与属主放行。"""
+        只读成员 403(授权体系 1d 起码是 behavior_forbidden)/ 可写成员与
+        属主放行。"""
         adm = await mk_user_with_space("cp2_badm")
         dev = await mk_user_with_space("cp2_bdev")
         ro = await mk_user_with_space("cp2_bro")
@@ -159,7 +165,7 @@ class TestCreateGateOrder:
             with pytest.raises(ProjectCreateDenied) as ei:
                 await ensure_can_create_in_project(s, ro, pid)
             assert (ei.value.status, ei.value.code) == (
-                403, "project_role_readonly")
+                403, "behavior_forbidden")
             for viewer in (dev, adm):
                 assert (await ensure_can_create_in_project(
                     s, viewer, pid)).id == pid
@@ -170,10 +176,13 @@ class TestCreateGateOrder:
             self, client):
         """不经 _project 门的入口(account-combos 创建 → resolve_content_
         target):非成员 / 非属主探测归档项目 → 404(修前 409 project_not_
-        active);可见的项目管理员照旧 409。"""
+        active);可见的项目管理员照旧 409;可见的项目用户 403(先权限后
+        状态,授权体系 1d 起)。"""
         h_adm = await role_headers(client, "cp2_hadm", role="user")
         h_out = await role_headers(client, "cp2_hout", role="user")
-        pid = await mk_normal_project("cp2-combo", {"cp2_hadm": "admin"})
+        h_ro = await role_headers(client, "cp2_hro", role="user")
+        pid = await mk_normal_project("cp2-combo", {"cp2_hadm": "admin",
+                                                    "cp2_hro": "user"})
         space = await _mk_private_space(client, h_adm, "cp2-combo-space")
         for target in (pid, space):
             r = await client.post(f"/api/projects/{target}/archive",
@@ -186,6 +195,10 @@ class TestCreateGateOrder:
                                   headers=h_out, json=body)
             assert r.status_code == 404, r.text
             assert r.json()["detail"]["code"] == "not_found"
+        r = await client.post(f"/api/projects/{pid}/account-combos",
+                              headers=h_ro, json=body)
+        assert (r.status_code, r.json()["detail"]["code"]) == (
+            403, "behavior_forbidden"), r.text
         # 可见的项目管理员:归档闸照旧(与创建闸同码 409)
         r = await client.post(f"/api/projects/{pid}/account-combos",
                               headers=h_adm, json=body)

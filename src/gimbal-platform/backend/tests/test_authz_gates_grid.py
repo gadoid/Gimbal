@@ -110,7 +110,7 @@ class Endpoint:
     frozen_code: str = "project_not_active"
     #: 以查询参数寻址项目的端点(不在 /projects/{pid} 前缀下):带 {pid} 占位
     query: str | None = None
-    #: 发请求前在容器里造一行,行的 id 以 {xc} / {tok} / {rd} 代入路径(用完即清)
+    #: 发请求前在容器里造一行,行的 id 以 {xc} / {tok} / {rd} / {ac} 代入路径(用完即清)
     seed: str | None = None
     #: 键由行级管辖(表 C 的格是 row):行事实由造数保证,门只判可见性与生命周期
     row: bool = False
@@ -129,6 +129,8 @@ _NO_TOKENS = {"public": (409, "public_project_no_tokens"),
               "private": (404, "not_found")}
 #: 内容进公共项目只有「发布」一条路:公共项目路径上直接新建一律 422
 _NO_DIRECT_CREATE = {"public": (422, "public_project_create_forbidden")}
+#: §7 能力矩阵对公共项目关闭账户组合(容器约束,回 422)
+_NO_COMBOS = {"public": (422, "account_combo_capability_disabled")}
 _MISS = (404, "not_found")                 # 探针:不存在的子资源
 _TOK_MISS = (404, "token_not_found")       # 探针:不存在的令牌(过门之后)
 
@@ -288,6 +290,27 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              {}, row=True, seed="rd"),
     Endpoint("rd_delete", "DELETE", "/report-definitions/{rd}",
              "content.delete", row=True, seed="rd", passes=(204, None)),
+    # ── 切片 1d-③:账户组合。§7 能力矩阵对公共项目关闭 account_combo —— 容器
+    # 约束,登记为 closed(回 422 account_combo_capability_disabled);新建走
+    # 创建门(公共库上回 422 public_project_create_forbidden)。改 / 换默认 /
+    # 删的探针用真行(seed="ac");详情 / 诊断用不存在的行 ──
+    Endpoint("ac_list", "GET", "/account-combos", "project.read",
+             closed=_NO_COMBOS),
+    Endpoint("ac_create", "POST", "/account-combos", "content.create",
+             {"name": "grid"}, closed=_NO_DIRECT_CREATE, passes=(201, None)),
+    Endpoint("ac_get", "GET", "/account-combos/999999", "project.read",
+             closed=_NO_COMBOS, passes=(404, "account_combo_not_found")),
+    Endpoint("ac_patch", "PATCH", "/account-combos/{ac}", "content.write",
+             {"description": "grid"}, closed=_NO_COMBOS, seed="ac"),
+    Endpoint("ac_set_default", "POST", "/account-combos/{ac}/set-default",
+             "content.write", closed=_NO_COMBOS, seed="ac"),
+    Endpoint("ac_delete", "DELETE", "/account-combos/{ac}", "content.delete",
+             closed=_NO_COMBOS, seed="ac", passes=(204, None)),
+    Endpoint("ac_probe", "POST", "/account-combos/probe-context",
+             "project.read", {}, closed=_NO_COMBOS),
+    Endpoint("ac_diagnosis", "GET", "/account-combos/999999/diagnosis",
+             "project.read", closed=_NO_COMBOS,
+             passes=(404, "account_combo_not_found")),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -429,6 +452,30 @@ class Grid:
             ReportDefinitionRow.project_id == pid,
             ReportDefinitionRow.name == "grid"))
 
+    async def _seed_ac(self, pid: int) -> int:
+        """在容器里造一条账户组合(名字 grid、无条目、非默认;单例容器先清后造)。"""
+        from app.models.account_combo import AccountCombo
+
+        async with db_module.SessionLocal() as db:
+            await self._delete_ac(db, pid)
+            row = AccountCombo(project_id=pid, name="grid", description="",
+                               payload={"entries": []})
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    async def _clear_ac(self, pid: int) -> None:
+        async with db_module.SessionLocal() as db:
+            await self._delete_ac(db, pid)
+            await db.commit()
+
+    @staticmethod
+    async def _delete_ac(db, pid: int) -> None:
+        from app.models.account_combo import AccountCombo
+
+        await db.execute(delete(AccountCombo).where(
+            AccountCombo.project_id == pid, AccountCombo.name == "grid"))
+
     async def call(self, ep: Endpoint, state: str, subject: str
                    ) -> tuple[int, str | None]:
         pid = await self.container(state)
@@ -439,6 +486,8 @@ class Grid:
             ids["tok"] = await self._seed_tok(pid, self.uid[subject])
         elif ep.seed == "rd":
             ids["rd"] = await self._seed_rd(pid)
+        elif ep.seed == "ac":
+            ids["ac"] = await self._seed_ac(pid)
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -463,6 +512,8 @@ class Grid:
             elif ep.seed == "rd" or ep.name == "rd_create":
                 # 新建探针会真建行;默认空间与公共项目是单例,用完即清
                 await self._clear_rd(pid)
+            elif ep.seed == "ac" or ep.name == "ac_create":
+                await self._clear_ac(pid)
         try:
             payload = r.json()
         except ValueError:
