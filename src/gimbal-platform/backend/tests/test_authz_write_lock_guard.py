@@ -163,16 +163,12 @@ def _gated_writes(modules: dict) -> dict[tuple[str, str], tuple[set[str], str]]:
 
 
 #: 尚未接入锁内重验的写端点:模块短名 → 处理函数名。接入一处删一行。
-#: (写点锁内重验第二步:project_scoped 的薄路由与创建门薄壳已接入,清空)
+#: (写点锁内重验第二步:project_scoped 的薄路由与创建门薄壳;第三步:集成模板)
 UNLOCKED: dict[str, set[str]] = {
     "account_combos": {"update_account_combo", "set_default_account_combo",
                        "delete_account_combo"},
     "adaptations": {"open_carry_batch", "create_op", "apply_op", "skip_op",
                     "patch_op", "rollback_batch"},
-    "integration": {"patch_task", "delete_task", "platformize_task",
-                    "transfer_task", "run_task", "subscribe_task",
-                    "unsubscribe_task", "pause_my_subscription",
-                    "resume_my_subscription"},
     "project_credentials": {"create_project_credential",
                             "set_default_project_credential",
                             "patch_project_credential",

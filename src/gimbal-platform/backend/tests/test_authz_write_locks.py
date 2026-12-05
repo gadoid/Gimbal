@@ -8,12 +8,15 @@
 """
 from __future__ import annotations
 
+import sys
+
 import pytest
 from app.authz import gates as G
 from app.core import db as db_module
-from app.models.project import ProjectMember
+from app.models.project import Project, ProjectMember
 from app.services import zone
-from sqlalchemy import text
+from app.services.project_space import get_default_private_project
+from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from tests.helpers import (
@@ -22,6 +25,13 @@ from tests.helpers import (
     mk_user_with_space,
     role_headers,
 )
+from tests.test_authz_1f_integration_templates import (
+    _MNT,
+    _project_with_template,
+    _seed_public_tpl,
+    _uid,
+)
+from tests.test_authz_s17_platform import _mk_public_tpl
 
 _ADMIN = ProjectMember.ROLE_ADMIN
 _MEMBER = ProjectMember.ROLE_MEMBER
@@ -30,7 +40,11 @@ _READER = ProjectMember.ROLE_USER
 
 @pytest.fixture
 def lock_log(monkeypatch) -> list:
-    """记录每次锁内重验的 (项目 id, 键, 公共库另取的键);真实现照常调用。"""
+    """记录每次锁内重验的 (项目 id, 键, 公共库另取的键);真实现照常调用。
+
+    路由模块有的在模块级直接导入 ``lock_project_write``(名字在导入时就绑定
+    了),只换 ``gates`` 模块上的属性记不到它们 —— 把绑定了同一个函数对象的
+    模块一并换掉。"""
     real = G.lock_project_write
     log: list[tuple[int, str, str | None]] = []
 
@@ -38,7 +52,11 @@ def lock_log(monkeypatch) -> list:
         log.append((project.id, key, kw.get("public_key")))
         return await real(db, subject, project, key, **kw)
 
-    monkeypatch.setattr(G, "lock_project_write", spy)
+    importers = [mod for name, mod in list(sys.modules.items())
+                 if name.startswith("app.") and mod is not G
+                 and getattr(mod, "lock_project_write", None) is real]
+    for mod in (G, *importers):
+        monkeypatch.setattr(mod, "lock_project_write", spy)
     return log
 
 
@@ -144,3 +162,101 @@ async def test_copy_locks_the_target_project_only_when_qualified(
         assert r.status_code == 403, r.text
         assert lock_log == []
     assert all(entry[0] != pid for entry in lock_log)    # 来源只读,不锁
+
+
+# ── 集成模板的写端点(写点锁内重验第三步)─────────────────────────────
+
+_CONFIRM = {"triggerCron": "*/5 * * * *", "resultPolicy": "latest",
+            "targetSystem": "", "outputMapping": {}, "stateMapping": {},
+            "credentialSource": "personal", "schemeChoice": "default",
+            "schemeId": None}
+_PUBLIC_FACES = ("platformize", "transfer")     # 只对公共模板成立的面
+
+#: (标签, 方法, 相对 /api/integration/tasks/{tid} 的路径, 请求体, 键)
+_TEMPLATE = [
+    ("patch", "PATCH", "", {"triggerCron": "grid"}, "integration.manage"),
+    ("unbind", "PATCH", "", {"tokenId": None}, "integration.manage"),
+    ("delete", "DELETE", "", None, "integration.manage"),
+    ("platformize", "POST", "/platformize", None, "public.govern"),
+    ("transfer", "POST", "/transfer", {"toUserId": 0}, "content.transfer"),
+    ("run", "POST", "/run", None, "integration.subscribe"),
+    ("subscribe", "POST", "/subscribe",
+     {"confirmation": _CONFIRM, "expectedFingerprint": "wl"},
+     "integration.subscribe"),
+    ("unsubscribe", "DELETE", "/subscription", None,
+     "integration.subscription.manage"),
+    ("pause", "POST", "/subscription/pause", None,
+     "integration.subscription.manage"),
+    ("resume", "POST", "/subscription/resume", None, "integration.subscribe"),
+]
+
+
+async def _public_pid() -> int:
+    async with db_module.SessionLocal() as db:
+        return (await db.execute(select(Project.id).where(
+            Project.kind == Project.KIND_PUBLIC))).scalar_one()
+
+
+@pytest.mark.parametrize("tag,method,path,body,key", _TEMPLATE,
+                         ids=[row[0] for row in _TEMPLATE])
+async def test_template_write_endpoints_lock_their_project(
+        client, lock_log, tag, method, path, body, key):
+    """集成模板的写端点过门之后锁模板所在的项目、用自己的键;「只解绑令牌」
+    是收缩动作,锁内只重验资格。探针在锁之后才被挡下(或真做成)。
+
+    操作者用非属主的项目管理员:属主在建模板时被播了一条确认订阅,「立即
+    执行」会真的跑起来;非属主停在「尚未订阅」,同样在锁之后。"""
+    if tag in _PUBLIC_FACES:
+        await role_headers(client, _MNT)             # 造数的维护者
+        ops = await role_headers(client, f"wl_tp_{tag}", role="admin")
+        tid = await _seed_public_tpl(platform=False)
+        pid, headers = await _public_pid(), ops
+    else:
+        pid, heads, tid = await _project_with_template(
+            client, f"wl-tp-{tag}", owner="writer")
+        headers = heads["pad"]
+    lock_log.clear()                                # 建模板那一次锁不算
+
+    r = await client.request(method, f"/api/integration/tasks/{tid}{path}",
+                             headers=headers, json=body)
+
+    assert r.status_code < 500, r.text
+    assert (pid, key, None) in lock_log, (r.status_code, r.text, lock_log)
+
+
+@pytest.mark.parametrize("face,method,suffix,body", [
+    ("detail", "GET", "", None),
+    ("summary", "GET", "/subscription-summary", None),
+    ("preview", "POST", "/subscription/preview", _CONFIRM),
+])
+async def test_template_read_faces_do_not_lock(client, lock_log, face, method,
+                                               suffix, body):
+    """读面(详情 / 订阅摘要 / 预览)不加锁:锁只跟写端点走。"""
+    pid, heads, tid = await _project_with_template(
+        client, f"wl-rd-{face}", owner="writer")
+    path = (f"/api/projects/{pid}/integration-tasks/{tid}" if face == "detail"
+            else f"/api/integration/tasks/{tid}{suffix}")
+    lock_log.clear()                                # 建模板那一次锁不算
+
+    r = await client.request(method, path, headers=heads["writer"], json=body)
+
+    assert r.status_code in (200, 404), r.text          # 摘要 / 预览停在场景缺失
+    assert lock_log == []
+
+
+async def test_fork_locks_the_destination_before_the_copy_and_before_the_template(
+        client, lock_log):
+    """fork 的写落在目标项目:复制之前锁一次;复制场景内部会提交(提交即释放
+    锁),建模板之前再锁一次。缺省目标是本人的默认私有空间(不过门),也锁。"""
+    owner = await role_headers(client, "wl_fork_owner")
+    tid = await _mk_public_tpl(client, owner, "sc-wl-fork", "wl-fork-tpl")
+    user = await role_headers(client, "wl_fork_user")
+    lock_log.clear()                                # 建公共模板那一次锁不算
+
+    r = await client.post(f"/api/integration/tasks/{tid}/fork",
+                          headers=user, json={})
+
+    assert r.status_code == 201, r.text
+    async with db_module.SessionLocal() as db:
+        space = await get_default_private_project(db, await _uid("wl_fork_user"))
+    assert lock_log.count((space.id, "integration.create", None)) == 2, lock_log

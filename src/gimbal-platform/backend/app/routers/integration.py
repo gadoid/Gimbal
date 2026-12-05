@@ -20,7 +20,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.gates import permits, require_project, require_qualified
+from ..authz.gates import (
+    lock_project_write,
+    permits,
+    require_project,
+    require_project_write,
+    require_qualified_write,
+)
 from ..core.db import get_db
 from ..core.deps import CurrentUser, principal_or_user
 from ..models.composer_scenario import ComposerScenario
@@ -111,10 +117,10 @@ async def _require_manage(
             principal.is_token and not _token_owns(principal, tpl)):
         raise _bad("not_found", "功能不存在", 404)
     if shrink:
-        proj = await require_qualified(
+        proj = await require_qualified_write(
             db, principal, tpl.project_id, "integration.manage", row_ok=True)
     else:
-        proj = await require_project(
+        proj = await require_project_write(
             db, principal, tpl.project_id, "integration.manage",
             frozen_as=_tpl_frozen, row_ok=True)
     if proj.kind == Project.KIND_PUBLIC and not await can(
@@ -125,6 +131,22 @@ async def _require_manage(
 def _tpl_missing() -> HTTPException:
     """模板不存在的回答(这一面的 404 形状;不可见与不存在同形)。"""
     return _bad("not_found", "功能不存在", 404)
+
+
+def _tpl_gone(principal, tpl: IntegrationTask) -> bool:
+    """模板对这个人不存在:已软删、不在任何项目里,或者令牌主体不是它的
+    注册方(行事实「注册令牌」)。"""
+    return (tpl.removed_at is not None or tpl.project_id is None
+            or (getattr(principal, "is_token", False)
+                and not _token_owns(principal, tpl)))
+
+
+def _own_404(e: HTTPException) -> None:
+    """门自己的可见性 404 换成这一面的 404 形状(与不存在同形);端点登记的
+    容器约束(``closed``)原样抛。"""
+    if e.status_code == 404 and (
+            not isinstance(e.detail, dict) or e.detail.get("code") == "not_found"):
+        raise _tpl_missing() from None
 
 
 async def _readable(db, user, tpl: IntegrationTask) -> bool:
@@ -143,7 +165,7 @@ async def _require_readable(
     db, principal, tpl: IntegrationTask, *, key: str = "project.read",
     closed: Mapping[str, HTTPException] | None = None,
 ) -> Project:
-    """单个模板面上的门(授权体系切片 1f-②):模板所在项目的统一门,按
+    """单个模板面上的门(读;授权体系切片 1f-②):模板所在项目的统一门,按
     ``key`` 判可见性、容器约束、权限与生命周期。
 
     * 令牌主体只认本令牌注册的行(行事实「注册令牌」);已软删的行对谁都
@@ -155,20 +177,35 @@ async def _require_readable(
       ``require_qualified`` —— 那是给表 C 还没单列收缩档的键用的。订阅面的
       行级那一段是「自己的订阅」,由随后的 ``_my_subscription`` 判,所以带
       ``row_ok``。
-    * ``closed``:公共模板没有订阅这回事(AC-50),各端点自己的回答。"""
-    if tpl.removed_at is not None or tpl.project_id is None or (
-            getattr(principal, "is_token", False)
-            and not _token_owns(principal, tpl)):
+    * ``closed``:公共模板没有订阅这回事(AC-50),各端点自己的回答。
+
+    写端点用 :func:`_require_writable`:同一道门,过门之后带锁内重验。读写
+    各走各的函数 —— 写点锁内重验的守卫按调用链判定,合在一个函数里按形参
+    分叉,读端点会被算成带了锁。"""
+    if _tpl_gone(principal, tpl):
         raise _tpl_missing()
     try:
         return await require_project(
             db, principal, tpl.project_id, key, closed=closed, row_ok=True)
     except HTTPException as e:
-        if e.status_code == 404 and (
-                not isinstance(e.detail, dict)
-                or e.detail.get("code") == "not_found"):
-            # 只换门自己的可见性 404;端点登记的容器约束(closed)原样抛
-            raise _tpl_missing() from None
+        _own_404(e)
+        raise
+
+
+async def _require_writable(
+    db, principal, tpl: IntegrationTask, *, key: str,
+    closed: Mapping[str, HTTPException] | None = None,
+) -> Project:
+    """单个模板面上的门(写;写点锁内重验):与 :func:`_require_readable`
+    同一道门,过门之后立刻锁内重验 —— 锁紧跟在门后,持有到请求的事务结束。
+    ``key`` 由写端点给:扩张与收缩动作各自的键,生命周期按键自己的档判。"""
+    if _tpl_gone(principal, tpl):
+        raise _tpl_missing()
+    try:
+        return await require_project_write(
+            db, principal, tpl.project_id, key, closed=closed, row_ok=True)
+    except HTTPException as e:
+        _own_404(e)
         raise
 
 
@@ -980,7 +1017,7 @@ async def platformize_task(
     _not_public = _bad(
         "scenario_not_public",
         "模板未公开到公共项目,先公开模板再转为平台模板", 422)
-    await require_project(
+    await require_project_write(
         db, user, tpl.project_id, "public.govern",
         closed={"private": _not_public, "normal": _not_public})
     if not tpl.is_platform_template:
@@ -1014,7 +1051,7 @@ async def transfer_task(
     # (非公共与不存在同形:表 C ``content.transfer`` 在私有 / 普通项目没有
     # 内容),行级那一段紧随其后:表 B ``integration_template.transfer`` =
     # 现任维护者 ∨ Admin+
-    await require_project(
+    await require_project_write(
         db, user, tpl.project_id, "content.transfer", row_ok=True,
         closed={"private": _tpl_missing(), "normal": _tpl_missing()})
     if not await can(db, user, "integration_template", "transfer", tpl):
@@ -1063,7 +1100,7 @@ async def run_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     # —— 执行走「fork 到本域 → 确认订阅」后的模板;属主自有的公共模板
     # 实例同样不经手动触发/定时领取直接派发。手动触发是扩张动作(表 C
     # integration.subscribe,切片 1f-②):归档 / 删除态项目 409
-    await _require_readable(
+    await _require_writable(
         db, principal, tpl, key="integration.subscribe",
         closed={"public": _bad(
             "public_template_dispatch_forbidden",
@@ -1172,6 +1209,9 @@ async def fork_task(
                 db, user.id, body.projectId, key="integration.create")
         except ProjectCreateDenied as e:
             raise _bad(e.code, e.message, e.status) from None
+    # 写点锁内重验(目标项目):复制与建模板都落在 dest。显式目标刚在创建门
+    # 薄壳里锁过;缺省的默认私有空间不过门,这里一并锁上
+    await lock_project_write(db, user, dest, "integration.create")
     # 来源快照(D8):fork 时刻的源 revision —— 永久保留,不随源演进
     src_version = int(tpl.revision or 0)
     from uuid import uuid4 as _uuid4
@@ -1204,6 +1244,8 @@ async def fork_task(
         project_id=dest.id,
         # D8 来源快照(软引用,不设 FK):A/B 永久保留各自源版本
         source_template_id=tpl.id, source_template_version=src_version)
+    # 复制场景时已提交过一次(提交即释放锁):建模板之前再锁一次
+    await lock_project_write(db, user, dest, "integration.create")
     db.add(new_tpl)
     await db.commit()
     await db.refresh(new_tpl)
@@ -1243,6 +1285,16 @@ async def _subscribable(
     ``on_public``。确认与「启动」是扩张动作,各端点在套件延期闸之后再过
     一次 ``integration.subscribe``(见 :func:`subscribe_task`)。"""
     await _require_readable(
+        db, user, tpl, key=key,
+        closed={"public": on_public} if on_public is not None else None)
+
+
+async def _subscribable_write(
+    db: AsyncSession, tpl: IntegrationTask, user, *, key: str,
+    on_public: HTTPException | None = None,
+) -> None:
+    """同 :func:`_subscribable`,带锁内重验(自暂停、「启动」这两个写端点)。"""
+    await _require_writable(
         db, user, tpl, key=key,
         closed={"public": on_public} if on_public is not None else None)
 
@@ -1469,7 +1521,7 @@ async def subscribe_task(
     # 重确认恢复 → 派发闸再暂停);公共模板 = 纯目录面,执行走「fork
     # 到本域 → 确认订阅」后的本域模板。确认(新订阅 / 重新确认)是扩张动作
     # (表 C integration.subscribe,切片 1f-②):归档 / 删除态项目 409
-    await _require_readable(
+    await _require_writable(
         db, user, tpl, key="integration.subscribe",
         closed={"public": _bad(
             "public_template_subscribe_forbidden",
@@ -1682,7 +1734,7 @@ async def unsubscribe_task(
     if proj.kind != Project.KIND_PUBLIC:
         # 退订是收缩动作(表 C integration.subscription.manage):活动与归档可做,
         # 删除态冻结。公共模板没有订阅这回事,无事可做(204),不判
-        await _require_readable(
+        await _require_writable(
             db, user, tpl, key="integration.subscription.manage")
     row = await integration_runner.get_subscription(db, tpl.id, user.id)
     if row is None:
@@ -1762,7 +1814,7 @@ async def pause_my_subscription(
         raise _bad("not_found", "功能不存在", 404)
     # 自暂停是收缩动作:活动与归档项目上照常可做,删除态冻结;公共模板没有
     # 订阅这回事
-    await _subscribable(
+    await _subscribable_write(
         db, tpl, user, key="integration.subscription.manage",
         on_public=_bad("subscription_not_found", "尚未订阅该任务", 404))
     sub = await _my_subscription(db, tpl, user)
@@ -1823,7 +1875,7 @@ async def resume_my_subscription(
         raise _bad("not_found", "功能不存在", 404)
     # 「启动」重新开启调度,是扩张动作:归档 / 删除态项目 409(表 C
     # integration.subscribe);公共模板没有订阅这回事
-    await _subscribable(
+    await _subscribable_write(
         db, tpl, user, key="integration.subscribe",
         on_public=_bad("subscription_not_found", "尚未订阅该任务", 404))
     sub = await _my_subscription(db, tpl, user)
