@@ -31,6 +31,7 @@ from tests.helpers import (
     make_draft,
     mk_normal_project,
     register_and_login,
+    register_and_login_as,
     seed_service_runtime,
 )
 from tests.integration_3b import seed_executor_instance
@@ -312,7 +313,7 @@ class TestBarrierRevocationFirst:
         await _assert_closed_canceled(sub_id, ex_id, reason="made_private")
 
     async def test_user_deactivation(self, client, monkeypatch):
-        admin_h = await register_and_login(client, "b3_adm", "pw123456")
+        admin_h = await register_and_login_as(client, "b3_adm", "pw123456", role="super_admin")
         await register_and_login(client, "b3_deact", "pw123456")
         uid = await _uid_of("b3_deact")
         h = await register_and_login(client, "b3_deact", "pw123456")
@@ -542,7 +543,7 @@ class TestBarrierHandshakeFirst:
             sub_id, ex_id, job, "made_private")
 
     async def test_user_deactivation(self, client, monkeypatch):
-        admin_h = await register_and_login(client, "b3_hadm", "pw123456")
+        admin_h = await register_and_login_as(client, "b3_hadm", "pw123456", role="super_admin")
         h = await register_and_login(client, "b3_hdeact", "pw123456")
         uid = await _uid_of("b3_hdeact")
         tpl, sub_id, _ = await _seed_p(

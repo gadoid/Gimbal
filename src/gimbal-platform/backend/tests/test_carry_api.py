@@ -1,19 +1,22 @@
 """carry API 面(spec §3.2)— 读写权限分治 + 字段面聚合。
 
 UPC M4 切片 12(D6):全局 carry 层寻址退役 —— 公共层 = 公共项目
-路径(本项目的主角 carry_admin 为首注 super_admin,过 ops.write 门)。
+路径(本项目的主角 carry_admin 是显式 super_admin,过 ops.write 门)。
 """
 from __future__ import annotations
 
-from .helpers import http_public_project_id
+from .helpers import http_public_project_id, register_and_login
 from .test_scenario_visibility_and_copy import _member
 
 
 async def _admin(client):
-    from .helpers import register_and_login
+    """carry 面的管理员:显式 super_admin。多个文件的用例经本函数注册
+    测试里的第一个账号 —— 修前它靠「首注自动管理员」才有权限。"""
+    from .helpers import register_and_login_as
     # 用户名策略 ^[A-Za-z0-9_]+$ 不含连字符 → 用下划线(brief 的
     # "carry-admin" 会被 register 422 拒掉,登录拿不到 token)。
-    return await register_and_login(client, "carry_admin", "pw123456")
+    return await register_and_login_as(
+        client, "carry_admin", "pw123456", role="super_admin")
 
 
 async def test_defaults_roundtrip_and_null_row(client):
@@ -368,8 +371,8 @@ async def test_private_space_carry_inherits_public_and_exec_overrides(client):
                              "$.rm": {"value": "pub"}}})
     assert r.status_code in (200, 201), r.text
 
-    # 属主建私有空间(每 owner 默认私有唯一 → 非默认命名空间)并写层
-    from .helpers import register_and_login
+    # 属主建私有空间(每 owner 默认私有唯一 → 非默认命名空间)并写层。
+    # 属主是普通用户:私有空间的 carry 值层对属主开放,不需要 ops.write
     owner = await register_and_login(client, "carry_priv_o", "pw123456")
     r = await client.post("/api/projects", headers=owner,
                           json={"name": "carry-priv-space", "kind": "private"})

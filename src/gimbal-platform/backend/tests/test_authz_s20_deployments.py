@@ -8,13 +8,12 @@
 from __future__ import annotations
 
 import pytest
+from app.core import db as db_module
+from app.models import Deployment, Environment, Project
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.core import db as db_module
-from app.models import Deployment, Environment, Project
-
-from .helpers import register_and_login
+from .helpers import register_and_login, register_and_login_as
 
 
 async def _env(s, name: str, *, is_default: bool = False) -> int:
@@ -76,7 +75,7 @@ async def test_at_most_one_default_environment(client, fresh_db):
 
 async def test_environment_view_has_is_default_no_visibility(
         client, fresh_db):
-    h = await register_and_login(client, "s20_admin", "pw123456")
+    h = await register_and_login_as(client, "s20_admin", "pw123456", role="super_admin")
     r = await client.post("/api/environments", headers=h, json={
         "name": "s20-view", "description": "", "lines": {}})
     assert r.status_code == 201, r.text

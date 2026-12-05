@@ -22,7 +22,7 @@ from app.services.cron_expr import CronError, next_fire, parse_cron
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from tests.helpers import make_draft, register_and_login
+from tests.helpers import make_draft, register_and_login, register_and_login_as
 from tests.test_cleanup_s13_live_path_gates import (
     arm_zero_dispatch,
     assert_zero_dispatch,
@@ -168,7 +168,7 @@ class TestIntegrationRouter:
         assert r.status_code == 401
 
     async def test_platform_user_hidden_from_lists(self, client):
-        h = await register_and_login(client, "ig_list", "ig_listpass123")
+        h = await register_and_login_as(client, "ig_list", "ig_listpass123", role="super_admin")
         await _seed_platform_user()
         r = await client.get("/api/users", headers=h)
         assert all(u["username"] != "__platform__"

@@ -6,7 +6,7 @@ q 下推(命中子串/前缀)、精确过滤、分页切片。旧「全量裸数
 """
 from __future__ import annotations
 
-from tests.helpers import register_and_login
+from tests.helpers import register_and_login, register_and_login_as
 
 from .execution_seed import seed_execution
 
@@ -125,8 +125,8 @@ async def test_executions_q_scenario_name_and_id_prefix(client):
 
 
 async def test_users_envelope_q_and_role(client):
-    admin = await register_and_login(client, "m4admin", "pw123456")
-    # 首注册即 admin;再开两个成员
+    admin = await register_and_login_as(client, "m4admin", "pw123456", role="super_admin")
+    # 显式超管;再开两个成员
     for name in ("m4u1", "m4u2"):
         r = await client.post("/api/users", headers=admin, json={
             "username": name, "password": "Test2026!"})
@@ -149,7 +149,7 @@ async def test_batches_envelope_status_and_page(client, plate):
     """批次信封:total 正确、status 过滤、detail 只构建当前页。"""
     from tests.conftest import EndpointPlateMock  # noqa: F401 — plate fixture 即该类
 
-    admin = await register_and_login(client, "m4batch", "pw123456")
+    admin = await register_and_login_as(client, "m4batch", "pw123456", role="super_admin")
     EP = "fin.order.add"
     plate.items = [{"id": EP, "version": "1.1.0", "updated_at": None}]
     plate.fulls = {EP: {
@@ -181,7 +181,7 @@ async def test_batches_envelope_status_and_page(client, plate):
 
 
 async def test_service_aliases_envelope_q(client, plate):
-    admin = await register_and_login(client, "m4alias", "pw123456")
+    admin = await register_and_login_as(client, "m4alias", "pw123456", role="super_admin")
     plate.services = [{"name": "fin-service"}]
     from app.core import db as db_module
     from app.models import Environment

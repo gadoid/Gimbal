@@ -5,12 +5,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from app.core import db as db_module
 from httpx import AsyncClient
 from sqlalchemy import text as sa_text
 
-from app.core import db as db_module
-from tests.helpers import make_draft, register_and_login, role_headers
-
+from tests.helpers import make_draft, register_and_login, register_and_login_as, role_headers
 
 # ── P1-5:归档项目禁止新写入与新执行 ────────────────────────────────
 
@@ -18,10 +17,11 @@ async def test_archived_project_blocks_write_and_execute(
         client: AsyncClient):
     """修前:归档 normal 项目成员 PUT 场景仍 200、执行闸照常放行。
     收口后:表 B 写动词与 can_run_scenario 在授权单源上查项目状态。"""
-    from sqlalchemy import select, update as sa_update
-
     from app.models.project import Project
     from app.models.user import User
+    from sqlalchemy import select
+    from sqlalchemy import update as sa_update
+
     from tests.helpers import mk_normal_project
 
     await register_and_login(client, "arc_own", "pw123456")
@@ -69,9 +69,8 @@ async def test_member_manage_serialized_on_operator_row(
         client: AsyncClient):
     """①操作者成员行持锁期间,并发的降级 UPDATE 阻塞(检查-写入窗口
     关闭);②降级提交后,同一操作者的新管理请求被写点重验拒绝。"""
-    from sqlalchemy import select
-
     from app.models.project import ProjectMember
+    from sqlalchemy import select
 
     h_admin = await role_headers(client, "toc_adm", role="admin")
     h_pa = await role_headers(client, "toc_pa", role="user")
@@ -124,9 +123,8 @@ async def test_member_manage_serialized_on_operator_row(
 
 
 async def _uid_by(client: AsyncClient, username: str) -> int:
-    from sqlalchemy import select
-
     from app.models.user import User
+    from sqlalchemy import select
 
     async with db_module.SessionLocal() as s:
         return (await s.execute(select(User.id).where(
@@ -139,16 +137,18 @@ async def test_disposal_purge_cleans_history_ledger_rows(
         client: AsyncClient):
     """含资产导入台账行的私有空间,删号 purge 不再撞 NO ACTION FK;
     台账随容器显式收口;purge 路径的场景删除并入处置事务(commit=False)。"""
-    from sqlalchemy import select, text as _t, update as sa_update
-
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.models.composer_scenario import ComposerScenario
     from app.models.scenario_asset_import import ScenarioAssetImport
     from app.models.user import User as _User
+    from sqlalchemy import select
+    from sqlalchemy import text as _t
+    from sqlalchemy import update as sa_update
+
     from tests.conftest import seed_identity_fixture
     from tests.helpers import default_space_id
 
-    h_admin = await register_and_login(client, "lgd_adm", "pw123456")
+    h_admin = await register_and_login_as(client, "lgd_adm", "pw123456", role="super_admin")
 
     # 受害者 + 私有空间内容(场景/方案/台账)
     r = await client.post("/api/users", headers=h_admin,
@@ -328,9 +328,9 @@ async def test_facets_gate_matches_project_detail(client: AsyncClient):
     """修前:facets 的 projectId 门残留 Admin+ 旁路 —— 平台管理员可读
     他人私有空间 facets,与详情 404 分裂。收口后同源
     ``can_view_project``(私有空间非属主含 Admin+ 一律 404)。"""
+    from app.models.project import Project
     from sqlalchemy import select
 
-    from app.models.project import Project
     from tests.helpers import default_space_id
 
     h_own = await register_and_login(client, "fc_own", "pw123456")

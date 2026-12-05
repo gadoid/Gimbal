@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from .helpers import register_and_login
+from .helpers import register_and_login, register_and_login_as
 
 
 async def _env(client, headers, name: str) -> int:
@@ -17,7 +17,7 @@ async def _env(client, headers, name: str) -> int:
 
 
 async def test_instance_move_and_delete(client, fresh_db):
-    await register_and_login(client, "instboss", "pw123456")
+    await register_and_login_as(client, "instboss", "pw123456", role="super_admin")
     admin = await register_and_login(client, "instboss", "pw123456")
     env1 = await _env(client, admin, "SIT")
     env2 = await _env(client, admin, "UAT")
@@ -81,7 +81,7 @@ async def test_instance_move_and_delete(client, fresh_db):
 
 async def test_instance_move_requires_ops_write(client, fresh_db):
     """写门与实例 upsert 同门(ops.write):普通用户 403。"""
-    await register_and_login(client, "instroot", "pw123456")
+    await register_and_login_as(client, "instroot", "pw123456", role="super_admin")
     admin = await register_and_login(client, "instroot", "pw123456")
     env1 = await _env(client, admin, "SIT")
     env2 = await _env(client, admin, "UAT")
@@ -100,7 +100,7 @@ async def test_instance_move_requires_ops_write(client, fresh_db):
 
 async def test_instance_move_by_free_tag(client, fresh_db):
     """改标签支持自由标签:目标标签不存在 → 自动登记为环境定义。"""
-    await register_and_login(client, "tagboss", "pw123456")
+    await register_and_login_as(client, "tagboss", "pw123456", role="super_admin")
     admin = await register_and_login(client, "tagboss", "pw123456")
     env1 = await _env(client, admin, "SIT")
     r = await client.put(f"/api/services/instances/fin/{env1}",
@@ -131,7 +131,7 @@ async def test_instance_move_by_free_tag(client, fresh_db):
 
 async def test_instance_multi_tags_share_config(client, fresh_db):
     """一实例多标签(2026-11-18):组的标签集一次提交;组内配置共享。"""
-    await register_and_login(client, "multitag", "pw123456")
+    await register_and_login_as(client, "multitag", "pw123456", role="super_admin")
     admin = await register_and_login(client, "multitag", "pw123456")
     env1 = await _env(client, admin, "SIT")
     r = await client.put(f"/api/services/instances/fin/{env1}",

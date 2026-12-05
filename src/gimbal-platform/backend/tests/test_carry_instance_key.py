@@ -15,17 +15,21 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import text
-
 from app.core import db as db_module
 from app.services import carry_store
+from sqlalchemy import text
 
-from .helpers import http_public_project_id, register_and_login
+from .helpers import (
+    http_public_project_id,
+    register_and_login_as,
+)
 from .test_scenario_visibility_and_copy import _member
 
 
 async def _admin(client):
-    return await register_and_login(client, "carry_admin", "pw123456")
+    """carry 面的管理员:显式 super_admin(修前靠「首注自动管理员」)。"""
+    return await register_and_login_as(
+        client, "carry_admin", "pw123456", role="super_admin")
 
 
 def _svc_step(service: str = "fin-service") -> dict:
@@ -252,7 +256,7 @@ async def test_api_same_name_service_tier_still_writable(client, plate):
 
 async def test_drift_reports_instance_rows(client, plate):
     """实例行单列报告:instanceEnvId 标注,face = 系统成员服务并集。"""
-    from app.models import (Environment, Service, SystemEnvInstance)
+    from app.models import Environment, Service, SystemEnvInstance
 
     async with db_module.SessionLocal() as db:
         db.add(Service(name="fin-service", system="fin"))

@@ -1,7 +1,7 @@
 """P2-2/P2-3:删号资源处置三选一 + 审计日志。"""
 from __future__ import annotations
 
-from tests.helpers import make_draft, register_and_login
+from tests.helpers import make_draft, register_and_login, register_and_login_as
 
 from .execution_seed import mk_execution
 
@@ -19,7 +19,8 @@ async def _mk_user(client, admin, username: str):
 
 
 async def _admin(client, name="p2admin"):
-    return await register_and_login(client, name, "pw123456")
+    """处置的执行者:显式 super_admin(users.manage)。修前靠「首注自动管理员」。"""
+    return await register_and_login_as(client, name, "pw123456", role="super_admin")
 
 
 async def test_disposal_publicize(client):
@@ -118,7 +119,7 @@ async def test_disposal_transfer(client):
                 ).scalar_one()
         assert scen.owner_id == keeper["id"]          # 归属改写
 
-    # 受让人收 resource_transferred 通知
+    # 受让人收 resource_transferred 通知(受让人是普通用户)
     keeper_h = await register_and_login(client, "p2_t_keeper", "Test2026!")
     r = await client.get("/api/notifications?unreadOnly=false", headers=keeper_h)
     notes = r.json()["items"]

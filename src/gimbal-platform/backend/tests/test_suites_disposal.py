@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from tests.helpers import make_draft, register_and_login
+from tests.helpers import make_draft, register_and_login_as
 
 
 async def _mk_scenario(client, headers, sid: str):
@@ -59,7 +59,7 @@ async def _seed_victim_with_suite(client, admin, tag: str) -> tuple[dict, int]:
 
 
 async def test_disposal_publicize_deletes_suites_first(client):
-    admin = await register_and_login(client, "sp_admin1", "pw123456")
+    admin = await register_and_login_as(client, "sp_admin1", "pw123456", role="super_admin")
     victim, sid = await _seed_victim_with_suite(client, admin, "pub")
 
     r = await client.request("DELETE", f"/api/users/{victim['id']}",
@@ -85,7 +85,7 @@ async def test_disposal_publicize_deletes_suites_first(client):
 
 
 async def test_disposal_transfer_moves_suite_wholesale(client):
-    admin = await register_and_login(client, "sp_admin2", "pw123456")
+    admin = await register_and_login_as(client, "sp_admin2", "pw123456", role="super_admin")
     victim, sid = await _seed_victim_with_suite(client, admin, "xfer")
     keeper = await _mk_user(client, admin, "sp_xfer_keeper")
 
@@ -114,7 +114,7 @@ async def test_disposal_transfer_moves_suite_wholesale(client):
 
 
 async def test_disposal_purge_removes_suites_and_scenarios(client):
-    admin = await register_and_login(client, "sp_admin3", "pw123456")
+    admin = await register_and_login_as(client, "sp_admin3", "pw123456", role="super_admin")
     victim, sid = await _seed_victim_with_suite(client, admin, "purge")
 
     r = await client.request("DELETE", f"/api/users/{victim['id']}",

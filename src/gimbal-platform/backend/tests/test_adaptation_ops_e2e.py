@@ -11,14 +11,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from sqlalchemy import select
-
 from app.core import db as db_module
 from app.models.composer_run_scheme import ComposerRunScheme
 from app.schemas.scenario_composer import ScenarioDraft
-from app.services import adaptation_service, plate_client, scenario_store
+from app.services import plate_client, scenario_store
+from sqlalchemy import select
 
-from .helpers import make_draft, register_and_login
+from .helpers import make_draft, register_and_login_as
 
 EP = "fin.settlement.create"
 
@@ -35,8 +34,11 @@ TARGET_FULL = {"id": EP, "request": {"declarations": [
 
 async def _seed(client, name: str, *, body=None, entries=None,
                 step_to=5):
-    """建场景:1 步(带 endpoint 锚点)+ 可选注入条目 + RunScheme(stepTo)。"""
-    user = await register_and_login(client, name, "pw123456")
+    """建场景:1 步(带 endpoint 锚点)+ 可选注入条目 + RunScheme(stepTo)。
+
+    每个用例只调一次、只建这一个账号,由他做适配写操作(要 ops.write):
+    显式 super_admin(修前靠「首注自动管理员」)。"""
+    user = await register_and_login_as(client, name, "pw123456", role="super_admin")
     steps = [{
         "kind": "step", "endpoint": EP,
         "call": {"protocol": "http", "service": "fin-service",

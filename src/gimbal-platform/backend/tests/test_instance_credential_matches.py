@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
-from tests.helpers import register_and_login, role_headers
+from tests.helpers import register_and_login_as, role_headers
 
 
 async def _uid(client: AsyncClient, token_headers: dict, username: str) -> int:
@@ -24,8 +24,8 @@ async def _uid(client: AsyncClient, token_headers: dict, username: str) -> int:
 async def _seed_matrix(client: AsyncClient) -> tuple[int, dict, dict, dict]:
     """布景:SIT 环境 + fin 实例 + fin-api 服务/部署 + 项目(pa 管理员
     /mb 成员)+ 项目凭证 + mb 个人凭证。返回 (env, pid, h_pa, h_mb)。"""
-    await register_and_login(client, "icm_root", "pw123456")
-    admin = await register_and_login(client, "icm_root", "pw123456")
+    await register_and_login_as(client, "icm_root", "pw123456", role="super_admin")
+    admin = await register_and_login_as(client, "icm_root", "pw123456", role="super_admin")
     h_pa = await role_headers(client, "icm_pa", role="user")
     h_mb = await role_headers(client, "icm_mb", role="user")
     h_out = await role_headers(client, "icm_out", role="user")
@@ -109,7 +109,7 @@ async def test_match_matrix_admin_vs_member_view(client, fresh_db):
 async def test_match_scoped_to_env(client, fresh_db):
     """行集按 envId 收敛:另一环境的实例/地址/凭证不进结果。"""
     env, pid, h_pa, _h_mb = await _seed_matrix(client)
-    admin = await register_and_login(client, "icm_root", "pw123456")
+    admin = await register_and_login_as(client, "icm_root", "pw123456", role="super_admin")
 
     other = (await client.post("/api/environments", headers=admin,
                                json={"name": "UAT"})).json()["id"]

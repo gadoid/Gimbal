@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from app.core import db as db_module
 from app.models.user import User
 
-from tests.helpers import register_and_login, role_headers
+from tests.helpers import register_and_login, register_and_login_as, role_headers
 
 # 令牌分流面(routers 的 PrincipalIn 依赖 = principal_or_user)的只读入口
 _TOKEN_FACE_PATHS = ("/api/executions", "/api/integration/tasks")
@@ -87,7 +87,7 @@ async def test_self_patch_ban_binds_user_managers_too(client):
     """自改面的禁令对持 users.manage 的超管同口径:自改 new_password →
     403/4032(验旧密码的改密流程不可绕);非末位超管自改 is_active →
     403/4032 且仍在职(末位保护不拦,由自改面拦)。"""
-    h_root = await register_and_login(client, "u4_mgr_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_mgr_root", "pw123456", role="super_admin")
     root_uid = await _uid_of("u4_mgr_root")
 
     r = await client.patch(f"/api/users/{root_uid}", headers=h_root,
@@ -113,7 +113,7 @@ async def test_self_patch_ban_binds_user_managers_too(client):
 async def test_last_admin_protection_counts_active_admins_only(client):
     """名义超管 2 行、在职 1 人:末位在职超管降级自己 → 409/4092(修前按
     角色持有人计数为 2 直接放行,平台降到零在职超管,此后无人能恢复)。"""
-    h_root = await register_and_login(client, "u4_cnt_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_cnt_root", "pw123456", role="super_admin")
     root_uid = await _uid_of("u4_cnt_root")
     await _mk_inactive_admin("u4_cnt_ghost")
 
@@ -132,7 +132,7 @@ async def test_last_active_admin_cannot_be_deactivated(
     """末位保护覆盖停用轴(此前只有降级轴):末位在职超管停用自己 →
     409/4092,账号仍在职、会话仍可用(修前 200)。带停用残留管理员行同样
     409(计数只数在职)。"""
-    h_root = await register_and_login(client, "u4_deact_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_deact_root", "pw123456", role="super_admin")
     root_uid = await _uid_of("u4_deact_root")
     if with_inactive_admin_row:
         await _mk_inactive_admin("u4_deact_ghost")
@@ -150,7 +150,7 @@ async def test_last_active_admin_cannot_be_deactivated(
 async def test_admin_protection_spares_non_last_and_inactive_admins(client):
     """反向:另有在职超管留存时不误拦 —— 停用非末位超管放行(剩余 1);
     已停用的管理员行被降级 / 删除不减员(目标自身不计入剩余)→ 放行。"""
-    h_root = await register_and_login(client, "u4_ok_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_ok_root", "pw123456", role="super_admin")
     await role_headers(client, "u4_ok_peer", role="super_admin")
     peer_uid = await _uid_of("u4_ok_peer")
 
@@ -175,7 +175,7 @@ async def test_token_face_honors_forced_password_change_gate(client):
     """令牌分流面(principal_or_user)的 JWT 分支补强制改密门:临时密码登录
     后调 executions / integration 列表 → 403 password_change_required(修前
     200);白名单三口与经正规改密解除后的恢复不变。"""
-    h_root = await register_and_login(client, "u4_gate_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_gate_root", "pw123456", role="super_admin")
     h_victim = await register_and_login(client, "u4_gate_victim", "pw123456")
     victim_uid = await _uid_of("u4_gate_victim")
 
@@ -227,7 +227,7 @@ async def test_patch_new_password_merges_into_reset_flow(client):
 
     from tests.inbound_fixtures import mk_token
 
-    h_root = await register_and_login(client, "u4_pw_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_pw_root", "pw123456", role="super_admin")
     h_victim = await register_and_login(client, "u4_pw_victim", "pw123456")
     victim_uid = await _uid_of("u4_pw_victim")
     tok_id, plain = await mk_token(principal_id=victim_uid)
@@ -286,7 +286,7 @@ async def test_patch_new_password_pauses_token_registered_instance(client):
 
     from tests.inbound_fixtures import mk_task_pair, mk_token
 
-    h_root = await register_and_login(client, "u4_pwsub_root", "pw123456")
+    h_root = await register_and_login_as(client, "u4_pwsub_root", "pw123456", role="super_admin")
     await register_and_login(client, "u4_pwsub_victim", "pw123456")
     victim_uid = await _uid_of("u4_pwsub_victim")
     tok_id, _plain = await mk_token(principal_id=victim_uid)

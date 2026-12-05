@@ -759,10 +759,10 @@ class TestVocabularyAtRuntime:
     """接口面:运行期用到的词表就是上面静态对账的那一份。"""
 
     async def test_audit_page_serves_whole_vocabulary(self, client):
-        from tests.helpers import register_and_login
+        from tests.helpers import register_and_login_as
 
         # 全新 schema 的首位注册用户即 admin
-        admin = await register_and_login(client, "vocab_admin", "pw123456")
+        admin = await register_and_login_as(client, "vocab_admin", "pw123456", role="super_admin")
         actions = list(_actions())
         r = await client.get("/api/admin/audit-logs", headers=admin)
         assert r.status_code == 200, r.text

@@ -12,13 +12,13 @@ import json
 
 from httpx import AsyncClient
 
-from tests.helpers import register_and_login, make_draft
+from tests.helpers import make_draft, register_and_login_as
 
 
 async def test_before_json_never_leaks_and_snapshot_ref_is_whitelist(
     client: AsyncClient, plate,
 ):
-    admin = await register_and_login(client, "boundary_admin", "admin-pass-123")
+    admin = await register_and_login_as(client, "boundary_admin", "admin-pass-123", role="super_admin")
     # 受影响场景(admin 自建 —— 场景内容属于「值面」)
     r = await client.post(
         "/api/scenarios", headers=admin,
@@ -27,9 +27,9 @@ async def test_before_json_never_leaks_and_snapshot_ref_is_whitelist(
     assert r.status_code == 201, r.text
 
     # 造一个含 before 存档的批次(直接落库,批次 API 走 plate 目录 mock)
+
     from app.core import db as db_module
     from app.models import AdaptationBatch, AdaptationOp, AdaptationSnapshot
-    from datetime import datetime, timezone
 
     secret_payload = {
         "payload": {"definition": {"meta": {"name": "机密场景全文"},

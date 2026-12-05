@@ -17,7 +17,7 @@ from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
 
-from tests.helpers import default_space_id, register_and_login, role_headers
+from tests.helpers import default_space_id, register_and_login, register_and_login_as, role_headers
 
 
 async def _uid_of(username: str) -> int:
@@ -59,7 +59,7 @@ async def test_delete_user_nulls_environment_owner_and_keeps_rows(client):
     回滚)。"""
     from app.models import Environment
 
-    h_root = await register_and_login(client, "u_h1_root", "pw123456")
+    h_root = await register_and_login_as(client, "u_h1_root", "pw123456", role="super_admin")
     root_uid = await _uid_of("u_h1_root")
     h_ops = await role_headers(client, "u_h1_ops", role="admin")   # ops.write
     ops_uid = await _uid_of("u_h1_ops")
@@ -101,7 +101,7 @@ async def test_delete_user_nulls_environment_owner_and_keeps_rows(client):
 async def test_deactivation_pauses_holders_idle_subscriptions(client):
     """H3 回归(停用入口):停用用户 → 其名下 idle 集成订阅按持有人暂停
     (state=paused / paused_reason=holder_inactive);重新启用不自动恢复。"""
-    h_root = await register_and_login(client, "u_h3_root", "pw123456")
+    h_root = await register_and_login_as(client, "u_h3_root", "pw123456", role="super_admin")
     await register_and_login(client, "u_h3_holder", "pw123456")
     root_uid = await _uid_of("u_h3_root")
     holder_uid = await _uid_of("u_h3_holder")
@@ -129,7 +129,7 @@ async def test_deactivation_keeps_token_pause_reason_for_token_instance(
     订阅。"""
     from tests.inbound_fixtures import mk_task_pair, mk_token
 
-    h_root = await register_and_login(client, "u_h3tk_root", "pw123456")
+    h_root = await register_and_login_as(client, "u_h3tk_root", "pw123456", role="super_admin")
     await register_and_login(client, "u_h3tk_holder", "pw123456")
     holder_uid = await _uid_of("u_h3tk_holder")
     tok_id, _plain = await mk_token(principal_id=holder_uid)
@@ -167,7 +167,7 @@ async def test_deactivation_fails_closed_when_holder_pause_fails(
     monkeypatch.setattr(dispatch, "pause_subscriptions_of_deactivated",
                         _boom, raising=False)
 
-    h_root = await register_and_login(client, "u_h3ff_root", "pw123456")
+    h_root = await register_and_login_as(client, "u_h3ff_root", "pw123456", role="super_admin")
     await register_and_login(client, "u_h3ff_holder", "pw123456")
     root_uid = await _uid_of("u_h3ff_root")
     holder_uid = await _uid_of("u_h3ff_holder")

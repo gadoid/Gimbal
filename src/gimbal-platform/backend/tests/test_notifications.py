@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
-from tests.helpers import register_and_login
+from tests.helpers import register_and_login, register_and_login_as
 
 from .execution_seed import mk_execution
 
@@ -121,7 +121,9 @@ async def test_type_switch_suppresses_creation(client: AsyncClient):
 
 
 async def test_announcement_fanout_and_expiry(client: AsyncClient):
-    admin = await _mk_user(client, "ann_admin")
+    # 发公告要 ops.write:管理员显式建(修前靠「首注自动管理员」);成员是普通用户
+    admin = await register_and_login_as(
+        client, "ann_admin", "ann_admin-pass-123", role="super_admin")
     member = await _mk_user(client, "ann_member")
 
     r = await client.post(
@@ -185,7 +187,9 @@ async def test_batch_upsert_single_row_and_live_aggregate(client: AsyncClient):
 
 
 async def test_role_change_notification(client: AsyncClient):
-    admin = await _mk_user(client, "role_admin")
+    # 改角色要 users.manage:管理员显式建(修前靠「首注自动管理员」)
+    admin = await register_and_login_as(
+        client, "role_admin", "role_admin-pass-123", role="super_admin")
     member = await _mk_user(client, "role_member")  # id=2
 
     r = await client.patch(

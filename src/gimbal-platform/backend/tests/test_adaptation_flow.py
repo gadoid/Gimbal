@@ -13,7 +13,7 @@ from app.models.composer_scenario import ComposerScenario
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import adaptation_service, plate_client, scenario_store
 
-from .helpers import make_draft, register_and_login
+from .helpers import make_draft, register_and_login, register_and_login_as
 
 EP = "fin.settlement.create"
 EP2 = "fin.settlement.query"
@@ -230,7 +230,7 @@ async def test_submit_r22_non_owner_403(client, monkeypatch):
 # ─── 回滚(最近一次 + 副本删除)─────────────────────────────────────
 
 async def test_rollback_restores_and_enforces_latest(client, monkeypatch):
-    await register_and_login(client, "afboss7", "pw123456")
+    await register_and_login_as(client, "afboss7", "pw123456", role="super_admin")
     user = await register_and_login(client, "afboss7", "pw123456")
     await _seed("sc-af-7")
     _patch_flow_ok(monkeypatch)
@@ -260,7 +260,7 @@ async def test_rollback_restores_and_enforces_latest(client, monkeypatch):
 
 
 async def test_submit_copy_rollback_deletes_copy(client, monkeypatch):
-    await register_and_login(client, "afboss8", "pw123456")
+    await register_and_login_as(client, "afboss8", "pw123456", role="super_admin")
     user = await register_and_login(client, "afboss8", "pw123456")
     await _seed("sc-af-8")
     _patch_flow_ok(monkeypatch)

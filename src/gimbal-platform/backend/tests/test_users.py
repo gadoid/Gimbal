@@ -11,9 +11,7 @@
 from __future__ import annotations
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-
-from app.main import create_app
+from httpx import AsyncClient
 
 
 async def _register(client: AsyncClient, username: str, password: str = "Test2026!") -> dict:
@@ -23,6 +21,26 @@ async def _register(client: AsyncClient, username: str, password: str = "Test202
     )
     assert r.status_code == 201, r.text
     return r.json()
+
+
+async def _register_admin(
+    client: AsyncClient, username: str, password: str = "Test2026!",
+) -> dict:
+    """注册并把角色钉成 super_admin。
+
+    本模块需要管理员的地方一律显式 —— 修前靠「首注自动管理员」:用例里第一个
+    注册的账号天然是超管,哪天首注规则一变就成片转红。专测首注规则的用例
+    (test_list_users_contains_self)仍走 ``_register``。"""
+    payload = await _register(client, username, password)
+    from app.core import db as db_module
+    from app.models.user import User
+    from sqlalchemy import update as _sa_update
+
+    async with db_module.SessionLocal() as s:
+        await s.execute(_sa_update(User).where(
+            User.username == username).values(role="super_admin"))
+        await s.commit()
+    return payload
 
 
 async def _login(client: AsyncClient, username: str, password: str = "Test2026!") -> str:
@@ -55,7 +73,7 @@ async def test_list_users_contains_self(client: AsyncClient) -> None:
 async def test_create_user_roles_and_admin_gate(client: AsyncClient) -> None:
     """M2.5:开号收 super_admin;role 直落;user 被挡 403。(authz W1 更名:
     原 member 级开号即新 admin;第二个注册用户实际是 user 级。)"""
-    admin = (await _register(client, "first_admin"))["access_token"]
+    admin = (await _register_admin(client, "first_admin"))["access_token"]
     plain_user = (await _register(client, "plain_member"))["access_token"]
 
     # user 开号 → 403(创建账号是人事权,spec-1 遗留闭合)
@@ -111,7 +129,7 @@ async def test_cannot_demote_last_admin_4092(client: AsyncClient) -> None:
     (A plain *user* trying to demote the super_admin now gets 403/4032 —
     see test_member_cannot_escalate_or_demote below.)
     """
-    admin_token = (await _register(client, "lone_admin"))["access_token"]
+    admin_token = (await _register_admin(client, "lone_admin"))["access_token"]
     me = (
         await client.get("/api/auth/me", headers=_bearer(admin_token))
     ).json()
@@ -128,9 +146,11 @@ async def test_cannot_demote_last_admin_4092(client: AsyncClient) -> None:
 
 # ── authorization hardening (2026-08 pass) ─────────────────────────
 async def _register_and_login(
-    client: AsyncClient, username: str, password: str = "Test2026!"
+    client: AsyncClient, username: str, password: str = "Test2026!",
+    *, admin: bool = False,
 ) -> dict:
-    payload = await _register(client, username, password)
+    payload = (await _register_admin(client, username, password) if admin
+               else await _register(client, username, password))
     return _bearer(payload["access_token"])
 
 
@@ -237,7 +257,7 @@ async def test_member_can_reset_own_password(client: AsyncClient) -> None:
 @pytest.mark.asyncio
 async def test_admin_can_reset_members_password(client: AsyncClient) -> None:
     """Admin resetting a member's password still works (no regression)."""
-    admin = await _register_and_login(client, "admin")
+    admin = await _register_and_login(client, "admin", admin=True)
     await _register_and_login(client, "member")
 
     r = await client.post("/api/users/2/reset-password", headers=admin)
@@ -253,7 +273,7 @@ async def test_admin_can_reset_members_password(client: AsyncClient) -> None:
 @pytest.mark.asyncio
 async def test_delete_then_get_404(client: AsyncClient) -> None:
     """Admin creates user, deletes them, GET on the same id returns 404."""
-    admin_token = (await _register(client, "admin_x"))["access_token"]
+    admin_token = (await _register_admin(client, "admin_x"))["access_token"]
     r = await client.post(
         "/api/users",
         json={"username": "doomed_user", "password": "Test2026!"},
@@ -311,11 +331,11 @@ async def test_member_cannot_adopt_another_users_display_name(
 async def test_get_user_by_id_manage_gate(client: AsyncClient) -> None:
     """管理面按 id 取单个用户(用户管理 → 该用户的访问令牌子页标题):
     users.manage 200;user 级 403;不存在/系统口径 404。读操作不写审计。"""
-    admin = await _register_and_login(client, "getu_admin")  # 首注 super_admin
+    admin = await _register_and_login(client, "getu_admin", admin=True)
     member = await _register_and_login(client, "getu_member")
     from app.core import db as db_module
-    from sqlalchemy import select as sa_select
     from app.models.user import User
+    from sqlalchemy import select as sa_select
     async with db_module.SessionLocal() as s:
         uid = (await s.execute(sa_select(User.id).where(
             User.username == "getu_member"))).scalar_one()

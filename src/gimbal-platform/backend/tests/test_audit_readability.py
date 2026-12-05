@@ -6,7 +6,7 @@ resource_name 随 detail 落库(与 actor_name 同思路:资源事后删除,审�
 """
 from __future__ import annotations
 
-from tests.helpers import register_and_login
+from tests.helpers import register_and_login_as
 
 
 async def _latest(client, admin, action: str) -> dict:
@@ -19,7 +19,7 @@ async def _latest(client, admin, action: str) -> dict:
 
 
 async def test_audit_snapshots_resource_name_and_from_values(client):
-    admin = await register_and_login(client, "rk_admin", "pw123456")
+    admin = await register_and_login_as(client, "rk_admin", "pw123456", role="super_admin")
     # member 走 admin 开号(POST /users)—— user.create 审计只记特权写,
     # 自助注册 /auth/register 不落审计
     r = await client.post("/api/users", headers=admin,
@@ -63,7 +63,7 @@ async def test_audit_snapshots_resource_name_and_from_values(client):
 
 async def test_record_resource_name_merge_semantics(client):
     """record(resource_name=...) 进 detail;不覆盖调用方自带键,空串不落。"""
-    admin = await register_and_login(client, "rk2_admin", "pw123456")
+    admin = await register_and_login_as(client, "rk2_admin", "pw123456", role="super_admin")
     from app.core import db as db_module
     from app.services import audit as audit_svc
 

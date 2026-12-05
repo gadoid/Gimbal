@@ -17,7 +17,13 @@ async def register_and_login(
     username: str = "alice",
     password: str = "alicepass123",
 ) -> dict[str, str]:
-    """Register (ignoring duplicate) + login → Bearer headers."""
+    """Register (ignoring duplicate) + login → Bearer headers.
+
+    留给「身份无所谓」的用例。注意:测试库每测清空,而注册接口把**首个**
+    注册的真人提成 super_admin —— 用例里第一个经本函数注册的账号是超管,
+    不是普通用户。需要写明身份时用 :func:`register_and_login_as` 或
+    :func:`role_headers`(原因见前者)。
+    """
     await client.post(
         "/api/auth/register",
         json={"username": username, "password": password, "display_name": username},
@@ -27,6 +33,43 @@ async def register_and_login(
         json={"username": username, "password": password},
     )
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def register_and_login_as(
+    client: AsyncClient,
+    username: str = "alice",
+    password: str = "alicepass123",
+    *,
+    role: str = "user",
+) -> dict[str, str]:
+    """经注册接口建号、把角色钉成 ``role``、登录 → Bearer 头。
+
+    为什么要有它:注册接口把测试库里**首个**注册的真人提成 super_admin
+    (authz W1 首注保护),于是「用例里第一个注册的账号」天然是超管 ——
+    用例因此拿到管理员权限,却没有任何一行写明。首注规则一变、或用例前面
+    多注册一个人,就成片转红;更糟的是这些用例对「普通用户能不能做某事」
+    没有证明力。2026-12-05 清理时量过:全量有 105 个这样的用例,已全部
+    改成显式身份;验证方式是临时关掉首注提权再跑全量,只剩三个专测该规则
+    的用例失败。
+
+    * 需要管理员的用例:``role="super_admin"``;需要运维面的用例:
+      ``role="admin"``(直插版见 :func:`role_headers`);
+    * 需要普通用户的用例:``role="user"`` 或 ``role_headers(role="user")``,
+      不要用第一个 :func:`register_and_login`。
+
+    仍走注册接口,是为了保留注册的全部副作用(默认私有空间、首注流程
+    本身);之后只改角色列。
+    """
+    from app.core import db as db_module
+    from app.models.user import User
+    from sqlalchemy import update as _sa_update
+
+    await register_and_login(client, username, password)
+    async with db_module.SessionLocal() as db:
+        await db.execute(_sa_update(User).where(
+            User.username == username).values(role=role))
+        await db.commit()
+    return await login_user(client, username, password)
 
 
 async def login_user(
@@ -142,10 +185,9 @@ async def seed_legacy_users(sid: str, users: dict) -> None:
     config.users —— 直写行 payload 注入,模拟 §7 存量行(带明文快照
     基座的老场景:保存闸放行存量、W6 属主基座语义照常覆盖)。
     """
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import select as sa_select
 
     async with db_module.SessionLocal() as s:
         row = (await s.execute(sa_select(ComposerScenario).where(
@@ -197,9 +239,8 @@ async def ensure_fk_users(db: Any, *ids: int, make_admin: int | None = None) -> 
     失效 —— 需要 admin 身份调 admin-only 路由的测试改用它登录
     (``login_user(client, "fkuser1", FK_ADMIN_PASSWORD)``)。
     """
-    from sqlalchemy import select, text
-
     from app.models import User
+    from sqlalchemy import select, text
 
     if not ids:
         return
@@ -239,9 +280,8 @@ async def seed_deployment(db: Any, base_service: str, url: str,
     """authz M2a S6:地址只来自部署表 —— 在 ``env_id``(缺省 = 默认环境,
     不存在则建一个)下登记 ``base_service → url``。返回环境 id。调用方
     负责 commit。"""
-    from sqlalchemy import select
-
     from app.models import Deployment, Environment
+    from sqlalchemy import select
 
     if env_id is None:
         env_id = (await db.execute(select(Environment.id).where(
@@ -298,9 +338,8 @@ NIGHT_ADMIN = "upc_night_admin"
 async def scenario_project_id(db, scenario_id: str) -> int:
     """父场景的容器归属(UPC M2 直插方案行:project_id 从父场景派生,
     §20.2 冗余校验键)。"""
-    from sqlalchemy import select
-
     from app.models.composer_scenario import ComposerScenario
+    from sqlalchemy import select
 
     return int((await db.execute(select(
         ComposerScenario.project_id).where(
@@ -310,9 +349,8 @@ async def scenario_project_id(db, scenario_id: str) -> int:
 async def default_space_id(db, user_id) -> int:
     """用户的默认私有空间 id(UPC M2 直插布景:对象表 project_id NOT NULL,
     私有区内容挂所有者默认空间 —— 经注册/建号/直插用户入口必然存在)。"""
-    from sqlalchemy import select
-
     from app.models.project import Project
+    from sqlalchemy import select
 
     pid = (await db.execute(select(Project.id).where(
         Project.kind == "private", Project.is_default.is_(True),
@@ -334,11 +372,10 @@ async def mk_normal_project(name: str, members: dict[str, str]) -> int:
     UPC §20 布景守卫:活跃普通项目须至少一名有效 admin(延迟约束触发
     器在提交时钉死)—— 成员表无 admin 时自动补守夜人,不改变测试
     主角的角色与断言。项目与首名成员同一事务提交(顺序无关)。"""
-    from sqlalchemy import select as sa_select
-
     from app.core import db as db_module
     from app.models.project import Project, ProjectMember
     from app.models.user import User
+    from sqlalchemy import select as sa_select
 
     members = dict(members)
     if not any(r == ProjectMember.ROLE_ADMIN for r in members.values()):
@@ -361,10 +398,9 @@ async def add_project_admin(db, project_id: int) -> None:
     """在**同一提交内**给刚建的普通项目补守夜人 admin(§20 延迟约束:
     活跃普通项目出生即须有有效 admin —— 先建项目再补的布景会被提交
     拒绝,须与项目行同事务)。守夜人经独立会话先就位,不干扰当前事务。"""
-    from sqlalchemy import select as sa_select
-
     from app.models.project import ProjectMember
     from app.models.user import User
+    from sqlalchemy import select as sa_select
 
     await mk_user_with_space(NIGHT_ADMIN)
     uid = (await db.execute(sa_select(User.id).where(

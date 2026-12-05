@@ -5,19 +5,18 @@ M2 起 FK 真生效:凭证池/常量/个人别名三张 NO ACTION 表必须由 P
 消失,收藏/场景/执行的归属按 FK 语义自收(此处只验执行仍在)。
 """
 from __future__ import annotations
-import pytest  # noqa: E402
-
-from httpx import AsyncClient
 
 from app.core import db as db_module
 from app.models.integration_subscription import (
     IntegrationSubscription,
 )
-from tests.helpers import register_and_login
+from httpx import AsyncClient
+
+from tests.helpers import register_and_login, register_and_login_as
 
 
 async def test_delete_user_cascades_pool_constant_alias(client: AsyncClient):
-    admin = await register_and_login(client, "cascade_admin", "adminpass123")
+    admin = await register_and_login_as(client, "cascade_admin", "adminpass123", role="super_admin")
     target = await register_and_login(client, "cascade_bob", "bobpass123")
 
     # 目标用户的两张 NO ACTION 表各来一条(账户 + 常量;
@@ -71,13 +70,12 @@ async def test_publicize_notification_failure_keeps_disposal(
     吞掉此前处置写入 —— 旧码 rollback 后循环继续 + 末尾照常 commit =
     半处置状态落库。修后:通知失败按增强语义吞掉继续,模板删除照常
     落库(204);若真为 DB 级错误则事务中止、整端点失败(连贯)。"""
-    from sqlalchemy import select as _sel
-
     from app.core import db as db_module
     from app.models.integration_task import IntegrationTask
     from app.models.user import User
+    from sqlalchemy import select as _sel
 
-    admin = await register_and_login(client, "pub_admin2", "adminpass123")
+    admin = await register_and_login_as(client, "pub_admin2", "adminpass123", role="super_admin")
     target = await register_and_login(client, "pub_bob2", "bobpass123")
     holder = await register_and_login(client, "pub_holder", "holdpass123")
 

@@ -8,17 +8,15 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
-
 from app.core import db as db_module
 from app.models.service_identity import ServiceIdentity
 from app.models.user import User
+from sqlalchemy import select
 
 from .conftest import seed_identity_fixture
-from .helpers import register_and_login
+from .helpers import register_and_login, register_and_login_as
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
-from .test_scenario_import_pipeline import (
-    _SCENARIO_ID, _bundle, _mock_faces, _stored_definition)
+from .test_scenario_import_pipeline import _SCENARIO_ID, _bundle, _mock_faces, _stored_definition
 
 
 def _bundle_with_users(*, svc: str = "fin-service-qa",
@@ -62,7 +60,7 @@ async def test_create_rewrites_call_user_to_entry(
     """新建条目:服务唯一的内置标签改写为条目名(注入键 = 条目名);
     未用到的内置键回报 dropped;明文不落库。"""
     _mock_faces(plate_mock)
-    h = await register_and_login(client, "admin0", "admin0pass123")
+    h = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     r = await client.post("/api/scenarios/import", headers=h, json={
         "bundle": _bundle_with_users(extra_users=("unused",)),
@@ -98,7 +96,7 @@ async def test_create_multi_tag_reports_multi_user(
     """服务用到多个内置标签 → 无法收敛到单一条目,不改写、如实回报
     (reason=multi_user);条目照建,模板引用不受影响。"""
     _mock_faces(plate_mock)
-    h = await register_and_login(client, "admin0", "admin0pass123")
+    h = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     b = _bundle()
     b["steps"][0]["call"]["user"] = "maker"

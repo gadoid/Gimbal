@@ -12,7 +12,7 @@ from app.core import db as db_module
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import scenario_store
 
-from .helpers import make_draft, register_and_login
+from .helpers import make_draft, register_and_login, register_and_login_as
 
 EP = "fin.order.add"
 
@@ -67,7 +67,7 @@ async def test_legacy_read_faces_removed(client, plate):
 
 # ─── unindexed-steps（CurrentUser；C10 只读警示）────────────────
 async def test_unindexed_steps_lists_gap(client, plate):
-    admin = await register_and_login(client, "boss", "bosspass123")
+    admin = await register_and_login_as(client, "boss", "bosspass123", role="super_admin")
     await _api_seed_scenario()          # sc-api:步骤已挂 endpoint_id → 不在清单
     await _seed_unindexed_scenario()    # sc-unbound:缺 endpoint 锚点 → 在清单
     r = await client.get("/api/adaptations/unindexed-steps", headers=admin)

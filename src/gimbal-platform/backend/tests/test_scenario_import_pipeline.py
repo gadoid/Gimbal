@@ -18,7 +18,7 @@ from app.services import carry_store, scenario_import
 from app.services.scenario_store import definition_from_payload
 from sqlalchemy import select
 
-from .helpers import register_and_login
+from .helpers import register_and_login, register_and_login_as
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
 _SCENARIO_ID = "sc-imp-1"
@@ -162,7 +162,7 @@ async def test_precheck_bad_bundle_422(client, plate_mock: PlateMock):
 
 async def test_land_create_branch(client, plate_mock: PlateMock):
     _mock_faces(plate_mock)
-    bob = await register_and_login(client, "admin0", "admin0pass123")
+    bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     env_id = await _seed_env()
     r = await client.post("/api/scenarios/import", headers=bob, json={
         "bundle": _bundle(),
@@ -447,7 +447,7 @@ async def test_inconsistent_values_never_taken_over__create(
     """取值不一致(A/B):create 也不接管 —— 四步骤 remark 全部原样,
     新别名零 carry 条目;预检把该路径列进 inconsistentPaths。"""
     _multi_faces(plate_mock)
-    bob = await register_and_login(client, "admin0", "admin0pass123")
+    bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     r = await client.post("/api/scenarios/import/precheck", headers=bob,
                           json={"bundle": _multi_bundle()})
@@ -503,7 +503,7 @@ async def test_inconsistent_values_never_taken_over__map_and_reuse(
 async def test_template_literal_mix_kept(client, plate_mock: PlateMock):
     """模板与字面值混用:不进接管集,模板与字面值都原样保留。"""
     _multi_faces(plate_mock)
-    bob = await register_and_login(client, "admin0", "admin0pass123")
+    bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     bundle = _multi_bundle(s1_remark="${vars.t}")
     r = await client.post("/api/scenarios/import/precheck", headers=bob,
@@ -526,7 +526,7 @@ async def test_consistent_values_cleared_only_from_own_carry_face(
     """正控:各步取值一致(A/A)才接管,且只清 carry 面上该清的步骤
     —— ep2 的 form remark 与无锚点步骤的 remark 不在面内,永不清。"""
     _multi_faces(plate_mock)
-    bob = await register_and_login(client, "admin0", "admin0pass123")
+    bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     bundle = _multi_bundle(s1_remark="A")
     r = await client.post("/api/scenarios/import", headers=bob, json={
@@ -678,7 +678,7 @@ async def test_land_alias_name_race_409(client, plate_mock: PlateMock):
     """§3-1:别名主键冲突(同请求内两服务同名双建 / 预检后被人抢注)
     → 409 alias_name_taken(前端自愈链已挂该 code),事务回滚零残留。"""
     _mock_faces(plate_mock)
-    bob = await register_and_login(client, "admin0", "admin0pass123")
+    bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     # land 对 alias_names 快照的占用检查挡不住「同一请求内」的两条同名
     # create 映射:首插未提交即撞主键,IntegrityError 须映射 409 而非 500

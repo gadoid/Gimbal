@@ -5,14 +5,12 @@ Admin+（ops.write，2026-11-11 统一，不再认属主）。
 """
 from __future__ import annotations
 
-from app.core import db as db_module
-from app.models import Environment
-
-from .helpers import register_and_login
+from .helpers import register_and_login, register_and_login_as
 
 
 async def test_environment_crud_roundtrip(client, fresh_db):
-    await register_and_login(client, "envboss", "pw123456")   # 首注册 = admin
+    # 环境是运维面(要 ops.write):显式超管建号
+    await register_and_login_as(client, "envboss", "pw123456", role="super_admin")
     admin = await register_and_login(client, "envboss", "pw123456")
 
     r = await client.post("/api/environments", headers=admin, json={
@@ -57,7 +55,7 @@ async def test_environment_delete_cascades_deployments(
     """authz M2a S6:别名不再挂环境(删列),删环境不再被别名引用拦截;
     该环境的部署地址随之级联删除(FK CASCADE)。"""
     plate.services = [{"name": "fin-service"}]
-    await register_and_login(client, "envboss2", "pw123456")
+    await register_and_login_as(client, "envboss2", "pw123456", role="super_admin")
     admin = await register_and_login(client, "envboss2", "pw123456")
 
     r = await client.post("/api/environments", headers=admin,
@@ -78,7 +76,7 @@ async def test_environment_rename(client, fresh_db):
     """环境降级为轻量标签(2026-11-18):name 可改;重名 409;空名 422。
 
     id 引用面(实例/部署/账户/条目)全部按 id 挂靠,改名不触碰外键。"""
-    await register_and_login(client, "envrename", "pw123456")
+    await register_and_login_as(client, "envrename", "pw123456", role="super_admin")
     admin = await register_and_login(client, "envrename", "pw123456")
 
     r = await client.post("/api/environments", headers=admin,
@@ -113,7 +111,7 @@ async def test_environment_rename(client, fresh_db):
 
 async def test_environment_resolve_tag(client, fresh_db):
     """标签即环境(2026-11-18):/resolve 按名幂等登记 → 实例标签落地。"""
-    await register_and_login(client, "envtag", "pw123456")
+    await register_and_login_as(client, "envtag", "pw123456", role="super_admin")
     admin = await register_and_login(client, "envtag", "pw123456")
 
     r = await client.post("/api/environments/resolve", headers=admin,

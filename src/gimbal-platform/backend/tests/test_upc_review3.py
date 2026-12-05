@@ -4,12 +4,12 @@ R3-1/2/3 处置原子性与晋升申请收口。"""
 from __future__ import annotations
 
 import pytest
-from httpx import AsyncClient
-from sqlalchemy import select, text as sa_text
-
 from app.core import db as db_module
-from tests.helpers import make_draft, register_and_login, role_headers
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy import text as sa_text
 
+from tests.helpers import make_draft, register_and_login, register_and_login_as, role_headers
 
 # ── R3-4:编排预检按单元实际 schemeId 过装配闸 ──────────────────────
 
@@ -19,6 +19,7 @@ async def test_graph_validate_blocked_scheme_forbids_run(
     零调用(修前只看默认方案且仅跳过告警,仍会收集别名并物化)。"""
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.services import run_prepare, scheme_repair
+
     from tests.test_suites_validate import _mk, _patch_convert
 
     await register_and_login(client, "r3_boot", "r3_bootpass123")
@@ -96,9 +97,9 @@ async def test_archived_project_blocks_management_writes(
         client: AsyncClient):
     """patch 项目 / 成员增改 / 组合写 全部 409 project_not_active;
     读面与权限投影同步收敛(member.manage=False)。"""
+    from app.models.project import Project
     from sqlalchemy import update as sa_update
 
-    from app.models.project import Project
     from tests.helpers import mk_normal_project
 
     h_own = await register_and_login(client, "r3mg_own", "pw123456")
@@ -149,6 +150,7 @@ async def test_project_patch_delete_locked_reverify(client: AsyncClient):
     """降级提交后,原成员管理员的项目 patch / delete 被写点重验拒绝
     (与成员端点同一行锁面;修前无锁检查只做一次)。"""
     from app.models.project import ProjectMember
+
     from tests.helpers import mk_user_with_space
     from tests.test_authz_s14_projects import _create_project
 
@@ -271,16 +273,16 @@ async def test_disposal_failure_rolls_back_midflow_writes(
         client: AsyncClient, monkeypatch):
     """处置中途失败 → 整体回滚:场景未迁移、通知未落库、审计未落库、
     用户仍在(修前通知/审计自行提交留下半程状态)。"""
-    from sqlalchemy import func, select, update as sa_update
-
-    from app.models.permission import AuditLog
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.models.composer_scenario import ComposerScenario
-    from app.models.permission import Notification
+    from app.models.permission import AuditLog, Notification
     from app.models.user import User
+    from sqlalchemy import func, select
+    from sqlalchemy import update as sa_update
+
     from tests.helpers import default_space_id
 
-    h_admin = await register_and_login(client, "r3rb_adm", "pw123456")
+    h_admin = await register_and_login_as(client, "r3rb_adm", "pw123456", role="super_admin")
     r = await client.post("/api/users", headers=h_admin,
                           json={"username": "r3rb_victim",
                                 "password": "Test2026!"})
@@ -341,12 +343,12 @@ async def test_disposal_failure_rolls_back_midflow_writes(
 async def test_disposal_cleans_promotions_by_applicant(client):
     """R3-3:普通项目晋升申请行(applicant_id NO ACTION)按申请人收口
     —— 含 pending/approved 申请的用户删除不再撞 FK。"""
+    from app.models.project_promotion import ProjectPromotion
     from sqlalchemy import select
 
-    from app.models.project_promotion import ProjectPromotion
     from tests.helpers import mk_normal_project
 
-    h_admin = await register_and_login(client, "r3pm_adm", "pw123456")
+    h_admin = await register_and_login_as(client, "r3pm_adm", "pw123456", role="super_admin")
     r = await client.post("/api/users", headers=h_admin,
                           json={"username": "r3pm_victim",
                                 "password": "Test2026!"})
