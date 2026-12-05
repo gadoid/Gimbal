@@ -30,7 +30,9 @@ TABLE_B_EVALUATOR = "app/routers/_ownership.py"
 PLATFORM_DOMAIN: dict[str, int] = {
     "app/routers/access_tokens.py": 4,
     "app/routers/adaptations.py": 3,
-    "app/routers/integration.py": 2,
+    # 集成模板随切片 1f 收编(3 → 2 → 1):只剩 _tpl_out 里「注册方的
+    # tokenId / clientRef 对属主与 Admin+ 可见」这一处展示投影
+    "app/routers/integration.py": 1,
     "app/routers/projects.py": 2,
     "app/routers/query_views.py": 1,
     "app/routers/users.py": 3,

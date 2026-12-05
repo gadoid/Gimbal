@@ -72,6 +72,10 @@ class TestPlatformize:
         assert r.status_code == 200, r.text
 
     async def test_private_template_422(self, client: AsyncClient):
+        """非公共模板转不了平台模板。切片 1f-③ 起判序是「可见性 → 容器
+        约束 → 权限」:属主看得见自己的模板,回 422;平台 admin 看不到别人的
+        私有空间,404(此前 422 —— 平台角色判定排在可见性之前,泄露了别人
+        私有模板的存在)。"""
         h_own = await role_headers(client, "s17_pv", role="user")
         h_adm = await role_headers(client, "s17_pva", role="admin")
         await client.post("/api/scenarios", headers=h_own,
@@ -83,9 +87,12 @@ class TestPlatformize:
         assert r.status_code == 201, r.text
         tid = r.json()["id"]
         r = await client.post(f"/api/integration/tasks/{tid}/platformize",
-                              headers=h_adm)
+                              headers=h_own)
         assert r.status_code == 422, r.text
         assert r.json()["detail"]["code"] == "scenario_not_public"
+        r = await client.post(f"/api/integration/tasks/{tid}/platformize",
+                              headers=h_adm)
+        assert r.status_code == 404, r.text
 
 
 class TestPlatformTemplateManage:

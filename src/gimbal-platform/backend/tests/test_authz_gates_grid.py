@@ -462,6 +462,30 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              passes=(404, "subscription_not_found")),
     Endpoint("tr_fork", "POST", "", "project.read", {}, seed="it",
              query="/integration/tasks/{it}/fork"),
+    # ── 切片 1f-③:集成模板的创建面与治理面。项目路径新建 = 表 C
+    # integration.create(私有空间属主、普通项目可写角色;公共库整格交给
+    # 行级 —— 引用的公共场景的维护者,由创建核心判),扩张动作,归档起 409。
+    # 探针体 visibility=public:私有 / 普通项目上过了门停在 422
+    # path_body_conflict,公共库上引用的场景不存在,停在 404
+    # scenario_not_found —— 都不建行。转为平台模板 = public.govern(公共库 ∧
+    # Admin+,读档:不看生命周期):只对已在公共项目的模板成立,其余 422
+    # (容器约束,先于权限);Admin+ 真置标记(幂等),用完即清。转移维护者 =
+    # content.transfer(公共库 row ∨ Admin+;仅公共模板,其余与不存在同形):
+    # 行级 = 现任维护者 ∨ Admin+,受让人用不存在的 id —— 过门之后 422
+    # transferee_invalid,不写任何行 ──
+    Endpoint("tc_create", "POST", "/integration-tasks", "integration.create",
+             {"name": "grid", "scenarioId": "sc-grid-none",
+              "visibility": "public"}, row=True),
+    Endpoint("tz_platformize", "POST", "", "public.govern", seed="it",
+             query="/integration/tasks/{it}/platformize",
+             closed={"private": (422, "scenario_not_public"),
+                     "normal": (422, "scenario_not_public")}),
+    Endpoint("tt_transfer", "POST", "", "content.transfer", {"toUserId": 0},
+             seed="it", row=True,
+             query="/integration/tasks/{it}/transfer",
+             closed={"private": (404, "not_found"),
+                     "normal": (404, "not_found")},
+             passes=(422, "transferee_invalid")),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -890,6 +914,16 @@ def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]
         # fork 只对公共模板成立(422 指路);公共库里造数的场景不存在,停在 404
         return ((404, "scenario_not_found") if kind == Project.KIND_PUBLIC
                 else (422, "template_not_public"))
+    if ep.name == "tc_create":
+        # 路径与请求体的归属闸:私有 / 普通项目路径下 visibility 须非 public;
+        # 公共库里造数引用的场景不存在,停在 404
+        return ((404, "scenario_not_found") if kind == Project.KIND_PUBLIC
+                else (422, "path_body_conflict"))
+    if ep.name == "tt_transfer" and kind == Project.KIND_PUBLIC:
+        # 行级 = 表 B integration_template.transfer:现任维护者(造数 =
+        # writer)∨ Admin+
+        allowed = {"writer"} | _OPS_ADMINS
+        return ep.passes if subject in allowed else (403, "forbidden")
     if ep.name in ("tp_patch", "tp_delete", "tpp_patch", "tpp_delete") \
             and kind == Project.KIND_PUBLIC:
         # 集成模板在公共库整格交给行级(表 B integration_template.write):

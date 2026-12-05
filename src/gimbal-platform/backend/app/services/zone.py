@@ -103,11 +103,14 @@ NO_DIRECT_CREATE: dict[str, HTTPException] = {
 
 
 async def ensure_can_create_in_project(
-    db: AsyncSession, user_id: int, project_id: int,
+    db: AsyncSession, user_id: int, project_id: int, *,
+    key: str = "content.create",
 ) -> "Project":
     """项目内新建门(UPC M2:三 kind 统一口径,资源创建目标解析的单校验点)
     —— ``authz.gates.require_project`` 上 ``content.create`` 的薄壳(授权
-    体系切片 1d):可见性 404 → 公共项目不能直接新建 422 → 表 C(私有空间
+    体系切片 1d;``key`` 给另有创建键的资源用,如集成模板的
+    ``integration.create``,切片 1f-③):可见性 404 → 公共项目不能直接新建
+    422 → 表 C(私有空间
     属主 / 普通项目可写角色;Admin+ 不旁路,D1)→ 归档起禁止新写入 409
     (§13.1)。先权限后状态:归档项目里无资格的人回 403,有资格的回 409。
 
@@ -121,7 +124,7 @@ async def ensure_can_create_in_project(
         raise ProjectCreateDenied(404, "not_found",
                                   f"project not found: {project_id}")
     try:
-        return await require_project(db, user, project_id, "content.create",
+        return await require_project(db, user, project_id, key,
                                      closed=NO_DIRECT_CREATE)
     except HTTPException as e:
         raise ProjectCreateDenied(

@@ -479,7 +479,8 @@ async def _create_task_core(body: TaskIn, principal: PrincipalIn,
     if body.projectId is not None:
         from ..services.zone import ProjectCreateDenied, ensure_can_create_in_project
         try:
-            await ensure_can_create_in_project(db, user.id, body.projectId)
+            await ensure_can_create_in_project(
+                db, user.id, body.projectId, key="integration.create")
         except ProjectCreateDenied as e:
             raise _bad(e.code, e.message, e.status) from None
         if scen.project_id != body.projectId:
@@ -961,27 +962,27 @@ class TransferIn(BaseModel):
 async def platformize_task(
     task_id: int, principal: PrincipalIn, db: DbSession,
 ) -> dict:
-    """D9「转为平台模板」:Admin+(ops.write);模板须在公共项目
-    (S1.3 起 platformize 的前置由公开闸保证,非公共 422)。置
-    ``is_platform_template`` 显式标记(D10);幂等(已平台 → 200 原样)。
-    令牌绑定不剥离:平台模板由 Admin+ 维护,注册方回调照旧。
+    """D9「转为平台模板」:公共库的治理动作 —— 表 C ``public.govern``
+    (公共库 ∧ Admin+,授权体系切片 1f-③)。只对已在公共项目的模板成立
+    (S1.3 起 platformize 的前置由公开闸保证,非公共 422:容器约束,登记给
+    门,先于权限)。置 ``is_platform_template`` 显式标记(D10);幂等(已平台
+    → 200 原样)。令牌绑定不剥离:平台模板由 Admin+ 维护,注册方回调照旧。
 
     r5-2.1:人工治理动作不开放给任何令牌 —— 个人 / 项目令牌一律 404
     (项目令牌映射到负责人的完整用户权限,不收口 = 机器身份越区操作
     他人维护的公共模板)。"""
     if principal.is_token:
-        raise _bad("not_found", "功能不存在", 404)
+        raise _tpl_missing()
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if (tpl is None or tpl.removed_at is not None):
-        raise _bad("not_found", "功能不存在", 404)
-    if not has_capability(user, "ops.write"):
-        raise _bad("forbidden", "只有 Admin+ 能创建平台模板", 403)
-    from ..services.zone import public_project_id
-
-    if tpl.project_id != await public_project_id(db):
-        raise _bad("scenario_not_public",
-                   "模板未公开到公共项目,先公开模板再转为平台模板", 422)
+    if tpl is None or tpl.removed_at is not None or tpl.project_id is None:
+        raise _tpl_missing()
+    _not_public = _bad(
+        "scenario_not_public",
+        "模板未公开到公共项目,先公开模板再转为平台模板", 422)
+    await require_project(
+        db, user, tpl.project_id, "public.govern",
+        closed={"private": _not_public, "normal": _not_public})
     if not tpl.is_platform_template:
         tpl.is_platform_template = True
         await db.commit()
@@ -1003,14 +1004,19 @@ async def transfer_task(
         raise _bad("not_found", "功能不存在", 404)
     from ..models.user import User
     from ..services import maintenance_transfer as mt
-    from ..services.zone import public_project_id
     from ._ownership import can, is_row_owner
 
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
-    if (tpl is None or tpl.removed_at is not None
-            or tpl.project_id != await public_project_id(db)):
-        raise _bad("not_found", "功能不存在", 404)
+    if tpl is None or tpl.removed_at is not None or tpl.project_id is None:
+        raise _tpl_missing()
+    # 转移维护者(切片 1f-③):只对公共模板成立 —— 门判可见性与容器约束
+    # (非公共与不存在同形:表 C ``content.transfer`` 在私有 / 普通项目没有
+    # 内容),行级那一段紧随其后:表 B ``integration_template.transfer`` =
+    # 现任维护者 ∨ Admin+
+    await require_project(
+        db, user, tpl.project_id, "content.transfer", row_ok=True,
+        closed={"private": _tpl_missing(), "normal": _tpl_missing()})
     if not await can(db, user, "integration_template", "transfer", tpl):
         raise _bad("forbidden", "只有维护者(或 Admin+)能转移公共模板", 403)
     to_user = await db.get(User, body.toUserId)
@@ -1163,7 +1169,7 @@ async def fork_task(
         from ..services.zone import ProjectCreateDenied, ensure_can_create_in_project
         try:
             dest = await ensure_can_create_in_project(
-                db, user.id, body.projectId)
+                db, user.id, body.projectId, key="integration.create")
         except ProjectCreateDenied as e:
             raise _bad(e.code, e.message, e.status) from None
     # 来源快照(D8):fork 时刻的源 revision —— 永久保留,不随源演进

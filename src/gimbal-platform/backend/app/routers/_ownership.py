@@ -15,9 +15,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import HTTPException
-
-from ..models.composer_scenario import ComposerScenario
 from ..models.project import ProjectMember
 
 
@@ -277,19 +274,6 @@ async def can(db, user: Any, obj_type: str, verb: str, obj: Any) -> bool:
 def _user_matches(user: Any, owner_id: int) -> bool:
     """Canonical identity match for the composer tables."""
     return user.id == owner_id
-
-
-def ensure_owner(user: Any, owner_id: int, detail: Any) -> None:
-    """403 unless ``user`` is the row owner —— 表 B 私有区各 write/
-    delete 动词的属主单判投影(authz W3:admin 越属主旁路已删;对象
-    在项目/公共项目时属主身份不给权限 D1,项目动词不经此函数,走
-    ``can()``)。
-
-    ``detail`` is passed through verbatim to the HTTPException so each
-    router keeps its existing error contract.
-    """
-    if not _user_matches(user, owner_id):
-        raise HTTPException(status_code=403, detail=detail)
 
 
 

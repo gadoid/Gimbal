@@ -17239,7 +17239,7 @@
     },
     "/api/integration/tasks/{task_id}/platformize": {
       "post": {
-        "description": "D9「转为平台模板」:Admin+(ops.write);模板须在公共项目\n(S1.3 起 platformize 的前置由公开闸保证,非公共 422)。置\n``is_platform_template`` 显式标记(D10);幂等(已平台 → 200 原样)。\n令牌绑定不剥离:平台模板由 Admin+ 维护,注册方回调照旧。\n\nr5-2.1:人工治理动作不开放给任何令牌 —— 个人 / 项目令牌一律 404\n(项目令牌映射到负责人的完整用户权限,不收口 = 机器身份越区操作\n他人维护的公共模板)。",
+        "description": "D9「转为平台模板」:公共库的治理动作 —— 表 C ``public.govern``\n(公共库 ∧ Admin+,授权体系切片 1f-③)。只对已在公共项目的模板成立\n(S1.3 起 platformize 的前置由公开闸保证,非公共 422:容器约束,登记给\n门,先于权限)。置 ``is_platform_template`` 显式标记(D10);幂等(已平台\n→ 200 原样)。令牌绑定不剥离:平台模板由 Admin+ 维护,注册方回调照旧。\n\nr5-2.1:人工治理动作不开放给任何令牌 —— 个人 / 项目令牌一律 404\n(项目令牌映射到负责人的完整用户权限,不收口 = 机器身份越区操作\n他人维护的公共模板)。",
         "operationId": "platformize_task_api_integration_tasks__task_id__platformize_post",
         "parameters": [
           {
@@ -20709,7 +20709,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建集成模板(薄路由):归属 = 路径项目;场景同区/方案\n就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面\n(visibility 须为 public);普通/私有路径 visibility 须非 public。\n请求体越权 → 422。被替代:``POST /integration/tasks``\n(body.projectId / visibility=public 翻转,切片 12 退役)。外层门仍是\n旧形态 ``_project``(角色闸在创建门里):本端点随切片 1f 集成模板\n收编,改读表 C 的 ``integration.create``。",
+        "description": "项目内新建集成模板(薄路由):归属 = 路径项目;场景同区/方案\n就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面\n(visibility 须为 public);普通/私有路径 visibility 须非 public。\n请求体越权 → 422。被替代:``POST /integration/tasks``\n(body.projectId / visibility=public 翻转,切片 12 退役)。门 = 表 C\n``integration.create``(授权体系切片 1f-③):私有空间属主、普通项目可写\n角色;公共库整格交给行级(引用的公共场景的维护者,由创建核心判)。\n扩张动作,归档起 409;先权限后状态。",
         "operationId": "create_project_integration_task_api_projects__project_id__integration_tasks_post",
         "parameters": [
           {

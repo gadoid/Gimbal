@@ -60,7 +60,7 @@ from ..schemas.scenario_composer import (
     ScenarioOptionsOut,
 )
 from ..schemas.suite import SuiteCreateIn, SuitePageOut, SuiteSummaryOut
-from ..services import project_access, scenario_faces
+from ..services import scenario_faces
 from ..services import report_definitions as report_svc
 from ..services.access_token import Principal
 from ..services.zone import NO_DIRECT_CREATE
@@ -73,49 +73,11 @@ router = APIRouter(prefix="/projects/{project_id}",
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-def _nf(project_id: int) -> HTTPException:
-    """项目不可见/不存在统一 404(§21;读写同判,不泄露存在性)。"""
-    return HTTPException(
-        status.HTTP_404_NOT_FOUND,
-        detail={"code": "not_found",
-                "message": f"project not found: {project_id}"})
-
-
 def _conflict(message: str) -> HTTPException:
     """请求体越权改归属 → 422(§9:请求体不允许覆盖路径归属)。"""
     return HTTPException(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail={"code": "path_body_conflict", "message": message})
-
-
-async def _project(
-    db: AsyncSession, user: CurrentUser, project_id: int, *,
-    write: bool = False, capability: str | None = None,
-) -> Project:
-    """项目面门的**旧形态**(可见性 404 → 能力门 403 → 生命周期写闸 409,
-    不带行为键):切片 1d 之后只剩集成任务新建一处还在用(角色闸在处理
-    函数的创建门里),切片 1f 随集成模板收编退役。其余端点直接走
-    :func:`app.authz.gates.require_project`。"""
-    proj = await db.get(Project, project_id)
-    if proj is None or not await project_access.can_view_project(
-            db, user.id, proj):
-        raise _nf(project_id)
-    if capability is not None:
-        from ..policies import capability_enabled
-
-        if capability_enabled(proj.kind, capability) is not True:
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                detail={"code": "capability_forbidden",
-                        "message": f"项目类别 {proj.kind} 未开放能力 "
-                                   f"{capability}(§7 能力矩阵;模块关闭)"})
-    if write and proj.status != Project.STATUS_ACTIVE:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail={"code": "project_not_active",
-                    "message": f"项目状态为 {proj.status},"
-                               "归档起禁止新写入(§13.1)"})
-    return proj
 
 
 def _principal(user: CurrentUser) -> Principal:
@@ -628,10 +590,12 @@ async def create_project_integration_task(
     就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面
     (visibility 须为 public);普通/私有路径 visibility 须非 public。
     请求体越权 → 422。被替代:``POST /integration/tasks``
-    (body.projectId / visibility=public 翻转,切片 12 退役)。外层门仍是
-    旧形态 ``_project``(角色闸在创建门里):本端点随切片 1f 集成模板
-    收编,改读表 C 的 ``integration.create``。"""
-    proj = await _project(db, user, project_id, write=True)
+    (body.projectId / visibility=public 翻转,切片 12 退役)。门 = 表 C
+    ``integration.create``(授权体系切片 1f-③):私有空间属主、普通项目可写
+    角色;公共库整格交给行级(引用的公共场景的维护者,由创建核心判)。
+    扩张动作,归档起 409;先权限后状态。"""
+    proj = await require_project(
+        db, user, project_id, "integration.create", row_ok=True)
     from .integration import _create_task_core as _g
 
     if proj.kind == Project.KIND_PUBLIC:
