@@ -13,9 +13,11 @@
 * 权限步读表 C:直接命中放行;拒绝回 403 ``behavior_forbidden``,带
   ``behavior`` 键,与 ``capability_forbidden`` 同形。落进行级管辖
   (``ROW``)是调用方的编程错误,即刻 ``ValueError`` —— 行级管辖的主体没有
-  项目级门槛可判,放过去等于没判;行上的操作走 ``require_row()``。唯一的
-  例外是调用方已经核对过行事实(``row_ok=True``,如「待接任本人」):行上
-  的操作权由此成立,门只管可见性、容器约束与生命周期。
+  项目级门槛可判,放过去等于没判;行上的操作权由行级谓词(表 B)判。
+  例外是调用方带着 ``row_ok=True`` 来,表示行级那一段有人负责,门只管
+  可见性、容器约束与生命周期。两种来法:行事实在调用前已核对(「待接任
+  本人」);或行闸紧随其后(公共库的报告定义改 / 删:门放行后由表 B 判
+  维护者,非维护者 403 ``not_maintainer``)。
 * 生命周期步读表 C 该键的档:冻结回 409 ``project_not_active``。端点可以
   给一个更具体的码(恢复端点:``project_not_archived``);删除流程中的
   管理面封闭不看这个覆盖,始终是 ``project_not_active``。
@@ -69,6 +71,11 @@ _DENIAL_HINTS: dict[str, str] = {
     "token.revoke": "只有项目管理员可以吊销项目令牌",
     "token.hold": "只有现任项目管理员可以接任项目令牌负责人",
     "token.holder.decline": "只有被邀请接任的人可以处理这条邀请",
+    "public.govern": "公共库的这一面由技术运营(Admin+)维护",
+    "content.create": "只有项目管理员和项目成员可以在这里新建内容",
+    "content.write": "只有项目管理员和项目成员可以修改这里的内容",
+    "content.delete": "只有项目管理员和项目成员可以删除这里的内容",
+    "execute": "只有项目成员可以执行",
 }
 
 _CLOSING = (Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED)
@@ -128,6 +135,7 @@ async def require_project(
     closed: Mapping[str, HTTPException] | None = None,
     frozen_as: Callable[[str], HTTPException] | None = None,
     row_ok: bool = False,
+    public_key: str | None = None,
 ) -> Project:
     """可见性 404 → 容器不适用 409 → 能力门 403 → 权限 403 → 生命周期 409。
 
@@ -136,8 +144,11 @@ async def require_project(
     ``closed`` 是「容器类型 → 异常」:端点在这些容器里根本不适用。
     ``frozen_as`` 是生命周期冻结时的专用异常工厂(入参为项目状态);
     端点在工厂里写字面量的 ``code``,错误码契约扫描才看得见。
-    ``row_ok`` 表示键由行级管辖而调用方已核对行事实(表 C 的格是
-    ``row``);之后仍过生命周期。
+    ``row_ok`` 表示键的行级那一段由调用方负责(表 C 的格是 ``row``):
+    行事实已在调用前核对,或行闸紧随其后;之后仍过生命周期。
+    ``public_key`` 是端点在公共库上另取的键(权限与生命周期两步用它):
+    只给表 C 的内容键罩不住的面用 —— 例如报告定义在公共库没有「发布」
+    这条路,由平台治理面直接维护,上界是 ``public.govern``。
     """
     who = _who(subject)
     proj = await db.get(Project, project_id)
@@ -154,9 +165,11 @@ async def require_project(
                 detail={"code": "capability_forbidden",
                         "message": f"项目类别 {proj.kind} 未开放能力 "
                                    f"{capability}(§7 能力矩阵;模块关闭)"})
-    _check_permission(key, who, proj, await AuthzContext.load(db, who),
+    effective = (public_key if public_key is not None
+                 and proj.kind == Project.KIND_PUBLIC else key)
+    _check_permission(effective, who, proj, await AuthzContext.load(db, who),
                       row_ok=row_ok)
-    if frozen(key, proj.status):
+    if frozen(effective, proj.status):
         raise _frozen(proj, frozen_as)
     return proj
 

@@ -30,10 +30,12 @@
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -45,7 +47,7 @@ from app.models.user import User
 from app.policies import capability_enabled
 from sqlalchemy import delete, select
 
-from tests.helpers import role_headers
+from tests.helpers import make_draft, role_headers
 
 PREFIX = "/api/projects"
 
@@ -108,10 +110,15 @@ class Endpoint:
     frozen_code: str = "project_not_active"
     #: 以查询参数寻址项目的端点(不在 /projects/{pid} 前缀下):带 {pid} 占位
     query: str | None = None
-    #: 发请求前在容器里造一行,行的 id 以 {xc} / {tok} 代入路径(用完即清)
+    #: 发请求前在容器里造一行,行的 id 以 {xc} / {tok} / {rd} 代入路径(用完即清)
     seed: str | None = None
     #: 键由行级管辖(表 C 的格是 row):行事实由造数保证,门只判可见性与生命周期
     row: bool = False
+    #: 公共库上另取的键(端点在公共库上没有表 C 的内容键可用的场合,如报告
+    #: 定义:没有发布这条路,由平台治理面直接维护)
+    public_key: str | None = None
+    #: 请求体里要换成每格唯一的串的占位(新建类探针会真建行,键不能撞)
+    unique: str | None = None
 
 
 _PUBLIC_PROTECTED = (409, "public_project_protected")
@@ -120,6 +127,8 @@ _NO_CREDENTIALS = {"public": (409, "public_project_no_credentials"),
                    "private": (404, "not_found")}
 _NO_TOKENS = {"public": (409, "public_project_no_tokens"),
               "private": (404, "not_found")}
+#: 内容进公共项目只有「发布」一条路:公共项目路径上直接新建一律 422
+_NO_DIRECT_CREATE = {"public": (422, "public_project_create_forbidden")}
 _MISS = (404, "not_found")                 # 探针:不存在的子资源
 _TOK_MISS = (404, "token_not_found")       # 探针:不存在的令牌(过门之后)
 
@@ -240,6 +249,45 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              closed=_NO_TOKENS, seed="tok"),
     Endpoint("tk_decline", "POST", "/tokens/{tok}/holder/decline",
              "token.holder.decline", closed=_NO_TOKENS, seed="tok", row=True),
+    # ── 切片 1d:内容门(project_scoped 的场景 / 场景集 / 执行 / 报告定义 /
+    # 绑定清单端点改走统一门;集成任务的创建留到 1f)。场景 / 场景集 / 导入的
+    # 新建:公共项目不能直接新建(422,内容进公共项目只有发布一条路)登记为
+    # closed;按行寻址的用不存在的行做探针。报告定义在公共库上由平台治理面
+    # 直接维护(Admin+),没有发布这条路 —— 公共库格另取 public.govern ──
+    Endpoint("sc_list", "GET", "/scenarios", "project.read"),
+    Endpoint("sc_facets", "GET", "/scenarios/facets", "project.read"),
+    Endpoint("sc_create", "POST", "/scenarios", "content.create",
+             make_draft("sc-grid-x"), closed=_NO_DIRECT_CREATE,
+             unique="sc-grid-x", passes=(201, None)),
+    # 导入两个端点的探针体是空对象:过门之后在文件校验处 422 invalid_file
+    Endpoint("sc_import_precheck", "POST", "/scenarios/import/precheck",
+             "project.read", {}, passes=(422, "invalid_file")),
+    Endpoint("sc_import", "POST", "/scenarios/import", "content.create", {},
+             closed=_NO_DIRECT_CREATE, passes=(422, "invalid_file")),
+    Endpoint("sc_copy", "POST", "/scenarios/999999/copy", "project.read",
+             passes=_MISS),
+    Endpoint("sc_execute", "POST", "/scenarios/999999/execute", "execute", {},
+             capability="execution", passes=_MISS),
+    Endpoint("su_list", "GET", "/suites", "project.read"),
+    Endpoint("su_create", "POST", "/suites", "content.create",
+             {"name": "su-grid-x"}, closed=_NO_DIRECT_CREATE, unique="su-grid-x",
+             passes=(201, None)),
+    Endpoint("it_list", "GET", "/integration-tasks", "project.read"),
+    Endpoint("it_get", "GET", "/integration-tasks/999999", "project.read",
+             passes=_MISS),
+    Endpoint("bind_list", "GET", "/bindings", "project.read"),
+    Endpoint("rd_list", "GET", "/report-definitions", "project.read"),
+    Endpoint("rd_create", "POST", "/report-definitions", "content.create",
+             {"name": "grid"}, public_key="public.govern", passes=(201, None)),
+    Endpoint("rd_get", "GET", "/report-definitions/999999", "project.read",
+             passes=_MISS),
+    # 改 / 删按行寻址,探针用**真行**(seed="rd",维护者 = writer):旧代码先
+    # 装载行再判角色,不存在的行会让读者在角色闸之前 404,量出来的「放行」
+    # 只是「走到了行装载」。行级结论(表 B report_definition)写在 after_gate
+    Endpoint("rd_put", "PUT", "/report-definitions/{rd}", "content.write",
+             {}, row=True, seed="rd"),
+    Endpoint("rd_delete", "DELETE", "/report-definitions/{rd}",
+             "content.delete", row=True, seed="rd", passes=(204, None)),
 )
 
 #: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
@@ -256,6 +304,8 @@ class Grid:
         self.uid: dict[str, int] = {}
         self.default_pid = self.public_pid = 0
         self._n = 0
+        self._seq = 0
+        self._run = uuid4().hex[:8]
 
     async def setup(self) -> None:
         self.headers["joiner"] = await role_headers(self.client, "gg_joiner")
@@ -354,6 +404,31 @@ class Grid:
             AccessToken.project_id == pid,
             AccessToken.kind == "project", AccessToken.name == "grid"))
 
+    async def _seed_rd(self, pid: int) -> int:
+        """在容器里造一条报告定义(维护者 = writer;单例容器先清后造)。"""
+        from app.models.report_definition import ReportDefinitionRow
+
+        async with db_module.SessionLocal() as db:
+            await self._delete_rd(db, pid)
+            row = ReportDefinitionRow(project_id=pid, name="grid",
+                                      owner_id=self.uid["writer"])
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    async def _clear_rd(self, pid: int) -> None:
+        async with db_module.SessionLocal() as db:
+            await self._delete_rd(db, pid)
+            await db.commit()
+
+    @staticmethod
+    async def _delete_rd(db, pid: int) -> None:
+        from app.models.report_definition import ReportDefinitionRow
+
+        await db.execute(delete(ReportDefinitionRow).where(
+            ReportDefinitionRow.project_id == pid,
+            ReportDefinitionRow.name == "grid"))
+
     async def call(self, ep: Endpoint, state: str, subject: str
                    ) -> tuple[int, str | None]:
         pid = await self.container(state)
@@ -362,6 +437,8 @@ class Grid:
             ids["xc"] = await self._seed_xc(pid)
         elif ep.seed == "tok":
             ids["tok"] = await self._seed_tok(pid, self.uid[subject])
+        elif ep.seed == "rd":
+            ids["rd"] = await self._seed_rd(pid)
         path = ep.path.format(writer=self.uid["writer"], reader=self.uid["reader"],
                               **ids)
         body = None
@@ -369,6 +446,10 @@ class Grid:
             body = dict(ep.body)
             if "userId" in body:
                 body["userId"] = self.uid["joiner"]
+            if ep.unique is not None:
+                self._seq += 1
+                body = json.loads(json.dumps(body).replace(
+                    ep.unique, f"{ep.unique[:-2]}-{self._run}{self._seq}"))
         url = (f"/api{ep.query.format(pid=pid)}" if ep.query is not None
                else f"{PREFIX}/{pid}{path}")
         try:
@@ -379,6 +460,9 @@ class Grid:
                 await self._clear_xc(pid)
             elif ep.seed == "tok":
                 await self._clear_tok(pid)
+            elif ep.seed == "rd" or ep.name == "rd_create":
+                # 新建探针会真建行;默认空间与公共项目是单例,用完即清
+                await self._clear_rd(pid)
         try:
             payload = r.json()
         except ValueError:
@@ -398,6 +482,14 @@ def visible(state: str, subject: str) -> bool:
     return subject in NORMAL_MEMBERS
 
 
+def effective_key(ep: Endpoint, kind: str) -> str:
+    """端点在这种容器上实际取的键(公共库可另取 ``public_key``)。"""
+    if ep.public_key is not None and kind == Project.KIND_PUBLIC:
+        return ep.public_key
+    assert ep.key is not None
+    return ep.key
+
+
 def table_c_bound(ep: Endpoint, state: str, subject: str) -> B.Bound:
     """把格子摆成表 C 求值器认的形状(内存对象,不碰库)再求上界。"""
     kind, status, owner, _default = STATES[state]
@@ -406,14 +498,22 @@ def table_c_bound(ep: Endpoint, state: str, subject: str) -> B.Bound:
     ctx = AuthzContext(
         project_roles={-1: NORMAL_MEMBERS[subject]} if subject in NORMAL_MEMBERS else {},
         private_project_ids=frozenset(), public_project_id=-1)
-    return B.bound(ep.key, Subject(id=1, platform_role=SUBJECT_ROLES[subject]),
+    return B.bound(effective_key(ep, kind), Subject(id=1, platform_role=SUBJECT_ROLES[subject]),
                    B.ProjectScope(project), ctx)
 
 
-def after_gate(ep: Endpoint, state: str) -> tuple[int, str | None]:
-    """表 C 放行之后端点自己的、随容器状态而变的结果(资源约束与状态
-    机);不随状态变的用 ``ep.passes``。"""
-    kind, _status, _owner, is_default = STATES[state]
+#: 报告定义真行探针的行级结论(表 B report_definition;随行判,不随状态):
+#: 行维护者(造数 = writer)在三类容器都可写;普通项目的可写角色是贡献者
+#: (只在普通项目);公共库上 Admin+ 可下架(steward),不可编辑
+_RD_CONTRIBUTORS = frozenset({"writer", "pad", "ops_writer", "ops_pad"})
+_RD_STEWARDS = frozenset(name for name, role in SUBJECT_ROLES.items()
+                         if role != "user")
+
+
+def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
+    """表 C 放行之后端点自己的、随容器状态或身份而变的结果(资源约束、
+    状态机、行级谓词);不随状态变的用 ``ep.passes``。"""
+    kind, _status, owner, is_default = STATES[state]
     if ep.name == "archive":
         return (409, "default_space_not_archivable") if is_default else (200, None)
     if ep.name == "delete":
@@ -422,6 +522,12 @@ def after_gate(ep: Endpoint, state: str) -> tuple[int, str | None]:
         # 私有 / 公共项目不落成员行;公共库上平台 admin 走到这里(清理
         # 遗留行的通道),找不到行即 404
         return (204, None) if kind == Project.KIND_NORMAL else (404, "not_found")
+    if ep.seed == "rd":
+        allowed = ({owner} if kind == "private"
+                   else {"writer"} if kind == "public" else _RD_CONTRIBUTORS)
+        if ep.name == "rd_delete" and kind == "public":
+            allowed = allowed | _RD_STEWARDS
+        return ep.passes if subject in allowed else (403, "not_maintainer")
     return ep.passes
 
 
@@ -440,10 +546,10 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
         raise AssertionError(f"{ep.name}: 项目级闸遇到行级管辖(应改走行级闸)")
     if verdict is B.Bound.DENY:
         return (403, "behavior_forbidden")
-    if B.frozen(ep.key, status):
+    if B.frozen(effective_key(ep, kind), status):
         # 删除流程中的管理面封闭始终是 project_not_active(比端点的专用码具体)
         return (409, "project_not_active" if status in CLOSING else ep.frozen_code)
-    return after_gate(ep, state)
+    return after_gate(ep, state, subject)
 
 
 def cells(ep: Endpoint):

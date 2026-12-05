@@ -230,11 +230,13 @@ async def test_project_scenarios_normal_role_gates(
     usr = await role_headers(client, "s7_scn_usr", role="user")
     pid = await mk_normal_project("s7-scn-norm", {
         "s7_scn_adm": "admin", "s7_scn_usr": "user"})
-    # 项目用户只读 + 执行:项目路径创建 403(表 B 创建门)
+    # 项目用户只读 + 执行:项目路径创建 403(表 C content.create:普通项目
+    # 的可写角色;授权体系切片 1d 起回 behavior_forbidden 并带 behavior 键)
     r = await client.post(f"/api/projects/{pid}/scenarios", headers=usr,
                           json=make_draft("sc-s7-nusr", steps=[_STEP]))
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "project_role_readonly"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    assert r.json()["detail"]["behavior"] == "content.create"
     # 项目管理员可创建;请求体越权改归属 422
     r = await client.post(f"/api/projects/{pid}/scenarios", headers=adm,
                           json=make_draft("sc-s7-nadm", steps=[_STEP]))
@@ -245,6 +247,19 @@ async def test_project_scenarios_normal_role_gates(
     # 查询参数在项目路径被忽略:目标恒 = 路径项目(路径 = 唯一归属)
     assert r.status_code == 201, r.text
     assert r.json()["projectId"] == pid
+    # 归档起先权限后状态:项目用户仍是 403(无资格),项目管理员 409
+    async with db_module.SessionLocal() as s:
+        proj = await s.get(Project, pid)
+        proj.status = "archived"
+        await s.commit()
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=usr,
+                          json=make_draft("sc-s7-nusr2", steps=[_STEP]))
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        403, "behavior_forbidden"), r.text
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=adm,
+                          json=make_draft("sc-s7-nadm3", steps=[_STEP]))
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        409, "project_not_active"), r.text
 
 
 async def test_project_scenario_copy_d5(client, plate_mock: PlateMock):  # noqa: F811
@@ -343,6 +358,18 @@ async def test_project_scenario_execute(client, plate_mock: PlateMock,  # noqa: 
         n = (await s.execute(select(Execution.id).where(
             Execution.project_id_snapshot == pid))).scalars().all()
     assert len(n) >= 1
+    # 归档起禁止新执行(§13.1):统一门在行装载之前就 409。修前请求穿到
+    # 执行闸,回的是 403 not_owner —— 把「项目冻结」说成了「不是属主」
+    async with db_module.SessionLocal() as s:
+        proj = await s.get(Project, pid)
+        proj.status = "archived"
+        await s.commit()
+    launched = len(calls)
+    r = await client.post(f"/api/projects/{pid}/scenarios/sc-s7-exe/execute",
+                          headers=adm, json={})
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        409, "project_not_active"), r.text
+    assert len(calls) == launched
 
 
 async def test_project_scenario_execute_public_gate(client):
@@ -574,17 +601,21 @@ async def test_project_report_definitions_normal_roles(client):
     r = await client.put(f"/api/projects/{pid}/report-definitions/{did}",
                          headers=mem, json={"name": "R1-mem"})
     assert r.status_code == 200, r.text
-    # 项目用户只读:读 200,写 403
+    # 项目用户只读:读 200;新建 / 修改 403 behavior_forbidden(表 C
+    # content.create / content.write:普通项目的可写角色;带 behavior 键)
     r = await client.get(f"/api/projects/{pid}/report-definitions/{did}",
                          headers=usr)
     assert r.status_code == 200, r.text
     r = await client.post(f"/api/projects/{pid}/report-definitions",
                           headers=usr, json={"name": "R2", **_DEF})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "project_role_readonly"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    assert r.json()["detail"]["behavior"] == "content.create"
     r = await client.put(f"/api/projects/{pid}/report-definitions/{did}",
                          headers=usr, json={"name": "R1-usr"})
-    assert r.status_code == 403, r.text
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        403, "behavior_forbidden"), r.text
+    assert r.json()["detail"]["behavior"] == "content.write"
     # 请求体归属旗标(public)→ 422;越权改归属不可静默
     r = await client.put(f"/api/projects/{pid}/report-definitions/{did}",
                          headers=adm, json={"public": True})
@@ -592,6 +623,35 @@ async def test_project_report_definitions_normal_roles(client):
     # 全局面成员可读(表 B 勘误的全局面投影:详情 can(read))
     r = await client.get(f"/api/report-definitions/{did}", headers=mem)
     assert r.status_code == 200, r.text
+    # 归档起先权限后状态:项目用户 403(无资格),成员 409;读面不冻结
+    async with db_module.SessionLocal() as s:
+        proj = await s.get(Project, pid)
+        proj.status = "archived"
+        await s.commit()
+    r = await client.put(f"/api/projects/{pid}/report-definitions/{did}",
+                         headers=usr, json={"name": "R1-usr2"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        403, "behavior_forbidden"), r.text
+    r = await client.delete(f"/api/projects/{pid}/report-definitions/{did}",
+                            headers=usr)
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        403, "behavior_forbidden"), r.text
+    assert r.json()["detail"]["behavior"] == "content.delete"
+    r = await client.put(f"/api/projects/{pid}/report-definitions/{did}",
+                         headers=mem, json={"name": "R1-mem2"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        409, "project_not_active"), r.text
+    r = await client.delete(f"/api/projects/{pid}/report-definitions/{did}",
+                            headers=mem)
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        409, "project_not_active"), r.text
+    r = await client.get(f"/api/projects/{pid}/report-definitions/{did}",
+                         headers=usr)
+    assert r.status_code == 200, r.text
+    async with db_module.SessionLocal() as s:
+        proj = await s.get(Project, pid)
+        proj.status = "active"
+        await s.commit()
     # 成员经全局面可删(表 B delete + contributor)
     r = await client.delete(f"/api/projects/{pid}/report-definitions/{did}",
                             headers=mem)
@@ -612,7 +672,8 @@ async def test_project_report_definitions_cross_project_and_public(client):
     r = await client.put(f"/api/projects/{pid2}/report-definitions/{did}",
                          headers=adm, json={"name": "RX2"})
     assert r.status_code == 404, r.text
-    # 公共项目:普通用户创建 = 能力面 403;Admin+(治理面)201 + isPublic
+    # 公共项目:普通用户创建 403(公共库的报告定义没有发布这条路,由平台
+    # 治理面直接维护 —— 键 public.govern,Admin+);Admin+ 201 + isPublic
     pub = await _pub_pid()
     r = await client.post(f"/api/projects/{pub}/report-definitions",
                           headers=adm, json={"name": "R-pub", **_DEF})
@@ -623,11 +684,26 @@ async def test_project_report_definitions_cross_project_and_public(client):
     r = await client.post(f"/api/projects/{pub}/report-definitions",
                           headers=usr, json={"name": "R-pub2", **_DEF})
     assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "capability_forbidden"
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    assert r.json()["detail"]["behavior"] == "public.govern"
     # 公共定义可读(全员);维护者转移仍走全局治理入口(存在性)
     r = await client.get(f"/api/projects/{pub}/report-definitions/{pub_did}",
                          headers=usr)
     assert r.status_code == 200, r.text
+    # 公共库上的改 / 删由行级管辖(表 B):编辑只有维护者;撤下另有 Admin+
+    adm2 = await role_headers(client, "s7_rep2_adm2", role="admin")
+    for headers in (usr, adm2):
+        r = await client.put(f"/api/projects/{pub}/report-definitions/{pub_did}",
+                             headers=headers, json={"name": "R-pub-x"})
+        assert (r.status_code, r.json()["detail"]["code"]) == (
+            403, "not_maintainer"), r.text
+    r = await client.delete(f"/api/projects/{pub}/report-definitions/{pub_did}",
+                            headers=usr)
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        403, "not_maintainer"), r.text
+    r = await client.delete(f"/api/projects/{pub}/report-definitions/{pub_did}",
+                            headers=adm2)
+    assert r.status_code == 204, r.text
 
 
 async def test_project_report_definitions_m2_gate(client):

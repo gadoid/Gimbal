@@ -40,7 +40,6 @@ PLATFORM_DOMAIN: dict[str, int] = {
     "app/services/adaptation_service.py": 1,
     "app/services/project_access.py": 1,
     "app/services/project_promotion.py": 1,
-    "app/services/report_definitions.py": 1,
     "app/services/scenario_import.py": 1,
 }
 

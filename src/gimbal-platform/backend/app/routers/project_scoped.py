@@ -6,16 +6,21 @@ copy)、suites(GET/POST)、exec-configs、carry(defaults、bindings/
 (GET/POST/PUT/DELETE)。基线已有的 context/PATCH/settings/credentials/
 account-combos/tokens/members/promotions 不在此列(各自模块)。
 
-**错误契约**(计划 §切片 7,全域统一):
+**错误契约**(计划 §切片 7,全域统一;授权体系切片 1d 起项目级的闸读
+表 C,经 ``authz.gates.require_project``):
 
 * 项目不存在或对当前主体不可见 → 404 ``not_found``(读与写同判,
   不泄露存在性;M4 以此判定「项目失效」);
 * 模块能力门(§7 矩阵关闭的容器,如 Public 的默认环境与项目
   ExecConfig)→ 403 ``capability_forbidden``(M4 以此判定「模块关闭」);
+* 表 C 不开放 / 主体无资格 → 403 ``behavior_forbidden``(带 ``behavior``
+  键;本模块的角色域码 ``project_role_readonly`` 随之退役);
 * 归档/删除态的新写入/新执行 → 409 ``project_not_active``(§13.1,
-  与既有 R3-6 面同码);
-* 可见但无操作权 → 403(角色域码);路径与源归属不符 → 404;请求体
-  越权改归属 → 422 ``path_body_conflict``。
+  与既有 R3-6 面同码;先权限后状态);
+* 行级管辖(公共库报告定义的维护者)由行闸判,回表 B 的码
+  (``not_maintainer``);路径与源归属不符 → 404;请求体越权改归属 →
+  422 ``path_body_conflict``;公共项目路径上直接新建内容 → 422
+  ``public_project_create_forbidden``(内容进公共项目只有发布一条路)。
 
 **实现形态 = 薄路由**:查询/授权/存储核心与全局被替代面共用同一实现
 —— 场景创建/套件创建/执行配置/集成任务/carry 直接委托既有处理函数
@@ -82,12 +87,24 @@ def _conflict(message: str) -> HTTPException:
         detail={"code": "path_body_conflict", "message": message})
 
 
+#: 内容进公共项目只有「发布」一条路:公共项目路径上直接新建一律 422。这是
+#: 资源约束(与主体无关),由端点登记给统一门,排在权限之前(方案 §3.4)
+_NO_DIRECT_CREATE: dict[str, HTTPException] = {
+    "public": HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail={"code": "public_project_create_forbidden",
+                "message": "公共项目不能直接新建 —— 请在私有空间创建后发布"}),
+}
+
+
 async def _project(
     db: AsyncSession, user: CurrentUser, project_id: int, *,
     write: bool = False, capability: str | None = None,
 ) -> Project:
-    """项目面统一门:可见性(404)→ 能力门(403 capability_forbidden,
-    模块关闭)→ 生命周期写闸(409 project_not_active,§13.1)。"""
+    """项目面门的**旧形态**(可见性 404 → 能力门 403 → 生命周期写闸 409,
+    不带行为键):切片 1d 之后只剩集成任务新建一处还在用(角色闸在处理
+    函数的创建门里),切片 1f 随集成模板收编退役。其余端点直接走
+    :func:`app.authz.gates.require_project`。"""
     proj = await db.get(Project, project_id)
     if proj is None or not await project_access.can_view_project(
             db, user.id, proj):
@@ -143,9 +160,9 @@ async def list_project_scenarios(
     **同一实现**(``_list_scenarios_core``,项目镜头参数钉死路径项目)
     —— 检索/starred/按 Suite 反查/system/module/tag/author/priority/
     updatedWithin 全下推,FilterPopover 项目口径不再降级;排序服务端
-    定死 ``updated_at DESC``。被替代:``GET /scenarios?projectId=``
-    (本切片退役)。"""
-    await _project(db, user, project_id)
+    定死 ``updated_at DESC``。门 = ``project.read``。被替代:
+    ``GET /scenarios?projectId=``(本切片退役)。"""
+    await require_project(db, user, project_id, "project.read")
     from .scenarios import _list_scenarios_core as _core
 
     return await _core(
@@ -162,9 +179,10 @@ async def list_project_scenario_facets(
     q: str | None = None,
 ) -> dict:
     """项目内场景 facets(切片 12 新增,FilterPopover 项目口径的数据
-    源随列表迁移):与列表同口径下推 q,行集收敛到路径项目;读门 =
-    ``can_view_project``(核心内闸,与列表同源)。被替代:
+    源随列表迁移):与列表同口径下推 q,行集收敛到路径项目;门 =
+    ``project.read``(与列表同源;核心内闸同判)。被替代:
     ``GET /scenarios/facets?projectId=``(本切片退役)。"""
+    await require_project(db, user, project_id, "project.read")
     from .scenarios import _scenario_facets_core as _core
 
     return await _core(user=user, db=db, q=q, visibility=None,
@@ -178,10 +196,11 @@ async def create_project_scenario(
     body: ScenarioDraft, response: Response,
 ) -> Scenario:
     """项目内新建场景(薄路由):目标 = 路径项目,归属由路径在创建时
-    确定;三 kind 统一门与全局 ``POST /scenarios?projectId=`` 同一实现
-    (``resolve_content_target``;Admin+ 不旁路)。被替代:全局 POST
-    带查询参数(切片 12 退役)。"""
-    await _project(db, user, project_id)
+    确定;门 = ``content.create``(私有空间属主 / 普通项目可写角色;公共
+    项目路径不能直接新建,422),Admin+ 不旁路;处理函数的创建门同判。被
+    替代:全局 POST 带查询参数(切片 12 退役)。"""
+    await require_project(db, user, project_id, "content.create",
+                          closed=_NO_DIRECT_CREATE)
     from .scenarios import _create_scenario_core as _core
 
     return await _core(user=user, db=db, body=body,
@@ -192,9 +211,9 @@ async def create_project_scenario(
 async def import_project_scenario_precheck(
     user: CurrentUser, db: DbSession, project_id: int, request: Request,
 ) -> dict:
-    """项目内导入预检(薄路由,读门):分析口径与全局面同一实现
-    (``_precheck_core``);落库闸在导入端点,预检本身纯读。"""
-    await _project(db, user, project_id)
+    """项目内导入预检(薄路由,读门 ``project.read``):分析口径与全局面
+    同一实现(``_precheck_core``);落库闸在导入端点,预检本身纯读。"""
+    await require_project(db, user, project_id, "project.read")
     from .scenario_import import _precheck_core as _core
 
     return await _core(db=db, user=user, request=request)
@@ -205,11 +224,11 @@ async def import_project_scenario(
     user: CurrentUser, db: DbSession, project_id: int, request: Request,
 ) -> dict:
     """项目内导入场景(可执行 JSON 落库;薄路由):目标 = 路径项目(§9 R3
-    / §8:导入入口显式指定归属,不隐式猜默认空间);预检 / 映射 / 凭证
-    装载与全局面同一实现(``_land_core``),三 kind 创建门在
-    ``scenario_import.land()``(公共项目 422 / 只读成员 403,与手工新建
-    同码同形)。"""
-    await _project(db, user, project_id, write=True)
+    / §8:导入入口显式指定归属,不隐式猜默认空间);门 = ``content.create``
+    (与手工新建同门:公共项目路径 422 / 只读成员 403 behavior_forbidden);
+    预检 / 映射 / 凭证装载与全局面同一实现(``_land_core``)。"""
+    await require_project(db, user, project_id, "content.create",
+                          closed=_NO_DIRECT_CREATE)
     from .scenario_import import _land_core as _core
 
     return await _core(db=db, user=user, request=request,
@@ -232,10 +251,11 @@ async def copy_project_scenario(
     scenario_id: str, body: ProjectScenarioCopyIn | None = None,
 ) -> Scenario:
     """项目作用域复制(D5,计划切片 0 裁定):路径项目必须是源对象
-    归属(否则 404),目标 = ``targetProjectId``(缺省 422),过目标
-    三 kind 创建门(能力 + 同区映射);重名软校验按目标项目域。
-    被替代:``POST /scenarios/{id}/copy``(复制到我,切片 12 退役)。"""
-    await _project(db, user, project_id)
+    归属(否则 404),源项目门 = ``project.read``;目标 =
+    ``targetProjectId``(缺省 422),过目标三 kind 创建门(能力 + 同区
+    映射)。重名软校验按目标项目域。被替代:``POST /scenarios/{id}/copy``
+    (复制到我,切片 12 退役)。"""
+    await require_project(db, user, project_id, "project.read")
     try:
         return await scenario_faces.copy_in_project(
             db, user, source_project_id=project_id,
@@ -253,13 +273,15 @@ async def execute_project_scenario(
     user: CurrentUser, db: DbSession, project_id: int,
     scenario_id: str, body: RunRequest,
 ) -> RunResponse:
-    """项目内执行场景(薄路由):目标 = 路径场景(须属于路径项目,
-    否则 404);执行能力门(§7:公共项目关闭执行,403
-    ``capability_forbidden``);其余闸与派发 = ``POST /runs`` 同一实现
+    """项目内执行场景(薄路由):门 = ``execute``(私有空间属主 / 普通项目
+    成员;归档起 409);执行能力门(§7:公共项目关闭执行,403
+    ``capability_forbidden``);目标 = 路径场景(须属于路径项目,
+    否则 404);其余闸与派发 = ``POST /runs`` 同一实现
     (can_run_scenario / graph 单元授权 / 方案配方)。``steps`` 是无场
     景的临时调用链,不属于项目场景执行面 → 422。被替代:``POST /runs``
     (body.scenarioId;引擎面保留 —— 跨项目聚合保留清单)。"""
-    proj = await _project(db, user, project_id, capability="execution")
+    proj = await require_project(db, user, project_id, "execute",
+                                 capability="execution")
     from ..services import scenario_store
 
     row = await scenario_store.get_row(db, scenario_id)
@@ -289,10 +311,10 @@ async def list_project_suites(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> SuitePageOut:
-    """项目内场景集列表(薄路由):scope 镜头被路径钉死为项目域;
-    形状/搜索/最近运行与全局列表同一实现。被替代:
+    """项目内场景集列表(薄路由):门 = ``project.read``;scope 镜头被路径
+    钉死为项目域;形状/搜索/最近运行与全局列表同一实现。被替代:
     ``GET /suites?projectId=``(切片 12 退役)。"""
-    await _project(db, user, project_id)
+    await require_project(db, user, project_id, "project.read")
     from .suites import _list_suites_core as _core
 
     return await _core(
@@ -307,10 +329,12 @@ async def create_project_suite(
     user: CurrentUser, db: DbSession, project_id: int,
     body: SuiteCreateIn,
 ) -> SuiteSummaryOut:
-    """项目内新建场景集(薄路由):归属 = 路径项目;容量/草稿/重名闸
-    与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路
-    (切片 12 随全局 body.projectId 退役)。"""
-    await _project(db, user, project_id, write=True)
+    """项目内新建场景集(薄路由):归属 = 路径项目;门 = ``content.create``
+    (与新建场景同门,公共项目路径 422);容量/草稿/重名闸与全局 POST
+    同一实现。请求体再带 ``projectId`` → schema 422 指路(切片 12 随
+    全局 body.projectId 退役)。"""
+    await require_project(db, user, project_id, "content.create",
+                          closed=_NO_DIRECT_CREATE)
     from .suites import _create_suite_core as _core
 
     return await _core(user=user, db=db, body=body,
@@ -320,15 +344,14 @@ async def create_project_suite(
 # ══ exec-configs(项目变体全操作面)═════════════════════════════════
 
 async def _project_config(
-    db: AsyncSession, user: CurrentUser, project_id: int, *,
-    write: bool,
+    db: AsyncSession, user: CurrentUser, project_id: int,
 ) -> Project:
-    """ExecConfig 模块门:§7 ``project_exec_config``(Public 关闭 → 403
-    capability_forbidden,M4 以此判定模块关闭)+ 可见性。项目级的行为键
-    (读 ``project.read`` / 写 ``exec_config.manage``)与生命周期由
+    """ExecConfig 模块的外层门:§7 ``project_exec_config``(Public 关闭 →
+    403 capability_forbidden,M4 以此判定模块关闭)+ ``project.read``。
+    项目级的写键(``exec_config.manage``)与生命周期由
     ``exec_configs._project_gate`` 经统一门判 —— 顺序是先权限后状态。"""
-    return await _project(db, user, project_id,
-                          capability="project_exec_config")
+    return await require_project(db, user, project_id, "project.read",
+                                 capability="project_exec_config")
 
 
 async def _config_in_project(
@@ -336,7 +359,7 @@ async def _config_in_project(
 ) -> None:
     """路径归属一致性:行须存在且为**本项目**的项目变体(个人行挂
     项目路径 = 归属不符 404;行级角色闸随后由全局处理函数复验)。"""
-    proj = await _project_config(db, user, project_id, write=False)
+    proj = await _project_config(db, user, project_id)
     from ..models.exec_config import ExecConfig
 
     row = await db.get(ExecConfig, config_id)
@@ -355,7 +378,7 @@ async def list_project_exec_configs(
     """项目内执行配置列表(默认在前,其余按名序)。被替代:
     ``GET /exec-configs?projectId=``(切片 12 退役;个人面保留 ——
     跨项目聚合保留清单)。"""
-    proj = await _project_config(db, user, project_id, write=False)
+    proj = await _project_config(db, user, project_id)
     from ..models.exec_config import ExecConfig
     from .exec_configs import _view
 
@@ -376,8 +399,10 @@ async def create_project_exec_config(
     """项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一
     归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带
     ``scope``/``projectId`` → schema 422 指路(切片 12 随全局
-    scope=project 退役)。创建门 = 修改门(项目管理员;私有空间属主)。"""
-    await _project_config(db, user, project_id, write=False)
+    scope=project 退役)。外层门 = ``project.read``;创建门 = 修改门
+    (项目管理员;私有空间属主),在 ``_project_gate``(表 C
+    exec_config.manage,含锁内重验)。"""
+    await _project_config(db, user, project_id)
     # S6(实现评审): 创建面与修改门同一道门(_project_gate(write=True):
     # 表 C exec_config.manage,含锁内重验)。修前创建面无角色判定:只读
     # 成员可建,且 isDefault=true 会先清掉项目现有默认位
@@ -594,10 +619,10 @@ async def get_project_carry_drift(
 async def list_project_integration_tasks(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> dict:
-    """项目内集成模板列表(薄路由):可见性 = 项目可见(行级
+    """项目内集成模板列表(薄路由):门 = ``project.read``(行级
     ``_visible`` ≡ 项目可见性);形状与全局列表同一实现。被替代:
     ``GET /integration/tasks?projectId=``(切片 12 退役)。"""
-    await _project(db, user, project_id)
+    await require_project(db, user, project_id, "project.read")
     from .integration import _list_tasks_core as _g
 
     return await _g(principal=_principal(user), db=db,
@@ -612,7 +637,9 @@ async def create_project_integration_task(
     就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面
     (visibility 须为 public);普通/私有路径 visibility 须非 public。
     请求体越权 → 422。被替代:``POST /integration/tasks``
-    (body.projectId / visibility=public 翻转,切片 12 退役)。"""
+    (body.projectId / visibility=public 翻转,切片 12 退役)。外层门仍是
+    旧形态 ``_project``(角色闸在创建门里):本端点随切片 1f 集成模板
+    收编,改读表 C 的 ``integration.create``。"""
     proj = await _project(db, user, project_id, write=True)
     from .integration import _create_task_core as _g
 
@@ -640,10 +667,10 @@ async def create_project_integration_task(
 async def get_project_integration_task(
     user: CurrentUser, db: DbSession, project_id: int, task_id: int,
 ) -> dict:
-    """项目内模板详情:行须属于路径项目(否则 404);可见性/订阅摘要
-    与全局详情同一实现。被替代:``GET /integration/tasks/{id}``
-    (项目上下文由前端拼装,切片 12 收敛)。"""
-    proj = await _project(db, user, project_id)
+    """项目内模板详情:门 = ``project.read``;行须属于路径项目(否则
+    404);可见性/订阅摘要与全局详情同一实现。被替代:
+    ``GET /integration/tasks/{id}``(项目上下文由前端拼装,切片 12 收敛)。"""
+    proj = await require_project(db, user, project_id, "project.read")
     from ..models.integration_task import IntegrationTask
     from .integration import get_task as _g
 
@@ -678,12 +705,12 @@ async def list_project_bindings(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> ProjectBindingsOut:
     """项目资源绑定列表(只读):概览右栏服务集成 / 关联文档 / 快捷
-    链接的平铺数据源,前端按 category 分组渲染。读门 = 项目可见
+    链接的平铺数据源,前端按 category 分组渲染。门 = ``project.read``
     (与成员列表同口径,非成员 404 不泄露);首版无写入面,数据由
     种子 / 脚本带入(docs/project_view/项目概览设计方案-V1.2.md §3.1)。"""
     from ..models.project_binding import ProjectBinding
 
-    await _project(db, user, project_id)
+    await require_project(db, user, project_id, "project.read")
     rows = (await db.execute(
         select(ProjectBinding)
         .where(ProjectBinding.project_id == project_id)
@@ -763,10 +790,10 @@ async def _report_out(db: AsyncSession, row: Any) -> dict:
 async def list_project_report_definitions(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> list[dict]:
-    """项目内报告定义列表(读面 = 表 B read 勘误后谓词 ≡ 项目可见性;
+    """项目内报告定义列表(门 = ``project.read``,与表 B read 谓词同集;
     形状与全局面同源)。被替代:``GET /report-definitions`` 三区并集
     列表(跨项目聚合保留清单 —— 跨项目视图消费,切片 12 复裁)。"""
-    proj = await _project(db, user, project_id)
+    proj = await require_project(db, user, project_id, "project.read")
     rows = await report_svc.list_in_project(db, user, proj)
     return [await _report_out(db, r) for r in rows]
 
@@ -777,10 +804,13 @@ async def create_project_report_definition(
     user: CurrentUser, db: DbSession, project_id: int,
     body: ProjectReportCreateIn,
 ) -> dict:
-    """项目内创建(归属 = 路径项目,创建时确定;三类项目同一路径,
-    路径项目参与能力与写权校验)。被替代:``POST /report-definitions``
+    """项目内创建(归属 = 路径项目,创建时确定)。门 = ``content.create``
+    (私有空间属主 / 普通项目可写角色;Admin+ 不旁路);公共库的报告定义
+    没有「发布」这条路,由平台治理面直接维护 —— 公共库上另取
+    ``public.govern``(Admin+)。被替代:``POST /report-definitions``
     (``public`` 标志翻转归属,切片 12 退役)。"""
-    proj = await _project(db, user, project_id)
+    proj = await require_project(db, user, project_id, "content.create",
+                                 public_key="public.govern")
     try:
         row = await report_svc.create_in_project(
             db, user, proj, name=body.name,
@@ -797,9 +827,9 @@ async def create_project_report_definition(
 async def get_project_report_definition(
     user: CurrentUser, db: DbSession, project_id: int, definition_id: int,
 ) -> dict:
-    """项目内详情(列表与详情同一项目成员可读策略 —— 切片 7 表 B
+    """项目内详情(门 = ``project.read``,与列表同一口径 —— 切片 7 表 B
     勘误)。"""
-    proj = await _project(db, user, project_id)
+    proj = await require_project(db, user, project_id, "project.read")
     try:
         row = await report_svc.get_in_project(db, user, proj, definition_id)
     except report_svc.ReportFaceError as e:
@@ -812,10 +842,13 @@ async def put_project_report_definition(
     user: CurrentUser, db: DbSession, project_id: int, definition_id: int,
     body: ProjectReportPutIn,
 ) -> dict:
-    """项目内更新(定义属于路径项目 + 表 B write 勘误后谓词;可见但
-    无操作权 403,不再以 404 掩盖)。被替代:``PUT /report-definitions/
-    {id}`` 的项目外更新面保持至切片 12。"""
-    proj = await _project(db, user, project_id)
+    """项目内更新。门 = ``content.write``(私有空间属主 / 普通项目可写
+    角色;无资格 403 behavior_forbidden,归档起 409);公共库上这个键由
+    行级管辖,门放行后由行闸(表 B write)判:非维护者 403
+    ``not_maintainer``。定义须属于路径项目。被替代:
+    ``PUT /report-definitions/{id}`` 的项目外更新面保持至切片 12。"""
+    proj = await require_project(db, user, project_id, "content.write",
+                                 row_ok=True)
     try:
         row = await report_svc.update_in_project(
             db, user, proj, definition_id, name=body.name,
@@ -832,7 +865,10 @@ async def put_project_report_definition(
 async def delete_project_report_definition(
     user: CurrentUser, db: DbSession, project_id: int, definition_id: int,
 ) -> None:
-    proj = await _project(db, user, project_id)
+    """项目内删除。门 = ``content.delete``(同更新;公共库上 Admin+ 直接
+    命中,其余交行闸 —— 表 B delete:维护者与 Admin+ 可撤下)。"""
+    proj = await require_project(db, user, project_id, "content.delete",
+                                 row_ok=True)
     try:
         await report_svc.delete_in_project(db, user, proj, definition_id)
     except report_svc.ReportFaceError as e:

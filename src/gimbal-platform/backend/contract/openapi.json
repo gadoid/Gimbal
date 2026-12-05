@@ -19249,7 +19249,7 @@
     },
     "/api/projects/{project_id}/bindings": {
       "get": {
-        "description": "项目资源绑定列表(只读):概览右栏服务集成 / 关联文档 / 快捷\n链接的平铺数据源,前端按 category 分组渲染。读门 = 项目可见\n(与成员列表同口径,非成员 404 不泄露);首版无写入面,数据由\n种子 / 脚本带入(docs/project_view/项目概览设计方案-V1.2.md §3.1)。",
+        "description": "项目资源绑定列表(只读):概览右栏服务集成 / 关联文档 / 快捷\n链接的平铺数据源,前端按 category 分组渲染。门 = ``project.read``\n(与成员列表同口径,非成员 404 不泄露);首版无写入面,数据由\n种子 / 脚本带入(docs/project_view/项目概览设计方案-V1.2.md §3.1)。",
         "operationId": "list_project_bindings_api_projects__project_id__bindings_get",
         "parameters": [
           {
@@ -20196,7 +20196,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。创建门 = 修改门(项目管理员;私有空间属主)。",
+        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。外层门 = ``project.read``;创建门 = 修改门\n(项目管理员;私有空间属主),在 ``_project_gate``(表 C\nexec_config.manage,含锁内重验)。",
         "operationId": "create_project_exec_config_api_projects__project_id__exec_configs_post",
         "parameters": [
           {
@@ -20659,7 +20659,7 @@
     },
     "/api/projects/{project_id}/integration-tasks": {
       "get": {
-        "description": "项目内集成模板列表(薄路由):可见性 = 项目可见(行级\n``_visible`` ≡ 项目可见性);形状与全局列表同一实现。被替代:\n``GET /integration/tasks?projectId=``(切片 12 退役)。",
+        "description": "项目内集成模板列表(薄路由):门 = ``project.read``(行级\n``_visible`` ≡ 项目可见性);形状与全局列表同一实现。被替代:\n``GET /integration/tasks?projectId=``(切片 12 退役)。",
         "operationId": "list_project_integration_tasks_api_projects__project_id__integration_tasks_get",
         "parameters": [
           {
@@ -20707,7 +20707,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建集成模板(薄路由):归属 = 路径项目;场景同区/方案\n就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面\n(visibility 须为 public);普通/私有路径 visibility 须非 public。\n请求体越权 → 422。被替代:``POST /integration/tasks``\n(body.projectId / visibility=public 翻转,切片 12 退役)。",
+        "description": "项目内新建集成模板(薄路由):归属 = 路径项目;场景同区/方案\n就绪/审计与全局 POST 同一实现。公共项目路径 = 平台模板创建面\n(visibility 须为 public);普通/私有路径 visibility 须非 public。\n请求体越权 → 422。被替代:``POST /integration/tasks``\n(body.projectId / visibility=public 翻转,切片 12 退役)。外层门仍是\n旧形态 ``_project``(角色闸在创建门里):本端点随切片 1f 集成模板\n收编,改读表 C 的 ``integration.create``。",
         "operationId": "create_project_integration_task_api_projects__project_id__integration_tasks_post",
         "parameters": [
           {
@@ -20767,7 +20767,7 @@
     },
     "/api/projects/{project_id}/integration-tasks/{task_id}": {
       "get": {
-        "description": "项目内模板详情:行须属于路径项目(否则 404);可见性/订阅摘要\n与全局详情同一实现。被替代:``GET /integration/tasks/{id}``\n(项目上下文由前端拼装,切片 12 收敛)。",
+        "description": "项目内模板详情:门 = ``project.read``;行须属于路径项目(否则\n404);可见性/订阅摘要与全局详情同一实现。被替代:\n``GET /integration/tasks/{id}``(项目上下文由前端拼装,切片 12 收敛)。",
         "operationId": "get_project_integration_task_api_projects__project_id__integration_tasks__task_id__get",
         "parameters": [
           {
@@ -21229,7 +21229,7 @@
     },
     "/api/projects/{project_id}/report-definitions": {
       "get": {
-        "description": "项目内报告定义列表(读面 = 表 B read 勘误后谓词 ≡ 项目可见性;\n形状与全局面同源)。被替代:``GET /report-definitions`` 三区并集\n列表(跨项目聚合保留清单 —— 跨项目视图消费,切片 12 复裁)。",
+        "description": "项目内报告定义列表(门 = ``project.read``,与表 B read 谓词同集;\n形状与全局面同源)。被替代:``GET /report-definitions`` 三区并集\n列表(跨项目聚合保留清单 —— 跨项目视图消费,切片 12 复裁)。",
         "operationId": "list_project_report_definitions_api_projects__project_id__report_definitions_get",
         "parameters": [
           {
@@ -21280,7 +21280,7 @@
         ]
       },
       "post": {
-        "description": "项目内创建(归属 = 路径项目,创建时确定;三类项目同一路径,\n路径项目参与能力与写权校验)。被替代:``POST /report-definitions``\n(``public`` 标志翻转归属,切片 12 退役)。",
+        "description": "项目内创建(归属 = 路径项目,创建时确定)。门 = ``content.create``\n(私有空间属主 / 普通项目可写角色;Admin+ 不旁路);公共库的报告定义\n没有「发布」这条路,由平台治理面直接维护 —— 公共库上另取\n``public.govern``(Admin+)。被替代:``POST /report-definitions``\n(``public`` 标志翻转归属,切片 12 退役)。",
         "operationId": "create_project_report_definition_api_projects__project_id__report_definitions_post",
         "parameters": [
           {
@@ -21340,6 +21340,7 @@
     },
     "/api/projects/{project_id}/report-definitions/{definition_id}": {
       "delete": {
+        "description": "项目内删除。门 = ``content.delete``(同更新;公共库上 Admin+ 直接\n命中,其余交行闸 —— 表 B delete:维护者与 Admin+ 可撤下)。",
         "operationId": "delete_project_report_definition_api_projects__project_id__report_definitions__definition_id__delete",
         "parameters": [
           {
@@ -21387,7 +21388,7 @@
         ]
       },
       "get": {
-        "description": "项目内详情(列表与详情同一项目成员可读策略 —— 切片 7 表 B\n勘误)。",
+        "description": "项目内详情(门 = ``project.read``,与列表同一口径 —— 切片 7 表 B\n勘误)。",
         "operationId": "get_project_report_definition_api_projects__project_id__report_definitions__definition_id__get",
         "parameters": [
           {
@@ -21444,7 +21445,7 @@
         ]
       },
       "put": {
-        "description": "项目内更新(定义属于路径项目 + 表 B write 勘误后谓词;可见但\n无操作权 403,不再以 404 掩盖)。被替代:``PUT /report-definitions/\n{id}`` 的项目外更新面保持至切片 12。",
+        "description": "项目内更新。门 = ``content.write``(私有空间属主 / 普通项目可写\n角色;无资格 403 behavior_forbidden,归档起 409);公共库上这个键由\n行级管辖,门放行后由行闸(表 B write)判:非维护者 403\n``not_maintainer``。定义须属于路径项目。被替代:\n``PUT /report-definitions/{id}`` 的项目外更新面保持至切片 12。",
         "operationId": "put_project_report_definition_api_projects__project_id__report_definitions__definition_id__put",
         "parameters": [
           {
@@ -21561,7 +21562,7 @@
     },
     "/api/projects/{project_id}/scenarios": {
       "get": {
-        "description": "项目内场景列表(薄路由,M4 切片 12 加宽):筛选面与全局列表\n**同一实现**(``_list_scenarios_core``,项目镜头参数钉死路径项目)\n—— 检索/starred/按 Suite 反查/system/module/tag/author/priority/\nupdatedWithin 全下推,FilterPopover 项目口径不再降级;排序服务端\n定死 ``updated_at DESC``。被替代:``GET /scenarios?projectId=``\n(本切片退役)。",
+        "description": "项目内场景列表(薄路由,M4 切片 12 加宽):筛选面与全局列表\n**同一实现**(``_list_scenarios_core``,项目镜头参数钉死路径项目)\n—— 检索/starred/按 Suite 反查/system/module/tag/author/priority/\nupdatedWithin 全下推,FilterPopover 项目口径不再降级;排序服务端\n定死 ``updated_at DESC``。门 = ``project.read``。被替代:\n``GET /scenarios?projectId=``(本切片退役)。",
         "operationId": "list_project_scenarios_api_projects__project_id__scenarios_get",
         "parameters": [
           {
@@ -21805,7 +21806,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建场景(薄路由):目标 = 路径项目,归属由路径在创建时\n确定;三 kind 统一门与全局 ``POST /scenarios?projectId=`` 同一实现\n(``resolve_content_target``;Admin+ 不旁路)。被替代:全局 POST\n带查询参数(切片 12 退役)。",
+        "description": "项目内新建场景(薄路由):目标 = 路径项目,归属由路径在创建时\n确定;门 = ``content.create``(私有空间属主 / 普通项目可写角色;公共\n项目路径不能直接新建,422),Admin+ 不旁路;处理函数的创建门同判。被\n替代:全局 POST 带查询参数(切片 12 退役)。",
         "operationId": "create_project_scenario_api_projects__project_id__scenarios_post",
         "parameters": [
           {
@@ -21863,7 +21864,7 @@
     },
     "/api/projects/{project_id}/scenarios/facets": {
       "get": {
-        "description": "项目内场景 facets(切片 12 新增,FilterPopover 项目口径的数据\n源随列表迁移):与列表同口径下推 q,行集收敛到路径项目;读门 =\n``can_view_project``(核心内闸,与列表同源)。被替代:\n``GET /scenarios/facets?projectId=``(本切片退役)。",
+        "description": "项目内场景 facets(切片 12 新增,FilterPopover 项目口径的数据\n源随列表迁移):与列表同口径下推 q,行集收敛到路径项目;门 =\n``project.read``(与列表同源;核心内闸同判)。被替代:\n``GET /scenarios/facets?projectId=``(本切片退役)。",
         "operationId": "list_project_scenario_facets_api_projects__project_id__scenarios_facets_get",
         "parameters": [
           {
@@ -21929,7 +21930,7 @@
     },
     "/api/projects/{project_id}/scenarios/import": {
       "post": {
-        "description": "项目内导入场景(可执行 JSON 落库;薄路由):目标 = 路径项目(§9 R3\n/ §8:导入入口显式指定归属,不隐式猜默认空间);预检 / 映射 / 凭证\n装载与全局面同一实现(``_land_core``),三 kind 创建门在\n``scenario_import.land()``(公共项目 422 / 只读成员 403,与手工新建\n同码同形)。",
+        "description": "项目内导入场景(可执行 JSON 落库;薄路由):目标 = 路径项目(§9 R3\n/ §8:导入入口显式指定归属,不隐式猜默认空间);门 = ``content.create``\n(与手工新建同门:公共项目路径 422 / 只读成员 403 behavior_forbidden);\n预检 / 映射 / 凭证装载与全局面同一实现(``_land_core``)。",
         "operationId": "import_project_scenario_api_projects__project_id__scenarios_import_post",
         "parameters": [
           {
@@ -21979,7 +21980,7 @@
     },
     "/api/projects/{project_id}/scenarios/import/precheck": {
       "post": {
-        "description": "项目内导入预检(薄路由,读门):分析口径与全局面同一实现\n(``_precheck_core``);落库闸在导入端点,预检本身纯读。",
+        "description": "项目内导入预检(薄路由,读门 ``project.read``):分析口径与全局面\n同一实现(``_precheck_core``);落库闸在导入端点,预检本身纯读。",
         "operationId": "import_project_scenario_precheck_api_projects__project_id__scenarios_import_precheck_post",
         "parameters": [
           {
@@ -22029,7 +22030,7 @@
     },
     "/api/projects/{project_id}/scenarios/{scenario_id}/copy": {
       "post": {
-        "description": "项目作用域复制(D5,计划切片 0 裁定):路径项目必须是源对象\n归属(否则 404),目标 = ``targetProjectId``(缺省 422),过目标\n三 kind 创建门(能力 + 同区映射);重名软校验按目标项目域。\n被替代:``POST /scenarios/{id}/copy``(复制到我,切片 12 退役)。",
+        "description": "项目作用域复制(D5,计划切片 0 裁定):路径项目必须是源对象\n归属(否则 404),源项目门 = ``project.read``;目标 =\n``targetProjectId``(缺省 422),过目标三 kind 创建门(能力 + 同区\n映射)。重名软校验按目标项目域。被替代:``POST /scenarios/{id}/copy``\n(复制到我,切片 12 退役)。",
         "operationId": "copy_project_scenario_api_projects__project_id__scenarios__scenario_id__copy_post",
         "parameters": [
           {
@@ -22103,7 +22104,7 @@
     },
     "/api/projects/{project_id}/scenarios/{scenario_id}/execute": {
       "post": {
-        "description": "项目内执行场景(薄路由):目标 = 路径场景(须属于路径项目,\n否则 404);执行能力门(§7:公共项目关闭执行,403\n``capability_forbidden``);其余闸与派发 = ``POST /runs`` 同一实现\n(can_run_scenario / graph 单元授权 / 方案配方)。``steps`` 是无场\n景的临时调用链,不属于项目场景执行面 → 422。被替代:``POST /runs``\n(body.scenarioId;引擎面保留 —— 跨项目聚合保留清单)。",
+        "description": "项目内执行场景(薄路由):门 = ``execute``(私有空间属主 / 普通项目\n成员;归档起 409);执行能力门(§7:公共项目关闭执行,403\n``capability_forbidden``);目标 = 路径场景(须属于路径项目,\n否则 404);其余闸与派发 = ``POST /runs`` 同一实现\n(can_run_scenario / graph 单元授权 / 方案配方)。``steps`` 是无场\n景的临时调用链,不属于项目场景执行面 → 422。被替代:``POST /runs``\n(body.scenarioId;引擎面保留 —— 跨项目聚合保留清单)。",
         "operationId": "execute_project_scenario_api_projects__project_id__scenarios__scenario_id__execute_post",
         "parameters": [
           {
@@ -22372,7 +22373,7 @@
     },
     "/api/projects/{project_id}/suites": {
       "get": {
-        "description": "项目内场景集列表(薄路由):scope 镜头被路径钉死为项目域;\n形状/搜索/最近运行与全局列表同一实现。被替代:\n``GET /suites?projectId=``(切片 12 退役)。",
+        "description": "项目内场景集列表(薄路由):门 = ``project.read``;scope 镜头被路径\n钉死为项目域;形状/搜索/最近运行与全局列表同一实现。被替代:\n``GET /suites?projectId=``(切片 12 退役)。",
         "operationId": "list_project_suites_api_projects__project_id__suites_get",
         "parameters": [
           {
@@ -22462,7 +22463,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建场景集(薄路由):归属 = 路径项目;容量/草稿/重名闸\n与全局 POST 同一实现。请求体再带 ``projectId`` → schema 422 指路\n(切片 12 随全局 body.projectId 退役)。",
+        "description": "项目内新建场景集(薄路由):归属 = 路径项目;门 = ``content.create``\n(与新建场景同门,公共项目路径 422);容量/草稿/重名闸与全局 POST\n同一实现。请求体再带 ``projectId`` → schema 422 指路(切片 12 随\n全局 body.projectId 退役)。",
         "operationId": "create_project_suite_api_projects__project_id__suites_post",
         "parameters": [
           {

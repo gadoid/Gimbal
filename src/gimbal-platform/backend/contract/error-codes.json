@@ -645,7 +645,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:84"
+        "app/authz/gates.py:91"
       ],
       "statuses": [
         403
@@ -717,12 +717,12 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:152",
+        "app/authz/gates.py:163",
         "app/core/deps.py:141",
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:209",
         "app/routers/account_combos.py:84",
-        "app/routers/project_scoped.py:99",
+        "app/routers/project_scoped.py:116",
         "app/routers/projects.py:303",
         "app/services/scenario_import.py:646"
       ],
@@ -1833,7 +1833,7 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:78",
+        "app/authz/gates.py:85",
         "app/routers/account_combos.py:58",
         "app/routers/carry.py:113",
         "app/routers/carry.py:133",
@@ -1870,10 +1870,10 @@
         "app/routers/project_promotions.py:110",
         "app/routers/project_promotions.py:236",
         "app/routers/project_promotions.py:358",
-        "app/routers/project_scoped.py:72",
-        "app/routers/project_scoped.py:267",
-        "app/routers/project_scoped.py:345",
-        "app/routers/project_scoped.py:653",
+        "app/routers/project_scoped.py:77",
+        "app/routers/project_scoped.py:289",
+        "app/routers/project_scoped.py:368",
+        "app/routers/project_scoped.py:680",
         "app/routers/project_tokens.py:75",
         "app/routers/project_tokens.py:90",
         "app/routers/projects.py:171",
@@ -2092,7 +2092,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_scoped.py:80"
+        "app/routers/project_scoped.py:85"
       ],
       "statuses": [
         422
@@ -2340,14 +2340,14 @@
         ]
       ],
       "sites": [
-        "app/authz/gates.py:97",
-        "app/authz/gates.py:103",
+        "app/authz/gates.py:104",
+        "app/authz/gates.py:110",
         "app/routers/account_combos.py:109",
         "app/routers/carry.py:122",
         "app/routers/executions.py:1113",
         "app/routers/integration.py:116",
         "app/routers/project_promotions.py:114",
-        "app/routers/project_scoped.py:105",
+        "app/routers/project_scoped.py:122",
         "app/services/scheme_repair.py:289",
         "app/services/zone.py:128"
       ],
@@ -2462,7 +2462,14 @@
       ]
     },
     "public_project_create_forbidden": {
+      "shapes": [
+        [
+          "code",
+          "message"
+        ]
+      ],
       "sites": [
+        "app/routers/project_scoped.py:93",
         "app/services/zone.py:112"
       ],
       "statuses": [
@@ -3689,7 +3696,7 @@
     "app/routers/integration.py:428": "e.code",
     "app/routers/project_credentials.py:211": "_code",
     "app/routers/project_credentials.py:283": "_code if _msg else 'update_conflict'",
-    "app/routers/project_scoped.py:121": "e.code",
+    "app/routers/project_scoped.py:138": "e.code",
     "app/routers/query_views.py:114": "e.code",
     "app/routers/query_views.py:165": "e.code",
     "app/routers/run_schemes.py:253": "e.code",
@@ -3712,7 +3719,7 @@
     "app/services/integration_dispatch.py:332": "*_HOLDER_INACTIVE_CLAIM_ERROR",
     "app/services/integration_dispatch.py:342": "*_HOLDER_INACTIVE_CLAIM_ERROR",
     "app/services/plate_client.py:694": "resp.json().get('error', {}).get('code', 'plate_error')",
-    "app/services/report_definitions.py:47": "code",
+    "app/services/report_definitions.py:53": "code",
     "app/services/run_dispatcher.py:1231": "e.code",
     "app/services/run_dispatcher.py:1523": "e.code",
     "app/services/run_dispatcher.py:1561": "code",
@@ -3735,7 +3742,7 @@
       "app/services/project_promotion.py:33 PromotionError",
       "app/services/query_context.py:42 QueryContextError",
       "app/services/query_view_runner.py:46 QueryViewError",
-      "app/services/report_definitions.py:33 ReportFaceError",
+      "app/services/report_definitions.py:39 ReportFaceError",
       "app/services/run_dispatcher.py:4235 NotFound",
       "app/services/run_dispatcher.py:4242 Conflict",
       "app/services/run_params.py:43 ParamsError",

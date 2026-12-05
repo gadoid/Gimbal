@@ -79,9 +79,10 @@ async def test_import_gates_three_kinds_and_lifecycle(client, plate_mock: PlateM
     # 公共项目:内容进公共项目只有发布一条路
     await denied(await _import(client, pub, padm, "sc-pimp-pub"),
                  422, "public_project_create_forbidden")
-    # 协作只读成员:可见但无写权(403 角色域码,与手工新建同码)
+    # 协作只读成员:可见但无写权(授权体系切片 1d:项目路径的门读表 C
+    # content.create → 403 behavior_forbidden,与手工新建同门)
     await denied(await _import(client, pid, pusr, "sc-pimp-ro"),
-                 403, "project_role_readonly")
+                 403, "behavior_forbidden")
     # 非成员:404 不泄露存在性
     await denied(await _import(client, pid, outsider, "sc-pimp-nm"), 404,
                  "not_found")
