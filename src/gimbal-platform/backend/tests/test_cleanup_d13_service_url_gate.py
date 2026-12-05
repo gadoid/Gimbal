@@ -16,8 +16,8 @@
 """
 import httpx
 import pytest
-
 from app.services import query_view_runner as run
+
 from tests.helpers import role_headers
 from tests.test_query_views_route import _IDX, _install_plate
 

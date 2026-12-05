@@ -27,7 +27,10 @@ from sqlalchemy import select as sa_select
 
 from tests.conftest import seed_identity_fixture
 from tests.helpers import (
-    make_draft, mk_normal_project, register_and_login, role_headers,
+    make_draft,
+    mk_normal_project,
+    register_and_login,
+    role_headers,
 )
 from tests.inbound_fixtures import publish_scenario
 from tests.test_query_views_route import _IDX, _call_step, _install_plate

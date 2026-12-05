@@ -11,10 +11,10 @@
 只有「删除管线中」这个状态没有接口能在测试里到达,直写库。
 """
 import pytest
-from sqlalchemy import update as sa_update
-
 from app.core import db as db_module
 from app.models.project import Project
+from sqlalchemy import update as sa_update
+
 from tests.helpers import login_user, mk_user_with_space
 
 ROOT = "d15_root"

@@ -13,10 +13,10 @@
 """
 import pytest
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.models.access_token import AccessToken
 from app.models.permission import AuditLog, Notification
+
 from tests.helpers import login_user, mk_user_with_space
 
 ROOT = "d14_root"

@@ -155,7 +155,7 @@ async def dispose_private_containers(db: AsyncSession, user_id: int) -> int:
 
 
 async def count_valid_admins(
-    db: AsyncSession, project_id: int, *, exclude_user_id: "int | None" = None,
+    db: AsyncSession, project_id: int, *, exclude_user_id: int | None = None,
 ) -> int:
     """项目有效管理员数(与触发器 project_member_admin_invariant 同口径:
     role=admin ∧ 用户在场 ∧ is_active ∧ 非系统用户)。``exclude_user_id``
@@ -196,7 +196,7 @@ async def projects_where_sole_valid_admin(
 
 async def projects_losing_last_admin(
     db: AsyncSession, user_id: int,
-) -> "tuple[list[int], list[int]]":
+) -> tuple[list[int], list[int]]:
     """把该用户拿掉后不再有有效管理员的普通项目,``(活跃, 归档)`` 两份
     id。删除用户的 409 预检数据源。
 

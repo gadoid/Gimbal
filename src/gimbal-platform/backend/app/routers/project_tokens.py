@@ -26,7 +26,8 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import Path as PathParam
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete
@@ -571,7 +572,7 @@ async def notify_holder_lost(db: AsyncSession, project_id: int,
 
 async def invalidate_holder_tokens_on_password_change(
     db: AsyncSession, user_id: int,
-) -> "tuple[int, list[int]]":
+) -> tuple[int, list[int]]:
     """D14(清理;按方案建议先行落地,未经裁定):密码被重置或本人改密时,
     本人负责的项目令牌与个人令牌同口径失效。
 
@@ -594,7 +595,7 @@ async def invalidate_holder_tokens_on_password_change(
     if not toks:
         return 0, []
     open_executions: list[int] = []
-    names_by_project: dict["int | None", list[str]] = {}
+    names_by_project: dict[int | None, list[str]] = {}
     for tok in toks:
         paused = await at.pause_token_instances(
             db, tok, at.PAUSE_TOKEN_INVALIDATED,
