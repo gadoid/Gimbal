@@ -177,6 +177,7 @@ import { executionEntryEnabled } from '@/router/projectModules'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
+import { canToggleSubscriptionPause } from '@/utils/integrationSubscription'
 
 const route = useRoute()
 const router = useRouter()
@@ -441,6 +442,12 @@ const banner = computed<{
         desc: '模板属主把场景转为了私有。到项目集成页「重新确认」后继续执行。',
         actions: [{ label: '去集成页确认', primary: true, to: projectIntegrationsPath.value }],
       }
+    case 'holder_inactive':
+      return {
+        tone: 'amber', title: '已暂停 · 账号停用期间暂停',
+        desc: '账号停用期间这个任务被暂停；重新启用后不会自动恢复，点「启动」即可继续。',
+        actions: allowedResume,
+      }
     default:
       return {
         tone: 'neutral', title: '已暂停',
@@ -475,8 +482,11 @@ const canRun = computed(() => {
     && executionEntryEnabled(ctx.capabilities, ctx.status)
     && (t.canManage || t.subscribed === true)
 })
+// 门控②:暂停 / 启动 = 订阅者自管(与列表页同源),不再叠加项目写权;
+// 上下文未就绪(读取失败 / 在途)时不猜权限,操作入口整体收起。
 const canTogglePause = computed(() =>
-  !!task.value && canWriteProject.value && task.value.subscribed === true)
+  projectReady.value
+  && canToggleSubscriptionPause(task.value, projectContext.value?.status))
 const canUnbind = computed(() =>
   !!task.value && canWriteProject.value && task.value.canManage && !!task.value.tokenId)
 const canDelete = computed(() =>

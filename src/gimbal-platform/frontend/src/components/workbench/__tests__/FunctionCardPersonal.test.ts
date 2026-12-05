@@ -188,6 +188,22 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
     g.unmount()
   })
 
+  it('H3 holder_inactive 门面:账号停用期间暂停 → 出「启动」,不说「已由你暂停」', async () => {
+    vi.mocked(api.resumeMySubscription).mockResolvedValue({ } as never)
+    const w = mountCard({
+      state: 'paused', pausedReason: 'holder_inactive', canManage: true,
+    }, await mkRouter())
+    await flushPromises()
+    const gate = w.find('[data-testid="fn-card-fn:9-gate"]')
+    expect(gate.exists()).toBe(true)
+    expect(gate.text()).toContain('账号停用')
+    expect(gate.text()).not.toContain('已由你暂停')
+    await w.find('[data-testid="fn-card-fn:9-restart"]').trigger('click')
+    await flushPromises()
+    expect(api.resumeMySubscription).toHaveBeenCalledWith(9)
+    w.unmount()
+  })
+
   it('W4 L 档在跑的卡:「暂停」入口;已暂停不出', async () => {
     vi.mocked(api.pauseMySubscription).mockResolvedValue({ } as never)
     const w = mountCard({ state: 'idle' }, await mkRouter(), 'L')

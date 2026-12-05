@@ -114,7 +114,9 @@ export function runAbnormalOf(runStatus?: string | null): boolean {
  *  C1 平台模式退役后 scope_denied 统一「场景非公共」口径)。双上下文
  *  字段:list = 集成中心「运行状态」列(长口径),badge = 功能卡角标
  *  (短口径)。fail_streak 由调用方插值次数不入表;查表缺省兜底
- *  「已暂停」同样留在调用方。 */
+ *  「已暂停」同样留在调用方 —— 所以后端每发射一个新原因,这里就必须有
+ *  一条,否则用户只看得到「已暂停」、不知道为什么。与后端发射集的对账见
+ *  __tests__/pausedReasonVocab.test.ts。 */
 export const PAUSED_REASON_TEXT: Record<string, { list: string; badge: string }> = {
   auth_failed: { list: '凭证失效', badge: '凭证失效' },
   missing_credential: { list: '缺凭证', badge: '缺凭证' },
@@ -128,6 +130,16 @@ export const PAUSED_REASON_TEXT: Record<string, { list: string; badge: string }>
   scope_denied: { list: '场景非公共', badge: '场景非公共' },
   inbound_disabled: { list: '入站已关闭', badge: '入站已关闭' },
   manual: { list: '已暂停(本人)', badge: '已暂停' },
+  // H3(清理):账号停用期间暂停;重新启用后不自动复活,本人「启动」恢复
+  holder_inactive: { list: '账号停用期间已暂停·待启动', badge: '账号停用' },
+  // 清理(词表补齐):以下五型后端早已发射,此前查表落空。前两型是同意闸
+  // 的另外两种(与 template_changed / made_private 同族):方案待修复后要
+  // 重新确认,公共模板要复制到普通项目再订阅 —— 落空时这句指路整段丢失
+  scheme_blocked: { list: '运行方案待修复·待确认', badge: '方案待修复' },
+  public_template: { list: '公共模板需复制到普通项目后订阅', badge: '公共模板' },
+  precheck_config: { list: '配置预检未过·待修复', badge: '配置待修复' },
+  dispatch_unknown: { list: '派发结果不明·待人工处置', badge: '结果不明' },
+  token_holder_invalid: { list: '令牌负责人失格·待换绑', badge: '负责人失格' },
 }
 
 /** 跨项目聚合面(切片 12 保留清单):我的私有 + 公共项目 + 我所在项目

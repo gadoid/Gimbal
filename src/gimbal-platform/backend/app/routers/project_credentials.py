@@ -42,6 +42,7 @@ from ..core.deps import CurrentUser
 from ..core.security import fernet_decrypt, fernet_encrypt
 from ..models import AuthAccount, Project, SystemEnvInstance
 from ..models.environment import Environment
+from ..models.project import ProjectMember
 from ..schemas.auth_session import (
     AuthAccountCreateIn,
     AuthAccountOut,
@@ -93,7 +94,7 @@ async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
     # 非成员 404,成员非管理员 403
     proj = await _load_normal_project(db, project_id)
     my_role = await _my_role(db, user, proj.id)
-    if my_role == "admin":
+    if my_role == ProjectMember.ROLE_ADMIN:
         # 评审四轮 P1-2:归档起禁止凭证管理写(§13.1 —— 凭证是执行配置,
         # 冻结面含替换/删除;运行时探针已证修前归档项目仍可建凭证 201)。
         # 评审五轮 P2-1:归档闸放在**角色之后** —— 修前非成员访问归档
@@ -130,9 +131,9 @@ async def _get_cred(db: AsyncSession, project_id: int, cid: int) -> AuthAccount:
 async def _after_write(db: AsyncSession, user, proj: Project, op: str,
                        a) -> None:
     """审计 + 查询面缓存失效 + 复活钩子(best-effort,均不阻断写面)。"""
-    # 查询面项目池键 (场景属主, alias, pool) 随凭证写面整体作废
+    # 查询面项目池键 (请求人, alias, pool) 随凭证写面整体作废
     # (创建/改密/默认位/删除同清 —— 与 auth_sessions 个人钩子同闭环;
-    # 池维度整清,路由处无场景属主维度)
+    # S2 起属主维度 = 发起查询的请求人,凭证写面拿不到,按池维度整清)
     from ..services import query_view_runner as _qvr
     _qvr.drop_project_pool(proj.id)
     await _audit(db, user, "project.credential.write", proj, {
@@ -165,7 +166,7 @@ async def list_project_credentials(
         # 角色放宽(管理面已同口径收口)
         raise _not_found(project_id)
     # 评审四轮 P1-2:归档起冻结管理面,投影与闸同口径
-    can_manage = role == "admin" and proj.status == "active"
+    can_manage = role == ProjectMember.ROLE_ADMIN and proj.status == "active"
     rows = (await db.execute(select(AuthAccount).where(
         AuthAccount.project_id == proj.id).order_by(
             AuthAccount.system, AuthAccount.id))).scalars().all()

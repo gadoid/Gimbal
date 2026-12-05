@@ -360,6 +360,11 @@ class TestPeriodicReconcile:
 
 # ─── P0-3.1:集成租约令牌(webhook 设计 v3:行锁单事务版)────────────
 class TestLeaseToken:
+    """UPC 3B 改形:``running_since`` 租约令牌由 ``execution_jobs.attempts``
+    取代 —— 收口统一经终态事务 ``finalize_execution`` 的 attempt 围栏
+    (``lock_parent_and_check_attempt``):失配即零写入、不通知、不回调。
+    「回收」= 任务租约过期由周期 sweep 回队,「新一轮认领」= 新 worker
+    取走任务行(attempts+1)。"""
 
     async def _seed(self, *, state="running",
                     running_since=None) -> int:
@@ -449,47 +454,125 @@ class TestLeaseToken:
 
     async def test_late_result_after_reclaim_discarded(self, client):
         """回收后新一轮已认领(新令牌)→ 旧令牌的结果丢弃,新运行不被
-        覆写、不被按停。"""
-        old_lease = datetime(2026, 1, 1, tzinfo=UTC)
-        new_lease = datetime.now(UTC)
-        inst_id = await self._seed(running_since=new_lease)
-        async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationSubscription, inst_id)
-            tpl = await db.get(IntegrationTask, inst.template_id)
-            res = await ir._finish(db, inst, tpl, "ok", "", lease=old_lease)
-        assert res["status"] == "discarded"
+        覆写、不被按停。
+
+        活路径:旧 worker(attempts=1)失联 → 周期 sweep 回队 → 新 worker
+        认领(attempts=2)。旧 worker 迟到的结果经终态事务
+        ``finalize_execution`` 的 attempt 围栏失配 → ``lost_attempt``:
+        订阅行整列零改动(照跑)、执行不被收口、不通知;新令牌匹配的
+        收口照常放行。"""
+        from app.services import integration_dispatch as _idp
+
+        from tests.test_cleanup_s13_finish_semantics import (
+            execution_of,
+            expire_lease_and_reclaim,
+            integration_notifications,
+            subscription_row,
+        )
+        from tests.test_upc_m3_dispatch_3b import _claim_job, _claim_manual
+        inst_id = await self._seed(state="idle", running_since=None)
+        # 旧一轮:认领 + worker 取走任务行
+        ex_id = await _claim_manual(inst_id)
+        old_job = await _claim_job()
+        # 回收 + 新一轮认领:租约过期 → sweep 回队 → 新 worker 取走
+        new_job = await expire_lease_and_reclaim(ex_id)
+        assert (new_job["id"], new_job["attempts"]) == (
+            old_job["id"], old_job["attempts"] + 1)
+        before = await subscription_row(inst_id)
+        notes_before = await integration_notifications(2)
+
+        # 旧令牌的迟到结果:围栏失配 → 丢弃
+        res = await _idp.finalize_execution(
+            db_module.SessionLocal, ex_id, attempts=old_job["attempts"],
+            run_status="ok", error="")
+        assert res == "lost_attempt"
+        assert await subscription_row(inst_id) == before    # 零字段改动
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "running"        # 新一轮照跑
             assert inst.run_status == "ok"
+        assert (await execution_of(ex_id)).status in ("queued", "running")
+        assert await integration_notifications(2) == notes_before
 
-    async def test_late_consent_pause_discarded(self, client):
-        """迟到的同意闸暂停不把新一轮运行按停(v3 覆盖面定案:
-        _pause_consent_changed 同走租约判定)。"""
-        old_lease = datetime(2026, 1, 1, tzinfo=UTC)
-        new_lease = datetime.now(UTC)
-        inst_id = await self._seed(running_since=new_lease)
-        async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationSubscription, inst_id)
-            tpl = await db.get(IntegrationTask, inst.template_id)
-            res = await ir._pause_consent_changed(
-                db, inst, tpl, paused_reason="template_changed",
-                message="模板内容已变更", lease=old_lease)
-        assert res["status"] == "discarded"
+        # 新令牌匹配 → 新一轮照常收口
+        res = await _idp.finalize_execution(
+            db_module.SessionLocal, ex_id, attempts=new_job["attempts"],
+            run_status="ok", error="")
+        assert res == "moved"
+        async with db_module.SessionLocal() as s:
+            inst = await s.get(IntegrationSubscription, inst_id)
+            assert inst.state == "idle" and inst.run_status == "ok"
+
+    async def test_late_consent_pause_discarded(self, client, monkeypatch):
+        """迟到的同意闸暂停不把新一轮运行按停(v3 覆盖面定案:同意闸
+        暂停同走围栏判定)。
+
+        活路径:同意闸在解析段(``parse_execution_context`` 抛
+        ParseFailure),暂停由任务体经终态事务写入 —— 同受 attempt 围栏。
+        旧 worker 在新一轮认领之后才解析到「模板已变更」,迟到的
+        template_changed 暂停 ``lost_attempt``:零写入、不通知;新一轮
+        (令牌匹配)解析同一道闸则暂停生效。"""
+        from app.services import integration_dispatch as _idp
+
+        from tests.test_cleanup_s13_finish_semantics import (
+            bump_template_revision,
+            expire_lease_and_reclaim,
+            integration_notifications,
+            no_workers,
+            seed_runnable,
+            subscription_row,
+            uid_of,
+        )
+        from tests.test_upc_m3_dispatch_3b import _claim_job, _claim_manual
+        await register_and_login(client, "n2_lcp", "pw123456")
+        owner = await uid_of("n2_lcp")
+        tpl_id, inst_id, _pid = await seed_runnable("n2lcp", owner=owner)
+        no_workers(monkeypatch)
+        ex_id = await _claim_manual(inst_id)
+        old_job = await _claim_job()
+        # 认领后内容变更(模板版本推进):此后解析会命中同意闸
+        await bump_template_revision(tpl_id)
+        new_job = await expire_lease_and_reclaim(ex_id)
+        before = await subscription_row(inst_id)
+        notes_before = await integration_notifications(owner)
+
+        # 旧 worker 迟到的解析:同意闸命中,暂停写入被围栏丢弃
+        await _idp.run_integration_job(old_job)
+        assert await subscription_row(inst_id) == before    # 零字段改动
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "running"
             assert not inst.paused_reason   # 列默认空串,未被迟到暂停写入
+        assert await integration_notifications(owner) == notes_before
 
-    async def test_matching_lease_finishes_normally(self, client):
-        """令牌匹配 → 正常收口(守卫不误伤正常路径)。"""
-        lease = datetime.now(UTC)
-        inst_id = await self._seed(running_since=lease)
-        async with db_module.SessionLocal() as db:
-            inst = await db.get(IntegrationSubscription, inst_id)
-            tpl = await db.get(IntegrationTask, inst.template_id)
-            res = await ir._finish(db, inst, tpl, "ok", "", lease=lease)
-        assert res["status"] != "discarded"
+        # 对照:新一轮(令牌匹配)解析同一道闸 → 暂停生效、通知到达
+        await _idp.run_integration_job(new_job)
+        async with db_module.SessionLocal() as s:
+            inst = await s.get(IntegrationSubscription, inst_id)
+            assert inst.state == "paused"
+            assert inst.paused_reason == "template_changed"
+        added = [n for n in await integration_notifications(owner)
+                 if n not in notes_before]
+        assert any("需要重新确认" in title for title, _body in added), added
+
+    async def test_matching_lease_finishes_normally(self, client, monkeypatch):
+        """令牌匹配 → 正常收口(守卫不误伤正常路径):worker 持有效认领
+        驱动任务体跑完 —— 解析、冻结、签发、握手、消费、终态事务全放行。"""
+        from tests.test_cleanup_s13_finish_semantics import (
+            claim_and_drive,
+            execution_of,
+            fake_executor,
+            finished_pass,
+            seed_runnable,
+            uid_of,
+        )
+        await register_and_login(client, "n2_ok", "pw123456")
+        owner = await uid_of("n2_ok")
+        _tpl_id, inst_id, _pid = await seed_runnable("n2ok", owner=owner)
+        await fake_executor(monkeypatch, finished_pass())
+        ex_id, job = await claim_and_drive(inst_id)
+        assert job["attempts"] == 1
+        assert (await execution_of(ex_id)).status == "done"
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
             assert inst.state == "idle" and inst.run_status == "ok"

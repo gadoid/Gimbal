@@ -10,23 +10,42 @@
   (静默回写后的首拍翻转即发);
 - 双触发过期(D10):临近触发不闪烁、错过两次触发才过期、*/1 与每天
   两种 cron、cron 坏回退 1 小时;
-- I3.5:旧 last_status 列/出参已删 —— cards 无 lastStatus 键,手动
-  回显 result.status 只答运行面(passed ⟺ run=ok);
+- I3.5:旧 last_status 列/出参已删 —— cards 无 lastStatus 键;运行面与
+  检查结论分立回显(订阅 runStatus / checkStatus);
 - 迁移映射(R-A):auth_failed 暂停实例 → run=auth(执行 LEGACY_MAP_SQL
   原文,不复制口径;测试库 ALTER 补回旧列模拟生产形状)。
+
+收口语义一律落在 UPC 3B 活路径上:假执行器 run.finished →
+``consume_to_finish`` → ``_finalize_from_event`` 分类 → 终态事务
+``finalize_execution``;或结果值直接给定时经同一终态事务收口
+(``finish_with``)。驱动面见 tests/test_cleanup_s13_finish_semantics.py。
 """
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.models import Notification
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.services import integration_runner as ir
+
 from tests.helpers import ensure_fk_users, register_and_login
+from tests.integration_3b import drive_integration_job
+from tests.test_cleanup_s13_finish_semantics import (
+    ASSERT_STEPS,
+    claim_and_drive,
+    close_out,
+    fake_executor,
+    finished_check_fail,
+    finished_pass,
+    finished_timeout,
+    finished_transport,
+    seed_runnable,
+    subscription_of,
+    uid_of,
+)
 
 # ── §2.2 分类算法(纯函数)────────────────────────────────────────
 
@@ -130,11 +149,14 @@ class TestClassifyOutcome:
             exit_code=1) == ("contract", "unknown", "")
 
 
-# ── _finish 状态推进(§2.3)────────────────────────────────────────
+# ── 收口状态推进(§2.3;活路径终态事务)─────────────────────────────
 
 async def _seed_pair(*, holder=1, owner=1,
                      cron="*/5 * * * *") -> tuple[int, int]:
-    """模板 + 实例行;返回 (tpl_id, inst_id)。"""
+    """模板 + 实例行;返回 (tpl_id, inst_id)。
+
+    裸行(无场景/方案行):只用于不经解析段的收口用例 —— 结果值直接
+    给定,经认领 → 任务行 → 终态事务落账(驱动面 ``close_out``)。"""
     async with db_module.SessionLocal() as s:
         await ensure_fk_users(s, owner, holder)
         from tests.helpers import default_space_id
@@ -166,98 +188,119 @@ async def _notify_count() -> int:
 
 
 class TestFinishSemantics:
-    async def test_assertion_failure_no_streak_no_pause(self, client):
+    """假执行器的 run.finished 经活路径(消费 → §2.2 分类 → 终态事务)
+    落账后的订阅状态。"""
+
+    async def test_assertion_failure_no_streak_no_pause(self, client,
+                                                        monkeypatch):
+        """D2:断言失败 = run=ok、check=fail —— 不累加 fail_streak、不
+        暂停;结论照写(check_changed_at 记翻转时刻),fail 的输出本身
+        是证据,照常落 last_outputs。"""
         await register_and_login(client, "v2_af", "pw123456")
-        tpl_id, inst_id = await _seed_pair()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "",
-                             check_status="fail", check_message="期望 A 实际 B",
-                             outputs={"mr_count": 3})
-            assert inst.fail_streak == 0            # D2:check=fail 不累加
-            assert inst.state == "idle"             # 不暂停
-            assert inst.run_status == "ok"
-            assert inst.check_status == "fail"
-            assert inst.check_message == "期望 A 实际 B"
-            assert inst.check_changed_at is not None
-            assert inst.last_outputs == {"mr_count": 3}   # fail 输出是证据
-        _ = tpl
+        _tpl_id, inst_id, _pid = await seed_runnable(
+            "v2af", owner=await uid_of("v2_af"), steps=ASSERT_STEPS)
+        await fake_executor(monkeypatch, finished_check_fail(
+            "期望 A 实际 B", outputs={"mr_count": 3}))
+        await claim_and_drive(inst_id)
+        inst = await subscription_of(inst_id)
+        assert inst.fail_streak == 0            # D2:check=fail 不累加
+        assert inst.state == "idle"             # 不暂停
+        assert inst.run_status == "ok"
+        assert inst.check_status == "fail"
+        assert inst.check_message == "期望 A 实际 B"
+        assert inst.check_changed_at is not None
+        assert inst.last_outputs == {"mr_count": 3}   # fail 输出是证据
 
-    async def test_run_failure_keeps_outputs_and_last_check(self, client):
+    async def test_run_failure_keeps_outputs_and_last_check(self, client,
+                                                           monkeypatch):
+        """run≠ok 不覆盖 outputs(卡片继续显示上次数据)、保留上次结论;
+        run≠ok 才累加 fail_streak。"""
         await register_and_login(client, "v2_kp", "pw123456")
-        tpl_id, inst_id = await _seed_pair()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="pass",
-                             outputs={"mr_count": 3})
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "transport", "connection refused",
-                             outputs={"mr_count": 99})   # 通道抖动的部分输出
-            assert inst.run_status == "transport"
-            assert inst.last_outputs == {"mr_count": 3}   # 不被清空/覆盖
-            assert inst.check_status == "pass"            # 结论保留
-            assert inst.fail_streak == 1                  # run≠ok 累加
+        _tpl_id, inst_id, _pid = await seed_runnable(
+            "v2kp", owner=await uid_of("v2_kp"), steps=ASSERT_STEPS)
+        await fake_executor(monkeypatch, finished_pass(outputs={"mr_count": 3}))
+        await claim_and_drive(inst_id)
+        await fake_executor(monkeypatch, finished_transport(
+            "connection refused", outputs={"mr_count": 99}))   # 抖动的部分输出
+        await claim_and_drive(inst_id)
+        inst = await subscription_of(inst_id)
+        assert inst.run_status == "transport"
+        assert inst.last_outputs == {"mr_count": 3}   # 不被清空/覆盖
+        assert inst.check_status == "pass"            # 结论保留
+        assert inst.fail_streak == 1                  # run≠ok 累加
 
-    async def test_manual_echo_status_simplified(self, client):
-        """I3.5:投影列已删,手动回显 result.status 只答「能不能跑完」
-        (passed ⟺ run=ok);检查结论在 instance.checkStatus。"""
-        await register_and_login(client, "v2_pm", "pw123456")
-        tpl_id, inst_id = await _seed_pair()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            out = await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
-            assert out["status"] == "passed"    # run=ok,哪怕 check=fail
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            out = await ir._finish(s, inst, tpl, "timeout", "")
-            assert out["status"] == "failed"
+    async def test_manual_echo_status_simplified(self, client, monkeypatch):
+        """I3.5:投影列已删,运行面与检查结论分立回显。3B 起手动触发
+        不同步等结果(202 + executionId),持有人看到的回显面是订阅的
+        runStatus / checkStatus:run=ok 哪怕 check=fail 也答「跑完了」
+        (runStatus=ok,检查不通过不改写成运行失败),检查结论另在
+        checkStatus;timeout 才是运行面失败。"""
+        h = await register_and_login(client, "v2_pm", "pw123456")
+        uid = await uid_of("v2_pm")
+        tid, _inst_id, pid = await seed_runnable(
+            "v2pm", owner=uid, steps=ASSERT_STEPS)
+
+        async def echo() -> dict:
+            r = await client.get(
+                f"/api/projects/{pid}/integration-tasks/{tid}", headers=h)
+            assert r.status_code == 200, r.text
+            return r.json()["instance"]
+
+        async def run_once():
+            r = await client.post(f"/api/integration/tasks/{tid}/run",
+                                  headers=h)
+            assert r.status_code == 202, r.text
+            await drive_integration_job()
+
+        await fake_executor(monkeypatch, finished_check_fail(
+            "期望 SUCCESS 实际 FAILED"))
+        await run_once()
+        inst = await echo()
+        assert inst["runStatus"] == "ok"      # run=ok,哪怕 check=fail
+        assert inst["checkStatus"] == "fail"
+        assert "SUCCESS" in inst["checkMessage"]
+        await fake_executor(monkeypatch, finished_timeout())
+        await run_once()
+        inst = await echo()
+        assert inst["runStatus"] == "timeout"
+        assert inst["checkStatus"] == "fail"  # run≠ok:结论保留
 
 
 class TestEdgeMergeNotifications:
+    """结论变化通知 = 边沿合并(D9):状态机在终态事务里算,发送在提交后。
+    结果值直接给定(check 状态的迁移本身是被测对象,分类面另有锚点)。"""
+
     async def test_initial_silent_backfill_zero_notifications(self, client):
         """D9 初始化静默:check_notified_status ∈ {'', unknown} 只回写不发
         —— 迁移/新建首跑不产生全量通知风暴。"""
         await register_and_login(client, "v2_silent", "pw123456")
-        tpl_id, inst_id = await _seed_pair()
+        _tpl_id, inst_id = await _seed_pair()
         before = await _notify_count()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="fail",
-                             check_message="boom")
-            assert inst.check_notified_status == "fail"   # 回写
-            assert inst.check_notified_at is None         # 不落通知时间
+        await close_out(inst_id, "ok", "", check_status="fail",
+                         check_message="boom")
+        inst = await subscription_of(inst_id)
+        assert inst.check_notified_status == "fail"   # 回写
+        assert inst.check_notified_at is None         # 不落通知时间
         assert await _notify_count() == before            # 零通知
 
     async def test_flip_after_backfill_notifies_immediately(self, client):
         """定稿小项:check_notified_at 为空 = 间隔已满足 —— 静默回写后的
         首拍真翻转即发,不被节流挡。"""
         await register_and_login(client, "v2_flip", "pw123456")
-        tpl_id, inst_id = await _seed_pair()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
+        _tpl_id, inst_id = await _seed_pair()
+        await close_out(inst_id, "ok", "", check_status="fail")
         before = await _notify_count()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="pass")
-            assert inst.check_notified_status == "pass"
-            assert inst.check_notified_at is not None
+        await close_out(inst_id, "ok", "", check_status="pass")
+        inst = await subscription_of(inst_id)
+        assert inst.check_notified_status == "pass"
+        assert inst.check_notified_at is not None
         assert await _notify_count() == before + 1       # 恢复通知发出
 
     async def test_throttled_flip_backfilled_next_run(self, client):
         """D9:周期内翻转被节流(不发、状态差一拍);间隔过后下次执行
         自动补发恢复通知,不吞。"""
         await register_and_login(client, "v2_thr", "pw123456")
-        tpl_id, inst_id = await _seed_pair(cron="*/5 * * * *")
+        _tpl_id, inst_id = await _seed_pair(cron="*/5 * * * *")
         # 通知位:failing(已发),时间 = 刚刚 → 周期内
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
@@ -266,45 +309,35 @@ class TestEdgeMergeNotifications:
             inst.check_status = "fail"
             await s.commit()
         before = await _notify_count()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="pass")
-            assert inst.check_notified_status == "fail"   # 差一拍:不回写
-            assert await _notify_count() == before        # 节流:不发
+        await close_out(inst_id, "ok", "", check_status="pass")
+        inst = await subscription_of(inst_id)
+        assert inst.check_notified_status == "fail"   # 差一拍:不回写
+        assert await _notify_count() == before        # 节流:不发
         # 间隔已过(>5min 周期):下次执行补发
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
             inst.check_notified_at = datetime.now(UTC) - timedelta(minutes=10)
             await s.commit()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="pass")
-            assert inst.check_notified_status == "pass"
+        await close_out(inst_id, "ok", "", check_status="pass")
+        inst = await subscription_of(inst_id)
+        assert inst.check_notified_status == "pass"
         assert await _notify_count() == before + 1        # 补发
 
     async def test_none_transition_never_notifies(self, client):
         """D9:none↔有结论(场景加/删断言)不发,两个方向都不发。"""
         await register_and_login(client, "v2_none", "pw123456")
-        tpl_id, inst_id = await _seed_pair()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
+        _tpl_id, inst_id = await _seed_pair()
+        await close_out(inst_id, "ok", "", check_status="fail")
         before = await _notify_count()
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            # fail → none(删了断言):不发,也不动通知位
-            await ir._finish(s, inst, tpl, "ok", "", check_status="none")
-            assert inst.check_notified_status == "fail"
+        # fail → none(删了断言):不发,也不动通知位
+        await close_out(inst_id, "ok", "", check_status="none")
+        inst = await subscription_of(inst_id)
+        assert inst.check_notified_status == "fail"
         # none → fail(又加回断言):与通知位同态,仍不发
-        async with db_module.SessionLocal() as s:
-            inst = await s.get(IntegrationSubscription, inst_id)
-            tpl = await s.get(IntegrationTask, tpl_id)
-            await ir._finish(s, inst, tpl, "ok", "", check_status="fail")
+        await close_out(inst_id, "ok", "", check_status="fail")
         assert await _notify_count() == before
+
+
 class TestDualTriggerStaleness:
     """D10:now > next_fire(cron, next_fire(cron, last_run)) + 2min。"""
 

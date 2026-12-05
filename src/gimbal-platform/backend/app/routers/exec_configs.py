@@ -235,7 +235,7 @@ async def _project_gate(db: AsyncSession, user, project_id: int | None,
             raise HTTPException(status.HTTP_404_NOT_FOUND,
                                 detail={"code": "not_found",
                                         "message": "project not found"})
-        if role != "admin":
+        if role != ProjectMember.ROLE_ADMIN:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 detail={"code": "not_project_admin",

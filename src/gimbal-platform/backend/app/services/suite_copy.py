@@ -180,8 +180,9 @@ async def deep_copy_suite(
 async def suite_owner_display(db: AsyncSession, suite: Suite) -> str:
     """深拷贝的来源属主名(约束 8 连带修复:转副本/公共复制都要记原属主,
     不是操作者自己)。"""
-    row = (await db.execute(select(User).where(
-        User.id == suite.owner_id))).scalar_one_or_none()
+    # 属主行按主键取(主键查找不是属主判定,不写等值比较形状)
+    row = (await db.get(User, suite.owner_id)
+           if suite.owner_id is not None else None)
     if row is None:
         return f"user-{suite.owner_id}"
     return row.display_name or row.username

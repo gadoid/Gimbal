@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
+import tempfile
 from typing import AsyncGenerator
 
 import httpx
@@ -51,6 +53,15 @@ os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
 # (lifespan 不在 ASGITransport 下运行,放行仅为一致口径)。生产默认二者皆关。
 os.environ.setdefault("REGISTRATION_OPEN", "true")
 os.environ.setdefault("ALLOW_EPHEMERAL_SECRETS", "true")
+# 测试数据目录隔离(实现评审 2026-12-04):套件会往 settings.DATA_DIR 写
+# 运行产物(一次全量 ≈ 270 个文件),缺省落 backend/data —— 正是本地服务在
+# 用的目录。未显式给 DATA_DIR 时改为每进程一个临时目录(xdist 下各 worker
+# 各一份),会话结束落删;要复现真实目录的行为就在环境里显式给 DATA_DIR。
+# 必须先于任何 app 导入:settings 在导入期解析并创建 DATA_DIR。
+_OWNED_DATA_DIR: str | None = None
+if not os.environ.get("DATA_DIR"):
+    _OWNED_DATA_DIR = tempfile.mkdtemp(prefix="gimbal-pytest-data-")
+    os.environ["DATA_DIR"] = _OWNED_DATA_DIR
 
 from app import models  # noqa: E402,F401  register all models on Base.metadata
 from app.models import AuthAccount, ServiceIdentity  # noqa: E402,F401  explicit re-export to register tables
@@ -453,6 +464,9 @@ def pytest_sessionfinish(session, exitstatus) -> None:
     """池 schema 落删:每测不删、会话统一删(新起循环;失败不盖结果
     —— 硬崩溃残留由下次会话启动清扫兜底)。"""
     global _pool_built
+    # 本 conftest 自建的临时数据目录一并落删(显式给了 DATA_DIR 的不动)
+    if _OWNED_DATA_DIR:
+        shutil.rmtree(_OWNED_DATA_DIR, ignore_errors=True)
     if not _pool_built:
         return
     _pool_built = False

@@ -1,4 +1,5 @@
-"""grep 守卫(authz M2a S1.2):routers/services 的属主等值比较形状冻结。
+"""grep 守卫(authz M2a S1.2):routers / services / core / schemas / models
+的属主等值比较形状冻结。
 
 与角色字面量守卫(test_grep_guard_role_literals)同构的双断言:白名单
 之外新增(或计数上涨)即红;白名单条目失效/计数下降也红(收编后忘删)。
@@ -21,21 +22,87 @@
 (zone_read_clause / apply_* 三区谓词单点)、``project_access.py``
 (UPC M1 项目可见性/关系解析单点 —— AC-51 同源谓词的家)、
 ``execution_access.py``(3C §13.2 执行历史读权单点)。全部待收编行删空即终点。
+
+9.2②(实现评审 2026-12-04,附 E.5「守卫」行):前三种是逐行正则;其中
+两种等值形状只认「``.owner_id`` / ``.holder_id`` 在运算符左侧」。
+``routers/adaptations.py`` 的 submit-suite 路由曾把属主判定写成
+``user.id != suite.owner_id``,注释自述「值在前 …… grep 守卫冻结 .owner_id
+在前的等值比较形状」,就此躲过冻结 —— ``x == owner_id`` 与
+``owner_id == x`` 是同一个判定,守卫须等价看待。
+
+形状第四种 **操作数反写**(对代码 AST 求值):等值比较两侧恰有一侧是
+属主表达式(``.owner_id`` / ``.holder_id`` 属性,或
+``getattr(x, "owner_id", …)``)。属主表达式在右即反写;在左的 getattr
+形态正则同样看不见 —— 不论左右一并求值,口径对称。同一行最多计一次 ——
+前三种优先,第四种只补正则看不见的行;跨行比较从起始行起算,注释与
+文档串里的示例不算。
+
+扫描范围(9.2③):``routers`` / ``services`` 加 ``core`` / ``schemas`` /
+``models``。守卫自检:反写形状配「命中 / 不命中」样例,样例是本文件里的
+字符串,不落在被扫目录。
 """
 from __future__ import annotations
 import pytest  # noqa: E402
 
+import ast
 import re
 from collections import Counter
 from pathlib import Path
 
 _APP = Path(__file__).resolve().parents[1] / "app"
 
+# 9.2③: 扫描范围由 routers / services 扩到 core / schemas / models。范围外
+# 显式登记:auth(被测系统的登录认证器,无判权代码)、policies(能力矩阵
+# 单源)、main.py(装配)—— app/ 下新增顶层包时范围自检会红,须显式归类
+_SCAN_DIRS = ("routers", "services", "core", "schemas", "models")
+_OUT_OF_SCOPE = ("auth", "policies", "main.py")
+
 SHAPES = (
     re.compile(r"\.owner_id\s*[=!]="),
     re.compile(r"\bensure_owner\("),
     re.compile(r"\.holder_id\s*[=!]="),
 )
+
+# 9.2②: 第四种形状「操作数反写」,对代码(AST)求值 ─────────────────────
+_OWNER_ATTRS = ("owner_id", "holder_id")
+
+
+def _is_owner_expr(node: ast.AST) -> bool:
+    """属主表达式:x.owner_id / x.holder_id 属性,或 getattr(x, "owner_id", …)。"""
+    if isinstance(node, ast.Attribute):
+        return node.attr in _OWNER_ATTRS
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr" and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value in _OWNER_ATTRS)
+
+
+def _owner_compare_lines(tree: ast.AST) -> set[int]:
+    """等值比较两侧恰有一侧是属主表达式的行号(属主表达式在右 = 反写;
+    两侧都是或都不是的不算 —— 在左的属性形态由前三种正则计数)。"""
+    out: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Compare):
+            continue
+        sides = [node.left] + node.comparators
+        for i, op in enumerate(node.ops):
+            if (isinstance(op, (ast.Eq, ast.NotEq))
+                    and _is_owner_expr(sides[i])
+                    != _is_owner_expr(sides[i + 1])):
+                out.add(node.lineno)
+    return out
+
+
+def _scan_text(source: str, rel: str) -> Counter:
+    """一段源码的命中(键 = 路径:行内容;同一行最多计一次,前三种正则
+    优先,第四种只补正则看不见的行)。自检样例也走这里。"""
+    lines = source.splitlines()
+    ast_lines = _owner_compare_lines(ast.parse(source, filename=rel))
+    hits: Counter = Counter()
+    for i, line in enumerate(lines, 1):
+        if any(rx.search(line) for rx in SHAPES) or i in ast_lines:
+            hits[f"{rel}:{line.strip()}"] += 1
+    return hits
 
 # 存量冻结(2026-11-08,S1.2 收编后 88 条;分类见模块注释)
 _ALLOWLIST: dict[str, int] = {
@@ -150,15 +217,12 @@ _ALLOWLIST: dict[str, int] = {
     'services/integration_runner.py:IntegrationSubscription.holder_id == holder_id))).scalar()': 1,
     'services/integration_runner.py:mine = next((s for s in subs if s.holder_id == new_holder), None)': 1,
     'services/integration_runner.py:reg = next((s for s in subs if s.holder_id == old_holder), None)': 1,
-    'services/integration_runner.py:if row_dict and sub.holder_id != scen.owner_id:': 1,
-    # AC-50(2026-11-27):公共模板无订阅面 —— 成员门私有/公共两分支
-    # 同形(仅属主);订阅闸拒非属主直订
-    'services/integration_runner.py:_member_ok = sub.holder_id == tpl.owner_id': 1,
-    'services/integration_runner.py:if _token is not None and sub.holder_id == tpl.owner_id:': 1,
+    # AC-50(2026-11-27):公共模板无订阅面 —— 订阅闸拒非属主直订
     'services/integration_runner.py:IntegrationSubscription.holder_id == user_id,': 1,
     'services/integration_runner.py:IntegrationSubscription.holder_id != tpl.owner_id,': 2,
-    # ── UPC M3 3B(2026-11-29):run_instance 的解析闸移植进
-    # integration_dispatch(同一批判定的同形拷贝,白名单随迁)──────
+    # ── UPC M3 3B(2026-11-29):解析闸自 run_instance 移植进
+    # integration_dispatch;S13 清理(2026-12-05)删掉旧实现后这里是
+    # 唯一一份(白名单随之只剩这一份)──────────────────────────────
     'services/integration_dispatch.py:_member_ok = sub.holder_id == tpl.owner_id': 1,
     'services/integration_dispatch.py:if _token is not None and sub.holder_id == tpl.owner_id:': 1,
     'services/integration_dispatch.py:if row_dict and sub.holder_id != scen.owner_id:': 1,
@@ -180,21 +244,28 @@ _ALLOWLIST: dict[str, int] = {
     # 切片 7 组合诊断:本人池账户装载信号(§8.3 ref 解析;聚合布尔,
     # 零明文零授权放宽 —— 查自己的账户行,非属主判定)
     'services/account_combo.py:AuthAccount.owner_id == viewer_id,': 1,
+    # 实现评审 9.2②(2026-12-05):操作数反写形状与 core/ 目录纳入扫描后
+    # 的存量,四处不改写 —— core.deps 两处是执行台账的发起人判定(执行
+    # 属主语义;不让 core 反向依赖 routers._ownership);users.py 一处是
+    # 删用户处置的 SET NULL(按属主批量置空,不是主体判定);run_precheck
+    # 一处比的是执行人 id 与场景属主 id 两个标量
+    'core/deps.py:if ex is None or ex.owner_id != user.id:': 1,
+    'core/deps.py:elif ex.owner_id == principal.user.id:': 1,
+    'routers/users.py:sa_update(Environment).where(Environment.owner_id == user_id)': 1,
+    'routers/run_precheck.py:or executor_id == scen_row.owner_id):': 1,
 }
 
 
 def _scan() -> Counter:
     hits: Counter = Counter()
-    for sub in ("routers", "services"):
+    # 9.2③: 扫描范围见 _SCAN_DIRS(core / schemas / models 一并求值)
+    for sub in _SCAN_DIRS:
         for py in sorted((_APP / sub).rglob("*.py")):
             if py.name in ("_ownership.py", "zone.py", "project_access.py",
                            "project_space.py", "execution_access.py"):
                 continue
-            for line in py.read_text(encoding="utf-8").splitlines():
-                if any(rx.search(line) for rx in SHAPES):
-                    hits[
-                        f"{py.relative_to(_APP).as_posix()}:{line.strip()}"
-                    ] += 1
+            hits.update(_scan_text(py.read_text(encoding="utf-8"),
+                                   py.relative_to(_APP).as_posix()))
     return hits
 
 
@@ -214,3 +285,79 @@ def test_allowlist_has_no_stale_entries():
     assert not stale, (
         "白名单条目已不存在或计数下降(收编后请同步删除):\n  "
         + "\n  ".join(f"{k}: {v}" for k, v in sorted(stale.items())))
+
+
+# 9.2②: 守卫自检 —— 反写形状的「命中 / 不命中」样例。样例只是本文件里的
+# 字符串,不落在被扫目录 ────────────────────────────────────────────────
+def _if(cond: str) -> str:
+    """样例只关心比较本身:把条件补成可解析的 if 语句。"""
+    return f"if {cond}:\n    pass"
+
+
+_HIT_SAMPLES = (
+    # routers/adaptations.py submit-suite 的原形:值在前
+    _if('user.id != suite.owner_id'),
+    _if('user.id == tpl.owner_id'),
+    _if('to_user.id == row.owner_id'),
+    _if('executor_id == scen_row.owner_id'),
+    # SQLAlchemy 列在左、属主列在右
+    'q = select(User.id).where(User.id == Suite.owner_id)',
+    # 投影字段(非权限闸,但同属冻结形状 —— 归类进白名单须先被看见)
+    'd = {"mine": user.id == row.owner_id}',
+    # getattr 取值:在右是反写,在左正则同样看不见 —— 不论左右
+    _if('uid == getattr(row, "owner_id", None)'),
+    _if('sub.user_id != getattr(t, "holder_id", None)'),
+    'ok = getattr(row, "owner_id", None) == uid',
+    # 跨行:逐行正则看不到,比较从起始行起算
+    'if (ok\n        and user.id != row.owner_id):\n    pass',
+)
+_MISS_SAMPLES = (
+    _if('row.owner_id is None'),
+    _if('user.id != row.created_by'),
+    _if('user.id == row.project_id'),
+    'x = suite.owner_id',
+    # 注释与文档串里的示例:反写形状对代码求值,不对注释求值
+    '# if user.id != row.owner_id:',
+    '"""recipient: to_user.id == row.owner_id"""',
+)
+
+
+@pytest.mark.parametrize("sample", _HIT_SAMPLES)
+def test_self_check_reversed_shape_hits(sample: str):
+    """自检 · 命中:反写的属主等值比较必须被冻结 —— 并证明是反写形状
+    抓到的(前三种正则对同一段样例静默)。"""
+    lines = sample.splitlines()
+    assert not any(rx.search(line) for line in lines for rx in SHAPES), sample
+    hits = _scan_text(sample, "<sample>.py")
+    # 命中行 = 比较的起始行
+    lineno = min(_owner_compare_lines(ast.parse(sample)))
+    assert hits == Counter({f"<sample>.py:{lines[lineno - 1].strip()}": 1})
+
+
+@pytest.mark.parametrize("sample", _MISS_SAMPLES)
+def test_self_check_reversed_shape_ignores(sample: str):
+    """自检 · 不命中:非属主等值比较、只取值不比较、注释与文档串里的示例。"""
+    assert _scan_text(sample, "<sample>.py") == Counter()
+
+
+def test_self_check_line_counted_once():
+    """自检 · 计数口径不变:两侧都是属主表达式、或同一行既有正写又有反写,
+    一行只计一次(前三种优先)—— 既有白名单的计数不因新形状漂移。"""
+    for sample in (_if('sub.holder_id != scen.owner_id'),
+                   _if('a.owner_id == b and user.id != c.owner_id')):
+        hits = _scan_text(sample, "<sample>.py")
+        assert sum(hits.values()) == 1, (sample, hits)
+
+
+def test_scan_scope_covers_every_app_package():
+    """范围自检(9.2③):app/ 下每个顶层包与模块要么在扫描范围内,要么
+    显式登记为范围外 —— 新增顶层包(如第 1 期的 app/authz/)不得静默
+    逃过守卫。"""
+    top = {p.name for p in _APP.iterdir()
+           if p.name not in ("__pycache__", "__init__.py")
+           and (p.is_dir() or p.suffix == ".py")}
+    declared = set(_SCAN_DIRS) | set(_OUT_OF_SCOPE)
+    assert top == declared, (
+        "扫描范围与 app/ 顶层内容不一致(新增包请归类进 _SCAN_DIRS 或 "
+        f"_OUT_OF_SCOPE):未归类 {sorted(top - declared)},"
+        f" 已登记但不存在 {sorted(declared - top)}")

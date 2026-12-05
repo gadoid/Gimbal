@@ -41,39 +41,91 @@ router = APIRouter(prefix="/adaptations", tags=["adaptations"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-async def _require_batch_access(db, user, batch_id: str | None) -> None:
+async def _may_manage_scope_project(db, user, project_id: int) -> bool:
+    """项目层 carry 批的管理资格(表 C ``carry.batch.manage``:私有空间格 =
+    属主,普通项目格 = 项目管理员;Admin+ 由调用方先行放行)。
+
+    与开批入口 ``carry._resolve_scope(write=True)`` 同口径。DP-04 把私有
+    空间的 carry 值层开放给属主时只改了开批门,这里仍在查成员行 —— 私有
+    空间不落成员行,属主自己开的批自己 403,``?scope=mine`` 也看不到,批成
+    孤儿(实现评审 1e)。只判资格、不判生命周期:读归档项目的批次不因此
+    409,写的冻结由服务层按写目标所属项目判(A3)。"""
+    from ..models.project import Project, ProjectMember
+    from ..services.project_access import relation_of_project
+
+    proj = await db.get(Project, project_id)
+    if proj is None:
+        return False
+    if proj.kind == Project.KIND_PRIVATE:
+        # 所有权比较走关系解析单点(属主比较守卫)
+        return relation_of_project(proj, user.id) == "owner"
+    role = (await db.execute(select(ProjectMember.role).where(
+        ProjectMember.project_id == project_id,
+        ProjectMember.user_id == user.id))).scalar_one_or_none()
+    return role == ProjectMember.ROLE_ADMIN
+
+
+async def _is_private_space_batch(db, batch) -> bool:
+    """批次的写目标是否为私有空间(项目层 carry 批的作用域项目是私有空间)。
+    其余批次(非 carry 批、公共层批、普通项目层批、个人层批)恒 False。"""
+    from ..models.project import Project
+
+    if (batch is None or batch.kind != "carry"
+            or batch.carry_scope != "project" or not batch.carry_scope_id):
+        return False
+    proj = await db.get(Project, batch.carry_scope_id)
+    return proj is not None and proj.kind == Project.KIND_PRIVATE
+
+
+async def _require_batch_access(
+    db, user, batch_id: str | None, *, write: bool = False,
+) -> None:
     """S7.6:分层 carry 批的批次访问门 —— ops.write(非 carry 批与公共层
-    carry 批)之外,项目层批 = 该项目管理员,个人层批 = 本人。
+    carry 批)之外,项目层批 = 该项目管理员(私有空间 = 属主),个人层批 =
+    本人。
 
     其余一律 403 ``capability_forbidden(ops.write)``(W3/D5 既有契约:门在
-    取数之前,普通用户对不存在的 id 也先 403;Admin+ 过门后才是 404)。"""
+    取数之前,普通用户对不存在的 id 也先 403;Admin+ 过门后才是 404)。
+
+    ``write=True``(挂 op / 应用 / 跳过 / 改 payload / 回滚)且批次落在私有
+    空间时,写私有空间的批等于写该空间的 carry 层,交给 carry 写面的同一道
+    门:属主放行,其余含 Admin+ 一律 404,归档 409。Admin+ 对批次保持可见
+    (读不设限),写不旁路私有(方案 1.3;表 C ``carry.batch.manage`` 私有
+    空间格 = 属主)。此前这道门对 ops.write 无条件放行,平台 admin 能给属主
+    开的批挂 op 再应用,写进他人私有空间的 carry 层 —— 而直接写同一张表是
+    404(修 1e 时探针实测)。"""
     from ..core.deps import capability_error
     from ..models.adaptation_batch import AdaptationBatch
-    from ..models.project import ProjectMember
     from ._ownership import has_capability
 
-    if has_capability(user, "ops.write"):
-        return
     batch = await db.get(AdaptationBatch, batch_id) if batch_id else None
+    if has_capability(user, "ops.write"):
+        if write and await _is_private_space_batch(db, batch):
+            from .carry import _resolve_scope
+
+            await _resolve_scope(db, user, "project", batch.carry_scope_id,
+                                 write=True)
+        return
     if batch is not None and batch.kind == "carry":
         if batch.carry_scope == "user" and batch.carry_scope_id == user.id:
             return
-        if batch.carry_scope == "project":
-            role = (await db.execute(select(ProjectMember.role).where(
-                ProjectMember.project_id == batch.carry_scope_id,
-                ProjectMember.user_id == user.id))).scalar_one_or_none()
-            if role == ProjectMember.ROLE_ADMIN:
-                return
+        if (batch.carry_scope == "project" and batch.carry_scope_id
+                and await _may_manage_scope_project(
+                    db, user, batch.carry_scope_id)):
+            return
     raise capability_error("ops.write")
 
 
-async def _require_op_access(db, user, op_id: int) -> None:
-    """op 级端点的门:op → 所属批次 → ``_require_batch_access``。op 不存在
-    时非 Admin+ 仍按能力门 403(不泄露存在性),Admin+ 由取数路径 404。"""
+async def _require_op_access(
+    db, user, op_id: int, *, write: bool = True,
+) -> None:
+    """op 级端点的门:op → 所属批次 → ``_require_batch_access``。op 级端点
+    全是写(应用 / 跳过 / 改 payload),缺省 ``write=True``。op 不存在时非
+    Admin+ 仍按能力门 403(不泄露存在性),Admin+ 由取数路径 404。"""
     batch_id = (await db.execute(
         select(AdaptationOp.batch_id).where(AdaptationOp.id == op_id)
     )).scalar_one_or_none()
-    await _require_batch_access(db, user, batch_id)
+    await _require_batch_access(db, user, batch_id, write=write)
 
 
 @router.get("/unindexed-steps", response_model=list[UnindexedStepOut])
@@ -175,13 +227,16 @@ async def create_op(
     authz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集
     op 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行
     适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的
-    访问门 = carry 写面同口径(``_require_batch_access``)。"""
-    await _require_batch_access(db, user, batch_id)
+    访问门 = carry 写面同口径(``_require_batch_access``)。S3(实现评审):
+    场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员
+    只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。"""
+    await _require_batch_access(db, user, batch_id, write=True)
     try:
         op = await adaptation_service.create_op(
             db, batch_id,
             op_type=body.op_type, scenario_id=body.scenario_id,
             dataset_id=body.dataset_id, payload=body.payload,
+            operator=user,
         )
     except KeyError as e:
         raise key_error_404(e) from e
@@ -197,19 +252,26 @@ async def create_op(
 async def apply_op(user: CurrentUser, op_id: int, db: DbSession) -> OpOut:
     """逐条应用:幂等重放 / C5 冲突标 conflict / 末条完成推戳。"""
     await _require_op_access(db, user, op_id)
+    # 冲突路径在服务层 rollback(会话内实例随之过期),返回后不能再碰 user
+    # 的属性 —— 异步上下文里的惰性刷新即 MissingGreenlet,整笔请求 500
+    # (清理时由 S3 的回归用例首次走到这条路径而暴露);审计用的请求人
+    # 字段先取。
+    actor_id, actor_name = user.id, user.display_name or user.username
     try:
-        op = await adaptation_service.apply_op(db, op_id)
+        op = await adaptation_service.apply_op(db, op_id, operator=user)
     except KeyError as e:
         raise key_error_404(e) from e
     except ValueError as e:
         raise value_error_http(e, codes={
             "op_not_applicable": 409, "batch_not_active": 409,
+            # A3(实现评审): 写目标所属项目归档 / 删除态 → 409(与 zone 创建闸同码)
+            "project_not_active": 409,
         }) from e
     from ..services import audit as audit_svc
 
     await audit_svc.record(
-        db, actor_id=user.id,
-        actor_name=user.display_name or user.username,
+        db, actor_id=actor_id,
+        actor_name=actor_name,
         action="adaptation.op.apply", resource_type="adaptation_op",
         resource_id=str(op_id),
         # 上轮复核收口:apply_op 返回 dict 为 camelCase(_op_out)——
@@ -261,7 +323,7 @@ async def rollback_batch(
     force(M4/R27):RS4a 批次提交后场景被编辑过时,编辑者确认放弃
     这些修改后带 force 还原快照。
     """
-    await _require_batch_access(db, user, batch_id)
+    await _require_batch_access(db, user, batch_id, write=True)
     try:
         report = await adaptation_service.rollback_batch(
             db, batch_id, force=force)
@@ -271,6 +333,8 @@ async def rollback_batch(
         raise value_error_http(e, codes={
             "batch_not_rollbackable": 409,
             "not_latest": 409,
+            # A3(实现评审): 待还原实体所属项目归档 / 删除态 → 409(整批不还原)
+            "project_not_active": 409,
         }) from e
     from ..services import audit as audit_svc
 
@@ -306,8 +370,8 @@ async def compare_revisions(
     逐成员内部 compare 不经此端点,其编辑权由 submit_adaptation
     逐成员闸(结果不回吐 compare 面)。
     """
-    from ._ownership import can_read_scenario_row
     from ..services.scenario_store import get_row as _get_row
+    from ._ownership import can_read_scenario_row
 
     row = await _get_row(db, scenarioId)
     if row is None or not await can_read_scenario_row(db, user, row):
@@ -345,8 +409,8 @@ async def save_check(user: CurrentUser, db: DbSession,
     R14:review_items 非空时提示确认,未确认提交被拒。
     场景读闸同 compare(404 不泄露存在性)。
     """
-    from ._ownership import can_read_scenario_row
     from ..services.scenario_store import get_row as _get_row
+    from ._ownership import can_read_scenario_row
 
     row = await _get_row(db, body.scenarioId)
     if row is None or not await can_read_scenario_row(db, user, row):
@@ -440,10 +504,23 @@ async def submit_batch(user: CurrentUser, db: DbSession,
     §5.5「一次编辑作用于所有受影响场景」的最小落地:ops 起草按场景
     compare 差异各自生成(直接切换场景零 op);单场景失败不回滚已成的
     (结果按场景报告,失败项重试)。
+
+    A5(判序族): 逐场景先过读闸再比较 —— compare 先判系统数 / 版本声明,
+    不可读但存在的场景经失败文案可探;读闸与 compare / save-check 同源,
+    不可读与不存在同形状(逐场景 ``scenario_not_found``)。
     """
+    from ..services.scenario_store import get_row as _get_row
+    from ._ownership import can_read_scenario_row
+
     results: list[dict] = []
     for sid in body.scenarioIds:
         try:
+            # A5(判序族): 先过读闸 —— 不可读与不存在同形状,再进 compare
+            row = await _get_row(db, sid)
+            if row is None or not await can_read_scenario_row(db, user, row):
+                results.append({"scenario_id": sid, "success": False,
+                                "message": f"scenario_not_found: {sid}"})
+                continue
             compare = await adaptation_service.compare_scenario(
                 db, scenario_id=sid, target_revision=body.targetRevision,
                 system=body.system)
@@ -509,17 +586,18 @@ async def submit_suite(user: CurrentUser, db: DbSession,
     # Suite 本体,成员编辑权由 submit_adaptation 逐成员闸。
     if body.saveMode == "copy":
         from ..services.zone import public_project_id
+        from ._ownership import is_row_owner
 
-        # 值在前(suites.py fork 同形;grep 守卫冻结 .owner_id 在前的
-        # 等值比较形状)
+        # 属主判定走单源 is_row_owner(行属主本人;此前写成「值在前」的
+        # 等值比较以躲开属主比较冻结守卫,操作数反写同属冻结形状)
         if (suite.project_id != await public_project_id(db)
-                and user.id != suite.owner_id):
+                and not is_row_owner(user, suite)):
             raise HTTPException(404, f"suite_not_found: {body.suiteId}")
 
     # R25 前置:版本线一致性检查(direct 模式)
     if body.saveMode == "direct":
-        from ..services.suite_version import check_and_resolve_suite_versions
         from ..services import scenario_store as ss
+        from ..services.suite_version import check_and_resolve_suite_versions
         member_payloads = []
         for sid in scenario_ids:
             row = await ss.get_row(db, sid)

@@ -8,7 +8,8 @@
      422);名称/描述仍走 PATCH /projects/{id}(ProjectEditDialog 已
      随拆分移除默认环境字段)。区块各自受对应能力控制:
      默认环境 = project_default_environment;改名/描述/归档 =
-     project.update;删除 = project.delete;默认空间 = isDefault 只读
+     project.update;恢复 = project.restore(表 C,仅归档态);删除 =
+     project.delete;默认空间 = isDefault 只读
      状态(切换入口随生命周期处置面交付)。 -->
 <template>
   <div class="set-panel" data-testid="prj-settings-panel">
@@ -34,8 +35,10 @@
       <p v-if="envError" class="err" data-testid="prj-settings-env-err">{{ envError }}</p>
     </section>
 
-    <!-- ② 名称与描述 + ③ 归档与删除(能力 = project.update / project.delete)-->
-    <section v-if="canUpdate || canDelete" class="set-section" data-testid="prj-settings-meta">
+    <!-- ② 名称与描述 + ③ 归档、恢复与删除(能力 = project.update /
+         project.restore / project.delete;恢复只在归档态出现,此时前两位
+         对不带运维权限的项目管理员都是假,区块条件须单列它) -->
+    <section v-if="canUpdate || canDelete || canRestore" class="set-section" data-testid="prj-settings-meta">
       <h2>项目信息</h2>
       <p class="hint">
         <template v-if="detail?.description">{{ detail.description }}</template>
@@ -51,7 +54,7 @@
           data-testid="prj-settings-archive" @click="archive"
         >归档项目</button>
         <button
-          v-if="canUpdate && context.status === 'archived'" type="button" class="ghost-btn"
+          v-if="canRestore" type="button" class="ghost-btn"
           data-testid="prj-settings-unarchive" @click="unarchive"
         >恢复为活跃</button>
         <button
@@ -105,6 +108,11 @@ const perms = computed(() => props.context.effectivePermissions)
 const envCap = computed(() => props.context.capabilities['project_default_environment'] === true)
 const canUpdate = computed(() => perms.value['project.update'] === true)
 const canDelete = computed(() => perms.value['project.delete'] === true)
+// 表 C `project.restore`:私有空间属主 / 普通项目管理员,仅归档时为真(后端
+// 投影求值)。S7:此前借 project.delete 位出恢复按钮,而普通项目上该位还要求
+// ops.write —— 不带运维权限的项目管理员归档了自己的项目后,接口允许恢复、
+// 这里没有入口。
+const canRestore = computed(() => perms.value['project.restore'] === true)
 const defaultEnvironmentId = computed(() => props.context.configuration.defaultEnvironmentId)
 
 // ── ① 默认环境(读写同面 = GET/PATCH /projects/{id}/settings)──────

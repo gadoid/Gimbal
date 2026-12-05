@@ -9,7 +9,7 @@ compose(数据行合入)。五个入口全部消费本模块:
                                              并集)+ unit_carry_contexts
                                              (套件交集仍走 suite_version,
                                              本模块不重复)
-  集成        integration_runner.run_instance  prepare_exec(strict/none)
+  集成        integration_dispatch             prepare_exec(strict/none)
   导出/预览   routers/scenarios._materialized_executable  prepare_exec
                                              (none,with_auth=仅 overlay)
   预检        run_precheck(地址链 run_materialize.service_url_resolved

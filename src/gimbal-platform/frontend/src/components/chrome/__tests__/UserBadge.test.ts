@@ -109,9 +109,12 @@ describe('UserBadge — 顶栏右端用户区', () => {
     a.w.unmount()
     const b = await mountBadge({ username: 'bob', role: 'super_admin' })
     expect(b.w.get('.username').text()).toBe('bob')
-    // 不在中文映射里的角色原样显示,但走 super_admin 琥珀高亮
-    expect(b.w.get('.role-chip').text()).toBe('super_admin')
+    // 文案①:super_admin 有中文映射(此前缺位 → 徽章显示原始串 super_admin),
+    // 同时走 super_admin 琥珀高亮
+    expect(b.w.get('.role-chip').text()).toBe('超级管理员')
     expect(b.w.get('.role-chip').classes()).toContain('role-chip--super')
+    // 下拉副标题消费同一份文案
+    expect(b.w.get('.menu-slot').text()).toContain('超级管理员 · 个人设置在此管理账号')
     b.w.unmount()
   })
 

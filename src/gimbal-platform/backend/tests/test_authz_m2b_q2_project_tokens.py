@@ -26,6 +26,13 @@ from .test_authz_s8_project_credentials import (
 from .test_run_m1_capabilities import _patch_launch_capture, _run_payload
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
+from tests.test_cleanup_s13_live_path_gates import (
+    arm_zero_dispatch,
+    assert_gate_paused,
+    assert_zero_dispatch,
+    drive_live,
+)
+
 
 def _bearer(tok: str) -> dict:
     return {"Authorization": f"Bearer {tok}"}
@@ -242,7 +249,7 @@ class TestCalls:
 
 class TestIntegrationRegistration:
     async def test_register_lock_pause_and_rebind_migrate(
-            self, client, plate_mock):
+            self, client, plate_mock, monkeypatch):
         plate_mock.behaviour = "echo"
         h_a = await register_and_login(client, "q2_ia", "pw123456")
         h_b = await register_and_login(client, "q2_ib", "pw123456")
@@ -295,10 +302,16 @@ class TestIntegrationRegistration:
                                       _pv_a["fingerprint"]})
         assert r.status_code == 409
         assert r.json()["detail"]["code"] == "credential_source_locked"
-        # 负责人(甲)移出项目 → 运行前复核暂停 token_holder_invalid
+        # 负责人(甲)移出项目 → 运行前复核暂停 token_holder_invalid。
+        # 活路径:到期的注册方实例被调度认领 → worker 任务体,解析段撞
+        # 项目令牌负责人闸、按原因收口(Execution failed + 订阅暂停),
+        # 签发 / 握手从不触达(零派发)
         await _set_role(pid, "q2_ia", None)
-        from app.services import integration_runner as ir
-        await ir.run_instance(inst_id)
+        probe = await arm_zero_dispatch(monkeypatch)
+        ex_id, _ = await drive_live(inst_id, scheduled=True)
+        await assert_gate_paused(
+            ex_id, inst_id, reason="token_holder_invalid")
+        assert_zero_dispatch(probe, ex_id)
         async with db_module.SessionLocal() as db:
             inst = await db.get(IntegrationSubscription, inst_id)
             assert inst.state == "paused"

@@ -108,11 +108,14 @@ async def list_run_schemes(
     row = await _load_row(db, scenario_id)
     # P2 引用闭包(§7.4):读 = 属主/项目成员/公共读者;写端点仍
     # _require_owner。
-    from ._ownership import can_read_scenario_row
+    from ._ownership import can, can_read_scenario_row
     if not await can_read_scenario_row(db, user, row):
         raise not_found_404("scenario", scenario_id)
-    # 缺失自动物化默认项(spec §5)— 自愈迁移/钩子漏网的存量场景
-    await scheme_store.ensure_default_scheme(db, scenario_id)
+    # 缺失自动物化默认项(spec §5)— 自愈迁移/钩子漏网的存量场景。
+    # 读时写库(实现评审 2026-12-04):自愈只对可写主体做(与 _require_owner
+    # 同一道写闸)—— 归档项目与公共副本的只读读者不再因一次 GET 而落库。
+    if await can(db, user, "scenario", "write", row):
+        await scheme_store.ensure_default_scheme(db, scenario_id)
     schemes = (await db.execute(
         select(ComposerRunScheme)
         .where(ComposerRunScheme.scenario_id == scenario_id)

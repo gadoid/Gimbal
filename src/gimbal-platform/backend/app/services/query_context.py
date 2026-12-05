@@ -15,8 +15,8 @@ rows 路由的前提(query_views.py 路由 docstring)——「service_url 由
   (``effective_alias`` —— 执行视角 = 查询视角的既有裁定不变;
   headers ``${auth.<tag>}`` 引用由前端解析后经 ``query_alias`` 显式
   点名,同时也是多直接身份的消歧通路);
-* ``owner_id`` = 场景属主:查询凭证按**执行身份**装载(与派发侧
-  prepare_exec 同视角 —— 成员查询项目场景,用的也是场景执行身份)。
+* ``scenario_owner_id`` = 场景行属主(公共副本 = 维护者),仅作展示信息;
+  **不是**凭证装载身份:凭证按请求人装载,与派发侧同视角(S2,防借维护者凭证)。
 
 组合 v4 §7.1(方案感知,随 UPC M3 执行装配接入):绑定基础从定义级
 改为「schemeId 解析 + 组合垫底」(查询视角 = 执行视角);§20.3 装配闸
@@ -59,7 +59,7 @@ class QueryContext:
 
     service: str              # 步骤服务键(service_mismatch 校验面)
     service_url: str          # 当前执行标签的部署地址
-    owner_id: int             # 查询凭证装载按场景执行身份
+    scenario_owner_id: int    # 场景行属主(审计/展示;不是凭证装载身份,S2)
     query_alias: str | None   # 查询身份(显式点名 > 步骤直接身份 > 生效别名)
     project_id: "int | None" = None   # 凭证池通道(S8 项目池资格判定)
 
@@ -168,5 +168,5 @@ async def resolve_query_context(
             "service_url_invalid",
             f"服务 {svc} 的部署地址不是 http(s): {url!r}")
     return QueryContext(
-        service=svc, service_url=url, owner_id=row.owner_id,
+        service=svc, service_url=url, scenario_owner_id=row.owner_id,
         query_alias=alias, project_id=row.project_id)

@@ -49,6 +49,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..models.execution import (
@@ -142,13 +143,68 @@ def _source_revision(tpl: IntegrationTask, sub: IntegrationSubscription) -> str:
     return f"tpl:{tpl.revision}:fp:{sub.consent_fingerprint or ''}"
 
 
-async def _claim_run(db, sub_id: int, *, manual: bool) -> int | None:
+# H3(含 S5,实现评审):订阅持有人已停用 —— 认领闸与停用入口共用的暂停
+# 原因。运维态直写(不是运行失败):不建 Execution、不计 fail_streak
+PAUSE_HOLDER_INACTIVE = "holder_inactive"
+_HOLDER_INACTIVE_MSG = ("订阅持有人账号已停用,执行已暂停;账号重新启用后"
+                        "可在集成详情「启动」恢复")
+_HOLDER_INACTIVE_CLAIM_ERROR = (
+    "subscription_holder_inactive",
+    "订阅持有人账号已停用,订阅已暂停;账号重新启用后请先恢复订阅")
+
+
+async def _holder_inactive(db, sub: IntegrationSubscription) -> bool:
+    """H3:订阅者在职判定(认领闸、握手段与停用入口同一谓词)。持有人行
+    缺失或已停用 = 不在职;系统账号(``is_system``,如 ``__platform__``)
+    豁免 —— 它不登录、不受停用面约束(routers/users 对系统用户一律
+    409),名下订阅照常认领。"""
+    from ..models.user import User
+    if not sub.holder_id:
+        return False
+    holder = await db.get(User, sub.holder_id)
+    if holder is None:
+        return True
+    return not holder.is_active and not holder.is_system
+
+
+async def _pause_holder_inactive(
+    db, sub: IntegrationSubscription, tpl: IntegrationTask,
+) -> dict:
+    """H3:持有人已停用的订阅收口(运维态直写,**不提交**):置 paused +
+    ``holder_inactive``、清租约、写 last_error,注册方自己的订阅落
+    ``integration.paused`` 回调行(与 pause_token_instances 同形)。没有
+    运行发生 —— run_status / fail_streak 不动。返回 :func:`_post_commit_
+    effects` 的 summary(时间线与通知由调用方在提交后消费)。"""
+    from ..core.timeutil import iso_utc_z
+    from .webhook_outbox import enqueue_integration_event
+
+    sub.state = "paused"
+    sub.paused_reason = PAUSE_HOLDER_INACTIVE
+    sub.last_error = _HOLDER_INACTIVE_MSG
+    sub.running_since = None
+    await enqueue_integration_event(
+        db, tpl, sub, event_type="integration.paused",
+        fields={"reason": PAUSE_HOLDER_INACTIVE,
+                "message": _HOLDER_INACTIVE_MSG,
+                "at": iso_utc_z(_utcnow())})
+    return {"auto_paused": False, "notify_check": None,
+            "prev_run": sub.run_status or "",
+            "prev_check": sub.check_status or "",
+            "run_ok": False, "pause_reason": PAUSE_HOLDER_INACTIVE}
+
+
+async def _claim_run(db, sub_id: int, *, manual: bool,
+                     holder_paused: list | None = None) -> int | None:
     """认领事务核心(调度与手动同律);返回新建 execution_id 或 None。
 
     手动触发沿用现有 CAS 条件 ``state <> 'running'``(暂停中的订阅可以
     手动启动,暂停原因保留到本轮终态);两者都要求名下无非终态
     Execution —— 每条订阅至多一个非终态 Execution 由本事务保证,
     进程内 _inflight 计数随之退役。
+
+    H3(含 S5):认领前判订阅者在职 —— 持有人已停用的订阅不认领、不建
+    Execution,同事务按 ``holder_inactive`` 暂停,经 ``holder_paused``
+    带回 (subscription_id, template_id, summary);提交与收口归调用方。
     """
     sub = await db.get(IntegrationSubscription, sub_id, with_for_update=True)
     if sub is None:
@@ -177,6 +233,15 @@ async def _claim_run(db, sub_id: int, *, manual: bool) -> int | None:
                 proj_row.status != _Proj.STATUS_ACTIVE:
             return None
         proj_uid = proj_row.project_uid if proj_row is not None else None
+    # H3(含 S5):在职闸排在项目状态闸之后 —— 项目非 active 的订阅维持
+    # idle 交项目管线处置,不在这里改写暂停。已暂停的不覆盖真实成因
+    # (手动路径可从 paused 启动),只有 idle 的在这里落 holder_inactive
+    if await _holder_inactive(db, sub):
+        if sub.state == "idle":
+            summary = await _pause_holder_inactive(db, sub, tpl)
+            if holder_paused is not None:
+                holder_paused.append((sub.id, tpl.id, summary))
+        return None
     sub.state = STATUS_RUNNING
     sub.running_since = now
     ex = Execution(
@@ -212,7 +277,8 @@ async def claim_scheduled(db, limit: int = 10) -> list[tuple[int, int]]:
     """调度认领:返回 (subscription_id, execution_id) 列表(已提交)。
 
     沿用 _claim_due 的到期筛选与短持 advisory lock 语义(调用方
-    scheduler_tick 持锁);worker 经队列认领任务,不直接调用 run_instance。
+    scheduler_tick 持锁);worker 经队列认领任务,由
+    :func:`run_integration_job` 驱动。
     """
     now = _utcnow()
     rows = (await db.execute(
@@ -224,18 +290,26 @@ async def claim_scheduled(db, limit: int = 10) -> list[tuple[int, int]]:
             IntegrationSubscription.next_run_at <= now,
         ).limit(limit))).all()
     claimed: list[tuple[int, int]] = []
+    # H3:本拍按 holder_inactive 暂停的订阅(与认领同一事务提交)
+    holder_paused: list[tuple[int, int, dict]] = []
     for (sub_id,) in rows:
         try:
-            exec_id = await _claim_run(db, sub_id, manual=False)
+            exec_id = await _claim_run(db, sub_id, manual=False,
+                                       holder_paused=holder_paused)
         except Exception as e:  # noqa: BLE001 — 单行失败不波及同批
             logger.warning("integration_dispatch: 认领订阅 %s 失败: %s",
                            sub_id, e)
             await db.rollback()
+            # 回滚连带本批此前未提交的暂停写入,收口登记一并作废
+            holder_paused.clear()
             continue
         if exec_id is not None:
             claimed.append((sub_id, exec_id))
-    if claimed:
+    # H3:有暂停无认领的拍同样提交(此前只在有认领时提交,暂停会随会话丢弃)
+    if claimed or holder_paused:
         await db.commit()
+    for _sid, _tid, _summary in holder_paused:
+        await _post_commit_effects(_sid, _tid, _summary)
     return claimed
 
 
@@ -243,9 +317,19 @@ async def claim_manual(db, sub: IntegrationSubscription) -> int:
     """手动触发认领(路由层已做完可见性/预检闸);返回 execution_id。
 
     抛 :class:`IntegrationClaimError`:``subscription_running`` /
-    ``subscription_has_open_execution`` → 409。
+    ``subscription_has_open_execution`` → 409;持有人已停用 →
+    ``subscription_holder_inactive``(订阅同事务按 holder_inactive 暂停
+    并提交,不建 Execution)。
     """
-    exec_id = await _claim_run(db, sub.id, manual=True)
+    holder_paused: list[tuple[int, int, dict]] = []
+    exec_id = await _claim_run(db, sub.id, manual=True,
+                               holder_paused=holder_paused)
+    if exec_id is None and holder_paused:
+        # H3:持有人已停用 —— 暂停先落库(与调度认领同闸),再给显式答复
+        _sid, _tid, _summary = holder_paused[0]
+        await db.commit()
+        await _post_commit_effects(_sid, _tid, _summary)
+        raise IntegrationClaimError(*_HOLDER_INACTIVE_CLAIM_ERROR)
     if exec_id is None:
         cur = await db.get(IntegrationSubscription, sub.id)
         if cur is not None and cur.state == STATUS_RUNNING and \
@@ -253,6 +337,9 @@ async def claim_manual(db, sub: IntegrationSubscription) -> int:
             raise IntegrationClaimError(
                 "subscription_has_open_execution",
                 "订阅已有未收口的执行,等它收口后再次触发")
+        if cur is not None and await _holder_inactive(db, cur):
+            # H3:已暂停的订阅不改写暂停原因(真实成因保留),只给显式答复
+            raise IntegrationClaimError(*_HOLDER_INACTIVE_CLAIM_ERROR)
         raise IntegrationClaimError(
             "subscription_running", "订阅正在执行中")
     now = _utcnow()
@@ -294,7 +381,9 @@ def request_fingerprint(dto: dict) -> str:
 
 
 # 同意闸族暂停原因(非运行失败):通知走「需要重新确认」直通面
-# (旧 integration_runner._pause_consent_changed 的移植)。
+#(与旧实现的同意闸暂停同口径;旧实现
+# integration_runner._pause_consent_changed 已随 S13 清理删除,本模块
+# 是唯一一份)。
 _CONSENT_PAUSE_REASONS = frozenset({
     "template_changed", "scheme_blocked", "public_template", "made_private",
 })
@@ -314,14 +403,16 @@ class ParseFailure(Exception):
 
 
 async def parse_execution_context(db, sub, tpl, scen) -> dict:
-    """解析不可变 DTO(移植 run_instance 的全部前置闸,锁外执行)。
+    """解析不可变 DTO(集成派发的全部前置闸,锁外执行;本函数是唯一
+    一份 —— 旧实现 ``integration_runner.run_instance`` 已随 S13 清理
+    删除)。
 
-    闸序与既有 run_instance 一致:方案固化 UID → blocked → working →
+    闸序:方案固化 UID → blocked → working →
     webhook 复核 → 成员/可见性 → 同区 → 目标执行权 → 执行配置绑定 →
     同意指纹 → 圈定即承诺 → 预检硬门 → prepare_exec → 行绑定覆盖。
     任一失败抛 :class:`ParseFailure`(调用方按原因收口)。
 
-    与 run_instance 的差别只在产物:不再当场物化 case,而是产出 DTO;
+    产物是 DTO,不当场物化 case;
     秘密(用户名/口令/token)不进 DTO,只记账户引用与 credential_version,
     物化发生在握手成功前的装载段(:func:`load_secrets`)。
     """
@@ -441,7 +532,25 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                         "超出令牌授权范围:" + at_svc.missing_hint(_missing),
                         pause_reason=at_svc.PAUSE_RESOURCE_NOT_ALLOWED)
 
-    # 成员/可见性闸(W0a③ 注释全文见 run_instance;此处同判定)
+    # 成员/可见性闸(闸序移植自旧实现,说明一并搬来,原注释随旧实现删除)。
+    # W0a③:订阅知情同意闸 —— 执行前比对成员可见性与内容指纹,不满足
+    # 即暂停并通知持有人重新确认。0071 起订阅行 holder 非空,闸恒生效。
+    # **AC-50(v2.10 §22 验收矩阵):闸覆盖私有所有者自订阅与普通项目
+    # 其他成员订阅** —— 确认过的对象(内容七要素 + 方案身份 + 七项
+    # 确认输入)变了,owner 也不例外(此前 owner 豁免是 v1.4 §2 旧口径,
+    # 与「旧订阅因 UID 变化保持暂停」冲突,已收口)。
+    # S8:普通项目模板对仍是项目成员的持有人放行(「成员也可以订阅」);
+    # 非成员(被移出项目)按转私有同口径暂停。成员复核不豁免 owner ——
+    # 普通项目模板的属主被移出项目后,自有订阅同样暂停(成员门按持有者
+    # 判,属主身份不替代成员关系)。
+    # UPC M2:私有空间模板(真实容器)与旧私有模板同语义 —— 无成员闸,
+    # 仅空间所有者可执行;转私有前的订阅者(漏网路径)按 made_private
+    # 收口。公共模板走下方公共分支:AC-50(复核 P1 终裁)对属主和非属主
+    # 都禁止直接调度 —— 持有人一律暂停,零派发。
+    # P2.3:非 owner 订阅只在 public 模板上执行。W0a⑤ 的联动暂停只覆盖
+    # 转私有那一刻 idle 的行 —— 运行中订阅跑完回 idle 会被再认领、
+    # missing_credential/auth_failed 暂停的订阅会被凭证复活钩子拉回
+    # 调度;两条漏网路径都在这道闸兜死(联动暂停降级为「提前通知」)。
     _tpl_proj_row = (await db.get(_Proj, tpl.project_id)
                      if tpl.project_id is not None else None)
     _tpl_kind = _tpl_proj_row.kind if _tpl_proj_row else None
@@ -495,7 +604,14 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         logger.warning("integration_dispatch: 模板环境查询失败,按无环境解析:%s", e)
         tpl_env = None
 
-    # W0a③ 同意闸:按订阅行七项确认值重算指纹
+    # W0a③ 同意闸(恒生效):按订阅行自己的七项确认值重算指纹 —— 模板
+    # 建议变化不覆盖确认值、不触发重确认;方案按固化 UID 已在上文解析。
+    # 目标身份按 scen.project_id 解析(目标迁移态与 tpl.project_id 分叉
+    # 时也取真实目标)。指纹的别名地址/凭证默认命中走主会话(指纹投影
+    # 自取):查询失败按失败口径收口(本轮不执行 run=channel —— 不以
+    # 空集算指纹、不跳过比对)。执行注入面(地址③层/carry)由
+    # prepare_exec 独立构建(失败降级语义)—— 指纹与执行是两个关注点,
+    # 失败策略不同(评审 §3.1A 定案)。
     try:
         alias_urls = await _ir._alias_urls_of(db, scen.payload, tpl_env)
     except Exception as e:
@@ -1022,9 +1138,9 @@ async def handshake(db_factory, execution_id: int, attempts: int,
             return HandshakeResult.AUTH_REJECTED, {}
         # 账户行 FOR SHARE 复验 credential_version(按 account_id 升序)
         from ..models.auth_account import AuthAccount
-        from ..models.user import User
-        holder = await db.get(User, sub.holder_id) if sub.holder_id else None
-        if holder is None or not holder.is_active:
+        # H3:在职判定与认领闸同谓词(系统账号豁免)—— 认领后、握手前被
+        # 停用的仍在此拒发,订阅回 idle 后由下一拍认领闸按 holder_inactive 暂停
+        if await _holder_inactive(db, sub):
             return HandshakeResult.AUTH_REJECTED, {}
         for ref in sorted(dto.get("accounts") or [],
                           key=lambda r: int(r.get("account_id") or 0)):
@@ -1216,6 +1332,16 @@ async def _apply_subscription_outcome(
     返回摘要 {auto_paused, notify_check, prev_run, prev_check, run_ok,
     paused_detail} —— 提交后的时间线/通知由 :func:`_post_commit_effects`
     消费。canceled 不计入 fail_streak(计划 3B 取消口径)。
+
+    两类写入在这里分开(S13 迁移旧用例时补回的区分):
+    * 运行结果(含鉴权类失败):写 last_run_at / run_status,按结果累计
+      fail_streak;
+    * 运维态暂停 —— 同意闸族(template_changed / scheme_blocked /
+      public_template / made_private):只写 state / paused_reason /
+      last_error,不动运行结论、不计失败(与认领闸 ``holder_inactive``
+      同口径)。重新确认不清零 fail_streak,记了会提前触发连续失败
+      告警与自动暂停。
+    手动启动前留下的暂停原因「保留到本轮终态」:收口回 idle 时清掉。
     """
     from ..core.timeutil import ensure_aware, iso_utc_z
     from .webhook_outbox import enqueue_integration_event
@@ -1234,6 +1360,7 @@ async def _apply_subscription_outcome(
 
     if run_status == "auth" and pause_reason is None:
         pause_reason = "auth_failed"
+    consent_gate = pause_reason in _CONSENT_PAUSE_REASONS
     if pause_reason:
         sub.state = "paused"
         sub.paused_reason = pause_reason
@@ -1243,10 +1370,12 @@ async def _apply_subscription_outcome(
         sub.next_run_at = None
     else:
         sub.state = "idle"
+        sub.paused_reason = ""      # 本轮终态:启动前的暂停原因到此消费
     sub.running_since = None
-    sub.last_run_at = now
-    sub.run_status = run_status
     sub.last_error = (error or "")[:500]
+    if not consent_gate:
+        sub.last_run_at = now
+        sub.run_status = run_status
 
     if run_status == "ok":
         if check_status != (sub.check_status or ""):
@@ -1264,8 +1393,11 @@ async def _apply_subscription_outcome(
             sub.last_outputs = new_outputs
 
     # canceled/interrupted 不计入 fail_streak(取消是处置;换代收口是
-    # 基础设施事件,不是运行失败 —— 验收 10f:只通知一次且不计入)
-    if run_status == "ok":
+    # 基础设施事件,不是运行失败 —— 验收 10f:只通知一次且不计入);
+    # 同意闸族的运维态暂停同理不计
+    if consent_gate:
+        pass
+    elif run_status == "ok":
         sub.fail_streak = 0
     elif run_status not in ("canceled", "interrupted"):
         sub.fail_streak = (sub.fail_streak or 0) + 1
@@ -1362,23 +1494,33 @@ async def _post_commit_effects(sub_id: int, tpl_id: int, summary: dict) -> None:
             await _ir._record_activity(db, sub, tpl, "integration.check_flipped",
                                        {"from": summary["prev_check"],
                                         "to": sub.check_status})
-        # 通知(口径同旧双通道:同意闸族走「需要重新确认」直通通知
-        # (integration_runner._pause_consent_changed);其余同 _finish:
+        # 通知(口径:同意闸族走「需要重新确认」直通通知;其余同运行收口:
         # auth 立即;streak 每 N 次;自动暂停;结论翻转按 D9 节流)
         auth_notify = run_status == "auth"
         consent_gate = pause_reason in _CONSENT_PAUSE_REASONS
+        # 本轮结果就是同意闸暂停(与「在飞期间被同意闸暂停、本轮照常收口」
+        # 区分:后者不在这里再通知):运维态暂停不改运行结论,run_status
+        # 可能仍是上一轮的值,通知闸按原因本身放行
+        outcome_consent = summary.get("pause_reason") in _CONSENT_PAUSE_REASONS
+        # H3:持有人停用的运维态暂停(认领闸写入)—— 没有运行发生,按原因
+        # 本身通知,不看 run_status(上一轮可能是 ok / auth 的任意值)
+        holder_inactive = pause_reason == PAUSE_HOLDER_INACTIVE
         streak_notify = (
             run_status not in ("ok", "auth", "canceled") and not auto_paused
             and not consent_gate
             and (sub.fail_streak or 0) >= _ir.FAIL_STREAK_NOTIFY
             and (sub.fail_streak or 0) % _ir.FAIL_STREAK_NOTIFY == 0)
         if (auth_notify or streak_notify or auto_paused
-                or notify_check is not None) and sub.holder_id:
+                or notify_check is not None
+                or holder_inactive or outcome_consent) and sub.holder_id:
             try:
                 from .notifications import create_notification
                 if consent_gate:
                     # 同意闸族(非运行失败):通知持有人重新确认
                     title = f"集成任务「{tpl.name}」需要重新确认"
+                    body = error[:200]
+                elif holder_inactive:
+                    title = f"集成任务「{tpl.name}」已暂停"
                     body = error[:200]
                 elif auth_notify and pause_reason in (
                         "token_revoked", "token_invalidated",
@@ -1572,6 +1714,12 @@ async def finalize_execution(
             ex.passed = int(counts.get("passed") or 0)
             ex.failed = int(counts.get("failed") or 0)
             ex.skipped = int(counts.get("skipped") or 0)
+        elif ex.launch_id is None:
+            # 从未签发(解析段闸、模板已不存在等首发前收口):没有运行发生,
+            # 认领时预置的 total_runs=1 只是占位 —— 归零。否则内核按「计数
+            # 对不上」记 ERROR 日志并打 counterDrift 对账标记(S13 迁移旧
+            # 用例时发现:每次解析段闸暂停都触发一次)
+            ex.total_runs = ex.passed = ex.failed = ex.skipped = 0
 
         # unknown 残态清场(先于内核终态写,避免事务中途 autoflush 落
         # 「终态 + unknown」的违约组合):终态行不得留 unknown
@@ -1829,6 +1977,56 @@ async def pause_scheme_blocked_subscriptions(db_factory, scheme_uids) -> int:
         db_factory, sub_ids, reason="scheme_blocked",
         message="运行方案已置待修复(blocked),执行已暂停;"
                 "请在方案修复入口完成修复后重新确认订阅")
+
+
+async def pause_subscriptions_of_deactivated(db: AsyncSession, user_id: int) -> int:
+    """H3:停用入口的订阅收口(routers/users 停用分支调用,**不提交** ——
+    与停用同一事务一笔提交,提交归调用方)。
+
+    暂停该用户名下 ``state == 'idle'`` 的订阅,原因 ``holder_inactive``
+    (恢复路径 = 账号重新启用后本人经「启动」恢复;重新启用不自动复活,
+    行为模型 §2.1)。已暂停 / running 的不动,不覆盖真实成因:注册方
+    实例已由 pause_token_instances 按 token_invalidated 先行处置,在飞的
+    由收口后下一拍认领闸兜底。系统账号豁免(与认领闸同判)。
+
+    时间线 ``integration.paused`` 与一条汇总通知随本事务落库、不另行
+    提交(activity.record / create_notification 缺省会 commit,会把调用
+    方尚未落库的停用写入提前提交)。返回暂停条数。"""
+    from ..models import ActivityEvent
+    from ..models.user import User
+    from .notifications import create_notification
+
+    user = await db.get(User, user_id)
+    if user is None or user.is_system:
+        return 0
+    # 按持有人取本人名下的 idle 订阅(行锁、id 升序,与撤销类写面同序)
+    subs = (await db.execute(
+        select(IntegrationSubscription)
+        .filter_by(holder_id=user_id, state="idle")
+        .order_by(IntegrationSubscription.id)
+        .with_for_update())).scalars().all()
+    paused = 0
+    for sub in subs:
+        tpl = await db.get(IntegrationTask, sub.template_id)
+        if tpl is None:
+            continue   # 模板行缺失:认领闸同样不认领,不动
+        await _pause_holder_inactive(db, sub, tpl)
+        # 时间线行与 _ir._record_activity 同形,但留在本事务(见 docstring)
+        db.add(ActivityEvent(
+            actor_id=sub.holder_id, kind="integration.paused",
+            resource_type="integration", resource_id=str(tpl.id),
+            detail={"name": tpl.name, "reason": PAUSE_HOLDER_INACTIVE}))
+        paused += 1
+    if paused:
+        try:
+            await create_notification(
+                db, user_id=user_id, type_="integration",
+                title=f"账号已停用,{paused} 个集成任务已暂停",
+                body=_HOLDER_INACTIVE_MSG, link="/integrations",
+                commit=False)
+        except Exception:  # noqa: BLE001 — 通知是增强
+            logger.warning("integration_dispatch: notify failed")
+    return paused
 
 
 # ── 恢复窗口任务体(不是盲重跑:按 Execution 状态推进)───────────

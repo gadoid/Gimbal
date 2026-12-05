@@ -1217,10 +1217,11 @@ export interface PrefOut {
   value: Record<string, unknown>
 }
 
-// off 可选值 = NOTIFICATION_TYPES 全集(词表/开关/前端标签三处
-// 同一清单)。S7.4 起 Literal 放宽为裸 str、由 PUT 按词表过滤 ——
-// 存量偏好里的退役类型(share_ref_* 四型)能无损回存(静默滤除),
-// 不再被收窄后的枚举 422 拒收。
+// off 可选值 = 本人可关闭的类型(``switchable_types``:创建期词表 −
+// 授权类;词表/开关/前端标签三处同一清单)。S7.4 起 Literal 放宽为裸
+// str、由 PUT 按清单过滤 —— 存量偏好里的退役类型(share_ref_* 四型)
+// 能无损回存(静默滤除),不再被收窄后的枚举 422 拒收;授权类通知
+// 不可关闭(议题 16),带上同样静默滤除。
 export interface PrefsIn {
   off?: Array<unknown>
 }

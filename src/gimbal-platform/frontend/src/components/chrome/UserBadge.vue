@@ -69,7 +69,10 @@ import { listAccessTokens } from '@/api/access-tokens'
 const auth = useAuthStore()
 const router = useRouter()
 
-const ROLE_LABELS: Record<string, string> = { user: '用户', member: '成员', admin: '管理员' }
+// 文案①:补 super_admin(三级角色 authz W1)—— 缺位时徽章显示原始串
+const ROLE_LABELS: Record<string, string> = {
+  user: '用户', member: '成员', admin: '管理员', super_admin: '超级管理员',
+}
 const role = computed(() => auth.role)
 const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
 

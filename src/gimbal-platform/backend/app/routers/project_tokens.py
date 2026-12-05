@@ -73,6 +73,12 @@ async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
     # 走 _require_manage 的 Admin+ 旁路与凭证面自相矛盾);非成员 404,
     # 成员非管理员 403
     proj = await _load_normal_project(db, project_id)
+    my_role = await _my_role(db, user, proj.id)
+    if my_role is None:
+        raise _bad("not_found", f"project not found: {project_id}", 404)
+    # A5(判序族③): 状态 409 挪到成员判定之后 —— 不可见项目恒 404(修前
+    # 状态闸排在最前,非成员探测 deleting 项目得 409 而非 404,成了
+    # 生命周期探针);可见成员的判定结果不变(409 仍先于角色 403)
     # 0076(§13.1:Deleting 起禁止新写入):删除管线期管理面封闭
     # (deleting / delete_failed;quiesce 已撤权,本闸兜入口与撤权间
     # 的窗口与直写布景)
@@ -80,11 +86,9 @@ async def _manage_gate(db: AsyncSession, user, project_id: int) -> Project:
                        Project.STATUS_DELETE_FAILED):
         raise _bad("project_not_active", "项目正在删除流程中,管理面已封闭",
                    409)
-    my_role = await _my_role(db, user, proj.id)
-    if my_role == "admin":
+    # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
+    if my_role == ProjectMember.ROLE_ADMIN:
         return proj
-    if my_role is None:
-        raise _bad("not_found", f"project not found: {project_id}", 404)
     raise _bad("not_project_admin", "只有项目管理员能维护项目令牌", 403)
 
 

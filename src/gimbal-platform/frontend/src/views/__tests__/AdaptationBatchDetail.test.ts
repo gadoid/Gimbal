@@ -5,7 +5,9 @@
  *   - 无能力直入 → getBatch 403 capability_forbidden → 「仅管理员」占位
  *     (§8;authz W8 按 code 分发:其他 403 不误占 —— dev-plan 测试项);
  *   - 合并:selection → 种子 → 构造成功后 skip 两条源 op;取消 → 清种子;
- *   - 回滚:确认 → rollbackBatch → restored/conflicts 面板。
+ *   - 回滚:确认 → rollbackBatch → restored/conflicts 面板;
+ *   - 分层 carry 批的操作面(清理 1e):项目层批落在本人的私有空间 → 属主
+ *     有操作面;不是本人空间、也不是项目管理员 → 只读视图。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -18,6 +20,10 @@ import * as api from '@/api/adaptations'
 import * as confirmModule from '@/utils/confirmAction'
 import { ApiError } from '@/api/http'
 import * as scenarioApi from '@/api/scenario-composer'
+import * as projectsApi from '@/api/projects'
+
+// 工作台另查一次本人私有空间来定操作面;缺省空,分层用例按需给值
+vi.mock('@/api/projects', () => ({ listProjects: vi.fn() }))
 
 const scenario = {
   meta: { scenarioId: 'sc-1', name: 'T', module: 'order', priority: 1,
@@ -90,6 +96,7 @@ describe('AdaptationBatchDetail', () => {
     vi.restoreAllMocks()
     vi.spyOn(api, 'getBatch').mockResolvedValue(detail)
     vi.spyOn(scenarioApi, 'getScenario').mockResolvedValue(scenario)
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([])
   })
 
   it('头部 + ops 按状态渲染:pending 有操作组,conflict 只显示状态', async () => {
@@ -203,6 +210,54 @@ describe('AdaptationBatchDetail', () => {
     // 报告对话框经 Portal 渲染 → body 断言
     expect(document.body.textContent).toContain('sc-1')
     expect(document.body.textContent).toContain('恢复写入被拒,已跳过')
+    w.unmount()
+  })
+
+  it('分层 carry 批:项目层批落在本人的私有空间 → 属主有操作面(清理 1e)', async () => {
+    login(false)                       // 无 ops.write
+    useAuthStore().projects = []       // 私有空间不在 auth.projects 里
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      { id: 77, name: '我的空间', kind: 'private', isDefault: true,
+        role: null } as never,
+    ])
+    vi.spyOn(api, 'getBatch').mockResolvedValue({
+      ...detail, carryScope: 'project', carryScopeId: 77,
+    })
+    const w = await mountPage()
+
+    expect(w.find('[data-action="construct"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('只读视图')
+    expect(w.findAll('.op-row')[0].findAll('.op-action').length).toBeGreaterThan(0)
+    w.unmount()
+  })
+
+  it('分层 carry 批:项目层批不是本人空间、也不是项目管理员 → 只读视图', async () => {
+    login(false)
+    useAuthStore().projects = []
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      { id: 88, name: '别的项目', kind: 'normal', role: null } as never,
+    ])
+    vi.spyOn(api, 'getBatch').mockResolvedValue({
+      ...detail, carryScope: 'project', carryScopeId: 77,
+    })
+    const w = await mountPage()
+
+    expect(w.find('[data-action="construct"]').exists()).toBe(false)
+    expect(w.text()).toContain('只读视图')
+    w.unmount()
+  })
+
+  it('分层 carry 批:项目层批的本项目管理员 → 有操作面(既有口径)', async () => {
+    login(false)
+    useAuthStore().projects = [
+      { id: 5, name: 'P', kind: 'normal', role: 'admin' }]
+    vi.spyOn(api, 'getBatch').mockResolvedValue({
+      ...detail, carryScope: 'project', carryScopeId: 5,
+    })
+    const w = await mountPage()
+
+    expect(w.find('[data-action="construct"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('只读视图')
     w.unmount()
   })
 })

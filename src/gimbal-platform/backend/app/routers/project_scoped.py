@@ -373,8 +373,16 @@ async def create_project_exec_config(
     """项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一
     归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带
     ``scope``/``projectId`` → schema 422 指路(切片 12 随全局
-    scope=project 退役)。"""
+    scope=project 退役)。创建门 = 修改门(项目管理员;私有空间属主)。"""
     await _project_config(db, user, project_id, write=True)
+    # S6(实现评审): 创建面补角色判定 —— 复用修改门的 _project_gate(write=True)
+    # 角色段(normal = 项目管理员;private = 属主)。可见性/能力/状态已由
+    # 上行 _project 判过,此处补的是角色段与锁内状态复查。修前创建面无
+    # 角色判定:只读成员可建,且 isDefault=true 会先清掉项目现有默认位
+    # (create_exec_config_core 内的 _clear_default)
+    from .exec_configs import _project_gate as _role_gate
+
+    await _role_gate(db, user, project_id, write=True)
     from .exec_configs import create_exec_config_core as _core
 
     return await _core(body=body, user=user, db=db, principal_id=None,
@@ -483,8 +491,9 @@ async def _carry_scope(
 
         role = (await db.execute(select(ProjectMember.role).where(
             ProjectMember.project_id == proj.id,
-            ProjectMember.user_id == user.id))).scalar_one_or_none()
-        if role != "admin":
+                ProjectMember.user_id == user.id))).scalar_one_or_none()
+        # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
+        if role != ProjectMember.ROLE_ADMIN:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 detail={"code": "not_project_admin",

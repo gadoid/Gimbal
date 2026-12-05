@@ -8,6 +8,9 @@
    重新确认恢复;存量订阅实例迁移后照跑(钉 0038 的 visibility=
    'public' 双条件改写 —— 只改 identity_mode 的话闸内
    visibility != public → made_private 会暂停全部订阅,评审 R1)。
+   运行闸用例走活路径(真实认领 → worker 任务体,闸在
+   integration_dispatch 解析段命中收口;驱动面见
+   tests/test_cleanup_s13_live_path_gates.py),并断言零派发。
 ③ 平台模板维护口径:__platform__ 持有、Admin+(ops.write)维护;恒
    公共;维护面不外溢到他人的个人公共模板。
 """
@@ -20,9 +23,20 @@ from app.core import db as db_module
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
 from app.models.user import User
-from app.services import integration_runner as ir
 from tests.helpers import make_draft, register_and_login, mk_normal_project
-from tests.test_integration_consent_fixes import ANCHORED_STEPS, FULLS, _subscribe
+from tests.test_cleanup_s13_live_path_gates import (
+    PAUSE_PUBLIC_TEMPLATE,
+    arm_zero_dispatch,
+    assert_gate_paused,
+    assert_zero_dispatch,
+    drive_live,
+)
+from tests.test_integration_consent_fixes import (
+    ANCHORED_STEPS,
+    FULLS,
+    _run_task,
+    _subscribe,
+)
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401 — 模块级导入即 fixture 注册
     PlateMock, plate_mock,
 )
@@ -133,7 +147,7 @@ async def _mk_platform_template(client: AsyncClient, plate_mock: PlateMock,
 
 class TestPlatformTemplateSubscription:
     async def test_template_change_pauses_and_reconfirm_revives(
-            self, client: AsyncClient, plate_mock: PlateMock):
+            self, client: AsyncClient, plate_mock: PlateMock, monkeypatch):
         """属主改模板 → 实例暂停 template_changed → 重新确认(新指纹)
         恢复执行(AC-50 新模型:普通项目模板成员订阅;公共模板直订已拒)。"""
         plate_mock.fulls.update(FULLS)
@@ -167,10 +181,12 @@ class TestPlatformTemplateSubscription:
                                headers=h_own, json={"triggerCron": "*/10 * * * *"})
         assert r.status_code == 200, r.text
 
-        await ir.run_instance(inst.id)
-        inst = await _inst(tid, uid_sub)
-        assert inst.state == "paused"
-        assert inst.paused_reason == "template_changed"
+        # 活路径:到期的订阅者实例被调度认领,任务体在解析段撞同意闸
+        probe = await arm_zero_dispatch(monkeypatch)
+        ex_id, _ = await drive_live(inst.id, scheduled=True)
+        await assert_gate_paused(ex_id, inst.id, reason="template_changed")
+        # 同一拍属主自有实例也被认领:只断言订阅者这一次执行零派发
+        assert_zero_dispatch(probe, ex_id)
 
         # 重新确认(取新摘要指纹再订阅)→ 恢复
         r = await _subscribe(client, h_sub, tid)
@@ -179,7 +195,7 @@ class TestPlatformTemplateSubscription:
         assert inst.state == "idle" and inst.paused_reason == ""
 
     async def test_legacy_instance_keeps_running_after_migration(
-            self, client: AsyncClient, plate_mock: PlateMock):
+            self, client: AsyncClient, plate_mock: PlateMock, monkeypatch):
         """R1 钉(AC-50 修订):0038 双条件改写(personal ∧ public)后,
         存量订阅实例不触发 made_private(那正是只改 identity_mode 的
         事故形态)—— 但公共模板直订/直调已按 AC-50 收口:非属主持有行
@@ -200,12 +216,17 @@ class TestPlatformTemplateSubscription:
         inst = await _inst(tid, uid_sub)
         assert inst is not None
 
-        await ir.run_instance(inst.id)
-        inst = await _inst(tid, uid_sub)
+        # 活路径:legacy 行(无 due)走手动认领的同一步 → 任务体解析段
+        # 撞成员 / 可见性闸的公共分支
+        probe = await arm_zero_dispatch(monkeypatch)
+        ex_id, _ = await drive_live(inst.id)
+        sub = await assert_gate_paused(
+            ex_id, inst.id, reason=PAUSE_PUBLIC_TEMPLATE)
+        assert_zero_dispatch(probe, ex_id)
         # 不按 made_private 误伤(R1 visibility 改写钉);AC-50 闸收口
-        assert inst.paused_reason != "made_private"
-        assert inst.paused_reason == "public_template"
-        assert inst.paused_reason != "template_changed"
+        assert sub.paused_reason != "made_private"
+        assert sub.paused_reason == "public_template"
+        assert sub.paused_reason != "template_changed"
 
 
 # ── ③ 平台模板维护口径(__platform__ 持有、Admin+ 维护)────────────
@@ -341,8 +362,11 @@ async def test_subscriber_run_strips_dataset_sensitive_columns(
         return orig(payload, row, *a, **kw)
 
     monkeypatch.setattr(run_prepare, "compose_scenario", _spy)
-    await ir.run_instance(inst.id)
+    # 活路径:订阅者手动触发(202)→ 假执行器走完握手 / 消费 / 收口;
+    # 合成点在任务体解析段(parse_execution_context 末尾)
+    await _run_task(client, h_sub, tid, monkeypatch, executor=True)
     inst = await _inst(tid, await _uid("c2_dss"))
+    assert (inst.state, inst.run_status) == ("idle", "ok")
     assert inst.paused_reason != "template_changed"   # 指纹未漂移
     assert seen, "未走到合成"
     assert seen[-1].get("amount") == 3
@@ -389,15 +413,20 @@ async def test_subscriber_run_product_has_no_author_credentials(
 
     plate_mock.behaviour = "echo"
     products: list[dict] = []
-    orig = ir.materialize_run_copy
+    # 活路径的物化点在 dispatch 握手段(_post_body,函数级导入自
+    # run_materialize)—— 包装真实现,捕获最终物化产物
+    from app.services import run_materialize as _rm
+    orig = _rm.materialize_run_copy
 
     def _spy(*a, **kw):
         out = orig(*a, **kw)
         products.append(out)
         return out
 
-    monkeypatch.setattr(ir, "materialize_run_copy", _spy)
-    await ir.run_instance(inst.id)
+    monkeypatch.setattr(_rm, "materialize_run_copy", _spy)
+    await _run_task(client, h_sub, tid, monkeypatch, executor=True)
     assert products, "未走到物化"
+    inst = await _inst(tid, await _uid("c2_fps"))
+    assert (inst.state, inst.run_status) == ("idle", "ok")
     dumped = json.dumps(products[-1], default=str)
     assert secret not in dumped and "author-acct" not in dumped

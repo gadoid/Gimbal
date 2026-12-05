@@ -25,6 +25,8 @@ AUDIT_ACTIONS = (
     "environment.write",  # 环境建/改/删(authz W9-3)
     # I4(集成线 v2 §3.2):外部目录只读标记 admin 写(误标 = 平台账号
     # 可能执行写操作,须留痕)
+    # 审计与通知词表:legacy —— external_endpoints 表已于迁移 0029 删除,
+    # 全仓无人再发射;保留供历史行按 chip 过滤(见 AUDIT_ACTIONS_LEGACY)
     "external_endpoint.query_safe",
     # (authz W3 死键退役,同 A3 先例:share.admin_revoke /
     # scenario.admin_delete / scenario.admin_publish / suite.admin_delete /
@@ -32,6 +34,7 @@ AUDIT_ACTIONS = (
     "suite.admin_unpublish",  # admin 下架公共 suite 本体(§10;表 B steward)
     # ── 横向件补全 ──────────────────────────────
     # admin-only 特权写:平台凭证直接决定全体平台模式集成任务的认证面
+    # 审计与通知词表:legacy —— 平台凭证面已退役,全仓无人再发射
     "integration.credential.write",  # 平台凭证登记/删除(admin)
     # admin 越属主的可见性变更(表 B steward:下架公共对象)—— 属主
     # 自操作不记(只记越属主那一半)
@@ -80,6 +83,49 @@ AUDIT_ACTIONS = (
     "project.archived",             # 归档(active → archived,§13.1)
     "project.restored",             # 恢复归档(archived → active)
     "project.default_switched",     # 默认私有空间切换(§4)
+    # ── 审计与通知词表(实现评审 E.5):以下 19 个动作一直在发射,此前没
+    # 登记 —— 审计页过滤 chip 里点选不到。词表与发射点的双向一致性由
+    # tests/test_cleanup_n_audit_notification_vocab.py 对 app/ 源码求值把守──
+    # 项目生命周期与成员(资源 = project;经 routers/projects.py::_audit)
+    "project.created",              # 创建项目
+    "project.patched",              # 改名 / 改描述
+    "project.settings_patched",     # 改项目设置(默认环境)
+    "project.member_added",         # 添加成员
+    "project.member_role_changed",  # 成员改角色
+    "project.member_removed",       # 移除成员
+    # 项目删除状态机(切片 4):入口严格审计 + 管线逐步审计 + 主审计;管线步的
+    # actor = project-disposal,只记 id 与计数
+    "project.delete_started",       # 进入 deleting(入口事务段)
+    "project.disposal",             # 管线各步
+    "project.deleted",              # 物理删除完成后的主审计
+    # 平台注册面:服务注册表与环境部署地址写(资源 = service / instance /
+    # service_instance / deployment;detail.fn / detail.op 记具体写面)
+    "service_registry.write",
+    "deployment.write",
+    # 套件复制(POST /suites/{id}/fork):按来源三选一,资源 = 原套件
+    "suite.public_fork",            # 复制公共套件
+    "suite.owner_fork",             # 属主自复制
+    "suite.project_fork",           # 项目成员复制项目套件
+    # 令牌处置:删项目 / 删用户时连带删除访问令牌(严格审计同事务,直接
+    # db.add(AuditLog) 不经 record)
+    "token.dispose",
+    # 集成执行的收口留痕(actor = system / 处置人;资源 = execution /
+    # integration_subscription)
+    "integration.manual_disposition",          # 人工处置,收口为 interrupted
+    "integration.unknown_outcome_auto_closed", # unknown_outcome 随换代自动收口
+    "integration.subscription_reconciled",     # idle 订阅却有未结执行的纠正
+    # 引用分享退场(ADR-0003 #20):一次性升级转换工具
+    # services/share_ref_retire.py 发射(有意不接线),照常登记
+    "share_ref.retire",
+)
+
+# 审计与通知词表(实现评审 E.5):登记但全仓无人发射的 legacy 动作 —— 对应的
+# 表 / 面已退役,不再有新行。不从 AUDIT_ACTIONS 摘除:历史行仍可按 chip
+# 过滤,前端 auditText 的标签与详情模板也还在引用。一致性测试据此放行
+# 「无发射点」,并要求 legacy 项一旦重新有发射点就从这里移除。
+AUDIT_ACTIONS_LEGACY = (
+    "external_endpoint.query_safe",  # external_endpoints 表已于迁移 0029 删除
+    "integration.credential.write",  # 平台凭证面已退役
 )
 
 

@@ -94,18 +94,20 @@ async def ensure_can_create_in_project(
     db: AsyncSession, user_id: int, project_id: int,
 ) -> "Project":
     """项目内新建门(UPC M2:三 kind 统一口径,资源创建目标解析的单
-    校验点):项目须存在(404)、状态 active(§13.1 归档起禁止新写入,
-    409)、公共项目 422(内容进公共项目只有「发布」一条路)、private
-    仅所有者(非所有者 404 不泄露存在性)、normal 须可写成员(非成员
-    404;项目用户只读 403,D1:Admin+ 不旁路)。返回校验过的项目行。"""
+    校验点):项目须存在(404)、公共项目 422(内容进公共项目只有
+    「发布」一条路;public 全员可见、恒 active)、**可见性先行**
+    (private 仅所有者 / normal 须成员,非所有者与非成员 404 不泄露
+    存在性)、状态 active(§13.1 归档起禁止新写入,409)、normal 须
+    可写成员(项目用户只读 403,D1:Admin+ 不旁路)。返回校验过的项目行。"""
     proj = await db.get(Project, project_id)
     if proj is None:
         raise ProjectCreateDenied(404, "not_found",
                                   f"project not found: {project_id}")
-    if proj.status != Project.STATUS_ACTIVE:
-        raise ProjectCreateDenied(
-            409, "project_not_active",
-            f"项目状态为 {proj.status},禁止新写入(§13.1)")
+    # A5(判序族②): 可见性判定先于状态判定 —— 本闸被 9 处调用,其中 5 个
+    # 入口(account_combos / integration / scenario_import / asset_package
+    # 等)不经 _project 门;修前状态 409 排在最前,非成员/非属主探测
+    # archived 项目得 409 而非 404(存在性探针)。public 全员可见(恒
+    # active),类型判定照旧先行
     if proj.kind == Project.KIND_PUBLIC:
         raise ProjectCreateDenied(
             422, "public_project_create_forbidden",
@@ -117,11 +119,17 @@ async def ensure_can_create_in_project(
         if relation_of_project(proj, user_id) != "owner":
             raise ProjectCreateDenied(404, "not_found",
                                       f"project not found: {project_id}")
+    else:
+        role = (await my_project_roles(db, user_id)).get(project_id)
+        if role is None:
+            raise ProjectCreateDenied(404, "not_found",
+                                      f"project not found: {project_id}")
+    if proj.status != Project.STATUS_ACTIVE:
+        raise ProjectCreateDenied(
+            409, "project_not_active",
+            f"项目状态为 {proj.status},禁止新写入(§13.1)")
+    if proj.kind == Project.KIND_PRIVATE:
         return proj
-    role = (await my_project_roles(db, user_id)).get(project_id)
-    if role is None:
-        raise ProjectCreateDenied(404, "not_found",
-                                  f"project not found: {project_id}")
     if role not in ProjectMember.WRITER_ROLES:
         # M2b Q1:项目用户只读 + 执行(项目可见,无写权 → 403)
         raise ProjectCreateDenied(

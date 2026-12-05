@@ -236,12 +236,94 @@ class _OpConflict(ValueError):
     """可预期冲突(C5 寻址失败等)—— 归并进 op 的 conflict 捕获路径。"""
 
 
-async def apply_op(db: AsyncSession, op_id: int) -> dict:
+def _require_ops_write_if_mismatched(
+    batch: AdaptationBatch, op_type: str, operator,
+) -> None:
+    """S3(实现评审): op 族须与批次 kind 对应 —— CARRY_OPS 挂 carry 值表批,
+    场景 / 数据集 op 挂场景类批(cross_line / correction)。错挂要求
+    ops.write(场景批是 Admin+ 的运维面,方案 2.1):项目层批的项目管理员
+    只有 carry 批的访问权,不得借 apply 的 store 直写改场景 / 数据集
+    (全程不过表 B)。``operator`` 缺省按无能力处理(fail-closed)。"""
+    if (batch.kind == "carry") != (op_type in CARRY_OPS):
+        from ..core.deps import capability_error
+        from ..routers._ownership import has_capability
+
+        if not has_capability(operator, "ops.write"):
+            raise capability_error("ops.write")
+
+
+async def _ensure_project_active(
+    db: AsyncSession, project_id: int | None,
+) -> None:
+    """A3(实现评审): 归档 / 删除态项目冻结适配写入(§13.1 改内容)。
+    ``project_id`` 为 None = 写目标不落项目(个人层值表 / 实体已不存在),
+    不设闸。抛 ValueError ``project_not_active``(路由映射 409,与 zone
+    创建闸同码)。"""
+    if project_id is None:
+        return
+    from ..models.project import Project
+
+    proj = await db.get(Project, project_id)
+    if proj is None or proj.status != Project.STATUS_ACTIVE:
+        raise ValueError(
+            f"project_not_active: 项目状态为 "
+            f"{proj.status if proj is not None else '已删除'},"
+            "归档起禁止适配写入(§13.1)")
+
+
+async def _carry_scope_project_id(
+    db: AsyncSession, batch: AdaptationBatch,
+) -> int | None:
+    """carry 批写目标的容器项目:公共层批(作用域 NULL)= 公共项目;项目层
+    批 = 作用域项目;个人层批无项目(None)。未种子公共项目的防御值 0
+    同按 None。"""
+    sc = carry_scope_of(batch)
+    if sc is None:
+        return (await carry_store.public_scope(db))[1] or None
+    return sc[1] if sc[0] == "project" else None
+
+
+async def _op_project_id(
+    db: AsyncSession, op: AdaptationOp, batch: AdaptationBatch,
+) -> int | None:
+    """op 写目标的容器项目:carry 值表 op 同批次作用域;场景 / 数据集 op =
+    寻址场景所属项目(数据集随父场景,一致性由 _apply_dataset_op 把关)。
+    寻址实体已不存在 → None(既有 not_found / conflict 路径报告)。"""
+    if op.op_type in CARRY_OPS:
+        return await _carry_scope_project_id(db, batch)
+    if not op.scenario_id:
+        return None
+    row = await scenario_store.get_row(db, op.scenario_id)
+    return row.project_id if row is not None else None
+
+
+async def _snapshot_project_id(
+    db: AsyncSession, snap: AdaptationSnapshot, batch: AdaptationBatch,
+) -> int | None:
+    """回滚实体的容器项目(A3 判定面):carry_* 同 _carry_scope_project_id;
+    dataset = 父场景所属项目;scenario / scenario_copy(回滚 = 删副本)=
+    场景所属项目。实体已不存在 → None(既有 conflict 路径报告)。"""
+    if snap.entity_type in ("carry_binding", "carry_default"):
+        return await _carry_scope_project_id(db, batch)
+    if snap.entity_type == "dataset":
+        d = await data_set_store.get_row(db, snap.entity_id)
+        if d is None:
+            return None
+        row = await scenario_store.get_row(db, d.scenario_id)
+    else:
+        row = await scenario_store.get_row(db, snap.entity_id)
+    return row.project_id if row is not None else None
+
+
+async def apply_op(db: AsyncSession, op_id: int, *, operator=None) -> dict:
     """应用一条 pending op;applied 重放幂等返回终态。
 
     * applied → 原样返回(幂等);
     * conflict/skipped → ValueError("op_not_applicable");
     * 批次非 open/applying → ValueError("batch_not_active");
+    * 写目标所属项目非 active → ValueError("project_not_active",A3);
+      op 族与批次 kind 错挂且无 ops.write → 403 capability_forbidden(S3,
+      ``operator`` 缺省按无能力处理);
     * 应用走既有 store(scenario_store/data_set_store)—— 倒排索引同事务
       维护、调色板校验天然生效;
     * store 抛 KeyError/ValueError(实体消失、调色板 422…)→ db.rollback
@@ -261,6 +343,13 @@ async def apply_op(db: AsyncSession, op_id: int) -> dict:
     batch = await _get_batch(db, op.batch_id)
     if batch.status not in ("open", "applying"):
         raise ValueError(f"batch_not_active: {batch.status}")
+    # S3(实现评审): 存量 op 应用时同闸(D5 同款)—— 修复前已挂上 carry 批的
+    # 场景 / 数据集 op,项目层批的项目管理员不得再应用
+    _require_ops_write_if_mismatched(batch, op.op_type, operator)
+    # A3(实现评审): apply 经 store 直写不走 can(),归档冻结须在落库前
+    # 按写目标所属项目判(§13.1)。置于 conflict 捕获之外:状态冲突是
+    # 请求级拒绝(路由 409),不是 op 的 conflict
+    await _ensure_project_active(db, await _op_project_id(db, op, batch))
 
     payload = {**(op.payload or {})}
     carry_change: "tuple[str | None, dict, dict] | None" = None
@@ -422,6 +511,10 @@ async def _apply_scenario_op(
         # 重铸回落 default {} 把存量条目静默清空。回滚路径走
         # model_validate(before)(payload 快照),已安全。
         assertion_registry=(row.payload or {}).get("assertion_registry") or {},
+        # 适配清空 ui(实现评审): 同款透传 — store.update 对 ui 没有
+        # param_slots 那样的缺键保留,不带即把存量 ui.fieldStates 清空
+        # (该状态参与同意指纹)
+        ui=(row.payload or {}).get("ui") or {},
     ))
     if op.op_type == "renameVar":
         # 联动:该场景全部数据集列改名(场景先落库 → 调色板已含新键)
@@ -446,6 +539,12 @@ async def _apply_dataset_op(db: AsyncSession, op: AdaptationOp, payload: dict) -
     d = await data_set_store.get_row(db, op.dataset_id)
     if d is None:
         raise KeyError(f"data_set_not_found: {op.dataset_id}")
+    # S3(实现评审): 范围闸查的是调用方自选的 op.scenario_id,写目标却是
+    # dataset_id —— 父场景须与寻址场景一致,否则他人的私有数据集也能改到
+    if d.scenario_id != op.scenario_id:
+        raise ValueError(
+            f"dataset_scenario_mismatch: 数据集 {op.dataset_id} 属于场景 "
+            f"{d.scenario_id},不在 op 寻址的场景 {op.scenario_id} 内")
     rows = apply_to_rows(copy.deepcopy(d.rows or []), {"op": op.op_type, **payload})
     await data_set_store.update(db, op.dataset_id, DataSetDraft(
         name=d.name, description=d.description, rows=rows,
@@ -644,6 +743,18 @@ async def rollback_batch(db: AsyncSession, batch_id: str,
             AdaptationSnapshot.batch_id == batch_id
         ).order_by(AdaptationSnapshot.id)
     )).scalars().all()
+
+    # A3(实现评审): 回滚同样是 store 直写(还原场景 / 数据集 / 值表,删
+    # 副本),不走 can() —— 落库前按各实体所属项目判状态;任一实体落在
+    # 冻结项目即整批 409(不部分还原)。实体已不存在的跳过,交下方
+    # conflict 路径报告
+    target_pids: set[int] = set()
+    for snap in snapshots:
+        pid = await _snapshot_project_id(db, snap, batch)
+        if pid is not None:
+            target_pids.add(pid)
+    for pid in sorted(target_pids):
+        await _ensure_project_active(db, pid)
 
     restored: list[dict] = []
     conflicts: list[dict] = []
@@ -934,19 +1045,29 @@ async def list_batches_for_owner(
             AdaptationBatch.carry_scope == "user",
             AdaptationBatch.carry_scope_id == owner_id)
     )).scalars())
-    from ..models.project import ProjectMember
+    from ..models.project import Project, ProjectMember
+    from ..services.project_access import visible_projects_clause
 
     admin_pids = (await db.execute(
         select(ProjectMember.project_id).where(
             ProjectMember.user_id == owner_id,
             ProjectMember.role == ProjectMember.ROLE_ADMIN)
     )).scalars().all()
-    if admin_pids:
+    # 私有空间不落成员行,属主即其项目层 carry 批的管理人(与批次访问门
+    # routers/adaptations._may_manage_scope_project 同口径)。所有权过滤走
+    # 可见性谓词单点:对私有空间,可见即属主。
+    own_space_ids = (await db.execute(
+        select(Project.id).where(
+            Project.kind == Project.KIND_PRIVATE,
+            visible_projects_clause(owner_id))
+    )).scalars().all()
+    manage_pids = sorted(set(admin_pids) | set(own_space_ids))
+    if manage_pids:
         hit |= set((await db.execute(
             select(AdaptationBatch.batch_id).where(
                 AdaptationBatch.kind == "carry",
                 AdaptationBatch.carry_scope == "project",
-                AdaptationBatch.carry_scope_id.in_(admin_pids))
+                AdaptationBatch.carry_scope_id.in_(manage_pids))
         )).scalars())
     if not hit:
         return [], 0
@@ -973,13 +1094,14 @@ async def get_batch_detail(
 async def create_op(
     db: AsyncSession, batch_id: str, *,
     op_type: str, scenario_id: str | None,
-    dataset_id: str | None, payload: dict,
+    dataset_id: str | None, payload: dict, operator=None,
 ) -> dict:
     """人工补一条 op(renameVar / 数据集 op / carry 值表 op,§5.4/§7)。
 
     仅批次 open(尚未应用任何 op)时可加 —— 此时现场补录的快照就是
     真 before 像;payload 剥掉可能的 "op" 键(类型在 op_type 列)。
-    CARRY_OPS 免 scenario_id(值表 op 无场景落点,D1)。
+    CARRY_OPS 免 scenario_id(值表 op 无场景落点,D1)。op 族与批次 kind
+    错挂要求 ``operator`` 有 ops.write(S3,缺省按无能力处理)。
     """
     if op_type not in ALL_OPS:
         raise ValueError(f"bad_op_type: {op_type} not in {ALL_OPS}")
@@ -993,11 +1115,15 @@ async def create_op(
         raise ValueError(f"op_needs_dataset: {op_type} requires datasetId")
     elif not scenario_id:
         raise ValueError(f"op_needs_scenario: {op_type} requires scenarioId")
+    batch = await _get_batch(db, batch_id)
+    # S3(实现评审): op 族闸先于场景寻址 —— 无权者(项目层批的项目管理员)
+    # 把场景 / 数据集 op 挂上 carry 批即拒,且不得借下方私有场景分支
+    # (属主通知)确认他人场景存在
+    _require_ops_write_if_mismatched(batch, op_type, operator)
     if op_type not in CARRY_OPS:
         # authz D5:批次只改公共场景;私有场景通知属主自行适配
         await _ensure_batch_scope(db, scenario_id, batch_id=batch_id,
                                   op_type=op_type, notify=True)
-    batch = await _get_batch(db, batch_id)
     if batch.status != "open":
         raise ValueError(
             f"batch_not_active: {batch.status} (ops can only be added while open)"
@@ -1933,6 +2059,20 @@ async def notify_cross_owner(
         select(IntegrationTask).where(
             IntegrationTask.scenario_id == scenario_id)
     )).scalars().all()
+    # 通知段必抛(实现评审): 0071 拆表后 IntegrationTask 没有 holder_id 列
+    # —— 原 task.holder_id 必抛 AttributeError,被提交侧吞掉,订阅方一条
+    # 也收不到。持有人改查订阅行,按模板一次取齐
+    from app.models.integration_subscription import IntegrationSubscription
+
+    holders_by_task: dict[int, set[int]] = {}
+    if tasks:
+        holders_rows = (await db.execute(
+            select(IntegrationSubscription.template_id,
+                   IntegrationSubscription.holder_id).where(
+                IntegrationSubscription.template_id.in_(
+                    [t.id for t in tasks])))).all()
+        for tpl_id, holder_id in holders_rows:
+            holders_by_task.setdefault(tpl_id, set()).add(holder_id)
 
     # 3. 逐所有者发通知（同一人只收一条）
     sent = 0
@@ -1952,8 +2092,12 @@ async def notify_cross_owner(
             sent += 1
 
     for task in tasks:
-        owner = task.holder_id or task.owner_id
-        if owner and owner not in notified:
+        # 订阅持有人逐个通知;无订阅的模板回落属主(原「持有人,缺省属主」语义)
+        owners = holders_by_task.get(task.id) or (
+            {task.owner_id} if task.owner_id else set())
+        for owner in sorted(owners):
+            if owner in notified:
+                continue
             await create_notification(
                 db, user_id=owner,
                 type_="scenario.version_change",

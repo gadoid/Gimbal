@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..core.timeutil import iso_utc_z
+from ..models.project import Project
 from ..models.project_promotion import ProjectPromotion
 from ..services import audit as audit_svc
 from ..services import notifications as notify_svc
@@ -100,6 +101,22 @@ async def _load_promo(db: AsyncSession, promo_id: int) -> ProjectPromotion:
     return promo
 
 
+async def _require_active_project(db: AsyncSession, project_id: int) -> None:
+    """A3(归档冻结): 加入申请的发起与批准 = 往项目里写内容(场景副本 /
+    Carry 采纳值 / 授权行 / 申请行),项目须 active(§13.1;与创建闸同码
+    ``project_not_active``,409)。驳回与撤回是收缩类动作,不设此门。"""
+    proj = await db.get(Project, project_id)
+    if proj is None:
+        raise HTTPException(404, detail={
+            "code": "not_found",
+            "message": f"project not found: {project_id}"})
+    if proj.status != Project.STATUS_ACTIVE:
+        raise HTTPException(409, detail={
+            "code": "project_not_active",
+            "message": f"项目状态为 {proj.status},归档起禁止发起或批准"
+                       "加入项目申请"})
+
+
 @router.post("/projects/{project_id}/promotions/analyze")
 async def analyze(
     user: CurrentUser, db: DbSession, project_id: int, body: AnalyzeIn,
@@ -117,6 +134,11 @@ async def create_promotion(
     user: CurrentUser, db: DbSession, project_id: int, body: CreateIn,
 ) -> dict:
     """发起加入:无冲突 → 立即复制(copied);有冲突 → pending 申请。"""
+    # A3(归档冻结): 补项目状态门 —— 成员门先行(非成员 404 / 只读成员
+    # 403 不变),其后判项目状态:归档 / deleting 一律 409,直通复制与
+    # pending 申请两条路径一并冻结(修前两路都不查项目状态)
+    await require_member(db, project_id, user.id, writable=True)
+    await _require_active_project(db, project_id)
     try:
         analysis = await analyze_promotion(
             db, kind=body.kind, source_id=body.sourceId,
@@ -227,6 +249,10 @@ async def approve_promotion(
     项目层(合并写)。decisions 须覆盖全部冲突路径。"""
     promo = await _load_promo(db, promo_id)
     await require_project_admin(db, promo.project_id, user)
+    # A3(归档冻结): 批准 = 以批准那一刻的原件内容复制进项目 + 采纳值写
+    # 项目层,补项目状态门。排在裁决门之后:无权者仍 403,不拿项目状态
+    # 当存在性 / 生命周期探针(修前归档项目仍可批准)
+    await _require_active_project(db, promo.project_id)
     # 行锁串行化裁决 —— 读-判-写在无锁下存在
     # TOCTOU(并发双批 → execute_promotion_copy 双份副本 + 双份 grants);
     # 同事务持锁至 commit,状态判定与复制原子化(先例 integration_runner

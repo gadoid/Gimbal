@@ -86,6 +86,9 @@
           />
         </label>
       </div>
+      <p class="m-0 text-caption text-signal-ink/60" data-testid="profile-pref-always-on">
+        授权类通知始终开启，不可关闭：{{ alwaysOnLabels.join('、') }}
+      </p>
     </section>
   </div>
 </template>
@@ -101,7 +104,8 @@ import { patch as patchUser } from '@/api/users'
 import { listAccessTokens } from '@/api/access-tokens'
 import {
   getPreferences, putPreferences,
-  NOTIFICATION_TYPE_LABELS, type SwitchableType,
+  ALWAYS_ON_TYPES, NOTIFICATION_TYPE_LABELS, SWITCHABLE_TYPES,
+  type SwitchableType,
 } from '@/api/notifications'
 import { avatarColor } from '@/utils/avatarColor'
 import { Button } from '@/components/ui/button'
@@ -110,7 +114,10 @@ import { Switch } from '@/components/ui/switch'
 
 const auth = useAuthStore()
 
-const ROLE_LABELS: Record<string, string> = { user: '用户', member: '成员', admin: '管理员' }
+// 文案①:补 super_admin(三级角色 authz W1)—— 缺位时角色 chip 显示原始串
+const ROLE_LABELS: Record<string, string> = {
+  user: '用户', member: '成员', admin: '管理员', super_admin: '超级管理员',
+}
 const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
 const roleChipClass = computed(() =>
   auth.role === 'super_admin' ? 'bg-signal-failed/10 text-signal-failed'
@@ -181,9 +188,14 @@ async function onChangePassword() {
 
 // ── 通知偏好 ─────────────────────────────────────────────────
 const prefs = ref<{ off: SwitchableType[] }>({ off: [] })
-const typeOptions = Object.entries(NOTIFICATION_TYPE_LABELS).map(([value, label]) => ({
-  value: value as SwitchableType, label,
+// 开关只出本人可关闭的类型(实现评审 E.5):此前按标签表逐项出开关,已退役、
+// 永不再产新行的 share_ref_* 也各占一个开关;授权类不可关闭(议题 16),
+// 只在下方以「常开」提示列出
+const typeOptions = SWITCHABLE_TYPES.map((value) => ({
+  value, label: NOTIFICATION_TYPE_LABELS[value] ?? value,
 }))
+const alwaysOnLabels = ALWAYS_ON_TYPES.map(
+  (value) => NOTIFICATION_TYPE_LABELS[value] ?? value)
 
 async function togglePref(t: SwitchableType, on: boolean) {
   const off = new Set(prefs.value.off)

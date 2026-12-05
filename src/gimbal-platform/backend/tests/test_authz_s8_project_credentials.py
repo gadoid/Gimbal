@@ -32,6 +32,13 @@ from .helpers import (
 from .test_run_m1_capabilities import _patch_launch_capture, _run_payload
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
+from tests.test_cleanup_s13_live_path_gates import (
+    arm_zero_dispatch,
+    assert_gate_paused,
+    assert_zero_dispatch,
+    drive_live,
+)
+
 _STEP = {"kind": "step",
          "call": {"service": "s8-alias", "method": "GET", "path": "/x"},
          "request": {"kind": "request", "body": {
@@ -482,7 +489,7 @@ class TestIntegrationProjectSource:
             await db.refresh(inst2)
             assert inst2.state == "idle"
 
-    async def test_member_removed_made_private(self, client):
+    async def test_member_removed_made_private(self, client, monkeypatch):
         h_owner, pid, tid = await self._seed_tpl(client)
         h_b = await register_and_login(client, "s8_mb", "pw123456")
         from app.models.project import ProjectMember
@@ -499,7 +506,7 @@ class TestIntegrationProjectSource:
                                   "expectedFingerprint":
                                       _sm_mb["fingerprint"]})
         assert r.status_code == 200, r.text
-        # 移出项目 → run_instance 对非成员停 made_private
+        # 移出项目 → 下轮任务体在解析段撞成员闸,停 made_private
         async with db_module.SessionLocal() as db:
             from sqlalchemy import delete as sa_del
             await db.execute(sa_del(ProjectMember).where(
@@ -509,15 +516,20 @@ class TestIntegrationProjectSource:
         from app.models.integration_subscription import (
             IntegrationSubscription,
         )
-        from app.services import integration_runner as ir
         async with db_module.SessionLocal() as db:
             inst_id = (await db.execute(sa.select(
                 IntegrationSubscription.id).where(
                 IntegrationSubscription.template_id == tid,
                 IntegrationSubscription.holder_id == await _uid("s8_mb"),
             ))).scalar_one()
-        # 成员闸在暂停路径收口,不抛
-        await ir.run_instance(inst_id)
+        # 活路径:成员闸在暂停路径收口,不抛。被移出者 HTTP 面已不可见
+        # (漏网面在调度器)—— 到期的订阅由调度认领,worker 任务体在解析段
+        # 命中成员闸、按原因收口(Execution failed + 订阅暂停),零派发
+        probe = await arm_zero_dispatch(monkeypatch)
+        ex_id, _ = await drive_live(inst_id, scheduled=True)
+        await assert_gate_paused(ex_id, inst_id, reason="made_private")
+        # 同一拍模板属主的自有实例也被认领:只断言被移出者这一次执行
+        assert_zero_dispatch(probe, ex_id)
         async with db_module.SessionLocal() as db:
             inst = (await db.execute(sa.select(
                 IntegrationSubscription).where(

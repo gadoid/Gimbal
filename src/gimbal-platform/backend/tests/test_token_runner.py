@@ -1,25 +1,36 @@
 """定时任务令牌复核(§3.3 #1–#6)、恢复入口、自动恢复、解绑(D26)。
 
-直接驱动 ``integration_runner.run_instance``?不 —— 走与生产同一入口:
-手动触发端点的占用 CAS 语义重;这里用 ``run_instance(instance_id,
-lease=now)`` 直调(测试直调路径,lease 跳过判定),暂停断言落库面。
+复核闸本体在 ``integration_dispatch.parse_execution_context``(旧直驱管线
+的前置闸已整体移植于此):用例把订阅置回到期 idle,走真实调度认领 →
+worker 任务体,闸在解析段命中并按原因收口(Execution failed + 订阅暂停);
+暂停断言落库面,并断言零派发。驱动与观测面见
+tests/test_cleanup_s13_live_path_gates.py(六道闸的对号用例也在那里)。
 """
 from __future__ import annotations
+
+from datetime import UTC, datetime
+
 import pytest  # noqa: E402
-
-from datetime import datetime, timezone
-
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.models.access_token import AccessToken
-from app.models.integration_task import IntegrationTask
+from app.models.composer_scenario import ComposerScenario
 from app.models.integration_subscription import (
     IntegrationSubscription,
 )
+from app.models.integration_task import IntegrationTask
 from app.models.user import User
 from app.services import access_token as at_svc
-from app.services import integration_runner as ir
+from app.services import integration_dispatch as _idp
+
+from tests.test_cleanup_s13_live_path_gates import (
+    arm_zero_dispatch,
+    assert_zero_dispatch,
+    claim_scheduled,
+    drive_live,
+    execution_ids_of,
+    seed_bound_case,
+)
 
 from .helpers import wait_until as _wait
 from .inbound_fixtures import mk_task_pair, mk_token
@@ -38,14 +49,29 @@ async def _result_of(inst_id: int):
 
 
 class TestPreRunChecks:
-    async def _run(self, inst_id):
-        # lease = 认领时写入的 running_since(测试直调路径:取行上现值)
-        from app.core.timeutil import ensure_aware
+    """定时任务令牌复核(§3.3 #1–#6)在活路径上的落库面。
+
+    种子沿用 legacy 形态(raw + 占位指纹,越过方案 / 同意闸,让复核闸正
+    面对决)。旧种子行是 running 态(旧实现「认领后直驱」的形态);活路径
+    的入口是认领 —— ``_run`` 先把行置回到期 idle,再走真实调度认领 →
+    worker 任务体:闸在解析段命中、按原因收口,签发 / 握手从不触达。
+    """
+
+    async def _to_idle(self, inst_id: int) -> None:
+        """running 态的 legacy 种子行 → 到期 idle(调度认领的入口形态)。"""
         async with db_module.SessionLocal() as s:
             inst = await s.get(IntegrationSubscription, inst_id)
-            lease = ensure_aware(inst.running_since) \
-                if inst.running_since else None
-        return await ir.run_instance(inst_id, lease=lease)
+            inst.state = "idle"
+            inst.running_since = None
+            inst.next_run_at = datetime.now(UTC)
+            await s.commit()
+
+    async def _run(self, monkeypatch, inst_id: int):
+        """活路径驱动一轮;返回 (execution_id, 零派发观测记录)。"""
+        await self._to_idle(inst_id)
+        probe = await arm_zero_dispatch(monkeypatch)
+        ex_id, _ = await drive_live(inst_id, scheduled=True)
+        return ex_id, probe
 
     async def _scenario(self, scenario_id="sc-w",
                         owner_id=1):
@@ -62,67 +88,108 @@ class TestPreRunChecks:
             await s.commit()
             return row.scenario_id
 
-    async def test_token_revoked_pauses(self, client):
+    async def test_token_revoked_pauses(self, client, monkeypatch):
         uid_owner = await _uid("tr_owner")
         await self._scenario(owner_id=uid_owner)
         tid, _ = await mk_token(principal_id=uid_owner)
-        tpl_id, inst_id, _ = await mk_task_pair(token_id=tid,
-                                                owner_id=uid_owner)
+        _tpl_id, inst_id, _ = await mk_task_pair(token_id=tid,
+                                                 owner_id=uid_owner)
         async with db_module.SessionLocal() as s:
             tok = await s.get(AccessToken, tid)
             tok.revoked_at = at_svc.now_utc()
             await s.commit()
-        await self._run(inst_id)
+        _ex_id, probe = await self._run(monkeypatch, inst_id)
         assert await _pause_reason(inst_id) == "token_revoked"
+        assert (await _result_of(inst_id))[0] == "auth"
+        assert_zero_dispatch(probe)
 
-    async def test_token_invalidated_pauses(self, client):
+    async def test_token_invalidated_pauses(self, client, monkeypatch):
         uid = await _uid("ti_owner")
         await self._scenario(owner_id=uid)
         tid, _ = await mk_token(principal_id=uid)
-        _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
+        _tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             tok = await s.get(AccessToken, tid)
             tok.invalidated_at = at_svc.now_utc()
             tok.invalidated_reason = "password"
             await s.commit()
-        await self._run(inst_id)
+        _ex_id, probe = await self._run(monkeypatch, inst_id)
         assert await _pause_reason(inst_id) == "token_invalidated"
+        assert (await _result_of(inst_id))[0] == "auth"
+        assert_zero_dispatch(probe)
 
-    async def test_token_expired_pauses(self, client):
+    async def test_token_expired_pauses(self, client, monkeypatch):
         uid = await _uid("te_owner")
         await self._scenario(owner_id=uid)
         tid, _ = await mk_token(principal_id=uid, days=-1)
-        _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
-        await self._run(inst_id)
+        _tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
+        _ex_id, probe = await self._run(monkeypatch, inst_id)
         assert await _pause_reason(inst_id) == "token_expired"
+        assert (await _result_of(inst_id))[0] == "auth"
+        assert_zero_dispatch(probe)
 
-    async def test_owner_role_demoted_no_longer_pauses(self, client):
+    async def test_owner_role_demoted_no_longer_pauses(self, client,
+                                                       monkeypatch):
         """authz W5:「属主角色低于 admin」暂停原因不再产生 —— user 角色
         属主的个人令牌任务照常进入执行链(不再 auth 暂停;0036 已把
-        存量该原因实例恢复)。"""
-        uid = await _uid("to_owner", role="admin")
-        await self._scenario(owner_id=uid)
-        tid, _ = await mk_token(principal_id=uid)
-        _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
+        存量该原因实例恢复)。活路径上「照常进入执行链」= 认领后一路走
+        到握手(POST 恰一次)并正常收口,全程不产生任何暂停。"""
+        case = await seed_bound_case(client, "demote")
         async with db_module.SessionLocal() as s:
-            u = await s.get(User, uid)
+            u = await s.get(User, case.holder)
             u.role = "user"
             await s.commit()
-        await self._run(inst_id)
-        assert await _pause_reason(inst_id) != "token_owner_ineligible"
+        probe = await arm_zero_dispatch(monkeypatch)
 
-    async def test_owner_deactivated_pauses(self, client):
+        ex_id, _ = await drive_live(case.sub, scheduled=True)
+
+        assert probe.acquired == [ex_id]          # 取槽一次
+        assert [e for e, _ in probe.posted] == [ex_id]   # POST 恰一次
+        async with db_module.SessionLocal() as s:
+            inst = await s.get(IntegrationSubscription, case.sub)
+            assert inst.state == "idle"
+            assert inst.paused_reason != "token_owner_ineligible"
+            assert (inst.run_status, inst.fail_streak) == ("ok", 0)
+
+    async def test_owner_deactivated_pauses(self, client, monkeypatch):
+        """属主停用 → token_invalidated(#2「属主未启用为派生拒绝」)。
+
+        活路径闸序:持有人(= 属主)停用的到期 idle 订阅先被认领闸按
+        holder_inactive 暂停 —— 不建 Execution、零派发,解析段复核经认领
+        到不了(设计内闸序:停用入口本就把令牌置失效并按 token_invalidated
+        暂停注册方订阅,见 routers/users)。解析段复核作为第二道防线仍在:
+        直接解析同一组行即命中 token_invalidated。"""
         uid = await _uid("td_owner")
         await self._scenario(owner_id=uid)
         tid, _ = await mk_token(principal_id=uid)
-        _, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
+        _tpl_id, inst_id, _ = await mk_task_pair(token_id=tid, owner_id=uid)
         async with db_module.SessionLocal() as s:
             u = await s.get(User, uid)
             u.is_active = False
             await s.commit()
-        await self._run(inst_id)
-        assert await _pause_reason(inst_id) == "token_invalidated"
-    async def test_scope_exceeded_pauses_resource_not_allowed(self, client):
+        await self._to_idle(inst_id)
+        probe = await arm_zero_dispatch(monkeypatch)
+
+        # ① 真实认领路径:认领闸先行
+        assert await claim_scheduled() == []
+        assert await _pause_reason(inst_id) == "holder_inactive"
+        assert await execution_ids_of(inst_id) == []
+        assert_zero_dispatch(probe)
+
+        # ② 解析段复核(第二道防线):同一组行直接解析
+        async with db_module.SessionLocal() as s:
+            inst = await s.get(IntegrationSubscription, inst_id)
+            tpl = await s.get(IntegrationTask, inst.template_id)
+            scen = (await s.execute(sa.select(ComposerScenario).where(
+                ComposerScenario.scenario_id == tpl.scenario_id))).scalar_one()
+            with pytest.raises(_idp.ParseFailure) as ei:
+                await _idp.parse_execution_context(s, inst, tpl, scen)
+        assert ei.value.run_status == "auth"
+        assert ei.value.pause_reason == at_svc.PAUSE_TOKEN_INVALIDATED
+        assert "属主已停用" in ei.value.error
+
+    async def test_scope_exceeded_pauses_resource_not_allowed(self, client,
+                                                              monkeypatch):
         """#6:超范围暂停;订阅者实例不受注册令牌影响(D19)。"""
         from .test_access_tokens import GET_STEP
         scen_payload = {"definition": {
@@ -158,9 +225,10 @@ class TestPreRunChecks:
             tpl = await s.get(IntegrationTask, tpl_id)
             tpl.scenario_id = "sc-sx"
             await s.commit()
-        await self._run(inst_id)
+        _ex_id, probe = await self._run(monkeypatch, inst_id)
         reason = await _pause_reason(inst_id)
         assert reason == "resource_not_allowed"
+        assert_zero_dispatch(probe)
         _, err = await _result_of(inst_id)
         assert "sx-alias" in err
 

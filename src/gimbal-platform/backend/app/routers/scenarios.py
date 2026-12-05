@@ -587,11 +587,14 @@ async def scenario_signals(
 
     from ..services.zone import public_project_id
     public_project_id_cache = await public_project_id(db)
+    from ._ownership import can
 
     out: dict[str, dict] = {}
     for sid in sid_list:
         row = by_sid.get(sid)
-        if row is None:
+        # A5④: 可见性先于 public / 状态判定(表 B scenario.read)—— 不可见
+        # 的场景与不存在同形状,键集与执行状态都不外泄(被移出成员同此)
+        if row is None or not await can(db, user, "scenario", "read", row):
             out[sid] = {"trend": [], "lastRun": None}
             continue
         # 公共判定对齐公共项目单源 —— 旧
@@ -973,7 +976,9 @@ def _axis_actor(user, row) -> tuple[int | None, dict]:
     """时间线归属人:admin 代操作落在**受影响人**(资源属主)轴上,
     detail.by 记操作者;本人操作 = 本人轴。activity.actor_id 语义本是
     「时间线归属人」(handoff 的 actor 即接收方),不是动作发起者。"""
-    if user.id == row.owner_id:
+    from ._ownership import is_row_owner
+
+    if is_row_owner(user, row):
         return user.id, {}
     return row.owner_id, {"by": user.display_name or user.username}
 
@@ -985,7 +990,9 @@ async def _record_admin_visibility_audit(
     suite.admin_unpublish 同口径,只记越属主那一半)。W3 后越属主
     只剩 public_admin 下架公共项目对象一条路,入口闸已保证主体是
     Admin+。"""
-    if user.id == row.owner_id:
+    from ._ownership import is_row_owner
+
+    if is_row_owner(user, row):
         return
     from ..services import audit as audit_svc
     await audit_svc.record(
@@ -995,12 +1002,38 @@ async def _record_admin_visibility_audit(
         resource_type="scenario", resource_id=scenario_id,
         resource_name=row.name,
         detail={"ownerId": row.owner_id, "name": row.name})
+
+
+async def _notify_copy_maintainer(
+    db, user, row, *, scenario_id: str, original_id: str | None,
+) -> None:
+    """S10(实现评审): 越属主撤下公共副本 → 通知维护者(本人操作不通知;
+    下架端点与 DELETE 端点共用)。``original_id`` 为空 = 存量迁入的无原件
+    公共行,按副本自身指称且不提原件。"""
+    if row.owner_id is not None and row.owner_id != user.id:
+        from ..services import notifications as notify_svc
+
+        target = original_id or scenario_id
+        try:
+            await notify_svc.create_notification(
+                db, user_id=row.owner_id,
+                type_="scenario_unpublished",
+                title=f"你的公共场景已被下架:{target}",
+                body=f"管理员 {user.display_name or user.username} "
+                     f"下架了 {target} 的公共副本"
+                     + ("(原件仍在你的私有区)。" if original_id else "。"),
+                link=f"/scenarios/{target}/detail")
+        except Exception as e:  # noqa: BLE001 — 通知是 best-effort
+            logger.warning("scenarios: 属主下架通知失败(下架面继续):{}", e)
+
+
 async def _take_down_public_copy(
     db, user, *, copy_row, original_id: str | None,
 ) -> None:
     """下架公共副本(S1.3):删副本(delete 全级联)+ 连带 —— 引用它的
     公共模板软删(卡片「已移除」,通知持有人)、含它的公共套件副本
-    一并下架(通知维护者;本人操作不通知)。"""
+    一并下架(通知维护者;本人操作不通知)。下架端点与直接 DELETE
+    端点共用(S10):审计 / 维护者通知归调用方。"""
     from sqlalchemy import select as _sel
 
     from ..models.suite import Suite as _Suite, SuiteMember as _SM
@@ -1173,20 +1206,8 @@ async def unpublish_scenario(
         # 越属主下架(Admin+ 治理):入审计 + 通知维护者
         await _record_admin_visibility_audit(
             db, user, row, scenario_id, "scenario.admin_unpublish")
-        if row.owner_id is not None and row.owner_id != user.id:
-            from ..services import notifications as notify_svc
-
-            try:
-                await notify_svc.create_notification(
-                    db, user_id=row.owner_id,
-                    type_="scenario_unpublished",
-                    title=f"你的公共场景已被下架:{original_id}",
-                    body=f"管理员 {user.display_name or user.username} "
-                         f"下架了 {original_id} 的公共副本"
-                         f"(原件仍在你的私有区)。",
-                    link=f"/scenarios/{original_id}/detail")
-            except Exception as e:  # noqa: BLE001 — 通知是 best-effort
-                logger.warning("scenarios: 属主下架通知失败(下架面继续):{}", e)
+        await _notify_copy_maintainer(
+            db, user, row, scenario_id=scenario_id, original_id=original_id)
         return await scenario_store.get(
             db, original_id, user_id=user.id, viewer=user)
 
@@ -1434,9 +1455,11 @@ async def transfer_scenario(
         raise HTTPException(403, detail={
             "code": "not_maintainer",
             "message": "只有维护者(或 Admin+)能转移公共内容的维护者"})
+    from ._ownership import is_row_owner
+
     to_user = await db.get(User, body.toUserId)
     if (to_user is None or not to_user.is_active or to_user.is_system
-            or to_user.id == row.owner_id):
+            or is_row_owner(to_user, row)):
         raise HTTPException(422, detail={
             "code": "transferee_invalid",
             "message": "受让人须为在职、非系统用户(且非当前维护者)"})
@@ -1456,11 +1479,26 @@ async def delete_scenario(
     row = await _load_row(db, scenario_id)
     await _require_owner(db, user, row, verb="delete")
     owner_id, name = row.owner_id, row.name
-    # share_refs 退场(ADR-0003 #20;引用失效通知随之移除,表已删)
-    try:
-        await scenario_store.delete(db, scenario_id)
-    except KeyError as e:
-        raise key_error_404(e)
+    # S10(实现评审): 公共项目里的副本被直接 DELETE 曾绕过下架级联(模板
+    # 软删 / 订阅暂停 / 通知 / 审计全无)—— 与下架端点同一撤销面
+    from ..services.zone import public_project_id
+
+    pid = await public_project_id(db)
+    if pid is not None and row.project_id == pid:
+        forked_from = row.forked_from_id
+        await _take_down_public_copy(
+            db, user, copy_row=row, original_id=forked_from)
+        # 越属主(Admin+ 治理):与下架端点同款 —— 入审计 + 通知维护者
+        await _record_admin_visibility_audit(
+            db, user, row, scenario_id, "scenario.admin_unpublish")
+        await _notify_copy_maintainer(
+            db, user, row, scenario_id=scenario_id, original_id=forked_from)
+    else:
+        # share_refs 退场(ADR-0003 #20;引用失效通知随之移除,表已删)
+        try:
+            await scenario_store.delete(db, scenario_id)
+        except KeyError as e:
+            raise key_error_404(e)
     # 时间线:删除事件(既有条目从此变孤儿深链,补事件让消失可解释)
     from ..services import activity as activity_svc
 
@@ -1470,7 +1508,9 @@ async def delete_scenario(
         resource_type="scenario", resource_id=scenario_id,
         detail={"name": name, **extra})
     # (W3 删除收敛为属主单判:scenario.admin_delete 审计随 admin 越属主
-    # 旁路一并消亡 —— 越属主删除在入口闸就 403/404,到不了这里)
+    # 旁路一并消亡 —— 私有/项目区越属主删除在入口闸就 403/404,到不了
+    # 这里;公共副本那支的越属主删除语义是「下架」,审计记
+    # scenario.admin_unpublish,见上方 S10 分支)
 
 
 # ── R19（Release v4.4 §6.5）:导入导出以 meta.plate 为契约 ──────────

@@ -66,9 +66,15 @@ def roles_with(cap: str) -> tuple[str, ...]:
 
 def has_capability(user: Any, cap: str) -> bool:
     """JWT 主体的能力判定(表 A 驱动)。行内角色比较应收编到这里或
-    ``can()``/``can_pure()``,不再写角色字面量(grep 守卫)。"""
+    ``can()``/``can_pure()``,不再写角色字面量(grep 守卫)。
+
+    未登记的能力名是编码错误,即刻 ``KeyError``(与 :func:`roles_with`
+    同口径)—— 此前静默返回 False,拼错的能力名会让闸悄悄全拒。"""
+    allowed = CAPABILITIES.get(cap)
+    if allowed is None:
+        raise KeyError(f"unknown capability: {cap!r}(表 A 未登记)")
     role = getattr(user, "role", None)
-    return role in CAPABILITIES.get(cap, ())
+    return role in allowed
 
 
 # ── 表 B(authz W3 起,M2a S1.1 扩项目维度;UPC M2 收口)──────────────
@@ -160,12 +166,18 @@ def _pred_owner(user: Any, obj: Any,
     return pid in private_project_ids
 
 
+def is_row_owner_id(user_id: Any, row: Any) -> bool:
+    """:func:`is_row_owner` 的 id 形态 —— 只拿得到主体 id 的调用方
+    (服务层的 ``user_id`` 形参、受让人校验)同走这一口,不在调用点
+    重写 ``== owner_id`` 比较(grep 守卫形状)。"""
+    return user_id is not None and user_id == getattr(row, "owner_id", None)
+
+
 def is_row_owner(user: Any, row: Any) -> bool:
     """行属主本人判定:主体 id 等于对象行的 owner_id。分享闸(§8.1,
     admin 无豁免)与行级能力位 share 同此一口;与表 B 的 owner 谓词
     不同 —— 后者看私有空间容器,不看行 owner_id。"""
-    uid = getattr(user, "id", None)
-    return uid is not None and uid == getattr(row, "owner_id", None)
+    return is_row_owner_id(getattr(user, "id", None), row)
 
 
 def can_pure(

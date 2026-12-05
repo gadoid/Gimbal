@@ -196,6 +196,22 @@ async def _archive_space(client, h, name: str) -> int:
     return r.json()["id"]
 
 
+async def _legacy_private_face(tpl_id: int) -> None:
+    """模板转私写面 · 存量路径(路由同款两步):清理包 t 起项目内模板转私的
+    请求面按模板越区修复 422(§11.5 同区闸补到更新面),不再经 HTTP 可达
+    —— 这里直接造出「模板已转私」的存量行并触发原 PATCH 提交后的同一
+    撤销写面:模板落回属主默认私有空间(zone.apply_private_zone,原端点
+    写点)→ 非属主订阅按 made_private 暂停(pause_subscriber_instances)。"""
+    from app.services.zone import apply_private_zone
+    async with db_module.SessionLocal() as s:
+        tpl = await s.get(IntegrationTask, tpl_id)
+        await apply_private_zone(s, tpl, tpl.owner_id)
+        await s.commit()
+    await _ir.pause_subscriber_instances(
+        tpl, paused_reason="made_private",
+        message="模板已转为私有,执行已暂停;模板重新公开后请重新确认订阅")
+
+
 # ══ 写面取消位接线的细节面 ════════════════════════════════════════
 
 class TestWriteFaceWiring:
@@ -367,10 +383,16 @@ class TestBarrierRevocationFirst:
         epoch = await seed_executor_instance()
         handle = _patched(monkeypatch, epoch)
         ex_id = await _claim_manual(sub_id)
+        # 请求面:项目内模板转私 422(模板越区修复),在飞执行与订阅零副作用
         r = await client.patch(
             f"/api/integration/tasks/{tpl}", headers=owner_h,
             json={"visibility": "private"})
-        assert r.status_code == 200, r.text
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "scenario_not_in_project"
+        assert await _cancel_bit(ex_id) is False
+        assert (await _sub_of(sub_id)).state == "running"
+        # 存量转私行走同一撤销写面
+        await _legacy_private_face(tpl)
         await _assert_paused_open(
             sub_id, ex_id, reason="made_private", outbox=None)
         await _idp.run_integration_job(await _claim_job())
@@ -584,10 +606,18 @@ class TestBarrierHandshakeFirst:
         epoch = await seed_executor_instance()
         _patched(monkeypatch, epoch)
         ex_id, job, _fh = await self._accepted(monkeypatch, sub_id, epoch)
+        # 请求面:项目内模板转私 422(模板越区修复)—— 已 accepted 的执行
+        # 与订阅零副作用(无取消位、无 outbox)
         r = await client.patch(
             f"/api/integration/tasks/{tpl}", headers=owner_h,
             json={"visibility": "private"})
-        assert r.status_code == 200, r.text
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "scenario_not_in_project"
+        assert await _cancel_bit(ex_id) is False
+        assert await _outbox_of(ex_id) is None
+        assert (await _sub_of(sub_id)).state == "running"
+        # 存量转私行走同一撤销写面
+        await _legacy_private_face(tpl)
         await _assert_paused_open(
             sub_id, ex_id, reason="made_private", outbox="revocation")
         await self._close_cooperative(

@@ -1,25 +1,23 @@
 """carry 配置面路由(spec §3.2):读 CurrentUser(编排器提示要用),
 写面按层分权(authz M2a S4):``?scope=global``(默认,兼容旧客户端)=
-公共项目层,ops.write;``?scope=project&projectId=`` = 项目层,项目管理员;
-``?scope=user`` = 个人层,本人(普通用户可写自己的层)。字段面聚合走
-plate /full。
+公共项目层,ops.write;``?scope=project&projectId=`` = 项目层,项目管理员
+(Admin+ 旁路同门;项目非 active 时冻结写入 → 409 ``project_not_active``,
+A3);``?scope=user`` 个人层已收编为默认执行配置(决策 8),读写一律 422
+指路。字段面聚合走 plate /full。
 
-读面(10.5):列表/单服务读返回**可见层并集**(公共项目 + 我所在项目 +
-我的个人层);响应带逐行 scope 标签,flat `bindings` 仍为合并视图
+读面(10.5):列表/单服务读返回**可见层并集**(公共项目 + 我所在项目;
+项目层对非成员 404);响应带逐行 scope 标签,flat `bindings` 仍为合并视图
 (编排器提示的既有消费面零变化)。
 """
 from __future__ import annotations
 
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
-from fastapi import Response
-
 from ..models.carry_binding import CarryServiceBinding
 from ..schemas.carry import (
     BindingsOut,
@@ -83,7 +81,8 @@ async def _resolve_scope(
     并集在端点内过滤);project = 项目成员(r3二.2:项目层 carry 是
     项目内共享值,非成员 404 —— 此前读面完全不设门)。写面:global=
     ops.write(MemberUser 已挡)、project=项目管理员 ∨ Admin+、user=
-    本人。"""
+    本人;项目层写面另受生命周期闸(非 active → 409
+    ``project_not_active``,A3)。"""
     if scope == "global":
         from ._ownership import has_capability
 
@@ -103,6 +102,18 @@ async def _resolve_scope(
             raise HTTPException(404, detail={
                 "code": "not_found",
                 "message": f"project not found: {project_id}"})
+
+        def _layer() -> "tuple[str, int]":
+            # A3(实现评审): 归档 / 删除态项目冻结 carry 项目层写入(§13.1,
+            # 与 zone 创建闸同码 409)。判序:可见性(404)→ 角色(403)→ 状态
+            # —— 属主 / Admin+ 旁路 / 项目管理员三条放行路径汇到这里再判
+            if write and proj.status != Project.STATUS_ACTIVE:
+                raise HTTPException(409, detail={
+                    "code": "project_not_active",
+                    "message": f"项目状态为 {proj.status},"
+                               "归档起禁止 carry 写入(§13.1)"})
+            return ("project", project_id)
+
         if proj.kind == "private":
             # DP-04:私有空间 carry 值层开放 —— 属主读写(§6 owner;
             # 私有空间无成员行,不能按成员判定;Admin+ 不旁路私有,
@@ -111,11 +122,11 @@ async def _resolve_scope(
                 raise HTTPException(404, detail={
                     "code": "not_found",
                     "message": f"project not found: {project_id}"})
-            return ("project", project_id)
+            return _layer()
         from ._ownership import has_capability
 
         if write and has_capability(user, "ops.write"):
-            return ("project", project_id)   # Admin+ 写旁路照旧(漂移同门)
+            return _layer()   # Admin+ 写旁路照旧(漂移同门)
         role = (await db.execute(select(ProjectMember.role).where(
             ProjectMember.project_id == project_id,
             ProjectMember.user_id == user.id))).scalar_one_or_none()
@@ -123,11 +134,11 @@ async def _resolve_scope(
             raise HTTPException(404, detail={
                 "code": "not_found",
                 "message": f"project not found: {project_id}"})
-        if write and role != "admin":
+        if write and role != ProjectMember.ROLE_ADMIN:
             raise HTTPException(403, detail={
                 "code": "not_project_admin",
                 "message": "项目层 carry 由项目管理员维护"})
-        return ("project", project_id)
+        return _layer()
     if scope == "user":
         # 决策 8(执行配置分层⑥):个人层已收编为默认执行配置 —— 迁后
         # 停读、不做双源回落;本面 422 指路,不再接受读写

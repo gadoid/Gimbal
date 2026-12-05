@@ -122,11 +122,11 @@ watch(
   { immediate: true },
 )
 
-// 页面刷新后只恢复了 accessToken，currentUser 是 null。
-// 依赖 currentUser 的页面(如按 owner 过滤的场景库)需要先确认身份。
-// 这里懒拉一次，避免后续 store 拿到 undefined。
+// S8:身份快照进了 localStorage,刷新后 currentUser 非空 —— 不能再以它为由
+// 跳过;auth.projects 等非持久化字段只有 /auth/me 能回填,有令牌就无条件拉
+// 一次。失败不清快照(网络 / 5xx 由 fetchMe 保留会话,仅 401 清并跳登录)。
 onMounted(async () => {
-  if (auth.accessToken && !auth.currentUser) {
+  if (auth.accessToken) {
     try {
       await auth.fetchMe()
     } catch {

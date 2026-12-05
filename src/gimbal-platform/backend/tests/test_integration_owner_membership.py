@@ -20,6 +20,12 @@ from app.models.integration_task import IntegrationTask
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from tests.helpers import make_draft, register_and_login, seed_service_runtime
+from tests.test_cleanup_s13_live_path_gates import (
+    arm_zero_dispatch,
+    assert_gate_paused,
+    assert_zero_dispatch,
+    drive_live,
+)
 from tests.test_integration_consent_fixes import (  # noqa: F401
     ANCHORED_STEPS, _subscribe, plate_mock,
 )
@@ -102,10 +108,14 @@ async def test_removed_owner_patch_delete_404(client, plate_mock):
     assert r.status_code == 404, r.text
 
 
-async def test_removed_owner_instance_gated_on_claim(client, plate_mock):
+async def test_removed_owner_instance_gated_on_claim(client, plate_mock,
+                                                    monkeypatch):
     """执行前成员闸不再豁免 owner:被移出的属主自有实例,认领即
-    paused/made_private(S8 权威面;修前 consent_gate 排除 owner)。"""
-    from app.services import integration_runner as ir
+    paused/made_private(S8 权威面;修前 consent_gate 排除 owner)。
+
+    活路径:被移出者 HTTP 面已不可见(漏网面在调度器)—— 到期的实例由
+    调度认领,worker 任务体在解析段撞成员闸、按原因收口(Execution
+    failed + 订阅暂停),签发 / 握手从不触达(零派发)。"""
 
     admin_h = await register_and_login(client, "om_adm2", "pw123456")
     owner_h, pid, tid = await _mk_project_tpl(
@@ -118,12 +128,16 @@ async def test_removed_owner_instance_gated_on_claim(client, plate_mock):
     assert r.status_code == 204, r.text
     # 联动钩子已把 idle 实例暂停;模拟「漏网路径」置回 idle 再认领 ——
     # 闸必须独立于钩子兜死(与 test_made_private_gate_covers_leak_paths
-    # 同法:直调 run_instance 绕过 HTTP 面)
+    # 同法:库级调度认领绕过 HTTP 面;驱动面见
+    # tests/test_cleanup_s13_live_path_gates.py)
     async with db_module.SessionLocal() as db:
         row = await db.get(IntegrationSubscription, inst_id)
         row.state = "idle"
         await db.commit()
-    await ir.run_instance(inst_id)
+    probe = await arm_zero_dispatch(monkeypatch)
+    ex_id, _ = await drive_live(inst_id, scheduled=True)
+    await assert_gate_paused(ex_id, inst_id, reason="made_private")
+    assert_zero_dispatch(probe, ex_id)
     inst = await _inst(tid, uid)
     assert inst.state == "paused"
     assert inst.paused_reason == "made_private"

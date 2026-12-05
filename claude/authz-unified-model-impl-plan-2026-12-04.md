@@ -2,10 +2,11 @@
 
 - 依据：设计 `docs/01-Gimbal-UPC-v2.10-Design.md` §6 授权体系、§7 能力矩阵、§9 API 契约、§13 生命周期、§21 端点授权契约；审计底稿 `claude/authz-permission-flows-2026-12-04.md`（下称「动线稿」）、`claude/authz-behavior-model-2026-12-04.md`（下称「行为稿」）
 - 代码基线：`feat/project-first-nav-impl` @ `fef23bb0`（head 迁移 `0080`）
-- 性质：实施方案，未改代码。第十二章拍板后按第八章开工
+- 性质：实施方案。第十二章已于 2026-12-04 拍板（见 §十二 拍板记录），按第八章分期开工；第 0 期缺陷修复包已于 2026-12-05 在分支工作区落地（未提交，回执见附 F）
 - 前序：`authz-config-redesign-consolidated-2026-11-06.md`（四个单源的由来）、`authz-m2a-plan-2026-11-07.md`、`authz-m2b-detail-2026-11-09.md`、`authz-r5-fixes-2026-11-10.md`
 - 取证：5 路并行清点（项目级闸 / 投影与前端消费 / 测试与守卫 / 逐类行端点 / 缺陷修复落点），行号均为本次实读；写进本方案的高影响结论已逐条复核，清单见附 D
 - 数据库：全方案不新增迁移。表 C、表 D 是代码内的登记表，不落库
+- 实现评审：2026-12-04 对分支现有实现做了一轮只读评审（六路清点 + 核心单源亲读），新发现、既有结论升级与对本方案的修订见附 E；第 0 期清单（附 B）已按其扩容
 
 ### 修订记录
 
@@ -52,6 +53,31 @@
 | 接任失败的错误码需要明确映射 | 写定映射规则：入口资格不满足 403，对象状态不允许 409，提交前复验才发现变化 409，请求指向的目标不合格 422。接任人被降级的预期由 409 改为 403 | 4.6、9.4、9.6 |
 | 拒绝接任的「不看项目状态」表述应删除 | 改为「不要求管理员资格，不检查令牌吊销状态；项目生命周期按收缩档」 | 4.6 |
 
+#### 拍板：第十二章裁定（2026-12-04）
+
+D1–D12 与议题 14–18 全部按建议采纳，表 C 格值无改动；全文「待拍板 ★」标记清理，D 编号保留为裁定出处。逐条结论见 §十二 拍板记录。
+
+#### 实现评审（2026-12-04）的处置
+
+评审对象是分支现有实现，不是本方案。结论与证据见附 E；对本方案的改动如下。
+
+| 评审结论 | 处置 | 落在哪 |
+|---|---|---|
+| 两条跨租户原语（S2 查询面借用行属主凭证、S3 Carry 批挂场景 / 数据集 op）与九条 P1 | 全部是纯缺陷修复，无产品取舍，并入第 0 期 | 附 B「评审新增」行 |
+| 分支级安全事项 S1（`.env` 备份入库并推送远端） | 不是授权代码，单列处置；轮换与清理历史须单独决策 | 附 E.1 |
+| H3、H4、B1、B16 的后果比底稿登记的重 | 改写对应条目的描述；B1 的创建门角色判定提前到第 0 期 | 附 B、附 C、附 E.4 |
+| 两份底稿有八处与代码不符 | 勘误 | 附 C |
+| D3 落地需要翻转行级功能开关；判序泄露是一族五处；守卫有两个盲区 | 补写 1d、A5 与 9.2 | 八章 1d、附 B、9.2 |
+| 追加核查（评审后同日）：集成执行两套实现并存，6 道派发闸的测试钉在生产不跑的那份上（S13） | 测试整改加删死代码，无产品取舍；并入第 0 期，排在触及令牌闸的条目与第 1 期闸收编之前 | 附 B、附 E.3、附 E.10 |
+
+#### 第 0 期清理（2026-12-05）的回执
+
+附 B 里不需要拍板的行，加实现评审点名的工程门缺口，已在工作区落地（**未提交**）。逐条状态、清单之外顺手修掉的项、没有动的项与已知边界见附 F。清理中对附 E 有两处更正：S1 的泄露范围比原先记的大（E.1 补「S1 升级」行）；E.10 把 `refresh_consent_fingerprint` 计入死代码、把绑在旧拷贝上的测试数成 17 个，两处都不准（E.10 末尾有更正）。
+
+#### 第 0 期清理复核（2026-12-05）的补充回执
+
+第一次终验后把挂起项逐个复了一遍，结果分三类。不需要拍板、方案里已有依据的五项已落地：`has_capability()` 对未登记能力改为抛错（附 E.5 设计性一条），授权类通知不可关闭（议题 16），私有空间项目层 carry 批的孤儿问题（附 B 标「需拍板：否」，原排在 1e），归档项目的恢复入口（S7 补全，按表 C 落了 `project.restore` 一个能力位），以及修 1e 时探针测出的平台 admin 经批次门写他人私有空间 carry 层。D13、D15 读码评估后没有动，各有真实取舍，评估与建议见附 F.4。第一版回执里「手动触发的回显语义变了，是否算回归待定」一条，核对基线后撤回（附 F.5）。其余挂起项仍等裁定；S1 的处置步骤另列成清单（附 F.7），其中只读的第 3 步已做，其余未执行。之后又补做了前端的整文件还原审计：15 个改动文件里有 3 处修复没有被测试钉住，已补测试（附 F.2 末两行）。密钥扫描门的盲区也量清了（附 F.5），扫不扫合并提交列为待定（附 F.4）。终验数字见附 F.6。
+
 ---
 
 ## 〇、一页结论
@@ -60,9 +86,9 @@
 |---|---|
 | 做什么 | ① **读显式化**：表 C（主体 × 项目 → 行为键）做成纯函数，闸、接口、前端、看板读同一份<br>② **设显式化**：表 D（授予规则），三个成员写入口只走它，成员面板按后端下发的可授予角色渲染<br>③ **行操作同根**：八类行补后端下发的能力位，每一位登记「项目级上界」与「行级授权条件」两部分，列表、详情、对话框同源<br>④ **看板只读**：控制面端点族三个只读端点 |
 | 不做什么 | 矩阵运行时编辑；按人或按项目的授权覆盖；Agent 单独的角色与授权体系（只留三个接缝）；搬动表 A、表 B、能力矩阵的物理位置 |
-| 分期 | 第 0 期缺陷小修包（不依赖拍板）→ 第 1 期表 C 落地与闸收编 → 第 2 期表 D 与行能力位 → 第 3 期看板 |
-| 拍板 | 12 条，其中 6 条决定表 C 的格值（D1–D6），阻塞第 1 期；其余带默认值可以先做（第十二章） |
-| 顺带关闭 | 动线稿 A1–A5（A6 待拍板）、B1–B5、B7–B11、B14–B15、C11；行为稿 H1–H9；本轮新增 B16、B17。不在本方案内的条目在 §十一 末尾列明 |
+| 分期 | 第 0 期缺陷小修包（不依赖拍板；2026-12-04 实现评审后扩容，见附 E）→ 第 1 期表 C 落地与闸收编 → 第 2 期表 D 与行能力位 → 第 3 期看板 |
+| 拍板 | 已完成（2026-12-04）：12 条全部按建议采纳，见 §十二 拍板记录 |
+| 顺带关闭 | 动线稿 A1–A5（A6 随 D8 登记为有意例外）、B1–B5、B7–B11、B14–B15、C11；行为稿 H1–H9；本轮新增 B16、B17；实现评审新发现 S2–S13（附 E）。不在本方案内的条目在 §十一 末尾列明 |
 
 ---
 
@@ -170,7 +196,7 @@ class Subject:
 
 格是备选项的析取。例：`content.delete` 公共库是 `row ∨ pa`；`execution.cancel` 普通项目是 `pad ∨ (mem ∧ row)`，成员身份是走行级判断的前置条件，非成员直接拒绝。公共库里裸写的 `row` 等价于 `pr ∧ row`，因为人人都是读者。谓词沿用表 B 的名字：`o` 私有空间属主、`mem` 普通项目任意成员、`con` 可写角色、`pad` 项目管理员、`pr` 公共库读者、`pa` 公共库 ∧ 平台 admin。生命周期一档的含义见 3.5。
 
-带 ★ 的格值是待拍板项，表中填的是建议值。
+表中格值即 2026-12-04 拍板后的终值（§十二）；原「待拍板 ★」标记已清理，正文中的 D 编号保留，作为裁定的出处。`project.restore` 一键已随第 0 期清理落到投影（S7 补全，见附 F.1）；其余键仍按第八章分期。
 
 | 键 | 族 | 私有空间 | 公共库 | 普通项目 | 生命周期 |
 |---|---|---|---|---|---|
@@ -183,29 +209,29 @@ class Subject:
 | `member.read` | 授权 | — | — | mem | 读 |
 | `member.manage` | 授权 | — | pa（仅清理遗留行） | pad | 扩张 |
 | `promotion.request` | 授权 | o | — | con | 扩张 |
-| `promotion.approve` | 授权 | — | — | pad ★D1 | 扩张 |
+| `promotion.approve` | 授权 | — | — | pad D1 | 扩张 |
 | `token.read` | 秘密 | — | — | pad | 读 |
-| `token.manage` | 秘密 | — | — | pad | 扩张 ★D6 |
-| `token.revoke` | 秘密 | — | — | pad | 收缩 ★D6 |
+| `token.manage` | 秘密 | — | — | pad | 扩张 D6 |
+| `token.revoke` | 秘密 | — | — | pad | 收缩 D6 |
 | `token.hold` | 秘密 | — | — | pad | 随 `token.manage` |
 | `token.holder.decline` | 秘密 | — | — | `row` | 收缩 |
 | `credential.read` | 秘密 | — | — | mem | 读 |
 | `credential.manage` | 秘密 | — | — | pad | 扩张 |
 | `carry.read` | 配置 | o | pr | mem | 读 |
-| `carry.write` | 配置 | o | pa | pad ★D1 | 扩张 |
+| `carry.write` | 配置 | o | pa | pad D1 | 扩张 |
 | `carry.batch.manage` | 配置 | o | pa | pad | 扩张 |
-| `exec_config.manage` | 配置 | o | — | pad ★D2 | 扩张 |
+| `exec_config.manage` | 配置 | o | — | pad D2 | 扩张 |
 | `content.create` | 内容 | o | — | con | 扩张 |
 | `content.write` | 内容 | o | `row` | con | 扩张 |
 | `content.delete` | 内容 | o | `row` ∨ pa | con | 扩张 |
 | `content.publish` | 内容 | o | `row` | pad | 扩张 |
-| `content.unpublish` | 内容 | o | `row` ∨ pa | pad ★D3 | 扩张 |
+| `content.unpublish` | 内容 | o | `row` ∨ pa | pad D3 | 扩张 |
 | `content.transfer` | 内容 | — | `row` ∨ pa | — | 读 |
 | `execute` | 执行 | o | — | mem | 扩张 |
-| `execution.cancel` | 执行 | o | — | pad ★D5 ∨ (mem ∧ `row`) | 收缩 |
-| `execution.delete` | 执行 | o | — | pad ★D5 ∨ (mem ∧ `row`) | 扩张 |
+| `execution.cancel` | 执行 | o | — | pad D5 ∨ (mem ∧ `row`) | 收缩 |
+| `execution.delete` | 执行 | o | — | pad D5 ∨ (mem ∧ `row`) | 扩张 |
 | `integration.create` | 集成 | o | `row` | con | 扩张 |
-| `integration.manage` | 集成 | o | `row` | con ★D4 | 扩张 |
+| `integration.manage` | 集成 | o | `row` | con D4 | 扩张 |
 | `integration.subscribe` | 集成 | o | — | mem | 扩张 |
 | `integration.subscription.manage` | 集成 | o | — | `row` | 收缩 |
 | `public.govern` | 平台 | — | pa | — | 读 |
@@ -268,9 +294,9 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 | 成员增删、改角色 | 可 | 409 | 无 |
 | 加入申请的发起与批准 | 可 | 409 | 今天可写 |
 | 项目令牌：查看 | 可 | 可 | 无 |
-| 项目令牌：签发、续期、重生成、改范围、改回调、发起换绑与接任 | 可 | 409 ★D6 | 今天可写 |
+| 项目令牌：签发、续期、重生成、改范围、改回调、发起换绑与接任 | 可 | 409 D6 | 今天可写 |
 | 项目令牌：拒绝接任 | 可 | 可（收缩） | 无，今天不设状态门 |
-| 项目令牌：吊销 | 可 | 可（收缩）★D6 | 今天与其余令牌写面同门，本版单列 |
+| 项目令牌：吊销 | 可 | 可（收缩）D6 | 今天与其余令牌写面同门，本版单列 |
 | 项目凭证：读 | 可 | 可，账号名脱敏 | 无 |
 | 项目凭证：增改删、设默认、拨测 | 可 | 409 | 无 |
 | Carry 项目层：读 | 可 | 可 | 无 |
@@ -381,7 +407,7 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 
 规则是数据，三个成员写入口和平台角色写入口都读它。它同时回答两件事：后端「这次授予放不放行」，前端「这个目标能改成哪些角色、能不能移除」。
 
-管理员之间维持对等：任一项目管理员可以降级或移除另一名管理员，也可以自降，只保护末位有效管理员（★D7）。
+管理员之间维持对等：任一项目管理员可以降级或移除另一名管理员，也可以自降，只保护末位有效管理员（D7）。
 
 ### 3.8 平台与项目的切分
 
@@ -405,8 +431,8 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 | 集成模板的注册、改、删、手动执行 | 按项目角色 | 仅本令牌注册的 | 仅本项目内本令牌注册的 |
 | 有项目的执行：发起、预检 | 按所属项目的角色 | 属主的权限 | 本项目 |
 | 有项目的执行：读取 | 项目当前可读 | 本令牌发起 ∧ 属主当前可读 | 本令牌发起 ∧ 边界内 |
-| 有项目的执行：取消 | 发起人本人；★D5 项目管理员 | 仅本令牌发起的 | 仅本令牌发起的 |
-| 有项目的执行：删除 | 发起人本人；★D5 项目管理员 | 关（端点只认 JWT） | 关 |
+| 有项目的执行：取消 | 发起人本人；D5 项目管理员 | 仅本令牌发起的 | 仅本令牌发起的 |
+| 有项目的执行：删除 | 发起人本人；D5 项目管理员 | 关（端点只认 JWT） | 关 |
 | 有项目的执行：重跑 | 可读 ∧ 对目标有执行权 | 关（端点只认 JWT） | 关 |
 | 无项目的执行：发起（临时调用） | 关，403 `adhoc_personal_token_only` | 可 | 关 |
 | 无项目的执行：读取 | 本人 | 本人的任意个人令牌 | 关 |
@@ -526,7 +552,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | 动词 | 私有空间 | 公共库 | 普通项目 | 与现闸的差异 |
 |---|---|---|---|---|
 | `read` | `o` | `pr` | `mem` | 无 |
-| `write`、`delete` | `o` | `mnt` ∨ `platform_admin` | `con` | 普通项目由属主制改为可写角色制（★D4）：非属主的项目管理员、开发者可以改、删；只读的属主不可以 |
+| `write`、`delete` | `o` | `mnt` ∨ `platform_admin` | `con` | 普通项目由属主制改为可写角色制（D4）：非属主的项目管理员、开发者可以改、删；只读的属主不可以 |
 
 `platform_admin` 是新增的谓词，含义是「公共库的平台模板 ∧ 平台 admin」。平台模板标记是行事实，现有的 `public_admin` 谓词看不到行，所以单列一个，快照同步。照抄现闸会与 D4 自相矛盾：行级授权条件始终与上界相与，条件里若保留「属主且在册」，非属主的可写成员即使命中 `integration.manage` 也会被拒。
 
@@ -578,8 +604,8 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 | 动作 | 上界 | 行级授权条件 | 生命周期 | 与今天不同之处 |
 |---|---|---|---|---|
-| 发起换绑 | `token.manage` | 令牌未吊销；目标须为现任项目管理员 | 扩张：仅 active ★D6 | 归档后由放行变为 409 |
-| 接任 | `token.hold` | 待接任本人 ∧ 令牌未吊销；接任时仍须是项目管理员，提交前在成员行锁内复验 | 扩张：仅 active ★D6 | 归档后由放行变为 409；被降级的接任人在入口被拒，由 409 变为 403 |
+| 发起换绑 | `token.manage` | 令牌未吊销；目标须为现任项目管理员 | 扩张：仅 active D6 | 归档后由放行变为 409 |
+| 接任 | `token.hold` | 待接任本人 ∧ 令牌未吊销；接任时仍须是项目管理员，提交前在成员行锁内复验 | 扩张：仅 active D6 | 归档后由放行变为 409；被降级的接任人在入口被拒，由 409 变为 403 |
 | 拒绝 | `token.holder.decline` | 待接任本人 | 收缩：active 与 archived | 无，今天不设状态门 |
 
 三条容易写错的地方：
@@ -607,8 +633,8 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 | 动作 | 授权 | 状态条件 | 生命周期 | 与今天不同之处 |
 |---|---|---|---|---|
-| 取消 | 可见 ∧（发起人本人，令牌为本令牌发起；★D5 或项目管理员） | queued 或 running；编排执行另需执行器支持单元级取消，否则 409 | 收缩：active 与 archived | 项目管理员获得取消权（若 D5 通过） |
-| 删除 | 可见 ∧（发起人本人，端点只认 JWT；★D5 或项目管理员） | 终态，未收口返回 409 `execution_not_terminal` | 扩张：仅 active | 项目管理员获得删除权（若 D5 通过） |
+| 取消 | 可见 ∧（发起人本人，令牌为本令牌发起；D5 或项目管理员） | queued 或 running；编排执行另需执行器支持单元级取消，否则 409 | 收缩：active 与 archived | 项目管理员获得取消权（若 D5 通过） |
+| 删除 | 可见 ∧（发起人本人，端点只认 JWT；D5 或项目管理员） | 终态，未收口返回 409 `execution_not_terminal` | 扩张：仅 active | 项目管理员获得删除权（若 D5 通过） |
 | 重跑（场景来源） | 历史可读 ∧ 对目标场景有当前执行权 ∧ 目标项目 active；不限发起人 | 后端无状态前置 | 扩张：仅 active | 位改由后端求值 |
 | 重跑（集成来源） | 订阅持有人本人 ∧ 订阅已确认 | 认领时的并发与在飞检查，冲突 409 | 扩张：仅 active | 位改由后端求值 |
 
@@ -660,7 +686,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
   - 「我的令牌注册的模板」之类的展示查询（`routers/me.py:152`、`services/access_token.py:644`）。
   - 令牌范围（可访问的别名与凭证）。它是凭证装配时的约束，在装配段判。
 - 收进统一求值的：`_token_owns` 的三处判定（模板详情、修改、删除、立即执行）、`ControllableExecution` 的令牌分支、预检里的 `tokenId` 校验（`routers/run_precheck.py:184-198`）。
-- B16：`services/access_token.py` 的 `can_manage` 与 `can_view` 对项目令牌放行平台 admin，而管理面路由明确不旁路，运行面与管理面口径相反。★D12 建议与管理面同口径，改为负责人本人。
+- B16：`services/access_token.py` 的 `can_manage` 与 `can_view` 对项目令牌放行平台 admin，而管理面路由明确不旁路，运行面与管理面口径相反。D12 建议与管理面同口径，改为负责人本人。
 
 ---
 
@@ -692,7 +718,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 - 角色下拉只列 `grantableRoles`。
 - 移除按钮读 `remove`，置灰时显示后端给的 `blockedReason`。
 - 成员列表页签的可见性对齐后端：成员列表接口已按 2026-12-02 的裁定对全体成员开放，前端页签仍只对项目管理员显示（`AccessModule.vue:57`），改为读 `member.read`；页签内的管理动作读行能力位。
-- 补「退出项目」入口，调用新增的自助退出端点（★D9）。
+- 补「退出项目」入口，调用新增的自助退出端点（D9）。
 
 ### 5.4 行能力位接入
 
@@ -712,7 +738,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 - 只读成员的三种体验统一成一种：整页禁用并给提示。
 - 路由守卫与模块落位的「静默送回首页」改为 403 解释页，说明缺哪个能力或行为并提供返回入口。这是前端设计稿 §4 的既有要求。
-- 界面文案不出现裸的「管理员」，统一为「技术运营」「超级管理员」「项目管理员」（★D11）。
+- 界面文案不出现裸的「管理员」，统一为「技术运营」「超级管理员」「项目管理员」（D11）。
 
 ### 5.7 静态约束
 
@@ -740,7 +766,9 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 - 7 个在发射却未登记的类型补进词表：`project_promotion.pending` / `approved` / `rejected`、`maintenance_transferred`、`account`、`adaptation_pending`、`project`。
 - 词表与发射集加一致性测试。
 - 授权类通知设为不可关闭：`role_changed` 今天可以被本人提前关掉。
-- 成员被添加、改角色、移除时通知当事人（★D10）。
+- 成员被添加、改角色、移除时通知当事人（D10）。
+
+前三条已随第 0 期清理落地（2026-12-05，见附 F.1「审计与通知词表」与「授权类通知不可关闭」两行），不可关闭的范围定为六型：`role_changed`、`project_promotion` 三型、`account`、`project`。第四条未动。
 
 ---
 
@@ -758,20 +786,20 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 ### 第 0 期：缺陷小修包（不依赖拍板，可先行）
 
-清单见附 B。全部无产品取舍，既有测试零到少量改动。
+清单见附 B（2026-12-04 实现评审后扩容，标「评审新增」的行来自附 E）。全部无产品取舍，既有测试零到少量改动。
 
 **出口**：附 B 各条都有新增测试；全量测试绿。
 
 ### 第 1 期：表 C 落地与闸收编
 
-前置：D1–D6 拍板。D1–D4、D6 决定 1c–1f 的格值；D5 只影响 1g 里取消与删除两个格。
+前置：D1–D6 拍板（已满足，2026-12-04）。D1–D4、D6 决定 1c–1f 的格值；D5 只影响 1g 里取消与删除两个格。
 
 | 切片 | 内容 | 行为变化 |
 |---|---|---|
 | 1a | `app/authz/` 骨架；表 C 登记与生命周期档；`authz_expected.yaml` 加 `table_c` 段；等价性测试（9.3） | 无。纯函数与快照先落地，不改任何闸 |
 | 1b | 容器与成员：`projects.py` 的管理门族改读表 C | 无 |
-| 1c | 秘密与配置：项目令牌、项目凭证、Carry 两个入口、执行配置 | 令牌的签发、换绑与接任归档冻结，吊销与拒绝接任单列为收缩；Carry 与执行配置去掉平台 admin 旁路；执行配置创建门对齐修改门 |
-| 1d | 内容门：`_project` 加 `key` 参数，30 余个端点改传参；`ensure_can_create_in_project`、账户组合；场景与场景集的下架端点改查 `publish` 谓词（`scenarios.py:1134`、`suites.py:2049`）；行能力位按 3.6 重新登记 | 下架权对齐发布权；公共库维护者与平台 admin 的权限不变 |
+| 1c | 秘密与配置：项目令牌、项目凭证、Carry 两个入口、执行配置 | 令牌的签发、换绑与接任归档冻结，吊销与拒绝接任单列为收缩；Carry 与执行配置去掉平台 admin 旁路；执行配置创建门对齐修改门（创建门的角色判定已随实现评审提前到第 0 期，见附 E 的 S6） |
+| 1d | 内容门：`_project` 加 `key` 参数，30 余个端点改传参；`ensure_can_create_in_project`、账户组合；场景与场景集的下架端点改查 `publish` 谓词（`scenarios.py:1134`、`suites.py:2049`；套件原件路径今天是直接 403，要与场景对齐）；`ROW_FEATURES` 的 `unpublish` 在 normal 列由 False 改 True（`policies/__init__.py:87、98`），否则普通项目里该位恒假而端点放行；行能力位按 3.6 重新登记 | 下架权对齐发布权；公共库维护者与平台 admin 的权限不变 |
 | 1e | 授权与适配：加入申请、变更适配 | 非成员平台 admin 不再能批准申请；适配的 apply 与回滚要求是目标项目可写成员，批次与漂移对平台 admin 保持可见 |
 | 1f | 集成模板：`integration.py` 的管理门；表 B 新增 `integration_template` 读写删谓词；令牌隔离登记为行事实 | 管理权从属主制改为角色制；归档冻结 |
 | 1g | 投影切换：context、ProjectOut、面级字段；执行记录三动作的能力位；前端整体迁移 | 前后端必须同一次部署 |
@@ -787,7 +815,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 ### 第 2 期：表 D 与行能力位
 
-前置：D7、D9、D10 拍板。
+前置：D7、D9、D10 拍板（已满足，2026-12-04）。
 
 | 切片 | 内容 |
 |---|---|
@@ -806,7 +834,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 ### 第 3 期：看板只读
 
-前置：议题 14 拍板。三个只读端点（角色能力参照、用户授权画像、项目授权画像）加授权变更流水的筛选能力，页面放「全局」组，与用户管理同一能力门。内容与边界见行为稿 §8.3、§8.4。
+前置：议题 14 拍板（已满足，2026-12-04）。三个只读端点（角色能力参照、用户授权画像、项目授权画像）加授权变更流水的筛选能力，页面放「全局」组，与用户管理同一能力门。内容与边界见行为稿 §8.3、§8.4。
 
 **出口**：三个端点各自有不泄露私有空间名称与内容的测试；查看他人授权画像写审计。
 
@@ -845,6 +873,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | 执行定域 | 个人域只能由定域函数在 `source_type = ad_hoc` 且双键为空时构造；`PersonalScope` 的构造点全仓唯一，且在定域函数内 |
 | 三态不外泄 | `Bound` 只在 `app/authz/` 内出现；业务代码只调 `project_behaviors()`、`row_allowed()`、`require_project()`、`require_row()` |
 | 角色字面量守卫 | 现有 5 种形状加第 6 种：`getattr(..., "role", ...) in (...)` 的元组成员形态。第 0 期 B10 修复时一并加 |
+| 守卫补形状（实现评审） | 角色字面量守卫加第 7 种：裸变量比较（`my_role == "admin"`、`role != "admin"`，routers 下现有 8 处随闸收编清零）；属主比较冻结守卫加操作数反写形状（`user.id == x.owner_id`，`adaptations.py:513-514` 的注释写明是为躲守卫）；两个守卫的扫描范围由 `routers`、`services` 扩到 `app/core`、`app/schemas`、`app/models`；`gates` 快照段改为对 `core/deps.py` 求值，不再只与测试内字符串常量比 |
 | 令牌端点快照 | 接受令牌的 17 个端点与显式拒绝令牌的 3 个端点与快照一致 |
 | 一致性测试扩展 | `test_row_capabilities_consistency` 覆盖全部带能力位的对象类型；位为假时端点必须拒绝的方向一并断言 |
 
@@ -922,14 +951,14 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | A3 归档冻结缺口 | 第 0 期先补状态门；第 1 期由逐动作矩阵接管。令牌面随 D6 | 第 0 期；第 1 期 1c、1e、1f |
 | A4 账号自助面 | 四项代码修复 | 第 0 期 |
 | A5 先判类型后判可见性 | 调换判序 | 第 0 期 |
-| A6 手配落池建身份条目 | 代码自称有意例外，需拍板（★D8） | 第 0 期或不动 |
+| A6 手配落池建身份条目 | 代码自称有意例外，需拍板（D8） | 第 0 期或不动 |
 | B1 执行配置创建门 ≠ 修改门 | 两门合并为 `exec_config.manage` | 第 1 期 1c |
-| B2 集成任务管理权属主制 | 改为角色制（★D4） | 第 1 期 1f |
-| B3 发布与下架倒挂 | 下架权 = 发布权（★D3） | 第 1 期 1d |
+| B2 集成任务管理权属主制 | 改为角色制（D4） | 第 1 期 1f |
+| B3 发布与下架倒挂 | 下架权 = 发布权（D3） | 第 1 期 1d |
 | B4 三套投影互相矛盾 | 投影统一 | 第 1 期 1g |
 | B5 Carry 只读接口走写门 | 改读 `carry.read`（动线稿议题 7，按其建议）；放开时漂移的层内值按角色脱敏，只读成员只见「有没有值」 | 第 1 期 1c |
 | B6 平台 admin 能力面错位 | 运行面两处随 B16 关闭；其余是平台域内部口径，不在本方案内 | 第 1 期 1c |
-| B7 执行按钮按状态位显示 | 执行记录三动作分别下发能力位（★D5） | 第 1 期 1g |
+| B7 执行按钮按状态位显示 | 执行记录三动作分别下发能力位（D5） | 第 1 期 1g |
 | B8 详情页动作行无门控 | 接行能力位 | 第 2 期 2c |
 | B9 能力位缺失时默认方向相反 | 缺位一律只读 | 第 2 期 2c |
 | B10 角色字面量绕过守卫 | 改 `has_capability` 并加守卫第 6 形状 | 第 0 期 |
@@ -939,8 +968,9 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | C11 私有空间重复删除 500 | 私有分支补状态闸；进度行幂等插入 | 第 0 期 |
 | H1–H5 | 代码修复 | 第 0 期 |
 | H6–H9 留痕四项 | 审计与通知词表、前值、敏感写、当事人通知 | 第 2 期 2e |
-| B16（本轮新增）项目令牌运行面放行平台 admin | 与管理面同口径（★D12） | 第 1 期 1c |
+| B16（本轮新增）项目令牌运行面放行平台 admin | 与管理面同口径（D12） | 第 1 期 1c |
 | B17（第三轮新增）定位失败的执行仍可被发起人取消、删除 | 执行先定域；定位失败一律拒绝 | 第 1 期 1g |
+| 实现评审新发现 S2–S13 与判序族（附 E） | 代码修复，无产品取舍；S13 另含 17 个既有用例改走活路径 | 第 0 期 |
 
 不在本方案内的条目：动线稿 B6 的其余部分（平台 admin 能力面错位，属平台域内部口径）、B12（文案与注释漂移）、B13（同一「复制」两种落点）、C1–C10（产品缺口，对应动线稿第七章的议题）；行为稿 H10（级联的小口径不一）、H11（属主整表回写可能清空敏感列）。
 
@@ -948,7 +978,22 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 ## 十二、裁定记录
 
-带 ★ 的格值在表 C 里先按建议值填，拍板后改一格。D1–D6 决定表 C 的格值并阻塞第 1 期，其中 D5 只阻塞切片 1g。
+带  的格值在表 C 里先按建议值填，拍板后改一格。D1–D6 决定表 C 的格值并阻塞第 1 期，其中 D5 只阻塞切片 1g。
+
+**拍板记录（2026-12-04）**：D1–D12 与议题 14–18 全部按本表建议采纳，表 C 格值即为表中登记值，无格改动。自此第十二章不再阻塞，按第八章分期开工；第 0 期与拍板无关，可先行。逐条结论：
+
+| # | 裁定 | # | 裁定 |
+|---|---|---|---|
+| D1 | 读写一并收回，统一不旁路；批次与漂移对平台 admin 保持只读可见 | D7 | 管理员对等维持，补前值审计与当事人通知 |
+| D2 | 执行配置整模块归项目管理员 | D8 | 手配落池建名登记为表 A 的有意例外 |
+| D3 | 下架权＝发布权，场景与场景集对齐 | D9 | 补自助退出端点，沿用末位保护 |
+| D4 | 集成模板管理权跟项目角色（可写角色），属主不留特权 | D10 | 成员增删、改角色通知当事人 |
+| D5 | 项目管理员可取消、删除本项目内他人的执行；重跑维持现状 | D11 | 界面统一技术运营、超级管理员、项目管理员 |
+| D6 | 恢复＋删除＋收缩类可做；扩张类一律冻结 | D12 | 项目令牌运行面与管理面同口径（负责人本人） |
+
+议题 14–18 同日确认：14 授权看板做只读五块、不做开关编辑器；15 审计口径按建议补齐；16 通知词表加一致性测试、授权类不可关闭；17 成员变更通知当事人（与 D10 同一裁定）；18 先修 H1（删用户 500）与 H2（删场景后模板空跑），再统一「删除 / 下架 / 移出」三类撤销面的写法。
+
+**实现评审新增三条待拍板**（D13–D15，见附 E.5；均不阻塞第 0 期）。
 
 | # | 议题 | 现状 | 建议 |
 |---|---|---|---|
@@ -1004,16 +1049,35 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | A1 | `routers/shares.py:72-73, 103-104` 属主判定后补 `can(…, "read", row)`，不过则 404 | 无 | 行属主被移出后分享 404 | 否 |
 | A3 | 适配 apply 与回滚落库前判项目状态；Carry 项目层写与 Carry 批补状态门；加入申请的发起与批准补状态门；集成模板 PATCH 补状态门。令牌面不在本包，随 D6 在第 1 期 1c | 无（各面测试都布景在 active 项目） | 每面一条归档冻结用例 | 否 |
 | A4 | 自改禁 `is_active` 与 `new_password`；末位持有人计数只数在职，并覆盖停用轴；`principal_or_user` 的 JWT 分支补强制改密门；平台 admin 经 PATCH 改他人密码并入重置三件套 | 无 | 每子项一条 | 否 |
-| A5 | `routers/projects.py:1134-1149` 可见性判定提到类型判定之前 | 无 | 私有空间外人 404 | 否 |
+| A5（判序族，实现评审扩为五处） | 不可见项目恒 404：① `routers/projects.py:1134-1149` 可见性判定提到类型判定之前；② `services/zone.py:105-108` 创建闸的状态判定挪到可见性之后（9 处调用，`account_combos.py:243`、`integration.py:405 / 1082`、`scenario_import.py:627`、`scenario_asset_package.py:719` 五个入口不经 `_project` 门）；③ `routers/project_tokens.py:79-82` 状态 409 挪到成员判定之后；④ `/scenarios/signals`（`scenarios.py:549-553`）对结果按 `can(read)` 过滤，或让不可见与不存在同形状；⑤ `adaptations/submit-batch`（`adaptations.py:445-449`）先过读闸再比较 | 无 | 每处一条不可见项目恒 404 用例 | 否 |
 | B10 | `services/project_access.py:124` 改 `has_capability`；守卫加第 6 形状。两处必须同一次改 | 守卫 2 条 | 平台 admin 非成员的删除投影 | 否 |
 | H1 | `routers/users.py` 用户处置段把 `environments.owner_id` 置空 | 无 | 删用户后环境属主为空 | 否 |
 | H2 | `services/scenario_store.py:494-548` 删除场景时软删引用它的模板并暂停订阅 | 无 | 删场景后模板已删、订阅暂停 | 否 |
-| H3 | `services/integration_dispatch.py:145-208` 认领前判订阅者在职，系统账号豁免 | 无 | 停用订阅者不被认领；平台订阅不受影响 | 否 |
-| H4 | `services/scenario_import.py:1013-1017` 接管值改写目标项目层。接管值由静默失效变为生效，发版注记 | `test_scenario_import_pipeline.py` 3 处断言 | 导入后经项目层接口可读 | 否 |
+| H3 | `services/integration_dispatch.py:145-208` 认领前判订阅者在职，系统账号豁免；停用入口（`routers/users.py:346-351`）同时按持有人暂停订阅。现状不止「到握手才拒」：拒绝后按 `interrupted` 收口（`:2120-2127`），而 `interrupted` 不计失败（`:1266-1271`），订阅回 idle 无限重排，见附 E.4 | 无 | 停用订阅者不被认领、订阅已暂停；平台订阅不受影响 | 否 |
+| H4 | `services/scenario_import.py:1013-1017` 接管值改写目标项目层。现状是值在运行时丢失（接管字面值已从步骤体清除，值落在无人读的个人层，见附 E.4），修后由丢值变为生效，发版注记 | `test_scenario_import_pipeline.py` 3 处断言 | 导入后经项目层接口可读、运行时注入到位 | 否 |
 | H5 + C11 | `routers/projects.py:993-1008` 私有分支补状态闸；`services/project_disposal.py:127-131` 进度行改幂等插入 | 无 | 删除失败态的私有空间重复删除得 409 | 否 |
 | 审计与通知词表 | 补 7 个审计动作与 7 个通知类型，各加一致性测试 | 词表形状相关的测试 | 两条一致性测试 | 否 |
+| S2（评审新增） | `routers/query_views.py:89、107` 查询凭证按请求人装载（`ctx_owner_id` 不再取 `ctx.owner_id`）；`services/query_context.py` 的 `owner_id` 字段与 docstring 同步 | 未核 | 读者用他人场景取数时装载的是本人池；公共副本取数不触维护者凭证 | 否 |
+| S3（评审新增） | `services/adaptation_service.py:996-999` 非 `CARRY_OPS` 的 op 只能挂在对应 kind 的批次，或要求 `ops.write`；`_apply_dataset_op`（`:443-453`）校验数据集父场景与 `op.scenario_id` 一致 | 未核 | 项目管理员在 Carry 批上挂场景 op 被拒；数据集 op 指向他人私有数据集被拒 | 否 |
+| S4（评审新增） | `services/project_disposal.py:401-415` 依赖核实与 `routers/projects.py:1033-1050` 入口内容闸补 `exec_configs`；管线在物理删除前清掉项目的执行配置 | 未核 | 带执行配置的空项目可删至 deleted | 否 |
+| S5（评审新增） | 并入 H3 | — | — | 否 |
+| S6（评审新增） | `routers/project_scoped.py:377-381` 创建面补项目管理员判定（复用 `_project_gate(write=True)` 的角色段） | 未核 | 只读成员创建项目执行配置 403；非管理员带 `isDefault` 403 | 否 |
+| S7（评审新增，前端） | `components/project/modules/SettingsModule.vue:53-56` 恢复按钮改读独立的恢复权限；过渡期可用 `status === 'archived'` 加 `project.delete`，表 C 落地后读 `project.restore` | 未核 | 归档项目的管理员可见恢复按钮 | 否 |
+| S8（评审新增，前端） | `App.vue:128-136` 刷新后无条件拉 `/auth/me`，或比对角色版本后拉 | 未核 | 刷新后 `auth.projects` 非空 | 否 |
+| S9（评审新增） | ① `services/data_set_store.py:190-192` PUT 回包按 `is_foreign_viewer` 脱敏；② `routers/data_sets.py:103-112` `owned` 与可读集取交集；③ `routers/executions.py:930-939` 快照按当前读者与发起人是否同一人再剥离 | 未核 | 每子项一条 | 否 |
+| S10（评审新增） | `routers/scenarios.py:1455-1460` 与套件删除端点：目标在公共项目时改走 `_take_down_public_copy` | 未核 | 直接 DELETE 公共副本后引用模板已软删、订阅已暂停 | 否 |
+| S11（评审新增） | 并入 B16（1c）：`services/access_token.py:530-534` 项目令牌只认负责人本人 | — | — | 否 |
+| S12（评审新增） | 并入 H4 | — | — | 否 |
+| 模板越区（评审新增） | `routers/integration.py:818-821` `visibility=private` 对项目内模板拒绝（引用的场景仍在项目里） | 未核 | 项目模板转私 422 | 否 |
+| 适配清空 `ui`（评审新增） | `services/adaptation_service.py:418-425` 构造草稿时带上 `row.payload` 的 `ui`，或在 `scenario_store.update` 给 `ui` 加与 `param_slots` 同款的保留 | 未核 | 应用适配 op 后 `ui.fieldStates` 不变 | 否 |
+| 通知段必抛（评审新增） | `services/adaptation_service.py:1955` `task.holder_id` 改查订阅持有人 | 未核 | 引用该场景的任务属主能收到版本变更通知 | 否 |
+| 归档项目失管（评审新增） | `services/project_space.py:179-182` 末位管理员预检扩到归档项目（随 D15） | 未核 | 归档项目的唯一管理员不可停用 | 否 |
+| 孤儿 Carry 批（评审新增） | `routers/adaptations.py` 批次访问门对私有空间属主放行（已修，见附 F.1；`carry.batch.manage` 的私有空间格维持表 C 的属主） | 已修 | 私有空间属主能访问并应用自己开的批 | 否 |
+| 前端门控键（评审新增） | `components/project/modules/ExecConfigsModule.vue:119-120` 写面改读同文件的 `canManage`；四份平台角色文案表补 `super_admin`（`UserBadge.vue:72-74` 等） | 未核 | 开发者不见执行配置写面按钮 | 否 |
+| 守卫补形状（评审新增） | 见 9.2 | 守卫自身 | 形状用例 | 否 |
+| S13（评审新增） | 先把只直调 `run_instance` 的 17 个用例改走活路径（`tests/integration_3b.py:91` 的 `drive_integration_job`），优先补 6 道在活路径上没有测试的闸：`token_revoked`、`token_invalidated`、`token_holder_invalid`、`token_expired`、`resource_not_allowed`、`public_template`（活拷贝在 `services/integration_dispatch.py:395-442、456-460`）。改完删除 `services/integration_runner.py` 的 `run_instance`、`_finish`、`_pause_consent_changed`、`_lease_alive`、`_late_result`、`refresh_consent_fingerprint`（共 876 行）与两个无引用常量。排在 H3、S11 与第 1 期闸收编之前，见附 E.10 | 8 个文件的 17 个用例（改写，不删） | 6 道闸各一条走活路径的用例 | 否 |
 
-A2、B1、B3、B5 不单修，随第 1 期闸收编关闭。A6 待 D8。
+A2、B3、B5 不单修，随第 1 期闸收编关闭。B1 的创建门角色判定已提前到第 0 期（S6），其余随 1c。A6 随 D8 登记为表 A 的有意例外。「未核」表示评审没有逐一核对既有测试是否钉住了现状，动手时先跑相关文件。
 
 ## 附 C　对两份底稿的勘误
 
@@ -1032,7 +1096,7 @@ A2、B1、B3、B5 不单修，随第 1 期闸收编关闭。A6 待 D8。
 | 新增 | 归档后仍可写的写面，除 A3 登记的四处外还有：Carry 项目层写（`routers/carry.py` 与 `routers/project_scoped.py` 两个入口都不查状态）、归档项目的订阅可重新确认（`integration.py:1353`）、向已归档的默认私有空间建集成模板（`get_default_private_project` 不看状态） |
 | 新增 | 删除失败态的恢复由 worker 自动重试（`services/project_disposal.py:523-533`），端点对 deleting 与 delete_failed 一律 409 |
 | 新增 | 归档时的连带：订阅按 `made_private` 暂停，名下非终态执行置取消位（`routers/projects.py:852-872`） |
-| 待核 | 私有空间的项目层 Carry 批：开批走属主门（`adaptations.py:110`），访问却按项目管理员判（`adaptations.py:60-66`），属主会被 403。落地 1e 时核对漂移面板是否有此入口，再定 `carry.batch.manage` 私有空间格 |
+| 已核已修 | 私有空间的项目层 Carry 批：开批走属主门（`adaptations.py:110`），访问却按项目管理员判（`adaptations.py:60-66`），属主会被 403。2026-12-05 核对：漂移面板有此入口（执行配置页签对私有空间可见），落点取「访问门对属主放行」，`carry.batch.manage` 私有空间格维持表 C 的属主；见附 F.1 |
 | 新增 | 前后端闸不对齐三处：成员列表接口已对全体成员开放、前端页签仍只对项目管理员显示（`AccessModule.vue:57`）；加入申请裁决后端放行非成员平台 admin、前端只对项目管理员显示；执行重跑按钮前端自判 |
 | 新增 | 平台角色的末位保护只有应用层，没有数据库触发器；项目级的末位保护是应用层加延迟触发器 |
 | 新增 | 无项目的执行有一套独立的现行规则：发起仅对个人令牌开放；读取认本人或本人的任意一枚个人令牌；取消认发起人或发起的那枚令牌；删除只认 JWT 的发起人；重跑不支持。依据见 4.6 的无项目表 |
@@ -1044,6 +1108,18 @@ A2、B1、B3、B5 不单修，随第 1 期闸收编关闭。A6 待 D8。
 | 本方案上一版的勘误 | 4.6 曾把接任与拒绝的上界写成「待确认负责人本人」。那是行事实，不是行为键，会漏掉「现任项目管理员」这一层 |
 | 本方案上一版的勘误 | 4.6 曾把集成模板改、删的行级授权条件照现闸登记为「属主且仍是在册成员」，与 D4 的角色制相矛盾：非属主的可写成员即使命中上界也会被拒 |
 | 本方案上一版的勘误 | 9.6 曾要求「邀请后降级，接任 409」，与统一门的权限步 403 矛盾；4.6 曾写拒绝接任「不看项目状态」，与收缩档的生命周期矛盾 |
+| 实现评审勘误 · 行为稿 §3.4 与动线稿 B3「协作项目的场景集原件无人可下架」 | 不准确。经公共副本 id，维护者与平台 admin 可下架（`routers/suites.py:2054-2061`）；下不了的是「发布者 ≠ 创建者」时的项目管理员（原件路径直接 403，`:2041-2052`）。场景原件路径放行的是写者，两个对象口径不一致 |
+| 实现评审勘误 · 动线稿 A2①「全局 Carry 路径 `carry.py:116-117`」 | 判定属实，但 `carry.py` 的全局写路由已退役，只剩 `GET /bindings`。存活入口是 `POST /adaptations/carry-batches`（`routers/adaptations.py:113-116`），请求体自带 `scope` 与 `projectId` |
+| 实现评审勘误 · 动线稿 B10 与本方案 1.2「`effectivePermissions` 12 个组件」 | 前端读取点是 11 个文件（9 个组件加 2 个视图）；`canWrite` 前端零读取；`project.read` 与 `project.credential.manage` 两个键前端从未读取 |
+| 实现评审勘误 · 附 C「向已归档的默认私有空间建集成模板」 | 经 API 不可达：默认空间不可归档（`routers/projects.py:844-850`），删除前原子换默认（`:996-1008`）。降为防御性缺口。装载函数在 `services/project_space.py:24-29`，不在 `services/zone.py` |
+| 实现评审勘误 · 行为稿 H11「属主从脱敏读面复制回写」 | 前提不成立：属主的读面不脱敏（`routers/data_sets.py:130-132`）。属主整表回写不带敏感列时确实丢列，触发条件是客户端旧快照 |
+| 实现评审勘误 · 动线稿 B6「`all=1` 总览混入项目令牌」在 `webhook_deliveries.py` | 该文件没有 `all` 参数。混入在 `routers/access_tokens.py:207-212`（`kind` 非 personal 时不过滤），且随后的任务计数会对项目令牌抛 404，整次列表失败 |
+| 实现评审勘误 · 待核「私有空间的项目层 Carry 批」 | 坐实：属主开得了批（`routers/carry.py:106-114`），之后详情、建 op、apply、rollback 全部 403 `capability_forbidden(ops.write)`，`?scope=mine` 也看不到。表 C 的 `carry.batch.manage` 私有空间格应为 `o`，且批次访问门要认属主 |
+| 实现评审升级 · H3 | 不止「到握手才拒」：拒绝后按 `interrupted` 收口且不计失败，订阅无限重排（附 E.4） |
+| 实现评审升级 · H4 | 不止「不生效」：接管字面值被清除、值落在无人读的个人层，运行时丢值（附 E.4） |
+| 实现评审升级 · B1 | 不止「创建门过宽」：只读成员可带 `isDefault` 抢占项目默认位（`routers/exec_configs.py:375-376`） |
+| 实现评审升级 · B16 | 实害面是投递记录：非成员平台 admin 可读并补发任意项目令牌的投递（`routers/webhook_deliveries.py:116-125`） |
+| 实现评审 · 守卫 | 角色字面量守卫漏裸变量比较 8 处与 `is_ops`；属主比较守卫不匹配操作数反写；`gates` 快照段是死快照（只与测试内字符串常量比，`tests/test_authz_matrix_a.py:27-28`）；表 B 的 `data_set`、`run_scheme` 四格在 app 内无消费者；快照图例缺 `con` |
 
 ## 附 D　复核记录
 
@@ -1059,3 +1135,261 @@ A2、B1、B3、B5 不单修，随第 1 期闸收编关闭。A6 待 D8。
 - 第四轮：集成模板现闸的属主制与平台模板分支（`routers/integration.py:55-82`）；换绑端点的三段分支（目标为现任、目标为本人、目标为他人）（`routers/project_tokens.py:408-440`）；接任与拒绝端点的检查项（`:456-489`）；换绑生效时的成员行锁复验（`:355-393`）。
 - 第五轮：钉 `holder_not_project_admin` 的两处测试，一处是签发时负责人不是项目管理员（422，`tests/test_authz_m2b_q2_project_tokens.py:76-79`），一处是换绑提交前复验发现被降级（409，`tests/test_upc_m3_slice6_token_principal.py:472-474`）；非待接任人接任返回 404（`tests/test_authz_m2b_q2_project_tokens.py:232-233`）；接任人在入口被上界拒绝的情形没有测试钉。
 - 缺陷修复落点：常量池后端按属主过滤；项目令牌运行面放行平台 admin（`access_token.py:510-535`）；`environments.owner_id` 可空且无级联；模板对场景的引用无外键；执行配置旁路对非成员不可达；身份草稿自称有意例外；调度认领不查订阅者在职；属主比较冻结守卫的存在与白名单形状；令牌门只封删除中（`project_tokens.py:70-90`）；归档项目的凭证读面账号名脱敏（`project_credentials.py:150-176`）。
+
+## 附 E　实现评审发现（2026-12-04）
+
+> 对象：分支 `feat/project-first-nav-impl` @ `9f666d05` 的现有实现。方式：只读评审，六路并行清点（项目域 / 内容运行域 / 平台域 / 集成适配域 / 前端 / 测试与守卫）加六个核心单源亲读。写进本附的高影响结论都由评审人读到了完整判定路径；标「清点」的为清点给出并引用了代码、没有逐行复读。全部是静态阅读，没有执行端点复现；测试没有运行（`tests/conftest.py` 导入期即要求 `TEST_DATABASE_URL` 并清扫数据库，不是纯静态）。
+> 行号相对 `src/gimbal-platform/backend/app/`，前端相对 `frontend/src/`。S 编号是本附序号，附 B 的「评审新增」行以它引用。
+> 定级：P0 需立即处置；P1 并入第 0 期；P2 随第 0–1 期；P3 顺手。
+
+### E.1 分支级安全事项（不是授权代码）
+
+| # | 发现 | 证据 | 处置 |
+|---|---|---|---|
+| S1 | **`.env` 备份已入库并推送远端**。`backend/.env.bak-20261123` 自 `5008ebb8` 起被跟踪，现存于 `origin/main` 与另外四条远端分支。文件头注明是「远端服务器部署配置」，含固定值 `JWT_SECRET`、`FERNET_KEY` 与带口令的 `DATABASE_URL`。持有者可伪造任意用户（含超级管理员）的 JWT，并解开全部凭证密文 | `.gitignore:28` 的 `*.bak` 匹配不到带日期后缀的文件名；CI 没有密钥扫描步骤；引入它的是一篇文档提交（2026-11-23，早于本分支的分叉点 2026-11-25，所以不是本分支引入的，而是本分支继承且九天一百个提交里没有一道门发现） | ①确认远端服务器是否仍用这组值，仍在用即轮换（本机当前 `.env` 的两把密钥已与之不同）；②清理历史须改写远端分支，单独决策；③补忽略规则（如 `*.env.bak-*`）并在 CI 加密钥扫描 |
+| S1 升级（2026-12-05） | **泄露的不止 `.env.bak`。** 清理时用 gitleaks 对全历史扫描（1759 个提交，输出脱敏），另有三处：① `backend/.env` 本身自 2026-07-15（`2c70a12b`）入库、2026-09-28（`b190b815`）才删除，存在于 `main` 与全部分支的历史里；它的 `JWT_SECRET`、`FERNET_KEY` 与本机当前 `.env` **相同**（按哈希比对，值未读取）。② plate fin 系统六个端点文件的文档串里贴着抓来的原始 curl，带一个口令（注释写「认证信息已脱敏」，实际未脱净；后续提交已删掉这一段，仅存于历史）。③ `gimbal-tmp/` 下约一千九百条命中来自曾误提交的抓包与试跑产物，可能含被测系统的真实令牌 | `.gitleaksignore` 甲组列出全部真泄露指纹（13 条）；乙组是误报（35 条：测试夹具、示例配置、一次性扫描密钥、操作清单摘要） | 非破坏性部分已做：`.gitignore` 补 `*.env.bak-*` 与 `.env.*.bak*`；CI 加密钥扫描门（基线为绿、新增即红，已做反向验证）。破坏性部分待决策：轮换三处密钥与口令、改写远端历史、是否通知相关系统负责人 |
+
+### E.2 新发现 · P0
+
+| # | 发现 | 证据 | 落点 |
+|---|---|---|---|
+| S2 | **查询视图借用场景行属主的凭证**。`GET /query-views/{name}/rows` 的读闸只要求能读场景，凭证装载身份却取场景行的 `owner_id`，`query_alias` 可由调用方任意点名。公共副本的 `owner_id` 是维护者，于是任何登录用户都能让平台用维护者的个人凭证登录被测系统取数，全程无审计。派发侧已改用发起人身份，查询上下文里「与派发侧同视角」的前提已失效 | `services/query_context.py:90-95、142-143、170-172`；`routers/query_views.py:42-56、89、107`；`services/run_prepare.py:121-136`；`services/scenario_store.py:1070-1075`；`services/run_dispatcher.py:1807、1828` | 查询凭证按请求人装载；归入表 C 的 `execute` 族 |
+| S3 | **Carry 批次可挂场景 / 数据集 op**。项目管理员（任意平台角色）给自己项目开一个 Carry 批后，可在该批上挂 `renameVar` 或数据集 op 指向任意非私有场景，apply 经 store 直写，全程不过表 B。数据集 op 的范围闸查的是调用方自选的 `scenarioId`，写目标却是 `op.dataset_id`，他人的私有数据集也能改到 | `routers/adaptations.py:55-66、169-191`；`services/adaptation_service.py:986-999、418-425、443-453`；`routers/carry.py:117-130`；`schemas/adaptations.py:83-89` | 非 `CARRY_OPS` 只能挂对应 kind 的批次，或要求 `ops.write`；数据集 op 校验父场景；收编后 `carry.batch.manage` 只覆盖 `CARRY_OPS` |
+
+### E.3 新发现 · P1
+
+| # | 发现 | 证据 | 核实 |
+|---|---|---|---|
+| S4 | **有执行配置的项目删除后永久卡在 deleting**。入口内容闸与管线的依赖核实都只数五张表，没有 `exec_configs`；它的外键是 NO ACTION，管线里零引用。物理删除撞外键后每 10 秒重试，期间写面全部 409，没有 API 能清掉这些行 | `services/project_disposal.py:401-415、468-472`；`routers/projects.py:1033-1050`；`models/exec_config.py:77-80` | 亲读 |
+| S5 | **停用用户的订阅无限空转**。握手段拒掉后按 `interrupted` 收口，而 `interrupted` 不计失败，订阅回 idle 继续排期。每个调度周期多一条 failed 执行，不暂停、不通知，文案还是「执行器实例已换代」 | `services/integration_dispatch.py:1026-1028、1266-1271、2120-2127`；`routers/users.py:346-351` | 亲读 |
+| S6 | **只读成员可建项目执行配置并抢占默认位**。创建面没有角色判定；`isDefault=true` 会先清掉项目现有默认 | `routers/project_scoped.py:377-381`；`routers/exec_configs.py:375-376` | 亲读 |
+| S7 | **归档项目无法从界面恢复**。按钮条件是 `canUpdate && status === 'archived'`，而后端在归档项目上把 `project.update` 恒置 false，两个条件互斥；`restoreProject` 的唯一调用点就在这里 | `components/project/modules/SettingsModule.vue:53-56、106、167`；`services/project_access.py:142、158` | 亲读（前后端两侧） |
+| S8 | **刷新后不再拉 `/auth/me`**。身份快照进了 localStorage，刷新后 `currentUser` 非空，`fetchMe()` 被跳过；`auth.projects` 不持久化，整段会话为空 | `App.vue:128-136`；`stores/auth.ts:83、90-92` | 亲读代码路径，运行表现为静态推断 |
+| S9 | **敏感列有三处出口**。① 数据集 PUT 回包不脱敏；② 数据集列表按行属主取「我的」，被移出项目的创建者仍能看到不脱敏预览；③ 执行快照原样回显，属主本人发起的执行，同项目任意成员可读其中的存量明文凭证 | ① `services/data_set_store.py:177-192`；② `routers/data_sets.py:103-112`、`services/scenario_store.py:968-984`；③ `routers/executions.py:930-939`、`services/run_dispatcher.py:1022-1024、1682` | 亲读 |
+| S10 | **直接 DELETE 公共副本绕过下架级联**。表 B 的 `delete` 含维护者与平台 admin，删除只调 `scenario_store.delete`，没有模板软删、订阅暂停、通知和审计 | `routers/scenarios.py:1455-1460`（对照 `:998-1057`） | 亲读 |
+| S11 | **非成员平台 admin 可读并补发任意项目令牌的投递**。`can_view` 对项目令牌放行 `ops.write`，投递面以它为闸，枚举自增的 `tokenId` 即可 | `services/access_token.py:526-534`；`routers/webhook_deliveries.py:82-86、116-125` | 亲读 |
+| S12 | **导入接管值在运行时丢失**。`decision=create` 的接管集里，步骤体字面值被清除，值写进 `scope=("user", …)`；运行时合并只读公共层和项目层，全仓没有这个作用域的读点 | `services/scenario_import.py:365-366、775-783、1013-1017`；`services/carry_injection.py:264-266` | 亲读三段；`clear_by_step` 的来源未读 |
+| S13 | **集成派发闸有两份拷贝，6 道授权闸的测试钉在生产不跑的那份上**。`run_instance` 自切片 3B（`75174f6f`，2026-11-29）起没有生产调用，前置闸被整套抄进 `parse_execution_context`，两份今天逐闸一致。但活拷贝能发出的 12 个暂停原因里，`token_revoked`、`token_invalidated`、`token_holder_invalid`、`token_expired`、`resource_not_allowed`、`public_template` 六个没有任何测试驱动活路径，只由直调 `run_instance` 的用例断言。`test_token_runner.py` 文件头仍写着「走与生产同一入口」。改令牌闸、成员判定或 `run_instance` 本身时，测试可以全绿而生产没有被钉住 | `services/integration_runner.py:1434-1984`（死拷贝）；`services/integration_dispatch.py:316-643`（活拷贝，令牌闸 `:395-442`、公共模板 `:456-460`）；`tests/test_token_runner.py:3-4、42-48`；`tests/test_integration_w0a.py:503`；`tests/test_authz_m2b_q2_project_tokens.py:244`；`tests/test_c2_platform_subscription.py:181` | 亲读两份判定；测试绑定为 AST 调用链分析，没有运行测试 |
+
+### E.4 既有结论升级
+
+| 条目 | 底稿原记 | 实际 |
+|---|---|---|
+| H3 | 停用账号名下订阅仍按计划建执行，到握手段才被拒 | 拒绝后按 `interrupted` 收口且不计失败，订阅无限重排（S5） |
+| H4 | 导入预检承诺「已接管 N 项」，实际永不生效 | 值被删且运行时不再注入（S12） |
+| B1 | 任意成员可建执行配置，只有管理员能改删 | 只读成员还能带 `isDefault` 抢占项目默认位（S6） |
+| B16 | 项目令牌运行面放行平台 admin | 实害面是投递记录的读取与补发（S11） |
+
+### E.5 新发现 · P2 / P3
+
+| 类别 | 条目 | 证据 | 核实 |
+|---|---|---|---|
+| 判序泄露 | 状态或类型判定先于可见性判定，共五处（含 A5）。`_project` 门自身判序正确，但中央创建闸被 9 处调用，其中 5 个入口不经 `_project` | `services/zone.py:105-108`；`routers/project_tokens.py:79-82`；`routers/projects.py:1134-1142`；`routers/scenarios.py:549-553、594-596`；`routers/adaptations.py:445-449` | 亲读 |
+| SSRF 面 | 查询面显式 `service_url` 通道只校验 `http(s)://` 前缀，回显响应体或错误文本；部署地址、登录口与测速端点同款，没有回调地址那套主机白名单 | `routers/query_views.py:91、149-153`；`services/query_view_runner.py:344-346、414-416`；`routers/deployments.py:34-38、195-211` | 查询面亲读，部署面清点 |
+| 越区 | 模板 `visibility=private` 直接写进属主（令牌主体即负责人）的默认私有空间，引用的场景留在项目里；区锁只在创建时生效 | `routers/integration.py:792-821` | 亲读 |
+| 数据丢失 | 适配应用构造草稿时漏带 `ui`，存量 `fieldStates` 被清空；该状态参与同意指纹 | `services/adaptation_service.py:418-425`；`services/scenario_store.py:409-418、461` | 亲读 |
+| 功能缺陷 | 版本变更通知段访问 `task.holder_id`，而 `IntegrationTask` 没有这一列，必然抛错被吞 | `services/adaptation_service.py:1955`；`models/integration_task.py` | 亲读 |
+| 运维死局 | 末位管理员预检只看 active 项目。先归档再删除其唯一管理员，项目既不能恢复也不能删除 | `services/project_space.py:179-182`；`routers/projects.py:906-913、1249-1252` | 亲读 |
+| 功能缺陷 | 私有空间 Carry 批：属主开得了批，随后自己全部 403，批成孤儿 | `routers/carry.py:106-114`；`routers/adaptations.py:59-67` | 两路清点一致 |
+| 提权 | 只读成员身份的平台 admin 在 Carry 写面和执行配置改删面被提权（`ops.write` 免角色检查） | `routers/project_scoped.py:481`；`routers/exec_configs.py:230` | 清点 |
+| 数据质量 | 场景 PUT 把行属主显示名覆盖为最后保存者，`owner_id` 不变 | `routers/scenarios.py:1381`；`services/scenario_store.py:434、445` | 亲读 |
+| 读时写库 | `GET …/run-schemes` 在缺默认方案时写入并提交一行，归档项目与公共副本同样发生 | `routers/run_schemes.py:115`；`services/scheme_store.py:142-151` | 亲读 |
+| 账号自助面 | A4 四项全部属实。另：重置密码只失效个人令牌，本人负责的项目令牌不受影响 | `routers/users.py:76-82、262-272、317-351、384-385、465-478`；`core/deps.py:123-124` | 亲读 |
+| 删用户 | H1 属实，写入点是三处（环境创建、环境解析、实例标签落环境） | `routers/environments.py:131-132、178`；`routers/services.py:249-250` | 两路清点一致 |
+| 留痕 | 审计词表 42 项：19 个发射未登记、2 个登记未发射；通知词表 12 项：7 个发射未登记、0 个登记未发射；授权类通知（含 `role_changed`）全部可被本人关闭 | `services/audit.py:15-83`；`services/notifications.py:29-53、88-89`；`routers/notifications.py:195-196` | 清点（AST） |
+| 凭证账号名 | 管理面与实例匹配面对非管理员脱敏，检索面 `GET /auths?source=project` 对任意成员返回明文账号名，且不查项目状态。该文件 docstring 写明是有意设计，与管理面的脱敏口径相悖 | `routers/auth_sessions.py:139-194`；`routers/project_credentials.py:168-175` | 亲读 |
+| 前端门控 | 执行配置写面读 `content.write`，开发者点新建、设默认、删除必 403；订阅暂停在列表页与详情页判据相反；「加入项目」目标列表混入私有空间，默认选中项可能直接 404 | `components/project/modules/ExecConfigsModule.vue:119-120`；`IntegrationsModule.vue:87、211-212`；`views/IntegrationDetail.vue:464-470`；`components/project/PromotionDialog.vue:131-141` | 首条亲读，其余清点 |
+| 前端文案 | 四份平台角色文案表缺 `super_admin`，徽章显示原始串；侧栏把私有空间属主显示为「开发者」 | `components/chrome/UserBadge.vue:72-74`；`components/chrome/SidebarProjectBlock.vue:168-175` | 清点 |
+| 守卫 | 角色字面量守卫漏裸变量比较（8 处）与 `is_ops`；属主比较守卫不匹配操作数反写；两个守卫不扫 `core`、`schemas`、`models`；`gates` 快照段是死快照 | `tests/test_grep_guard_role_literals.py:24-34`；`routers/adaptations.py:513-516`；`tests/test_authz_matrix_a.py:27-28` | 守卫正则亲读，其余清点 |
+| 设计性 | 归档冻结有两份手工同步的集合；`has_capability()` 对未登记能力静默返回 False，同表的 `roles_with()` 抛 `KeyError` | `routers/_ownership.py:61-63、67-71、213、238-245`；`services/row_caps.py:29-30、107-109` | 亲读 |
+| 部署 | 仓内启动脚本把后端绑到 `0.0.0.0`，登录限流优先信任 `X-Real-IP`，直连可绕过每 IP 限额；`REGISTRATION_OPEN` 默认开；Plate 零鉴权，仅靠回环绑定 | `src/restart-services.ps1:24-25`；`core/rate_limit.py:40-42`；`core/config.py:46`；`src/gimbal-plate/run_plate.py` | 亲读脚本与代码，运行态未验 |
+
+留痕一行的精确清单（补词表时直接用）：
+
+- 审计 · 发射但不在词表（19）：`deployment.write`、`integration.manual_disposition`、`integration.subscription_reconciled`、`integration.unknown_outcome_auto_closed`、`project.created`、`project.patched`、`project.settings_patched`、`project.member_added`、`project.member_role_changed`、`project.member_removed`、`project.delete_started`、`project.deleted`、`project.disposal`、`service_registry.write`、`share_ref.retire`、`suite.public_fork`、`suite.owner_fork`、`suite.project_fork`、`token.dispose`。
+- 审计 · 在词表但无人发射（2）：`external_endpoint.query_safe`（表已于 0029 删除）、`integration.credential.write`（平台凭证面已退役）。
+- 通知 · 发射但未登记（7）：`account`、`adaptation_pending`、`maintenance_transferred`、`project`、`project_promotion.approved`、`project_promotion.pending`、`project_promotion.rejected`。未登记的类型在偏好 PUT 时被登记表过滤掉，既关不掉也没有标签位。
+
+**需拍板（D13–D15，均不阻塞第 0 期；清理时对 D13、D15 的读码评估与建议见附 F.4）**
+
+| # | 议题 | 建议 |
+|---|---|---|
+| D13 | 查询面显式 `service_url` 通道留不留、留给谁 | 收窄到 `ops.write`，或套用回调地址那套主机白名单与内网拦截 |
+| D14 | 重置密码是否同时失效本人负责的项目令牌 | 失效并通知其余项目管理员换绑，与个人令牌同口径。项目令牌属于项目，但它的可用性以负责人在职为前提 |
+| D15 | 零有效管理员的归档项目怎么恢复 | 末位管理员预检扩到归档项目，从源头阻止；已发生的由第 3 期看板的风险提示单列，平台侧处置路径另议 |
+
+### E.6 对两份底稿与本方案的勘误
+
+见附 C 末尾标「实现评审」的各行。
+
+### E.7 对本方案的修订（本次已改）
+
+- 附 B 扩容：新增「评审新增」各行；A5 由一处扩为判序族五处；H3、H4 的措辞按实际后果改写；B1 的创建门角色判定提前到第 0 期。
+- 1c、1d：创建门提前；D3 落地要同时翻转 `ROW_FEATURES` 的 `unpublish` normal 列，套件原件侧判据与场景对齐。
+- 9.2：守卫补两种形状并扩扫描范围，`gates` 快照段改为对代码求值。
+- §十一：新增实现评审条目的闭环行。§十二：新增 D13–D15。
+- 附 C：新增勘误与升级共 13 行。
+
+### E.8 系统核查通过的面
+
+- OpenAPI 全量 305 个操作：21 个未声明 OAuth2，其中 4 个本就公开，其余 17 个正是令牌分流面，没有意外裸露的端点。
+- 表 A、表 B 快照与代码 25 格全等；四个守卫只读复算当前全绿。
+- 库层不变量齐备：公共项目唯一、默认空间唯一、`kind` 不可变、末位项目管理员延迟触发器、停用不击穿末位。
+- 指向 `users` 的外键 30 列、26 张表，删除处置只漏 `environments.owner_id` 一张；指向 `projects` 的外键 13 条，只漏 `exec_configs` 一条。
+- 没有硬编码密钥，启动期缺密钥即拒绝；CORS 来源取自配置且 `allow_credentials=False`；令牌哈希存储，明文只在签发与重新生成各返回一次；个人资源端点逐个核对，没有 IDOR；`case.json` 没有任何端点可读。
+- 成员列表接口对全体成员开放（2026-12-02 裁定）；末位有效管理员保护覆盖改角色、移除、停用、删除四条路径，计数口径与触发器同源。
+
+### E.9 未覆盖
+
+- `services/run_dispatcher.py` 4259 行只读了约 700 行；`scenario_import.py` 前半、前端编排器子组件没有通读。`integration_runner.py` 同样没有通读，评审后补做了可达性与测试绑定分析，见 E.10。
+- 负向用例缺失清单十项里九项在 `tests/` 下找不到对应用例；S2、S3、S5、S10 这些面的现状都没有被测试钉住。
+- 远端服务器当前使用的密钥是否与入库备份相同，没有验证。
+
+### E.10 追加核查：集成执行的两套实现（2026-12-04，评审后）
+
+方式：对 `app/` 205 个模块做 AST 可达性分析（以 `main.py` 为根，解析相对导入与模块别名），再按调用链给 `tests/` 下每个测试函数标注它驱动的是哪一套（同文件辅助函数、`self.` 方法、跨文件辅助函数都解析）。静态分析，没有运行测试。
+
+| | 旧实现 | 现行实现 |
+|---|---|---|
+| 位置 | `services/integration_runner.py::run_instance`（1434-1984）及其私有函数 | `services/integration_dispatch.py`（3010 行）：认领 → `parse_execution_context`（316-643）→ 冻结 → 取槽签发 → 握手 → 消费终态 → 收口 |
+| 引入 | 2026-10-10 `3dfe7026`（集成 P1） | 2026-11-29 `75174f6f`（UPC 切片 3B） |
+| 生产入口 | 无。调度、手动触发、启动恢复都改走 dispatch | `main.py:132-159、214`；`integration_runner.py:2228-2300` |
+
+- `integration_runner.py` 不是死文件：42 个名字被活模块引用（`_json_of`、`consent_fingerprint_of`、`classify_outcome` 等纯函数，通道池 `channels`，路由用的暂停 / 退役 / 通知 / 恢复辅助）。死的是 6 个函数共 876 行，占 2426 行的 36%：`run_instance` 551、`_finish` 230、`_pause_consent_changed` 43、`refresh_consent_fingerprint` 22、`_lease_alive` 20、`_late_result` 10；另有两个无引用常量 `PER_HOLDER_SYSTEM_CAP`、`MANUAL_COOLDOWN_SECONDS`。`run_instance` 的 docstring 自述「保留为测试/兼容直驱管线」，兼容面实际为零。
+- 前置闸是抄过去的，不是共用的：`parse_execution_context` 自述「移植 run_instance 的全部前置闸」。两份发出的暂停原因集合相同（12 个具名值，收口另有 `auth_failed`），次序一致；成员 / 可见性、公共模板、同项目不变量、目标执行权四道闸的判定正文逐行比对一致。今天没有漂移。
+- 绑在旧拷贝上的测试：9 个文件 19 个测试函数，其中 2 个同时驱动活路径，17 个只走旧拷贝。驱动活路径的测试函数共 116 个。
+- 活拷贝能发出的 12 个暂停原因里，6 个没有任何测试驱动活路径：`token_revoked`、`token_invalidated`、`token_holder_invalid`、`token_expired`、`resource_not_allowed`、`public_template`，各自只有旧拷贝上的用例在断言（`test_token_runner.py` 五个，`test_authz_m2b_q2_project_tokens.py:244`、`test_integration_w0a.py:503`、`test_c2_platform_subscription.py:181` 各一个）。其余六个有活路径用例：`template_changed` 14、`missing_credential` 5、`precheck_config` 2、`auth_failed` 2、`scheme_blocked` 1、`made_private` 1。
+- 经接口触发的用例补不上这个缺口：`tests/conftest.py:51、591` 说明 lifespan 在 `ASGITransport` 下不运行，队列 worker 只在 lifespan 里启动（`main.py:146-153`），所以测试里经接口入队的集成任务不会被执行。
+- 按导入图另有三个模块从 `main` 不可达，核对后都是有意不接线的工具，不是死代码，不要删：`services/share_ref_retire.py`（194 行，ADR-0003 #20 存量 `share_refs` 转私有副本的一次性升级转换，迁移 0049 之前在各环境手工执行一次；`share_ref.retire` 审计动作由此发射，应照常登记）、`services/scenario_inventory.py`（142 行，重建开发库前的全量只读快照保护）、`auth/authenticators/github.py`（50 行，未核）。
+- **清理时更正（2026-12-05），上面两条有三处不准。** ① `refresh_consent_fingerprint` 不是死代码：它生产不可达，但是活路径测试的播种辅助，`test_upc_m3_boundary_3b3.py` 21 个、`test_upc_m3_dispatch_3b.py` 18 个、`test_upc_m3_boundary_3b2.py` 9 个用例靠它归一指纹。真正可删的是 5 个函数共 854 行加两个常量。② 「17 个只走旧拷贝」只数了直调 `run_instance` 的用例；`_finish` 另被 4 个文件的 14 个用例直调（`test_integration_v2_status.py` 7、`test_n2_terminal_transition.py` 3、`test_integration_w0b.py` 2、`test_integration.py` 2，其中直调 `_pause_consent_changed` 的 1 个）。绑在死集合上的测试合计 32 个，分布在 12 个文件。③ 「今天没有漂移」只比对过前置闸，不覆盖收口：`_finish` 那一族用例断言的连续失败自动暂停、告警边沿合并、租约迟到结果，活路径上有没有对应实现，是迁移时才见分晓的事（结果见附 F）。
+
+边界：可达性按名字解析，不识别 `getattr` 与字符串形式的动态调用。「有活路径用例」只表示该测试驱动了活路径并断言了对应原因，不表示断言完整。
+
+## 附 F　第 0 期清理回执（2026-12-05）
+
+范围是附 B 里标「否」的全部行（不需要拍板的纯缺陷修复），加实现评审点名的工程门缺口。全部改动在工作区，**未提交**。后端测试一律经隔离 runner 跑在 `gimbal_test`，数据目录每次运行新建；清理前的基线是 2630 通过、2 跳过。终验数字见 F.6。
+
+### F.1　附 B 逐条状态
+
+| 条目 | 状态 | 改动落点 | 回归测试 |
+|---|---|---|---|
+| A1 | 已修 | `routers/shares.py` 场景、套件两支在属主判定后补 `can(read)`，不过则 404；套件支读权先于草稿态判定，不可见的草稿不再以 409 泄露状态 | `test_cleanup_c_scenario_suite_revocation.py` 2 条 |
+| A3 | 已修 | 适配 apply 与回滚、Carry 项目层写与 Carry 批、加入申请的发起与批准、集成模板 PATCH 补状态门（409 `project_not_active`）。归档项目上「只解绑令牌」的 PATCH 放行，同请求带其它字段仍 409 | `test_cleanup_a_*`、`test_cleanup_p_promotion_status_gate.py`、`test_cleanup_t_template_patch_gates.py` |
+| A4 | 已修 | `routers/users.py`：自改 `is_active`、`new_password` 一律 403；末位持有人计数只数在职并覆盖停用轴；平台 admin 经 PATCH 改他人密码并入重置三件套。`core/deps.py` 的 JWT 分支补强制改密门 | `test_cleanup_u_account_self_face.py` 8 条 |
+| A5 ①–⑤ | 已修 | `services/zone.py` 创建闸判序定为：存在 → 公共 422 → 可见性 404 → 状态 409 → 只读 403（9 处调用同受益）；`projects.py`、`project_tokens.py` 判序同调；`/scenarios/signals` 不可见与不存在同形状；`submit-batch` 先过读闸再比较 | `test_cleanup_p_visibility_order.py` 8 条、`test_cleanup_c_*` 1 条、`test_cleanup_a_*` |
+| B10 | 已修 | `services/project_access.py` 删除投影改 `has_capability(ops.write)`；两个 grep 守卫补 AST 形状（裸变量比较、`is_ops` 别名、操作数反写），`core`、`schemas`、`models` 纳入扫描 | `test_cleanup_k_b10_ops_projection.py` 8 条、守卫自检 |
+| H1 | 已修 | `routers/users.py` 处置段把 `environments.owner_id` 置空，不改外键 | `test_cleanup_u_user_disposal.py` 4 条 |
+| H2 | 已修 | `services/scenario_store.py::delete` 把引用该场景的活模板软删（与删除同一事务），提交后存量订阅按 `template_changed` 暂停并通知持有人。`commit=False`（用户处置 purge 自带模板处置）与重发布两个边界不触发 | `test_cleanup_c_*` 3 条 |
+| H3 + S5 | 已修 | `services/integration_dispatch.py` 三个认领入口判持有人在职（系统账号豁免），按 `holder_inactive` 暂停并通知；`pause_subscriptions_of_deactivated` 供停用入口调用；`holder_inactive` 在「启动」放行集内。`routers/me.py` 告警与前端三处文案同步 | `test_cleanup_t_holder_inactive.py` 15 条 |
+| H4 + S12 | 已修 | `services/scenario_import.py` 接管值改写目标项目层 `("project", id)`，合并写而非整包覆盖；审计 detail 带 `scope`、`scopeId`。修后接管值由丢失变为生效，发版注记照旧 | `test_cleanup_i_import_carry_project_layer.py` 3 条；`test_scenario_import_pipeline.py` 3 处断言随改 |
+| H5 + C11 | 已修 | `routers/projects.py` 私有分支补状态闸；`services/project_disposal.py` 进度行改幂等插入 | `test_cleanup_p_project_disposal.py` |
+| 审计与通知词表 | 已修 | `services/audit.py` 登记 19 个在发射的动作，2 个无人发射的移入 `AUDIT_ACTIONS_LEGACY`；`services/notifications.py` 登记 7 型。前端补 32 个动作标签、10 个域组名、4 个通知型，退役的 `share_ref_*` 不再出开关；两端各加一条读对方源码的对账测试 | `test_cleanup_n_audit_notification_vocab.py` 10 条；前端 `auditText.test.ts`、`notificationsVocab.test.ts` |
+| S2 | 已修 | `routers/query_views.py` 凭证装载身份改为请求人；`services/query_context.py` 字段改名 `scenario_owner_id` 并同步 docstring | `test_cleanup_q_query_credentials.py` 3 条 |
+| S3 | 已修 | `services/adaptation_service.py`：非 `CARRY_OPS` 的 op 只能挂对应 kind 的批次，否则要 `ops.write`；数据集 op 校验父场景与 `op.scenario_id` 一致（`dataset_scenario_mismatch`） | `test_cleanup_a_adaptation_writes.py` |
+| S4 | 已修 | 入口内容闸与管线依赖核实都数 `exec_configs`；物理删除前清执行配置与项目层 Carry 行；存量卡在 deleting 的项目在 verify 步自愈 | `test_cleanup_p_project_disposal.py` 11 条 |
+| S6 | 已修 | `routers/project_scoped.py` 创建面补项目管理员判定（B1 的创建门部分） | `test_cleanup_p_exec_config_create_gate.py` 2 条 |
+| S7 | 已修 | 恢复按钮第一轮改读 `status === 'archived' && canDelete`，但 `project.delete` 对普通项目还要求 `ops.write`：不带运维权限的项目管理员归档了自己的项目后，接口允许恢复、界面仍没有入口，原始缺陷对大多数项目管理员还在。复核时按表 C 落了 `project.restore` 这一个能力位（`services/project_access.py::effective_permissions`：私有空间属主 / 普通项目管理员，仅归档时为真，与 restore 端点的管理门同判，平台 admin 身份不加旁路），前端 `SettingsModule.vue` 改读它，项目信息区块的条件单列恢复位。表 C 的其余键仍在第 2 期 | `test_cleanup_s7_restore_permission.py` 2 条（经接口归档前后、成员与平台 admin 无恢复权、恢复后归零；私有空间属主）；`test_cleanup_k_b10_ops_projection.py` 的全量字典断言随改；前端 `SettingsModule.test.ts` 5 条 |
+| S8 | 已修 | `App.vue` 刷新后只要本地有令牌就拉 `/auth/me` | 前端组件测试 |
+| S9 ①②③ | 已修 | 数据集 PUT 回包按 `is_foreign_viewer` 脱敏；列表的「我的」与可读集取交集；执行快照按当前读者与发起人是否同一人再剥一层 | `test_cleanup_q_sensitive_columns.py` 3 条 |
+| S10 | 已修 | 直接 DELETE 公共副本（场景、套件）改走与下架端点同一撤销面：引用它的公共模板软删、订阅暂停、持有人通知；越属主删除入审计并通知维护者；原件不动 | `test_cleanup_c_*` 4 条 |
+| 模板越区 | 已修，只拦普通项目模板 | 普通项目模板 `visibility=private` → 422 `scenario_not_in_project` | `test_cleanup_t_template_patch_gates.py` |
+| 适配清空 `ui` | 已修 | 应用适配 op 时带上存量 `ui`，`fieldStates` 不再被清空 | `test_cleanup_a_adaptation_writes.py` |
+| 通知段必抛 | 已修 | 版本变更通知改查订阅持有人，不再读 `IntegrationTask` 上不存在的 `holder_id` | `test_cleanup_a_adaptation_writes.py` |
+| 前端门控键 | 已修 | 执行配置写面读 `canManage`；四份角色文案表与审计文案补 `super_admin`；订阅暂停在列表页与详情页同一判据；「加入项目」目标列表只列普通项目；侧栏把私有空间属主显示为「属主（可写）」 | 前端组件测试 |
+| 守卫补形状 | 已修 | 形状与扫描范围见 B10 行。`test_authz_matrix_a.py` 的 `gates` 快照改为对 `core/deps.py` 求值的 AST 解析（原为死快照） | 守卫自检、矩阵测试 |
+| S11 | 未动 | 随 B16 在第 1 期 1c | — |
+| 归档项目失管 | 未动 | 随 D15，评估与建议见 F.4 | — |
+| 孤儿 Carry 批（1e，复核时落地） | 已修 | 私有空间的 carry 值层早已对属主开放（DP-04），开批门认属主；批次访问门与「我的批次」镜头却仍查成员行里的管理员，而私有空间不落成员行——属主自己开的批自己 403、列表里也看不到。`routers/adaptations.py` 新增 `_may_manage_scope_project`（私有空间 = 属主，普通项目 = 项目管理员；只判资格、不判生命周期），访问门的项目层分支改走它；`services/adaptation_service.py::list_batches_for_owner` 把本人私有空间的项目层批计入镜头。所有权比较走 `project_access` 的两个单点。落点在「访问门对属主放行」与「开批入口拒绝私有空间」之间取了前者：漂移面板对私有空间可见（`ProjectConfigPanel.vue:176`），界面上踩得到，表 C 该格也登记为属主。同一次探针还测出：这道访问门对 `ops.write` 无条件放行，平台 admin 能给属主开的批挂 op 再应用，值写进他人私有空间的 carry 层，而直接写同一张表是 404。一并收掉：`_require_batch_access` 加 `write` 参数，写端点（挂 op、应用、跳过、改 payload、回滚）落在私有空间时走 carry 写面的同一道门（属主放行，其余含 Admin+ 一律 404，归档 409）；读不设限，Admin+ 对批次保持可见。普通项目上的 Admin+ 旁路没动，仍随 A2。前端批次详情页的操作面判定（`AdaptationBatchDetail.vue` 的 `canOperate`）是同一次漂移，一并修：另查一次本人的私有空间，属主看得到操作按钮。1e 的其余部分（apply / 回滚要求目标项目可写成员、非成员平台 admin 不再批准申请）未动 | `test_cleanup_1e_private_space_carry_batch.py` 7 条（属主可读可列、可挂 op 可应用可回滚且只落本空间、非属主仍 403 且不泄露存在性、场景 op 挂 carry 批仍要 `ops.write`、归档空间读得到写冻结、开批门与访问门对四个身份逐一同判、平台 admin 读得到写不得且拒绝与直接写同码）；前端 `AdaptationBatchDetail.test.ts` 3 条 |
+| S13 | 已完成 | 绑在旧实现上的 32 个用例（12 个文件）全部改走活路径「认领 → 解析 → 收口」，不删用例，用例名不变。删除 `services/integration_runner.py` 的 `run_instance`、`_finish`、`_pause_consent_changed`、`_lease_alive`、`_late_result` 与两个常量，共 868 行（文件 2427 → 1556 行）；`refresh_consent_fingerprint` 保留（活路径测试的播种辅助）。指向旧实现的注释、docstring 改掉，旧实现里成员 / 可见性闸的说明搬进 `parse_execution_context`；两个 grep 守卫的白名单删掉 6 条随代码消失的条目。迁移中发现并修掉活路径的三处问题，见 F.2 | `test_cleanup_s13_live_path_gates.py` 9 条（六道闸各一条，含正控与闸序）、`test_cleanup_s13_finish_semantics.py` 5 条、`test_cleanup_s13_closeout_semantics.py` 7 条 |
+| 授权类通知不可关闭（议题 16，复核时落地） | 已修 | `services/notifications.py` 新增 `NOTIFICATION_ALWAYS_ON`（六型：`role_changed`、`project_promotion` 三型、`account`、`project`），`type_disabled` 对它们恒返回 False，存量偏好里残留的关闭位不生效；`routers/notifications.py` 读接口不再回显这几型的关闭位，写接口按可关闭清单过滤。前端开关清单改为 `SWITCHABLE_TYPES`，个人设置页不再给这几型出开关，改为一行「始终开启」提示并列出类型 | `test_cleanup_n_audit_notification_vocab.py` 3 条（可关闭型逐个可关、授权类关不掉、两份清单划分完整）；前端 `notificationsVocab.test.ts` 读后端两份元组对账，`Profile.test.ts` 1 条 |
+| `has_capability()` 对未登记能力静默返回 False（附 E.5 设计性，复核时落地） | 已修 | `routers/_ownership.py`：能力名不在表 A 抛 `KeyError`，与同表的 `roles_with()` 一致。此前拼错能力名等于人人无权：写面静默 403，读面静默隐藏，没有任何报错 | `test_authz_matrix_a.py` 2 条（未登记能力抛错；扫描 `app/` 下全部字面量调用点，能力名须已登记） |
+
+### F.2　清单之外顺手修掉的
+
+| 项 | 说明 | 测试 |
+|---|---|---|
+| GET 读时写库（附 E.5） | `GET …/run-schemes` 不再在读请求里写默认方案，只有对场景有写权的主体才触发自愈 | `test_cleanup_e_read_time_write.py` 3 条 |
+| 场景 PUT 覆盖属主显示名（附 E.5 数据质量） | 行属主显示名只在属主本人保存时更新；他人保存一律保留存量，请求里的 `meta.owner` 也不采信。存量已漂移的行分不清是漂移还是属主改过显示名，不回填 | `test_cleanup_c_*` 1 条 |
+| 适配 apply 冲突路径 500 | 冲突分支 `rollback()` 让 `user` 失效，路由再读 `user.id` 触发 `MissingGreenlet`；改为调服务前先取操作者快照。清理包 A 的新用例暴露的既有缺陷 | `test_cleanup_a_*` |
+| 属主比较收编 | `_ownership.is_row_owner_id` 新增（只拿得到主体 id 的调用方同走这一口）；场景、套件路由与 `suite_copy.py` 里 8 处行内 `== owner_id` 改走它，属主比较守卫清零 | 守卫 |
+| 死测试 | `test_authz_s11_projects.py` 两组同名类被后者遮蔽、从未执行；删掉重复类，把其中唯一不重复的用例修到现行语义 | 该文件 22 条 |
+| 角色字面量 | `exec_configs.py`、`project_credentials.py` 的 `"admin"` 改 `ProjectMember.ROLE_ADMIN`；`authz_expected.yaml` 图例补 `con` | 角色字面量守卫 |
+| 非成员平台 admin 读并补发项目令牌投递 | `routers/webhook_deliveries.py` 对项目令牌改为仅负责人可见（S11 的一半，实害面在投递记录；运行面留给 1c） | `test_cleanup_t_webhook_deliveries.py` 2 条 |
+| 同意闸暂停被按运行失败记账（活路径回归，S13 迁移时发现） | 旧实现的同意闸暂停（`template_changed`、`scheme_blocked`、`public_template`、`made_private`）不写 `last_run_at`、`run_status`，不计 `fail_streak`；活路径并进同一个终态事务后丢了这层区分，重新确认又不清零，之后会提前触发连续失败告警与自动暂停。`integration_dispatch.py::_apply_subscription_outcome` 把两类写入分开，`_post_commit_effects` 的通知闸按本轮结果放行；鉴权类失败照旧记账 | `test_cleanup_s13_closeout_semantics.py` 6 条 |
+| 手动启动后暂停原因不过期（活路径回归，S13 迁移时发现） | 认领事务的说明写的是「暂停原因保留到本轮终态」，但终态没清：行回到 idle 仍带原因，接口回显 `pausedReason`，每次成功收口都多记一条 `integration.paused` 时间线。收口回 idle 时清掉 | 同上 1 条 |
+| 首发前收口的执行被打 `counterDrift`（S13 迁移时发现） | 认领时预置 `total_runs=1`，解析段闸暂停的收口不带计数，内核按「计数对不上」每次记一条 ERROR 日志并打对账标记。`finalize_execution` 对从未签发的执行把计数归零 | 同上（端到端用例内） |
+| 订阅暂停原因词表缺 5 型（前端还原审计时发现） | 后端早已发射的 `scheme_blocked`、`public_template`、`precheck_config`、`dispatch_unknown`、`token_holder_invalid` 在前端文案表 `PAUSED_REASON_TEXT` 里没有条目，查表落空只显示通用的「已暂停」。前两型是同意闸的另外两种（与 `template_changed`、`made_private` 同族），落空时「待确认」「需复制后订阅」这句指路整段丢失。补齐五条文案，并加一条读后端源码的对账测试：常量、字面量、同意闸集合里除调用方插值的 `fail_streak` 外，每个原因都须有文案 | 前端 `pausedReasonVocab.test.ts` 3 条 |
+| 前端三处修复没有测试钉住（前端还原审计时发现） | 第一轮只对后端做过整文件还原审计，前端补做后 15 个改动文件里有 3 个还原后仍全绿：`api/integration.ts` 的 `holder_inactive` 文案（随上一行的对账测试一并钉住）；`SidebarProjectBlock.vue` 的私有空间属主标签（此前没有任何测试引用它）；`IntegrationsModule.vue` 改走共享判据（与旧的内联判据恰好等价，行为测试钉不住这次收编）。分别补了组件测试与一条读源码的单源守卫，现在 15 个文件还原后全部转红 | `SidebarProjectBlock.test.ts` 4 条；`integrationSubscription.test.ts` 1 条 |
+
+### F.3　工程门
+
+| 门 | 改动 |
+|---|---|
+| 测试数据目录 | `tests/conftest.py`：未设 `DATA_DIR` 时自建临时目录，会话结束删除。补的是台账 §3.58 登记的「测试写真实 DATA_DIR」缺口 |
+| 密钥扫描 | `.gitleaks.toml` 加 `.gitleaksignore`（48 条基线：13 条真泄露待轮换、35 条误报），`plate-ci.yml` 新增全历史 gitleaks 门；`.gitignore` 补 `*.env.bak-*` 与 `.env.*.bak*` |
+| 前端门 | `plate-ci.yml` 前端作业在 vue-tsc 与 vitest 之间加 `npm run lint`；`docs/CONTRIBUTING.md` 门纪律表同步 |
+| ruff | 清理触及的文件相对逐文件基线只减不增：1783 → 1763（逐文件对比，无一文件变差） |
+
+### F.4　没有动的
+
+需要你决定，或属于后续分期；都不阻塞第 0 期。
+
+| 项 | 为什么没动 |
+|---|---|
+| S1 的处置 | 轮换 `JWT_SECRET`、`FERNET_KEY`，重写 git 历史，通知远端服务器运维，都是不可逆或对外的动作，须单独决策。范围见附 E.1「S1 升级」行：泄露的不只是 `.env.bak`，`backend/.env` 自身从 2026-07-15 到 09-28 一直在 `main` 与各分支的历史里，密钥与当前本地相同。逐步的处置清单见附 F.7，只读的第 3 步已做，其余未执行 |
+| D13 查询面 `service_url` 通道 | 读码评估后没动，等你定「留给谁」。事实：在四条「让后端向某台主机发请求」的路径里，它是唯一一条普通用户能自己填目标地址的。另外三条——部署表登记地址经上下文通道取数、`POST /deployments/{id}/ping` 测速、`POST /auths/{id}/test` 登录拨测——目标地址都来自登记表，而登记地址的入口（`POST /deployments`、实例登录口）一律要 `ops.write`（`core/deps.py:187`）。显式通道只校验 `http(s)://` 前缀，状态码 ≥ 400 的响应回显前 200 字，连接错误原样回显。方案给的另一个选项（回调白名单）在默认配置下等于关掉通道（`CALLBACK_HOST_ALLOWLIST` 为空即全部拒绝，`services/access_token.py:564`），`host_is_private` 只拦回环、链路本地与元数据地址。建议收窄到 `ops.write`，与登记地址的入口同口径：前端从未发送过它（唯一调用点 `CaseComposerCanvas.vue:1517` 走上下文通道，`query-views.ts:49` 的 `serviceUrl` 参数无人传入），界面零成本；改动面是 `routers/query_views.py` 显式分支加一道能力判定，3 个测试文件里 13 处普通用户走显式通道的用例换成运维身份。回环与元数据地址要不要在出站处统一拦截是运维侧的策略，建议与部署面「Plate 零鉴权」一项一起定 |
+| D14 重置密码是否失效项目令牌 | 等你定。事实：`_reset_password_effects`（`routers/users.py:482`）只失效个人令牌，本人负责的项目令牌照常可用。方案建议是失效并通知其余项目管理员换绑。实现代价约一天：失效面补一类令牌并暂停其注册方实例（`pause_token_instances` 已支持项目令牌），再给受影响项目的其余管理员发通知，配 6–8 条用例。取舍在触发场景：忘记密码时的重置、本人定期改密（与个人令牌同口径的话也算）都会让该用户负责的项目自动化断掉，直到换绑完成 |
+| D15 零有效管理员的归档项目 | 读码评估后没动。方案建议的「预检扩到归档项目」能做（`services/project_space.py:181` 去掉状态条件，两处 409 的文案同步改），但它把一种死局换成另一种：普通项目的管理面对平台 admin 没有旁路（`routers/projects.py:196`，Admin+ 非成员一律 404），归档项目的唯一管理员若不配合交接，他的账号就再也停用、删除不了，而平台侧同样没有人能替他交接。现状的死局只影响项目：归档项目既不能恢复也不能删除，内容冻结在库里。两条路的后果并不对等——停用有恢复路径（3.7：重新启用该账号，项目自动恢复可管理），删除没有。建议二选一。A. 只在删除路径上扩到归档项目，停用路径不动：删除才产生永久的死锁，停用不会；代价是名下有这类项目的账号只能保持停用、删不掉。B. 两条路径都扩，同时补一条平台侧恢复路径（超管可给零管理员的归档项目指派管理员）：这是完整解，但要新增能力与界面 |
+| A2 平台 admin 写普通项目的旁路 | 只读成员身份的平台 admin 在 Carry 写面与执行配置改删面仍凭 `ops.write` 免角色检查。随表 C 在第 1 期 1c、1e 收编（风险表 R3）。同类旁路在私有空间的项目层 carry 批上的那一半已随 1e 修掉（见 F.1）：平台 admin 读得到、写不得 |
+| S11 的另一半 | 投递记录面已收（F.2 末行）。`can_view` 对项目令牌放行 `ops.write` 的运行面，随 B16 在第 1 期 1c 收编 |
+| 归档冻结两份集合 | `row_caps` 与 `_ownership.can` 各手工维护一份，第 2 期由逐动作矩阵接管 |
+| 凭证账号名检索面 | `GET /auths?source=project` 对任意成员返回明文账号名，文件 docstring 写明是有意设计；与管理面的脱敏口径相悖，统一属设计决定 |
+| 部署面四项（附 E.5 部署行） | 后端绑 `0.0.0.0`、登录限流信任 `X-Real-IP`、`REGISTRATION_OPEN` 默认开、Plate 零鉴权。共享开发机的访问方式与注册策略是运维决定 |
+| 密钥扫描门扫不扫合并提交 | 不紧急，等你定。盲区是什么见 F.5 对应一条。量过：历史里 18 个合并提交没有一个含双亲都没有的内容，这个盲区在现有历史上是空的。试开一次（`--diff-merges=first-parent`）：克隆里的 17 个合并提交全部扫到（1756 → 1773），多报 4 条，按文件、规则、行号逐条对得上基线里已有的指纹，都是已登记命中在合并提交上的重复（`backend/.env:6` 两条、`backend/.env.example:3` 一条，属甲节；一份计划稿 `:224` 一条，属乙节），没有新泄露。要开就是在 CI 命令里加 `--log-opts`，并往 `.gitleaksignore` 补这 4 条指纹。补的是真泄露的重复，与基线文件头「不要靠登记放行」相抵，所以没有自己定。建议随 F.7 第 8 步改写历史时一起做，那时基线本来就要重生成 |
+
+### F.5　已知边界
+
+- 模板越区只拦普通项目模板；私有空间与公共库的模板仍可转私。
+- 同一意图「他人私有场景不由运维代改」在两处拒绝码不同：批次 op 是 409 `private_scenario_owner_only` 并通知属主，RS4a 提交走表 B 写闸是 403。统一口径属设计决定。
+- 集成模板 PATCH 的解绑分支先行返回：活跃项目上「解绑 + 改名」同请求时改名被忽略。既有行为，本次只在归档项目上补了状态门。
+- H3 的认领闸与停用入口之间仍有窗口：认领之后、握手之前被停用的持有人，按原有握手拒绝路径收口，不暂停。
+- `plate-ci.yml` 只加了门，触发条件没动。
+- 手动触发的回显没有变。第一版回执把它列成「语义变了，是否算回归待定」，复核后撤回：`POST /api/integration/tasks/{task_id}/run` 在方案基线 `fef23bb0` 的路由声明与契约快照里就是 202、只返回 `executionId`，路由体一直调用活路径 `claim_manual`；前端两处按钮（`FunctionCard.vue:364`、`IntegrationDetail.vue:495`）按「已受理、跳转执行详情」实现。被删的旧实现同步返回 `passed`，但它在 `app/` 里只出现在注释中，从未接在这个路由上。变的只是迁移的那批测试的预期。
+- 属主停用后的暂停原因不同：活路径先撞认领闸，给 `holder_inactive`、不建执行；旧实现经解析段给 `token_invalidated`。这是 H3 的设计内闸序，两段都有用例钉住。
+- `token_holder_invalid` 的通知文案是通用的「凭证失效，更新凭证后自动恢复」，没有指向换绑负责人。与旧实现相同。
+- 私有空间的批对平台 admin 读是 200、写是 404：批次的可见性（1e 定的「对平台 admin 保持可见」）与 carry 层的不可见性（Admin+ 不旁路私有）在同一个对象上并存，写的拒绝码沿用 carry 写面的 `not_found`。两个口径的统一属设计决定。
+- 密钥扫描门有三处扫不到，是 gitleaks 的固有口径（v8.30.1 的 `sources/git.go`，读过源码，并在本仓库上复算到与它的计数逐一对上）。它执行 `git log -p -U0 --full-history --all --diff-filter=tuxdb`，只看非删除文件的新增行。合并提交：`git log -p` 默认不出合并提交的差异，冲突解决时手写进去的内容不扫。二进制文件：除压缩包外直接跳过。删除行：不扫，内容在加入时已扫过。所以终验里的「1759 个提交」是贡献了可扫文本差异的提交数，不是提交总数 1783；差的 24 个 = 18 个合并提交 + 5 个只有删除或没有改动的 + 1 个只改了二进制文件的。扫不扫合并提交见 F.4。
+
+### F.6　终验
+
+全部对清理后的工作区执行（2026-12-05）。
+
+| 面 | 结果 |
+|---|---|
+| 后端全量（隔离 runner，`gimbal_test`，数据目录每次全新） | 2848 通过、2 跳过，零失败。清理前基线 2630 通过、2 跳过，净增 218 条用例 |
+| 前端三门 | vue-tsc 0 错误；eslint 0 错误；vitest 212 个文件，1955 通过、1 跳过 |
+| grep 守卫 | 角色字面量、属主比较、宽异常、可见性四个守卫全绿；属主比较守卫在清理中新增的 8 处命中已清零 |
+| 契约 | `gen_api_contract.py check`、`gen_frontend_contract.py --check`、`check_api_doc.py` 均通过。两份快照与前端 `errorCodes.ts` 已重生：错误码 308 → 305，减少的三个（`subscription_gone`、`template_gone`、`template_removed`）只出现在被删除的旧实现里；openapi 只变了 7 段接口说明，第 7 段是通知偏好请求模型的说明 |
+| ruff | 1783 → 1763，逐文件对比无一变差 |
+| 密钥扫描 | 三层，都对最终工作区。① 对真实仓库跑 CI 的同一条命令：1759 个提交无泄露。② 历史模式只扫已提交内容，所以把待提交的全部 130 个文件（97 个修改、33 个新增）拷到临时目录按目录模式另扫：只报 1 处，是 CI 工作流 DAST 作业里那把一次性开发密钥（`plate-ci.yml:241`）。这一行与 HEAD 里的逐字相同，只是上方加了行、行号下移，不是这次引入的；`.gitleaksignore` 早已登记为误报（目录模式不认提交指纹，所以照报）。按哈希比对，它不等于本机 `.env` 与 `.env.bak` 里任何一把 Fernet 密钥。没有新增。③ 用一次性克隆把待提交改动叠成一个提交，跑与 CI 完全相同的命令：1757 个提交无泄露——提交之后密钥扫描门是绿的。克隆验完即删，原仓库的分支、HEAD、暂存区未动。「N 个提交」是 gitleaks 自己的口径，与提交总数不同，见 F.5 |
+| 变异验证 | C 包的 7 处修复逐个还原，对应测试每次都转红。活路径三处回归的新测试修前 6 红 1 绿，修后全绿。复核轮的两处修复同样做了：`has_capability()` 改回静默返回 False，抛错用例转红；在 `app/` 下放入一个拼错能力名的调用点，调用点对账用例转红；授权类通知的服务闸、服务清单、路由清单三处一起还原成可关闭，两条用例转红。三个源文件事后按字节复原并核对摘要。第一轮各包另做了一次整文件还原审计：把一个应用文件整体还原到清理前，跑配对的清理测试，34 组里 33 组转红；剩下一组是配对错了（`scenarios.py` 的判序用例在 `test_cleanup_c_*` 里），换对测试文件后转红。孤儿 Carry 批那组修复的六个变异点（访问门不认属主、「我的批次」不计私有空间、访问门恢复对 `ops.write` 无条件放行、op 级端点的门缺省不是写、回滚与挂 op 两个调用点漏传 `write`）各自转红；前端批次详情页去掉私有空间分支，对应用例转红。恢复入口（S7 补全）的三个变异点（普通项目管理员分支与私有空间属主分支都不再给 `project.restore` 位、前端退回读 `project.delete` 位）各自转红。前端也补做了整文件还原审计：15 个改动文件先是 12 个转红、2 个仍绿、1 个没有任何测试引用（见 F.2 末两行）；补完测试重跑，15 个全部转红 |
+
+边界：还原验证的粒度不一。C 包、活路径三处回归、复核轮各项、孤儿 Carry 批与恢复入口是逐处还原；其余各包是整文件还原——一个文件里有多处修复时，只要有一处被钉住，同文件里没被钉住的修复会被盖住，分辨不出来。后端全量是在最后一次后端改动之后跑的，此后后端与脚本目录没有文件再变过（按文件修改时间核对过）；前端三门是在补完前端测试之后跑的。此后只动过本文件与不入库的临时脚本。
+
+### F.7　S1 处置步骤清单（未执行）
+
+一步都没有执行，除了只读的第 3 步。第 1、2 步也是只读，但需要你提供信息；后面每一步不可逆或对外，逐项等点头。泄露范围的证据见附 E.1 的 S1 两行。
+
+| 步 | 做什么 | 性质 |
+|---|---|---|
+| 1 | 确认远端服务器现在用的是否仍是 `.env.bak-20261123` 里那组值。本机当前 `.env` 的两把密钥已与它不同（按哈希比对），它多半早已换过，但没有人核实过 | 只读。需要你提供远端配置的核对方式；仍按哈希比对，不读值 |
+| 2 | 确认本机当前这组密钥（与历史里的旧 `.env` 相同）是否也用在别的部署上。只在这台开发机上用时，泄露的实际影响限于读过仓库的人 | 只读 |
+| 3 | 已清点（2026-12-05，只读，输出只有计数与日期）。`gimbal-tmp/` 在历史里有 1934 条命中，去重后是 22 个不同的值，分布在 20 个文件、8 个提交（2026-06-22 至 07-20），工作区里已没有这些文件。22 个都不是 JWT 形态，过期时间无从判断；按命中行里的键名分，约一半是抓包里登录请求的 `password` 字段，一半是 `token` 字段。剩下的核对只能由人做：fin、yhr、OUHUA 等被测系统的负责人确认这些账号是否仍在用原密码、令牌是否还有效 | 只读。已做 |
+| 4 | 轮换 `.env.bak` 里的 `DATABASE_URL` 口令（仅当第 1 步显示仍在用）：先在库里改，再同步配置、重启 | 不可逆。只影响数据库连接 |
+| 5 | 轮换 `JWT_SECRET`：全体登录态失效，用户重新登录。个人访问令牌是随机串、库里存哈希，不受影响 | 不可逆。影响面小 |
+| 6 | 轮换 `FERNET_KEY`：代码只用单密钥（`core/security.py:14`），直接换会让全部已加密的内容解不开——认证条目口令、项目凭证、令牌回调密钥、执行器登记信息，以及用同一把密钥算键的行敏感短键。两条路：让用户全部重录，或先写一个「旧密钥解、新密钥加密」的一次性脚本，换密钥时跑一遍 | 不可逆。三把里代价最大，需先选路 |
+| 7 | 文档串里那个口令：到 fin 被测系统改掉 | 对外。需要该系统负责人配合 |
+| 8 | 改写历史：`git filter-repo` 移除 `backend/.env`、`backend/.env.bak-20261123` 与 `gimbal-tmp/`，强推 `main` 与另外四条远端分支，协作者重新克隆。已克隆走的副本收不回来，所以轮换才是止损，清历史只是缩小暴露面。历史改写后 `.gitleaksignore` 里 13 条真泄露指纹失效，要重生成基线 | 不可逆，影响全部协作者 |
+| 9 | 通知：远端服务器运维、fin 系统负责人、仓库协作者（强推之前） | 对外 |
+
+另有一件可以单独决定的小事：`.env.bak-20261123` 现在仍被跟踪，忽略规则只对未跟踪文件生效。要让它出库需要 `git rm --cached` 加一次提交，可以与第 8 步分开做。

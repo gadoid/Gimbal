@@ -116,7 +116,7 @@ async def transfer_definition(
 ) -> dict:
     """S1-e 转移维护者(表 B report_definition.transfer = maintainer ∨
     public_admin;仅公共项目定义,私有定义不适用)。"""
-    from ._ownership import can
+    from ._ownership import can, is_row_owner
 
     from ..models.user import User
     from ..services import maintenance_transfer as mt
@@ -131,7 +131,7 @@ async def transfer_definition(
                                          "message": "not found"})
     to_user = await db.get(User, body.toUserId)
     if (to_user is None or not to_user.is_active or to_user.is_system
-            or to_user.id == row.owner_id):
+            or is_row_owner(to_user, row)):
         raise HTTPException(422, detail={
             "code": "transferee_invalid",
             "message": "受让人须为在职、非系统用户(且非当前维护者)"})

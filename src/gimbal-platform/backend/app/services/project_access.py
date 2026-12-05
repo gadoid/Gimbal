@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..models.project import Project, ProjectMember
+from ..routers._ownership import has_capability
 from . import zone
 
 
@@ -118,14 +119,22 @@ def effective_permissions(
     本期 delete 表达「已实现删除闸的通过者」(private 属主非默认空间;
     normal 仍为平台 ops.write —— §4「授权删除」与「授权创建」同一
     授权面);archive 键随端点落地再加入,不提前许诺。
+
+    ``project.restore`` 按表 C(私有空间属主 / 普通项目管理员,仅 archived
+    为真),与 restore 端点的管理门同口径。此前前端借 ``project.delete`` 位
+    出恢复按钮,而普通项目上该位还要求 ops.write —— 不带运维权限的项目
+    管理员归档了自己的项目后,接口允许恢复、界面没有入口(S7)。
     """
     active = project.status == Project.STATUS_ACTIVE
+    archived = project.status == Project.STATUS_ARCHIVED
     relation = project_relation(user.id, project, my_role)
-    is_ops = getattr(user, "role", None) in ("admin", "super_admin")
+    # B10: 平台角色判定走表 A 单源(ops.write = admin + super_admin),不再写角色字面量元组
+    is_ops = has_capability(user, "ops.write")
     perms: dict[str, bool] = {
         "project.read": relation is not None,
         "project.update": False,
         "project.delete": False,
+        "project.restore": False,
         "project.member.manage": False,
         "project.execute": False,
         "project.content.write": False,
@@ -142,6 +151,7 @@ def effective_permissions(
                 "project.update": active,
                 # 默认空间删除受专门闸保护(§4:默认空间不得直接删除)
                 "project.delete": not project.is_default,
+                "project.restore": archived,
                 "project.execute": active,
                 "project.content.write": active,
             })
@@ -158,6 +168,8 @@ def effective_permissions(
                 "project.update": active,
                 # §4「授权删除」= 平台授权面(与授权创建同口径)
                 "project.delete": is_ops,
+                # 恢复归档 = 解冻,归档起才有意义;不要求 ops.write
+                "project.restore": archived,
                 # §13.1(评审三轮 R3-6):归档起禁止成员管理写入
                 "project.member.manage": active,
                 "project.execute": active,

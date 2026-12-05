@@ -7,25 +7,21 @@ All public methods take an ``AsyncSession`` (or use the default from
 concurrent requests see consistent reads/writes.
 """
 from __future__ import annotations
-from .run_semantics import INTEGRATION, PIN, UNDECLARED, WORKING, invalid_reason, record_category, ref_category
 
 from datetime import datetime, timedelta
 from typing import Any
 
 from loguru import logger
-
-from ..core.timeutil import ensure_aware
-
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.composer_scenario import ComposerScenario
+from ..core.timeutil import ensure_aware
 from ..models.composer_data_set import ComposerDataSet
 from ..models.composer_run_scheme import ComposerRunScheme
-from . import activity
+from ..models.composer_scenario import ComposerScenario
+
 # 删除 ScenarioStep;ScenarioMeta 仍保留(读侧用)
 from ..schemas.scenario_composer import (
     Orchestration,
@@ -35,11 +31,16 @@ from ..schemas.scenario_composer import (
     ScenarioListItem,
     ScenarioMeta,
 )
-from . import endpoint_ref_index
-from . import run_injection
-from . import run_params
-from . import scheme_store
-
+from . import activity, endpoint_ref_index, run_injection, run_params, scheme_store
+from .run_semantics import (
+    INTEGRATION,
+    PIN,
+    UNDECLARED,
+    WORKING,
+    invalid_reason,
+    record_category,
+    ref_category,
+)
 
 # ─── write side ───────────────────────────────────────────────────
 # plate ConfigView 的 users 附带视图专有键
@@ -378,6 +379,11 @@ async def update(
     Server-side override: if ``new_owner`` is supplied, it's used in
     place of ``draft.definition["meta"]["owner"]`` so the caller can't
     re-assign the scenario to a different user mid-edit.
+
+    行属主显示名(``owner_name``)只在**属主本人**保存时更新;他人
+    (项目可写成员 / 公共维护者 / Admin+)保存不动它 —— 实现评审数据项:
+    PUT 曾无条件把保存者显示名写进行,owner_id 不动而 owner_name 漂成
+    「最后保存者」。
     """
     row = await _get_row(db, scenario_id)
     # 旧名快照(提交后判 rename/edit;在 payload 覆盖前取)
@@ -390,8 +396,11 @@ async def update(
     # 调用身份草稿:§3.8 拍板 —— 维护者/admin 改他人场景只能手填名字,
     # 不带草稿(属主单判与 _require_owner 表 B 同源,私有区写权本就归
     # 属主;公共/项目区维护者可写但不代属主登记全局条目)。
+    from ..routers._ownership import is_row_owner_id
+
+    owner_saves = is_row_owner_id(user_id, row)
     if draft.auth_drafts:
-        if user_id is None or user_id != row.owner_id:
+        if not owner_saves:
             raise ValueError(
                 "auth_draft_owner_required: 调用身份草稿仅场景属主可随保存"
                 "创建(维护者改他人场景请手填引用名)")
@@ -431,7 +440,10 @@ async def update(
     # "default" 伪系统与 meta.system 每系统须有 plate 声明冲突,
     # ScenarioMeta 按 M2 空值语义('' / [])接受,存量空值
     # 原样入校验、原样存储。
-    effective_owner = new_owner or def_meta.get("owner") or row.owner_name
+    # 属主本人保存:显示名随属主走(new_owner → 请求 meta → 存量);他人
+    # 保存一律保留存量属主显示名,请求里的 meta.owner 也不采信
+    effective_owner = ((new_owner or def_meta.get("owner") or row.owner_name)
+                       if owner_saves else row.owner_name)
     server_owned = ScenarioMeta.model_validate({
         **def_meta, "scenarioId": scenario_id, "owner": effective_owner,
     })
@@ -492,7 +504,8 @@ async def update(
 
 
 async def delete(db: AsyncSession, scenario_id: str,
-                 *, commit: bool = True) -> None:
+                 *, commit: bool = True,
+                 retire_templates: bool = True) -> None:
     """Delete a scenario and cascade its datasets.
 
     Raises KeyError on miss.  Uses a single transaction so a failure
@@ -501,13 +514,25 @@ async def delete(db: AsyncSession, scenario_id: str,
     ``commit=False``(评审二轮 P1-3):调用方自持事务(用户处置 purge
     等)时只写不提交 —— 删除与业务写入统一到调用方的最终事务,中途
     失败整体回滚,不再留下「资源已删、用户仍在」的半程状态。
+
+    H2(行为模型):引用该场景的活集成模板随删软删(``removed_at``,与
+    删除同一事务),提交后存量订阅按 ``template_changed`` 暂停并通知
+    持有人 —— 与模板删除 / 公共内容下架同一撤销面(否则模板悬空,按
+    计划反复空跑到连续失败才自暂停)。两点边界:只在 ``commit=True``
+    生效(撤销面走独立会话,须在删除提交之后;``commit=False`` 的调用
+    方自带模板处置 —— 用户处置 purge 硬删引用模板及其订阅);
+    ``retire_templates=False`` 留给重发布(:func:`publish_copy`)——
+    同 id 覆盖副本内容,引用它的模板仍然有效(订阅者经指纹闸在下次
+    执行暂停待确认)。
     """
     row = await _get_row(db, scenario_id)
     # 重构方案约束 6(单点):场景删除 → 所有含它的 suite 清理编排配置
     # 引用并推进 rev,写在此处而非各调用方。成员行随后删除/级联。
     from sqlalchemy import select as _select
+
+    from ..models.suite import Suite
+    from ..models.suite import SuiteMember as _SuiteMember
     from .suite_copy import scrub_config_references
-    from ..models.suite import Suite, SuiteMember as _SuiteMember
     _suite_ids = (await db.execute(
         _select(_SuiteMember.suite_id).where(
             _SuiteMember.scenario_id == scenario_id))).scalars().all()
@@ -534,6 +559,7 @@ async def delete(db: AsyncSession, scenario_id: str,
     # 这里是 SQLite 兜底(该方言默认不强制 FK,CASCADE 不触发)——
     # 单条机械 DELETE,非逐用户簿记。
     from ..models.permission import UserStar
+
     # suite_members 同款兜底(权限域二期 P1:场景删除 → 自动退出全部
     # suite;组合外键 CASCADE 的 SQLite 兜底)。
     from ..models.suite import SuiteMember
@@ -544,9 +570,50 @@ async def delete(db: AsyncSession, scenario_id: str,
     await db.execute(
         sa_delete(SuiteMember).where(SuiteMember.scenario_id == scenario_id)
     )
+    # H2(行为模型): 引用它的活模板随删软删 —— 骑删除同一事务(边界见
+    # docstring:commit=False 的调用方自带处置;重发布显式退出)
+    tpls = (await _retire_templates_of(db, scenario_id)
+            if commit and retire_templates else [])
     await db.delete(row)
     if commit:
         await db.commit()
+        if tpls:
+            await _revoke_retired_templates(tpls)
+
+
+async def _retire_templates_of(db: AsyncSession, scenario_id: str) -> list:
+    """H2:引用该场景的**活**集成模板软删(``removed_at``,不提交 —— 随
+    调用方事务;模板与执行目标同区,引用行无外键,不收口即悬空空跑)。
+    返回软删的模板行;公共副本的公共模板已由下架面先行收口时为空。"""
+    from datetime import UTC, datetime
+
+    from ..models.integration_task import IntegrationTask
+
+    tpls = (await db.execute(
+        select(IntegrationTask).where(
+            IntegrationTask.removed_at.is_(None),
+            IntegrationTask.scenario_id == scenario_id))).scalars().all()
+    now = datetime.now(UTC)
+    for tpl in tpls:
+        tpl.removed_at = now
+    return tpls
+
+
+async def _revoke_retired_templates(tpls: list) -> None:
+    """H2:软删模板的撤销面(删除提交后调用)—— 与模板删除 / 公共内容
+    下架同一辅助:存量订阅按 ``template_changed`` 暂停、通知持有人。
+    best-effort:模板已软删即不再被调度认领,撤销面失败不回滚已提交的
+    删除。"""
+    from .integration_runner import notify_subscribers, pause_retired_template_subscriptions
+    message = ("引用的场景已删除,模板已移除,订阅随之失效;"
+               "卡片会显示「已移除」,可自行删卡")
+    try:
+        await pause_retired_template_subscriptions(tpls, message=message)
+        for tpl in tpls:
+            await notify_subscribers(
+                tpl, title=f"集成任务「{tpl.name}」已移除", message=message)
+    except Exception as e:  # noqa: BLE001 — 撤销面 best-effort,不炸删除面
+        logger.warning("scenario_store: 删场景后模板撤销面失败(继续):{}", e)
 
 
 
@@ -777,7 +844,8 @@ async def copy_scenario(
             meta["owner"] = new_owner
             copied_name = meta["name"]
     draft = ScenarioDraft.model_validate(payload)
-    from datetime import datetime as _dt, timezone as _tz
+    from datetime import datetime as _dt
+    from datetime import timezone as _tz
     await create(
         db, draft, owner=new_owner, owner_id=new_owner_id,
         project_id=project_id,
@@ -1065,7 +1133,9 @@ async def publish_copy(
     existing = await get_row(db, copy_sid)
     created = existing is None
     if existing is not None:
-        await delete(db, copy_sid)
+        # H2: 重发布 = 同 id 覆盖副本,引用它的模板仍然有效(订阅者经指纹
+        # 闸在下次执行暂停待确认)—— 删旧副本不触发模板软删
+        await delete(db, copy_sid, retire_templates=False)
     meta = ((src.payload or {}).get("definition") or {}).get("meta") or {}
     out = await copy_scenario(
         db, scenario_id,

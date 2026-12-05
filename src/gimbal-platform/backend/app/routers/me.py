@@ -175,11 +175,16 @@ async def me_summary(
         IntegrationSubscription.state == "paused",
         IntegrationSubscription.holder_id == user.id))
     paused_insts = _paused_rows.scalars().all()
+    # holder_inactive(H3):账号停用期间被暂停的订阅 —— 重新启用后不自动
+    # 复活,告警要讲清成因并指去恢复(本人「启动」即恢复)
+    from ..services.integration_dispatch import PAUSE_HOLDER_INACTIVE
+
     task_alert_reasons = (
         at_svc.PAUSE_TOKEN_REVOKED, at_svc.PAUSE_TOKEN_INVALIDATED,
         at_svc.PAUSE_TOKEN_EXPIRED,
         at_svc.PAUSE_RESOURCE_NOT_ALLOWED, at_svc.PAUSE_SCOPE_DENIED,
-        "missing_credential", "fail_streak", "auth_failed")
+        "missing_credential", "fail_streak", "auth_failed",
+        PAUSE_HOLDER_INACTIVE)
     reason_labels = {
         at_svc.PAUSE_TOKEN_REVOKED: "令牌已吊销",
         at_svc.PAUSE_TOKEN_INVALIDATED: "令牌已失效",
@@ -189,6 +194,7 @@ async def me_summary(
         "missing_credential": "缺少凭证",
         "fail_streak": "连续失败",
         "auth_failed": "凭证认证失败",
+        PAUSE_HOLDER_INACTIVE: "账号停用期间已暂停",
     }
     for sub in paused_insts:
         if sub.paused_reason not in task_alert_reasons:

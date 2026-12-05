@@ -168,7 +168,8 @@ async def update(
     """``viewer_id``(r3二.1/r6二.1):非属主(项目同事 / 公共维护者)
     的提交是脱敏视图 —— 按 ``__rowKey`` 把存量敏感列值并回**正确的
     行**再落库(删/插/重排不丢列也不串号;无键行 = 新行不并回);
-    属主 / 内部调用(缺省 None)原样保存。"""
+    属主 / 内部调用(缺省 None)原样保存。回包同判:非属主拿脱敏形态
+    (S9①)。"""
     row = await _get_row(db, dataset_id)
     scenario = await get_scenario_row(db, row.scenario_id)
     if scenario is None:  # 理论不可达(FK 在);防御孤儿行
@@ -187,7 +188,10 @@ async def update(
     row.var_unlocks = list(draft.var_unlocks or [])
     await db.commit()
     await db.refresh(row)
-    return _to_full_shape(row)
+    # S9①(实现评审):非属主的回包与单读同形态 —— 并回的存量敏感列不随
+    # PUT 回显(脱敏行 + __rowKey);属主 / 内部调用原样。
+    return _to_full_shape(
+        row, redact=is_foreign_viewer(viewer_id, scenario.owner_id))
 
 
 async def get(

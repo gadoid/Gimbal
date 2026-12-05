@@ -614,7 +614,8 @@ async def land(
     默认私有空间。三 kind 创建门走 ``resolve_content_target``(与手工新建
     同一实现:公共项目 422 / 私有空间非属主 404 / 协作只读成员 403 /
     归档 409),拒绝转译为 ImportRejected,且在任何 plate 调用与本地写
-    之前。
+    之前。decision=create 的 carry 接管值写**目标项目层**(H4:运行时
+    tier 序读得到的那一层,与场景同容器)。
 
     mappings 项:{serviceKey, decision: reuse|map|create, createName?,
     credentialAlias?}——**无值覆盖字段**(P7-⑥:非敏感值照文件、敏感值
@@ -853,7 +854,10 @@ async def land(
             entries = {p: v for p, v in plan_by_key[key]["consistent"].items()
                        if p in provider_by_key[key]}
             if entries:
-                await carry_store_put(db, name, entries, user)
+                # H4(实现评审 S12):接管值落目标项目层(场景所在容器 ——
+                # 运行时 tier 序读得到的那一层)
+                await carry_store_put(db, name, entries, user,
+                                      project_id=target.id)
     except ValueError as e:
         # 条目 env 必填兜底(no_environment):空环境库上导入建条目是
         # 环境前置缺位,不是文件问题 —— 映射为可读的 422,不落库
@@ -982,7 +986,8 @@ async def land(
     await _write_audit(db, user=user, created_aliases=created_aliases,
                        entries_count={
                            eff_key[k]: len(v) for k, v in provider_by_key.items()
-                           if by_key[k]["decision"] == "create" and v})
+                           if by_key[k]["decision"] == "create" and v},
+                       carry_scope=("project", target.id))
     # 时间线:导入也是「场景哪来的」一条来源(与手工新建的
     # scenario.created 同 kind,detail.source 区分)
     from . import activity as activity_svc
@@ -1004,21 +1009,32 @@ async def land(
     return out
 
 
-async def carry_store_put(db, service_name: str, entries: dict, user) -> None:
+async def carry_store_put(db, service_name: str, entries: dict, user, *,
+                          project_id: int) -> None:
     from . import carry_store
-    # S4:导入写的 carry 行落导入人个人层(F3 语义:个人别名名下的
-    # 行迁为属主个人层;与 0046 迁移同口径)。计划切片 5:接管字面值
-    # 包值条目(union 贯通;store 对裸值也兼容,此处显式收口)
+    # H4(实现评审 S12):接管值落**目标项目层** —— 运行时合并只读公共层
+    # 与场景所在项目层(carry_injection.build_carry_context 的 tier 序);
+    # 个人层 ("user", uid) 已随决策 8 退役,全仓无读点,写进去 = 步骤体
+    # 字面值已清、值在运行时丢失。层口径同项目层 carry 写面(明文
+    # JSONB,项目成员可读):敏感路径在 _service_plan 已排除(P7-②),
+    # 此处不另判。合并写(同 project_promotion):put_bindings 是整表
+    # 替换,直写会连带删掉该键在项目层的其余行(createName 可落在
+    # 服务档键上)—— 只覆盖接管路径。
+    # 计划切片 5:接管字面值包值条目(union 贯通;store 对裸值也兼容,
+    # 此处显式收口)
+    scope = ("project", project_id)
+    current = await carry_store.get_bindings(db, service_name, scope)
     entries = {k: {"value": v} for k, v in (entries or {}).items()}
     await carry_store.put_bindings(
-        db, service_name, entries,
+        db, service_name, {**current, **entries},
         updated_by_id=user.id,
         updated_by_name=user.display_name or user.username,
-        scope=("user", user.id))
+        scope=scope)
 
 
 async def _write_audit(db, *, user, created_aliases: list[str],
-                       entries_count: dict[str, int]) -> None:
+                       entries_count: dict[str, int],
+                       carry_scope: tuple[str, int]) -> None:
     """审计后置(事务提交后写;P1 权限口径与既有别名/carry 路由一致)。"""
     from . import audit as audit_svc
     label = user.display_name or user.username
@@ -1034,7 +1050,11 @@ async def _write_audit(db, *, user, created_aliases: list[str],
                 action="carry.write", resource_type="carry",
                 resource_id=name, resource_name=name,
                 detail={"service": name,
-                        "source": "scenario_import"})
+                        "source": "scenario_import",
+                        # H4(实现评审 S12):接管值落项目层 —— 层标签与
+                        # carry 写面路由同款(scope / scopeId)
+                        "scope": carry_scope[0],
+                        "scopeId": carry_scope[1]})
 
 
 def _delete_path(node: Any, segs: list[str]) -> None:

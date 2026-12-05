@@ -91,10 +91,11 @@ class PrefsOut(BaseModel):
 
 
 class PrefsIn(BaseModel):
-    """off 可选值 = NOTIFICATION_TYPES 全集(词表/开关/前端标签三处
-    同一清单)。S7.4 起 Literal 放宽为裸 str、由 PUT 按词表过滤 ——
-    存量偏好里的退役类型(share_ref_* 四型)能无损回存(静默滤除),
-    不再被收窄后的枚举 422 拒收。"""
+    """off 可选值 = 本人可关闭的类型(``switchable_types``:创建期词表 −
+    授权类;词表/开关/前端标签三处同一清单)。S7.4 起 Literal 放宽为裸
+    str、由 PUT 按清单过滤 —— 存量偏好里的退役类型(share_ref_* 四型)
+    能无损回存(静默滤除),不再被收窄后的枚举 422 拒收;授权类通知
+    不可关闭(议题 16),带上同样静默滤除。"""
 
     off: list[str] = Field(default_factory=list)
 
@@ -172,13 +173,23 @@ async def handoff_unread(user: CurrentUser, db: DbSession) -> HandoffUnreadOut:
 _PREF_KEY = "notification_types"
 
 
+def _switchable() -> frozenset[str]:
+    """本人可关闭的类型(词表 − 授权类;授权类不可关闭,议题 16)。"""
+    from ..services.notifications import switchable_types
+
+    return frozenset(switchable_types())
+
+
 @router.get("/preferences", response_model=PrefsOut)
 async def get_prefs(user: CurrentUser, db: DbSession) -> PrefsOut:
     pref = (await db.execute(
         select(UserPref).where(
             UserPref.user_id == user.id, UserPref.key == _PREF_KEY)
     )).scalar_one_or_none()
-    return PrefsOut(off=((pref.value or {}).get("off") or []) if pref else [])
+    stored = ((pref.value or {}).get("off") or []) if pref else []
+    # 回显的是生效中的开关:存量偏好里残留的退役类型 / 授权类不回显
+    switchable = _switchable()
+    return PrefsOut(off=[v for v in stored if v in switchable])
 
 
 @router.put("/preferences", response_model=PrefsOut)
@@ -191,9 +202,9 @@ async def put_prefs(
     )).scalar_one_or_none()
     # 存量 off 里的退役类型(share_ref_* 四型)静默滤除(ADR-0003 #20)
     # —— Literal
-    # 收窄后旧值回写会被 422 拒,历史偏好应能无损保存
-    from ..services.notifications import NOTIFICATION_TYPES as _TYPES
-    off = [v for v in body.off if v in _TYPES]
+    # 收窄后旧值回写会被 422 拒,历史偏好应能无损保存;授权类通知不可
+    # 关闭(议题 16),客户端若仍带上同样静默滤除(不 422,旧前端可回存)
+    off = [v for v in body.off if v in _switchable()]
     if pref is None:
         db.add(UserPref(
             user_id=user.id, key=_PREF_KEY, value={"off": off}))

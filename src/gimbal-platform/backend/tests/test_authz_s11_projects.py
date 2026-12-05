@@ -432,9 +432,18 @@ class TestProjectWriteZone:
         r = await client.get("/api/report-definitions", headers=h_out)
         assert not any(d["name"] == "s12-rd" for d in r.json()["items"])
 
+
+class TestS13PublishSemantics:
+    """S1.3 发布新语义端点验收:重发布同 id 刷新、迁移行下架保护、
+    suite 深拷贝两闸、集成公开两闸。"""
+
     async def test_publish_copy_run_semantics(self, client):
         """S1.3:发布 = 复制后,原件恒私有可跑(属主);公共副本对
-        所有人不可执行(影子期 run 例外已删,表 B run 公共 = —)。"""
+        所有人不可执行(影子期 run 例外已删,表 B run 公共 = —)。
+
+        本用例原先落在被同名类遮蔽的那份 TestProjectWriteZone 里,从未
+        执行;清理重复类时恢复,并把 M2 前的 project_id=None 写法改成行上
+        的 project_id(私有场景现在位于属主的私有空间项目里)。"""
         from app.core import db as db_module
         from app.routers._ownership import can_run_scenario
         from app.services.zone import public_project_id
@@ -455,13 +464,15 @@ class TestProjectWriteZone:
             orig = await _scenario_row("sc-s11-sho")
             copy = await _scenario_row("sc-s11-sho-public")
             pid = await public_project_id(db)
+            # M2 起 project_id 恒非空,判定只看项目关系
+            assert orig.project_id is not None and copy.project_id == pid
             # 原件:属主可跑,路人不可
             assert await can_run_scenario(
                 db, _U(await _uid("s11_sho")), scenario_id="sc-s11-sho",
-                owner_id=orig.owner_id, project_id=None) is True
+                owner_id=orig.owner_id, project_id=orig.project_id) is True
             assert await can_run_scenario(
                 db, _U(await _uid("s11_shx")), scenario_id="sc-s11-sho",
-                owner_id=orig.owner_id, project_id=None) is False
+                owner_id=orig.owner_id, project_id=orig.project_id) is False
             # 公共副本:属主与路人都不开执行(公共 = 副本,无例外)
             assert await can_run_scenario(
                 db, _U(await _uid("s11_sho")), scenario_id="sc-s11-sho-public",
@@ -470,128 +481,6 @@ class TestProjectWriteZone:
                 db, _U(await _uid("s11_shx")), scenario_id="sc-s11-sho-public",
                 owner_id=copy.owner_id, project_id=pid) is False
 
-
-class TestD5GateProjectScenarios:
-    """D5 闸升级(project_id IS NOT NULL):普通项目场景可被批次代改
-    (「S1 后含项目场景」);私有场景照旧 409(test_authz_wrapup 已覆盖)。"""
-
-    async def test_batch_op_on_project_scenario(self, client: AsyncClient):
-        h_owner = await role_headers(client, "s11_bcr", role="user")
-        r = await client.post("/api/scenarios", headers=h_owner,
-                              json=make_draft("sc-s11-d5"))
-        assert r.status_code in (200, 201), r.text
-        await role_headers(client, "s11_bmem", role="user")
-        pid = await _mk_project("s11-projd5",
-                                members={"s11_bmem": "member"})
-        await _move_scenario_to_project("sc-s11-d5", pid)
-
-        from tests.test_authz_wrapup import _open_carry_batch
-
-        h_adm = await role_headers(client, "s11_badm", role="admin")
-        bid = await _open_carry_batch(client, h_adm)
-        r = await client.post(f"/api/adaptations/batches/{bid}/ops",
-                              headers=h_adm,
-                              json={"opType": "renameField",
-                                    "scenarioId": "sc-s11-d5",
-                                    "payload": {"from": "$.a", "to": "$.b"}})
-        assert r.status_code == 201, r.text
-
-
-class TestProjectWriteZone:
-    """S1.2 写闸区感知:成员可写/可删项目内容;移出创建人与非成员不行
-    (表 B write/delete = owner ∨ member ∨ maintainer / +public_admin)。"""
-
-    async def test_member_updates_and_creator_cannot(self, client):
-        h_owner = await role_headers(client, "s12_cr", role="user")
-        r = await client.post("/api/scenarios", headers=h_owner,
-                              json=make_draft("sc-s12-a"))
-        assert r.status_code in (200, 201), r.text
-        await role_headers(client, "s12_mem", role="user")
-        pid = await _mk_project("s12-proj", members={"s12_mem": "member"})
-        await _move_scenario_to_project("sc-s12-a", pid)
-
-        # 成员 PUT(全量 draft)→ 200
-        h_mem = await role_headers(client, "s12_mem", role="user")
-        r = await client.put("/api/scenarios/sc-s12-a", headers=h_mem,
-                             json=make_draft("sc-s12-a"))
-        assert r.status_code == 200, r.text
-        # 移出项目的创建人(读闸即 404)与非成员 404
-        r = await client.put("/api/scenarios/sc-s12-a", headers=h_owner,
-                             json=make_draft("sc-s12-a"))
-        assert r.status_code == 404, r.text
-
-    async def test_member_deletes_project_scenario(self, client):
-        """S1-f:普通项目里成员即可删除(删除记入动态流与审计由
-        activity/audit 面覆盖,这里钉住权限面)。"""
-        h_owner = await role_headers(client, "s12_cr2", role="user")
-        r = await client.post("/api/scenarios", headers=h_owner,
-                              json=make_draft("sc-s12-b"))
-        assert r.status_code in (200, 201), r.text
-        await role_headers(client, "s12_mem2", role="user")
-        pid = await _mk_project("s12-proj2", members={"s12_mem2": "member"})
-        await _move_scenario_to_project("sc-s12-b", pid)
-        h_mem = await role_headers(client, "s12_mem2", role="user")
-        r = await client.delete("/api/scenarios/sc-s12-b", headers=h_mem)
-        assert r.status_code == 204, r.text
-
-    async def test_member_patches_project_suite(self, client):
-        h_owner = await role_headers(client, "s12_cr3", role="user")
-        await client.post("/api/scenarios", headers=h_owner,
-                          json=make_draft("sc-s12-c"))
-        r = await client.post("/api/suites", headers=h_owner,
-                              json={"name": "s12-suite", "description": ""})
-        assert r.status_code == 201, r.text
-        suite_id = r.json()["suiteId"]
-        # 成员加入项目(场景与 suite 同进项目)
-        await role_headers(client, "s12_mem3", role="user")
-        pid = await _mk_project("s12-proj3", members={"s12_mem3": "member"})
-        await _move_scenario_to_project("sc-s12-c", pid)
-        from app.core import db as db_module
-        from app.models.suite import Suite
-        from sqlalchemy import select as sa_select
-
-        async with db_module.SessionLocal() as db:
-            row = (await db.execute(sa_select(Suite).where(
-                Suite.id == suite_id))).scalar_one()
-            row.project_id = pid
-            await db.commit()
-
-        h_mem = await role_headers(client, "s12_mem3", role="user")
-        r = await client.patch(f"/api/suites/{suite_id}", headers=h_mem,
-                               json={"description": "成员改的"})
-        assert r.status_code == 200, r.text
-        # 成员列表可见该 suite(zone_read_clause)
-        r = await client.get("/api/suites", headers=h_mem)
-        assert r.status_code == 200
-        assert any(x["suiteId"] == suite_id for x in r.json()["items"])
-
-    async def test_report_definitions_list_zone(self, client):
-        """报告定义列表三区:项目定义对成员可见,对路人不可见。"""
-        from app.core import db as db_module
-        from app.models.report_definition import ReportDefinitionRow
-
-        await role_headers(client, "s12_cr4", role="user")
-        await role_headers(client, "s12_mem4", role="user")
-        await role_headers(client, "s12_out4", role="user")
-        pid = await _mk_project("s12-proj4", members={"s12_mem4": "member"})
-        async with db_module.SessionLocal() as db:
-            db.add(ReportDefinitionRow(
-                name="s12-rd", description="",
-                definition={"selection": {}, "projection": []},
-                owner_id=await _uid("s12_cr4"), project_id=pid))
-            await db.commit()
-
-        h_mem = await role_headers(client, "s12_mem4", role="user")
-        r = await client.get("/api/report-definitions", headers=h_mem)
-        assert any(d["name"] == "s12-rd" for d in r.json()["items"])
-        h_out = await role_headers(client, "s12_out4", role="user")
-        r = await client.get("/api/report-definitions", headers=h_out)
-        assert not any(d["name"] == "s12-rd" for d in r.json()["items"])
-
-
-class TestS13PublishSemantics:
-    """S1.3 发布新语义端点验收:重发布同 id 刷新、迁移行下架保护、
-    suite 深拷贝两闸、集成公开两闸。"""
 
     async def test_republish_same_id_refreshes_copy(self, client):
         h = await role_headers(client, "s13_rp", role="user")

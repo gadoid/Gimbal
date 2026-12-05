@@ -1,0 +1,68 @@
+# gitleaks 基线(实现评审 2026-12-04,S1)。一行一条指纹:提交:文件:规则:行。
+# CI(plate-ci.yml「密钥扫描门」)对全历史扫描;在这里登记的命中放行,
+# 其余命中即红。新增条目前先确认它不是真密钥;是真密钥就走轮换,
+# 不要靠登记放行。
+#
+# ── 甲、历史里的真泄露(待处置:轮换密钥 / 清理历史须单独决策)──────
+#   1. backend/.env 于 2026-07-15(2c70a12b)入库、2026-09-28(b190b815)删除;
+#      其中两把密钥与本机当前 .env 相同(2026-12-05 按哈希比对)。
+#   2. backend/.env.bak-20261123 自 2026-11-23(5008ebb8)起被跟踪,文件头注明是
+#      远端服务器部署配置。
+#   3. plate fin 系统端点文档串里的原始 curl 带一个口令(注释称「已脱敏」,
+#      实际未脱净;该段已在后续提交删除,仅存于历史)。
+
+255ffe515e9253c833dfe828a469f97c577063fc:src/gimbal-platform/backend/.env.example:generic-api-key:3
+2c70a12b82ef911fe850938dbaf644e9a0eb3930:src/gimbal-platform/backend/.env.example:generic-api-key:3
+2c70a12b82ef911fe850938dbaf644e9a0eb3930:src/gimbal-platform/backend/.env:generic-api-key:6
+37679b0693a5a9eb6f40e2ff2cadeb2b50dad797:src/gimbal-platform/backend/.env.example:generic-api-key:8
+4d6185fb019e33b1c064a5fde8ca9e41b2229ef5:src/gimbal-plate/gimbal_plate/systems/fin/endpoint/order_entrust_check_order_customer_container.py:generic-api-key:27
+4d6185fb019e33b1c064a5fde8ca9e41b2229ef5:src/gimbal-plate/gimbal_plate/systems/fin/endpoint/order_entrust_order_confirm.py:generic-api-key:28
+5008ebb8893d6ff40ee3b3e93e80c70572db6fc8:src/gimbal-platform/backend/.env.bak-20261123:generic-api-key:4
+5008ebb8893d6ff40ee3b3e93e80c70572db6fc8:src/gimbal-platform/backend/.env.bak-20261123:generic-api-key:8
+73cc71bd7e9ecf9a262cee7832442781df6833fc:src/gimbal-plate/gimbal_plate/systems/fin/endpoint/order_entrust_order_add.py:generic-api-key:29
+b4663d9c17cce54754d0c59bfea02a55b6d75f55:src/gimbal-plate/gimbal_plate/systems/fin/endpoint/order_entrust_order_dispatch.py:generic-api-key:28
+b4663d9c17cce54754d0c59bfea02a55b6d75f55:src/gimbal-plate/gimbal_plate/systems/fin/endpoint/order_order_detail.py:generic-api-key:28
+c60f2d76ffb43df09eb1b5dd7b545859413b9741:src/gimbal-platform/backend/.env.example:generic-api-key:5
+f54c35ddbbb54cb17d2a8034ca34620477bc1baa:src/gimbal-plate/gimbal_plate/systems/fin/endpoint/order_order_add.py:generic-api-key:28
+
+#
+# ── 乙、误报(测试夹具、示例配置、一次性扫描用密钥、操作清单里的摘要)──
+#   .github/workflows/plate-ci.yml:DAST job 里的一次性密钥,不是任何真实环境的。
+#   .env.example / docs 计划稿 / bootstrap 用例与测试 / 平台后端测试 / 前端测试:
+#     占位值或假令牌。
+#   platform/lines/1.0/1/manifest.json:操作 id 的 64 位十六进制摘要。
+0676708d2b63ea11bcd514eb3e625918006992e9:docs/superpowers/plans/2026-09-28-platform-self-bootstrap.md:generic-api-key:1068
+0676708d2b63ea11bcd514eb3e625918006992e9:docs/superpowers/plans/2026-09-28-platform-self-bootstrap.md:generic-api-key:1323
+0676708d2b63ea11bcd514eb3e625918006992e9:docs/superpowers/plans/2026-09-28-platform-self-bootstrap.md:generic-api-key:1338
+0676708d2b63ea11bcd514eb3e625918006992e9:docs/superpowers/plans/2026-09-28-platform-self-bootstrap.md:generic-api-key:1435
+255ffe515e9253c833dfe828a469f97c577063fc:src/gimbal-platform/docs/superpowers/plans/2026-07-12-gimbal-platform-spec1.md:generic-api-key:224
+2c4ae8382b1f61c054460e65031480fdd8a64897:src/gimbal-platform/backend/tests/test_authz_r6_review_fixes.py:generic-api-key:59
+2c70a12b82ef911fe850938dbaf644e9a0eb3930:src/gimbal-platform/docs/superpowers/plans/2026-07-12-gimbal-platform-spec1.md:generic-api-key:224
+36c1e33b651361e88b1843e3e3c1145b394023d3:.github/workflows/plate-ci.yml:generic-api-key:216
+54c37c0bb8ec7069fe0aa1f4d5db837f1c9d3d48:src/gimbal-platform/frontend/src/views/__tests__/UsersAdmin.test.ts:generic-api-key:202
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1651
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1652
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1653
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1654
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1655
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1656
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1658
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1659
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1660
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1661
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1662
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1716
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1718
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1723
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1727
+739941c24d7fcc231d8305fb3613b3827b5af1b4:platform/lines/1.0/1/manifest.json:generic-api-key:1801
+a7ce60798550cb95430dfac3664884d20b79869b:src/gimbal-bootstrap/tests/test_orchestrator.py:generic-api-key:119
+a7ce60798550cb95430dfac3664884d20b79869b:src/gimbal-bootstrap/tests/test_orchestrator.py:generic-api-key:120
+d33e87644f9df673466ee83fa24e6243e4a52cf7:src/gimbal-bootstrap/cases/golden_path.yaml:generic-api-key:27
+d33e87644f9df673466ee83fa24e6243e4a52cf7:src/gimbal-bootstrap/cases/golden_path.yaml:generic-api-key:42
+d33e87644f9df673466ee83fa24e6243e4a52cf7:src/gimbal-bootstrap/gimbal_bootstrap/orchestrator.py:generic-api-key:21
+d33e87644f9df673466ee83fa24e6243e4a52cf7:src/gimbal-bootstrap/tests/test_case_builder.py:generic-api-key:89
+d8597c27f8189fbe041d571e82b6b28634ce2bc0:tests/unit/test_value_masking_secrets.py:generic-api-key:33
+d8597c27f8189fbe041d571e82b6b28634ce2bc0:tests/unit/test_value_masking_secrets.py:generic-api-key:34
+dea574e1c9070da9bfa8fd8de97eef6b4b150b9f:src/gimbal-platform/backend/tests/test_failure_digest.py:generic-api-key:131
+dea574e1c9070da9bfa8fd8de97eef6b4b150b9f:src/gimbal-platform/backend/tests/test_failure_digest.py:generic-api-key:55

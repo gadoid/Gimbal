@@ -26,6 +26,11 @@ vi.mock('@/api/notifications', () => ({
   NOTIFICATION_TYPE_LABELS: {
     execution_finished: '执行完成', announcement: '平台公告',
   },
+  // 开关清单、授权类清单与标签表分开(退役型只留标签不出开关;授权类
+  // 不可关闭,只出「常开」提示);词表对账见
+  // src/api/__tests__/notificationsVocab.test.ts
+  SWITCHABLE_TYPES: ['execution_finished', 'announcement'],
+  ALWAYS_ON_TYPES: ['role_changed'],
 }))
 // TokensSection 不能打真网络
 vi.mock('@/api/access-tokens', () => ({
@@ -94,6 +99,35 @@ describe('ProfileAccount — 账号与通知子页(原型 Main)', () => {
     await sw.trigger('click')
     await flushPromises()
     expect(notificationsApi.putPreferences).toHaveBeenCalledWith(['announcement'])
+    w.unmount()
+  })
+
+  it('通知偏好:授权类不出开关,只以「常开」提示列出(议题 16)', async () => {
+    const w = mountAccount()
+    await flushPromises()
+    expect(w.find('[data-testid="profile-pref-role_changed"]').exists()).toBe(false)
+    expect(w.find('[data-testid="profile-pref-execution_finished"]').exists()).toBe(true)
+    expect(w.find('[data-testid="profile-pref-always-on"]').text())
+      .toContain('始终开启')
+    w.unmount()
+  })
+
+  it('文案①:super_admin 的角色 chip 文案为「超级管理员」(不显示原始串),配色不变', async () => {
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = {
+      id: 7, username: 'root', display_name: 'Root', role: 'super_admin',
+      is_active: true,
+    } as never
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:all(.*)', component: { template: '<div/>' } }],
+    })
+    const w = mount(ProfileAccount, { global: { plugins: [router] } })
+    await flushPromises()
+    const chip = w.find('.chip') // 首个 chip = 角色
+    expect(chip.text()).toBe('超级管理员')
+    expect(chip.classes()).toContain('bg-signal-failed/10')
     w.unmount()
   })
 })
@@ -232,6 +266,20 @@ describe('Profile 布局与重定向(子页面化)', () => {
     expect(nav.text()).toContain('通知')
     // 当前 tokens 子页渲染(桩 RouterView 由 vue-router 注入真实子路由)
     expect(w.find('[data-testid="page-tokens"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('文案①:super_admin 的头部角色文案为「超级管理员」(不显示原始串)', async () => {
+    const router = await mkRouter('/profile/tokens')
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.currentUser = {
+      id: 7, username: 'root', display_name: 'Root', role: 'super_admin',
+      is_active: true,
+    } as never
+    const w = mount(Profile, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(w.text()).toContain('root · 超级管理员')
     w.unmount()
   })
 })

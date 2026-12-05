@@ -10,8 +10,10 @@
   consent_stale(确认的必须是订阅者看到的那份内容);
 - P2.3:转私有后非 owner 实例的两条漏网路径(运行中回 idle 再被调度
   认领 / 凭证复活钩子拉回调度)由执行闸兜住 → paused/made_private
-  (转私有后订阅者不可见,HTTP 面已 404,漏网面在调度器 —— 绕过路由
-  直调 run_instance,同 test_runner_internal_gate_fails_working_scenario);
+  (转私有后订阅者不可见,HTTP 面已 404,漏网面在调度器 —— 库级调度认领
+  绕过路由,同 test_runner_internal_gate_fails_working_scenario;执行闸
+  本体在 integration_dispatch 解析段,驱动面见
+  tests/test_cleanup_s13_live_path_gates.py);
 - P3.1:保存端 kind 预检走 30s TTL 目录缓存(catalog 行带 kind),
   不再每次保存逐系统 HTTP(以「目录 kind 与 /api/system kind 冲突时
   以目录为准」证缓存路径);
@@ -29,6 +31,12 @@ from sqlalchemy import select
 
 from tests.helpers import make_draft, mk_normal_project, register_and_login
 from tests.integration_3b import drive_integration_job, fake_executor_env, seed_executor_instance
+from tests.test_cleanup_s13_live_path_gates import (
+    arm_zero_dispatch,
+    assert_gate_paused,
+    assert_zero_dispatch,
+    drive_live,
+)
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
@@ -636,7 +644,7 @@ async def test_prepare_infra_failure_finishes_channel(
 async def test_main_session_sql_error_finishes_channel(
         client, plate_mock, monkeypatch):
     """主会话 SQL 故障下的兜底(评审三轮必修):异常来自主会话时,PG
-    已把事务标记中止 —— 兜底在同一会话上 _finish 必二次失败(实测:
+    已把事务标记中止 —— 兜底在同一会话上回写必二次失败(实测:
     手动触发 500、实例照旧卡 running 等租约回收,兜底形同虚设)。
     兜底须先 rollback、再开新会话重载 inst/tpl 收口。替身在传入的
     主会话上执行坏 SQL,真正覆盖「事务中止」这一层。"""
@@ -658,8 +666,8 @@ async def test_main_session_sql_error_finishes_channel(
         "triggerCron": "*/5 * * * *", "resultPolicy": "latest"})).json()["id"]
 
     # 补丁在创建后打:_exec_shape_of_shape 装载也被创建面摘要(_tpl_out_full →
-    # auth_aliases_view)复用,打早了连任务都建不出来;此处只覆盖
-    # run_instance 的主会话路径
+    # auth_aliases_view)复用,打早了连任务都建不出来;此处只覆盖任务体
+    # 解析段(parse_execution_context)的主会话路径
     monkeypatch.setattr(ir, "_exec_shape_of_scheme", _bad_sql_shape)
 
     # 3B:202 受理;解析段在任务体自持会话上撞坏 SQL → 兜底先回滚、
@@ -707,9 +715,14 @@ async def test_manual_run_passes_lease(client, plate_mock, monkeypatch):
         assert not ex.launch_id, "签发前无 launch_id(未触执行器)"
 
 
-async def test_made_private_gate_covers_leak_paths(client, plate_mock):
+async def test_made_private_gate_covers_leak_paths(client, plate_mock,
+                                                  monkeypatch):
     """P2.3:转私有后,运行中回 idle 再被调度/凭证复活拉回的两条漏网
-    路径由执行闸兜住 → paused/made_private(联动暂停 = 提前通知)。"""
+    路径由执行闸兜住 → paused/made_private(联动暂停 = 提前通知)。
+
+    漏网面在调度器(HTTP 面订阅者已 404 不可见):活路径 = 到期的订阅被
+    调度认领 → worker 任务体在解析段撞成员闸、按原因收口(Execution
+    failed + 订阅暂停),签发 / 握手从不触达(零派发)。"""
     from app.services import integration_runner as ir
 
     plate_mock.fulls.update(FULLS)
@@ -752,14 +765,17 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
     r = await client.patch(f"/api/integration/tasks/{tid}", headers=u1,
                            json={"visibility": "private"})
     assert r.status_code == 200, r.text
+    probe = await arm_zero_dispatch(monkeypatch)
 
     # 漏网路径①:转私有那一刻在跑,回 idle 后再次被认领执行
-    # (HTTP 面订阅者已 404 不可见,漏网面在调度器 → 直调 run_instance)
+    # (HTTP 面订阅者已 404 不可见,漏网面在调度器 → 库级调度认领)
     async with db_module.SessionLocal() as db:
         row = await db.get(IntegrationSubscription, inst_id)
         row.state = "idle"      # 模拟运行结束回 idle
         await db.commit()
-    await ir.run_instance(inst_id)
+    ex_id, _ = await drive_live(inst_id, scheduled=True)
+    await assert_gate_paused(ex_id, inst_id, reason="made_private")
+    assert_zero_dispatch(probe, ex_id)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused" and inst.paused_reason == "made_private"
 
@@ -772,7 +788,9 @@ async def test_made_private_gate_covers_leak_paths(client, plate_mock):
         await db.commit()
     assert await ir.revive_paused_instances(uid2) == 1
     assert (await _inst(tid, uid2)).state == "idle"   # 复活钩子确实拉回了
-    await ir.run_instance(inst_id)
+    ex_id, _ = await drive_live(inst_id, scheduled=True)
+    await assert_gate_paused(ex_id, inst_id, reason="made_private")
+    assert_zero_dispatch(probe, ex_id)
     inst = await _inst(tid, uid2)
     assert inst.state == "paused" and inst.paused_reason == "made_private"
 

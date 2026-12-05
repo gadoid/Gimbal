@@ -32,6 +32,7 @@ roles_with:
 #   o    owner        对象所属项目是主体的私有空间(全部空间,含非默认)
 #   mem  member       对象所属普通项目的成员(公共项目不落成员行)
 #   pad  padmin       对象所属普通项目的项目管理员
+#   con  contributor  对象所属普通项目的可写角色
 #   mnt  maintainer   公共项目对象的 owner_id(S1-b:公共项目写权跟维护者)
 #   pr   public_reader 对象在公共项目(全员可读)
 #   pa   public_admin  对象在公共项目 ∧ ops.write(取代 W3 steward)

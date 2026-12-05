@@ -644,4 +644,36 @@ describe('Sidebar — 项目身份区(项目页头卡的项目名/logo/统计项
     expect(archived.get('[data-testid="prj-status-badge"]').text()).toBe('已归档(只读)')
     archived.unmount()
   })
+
+  it('文案②:权限摘要按空间语义取名 —— 私有空间属主显示「属主(可写)」,协作项目角色文案不变', async () => {
+    // 私有空间属主(后端投影:read / update / delete / execute / content.write,
+    // 无 member.manage)—— 此前落到 content.write 分支被叫成「开发者(可写)」
+    const owner = await mountSidebar({
+      path: '/projects/18/scenarios',
+      project: {
+        ...context('private'),
+        effectivePermissions: {
+          'project.read': true, 'project.update': true, 'project.delete': true,
+          'project.execute': true, 'project.content.write': true,
+        },
+      },
+    })
+    expect(owner.get('[data-testid="prj-vis-badge"]').text()).toBe('私有空间')
+    expect(owner.get('[data-testid="prj-meta"]').text()).toBe('默认环境 未设置 · 属主(可写)')
+    expect(owner.get('[data-testid="prj-meta"]').text()).not.toContain('开发者')
+    owner.unmount()
+
+    // 协作项目的开发者:同一 content.write 分支,文案不变
+    const member = await mountSidebar({
+      path: '/projects/7/scenarios',
+      project: {
+        ...context('normal'), id: 7, name: '团队项目',
+        effectivePermissions: {
+          'project.read': true, 'project.execute': true, 'project.content.write': true,
+        },
+      },
+    })
+    expect(member.get('[data-testid="prj-meta"]').text()).toContain('开发者(可写)')
+    member.unmount()
+  })
 })

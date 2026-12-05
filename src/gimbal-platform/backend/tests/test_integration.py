@@ -23,6 +23,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from tests.helpers import make_draft, register_and_login
+from tests.test_cleanup_s13_live_path_gates import (
+    arm_zero_dispatch,
+    assert_zero_dispatch,
+    claim_next_job,
+    drive_live,
+)
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
@@ -336,9 +342,10 @@ class TestIntegrationRouter:
         assert not (r.status_code == 409 and
                     r.json()["detail"]["code"] == "working_preview"), r.text
 
-    async def test_runner_internal_gate_fails_working_scenario(self, client, plate_mock):
-        """A-4/W6 调度路径兜底闸:绕过路由直调 run_instance,场景 working
-        → 实例 failed + 文案指路(外部服务/无锚点不受影响)。"""
+    async def test_runner_internal_gate_fails_working_scenario(self, client, plate_mock, monkeypatch):
+        """A-4/W6 调度路径兜底闸:路由面先 409(手动触发),绕过路由的
+        调度路径由任务体解析段兜底 —— 场景 working → 本轮 channel 失败
+        收口 + 文案指路、零派发(外部服务/无锚点不受影响)。"""
         h = await register_and_login(client, "ig_wp2", "ig_wp2pass123")
         anchored = [{
             "kind": "step", "description": "查单",
@@ -351,23 +358,42 @@ class TestIntegrationRouter:
         await _mk_scenario(client, h, "sc-ig-wp2", anchored, publish=True)
         await client.post("/api/integration/tasks", headers=h,
                           json=_task_body("sc-ig-wp2", identityMode="personal"))
+        from app.models.execution import Execution
         from app.services import integration_runner as ir
         async with db_module.SessionLocal() as db:
             tpl = (await db.execute(select(IntegrationTask).where(
                 IntegrationTask.scenario_id == "sc-ig-wp2"))).scalar_one()
-            # owner 订阅由创建面播种(已确认),直调运行闸验 working 兜底
+            # owner 订阅由创建面播种(已确认,到期 idle)
             sub = await ir.get_subscription(db, tpl.id, tpl.owner_id)
             assert sub is not None
-            out = await ir.run_instance(sub.id)
-        assert out["status"] == "failed"
-        assert "拒绝触发" in (out.get("error") or "")
+            tpl_id, sub_id = tpl.id, sub.id
+        # 路由面先行拒绝:手动触发 409 working_preview
+        r = await client.post(f"/api/integration/tasks/{tpl_id}/run", headers=h)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "working_preview"
+        # 调度路径兜底:库级调度认领绕过路由 → 任务体解析段的 working 闸
+        probe = await arm_zero_dispatch(monkeypatch)
+        ex_id, _ = await drive_live(sub_id, scheduled=True)
+        assert_zero_dispatch(probe, ex_id)
+        async with db_module.SessionLocal() as db:
+            inst = await db.get(IntegrationSubscription, sub_id)
+            ex = await db.get(Execution, ex_id)
+            assert ex.status == "failed"
+            assert ex.launch_id is None          # 从未签发
+            assert inst.state == "idle"          # 普通失败:不暂停
+            assert inst.run_status == "channel"
+            assert "拒绝触发" in (inst.last_error or "")
 
 
 async def test_non_auth_failure_keeps_running(client):
-    """普通失败不暂停(照常 idle,fail_streak 累计)——P1 行为不变。"""
+    """普通失败不暂停(照常 idle,fail_streak 累计)——P1 行为不变。
+
+    活路径:订阅状态机在收口事务里(``finalize_execution``,旧直驱管线
+    结果回写的移植)—— 先真实认领建 Execution,再按 transport 收口。"""
     from app.core import db as db_module
+    from app.models.execution import Execution, ExecutionJob
     from app.models.integration_task import IntegrationTask
-    from app.services import integration_runner as ir
+    from app.services import integration_dispatch as _idp
 
     await register_and_login(client, "authrev2_admin", "pw123456")
     async with db_module.SessionLocal() as s:
@@ -392,12 +418,24 @@ async def test_non_auth_failure_keeps_running(client):
                 IntegrationSubscription.id).order_by(
             IntegrationSubscription.id.desc()))).scalars().first()
 
+    # 真实认领(建 Execution + 队列任务)→ worker 认领任务(attempt 围栏),
+    # 随后按普通失败收口:任务行随终态同事务置终态
+    async with db_module.SessionLocal() as s:
+        sub = await s.get(IntegrationSubscription, inst_id)
+        ex_id = await _idp.claim_manual(s, sub)
+    job = await claim_next_job()
+    assert job is not None and job["execution_id"] == ex_id
+    moved = await _idp.finalize_execution(
+        db_module.SessionLocal, ex_id, attempts=job["attempts"],
+        run_status="transport", error="connect refused")
+    assert moved == "moved"
     async with db_module.SessionLocal() as s:
         inst = await s.get(IntegrationSubscription, inst_id)
-        tpl = await s.get(IntegrationTask, tpl_id)
-        await ir._finish(s, inst, tpl, "transport", "connect refused")
         assert inst.state == "idle" and inst.paused_reason in (None, "")
         assert inst.run_status == "transport"
+        assert inst.fail_streak == 1            # 累计失败,但不暂停
+        assert (await s.get(Execution, ex_id)).status == "failed"
+        assert (await s.get(ExecutionJob, job["id"])).status == "done"
 
 
 # ── Y5:只读闸 ext: 锚点分支 ──────────────────────────────────────
@@ -579,16 +617,28 @@ async def test_state_mapping_cursor_roundtrip(client, monkeypatch):
         tpl = await s.get(IntegrationTask, tid)
         await ir.refresh_consent_fingerprint(s, tpl, scen, sub)
         await s.commit()
+        sub_id = sub.id
 
-    # 直接驱动 _finish:命中键回写、未命中不动
+    # 直接驱动收口事务(finalize_execution,旧直驱管线结果回写的移植):
+    # 命中键回写、未命中不动。先真实认领建 Execution、worker 认领任务
+    # (attempt 围栏),再按 ok 收口(任务行随终态置终态,队列不留尾巴)
+    from app.services import integration_dispatch as _idp
     async with db_module.SessionLocal() as s:
+        ex1 = await _idp.claim_manual(
+            s, await s.get(IntegrationSubscription, sub_id))
+    job = await claim_next_job()
+    assert job is not None and job["execution_id"] == ex1
+    moved = await _idp.finalize_execution(
+        db_module.SessionLocal, ex1, attempts=job["attempts"],
+        run_status="ok", error="",
+        check_status="pass",
+        outputs={"updated_at": "2026-10-12T10:00:00Z", "other": "x"},
+        counts={"total": 1, "passed": 1, "failed": 0, "skipped": 0})
+    assert moved == "moved"
+    async with db_module.SessionLocal() as s:
+        s.expire_all()
         inst = (await s.execute(_sel(IntegrationSubscription).where(
             IntegrationSubscription.template_id == tid))).scalars().one()
-        tpl = await s.get(IntegrationTask, tid)
-        await ir._finish(s, inst, tpl, "ok", "",
-                         check_status="pass",
-                         outputs={"updated_at": "2026-10-12T10:00:00Z",
-                                  "other": "x"})
         assert inst.state_vars == {"since": "2026-10-12T10:00:00Z"}
 
     # 注入链:任务体的解析组合调用点合并 state_vars(经 POST 载荷断言)

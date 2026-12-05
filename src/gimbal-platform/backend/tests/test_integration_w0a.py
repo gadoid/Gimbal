@@ -10,6 +10,10 @@
 - ⑤联动:public→private → 非 owner 实例 paused/made_private + 通知,
   转回 public 不自动恢复;
 - 未留指纹的存量/异常实例 → 按未确认处理(暂停待确认)。
+
+派发面用例一律走 UPC 3B 活路径(认领 → 解析 → 收口):手动触发经
+202 + 同步驱动任务体,定时领取经调度认领 ``claim_scheduled``;驱动面
+与「零派发」事实断言见 tests/test_cleanup_s13_finish_semantics.py。
 """
 from __future__ import annotations
 
@@ -24,6 +28,9 @@ from sqlalchemy import select
 
 from tests.helpers import make_draft, mk_normal_template, register_and_login
 from tests.integration_3b import drive_integration_job
+from tests.test_cleanup_s13_finish_semantics import (
+    arm_dispatch_counter as _arm_dispatch_counter,
+)
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     plate_mock,
 )
@@ -97,24 +104,6 @@ async def _user_id(username: str) -> int:
     async with db_module.SessionLocal() as db:
         return (await db.execute(select(User).where(
             User.username == username))).scalars().one().id
-
-
-def _arm_dispatch_counter(monkeypatch) -> dict:
-    """在真实对外派发入口(integration_dispatch.handshake,持锁 POST
-    /runs 的唯一通路)装调用计数(复核 P2:执行记录行不是外呼事实;
-    UPC 3B 起 run_instance 不再是派发入口)。包装真实实现,闸失效时
-    行为不变、计数可见。"""
-    from app.services import integration_dispatch as _idp
-
-    calls = {"n": 0}
-    real = _idp.handshake
-
-    async def _counting(*a, **kw):
-        calls["n"] += 1
-        return await real(*a, **kw)
-
-    monkeypatch.setattr(_idp, "handshake", _counting)
-    return calls
 
 
 async def _inst(tpl_id: int, holder: int) -> IntegrationSubscription | None:
@@ -504,8 +493,8 @@ async def test_public_template_direct_dispatch_forbidden_owner_too(
         client, monkeypatch):
     """AC-50 终裁验收(复核 P1):公共模板对**属主和非属主**都禁止直接
     调度 —— 手动触发 409(属主也不例外);定时领取(调度认领)在
-    运行闸暂停 public_template;**外部派发次数为零**(真实外呼通道
-    channels.run_case 调用计数,复核 P2:Execution 行不是外呼事实)。
+    运行闸暂停 public_template;**外部派发次数为零**(握手计数 + 执行
+    从未签发,复核 P2:Execution 行不是外呼事实)。
     执行走复制后的本域模板。"""
     calls = _arm_dispatch_counter(monkeypatch)
     u1 = await register_and_login(client, "w0a_m", "pw123456")
@@ -521,18 +510,30 @@ async def test_public_template_direct_dispatch_forbidden_owner_too(
         assert r.json()["detail"]["code"] == "public_template_dispatch_forbidden"
     assert calls["n"] == 0, "公共模板手动触发不得触达外呼通道"
 
-    # 定时领取(调度认领路径):属主自有实例 → 运行闸暂停,零派发
+    # 定时领取(调度认领路径):属主自有实例 → 运行闸暂停,零派发。
+    # 活路径:调度认领(到期筛选 → 认领事务建 Execution 与任务)→ 任务体
+    # 解析段 parse_execution_context 的成员/可见性闸抛
+    # ParseFailure(public_template)→ 终态事务收口 —— 握手从未发生,
+    # 执行从未签发(launch_id 空 = POST 从未发出)即 paused/public_template
     from app.services import integration_runner as ir
 
+    from tests.test_cleanup_s13_finish_semantics import (
+        assert_paused_before_dispatch,
+        claim_due,
+        no_workers,
+    )
+    no_workers(monkeypatch)
     async with db_module.SessionLocal() as s:
         sub = await ir.get_subscription(s, tid, uid1)
         assert sub is not None, "属主订阅由确认面落行"
         sub_id = sub.id
-    await ir.run_instance(sub_id)
+    ex_id = await claim_due(sub_id)
+    await drive_integration_job()
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "public_template"
     assert calls["n"] == 0, "公共模板定时领取不得触达外呼通道"
+    await assert_paused_before_dispatch(ex_id)
 
 
 async def test_blocked_scheme_pauses_subscription_until_reconfirm(
@@ -540,9 +541,8 @@ async def test_blocked_scheme_pauses_subscription_until_reconfirm(
     """AC-50 终裁验收(复核 P1):调度遇 blocked 立即暂停订阅
     (scheme_blocked,零派发,手动触发与定时领取同口径);修复后须
     重新确认 —— resume 409 引导,再订阅(闸核对 ready)恢复派发。
-    零派发断言数真实外呼通道(channels.run_case,复核 P2)。"""
+    零派发断言数真实外呼通道(握手计数 + 执行从未签发,复核 P2)。"""
     calls = _arm_dispatch_counter(monkeypatch)
-    from app.services import integration_runner as ir
 
     u1 = await register_and_login(client, "w0a_o", "pw123456")
     tid = await mk_normal_template(client, u1, owner="w0a_o",
@@ -586,16 +586,23 @@ async def test_blocked_scheme_pauses_subscription_until_reconfirm(
     assert inst.state == "paused"
     assert inst.paused_reason == "scheme_blocked", "手动暂停不得覆盖强制暂停原因"
 
-    # 定时领取同口径:回 idle 后再认领仍被闸暂停
-    async with db_module.SessionLocal() as s:
-        row = await s.get(IntegrationSubscription, (await _inst(tid, uid1)).id)
-        row.state = "idle"
-        await s.commit()
-    await ir.run_instance(row.id)
+    # 定时领取同口径:回 idle 并到期后再认领,仍被闸暂停(活路径:调度
+    # 认领 → 解析段 blocked 闸抛 ParseFailure(scheme_blocked)→ 终态
+    # 事务收口;握手零次、新执行从未签发)
+    from tests.test_cleanup_s13_finish_semantics import (
+        assert_paused_before_dispatch,
+        claim_due,
+        make_due,
+    )
+    sub_id = (await _inst(tid, uid1)).id
+    await make_due(sub_id)
+    ex_id = await claim_due(sub_id)
+    await drive_integration_job()
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "scheme_blocked"
     assert calls["n"] == 0, "blocked 方案两条触发路径均不得触达外呼通道"
+    await assert_paused_before_dispatch(ex_id)
 
     # 修复前 resume → 409 引导重新确认(scheme_blocked ∉ _RESUMABLE)
     r = await client.post(
@@ -755,9 +762,9 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
     创建:普通项目场景省略 projectId → 422(模板不得落默认私有空间
     与目标分叉);显式指定同区 projectId → 201。确认:存量分叉行
     (模板行直移私有空间模拟)再订阅 → 409 target_zone_mismatch。
-    派发:持有人被移出目标场景所在项目 → 目标执行权复核暂停
-    made_private,外呼计数为零(移出前同区正向腿先证明闸不误伤:
-    管线越过目标闸到达指纹闸)。"""
+    派发(活路径:调度认领 / 手动启动 → 解析段 → 终态事务):持有人
+    被移出目标场景所在项目 → 派发闸拦截暂停 made_private,零新增外呼
+    (移出前同区正向腿先证明闸不误伤:各闸全过、真实握手恰一次)。"""
     from app.models.composer_scenario import ComposerScenario
     from app.models.project import ProjectMember
     from app.services import integration_runner as ir
@@ -765,7 +772,14 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
     from sqlalchemy import delete as sa_delete
 
     from tests.helpers import add_project_admin, mk_normal_project, seed_service_runtime
-    from tests.test_integration_w0a import _arm_dispatch_counter
+    from tests.test_cleanup_s13_finish_semantics import (
+        assert_paused_before_dispatch,
+        claim_due,
+        fake_executor,
+        finished_pass,
+        make_due,
+    )
+    from tests.test_upc_m3_dispatch_3b import _claim_manual
 
     calls = _arm_dispatch_counter(monkeypatch)
     await seed_service_runtime("svc")
@@ -817,8 +831,10 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
     assert r.json()["detail"]["code"] == "target_zone_mismatch"
 
     # ── 派发面(正向对照):模板归回目标项目(同区)+ 指纹重确认 →
-    # 同区闸/目标执行权复核/指纹闸全过,真实外呼执行(STEPS 无凭证
-    # 需求,跑完回 idle —— 证明同区闸不误伤合法派发)
+    # 同区闸/目标执行权复核/指纹/working 各闸全过,真实外呼执行(plate
+    # convert 透传 + 假执行器握手 200、run.finished 全绿;STEPS 无凭证
+    # 需求,跑完回 idle —— 证明同区闸不误伤合法派发,握手计数 +1 也
+    # 证明后续各腿的「零派发」断言量的是真外呼)
     async with db_module.SessionLocal() as s:
         tpl = await s.get(IntegrationTask, tid)
         tpl.project_id = pid
@@ -830,13 +846,15 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
         inst_id = inst.id
         await ir.refresh_consent_fingerprint(s, tpl, scen, inst)
         await s.commit()
-    await ir.run_instance(inst_id)
+    await fake_executor(monkeypatch, finished_pass())
+    await make_due(inst_id)
+    await claim_due(inst_id)
+    await drive_integration_job()
     inst = await _inst(tid, uid1)
     assert inst.state == "idle" and inst.paused_reason == "", \
         "同区闸不得误伤模板与目标同项目的订阅(不得在闸面暂停)"
-    # 越过同区/目标权/指纹/working 各闸到达执行管线(plate 桩本套件
-    # 不可得 → channel 收口;任何闸面命中都会是 paused 而非 idle)
-    assert inst.run_status == "channel"
+    assert inst.run_status == "ok"            # 越过各闸,执行跑完
+    assert calls["n"] == 1, "正向对照应恰好外呼一次"
 
     # ── 派发面(复核 P1 终裁):存量跨区分叉行 + 两边均有权 + **指纹
     # 已匹配**(直移模板行出目标项目后同会话重确认)→ 派发前独立
@@ -851,24 +869,33 @@ async def test_template_target_same_zone_enforced(client, monkeypatch):
             IntegrationSubscription.holder_id == uid1))).scalars().one()
         await ir.refresh_consent_fingerprint(s, tpl, scen, inst)
         await s.commit()
-    await ir.run_instance(inst_id)
+    await make_due(inst_id)
+    ex_id = await claim_due(inst_id)
+    await drive_integration_job()
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "made_private", \
         "跨区分叉行即使两边均有权、指纹匹配也必须被同区核对拦下"
-    assert calls["n"] == 0, "跨区分叉行不得触达外呼通道"
+    assert calls["n"] == 1, "跨区分叉行不得触达外呼通道"
+    await assert_paused_before_dispatch(ex_id)
 
     # 持有人被移出目标场景所在项目(同事务补守夜人满足 §20 admin
-    # 不变量)→ 撤权腿保持:派发闸再次拦截,零派发
+    # 不变量)→ 撤权腿保持:派发闸再次拦截,零派发。订阅已暂停,走
+    # 手动启动(claim_manual 的 CAS 是 state <> running;调度认领只取
+    # idle),任务体解析段的派发闸照拦(模板仍落在私有空间:解析段
+    # 闸序 = 成员门 → 同区核对 → 目标执行权复核,同区核对先命中,
+    # 与撤权复核同为 made_private)
     async with db_module.SessionLocal() as s:
         await s.execute(sa_delete(ProjectMember).where(
             ProjectMember.project_id == pid,
             ProjectMember.user_id == uid1))
         await add_project_admin(s, pid)
         await s.commit()
-    await ir.run_instance(inst_id)
+    ex_id = await _claim_manual(inst_id)
+    await drive_integration_job()
     inst = await _inst(tid, uid1)
     assert inst.state == "paused"
     assert inst.paused_reason == "made_private", \
         "被移出目标项目后派发必须被拦下"
-    assert calls["n"] == 0, "撤权/跨区两腿均不得触达外呼通道"
+    assert calls["n"] == 1, "撤权/跨区两腿均不得触达外呼通道"
+    await assert_paused_before_dispatch(ex_id)

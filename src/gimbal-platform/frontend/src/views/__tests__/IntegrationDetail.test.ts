@@ -156,6 +156,10 @@ describe('IntegrationDetail — 项目集成详情', () => {
       effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': false },
       capabilities: { integration_template: true, execution: false },
     }))
+    // 门控②:暂停 / 启动改读订阅者自管判据(本人已订阅 ∧ 活跃),不再靠
+    // 「无项目写权」收起。公共模板不可订阅(后端 AC-50 拒绝订阅)→ 本人
+    // 订阅位为假,入口同样收起;夹具按这一事实取值,断言不变。
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({ subscribed: false }))
     const { w } = await mountPage()
     expect(w.text()).toContain('物流轨迹同步')
     expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
@@ -177,6 +181,40 @@ describe('IntegrationDetail — 项目集成详情', () => {
     expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-resume"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('门控②:暂停 / 启动是订阅者自管 —— 无项目写权的订阅者可启动自己的实例(与列表页同源)', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
+      effectivePermissions: { 'project.read': true, 'project.content.write': false, 'project.execute': true },
+    }))
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      canManage: false, tokenId: null, tokenName: null,
+      instance: { ...mkTask().instance!, state: 'paused', pausedReason: 'manual' },
+    }))
+    vi.mocked(api.resumeMySubscription).mockResolvedValue(mkTask())
+    const { w } = await mountPage()
+    const pause = w.find('[data-testid="idtl-pause"]')
+    expect(pause.exists()).toBe(true)
+    expect(pause.text()).toBe('启动')
+    // 项目写权面的入口仍收起(写权与订阅自管是两件事)
+    expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
+    await pause.trigger('click')
+    await flushPromises()
+    expect(api.resumeMySubscription).toHaveBeenCalledTimes(1)
+    expect(api.resumeMySubscription).toHaveBeenCalledWith(20)
+    w.unmount()
+  })
+
+  it('门控②:项目写权不加分 —— 未订阅的项目管理员不见暂停入口,管理面照常', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      subscribed: false, tokenId: null, tokenName: null,
+      instance: { ...mkTask().instance!, state: 'idle', pausedReason: '' },
+    }))
+    const { w } = await mountPage()
+    expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(true)
     w.unmount()
   })
 

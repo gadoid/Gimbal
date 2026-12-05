@@ -572,25 +572,35 @@ class TestDefaultSwitch:
 class TestDeletingBlocksFaces:
     async def test_blocked_pipeline_closes_write_authorize_schedule(
             self, client):
-        """delete_failed 管线期:令牌管理面 409 ``project_not_active``
-        (状态闸先于角色);成员授权面封闭(撤权后不可见 404);到期
-        订阅被调度门拒绝(项目非 active 不认领,订阅保持 idle)。"""
+        """delete_failed 管线期:令牌管理面对已撤权的原成员 404(A5
+        判序族③:成员判定先于状态闸,不可见恒 404)、对窗口期仍在册的
+        成员 409 ``project_not_active``(先于角色判定);成员授权面封闭
+        (撤权后不可见 404);到期订阅被调度门拒绝(项目非 active 不
+        认领,订阅保持 idle)。"""
         from app.services.integration_dispatch import claim_scheduled
         h = await role_headers(client, "s4_bg", role="admin")
         pid = await mk_normal_project("s4-blk", members={"s4_bg": "admin"})
         await _seed_running_execution("s4_bg", pid, "sc-s4-blk")
         r = await client.delete(f"/api/projects/{pid}", headers=h)
         assert r.status_code == 204              # delete_failed
-        # 新令牌写入:状态闸 409(先于角色判定,确定性)
+        # 新令牌写入:quiesce 已撤权 → 非成员不可见恒 404(修前 409 +
+        # 具体状态,把生命周期当探针)
         r = await client.post(f"/api/projects/{pid}/tokens", headers=h,
                               json={"name": "blk"})
-        assert r.status_code == 409
-        assert r.json()["detail"]["code"] == "project_not_active"
+        assert r.status_code == 404
+        assert r.json()["detail"]["code"] == "not_found"
         # 授权写:quiesce 已撤权 → 管理面对原成员管理员封闭(不可见 404)
         uid = await _user_id("s4_bg")
         r = await client.post(f"/api/projects/{pid}/members", headers=h,
                               json={"userId": uid, "role": "admin"})
         assert r.status_code == 404
+        # 成员撞状态闸:409(先于角色判定,确定性)—— 直写补回成员行,
+        # 布景「入口与撤权之间的窗口」(管线期成员行不再经 API 写入)
+        await _seed_member_admin("s4_bg", pid)
+        r = await client.post(f"/api/projects/{pid}/tokens", headers=h,
+                              json={"name": "blk"})
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "project_not_active"
         # 调度门:到期订阅 + 项目非 active → 不认领
         sub_ids = await _seed_template_and_subs(pid, "s4_bg", count=1,
                                                 due=True)

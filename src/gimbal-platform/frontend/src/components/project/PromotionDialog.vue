@@ -128,8 +128,10 @@ const analysis = ref<PromotionAnalysis | null>(null)
 const busy = ref(false)
 const error = ref('')
 
+// 门控③:目标只收协作项目(normal)—— auth.projects 还含公共项目与调用者的
+// 私有空间;私有空间(通常 id 最小)混入后会成默认选中项,analyze 直接 404。
 const memberProjects = computed(() =>
-  (auth.projects ?? []).filter((p) => p.kind !== 'public'))
+  (auth.projects ?? []).filter((p) => p.kind === 'normal'))
 
 const submitLabel = computed(() => {
   if (!analysis.value) return '分析…'

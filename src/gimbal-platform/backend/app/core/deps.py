@@ -120,7 +120,11 @@ async def principal_or_user(
                 status_code=e.status_code,
                 detail={"code": e.code, "message": e.message},
             ) from e
-    user = await _load_jwt_user(db, token)
+    # A4(③):JWT 分支补强制改密门 —— docstring 承诺「与 get_current_user
+    # 完全一致」,此前直接取 _load_jwt_user 漏了只能改密门:临时密码登录后
+    # 仍可调令牌分流面(runs / executions / integration / webhook)。改为
+    # 复用同一入口(规则只写一份);令牌分支由重置失效个人令牌覆盖。
+    user = await get_current_user(token, db, request)
     return Principal(user=user, identity_mode="personal")
 
 

@@ -30,7 +30,9 @@
       执行配置读取失败 —— 不代表项目没有配置,刷新重试。
     </p>
     <template v-else>
-      <div v-if="canWrite" class="xc-create">
+      <!-- 门控①:写面(新建 / 设默认 / 删除)改读同文件的 canManage(项目管理位)——
+           content.write 对开发者也为真,照它渲染则点下去必 403(后端 S6 补了角色判定) -->
+      <div v-if="canManage" class="xc-create">
         <input
           v-model="xcName"
           class="slib-search"
@@ -63,10 +65,10 @@
                 {{ r.systems.length }} 个系统 · {{ carryOverrideCount(r) }} 项覆盖
               </td>
               <td class="c-center" @click.stop>
-                <button v-if="canWrite && !r.isDefault" type="button" class="act-btn"
+                <button v-if="canManage && !r.isDefault" type="button" class="act-btn"
                         :disabled="xcBusy" :data-testid="`prj-xc-default-${r.id}`"
                         @click="setDefaultXc(r)">设为默认</button>
-                <button v-if="canWrite" type="button" class="act-btn danger"
+                <button v-if="canManage" type="button" class="act-btn danger"
                         :disabled="xcBusy" :data-testid="`prj-xc-del-${r.id}`"
                         @click="removeXc(r)">删除</button>
               </td>
@@ -116,8 +118,6 @@ const canManage = computed(() =>
   props.context.effectivePermissions['project.member.manage'] === true
   || props.context.effectivePermissions['project.govern'] === true
   || props.context.effectivePermissions['project.update'] === true)
-const canWrite = computed(() =>
-  props.context.effectivePermissions['project.content.write'] === true)
 const defaultEnvironmentId = computed(() =>
   props.context.configuration.defaultEnvironmentId)
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
@@ -27,6 +28,7 @@ from ..models.composer_data_set import ComposerDataSet
 from ..models.composer_scenario import ComposerScenario
 from ..schemas.scenario_composer import DataSet, DataSetDraft, DataSetSummary
 from ..services import data_set_store, scenario_store
+from ..services.zone import zone_read_clause
 
 
 router = APIRouter(prefix="/data-sets", tags=["data-sets"])
@@ -101,6 +103,12 @@ async def list_data_sets(
     # 引用闭包不复存在(ADR-0003 #20)—— 数据集只随自己场景;并上
     # 项目区:成员可列同事的数据集(预览剥敏感列)
     owned = await scenario_store.owned_scenario_ids(db, user)
+    # S9②(实现评审):「我的」须同时可读 —— 行属主被移出项目后读面已
+    # 404,列表不得再给不脱敏预览(可读谓词 = 对象可见性 SQL 单点)
+    readable = set((await db.execute(
+        select(ComposerScenario.scenario_id).where(
+            zone_read_clause(ComposerScenario, user.id)))).scalars().all())
+    owned &= readable
     visible = owned | await scenario_store.project_member_scenario_ids(
         db, user)
     if scenarioId is not None:

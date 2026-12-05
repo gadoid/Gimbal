@@ -44,7 +44,8 @@ R1_EXEMPT = frozenset({
     # 成员读面比统一门更严而非更松的一类：_load(_normal)_project +
     # 内联成员判定 404，Admin+ 非成员同 404（读面不因平台角色放宽，
     # 评审四/五轮 r5-2.2 / P2-2 投影）；归档起管理投影冻结。
-    "instance_credential_matches",
+    # （instance_credential_matches 已随 A5 判序族① 改走
+    # _load_visible_project —— 可见性先行于类型判定，不再是豁免项）
     "list_project_credentials",
 })
 

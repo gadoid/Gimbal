@@ -12,8 +12,9 @@ delete_failed;DeleteFailed = 封闭可重试);内部管线 = 三步进度行
    运行任务)。
 2. **dispose(Disposing)**:先按实态对账名下非终态 Execution(§13.2
    双键)—— 有则该步转 DeleteFailed、提交后再请求一轮取消、收口后
-   重试;无则同事务停订阅(删订阅行)、清秘密引用(项目凭证池行)、
-   处置 0075 Token(RESTRICT,strict 审计)+ 进度行 + 严格审计。
+   重试;无则同事务停订阅(删订阅行)、清秘密引用(项目凭证池行)与
+   容器配置(项目执行配置行、项目层 carry 行)、处置 0075 Token(RESTRICT,
+   strict 审计)+ 进度行 + 严格审计。
 3. **verify(Verifying)**:依赖清零核实(内容/台账/订阅/令牌/凭证/
    成员/非终态执行,事实源 = 实态)后同事务物理删除(管线行随项目
    清零);``project.deleted`` 主审计维持 M2 提交后语义。
@@ -34,10 +35,13 @@ from typing import Any
 from loguru import logger
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..core.db import AsyncSession
 from ..models.access_token import AccessToken
 from ..models.auth_account import AuthAccount
+from ..models.carry_binding import CarryGlobalDefault, CarryServiceBinding
+from ..models.exec_config import ExecConfig
 from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from ..models.project import Project, ProjectMember
@@ -119,16 +123,20 @@ async def switch_default_away(db: AsyncSession, proj: Project,
 
 async def start_disposal(db: AsyncSession, actor: Any,
                          proj: Project) -> None:
-    """入口事务段:外部状态 → deleting + 三步 pending 进度行 + 严格
-    审计(直接 ``db.add`` + flush,失败上抛整笔回滚 —— 与 0075 处置
-    审计同纪律)。调用方已过门(可见性/管理/内容闸)、行锁、默认
-    私有空间原子切换与历史台账行收口;调用方 commit。"""
+    """入口事务段:外部状态 → deleting + 三步 pending 进度行(**幂等
+    插入**)+ 严格审计(直接 ``db.add`` + flush,失败上抛整笔回滚 ——
+    与 0075 处置审计同纪律)。调用方已过门(可见性/管理/内容闸)、
+    行锁、默认私有空间原子切换与历史台账行收口;调用方 commit。"""
     from ..models.permission import AuditLog  # 函数内取:测试注入面一致
     proj.status = Project.STATUS_DELETING
-    for step_name in STEPS:
-        db.add(ProjectDisposalStep(project_id=proj.id, step=step_name,
-                                   status=STATUS_PENDING,
-                                   initiated_by=actor.id))
+    # H5+C11(实现评审): 进度行改幂等插入 —— 入口状态闸之外的重入(直调 /
+    # 竞态)不再撞 uq_project_disposal_step(project_id, step) 报 500;
+    # 已在案的步骤行原样保留(断点与退避记账不归零)。列级 default
+    # (attempts/objects/last_error)由 Core 逐行套用,落库形态同 db.add
+    await db.execute(pg_insert(ProjectDisposalStep).values([
+        {"project_id": proj.id, "step": step_name, "status": STATUS_PENDING,
+         "initiated_by": actor.id} for step_name in STEPS
+    ]).on_conflict_do_nothing(index_elements=["project_id", "step"]))
     db.add(AuditLog(
         actor_id=actor.id,
         actor_name=actor.display_name or actor.username,
@@ -170,14 +178,17 @@ async def _count(db: AsyncSession, stmt) -> int:
 
 
 async def _content_count(db: AsyncSession, project_id: int) -> int:
-    """内容闸五表挂靠计数(与 DELETE 入口同口径;Verifying 复核)。"""
+    """内容闸六表挂靠计数(与 DELETE 入口同口径;Verifying 复核)。"""
     from ..models.account_combo import AccountCombo
     from ..models.composer_scenario import ComposerScenario
     from ..models.report_definition import ReportDefinitionRow
     from ..models.suite import Suite
     n = 0
+    # S4(实现评审): 执行配置进闸 —— exec_configs.project_id 外键 NO ACTION
+    # 且修前处置面零引用,漏数则 verify 物理删除撞外键、项目永久卡在
+    # deleting(修前只数五张表)
     for mdl in (ComposerScenario, Suite, AccountCombo, IntegrationTask,
-                ReportDefinitionRow):
+                ReportDefinitionRow, ExecConfig):
         n += await _count(db, select(mdl.id).where(
             mdl.project_id == project_id))
     return n
@@ -322,6 +333,32 @@ async def _run_quiesce(db_factory: Any, project_id: int) -> str:
 # ── 步骤 2 · Disposing:停订阅 + 清秘密引用 + 处置 0075 Token ────
 
 
+async def _clear_container_config(
+    db: AsyncSession, pid: int,
+) -> tuple[int, int]:
+    """S4(实现评审): 清项目的容器配置,返回 ``(执行配置数, carry 行数)``。
+
+    * 项目执行配置行(含默认位;exec_configs.project_id 外键 NO ACTION,
+      修前处置面零引用);
+    * 项目层 carry 行 —— carry_service_bindings / carry_global_defaults 中
+      (scope='project', scope_id=项目 id) 的行(含实例档)。scope_id 多态
+      指向项目且不落 FK,项目删除后即孤儿行。
+
+    它们是配置不是内容:入口内容闸与 _content_count 之外的漏网行(入口
+    预检与状态翻转之间建成的配置 / 直写 / 修复上线前的存量)不在物理
+    删除前清掉,verify 就撞外键、项目永久卡在 deleting。dispose 步与
+    verify 步共用,幂等。"""
+    cfg_res = await db.execute(sa_delete(ExecConfig).where(
+        ExecConfig.project_id == pid))
+    n_configs = int(cfg_res.rowcount or 0)
+    n_carry = 0
+    for _mdl in (CarryServiceBinding, CarryGlobalDefault):
+        _res = await db.execute(sa_delete(_mdl).where(
+            _mdl.scope == "project", _mdl.scope_id == pid))
+        n_carry += int(_res.rowcount or 0)
+    return n_configs, n_carry
+
+
 async def _run_dispose(db_factory: Any, project_id: int) -> str:
     async with db_factory() as db:
         proj, step, outcome = await _begin_step(db, project_id, STEP_DISPOSE)
@@ -360,6 +397,9 @@ async def _run_dispose(db_factory: Any, project_id: int) -> str:
         acc_res = await db.execute(sa_delete(AuthAccount).where(
             AuthAccount.project_id == pid))
         n_accounts = int(acc_res.rowcount or 0)
+        # S4(实现评审): 清容器配置(执行配置 + 项目层 carry 行;语句与
+        # 说明见 _clear_container_config,verify 步同款幂等重放)
+        n_configs, n_carry = await _clear_container_config(db, pid)
         # ④ 处置 0075 Token(strict 同事务审计在内部;给 project.disposal
         # 通知留投递窗口,收口在 verify 步)
         from ..routers.project_tokens import dispose_tokens_for_project
@@ -375,10 +415,13 @@ async def _run_dispose(db_factory: Any, project_id: int) -> str:
         step.last_error = ""
         step.objects = [{"type": "subscription", "ids": sub_ids},
                         {"type": "credentials", "count": n_accounts},
+                        {"type": "exec_config", "count": n_configs},
+                        {"type": "carry_binding", "count": n_carry},
                         {"type": "token", "count": n_tokens}]
         _pipeline_audit(db, pid, name, {
             "step": STEP_DISPOSE, "subscriptions": sub_ids,
-            "credentials": n_accounts, "tokens": n_tokens})
+            "credentials": n_accounts, "exec_configs": n_configs,
+            "carry_bindings": n_carry, "tokens": n_tokens})
         await db.commit()
     return _DONE
 
@@ -397,6 +440,15 @@ async def _run_verify(db_factory: Any, project_id: int) -> str:
             return "deleted" if outcome == _GONE else (
                 await _current_status(db_factory, project_id))
         pid, name = proj.id, proj.name
+        # S4(自愈): 存量卡单 —— 修复上线前 dispose 步已 done 而容器配置
+        # 漏网的项目,这里先幂等重放同一条清理再核实。容器配置不在内容
+        # 之列(内容仍由下面的依赖核实把关、不代删);项目既已进 deleting,
+        # 这些行无论如何都要随容器收口。
+        swept_cfg, swept_carry = await _clear_container_config(db, pid)
+        if swept_cfg or swept_carry:
+            _pipeline_audit(db, pid, name, {
+                "step": STEP_VERIFY, "outcome": "swept_leftover_config",
+                "exec_configs": swept_cfg, "carry_bindings": swept_carry})
         # 依赖清零核实(事实源 = 实态;任何一项非零 → DeleteFailed)
         deps: dict[str, int] = {}
         deps["content"] = await _content_count(db, pid)

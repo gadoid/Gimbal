@@ -1,8 +1,12 @@
 """通知服务(权限方案 §3,P1b/M2.5)。
 
-六种通知类型(§3.2):execution_finished / adaptation_applied /
-announcement / scenario_unpublished / role_changed /
-resource_transferred(P2 处置流程上线时接线)。
+通知类型词表见 :data:`NOTIFICATION_TYPES`(创建期登记;偏好开关按它
+过滤 —— 没登记的类型既进不了开关、也没有可读标签。最初六型见 §3.2:
+execution_finished / adaptation_applied / announcement /
+scenario_unpublished / role_changed / resource_transferred;其后横向件、
+提升流程与实现评审 E.5 补登的类型都收在同一张表里,前后端对账由
+``tests/test_cleanup_n_audit_notification_vocab.py`` 与前端
+``notificationsVocab.test.ts`` 把守)。
 
 关键语义:
 * **按 type 开关**:user_prefs(key=``notification_types``)里关掉的
@@ -50,11 +54,47 @@ NOTIFICATION_TYPES = (
     "carry.shadowed",
     # M2b Q2:项目令牌负责人换绑(待确认 / 已变更 / 被拒)与失格提醒。
     "project_token",
+    # ── 审计与通知词表(实现评审 E.5):以下 7 型此前已在发射但没登记,
+    #    偏好 PUT 按词表过滤,登记不上就关不掉。标签文案以行为模型 §6.2
+    #    为准;授权类能否被本人关闭待议,落地前与 role_changed 同口径。
+    # 加入审批(授权相关):项目管理员收待审批,申请人收批准 / 驳回。
+    "project_promotion.pending",
+    "project_promotion.approved",
+    "project_promotion.rejected",
+    # 密码被管理员重置(授权相关):本人收,连带说明个人令牌已失效。
+    "account",
+    # 项目删除撤权公示(授权相关):成员的授权随删除流程被撤销。
+    "project",
+    # 维护者转移(资源):新旧维护者都收。
+    "maintenance_transferred",
+    # 待适配(内容):适配批次要改私有场景但不由批次代改,属主自行适配。
+    "adaptation_pending",
+)
+
+# 授权类通知不可被本人关闭(议题 16,2026-12-04 拍板;落地 2026-12-05
+# 清理):角色变更、加入审批三型、密码被重置、项目删除撤权公示 ——
+# 当事人若能提前关掉,授权被改变时将毫无感知。偏好读写与创建期过滤
+# 三处都以 :func:`switchable_types` 为准;存量偏好里残留的授权类不再生效。
+NOTIFICATION_ALWAYS_ON = (
+    "role_changed",
+    "project_promotion.pending",
+    "project_promotion.approved",
+    "project_promotion.rejected",
+    "account",
+    "project",
 )
 
 
+def switchable_types() -> tuple[str, ...]:
+    """本人可关闭的通知类型 = 创建期词表 − 授权类。"""
+    return tuple(t for t in NOTIFICATION_TYPES if t not in NOTIFICATION_ALWAYS_ON)
+
+
 async def type_disabled(db: AsyncSession, user_id: int, type_: str) -> bool:
-    """该用户是否关闭了此 type(user_prefs.notification_types.off)。"""
+    """该用户是否关闭了此 type(user_prefs.notification_types.off)。
+    授权类恒不关闭(存量偏好里残留的值不生效)。"""
+    if type_ in NOTIFICATION_ALWAYS_ON:
+        return False
     pref = (await db.execute(
         select(UserPref).where(
             UserPref.user_id == user_id, UserPref.key == "notification_types")

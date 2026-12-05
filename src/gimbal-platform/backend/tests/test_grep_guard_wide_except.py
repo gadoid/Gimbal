@@ -56,12 +56,9 @@ _ALLOWLIST: dict[str, int] = {
     'services/webhook_outbox.py:except Exception as e:  # noqa: BLE001 — 网络/超时一律走退避': 1,
     # 探活结果元组承载(认证结果原因串进返回值)
     'services/auth_probe.py:except Exception as e:': 1,
-    # ── 「原因进收口结果」判例(integration_runner:错误串随 _finish
-    #    落库,执行详情/卡片可见;基础兜底 = rollback 后新会话收口)──
-    'services/integration_runner.py:except Exception as e:  # noqa: BLE001': 1,
-    'services/integration_runner.py:except Exception as e:  # noqa: BLE001 — plate/通道任何故障 = 失败收口': 1,
-    'services/integration_runner.py:except Exception as e:  # noqa: BLE001 — 基础设施兜底': 1,
     # 会话层故障:收口本槽(三行外)后 re-raise,显式失败
+    # (「原因进收口结果」的三条判例原在 integration_runner 的旧收口通道,
+    #  旧通道已随 S13 清理删除)
     'services/integration_runner.py:except Exception:': 1,
     # ── 显式 raise 判例(suite_version:B-1 成员修订 resolve 拒绝 →
     #    SuiteVersionError,注释块在 raise 前;预检不连坐)────────────

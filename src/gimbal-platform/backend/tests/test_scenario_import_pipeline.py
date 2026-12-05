@@ -9,8 +9,6 @@ mapping_stale、authz W7 门(User 可导入 + create 需 alias.write)、
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
-
 from app.core import db as db_module
 from app.models.composer_scenario import ComposerScenario
 from app.models.permission import AuditLog
@@ -18,6 +16,7 @@ from app.models.service_identity import ServiceIdentity
 from app.models.user import User
 from app.services import carry_store, scenario_import
 from app.services.scenario_store import definition_from_payload
+from sqlalchemy import select
 
 from .helpers import register_and_login
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
@@ -188,12 +187,16 @@ async def test_land_create_branch(client, plate_mock: PlateMock):
         assert (ident.ref_mode, ident.base_service, ident.env_id) == (
             "default", "fin-service", env_id)
         # S6:别名团队共享(个人别名退役);carry 只写非敏感路径的文件值
-        # (api_token 不落库,P7-②);S4:导入写的 carry 行落导入人个人层
+        # (api_token 不落库,P7-②);H4(实现评审 S12):导入写的 carry 行
+        # 落目标项目层(缺省导入 = 导入人默认私有空间),运行时读得到
         from app.models.user import User
+
+        from .helpers import default_space_id
         importer = (await db.execute(select(User.id).where(
             User.username == "admin0"))).scalar_one()
         binds = await carry_store.get_bindings(
-            db, "fin-service-qa", scope=("user", importer))
+            db, "fin-service-qa",
+            scope=("project", await default_space_id(db, importer)))
         assert binds == {"$.remark": {"value": "压测-李四"}}
         audits = (await db.execute(select(AuditLog).where(
             AuditLog.resource_id == "fin-service-qa"))).scalars().all()
@@ -462,11 +465,14 @@ async def test_inconsistent_values_never_taken_over__create(
     assert await _remarks("sc-imp-multi") == ["A", "B", "ep2-business",
                                               "raw-step"]
     async with db_module.SessionLocal() as db:
-        # S4:导入写的 carry 行落导入人个人层(一致值不存在 → 空层)
+        # H4(实现评审 S12):导入写的 carry 行落目标项目层(导入人默认
+        # 私有空间);一致值不存在 → 该层为空
+        from .helpers import default_space_id
         uid = (await db.execute(select(User.id).where(
             User.username == "admin0"))).scalar()
         binds = await carry_store.get_bindings(
-            db, "fin-service-qa", scope=("user", uid))
+            db, "fin-service-qa",
+            scope=("project", await default_space_id(db, uid)))
         assert binds == {}
 
 
@@ -534,11 +540,14 @@ async def test_consistent_values_cleared_only_from_own_carry_face(
     defn = await _stored_definition("sc-imp-multi")
     assert defn["steps"][0]["request"]["body"] == {"other": "keep"}
     async with db_module.SessionLocal() as db:
-        # S4:导入写的 carry 行落导入人个人层
+        # H4(实现评审 S12):导入写的 carry 行落目标项目层(导入人默认
+        # 私有空间)
+        from .helpers import default_space_id
         uid = (await db.execute(select(User.id).where(
             User.username == "admin0"))).scalar()
         binds = await carry_store.get_bindings(
-            db, "fin-service-qa", scope=("user", uid))
+            db, "fin-service-qa",
+            scope=("project", await default_space_id(db, uid)))
         assert binds == {"$.remark": {"value": "A"}}
 
 

@@ -45,6 +45,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # 实现评审 S1(2026-12-04):密钥扫描门 —— 此前 CI 没有任何一道门看密钥,
+      # backend/.env 与 .env.bak-20261123 入库都未被拦住。对全历史扫描(上面
+      # fetch-depth: 0 已取全);历史既有命中逐条登记在 .gitleaksignore(含待
+      # 轮换的真泄露,见该文件注释),退役目录 gimbal-tmp/ 在 .gitleaks.toml 按
+      # 路径放行。新增命中即红;输出一律脱敏。规则集随内置,镜像版本钉死。
+      - name: 密钥扫描门 — gitleaks(全历史;新增命中即红)
+        run: |
+          docker pull -q ghcr.io/gitleaks/gitleaks:v8.30.1
+          # 检出目录属主是 runner 用户,容器内以 root 跑 git 会被「dubious
+          # ownership」拒绝 —— safe.directory 只对挂载进来的 /repo 生效。
+          docker run --rm -v "$PWD:/repo" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            detect --source /repo --config /repo/.gitleaks.toml \
+            --redact --no-banner --no-color --verbose --exit-code 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -180,10 +196,13 @@ jobs:
         working-directory: src/gimbal-platform/frontend
         run: npm audit --audit-level=high
       - name: vitest
+        # 实现评审(2026-12-04):package.json 里有 npm run lint,但 CI 此前
+        # 只跑 vue-tsc 与 vitest —— ESLint 没有任何门看着。
         working-directory: src/gimbal-platform/frontend
         run: |
           npm ci || npm install
           npx vue-tsc --noEmit
+          npm run lint
           npx vitest run --silent
   # DAST 门(auth 加固批第②步,known-issue auth/login-rate-limit-gap):
   # ZAP baseline 被动扫描 —— GB 级镜像 + 全站扫描是分钟级开销,不进

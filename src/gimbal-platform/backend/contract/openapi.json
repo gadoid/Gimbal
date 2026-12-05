@@ -6120,7 +6120,7 @@
         "type": "object"
       },
       "PrefsIn": {
-        "description": "off 可选值 = NOTIFICATION_TYPES 全集(词表/开关/前端标签三处\n同一清单)。S7.4 起 Literal 放宽为裸 str、由 PUT 按词表过滤 ——\n存量偏好里的退役类型(share_ref_* 四型)能无损回存(静默滤除),\n不再被收窄后的枚举 422 拒收。",
+        "description": "off 可选值 = 本人可关闭的类型(``switchable_types``:创建期词表 −\n授权类;词表/开关/前端标签三处同一清单)。S7.4 起 Literal 放宽为裸\nstr、由 PUT 按清单过滤 —— 存量偏好里的退役类型(share_ref_* 四型)\n能无损回存(静默滤除),不再被收窄后的枚举 422 拒收;授权类通知\n不可关闭(议题 16),带上同样静默滤除。",
         "properties": {
           "off": {
             "items": {
@@ -11584,7 +11584,7 @@
     },
     "/api/adaptations/batches/{batch_id}/ops": {
       "post": {
-        "description": "人工补 op(renameVar / 数据集 op —— 自动草案之外,§5.4)。\n\nauthz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集\nop 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行\n适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的\n访问门 = carry 写面同口径(``_require_batch_access``)。",
+        "description": "人工补 op(renameVar / 数据集 op —— 自动草案之外,§5.4)。\n\nauthz D5:场景批是 Admin+ 的运维面(ops.write,方案 2.1);场景 / 数据集\nop 只作用于公共场景(S1 后含项目场景),私有场景 409 并通知属主自行\n适配(私有区对任何平台角色不可写,方案 1.3)。S7.6:分层 carry 批的\n访问门 = carry 写面同口径(``_require_batch_access``)。S3(实现评审):\n场景 / 数据集 op 挂 carry 值表批须 ops.write —— 项目层批的项目管理员\n只有 CARRY_OPS 的挂载权(服务层判,含存量 op 的 apply)。",
         "operationId": "create_op_api_adaptations_batches__batch_id__ops_post",
         "parameters": [
           {
@@ -12133,7 +12133,7 @@
     },
     "/api/adaptations/submit-batch": {
       "post": {
-        "description": "批量提交:逐场景走 submit_adaptation(单事务语义保持),聚合结果。\n\n§5.5「一次编辑作用于所有受影响场景」的最小落地:ops 起草按场景\ncompare 差异各自生成(直接切换场景零 op);单场景失败不回滚已成的\n(结果按场景报告,失败项重试)。",
+        "description": "批量提交:逐场景走 submit_adaptation(单事务语义保持),聚合结果。\n\n§5.5「一次编辑作用于所有受影响场景」的最小落地:ops 起草按场景\ncompare 差异各自生成(直接切换场景零 op);单场景失败不回滚已成的\n(结果按场景报告,失败项重试)。\n\nA5(判序族): 逐场景先过读闸再比较 —— compare 先判系统数 / 版本声明,\n不可读但存在的场景经失败文案可探;读闸与 compare / save-check 同源,\n不可读与不存在同形状(逐场景 ``scenario_not_found``)。",
         "operationId": "submit_batch_api_adaptations_submit_batch_post",
         "requestBody": {
           "content": {
@@ -16748,7 +16748,7 @@
     },
     "/api/executions/{execution_id}/scenario-snapshot": {
       "get": {
-        "description": "执行时的场景 draft 容器({definition, orchestration})原样返回。\n\n3C(§13.2):读面与 detail 同源(历史读权);原 owner 闸退役。\n\ndispatch 同拍快照(见 run_dispatcher._create_execution)— 场景此后\n被编辑不影响本端点内容。原样透传、不经 ScenarioDraft 重校验:快照是\n历史事实,schema 漂移不应让旧快照不可读(与 GET /scenarios/{id}/draft\n的校验语义不同,那是对\"活草稿\"的校验)。存量行无快照 → 404 带明确\ncode(前端据此区分\"无快照\"与\"无权限\",两者对用户都呈现为不可导出)。",
+        "description": "执行时的场景 draft 容器({definition, orchestration})返回。\n\n3C(§13.2):读面与 detail 同源(历史读权);原 owner 闸退役。\n\ndispatch 同拍快照(见 run_dispatcher._create_execution)— 场景此后\n被编辑不影响本端点内容。原样透传、不经 ScenarioDraft 重校验:快照是\n历史事实,schema 漂移不应让旧快照不可读(与 GET /scenarios/{id}/draft\n的校验语义不同,那是对\"活草稿\"的校验)。存量行无快照 → 404 带明确\ncode(前端据此区分\"无快照\"与\"无权限\",两者对用户都呈现为不可导出)。\n唯一例外:存量明文凭证只回显给发起人本人(读面与 draft 同单源,\n非发起人再剥一层,S9③)。",
         "operationId": "get_scenario_snapshot_api_executions__execution_id__scenario_snapshot_get",
         "parameters": [
           {
@@ -17590,7 +17590,7 @@
     },
     "/api/integration/tasks/{task_id}/subscription/resume": {
       "post": {
-        "description": "W0b⑥:恢复(§3.3 恢复入口)。放行 ``_RESUMABLE`` 五类;其余暂停\n原因各有专属路径,恢复操作不代偿:\n\n* ``token_revoked`` → 409 提示先解绑(吊销是终态);\n* ``token_expired`` / ``token_invalidated`` → 409 提示续期或重新\n  生成(完成后自动恢复);\n* template_changed/made_private → 重新订阅确认;\n* missing_credential → 补配凭证(复活钩子自动恢复)。",
+        "description": "W0b⑥:恢复(§3.3 恢复入口)。放行 ``_RESUMABLE`` 六类;其余暂停\n原因各有专属路径,恢复操作不代偿:\n\n* ``token_revoked`` → 409 提示先解绑(吊销是终态);\n* ``token_expired`` / ``token_invalidated`` → 409 提示续期或重新\n  生成(完成后自动恢复);\n* template_changed/made_private → 重新订阅确认;\n* missing_credential → 补配凭证(复活钩子自动恢复)。\n\n``holder_inactive``(H3)在放行列:账号重新启用后本人「启动」即恢复。",
         "operationId": "resume_my_subscription_api_integration_tasks__task_id__subscription_resume_post",
         "parameters": [
           {
@@ -20196,7 +20196,7 @@
         ]
       },
       "post": {
-        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。",
+        "description": "项目内新建执行配置(薄路由):归属 = 路径项目(路径 = 唯一\n归属);引用校验/默认位/唯一约束与全局 POST 同一实现。请求体再带\n``scope``/``projectId`` → schema 422 指路(切片 12 随全局\nscope=project 退役)。创建门 = 修改门(项目管理员;私有空间属主)。",
         "operationId": "create_project_exec_config_api_projects__project_id__exec_configs_post",
         "parameters": [
           {
@@ -28168,7 +28168,7 @@
     },
     "/api/webhook-deliveries/{delivery_id}/redeliver": {
       "post": {
-        "description": "人工补发:按 ``failed`` / ``delivered`` 的投递行**新建一行**\npending(同 token / event / execution / subscription / url;body 同内容但\n``deliveryId`` 改为新行 id、附 ``redeliveredFrom``),交回投递循环\n重发;原行原样保留为历史。\n\n为什么不是原地重置:接收端以 ``X-Gimbal-Delivery``(= 行 id)去重,\n同 id 重发会被正确实现的接收端当重复丢弃 —— 补发必须换新 id。body\n里的 ``deliveryId`` 必须跟着换。签名按当前令牌密钥现取。\n\n谁能点(§5.2,authz W4 后):个人令牌属主;平台令牌面 admin+。\nadmin 越属主旁路已删;令牌路径与其他用户一律 404(不泄露)。\n``pending`` 行(在飞/等待退避)409 ``already_pending``。",
+        "description": "人工补发:按 ``failed`` / ``delivered`` 的投递行**新建一行**\npending(同 token / event / execution / subscription / url;body 同内容但\n``deliveryId`` 改为新行 id、附 ``redeliveredFrom``),交回投递循环\n重发;原行原样保留为历史。\n\n为什么不是原地重置:接收端以 ``X-Gimbal-Delivery``(= 行 id)去重,\n同 id 重发会被正确实现的接收端当重复丢弃 —— 补发必须换新 id。body\n里的 ``deliveryId`` 必须跟着换。签名按当前令牌密钥现取。\n\n谁能点(§5.2,authz W4 后):个人令牌属主;项目令牌负责人本人\n(S11:平台 admin 不旁路)。admin 越属主旁路已删;令牌路径与其他\n用户一律 404(不泄露)。\n``pending`` 行(在飞/等待退避)409 ``already_pending``。",
         "operationId": "redeliver_api_webhook_deliveries__delivery_id__redeliver_post",
         "parameters": [
           {

@@ -83,8 +83,10 @@
                 :data-testid="`prj-task-sub-${t.id}`"
                 @click="subTask = t"
               >{{ needsReconfirm(t) ? '重新确认' : '订阅' }}</button>
+              <!-- 门控②:暂停 / 恢复 = 订阅者自管(本人已订阅 ∧ 项目活跃),判据与
+                   详情页同源(utils/integrationSubscription);项目写权不参与 -->
               <button
-                v-if="canManageSubscription && t.subscribed"
+                v-if="canToggleSubscriptionPause(t, context.status)"
                 type="button"
                 class="act-btn"
                 :disabled="taskManagingId === t.id"
@@ -195,6 +197,7 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
+import { canToggleSubscriptionPause } from '@/utils/integrationSubscription'
 import type { ProjectContext } from '@/api/projects'
 
 const props = defineProps<{ context: ProjectContext }>()
@@ -208,7 +211,8 @@ const canCreate = computed(() =>
   && props.context.status === 'active')
 /** 模板/订阅写面:项目写权 + 模板能力 + 活跃;归档只读。 */
 const canManageProject = computed(() => canCreate.value)
-/** 订阅管理属于个人执行面:活跃项目内可订阅、退订或暂停自己的实例。 */
+/** 订阅 / 退订属于个人执行面:活跃项目内可操作自己的实例(暂停 / 恢复的
+ *  判据另见 utils/integrationSubscription)。 */
 const canManageSubscription = computed(() => props.context.status === 'active')
 /** 执行入口另受 execution 能力约束(Public 关闭;归档冻结)。 */
 const canExecute = computed(() =>
@@ -314,7 +318,7 @@ async function runTaskNow(t: IntegrationTaskItem): Promise<void> {
 }
 
 async function togglePause(t: IntegrationTaskItem): Promise<void> {
-  if (!canManageSubscription.value || !t.subscribed || taskManagingId.value !== null) return
+  if (!canToggleSubscriptionPause(t, props.context.status) || taskManagingId.value !== null) return
   taskManagingId.value = t.id
   try {
     if (isPaused(t)) {

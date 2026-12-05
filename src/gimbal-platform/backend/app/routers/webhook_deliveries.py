@@ -80,10 +80,20 @@ async def _target_token_of(
 
 
 def _may_view_token(user, tok: "AccessToken | None") -> bool:
-    """JWT 面对目标令牌的可见性:个人令牌属主 / 平台令牌 admin+
-    (authz W4:越属主旁路删除,判定单点 = services.access_token.can_view)。"""
-    from ..services.access_token import can_view
-    return tok is not None and can_view(user, tok)
+    """JWT 面对目标令牌的可见性:个人令牌属主 / 项目令牌负责人本人
+    (authz W4:越属主旁路删除,个人令牌判定单点 =
+    services.access_token.can_view)。
+
+    S11(实现评审):项目令牌在投递面只认负责人本人(D12:项目令牌运行面与
+    管理面同口径)—— ``can_view`` 对项目令牌放行 ops.write 的分支在投递
+    面不取(非成员平台 admin 枚举 tokenId 即可读他人投递);``can_view``
+    本身(预检 / 执行展示)留待第 1 期 B16 收编,这里不动它。"""
+    from ..services.access_token import can_view, is_project_token
+    if tok is None:
+        return False
+    if is_project_token(tok):
+        return user.id == tok.principal_id
+    return can_view(user, tok)
 
 
 @router.get("")
@@ -147,8 +157,9 @@ async def redeliver(
     同 id 重发会被正确实现的接收端当重复丢弃 —— 补发必须换新 id。body
     里的 ``deliveryId`` 必须跟着换。签名按当前令牌密钥现取。
 
-    谁能点(§5.2,authz W4 后):个人令牌属主;平台令牌面 admin+。
-    admin 越属主旁路已删;令牌路径与其他用户一律 404(不泄露)。
+    谁能点(§5.2,authz W4 后):个人令牌属主;项目令牌负责人本人
+    (S11:平台 admin 不旁路)。admin 越属主旁路已删;令牌路径与其他
+    用户一律 404(不泄露)。
     ``pending`` 行(在飞/等待退避)409 ``already_pending``。
     """
     from ..services import webhook_outbox

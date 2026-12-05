@@ -63,7 +63,11 @@ async def _can_manage(db, user, tpl: IntegrationTask) -> bool:
     成员关系** —— 被移出项目的创建者,模板已不可见(``_visible`` 前置
     → 404),亦不得凭已知 ID 修改/删除。私有模板(属主自留地)与
     公共项目模板(无成员概念)沿用属主直通。"""
-    if user.id == tpl.owner_id:
+    # 守卫补形状(实现评审):属主判定走单源 is_row_owner(此前写成「值在
+    # 前」的等值比较,操作数反写同属属主比较冻结形状)
+    from ._ownership import is_row_owner
+
+    if is_row_owner(user, tpl):
         if tpl.is_platform_template:
             return True
         from ..services.zone import (
@@ -95,6 +99,23 @@ async def _visible(db, user, tpl: IntegrationTask) -> bool:
         return True
     # UPC M2:私有空间模板的可见判定 = 空间所有权(Admin+ 不旁路)
     return tpl.project_id in await my_private_projects(db, user.id)
+
+
+async def _require_project_active(
+    db: AsyncSession, tpl: IntegrationTask,
+) -> None:
+    """A3:集成模板写面的归档冻结(§13.1,与项目面统一门同码 409
+    ``project_not_active``)—— 模板所在项目非 active 即拒。须排在可见性
+    (404)与管理权(403)判定之后(判序:不可感知先于状态冲突)。"""
+    from ..models.project import Project
+
+    if tpl.project_id is None:
+        return
+    proj = await db.get(Project, tpl.project_id)
+    if proj is not None and proj.status != Project.STATUS_ACTIVE:
+        raise _bad(
+            "project_not_active",
+            f"项目状态为 {proj.status},归档起禁止修改集成模板(§13.1)", 409)
 
 
 def _token_owns(principal: Principal, tpl: IntegrationTask) -> bool:
@@ -569,7 +590,8 @@ async def _require_scheme_ready(
     db: AsyncSession, scen: "ComposerScenario", scheme_id: str | None,
 ) -> None:
     """§20.3 schedule 面创建/启用/绑定更新时点的修复闸(派发闸在
-    ``integration_runner.run_instance`` 同位已接,此处补写点 —— blocked
+    ``integration_dispatch.parse_execution_context`` 同位已接,此处补写点
+    —— blocked
     的方案不得新建模板绑定、不得换绑、不得订阅确认或恢复)。
 
     指定 id 须属该场景(与创建闸同码 ``scheme_not_owned``);未指定按
@@ -684,6 +706,8 @@ async def patch_task(
                 "token_unbind_not_allowed",
                 "令牌路径不能解绑任务;解绑请由 JWT 管理者在集成详情操作",
                 403)
+        # A3:归档冻结 —— 令牌面同闸(项目令牌的认证派生不看项目状态)
+        await _require_project_active(db, tpl)
     else:
         # §4.1:不可见前置(与读面同判)—— 被移出项目的属主对模板已
         # 不可见,凭已知 ID 修改 = 404(不泄露存在性),与 _visible 口径一致
@@ -708,6 +732,10 @@ async def patch_task(
                     "tokenId 只能解绑(传 null);绑定关系在创建时确定")
             if tpl.token_id is None:
                 raise _bad("token_not_bound", "该任务未绑定令牌", 409)
+            # 收缩类放行只限「只解绑」:与其它字段同批的 PATCH 仍按扩张
+            # 冻结整体 409(此分支提前返回,其余字段本就不落库)。
+            if body.model_fields_set - {"tokenId"}:
+                await _require_project_active(db, tpl)
             unbind_token_id = tpl.token_id
             tpl.token_id = None
             tpl.callback_path_override = None
@@ -740,6 +768,11 @@ async def patch_task(
                 detail={"task": tpl.id, "token": unbind_token_id,
                         "token_name": old_tok.name if old_tok else None})
             return await _tpl_out_full(db, tpl, sub, user)
+        # A3:归档冻结(§13.1)—— 可见 ∧ 有管理权之后判状态,归档 / 删除态
+        # 409。排在解绑分支之后:解绑是收缩类(停回调、实例暂停),生命周期
+        # 口径「扩张冻结 / 收缩放行」,归档项目上照常可做;带其它字段的
+        # PATCH(含与解绑同批)仍整体 409。
+        await _require_project_active(db, tpl)
     if body.triggerCron is not None:
         try:
             parse_cron(body.triggerCron)
@@ -813,6 +846,19 @@ async def patch_task(
                     raise _bad("scenario_not_public",
                                "场景未发布到公共项目,先发布场景再公开模板",
                                422)
+        # 模板越区(实现评审):转私 = 模板迁回属主默认私有空间,引用的场景
+        # 不随迁 —— 普通项目内的模板转私即更新面绕过 §11.5 同区闸(创建面
+        # 有、更新面无),与创建闸同码拒绝(区锁只在创建时生效的缺口)
+        elif tpl.project_id is not None:
+            from ..models.project import Project as _TplProj
+
+            _tpl_proj = await db.get(_TplProj, tpl.project_id)
+            if _tpl_proj is not None and _tpl_proj.kind == _TplProj.KIND_NORMAL:
+                raise _bad(
+                    "scenario_not_in_project",
+                    "模板与执行目标须同区(§11.5):普通项目内的集成模板不能"
+                    "转为私有(引用的场景仍在项目里);私有模板请在私有空间"
+                    "内基于同区场景新建", 422)
         # UPC M2:公开 = 公共项目;转私 = 维护者默认私有空间(真实容器)
         from ..services.zone import apply_private_zone, apply_public, public_project_id
         if body.visibility == "public":
@@ -923,7 +969,7 @@ async def transfer_task(
     from ..models.user import User
     from ..services import maintenance_transfer as mt
     from ..services.zone import public_project_id
-    from ._ownership import can
+    from ._ownership import can, is_row_owner
 
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
@@ -933,8 +979,9 @@ async def transfer_task(
     if not await can(db, user, "integration_template", "transfer", tpl):
         raise _bad("forbidden", "只有维护者(或 Admin+)能转移公共模板", 403)
     to_user = await db.get(User, body.toUserId)
+    # 守卫补形状(实现评审):「非当前维护者」同走 is_row_owner(单源)
     if (to_user is None or not to_user.is_active or to_user.is_system
-            or to_user.id == tpl.owner_id):
+            or is_row_owner(to_user, tpl)):
         raise _bad("transferee_invalid",
                    "受让人须为在职、非系统用户(且非当前维护者)", 422)
     await mt.transfer_maintenance(
@@ -1636,8 +1683,12 @@ async def _resume_subscription(db: AsyncSession, tpl: IntegrationTask,
 #: 复活钩子自动恢复,不走本码)。token_* 三类各有专属路径,不由
 #: 「启动」代偿。authz C1:token_owner_ineligible 随 W5/0036 退役
 #: (存量已由迁移恢复,不再产生)。
+#: H3:holder_inactive = 订阅持有人账号停用(认领闸 / 停用入口的运维态
+#: 暂停,services.integration_dispatch.PAUSE_HOLDER_INACTIVE)—— 重新启用
+#: 不自动复活(行为模型 §2.1),由本人经「启动」恢复;仍停用的账号调不到
+#: 本面,订阅即便被拉回 idle 也会被下一拍认领闸再次暂停
 _RESUMABLE = ("manual", "fail_streak", "scope_denied",
-              "resource_not_allowed", "precheck_config")
+              "resource_not_allowed", "precheck_config", "holder_inactive")
 
 
 @router.post("/tasks/{task_id}/subscription/pause")
@@ -1693,7 +1744,7 @@ async def pause_my_subscription(
 async def resume_my_subscription(
     task_id: int, user: CurrentUser, db: DbSession,
 ) -> dict:
-    """W0b⑥:恢复(§3.3 恢复入口)。放行 ``_RESUMABLE`` 五类;其余暂停
+    """W0b⑥:恢复(§3.3 恢复入口)。放行 ``_RESUMABLE`` 六类;其余暂停
     原因各有专属路径,恢复操作不代偿:
 
     * ``token_revoked`` → 409 提示先解绑(吊销是终态);
@@ -1701,6 +1752,8 @@ async def resume_my_subscription(
       生成(完成后自动恢复);
     * template_changed/made_private → 重新订阅确认;
     * missing_credential → 补配凭证(复活钩子自动恢复)。
+
+    ``holder_inactive``(H3)在放行列:账号重新启用后本人「启动」即恢复。
     """
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:

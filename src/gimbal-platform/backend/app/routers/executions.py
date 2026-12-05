@@ -917,8 +917,10 @@ async def get_case_artifact(
 
 # ── scenario-snapshot(执行时场景快照,P-review)────────────────
 @router.get("/{execution_id}/scenario-snapshot")
-async def get_scenario_snapshot(ex: ReadableExecution, session: DbSession) -> dict:
-    """执行时的场景 draft 容器({definition, orchestration})原样返回。
+async def get_scenario_snapshot(
+    ex: ReadableExecution, session: DbSession, user: CurrentUser,
+) -> dict:
+    """执行时的场景 draft 容器({definition, orchestration})返回。
 
     3C(§13.2):读面与 detail 同源(历史读权);原 owner 闸退役。
 
@@ -926,7 +928,9 @@ async def get_scenario_snapshot(ex: ReadableExecution, session: DbSession) -> di
     被编辑不影响本端点内容。原样透传、不经 ScenarioDraft 重校验:快照是
     历史事实,schema 漂移不应让旧快照不可读(与 GET /scenarios/{id}/draft
     的校验语义不同,那是对"活草稿"的校验)。存量行无快照 → 404 带明确
-    code(前端据此区分"无快照"与"无权限",两者对用户都呈现为不可导出)。"""
+    code(前端据此区分"无快照"与"无权限",两者对用户都呈现为不可导出)。
+    唯一例外:存量明文凭证只回显给发起人本人(读面与 draft 同单源,
+    非发起人再剥一层,S9③)。"""
     snap = await execution_store.snapshot_of(session, ex.id)
     if not snap:
         raise HTTPException(
@@ -936,7 +940,11 @@ async def get_scenario_snapshot(ex: ReadableExecution, session: DbSession) -> di
                 "message": "该执行早于快照功能上线,无场景快照",
             },
         )
-    return snap
+    # S9③(实现评审):快照里的存量明文凭证(config.users)只回显给发起人
+    # 本人 —— 写入侧只对「发起人 ≠ 场景属主」剥离,属主本人发起的执行
+    # 原样带明文,而本端点对项目成员开放:非发起人再剥一层(读面同单源)。
+    return scenario_store.payload_for_viewer(
+        snap, viewer_id=user.id, owner_id=ex.owner_id)
 
 
 # ── delete ─────────────────────────────────────────────────────

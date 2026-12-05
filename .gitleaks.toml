@@ -1,0 +1,12 @@
+# gitleaks 配置(实现评审 2026-12-04,S1):沿用内置规则集,只加一条路径放行。
+# 历史既有命中逐条登记在 .gitleaksignore;新增命中即红。
+title = "Gimbal"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "退役的临时目录:抓包与试跑产物,现已被 .gitignore 忽略,仅存于历史"
+paths = [
+  '''gimbal-tmp/.*''',
+]

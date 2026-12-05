@@ -421,7 +421,8 @@ def _can_manage(user, proj: Project, my_role: str | None) -> bool:
         return proj.owner_id == user.id
     if proj.kind == Project.KIND_PUBLIC:
         return has_capability(user, "ops.write")
-    return my_role == "admin"
+    # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
+    return my_role == ProjectMember.ROLE_ADMIN
 
 
 def _can_write(user, proj: Project, my_role: str | None) -> bool:
@@ -994,6 +995,12 @@ async def delete_project(
         # 行锁后复查默认位:并发 set-default 可在预检后提交,预检不含锁
         # 会漏掉「删除前刚成为默认」的窗口(§4 每用户恰一默认)
         await db.refresh(proj, with_for_update=True)
+        # H5+C11(实现评审): 私有分支补生命周期闸 —— deleting / delete_failed
+        # 的重复 DELETE 一律 409(normal 分支由 _require_manage 封闭;修前
+        # 私有分支无状态闸,重复删除再插三步进度行撞唯一索引
+        # uq_project_disposal_step → 500)。复用管理面门;锁后判定,状态
+        # 为行锁内重读值(archived 仍可删,语义同 normal 分支)
+        await _require_manage(db, user, proj)
         if proj.is_default:
             # 默认私有空间先原子切换默认项(§13.1):接替者 = 同主另一
             # 活跃私有空间(最早创建优先,确定性);无接替 → 保护闸
@@ -1021,11 +1028,12 @@ async def delete_project(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"code": "capability_forbidden",
                         "message": "删除普通项目需要技术运营权限(Admin+)"})
-    # 内容闸:五张对象表任一挂靠即拒(UPC M2:账户组合进闸,AC-22)
+    # 内容闸:六张对象表任一挂靠即拒(UPC M2:账户组合进闸,AC-22)
     from sqlalchemy import select as _sel
 
     from ..models.account_combo import AccountCombo
     from ..models.composer_scenario import ComposerScenario
+    from ..models.exec_config import ExecConfig
     from ..models.integration_task import IntegrationTask
     from ..models.report_definition import ReportDefinitionRow
     from ..models.suite import Suite
@@ -1048,12 +1056,19 @@ async def delete_project(
         occupied = (await db.execute(_sel(ReportDefinitionRow.id).where(
             ReportDefinitionRow.project_id == project_id).limit(1))
         ).scalar_one_or_none()
+    # S4(实现评审): 执行配置进闸 —— exec_configs.project_id 外键 NO ACTION
+    # 且修前管线处置面零引用,带执行配置的项目进了管线即物理删除撞外键、
+    # 永久卡在 deleting(先经执行配置面清空再删)
+    if occupied is None:
+        occupied = (await db.execute(_sel(ExecConfig.id).where(
+            ExecConfig.project_id == project_id).limit(1))
+        ).scalar_one_or_none()
     if occupied is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "project_not_empty",
                     "message": "项目内仍有内容(场景/套件/组合/集成模板"
-                               "/报告定义),需先清空或迁走再删除"})
+                               "/报告定义/执行配置),需先清空或迁走再删除"})
     # 历史台账行随项目显式收口(§14.2 恢复台账 / §7.2 晋升记录):二者
     # 都 FK 引用项目且非级联,又没有独立清理入口 —— 留在库里会让
     # Verifying 的依赖清零核实永不通过(M2 删除闸收口)
@@ -1131,7 +1146,11 @@ async def instance_credential_matches(
     from ..models.service import Service
     from ..models.system_env_instance import SystemEnvInstance
 
-    proj = await _load_project(db, project_id)
+    # A5(判序族①): 可见性判定提到类型判定之前 —— 不可见项目恒 404。修前
+    # 先判类型,探测他人私有空间 id 得 409 project_kind_no_credentials
+    # 而非 404(存在性探针)。_load_visible_project 与列表同源(AC-51;
+    # Admin+ 非成员同 404),顺带带回本项目角色
+    proj, role = await _load_visible_project(db, user, project_id)
     # §7 矩阵:项目凭证池仅 normal 开放(private/public API 同样拒绝)
     if proj.kind != Project.KIND_NORMAL:
         raise HTTPException(
@@ -1140,17 +1159,12 @@ async def instance_credential_matches(
                     "message": "私有/公共项目没有项目凭证池"
                                "(公共内容由订阅者用自己的凭证执行;私有"
                                "空间凭证为个人池)"})
-    role = await _my_role(db, user, project_id)
-    if role is None:
-        # Admin+ 非成员同 404(读面不因平台角色放宽,与凭证列表一致)
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "not_found",
-                    "message": f"project not found: {project_id}"})
     # 评审五轮 P2-2:与 list_project_credentials 同一投影 —— 归档项目
     # 管理面冻结(§13.1),canManage=False 且 username 脱敏,不再向
     # 归档管理员暴露管理能力与账号名
-    can_manage = role == "admin" and proj.status == Project.STATUS_ACTIVE
+    # B10(配合角色字面量守卫第 7 形状): 裸变量比较收编为模型常量
+    can_manage = (role == ProjectMember.ROLE_ADMIN
+                  and proj.status == Project.STATUS_ACTIVE)
 
     inst_rows = (await db.execute(
         select(SystemEnvInstance).where(

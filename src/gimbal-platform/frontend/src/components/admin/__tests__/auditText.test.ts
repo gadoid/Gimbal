@@ -1,10 +1,21 @@
 // auditText.test.ts — 审计可读性三件套:动作标签 / 对象名称回落 / 详情模板。
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   AUDIT_ACTION_LABELS, auditActionGroups, auditActionLabel, auditResourceName,
   auditResourceText, describeAuditDetail,
 } from '../auditText'
 import type { AuditLogRow } from '@/api/admin'
+
+// 后端词表真源。实现评审(2026-12-05):此前「全键都有标签」只对手写清单
+// 成立,后端词表 61 项里前端缺 32 项标签 —— 改为读后端源码对账(与后端
+// tests/test_cleanup_n_audit_notification_vocab.py 同向:那边钉「发射点 ⊆
+// 词表」,这边钉「词表 ⊆ 前端标签」)。
+const BACKEND_AUDIT_PY = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../../backend/app/services/audit.py')
 
 function row(partial: Partial<AuditLogRow>): AuditLogRow {
   return {
@@ -38,6 +49,25 @@ describe('auditActionLabel', () => {
     for (const k of all) {
       expect(AUDIT_ACTION_LABELS[k], k).toBeTruthy()
       expect(auditActionLabel(k)).not.toBe(k)
+    }
+  })
+
+  it('后端词表每个键都有中文标签与中文分组名(读后端源码对账)', () => {
+    const src = readFileSync(BACKEND_AUDIT_PY, 'utf8')
+    const block = src.match(/^AUDIT_ACTIONS = \(([\s\S]*?)^\)/m)?.[0] ?? ''
+    const actions = [...block.matchAll(/^\s*"([a-z_.]+)",/gm)].map((m) => m[1])
+    expect(actions.length, '后端 audit.py 里解析到的动作数').toBeGreaterThan(40)
+    // 解析自检:首尾各取一键,防止正则漂移后只解析出一小段而空过
+    expect(actions).toEqual(expect.arrayContaining([
+      'user.create', 'project.created', 'share_ref.retire']))
+    const missing = actions.filter((a) => !AUDIT_ACTION_LABELS[a])
+    expect(missing, '后端词表里有、前端没有标签的动作').toEqual([])
+    for (const a of actions) {
+      const domain = a.split('.')[0]
+      // carry 域的组名就是术语本身「carry」(与资源列「carry 配置」同款),
+      // 不算回落;其余域的组名必须是中文,不得回落原段名
+      if (domain === 'carry') continue
+      expect(auditActionGroups([a])[0].label, `${a} 的分组名`).not.toBe(domain)
     }
   })
 
@@ -173,6 +203,17 @@ describe('describeAuditDetail', () => {
         is_active: false, is_active_from: true,
       },
     }))).toBe('变更「张三」：角色从 普通用户 改为 成员；状态从 启用 改为 停用；修改显示名')
+  })
+
+  it('文案①:super_admin 的角色变更 / 新建用户详情用中文,不回落原始串', () => {
+    expect(describeAuditDetail(row({
+      action: 'user.role_change', resourceType: 'user', resourceId: '12',
+      detail: { username: '张三', changed: ['role'], role: 'super_admin', role_from: 'admin' },
+    }))).toBe('把「张三」的角色从 管理员 改为 超级管理员')
+    expect(describeAuditDetail(row({
+      action: 'user.create', resourceType: 'user', resourceId: '12',
+      detail: { username: '张三', role: 'super_admin' },
+    }))).toBe('新建用户「张三」，初始角色 超级管理员')
   })
 
   it('删号:处置方式 + 受让人 + 场景数', () => {

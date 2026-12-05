@@ -75,11 +75,29 @@ def _gen_random_password(length: int = 12) -> str:
 
 async def _count_admins(db: AsyncSession) -> int:
     """末位管理员保护计数:按 ``super_admin`` 计(authz W1 更名后原
-    admin 级 = super_admin;若仍按 admin 计,迁移后计数为 0、保护失效)。"""
+    admin 级 = super_admin;若仍按 admin 计,迁移后计数为 0、保护失效)。
+    A4(②):只数在职(``is_active`` ∧ 非系统)—— 与项目级延迟触发器
+    ``project_member_admin_invariant`` 的有效管理员口径同源;停用后残留
+    的管理员行不计,否则末位在职管理员可被降级 / 停用到零。"""
     return (
         await db.execute(select(func.count()).select_from(User).where(
-            User.role.in_(roles_with("users.manage"))))
+            User.role.in_(roles_with("users.manage")),
+            User.is_active.is_(True),
+            User.is_system.is_(False),
+        ))
     ).scalar_one()
+
+
+async def _remaining_admins(db: AsyncSession, target: User) -> int:
+    """A4(②):对 ``target`` 降级 / 停用 / 删除之后剩余的在职管理员数。
+    目标自身在职则不计入(与 ``routers/projects.py`` 成员降级 / 移除的
+    ``count_valid_admins`` 预检同款)—— 已停用的管理员行被降级或删除
+    不减员,不得误拦。"""
+    remaining = await _count_admins(db)
+    if (target.is_active and not target.is_system
+            and target.role in roles_with("users.manage")):
+        remaining -= 1
+    return remaining
 
 
 # ── GET /roster — 成员选择器 ─────────────────
@@ -279,12 +297,38 @@ async def patch_user(
         and target.role in managers
     )
     if demoting_admin:
-        admin_total = await _count_admins(db)
-        if admin_total <= 1:
+        # A4(②):计数只数在职、目标自身不计入(_remaining_admins)
+        remaining = await _remaining_admins(db, target)
+        if remaining <= 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=code_detail(LAST_ADMIN, "不能降级最后一个管理员"),
             )
+
+    # A4(②):末位保护覆盖停用轴(此前只有降级轴)—— 停用一名在职管理员
+    # 后若再无在职管理员 → 409;否则平台降到零在职超管,此后无人能恢复
+    deactivating_admin = (
+        "is_active" in data and prev_active and not data["is_active"]
+        and target.role in managers
+    )
+    if deactivating_admin:
+        remaining = await _remaining_admins(db, target)
+        if remaining <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=code_detail(LAST_ADMIN, "不能停用最后一个管理员"),
+            )
+
+    # A4(①):自改面不得提权、不得绕过改密流程 —— 本人改本人时 is_active
+    # 与 new_password 一律拒(有无 users.manage 同口径):停用不是自助动作
+    # (令牌全失效、只能等他人恢复);改密只认 /auth/change-password(验旧
+    # 密码)与 reset-password(强制改密三件套),裸写哈希两套流程都绕开。
+    if target.id == caller.id and ("is_active" in data or "new_password" in data):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=code_detail(MEMBER_PATCH_FORBIDDEN,
+                               "本人不能经此接口停用账号或修改密码"),
+        )
 
     if "display_name" in data:
         new_name = (data["display_name"] or "").strip()
@@ -348,6 +392,15 @@ async def patch_user(
                     db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
                     "令牌因属主停用失效;属主重新启用后需重新生成令牌")
                 _deact_open_ids.extend(_paused["open_executions"])
+            # H3:停用同时按持有人暂停其名下 idle 集成订阅(订阅别人模板的
+            # 订阅不经令牌面,此前停用后仍被认领建执行);排在令牌注册方
+            # 实例之后 —— 已按 token_invalidated 暂停的不改写成因。失败与
+            # 同分支令牌失效同等对待(不吞:半程停用即订阅无限重排的形态);
+            # 函数内 import 避免与派发面循环导入。重新启用不自动恢复。
+            from ..services.integration_dispatch import (
+                pause_subscriptions_of_deactivated,
+            )
+            await pause_subscriptions_of_deactivated(db, target.id)
         target.is_active = data["is_active"]
         # webhook v4 §3.6(D13):停用 → 本人全部个人令牌落库失效
         # (原因 deactivated;平台令牌属 __platform__,不受影响)——
@@ -381,14 +434,25 @@ async def patch_user(
                 AccessToken.revoked_at.is_(None)).distinct())).scalars().all()
             for _pid in pids:
                 await notify_holder_lost(db, _pid, target.id)
+    _reset_invalidated = 0
+    _reset_open_ids: list[int] = []   # 改密三件套在飞执行(提交后置取消位)
     if "new_password" in data:
+        # A4(④):经 PATCH 改他人密码并入重置密码三件套(走 reset-password
+        # 入口的同一实现)—— 此前只写哈希:不失效令牌、不踢会话、不置强制
+        # 改密,等于一条静默接管通道。本人自改已在上方拒(①)。
         target.password_hash = hash_password(data["new_password"])
+        _reset_invalidated, _reset_open_ids = await _reset_password_effects(
+            db, target)
 
     await db.commit()
     if _deact_open_ids:
         from ..services.integration_dispatch import cancel_open_executions
         await cancel_open_executions(
             db, _deact_open_ids, source="revocation")
+    if "new_password" in data:
+        await _finish_password_reset(
+            db, caller, target,
+            invalidated=_reset_invalidated, open_ids=_reset_open_ids)
     await db.refresh(target)
     from ..services import audit as audit_svc
 
@@ -412,6 +476,91 @@ async def patch_user(
             detail={"reason": "deactivated", "count": revoked_tokens},
         )
     return _user_out(target)
+
+
+# ── 重置密码三件套(reset-password 入口与 PATCH 改他人密码共用)────────
+async def _reset_password_effects(
+    db: AsyncSession, target: User,
+) -> tuple[int, list[int]]:
+    """authz W6(方案 10.1):重置不再是接管通道 —— 三件套:
+    ① must_change_password(只能改密门,deps.CurrentUser 403
+       password_change_required,白名单 /auth/me//auth/refresh/
+       /auth/change-password);
+    ② 本人全部个人令牌落库失效(REASON_PASSWORD,与自服务改密同款);
+    ③ token_version + 1(旧 JWT access/refresh 整体失效)。
+
+    A4(④):三件套的唯一实现 —— ``POST /users/{id}/reset-password`` 与
+    ``PATCH /users/{id}`` 的 ``new_password``(改他人)都经此,后者此前
+    是一条只写哈希的独立改密路径。只写不提交(调用方同事务一笔提交);
+    返回 ``(失效令牌数, 提交后待置取消位的在飞执行 id)``。
+    """
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update as _sa_update
+
+    from ..models.access_token import AccessToken
+
+    target.must_change_password = True
+    target.token_version = int(target.token_version or 0) + 1
+    # UPC 3B 锁序:先在订阅锁下处置订阅(逐令牌暂停注册方实例),再改
+    # 用户与令牌行 —— 同一事务一笔提交(旧顺序是先提交用户/令牌、再
+    # 另开事务暂停订阅)。RETURNING 只取本次 UPDATE 命中的行(同文件
+    # 停用面的教训:按 invalidated_reason 重取会把上一轮重置失效、尚未
+    # 重新生成的历史令牌再暂停一遍)。
+    res = await db.execute(_sa_update(AccessToken).where(
+        AccessToken.principal_id == target.id,
+        AccessToken.kind == at_svc.PERSONAL_KIND,
+        AccessToken.revoked_at.is_(None),
+        AccessToken.invalidated_at.is_(None),
+    ).values(invalidated_at=datetime.now(UTC),
+             invalidated_reason=at_svc.REASON_PASSWORD)
+        .returning(AccessToken.id))
+    hit_ids = list(res.scalars().all())
+    invalidated = len(hit_ids)
+    _open_ids: list[int] = []
+    if hit_ids:
+        toks = (await db.execute(select(AccessToken).where(
+            AccessToken.id.in_(hit_ids)))).scalars().all()
+        for tok in toks:
+            _paused = await at_svc.pause_token_instances(
+                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
+                "令牌因密码重置失效;重新生成后任务自动恢复")
+            _open_ids.extend(_paused["open_executions"])
+    return invalidated, _open_ids
+
+
+async def _finish_password_reset(
+    db: AsyncSession, caller: User, target: User, *,
+    invalidated: int, open_ids: list[int],
+) -> None:
+    """重置密码的提交后收尾(A4④:两个入口共用):在飞执行置取消位 +
+    审计 ``user.reset_password`` + 通知本人。"""
+    if open_ids:
+        from ..services.integration_dispatch import cancel_open_executions
+        await cancel_open_executions(db, open_ids, source="revocation")
+    from ..services import audit as audit_svc
+
+    await audit_svc.record(
+        db, actor_id=caller.id,
+        actor_name=caller.display_name or caller.username,
+        action="user.reset_password", resource_type="user",
+        resource_id=str(target.id),
+        resource_name=target.display_name or target.username,
+        detail={"username": target.username, "self": caller.id == target.id},
+    )
+    # 通知本人(强制改密 + 令牌失效两件事都说清)
+    try:
+        from ..services.notifications import create_notification
+
+        await create_notification(
+            db, user_id=target.id, type_="account",
+            title="密码已被管理员重置",
+            body=("管理员重置了你的密码,请使用临时密码登录后立即修改;"
+                  f"你的 {invalidated} 张个人令牌已同步失效(经它们注册的"
+                  "任务已暂停,改密后到「个人设置 → 访问令牌」重新生成)"),
+            link="/profile#security")
+    except Exception as e:  # noqa:BLE001 — 通知是增强,不阻断
+        logger.warning("users: 密码重置通知失败,继续令牌失效面:{}", e)
 
 
 # ── POST /{user_id}/reset-password ─────────────────────────────────────
@@ -448,73 +597,14 @@ async def reset_password(
 
     new_pw = _gen_random_password(12)
     target.password_hash = hash_password(new_pw)
-    # authz W6(方案 10.1):重置不再是接管通道 —— 三件套:
-    # ① must_change_password(只能改密门,deps.CurrentUser 403
-    #    password_change_required,白名单 /auth/me//auth/refresh/
-    #    /auth/change-password);
-    # ② 本人全部个人令牌落库失效(REASON_PASSWORD,与自服务改密同款);
-    # ③ token_version + 1(旧 JWT access/refresh 整体失效)。
-    # 临时密码仍返回给管理员一次(R8 定死:当前没有其他通道交给用户,
-    # 方案接受「能接管、做不到悄悄接管」——审计 + 通知 + 强制改密在)。
-    from datetime import UTC, datetime
-
-    from sqlalchemy import update as _sa_update
-
-    from ..models.access_token import AccessToken
-
-    target.must_change_password = True
-    target.token_version = int(target.token_version or 0) + 1
-    # UPC 3B 锁序:先在订阅锁下处置订阅(逐令牌暂停注册方实例),再改
-    # 用户与令牌行 —— 同一事务一笔提交(旧顺序是先提交用户/令牌、再
-    # 另开事务暂停订阅)。RETURNING 只取本次 UPDATE 命中的行(:329
-    # 同文件教训:按 invalidated_reason 重取会把上一轮重置失效、尚未
-    # 重新生成的历史令牌再暂停一遍)。
-    res = await db.execute(_sa_update(AccessToken).where(
-        AccessToken.principal_id == target.id,
-        AccessToken.kind == at_svc.PERSONAL_KIND,
-        AccessToken.revoked_at.is_(None),
-        AccessToken.invalidated_at.is_(None),
-    ).values(invalidated_at=datetime.now(UTC),
-             invalidated_reason=at_svc.REASON_PASSWORD)
-        .returning(AccessToken.id))
-    hit_ids = list(res.scalars().all())
-    invalidated = len(hit_ids)
-    _open_ids: list[int] = []
-    if hit_ids:
-        toks = (await db.execute(select(AccessToken).where(
-            AccessToken.id.in_(hit_ids)))).scalars().all()
-        for tok in toks:
-            _paused = await at_svc.pause_token_instances(
-                db, tok, at_svc.PAUSE_TOKEN_INVALIDATED,
-                "令牌因密码重置失效;重新生成后任务自动恢复")
-            _open_ids.extend(_paused["open_executions"])
+    # 三件套见 _reset_password_effects,提交后收尾(审计 + 通知本人)见
+    # _finish_password_reset。临时密码仍返回给管理员一次(R8 定死:当前
+    # 没有其他通道交给用户,方案接受「能接管、做不到悄悄接管」—— 审计 +
+    # 通知 + 强制改密在)。
+    invalidated, _open_ids = await _reset_password_effects(db, target)
     await db.commit()
-    if _open_ids:
-        from ..services.integration_dispatch import cancel_open_executions
-        await cancel_open_executions(db, _open_ids, source="revocation")
-    from ..services import audit as audit_svc
-
-    await audit_svc.record(
-        db, actor_id=caller.id,
-        actor_name=caller.display_name or caller.username,
-        action="user.reset_password", resource_type="user",
-        resource_id=str(user_id),
-        resource_name=target.display_name or target.username,
-        detail={"username": target.username, "self": caller.id == target.id},
-    )
-    # 通知本人(强制改密 + 令牌失效两件事都说清)
-    try:
-        from ..services.notifications import create_notification
-
-        await create_notification(
-            db, user_id=target.id, type_="account",
-            title="密码已被管理员重置",
-            body=("管理员重置了你的密码,请使用临时密码登录后立即修改;"
-                  f"你的 {invalidated} 张个人令牌已同步失效(经它们注册的"
-                  "任务已暂停,改密后到「个人设置 → 访问令牌」重新生成)"),
-            link="/profile#security")
-    except Exception as e:  # noqa:BLE001 — 通知是增强,不阻断
-        logger.warning("users: 密码重置通知失败,继续令牌失效面:{}", e)
+    await _finish_password_reset(
+        db, caller, target, invalidated=invalidated, open_ids=_open_ids)
     await db.commit()
     return {
         "user_id": target.id,
@@ -582,8 +672,9 @@ async def delete_user(
         )
 
     if target.role in roles_with("users.manage"):
-        admin_total = await _count_admins(db)
-        if admin_total <= 1:
+        # A4(②):计数只数在职、目标自身不计入(_remaining_admins)
+        remaining = await _remaining_admins(db, target)
+        if remaining <= 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=code_detail(LAST_ADMIN, "不能删除最后一个管理员"),
@@ -1117,6 +1208,13 @@ async def delete_user(
     await db.execute(
         sa_update(BoardCard).where(BoardCard.author_id == user_id)
         .values(author_id=None))
+    # H1:环境行的 owner_id(建环境者,审计位)FK NO ACTION 且无级联 ——
+    # 处置清单漏了这张表,建过环境的用户(技术运营以上)删用户行撞外键、
+    # 整笔处置回滚。环境是平台共享字典行:行保留,只置空属主位。
+    from ..models.environment import Environment
+    await db.execute(
+        sa_update(Environment).where(Environment.owner_id == user_id)
+        .values(owner_id=None))
     await db.execute(
         sa_delete(UserStar).where(UserStar.user_id == user_id))
 

@@ -5,8 +5,8 @@
 Suite 编排 validate/run(_assembly_gate + resolve_graph_units 单源)。
 本文件补齐剩余执行族:单场景 JWT 执行(dispatch_target 溯源复核)、
 令牌执行(_apply_scheme_recipe)、生效配置预览(preview)、集成调度
-(integration_runner.run_instance)。query 面(取数)定义级无方案
-引用 —— 豁免(登记于 docs/upc-assembly-entry-registry.md)。"""
+(integration_dispatch 活路径:认领 → 解析闸 → 终态事务)。query 面
+(取数)定义级无方案引用 —— 豁免(登记于 docs/upc-assembly-entry-registry.md)。"""
 from __future__ import annotations
 
 import pytest
@@ -218,18 +218,33 @@ async def test_preview_blocked_scheme_refuses_assembly(
     assert r.status_code == 200, r.text
 
 
-# ── schedule 面:集成调度 + 手动触发(run_instance)─────────────────
+# ── schedule 面:集成调度 + 手动触发(活路径认领 → 解析闸)─────────
 
 async def test_integration_run_blocked_scheme_channel_finish(
-        client: AsyncClient):
+        client: AsyncClient, monkeypatch):
     """集成面:模板方案 blocked → **立即暂停订阅**(paused/
     scheme_blocked,复核 P1 终裁:不再当轮 channel 收口后继续调度),
     先于任何装配/凭证解析(与 working_preview 同位);外部派发次数
-    为零。修复后须重新确认(scheme_blocked ∉ _RESUMABLE)。"""
+    为零。修复后须重新确认(scheme_blocked ∉ _RESUMABLE)。
+
+    活路径(UPC 3B):调度认领导入的执行在任务体解析段
+    ``parse_execution_context`` 的 blocked 闸抛 ParseFailure → 终态事务
+    收口。「零派发」按事实断言:握手(POST /runs)零次,且认领事务建
+    的那一条执行从未签发(``launch_id`` 空)—— 执行行本身不是外呼。"""
     from app.models.execution import Execution
     from app.models.integration_task import IntegrationTask
     from app.services import integration_runner as ir
 
+    from tests.integration_3b import drive_integration_job
+    from tests.test_cleanup_s13_finish_semantics import (
+        arm_dispatch_counter,
+        assert_paused_before_dispatch,
+        claim_due,
+        no_workers,
+        subscription_of,
+    )
+    calls = arm_dispatch_counter(monkeypatch)
+    no_workers(monkeypatch)
     h = await register_and_login(client, "m3ig_own", "m3ig_pass123")
     uid = (await client.get("/api/auth/me", headers=h)).json()["user"]["id"]
     await _mk_scenario(client, h, "sc-m3ig", [{
@@ -255,14 +270,19 @@ async def test_integration_run_blocked_scheme_channel_finish(
             IntegrationTask.id == tid))).scalar_one()
         sub = await ir.get_subscription(s, tpl.id, tpl.owner_id)
         assert sub is not None, "owner 订阅由创建面播种"
-        await ir.run_instance(sub.id)
-        # run_instance 在独立会话回写 —— 刷新身份映射里的旧对象
-        await s.refresh(sub)
-        n_exec = (await s.execute(select(func.count()).select_from(
-            Execution))).scalar_one()
+        sub_id = sub.id
+    # 定时领取:调度认领 → 任务体解析闸 → 终态事务(独立会话回写)
+    ex_id = await claim_due(sub_id)
+    await drive_integration_job()
+    sub = await subscription_of(sub_id)
     assert sub.state == "paused"
     assert sub.paused_reason == "scheme_blocked"
-    assert n_exec == 0, "blocked 方案不得派发(零外部派发)"
+    assert calls["n"] == 0, "blocked 方案不得派发(握手零次)"
+    await assert_paused_before_dispatch(ex_id)
+    async with db_module.SessionLocal() as s:
+        ex_ids = (await s.execute(select(Execution.id).where(
+            Execution.subscription_id == sub_id))).scalars().all()
+    assert ex_ids == [ex_id], "只有认领事务建的那一条执行,且从未派发"
 
 
 # ── execute 面:Suite 直跑成员(default 方案 blocked → skipped)────

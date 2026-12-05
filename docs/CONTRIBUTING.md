@@ -28,7 +28,8 @@
 | 后端 | `TEST_DATABASE_URL=postgresql+asyncpg://… pytest src/gimbal-platform/backend/tests -q` | 全绿(PG-only,SQLite 已退役) |
 | plate | `python -m pytest tests/plate -q` | 全绿 |
 | 执行器 | `python -m pytest tests/unit tests/integration -q` | 全绿 |
-| 前端 | `npm run test -- --run` + `npm run typecheck` | 全绿 + vue-tsc 零错 |
+| 前端 | `npm run test -- --run` + `npm run typecheck` + `npm run lint` | 全绿 + vue-tsc 零错 + ESLint 零错 |
+| 密钥 | CI「密钥扫描门」(gitleaks 全历史;本地同款:`.gitleaks.toml` + `.gitleaksignore`) | 无新增命中;历史既有命中见 `.gitleaksignore` |
 | 生成物 | `python scripts/gen_m2.py check --targets schema,ext,py,ts,dbgcmd` | 无漂移 |
 | 契约 | `plate check --all --json` | 零 finding |
 

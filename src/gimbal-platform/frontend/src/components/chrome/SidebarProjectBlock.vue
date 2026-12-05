@@ -168,7 +168,10 @@ const envCap = computed(() => context.value?.capabilities['project_default_envir
 const permissionSummary = computed(() => {
   const p = context.value?.effectivePermissions ?? {}
   if (p['project.member.manage']) return '项目管理员'
-  if (p['project.content.write']) return '开发者(可写)'
+  // 文案②:私有空间无成员,进入者即属主 —— 不套协作项目的「开发者」
+  if (p['project.content.write']) {
+    return context.value?.kind === 'private' ? '属主(可写)' : '开发者(可写)'
+  }
   if (p['project.execute']) return '只读成员(只读 + 执行)'
   if (p['project.govern']) return '平台治理'
   return '只读'

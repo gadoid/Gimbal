@@ -457,7 +457,7 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
     await router.push('/projects/5/exec-configs')
     await flushPromises()
     expect(tid('prj-xc-section')).toBeTruthy()
-    expect(tid('prj-xc-create')).toBeTruthy() // content.write → 新建
+    expect(tid('prj-xc-create')).toBeTruthy() // project.update(属主) → 新建(门控①)
     expect(tid('prj-carry-section')).toBeTruthy()
 
     // 默认环境(settings 模块;canUpdate → 选择器可用 + 保存钮)
@@ -592,13 +592,15 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     expect(tid('prj-settings-delete')).toBeNull() // delete = 平台 ops(admin 非 ops)
   })
 
-  it('member:写面在(组合/ExecConfig/场景新建);access 只落加入申请;设置环境只读', async () => {
+  it('member:写面在(组合/场景新建),ExecConfig 只读(门控①);access 只落加入申请;设置环境只读', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'normal', 'member'))
     await mountAt('/projects/7/account-combos')
     expect(tid('prj-acb-new')).toBeTruthy() // content.write
     await router.push('/projects/7/exec-configs')
     await flushPromises()
-    expect(tid('prj-xc-create')).toBeTruthy()
+    // 门控①:执行配置写面读项目管理位(canManage)—— 开发者虽有 content.write
+    // 也不见新建钮(原钉「开发者可见」即缺陷本身:点下去必 403)
+    expect(tid('prj-xc-create')).toBeNull()
     await router.push('/projects/7/settings')
     await flushPromises()
     expect(tid('prj-settings-env')).toBeTruthy()

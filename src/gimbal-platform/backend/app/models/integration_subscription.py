@@ -23,12 +23,15 @@
 
 订阅 state/run_status 等调度列的写入点分类沿用拆表前的归一登记
 (见 :mod:`integration_task` 旧 docstring 的分类表):运行结果唯一
-入口 = integration_runner._finish;运维态(暂停/复活钩子/订阅确认
+入口 = integration_dispatch 的终态事务(finalize_execution;旧
+integration_runner._finish 已随 S13 清理删除);运维态(暂停/复活钩子/订阅确认
 CAS)直接写 state;调度 CAS = _claim_due 与手动触发。新增写入点须回
 此登记 —— 0076 项目删除管线已登记:运维态直写 = services.
 project_disposal quiesce 步(项目模板名下订阅按 ``project_deleting``
 暂停、清 due;disposed 步删行),调度门兜底 = _claim_run 拒绝非
-active 项目。
+active 项目。H3 已登记:运维态直写 = services.integration_dispatch
+认领闸(持有人已停用不认领、不建 Execution)与停用入口
+``pause_subscriptions_of_deactivated``,同按 ``holder_inactive`` 暂停。
 """
 from __future__ import annotations
 
@@ -121,6 +124,8 @@ class IntegrationSubscription(Base):
     # public_template / scheme_blocked / project_deleting(项目删除管线
     # quiesce 步的运维态直接写(services.project_disposal,新写入点按
     # 上述分类登记);无恢复面 —— 项目物理删除后订阅行随之删除)
+    # H3 新增:holder_inactive(订阅持有人账号停用 —— 认领闸与停用入口
+    # pause_subscriptions_of_deactivated 的运维态直接写;本人可经「启动」恢复)
     paused_reason: Mapped[str] = mapped_column(String(32), default="")
     # 本次运行的租约令牌(P0-3.1:认领写入,_finish/_pause_consent_
     # changed 行锁比对,迟到结果丢弃)

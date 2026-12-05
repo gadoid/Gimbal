@@ -86,7 +86,7 @@ async def get_rows(
         alias="credentialSource", pattern="^(personal|project)$")] = None,
 ) -> dict:
     # ── 地址来源(01-04):显式覆盖优先,上下文解析兜底,双缺拒绝 ──
-    ctx_owner_id, ctx_service = user.id, service
+    cred_owner_id, ctx_service = user.id, service   # 凭证装载身份 = 请求人(S2)
     cred_project_id: "int | None" = None
     if not service_url:
         if scenario_id is None or step_index is None:
@@ -104,7 +104,7 @@ async def get_rows(
                 status_code=e.status,
                 detail={"code": e.code, "msg": e.message}) from e
         service_url = ctx.service_url
-        ctx_owner_id = ctx.owner_id
+        # S2(实现评审):装载身份恒为请求人 —— 不取场景行属主(公共副本 = 维护者)
         ctx_service = ctx.service
         # 查询身份单源解析(显式 query_alias > 步骤直接身份 > 生效别名
         # —— 显式别名同时是 §7.1 多直接身份的消歧手段,在上下文内短路)
@@ -148,7 +148,7 @@ async def get_rows(
     try:
         r = await query_view_runner.fetch_rows(
             name, refresh=refresh, service_url=service_url,
-            owner_id=ctx_owner_id, query_alias=query_alias,
+            owner_id=cred_owner_id, query_alias=query_alias,
             service=ctx_service, cred_project_id=cred_project_id,
             load_credential=_loader(db, cred_project_id), click_params=click)
     except query_view_runner.QueryViewError as e:

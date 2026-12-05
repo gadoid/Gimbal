@@ -519,6 +519,17 @@ async def patch_suite(
                           user=user)
 
 
+def _timeline_actor(user, suite) -> tuple[int | None, dict]:
+    """时间线归属人:admin 代操作落在**受影响人**(套件属主)轴上,
+    detail.by 记操作者;本人操作 = 本人轴(与 scenarios._axis_actor
+    同一口,属主判定走 _ownership.is_row_owner)。"""
+    from ._ownership import is_row_owner
+
+    if is_row_owner(user, suite):
+        return user.id, {}
+    return suite.owner_id, {"by": user.display_name or user.username}
+
+
 @router.delete("/{suite_id}", status_code=204)
 async def delete_suite(
     user: CurrentUser, db: DbSession, suite_id: int,
@@ -526,9 +537,21 @@ async def delete_suite(
     suite = await _load_suite(db, suite_id)
     await _require_write(db, user, suite, verb="delete")
     suite_name, suite_owner = suite.name, suite.owner_id
-    # 引用者通知不复存在(ADR-0003 #20;存量已转私有副本)
-    await db.delete(suite)  # 成员行随组合外键 CASCADE,场景不受影响
-    await db.commit()
+    # S10(实现评审): 公共项目里的副本被直接 DELETE 曾绕过下架级联(模板
+    # 软删 / 订阅暂停 / 通知 / 审计全无)—— 与下架端点同一撤销面;原件
+    # 缺席(存量迁入)时由副本自身承接通知与审计的指称
+    from ..services.zone import public_project_id
+
+    pid = await public_project_id(db)
+    if pid is not None and suite.project_id == pid:
+        original = (await db.get(Suite, suite.forked_from_id) or suite) \
+            if suite.forked_from_id is not None else suite
+        await _take_down_public_suite_copy(
+            db, user, copy=suite, suite=original)
+    else:
+        # 引用者通知不复存在(ADR-0003 #20;存量已转私有副本)
+        await db.delete(suite)  # 成员行随组合外键 CASCADE,场景不受影响
+        await db.commit()
     # 时间线 + 审计:admin 越属主删除(属主自删只落时间线不入审计)
     from ..services import activity as activity_svc
     actor_id = user.id if user.id == suite_owner else suite_owner
@@ -560,7 +583,9 @@ async def fork_suite(
     suite = await _load_suite(db, suite_id)
     await _require_read_async(db, user, suite)
     in_public = suite.project_id == await _ppid_fork(db)
-    is_owner = user.id == suite.owner_id
+    from ._ownership import is_row_owner
+
+    is_owner = is_row_owner(user, suite)
     out = await deep_copy_suite(
         db, suite, user, await suite_owner_display(db, suite))
     await audit_svc.record(
@@ -2002,15 +2027,70 @@ async def publish_suite(
     # 时间线:记在原套件轴(副本创建即发布动作)
     from ..services import activity as activity_svc
 
-    actor_id = user.id if user.id == suite.owner_id else suite.owner_id
-    extra = {} if user.id == suite.owner_id else {
-        "by": user.display_name or user.username}
+    actor_id, extra = _timeline_actor(user, suite)
     await activity_svc.record(
         db, actor_id=actor_id, kind="suite.published",
         resource_type="suite", resource_id=str(suite.id),
             detail={"name": suite.name, "publicCopyId": copy.id,
                     "cascaded": 0, **extra})
     return await _summary(db, copy, len(members), user=user)
+
+
+async def _take_down_public_suite_copy(
+    db: AsyncSession, user: CurrentUser, *, copy: Suite, suite: Suite,
+) -> None:
+    """S10(实现评审): 公共套件副本的撤销面 —— 下架端点与直接 DELETE
+    端点共用同一级联(此前只有下架端点走得到,直接 DELETE 绕过模板软删
+    / 订阅暂停 / 通知 / 审计)。``copy`` = 被删的公共副本;``suite`` =
+    原件(通知链接与审计资源落原件;无原件的存量行由调用方传副本自身)。"""
+    from ..services import audit as audit_svc
+    from ..services import integration_runner as _ir
+    from ..services import notifications as notify_svc
+
+    copy_id = copy.id
+    # 连带:引用该套件副本的公共模板软删,再删副本(成员随 CASCADE)
+    tpls = await _ir.retire_templates_for_public_target(
+        db, suite_id=copy_id)
+    await db.delete(copy)
+    await db.commit()
+    # UPC 3B 取消位接线:下架的撤销面 —— 软删模板的存量订阅按
+    # template_changed 暂停,名下非终态执行置取消位(撤销来源)
+    if tpls:
+        await _ir.pause_retired_template_subscriptions(
+            tpls,
+            message="引用的公共套件已下架,模板已移除,订阅随之失效;"
+                    "卡片会显示「已移除」,可自行删卡")
+    for tpl in tpls:
+        try:
+            await _ir.notify_subscribers(
+                tpl,
+                title=f"集成任务「{tpl.name}」已移除",
+                message="引用的公共套件已下架,订阅随之失效;"
+                        "卡片会显示「已移除」,可自行删卡")
+        except Exception as e:  # noqa: BLE001 — 通知是 best-effort
+            logger.warning("suites: 套件下架订阅者通知失败(下架面继续):{}", e)
+    # 越属主下架(Admin+ 治理):通知 + 审计
+    if copy.owner_id != user.id:
+        try:
+            await notify_svc.create_notification(
+                db, user_id=copy.owner_id,
+                type_="scenario_unpublished",
+                title=f"你的公共 Suite 已被下架:{suite.name}",
+                body=(f"管理员 {user.display_name or user.username} 下架了 "
+                      f"Suite「{suite.name}」的公共副本"
+                      # 无原件的存量行:副本即唯一一份,不提原件
+                      + ("(原件仍在你的私有区;成员场景的公共状态不受影响)。"
+                         if suite is not copy else "。")),
+                link=f"/suites/{suite.id}")
+        except Exception as e:  # noqa: BLE001 — 通知是 best-effort
+            logger.warning("suites: 套件属主下架通知失败:{}", e)
+        await audit_svc.record(
+            db, actor_id=user.id,
+            actor_name=user.display_name or user.username,
+            action="suite.admin_unpublish",
+            resource_type="suite", resource_id=str(suite.id),
+            resource_name=suite.name,
+            detail={"name": suite.name, "publicCopyId": copy_id})
 
 
 @router.delete("/{suite_id}/publish", response_model=SuiteSummaryOut)
@@ -2027,9 +2107,6 @@ async def unpublish_suite(
     连带:引用该套件副本的公共模板软删(「已移除」+ 通知持有人)。
     回包 = 原套件 summary(下架后回到私有态)。
     """
-    from ..services import audit as audit_svc
-    from ..services import integration_runner as _ir
-    from ..services import notifications as notify_svc
     from ..services.zone import public_project_id
     from ._ownership import can
 
@@ -2075,52 +2152,12 @@ async def unpublish_suite(
             "code": "not_owner",
             "message": "项目套件不在公共项目,无下架语义"})
 
-    # 连带:引用该套件副本的公共模板软删,再删副本(成员随 CASCADE)
-    tpls = await _ir.retire_templates_for_public_target(
-        db, suite_id=copy_id)
-    await db.delete(copy)
-    await db.commit()
-    # UPC 3B 取消位接线:下架的撤销面 —— 软删模板的存量订阅按
-    # template_changed 暂停,名下非终态执行置取消位(撤销来源)
-    if tpls:
-        await _ir.pause_retired_template_subscriptions(
-            tpls,
-            message="引用的公共套件已下架,模板已移除,订阅随之失效;"
-                    "卡片会显示「已移除」,可自行删卡")
-    for tpl in tpls:
-        try:
-            await _ir.notify_subscribers(
-                tpl,
-                title=f"集成任务「{tpl.name}」已移除",
-                message="引用的公共套件已下架,订阅随之失效;"
-                        "卡片会显示「已移除」,可自行删卡")
-        except Exception as e:  # noqa: BLE001 — 通知是 best-effort
-            logger.warning("suites: 套件下架订阅者通知失败(下架面继续):{}", e)
-    # 越属主下架(Admin+ 治理):通知 + 审计
-    if copy.owner_id != user.id:
-        try:
-            await notify_svc.create_notification(
-                db, user_id=copy.owner_id,
-                type_="scenario_unpublished",
-                title=f"你的公共 Suite 已被下架:{suite.name}",
-                body=(f"管理员 {user.display_name or user.username} 下架了 "
-                      f"Suite「{suite.name}」的公共副本(原件仍在你的"
-                      f"私有区;成员场景的公共状态不受影响)。"),
-                link=f"/suites/{suite.id}")
-        except Exception as e:  # noqa: BLE001 — 通知是 best-effort
-            logger.warning("suites: 套件属主下架通知失败:{}", e)
-        await audit_svc.record(
-            db, actor_id=user.id,
-            actor_name=user.display_name or user.username,
-            action="suite.admin_unpublish",
-            resource_type="suite", resource_id=str(suite.id),
-            resource_name=suite.name,
-            detail={"name": suite.name, "publicCopyId": copy_id})
+    # S10(实现评审): 撤销面抽成 _take_down_public_suite_copy —— 直接
+    # DELETE 公共副本的端点与之共用同一级联(此前只有下架端点走得到)
+    await _take_down_public_suite_copy(db, user, copy=copy, suite=suite)
     from ..services import activity as activity_svc
 
-    actor_id = user.id if user.id == suite.owner_id else suite.owner_id
-    extra = {} if user.id == suite.owner_id else {
-        "by": user.display_name or user.username}
+    actor_id, extra = _timeline_actor(user, suite)
     await activity_svc.record(
         db, actor_id=actor_id, kind="suite.unpublished",
         resource_type="suite", resource_id=str(suite.id),
@@ -2142,7 +2179,7 @@ async def transfer_suite(
     from ..models.user import User
     from ..services import maintenance_transfer as mt
     from ..services.zone import public_project_id
-    from ._ownership import can
+    from ._ownership import can, is_row_owner
 
     suite = await _load_suite(db, suite_id)
     if suite.project_id != await public_project_id(db):
@@ -2153,7 +2190,7 @@ async def transfer_suite(
             "message": "只有维护者(或 Admin+)能转移公共内容的维护者"})
     to_user = await db.get(User, body.toUserId)
     if (to_user is None or not to_user.is_active or to_user.is_system
-            or to_user.id == suite.owner_id):
+            or is_row_owner(to_user, suite)):
         raise HTTPException(status_code=422, detail={
             "code": "transferee_invalid",
             "message": "受让人须为在职、非系统用户(且非当前维护者)"})

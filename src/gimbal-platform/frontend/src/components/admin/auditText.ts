@@ -28,7 +28,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'scenario.admin_unpublish': '管理员下架场景',
   'suite.admin_delete': '管理员删除套件',
   'suite.admin_publish': '管理员发布套件',
-  // 词表外存量动作:suites fork 落审计但未登记进 AUDIT_ACTIONS
+  // 词表外存量动作:suites fork 落审计(实现评审后已登记进 AUDIT_ACTIONS)
   'suite.owner_fork': '复制私有套件',
   'suite.public_fork': '复制公共套件',
   // 入站身份(webhook 设计 v3 P1)+ 入站发起的操作(收尾评审 G4)
@@ -47,6 +47,43 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'inbound.task.write': '经令牌变更集成任务',
   // 回调投递人工干预()
   'webhook.redeliver': '人工补发回调',
+  // authz W9-3 环境 / M2a S8 项目凭证与项目令牌 / 明文回显护栏 /
+  // M2a S7.2 加入审批裁决 / M2 账户组合 / §20.3 方案修复
+  'environment.write': '环境变更',
+  'project.credential.write': '项目凭证变更',
+  'project.token.write': '项目令牌变更',
+  'auth.secret.read': '读取明文凭证',
+  'promotion.approve': '批准加入申请',
+  'promotion.reject': '驳回加入申请',
+  'account_combo.create': '新建账户组合',
+  'account_combo.update': '修改账户组合',
+  'account_combo.set_default': '账户组合设默认',
+  'account_combo.delete': '删除账户组合',
+  'scheme.repair.rebind_combo': '方案修复:重绑组合',
+  'scheme.repair.confirm_no_combo': '方案修复:确认无组合',
+  // UPC §13.1 项目生命周期
+  'project.archived': '归档项目',
+  'project.restored': '恢复项目',
+  'project.default_switched': '切换默认私有空间',
+  // 审计与通知词表(实现评审 E.5):以下动作后端早已发射,词表与前端
+  // 标签此前都缺 —— 前后端对账由 __tests__/auditText.test.ts 把守
+  'project.created': '新建项目',
+  'project.patched': '修改项目',
+  'project.settings_patched': '修改项目设置',
+  'project.member_added': '添加成员',
+  'project.member_role_changed': '成员改角色',
+  'project.member_removed': '移除成员',
+  'project.delete_started': '发起删除项目',
+  'project.disposal': '删除管线步骤',
+  'project.deleted': '项目已删除',
+  'service_registry.write': '服务注册表变更',
+  'deployment.write': '部署地址变更',
+  'suite.project_fork': '复制项目套件',
+  'token.dispose': '处置访问令牌',
+  'integration.manual_disposition': '集成执行人工处置',
+  'integration.unknown_outcome_auto_closed': '未知结果自动收口',
+  'integration.subscription_reconciled': '订阅状态纠正',
+  'share_ref.retire': '引用转副本(一次性升级)',
 }
 
 export function auditActionLabel(action: string): string {
@@ -67,6 +104,16 @@ const ACTION_DOMAIN_LABELS: Record<string, string> = {
   integration: '集成',
   inbound: '入站调用',
   webhook: '回调投递',
+  token: '访问令牌',
+  environment: '环境',
+  project: '项目',
+  auth: '认证凭证',
+  promotion: '加入审批',
+  account_combo: '账户组合',
+  scheme: '运行方案',
+  deployment: '部署',
+  service_registry: '服务注册表',
+  share_ref: '引用分享',
 }
 
 export interface AuditActionGroup {
@@ -146,10 +193,13 @@ export function auditResourceText(row: AuditLogRow): string {
 }
 
 // ── 详情模板 ────────────────────────────────────────────────────────
+// 文案①:补 super_admin(三级角色 authz W1)—— 角色变更 / 新建用户详情
+// 命中它时不再回落原始串
 const ROLE_LABELS: Record<string, string> = {
   admin: '管理员',
   member: '成员',
   user: '普通用户',
+  super_admin: '超级管理员',
 }
 
 const DISPOSAL_LABELS: Record<string, string> = {

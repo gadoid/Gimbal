@@ -215,9 +215,10 @@ def drop_credential(owner_id: int, alias: str) -> None:
 
 def drop_project_pool(project_id: int) -> None:
     """项目凭证写面的缓存失效钩子(project_credentials 路由调用):
-    项目池键 ``(场景属主, alias, pool)`` 的属主维度 = 场景执行身份,
-    路由处拿不到 —— 按**池维度**整池清(凭证变更频率低,粗粒度换
-    正确):清 会话 + 401 拉黑 + L1 行集(cred 分量末位 = pool)。"""
+    项目池键 ``(请求人, alias, pool)`` 的属主维度(S2 起 = 发起查询的
+    请求人,不再是场景属主)在凭证写面拿不到 —— 按**池维度**整池清
+    (凭证变更频率低,粗粒度换正确):清 会话 + 401 拉黑 + L1 行集
+    (cred 分量末位 = pool)。"""
     for k in [k for k in _cred_sessions
               if isinstance(k, tuple) and len(k) == 3 and k[2] == project_id]:
         _cred_sessions.pop(k, None)

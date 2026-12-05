@@ -4,7 +4,7 @@ materialize_run_copy 是唯一物化点 — 相同输入逐字段相同输出,�
 等价测试锁死不漂移(spec §7)。调用方(N1 起四链,准备段同源
 run_prepare):单场景执行(run_dispatcher._fanout)、Suite 编排
 (graph_dispatch.materialize_graph,逐单元)、集成
-(integration_runner.run_instance)、导出/预览
+(integration_dispatch)、导出/预览
 (routers/scenarios._materialized_executable)。PRE/POST convert 是
 刻意安全缝:明文凭证不过 plate。
 """

@@ -333,6 +333,25 @@ describe('IntegrationsModule — 项目集成任务', () => {
     w.unmount()
   })
 
+  it('门控②:暂停入口与详情页同源 —— 订阅位是唯一依据,项目写权不加分', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      // 管理者自己的模板,但本人未订阅
+      taskOf({ subscribed: false, instance: null }),
+      // 只读成员的本人订阅(非管理者)
+      taskOf({ id: 43, name: '他人任务', canManage: false, subscribed: true }),
+    ])
+    const { w } = await mountModule(ctxOf({
+      effectivePermissions: { 'project.read': true, 'project.content.write': true, 'project.execute': true },
+    }))
+    // 有项目写权 + 是模板管理者:删除在,但没订阅就没有暂停入口
+    expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(false)
+    // 有订阅位即有入口,与是否管理者、有无项目写权无关
+    expect(w.find('[data-testid="prj-task-pause-43"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-pause-43"]').text()).toBe('暂停')
+    w.unmount()
+  })
+
   it('固定骨架分页:筛选结果每页 20 条;底栏统计挂载总数 + 筛选命中;换筛选回首页', async () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue(
       Array.from({ length: 25 }, (_, i) => taskOf({ id: i + 1, name: `任务 ${i + 1}` })))

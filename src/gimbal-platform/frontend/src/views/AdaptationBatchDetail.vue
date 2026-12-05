@@ -180,6 +180,7 @@ import { confirmAction } from '@/utils/confirmAction'
 import * as api from '@/api/adaptations'
 import type { OpOut, RollbackReport } from '@/api/adaptations'
 import { ApiError } from '@/api/http'
+import { listProjects } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import OpPreview from '@/components/adaptations/OpPreview.vue'
 import OpConstructDialog from '@/components/adaptations/OpConstructDialog.vue'
@@ -197,16 +198,33 @@ const detail = ref<api.BatchDetail | null>(null)
 const loaded = ref(false)
 const adminOnly = ref(false)
 
+/** 本人的私有空间 id(listProjects 同源可见性:私有空间只对属主可见,
+ *  列表里出现即本人所有)。批次详情只带作用域 id,要另查。 */
+const ownPrivateSpaceIds = ref<ReadonlySet<number>>(new Set())
+
+async function loadOwnPrivateSpaces(): Promise<void> {
+  try {
+    const rows = await listProjects()
+    ownPrivateSpaceIds.value = new Set(
+      rows.filter((p) => p.kind === 'private').map((p) => p.id))
+  } catch { /* 取不到按「不是本人空间」处理;后端闸照旧,只是不出按钮 */ }
+}
+
 /** S7.6:分层 carry 批的属主操作面 —— Admin+ ∨(个人层批 = 本人 ∨
- * 项目层批 = 本人是该项目管理员;后端 _require_batch_access 同口径)。 */
+ *  项目层批 = 本人是该项目管理员 ∨ 项目层批落在本人的私有空间;后端
+ *  _require_batch_access 同口径)。私有空间不落成员行、auth.projects 里
+ *  也没有它:只按成员角色判,属主看得到批却没有操作面(与后端同一次漂移,
+ *  清理 1e)。 */
 const canOperate = computed(() => {
   if (auth.can('ops.write')) return true
   const d = detail.value
   if (!d?.carryScope) return false
   if (d.carryScope === 'user') return d.carryScopeId === auth.currentUser?.id
   if (d.carryScope === 'project') {
+    const scopeId = d.carryScopeId
+    if (scopeId != null && ownPrivateSpaceIds.value.has(scopeId)) return true
     return auth.projects.some(
-      (p) => p.id === d.carryScopeId && p.role === 'admin')
+      (p) => p.id === scopeId && p.role === 'admin')
   }
   return false
 })
@@ -373,7 +391,10 @@ async function onRollback(): Promise<void> {
 
 defineExpose({ selectedOps, startMerge })
 
-onMounted(reload)
+onMounted(() => {
+  void reload()
+  void loadOwnPrivateSpaces()
+})
 </script>
 
 <style scoped>

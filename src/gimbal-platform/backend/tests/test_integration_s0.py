@@ -181,7 +181,7 @@ async def test_runner_scopes_scheme_and_dataset_to_scenario(
         captured.append(dict(vars_))
         raise RuntimeError("stop-before-convert")
 
-    # compose_scenario 是 run_instance 内的函数级导入(N1 起源自
+    # 集成派发路径上的 compose_scenario 是函数级导入(N1 起源自
     # run_prepare),打桩须落在源模块 run_prepare 上
     monkeypatch.setattr(run_prepare, "compose_scenario", _fake_compose)
 

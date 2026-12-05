@@ -221,6 +221,8 @@ async def test_fail_streak_auto_pause_and_resume(client):
     from app.models.permission import Notification
     from app.services import integration_runner as ir
 
+    from tests.test_cleanup_s13_finish_semantics import close_out
+
     u1 = await register_and_login(client, "w0b_i", "pw123456")
     u2 = await register_and_login(client, "w0b_j", "pw123456")
     tid = await _mk_task(client, u1, "sc-w0b5", owner="w0b_i",
@@ -236,10 +238,9 @@ async def test_fail_streak_auto_pause_and_resume(client):
             await s.commit()
 
     async def run_fail():
-        async with db_module.SessionLocal() as s:
-            await ir._finish(s, await s.get(IntegrationSubscription, inst_id),
-                             await s.get(IntegrationTask, tid),
-                             "transport", "网络连不通")
+        # 活路径收口:认领(手动触发同律)→ 任务行 → 终态事务 —— 这次
+        # 执行以 transport 失败结束(结果值直接给定,不经执行器)
+        await close_out(inst_id, "transport", "网络连不通")
 
     # 阈值前(第 4 次)照常 idle、不暂停
     await set_streak(3)
@@ -279,6 +280,7 @@ async def test_fail_streak_notifies_holder_only(client):
     from app.services import integration_runner as ir
 
     from tests.helpers import role_headers
+    from tests.test_cleanup_s13_finish_semantics import close_out
 
     u1 = await register_and_login(client, "w0b_sn1", "pw123456")
     u2 = await register_and_login(client, "w0b_sn2", "pw123456")
@@ -294,10 +296,9 @@ async def test_fail_streak_notifies_holder_only(client):
         row = await s.get(IntegrationSubscription, inst_id)
         row.fail_streak = ir.FAIL_STREAK_NOTIFY - 1
         await s.commit()
-    async with db_module.SessionLocal() as s:
-        await ir._finish(s, await s.get(IntegrationSubscription, inst_id),
-                         await s.get(IntegrationTask, tid),
-                         "transport", "secret-host 连不通")
+    # 活路径收口:第 FAIL_STREAK_NOTIFY 次失败经终态事务落账,提交后的
+    # 通知由 _post_commit_effects 发出
+    await close_out(inst_id, "transport", "secret-host 连不通")
 
     async with db_module.SessionLocal() as s:
         rows = (await s.execute(select(Notification).where(

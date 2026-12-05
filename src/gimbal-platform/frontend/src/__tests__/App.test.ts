@@ -7,7 +7,7 @@
  * 此处用 header.app-topbar 钉住「同构」。
  * 配套 router.meta.test.ts 钉住真实路由表的 chromeMode 标注。
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, h, onMounted, onUnmounted } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -17,6 +17,8 @@ import Topbar from '@/components/chrome/Topbar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import * as projectsApi from '@/api/projects'
+import * as authApi from '@/api/auth'
+import type { ProjectRef, UserPublic } from '@/api/auth'
 import { recordVisit } from '@/api/visits'
 
 vi.mock('@/api/projects', () => ({
@@ -32,6 +34,17 @@ vi.mock('@/api/projects', () => ({
 vi.mock('@/api/visits', () => ({
   recordVisit: vi.fn().mockResolvedValue({}),
   listRecentVisits: vi.fn(),
+}))
+// S8:App 挂载即拉 /auth/me(有令牌就拉,不再看 currentUser 是否为空)——
+// 打桩不打真网络;缺省回与各用例种子相同的身份(alice),既有用例挂载后
+// 状态不变。回填行为见文末 describe。
+vi.mock('@/api/auth', () => ({
+  me: vi.fn().mockResolvedValue({
+    user: { id: 1, username: 'alice', display_name: 'Alice' }, projects: [],
+  }),
+  login: vi.fn(),
+  register: vi.fn(),
+  refresh: vi.fn(),
 }))
 
 function makeRouter(initial: string) {
@@ -257,5 +270,78 @@ describe('App — 路由 ↔ 项目视角(enter / release / resume)', () => {
       vi.useRealTimers()
     }
     vi.mocked(recordVisit).mockClear()
+  })
+})
+
+describe('App — 刷新后回填 /auth/me(S8)', () => {
+  const AUTH_KEY = 'gimbal-auth'
+  const ME_USER: UserPublic = {
+    id: 1, username: 'alice', display_name: 'Alice', role: 'user',
+    is_active: true, created_at: 'x',
+  }
+  const ME_PROJECTS: ProjectRef[] = [
+    { id: 1, name: '公共项目', kind: 'public', role: null },
+    { id: 18, name: '订单项目', kind: 'normal', role: 'member' },
+  ]
+
+  beforeEach(() => {
+    // 快照在档 = 刷新后的起点:store 建仓时读档,须先写档再建 pinia。
+    // mockClear 只清调用记录,模块级缺省实现保留(各用例用 *Once 覆盖单次)
+    localStorage.clear()
+    vi.mocked(authApi.me).mockClear()
+  })
+  afterEach(() => { localStorage.clear() })
+
+  /** 模拟刷新:身份快照 + 令牌已在 localStorage,再挂 App。 */
+  async function mountRefreshed(path: string) {
+    setActivePinia(createPinia())
+    const router = makeRouter(path)
+    await router.push(path)
+    await router.isReady()
+    const w = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    return w
+  }
+
+  it('快照在档(currentUser 非空)仍拉一次 /auth/me:auth.projects 回填,status 翻为 authenticated', async () => {
+    localStorage.setItem(AUTH_KEY, JSON.stringify({
+      accessToken: 'a', refreshToken: 'r', user: ME_USER,
+      capabilities: ['ops.write'], mustChangePassword: false,
+    }))
+    vi.mocked(authApi.me).mockResolvedValueOnce({ user: ME_USER, projects: ME_PROJECTS })
+
+    const w = await mountRefreshed('/scenarios')
+    const auth = useAuthStore()
+    expect(authApi.me).toHaveBeenCalledTimes(1)
+    expect(auth.currentUser?.username).toBe('alice')   // 刷新首帧的身份来自快照
+    expect(auth.projects).toEqual(ME_PROJECTS)         // 非持久化字段已回填
+    expect(auth.status).toBe('authenticated')          // 令牌有效性经 /auth/me 确认
+    w.unmount()
+  })
+
+  it('/auth/me 拉取失败(网络 / 5xx):不清已有快照与令牌,会话保持', async () => {
+    localStorage.setItem(AUTH_KEY, JSON.stringify({
+      accessToken: 'a', refreshToken: 'r', user: ME_USER,
+    }))
+    vi.mocked(authApi.me).mockRejectedValueOnce(
+      Object.assign(new Error('boom'), { status: 503 }))
+
+    const w = await mountRefreshed('/scenarios')
+    const auth = useAuthStore()
+    expect(authApi.me).toHaveBeenCalledTimes(1)
+    expect(auth.currentUser?.username).toBe('alice')
+    expect(auth.accessToken).toBe('a')
+    expect(auth.refreshToken).toBe('r')
+    // 快照仍在档(未被清):下一次刷新还靠它出首帧
+    expect(JSON.parse(localStorage.getItem(AUTH_KEY) ?? 'null')?.user?.username).toBe('alice')
+    // 有令牌 + 快照 → chrome 照常在场,不因一次拉取失败掉回登录页
+    expect(w.find('.sidebar').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('无令牌(未登录)不拉 /auth/me', async () => {
+    const w = await mountRefreshed('/login')
+    expect(authApi.me).not.toHaveBeenCalled()
+    w.unmount()
   })
 })

@@ -29,6 +29,9 @@ reports/
 
 # 平台后端本机环境配置(P0-04 出库,模板见 .env.example)
 src/gimbal-platform/backend/.env
+# 实现评审 S1(2026-12-04):带日期后缀的 env 备份不匹配上面的 *.bak
+*.env.bak-*
+.env.*.bak*
 
 # 自举编排器的本机自举账号口令(不入库,模板见 .env.example)
 src/gimbal-bootstrap/.env

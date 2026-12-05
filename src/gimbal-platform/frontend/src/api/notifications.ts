@@ -57,6 +57,56 @@ export type SwitchableType =
   | 'carry.shadowed'
   // M2b Q2:项目令牌负责人换绑 / 失格提醒
   | 'project_token'
+  // 清理包 N(实现评审 E.5):以下 4 型后端早已发射、词表已登记,此前
+  // 既进不了偏好开关也没有可读标签
+  // 密码被管理员重置(本人收,连带说明个人令牌已失效)
+  | 'account'
+  // 项目删除撤权公示(成员的授权随删除流程被撤销)
+  | 'project'
+  // 维护者转移(新旧维护者都收)
+  | 'maintenance_transferred'
+  // 待适配(适配批次要改私有场景,属主自行适配)
+  | 'adaptation_pending'
+
+/** 授权类通知不可被本人关闭(议题 16):个人设置里只以「常开」提示展示,
+ *  不出开关。真源 = 后端 services/notifications.py NOTIFICATION_ALWAYS_ON,
+ *  对账见 __tests__/notificationsVocab.test.ts。 */
+export const ALWAYS_ON_TYPES: readonly SwitchableType[] = [
+  'role_changed',
+  'project_promotion.pending',
+  'project_promotion.approved',
+  'project_promotion.rejected',
+  'account',
+  'project',
+]
+
+const ALL_TYPES: readonly SwitchableType[] = [
+  'execution_finished',
+  'adaptation_applied',
+  'announcement',
+  'scenario_unpublished',
+  'role_changed',
+  'resource_transferred',
+  'resource_handoff',
+  'scenario.version_change',
+  'integration',
+  'share_ref_converted',
+  'project_promotion.pending',
+  'project_promotion.approved',
+  'project_promotion.rejected',
+  'carry.shadowed',
+  'project_token',
+  'account',
+  'project',
+  'maintenance_transferred',
+  'adaptation_pending',
+]
+
+/** 本人可关闭的类型 = 后端创建期词表 − 授权类(个人设置的通知开关逐项
+ *  出开关;与后端的对账由 __tests__/notificationsVocab.test.ts 把守)。
+ *  已退役的 share_ref_* 只在下方 LABELS 里留历史行的展示标签。 */
+export const SWITCHABLE_TYPES: readonly SwitchableType[] =
+  ALL_TYPES.filter((t) => !ALWAYS_ON_TYPES.includes(t))
 
 export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   execution_finished: '执行完成',
@@ -78,6 +128,10 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   'project_promotion.rejected': '加入申请被驳回',
   'carry.shadowed': '公共层 carry 变更',
   project_token: '项目令牌',
+  account: '密码被重置',
+  project: '项目删除公示',
+  maintenance_transferred: '维护者转移',
+  adaptation_pending: '场景待适配',
 }
 
 export function list(params?: {

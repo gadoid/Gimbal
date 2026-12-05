@@ -27,7 +27,7 @@ from ..schemas.share import ShareCopyOut, ShareCreateIn
 from ..services.suite_copy import deep_copy_suite
 from ..services import notifications as notify_svc
 from ..services import scenario_store
-from ._ownership import is_row_owner
+from ._ownership import can, is_row_owner
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
@@ -71,6 +71,10 @@ async def create_share(
         # §8.1:发起分享 = 属主;admin 无豁免(防 admin 借分享转内容)
         if not is_row_owner(user, row):
             raise HTTPException(403, "not_owner")
+        # A1: 属主判定后补读权(表 B scenario.read)—— 行属主被移出项目后
+        # 对行已不可见,404 与不存在同形状(行级位 share = 可读 ∧ 属主)
+        if not await can(db, user, "scenario", "read", row):
+            raise HTTPException(404, "scenario_not_found")
         target = await _load_grantee(db, body.granteeUserId, user.id)
         resolved, _ = await scenario_store.resolve_name_conflict(
             db, target.id, row.name or row.scenario_id)
@@ -102,6 +106,9 @@ async def create_share(
         raise HTTPException(404, "suite_not_found")
     if not is_row_owner(user, suite):
         raise HTTPException(403, "not_owner")
+    # A1: 同场景分支 —— 读权先于草稿态判定(不可见恒 404,不以 409 泄露状态)
+    if not await can(db, user, "suite", "read", suite):
+        raise HTTPException(404, "suite_not_found")
     if (suite.mode_config or {}).get("draft"):
         raise HTTPException(409, {
             "code": "suite_is_draft",

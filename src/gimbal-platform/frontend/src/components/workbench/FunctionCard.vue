@@ -59,6 +59,12 @@
                 :data-testid="`${t}-restart`"
                 @click="doResume">启动</button>
       </p>
+      <p v-else-if="data?.pausedReason === 'holder_inactive'" class="fn-note warn">
+        账号停用期间已暂停 — 启动后恢复执行
+        <button v-if="canRestart" type="button" class="fn-run"
+                :data-testid="`${t}-restart`"
+                @click="doResume">启动</button>
+      </p>
       <p v-else class="fn-note warn">
         {{ '已由你暂停' }}
         <button v-if="canRestart" type="button" class="fn-run"
@@ -204,11 +210,12 @@ const reconfirmText = computed(() => {
  * 修复复核 §3.1:scope_denied(场景非公共)场景公开后也由
  * 「启动」恢复;inbound_disabled(调用方别名关闭入站,全量评估 #6)
  * 同口径。token_* / resource_not_allowed 类暂停后端 409 拒恢复,不在
- * 此列(先吊销页面/个人设置处置令牌)。 */
+ * 此列(先吊销页面/个人设置处置令牌)。holder_inactive(账号停用期间
+ * 暂停)重新启用后不自动复活,同由「启动」恢复。 */
 const pausedGate = computed(() => {
   const r = data.value?.pausedReason
   return r === 'manual' || r === 'fail_streak' || r === 'scope_denied'
-    || r === 'inbound_disabled'
+    || r === 'inbound_disabled' || r === 'holder_inactive'
 })
 /** 与后端 FAIL_STREAK_AUTO_PAUSE 同值(failStreak 缺失时的显示兜底) */
 const FAIL_STREAK_AUTO_PAUSE = 5
