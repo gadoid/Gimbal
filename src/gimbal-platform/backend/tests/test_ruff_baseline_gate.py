@@ -1,7 +1,8 @@
 """ruff 基线门（``scripts/check_ruff_baseline.py``）的判定逻辑。
 
 门的语义是单向棘轮：变差即红；变少也要同步下调基线，否则红；ruff 版本
-与基线不同即红。这里用合成的发现数验证判定，不真的跑 ruff。
+与基线不同即红。登记的生成文件不计入，但清单自检不过即红。这里用合成的
+发现数验证判定，不真的跑 ruff。
 """
 from __future__ import annotations
 
@@ -37,6 +38,11 @@ def _wire(monkeypatch, gate, tmp_path, *, version="0.17.0", cur=None, saved=None
     monkeypatch.setattr(gate, "ruff_version", lambda: version)
     monkeypatch.setattr(gate, "collect", lambda: Counter(cur or {}))
     monkeypatch.setattr(gate, "REPO", tmp_path)
+    for rel in gate.GENERATED:                 # 登记的生成文件:自检要它们在
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'"""\nM2 运行形态（{gate.GENERATED_MARKER}）。\n"""\n',
+                        encoding="utf-8")
     if saved is not None:
         baseline.write_text(json.dumps(saved), encoding="utf-8")
     return baseline
@@ -111,3 +117,60 @@ def test_committed_baseline_matches_its_own_scope_and_version():
         "src/gimbal-platform/backend/alembic", "scripts"]
     assert saved["total"] == sum(saved["files"].values())
     assert "\\" not in "".join(saved["files"])              # 仓库相对的 posix 路径
+
+
+# ── 生成文件的豁免(第 1 期出口)────────────────────────────────────────
+
+def test_generated_files_are_registered_marked_and_out_of_the_baseline(gate):
+    """豁免只给登记过的生成文件:清单钉死两份 M2 副本(只减不增),每份都在、
+    文件头带生成器写的标记;入库的基线里没有它们。"""
+    assert gate.GENERATED == (
+        "src/gimbal/schema/_m2.py",
+        "src/gimbal-platform/backend/app/schemas/_m2.py")
+    assert gate.generated_problems() == []                   # 真仓库
+    saved = json.loads((_REPO / "scripts" / "fixtures" / "ruff-baseline.json")
+                       .read_text(encoding="utf-8"))
+    assert not set(saved["files"]) & set(gate.GENERATED)
+
+
+def test_generated_check_reports_missing_and_unmarked_files(gate, monkeypatch,
+                                                            tmp_path):
+    """登记的文件不存在、或文件头没有生成标记(手改过 / 已不是生成文件),
+    自检都报出来 —— 豁免不能变成给手写文件开的口子。"""
+    monkeypatch.setattr(gate, "GENERATED", ("src/g/ok.py", "src/g/bad.py",
+                                            "src/g/gone.py"))
+    (tmp_path / "src" / "g").mkdir(parents=True)
+    (tmp_path / "src" / "g" / "ok.py").write_text(
+        f'"""\nM2 运行形态（{gate.GENERATED_MARKER}）。\n"""\n', encoding="utf-8")
+    (tmp_path / "src" / "g" / "bad.py").write_text('"""手写文件"""\n',
+                                                   encoding="utf-8")
+
+    problems = gate.generated_problems(tmp_path)
+
+    assert len(problems) == 2
+    assert any("不存在" in p and "src/g/gone.py" in p for p in problems)
+    assert any("没有生成标记" in p and "src/g/bad.py" in p for p in problems)
+
+
+def test_main_fails_when_a_generated_file_lost_its_marker(gate, monkeypatch,
+                                                          tmp_path, capsys):
+    _wire(monkeypatch, gate, tmp_path,
+          cur={"a.py": 3}, saved={"ruff": "0.17.0", "files": {"a.py": 3}})
+    (tmp_path / gate.GENERATED[0]).write_text('"""标记被手改掉了"""\n',
+                                              encoding="utf-8")
+
+    assert gate.main([]) == 1
+    err = capsys.readouterr().err
+    assert "没有生成标记" in err and gate.GENERATED[0] in err
+
+
+def test_counts_leave_generated_files_out(gate, monkeypatch, tmp_path):
+    """逐文件计数时生成文件不计,手写文件照计。"""
+    monkeypatch.setattr(gate, "REPO", tmp_path)
+    findings = [{"filename": str(tmp_path / "src" / "hand.py")}] * 3
+    findings += [{"filename": str(tmp_path / rel)}
+                 for rel in gate.GENERATED for _ in range(5)]
+
+    counts = gate._counts(findings)
+
+    assert counts == Counter({"src/hand.py": 3})

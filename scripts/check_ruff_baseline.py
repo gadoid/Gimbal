@@ -15,6 +15,12 @@
 范围与 CI 的「未定义名称守卫」一致(执行器、plate、bootstrap、平台
 后端、脚本),外加平台后端的迁移目录。
 
+**生成文件不计入**(第 1 期出口):``GENERATED`` 登记的文件由生成器带哈希
+产出(文件头写明「生成文件,禁止手改」),本机没有生成器,改不了也评审不了,
+它们的历史发现不算欠账。登记不靠通配:每一份都要文件存在、文件头带生成
+标记,否则红(改名、换生成器、有人手改文件头都会露出来);清单只减不增,
+新增生成文件先问一句「能不能让生成器输出干净的代码」。
+
 用法(仓库根目录)::
 
     python scripts/check_ruff_baseline.py            # 检查,CI 跑的就是这条
@@ -41,6 +47,15 @@ SCOPE: tuple[str, ...] = (
     "scripts",
 )
 
+#: 生成文件(仓库相对的 posix 路径):M2 运行形态的两份 Python 副本,由
+#: ``scripts/gen_m2.py`` 生成。只减不增。
+GENERATED: tuple[str, ...] = (
+    "src/gimbal/schema/_m2.py",
+    "src/gimbal-platform/backend/app/schemas/_m2.py",
+)
+#: 生成器写进文件头的标记;``GENERATED`` 里的文件缺了它就不算生成文件
+GENERATED_MARKER = "生成文件，禁止手改"
+
 
 def ruff_version() -> str:
     out = subprocess.run(
@@ -52,6 +67,35 @@ def ruff_version() -> str:
     return out.stdout.strip().split()[-1]
 
 
+def generated_problems(repo: Path | None = None) -> list[str]:
+    """``GENERATED`` 的自检,返回问题清单(空 = 没问题)。登记的生成文件要
+    存在,文件头要带生成标记 —— 否则豁免就成了给手写文件开的口子。"""
+    repo = REPO if repo is None else repo
+    problems: list[str] = []
+    for rel in GENERATED:
+        path = repo / rel
+        if not path.is_file():
+            problems.append(f"登记的生成文件不存在:{rel}")
+            continue
+        head = path.read_text(encoding="utf-8", errors="replace")[:800]
+        if GENERATED_MARKER not in head:
+            problems.append(
+                f"登记的生成文件的文件头没有生成标记"
+                f"「{GENERATED_MARKER}」:{rel}(手改过,或已不是生成文件)")
+    return problems
+
+
+def _counts(findings: list[dict], repo: Path | None = None) -> Counter:
+    """ruff 的 JSON 发现 → {仓库相对路径: 发现数},生成文件不计。"""
+    root = (REPO if repo is None else repo).resolve()
+    counts: Counter = Counter()
+    for finding in findings:
+        path = Path(finding["filename"]).resolve().relative_to(root).as_posix()
+        if path not in GENERATED:
+            counts[path] += 1
+    return counts
+
+
 def collect() -> Counter:
     """{仓库相对路径: 发现数}。"""
     out = subprocess.run(
@@ -59,11 +103,7 @@ def collect() -> Counter:
         cwd=REPO, capture_output=True, text=True, encoding="utf-8", check=False)
     if out.returncode not in (0, 1):          # 1 = 有发现;其余是 ruff 自己出错
         raise SystemExit("ruff 没有给出结果:" + (out.stderr or "").strip()[-2000:])
-    counts: Counter = Counter()
-    for finding in json.loads(out.stdout or "[]"):
-        path = Path(finding["filename"]).resolve().relative_to(REPO).as_posix()
-        counts[path] += 1
-    return counts
+    return _counts(json.loads(out.stdout or "[]"))
 
 
 def compare(base: dict[str, int], cur: Counter) -> tuple[list, list]:
@@ -87,6 +127,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     version = ruff_version()
+    problems = generated_problems()
+    for line in problems:
+        print(f"  {line}", file=sys.stderr)
+    if problems:
+        print("GENERATED 登记的生成文件自检不过:见上。", file=sys.stderr)
+        return 1
     cur = collect()
     if args.update:
         # 显式 LF:Windows 上缺省按平台换行写,工作区与索引不一致
@@ -95,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
              "files": dict(sorted(cur.items()))}, ensure_ascii=False,
             indent=2) + "\n", encoding="utf-8", newline="\n")
         print(f"基线已写入 {BASELINE.relative_to(REPO).as_posix()}:"
-              f"ruff {version},{len(cur)} 个文件,{sum(cur.values())} 条")
+              f"ruff {version},{len(cur)} 个文件,{sum(cur.values())} 条"
+              f"(另有 {len(GENERATED)} 个生成文件不计)")
         return 0
 
     if not BASELINE.exists():
@@ -114,7 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     worse, better = compare(base, cur)
     total_base, total_cur = sum(base.values()), sum(cur.values())
     print(f"ruff {version}:基线 {total_base} 条 / 当前 {total_cur} 条"
-          f"({total_cur - total_base:+d}),涉及 {len(cur)} 个文件")
+          f"({total_cur - total_base:+d}),涉及 {len(cur)} 个文件;"
+          f"{len(GENERATED)} 个生成文件不计")
     for path, n in cur.most_common(args.top):
         print(f"  {n:>4}  {path}")
     for path, b, c in worse:

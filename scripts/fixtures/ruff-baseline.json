@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 3077,
+  "total": 2871,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -142,7 +142,6 @@
     "src/gimbal-platform/backend/app/routers/users.py": 2,
     "src/gimbal-platform/backend/app/routers/webhook_deliveries.py": 2,
     "src/gimbal-platform/backend/app/schemas/_debug_command.py": 3,
-    "src/gimbal-platform/backend/app/schemas/_m2.py": 103,
     "src/gimbal-platform/backend/app/schemas/auth.py": 1,
     "src/gimbal-platform/backend/app/schemas/carry.py": 3,
     "src/gimbal-platform/backend/app/schemas/constants.py": 2,
@@ -478,7 +477,6 @@
     "src/gimbal/scheduler/concurrency.py": 1,
     "src/gimbal/scheduler/plan.py": 18,
     "src/gimbal/schema/__init__.py": 4,
-    "src/gimbal/schema/_m2.py": 103,
     "src/gimbal/schema/debug.py": 4,
     "src/gimbal/schema/param_registry.py": 1,
     "src/gimbal/schema/plan.py": 8,
