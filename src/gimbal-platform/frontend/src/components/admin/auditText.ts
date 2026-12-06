@@ -65,6 +65,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'project.archived': '归档项目',
   'project.restored': '恢复项目',
   'project.default_switched': '切换默认私有空间',
+  'project.transferred': '转移私有空间',
   // 审计与通知词表(实现评审 E.5):以下动作后端早已发射,词表与前端
   // 标签此前都缺 —— 前后端对账由 __tests__/auditText.test.ts 把守
   'project.created': '新建项目',

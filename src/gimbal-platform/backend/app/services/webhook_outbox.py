@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 import httpx
 from loguru import logger
 from sqlalchemy import delete, or_, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
@@ -476,6 +477,27 @@ async def fail_pending_of_token(db: AsyncSession, token_id: int,
         conds.append(WebhookDelivery.event_type != exclude_event)
     res = await db.execute(
         sa_update(WebhookDelivery).where(*conds)
+        .values(status="failed", last_error=reason, next_retry_at=None))
+    return int(res.rowcount or 0)
+
+
+async def void_pending_of_subscriptions(db: AsyncSession, subscription_ids,
+                                        *, reason: str) -> int:
+    """按订阅作废未投递的回调行(私有空间转移用;**不提交**,随调用方的
+    事务)。范围是集成事件行里 ``subscription_id`` 落在这批订阅的 —— 不按
+    令牌:同一枚令牌可能还绑着原属主别的空间里的模板,那些行不受影响。
+
+    被投递线程领走、尚未回写的行此刻仍是 ``pending``:这里一并置 failed。
+    线程发送之后回写时看到行已不是 pending,不再覆盖、不再计次
+    (:func:`_writeback`)—— 这一条照常发出,库里记为已作废,之后不再重试。
+    返回作废行数。"""
+    ids = sorted({int(s) for s in subscription_ids})
+    if not ids:
+        return 0
+    res = await db.execute(
+        sa_update(WebhookDelivery).where(
+            WebhookDelivery.status == "pending",
+            WebhookDelivery.subscription_id.in_(ids))
         .values(status="failed", last_error=reason, next_retry_at=None))
     return int(res.rowcount or 0)
 

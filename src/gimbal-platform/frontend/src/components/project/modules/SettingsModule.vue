@@ -1,7 +1,7 @@
 <!-- SettingsModule.vue — 项目设置模块(UPC M4 切片 11 模块表第 6 行;
      可见 = project_default_environment ∨ project_lifecycle 由 registry
      判定,public 全关 → 不可见)。收敛旧「配置」页签的默认环境部分 +
-     ProjectEditDialog(名称与描述)+ 归档与删除 + 默认空间。
+     ProjectEditDialog(名称与描述)+ 归档与删除 + 默认空间 + 转移空间。
 
      写面口径(切片 7 裁定):默认环境唯一写面 = PATCH
      /projects/{id}/settings(旧 PATCH 再带 defaultEnvironmentId 返回
@@ -10,7 +10,8 @@
      默认环境 = project_default_environment;改名/描述/归档 =
      project.update;恢复 = project.restore(表 C,仅归档态);删除 =
     project.delete;默认空间 = isDefault 资源事实 + 非默认时的「设为默认空间」
-    入口(资格 = project.update,与 set-default 端点同键)。 -->
+    入口(资格 = project.update,与 set-default 端点同键);转移空间 =
+    project.transfer(表 C,仅私有空间属主,仅活跃)。 -->
 <template>
   <div class="set-panel" data-testid="prj-settings-panel">
     <!-- ① 默认环境(能力 = project_default_environment;Public 403 门
@@ -91,6 +92,43 @@
       </template>
     </section>
 
+    <!-- ⑤ 转移空间(仅私有空间;资格 = project.transfer,与端点同键;归档 / 删除
+         流程中不出必然失败的入口)。受让人取成员选择器 roster(在职、不含自己、
+         不含系统账号 —— 与端点的受让人校验同一口径);默认位与同名是端点判的
+         资源约束,照常出入口,失败文案原样给出 -->
+    <section v-if="canTransfer" class="set-section" data-testid="prj-settings-transfer">
+      <h2>转移空间</h2>
+      <p class="hint">
+        把整个私有空间转给另一名用户:里面的场景 / 场景集 / 报告定义 / 集成任务
+        一并归<b>受让人</b>所有;你在这些集成任务上的订阅会暂停、没投递的回调作废,
+        你本人此后不再能看到这个空间,也不能由你撤销。
+        <template v-if="isDefault">
+          这是你的<b>默认空间</b>:转移后默认位切到你的另一个活跃私有空间,
+          没有别的活跃空间时无法转移。
+        </template>
+        受让人名下不能有同名空间。
+      </p>
+      <div class="row">
+        <select
+          v-model="transfereeId" class="field-select" data-testid="prj-settings-transferee"
+          :disabled="transferring"
+        >
+          <option value="">选择受让人…</option>
+          <option v-for="u in roster" :key="u.id" :value="String(u.id)">
+            {{ u.display_name || u.username }}<template v-if="u.display_name">({{ u.username }})</template>
+          </option>
+        </select>
+        <button
+          type="button" class="danger-btn" data-testid="prj-settings-transfer-go"
+          :disabled="transfereeId === '' || transferring" @click="transferSpace"
+        >转移给 TA</button>
+      </div>
+      <p v-if="rosterLoaded && roster.length === 0" class="hint" data-testid="prj-settings-transfer-empty">
+        没有其他可以接收的用户。
+      </p>
+      <p v-if="transferError" class="err" data-testid="prj-settings-transfer-err">{{ transferError }}</p>
+    </section>
+
     <!-- 编辑项目信息(ProjectEditDialog;默认环境字段已随拆分移去 ①) -->
     <ProjectEditDialog
       :open="editOpen"
@@ -106,19 +144,23 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   archiveProject, deleteProject, getProject, getProjectSettings,
-  patchProjectSettings, restoreProject, setDefaultSpace, type ProjectOut,
+  patchProjectSettings, restoreProject, setDefaultSpace, transferPrivateSpace,
+  type ProjectOut,
 } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
+import { getRoster, type RosterItem } from '@/api/handoff'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
 import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'
 import type { ProjectContext } from '@/api/projects'
+import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 
 const props = defineProps<{ context: ProjectContext }>()
 const router = useRouter()
 const projectStore = useProjectStore()
+const authStore = useAuthStore()
 
 const projectId = computed(() => props.context.id)
 const perms = computed(() => props.context.effectivePermissions)
@@ -167,6 +209,49 @@ async function makeDefault(): Promise<void> {
     defaultError.value = String((e as Error)?.message ?? e)
   } finally {
     settingDefault.value = false
+  }
+}
+
+// ── ⑤ 转移空间:资格读 project.transfer(表 C,仅私有空间属主;端点同键);归档 /
+//    删除流程中不出入口。默认空间能不能转、名字会不会撞受让人,是端点判的资源
+//    约束(409 带文案)—— 这里照常出入口,失败原样给出 ──
+const canTransfer = computed(
+  () => props.context.kind === 'private' && props.context.status === 'active'
+    && perms.value['project.transfer'] === true)
+const roster = ref<RosterItem[]>([])
+const rosterLoaded = ref(false)
+const transfereeId = ref('')
+const transferring = ref(false)
+const transferError = ref('')
+
+async function transferSpace(): Promise<void> {
+  const who = roster.value.find((u) => String(u.id) === transfereeId.value)
+  if (!who) return
+  const label = who.display_name || who.username
+  const ok = await confirmAction(
+    `把私有空间「${props.context.name}」转移给 ${label}?空间里的内容一并归 TA 所有,`
+      + '你此后不再能看到它;这不能由你撤销。',
+    '转移私有空间',
+    { danger: true, confirmButtonText: '转移' },
+  )
+  if (!ok) return
+  transferError.value = ''
+  transferring.value = true
+  try {
+    await transferPrivateSpace(projectId.value, who.id)
+    toast.success(`私有空间已转移给 ${label}`)
+    // 原属主此刻已看不见这个空间:回项目页,清掉「最近项目」的记忆(侧栏不再
+    // 恢复它),并重取「我所在的项目」
+    await router.push('/projects')
+    projectStore.release()
+    void authStore.fetchMe()
+  } catch (e) {
+    // 404 not_found = 空间已不归我(比如并发的另一次转移先成了):与项目级
+    // 失效同一口径;其余(同名、默认位、并发撞上)是局部错误,留在区块里
+    projectStore.reportFailure(projectId.value, e, 'project')
+    transferError.value = String((e as Error)?.message ?? e)
+  } finally {
+    transferring.value = false
   }
 }
 const defaultEnvironmentId = computed(() => props.context.configuration.defaultEnvironmentId)
@@ -256,6 +341,12 @@ onMounted(() => {
   void refresh()
   if (envCap.value) {
     listEnvironments().then((rows) => { envs.value = rows }).catch(() => { envs.value = [] })
+  }
+  if (canTransfer.value) {
+    getRoster()
+      .then((r) => { roster.value = r.items })
+      .catch(() => { roster.value = [] })
+      .finally(() => { rosterLoaded.value = true })
   }
 })
 </script>

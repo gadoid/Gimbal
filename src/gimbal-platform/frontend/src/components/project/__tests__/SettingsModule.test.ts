@@ -19,8 +19,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SettingsModule from '@/components/project/modules/SettingsModule.vue'
 import * as projectsApi from '@/api/projects'
+import { getRoster } from '@/api/handoff'
+import { ApiError } from '@/api/httpError'
 import { toast } from '@/utils/toast'
 import { confirmAction } from '@/utils/confirmAction'
+import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import type { ProjectContext } from '@/api/projects'
 
@@ -31,10 +34,12 @@ vi.mock('@/api/projects', () => ({
   archiveProject: vi.fn(),
   restoreProject: vi.fn(),
   deleteProject: vi.fn(),
+  transferPrivateSpace: vi.fn(),
   // 项目仓库(stores/project)在模块加载时一并导入
   getProjectContext: vi.fn(),
   setDefaultSpace: vi.fn(),
 }))
+vi.mock('@/api/handoff', () => ({ getRoster: vi.fn() }))
 vi.mock('@/utils/confirmAction', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/confirmAction')>(),
   confirmAction: vi.fn(),
@@ -273,5 +278,186 @@ describe('SettingsModule — 私有空间的「设为默认空间」(§4)', () =
     // 失败后入口还在,可以重试
     expect(w.find('[data-testid="prj-settings-set-default"]').exists()).toBe(true)
     w.unmount()
+  })
+})
+
+describe('SettingsModule — 私有空间的「转移空间」(私有空间与协作项目补全 · 切片 2)', () => {
+  /** 属主名下一个可转移的私有空间:活跃、非默认;资格位 project.transfer 按用例给 */
+  const OWNER: Record<string, boolean> = {
+    ...READ_ONLY, 'project.update': true, 'project.transfer': true,
+  }
+  const spaceCtx = (over: Partial<ProjectContext> = {}): ProjectContext => ({
+    ...ctxOf('active', OWNER),
+    kind: 'private', name: '要转走的空间', isDefault: false, ...over,
+  })
+  /** 成员选择器 roster:在职、不含自己(接口保证);显示名可以空 */
+  const ROSTER = [
+    { id: 3, username: 'zhang', display_name: '张三' },
+    { id: 4, username: 'li', display_name: '' },
+  ]
+
+  /** 从项目页挂载(路由停在 /projects/8),成功后的跳转才看得出走了 */
+  async function mountSpace(context: ProjectContext) {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/projects', component: { template: '<div/>' } },
+        { path: '/projects/8', component: { template: '<div/>' } },
+      ],
+    })
+    await router.push('/projects/8')
+    await router.isReady()
+    const w = mount(SettingsModule, {
+      props: { context },
+      global: { plugins: [router], stubs: { ProjectEditDialog: true } },
+    })
+    await flushPromises()
+    return { w, router }
+  }
+
+  /** 仓库里项目 8 处于就绪态(成功后 release、404 后失效都落在它上面) */
+  async function bindStore() {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(spaceCtx())
+    const store = useProjectStore()
+    store.enter(8)
+    await vi.waitFor(() => expect(store.currentEntry?.state).toBe('ready'))
+    return store
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(projectsApi.getProject).mockResolvedValue({
+      id: 8, name: '要转走的空间', kind: 'private', status: 'active',
+    } as never)
+    vi.mocked(projectsApi.getProjectSettings).mockResolvedValue({
+      projectId: 8, defaultEnvironmentId: null, defaultEnvironmentName: null,
+    })
+    vi.mocked(getRoster).mockResolvedValue({ items: ROSTER })
+    vi.mocked(confirmAction).mockResolvedValue(true)
+  })
+
+  it('有资格的活跃私有空间:区块在,受让人下拉来自 roster;没选人时按钮禁用', async () => {
+    const { w } = await mountSpace(spaceCtx())
+    const section = w.find('[data-testid="prj-settings-transfer"]')
+    expect(section.exists()).toBe(true)
+    expect(getRoster).toHaveBeenCalledTimes(1)
+    expect(section.findAll('option').map((o) => o.text()))
+      .toEqual(['选择受让人…', '张三(zhang)', 'li'])
+    const go = w.find('[data-testid="prj-settings-transfer-go"]')
+    expect(go.attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('选人并确认:调转移接口;成功后回项目页、清掉最近项目、重取「我所在的项目」', async () => {
+    vi.mocked(projectsApi.transferPrivateSpace).mockResolvedValue(undefined)
+    const store = await bindStore()
+    const release = vi.spyOn(store, 'release')
+    const fetchMe = vi.spyOn(useAuthStore(), 'fetchMe')
+    const { w, router } = await mountSpace(spaceCtx())
+    await w.find('[data-testid="prj-settings-transferee"]').setValue('3')
+    const go = w.find('[data-testid="prj-settings-transfer-go"]')
+    expect(go.attributes('disabled')).toBeUndefined()
+    await go.trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    // 危险动作:确认文案点名空间与受让人
+    expect(String(vi.mocked(confirmAction).mock.calls[0]?.[0])).toContain('张三')
+    expect(projectsApi.transferPrivateSpace).toHaveBeenCalledTimes(1)
+    expect(projectsApi.transferPrivateSpace).toHaveBeenCalledWith(8, 3)
+    expect(toast.success).toHaveBeenCalledWith('私有空间已转移给 张三')
+    expect(w.find('[data-testid="prj-settings-transfer-err"]').exists()).toBe(false)
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/projects'))
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(fetchMe).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('取消确认:不调接口,人还选着', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const { w } = await mountSpace(spaceCtx())
+    await w.find('[data-testid="prj-settings-transferee"]').setValue('3')
+    await w.find('[data-testid="prj-settings-transfer-go"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.transferPrivateSpace).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    expect((w.find('[data-testid="prj-settings-transferee"]').element as HTMLSelectElement).value).toBe('3')
+    w.unmount()
+  })
+
+  it('端点拒绝(受让人名下已有同名空间):后端文案内联显示,不跳转、仓库不动,可重试', async () => {
+    vi.mocked(projectsApi.transferPrivateSpace).mockRejectedValue(
+      new ApiError(409, 'project_name_taken', '受让人名下已有同名的私有空间:要转走的空间'))
+    const store = await bindStore()
+    const release = vi.spyOn(store, 'release')
+    const { w, router } = await mountSpace(spaceCtx())
+    await w.find('[data-testid="prj-settings-transferee"]').setValue('3')
+    await w.find('[data-testid="prj-settings-transfer-go"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.transferPrivateSpace).toHaveBeenCalledWith(8, 3)
+    expect(w.find('[data-testid="prj-settings-transfer-err"]').text())
+      .toContain('受让人名下已有同名的私有空间')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(release).not.toHaveBeenCalled()
+    expect(store.currentEntry?.state).toBe('ready')
+    expect(router.currentRoute.value.path).toBe('/projects/8')
+    // 失败后入口还在、不再处于进行中,可以重试
+    const go = w.find('[data-testid="prj-settings-transfer-go"]')
+    expect(go.exists()).toBe(true)
+    expect(go.attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('端点 404(空间已不归我,比如并发的另一次转移先成了):按项目级失效上报', async () => {
+    vi.mocked(projectsApi.transferPrivateSpace).mockRejectedValue(
+      new ApiError(404, 'not_found', 'project not found: 8'))
+    const store = await bindStore()
+    const { w } = await mountSpace(spaceCtx())
+    await w.find('[data-testid="prj-settings-transferee"]').setValue('3')
+    await w.find('[data-testid="prj-settings-transfer-go"]').trigger('click')
+    await flushPromises()
+    expect(store.currentEntry?.state).toBe('error')
+    expect(store.currentEntry?.errorKind).toBe('project')
+    expect(toast.success).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('默认空间:区块照常在(能不能转由端点判),说明里点明默认位会切走', async () => {
+    const { w } = await mountSpace(spaceCtx({ isDefault: true }))
+    const section = w.find('[data-testid="prj-settings-transfer"]')
+    expect(section.exists()).toBe(true)
+    expect(section.text()).toContain('这是你的默认空间')
+    expect(w.find('[data-testid="prj-settings-transfer-go"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('协作项目、归档的私有空间、没有 project.transfer 位的私有空间:没有这一块,也不取 roster', async () => {
+    const normal = await mountSpace(ctxOf('active', OWNER))
+    expect(normal.w.find('[data-testid="prj-settings-transfer"]').exists()).toBe(false)
+    normal.w.unmount()
+    const archived = await mountSpace(spaceCtx({
+      status: 'archived', effectivePermissions: { ...READ_ONLY, 'project.restore': true, 'project.transfer': true },
+    }))
+    expect(archived.w.find('[data-testid="prj-settings-transfer"]').exists()).toBe(false)
+    archived.w.unmount()
+    const noBit = await mountSpace(spaceCtx({
+      effectivePermissions: { ...READ_ONLY, 'project.update': true },
+    }))
+    expect(noBit.w.find('[data-testid="prj-settings-transfer"]').exists()).toBe(false)
+    expect(getRoster).not.toHaveBeenCalled()
+    noBit.w.unmount()
+  })
+
+  it('roster 为空或取不到:提示没有可接收的用户,按钮保持禁用,不抛未处理异常', async () => {
+    vi.mocked(getRoster).mockResolvedValue({ items: [] })
+    const empty = await mountSpace(spaceCtx())
+    expect(empty.w.find('[data-testid="prj-settings-transfer-empty"]').exists()).toBe(true)
+    expect(empty.w.find('[data-testid="prj-settings-transfer-go"]').attributes('disabled')).toBeDefined()
+    empty.w.unmount()
+    vi.mocked(getRoster).mockRejectedValue(new Error('network'))
+    const failed = await mountSpace(spaceCtx())
+    expect(failed.w.find('[data-testid="prj-settings-transfer-empty"]').exists()).toBe(true)
+    expect(failed.w.find('[data-testid="prj-settings-transfer-go"]').attributes('disabled')).toBeDefined()
+    failed.w.unmount()
   })
 })

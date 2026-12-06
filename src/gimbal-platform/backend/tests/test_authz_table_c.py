@@ -58,8 +58,10 @@ def _yaml_none(key: str) -> str:
     return B.NONE if value == B.NONE else _NONE_ALIAS.get(value, value)
 
 
-def test_table_c_has_the_37_keys_of_the_plan():
-    assert len(B.TABLE_C) == 37
+def test_table_c_has_the_38_keys_of_the_plan():
+    # 37 键为 2026-12-04 定稿;project.transfer 随「私有空间与协作项目补全」
+    # 切片 2 加入(2026-12-06)
+    assert len(B.TABLE_C) == 38
     assert set(B.TABLE_C) == set(_YAML["table_c"])
 
 
@@ -271,7 +273,7 @@ def test_platform_admin_who_is_also_project_admin_can_delete_the_project():
 def test_private_space_owner():
     expected = {
         "project.read", "project.update", "project.settings", "project.archive",
-        "project.delete", "promotion.request",
+        "project.delete", "project.transfer", "promotion.request",
         "carry.read", "carry.write", "carry.batch.manage", "exec_config.manage",
         "content.create", "content.write", "content.delete", "content.publish",
         "content.unpublish",

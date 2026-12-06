@@ -214,6 +214,16 @@ async def is_cancel_requested(db, execution_id: int) -> bool:
     return bool(row.scalar())
 
 
+def withdraw_cancel_hint(execution_id: int) -> None:
+    """撤回一次没有提交成真的取消提示(镜像位随权威位一起回滚)。
+
+    :func:`request_cancel` 先写快速通道,权威位随后由调用方的事务落库;
+    事务回滚时权威位消失,提示却留在进程里 —— 同一进程里的在飞执行会被
+    误取消。在**自己的事务里**置取消位、而事务最终没提交的调用方,回滚
+    之后对那批执行逐个调这里(统一取消入口自带提交,用不到)。"""
+    _cancel_hint.discard(execution_id)
+
+
 def clear_cancel_hints() -> None:
     """清空本进程取消快速通道(测试隔离用)。
 

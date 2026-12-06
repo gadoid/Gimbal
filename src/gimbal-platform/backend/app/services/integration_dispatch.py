@@ -1841,12 +1841,31 @@ async def request_execution_cancel(
     返回 {cancel_requested, accepted, requeued, unknown_outcome}。
     对已签发 Execution 一律不写终态 —— 终态由 worker 消费实际结束写入。
     """
+    out = await request_execution_cancel_in_tx(
+        db, execution_id, source=source, snapshot=snapshot)
+    if out is None:              # 执行行不在:与修前同形,不提交、不叫醒
+        return {"cancel_requested": False, "accepted": False,
+                "requeued": False, "unknown_outcome": False}
+    await db.commit()
+    wake_cancellation()
+    return out
+
+
+async def request_execution_cancel_in_tx(
+    db, execution_id: int, *, source: str = "user",
+    snapshot: dict | None = None,
+) -> dict | None:
+    """:func:`request_execution_cancel` 的不提交核心(调用方的事务、调用方
+    提交、提交之后自己 :func:`wake_cancellation`)。私有空间转移要在同一
+    个事务里给一批执行置取消位 —— 走自带提交的入口会把转移事务里此前的
+    写入提前落库,失败时留半程状态。
+
+    执行行不在返回 ``None``;其余同 :func:`request_execution_cancel`。"""
     assert source in CANCEL_SOURCES, f"非法取消来源: {source}"
     live = await _eq.request_cancel(db, execution_id)
     ex = await db.get(Execution, execution_id, with_for_update=True)
     if ex is None:
-        return {"cancel_requested": False, "accepted": False,
-                "requeued": False, "unknown_outcome": False}
+        return None
     unknown_outcome = (ex.dispatch_state == "unknown"
                        and ex.dispatch_reason == "unknown_outcome")
     accepted = ex.dispatch_state == "accepted"
@@ -1868,15 +1887,13 @@ async def request_execution_cancel(
     # 同事务回队,由 worker 按键收口(只做判定与收口,不计上限)
     if (not live and not unknown_outcome and ex.launch_id
             and ex.status in (STATUS_QUEUED, STATUS_RUNNING)):
-            await db.execute(
-                update(ExecutionJob).where(
-                    ExecutionJob.execution_id == execution_id)
-                .values(status="queued", claimed_by=None, claimed_at=None,
-                        heartbeat_at=None,
-                        last_error="cancel requested; requeued"))
-            requeued = True
-    await db.commit()
-    wake_cancellation()
+        await db.execute(
+            update(ExecutionJob).where(
+                ExecutionJob.execution_id == execution_id)
+            .values(status="queued", claimed_by=None, claimed_at=None,
+                    heartbeat_at=None,
+                    last_error="cancel requested; requeued"))
+        requeued = True
     return {"cancel_requested": bool(live), "accepted": accepted,
             "requeued": requeued, "unknown_outcome": unknown_outcome}
 

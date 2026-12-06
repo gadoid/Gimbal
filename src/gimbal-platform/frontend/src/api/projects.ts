@@ -4,14 +4,15 @@ import http from './http'
 /** 项目角色:admin 项目管理员 / member 成员 / user 项目用户(M2b Q1,只读 + 执行) */
 export type ProjectRole = 'admin' | 'member' | 'user'
 
-/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 37 键是同一份
+/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 38 键是同一份
  *  登记(授权体系切片 1g:effectivePermissions 从旧的 10 键投影切到表 C;
- *  第 1 期出口补两个收缩档键:promotion.reject、integration.unbind)。
+ *  第 1 期出口补两个收缩档键:promotion.reject、integration.unbind;私有
+ *  空间与协作项目补全 · 切片 2 补 project.transfer)。
  *  写成联合类型:用了退役的旧键(如 project.member.manage)或键名写错,
  *  vue-tsc 编译期就红,不会静默读成 false。 */
 export type ProjectBehavior =
   | 'project.read' | 'project.update' | 'project.settings' | 'project.archive'
-  | 'project.restore' | 'project.delete'
+  | 'project.restore' | 'project.delete' | 'project.transfer'
   | 'member.read' | 'member.manage'
   | 'promotion.request' | 'promotion.approve' | 'promotion.reject'
   | 'token.read' | 'token.manage' | 'token.revoke' | 'token.hold'
@@ -200,6 +201,16 @@ export function archiveProject(id: number): Promise<ProjectOut> {
 /** 恢复为活跃(archived → active;同一生命周期面)。 */
 export function restoreProject(id: number): Promise<ProjectOut> {
   return http.post<ProjectOut>(`/projects/${id}/restore`).then((r) => r.data)
+}
+
+/** 私有空间转移(§4;表 C `project.transfer`,仅私有空间属主):空间整体换
+ *  属主,内容留在原地;原属主的订阅暂停、执行置取消位、未投递的回调作废、
+ *  在途的加入申请撤回。204 = 已转移,不回项目体 —— 原属主此刻已看不见这个
+ *  空间。端点自己的约束都带可读文案,界面原样给出:409 project_name_taken
+ *  (受让人名下已有同名空间)/ default_space_protected(转的是默认空间且没有
+ *  别的活跃空间)/ transfer_conflict(与另一笔操作撞上,重试即可)。 */
+export function transferPrivateSpace(id: number, toUserId: number): Promise<void> {
+  return http.post(`/projects/${id}/transfer`, { toUserId }).then(() => undefined)
 }
 
 // ── settings 聚合读写(切片 7 契约;§9 之外唯一增量契约)──────────

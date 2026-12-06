@@ -109,6 +109,7 @@ table_c:
   project.archive:                 {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 仅 active}
   project.restore:                 {private: ["o"], public: ["—"], normal: ["pad"], none: ["—"], life: 仅 archived}
   project.delete:                  {private: ["o"], public: ["—"], normal: ["pad ∧ ops.write"], none: ["—"], life: active 与 archived}
+  project.transfer:                {private: ["o"], public: ["—"], normal: ["—"], none: ["—"], life: 仅 active}   # 私有空间转移(2026-12-06,私有空间与协作项目补全 · 切片 2)
   member.read:                     {private: ["—"], public: ["—"], normal: ["mem"], none: ["—"], life: 读}
   member.manage:                   {private: ["—"], public: ["pa"], normal: ["pad"], none: ["—"], life: 扩张}   # 公共库的 pa 仅清理遗留行
   promotion.request:               {private: ["o"], public: ["—"], normal: ["con"], none: ["—"], life: 扩张}

@@ -4,7 +4,7 @@ import http from '@/api/http'
 import {
   listProjects, createProject, getProjectContext, addMember, patchMember,
   removeMember, transferMaintenance, platformizeTask, setDefaultSpace,
-  getDefaultPrivateSpaceId,
+  getDefaultPrivateSpaceId, transferPrivateSpace,
 } from '@/api/projects'
 
 vi.mock('@/api/http', () => ({
@@ -55,6 +55,13 @@ describe('api/projects', () => {
     const out = await setDefaultSpace(7)
     expect(mocked.post).toHaveBeenCalledWith('/projects/7/set-default')
     expect(out).toEqual({ id: 7, isDefault: true })
+  })
+
+  it('transferPrivateSpace → POST /projects/{id}/transfer {toUserId};204 不回项目体', async () => {
+    mocked.post.mockResolvedValue({})            // 204:没有响应体
+    const out = await transferPrivateSpace(7, 9)
+    expect(mocked.post).toHaveBeenCalledWith('/projects/7/transfer', { toUserId: 9 })
+    expect(out).toBeUndefined()
   })
 
   it('getDefaultPrivateSpaceId 每次现取、不缓存:默认位切换后拿到的是新的', async () => {

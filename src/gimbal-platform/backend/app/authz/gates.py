@@ -67,6 +67,7 @@ _DENIAL_HINTS: dict[str, str] = {
     "project.restore": "只有项目管理员可以恢复项目(私有空间为属主)",
     "project.delete": "只有项目管理员且具备技术运营权限(Admin+)可以删除项目"
                       "(私有空间为属主)",
+    "project.transfer": "只有私有空间属主可以把空间转移给他人",
     "member.manage": "只有项目管理员可以管理成员",
     "member.read": "只有项目成员可以查看成员列表",
     "credential.read": "只有项目成员可以查看项目凭证",

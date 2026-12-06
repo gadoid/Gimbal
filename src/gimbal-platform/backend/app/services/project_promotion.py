@@ -437,6 +437,34 @@ async def _promote_scenario(
     return out.meta.scenario_id
 
 
+async def _assert_source_still_held(db: AsyncSession, promo: ProjectPromotion) -> None:
+    """批准前复核:原件仍在申请人名下的私有空间里。
+
+    申请在途期间原件所在的私有空间可以转移给别人。转移会把已提交的
+    在途申请撤回,但与申请创建同一瞬间的转移,行锁拦不住;不复核的话,
+    批准会把**新属主**的私有内容复制进项目。不满足就请管理员驳回。"""
+    from .zone import my_private_projects
+
+    held = await my_private_projects(db, promo.applicant_id)
+    if promo.kind == "scenario":
+        row = (await db.execute(select(ComposerScenario).where(
+            ComposerScenario.scenario_id == promo.source_id))
+        ).scalar_one_or_none()
+    elif str(promo.source_id).isdigit():
+        row = (await db.execute(select(Suite).where(
+            Suite.id == int(promo.source_id)))).scalar_one_or_none()
+    else:
+        row = None
+    # 原件没了走各自的 source_deleted,这里只拦「还在、但所在的私有空间已不归
+    # 申请人」(空间转移后内容随空间换属主;私有空间里的内容恒属空间属主,
+    # 判空间归属即是判内容归属,不另写属主比较)
+    if row is not None and row.project_id not in held:
+        raise PromotionError(
+            409, "source_not_available",
+            "原件已不在申请人名下(所在的私有空间已转移),无法完成加入;"
+            "请驳回这条申请")
+
+
 async def execute_promotion_copy(
     db: AsyncSession, promo: ProjectPromotion,
     decisions: list[dict], *, approver,
@@ -460,6 +488,7 @@ async def execute_promotion_copy(
             updated_by_name=(approver.display_name or approver.username
                              if approver else f"user-{approver.id}"),
             scope=("project", promo.project_id))
+    await _assert_source_still_held(db, promo)
     if promo.kind == "scenario":
         src = (await db.execute(select(ComposerScenario).where(
             ComposerScenario.scenario_id == promo.source_id))

@@ -99,6 +99,7 @@ _SPEC: tuple[tuple[str, str, str, str, str, str], ...] = (
     ("project.archive",          "o",    "—",              "pad",               "—",                     "only_active"),
     ("project.restore",          "o",    "—",              "pad",               "—",                     "only_archived"),
     ("project.delete",           "o",    "—",              "pad ∧ ops.write",   "—",                     "active_and_archived"),
+    ("project.transfer",         "o",    "—",              "—",                 "—",                     "only_active"),
     # ── 授权 ──
     ("member.read",              "—",    "—",              "mem",               "—",                     "read"),
     ("member.manage",            "—",    "pa",             "pad",               "—",                     "expand"),

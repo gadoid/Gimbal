@@ -660,9 +660,13 @@ async def delete_user(
     当场清扫(case.json 含注入后明文凭证,不等 14 天周期)。
     """
     disposal = body.disposal if body is not None else "publicize"
-    target = (
-        await db.execute(select(User).where(User.id == user_id))
-    ).scalar_one_or_none()
+    # 先锁目标用户行(NO KEY UPDATE:挡这一行上的写入与删除,不挡别人引用
+    # 它的外键)。私有空间转移的加锁次序也从用户行起 —— 两边都先锁这一行,
+    # 删除用户不会拿着转移前的空间 / 模板清单往下处置,转移也不会把空间
+    # 交给一个正在消失的受让人。
+    target = (await db.execute(
+        select(User).where(User.id == user_id).with_for_update(key_share=True)
+    )).scalar_one_or_none()
     if target is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

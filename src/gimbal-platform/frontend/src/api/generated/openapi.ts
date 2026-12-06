@@ -1421,6 +1421,10 @@ export interface ProjectTokenCreateIn {
   ttlDays?: number
 }
 
+export interface ProjectTransferIn {
+  toUserId: number
+}
+
 export interface ReadIn {
   ids?: Array<number> | null
 }

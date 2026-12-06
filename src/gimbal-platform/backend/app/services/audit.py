@@ -83,6 +83,8 @@ AUDIT_ACTIONS = (
     "project.archived",             # 归档(active → archived,§13.1)
     "project.restored",             # 恢复归档(archived → active)
     "project.default_switched",     # 默认私有空间切换(§4)
+    "project.transferred",          # 私有空间转移给他人(§4;属主、内容、默认位
+                                    # 与运行面一并收口,严格审计同事务)
     # ── 审计与通知词表(实现评审 E.5):以下 19 个动作一直在发射,此前没
     # 登记 —— 审计页过滤 chip 里点选不到。词表与发射点的双向一致性由
     # tests/test_cleanup_n_audit_notification_vocab.py 对 app/ 源码求值把守──

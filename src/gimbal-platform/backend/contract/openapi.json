@@ -6999,6 +6999,20 @@
         "title": "ProjectTokenCreateIn",
         "type": "object"
       },
+      "ProjectTransferIn": {
+        "properties": {
+          "toUserId": {
+            "minimum": 1.0,
+            "title": "Touserid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "toUserId"
+        ],
+        "title": "ProjectTransferIn",
+        "type": "object"
+      },
       "ReadIn": {
         "properties": {
           "ids": {
@@ -23297,6 +23311,57 @@
         "summary": "Put Project Token Scope",
         "tags": [
           "project-tokens"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/transfer": {
+      "post": {
+        "description": "把私有空间整体转移给另一名用户(§4):空间里的内容留在原地,属主换成\n受让人;原属主的订阅暂停、执行置取消位、未投递的回调作废、在途的加入\n申请撤回;转出的是默认空间时先把默认位切到接替空间。\n\n门(表 C ``project.transfer``,只有私有空间属主):不可见 404(他人与\n平台 Admin+ 同)→ 协作项目 / 公共库 409 ``project_kind_not_transferable``\n→ 已归档、删除流程中 409 ``project_not_active``。\n\n端点自己的约束依次是:转的是默认空间且没有别的活跃空间 → 409\n``default_space_protected``;受让人名下已有同名空间 → 409\n``project_name_taken``(唯一索引是权威);受让人不存在、已停用、系统\n账号、本人 → 422 ``transfer_to_invalid``(锁用户行之后立刻判)。\n\n**一个事务**:服务里的每一步都只在本事务写,这里提交一次;任何一步失败\n整体回滚。取锁也在这个事务里:库层的死锁与序列化冲突、空间名唯一索引\n的竞态,不管落在取锁还是写入,一律映射为 409(``transfer_conflict`` /\n``project_name_taken``)。204 = 已转移 —— 不回项目体:原属主此刻已经\n看不见这个空间。",
+        "operationId": "transfer_project_api_projects__project_id__transfer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectTransferIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Transfer Project",
+        "tags": [
+          "projects"
         ]
       }
     },

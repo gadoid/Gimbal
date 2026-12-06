@@ -84,18 +84,11 @@ def _backoff(attempts: int) -> timedelta:
 # ── 入口(DELETE 路由事务内调用)────────────────────────────────
 
 
-async def switch_default_away(db: AsyncSession, proj: Project,
-                              actor: Any) -> Project | None:
-    """默认私有空间删除前置(§13.1:先原子切换默认项):把默认位切到
-    同主另一**活跃**私有空间(最早创建优先,确定性 —— 归档空间不可
-    为默认,与 set-default 同闸)。原子换序与 ``uq_projects_private_
-    default`` 部分唯一索引同 AC-01:先清旧、后置新,同一事务。
-
-    返回接替空间;无可接替(§4 每非系统用户须恰一默认,唯一空间不可
-    自证接替)返回 None,调用方 409 ``default_space_protected``。
-    切换审计随入口事务 strict 落账(调用方 commit)。"""
-    from .project_space import get_default_private_project
-    cand_id = (await db.execute(
+async def default_replacement_id(db: AsyncSession, proj: Project) -> int | None:
+    """默认位可以切到哪个空间:同主另一**活跃**、非默认的私有空间里 id
+    最小的(最早创建优先,确定性 —— 归档空间不可为默认,与 set-default
+    同闸)。只读;转移端点用它先判「有没有接替」再动任何行。"""
+    return (await db.execute(
         select(Project.id).where(
             Project.kind == Project.KIND_PRIVATE,
             Project.owner_id == proj.owner_id,
@@ -103,11 +96,32 @@ async def switch_default_away(db: AsyncSession, proj: Project,
             Project.status == Project.STATUS_ACTIVE,
             Project.is_default.is_(False))
         .order_by(Project.id).limit(1))).scalar_one_or_none()
+
+
+async def switch_default_away(db: AsyncSession, proj: Project,
+                              actor: Any, *, reason: str = "project_delete"
+                              ) -> Project | None:
+    """默认私有空间让位前置(§13.1:先原子切换默认项):把默认位切到
+    同主另一活跃私有空间(接替者怎么选见 :func:`default_replacement_id`)。
+    原子换序与 ``uq_projects_private_default`` 部分唯一索引同 AC-01:
+    先清旧、后置新,同一事务。
+
+    两步之间显式 flush:索引即时校验,而同一批 flush 里两行的 UPDATE
+    先后由 ORM 的脏集合迭代序决定(不是主键序)—— 接替空间的 id 可能
+    比正在让位的默认空间小(先建空间、后切默认),靠迭代序会撞唯一索引。
+
+    ``reason`` 写进审计(删除前置 = ``project_delete``;私有空间转移 =
+    ``space_transfer``)。返回接替空间;无可接替(§4 每非系统用户须恰一
+    默认,唯一空间不可自证接替)返回 None,调用方 409 ``default_space_
+    protected``。切换审计随入口事务 strict 落账(调用方 commit)。"""
+    from .project_space import get_default_private_project
+    cand_id = await default_replacement_id(db, proj)
     if cand_id is None:
         return None
     old = await get_default_private_project(db, proj.owner_id)
     if old is not None:
         old.is_default = False       # 先清旧(即时唯一索引,序敏感)
+        await db.flush()
     target = await db.get(Project, cand_id)
     target.is_default = True
     from ..models.permission import AuditLog  # 函数内取:测试注入面一致
@@ -117,7 +131,7 @@ async def switch_default_away(db: AsyncSession, proj: Project,
         action="project.default_switched", resource_type="project",
         resource_id=str(target.id),
         detail={"fromProjectId": proj.id, "toProjectId": target.id,
-                "reason": "project_delete"}))
+                "reason": reason}))
     return target
 
 

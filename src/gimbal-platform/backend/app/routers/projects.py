@@ -32,7 +32,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz import AuthzContext, project_behaviors, subject_of
@@ -47,6 +47,8 @@ from ..services.project_space import (
     count_valid_admins,
     create_private_space,
     dispose_private_containers,
+    lock_transfer_parties,
+    transfer_private_space,
 )
 from ._ownership import has_capability
 
@@ -847,6 +849,107 @@ async def set_default_space(
     await _audit(db, user, "project.default_switched", proj,
                  {"fromProjectId": old.id if old is not None else None})
     return await _project_out(db, user, proj)
+
+
+# ── 私有空间转移(§4:所有权由 owner_id 表达;属主在位时唯一的换属主入口)──
+class ProjectTransferIn(BaseModel):
+    # 受让人:须为在职、非系统用户,且不是本人(锁外锁内各判一次)
+    toUserId: int = Field(ge=1)
+
+
+def _not_transferable() -> dict[str, HTTPException]:
+    """只有私有空间可以转移:协作项目没有属主(资产属于项目本身,成员管理
+    另有入口),公共库是平台治理对象。与主体无关的资源约束,排在权限之前。"""
+    return {kind: HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "project_kind_not_transferable",
+                "message": "只有私有空间可以转移给他人(协作项目没有属主,"
+                           "公共库是平台治理对象)"})
+        for kind in (Project.KIND_PUBLIC, Project.KIND_NORMAL)}
+
+
+def _transfer_conflict() -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "transfer_conflict",
+                "message": "转移与另一笔操作撞上了(并发的切换默认 / 新建空间 /"
+                           "删除用户),没有留下任何改动;请重试"})
+
+
+def _is_deadlock_or_serialization(e: Exception) -> bool:
+    """数据库中止了这一笔:死锁(40P01)或序列化失败(40001)。"""
+    orig = getattr(e, "orig", None)
+    return getattr(orig, "sqlstate", None) in ("40P01", "40001")
+
+
+@router.post("/{project_id}/transfer", status_code=status.HTTP_204_NO_CONTENT)
+async def transfer_project(
+    user: CurrentUser, db: DbSession, project_id: int, body: ProjectTransferIn,
+) -> None:
+    """把私有空间整体转移给另一名用户(§4):空间里的内容留在原地,属主换成
+    受让人;原属主的订阅暂停、执行置取消位、未投递的回调作废、在途的加入
+    申请撤回;转出的是默认空间时先把默认位切到接替空间。
+
+    门(表 C ``project.transfer``,只有私有空间属主):不可见 404(他人与
+    平台 Admin+ 同)→ 协作项目 / 公共库 409 ``project_kind_not_transferable``
+    → 已归档、删除流程中 409 ``project_not_active``。
+
+    端点自己的约束依次是:转的是默认空间且没有别的活跃空间 → 409
+    ``default_space_protected``;受让人名下已有同名空间 → 409
+    ``project_name_taken``(唯一索引是权威);受让人不存在、已停用、系统
+    账号、本人 → 422 ``transfer_to_invalid``(锁用户行之后立刻判)。
+
+    **一个事务**:服务里的每一步都只在本事务写,这里提交一次;任何一步失败
+    整体回滚。取锁也在这个事务里:库层的死锁与序列化冲突、空间名唯一索引
+    的竞态,不管落在取锁还是写入,一律映射为 409(``transfer_conflict`` /
+    ``project_name_taken``)。204 = 已转移 —— 不回项目体:原属主此刻已经
+    看不见这个空间。"""
+    # 函数内取:调度 / 队列模块重,路由模块不在导入期依赖它们
+    from ..services.execution_queue import withdraw_cancel_hint
+    from ..services.integration_dispatch import wake_cancellation
+
+    proj = await require_project(db, user, project_id, "project.transfer",
+                                 closed=_not_transferable())
+    name = ""
+    summary: dict | None = None
+    committed = False
+    try:
+        # 加锁次序:两边的用户行 → 属主的全部私有空间行(锁内复查受让人)→
+        # 写锁内重验(锁内重读属主与状态);之后才是端点自己的约束与写入
+        target = await lock_transfer_parties(db, proj, user, body.toUserId)
+        await lock_project_write(db, user, proj, "project.transfer")   # R3-7 写点重验
+        name = proj.name            # 回滚后实例失效:文案要用的值在锁内先取
+        summary = await transfer_private_space(db, proj, user, target)
+        await db.commit()
+        committed = True
+    except HTTPException:
+        await db.rollback()         # 端点自己的约束:没有提交,锁随事务释放
+        raise
+    except IntegrityError as e:
+        await db.rollback()
+        if "uq_projects_name_private" in str(getattr(e, "orig", None) or e):
+            # 受让人并发新建了同名空间(他那一侧不受转移的锁管):索引是权威
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "project_name_taken",
+                        "message": f"受让人名下已有同名的私有空间:{name}"}
+            ) from e
+        raise _transfer_conflict() from e
+    except DBAPIError as e:
+        await db.rollback()
+        if not _is_deadlock_or_serialization(e):
+            raise
+        raise _transfer_conflict() from e
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        # 没提交成真:取消提示(先于提交写进进程的快速通道)随权威位一起撤回
+        if not committed and summary is not None:
+            for ex_id in summary["openExecutionIds"]:
+                withdraw_cancel_hint(ex_id)
+    if committed and summary is not None and summary["openExecutionIds"]:
+        wake_cancellation()
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

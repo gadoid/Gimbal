@@ -176,6 +176,13 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("set_default", "POST", "/set-default", "project.update",
              closed={"public": (409, "default_space_private_only"),
                      "normal": (409, "default_space_private_only")}),
+    # 私有空间转移(私有空间与协作项目补全 · 切片 2):只有私有空间属主。
+    # 探针的受让人不存在 → 过了门在端点自己的约束处 422(先于默认空间保护闸)
+    Endpoint("transfer", "POST", "/transfer", "project.transfer",
+             {"toUserId": 999999},
+             closed={"public": (409, "project_kind_not_transferable"),
+                     "normal": (409, "project_kind_not_transferable")},
+             passes=(422, "transfer_to_invalid")),
     Endpoint("delete", "DELETE", "", "project.delete",
              closed={"public": _PUBLIC_PROTECTED}),
     # 成员列表读 member.read(第 1 期出口补上 1g 漏掉的后端一半;前端页签已在
