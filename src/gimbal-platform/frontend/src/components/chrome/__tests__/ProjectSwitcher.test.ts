@@ -44,8 +44,8 @@ async function mountSwitcher(path = '/projects/18/scenarios', isAdmin = true) {
 describe('ProjectSwitcher', () => {
   beforeEach(() => {
     localStorage.clear()
-    usePinnedProjects().ids.value = []
     setActivePinia(createPinia())
+    usePinnedProjects().ids.value = []
     vi.mocked(listMemberProjects).mockResolvedValue([
       { id: 18, name: '默认空间', kind: 'private', isDefault: true },
       { id: 19, name: '备用空间', kind: 'private', isDefault: false },
@@ -314,7 +314,8 @@ describe('ProjectSwitcher', () => {
     await star.trigger('click')
     expect(usePinnedProjects().ids.value).toEqual([18])
     expect(star.attributes('aria-pressed')).toBe('true')
-    expect(JSON.parse(localStorage.getItem('chrome.pinned-projects:v1')!)).toEqual([18])
+    // 钉住列表按账号存:落在当前登录账号(alice)自己的键下
+    expect(JSON.parse(localStorage.getItem('chrome.pinned-projects:v1:alice')!)).toEqual([18])
     await star.trigger('click')
     expect(usePinnedProjects().ids.value).toEqual([])
     expect(star.attributes('aria-pressed')).toBe('false')

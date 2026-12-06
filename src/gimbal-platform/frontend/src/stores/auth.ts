@@ -151,10 +151,19 @@ export const useAuthStore = defineStore('auth', () => {
     if (status.value === 'guest' && !accessToken.value) return
     accessToken.value = ''
     refreshToken.value = ''
+    // status 先翻 guest、再清用户(setUser 是反过来的先用户后 status,两边
+    // 合起来:「已登录却没有用户名」在任何时刻都观察不到)。按身份绑定的
+    // 数据(钉住的项目、项目名表、项目 context)以「status === 'guest' ? ''
+    // : 用户名」为键 —— 反过来写,它们会看见一拍「已登录但没有用户名」,
+    // 当成一个新身份,带着刚清空的令牌去发请求:吃一个 401,再走一遍
+    // 清会话 + 跳登录页。
+    status.value = 'guest'
     currentUser.value = null
     capabilities.value = []
+    // 「我所在的项目」跟着身份走:退出 / 换账号后不留给下一个人
+    // (此前只等下一次 /auth/me 回填,中间这一段读得到上一个账号的)
+    projects.value = []
     mustChangePassword.value = false
-    status.value = 'guest'
   }
 
   /**

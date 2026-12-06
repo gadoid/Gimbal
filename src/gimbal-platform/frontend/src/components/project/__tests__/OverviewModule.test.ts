@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import OverviewModule from '@/components/project/modules/OverviewModule.vue'
 import * as execApi from '@/api/executions'
@@ -82,7 +83,8 @@ async function mountModule(): Promise<VueWrapper> {
   await router.isReady()
   wrapper = mount(OverviewModule, {
     props: { context: ctx() },
-    global: { plugins: [router] },
+    // pinia:收藏 ☆ 走 usePinnedProjects(钉住列表按账号存,读 auth store)
+    global: { plugins: [router, createPinia()] },
     attachTo: document.body,
   })
   await flushPromises()

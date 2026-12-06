@@ -5,6 +5,7 @@
  *     backend hiccup must not wipe stored tokens)
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { watch } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import * as authApi from '@/api/auth'
@@ -83,5 +84,38 @@ describe('auth store — fetchMe', () => {
 
     expect(out).toBeNull()
     expect(meSpy).not.toHaveBeenCalled()
+  })
+
+  it('退出登录 / 失效清会话时,「我所在的项目」一并清空(不留给下一个账号)', async () => {
+    const store = useAuthStore()
+    seedToken(store)
+    vi.spyOn(authApi, 'me').mockResolvedValue({
+      user: { id: 1, username: 'alice' },
+      projects: [{ id: 18, name: '默认空间', kind: 'private', role: 'owner' }],
+    } as never)
+    await store.fetchMe()
+    expect(store.projects.map((p) => p.id)).toEqual([18])
+
+    await store.logout()
+
+    expect(store.projects).toEqual([])
+    expect(store.currentUser).toBeNull()
+  })
+
+  it('clear():先翻游客、再清用户 —— 中间不出现「还没翻游客、用户已清空」(按身份绑定的数据会把它当成一个新身份,带着已清空的令牌去发请求)', () => {
+    const store = useAuthStore()
+    seedToken(store)
+    store.currentUser = { id: 1, username: 'alice' } as never
+    store.status = 'authenticated'
+    const seen: Array<[string, string | null]> = []
+    watch(
+      () => [store.status, store.currentUser?.username ?? null] as const,
+      ([s, u]) => { seen.push([s, u]) },
+      { flush: 'sync' },
+    )
+
+    store.clear()
+
+    expect(seen).toEqual([['guest', 'alice'], ['guest', null]])
   })
 })
