@@ -15,6 +15,7 @@ import router from '@/router'
 // 评审五轮 P2-7:错误形状单源上提 httpError.ts(零依赖可单测消费真实
 // 模块);此处转发导出,既有 ``from '@/api/http'`` 调用点不受影响。
 import { ApiError, httpStatusOf } from './httpError'
+import { loginLocation } from '@/utils/login-redirect'
 
 export { ApiError, httpStatusOf }
 export type { ApiErrorPayload } from './httpError'
@@ -132,6 +133,12 @@ http.interceptors.response.use(
     if (status === 401 && original && !original._retry && !isRefreshCall) {
       original._retry = true
       const auth = useAuthStore()
+      // 这次 401 是不是「结束了一个还在的会话」:处理它的时候令牌还在 = 是。
+      // 会话已经不在了(登出刚清、更早到的 401 已清)的 401 只是余波:不清
+      // (本就是空的)、不跳、不记回跳地址 —— 记下的会是上一个账号所在的
+      // 页面,换账号登录后就把人带回那儿。回跳带账号,只对当时那个账号生效。
+      const live = !!auth.accessToken
+      const owner = auth.currentUser?.username
       const fresh = await auth.refreshOnce()
       if (fresh) {
         original.headers = original.headers ?? {}
@@ -146,9 +153,8 @@ http.interceptors.response.use(
       } catch {
         // ignore
       }
-      const target = router.currentRoute.value.fullPath
-      if (router.currentRoute.value.path !== '/login') {
-        router.replace({ path: '/login', query: { redirect: target } })
+      if (live && router.currentRoute.value.path !== '/login') {
+        router.replace(loginLocation(router.currentRoute.value.fullPath, owner))
       }
     }
 

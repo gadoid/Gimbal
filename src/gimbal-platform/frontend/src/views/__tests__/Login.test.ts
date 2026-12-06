@@ -102,6 +102,32 @@ describe('Login — 提交流', () => {
     w.unmount()
   })
 
+  /** 登录成功后 store 里有了身份(真 login 会 setUser;这里的 spy 补上这一步) */
+  function spyLoginSettingUser() {
+    const auth = useAuthStore()
+    return vi.spyOn(auth, 'login').mockImplementation(async (username: string) => {
+      auth.currentUser = { id: 1, username, display_name: username } as never
+      return undefined as never
+    })
+  }
+
+  it('?redirect 带账号(会话中断时记的)且就是登录的账号 → 跳回中断前那一页', async () => {
+    const w = mountLogin({ redirect: '/projects/26/overview', redirect_for: 'alice' })
+    spyLoginSettingUser()
+    await fillAndSubmit(w, 'alice')
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/projects/26/overview'))
+    w.unmount()
+  })
+
+  it('?redirect 是另一个账号会话中断时记的 → 落 /home,不把人带回上一个账号的项目', async () => {
+    const w = mountLogin({ redirect: '/projects/26/overview', redirect_for: 'alice' })
+    spyLoginSettingUser()
+    await fillAndSubmit(w, 'bob')
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/home'))
+    expect(push).not.toHaveBeenCalledWith('/projects/26/overview')
+    w.unmount()
+  })
+
   it('登录失败 → 卡内错误条展示服务端消息(不 throw)', async () => {
     const w = mountLogin()
     const auth = useAuthStore()

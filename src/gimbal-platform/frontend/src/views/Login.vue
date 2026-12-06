@@ -96,6 +96,7 @@ import { Alert, AlertTitle } from '@/components/ui/alert'
 import { FormField, FormItem, FormLabel, FormControl, FormMessage } from '@/components/ui/form'
 import { useForm } from 'vee-validate'
 import { toast } from '@/utils/toast'
+import { resolveLoginRedirect } from '@/utils/login-redirect'
 import { useAuthStore } from '@/stores/auth'
 import AuthShell from '@/components/auth/AuthShell.vue'
 
@@ -128,8 +129,9 @@ const onSubmit = handleSubmit(async (values) => {
   try {
     await auth.login(values.username, values.password)
     toast.success('登录成功')
-    const redirect = (route.query.redirect as string) || '/home'
-    router.push(redirect)
+    // 回跳只对「会话中断时那个账号」生效:同机换一个人登录,落 /home,
+    // 不把他带回上一个账号所在的项目
+    router.push(resolveLoginRedirect(route.query, auth.currentUser?.username))
   } catch (e) {
     const msg = (e as { msg?: string; message?: string }).msg
       || (e as { message?: string }).message
