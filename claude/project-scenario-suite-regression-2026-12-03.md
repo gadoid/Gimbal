@@ -321,6 +321,8 @@
 | E3 | `useSuiteListView` 的 private / public 两个分桶 | 无界面消费者，可直接删 |
 | E4 | 旧路由 `/scenarios/mine` 等四条 + 两个 Redirect 组件 | 确认无外链后删（M7） |
 
+> 2026-12-06 核对：D6、D8、E3 在当前代码里已不存在（全局 `POST /scenarios/import(/precheck)` 只剩项目路由 `project_scoped.py`；`SuiteDetailOut` 的四个投影字段随授权切片 1g `e04437fc` 删除；`useSuiteListView` 无 private / public 分桶），状态列未及回刷；E4 的四条旧路由与两个 Redirect 组件仍在（`router/index.ts:27–37、255、262`）。
+
 **验证记录**：后端纯矩阵 17 + 端点一致性 11 + 项目导入 4 + 守卫 17 绿；前端 vue-tsc / eslint 零输出，vitest 198 文件 1843 通过；契约 `--check` 一致；ruff 新文件零偏差。真实 PG 全量回归结果见 §5.10。
 
 ### 5.10 真实 PG 全量回归（2026-12-03）

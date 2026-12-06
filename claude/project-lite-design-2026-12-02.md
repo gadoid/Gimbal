@@ -77,7 +77,7 @@ Suite 订阅切片（DP-10）为全项目唯一核心功能缺口，**独立并�
 | 尾巴 | 处置 |
 |---|---|
 | 公共项目行菜单显式只读（只留 查看 / 复制到我的 / 星标） | P3 行菜单改造同组件收口（⬜ 未动） |
-| 四个孤儿视图（ScenariosPublic / SuitesPublic / ScenariosMine / SuiteLibrary）+ 测试 | P3 顺手 `git rm`（⬜ 未动）。已核实自包含：四路径自 `08a47bdc` 起已改指 `PrivateProjectRedirect` / `PublicProjectRedirect`，视图组件零非测试引用，工作台卡链接经重定向有效、不必改去向；测试侧 `ScenariosMine.test.ts` / `ScenariosPublic.test.ts` 整删，`Suites.test.ts` 为混装（SuiteLibrary + SuiteManage + SuitesPublic）须拆出 SuiteManage 段保留 |
+| 四个孤儿视图（ScenariosPublic / SuitesPublic / ScenariosMine / SuiteLibrary）+ 测试 | P3 顺手 `git rm`（✅ `1e6a6836`，2026-12-03 P3 一期同批；ADR 0003 已登记）。已核实自包含：四路径自 `08a47bdc` 起已改指 `PrivateProjectRedirect` / `PublicProjectRedirect`，视图组件零非测试引用，工作台卡链接经重定向有效、不必改去向；测试侧 `ScenariosMine.test.ts` / `ScenariosPublic.test.ts` 整删，`Suites.test.ts` 为混装（SuiteLibrary + SuiteManage + SuitesPublic）须拆出 SuiteManage 段保留 |
 | `Projects.test.ts:355` 改新口径（上游漏改） | ✅ `3b9b031c`（2026-12-02，随全量 vitest 回绿提交） |
 
 ## 5. 待拍板（四项，均附推荐）
@@ -98,4 +98,4 @@ Suite 订阅切片（DP-10）为全项目唯一核心功能缺口，**独立并�
 
 ---
 
-*修订记录：2026-12-02 v1 —— 依用户「轻量、基础能力、留扩展」原则自全量稿裁出；四项待拍板未决；与用户对齐尾巴随整体改造处理（§4a）。2026-12-02 晚 v1.1 —— 进度回刷：P0/P1 落地登记（§头部、§2 批次表加状态列）、§4a 尾巴逐项核实（`Projects.test.ts:355` 已销，孤儿视图退役面核实为自包含）。2026-12-03 v1.2 —— 进度回刷：P2 落地（DP-06 概览首版随设计修订 V1.2 裁为「只接现有接线」，项目级执行记录改由「分析」组承接；DP-07 四项）与 P3 一期落地登记；DP-09 与 §4a 公共项目行菜单仍待做。*
+*修订记录：2026-12-02 v1 —— 依用户「轻量、基础能力、留扩展」原则自全量稿裁出；四项待拍板未决；与用户对齐尾巴随整体改造处理（§4a）。2026-12-02 晚 v1.1 —— 进度回刷：P0/P1 落地登记（§头部、§2 批次表加状态列）、§4a 尾巴逐项核实（`Projects.test.ts:355` 已销，孤儿视图退役面核实为自包含）。2026-12-03 v1.2 —— 进度回刷：P2 落地（DP-06 概览首版随设计修订 V1.2 裁为「只接现有接线」，项目级执行记录改由「分析」组承接；DP-07 四项）与 P3 一期落地登记；DP-09 与 §4a 公共项目行菜单仍待做。2026-12-06 v1.3 —— 核对回刷：四个孤儿视图已随 `1e6a6836` 删除（§4a）；DP-09、§4a 公共项目行菜单、DP-08 二期、DP-10、§5 四项待拍板的状态不变。*
