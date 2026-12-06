@@ -45,10 +45,14 @@ def racing_finish(monkeypatch) -> list[dict]:
 
 
 async def _wait_worker_idle(seen: list[dict]) -> None:
-    # 收尾在任务体之后才落;等 worker 把它跑完(_busy 出清)再读任务行
+    # 收尾在任务体之后才落;等 worker 把它跑完(_busy 出清)再读任务行。
+    # 「取消先于启动」那条路径在 worker 循环里直接收尾、不经过 _execute_job,
+    # 任务 id 从不进 _busy —— 只看 _busy,会在 _racing_finish 记下状态、还没记下
+    # 另一 worker 的 attempt 时就返回(缺 other_attempts 的偶发)。所以还要等
+    # 夹具把这一笔记完;夹具没跑到时仍由下面的 30 秒兜底。
     deadline = asyncio.get_running_loop().time() + 30.0
     while asyncio.get_running_loop().time() < deadline and (
-            not seen or eq._busy):
+            not seen or "other_attempts" not in seen[-1] or eq._busy):
         await asyncio.sleep(0.05)
 
 
