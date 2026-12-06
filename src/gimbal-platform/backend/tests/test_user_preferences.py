@@ -71,6 +71,13 @@ async def test_value_shape_validated(client: AsyncClient):
         ("pager.sizes", {"sizes": {"auths": 501}}),                       # 行数上界
         ("pager.sizes", {"sizes": {"auths": "20"}}),                      # 非整数
         ("pager.sizes", {"sizes": {f"p{i}": 20 for i in range(65)}}),     # 页面键超上限
+        ("projects.pinned", {"ids": list(range(1, 10))}),                 # 超上限(8)
+        ("projects.pinned", {"ids": [0]}),                                # 非正整数
+        ("projects.pinned", {"ids": [7, -1]}),                            # 负数
+        ("projects.pinned", {"ids": ["7"]}),                              # 非整数(宽松也不认)
+        ("projects.pinned", {"ids": [7.5]}),                              # 非整数
+        ("projects.pinned", {"ids": 7}),                                  # 非列表
+        ("projects.pinned", {"ids": [7], "sort": "asc"}),                 # 顶层未知字段
     ]
     for key, value in bad:
         r = await client.put(f"/api/me/preferences/{key}", headers=hdr, json={"value": value})
@@ -93,6 +100,35 @@ async def test_pager_sizes_roundtrip(client: AsyncClient):
         json={"value": {"sizes": {"auths": 20}}})
     assert r.status_code == 200
     assert await _get(client, hdr) == {"pager.sizes": {"sizes": {"auths": 20}}}
+
+
+async def test_pinned_projects_roundtrip(client: AsyncClient):
+    """顶栏钉住的项目走通用白名单键(2026-12-06):有序、整值覆盖、按人隔离。
+
+    顺序原样进出(前端按钉的先后排);后端不校项目是否存在、是否看得见
+    (读侧由前端回落「项目 #id」),只校形状。"""
+    hdr = await _mk(client, "pref_pins")
+    other = await _mk(client, "pref_pins_other")
+    ids = [18, 5, 7]
+    r = await client.put(
+        "/api/me/preferences/projects.pinned", headers=hdr,
+        json={"value": {"ids": ids}})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"key": "projects.pinned", "value": {"ids": ids}}
+    assert await _get(client, hdr) == {"projects.pinned": {"ids": ids}}
+    assert "projects.pinned" not in await _get(client, other)   # 不串到别人
+    # 整值覆盖:取消一个 = 换一份完整列表
+    r = await client.put(
+        "/api/me/preferences/projects.pinned", headers=hdr,
+        json={"value": {"ids": [5, 7]}})
+    assert r.status_code == 200
+    assert (await _get(client, hdr))["projects.pinned"] == {"ids": [5, 7]}
+    # 全部取消 = 存了空数组(有效值),与"从没存过"是两回事
+    r = await client.put(
+        "/api/me/preferences/projects.pinned", headers=hdr,
+        json={"value": {"ids": []}})
+    assert r.status_code == 200
+    assert await _get(client, hdr) == {"projects.pinned": {"ids": []}}
 
 
 async def test_identity_card_shape_roundtrip(client: AsyncClient):

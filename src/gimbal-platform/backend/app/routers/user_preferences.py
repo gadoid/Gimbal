@@ -59,6 +59,18 @@ class FollowsPinned(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ProjectsPinned(BaseModel):
+    """顶栏钉住的项目:有序项目 id,≤ 8(与前端 usePinnedProjects.PINNED_MAX
+    同值)。id 是否还存在、这个人还看不看得见由前端判(读侧回落「项目 #id」),
+    这里只管形状 —— 与本模块「只校形状与体积」的口径一致。空数组是有效值
+    (= 全部取消)。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[Annotated[StrictInt, Field(ge=1)]] = Field(
+        default_factory=list, max_length=8)
+
+
 class TimelineColors(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -127,6 +139,7 @@ class NotesPref(BaseModel):
 _MODELS: dict[str, type[BaseModel]] = {
     "workbench.layout": WorkbenchLayout,
     "follows.pinned": FollowsPinned,
+    "projects.pinned": ProjectsPinned,
     "timeline.colors": TimelineColors,
     "pager.sizes": PagerSizes,
     "identity.card": IdentityCardPref,
