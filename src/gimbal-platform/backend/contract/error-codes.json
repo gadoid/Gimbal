@@ -580,7 +580,7 @@
         ]
       ],
       "sites": [
-        "app/routers/user_preferences.py:182"
+        "app/routers/user_preferences.py:195"
       ],
       "statuses": [
         422
@@ -2197,7 +2197,7 @@
         ]
       ],
       "sites": [
-        "app/routers/user_preferences.py:191"
+        "app/routers/user_preferences.py:204"
       ],
       "statuses": [
         422
@@ -3610,7 +3610,7 @@
         ]
       ],
       "sites": [
-        "app/routers/user_preferences.py:174"
+        "app/routers/user_preferences.py:187"
       ],
       "statuses": [
         422
