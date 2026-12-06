@@ -3,16 +3,18 @@
 
 归档项目上 ``POST /projects/{id}/promotions``(直通复制与 pending 申请
 两条路径)与 ``POST /project-promotions/{id}/approve`` 一律 409
-``project_not_active``;驳回与撤回是收缩类动作(D6),不受状态门影响;
-析出分析是纯读,照旧可读。成员门 / 裁决门先于状态门:非成员 404、无权
-者 403,不拿项目状态当存在性 / 生命周期探针。
+``project_not_active``;驳回是收缩类动作(D6),归档后仍可驳回 —— 表 C 为它
+单列收缩档的 ``promotion.reject``,删除态管理面封闭时 409;撤回是申请人本人的
+事,不看项目;析出分析是纯读,照旧可读。成员门 / 裁决门先于状态门:非成员
+404、无权者 403,不拿项目状态当存在性 / 生命周期探针。
 """
 from __future__ import annotations
 
 from app.core import db as db_module
 from app.models.composer_scenario import ComposerScenario
+from app.models.project import Project
 from app.models.project_promotion import ProjectPromotion
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from .helpers import mk_normal_project, role_headers
 from .test_authz_s72_promotions import (
@@ -116,8 +118,57 @@ async def test_approve_promotion_on_archived_project_is_409(client):
                           headers=h_dev, json=decisions)
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["code"] == "behavior_forbidden"
-    # 收缩类不受状态门影响:驳回照常
+    # 收缩档的键在归档项目上不冻结:驳回照常(表 C ``promotion.reject``)
     r = await client.post(f"/api/project-promotions/{promo_id}/reject",
                           headers=h_adm, json={"reason": "项目已归档"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "rejected"
+
+
+async def _deleting_project_with_pending_promotion(client):
+    """可写成员发起加入、带冲突 → pending 申请;项目随后置为删除中(直写
+    状态,成员行留着 —— 删除管线是另一条路,这里只看门对状态的结论)。返回
+    (申请人头, 项目管理员头, 申请 id)。"""
+    h_dev = await role_headers(client, "cp8_dl_dev", role="user")
+    h_adm = await role_headers(client, "cp8_dl_adm", role="user")
+    pid = await mk_normal_project("cp8-flow-dl", {
+        "cp8_dl_adm": "admin", "cp8_dl_dev": "member"})
+    r = await client.post("/api/scenarios", headers=h_dev,
+                          json=_draft_with_carry("sc-cp8-flow-dl"))
+    assert r.status_code in (200, 201), r.text
+    await _put_source_space_cfg(client, h_dev, "fin",
+                                {"host": "prod", "token": "t1"})
+    await _put_carry(client, h_adm, "project", "fin",
+                     {"host": "prod-proj"}, project_id=pid)
+    r = await client.post(f"/api/projects/{pid}/promotions", headers=h_dev,
+                          json={"kind": "scenario",
+                                "sourceId": "sc-cp8-flow-dl"})
+    assert r.status_code == 201, r.text
+    assert r.json()["status"] == "pending"
+    async with db_module.SessionLocal() as s:
+        await s.execute(update(Project).where(
+            Project.id == pid).values(status=Project.STATUS_DELETING))
+        await s.commit()
+    return h_dev, h_adm, r.json()["promotionId"]
+
+
+async def test_reject_promotion_on_deleting_project_is_409(client):
+    """驳回是收缩档的键(表 C ``promotion.reject``):归档后仍可驳回,删除态
+    管理面封闭 → 409 ``project_not_active``,申请仍 pending。此前它走不看
+    生命周期的闸,删除中的项目上仍可裁决。资格步照判:申请人(非项目管理员)
+    403。"""
+    h_dev, h_adm, promo_id = await _deleting_project_with_pending_promotion(client)
+
+    r = await client.post(f"/api/project-promotions/{promo_id}/reject",
+                          headers=h_dev, json={"reason": "x"})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "behavior_forbidden"
+    r = await client.post(f"/api/project-promotions/{promo_id}/reject",
+                          headers=h_adm, json={"reason": "项目在删除"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "project_not_active"
+    async with db_module.SessionLocal() as s:
+        promo = await s.get(ProjectPromotion, promo_id)
+        assert promo.status == "pending"
+        await s.delete(promo)                              # 用完即删
+        await s.commit()

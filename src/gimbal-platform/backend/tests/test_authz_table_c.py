@@ -58,8 +58,8 @@ def _yaml_none(key: str) -> str:
     return B.NONE if value == B.NONE else _NONE_ALIAS.get(value, value)
 
 
-def test_table_c_has_the_35_keys_of_the_plan():
-    assert len(B.TABLE_C) == 35
+def test_table_c_has_the_37_keys_of_the_plan():
+    assert len(B.TABLE_C) == 37
     assert set(B.TABLE_C) == set(_YAML["table_c"])
 
 
@@ -206,20 +206,23 @@ def test_project_admin_in_active_normal_project():
     assert _true_keys(PAD, NORMAL) == {
         "project.read", "project.update", "project.settings", "project.archive",
         "member.read", "member.manage", "promotion.request", "promotion.approve",
+        "promotion.reject",
         "token.read", "token.manage", "token.revoke", "token.hold",
         "credential.read", "credential.manage",
         "carry.read", "carry.write", "carry.batch.manage", "exec_config.manage",
         "content.create", "content.write", "content.delete", "content.publish",
         "content.unpublish",
         "execute", "execution.cancel", "execution.delete",
-        "integration.create", "integration.manage", "integration.subscribe"}
+        "integration.create", "integration.manage", "integration.unbind",
+        "integration.subscribe"}
 
 
 def test_writer_in_active_normal_project():
     assert _true_keys(WRITER, NORMAL) == {
         "project.read", "member.read", "promotion.request", "credential.read",
         "carry.read", "content.create", "content.write", "content.delete",
-        "execute", "integration.create", "integration.manage", "integration.subscribe"}
+        "execute", "integration.create", "integration.manage", "integration.unbind",
+        "integration.subscribe"}
 
 
 def test_readonly_member_in_active_normal_project():
@@ -273,7 +276,8 @@ def test_private_space_owner():
         "content.create", "content.write", "content.delete", "content.publish",
         "content.unpublish",
         "execute", "execution.cancel", "execution.delete",
-        "integration.create", "integration.manage", "integration.subscribe",
+        "integration.create", "integration.manage", "integration.unbind",
+        "integration.subscribe",
         "integration.subscription.manage"}
     assert _true_keys(OWNER, PRIVATE) == expected
     # 外人(含平台 admin、超管)对私有空间没有任何行为
@@ -351,19 +355,47 @@ def test_every_profile_is_in_use_and_each_has_its_meaning():
     assert B.TABLE_C["project.delete"].life is B.Life.ACTIVE_AND_ARCHIVED
     assert {k for k, b in B.TABLE_C.items() if b.life is B.Life.SHRINK} == {
         "token.revoke", "token.holder.decline", "execution.cancel",
+        "promotion.reject", "integration.unbind",
         "integration.subscription.manage"}
+
+
+def test_shrink_keys_share_qualification_with_their_expand_siblings():
+    """成对拆开的键格值相同、只有生命周期档不同:批准 / 驳回都是项目管理员;
+    管理 / 只解绑集成模板资格相同。差一格就是顺手改了授权,先在这里红。"""
+    approve, reject = B.TABLE_C["promotion.approve"], B.TABLE_C["promotion.reject"]
+    assert approve.cells == reject.cells == {
+        Project.KIND_PRIVATE: (), Project.KIND_PUBLIC: (),
+        Project.KIND_NORMAL: (("pad",),)}
+    assert (approve.life, reject.life) == (B.Life.EXPAND, B.Life.SHRINK)
+    manage, unbind = B.TABLE_C["integration.manage"], B.TABLE_C["integration.unbind"]
+    assert manage.cells == unbind.cells
+    assert (manage.life, unbind.life) == (B.Life.EXPAND, B.Life.SHRINK)
+
+
+def test_public_library_unsubscribe_is_row_governed():
+    """公共库上退订是行级(遗留订阅的持有人退得掉):项目级闸无从判起,带了
+    ``row_ok`` 才放行;项目级投影里恒假,与「公共模板没有订阅这回事」不冲突。"""
+    public = B.ProjectScope(PUBLIC)
+    key = "integration.subscription.manage"
+    for who in (OUTSIDER, READER, OPS_NONMEMBER):
+        assert B.bound(key, who[0], public, who[1]) is B.Bound.ROW
+        assert key not in _true_keys(who, PUBLIC)
+        assert B.row_allowed(key, who[0], public, who[1], row_ok=False) is False
+        assert B.row_allowed(key, who[0], public, who[1], row_ok=True) is True
 
 
 def test_archived_project_keeps_reads_restore_and_shrink_actions_only():
     archived = _project(N, Project.KIND_NORMAL, status=Project.STATUS_ARCHIVED)
     assert _true_keys(PAD, archived) == {
         "project.read", "member.read", "token.read", "credential.read",
-        "carry.read", "project.restore", "token.revoke", "execution.cancel"}
+        "carry.read", "project.restore", "token.revoke", "execution.cancel",
+        "promotion.reject", "integration.unbind"}
     # 私有空间同理:扩张全冻,删除与收缩类可做
     assert _true_keys(OWNER, _project(P, Project.KIND_PRIVATE, owner=1,
                                       status=Project.STATUS_ARCHIVED)) == {
         "project.read", "carry.read", "project.restore", "project.delete",
-        "execution.cancel", "integration.subscription.manage"}
+        "execution.cancel", "integration.unbind",
+        "integration.subscription.manage"}
 
 
 @pytest.mark.parametrize("status", [Project.STATUS_DELETING, Project.STATUS_DELETE_FAILED])

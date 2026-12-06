@@ -18343,7 +18343,7 @@
     },
     "/api/project-promotions/{promo_id}/reject": {
       "post": {
-        "description": "驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台\nadmin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉\n等恢复后再处理(A3)。过门之后锁内重验(锁内只重验资格)。",
+        "description": "驳回(收缩动作):门 = ``promotion.reject``(项目管理员,与批准同资格;\n平台 admin 不旁路,D1;收缩档):归档项目上仍可驳回,把申请清掉等恢复\n后再处理(A3),删除态 409。过门之后锁内重验(角色与状态都在锁内重读)。",
         "operationId": "reject_promotion_api_project_promotions__promo_id__reject_post",
         "parameters": [
           {

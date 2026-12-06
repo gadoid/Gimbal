@@ -1,7 +1,7 @@
 """统一门(授权体系实现方案 §4.3):``require_project()``、
 ``permits()``、``require_qualified()`` 与 ``lock_project_write()``,以及写端点
-的两个入口 ``require_project_write()`` / ``require_qualified_write()``
-(过门之后立刻锁内重验;接入情况由 ``test_authz_write_lock_guard.py`` 盯着)。
+的入口 ``require_project_write()``(过门之后立刻锁内重验;接入情况由
+``test_authz_write_lock_guard.py`` 盯着)。
 
 端点层面的行为由 HTTP 特征网格钉住(``test_authz_gates_grid.py``:11 种
 身份 × 8 种容器状态,逐格对表 C)。这里钉门自己的机制 —— 网格够不到、
@@ -9,7 +9,9 @@
 
 * 顺序:容器不适用先于权限;能力门先于权限;权限先于生命周期;
 * 资格:``permits`` 只答权限步;``require_qualified`` 没有能力门与生命周期
-  两步,使用处有允许清单(只减不增);
+  两步,只给「按写键判资格的读面」用,使用处有允许清单(只减不增);
+* 收缩动作:表 C 给它单列收缩档的键,同样从 ``require_project_write`` 进,
+  归档不构成拒绝、删除态 409 —— 没有不看生命周期的写入口;
 * 三态:落进行级管辖即刻 ``ValueError``(方案 9.6),不静默放行也不静默
   拒绝;
 * 生命周期冻结的码:删除流程中的封闭优先于端点的专用码;
@@ -378,7 +380,7 @@ async def test_lock_rereads_status_committed_after_the_gate(client):
         await a.close()
 
 
-# ── 锁内重验的三个口径,与写端点的两个入口 ──────────────────────────
+# ── 锁内重验的三个口径,与写端点的入口 ──────────────────────────────
 
 async def _assert_row_locked(pid: int):
     """另一个会话对项目行 NOWAIT 加锁必须失败 —— 被测会话确实持有这把锁。
@@ -431,9 +433,11 @@ async def test_lock_uses_the_public_key_on_the_public_library(client):
         assert e.value.detail["behavior"] == "public.govern"
 
 
-async def test_lock_can_reverify_qualification_without_lifecycle(client):
-    """收缩动作只重验资格:过门后项目被归档,按键的扩张档锁内回 409;
-    ``lifecycle=False`` 时归档不构成拒绝(资格那一步照判)。"""
+async def test_lock_reverifies_lifecycle_by_the_key_profile(client):
+    """锁内重验的生命周期按键自己的档判:过门后项目被归档,扩张键
+    (``promotion.approve``)锁内回 409;收缩键(``promotion.reject``)归档不
+    构成拒绝,锁内照常过、照常持锁。没有「不看生命周期」的写入口 —— 收缩
+    动作从同一个入口进,差别只在键的档。"""
     await mk_user_with_space("gt_shrink")
     pid = await mk_normal_project("gt-shrink", {"gt_shrink": ProjectMember.ROLE_ADMIN})
     a, user, proj = await _gate_passed("gt_shrink", pid, "promotion.approve")
@@ -445,9 +449,24 @@ async def test_lock_can_reverify_qualification_without_lifecycle(client):
         with pytest.raises(HTTPException) as e:
             await lock_project_write(a, user, proj, "promotion.approve")
         assert _codes(e) == (409, "project_not_active")
-        await lock_project_write(a, user, proj, "promotion.approve", lifecycle=False)
+        await lock_project_write(a, user, proj, "promotion.reject")
+        await _assert_row_locked(pid)
     finally:
         await a.close()
+    # 删除态管理面封闭:收缩键也冻结,码不换成端点的专用码
+    b2, user, proj = await _gate_passed("gt_shrink", pid, "promotion.reject")
+    try:
+        async with db_module.SessionLocal() as c:
+            await c.execute(update(Project).where(
+                Project.id == pid).values(status=Project.STATUS_DELETING))
+            await c.commit()
+        with pytest.raises(HTTPException) as e:
+            await lock_project_write(
+                b2, user, proj, "promotion.reject",
+                frozen_as=lambda s: HTTPException(409, detail={"code": "specific"}))
+        assert _codes(e) == (409, "project_not_active")
+    finally:
+        await b2.close()
 
 
 async def test_write_entry_gates_then_holds_the_project_row_lock(client):
@@ -474,31 +493,46 @@ async def test_write_entry_gates_then_holds_the_project_row_lock(client):
         await _assert_row_not_locked(pid)
 
 
-async def test_qualified_write_entry_locks_and_still_checks_qualification(client):
-    """``require_qualified_write``:不看生命周期(归档项目上照常过),资格照判
-    (只读成员 403),并且持有项目行的锁。"""
-    await mk_user_with_space("gt_qw")
-    await mk_user_with_space("gt_qw_reader")
-    pid = await mk_normal_project("gt-qualified-write", {
-        "gt_qw": ProjectMember.ROLE_ADMIN,
-        "gt_qw_reader": ProjectMember.ROLE_USER})
+async def test_shrink_key_write_entry_passes_on_archived_and_locks(client):
+    """收缩档的键从同一个写入口进:归档项目上照常过(扩张键在同一状态下
+    409),资格照判(只读成员 403),并且持有项目行的锁;删除态 409。"""
+    await mk_user_with_space("gt_shrink_w")
+    await mk_user_with_space("gt_shrink_reader")
+    pid = await mk_normal_project("gt-shrink-write", {
+        "gt_shrink_w": ProjectMember.ROLE_ADMIN,
+        "gt_shrink_reader": ProjectMember.ROLE_USER})
     async with db_module.SessionLocal() as b:
         await b.execute(update(Project).where(
             Project.id == pid).values(status=Project.STATUS_ARCHIVED))
         await b.commit()
     a = db_module.SessionLocal()
     try:
-        user = await a.get(User, await _uid("gt_qw"))
-        proj = await G.require_qualified_write(a, user, pid, "promotion.approve")
+        user = await a.get(User, await _uid("gt_shrink_w"))
+        with pytest.raises(HTTPException) as e:
+            await G.require_project_write(a, user, pid, "promotion.approve")
+        assert _codes(e) == (409, "project_not_active")
+        proj = await G.require_project_write(a, user, pid, "promotion.reject")
         assert proj.id == pid
         await _assert_row_locked(pid)
     finally:
         await a.close()
     async with db_module.SessionLocal() as db:
-        reader = await db.get(User, await _uid("gt_qw_reader"))
+        reader = await db.get(User, await _uid("gt_shrink_reader"))
         with pytest.raises(HTTPException) as e:
-            await G.require_qualified_write(db, reader, pid, "promotion.approve")
+            await G.require_project_write(db, reader, pid, "promotion.reject")
         assert _codes(e) == (403, "behavior_forbidden")
+        assert e.value.detail["behavior"] == "promotion.reject"
+        await _assert_row_not_locked(pid)
+        await db.execute(update(Project).where(
+            Project.id == pid).values(status=Project.STATUS_DELETING))
+        await db.commit()
+    async with db_module.SessionLocal() as db:
+        user = await db.get(User, await _uid("gt_shrink_w"))
+        # 删除管线第一步撤掉全部成员行;这里保留成员行,看的是门对「仍是
+        # 管理员」在删除态下的结论(与特征网格同一布景)
+        with pytest.raises(HTTPException) as e:
+            await G.require_project_write(db, user, pid, "promotion.reject")
+        assert _codes(e) == (409, "project_not_active")
 
 
 # ── 静态守卫:写端点不得漏掉锁内重验 ───────────────────────────────────
@@ -538,7 +572,7 @@ def test_every_project_write_endpoint_reverifies_inside_the_lock():
 
 
 _GATES = ("require_project", "require_qualified", "permits", "lock_project_write",
-          "require_project_write", "require_qualified_write")
+          "require_project_write")
 
 
 def _gate_keys(tree: ast.AST) -> set[str]:
@@ -608,34 +642,33 @@ def test_every_behavior_used_by_routers_has_a_denial_hint():
         used |= _gate_keys(ast.parse(py.read_text(encoding="utf-8")))
     # 守卫自检:字面量实参、「先赋值再传」、「经助手函数转发」三种写法都扫到了;
     # 经 _hide_missing 包一层的调用(按申请 id 寻址的端点)、传给 permits
-    # 分流用的键(列表 / 详情的「见全部」)也要扫到
+    # 分流用的键(列表 / 详情的「见全部」)、分支里各带字面量的键
+    # (_require_manage 的解绑)也要扫到
     assert {"project.update", "exec_config.manage", "token.revoke",
-            "promotion.request", "promotion.approve",
-            "carry.batch.manage"} <= used
+            "promotion.request", "promotion.approve", "promotion.reject",
+            "carry.batch.manage", "integration.unbind"} <= used
     missing = sorted(k for k in used if k not in G._DENIAL_HINTS)
     assert not missing, f"这些行为键的拒绝提示缺人话:{missing}"
 
 
-#: ``require_qualified`` 不看生命周期,只能用在登记过的端点(扩张动作一律走
-#: ``require_project``)。新增一处须随切片评审说明;键是 (文件, 所在函数)。
+#: ``require_qualified`` 不看生命周期,只能用在登记过的读面(写动作不论扩张
+#: 还是收缩,一律走 ``require_project_write``,生命周期按键的档判)。新增一处
+#: 须随切片评审说明;键是 (文件, 所在函数)。
 _QUALIFIED_SITES: set[tuple[str, str]] = {
     ("project_promotions.py", "analyze"),           # 析出分析:发起前的预览,不落库
-    ("project_promotions.py", "reject_promotion"),  # 驳回:收缩动作
     ("adaptations.py", "_require_batch_read"),       # Carry 批的读:按写键判资格
-    ("integration.py", "_require_manage"),          # 集成模板的「只解绑令牌」:收缩动作
 }
 
 
 def _qualified_sites(tree: ast.AST, rel: str) -> set[tuple[str, str]]:
-    """文件里调用 ``require_qualified``(含带锁的 ``require_qualified_write``)
-    的位置,记最内层的函数名。"""
+    """文件里调用 ``require_qualified`` 的位置,记最内层的函数名。"""
     sites: set[tuple[str, str]] = set()
 
     def visit(node: ast.AST, fn: str) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             fn = node.name
         elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-              and node.func.id in ("require_qualified", "require_qualified_write")):
+              and node.func.id == "require_qualified"):
             sites.add((rel, fn))
         for child in ast.iter_child_nodes(node):
             visit(child, fn)
@@ -645,8 +678,10 @@ def _qualified_sites(tree: ast.AST, rel: str) -> set[tuple[str, str]]:
 
 
 def test_qualified_gate_is_used_only_where_registered():
-    """不看生命周期的闸只许用在登记过的位置:按写键判资格的预览 / 读面,
-    与收缩动作。拿它做扩张动作(归档项目上仍能写)是绕开生命周期,即红。"""
+    """不看生命周期的闸只许用在登记过的位置:按写键判资格的预览 / 读面。
+    拿它做写动作是绕开生命周期,即红(收缩动作在表 C 里各有收缩档的键,
+    从 ``require_project_write`` 走)。"""
+    assert not hasattr(G, "require_qualified_write")   # 不看生命周期的写入口已删
     routers = Path(projects.__file__).parent
     found: set[tuple[str, str]] = set()
     for sub in (routers, routers.parent / "services"):

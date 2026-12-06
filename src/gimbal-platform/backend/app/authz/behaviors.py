@@ -104,6 +104,7 @@ _SPEC: tuple[tuple[str, str, str, str, str, str], ...] = (
     ("member.manage",            "—",    "pa",             "pad",               "—",                     "expand"),
     ("promotion.request",        "o",    "—",              "con",               "—",                     "expand"),
     ("promotion.approve",        "—",    "—",              "pad",               "—",                     "expand"),
+    ("promotion.reject",         "—",    "—",              "pad",               "—",                     "shrink"),
     # ── 秘密 ──
     ("token.read",               "—",    "—",              "pad",               "—",                     "read"),
     ("token.manage",             "—",    "—",              "pad",               "—",                     "expand"),
@@ -131,8 +132,9 @@ _SPEC: tuple[tuple[str, str, str, str, str, str], ...] = (
     # ── 集成 ──
     ("integration.create",       "o",    "row",            "con",               "—",                     "expand"),
     ("integration.manage",       "o",    "row",            "con",               "—",                     "expand"),
+    ("integration.unbind",       "o",    "row",            "con",               "—",                     "shrink"),
     ("integration.subscribe",    "o",    "—",              "mem",               "—",                     "expand"),
-    ("integration.subscription.manage", "o", "—",          "row",               "—",                     "shrink"),
+    ("integration.subscription.manage", "o", "row",       "row",               "—",                     "shrink"),
     # ── 平台 ──
     ("public.govern",            "—",    "pa",             "—",                 "—",                     "read"),
 )

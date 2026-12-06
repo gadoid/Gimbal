@@ -336,12 +336,12 @@ async def _seed_carry_batch(pid: int, operator: str) -> str:
 
 @pytest.mark.parametrize("face,status,key,body", [
     ("approve", "pending", "promotion.approve", {"decisions": []}),   # 空裁决:422
-    ("reject", "approved", "promotion.approve", {"reason": "wl"}),    # 非待裁决:409
+    ("reject", "approved", "promotion.reject", {"reason": "wl"}),     # 非待裁决:409
 ])
 async def test_promotion_decisions_lock_their_project(
         client, lock_log, face, status, key, body):
-    """裁决面:批准(扩张,看生命周期)与驳回(收缩,不看生命周期)都在过门之后
-    锁内重验;探针落在锁之后。驳回用一条非待裁决的申请 —— 真驳回会写审计与
+    """裁决面:批准与驳回各用自己的键(扩张档 / 收缩档),都在过门之后锁内
+    重验;探针落在锁之后。驳回用一条非待裁决的申请 —— 真驳回会写审计与
     通知,别的用例在数。"""
     from app.models.project_promotion import ProjectPromotion
 
@@ -496,12 +496,13 @@ _CONFIRM = {"triggerCron": "*/5 * * * *", "resultPolicy": "latest",
             "targetSystem": "", "outputMapping": {}, "stateMapping": {},
             "credentialSource": "personal", "schemeChoice": "default",
             "schemeId": None}
-_PUBLIC_FACES = ("platformize", "transfer")     # 只对公共模板成立的面
+#: 只对公共模板成立的面(操作者用平台 admin,公共库里没有成员角色)
+_PUBLIC_FACES = ("platformize", "transfer", "unsubscribe_public")
 
 #: (标签, 方法, 相对 /api/integration/tasks/{tid} 的路径, 请求体, 键)
 _TEMPLATE = [
     ("patch", "PATCH", "", {"triggerCron": "grid"}, "integration.manage"),
-    ("unbind", "PATCH", "", {"tokenId": None}, "integration.manage"),
+    ("unbind", "PATCH", "", {"tokenId": None}, "integration.unbind"),
     ("delete", "DELETE", "", None, "integration.manage"),
     ("platformize", "POST", "/platformize", None, "public.govern"),
     ("transfer", "POST", "/transfer", {"toUserId": 0}, "content.transfer"),
@@ -510,6 +511,9 @@ _TEMPLATE = [
      {"confirmation": _CONFIRM, "expectedFingerprint": "wl"},
      "integration.subscribe"),
     ("unsubscribe", "DELETE", "/subscription", None,
+     "integration.subscription.manage"),
+    # 公共库上退订是行级(表 C 那一格 = row):与自暂停同门同锁,锁在公共库上
+    ("unsubscribe_public", "DELETE", "/subscription", None,
      "integration.subscription.manage"),
     ("pause", "POST", "/subscription/pause", None,
      "integration.subscription.manage"),
@@ -528,7 +532,8 @@ async def _public_pid() -> int:
 async def test_template_write_endpoints_lock_their_project(
         client, lock_log, tag, method, path, body, key):
     """集成模板的写端点过门之后锁模板所在的项目、用自己的键;「只解绑令牌」
-    是收缩动作,锁内只重验资格。探针在锁之后才被挡下(或真做成)。
+    用收缩档的键(锁内重验的生命周期也按它的档判)。探针在锁之后才被挡下
+    (或真做成)。
 
     操作者用非属主的项目管理员:属主在建模板时被播了一条确认订阅,「立即
     执行」会真的跑起来;非属主停在「尚未订阅」,同样在锁之后。"""

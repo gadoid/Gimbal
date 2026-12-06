@@ -65,11 +65,14 @@
         </p>
         <p v-if="p.status === 'rejected' && p.note" class="reject-note">驳回理由:{{ p.note }}</p>
         <footer v-if="p.status === 'pending'" class="pc-ops">
-          <template v-if="canManage">
-            <button type="button" class="act-btn primary"
+          <!-- 批准与驳回各读各的键(表 C promotion.approve / promotion.reject):
+               同资格、生命周期档不同 —— 归档项目上批准冻结、驳回仍可做,
+               管理员只剩驳回一个入口 -->
+          <template v-if="canApprove || canReject">
+            <button v-if="canApprove" type="button" class="act-btn primary"
                     :data-testid="`promo-approve-${p.id}`"
                     @click="openApprove(p)">✓ 通过 (裁决)…</button>
-            <button type="button" class="act-btn danger"
+            <button v-if="canReject" type="button" class="act-btn danger"
                     :data-testid="`promo-reject-${p.id}`"
                     @click="openReject(p)">✕ 驳回</button>
           </template>
@@ -174,7 +177,9 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
 
-const props = defineProps<{ projectId: number; canManage: boolean }>()
+/** 批准位 = 表 C promotion.approve(扩张档),驳回位 = promotion.reject(收缩档);
+ *  两个位由父级(AccessModule)各读各的键传下来。 */
+const props = defineProps<{ projectId: number; canApprove: boolean; canReject: boolean }>()
 const auth = useAuthStore()
 
 const STATUS_LABEL: Record<string, string> = {

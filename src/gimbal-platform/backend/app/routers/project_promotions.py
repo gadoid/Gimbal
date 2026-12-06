@@ -13,9 +13,9 @@
 * 析出分析与发起:资格同 ``promotion.request``(普通项目的可写角色)。
   分析是预览,不落库,归档项目上仍可看;发起是扩张动作,归档起 409。
 * 列表:项目成员(``project.read``),项目管理员见全部,其余只见自己的。
-* 批准与驳回:资格同 ``promotion.approve``(项目管理员)。批准是扩张
-  动作,归档起 409;驳回是收缩动作,归档后仍可 —— 表 C 没有给驳回单列
-  键,所以它走不看生命周期的 ``require_qualified``。
+* 批准与驳回:资格相同(项目管理员),键与生命周期档分开 —— 批准走
+  ``promotion.approve``(扩张动作,归档起 409);驳回走 ``promotion.reject``
+  (收缩动作:归档后仍可驳回,删除态 409)。
 * 撤回:申请人本人,不看项目。
 * 平台 admin 不旁路(D1):非成员的平台 admin 看不到列表,也批准、驳回
   不了;以成员身份待在项目里但不是项目管理员时,与其余成员同。
@@ -40,7 +40,6 @@ from ..authz.gates import (
     require_project,
     require_project_write,
     require_qualified,
-    require_qualified_write,
 )
 from ..core.db import get_db
 from ..core.deps import CurrentUser
@@ -340,12 +339,12 @@ async def approve_promotion(
 async def reject_promotion(
     user: CurrentUser, db: DbSession, promo_id: int, body: RejectIn,
 ) -> dict:
-    """驳回(收缩动作):资格同 ``promotion.approve``(项目管理员;平台
-    admin 不旁路,D1),不看生命周期 —— 归档项目上仍可驳回,把申请清掉
-    等恢复后再处理(A3)。过门之后锁内重验(锁内只重验资格)。"""
+    """驳回(收缩动作):门 = ``promotion.reject``(项目管理员,与批准同资格;
+    平台 admin 不旁路,D1;收缩档):归档项目上仍可驳回,把申请清掉等恢复
+    后再处理(A3),删除态 409。过门之后锁内重验(角色与状态都在锁内重读)。"""
     promo = await _load_promo(db, promo_id)
     await _hide_missing(
-        require_qualified_write(db, user, promo.project_id, "promotion.approve"),
+        require_project_write(db, user, promo.project_id, "promotion.reject"),
         promo_id)
     # C9:行锁串行化裁决(同 approve 口径)
     await db.refresh(promo, with_for_update=True)

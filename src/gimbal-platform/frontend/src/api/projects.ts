@@ -4,15 +4,16 @@ import http from './http'
 /** 项目角色:admin 项目管理员 / member 成员 / user 项目用户(M2b Q1,只读 + 执行) */
 export type ProjectRole = 'admin' | 'member' | 'user'
 
-/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 35 键是同一份
- *  登记(授权体系切片 1g:effectivePermissions 从旧的 10 键投影切到表 C)。
+/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 37 键是同一份
+ *  登记(授权体系切片 1g:effectivePermissions 从旧的 10 键投影切到表 C;
+ *  第 1 期出口补两个收缩档键:promotion.reject、integration.unbind)。
  *  写成联合类型:用了退役的旧键(如 project.member.manage)或键名写错,
  *  vue-tsc 编译期就红,不会静默读成 false。 */
 export type ProjectBehavior =
   | 'project.read' | 'project.update' | 'project.settings' | 'project.archive'
   | 'project.restore' | 'project.delete'
   | 'member.read' | 'member.manage'
-  | 'promotion.request' | 'promotion.approve'
+  | 'promotion.request' | 'promotion.approve' | 'promotion.reject'
   | 'token.read' | 'token.manage' | 'token.revoke' | 'token.hold'
   | 'token.holder.decline'
   | 'credential.read' | 'credential.manage'
@@ -21,7 +22,8 @@ export type ProjectBehavior =
   | 'content.create' | 'content.write' | 'content.delete' | 'content.publish'
   | 'content.unpublish' | 'content.transfer'
   | 'execute' | 'execution.cancel' | 'execution.delete'
-  | 'integration.create' | 'integration.manage' | 'integration.subscribe'
+  | 'integration.create' | 'integration.manage' | 'integration.unbind'
+  | 'integration.subscribe'
   | 'integration.subscription.manage'
   | 'public.govern'
 

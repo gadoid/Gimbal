@@ -307,6 +307,48 @@ async def test_unbind_alone_still_checks_qualification_on_archived_project(clien
     assert (await _tpl(tid)).token_id is not None             # 没被解绑
 
 
+async def _template_with_bound_token(client, tag: str):
+    """项目里的一个模板,绑着一枚个人令牌;返回 (项目 id, 各身份的请求头, 模板 id,
+    令牌 id)。"""
+    pid, headers, tid = await _project_with_template(client, tag, owner="writer")
+    await _personal_token(client, await role_headers(client, f"if1_{tag}_tk"),
+                          f"if1-{tag}")
+    tok_id = await _token_row_id(f"if1-{tag}")
+    async with db_module.SessionLocal() as s:
+        tpl = await s.get(IntegrationTask, tid)
+        tpl.token_id = tok_id
+        await s.commit()
+    return pid, headers, tid, tok_id
+
+
+async def test_unbind_alone_works_on_archived_project(client):
+    """正向对照:归档项目上,有资格的人(可写角色)「只解绑」做成 —— 收缩档
+    的键在归档项目上不冻结(表 C ``integration.unbind``)。"""
+    pid, headers, tid, _tok = await _template_with_bound_token(client, "ub-ok")
+    await _set_status(pid, "archived")
+
+    got = await _outcome(await client.patch(
+        f"/api/integration/tasks/{tid}", headers=headers["writer"],
+        json={"tokenId": None}))
+
+    assert got == (200, None)
+    assert (await _tpl(tid)).token_id is None
+
+
+async def test_unbind_alone_is_closed_once_the_project_is_deleting(client):
+    """「只解绑」是收缩档:活动与归档可做,删除态 409 —— 管理面封闭对它同样
+    成立。此前它借写键的资格、走不看生命周期的闸,删除中的项目上仍可解绑。"""
+    pid, headers, tid, tok_id = await _template_with_bound_token(client, "ub-dl")
+    await _set_status(pid, "deleting")
+
+    got = await _outcome(await client.patch(
+        f"/api/integration/tasks/{tid}", headers=headers["writer"],
+        json={"tokenId": None}))
+
+    assert got == (409, "project_not_active")
+    assert (await _tpl(tid)).token_id == tok_id             # 没被解绑
+
+
 # ── 令牌面 ─────────────────────────────────────────────────────────
 
 async def _token_scenario_project(client, tag: str) -> tuple[int, dict[str, dict], str]:

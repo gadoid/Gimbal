@@ -113,6 +113,7 @@ table_c:
   member.manage:                   {private: ["—"], public: ["pa"], normal: ["pad"], none: ["—"], life: 扩张}   # 公共库的 pa 仅清理遗留行
   promotion.request:               {private: ["o"], public: ["—"], normal: ["con"], none: ["—"], life: 扩张}
   promotion.approve:               {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}   # D1
+  promotion.reject:                {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 收缩}   # 第 1 期出口裁定 3
   token.read:                      {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 读}
   token.manage:                    {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}   # D6
   token.revoke:                    {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 收缩}   # D6
@@ -135,8 +136,9 @@ table_c:
   execution.delete:                {private: ["o"], public: ["—"], normal: ["pad", "(mem ∧ row)"], none: ["row"], life: 扩张}   # D5
   integration.create:              {private: ["o"], public: ["row"], normal: ["con"], none: ["—"], life: 扩张}
   integration.manage:              {private: ["o"], public: ["row"], normal: ["con"], none: ["—"], life: 扩张}   # D4
+  integration.unbind:              {private: ["o"], public: ["row"], normal: ["con"], none: ["—"], life: 收缩}   # 第 1 期出口裁定 4
   integration.subscribe:           {private: ["o"], public: ["—"], normal: ["mem"], none: ["—"], life: 扩张}
-  integration.subscription.manage: {private: ["o"], public: ["—"], normal: ["row"], none: ["—"], life: 收缩}
+  integration.subscription.manage: {private: ["o"], public: ["row"], normal: ["row"], none: ["—"], life: 收缩}   # 第 1 期出口裁定 5
   public.govern:                   {private: ["—"], public: ["pa"], normal: ["—"], none: ["—"], life: 读}
 
 # 含平台角色的格(「键.容器」):恰为这几处 —— project.delete 普通项目列的

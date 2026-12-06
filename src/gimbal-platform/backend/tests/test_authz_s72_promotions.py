@@ -408,7 +408,8 @@ class TestApprovalFlow:
     async def test_decide_faces_are_project_admin_only(
             self, client: AsyncClient):
         """裁决面的资格 = 表 C ``promotion.approve``(项目管理员;平台 admin
-        不旁路,D1 —— 授权体系切片 1e):
+        不旁路,D1 —— 授权体系切片 1e);驳回走同资格、收缩档的
+        ``promotion.reject``,拒绝位各报各的键:
 
         * 列表:项目管理员见全部,其余成员只见自己的;非成员 404。
         * 详情:申请人本人与项目管理员可读;其余人与不存在同形 —— 状态码、
@@ -443,13 +444,14 @@ class TestApprovalFlow:
             r = await _promo_call(client, "get", promo_id, h)
             assert _not_found_shape(r) == _not_found_shape(ghost_r), r.text
         # 批准 / 驳回:没资格的成员 403;非成员(含平台 admin)与不存在同形
-        for suffix, payload in (("/approve", {"decisions": []}),
-                                ("/reject", {"reason": "探测"})):
+        for suffix, payload, behavior in (
+                ("/approve", {"decisions": []}, "promotion.approve"),
+                ("/reject", {"reason": "探测"}, "promotion.reject")):
             for h in (h_peer, h_m):
                 r = await _promo_call(client, "post", promo_id, h,
                                       suffix=suffix, payload=payload)
                 assert r.status_code == 403, r.text
-                assert r.json()["detail"]["behavior"] == "promotion.approve"
+                assert r.json()["detail"]["behavior"] == behavior
             ghost_r = await _promo_call(client, "post", ghost, h_x,
                                         suffix=suffix, payload=payload)
             assert ghost_r.status_code == 404, ghost_r.text

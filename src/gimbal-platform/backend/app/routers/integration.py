@@ -25,7 +25,6 @@ from ..authz.gates import (
     permits,
     require_project,
     require_project_write,
-    require_qualified_write,
 )
 from ..core.db import get_db
 from ..core.deps import CurrentUser, principal_or_user
@@ -83,8 +82,9 @@ def _tpl_frozen(project_status: str) -> HTTPException:
 async def _may_manage(db, user, tpl: IntegrationTask) -> bool:
     """有没有模板管理权的布尔形态(列表 / 详情 / 卡片的 ``canManage`` 投影):
     权限步(表 C ``integration.manage``)会放行,且公共库的行级那一段成立。
-    不看生命周期 —— 归档项目上按钮照旧显示,请求由门回 409(与改面切换前
-    一致;投影随生命周期冻结是切片 1g 的事)。"""
+    不看生命周期 —— 归档项目上改、删按钮照旧显示,请求由门回 409。冻结留到
+    第 2 期 2b 接行能力位时一并做:这个位在前端同时是「管理者 / 订阅者」的
+    分支依据(订阅、暂停、启动的入口靠它分流),单改会把分支一起改掉。"""
     if tpl.project_id is None:
         return False
     proj = await db.get(Project, tpl.project_id)
@@ -108,7 +108,8 @@ async def _require_manage(
     * 项目级上界 = 表 C ``integration.manage``:私有空间属主、普通项目
       可写角色(D4:属主不留特权)、公共库整格交给行级。改与删是扩张动作,
       归档 / 删除态 409。``shrink`` 给「只解绑令牌」用(停回调、实例暂停,
-      收缩动作,归档项目上照常可做),走不看生命周期的三步闸。
+      收缩动作):键换成 ``integration.unbind`` —— 格与 ``integration.manage``
+      相同,生命周期是收缩档,归档项目上照常可做,删除态 409。
     * 公共库的行级那一段紧随门后:表 B ``integration_template.write`` ——
       现任维护者,或平台模板 × Admin+(谓词 ``platform_admin``)。私有空间
       与普通项目的行级结论与项目级的格重合,门已经判过,不再判一遍。
@@ -116,9 +117,11 @@ async def _require_manage(
     if tpl.project_id is None or (
             principal.is_token and not _token_owns(principal, tpl)):
         raise _bad("not_found", "功能不存在", 404)
+    # 两个键各写成调用里的字面量:拒绝提示的守卫按字面量追踪传给门的键
     if shrink:
-        proj = await require_qualified_write(
-            db, principal, tpl.project_id, "integration.manage", row_ok=True)
+        proj = await require_project_write(
+            db, principal, tpl.project_id, "integration.unbind",
+            frozen_as=_tpl_frozen, row_ok=True)
     else:
         proj = await require_project_write(
             db, principal, tpl.project_id, "integration.manage",
@@ -174,7 +177,7 @@ async def _require_readable(
       ``integration.subscribe``(确认、启动:仅活动);收缩动作
       ``integration.subscription.manage``(退订、自暂停:收缩档,活动与归档
       可做、删除态冻结)。生命周期一律按键自己的档判,不走不看生命周期的
-      ``require_qualified`` —— 那是给表 C 还没单列收缩档的键用的。订阅面的
+      ``require_qualified`` —— 那只给「按写键判资格的读面」用。订阅面的
       行级那一段是「自己的订阅」,由随后的 ``_my_subscription`` 判,所以带
       ``row_ok``。
     * ``closed``:公共模板没有订阅这回事(AC-50),各端点自己的回答。
@@ -792,8 +795,9 @@ async def patch_task(
     # 管理门(切片 1f-①):令牌面只认本令牌注册的行(不满足 → 404);项目级
     # 上界 + 生命周期见 _require_manage。§4.1:被移出项目的属主对模板已不可
     # 见,凭已知 ID 修改 = 404(不泄露存在性),由门的可见性步回。
-    # 「只解绑」是收缩类(停回调、实例暂停):归档项目上照常可做,不看生命周期;
-    # 与其它字段同批的 PATCH 仍按扩张冻结整体 409(其余字段本就不落库)。
+    # 「只解绑」是收缩类(停回调、实例暂停):表 C integration.unbind,收缩档
+    # —— 归档项目上照常可做,删除态 409;与其它字段同批的 PATCH 仍按扩张
+    # 冻结整体 409(其余字段本就不落库)。
     unbind_only = ("tokenId" in body.model_fields_set
                    and not (body.model_fields_set - {"tokenId"}))
     await _require_manage(db, principal, tpl, shrink=unbind_only)
@@ -1730,12 +1734,10 @@ async def unsubscribe_task(
     tpl = await db.get(IntegrationTask, task_id)
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
-    proj = await _require_readable(db, user, tpl)   # 可见性:不可见与不存在同形
-    if proj.kind != Project.KIND_PUBLIC:
-        # 退订是收缩动作(表 C integration.subscription.manage):活动与归档可做,
-        # 删除态冻结。公共模板没有订阅这回事,无事可做(204),不判
-        await _require_writable(
-            db, user, tpl, key="integration.subscription.manage")
+    # 退订是收缩动作(表 C integration.subscription.manage:活动与归档可做,
+    # 删除态冻结),与自暂停同门同锁。公共库那一格是行级:公共模板早已不开
+    # 新订阅,只剩历史遗留的订阅行,持有人退得掉;没有订阅行无事可做(204)
+    await _require_writable(db, user, tpl, key="integration.subscription.manage")
     row = await integration_runner.get_subscription(db, tpl.id, user.id)
     if row is None:
         return          # 没有自己的订阅行:无事可做(幂等)

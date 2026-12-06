@@ -29,12 +29,13 @@
 写点的并发保护由 ``lock_project_write()`` 承担:沿用既有锁序(项目行 →
 成员行升序),锁内重读角色与状态,再过一遍权限与生命周期。写端点的入口是
 :func:`require_project_write`(过门之后立刻锁内重验,选项与 ``require_project``
-一一对应);不看生命周期的收缩动作用 :func:`require_qualified_write`。
+一一对应)。收缩动作同样从这里进:表 C 给它单列收缩档的键,生命周期按键
+自己的档判(活动与归档可做,删除态冻结)。
 
 两样配套,都不是完整的门::func:`permits` 只回答资格(权限步会不会放行,
 不抛错),给过了可见性门的读面按资格分流;:func:`require_qualified` 是去掉
-能力门与生命周期的三步闸,只给「按写键判资格的预览 / 读面」与收缩动作用,
-使用处有允许清单。扩张动作一律走 :func:`require_project`。
+能力门与生命周期的三步闸,只给「按写键判资格的预览 / 读面」用,使用处有
+允许清单。写动作(扩张与收缩)一律走 :func:`require_project`。
 
 本模块不经 ``app.authz`` 包级导出:它依赖 ``services.project_access``,
 而后续切片里 ``project_access`` 的投影要反过来读表 C —— 两头都从包级
@@ -82,10 +83,13 @@ _DENIAL_HINTS: dict[str, str] = {
     "public.govern": "公共库的这一面由技术运营(Admin+)维护",
     "promotion.request": "只有项目管理员和项目成员可以发起加入项目",
     "promotion.approve": "只有项目管理员可以裁决加入申请",
+    "promotion.reject": "只有项目管理员可以驳回加入申请",
     "carry.batch.manage": "只有项目管理员可以管理这个项目的 carry 批"
                           "(私有空间为属主;公共层为技术运营 Admin+)",
     "integration.manage": "只有项目里可写角色的成员可以管理这个项目的"
                           "集成模板(私有空间为属主;公共库为模板维护者)",
+    "integration.unbind": "只有项目里可写角色的成员可以解绑这个项目的"
+                          "集成模板上的令牌(私有空间为属主;公共库为模板维护者)",
     "integration.create": "只有项目里可写角色的成员可以在这个项目里新建"
                           "集成模板(私有空间为属主)",
     "integration.subscribe": "只有项目成员可以订阅、确认或启动这个项目的"
@@ -219,14 +223,15 @@ async def require_qualified(
 ) -> Project:
     """可见性 404 → 容器不适用 → 权限 403。不看能力门与生命周期。
 
-    给两类端点用,不拿它绕开生命周期做扩张动作:
+    给一类端点用,不拿它绕开生命周期做写动作:
 
     * **按写键判资格的读面 / 预览**:析出分析是发起加入前的预览,资格与
       发起相同(可写成员),但预览不落库,归档项目上仍可看;Carry 批的
       详情只有管得了这层 carry 的人读得到,读归档项目的批次不因此 409。
-    * **收缩动作**:表 C 还没给它单列「收缩」档的键 —— 加入申请的驳回,
-      资格同裁决键 ``promotion.approve``,归档后仍可驳回;集成模板的
-      「只解绑令牌」,资格同 ``integration.manage``,归档项目上照常可做。
+
+    收缩动作在表 C 里各有单列收缩档的键(``promotion.reject``、
+    ``integration.unbind``、``token.revoke``……),从 :func:`require_project_write`
+    走,生命周期按键自己的档判。
 
     ``row_ok`` 与 :func:`require_project` 同义(公共库的格是 ``row`` 的键,
     行级那一段另有负责时才放行)。
@@ -248,7 +253,6 @@ async def lock_project_write(
     target_user_id: int | None = None,
     frozen_as: Callable[[str], HTTPException] | None = None,
     row_ok: bool = False, public_key: str | None = None,
-    lifecycle: bool = True,
 ) -> None:
     """写点的锁内重验:先锁项目行,再按 ``user_id`` 升序锁操作者与目标
     成员行;锁内重读角色与状态,重新过权限与生命周期两步。
@@ -263,9 +267,8 @@ async def lock_project_write(
     只为角色类谓词(``mem`` / ``con`` / ``pad`` / ``pr``)给角色。
 
     ``row_ok`` 与 ``public_key`` 跟 :func:`require_project` 同义:锁内求值
-    的必须是门外那一次的同一个有效键、同一副行级口径。``lifecycle=False``
-    只重验资格、不看状态 —— 给不看生命周期的收缩动作用(与
-    :func:`require_qualified` 配对)。"""
+    的必须是门外那一次的同一个有效键、同一副行级口径。生命周期也按这个
+    键的档判 —— 收缩档的键在归档项目上不构成拒绝。"""
     who = _who(subject)
     await db.refresh(project, with_for_update=True)
     roles: dict[int, str] = {}
@@ -285,7 +288,7 @@ async def lock_project_write(
     _check_permission(effective, who, project, AuthzContext(
         project_roles=roles, private_project_ids=frozenset(), public_project_id=None),
         row_ok=row_ok)
-    if lifecycle and frozen(effective, project.status):
+    if frozen(effective, project.status):
         raise _frozen(project, frozen_as)
 
 
@@ -315,20 +318,4 @@ async def require_project_write(
     await lock_project_write(
         db, subject, proj, key, target_user_id=target_user_id,
         frozen_as=frozen_as, row_ok=row_ok, public_key=public_key)
-    return proj
-
-
-async def require_qualified_write(
-    db: AsyncSession, subject: Any, project_id: int, key: str, *,
-    closed: Mapping[str, HTTPException] | None = None,
-    row_ok: bool = False,
-) -> Project:
-    """:func:`require_qualified` + 锁内重验(只重验资格,不看生命周期)。
-    给收缩动作用:表 C 还没给它单列收缩档的键。与 ``require_qualified``
-    一样,使用处登记在 ``tests/test_authz_gates.py`` 的允许清单里
-    (只减不增)。"""
-    proj = await require_qualified(
-        db, subject, project_id, key, closed=closed, row_ok=row_ok)
-    await lock_project_write(
-        db, subject, proj, key, row_ok=row_ok, lifecycle=False)
     return proj

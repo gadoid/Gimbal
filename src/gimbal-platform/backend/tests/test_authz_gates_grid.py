@@ -18,7 +18,7 @@
 **沿革**。切片 1a–1g 收编期间,本文件是「旧契约 → 表 C」的等价性证据:先用
 ``AUTHZ_GRID_DUMP`` 录下旧契约、登记将变的格子,切换后重录,两份实测的差异必须
 恰好是登记过的那些。切片 1h 起等价性机制删除(录制、登记表、登记格的用例),
-留下这张一致性网 —— 106 个端点 × 8 种容器状态 × 11 个身份,约 8900 格。方案
+留下这张一致性网 —— 107 个端点 × 8 种容器状态 × 11 个身份,约 9000 格。方案
 §9.3 原定 1h 删掉整个文件;实现时盘点,1b / 1c / 1d 三片没有自己的专项测试
 文件,这里是它们唯一的接口层一致网,所以保留(台账 §3.67)。
 
@@ -117,7 +117,7 @@ class Endpoint:
     public_key: str | None = None
     #: 请求体里要换成每格唯一的串的占位(新建类探针会真建行,键不能撞)
     unique: str | None = None
-    #: 门不看生命周期:预览 / 读面与收缩动作走 require_qualified
+    #: 门不看生命周期:按写键判资格的预览 / 读面走 require_qualified
     qualified: bool = False
     #: 无资格与不存在同形(按行 id 寻址的端点不借行 id 探测项目的存在性)
     hidden: bool = False
@@ -344,7 +344,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     # (seed="pm";申请人 = joiner,不在被测身份里,所以走的都是「非申请人」那条
     # 路)。详情:无资格与不存在同形(404);批准 / 驳回:可见但无资格的成员
     # 403(成员本来就知道申请存在),项目不可见 404。批准带一项冲突、空裁决 → 过门后 422
-    # decisions_mismatch;驳回是收缩动作,不看生命周期 ──
+    # decisions_mismatch;驳回走收缩档的 promotion.reject:归档后仍可,删除态 409 ──
     Endpoint("pm_analyze", "POST", "/promotions/analyze", "promotion.request",
              {"kind": "scenario", "sourceId": "sc-grid-none"}, closed=_NO_JOIN,
              qualified=True, passes=_MISS),
@@ -359,8 +359,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              {"decisions": []}, seed="pm", closed=_NO_PROMOTIONS,
              query="/project-promotions/{pm}/approve",
              passes=(422, "decisions_mismatch")),
-    Endpoint("pm_reject", "POST", "", "promotion.approve", {"reason": "grid"},
-             seed="pm", closed=_NO_PROMOTIONS, qualified=True,
+    Endpoint("pm_reject", "POST", "", "promotion.reject", {"reason": "grid"},
+             seed="pm", closed=_NO_PROMOTIONS,
              query="/project-promotions/{pm}/reject"),
     # ── 切片 1e-②:Carry 批(适配中心,不在项目前缀下)。资格 = 表 C
     # carry.batch.manage,按批的作用域项目判:私有空间 = 属主、普通项目 = 项目
@@ -412,6 +412,11 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              passes=(422, "cron_invalid")),
     Endpoint("tp_delete", "DELETE", "", "integration.manage", seed="it", row=True,
              query="/integration/tasks/{it}", passes=(200, None)),
+    # 「只解绑令牌」:收缩档的 integration.unbind(格同 integration.manage;归档后
+    # 仍可,删除态 409)。造数的模板没绑令牌,过门之后停在 409 token_not_bound
+    Endpoint("tp_unbind", "PATCH", "", "integration.unbind", {"tokenId": None},
+             seed="it", row=True, query="/integration/tasks/{it}",
+             passes=(409, "token_not_bound")),
     Endpoint("tpp_patch", "PATCH", "", "integration.manage",
              {"triggerCron": "grid"}, seed="itp", row=True,
              query="/integration/tasks/{itp}", only=("U_active",),
@@ -424,8 +429,9 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     # 立即执行 / 确认订阅 / 启动是扩张动作 integration.subscribe(归档起 409);
     # 退订 / 自暂停是收缩动作 integration.subscription.manage(收缩档:活动与
     # 归档可做,删除态 409;行级 = 自己的订阅)。公共模板没有订阅这回事:立即
-    # 执行 / 确认订阅是各自的 409(登记为容器约束),退订无事可做 204,
-    # 暂停 / 启动是 404 subscription_not_found。
+    # 执行 / 确认订阅是各自的 409(登记为容器约束),暂停 / 启动是 404
+    # subscription_not_found;退订在公共库那一格是行级 —— 过门上锁,没有订阅行
+    # 无事可做(204),遗留订阅的持有人退得掉。
     # 造数同 seed="it"(场景 id 不存在):过门之后摘要 / 预览 / 确认 / fork(公共库)
     # 停在 404 scenario_not_found,立即执行停在 409 subscription_required,
     # 退订 / 暂停 / 启动停在 404 subscription_not_found,fork(非公共)停在
@@ -452,8 +458,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              passes=(404, "scenario_not_found")),
     Endpoint("tr_unsubscribe", "DELETE", "", "integration.subscription.manage",
              seed="it", row=True,
-             query="/integration/tasks/{it}/subscription",
-             closed={"public": (204, None)}, passes=(204, None)),
+             query="/integration/tasks/{it}/subscription", passes=(204, None)),
     Endpoint("tr_pause", "POST", "", "integration.subscription.manage",
              seed="it", row=True,
              query="/integration/tasks/{it}/subscription/pause",
@@ -973,7 +978,7 @@ def after_gate(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]
         # writer)∨ Admin+
         allowed = {"writer"} | _OPS_ADMINS
         return ep.passes if subject in allowed else (403, "forbidden")
-    if ep.name in ("tp_patch", "tp_delete", "tpp_patch", "tpp_delete") \
+    if ep.name in ("tp_patch", "tp_delete", "tp_unbind", "tpp_patch", "tpp_delete") \
             and kind == Project.KIND_PUBLIC:
         # 集成模板在公共库整格交给行级(表 B integration_template.write):
         # 维护者(造数 = writer),或平台模板 ∧ Admin+(谓词 platform_admin)。

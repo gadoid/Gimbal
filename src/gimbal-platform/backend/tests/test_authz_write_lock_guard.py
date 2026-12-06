@@ -2,8 +2,9 @@
 
 经统一门的**写**端点(PATCH / POST / PUT / DELETE)必须在锁内重验角色与状态:
 锁外的判定只是预检,写点的授权以锁内重读的为准(R3-7 / P1-7 / P2-5)。接入
-方式两种 —— 走 ``authz.gates.require_project_write`` / ``require_qualified_write``
-(过门之后立刻锁),或在处理函数自己调 ``lock_project_write``。
+方式两种 —— 走 ``authz.gates.require_project_write``(过门之后立刻锁;
+收缩动作也从这里进,生命周期按键的档判),或在处理函数自己调
+``lock_project_write``。
 
 两条规则,合起来才完整:
 
@@ -52,7 +53,7 @@ APP = BACKEND / "app"
 WRITE = {"post", "put", "patch", "delete"}
 GATES = {"require_project", "require_qualified"}
 #: 过门 + 锁内重验的固定搭配:既是门,也带了锁
-WRITE_ENTRIES = {"require_project_write", "require_qualified_write"}
+WRITE_ENTRIES = {"require_project_write"}
 LOCK = "lock_project_write"
 
 #: 出口状态:没过门 / 过了门没上锁 / 过了门并持锁(锁是粘性的)
@@ -173,8 +174,7 @@ def reach(modules: dict, mod: str, func) -> set[str]:
             else:
                 continue
             if name in GATES or name in WRITE_ENTRIES:
-                hit.add("require_qualified" if name == "require_qualified_write"
-                        else "require_project")
+                hit.add("require_project")
             if name == LOCK or name in WRITE_ENTRIES:
                 hit.add(LOCK)
             found = _target(modules, m, f, name)
@@ -393,13 +393,10 @@ UNLOCKED: dict[str, set[str]] = {}
 
 #: 被算成带锁、但仍有「过了门没上锁」路径的写端点:(模块短名, 处理函数名) →
 #: 为什么留着。每条都是一个已知的缺口,登记是为了让它显眼;补上之后删一行。
-UNLOCKED_PATHS: dict[tuple[str, str], str] = {
-    ("integration", "unsubscribe_task"): (
-        "公共模板上不过写门:表 C 的 integration.subscription.manage 在公共库那一格"
-        "是「—」,而模板由私有转公开时既有订阅行留着,持有人仍可退掉自己那行 ——"
-        "这条路只凭可见性(读门),不上锁。删的是调用者自己的订阅行。"
-        "表 C 是否把这一格改成 row,待定(台账 3.65 决定 ⑥)"),
-}
+#: 目前为空:公共模板上的退订曾在这里(只凭可见性、不上锁),表 C 把
+#: ``integration.subscription.manage`` 的公共库格改成 ``row`` 之后,它与自暂停
+#: 同门同锁(第 1 期出口裁定 5)。
+UNLOCKED_PATHS: dict[tuple[str, str], str] = {}
 
 #: 以写方法暴露、实际纯读的端点:(模块短名, 处理函数名) → 为什么不锁。
 READ_LIKE: dict[tuple[str, str], str] = {
@@ -427,8 +424,8 @@ def test_every_write_endpoint_through_the_gate_reverifies_inside_the_lock():
         if LOCK not in hit and name not in UNLOCKED.get(mod, set())
         and (mod, name) not in READ_LIKE)
     assert not missing, (
-        "经统一门的写端点没有锁内重验(改走 authz.gates.require_project_write / "
-        f"require_qualified_write,或在写点自己调 lock_project_write):{missing}")
+        "经统一门的写端点没有锁内重验(改走 authz.gates.require_project_write,"
+        f"或在写点自己调 lock_project_write):{missing}")
 
 
 def test_unlocked_list_only_shrinks():
@@ -473,7 +470,7 @@ def test_read_like_entries_are_still_read_only_and_unlocked():
 # ── 守卫自检 ─────────────────────────────────────────────────────────
 
 _C1 = '''
-from ..authz.gates import require_project, lock_project_write, require_qualified_write
+from ..authz.gates import require_project, lock_project_write
 
 
 async def core_locked():
@@ -524,10 +521,6 @@ async def ep_two():
 async def ep_via_module_alias():
     import app.zz.c as cmod
     return await cmod.core_locked()
-
-@router.post("/four")
-async def ep_qualified_write():
-    return await require_qualified_write(db, u, pid, "promotion.approve")
 '''
 
 #: 规则 2 的样例:半锁的四种形状,与四种合规的形状
@@ -625,9 +618,6 @@ def test_self_check_engine_sees_lock_through_helpers_entries_and_scoped_imports(
         "require_project", LOCK}
     assert reach(mods, "app.zz.b", _endpoint(mods, "app.zz.b", "ep_via_module_alias")) == {
         "require_project", LOCK}
-    assert reach(mods, "app.zz.b",
-                 _endpoint(mods, "app.zz.b", "ep_qualified_write")) == {
-        "require_qualified", LOCK}
 
 
 def test_self_check_engine_does_not_invent_a_lock():
@@ -641,7 +631,7 @@ def test_self_check_engine_does_not_invent_a_lock():
         "require_project"}
     names = {n for _m, n in _gated_writes(mods)}
     assert "ep_read" not in names
-    assert {"ep_via_helper", "ep_gate_only", "ep_two", "ep_qualified_write"} <= names
+    assert {"ep_via_helper", "ep_gate_only", "ep_two", "ep_via_entry"} <= names
 
 
 def test_self_check_flow_sees_half_locked_paths_and_accepts_protected_ones():
