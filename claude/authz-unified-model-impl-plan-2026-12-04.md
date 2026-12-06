@@ -102,6 +102,10 @@ D1–D12 与议题 14–18 全部按建议采纳，表 C 格值无改动；全�
 
 用户指示推送，分支 `9f666d05..075ab8e3` 已推到远端（58 个提交）。推送前核对出站补丁：两个 `.env` 文件的值只出现在 `daeff8ad` 删除 `.env.bak-20261123` 的删除行上，新增行里没有。推送不触发远端的工作流——它只在 PR、推送 `main`、手动触发时运行，本分支没有 PR；第 0、1 期加的几道门与被改过的全量在远端只有本地的结果（附 F.6、G.10）。随推送更正附 G 里「未推送 / 推送等你」的表述；G.10「仍然开着的」按现状重写。全项目的待实现项核对记在台账 §3.69 与 `claude/project-backlog-2026-12-02.md`。
 
+#### 私有空间与协作项目补全：表 C 的增量（2026-12-06）
+
+按用户要求补三件事：创建多个私有空间、私有空间转移、列出协作项目与加入方式（台账 §3.70 起）。其中只有私有空间转移动表 C：补 `project.transfer`（容器族，私有空间 `o`，公共库与普通项目「—」，仅 active），全表 38 个键。平台的 Admin+ 没有豁免：空间属于属主个人，转移入口只对属主本人开；协作项目没有属主，公共库是平台治理对象，端点对这两类返回 409 `project_kind_not_transferable`。实现细节、与方案的出入、已知残留记在台账。
+
 ---
 
 ## 〇、一页结论
@@ -220,7 +224,7 @@ class Subject:
 
 格是备选项的析取。例：`content.delete` 公共库是 `row ∨ pa`；`execution.cancel` 普通项目是 `pad ∨ (mem ∧ row)`，成员身份是走行级判断的前置条件，非成员直接拒绝。公共库里裸写的 `row` 等价于 `pr ∧ row`，因为人人都是读者。谓词沿用表 B 的名字：`o` 私有空间属主、`mem` 普通项目任意成员、`con` 可写角色、`pad` 项目管理员、`pr` 公共库读者、`pa` 公共库 ∧ 平台 admin。生命周期一档的含义见 3.5。
 
-表中格值即 2026-12-04 拍板后的终值（§十二）；原「待拍板 ★」标记已清理，正文中的 D 编号保留，作为裁定的出处。`project.restore` 一键已随第 0 期清理落到投影（S7 补全，见附 F.1）；其余键仍按第八章分期。第 1 期出口裁定（§十二末）补了两个收缩档的键 `promotion.reject`、`integration.unbind`，并把 `integration.subscription.manage` 在公共库那一格由「—」改成 `row`；全表 37 个键。
+表中格值即 2026-12-04 拍板后的终值（§十二）；原「待拍板 ★」标记已清理，正文中的 D 编号保留，作为裁定的出处。`project.restore` 一键已随第 0 期清理落到投影（S7 补全，见附 F.1）；其余键仍按第八章分期。第 1 期出口裁定（§十二末）补了两个收缩档的键 `promotion.reject`、`integration.unbind`，并把 `integration.subscription.manage` 在公共库那一格由「—」改成 `row`；全表 37 个键。私有空间与协作项目补全（2026-12-06）补 `project.transfer`，全表 38 个键。
 
 | 键 | 族 | 私有空间 | 公共库 | 普通项目 | 生命周期 |
 |---|---|---|---|---|---|
@@ -230,6 +234,7 @@ class Subject:
 | `project.archive` | 容器 | o | — | pad | 仅 active |
 | `project.restore` | 容器 | o | — | pad | 仅 archived |
 | `project.delete` | 容器 | o | — | pad ∧ `ops.write` | active 与 archived |
+| `project.transfer` | 容器 | o | — | — | 仅 active |
 | `member.read` | 授权 | — | — | mem | 读 |
 | `member.manage` | 授权 | — | pa（仅清理遗留行） | pad | 扩张 |
 | `promotion.request` | 授权 | o | — | con | 扩张 |
