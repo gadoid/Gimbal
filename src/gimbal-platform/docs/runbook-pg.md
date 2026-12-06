@@ -98,6 +98,22 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-07 00:3x — 0080→0081 原地升级**(本机 Windows 开发机;用户指示
+  「迁移库」;工作树 `c113893b`,分支 `feat/project-first-nav-impl`,未推送):
+  起因 = 切片 3(台账 §3.72)带迁移 0081,本机开发库一直在 0080,后端进程仍是
+  三个切片之前的代码(12-06 10:16 启动;未登录探测 `/api/project-join-requests`
+  404)。按本节三步走 —— 停后端 → pg_dump 备份
+  `app-pg-20261207-003123-pre0081.dump`(360K,backend 目录;`pg_restore --list`
+  53 TABLE DATA 与 live 53 表按名对账无缺)→ `alembic upgrade head` 一步
+  0080→0081(新表 `project_join_requests` + `projects.join_mode` 默认
+  `apply`)。终态核对:`alembic current` = `0081_project_join (head)`;public
+  53→54 表,逐表精确行数前后一致(5,768 行,新表 0 行);`projects.join_mode`
+  21 行全部 `apply`(normal 1 / private 19 / public 1)。三个服务以最新代码
+  重启:后端 `Application startup complete`,`/api/health` 200,未登录探活
+  `GET /api/me/preferences` / `GET /api/project-join-requests` 401 在位;前端
+  `/` 200;Plate `/healthz` 200。0081 带 downgrade,回滚 = downgrade 至 0080
+  或 dump 重放(§5)。共享开发机(:8188)仍在 0080,未动。
+
 - **2026-12-04 09:0x — 拉取 `fef23bb0` 重新部署(0079→0080 + 换包)**(共享
   开发机 `test-dev-server` / :8188,用户指示「拉最新代码重新部署」;工作树
   `fef23bb0`,自昨日推送的 `69b66516` 快进 7 提交,其中后端仅 0080 迁移 +
