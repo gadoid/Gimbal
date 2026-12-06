@@ -1,7 +1,7 @@
 """授权体系切片 1e-②:Carry 批的开批入口与访问门读表 C ``carry.batch.manage``。
 
-全叉积由特征网格钉过(tests/test_authz_gates_grid.py 的 cb_* / cbp_*;切片 1h
-删除)。这里留下的是切片结束后仍要成立的专项:
+全叉积由特征网格钉着(tests/test_authz_gates_grid.py 的 cb_* / cbp_*)。这里
+是切片结束后仍要成立的专项:
 
 * 平台 admin 不旁路(D1):不是项目管理员的平台 admin 开不了批、写不了批;对
   批次保持可见(读不设限)—— 非成员 404,成员身份但非项目管理员 403;

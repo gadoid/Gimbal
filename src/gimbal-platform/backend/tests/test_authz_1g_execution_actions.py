@@ -16,8 +16,8 @@
 执行无能为力;可见但无资格与不存在同形。资格随列表行与详情下发
 (``capabilities``),前端据此显隐按钮 —— 位与写点必须是同一次求值,这里两头都钉。
 
-HTTP 层特征网格(``test_authz_gates_grid.py``,第 1 期临时)在切片 1h 删除后,
-矩阵由本文件留底。
+HTTP 层特征网格(``test_authz_gates_grid.py``)从接口面逐格钉取消与删除;这里
+再从服务层钉写点自己那道门、能力位与写点同一次求值、锁内重验。
 """
 from __future__ import annotations
 
@@ -249,6 +249,20 @@ async def test_cancel_and_delete_follow_the_domain(client, target, subject):
             assert got == want, (action, initiator, got, want)
 
 
+async def test_delete_requires_a_finished_execution(client):
+    """删除的状态条件留在端点(409 execution_not_terminal),不进能力位:有资格的人对
+    在飞的单位仍为真,点下去 409,行不动。"""
+    me = await role_headers(client, "ex_nt")
+    pid = await mk_normal_project("ex-not-terminal", {"ex_nt": _MEMBER})
+    run_id = await _seed("ex_nt", pid=pid, status="running")
+    d = await client.get(f"/api/executions/{run_id}", headers=me)
+    assert d.status_code == 200 and d.json()["capabilities"]["delete"] is True
+    got = await _outcome(await _fire(client, "delete", run_id, me))
+    assert got == (409, "execution_not_terminal")
+    async with db_module.SessionLocal() as s:
+        assert await s.get(Execution, run_id) is not None
+
+
 # ── 个人域(入站临时调用)───────────────────────────────────────────
 
 async def test_personal_domain_initiator_and_the_initiating_token(client):
@@ -307,6 +321,26 @@ async def test_personal_domain_initiator_and_the_initiating_token(client):
     got = await _outcome(await client.post(f"/api/executions/{jwt_kept}/rerun",
                                            headers=me))
     assert got == (409, "rerun_unsupported")
+
+
+async def test_personal_domain_refuses_platform_admins_and_project_tokens(client):
+    """个人域没有项目,也就没有平台角色与项目令牌的位置:平台 admin 与项目令牌对别人的
+    临时调用都是 404(与不存在同形)。"""
+    await role_headers(client, "ex_pa")
+    ops = await role_headers(client, "ex_ops", role="admin")
+    await role_headers(client, "ex_ph")
+    pid = await mk_normal_project("ex-pt", {"ex_ph": _ADMIN})
+    _ptok, plain = await _project_token(pid, await _uid("ex_ph"))
+    gtk = await _gtk(plain)
+    run_id = await _seed("ex_pa", source="adhoc", status="running")
+    done_id = await _seed("ex_pa", source="adhoc")
+    for h in (ops, gtk):
+        assert (await client.get(f"/api/executions/{done_id}", headers=h)).status_code == 404
+        assert (await _outcome(await _fire(client, "cancel", run_id, h)))[0] == 404
+        assert (await client.get("/api/executions", headers=h)).json()["items"] == []
+    # 删除端点只认 JWT:平台 admin 404,令牌停在认证层
+    assert (await _outcome(await _fire(client, "delete", done_id, ops)))[0] == 404
+    assert (await _fire(client, "delete", done_id, gtk)).status_code == 401
 
 
 # ── 令牌主体(项目域)───────────────────────────────────────────────
@@ -378,14 +412,16 @@ async def test_tokens_cancel_only_what_they_initiated(client):
     got = await _outcome(await _fire(client, "cancel", by_jwt, reader))
     assert got == (403, "behavior_forbidden")
     assert (await _outcome(await _fire(client, "cancel", by_jwt, gtk_r)))[0] == 404
+    # 项目管理员持有的项目令牌取消不了别人发起的执行(方案 §9.6「令牌隔离」)
+    assert (await _outcome(await _fire(client, "cancel", by_jwt, gtk_p)))[0] == 404
 
 
 # ── 拒绝域:定位失败(B17)───────────────────────────────────────────
 
 async def test_unlocatable_rows_are_refused_even_for_the_initiator(client):
     """定位失败的两副样子:种子项目 id 上没有项目行;同数字 ID 重建(uid 已不是
-    执行落库时的那个)。发起人本人也读不到、取消不了、删不掉 —— 此前取消与
-    删除没有这道前置门(B17)。"""
+    执行落库时的那个)。发起人本人也读不到、取消不了、删不掉、重跑不了 —— 此前
+    取消与删除没有这道前置门(B17)。"""
     me = await role_headers(client, "ex_b17")
     uid = await _uid("ex_b17")
     async with db_module.SessionLocal() as s:
@@ -405,6 +441,8 @@ async def test_unlocatable_rows_are_refused_even_for_the_initiator(client):
         for action in ("cancel", "delete"):
             r = await _fire(client, action, eid, me)
             assert r.status_code == 404, (action, r.text)
+        assert (await client.post(f"/api/executions/{eid}/rerun", headers=me)
+                ).status_code == 404
     assert (await client.get("/api/executions", headers=me)).json()["items"] == []
     async with db_module.SessionLocal() as s:
         left = (await s.execute(select(Execution.id).where(

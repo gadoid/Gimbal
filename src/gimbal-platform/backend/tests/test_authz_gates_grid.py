@@ -1,44 +1,39 @@
-"""HTTP 层特征网格(授权体系实现方案 §9.3,第 1 期临时):项目面上的端点。
+"""HTTP 层特征网格:项目面上的端点,逐格等于表 C 的结论。
 
-闸收编的风险是「意外改变行为」(方案十 R1)。读代码推不全 —— 各端点
-自己的容器约束在旧代码里的位置不统一,有的在角色门之前,有的在之后。
+闸收编的风险是「意外改变行为」(方案十 R1)。读代码推不全 —— 各端点自己的容器
+约束在旧代码里的位置不统一,有的在角色门之前,有的在之后。所以对每个格子真发
+一次请求,把 (status, code) 与**表 C 的结论**逐格比较。统一顺序下每一步都有
+确定的结果:
 
-所以对每个格子真发一次请求,把 (status, code) 与**表 C 的结论**逐格比较。
-收编后的统一顺序,每一步都有确定的结果:
-
-    不可见              → 404 not_found
+    不可见              → 404(项目面带 not_found;执行端点是纯字符串 detail)
     容器不适用该端点    → 端点登记的结果(与主体无关,先于权限)
     §7 能力矩阵关闭      → 403 capability_forbidden
     表 C 不开放 / 无资格 → 403 behavior_forbidden
     生命周期冻结         → 409 project_not_active(端点可给更具体的码)
     其余                → 端点自己的约束 / 成功(或探针未命中)
 
-「容器不适用」排在权限之前是一条有意的决定:人人都不可能做成的动作,对
-谁都回同一个具体的回答,比回「你没有资格」准确;方案 §3.4 也把资源约束
-划给端点判。
+「容器不适用」排在权限之前是一条有意的决定:人人都不可能做成的动作,对谁都回
+同一个具体的回答,比回「你没有资格」准确;方案 §3.4 也把资源约束划给端点判。
 
-每收编一族端点:先在 ``ENDPOINTS`` 里登记它(带旧的容器约束与过门后的
-结果),用 ``AUTHZ_GRID_DUMP`` 录下旧契约,算出并登记将变的格子;切换后
-再录一次,两份实测的差异必须恰好是登记过的那些。差异双向断言:冒出未
-登记的差异即红;登记过的差异消失也红。切片 1h 删掉本文件。
+**沿革**。切片 1a–1g 收编期间,本文件是「旧契约 → 表 C」的等价性证据:先用
+``AUTHZ_GRID_DUMP`` 录下旧契约、登记将变的格子,切换后重录,两份实测的差异必须
+恰好是登记过的那些。切片 1h 起等价性机制删除(录制、登记表、登记格的用例),
+留下这张一致性网 —— 106 个端点 × 8 种容器状态 × 11 个身份,约 8900 格。方案
+§9.3 原定 1h 删掉整个文件;实现时盘点,1b / 1c / 1d 三片没有自己的专项测试
+文件,这里是它们唯一的接口层一致网,所以保留(台账 §3.67)。
 
-网格:若干身份 × 8 种容器状态 × ``ENDPOINTS``。每个格子用一个新建的容器
-(默认空间与公共项目是单例,复用),请求体取最不影响状态的写法 —— 写
-端点尽量用「过门之后必然 404」的探针(不存在的子资源),只测门。
-
-``AUTHZ_GRID_DUMP=<path>`` 把实际结果写成 YAML。
+网格:若干身份 × 8 种容器状态 × ``ENDPOINTS``。每个格子用一个新建的容器(默认
+空间与公共项目是单例,复用),请求体取最不影响状态的写法 —— 写端点尽量用
+「过门之后必然 404」的探针(不存在的子资源),只测门。
 """
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-import yaml
 from app.authz import AuthzContext, Subject
 from app.authz import behaviors as B
 from app.core import db as db_module
@@ -506,11 +501,6 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              row=True, row_subjects=("writer",), miss_code=None,
              query="/executions/{ex_done}", passes=(204, None)),
 )
-
-#: 登记过的差异:「端点|状态|身份」→ 原因。登记格不参与比较;收编完成后
-#: 每一格都应当真的按上面的顺序走,届时从这里删掉。
-REGISTERED: dict[str, str] = {}
-
 
 class Grid:
     """造数与发请求。身份一次建好;容器每个格子新建一个。"""
@@ -1049,27 +1039,11 @@ def cells(ep: Endpoint):
 async def test_project_endpoints_match_table_c(client, ep: Endpoint):
     grid = Grid(client)
     await grid.setup()
-    actual: dict[str, list] = {}
     mismatch: dict[str, tuple] = {}
     for cell, state, subject in cells(ep):
         got = await grid.call(ep, state, subject)
-        actual[cell] = list(got)
         want = expected(ep, state, subject)
-        if tuple(got) != want and cell not in REGISTERED:
+        if tuple(got) != want:
             mismatch[cell] = (got, want)
-    dump = os.environ.get("AUTHZ_GRID_DUMP")
-    if dump:
-        path = Path(dump)
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
-        data.update(actual)
-        path.write_text(yaml.safe_dump(
-            data, allow_unicode=True, sort_keys=True), encoding="utf-8", newline="\n")
     assert not mismatch, "\n".join(
         f"{cell}: 实际 {got} / 表 C 期望 {want}" for cell, (got, want) in mismatch.items())
-
-
-def test_registered_cells_all_exist():
-    """反向兜漏:登记表里不能有网格里不存在的格子(端点改名、状态改名后
-    留下的死条目)。"""
-    known = {cell for ep in ENDPOINTS for cell, _, _ in cells(ep)}
-    assert not set(REGISTERED) - known, sorted(set(REGISTERED) - known)

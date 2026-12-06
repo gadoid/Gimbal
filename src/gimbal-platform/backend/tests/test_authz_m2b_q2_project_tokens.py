@@ -151,8 +151,7 @@ class TestManagement:
 
 class TestUnifiedGate:
     """授权体系 1c(项目令牌改读表 C)之后的生命周期与被邀请人门。HTTP 特征
-    网格(tests/test_authz_gates_grid.py)逐格钉过,那是临时文件(1h 删);
-    这里是留下的那颗钉子。"""
+    网格(tests/test_authz_gates_grid.py)逐格钉着;这里是本文件自己的钉子。"""
 
     @pytest.mark.parametrize("status", ["archived", "deleting"])
     async def test_issue_face_frozen_read_and_revoke_stay(self, client, status):

@@ -286,17 +286,38 @@ async def can_run_scenario(
     恒非空,判定 = 项目关系):私有空间仅所有者;普通项目成员可跑;
     公共项目不开执行(公共资源跑需先复制,不变量 7;Admin+ 同样无
     旁路)。owner_id 列不再参与(降为审计)。"""
-    from ..services.zone import my_private_projects, my_project_roles
-
     # §13.1(评审二轮 P1-5):归档起禁止新执行 —— 执行授权单源同闸
     from ..models.project import Project
 
     proj = await db.get(Project, project_id)
     if proj is None or proj.status != Project.STATUS_ACTIVE:
         return False
+    return await run_relation(db, user, project_id=project_id)
+
+
+async def run_relation(db, user: Any, *, project_id: int) -> bool:
+    """发起执行的**关系**那一半:私有空间属主 ∨ 普通项目成员,不看项目状态。
+    与 :func:`can_run_scenario` 是同两个数据源;给调用方在它为假之后区分
+    「没有执行权」与「项目不在 active」用。"""
+    from ..services.zone import my_private_projects, my_project_roles
+
     if project_id in await my_private_projects(db, user.id):
         return True
     return project_id in await my_project_roles(db, user.id)
+
+
+async def frozen_for_run(db, user: Any, *, project_id: int) -> str | None:
+    """:func:`can_run_scenario` 为假时,原因是不是「项目不在 active」:主体对该
+    项目有发起执行的关系、项目却不在 active,返回项目状态(§13.1 归档起禁止
+    新执行);没有关系、或项目就是 active(即真的没有执行权)返回 None。"""
+    from ..models.project import Project
+
+    proj = await db.get(Project, project_id)
+    if proj is None or proj.status == Project.STATUS_ACTIVE:
+        return None
+    if not await run_relation(db, user, project_id=project_id):
+        return None
+    return proj.status
 
 
 async def can_read_scenario_row(db, user: Any, row: Any) -> bool:

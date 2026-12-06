@@ -14,6 +14,8 @@ fan-out: compose → Plate /convert → case 落盘 → ``gimbal run launch``
 
 Error mapping (per the agreed run-failure semantics):
 * scenario / data_set missing → 404
+* 没有执行权 → 403 ``not_owner``;有执行权但目标项目不在 active → 409
+  ``project_not_active``(与项目路径同码,见 :func:`_require_can_run`)
 * empty dataSetIds is legal (D12 baseline run: one implicit empty
   override row — direct-fill values + shared-var defaults)
 * plate / launcher 故障 mid-fan-out → the Execution row is marked
@@ -251,6 +253,33 @@ def _builtin_auths(scen) -> list[str]:
     """场景内置认证的用户名列表(§7.1:不含密码)。"""
     from ..services.run_prepare import built_in_user_aliases
     return built_in_user_aliases(scen.payload)
+
+
+async def _require_can_run(db, user, scen, *, what: str) -> None:
+    """发起执行的资格(个人模式):没有执行权 403 ``not_owner``(既有码);有执行权
+    但目标项目不在 active 409 ``project_not_active`` —— 与项目路径
+    (``POST /projects/{pid}/scenarios/{sid}/execute``)同码。此前全局路径把
+    「项目冻结」也说成「不是属主」,两侧不一致(切片 1d 遗留,授权体系 1h 对齐)。
+    ``what`` 进错误文案(场景本身,或编排里的哪个单元)。"""
+    from ._ownership import can_run_scenario, frozen_for_run
+
+    if await can_run_scenario(
+            db, user, scenario_id=scen.scenario_id,
+            owner_id=scen.owner_id, project_id=scen.project_id):
+        return
+    frozen = await frozen_for_run(db, user, project_id=scen.project_id)
+    if frozen is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "project_not_active",
+                    "message": f"项目状态为 {frozen},归档起禁止发起执行(§13.1)"})
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "code": "not_owner",
+            "message": ("only the scenario's owner (or admin, or a "
+                        "share reference) can run " + what),
+        })
 
 
 async def _post_adhoc_run(
@@ -615,20 +644,9 @@ async def post_run(
         if principal.is_token:
             # M1:配方一律取服务端方案(方案由场景属主维护,可信来源)
             await _apply_scheme_recipe(db, scen, body)
-        # ④ 个人模式(JWT 或个人令牌):ensure_owner → can_run_scenario
-        # (属主 ∨ admin ∨ 引用,§7.6;public 不开执行 —— 公共资源跑需
-        # 先 fork,不变量 7)。
-        from ._ownership import can_run_scenario
-        if not await can_run_scenario(
-                db, user, scenario_id=scen.scenario_id,
-                owner_id=scen.owner_id, project_id=scen.project_id):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "not_owner",
-                    "message": ("only the scenario's owner (or admin, or a "
-                                "share reference) can run this scenario"),
-                })
+        # ④ 个人模式(JWT 或个人令牌):资格见 _require_can_run(属主 ∨ admin ∨
+        # 引用,§7.6;public 不开执行 —— 公共资源跑需先 fork,不变量 7)
+        await _require_can_run(db, user, scen, what="this scenario")
         if body.graph is not None:
             # graph 链 unit 授权(§8.2):请求侧逐个过属主闸。rerun
             # 不重放 graph,此处即唯一入口(令牌路径已被 M1 拒)。
@@ -648,20 +666,8 @@ async def post_run(
                         "scenario_not_found",
                         f"scenario not found: {unit.scenario_id}",
                     )
-                if not await can_run_scenario(
-                        db, user, scenario_id=unit_scen.scenario_id,
-                        owner_id=unit_scen.owner_id,
-                        project_id=unit_scen.project_id):
-                    raise HTTPException(
-                        status_code=403,
-                        detail={
-                            "code": "not_owner",
-                            "message": (
-                                "only the scenario's owner (or admin, or a "
-                                "share reference) can run graph unit: "
-                                f"{unit.scenario_id}"
-                            ),
-                        })
+                await _require_can_run(db, user, unit_scen,
+                                       what=f"graph unit: {unit.scenario_id}")
         if principal.is_token:
             # ⑤ 令牌范围:别名集 ⊆ 范围别名 ∧ 凭证集 ⊆ 范围凭证
             # (场景执行面:方案绑定 + 场景定义;§3.2)
