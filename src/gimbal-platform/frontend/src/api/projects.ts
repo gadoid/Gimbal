@@ -46,6 +46,9 @@ export interface ProjectOut {
   createdBy?: string
   /** UPC §4:默认私有空间标记(仅 private;UPC M4 切片 11 消费) */
   isDefault?: boolean
+  /** 生命周期(active / archived);「设为默认空间」等入口据此收起(归档空间
+   *  不可为默认,端点 409) */
+  status?: string
   /** 请求者在本项目有资格做的行为(表 C 的完整键集;与 context 的
    *  effectivePermissions 同源)—— 列表卡片上的入口据此显隐。旧的
    *  canManage / canWrite 两个合成位随授权体系切片 1g 退役:卡片菜单的
@@ -111,12 +114,23 @@ export function getProjectContext(id: number): Promise<ProjectContext> {
   return http.get<ProjectContext>(`/projects/${id}/context`).then((r) => r.data)
 }
 
+/** 建项目 / 私有空间。缺省 kind = 协作项目(需 ops.write,且带首个项目管理员);
+ *  kind='private' = 自己的另一个私有空间(所有登录用户可建,不落成员行 —— 不能带
+ *  firstAdminUserId,后端 422 private_space_no_admin_member)。 */
 export function createProject(body: {
   name: string
   description?: string
-  firstAdminUserId: number
+  kind?: 'private' | 'normal'
+  firstAdminUserId?: number
 }): Promise<ProjectOut> {
   return http.post<ProjectOut>('/projects', body).then((r) => r.data)
+}
+
+/** 切换默认私有空间(§4:每用户恰一个默认;目标须为本人 active 的私有空间,
+ *  门 = project.update)。后端 409 default_space_switch_conflict = 并发切换撞
+ *  唯一索引,提示重试。 */
+export function setDefaultSpace(id: number): Promise<ProjectOut> {
+  return http.post<ProjectOut>(`/projects/${id}/set-default`).then((r) => r.data)
 }
 
 export function patchProject(id: number, body: {
@@ -127,15 +141,15 @@ export function patchProject(id: number, body: {
 }
 
 // ── 归属解析(切片 12:D5 复制「到我的」/ 公共层 carry 寻址)────────
-let cachedDefaultSpace: { userId: number; id: number } | null = null
 /** 调用者的默认私有空间 id(§4:每用户恰一个;「复制到我的」的显式
- *  targetProjectId)。listProjects 同源可见性;按当前用户缓存。 */
-export async function getDefaultPrivateSpaceId(userId: number): Promise<number> {
-  if (cachedDefaultSpace?.userId === userId) return cachedDefaultSpace.id
+ *  targetProjectId)。listProjects 同源可见性。**不做进程内缓存**:默认位
+ *  会在同一会话内换人(项目页 / 设置页「设为默认空间」、归档默认空间),
+ *  缓存会把副本落到旧默认空间 —— 每次现取,服务端 isDefault 是唯一来源
+ *  (只在复制这类一次性动作里调用,代价是一次列表请求)。 */
+export async function getDefaultPrivateSpaceId(): Promise<number> {
   const rows = await listProjects()
   const hit = rows.find((p) => p.kind === 'private' && p.isDefault === true)
   if (!hit) throw new Error('默认私有空间不存在(§4 契约违例)')
-  cachedDefaultSpace = { userId, id: hit.id }
   return hit.id
 }
 

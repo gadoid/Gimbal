@@ -9,8 +9,8 @@
      随拆分移除默认环境字段)。区块各自受对应能力控制:
      默认环境 = project_default_environment;改名/描述/归档 =
      project.update;恢复 = project.restore(表 C,仅归档态);删除 =
-     project.delete;默认空间 = isDefault 只读
-     状态(切换入口随生命周期处置面交付)。 -->
+    project.delete;默认空间 = isDefault 资源事实 + 非默认时的「设为默认空间」
+    入口(资格 = project.update,与 set-default 端点同键)。 -->
 <template>
   <div class="set-panel" data-testid="prj-settings-panel">
     <!-- ① 默认环境(能力 = project_default_environment;Public 403 门
@@ -67,13 +67,28 @@
       </p>
     </section>
 
-    <!-- ④ 默认空间(isDefault 只读状态;仅私有空间有默认位) -->
-    <section v-if="context.isDefault" class="set-section" data-testid="prj-settings-default-space">
+    <!-- ④ 默认空间(仅私有空间):isDefault 是资源事实。是默认 → 只读说明;
+         不是默认 → 「设为默认空间」(资格读 project.update,与 set-default 端点
+         同键;归档空间不可为默认,端点另判) -->
+    <section v-if="context.kind === 'private' && (isDefault || canSetDefault)" class="set-section" data-testid="prj-settings-default-space">
       <h2>默认空间</h2>
-      <p class="hint">
+      <p v-if="isDefault" class="hint">
         这是你的<b>默认私有空间</b>:新建场景 / 场景集等未显式指定归属的内容,
         一律落在这里(§4:每用户恰一个,缺省归属是契约规则)。
       </p>
+      <template v-else>
+        <p class="hint">
+          每人恰有一个<b>默认私有空间</b>:未显式指定归属的新建内容落在那里。
+          把这个空间设为默认后,原来的默认空间不再是默认。
+        </p>
+        <div class="row">
+          <button
+            type="button" class="ghost-btn" data-testid="prj-settings-set-default"
+            :disabled="settingDefault" @click="makeDefault"
+          >设为默认空间</button>
+        </div>
+        <p v-if="defaultError" class="err" data-testid="prj-settings-default-err">{{ defaultError }}</p>
+      </template>
     </section>
 
     <!-- 编辑项目信息(ProjectEditDialog;默认环境字段已随拆分移去 ①) -->
@@ -91,7 +106,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   archiveProject, deleteProject, getProject, getProjectSettings,
-  patchProjectSettings, restoreProject, type ProjectOut,
+  patchProjectSettings, restoreProject, setDefaultSpace, type ProjectOut,
 } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { toast } from '@/utils/toast'
@@ -99,9 +114,11 @@ import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
 import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'
 import type { ProjectContext } from '@/api/projects'
+import { useProjectStore } from '@/stores/project'
 
 const props = defineProps<{ context: ProjectContext }>()
 const router = useRouter()
+const projectStore = useProjectStore()
 
 const projectId = computed(() => props.context.id)
 const perms = computed(() => props.context.effectivePermissions)
@@ -118,6 +135,40 @@ const canDelete = computed(
 // ops.write —— 不带运维权限的项目管理员归档了自己的项目后,接口允许恢复、
 // 这里没有入口。
 const canRestore = computed(() => perms.value['project.restore'] === true)
+
+// ── ④ 默认空间:set-default 的资格读 project.update(端点同键);归档空间不可为
+//    默认(端点 409),「已是默认」是资源事实 —— 两样都不出必然失败的入口 ──
+/** 本次会话内刚切成功:context 重取落地前的即时呈现(两者取或) */
+const becameDefault = ref(false)
+const isDefault = computed(() => props.context.isDefault || becameDefault.value)
+const canSetDefault = computed(
+  () => props.context.kind === 'private' && !isDefault.value
+    && props.context.status === 'active' && perms.value['project.update'] === true)
+const settingDefault = ref(false)
+const defaultError = ref('')
+
+async function makeDefault(): Promise<void> {
+  const ok = await confirmAction(
+    `把「${props.context.name}」设为默认私有空间?之后未显式指定归属的新建内容会落在这里。`,
+    '设为默认空间',
+    { confirmButtonText: '设为默认' },
+  )
+  if (!ok) return
+  defaultError.value = ''
+  settingDefault.value = true
+  try {
+    await setDefaultSpace(projectId.value)
+    becameDefault.value = true
+    toast.success('默认空间已切换')
+    // 共享的 context 同步重取(切换落点 / 侧栏读它);仓库未绑定项目时无事可做,
+    // 呈现由上面的 becameDefault 兜住
+    await projectStore.reload()
+  } catch (e) {
+    defaultError.value = String((e as Error)?.message ?? e)
+  } finally {
+    settingDefault.value = false
+  }
+}
 const defaultEnvironmentId = computed(() => props.context.configuration.defaultEnvironmentId)
 
 // ── ① 默认环境(读写同面 = GET/PATCH /projects/{id}/settings)──────

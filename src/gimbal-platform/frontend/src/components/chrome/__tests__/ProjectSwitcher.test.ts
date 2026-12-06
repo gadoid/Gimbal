@@ -196,6 +196,29 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
+  it('「默认」徽标跟着每次打开取到的列表走(别处切了默认空间,重开即见新默认)', async () => {
+    const space = (id: number, name: string, isDefault: boolean) =>
+      ({ id, name, kind: 'private', isDefault, status: 'active' })
+    vi.mocked(listProjects).mockResolvedValue(
+      [space(18, '空间甲', true), space(19, '空间乙', false)] as never)
+    const { wrapper } = await mountSwitcher()
+    const trigger = wrapper.find('[data-testid="project-switcher-trigger"]')
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="project-switcher-option-18"]').text()).toContain('默认')
+    expect(wrapper.find('[data-testid="project-switcher-option-19"]').text()).not.toContain('默认')
+    // 关闭;在项目页把空间乙设为默认;重开 → 重新取列表,徽标换到空间乙
+    await trigger.trigger('click')
+    vi.mocked(listProjects).mockResolvedValue(
+      [space(18, '空间甲', false), space(19, '空间乙', true)] as never)
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(listProjects).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-testid="project-switcher-option-18"]').text()).not.toContain('默认')
+    expect(wrapper.find('[data-testid="project-switcher-option-19"]').text()).toContain('默认')
+    wrapper.unmount()
+  })
+
   it('下拉底部承接项目列表与新建项目', async () => {
     const { wrapper, router } = await mountSwitcher()
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')

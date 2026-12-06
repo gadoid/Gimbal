@@ -39,6 +39,14 @@
         data-testid="prj-create"
         @click="openCreate"
       >+ 新建项目</button>
+      <!-- 私有空间:所有登录用户可建(§4 每用户可多个,恰一个默认)。后端一直支持,
+           此前界面只走协作项目那一条 -->
+      <button
+        type="button"
+        class="slib-create"
+        data-testid="prj-create-private"
+        @click="openCreatePrivate"
+      >+ 新建私有空间</button>
     </div>
 
     <!-- 骨架(列表页统一:卡位 shimmer,不再用一行文字) -->
@@ -59,6 +67,8 @@
           <span v-if="p.kind === 'public'" class="pc-badge pub" data-testid="prj-public-badge">公共</span>
           <!-- DP-05 文案单点:角色徽章与成员面板同表(项目管理员/开发者/只读成员) -->
           <span v-else-if="p.myRole" class="pc-badge">{{ projectRoleLabel(p.myRole) }}</span>
+          <!-- 私有空间没有成员角色;默认位是资源事实,与切换器的「默认」徽标同源(isDefault) -->
+          <span v-else-if="p.kind === 'private' && p.isDefault" class="pc-badge" data-testid="prj-default-badge">默认</span>
           <span class="flex-1" />
           <!-- 整卡可点;菜单区止冒泡,点菜单不进详情 -->
           <span v-if="hasCardMenu(p)" class="pc-menu" @click.stop>
@@ -75,6 +85,11 @@
                   class="sl-menu-item" :data-testid="`prj-members-${p.id}`"
                   @click="openMembers(p)"
                 >成员管理</DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="canSetDefault(p)"
+                  class="sl-menu-item" :data-testid="`prj-default-${p.id}`"
+                  @click="makeDefault(p)"
+                >设为默认空间</DropdownMenuItem>
                 <DropdownMenuItem
                   v-if="canDeleteProject(p)"
                   class="sl-menu-item danger" :data-testid="`prj-del-${p.id}`"
@@ -103,21 +118,22 @@
     <div v-else class="empty-cta" data-testid="prj-empty">
       <p>{{ query.trim() || view !== 'all' ? '没有匹配的项目' : '暂无可见项目' }}</p>
       <Button v-if="canCreate && !query.trim() && view === 'all'" variant="outline" size="sm" @click="openCreate">+ 新建项目</Button>
+      <Button v-if="!query.trim() && view === 'all'" variant="outline" size="sm" data-testid="prj-create-private-empty" @click="openCreatePrivate">+ 新建私有空间</Button>
     </div>
 
     <!-- ── 新建项目(Admin+;Dialog + 字段级校验)────────────────── -->
     <Dialog :open="createOpen" @update:open="createOpen = $event">
       <DialogContent class="max-w-[30rem]">
         <DialogHeader>
-          <DialogTitle>新建项目</DialogTitle>
-          <DialogDescription class="sr-only">填写项目名称、描述和首个项目管理员。</DialogDescription>
+          <DialogTitle>{{ createMode === 'private' ? '新建私有空间' : '新建项目' }}</DialogTitle>
+          <DialogDescription class="sr-only">{{ createMode === 'private' ? '填写空间名称和描述。' : '填写项目名称、描述和首个项目管理员。' }}</DialogDescription>
         </DialogHeader>
         <form class="flex flex-col gap-3" @submit="onCreate">
           <FormField v-slot="{ componentField }" name="name">
             <FormItem>
               <FormLabel>名称<span class="required-dot">*</span></FormLabel>
               <FormControl>
-                <Input v-bind="componentField" placeholder="项目名(≤128 字)" data-testid="prj-name" />
+                <Input v-bind="componentField" :placeholder="createMode === 'private' ? '空间名(≤128 字)' : '项目名(≤128 字)'" data-testid="prj-name" />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -134,7 +150,8 @@
             </FormItem>
           </FormField>
 
-          <FormField v-slot="{ componentField }" name="adminId">
+          <!-- 首个项目管理员:协作项目专属(私有空间不落成员行,属主即治理者) -->
+          <FormField v-if="createMode === 'normal'" v-slot="{ componentField }" name="adminId">
             <FormItem>
               <FormLabel>首个项目管理员<span class="required-dot">*</span></FormLabel>
               <FormControl>
@@ -179,7 +196,7 @@ import { toTypedSchema } from '@/utils/zod-typed-schema'
 import { z } from 'zod'
 import { useForm } from 'vee-validate'
 import {
-  listProjects, createProject, deleteProject, type ProjectOut,
+  listProjects, createProject, deleteProject, setDefaultSpace, type ProjectOut,
 } from '@/api/projects'
 import { getRoster } from '@/api/handoff'
 import { useAuthStore } from '@/stores/auth'
@@ -269,8 +286,31 @@ function canDeleteProject(p: ProjectOut): boolean {
   // project.delete 只回答「有没有资格」—— 不出必然失败的入口
   return p.behaviors['project.delete'] === true && !p.isDefault
 }
+/** 设为默认空间:私有空间专属(§4 每用户恰一个默认)。资格读表 C 的
+ *  project.update(set-default 端点同键);「已是默认」「已归档」是资源约束,
+ *  不进权限位 —— 不出必然失败的入口。 */
+function canSetDefault(p: ProjectOut): boolean {
+  return p.kind === 'private' && !p.isDefault && p.status === 'active'
+    && p.behaviors['project.update'] === true
+}
 function hasCardMenu(p: ProjectOut): boolean {
-  return canEditInfo(p) || canManageMembers(p) || canDeleteProject(p)
+  return canEditInfo(p) || canManageMembers(p) || canDeleteProject(p) || canSetDefault(p)
+}
+
+async function makeDefault(p: ProjectOut): Promise<void> {
+  const ok = await confirmAction(
+    `把「${p.name}」设为默认私有空间?之后未显式指定归属的新建内容会落在这里。`,
+    '设为默认空间',
+    { confirmButtonText: '设为默认' },
+  )
+  if (!ok) return
+  try {
+    await setDefaultSpace(p.id)
+    toast.success(`默认空间已切换:${p.name}`)
+    await reload()
+  } catch (e) {
+    showError('设为默认空间', undefined, (e as Error).message)
+  }
 }
 
 const editOpen = ref(false)
@@ -301,24 +341,33 @@ async function removeProject(p: ProjectOut): Promise<void> {
   }
 }
 
-// ── 新建(Admin+)──────────────────────────────────────────────
+// ── 新建(协作项目 = Admin+;私有空间 = 所有登录用户;同一个弹窗两种模式)──
 const createOpen = ref(false)
 const creating = ref(false)
+const createMode = ref<'normal' | 'private'>('normal')
 const roster = ref<Array<{ id: number; username: string; display_name: string }>>([])
 
 const schema = toTypedSchema(z.object({
-  name: z.string().min(1, '请输入项目名').max(128, '最多 128 字'),
+  name: z.string().min(1, '请输入名称').max(128, '最多 128 字'),
   description: z.string().max(2000, '最多 2000 字'),
-  // 管理员选值是字符串 id,提交时转 number
-  adminId: z.string().min(1, '请选择首个项目管理员'),
+  // 管理员选值是字符串 id,提交时转 number。协作项目必填(提交时按模式补校验);
+  // 私有空间不落成员行,没有这一项
+  adminId: z.string().optional(),
 }))
 
-const { handleSubmit, resetForm } = useForm({
+const { handleSubmit, resetForm, setFieldError } = useForm({
   validationSchema: schema,
   initialValues: { name: '', description: '', adminId: '' },
 })
 
 function openCreate(): void {
+  createMode.value = 'normal'
+  resetForm({ values: { name: '', description: '', adminId: '' } })
+  createOpen.value = true
+}
+
+function openCreatePrivate(): void {
+  createMode.value = 'private'
   resetForm({ values: { name: '', description: '', adminId: '' } })
   createOpen.value = true
 }
@@ -331,18 +380,28 @@ function openCreateFromQuery(): void {
 
 const onCreate = handleSubmit(async (values) => {
   if (creating.value) return
+  const isPrivate = createMode.value === 'private'
+  if (!isPrivate && !values.adminId) {
+    setFieldError('adminId', '请选择首个项目管理员')
+    return
+  }
   creating.value = true
   try {
-    const created = await createProject({
-      name: values.name,
-      description: values.description,
-      firstAdminUserId: Number(values.adminId),
-    })
+    const created = isPrivate
+      ? await createProject({ name: values.name, description: values.description, kind: 'private' })
+      : await createProject({
+          name: values.name,
+          description: values.description,
+          firstAdminUserId: Number(values.adminId),
+        })
     createOpen.value = false
-    toast.success(`项目已创建:${created.name}`)
-    await router.push(`/projects/${created.id}/access?tab=members`)
+    toast.success(isPrivate ? `私有空间已创建:${created.name}` : `项目已创建:${created.name}`)
+    // 协作项目落到成员页签(首个管理员在那里继续加人);私有空间没有成员,落概览
+    await router.push(isPrivate
+      ? `/projects/${created.id}/overview`
+      : `/projects/${created.id}/access?tab=members`)
   } catch (e) {
-    showError('创建项目', undefined, (e as Error).message)
+    showError(isPrivate ? '创建私有空间' : '创建项目', undefined, (e as Error).message)
   } finally {
     creating.value = false
   }

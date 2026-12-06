@@ -1088,12 +1088,14 @@ async function saveAs() {
       ?.projectId
     if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
     // 目标:私有空间「创建副本」= 同一空间;协作 / 公共「复制到我的」= 我的默认私有空间
-    const inNormalProject = authStore.projects.some((p) => p.id === srcPid)
-    const isPublic = scenario.value?.visibility === 'public'
-    const targetProjectId = !inNormalProject && !isPublic
-      ? srcPid
-      : await getDefaultPrivateSpaceId(requireCurrentUser().id)
-    let saved: Scenario
+      const inNormalProject = authStore.projects.some((p) => p.id === srcPid)
+      const isPublic = scenario.value?.visibility === 'public'
+      const copyToDefault = inNormalProject || isPublic
+      if (copyToDefault) requireCurrentUser()
+      const targetProjectId = copyToDefault
+        ? await getDefaultPrivateSpaceId()
+        : srcPid
+      let saved: Scenario
     try {
       saved = await api.copyProjectScenario(srcPid, id, {
         targetProjectId, ...(name ? { name } : {}),
@@ -1330,7 +1332,7 @@ async function onDuplicate() {
     if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
     const me = authStore.currentUser?.id
     if (me == null) throw new Error('未登录')
-    const target = await getDefaultPrivateSpaceId(me)
+    const target = await getDefaultPrivateSpaceId()
     const saved = await store.copyProjectScenario(
       srcPid, scenario.value.meta.scenarioId, target)
     toast.success('已复制')

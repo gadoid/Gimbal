@@ -444,10 +444,88 @@ describe('project store — 项目视角跨全局页延续(release / resume)', (
     expect(sessionStorage.getItem(KEY)).toBeNull()
   })
 
-  it('无记忆且无最近项目:resume 什么都不做', () => {
-    const store = useProjectStore()
-    store.resume()
-    expect(store.currentId).toBeNull()
-    expect(gates.length).toBe(0)
+    it('无记忆且无最近项目:resume 什么都不做', () => {
+      const store = useProjectStore()
+      store.resume()
+      expect(store.currentId).toBeNull()
+      expect(gates.length).toBe(0)
+    })
   })
-})
+
+  describe('reload(项目内属性在页面上被改动之后原位重取)', () => {
+    // 本组挂在顶层 describe 之外(文件尾部独立成组):重置要自己带
+    beforeEach(() => {
+      setActivePinia(createPinia())
+      gates.length = 0
+      login('alice')
+    })
+
+    it('就绪态原位重拉:在途期间仍是 ready、旧 context 仍可读(模块不闪骨架)', async () => {
+      const store = useProjectStore()
+      await enterReady(store, 7, 'Alpha')
+      const reloading = store.reload()
+      await vi.waitFor(() => expect(gates.length).toBe(2))
+      expect(store.currentEntry?.state).toBe('ready')
+      expect(store.currentContext?.name).toBe('Alpha')
+      gates[1]!.resolve({ ...ctxOf(7, 'Alpha'), isDefault: true })
+      await reloading
+      expect(store.currentEntry?.state).toBe('ready')
+      expect(store.currentContext?.isDefault).toBe(true)
+    })
+
+    it('重取期间项目被移除(404 not_found):进项目级失效错误态', async () => {
+      const store = useProjectStore()
+      await enterReady(store, 7, 'Alpha')
+      const reloading = store.reload()
+      await vi.waitFor(() => expect(gates.length).toBe(2))
+      gates[1]!.reject(apiErr(404, 'not_found'))
+      await reloading
+      expect(store.currentEntry?.state).toBe('error')
+      expect(store.currentEntry?.errorKind).toBe('project')
+      expect(store.currentContext).toBeNull()
+    })
+
+    it('重取遇到非失效错误(5xx):进错误态但不清草稿;随后 reload 可恢复', async () => {
+      const store = useProjectStore()
+      await enterReady(store, 7, 'Alpha')
+      const drafts = useScenarioDraftStore()
+      drafts.setDraft(draftOf(), 7)
+      const first = store.reload()
+      await vi.waitFor(() => expect(gates.length).toBe(2))
+      gates[1]!.reject(new Error('boom'))
+      await first
+      expect(store.currentEntry?.state).toBe('error')
+      expect(store.currentEntry?.errorKind).toBeNull()
+      expect(store.currentContext).toBeNull()
+      expect(drafts.draft).not.toBeNull()
+      const second = store.reload()
+      await vi.waitFor(() => expect(gates.length).toBe(3))
+      gates[2]!.resolve(ctxOf(7, 'Alpha'))
+      await second
+      expect(store.currentEntry?.state).toBe('ready')
+      expect(store.currentContext?.name).toBe('Alpha')
+    })
+
+    it('未绑定项目(全局页、已 release):无事可做,不发请求', async () => {
+      const store = useProjectStore()
+      await store.reload()
+      expect(gates.length).toBe(0)
+      expect(store.currentId).toBeNull()
+    })
+
+    it('与 enter 的旧回调互斥:reload 之后才落地的旧拉取零写入', async () => {
+      const store = useProjectStore()
+      store.enter(7)                       // 在飞(gates[0])
+      await vi.waitFor(() => expect(gates.length).toBe(1))
+      const reloading = store.reload()     // 作废在飞的这一次
+      await vi.waitFor(() => expect(gates.length).toBe(2))
+      gates[0]!.resolve(ctxOf(7, '过期'))
+      await nextTick()
+      await Promise.resolve()
+      expect(store.currentEntry?.state).toBe('loading')
+      expect(store.currentContext).toBeNull()
+      gates[1]!.resolve(ctxOf(7, '最新'))
+      await reloading
+      expect(store.currentContext?.name).toBe('最新')
+    })
+  })

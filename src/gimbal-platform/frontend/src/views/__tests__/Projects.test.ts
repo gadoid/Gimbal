@@ -21,12 +21,15 @@ import * as integrationApi from '@/api/integration'
 import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
+import { toast } from '@/utils/toast'
+import { confirmAction } from '@/utils/confirmAction'
 import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
   listProjects: vi.fn(),
   getProjectContext: vi.fn(),
   createProject: vi.fn(),
+  setDefaultSpace: vi.fn(),
   patchProject: vi.fn(),
   deleteProject: vi.fn(),
   archiveProject: vi.fn(),
@@ -160,6 +163,11 @@ vi.mock('@/utils/toast', () => ({
 }))
 vi.mock('@/utils/errorFallback', () => ({
   showError: vi.fn(),
+}))
+// 只换 confirmAction(dialogState 等保持原样:ConfirmHost 之类照常可渲染)
+vi.mock('@/utils/confirmAction', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/confirmAction')>(),
+  confirmAction: vi.fn(),
 }))
 
 const PUB = { id: 1, name: '公共', kind: 'public', description: '', memberCount: 0,
@@ -370,6 +378,171 @@ describe('ProjectsView — 项目列表', () => {
     w.unmount()
   })
 
+})
+
+describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个默认)', () => {
+  type Row = Record<string, unknown>
+  /** 我的另一个私有空间:活跃、非默认,属主资格位全真 */
+  const PRIV = (over: Row = {}): Row => ({
+    ...MINE, id: 31, kind: 'private', myRole: null, name: '备用空间',
+    isDefault: false, status: 'active',
+    behaviors: { 'project.read': true, 'project.update': true, 'project.delete': true },
+    ...over,
+  })
+  const inBody = (tid: string) => document.body.querySelector(`[data-testid="${tid}"]`)
+  /** 弹窗与 ⋯ 菜单都走 Teleport,节点在 body:按 test-id 取出来点 */
+  function clickInBody(tid: string): void {
+    (inBody(tid) as HTMLElement).click()
+  }
+  /** 往弹窗里的名称框打字 */
+  async function typeName(value: string): Promise<void> {
+    const name = inBody('prj-name') as HTMLInputElement
+    name.value = value
+    name.dispatchEvent(new Event('input'))
+    await flushPromises()
+  }
+  async function submitCreate(): Promise<void> {
+    clickInBody('prj-save')
+    await flushPromises()
+  }
+  beforeEach(() => {
+    // 顶层 beforeEach 只重置列表与 context;下面三个在各用例间会累计调用
+    vi.mocked(projectsApi.createProject).mockReset()
+    vi.mocked(projectsApi.setDefaultSpace).mockReset()
+    vi.mocked(confirmAction).mockReset()
+    vi.mocked(confirmAction).mockResolvedValue(true)
+  })
+
+  it('「新建私有空间」所有登录用户都有;普通用户仍没有「新建项目」', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    const user = await mountView(ProjectsView, { isAdmin: false })
+    expect(user.find('[data-testid="prj-create-private"]').exists()).toBe(true)
+    expect(user.find('[data-testid="prj-create"]').exists()).toBe(false)
+    user.unmount()
+    const admin = await mountView(ProjectsView, { isAdmin: true })
+    expect(admin.find('[data-testid="prj-create-private"]').exists()).toBe(true)
+    expect(admin.find('[data-testid="prj-create"]').exists()).toBe(true)
+    admin.unmount()
+  })
+
+  it('空列表的空态里也有「新建私有空间」', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-empty"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-create-private-empty"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('新建私有空间:弹窗不出「首个项目管理员」,提交只带 kind=private,建完落概览', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    vi.mocked(projectsApi.createProject).mockResolvedValue(PRIV() as never)
+    const router = makeRouter()
+    await router.push('/projects')
+    await router.isReady()
+    const w = await mountView(ProjectsView, { isAdmin: false, router })
+    await w.find('[data-testid="prj-create-private"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog.textContent).toContain('新建私有空间')
+    expect(inBody('prj-admin')).toBeNull()
+    expect(dialog.textContent).not.toContain('首个项目管理员')
+    await typeName('备用空间')
+    await submitCreate()
+    // 提交 = 异步校验 + 请求:等到调用落地再断言载荷
+    await vi.waitFor(() => expect(projectsApi.createProject).toHaveBeenCalledTimes(1))
+    // 私有空间不落成员行:载荷里没有 firstAdminUserId(带了后端 422)
+    expect(vi.mocked(projectsApi.createProject).mock.calls[0]![0])
+      .toEqual({ name: '备用空间', description: '', kind: 'private' })
+    // 私有空间没有成员页签:落概览,而不是协作项目的成员页签
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.path).toBe('/projects/31/overview'))
+    expect(toast.success).toHaveBeenCalledWith('私有空间已创建:备用空间')
+    w.unmount()
+  })
+
+  it('协作项目流程不变:Admin+ 未选首个项目管理员 → 字段下提示,不调接口', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    const w = await mountView(ProjectsView, { isAdmin: true })
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
+    expect(inBody('prj-admin')).toBeTruthy()
+    await typeName('新项目')
+    await submitCreate()
+    // 以字段下提示的出现为准(提交已被处理),再断言没有发请求
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('请选择首个项目管理员'))
+    expect(projectsApi.createProject).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('卡片:默认空间带「默认」徽章;「设为默认空间」只在非默认的活跃私有空间上', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      PUB,
+      PRIV({ id: 30, name: '默认空间', isDefault: true }),
+      PRIV(),
+      // 归档的私有空间:project.update 位已冻结 → 没有入口
+      PRIV({ id: 32, status: 'archived', behaviors: { 'project.update': false, 'project.delete': true } }),
+      // 协作项目:项目管理员有 project.update,但「默认空间」是私有空间专属
+      { ...MINE, id: 34, myRole: 'admin', behaviors: { 'project.update': true } },
+    ] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-card-30"] [data-testid="prj-default-badge"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-card-31"] [data-testid="prj-default-badge"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-card-34"] [data-testid="prj-default-badge"]').exists()).toBe(false)
+    const expectItem = async (id: number, present: boolean) => {
+      await w.find(`[data-testid="prj-more-${id}"]`).trigger('click')
+      await flushPromises()
+      expect(inBody(`prj-default-${id}`) !== null).toBe(present)
+    }
+    await expectItem(30, false) // 已是默认:不出必然无意义的入口
+    await expectItem(31, true)
+    await expectItem(32, false)
+    await expectItem(34, false)
+    w.unmount()
+  })
+
+  it('设为默认空间:确认 → 调接口 → 刷新列表', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, PRIV()] as never)
+    vi.mocked(projectsApi.setDefaultSpace).mockResolvedValue(PRIV({ isDefault: true }) as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    await w.find('[data-testid="prj-more-31"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-default-31')
+    await vi.waitFor(() => expect(projectsApi.listProjects).toHaveBeenCalledTimes(2))
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(projectsApi.setDefaultSpace).toHaveBeenCalledWith(31)
+    expect(toast.success).toHaveBeenCalledWith('默认空间已切换:备用空间')
+    w.unmount()
+  })
+
+  it('设为默认空间:取消确认 → 不调接口、不刷新', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, PRIV()] as never)
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-more-31"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-default-31')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(projectsApi.setDefaultSpace).not.toHaveBeenCalled()
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('设为默认空间失败:错误走 showError,不刷新列表,不抛未处理异常', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, PRIV()] as never)
+    vi.mocked(projectsApi.setDefaultSpace).mockRejectedValue(new Error('default_space_switch_conflict'))
+    const { showError } = await import('@/utils/errorFallback')
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-more-31"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-default-31')
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith('设为默认空间', undefined, 'default_space_switch_conflict')
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
 })
 
 describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {

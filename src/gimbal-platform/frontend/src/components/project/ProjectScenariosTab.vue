@@ -531,7 +531,7 @@ async function copyRow(row: ScenarioListItem, target?: number): Promise<void> {
 async function defaultSpaceOfCurrentUser(): Promise<number> {
   const me = useAuthStore().currentUser?.id
   if (me == null) throw new Error('未登录')
-  return getDefaultPrivateSpaceId(me)
+  return getDefaultPrivateSpaceId()
 }
 
 // ── 导出(可执行形态;方案子菜单 = 方案绑定物化进导出文件)────────

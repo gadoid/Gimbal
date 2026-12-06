@@ -197,6 +197,17 @@ export const useProjectStore = defineStore('project', () => {
     layoutBound.value = false
   }
 
+  /** 重取当前绑定项目的 context(项目内属性在页面上被改动之后调用,如把
+   *  另一个空间设为默认)。就绪态原位重拉、不回到 loading —— 模块不闪骨架;
+   *  失败按 fetchContext 既有口径。未绑定项目时无事可做。 */
+  async function reload(): Promise<void> {
+    const id = currentId.value
+    if (id === null) return
+    const e = ensureEntry(id)
+    e.seq += 1
+    await fetchContext(id, e.seq)
+  }
+
   /** 退出项目视角(进入工作台):取消在飞、清最近项目与本标签页记忆。
    *  身份变化另有全清(见下方 watch)。 */
   function release(): void {
@@ -322,6 +333,7 @@ export const useProjectStore = defineStore('project', () => {
     invalidateProject,
     putModule,
     moduleOf,
+    reload,
     /** 只读入口(诊断/测试):按 id 取条目;非当前绑定项目也可查。 */
     entryOf(projectId: number): Readonly<ProjectEntry> | undefined {
       return entries.value[projectId]

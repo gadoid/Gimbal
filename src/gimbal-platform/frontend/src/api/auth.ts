@@ -24,12 +24,15 @@ export interface TokenOut {
 }
 
 /** M2a S7.0:与 GET /projects 同口径 —— 公共项目置顶(role = null,
- * 公共项目不落成员行)+ 我所在的普通项目 */
+ * 公共项目不落成员行)+ 我所在的协作项目 + 我的私有空间(role = null,
+ * 治理由 owner 表达;isDefault = 默认空间标记) */
 export interface ProjectRef {
   id: number
   name: string
-  kind: 'normal' | 'public'
+  kind: 'private' | 'normal' | 'public'
   role: 'admin' | 'member' | 'user' | null
+  isDefault?: boolean
+  status?: string
 }
 
 export interface MeOut {
