@@ -218,13 +218,14 @@
                 <Select v-bind="componentField">
                   <SelectTrigger data-testid="prj-admin"><SelectValue placeholder="选择用户…" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem v-for="u in roster" :key="u.id" :value="String(u.id)">
-                      {{ u.display_name }}({{ u.username }})
-                    </SelectItem>
+                    <SelectItem
+                      v-for="u in adminOptions" :key="u.id" :value="String(u.id)"
+                      :data-testid="`prj-admin-opt-${u.id}`"
+                    >{{ u.id === auth.currentUser?.id ? '我 · ' : '' }}{{ u.display_name }}({{ u.username }})</SelectItem>
                   </SelectContent>
                 </Select>
               </FormControl>
-              <FormDescription>项目建好后由 TA 管理成员与配置;须为在职、非系统用户</FormDescription>
+              <FormDescription>默认是你自己;项目建好后由 TA 管理成员与配置,须为在职、非系统用户</FormDescription>
               <FormMessage />
             </FormItem>
           </FormField>
@@ -261,7 +262,7 @@ import {
   type ProjectCatalogEntry, type ProjectJoinRequest, type ProjectListItem,
   type ProjectOut,
 } from '@/api/projects'
-import { getRoster } from '@/api/handoff'
+import { getRoster, type RosterItem } from '@/api/handoff'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -533,7 +534,16 @@ async function removeProject(p: ProjectOut): Promise<void> {
 const createOpen = ref(false)
 const creating = ref(false)
 const createPrivate = ref(false)
-const roster = ref<Array<{ id: number; username: string; display_name: string }>>([])
+const roster = ref<RosterItem[]>([])
+
+/** 首个项目管理员的候选:自己排第一、默认选中 —— 建项目的人通常就是这个项目的
+ *  管理员,建完就是成员。`/users/roster` 是「选别人」的成员选择器,按设计不含
+ *  自己(分发、转移空间都不该选自己),这里把自己补回来 */
+const adminOptions = computed<RosterItem[]>(() => {
+  const me = auth.currentUser
+  if (!me || roster.value.some((u) => u.id === me.id)) return roster.value
+  return [{ id: me.id, username: me.username, display_name: me.display_name ?? '' }, ...roster.value]
+})
 
 const schema = toTypedSchema(z.object({
   name: z.string().min(1, '请输入名称').max(128, '最多 128 字'),
@@ -551,7 +561,10 @@ const { handleSubmit, resetForm, setFieldError } = useForm({
 function openCreate(): void {
   // 没有 ops.write 的人建不了协作项目:进来就是私有,选框不可改
   createPrivate.value = !canCreate.value
-  resetForm({ values: { name: '', description: '', adminId: '' } })
+  // 协作项目的首个项目管理员默认是自己(没登录态时留空,提交时字段下提示)
+  resetForm({ values: {
+    name: '', description: '', adminId: String(auth.currentUser?.id ?? ''),
+  } })
   createOpen.value = true
 }
 

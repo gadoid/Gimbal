@@ -18,6 +18,7 @@ import * as projectsApi from '@/api/projects'
 import * as composerApi from '@/api/scenario-composer'
 import * as suitesApi from '@/api/suites'
 import * as integrationApi from '@/api/integration'
+import * as handoffApi from '@/api/handoff'
 import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
@@ -501,12 +502,44 @@ describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个�
     w.unmount()
   })
 
-  it('协作项目流程不变:Admin+ 未选首个项目管理员 → 字段下提示,不调接口', async () => {
+  it('Admin+ 新建协作项目:首个项目管理员默认是自己,候选里自己排第一(名册接口不含自己)', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
-    const w = await mountView(ProjectsView, { isAdmin: true })
+    vi.mocked(projectsApi.createProject).mockResolvedValue({ id: 40, name: '新项目' } as never)
+    vi.mocked(handoffApi.getRoster).mockResolvedValue({ items: [
+      { id: 2, username: 'bob', display_name: 'Bob' }] })
+    const router = makeRouter()
+    await router.push('/projects')
+    await router.isReady()
+    const w = await mountView(ProjectsView, { isAdmin: true, router })
     await w.find('[data-testid="prj-create"]').trigger('click')
     await flushPromises()
-    expect(inBody('prj-admin')).toBeTruthy()
+    // 登录态是 alice(id=1):没点过下拉,选中的已经是自己
+    expect(inBody('prj-admin')?.textContent).toContain('我')
+    // reka-ui 的 Select 听 pointerdown 打开;选项走 Teleport 落在 body
+    ;(inBody('prj-admin') as HTMLElement).dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, bubbles: true }))
+    await flushPromises()
+    expect([...document.body.querySelectorAll('[role="option"]')].map((o) => o.textContent?.trim()))
+      .toEqual(['我 · Alice(alice)', 'Bob(bob)'])
+    await typeName('新项目')
+    await submitCreate()
+    await vi.waitFor(() => expect(projectsApi.createProject).toHaveBeenCalledTimes(1))
+    // 建项目的人建完就是这个项目的管理员(成员),不会落到「申请加入」那一边
+    expect(vi.mocked(projectsApi.createProject).mock.calls[0]![0])
+      .toEqual({ name: '新项目', description: '', firstAdminUserId: 1 })
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.path).toBe('/projects/40/access'))
+    expect(router.currentRoute.value.query.tab).toBe('members')
+    expect(toast.success).toHaveBeenCalledWith('项目已创建:新项目')
+    w.unmount()
+  })
+
+  it('协作项目的守卫还在:取不到「自己」时首个项目管理员留空 → 字段下提示,不调接口', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    const w = await mountView(ProjectsView, { isAdmin: true })
+    useAuthStore().currentUser = null          // 候选只剩名册,默认值无从取
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
     await typeName('新项目')
     await submitCreate()
     // 以字段下提示的出现为准(提交已被处理),再断言没有发请求

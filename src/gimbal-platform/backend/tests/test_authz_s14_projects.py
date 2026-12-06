@@ -53,6 +53,22 @@ class TestProjectCrud:
             "name": "s14-p3", "firstAdminUserId": pa_uid})
         assert r.status_code == 403, r.text
 
+    async def test_creator_can_be_the_first_admin(self, client: AsyncClient):
+        """创建人可以把自己指定为首个项目管理员(前端的下拉默认就选自己;
+        `/users/roster` 是「选别人」的选择器,不含自己,这一条只能由端点自己
+        保证):建完就是成员、是项目管理员,项目不出现在自己的目录行里。"""
+        h_admin = await role_headers(client, "s14_self", role="admin")
+        me = (await client.get(
+            "/api/auth/me", headers=h_admin)).json()["user"]["id"]
+        out = await _create_project(client, h_admin, "s14-self", me)
+        assert out["myRole"] == "admin" and out["memberCount"] == 1
+        rows = (await client.get("/api/projects", headers=h_admin)).json()
+        assert len([p for p in rows if p["id"] == out["id"]]) == 1
+        assert "behaviors" in next(p for p in rows if p["id"] == out["id"])
+        mine = (await client.get(
+            "/api/auth/me", headers=h_admin)).json()["projects"]
+        assert [p["role"] for p in mine if p["id"] == out["id"]] == ["admin"]
+
     async def test_list_and_detail_visibility(self, client: AsyncClient):
         h_admin = await role_headers(client, "s14_ladm", role="admin")
         h_pa = await role_headers(client, "s14_lpa", role="user")
