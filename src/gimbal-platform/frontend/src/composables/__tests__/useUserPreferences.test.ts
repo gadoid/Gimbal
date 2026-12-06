@@ -189,12 +189,18 @@ describe('useUserPreferences — 旧键认领(迁移前不分账号的全局键)
     expect(localStorage.getItem(LEGACY_KEY)).toBeNull()
   })
 
-  it('没有身份时一个键都不碰', () => {
+  it('没有身份时一个键都不碰;身份到位(登录)那一刻才认领', async () => {
     useAuthStore().currentUser = null
     localStorage.setItem(LEGACY_KEY, JSON.stringify(['p1']))
     const pref = usePref()
     expect(pref.value.value).toEqual([])
     expect(localStorage.getItem(LEGACY_KEY)).toBe(JSON.stringify(['p1']))
+
+    as('alice')                                   // 身份晚于首帧到位
+    await settled()
+    expect(pref.value.value).toEqual(['p1'])
+    expect(JSON.parse(localStorage.getItem(keyOf('alice'))!)).toEqual(['p1'])
+    expect(localStorage.getItem(LEGACY_KEY)).toBeNull()
   })
 
   it('旧键内容坏了 → 只清掉,不写镜像', () => {

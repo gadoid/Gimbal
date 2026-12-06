@@ -210,6 +210,14 @@ describe('usePinnedProjects — 存档跟着账号走', () => {
     expect(localStorage.getItem(LEGACY_KEY)).toBeNull()
   })
 
+  it('旧键内容坏了:只清掉,不认领', () => {
+    localStorage.setItem(LEGACY_KEY, 'not-json')
+    const p = usePinnedProjects()
+    expect(p.ids.value).toEqual([])
+    expect(localStorage.getItem(LEGACY_KEY)).toBeNull()
+    expect(localStorage.getItem(keyOf('alice'))).toBeNull()
+  })
+
   it('同机换账号:换成新账号自己钉的那一份;新账号的改动写进他自己的镜像', async () => {
     localStorage.setItem(keyOf('alice'), '[18]')
     localStorage.setItem(keyOf('bob'), '[7]')
