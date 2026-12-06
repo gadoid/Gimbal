@@ -7,7 +7,7 @@
  * 页签计数徽章 / 头卡统计随切片 12 列表接入回归(本片头卡为 context
  * 口径,不含内容计数)。
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
@@ -315,7 +315,7 @@ beforeEach(() => {
 })
 
 describe('ProjectsView — 项目列表', () => {
-  it('公共项目置顶渲染;普通用户无「新建项目」', async () => {
+  it('公共项目置顶渲染;「新建项目」所有登录用户都有', async () => {
     // 后端排序保证公共置顶 —— 视图按返回序渲染
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, MINE] as never)
     const w = await mountView(ProjectsView, { isAdmin: false })
@@ -323,15 +323,19 @@ describe('ProjectsView — 项目列表', () => {
     expect(cards.length).toBe(2)
     expect(cards[0].attributes('data-testid')).toBe('prj-card-1')  // 公共置顶(后端序)
     expect(cards[0].find('[data-testid="prj-public-badge"]').exists()).toBe(true)
-    expect(w.find('[data-testid="prj-create"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-create"]').exists()).toBe(true)
     w.unmount()
   })
 
-  it('Admin+ 有「新建项目」入口', async () => {
+  it('创建入口只有一个「新建项目」:不再有单独的「新建私有空间」按钮', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
-    const w = await mountView(ProjectsView, { isAdmin: true })
-    expect(w.find('[data-testid="prj-create"]').exists()).toBe(true)
-    w.unmount()
+    for (const isAdmin of [false, true]) {
+      const w = await mountView(ProjectsView, { isAdmin })
+      expect(w.findAll('.slib-create').length).toBe(1)
+      expect(w.find('[data-testid="prj-create"]').text()).toBe('+ 新建项目')
+      expect(w.find('[data-testid="prj-create-private"]').exists()).toBe(false)
+      w.unmount()
+    }
   })
 
   it('卡片 ⋯ 菜单的每一项读 behaviors 里自己那一个键(授权体系切片 1g)', async () => {
@@ -417,35 +421,67 @@ describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个�
     vi.mocked(confirmAction).mockReset()
     vi.mocked(confirmAction).mockResolvedValue(true)
   })
-
-  it('「新建私有空间」所有登录用户都有;普通用户仍没有「新建项目」', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
-    const user = await mountView(ProjectsView, { isAdmin: false })
-    expect(user.find('[data-testid="prj-create-private"]').exists()).toBe(true)
-    expect(user.find('[data-testid="prj-create"]').exists()).toBe(false)
-    user.unmount()
-    const admin = await mountView(ProjectsView, { isAdmin: true })
-    expect(admin.find('[data-testid="prj-create-private"]').exists()).toBe(true)
-    expect(admin.find('[data-testid="prj-create"]').exists()).toBe(true)
-    admin.unmount()
+  afterEach(() => {
+    // 弹窗走 Teleport 落在 body:用例中途断言失败时 w.unmount() 走不到,留下来的
+    // 弹窗会被下一条的 inBody() 捡到(失败连锁)。每条结束清场
+    document.body.innerHTML = ''
   })
 
-  it('空列表的空态里也有「新建私有空间」', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([] as never)
+  const checkInBody = () => inBody('prj-create-private-check') as HTMLInputElement
+  /** 勾 / 取消弹窗里的「私有」选框(原生 checkbox:v-model 听 change) */
+  async function setPrivate(checked: boolean): Promise<void> {
+    const check = checkInBody()
+    check.checked = checked
+    check.dispatchEvent(new Event('change'))
+    await flushPromises()
+  }
+  const dialogTitle = () =>
+    (document.body.querySelector('[role="dialog"]') as HTMLElement).textContent
+
+  it('「私有」选框:普通用户进来就是勾上、不可改(建不了协作项目),不出首个项目管理员', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
     const w = await mountView(ProjectsView, { isAdmin: false })
-    expect(w.find('[data-testid="prj-empty"]').exists()).toBe(true)
-    expect(w.find('[data-testid="prj-create-private-empty"]').exists()).toBe(true)
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
+    expect(checkInBody().checked).toBe(true)
+    expect(checkInBody().disabled).toBe(true)
+    expect(inBody('prj-admin')).toBeNull()
     w.unmount()
   })
 
-  it('新建私有空间:弹窗不出「首个项目管理员」,提交只带 kind=private,建完落概览', async () => {
+  it('「私有」选框:Admin+ 默认不勾(协作项目);勾上 → 首个项目管理员收起、标题切为私有空间;取消 → 恢复', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    const w = await mountView(ProjectsView, { isAdmin: true })
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
+    expect(checkInBody().checked).toBe(false)
+    expect(checkInBody().disabled).toBe(false)
+    expect(inBody('prj-admin')).toBeTruthy()
+    await setPrivate(true)
+    expect(inBody('prj-admin')).toBeNull()
+    expect(dialogTitle()).toContain('新建私有空间')
+    await setPrivate(false)
+    expect(inBody('prj-admin')).toBeTruthy()
+    expect(dialogTitle()).toContain('新建项目')
+    w.unmount()
+  })
+
+  it('空列表的空态里也有「新建项目」(普通用户也有)', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-empty"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-create-empty"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('普通用户新建:走私有空间 —— 弹窗不出「首个项目管理员」,提交只带 kind=private,建完落概览', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
     vi.mocked(projectsApi.createProject).mockResolvedValue(PRIV() as never)
     const router = makeRouter()
     await router.push('/projects')
     await router.isReady()
     const w = await mountView(ProjectsView, { isAdmin: false, router })
-    await w.find('[data-testid="prj-create-private"]').trigger('click')
+    await w.find('[data-testid="prj-create"]').trigger('click')
     await flushPromises()
     const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
     expect(dialog.textContent).toContain('新建私有空间')
@@ -477,6 +513,28 @@ describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个�
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain('请选择首个项目管理员'))
     expect(projectsApi.createProject).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('Admin+ 勾「私有」后提交:只带 kind=private,不带 firstAdminUserId;建完落概览', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    vi.mocked(projectsApi.createProject).mockResolvedValue(PRIV() as never)
+    const router = makeRouter()
+    await router.push('/projects')
+    await router.isReady()
+    const w = await mountView(ProjectsView, { isAdmin: true, router })
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
+    expect(inBody('prj-admin')).toBeTruthy()                       // 默认是协作项目
+    await setPrivate(true)
+    await typeName('备用空间')
+    await submitCreate()
+    await vi.waitFor(() => expect(projectsApi.createProject).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(projectsApi.createProject).mock.calls[0]![0])
+      .toEqual({ name: '备用空间', description: '', kind: 'private' })
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.path).toBe('/projects/31/overview'))
+    expect(toast.success).toHaveBeenCalledWith('私有空间已创建:备用空间')
     w.unmount()
   })
 
@@ -568,7 +626,7 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     vi.mocked(confirmAction).mockReset().mockResolvedValue(true)
   })
 
-  it('目录卡片:名称、描述、成员数、加入方式;整卡不跳转,成员卡片照旧', async () => {
+  it('目录卡片:徽章「申请加入」(名称、描述、成员数);整卡不跳转,成员卡片照旧', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, MINE, CAT()] as never)
     const router = makeRouter()
     await router.push('/projects')
@@ -576,11 +634,16 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     const w = await mountView(ProjectsView, { isAdmin: false, router })
     const card = w.find('[data-testid="prj-catalog-41"]')
     expect(card.exists()).toBe(true)
-    expect(card.text()).toContain('协作项目')
+    // 徽章就是入口(一个 button),与成员卡片的角色徽章同一个位置;不再另标
+    // 「协作项目」与加入方式 ——「申请加入」四个字已经说明了怎么进
+    const badge = w.find('[data-testid="prj-catalog-join"]')
+    expect(badge.text()).toBe('申请加入')
+    expect(badge.element.tagName).toBe('BUTTON')
+    expect(card.text()).not.toContain('协作项目')
+    expect(card.text()).not.toContain('需申请')
     expect(card.text()).toContain('一起做')
     expect(card.text()).toContain('成员')
     expect(card.text()).toContain('3')
-    expect(card.text()).toContain('需申请')
     expect(card.text()).toContain('你不是成员')
     // 成员行还是原来的卡片;目录行不是成员卡片、没有 ⋯ 菜单
     expect(w.find('[data-testid="prj-card-41"]').exists()).toBe(false)
@@ -595,14 +658,14 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     w.unmount()
   })
 
-  it('显示优先级:项目可直接加入 → 一律「加入项目」,旧申请一概不显', async () => {
+  it('显示优先级:项目可直接加入 → 徽章一律「加入」,旧申请一概不显', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT({ joinMode: 'direct' })] as never)
     vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([
       REQ({ status: 'rejected', reason: '人满了' })] as never)
     const w = await mountView(ProjectsView, { isAdmin: false })
     const card = w.find('[data-testid="prj-catalog-41"]')
-    expect(card.text()).toContain('可直接加入')
-    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('加入项目')
+    expect(card.text()).not.toContain('可直接加入')
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('加入')
     expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-catalog-reason"]').exists()).toBe(false)
     w.unmount()
@@ -615,6 +678,7 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     vi.mocked(projectsApi.withdrawJoinRequest).mockResolvedValue(REQ({ status: 'withdrawn' }) as never)
     const w = await mountView(ProjectsView, { isAdmin: false })
     expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-catalog-pending"]').element.tagName).toBe('SPAN')  // 不可点
     expect(w.find('[data-testid="prj-catalog-join"]').exists()).toBe(false)   // 没有第二个加入入口
     expect(w.find('[data-testid="prj-catalog-reason"]').exists()).toBe(false) // 旧驳回不显
     await w.find('[data-testid="prj-catalog-withdraw"]').trigger('click')
@@ -624,13 +688,14 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     w.unmount()
   })
 
-  it('需申请:最新一条被驳回 → 理由 + 「重新申请」', async () => {
+  it('需申请:最新一条被驳回 → 理由 +「申请加入」(同一个徽章,点了就是重新申请)', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
     vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([
       REQ({ status: 'rejected', reason: '人满了' })] as never)
     const w = await mountView(ProjectsView, { isAdmin: false })
     expect(w.find('[data-testid="prj-catalog-reason"]').text()).toContain('人满了')
-    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('重新申请')
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('申请加入')
+    expect(w.find('[data-testid="prj-catalog-join"]').attributes('title')).toContain('重新申请')
     expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(false)
     w.unmount()
   })
@@ -663,7 +728,7 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     w.unmount()
   })
 
-  it('点「加入项目」:先确认;确认后加入;返回 joined → 提示 + 重取「我所在的项目」', async () => {
+  it('点「加入」徽章:先确认;确认后加入;返回 joined → 提示 + 重取「我所在的项目」', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT({ joinMode: 'direct' })] as never)
     vi.mocked(projectsApi.joinProject).mockResolvedValue({ projectId: 41, outcome: 'joined' })
     const fetchMe = vi.spyOn(useAuthStore(), 'fetchMe').mockResolvedValue(null)
@@ -677,7 +742,7 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     w.unmount()
   })
 
-  it('点「加入项目」:取消确认 → 不调接口、不刷新', async () => {
+  it('点「加入」徽章:取消确认 → 不调接口、不刷新', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT({ joinMode: 'direct' })] as never)
     vi.mocked(confirmAction).mockResolvedValue(false)
     const w = await mountView(ProjectsView, { isAdmin: false })
@@ -688,7 +753,7 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     w.unmount()
   })
 
-  it('页面停在旧的加入方式上:卡片显示「申请加入」,后端按可直接加入走 → 以返回的 outcome 为准', async () => {
+  it('页面停在旧的加入方式上:徽章显示「申请加入」,后端按可直接加入走 → 以返回的 outcome 为准', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
     vi.mocked(projectsApi.joinProject).mockResolvedValue({ projectId: 41, outcome: 'joined' })
     const fetchMe = vi.spyOn(useAuthStore(), 'fetchMe').mockResolvedValue(null)
@@ -732,12 +797,21 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     w.unmount()
   })
 
-  it('目录行不带 joinMode(旧后端):按「需申请」显示', async () => {
+  it('目录行不带 joinMode(旧后端):按「需申请」走 —— 徽章是「申请加入」', async () => {
     vi.mocked(projectsApi.listProjects).mockResolvedValue([
       CAT({ joinMode: undefined as never })] as never)
     const w = await mountView(ProjectsView, { isAdmin: false })
-    expect(w.find('[data-testid="prj-catalog-41"]').text()).toContain('需申请')
     expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('申请加入')
+    w.unmount()
+  })
+
+  it('顺序:成员行与目录行按创建先后混排(公共置顶)—— 一个项目在所有人的列表里落在同一个位置', async () => {
+    // 后端把目录行接在成员行之后;id 更小的协作项目在这里排到前面
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      MINE, CAT({ id: 5, name: '早建的项目' }), PUB] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.findAll('.proj-card').map((c) => c.attributes('data-testid')))
+      .toEqual(['prj-card-1', 'prj-catalog-5', 'prj-card-7'])
     w.unmount()
   })
 

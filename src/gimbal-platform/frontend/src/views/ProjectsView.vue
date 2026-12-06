@@ -1,17 +1,17 @@
 <!-- ProjectsView.vue — M2a S7.1:项目列表页(/projects,一级入口)。
      重塑:落全站 slib 设计系统(PageHead + slib-toolbar +
-     卡片网格)。公共项目置顶(后端排序保证);卡片 = 名称/角色 + 描述 +
+     卡片网格)。公共项目置顶,其余按创建先后;卡片 = 名称/角色 + 描述 +
      统计行(场景/场景集/集成任务,列表端点批量补齐)+ 默认环境名 +
      ⋯ 菜单(编辑信息/成员管理/删除);整卡可点进详情,菜单事件止冒泡。
-     Admin+ 的创建面收进 Dialog(原内联表单退役)。
+     创建面收进 Dialog:一个「新建项目」入口,弹窗里勾「私有」建的是私有空间。
 
-     私有空间与协作项目补全 · 切片 3:列表在成员行之后多一段**项目目录** ——
-     我不是成员的、进行中的普通项目各一张目录卡片(名称、描述、成员数、
-     加入方式)。目录卡片不可点进(详情对非成员 404),只出一个加入动作,按
-     显示优先级:项目可直接加入 →「加入项目」(旧申请一概不显);需申请 →
-     最新一条待审批「待审批 / 撤回」、最新一条被驳回「理由 + 重新申请」、
-     没有或已撤回「申请加入」。加入入口按后端锁内读到的设置走,返回的
-     outcome 为准。 -->
+     私有空间与协作项目补全 · 切片 3:协作项目对全员可见 —— 成员的行是完整
+     卡片,我不是成员的行是目录行(名称、描述、成员数)。两种卡片在同一个
+     位置出徽章:成员是自己在这个项目里的角色;非成员的徽章就是入口,按显示
+     优先级:项目可直接加入 →「加入」(旧申请一概不显);需申请 → 最新一条
+     待审批「待审批」(底部可撤回)、其余「申请加入」(最新一条被驳回时上方
+     给出理由)。目录卡片不可点进(详情对非成员 404),点徽章才动作;加入
+     入口按后端锁内读到的设置走,返回的 outcome 为准。 -->
 <template>
   <section class="slib">
     <PageHead
@@ -40,21 +40,14 @@
           @click="view = v.key"
         >{{ v.label }}<span v-if="viewCounts[v.key]" class="n">{{ viewCounts[v.key] }}</span></button>
       </span>
+      <!-- 一个入口两种项目:弹窗里勾「私有」建的是私有空间(§4 每用户可多个,
+           恰一个默认),不勾是协作项目(须 Admin+)。所有登录用户都看得到 -->
       <button
-        v-if="canCreate"
         type="button"
         class="slib-create"
         data-testid="prj-create"
         @click="openCreate"
       >+ 新建项目</button>
-      <!-- 私有空间:所有登录用户可建(§4 每用户可多个,恰一个默认)。后端一直支持,
-           此前界面只走协作项目那一条 -->
-      <button
-        type="button"
-        class="slib-create"
-        data-testid="prj-create-private"
-        @click="openCreatePrivate"
-      >+ 新建私有空间</button>
     </div>
 
     <!-- 骨架(列表页统一:卡位 shimmer,不再用一行文字) -->
@@ -65,7 +58,8 @@
     <div v-else-if="filtered.length" class="proj-grid">
       <template v-for="p in filtered" :key="p.id">
       <!-- 目录卡片(切片 3):我不是成员的普通项目。整卡不可点(详情对非成员
-           404),只出一个加入动作 -->
+           404);徽章就是入口,与成员卡片的角色徽章同一个位置 ——
+           可直接加入「加入」、需申请「申请加入」、等审批「待审批」 -->
       <div
         v-if="!isProjectOut(p)"
         class="proj-card catalog"
@@ -73,13 +67,23 @@
       >
         <div class="pc-top">
           <span class="pc-name" :title="p.name">{{ p.name }}</span>
-          <span class="pc-badge cat" data-testid="prj-catalog-badge">协作项目</span>
+          <span
+            v-if="catalogAction(p).kind === 'pending'"
+            class="pc-badge wait" data-testid="prj-catalog-pending"
+          >待审批</span>
+          <button
+            v-else
+            type="button"
+            class="pc-badge pc-join"
+            data-testid="prj-catalog-join"
+            :disabled="busyId === p.id"
+            :title="CATALOG_ACTION_HINT[catalogAction(p).kind]"
+            @click="joinCatalog(p)"
+          >{{ CATALOG_ACTION_LABEL[catalogAction(p).kind] }}</button>
         </div>
         <p class="pc-desc">{{ p.description || '—' }}</p>
         <div class="pc-stats">
           <span class="pc-stat">成员 <b>{{ p.memberCount }}</b></span>
-          <span class="pc-sep" />
-          <span class="pc-stat">{{ joinModeLabel(p) }}</span>
         </div>
         <p v-if="rejectReason(p)" class="pc-reject" data-testid="prj-catalog-reason">
           上次申请被驳回:{{ rejectReason(p) }}
@@ -87,17 +91,11 @@
         <div class="pc-foot">
           <span class="pc-env">你不是成员</span>
           <span class="flex-1" />
-          <template v-if="catalogAction(p).kind === 'pending'">
-            <span class="pc-badge wait" data-testid="prj-catalog-pending">待审批</span>
-            <Button
-              variant="outline" size="sm" data-testid="prj-catalog-withdraw"
-              :disabled="busyId === p.id" @click="withdrawJoin(p)"
-            >撤回申请</Button>
-          </template>
           <Button
-            v-else size="sm" data-testid="prj-catalog-join"
-            :disabled="busyId === p.id" @click="joinCatalog(p)"
-          >{{ CATALOG_ACTION_LABEL[catalogAction(p).kind] }}</Button>
+            v-if="catalogAction(p).kind === 'pending'"
+            variant="outline" size="sm" data-testid="prj-catalog-withdraw"
+            :disabled="busyId === p.id" @click="withdrawJoin(p)"
+          >撤回申请</Button>
         </div>
       </div>
       <div
@@ -160,25 +158,42 @@
       </template>
     </div>
 
-    <div v-else class="empty-cta" data-testid="prj-empty">
+    <div v-else class="empty-state" data-testid="prj-empty">
       <p>{{ query.trim() || view !== 'all' ? '没有匹配的项目' : '暂无可见项目' }}</p>
-      <Button v-if="canCreate && !query.trim() && view === 'all'" variant="outline" size="sm" @click="openCreate">+ 新建项目</Button>
-      <Button v-if="!query.trim() && view === 'all'" variant="outline" size="sm" data-testid="prj-create-private-empty" @click="openCreatePrivate">+ 新建私有空间</Button>
+      <Button v-if="!query.trim() && view === 'all'" variant="outline" size="sm" data-testid="prj-create-empty" @click="openCreate">+ 新建项目</Button>
     </div>
 
-    <!-- ── 新建项目(Admin+;Dialog + 字段级校验)────────────────── -->
+    <!-- ── 新建项目(一个弹窗:勾「私有」= 私有空间,所有登录用户可建;不勾 =
+         协作项目,Admin+,须选首个项目管理员)────────────────────────── -->
     <Dialog :open="createOpen" @update:open="createOpen = $event">
       <DialogContent class="max-w-[30rem]">
         <DialogHeader>
-          <DialogTitle>{{ createMode === 'private' ? '新建私有空间' : '新建项目' }}</DialogTitle>
-          <DialogDescription class="sr-only">{{ createMode === 'private' ? '填写空间名称和描述。' : '填写项目名称、描述和首个项目管理员。' }}</DialogDescription>
+          <DialogTitle>{{ createPrivate ? '新建私有空间' : '新建项目' }}</DialogTitle>
+          <DialogDescription class="sr-only">{{ createPrivate ? '填写空间名称和描述。' : '填写项目名称、描述和首个项目管理员。' }}</DialogDescription>
         </DialogHeader>
         <form class="flex flex-col gap-3" @submit="onCreate">
+          <!-- 私有:勾上建的是私有空间(只有自己可见、可用),不出首个项目管理员。
+               协作项目须 Admin+:没有 ops.write 的人进来就是私有,选框不可改 -->
+          <label class="kind-option" :class="{ locked: !canCreate }" data-testid="prj-create-kind">
+            <input
+              v-model="createPrivate"
+              type="checkbox"
+              data-testid="prj-create-private-check"
+              :disabled="!canCreate"
+              @change="setFieldError('adminId', undefined)"
+            />
+            <span>
+              <b>私有</b>
+              <span class="kind-desc">{{ canCreate
+                ? '只有你自己可见、可用的空间;不勾是协作项目,由首个项目管理员管理成员。'
+                : '你只能新建私有空间;协作项目须由平台 Admin 及以上创建。' }}</span>
+            </span>
+          </label>
           <FormField v-slot="{ componentField }" name="name">
             <FormItem>
               <FormLabel>名称<span class="required-dot">*</span></FormLabel>
               <FormControl>
-                <Input v-bind="componentField" :placeholder="createMode === 'private' ? '空间名(≤128 字)' : '项目名(≤128 字)'" data-testid="prj-name" />
+                <Input v-bind="componentField" :placeholder="createPrivate ? '空间名(≤128 字)' : '项目名(≤128 字)'" data-testid="prj-name" />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -196,7 +211,7 @@
           </FormField>
 
           <!-- 首个项目管理员:协作项目专属(私有空间不落成员行,属主即治理者) -->
-          <FormField v-if="createMode === 'normal'" v-slot="{ componentField }" name="adminId">
+          <FormField v-if="!createPrivate" v-slot="{ componentField }" name="adminId">
             <FormItem>
               <FormLabel>首个项目管理员<span class="required-dot">*</span></FormLabel>
               <FormControl>
@@ -327,11 +342,18 @@ async function reload(): Promise<void> {
   loading.value = true
   try {
     const [rows, requests] = await Promise.all([listProjects(), loadMyJoinRequests()])
-    projects.value = rows
+    projects.value = byCreation(rows)
     myJoinRequests.value = requests
   } finally {
     loading.value = false
   }
+}
+
+/** 列表顺序:公共置顶,其余按创建先后 —— 成员行与目录行同一把尺子,一个项目
+ *  在所有人的列表里落在同一个位置(后端把目录行接在成员行之后,这里合起来排) */
+function byCreation(rows: ProjectListItem[]): ProjectListItem[] {
+  return [...rows].sort((a, b) => Number(b.kind === 'public') - Number(a.kind === 'public')
+    || a.id - b.id)
 }
 
 function open(p: ProjectOut): void {
@@ -346,15 +368,19 @@ type CatalogAction =
   | { kind: 'apply' }                       // 需申请,没有或已撤回
 
 const CATALOG_ACTION_LABEL: Record<CatalogAction['kind'], string> = {
-  join: '加入项目',
+  join: '加入',
   pending: '待审批',
-  reapply: '重新申请',
+  // 被驳回后也是「申请加入」:理由在卡片上单列一行,徽章不换词
+  reapply: '申请加入',
   apply: '申请加入',
 }
 
-function joinModeLabel(p: ProjectCatalogEntry): string {
-  // 旧后端的目录行不带 joinMode:按默认的「需申请」显示
-  return (p.joinMode ?? 'apply') === 'direct' ? '可直接加入' : '需申请'
+/** 徽章的悬停说明(它就是入口,形状上仍是徽章:补一句点下去会发生什么) */
+const CATALOG_ACTION_HINT: Record<CatalogAction['kind'], string> = {
+  join: '点击直接加入,你将成为只读成员',
+  pending: '等项目管理员审批',
+  reapply: '上次申请被驳回,点击重新申请',
+  apply: '点击提交加入申请,等项目管理员审批',
 }
 
 function latestRequestOf(projectId: number): ProjectJoinRequest | undefined {
@@ -502,17 +528,18 @@ async function removeProject(p: ProjectOut): Promise<void> {
   }
 }
 
-// ── 新建(协作项目 = Admin+;私有空间 = 所有登录用户;同一个弹窗两种模式)──
+// ── 新建(一个入口:勾「私有」= 私有空间,所有登录用户可建;不勾 = 协作项目,
+//    Admin+,须选首个项目管理员)──
 const createOpen = ref(false)
 const creating = ref(false)
-const createMode = ref<'normal' | 'private'>('normal')
+const createPrivate = ref(false)
 const roster = ref<Array<{ id: number; username: string; display_name: string }>>([])
 
 const schema = toTypedSchema(z.object({
   name: z.string().min(1, '请输入名称').max(128, '最多 128 字'),
   description: z.string().max(2000, '最多 2000 字'),
-  // 管理员选值是字符串 id,提交时转 number。协作项目必填(提交时按模式补校验);
-  // 私有空间不落成员行,没有这一项
+  // 管理员选值是字符串 id,提交时转 number。协作项目必填(提交时按是否勾「私有」
+  // 补校验);私有空间不落成员行,没有这一项
   adminId: z.string().optional(),
 }))
 
@@ -522,13 +549,8 @@ const { handleSubmit, resetForm, setFieldError } = useForm({
 })
 
 function openCreate(): void {
-  createMode.value = 'normal'
-  resetForm({ values: { name: '', description: '', adminId: '' } })
-  createOpen.value = true
-}
-
-function openCreatePrivate(): void {
-  createMode.value = 'private'
+  // 没有 ops.write 的人建不了协作项目:进来就是私有,选框不可改
+  createPrivate.value = !canCreate.value
   resetForm({ values: { name: '', description: '', adminId: '' } })
   createOpen.value = true
 }
@@ -541,7 +563,7 @@ function openCreateFromQuery(): void {
 
 const onCreate = handleSubmit(async (values) => {
   if (creating.value) return
-  const isPrivate = createMode.value === 'private'
+  const isPrivate = createPrivate.value
   if (!isPrivate && !values.adminId) {
     setFieldError('adminId', '请选择首个项目管理员')
     return
@@ -643,7 +665,25 @@ watch(() => route.query.create, (value) => {
   color: var(--sl-accent);
   border-color: rgb(var(--proof-rgb-primary) / 30%);
 }
-.pc-badge.cat { color: var(--sl-ink-2); }
+/* 非成员的徽章就是入口(一个 button):与「公共」徽章同一组强调色,补可点的
+   手感;button 不继承字体,字号行高在这里钉回徽章的口径 */
+.pc-badge.pc-join {
+  background: var(--sl-accent-soft);
+  color: var(--sl-accent);
+  border-color: rgb(var(--proof-rgb-primary) / 30%);
+  font-family: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+}
+.pc-badge.pc-join:hover:not(:disabled) {
+  box-shadow: 0 0 0 0.1875rem rgb(var(--proof-rgb-primary) / 12%);
+}
+.pc-badge.pc-join:focus-visible {
+  outline: 2px solid var(--sl-accent);
+  outline-offset: 2px;
+}
+.pc-badge.pc-join:disabled { cursor: default; opacity: 0.6; }
 .pc-badge.wait { color: var(--sl-warn, var(--sl-ink-2)); }
 
 /* 目录卡片:不可点进,去掉指针与悬停抬升 */
@@ -697,5 +737,31 @@ watch(() => route.query.create, (value) => {
 
 .required-dot {
   @apply ml-1 font-bold text-signal-failed;
+}
+
+/* 新建弹窗的「私有」选框:与设置页「加入方式」的单选同一副样子 */
+.kind-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.kind-option.locked { cursor: default; }
+.kind-option:has(input:checked) {
+  border-color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+}
+.kind-option input { margin-top: 0.1875rem; accent-color: var(--sl-accent); }
+.kind-option b { font-size: 0.8125rem; color: var(--sl-ink); }
+.kind-desc {
+  display: block;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--sl-ink-2);
 }
 </style>
