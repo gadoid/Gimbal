@@ -8,10 +8,10 @@
  * 配套 router.meta.test.ts 钉住真实路由表的 chromeMode 标注。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { defineComponent, h, onMounted, onUnmounted } from 'vue'
+import { defineComponent, h, onBeforeUnmount, onMounted, onUnmounted } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { createMemoryHistory, createRouter, useRoute, type Router } from 'vue-router'
 import App from '@/App.vue'
 import Topbar from '@/components/chrome/Topbar.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -345,6 +345,85 @@ describe('App — 刷新后回填 /auth/me(S8)', () => {
   it('无令牌(未登录)不拉 /auth/me', async () => {
     const w = await mountRefreshed('/login')
     expect(authApi.me).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+/** 项目路由用一个与真 ProjectLayout 同一纪律的替身:挂载即 enter,卸载即 leave。 */
+function makeProjectRouter(mounts: { n: number }): Router {
+  const FakeProjectLayout = defineComponent({
+    setup() {
+      const route = useRoute()
+      const store = useProjectStore()
+      const pid = () => Number(route.params.projectId)
+      onMounted(() => { mounts.n += 1; store.enter(pid()) })
+      onBeforeUnmount(() => { store.leave(pid()) })
+      return () => h('div', { class: 'fake-project-layout' })
+    },
+  })
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/login', component: { template: '<div class="login-page"/>' } },
+      { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', name: 'project', component: FakeProjectLayout, meta: { requiresAuth: true } },
+    ],
+  })
+}
+
+describe('App — 未登录时不渲染受保护路由(2026-12-07)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.mocked(projectsApi.getProjectContext).mockClear()
+    vi.mocked(authApi.me).mockClear()
+  })
+  afterEach(() => { localStorage.clear() })
+
+  it('游客打开受保护的深链接:那一页不渲染(空档里也不挂),登录页照常', async () => {
+    const mounts = { n: 0 }
+    const router = makeProjectRouter(mounts)
+    await router.push('/projects/26/overview')
+    await router.isReady()
+    const w = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    // 没有令牌:受保护的那一页一个实例都不挂(真要挂了,它的进场请求全是无令牌的 401)
+    expect(mounts.n).toBe(0)
+    expect(w.find('.fake-project-layout').exists()).toBe(false)
+    expect(projectsApi.getProjectContext).not.toHaveBeenCalled()
+    expect(w.find('.app-topbar').exists()).toBe(false)
+
+    await router.push('/login')
+    await flushPromises()
+    expect(w.find('.login-page').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('在项目页退出登录:不再挂一个新的项目页实例去拉 context', async () => {
+    const mounts = { n: 0 }
+    const router = makeProjectRouter(mounts)
+    await router.push('/projects/26/overview')
+    await router.isReady()
+    const auth = useAuthStore()
+    auth.accessToken = 'tok'
+    auth.status = 'authenticated'
+    auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice' } as never
+    const w = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(mounts.n).toBe(1)
+    expect(projectsApi.getProjectContext).toHaveBeenCalledTimes(1)
+
+    // 与 UserBadge 的登出同一顺序:先清会话,再跳登录页(跳转晚几拍才完成 ——
+    // 这几拍里路由仍是项目页)。此前未登录分支的裸 router-view 趁这个空档
+    // 重挂了一个项目页:它带着已清空的令牌去拉 context,401 进全局拦截器,
+    // 把「上一个账号所在的项目页」记成登录后的回跳地址
+    await auth.logout()
+    void router.push('/login')
+    await flushPromises()
+    expect(mounts.n).toBe(1)
+    expect(projectsApi.getProjectContext).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
+    expect(w.find('.login-page').exists()).toBe(true)
     w.unmount()
   })
 })

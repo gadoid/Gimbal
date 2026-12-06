@@ -1,7 +1,8 @@
 <!-- App.vue — 布局壳(贯通轴换:左侧纵贯 → 顶栏横贯全宽,侧栏从顶栏
      下沿开始;内容区让位 = 顶让 --chrome-topbar-h + 左随侧栏宽度)。
      三态 chrome(顶栏两种认证态都是同一颗 Topbar):
-     - 未认证:无 chrome,裸 router-view(登录/注册);
+     - 未认证:无 chrome,裸 router-view(登录/注册);受保护的路由不渲染
+       (见模板里的说明);
      - meta.chromeMode === 'collapsed'(编排器/方案工作台/断言注册表/
        常量池等编辑流页):收起侧边栏,只留顶栏(面包屑 / 切换器 / 标签区 /
        检索 / 操作区与 full 态完全同构);
@@ -14,7 +15,12 @@
   <ConfirmHost />
 
   <template v-if="!auth.isAuthenticated">
-    <router-view />
+    <!-- 受保护的路由不渲染。登出 / 会话失效到跳转登录页之间有几拍,路由还停在
+         原页面 —— 渲染它等于以游客身份把那个页面重挂一遍:挂载即进场请求,带的
+         是刚清空的令牌,吃一串 401;其中项目页那一下会被全局拦截器记成「登录后
+         的回跳地址」,同机换账号登录就被带回上一个账号所在的项目。游客深链接
+         落地、守卫改指登录页之前的空档同理。-->
+    <router-view v-if="!route.meta.requiresAuth" />
   </template>
 
   <template v-else-if="chromeMode === 'collapsed'">
