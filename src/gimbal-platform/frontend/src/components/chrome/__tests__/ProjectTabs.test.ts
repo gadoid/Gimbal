@@ -10,8 +10,8 @@
  *   前全浏览器一把键,换账号后沿用上一个账号钉的项目,没权限的挂成「项目 #18」);
  * - 点标签切到该项目并保留当前模块;chip 上的 × 直接取消钉。
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectTabs from '@/components/chrome/ProjectTabs.vue'
@@ -30,6 +30,14 @@ const mockRoute: {
   path: '/projects/7/scenarios', params: { projectId: '7', module: 'scenarios' }, query: {}, meta: {},
 }
 const push = vi.fn()
+/** listProjects 的默认返回(每个身份都看得到这三个项目) */
+const { DEFAULT_ROWS } = vi.hoisted(() => ({
+  DEFAULT_ROWS: [
+    { id: 7, name: '项目 A', kind: 'normal' },
+    { id: 8, name: '项目 B', kind: 'private' },
+    { id: 9, name: '项目 C', kind: 'public' },
+  ],
+}))
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
   return { ...actual, useRoute: () => mockRoute, useRouter: () => ({ push }) }
@@ -38,11 +46,7 @@ vi.mock('@/api/projects', () => ({
   // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
   isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
   listMyJoinRequests: vi.fn().mockResolvedValue([]),
-  listProjects: vi.fn().mockResolvedValue([
-    { id: 7, name: '项目 A', kind: 'normal' },
-    { id: 8, name: '项目 B', kind: 'private' },
-    { id: 9, name: '项目 C', kind: 'public' },
-  ]),
+  listProjects: vi.fn().mockResolvedValue(DEFAULT_ROWS),
   getProjectContext: vi.fn(),
 }))
 vi.mock('@/components/ui/dropdown-menu', () => ({
@@ -63,14 +67,26 @@ function loginAs(username: string): void {
   auth.currentUser = { id: 1, username, display_name: username } as never
 }
 
+const mounted: VueWrapper[] = []
+
 async function mountTabs() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div/>' } }] })
   await router.push('/projects/7/scenarios')
   await router.isReady()
   const w = mount(ProjectTabs, { global: { plugins: [router], stubs } })
+  mounted.push(w)
   await flushPromises()
   return w
 }
+
+// 每条用例结束清场,不靠用例自己走到最后一句:用例中途失败时,挂着的组件
+// (身上的同步 watch 还活着)和 listProjects 模拟里没被取走的排队返回值会
+// 留给下一条 —— 下一条以为取到的是自己「手动放行」的那两个请求,失败连锁。
+afterEach(() => {
+  for (const w of mounted.splice(0)) w.unmount()
+  vi.mocked(listProjects).mockReset()
+  vi.mocked(listProjects).mockResolvedValue(DEFAULT_ROWS as never)
+})
 
 describe('usePinnedProjects', () => {
   beforeEach(() => {
@@ -160,7 +176,6 @@ describe('ProjectTabs', () => {
     const w = await mountTabs()
     expect(w.find('[data-testid="project-tabs"]').exists()).toBe(false)
     expect(w.find('[data-testid="project-tabs-box"]').exists()).toBe(false)
-    w.unmount()
   })
 
   it('已钉项目全部入列(含当前),当前 chip 高亮(aria-current)', async () => {
@@ -177,7 +192,6 @@ describe('ProjectTabs', () => {
     // 点当前项目的 chip = 原地,不发起重复导航
     await chips[0]!.trigger('click')
     expect(push).not.toHaveBeenCalled()
-    w.unmount()
   })
 
   it('点标签切项目并保留当前模块;不在项目页时落项目首页', async () => {
@@ -191,7 +205,6 @@ describe('ProjectTabs', () => {
     await flushPromises()
     await w.get('[data-testid="project-tab-8"]').trigger('click')
     expect(push).toHaveBeenLastCalledWith('/projects/8')
-    w.unmount()
   })
 
   it('DP-07 切换规则与切换器同源:分析组列表换 projectId;资源详情落目标项目的对应模块列表', async () => {
@@ -212,7 +225,6 @@ describe('ProjectTabs', () => {
     await flushPromises()
     await w.get('[data-testid="project-tab-8"]').trigger('click')
     expect(push).toHaveBeenLastCalledWith('/projects/8/scenarios')
-    w.unmount()
   })
 
   it('离开项目回到工作台后:不粘滞高亮旧项目,点击刚离开的已钉项目可直接跳回', async () => {
@@ -227,7 +239,6 @@ describe('ProjectTabs', () => {
     expect(chip7.classes()).not.toContain('bg-nav-selected')
     await chip7.trigger('click')
     expect(push).toHaveBeenCalledWith('/projects/7')
-    w.unmount()
   })
 
   it('项目 → 全局页:延续最近项目(chip 高亮);进工作台(release)后不再高亮', async () => {
@@ -247,7 +258,6 @@ describe('ProjectTabs', () => {
     store.release()
     await flushPromises()
     expect(w.get('[data-testid="project-tab-7"]').attributes('aria-current')).toBeUndefined()
-    w.unmount()
   })
 
   it('chip 上的 × 取消钉且不触发切换', async () => {
@@ -256,7 +266,6 @@ describe('ProjectTabs', () => {
     await w.get('[data-testid="project-tab-close-8"]').trigger('click')
     expect(usePinnedProjects().ids.value).toEqual([])
     expect(push).not.toHaveBeenCalled()
-    w.unmount()
   })
 
   it('顶栏不卸载就换了账号:标签区换成新账号自己钉的项目,项目名按新账号重拉', async () => {
@@ -299,11 +308,14 @@ describe('ProjectTabs', () => {
     expect(w.find('[data-testid="project-tabs"]').exists()).toBe(false)
     expect(nameOf(8)).toBe('项目 #8')
     expect(listProjects).toHaveBeenCalledTimes(callsBefore + 2)
-    w.unmount()
   })
 
   it('换账号时上一个账号还没回来的请求晚到:不写进新账号的项目名表', async () => {
     const auth = useAuthStore()
+    // 先按游客归零:项目名表是模块级的,不接着上一条用例(中途失败时)留下的
+    // 「已为某个账号拉成」—— 否则这里根本不发请求,报的是一句看不懂的错
+    auth.status = 'guest'
+    void useProjectNames()
     auth.status = 'authenticated'
     auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice' } as never
     let landAlice!: (rows: Array<{ id: number; name: string }>) => void
