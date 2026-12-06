@@ -215,7 +215,8 @@
                       把列表压没。
    .list-frame__foot  底栏:分页条,不随列表滚动。
    .list-frame__state 加在滑轨体内独占的空态 / 加载态 / 错误态块上,
-                      垂直居中。 */
+                      水平、垂直都居中(与 .slib-empty / .empty-state 同一
+                      口径)。自带排版的状态块(带图标列的 Alert)不跟着居中。 */
 .list-frame {
   display: flex;
   flex-direction: column;
@@ -241,7 +242,11 @@
   overflow: auto;
 }
 .list-frame__body.lib-card { max-height: none; }
-.list-frame__state { margin-block: auto; }
+/* 垂直居中靠 margin-block;文案水平居中 —— 这是独占一块的提示,不是列表行,
+   贴左读起来像缺了内容(项目里场景 / 场景集 / 集成任务 / 成员几个页签原先
+   就是贴左的,而个人中心同一类空态早已居中) */
+.list-frame__state { margin-block: auto; text-align: center; }
+.list-frame__state[role="alert"] { text-align: left; }
 .list-frame__foot { padding: 0.625rem 0.25rem 1rem; }
 .slib.list-frame {
   min-height: 0;

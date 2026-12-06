@@ -25,8 +25,9 @@
         项目管理员维护;执行链按 场景显式 &gt; 显式个人 &gt; 项目默认 &gt; 项目层 消费。
       </p>
     </header>
-    <div v-if="xcLoading" class="hint">加载中…</div>
-    <p v-else-if="xcError" class="hint" data-testid="prj-xc-err">
+    <!-- 加载 / 错误 / 空态三行独占一块:居中(与 .list-frame__state 同一口径) -->
+    <div v-if="xcLoading" class="hint xc-state">加载中…</div>
+    <p v-else-if="xcError" class="hint xc-state" data-testid="prj-xc-err">
       执行配置读取失败 —— 不代表项目没有配置,刷新重试。
     </p>
     <template v-else>
@@ -78,7 +79,7 @@
           </tbody>
         </table>
       </div>
-      <p v-else class="hint" data-testid="prj-xc-empty">
+      <p v-else class="hint xc-state" data-testid="prj-xc-empty">
         项目还没有执行配置 —— 管理员可新建,或在个人执行配置页复制为项目变体。
       </p>
     </template>
@@ -226,6 +227,7 @@ onMounted(() => { if (execConfigCap.value) void loadXc() })
 }
 .xc-head h2 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--sl-ink); }
 .hint { margin: 0; color: var(--sl-ink-3); font-size: 0.75rem; }
+.xc-state { padding: 1.25rem; text-align: center; }
 .muted { color: var(--sl-ink-3); }
 .mono { font-family: var(--font-mono, monospace); }
 .xc-create { display: flex; gap: 0.5rem; align-items: center; }
