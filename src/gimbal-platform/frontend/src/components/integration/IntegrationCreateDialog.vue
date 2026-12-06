@@ -121,7 +121,7 @@ import {
   type ScenarioPreview,
 } from '@/api/integration'
 import { getScenario, listRunSchemes, listScenarioOptions, listProjectScenarios } from '@/api/scenario-composer'
-import { getPublicProjectId, listProjects, type ProjectOut } from '@/api/projects'
+import { getPublicProjectId, listMemberProjects, type ProjectOut } from '@/api/projects'
 import { toast } from '@/utils/toast'
 
 const props = defineProps<{
@@ -294,7 +294,7 @@ async function createGlobalTask(body: {
   if (scenPid != null) {
     let project = projectIndex.value.get(scenPid)
     if (!project) {
-      const rows = await listProjects()
+      const rows = await listMemberProjects()
       projectIndex.value = new Map(rows.map((p) => [p.id, p]))
       project = projectIndex.value.get(scenPid)
     }

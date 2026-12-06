@@ -52,6 +52,12 @@ class Project(Base):
     STATUSES = (STATUS_ACTIVE, STATUS_ARCHIVED, STATUS_DELETING,
                 STATUS_DELETE_FAILED)
 
+    # 加入方式(私有空间与协作项目补全 · 切片 3):只对 normal 有意义 ——
+    # private / public 不落成员行,没有「加入」这回事
+    JOIN_APPLY = "apply"         # 需申请:落待审批申请,项目管理员裁决
+    JOIN_DIRECT = "direct"       # 可直接加入:本人点了就是只读成员
+    JOIN_MODES = (JOIN_APPLY, JOIN_DIRECT)
+
     __tablename__ = "projects"
     __table_args__ = (
         # 公共项目恰一行:部分唯一索引(DB 层钉死「不可再建公共项目」)
@@ -82,6 +88,8 @@ class Project(Base):
         CheckConstraint(
             "status IN ('active', 'archived', 'deleting', 'delete_failed')",
             name="ck_projects_status"),
+        CheckConstraint("join_mode IN ('apply', 'direct')",
+                        name="ck_projects_join_mode"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -111,6 +119,11 @@ class Project(Base):
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="active",
         server_default=text("'active'"))
+    # 加入方式(切片 3;默认需申请)。库侧默认值留在库里:回退本切片的
+    # 代码而不降库时,旧代码 INSERT projects 不带这列也成立。
+    join_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=JOIN_APPLY,
+        server_default=text("'apply'"))
     created_at: Mapped[datetime] = mapped_column(
         UtcDateTime, server_default=func.now())
     # 环境链第二位(§11:身份标签 > 项目默认 > 平台默认);删环境置空

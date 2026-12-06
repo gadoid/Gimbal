@@ -23,6 +23,9 @@ vi.mock('@/api/integration', async (importOriginal) => {
   }
 })
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   getProjectContext: vi.fn(),
 }))
 vi.mock('@/api/access-tokens', () => ({

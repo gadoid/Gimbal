@@ -95,6 +95,10 @@ AUDIT_ACTIONS = (
     "project.member_added",         # 添加成员
     "project.member_role_changed",  # 成员改角色
     "project.member_removed",       # 移除成员
+    # 私有空间与协作项目补全 · 切片 3:加入申请的裁决。批准与本人直接加入
+    # 都记 project.member_added(detail.via 区分来源);撤回是申请人自操作
+    # (不记)。资源 = project
+    "project.join_request_rejected",  # 驳回加入申请
     # 项目删除状态机(切片 4):入口严格审计 + 管线逐步审计 + 主审计;管线步的
     # actor = project-disposal,只记 id 与计数
     "project.delete_started",       # 进入 deleting(入口事务段)

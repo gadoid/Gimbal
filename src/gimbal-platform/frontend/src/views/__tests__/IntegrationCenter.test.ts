@@ -18,7 +18,7 @@ vi.mock('@/api/integration', async (importOriginal) => {
 })
 vi.mock('@/api/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/projects')>()),
-  listProjects: vi.fn(),
+  listMemberProjects: vi.fn(),
 }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -87,7 +87,7 @@ describe('IntegrationCenter — 跨项目只读概览', () => {
     // 列表客户端分页的「每页行数」走用户偏好层(依赖 auth store)
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([
       { id: 7, name: '订单项目', kind: 'normal' },
       { id: 1, name: '公共项目', kind: 'public' },
     ] as never)

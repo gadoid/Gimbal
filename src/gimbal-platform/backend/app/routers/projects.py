@@ -43,6 +43,7 @@ from ..models.project import Project, ProjectMember
 from ..models.user import User
 from ..policies import capabilities_of_kind
 from ..services import project_access
+from ..services.project_join import supersede_pending
 from ..services.project_space import (
     count_valid_admins,
     create_private_space,
@@ -125,6 +126,25 @@ class ProjectOut(BaseModel):
     # (__platform__ 系统用户)归一为「平台」。
     createdAt: datetime | None = None
     createdBy: str = ""
+    # 加入方式(私有空间与协作项目补全 · 切片 3):apply 需申请 | direct
+    # 可直接加入;私有空间与公共库不落成员行,恒 None
+    joinMode: str | None = None
+
+
+class ProjectCatalogEntry(BaseModel):
+    """项目目录里给非成员的行(切片 3):普通项目对全体登录用户列出名称、
+    描述、成员数 —— 列得出不等于进得去,详情与内容仍按成员关系拒绝,所以
+    这一行没有 behaviors、内容计数与配置。显式构造,键集固定(测试断言
+    完整键集合)。"""
+
+    id: int
+    name: str
+    kind: str
+    description: str
+    status: str
+    memberCount: int = 0
+    joinMode: str
+    myRole: str | None = None
 
 
 class ProjectConfigurationSummary(BaseModel):
@@ -276,7 +296,8 @@ async def create_project(
             isDefault=proj.is_default, status=proj.status,
             defaultEnvironmentId=proj.default_environment_id,
             myRole=None,
-            behaviors=await _project_behaviors(db, user, proj))
+            behaviors=await _project_behaviors(db, user, proj),
+            joinMode=_join_mode_of(proj))
 
     # normal:Admin+(§4 授权创建)
     if not has_capability(user, "ops.write"):
@@ -318,7 +339,8 @@ async def create_project(
                       memberCount=1,
                       myRole=(await _my_role(db, user, proj.id)),
                       behaviors=await _project_behaviors(db, user, proj),
-                      defaultEnvironmentId=proj.default_environment_id)
+                      defaultEnvironmentId=proj.default_environment_id,
+                      joinMode=_join_mode_of(proj))
 
 
 def _behaviors_of(user, proj: Project, ctx: AuthzContext) -> dict[str, bool]:
@@ -472,11 +494,23 @@ async def project_slot_status(
     } for slot in slots]}
 
 
-@router.get("", response_model=list[ProjectOut])
-async def list_projects(user: CurrentUser, db: DbSession) -> list[ProjectOut]:
-    """项目列表(统一可见性谓词,AC-51 与 /auth/me、详情、context 同源):
-    公共项目 + 我所在的普通项目 + **我的私有空间**。Admin+ 不旁路 ——
-    平台管理员看不见他人私有空间(§6 授权矩阵)。"""
+def _join_mode_of(proj: Project) -> str | None:
+    """加入方式只对普通项目有意义(私有空间 / 公共库不落成员行)。"""
+    return proj.join_mode if proj.kind == Project.KIND_NORMAL else None
+
+
+@router.get("", response_model=list[ProjectOut | ProjectCatalogEntry])
+async def list_projects(
+    user: CurrentUser, db: DbSession,
+) -> list[ProjectOut | ProjectCatalogEntry]:
+    """项目列表 = **我看得见内容的**(统一可见性谓词,AC-51 与 /auth/me、
+    详情、context 同源:公共项目 + 我所在的普通项目 + 我的私有空间;Admin+
+    不旁路,平台管理员看不见他人私有空间,§6 授权矩阵)+ **项目目录**
+    (切片 3:进行中的普通项目对全体登录用户列出名称、描述、成员数,我
+    不是成员的那些各一行 ``ProjectCatalogEntry``)。
+
+    目录行是另一种行:``/auth/me``、详情、context 与对象读取都不认它 ——
+    非成员读详情仍是 404,进项目只有「申请加入」与「直接加入」两条路。"""
     roles = {pid: role for pid, role in (await db.execute(
         select(ProjectMember.project_id, ProjectMember.role).where(
             ProjectMember.user_id == user.id))).all()}
@@ -485,6 +519,13 @@ async def list_projects(user: CurrentUser, db: DbSession) -> list[ProjectOut]:
             project_access.visible_projects_clause(user.id))
         .order_by((Project.kind != Project.KIND_PUBLIC), Project.id))
     ).scalars().all()
+    # 项目目录:进行中的普通项目里我不是成员的(归档的不列 —— 也加入不了)
+    catalog = (await db.execute(
+        select(Project).where(
+            Project.kind == Project.KIND_NORMAL,
+            Project.status == Project.STATUS_ACTIVE,
+            Project.id.not_in(roles))
+        .order_by(Project.id))).scalars().all()
     counts = {pid: n for pid, n in (await db.execute(
         select(ProjectMember.project_id, func.count()).group_by(
             ProjectMember.project_id))).all()}
@@ -540,7 +581,11 @@ async def list_projects(user: CurrentUser, db: DbSession) -> list[ProjectOut]:
         if p.default_environment_id is not None else None,
         scenarioCount=scenario_n.get(p.id, 0),
         suiteCount=suite_n.get(p.id, 0),
-        taskCount=task_n.get(p.id, 0)) for p in projs]
+        taskCount=task_n.get(p.id, 0),
+        joinMode=_join_mode_of(p)) for p in projs] + [ProjectCatalogEntry(
+        id=p.id, name=p.name, kind=p.kind, description=p.description,
+        status=p.status, memberCount=counts.get(p.id, 0),
+        joinMode=p.join_mode, myRole=None) for p in catalog]
 
 
 @router.get("/{project_id}/context", response_model=ProjectContextOut)
@@ -595,6 +640,7 @@ async def get_project(
         behaviors=await _project_behaviors(db, user, proj),
         createdAt=proj.created_at,
         createdBy=await _creator_label(db, proj),
+        joinMode=_join_mode_of(proj),
         **await _detail_counts(db, proj))
 
 
@@ -629,7 +675,8 @@ async def patch_project(
         behaviors=await _project_behaviors(db, user, proj),
         defaultEnvironmentId=proj.default_environment_id,
         createdAt=proj.created_at,
-        createdBy=await _creator_label(db, proj))
+        createdBy=await _creator_label(db, proj),
+        joinMode=_join_mode_of(proj))
 
 
 # ── 项目设置(切片 7 契约增量;冻结设计 §9 之外)──────────────────────
@@ -640,6 +687,8 @@ class ProjectSettingsOut(BaseModel):
     projectId: int
     defaultEnvironmentId: int | None = None
     defaultEnvironmentName: str | None = None
+    # 加入方式(切片 3):只有普通项目有 —— 私有空间与公共库为 None
+    joinMode: Literal["apply", "direct"] | None = None
 
 
 async def _settings_out(db: AsyncSession, proj: Project) -> ProjectSettingsOut:
@@ -647,7 +696,8 @@ async def _settings_out(db: AsyncSession, proj: Project) -> ProjectSettingsOut:
         projectId=proj.id,
         defaultEnvironmentId=proj.default_environment_id,
         defaultEnvironmentName=await _env_name(
-            db, proj.default_environment_id))
+            db, proj.default_environment_id),
+        joinMode=_join_mode_of(proj))
 
 
 class ProjectSettingsPatchIn(BaseModel):
@@ -657,6 +707,10 @@ class ProjectSettingsPatchIn(BaseModel):
     ``capability_forbidden``,不给治理旁路)。"""
 
     defaultEnvironmentId: int | None = Field(default=None, ge=1)
+    # 加入方式(切片 3):不传或传 null = 不动。只有普通项目有成员概念,
+    # 请求里带了它才对私有空间 / 公共库回 409 project_kind_no_members ——
+    # 不带它的请求(只改默认环境)照旧
+    joinMode: Literal["apply", "direct"] | None = None
 
 
 _SETTINGS_CAPABILITY = "project_default_environment"
@@ -679,11 +733,23 @@ async def patch_project_settings(
     body: ProjectSettingsPatchIn,
 ) -> ProjectSettingsOut:
     """默认环境唯一写面(切片 7):管理面门(与改名同键族,归档/deleting
-    封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。"""
-    proj = await require_project(db, user, project_id, "project.settings",
-                                 capability=_SETTINGS_CAPABILITY)
+    封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。
+
+    加入方式(切片 3)同一写面、同一道门(项目管理员才改得了):只带
+    ``joinMode`` 的请求不设默认环境的能力门 —— 容器约束先行,私有空间 /
+    公共库回 409 ``project_kind_no_members``。两个都带的请求,能力门照旧。"""
+    touch_env = "defaultEnvironmentId" in body.model_fields_set
+    touch_join = "joinMode" in body.model_fields_set and body.joinMode is not None
+    proj = await require_project(
+        db, user, project_id, "project.settings",
+        capability=(None if touch_join and not touch_env
+                    else _SETTINGS_CAPABILITY),
+        closed=_no_members("私有/公共项目没有成员,不设加入方式")
+        if touch_join else None)
     await lock_project_write(db, user, proj, "project.settings")   # R3-7 写点重验
-    if "defaultEnvironmentId" in body.model_fields_set:
+    if touch_join:
+        proj.join_mode = body.joinMode
+    if touch_env:
         env_id = body.defaultEnvironmentId
         if env_id is not None:
             from ..models.environment import Environment
@@ -695,9 +761,12 @@ async def patch_project_settings(
         proj.default_environment_id = env_id
     await db.commit()
     await db.refresh(proj)
-    await _audit(db, user, "project.settings_patched", proj,
-                 {"defaultEnvironmentId": proj.default_environment_id}
-                 if "defaultEnvironmentId" in body.model_fields_set else {})
+    detail: dict[str, Any] = {}
+    if touch_env:
+        detail["defaultEnvironmentId"] = proj.default_environment_id
+    if touch_join:
+        detail["joinMode"] = proj.join_mode
+    await _audit(db, user, "project.settings_patched", proj, detail)
     return await _settings_out(db, proj)
 
 
@@ -712,7 +781,8 @@ async def _project_out(db, user, proj: Project) -> "ProjectOut":
         memberCount=await _member_count(db, proj.id),
         myRole=await _my_role(db, user, proj.id),
         behaviors=await _project_behaviors(db, user, proj),
-        defaultEnvironmentId=proj.default_environment_id)
+        defaultEnvironmentId=proj.default_environment_id,
+        joinMode=_join_mode_of(proj))
 
 
 @router.post("/{project_id}/archive", response_model=ProjectOut)
@@ -1245,6 +1315,9 @@ async def add_member(
     m = ProjectMember(project_id=project_id, user_id=body.userId,
                       role=body.role, added_by=user.id)
     db.add(m)
+    # 切片 3:这个人若有待审批的加入申请,随这次添加一并关闭(同一事务;
+    # 申请行在成员行之后锁,与批准、直接加入同一锁序)
+    await supersede_pending(db, project_id, body.userId, actor_id=user.id)
     await db.commit()
     await _audit(db, user, "project.member_added", proj,
                  {"userId": m.user_id, "role": m.role})

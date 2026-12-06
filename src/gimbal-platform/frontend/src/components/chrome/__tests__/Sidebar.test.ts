@@ -12,6 +12,9 @@ import type { ProjectContext } from '@/api/projects'
 import type { Router } from 'vue-router'
 
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   listProjects: vi.fn().mockResolvedValue([]),
   getProjectContext: vi.fn(),
   // 身份区统计格的计数源;默认软失败 → 格子显示 —(需要的用例各自设值)

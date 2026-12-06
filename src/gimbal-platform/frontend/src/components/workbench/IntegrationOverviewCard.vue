@@ -42,7 +42,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useCardSize } from './registry'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { listIntegrationTasks, type IntegrationTaskItem } from '@/api/integration'
-import { listProjects, type ProjectOut } from '@/api/projects'
+import { listMemberProjects, type ProjectOut } from '@/api/projects'
 
 const size = useCardSize()
 const tasks = ref<IntegrationTaskItem[]>([])
@@ -87,7 +87,7 @@ function wbT(suffix: string): string {
 onMounted(async () => {
   const [taskRows, projectRows] = await Promise.allSettled([
     listIntegrationTasks(),
-    listProjects(),
+    listMemberProjects(),
   ])
   if (taskRows.status === 'fulfilled') tasks.value = taskRows.value
   else failed.value = true

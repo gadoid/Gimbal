@@ -122,9 +122,9 @@ def test_0080_legacy_shape_converges_to_model():
                 | set(legacy))
             assert before[("users", "role")] == "'member'::character varying"
 
-            # 0079 → head:0080 真实执行
+            # 0079 → 0080 真实执行
             command.stamp(_cfg(sync_url), PREV)
-            command.upgrade(_cfg(sync_url), "head")
+            command.upgrade(_cfg(sync_url), REV)
             assert _revision(sync_url) == REV
             with eng.connect() as conn:
                 after = _defaulted(conn)
@@ -133,17 +133,23 @@ def test_0080_legacy_shape_converges_to_model():
                 assert after[("exec_configs", "updated_at")] == "now()"
                 assert ("users", "role") not in after
                 assert ("recent_visits", "visit_count") not in after
-                assert _default_diffs(conn) == []
 
-            # downgrade:形状级对称(表达式原样放回),再升回复位
+            # downgrade:形状级对称(表达式原样放回),再升回复位。只降到
+            # 0080 的前一格再升回 0080 —— 往下的腿属于各自迁移的用例
             command.downgrade(_cfg(sync_url), PREV)
             assert _revision(sync_url) == PREV
             with eng.connect() as conn:
                 assert _defaulted(conn) == before
-            command.upgrade(_cfg(sync_url), "head")
+            command.upgrade(_cfg(sync_url), REV)
             assert _revision(sync_url) == REV
             with eng.connect() as conn:
                 assert _defaulted(conn) == after
+
+            # 之后的迁移(0081 起)就位后库才与模型同形:整体比对放在升到头之后
+            command.upgrade(_cfg(sync_url), "head")
+            assert _revision(sync_url) == _head()
+            with eng.connect() as conn:
+                assert _default_diffs(conn) == []
         finally:
             eng.dispose()
 

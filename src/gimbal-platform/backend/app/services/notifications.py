@@ -69,6 +69,13 @@ NOTIFICATION_TYPES = (
     "maintenance_transferred",
     # 待适配(内容):适配批次要改私有场景但不由批次代改,属主自行适配。
     "adaptation_pending",
+    # ── 私有空间与协作项目补全 · 切片 3:加入项目(授权相关,与上面的
+    #    加入审批同一口径)—— 项目管理员收待审批与「有人直接加入」,
+    #    申请人收批准 / 驳回。
+    "project_join.pending",
+    "project_join.approved",
+    "project_join.rejected",
+    "project_join.joined",
 )
 
 # 授权类通知不可被本人关闭(议题 16,2026-12-04 拍板;落地 2026-12-05
@@ -80,6 +87,10 @@ NOTIFICATION_ALWAYS_ON = (
     "project_promotion.pending",
     "project_promotion.approved",
     "project_promotion.rejected",
+    "project_join.pending",
+    "project_join.approved",
+    "project_join.rejected",
+    "project_join.joined",
     "account",
     "project",
 )

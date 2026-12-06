@@ -30,6 +30,7 @@ from .routers import (
     integration,
     notifications,
     project_credentials,
+    project_join_requests,
     project_tokens,
     project_promotions,
     project_scoped,
@@ -294,6 +295,9 @@ def create_app() -> FastAPI:
     app.include_router(strategy_catalog.router, prefix="/api")
     app.include_router(constants.router, prefix="/api")
     app.include_router(projects.router, prefix="/api")
+    # 私有空间与协作项目补全 · 切片 3:加入入口 / 我的申请 / 撤回(项目门之外)
+    # 与加入申请的裁决面(member.manage);紧跟 projects,先于作用域薄路由
+    app.include_router(project_join_requests.router, prefix="/api")
     # 切片 7(D6):项目作用域 API —— 唯一正式契约的项目薄路由
     # (scenarios/suites/exec-configs/carry/integration-tasks/
     #  report-definitions;被替代全局面清单见台账 §3.41)

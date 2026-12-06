@@ -124,6 +124,7 @@ export const ERROR_CODES = {
   "invalid_file": true,
   "invalid_ref": true,
   "invalid_service_scope": true,
+  "join_request_exists": true,
   "kind_invalid": true,
   "last_project_admin": true,
   "login_missing": true,

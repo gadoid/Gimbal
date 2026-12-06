@@ -67,6 +67,12 @@ export type SwitchableType =
   | 'maintenance_transferred'
   // 待适配(适配批次要改私有场景,属主自行适配)
   | 'adaptation_pending'
+  // 私有空间与协作项目补全 · 切片 3:加入项目(授权相关,常开)—— 项目管理员收
+  // 待审批与「有成员直接加入」,申请人收批准 / 驳回
+  | 'project_join.pending'
+  | 'project_join.approved'
+  | 'project_join.rejected'
+  | 'project_join.joined'
 
 /** 授权类通知不可被本人关闭(议题 16):个人设置里只以「常开」提示展示,
  *  不出开关。真源 = 后端 services/notifications.py NOTIFICATION_ALWAYS_ON,
@@ -76,6 +82,10 @@ export const ALWAYS_ON_TYPES: readonly SwitchableType[] = [
   'project_promotion.pending',
   'project_promotion.approved',
   'project_promotion.rejected',
+  'project_join.pending',
+  'project_join.approved',
+  'project_join.rejected',
+  'project_join.joined',
   'account',
   'project',
 ]
@@ -100,6 +110,10 @@ const ALL_TYPES: readonly SwitchableType[] = [
   'project',
   'maintenance_transferred',
   'adaptation_pending',
+  'project_join.pending',
+  'project_join.approved',
+  'project_join.rejected',
+  'project_join.joined',
 ]
 
 /** 本人可关闭的类型 = 后端创建期词表 − 授权类(个人设置的通知开关逐项
@@ -126,6 +140,11 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   'project_promotion.pending': '加入申请待审批',
   'project_promotion.approved': '加入申请已批准',
   'project_promotion.rejected': '加入申请被驳回',
+  // 切片 3:加入项目(与上面「场景 / 场景集加入项目」的审批是两回事,文案分开)
+  'project_join.pending': '加入项目申请待审批',
+  'project_join.approved': '加入项目申请已批准',
+  'project_join.rejected': '加入项目申请被驳回',
+  'project_join.joined': '有成员加入项目',
   'carry.shadowed': '公共层 carry 变更',
   project_token: '项目令牌',
   account: '密码被重置',

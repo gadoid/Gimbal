@@ -12,7 +12,7 @@
  */
 import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import { debounce } from '@/utils/debounce'
-import { listProjects, type ProjectOut } from '@/api/projects'
+import { listMemberProjects, type ProjectOut } from '@/api/projects'
 import { listScenarioOptions } from '@/api/scenario-composer'
 import { listSuites } from '@/api/suites'
 import { listExecutions } from '@/api/executions'
@@ -46,7 +46,7 @@ export const DEFAULT_SEARCH_SOURCES: SearchSource[] = [
     // 项目端点无服务端 q:全量拉一次按名称子串过滤(ProjectSwitcher 同款)
     search: async (q) => {
       const needle = q.toLowerCase()
-      const all: ProjectOut[] = await listProjects()
+      const all: ProjectOut[] = await listMemberProjects()
       return all
         .filter((p) => p.name.toLowerCase().includes(needle))
         .slice(0, PER_GROUP)

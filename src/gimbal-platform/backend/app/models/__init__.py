@@ -35,6 +35,8 @@ from .webhook_delivery import WebhookDelivery
 # 项目区(M2a S1.0:只建表不上码;授权面随 S1.1+)
 from .project import Project, ProjectMember
 from .project_promotion import ProjectPromotion
+# 项目加入申请(私有空间与协作项目补全 · 切片 3,0081)
+from .project_join_request import ProjectJoinRequest
 # 项目删除内部进度表(0076,计划 §切片 4;§13.1 删除状态机)
 from .project_disposal import ProjectDisposalStep
 # 本人最近访问(DP-03 轻量版,0078)
@@ -103,6 +105,7 @@ __all__ = [
     "ScenarioAssetImport",
     "ProjectDisposalStep",
     "ProjectBinding",
+    "ProjectJoinRequest",
 ]
 
 from .report_definition import ReportDefinitionRow  # noqa: F401

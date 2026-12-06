@@ -23,7 +23,7 @@ import * as scenarioApi from '@/api/scenario-composer'
 import * as projectsApi from '@/api/projects'
 
 // 工作台另查一次本人私有空间来定操作面;缺省空,分层用例按需给值
-vi.mock('@/api/projects', () => ({ listProjects: vi.fn() }))
+vi.mock('@/api/projects', () => ({ listMemberProjects: vi.fn() }))
 
 const scenario = {
   meta: { scenarioId: 'sc-1', name: 'T', module: 'order', priority: 1,
@@ -96,7 +96,7 @@ describe('AdaptationBatchDetail', () => {
     vi.restoreAllMocks()
     vi.spyOn(api, 'getBatch').mockResolvedValue(detail)
     vi.spyOn(scenarioApi, 'getScenario').mockResolvedValue(scenario)
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([])
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([])
   })
 
   it('头部 + ops 按状态渲染:pending 有操作组,conflict 只显示状态', async () => {
@@ -231,7 +231,7 @@ describe('AdaptationBatchDetail', () => {
   it('分层 carry 批:项目层批落在本人的私有空间 → 属主有操作面(表 C carry.batch.manage)', async () => {
     login(false)                       // 无 ops.write
     useAuthStore().projects = []       // 私有空间不在 auth.projects 里
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(77, 'private', true)])
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([projectRow(77, 'private', true)])
     vi.spyOn(api, 'getBatch').mockResolvedValue({
       ...detail, carryScope: 'project', carryScopeId: 77,
     })
@@ -246,7 +246,7 @@ describe('AdaptationBatchDetail', () => {
   it('分层 carry 批:项目层批上只是普通成员(无 carry.batch.manage)→ 只读视图', async () => {
     login(false)
     useAuthStore().projects = []
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(88, 'normal', false)])
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([projectRow(88, 'normal', false)])
     vi.spyOn(api, 'getBatch').mockResolvedValue({
       ...detail, carryScope: 'project', carryScopeId: 88,
     })
@@ -260,7 +260,7 @@ describe('AdaptationBatchDetail', () => {
   it('分层 carry 批:项目层批的本项目管理员 → 有操作面(读列表下发的位,不读 /auth/me 的角色快照)', async () => {
     login(false)
     useAuthStore().projects = []       // 角色快照故意留空:判定不读 auth.projects
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(5, 'normal', true)])
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([projectRow(5, 'normal', true)])
     vi.spyOn(api, 'getBatch').mockResolvedValue({
       ...detail, carryScope: 'project', carryScopeId: 5,
     })
@@ -274,7 +274,7 @@ describe('AdaptationBatchDetail', () => {
   it('平台 admin 不加分:不是项目管理员的 Admin+ 对项目层批只读;别人的个人层批同样只读(写批不旁路)', async () => {
     login(true)
     useAuthStore().projects = [{ id: 5, name: 'P', kind: 'normal', role: 'member' }]
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([projectRow(5, 'normal', false)])
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([projectRow(5, 'normal', false)])
     const project = await mountPageWith({
       ...detail, carryScope: 'project', carryScopeId: 5,
     })

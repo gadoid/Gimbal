@@ -115,10 +115,6 @@ export interface AnnouncementIn {
   title: unknown
 }
 
-export interface ApproveIn {
-  decisions?: Array<DecisionIn>
-}
-
 export interface AuditLogOut {
   action: unknown
   actorId?: number | null
@@ -1033,6 +1029,31 @@ export interface InvalidateIn {
   note?: unknown | null
 }
 
+export interface JoinIn {
+  projectId: number
+}
+
+// 裁决面多带申请人。
+export interface JoinRequestApplicantOut {
+  createdAt?: unknown | null
+  decidedAt?: unknown | null
+  displayName: unknown
+  id: number
+  projectId: number
+  projectName: unknown
+  reason?: unknown
+  role?: unknown | null
+  status: unknown
+  userId: number
+  username: unknown
+}
+
+// 加入入口的回答:``joined``(直接成了成员)| ``pending``(已提交申请)。
+export interface JoinResultOut {
+  outcome: "joined" | "pending"
+  projectId: number
+}
+
 export type Kind = "continue" | "step" | "abort" | "read" | "write" | "patch" | "retry" | "skip"
 
 export interface LogSelector {
@@ -1309,6 +1330,21 @@ export interface ProjectBindingsOut {
   items?: Array<ProjectBindingOut>
 }
 
+// 项目目录里给非成员的行(切片 3):普通项目对全体登录用户列出名称、
+// 描述、成员数 —— 列得出不等于进得去,详情与内容仍按成员关系拒绝,所以
+// 这一行没有 behaviors、内容计数与配置。显式构造,键集固定(测试断言
+// 完整键集合)。
+export interface ProjectCatalogEntry {
+  description: unknown
+  id: number
+  joinMode: unknown
+  kind: unknown
+  memberCount?: number
+  myRole?: unknown | null
+  name: unknown
+  status: unknown
+}
+
 // §9 ProjectConfigurationSummary:非秘密配置摘要(不返回秘密)。
 export interface ProjectConfigurationSummary {
   defaultEnvironmentId?: number | null
@@ -1345,6 +1381,17 @@ export interface ProjectCredentialListOut {
   items?: Array<AuthAccountOut>
 }
 
+export interface ProjectJoinRequestOut {
+  createdAt?: unknown | null
+  decidedAt?: unknown | null
+  id: number
+  projectId: number
+  projectName: unknown
+  reason?: unknown
+  role?: unknown | null
+  status: unknown
+}
+
 export interface ProjectOut {
   behaviors: Record<string, boolean>
   createdAt?: unknown | null
@@ -1354,6 +1401,7 @@ export interface ProjectOut {
   description: unknown
   id: number
   isDefault?: boolean
+  joinMode?: unknown | null
   kind: unknown
   memberCount?: number
   myRole?: unknown | null
@@ -1402,6 +1450,7 @@ export interface ProjectScenarioCopyIn {
 export interface ProjectSettingsOut {
   defaultEnvironmentId?: number | null
   defaultEnvironmentName?: unknown | null
+  joinMode?: "apply" | "direct" | null
   projectId: number
 }
 
@@ -1411,6 +1460,7 @@ export interface ProjectSettingsOut {
 // ``capability_forbidden``,不给治理旁路)。
 export interface ProjectSettingsPatchIn {
   defaultEnvironmentId?: number | null
+  joinMode?: "apply" | "direct" | null
 }
 
 export interface ProjectTokenCreateIn {
@@ -1447,10 +1497,6 @@ export interface RegisterIn {
   display_name?: unknown
   password: unknown
   username: unknown
-}
-
-export interface RejectIn {
-  reason: unknown
 }
 
 // B1 路径推断入参 — 透传 plate resolve-paths action 的 body。
@@ -2182,4 +2228,20 @@ export interface _SuiteRunIn {
   credentialSource?: "personal" | "project" | null
   only?: Array<unknown>
   toNode?: unknown | null
+}
+
+export interface app__routers__project_join_requests__ApproveIn {
+  role?: "admin" | "member" | "user" | null
+}
+
+export interface app__routers__project_join_requests__RejectIn {
+  reason?: unknown
+}
+
+export interface app__routers__project_promotions__ApproveIn {
+  decisions?: Array<DecisionIn>
+}
+
+export interface app__routers__project_promotions__RejectIn {
+  reason: unknown
 }

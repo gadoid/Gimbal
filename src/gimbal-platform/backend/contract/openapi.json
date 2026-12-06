@@ -734,19 +734,6 @@
         "title": "AnnouncementIn",
         "type": "object"
       },
-      "ApproveIn": {
-        "properties": {
-          "decisions": {
-            "items": {
-              "$ref": "#/components/schemas/DecisionIn"
-            },
-            "title": "Decisions",
-            "type": "array"
-          }
-        },
-        "title": "ApproveIn",
-        "type": "object"
-      },
       "AuditLogOut": {
         "properties": {
           "action": {
@@ -5169,6 +5156,125 @@
         "title": "InvalidateIn",
         "type": "object"
       },
+      "JoinIn": {
+        "properties": {
+          "projectId": {
+            "minimum": 1.0,
+            "title": "Projectid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "title": "JoinIn",
+        "type": "object"
+      },
+      "JoinRequestApplicantOut": {
+        "description": "裁决面多带申请人。",
+        "properties": {
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decidedat"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          },
+          "projectName": {
+            "title": "Projectname",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "userId": {
+            "title": "Userid",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "projectName",
+          "status",
+          "userId",
+          "username",
+          "displayName"
+        ],
+        "title": "JoinRequestApplicantOut",
+        "type": "object"
+      },
+      "JoinResultOut": {
+        "description": "加入入口的回答:``joined``(直接成了成员)| ``pending``(已提交申请)。",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "joined",
+              "pending"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectId",
+          "outcome"
+        ],
+        "title": "JoinResultOut",
+        "type": "object"
+      },
       "Kind": {
         "enum": [
           "continue",
@@ -6440,6 +6546,61 @@
         "title": "ProjectBindingsOut",
         "type": "object"
       },
+      "ProjectCatalogEntry": {
+        "description": "项目目录里给非成员的行(切片 3):普通项目对全体登录用户列出名称、\n描述、成员数 —— 列得出不等于进得去,详情与内容仍按成员关系拒绝,所以\n这一行没有 behaviors、内容计数与配置。显式构造,键集固定(测试断言\n完整键集合)。",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "joinMode": {
+            "title": "Joinmode",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "memberCount": {
+            "default": 0,
+            "title": "Membercount",
+            "type": "integer"
+          },
+          "myRole": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Myrole"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "description",
+          "status",
+          "joinMode"
+        ],
+        "title": "ProjectCatalogEntry",
+        "type": "object"
+      },
       "ProjectConfigurationSummary": {
         "description": "§9 ProjectConfigurationSummary:非秘密配置摘要(不返回秘密)。",
         "properties": {
@@ -6594,6 +6755,72 @@
         "title": "ProjectCredentialListOut",
         "type": "object"
       },
+      "ProjectJoinRequestOut": {
+        "properties": {
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decidedat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          },
+          "projectName": {
+            "title": "Projectname",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "projectName",
+          "status"
+        ],
+        "title": "ProjectJoinRequestOut",
+        "type": "object"
+      },
       "ProjectOut": {
         "properties": {
           "behaviors": {
@@ -6654,6 +6881,17 @@
             "default": false,
             "title": "Isdefault",
             "type": "boolean"
+          },
+          "joinMode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joinmode"
           },
           "kind": {
             "title": "Kind",
@@ -6920,6 +7158,21 @@
             ],
             "title": "Defaultenvironmentname"
           },
+          "joinMode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apply",
+                  "direct"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joinmode"
+          },
           "projectId": {
             "title": "Projectid",
             "type": "integer"
@@ -6945,6 +7198,21 @@
               }
             ],
             "title": "Defaultenvironmentid"
+          },
+          "joinMode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apply",
+                  "direct"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joinmode"
           }
         },
         "title": "ProjectSettingsPatchIn",
@@ -7097,21 +7365,6 @@
           "password"
         ],
         "title": "RegisterIn",
-        "type": "object"
-      },
-      "RejectIn": {
-        "properties": {
-          "reason": {
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "RejectIn",
         "type": "object"
       },
       "ResolvePathsRequest": {
@@ -10705,6 +10958,68 @@
           }
         },
         "title": "_SuiteRunIn",
+        "type": "object"
+      },
+      "app__routers__project_join_requests__ApproveIn": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "admin",
+                  "member",
+                  "user"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "title": "ApproveIn",
+        "type": "object"
+      },
+      "app__routers__project_join_requests__RejectIn": {
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "RejectIn",
+        "type": "object"
+      },
+      "app__routers__project_promotions__ApproveIn": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionIn"
+            },
+            "title": "Decisions",
+            "type": "array"
+          }
+        },
+        "title": "ApproveIn",
+        "type": "object"
+      },
+      "app__routers__project_promotions__RejectIn": {
+        "properties": {
+          "reason": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RejectIn",
         "type": "object"
       }
     },
@@ -18245,6 +18560,130 @@
         ]
       }
     },
+    "/api/project-join-requests": {
+      "get": {
+        "description": "我的申请:每个项目只回最新一条(id 最大),按 id 倒序。",
+        "operationId": "my_join_requests_api_project_join_requests_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectJoinRequestOut"
+                  },
+                  "title": "Response My Join Requests Api Project Join Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "My Join Requests",
+        "tags": [
+          "projects"
+        ]
+      },
+      "post": {
+        "description": "加入入口(201):可直接加入 → ``joined``;需申请 → ``pending``。",
+        "operationId": "join_project_api_project_join_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Join Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/project-join-requests/{request_id}/withdraw": {
+      "post": {
+        "description": "本人撤回(申请人自操作,不记审计)。",
+        "operationId": "withdraw_join_request_api_project_join_requests__request_id__withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJoinRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Withdraw Join Request",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/project-promotions/{promo_id}": {
       "get": {
         "description": "详情:申请人本人随时可看(不看项目 —— 被移出项目后仍看得到自己的\n申请);其余人须项目可见且有裁决资格(``promotion.approve``),否则与\n不存在同形(404)。读不冻结:归档项目上仍看得到。",
@@ -18314,7 +18753,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ApproveIn"
+                "$ref": "#/components/schemas/app__routers__project_promotions__ApproveIn"
               }
             }
           },
@@ -18374,7 +18813,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RejectIn"
+                "$ref": "#/components/schemas/app__routers__project_promotions__RejectIn"
               }
             }
           },
@@ -18466,7 +18905,7 @@
     },
     "/api/projects": {
       "get": {
-        "description": "项目列表(统一可见性谓词,AC-51 与 /auth/me、详情、context 同源):\n公共项目 + 我所在的普通项目 + **我的私有空间**。Admin+ 不旁路 ——\n平台管理员看不见他人私有空间(§6 授权矩阵)。",
+        "description": "项目列表 = **我看得见内容的**(统一可见性谓词,AC-51 与 /auth/me、\n详情、context 同源:公共项目 + 我所在的普通项目 + 我的私有空间;Admin+\n不旁路,平台管理员看不见他人私有空间,§6 授权矩阵)+ **项目目录**\n(切片 3:进行中的普通项目对全体登录用户列出名称、描述、成员数,我\n不是成员的那些各一行 ``ProjectCatalogEntry``)。\n\n目录行是另一种行:``/auth/me``、详情、context 与对象读取都不认它 ——\n非成员读详情仍是 404,进项目只有「申请加入」与「直接加入」两条路。",
         "operationId": "list_projects_api_projects_get",
         "responses": {
           "200": {
@@ -18474,7 +18913,14 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/ProjectOut"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectOut"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ProjectCatalogEntry"
+                      }
+                    ]
                   },
                   "title": "Response List Projects Api Projects Get",
                   "type": "array"
@@ -20823,6 +21269,192 @@
         ]
       }
     },
+    "/api/projects/{project_id}/join-requests": {
+      "get": {
+        "description": "待审批的加入申请,先来先审。门 = ``member.manage``(项目管理员)。",
+        "operationId": "list_join_requests_api_projects__project_id__join_requests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JoinRequestApplicantOut"
+                  },
+                  "title": "Response List Join Requests Api Projects  Project Id  Join Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Join Requests",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/join-requests/{request_id}/approve": {
+      "post": {
+        "description": "批准:过门 → 锁项目行(连同申请人的成员行)→ 最后锁申请行 → 锁内\n复查仍是待审批、申请人仍然有效 → 落成员行。后到的并发裁决 409。",
+        "operationId": "approve_join_request_api_projects__project_id__join_requests__request_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__routers__project_join_requests__ApproveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJoinRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Approve Join Request",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/join-requests/{request_id}/reject": {
+      "post": {
+        "description": "驳回:门与锁同批准;理由申请人看得到,被驳回的人可以重新申请。",
+        "operationId": "reject_join_request_api_projects__project_id__join_requests__request_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__routers__project_join_requests__RejectIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJoinRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Reject Join Request",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/projects/{project_id}/members": {
       "get": {
         "operationId": "list_members_api_projects__project_id__members_get",
@@ -22265,7 +22897,7 @@
         ]
       },
       "patch": {
-        "description": "默认环境唯一写面(切片 7):管理面门(与改名同键族,归档/deleting\n封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。",
+        "description": "默认环境唯一写面(切片 7):管理面门(与改名同键族,归档/deleting\n封闭)+ §7 能力门;环境不存在 422 ``environment_not_found``。\n\n加入方式(切片 3)同一写面、同一道门(项目管理员才改得了):只带\n``joinMode`` 的请求不设默认环境的能力门 —— 容器约束先行,私有空间 /\n公共库回 409 ``project_kind_no_members``。两个都带的请求,能力门照旧。",
         "operationId": "patch_project_settings_api_projects__project_id__settings_patch",
         "parameters": [
           {

@@ -38,7 +38,12 @@ async def _public_project_id() -> int:
 
 class TestProjectsReadFace:
     """GET /projects 统一可见性(UPC M1:公共置顶 + 我所在 + 我的私有
-    空间;Admin+ 不旁路,AC-51)与详情读面。"""
+    空间;Admin+ 不旁路,AC-51)与详情读面。
+
+    切片 3(私有空间与协作项目补全)起列表多一段**项目目录**:我不是成员
+    的、进行中的普通项目各一行目录行(只有名称、描述、成员数、加入方式),
+    没有 ``behaviors``。带 ``behaviors`` 的成员行仍与 /auth/me、详情同源;
+    目录行读详情照样 404 —— 看得见名字不等于进得去。"""
 
     async def test_list_public_pinned_plus_mine(self, client: AsyncClient):
         h_u = await role_headers(client, "s70_lu", role="user")
@@ -48,34 +53,50 @@ class TestProjectsReadFace:
         r = await client.get("/api/projects", headers=h_u)
         assert r.status_code == 200, r.text
         items = r.json()
-        # 公共项目恒置顶;我的默认私有空间在列;别人的普通项目不可见
+        # 公共项目恒置顶;我的默认私有空间在列;别人的普通项目不在成员行里
         assert items[0]["kind"] == "public"
         assert items[0]["myRole"] is None
         assert items[0]["behaviors"]["public.govern"] is False
         assert "canManage" not in items[0] and "canWrite" not in items[0]
-        assert [it["name"] for it in items[1:]] == ["默认空间", "s70-mine"]
-        assert q_id not in [it["id"] for it in items]
+        member_rows = [it for it in items if "behaviors" in it]
+        assert [it["name"] for it in member_rows[1:]] == ["默认空间", "s70-mine"]
+        # 别人的普通项目只以目录行出现:键集固定,没有 behaviors 与内容计数
+        catalog = [it for it in items if "behaviors" not in it]
+        assert [it["id"] for it in catalog] == [q_id]
+        assert set(catalog[0]) == {
+            "id", "name", "kind", "description", "status", "memberCount",
+            "joinMode", "myRole"}
+        assert catalog[0]["myRole"] is None
+        assert catalog[0]["joinMode"] == "apply"      # 默认需申请
+        assert catalog[0]["memberCount"] == 1
         mine = next(it for it in items if it["name"] == "s70-mine")
         assert mine["myRole"] == "member"
         assert mine["behaviors"]["member.manage"] is False
 
     async def test_list_admin_no_bypass_ac51(self, client: AsyncClient):
-        """AC-51:Admin+ 不旁路 —— 他人普通项目/私有空间均不可枚举;
-        自己的空间可管理(公共项目 = Admin+ 治理位;读表 C 的 behaviors)。"""
+        """AC-51:Admin+ 不旁路 —— 他人普通项目/私有空间均不可枚举(切片 3
+        起他人普通项目以目录行出现,但平台角色换不来 behaviors);自己的
+        空间可管理(公共项目 = Admin+ 治理位;读表 C 的 behaviors)。"""
         h_admin = await role_headers(client, "s70_adm", role="admin")
         await role_headers(client, "s70_x1", role="user")
         other_pid = await _mk_project("s70-other", members={"s70_x1": "member"})
         r = await client.get("/api/projects", headers=h_admin)
         assert r.status_code == 200, r.text
-        names = [it["name"] for it in r.json()]
+        member_rows = [it for it in r.json() if "behaviors" in it]
+        names = [it["name"] for it in member_rows]
         assert "s70-other" not in names and names[0] == "公共"
-        assert other_pid not in [it["id"] for it in r.json()]
-        mine = next(it for it in r.json() if it["kind"] == "private")
+        assert other_pid not in [it["id"] for it in member_rows]
+        # 目录行:Admin+ 非成员与普通用户拿到的是同一种行,详情照样 404
+        other = [it for it in r.json() if it["id"] == other_pid]
+        assert len(other) == 1 and "behaviors" not in other[0]
+        assert (await client.get(
+            f"/api/projects/{other_pid}", headers=h_admin)).status_code == 404
+        mine = next(it for it in member_rows if it["kind"] == "private")
         assert mine["behaviors"]["project.update"] is True   # 自己的空间
-        pub = r.json()[0]
+        pub = member_rows[0]
         assert pub["behaviors"]["public.govern"] is True     # 公共库治理位
         assert all(it["behaviors"]["member.manage"] is False
-                   for it in r.json()[1:] if it["kind"] == "normal")
+                   for it in member_rows[1:] if it["kind"] == "normal")
 
     async def test_project_admin_can_manage_member_cannot(
             self, client: AsyncClient):

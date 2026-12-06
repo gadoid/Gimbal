@@ -26,6 +26,9 @@ import { confirmAction } from '@/utils/confirmAction'
 import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   listProjects: vi.fn(),
   getProjectContext: vi.fn(),
   createProject: vi.fn(),
@@ -36,6 +39,8 @@ vi.mock('@/api/projects', () => ({
   restoreProject: vi.fn(),
   getProjectSettings: vi.fn(),
   patchProjectSettings: vi.fn(),
+  joinProject: vi.fn(),
+  withdrawJoinRequest: vi.fn(),
   getSlotStatus: vi.fn().mockResolvedValue({ slots: [] }),
   getInstanceCredentialMatches: vi.fn().mockResolvedValue(
     { envId: null, instances: [] }),
@@ -541,6 +546,211 @@ describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个�
     await flushPromises()
     expect(showError).toHaveBeenCalledWith('设为默认空间', undefined, 'default_space_switch_conflict')
     expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+})
+
+// ── 私有空间与协作项目补全 · 切片 3:项目目录与加入 ─────────────────
+describe('ProjectsView — 项目目录与加入(私有空间与协作项目补全 · 切片 3)', () => {
+  const CAT = (over: Partial<projectsApi.ProjectCatalogEntry> = {}): projectsApi.ProjectCatalogEntry => ({
+    id: 41, name: '开放项目', kind: 'normal', description: '一起做', status: 'active',
+    memberCount: 3, joinMode: 'apply', myRole: null, ...over,
+  })
+  const REQ = (over: Partial<projectsApi.ProjectJoinRequest> = {}): projectsApi.ProjectJoinRequest => ({
+    id: 501, projectId: 41, projectName: '开放项目', status: 'pending', role: null,
+    reason: '', createdAt: null, decidedAt: null, ...over,
+  })
+
+  beforeEach(() => {
+    vi.mocked(projectsApi.listMyJoinRequests).mockReset().mockResolvedValue([])
+    vi.mocked(projectsApi.joinProject).mockReset()
+    vi.mocked(projectsApi.withdrawJoinRequest).mockReset()
+    vi.mocked(confirmAction).mockReset().mockResolvedValue(true)
+  })
+
+  it('目录卡片:名称、描述、成员数、加入方式;整卡不跳转,成员卡片照旧', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, MINE, CAT()] as never)
+    const router = makeRouter()
+    await router.push('/projects')
+    await router.isReady()
+    const w = await mountView(ProjectsView, { isAdmin: false, router })
+    const card = w.find('[data-testid="prj-catalog-41"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('协作项目')
+    expect(card.text()).toContain('一起做')
+    expect(card.text()).toContain('成员')
+    expect(card.text()).toContain('3')
+    expect(card.text()).toContain('需申请')
+    expect(card.text()).toContain('你不是成员')
+    // 成员行还是原来的卡片;目录行不是成员卡片、没有 ⋯ 菜单
+    expect(w.find('[data-testid="prj-card-41"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-card-7"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-more-41"]').exists()).toBe(false)
+    // 整卡可点进详情只对成员行成立
+    await card.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects')
+    expect(w.text()).toContain('1 个可加入')
+    expect(projectsApi.listMyJoinRequests).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('显示优先级:项目可直接加入 → 一律「加入项目」,旧申请一概不显', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT({ joinMode: 'direct' })] as never)
+    vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([
+      REQ({ status: 'rejected', reason: '人满了' })] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    const card = w.find('[data-testid="prj-catalog-41"]')
+    expect(card.text()).toContain('可直接加入')
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('加入项目')
+    expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-catalog-reason"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('需申请:最新一条待审批 → 「待审批 / 撤回申请」;撤回 → 调接口 → 刷新', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([
+      REQ({ id: 500, status: 'rejected', reason: '旧的' }), REQ({ id: 501 })] as never)
+    vi.mocked(projectsApi.withdrawJoinRequest).mockResolvedValue(REQ({ status: 'withdrawn' }) as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-catalog-join"]').exists()).toBe(false)   // 没有第二个加入入口
+    expect(w.find('[data-testid="prj-catalog-reason"]').exists()).toBe(false) // 旧驳回不显
+    await w.find('[data-testid="prj-catalog-withdraw"]').trigger('click')
+    await vi.waitFor(() => expect(projectsApi.listProjects).toHaveBeenCalledTimes(2))
+    expect(projectsApi.withdrawJoinRequest).toHaveBeenCalledWith(501)
+    expect(toast.success).toHaveBeenCalledWith('已撤回加入「开放项目」的申请')
+    w.unmount()
+  })
+
+  it('需申请:最新一条被驳回 → 理由 + 「重新申请」', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([
+      REQ({ status: 'rejected', reason: '人满了' })] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-catalog-reason"]').text()).toContain('人满了')
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('重新申请')
+    expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it.each([
+    ['没有申请', []],
+    ['最新一条已撤回', [REQ({ status: 'withdrawn' })]],
+    ['最新一条已批准(之后被移出了项目)', [REQ({ status: 'approved', role: 'user' })]],
+  ])('需申请:%s → 「申请加入」', async (_label, requests) => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue(requests as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('申请加入')
+    expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-catalog-reason"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('点「申请加入」:直接调加入入口(不确认);返回 pending → 提示等审批 → 刷新', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.joinProject).mockResolvedValue({ projectId: 41, outcome: 'pending' })
+    const fetchMe = vi.spyOn(useAuthStore(), 'fetchMe').mockResolvedValue(null)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-catalog-join"]').trigger('click')
+    await vi.waitFor(() => expect(projectsApi.listProjects).toHaveBeenCalledTimes(2))
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(projectsApi.joinProject).toHaveBeenCalledWith(41)
+    expect(toast.success).toHaveBeenCalledWith('加入申请已提交,等「开放项目」的项目管理员审批')
+    expect(fetchMe).not.toHaveBeenCalled()       // 还没成为成员:「我所在的项目」不用重取
+    w.unmount()
+  })
+
+  it('点「加入项目」:先确认;确认后加入;返回 joined → 提示 + 重取「我所在的项目」', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT({ joinMode: 'direct' })] as never)
+    vi.mocked(projectsApi.joinProject).mockResolvedValue({ projectId: 41, outcome: 'joined' })
+    const fetchMe = vi.spyOn(useAuthStore(), 'fetchMe').mockResolvedValue(null)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-catalog-join"]').trigger('click')
+    await vi.waitFor(() => expect(projectsApi.listProjects).toHaveBeenCalledTimes(2))
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(projectsApi.joinProject).toHaveBeenCalledWith(41)
+    expect(toast.success).toHaveBeenCalledWith('已加入项目「开放项目」,你是只读成员')
+    expect(fetchMe).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('点「加入项目」:取消确认 → 不调接口、不刷新', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT({ joinMode: 'direct' })] as never)
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-catalog-join"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.joinProject).not.toHaveBeenCalled()
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('页面停在旧的加入方式上:卡片显示「申请加入」,后端按可直接加入走 → 以返回的 outcome 为准', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.joinProject).mockResolvedValue({ projectId: 41, outcome: 'joined' })
+    const fetchMe = vi.spyOn(useAuthStore(), 'fetchMe').mockResolvedValue(null)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-catalog-join"]').trigger('click')
+    await vi.waitFor(() => expect(projectsApi.listProjects).toHaveBeenCalledTimes(2))
+    expect(toast.success).toHaveBeenCalledWith('已加入项目「开放项目」,你是只读成员')
+    expect(fetchMe).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('加入失败:错误带动作名走 showError,并重取一次列表;不抛未处理异常', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.joinProject).mockRejectedValue(new Error('join_request_exists'))
+    const { showError } = await import('@/utils/errorFallback')
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-catalog-join"]').trigger('click')
+    await vi.waitFor(() => expect(projectsApi.listProjects).toHaveBeenCalledTimes(2))
+    expect(showError).toHaveBeenCalledWith('申请加入', undefined, 'join_request_exists')
+    expect(toast.success).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('撤回失败:错误走 showError,不抛未处理异常', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([REQ()] as never)
+    vi.mocked(projectsApi.withdrawJoinRequest).mockRejectedValue(new Error('not_pending'))
+    const { showError } = await import('@/utils/errorFallback')
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-catalog-withdraw"]').trigger('click')
+    await vi.waitFor(() => expect(showError).toHaveBeenCalledWith('撤回申请', undefined, 'not_pending'))
+    w.unmount()
+  })
+
+  it('我的申请取不到(比如后端还没升到切片 3):按「没有申请」处理,卡片照常,不抛未处理异常', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    vi.mocked(projectsApi.listMyJoinRequests).mockRejectedValue(new Error('Request failed with status code 404'))
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-catalog-41"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('申请加入')
+    w.unmount()
+  })
+
+  it('目录行不带 joinMode(旧后端):按「需申请」显示', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      CAT({ joinMode: undefined as never })] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-catalog-41"]').text()).toContain('需申请')
+    expect(w.find('[data-testid="prj-catalog-join"]').text()).toBe('申请加入')
+    w.unmount()
+  })
+
+  it('视角:「可加入」只留目录卡片;「我参与」里没有目录卡片', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([MINE, CAT()] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-view-joining"]').text()).toContain('1')
+    await w.find('[data-testid="prj-view-joining"]').trigger('click')
+    expect(w.find('[data-testid="prj-catalog-41"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-card-7"]').exists()).toBe(false)
+    await w.find('[data-testid="prj-view-mine"]').trigger('click')
+    expect(w.find('[data-testid="prj-catalog-41"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-card-7"]').exists()).toBe(true)
     w.unmount()
   })
 })

@@ -180,7 +180,7 @@ import { confirmAction } from '@/utils/confirmAction'
 import * as api from '@/api/adaptations'
 import type { OpOut, RollbackReport } from '@/api/adaptations'
 import { ApiError } from '@/api/http'
-import { listProjects } from '@/api/projects'
+import { listMemberProjects } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import OpPreview from '@/components/adaptations/OpPreview.vue'
 import OpConstructDialog from '@/components/adaptations/OpConstructDialog.vue'
@@ -199,13 +199,13 @@ const loaded = ref(false)
 const adminOnly = ref(false)
 
 /** 有资格操作其 carry 批的项目(表 C carry.batch.manage:私有空间属主 /
- *  项目管理员 / 公共库 = Admin+)。项目列表与 listProjects 同源可见(私有
+ *  项目管理员 / 公共库 = Admin+)。项目列表与 listMemberProjects 同源可见(私有
  *  空间只对属主可见),每行带 behaviors。批次详情只带作用域 id,要另查。 */
 const batchManagePids = ref<ReadonlySet<number>>(new Set())
 
 async function loadBatchManageProjects(): Promise<void> {
   try {
-    const rows = await listProjects()
+    const rows = await listMemberProjects()
     batchManagePids.value = new Set(
       rows.filter((p) => p.behaviors['carry.batch.manage'] === true).map((p) => p.id))
   } catch { /* 取不到按「没有资格」处理;后端闸照旧,只是不出按钮 */ }

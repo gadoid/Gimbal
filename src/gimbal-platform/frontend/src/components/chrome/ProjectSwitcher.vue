@@ -102,7 +102,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { StarIcon } from '@radix-icons/vue'
-import { listProjects, type ProjectOut } from '@/api/projects'
+import { listMemberProjects, type ProjectOut } from '@/api/projects'
 import { listRecentVisits } from '@/api/visits'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
@@ -214,7 +214,7 @@ async function loadProjects(): Promise<void> {
   loading.value = projects.value.length === 0
   error.value = false
   try {
-    projects.value = await listProjects()
+    projects.value = await listMemberProjects()
   } catch {
     error.value = true
   } finally {

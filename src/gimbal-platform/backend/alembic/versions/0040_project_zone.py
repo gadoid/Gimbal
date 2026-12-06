@@ -202,4 +202,7 @@ def downgrade() -> None:
     # 0078 recent_visits / 0079 project_bindings 的 FK 挂 projects —— 同上
     bind.execute(sa.text("DROP TABLE IF EXISTS recent_visits CASCADE"))
     bind.execute(sa.text("DROP TABLE IF EXISTS project_bindings CASCADE"))
+    # 0081 project_join_requests 的 FK 挂 projects —— 同上
+    bind.execute(sa.text(
+        "DROP TABLE IF EXISTS project_join_requests CASCADE"))
     op.drop_table("projects")

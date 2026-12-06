@@ -194,11 +194,15 @@ class TestVisibilityConsistency:
             "firstAdminUserId": admin_uid})
         assert r.status_code == 201, r.text
         pid = r.json()["id"]
-        # 非成员用户:列表、详情、context 一致不可见(404)
+        # 非成员用户:详情、context 一致不可见(404)。切片 3 起列表里
+        # 多一行目录行(名称、描述、成员数),但没有 behaviors —— 列得出
+        # 不等于进得去
         h_out = await register_and_login(client, "upc_v_outsider")
-        ids = {p["id"] for p in (
-            await client.get("/api/projects", headers=h_out)).json()}
+        rows = (await client.get("/api/projects", headers=h_out)).json()
+        ids = {p["id"] for p in rows if "behaviors" in p}
         assert pid not in ids
+        catalog = [p for p in rows if "behaviors" not in p]
+        assert [p["id"] for p in catalog] == [pid]
         assert (await client.get(
             f"/api/projects/{pid}", headers=h_out)).status_code == 404
         assert (await client.get(

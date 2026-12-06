@@ -18,7 +18,7 @@
 **沿革**。切片 1a–1g 收编期间,本文件是「旧契约 → 表 C」的等价性证据:先用
 ``AUTHZ_GRID_DUMP`` 录下旧契约、登记将变的格子,切换后重录,两份实测的差异必须
 恰好是登记过的那些。切片 1h 起等价性机制删除(录制、登记表、登记格的用例),
-留下这张一致性网 —— 107 个端点 × 8 种容器状态 × 11 个身份,约 9000 格。方案
+留下这张一致性网 —— 110 个端点 × 8 种容器状态 × 11 个身份,约 9000 格。方案
 §9.3 原定 1h 删掉整个文件;实现时盘点,1b / 1c / 1d 三片没有自己的专项测试
 文件,这里是它们唯一的接口层一致网,所以保留(台账 §3.67)。
 
@@ -198,6 +198,19 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              {"role": ProjectMember.ROLE_MEMBER},
              closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS}),
     Endpoint("remove_member", "DELETE", "/members/{reader}", "member.manage"),
+    # 加入申请的裁决面(私有空间与协作项目补全 · 切片 3):与手动添加成员
+    # 同键(member.manage)。写端点用不存在的申请做探针 —— 过了门在端点
+    # 自己的约束处 404(不借申请 id 探测项目的存在性)
+    Endpoint("jr_list", "GET", "/join-requests", "member.manage",
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS}),
+    Endpoint("jr_approve", "POST", "/join-requests/999999/approve",
+             "member.manage", {},
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS},
+             passes=_MISS),
+    Endpoint("jr_reject", "POST", "/join-requests/999999/reject",
+             "member.manage", {"reason": "grid"},
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS},
+             passes=_MISS),
     # ── 切片 1c:项目凭证(写端点用不存在的凭证做探针)──
     Endpoint("cred_list", "GET", "/credentials", "credential.read",
              closed=_NO_CREDENTIALS),

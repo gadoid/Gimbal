@@ -18,7 +18,7 @@ import {
   useGlobalSearch, DEFAULT_SEARCH_SOURCES, type SearchHit, type SearchSource,
 } from '@/composables/useGlobalSearch'
 
-vi.mock('@/api/projects', () => ({ listProjects: vi.fn() }))
+vi.mock('@/api/projects', () => ({ listMemberProjects: vi.fn() }))
 vi.mock('@/api/scenario-composer', () => ({ listScenarioOptions: vi.fn(), getScenario: vi.fn() }))
 vi.mock('@/api/suites', () => ({ listSuites: vi.fn(), getSuite: vi.fn() }))
 vi.mock('@/api/executions', () => ({ listExecutions: vi.fn() }))
@@ -126,7 +126,7 @@ describe('默认检索源 — 参数下推与命中映射', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
   it('场景 / 套件 / 执行吃 q;项目客户端按名称过滤', async () => {
-    vi.mocked(projects.listProjects).mockResolvedValue([
+    vi.mocked(projects.listMemberProjects).mockResolvedValue([
       { id: 1, name: '订单中心', kind: 'normal' }, { id: 2, name: '支付网关', kind: 'public' },
     ] as never)
     vi.mocked(composer.listScenarioOptions).mockResolvedValue({
@@ -234,7 +234,7 @@ describe('TopbarSearch — 入口与快捷键', () => {
       items: [{ scenarioId: 'sc-1', name: '登录验证', visibility: 'private', owner: 'qa' },
         { scenarioId: 'sc-2', name: '登录回归', visibility: 'public', owner: 'dev' }], total: 2, page: 1, pageSize: 5,
     })
-    vi.mocked(projects.listProjects).mockResolvedValue([{ id: 1, name: '登录平台', kind: 'normal' }] as never)
+    vi.mocked(projects.listMemberProjects).mockResolvedValue([{ id: 1, name: '登录平台', kind: 'normal' }] as never)
     vi.mocked(suites.listSuites).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5 })
     vi.mocked(executions.listExecutions).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5, failedTotal: 0 } as never)
     const { w, router } = await mountSearch()

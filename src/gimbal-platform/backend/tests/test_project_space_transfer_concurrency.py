@@ -132,6 +132,21 @@ async def _settle(coro):
 _ABSENT = "后到者没有卡在前者的锁上(交错没命中)"
 
 
+async def _drain(*tasks) -> None:
+    """让在途请求自己走完:先放行、再等,等不完才取消。
+
+    直接 ``cancel()`` 挂起中的请求,它的数据库会话关不掉 —— 没提交的事务连同
+    行锁一起留在库里,用例失败之后清库(DROP SCHEMA)就永远等它,整个运行卡死
+    在收尾(切片 3 的并发用例第一次跑时实测)。失败分支必须走这里。"""
+    pending = [t for t in tasks if t is not None and not t.done()]
+    if not pending:
+        return
+    _, still = await asyncio.wait(pending, timeout=60)
+    for task in still:
+        task.cancel()
+    await asyncio.gather(*still, return_exceptions=True)
+
+
 async def _wait_blocked_by(pid: int, timeout: float = 20.0) -> None:
     """等到有别的会话卡在 ``pid`` 持有的锁上。
 
@@ -189,9 +204,7 @@ async def _duel(monkeypatch, first, second, *, park, second_waits=False, via=Fal
         return await asyncio.wait_for(asyncio.gather(t1, t2), 60)
     finally:
         release.set()
-        for task in (t1, t2):
-            if task is not None and not task.done():
-                task.cancel()
+        await _drain(t1, t2)
 
 
 # ── 布景助手 ────────────────────────────────────────────────────────

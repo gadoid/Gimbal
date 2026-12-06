@@ -3,13 +3,21 @@
      卡片网格)。公共项目置顶(后端排序保证);卡片 = 名称/角色 + 描述 +
      统计行(场景/场景集/集成任务,列表端点批量补齐)+ 默认环境名 +
      ⋯ 菜单(编辑信息/成员管理/删除);整卡可点进详情,菜单事件止冒泡。
-     Admin+ 的创建面收进 Dialog(原内联表单退役)。 -->
+     Admin+ 的创建面收进 Dialog(原内联表单退役)。
+
+     私有空间与协作项目补全 · 切片 3:列表在成员行之后多一段**项目目录** ——
+     我不是成员的、进行中的普通项目各一张目录卡片(名称、描述、成员数、
+     加入方式)。目录卡片不可点进(详情对非成员 404),只出一个加入动作,按
+     显示优先级:项目可直接加入 →「加入项目」(旧申请一概不显);需申请 →
+     最新一条待审批「待审批 / 撤回」、最新一条被驳回「理由 + 重新申请」、
+     没有或已撤回「申请加入」。加入入口按后端锁内读到的设置走,返回的
+     outcome 为准。 -->
 <template>
   <section class="slib">
     <PageHead
       icon="layers"
       title="项目"
-      subtitle="公共项目置顶 —— 团队共享的场景与场景集都在其中;协作项目按成员可见。"
+      subtitle="公共项目置顶 —— 团队共享的场景与场景集都在其中;协作项目全员可见目录,成员才能进入内容。"
       :count="projects.length ? `${projects.length} 个项目` : undefined"
       :meta="metaText"
     />
@@ -55,9 +63,45 @@
     </div>
 
     <div v-else-if="filtered.length" class="proj-grid">
+      <template v-for="p in filtered" :key="p.id">
+      <!-- 目录卡片(切片 3):我不是成员的普通项目。整卡不可点(详情对非成员
+           404),只出一个加入动作 -->
       <div
-        v-for="p in filtered"
-        :key="p.id"
+        v-if="!isProjectOut(p)"
+        class="proj-card catalog"
+        :data-testid="`prj-catalog-${p.id}`"
+      >
+        <div class="pc-top">
+          <span class="pc-name" :title="p.name">{{ p.name }}</span>
+          <span class="pc-badge cat" data-testid="prj-catalog-badge">协作项目</span>
+        </div>
+        <p class="pc-desc">{{ p.description || '—' }}</p>
+        <div class="pc-stats">
+          <span class="pc-stat">成员 <b>{{ p.memberCount }}</b></span>
+          <span class="pc-sep" />
+          <span class="pc-stat">{{ joinModeLabel(p) }}</span>
+        </div>
+        <p v-if="rejectReason(p)" class="pc-reject" data-testid="prj-catalog-reason">
+          上次申请被驳回:{{ rejectReason(p) }}
+        </p>
+        <div class="pc-foot">
+          <span class="pc-env">你不是成员</span>
+          <span class="flex-1" />
+          <template v-if="catalogAction(p).kind === 'pending'">
+            <span class="pc-badge wait" data-testid="prj-catalog-pending">待审批</span>
+            <Button
+              variant="outline" size="sm" data-testid="prj-catalog-withdraw"
+              :disabled="busyId === p.id" @click="withdrawJoin(p)"
+            >撤回申请</Button>
+          </template>
+          <Button
+            v-else size="sm" data-testid="prj-catalog-join"
+            :disabled="busyId === p.id" @click="joinCatalog(p)"
+          >{{ CATALOG_ACTION_LABEL[catalogAction(p).kind] }}</Button>
+        </div>
+      </div>
+      <div
+        v-else
         class="proj-card"
         :data-testid="`prj-card-${p.id}`"
         @click="open(p)"
@@ -113,6 +157,7 @@
           <span class="pc-members">{{ p.memberCount }} 名成员</span>
         </div>
       </div>
+      </template>
     </div>
 
     <div v-else class="empty-cta" data-testid="prj-empty">
@@ -196,7 +241,10 @@ import { toTypedSchema } from '@/utils/zod-typed-schema'
 import { z } from 'zod'
 import { useForm } from 'vee-validate'
 import {
-  listProjects, createProject, deleteProject, setDefaultSpace, type ProjectOut,
+  createProject, deleteProject, isProjectOut, joinProject, listMyJoinRequests,
+  listProjects, setDefaultSpace, withdrawJoinRequest,
+  type ProjectCatalogEntry, type ProjectJoinRequest, type ProjectListItem,
+  type ProjectOut,
 } from '@/api/projects'
 import { getRoster } from '@/api/handoff'
 import { useAuthStore } from '@/stores/auth'
@@ -219,17 +267,19 @@ const route = useRoute()
 const router = useRouter()
 const canCreate = computed(() => auth.can('ops.write'))
 
-const projects = ref<ProjectOut[]>([])
+const projects = ref<ProjectListItem[]>([])
 const loading = ref(true)
 
 // ── 工具条:搜索(客户端)+ 视角 chips ──────────────────────────
 const query = ref('')
-type ViewKey = 'all' | 'managing' | 'mine' | 'public'
+type ViewKey = 'all' | 'managing' | 'mine' | 'public' | 'joining'
 const VIEW_FILTERS: Array<{ key: ViewKey; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'managing', label: '我管理' },
   { key: 'mine', label: '我参与' },
   { key: 'public', label: '公共' },
+  // 切片 3:只看项目目录(我不是成员的普通项目)
+  { key: 'joining', label: '可加入' },
 ]
 const view = ref<ViewKey>('all')
 
@@ -238,12 +288,15 @@ const viewCounts = computed<Record<ViewKey, number>>(() => ({
   managing: projects.value.filter((p) => p.kind !== 'public' && p.myRole === 'admin').length,
   mine: projects.value.filter((p) => p.kind !== 'public' && p.myRole && p.myRole !== 'admin').length,
   public: projects.value.filter((p) => p.kind === 'public').length,
+  joining: projects.value.filter((p) => !isProjectOut(p)).length,
 }))
 
-/** 视角 + 搜索都在端上滤(项目量级小;后端序[公共置顶]保留) */
+/** 视角 + 搜索都在端上滤(项目量级小;后端序[公共置顶]保留)。目录行没有
+ *  角色,自然落不进「我管理 / 我参与 / 公共」,只在「全部」与「可加入」里 */
 const filtered = computed(() => {
   const kw = query.value.trim().toLowerCase()
   return projects.value.filter((p) => {
+    if (view.value === 'joining' && isProjectOut(p)) return false
     if (view.value === 'managing' && !(p.kind !== 'public' && p.myRole === 'admin')) return false
     if (view.value === 'mine' && !(p.kind !== 'public' && p.myRole && p.myRole !== 'admin')) return false
     if (view.value === 'public' && p.kind !== 'public') return false
@@ -255,13 +308,27 @@ const filtered = computed(() => {
 const metaText = computed(() => {
   if (!projects.value.length) return undefined
   const c = viewCounts.value
-  return `${c.managing} 个我管理 · ${c.mine} 个我参与 · ${c.public} 个公共`
+  return `${c.managing} 个我管理 · ${c.mine} 个我参与 · ${c.public} 个公共 · ${c.joining} 个可加入`
 })
+
+// ── 项目目录(切片 3):我的申请每项目最新一条(后端按 id 倒序),目录卡片的
+//    加入动作读它。取不到按「没有申请」处理 ──
+const myJoinRequests = ref<ProjectJoinRequest[]>([])
+
+async function loadMyJoinRequests(): Promise<ProjectJoinRequest[]> {
+  try {
+    return await listMyJoinRequests()
+  } catch {
+    return []
+  }
+}
 
 async function reload(): Promise<void> {
   loading.value = true
   try {
-    projects.value = await listProjects()
+    const [rows, requests] = await Promise.all([listProjects(), loadMyJoinRequests()])
+    projects.value = rows
+    myJoinRequests.value = requests
   } finally {
     loading.value = false
   }
@@ -269,6 +336,100 @@ async function reload(): Promise<void> {
 
 function open(p: ProjectOut): void {
   void router.push(`/projects/${p.id}`)
+}
+
+// ── 目录卡片(切片 3):显示优先级 ──────────────────────────────────
+type CatalogAction =
+  | { kind: 'join' }                        // 项目可直接加入:一律「加入项目」
+  | { kind: 'pending'; requestId: number }  // 需申请,最新一条待审批
+  | { kind: 'reapply'; reason: string }     // 需申请,最新一条被驳回
+  | { kind: 'apply' }                       // 需申请,没有或已撤回
+
+const CATALOG_ACTION_LABEL: Record<CatalogAction['kind'], string> = {
+  join: '加入项目',
+  pending: '待审批',
+  reapply: '重新申请',
+  apply: '申请加入',
+}
+
+function joinModeLabel(p: ProjectCatalogEntry): string {
+  // 旧后端的目录行不带 joinMode:按默认的「需申请」显示
+  return (p.joinMode ?? 'apply') === 'direct' ? '可直接加入' : '需申请'
+}
+
+function latestRequestOf(projectId: number): ProjectJoinRequest | undefined {
+  let latest: ProjectJoinRequest | undefined
+  for (const r of myJoinRequests.value) {
+    if (r.projectId === projectId && (latest === undefined || r.id > latest.id)) latest = r
+  }
+  return latest
+}
+
+function catalogAction(p: ProjectCatalogEntry): CatalogAction {
+  if ((p.joinMode ?? 'apply') === 'direct') return { kind: 'join' }
+  // 每个项目只看最新的一条(id 最大):重新申请后不再显示旧的驳回理由
+  const latest = latestRequestOf(p.id)
+  if (latest?.status === 'pending') return { kind: 'pending', requestId: latest.id }
+  if (latest?.status === 'rejected') return { kind: 'reapply', reason: latest.reason }
+  return { kind: 'apply' }
+}
+
+/** 最新一条是被驳回时的理由;其余情况空串(重新申请后不再显示旧的驳回理由) */
+function rejectReason(p: ProjectCatalogEntry): string {
+  const act = catalogAction(p)
+  return act.kind === 'reapply' ? act.reason : ''
+}
+
+const busyId = ref<number | null>(null)
+
+/** 目录卡片上唯一的加入入口:可直接加入 → 确认后成为只读成员;需申请 →
+ *  提交申请。以返回的 outcome 为准(页面可能停在旧的加入方式上)。 */
+async function joinCatalog(p: ProjectCatalogEntry): Promise<void> {
+  const act = catalogAction(p)
+  if (act.kind === 'pending') return
+  if (act.kind === 'join') {
+    // 自助退出不在本切片范围:加入了不能由自己退出,先确认
+    const ok = await confirmAction(
+      `加入项目「${p.name}」?你将成为只读成员:可以查看与执行,不能修改内容。`,
+      '加入项目',
+      { confirmButtonText: '加入' },
+    )
+    if (!ok) return
+  }
+  busyId.value = p.id
+  try {
+    const { outcome } = await joinProject(p.id)
+    if (outcome === 'joined') {
+      toast.success(`已加入项目「${p.name}」,你是只读成员`)
+      // 切换器、侧栏读「我所在的项目」(/auth/me)
+      void auth.fetchMe()
+    } else {
+      toast.success(`加入申请已提交,等「${p.name}」的项目管理员审批`)
+    }
+    await reload()
+  } catch (e) {
+    showError(CATALOG_ACTION_LABEL[act.kind], undefined, (e as Error).message)
+    // 状态可能在我看到之后变了(比如申请刚被批准):重取一次
+    void reload()
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function withdrawJoin(p: ProjectCatalogEntry): Promise<void> {
+  const act = catalogAction(p)
+  if (act.kind !== 'pending') return
+  busyId.value = p.id
+  try {
+    await withdrawJoinRequest(act.requestId)
+    toast.success(`已撤回加入「${p.name}」的申请`)
+    await reload()
+  } catch (e) {
+    showError('撤回申请', undefined, (e as Error).message)
+    void reload()
+  } finally {
+    busyId.value = null
+  }
 }
 
 // ── 卡片 ⋯ 菜单(编辑 / 成员管理 / 删除):每一项读列表下发的 behaviors(表 C
@@ -481,6 +642,21 @@ watch(() => route.query.create, (value) => {
   background: var(--sl-accent-soft);
   color: var(--sl-accent);
   border-color: rgb(var(--proof-rgb-primary) / 30%);
+}
+.pc-badge.cat { color: var(--sl-ink-2); }
+.pc-badge.wait { color: var(--sl-warn, var(--sl-ink-2)); }
+
+/* 目录卡片:不可点进,去掉指针与悬停抬升 */
+.proj-card.catalog { cursor: default; }
+.proj-card.catalog:hover {
+  border-color: var(--sl-line);
+  box-shadow: 0 1px 2px rgba(16, 21, 28, 0.04);
+}
+.pc-reject {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--sl-bad);
 }
 .pc-menu { flex: none; display: inline-flex; }
 

@@ -11,6 +11,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ProjectMembersPanel from '@/components/project/ProjectMembersPanel.vue'
 import * as projectsApi from '@/api/projects'
+import * as confirmModule from '@/utils/confirmAction'
+import { toast } from '@/utils/toast'
 import { downloadFile } from '@/utils/download'
 
 vi.mock('@/api/handoff', () => ({
@@ -24,6 +26,7 @@ vi.mock('@/utils/toast', () => ({
 }))
 vi.mock('@/utils/confirmAction', () => ({
   confirmAction: vi.fn().mockResolvedValue(false),
+  promptAction: vi.fn(),
 }))
 
 const proj: projectsApi.ProjectOut = {
@@ -129,6 +132,114 @@ describe('ProjectMembersPanel — 管理动作按 member.manage 守门(授权体
     expect(w.find('[data-testid="prj-add-open"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-role-1"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-rm-2"]').exists()).toBe(true)
+    w.unmount()
+  })
+})
+
+// ── 私有空间与协作项目补全 · 切片 3 ───────────────────────────────
+describe('ProjectMembersPanel — 待处理的加入申请(私有空间与协作项目补全 · 切片 3)', () => {
+  const pending = (over: Partial<projectsApi.ProjectJoinRequestWithApplicant> = {}) => ({
+    id: 501, projectId: 3, projectName: 'P3', status: 'pending' as const, role: null,
+    reason: '', createdAt: '2026-12-06T02:00:00Z', decidedAt: null,
+    userId: 9, username: 'carol', displayName: 'Carol', ...over,
+  })
+  const decide = { id: 501, projectId: 3, projectName: 'P3', status: 'approved' as const,
+    role: 'user' as const, reason: '', createdAt: null, decidedAt: null }
+
+  beforeEach(() => {
+    vi.spyOn(projectsApi, 'listProjectJoinRequests').mockResolvedValue([pending()])
+    vi.spyOn(projectsApi, 'approveJoinRequest').mockResolvedValue(decide)
+    vi.spyOn(projectsApi, 'rejectJoinRequest').mockResolvedValue({ ...decide, status: 'rejected' })
+  })
+
+  it('管得了成员的人看得到待处理清单;批准默认只读成员,成功后刷新成员与清单并通知父级', async () => {
+    const w = mountPanel(true)
+    await flushPromises()
+    expect(w.find('[data-testid="prj-join-count"]').text()).toBe('1')
+    const row = w.find('[data-testid="prj-join-501"]')
+    expect(row.text()).toContain('Carol')
+    expect(row.text()).toContain('carol')
+    expect((w.find('[data-testid="prj-join-role-501"]').element as HTMLSelectElement).value)
+      .toBe('user')
+    // 清空待处理:批准之后这一条应当消失
+    vi.mocked(projectsApi.listProjectJoinRequests).mockResolvedValue([])
+    await w.find('[data-testid="prj-join-approve-501"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.approveJoinRequest).toHaveBeenCalledWith(3, 501, 'user')
+    expect(projectsApi.listMembers).toHaveBeenCalledTimes(2)
+    expect(w.emitted('changed')?.length).toBe(1)
+    expect(toast.success).toHaveBeenCalledWith('Carol 已加入项目')
+    expect(w.find('[data-testid="prj-join-requests"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('批准角色下拉:选「开发者」后批准带 role=member', async () => {
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-join-role-501"]').setValue('member')
+    await w.find('[data-testid="prj-join-approve-501"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.approveJoinRequest).toHaveBeenCalledWith(3, 501, 'member')
+    w.unmount()
+  })
+
+  it('驳回:输入理由后调驳回接口(带理由);取消则不调', async () => {
+    vi.mocked(confirmModule.promptAction).mockResolvedValueOnce('  人满了  ')
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-join-reject-501"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.rejectJoinRequest).toHaveBeenCalledWith(3, 501, '人满了')
+    expect(toast.success).toHaveBeenCalledWith('已驳回 Carol 的加入申请')
+    vi.mocked(confirmModule.promptAction).mockResolvedValueOnce(null)
+    await w.find('[data-testid="prj-join-reject-501"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.rejectJoinRequest).toHaveBeenCalledTimes(1)
+    // 取消就是什么都没发生:不出错、这一条还在
+    expect(w.find('[data-testid="prj-join-merr"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-501"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('管理权限中途没了:待处理清单随之消失(不等人再进面板)', async () => {
+    const w = mountPanel(true)
+    await flushPromises()
+    expect(w.find('[data-testid="prj-join-requests"]').exists()).toBe(true)
+    await w.setProps({ canManage: false })
+    expect(w.find('[data-testid="prj-join-requests"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-501"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('并发裁决的后到一方(409):后端文案内联显示,清单不动,不抛未处理异常', async () => {
+    vi.mocked(projectsApi.approveJoinRequest).mockRejectedValue(
+      new Error('申请当前状态 approved,只有待审批的申请可以这样处理'))
+    const w = mountPanel(true)
+    await flushPromises()
+    await w.find('[data-testid="prj-join-approve-501"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-join-merr"]').text())
+      .toContain('只有待审批的申请可以这样处理')
+    expect(w.find('[data-testid="prj-join-501"]').exists()).toBe(true)
+    expect(w.emitted('changed')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('管不了成员的人:不出这一条,也不读清单接口', async () => {
+    const read = vi.spyOn(projectsApi, 'listProjectJoinRequests')
+    const w = mountPanel(false)
+    await flushPromises()
+    expect(w.find('[data-testid="prj-join-requests"]').exists()).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('清单读不到:按没有处理,成员表照常', async () => {
+    vi.mocked(projectsApi.listProjectJoinRequests).mockRejectedValue(new Error('boom'))
+    const w = mountPanel(true)
+    await flushPromises()
+    expect(w.find('[data-testid="prj-join-requests"]').exists()).toBe(false)
+    expect(w.findAll('[data-testid^="prj-member-"]').length).toBe(2)
     w.unmount()
   })
 })

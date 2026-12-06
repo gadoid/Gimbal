@@ -555,6 +555,21 @@ export const CONTRACT_SCHEMA_DOC =
             ],
             "title": "Defaultenvironmentname"
           },
+          "joinMode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apply",
+                  "direct"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joinmode"
+          },
           "projectId": {
             "title": "Projectid",
             "type": "integer"

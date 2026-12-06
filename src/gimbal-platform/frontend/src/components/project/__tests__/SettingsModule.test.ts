@@ -28,6 +28,9 @@ import { useProjectStore } from '@/stores/project'
 import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   getProject: vi.fn(),
   getProjectSettings: vi.fn(),
   patchProjectSettings: vi.fn(),
@@ -459,5 +462,106 @@ describe('SettingsModule — 私有空间的「转移空间」(私有空间与�
     expect(failed.w.find('[data-testid="prj-settings-transfer-empty"]').exists()).toBe(true)
     expect(failed.w.find('[data-testid="prj-settings-transfer-go"]').attributes('disabled')).toBeDefined()
     failed.w.unmount()
+  })
+})
+
+// ── 私有空间与协作项目补全 · 切片 3 ───────────────────────────────
+describe('SettingsModule — 「加入方式」(私有空间与协作项目补全 · 切片 3)', () => {
+  const ADMIN: Record<string, boolean> = {
+    'project.read': true, 'project.update': true, 'project.settings': true,
+    'project.delete': false, 'project.restore': false, 'member.manage': true,
+    'execute': true, 'content.create': true, 'content.write': true,
+    'credential.manage': true, 'token.manage': true, 'public.govern': false,
+  }
+  const settings = (joinMode: 'apply' | 'direct' | null) => ({
+    projectId: 8, defaultEnvironmentId: null, defaultEnvironmentName: null,
+    joinMode,
+  })
+  const active = (perms: Record<string, boolean>, kind = 'normal') => ({
+    ...ctxOf('active', perms), kind, name: '开放项目',
+  })
+  const checked = (w: Awaited<ReturnType<typeof mountModule>>, mode: string) =>
+    (w.find(`[data-testid="prj-settings-join-${mode}"]`).element as HTMLInputElement).checked
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(projectsApi.getProjectSettings).mockResolvedValue(settings('apply'))
+    vi.mocked(projectsApi.patchProjectSettings).mockResolvedValue(settings('direct'))
+  })
+
+  it('普通项目:区块在,选中项读设置接口;选另一项立即保存,请求体只带 joinMode', async () => {
+    const w = await mountModule(active(ADMIN))
+    const sec = w.find('[data-testid="prj-settings-join-mode"]')
+    expect(sec.exists()).toBe(true)
+    expect(sec.text()).toContain('需申请')
+    expect(sec.text()).toContain('可直接加入')
+    expect(checked(w, 'apply')).toBe(true)
+    expect(w.find('[data-testid="prj-settings-join-direct"]').attributes('disabled')).toBeUndefined()
+    await w.find('[data-testid="prj-settings-join-direct"]').setValue(true)
+    await flushPromises()
+    expect(projectsApi.patchProjectSettings).toHaveBeenCalledWith(8, { joinMode: 'direct' })
+    expect(toast.success).toHaveBeenCalledWith('加入方式已改为「可直接加入」')
+    expect(checked(w, 'direct')).toBe(true)
+    expect(checked(w, 'apply')).toBe(false)
+    w.unmount()
+  })
+
+  it('当前值是「可直接加入」:挂载后选中的就是它(不是写死的「需申请」);改回需申请 → 请求体带 apply', async () => {
+    vi.mocked(projectsApi.getProjectSettings).mockResolvedValue(settings('direct'))
+    vi.mocked(projectsApi.patchProjectSettings).mockResolvedValue(settings('apply'))
+    const w = await mountModule(active(ADMIN))
+    expect(checked(w, 'direct')).toBe(true)
+    expect(checked(w, 'apply')).toBe(false)
+    await w.find('[data-testid="prj-settings-join-apply"]').setValue(true)
+    await flushPromises()
+    expect(projectsApi.patchProjectSettings).toHaveBeenCalledWith(8, { joinMode: 'apply' })
+    expect(toast.success).toHaveBeenCalledWith('加入方式已改为「需申请」')
+    w.unmount()
+  })
+
+  it('普通成员:区块在但不可改(单选禁用),说明只有项目管理员能改,不发请求', async () => {
+    const w = await mountModule(active({ ...READ_ONLY }))
+    expect(w.find('[data-testid="prj-settings-join-mode"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-settings-join-direct"]').attributes('disabled'))
+      .toBeDefined()
+    expect(w.find('[data-testid="prj-settings-join-mode"]').text())
+      .toContain('只有项目管理员可以修改加入方式')
+    expect(projectsApi.patchProjectSettings).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('保存失败:后端文案内联显示,选中项不变,不调成功提示', async () => {
+    vi.mocked(projectsApi.patchProjectSettings).mockRejectedValue(new Error('项目状态为 archived'))
+    const w = await mountModule(active(ADMIN))
+    await w.find('[data-testid="prj-settings-join-direct"]').setValue(true)
+    await vi.waitFor(() => expect(w.find('[data-testid="prj-settings-join-err"]').text())
+      .toContain('项目状态为 archived'))
+    expect(checked(w, 'apply')).toBe(true)
+    expect(toast.success).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('设置接口不带 joinMode(旧后端):按「需申请」显示', async () => {
+    vi.mocked(projectsApi.getProjectSettings).mockResolvedValue(settings(null))
+    const w = await mountModule(active(ADMIN))
+    expect(checked(w, 'apply')).toBe(true)
+    w.unmount()
+  })
+
+  it('归档的普通项目:project.settings 位冻结 → 只读', async () => {
+    const w = await mountModule(ctxOf('archived', { ...READ_ONLY, 'project.restore': true }))
+    expect(w.find('[data-testid="prj-settings-join-mode"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-settings-join-direct"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('私有空间:没有这一块', async () => {
+    const w = await mountModule({
+      ...ctxOf('active', { ...READ_ONLY, 'project.update': true, 'project.delete': true }),
+      kind: 'private', name: '空间',
+    })
+    expect(w.find('[data-testid="prj-settings-join-mode"]').exists()).toBe(false)
+    w.unmount()
   })
 })

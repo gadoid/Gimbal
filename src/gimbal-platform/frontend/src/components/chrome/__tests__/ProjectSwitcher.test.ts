@@ -3,13 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectSwitcher from '@/components/chrome/ProjectSwitcher.vue'
-import { getProjectContext, listProjects } from '@/api/projects'
+import { getProjectContext, listMemberProjects } from '@/api/projects'
 import { listRecentVisits, type RecentVisitItem } from '@/api/visits'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
 
-vi.mock('@/api/projects', () => ({ listProjects: vi.fn(), getProjectContext: vi.fn() }))
+vi.mock('@/api/projects', () => ({ listMemberProjects: vi.fn(), getProjectContext: vi.fn() }))
 vi.mock('@/api/visits', () => ({ listRecentVisits: vi.fn(), recordVisit: vi.fn() }))
 
 function makeRouter() {
@@ -46,7 +46,7 @@ describe('ProjectSwitcher', () => {
     localStorage.clear()
     usePinnedProjects().ids.value = []
     setActivePinia(createPinia())
-    vi.mocked(listProjects).mockResolvedValue([
+    vi.mocked(listMemberProjects).mockResolvedValue([
       { id: 18, name: '默认空间', kind: 'private', isDefault: true },
       { id: 19, name: '备用空间', kind: 'private', isDefault: false },
       { id: 1, name: '公共', kind: 'public' },
@@ -189,17 +189,17 @@ describe('ProjectSwitcher', () => {
 
   it('每次打开下拉都会刷新项目列表', async () => {
     const { wrapper } = await mountSwitcher()
-    expect(listProjects).toHaveBeenCalledTimes(1)
+    expect(listMemberProjects).toHaveBeenCalledTimes(1)
     await wrapper.find('[data-testid="project-switcher-trigger"]').trigger('click')
     await flushPromises()
-    expect(listProjects).toHaveBeenCalledTimes(2)
+    expect(listMemberProjects).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 
   it('「默认」徽标跟着每次打开取到的列表走(别处切了默认空间,重开即见新默认)', async () => {
     const space = (id: number, name: string, isDefault: boolean) =>
       ({ id, name, kind: 'private', isDefault, status: 'active' })
-    vi.mocked(listProjects).mockResolvedValue(
+    vi.mocked(listMemberProjects).mockResolvedValue(
       [space(18, '空间甲', true), space(19, '空间乙', false)] as never)
     const { wrapper } = await mountSwitcher()
     const trigger = wrapper.find('[data-testid="project-switcher-trigger"]')
@@ -209,11 +209,11 @@ describe('ProjectSwitcher', () => {
     expect(wrapper.find('[data-testid="project-switcher-option-19"]').text()).not.toContain('默认')
     // 关闭;在项目页把空间乙设为默认;重开 → 重新取列表,徽标换到空间乙
     await trigger.trigger('click')
-    vi.mocked(listProjects).mockResolvedValue(
+    vi.mocked(listMemberProjects).mockResolvedValue(
       [space(18, '空间甲', false), space(19, '空间乙', true)] as never)
     await trigger.trigger('click')
     await flushPromises()
-    expect(listProjects).toHaveBeenCalledTimes(3)
+    expect(listMemberProjects).toHaveBeenCalledTimes(3)
     expect(wrapper.find('[data-testid="project-switcher-option-18"]').text()).not.toContain('默认')
     expect(wrapper.find('[data-testid="project-switcher-option-19"]').text()).toContain('默认')
     wrapper.unmount()

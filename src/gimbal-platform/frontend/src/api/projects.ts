@@ -64,6 +64,37 @@ export interface ProjectOut {
   suiteCount?: number
   taskCount?: number
   pendingPromotions?: number
+  /** 加入方式(私有空间与协作项目补全 · 切片 3):只有普通项目有 —— 私有空间
+   *  与公共库为 null。成员行上的是「别人怎么进来」,改它在设置页 */
+  joinMode?: ProjectJoinMode | null
+}
+
+/** 加入方式:apply 需申请(默认)| direct 可直接加入(只读成员) */
+export type ProjectJoinMode = 'apply' | 'direct'
+
+/** 项目目录里给非成员的行(切片 3):进行中的普通项目对全体登录用户列出
+ *  名称、描述、成员数 —— 列得出不等于进得去,详情与内容仍按成员关系拒绝,
+ *  所以这一行没有 behaviors、内容计数与配置。键集与后端 ProjectCatalogEntry
+ *  一一对应(后端测试断言完整键集合)。 */
+export interface ProjectCatalogEntry {
+  id: number
+  name: string
+  kind: string
+  description: string
+  status: string
+  memberCount: number
+  joinMode: ProjectJoinMode
+  /** 目录行恒为 null:我不是成员 */
+  myRole: null
+}
+
+/** 项目列表的两种行:我看得见内容的(成员行)+ 目录行(切片 3)。只要成员行
+ *  的调用方走 listMemberProjects()。 */
+export type ProjectListItem = ProjectOut | ProjectCatalogEntry
+
+/** 成员行带 behaviors(后端恒下发全键集),目录行没有 —— 以此区分。 */
+export function isProjectOut(p: ProjectListItem): p is ProjectOut {
+  return 'behaviors' in p
 }
 
 export interface ProjectMember {
@@ -78,8 +109,16 @@ export interface ProjectMember {
   suiteCount?: number
 }
 
-export function listProjects(): Promise<ProjectOut[]> {
-  return http.get<ProjectOut[]>('/projects').then((r) => r.data)
+/** 项目列表 = 我看得见内容的 + 项目目录(切片 3:我不是成员的、进行中的
+ *  普通项目各一行目录行,排在成员行之后)。/auth/me、详情、context 不认目录行。 */
+export function listProjects(): Promise<ProjectListItem[]> {
+  return http.get<ProjectListItem[]>('/projects').then((r) => r.data)
+}
+
+/** 只要成员行:切换器、全局搜索、项目选择器这类「选一个我进得去的项目」的
+ *  调用方用这个 —— 目录行点进去是 404。 */
+export async function listMemberProjects(): Promise<ProjectOut[]> {
+  return (await listProjects()).filter(isProjectOut)
 }
 
 /** 项目详情(S7.0):公共项目全员可读;普通项目非成员 404 */
@@ -148,7 +187,7 @@ export function patchProject(id: number, body: {
  *  缓存会把副本落到旧默认空间 —— 每次现取,服务端 isDefault 是唯一来源
  *  (只在复制这类一次性动作里调用,代价是一次列表请求)。 */
 export async function getDefaultPrivateSpaceId(): Promise<number> {
-  const rows = await listProjects()
+  const rows = await listMemberProjects()
   const hit = rows.find((p) => p.kind === 'private' && p.isDefault === true)
   if (!hit) throw new Error('默认私有空间不存在(§4 契约违例)')
   return hit.id
@@ -220,16 +259,20 @@ export interface ProjectSettings {
   projectId: number
   defaultEnvironmentId: number | null
   defaultEnvironmentName: string | null
+  /** 加入方式(切片 3):只有普通项目有,其余 null */
+  joinMode?: ProjectJoinMode | null
 }
 
 export function getProjectSettings(id: number): Promise<ProjectSettings> {
   return http.get<ProjectSettings>(`/projects/${id}/settings`).then((r) => r.data)
 }
 
-/** 显式传 null = 清空,未传 = 不动(后端按 model_fields_set 区分)。 */
+/** 显式传 null = 清空,未传 = 不动(后端按 model_fields_set 区分)。
+ *  joinMode 同理(传 null 也算不动);只有请求里带了它,私有空间 / 公共库
+ *  才回 409 project_kind_no_members —— 只改默认环境的请求照旧。 */
 export function patchProjectSettings(
   id: number,
-  body: { defaultEnvironmentId?: number | null },
+  body: { defaultEnvironmentId?: number | null; joinMode?: ProjectJoinMode },
 ): Promise<ProjectSettings> {
   return http.patch<ProjectSettings>(`/projects/${id}/settings`, body)
     .then((r) => r.data)
@@ -237,6 +280,81 @@ export function patchProjectSettings(
 
 export function listMembers(id: number): Promise<ProjectMember[]> {
   return http.get<ProjectMember[]>(`/projects/${id}/members`).then((r) => r.data)
+}
+
+// ── 加入项目(私有空间与协作项目补全 · 切片 3)─────────────────────
+/** 加入申请的状态:pending 待审批 | approved 已批准 | rejected 已驳回(带
+ *  理由,可以重新申请)| withdrawn 本人撤回 | superseded 待审批期间本人经
+ *  别的路成了成员,申请随之关闭。 */
+export type ProjectJoinRequestStatus =
+  | 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
+
+export interface ProjectJoinRequest {
+  id: number
+  projectId: number
+  projectName: string
+  status: ProjectJoinRequestStatus
+  /** 批准时定的成员角色(仅 approved) */
+  role: ProjectRole | null
+  /** 驳回理由(仅 rejected) */
+  reason: string
+  createdAt: string | null
+  decidedAt: string | null
+}
+
+/** 裁决面多带申请人 */
+export interface ProjectJoinRequestWithApplicant extends ProjectJoinRequest {
+  userId: number
+  username: string
+  displayName: string
+}
+
+/** 加入入口(项目门之外)。按**后端锁内读到的**加入方式走:可直接加入 →
+ *  直接成为只读成员(outcome=joined);需申请 → 落一条待审批申请(outcome=
+ *  pending)。页面停在旧设置上点按钮也不会错,以返回的 outcome 为准。
+ *  端点自己的约束都带可读文案:404(不是普通项目或不存在)/ 409
+ *  project_not_active(已归档)/ member_exists(已是成员)/
+ *  join_request_exists(已有待审批的申请)。 */
+export function joinProject(
+  projectId: number,
+): Promise<{ projectId: number; outcome: 'joined' | 'pending' }> {
+  return http.post(`/project-join-requests`, { projectId }).then((r) => r.data)
+}
+
+/** 我的申请:每个项目只回最新一条(id 最大),按 id 倒序 —— 重新申请后
+ *  不再显示旧的驳回理由。 */
+export function listMyJoinRequests(): Promise<ProjectJoinRequest[]> {
+  return http.get<ProjectJoinRequest[]>('/project-join-requests').then((r) => r.data)
+}
+
+export function withdrawJoinRequest(requestId: number): Promise<ProjectJoinRequest> {
+  return http.post(`/project-join-requests/${requestId}/withdraw`).then((r) => r.data)
+}
+
+/** 项目里待审批的加入申请,先来先审(门 = member.manage:项目管理员)。 */
+export function listProjectJoinRequests(
+  projectId: number,
+): Promise<ProjectJoinRequestWithApplicant[]> {
+  return http.get<ProjectJoinRequestWithApplicant[]>(
+    `/projects/${projectId}/join-requests`).then((r) => r.data)
+}
+
+/** 批准:role 不传 = 只读成员;后到的一方 409 not_pending(并发裁决)。 */
+export function approveJoinRequest(
+  projectId: number, requestId: number, role?: ProjectRole,
+): Promise<ProjectJoinRequest> {
+  return http.post<ProjectJoinRequest>(
+    `/projects/${projectId}/join-requests/${requestId}/approve`,
+    role ? { role } : {}).then((r) => r.data)
+}
+
+/** 驳回:理由申请人看得到;被驳回的人可以重新申请。 */
+export function rejectJoinRequest(
+  projectId: number, requestId: number, reason?: string,
+): Promise<ProjectJoinRequest> {
+  return http.post<ProjectJoinRequest>(
+    `/projects/${projectId}/join-requests/${requestId}/reject`,
+    reason ? { reason } : {}).then((r) => r.data)
 }
 
 // ── 项目资源绑定(V1.2 概览右栏,只读;docs/project_view/…-V1.2 §3.1)──

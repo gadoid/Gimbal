@@ -5,7 +5,10 @@ import PrivateProjectRedirect from '@/views/PrivateProjectRedirect.vue'
 import * as projectsApi from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
-  listProjects: vi.fn(),
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
+  listMemberProjects: vi.fn(),
 }))
 
 async function redirect(path: string, projectModule: 'scenarios' | 'suites') {
@@ -28,7 +31,7 @@ describe('PrivateProjectRedirect — 旧私有资产入口', () => {
   beforeEach(() => vi.clearAllMocks())
 
   it('默认私有空间优先,场景与场景集分别落到对应模块', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([
       { id: 9, kind: 'private', isDefault: false },
       { id: 5, kind: 'private', isDefault: true },
       { id: 1, kind: 'public' },
@@ -44,7 +47,7 @@ describe('PrivateProjectRedirect — 旧私有资产入口', () => {
   })
 
   it('没有默认私有空间时使用第一个私有空间', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValue([
       { id: 8, kind: 'private', isDefault: false },
       { id: 9, kind: 'private', isDefault: false },
     ] as never)
@@ -55,12 +58,12 @@ describe('PrivateProjectRedirect — 旧私有资产入口', () => {
   })
 
   it('没有私有空间或列表加载失败时回落项目列表', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValueOnce([{ id: 1, kind: 'public' }] as never)
+    vi.mocked(projectsApi.listMemberProjects).mockResolvedValueOnce([{ id: 1, kind: 'public' }] as never)
     const empty = await redirect('/scenarios/mine', 'scenarios')
     expect(empty.router.currentRoute.value.path).toBe('/projects')
     empty.wrapper.unmount()
 
-    vi.mocked(projectsApi.listProjects).mockRejectedValueOnce(new Error('net'))
+    vi.mocked(projectsApi.listMemberProjects).mockRejectedValueOnce(new Error('net'))
     const failed = await redirect('/suites', 'suites')
     expect(failed.router.currentRoute.value.path).toBe('/projects')
     failed.wrapper.unmount()

@@ -5,7 +5,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { listProjects } from '@/api/projects'
+import { listMemberProjects } from '@/api/projects'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,7 +13,7 @@ const router = useRouter()
 onMounted(async () => {
   let target = '/projects'
   try {
-    const projects = await listProjects()
+    const projects = await listMemberProjects()
     const project = projects.find((p) => p.kind === 'private' && p.isDefault)
       ?? projects.find((p) => p.kind === 'private')
     if (project) target = `/projects/${project.id}/${String(route.meta.projectModule)}`

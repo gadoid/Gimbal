@@ -31,6 +31,9 @@ vi.mock('vue-router', async (importOriginal) => {
   return { ...actual, useRoute: () => mockRoute, useRouter: () => ({ push }) }
 })
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   listProjects: vi.fn().mockResolvedValue([
     { id: 7, name: '项目 A', kind: 'normal' },
     { id: 8, name: '项目 B', kind: 'private' },

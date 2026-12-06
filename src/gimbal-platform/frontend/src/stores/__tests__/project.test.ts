@@ -32,6 +32,9 @@ import type { ProjectContext } from '@/api/projects'
 const gates: Array<{ resolve: (v: ProjectContext) => void; reject: (e: unknown) => void }> = []
 
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   getProjectContext: vi.fn(
     (_id: number): Promise<ProjectContext> => {
       let resolve!: (v: ProjectContext) => void

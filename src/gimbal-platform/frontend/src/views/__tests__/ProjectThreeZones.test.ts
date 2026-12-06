@@ -51,6 +51,9 @@ import type { ProjectBehaviors, ProjectContext } from '@/api/projects'
 vi.setConfig({ testTimeout: 20000 })
 
 vi.mock('@/api/projects', () => ({
+  // 切片 3:项目目录 —— 成员行带 behaviors、目录行没有;我的加入申请
+  isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
+  listMyJoinRequests: vi.fn().mockResolvedValue([]),
   listProjects: vi.fn().mockResolvedValue([]),
   getProject: vi.fn().mockResolvedValue({
     id: 0, name: '', kind: 'normal', description: '', memberCount: 2,

@@ -74,6 +74,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'project.member_added': '添加成员',
   'project.member_role_changed': '成员改角色',
   'project.member_removed': '移除成员',
+  // 私有空间与协作项目补全 · 切片 3:加入申请的裁决(批准与本人直接加入都记
+  // project.member_added)
+  'project.join_request_rejected': '驳回加入申请',
   'project.delete_started': '发起删除项目',
   'project.disposal': '删除管线步骤',
   'project.deleted': '项目已删除',

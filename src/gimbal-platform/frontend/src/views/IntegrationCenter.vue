@@ -144,7 +144,7 @@ import {
   RUN_BADGE_TEXT, CHECK_TEXT, runAbnormalOf, PAUSED_REASON_TEXT,
   type IntegrationTaskItem,
 } from '@/api/integration'
-import { listProjects, type ProjectOut } from '@/api/projects'
+import { listMemberProjects, type ProjectOut } from '@/api/projects'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
 
@@ -265,7 +265,7 @@ function fmtTime(iso: string): string {
 }
 
 onMounted(() => {
-  listProjects().then((rows) => {
+  listMemberProjects().then((rows) => {
     projectIndex.value = new Map(rows.map((p) => [p.id, p]))
   }).catch(() => { /* 项目名是装饰面:失败不阻塞列表 */ })
 

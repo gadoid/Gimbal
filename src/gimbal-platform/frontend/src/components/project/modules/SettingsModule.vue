@@ -11,7 +11,8 @@
      project.update;恢复 = project.restore(表 C,仅归档态);删除 =
     project.delete;默认空间 = isDefault 资源事实 + 非默认时的「设为默认空间」
     入口(资格 = project.update,与 set-default 端点同键);转移空间 =
-    project.transfer(表 C,仅私有空间属主,仅活跃)。 -->
+    project.transfer(表 C,仅私有空间属主,仅活跃);加入方式(仅普通项目)=
+    project.settings(读写都走 settings 端点;私有空间与协作项目补全 · 切片 3)。 -->
 <template>
   <div class="set-panel" data-testid="prj-settings-panel">
     <!-- ① 默认环境(能力 = project_default_environment;Public 403 门
@@ -129,6 +130,34 @@
       <p v-if="transferError" class="err" data-testid="prj-settings-transfer-err">{{ transferError }}</p>
     </section>
 
+    <!-- ⑥ 加入方式(仅普通项目;读面同 ① 的 settings 端点,写面同门 =
+         project.settings:项目管理员才改得了,归档起冻结)。改了立即生效,
+         旧申请不自动批准(可直接加入时本人点「加入项目」会一并关闭旧申请) -->
+    <section
+      v-if="context.kind === 'normal'" class="set-section"
+      data-testid="prj-settings-join-mode"
+    >
+      <h2>加入方式</h2>
+      <p class="hint">
+        项目对全体登录用户列出名称、描述与成员数;不是成员的人按这里的设置进入项目。
+      </p>
+      <div class="field">
+        <label v-for="m in JOIN_MODES" :key="m" class="radio-option">
+          <input
+            v-model="joinMode" type="radio" name="prj-join-mode" :value="m"
+            :data-testid="`prj-settings-join-${m}`"
+            :disabled="!canSettings || joinModeSaving" @change="saveJoinMode(m)"
+          />
+          <span>
+            <b>{{ JOIN_MODE_LABEL[m] }}</b>
+            <span class="hint radio-desc">{{ JOIN_MODE_DESC[m] }}</span>
+          </span>
+        </label>
+      </div>
+      <p v-if="!canSettings" class="hint">只有项目管理员可以修改加入方式。</p>
+      <p v-if="joinModeError" class="err" data-testid="prj-settings-join-err">{{ joinModeError }}</p>
+    </section>
+
     <!-- 编辑项目信息(ProjectEditDialog;默认环境字段已随拆分移去 ①) -->
     <ProjectEditDialog
       :open="editOpen"
@@ -145,7 +174,7 @@ import { useRouter } from 'vue-router'
 import {
   archiveProject, deleteProject, getProject, getProjectSettings,
   patchProjectSettings, restoreProject, setDefaultSpace, transferPrivateSpace,
-  type ProjectOut,
+  type ProjectJoinMode, type ProjectOut,
 } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { getRoster, type RosterItem } from '@/api/handoff'
@@ -262,11 +291,16 @@ const envId = ref('')
 const envError = ref('')
 
 // 初始化读 settings 聚合面(context.configuration 是挂载时快照,读面
-// 以 settings 端点为准;写面同端点 —— 切片 7 裁定的唯一写面)。
+// 以 settings 端点为准;写面同端点 —— 切片 7 裁定的唯一写面)。普通项目的
+// 加入方式(⑥)从同一次读取里取
 onMounted(() => {
-  if (!envCap.value) return
+  if (!envCap.value && props.context.kind !== 'normal') return
   getProjectSettings(projectId.value)
-    .then((s) => { envId.value = s.defaultEnvironmentId != null ? String(s.defaultEnvironmentId) : '' })
+    .then((s) => {
+      envId.value = s.defaultEnvironmentId != null ? String(s.defaultEnvironmentId) : ''
+      joinMode.value = s.joinMode ?? 'apply'
+      savedJoinMode = joinMode.value
+    })
     .catch(() => { envId.value = defaultEnvironmentId.value != null
       ? String(defaultEnvironmentId.value) : '' })
 })
@@ -282,6 +316,43 @@ async function saveEnv(): Promise<void> {
     toast.success('默认环境已保存')
   } catch (e) {
     envError.value = String((e as Error).message ?? e)
+  }
+}
+
+// ── ⑥ 加入方式(仅普通项目;读写同 ①,写门 = project.settings):选中即存,
+//    不另设保存键。只有请求里带了 joinMode,私有空间 / 公共库才会 409 ——
+//    这里只对普通项目出区块,碰不到 ──
+const JOIN_MODES: ProjectJoinMode[] = ['apply', 'direct']
+const JOIN_MODE_LABEL: Record<ProjectJoinMode, string> = {
+  apply: '需申请',
+  direct: '可直接加入',
+}
+const JOIN_MODE_DESC: Record<ProjectJoinMode, string> = {
+  apply: '非成员在项目页点「申请加入」,项目管理员在成员页签批准或驳回后才能进入。',
+  direct: '非成员在项目页点「加入项目」即成为只读成员,不需要审批。',
+}
+const joinMode = ref<ProjectJoinMode>('apply')
+/** 最近一次读到 / 存成的值:保存失败时把单选回拨到这里(单选已被点走,
+ *  不回拨界面就停在没存上的那一项) */
+let savedJoinMode: ProjectJoinMode = 'apply'
+const joinModeSaving = ref(false)
+const joinModeError = ref('')
+const canSettings = computed(() => perms.value['project.settings'] === true)
+
+async function saveJoinMode(mode: ProjectJoinMode): Promise<void> {
+  if (mode === savedJoinMode) return
+  joinModeError.value = ''
+  joinModeSaving.value = true
+  try {
+    const s = await patchProjectSettings(projectId.value, { joinMode: mode })
+    savedJoinMode = s.joinMode ?? mode
+    joinMode.value = savedJoinMode
+    toast.success(`加入方式已改为「${JOIN_MODE_LABEL[savedJoinMode]}」`)
+  } catch (e) {
+    joinMode.value = savedJoinMode
+    joinModeError.value = String((e as Error).message ?? e)
+  } finally {
+    joinModeSaving.value = false
   }
 }
 
@@ -414,4 +485,23 @@ onMounted(() => {
 }
 .danger-btn:hover { background: var(--sl-bad); color: #fff; }
 .err { color: var(--sl-bad); font-size: 0.78125rem; margin: 0; }
+.field { display: flex; flex-direction: column; gap: 0.5rem; }
+.radio-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.radio-option:has(input:disabled) { cursor: default; }
+.radio-option:has(input:checked) {
+  border-color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+}
+.radio-option input { margin-top: 0.1875rem; accent-color: var(--sl-accent); }
+.radio-option b { font-size: 0.8125rem; color: var(--sl-ink); }
+.radio-desc { display: block; margin: 0; }
 </style>

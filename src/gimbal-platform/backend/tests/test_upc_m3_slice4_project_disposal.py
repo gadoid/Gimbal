@@ -41,7 +41,7 @@ from sqlalchemy import update as sa_update
 
 from .helpers import mk_normal_project, role_headers
 from .test_access_tokens import _user_id
-from .test_migrations import _cfg, _revision, _upgrade_to, temp_schema
+from .test_migrations import _cfg, _head, _revision, _upgrade_to, temp_schema
 
 CB_URL = "https://cb.example.com/hook"   # 公网可解析,投递面白名单内
 
@@ -155,7 +155,7 @@ def test_migration_0076_progress_table():
         finally:
             eng.dispose()
         command.upgrade(_cfg(sync_url), "head")
-        assert _revision(sync_url) == "0080_server_default_converge"
+        assert _revision(sync_url) == _head()
         eng = create_engine(sync_url)
         try:
             insp = inspect(eng)
@@ -219,7 +219,7 @@ def test_migration_0076_progress_table():
             eng.dispose()
         # fresh 链守卫空转(baseline 即终态,再升 head 不重复建)
         command.upgrade(_cfg(sync_url), "head")
-        assert _revision(sync_url) == "0080_server_default_converge"
+        assert _revision(sync_url) == _head()
         # downgrade 对称删表
         command.downgrade(_cfg(sync_url), "0075_token_principal")
         eng = create_engine(sync_url)

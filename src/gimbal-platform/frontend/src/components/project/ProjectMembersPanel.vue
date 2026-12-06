@@ -11,7 +11,10 @@
      过滤);表格列面:成员(头像字 + 姓名 + 用户名)/ 角色徽章 / 加入
      时间 / 操作。原型的工号/部门/负责资产数量/最近活跃/CSV 导出/用户
      组批量导入/四级角色后端无字段,不渲染(排期见
-     docs/project-detail-stitch-plan.md)。 -->
+     docs/project-detail-stitch-plan.md)。
+     私有空间与协作项目补全 · 切片 3:顶部多一条「待处理的加入申请」——
+     项目页上非成员提交的申请在这里批准或驳回(只有管得了成员的人看得到;
+     批准的角色默认只读成员,与手动添加同一白名单)。 -->
 <template>
   <div class="panel list-frame__fill" data-testid="prj-members-panel">
     <!-- ══ 原型 _5 · 成员统计卡(客户端聚合)═══════════════════ -->
@@ -36,6 +39,50 @@
         <span class="d">查看与执行</span>
         <span class="v">{{ roleCount('user') }}</span>
       </div>
+    </div>
+
+    <!-- ══ 待处理的加入申请(切片 3):先来先审;批准为下拉里的角色 ─═══ -->
+    <div
+      v-if="canManage && pendingJoin.length" class="join-strip"
+      data-testid="prj-join-requests"
+    >
+      <div class="join-title">
+        待处理的加入申请<b data-testid="prj-join-count">{{ pendingJoin.length }}</b>
+      </div>
+      <div
+        v-for="r in pendingJoin" :key="r.id" class="join-row"
+        :data-testid="`prj-join-${r.id}`"
+      >
+        <span class="m-cell">
+          <span class="m-avatar" aria-hidden="true">{{ joinInitial(r) }}</span>
+          <span>
+            <span class="m-name">{{ r.displayName || r.username }}</span>
+            <span class="m-user mono">{{ r.username }}</span>
+          </span>
+        </span>
+        <span class="muted join-time">
+          申请于 {{ r.createdAt ? shortDateTime(r.createdAt) : '—' }}
+        </span>
+        <span class="flex-1" />
+        <label class="join-role">
+          批准为
+          <select
+            v-model="approveRoles[r.id]" class="role-select"
+            :data-testid="`prj-join-role-${r.id}`" :disabled="decidingId === r.id"
+          >
+            <option v-for="role in ROLES" :key="role" :value="role">{{ PROJECT_ROLE_LABEL[role] }}</option>
+          </select>
+        </label>
+        <Button
+          size="sm" :data-testid="`prj-join-approve-${r.id}`"
+          :disabled="decidingId === r.id" @click="approveJoin(r)"
+        >批准</Button>
+        <Button
+          variant="outline" size="sm" :data-testid="`prj-join-reject-${r.id}`"
+          :disabled="decidingId === r.id" @click="rejectJoin(r)"
+        >驳回</Button>
+      </div>
+      <p v-if="joinError" class="err" data-testid="prj-join-merr">{{ joinError }}</p>
     </div>
 
     <div class="panel-head">
@@ -176,16 +223,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Papa from 'papaparse'
 import {
   listMembers, addMember, patchMember, removeMember,
-  type ProjectMember, type ProjectRole,
+  approveJoinRequest, listProjectJoinRequests, rejectJoinRequest,
+  type ProjectJoinRequestWithApplicant, type ProjectMember, type ProjectRole,
 } from '@/api/projects'
 import { PROJECT_ROLE_LABEL, projectRoleLabel } from '@/utils/projectRole'
 import { getRoster } from '@/api/handoff'
 import { shortDateTime } from '@/utils/datetime'
-import { confirmAction } from '@/utils/confirmAction'
+import { confirmAction, promptAction } from '@/utils/confirmAction'
 import { downloadFile } from '@/utils/download'
 import { toast } from '@/utils/toast'
 import { Button } from '@/components/ui/button'
@@ -247,6 +295,70 @@ const { page, pageSize, paged } = useClientPager(
 
 function memberInitial(m: ProjectMember): string {
   return (m.displayName || m.username || '?').trim().slice(0, 1).toUpperCase()
+}
+
+// ── 待处理的加入申请(切片 3):读门与写门都是 member.manage(端点同键),
+//    管不了成员的人不出这一条。批准的角色默认只读成员;驳回的理由申请人
+//    看得到,可不填。并发裁决的后到一方 409,文案原样给出 ──
+const pendingJoin = ref<ProjectJoinRequestWithApplicant[]>([])
+const approveRoles = reactive<Record<number, ProjectRole>>({})
+const decidingId = ref<number | null>(null)
+const joinError = ref('')
+
+async function loadJoinRequests(): Promise<void> {
+  if (!props.canManage) {
+    pendingJoin.value = []
+    return
+  }
+  try {
+    pendingJoin.value = await listProjectJoinRequests(props.projectId)
+    for (const r of pendingJoin.value) approveRoles[r.id] ??= 'user'
+  } catch {
+    pendingJoin.value = []      // 读不到按没有处理;后端闸照旧
+  }
+}
+
+function joinInitial(r: ProjectJoinRequestWithApplicant): string {
+  return (r.displayName || r.username || '?').trim().slice(0, 1).toUpperCase()
+}
+
+async function decideJoin(
+  r: ProjectJoinRequestWithApplicant, run: () => Promise<unknown>, done: string,
+): Promise<void> {
+  joinError.value = ''
+  decidingId.value = r.id
+  try {
+    await run()
+    toast.success(done)
+    await Promise.all([load(), loadJoinRequests()])
+    emit('changed')
+  } catch (e) {
+    joinError.value = String((e as Error)?.message ?? e)
+  } finally {
+    decidingId.value = null
+  }
+}
+
+function approveJoin(r: ProjectJoinRequestWithApplicant): Promise<void> {
+  return decideJoin(
+    r,
+    () => approveJoinRequest(props.projectId, r.id, approveRoles[r.id] ?? 'user'),
+    `${r.displayName || r.username} 已加入项目`,
+  )
+}
+
+async function rejectJoin(r: ProjectJoinRequestWithApplicant): Promise<void> {
+  const reason = await promptAction(
+    `驳回 ${r.displayName || r.username}(${r.username})的加入申请?理由申请人看得到,TA 之后可以重新申请。`,
+    '驳回加入申请',
+    { placeholder: '驳回理由(可不填)' },
+  )
+  if (reason === null) return
+  await decideJoin(
+    r,
+    () => rejectJoinRequest(props.projectId, r.id, reason.trim()),
+    `已驳回 ${r.displayName || r.username} 的加入申请`,
+  )
 }
 
 const addOpen = ref(false)
@@ -353,7 +465,7 @@ async function rm(m: ProjectMember): Promise<void> {
 }
 
 async function loadAll(): Promise<void> {
-  await load()
+  await Promise.all([load(), loadJoinRequests()])
   try {
     roster.value = (await getRoster()).items
   } catch { roster.value = [] }
@@ -388,6 +500,41 @@ watch(() => props.projectId, () => void loadAll())
 .mem-stat .k { font-size: 0.71875rem; color: var(--sl-ink-3); }
 .mem-stat .v { font-size: 1.375rem; font-weight: 600; color: var(--sl-ink); font-variant-numeric: tabular-nums; }
 .mem-stat .d { font-size: 0.6875rem; color: var(--sl-ink-3); }
+
+/* ── 待处理的加入申请(切片 3)───────────────────────────────────── */
+.join-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  background: var(--sl-accent-soft);
+  border: 1px solid var(--sl-accent-soft-border, var(--sl-accent));
+  border-radius: 0.625rem;
+}
+.join-title { font-size: 0.8125rem; font-weight: 600; color: var(--sl-ink); }
+.join-title b {
+  margin-left: 0.375rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--sl-accent);
+}
+.join-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.625rem;
+  background: var(--c-surface);
+  border: 1px solid var(--sl-line);
+  border-radius: 0.5rem;
+}
+.join-time { font-size: 0.75rem; }
+.join-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.78125rem;
+  color: var(--sl-ink-2);
+}
 
 /* ── 工具条:角色筛选 Tab + 搜索 ───────────────────────────────── */
 .panel-head { display: flex; align-items: center; gap: 0.625rem; flex-wrap: wrap; }

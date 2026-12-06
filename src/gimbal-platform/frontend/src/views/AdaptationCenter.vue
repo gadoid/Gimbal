@@ -147,7 +147,7 @@ import { toast } from '@/utils/toast'
 import * as api from '@/api/adaptations'
 import type { BatchOut } from '@/api/adaptations'
 import { getDrift, type ServiceDrift } from '@/api/carry'
-import { listProjects } from '@/api/projects'
+import { listMemberProjects } from '@/api/projects'
 import {
   canGenerateCarryBatch, checkedServices, driftCheckOptions,
   hasCarryDrift, parseCarryChecked,
@@ -226,14 +226,14 @@ function formatDate(iso: string): string {
 }
 
 /** 有资格操作其 carry 批的项目(表 C carry.batch.manage:私有空间属主 /
- *  项目管理员 / 公共库 = Admin+)。项目列表与 listProjects 同源可见,每行带
+ *  项目管理员 / 公共库 = Admin+)。项目列表与 listMemberProjects 同源可见,每行带
  *  behaviors;授权体系切片 1g 前读 /auth/me 里的项目角色快照 —— 角色变更后
  *  不刷新会误判,也漏了私有空间属主。 */
 const batchManagePids = ref<ReadonlySet<number>>(new Set())
 
 async function loadBatchManageProjects(): Promise<void> {
   try {
-    const rows = await listProjects()
+    const rows = await listMemberProjects()
     batchManagePids.value = new Set(
       rows.filter((p) => p.behaviors['carry.batch.manage'] === true).map((p) => p.id))
   } catch { /* 取不到按「没有资格」处理;后端闸照旧,只是不出入口 */ }

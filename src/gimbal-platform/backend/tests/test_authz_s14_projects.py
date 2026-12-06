@@ -60,19 +60,25 @@ class TestProjectCrud:
         pa_uid = await _uid(client, h_admin, "s14_lpa")
         out = await _create_project(client, h_admin, "s14-lproj", pa_uid)
 
-        # UPC M1 统一可见性(AC-51):Admin+ 不旁路 —— 他人项目不可见,
-        # 只见公共 + 自己的默认空间;普通用户 = 公共 + 我所在的 + 自己
-        # 的默认空间;路人只见公共 + 自己的默认空间
+        # UPC M1 统一可见性(AC-51):Admin+ 不旁路 —— 他人项目不进成员行,
+        # 成员行只有公共 + 自己的默认空间;普通用户 = 公共 + 我所在的 +
+        # 自己的默认空间;路人的成员行只有公共 + 自己的默认空间。
+        # 切片 3:他人项目另以目录行出现(没有 behaviors)
+        def member_rows(rows):
+            return [p for p in rows if "behaviors" in p]
+
         r = await client.get("/api/projects", headers=h_admin)
-        names = {p["name"] for p in r.json()}
+        names = {p["name"] for p in member_rows(r.json())}
         assert "s14-lproj" not in names and "公共" in names
+        assert [p["id"] for p in r.json() if "behaviors" not in p] == [out["id"]]
         r = await client.get("/api/projects", headers=h_pa)
         # UPC M1:含本人默认私有空间(id 序:空间先于后建的项目)
-        assert [p["name"] for p in r.json()] == [
+        assert [p["name"] for p in member_rows(r.json())] == [
             "公共", "默认空间", "s14-lproj"]
         assert r.json()[2]["myRole"] == "admin"
         r = await client.get("/api/projects", headers=h_out)
-        assert [p["kind"] for p in r.json()] == ["public", "private"]
+        assert [p["kind"] for p in member_rows(r.json())] == [
+            "public", "private"]
 
         # 详情:成员 200(myRole);路人 404
         r = await client.get(f"/api/projects/{out['id']}", headers=h_pa)
