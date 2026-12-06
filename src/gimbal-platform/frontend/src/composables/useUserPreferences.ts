@@ -17,10 +17,16 @@
  * 镜像键沿用迁移前的原名与原格式(由消费方给出 mirrorPrefix),所以对老
  * 用户这次迁移是"悄悄多了一份云端副本",不是"存档清零"。
  *
+ * 两条与寿命有关的纪律(2026-12-06):
+ * 6. 换账号的跟踪与条目同寿 —— 条目是模块级单例,身份 watch 放在脱离组件的
+ *    作用域里。挂在首次调用方(某个视图 / 顶栏组件)的作用域上不行:未登录时
+ *    整个 chrome 不渲染,那个组件一卸载 watch 就被停掉,之后换账号没人重绑;
+ * 7. 在飞的拉取遇换账号:那一份作废,并立刻为新身份重拉一次。
+ *
  * 同一键全局只有一个实例(模块级表):多处消费时间线配色时读到同一个 ref
  * —— 与迁移前那几个 composable 自己的模块级单例同形。
  */
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, effectScope, ref, watch, type EffectScope, type Ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUserScopedStorage } from './useUserScopedStorage'
 import { getPreferences, putPreference, type PrefKey, type PrefValues } from '@/api/preferences'
@@ -29,6 +35,12 @@ import { toast } from '@/utils/toast'
 export interface PrefOptions<K extends PrefKey, T> {
   /** 迁移前的 localStorage 键前缀(实际键 = `${mirrorPrefix}:${username}`)。 */
   mirrorPrefix: string
+  /** 迁移前的旧键:**不分账号**的全局键(实际键就是这个字符串本身)。当前
+   *  账号还没有自己的镜像存档时,由升级后第一个加载的账号认领 —— 写成本
+   *  账号的镜像,之后走规则 3(镜像有、服务端没有 → 播种);旧键随即删掉,
+   *  共用机器上下一个账号不会再捡到它。账号已有自己的存档时旧键只清不并
+   *  (以已有的那份为准)。返回 null = 内容坏了:只清,不认。 */
+  legacy?: { key: string; fromLegacy: (raw: string) => T | null }
   /** 镜像原始串 → 值(无存档时返回初值;损坏/缺字段在这里收敛,不抛)。
    *  第二参是当前用户名:v1 旧键这类"要按人再读一次别的键"的迁移用得上。 */
   fromMirror: (raw: string | null, username: string) => T
@@ -76,6 +88,8 @@ const syncedFor = ref('')
 const unconfirmed = new Set<PrefKey>()
 const putTimers = new Map<PrefKey, ReturnType<typeof setTimeout>>()
 let inflight: Promise<void> | null = null
+/** 各条目的身份 watch 所在的脱离作用域(与条目同寿;测试 reset 时停掉) */
+const scopes: EffectScope[] = []
 
 /** PUT 合并窗口:同一键连续拖动/连改尺寸只发一次。测试也用它来等写落地。 */
 export const PREFERENCE_PUT_DEBOUNCE_MS = 400
@@ -108,7 +122,13 @@ function pull(): Promise<void> {
   inflight = new Promise<void>((resolve) => {
     const done = () => { inflight = null; resolve() }
     getPreferences().then((items) => {
-      if (currentUsername() !== username) { done(); return }   // 人换号了,结果作废
+      if (currentUsername() !== username) {
+        // 人换号了,结果作废;立刻为新身份重拉一次 —— 否则新账号的服务端值
+        // 要等下次有人触发才回来
+        done()
+        void pull()
+        return
+      }
       syncedFor.value = username
       for (const e of entries.values()) {
         const raw = items[e.key]
@@ -163,6 +183,25 @@ export function useUserPreference<K extends PrefKey, T>(
 
   const auth = useAuthStore()
   const mirror = useUserScopedStorage(opts.mirrorPrefix)
+  /** 旧键认领(语义见 PrefOptions.legacy);没有身份、没有旧键、或 localStorage
+   *  不可用时什么都不做。 */
+  const claimLegacy = (): void => {
+    const spec = opts.legacy
+    if (!spec || !currentUsername()) return
+    let raw: string | null
+    try {
+      raw = localStorage.getItem(spec.key)
+      if (raw === null) return
+      localStorage.removeItem(spec.key)
+    } catch {
+      return
+    }
+    if (mirror.exists()) return
+    const v = spec.fromLegacy(raw)
+    if (v === null) return
+    mirror.write(opts.toMirror(v))
+  }
+  claimLegacy()
   const value = ref(opts.fromMirror(mirror.read(), currentUsername())) as Ref<T>
   const hadStored = ref(mirror.exists())
 
@@ -176,6 +215,7 @@ export function useUserPreference<K extends PrefKey, T>(
     toServer: (v) => opts.toServer(v as T),
     fromServer: (raw) => opts.fromServer(raw),
     reloadFromMirror: () => {
+      claimLegacy()
       value.value = opts.fromMirror(mirror.read(), currentUsername())
       hadStored.value = mirror.exists()
     },
@@ -209,7 +249,10 @@ export function useUserPreference<K extends PrefKey, T>(
   entry.pref = pref as unknown as UserPreference<unknown>
   entries.set(key, entry)
 
-  watch(() => auth.currentUser?.username ?? '', rebind)
+  // 与条目同寿(文件头纪律 6):放进脱离组件的作用域,调用方卸载也不停
+  const scope = effectScope(true)
+  scope.run(() => watch(() => auth.currentUser?.username ?? '', rebind))
+  scopes.push(scope)
   void pull()
 
   return pref
@@ -218,6 +261,8 @@ export function useUserPreference<K extends PrefKey, T>(
 /** 测试用:清空实例与在飞状态(换账号以外的场景不需要)。 */
 export function resetUserPreferencesForTest(): void {
   entries.clear()
+  scopes.forEach((s) => s.stop())
+  scopes.length = 0
   putTimers.forEach((t) => clearTimeout(t))
   putTimers.clear()
   unconfirmed.clear()
