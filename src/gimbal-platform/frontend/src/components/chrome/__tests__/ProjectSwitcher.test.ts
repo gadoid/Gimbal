@@ -8,9 +8,16 @@ import { listRecentVisits, type RecentVisitItem } from '@/api/visits'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
+import { resetUserPreferencesForTest } from '@/composables/useUserPreferences'
+import * as prefApi from '@/api/preferences'
 
 vi.mock('@/api/projects', () => ({ listMemberProjects: vi.fn(), getProjectContext: vi.fn() }))
 vi.mock('@/api/visits', () => ({ listRecentVisits: vi.fn(), recordVisit: vi.fn() }))
+// 收藏 ☆ 走 useUserPreference(钉住的项目存服务端):接口不出测试
+vi.mock('@/api/preferences', () => ({
+  getPreferences: vi.fn().mockResolvedValue({}),
+  putPreference: vi.fn().mockResolvedValue({}),
+}))
 
 function makeRouter() {
   return createRouter({
@@ -45,7 +52,9 @@ describe('ProjectSwitcher', () => {
   beforeEach(() => {
     localStorage.clear()
     setActivePinia(createPinia())
-    usePinnedProjects().ids.value = []
+    resetUserPreferencesForTest()
+    vi.mocked(prefApi.getPreferences).mockResolvedValue({})
+    vi.mocked(prefApi.putPreference).mockReset().mockResolvedValue({} as never)
     vi.mocked(listMemberProjects).mockResolvedValue([
       { id: 18, name: '默认空间', kind: 'private', isDefault: true },
       { id: 19, name: '备用空间', kind: 'private', isDefault: false },
@@ -312,11 +321,14 @@ describe('ProjectSwitcher', () => {
     const star = wrapper.get('[data-testid="project-pin-star"]')
     expect(star.attributes('aria-pressed')).toBe('false')
     await star.trigger('click')
+    await flushPromises()
     expect(usePinnedProjects().ids.value).toEqual([18])
     expect(star.attributes('aria-pressed')).toBe('true')
-    // 钉住列表按账号存:落在当前登录账号(alice)自己的键下
+    // 钉住的项目跟着账号走:立即落在当前登录账号(alice)自己的本地镜像里
+    // (首帧用),服务端那一份由 usePinnedProjects 的用例钉
     expect(JSON.parse(localStorage.getItem('chrome.pinned-projects:v1:alice')!)).toEqual([18])
     await star.trigger('click')
+    await flushPromises()
     expect(usePinnedProjects().ids.value).toEqual([])
     expect(star.attributes('aria-pressed')).toBe('false')
     wrapper.unmount()

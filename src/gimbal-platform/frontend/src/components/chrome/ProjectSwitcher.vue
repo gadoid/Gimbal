@@ -206,7 +206,7 @@ function kindLabel(kind: string): string {
 /** ☆:钉 / 取消钉当前项目;钉后立即在标签区入列(含当前项目) */
 function onStar(): void {
   if (activeProjectId.value == null) return
-  toggle(activeProjectId.value)
+  void toggle(activeProjectId.value)
   open.value = false
 }
 

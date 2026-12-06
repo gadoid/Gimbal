@@ -19,6 +19,9 @@ export interface NoteItemDTO {
 export interface PrefValues {
   'workbench.layout': { order: string[]; sizes: Record<string, CardSize> }
   'follows.pinned': { ids: string[] }
+  /** 顶栏钉住的项目:有序、≤ 8(上限三处同值:这里的使用方 usePinnedProjects、
+   *  后端白名单);空数组 = 全部取消 */
+  'projects.pinned': { ids: number[] }
   'timeline.colors': { execution: string; scenario: string; adaptation: string }
   /** 各列表页「每页行数」:键 = 页面 slug */
   'pager.sizes': { sizes: Record<string, number> }

@@ -227,7 +227,7 @@ const settingsEntryVisible = computed(
 const { isPinned, toggle } = usePinnedProjects()
 const pinned = computed(() => isPinned(projectId.value))
 function togglePin(): void {
-  toggle(projectId.value)
+  void toggle(projectId.value)
 }
 
 // ── ① 详情(介绍 / 属性区字段;context 不含 description 等,另拉详情)──

@@ -18,7 +18,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { HomeIcon } from '@radix-icons/vue'
 import Topbar from '@/components/chrome/Topbar.vue'
 import { useAuthStore } from '@/stores/auth'
-import { usePinnedProjects } from '@/composables/usePinnedProjects'
+import { resetUserPreferencesForTest } from '@/composables/useUserPreferences'
 import type { Scenario } from '@/types/scenario-composer'
 
 vi.mock('@/api/notifications', () => ({
@@ -41,6 +41,10 @@ vi.mock('@/api/projects', () => ({
 vi.mock('@/api/scenario-composer', () => ({ getScenario: vi.fn(), listScenarioOptions: vi.fn() }))
 vi.mock('@/api/suites', () => ({ getSuite: vi.fn(), listSuites: vi.fn() }))
 vi.mock('@/api/executions', () => ({ listExecutions: vi.fn() }))
+vi.mock('@/api/preferences', () => ({
+  getPreferences: vi.fn().mockResolvedValue({}),
+  putPreference: vi.fn().mockResolvedValue({}),
+}))
 
 import * as composer from '@/api/scenario-composer'
 
@@ -70,7 +74,7 @@ function makeRouter() {
 
 async function mountTopbar(path = '/projects/7/scenarios') {
   setActivePinia(createPinia())
-  usePinnedProjects().ids.value = []
+  resetUserPreferencesForTest()
   const auth = useAuthStore()
   auth.accessToken = 'tok'
   auth.currentUser = { id: 1, username: 'alice', display_name: 'Alice', role: 'user' } as never

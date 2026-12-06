@@ -24,6 +24,11 @@ vi.mock('@/api/projects', () => ({
   listProjectBindings: vi.fn().mockResolvedValue({ items: [] }),
 }))
 vi.mock('@/api/executions', () => ({ listExecutions: vi.fn() }))
+// 收藏 ☆ 走 useUserPreference(钉住的项目存服务端):接口不出测试
+vi.mock('@/api/preferences', () => ({
+  getPreferences: vi.fn().mockResolvedValue({}),
+  putPreference: vi.fn().mockResolvedValue({}),
+}))
 vi.mock('@/utils/errorFallback', () => ({ showError: vi.fn() }))
 vi.mock('@/components/project/ProjectEditDialog.vue', () => ({
   default: { name: 'ProjectEditDialog', template: '<div />' },
