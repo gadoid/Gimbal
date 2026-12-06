@@ -178,6 +178,7 @@ import {
 } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { getRoster, type RosterItem } from '@/api/handoff'
+import { refreshProjectNames } from '@/composables/useProjectNames'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
@@ -274,6 +275,8 @@ async function transferSpace(): Promise<void> {
     await router.push('/projects')
     projectStore.release()
     void authStore.fetchMe()
+    // 项目名表同理:原属主看得见的项目里不再有它
+    void refreshProjectNames()
   } catch (e) {
     // 404 not_found = 空间已不归我(比如并发的另一次转移先成了):与项目级
     // 失效同一口径;其余(同名、默认位、并发撞上)是局部错误,留在区块里
@@ -376,6 +379,7 @@ async function archive(): Promise<void> {
   try {
     await archiveProject(projectId.value)
     toast.success('项目已归档')
+    void refreshProjectNames()
     await refresh()
   } catch (e) {
     showError('归档项目', undefined, (e as Error).message)
@@ -386,6 +390,7 @@ async function unarchive(): Promise<void> {
   try {
     await restoreProject(projectId.value)
     toast.success('项目已恢复为活跃')
+    void refreshProjectNames()
     await refresh()
   } catch (e) {
     showError('恢复项目', undefined, (e as Error).message)
@@ -402,6 +407,7 @@ async function removeProject(): Promise<void> {
   try {
     await deleteProject(projectId.value)
     toast.success(`项目已删除:${props.context.name}`)
+    void refreshProjectNames()
     await router.push('/projects')
   } catch (e) {
     showError('删除项目', undefined, (e as Error).message)

@@ -26,7 +26,7 @@ import { getProjectContext, listProjects } from '@/api/projects'
 import { getPreferences, putPreference } from '@/api/preferences'
 import { usePinnedProjects, PINNED_MAX } from '@/composables/usePinnedProjects'
 import { PREFERENCE_PUT_DEBOUNCE_MS, resetUserPreferencesForTest } from '@/composables/useUserPreferences'
-import { useProjectNames } from '@/composables/useProjectNames'
+import { refreshProjectNames, useProjectNames } from '@/composables/useProjectNames'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
@@ -463,5 +463,19 @@ describe('ProjectTabs', () => {
     await flushPromises()
     expect(nameOf(8)).toBe('Bob 的项目')
     expect(nameOf(7)).toBe('项目 #7')
+  })
+
+  it('钉着名表里还没有的项目(刚新建的那个):项目名表重拉后标签跟着换成名字', async () => {
+    // 名表每个身份只拉一次,新建的项目不在里面 —— 靠新建处调 refreshProjectNames()
+    signIn([26])
+    const w = await mountTabs()
+    expect(w.get('[data-testid="project-tab-26"]').text()).toContain('项目 #26')
+
+    vi.mocked(listProjects).mockResolvedValueOnce([
+      ...DEFAULT_ROWS, { id: 26, name: '新项目', kind: 'private' }] as never)
+    await refreshProjectNames()
+    await flushPromises()
+    expect(w.get('[data-testid="project-tab-26"]').text()).toContain('新项目')
+    expect(w.get('[data-testid="project-tab-26"]').attributes('title')).toBe('新项目')
   })
 })

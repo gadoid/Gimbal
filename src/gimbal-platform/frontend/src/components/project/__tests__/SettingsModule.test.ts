@@ -25,6 +25,7 @@ import { toast } from '@/utils/toast'
 import { confirmAction } from '@/utils/confirmAction'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
+import { refreshProjectNames } from '@/composables/useProjectNames'
 import type { ProjectContext } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
@@ -54,6 +55,11 @@ vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
 vi.mock('@/utils/errorFallback', () => ({ showError: vi.fn() }))
+// 项目名表重拉是改动处的职责(顶栏标签 / 面包屑读它):这里只记调用
+vi.mock('@/composables/useProjectNames', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/composables/useProjectNames')>(),
+  refreshProjectNames: vi.fn(),
+}))
 
 function ctxOf(
   status: 'active' | 'archived',
@@ -130,7 +136,30 @@ describe('SettingsModule — 归档项目的恢复入口(S7)', () => {
     expect(projectsApi.restoreProject).toHaveBeenCalledTimes(1)
     expect(projectsApi.restoreProject).toHaveBeenCalledWith(8)
     expect(toast.success).toHaveBeenCalledWith('项目已恢复为活跃')
+    // 恢复后项目重又出现在项目目录里:顶栏标签 / 面包屑读的那份项目名表跟着重拉
+    expect(refreshProjectNames).toHaveBeenCalledTimes(1)
     w.unmount()
+  })
+
+  it('归档、删除成功后项目名表重拉', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    vi.mocked(projectsApi.archiveProject).mockResolvedValue({
+      id: 8, status: 'archived',
+    } as never)
+    const active = await mountModule(ctxOf('active', { ...READ_ONLY, 'project.update': true }))
+    await active.find('[data-testid="prj-settings-archive"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.archiveProject).toHaveBeenCalledWith(8)
+    expect(refreshProjectNames).toHaveBeenCalledTimes(1)
+    active.unmount()
+
+    vi.mocked(projectsApi.deleteProject).mockResolvedValue({ id: 8 } as never)
+    const gone = await mountModule(archived(true, true))
+    await gone.find('[data-testid="prj-settings-delete"]').trigger('click')
+    await flushPromises()
+    expect(projectsApi.deleteProject).toHaveBeenCalledWith(8)
+    expect(refreshProjectNames).toHaveBeenCalledTimes(2)
+    gone.unmount()
   })
 
   it('归档 + restore 位为真且 delete 位为真(带运维权限的项目管理员):恢复与删除都在', async () => {
@@ -152,6 +181,7 @@ describe('SettingsModule — 归档项目的恢复入口(S7)', () => {
     expect(projectsApi.restoreProject).toHaveBeenCalledWith(8)
     expect(showError).toHaveBeenCalledWith('恢复项目', undefined, 'project_not_archived')
     expect(toast.success).not.toHaveBeenCalledWith('项目已恢复为活跃')
+    expect(refreshProjectNames).not.toHaveBeenCalled()     // 没改成,不重拉
     w.unmount()
   })
 
@@ -352,7 +382,7 @@ describe('SettingsModule — 私有空间的「转移空间」(私有空间与�
     w.unmount()
   })
 
-  it('选人并确认:调转移接口;成功后回项目页、清掉最近项目、重取「我所在的项目」', async () => {
+  it('选人并确认:调转移接口;成功后回项目页、清掉最近项目、重取「我所在的项目」与项目名表', async () => {
     vi.mocked(projectsApi.transferPrivateSpace).mockResolvedValue(undefined)
     const store = await bindStore()
     const release = vi.spyOn(store, 'release')
@@ -373,6 +403,8 @@ describe('SettingsModule — 私有空间的「转移空间」(私有空间与�
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/projects'))
     expect(release).toHaveBeenCalledTimes(1)
     expect(fetchMe).toHaveBeenCalledTimes(1)
+    // 原属主看得见的项目里不再有它:项目名表同理重拉
+    expect(refreshProjectNames).toHaveBeenCalledTimes(1)
     w.unmount()
   })
 

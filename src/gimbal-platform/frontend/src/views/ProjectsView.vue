@@ -263,6 +263,7 @@ import {
   type ProjectOut,
 } from '@/api/projects'
 import { getRoster, type RosterItem } from '@/api/handoff'
+import { refreshProjectNames } from '@/composables/useProjectNames'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -523,6 +524,8 @@ async function removeProject(p: ProjectOut): Promise<void> {
   try {
     await deleteProject(p.id)
     toast.success(`项目已删除:${p.name}`)
+    // 顶栏标签 / 面包屑读的是另一份项目名表:删掉的项目不在表里了
+    void refreshProjectNames()
     await reload()
   } catch (e) {
     showError('删除项目', undefined, (e as Error).message)
@@ -592,6 +595,9 @@ const onCreate = handleSubmit(async (values) => {
         })
     createOpen.value = false
     toast.success(isPrivate ? `私有空间已创建:${created.name}` : `项目已创建:${created.name}`)
+    // 顶栏标签 / 面包屑读的是另一份项目名表(每个身份只拉一次):新项目不在
+    // 表里,不重拉的话点收藏钉到顶栏只能挂「项目 #id」
+    void refreshProjectNames()
     // 协作项目落到成员页签(首个管理员在那里继续加人);私有空间没有成员,落概览
     await router.push(isPrivate
       ? `/projects/${created.id}/overview`

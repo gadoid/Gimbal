@@ -19,6 +19,7 @@ import * as composerApi from '@/api/scenario-composer'
 import * as suitesApi from '@/api/suites'
 import * as integrationApi from '@/api/integration'
 import * as handoffApi from '@/api/handoff'
+import { refreshProjectNames } from '@/composables/useProjectNames'
 import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
@@ -174,6 +175,11 @@ vi.mock('@/utils/errorFallback', () => ({
 vi.mock('@/utils/confirmAction', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/confirmAction')>(),
   confirmAction: vi.fn(),
+}))
+// 项目名表重拉是改动处的职责(顶栏标签 / 面包屑读它):这里只记调用
+vi.mock('@/composables/useProjectNames', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/composables/useProjectNames')>(),
+  refreshProjectNames: vi.fn(),
 }))
 
 const PUB = { id: 1, name: '公共', kind: 'public', description: '', memberCount: 0,
@@ -421,6 +427,7 @@ describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个�
     vi.mocked(projectsApi.setDefaultSpace).mockReset()
     vi.mocked(confirmAction).mockReset()
     vi.mocked(confirmAction).mockResolvedValue(true)
+    vi.mocked(refreshProjectNames).mockClear()
   })
   afterEach(() => {
     // 弹窗走 Teleport 落在 body:用例中途断言失败时 w.unmount() 走不到,留下来的
@@ -568,6 +575,29 @@ describe('ProjectsView — 多个私有空间(§4 每用户可多个,恰一个�
     await vi.waitFor(() =>
       expect(router.currentRoute.value.path).toBe('/projects/31/overview'))
     expect(toast.success).toHaveBeenCalledWith('私有空间已创建:备用空间')
+    w.unmount()
+  })
+
+  it('新建成功后项目名表重拉(顶栏标签 / 面包屑解析得到新项目的名字);新建失败不拉', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
+    vi.mocked(projectsApi.createProject).mockResolvedValueOnce(PRIV() as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
+    await typeName('备用空间')
+    await submitCreate()
+    await vi.waitFor(() => expect(projectsApi.createProject).toHaveBeenCalledTimes(1))
+    // 名表每个身份只拉一次,新项目不在表里:不重拉的话点收藏钉到顶栏只能挂「项目 #id」
+    await vi.waitFor(() => expect(refreshProjectNames).toHaveBeenCalledTimes(1))
+
+    vi.mocked(projectsApi.createProject).mockRejectedValueOnce(new Error('重名'))
+    await w.find('[data-testid="prj-create"]').trigger('click')
+    await flushPromises()
+    await typeName('另一个空间')
+    await submitCreate()
+    await vi.waitFor(() => expect(projectsApi.createProject).toHaveBeenCalledTimes(2))
+    await flushPromises()
+    expect(refreshProjectNames).toHaveBeenCalledTimes(1)
     w.unmount()
   })
 

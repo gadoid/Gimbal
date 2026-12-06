@@ -49,6 +49,7 @@ import { toTypedSchema } from '@/utils/zod-typed-schema'
 import { z } from 'zod'
 import { useForm } from 'vee-validate'
 import { patchProject, type ProjectOut } from '@/api/projects'
+import { refreshProjectNames } from '@/composables/useProjectNames'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { Button } from '@/components/ui/button'
@@ -104,6 +105,8 @@ const onSubmit = handleSubmit(async (values) => {
     }
     await patchProject(props.project.id, patch)
     toast.success('项目信息已保存')
+    // 顶栏标签 / 面包屑读的是另一份项目名表:改了名要重拉才不再显示旧名
+    void refreshProjectNames()
     emit('update:open', false)
     emit('saved')
   } catch (e) {
