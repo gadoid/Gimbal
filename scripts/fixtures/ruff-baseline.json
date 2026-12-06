@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 3078,
+  "total": 3077,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -125,7 +125,7 @@
     "src/gimbal-platform/backend/app/routers/project_credentials.py": 1,
     "src/gimbal-platform/backend/app/routers/project_promotions.py": 4,
     "src/gimbal-platform/backend/app/routers/project_scoped.py": 1,
-    "src/gimbal-platform/backend/app/routers/projects.py": 6,
+    "src/gimbal-platform/backend/app/routers/projects.py": 5,
     "src/gimbal-platform/backend/app/routers/query_views.py": 3,
     "src/gimbal-platform/backend/app/routers/report_definitions.py": 5,
     "src/gimbal-platform/backend/app/routers/run_precheck.py": 19,

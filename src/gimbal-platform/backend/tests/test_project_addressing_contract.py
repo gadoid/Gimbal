@@ -26,12 +26,11 @@ from fastapi.routing import APIRoute, _EffectiveRouteContext, _IncludedRouter
 # project_access.can_view_project）。
 DOORS = frozenset({
     "_project",               # routers/project_scoped.py 统一门
-    "_load_visible_project",  # routers/projects.py 可见性门
-    "_load_project",          # 存在性装载 + 后随角色/可见性判定
     "require_project",        # authz/gates.py 统一门(可见性 → 容器不适用
                               # → 能力门 → 表 C 权限 → 生命周期;切片 1b 起
                               # 取代 projects.py 的 _require_manage 族,1e 起
-                              # 取代 project_promotion 的 require_member)
+                              # 取代 project_promotion 的 require_member,第 1 期
+                              # 出口取代 projects.py 的 _load_visible_project)
     "require_qualified",      # authz/gates.py 三步闸(可见性 → 容器不适用 →
                               # 权限;预览 / 读面与收缩动作用)
     "_manage_gate",           # project_tokens / project_credentials
@@ -46,8 +45,8 @@ R1_EXEMPT = frozenset({
     # 成员读面比统一门更严而非更松的一类：_load(_normal)_project +
     # 内联成员判定 404，Admin+ 非成员同 404（读面不因平台角色放宽，
     # 评审四/五轮 r5-2.2 / P2-2 投影）；归档起管理投影冻结。
-    # （instance_credential_matches 已随 A5 判序族① 改走
-    # _load_visible_project —— 可见性先行于类型判定，不再是豁免项）
+    # （instance_credential_matches 已随 A5 判序族① 改走可见性门 ——
+    # 可见性先行于类型判定，不再是豁免项）
     "list_project_credentials",
 })
 

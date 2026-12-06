@@ -165,32 +165,9 @@ class MemberOut(BaseModel):
     suiteCount: int = 0
 
 
-async def _load_project(db: AsyncSession, project_id: int) -> Project:
-    proj = await db.get(Project, project_id)
-    if proj is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "not_found",
-                    "message": f"project not found: {project_id}"})
-    return proj
-
-
-async def _load_visible_project(
-    db: AsyncSession, user, project_id: int,
-) -> tuple[Project, str | None]:
-    """加载并按统一可见性判定(§6;AC-51 与列表同源):不可见统一 404,
-    不泄露私有空间存在性。返回 (project, my_role)。"""
-    proj = await _load_project(db, project_id)
-    my_role = await _my_role(db, user, project_id)
-    if not await project_access.can_view_project(db, user.id, proj):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "not_found",
-                    "message": f"project not found: {project_id}"})
-    return proj, my_role
-
-
 async def _my_role(db: AsyncSession, user, project_id: int) -> str | None:
+    """主体在这个项目里的成员角色(私有空间与公共库不落成员行 → None)。详情与
+    context 下发 ``myRole`` 用;判定本身走统一门,不读它。"""
     return (await db.execute(select(ProjectMember.role).where(
         ProjectMember.project_id == project_id,
         ProjectMember.user_id == user.id))).scalar_one_or_none()
@@ -568,13 +545,13 @@ async def list_projects(user: CurrentUser, db: DbSession) -> list[ProjectOut]:
 async def project_context(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> ProjectContextOut:
-    """§9 ProjectContext:ProjectLayout 的统一上下文(可见性与列表同源,
-    不可见 404;不返回秘密与全部对象级权限)。"""
-    proj, my_role = await _load_visible_project(db, user, project_id)
+    """§9 ProjectContext:ProjectLayout 的统一上下文。门 = 表 C ``project.read``
+    (不可见 404;与列表同源);不返回秘密与全部对象级权限。"""
+    proj = await require_project(db, user, project_id, "project.read")
     return ProjectContextOut(
         id=proj.id, uid=str(proj.project_uid), kind=proj.kind,
         name=proj.name, isDefault=proj.is_default, status=proj.status,
-        myRole=my_role,
+        myRole=await _my_role(db, user, project_id),
         effectivePermissions=await _project_behaviors(db, user, proj),
         capabilities=capabilities_of_kind(proj.kind),
         configuration=ProjectConfigurationSummary(
@@ -603,15 +580,15 @@ async def _creator_label(db: AsyncSession, proj: Project) -> str:
 async def get_project(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> ProjectOut:
-    """项目详情(可见性与列表同源,AC-51):不可见统一 404 ——
-    私有空间对他者(含 Admin+)不存在;公共项目全员可读。"""
-    proj, my_role = await _load_visible_project(db, user, project_id)
+    """项目详情(不可见统一 404,AC-51):私有空间对他者(含 Admin+)不存在;
+    公共项目全员可读。门 = 表 C ``project.read``。"""
+    proj = await require_project(db, user, project_id, "project.read")
     return ProjectOut(
         id=proj.id, uid=str(proj.project_uid), name=proj.name,
         kind=proj.kind, description=proj.description,
         isDefault=proj.is_default, status=proj.status,
         memberCount=await _member_count(db, project_id),
-        myRole=my_role,
+        myRole=await _my_role(db, user, project_id),
         defaultEnvironmentId=proj.default_environment_id,
         behaviors=await _project_behaviors(db, user, proj),
         createdAt=proj.created_at,
@@ -1029,9 +1006,10 @@ async def instance_credential_matches(
 
     # A5(判序族①): 可见性判定提到类型判定之前 —— 不可见项目恒 404。修前
     # 先判类型,探测他人私有空间 id 得 409 project_kind_no_credentials
-    # 而非 404(存在性探针)。_load_visible_project 与列表同源(AC-51;
-    # Admin+ 非成员同 404),顺带带回本项目角色
-    proj, role = await _load_visible_project(db, user, project_id)
+    # 而非 404(存在性探针)。门 = 表 C project.read(与列表同源,AC-51;
+    # Admin+ 非成员同 404);账号名脱敏另看本人在这项目里的成员角色
+    proj = await require_project(db, user, project_id, "project.read")
+    role = await _my_role(db, user, project_id)
     # §7 矩阵:项目凭证池仅 normal 开放(private/public API 同样拒绝)
     if proj.kind != Project.KIND_NORMAL:
         raise HTTPException(
@@ -1100,13 +1078,13 @@ async def list_members(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> list[MemberOut]:
     # DP-05:成员列表对成员开放只读(成员需要知道找谁审批;待拍板①
-    # 2026-12-02 裁定开放)—— 可见性门即成员门(非成员 404 不泄露)。
-    # 写面三端点(添加/改角色/移除)走表 C 的 ``member.manage``。
-    # 本端点尚未收到 ``member.read`` 下:表 C 里私有空间与公共库不开放
-    # 成员读,收编后这两类容器会从空表变成 403 —— 须与前端页签(改读
-    # ``member.read``,方案 §5.3)同一次上线,排在切片 1g。
-    # public 项目无成员行(§4 不变量)→ 恒空表;私有仅属主可达。
-    proj, _ = await _load_visible_project(db, user, project_id)
+    # 2026-12-02 裁定开放)。门 = 表 C ``member.read``(方案 §5.3;授权体系
+    # 1g 的后端一半,与前端页签同一次上线):普通项目成员可读,非成员 404
+    # 不泄露;私有空间与公共库不开放成员读 —— 表 C 那两格是「—」,容器不适用
+    # (409 project_kind_no_members),与写面三端点(添加/改角色/移除,
+    # ``member.manage``)同一口径。public 项目无成员行(§4 不变量)。
+    await require_project(db, user, project_id, "member.read",
+                          closed=_no_members("私有/公共项目无成员概念,没有成员列表"))
     rows = (await db.execute(
         select(ProjectMember, User)
         .join(User, User.id == ProjectMember.user_id)

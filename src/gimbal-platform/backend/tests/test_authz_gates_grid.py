@@ -94,7 +94,7 @@ class Endpoint:
     name: str
     method: str
     path: str                              # 相对 /api/projects/{pid}
-    key: str | None                        # 表 C 的行为键;None = 尚未收编
+    key: str                                # 表 C 的行为键:每个端点都登记(第 1 期出口起没有「尚未收编」的格)
     body: dict | None = None
     capability: str | None = None          # §7 能力矩阵里的模块能力
     #: 容器类型 → 该端点在这种容器里根本不适用时的结果(与主体无关)
@@ -159,7 +159,7 @@ _CB_OPEN_SERVICE = "grid-cb-open"
 #: (没有 code 字段),所以是 (409, None)
 _STATE_409 = (409, None)
 
-#: 尚未收编的端点(``key=None``)只比可见性,其余照旧。
+#: 项目面上的端点。每个都登记表 C 的行为键,逐格等于表 C 的结论。
 ENDPOINTS: tuple[Endpoint, ...] = (
     # ── 切片 1b:项目与成员 ──
     Endpoint("get", "GET", "", "project.read"),
@@ -178,9 +178,11 @@ ENDPOINTS: tuple[Endpoint, ...] = (
                      "normal": (409, "default_space_private_only")}),
     Endpoint("delete", "DELETE", "", "project.delete",
              closed={"public": _PUBLIC_PROTECTED}),
-    # 成员列表留给 1g 与前端一起切:前端页签改读 member.read 之前,私有空间
-    # 与公共库上这个接口回空表,收编后会变成 403。
-    Endpoint("list_members", "GET", "/members", None),
+    # 成员列表读 member.read(第 1 期出口补上 1g 漏掉的后端一半;前端页签已在
+    # 1g 改读 member.read):私有空间与公共库不开放成员读,与写面三端点同口径 ——
+    # 此前这两类容器回空表。
+    Endpoint("list_members", "GET", "/members", "member.read",
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS}),
     Endpoint("add_member", "POST", "/members", "member.manage",
              {"userId": 0, "role": ProjectMember.ROLE_MEMBER},
              closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS},
@@ -1006,8 +1008,6 @@ def expected(ep: Endpoint, state: str, subject: str) -> tuple[int, str | None]:
         return (404, ep.miss_code)
     if not visible(state, subject):
         return (404, ep.miss_code)
-    if ep.key is None:
-        return (200, None)
     if kind in ep.closed:
         return ep.closed[kind]
     if ep.capability is not None and capability_enabled(kind, ep.capability) is not True:

@@ -3,7 +3,8 @@
 三处状态 / 类型判定先于可见性判定的存在性探针,调整为可见性先行:
 
 * ① routers/projects.py instance-credential-matches:类型判定(409
-  project_kind_no_credentials)之前先过 _load_visible_project;
+  project_kind_no_credentials)之前先过可见性门(授权体系第 1 期起是统一门
+  的 project.read,当时叫 _load_visible_project);
 * ② services/zone.py ensure_can_create_in_project:创建闸的状态 409 挪到
   可见性 404 之后(9 处调用一并收口,其中 5 个入口不经 _project 门);
 * ③ routers/project_tokens.py 管理门:状态 409 挪到成员判定之后(授权

@@ -18567,7 +18567,7 @@
         ]
       },
       "get": {
-        "description": "项目详情(可见性与列表同源,AC-51):不可见统一 404 ——\n私有空间对他者(含 Admin+)不存在;公共项目全员可读。",
+        "description": "项目详情(不可见统一 404,AC-51):私有空间对他者(含 Admin+)不存在;\n公共项目全员可读。门 = 表 C ``project.read``。",
         "operationId": "get_project_api_projects__project_id__get",
         "parameters": [
           {
@@ -19751,7 +19751,7 @@
     },
     "/api/projects/{project_id}/context": {
       "get": {
-        "description": "§9 ProjectContext:ProjectLayout 的统一上下文(可见性与列表同源,\n不可见 404;不返回秘密与全部对象级权限)。",
+        "description": "§9 ProjectContext:ProjectLayout 的统一上下文。门 = 表 C ``project.read``\n(不可见 404;与列表同源);不返回秘密与全部对象级权限。",
         "operationId": "project_context_api_projects__project_id__context_get",
         "parameters": [
           {
