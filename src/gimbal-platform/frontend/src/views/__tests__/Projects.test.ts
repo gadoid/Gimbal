@@ -893,7 +893,7 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
 })
 
 describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
-  it('场景模块:不再渲染项目内页签;场景按 projectId 拉取,可「在本项目新建」', async () => {
+  it('场景模块:不再渲染项目内页签;场景按 projectId 拉取,可「新建场景」', async () => {
     const { w } = await mountLayout('/projects/7/scenarios', MINE_ADMIN_CTX)
     // 项目名/logo/统计项已移入侧栏身份区:项目页只渲染模块内容
     expect(w.find('[data-testid="prj-head"]').exists()).toBe(false)

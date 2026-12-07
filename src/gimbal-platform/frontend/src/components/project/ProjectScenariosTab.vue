@@ -63,7 +63,7 @@
       />
       <span class="flex-1" />
       <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-scen-new"
-              @click="newScenarioInProject">在本项目新建场景</button>
+              @click="newScenarioInProject">新建场景</button>
     </div>
 
     <!-- 筛选分组:project 桶(按项目隔离,存服务端 user_prefs) -->
@@ -198,7 +198,7 @@
     <div v-else class="empty-cta list-frame__state">
       <p>{{ filtering
         ? '没有匹配的场景 — 换个关键词,或清掉筛选条件'
-        : `本项目还没有场景${canCreate ? ' —— 点右上「在本项目新建场景」或「导入场景」开始' : ''}。` }}</p>
+        : `本项目还没有场景${canCreate ? ' —— 点右上「新建场景」或「导入场景」开始' : ''}。` }}</p>
     </div>
     </ListBody>
     <div class="list-frame__foot">

@@ -29,7 +29,7 @@
         <button type="button" class="seg-btn" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
       </div>
       <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-suite-new"
-              @click="newSuiteInProject">在本项目新建场景集</button>
+              @click="newSuiteInProject">新建场景集</button>
     </div>
     <!-- 列表体:固定骨架的滑轨体,卡片网格在其中滚动;加载 / 失败 / 空态同在其中 -->
     <ListBody :reset-key="page">
@@ -149,7 +149,7 @@ const router = useRouter()
 
 const isPublic = computed(() => props.context.kind === 'public')
 const projectId = computed(() => props.context.id)
-/** 「在本项目新建场景集」= 容器级创建(表 C content.create,与后端创建门
+/** 「新建场景集」= 容器级创建(落在本项目;表 C content.create,与后端创建门
  *  同键;授权体系切片 1g 前读旧键 project.content.write)。行上的动作一律
  *  读行级能力位。 */
 const canCreate = computed(() =>
