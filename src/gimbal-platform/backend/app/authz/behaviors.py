@@ -103,6 +103,10 @@ _SPEC: tuple[tuple[str, str, str, str, str, str], ...] = (
     # ── 授权 ──
     ("member.read",              "—",    "—",              "mem",               "—",                     "read"),
     ("member.manage",            "—",    "pa",             "pad",               "—",                     "expand"),
+    # 自助退出(方案 §十二 D9,授权体系切片 2a):成员本人可退,不要求
+    # member.manage;末位保护是行级的事,登记在表 D。成员移除维持扩张档
+    # (§3.5:归档是可完整恢复的快照,人员离开靠停用账号处置)
+    ("member.leave",              "—",    "—",              "mem",               "—",                     "expand"),
     ("promotion.request",        "o",    "—",              "con",               "—",                     "expand"),
     ("promotion.approve",        "—",    "—",              "pad",               "—",                     "expand"),
     ("promotion.reject",         "—",    "—",              "pad",               "—",                     "shrink"),

@@ -112,6 +112,7 @@ table_c:
   project.transfer:                {private: ["o"], public: ["—"], normal: ["—"], none: ["—"], life: 仅 active}   # 私有空间转移(2026-12-06,私有空间与协作项目补全 · 切片 2)
   member.read:                     {private: ["—"], public: ["—"], normal: ["mem"], none: ["—"], life: 读}
   member.manage:                   {private: ["—"], public: ["pa"], normal: ["pad"], none: ["—"], life: 扩张}   # 公共库的 pa 仅清理遗留行
+  member.leave:                    {private: ["—"], public: ["—"], normal: ["mem"], none: ["—"], life: 扩张}   # 自助退出(D9,授权体系切片 2a):成员移除维持扩张档
   promotion.request:               {private: ["o"], public: ["—"], normal: ["con"], none: ["—"], life: 扩张}
   promotion.approve:               {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 扩张}   # D1
   promotion.reject:                {private: ["—"], public: ["—"], normal: ["pad"], none: ["—"], life: 收缩}   # 第 1 期出口裁定 3
@@ -187,3 +188,21 @@ row_rules:
     unpublish:  {bound: content.unpublish, row: [by_side, [and, [fact, has_original], [table_b, unpublish]], [and, [fact, has_public_copy], [table_b, publish]]]}
     transfer:   {bound: content.transfer, row: [table_b, transfer]}
     delete:     {bound: content.delete, row: [table_b, delete]}
+
+# 表 D(授权体系实现方案 §3.7,授权体系切片 2a 登记):授予规则 —— 「谁能把
+# 什么授给谁」。单源 = app/authz/grants.py 的 TABLE_D;与方案 §3.7 的表逐行
+# 对应,多一行少一行、改一格都红。
+# 每行 = 授予人(表 C 的行为键,门按它判)+ 可授角色 + 授予资格(目标须满足的
+# 条件)+ 撤销资格(改动之后须仍成立的条件)。**两种资格分开登记**:「在职、
+# 非系统」(target_employed)只是加人的门槛,改角色与移除不要求目标在职,只看
+# 操作之后项目是否仍有有效管理员(valid_admin_remains)。
+# leave(自助退出,D9)是方案成稿后补的一行:授予人换成成员本人(上界
+# member.leave),约束沿用移除的末位保护。
+# 本段只登记项目角色这一种授予物 —— 平台角色随切片 2d、项目令牌负责人与公共
+# 行维护者随切片 2b 登记(一行登记就得有读它的端点)。
+table_d:
+  project_role:
+    add:    {grantor: member.manage, roles: [admin, member, user], grant_if: [target_employed], revoke_if: []}
+    change: {grantor: member.manage, roles: [admin, member, user], grant_if: [], revoke_if: [valid_admin_remains]}
+    remove: {grantor: member.manage, roles: [],                   grant_if: [], revoke_if: [valid_admin_remains]}
+    leave:  {grantor: member.leave,  roles: [],                   grant_if: [], revoke_if: [valid_admin_remains]}

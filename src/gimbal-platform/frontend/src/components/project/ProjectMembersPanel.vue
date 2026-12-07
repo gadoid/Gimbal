@@ -14,7 +14,12 @@
      docs/project-detail-stitch-plan.md)。
      私有空间与协作项目补全 · 切片 3:顶部多一条「待处理的加入申请」——
      项目页上非成员提交的申请在这里批准或驳回(只有管得了成员的人看得到;
-     批准的角色默认只读成员,与手动添加同一白名单)。 -->
+     批准的角色默认只读成员,与手动添加同一白名单)。
+     授权体系切片 2a:管理动作改读行能力位 —— 改角色下拉只列后端下发的
+     grantableRoles(末位有效项目管理员只能保持现角色),移除读 remove、
+     被挡下时置灰并显示后端的 blockedReason;canManage 只决定出不出
+     管理控件,管得了成员也不等于每一行都能动。面板头多一个「退出项目」
+     (D9,自助退出端点):任意成员可退,末位有效项目管理员退不了。 -->
 <template>
   <div class="panel list-frame__fill" data-testid="prj-members-panel">
     <!-- ══ 原型 _5 · 成员统计卡(客户端聚合)═══════════════════ -->
@@ -109,6 +114,13 @@
       <Button v-if="members.length" variant="outline" size="sm" data-testid="prj-mem-export"
               @click="exportCsv">导出 CSV</Button>
       <Button v-if="canManage" size="sm" data-testid="prj-add-open" @click="openAdd">+ 添加成员</Button>
+      <!-- 自助退出(D9):入口在面板头(成员表客户端分页,本人在哪一页不定);
+           末位有效项目管理员退不了 —— 按钮置灰,原因在本人的那一行上 -->
+      <Button
+        v-if="myRow" variant="outline" size="sm" data-testid="prj-leave"
+        :disabled="!canLeave || leaving" :title="myRow.blockedReason ?? undefined"
+        @click="leave"
+      >{{ leaving ? '退出中…' : '退出项目' }}</Button>
     </div>
 
     <!-- 列表体:固定骨架的滑轨体(卡底 / 表头钉顶);筛选结果客户端分页 -->
@@ -123,12 +135,12 @@
       <thead>
         <tr>
           <th>成员</th>
-          <th style="width:9.375rem">项目角色</th>
+          <th style="width:11rem">项目角色</th>
           <!-- 负责资产数:owner 归属聚合 -->
           <th style="width:5.625rem" class="c-center">场景数</th>
           <th style="width:5.625rem" class="c-center">场景集数</th>
           <th style="width:8.75rem">加入时间</th>
-          <th v-if="canManage" style="width:5rem" />
+          <th v-if="canManage" style="width:13rem" />
         </tr>
       </thead>
       <tbody>
@@ -143,14 +155,17 @@
             </div>
           </td>
           <td>
-            <!-- 行内改角色 = 快路径(末位管理员保护由后端 409 兜底);
-                 管不了成员的只看徽章 -->
+            <!-- 行内改角色:项目级入口(canManage,读 context 的 member.manage)与
+                 行能力位 changeRole 都为真才出下拉 —— 后者由后端按请求者求值,
+                 缺位一律只读;下拉只列后端下发的 grantableRoles(末位有效项目
+                 管理员只能保持现角色)。任一说不行就只看徽章 -->
             <span class="role-badge" :class="m.role" :data-testid="`prj-role-badge-${m.userId}`">
               {{ projectRoleLabel(m.role) }}
             </span>
-            <select v-if="canManage" :value="m.role" class="role-select" :data-testid="`prj-role-${m.userId}`"
+            <select v-if="canManage && canChangeRole(m)" :value="m.role" class="role-select"
+                    :data-testid="`prj-role-${m.userId}`"
                     aria-label="改角色" @change="changeRole(m, $event)">
-              <option v-for="r in ROLES" :key="r" :value="r">{{ PROJECT_ROLE_LABEL[r] }}</option>
+              <option v-for="r in m.grantableRoles ?? []" :key="r" :value="r">{{ PROJECT_ROLE_LABEL[r] }}</option>
             </select>
           </td>
           <td class="c-center">
@@ -160,8 +175,17 @@
             <span class="muted" :data-testid="`prj-mem-suite-${m.userId}`">{{ m.suiteCount ?? 0 }}</span>
           </td>
           <td><span class="muted">{{ m.addedAt ? shortDateTime(m.addedAt) : '—' }}</span></td>
-          <td>
-            <button v-if="canManage" type="button" class="rm-btn" :data-testid="`prj-rm-${m.userId}`" @click="rm(m)">移除</button>
+          <td class="act-cell">
+            <!-- 移除读行能力位 remove;被挡下时(末位有效项目管理员)置灰并写出
+                 后端给的原因 —— 不等人点了才吃 409 -->
+            <button
+              v-if="canManage" type="button" class="rm-btn" :disabled="!canRemove(m)"
+              :data-testid="`prj-rm-${m.userId}`" @click="rm(m)"
+            >移除</button>
+            <span
+              v-if="canManage && m.blockedReason" class="blocked-note"
+              :data-testid="`prj-rm-why-${m.userId}`"
+            >{{ m.blockedReason }}</span>
           </td>
         </tr>
       </tbody>
@@ -224,12 +248,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import Papa from 'papaparse'
 import {
-  listMembers, addMember, patchMember, removeMember,
+  listMembers, addMember, patchMember, removeMember, leaveProject,
   approveJoinRequest, listProjectJoinRequests, rejectJoinRequest,
   type ProjectJoinRequestWithApplicant, type ProjectMember, type ProjectRole,
 } from '@/api/projects'
+import { useAuthStore } from '@/stores/auth'
 import { PROJECT_ROLE_LABEL, projectRoleLabel } from '@/utils/projectRole'
 import { getRoster } from '@/api/handoff'
 import { shortDateTime } from '@/utils/datetime'
@@ -246,10 +272,14 @@ const props = defineProps<{
   projectId: number
   projectName: string
   /** 能否管理成员(表 C member.manage;归档起为假):false = 只读列表,
-   *  不出添加 / 改角色 / 移除 */
+   *  不出添加 / 改角色 / 移除。true 只说明出管理控件 —— 某一行能不能动
+   *  读那一行自己的能力位(末位有效项目管理员改不了、移不了) */
   canManage?: boolean
 }>()
 const emit = defineEmits<{ changed: [] }>()
+
+const router = useRouter()
+const auth = useAuthStore()
 
 const members = ref<ProjectMember[]>([])
 const roster = ref<{ id: number; username: string; display_name: string }[]>([])
@@ -433,16 +463,37 @@ async function add(): Promise<void> {
   }
 }
 
+// ── 行能力位(授权体系切片 2a):缺位一律只读 ─────────────────────
+/** 这一行能不能改角色:读行能力位 changeRole;下拉里只有现角色时没有可改
+ *  的项,不出下拉。项目级的 canManage 在模板里另判(两者都真才出)。 */
+function canChangeRole(m: ProjectMember): boolean {
+  // 下拉只有一个现角色时没有可改的项,不出下拉
+  return m.capabilities?.changeRole === true && (m.grantableRoles?.length ?? 0) > 1
+}
+
+function canRemove(m: ProjectMember): boolean {
+  return m.capabilities?.remove === true
+}
+
+/** 本人的那一行:退出入口读它的 leave 位(成员表客户端分页,逐页找)。 */
+const myId = computed(() => auth.currentUser?.id ?? null)
+const myRow = computed(() => members.value.find((m) => m.userId === myId.value) ?? null)
+const canLeave = computed(() => myRow.value?.capabilities?.leave === true)
+const leaving = ref(false)
+
 async function changeRole(m: ProjectMember, ev: Event): Promise<void> {
   mError.value = ''
   const role = (ev.target as HTMLSelectElement).value as ProjectRole
   try {
     await patchMember(props.projectId, m.userId, role)
-    m.role = role
     toast.success(`${m.displayName || m.username} 已改为${PROJECT_ROLE_LABEL[role]}`)
+    // 改的是目标行,动的却是全表的名额:提拔之后原来改不了的那一行(末位
+    // 有效项目管理员)现在能改了 —— 重拉,能力位与 grantableRoles 以后端为准
+    await load()
     emit('changed')
-  } catch {
-    mError.value = '改角色失败(末位项目管理员不能降级?)'
+  } catch (e) {
+    mError.value = `改角色失败:${(e as Error)?.message ?? e}`
+    await load()
   }
 }
 
@@ -459,8 +510,35 @@ async function rm(m: ProjectMember): Promise<void> {
     toast.success(`已移除 ${m.displayName || m.username}`)
     await load()
     emit('changed')
-  } catch {
-    mError.value = '移除失败(末位项目管理员不能移除?)'
+  } catch (e) {
+    mError.value = `移除失败:${(e as Error)?.message ?? e}`
+    await load()
+  }
+}
+
+/** 自助退出(D9):成功后本人已不是成员,项目页进不去了 —— 回项目列表,
+ *  「我所在的项目」(/auth/me,切换器与侧栏的数据源)重取 */
+async function leave(): Promise<void> {
+  if (!canLeave.value || leaving.value) return
+  mError.value = ''
+  const ok = await confirmAction(
+    `退出项目「${props.projectName}」?你将失去这个项目内容的访问权,之后可以重新申请加入。`,
+    '退出项目',
+    { danger: true, confirmButtonText: '退出' },
+  )
+  if (!ok) return
+  leaving.value = true
+  try {
+    await leaveProject(props.projectId)
+    toast.success(`已退出项目「${props.projectName}」`)
+    void auth.fetchMe()
+    await router.replace('/projects')
+  } catch (e) {
+    mError.value = `退出失败:${(e as Error)?.message ?? e}`
+    // 状态可能在我看到之后变了(比如自己刚成了末位有效项目管理员)
+    await load()
+  } finally {
+    leaving.value = false
   }
 }
 
@@ -623,6 +701,15 @@ watch(() => props.projectId, () => void loadAll())
   cursor: pointer;
 }
 .rm-btn:hover { background: var(--sl-bad-soft); }
+.rm-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.rm-btn:disabled:hover { background: none; }
+
+.act-cell { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.blocked-note {
+  font-size: 0.6875rem;
+  line-height: 1.25rem;
+  color: var(--sl-ink-3);
+}
 
 .err { color: var(--sl-bad); font-size: 0.8125rem; margin: 0; }
 .empty-note { color: var(--sl-ink-3); font-size: 0.8125rem; }

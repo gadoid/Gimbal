@@ -58,10 +58,10 @@ def _yaml_none(key: str) -> str:
     return B.NONE if value == B.NONE else _NONE_ALIAS.get(value, value)
 
 
-def test_table_c_has_the_38_keys_of_the_plan():
+def test_table_c_has_the_39_keys_of_the_plan():
     # 37 键为 2026-12-04 定稿;project.transfer 随「私有空间与协作项目补全」
-    # 切片 2 加入(2026-12-06)
-    assert len(B.TABLE_C) == 38
+    # 切片 2 加入(2026-12-06);member.leave 随授权体系切片 2a(自助退出,D9)
+    assert len(B.TABLE_C) == 39
     assert set(B.TABLE_C) == set(_YAML["table_c"])
 
 
@@ -207,8 +207,8 @@ def _true_keys(who: tuple[Subject, AuthzContext], project) -> set[str]:
 def test_project_admin_in_active_normal_project():
     assert _true_keys(PAD, NORMAL) == {
         "project.read", "project.update", "project.settings", "project.archive",
-        "member.read", "member.manage", "promotion.request", "promotion.approve",
-        "promotion.reject",
+        "member.read", "member.manage", "member.leave",
+        "promotion.request", "promotion.approve", "promotion.reject",
         "token.read", "token.manage", "token.revoke", "token.hold",
         "credential.read", "credential.manage",
         "carry.read", "carry.write", "carry.batch.manage", "exec_config.manage",
@@ -221,16 +221,16 @@ def test_project_admin_in_active_normal_project():
 
 def test_writer_in_active_normal_project():
     assert _true_keys(WRITER, NORMAL) == {
-        "project.read", "member.read", "promotion.request", "credential.read",
-        "carry.read", "content.create", "content.write", "content.delete",
-        "execute", "integration.create", "integration.manage", "integration.unbind",
-        "integration.subscribe"}
+        "project.read", "member.read", "member.leave", "promotion.request",
+        "credential.read", "carry.read", "content.create", "content.write",
+        "content.delete", "execute", "integration.create", "integration.manage",
+        "integration.unbind", "integration.subscribe"}
 
 
 def test_readonly_member_in_active_normal_project():
     assert _true_keys(READER, NORMAL) == {
-        "project.read", "member.read", "credential.read", "carry.read",
-        "execute", "integration.subscribe"}
+        "project.read", "member.read", "member.leave", "credential.read",
+        "carry.read", "execute", "integration.subscribe"}
 
 
 def test_non_members_get_nothing_in_a_normal_project():

@@ -37,6 +37,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz import AuthzContext, project_behaviors, subject_of
 from ..authz.gates import lock_project_write, require_project
+from ..authz.grants import (
+    ADD,
+    CHANGE,
+    LEAVE,
+    PROJECT_ROLE,
+    REMOVE,
+    MemberActions,
+    MemberFacts,
+    employed,
+    grant_permits,
+    grantable_roles,
+    member_actions,
+    revoke_permits,
+)
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
 from ..models.project import Project, ProjectMember
@@ -175,6 +189,18 @@ class ProjectContextOut(BaseModel):
     configuration: ProjectConfigurationSummary
 
 
+class MemberCapabilities(BaseModel):
+    """成员行上请求者能做的动作(授权体系实现方案 §4.6,切片 2a):后端按
+    表 D 求值下发,前端据此渲染改角色下拉、移除与退出入口,不再由前端拿
+    「管得了成员」一刀切。``changeRole`` / ``remove`` = 请求者管得了成员,且
+    目标不是末位有效项目管理员;``leave`` 只在本人的行上为真(任意成员可
+    自助退出,末位有效项目管理员除外)。"""
+
+    changeRole: bool = False
+    remove: bool = False
+    leave: bool = False
+
+
 class MemberOut(BaseModel):
     userId: int
     username: str
@@ -185,6 +211,14 @@ class MemberOut(BaseModel):
     # add/patch 单行返回不带计数(默认 0,列表口径才消费)
     scenarioCount: int = 0
     suiteCount: int = 0
+    # 行能力位与可授角色(授权体系切片 2a,方案 §4.6 / §4.7):按表 D 求值,
+    # 与成员写端点在锁内判的是同一组函数。grantableRoles = 这一行的目标能被
+    # 改成哪些角色(末位有效项目管理员只能保持现角色;管不了成员的请求者
+    # 拿到空表);blockedReason = 行上的管理动作为什么被挡下,能做、或与请求者
+    # 无关时为 None
+    capabilities: MemberCapabilities = Field(default_factory=MemberCapabilities)
+    grantableRoles: list[str] = Field(default_factory=list)
+    blockedReason: str | None = None
 
 
 async def _my_role(db: AsyncSession, user, project_id: int) -> str | None:
@@ -1246,6 +1280,58 @@ async def instance_credential_matches(
 
 
 # ── 成员管理 ───────────────────────────────────────────────────────
+# 成员的增、改角色、移除、自助退出都读表 D(app/authz/grants.py,方案 §3.7 /
+# §4.7):门按键判「谁能授」,授予资格与撤销资格按键之外的行事实判;成员列表
+# 每行下发的能力位与这几个端点在锁内判的是同一次求值。应用层预检与提交期
+# 延迟触发器 trg_project_member_admin_invariant 的双保险不变。
+
+
+async def _member_facts(db: AsyncSession, m: ProjectMember) -> MemberFacts:
+    """目标行的求值事实:角色、是否在职、项目有效管理员数(每行一次查询 ——
+    列表走批量口径,不在这里)。"""
+    return MemberFacts(
+        role=m.role, employed=employed(await db.get(User, m.user_id)),
+        valid_admins=await count_valid_admins(db, m.project_id))
+
+
+async def _viewer_actions(db: AsyncSession, user, proj: Project) -> tuple[dict, int]:
+    """请求者在 proj 上的管理资格(member.manage / member.leave 的项目级投影,
+    已按生命周期冻结)与项目有效管理员数。列表每项目算一次,行内是纯函数。"""
+    return (await _project_behaviors(db, user, proj),
+            await count_valid_admins(db, proj.id))
+
+
+def _actions_for(m: ProjectMember, target: User | None, viewer_id: int, *,
+                 behaviors: dict, valid_admins: int) -> MemberActions:
+    return member_actions(
+        MemberFacts(role=m.role, employed=employed(target), valid_admins=valid_admins),
+        can_manage=behaviors["member.manage"], may_leave=behaviors["member.leave"],
+        own_row=m.user_id == viewer_id)
+
+
+def _member_row(m: ProjectMember, target: User | None, actions: MemberActions,
+                **counts) -> MemberOut:
+    return MemberOut(
+        userId=m.user_id,
+        username=target.username if target else "",
+        displayName=((target.display_name if target else "")
+                     or (target.username if target else "")),
+        role=m.role,
+        addedAt=m.added_at.isoformat() if m.added_at else None,
+        capabilities=MemberCapabilities(
+            changeRole=actions.change_role, remove=actions.remove,
+            leave=actions.leave),
+        grantableRoles=list(actions.grantable_roles),
+        blockedReason=actions.blocked_reason,
+        **counts)
+
+
+def _last_admin_blocked(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"code": "last_project_admin", "message": message})
+
+
 @router.get("/{project_id}/members", response_model=list[MemberOut])
 async def list_members(
     user: CurrentUser, db: DbSession, project_id: int,
@@ -1256,8 +1342,9 @@ async def list_members(
     # 不泄露;私有空间与公共库不开放成员读 —— 表 C 那两格是「—」,容器不适用
     # (409 project_kind_no_members),与写面三端点(添加/改角色/移除,
     # ``member.manage``)同一口径。public 项目无成员行(§4 不变量)。
-    await require_project(db, user, project_id, "member.read",
-                          closed=_no_members("私有/公共项目无成员概念,没有成员列表"))
+    proj = await require_project(
+        db, user, project_id, "member.read",
+        closed=_no_members("私有/公共项目无成员概念,没有成员列表"))
     rows = (await db.execute(
         select(ProjectMember, User)
         .join(User, User.id == ProjectMember.user_id)
@@ -1279,13 +1366,14 @@ async def list_members(
         select(Suite.owner_id, func.count())
         .where(Suite.project_id == project_id)
         .group_by(Suite.owner_id))
-    return [MemberOut(
-        userId=m.user_id, username=u.username,
-        displayName=u.display_name or u.username, role=m.role,
-        addedAt=m.added_at.isoformat() if m.added_at else None,
+    # 行能力位(授权体系切片 2a,方案 §4.7):管理动作的资格与写面同键;末位
+    # 有效管理员数每项目算一次,行内是纯函数(表 D)
+    behaviors, valid_admins = await _viewer_actions(db, user, proj)
+    return [_member_row(
+        m, u, _actions_for(m, u, user.id, behaviors=behaviors,
+                           valid_admins=valid_admins),
         scenarioCount=scenario_n.get(m.user_id, 0),
-        suiteCount=suite_n.get(m.user_id, 0))
-        for m, u in rows]
+        suiteCount=suite_n.get(m.user_id, 0)) for m, u in rows]
 
 
 @router.post("/{project_id}/members", response_model=MemberOut,
@@ -1299,7 +1387,10 @@ async def add_member(
     await lock_project_write(db, user, proj, "member.manage",   # P1-7 + P2-8
                              target_user_id=body.userId)
     target = await db.get(User, body.userId)
-    if target is None or not target.is_active or target.is_system:
+    # 表 D「项目角色 · 新增」:授予资格 = 目标在职且非系统。可授的角色是
+    # 三种全部(规则登记在表 D;请求体的取值白名单由测试钉着与它一致)
+    if not grant_permits(PROJECT_ROLE, ADD,
+                         MemberFacts(role=body.role, employed=employed(target))):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "member_invalid",
@@ -1321,9 +1412,9 @@ async def add_member(
     await db.commit()
     await _audit(db, user, "project.member_added", proj,
                  {"userId": m.user_id, "role": m.role})
-    return MemberOut(userId=m.user_id, username=target.username,
-                     displayName=target.display_name or target.username,
-                     role=m.role)
+    behaviors, valid_admins = await _viewer_actions(db, user, proj)
+    return _member_row(m, target, _actions_for(
+        m, target, user.id, behaviors=behaviors, valid_admins=valid_admins))
 
 
 @router.patch("/{project_id}/members/{member_user_id}",
@@ -1345,24 +1436,13 @@ async def patch_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "not_found",
                     "message": f"member not found: {member_user_id}"})
-    # 降级(→ 成员 / 项目用户)都要过「最后一个有效管理员」保护 ——
-    # 与 DB 触发器 project_member_admin_invariant 同口径(在职 ∧ 非系统;
-    # M5 收口:统计全部 admin 行会在存在非活跃 admin 时误判,API 放行、
-    # 提交撞触发器 500)
-    if (m.role == ProjectMember.ROLE_ADMIN
-            and body.role != ProjectMember.ROLE_ADMIN):
-        _m_user = await db.get(User, m.user_id)
-        _m_valid = (_m_user is not None and _m_user.is_active
-                    and not _m_user.is_system)
-        remaining = await count_valid_admins(db, project_id)
-        if _m_valid:
-            remaining -= 1
-        if remaining <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "last_project_admin",
-                        "message": "最后一个项目管理员不能降级"
-                                   "(项目不能无人可管)"})
+    # 表 D「项目角色 · 改角色」:撤销资格 = 操作之后项目仍有有效管理员(与 DB
+    # 触发器 project_member_admin_invariant 同口径:在职 ∧ 非系统;M5 收口:
+    # 统计全部 admin 行会在存在非活跃 admin 时误判,API 放行、提交撞触发器
+    # 500)。目标不要求在职;能落的角色只有现角色时,别的角色一律 409
+    facts = await _member_facts(db, m)
+    if body.role not in grantable_roles(CHANGE, facts):
+        raise _last_admin_blocked("最后一个项目管理员不能降级(项目不能无人可管)")
     demoted = (m.role == ProjectMember.ROLE_ADMIN
                and body.role != ProjectMember.ROLE_ADMIN)
     m.role = body.role
@@ -1374,24 +1454,19 @@ async def patch_member(
         # 409(项目行锁已把 API 并发面收掉,此映射覆盖绕过应用预检的
         # 直写/存量路径),不再以未映射 500 收场
         if _is_admin_invariant(e):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "last_project_admin",
-                        "message": "最后一个项目管理员不能降级"
-                                   "(项目不能无人可管)"}) from e
+            raise _last_admin_blocked(
+                "最后一个项目管理员不能降级(项目不能无人可管)") from e
         raise
     if demoted:
         # M2b Q2:降级的管理员若是项目令牌负责人 → 提醒其余管理员换绑
         from .project_tokens import notify_holder_lost
         await notify_holder_lost(db, project_id, member_user_id)
-    target = await db.get(User, member_user_id)
     await _audit(db, user, "project.member_role_changed", proj,
                  {"userId": member_user_id, "role": body.role})
-    return MemberOut(userId=m.user_id,
-                     username=target.username if target else "",
-                     displayName=(target.display_name if target else "")
-                     or (target.username if target else ""),
-                     role=m.role)
+    behaviors, valid_admins = await _viewer_actions(db, user, proj)
+    target = await db.get(User, member_user_id)
+    return _member_row(m, target, _actions_for(
+        m, target, user.id, behaviors=behaviors, valid_admins=valid_admins))
 
 
 @router.delete("/{project_id}/members/{member_user_id}",
@@ -1420,20 +1495,10 @@ async def remove_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "not_found",
                     "message": f"member not found: {member_user_id}"})
-    if m.role == ProjectMember.ROLE_ADMIN:
-        # 末位「有效管理员」保护(与 DB 触发器同口径,M5 收口;被移除行
-        # 自身不计入剩余 —— 有效与否见 project_space.count_valid_admins)
-        remaining = await count_valid_admins(db, project_id)
-        _m_user = await db.get(User, m.user_id)
-        if (_m_user is not None and _m_user.is_active
-                and not _m_user.is_system):
-            remaining -= 1
-        if remaining <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "last_project_admin",
-                        "message": "最后一个项目管理员不能移除"
-                                   "(项目不能无人可管)"})
+    # 表 D「项目角色 · 移除」:末位有效管理员不可移(撤销资格,与 DB 触发器
+    # 同口径;目标不要求在职 —— 停用的成员可移除)
+    if not revoke_permits(PROJECT_ROLE, REMOVE, await _member_facts(db, m)):
+        raise _last_admin_blocked("最后一个项目管理员不能移除(项目不能无人可管)")
     # 评审四轮 P2-8:审计**并入最终事务**(commit=False)—— 修前
     # audit.record 自带 commit 在写点中途提交,释放刚锁定的成员行:
     # 固定序锁形同虚设,末位管理员预检退化回 TOCTOU(并发交错下以
@@ -1447,17 +1512,63 @@ async def remove_member(
         await db.rollback()
         # 评审五轮 P2-5:同 patch —— 提交期延迟约束触发器兜底映射 409
         if _is_admin_invariant(e):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "last_project_admin",
-                        "message": "最后一个项目管理员不能移除"
-                                   "(项目不能无人可管)"}) from e
+            raise _last_admin_blocked(
+                "最后一个项目管理员不能移除(项目不能无人可管)") from e
         raise
-    # M2b Q2:被移出的成员若是项目令牌负责人 → 提醒其余管理员换绑
-    from .project_tokens import notify_holder_lost
-    await notify_holder_lost(db, project_id, member_user_id)
-    # 01-03 §4.1:被移出成员在本项目模板上的持有实例(含其自建的
-    # owner 实例)联动暂停 —— 执行前成员闸是权威,这里是即时收口 +
-    # 人话通知(与令牌换绑提醒同挂 remove 之后)。
+    await _after_member_left(db, project_id, member_user_id)
+
+
+@router.post("/{project_id}/members/leave", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_project(
+    user: CurrentUser, db: DbSession, project_id: int,
+) -> None:
+    """自助退出(D9,授权体系切片 2a):成员本人退出项目。
+
+    门 = 表 C ``member.leave``(普通项目任意成员;非成员与不存在同形 404;
+    归档起 409)。末位保护沿用移除的(表 D「项目角色 · 自助退出」):最后
+    一名有效项目管理员退不了 —— 先指定另一名项目管理员。离场后的连带与被
+    移除相同(令牌负责人失格提醒、本人订阅的模板实例暂停)。"""
+    proj = await require_project(
+        db, user, project_id, "member.leave",
+        closed=_no_members("私有/公共项目无成员概念,无退出可言"))
+    await lock_project_write(db, user, proj, "member.leave",   # P1-7:锁本人的成员行
+                             target_user_id=user.id)
+    m = (await db.execute(select(ProjectMember).where(
+        ProjectMember.project_id == project_id,
+        ProjectMember.user_id == user.id))).scalar_one_or_none()
+    if m is None:
+        # 锁前锁后之间被移出:与不可见同口径
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "not_found", "message": f"project not found: {project_id}"})
+    if not revoke_permits(PROJECT_ROLE, LEAVE, await _member_facts(db, m)):
+        raise _last_admin_blocked("最后一个项目管理员不能退出(项目不能无人可管)")
+    # 与手动添加同一动作入审计:project.member_removed,detail.via 区分来源
+    await _audit(db, user, "project.member_removed", proj,
+                 {"userId": user.id, "via": "leave"}, commit=False)
+    await db.delete(m)
+    try:
+        await db.commit()
+    except IntegrityError as e:
+        await db.rollback()
+        # 同移除 / 改角色(评审五轮 P2-5):预检过了、提交期延迟约束触发器才
+        # 发火的路径(锁外的并发改变了有效管理员数)兜底映射 409,不以 500 收场;
+        # 审计写在同一事务里,随回滚一并撤销
+        if _is_admin_invariant(e):
+            raise _last_admin_blocked(
+                "最后一个项目管理员不能退出(项目不能无人可管)") from e
+        raise
+    await _after_member_left(db, project_id, user.id)
+
+
+async def _after_member_left(db: AsyncSession, project_id: int,
+                             member_user_id: int) -> None:
+    """成员离场(被移除 / 自助退出)之后的连带,提交之后做:被移出成员若是
+    项目令牌负责人 → 提醒其余管理员换绑(M2b Q2);其在本项目模板上的持有
+    实例(含自建的 owner 实例)联动暂停(01-03 §4.1)—— 执行前成员闸是权威,
+    这里是即时收口 + 人话通知。"""
     from ..services import integration_runner as _ir
+    from .project_tokens import notify_holder_lost
+
+    await notify_holder_lost(db, project_id, member_user_id)
     await _ir.pause_instances_of_removed_member(project_id, member_user_id)

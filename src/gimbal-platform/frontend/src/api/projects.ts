@@ -4,16 +4,17 @@ import http from './http'
 /** 项目角色:admin 项目管理员 / member 成员 / user 项目用户(M2b Q1,只读 + 执行) */
 export type ProjectRole = 'admin' | 'member' | 'user'
 
-/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 38 键是同一份
+/** 表 C 的项目级行为键 —— 与后端 app/authz/behaviors.py 的 39 键是同一份
  *  登记(授权体系切片 1g:effectivePermissions 从旧的 10 键投影切到表 C;
  *  第 1 期出口补两个收缩档键:promotion.reject、integration.unbind;私有
- *  空间与协作项目补全 · 切片 2 补 project.transfer)。
+ *  空间与协作项目补全 · 切片 2 补 project.transfer;授权体系切片 2a 补
+ *  member.leave —— 成员自助退出的上界)。
  *  写成联合类型:用了退役的旧键(如 project.member.manage)或键名写错,
  *  vue-tsc 编译期就红,不会静默读成 false。 */
 export type ProjectBehavior =
   | 'project.read' | 'project.update' | 'project.settings' | 'project.archive'
   | 'project.restore' | 'project.delete' | 'project.transfer'
-  | 'member.read' | 'member.manage'
+  | 'member.read' | 'member.manage' | 'member.leave'
   | 'promotion.request' | 'promotion.approve' | 'promotion.reject'
   | 'token.read' | 'token.manage' | 'token.revoke' | 'token.hold'
   | 'token.holder.decline'
@@ -97,6 +98,17 @@ export function isProjectOut(p: ProjectListItem): p is ProjectOut {
   return 'behaviors' in p
 }
 
+/** 成员行的能力位(授权体系切片 2a,方案 §4.6「项目成员」):后端按表 D
+ *  求值下发,面板据此渲染改角色下拉与移除、退出入口 —— 不再由前端拿
+ *  canManage 一刀切。changeRole / remove = 请求者管得了成员(member.manage)
+ *  且目标不是末位有效管理员;leave 只在本人的行上为真(任意成员可自助
+ *  退出,末位有效管理员除外)。缺位一律按 false(只读)。 */
+export interface MemberCapabilities {
+  changeRole?: boolean
+  remove?: boolean
+  leave?: boolean
+}
+
 export interface ProjectMember {
   userId: number
   username: string
@@ -107,6 +119,12 @@ export interface ProjectMember {
    *  add/patch 单行返回不带(默认 0),仅列表口径消费 */
   scenarioCount?: number
   suiteCount?: number
+  capabilities?: MemberCapabilities
+  /** 这一行的目标能被改成哪些角色(表 D:末位有效管理员只能保持现角色);
+   *  管不了成员的请求者拿到空表。角色下拉只列它 */
+  grantableRoles?: ProjectRole[]
+  /** 行上的管理动作为什么被挡下(后端给的人话);能做、或与请求者无关时为空 */
+  blockedReason?: string | null
 }
 
 /** 项目列表 = 我看得见内容的 + 项目目录(切片 3:我不是成员的、进行中的
@@ -393,6 +411,13 @@ export function patchMember(
 
 export function removeMember(id: number, userId: number): Promise<void> {
   return http.delete(`/projects/${id}/members/${userId}`).then(() => undefined)
+}
+
+/** 自助退出项目(D9):任意成员可退;末位有效项目管理员 409
+ *  last_project_admin,归档项目 409 project_not_active,非成员与不存在同形
+ *  404。成功 204,不返回内容。 */
+export function leaveProject(id: number): Promise<void> {
+  return http.post(`/projects/${id}/members/leave`).then(() => undefined)
 }
 
 /** S1-e:转移维护者(公共项目对象;resource ∈ scenarios|suites|report-definitions) */

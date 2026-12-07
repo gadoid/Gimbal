@@ -30,6 +30,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.grants import ADD, PROJECT_ROLE, MemberFacts, employed, grant_permits
 from ..models.project import Project, ProjectMember
 from ..models.project_join_request import ProjectJoinRequest
 from ..models.user import User
@@ -132,7 +133,10 @@ async def approve(
     await db.refresh(req, with_for_update=True)      # 申请行永远最后锁
     _assert_pending(req)
     applicant = await db.get(User, req.user_id)
-    if applicant is None or not applicant.is_active or applicant.is_system:
+    # 授予资格读表 D「项目角色 · 新增」(授权体系切片 2a):批准是一条加成员的
+    # 路,与手动添加同一条规则 —— 在职 ∧ 非系统
+    if not grant_permits(PROJECT_ROLE, ADD,
+                         MemberFacts(role=role, employed=employed(applicant))):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "member_invalid",

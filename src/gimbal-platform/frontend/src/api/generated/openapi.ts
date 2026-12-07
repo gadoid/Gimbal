@@ -1096,6 +1096,17 @@ export interface MeOut {
   user: UserPublic
 }
 
+// 成员行上请求者能做的动作(授权体系实现方案 §4.6,切片 2a):后端按
+// 表 D 求值下发,前端据此渲染改角色下拉、移除与退出入口,不再由前端拿
+// 「管得了成员」一刀切。``changeRole`` / ``remove`` = 请求者管得了成员,且
+// 目标不是末位有效项目管理员;``leave`` 只在本人的行上为真(任意成员可
+// 自助退出,末位有效项目管理员除外)。
+export interface MemberCapabilities {
+  changeRole?: boolean
+  leave?: boolean
+  remove?: boolean
+}
+
 export interface MemberIn {
   role?: "admin" | "member" | "user"
   userId: number
@@ -1103,7 +1114,10 @@ export interface MemberIn {
 
 export interface MemberOut {
   addedAt?: unknown | null
+  blockedReason?: unknown | null
+  capabilities?: MemberCapabilities
   displayName: unknown
+  grantableRoles?: Array<unknown>
   role: unknown
   scenarioCount?: number
   suiteCount?: number

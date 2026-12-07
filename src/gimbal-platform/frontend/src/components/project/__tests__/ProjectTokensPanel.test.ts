@@ -37,10 +37,18 @@ const TOKEN = {
   holderPendingName: 'B', principalValid: false, principalProblem: '令牌负责人已不是项目管理员,待换绑负责人',
 }
 
+/** 成员行带行能力位(授权体系切片 2a):两名项目管理员互不为末位,每一行
+ *  都改得动、移得动;leave 只在本人的行上,这里谁都不是 viewer。 */
 const MEMBERS = [
-  { userId: 1, username: 'a', displayName: 'A', role: 'admin' },
-  { userId: 2, username: 'b', displayName: 'B', role: 'admin' },
-  { userId: 3, username: 'c', displayName: 'C', role: 'member' },
+  { userId: 1, username: 'a', displayName: 'A', role: 'admin',
+    capabilities: { changeRole: true, remove: true, leave: false },
+    grantableRoles: ['admin', 'member', 'user'], blockedReason: null },
+  { userId: 2, username: 'b', displayName: 'B', role: 'admin',
+    capabilities: { changeRole: true, remove: true, leave: false },
+    grantableRoles: ['admin', 'member', 'user'], blockedReason: null },
+  { userId: 3, username: 'c', displayName: 'C', role: 'member',
+    capabilities: { changeRole: true, remove: true, leave: false },
+    grantableRoles: ['admin', 'member', 'user'], blockedReason: null },
 ]
 
 function login(id: number) {

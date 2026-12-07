@@ -1,0 +1,221 @@
+"""表 D:授予规则(授权体系实现方案 §3.7)。
+
+回答的是「谁能把什么授给谁」。表 C 回答的是主体在项目里有没有资格做某一
+类事;到了「授予」这一步还有第二层 —— 同样持 ``member.manage`` 的项目管理员,
+面对不同的目标行,能授的角色与能做的撤销并不相同:末位有效管理员不能被降级、
+移除,也不能自己退出。这一层按目标行的事实登记在这里,同时回答两件事:后端
+「这次授予放不放行」,前端「这个目标能改成哪些角色、能不能移除」。
+
+**授予资格与撤销资格分开登记**。「在职、非系统」只是新增成员的门槛
+(``target_employed``);改角色与移除不要求目标在职,只看操作之后项目是否仍有
+有效管理员(``valid_admin_remains``)。后果:停用的账号加不进项目,但已经在
+项目里的停用账号可以被移除、改角色;把停用账号升为管理员不增加有效管理员数。
+
+「零有效管理员」是异常态,不在这里处理:停用、删除、移除、降级四条路都有末位
+保护(应用层预检 + 提交期延迟触发器 ``trg_project_member_admin_invariant``,双
+保险),正常到不了。
+
+**改一格就是一次产品决定**:先改方案 §3.7 的表并评审,再同步这里与
+``tests/authz_expected.yaml`` 的 ``table_d`` 段,两边对拍不一致即红。
+
+本切片只登记项目角色一种授予物。方案 §3.7 的另外三种 —— 平台角色(2d)、
+项目令牌负责人与公共行维护者(2b)—— 随各自的切片登记:一行登记就得有读
+它的端点和一致性用例,先登记后消费等于写一份没人对的声明。
+
+端点与能力位同源:成员三个写端点、自助退出端点在锁内判的,与成员列表每行
+下发的 ``capabilities`` / ``grantableRoles`` / ``blockedReason``,是这里同一组
+函数的两次调用 —— 位为真端点必放行,位为假端点必拒绝。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, NamedTuple
+
+from ..models.project import ProjectMember
+from .behaviors import TABLE_C
+
+#: 授予物:项目角色(本切片登记的唯一一种)
+PROJECT_ROLE = "project_role"
+
+#: 项目的三种角色,按权威顺序(下拉、快照与可授角色都按它排);单源是
+#: ``ProjectMember`` 的三个常量
+ROLES: tuple[str, ...] = (
+    ProjectMember.ROLE_ADMIN, ProjectMember.ROLE_MEMBER, ProjectMember.ROLE_USER)
+
+#: 动作:新增成员(含批准加入申请、可直接加入)/ 改角色 / 移除 / 自助退出
+ADD, CHANGE, REMOVE, LEAVE = "add", "change", "remove", "leave"
+
+
+@dataclass(frozen=True)
+class MemberFacts:
+    """求值用的事实:目标成员行的角色、目标是否在职(在职 ∧ 非系统)、项目
+    当前有效管理员数(**含目标自己**)。``valid_admins`` 缺省 0 —— 不给这个
+    事实的调用方(新增成员)用不到它,万一用到也落在「末位」的保守一侧。"""
+
+    role: str
+    employed: bool
+    valid_admins: int = 0
+
+
+def employed(user: Any) -> bool:
+    """授予资格的行事实:在职 ∧ 非系统(与 ``count_valid_admins`` 的 SQL
+    条件、触发器 ``project_member_admin_invariant`` 同口径)。"""
+    return user is not None and bool(user.is_active) and not user.is_system
+
+
+def is_valid_admin(facts: MemberFacts) -> bool:
+    """这一行算不算有效管理员。"""
+    return facts.role == ProjectMember.ROLE_ADMIN and facts.employed
+
+
+# ── 条件:授予资格 / 撤销资格 ──────────────────────────────────────────
+
+def _target_employed(facts: MemberFacts) -> bool:
+    return facts.employed
+
+
+def _valid_admin_remains(facts: MemberFacts) -> bool:
+    """操作之后项目仍有有效管理员。拿掉目标这一行之后还剩几名 = 现有数
+    减去目标自己(他得是有效的才减);剩下的为零即末位。"""
+    return not (is_valid_admin(facts) and facts.valid_admins <= 1)
+
+
+#: 条件名 → 求值。登记里只能引用这里的名字(导入时校验)
+QUALIFICATIONS: dict[str, Any] = {
+    "target_employed": _target_employed,
+    "valid_admin_remains": _valid_admin_remains,
+}
+
+#: 条件不成立时给用户看的人话(D11:项目管理员,不出现裸的「管理员」)
+BLOCKED_REASONS: dict[str, str] = {
+    "valid_admin_remains": "最后一名有效项目管理员,不能降级、移除或退出;"
+                           "请先指定另一名项目管理员",
+}
+
+
+class Grant(NamedTuple):
+    """表 D 的一行:一种授予物在一个动作上的规则。"""
+
+    grantor: str                   # 谁能授:表 C 的行为键(门按它判)
+    roles: tuple[str, ...]         # 能授给谁:可授的角色;空 = 这条规则不授角色
+    grant_if: tuple[str, ...]      # 授予资格:目标须满足的条件
+    revoke_if: tuple[str, ...]     # 撤销资格:改动之后须仍成立的条件
+
+
+#: (授予物, 动作) → 规则。与方案 §3.7 的表逐行对应。
+# 自助退出(D9)是方案成稿后补的一条:谁能做 = 成员本人(上界 member.leave,
+# 不要求 member.manage),约束沿用移除的末位保护。
+TABLE_D: dict[tuple[str, str], Grant] = {
+    (PROJECT_ROLE, ADD):    Grant("member.manage", ROLES, ("target_employed",), ()),
+    (PROJECT_ROLE, CHANGE): Grant("member.manage", ROLES, (), ("valid_admin_remains",)),
+    (PROJECT_ROLE, REMOVE): Grant("member.manage", (), (), ("valid_admin_remains",)),
+    (PROJECT_ROLE, LEAVE):  Grant("member.leave", (), (), ("valid_admin_remains",)),
+}
+
+
+def _validate(table: dict[tuple[str, str], Grant]) -> None:
+    """登记的引用完整性:授予人是表 C 的键,角色在三种角色里,条件在
+    :data:`QUALIFICATIONS` 里且不成立时有话可说。任何一处不成立即刻
+    ``ValueError``(导入时对 :data:`TABLE_D` 执行一次)。"""
+    for (kind, action), rule in table.items():
+        where = f"表 D {kind}.{action}"
+        if rule.grantor not in TABLE_C:
+            raise ValueError(f"{where}: 表 C 未登记:{rule.grantor}")
+        unknown = [r for r in rule.roles if r not in ROLES]
+        if unknown:
+            raise ValueError(f"{where}: 未登记的项目角色:{unknown}")
+        for cond in (*rule.grant_if, *rule.revoke_if):
+            if cond not in QUALIFICATIONS:
+                raise ValueError(f"{where}: 未登记的条件:{cond!r}")
+        for cond in rule.revoke_if:
+            if cond not in BLOCKED_REASONS:
+                raise ValueError(f"{where}: 撤销资格 {cond} 不成立时没有话可说")
+
+
+_validate(TABLE_D)
+
+
+def rule(grant_kind: str, action: str) -> Grant:
+    """取一行。未登记的(授予物, 动作)即刻 ``KeyError``(与 ``cell_of``
+    同口径),不静默当成「不设约束」。"""
+    try:
+        return TABLE_D[(grant_kind, action)]
+    except KeyError:
+        raise KeyError(f"表 D 未登记:{grant_kind}.{action}") from None
+
+
+def failed_qualification(grant_kind: str, action: str, facts: MemberFacts,
+                         *, side: str) -> str | None:
+    """``side``(``grant_if`` / ``revoke_if``)里第一个不成立的条件名;都成立
+    返回 ``None``。按登记顺序判,前端拿到的 ``blockedReason`` 与端点回的
+    码出自同一次判定。"""
+    for cond in getattr(rule(grant_kind, action), side):
+        if not QUALIFICATIONS[cond](facts):
+            return cond
+    return None
+
+
+def grant_permits(grant_kind: str, action: str, facts: MemberFacts) -> bool:
+    """授予资格:目标满足这条规则登记的全部条件。"""
+    return failed_qualification(
+        grant_kind, action, facts, side="grant_if") is None
+
+
+def revoke_permits(grant_kind: str, action: str, facts: MemberFacts) -> bool:
+    """撤销资格:改了之后这条规则登记的条件仍然全部成立。"""
+    return failed_qualification(
+        grant_kind, action, facts, side="revoke_if") is None
+
+
+def blocked_reason(grant_kind: str, action: str, facts: MemberFacts) -> str | None:
+    """撤销资格不成立的人话;成立返回 ``None``。"""
+    failed = failed_qualification(grant_kind, action, facts, side="revoke_if")
+    return None if failed is None else BLOCKED_REASONS[failed]
+
+
+def grantable_roles(action: str, facts: MemberFacts) -> tuple[str, ...]:
+    """这次授予能落的角色。撤销资格不成立时只能保持现角色(末位有效管理员
+    的下拉里只剩「项目管理员」一项),否则是规则登记的全部角色。"""
+    if not revoke_permits(PROJECT_ROLE, action, facts):
+        return (facts.role,)
+    return rule(PROJECT_ROLE, action).roles
+
+
+@dataclass(frozen=True)
+class MemberActions:
+    """成员行上,请求者对这一行能做什么。"""
+
+    change_role: bool
+    remove: bool
+    leave: bool
+    grantable_roles: tuple[str, ...]
+    blocked_reason: str | None
+
+
+def member_actions(facts: MemberFacts, *, can_manage: bool, may_leave: bool,
+                   own_row: bool) -> MemberActions:
+    """成员行的能力位(方案 §4.6「项目成员」)。
+
+    ``can_manage``:请求者在这个项目里有 ``member.manage``(已按生命周期冻结);
+    ``may_leave``:请求者有 ``member.leave``(同上);``own_row``:这一行是请求者
+    本人。三个写端点与退出端点在锁内调的是同一组 ``revoke_permits`` /
+    :func:`grantable_roles` —— 列表说能做的,端点一定放行;说不行的,一定拒绝。
+
+    管不了成员的请求者:两个管理位为假、可授角色为空,也不给原因(管理控件
+    本就不为他渲染)。"""
+    if can_manage:
+        roles = grantable_roles(CHANGE, facts)
+        change_role = any(r != facts.role for r in roles)
+        remove = revoke_permits(PROJECT_ROLE, REMOVE, facts)
+    else:
+        roles, change_role, remove = (), False, False
+    leave = own_row and may_leave and revoke_permits(PROJECT_ROLE, LEAVE, facts)
+    reason = None
+    if can_manage or (own_row and may_leave):
+        for action in (CHANGE, REMOVE, LEAVE):
+            reason = blocked_reason(PROJECT_ROLE, action, facts)
+            if reason is not None:
+                break
+    return MemberActions(
+        change_role=change_role, remove=remove, leave=leave,
+        grantable_roles=roles, blocked_reason=reason)

@@ -198,6 +198,12 @@ ENDPOINTS: tuple[Endpoint, ...] = (
              {"role": ProjectMember.ROLE_MEMBER},
              closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS}),
     Endpoint("remove_member", "DELETE", "/members/{reader}", "member.manage"),
+    # 自助退出(授权体系切片 2a,D9):门 = member.leave(普通项目任意成员;私有
+    # 空间与公共库没有成员概念,容器不适用 409);扩张档,归档起 409。每格的
+    # 容器里有两名项目管理员(pad、ops_pad),被测身份都不是末位,过了门即 204
+    Endpoint("leave", "POST", "/members/leave", "member.leave",
+             closed={"private": _NO_MEMBERS, "public": _NO_MEMBERS},
+             passes=(204, None)),
     # 加入申请的裁决面(私有空间与协作项目补全 · 切片 3):与手动添加成员
     # 同键(member.manage)。写端点用不存在的申请做探针 —— 过了门在端点
     # 自己的约束处 404(不借申请 id 探测项目的存在性)

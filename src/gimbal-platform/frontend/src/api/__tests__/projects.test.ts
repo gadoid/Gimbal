@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import http from '@/api/http'
 import {
   listProjects, createProject, getProjectContext, addMember, patchMember,
-  removeMember, transferMaintenance, platformizeTask, setDefaultSpace,
+  removeMember, leaveProject, transferMaintenance, platformizeTask, setDefaultSpace,
   getDefaultPrivateSpaceId, transferPrivateSpace, isProjectOut,
   listMemberProjects, joinProject, listMyJoinRequests, withdrawJoinRequest,
   listProjectJoinRequests, approveJoinRequest, rejectJoinRequest,
@@ -95,6 +95,13 @@ describe('api/projects', () => {
       '/projects/7/members/5', { role: 'member' })
     await removeMember(7, 5)
     expect(mocked.delete).toHaveBeenCalledWith('/projects/7/members/5')
+  })
+
+  it('自助退出:POST /projects/{id}/members/leave,不带请求体(授权体系切片 2a,D9)', async () => {
+    mocked.post.mockResolvedValue({ status: 204 })
+    await leaveProject(7)
+    expect(mocked.post).toHaveBeenCalledTimes(1)
+    expect(mocked.post).toHaveBeenCalledWith('/projects/7/members/leave')
   })
 
   it('项目目录:listProjects 原样返回两种行;listMemberProjects 只留带 behaviors 的成员行(切片 3)', async () => {

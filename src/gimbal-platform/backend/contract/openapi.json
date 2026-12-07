@@ -5474,6 +5474,28 @@
         "title": "MeOut",
         "type": "object"
       },
+      "MemberCapabilities": {
+        "description": "成员行上请求者能做的动作(授权体系实现方案 §4.6,切片 2a):后端按\n表 D 求值下发,前端据此渲染改角色下拉、移除与退出入口,不再由前端拿\n「管得了成员」一刀切。``changeRole`` / ``remove`` = 请求者管得了成员,且\n目标不是末位有效项目管理员;``leave`` 只在本人的行上为真(任意成员可\n自助退出,末位有效项目管理员除外)。",
+        "properties": {
+          "changeRole": {
+            "default": false,
+            "title": "Changerole",
+            "type": "boolean"
+          },
+          "leave": {
+            "default": false,
+            "title": "Leave",
+            "type": "boolean"
+          },
+          "remove": {
+            "default": false,
+            "title": "Remove",
+            "type": "boolean"
+          }
+        },
+        "title": "MemberCapabilities",
+        "type": "object"
+      },
       "MemberIn": {
         "properties": {
           "role": {
@@ -5511,9 +5533,30 @@
             ],
             "title": "Addedat"
           },
+          "blockedReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blockedreason"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/MemberCapabilities"
+          },
           "displayName": {
             "title": "Displayname",
             "type": "string"
+          },
+          "grantableRoles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grantableroles",
+            "type": "array"
           },
           "role": {
             "title": "Role",
@@ -21556,6 +21599,47 @@
           }
         ],
         "summary": "Add Member",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/members/leave": {
+      "post": {
+        "description": "自助退出(D9,授权体系切片 2a):成员本人退出项目。\n\n门 = 表 C ``member.leave``(普通项目任意成员;非成员与不存在同形 404;\n归档起 409)。末位保护沿用移除的(表 D「项目角色 · 自助退出」):最后\n一名有效项目管理员退不了 —— 先指定另一名项目管理员。离场后的连带与被\n移除相同(令牌负责人失格提醒、本人订阅的模板实例暂停)。",
+        "operationId": "leave_project_api_projects__project_id__members_leave_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Leave Project",
         "tags": [
           "projects"
         ]
