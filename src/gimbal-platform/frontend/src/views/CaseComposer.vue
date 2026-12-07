@@ -68,12 +68,14 @@
               <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
             </svg>
           </button>
-          <button class="icon-btn" @click="onDuplicate" title="复制">
+          <!-- 复制 / 删除读场景的行能力位(与列表 ⋯ 菜单同一份登记;授权体系
+               切片 2c 前无门控 —— 动线稿 B8);未落库的新场景没有这两件事 -->
+          <button v-if="canDuplicate" class="icon-btn" data-testid="composer-duplicate" @click="onDuplicate" title="复制">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
             </svg>
           </button>
-          <button class="icon-btn danger" @click="onDelete" title="删除">
+          <button v-if="canDelete" class="icon-btn danger" data-testid="composer-delete" @click="onDelete" title="删除">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
             </svg>
@@ -133,8 +135,17 @@
     </div>
 
     <!-- ═══════ Body (4 步 sub-views) ═══════ -->
+    <!-- 只读态整页禁用(与方案工作台、场景集画布同一口径;授权体系切片 2c
+         前只挂一枚标签、输入照常可改,保存时才拦):编辑区整块 inert,
+         pointer-events 一并关掉 —— 滚轮落在它上面照常滚页面。步骤条的
+         导航、运行、另存为在编辑区之外,不受影响。 -->
     <main class="body">
-      <div class="body-split" :class="{ 'with-rail': showPoolRail }">
+      <div
+        class="body-split"
+        :class="{ 'with-rail': showPoolRail, 'is-readonly': !editable }"
+        :inert="!editable || undefined"
+        :aria-disabled="!editable || undefined"
+      >
         <div class="body-main">
           <transition name="slide" mode="out-in">
             <!-- ① Meta -->
@@ -550,6 +561,10 @@ const editable = computed<boolean>(() => {
   return isNewScenario.value && newTargetWritable.value === true
 })
 const copyAllowed = computed(() => rowCaps.value.copy)
+/** 顶栏「复制」「删除」:读场景的行能力位(此前无门控 —— 动线稿 B8);
+ *  未落库的新场景没有这两件事。 */
+const canDuplicate = computed(() => !!scenario.value && copyAllowed.value)
+const canDelete = computed(() => !!scenario.value && rowCaps.value.delete)
 /** 运行入口:能力位 run(edit=false、run=true 是合法组合) */
 const runAllowed = computed(() => rowCaps.value.run)
 const readonlyText = computed(() => {
@@ -557,7 +572,13 @@ const readonlyText = computed(() => {
   return isNewScenario.value ? '只读 · 目标项目不可新建场景' : '只读 · 场景加载失败'
 })
 const readonlyTitle = computed(() => {
-  if (scenario.value) return '当前权限不可编辑此场景(可运行服务端版本、可另存为副本)'
+  if (scenario.value) {
+    // 整页禁用之后还能做什么,按位如实说(运行 / 另存为在编辑区之外)
+    const still: string[] = []
+    if (runAllowed.value) still.push('可运行服务端版本')
+    if (copyAllowed.value) still.push('可另存为副本')
+    return `当前权限不可编辑此场景,编辑区已整体禁用${still.length ? `(${still.join('、')})` : ''}`
+  }
   return isNewScenario.value
     ? '公共项目只读、项目已归档或无写权限 —— 请到有写权限的项目新建'
     : '场景详情加载失败,保持只读;请刷新重试'
@@ -1716,6 +1737,8 @@ async function onSaveAsScheme(body: Omit<SchemeV2, 'schemeId' | 'isDefault'>) {
   height: 100%;
   min-height: 0;
 }
+/* 只读态:编辑区整块淡化、不吃指针(连同 inert);滚轮落在它上面照常滚页面 */
+.body-split.is-readonly { opacity: 0.75; pointer-events: none; }
 .body-split.with-rail {
   grid-template-columns: minmax(0, 1fr) minmax(15rem, 18.75rem);
   /* 整体限宽 1280(c-page 上限)+16(间隔)+300(rail 上限)并居中:

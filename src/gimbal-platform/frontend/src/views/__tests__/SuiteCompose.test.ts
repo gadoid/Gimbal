@@ -3,9 +3,9 @@
  * 覆盖:空白画布自动弹 11 说明 +「从空白开始」关闭;首次拖入创建草稿
  * 并换 URL(同记录 alias,组件复用);连线推断(串联/环拒绝);完成编排
  * 命名转正(patchSuite clearDraft)→ 进管理页;两态可编辑位:已有对象按
- * 详情能力位 edit(edit=false 访问画布路由重定向到管理页;无能力位回包同样
- * 不放行),保存回包 edit=false 后不再落库;加载失败留在本页重试、不拿新草稿
- * 顶替;新建对象以首次落库成功为可编辑。
+ * 详情能力位 edit(edit=false 访问画布路由留在画布整页禁用并提示,出口到
+ * 管理页;无能力位回包同样不放行),保存回包 edit=false 后不再落库;加载失败
+ * 留在本页重试、不拿新草稿顶替;新建对象以首次落库成功为可编辑。
  * jsdom 无法模拟连线手势:addEdge 经 defineExpose 作为测试边界驱动。 */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
@@ -291,7 +291,7 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
     w.unmount()
   })
 
-  it('只读成员(edit=false)访问画布路由 → 重定向到管理页只读态;无能力位回包同样不放行', async () => {
+  it('只读成员(edit=false)访问画布路由 → 留在画布整页禁用并提示,出口到管理页;无能力位回包同样;改动画布的入口都不动', async () => {
     const cases: Partial<suitesApi.SuiteDetail>[] = [
       { visibility: 'public', capabilities: CAPS.readonlyMember },
       // 能力位缺失(旧回包)= 不可编辑(fail-closed)
@@ -306,8 +306,36 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
         global: { plugins: [router], stubs: { RouterLink: linkStub } },
       })
       await flushPromises()
-      expect(replace).toHaveBeenCalledWith('/suites/5')
+      // 授权体系切片 2c(方案 §5.6):此前直接重定向到管理页 —— 同一个只读
+      // 成员在这里、方案工作台、编排器有三种体验,现统一为整页禁用 + 提示
+      expect(replace).not.toHaveBeenCalled()
+      expect(router.currentRoute.value.path).toBe('/suites/5/compose')
+      const ro = w.find('[data-testid="suite-compose-readonly"]')
+      expect(ro.exists()).toBe(true)
+      expect(ro.text()).toContain('只读:当前权限不可修改这个场景集的结构')
+      expect(ro.find('[data-testid="suite-compose-ro-manage"]').attributes('href'))
+        .toBe('/suites/5')
+      // 整页禁用:画布 / 抽屉 / 检查器整块 inert;名称与「完成编排」不可用
+      expect(w.find('.scp-cols').attributes('inert')).toBeDefined()
+      expect(w.find('.scp-cols').classes()).toContain('is-readonly')
+      expect((w.find('[data-testid="suite-compose-name"]').element as HTMLInputElement).disabled).toBe(true)
+      expect((w.find('[data-testid="suite-compose-finish"]').element as HTMLButtonElement).disabled).toBe(true)
+      expect((w.find('[data-testid="suite-compose-tryrun"]').element as HTMLButtonElement).disabled).toBe(true)
+      // 结构照常渲染(只读可看)
+      expect(w.find('[data-testid="suite-compose-node-sc-a"]').exists()).toBe(true)
+      // 第二道守卫:jsdom 不执行 inert,直接驱动暴露的入口 —— 画布不动、不落库
+      const vm = w.vm as unknown as {
+        addEdge(a: string, b: string): void
+        addUnit(id: string, role: 'main'): Promise<void>
+      }
+      await vm.addUnit('sc-pay', 'main')
+      vm.addEdge('sc-b', 'sc-a')   // 若没拦住会走到成环判断并闪出提示
+      await flushPromises()
+      expect(w.find('[data-testid="suite-compose-node-sc-pay"]').exists()).toBe(false)
+      expect(w.find('[data-testid="suite-compose-cycle"]').exists()).toBe(false)
       expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
+      expect(suitesApi.patchSuite).not.toHaveBeenCalled()
+      expect(suitesApi.createSuite).not.toHaveBeenCalled()
       w.unmount()
       vi.restoreAllMocks()
     }

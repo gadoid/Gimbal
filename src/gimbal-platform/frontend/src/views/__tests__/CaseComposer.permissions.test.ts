@@ -129,8 +129,18 @@ describe('CaseComposer · 已有对象:能力位 edit 驱动(直达)', () => {
     expect(w.find('[data-testid="composer-readonly"]').text()).toContain('只读 · 可运行')
     expect(btnByText(w, '保存草稿')).toBeUndefined()
     expect(btnByText(w, '另存为')).toBeTruthy()          // copy=true → 可另存为副本
+    // 整页禁用(授权体系切片 2c,方案 §5.6):此前只挂一枚标签、输入照常可改,
+    // 保存时才拦;现在编辑区整块 inert,标签如实说还能做什么
+    expect(w.find('.body-split').attributes('inert')).toBeDefined()
+    expect(w.find('.body-split').classes()).toContain('is-readonly')
+    expect(w.find('[data-testid="composer-readonly"]').attributes('title'))
+      .toBe('当前权限不可编辑此场景,编辑区已整体禁用(可运行服务端版本、可另存为副本)')
+    // 顶栏「复制」「删除」读位(动线稿 B8:此前无门控):copy=true / delete=false
+    expect(w.find('[data-testid="composer-duplicate"]').exists()).toBe(true)
+    expect(w.find('[data-testid="composer-delete"]').exists()).toBe(false)
 
-    // 本地改动(过期开关)→ 防抖窗口过后不落库
+    // 本地改动(过期开关)→ 防抖窗口过后不落库(jsdom 不执行 inert,事件照发;
+    // 真实浏览器里这一下点到编辑区就被挡住了,这里钉的是第二道:保存入口的兜底)
     await w.find('button[role="switch"]').trigger('click')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(AUTOSAVE_MS * 2)
@@ -165,6 +175,11 @@ describe('CaseComposer · 已有对象:能力位 edit 驱动(直达)', () => {
     expect(w.find('[data-testid="composer-readonly"]').text()).toBe('只读')
     expect(btnByText(w, '保存草稿')).toBeUndefined()
     expect(btnByText(w, '另存为')).toBeUndefined()               // copy 缺位 = 不可
+    expect(w.find('[data-testid="composer-duplicate"]').exists()).toBe(false)   // 同上
+    expect(w.find('[data-testid="composer-delete"]').exists()).toBe(false)     // delete 缺位
+    expect(w.find('.body-split').attributes('inert')).toBeDefined()
+    expect(w.find('[data-testid="composer-readonly"]').attributes('title'))
+      .toBe('当前权限不可编辑此场景,编辑区已整体禁用')
     expect((w.find('header .primary-btn').element as HTMLButtonElement).disabled).toBe(true)
     expect(update).not.toHaveBeenCalled()
     w.unmount()
@@ -214,6 +229,10 @@ describe('CaseComposer · 已有对象:能力位 edit 驱动(直达)', () => {
     const w = await mountPage()
     expect(w.find('[data-testid="composer-readonly"]').exists()).toBe(false)
     expect(btnByText(w, '保存草稿')).toBeTruthy()
+    // 可编辑:编辑区不 inert;复制 / 删除两位都为真,入口都在
+    expect(w.find('.body-split').attributes('inert')).toBeUndefined()
+    expect(w.find('[data-testid="composer-duplicate"]').exists()).toBe(true)
+    expect(w.find('[data-testid="composer-delete"]').exists()).toBe(true)
     await w.find('button[role="switch"]').trigger('click')
     await vi.advanceTimersByTimeAsync(AUTOSAVE_MS)
     await flushPromises()

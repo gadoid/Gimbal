@@ -3,9 +3,10 @@
      拉到目标)、环拒绝(就地提示)、结构状态条(五条规则实时推断);
      右侧检查器复用 UnitSettings;「完成编排」命名转正并落管理页。
      规则:打开 /suites/new 不落库,首次拖入创建草稿并换 URL;
-     已有对象按详情能力位 edit 决定可否编辑(false 访问 /suites/:id/compose
-     重定向到管理页只读态);新建对象以首次落库成功(目标项目创建门在
-     POST /suites)为可编辑;加载失败保持不可编辑、不重定向。 -->
+     已有对象按详情能力位 edit 决定可否编辑(edit 为假或缺失 = 只读态:
+     留在画布整页禁用并提示,出口到管理页 —— 授权体系切片 2c 前是直接
+     重定向);新建对象以首次落库成功(目标项目创建门在 POST /suites)为
+     可编辑;加载失败保持不可编辑、不重定向。 -->
 <template>
   <div v-if="loaded" class="scp" data-testid="suite-compose">
     <!-- 加载失败:不可编辑、不重定向(不给假空态) -->
@@ -14,6 +15,11 @@
       <button type="button" data-testid="suite-compose-retry" @click="loadExisting()">重试</button>
       <RouterLink to="/suites">返回场景集</RouterLink>
     </div>
+    <!-- 只读态提示(与方案工作台、编排器同一口径:整页禁用并给提示) -->
+    <p v-if="readonly" class="scp-ro" role="status" data-testid="suite-compose-readonly">
+      只读:当前权限不可修改这个场景集的结构。
+      <RouterLink :to="`/suites/${suiteId}`" data-testid="suite-compose-ro-manage">去管理页查看</RouterLink>
+    </p>
     <!-- 页头:草稿名可改;试跑选中段 + 完成编排(原型 12/13) -->
     <header class="scp-head">
       <div class="scp-head-main">
@@ -25,6 +31,7 @@
             class="scp-name"
             aria-label="Suite 名称"
             data-testid="suite-compose-name"
+            :disabled="readonly"
             @change="onNameChange"
           />
           <span class="scp-save">{{ saveText }}</span>
@@ -35,7 +42,7 @@
           type="button"
           class="scp-ghost"
           data-testid="suite-compose-tryrun"
-          :disabled="!canTryRun"
+          :disabled="!canTryRun || readonly"
           :title="canTryRun ? '运行所选单元及其全部上游' : '先在画布选中一个单元'"
           @click="tryRunSelected"
         >试跑选中段</button>
@@ -43,13 +50,20 @@
           type="button"
           class="scp-primary"
           data-testid="suite-compose-finish"
-          :disabled="!mainIds.length"
+          :disabled="!mainIds.length || readonly"
           @click="openFinish"
         >完成编排</button>
       </div>
     </header>
 
-    <div class="scp-cols">
+    <!-- 只读态:画布 / 抽屉 / 检查器整块 inert(指针、键盘都进不去),
+         pointer-events 一并关掉 —— 滚轮落在它上面照常滚页面 -->
+    <div
+      class="scp-cols"
+      :class="{ 'is-readonly': readonly }"
+      :inert="readonly || undefined"
+      :aria-disabled="readonly || undefined"
+    >
       <!-- 左:场景抽屉(复用管理页组件) -->
       <ScenarioDrawer :member-ids="memberIdSet" @add="onDrawerAdd" />
 
@@ -366,6 +380,7 @@ const statsText = computed(() => {
 })
 
 const saveText = computed(() => {
+  if (readonly.value) return '只读'
   if (!suiteId.value) return '未保存 · 拖入第一个场景后自动创建草稿'
   if (saveState.value === 'saving') return '保存中…'
   if (saveState.value === 'dirty') return '未保存的改动…'
@@ -375,6 +390,21 @@ const saveText = computed(() => {
 const canTryRun = computed(() =>
   !!suiteId.value && selection.value?.kind === 'unit'
   && mainIds.value.includes(selection.value.id))
+
+/** 只读态(授权体系切片 2c;方案 §5.6「整页禁用并给提示」):已有对象、加载
+ *  成功、而能力位 edit 为假或缺失。此前直接重定向到管理页 —— 同一个只读
+ *  成员在这里、方案工作台、编排器有三种体验,现统一为原地禁用 + 提示。
+ *  新建对象在首次落库前 editable 也是假,但那不是只读(首次拖入即建草稿),
+ *  所以要看 suiteId。 */
+const readonly = computed(() =>
+  loaded.value && suiteId.value !== null && !editable.value && !loadFailed.value)
+
+/** 改动画布的入口在只读态一律不动。inert 是第一道(指针、键盘都进不去),
+ *  这里是第二道:结构说明弹层经 Teleport 渲染在画布之外,程序化调用
+ *  (defineExpose 的 addEdge)也绕得开它。 */
+function locked(): boolean {
+  return readonly.value
+}
 
 // ── 画布节点/边(computed 只读;坐标在 applyDetail/addUnit 一次性落位)──
 const layerMemo = ref<Record<string, number>>({})
@@ -458,7 +488,8 @@ onMounted(async () => {
   await loadExisting(routeId)
 })
 
-/** 已有对象:能力位 edit=false → 管理页只读态;加载失败 → 不可编辑、
+/** 已有对象:加载成功后能力位 edit 为假或缺失 = 只读态(留在画布整页禁用
+ *  并提示;授权体系切片 2c 前重定向到管理页);加载失败 → 不可编辑、
  *  不重定向(重试留在本页)。 */
 async function loadExisting(routeId: number | null = routeSuiteId()): Promise<void> {
   if (routeId === null) return
@@ -467,11 +498,7 @@ async function loadExisting(routeId: number | null = routeSuiteId()): Promise<vo
     const d = await getSuite(routeId)
     applyDetail(d)
     loaded.value = true
-    if (!editable.value) {
-      void router.replace(`/suites/${d.suiteId}`)
-      return
-    }
-    void loadFirstEditBanner()
+    if (editable.value) void loadFirstEditBanner()
   } catch {
     loadFailed.value = true
     loaded.value = true
@@ -670,6 +697,7 @@ async function addUnit(
     toast.error('Suite 尚未加载成功,无法编排;请先重试加载')
     return
   }
+  if (locked()) return
   if (!await ensureSuite()) return
   members.value = [...members.value, { scenarioId, role }]
   memberNames.value[scenarioId] = scenarioId
@@ -746,7 +774,7 @@ function flashCycle(msg: string): void {
 }
 
 function addEdge(producer: string, consumer: string): void {
-  if (producer === consumer) return
+  if (locked() || producer === consumer) return
   const bothUnit = mainIds.value.includes(producer) && mainIds.value.includes(consumer)
   if (bothUnit) {
     const cur = edges.value[consumer] || []
@@ -771,6 +799,7 @@ function onConnect(c: Connection): void {
 }
 
 function onDragStop(ev: NodeDragEvent): void {
+  if (locked()) return
   const id = String(ev.node.id)
   if (mainIds.value.includes(id)) {
     positions.value = { ...positions.value, [id]: { ...ev.node.position } }
@@ -800,7 +829,7 @@ const selEdgeText = computed(() => {
 })
 
 function removeSelectedEdge(): void {
-  if (selection.value?.kind !== 'edge') return
+  if (locked() || selection.value?.kind !== 'edge') return
   const raw = selection.value.id.replace(/^slot:/, '')
   if (selection.value.id.startsWith('slot:')) {
     slotEdges.value = slotEdges.value.filter((k) => k !== raw)
@@ -815,6 +844,7 @@ function removeSelectedEdge(): void {
 }
 
 function removeMember(sid: string): void {
+  if (locked()) return
   members.value = members.value.filter((m) => m.scenarioId !== sid)
   const next: Record<string, string[]> = {}
   for (const [c, ps] of Object.entries(edges.value)) {
@@ -881,7 +911,7 @@ watch(selection, (sel) => {
   if (sel?.kind === 'unit') refDraft.value = units.value[sel.id]?.ref || sel.id
 })
 function onRefChange(): void {
-  if (selection.value?.kind !== 'unit') return
+  if (locked() || selection.value?.kind !== 'unit') return
   const v = refDraft.value.trim()
   const sid = selection.value.id
   const cur = units.value[sid] || {}
@@ -896,6 +926,7 @@ const needsText = computed(() => {
 })
 
 function onUnitPatch(sid: string, patch: Partial<SuiteUnitConfig>): void {
+  if (locked()) return
   units.value = {
     ...units.value,
     [sid]: { ...(units.value[sid] || {}), ...patch },
@@ -907,6 +938,7 @@ function onUnitPatch(sid: string, patch: Partial<SuiteUnitConfig>): void {
 let slotSeq = 0
 function placeSkeleton(mode: string): void {
   guideOpen.value = false
+  if (locked()) return
   slots.value = []
   slotEdges.value = []
   const mk = (label: string, x: number, y: number) =>
@@ -935,6 +967,7 @@ function placeSkeleton(mode: string): void {
 }
 
 function removeSlot(id: string): void {
+  if (locked()) return
   slots.value = slots.value.filter((s) => s.id !== id)
   slotEdges.value = slotEdges.value.filter((k) => !k.startsWith(`${id}->`) && !k.endsWith(`->${id}`))
 }
@@ -947,7 +980,7 @@ function rememberGuideOff(): void {
 async function tryRunSelected(): Promise<void> {
   const sel = selection.value
   const id = suiteId.value
-  if (!id || sel?.kind !== 'unit') return
+  if (!id || locked() || sel?.kind !== 'unit') return
   const ref = refOf(sel.id)
   try {
     const r = await runSuite(id, { only: [ref] })
@@ -975,7 +1008,7 @@ const finishCheckErr = ref(0)
 const finishing = ref(false)
 
 async function openFinish(): Promise<void> {
-  if (!suiteId.value) return
+  if (!suiteId.value || locked()) return
   if (saveState.value === 'dirty') await save()
   finishName.value = name.value
   finishDesc.value = description.value
@@ -1112,6 +1145,13 @@ defineExpose({ addEdge, addUnit })
 .scp-cols {
   display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: stretch;
 }
+/* 只读态:画布 / 抽屉 / 检查器整块淡化、不吃指针(连同 inert);
+   滚轮落在它上面照常滚页面 */
+.scp-cols.is-readonly { opacity: 0.75; pointer-events: none; }
+.scp-ro {
+  margin: 0 0 0.75rem; font-size: 0.8125rem; color: var(--color-text-secondary);
+}
+.scp-ro a { color: var(--sl-accent); }
 .scp-center { flex: 999 1 40rem; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 .scp-rail {
   flex: 1 1 16.25rem; max-width: 20rem; border: 1px solid var(--color-border-tertiary); border-radius: 0.625rem;
