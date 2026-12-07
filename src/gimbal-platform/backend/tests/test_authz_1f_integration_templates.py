@@ -8,7 +8,8 @@
 网格(``test_authz_gates_grid.py`` 的 tp_* / tpp_*)钉的是 HTTP 层逐格等于
 表 C;这里钉网格里放不进去的几样:只读的属主、被移出项目的属主、令牌面
 (行事实「注册令牌」叠在负责人的项目资格之上)、「只解绑」在归档项目上的
-收缩通道、``canManage`` 投影与门一致。
+收缩通道、行能力位 ``edit`` 与门一致(管理权的旧投影 ``canManage`` 随第 2 期
+切片 2c ⑥ 退役,三个面都不再下发)。
 """
 from __future__ import annotations
 
@@ -455,9 +456,11 @@ async def test_token_cannot_turn_a_platform_template_private(client):
     ("writer", True, False),      # 只读的属主(D4:切换前 True)
     ("pad", True, True),          # 属主降成只读,不影响别的可写角色
 ])
-async def test_can_manage_projection_agrees_with_the_gate(client, who, demote, want):
-    """列表 / 详情 / 卡片的 canManage 与门同一口径(权限步 + 公共库的行级
-    那一段;不看生命周期,与改面切换前一致)。"""
+async def test_edit_capability_agrees_with_the_gate(client, who, demote, want):
+    """列表 / 详情的行能力位 ``edit`` 与门同一口径(权限步 + 公共库的行级
+    那一段;项目活跃时与改面之前的旧投影取值一致)。管理权的旧投影
+    ``canManage``(不看生命周期的那一位)随授权体系切片 2c ⑥ 退役:详情、
+    列表、卡片三个面都不再下发,前端只读行能力位。"""
     pid, headers, tid = await _project_with_template(
         client, f"pj-{who[:3]}-{'d' if demote else 'w'}", owner="writer")
     if demote:
@@ -471,13 +474,22 @@ async def test_can_manage_projection_agrees_with_the_gate(client, who, demote, w
                               json={"ids": [f"fn:{tid}"]})
 
     assert detail.status_code == 200, detail.text
-    assert detail.json()["canManage"] is want
-    assert [it["canManage"] for it in listed.json()["items"] if it["id"] == tid] == [want]
-    assert [it["canManage"] for it in cards.json()["items"]
-            if it["id"] == f"fn:{tid}"] == [want]
+    assert "canManage" not in detail.json()
+    assert detail.json()["capabilities"]["edit"] is want
+    rows = [it for it in listed.json()["items"] if it["id"] == tid]
+    assert [it["capabilities"]["edit"] for it in rows] == [want]
+    assert all("canManage" not in it for it in listed.json()["items"])
+    card_rows = [it for it in cards.json()["items"] if it["id"] == f"fn:{tid}"]
+    assert len(card_rows) == 1 and "canManage" not in card_rows[0]
+    # 「与门一致」按字面验:改模板的那扇门对同一个主体给出同样的结论
+    gate = await client.patch(f"/api/integration/tasks/{tid}",
+                              headers=headers[who], json={"name": "改一下"})
+    assert gate.status_code == (200 if want else 403), gate.text
 
 
-async def test_can_manage_projection_in_the_public_library(client):
+async def test_edit_capability_in_the_public_library(client):
+    """公共库整格交给行级:现任维护者能改自己的(平台)模板;平台 admin 对
+    没有平台标记的行不命中,对平台模板命中(表 B 谓词 platform_admin)。"""
     await role_headers(client, _MNT)
     mnt = await role_headers(client, _MNT)
     ops = await role_headers(client, "if1_pj_pub_ops", role="admin")
@@ -486,7 +498,9 @@ async def test_can_manage_projection_in_the_public_library(client):
 
     async def flag(headers: dict, tid: int) -> bool:
         listed = await client.get("/api/integration/tasks", headers=headers)
-        return next(it["canManage"] for it in listed.json()["items"] if it["id"] == tid)
+        row = next(it for it in listed.json()["items"] if it["id"] == tid)
+        assert "canManage" not in row            # 旧投影退役(切片 2c ⑥)
+        return row["capabilities"]["edit"]
 
     assert await flag(mnt, plain) and await flag(mnt, plat)
     assert not await flag(ops, plain) and await flag(ops, plat)

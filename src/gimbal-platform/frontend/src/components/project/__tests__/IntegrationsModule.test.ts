@@ -90,7 +90,6 @@ function taskOf(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTas
     name: '每日冒烟',
     ownerId: 1,
     mine: true,
-    canManage: true,
     capabilities: MANAGER,
     visibility: 'public',
     projectId: 7,
@@ -242,7 +241,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
 
   it('Public:创建 / 执行 / 模板管理全无;公共模板禁订阅,只给历史遗留的订阅留「退订」', async () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
-      taskOf({ canManage: false, capabilities: OFF, subscribed: false, instance: null }),
+      taskOf({ capabilities: OFF, subscribed: false, instance: null }),
     ])
     const ctx = ctxOf({
       kind: 'public',
@@ -259,7 +258,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
 
     // 历史遗留的本人订阅:持有人退得掉(出口裁定 5)
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
-      taskOf({ canManage: false, capabilities: { ...OFF, unsubscribe: true } }),
+      taskOf({ capabilities: { ...OFF, unsubscribe: true } }),
     ])
     w = (await mountModule(ctx)).w
     expect(w.find('[data-testid="prj-task-unsub-42"]').exists()).toBe(true)
@@ -339,7 +338,6 @@ describe('IntegrationsModule — 项目集成任务', () => {
   it('订阅者可暂停或退订自己的实例,无需项目写权', async () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
       taskOf({
-        canManage: false,
         capabilities: SUBSCRIBER,
         instance: { ...taskOf().instance!, state: 'paused', pausedReason: 'manual' },
       }),
@@ -362,7 +360,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
 
   it('项目用户只读 + 执行:无创建/删除,可执行已有订阅任务', async () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
-      taskOf({ canManage: false, capabilities: SUBSCRIBER }),
+      taskOf({ capabilities: SUBSCRIBER }),
     ])
     const { w } = await mountModule(ctxOf({
       effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': true },
@@ -379,7 +377,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
       // 管理者自己的模板,但本人没有订阅行
       taskOf({ capabilities: { ...MANAGER, run: false, pause: false, unsubscribe: false, resume: false }, subscribed: false, instance: null }),
       // 只读成员的本人订阅(非管理者)
-      taskOf({ id: 43, name: '他人任务', canManage: false, capabilities: SUBSCRIBER }),
+      taskOf({ id: 43, name: '他人任务', capabilities: SUBSCRIBER }),
     ])
     const { w } = await mountModule(ctxOf({
       effectivePermissions: { 'project.read': true, 'integration.create': true, 'integration.manage': true, 'execute': true },

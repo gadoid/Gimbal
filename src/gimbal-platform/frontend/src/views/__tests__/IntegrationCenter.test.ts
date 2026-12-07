@@ -30,7 +30,6 @@ function mkTask(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTas
     name: '下单服务保活',
     ownerId: 1,
     mine: true,
-    canManage: true,
     visibility: 'public',
     projectId: 7,
     targetType: 'scenario',

@@ -161,7 +161,7 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
   it('复核 §3.1 scope_denied 门面(C1 退役后口径:场景非公共):出「启动」;token_revoked 无门面', async () => {
     vi.mocked(api.resumeMySubscription).mockResolvedValue({ } as never)
     const a = mountCard({
-      state: 'paused', pausedReason: 'scope_denied', canManage: true,
+      state: 'paused', pausedReason: 'scope_denied',
     }, await mkRouter())
     await flushPromises()
     expect(a.find('[data-testid="fn-card-fn:9-gate"]').text())
@@ -191,7 +191,7 @@ describe('FunctionCard — 个人侧订阅/自管面(W2/W3)', () => {
   it('H3 holder_inactive 门面:账号停用期间暂停 → 出「启动」,不说「已由你暂停」', async () => {
     vi.mocked(api.resumeMySubscription).mockResolvedValue({ } as never)
     const w = mountCard({
-      state: 'paused', pausedReason: 'holder_inactive', canManage: true,
+      state: 'paused', pausedReason: 'holder_inactive',
     }, await mkRouter())
     await flushPromises()
     const gate = w.find('[data-testid="fn-card-fn:9-gate"]')

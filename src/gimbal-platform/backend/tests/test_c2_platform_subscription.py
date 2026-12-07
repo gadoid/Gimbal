@@ -233,8 +233,9 @@ class TestPlatformTemplateSubscription:
 class TestPlatformTemplateMaintenance:
     async def test_admin_maintains_user_cannot(
             self, client: AsyncClient, plate_mock: PlateMock):
-        """Admin+(ops.write)可改/删平台模板;普通用户 403;canManage
-        随之下发。平台模板恒公共:转私有 409。"""
+        """Admin+(ops.write)可改/删平台模板;普通用户 403;行能力位 ``edit``
+        随之下发(管理权的旧投影 ``canManage`` 随授权体系切片 2c ⑥ 退役)。
+        平台模板恒公共:转私有 409。"""
         from tests.helpers import role_headers
 
         tid, _ = await _mk_platform_template(client, plate_mock,
@@ -250,10 +251,11 @@ class TestPlatformTemplateMaintenance:
             ppid = await _ppid(s)
         r = await client.get(f"/api/projects/{ppid}/integration-tasks/{tid}",
                              headers=h_user)
-        assert r.status_code == 200 and r.json()["canManage"] is False
+        assert r.status_code == 200 and "canManage" not in r.json()
+        assert r.json()["capabilities"]["edit"] is False
         r = await client.get(f"/api/projects/{ppid}/integration-tasks/{tid}",
                              headers=h_adm)
-        assert r.status_code == 200 and r.json()["canManage"] is True
+        assert r.status_code == 200 and r.json()["capabilities"]["edit"] is True
 
         r = await client.patch(f"/api/integration/tasks/{tid}",
                                headers=h_user,
@@ -272,7 +274,7 @@ class TestPlatformTemplateMaintenance:
 
         r = await client.post("/api/integration/cards", headers=h_adm,
                               json={"ids": [f"fn:{tid}"]})
-        assert r.json()["items"][0]["canManage"] is True
+        assert "canManage" not in r.json()["items"][0]   # 旧投影退役(切片 2c ⑥)
 
         r = await client.delete(f"/api/integration/tasks/{tid}",
                                 headers=h_user)

@@ -58,7 +58,6 @@ function mkTask(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTas
     name: '物流轨迹同步',
     ownerId: 5,
     mine: true,
-    canManage: true,
     capabilities: MANAGER,
     visibility: 'public',
     projectId: 3,
@@ -178,7 +177,7 @@ describe('IntegrationDetail — 项目集成详情', () => {
     }))
     // 公共模板不可直跑、不可订阅(AC-50)→ 这几位的类型开关关着,入口同样收起
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
-      canManage: false, capabilities: OFF, subscribed: false,
+      capabilities: OFF, subscribed: false,
     }))
     const { w } = await mountPage()
     expect(w.text()).toContain('物流轨迹同步')
@@ -213,7 +212,7 @@ describe('IntegrationDetail — 项目集成详情', () => {
       effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': true },
     }))
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
-      canManage: false, tokenId: null, tokenName: null, capabilities: SUBSCRIBER,
+      tokenId: null, tokenName: null, capabilities: SUBSCRIBER,
       instance: { ...mkTask().instance!, state: 'paused', pausedReason: 'manual' },
     }))
     vi.mocked(api.resumeMySubscription).mockResolvedValue(mkTask())

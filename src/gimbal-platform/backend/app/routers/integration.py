@@ -22,7 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz.gates import (
     lock_project_write,
-    permits,
     require_project,
     require_project_write,
 )
@@ -77,22 +76,6 @@ def _tpl_frozen(project_status: str) -> HTTPException:
         "project_not_active",
         f"项目状态为 {project_status},归档起禁止修改或删除集成模板(§13.1)",
         409)
-
-
-async def _may_manage(db, user, tpl: IntegrationTask) -> bool:
-    """有没有模板管理权的布尔形态(列表 / 详情 / 卡片的 ``canManage`` 投影):
-    权限步(表 C ``integration.manage``)会放行,且公共库的行级那一段成立。
-    不看生命周期 —— 归档项目上改、删按钮照旧显示,请求由门回 409。冻结留到
-    第 2 期 2b 接行能力位时一并做:这个位在前端同时是「管理者 / 订阅者」的
-    分支依据(订阅、暂停、启动的入口靠它分流),单改会把分支一起改掉。"""
-    if tpl.project_id is None:
-        return False
-    proj = await db.get(Project, tpl.project_id)
-    if proj is None or not await permits(
-            db, user, proj, "integration.manage", row_ok=True):
-        return False
-    return proj.kind != Project.KIND_PUBLIC or await can(
-        db, user, "integration_template", "write", tpl)
 
 
 async def _require_manage(
@@ -250,7 +233,6 @@ def _tpl_out(db_tpl: IntegrationTask, sub: IntegrationSubscription | None,
         "name": db_tpl.name,
         "ownerId": db_tpl.owner_id,
         "mine": db_tpl.owner_id == current.id,
-        # canManage 是管理权投影,由 _tpl_out_full 按表 C 算(_may_manage)
         "visibility": ("public" if db_tpl.project_id is not None else "private"),
         # S7.0 三区:普通项目模板与公共模板在 visibility 里同为 "public",
         # projectId 让前端区分所属项目(项目页签徽标)
@@ -332,7 +314,8 @@ async def _tpl_out_full(
     token = await db.get(AccessToken, tpl.token_id) if tpl.token_id else None
     out = _tpl_out(tpl, sub, user, token=token,
                    auth_aliases=aliases, subscribed=subscribed)
-    out["canManage"] = await _may_manage(db, user, tpl)
+    # 管理权的旧投影 canManage 随授权体系切片 2c ⑥ 退役:前端的行动作
+    # (改 / 删 / 解绑 / 订阅 …)一律读下面的行能力位,与各端点的门同一次登记。
     if capabilities is None:
         from ..services import row_caps
 
@@ -2010,7 +1993,6 @@ async def cards(body: CardsIn, user: CurrentUser, db: DbSession) -> dict:
             "cronText": describe_cron(
                 sub.trigger_cron if sub is not None else tpl.trigger_cron),
             "stale": stale,
-            "canManage": await _may_manage(db, user, tpl),
             "authAliases": card_aliases,
             "missingCredentials": card_missing,
             "outputs": card_outputs,

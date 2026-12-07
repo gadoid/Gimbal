@@ -36,11 +36,9 @@ export interface IntegrationTaskItem {
   name: string
   ownerId: number
   mine: boolean
-  /** 旧投影:当前用户管得了这枚模板。授权体系切片 2c 起前端的行动作改读
-   *  `capabilities`,不再读它(后端暂留,随工作台功能卡一并处置)。 */
-  canManage: boolean
   /** 行能力位(授权体系切片 2b ⑤起下发):前端据此显隐行内动作,不按
-   *  canManage / subscribed 自推 */
+   *  属主 / 订阅状态自推。管理权的旧投影 canManage 随切片 2c ⑥ 在前后端
+   *  一并退役(详情 / 列表 / 卡片三个面都不再下发)。 */
   capabilities?: IntegrationTaskCapabilities
   visibility: string
   /** S7.0:所属项目 id(public = 公共项目 / 普通项目;null = 私有) */
@@ -94,9 +92,6 @@ export interface FunctionCardData {
   pausedReason?: string
   /** W4:连续失败计数(fail_streak 暂停门面显示「N 次」) */
   failStreak?: number
-  /** W4:当前用户可管理该模板(owner;平台模式含 admin)—— 平台卡
-   * fail_streak/manual 门面的「启动」仅对管理者渲染 */
-  canManage?: boolean
   /** W0b④/W3:缺失别名全集(角标跳转「我的凭证」定位用) */
   missingCredentials?: string[]
 }
