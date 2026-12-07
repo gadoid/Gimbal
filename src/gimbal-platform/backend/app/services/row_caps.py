@@ -54,6 +54,10 @@ _FACT_READERS: dict[str, dict[str, Callable[[Subject, Any, Any], bool]]] = {
         "row_owner": lambda _s, user, row: is_row_owner(user, row),
         "has_original": lambda _s, _u, row: row.forked_from_id is not None,
     },
+    "project_token": {
+        "unrevoked": lambda _s, _u, row: row.revoked_at is None,
+        "pending_holder_self": lambda s, _u, row: row.holder_pending_id == s.id,
+    },
 }
 
 
@@ -170,6 +174,8 @@ _ROW_TYPES: dict[str, RowType] = {
     "suite": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id,
         load=lambda db, s, rows: _load_public_copies(db, s, rows, obj_type="suite")),
+    "project_token": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
 }
 
 

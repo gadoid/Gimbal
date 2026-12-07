@@ -113,7 +113,9 @@ ROW_FEATURE_BOUND: dict[str, str] = {
 # 的每一位都随该模块在容器上的开关(``None`` 不适用按关闭算),没有逐位的
 # 收窄,所以不在这里再抄一份逐位字典 —— 位名登记在 ``app.authz.row_rules``,
 # 两边的类型集合由守卫对拍(tests/test_authz_row_rules)。
-ROW_TYPE_SWITCH: dict[str, str] = {}
+ROW_TYPE_SWITCH: dict[str, str] = {
+    "project_token": "project_token",         # 仅普通项目
+}
 
 #: 三类容器(与表 C 的格一一对应)
 PROJECT_KINDS: tuple[str, ...] = (

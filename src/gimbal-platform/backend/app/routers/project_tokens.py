@@ -29,6 +29,11 @@ Endpoints(前缀 ``/projects/{project_id}/tokens``)。门走统一门
 - 换绑(发起) ── ``token.manage``:目标 = 发起人 → 立即生效;否则待目标
   确认(M4)
 
+列表与详情每枚下发 ``capabilities``(授权体系切片 2b,登记在
+``authz/row_rules`` 的 ``project_token``):位 = 上界非拒绝 ∧ 行级授权条件
+(未吊销 / 待接任本人)∧ 生命周期,与各端点的门同一次登记。签发与换绑时
+「负责人须是现任项目管理员」读表 D(授予物「项目令牌负责人」)。
+
 写面另记审计 ``project.token.write``(资源 = 项目;detail = op / 令牌 id)。
 """
 from __future__ import annotations
@@ -44,6 +49,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz.gates import require_project, require_project_write
+from ..authz.grants import ASSIGN, TOKEN_HOLDER, TargetFacts, grant_permits
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.access_token import AccessToken
@@ -129,6 +135,14 @@ async def _is_project_admin(db: AsyncSession, project_id: int,
     return role == ProjectMember.ROLE_ADMIN
 
 
+async def _holder_assignable(db: AsyncSession, project_id: int,
+                             user_id: int) -> bool:
+    """这位能不能被指定为负责人:表 D「项目令牌负责人 · 指定」的授予资格
+    (现任项目管理员)。签发与发起换绑两条路都从这里判。"""
+    return grant_permits(TOKEN_HOLDER, ASSIGN, TargetFacts(
+        project_admin=await _is_project_admin(db, project_id, user_id)))
+
+
 async def _labels(db: AsyncSession, ids: set) -> dict[int, str]:
     ids = {i for i in ids if i is not None}
     if not ids:
@@ -181,13 +195,17 @@ async def list_project_tokens(
     tasks = await pt._task_counts(db, ids)
     labels = await _labels(db, {r.principal_id for r in rows}
                            | {r.holder_pending_id for r in rows})
+    from ..services import row_caps
+
+    caps = await row_caps.attach(db, user, rows, "project_token")
     items = []
     for r in rows:
         items.append({
             **pt._token_out(
                 r, scope=scopes.get(r.id, {"aliases": 0, "auths": 0}),
                 tasks=tasks.get(r.id, {"total": 0, "unsatisfied": 0})),
-            **await _holder_fields(db, r, labels)})
+            **await _holder_fields(db, r, labels),
+            "capabilities": caps[r.id].capabilities})
     used = sum(1 for r in rows if r.revoked_at is None)
     return {"items": items,
             "quota": {"used": used, "limit": at.TOKEN_LIMIT}}
@@ -230,7 +248,7 @@ async def create_project_token(
 ) -> dict:
     proj = await _manage_gate_write(db, user, project_id, "token.manage")
     principal_id = body.principalId or user.id
-    if not await _is_project_admin(db, proj.id, principal_id):
+    if not await _holder_assignable(db, proj.id, principal_id):
         raise _bad("holder_not_project_admin",
                    "负责人必须是本项目的项目管理员", 422)
     secret_plain: str | None = None
@@ -297,7 +315,11 @@ async def get_project_token(
     labels = await _labels(db, {tok.principal_id, tok.holder_pending_id})
     out.pop("ownerId", None)
     out.pop("ownerName", None)
-    return {**out, **await _holder_fields(db, tok, labels)}
+    from ..services import row_caps
+
+    caps = await row_caps.for_row(db, user, "project_token", tok)
+    return {**out, **await _holder_fields(db, tok, labels),
+            "capabilities": caps.capabilities}
 
 
 @router.post("/{tid}/renew")
@@ -439,7 +461,7 @@ async def rebind_holder(
     tok = await _get_ptoken(db, proj, tid)
     if tok.revoked_at is not None:
         raise _bad(at.ERR_TOKEN_REVOKED, "令牌已吊销(终态只读)", 409)
-    if not await _is_project_admin(db, proj.id, body.userId):
+    if not await _holder_assignable(db, proj.id, body.userId):
         raise _bad("holder_not_project_admin",
                    "负责人必须是本项目的项目管理员", 422)
     link = f"/projects/{proj.id}?tab=tokens"

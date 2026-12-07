@@ -56,6 +56,9 @@ ROW_FACTS: dict[str, str] = {
     "has_original": "公共行有原件(forked_from_id 非空)",
     "registered_token": "行由主体的这枚令牌注册(行的 token_id 等于主体的 "
                         "token_id;已软删的行不算)",
+    "unrevoked": "令牌未吊销(revoked_at 为空)",
+    "pending_holder_self": "主体是这枚项目令牌的待接任负责人"
+                           "(holder_pending_id 等于主体 id)",
 }
 
 #: 对着行区分主体的行事实(方案 §3.6 行事实清单:属主、令牌、发起人、持有人、
@@ -64,6 +67,7 @@ ROW_FACTS: dict[str, str] = {
 SUBJECT_FACTS: frozenset[str] = frozenset({
     "row_owner",
     "registered_token",
+    "pending_holder_self",
 })
 
 #: 行级授权条件:嵌套元组,首项是来源(``table_b`` / ``fact`` / ``and`` /
@@ -151,6 +155,23 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "unpublish":      RowRule("content.unpublish", _UNPUBLISH),
         "transfer":       RowRule("content.transfer", table_b("transfer")),
         "delete":         RowRule("content.delete", table_b("delete")),
+    },
+    # 项目令牌(方案 §4.6):签发类是扩张、吊销是收缩、接任是扩张、拒绝是收缩,
+    # 生命周期各读上界那个键的档。行条件里的「未吊销」是方案点名并进位的状态
+    # (已吊销的行上这些动作都没有对象);「待接任本人」是行级管辖的资格本身。
+    # 接任的上界必须是 token.hold(现任项目管理员),不能写成「待确认负责人
+    # 本人」—— 后者是行事实,没有这一层上界,被邀请后遭降级的人也能接任。
+    "project_token": {
+        "renew":        RowRule("token.manage", fact("unrevoked")),
+        "regenerate":   RowRule("token.manage", fact("unrevoked")),
+        "rescope":      RowRule("token.manage", fact("unrevoked")),
+        "setCallback":  RowRule("token.manage", fact("unrevoked")),
+        "rotateSecret": RowRule("token.manage", fact("unrevoked")),
+        "rebind":       RowRule("token.manage", fact("unrevoked")),
+        "revoke":       RowRule("token.revoke", fact("unrevoked")),
+        "accept":       RowRule("token.hold",
+                                both(fact("pending_holder_self"), fact("unrevoked"))),
+        "decline":      RowRule("token.holder.decline", fact("pending_holder_self")),
     },
     "suite": {
         "edit":       RowRule("content.write", table_b("write")),

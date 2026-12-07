@@ -178,6 +178,18 @@ row_rules:
     unpublish:      {bound: content.unpublish, row: [by_side, [and, [fact, has_original], [table_b, unpublish]], [and, [fact, has_public_copy], [table_b, publish]]]}
     transfer:       {bound: content.transfer, row: [table_b, transfer]}
     delete:         {bound: content.delete, row: [table_b, delete]}
+  # 项目令牌(方案 §4.6,切片 2b):九个位。签发类与换绑是扩张、吊销是收缩、
+  # 接任是扩张、拒绝是收缩,生命周期各读上界那个键的档。
+  project_token:
+    renew:        {bound: token.manage,         row: [fact, unrevoked]}
+    regenerate:   {bound: token.manage,         row: [fact, unrevoked]}
+    rescope:      {bound: token.manage,         row: [fact, unrevoked]}
+    setCallback:  {bound: token.manage,         row: [fact, unrevoked]}
+    rotateSecret: {bound: token.manage,         row: [fact, unrevoked]}
+    rebind:       {bound: token.manage,         row: [fact, unrevoked]}
+    revoke:       {bound: token.revoke,         row: [fact, unrevoked]}
+    accept:       {bound: token.hold,           row: [and, [fact, pending_holder_self], [fact, unrevoked]]}
+    decline:      {bound: token.holder.decline, row: [fact, pending_holder_self]}
   suite:
     edit:       {bound: content.write, row: [table_b, write]}
     run:        {bound: execute, row: [table_b, run]}
@@ -198,11 +210,17 @@ row_rules:
 # 操作之后项目是否仍有有效管理员(valid_admin_remains)。
 # leave(自助退出,D9)是方案成稿后补的一行:授予人换成成员本人(上界
 # member.leave),约束沿用移除的末位保护。
-# 本段只登记项目角色这一种授予物 —— 平台角色随切片 2d、项目令牌负责人与公共
-# 行维护者随切片 2b 登记(一行登记就得有读它的端点)。
+# 切片 2b 补两种不授角色、只授「某个位置」的授予物(登记的是目标须满足的
+# 条件,由各自的端点读):项目令牌负责人(签发 / 发起换绑时指定的负责人须是
+# 现任项目管理员)、公共行维护者(受让人须在职、非系统、非现任)。平台角色随
+# 切片 2d 登记(一行登记就得有读它的端点)。
 table_d:
   project_role:
     add:    {grantor: member.manage, roles: [admin, member, user], grant_if: [target_employed], revoke_if: []}
     change: {grantor: member.manage, roles: [admin, member, user], grant_if: [], revoke_if: [valid_admin_remains]}
     remove: {grantor: member.manage, roles: [],                   grant_if: [], revoke_if: [valid_admin_remains]}
     leave:  {grantor: member.leave,  roles: [],                   grant_if: [], revoke_if: [valid_admin_remains]}
+  token_holder:
+    assign: {grantor: token.manage,     roles: [], grant_if: [target_project_admin], revoke_if: []}
+  public_maintainer:
+    assign: {grantor: content.transfer, roles: [], grant_if: [target_employed, target_not_current], revoke_if: []}

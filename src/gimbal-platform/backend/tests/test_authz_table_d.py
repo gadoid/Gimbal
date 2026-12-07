@@ -40,13 +40,53 @@ def test_registry_matches_hand_transcribed_snapshot():
         assert tuple(row["revoke_if"]) == rule.revoke_if, (kind, action)
 
 
-def test_table_d_holds_the_four_project_role_rows_and_nothing_else():
-    """本切片只登记项目角色一种授予物、四个动作(方案 §3.7 的三行 + D9 的
-    自助退出)。平台角色(2d)、项目令牌负责人与公共行维护者(2b)随各自的
-    切片登记 —— 多登记一行就得有读它的端点。"""
+def test_table_d_holds_the_four_project_role_rows_and_the_two_positions():
+    """项目角色四个动作(方案 §3.7 的三行 + D9 的自助退出,切片 2a),加切片
+    2b 的两种「只授某个位置」的授予物。平台角色(2d)随切片登记 —— 多登记
+    一行就得有读它的端点。"""
     assert set(G.TABLE_D) == {
         (G.PROJECT_ROLE, G.ADD), (G.PROJECT_ROLE, G.CHANGE),
-        (G.PROJECT_ROLE, G.REMOVE), (G.PROJECT_ROLE, G.LEAVE)}
+        (G.PROJECT_ROLE, G.REMOVE), (G.PROJECT_ROLE, G.LEAVE),
+        (G.TOKEN_HOLDER, G.ASSIGN), (G.PUBLIC_MAINTAINER, G.ASSIGN)}
+
+
+def test_the_two_positions_grant_no_role_and_qualify_the_target():
+    """两种「位置」授予物不授角色,只登记目标须满足的条件(方案 §3.7):
+    项目令牌负责人 = 现任项目管理员;公共行维护者 = 在职 ∧ 非系统 ∧ 非现任。
+    发起 / 转移那一侧的资格不在这里 —— 是各自端点的门(表 C 的键)。"""
+    holder = G.rule(G.TOKEN_HOLDER, G.ASSIGN)
+    maintainer = G.rule(G.PUBLIC_MAINTAINER, G.ASSIGN)
+    assert holder.roles == () and maintainer.roles == ()
+    assert holder.grantor == "token.manage"
+    assert holder.grant_if == ("target_project_admin",) and holder.revoke_if == ()
+    # 「现任维护者,或持公共治理资格」= content.transfer 公共库格的 row ∨ pa
+    assert maintainer.grantor == "content.transfer"
+    assert maintainer.grant_if == ("target_employed", "target_not_current")
+    assert maintainer.revoke_if == ()
+
+
+def test_target_facts_fail_closed_and_follow_the_registered_conditions():
+    """目标侧的事实没给就是 None,条件按不成立算(默认拒绝);给了确凿值
+    才按值判。负责人只看「是不是项目管理员」,受让人三个条件都要。"""
+    admin = G.TargetFacts(project_admin=True)
+    writer = G.TargetFacts(project_admin=False)
+    assert G.grant_permits(G.TOKEN_HOLDER, G.ASSIGN, admin) is True
+    assert G.grant_permits(G.TOKEN_HOLDER, G.ASSIGN, writer) is False
+    assert G.grant_permits(G.TOKEN_HOLDER, G.ASSIGN, G.TargetFacts()) is False
+
+    def maintainer(*, employed=True, current=False):
+        return G.TargetFacts(employed=employed, current=current)
+
+    assert G.grant_permits(G.PUBLIC_MAINTAINER, G.ASSIGN, maintainer()) is True
+    # 三种不合格的受让人:已停用 / 系统账号(都算不在职)、现任维护者
+    assert G.grant_permits(
+        G.PUBLIC_MAINTAINER, G.ASSIGN, maintainer(employed=False)) is False
+    assert G.grant_permits(
+        G.PUBLIC_MAINTAINER, G.ASSIGN, maintainer(current=True)) is False
+    # 没查在职就当不合格
+    assert G.grant_permits(G.PUBLIC_MAINTAINER, G.ASSIGN, G.TargetFacts()) is False
+    assert G.grant_permits(G.PUBLIC_MAINTAINER, G.ASSIGN,
+                           G.TargetFacts(employed=True)) is False   # 现任没查
 
 
 def test_roles_come_from_the_model_constants_in_the_authoritative_order():

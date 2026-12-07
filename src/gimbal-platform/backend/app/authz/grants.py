@@ -18,8 +18,10 @@
 **改一格就是一次产品决定**:先改方案 §3.7 的表并评审,再同步这里与
 ``tests/authz_expected.yaml`` 的 ``table_d`` 段,两边对拍不一致即红。
 
-本切片只登记项目角色一种授予物。方案 §3.7 的另外三种 —— 平台角色(2d)、
-项目令牌负责人与公共行维护者(2b)—— 随各自的切片登记:一行登记就得有读
+登记范围:项目角色四种动作(切片 2a);项目令牌负责人、公共行维护者各一行
+(切片 2b)—— 这两种不授角色,只授「某个位置」,表里登记的是**目标须满足的
+条件**(签发 / 换绑时指定的负责人须是现任项目管理员;公共模板的受让人须在职、
+非系统、非现任维护者),由各自的端点读。平台角色随 2d 登记:一行登记就得有读
 它的端点和一致性用例,先登记后消费等于写一份没人对的声明。
 
 端点与能力位同源:成员三个写端点、自助退出端点在锁内判的,与成员列表每行
@@ -34,16 +36,19 @@ from typing import Any, NamedTuple
 from ..models.project import ProjectMember
 from .behaviors import TABLE_C
 
-#: 授予物:项目角色(本切片登记的唯一一种)
+#: 授予物:项目角色 / 项目令牌的负责人(问责主体)/ 公共行的维护者
 PROJECT_ROLE = "project_role"
+TOKEN_HOLDER = "token_holder"
+PUBLIC_MAINTAINER = "public_maintainer"
 
 #: 项目的三种角色,按权威顺序(下拉、快照与可授角色都按它排);单源是
 #: ``ProjectMember`` 的三个常量
 ROLES: tuple[str, ...] = (
     ProjectMember.ROLE_ADMIN, ProjectMember.ROLE_MEMBER, ProjectMember.ROLE_USER)
 
-#: 动作:新增成员(含批准加入申请、可直接加入)/ 改角色 / 移除 / 自助退出
-ADD, CHANGE, REMOVE, LEAVE = "add", "change", "remove", "leave"
+#: 动作:新增成员(含批准加入申请、可直接加入)/ 改角色 / 移除 / 自助退出;
+#: 指定(签发或发起换绑时指定负责人、转移公共行的维护者)
+ADD, CHANGE, REMOVE, LEAVE, ASSIGN = "add", "change", "remove", "leave", "assign"
 
 
 @dataclass(frozen=True)
@@ -68,10 +73,22 @@ def is_valid_admin(facts: MemberFacts) -> bool:
     return facts.role == ProjectMember.ROLE_ADMIN and facts.employed
 
 
+@dataclass(frozen=True)
+class TargetFacts:
+    """授予目标的事实(不授角色、只授「某个位置」的两种授予物用):目标是否
+    在职(在职 ∧ 非系统)、是否现任(现任负责人 / 现任维护者)、是否现任项目
+    管理员。调用方只给它查得到的那几项;没给的是 ``None``,条件按不成立算
+    (默认拒绝)—— 目标侧的条件只认确凿的 True / False。"""
+
+    employed: bool | None = None
+    current: bool | None = None
+    project_admin: bool | None = None
+
+
 # ── 条件:授予资格 / 撤销资格 ──────────────────────────────────────────
 
-def _target_employed(facts: MemberFacts) -> bool:
-    return facts.employed
+def _target_employed(facts: Any) -> bool:
+    return facts.employed is True
 
 
 def _valid_admin_remains(facts: MemberFacts) -> bool:
@@ -80,10 +97,22 @@ def _valid_admin_remains(facts: MemberFacts) -> bool:
     return not (is_valid_admin(facts) and facts.valid_admins <= 1)
 
 
+def _target_not_current(facts: TargetFacts) -> bool:
+    return facts.current is False
+
+
+def _target_project_admin(facts: TargetFacts) -> bool:
+    return facts.project_admin is True
+
+
 #: 条件名 → 求值。登记里只能引用这里的名字(导入时校验)
+# target_employed 两种授予物共用:看事实上的 employed(MemberFacts 与
+# TargetFacts 都有)
 QUALIFICATIONS: dict[str, Any] = {
     "target_employed": _target_employed,
     "valid_admin_remains": _valid_admin_remains,
+    "target_not_current": _target_not_current,
+    "target_project_admin": _target_project_admin,
 }
 
 #: 条件不成立时给用户看的人话(D11:项目管理员,不出现裸的「管理员」)
@@ -110,6 +139,15 @@ TABLE_D: dict[tuple[str, str], Grant] = {
     (PROJECT_ROLE, CHANGE): Grant("member.manage", ROLES, (), ("valid_admin_remains",)),
     (PROJECT_ROLE, REMOVE): Grant("member.manage", (), (), ("valid_admin_remains",)),
     (PROJECT_ROLE, LEAVE):  Grant("member.leave", (), (), ("valid_admin_remains",)),
+    # 项目令牌负责人(切片 2b):签发与发起换绑时指定的负责人须是现任项目管理员
+    # (422 holder_not_project_admin)。接任与拒绝不在这里 —— 它们是令牌行上的
+    # 动作,上界与行条件登记在 authz/row_rules 的 project_token 位里。
+    (TOKEN_HOLDER, ASSIGN): Grant("token.manage", (), ("target_project_admin",), ()),
+    # 公共行维护者(切片 2b):「现任维护者,或持公共治理资格」就是表 C
+    # content.transfer 公共库格的 row ∨ pa;受让人须在职、非系统、非现任
+    # (422 transferee_invalid)。
+    (PUBLIC_MAINTAINER, ASSIGN): Grant(
+        "content.transfer", (), ("target_employed", "target_not_current"), ()),
 }
 
 
