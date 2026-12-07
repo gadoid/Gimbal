@@ -11,11 +11,12 @@
         渲染不到);loading 骨架占位。
      ② **落位修正在 context 就绪后** —— 守卫(同步)只处理静态重定向
         (旧 ?tab= 深链、registry 外模块段);kind / 能力是运行时数据:
-        裸路径落首个可见模块,目标模块对该 kind 不可见时落首个可见模块
-        (计划模块表口径)。旧 ?tab=config 的唯一跨模块键在此按能力
-        修正:默认环境能力关而 Carry 开(public)→ exec-configs
-        (旧 config 页签的 Carry 部分),否则留在 settings(默认环境
-        部分)并清掉 legacy 标记。
+        裸路径落首个可见模块;目标模块对该 kind 不可见时**原地说明**
+        (缺哪些容器能力 + 去首个可见模块的出口,URL 不动;授权体系
+        切片 2c 起不再静默改落首个可见模块)。旧 ?tab=config 的唯一跨
+        模块键在此按能力修正:默认环境能力关而 Carry 开(public)→
+        exec-configs(旧 config 页签的 Carry 部分),否则留在 settings
+        (默认环境部分)并清掉 legacy 标记。
      ③ **草稿按项目隔离 + 离开保护** —— 草稿归属 = draft store 的
         draftProjectId(切片 10);模块内切换(module/tab 变更)不触
         发路由离开,草稿原样保留且归属不变;离开项目路由、或同记录换
@@ -74,12 +75,31 @@
 
       <!-- ready:模块内容;项目身份与模块导航都在侧栏(头卡不在这里) -->
       <component
-        v-else-if="context"
+        v-else-if="context && !blockedModule"
         :key="context.id"
         :is="activeComponent"
         :context="context"
         data-testid="prj-module-content"
       />
+
+      <!-- 目标模块对该项目不可见(它的容器能力在这个项目上都关着):原地说明
+           缺哪些能力 + 出口,URL 不动 —— 此前静默改落首个可见模块(授权
+           体系切片 2c;方案 §5.6) -->
+      <ForbiddenState
+        v-else-if="context && blockedModule"
+        key="blocked"
+        class="prj-blocked"
+        data-testid="prj-module-unavailable"
+        :title="`此项目没有「${blockedModule.label}」模块`"
+        :lines="blockedLines"
+      >
+        <router-link
+          :to="modulePath(projectId, firstVisibleModule(context.capabilities))"
+          class="retry-btn"
+          data-testid="prj-goto-visible"
+        >去{{ firstVisibleLabel }}</router-link>
+        <router-link to="/projects" class="prj-backlink">返回项目列表</router-link>
+      </ForbiddenState>
     </Transition>
   </section>
 </template>
@@ -94,6 +114,10 @@ import {
 import { useProjectStore } from '@/stores/project'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
+import ForbiddenState from '@/components/chrome/ForbiddenState.vue'
+import { containerCapabilityLabel } from '@/utils/capabilityText'
+import { PROJECT_KIND_LABEL } from '@/utils/projectKind'
+import type { ProjectKind } from '@/utils/rowActions'
 
 import OverviewModule from '@/components/project/modules/OverviewModule.vue'
 import ScenariosModule from '@/components/project/modules/ScenariosModule.vue'
@@ -176,13 +200,10 @@ watch([ready, module, () => route.query.tab], ([isReady, mod, tab]) => {
   // 即切换器/裸路径默认落概览,V1.2 §1)。
   if (mod === undefined) {
     void router.replace({ path: modulePath(projectId.value, firstVisibleModule(caps)) })
-    return
   }
 
-  // 目标模块对该 kind 不可见 → 落首个可见模块(计划模块表口径)。
-  if (!moduleVisible(mod, caps)) {
-    void router.replace({ path: modulePath(projectId.value, firstVisibleModule(caps)) })
-  }
+  // 目标模块对该项目不可见:不再静默改落首个可见模块 —— 就绪后由
+  // blockedModule 原地给出说明与出口(方案 §5.6)。
 }, { immediate: true })
 
 // ── 模块内容 ─────────────────────────────────────────────────────
@@ -192,6 +213,30 @@ const activeComponent = computed(() => {
     ? MODULE_COMPONENTS[key as ProjectModuleKey]
     : undefined
 })
+
+/** 对当前项目不可见的目标模块(模块段是 registry 内的键,容器能力却都
+ *  关着)。裸路径与 registry 外的模块段到不了这里(守卫与上面的落位已处理)。 */
+const blockedModule = computed(() => {
+  const key = module.value
+  const ctx = context.value
+  if (!ctx || key === undefined || !isModuleKey(key)) return null
+  return moduleVisible(key, ctx.capabilities)
+    ? null : (PROJECT_MODULES.find((m) => m.key === key) ?? null)
+})
+const blockedLines = computed(() => {
+  const m = blockedModule.value
+  if (!m) return []
+  const kind = PROJECT_KIND_LABEL[context.value?.kind as ProjectKind]
+  const caps = m.caps.map(containerCapabilityLabel).join('」或「')
+  return [
+    `「${m.label}」模块需要项目的「${caps}」能力;当前项目${kind ? `(${kind})` : ''}没有开放。`,
+  ]
+})
+/** 首个可见模块的标签(说明块的出口按钮用;registry 首位 = 概览)。 */
+const firstVisibleLabel = computed(() => (
+  PROJECT_MODULES.find(
+    (m) => m.key === firstVisibleModule(context.value?.capabilities ?? {}))?.label ?? '概览'
+))
 
 /** 列表型模块(registry 的 frame 标记):根挂 .list-frame,模块内部用
  *  .list-frame__fill / ListBody / .list-frame__foot 分头 / 体 / 尾
@@ -257,4 +302,11 @@ useLeaveGuard({
   cursor: pointer;
 }
 .retry-btn:hover { background: var(--sl-accent); color: var(--proof-on-primary); }
+/* 模块不可见的说明块:不在列表骨架里,整页滚动,留一点上下呼吸 */
+.prj-blocked { padding: 2.5rem 0; }
+.prj-backlink {
+  display: inline-flex; align-items: center; height: 2rem; padding: 0 0.25rem;
+  font-size: 0.78125rem; color: var(--sl-accent); text-decoration: none;
+}
+.prj-backlink:hover { text-decoration: underline; }
 </style>

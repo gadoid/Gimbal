@@ -267,7 +267,7 @@ import { refreshProjectNames } from '@/composables/useProjectNames'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
-import { projectRoleLabel } from '@/utils/projectRole'
+import { isProjectAdminRole, projectRoleLabel } from '@/utils/projectRole'
 import { joinRequestActions } from '@/utils/rowCaps'
 import { confirmAction } from '@/utils/confirmAction'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
@@ -301,10 +301,18 @@ const VIEW_FILTERS: Array<{ key: ViewKey; label: string }> = [
 ]
 const view = ref<ViewKey>('all')
 
+/** 「我管理 / 我参与」两个视角的角色位:只决定卡片落在哪一组,不当授权用
+ *  (卡片 ⋯ 菜单的判权读列表下发的 behaviors;角色字面量住在
+ *  utils/projectRole.ts —— 方案 §5.1「myRole 只用于展示和筛选文案」)。 */
+const isManaging = (p: ProjectListItem) =>
+  p.kind !== 'public' && isProjectAdminRole(p.myRole)
+const isParticipating = (p: ProjectListItem) =>
+  p.kind !== 'public' && !!p.myRole && !isProjectAdminRole(p.myRole)
+
 const viewCounts = computed<Record<ViewKey, number>>(() => ({
   all: projects.value.length,
-  managing: projects.value.filter((p) => p.kind !== 'public' && p.myRole === 'admin').length,
-  mine: projects.value.filter((p) => p.kind !== 'public' && p.myRole && p.myRole !== 'admin').length,
+  managing: projects.value.filter(isManaging).length,
+  mine: projects.value.filter(isParticipating).length,
   public: projects.value.filter((p) => p.kind === 'public').length,
   joining: projects.value.filter((p) => !isProjectOut(p)).length,
 }))
@@ -315,8 +323,8 @@ const filtered = computed(() => {
   const kw = query.value.trim().toLowerCase()
   return projects.value.filter((p) => {
     if (view.value === 'joining' && isProjectOut(p)) return false
-    if (view.value === 'managing' && !(p.kind !== 'public' && p.myRole === 'admin')) return false
-    if (view.value === 'mine' && !(p.kind !== 'public' && p.myRole && p.myRole !== 'admin')) return false
+    if (view.value === 'managing' && !isManaging(p)) return false
+    if (view.value === 'mine' && !isParticipating(p)) return false
     if (view.value === 'public' && p.kind !== 'public') return false
     if (kw && !(`${p.name}${p.description ?? ''}`.toLowerCase().includes(kw))) return false
     return true

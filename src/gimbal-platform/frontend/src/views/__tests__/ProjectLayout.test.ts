@@ -4,8 +4,9 @@
  * 验收逐条:
  *  - 「切模块与恢复深链接时项目与页签一致」:守卫同步重定向(旧 ?tab=
  *    深链 → 模块路径;registry 外模块段剥回)+ Layout 在 context 就绪后
- *    按能力落位(裸路径落首个可见模块;目标模块对该 kind 不可见时落
- *    首个可见模块;legacy ?tab=config 按 kind 分派 settings/exec-configs)。
+ *    按能力落位(裸路径落首个可见模块;目标模块对该 kind 不可见时原地
+ *    说明、URL 不动 —— 授权体系切片 2c 前是静默落首个可见模块;legacy
+ *    ?tab=config 按 kind 分派 settings/exec-configs)。
  *  - 「未保存草稿保持正确归属」:模块/页签切换不触离开守卫,草稿归属
  *    不变;离开项目路由时该项目有未保存草稿须确认;其它项目的草稿
  *    不拦。
@@ -236,23 +237,49 @@ describe('落位修正:裸路径 / kind 不可见 / legacy config', () => {
     expect(router.currentRoute.value.path).toBe('/projects/7/overview')
   })
 
-  it('目标模块对该 kind 不可见 → 落概览(private 的 access)', async () => {
+  it('目标模块对该 kind 不可见 → 原地说明缺哪些能力 + 出口,URL 不动(private 的 access)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(5, 'private'))
     await mountAt('/projects/5/access')
     await flushPromises()
+    // 授权体系切片 2c(方案 §5.6):此前静默改落首个可见模块
+    expect(router.currentRoute.value.path).toBe('/projects/5/access')
+    const box = document.body.querySelector('[data-testid="prj-module-unavailable"]')
+    expect(box?.textContent).toContain('此项目没有「成员与令牌」模块')
+    expect(box?.textContent).toContain('「成员管理」或「项目令牌」')
+    expect(box?.textContent).toContain('(私有空间)没有开放')
+    expect(document.body.querySelector('[data-testid="prj-module-content"]')).toBeNull()
+    // 出口 = 首个可见模块(registry 首位 = 概览)
+    const go = document.body.querySelector<HTMLAnchorElement>('[data-testid="prj-goto-visible"]')
+    expect(go?.getAttribute('href')).toBe('/projects/5/overview')
+    expect(go?.textContent).toContain('去概览')
+    go?.click()
+    await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects/5/overview')
+    expect(document.body.querySelector('[data-testid="prj-module-unavailable"]')).toBeNull()
   })
 
-  it('public:settings 不可见 → 落概览;legacy config → exec-configs(Carry 保留)', async () => {
+  it('public:settings 不可见 → 原地说明;legacy config → exec-configs(Carry 保留)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public'))
     await mountAt('/projects/1/settings')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/1/overview')
+    expect(router.currentRoute.value.path).toBe('/projects/1/settings')
+    expect(document.body.querySelector('[data-testid="prj-module-unavailable"]')?.textContent)
+      .toContain('「项目默认环境」或「项目生命周期」')
 
     await router.push('/projects/1?tab=config')
     await flushPromises()
     // public:默认环境能力关、Carry 开 → 旧 config 的 Carry 落位
     expect(router.currentRoute.value.path).toBe('/projects/1/exec-configs')
+  })
+
+  it('可见模块照常渲染,不出说明块(normal 的 access)', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/access')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/7/access')
+    expect(document.body.querySelector('[data-testid="prj-module-unavailable"]')).toBeNull()
+    // AccessModule 是多根片段,Layout 上的 data-testid 落不到根 —— 认它自己的页签条
+    expect(document.body.querySelector('[data-testid="prj-access-tabs"]')).not.toBeNull()
   })
 
   it('normal:legacy config 落 settings(默认环境部分),legacy 标记清除', async () => {

@@ -1,9 +1,9 @@
 /**
  * router — 能力矩阵路由守卫(authz W8;原 P2-4 角色矩阵的换代)。
- * 钉住:未登录 → /login 带回跳;无能力者访问 requiresCap 页 → 弹回
- * /home;持能力者放行;全员页(/profile 等)不受限;super_admin(表 A
- * 全能力)全通。能力来自 /auth/me.capabilities(store.can 查它,
- * 角色字面量已清零)。
+ * 钉住:未登录 → /login 带回跳;无能力者访问 requiresCap 页 → 送到 /403
+ * 解释页(带能力键与原目标;授权体系切片 2c 前是静默弹回 /home);持能力者
+ * 放行;全员页(/profile 等)不受限;super_admin(表 A 全能力)全通。能力
+ * 来自 /auth/me.capabilities(store.can 查它,角色字面量已清零)。
  * 另钉 authz W6 只能改密门:must_change_password → 一切页面重定向
  * /change-password(带 redirect),改密位复位后放行。
  */
@@ -50,15 +50,20 @@ describe('router — 能力矩阵守卫(authz W8)', () => {
     expect(router.currentRoute.value.query.redirect).toBe('/scenarios/mine')
   })
 
-  it('user(无能力)访问 users.manage / ops.write 页 → 均弹回 /home', async () => {
+  it('user(无能力)访问 users.manage / ops.write 页 → 均送到 /403,带能力键与原目标', async () => {
     loginAs('user')
-    expect(await nav('/admin/users')).toBe('/home')
-    expect(await nav('/service-admin')).toBe('/home')
+    // 授权体系切片 2c(方案 §5.6):此前静默送回 /home,点了只是回到首页
+    // (vue-router 的 query 不转义斜杠)
+    expect(await nav('/admin/users')).toBe('/403?cap=users.manage&from=/admin/users')
+    expect(router.currentRoute.value.query).toEqual({ cap: 'users.manage', from: '/admin/users' })
+    expect(await nav('/service-admin')).toBe('/403?cap=ops.write&from=/service-admin')
+    // /403 自己不能再被守卫拦下(不带 requiresCap),否则是重定向环
+    expect(router.currentRoute.value.meta.requiresCap).toBeUndefined()
   })
 
-  it('admin(ops.write)访问 ops 页放行、users.manage 页弹回', async () => {
+  it('admin(ops.write)访问 ops 页放行、users.manage 页送到 /403', async () => {
     loginAs('admin')
-    expect(await nav('/admin/users')).toBe('/home')
+    expect(await nav('/admin/users')).toBe('/403?cap=users.manage&from=/admin/users')
     // 服务注册(2026-11-13 身份面+地址合并页)= ops.write
     expect(await nav('/service-admin')).toBe('/service-admin')
     // 旧独立部署页已并入 → 重定向服务注册(书签兼容)

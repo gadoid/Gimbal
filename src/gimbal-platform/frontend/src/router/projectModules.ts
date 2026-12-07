@@ -35,6 +35,9 @@ export interface ProjectModuleDef {
   /** 顶栏面包屑段文案(与导航标签同源注册;多数同 label,场景模块在面包屑
    *  语境用「场景库」) */
   crumbLabel: string
+  /** 模块可见 = 这些容器能力任一开启(键 = ProjectContext.capabilities)。
+   *  只在这里写这一份:visible 由它推出,无权说明也要报「缺的是哪些」。 */
+  caps: readonly string[]
   /** 模块可见 = 容器能力任一开启(入参 = ProjectContext.capabilities) */
   visible: (caps: ProjectCapabilities) => boolean
   /** 列表型模块:ProjectLayout 根挂 .list-frame(固定工具条 → 滑轨列表体
@@ -43,43 +46,29 @@ export interface ProjectModuleDef {
   frame?: true
 }
 
-const on = (caps: ProjectCapabilities, cap: string): boolean => caps[cap] === true
+const def = (
+  key: ProjectModuleKey, label: string, crumbLabel: string,
+  caps: readonly string[], frame?: true,
+): ProjectModuleDef => ({
+  key, label, crumbLabel, caps,
+  // 没登记能力的模块(概览)恒可见
+  visible: (c) => caps.length === 0 || caps.some((k) => c[k] === true),
+  ...(frame ? { frame } : {}),
+})
 
 /** registry 顺序 = 「落首个可见模块」的兜底顺序(概览优先:V1.2 裸
- *  路径 / 切换器默认落概览,docs/project_view/项目概览设计方案-V1.2
+ * 路径 / 切换器默认落概览,docs/project_view/项目概览设计方案-V1.2
  *  §1);可见性细则见文件头。overview 对三类空间恒可见(概览页只
  *  读,不依赖容器能力;空区块按能力降级)。 */
 export const PROJECT_MODULES: ProjectModuleDef[] = [
-  { key: 'overview', label: '概览', crumbLabel: '概览', visible: () => true },
-  { key: 'scenarios', label: '场景', crumbLabel: '场景库', visible: (c) => on(c, 'scenario'), frame: true },
-  { key: 'suites', label: '场景集', crumbLabel: '场景集', visible: (c) => on(c, 'suite'), frame: true },
-  { key: 'account-combos', label: '账户组合', crumbLabel: '账户组合', visible: (c) => on(c, 'account_combo'), frame: true },
-  {
-    key: 'exec-configs',
-    label: '执行配置',
-    crumbLabel: '执行配置',
-    visible: (c) => on(c, 'project_exec_config') || on(c, 'project_carry'),
-  },
-  {
-    key: 'integrations',
-    label: '集成任务',
-    crumbLabel: '集成任务',
-    visible: (c) => on(c, 'integration_template') || on(c, 'report_definition'),
-    frame: true,
-  },
-  {
-    key: 'settings',
-    label: '项目设置',
-    crumbLabel: '项目设置',
-    visible: (c) => on(c, 'project_default_environment') || on(c, 'project_lifecycle'),
-  },
-  {
-    key: 'access',
-    label: '成员与令牌',
-    crumbLabel: '成员与令牌',
-    visible: (c) => on(c, 'member_management') || on(c, 'project_token'),
-    frame: true,
-  },
+  def('overview', '概览', '概览', []),
+  def('scenarios', '场景', '场景库', ['scenario'], true),
+  def('suites', '场景集', '场景集', ['suite'], true),
+  def('account-combos', '账户组合', '账户组合', ['account_combo'], true),
+  def('exec-configs', '执行配置', '执行配置', ['project_exec_config', 'project_carry']),
+  def('integrations', '集成任务', '集成任务', ['integration_template', 'report_definition'], true),
+  def('settings', '项目设置', '项目设置', ['project_default_environment', 'project_lifecycle']),
+  def('access', '成员与令牌', '成员与令牌', ['member_management', 'project_token'], true),
 ]
 
 export function isModuleKey(k: string): k is ProjectModuleKey {
@@ -105,7 +94,7 @@ export function moduleVisible(key: string, caps: ProjectCapabilities): boolean {
 export function executionEntryEnabled(
   caps: ProjectCapabilities, status: string | undefined,
 ): boolean {
-  return on(caps, 'execution') && status === 'active'
+  return caps['execution'] === true && status === 'active'
 }
 
 /** 首个可见模块(registry 顺序;overview 恒可见 = 裸路径默认落概览,

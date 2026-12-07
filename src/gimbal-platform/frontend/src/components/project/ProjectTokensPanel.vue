@@ -201,6 +201,7 @@ import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
 import { tokenRowActions } from '@/utils/rowCaps'
+import { isProjectAdminRole } from '@/utils/projectRole'
 import type { TokenMenuItem } from '@/utils/rowCaps'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -243,7 +244,9 @@ const { page, pageSize, paged } = useClientPager(() => rows.value, 20, 'prj-toke
 const quota = ref({ used: 0, limit: 5 })
 const loading = ref(true)
 const members = ref<ProjectMember[]>([])
-const admins = computed(() => members.value.filter((m) => m.role === 'admin'))
+/** 令牌负责人候选 = 现任项目管理员(与后端同口径:负责人须为现任项目管理员)。
+ *  按角色挑候选名单,不是判权 —— 角色字面量住在 utils/projectRole.ts。 */
+const admins = computed(() => members.value.filter((m) => isProjectAdminRole(m.role)))
 const cand = ref<ProjectScopeCandidates>({ aliases: [], auths: [] })
 
 const formMode = ref<'create' | 'scope' | null>(null)

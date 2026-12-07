@@ -346,6 +346,13 @@ export const routes = [
   },
   // /dev/dual-stack 双栈验证页已随 Phase 3 退役(EP 摘除,使命完成)
 
+  // 无权解释页(授权体系切片 2c;方案 §5.6):守卫的能力门把人送到这里,
+  // 说明缺哪个能力并给返回出口 —— 此前静默送回 /home。须排在 catch-all 之前。
+  {
+    path: '/403',
+    component: () => import('@/views/Forbidden.vue'),
+    meta: { requiresAuth: true },
+  },
   // catch-all 404(评审 P2-5):坏深链落 NotFound,而不是空白页
   {
     path: '/:pathMatch(.*)*',
@@ -390,9 +397,11 @@ router.beforeEach((to) => {
   // authz W8:能力门(meta.requiresCap,表 A 能力名;取代 requiresRoles/
   // requiresAdmin)。后端同门 403 —— 这里只是 UX:无能力者不落到必 403
   // 的页面。capabilities 来自 /auth/me(登录/刷新/首挂载都已就位)。
+  // 授权体系切片 2c:拦下的人送到无权解释页(带能力键与原目标),不再
+  // 静默送回 /home。
   const needCap = to.meta.requiresCap as string | undefined
   if (needCap && !auth.can(needCap)) {
-    return { path: '/home' }
+    return { path: '/403', query: { cap: needCap, from: to.fullPath } }
   }
   // authz W6 只能改密门:must_change_password 为真 → 一切页面重定向到
   // /change-password(改密成功回 redirect 目标)。登录/注册/改密页

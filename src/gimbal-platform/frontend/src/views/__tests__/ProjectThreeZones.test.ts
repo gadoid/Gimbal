@@ -568,10 +568,17 @@ describe('Public(§7 逐位:组合/默认环境/ExecConfig/凭证池/令牌/执�
     expect(vi.mocked(suitesApi.listProjectSuites).mock.calls.at(-1)?.[0]).toBe(1)
   })
 
-  it('默认环境关闭:settings 模块不可见(深链落概览;registry 首位 = overview)', async () => {
+  it('默认环境关闭:settings 模块不可见(深链原地说明缺哪些能力 + 出口;URL 不动)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(1, 'public', 'reader'))
     await mountAt('/projects/1/settings')
-    expect(router.currentRoute.value.path).toBe('/projects/1/overview') // 落首个可见
+    // 授权体系切片 2c(方案 §5.6):此前静默落首个可见模块;现在 URL 不动,
+    // 说明块点出模块需要的容器能力,出口 = 首个可见模块(registry 首位 = overview)
+    expect(router.currentRoute.value.path).toBe('/projects/1/settings')
+    const box = tid('prj-module-unavailable')
+    expect(box?.textContent).toContain('此项目没有「项目设置」模块')
+    expect(box?.textContent).toContain('「项目默认环境」或「项目生命周期」')
+    expect(box?.textContent).toContain('(公共项目)没有开放')
+    expect(tid('prj-goto-visible')?.getAttribute('href')).toBe('/projects/1/overview')
     // 「头卡无默认环境」随头卡迁入侧栏身份区(Sidebar.test 钉:public meta 无默认环境)
   })
 

@@ -226,9 +226,34 @@ describe('Auths — 创建 / 编辑 / 删除', () => {
     })
     const w = mountPage()
     await flushPromises()
-    // jira 不在主档 → 组头徽章 + 深链服务注册;pay 已登记 → 无徽章
+    // jira 不在主档 → 组头徽章;pay 已登记 → 无徽章
     expect(w.find('[data-testid="sys-unreg-jira"]').exists()).toBe(true)
     expect(w.find('[data-testid="sys-unreg-pay"]').exists()).toBe(false)
+    // 没有服务注册能力(表 A ops.write):徽章只是说明,不是链接 —— 此前对
+    // 所有用户都是指向 /service-admin 的链接,普通用户点了被守卫弹走(B15)
+    const badge = w.find('[data-testid="sys-unreg-jira"]')
+    expect(badge.element.tagName).toBe('SPAN')
+    expect(badge.attributes('href')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('未注册徽章:持 ops.write 的人拿到去服务注册的链接', async () => {
+    useAuthStore().capabilities = ['ops.write']
+    vi.spyOn(api, 'list').mockResolvedValue({
+      items: [{ ...sample, id: 2, username: 'j-bot', system: 'jira', isDefault: true }],
+      total: 1, page: 1, pageSize: 50, tokenTypeCounts: {},
+    })
+    const w = mount(Auths, {
+      attachTo: document.body,
+      global: {
+        plugins: [getActivePinia()!],
+        stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+    const badge = w.find('[data-testid="sys-unreg-jira"]')
+    expect(badge.element.tagName).toBe('A')
+    expect(badge.attributes('href')).toBe('/service-admin')
     w.unmount()
   })
 

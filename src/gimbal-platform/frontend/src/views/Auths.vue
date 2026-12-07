@@ -138,13 +138,21 @@
                   <i class="grp-dot" aria-hidden="true" />
                   <span class="grp-sys"><b class="mono">{{ u.g.system }}</b></span>
                   <span class="grp-count">{{ u.g.binds.length }} 个账户</span>
-                  <!-- 未注册主档:登录口/身份条目坐标取不到,提示去服务注册补录 -->
+                  <!-- 未注册主档:登录口/身份条目坐标取不到。补录在服务注册
+                       (ops.write 面):持能力者给链接;其余人只给说明 —— 此前
+                       对所有用户都是链接,普通用户点了被守卫弹走(动线稿 B15) -->
                   <router-link
-                    v-if="svcLoaded && !registeredSystems.has(u.g.system)"
+                    v-if="svcLoaded && !registeredSystems.has(u.g.system) && canManage"
                     to="/service-admin" class="svc-flag amber"
                     :data-testid="`sys-unreg-${u.g.key}`"
                     title="主档未登记该系统 — 实例登录口/身份条目坐标取不到;点击去服务注册补录"
                   >未注册</router-link>
+                  <span
+                    v-else-if="svcLoaded && !registeredSystems.has(u.g.system)"
+                    class="svc-flag amber"
+                    :data-testid="`sys-unreg-${u.g.key}`"
+                    title="主档未登记该系统 — 实例登录口/身份条目坐标取不到;由技术运营在服务注册补录"
+                  >未注册</span>
                   <span v-if="svcDescOf(u.g.system)" class="grp-desc">{{ svcDescOf(u.g.system) }}</span>
                   <span v-if="!u.g.hasDefault" class="svc-chip warn grp-chip" title="该系统没有默认账户 — ref_mode=default 的身份条目取不到行(0059 起默认按系统唯一)">无默认账户</span>
                   <span
@@ -1105,6 +1113,8 @@ const deleteBlocking = computed(() => {
 
 // ── 被引用反查侧板(重构 §1.2/§1.3)──────────────────────────────
 const auth = useAuthStore()
+/** 服务注册的写面(表 A ops.write):只有持能力者才看得到指向它的链接。 */
+const canManage = computed(() => auth.can('ops.write'))
 const refsOpen = ref(false)
 const refsTarget = ref<AuthSession | null>(null)
 const refsLoading = ref(false)
