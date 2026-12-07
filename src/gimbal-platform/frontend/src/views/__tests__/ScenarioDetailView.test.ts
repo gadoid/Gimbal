@@ -11,7 +11,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import ScenarioDetailView from '@/views/ScenarioDetailView.vue'
-import type { Scenario } from '@/types/scenario-composer'
+import type { Scenario, ScenarioCapabilities } from '@/types/scenario-composer'
+import { scenarioCaps } from '@/utils/rowActions'
 import * as composerApi from '@/api/scenario-composer'
 
 vi.mock('@/api/scenario-composer', () => ({
@@ -32,7 +33,13 @@ vi.mock('vue-router', async (importOriginal) => {
   }
 })
 
-function scenario(steps: unknown[]): Scenario {
+/** 场景属主的行能力位(授权体系切片 1g 起详情回包随行下发;2c 起题头动作读它,
+ *  缺位一律只读) */
+const OWNER = { edit: true, run: true, schemes: true, share: true }
+
+function scenario(
+  steps: unknown[], caps: Partial<ScenarioCapabilities> | null = OWNER,
+): Scenario {
   return {
     meta: {
       scenarioId: 'sc-demo', name: '订单查询', description: '',
@@ -45,6 +52,7 @@ function scenario(steps: unknown[]): Scenario {
     dataSetCount: 2,
     stepCount: steps.length,
     tags: [],
+    ...(caps ? { capabilities: scenarioCaps(caps) } : {}),
   }
 }
 
@@ -125,6 +133,42 @@ describe('ScenarioDetailView — 修订小项', () => {
     const btns = w.findAll('button').map((b) => b.text())
     expect(btns).toContain('编排')
     expect(btns).not.toContain('修改编排')
+    w.unmount()
+  })
+
+  it('题头动作读场景的行能力位(授权体系切片 2c):属主五个入口都在', async () => {
+    vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([]) as never)
+    const w = await mountPage()
+    for (const key of ['run', 'share', 'compose', 'schemes', 'datasets']) {
+      expect(w.find(`[data-testid="detail-${key}"]`).exists(), key).toBe(true)
+    }
+    // 断言覆盖徽标是读面入口,不设门
+    expect(w.find('[data-testid="assert-cov-badge"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('只读成员(run、schemes 为真,edit、share 为假):可运行、可看方案,没有编排 / 分享 / 管理数据集', async () => {
+    vi.mocked(composerApi.getScenario).mockResolvedValue(
+      scenario([], { edit: false, run: true, schemes: true, share: false }) as never)
+    const w = await mountPage()
+    expect(w.find('[data-testid="detail-run"]').exists()).toBe(true)
+    expect(w.find('[data-testid="detail-schemes"]').exists()).toBe(true)
+    for (const key of ['compose', 'share', 'datasets']) {
+      expect(w.find(`[data-testid="detail-${key}"]`).exists(), key).toBe(false)
+    }
+    // 正文照常可读
+    expect(w.find('[data-testid="assert-cov-badge"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('行上没有能力位(旧后端):题头只剩读面入口', async () => {
+    vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([], null) as never)
+    const w = await mountPage()
+    for (const key of ['run', 'share', 'compose', 'schemes', 'datasets']) {
+      expect(w.find(`[data-testid="detail-${key}"]`).exists(), key).toBe(false)
+    }
+    expect(w.find('[data-testid="assert-cov-badge"]').exists()).toBe(true)
+    expect(w.findAll('button').map((b) => b.text())).toContain('返回')
     w.unmount()
   })
 

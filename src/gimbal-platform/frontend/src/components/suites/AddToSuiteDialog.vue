@@ -67,6 +67,7 @@ import {
 import {
   addSuiteMembers, listProjectSuites, listSuites, suiteErrDetail, type SuiteSummary,
 } from '@/api/suites'
+import { suiteCaps } from '@/utils/rowActions'
 import { toast } from '@/utils/toast'
 
 const props = defineProps<{
@@ -92,9 +93,10 @@ const picked = ref<number | null>(null)
 const inProject = computed(() => props.projectId != null)
 const suitesUrl = computed(() =>
   inProject.value ? `/projects/${props.projectId}/suites` : '/suites')
-/** 可写目标:行级能力位 edit 为 true(全局面不下发能力位 → 不过滤) */
+/** 可写目标:严格读行级能力位 edit —— 两个列表面(项目内 / 全局「我的」)都
+ *  随行下发;缺位一律只读(授权体系切片 2c:此前缺位按可写放行) */
 const suites = computed(() =>
-  allSuites.value.filter((s) => s.capabilities?.edit !== false))
+  allSuites.value.filter((s) => suiteCaps(s.capabilities).edit))
 
 async function loadTargets(): Promise<void> {
   loading.value = true

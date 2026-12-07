@@ -62,6 +62,8 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     // 装配公共体(useRunAssembly)4 路取数之一:场景 meta/stepCount(§1.5)
     vi.spyOn(api, 'getScenario').mockResolvedValue({
       meta: { scenarioId: 'sc-wb', name: 'WB' }, steps: [], stepCount: 1,
+      // 行能力位(授权体系切片 2c 起缺位即只读):夹具请求者可编辑、可运行
+      capabilities: { edit: true, run: true },
     } as never)
     vi.spyOn(api, 'getScenarioDraft').mockResolvedValue({
       definition: {

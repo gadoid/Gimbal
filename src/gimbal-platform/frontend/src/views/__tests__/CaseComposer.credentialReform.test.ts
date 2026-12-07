@@ -13,6 +13,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import CaseComposer from '@/views/CaseComposer.vue'
 import UsersCard from '@/components/composer/UsersCard.vue'
 import * as api from '@/api/scenario-composer'
+import { scenarioCaps } from '@/utils/rowActions'
 import { toast } from '@/utils/toast'
 import type { Scenario } from '@/types/scenario-composer'
 import type { AuthDraftView } from '@/types/scenario-composer'
@@ -64,6 +65,8 @@ vi.mock('@/utils/catalog-services', () => ({
 
 function sampleScenario(): Scenario {
   return {
+    // 行能力位(授权体系切片 2c 起缺位即只读):夹具请求者可编辑、可运行
+    capabilities: scenarioCaps({ edit: true, run: true }),
     meta: {
       scenarioId: 'sc-demo', name: '订单创建 e2e', description: '',
       module: '订单', priority: 1, author: 'qa', owner: 'qa',

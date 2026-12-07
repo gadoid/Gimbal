@@ -20,6 +20,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import * as confirmModule from '@/utils/confirmAction'
 import CaseComposer from '@/views/CaseComposer.vue'
 import * as api from '@/api/scenario-composer'
+import { scenarioCaps } from '@/utils/rowActions'
 import type { Scenario } from '@/types/scenario-composer'
 
 /** 与组件内 AUTOSAVE_DEBOUNCE_MS 保持一致(实现侧常量,勿漂移)。 */
@@ -47,6 +48,8 @@ vi.mock('@/api/constants', () => ({
 
 function sampleScenario(expire = false): Scenario {
   return {
+    // 行能力位(授权体系切片 2c 起缺位即只读):夹具请求者可编辑、可运行
+    capabilities: scenarioCaps({ edit: true, run: true }),
     meta: {
       scenarioId: 'sc-demo',
       name: '订单创建 e2e',

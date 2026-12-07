@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/api/scenario-composer'
+import { scenarioCaps } from '@/utils/rowActions'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
 
 const push = vi.hoisted(() => vi.fn())
@@ -69,5 +70,27 @@ describe('SchemeWorkbench', () => {
     const w = await mountWb()
     await w.findAll('.scheme-item')[1].trigger('click')
     expect(w.find('.scheme-item.selected').text()).toContain('冒烟')
+  })
+
+  it('行上没有能力位(旧后端):只读 —— 出只读提示,没有保存 / 新建入口', async () => {
+    // 授权体系切片 2c:此前缺位回落为可编辑
+    const w = await mountWb()
+    expect(w.find('[data-testid="scheme-readonly"]').exists()).toBe(true)
+    expect(w.find('[data-testid="save-scheme"]').exists()).toBe(false)
+    expect(w.findAll('button').some((b) => b.text().includes('新建方案'))).toBe(false)
+    w.unmount()
+  })
+
+  it('edit 位为真:没有只读提示,保存 / 放弃 / 新建入口都在', async () => {
+    vi.spyOn(api, 'getScenario').mockResolvedValue({
+      meta: { scenarioId: 'sc-wb', name: 'WB' }, steps: [], stepCount: 1,
+      capabilities: scenarioCaps({ edit: true, run: true }),
+    } as never)
+    const w = await mountWb()
+    expect(w.find('[data-testid="scheme-readonly"]').exists()).toBe(false)
+    expect(w.find('[data-testid="save-scheme"]').exists()).toBe(true)
+    expect(w.find('[data-testid="discard-scheme"]').exists()).toBe(true)
+    expect(w.findAll('button').some((b) => b.text().includes('新建方案'))).toBe(true)
+    w.unmount()
   })
 })

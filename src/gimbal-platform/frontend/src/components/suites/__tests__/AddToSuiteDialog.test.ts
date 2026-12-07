@@ -54,11 +54,25 @@ describe('AddToSuiteDialog', () => {
     vi.clearAllMocks()
     vi.mocked(suitesApi.listSuites).mockResolvedValue(suitesPage([
       { suiteId: 1, name: '冒烟集', description: '', visibility: 'private',
-        mode: 'aggregate', memberCount: 5, createdAt: null, updatedAt: null },
+        mode: 'aggregate', memberCount: 5, createdAt: null, updatedAt: null,
+        capabilities: { edit: true } },
       { suiteId: 2, name: '回归集', description: '', visibility: 'private',
-        mode: 'aggregate', memberCount: 12, createdAt: null, updatedAt: null },
+        mode: 'aggregate', memberCount: 12, createdAt: null, updatedAt: null,
+        capabilities: { edit: true } },
     ]))
     vi.mocked(suitesApi.addSuiteMembers).mockResolvedValue({ } as never)
+  })
+
+  it('可写目标严格读能力位:行上缺位的(旧后端)不再按可写放行', async () => {
+    vi.mocked(suitesApi.listSuites).mockResolvedValue(suitesPage([
+      { suiteId: 1, name: '没有位的', description: '', visibility: 'private',
+        mode: 'aggregate', memberCount: 5, createdAt: null, updatedAt: null },
+    ]))
+    mountDialog()
+    await flushPromises()
+    expect(q('[data-testid="add-to-suite-empty"]')).toBeNull()
+    expect(q('[data-testid="add-to-suite-no-target"]')).not.toBeNull()
+    expect(q('[data-testid="add-to-suite-item-1"]')).toBeNull()
   })
 
   it('打开即拉我的 suite(scope=mine),单选后提交传勾选 id 全集', async () => {

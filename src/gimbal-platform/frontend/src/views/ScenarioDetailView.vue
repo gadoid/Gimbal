@@ -50,11 +50,14 @@
         <div><dt>数据规模</dt><dd>数据集 {{ dataSets.length }} 组 · {{ totalRows }} 行</dd></div>
         <div><dt>最后编辑</dt><dd>{{ updateTimeText }}</dd></div>
       </dl>
+      <!-- 题头动作读场景的行能力位(授权体系切片 2c;与列表的 ⋯ 菜单同一份登记,
+           此处全部无门控):立即执行 = run、分享 = share、编排 / 管理数据集 = edit、
+           方案 = schemes;断言覆盖徽标是读面入口,不设门。缺位一律只读。 -->
       <div class="head-actions">
-        <button class="btn primary" @click="goRun">▶ 立即运行</button>
-        <button class="btn" data-testid="detail-share" @click="shareOpen = true">分享…</button>
-        <button class="btn" @click="goScenario(4)">编排</button>
-        <button class="btn" @click="router.push(scenarioSchemesUrl(scenarioId))">方案</button>
+        <button v-if="caps.run" class="btn primary" data-testid="detail-run" @click="goRun">▶ 立即运行</button>
+        <button v-if="caps.share" class="btn" data-testid="detail-share" @click="shareOpen = true">分享…</button>
+        <button v-if="caps.edit" class="btn" data-testid="detail-compose" @click="goScenario(4)">编排</button>
+        <button v-if="caps.schemes" class="btn" data-testid="detail-schemes" @click="router.push(scenarioSchemesUrl(scenarioId))">方案</button>
         <!-- 断言覆盖率徽标(原型修订 v2.2:整体可点直达注册表,不与
              「断言注册表→」链接割裂 — 徽标即入口)。覆盖口径:
              含 assertion 策略的步骤 / 总步骤。 -->
@@ -67,7 +70,7 @@
         >断言覆盖 {{ coveredSteps }}/{{ steps.length }}</button>
         <!-- 「管理数据集」改指方案工作台(阶段③ Task 5):工作台数据区
              承担「+ 新建数据集」与 tile 管理职能 -->
-        <button class="btn" @click="router.push(scenarioSchemesUrl(scenarioId))">管理数据集</button>
+        <button v-if="caps.edit" class="btn" data-testid="detail-datasets" @click="router.push(scenarioSchemesUrl(scenarioId))">管理数据集</button>
         <button class="btn ghost" @click="router.back()">返回</button>
       </div>
     </header>
@@ -193,6 +196,7 @@ import { suitesOfScenario, type SuiteLookupItem } from '@/api/suites'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
 import { showError } from '@/utils/errorFallback'
 import { composerUrl, scenarioSchemesUrl, scenarioAssertionsUrl } from '@/utils/links'
+import { scenarioCaps } from '@/utils/rowActions'
 import { relTime } from '@/utils/datetime'
 import { valueJson } from '@/utils/value-display'
 import type { Extract, Assign, Assertion } from '@/types/m2'
@@ -216,6 +220,8 @@ const shareResource = computed(() => ({
 // 也不再有「store 空就全量 fetch」的兜底 —— PG迁移方案 §4.3)。
 const scenarioRef = ref<Scenario | null>(null)
 const scenario = computed(() => scenarioRef.value)
+/** 行能力位(详情回包随行下发;与列表 ⋯ 菜单同一份登记),缺位一律只读 */
+const caps = computed(() => scenarioCaps(scenario.value?.capabilities))
 const dataSets = computed(() => store.dataSetsOfScenario(scenarioId))
 const totalRows = computed(() => dataSets.value.reduce((s, d) => s + d.rowCount, 0))
 const steps = computed(() => (scenario.value?.steps ?? []) as unknown[])

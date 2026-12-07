@@ -11,6 +11,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import CaseComposer from '@/views/CaseComposer.vue'
 import * as api from '@/api/scenario-composer'
+import { scenarioCaps } from '@/utils/rowActions'
 import * as aliasApi from '@/api/service-aliases'
 import { toast } from '@/utils/toast'
 import type { Scenario } from '@/types/scenario-composer'
@@ -50,6 +51,8 @@ vi.mock('@/utils/confirmAction', () => ({
 
 function scenario(): Scenario {
   return {
+    // 行能力位(授权体系切片 2c 起缺位即只读):夹具请求者可编辑、可运行
+    capabilities: scenarioCaps({ edit: true, run: true }),
     meta: {
       scenarioId: 'sc-tri-demo',
       name: '三态告警',

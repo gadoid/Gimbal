@@ -48,6 +48,8 @@ describe('SchemeWorkbench — 离开保护(DP-07 useLeaveGuard)', () => {
     vi.spyOn(api, 'listRunSchemes').mockResolvedValue([SCHEME_DEFAULT, SCHEME_A])
     vi.spyOn(api, 'getScenario').mockResolvedValue({
       meta: { scenarioId: 'sc-wb', name: 'WB' }, steps: [], stepCount: 1,
+      // 行能力位(授权体系切片 2c 起缺位即只读):夹具请求者可编辑、可运行
+      capabilities: { edit: true, run: true },
     } as never)
     vi.spyOn(api, 'getScenarioDraft').mockResolvedValue({
       definition: { steps: [], config: { vars: {}, services: {} } },

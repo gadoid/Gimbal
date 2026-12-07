@@ -9,6 +9,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import CaseComposer from '@/views/CaseComposer.vue'
 import * as api from '@/api/scenario-composer'
+import { scenarioCaps } from '@/utils/rowActions'
 import type { Scenario } from '@/types/scenario-composer'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
 
@@ -52,6 +53,8 @@ vi.mock('@/api/auth_sessions', () => ({
 
 function sampleScenario(steps: unknown[]): Scenario {
   return {
+    // 行能力位(授权体系切片 2c 起缺位即只读):夹具请求者可编辑、可运行
+    capabilities: scenarioCaps({ edit: true, run: true }),
     meta: {
       scenarioId: 'sc-demo',
       name: '订单创建 e2e',

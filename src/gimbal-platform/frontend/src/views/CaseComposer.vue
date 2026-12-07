@@ -521,17 +521,10 @@ const runProjectId = computed<number | null>(() => {
   return authStore.projects.some((p) => p.id === raw && p.kind === 'normal')
     ? raw : null
 })
-/** M2b Q1 旧投影:已存场景属普通项目且我在该项目是「项目用户」→ 只读 + 执行
- *  (详情不带能力位的旧后端回落用;有能力位时以能力位为准) */
-const projectReadOnly = computed<boolean>(() => {
-  const pid = (scenario.value as { projectId?: number | null } | null)?.projectId
-  if (pid == null) return false
-  return authStore.projects.some(
-    (p) => p.id === pid && p.kind === 'normal' && p.role === 'user')
-})
 /** 详情回包的行级能力位(GET /scenarios/:id 与每次保存回包都带;以回包替换
- *  scenario 时同步刷新)。 */
-const rowCaps = computed(() => scenario.value?.capabilities ?? null)
+ *  scenario 时同步刷新)。缺位一律只读(授权体系切片 2c 删掉了「项目用户」
+ *  的旧投影回落,方案 5.5)。 */
+const rowCaps = computed(() => scenarioCaps(scenario.value?.capabilities))
 /** 新建对象:目标项目的创建权限 —— 与后端 ensure_can_create_in_project 同语义,
  *  经 ProjectContext 表达(kind / status / 所有权 / 成员角色 → 表 C 的
  *  effectivePermissions['content.create'] ∧ active ∧ 非公共;授权体系切片 1g
@@ -553,18 +546,14 @@ async function probeNewTarget(): Promise<void> {
  *  所有保存入口最终由 saveDraft 按它兜底(手动 / 切步骤自动保存 / 运行弹窗
  *  前冲刷 / 防抖自动保存 / 另存为前保存 / 另存为方案)。 */
 const editable = computed<boolean>(() => {
-  if (scenario.value) {
-    return rowCaps.value ? scenarioCaps(rowCaps.value).edit : !projectReadOnly.value
-  }
+  if (scenario.value) return rowCaps.value.edit
   return isNewScenario.value && newTargetWritable.value === true
 })
-const copyAllowed = computed(() =>
-  rowCaps.value ? scenarioCaps(rowCaps.value).copy : false)
-/** 运行入口:能力位 run(有位即以位为准;edit=false、run=true 是合法组合) */
-const runAllowed = computed(() =>
-  rowCaps.value ? scenarioCaps(rowCaps.value).run : true)
+const copyAllowed = computed(() => rowCaps.value.copy)
+/** 运行入口:能力位 run(edit=false、run=true 是合法组合) */
+const runAllowed = computed(() => rowCaps.value.run)
 const readonlyText = computed(() => {
-  if (scenario.value) return '只读 · 可运行'
+  if (scenario.value) return runAllowed.value ? '只读 · 可运行' : '只读'
   return isNewScenario.value ? '只读 · 目标项目不可新建场景' : '只读 · 场景加载失败'
 })
 const readonlyTitle = computed(() => {

@@ -59,11 +59,10 @@ const selectedId = ref<string | null>(null)
 
 /** 只读态:父场景行级能力位(详情回包);edit=false → 保存 / 重命名 / 复制 /
  *  删除 / 新建与数据集维护全部收起,编辑区整体禁用;run 独立(只读可跑)。
- *  详情不带能力位的旧后端回落为可编辑。 */
-const canEdit = computed(() => scenario.value?.capabilities
-  ? scenarioCaps(scenario.value.capabilities).edit : true)
-const canRun = computed(() => scenario.value?.capabilities
-  ? scenarioCaps(scenario.value.capabilities).run : true)
+ *  详情还没加载到、加载失败、或旧后端不带能力位 → 只读(授权体系切片 2c:
+ *  此前缺位回落为可编辑)。 */
+const canEdit = computed(() => scenarioCaps(scenario.value?.capabilities).edit)
+const canRun = computed(() => scenarioCaps(scenario.value?.capabilities).run)
 
 const selected = computed(() =>
   schemes.value.find((s) => s.schemeId === selectedId.value) ?? null)

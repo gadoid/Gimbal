@@ -152,6 +152,24 @@ describe('CaseComposer · 已有对象:能力位 edit 驱动(直达)', () => {
     w.unmount()
   })
 
+  it('行上没有能力位(旧后端):只读、运行入口置灰 —— 不再按「项目用户」旧投影回落', async () => {
+    // 此前缺位 → 可编辑(除非在 /auth/me 的项目快照里是只读成员才回落只读),
+    // 运行入口缺位放行。授权体系切片 2c 起一律按位
+    const bare: Scenario = sampleScenario(CAPS.owner)
+    bare.capabilities = null
+    vi.spyOn(api, 'getScenario').mockResolvedValue(bare)
+    const update = vi.fn()
+    vi.spyOn(api, 'updateScenario').mockImplementation(update)
+    const w = await mountPage()
+
+    expect(w.find('[data-testid="composer-readonly"]').text()).toBe('只读')
+    expect(btnByText(w, '保存草稿')).toBeUndefined()
+    expect(btnByText(w, '另存为')).toBeUndefined()               // copy 缺位 = 不可
+    expect((w.find('header .primary-btn').element as HTMLButtonElement).disabled).toBe(true)
+    expect(update).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('只读另存为:直接拷贝服务端版本(不先保存原件);目标随源项目类型', async () => {
     vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario(CAPS.readonlyRun))
     const update = vi.fn()
