@@ -1,17 +1,30 @@
 """行级能力位(DP-08 一期,services/row_caps)—— 类型开关表逐格矩阵 + 跨表守卫。
 
-能力位 = 类型开关(policies.ROW_FEATURES)∧ 表 B 授权谓词 ∧ 行状态。本文件
-用纯函数 ``row_caps.evaluate`` 逐格钉住期望矩阵(主体列:私有属主 / 协作
-admin·member·user / 公共读者·维护者·Admin+ / 归档);端点层「每个 True 格
-真打一次」在 tests/test_row_capabilities_consistency.py。
+能力位 = 上界非拒绝(表 C)∧ 行级授权条件(表 B 谓词、行事实)∧ 类型开关
+(policies.ROW_FEATURES)∧ 生命周期(表 C 的档)。求值读 ``app.authz.row_rules``
+的登记(授权体系切片 2b 起);本文件用纯函数 ``row_caps.evaluate`` 逐格钉住
+期望矩阵(主体列:私有属主 / 协作 admin·member·user / 公共读者·维护者·
+Admin+ / 归档)—— 换引擎前后这张表一字未改,它就是「行为等价」的判据。
+端点层「每个 True 格真打一次」在 tests/test_row_capabilities_consistency.py。
 
 期望表(EXPECTED_*)被两个文件共用:那里用它对照列表 / 详情的实际下发,
 这里对照纯函数求值。
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
-from app.policies import CAPABILITY_MATRIX, ROW_FEATURES, row_feature_enabled
+from app.authz import AuthzContext
+from app.authz import behaviors as B
+from app.authz.row_rules import ROW_RULES
+from app.models.project import Project
+from app.policies import (
+    CAPABILITY_MATRIX,
+    ROW_FEATURES,
+    ROW_TYPE_SWITCH,
+    row_feature_enabled,
+)
 from app.services import row_caps
 
 SCENARIO_FEATURES = tuple(ROW_FEATURES["scenario"])
@@ -110,9 +123,27 @@ def _ctx(*, public=PUBLIC, roles=None, priv=frozenset()):
 
 
 def _ev(obj_type, user, row, *, kind, active=True, has_copy=False, **ctx):
+    """按注入的上下文求值:``kind=None`` = 项目行缺失的悬空对象。私有空间的
+    属主由「主体的私有空间集合」反推(集合里有这个项目 = 主体是它的属主)。"""
+    private = frozenset(ctx.get("priv", ()))
+    project = None
+    if kind is not None:
+        project = SimpleNamespace(
+            id=row.project_id, kind=kind,
+            owner_id=user.id if row.project_id in private else None,
+            status=Project.STATUS_ACTIVE if active else Project.STATUS_ARCHIVED)
     return row_caps.evaluate(
-        user, obj_type, row, kind=kind, active=active,
-        has_public_copy=has_copy, **_ctx(**ctx))
+        user, obj_type, row, project=project, ctx=AuthzContext(**_ctx(**ctx)),
+        loaded={"has_public_copy": has_copy})
+
+
+def test_dangling_project_denies_all_at_the_engine():
+    """项目行缺失:全 False(默认拒绝),不 KeyError。"""
+    row = _Row(999, OWNER)
+    for obj_type in ("scenario", "suite"):
+        out = row_caps.evaluate(
+            OWNER_U, obj_type, row, project=None, ctx=AuthzContext.empty())
+        assert out == dict.fromkeys(ROW_FEATURES[obj_type], False)
 
 
 # ── 注册表自洽 ──────────────────────────────────────────────────────
@@ -129,6 +160,15 @@ def test_cross_table_guard_row_features_bounded_by_capability_matrix():
                 if on:
                     assert CAPABILITY_MATRIX[bound][kind] is True, (
                         obj_type, feature, kind, bound)
+
+
+def test_cross_table_guard_module_switch_is_the_capability_matrix():
+    """整类随模块开关走的行类型:开关就是 §7 矩阵那一格本身(不适用按关闭
+    算),没有任何逐位的第二套开关。"""
+    for obj_type, capability in ROW_TYPE_SWITCH.items():
+        for kind in ("private", "public", "normal"):
+            assert row_feature_enabled(obj_type, "<any bit>", kind) is (
+                CAPABILITY_MATRIX[capability][kind] is True), (obj_type, kind)
 
 
 def test_feature_keys_are_stable():
@@ -162,6 +202,7 @@ def test_evaluate_dangling_project_denies_all():
     """项目行缺失的悬空对象:全 False(默认拒绝),不 KeyError。"""
     out = _ev("scenario", OWNER_U, _Row(999, OWNER), kind=None)
     assert out == dict.fromkeys(SCENARIO_FEATURES, False)
+    assert _ev("scenario", ADMIN_U, _Row(999, OWNER), kind=None) == sc()
 
 
 # ── 场景矩阵 ────────────────────────────────────────────────────────
@@ -293,16 +334,37 @@ def test_suite_share_is_row_owner_only():
     assert not _ev("suite", OTHER_U, theirs, kind="normal", **roles)["share"]
 
 
-def test_archive_frozen_set_matches_ownership_can():
-    """行级能力位的冻结集与 _ownership.can 的归档冻结同口径(D12):
-    can 冻结的动词对应的行功能,在归档项目上恒 False。"""
-    from app.routers._ownership import _ARCHIVE_FROZEN_VERBS
-
-    assert set(_ARCHIVE_FROZEN_VERBS) == {"write", "run", "delete", "publish"}
-    row = _Row(NORMAL, OTHER)
-    roles = {"roles": {NORMAL: "member"}}
-    live = _ev("suite", OTHER_U, row, kind="normal", **roles)
-    frozen = _ev("suite", OTHER_U, row, kind="normal", active=False, **roles)
-    for feature, was in live.items():
-        if was and not frozen[feature]:
-            assert feature in row_caps._FROZEN_WHEN_INACTIVE or feature == "unpublish"
+@pytest.mark.parametrize("obj_type, read_bits", [
+    ("scenario", {"copy", "share", "schemes", "export", "exportByScheme"}),
+    ("suite", {"copy", "share"}),
+])
+def test_archive_freezes_exactly_the_expanding_bits(obj_type, read_bits):
+    """归档冻结读表 C 该位的生命周期档(第 1 期出口裁定 12 / 附 F.4:不再有
+    手写的冻结集):归档后由真变假的位,恰是上界那个键在表 C 里非读档的位;
+    读档的位归档不变。"""
+    cells = [
+        (_Row(NORMAL, OTHER, id=2), OTHER_U, "normal", {"roles": {NORMAL: "member"}}, False),
+        (_Row(NORMAL, OTHER, id=2), OTHER_U, "normal", {"roles": {NORMAL: "admin"}}, False),
+        (_Row(NORMAL, OTHER, id=2), OTHER_U, "normal", {"roles": {NORMAL: "admin"}}, True),
+        (_Row(PRIV, OWNER, id=1), OWNER_U, "private", {"priv": [PRIV]}, False),
+        (_Row(PRIV, OWNER, id=1), OWNER_U, "private", {"priv": [PRIV]}, True),
+    ]
+    checked = set()
+    for row, user, kind, ctx, has_copy in cells:
+        live = _ev(obj_type, user, row, kind=kind, has_copy=has_copy, **ctx)
+        archived = _ev(obj_type, user, row, kind=kind, active=False,
+                       has_copy=has_copy, **ctx)
+        assert set(archived) == set(live)
+        for feature, was in live.items():
+            key = ROW_RULES[obj_type][feature].bound
+            assert archived[feature] == (
+                was and not B.frozen(key, Project.STATUS_ARCHIVED)), (
+                obj_type, kind, user.id, has_copy, feature)
+            if was:
+                checked.add((feature, B.TABLE_C[key].life))
+    # 矩阵两边都碰到了:扩张档的位(含原件侧的下架)与读档的位都有「归档前
+    # 为真」的格
+    assert {life for _, life in checked} == {B.Life.READ, B.Life.EXPAND}
+    assert {f for f, life in checked if life is B.Life.EXPAND} >= {
+        "edit", "run", "promote", "delete", "unpublish"}
+    assert {f for f, life in checked if life is B.Life.READ} == read_bits

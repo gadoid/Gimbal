@@ -233,8 +233,8 @@ def can_pure(
     return False
 
 
-# 归档项目上冻结的动词(can() 归档冻结的唯一定义;行级能力位
-# services/row_caps 的冻结集与此同口径)
+# 归档项目上冻结的动词(can() 归档冻结的唯一定义)。行级能力位的冻结不读
+# 这个集:services/row_caps 按表 C 该位的生命周期档冻结(授权体系切片 2b)
 _ARCHIVE_FROZEN_VERBS: tuple[str, ...] = ("write", "run", "delete", "publish")
 
 

@@ -4,46 +4,67 @@
             ∧ 行级授权条件(该动作的完整条件,始终求值)
             ∧ 主体类型收窄(令牌只操作本令牌注册或发起的行)
             ∧ 类型开关(policies.ROW_FEATURES)
+            ∧ 生命周期(上界那个键在表 C 的档,§3.5)
 
-这里按对象类型、按位登记前两项。**改一格就是一次产品决定**:先改方案
-§3.6 的表并评审,再同步这里与 ``tests/authz_expected.yaml`` 的
-``row_rules`` 段(人工审定快照),两边对拍不一致即红。
-
-登记先行,不改求值:``services/row_caps.evaluate`` 今天仍按手写谓词算,
-上界并入求值是第 2 期的事。在此之前登记是否属实由
-``tests/test_authz_row_rules.py`` 钉住 —— 行级授权条件与现行求值逐格
-一致;类型开关打开的容器上,上界不拒绝的主体恰是能被某个行状态满足的
-主体。
+这里按对象类型、按位登记前两项;求值在 ``services/row_caps.evaluate`` ——
+登记就是求值的全部依据(授权体系切片 2b 起上界并入求值,此前只登记、由守卫
+对拍手写谓词)。**改一格就是一次产品决定**:先改方案 §3.6 / §4.6 的表并
+评审,再同步这里与 ``tests/authz_expected.yaml`` 的 ``row_rules`` 段(人工
+审定快照),两边对拍不一致即红。
 
 行级授权条件只有三种来源:表 B 谓词(:func:`table_b`)、行事实
-(:func:`fact`,清单见 :data:`ROW_FACTS`)、两者的合取(:func:`both`)。
-:func:`by_side` 按行所在的那一侧取条件(公共副本 / 原件),每一侧仍是这
-三种来源。
+(:func:`fact`,清单见 :data:`ROW_FACTS`)、两者的组合:合取(:func:`both`)
+与析取(:func:`either`)。:func:`by_side` 按行所在的那一侧取条件(公共
+副本 / 原件),每一侧仍是这三种来源。
+
+**行级授权条件始终求值**,与主体走哪条路到达上界无关:直接命中上界的
+(平台 admin 的 ``pa``)一样要过它 —— 只是它的条件本来就为真。所以它是
+该动作的**完整**条件,「或是项目管理员」这类备选要写进去:内置事实
+``bound_direct``(主体直接命中上界、非经行级管辖)就是给这种备选用的,
+例:取消执行的「发起人本人 ∨ 项目管理员」。
+
+**不得留空**(方案 9.2):上界在类型开关打开的容器里含行级管辖的位,行级
+授权条件不得留空,且须含能区分主体的条件(表 B 谓词,或
+:data:`SUBJECT_FACTS` 里的行事实)—— 否则公共库的任何读者都能转移任意
+公共模板。上界在这些容器里不含行级管辖的位留空(``None``):资格已由
+上界判尽,位 = 上界。端点不过项目门的动作(撤回自己的申请)没有项目级
+上界,``bound`` 记 ``None``:资格全在行级授权条件里,同样不得留空,也
+不受项目生命周期约束(端点本来就不看)。两类都在导入时校验。
 
 按对象类型分别登记:位名相同,条件可以不同 —— 场景集没有 ``copy`` 动词,
-复制过读闸。引用的表 B 动词必须在该对象类型下已登记,否则导入即抛错
-(求值器今天遇到未登记的动词同样是即刻 ``KeyError``,不会静默拒绝)。
+复制过读闸。引用的表 B 动词必须在该对象类型下已登记,否则导入即抛错。
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
+from ..models.project import Project
+from ..policies import row_feature_enabled
 from ..routers._ownership import TABLE_B
-from .behaviors import TABLE_C
+from .behaviors import ROW, TABLE_C, Cell
 
-#: 行事实(方案 §3.6 行事实清单 —— 全仓只此一张)。场景 / 场景集这一族用到
-#: 前三个;``has_original`` 是对清单的补充:无原件的存量公共行,下架无对象可回。
-#: ``registered_token`` 是令牌主体的行归属(§3.9 / §4.8:令牌身份不进表 C,以
-#: 行事实进入行级授权条件,叠在人或负责人的项目资格之上)—— 集成模板上今天
-#: 由 ``routers/integration._token_owns`` 求值;行能力位的求值器
-#: (``services/row_caps``)还没接这一类对象,随第 2 期扩展。
+#: 行事实(方案 §3.6 行事实清单 —— 全仓只此一张)。只写名字与含义;求值在
+#: ``services/row_caps``(读行的读取器,或 ``attach`` 批量装载的跨行事实)。
+#: ``has_original`` 是对清单的补充:无原件的存量公共行,下架无对象可回。
+#: ``bound_direct`` 是内置事实(主体 × 项目的关系,不是行上的列):主体直接
+#: 命中该位的上界、非经行级管辖。
 ROW_FACTS: dict[str, str] = {
+    "bound_direct": "主体直接命中该位的上界(命中谓词合取项,非经行级管辖)",
     "row_owner": "行属主本人(owner_id 等于主体 id)",
     "has_public_copy": "原件已有公共副本",
     "has_original": "公共行有原件(forked_from_id 非空)",
     "registered_token": "行由主体的这枚令牌注册(行的 token_id 等于主体的 "
                         "token_id;已软删的行不算)",
 }
+
+#: 对着行区分主体的行事实(方案 §3.6 行事实清单:属主、令牌、发起人、持有人、
+#: 申请人)。方案 9.2「行级授权条件不得留空」的后半句:含行级管辖的位须引用
+#: 其一,或引用表 B 谓词。
+SUBJECT_FACTS: frozenset[str] = frozenset({
+    "row_owner",
+    "registered_token",
+})
 
 #: 行级授权条件:嵌套元组,首项是来源(``table_b`` / ``fact`` / ``and`` /
 #: ``by_side``)
@@ -65,6 +86,12 @@ def both(left: Cond, right: Cond) -> Cond:
     return ("and", left, right)
 
 
+def either(left: Cond, right: Cond) -> Cond:
+    """两个条件的析取:该动作的完整条件里的备选(「发起人本人 ∨ 项目管理
+    员」)。"""
+    return ("either", left, right)
+
+
 def by_side(public_copy: Cond, original: Cond) -> Cond:
     """按行所在的那一侧取条件:行本身是公共副本(在公共项目里)用
     ``public_copy``,原件用 ``original``。"""
@@ -72,8 +99,31 @@ def by_side(public_copy: Cond, original: Cond) -> Cond:
 
 
 class RowRule(NamedTuple):
-    bound: str      # 项目级上界:表 C 的行为键
-    row: Cond       # 行级授权条件
+    bound: str | None   # 项目级上界:表 C 的行为键;None = 端点不过项目门
+    row: Cond | None    # 行级授权条件;None = 上界不含行级管辖,资格由上界判尽
+
+
+def eval_cond(cond: Cond | None, *, table_b: Callable[[str], bool],
+              fact: Callable[[str], bool], in_public: bool) -> bool:
+    """行级授权条件求值:表 B 谓词与行事实由调用方注入(``services/row_caps``
+    按行装载事实后求),这里只解释条件的形状。"""
+    if cond is None:
+        return True
+    tag, *rest = cond
+    if tag == "either":
+        return (eval_cond(rest[0], table_b=table_b, fact=fact, in_public=in_public)
+                or eval_cond(rest[1], table_b=table_b, fact=fact, in_public=in_public))
+    if tag == "table_b":
+        return bool(table_b(rest[0]))
+    if tag == "fact":
+        return bool(fact(rest[0]))
+    if tag == "and":
+        return (eval_cond(rest[0], table_b=table_b, fact=fact, in_public=in_public)
+                and eval_cond(rest[1], table_b=table_b, fact=fact, in_public=in_public))
+    if tag == "by_side":
+        side = rest[0] if in_public else rest[1]
+        return eval_cond(side, table_b=table_b, fact=fact, in_public=in_public)
+    raise KeyError(f"无法识别的行级授权条件:{cond!r}")
 
 
 _READ = table_b("read")
@@ -118,10 +168,20 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
 }
 
 
+#: 三类容器(与表 C 的格一一对应)
+_KINDS = (Project.KIND_PRIVATE, Project.KIND_PUBLIC, Project.KIND_NORMAL)
+
+
 def _validate(rules: dict[str, dict[str, RowRule]]) -> None:
     """登记的引用完整性:上界是表 C 的键,表 B 动词在该对象类型下已登记,
-    行事实在清单里,条件的形状认得。任何一处不成立即刻 ``ValueError``
-    (导入时对 :data:`ROW_RULES` 执行一次)。"""
+    行事实在清单里,条件的形状认得;含行级管辖的位行级授权条件不得留空。
+    任何一处不成立即刻 ``ValueError``(导入时对 :data:`ROW_RULES` 执行一次)。"""
+    def leaves(cond: Cond) -> list[Cond]:
+        tag, *rest = cond
+        if tag in ("and", "by_side", "either"):
+            return leaves(rest[0]) + leaves(rest[1])
+        return [cond]
+
     def check(obj_type: str, cond: Cond) -> None:
         tag, *rest = cond
         if tag == "table_b" and len(rest) == 1:
@@ -132,18 +192,55 @@ def _validate(rules: dict[str, dict[str, RowRule]]) -> None:
             if rest[0] not in ROW_FACTS:
                 raise ValueError(
                     f"行能力位 {obj_type}: 未登记的行事实:{rest[0]!r}")
-        elif tag in ("and", "by_side") and len(rest) == 2:
+        elif tag in ("and", "by_side", "either") and len(rest) == 2:
             check(obj_type, rest[0])
             check(obj_type, rest[1])
         else:
             raise ValueError(f"行能力位 {obj_type}: 无法识别的行级授权条件:{cond!r}")
 
+    def distinguishes(cond: Cond, *, unbounded: bool = False) -> bool:
+        """条件里有没有能区分主体的东西:表 B 谓词、对行区分主体的事实,或
+        (有项目级上界时)「直接命中上界」那个备选 —— 没有上界时它恒真,
+        不算数。"""
+        return any(
+            leaf[0] == "table_b"
+            or (leaf[0] == "fact" and leaf[1] in SUBJECT_FACTS)
+            or (leaf[0] == "fact" and leaf[1] == "bound_direct"
+                and not unbounded)
+            for leaf in leaves(cond))
+
+    def row_governed(cell: Cell) -> bool:
+        return any(ROW in alt for alt in cell)
+
     for obj_type, bits in rules.items():
         for feature, rule in bits.items():
+            where = f"行能力位 {obj_type}.{feature}"
+            if rule.row is not None:
+                check(obj_type, rule.row)
+            if rule.bound is None:
+                # 端点不过项目门的动作:资格全在行级授权条件里
+                if rule.row is None or not distinguishes(rule.row, unbounded=True):
+                    raise ValueError(
+                        f"{where}: 没有项目级上界,行级授权条件须含能区分主体的条件")
+                continue
             if rule.bound not in TABLE_C:
+                raise ValueError(f"{where}: 表 C 未登记:{rule.bound}")
+            if rule.row is None:
+                # 留空只许用在上界不含行级管辖的位上(方案 9.2):看类型开关
+                # 打开的那些容器
+                open_kinds = [k for k in _KINDS
+                              if row_feature_enabled(obj_type, feature, k)]
+                if any(row_governed(TABLE_C[rule.bound].cells[k])
+                       for k in open_kinds):
+                    raise ValueError(
+                        f"{where}: 上界 {rule.bound} 含行级管辖,行级授权条件不得留空")
+                continue
+            governed = any(row_governed(TABLE_C[rule.bound].cells[k])
+                           for k in _KINDS)
+            if governed and not distinguishes(rule.row):
                 raise ValueError(
-                    f"行能力位 {obj_type}.{feature}: 表 C 未登记:{rule.bound}")
-            check(obj_type, rule.row)
+                    f"{where}: 上界 {rule.bound} 含行级管辖,"
+                    "行级授权条件须含能区分主体的条件")
 
 
 _validate(ROW_RULES)

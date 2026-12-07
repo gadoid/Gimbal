@@ -109,21 +109,36 @@ ROW_FEATURE_BOUND: dict[str, str] = {
     "run": "execution",
 }
 
+# 整类随 §7 模块开关走的行类型(授权体系切片 2b):对象类型 → 能力名。这些类型
+# 的每一位都随该模块在容器上的开关(``None`` 不适用按关闭算),没有逐位的
+# 收窄,所以不在这里再抄一份逐位字典 —— 位名登记在 ``app.authz.row_rules``,
+# 两边的类型集合由守卫对拍(tests/test_authz_row_rules)。
+ROW_TYPE_SWITCH: dict[str, str] = {}
+
+#: 三类容器(与表 C 的格一一对应)
+PROJECT_KINDS: tuple[str, ...] = (
+    Project.KIND_PRIVATE, Project.KIND_PUBLIC, Project.KIND_NORMAL)
+
 
 def row_feature_enabled(obj_type: str, feature: str, kind: str) -> bool:
     """对象行功能开关求值(集中注册、默认拒绝)。
 
-    未登记的对象类型 / 功能是编码错误(与 ``capability_enabled`` 同口径,
-    即刻 KeyError,不静默拒绝);kind 未知同样 KeyError。
+    ``ROW_FEATURES`` 里的类型逐位登记开关:未登记的位是编码错误,即刻
+    ``KeyError``。``ROW_TYPE_SWITCH`` 里的类型整类随模块开关:位是否登记
+    由 ``app.authz.row_rules`` 把关,这里只答「该类型在这个容器开不开」。
+    未登记的对象类型与未知的容器类型同样 ``KeyError``(与
+    ``capability_enabled`` 同口径,不静默拒绝)。
     """
-    row = ROW_FEATURES.get(obj_type)
-    if row is None:
-        raise KeyError(f"unknown row object: {obj_type!r}(ROW_FEATURES 未登记)")
-    switches = row.get(feature)
-    if switches is None:
-        raise KeyError(
-            f"unknown row feature: {obj_type}.{feature}(ROW_FEATURES 未登记)")
-    if kind not in (Project.KIND_PRIVATE, Project.KIND_PUBLIC,
-                    Project.KIND_NORMAL):
+    if kind not in PROJECT_KINDS:
         raise KeyError(f"unknown project kind: {kind!r}")
-    return switches[kind]
+    explicit = ROW_FEATURES.get(obj_type)
+    if explicit is not None:
+        switches = explicit.get(feature)
+        if switches is None:
+            raise KeyError(
+                f"unknown row feature: {obj_type}.{feature}(ROW_FEATURES 未登记)")
+        return switches[kind]
+    capability = ROW_TYPE_SWITCH.get(obj_type)
+    if capability is None:
+        raise KeyError(f"unknown row object: {obj_type!r}(行类型未登记)")
+    return CAPABILITY_MATRIX[capability][kind] is True

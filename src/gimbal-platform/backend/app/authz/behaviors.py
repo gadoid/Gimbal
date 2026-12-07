@@ -15,7 +15,8 @@
 **上界求值返回三态,不返回布尔**:纯 ``row`` 格在投影里为假,在行上是
 「待行级判断」;``pa ∨ row`` 格要区分「直接命中 ``pa``」与「落进行级
 判断」。三态只在求值器与几个生成函数之间流转(``project_behaviors``、
-:func:`row_allowed`、门里的 ``permits``),业务代码不接触它。
+:func:`row_allowed`、:func:`upper`、门里的 ``permits``),业务代码不接触它
+(守卫 ``test_bound_stays_inside_the_authz_package``)。
 
 生命周期(§3.5)按动作逐个登记:读档不冻结;扩张档仅 active;收缩档
 active 与 archived。``deleting`` / ``delete_failed`` 两态管理面封闭,
@@ -265,6 +266,21 @@ def frozen(key: str, status: str) -> bool:
     if status not in Project.STATUSES:
         raise ValueError(f"未知的项目状态:{status!r}")
     return status not in _LIFE_OK[TABLE_C[key].life]
+
+
+def upper(bound_key: str | None, subject: Any, project: Any,
+          ctx: Any) -> tuple[bool, bool, bool]:
+    """行能力位的上界那一项,布尔形态(三态不外泄,方案 9.2):依次返回
+    「上界非拒绝」「生命周期冻结」「主体直接命中」。第三个是给行级授权条件里
+    「或是项目管理员」那个备选用的(内置事实 ``bound_direct``,登记在
+    ``row_rules``)。没有项目级上界的位(``bound_key`` 为 ``None``:端点不过
+    项目门的动作)恒不拒绝、不冻结、算直接命中。"""
+    if bound_key is None:
+        return True, False, True
+    verdict = bound(bound_key, subject, ProjectScope(project), ctx)
+    return (verdict is not Bound.DENY,
+            frozen(bound_key, project.status),
+            verdict is Bound.DIRECT)
 
 
 def project_behaviors(subject: Any, project: Any, ctx: Any) -> dict[str, bool]:
