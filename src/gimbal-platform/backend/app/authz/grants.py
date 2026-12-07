@@ -20,9 +20,10 @@
 
 登记范围:项目角色四种动作(切片 2a);项目令牌负责人、公共行维护者各一行
 (切片 2b)—— 这两种不授角色,只授「某个位置」,表里登记的是**目标须满足的
-条件**(签发 / 换绑时指定的负责人须是现任项目管理员;公共模板的受让人须在职、
-非系统、非现任维护者),由各自的端点读。平台角色随 2d 登记:一行登记就得有读
-它的端点和一致性用例,先登记后消费等于写一份没人对的声明。
+条件**(签发 / 换绑时指定的负责人须是现任项目管理员;公共行的受让人须在职、
+非系统、非现任维护者),由各自的端点读(:func:`maintainer_assignable`)。
+平台角色随 2d 登记:一行登记就得有读它的端点和一致性用例,先登记后消费
+等于写一份没人对的声明。
 
 端点与能力位同源:成员三个写端点、自助退出端点在锁内判的,与成员列表每行
 下发的 ``capabilities`` / ``grantableRoles`` / ``blockedReason``,是这里同一组
@@ -34,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from ..models.project import ProjectMember
+from ..routers._ownership import is_row_owner_id
 from .behaviors import TABLE_C
 
 #: 授予物:项目角色 / 项目令牌的负责人(问责主体)/ 公共行的维护者
@@ -99,6 +101,17 @@ def _valid_admin_remains(facts: MemberFacts) -> bool:
 
 def _target_not_current(facts: TargetFacts) -> bool:
     return facts.current is False
+
+
+def maintainer_assignable(transferee: Any, row: Any) -> bool:
+    """这位能不能被指定为公共行的维护者:表 D「公共行维护者 · 指定」的授予
+    资格(在职、非系统、非现任)。场景、场景集、报告定义、集成模板四条转移
+    端点都从这里判 —— 同一条规则只写这一遍。受让人不存在时各项事实都不
+    成立(默认拒绝)。"""
+    return grant_permits(PUBLIC_MAINTAINER, ASSIGN, TargetFacts(
+        employed=employed(transferee),
+        current=transferee is not None
+        and is_row_owner_id(transferee.id, row)))
 
 
 def _target_project_admin(facts: TargetFacts) -> bool:

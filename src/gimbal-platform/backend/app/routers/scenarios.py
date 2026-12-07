@@ -1446,6 +1446,7 @@ async def transfer_scenario(
     受让人在职非系统;新旧维护者都收通知,动态流记 from/to。"""
     from ._ownership import can
 
+    from ..authz.grants import maintainer_assignable
     from ..models.user import User
     from ..services import maintenance_transfer as mt
     from ..services.zone import public_project_id
@@ -1457,11 +1458,10 @@ async def transfer_scenario(
         raise HTTPException(403, detail={
             "code": "not_maintainer",
             "message": "只有维护者(或 Admin+)能转移公共内容的维护者"})
-    from ._ownership import is_row_owner
 
+    # 受让人的资格读表 D「公共行维护者 · 指定」(授权体系切片 2b)
     to_user = await db.get(User, body.toUserId)
-    if (to_user is None or not to_user.is_active or to_user.is_system
-            or is_row_owner(to_user, row)):
+    if not maintainer_assignable(to_user, row):
         raise HTTPException(422, detail={
             "code": "transferee_invalid",
             "message": "受让人须为在职、非系统用户(且非当前维护者)"})

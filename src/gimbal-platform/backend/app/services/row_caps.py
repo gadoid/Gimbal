@@ -2,6 +2,8 @@
 
     行能力位 = 上界非拒绝(表 C:DIRECT 或 ROW)
             ∧ 行级授权条件(该动作的完整条件,始终求值)
+            ∧ 主体类型收窄(令牌只操作本令牌注册的行;只收 JWT 的位对令牌恒假
+              —— ``authz.row_rules.TOKEN_NARROWING`` / ``JWT_ONLY``)
             ∧ 类型开关(policies.ROW_FEATURES / ROW_TYPE_SWITCH,§7 L3)
             ∧ 生命周期(上界那个键在表 C 的档,§3.5)
 
@@ -30,16 +32,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz.behaviors import upper
 from ..authz.context import AuthzContext
-from ..authz.row_rules import ROW_RULES, eval_cond
-from ..authz.subjects import Subject, subject_of
+from ..authz.row_rules import JWT_ONLY, ROW_RULES, TOKEN_NARROWING, eval_cond
+from ..authz.subjects import USER, Subject, subject_of
 from ..models.project import Project
 from ..policies import row_feature_enabled
-from ..routers._ownership import can_pure, is_row_owner
+from ..routers._ownership import can_pure, holder_matches, is_row_owner
 
 
 def _actor(user: Any) -> Any:
     """表 B 与主体映射要的 ``User``:入站分流面传来的是 ``Principal``。"""
     return user.user if hasattr(user, "identity_mode") else user
+
+
+def _subject(user: Any) -> Subject:
+    """求值用的主体:``User`` 或 ``Principal`` 都认。入站分流的 ``Principal``
+    要原样映射 —— 令牌身份(主体类型收窄的依据)在 ``Principal`` 上,只取它的
+    ``user`` 就丢了。"""
+    return subject_of(user)
 
 
 #: 行事实读取器:对象类型 → 事实名 → (主体, User, 行) → bool。只登记看行
@@ -66,6 +75,11 @@ _FACT_READERS: dict[str, dict[str, Callable[[Subject, Any, Any], bool]]] = {
         "pending": lambda _s, _u, row: row.status == "pending",
         "applicant_self": lambda s, _u, row: row.user_id == s.id,
     },
+    "integration_template": {
+        "not_removed": lambda _s, _u, row: row.removed_at is None,
+        "registered_token": lambda s, _u, row: (
+            s.token_id is not None and row.token_id == s.token_id),
+    },
 }
 
 
@@ -91,17 +105,17 @@ def evaluate(
 ) -> dict[str, bool]:
     """纯函数求值(上下文可注入,与 ``can_pure`` 同口径)。
 
-    ``user`` 是 ``User`` 或入站分流的 ``Principal``;``project`` 是行所属
-    项目(只读 ``id`` / ``kind`` / ``owner_id`` / ``status``,不要求是 ORM
-    实例),``None`` = 项目行缺失的悬空对象 → 全 False(默认拒绝)。
-    ``loaded`` 是 ``attach`` 批量装载的跨行事实。未登记的对象类型、既没
-    装载也没有读取器的行事实,都是编码错误,即刻 ``KeyError``。
+    ``user`` 是 ``User`` 或入站分流的 ``Principal``(令牌身份要留着给主体
+    类型收窄),``project`` 是行所属项目(只读 ``id`` / ``kind`` / ``owner_id`` /
+    ``status``,不要求是 ORM 实例),``None`` = 项目行缺失的悬空对象 → 全 False
+    (默认拒绝)。``loaded`` 是 ``attach`` 批量装载的跨行事实。未登记的对象
+    类型、既没装载也没有读取器的行事实,都是编码错误,即刻 ``KeyError``。
     """
     rules = ROW_RULES[obj_type]
     if project is None:
         return dict.fromkeys(rules, False)
     actor = _actor(user)
-    subject = subject_of(actor)
+    subject = _subject(user)
     facts: dict[str, bool] = dict(loaded or {})
     cache = {} if _cache is None else _cache
     in_public = (ctx.public_project_id is not None
@@ -122,6 +136,17 @@ def evaluate(
                 f"行事实 {name!r} 在 {obj_type} 上既没有装载,也没有读取器")
         return bool(reader(subject, actor, row))
 
+    # 主体类型收窄(方案 §3.6 公式的第三项):登记了收窄的类型上,令牌主体只能
+    # 操作本令牌注册的行 —— 不是自己注册的,这一类的位整体为假。没有登记收窄
+    # 的类型照旧按令牌属主求值(那些行上没有「哪枚令牌」这回事)。只收 JWT
+    # 的位对令牌恒假
+    narrowing = TOKEN_NARROWING.get(obj_type)
+    if (narrowing is not None and subject.kind != USER
+            and not fact(narrowing)):
+        return dict.fromkeys(rules, False)
+    jwt_only = JWT_ONLY.get(obj_type, frozenset()) if subject.kind != USER \
+        else frozenset()
+
     out: dict[str, bool] = {}
     for feature, rule in rules.items():
         # 上界、生命周期、是否直接命中:表 C 的结论以布尔形态出包(三态不外泄)
@@ -131,7 +156,8 @@ def evaluate(
         allowed, life_frozen, direct = hit
         facts["bound_direct"] = direct
         out[feature] = bool(
-            allowed
+            feature not in jwt_only
+            and allowed
             and not life_frozen
             and row_feature_enabled(obj_type, feature, project.kind)
             and eval_cond(rule.row, table_b=table_b, fact=fact, in_public=in_public))
@@ -175,6 +201,23 @@ async def _load_public_copies(
     return out
 
 
+async def _load_my_subscriptions(
+    db: AsyncSession, subject: Subject, rows: list[Any],
+) -> dict[Any, Mapping[str, bool]]:
+    """集成模板订阅面的位(立即执行、暂停、退订、启动)看「我的那份订阅」:一条
+    IN 查询取这些模板下的订阅行(模板 id、持有人),持有人是不是本人经
+    ``_ownership.holder_matches`` 单点判(属主比较冻结守卫:这里不直接写持有人
+    等值比较)。不逐行打库。"""
+    from ..models.integration_subscription import IntegrationSubscription
+
+    pairs = (await db.execute(select(
+        IntegrationSubscription.template_id, IntegrationSubscription.holder_id
+    ).where(IntegrationSubscription.template_id.in_([r.id for r in rows])))).all()
+    mine = {template_id for template_id, holder in pairs
+            if holder_matches(holder, subject.id)}
+    return {r.id: {"holder_subscribed": r.id in mine} for r in rows}
+
+
 _ROW_TYPES: dict[str, RowType] = {
     "scenario": RowType(
         key=lambda r: r.scenario_id, project_id=lambda r: r.project_id,
@@ -195,6 +238,10 @@ _ROW_TYPES: dict[str, RowType] = {
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
     "account_combo": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+    # 集成模板:订阅面的位要「我的那份订阅」,批量装载
+    "integration_template": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id,
+        load=_load_my_subscriptions),
 }
 
 
@@ -216,8 +263,9 @@ async def attach(
     if not rows:
         return {}
     spec = row_type(obj_type)
-    actor = _actor(user)
-    subject = subject_of(actor)
+    # 主体原样交给求值:入站分流的 ``Principal`` 上的令牌身份是主体类型收窄的
+    # 依据,在这里脱成 ``User`` 就丢了(令牌会在列表里看到 JWT 专属位为真)
+    subject = _subject(user)
     ctx = await AuthzContext.load(db, subject)
     pids = {pid for r in rows if (pid := spec.project_id(r)) is not None}
     projects = {
@@ -235,7 +283,7 @@ async def attach(
         facts = loaded.get(key, {})
         out[key] = RowCaps(
             capabilities=evaluate(
-                actor, obj_type, r, project=projects.get(pid), ctx=ctx,
+                user, obj_type, r, project=projects.get(pid), ctx=ctx,
                 loaded=facts, _cache=per_project),
             facts=facts)
     return out

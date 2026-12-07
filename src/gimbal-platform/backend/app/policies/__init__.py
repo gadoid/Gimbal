@@ -102,6 +102,25 @@ ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
         "transfer":   {"private": False, "public": True,  "normal": False},
         "delete":     {"private": True,  "public": False, "normal": True},
     },
+    # 集成模板(授权体系切片 2b):逐位开关 —— 公共库是只读模板库,模板在那里
+    # 不能直接执行 / 订阅,暂停与启动也没有对象;fork、转为平台模板、转移维护者
+    # 只对公共模板成立。改 / 删 / 解绑三类容器都开,行上谁能不能做由表 B 判。
+    # 退订在公共库另开一格(表 C integration.subscription.manage 公共库 = 行级,
+    # 第 1 期出口裁定 5):公共模板不开调度,但建模板时给属主播的订阅行与历史
+    # 遗留的订阅行都还在 —— 持有人退得掉,端点真删;位在同一条件下为真
+    "integration_template": {
+        "edit":        {"private": True,  "public": True,  "normal": True},
+        "unbind":      {"private": True,  "public": True,  "normal": True},
+        "delete":      {"private": True,  "public": True,  "normal": True},
+        "run":         {"private": True,  "public": False, "normal": True},
+        "subscribe":   {"private": True,  "public": False, "normal": True},
+        "fork":        {"private": False, "public": True,  "normal": False},
+        "platformize": {"private": False, "public": True,  "normal": False},
+        "transfer":    {"private": False, "public": True,  "normal": False},
+        "pause":       {"private": True,  "public": False, "normal": True},
+        "unsubscribe": {"private": True,  "public": True,  "normal": True},
+        "resume":      {"private": True,  "public": False, "normal": True},
+    },
 }
 
 # 跨表守卫的界:功能格以哪一项 §7 能力为上界

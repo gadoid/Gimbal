@@ -189,6 +189,14 @@ def is_row_owner(user: Any, row: Any) -> bool:
     return is_row_owner_id(getattr(user, "id", None), row)
 
 
+def holder_matches(holder_id: Any, user_id: Any) -> bool:
+    """:func:`is_row_owner_id` 的持有人形态 —— 「这一行的持有人是不是本人」的
+    单点。订阅行这类以 holder_id 记持有人的对象,行事实(行能力位的跨行装载、
+    读取器)经这里判,不在业务模块里直接写 ``.holder_id ==``(属主比较冻结
+    守卫,tests/test_grep_guard_owner_compare)。"""
+    return user_id is not None and holder_id == user_id
+
+
 def can_pure(
     user: Any, obj_type: str, verb: str, obj: Any, *,
     public_project_id: int | None = None,

@@ -99,6 +99,7 @@ async def test_the_applicant_withdraws_and_nobody_else_can(client):
     # 位为真 → 放行
     r = await client.post(f"{base}/withdraw", headers=applicant)
     assert r.status_code == 200 and r.json()["status"] == "withdrawn", r.text
+    assert "capabilities" not in r.json()      # 裁决类回包不带这个键(不是 null)
     # 已撤回:位全假;再撤回、再裁决都是 409
     assert (await _promotions(client, pad, pid))[promo] == _NONE
     assert (await _detail(client, applicant, promo))["capabilities"] == _NONE
@@ -116,6 +117,7 @@ async def test_the_project_admin_approves_when_the_bit_is_true(client):
                           headers=pad, json=_APPROVE)
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "approved"
+    assert "capabilities" not in r.json()      # 裁决类回包不带这个键(不是 null)
     assert (await _promotions(client, pad, pid))[promo] == _NONE
     assert _code(await client.post(f"/api/project-promotions/{promo}/approve",
                                    headers=pad, json=_APPROVE)) \
@@ -128,6 +130,7 @@ async def test_the_project_admin_rejects_when_the_bit_is_true(client):
                           headers=pad, json={"reason": "重复了"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "rejected" and r.json()["note"] == "重复了"
+    assert "capabilities" not in r.json()      # 裁决类回包不带这个键(不是 null)
     assert (await _promotions(client, pad, pid))[promo] == _NONE
 
 

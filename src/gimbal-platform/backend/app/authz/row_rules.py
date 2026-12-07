@@ -62,6 +62,9 @@ ROW_FACTS: dict[str, str] = {
     "pending": "申请还在待审批(status 等于 pending)",
     "applicant_self": "主体是这份申请的申请人(promotion 的 applicant_id、"
                       "join_request 的 user_id 等于主体 id)",
+    "not_removed": "集成模板未软删(removed_at 为空;已软删的行对谁都不存在)",
+    "holder_subscribed": "主体对这枚集成模板有一份自己的订阅"
+                         "(订阅行的 holder_id 等于主体 id)",
 }
 
 #: 对着行区分主体的行事实(方案 §3.6 行事实清单:属主、令牌、发起人、持有人、
@@ -72,6 +75,7 @@ SUBJECT_FACTS: frozenset[str] = frozenset({
     "registered_token",
     "pending_holder_self",
     "applicant_self",
+    "holder_subscribed",
 })
 
 #: 行级授权条件:嵌套元组,首项是来源(``table_b`` / ``fact`` / ``and`` /
@@ -138,6 +142,28 @@ _READ = table_b("read")
 _UNPUBLISH = by_side(
     both(fact("has_original"), table_b("unpublish")),          # 公共副本侧
     both(fact("has_public_copy"), table_b("publish")))         # 原件侧
+_ALIVE = fact("not_removed")
+#: 「我的那份订阅」上的动作(立即执行、暂停、退订、启动):未软删,模板对我
+#: 可见,我在它下面有一份自己的订阅。可见性一并写进来 —— 这两个键在普通项目
+#: 是行级格,上界不判谁看得到(被移出项目的人可能还留着订阅行)
+_MY_SUBSCRIPTION = both(_ALIVE, both(table_b("read"), fact("holder_subscribed")))
+
+#: 主体类型收窄(方案 §3.6 公式的第三项):令牌主体只能操作本令牌注册或发起
+#: 的行。对象类型 → 行事实;非用户主体在该类型的**每一位**上另加这个事实
+#: (用户主体不加)。求值在 ``services/row_caps``。
+TOKEN_NARROWING: dict[str, str] = {
+    "integration_template": "registered_token",
+}
+
+#: 只收 JWT 的动作(端点入口就不收令牌,或令牌调了必 403):对象类型 → 位名。
+#: 令牌主体在这些位上恒假 —— 否则位为真而端点拒绝。订阅面是 ``CurrentUser``
+#: 入口;fork / 转为平台模板 / 转移维护者是人工治理动作,令牌一律 404;解绑
+#: 令牌必须由 JWT 管理者做(令牌解绑自己 403)。
+JWT_ONLY: dict[str, frozenset[str]] = {
+    "integration_template": frozenset({
+        "unbind", "subscribe", "fork", "platformize", "transfer",
+        "pause", "unsubscribe", "resume"}),
+}
 
 
 #: 对象类型 → 位 → 登记(与 ``policies.ROW_FEATURES`` 的键逐一对应)
@@ -213,6 +239,31 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "edit":       RowRule("content.write", None),
         "delete":     RowRule("content.delete", None),
         "setDefault": RowRule("content.write", None),
+    },
+    # 集成模板(方案 §4.6,授权体系切片 2b)。逐位的容器开关在
+    # ``policies.ROW_FEATURES``:执行 / 订阅与暂停、启动只在私有空间和普通项目
+    # (公共模板是纯目录,禁直跑、禁订阅;退订在公共库另开一格 —— 建模板时
+    # 播的与历史遗留的订阅行,持有人退得掉);fork、转为平台模板、转移维护者只对
+    # 公共模板成立。四个订阅面的位说的是「我的那份订阅」(跨行事实
+    # holder_subscribed,由 attach 批量装载),并带可见性与未软删 ——
+    # ``integration.subscription.manage`` 在普通项目是裸的行级格,上界不判
+    # 「谁看得到」:被移出项目却还留着订阅行的人,端点的读门回 404,位不能
+    # 为真。强制暂停原因、在飞执行、尚未完成确认是资源态,不进位(端点回
+    # 409 / 幂等)。「只解绑」是第 1 期出口裁定补的收缩键
+    # ``integration.unbind``(归档后仍可做),单列一位。
+    "integration_template": {
+        "edit":        RowRule("integration.manage", both(_ALIVE, table_b("write"))),
+        "unbind":      RowRule("integration.unbind", both(_ALIVE, table_b("write"))),
+        "delete":      RowRule("integration.manage", both(_ALIVE, table_b("delete"))),
+        "run":         RowRule("integration.subscribe", _MY_SUBSCRIPTION),
+        "subscribe":   RowRule("integration.subscribe", _ALIVE),
+        "fork":        RowRule("project.read", _ALIVE),
+        "platformize": RowRule("public.govern", _ALIVE),
+        "transfer":    RowRule("content.transfer",
+                               both(_ALIVE, table_b("transfer"))),
+        "pause":       RowRule("integration.subscription.manage", _MY_SUBSCRIPTION),
+        "unsubscribe": RowRule("integration.subscription.manage", _MY_SUBSCRIPTION),
+        "resume":      RowRule("integration.subscribe", _MY_SUBSCRIPTION),
     },
     "suite": {
         "edit":       RowRule("content.write", table_b("write")),
@@ -303,6 +354,31 @@ def _validate(rules: dict[str, dict[str, RowRule]]) -> None:
                 raise ValueError(
                     f"{where}: 上界 {rule.bound} 含行级管辖,"
                     "行级授权条件须含能区分主体的条件")
+
+    # 主体类型收窄与 JWT 专属位:引用的类型与行事实要存在;令牌收窄的事实要能
+    # 对着行认出令牌(它就是收窄的全部依据),JWT 专属位要是登记了的位。
+    # ``rules`` 可能是一张部分的登记表(守卫拿它试单个位),没出现的类型跳过;
+    # 「全表里两份登记的类型集合一致」由 tests/test_authz_row_rules 钉
+    for obj_type, name in TOKEN_NARROWING.items():
+        if obj_type not in rules:
+            continue
+        if name not in ROW_FACTS:
+            raise ValueError(f"主体类型收窄 {obj_type}: 未登记的行事实:{name!r}")
+        if name not in SUBJECT_FACTS:
+            raise ValueError(
+                f"主体类型收窄 {obj_type}: 行事实 {name!r} 不对着行区分主体")
+    for obj_type, features in JWT_ONLY.items():
+        if obj_type not in rules:
+            continue
+        unknown = features - rules[obj_type].keys()
+        if unknown:
+            raise ValueError(f"JWT 专属位 {obj_type}: 未登记的位:{sorted(unknown)}")
+    # 收窄与 JWT 专属不能互相抵消:登记了令牌收窄的类型,位不能全是 JWT 专属
+    # —— 那样令牌主体在这个类型上没有任何位可落,收窄成了空话
+    for obj_type in TOKEN_NARROWING:
+        if obj_type in rules and JWT_ONLY.get(obj_type, frozenset()) >= rules[obj_type].keys():
+            raise ValueError(
+                f"主体类型收窄 {obj_type}: 位全是 JWT 专属,令牌没有位可落")
 
 
 _validate(ROW_RULES)

@@ -218,6 +218,27 @@ row_rules:
     edit:       {bound: content.write,      row: null}
     delete:     {bound: content.delete,     row: null}
     setDefault: {bound: content.write,      row: null}
+  # 集成模板(方案 §4.6,授权体系切片 2b):十一个位。逐位的容器开关在
+  # policies.ROW_FEATURES(公共库禁直跑 / 禁订阅 / 暂停与启动无对象;fork、转为
+  # 平台模板、转移维护者只对公共模板成立;退订在公共库为持有人自己那行留着
+  # —— 建模板时播的与历史遗留的订阅行,第 1 期出口裁定 5)。立即执行与三个
+  # 订阅面的位 = 我的订阅在(跨行事实 holder_subscribed)∧ 模板对我可见(表 B
+  # read —— 订阅面两个键在普通项目是行级格,上界不判谁看得到)∧ 未软删;
+  # 强制暂停原因、在飞执行、尚未完成确认是资源态,不进位。「只解绑」单列一位
+  # (收缩键 integration.unbind)。令牌主体另加收窄(行事实 registered_token),
+  # 只收 JWT 的位对令牌恒假 —— 两项登记在代码里。
+  integration_template:
+    edit:        {bound: integration.manage,             row: [and, [fact, not_removed], [table_b, write]]}
+    unbind:      {bound: integration.unbind,             row: [and, [fact, not_removed], [table_b, write]]}
+    delete:      {bound: integration.manage,             row: [and, [fact, not_removed], [table_b, delete]]}
+    run:         {bound: integration.subscribe,          row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
+    subscribe:   {bound: integration.subscribe,          row: [fact, not_removed]}
+    fork:        {bound: project.read,                   row: [fact, not_removed]}
+    platformize: {bound: public.govern,                  row: [fact, not_removed]}
+    transfer:    {bound: content.transfer,               row: [and, [fact, not_removed], [table_b, transfer]]}
+    pause:       {bound: integration.subscription.manage, row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
+    unsubscribe: {bound: integration.subscription.manage, row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
+    resume:      {bound: integration.subscribe,          row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
   suite:
     edit:       {bound: content.write, row: [table_b, write]}
     run:        {bound: execute, row: [table_b, run]}

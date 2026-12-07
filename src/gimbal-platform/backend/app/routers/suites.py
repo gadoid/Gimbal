@@ -2112,10 +2112,11 @@ async def transfer_suite(
 ) -> dict:
     """S1-e 转移维护者(表 B suite.transfer = maintainer ∨
     public_admin;仅公共项目副本,私有/项目套件不适用)。"""
+    from ..authz.grants import maintainer_assignable
     from ..models.user import User
     from ..services import maintenance_transfer as mt
     from ..services.zone import public_project_id
-    from ._ownership import can, is_row_owner
+    from ._ownership import can
 
     suite = await _load_suite(db, suite_id)
     if suite.project_id != await public_project_id(db):
@@ -2124,9 +2125,9 @@ async def transfer_suite(
         raise HTTPException(status_code=403, detail={
             "code": "not_maintainer",
             "message": "只有维护者(或 Admin+)能转移公共内容的维护者"})
+    # 受让人的资格读表 D「公共行维护者 · 指定」(授权体系切片 2b)
     to_user = await db.get(User, body.toUserId)
-    if (to_user is None or not to_user.is_active or to_user.is_system
-            or is_row_owner(to_user, suite)):
+    if not maintainer_assignable(to_user, suite):
         raise HTTPException(status_code=422, detail={
             "code": "transferee_invalid",
             "message": "受让人须为在职、非系统用户(且非当前维护者)"})

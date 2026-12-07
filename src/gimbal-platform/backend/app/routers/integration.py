@@ -311,10 +311,16 @@ async def _missing_credentials(
 async def _tpl_out_full(
     db: AsyncSession, tpl: IntegrationTask,
     sub: IntegrationSubscription | None, user: User,
+    *, actor: Any = None, capabilities: dict[str, bool] | None = None,
 ) -> dict:
-    """消费面组装:authAliases / missingCredentials / subscribed。
+    """消费面组装:authAliases / missingCredentials / subscribed / 行能力位。
     missing 的持有人 = 当前查看者(「我缺什么」)。令牌面:tokenId/
-    tokenName 一并回显。平台持有人口径随平台模式退役。"""
+    tokenName 一并回显。平台持有人口径随平台模式退役。
+
+    ``capabilities``:行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+    ``integration_template``,十一个位),与各端点的门同一次登记。列表给批量
+    求好的位;没给就现算(详情 / 写回包),``actor`` 是求值的主体 —— 入站分流
+    的 ``Principal`` 要原样传(令牌身份留给主体类型收窄),缺省按 ``user``。"""
     from ..models.access_token import AccessToken
     aliases = await integration_runner.auth_aliases_view(db, tpl)
     holder = user.id
@@ -327,6 +333,13 @@ async def _tpl_out_full(
     out = _tpl_out(tpl, sub, user, token=token,
                    auth_aliases=aliases, subscribed=subscribed)
     out["canManage"] = await _may_manage(db, user, tpl)
+    if capabilities is None:
+        from ..services import row_caps
+
+        capabilities = (await row_caps.for_row(
+            db, actor if actor is not None else user,
+            "integration_template", tpl)).capabilities
+    out["capabilities"] = capabilities
     # S8:普通项目模板可选凭证来源(项目 / 个人)
     out["projectCredentialsAvailable"] = (
         await integration_runner.normal_project_of(db, tpl) is not None)
@@ -447,13 +460,19 @@ async def _list_tasks_core(
         # S7.0 项目详情「集成任务」页签
         q = q.where(IntegrationTask.project_id == project_id)
     rows = (await db.execute(q.order_by(IntegrationTask.id.desc()))).scalars().all()
+    visible = [t for t in rows if principal.is_token
+               or await _readable(db, user, t)]
+    # 行能力位(授权体系切片 2b):批量求值(上下文、所属项目、我的订阅各一条
+    # 查询);``principal`` 原样传,令牌身份留给主体类型收窄
+    from ..services import row_caps
+
+    caps = await row_caps.attach(db, principal, visible, "integration_template")
     out = []
-    for t in rows:
-        if not principal.is_token and not await _readable(db, user, t):
-            continue
+    for t in visible:
         sub = await integration_runner.get_subscription(
             db, t.id, user.id)   # W0a①:列表只读不播种
-        out.append(await _tpl_out_full(db, t, sub, user))
+        out.append(await _tpl_out_full(db, t, sub, user,
+                                       capabilities=caps[t.id].capabilities))
     return {"items": out}
 
 
@@ -599,7 +618,7 @@ async def _create_task_core(body: TaskIn, principal: PrincipalIn,
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
         "fn": "create", "task": tpl.id, "name": tpl.name,
         "scenario_id": tpl.scenario_id, "client_ref": tpl.client_ref})
-    return await _tpl_out_full(db, tpl, sub, user)
+    return await _tpl_out_full(db, tpl, sub, user, actor=principal)
 
 
 async def _seed_first_subscription(
@@ -776,7 +795,7 @@ async def get_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     await _require_readable(db, principal, tpl)
     sub = await integration_runner.get_subscription(
         db, tpl.id, user.id)   # W0a①:详情只读不播种
-    return await _tpl_out_full(db, tpl, sub, user)
+    return await _tpl_out_full(db, tpl, sub, user, actor=principal)
 
 
 @router.patch("/tasks/{task_id}")
@@ -856,7 +875,7 @@ async def patch_task(
             resource_id=str(tpl.id), resource_name=tpl.name,
             detail={"task": tpl.id, "token": unbind_token_id,
                     "token_name": old_tok.name if old_tok else None})
-        return await _tpl_out_full(db, tpl, sub, user)
+        return await _tpl_out_full(db, tpl, sub, user, actor=principal)
     if body.triggerCron is not None:
         try:
             parse_cron(body.triggerCron)
@@ -964,7 +983,7 @@ async def patch_task(
         "fn": "patch", "task": tpl.id, "name": tpl.name,
         "changed": sorted(body.model_fields_set)})
     sub = await integration_runner.get_subscription(db, tpl.id, user.id)
-    return await _tpl_out_full(db, tpl, sub, user)
+    return await _tpl_out_full(db, tpl, sub, user, actor=principal)
 
 
 @router.delete("/tasks/{task_id}")
@@ -1043,9 +1062,8 @@ async def transfer_task(
     是维护者本人的公共维护权,更不能由机器身份代持)。"""
     if principal.is_token:
         raise _bad("not_found", "功能不存在", 404)
-    from ..models.user import User
+    from ..authz.grants import maintainer_assignable
     from ..services import maintenance_transfer as mt
-    from ._ownership import can, is_row_owner
 
     user = principal.user
     tpl = await db.get(IntegrationTask, task_id)
@@ -1061,9 +1079,9 @@ async def transfer_task(
     if not await can(db, user, "integration_template", "transfer", tpl):
         raise _bad("forbidden", "只有维护者(或 Admin+)能转移公共模板", 403)
     to_user = await db.get(User, body.toUserId)
-    # 守卫补形状(实现评审):「非当前维护者」同走 is_row_owner(单源)
-    if (to_user is None or not to_user.is_active or to_user.is_system
-            or is_row_owner(to_user, tpl)):
+    # 受让人的资格读表 D「公共行维护者 · 指定」(授权体系切片 2b:四种公共行
+    # 的转移端点同走这一条规则;「非现任维护者」的属主比较在规则里经单点判)
+    if not maintainer_assignable(to_user, tpl):
         raise _bad("transferee_invalid",
                    "受让人须为在职、非系统用户(且非当前维护者)", 422)
     await mt.transfer_maintenance(
