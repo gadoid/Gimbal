@@ -117,6 +117,21 @@ D1–D12 与议题 14–18 全部按建议采纳，表 C 格值无改动；全�
 
 另有一处不在方案里：批准加入申请是方案成稿后（2026-12-06，「私有空间与协作项目补全 · 切片 3」）加的一条加成员的路，授予资格同读表 D「新增」（§4.7）。实现、验证、需要用户知道的事记在台账 §3.77。
 
+#### 第 2 期 2b：行能力位六类行的登记（2026-12-07）
+
+切片 2b 落地：行能力位的求值改读登记表（①，`73028f9a`），项目令牌（②）、两类申请（③）、三类项目配置（④）、集成模板与订阅（⑤）、执行记录（⑥）依次登记并下发 `capabilities`，每片带两个方向真打端点的一致性用例。至此 §八出口第一条的「八类行」齐了（成员行在 2a）。对方案的增量与出入，正文已随改：
+
+1. **公式多了「只收 JWT 的位」**（§3.6）。订阅面是 `CurrentUser` 入口；fork、转为平台模板、转移维护者、解绑令牌、删除与重跑执行只认 JWT。实现里登记 `JWT_ONLY`，令牌主体在这些位上恒假——否则位为真而端点拒绝。「主体类型收窄」落成 `TOKEN_NARROWING`（集成模板看注册令牌，执行记录看发起令牌）。
+2. **集成模板多了 `unbind`**（§4.6）。第 1 期出口裁定补了收缩键 `integration.unbind`，方案的表里没有对应的位；按裁定补登，归档项目上照常可做。
+3. **「立即执行」归到「我的那份订阅」**（§4.6）。初版把它列在模板行（`run`、`subscribe` 只看未软删），执行记录那张表里又写「持有人本人」；实现按后者：`run` 与三个订阅面的位都是「未软删 ∧ 我可见 ∧ 我的那份订阅在」。可见性是逐位对端点核出来的：订阅面的键在普通项目是行级格，上界不判谁看得到，被移出项目却还留着订阅行的人位会为真而端点 404。
+4. **公共库的「退订」留着一格**（§4.6）。出口裁定 5 把 `integration.subscription.manage` 的公共库格改成 `row`；位在「持有人自己那行」上为真（建模板时给属主播的订阅行、历史遗留的订阅行），其余订阅位在公共库关闭。
+5. **加入方式申请一并登记**（§4.6）。它是 2026-12-06 补全切片 3 加的、与加入项目申请同形的面，门的键是 `member.manage`。
+6. **执行记录三位登记了**（§4.6；第 1 期 G.6 第 10 件）。取消、删除的行级授权条件是「发起人本人 ∨ 直接命中上界」；重跑的上界读目标当前所在的项目；表 C 的「无项目」列有了求值。集成来源的重跑端点随之补一道判，是收紧（行为变化见台账 §3.78）。
+7. **没有做通用的行级闸 `require_row()`**（§4.3）。写端点仍是「核对行事实 → `require_project_write(row_ok=…)`」；每片用结构守卫钉「端点的门 = 该位登记的上界」。它是 §4.3 的设计项，不在 §八出口四条里，是否补做留待指示。
+8. **表 D 的两行随 2b 登记**（§3.7，承 2a 的出入 3）：「项目令牌负责人 · 指定」（签发与发起换绑时指定负责人）、「公共行维护者 · 指定」（四种公共行的转移端点）。
+
+实现、验证、行为变化、需要用户知道的事记在台账 §3.78。
+
 ---
 
 ## 〇、一页结论
@@ -374,8 +389,12 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 行能力位 = 上界非拒绝（表 C：DIRECT 或 ROW）
         ∧ 行级授权条件（该动作的完整条件，始终求值）
         ∧ 主体类型收窄（令牌只操作本令牌注册或发起的行）
+        ∧ 只收 JWT 的位（端点入口不收令牌的位，令牌主体恒假）
         ∧ 类型开关
+        ∧ 生命周期（上界那个键在表 C 的档，§3.5）
 ```
+
+后两项与第四项是落地时补的：生命周期读表 C 的档，不再另抄一份冻结集（第 1 期出口裁定 12）；第四项来自切片 2b ⑤（修订记录「第 2 期 2b」第 1 条）。前两项按对象类型、按位登记在 `authz/row_rules.py` 的 `ROW_RULES`，第三项在 `TOKEN_NARROWING`（对象类型 → 行事实），第四项在 `JWT_ONLY`（对象类型 → 位名）。**求值读登记，没有第二份**——登记就是求值的全部依据（切片 2b ①；此前只登记、由守卫对拍手写谓词）。
 
 现有 `ROW_FEATURES` 只登记「对象 → 功能 → 各类容器开关」。扩展为每一位登记两项：`bound`（表 C 键）与 `row`（行级授权条件）。行级授权条件只有三种来源：表 B 谓词、行事实（属主、令牌、状态、引用、标记）、两者的组合。
 
@@ -420,15 +439,24 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 
 **行事实清单**，全仓只此一张：
 
-| 行事实 | 用在 |
-|---|---|
-| 行属主（`owner_id`） | 分享、公共行维护者 |
-| 注册令牌（`token_id`） | 令牌主体的模板可见与管理 |
-| 发起令牌（`token_id`）、发起人（`owner_id`） | 有项目的执行的取消与删除 |
-| 发起主体（`principal_id_snapshot`） | 无项目的执行的读取与归属 |
-| 状态 | 执行未收口不可删、订阅待审批、令牌已吊销 |
-| 引用 | 账户组合被方案引用、场景已有公共副本 |
-| 标记 | 集成模板的平台模板标记 |
+| 行事实（`ROW_FACTS` 里的名字） | 含义 | 用在 |
+|---|---|---|
+| 行属主（`row_owner`） | 行的 `owner_id` 等于主体 id | 分享（场景、场景集） |
+| 注册令牌（`registered_token`） | 行的 `token_id` 等于主体的 `token_id`；已软删的行不算 | 令牌主体在集成模板上的收窄 |
+| 未吊销（`unrevoked`） | `revoked_at` 为空 | 项目令牌的签发类动作、吊销、接任 |
+| 待接任本人（`pending_holder_self`） | `holder_pending_id` 等于主体 id | 项目令牌的接任、拒绝 |
+| 待审批（`pending`） | 申请的 `status` 等于 pending | 两类申请的批准、驳回、撤回 |
+| 申请人本人（`applicant_self`） | promotion 的 `applicant_id`、join_request 的 `user_id` 等于主体 id | 两类申请的撤回 |
+| 未软删（`not_removed`） | 集成模板的 `removed_at` 为空 | 集成模板的全部位 |
+| 我的那份订阅（`holder_subscribed`） | 订阅行的 `holder_id` 等于主体 id | 集成模板的 `run`、`pause`、`unsubscribe`、`resume` |
+| 发起令牌（`initiated_token`） | 行的 `token_id` 等于主体的 `token_id`；只对令牌主体有意义 | 执行记录的取消、删除；令牌主体在执行记录上的收窄 |
+| 发起人（`initiator_self`） | 令牌 = 发起的那一枚；JWT = 行的 `owner_id` 是本人 | 执行记录的取消、删除 |
+| 目标场景仍在（`target_scenario_exists`） | 场景来源的执行，目标场景未删（跨行事实，执行面批量装载） | 执行记录的重跑 |
+| 已确认的订阅（`subscription_confirmed`） | 集成来源的执行，主体对所指模板有一份已确认的订阅（跨行事实，执行面批量装载） | 执行记录的重跑 |
+| 原件 / 公共副本（`has_original`、`has_public_copy`） | `forked_from_id` 非空 / 已有公共副本 | 场景与场景集的下架，按行所在的那一侧取条件 |
+| 直接命中上界（`bound_direct`） | 内置事实：主体 × 项目的关系，不是行上的列 | 「发起人本人 ∨ 项目管理员」这类备选 |
+
+按实现改齐（切片 2b）。初版列的「执行未收口不可删」「订阅待审批」「账户组合被方案引用」「集成模板的平台模板标记」都不进位——它们是资源态，端点回 409 或幂等处理。进位的状态只有三样：令牌已吊销、申请已裁决、模板已软删，它们让动作「没有对象」，而不是「此刻做不了」。初版把「公共行维护者」记成行事实，它是表 B 的 `transfer` 谓词；「发起主体（`principal_id_snapshot`）」是无项目的执行的读取归属，在执行定域里判（§4.6），不进位。单源是 `authz/row_rules.py` 的 `ROW_FACTS`。
 
 新增八类行与平台用户行的登记见 4.6。
 
@@ -459,7 +487,7 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 
 管理员之间维持对等：任一项目管理员可以降级或移除另一名管理员，也可以自降，只保护末位有效管理员（D7）。
 
-**登记范围（切片 2a 起）**：表 D 按授予物分片登记——一行登记就得有读它的端点，和「位为真端点放行、位为假端点拒绝」的一致性用例。切片 2a 登记项目角色的四行（新增、改角色、移除、自助退出）；平台角色随 2d、项目令牌负责人与公共行维护者随 2b 登记。单源在 `app/authz/grants.py`，快照是 `authz_expected.yaml` 的 `table_d` 段。授予资格与撤销资格是分开的两列（`grant_if` / `revoke_if`）：前者只是加人的门槛，后者是改了之后仍须成立的条件。
+**登记范围（切片 2a 起）**：表 D 按授予物分片登记——一行登记就得有读它的端点，和「位为真端点放行、位为假端点拒绝」的一致性用例。切片 2a 登记项目角色的四行（新增、改角色、移除、自助退出）；平台角色随 2d、项目令牌负责人与公共行维护者随 2b 登记（已登记：前者是签发与发起换绑端点读的授予资格 `target_project_admin`，切片 2b ②；后者是四种公共行的转移端点读的 `maintainer_assignable`，切片 2b ⑤）。单源在 `app/authz/grants.py`，快照是 `authz_expected.yaml` 的 `table_d` 段。授予资格与撤销资格是分开的两列（`grant_if` / `revoke_if`）：前者只是加人的门槛，后者是改了之后仍须成立的条件。
 
 ### 3.8 平台与项目的切分
 
@@ -593,6 +621,8 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 
 它内部调 `row_allowed()`，拒绝时按既定口径映射：行不可见 404，可见但无权 403，状态或资源冲突 409 与 422。现有的行级判定函数保留布尔形态、内部改调统一求值器；`_require_owner`、`_require_visibility_actor`（`routers/scenarios.py:64 / 90`）与 `ControllableExecution`、`OwnedExecution`、`ReadableExecution`（`core/deps.py`）改走 `require_row()`，各自的调用点不动。执行的行级闸先定域（4.6），定位失败直接 404，不进入任何求值。
 
+**实现现状（切片 2b）**：通用的 `require_row()` 没有做，`row_allowed()` 只以布尔形态存在（`authz/behaviors.py`，三态不出 `authz` 包）。行级判定函数内部改读登记的求值；写端点的门仍是两步——端点里核对行事实，再过项目门（`require_project_write(…, row_ok=…)`）；执行记录的取消、删除经 `require_execution_action`（先定域，再按登记求值）。每类行有一道结构守卫钉「端点的门 = 该位登记的上界」，另有「位 ⇔ 端点」两个方向真打端点的用例。是否补做统一的行级闸留待指示（修订记录「第 2 期 2b」第 7 条）。
+
 ### 4.4 闸收编
 
 旧闸到行为键的全量映射见附 A。收编完成后删除的函数：`_require_manage`、`_require_manage_locked`、`_require_active`、`_can_manage`、`_can_write`、`_require_settings_capability`（`routers/projects.py`）、`_carry_scope`（`routers/project_scoped.py`）、`_resolve_scope`（`routers/carry.py`）、`_project_gate`（`routers/exec_configs.py`）、`_load_project`（`routers/account_combos.py`）、`require_member`、`require_project_admin`（`services/project_promotion.py`）、`_require_batch_access`（`routers/adaptations.py`）、`_can_manage`、`_visible`、`_token_owns` 的模板版（`routers/integration.py`）、`effective_permissions`（`services/project_access.py`）。`ensure_owner`（`routers/_ownership.py:254`）全仓零调用，顺手删除。`ensure_can_create_in_project` 抛的是服务层在用的域错误，保留为薄壳。
@@ -629,25 +659,26 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | 项目成员 | `changeRole`，另下发 `grantableRoles` | `member.manage`（操作者） | 目标不要求在职；末位有效管理员不可降 |
 | 项目成员 | `remove` | `member.manage`（操作者） | 目标不要求在职；操作之后项目仍有有效管理员。停用的成员可移除 |
 | 项目成员 | `leave` | `member.leave`（成员本人；切片 2a 补） | 只在本人的行上为真；末位有效管理员不可退。行上另下发 `blockedReason`：撤销资格不成立时的人话（切片 2a 补，§5.3），与请求者无关或能做时为空 |
-| 加入申请 | `approve`、`reject`、`withdraw` | `promotion.approve`；撤回 = 申请人本人 | 待审批状态 |
+| 加入申请（加入项目申请；加入方式申请是 2026-12-06 补全切片 3 加的同形面，一并登记） | `approve`、`reject`、`withdraw` | 批准 `promotion.approve`、驳回 `promotion.reject`（加入方式申请两者都是 `member.manage`）；撤回没有项目级上界——端点不过项目门，被移出项目、项目归档后仍可撤回 | 待审批状态；撤回 = 申请人本人 ∧ 待审批（切片 2b ③） |
 | 项目令牌 | `renew`、`regenerate`、`rescope`、`setCallback`、`rotateSecret` | `token.manage` | 未吊销 |
 | 项目令牌 | `rebind` | `token.manage` | 未吊销；目标须为现任项目管理员（422）；目标是操作者本人立即生效，是他人则进入待确认 |
-| 项目令牌 | `revoke` | `token.revoke` | 未吊销 |
+| 项目令牌 | `revoke` | `token.revoke` | 未吊销。已吊销再吊销回 409 `token_revoked`（切片 2b ②：此前走幂等分支回 200，却照样记一条吊销审计） |
 | 项目令牌 | `accept` | `token.hold`（现任项目管理员） | 待接任本人 ∧ 令牌未吊销 ∧ 处于待确认 |
 | 项目令牌 | `decline` | `token.holder.decline` | 待接任本人；不要求管理员资格，不检查令牌吊销状态；项目生命周期按收缩档 |
 | 项目凭证 | `edit`、`delete`、`setDefault`、`probe` | `credential.manage` | — |
 | 账户组合 | `edit`、`delete`、`setDefault` | `content.write`（删除为 `content.delete`） | 被引用时删除返回 409，位仍为真 |
 | 执行配置 | `edit`、`delete`、`setDefault` | `exec_config.manage` | — |
-| 集成模板 | `edit`、`delete` | `integration.manage` | 表 B `integration_template.write` / `delete`（1f 新增，按 D4 的目标登记，见 4.4）：私有空间属主；普通项目可写角色，属主不留特权；公共库现任维护者，或平台模板的平台 admin。令牌主体加注册令牌 |
-| 集成模板 | `run`、`subscribe` | `integration.subscribe` | 未软删；公共模板禁直跑、禁订阅 |
-| 集成模板 | `fork` | `project.read` ∧ 目标侧 `integration.create` | 仅公共模板；未软删 |
+| 集成模板 | `edit`、`delete`、`unbind`（只解绑令牌，切片 2b 按第 1 期出口裁定补登） | `integration.manage`；`unbind` 为收缩键 `integration.unbind` | 表 B `integration_template.write` / `delete`（1f 新增，按 D4 的目标登记，见 4.4）：私有空间属主；普通项目可写角色，属主不留特权；公共库现任维护者，或平台模板的平台 admin；未软删。令牌主体的「注册令牌」是主体类型收窄（§3.6）；解绑只收 JWT |
+| 集成模板 | `subscribe` | `integration.subscribe` | 未软删；公共模板禁直跑、禁订阅。`run`（立即执行）是「我的那份订阅」上的动作，见下「集成订阅」行 |
+| 集成模板 | `fork` | `project.read`（目标侧 `integration.create` 由端点按所选目标项目判，不进位） | 仅公共模板（类型开关）；未软删 |
 | 集成模板 | `platformize` | `public.govern` | 模板在公共项目且未软删；已是平台模板则幂等 |
-| 集成模板 | `transfer` | `content.transfer` | 表 B `integration_template.transfer`：维护者 ∨ 平台 admin；模板在公共项目且未软删。受让人须在职、非系统、非现任，否则 422 `transferee_invalid`（`routers/integration.py:930-939`） |
-| 集成订阅 | `pause`、`unsubscribe` | `integration.subscription.manage` | 持有人本人；强制暂停原因、在飞执行 |
-| 集成订阅 | `resume`、`run` | `integration.subscribe` | 持有人本人；暂停原因可恢复 |
-| 执行记录（有项目） | `cancel`、`delete`、`rerun` | 见下表 | 见下表 |
-| 执行记录（无项目） | `cancel`、`delete`、`rerun` | 表 C 无项目列，见下表 | 见下表 |
+| 集成模板 | `transfer` | `content.transfer` | 表 B `integration_template.transfer`：维护者 ∨ 平台 admin；模板在公共项目且未软删。受让人须在职、非系统、非现任，否则 422 `transferee_invalid`——这条资格读表 D「公共行维护者 · 指定」，四种公共行的转移端点同读一行（切片 2b ⑤） |
+| 集成订阅（模板行上的四个位） | `pause`、`unsubscribe`（收缩）；`resume`、`run`（扩张，即「立即执行」） | `integration.subscription.manage`；`integration.subscribe` | 未软删 ∧ 模板对我可见（表 B `read`）∧ 我的那份订阅在。强制暂停原因、在飞执行、尚未完成确认是资源态，不进位（端点 409 / 幂等）。公共库只留「退订」一格——持有人自己那行（建模板时播的、历史遗留的），出口裁定 5；其余三位在公共库关闭。订阅面只收 JWT（切片 2b ⑤） |
+| 执行记录（有项目） | `cancel`、`delete`、`rerun` | `execution.cancel`、`execution.delete`；`rerun` = `execute`，读目标当前所在的项目（切片 2b ⑥ 登记） | 取消、删除 = 发起人本人，或直接命中上界（项目管理员、私有空间属主）；重跑 = 目标场景仍在，或我对模板有一份已确认的订阅。见下表 |
+| 执行记录（无项目） | `cancel`、`delete`、`rerun` | 表 C 无项目列（切片 2b ⑥ 起有求值：`row` / `personal_token_only` / `—`） | 见下表 |
 | 平台用户 | `setRole`、`grantableRoles`、`deactivate`、`delete`、`resetPassword` | 表 D 平台规则 | 系统账号、本人、末位持有人的全局计数 |
+
+**登记状态（2026-12-07）**：项目成员四行在切片 2a；两类申请、项目令牌、三类项目配置、集成模板与订阅面、执行记录在切片 2b ①–⑥，均已登记进 `authz/row_rules.py` 的 `ROW_RULES` 并随列表、详情下发 `capabilities`；平台用户行随 2d。上表自「加入申请」起的各行已按实现改写，括注里是切片号。求值读登记，没有第二份（切片 2b ①）：列表用批量 `attach`；执行记录例外——先定域，再由 `services/execution_access` 按域调同一个位的求值（`row_caps.bit`）。
 
 求值统一走 `row_caps.evaluate` 的形式：上下文注入的纯函数，列表用批量 `attach`，不逐行打库。资源约束不翻位，由端点返回 409 或 422，与现有 `test_row_capabilities_consistency` 的分类一致。
 
@@ -692,6 +723,8 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | 重跑（集成来源） | 订阅持有人本人 ∧ 订阅已确认 | 认领时的并发与在飞检查，冲突 409 | 扩张：仅 active | 位改由后端求值 |
 
 初版把重跑写成发起人专属、行事实统一写成「非终态」、并让前端按发起人显示，都与代码不符：重跑端点用的是 `ReadableExecution` 加目标当前执行权（`routers/executions.py:1005-1122`），删除端点要求终态（`:943-959`），取消才要求未收口（`:1162-1192`）。
+
+**登记（切片 2b ⑥）**。三个位登记进 `ROW_RULES`，执行面先定域再按域调同一个位的求值。取消、删除的行级授权条件是「发起人本人 ∨ 直接命中上界」（内置事实 `bound_direct`）——普通项目的格是 `pad ∨ (mem ∧ row)`，项目管理员直接命中；重跑的上界读**目标当前所在的项目**（场景来源 = 目标场景的项目，集成来源 = 模板的项目），不按原执行当初所在的项目。个人域读表 C 的「无项目」列，没有类型开关，也没有生命周期。集成来源的重跑端点随之补上同一道判：模板所在项目不在 active 回 409 `project_not_active`，调用人对它没有发起执行的关系回 403 `not_owner`。
 
 **执行先定域，再求值**。定域函数沿用 `services/execution_access.py:103-112`，结果只有四种：
 

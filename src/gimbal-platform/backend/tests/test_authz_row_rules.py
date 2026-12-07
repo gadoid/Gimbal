@@ -28,9 +28,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from app.authz import AuthzContext, Subject
-from app.authz.subjects import TOKEN_PERSONAL, TOKEN_PROJECT, USER
 from app.authz import behaviors as B
 from app.authz import row_rules as R
+from app.authz.subjects import TOKEN_PERSONAL, TOKEN_PROJECT, USER
 from app.models.project import Project
 from app.policies import ROW_FEATURES, ROW_TYPE_SWITCH, row_feature_enabled
 from app.routers._ownership import TABLE_B, can_pure, is_row_owner
