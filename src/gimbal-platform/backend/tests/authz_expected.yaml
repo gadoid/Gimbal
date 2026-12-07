@@ -239,6 +239,20 @@ row_rules:
     pause:       {bound: integration.subscription.manage, row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
     unsubscribe: {bound: integration.subscription.manage, row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
     resume:      {bound: integration.subscribe,          row: [and, [fact, not_removed], [and, [table_b, read], [fact, holder_subscribed]]]}
+  # 执行记录(方案 §4.6;第 1 期 1g-③ 只落了求值,登记是切片 2b ⑥ 补的):先定域,
+  # 再求值 —— 取消 / 删除的上界读原执行所在的项目;个人域(无项目的执行)读表 C
+  # 的「无项目」列(两个键都是 row);重跑的上界 = 发起执行,读目标当前所在的
+  # 项目(场景来源 = 目标场景的项目,集成来源 = 模板的项目),不按原执行当初所在
+  # 的项目。行级授权条件:取消 / 删除 = 发起人本人,或直接命中上界(内置事实
+  # bound_direct:项目管理员、私有空间属主;个人域的格是裸的 row,这一支恒假);
+  # 重跑按来源 = 目标场景仍在,或我对模板有一份已确认的订阅。状态条件(未收口才
+  # 可取消、终态才可删)是资源态,不进位。令牌主体另加收窄(行事实
+  # initiated_token:只操作本令牌发起的行),删除与重跑只收 JWT —— 两项登记在
+  # 代码里。
+  execution:
+    cancel: {bound: execution.cancel, row: [either, [fact, bound_direct], [fact, initiator_self]]}
+    delete: {bound: execution.delete, row: [either, [fact, bound_direct], [fact, initiator_self]]}
+    rerun:  {bound: execute,          row: [either, [fact, target_scenario_exists], [fact, subscription_confirmed]]}
   suite:
     edit:       {bound: content.write, row: [table_b, write]}
     run:        {bound: execute, row: [table_b, run]}

@@ -24,8 +24,9 @@ active 与 archived。``deleting`` / ``delete_failed`` 两态管理面封闭,
 ``project_behaviors()`` 算投影、``require_project()`` 做闸,读的是同一
 份登记。
 
-「无项目」列(§3.4 第四列,只放执行键)在此登记、随快照审定;它的求值
-要等执行定域(§4.6)落地,本切片只做项目内求值。
+「无项目」列(§3.4 第四列,只放执行键)在此登记、随快照审定;求值见
+:func:`bound` 的个人域分支(授权体系切片 2b ⑥):无项目的执行没有项目生命
+周期,也没有项目管理员这一层,上界只读这一列。
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ from typing import Any, NamedTuple
 
 from ..models.project import Project, ProjectMember
 from ..routers._ownership import CAPABILITIES, is_row_owner_id
+from .subjects import TOKEN_PERSONAL
 
 # 谓词 → 判定依据(只看关系事实;容器类型由取格那一步定);``row`` 与表 A
 # 能力名另算
@@ -42,6 +44,9 @@ ROW = "row"
 PLATFORM_CAPABILITY_IN_PA = "ops.write"     # ``pa`` 读的那一个表 A 能力
 
 NONE = "—"                                  # 该容器不开放此行为
+#: 「无项目」列的取值(§3.4 第四列):交给行级授权条件 / 仅个人令牌 / 不开放
+PERSONAL_TOKEN_ONLY = "personal_token_only"
+_NO_PROJECT_TERMS = frozenset({NONE, ROW, PERSONAL_TOKEN_ONLY})
 
 
 class Life(Enum):
@@ -88,6 +93,17 @@ class ProjectScope(NamedTuple):
     (以及投影步的 ``status``),不要求是 ORM 实例。"""
 
     project: Any
+
+
+class PersonalScope(NamedTuple):
+    """无项目的执行(个人域,§4.6):没有项目,也就没有项目生命周期与项目管理员
+    这一层,上界读表 C 的「无项目」列。只能由执行定域函数在确认是临时调用且
+    项目双键为空之后给出 —— 「项目为空」既可能是临时调用,也可能是定位失败,
+    不能由空值推断。"""
+
+
+#: 个人域的作用域(单例:它没有字段)
+PERSONAL = PersonalScope()
 
 
 # 登记表:键 | 私有空间 | 公共库 | 普通项目 | 无项目 | 生命周期。
@@ -171,6 +187,8 @@ def _parse() -> dict[str, Behavior]:
     for key, private, public, normal, no_project, life in _SPEC:
         if key in table:
             raise ValueError(f"表 C 重复登记:{key}")
+        if no_project.strip() not in _NO_PROJECT_TERMS:
+            raise ValueError(f"表 C {key}: 无项目列只认 {sorted(_NO_PROJECT_TERMS)}")
         table[key] = Behavior(
             key=key,
             cells={Project.KIND_PRIVATE: _cell(private, key),
@@ -231,9 +249,22 @@ def hit(term: str, subject: Any, scope: ProjectScope, ctx: Any, *,
     raise KeyError(f"表 C 未登记的合取项:{term!r}")
 
 
-def bound(key: str, subject: Any, scope: ProjectScope, ctx: Any) -> Bound:
+def bound(key: str, subject: Any, scope: ProjectScope | PersonalScope,
+          ctx: Any) -> Bound:
     """键 × 主体 × 容器的上界求值(三态)。含 ``row`` 的备选项只看前置
-    谓词;没有前置谓词的裸 ``row`` 对任何能到达这里的主体都成立。"""
+    谓词;没有前置谓词的裸 ``row`` 对任何能到达这里的主体都成立。
+
+    个人域(:data:`PERSONAL`,无项目的执行)读「无项目」列:``row`` 交给行级
+    授权条件,``personal_token_only`` 只认个人令牌,``—`` 拒绝。"""
+    if isinstance(scope, PersonalScope):
+        term = TABLE_C[key].no_project
+        if term == ROW:
+            return Bound.ROW
+        if term == PERSONAL_TOKEN_ONLY:
+            return (Bound.DIRECT
+                    if getattr(subject, "kind", None) == TOKEN_PERSONAL
+                    else Bound.DENY)
+        return Bound.DENY
     direct = row = False
     for alt in cell_of(key, scope.project.kind):
         if ROW in alt:
@@ -274,9 +305,13 @@ def upper(bound_key: str | None, subject: Any, project: Any,
     「上界非拒绝」「生命周期冻结」「主体直接命中」。第三个是给行级授权条件里
     「或是项目管理员」那个备选用的(内置事实 ``bound_direct``,登记在
     ``row_rules``)。没有项目级上界的位(``bound_key`` 为 ``None``:端点不过
-    项目门的动作)恒不拒绝、不冻结、算直接命中。"""
+    项目门的动作)恒不拒绝、不冻结、算直接命中。个人域(无项目的执行)上界读
+    「无项目」列,没有生命周期,恒不冻结。"""
     if bound_key is None:
         return True, False, True
+    if isinstance(project, PersonalScope):
+        verdict = bound(bound_key, subject, project, ctx)
+        return verdict is not Bound.DENY, False, verdict is Bound.DIRECT
     verdict = bound(bound_key, subject, ProjectScope(project), ctx)
     return (verdict is not Bound.DENY,
             frozen(bound_key, project.status),

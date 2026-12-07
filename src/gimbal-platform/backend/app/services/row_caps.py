@@ -20,6 +20,11 @@
 
 取数:``attach`` 每请求一次取上下文(会话缓存)、行所属项目(一条批量
 查询)与该类型的跨行事实(批量装载器,不逐行打库)。
+
+执行记录是例外:它**先定域,再求值** —— 上界所读的项目由定域函数给(个人域
+的执行没有项目,读表 C 的「无项目」列;重跑读目标当前所在的项目),所以
+``attach`` 不接这一类,由 ``services/execution_access`` 按位调 :func:`bit`
+(同一个公式、同一份登记)。
 """
 from __future__ import annotations
 
@@ -30,13 +35,13 @@ from typing import Any, NamedTuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.behaviors import upper
+from ..authz.behaviors import PersonalScope, upper
 from ..authz.context import AuthzContext
 from ..authz.row_rules import JWT_ONLY, ROW_RULES, TOKEN_NARROWING, eval_cond
 from ..authz.subjects import USER, Subject, subject_of
 from ..models.project import Project
 from ..policies import row_feature_enabled
-from ..routers._ownership import can_pure, holder_matches, is_row_owner
+from ..routers._ownership import can_pure, holder_matches, is_row_owner, is_row_owner_id
 
 
 def _actor(user: Any) -> Any:
@@ -49,6 +54,11 @@ def _subject(user: Any) -> Subject:
     要原样映射 —— 令牌身份(主体类型收窄的依据)在 ``Principal`` 上,只取它的
     ``user`` 就丢了。"""
     return subject_of(user)
+
+
+def initiated_token(subject: Subject, _user: Any, row: Any) -> bool:
+    """行事实「发起令牌」:这条执行由主体的这枚令牌发起(读取器的三参形态)。"""
+    return row.token_id is not None and row.token_id == subject.token_id
 
 
 #: 行事实读取器:对象类型 → 事实名 → (主体, User, 行) → bool。只登记看行
@@ -80,6 +90,14 @@ _FACT_READERS: dict[str, dict[str, Callable[[Subject, Any, Any], bool]]] = {
         "registered_token": lambda s, _u, row: (
             s.token_id is not None and row.token_id == s.token_id),
     },
+    # 执行记录:发起的那枚令牌 / 发起人本人(重跑的两个跨行事实没有读取器,
+    # 由执行面批量装载后经 ``loaded`` 传入)
+    "execution": {
+        "initiated_token": initiated_token,
+        "initiator_self": lambda s, user, row: (
+            initiated_token(s, user, row) if s.kind != USER
+            else is_row_owner_id(user.id, row)),
+    },
 }
 
 
@@ -97,13 +115,87 @@ class RowCaps:
         return bool(self.facts.get("has_public_copy"))
 
 
+def fact(
+    user: Any, obj_type: str, name: str, row: Any, *,
+    loaded: Mapping[str, bool] | None = None,
+) -> bool:
+    """单个行事实的读取入口(``bit`` 的组成块,也给按域求值的执行面用):
+    ``loaded`` 里有的以它为准,否则读该类型的读取器。既没装载也没有读取器的
+    行事实是编码错误,即刻 ``KeyError``。"""
+    if loaded and name in loaded:
+        return loaded[name]
+    reader = _FACT_READERS.get(obj_type, {}).get(name)
+    if reader is None:
+        raise KeyError(
+            f"行事实 {name!r} 在 {obj_type} 上既没有装载,也没有读取器")
+    return bool(reader(_subject(user), _actor(user), row))
+
+
+def bit(
+    user: Any, obj_type: str, feature: str, row: Any, *,
+    project: Any | None, ctx: AuthzContext,
+    loaded: Mapping[str, bool] | None = None,
+    _cache: dict[Any, tuple[bool, bool, bool]] | None = None,
+) -> bool:
+    """单个位的求值(``evaluate`` 的组成块),按 §3.6 的公式。
+
+    ``project`` 是上界所读的项目:行所属项目(只读 ``id`` / ``kind`` /
+    ``owner_id`` / ``status``,不要求是 ORM 实例)、``authz.behaviors.PERSONAL``
+    (个人域的执行:读表 C 的「无项目」列,没有类型开关,也没有生命周期),或
+    ``None`` = 定位失败 → 假(默认拒绝)。执行记录先定域再求值,重跑的上界读
+    目标当前所在的项目,所以由执行面按位调这里;其余类型走 :func:`evaluate`。
+    """
+    if project is None:
+        return False
+    rule = ROW_RULES[obj_type][feature]
+    actor = _actor(user)
+    subject = _subject(user)
+    personal = isinstance(project, PersonalScope)
+    facts: dict[str, bool] = dict(loaded or {})
+
+    def table_b(verb: str) -> bool:
+        return can_pure(actor, obj_type, verb, row,
+                        public_project_id=ctx.public_project_id,
+                        project_roles=ctx.project_roles,
+                        private_project_ids=ctx.private_project_ids)
+
+    def read(name: str) -> bool:
+        return fact(user, obj_type, name, row, loaded=facts)
+
+    # 主体类型收窄(方案 §3.6 公式的第三项):登记了收窄的类型上,令牌主体只能
+    # 操作本令牌注册或发起的行 —— 不是自己注册的,位为假。没有登记收窄的类型
+    # 照旧按令牌属主求值(那些行上没有「哪枚令牌」这回事)。只收 JWT 的位对
+    # 令牌恒假
+    narrowing = TOKEN_NARROWING.get(obj_type)
+    if (narrowing is not None and subject.kind != USER
+            and not read(narrowing)):
+        return False
+    if subject.kind != USER and feature in JWT_ONLY.get(obj_type, ()):
+        return False
+
+    # 上界、生命周期、是否直接命中:表 C 的结论以布尔形态出包(三态不外泄)
+    cache = {} if _cache is None else _cache
+    hit = cache.get(rule.bound)
+    if hit is None:
+        hit = cache[rule.bound] = upper(rule.bound, subject, project, ctx)
+    allowed, life_frozen, direct = hit
+    facts["bound_direct"] = direct
+    in_public = (not personal and ctx.public_project_id is not None
+                 and getattr(row, "project_id", None) == ctx.public_project_id)
+    return bool(
+        allowed
+        and not life_frozen
+        and (personal or row_feature_enabled(obj_type, feature, project.kind))
+        and eval_cond(rule.row, table_b=table_b, fact=read, in_public=in_public))
+
+
 def evaluate(
     user: Any, obj_type: str, row: Any, *,
     project: Any | None, ctx: AuthzContext,
     loaded: Mapping[str, bool] | None = None,
     _cache: dict[Any, tuple[bool, bool, bool]] | None = None,
 ) -> dict[str, bool]:
-    """纯函数求值(上下文可注入,与 ``can_pure`` 同口径)。
+    """纯函数求值(上下文可注入,与 ``can_pure`` 同口径):一行全部的位。
 
     ``user`` 是 ``User`` 或入站分流的 ``Principal``(令牌身份要留着给主体
     类型收窄),``project`` 是行所属项目(只读 ``id`` / ``kind`` / ``owner_id`` /
@@ -114,54 +206,9 @@ def evaluate(
     rules = ROW_RULES[obj_type]
     if project is None:
         return dict.fromkeys(rules, False)
-    actor = _actor(user)
-    subject = _subject(user)
-    facts: dict[str, bool] = dict(loaded or {})
-    cache = {} if _cache is None else _cache
-    in_public = (ctx.public_project_id is not None
-                 and getattr(row, "project_id", None) == ctx.public_project_id)
-
-    def table_b(verb: str) -> bool:
-        return can_pure(actor, obj_type, verb, row,
-                        public_project_id=ctx.public_project_id,
-                        project_roles=ctx.project_roles,
-                        private_project_ids=ctx.private_project_ids)
-
-    def fact(name: str) -> bool:
-        if name in facts:
-            return facts[name]
-        reader = _FACT_READERS.get(obj_type, {}).get(name)
-        if reader is None:
-            raise KeyError(
-                f"行事实 {name!r} 在 {obj_type} 上既没有装载,也没有读取器")
-        return bool(reader(subject, actor, row))
-
-    # 主体类型收窄(方案 §3.6 公式的第三项):登记了收窄的类型上,令牌主体只能
-    # 操作本令牌注册的行 —— 不是自己注册的,这一类的位整体为假。没有登记收窄
-    # 的类型照旧按令牌属主求值(那些行上没有「哪枚令牌」这回事)。只收 JWT
-    # 的位对令牌恒假
-    narrowing = TOKEN_NARROWING.get(obj_type)
-    if (narrowing is not None and subject.kind != USER
-            and not fact(narrowing)):
-        return dict.fromkeys(rules, False)
-    jwt_only = JWT_ONLY.get(obj_type, frozenset()) if subject.kind != USER \
-        else frozenset()
-
-    out: dict[str, bool] = {}
-    for feature, rule in rules.items():
-        # 上界、生命周期、是否直接命中:表 C 的结论以布尔形态出包(三态不外泄)
-        hit = cache.get(rule.bound)
-        if hit is None:
-            hit = cache[rule.bound] = upper(rule.bound, subject, project, ctx)
-        allowed, life_frozen, direct = hit
-        facts["bound_direct"] = direct
-        out[feature] = bool(
-            feature not in jwt_only
-            and allowed
-            and not life_frozen
-            and row_feature_enabled(obj_type, feature, project.kind)
-            and eval_cond(rule.row, table_b=table_b, fact=fact, in_public=in_public))
-    return out
+    return {feature: bit(user, obj_type, feature, row, project=project, ctx=ctx,
+                         loaded=loaded, _cache=_cache)
+            for feature in rules}
 
 
 # ── 批量求值 ──────────────────────────────────────────────────────────
@@ -242,6 +289,9 @@ _ROW_TYPES: dict[str, RowType] = {
     "integration_template": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id,
         load=_load_my_subscriptions),
+    # 执行记录不在这里登记:它先定域再求值(个人域没有项目,重跑的上界读目标
+    # 当前所在的项目),批量求值在 services/execution_access.action_capabilities
+    # —— 按域调同一个位的求值(bit)
 }
 
 

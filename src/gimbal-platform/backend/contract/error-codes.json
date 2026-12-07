@@ -1776,7 +1776,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1310"
+        "app/routers/executions.py:1335"
       ],
       "statuses": [
         409
@@ -1816,8 +1816,8 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1221",
-        "app/routers/executions.py:1238"
+        "app/routers/executions.py:1246",
+        "app/routers/executions.py:1263"
       ],
       "statuses": [
         409
@@ -1919,7 +1919,8 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1139",
+        "app/routers/executions.py:1036",
+        "app/routers/executions.py:1164",
         "app/routers/runs.py:276",
         "app/routers/suites.py:98",
         "app/routers/suites.py:2065",
@@ -2326,7 +2327,8 @@
         "app/authz/gates.py:134",
         "app/authz/gates.py:140",
         "app/routers/adaptations.py:58",
-        "app/routers/executions.py:1128",
+        "app/routers/executions.py:1028",
+        "app/routers/executions.py:1153",
         "app/routers/integration.py:76",
         "app/routers/project_promotions.py:144",
         "app/routers/runs.py:272",
@@ -2580,7 +2582,7 @@
       ],
       "sites": [
         "app/routers/executions.py:998",
-        "app/routers/executions.py:1071"
+        "app/routers/executions.py:1096"
       ],
       "statuses": [
         409
@@ -2748,7 +2750,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1113",
+        "app/routers/executions.py:1138",
         "app/routers/integration.py:525",
         "app/routers/integration.py:536",
         "app/routers/integration.py:912",
@@ -3203,7 +3205,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1064"
+        "app/routers/executions.py:1089"
       ],
       "statuses": [
         409
@@ -3693,9 +3695,9 @@
     "app/routers/auth_sessions.py:403": "_msg or '更新冲突:同系统同环境已存在同名账户'",
     "app/routers/exec_configs.py:388": "e.code",
     "app/routers/exec_configs.py:466": "e.code",
-    "app/routers/executions.py:1022": "e.code",
-    "app/routers/executions.py:1175": "e.code",
-    "app/routers/executions.py:1180": "e.code",
+    "app/routers/executions.py:1047": "e.code",
+    "app/routers/executions.py:1200": "e.code",
+    "app/routers/executions.py:1205": "e.code",
     "app/routers/executions.py:812": "f'bad_{prefix}_pair'",
     "app/routers/executions.py:820": "f'bad_{prefix}_ts'",
     "app/routers/integration.py:1153": "e.code",

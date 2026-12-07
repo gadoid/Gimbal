@@ -167,6 +167,13 @@ def _ref(cond, obj_type, user, row, ctx, loaded, direct=False, token=None) -> bo
             "holder_subscribed": lambda: loaded["holder_subscribed"],
             "registered_token": lambda: (
                 token is not None and row.token_id == token.id),
+            "initiated_token": lambda: (
+                token is not None and row.token_id == token.id),
+            "initiator_self": lambda: (
+                row.token_id == token.id if token is not None
+                else row.owner_id == user.id),
+            "target_scenario_exists": lambda: loaded["target_scenario_exists"],
+            "subscription_confirmed": lambda: loaded["subscription_confirmed"],
         }[rest[0]]()
     left = _ref(rest[0], obj_type, user, row, ctx, loaded, direct, token)
     if tag == "and":
@@ -274,6 +281,31 @@ def _template_states(pid: int, user):
                         yield row, {"holder_subscribed": mine_sub}
 
 
+class _Execution:
+    """项目域的执行行:发起人是谁 × 哪枚令牌发起的 × 来源。"""
+
+    def __init__(self, project_id: int, owner: int, *, token_id: int | None,
+                 source: str) -> None:
+        self.id, self.project_id_snapshot = 1, project_id
+        self.owner_id, self.token_id, self.source_type = owner, token_id, source
+        self.scenario_id = "sc-1" if source != "integration_subscription" else None
+        self.template_id = 7 if source == "integration_subscription" else None
+
+
+def _execution_states(pid: int, user):
+    """执行记录:发起人是谁 × 哪枚令牌发起的(没有 / 主体的那枚 / 别人的)× 来源
+    × 重跑的两个跨行事实(执行面按来源只给其一为真)。"""
+    for mine in (False, True):
+        for token_id in (None, _TOKEN_ID, _TOKEN_ID + 1):
+            for source in ("scenario", "suite_graph", "integration_subscription"):
+                row = _Execution(pid, user.id if mine else STRANGER,
+                                 token_id=token_id, source=source)
+                for target in (False, True):
+                    for confirmed in (False, True):
+                        yield row, {"target_scenario_exists": target,
+                                    "subscription_confirmed": confirmed}
+
+
 #: 类型 → 行状态生成器。每个登记了的类型都要在这里(产出 ``(行, 批量装载的
 #: 跨行事实)``),守卫 ``test_every_row_type_has_row_states`` 兜漏。
 _STATES = {"scenario": _content_states, "suite": _content_states,
@@ -281,7 +313,8 @@ _STATES = {"scenario": _content_states, "suite": _content_states,
            "promotion": _request_states, "join_request": _request_states,
            "project_credential": _plain_states, "exec_config": _plain_states,
            "account_combo": _plain_states,
-           "integration_template": _template_states}
+           "integration_template": _template_states,
+           "execution": _execution_states}
 
 
 def _states(obj_type: str, pid: int, user):
@@ -381,13 +414,17 @@ def _leaves(cond) -> list:
 
 def _mirrors_the_bound(rule, kind: str) -> bool:
     """行级授权条件是不是上界在这个容器里那一格的镜像:含表 B 谓词(表 B 与
-    表 C 的谓词同名同义),或**该格**含行级管辖(那一格把「谁」交给行条件判)。
-    这两种位上,上界与行条件该同宽。其余的位(未吊销、待接任本人这类纯行
-    事实的条件)与上界各管一轴,只要求上界不比行条件窄。
+    表 C 的谓词同名同义),或**该格**里有裸的行级管辖(整个备选项只有 ``row``:
+    那一格把「谁」整个交给行条件判)。这两种位上,上界与行条件该同宽。其余的位
+    (未吊销、待接任本人这类纯行事实的条件)与上界各管一轴,只要求上界不比行
+    条件窄。
 
     按**容器逐格**看,不看「任一容器含行级管辖」:同一个键在不同容器的格型
     可以不同(``integration.subscription.manage``:私有空间 ``o``、普通项目
-    ``row``),行条件只是行级那一段的求值,不负责复述纯谓词格里的「谁」。"""
+    ``row``),行条件只是行级那一段的求值,不负责复述纯谓词格里的「谁」。带
+    前置谓词的行级备选项(``execution.cancel`` 普通项目的 ``mem ∧ row``)同理:
+    格里另有一层项目级的「谁」,与行条件各管一轴 —— 发起人被移出项目后仍满足
+    「发起人本人」,拦他的是上界。"""
     if rule.row is None:
         # 行级授权条件留空的位(上界不含行级管辖的三类项目配置行):资格由
         # 上界判尽,行条件是空的,没有东西可与上界互为镜像 —— 反方向无从比起
@@ -395,7 +432,7 @@ def _mirrors_the_bound(rule, kind: str) -> bool:
     if any(leaf[0] == "table_b" for leaf in _leaves(rule.row)):
         return True
     return rule.bound is not None and any(
-        B.ROW in alt for alt in B.TABLE_C[rule.bound].cells[kind])
+        alt == (B.ROW,) for alt in B.TABLE_C[rule.bound].cells[kind])
 
 
 def _sees(obj_type: str, user, kind: str, ctx) -> bool:
@@ -461,7 +498,9 @@ def test_token_narrowing_and_jwt_only_name_registered_types_and_bits():
     for obj_type, features in R.JWT_ONLY.items():
         assert features <= set(R.ROW_RULES[obj_type]), (obj_type, features)
     for obj_type, name in R.TOKEN_NARROWING.items():
-        assert name == "registered_token", (obj_type, name)
+        # 收窄的事实要能只看行就认出令牌(它是收窄的全部依据)
+        assert name in R.SUBJECT_FACTS, (obj_type, name)
+        assert name in row_caps._FACT_READERS[obj_type], (obj_type, name)
         assert R.ROW_RULES[obj_type].keys() - R.JWT_ONLY.get(obj_type, frozenset()), (
             obj_type, "位全是 JWT 专属,令牌没有位可落")
 
@@ -477,7 +516,7 @@ def test_a_token_principal_never_gets_a_jwt_only_bit(obj_type, feature):
         if not row_feature_enabled(obj_type, feature, kind):
             continue
         for row, loaded in _states(obj_type, pid, user):
-            if row.token_id != token.id or row.removed_at is not None:
+            if row.token_id != token.id or getattr(row, "removed_at", None) is not None:
                 continue
             ctx = AuthzContext(project_roles={NORMAL: "admin"},
                                private_project_ids=frozenset({pid}),

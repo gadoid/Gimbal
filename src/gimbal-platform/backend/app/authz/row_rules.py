@@ -33,6 +33,11 @@
 
 按对象类型分别登记:位名相同,条件可以不同 —— 场景集没有 ``copy`` 动词,
 复制过读闸。引用的表 B 动词必须在该对象类型下已登记,否则导入即抛错。
+
+执行记录(方案 §4.6)与别的类型同形地登记在这里,但**先定域,再求值**:上界
+所读的项目由定域函数给(个人域没有项目,读表 C 的「无项目」列;重跑读目标
+当前所在的项目),所以它不走 ``services/row_caps.attach``,而由
+``services/execution_access`` 按域调同一个位的求值(``services/row_caps.bit``)。
 """
 from __future__ import annotations
 
@@ -65,6 +70,16 @@ ROW_FACTS: dict[str, str] = {
     "not_removed": "集成模板未软删(removed_at 为空;已软删的行对谁都不存在)",
     "holder_subscribed": "主体对这枚集成模板有一份自己的订阅"
                          "(订阅行的 holder_id 等于主体 id)",
+    "initiated_token": "这条执行由主体的这枚令牌发起(行的 token_id 等于主体的 "
+                       "token_id;只对令牌主体有意义)",
+    "initiator_self": "主体是这条执行的发起人:令牌 = 发起的那一枚(token_id 相等);"
+                      "JWT = 行的 owner_id 是本人(发起时写入的就是令牌的属主)",
+    "target_scenario_exists": "场景来源的执行:目标场景仍在(跨行事实,由执行面"
+                              "批量装载 —— 重跑按目标当前所在的项目求上界,"
+                              "场景已删就无处可判)",
+    "subscription_confirmed": "集成来源的执行:主体对这条执行所指的模板有一份"
+                              "已确认的订阅(持有人本人,指纹非空;跨行事实,"
+                              "由执行面批量装载)",
 }
 
 #: 对着行区分主体的行事实(方案 §3.6 行事实清单:属主、令牌、发起人、持有人、
@@ -76,6 +91,9 @@ SUBJECT_FACTS: frozenset[str] = frozenset({
     "pending_holder_self",
     "applicant_self",
     "holder_subscribed",
+    "initiated_token",
+    "initiator_self",
+    "subscription_confirmed",
 })
 
 #: 行级授权条件:嵌套元组,首项是来源(``table_b`` / ``fact`` / ``and`` /
@@ -153,16 +171,18 @@ _MY_SUBSCRIPTION = both(_ALIVE, both(table_b("read"), fact("holder_subscribed"))
 #: (用户主体不加)。求值在 ``services/row_caps``。
 TOKEN_NARROWING: dict[str, str] = {
     "integration_template": "registered_token",
+    "execution": "initiated_token",
 }
 
 #: 只收 JWT 的动作(端点入口就不收令牌,或令牌调了必 403):对象类型 → 位名。
 #: 令牌主体在这些位上恒假 —— 否则位为真而端点拒绝。订阅面是 ``CurrentUser``
 #: 入口;fork / 转为平台模板 / 转移维护者是人工治理动作,令牌一律 404;解绑
-#: 令牌必须由 JWT 管理者做(令牌解绑自己 403)。
+#: 令牌必须由 JWT 管理者做(令牌解绑自己 403)。执行的删除与重跑端点只认 JWT。
 JWT_ONLY: dict[str, frozenset[str]] = {
     "integration_template": frozenset({
         "unbind", "subscribe", "fork", "platformize", "transfer",
         "pause", "unsubscribe", "resume"}),
+    "execution": frozenset({"delete", "rerun"}),
 }
 
 
@@ -264,6 +284,25 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "pause":       RowRule("integration.subscription.manage", _MY_SUBSCRIPTION),
         "unsubscribe": RowRule("integration.subscription.manage", _MY_SUBSCRIPTION),
         "resume":      RowRule("integration.subscribe", _MY_SUBSCRIPTION),
+    },
+    # 执行记录(方案 §4.6「执行记录」,授权体系切片 2b ⑥)。求值与写点在
+    # services/execution_access —— **先定域,再求值**,上界所读的项目由定域给:
+    # 项目域 = 原执行所在的项目;个人域(无项目的执行)没有项目,读表 C 的
+    # 「无项目」列;定位失败、项目在删除流程中一律为假。取消 / 删除的完整条件
+    # =「发起人本人 ∨ 直接命中上界」:普通项目的格是「项目管理员 ∨ 成员且发起人
+    # 本人」(D5)—— 项目管理员直接命中,成员落进行级管辖、须是发起人本人;私有
+    # 空间属主直接命中。个人域的格是裸的 ``row``,直接命中恒假,只剩「发起人
+    # 本人」。重跑按**目标当前所在的项目**求上界(上界 = 发起执行:对目标有
+    # 当前执行权 ∧ 目标项目 active),不按原执行当初所在的项目:场景来源 = 目标
+    # 场景仍在;集成来源 = 我对模板有一份已确认的订阅。状态的前置(未收口才可
+    # 取消、终态才可删)是资源态,不进位。
+    "execution": {
+        "cancel": RowRule("execution.cancel",
+                          either(fact("bound_direct"), fact("initiator_self"))),
+        "delete":  RowRule("execution.delete",
+                           either(fact("bound_direct"), fact("initiator_self"))),
+        "rerun":   RowRule("execute", either(fact("target_scenario_exists"),
+                                             fact("subscription_confirmed"))),
     },
     "suite": {
         "edit":       RowRule("content.write", table_b("write")),

@@ -1014,6 +1014,31 @@ async def _rerun_integration(
             detail={"code": "subscription_required",
                     "message": "尚未订阅该任务(或尚未完成确认),"
                                "请先订阅确认后再执行"})
+    # 重跑 = 再发起一次执行:上界是表 C 的 ``execute``,读模板**当前所在的
+    # 项目**(与能力位的登记同一条,授权体系切片 2b ⑥)。项目不在 active →
+    # 409(扩张动作;此前停在认领的「订阅正在执行中」);调用人对它没有发起
+    # 执行的关系(私有空间属主 ∨ 普通项目成员;公共模板不派发,AC-50)→ 403。
+    # 此前这两样都不判:模板迁去公共库之后,残留的已确认订阅照样认领
+    from ..models.project import Project
+    from ._ownership import run_relation
+
+    proj = (await session.get(Project, tpl.project_id)
+            if tpl.project_id is not None else None)
+    if proj is None or proj.status != Project.STATUS_ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "project_not_active",
+                "message": (f"项目状态为 {proj.status if proj else '已删除'},"
+                            "禁止重跑(§13.1)"),
+            })
+    if not await run_relation(session, user, project_id=tpl.project_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "not_owner",
+                "message": "只有模板所在项目的成员(或私有空间属主)能重跑该任务",
+            })
     try:
         execution_id = await integration_dispatch.claim_manual(session, sub)
     except integration_dispatch.IntegrationClaimError as e:

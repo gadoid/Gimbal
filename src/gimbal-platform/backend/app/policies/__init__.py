@@ -141,6 +141,9 @@ ROW_TYPE_SWITCH: dict[str, str] = {
     "project_credential": "project_credential_pool",
     "exec_config": "project_exec_config",
     "account_combo": "account_combo",
+    # 执行记录:私有空间与普通项目(执行 / 调度,公共库关闭)。无项目的执行
+    # (个人域)没有容器,这一类开关对它不适用 —— 上界读表 C 的「无项目」列
+    "execution": "execution",
 }
 
 #: 三类容器(与表 C 的格一一对应)
