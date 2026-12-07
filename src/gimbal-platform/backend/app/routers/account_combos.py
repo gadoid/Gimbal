@@ -24,6 +24,11 @@ Endpoints(前缀 ``/projects/{project_id}/account-combos``,同项目凭证
 ``project_not_active``。§7 能力矩阵对公共项目关闭账户组合:这是容器约束,
 对谁都回 422 ``account_combo_capability_disabled``。
 
+**行能力位**(授权体系切片 2b):列表 / 详情与新建、改、设默认的回包每行带
+``capabilities{edit, delete, setDefault}``(登记在 ``authz/row_rules`` 的
+``account_combo``),与上面三个写端点的门同一次登记 —— 位为真端点必放行,
+为假必拒。被方案引用的组合删除位仍为真,端点回 409(资源态不进位)。
+
 审计:account_combo.create/update/set_default/delete(治理面);
 方案绑定/解绑随 run-schemes 写面记录。
 """
@@ -144,6 +149,17 @@ class AccountComboSchemeRef(BaseModel):
     scenarioName: str
 
 
+class AccountComboCapabilities(BaseModel):
+    """账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+    ``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用
+    的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409
+    ``account_combo_in_use``。"""
+
+    edit: bool
+    delete: bool
+    setDefault: bool
+
+
 class AccountComboView(BaseModel):
     id: int
     projectId: int
@@ -154,10 +170,14 @@ class AccountComboView(BaseModel):
     entries: list[ComboEntry]
     referenceCount: int = 0
     schemes: list[AccountComboSchemeRef] = Field(default_factory=list)
+    # 行能力位(切片 2b):列表 / 详情 / 写回包都带
+    capabilities: AccountComboCapabilities | None = Field(
+        default=None, exclude_if=lambda value: value is None)
 
 
 def _view(db: AsyncSession, combo: AccountCombo, *,
-          refs: list[dict] | None = None) -> AccountComboView:
+          refs: list[dict] | None = None,
+          capabilities: AccountComboCapabilities | None = None) -> AccountComboView:
     payload = combo.payload or {}
     entries = [ComboEntry.model_validate(e)
                for e in payload.get("entries") or []
@@ -168,7 +188,17 @@ def _view(db: AsyncSession, combo: AccountCombo, *,
         revision=combo.revision, entries=entries,
         referenceCount=(len(refs) if refs is not None else 0),
         schemes=[AccountComboSchemeRef.model_validate(r)
-                 for r in (refs or [])])
+                 for r in (refs or [])],
+        capabilities=capabilities)
+
+
+async def _caps(db: AsyncSession, user, combo: AccountCombo,
+                ) -> AccountComboCapabilities:
+    """单行的能力位(详情与写回包;列表走批量求值)。"""
+    from ..services import row_caps
+
+    caps = await row_caps.for_row(db, user, "account_combo", combo)
+    return AccountComboCapabilities(**caps.capabilities)
 
 
 async def _audit(db, user: CurrentUser, action: str, combo: AccountCombo,
@@ -203,6 +233,10 @@ async def list_account_combos(
         .where(ComposerRunScheme.account_combo_id.in_(ids or [0]))
         .group_by(ComposerRunScheme.account_combo_id)
     )).all())
+    # 行能力位(切片 2b):批量求值;位随行下发,前端不再按项目角色推断
+    from ..services import row_caps
+
+    caps = await row_caps.attach(db, user, combos, "account_combo")
     return [AccountComboView(
         id=c.id, projectId=c.project_id, name=c.name,
         description=c.description, isDefault=bool(c.is_default),
@@ -211,6 +245,7 @@ async def list_account_combos(
                  for e in (c.payload or {}).get("entries") or []
                  if isinstance(e, dict)],
         referenceCount=counts.get(c.id, 0),
+        capabilities=AccountComboCapabilities(**caps[c.id].capabilities),
     ) for c in combos]
 
 
@@ -236,7 +271,7 @@ async def create_account_combo(
         raise _combo_error(e) from None
     await db.commit()
     await _audit(db, user, "account_combo.create", combo)
-    return _view(db, combo, refs=[])
+    return _view(db, combo, refs=[], capabilities=await _caps(db, user, combo))
 
 
 @router.get("/{combo_id}", response_model=AccountComboView)
@@ -247,7 +282,8 @@ async def get_account_combo(
 ) -> AccountComboView:
     _, combo = await _load_combo(db, user, project_id, combo_id)
     refs = await combo_svc.referencing_schemes(db, combo.id)
-    return _view(db, combo, refs=refs)
+    return _view(db, combo, refs=refs,
+                capabilities=await _caps(db, user, combo))
 
 
 @router.patch("/{combo_id}", response_model=AccountComboView)
@@ -275,7 +311,8 @@ async def update_account_combo(
     await db.commit()
     await _audit(db, user, "account_combo.update", combo)
     refs = await combo_svc.referencing_schemes(db, combo.id)
-    return _view(db, combo, refs=refs)
+    return _view(db, combo, refs=refs,
+                capabilities=await _caps(db, user, combo))
 
 
 @router.post("/{combo_id}/set-default", response_model=AccountComboView)
@@ -295,7 +332,8 @@ async def set_default_account_combo(
     await combo_svc.set_default(db, combo)
     await db.commit()
     await _audit(db, user, "account_combo.set_default", combo)
-    return _view(db, combo, refs=[])
+    return _view(db, combo, refs=[],
+                capabilities=await _caps(db, user, combo))
 
 
 @router.delete("/{combo_id}", status_code=status.HTTP_204_NO_CONTENT)

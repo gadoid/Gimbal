@@ -194,6 +194,26 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "reject":   RowRule("member.manage", fact("pending")),
         "withdraw": RowRule(None, both(fact("applicant_self"), fact("pending"))),
     },
+    # 三类「项目配置」行(方案 §4.6):行级授权条件留空 —— 上界在类型开关打开的
+    # 容器里不含行级管辖,资格由上界判尽(导入时校验;方案 9.2)。资源态的禁用
+    # (账户组合被方案引用、执行配置被绑定)不进位:由端点回 409,前端按行字段
+    # 置灰 —— 方案点名「被引用时删除返回 409,位仍为真」。
+    "project_credential": {
+        "edit":       RowRule("credential.manage", None),
+        "delete":     RowRule("credential.manage", None),
+        "setDefault": RowRule("credential.manage", None),
+        "probe":      RowRule("credential.manage", None),
+    },
+    "exec_config": {
+        "edit":       RowRule("exec_config.manage", None),
+        "delete":     RowRule("exec_config.manage", None),
+        "setDefault": RowRule("exec_config.manage", None),
+    },
+    "account_combo": {
+        "edit":       RowRule("content.write", None),
+        "delete":     RowRule("content.delete", None),
+        "setDefault": RowRule("content.write", None),
+    },
     "suite": {
         "edit":       RowRule("content.write", table_b("write")),
         "run":        RowRule("execute", table_b("run")),

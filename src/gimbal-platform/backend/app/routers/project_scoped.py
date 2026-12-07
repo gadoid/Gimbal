@@ -332,17 +332,20 @@ async def list_project_exec_configs(
 ) -> list[ExecConfigView]:
     """项目内执行配置列表(默认在前,其余按名序)。被替代:
     ``GET /exec-configs?projectId=``(切片 12 退役;个人面保留 ——
-    跨项目聚合保留清单)。"""
+    跨项目聚合保留清单)。每行带行能力位(授权体系切片 2b,批量求值)。"""
     proj = await _project_config(db, user, project_id)
     from ..models.exec_config import ExecConfig
-    from .exec_configs import _view
+    from ..services import row_caps
+    from .exec_configs import ExecConfigCapabilities, _view
 
     rows = (await db.execute(
         select(ExecConfig).where(ExecConfig.project_id == proj.id,
                                  ExecConfig.principal_id.is_(None))
         .order_by(ExecConfig.is_default.desc(), ExecConfig.name.asc())
     )).scalars().all()
-    return [_view(r) for r in rows]
+    caps = await row_caps.attach(db, user, rows, "exec_config")
+    return [_view(r, capabilities=ExecConfigCapabilities(**caps[r.id].capabilities))
+            for r in rows]
 
 
 @router.post("/exec-configs", response_model=ExecConfigView,

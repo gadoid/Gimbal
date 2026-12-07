@@ -188,6 +188,13 @@ _ROW_TYPES: dict[str, RowType] = {
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
     "join_request": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+    # 三类项目配置行:没有跨行事实(资源态 —— 被引用 / 被绑定 —— 不进位)
+    "project_credential": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+    "exec_config": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+    "account_combo": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
 }
 
 

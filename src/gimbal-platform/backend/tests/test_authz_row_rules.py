@@ -214,11 +214,24 @@ def _request_states(pid: int, user):
             yield _Promotion(pid, status=status, applicant=applicant), {}
 
 
+class _Plain:
+    """没有行级授权条件的三类项目配置行:只有 id 与所属项目。"""
+
+    def __init__(self, project_id: int) -> None:
+        self.id, self.project_id = 1, project_id
+
+
+def _plain_states(pid: int, user):
+    yield _Plain(pid), {}
+
+
 #: 类型 → 行状态生成器。每个登记了的类型都要在这里(产出 ``(行, 批量装载的
 #: 跨行事实)``),守卫 ``test_every_row_type_has_row_states`` 兜漏。
 _STATES = {"scenario": _content_states, "suite": _content_states,
            "project_token": _token_states,
-           "promotion": _request_states, "join_request": _request_states}
+           "promotion": _request_states, "join_request": _request_states,
+           "project_credential": _plain_states, "exec_config": _plain_states,
+           "account_combo": _plain_states}
 
 
 def _states(obj_type: str, pid: int, user):
@@ -306,6 +319,10 @@ def _mirrors_the_bound(rule) -> bool:
     同名同义),或上界含行级管辖(那一格把「谁」交给行条件判)。这两种位上,
     上界与行条件该同宽。其余的位(未吊销、待接任本人这类行事实)与上界各管
     一轴,只要求上界不比行条件窄。"""
+    if rule.row is None:
+        # 行级授权条件留空的位(上界不含行级管辖的三类项目配置行):资格由
+        # 上界判尽,行条件是空的,没有东西可与上界互为镜像 —— 反方向无从比起
+        return False
     if any(leaf[0] == "table_b" for leaf in _leaves(rule.row)):
         return True
     return rule.bound is not None and any(

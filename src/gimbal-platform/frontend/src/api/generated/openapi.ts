@@ -2,6 +2,16 @@
 // 生成 —— 勿手改;单源事实在后端契约快照(gen_api_contract.py)。
 // 切换策略:api/*.ts facade re-export,组件 import 面零改动。
 
+// 账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+// ``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用
+// 的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409
+// ``account_combo_in_use``。
+export interface AccountComboCapabilities {
+  delete: boolean
+  edit: boolean
+  setDefault: boolean
+}
+
 export interface AccountComboCreate {
   description?: unknown
   entries?: Array<ComboEntry>
@@ -26,6 +36,7 @@ export interface AccountComboUpdate {
 }
 
 export interface AccountComboView {
+  capabilities?: AccountComboCapabilities | null
   description?: unknown
   entries: Array<ComboEntry>
   id: number
@@ -646,6 +657,15 @@ export interface EnvironmentView {
   owner_id?: number | null
 }
 
+// 项目执行配置的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+// ``exec_config``):与改 / 删 / 设默认三个端点的门同一次登记。被订阅绑定的
+// 行删不掉是资源态,不进位(端点回 409 ``exec_config_in_use``)。
+export interface ExecConfigCapabilities {
+  delete: boolean
+  edit: boolean
+  setDefault: boolean
+}
+
 export interface ExecConfigCopyIn {
   name: unknown
 }
@@ -667,6 +687,7 @@ export interface ExecConfigUpdate {
 }
 
 export interface ExecConfigView {
+  capabilities?: ExecConfigCapabilities | null
   description?: unknown
   id: number
   isDefault: boolean
@@ -1402,8 +1423,39 @@ export interface ProjectCreateIn {
   name: unknown
 }
 
+// 项目凭证的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+// ``project_credential``):与改 / 删 / 设默认 / 拨测四个端点的门同一次登记
+// (都是 ``credential.manage``:项目管理员;归档起冻结)。
+export interface ProjectCredentialCapabilities {
+  delete: boolean
+  edit: boolean
+  probe: boolean
+  setDefault: boolean
+}
+
 export interface ProjectCredentialListOut {
-  items?: Array<AuthAccountOut>
+  items?: Array<ProjectCredentialOut>
+}
+
+// 项目池账户的回包:比个人池的 ``AuthAccountOut`` 多一个行能力位。
+// 个人池没有项目上界,不带这个键(另一份模型,不动)。
+export interface ProjectCredentialOut {
+  accountFields?: Record<string, unknown>
+  capabilities: ProjectCredentialCapabilities
+  created_at: unknown
+  envId: number
+  expires_in?: number
+  id: number
+  identityRefCount?: number
+  isDefault?: boolean
+  loginUrl?: unknown
+  password_masked?: unknown
+  scenarioRefCount?: number
+  source?: "personal" | "project"
+  system: unknown
+  token_type?: unknown
+  updated_at: unknown
+  username: unknown
 }
 
 export interface ProjectJoinRequestOut {

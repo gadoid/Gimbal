@@ -8,6 +8,30 @@
 export const CONTRACT_SCHEMA_DOC =
   {
     "$defs": {
+      "AccountComboCapabilities": {
+        "description": "账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用\n的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409\n``account_combo_in_use``。",
+        "properties": {
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "setDefault": {
+            "title": "Setdefault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "delete",
+          "setDefault"
+        ],
+        "title": "AccountComboCapabilities",
+        "type": "object"
+      },
       "AccountComboCreate": {
         "properties": {
           "description": {
@@ -124,6 +148,16 @@ export const CONTRACT_SCHEMA_DOC =
       },
       "AccountComboView": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AccountComboCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "default": "",
             "title": "Description",
@@ -291,8 +325,42 @@ export const CONTRACT_SCHEMA_DOC =
         "title": "DataSetSelection",
         "type": "object"
       },
+      "ExecConfigCapabilities": {
+        "description": "项目执行配置的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``exec_config``):与改 / 删 / 设默认三个端点的门同一次登记。被订阅绑定的\n行删不掉是资源态,不进位(端点回 409 ``exec_config_in_use``)。",
+        "properties": {
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "setDefault": {
+            "title": "Setdefault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "delete",
+          "setDefault"
+        ],
+        "title": "ExecConfigCapabilities",
+        "type": "object"
+      },
       "ExecConfigView": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ExecConfigCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "default": "",
             "title": "Description",

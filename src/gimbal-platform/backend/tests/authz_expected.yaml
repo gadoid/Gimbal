@@ -202,6 +202,22 @@ row_rules:
     approve:  {bound: member.manage,     row: [fact, pending]}
     reject:   {bound: member.manage,     row: [fact, pending]}
     withdraw: {bound: null,             row: [and, [fact, applicant_self], [fact, pending]]}
+  # 三类「项目配置」行(方案 §4.6,授权体系切片 2b):行级授权条件留空(null)—
+  # 上界不含行级管辖,资格由上界判尽(方案 9.2);资源态(账户组合被引用、执行
+  # 配置被绑定)不进位,由端点回 409。
+  project_credential:
+    edit:       {bound: credential.manage,  row: null}
+    delete:     {bound: credential.manage,  row: null}
+    setDefault: {bound: credential.manage,  row: null}
+    probe:      {bound: credential.manage,  row: null}
+  exec_config:
+    edit:       {bound: exec_config.manage, row: null}
+    delete:     {bound: exec_config.manage, row: null}
+    setDefault: {bound: exec_config.manage, row: null}
+  account_combo:
+    edit:       {bound: content.write,      row: null}
+    delete:     {bound: content.delete,     row: null}
+    setDefault: {bound: content.write,      row: null}
   suite:
     edit:       {bound: content.write, row: [table_b, write]}
     run:        {bound: execute, row: [table_b, run]}

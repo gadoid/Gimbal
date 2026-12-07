@@ -93,8 +93,10 @@ class ProjectJoinRequestOut(BaseModel):
     reason: str = ""
     createdAt: str | None = None
     decidedAt: str | None = None
-    # 行能力位(切片 2b);裁决端点与撤回端点的回包不带(申请已离开待审批)
-    capabilities: JoinRequestCapabilities | None = None
+    # 行能力位(切片 2b);裁决端点与撤回端点的回包不带这个键(申请已离开
+    # 待审批,位全假)—— 缺位不是 null
+    capabilities: JoinRequestCapabilities | None = Field(
+        default=None, exclude_if=lambda value: value is None)
 
 
 class JoinRequestApplicantOut(ProjectJoinRequestOut):

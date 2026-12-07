@@ -1,6 +1,30 @@
 {
   "components": {
     "schemas": {
+      "AccountComboCapabilities": {
+        "description": "账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用\n的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409\n``account_combo_in_use``。",
+        "properties": {
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "setDefault": {
+            "title": "Setdefault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "delete",
+          "setDefault"
+        ],
+        "title": "AccountComboCapabilities",
+        "type": "object"
+      },
       "AccountComboCreate": {
         "properties": {
           "description": {
@@ -117,6 +141,16 @@
       },
       "AccountComboView": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountComboCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "default": "",
             "title": "Description",
@@ -3279,6 +3313,30 @@
         "title": "EnvironmentView",
         "type": "object"
       },
+      "ExecConfigCapabilities": {
+        "description": "项目执行配置的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``exec_config``):与改 / 删 / 设默认三个端点的门同一次登记。被订阅绑定的\n行删不掉是资源态,不进位(端点回 409 ``exec_config_in_use``)。",
+        "properties": {
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "setDefault": {
+            "title": "Setdefault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "delete",
+          "setDefault"
+        ],
+        "title": "ExecConfigCapabilities",
+        "type": "object"
+      },
       "ExecConfigCopyIn": {
         "properties": {
           "name": {
@@ -3409,6 +3467,16 @@
       },
       "ExecConfigView": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecConfigCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "default": "",
             "title": "Description",
@@ -6819,17 +6887,140 @@
         "title": "ProjectCreateIn",
         "type": "object"
       },
+      "ProjectCredentialCapabilities": {
+        "description": "项目凭证的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``project_credential``):与改 / 删 / 设默认 / 拨测四个端点的门同一次登记\n(都是 ``credential.manage``:项目管理员;归档起冻结)。",
+        "properties": {
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "edit": {
+            "title": "Edit",
+            "type": "boolean"
+          },
+          "probe": {
+            "title": "Probe",
+            "type": "boolean"
+          },
+          "setDefault": {
+            "title": "Setdefault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "delete",
+          "setDefault",
+          "probe"
+        ],
+        "title": "ProjectCredentialCapabilities",
+        "type": "object"
+      },
       "ProjectCredentialListOut": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/AuthAccountOut"
+              "$ref": "#/components/schemas/ProjectCredentialOut"
             },
             "title": "Items",
             "type": "array"
           }
         },
         "title": "ProjectCredentialListOut",
+        "type": "object"
+      },
+      "ProjectCredentialOut": {
+        "description": "项目池账户的回包:比个人池的 ``AuthAccountOut`` 多一个行能力位。\n个人池没有项目上界,不带这个键(另一份模型,不动)。",
+        "properties": {
+          "accountFields": {
+            "additionalProperties": true,
+            "title": "Accountfields",
+            "type": "object"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ProjectCredentialCapabilities"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "envId": {
+            "title": "Envid",
+            "type": "integer"
+          },
+          "expires_in": {
+            "default": 7200,
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "identityRefCount": {
+            "default": 0,
+            "title": "Identityrefcount",
+            "type": "integer"
+          },
+          "isDefault": {
+            "default": false,
+            "title": "Isdefault",
+            "type": "boolean"
+          },
+          "loginUrl": {
+            "default": "",
+            "title": "Loginurl",
+            "type": "string"
+          },
+          "password_masked": {
+            "default": "<REDACTED>",
+            "title": "Password Masked",
+            "type": "string"
+          },
+          "scenarioRefCount": {
+            "default": 0,
+            "title": "Scenariorefcount",
+            "type": "integer"
+          },
+          "source": {
+            "default": "personal",
+            "enum": [
+              "personal",
+              "project"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          },
+          "token_type": {
+            "default": "Bearer",
+            "title": "Token Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "system",
+          "envId",
+          "created_at",
+          "updated_at",
+          "capabilities"
+        ],
+        "title": "ProjectCredentialOut",
         "type": "object"
       },
       "ProjectJoinRequestOut": {
@@ -20418,7 +20609,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthAccountOut"
+                  "$ref": "#/components/schemas/ProjectCredentialOut"
                 }
               }
             },
@@ -20533,7 +20724,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthAccountOut"
+                  "$ref": "#/components/schemas/ProjectCredentialOut"
                 }
               }
             },
@@ -20590,7 +20781,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthAccountOut"
+                  "$ref": "#/components/schemas/ProjectCredentialOut"
                 }
               }
             },
@@ -20678,7 +20869,7 @@
     },
     "/api/projects/{project_id}/exec-configs": {
       "get": {
-        "description": "项目内执行配置列表(默认在前,其余按名序)。被替代:\n``GET /exec-configs?projectId=``(切片 12 退役;个人面保留 ——\n跨项目聚合保留清单)。",
+        "description": "项目内执行配置列表(默认在前,其余按名序)。被替代:\n``GET /exec-configs?projectId=``(切片 12 退役;个人面保留 ——\n跨项目聚合保留清单)。每行带行能力位(授权体系切片 2b,批量求值)。",
         "operationId": "list_project_exec_configs_api_projects__project_id__exec_configs_get",
         "parameters": [
           {

@@ -168,6 +168,16 @@ class ExecConfigCopyIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
 
 
+class ExecConfigCapabilities(BaseModel):
+    """项目执行配置的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+    ``exec_config``):与改 / 删 / 设默认三个端点的门同一次登记。被订阅绑定的
+    行删不掉是资源态,不进位(端点回 409 ``exec_config_in_use``)。"""
+
+    edit: bool
+    delete: bool
+    setDefault: bool
+
+
 class ExecConfigView(BaseModel):
     id: int
     name: str
@@ -178,9 +188,14 @@ class ExecConfigView(BaseModel):
     tags: list[str] = Field(default_factory=list)
     systems: list[SystemSubConfig]
     scope: str = "user"
+    # 行能力位(切片 2b):项目行随列表 / 详情 / 写回包下发;个人行没有项目
+    # 上界(个人域),不带这个键
+    capabilities: ExecConfigCapabilities | None = Field(
+        default=None, exclude_if=lambda value: value is None)
 
 
-def _view(row: ExecConfig) -> ExecConfigView:
+def _view(row: ExecConfig, *,
+          capabilities: ExecConfigCapabilities | None = None) -> ExecConfigView:
     payload = row.payload or {}
     return ExecConfigView(
         id=row.id, name=row.name, isDefault=row.is_default,
@@ -188,7 +203,19 @@ def _view(row: ExecConfig) -> ExecConfigView:
         description=payload.get("description") or "",
         tags=payload.get("tags") or [],
         systems=payload.get("systems") or [],
-        scope="user" if row.principal_id is not None else "project")
+        scope="user" if row.principal_id is not None else "project",
+        capabilities=capabilities)
+
+
+async def _view_for(db: AsyncSession, user, row: ExecConfig) -> ExecConfigView:
+    """回包视图:项目行带行能力位,个人行不带。核心函数由个人面与项目薄路由
+    共用,按行归属分流。"""
+    if row.project_id is None:
+        return _view(row)
+    from ..services import row_caps
+
+    caps = await row_caps.for_row(db, user, "exec_config", row)
+    return _view(row, capabilities=ExecConfigCapabilities(**caps.capabilities))
 
 
 async def _require_project_id(project_id: int | None) -> None:
@@ -378,7 +405,7 @@ async def create_exec_config_core(
         await db.rollback()
         raise _integrity_conflict(e, body.name) from e
     await db.refresh(row)
-    return _view(row)
+    return await _view_for(db, user, row)
 
 
 @router.get("/{config_id}", response_model=ExecConfigView)
@@ -394,8 +421,8 @@ async def get_exec_config_core(
     allow_project: bool,
 ) -> ExecConfigView:
     """详情核心(``allow_project`` 仅项目路由薄委托传 True)。"""
-    return _view(await _access(db, config_id, user,
-                               allow_project=allow_project))
+    row = await _access(db, config_id, user, allow_project=allow_project)
+    return await _view_for(db, user, row)
 
 
 @router.patch("/{config_id}", response_model=ExecConfigView)
@@ -456,7 +483,7 @@ async def patch_exec_config_core(
     if not values:
         # 无内容变化:零 UPDATE、版本不动(触发器按内容列判变,空写
         # 也不该产生「同值 +1」的假版本)
-        return _view(row)
+        return await _view_for(db, user, row)
     from ..services.exec_config import ExecConfigRevisionConflict, update_content_with_cas
     try:
         row = await update_content_with_cas(
@@ -471,7 +498,7 @@ async def patch_exec_config_core(
                     "revision": e.current_revision}) from e
     except IntegrityError as e:
         raise _name_conflict(body.name or _name_before) from e
-    return _view(row)
+    return await _view_for(db, user, row)
 
 
 @router.post("/{config_id}/default", response_model=ExecConfigView)
@@ -504,7 +531,7 @@ async def set_default_exec_config_core(
             detail={"code": "exec_config_default_conflict",
                     "message": "并发切换默认执行配置冲突,请重试"}) from e
     await db.refresh(row)
-    return _view(row)
+    return await _view_for(db, user, row)
 
 
 @router.post("/{config_id}/copy", response_model=ExecConfigView,
@@ -545,7 +572,7 @@ async def copy_exec_config_core(
         await db.rollback()
         raise _integrity_conflict(e, body.name) from e
     await db.refresh(row)
-    return _view(row)
+    return await _view_for(db, user, row)
 
 
 @router.delete("/{config_id}", status_code=status.HTTP_204_NO_CONTENT)

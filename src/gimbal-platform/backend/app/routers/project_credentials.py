@@ -19,6 +19,11 @@ Endpoints(前缀 ``/projects/{project_id}/credentials``):
 - DELETE /{cid}       删除 —— 同上(依赖它的项目源实例下次执行暂停)
 - POST   /{cid}/test  拨测 —— 实例 login_url + 账户凭据(§4.3)
 
+**行能力位**(授权体系切片 2b):列表与新建 / 改 / 设默认的回包每行带
+``capabilities{edit, delete, setDefault, probe}``(登记在 ``authz/row_rules`` 的
+``project_credential``),与上面四个管理端点的门同一次登记 —— 位为真端点必
+放行,为假必拒。成员视图(username 掩码)的位全假。
+
 门走统一门 ``authz.gates.require_project``(授权体系实现方案 §4.3):可见性
 404 → 容器不适用 → 表 C 权限(拒绝 403 ``behavior_forbidden``)→ 生命周期
 (归档起冻结管理写,409 ``project_not_active``)。
@@ -69,8 +74,41 @@ router = APIRouter(prefix="/projects/{project_id}/credentials",
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
+class ProjectCredentialCapabilities(BaseModel):
+    """项目凭证的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+    ``project_credential``):与改 / 删 / 设默认 / 拨测四个端点的门同一次登记
+    (都是 ``credential.manage``:项目管理员;归档起冻结)。"""
+
+    edit: bool
+    delete: bool
+    setDefault: bool
+    probe: bool
+
+
+class ProjectCredentialOut(AuthAccountOut):
+    """项目池账户的回包:比个人池的 ``AuthAccountOut`` 多一个行能力位。
+    个人池没有项目上界,不带这个键(另一份模型,不动)。"""
+
+    capabilities: ProjectCredentialCapabilities
+
+
 class ProjectCredentialListOut(BaseModel):
-    items: list[AuthAccountOut] = Field(default_factory=list)
+    items: list[ProjectCredentialOut] = Field(default_factory=list)
+
+
+async def _out(db: AsyncSession, user, a: AuthAccount, *,
+               login_url: str = "", capabilities: dict[str, bool] | None = None,
+               ) -> ProjectCredentialOut:
+    """单行的回包视图。列表给批量求好的位(``capabilities``);没给就现算
+    (新建 / 改 / 设默认的写回包)。"""
+    if capabilities is None:
+        from ..services import row_caps
+
+        capabilities = (await row_caps.for_row(
+            db, user, "project_credential", a)).capabilities
+    return ProjectCredentialOut(
+        **_to_out(a, login_url=login_url).model_dump(),
+        capabilities=ProjectCredentialCapabilities(**capabilities))
 
 
 def _not_found(project_id: int) -> HTTPException:
@@ -146,7 +184,7 @@ async def _after_write(db: AsyncSession, user, proj: Project, op: str,
             "project credentials: revive hook failed")
 
 
-def _member_view(out: AuthAccountOut) -> AuthAccountOut:
+def _member_view(out: ProjectCredentialOut) -> ProjectCredentialOut:
     """成员视图:不给账号(用户名);密码本就恒掩码。"""
     return out.model_copy(update={"username": ""})
 
@@ -169,19 +207,25 @@ async def list_project_credentials(
         AuthAccount.project_id == proj.id).order_by(
         AuthAccount.system, AuthAccount.id))).scalars().all()
     urls = await _login_urls_of(db, list(rows))
-    items = [_to_out(a, login_url=urls.get(a.id, "")) for a in rows]
+    # 行能力位(授权体系切片 2b):批量求值;成员视图的位全假(管理写只属于
+    # 项目管理员),与成员照着调端点必 403 一致
+    from ..services import row_caps
+
+    caps = await row_caps.attach(db, user, rows, "project_credential")
+    items = [await _out(db, user, a, login_url=urls.get(a.id, ""),
+               capabilities=caps[a.id].capabilities) for a in rows]
     if not can_manage:
         items = [_member_view(o) for o in items]
     return ProjectCredentialListOut(items=items)
 
 
 # ── create ──────────────────────────────────────────────────────
-@router.post("", response_model=AuthAccountOut,
+@router.post("", response_model=ProjectCredentialOut,
              status_code=status.HTTP_201_CREATED)
 async def create_project_credential(
     payload: AuthAccountCreateIn, user: CurrentUser, db: DbSession,
     project_id: int,
-) -> AuthAccountOut:
+) -> ProjectCredentialOut:
     proj = await _manage_gate_write(db, user, project_id)
     _require_maskable_password(payload.password)
     if await db.get(Environment, payload.env_id) is None:
@@ -222,7 +266,7 @@ async def create_project_credential(
                         "environment")}) from e
     await db.refresh(a)
     await _after_write(db, user, proj, "create", a)
-    return _to_out(a)
+    return await _out(db, user, a)
 
 
 async def _set_default(db: AsyncSession, a: AuthAccount) -> None:
@@ -232,26 +276,26 @@ async def _set_default(db: AsyncSession, a: AuthAccount) -> None:
     await credential_store.set_default(db, a)
 
 
-@router.post("/{cid}/default", response_model=AuthAccountOut)
+@router.post("/{cid}/default", response_model=ProjectCredentialOut)
 async def set_default_project_credential(
     user: CurrentUser, db: DbSession, project_id: int,
     cid: Annotated[int, PathParam(ge=1)],
-) -> AuthAccountOut:
+) -> ProjectCredentialOut:
     proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
     await _set_default(db, a)
     await db.commit()
     await db.refresh(a)
     await _after_write(db, user, proj, "default", a)
-    return _to_out(a)
+    return await _out(db, user, a)
 
 
 # ── patch ──────────────────────────────────────────────────────
-@router.patch("/{cid}", response_model=AuthAccountOut)
+@router.patch("/{cid}", response_model=ProjectCredentialOut)
 async def patch_project_credential(
     payload: AuthAccountPatchIn, user: CurrentUser, db: DbSession,
     project_id: int, cid: Annotated[int, PathParam(ge=1)],
-) -> AuthAccountOut:
+) -> ProjectCredentialOut:
     proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
     _require_maskable_password(payload.password)
@@ -291,7 +335,7 @@ async def patch_project_credential(
                     "message": _msg or "更新冲突"}) from e
     await db.refresh(a)
     await _after_write(db, user, proj, "update", a)
-    return _to_out(a)
+    return await _out(db, user, a)
 
 
 # ── delete ─────────────────────────────────────────────────────

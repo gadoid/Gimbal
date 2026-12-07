@@ -118,6 +118,10 @@ ROW_TYPE_SWITCH: dict[str, str] = {
     # 加入项目申请 / 加入方式申请:成员关系只在普通项目存在
     "promotion": "member_management",
     "join_request": "member_management",
+    # 三类项目配置行:凭证池仅普通项目;执行配置与账户组合在私有空间与普通项目
+    "project_credential": "project_credential_pool",
+    "exec_config": "project_exec_config",
+    "account_combo": "account_combo",
 }
 
 #: 三类容器(与表 C 的格一一对应)
