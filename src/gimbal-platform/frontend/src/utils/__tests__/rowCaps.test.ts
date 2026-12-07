@@ -8,13 +8,15 @@
 import { describe, it, expect } from 'vitest'
 import {
   accountComboRowActions, credentialRowActions, execConfigRowActions,
-  integrationTaskActions, tokenRowActions,
+  integrationTaskActions, joinRequestActions, promotionActions, tokenRowActions,
 } from '@/utils/rowCaps'
 import { ACCOUNT_COMBO_BITS } from '@/api/accountCombos'
 import { EXEC_CONFIG_BITS } from '@/api/execConfigs'
 import { INTEGRATION_TASK_BITS } from '@/api/integration'
+import { JOIN_REQUEST_BITS } from '@/api/projects'
 import { PROJECT_CREDENTIAL_BITS } from '@/api/project_credentials'
 import { PROJECT_TOKEN_BITS } from '@/api/project_tokens'
+import { PROMOTION_BITS } from '@/api/project-promotions'
 
 /** 后端 row_rules 段里这几类的位名(人工抄录,顺序同快照) */
 const BACKEND_BITS: Record<string, readonly string[]> = {
@@ -22,6 +24,8 @@ const BACKEND_BITS: Record<string, readonly string[]> = {
     'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret',
     'rebind', 'revoke', 'accept', 'decline',
   ],
+  promotion: ['approve', 'reject', 'withdraw'],
+  join_request: ['approve', 'reject', 'withdraw'],
   project_credential: ['edit', 'delete', 'setDefault', 'probe'],
   exec_config: ['edit', 'delete', 'setDefault'],
   account_combo: ['edit', 'delete', 'setDefault'],
@@ -38,6 +42,8 @@ const DEFAULT = { isDefault: true }
 describe('位名与后端登记逐一对应', () => {
   it.each([
     ['project_token', PROJECT_TOKEN_BITS],
+    ['promotion', PROMOTION_BITS],
+    ['join_request', JOIN_REQUEST_BITS],
     ['project_credential', PROJECT_CREDENTIAL_BITS],
     ['exec_config', EXEC_CONFIG_BITS],
     ['account_combo', ACCOUNT_COMBO_BITS],
@@ -123,6 +129,18 @@ describe('集成模板与订阅面', () => {
   it('注册令牌的详情与「只解绑」读同一个位', () => {
     expect(integrationTaskActions({ unbind: true }).tokenDetail).toBe(true)
     expect(integrationTaskActions({ edit: true, delete: true }).tokenDetail).toBe(false)
+  })
+})
+
+describe('两类申请', () => {
+  it.each([
+    ['加入项目申请', promotionActions],
+    ['加入方式申请', joinRequestActions],
+  ])('%s:三个位各读各的;缺位全假', (_name, adapt) => {
+    expect(adapt({ approve: false, reject: true, withdraw: true })).toEqual(
+      { approve: false, reject: true, withdraw: true })
+    expect(adapt(undefined)).toEqual({ approve: false, reject: false, withdraw: false })
+    expect(adapt(null)).toEqual({ approve: false, reject: false, withdraw: false })
   })
 })
 

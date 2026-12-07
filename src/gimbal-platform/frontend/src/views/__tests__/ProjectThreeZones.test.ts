@@ -354,8 +354,17 @@ const SUITE_CAPS = {
 const suiteWith = (caps: typeof SUITE_CAPS[keyof typeof SUITE_CAPS]) => ({
   ...SUITE, capabilities: caps, hasPublicCopy: false,
 })
+/** 集成任务的行能力位(授权体系切片 2b ⑤):夹具请求者有一份自己的订阅 →
+ *  「我的那份订阅」上的四个位为真;归档起扩张档(立即执行 / 启动)随行冻结,
+ *  收缩档(暂停 / 退订)照常。 */
+const TASK_CAPS = {
+  edit: false, unbind: false, delete: false, run: true, subscribe: true, fork: false,
+  platformize: false, transfer: false, pause: true, unsubscribe: true, resume: true,
+}
+const TASK_CAPS_ARCHIVED = { ...TASK_CAPS, run: false, subscribe: false, resume: false }
 const TASK = {
   id: 42, name: '每日凌晨冒烟', ownerId: 1, mine: true, canManage: true,
+  capabilities: TASK_CAPS,
   visibility: 'project', projectId: 7, targetType: 'scenario',
   scenarioId: 'sc-1', suiteId: null, schemeId: null, targetSystem: 'fin',
   triggerCron: '', cronText: '每天 02:00', resultPolicy: '',
@@ -680,7 +689,8 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
       { items: [scenWith(ROW_CAPS.archivedWriter)], total: 1, page: 1, pageSize: 20 })
     vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
       { items: [suiteWith(SUITE_CAPS.archived)], total: 1, page: 1, pageSize: 12 })
-    vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue([TASK] as never)
+    vi.mocked(integrationApi.listProjectIntegrationTasks).mockResolvedValue(
+      [{ ...TASK, capabilities: TASK_CAPS_ARCHIVED }] as never)
     await mountAt('/projects/8')
   }
 

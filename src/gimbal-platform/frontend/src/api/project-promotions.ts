@@ -49,6 +49,12 @@ export interface PromotionAnalysis {
   identityEntries?: PromotionIdentityEntry[]
 }
 
+/** 加入项目申请的位名(与后端登记逐一对应,授权体系切片 2b ③;适配在
+ *  utils/rowCaps.ts):批准、驳回读各自的上界;撤回 = 申请人本人 ∧ 待审批,
+ *  端点不过项目门(被移出项目、项目归档后仍可撤回)。 */
+export const PROMOTION_BITS = ['approve', 'reject', 'withdraw'] as const
+export type PromotionCapabilities = Record<(typeof PROMOTION_BITS)[number], boolean>
+
 export interface PromotionOut {
   id: number
   projectId: number
@@ -69,6 +75,9 @@ export interface PromotionOut {
   updatedAt: string | null
   sourceChangedSinceApplication?: boolean
   copy?: { scenarioId?: string; suiteId?: number; copiedScenarioIds?: string[] }
+  /** 行能力位(授权体系切片 2b ③起下发;裁决与撤回的回包不带 —— 那时申请
+   *  已离开待审批) */
+  capabilities?: PromotionCapabilities
 }
 
 export function analyzePromotion(

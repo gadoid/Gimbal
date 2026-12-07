@@ -69,7 +69,8 @@
           申请于 {{ r.createdAt ? shortDateTime(r.createdAt) : '—' }}
         </span>
         <span class="flex-1" />
-        <label class="join-role">
+        <!-- 批准 / 驳回读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts) -->
+        <label v-if="joinActs(r).approve" class="join-role">
           批准为
           <select
             v-model="approveRoles[r.id]" class="role-select"
@@ -79,10 +80,12 @@
           </select>
         </label>
         <Button
+          v-if="joinActs(r).approve"
           size="sm" :data-testid="`prj-join-approve-${r.id}`"
           :disabled="decidingId === r.id" @click="approveJoin(r)"
         >批准</Button>
         <Button
+          v-if="joinActs(r).reject"
           variant="outline" size="sm" :data-testid="`prj-join-reject-${r.id}`"
           :disabled="decidingId === r.id" @click="rejectJoin(r)"
         >驳回</Button>
@@ -256,6 +259,7 @@ import {
   type ProjectJoinRequestWithApplicant, type ProjectMember, type ProjectRole,
 } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
+import { joinRequestActions } from '@/utils/rowCaps'
 import { PROJECT_ROLE_LABEL, projectRoleLabel } from '@/utils/projectRole'
 import { getRoster } from '@/api/handoff'
 import { shortDateTime } from '@/utils/datetime'
@@ -346,6 +350,11 @@ async function loadJoinRequests(): Promise<void> {
   } catch {
     pendingJoin.value = []      // 读不到按没有处理;后端闸照旧
   }
+}
+
+/** 加入方式申请行上的批准 / 驳回只读行能力位(授权体系切片 2c):缺位一律只读 */
+function joinActs(r: ProjectJoinRequestWithApplicant) {
+  return joinRequestActions(r.capabilities)
 }
 
 function joinInitial(r: ProjectJoinRequestWithApplicant): string {

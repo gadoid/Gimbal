@@ -677,9 +677,12 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     id: 41, name: '开放项目', kind: 'normal', description: '一起做', status: 'active',
     memberCount: 3, joinMode: 'apply', myRole: null, ...over,
   })
+  /** 「我的申请」的行(授权体系切片 2b ③ 起带能力位):申请人本人 ∧ 待审批 →
+   *  撤回位为真;裁决位对申请人是假的。 */
   const REQ = (over: Partial<projectsApi.ProjectJoinRequest> = {}): projectsApi.ProjectJoinRequest => ({
     id: 501, projectId: 41, projectName: '开放项目', status: 'pending', role: null,
-    reason: '', createdAt: null, decidedAt: null, ...over,
+    reason: '', createdAt: null, decidedAt: null,
+    capabilities: { approve: false, reject: false, withdraw: true }, ...over,
   })
 
   beforeEach(() => {
@@ -848,6 +851,17 @@ describe('ProjectsView — 项目目录与加入(私有空间与协作项目补�
     const w = await mountView(ProjectsView, { isAdmin: false })
     await w.find('[data-testid="prj-catalog-withdraw"]').trigger('click')
     await vi.waitFor(() => expect(showError).toHaveBeenCalledWith('撤回申请', undefined, 'not_pending'))
+    w.unmount()
+  })
+
+  it('撤回读申请行上的能力位:位缺失(旧后端)→ 仍显示「待审批」,但不出「撤回申请」', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([CAT()] as never)
+    const bare = REQ()
+    delete bare.capabilities
+    vi.mocked(projectsApi.listMyJoinRequests).mockResolvedValue([bare] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-catalog-pending"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-catalog-withdraw"]').exists()).toBe(false)
     w.unmount()
   })
 

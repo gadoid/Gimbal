@@ -31,8 +31,6 @@
   <PromotionsPanel
     v-else-if="tab === 'promotions'"
     :project-id="projectId"
-    :can-approve="canApprove"
-    :can-reject="canReject"
   />
   <ProjectTokensPanel
     v-else-if="tab === 'tokens'"
@@ -61,10 +59,8 @@ const perms = computed(() => props.context.effectivePermissions)
 const canReadMembers = computed(() => perms.value['member.read'] === true)
 const canManage = computed(() => perms.value['member.manage'] === true)
 const tokenManage = computed(() => perms.value['token.manage'] === true)
-/** 加入申请的两个裁决位各读各的键:批准 = promotion.approve(扩张档,归档起
- *  冻结),驳回 = promotion.reject(收缩档,归档后仍可驳回;删除态冻结) */
-const canApprove = computed(() => perms.value['promotion.approve'] === true)
-const canReject = computed(() => perms.value['promotion.reject'] === true)
+// 加入申请页签的批准 / 驳回 / 撤回读行上的能力位(授权体系切片 2c),不再由这里
+// 传项目级的两个键
 
 const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() => [
   ...(canReadMembers.value ? [{ key: 'members' as const, label: '成员列表' }] : []),

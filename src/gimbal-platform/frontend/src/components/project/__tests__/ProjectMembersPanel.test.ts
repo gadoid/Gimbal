@@ -174,10 +174,13 @@ describe('ProjectMembersPanel — 管理动作按 member.manage 守门(授权体
 
 // ── 私有空间与协作项目补全 · 切片 3 ───────────────────────────────
 describe('ProjectMembersPanel — 待处理的加入申请(私有空间与协作项目补全 · 切片 3)', () => {
+  /** 待处理的申请行(授权体系切片 2b ③ 起带能力位:裁决清单里批准 / 驳回对
+   *  项目管理员为真,撤回只属于申请人)。 */
   const pending = (over: Partial<projectsApi.ProjectJoinRequestWithApplicant> = {}) => ({
     id: 501, projectId: 3, projectName: 'P3', status: 'pending' as const, role: null,
     reason: '', createdAt: '2026-12-06T02:00:00Z', decidedAt: null,
-    userId: 9, username: 'carol', displayName: 'Carol', ...over,
+    userId: 9, username: 'carol', displayName: 'Carol',
+    capabilities: { approve: true, reject: true, withdraw: false }, ...over,
   })
   const decide = { id: 501, projectId: 3, projectName: 'P3', status: 'approved' as const,
     role: 'user' as const, reason: '', createdAt: null, decidedAt: null }
@@ -267,6 +270,28 @@ describe('ProjectMembersPanel — 待处理的加入申请(私有空间与协作
     await flushPromises()
     expect(w.find('[data-testid="prj-join-requests"]').exists()).toBe(false)
     expect(read).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('批准 / 驳回读行上的能力位(授权体系切片 2c):位缺失(旧后端)或为假的那一行不出对应动作', async () => {
+    const bare: projectsApi.ProjectJoinRequestWithApplicant = pending()
+    delete bare.capabilities
+    vi.mocked(projectsApi.listProjectJoinRequests).mockResolvedValue([
+      bare,
+      pending({
+        id: 502, userId: 10, username: 'dave', displayName: 'Dave',
+        capabilities: { approve: false, reject: true, withdraw: false },
+      }),
+    ] as never)
+    const w = mountPanel(true)
+    await flushPromises()
+    expect(w.find('[data-testid="prj-join-count"]').text()).toBe('2')
+    expect(w.find('[data-testid="prj-join-approve-501"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-role-501"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-reject-501"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-approve-502"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-role-502"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-join-reject-502"]').exists()).toBe(true)
     w.unmount()
   })
 

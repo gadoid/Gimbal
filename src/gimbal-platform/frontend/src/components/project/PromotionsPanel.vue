@@ -64,23 +64,21 @@
           ⚠ 原件在申请后有过修改 —— 批准将按当前内容复制
         </p>
         <p v-if="p.status === 'rejected' && p.note" class="reject-note">驳回理由:{{ p.note }}</p>
+        <!-- 行上的三个动作只读行能力位(授权体系切片 2c;适配在 utils/rowCaps.ts):
+             批准、驳回读各自的上界 —— 归档项目上批准冻结、驳回仍可做;撤回 =
+             申请人本人 ∧ 待审批,被移出项目的申请人照样撤得回 -->
         <footer v-if="p.status === 'pending'" class="pc-ops">
-          <!-- 批准与驳回各读各的键(表 C promotion.approve / promotion.reject):
-               同资格、生命周期档不同 —— 归档项目上批准冻结、驳回仍可做,
-               管理员只剩驳回一个入口 -->
-          <template v-if="canApprove || canReject">
-            <button v-if="canApprove" type="button" class="act-btn primary"
-                    :data-testid="`promo-approve-${p.id}`"
-                    @click="openApprove(p)">✓ 通过 (裁决)…</button>
-            <button v-if="canReject" type="button" class="act-btn danger"
-                    :data-testid="`promo-reject-${p.id}`"
-                    @click="openReject(p)">✕ 驳回</button>
-          </template>
-          <button v-else-if="p.applicantId === auth.currentUser?.id"
-                  type="button" class="act-btn"
+          <button v-if="acts(p).approve" type="button" class="act-btn primary"
+                  :data-testid="`promo-approve-${p.id}`"
+                  @click="openApprove(p)">✓ 通过 (裁决)…</button>
+          <button v-if="acts(p).reject" type="button" class="act-btn danger"
+                  :data-testid="`promo-reject-${p.id}`"
+                  @click="openReject(p)">✕ 驳回</button>
+          <button v-if="acts(p).withdraw" type="button" class="act-btn"
                   :data-testid="`promo-withdraw-${p.id}`"
                   @click="withdraw(p)">撤回</button>
-          <span v-else class="muted">待管理员审批</span>
+          <span v-if="!acts(p).approve && !acts(p).reject && !acts(p).withdraw"
+                class="muted">待项目管理员审批</span>
         </footer>
       </article>
     </div>
@@ -167,9 +165,9 @@ import {
   listPromotions, getPromotion, approvePromotion, rejectPromotion,
   withdrawPromotion, type PromotionOut,
 } from '@/api/project-promotions'
-import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { confirmAction } from '@/utils/confirmAction'
+import { promotionActions } from '@/utils/rowCaps'
 import { shortDateTime } from '@/utils/datetime'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -177,10 +175,13 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
 
-/** 批准位 = 表 C promotion.approve(扩张档),驳回位 = promotion.reject(收缩档);
- *  两个位由父级(AccessModule)各读各的键传下来。 */
-const props = defineProps<{ projectId: number; canApprove: boolean; canReject: boolean }>()
-const auth = useAuthStore()
+const props = defineProps<{ projectId: number }>()
+
+/** 行上的三个动作只读行能力位(授权体系切片 2c):缺位一律只读。此前批准 /
+ *  驳回读父级传下来的项目级两个键、撤回按「申请人是不是本人」自推。 */
+function acts(p: PromotionOut) {
+  return promotionActions(p.capabilities)
+}
 
 const STATUS_LABEL: Record<string, string> = {
   pending: '待审批', approved: '已批准', rejected: '已驳回', withdrawn: '已撤回',

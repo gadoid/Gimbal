@@ -92,7 +92,7 @@
           <span class="pc-env">你不是成员</span>
           <span class="flex-1" />
           <Button
-            v-if="catalogAction(p).kind === 'pending'"
+            v-if="catalogAction(p).kind === 'pending' && canWithdrawJoin(p)"
             variant="outline" size="sm" data-testid="prj-catalog-withdraw"
             :disabled="busyId === p.id" @click="withdrawJoin(p)"
           >撤回申请</Button>
@@ -268,6 +268,7 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { projectRoleLabel } from '@/utils/projectRole'
+import { joinRequestActions } from '@/utils/rowCaps'
 import { confirmAction } from '@/utils/confirmAction'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'
@@ -391,6 +392,13 @@ function latestRequestOf(projectId: number): ProjectJoinRequest | undefined {
     if (r.projectId === projectId && (latest === undefined || r.id > latest.id)) latest = r
   }
   return latest
+}
+
+/** 「撤回申请」读那条申请行上的能力位(授权体系切片 2c):「我的申请」里都是
+ *  本人的行,撤回位 = 申请人本人 ∧ 待审批;缺位一律只读。 */
+function canWithdrawJoin(p: ProjectCatalogEntry): boolean {
+  const latest = latestRequestOf(p.id)
+  return !!latest && joinRequestActions(latest.capabilities).withdraw
 }
 
 function catalogAction(p: ProjectCatalogEntry): CatalogAction {

@@ -307,6 +307,11 @@ export function listMembers(id: number): Promise<ProjectMember[]> {
 export type ProjectJoinRequestStatus =
   | 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
 
+/** 加入方式申请的位名(与后端登记逐一对应,授权体系切片 2b ③;与加入项目申请
+ *  同形,批准 / 驳回的门是 member.manage;适配在 utils/rowCaps.ts)。 */
+export const JOIN_REQUEST_BITS = ['approve', 'reject', 'withdraw'] as const
+export type JoinRequestCapabilities = Record<(typeof JOIN_REQUEST_BITS)[number], boolean>
+
 export interface ProjectJoinRequest {
   id: number
   projectId: number
@@ -318,6 +323,8 @@ export interface ProjectJoinRequest {
   reason: string
   createdAt: string | null
   decidedAt: string | null
+  /** 行能力位(授权体系切片 2b ③起下发):「我的申请」与裁决清单每行都带 */
+  capabilities?: JoinRequestCapabilities
 }
 
 /** 裁决面多带申请人 */

@@ -11,6 +11,8 @@ import type { ExecConfigCapabilities } from '@/api/execConfigs'
 import type { IntegrationTaskCapabilities } from '@/api/integration'
 import type { ProjectCredentialCapabilities } from '@/api/project_credentials'
 import type { ProjectTokenCapabilities } from '@/api/project_tokens'
+import type { PromotionCapabilities } from '@/api/project-promotions'
+import type { JoinRequestCapabilities } from '@/api/projects'
 import { compact } from './rowActions'
 
 /** 缺位一律只读:能力位缺失(旧缓存 / 旧后端 / 个人行)或不是字面 true = 假。 */
@@ -117,6 +119,36 @@ export function integrationTaskActions(
     unbind: yes(c, 'unbind'),
     delete: yes(c, 'delete'),
     tokenDetail: yes(c, 'unbind'),
+  }
+}
+
+// ── 加入项目申请 / 加入方式申请 ────────────────────────────────────────
+
+/** 两类申请同形:批准、驳回读各自的上界,撤回 = 申请人本人 ∧ 待审批(端点不过
+ *  项目门)。位名相同、后端分别登记(门不同),所以两个函数各留一个。 */
+export interface RequestActions {
+  approve: boolean
+  reject: boolean
+  withdraw: boolean
+}
+
+export function promotionActions(
+  c: Partial<PromotionCapabilities> | null | undefined,
+): RequestActions {
+  return {
+    approve: yes(c, 'approve'),
+    reject: yes(c, 'reject'),
+    withdraw: yes(c, 'withdraw'),
+  }
+}
+
+export function joinRequestActions(
+  c: Partial<JoinRequestCapabilities> | null | undefined,
+): RequestActions {
+  return {
+    approve: yes(c, 'approve'),
+    reject: yes(c, 'reject'),
+    withdraw: yes(c, 'withdraw'),
   }
 }
 
