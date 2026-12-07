@@ -20,12 +20,28 @@ export interface IntegrationInstance {
   credentialSource?: string
 }
 
+/** 集成模板的位名(与后端登记逐一对应,授权体系切片 2b ⑤;适配在
+ *  utils/rowCaps.ts)。四个订阅面的位(run / pause / unsubscribe / resume)说的是
+ *  「我的那份订阅」;fork / platformize / transfer / edit 这一面目前没有入口,
+ *  照登记列出。 */
+export const INTEGRATION_TASK_BITS = [
+  'edit', 'unbind', 'delete', 'run', 'subscribe', 'fork', 'platformize',
+  'transfer', 'pause', 'unsubscribe', 'resume',
+] as const
+export type IntegrationTaskCapabilities = Record<
+  (typeof INTEGRATION_TASK_BITS)[number], boolean>
+
 export interface IntegrationTaskItem {
   id: number
   name: string
   ownerId: number
   mine: boolean
+  /** 旧投影:当前用户管得了这枚模板。授权体系切片 2c 起前端的行动作改读
+   *  `capabilities`,不再读它(后端暂留,随工作台功能卡一并处置)。 */
   canManage: boolean
+  /** 行能力位(授权体系切片 2b ⑤起下发):前端据此显隐行内动作,不按
+   *  canManage / subscribed 自推 */
+  capabilities?: IntegrationTaskCapabilities
   visibility: string
   /** S7.0:所属项目 id(public = 公共项目 / 普通项目;null = 私有) */
   projectId?: number | null

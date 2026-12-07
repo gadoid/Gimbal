@@ -2,8 +2,9 @@
      IntegrationDetail × 9 变体)。面包屑 + 标题(模式/状态 pill) +
      按暂停原因分型的横幅(文案/配色/动作逐变体对齐原型) + 身份与令牌
      (dl + 解绑行) + 最近运行(实例快照:定时运行不落执行记录,不能
-     按场景查)。令牌状态/回调/缺项从令牌详情(getAccessToken)取,
-     仅管理者可见。 -->
+     按场景查)。令牌状态/回调/缺项从令牌详情(getAccessToken)取,只有管得
+     了模板的人去取(读行上的「只解绑」那个位)。操作入口与列表页读同一份
+     行能力位(授权体系切片 2c;适配在 utils/rowCaps.ts)。 -->
 <template>
   <section class="slib idtl">
     <!-- 面包屑 + 标题 + 状态 pills + 操作 -->
@@ -177,7 +178,7 @@ import { executionEntryEnabled } from '@/router/projectModules'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
-import { canToggleSubscriptionPause } from '@/utils/integrationSubscription'
+import { integrationTaskActions } from '@/utils/rowCaps'
 
 const route = useRoute()
 const router = useRouter()
@@ -217,7 +218,8 @@ async function reload(): Promise<void> {
   try {
     const loaded = await getProjectIntegrationTask(projectId, route.params.taskId as string)
     task.value = loaded
-    if (loaded.tokenId && loaded.canManage) {
+    // 注册令牌的详情只有管得了模板的人取得到(读行上的「只解绑」那个位)
+    if (loaded.tokenId && integrationTaskActions(loaded.capabilities).tokenDetail) {
       try {
         // M2b Q2:项目令牌详情走项目管理面(个人令牌面对项目令牌 404)
         tokenDetail.value = isProjectToken.value && loaded.projectId
@@ -464,34 +466,25 @@ function missingHint(m: { kind: string; deleted: boolean }): string {
     : '服务别名存在，但不在令牌范围内'
 }
 
-// ── 操作(立即执行 / 暂停·启动 / 删除)────────────────────────────
+// ── 操作(立即执行 / 暂停·启动 / 解绑 / 删除)──────────────────────────
 const isPaused = computed(() => task.value?.instance?.state === 'paused')
 const projectReady = computed(() =>
   ctxProjectId.value != null && projectContext.value?.id === ctxProjectId.value)
-/** 模板的写面(解绑 / 删除)= 模板能力 ∧ 表 C integration.manage(与后端
- *  管理门同键;授权体系切片 1g 前读项目写权)。扩张档,归档起由投影冻结。 */
-const canManageProject = computed(() => {
-  const ctx = projectContext.value
-  return projectReady.value
-    && ctx?.capabilities['integration_template'] === true
-    && ctx.effectivePermissions['integration.manage'] === true
-})
+/** 操作入口只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts),与列表页
+ *  是同一份登记:立即执行 / 暂停 · 启动 / 解绑 / 删除各读各的位。上下文未就绪
+ *  (读取失败 / 在途)时不猜权限,操作入口整体收起。 */
+const acts = computed(() =>
+  projectReady.value && task.value ? integrationTaskActions(task.value.capabilities) : null)
 const canRun = computed(() => {
-  const t = task.value
   const ctx = projectContext.value
-  return !!t && projectReady.value && !!ctx
+  return !!acts.value?.run && !!ctx
     && executionEntryEnabled(ctx.capabilities, ctx.status)
-    && (t.canManage || t.subscribed === true)
 })
-// 门控②:暂停 / 启动 = 订阅者自管(与列表页同源),不再叠加项目写权;
-// 上下文未就绪(读取失败 / 在途)时不猜权限,操作入口整体收起。
+// 暂停 / 启动是一个按钮:没暂停看 pause,已暂停看 resume —— 两个位,上界不同
 const canTogglePause = computed(() =>
-  projectReady.value
-  && canToggleSubscriptionPause(task.value, projectContext.value?.status))
-const canUnbind = computed(() =>
-  !!task.value && canManageProject.value && task.value.canManage && !!task.value.tokenId)
-const canDelete = computed(() =>
-  !!task.value && canManageProject.value && task.value.canManage)
+  !!acts.value && (isPaused.value ? acts.value.resume : acts.value.pause))
+const canUnbind = computed(() => !!acts.value?.unbind && !!task.value?.tokenId)
+const canDelete = computed(() => !!acts.value?.delete)
 
 async function runNow(): Promise<void> {
   const t = task.value

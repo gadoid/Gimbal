@@ -1,7 +1,8 @@
 <!-- IntegrationsModule.vue — 项目集成任务模块。
-     新建受 integration_template 能力 + 表 C integration.create 约束,管理
-     (解绑 / 删除)读 integration.manage(与后端两道门同键);执行另受
-     execution 能力约束(Public 无执行能力;归档起两个键由投影冻结,只读)。 -->
+     新建受 integration_template 能力 + 表 C integration.create 约束(没有行可读);
+     行上的动作(立即执行 / 订阅 / 暂停 / 退订 / 解绑 / 删除)只读行上的能力位
+     (授权体系切片 2c;适配在 utils/rowCaps.ts),缺位一律只读 —— 不再按
+     canManage / subscribed / 项目写权自推。执行入口另受 execution 能力约束。 -->
 <template>
   <div class="list-frame__fill">
     <div class="slib-toolbar">
@@ -69,8 +70,11 @@
             </td>
             <td><span class="svc-flag" :class="taskStateTone(t)">{{ taskStateLabel(t) }}</span></td>
             <td class="c-center task-actions" @click.stop>
+              <!-- 行内动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts):
+                   立即执行 / 订阅 / 暂停 / 退订是「我的那份订阅」上的动作,解绑 / 删除
+                   是模板管理;已订阅、已绑定令牌这些资源态照行字段判 -->
               <button
-                v-if="canExecute && canRunTask(t)"
+                v-if="canExecute && acts(t).run"
                 type="button"
                 class="act-btn primary"
                 :disabled="taskRunning === t.id"
@@ -78,16 +82,14 @@
                 @click="runTaskNow(t)"
               >{{ taskRunning === t.id ? '执行中…' : '▶ 执行' }}</button>
               <button
-                v-if="canManageSubscription && !t.canManage && (!t.subscribed || needsReconfirm(t))"
+                v-if="acts(t).subscribe && (!t.subscribed || needsReconfirm(t))"
                 type="button"
                 class="act-btn primary"
                 :data-testid="`prj-task-sub-${t.id}`"
                 @click="subTask = t"
               >{{ needsReconfirm(t) ? '重新确认' : '订阅' }}</button>
-              <!-- 门控②:暂停 / 恢复 = 订阅者自管(本人已订阅 ∧ 项目活跃),判据与
-                   详情页同源(utils/integrationSubscription);项目写权不参与 -->
               <button
-                v-if="canToggleSubscriptionPause(t, context.status)"
+                v-if="acts(t).togglePause"
                 type="button"
                 class="act-btn"
                 :disabled="taskManagingId === t.id"
@@ -95,7 +97,7 @@
                 @click="togglePause(t)"
               >{{ isPaused(t) ? '恢复' : '暂停' }}</button>
               <button
-                v-if="canManageSubscription && t.subscribed && !t.canManage"
+                v-if="acts(t).unsubscribe"
                 type="button"
                 class="act-btn danger"
                 :disabled="taskManagingId === t.id"
@@ -103,7 +105,7 @@
                 @click="unsubscribe(t)"
               >退订</button>
               <button
-                v-if="canManageProject && t.canManage && t.tokenId"
+                v-if="acts(t).unbind && t.tokenId"
                 type="button"
                 class="act-btn"
                 :disabled="taskManagingId === t.id"
@@ -111,7 +113,7 @@
                 @click="unbindTask = t"
               >解绑</button>
               <button
-                v-if="canManageProject && t.canManage"
+                v-if="acts(t).delete"
                 type="button"
                 class="act-btn danger"
                 :disabled="taskManagingId === t.id"
@@ -198,7 +200,7 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
-import { canToggleSubscriptionPause } from '@/utils/integrationSubscription'
+import { integrationTaskActions } from '@/utils/rowCaps'
 import type { ProjectContext } from '@/api/projects'
 
 const props = defineProps<{ context: ProjectContext }>()
@@ -211,16 +213,8 @@ const projectId = computed(() => props.context.id)
 const canCreate = computed(() =>
   props.context.capabilities['integration_template'] === true
   && props.context.effectivePermissions['integration.create'] === true)
-/** 模板写面(解绑 / 删除)= 模板能力 ∧ 表 C integration.manage(切片 1f:
- *  普通项目由属主制改为可写角色制,与后端管理门同键)。两个键都是扩张档,
- *  归档起由投影冻结为假,不再另判活跃。 */
-const canManageProject = computed(() =>
-  props.context.capabilities['integration_template'] === true
-  && props.context.effectivePermissions['integration.manage'] === true)
-/** 订阅 / 退订属于个人执行面:活跃项目内可操作自己的实例(暂停 / 恢复的
- *  判据另见 utils/integrationSubscription)。 */
-const canManageSubscription = computed(() => props.context.status === 'active')
-/** 执行入口另受 execution 能力约束(Public 关闭;归档冻结)。 */
+/** 执行入口另受 execution 能力约束(Public 关闭;归档冻结);行上能不能执行由
+ *  能力位 run 说了算(它已含模板所在项目的生命周期)。 */
 const canExecute = computed(() =>
   executionEntryEnabled(props.context.capabilities, props.context.status))
 
@@ -281,12 +275,15 @@ function openDetail(t: IntegrationTaskItem): void {
   void router.push(taskDetailPath(t))
 }
 
-function canRunTask(t: IntegrationTaskItem): boolean {
-  return t.canManage || t.subscribed === true
-}
-
 function isPaused(t: IntegrationTaskItem): boolean {
   return t.instance?.state === 'paused'
+}
+
+/** 行内动作只读行上的能力位(适配在 utils/rowCaps.ts),缺位一律只读。暂停 /
+ *  恢复是一个按钮:没暂停看 pause,已暂停看 resume —— 两个位,上界不同。 */
+function acts(t: IntegrationTaskItem) {
+  const a = integrationTaskActions(t.capabilities)
+  return { ...a, togglePause: isPaused(t) ? a.resume : a.pause }
 }
 
 function needsReconfirm(t: IntegrationTaskItem): boolean {
@@ -295,7 +292,7 @@ function needsReconfirm(t: IntegrationTaskItem): boolean {
 }
 
 async function unsubscribe(t: IntegrationTaskItem): Promise<void> {
-  if (!canManageSubscription.value || !t.subscribed || t.canManage || taskManagingId.value !== null) return
+  if (!acts(t).unsubscribe || taskManagingId.value !== null) return
   if (!window.confirm(`退订「${t.name}」?你的实例与执行历史将删除,重新订阅需再次确认。`)) return
   taskManagingId.value = t.id
   try {
@@ -310,7 +307,7 @@ async function unsubscribe(t: IntegrationTaskItem): Promise<void> {
 }
 
 async function runTaskNow(t: IntegrationTaskItem): Promise<void> {
-  if (!canExecute.value || !canRunTask(t) || taskRunning.value !== null) return
+  if (!canExecute.value || !acts(t).run || taskRunning.value !== null) return
   taskRunning.value = t.id
   try {
     const res = await runIntegrationTask(t.id)
@@ -324,7 +321,7 @@ async function runTaskNow(t: IntegrationTaskItem): Promise<void> {
 }
 
 async function togglePause(t: IntegrationTaskItem): Promise<void> {
-  if (!canToggleSubscriptionPause(t, props.context.status) || taskManagingId.value !== null) return
+  if (!acts(t).togglePause || taskManagingId.value !== null) return
   taskManagingId.value = t.id
   try {
     if (isPaused(t)) {
@@ -343,7 +340,7 @@ async function togglePause(t: IntegrationTaskItem): Promise<void> {
 }
 
 async function removeTask(t: IntegrationTaskItem): Promise<void> {
-  if (!canManageProject.value || !t.canManage || taskManagingId.value !== null) return
+  if (!acts(t).delete || taskManagingId.value !== null) return
   if (!window.confirm(`删除功能「${t.name}」?已添加的卡片会显示「已移除」。`)) return
   taskManagingId.value = t.id
   try {

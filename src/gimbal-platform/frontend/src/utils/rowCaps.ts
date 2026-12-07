@@ -8,6 +8,7 @@
 // 一项出不出现,不参与授权。
 import type { AccountComboCapabilities } from '@/api/accountCombos'
 import type { ExecConfigCapabilities } from '@/api/execConfigs'
+import type { IntegrationTaskCapabilities } from '@/api/integration'
 import type { ProjectCredentialCapabilities } from '@/api/project_credentials'
 import type { ProjectTokenCapabilities } from '@/api/project_tokens'
 import { compact } from './rowActions'
@@ -81,6 +82,41 @@ export function credentialRowActions(
       yes(c, 'edit') && { key: 'edit', label: '编辑' },
       yes(c, 'delete') && { key: 'delete', label: '删除', danger: true },
     ]),
+  }
+}
+
+// ── 集成模板与订阅面 ──────────────────────────────────────────────────
+
+export interface IntegrationTaskActions {
+  /** 立即执行:「我的那份订阅」上的动作 */
+  run: boolean
+  /** 订阅(未订阅)/ 重新确认。已订阅且无须重新确认时不出按钮 —— 那两样是
+   *  资源态,组件照行字段判 */
+  subscribe: boolean
+  /** 暂停 / 启动是两个位(上界不同):组件按实例是否已暂停取其一 */
+  pause: boolean
+  resume: boolean
+  unsubscribe: boolean
+  /** 只解绑令牌:行上没有绑定令牌时无对象,组件照 tokenId 判 */
+  unbind: boolean
+  delete: boolean
+  /** 注册令牌的详情(名称 / 回调)只有管得了模板的人取得到:与「只解绑」同一个
+   *  上界,读同一个位 */
+  tokenDetail: boolean
+}
+
+export function integrationTaskActions(
+  c: Partial<IntegrationTaskCapabilities> | null | undefined,
+): IntegrationTaskActions {
+  return {
+    run: yes(c, 'run'),
+    subscribe: yes(c, 'subscribe'),
+    pause: yes(c, 'pause'),
+    resume: yes(c, 'resume'),
+    unsubscribe: yes(c, 'unsubscribe'),
+    unbind: yes(c, 'unbind'),
+    delete: yes(c, 'delete'),
+    tokenDetail: yes(c, 'unbind'),
   }
 }
 

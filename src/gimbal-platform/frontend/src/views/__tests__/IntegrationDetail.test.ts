@@ -36,6 +36,22 @@ vi.mock('@/api/project_tokens', () => ({
 }))
 vi.mock('@/utils/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
+/** 行能力位夹具(授权体系切片 2b ⑤;同 IntegrationsModule 的口径):
+ *  MANAGER = 管得了模板、且有一份自己订阅的请求者;SUBSCRIBER = 只读成员对
+ *  别人模板的本人订阅;OFF = 公共库读者(禁直跑、禁订阅)。 */
+const OFF = {
+  edit: false, unbind: false, delete: false, run: false, subscribe: false,
+  fork: false, platformize: false, transfer: false, pause: false,
+  unsubscribe: false, resume: false,
+}
+const MANAGER = {
+  ...OFF, edit: true, unbind: true, delete: true, run: true, subscribe: true,
+  pause: true, unsubscribe: true, resume: true,
+}
+const SUBSCRIBER = {
+  ...OFF, run: true, subscribe: true, pause: true, unsubscribe: true, resume: true,
+}
+
 function mkTask(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTaskItem {
   return {
     id: 20,
@@ -43,6 +59,7 @@ function mkTask(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTas
     ownerId: 5,
     mine: true,
     canManage: true,
+    capabilities: MANAGER,
     visibility: 'public',
     projectId: 3,
     targetType: 'scenario',
@@ -159,40 +176,44 @@ describe('IntegrationDetail — 项目集成详情', () => {
       effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': false },
       capabilities: { integration_template: true, execution: false },
     }))
-    // 门控②:暂停 / 启动改读订阅者自管判据(本人已订阅 ∧ 活跃),不再靠
-    // 「无项目写权」收起。公共模板不可订阅(后端 AC-50 拒绝订阅)→ 本人
-    // 订阅位为假,入口同样收起;夹具按这一事实取值,断言不变。
-    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({ subscribed: false }))
+    // 公共模板不可直跑、不可订阅(AC-50)→ 这几位的类型开关关着,入口同样收起
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      canManage: false, capabilities: OFF, subscribed: false,
+    }))
     const { w } = await mountPage()
     expect(w.text()).toContain('物流轨迹同步')
     expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
-    expect(w.find('[data-testid="idtl-resume"]').exists()).toBe(false)
     w.unmount()
   })
 
-  it('归档项目只读: capabilities 不变,但执行/暂停/删除/解绑均收起', async () => {
+  it('归档项目:扩张动作(立即执行 / 删除)收起,收缩动作(暂停 / 解绑)照常可做', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
       status: 'archived',
       effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': false },
     }))
+    // 后端随行冻结扩张档的位;收缩档(integration.subscription.manage、
+    // integration.unbind)归档后照常为真
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      instance: { ...mkTask().instance!, state: 'idle', pausedReason: '' },
+      capabilities: { ...OFF, unbind: true, pause: true, unsubscribe: true },
+    }))
     const { w } = await mountPage()
     expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
-    expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(false)
-    expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(false)
-    expect(w.find('[data-testid="idtl-resume"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-pause"]').text()).toBe('暂停')
+    expect(w.find('[data-testid="idtl-unbind"]').exists()).toBe(true)
     w.unmount()
   })
 
-  it('门控②:暂停 / 启动是订阅者自管 —— 无项目写权的订阅者可启动自己的实例(与列表页同源)', async () => {
+  it('暂停 / 启动是订阅者自管 —— 无项目写权的订阅者可启动自己的实例(与列表页同源)', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
       effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': true },
     }))
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
-      canManage: false, tokenId: null, tokenName: null,
+      canManage: false, tokenId: null, tokenName: null, capabilities: SUBSCRIBER,
       instance: { ...mkTask().instance!, state: 'paused', pausedReason: 'manual' },
     }))
     vi.mocked(api.resumeMySubscription).mockResolvedValue(mkTask())
@@ -210,14 +231,30 @@ describe('IntegrationDetail — 项目集成详情', () => {
     w.unmount()
   })
 
-  it('门控②:项目写权不加分 —— 未订阅的项目管理员不见暂停入口,管理面照常', async () => {
+  it('暂停入口只读行上的位 —— 没有订阅行的项目管理员不见它,管理面照常', async () => {
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
       subscribed: false, tokenId: null, tokenName: null,
+      capabilities: { ...MANAGER, run: false, pause: false, unsubscribe: false, resume: false },
       instance: { ...mkTask().instance!, state: 'idle', pausedReason: '' },
     }))
     const { w } = await mountPage()
     expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-run"]').exists()).toBe(false)
     expect(w.find('[data-testid="idtl-delete"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('行上没有能力位(旧后端):只读;注册令牌的详情也不再去取', async () => {
+    const bare = mkTask()
+    delete bare.capabilities
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(bare)
+    const { getAccessToken } = await import('@/api/access-tokens')
+    const { w } = await mountPage()
+    for (const key of ['run', 'pause', 'delete', 'unbind']) {
+      expect(w.find(`[data-testid="idtl-${key}"]`).exists()).toBe(false)
+    }
+    expect(w.text()).toContain('物流轨迹同步')
+    expect(getAccessToken).not.toHaveBeenCalled()
     w.unmount()
   })
 

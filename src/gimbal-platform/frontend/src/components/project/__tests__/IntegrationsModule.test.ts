@@ -65,6 +65,25 @@ function ctxOf(over: Partial<ProjectContext> = {}): ProjectContext {
   }
 }
 
+/** 行能力位夹具(授权体系切片 2b ⑤):后端按请求者与模板所在容器求值,组件
+ *  只渲染位 —— 不再按 canManage / subscribed 自推。
+ *  - MANAGER:管得了模板、且有一份自己订阅的请求者(私有空间属主 / 普通项目
+ *    可写角色);
+ *  - SUBSCRIBER:只读成员对别人模板的本人订阅(非管理者);
+ *  - 公共库禁直跑、禁订阅,只给历史遗留的订阅留「退订」一格。 */
+const OFF = {
+  edit: false, unbind: false, delete: false, run: false, subscribe: false,
+  fork: false, platformize: false, transfer: false, pause: false,
+  unsubscribe: false, resume: false,
+}
+const MANAGER = {
+  ...OFF, edit: true, unbind: true, delete: true, run: true, subscribe: true,
+  pause: true, unsubscribe: true, resume: true,
+}
+const SUBSCRIBER = {
+  ...OFF, run: true, subscribe: true, pause: true, unsubscribe: true, resume: true,
+}
+
 function taskOf(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTaskItem {
   return {
     id: 42,
@@ -72,6 +91,7 @@ function taskOf(over: Partial<api.IntegrationTaskItem> = {}): api.IntegrationTas
     ownerId: 1,
     mine: true,
     canManage: true,
+    capabilities: MANAGER,
     visibility: 'public',
     projectId: 7,
     targetType: 'scenario',
@@ -220,26 +240,39 @@ describe('IntegrationsModule — 项目集成任务', () => {
     w.unmount()
   })
 
-  it('Public 无创建/执行/模板管理能力,但可订阅公共任务', async () => {
+  it('Public:创建 / 执行 / 模板管理全无;公共模板禁订阅,只给历史遗留的订阅留「退订」', async () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
-      taskOf({ canManage: false, subscribed: false, instance: null }),
+      taskOf({ canManage: false, capabilities: OFF, subscribed: false, instance: null }),
     ])
-    const { w } = await mountModule(ctxOf({
+    const ctx = ctxOf({
       kind: 'public',
       effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
       capabilities: { integration_template: true, execution: false },
-    }))
+    })
+    let w = (await mountModule(ctx)).w
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-run-42"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-unbind-42"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-sub-42"]').exists()).toBe(true)
+    for (const key of ['run', 'pause', 'delete', 'unbind', 'sub']) {
+      expect(w.find(`[data-testid="prj-task-${key}-42"]`).exists()).toBe(false)
+    }
     expect(w.find('[data-testid="prj-task-detail-42"]').exists()).toBe(true)
+    w.unmount()
+
+    // 历史遗留的本人订阅:持有人退得掉(出口裁定 5)
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ canManage: false, capabilities: { ...OFF, unsubscribe: true } }),
+    ])
+    w = (await mountModule(ctx)).w
+    expect(w.find('[data-testid="prj-task-unsub-42"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(false)
     w.unmount()
   })
 
-  it('归档项目只读:创建/执行/暂停/删除/解绑均收起,详情保留', async () => {
+  it('归档项目:创建 / 执行 / 删除收起,收缩动作(暂停 / 退订 / 解绑)照常可做', async () => {
+    // 归档起扩张档的位由后端随行冻结为假;收缩档(integration.subscription.manage、
+    // integration.unbind)照常为真 —— 入口跟着位走,不再按项目状态一刀切
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, unbind: true, pause: true, unsubscribe: true }, tokenId: 9 }),
+    ])
     const { w } = await mountModule(ctxOf({
       status: 'archived',
       effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
@@ -247,9 +280,10 @@ describe('IntegrationsModule — 项目集成任务', () => {
     expect(w.find('[data-testid="prj-task-readonly"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-create"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-task-run-42"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-task-unbind-42"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-unsub-42"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-task-unbind-42"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-detail-42"]').exists()).toBe(true)
     w.unmount()
   })
@@ -288,14 +322,11 @@ describe('IntegrationsModule — 项目集成任务', () => {
   })
 
   it('订阅确认完成后刷新项目任务列表', async () => {
+    // 还没订阅的可写角色:只有订阅位
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
-      taskOf({ canManage: false, subscribed: false, instance: null }),
+      taskOf({ capabilities: { ...OFF, subscribe: true }, subscribed: false, instance: null }),
     ])
-    const { w } = await mountModule(ctxOf({
-      kind: 'public',
-      effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
-      capabilities: { integration_template: true, execution: false },
-    }))
+    const { w } = await mountModule()
     await w.find('[data-testid="prj-task-sub-42"]').trigger('click')
     expect(w.find('[data-testid="sub-dialog-stub"]').exists()).toBe(true)
     expect(w.findComponent({ name: 'SubscriptionDialog' }).props('taskId')).toBe(42)
@@ -309,7 +340,7 @@ describe('IntegrationsModule — 项目集成任务', () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
       taskOf({
         canManage: false,
-        subscribed: true,
+        capabilities: SUBSCRIBER,
         instance: { ...taskOf().instance!, state: 'paused', pausedReason: 'manual' },
       }),
     ])
@@ -330,6 +361,9 @@ describe('IntegrationsModule — 项目集成任务', () => {
   })
 
   it('项目用户只读 + 执行:无创建/删除,可执行已有订阅任务', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ canManage: false, capabilities: SUBSCRIBER }),
+    ])
     const { w } = await mountModule(ctxOf({
       effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': true },
     }))
@@ -340,22 +374,48 @@ describe('IntegrationsModule — 项目集成任务', () => {
     w.unmount()
   })
 
-  it('门控②:暂停入口与详情页同源 —— 订阅位是唯一依据,项目写权不加分', async () => {
+  it('暂停入口只读行上的位:有「我的那份订阅」才有,是不是管理者、有没有项目写权都不加分', async () => {
     vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
-      // 管理者自己的模板,但本人未订阅
-      taskOf({ subscribed: false, instance: null }),
+      // 管理者自己的模板,但本人没有订阅行
+      taskOf({ capabilities: { ...MANAGER, run: false, pause: false, unsubscribe: false, resume: false }, subscribed: false, instance: null }),
       // 只读成员的本人订阅(非管理者)
-      taskOf({ id: 43, name: '他人任务', canManage: false, subscribed: true }),
+      taskOf({ id: 43, name: '他人任务', canManage: false, capabilities: SUBSCRIBER }),
     ])
     const { w } = await mountModule(ctxOf({
       effectivePermissions: { 'project.read': true, 'integration.create': true, 'integration.manage': true, 'execute': true },
     }))
-    // 有项目写权 + 是模板管理者:删除在,但没订阅就没有暂停入口
+    // 有项目写权 + 是模板管理者:删除在,但没有订阅行就没有暂停入口
     expect(w.find('[data-testid="prj-task-delete-42"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-pause-42"]').exists()).toBe(false)
-    // 有订阅位即有入口,与是否管理者、有无项目写权无关
+    // 有那几个位就有入口,与是否管理者、有无项目写权无关
     expect(w.find('[data-testid="prj-task-pause-43"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-pause-43"]').text()).toBe('暂停')
+    w.unmount()
+  })
+
+  it('已暂停看 resume、没暂停看 pause:两个位上界不同,各读各的', async () => {
+    const paused = { ...taskOf().instance!, state: 'paused' as const, pausedReason: 'manual' }
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      // 能启动不能暂停(只剩 resume)
+      taskOf({ id: 51, capabilities: { ...OFF, resume: true }, instance: paused }),
+      // 能暂停不能启动(只剩 pause)
+      taskOf({ id: 52, capabilities: { ...OFF, pause: true } }),
+    ])
+    const { w } = await mountModule()
+    expect(w.find('[data-testid="prj-task-pause-51"]').text()).toBe('恢复')
+    expect(w.find('[data-testid="prj-task-pause-52"]').text()).toBe('暂停')
+    w.unmount()
+  })
+
+  it('行上没有能力位(旧后端):只读 —— 不按 canManage / subscribed 自推', async () => {
+    const bare = taskOf({ tokenId: 9 })
+    delete bare.capabilities
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([bare])
+    const { w } = await mountModule()
+    for (const key of ['run', 'pause', 'delete', 'unbind', 'sub']) {
+      expect(w.find(`[data-testid="prj-task-${key}-42"]`).exists()).toBe(false)
+    }
+    expect(w.find('[data-testid="prj-task-detail-42"]').exists()).toBe(true)
     w.unmount()
   })
 

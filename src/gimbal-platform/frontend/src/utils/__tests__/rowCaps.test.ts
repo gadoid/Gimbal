@@ -7,10 +7,12 @@
  */
 import { describe, it, expect } from 'vitest'
 import {
-  accountComboRowActions, credentialRowActions, execConfigRowActions, tokenRowActions,
+  accountComboRowActions, credentialRowActions, execConfigRowActions,
+  integrationTaskActions, tokenRowActions,
 } from '@/utils/rowCaps'
 import { ACCOUNT_COMBO_BITS } from '@/api/accountCombos'
 import { EXEC_CONFIG_BITS } from '@/api/execConfigs'
+import { INTEGRATION_TASK_BITS } from '@/api/integration'
 import { PROJECT_CREDENTIAL_BITS } from '@/api/project_credentials'
 import { PROJECT_TOKEN_BITS } from '@/api/project_tokens'
 
@@ -23,6 +25,10 @@ const BACKEND_BITS: Record<string, readonly string[]> = {
   project_credential: ['edit', 'delete', 'setDefault', 'probe'],
   exec_config: ['edit', 'delete', 'setDefault'],
   account_combo: ['edit', 'delete', 'setDefault'],
+  integration_template: [
+    'edit', 'unbind', 'delete', 'run', 'subscribe', 'fork', 'platformize',
+    'transfer', 'pause', 'unsubscribe', 'resume',
+  ],
 }
 
 const same = (a: readonly string[]) => [...a].sort()
@@ -35,6 +41,7 @@ describe('位名与后端登记逐一对应', () => {
     ['project_credential', PROJECT_CREDENTIAL_BITS],
     ['exec_config', EXEC_CONFIG_BITS],
     ['account_combo', ACCOUNT_COMBO_BITS],
+    ['integration_template', INTEGRATION_TASK_BITS],
   ])('%s', (_name, bits) => {
     expect(same(bits)).toEqual(same(BACKEND_BITS[_name]))
   })
@@ -96,6 +103,26 @@ describe('项目凭证', () => {
     expect(credentialRowActions(full, DEFAULT).menu.map((m) => m.key)).toEqual(['edit', 'delete'])
     expect(credentialRowActions({ ...full, probe: false, delete: false }, DEFAULT)).toEqual(
       { probe: false, menu: [{ key: 'edit', label: '编辑' }] })
+  })
+})
+
+describe('集成模板与订阅面', () => {
+  it('缺位 = 全假;各位互不相干,只认字面 true', () => {
+    const none = {
+      run: false, subscribe: false, pause: false, resume: false,
+      unsubscribe: false, unbind: false, delete: false, tokenDetail: false,
+    }
+    expect(integrationTaskActions(undefined)).toEqual(none)
+    expect(integrationTaskActions(null)).toEqual(none)
+    expect(integrationTaskActions({ run: 'yes' as never })).toEqual(none)
+    expect(integrationTaskActions({
+      run: true, resume: true, unbind: true,
+    })).toEqual({ ...none, run: true, resume: true, unbind: true, tokenDetail: true })
+  })
+
+  it('注册令牌的详情与「只解绑」读同一个位', () => {
+    expect(integrationTaskActions({ unbind: true }).tokenDetail).toBe(true)
+    expect(integrationTaskActions({ edit: true, delete: true }).tokenDetail).toBe(false)
   })
 })
 
