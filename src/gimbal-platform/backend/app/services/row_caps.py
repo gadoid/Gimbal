@@ -58,6 +58,14 @@ _FACT_READERS: dict[str, dict[str, Callable[[Subject, Any, Any], bool]]] = {
         "unrevoked": lambda _s, _u, row: row.revoked_at is None,
         "pending_holder_self": lambda s, _u, row: row.holder_pending_id == s.id,
     },
+    "promotion": {
+        "pending": lambda _s, _u, row: row.status == "pending",
+        "applicant_self": lambda s, _u, row: row.applicant_id == s.id,
+    },
+    "join_request": {
+        "pending": lambda _s, _u, row: row.status == "pending",
+        "applicant_self": lambda s, _u, row: row.user_id == s.id,
+    },
 }
 
 
@@ -175,6 +183,10 @@ _ROW_TYPES: dict[str, RowType] = {
         key=lambda r: r.id, project_id=lambda r: r.project_id,
         load=lambda db, s, rows: _load_public_copies(db, s, rows, obj_type="suite")),
     "project_token": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+    "promotion": RowType(
+        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+    "join_request": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
 }
 

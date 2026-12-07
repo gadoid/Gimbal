@@ -17,6 +17,10 @@
   ``promotion.approve``(扩张动作,归档起 409);驳回走 ``promotion.reject``
   (收缩动作:归档后仍可驳回,删除态 409)。
 * 撤回:申请人本人,不看项目。
+* 行能力位(授权体系切片 2b):列表与详情每行下发 ``capabilities{approve,
+  reject, withdraw}``,登记在 ``authz/row_rules`` 的 ``promotion``,与上面三个
+  端点的门同一次登记 —— 位为真端点必放行,为假必拒(待审批之外的申请没有
+  对象,所以「待审批」在位里)。
 * 平台 admin 不旁路(D1):非成员的平台 admin 看不到列表,也批准、驳回
   不了;以成员身份待在项目里但不是项目管理员时,与其余成员同。
 
@@ -47,6 +51,7 @@ from ..core.timeutil import iso_utc_z
 from ..models.project_promotion import ProjectPromotion
 from ..services import audit as audit_svc
 from ..services import notifications as notify_svc
+from ..services import row_caps
 from ..services.project_promotion import (
     NO_JOIN,
     PromotionError,
@@ -90,7 +95,12 @@ class RejectIn(BaseModel):
 
 
 def _promo_out(promo: ProjectPromotion, *, changed: bool | None = None,
-               copy: dict | None = None) -> dict:
+               copy: dict | None = None,
+               capabilities: dict[str, bool] | None = None) -> dict:
+    """申请行的回包。``capabilities`` 是行能力位(授权体系切片 2b,登记在
+    ``authz/row_rules`` 的 ``promotion``):批准 / 驳回 / 撤回,与三个端点的门
+    同一次登记 —— 列表与详情下发,裁决端点的回包不带(那时的申请已不是待
+    审批,位全假)。"""
     out = {
         "id": promo.id,
         "projectId": promo.project_id,
@@ -110,6 +120,8 @@ def _promo_out(promo: ProjectPromotion, *, changed: bool | None = None,
         out["sourceChangedSinceApplication"] = changed
     if copy is not None:
         out["copy"] = copy
+    if capabilities is not None:
+        out["capabilities"] = capabilities
     return out
 
 
@@ -245,7 +257,10 @@ async def list_promotions(
         stmt = stmt.where(ProjectPromotion.status == status)
     rows = (await db.execute(stmt.order_by(
         ProjectPromotion.id.desc()))).scalars().all()
-    return {"items": [_promo_out(r) for r in rows]}
+    # 行能力位(切片 2b):批量求值;位随行下发,前端不再按状态与申请人推断
+    caps = await row_caps.attach(db, user, rows, "promotion")
+    return {"items": [_promo_out(r, capabilities=caps[r.id].capabilities)
+                      for r in rows]}
 
 
 @router.get("/project-promotions/{promo_id}")
@@ -261,8 +276,9 @@ async def get_promotion(user: CurrentUser, db: DbSession, promo_id: int,
             promo_id)
         if not await permits(db, user, proj, "promotion.approve"):
             raise _promo_not_found(promo_id)
+    caps = await row_caps.for_row(db, user, "promotion", promo)
     return _promo_out(
-        promo,
+        promo, capabilities=caps.capabilities,
         changed=await source_changed_since(db, promo)
         if promo.status == "pending" else None)
 

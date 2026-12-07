@@ -59,6 +59,9 @@ ROW_FACTS: dict[str, str] = {
     "unrevoked": "令牌未吊销(revoked_at 为空)",
     "pending_holder_self": "主体是这枚项目令牌的待接任负责人"
                            "(holder_pending_id 等于主体 id)",
+    "pending": "申请还在待审批(status 等于 pending)",
+    "applicant_self": "主体是这份申请的申请人(promotion 的 applicant_id、"
+                      "join_request 的 user_id 等于主体 id)",
 }
 
 #: 对着行区分主体的行事实(方案 §3.6 行事实清单:属主、令牌、发起人、持有人、
@@ -68,6 +71,7 @@ SUBJECT_FACTS: frozenset[str] = frozenset({
     "row_owner",
     "registered_token",
     "pending_holder_self",
+    "applicant_self",
 })
 
 #: 行级授权条件:嵌套元组,首项是来源(``table_b`` / ``fact`` / ``and`` /
@@ -172,6 +176,23 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "accept":       RowRule("token.hold",
                                 both(fact("pending_holder_self"), fact("unrevoked"))),
         "decline":      RowRule("token.holder.decline", fact("pending_holder_self")),
+    },
+    # 两类「申请」行(方案 §4.6「加入申请」= 加入项目申请;加入方式申请是
+    # 「私有空间与协作项目补全 · 切片 3」加的同形面,随本切片一并登记)。裁决
+    # (批准 / 驳回)的上界是各自的键,批准扩张、驳回收缩,生命周期各读它的档;
+    # 撤回 = 申请人本人,端点不过项目门 —— 被移出项目、项目归档之后仍可撤回,
+    # 所以没有项目级上界,资格全在行级条件里。「待审批」是方案点名并进位的状态
+    # (row_caps 模块说明):已裁决的申请没有对象。
+    "promotion": {
+        "approve":  RowRule("promotion.approve", fact("pending")),
+        "reject":   RowRule("promotion.reject", fact("pending")),
+        "withdraw": RowRule(None, both(fact("applicant_self"), fact("pending"))),
+    },
+    "join_request": {
+        # 门 = member.manage(与手动添加成员同键同序),不是 promotion.approve
+        "approve":  RowRule("member.manage", fact("pending")),
+        "reject":   RowRule("member.manage", fact("pending")),
+        "withdraw": RowRule(None, both(fact("applicant_self"), fact("pending"))),
     },
     "suite": {
         "edit":       RowRule("content.write", table_b("write")),

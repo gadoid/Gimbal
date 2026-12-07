@@ -190,6 +190,18 @@ row_rules:
     revoke:       {bound: token.revoke,         row: [fact, unrevoked]}
     accept:       {bound: token.hold,           row: [and, [fact, pending_holder_self], [fact, unrevoked]]}
     decline:      {bound: token.holder.decline, row: [fact, pending_holder_self]}
+  # 两类「申请」行(方案 §4.6「加入申请」;授权体系切片 2b):批准扩张、驳回
+  # 收缩,各读自己上界的档;撤回 = 申请人本人,端点不过项目门(没有项目级上界,
+  # 资格全在行级条件里)。「待审批」是方案点名并进位的状态。加入方式申请是
+  # 「私有空间与协作项目补全 · 切片 3」加的同形面,门 = member.manage。
+  promotion:
+    approve:  {bound: promotion.approve, row: [fact, pending]}
+    reject:   {bound: promotion.reject,  row: [fact, pending]}
+    withdraw: {bound: null,             row: [and, [fact, applicant_self], [fact, pending]]}
+  join_request:
+    approve:  {bound: member.manage,     row: [fact, pending]}
+    reject:   {bound: member.manage,     row: [fact, pending]}
+    withdraw: {bound: null,             row: [and, [fact, applicant_self], [fact, pending]]}
   suite:
     edit:       {bound: content.write, row: [table_b, write]}
     run:        {bound: execute, row: [table_b, run]}

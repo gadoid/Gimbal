@@ -115,6 +115,9 @@ ROW_FEATURE_BOUND: dict[str, str] = {
 # 两边的类型集合由守卫对拍(tests/test_authz_row_rules)。
 ROW_TYPE_SWITCH: dict[str, str] = {
     "project_token": "project_token",         # 仅普通项目
+    # 加入项目申请 / 加入方式申请:成员关系只在普通项目存在
+    "promotion": "member_management",
+    "join_request": "member_management",
 }
 
 #: 三类容器(与表 C 的格一一对应)

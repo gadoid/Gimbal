@@ -20,6 +20,12 @@
 私有空间与公共库不落成员行,没有「加入」这回事:裁决面回 409
 ``project_kind_no_members``,加入入口按项目不存在回答(404)。按申请 id
 寻址的裁决端点先确认申请属于路径上的项目,不借申请 id 探测项目。
+
+**行能力位**(授权体系切片 2b):两份清单每行下发 ``capabilities{approve,
+reject, withdraw}``,登记在 ``authz/row_rules`` 的 ``join_request``,与三个端点
+的门同一次登记 —— 位为真端点必放行,为假必拒。目标侧的授予资格(申请人须
+在职、非系统,表 D「项目角色 · 新增」)不进位:它是被批准那个人的事实,不是
+请求者的资格,由端点回 422 ``member_invalid``。
 """
 from __future__ import annotations
 
@@ -66,6 +72,17 @@ class JoinResultOut(BaseModel):
     outcome: Literal["joined", "pending"]
 
 
+class JoinRequestCapabilities(BaseModel):
+    """申请行的能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+    ``join_request``):与批准 / 驳回 / 撤回三个端点的门同一次登记。裁决清单里
+    的行恒为待审批,位只随项目生命周期变;「我的申请」里在待审批的本人申请上
+    撤回位为真。"""
+
+    approve: bool
+    reject: bool
+    withdraw: bool
+
+
 class ProjectJoinRequestOut(BaseModel):
     id: int
     projectId: int
@@ -76,6 +93,8 @@ class ProjectJoinRequestOut(BaseModel):
     reason: str = ""
     createdAt: str | None = None
     decidedAt: str | None = None
+    # 行能力位(切片 2b);裁决端点与撤回端点的回包不带(申请已离开待审批)
+    capabilities: JoinRequestCapabilities | None = None
 
 
 class JoinRequestApplicantOut(ProjectJoinRequestOut):
@@ -94,12 +113,15 @@ class RejectIn(BaseModel):
     reason: str = Field(default="", max_length=512)
 
 
-def _request_out(req: ProjectJoinRequest, project_name: str) -> ProjectJoinRequestOut:
+def _request_out(req: ProjectJoinRequest, project_name: str, *,
+                 capabilities: JoinRequestCapabilities | None = None,
+                 ) -> ProjectJoinRequestOut:
     return ProjectJoinRequestOut(
         id=req.id, projectId=req.project_id, projectName=project_name,
         status=req.status, role=req.role, reason=req.reason or "",
         createdAt=iso_utc_z(req.created_at) if req.created_at else None,
-        decidedAt=iso_utc_z(req.decided_at) if req.decided_at else None)
+        decidedAt=iso_utc_z(req.decided_at) if req.decided_at else None,
+        capabilities=capabilities)
 
 
 def _name_of(user: User) -> str:
@@ -163,11 +185,18 @@ async def join_project(
 async def my_join_requests(
     user: CurrentUser, db: DbSession,
 ) -> list[ProjectJoinRequestOut]:
-    """我的申请:每个项目只回最新一条(id 最大),按 id 倒序。"""
+    """我的申请:每个项目只回最新一条(id 最大),按 id 倒序。带行能力位 ——
+    待审批的本人申请上 ``withdraw`` 为真。"""
+    from ..services import row_caps
+
+    reqs = await my_latest(db, user.id)
+    caps = await row_caps.attach(db, user, reqs, "join_request")
     out = []
-    for req in await my_latest(db, user.id):
+    for req in reqs:
         proj = await db.get(Project, req.project_id)
-        out.append(_request_out(req, proj.name if proj is not None else ""))
+        out.append(_request_out(req, proj.name if proj is not None else "",
+                                capabilities=JoinRequestCapabilities(
+                                    **caps[req.id].capabilities)))
     return out
 
 
@@ -202,14 +231,21 @@ async def _load_request(db: AsyncSession, project_id: int, request_id: int,
 async def list_join_requests(
     user: CurrentUser, db: DbSession, project_id: int,
 ) -> list[JoinRequestApplicantOut]:
-    """待审批的加入申请,先来先审。门 = ``member.manage``(项目管理员)。"""
+    """待审批的加入申请,先来先审。门 = ``member.manage``(项目管理员)。每行带
+    行能力位(授权体系切片 2b):批准 / 驳回,归档起随扩张档冻结。"""
+    from ..services import row_caps
+
     proj = await require_project(db, user, project_id, "member.manage",
                                  closed=_No_MEMBERS)
+    pairs = await pending_of(db, project_id)
+    caps = await row_caps.attach(
+        db, user, [req for req, _applicant in pairs], "join_request")
     return [JoinRequestApplicantOut(
-        **_request_out(req, proj.name).model_dump(),
+        **_request_out(req, proj.name, capabilities=JoinRequestCapabilities(
+            **caps[req.id].capabilities)).model_dump(),
         userId=applicant.id, username=applicant.username,
         displayName=applicant.display_name or applicant.username)
-        for req, applicant in await pending_of(db, project_id)]
+        for req, applicant in pairs]
 
 
 @router.post("/projects/{project_id}/join-requests/{request_id}/approve",

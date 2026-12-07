@@ -144,6 +144,8 @@ def _ref(cond, obj_type, user, row, ctx, loaded, direct=False) -> bool:
             "has_original": lambda: row.forked_from_id is not None,
             "unrevoked": lambda: row.revoked_at is None,
             "pending_holder_self": lambda: row.holder_pending_id == user.id,
+            "pending": lambda: row.status == "pending",
+            "applicant_self": lambda: _applicant(row) == user.id,
         }[rest[0]]()
     left = _ref(rest[0], obj_type, user, row, ctx, loaded, direct)
     if tag == "and":
@@ -193,10 +195,30 @@ def _token_states(pid: int, user):
             yield _Token(pid, revoked=revoked, pending=pending), {}
 
 
+class _Promotion:
+    def __init__(self, project_id: int, *, status: str, applicant: int) -> None:
+        self.id, self.project_id, self.status = 1, project_id, status
+        self.applicant_id = self.user_id = applicant
+
+
+def _applicant(row):
+    """两类申请行的申请人列名不同(promotion:applicant_id;join_request:
+    user_id),夹具两个名字都给同一个值。"""
+    return row.applicant_id
+
+
+def _request_states(pid: int, user):
+    """两类申请:待审批与否 × 申请人是谁。"""
+    for status in ("pending", "approved", "rejected", "withdrawn"):
+        for applicant in (user.id, STRANGER):
+            yield _Promotion(pid, status=status, applicant=applicant), {}
+
+
 #: 类型 → 行状态生成器。每个登记了的类型都要在这里(产出 ``(行, 批量装载的
 #: 跨行事实)``),守卫 ``test_every_row_type_has_row_states`` 兜漏。
 _STATES = {"scenario": _content_states, "suite": _content_states,
-           "project_token": _token_states}
+           "project_token": _token_states,
+           "promotion": _request_states, "join_request": _request_states}
 
 
 def _states(obj_type: str, pid: int, user):

@@ -903,7 +903,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:300"
+        "app/routers/project_promotions.py:316"
       ],
       "statuses": [
         422
@@ -1562,7 +1562,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_join_requests.py:114"
+        "app/routers/project_join_requests.py:136"
       ],
       "statuses": [
         409
@@ -1628,7 +1628,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_join_requests.py:119",
+        "app/routers/project_join_requests.py:141",
         "app/routers/projects.py:1402",
         "app/services/project_join.py:113",
         "app/services/project_join.py:147"
@@ -1661,7 +1661,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:184",
+        "app/routers/project_promotions.py:196",
         "app/services/project_promotion.py:514"
       ],
       "statuses": [
@@ -1852,8 +1852,8 @@
         "app/routers/integration.py:1877",
         "app/routers/project_credentials.py:77",
         "app/routers/project_credentials.py:121",
-        "app/routers/project_join_requests.py:193",
-        "app/routers/project_promotions.py:117",
+        "app/routers/project_join_requests.py:222",
+        "app/routers/project_promotions.py:129",
         "app/routers/project_scoped.py:243",
         "app/routers/project_scoped.py:323",
         "app/routers/project_scoped.py:637",
@@ -1940,9 +1940,9 @@
         ]
       ],
       "sites": [
-        "app/routers/project_promotions.py:291",
-        "app/routers/project_promotions.py:352",
-        "app/routers/project_promotions.py:397",
+        "app/routers/project_promotions.py:307",
+        "app/routers/project_promotions.py:368",
+        "app/routers/project_promotions.py:413",
         "app/services/project_join.py:62"
       ],
       "statuses": [
@@ -2328,7 +2328,7 @@
         "app/routers/adaptations.py:58",
         "app/routers/executions.py:1128",
         "app/routers/integration.py:76",
-        "app/routers/project_promotions.py:132",
+        "app/routers/project_promotions.py:144",
         "app/routers/runs.py:272",
         "app/services/project_join.py:108",
         "app/services/scheme_repair.py:289"

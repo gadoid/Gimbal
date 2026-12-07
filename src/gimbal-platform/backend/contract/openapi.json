@@ -5173,6 +5173,16 @@
       "JoinRequestApplicantOut": {
         "description": "裁决面多带申请人。",
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JoinRequestCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "anyOf": [
               {
@@ -5250,6 +5260,30 @@
           "displayName"
         ],
         "title": "JoinRequestApplicantOut",
+        "type": "object"
+      },
+      "JoinRequestCapabilities": {
+        "description": "申请行的能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``join_request``):与批准 / 驳回 / 撤回三个端点的门同一次登记。裁决清单里\n的行恒为待审批,位只随项目生命周期变;「我的申请」里在待审批的本人申请上\n撤回位为真。",
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          },
+          "reject": {
+            "title": "Reject",
+            "type": "boolean"
+          },
+          "withdraw": {
+            "title": "Withdraw",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approve",
+          "reject",
+          "withdraw"
+        ],
+        "title": "JoinRequestCapabilities",
         "type": "object"
       },
       "JoinResultOut": {
@@ -6800,6 +6834,16 @@
       },
       "ProjectJoinRequestOut": {
         "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JoinRequestCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "anyOf": [
               {
@@ -18605,7 +18649,7 @@
     },
     "/api/project-join-requests": {
       "get": {
-        "description": "我的申请:每个项目只回最新一条(id 最大),按 id 倒序。",
+        "description": "我的申请:每个项目只回最新一条(id 最大),按 id 倒序。带行能力位 ——\n待审批的本人申请上 ``withdraw`` 为真。",
         "operationId": "my_join_requests_api_project_join_requests_get",
         "responses": {
           "200": {
@@ -21314,7 +21358,7 @@
     },
     "/api/projects/{project_id}/join-requests": {
       "get": {
-        "description": "待审批的加入申请,先来先审。门 = ``member.manage``(项目管理员)。",
+        "description": "待审批的加入申请,先来先审。门 = ``member.manage``(项目管理员)。每行带\n行能力位(授权体系切片 2b):批准 / 驳回,归档起随扩张档冻结。",
         "operationId": "list_join_requests_api_projects__project_id__join_requests_get",
         "parameters": [
           {

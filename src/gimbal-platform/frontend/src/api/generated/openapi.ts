@@ -1035,6 +1035,7 @@ export interface JoinIn {
 
 // 裁决面多带申请人。
 export interface JoinRequestApplicantOut {
+  capabilities?: JoinRequestCapabilities | null
   createdAt?: unknown | null
   decidedAt?: unknown | null
   displayName: unknown
@@ -1046,6 +1047,16 @@ export interface JoinRequestApplicantOut {
   status: unknown
   userId: number
   username: unknown
+}
+
+// 申请行的能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
+// ``join_request``):与批准 / 驳回 / 撤回三个端点的门同一次登记。裁决清单里
+// 的行恒为待审批,位只随项目生命周期变;「我的申请」里在待审批的本人申请上
+// 撤回位为真。
+export interface JoinRequestCapabilities {
+  approve: boolean
+  reject: boolean
+  withdraw: boolean
 }
 
 // 加入入口的回答:``joined``(直接成了成员)| ``pending``(已提交申请)。
@@ -1396,6 +1407,7 @@ export interface ProjectCredentialListOut {
 }
 
 export interface ProjectJoinRequestOut {
+  capabilities?: JoinRequestCapabilities | null
   createdAt?: unknown | null
   decidedAt?: unknown | null
   id: number
