@@ -98,6 +98,32 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-07 09:1x — 拉取 `0b20020d` 重新部署(0080→0081 + 换包 + Plate 重启)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉最新版本实现代码,重新部署
+  平台前后端和 Plate 服务」;工作树 `0b20020d`,自 `9f666d05` 快进 **86 提交**,
+  覆盖授权体系切片 1a–1h + 出口裁定、私有空间与协作项目补全三切片、表 C
+  user_prefs.pinned、登录回跳与顶栏换账号修复等;后端含迁移 0081):后端按本节
+  三步走 —— 停服 `gimbal-platform`(systemd)→ 备份
+  `backups/gimbal_pre_0081_20261207_091510.dump`(348K,`pg_restore --list`
+  54 TABLE DATA 与 live 54 表按名对账无缺)→ `alembic upgrade head` 一步
+  0080→0081(`projects.join_mode` 默认 `apply` + 新表 `project_join_requests`,
+  纯增量)。终态核对:`alembic current` = `0081_project_join (head)`;public
+  54→55 表;存量 24 个项目 `join_mode` 全部 `apply`。起服 `Application startup
+  complete`、`/api/health` 200,未登录探活 `POST /api/me/visits` /
+  `GET /api/projects/1/bindings` 401 在位,新端点 `GET /api/projects/1/join-requests`
+  401 在位。前端拉取侧门槛 vue-tsc 0 / vitest **211 文件 2112 passed + 1
+  skipped**(`--maxWorkers=2`;须 node v22 —— 本机默认 node 18.17 跑不起来,
+  `node:crypto` 缺 `hash` 导出,v22.23.3 通过)→ vite build → 删两设计稿页
+  (`redesign-demo.html` / `workbench-card-demo.html`)后换包,入口
+  `index-qcOHoS3n.js`;:8188 入口 HTML 与 dist 逐字节一致、js 资产 sha256
+  与构建产物相同、两设计稿路径回落 SPA 壳、`/login` 200;旧包留
+  `dist.bak-20261207-0921`(= 12-04 轮 `index-CN56WKVA.js`)。Plate
+  `systemctl restart gimbal-plate`,`/healthz` 200 且 `git_head=0b20020d`
+  (换包前旧进程仍是 12-02 的旧代码);`/plate/healthz` 经 :8188 代理 200。
+  0081 带 downgrade,回滚 = downgrade 至 0080 或 dump 重放(§5)。
+  附:本条落地后,上一条(本机 Windows 开发机 00:3x)「共享开发机仍在 0080
+  未动」的口径已过期。
+
 - **2026-12-07 00:3x — 0080→0081 原地升级**(本机 Windows 开发机;用户指示
   「迁移库」;工作树 `c113893b`,分支 `feat/project-first-nav-impl`,未推送):
   起因 = 切片 3(台账 §3.72)带迁移 0081,本机开发库一直在 0080,后端进程仍是
