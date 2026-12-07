@@ -21,7 +21,8 @@ Endpoints(前缀 ``/projects/{project_id}/tokens``)。门走统一门
   PUT  ``/{tid}/holder``         以上签发类 ── ``token.manage``:扩张,归档起
                                  冻结(409 ``project_not_active``,D6)
 - DELETE ``/{tid}``              吊销 ── ``token.revoke``:收缩,归档后仍可
-                                  (与个人令牌同语义,复用 access_tokens 核心)
+                                  (与个人令牌同语义,复用 access_tokens 核心);
+                                  已吊销 409 ``token_revoked``(终态只读)
 - POST ``/{tid}/holder/accept``  接任 ── ``token.hold``(现任项目管理员;扩张)
 - POST ``/{tid}/holder/decline`` 拒绝接任 ── ``token.holder.decline``:行级
                                   管辖的收缩动作,待接任本人即可,不要求
@@ -387,6 +388,12 @@ async def revoke_project_token(
 ) -> dict:
     proj = await _manage_gate_write(db, user, project_id, "token.revoke")
     tok = await _get_ptoken(db, proj, tid)
+    if tok.revoked_at is not None:
+        # 已吊销 = 终态只读(与同行其余写端点同一个码;能力位 ``revoke`` 的行
+        # 条件「未吊销」)。此前经 ``revoke_core`` 幂等回 200,却照样记一条吊销
+        # 审计 —— 位为假而端点放行,审计还记了一件没发生的事(授权体系切片 2b
+        # 的一致性用例抓到)。个人令牌面的再吊销幂等不变
+        raise _bad(at.ERR_TOKEN_REVOKED, "令牌已吊销(终态只读)", 409)
     out = await pt.revoke_core(db, user, tok)
     await _project_audit(db, user, proj, "revoke", tok)
     return out
