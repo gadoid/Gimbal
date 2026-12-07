@@ -4,6 +4,8 @@
 // 行状态);kind 只影响**文案**(私有空间「创建副本」/ 其余「复制到我的」),
 // 不参与授权判断 —— 组件里不再出现 kind / visibility / projectId 的授权性
 // 比较。资源态禁用(套件草稿、方案未加载)走 disabled + hint,不删项。
+// 其余各类行(项目令牌、项目凭证、执行配置、账户组合……)的适配同此范式,
+// 在 utils/rowCaps.ts(授权体系切片 2c)。
 import type { SuiteCapabilities } from '@/api/suites'
 import type { ScenarioCapabilities } from '@/types/scenario-composer'
 
@@ -32,7 +34,7 @@ export interface RowActionGroup {
   items: RowActionItem[]
 }
 
-function compact<T>(xs: (T | false | undefined)[]): T[] {
+export function compact<T>(xs: (T | false | undefined)[]): T[] {
   return xs.filter((x): x is T => !!x)
 }
 

@@ -28,12 +28,24 @@ export interface ProjectTokenHolder {
   principalProblem: string | null
 }
 
+/** 项目令牌的位名(与后端登记逐一对应,授权体系切片 2b ②;适配在
+ *  utils/rowCaps.ts)。setCallback / rotateSecret 这一面没有入口,照登记列出。 */
+export const PROJECT_TOKEN_BITS = [
+  'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret',
+  'rebind', 'revoke', 'accept', 'decline',
+] as const
+export type ProjectTokenCapabilities = Record<(typeof PROJECT_TOKEN_BITS)[number], boolean>
+
 export type ProjectTokenItem = Omit<AccessTokenListItem, 'kind'> & {
   kind: 'project'
+  /** 行能力位(授权体系切片 2b ②起下发):签发类与吊销、接任、拒绝各是一个位;
+   *  前端据此显隐行内动作,不按负责人 / 状态自推 */
+  capabilities?: ProjectTokenCapabilities
 } & ProjectTokenHolder
 
 export type ProjectTokenDetail = Omit<AccessTokenDetail, 'kind'> & {
   kind: 'project'
+  capabilities?: ProjectTokenCapabilities
 } & ProjectTokenHolder
 
 export interface ProjectTokenList {

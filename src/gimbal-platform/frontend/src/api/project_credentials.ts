@@ -12,10 +12,22 @@
 import http from './http'
 import type { AuthSession, AuthSessionCreateIn, AuthSessionPatchIn, TestResult } from './auth_sessions'
 
+/** 项目凭证的位名(与后端登记逐一对应,授权体系切片 2b ④;适配在
+ *  utils/rowCaps.ts)。 */
+export const PROJECT_CREDENTIAL_BITS = ['edit', 'delete', 'setDefault', 'probe'] as const
+export type ProjectCredentialCapabilities = Record<
+  (typeof PROJECT_CREDENTIAL_BITS)[number], boolean>
+
+/** 项目凭证行:个人凭证行的形状,多一个行能力位键。 */
+export type ProjectCredentialRow = AuthSession & {
+  /** 行能力位(授权体系切片 2b ④起下发):前端据此显隐行内动作 */
+  capabilities?: ProjectCredentialCapabilities
+}
+
 /** 列表回包。面级 canManage 随授权体系切片 1g 退役:写面的显隐读项目
  *  context 的 credential.manage(与后端写门同一个键)。 */
 export interface ProjectCredentialList {
-  items: AuthSession[]
+  items: ProjectCredentialRow[]
 }
 
 function base(projectId: number): string {

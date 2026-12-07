@@ -19,6 +19,8 @@ vi.mock('@/utils/errorFallback', () => ({ showError: vi.fn() }))
 const CRED = {
   id: 11, system: 'fin-service', envId: 1, isDefault: true,
   token_type: 'Bearer', username: 'proj-u', loginUrl: 'http://real-auth',
+  // 行能力位(授权体系切片 2b ④):夹具请求者管得了项目凭证,四位都为真
+  capabilities: { edit: true, delete: true, setDefault: true, probe: true },
 } as unknown as AuthSession
 
 /** body 查询(Portal 落点);找不到返回 null(配合 toBeNull 断言) */
@@ -86,6 +88,60 @@ describe('registry · 项目账户编辑态:实体键锁定,只改密码', () =>
     await q('[data-testid="prj-cred-save"]')!.trigger('click')
     expect(credApi.patchProjectCredential).not.toHaveBeenCalled()
     expect(q('.err')!.text()).toContain('至少 6 位')
+    w.unmount()
+  })
+})
+
+describe('行内动作读行能力位(授权体系切片 2c)', () => {
+  async function mountPanel(items: unknown[]) {
+    vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({ items } as never)
+    const w = mount(ProjectCredentialsPanel, {
+      props: { project: { id: 5 }, canManage: true },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    return w
+  }
+
+  it('项目级 canManage 为真、行上却没有能力位(旧后端):只读 —— 无「测试」与 ⋯ 菜单', async () => {
+    const bare = { ...CRED, capabilities: undefined }
+    const w = await mountPanel([bare])
+    expect(w.find('[data-testid="prj-cred-11"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-cred-test-11"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-cred-more-11"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('位为真:测试平铺;⋯ 菜单依次是设为默认、编辑、删除(danger)', async () => {
+    const w = await mountPanel([{ ...CRED, isDefault: false }])
+    expect(w.find('[data-testid="prj-cred-test-11"]').exists()).toBe(true)
+    await w.find('[data-testid="prj-cred-more-11"]').trigger('click')
+    await flushPromises()
+    expect(q('[data-testid="prj-cred-def-11"]')).not.toBeNull()
+    expect(q('[data-testid="prj-cred-edit-11"]')).not.toBeNull()
+    expect(q('[data-testid="prj-cred-del-11"]')!.classes()).toContain('danger')
+    w.unmount()
+  })
+
+  it('已是默认的那一行:⋯ 菜单不出「设为默认」', async () => {
+    const w = await mountPanel([CRED])
+    await w.find('[data-testid="prj-cred-more-11"]').trigger('click')
+    await flushPromises()
+    expect(q('[data-testid="prj-cred-def-11"]')).toBeNull()
+    expect(q('[data-testid="prj-cred-edit-11"]')).not.toBeNull()
+    w.unmount()
+  })
+
+  it('项目级 canManage 为假:登录地址列与「登记账户」不出;行上能力位照常渲染', async () => {
+    vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({ items: [CRED] } as never)
+    const w = mount(ProjectCredentialsPanel, {
+      props: { project: { id: 5 }, canManage: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(w.find('[data-testid="prj-cred-add"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('http://real-auth')
+    expect(w.find('[data-testid="prj-cred-test-11"]').exists()).toBe(true)
     w.unmount()
   })
 })

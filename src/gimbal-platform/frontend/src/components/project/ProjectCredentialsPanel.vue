@@ -62,17 +62,16 @@
               </div>
             </td>
             <td>
-              <div class="cell-acts" v-if="canManage">
-                <button type="button" class="svc-link" :data-testid="`prj-cred-test-${c.id}`" @click="test(c)">测试</button>
-                <DropdownMenu>
+              <!-- 行内动作读行上的能力位(缺位即只读);已是默认的那行不出「设为默认」 -->
+              <div class="cell-acts" v-if="acts(c).probe || acts(c).menu.length">
+                <button v-if="acts(c).probe" type="button" class="svc-link" :data-testid="`prj-cred-test-${c.id}`" @click="test(c)">测试</button>
+                <DropdownMenu v-if="acts(c).menu.length">
                   <DropdownMenuTrigger class="more-btn" aria-label="账户操作" :data-testid="`prj-cred-more-${c.id}`">⋯</DropdownMenuTrigger>
                   <DropdownMenuContent align="end" class="sl-menu">
-                    <DropdownMenuItem
-                      v-if="!c.isDefault" class="sl-menu-item"
-                      :data-testid="`prj-cred-def-${c.id}`" @click="setDefault(c)"
-                    >设为默认</DropdownMenuItem>
-                    <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-cred-edit-${c.id}`" @click="openEdit(c)">编辑</DropdownMenuItem>
-                    <DropdownMenuItem class="sl-menu-item danger" :data-testid="`prj-cred-del-${c.id}`" @click="remove(c)">删除</DropdownMenuItem>
+                    <DropdownMenuItem v-for="item in acts(c).menu" :key="item.key"
+                                      :class="['sl-menu-item', { danger: item.danger }]"
+                                      :data-testid="`${MENU_TESTID[item.key]}-${c.id}`"
+                                      @click="onMenu(item.key, c)">{{ item.label }}</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -154,9 +153,11 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createProjectCredential, listProjectCredentials, patchProjectCredential,
   removeProjectCredential, setProjectCredentialDefault,
-  testProjectCredential,
+  testProjectCredential, type ProjectCredentialRow,
 } from '@/api/project_credentials'
 import type { AuthSession } from '@/api/auth_sessions'
+import { credentialRowActions } from '@/utils/rowCaps'
+import type { CredentialMenuItem } from '@/utils/rowCaps'
 import { listEnvironments } from '@/api/environments'
 import { listServices } from '@/api/services'
 import { toast } from '@/utils/toast'
@@ -170,7 +171,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 const props = defineProps<{
   project: { id: number }
   /** 能否维护(表 C credential.manage,父级按项目 context 传入;归档起
-   *  由投影冻结为假)。列表接口不再带面级 canManage(授权体系切片 1g)。 */
+   *  由投影冻结为假)。只决定出不出「登记账户」与「登录地址」列 —— 行上的
+   *  测试 / ⋯ 菜单读行能力位(授权体系切片 2c)。 */
   canManage?: boolean
 }>()
 
@@ -179,7 +181,20 @@ const ttClass: Record<string, string> = {
   Bearer: 'blue', Basic: 'amber', Cookie: 'green', Authorization: 'red',
 }
 
-const rows = ref<AuthSession[]>([])
+const rows = ref<ProjectCredentialRow[]>([])
+
+/** 行内动作只读行上的能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
+function acts(c: ProjectCredentialRow) {
+  return credentialRowActions(c.capabilities, { isDefault: !!c.isDefault })
+}
+const MENU_TESTID: Record<CredentialMenuItem['key'], string> = {
+  setDefault: 'prj-cred-def', edit: 'prj-cred-edit', delete: 'prj-cred-del',
+}
+function onMenu(key: CredentialMenuItem['key'], c: ProjectCredentialRow): void {
+  if (key === 'setDefault') void setDefault(c)
+  else if (key === 'edit') openEdit(c)
+  else void remove(c)
+}
 const loading = ref(true)
 const envNames = ref<Record<number, string>>({})
 const envs = ref<Array<{ id: number; name: string }>>([])

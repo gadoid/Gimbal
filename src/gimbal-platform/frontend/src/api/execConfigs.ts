@@ -29,6 +29,11 @@ export type CarryOverrideEntry =
   | { value: unknown; removed?: false }
   | { removed: true }
 
+/** 项目执行配置的位名(与后端登记逐一对应,授权体系切片 2b ④;适配在
+ *  utils/rowCaps.ts)。个人执行配置行没有项目上界,不带这个键。 */
+export const EXEC_CONFIG_BITS = ['edit', 'delete', 'setDefault'] as const
+export type ExecConfigCapabilities = Record<(typeof EXEC_CONFIG_BITS)[number], boolean>
+
 export interface ExecConfigRow {
   id: number
   name: string
@@ -41,6 +46,8 @@ export interface ExecConfigRow {
   tags?: string[]
   systems: SystemSubConfig[]
   scope?: 'user' | 'project'
+  /** 行能力位:只有项目行带(个人行没有项目上界) */
+  capabilities?: ExecConfigCapabilities
 }
 
 export interface ExecConfigCreateInput {

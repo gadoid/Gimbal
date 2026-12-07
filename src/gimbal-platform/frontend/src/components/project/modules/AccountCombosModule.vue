@@ -81,19 +81,21 @@
               <td class="mono muted">{{ r.referenceCount }}</td>
               <td class="mono muted">r{{ r.revision }}</td>
               <td class="c-center" @click.stop>
+                <!-- 绑定方案写在方案那一侧(组合行上没有这一位),读项目级的键;
+                     编辑 / 设默认 / 删除读行能力位(授权体系切片 2c,缺位即只读) -->
                 <button v-if="canWrite" type="button" class="act-btn"
                         :data-testid="`prj-acb-bind-${r.id}`"
                         @click="openBind(r)">绑定方案</button>
-                <button v-if="canWrite" type="button" class="act-btn"
+                <button v-if="rowActs(r).edit" type="button" class="act-btn"
                         :data-testid="`prj-acb-edit-${r.id}`"
                         @click="openEdit(r)">编辑</button>
                 <button type="button" class="act-btn"
                         :data-testid="`prj-acb-diag-${r.id}`"
                         @click="openDiag(r)">诊断</button>
-                <button v-if="canWrite && !r.isDefault" type="button" class="act-btn"
+                <button v-if="rowActs(r).setDefault" type="button" class="act-btn"
                         :disabled="busy" :data-testid="`prj-acb-default-${r.id}`"
                         @click="setDefaultRow(r)">设为默认</button>
-                <button v-if="canDelete" type="button" class="act-btn danger"
+                <button v-if="rowActs(r).delete" type="button" class="act-btn danger"
                         :disabled="busy" :data-testid="`prj-acb-del-${r.id}`"
                         @click="removeRow(r)">删除</button>
               </td>
@@ -312,6 +314,7 @@ import { useClientPager } from '@/composables/useClientPager'
 import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { confirmAction } from '@/utils/confirmAction'
+import { accountComboRowActions } from '@/utils/rowCaps'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import type { ProjectContext } from '@/api/projects'
@@ -319,16 +322,19 @@ import type { ProjectContext } from '@/api/projects'
 const props = defineProps<{ context: ProjectContext }>()
 
 const projectId = computed(() => props.context.id)
-/** 写面各读表 C 的那一个键(与后端三道门同键;授权体系切片 1g 前三个
- *  动作共用旧键 project.content.write):新建 = content.create,绑定方案 /
- *  编辑 / 设默认 = content.write,删除 = content.delete。§6:私有属主 /
- *  normal 可写角色;归档即关(三个键都是扩张档)。 */
+/** 没有行可读的两处读表 C 的键(与后端门同键):新建 = content.create;绑定
+ *  方案写在方案那一侧,组合行上没有这一位 = content.write。行上的编辑 / 设
+ *  默认 / 删除读行能力位(上界 content.write / content.delete;私有属主 /
+ *  normal 可写角色,归档即关)。 */
 const canCreate = computed(() =>
   props.context.effectivePermissions['content.create'] === true)
 const canWrite = computed(() =>
   props.context.effectivePermissions['content.write'] === true)
-const canDelete = computed(() =>
-  props.context.effectivePermissions['content.delete'] === true)
+
+/** 行上的动作只读行能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
+function rowActs(r: AccountComboRow) {
+  return accountComboRowActions(r.capabilities, { isDefault: r.isDefault })
+}
 /** 项目池信号仅 normal 项目(§7:私有凭证池关闭;后端同样只算 normal)。 */
 const isNormal = computed(() => props.context.kind === 'normal')
 

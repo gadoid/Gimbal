@@ -61,6 +61,10 @@ function rowOf(id: number, over: Partial<ExecConfigRow> = {}): ExecConfigRow {
   return { id, name: `配置${id}`, isDefault: false, revision: 1, systems: [], ...over }
 }
 
+/** 后端随行下发的能力位(授权体系切片 2b ④):三位的上界都是
+ *  exec_config.manage,管得了的项目里三位的真值相同。 */
+const ROW_FULL = { edit: true, delete: true, setDefault: true }
+
 async function mountModule(context: ProjectContext) {
   const w = mount(ExecConfigsModule, {
     props: { context },
@@ -95,6 +99,10 @@ describe('ExecConfigsModule — 写面门控读 exec_config.manage(门控①)', 
   })
 
   it('项目管理员:新建 / 设默认(非默认行)/ 删除在;默认行不出「设为默认」', async () => {
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([
+      rowOf(1, { isDefault: true, capabilities: ROW_FULL }),
+      rowOf(2, { capabilities: ROW_FULL }),
+    ])
     const w = await mountModule(ADMIN)
     expect(w.find('[data-testid="prj-xc-create"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-xc-default-2"]').exists()).toBe(true)
@@ -104,7 +112,25 @@ describe('ExecConfigsModule — 写面门控读 exec_config.manage(门控①)', 
     w.unmount()
   })
 
+  it('行上的动作只读行能力位:位缺失(旧后端 / 个人行)或为假即无,不看项目级的键', async () => {
+    // 项目级的键为真、行上没有位:新建照出(它没有行可读),行上的动作全无
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([
+      rowOf(1, { isDefault: true }),
+      rowOf(2, { capabilities: { edit: false, delete: false, setDefault: false } }),
+    ])
+    const w = await mountModule(ADMIN)
+    expect(w.find('[data-testid="prj-xc-create"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-xc-default-2"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-xc-del-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-xc-del-2"]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('私有空间属主(exec_config.manage,无 member.manage):写面在', async () => {
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([
+      rowOf(1, { isDefault: true, capabilities: ROW_FULL }),
+      rowOf(2, { capabilities: ROW_FULL }),
+    ])
     const w = await mountModule(ctxOf({
       'project.read': true, 'content.create': true, 'content.write': true,
       'execute': true, 'project.update': true, 'project.delete': true,

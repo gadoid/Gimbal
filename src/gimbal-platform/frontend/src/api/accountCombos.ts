@@ -40,6 +40,12 @@ export interface AccountComboSchemeRef {
   scenarioName: string
 }
 
+/** 账户组合的位名(与后端登记逐一对应,授权体系切片 2b ④;适配在
+ *  utils/rowCaps.ts)。 */
+export const ACCOUNT_COMBO_BITS = ['edit', 'delete', 'setDefault'] as const
+export type AccountComboCapabilities = Record<
+  (typeof ACCOUNT_COMBO_BITS)[number], boolean>
+
 /** 列表/详情视图(列表不带 schemes;详情带引用清单)。 */
 export interface AccountComboRow {
   id: number
@@ -51,6 +57,8 @@ export interface AccountComboRow {
   entries: AccountComboEntry[]
   referenceCount: number
   schemes?: AccountComboSchemeRef[]
+  /** 行能力位(授权体系切片 2b ④起下发):前端据此显隐行内动作 */
+  capabilities?: AccountComboCapabilities
 }
 
 export interface AccountComboCreateInput {

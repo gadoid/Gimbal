@@ -1,0 +1,112 @@
+/**
+ * rowCaps —— 行能力位适配(授权体系切片 2c):位名对拍与缺位只读。
+ *
+ * 位名对拍:前端各类型的位名表与后端 tests/authz_expected.yaml 的 row_rules 段
+ * 人工对齐(后端那边再与 app/authz/row_rules.py 的登记对拍)—— 两边各一份
+ * 人工审定的快照;登记增删了位而前端没跟,这里即红。
+ */
+import { describe, it, expect } from 'vitest'
+import {
+  accountComboRowActions, credentialRowActions, execConfigRowActions, tokenRowActions,
+} from '@/utils/rowCaps'
+import { ACCOUNT_COMBO_BITS } from '@/api/accountCombos'
+import { EXEC_CONFIG_BITS } from '@/api/execConfigs'
+import { PROJECT_CREDENTIAL_BITS } from '@/api/project_credentials'
+import { PROJECT_TOKEN_BITS } from '@/api/project_tokens'
+
+/** 后端 row_rules 段里这几类的位名(人工抄录,顺序同快照) */
+const BACKEND_BITS: Record<string, readonly string[]> = {
+  project_token: [
+    'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret',
+    'rebind', 'revoke', 'accept', 'decline',
+  ],
+  project_credential: ['edit', 'delete', 'setDefault', 'probe'],
+  exec_config: ['edit', 'delete', 'setDefault'],
+  account_combo: ['edit', 'delete', 'setDefault'],
+}
+
+const same = (a: readonly string[]) => [...a].sort()
+const NO_DEFAULT = { isDefault: false }
+const DEFAULT = { isDefault: true }
+
+describe('位名与后端登记逐一对应', () => {
+  it.each([
+    ['project_token', PROJECT_TOKEN_BITS],
+    ['project_credential', PROJECT_CREDENTIAL_BITS],
+    ['exec_config', EXEC_CONFIG_BITS],
+    ['account_combo', ACCOUNT_COMBO_BITS],
+  ])('%s', (_name, bits) => {
+    expect(same(bits)).toEqual(same(BACKEND_BITS[_name]))
+  })
+})
+
+describe('缺位一律只读', () => {
+  it('能力位缺失(旧后端 / 旧缓存)= 全假', () => {
+    expect(tokenRowActions(undefined)).toEqual(
+      { accept: false, decline: false, renew: false, menu: [] })
+    expect(tokenRowActions(null)).toMatchObject({ renew: false, menu: [] })
+    expect(credentialRowActions(undefined, NO_DEFAULT)).toEqual({ probe: false, menu: [] })
+    expect(execConfigRowActions(undefined, NO_DEFAULT)).toEqual(
+      { edit: false, setDefault: false, delete: false })
+  })
+
+  it('只有字面 true 算真:别的真值不认', () => {
+    expect(tokenRowActions({ renew: 'yes' as never }).renew).toBe(false)
+    expect(tokenRowActions({ decline: 1 as never }).decline).toBe(false)
+  })
+})
+
+describe('项目令牌', () => {
+  it('⋯ 菜单按固定顺序只列能力位为真的项,吊销带 danger;续期平铺', () => {
+    const out = tokenRowActions({
+      renew: true, rescope: true, rebind: false, regenerate: true, revoke: true,
+    })
+    expect(out.renew).toBe(true)
+    expect(out.menu).toEqual([
+      { key: 'rescope', label: '编辑范围' },
+      { key: 'regenerate', label: '重新生成' },
+      { key: 'revoke', label: '吊销', danger: true },
+    ])
+  })
+
+  it('接任待办的两个动作各读各的位:被降级的接任人确认不了、仍可拒绝', () => {
+    expect(tokenRowActions({ accept: false, decline: true })).toMatchObject(
+      { accept: false, decline: true })
+    expect(tokenRowActions({ accept: true, decline: true })).toMatchObject(
+      { accept: true, decline: true })
+  })
+})
+
+describe('项目凭证', () => {
+  it('测试平铺;⋯ 菜单依次是设为默认、编辑、删除', () => {
+    expect(credentialRowActions(
+      { probe: true, setDefault: true, edit: true, delete: true }, NO_DEFAULT,
+    )).toEqual({
+      probe: true,
+      menu: [
+        { key: 'setDefault', label: '设为默认' },
+        { key: 'edit', label: '编辑' },
+        { key: 'delete', label: '删除', danger: true },
+      ],
+    })
+  })
+
+  it('已是默认的那一行不出「设为默认」;测试与菜单各项照位各自起落', () => {
+    const full = { probe: true, setDefault: true, edit: true, delete: true }
+    expect(credentialRowActions(full, DEFAULT).menu.map((m) => m.key)).toEqual(['edit', 'delete'])
+    expect(credentialRowActions({ ...full, probe: false, delete: false }, DEFAULT)).toEqual(
+      { probe: false, menu: [{ key: 'edit', label: '编辑' }] })
+  })
+})
+
+describe('执行配置 / 账户组合', () => {
+  it.each([
+    ['执行配置', execConfigRowActions],
+    ['账户组合', accountComboRowActions],
+  ])('%s:设为默认在已是默认的行上为假,其余两位照位', (_name, adapt) => {
+    const full = { edit: true, setDefault: true, delete: true }
+    expect(adapt(full, NO_DEFAULT)).toEqual({ edit: true, setDefault: true, delete: true })
+    expect(adapt(full, DEFAULT)).toEqual({ edit: true, setDefault: false, delete: true })
+    expect(adapt({ edit: true }, NO_DEFAULT)).toEqual({ edit: true, setDefault: false, delete: false })
+  })
+})

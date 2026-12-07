@@ -68,10 +68,12 @@
                 {{ r.systems.length }} 个系统 · {{ carryOverrideCount(r) }} 项覆盖
               </td>
               <td class="c-center" @click.stop>
-                <button v-if="canManageExecConfig && !r.isDefault" type="button" class="act-btn"
+                <!-- 行上的设默认 / 删除读行能力位(授权体系切片 2c,缺位即只读);
+                     新建没有行,读项目级的那一个键 -->
+                <button v-if="rowActs(r).setDefault" type="button" class="act-btn"
                         :disabled="xcBusy" :data-testid="`prj-xc-default-${r.id}`"
                         @click="setDefaultXc(r)">设为默认</button>
-                <button v-if="canManageExecConfig" type="button" class="act-btn danger"
+                <button v-if="rowActs(r).delete" type="button" class="act-btn danger"
                         :disabled="xcBusy" :data-testid="`prj-xc-del-${r.id}`"
                         @click="removeXc(r)">删除</button>
               </td>
@@ -106,6 +108,7 @@ import {
 import { ApiError } from '@/api/httpError'
 import { useProjectStore } from '@/stores/project'
 import { confirmAction } from '@/utils/confirmAction'
+import { execConfigRowActions } from '@/utils/rowCaps'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import ProjectConfigPanel from '@/components/project/ProjectConfigPanel.vue'
@@ -155,6 +158,11 @@ async function loadXc(): Promise<void> {
 function carryOverrideCount(r: ExecConfigRow): number {
   return r.systems.reduce(
     (n, s) => n + Object.keys(s.carryOverrides ?? {}).length, 0)
+}
+
+/** 行上的动作只读行能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
+function rowActs(r: ExecConfigRow) {
+  return execConfigRowActions(r.capabilities, { isDefault: r.isDefault })
 }
 
 const xcName = ref('')

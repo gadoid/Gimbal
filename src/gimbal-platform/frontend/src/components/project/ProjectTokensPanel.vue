@@ -42,12 +42,13 @@
           <span v-if="expiringSoon(t)" class="svc-flag amber" title="14 天内到期,请及时续期">临期</span>
         </div>
 
-        <!-- 接任待办:本人是待确认负责人 → 升为主行 banner -->
-        <div v-if="t.holderPendingId === myId && t.status !== 'revoked'" class="takeover">
+        <!-- 接任待办:本人是待确认负责人 → 升为主行 banner。两个动作各读各的位
+             (授权体系切片 2c):被降级的接任人确认不了、但仍可拒绝;令牌已吊销同理 -->
+        <div v-if="acts(t).accept || acts(t).decline" class="takeover">
           <span>待你确认接任「{{ t.name }}」负责人 —— 确认前仍由 {{ t.principalName || '原负责人' }} 负责。</span>
           <span class="flex-1" />
-          <Button size="xs" data-testid="prj-tok-accept" @click="accept(t)">确认接任</Button>
-          <Button size="xs" variant="outline" data-testid="prj-tok-decline" @click="decline(t)">拒绝</Button>
+          <Button v-if="acts(t).accept" size="xs" data-testid="prj-tok-accept" @click="accept(t)">确认接任</Button>
+          <Button v-if="acts(t).decline" size="xs" variant="outline" data-testid="prj-tok-decline" @click="decline(t)">拒绝</Button>
         </div>
 
         <!-- 次行:归属与用量明细 -->
@@ -64,17 +65,17 @@
           <span>最近调用 {{ fmt(t.lastUsedAt) }}</span>
         </div>
 
-        <!-- 操作:高频「续期」平铺,其余收 ⋯ -->
-        <div class="row-actions" v-if="canManage && t.status !== 'revoked'">
+        <!-- 操作:高频「续期」平铺,其余收 ⋯ —— 都读行上的能力位(缺位即只读) -->
+        <div class="row-actions" v-if="acts(t).renew || acts(t).menu.length">
           <span class="flex-1" />
-          <button type="button" class="act-btn" :data-testid="`prj-tok-renew-${t.id}`" @click="renew(t)">续期 90 天</button>
-          <DropdownMenu>
+          <button v-if="acts(t).renew" type="button" class="act-btn" :data-testid="`prj-tok-renew-${t.id}`" @click="renew(t)">续期 90 天</button>
+          <DropdownMenu v-if="acts(t).menu.length">
             <DropdownMenuTrigger class="more-btn" aria-label="令牌操作" :data-testid="`prj-tok-more-${t.id}`">⋯</DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="sl-menu">
-              <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-tok-scope-${t.id}`" @click="openScope(t)">编辑范围</DropdownMenuItem>
-              <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-tok-holder-${t.id}`" @click="openHolder(t)">换绑负责人</DropdownMenuItem>
-              <DropdownMenuItem class="sl-menu-item" :data-testid="`prj-tok-regen-${t.id}`" @click="regenerate(t)">重新生成</DropdownMenuItem>
-              <DropdownMenuItem class="sl-menu-item danger" :data-testid="`prj-tok-revoke-${t.id}`" @click="revoke(t)">吊销</DropdownMenuItem>
+              <DropdownMenuItem v-for="item in acts(t).menu" :key="item.key"
+                                :class="['sl-menu-item', { danger: item.danger }]"
+                                :data-testid="`${MENU_TESTID[item.key]}-${t.id}`"
+                                @click="onMenu(item.key, t)">{{ item.label }}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -199,6 +200,8 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
+import { tokenRowActions } from '@/utils/rowCaps'
+import type { TokenMenuItem } from '@/utils/rowCaps'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ListBody } from '@/components/ui/list'
@@ -218,6 +221,23 @@ const STATUS_TONE: Record<string, string> = {
 const auth = useAuthStore()
 const myId = computed(() => auth.currentUser?.id ?? null)
 const rows = ref<ProjectTokenItem[]>([])
+
+// ── 行内动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts)──
+/** 项目级的 canManage 只决定出不出「签发令牌」;行上的续期 / ⋯ 菜单 / 接任
+ *  待办各读各的位,缺位一律只读。 */
+function acts(t: ProjectTokenItem) {
+  return tokenRowActions(t.capabilities)
+}
+const MENU_TESTID: Record<TokenMenuItem['key'], string> = {
+  rescope: 'prj-tok-scope', rebind: 'prj-tok-holder',
+  regenerate: 'prj-tok-regen', revoke: 'prj-tok-revoke',
+}
+function onMenu(key: TokenMenuItem['key'], t: ProjectTokenItem): void {
+  if (key === 'rescope') void openScope(t)
+  else if (key === 'rebind') void openHolder(t)
+  else if (key === 'regenerate') void regenerate(t)
+  else void revoke(t)
+}
 /** 令牌列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
 const { page, pageSize, paged } = useClientPager(() => rows.value, 20, 'prj-tokens')
 const quota = ref({ used: 0, limit: 5 })

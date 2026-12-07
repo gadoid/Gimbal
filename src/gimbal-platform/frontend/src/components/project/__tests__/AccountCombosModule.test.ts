@@ -77,12 +77,15 @@ function ctxOf(overrides: Partial<ProjectContext> = {}): ProjectContext {
   }
 }
 
+/** 行夹具默认带满能力位(夹具项目是可写角色:后端下发的三位都为真;授权体系
+ *  切片 2b ④)。 */
 function rowOf(id: number, over: Partial<AccountComboRow> = {}): AccountComboRow {
   return {
     id, projectId: 7, name: `组合${id}`, description: '', isDefault: false,
     revision: 1,
     entries: [{ service: 'fin', alias: 'fin-qa1' }],
     referenceCount: 0,
+    capabilities: { edit: true, delete: true, setDefault: true },
     ...over,
   }
 }
@@ -291,6 +294,28 @@ describe('账户组合模块(切片 13)', () => {
     expect(panel.text()).toContain('场景九')
     // 行不消失(未删除)
     expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('行上的编辑 / 设默认 / 删除只读行能力位:位缺失(旧后端)或为假即无;绑定方案不看行位', async () => {
+    // 组合行上没有「绑定方案」这一位(写在方案那一侧):项目级的 content.write
+    // 为真就出。缺位的行按只读:编辑 / 设默认 / 删除都不出
+    const bare = rowOf(12)
+    delete bare.capabilities
+    vi.mocked(api.listAccountCombos).mockResolvedValue([
+      bare,
+      rowOf(13, { capabilities: { edit: false, delete: false, setDefault: false } }),
+    ])
+
+    const w = mountModule()
+    await flushPromises()
+    for (const id of [12, 13]) {
+      expect(w.find(`[data-testid="prj-acb-bind-${id}"]`).exists()).toBe(true)
+      expect(w.find(`[data-testid="prj-acb-diag-${id}"]`).exists()).toBe(true)
+      expect(w.find(`[data-testid="prj-acb-edit-${id}"]`).exists()).toBe(false)
+      expect(w.find(`[data-testid="prj-acb-default-${id}"]`).exists()).toBe(false)
+      expect(w.find(`[data-testid="prj-acb-del-${id}"]`).exists()).toBe(false)
+    }
     w.unmount()
   })
 
