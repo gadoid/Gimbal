@@ -76,6 +76,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import TokensSection from '@/components/profile/TokensSection.vue'
 import { get, type UserOut } from '@/api/users'
 import { mediumDateTime } from '@/utils/datetime'
+import { platformRoleLabel } from '@/utils/platformRole'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
@@ -87,11 +88,8 @@ const loading = ref(true)
 const missing = ref(false)
 const tab = ref('overview')
 
-const ROLE_LABELS: Record<string, string> = {
-  user: '用户', admin: '管理员', super_admin: '超级管理员',
-}
-const roleText = computed(() =>
-  ROLE_LABELS[user.value?.role ?? 'user'] ?? '用户')
+// 角色文案单点(utils/platformRole.ts,D11 称谓统一);缺位按用户
+const roleText = computed(() => platformRoleLabel(user.value?.role) || '用户')
 
 onMounted(async () => {
   const id = Number.parseInt(String(route.params.id), 10)

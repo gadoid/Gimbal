@@ -146,7 +146,7 @@
                       <label v-if="canCreateAlias" class="imp-inline"><input type="radio" :name="`d-${row.serviceKey}`" value="create" :checked="decision(row) === 'create'" @change="setDecision(row, 'create')" />新建</label>
                     </template>
                     <span v-else class="text-caption text-signal-muted">
-                      新建{{ canCreateAlias ? '' : '(需别名管理权 alias.write — 联系管理员登记后再导入)' }}
+                      新建{{ canCreateAlias ? '' : '(需别名管理权 alias.write — 联系技术运营登记后再导入)' }}
                     </span>
                   </td>
                 </tr>
@@ -303,7 +303,7 @@ function suggestionLabel(s: string): string {
 }
 function undeclaredReasonLabel(r: string): string {
   return r === 'no_identity'
-    ? '所用服务没有登记身份条目(请管理员在服务注册页登记)'
+    ? '所用服务没有登记身份条目(请技术运营在服务注册页登记)'
     : '该服务用到多个账号,无法自动改写到单一身份条目'
 }
 function builtinUserLabel(u: ImportBuiltinUser): string {

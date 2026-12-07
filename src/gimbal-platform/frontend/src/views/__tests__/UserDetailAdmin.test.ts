@@ -97,7 +97,7 @@ describe('UserDetailAdmin — 用户页', () => {
       { ...USER, display_name: '', role: 'admin', is_active: false } as never)
     const w = await mountAt('/admin/users/2')
     expect(w.find('[data-testid="udt-title"]').text()).toBe('alice')
-    expect(w.text()).toContain('管理员')
+    expect(w.text()).toContain('技术运营')   // 称谓单点(D11):平台 admin
     expect(w.text()).toContain('○ 停用')
     w.unmount()
   })

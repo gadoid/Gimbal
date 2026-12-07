@@ -116,7 +116,7 @@ describe('auditActionLabel', () => {
     expect(describeAuditDetail(row({
       action: 'scenario.admin_delete', resourceType: 'scenario',
       resourceId: 'sc-x', detail: { name: '下单链路' },
-    }))).toContain('管理员删除场景「下单链路」')
+    }))).toContain('技术运营删除场景「下单链路」')
     expect(describeAuditDetail(row({
       action: 'suite.admin_publish', resourceType: 'suite', resourceId: '3',
       detail: { name: '回归集', cascaded: 2 },
@@ -177,6 +177,7 @@ describe('auditResourceText', () => {
 })
 
 describe('describeAuditDetail', () => {
+  // 称谓单点 utils/platformRole.ts(D11):admin = 技术运营,user = 用户
   it('角色变更:从→到 完整句(用户的验收例)', () => {
     expect(describeAuditDetail(row({
       action: 'user.role_change', resourceType: 'user', resourceId: '12',
@@ -184,17 +185,17 @@ describe('describeAuditDetail', () => {
         username: '张三', changed: ['role'], role: 'admin', role_from: 'user',
         is_active: true, is_active_from: true,
       },
-    }))).toBe('把「张三」的角色从 普通用户 改为 管理员')
+    }))).toBe('把「张三」的角色从 用户 改为 技术运营')
   })
 
   it('角色变更:老记录没有 role_from 时不编造前值', () => {
     expect(describeAuditDetail(row({
       action: 'user.role_change', resourceType: 'user', resourceId: '12',
       detail: { username: '张三', changed: ['role'], role: 'admin' },
-    }))).toBe('把「张三」的角色改为 管理员')
+    }))).toBe('把「张三」的角色改为 技术运营')
   })
 
-  it('角色变更:多字段走列表句式', () => {
+  it('角色变更:多字段走列表句式(旧行里的历史值 member 仍认得)', () => {
     expect(describeAuditDetail(row({
       action: 'user.role_change', resourceType: 'user', resourceId: '12',
       detail: {
@@ -202,14 +203,14 @@ describe('describeAuditDetail', () => {
         role: 'member', role_from: 'user',
         is_active: false, is_active_from: true,
       },
-    }))).toBe('变更「张三」：角色从 普通用户 改为 成员；状态从 启用 改为 停用；修改显示名')
+    }))).toBe('变更「张三」：角色从 用户 改为 成员；状态从 启用 改为 停用；修改显示名')
   })
 
   it('文案①:super_admin 的角色变更 / 新建用户详情用中文,不回落原始串', () => {
     expect(describeAuditDetail(row({
       action: 'user.role_change', resourceType: 'user', resourceId: '12',
       detail: { username: '张三', changed: ['role'], role: 'super_admin', role_from: 'admin' },
-    }))).toBe('把「张三」的角色从 管理员 改为 超级管理员')
+    }))).toBe('把「张三」的角色从 技术运营 改为 超级管理员')
     expect(describeAuditDetail(row({
       action: 'user.create', resourceType: 'user', resourceId: '12',
       detail: { username: '张三', role: 'super_admin' },

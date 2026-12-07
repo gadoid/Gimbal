@@ -11,7 +11,7 @@
         <p class="id-welcome">{{ greeting }}，欢迎回来</p>
         <div class="id-chips">
           <span class="id-user mono">@{{ user.username }}</span>
-          <span class="id-role" :class="auth.role">{{ { user: '用户', admin: '管理员', super_admin: '超级管理员' }[auth.role] }}</span>
+          <span class="id-role" :class="auth.role">{{ platformRoleLabel(auth.role) }}</span>
         </div>
       </div>
       <span class="avatar" :style="{ background: avatarColor(user.id) }" :title="displayName" aria-hidden="true">
@@ -63,6 +63,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { avatarColor, avatarInitial } from '@/utils/avatarColor'
+import { platformRoleLabel } from '@/utils/platformRole'
 import http from '@/api/http'
 
 const props = defineProps<{

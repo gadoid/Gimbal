@@ -4,6 +4,7 @@
 //   仍可读),老记录按类型回落 detail 里的名称字段,再回落 type:id;
 // * 详情:按动作渲染中文模板,原始 JSON 由组件收进展开区。
 import type { AuditLogRow } from '@/api/admin'
+import { platformRoleLabel } from '@/utils/platformRole'
 
 /** 审计动作中文标签;键集 = 后端 services/audit.py AUDIT_ACTIONS。 */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -18,16 +19,18 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'alias.write': '别名变更',
   // I4(集成线 v2 §3.2):外部目录只读标记 admin 写
   'external_endpoint.query_safe': '只读标记变更(已退役:b3/C4 外部接口登记下线,历史审计只读)',
-  'share.admin_revoke': '管理员撤销分享',
+  // admin 越属主的历史动作(W3 起随旁路消亡,只余旧行);称谓按 D11:
+  // 平台 admin = 技术运营
+  'share.admin_revoke': '技术运营撤销分享',
   'suite.admin_unpublish': '下架公共套件',
   // admin-only 平台凭证写 + admin 越属主的
   // 删除/可见性变更(属主自操作不记,与 admin_unpublish 同口径)
   'integration.credential.write': '平台凭证变更',
-  'scenario.admin_delete': '管理员删除场景',
-  'scenario.admin_publish': '管理员发布场景',
-  'scenario.admin_unpublish': '管理员下架场景',
-  'suite.admin_delete': '管理员删除套件',
-  'suite.admin_publish': '管理员发布套件',
+  'scenario.admin_delete': '技术运营删除场景',
+  'scenario.admin_publish': '技术运营发布场景',
+  'scenario.admin_unpublish': '技术运营下架场景',
+  'suite.admin_delete': '技术运营删除套件',
+  'suite.admin_publish': '技术运营发布套件',
   // 词表外存量动作:suites fork 落审计(实现评审后已登记进 AUDIT_ACTIONS)
   'suite.owner_fork': '复制私有套件',
   'suite.public_fork': '复制公共套件',
@@ -36,7 +39,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'token.renew': '令牌续期',
   'token.regenerate': '令牌重新生成',
   'token.revoke': '令牌吊销',
-  'token.invalidate': '令牌失效(改密/停用/管理员)',
+  'token.invalidate': '令牌失效(改密/停用/超级管理员)',
   'token.scope.write': '令牌范围变更',
   'token.callback.write': '令牌回调地址变更',
   'token.callback_secret.rotate': '令牌签名密钥轮换',
@@ -197,14 +200,8 @@ export function auditResourceText(row: AuditLogRow): string {
 }
 
 // ── 详情模板 ────────────────────────────────────────────────────────
-// 文案①:补 super_admin(三级角色 authz W1)—— 角色变更 / 新建用户详情
-// 命中它时不再回落原始串
-const ROLE_LABELS: Record<string, string> = {
-  admin: '管理员',
-  member: '成员',
-  user: '普通用户',
-  super_admin: '超级管理员',
-}
+// 角色文案走单点 utils/platformRole.ts(D11 称谓统一):现行的三级角色与
+// 审计旧行里的历史值 member 都认得,其余回落原始串
 
 const DISPOSAL_LABELS: Record<string, string> = {
   publicize: '资源转为公共',
@@ -235,7 +232,7 @@ function s(v: unknown): string {
 }
 
 function roleLabel(v: unknown): string {
-  return typeof v === 'string' ? (ROLE_LABELS[v] ?? v) : '未知'
+  return typeof v === 'string' ? (platformRoleLabel(v) || v) : '未知'
 }
 
 function onOff(v: unknown): string {
@@ -276,7 +273,8 @@ export function describeAuditDetail(row: AuditLogRow): string {
       return `变更「${who}」：${parts.join('；')}`
     }
     case 'user.reset_password':
-      return `${d.self ? '本人' : '管理员'}重置「${s(d.username) || rid}」的密码`
+      // 重置他人密码 = users.manage(表 A:仅超级管理员)
+      return `${d.self ? '本人' : '超级管理员'}重置「${s(d.username) || rid}」的密码`
     case 'user.delete': {
       const who = s(d.username) || rid
       const disp = DISPOSAL_LABELS[s(d.disposal)] ?? s(d.disposal)
@@ -303,8 +301,8 @@ export function describeAuditDetail(row: AuditLogRow): string {
     }
     case 'share.admin_revoke':
       return d.granteeUserId != null
-        ? `管理员撤销分享引用（被分享用户 #${String(d.granteeUserId)}）`
-        : '管理员撤销分享引用'
+        ? `技术运营撤销分享引用（被分享用户 #${String(d.granteeUserId)}）`
+        : '技术运营撤销分享引用'
     case 'suite.admin_unpublish':
       return `下架公共套件「${s(d.name) || s(d.resource_name) || rid}」`
     case 'integration.credential.write': {
@@ -314,16 +312,16 @@ export function describeAuditDetail(row: AuditLogRow): string {
         : `登记平台凭证「${who}」`
     }
     case 'scenario.admin_delete':
-      return `管理员删除场景「${s(d.name) || s(d.resource_name) || rid}」`
+      return `技术运营删除场景「${s(d.name) || s(d.resource_name) || rid}」`
     case 'scenario.admin_publish':
-      return `管理员发布场景「${s(d.name) || s(d.resource_name) || rid}」`
+      return `技术运营发布场景「${s(d.name) || s(d.resource_name) || rid}」`
     case 'scenario.admin_unpublish':
-      return `管理员下架场景「${s(d.name) || s(d.resource_name) || rid}」`
+      return `技术运营下架场景「${s(d.name) || s(d.resource_name) || rid}」`
     case 'suite.admin_delete':
-      return `管理员删除套件「${s(d.name) || s(d.resource_name) || rid}」`
+      return `技术运营删除套件「${s(d.name) || s(d.resource_name) || rid}」`
     case 'suite.admin_publish': {
       const cascaded = num(d.cascaded)
-      return `管理员发布套件「${s(d.name) || s(d.resource_name) || rid}」${Number(cascaded) > 0 ? `（连带公开 ${cascaded} 个成员场景）` : ''}`
+      return `技术运营发布套件「${s(d.name) || s(d.resource_name) || rid}」${Number(cascaded) > 0 ? `（连带公开 ${cascaded} 个成员场景）` : ''}`
     }
     case 'inbound.run': {
       const via = `经令牌「${s(d.token_name) || rid}」`

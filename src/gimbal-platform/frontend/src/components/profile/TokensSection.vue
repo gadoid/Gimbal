@@ -733,7 +733,7 @@ function statusLabel(t: AccessTokenListItem): { key: string; text: string } {
   if (t.status === 'revoked') return { key: 'revoked', text: '已吊销' }
   if (t.status === 'invalidated') {
     const reasons: Record<string, string> = {
-      password: '改密失效', deactivated: '停用失效', admin: '管理员强制失效',
+      password: '改密失效', deactivated: '停用失效', admin: '超级管理员强制失效',
     }
     return { key: 'invalidated',
              text: reasons[t.invalidatedReason ?? ''] ?? '已失效' }
@@ -751,7 +751,7 @@ function hintOf(t: AccessTokenListItem): string {
   if (t.signingKeyUsable === false) return '签名密钥不可用 · 请轮换'
   if (t.status === 'invalidated') {
     return t.invalidationNote
-      ? `管理员：${t.invalidationNote} · 重新生成后任务自动恢复`
+      ? `超级管理员：${t.invalidationNote} · 重新生成后任务自动恢复`
       : '重新生成后任务自动恢复'
   }
   if (t.status === 'expired') return '续期或重新生成后恢复'

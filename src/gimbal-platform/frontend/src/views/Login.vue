@@ -12,7 +12,7 @@
       <!-- Title + subtitle -->
       <div class="mb-[1.125rem]">
         <div class="text-[1.25rem] font-semibold text-signal-ink">登录</div>
-        <div class="mt-1 text-caption text-muted-foreground">账号密码登录 · 首次注册的用户自动成为管理员</div>
+        <div class="mt-1 text-caption text-muted-foreground">账号密码登录 · 首次注册的用户自动成为超级管理员</div>
       </div>
 
       <!-- Error strip (only on login failure) -->

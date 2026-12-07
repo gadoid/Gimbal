@@ -362,7 +362,7 @@ const banner = computed<{
     case 'token_invalidated':
       return {
         tone: 'red', title: '已暂停 · 所属令牌已失效',
-        desc: '令牌因改密、停用或管理员强制失效而不可用。令牌属主「重新生成」后，任务自动恢复。',
+        desc: '令牌因改密、停用或超级管理员强制失效而不可用。令牌属主「重新生成」后，任务自动恢复。',
         actions: [
           { label: '去重新生成', primary: true, to: tokenManageTo.value },
           ...unavailableResume,
@@ -371,7 +371,7 @@ const banner = computed<{
     case 'token_owner_ineligible':
       return {
         tone: 'amber', title: '已暂停 · 令牌属主角色不足',
-        desc: '个人令牌需要属主为成员及以上。管理员恢复角色后在这里启动。',
+        desc: '令牌属主账号已停用,令牌不可用。超级管理员恢复账号后在这里启动。',
         actions: canTogglePause.value ? [resume] : [],
       }
     case 'resource_not_allowed': {

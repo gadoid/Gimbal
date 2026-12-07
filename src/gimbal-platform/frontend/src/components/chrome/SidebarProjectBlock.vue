@@ -137,6 +137,7 @@
 import { computed, ref, watch } from 'vue'
 import { getProject, type ProjectContext } from '@/api/projects'
 import { getExecutionsSummary } from '@/api/executions'
+import { projectRoleSummary } from '@/utils/projectRole'
 
 const props = defineProps<{
   /** 当前(或最近)项目 context;null = 未就绪。 */
@@ -163,11 +164,11 @@ const statusText = computed(() => {
 })
 /** 默认环境名只在能力开启时展示(public 关;与 settings 模块同门)。 */
 const envCap = computed(() => context.value?.capabilities['project_default_environment'] === true)
-/** 权限摘要:角色文案读 myRole(只用于展示;授权体系切片 1g —— 此前从
-    权限投影反推角色,不引入第二份角色判定)。归档起写位冻结,摘要随之收敛
-    为只读;公共库没有成员行,只看治理位 —— 表 C 给平台 Admin+ 的公共库
-    member.manage 是「清理遗留行」的语义,不当管理员位用。角色名词汇与
-    DP-05 单点表一致:开发者 / 只读成员 */
+/** 权限摘要:角色名词读 myRole(只用于展示),词汇与括注走单点
+    utils/projectRole.ts —— 组件里不写角色字面量的比较,也不从权限反推角色
+    (授权体系切片 1g / 2c)。归档起写位冻结,摘要随之收敛为只读;公共库没有
+    成员行,只看治理位 —— 表 C 给平台 Admin+ 的公共库 member.manage 是「清理
+    遗留行」的语义,不当管理员位用。 */
 const permissionSummary = computed(() => {
   const ctx = context.value
   if (ctx?.kind === 'public') {
@@ -176,10 +177,8 @@ const permissionSummary = computed(() => {
   if (!ctx || ctx.status !== 'active') return '只读'
   // 文案②:私有空间无成员,进入者即属主 —— 不套协作项目的「开发者」
   if (ctx.kind === 'private') return '属主(可写)'
-  if (ctx.myRole === 'admin') return '项目管理员'
-  if (ctx.myRole === 'member') return '开发者(可写)'
-  if (ctx.effectivePermissions['execute']) return '只读成员(只读 + 执行)'
-  return '只读'
+  return projectRoleSummary(ctx.myRole, ctx.effectivePermissions['execute'] === true)
+    || '只读'
 })
 const metaText = computed(() => {
   const env = envCap.value

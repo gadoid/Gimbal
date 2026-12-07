@@ -8,7 +8,7 @@
     <div class="auth-card w-[26.25rem] max-w-full rounded-card border border-signal-line bg-signal-card px-7 pb-6 pt-7 shadow-sig-hover">
       <div class="mb-[1.125rem]">
         <div class="text-[1.25rem] font-semibold text-signal-ink">创建账号</div>
-        <div class="mt-1 text-caption text-signal">首位注册的用户将自动成为管理员，后续注册为普通成员</div>
+        <div class="mt-1 text-caption text-signal">首位注册的用户将自动成为超级管理员，后续注册为普通用户</div>
       </div>
 
       <Alert v-if="errorMsg" variant="destructive" class="mb-3.5">

@@ -65,16 +65,14 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { listAccessTokens } from '@/api/access-tokens'
+import { platformRoleLabel } from '@/utils/platformRole'
 
 const auth = useAuthStore()
 const router = useRouter()
 
-// 文案①:补 super_admin(三级角色 authz W1)—— 缺位时徽章显示原始串
-const ROLE_LABELS: Record<string, string> = {
-  user: '用户', member: '成员', admin: '管理员', super_admin: '超级管理员',
-}
+// 角色文案单点(utils/platformRole.ts,D11 称谓统一);认不出的值显示原始串
 const role = computed(() => auth.role)
-const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
+const roleLabel = computed(() => platformRoleLabel(auth.role))
 
 function goProfile() {
   router.push('/profile')

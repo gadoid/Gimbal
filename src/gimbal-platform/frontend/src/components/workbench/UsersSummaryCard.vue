@@ -29,8 +29,8 @@
         <div v-for="u in visible" :key="u.id" class="us-row wrow" :data-testid="`wb-us-row-${u.username}`">
           <span class="wrow-name mono" :title="u.username">{{ u.username }}</span>
           <span class="us-display" :title="u.display_name">{{ u.display_name || '—' }}</span>
-          <span v-if="u.role === 'super_admin'" class="wrow-tag tag-admin">超级管理员</span>
-          <span v-else-if="u.role === 'admin'" class="wrow-tag tag-op">管理员</span>
+          <span v-if="u.role === 'super_admin'" class="wrow-tag tag-admin">{{ PLATFORM_ROLE_LABEL.super_admin }}</span>
+          <span v-else-if="u.role === 'admin'" class="wrow-tag tag-op">{{ PLATFORM_ROLE_LABEL.admin }}</span>
           <span v-if="!u.is_active" class="wrow-tag tag-inactive">已停用</span>
         </div>
         <p v-if="rows.length > visible.length" class="more-hint">
@@ -53,6 +53,7 @@ import { computed, onMounted } from 'vue'
 import { useCardSize } from './registry'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { useUsersStore } from '@/stores/users'
+import { PLATFORM_ROLE_LABEL } from '@/utils/platformRole'
 
 const size = useCardSize()
 const store = useUsersStore()

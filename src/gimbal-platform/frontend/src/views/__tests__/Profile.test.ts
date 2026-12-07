@@ -258,7 +258,7 @@ describe('Profile 布局与重定向(子页面化)', () => {
     const w = mount(Profile, { global: { plugins: [router] } })
     await flushPromises()
     expect(w.text()).toContain('个人设置')
-    expect(w.text()).toContain('alice · 管理员')
+    expect(w.text()).toContain('alice · 技术运营')   // 称谓单点(D11):平台 admin
     const nav = w.find('nav[aria-label="个人设置分区"]')
     expect(nav.text()).toContain('账号')
     expect(nav.text()).toContain('访问令牌')

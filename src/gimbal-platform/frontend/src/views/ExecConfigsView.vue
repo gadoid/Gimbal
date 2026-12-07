@@ -527,7 +527,7 @@
                 <span class="svc-panel-right">
                   <router-link v-if="auth.can('ops.write')" to="/service-admin"
                     class="svc-link">维护在「服务注册」↗</router-link>
-                  <span v-else class="svc-panel-desc">地址由平台管理员在「服务注册」维护</span>
+                  <span v-else class="svc-panel-desc">地址由技术运营在「服务注册」维护</span>
                 </span>
               </div>
               <p v-if="!formServices.length" class="hub-note">

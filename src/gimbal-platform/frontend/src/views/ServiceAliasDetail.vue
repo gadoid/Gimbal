@@ -175,7 +175,7 @@
                     <router-link v-else-if="canManage"
                       to="/service-admin"
                       class="svc-link warn-link">缺 — 去服务注册 ↗</router-link>
-                    <span v-else class="svc-flag amber">缺 — 由管理员维护</span>
+                    <span v-else class="svc-flag amber">缺 — 由技术运营维护</span>
                   </td>
                   <td>
                     <!-- 未登记主档 → 无系统归属,实例无从谈起(读取失败同口径) -->
@@ -188,7 +188,7 @@
                     <router-link v-else-if="canManage"
                       to="/service-admin"
                       class="svc-link warn-link">缺 — 去服务注册 ↗</router-link>
-                    <span v-else class="svc-flag amber">缺 — 由管理员维护</span>
+                    <span v-else class="svc-flag amber">缺 — 由技术运营维护</span>
                   </td>
                   <td>
                     <span v-if="systemOf && instOf(systemOf, e.id)?.line" class="mono">{{ instOf(systemOf, e.id)!.line }}</span>

@@ -65,10 +65,12 @@ describe('PromotionDialog — 目标列表只收协作项目(门控③)', () => 
     vi.mocked(createPromotion).mockResolvedValue({ status: 'copied' } as never)
   })
 
-  it('下拉只列协作项目:私有空间与公共项目都不出现', async () => {
+  it('下拉只列协作项目:私有空间与公共项目都不出现;角色文案走单点表(B11)', async () => {
     const w = await mountDialog()
     const options = w.findAll('[data-testid="promo-project"] option')
-    expect(options.map((o) => o.text())).toEqual(['订单项目(成员)', '风控项目(管理员)'])
+    // 授权体系切片 2c:此前自带第二份文案表,把开发者显示成「成员」、
+    // 项目管理员显示成「管理员」
+    expect(options.map((o) => o.text())).toEqual(['订单项目(开发者)', '风控项目(项目管理员)'])
     w.unmount()
   })
 

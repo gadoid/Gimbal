@@ -28,12 +28,10 @@ import { computed } from 'vue'
 import { RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import ProfileSideNav from '@/components/profile/ProfileSideNav.vue'
+import { platformRoleLabel } from '@/utils/platformRole'
 
 const auth = useAuthStore()
 
-// 文案①:补 super_admin(三级角色 authz W1)—— 缺位时头部显示原始串
-const ROLE_LABELS: Record<string, string> = {
-  user: '用户', member: '成员', admin: '管理员', super_admin: '超级管理员',
-}
-const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
+// 角色文案单点(utils/platformRole.ts,D11 称谓统一)
+const roleLabel = computed(() => platformRoleLabel(auth.role))
 </script>

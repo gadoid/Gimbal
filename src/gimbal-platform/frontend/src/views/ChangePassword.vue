@@ -9,7 +9,7 @@
       <div class="mb-5">
         <div class="text-[1.25rem] font-semibold text-signal-ink">修改密码</div>
         <div class="mt-1 text-caption text-muted-foreground">
-          密码已被管理员重置,请先设置新密码后再使用其他功能
+          密码已被超级管理员重置,请先设置新密码后再使用其他功能
         </div>
       </div>
 

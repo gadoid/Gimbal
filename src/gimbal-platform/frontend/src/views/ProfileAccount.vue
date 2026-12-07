@@ -108,17 +108,15 @@ import {
   type SwitchableType,
 } from '@/api/notifications'
 import { avatarColor } from '@/utils/avatarColor'
+import { platformRoleLabel } from '@/utils/platformRole'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 
 const auth = useAuthStore()
 
-// 文案①:补 super_admin(三级角色 authz W1)—— 缺位时角色 chip 显示原始串
-const ROLE_LABELS: Record<string, string> = {
-  user: '用户', member: '成员', admin: '管理员', super_admin: '超级管理员',
-}
-const roleLabel = computed(() => ROLE_LABELS[auth.role] ?? auth.role)
+// 角色文案单点(utils/platformRole.ts,D11 称谓统一)
+const roleLabel = computed(() => platformRoleLabel(auth.role))
 const roleChipClass = computed(() =>
   auth.role === 'super_admin' ? 'bg-signal-failed/10 text-signal-failed'
     : auth.role === 'admin' ? 'bg-info/10 text-info'

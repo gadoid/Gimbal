@@ -81,7 +81,7 @@
       </table>
     </div>
 
-    <!-- 新建 / 编辑(仅管理员;成员视图无入口) -->
+    <!-- 新建 / 编辑(仅项目管理员;成员视图无入口) -->
     <Dialog :open="formOpen" @update:open="formOpen = $event">
       <DialogContent class="max-w-[27.5rem]">
         <DialogHeader>

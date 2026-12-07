@@ -42,7 +42,7 @@
     </template>
 
     <Alert v-if="!canOperate" class="mb-3">
-      <AlertTitle>只读视图:仅查看 op 与快照,操作请联系批次属层的管理员</AlertTitle>
+      <AlertTitle>只读视图:仅查看 op 与快照;操作需批次所属层的管理资格(场景批 = 技术运营,项目层批 = 项目管理员,个人层批 = 本人)</AlertTitle>
     </Alert>
 
     <div class="ops">
@@ -158,7 +158,7 @@
   </HubDetailPage>
   <div v-else-if="adminOnly" class="mx-auto w-full max-w-[min(92.5rem,100%)] px-4 py-6">
     <div class="empty-state">
-      <p>仅管理员:批次工作台为管理员专用</p>
+      <p>无权查看:批次工作台面向技术运营及以上;项目层批次的项目管理员、个人层批次的本人除外</p>
       <router-link to="/adaptations" class="link">返回变更适配</router-link>
     </div>
   </div>
@@ -265,7 +265,7 @@ const statusClass: Record<string, string> = {
 }
 
 // authz W8(9.7 统一契约):403 按 code 分发 —— capability_forbidden
-// (getBatch 是 users.manage 面)显 §8「仅管理员」占位而非误报 404;
+// (读门 = 平台 ops.write ∨ 批所在项目的 carry.batch.manage)显无权占位而非误报 404;
 // 其他 403(如 password_change_required,守卫会引去改密页)不误占。
 // B5 切片 1 示范:hasCode 判等(码字面量经 ApiErrorCode 契约 union
 // 编译期校验 —— 拼写漂移 vue-tsc 即红)。

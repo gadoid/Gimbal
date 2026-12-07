@@ -23,9 +23,9 @@
         <SelectTrigger data-testid="role-filter"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">全部角色</SelectItem>
-          <SelectItem value="super_admin">超级管理员</SelectItem>
-          <SelectItem value="admin">管理员</SelectItem>
-          <SelectItem value="user">用户</SelectItem>
+          <SelectItem value="super_admin">{{ PLATFORM_ROLE_LABEL.super_admin }}</SelectItem>
+          <SelectItem value="admin">{{ PLATFORM_ROLE_LABEL.admin }}</SelectItem>
+          <SelectItem value="user">{{ PLATFORM_ROLE_LABEL.user }}</SelectItem>
         </SelectContent>
       </Select>
       <Button data-testid="open-create" @click="openCreate">+ 创建用户</Button>
@@ -188,13 +188,13 @@
               <FormControl>
                 <RadioGroup v-bind="componentField" class="flex gap-5">
                   <label class="flex cursor-pointer items-center gap-1.5 text-body">
-                    <RadioGroupItem value="user" /> 用户
+                    <RadioGroupItem value="user" /> {{ PLATFORM_ROLE_LABEL.user }}
                   </label>
                   <label class="flex cursor-pointer items-center gap-1.5 text-body">
-                    <RadioGroupItem value="admin" /> 管理员
+                    <RadioGroupItem value="admin" /> {{ PLATFORM_ROLE_LABEL.admin }}
                   </label>
                   <label class="flex cursor-pointer items-center gap-1.5 text-body">
-                    <RadioGroupItem value="super_admin" /> 超级管理员
+                    <RadioGroupItem value="super_admin" /> {{ PLATFORM_ROLE_LABEL.super_admin }}
                   </label>
                 </RadioGroup>
               </FormControl>
@@ -371,6 +371,7 @@ import { useAuthStore } from '@/stores/auth'
 import * as usersApi from '@/api/users'
 import { useServerList } from '@/composables/useServerList'
 import { mediumDateTime } from '@/utils/datetime'
+import { PLATFORM_ROLE_LABEL, platformRoleLabel, type PlatformRole } from '@/utils/platformRole'
 import type { UserOut, ResetPasswordOut } from '@/api/users'
 import ListPage from '@/layouts/ListPage.vue'
 import { Button } from '@/components/ui/button'
@@ -436,16 +437,16 @@ function isSelf(row: UserOut): boolean {
 }
 
 /** authz W1 三级角色(user | admin | super_admin)。列表行来自后端实时
- * 响应,role 一定是新值(is_admin 派生位已停发)。 */
-type Role = 'user' | 'admin' | 'super_admin'
-const ROLE_LABELS: Record<Role, string> = { user: '用户', admin: '管理员', super_admin: '超级管理员' }
+ * 响应,role 一定是新值(is_admin 派生位已停发)。文案单点
+ * utils/platformRole.ts(D11 称谓统一)。 */
+type Role = PlatformRole
 const OTHER_ROLES: Role[] = ['user', 'admin', 'super_admin']
 function roleOf(u: UserOut): Role {
   const r = (u as { role?: Role }).role
   if (r === 'user' || r === 'admin' || r === 'super_admin') return r
   return 'user'
 }
-function roleLabel(r: Role): string { return ROLE_LABELS[r] }
+function roleLabel(r: Role): string { return platformRoleLabel(r) }
 function roleChipClass(r: Role): string {
   return r === 'super_admin' ? 'bg-signal-failed/10 text-signal-failed'
     : r === 'admin' ? 'bg-info/10 text-info'
@@ -488,7 +489,7 @@ async function setRole(row: UserOut, target: Role): Promise<void> {
   try {
     await usersStore.patchUser(row.id, { role: target })
     void reloadList()
-    toast.success(`${row.username} 已设为 ${ROLE_LABELS[target]}`)
+    toast.success(`${row.username} 已设为 ${platformRoleLabel(target)}`)
   } catch {
     showError('修改', undefined, usersStore.lastError)
   }

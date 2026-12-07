@@ -116,7 +116,7 @@ const STATS = [
 /** 告警类注册表(id 即 /me/summary 的 alerts[].class) */
 const ALERTS = [
   { id: 'token_invalidated', label: '访问令牌失效', severity: 'error',
-    hint: '改密、停用、管理员强制失效；角色不足时令牌不可用' },
+    hint: '改密、停用、超级管理员强制失效；角色不足时令牌不可用' },
   { id: 'integration_paused', label: '集成任务暂停', severity: 'error',
     hint: '令牌吊销 / 失效 / 到期、超出令牌范围、场景非公共、缺凭证、连续失败' },
   { id: 'token_expiring', label: '访问令牌即将到期', severity: 'warn', hint: '7 天内到期' },

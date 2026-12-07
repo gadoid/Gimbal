@@ -82,7 +82,7 @@
         </table>
       </div>
       <p v-else class="hint xc-state" data-testid="prj-xc-empty">
-        项目还没有执行配置 —— 管理员可新建,或在个人执行配置页复制为项目变体。
+        项目还没有执行配置 —— 项目管理员可新建,或在个人执行配置页复制为项目变体。
       </p>
     </template>
   </section>

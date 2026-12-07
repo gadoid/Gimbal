@@ -70,7 +70,7 @@
         <div class="runner-card">
           <div class="zone-head">
             <span class="zone-name">执行队列</span>
-            <QTip text="卡片上没有状态标 — 场景与方案都是无状态的。能显示的两类信息都不是场景状态:预检结果绑在「场景 × 当前所选方案 × 当前绑定」上,换方案就变;影响面(引用的接口有未处理适配变更)来自适配事件,管理员可见,同样是普通文字行。" />
+            <QTip text="卡片上没有状态标 — 场景与方案都是无状态的。能显示的两类信息都不是场景状态:预检结果绑在「场景 × 当前所选方案 × 当前绑定」上,换方案就变;影响面(引用的接口有未处理适配变更)来自适配事件,技术运营可见,同样是普通文字行。" />
             <span v-if="queue.length" class="queue-count mono">{{ queue.length }}</span>
             <span class="zone-spacer"></span>
             <span class="zone-hint">{{ queue.length ? '每条各自配方案,不是一个方案' : '空' }}</span>

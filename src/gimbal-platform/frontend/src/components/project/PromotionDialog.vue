@@ -19,7 +19,7 @@
             (没有可加入的项目 —— 须先是项目成员)
           </option>
           <option v-for="p in memberProjects" :key="p.id" :value="String(p.id)">
-            {{ p.name }}({{ p.role === 'admin' ? '管理员' : '成员' }})
+            {{ p.name }}({{ projectRoleLabel(p.role) }})
           </option>
         </select>
       </label>
@@ -105,6 +105,7 @@ import {
   analyzePromotion, createPromotion, type PromotionAnalysis,
 } from '@/api/project-promotions'
 import { toast } from '@/utils/toast'
+import { projectRoleLabel } from '@/utils/projectRole'
 
 const props = defineProps<{
   open: boolean
