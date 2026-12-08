@@ -22,21 +22,8 @@ export const routes = [
   { path: '/register', component: () => import('@/views/Register.vue') },
   // protected
   // ── 场景编排 V3 ────────────────────────────────────────────
-  // 场景库拆三页(我的场景 / 公共场景 / 关注);/scenarios 旧入口重定向到
-  // 我的场景页(侧栏「我的 → 场景」)。
-  { path: '/scenarios', redirect: '/scenarios/mine' },
-  {
-    path: '/scenarios/mine',
-    component: () => import('@/views/PrivateProjectRedirect.vue'),
-    meta: { requiresAuth: true, projectModule: 'scenarios' },
-  },
-  {
-    // S7.1 IA 修正:公共场景并入公共项目(项目页场景页签);旧深链
-    // 重定向(公共项目 id 运行时解析,见 PublicProjectRedirect)
-    path: '/scenarios/public',
-    component: () => import('@/views/PublicProjectRedirect.vue'),
-    meta: { requiresAuth: true, tab: 'scenarios' },
-  },
+  // 场景列表 = 项目模块页(/projects/:id/scenarios);这里只挂关注页
+  // 与场景实体页(详情 / 编排 / 方案 / 断言)。
   {
     path: '/scenarios/follows',
     component: () => import('@/views/ScenarioFollows.vue'),
@@ -257,18 +244,6 @@ export const routes = [
     name: 'project',
     component: () => import('@/views/ProjectLayout.vue'),
     meta: { requiresAuth: true },
-  },
-  {
-    path: '/suites',
-    component: () => import('@/views/PrivateProjectRedirect.vue'),
-    meta: { requiresAuth: true, projectModule: 'suites' },
-  },
-  {
-    // 公共场景集 → S7.1 IA 修正:并入公共项目(项目页场景集页签);
-    // 旧深链重定向;:id 路由带 \d+ 约束,静态段不冲突。
-    path: '/suites/public',
-    component: () => import('@/views/PublicProjectRedirect.vue'),
-    meta: { requiresAuth: true, tab: 'suites' },
   },
   {
     // 画布(重构方案 10–13):新建(/suites/new,不落库,首次拖入建草稿)

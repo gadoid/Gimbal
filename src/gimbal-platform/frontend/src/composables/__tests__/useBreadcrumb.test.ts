@@ -2,8 +2,8 @@
  * useBreadcrumb.buildCrumbs — 全局面包屑解析(纯函数)。
  *
  * 契约(顶栏面包屑统计表,20 族 33 链):
- * - 根段:有项目上下文 → 项目名(→ /projects/:id);场景 / 套件私有 →
- *   私有空间(→ /scenarios/mine);全局页 → 工作台(→ /home);
+ * - 根段:有项目上下文 → 项目名(→ /projects/:id);场景 / 套件归属未解析
+ *   (projectId = null)→ 私有空间(→ /projects);全局页 → 工作台(→ /home);
  * - 末段不可点(无 to),中间段可点;单段页(工作台)与未匹配路由 = [];
  * - 实体名解析不出一律回落 `#id` / 场景 id;模块段文案取注册表 crumbLabel;
  * - 层级语义:composer=编排;schemes=方案;assertions=断言注册表。
@@ -58,14 +58,15 @@ describe('buildCrumbs — 场景族(编辑流 + 详情)', () => {
     expect(labels('/composer/sc-plain', { scenarioId: 'sc-plain' })).toEqual(['私有空间', '场景库', 'sc-plain', '编排'])
   })
 
-  it('私有场景:根 = 私有空间,场景库段落 /scenarios/mine', () => {
+  it('归属未知(projectId = null):根 = 私有空间,根与场景库段落都落项目列表', () => {
     const segs = buildCrumbs(
       { path: '/scenarios/sc-priv/detail', params: { scenarioId: 'sc-priv' }, query: {} },
       { ...names, scenario: () => ({ name: '私有场景', projectId: null }) },
     )
     expect(segs.map((s) => s.label)).toEqual(['私有空间', '场景库', '私有场景'])
-    expect(segs[0]!.to).toBe('/scenarios/mine')
-    expect(segs[1]!.to).toBe('/scenarios/mine')
+    // 默认私有空间的 id 是运行时数据,纯函数里取不到:不猜,落项目列表
+    expect(segs[0]!.to).toBe('/projects')
+    expect(segs[1]!.to).toBe('/projects')
   })
 
   it('/composer/new 新建草稿:归属取 ?projectId= 深链,「新建场景」不可点', () => {
@@ -91,11 +92,14 @@ describe('buildCrumbs — 套件族', () => {
     expect(segs[2]!.to).toBeUndefined()
   })
 
-  it('套件编排:… / 套件名(可点)/ 编排;未解析回退「套件 #id」', () => {
+  it('套件编排:… / 套件名(可点)/ 编排;归属未知回退「套件 #id」,前两段落项目列表', () => {
     const segs = crumbs('/suites/3/compose', { id: '3' })
     expect(segs.map((s) => s.label)).toEqual(['项目 A', '场景集', '冒烟集', '编排'])
     expect(segs[2]!.to).toBe('/suites/3')
-    expect(labels('/suites/55', { id: '55' })).toEqual(['私有空间', '场景集', '套件 #55'])
+    const unknown = crumbs('/suites/55', { id: '55' })
+    expect(unknown.map((s) => s.label)).toEqual(['私有空间', '场景集', '套件 #55'])
+    expect(unknown[0]!.to).toBe('/projects')
+    expect(unknown[1]!.to).toBe('/projects')
   })
 })
 
@@ -156,10 +160,11 @@ describe('buildCrumbs — 全局页(根 = 工作台)', () => {
     expect(labels('/admin/users/43', { id: '43' })).toEqual(['工作台', '用户管理', '用户 #43'])
   })
 
-  it('redirect 路由(私有 / 公共镜头入口)不出面包屑', () => {
-    expect(crumbs('/scenarios/mine')).toEqual([])
-    expect(crumbs('/scenarios/public')).toEqual([])
-    expect(crumbs('/suites')).toEqual([])
+  it('redirect 路由与已退役的旧列表页地址不出面包屑', () => {
     expect(crumbs('/admin/projects')).toEqual([])
+    // 四条旧列表页地址不再注册:落 404,与未知路径同形
+    for (const path of ['/scenarios/mine', '/scenarios/public', '/suites', '/suites/public']) {
+      expect(crumbs(path), path).toEqual([])
+    }
   })
 })

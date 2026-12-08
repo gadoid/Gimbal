@@ -319,11 +319,15 @@ export async function validateSuite(
   return data
 }
 
-/** 公共读者「复制到我的」:深拷贝为私有 Suite(含编排配置重映射)。 */
+/** 复制场景集(深拷贝为接收人名下的 Suite,含编排配置重映射;成员场景随
+ *  副本落同一个目标项目)。``targetProjectId`` 缺省 = 我的默认私有空间;
+ *  显式指定时过目标项目的创建门(与场景复制同一口径):我在目标项目没有
+ *  创建权 → 403 behavior_forbidden,公共库 → 422,不可见的项目 → 404。 */
 export async function forkPublicSuite(
-  suiteId: number,
+  suiteId: number, targetProjectId?: number,
 ): Promise<{ suiteId: number; suiteName: string; memberCount: number; mode: string }> {
-  const { data } = await http.post(`/suites/${suiteId}/fork`)
+  const { data } = await http.post(`/suites/${suiteId}/fork`,
+    targetProjectId != null ? { targetProjectId } : {})
   return data
 }
 

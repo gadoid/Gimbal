@@ -12,6 +12,7 @@ import { workbenchRegistry } from '@/components/workbench/registry'
 import * as constantsApi from '@/api/constants'
 import * as executionsApi from '@/api/executions'
 import * as scenarioApi from '@/api/scenario-composer'
+import * as projectsApi from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { resetUserPreferencesForTest } from '@/composables/useUserPreferences'
 
@@ -49,6 +50,12 @@ vi.mock('@/utils/catalog-services', () => ({
   loadCatalogServiceRows: vi.fn().mockResolvedValue([]),
   loadCatalogEntries: vi.fn().mockResolvedValue([]),
 }))
+// 卡头深链要解析公共项目 / 默认私有空间(运行时数据):不桩掉就去摸真 axios
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects'),
+  publicProjectModuleUrl: vi.fn().mockResolvedValue('/projects'),
+}))
 
 function q(sel: string): DOMWrapper<Element> {
   const el = document.body.querySelector(sel)
@@ -81,6 +88,8 @@ beforeEach(async () => {
   vi.mocked(constantsApi.list).mockResolvedValue([] as never)
   vi.mocked(executionsApi.listExecutions).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 200, failedTotal: 0 })
   vi.mocked(scenarioApi.listScenarios).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 } as never)
+  vi.mocked(projectsApi.privateSpaceModuleUrl).mockResolvedValue('/projects')
+  vi.mocked(projectsApi.publicProjectModuleUrl).mockResolvedValue('/projects')
 })
 
 afterEach(() => { document.body.innerHTML = '' })
@@ -336,15 +345,18 @@ describe('工作台新卡 — 我的场景 / 公共场景(场景库三页拆分)
     w.unmount()
   })
 
-  it('卡头深链指向各自的拆分页', async () => {
+  it('卡头深链指向各自的列表页:我的 → 项目列表;公共 → 公共项目的场景模块', async () => {
+    vi.mocked(projectsApi.publicProjectModuleUrl)
+      .mockResolvedValue('/projects/1/scenarios')
     const w = mountPage()
     await vi.waitFor(() => {
       expect(w.find('[data-testid="wb-mine-row-m-1"]').exists()).toBe(true)
     }, { timeout: 5000 })
+    await flushPromises()
     expect(w.find('[data-testid="wb-card-my-scenarios"] .manage-link').attributes('href'))
       .toBe('/projects')
     expect(w.find('[data-testid="wb-card-public-scenarios"] .manage-link').attributes('href'))
-      .toBe('/scenarios/public')
+      .toBe('/projects/1/scenarios')
     w.unmount()
   })
 })

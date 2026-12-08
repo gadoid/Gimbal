@@ -44,6 +44,8 @@ vi.mock('@/api/integration', async (importOriginal) => ({
 vi.mock('@/api/projects', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/projects')>(),
   listProjects: vi.fn().mockResolvedValue([]),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects'),
+  publicProjectModuleUrl: vi.fn().mockResolvedValue('/projects'),
 }))
 vi.mock('@/api/service-aliases', () => ({
   listAliases: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 200 }),

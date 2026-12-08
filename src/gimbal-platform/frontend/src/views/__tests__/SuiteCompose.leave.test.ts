@@ -49,6 +49,11 @@ vi.mock('@/utils/confirmAction', () => ({
   confirmAction: vi.fn().mockResolvedValue(true),
   promptAction: vi.fn().mockResolvedValue(null),
 }))
+// 「← Suite」的落点 = 默认私有空间的 suites 模块页(运行时解析):不桩掉就去摸真 axios
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects/55/suites'),
+}))
 
 const CAPS_OWNER: SuiteCapabilities = {
   edit: true, run: true, copy: true, share: true, promote: true, publish: true,
@@ -103,7 +108,7 @@ describe('SuiteCompose — 离开保护(DP-07 useLeaveGuard)', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/suites', component: { template: '<div/>' } },
+        { path: '/projects/55/suites', component: { template: '<div/>' } },
         {
           path: '/suites/:id(\\d+)/compose',
           alias: '/suites/:id(new)',
@@ -133,18 +138,18 @@ describe('SuiteCompose — 离开保护(DP-07 useLeaveGuard)', () => {
     expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
 
     vi.mocked(confirmModule.confirmAction).mockResolvedValueOnce(false)
-    await router.push('/suites')
+    await router.push('/projects/55/suites')
     await flushPromises()
     expect(confirmModule.confirmAction).toHaveBeenCalledWith(...GUARD_ARGS)
     expect(router.currentRoute.value.path).toBe('/suites/5/compose')
     expect(suitesApi.putSuiteComposition).not.toHaveBeenCalled()
 
     vi.mocked(suitesApi.putSuiteComposition).mockResolvedValue(detailOf({ rev: 5 }))
-    await router.push('/suites')
+    await router.push('/projects/55/suites')
     await flushPromises()
     expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)
     expect(vi.mocked(suitesApi.putSuiteComposition).mock.calls[0][1].rev).toBe(4)
-    expect(router.currentRoute.value.path).toBe('/suites')
+    expect(router.currentRoute.value.path).toBe('/projects/55/suites')
     host.unmount()
   })
 

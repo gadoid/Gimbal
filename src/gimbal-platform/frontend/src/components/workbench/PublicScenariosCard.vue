@@ -1,4 +1,4 @@
-<!-- PublicScenariosCard.vue — 工作台注册卡:公共场景(→ /scenarios/public)。
+<!-- PublicScenariosCard.vue — 工作台注册卡:公共场景(→ 公共项目 scenarios 模块)。
      分桶谓词必须与完整页同源(visibility === 'public'),§7 第 6 条:
      计数徽标与进入后的页面一致,不另写一套判定。
      三档密度(§4):S = 公共数 + 贡献者数结论;M/L = 最新上架的场景行 5/8。
@@ -12,7 +12,7 @@
       <span class="chead-title">公共场景</span>
       <span class="chead-count">{{ rows.length }}</span>
       <span class="chead-spacer" />
-      <router-link to="/scenarios/public" class="manage-link">公共场景 →</router-link>
+      <router-link :to="publicScenariosTo" class="manage-link">公共场景 →</router-link>
     </header>
 
     <!-- S 档:只出结论 -->
@@ -45,23 +45,27 @@
       </div>
       <div v-else class="card-empty">
         <p>公共库还是空的 — 在我的场景里把可复用的编排发布上来</p>
-        <router-link to="/scenarios/public" class="cta">去公共场景 →</router-link>
+        <router-link :to="publicScenariosTo" class="cta">去公共场景 →</router-link>
       </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useCardSize } from './registry'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
+import { publicProjectModuleUrl } from '@/api/projects'
 import type { ScenarioListItem } from '@/types/scenario-composer'
 import { scenarioDetailUrl } from '@/utils/links'
 import { relTime } from '@/utils/datetime'
 
 const size = useCardSize()
 const store = useScenarioComposerStore()
+/** 卡头「公共场景 →」与空态「去公共场景 →」的目标:公共项目的 scenarios
+ *  模块页(运行时解析) */
+const publicScenariosTo = ref('/projects')
 
 const stampOf = (s: ScenarioListItem) => s.meta.updateTime || s.meta.createTime || ''
 
@@ -81,7 +85,10 @@ const failed = computed(() => store.windowStatus === 'error')
 
 const wbT = (suffix: string) => `wb-card-public-scenarios-${suffix}`
 
-onMounted(() => { void store.ensureWindow() })
+onMounted(() => {
+  void store.ensureWindow()
+  void publicProjectModuleUrl('scenarios').then((to) => { publicScenariosTo.value = to })
+})
 </script>
 
 <style scoped>

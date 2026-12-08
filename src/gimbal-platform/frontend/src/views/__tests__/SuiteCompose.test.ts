@@ -54,13 +54,19 @@ vi.mock('@/utils/confirmAction', () => ({
   confirmAction: vi.fn().mockResolvedValue(true),
   promptAction: vi.fn().mockResolvedValue(null),
 }))
+// 「← Suite」/「返回场景集」的落点 = 默认私有空间(空间 = 55)的 suites 模块页:
+// 不桩掉就去摸真 axios
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects/55/suites'),
+}))
 
 /** 生产同款:同一路由记录 + alias,首次拖入换 URL 不重挂组件。 */
 function routerAt(path: string) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/suites', component: { template: '<div/>' } },
+      { path: '/projects/55/suites', component: { template: '<div/>' } },
       {
         path: '/suites/:id(\\d+)/compose',
         alias: '/suites/:id(new)',
@@ -160,6 +166,13 @@ describe('SuiteCompose — 新建画布(10/11/12)', () => {
     }
     const { w } = await mountCompose('/suites/new')
     expect(dq('[data-testid="structure-guide-mask"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('「← Suite」落默认私有空间的 suites 模块页', async () => {
+    const { w } = await mountCompose('/suites/new')
+    expect(w.find('[data-testid="suite-compose-back"]').attributes('href'))
+      .toBe('/projects/55/suites')
     w.unmount()
   })
 

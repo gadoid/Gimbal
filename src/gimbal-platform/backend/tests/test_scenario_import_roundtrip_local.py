@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.models.composer_run_scheme import ComposerRunScheme
 from app.services import plate_client
 
-from .helpers import make_draft, register_and_login
+from .helpers import http_default_space_id, make_draft, register_and_login
 
 
 async def _plate_alive() -> bool:
@@ -72,8 +72,9 @@ async def test_real_plate_export_import_roundtrip(client):
     assert (exported.get("meta") or {}).get("plate") == {"fin": ref}
 
     # ② 预检:同 ID 冲突 + suggestedId;不阻塞
-    r = await client.post("/api/scenarios/import/precheck", headers=h,
-                          json={"bundle": exported})
+    pid = await http_default_space_id(client, h)
+    r = await client.post(f"/api/projects/{pid}/scenarios/import/precheck",
+                          headers=h, json={"bundle": exported})
     assert r.status_code == 200, r.text
     pre = r.json()
     assert pre["blocking"] is False, pre
@@ -82,7 +83,8 @@ async def test_real_plate_export_import_roundtrip(client):
 
     # ③ 落库:new 模式回传 newId(P4/R7:展示 = 最终)
     new_id = f"sc-rt-{secrets.token_hex(3)}"
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import",
+                          headers=h, json={
         "bundle": exported, "mappings": [],
         "idMode": "new", "newId": new_id})
     assert r.status_code == 201, r.text

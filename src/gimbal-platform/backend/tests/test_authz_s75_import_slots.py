@@ -14,7 +14,11 @@ from app.models.user import User
 from sqlalchemy import select
 
 from .conftest import seed_identity_fixture
-from .helpers import register_and_login, register_and_login_as
+from .helpers import (
+    http_default_space_id,
+    register_and_login,
+    register_and_login_as,
+)
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 from .test_scenario_import_pipeline import _SCENARIO_ID, _bundle, _mock_faces, _stored_definition
 
@@ -61,8 +65,9 @@ async def test_create_rewrites_call_user_to_entry(
     未用到的内置键回报 dropped;明文不落库。"""
     _mock_faces(plate_mock)
     h = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
+    pid = await http_default_space_id(client, h)
     await _seed_env()
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": _bundle_with_users(extra_users=("unused",)),
         "mappings": [{"serviceKey": "fin-service-qa", "decision": "create"}]})
     assert r.status_code == 201, r.text
@@ -97,6 +102,7 @@ async def test_create_multi_tag_reports_multi_user(
     (reason=multi_user);条目照建,模板引用不受影响。"""
     _mock_faces(plate_mock)
     h = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
+    pid = await http_default_space_id(client, h)
     await _seed_env()
     b = _bundle()
     b["steps"][0]["call"]["user"] = "maker"
@@ -107,7 +113,7 @@ async def test_create_multi_tag_reports_multi_user(
         "qa1": {"username": "a", "password": "b"},
         "maker": {"username": "a", "password": "b"},
         "checker": {"username": "a", "password": "b"}}
-    r = await client.post("/api/scenarios/import", headers=h,
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h,
                           json={"bundle": b, "mappings": [
         {"serviceKey": "fin-service-qa", "decision": "create"}]})
     assert r.status_code == 201, r.text
@@ -131,9 +137,10 @@ async def test_map_to_identity_rewrites_call_user(
     条目→ref→账户判;回报附登记坐标(system/envId,深链用)。"""
     _mock_faces(plate_mock)
     h = await register_and_login(client, "admin0", "admin0pass123")
+    pid = await http_default_space_id(client, h)
     await _seed_entry("fin-service", username="fin-acct",
                       owner_id=await _uid("admin0"))
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": _bundle_with_users(svc="fin-service"),
         "mappings": [{"serviceKey": "fin-service", "decision": "map"}]})
     assert r.status_code == 201, r.text
@@ -157,7 +164,8 @@ async def test_map_without_identity_reports_no_identity(
     _mock_faces(plate_mock)
     await register_and_login(client, "admin0", "admin0pass123")
     plain = await register_and_login(client, "plain75", "pw123456")
-    r = await client.post("/api/scenarios/import", headers=plain, json={
+    pid = await http_default_space_id(client, plain)
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=plain, json={
         "bundle": _bundle_with_users(svc="fin-service"),
         "mappings": [{"serviceKey": "fin-service", "decision": "map"}]})
     assert r.status_code == 201, r.text
@@ -174,11 +182,12 @@ async def test_templated_tag_not_rewritten(client, plate_mock: PlateMock):
     """标签被 ${auth.K} 模板引用 → 本就进注入清单,不改写(改写会换凭证)。"""
     _mock_faces(plate_mock)
     h = await register_and_login(client, "admin0", "admin0pass123")
+    pid = await http_default_space_id(client, h)
     await _seed_entry("fin-service", username="fin-acct",
                       owner_id=await _uid("admin0"))
     b = _bundle()
     b["steps"][0]["call"]["user"] = "qa1"        # 同时被 ${auth.qa1.token} 引用
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": b,
         "mappings": [{"serviceKey": "fin-service", "decision": "map"}]})
     assert r.status_code == 201, r.text
@@ -192,10 +201,11 @@ async def test_templated_tag_not_rewritten(client, plate_mock: PlateMock):
 async def test_precheck_lists_builtin_users(client, plate_mock: PlateMock):
     _mock_faces(plate_mock)
     h = await register_and_login(client, "admin0", "admin0pass123")
+    pid = await http_default_space_id(client, h)
     # 同名条目 maker + 导入人默认账户 → bound;qa1 无条目 → 未装载
     await _seed_entry("maker", owner_id=await _uid("admin0"))
-    r = await client.post("/api/scenarios/import/precheck", headers=h,
-                          json={"bundle": _bundle_with_users()})
+    r = await client.post(f"/api/projects/{pid}/scenarios/import/precheck",
+                          headers=h, json={"bundle": _bundle_with_users()})
     assert r.status_code == 200, r.text
     rows = {x["tag"]: x for x in r.json()["builtinUsers"]}
     assert rows["qa1"] == {"tag": "qa1", "services": [], "templated": True,

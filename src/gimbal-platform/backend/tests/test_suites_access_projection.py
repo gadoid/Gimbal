@@ -67,10 +67,10 @@ async def test_project_member_capability_matrix(client):
 
     owner_h = await register_and_login(client, "sp_own1", "pw123456")
     c = caps(await _detail(client, owner_h, sid))
-    assert (c["edit"], c["run"], c["share"]) == (True, True, True), c
+    # 属主可写可跑;协作项目不开放分享,属主的行也没有 share 位
+    assert (c["edit"], c["run"], c["share"]) == (True, True, False), c
 
     # 项目管理员 / 项目成员(表 B contributor):可写可跑,无分享位
-    # (跨区复制策略未定:不给必然失败的入口位)
     for h in (padm, mem):
         c = caps(await _detail(client, h, sid))
         assert (c["edit"], c["run"], c["share"]) == (True, True, False), c

@@ -110,7 +110,9 @@ class TestA1ShareReadGate:
 
     async def test_removed_row_owner_cannot_share_scenario(self, client):
         """行属主被移出项目:owner_id 未变、对行已不可读 → 分享 404,与
-        不存在同形状(修前:属主判定通过即 201,把已不可见的内容拷走)。"""
+        不存在同形状(修前:属主判定通过即 201,把已不可见的内容拷走)。
+        协作项目本身不开放分享:在项时是 422 的资源约束(可见才谈得上),
+        被移出后读权先于它,一律 404。"""
         owner, _grantee, adm = await _plain_users(
             client, "c_a1_owner", "c_a1_grantee", "c_a1_adm")
         owner_id = await _uid_of("c_a1_owner")
@@ -128,8 +130,10 @@ class TestA1ShareReadGate:
                 "resourceType": "scenario", "resourceId": sid,
                 "granteeUserId": grantee_id})
 
-        # 在项时:属主 ∧ 可读 → 照常可分享
-        assert (await _share("sc-c-a1-in")).status_code == 201
+        # 在项时:属主 ∧ 可读,但协作项目不开放分享 → 422(资源约束)
+        r = await _share("sc-c-a1-in")
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "normal_project_share_forbidden"
         r = await client.delete(f"/api/projects/{pid}/members/{owner_id}",
                                 headers=adm)
         assert r.status_code == 204, r.text
@@ -140,8 +144,9 @@ class TestA1ShareReadGate:
         assert (await _share("sc-c-a1-nope")).status_code == 404
 
     async def test_removed_row_owner_cannot_share_suite(self, client):
-        """套件支同款:被移出的套件属主分享 404;不可见的草稿不再以 409
-        suite_is_draft 泄露状态(读权先于草稿态判定)。"""
+        """套件支同款:被移出的套件属主分享 404;在项时协作项目不开放
+        分享(正式套件与草稿都是 422);被移出后不可见的草稿不以 409
+        suite_is_draft 泄露状态(读权先行)。"""
         owner, _grantee, adm = await _plain_users(
             client, "c_a1s_owner", "c_a1s_grantee", "c_a1s_adm")
         owner_id = await _uid_of("c_a1s_owner")
@@ -175,11 +180,12 @@ class TestA1ShareReadGate:
                 "resourceType": "suite", "resourceId": str(sid),
                 "granteeUserId": grantee_id})
 
-        # 在项时:正式套件可分享;草稿 409(可见才谈得上状态)
-        assert (await _share(suite_id)).status_code == 201
-        r = await _share(draft_id)
-        assert r.status_code == 409, r.text
-        assert r.json()["detail"]["code"] == "suite_is_draft"
+        # 在项时:协作项目不开放分享,正式套件与草稿同是 422(资源约束先于
+        # 草稿态判定)
+        for st in (suite_id, draft_id):
+            r = await _share(st)
+            assert r.status_code == 422, r.text
+            assert r.json()["detail"]["code"] == "normal_project_share_forbidden"
         r = await client.delete(f"/api/projects/{pid}/members/{owner_id}",
                                 headers=adm)
         assert r.status_code == 204, r.text

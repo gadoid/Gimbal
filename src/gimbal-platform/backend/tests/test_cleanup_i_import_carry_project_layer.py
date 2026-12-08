@@ -6,8 +6,8 @@
 项目层:值在运行时丢失,预检承诺的「已接管 N 项」永不生效。
 
 修后钉住:
-* 接管值落**目标项目层**(缺省导入 = 导入人默认私有空间;项目路径导入
-  = 路径项目),经项目层接口读得到;已退役的个人层与公共层都不写;
+* 接管值落**目标项目层**(私有空间导入 = 导入人默认私有空间;普通项目
+  导入 = 路径项目),经项目层接口读得到;已退役的个人层与公共层都不写;
 * 运行时装载(``run_prepare.prepare_exec``,与派发同一入口)按场景所在
   项目读得到,物化后注入回被清除的步骤体;换个项目读不到(不串层);
 * 层口径不变:敏感路径(api_token)不落层、字面值留在步骤体(P7-②);
@@ -43,13 +43,11 @@ async def _user_id(client, headers: dict) -> int:
 
 
 async def _import_create(client, headers: dict, sid: str, *,
-                         pid: int | None = None,
+                         pid: int,
                          mappings: list | None = None):
-    """decision=create 导入;``pid`` 缺省 = 导入人默认私有空间,给了走
-    项目路径。导入人须有 alias.write(用例里一律平台 admin)。"""
-    url = (f"/api/projects/{pid}/scenarios/import" if pid is not None
-           else "/api/scenarios/import")
-    return await client.post(url, headers=headers, json={
+    """decision=create 项目路径导入;导入人须有 alias.write(用例里一律平台 admin)。"""
+    return await client.post(f"/api/projects/{pid}/scenarios/import",
+                             headers=headers, json={
         "bundle": _bundle(sid),
         "mappings": _CREATE_ALIAS if mappings is None else mappings})
 
@@ -88,14 +86,14 @@ async def test_default_space_import_carry_lands_in_private_space_layer(
         space = await default_space_id(db, uid)
 
     # 预检承诺:新建接管 1 项(remark;api_token 敏感不进)
-    r = await client.post("/api/scenarios/import/precheck", headers=imp,
-                          json={"bundle": _bundle("sc-ci-priv")})
+    r = await client.post(f"/api/projects/{space}/scenarios/import/precheck",
+                          headers=imp, json={"bundle": _bundle("sc-ci-priv")})
     assert r.status_code == 200, r.text
     qa = {s["serviceKey"]: s for s in r.json()["services"]}[_ALIAS]
     promised = qa["countsByDecision"]["create"]["fieldsToAlias"]
     assert promised == 1
 
-    r = await _import_create(client, imp, "sc-ci-priv")
+    r = await _import_create(client, imp, "sc-ci-priv", pid=space)
     assert r.status_code == 201, r.text
 
     # 项目层接口:属主读得到,层标签 = 私有空间的项目层

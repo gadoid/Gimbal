@@ -1,8 +1,9 @@
 /**
  * useBreadcrumb — 全局面包屑解析(顶栏统一面包屑,两种 chrome 态同一位置)。
  *
- * 根段规则:有项目上下文 → 根 = 项目名(→ 该项目);场景 / 套件
- * projectId = null(私有)→ 根 = 私有空间;全局页 → 根 = 工作台(→ /home)。
+ * 根段规则:有项目上下文 → 根 = 项目名(→ 该项目);场景 / 套件归属未解析
+ * (projectId = null)→ 根 = 私有空间(→ 项目列表);全局页 → 根 = 工作台
+ * (→ /home)。
  * 单段不渲染(工作台自身、改密、404、redirect 路由 = [])。末段不可点,
  * 中间段可点 —— 任何页面都能回到项目 / 列表 / 工作台,不制造死路。
  *
@@ -49,15 +50,19 @@ export interface CrumbNames {
 
 const HOME: CrumbSegment = { label: '工作台', to: '/home', kind: 'root' }
 
+/** 归属未知时(场景 / 套件的 projectId 尚未解析出来)两段的落点:项目列表
+ *  —— 默认私有空间的 id 是运行时数据,纯函数里取不到,不猜。 */
+const NO_OWNER: CrumbSegment = { label: '私有空间', to: '/projects', kind: 'root' }
+
 function rootOf(projectId: number | null, names: CrumbNames): CrumbSegment {
-  if (projectId == null) return { label: '私有空间', to: '/scenarios/mine', kind: 'root' }
+  if (projectId == null) return NO_OWNER
   return { label: names.projectName(projectId) ?? `项目 #${projectId}`, to: `/projects/${projectId}`, kind: 'root' }
 }
 
-function moduleSeg(projectId: number | null, key: string, privateTo: string): CrumbSegment {
+function moduleSeg(projectId: number | null, key: string): CrumbSegment {
   return {
     label: moduleCrumbLabel(key),
-    to: projectId == null ? privateTo : `/projects/${projectId}/${key}`,
+    to: projectId == null ? NO_OWNER.to : `/projects/${projectId}/${key}`,
     kind: 'mid',
   }
 }
@@ -108,7 +113,7 @@ export function buildCrumbs(route: CrumbRouteLike, names: CrumbNames): CrumbSegm
     const root = rootOf(projectId, names)
     const task = match('/projects/:projectId/integrations/:taskId', path)
     if (task) {
-      return [root, moduleSeg(projectId, 'integrations', ''), { label: `任务 #${task.taskId}`, kind: 'leaf' }]
+      return [root, moduleSeg(projectId, 'integrations'), { label: `任务 #${task.taskId}`, kind: 'leaf' }]
     }
     const moduleKey = typeof params.module === 'string' ? params.module : ''
     if (!moduleKey) return [root]
@@ -121,7 +126,7 @@ export function buildCrumbs(route: CrumbRouteLike, names: CrumbNames): CrumbSegm
     const info = scenarioId === 'new' ? null : names.scenario(scenarioId)
     const pid = info?.projectId ?? (scenarioId === 'new' ? num(route.query.projectId) : null)
     const root = rootOf(pid, names)
-    const lib = moduleSeg(pid, 'scenarios', '/scenarios/mine')
+    const lib = moduleSeg(pid, 'scenarios')
     const entity: CrumbSegment = scenarioId === 'new'
       ? { label: '新建场景', kind: 'mid' }
       : { label: info?.name || scenarioId, to: `/scenarios/${scenarioId}/detail`, kind: 'entity' }
@@ -140,16 +145,17 @@ export function buildCrumbs(route: CrumbRouteLike, names: CrumbNames): CrumbSegm
   }
 
   // ── 套件族(管理 / 编排)────────────────────────────────────────
+  // :id 段与路由表同口径(数字 id,或新建画布的别名 new);其余路径不属套件族
   const suiteMatch = match('/suites/:id', path) ?? match('/suites/:id/compose', path)
-  if (suiteMatch) {
+  if (suiteMatch && (suiteMatch.id === 'new' || num(suiteMatch.id) != null)) {
     const id = num(suiteMatch.id)
     const info = id == null ? null : names.suite(id)
     const root = rootOf(info?.projectId ?? null, names)
     const entity: CrumbSegment = {
       label: info?.name || `套件 #${suiteMatch.id}`, to: `/suites/${suiteMatch.id}`, kind: 'entity',
     }
-    if (path.endsWith('/compose')) return [root, moduleSeg(info?.projectId ?? null, 'suites', '/suites'), entity, { label: '编排', kind: 'leaf' }]
-    return [root, moduleSeg(info?.projectId ?? null, 'suites', '/suites'), { ...entity, kind: 'leaf', to: undefined }]
+    if (path.endsWith('/compose')) return [root, moduleSeg(info?.projectId ?? null, 'suites'), entity, { label: '编排', kind: 'leaf' }]
+    return [root, moduleSeg(info?.projectId ?? null, 'suites'), { ...entity, kind: 'leaf', to: undefined }]
   }
 
   // ── 全局页:工作台 / 页面( / 实体 / 子页)───────────────────────

@@ -11,6 +11,7 @@
  */
 import { computed, reactive, ref } from 'vue'
 import { getActivity, type ActivityEventIn } from '@/api/activity'
+import { privateSpaceModuleUrl } from '@/api/projects'
 import { executionStatusText } from '@/utils/executionStatus'
 import { executionUrl, scenarioDetailUrl } from '@/utils/links'
 
@@ -62,8 +63,14 @@ export const INTEGRATION_PAUSE_LABELS: Record<string, string> = {
   resource_not_allowed: '超出令牌范围',
 }
 
+/** 已删除对象没有详情页,行的深链回它所属的列表页(按 kind 分)。 */
+interface ListFallback {
+  scenario: string
+  suite: string
+}
+
 /** 服务端事件 → 展示行(文案与深链是前端职责,数据面不再拼装)。 */
-function toTimelineEvent(e: ActivityEventIn): TimelineEvent {
+function toTimelineEvent(e: ActivityEventIn, list: ListFallback): TimelineEvent {
   if (e.kind === 'execution') {
     return {
       key: `exec-${e.executionId}`, kind: 'execution', at: e.at,
@@ -136,7 +143,7 @@ function toTimelineEvent(e: ActivityEventIn): TimelineEvent {
       key: `suite-${e.suiteId}-${e.at}`, kind: 'suite', at: e.at,
       title,
       to: e.suiteId != null && e.action !== 'suite.deleted'
-        ? `/suites/${e.suiteId}` : '/suites',
+        ? `/suites/${e.suiteId}` : list.suite,
     }
   }
   if (e.kind === 'scenario') {
@@ -157,7 +164,7 @@ function toTimelineEvent(e: ActivityEventIn): TimelineEvent {
       title = d.source === 'import' ? `导入场景 ${name}` : `创建场景 ${name}`
     } else if (e.action === 'scenario.deleted') {
       title = `删除场景 ${name}${d.by ? `(由 ${d.by})` : ''}`
-      to = '/scenarios/mine'   // 详情页已 404,深链回列表
+      to = list.scenario   // 详情页已 404,深链回列表
     } else if (e.action === 'scenario.published') {
       title = `发布场景 ${name}${d.via ? '(随套件连带公开)' : ''}${d.by ? `(由 ${d.by})` : ''}`
     } else if (e.action === 'scenario.unpublished') {
@@ -282,7 +289,18 @@ export function useActivityTimeline() {
     sources.integ = (report?.sources.integrations ?? false) !== false
     sources.inb = (report?.sources.inbound ?? false) !== false
 
-    pooled.value = (report?.events ?? []).map(toTimelineEvent)
+    // 已删除对象回列表:对象已不在,归属未知 —— 落默认私有空间的对应模块页
+    // (池子里没有这类事件就不必解析;解析不到回落项目列表)
+    const events = report?.events ?? []
+    const list: ListFallback = { scenario: '/projects', suite: '/projects' }
+    if (events.some((e) => e.kind === 'scenario' && e.action === 'scenario.deleted')) {
+      list.scenario = await privateSpaceModuleUrl('scenarios')
+    }
+    if (events.some((e) => e.kind === 'suite'
+      && (e.action === 'suite.deleted' || e.suiteId == null))) {
+      list.suite = await privateSpaceModuleUrl('suites')
+    }
+    pooled.value = events.map((e) => toTimelineEvent(e, list))
 
     // 全源失败 = 真的读不到;有任一源成功而结果为空 = 真没活动,走空态
     status.value = degraded.value && !pooled.value.length ? 'error' : 'ready'

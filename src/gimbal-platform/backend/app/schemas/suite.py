@@ -69,7 +69,8 @@ class SuiteMembersOrderIn(BaseModel):
 class SuiteCapabilities(BaseModel):
     """套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
     (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍
-    各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。"""
+    各自把关;False 的格前端隐藏入口。``copy`` 只说源侧,目标项目由目标侧
+    的创建门另判。"""
 
     edit: bool
     run: bool

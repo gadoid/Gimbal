@@ -48,16 +48,23 @@ async def test_import_lands_in_path_project(client, plate_mock: PlateMock):  # n
     hit = r.json()["items"][0]
     assert hit["meta"]["scenarioId"] == "sc-pimp-1"
     assert hit["capabilities"]["edit"] is True
-    # 全局面保持:缺省落导入人默认私有空间(R3 的并存面,退役另起切片)
-    r = await client.post("/api/scenarios/import", headers=adm, json={
-        "bundle": _bundle("sc-pimp-2"), "mappings": _MAPPINGS})
-    assert r.status_code == 201, r.text
+    # 路径写明默认私有空间 → 落该空间(落库目标只来自路径)
     from .helpers import default_space_id
 
     uid = (await client.get("/api/auth/me", headers=adm)).json()["user"]["id"]
     async with db_module.SessionLocal() as db:
         space = await default_space_id(db, uid)
+    r = await _import(client, space, adm, "sc-pimp-2")
+    assert r.status_code == 201, r.text
     assert await _landed_project("sc-pimp-2") == space
+    # 全局 /api/scenarios/import(/precheck) 不再注册:404 = 无此路由;
+    # 405 = 被 /scenarios/{scenario_id} 接住但方法不匹配
+    r = await client.post("/api/scenarios/import", headers=adm, json={
+        "bundle": _bundle("sc-pimp-retired"), "mappings": _MAPPINGS})
+    assert r.status_code in (404, 405), r.text
+    r = await client.post("/api/scenarios/import/precheck", headers=adm,
+                          json={"bundle": _bundle("sc-pimp-retired")})
+    assert r.status_code in (404, 405), r.text
 
 
 async def test_import_gates_three_kinds_and_lifecycle(client, plate_mock: PlateMock):  # noqa: F811

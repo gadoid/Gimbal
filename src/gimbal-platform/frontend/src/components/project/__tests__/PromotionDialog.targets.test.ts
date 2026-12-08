@@ -94,12 +94,41 @@ describe('PromotionDialog — 目标列表只收协作项目(门控③)', () => 
     authState.projects = FULL.slice(0, 3)
     const w = await mountDialog()
     const select = w.find('[data-testid="promo-project"]')
-    expect(select.text()).toContain('没有可加入的项目')
+    expect(select.text()).toContain('没有可引入的项目')
     expect((select.element as HTMLSelectElement).value).toBe('')
     expect(w.find('[data-testid="promo-error"]').text())
-      .toContain('你还不是任何项目的成员')
+      .toContain('你还不是任何协作项目的成员')
     expect(analyzePromotion).not.toHaveBeenCalled()
     expect(w.find('[data-testid="promo-submit"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('固定目标模式(项目侧「从我的空间引入…」):锁定目标项目、自动分析、提交直打该项目', async () => {
+    const w = mount(PromotionDialog, {
+      props: {
+        open: false, kind: 'suite' as const,
+        sourceId: '12', sourceName: '冒烟套件',
+        targetProjectId: 9, targetProjectName: '风控项目',
+      },
+      global: { plugins: [createPinia()] },
+    })
+    await w.setProps({ open: true })
+    await flushPromises()
+
+    const select = w.find('[data-testid="promo-project"]')
+    expect((select.element as HTMLSelectElement).disabled).toBe(true)
+    expect(select.text()).toContain('风控项目')
+    expect(analyzePromotion).toHaveBeenCalledWith(9, { kind: 'suite', sourceId: '12' })
+
+    await w.find('[data-testid="promo-submit"]').trigger('click')
+    await flushPromises()
+    expect(createPromotion).toHaveBeenCalledWith(9, { kind: 'suite', sourceId: '12' })
+
+    // 关掉再换源重开:同样触发重新分析(修旧版 watch(projectId) 同目标不重跑)
+    await w.setProps({ open: false })
+    await w.setProps({ open: true, sourceId: '15', sourceName: '回归套件' })
+    await flushPromises()
+    expect(analyzePromotion).toHaveBeenLastCalledWith(9, { kind: 'suite', sourceId: '15' })
     w.unmount()
   })
 })

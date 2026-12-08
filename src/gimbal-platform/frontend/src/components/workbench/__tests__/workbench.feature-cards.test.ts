@@ -29,6 +29,12 @@ vi.mock('@/api/executions', () => ({
 vi.mock('@/api/activity', () => ({ getActivity: vi.fn().mockResolvedValue({
   events: [], sources: { executions: true, scenarios: true, adaptations: true },
 }) }))
+// 卡头深链解析公共项目 / 默认私有空间(运行时数据):同样不能打真网络
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects'),
+  publicProjectModuleUrl: vi.fn().mockResolvedValue('/projects'),
+}))
 vi.mock('@/api/scenario-composer', () => ({ listScenarios: vi.fn() }))
 vi.mock('@/api/suites', () => ({
   listSuites: vi.fn().mockResolvedValue(

@@ -19,7 +19,7 @@
     <!-- ═══════ Top action bar (sticky) ═══════ -->
     <header class="topbar">
       <div class="topbar-inner">
-        <button class="back-btn" @click="$router.push('/scenarios')" title="返回场景库">
+        <button class="back-btn" @click="goScenarioList" title="返回场景库">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M19 12H5M12 19l-7-7 7-7"/>
           </svg>
@@ -28,7 +28,7 @@
           <!-- C 组去重:收拢模式下统一面包屑由顶栏(Topbar)
                承载,页面级 crumb 与之逐字重复 —— 收拢态隐藏,保留标题。 -->
           <div v-if="chromeMode !== 'collapsed'" class="crumb">
-            <span @click="$router.push('/scenarios')">场景库</span>
+            <span @click="goScenarioList">场景库</span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg>
             <span class="scenario-id">{{ meta.name || definition.scenarioId }}</span>
           </div>
@@ -325,7 +325,9 @@ import { seedScenarioName } from '@/composables/useScenarioName'
 import { confirmAction, promptAction } from '@/utils/confirmAction'
 import { lintDraft } from '@/utils/draft-lint'
 import * as api from '@/api/scenario-composer'
-import { getDefaultPrivateSpaceId, getProjectContext } from '@/api/projects'
+import {
+  getDefaultPrivateSpaceId, getProjectContext, privateSpaceModuleUrl,
+} from '@/api/projects'
 import { scenarioCaps } from '@/utils/rowActions'
 import { ApiError } from '@/api/http'
 import type {
@@ -1352,6 +1354,12 @@ async function onDuplicate() {
   }
 }
 
+/** 「返回场景库」的落点:默认私有空间的 scenarios 模块页(运行时解析,
+ *  解析不到回落项目列表)。 */
+async function goScenarioList(): Promise<void> {
+  await router.push(await privateSpaceModuleUrl('scenarios'))
+}
+
 async function onDelete() {
   if (!scenario.value) return
   const ok = await confirmAction(
@@ -1363,7 +1371,7 @@ async function onDelete() {
   try {
     await store.removeScenario(scenario.value.meta.scenarioId)
     toast.success('已删除')
-    router.push('/scenarios')
+    await goScenarioList()
   } catch (e) {
     showError('删除', undefined, (e as Error).message)
   }

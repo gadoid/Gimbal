@@ -1,7 +1,7 @@
 <!-- 三类项目共用的场景列表；数据、筛选、复制均以 projectId 为边界。
      行操作「⋯」菜单与方案展开的门控全部来自后端下发的行级能力位
      (capabilities):组件只消费,不自行拼 kind / visibility / projectId 的
-     授权判断 —— 文案差异(创建副本 / 复制到我的)只看 kind。 -->
+     授权判断 —— kind 只影响外显文案与方案面板的凭证来源选择。 -->
 <template>
   <div class="list-frame__fill">
     <div class="slib-toolbar">
@@ -53,6 +53,16 @@
         title="导入「导出 JSON」产物(可执行形态,同一文件既可执行也可导入)"
         @click="importFileInput?.click()"
       >导入场景</button>
+      <!-- 项目侧的引入入口:从我自己的私有空间挑一个场景引入本项目(与私有
+           空间行菜单的「引入到项目…」同一条流程,这里项目是主动方) -->
+      <button
+        v-if="canPromote"
+        type="button"
+        class="slib-import"
+        data-testid="prj-scen-import-space"
+        title="从我的空间挑一个场景引入本项目:无冲突直接复制,有冲突转项目管理员审批"
+        @click="importSpaceOpen = true"
+      >从我的空间引入…</button>
       <input
         ref="importFileInput"
         type="file"
@@ -226,15 +236,42 @@
       :scenarios="selectedScenarios"
       @added="onAddedToSuite"
     />
-    <!-- 分享(仅副本模式;后端行属主单判,能力位 share 已对齐) -->
+    <!-- 分享(仅副本模式;私有空间的行,后端行属主单判,能力位 share 已对齐) -->
     <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
-    <!-- 加入项目(析出分析 → 直通复制 / 冲突转审批;仅私有空间) -->
+    <!-- 引入到项目:私有空间里的场景 → 目标在弹窗里选;项目侧的「从我的空间
+         引入…」→ 目标固定为当前项目 -->
     <PromotionDialog
       :open="!!promoTarget"
       kind="scenario"
       :source-id="promoTarget?.id ?? ''"
       :source-name="promoTarget?.name ?? ''"
-      @close="promoTarget = null"
+      :target-project-id="promoFixed ? projectId : undefined"
+      :target-project-name="promoFixed ? projectName : undefined"
+      @close="closePromotion"
+      @done="load"
+    />
+    <ImportFromSpaceDialog
+      :open="importSpaceOpen"
+      kind="scenario"
+      @close="importSpaceOpen = false"
+      @select="onImportFromSpace"
+    />
+    <!-- 复制:选目标项目(候选 = 我有创建权的项目;本项目 / 我的空间 / 其它) -->
+    <CopyTargetDialog
+      :open="copyOpen"
+      kind="scenario"
+      :source-name="copyTarget?.name ?? ''"
+      :source-project-id="projectId"
+      @close="copyOpen = false"
+      @confirm="copyRow"
+    />
+    <!-- 转移维护者(公共库的行) -->
+    <TransferMaintenanceDialog
+      :open="transferOpen"
+      resource="scenarios"
+      :resource-id="transferTarget?.id ?? ''"
+      :resource-name="transferTarget?.name ?? ''"
+      @close="transferOpen = false"
       @done="load"
     />
   </div>
@@ -251,8 +288,6 @@ import {
 import { listProjectSuites, type SuiteSummary } from '@/api/suites'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
 import { convertDraftToExecutable, schemeToOverlay } from '@/stores/scenario-draft'
-import { getDefaultPrivateSpaceId } from '@/api/projects'
-import { useAuthStore } from '@/stores/auth'
 import { composerUrl, scenarioDetailUrl, scenarioSchemesUrl } from '@/utils/links'
 import { FollowCapError } from '@/composables/useFollowLayout'
 import { shortDateTime } from '@/utils/datetime'
@@ -274,6 +309,9 @@ import ImportScenarioDialog from '@/components/ImportScenarioDialog.vue'
 import AddToSuiteDialog from '@/components/suites/AddToSuiteDialog.vue'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
 import PromotionDialog from '@/components/project/PromotionDialog.vue'
+import ImportFromSpaceDialog from '@/components/project/ImportFromSpaceDialog.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
+import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import ScenarioSchemeStrip from '@/components/project/ScenarioSchemeStrip.vue'
 import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
@@ -281,13 +319,17 @@ import type { ScenarioListItem } from '@/types/scenario-composer'
 
 const props = withDefaults(defineProps<{
   projectId: number
+  /** 项目名:项目侧引入时 PromotionDialog 显示固定目标 */
+  projectName?: string
   /** 能否在本项目新建 / 导入场景、批量加入场景集(容器级动作 = 表 C
    *  content.create,父级按项目 context 传入;缺位 = 只读) */
   canCreate?: boolean
-  /** 只影响文案(创建副本 / 复制到我的)与协作项目的凭证来源选择;
-   *  授权判断一律来自行级能力位 */
+  /** 能否从我的私有空间引入场景(表 C promotion.request,且目标须是协作项目;
+   *  父级按项目 context 传入;缺位 = 不出入口) */
+  canPromote?: boolean
+  /** 只影响外显文案与协作项目的凭证来源选择;授权判断一律来自行级能力位 */
   kind?: ProjectKind
-}>(), { canCreate: false, kind: 'private' })
+}>(), { projectName: '', canCreate: false, canPromote: false, kind: 'private' })
 
 const router = useRouter()
 const scenStore = useScenarioComposerStore()
@@ -467,7 +509,6 @@ function rowMenu(row: ScenarioListItem) {
     ? loaded.map((sc) => ({ key: sc.schemeId, label: sc.name }))
     : null
   return scenarioRowActions(row.capabilities, {
-    kind: props.kind,
     hasPublicCopy: row.hasPublicCopy === true,
     schemes: { loading: schemesLoadingId.value === row.meta.scenarioId, items: schemes ?? [] },
   })
@@ -487,12 +528,12 @@ function onMenuSelect(row: ScenarioListItem, key: string, childKey?: string): vo
       if (sc) void exportByScheme(row, sc)
       return
     }
-    case 'copy': return void copyRow(row)
-    case 'copyInProject': return void copyRow(row, props.projectId)
+    case 'copy': return openCopy(row)
     case 'share': return openShare(row)
     case 'promote': return openPromotion(row)
     case 'publish': return void publish(row)
     case 'unpublish': return void unpublish(row)
+    case 'transfer': return openTransfer(row)
     case 'delete': return void removeRow(row)
     case 'rename': return void renameScenario(row)
   }
@@ -513,25 +554,29 @@ async function runVerify(row: ScenarioListItem): Promise<void> {
   }
 }
 
-/** 复制(D5:源 = 路径项目,目标显式指定):私有空间「创建副本」= 同一空间;
- *  协作 / 公共「复制到我的」= 我的默认私有空间;「在本项目复制」= 路径项目。 */
-async function copyRow(row: ScenarioListItem, target?: number): Promise<void> {
+// ── 复制(目标由 CopyTargetDialog 选:本项目 / 我的空间 / 其它我有创建权的
+//    项目;候选按目标项目的 content.create 列出,落库端点终裁)───────────
+const copyOpen = ref(false)
+const copyTarget = ref<{ id: string; name: string } | null>(null)
+
+function openCopy(row: ScenarioListItem): void {
+  copyTarget.value = { id: row.meta.scenarioId, name: row.meta.name || row.meta.scenarioId }
+  copyOpen.value = true
+}
+
+/** 弹窗 confirm:源 = 路径项目,目标 = 选定的项目;``name`` 空 = 沿用默认命名。 */
+async function copyRow(targetProjectId: number, name: string | null): Promise<void> {
+  const t = copyTarget.value
+  copyOpen.value = false
+  if (!t) return
   try {
-    const to = target ?? (props.kind === 'private'
-      ? props.projectId
-      : await defaultSpaceOfCurrentUser())
     const saved = await scenStore.copyProjectScenario(
-      props.projectId, row.meta.scenarioId, to)
+      props.projectId, t.id, targetProjectId, name ?? undefined)
     toast.success(`已创建副本：${saved.meta.name || saved.meta.scenarioId}`)
+    if (targetProjectId === props.projectId) await load()
   } catch (e) {
     showError('复制', undefined, (e as Error).message)
   }
-}
-
-async function defaultSpaceOfCurrentUser(): Promise<number> {
-  const me = useAuthStore().currentUser?.id
-  if (me == null) throw new Error('未登录')
-  return getDefaultPrivateSpaceId()
 }
 
 // ── 导出(可执行形态;方案子菜单 = 方案绑定物化进导出文件)────────
@@ -579,7 +624,7 @@ async function renameScenario(row: ScenarioListItem): Promise<void> {
   }
 }
 
-// ── 分享 / 加入项目 ──────────────────────────────────────────────
+// ── 分享 / 引入到项目 / 转移维护者 ──────────────────────────────
 const shareOpen = ref(false)
 const shareTarget = ref<{
   type: 'scenario' | 'suite'; id: string; name: string
@@ -595,8 +640,33 @@ function openShare(row: ScenarioListItem): void {
 }
 
 const promoTarget = ref<{ id: string; name: string } | null>(null)
+/** 引入的目标是否固定为当前项目(项目侧的「从我的空间引入…」);行菜单的
+ *  「引入到项目…」不固定,目标在弹窗里选。 */
+const promoFixed = ref(false)
+const importSpaceOpen = ref(false)
+
 function openPromotion(row: ScenarioListItem): void {
+  promoFixed.value = false
   promoTarget.value = { id: row.meta.scenarioId, name: row.meta.name || row.meta.scenarioId }
+}
+
+function closePromotion(): void {
+  promoTarget.value = null
+  promoFixed.value = false
+}
+
+/** 项目侧引入:选定私有空间里的场景后,交给 PromotionDialog(目标 = 本项目)。 */
+function onImportFromSpace(sourceId: string, sourceName: string): void {
+  promoFixed.value = true
+  promoTarget.value = { id: sourceId, name: sourceName }
+}
+
+const transferOpen = ref(false)
+const transferTarget = ref<{ id: string; name: string } | null>(null)
+
+function openTransfer(row: ScenarioListItem): void {
+  transferTarget.value = { id: row.meta.scenarioId, name: row.meta.name || row.meta.scenarioId }
+  transferOpen.value = true
 }
 
 // ── 发布 / 下架 / 删除 ───────────────────────────────────────────

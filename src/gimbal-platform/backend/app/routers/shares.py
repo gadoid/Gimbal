@@ -1,10 +1,16 @@
-"""分享(副本)— 仅复制模式(引用分享退场,ADR-0003 #20)。
+"""分享(副本)— 仅复制模式(引用分享退场,ADR-0003 #20);只对私有空间的
+对象成立。
 
 对象级权限(§9 沿用):
 - 发起分享 = **属主**(admin 不可代他人分享,§8.1);
 - copy = 场景走 copy_scenario(与 handoff 同一深拷贝,跨属主剥内置
   凭证与敏感列)、suite 走单事务深拷贝(成员逐个复制 + forked_from
   三件套,mode_config 重映射)。
+
+协作项目的内容不单独分享(类型开关 ``share`` 的 normal 列关闭,API 同拒):
+副本落进接收人的私有空间后就脱离了项目的授权与生命周期 —— 要给谁用,
+把 TA 加为项目成员。拒绝排在读权之后:看不见的行仍是 404,不以 422 泄露
+存在性。
 
 引用模式(share_refs)退场(ADR-0003 #20):存量引用经
 scripts/retire_share_refs.py 一次性转为被分享人私有副本,迁移 0049
@@ -21,6 +27,7 @@ from typing import Annotated
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..models.composer_scenario import ComposerScenario
+from ..models.project import Project
 from ..models.suite import Suite
 from ..models.user import User
 from ..schemas.share import ShareCopyOut, ShareCreateIn
@@ -32,6 +39,20 @@ from ._ownership import can, is_row_owner
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 router = APIRouter(prefix="/shares", tags=["shares"])
+
+#: 协作项目的对象不开放分享(资源约束,与主体无关;类型开关 ``share`` 的
+#: normal 列关闭,API 同拒)。
+_PROJECT_SHARE_FORBIDDEN = HTTPException(422, {
+    "code": "normal_project_share_forbidden",
+    "message": "协作项目的内容不单独分享 —— 项目成员即可使用;"
+               "要让同事使用,请把 TA 加为项目成员"})
+
+
+async def _reject_project_row(db, row) -> None:
+    """协作项目的源不开放分享(读权已判过之后再调)。"""
+    proj = await db.get(Project, row.project_id) if row.project_id else None
+    if proj is not None and proj.kind == Project.KIND_NORMAL:
+        raise _PROJECT_SHARE_FORBIDDEN
 
 
 async def _load_grantee(db, grantee_id: int, sharer_id: int) -> User:
@@ -75,6 +96,7 @@ async def create_share(
         # 对行已不可见,404 与不存在同形状(行级位 share = 可读 ∧ 属主)
         if not await can(db, user, "scenario", "read", row):
             raise HTTPException(404, "scenario_not_found")
+        await _reject_project_row(db, row)
         target = await _load_grantee(db, body.granteeUserId, user.id)
         resolved, _ = await scenario_store.resolve_name_conflict(
             db, target.id, row.name or row.scenario_id)
@@ -109,6 +131,7 @@ async def create_share(
     # A1: 同场景分支 —— 读权先于草稿态判定(不可见恒 404,不以 409 泄露状态)
     if not await can(db, user, "suite", "read", suite):
         raise HTTPException(404, "suite_not_found")
+    await _reject_project_row(db, suite)
     if (suite.mode_config or {}).get("draft"):
         raise HTTPException(409, {
             "code": "suite_is_draft",

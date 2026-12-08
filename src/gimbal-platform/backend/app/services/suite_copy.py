@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..models.composer_scenario import ComposerScenario
+from ..models.project import Project
 from ..models.suite import Suite, SuiteMember
 from ..models.user import User
 from . import scenario_store
@@ -77,12 +78,41 @@ def remap_config_references(
     return cfg
 
 
+async def _resolve_name_in_project(
+    db: AsyncSession, project_id: int, desired_name: str,
+) -> str:
+    """目标项目域内的重名软校验(与场景的项目作用域复制同一作用域):项目
+    内已有同名就加计数后缀,否则原样。name 上限 64(ScenarioMeta.name
+    max_length),拼后缀前先截断基名;现状无 name 唯一约束,这是软校验。"""
+    base = desired_name[:64]
+    names = {
+        n for (n,) in await db.execute(select(
+            ComposerScenario.name).where(
+            ComposerScenario.project_id == project_id))
+    }
+    if base not in names:
+        return base
+    n = 2
+    while True:
+        suffix = f" ({n})"
+        cand = base[:64 - len(suffix)] + suffix
+        if cand not in names:
+            return cand
+        n += 1
+
+
 async def deep_copy_suite(
     db: AsyncSession, suite: Suite, target: User, sharer_disp: str,
+    *, target_project: Project | None = None,
 ) -> dict:
     """suite 单事务深拷贝:本体 + 成员(带 role)全部复制到接收人名下,
     编排配置随副本 id 重映射;每个副本写 forked_from 三件套;任何一步
-    失败整体回滚。返回 {suiteId, name, count, mode}。"""
+    失败整体回滚。返回 {suiteId, name, count, mode}。
+
+    ``target_project`` = 副本落的项目,由调用方先过该项目的创建门
+    (``zone.ensure_can_create_in_project``,与场景复制同一口径);缺省 =
+    接收人的默认私有空间。显式指定时成员场景的重名软校验按目标项目域
+    (:func:`_resolve_name_in_project`),缺省沿用接收人名下(owner 域)。"""
     members = (await db.execute(
         select(SuiteMember).where(SuiteMember.suite_id == suite.id)
         .order_by(SuiteMember.sort))).scalars().all()
@@ -91,9 +121,11 @@ async def deep_copy_suite(
             "code": "suite_empty",
             "message": "suite 没有成员,无可拷贝内容"})
 
-    # UPC M2:接收人的私有区 = 其默认私有空间(真实容器归属)
-    from .project_space import get_default_private_project
-    target_project = await get_default_private_project(db, target.id)
+    explicit_target = target_project is not None
+    if target_project is None:
+        # UPC M2:接收人的私有区 = 其默认私有空间(真实容器归属)
+        from .project_space import get_default_private_project
+        target_project = await get_default_private_project(db, target.id)
     if target_project is None:
         raise HTTPException(404, {
             "code": "default_space_missing",
@@ -146,12 +178,18 @@ async def deep_copy_suite(
         ).scalar_one_or_none()
         if src is None:
             continue               # 瞬态:拷贝窗口内被删 → 跳过(引用随后摘除)
-        resolved, _ = await scenario_store.resolve_name_conflict(
-            db, target.id, src.name or src.scenario_id)
+        desired = src.name or src.scenario_id
+        if explicit_target:
+            resolved = await _resolve_name_in_project(
+                db, target_project.id, desired)
+        else:
+            resolved = (await scenario_store.resolve_name_conflict(
+                db, target.id, desired))[0]
         out = await scenario_store.copy_scenario(
             db, src.scenario_id,
             new_owner=target.display_name or target.username,
             new_owner_id=target.id, new_name=resolved,
+            project_id=target_project.id,
             activity_kind="scenario.share_copy",
             activity_detail={"viaSuite": suite.id},
             origin_id=src.scenario_id,

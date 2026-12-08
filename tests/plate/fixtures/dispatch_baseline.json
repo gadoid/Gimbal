@@ -141,7 +141,6 @@
   "platform.scenarios.post_by_scenario_id_run_schemes",
   "platform.scenarios.post_by_scenario_id_star",
   "platform.scenarios.post_by_scenario_id_unpublish",
-  "platform.scenarios.post_import",
   "platform.scenarios.post_preview_plate",
   "platform.scenarios.post_root",
   "platform.scenarios.put_by_scenario_id",
@@ -868,7 +867,6 @@
   "platform.scenarios.post_by_scenario_id_run_schemes": {},
   "platform.scenarios.post_by_scenario_id_star": {},
   "platform.scenarios.post_by_scenario_id_unpublish": {},
-  "platform.scenarios.post_import": {},
   "platform.scenarios.post_preview_plate": {},
   "platform.scenarios.post_root": {},
   "platform.scenarios.put_by_scenario_id": {},
@@ -1647,7 +1645,6 @@
   "platform.scenarios.post_by_scenario_id_run_schemes": {},
   "platform.scenarios.post_by_scenario_id_star": {},
   "platform.scenarios.post_by_scenario_id_unpublish": {},
-  "platform.scenarios.post_import": {},
   "platform.scenarios.post_preview_plate": {},
   "platform.scenarios.post_root": {},
   "platform.scenarios.put_by_scenario_id": {},
@@ -4390,25 +4387,6 @@
       "auth": "none",
       "method": "POST",
       "path": "/api/scenarios/{scenario_id}/unpublish",
-      "timeout": 30.0,
-      "headers": {},
-      "service": "fin"
-     },
-     "request": {
-      "kind": "request",
-      "body": {}
-     },
-     "strategy": []
-    },
-    {
-     "kind": "step",
-     "description": "ab:platform.scenarios.post_import",
-     "call": {
-      "kind": "call",
-      "protocol": "http",
-      "auth": "none",
-      "method": "POST",
-      "path": "/api/scenarios/import",
       "timeout": 30.0,
       "headers": {},
       "service": "fin"

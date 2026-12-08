@@ -179,7 +179,7 @@
 
     <div v-else-if="!loading" class="notice fatal">
       场景不存在或无权查看。
-      <button class="linklike" @click="router.push('/scenarios')">返回场景库</button>
+      <button class="linklike" @click="goScenarioList">返回场景库</button>
     </div>
     <!-- P2:分享弹窗(引用/副本;现有引用可撤销) -->
     <ShareDialog v-model:open="shareOpen" :resource="shareResource" />
@@ -193,6 +193,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
 import { getScenario } from '@/api/scenario-composer'
 import { suitesOfScenario, type SuiteLookupItem } from '@/api/suites'
+import { privateSpaceModuleUrl } from '@/api/projects'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
 import { showError } from '@/utils/errorFallback'
 import { composerUrl, scenarioSchemesUrl, scenarioAssertionsUrl } from '@/utils/links'
@@ -215,6 +216,12 @@ const shareResource = computed(() => ({
   id: scenarioId,
   name: scenario.value?.meta?.name || scenarioId,
 }))
+
+/** 「返回场景库」(场景不存在或无权查看时)的落点:默认私有空间的 scenarios
+ *  模块页(运行时解析,解析不到回落项目列表)。 */
+async function goScenarioList(): Promise<void> {
+  await router.push(await privateSpaceModuleUrl('scenarios'))
+}
 
 // 详情按 id 直拉单条(store 退位:不再有全量列表可 scenarioById,
 // 也不再有「store 空就全量 fetch」的兜底 —— PG迁移方案 §4.3)。

@@ -48,22 +48,25 @@
       </div>
       <div v-else class="card-empty">
         <p>还没有执行记录 — 从场景编排发起第一次执行</p>
-        <router-link to="/scenarios" class="cta">去场景库 →</router-link>
+        <router-link :to="scenariosTo" class="cta">去场景库 →</router-link>
       </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useCardSize } from './registry'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { listExecutions, type ExecutionListItem, type ExecutionStatus } from '@/api/executions'
+import { privateSpaceModuleUrl } from '@/api/projects'
 import { executionStatusText } from '@/utils/executionStatus'
 import { executionUrl } from '@/utils/links'
 import { relTime } from '@/utils/datetime'
 
 const size = useCardSize()
+/** 空态「去场景库 →」的目标:默认私有空间的 scenarios 模块页(运行时解析) */
+const scenariosTo = ref('/projects')
 
 const state = reactive<{ rows: ExecutionListItem[]; error: boolean }>({ rows: [], error: false })
 
@@ -79,6 +82,7 @@ const runningCount = computed(() => state.rows.filter((r) => r.status === 'runni
 const wbT = (suffix: string) => `wb-card-recent-executions-${suffix}`
 
 onMounted(async () => {
+  void privateSpaceModuleUrl('scenarios').then((to) => { scenariosTo.value = to })
   try {
     const res = await listExecutions({ limit: limit.value })
     state.rows = res.items

@@ -84,7 +84,8 @@ def has_capability(user: Any, cap: str) -> bool:
 #   contributor 对象所属普通项目的可写角色(项目管理员 ∨ 项目成员;
 #             M2b Q1:项目用户只读 + 执行,不命中)—— 写 / 删
 #   padmin    对象所属普通项目的项目管理员
-#   maintainer 公共项目对象的 owner_id(公共项目写权跟维护者走)
+#   maintainer 公共项目对象的 owner_id(发布 / 删除 / 转移 / 下架跟维护者走;
+#             就地写不开 —— 公共副本由原件重新发布来更新)
 #   public_reader 对象在公共项目(全员可读)
 #   public_admin  对象在公共项目 ∧ ops.write(Admin+ 的公共治理,
 #             取代 W3 的 steward:下架公共对象,R6 不变)
@@ -97,7 +98,8 @@ def has_capability(user: Any, cap: str) -> bool:
 # 角色不在表 B 出现:角色差由表 A 表达。表 B 变更必须同步
 # tests/authz_expected.yaml 的 table_b 段(人工审定快照,R7)。
 # publish 的 maintainer:重新发布 = 维护者更新公共副本,放行避免
-# 无谓 403。
+# 无谓 403。write 不含 maintainer:公共副本不就地改(方案、数据集、
+# 场景集编排随父场景同形),维护者改原件后重新发布。
 
 # contributor 谓词的角色集(M2b Q1;成员角色字面量只在模型常量)
 _CONTRIBUTOR_ROLES = ProjectMember.WRITER_ROLES
@@ -107,7 +109,7 @@ TABLE_B: dict[str, dict[str, frozenset[str]]] = {
         "read":      frozenset({"owner", "member", "public_reader"}),
         "copy":      frozenset({"owner", "member", "public_reader"}),
         "run":       frozenset({"owner", "member"}),  # 公共不可执行
-        "write":     frozenset({"owner", "contributor", "maintainer"}),
+        "write":     frozenset({"owner", "contributor"}),
         "delete":    frozenset({"owner", "contributor", "maintainer",
                                 "public_admin"}),
         "publish":   frozenset({"owner", "padmin", "maintainer"}),
@@ -119,7 +121,7 @@ TABLE_B: dict[str, dict[str, frozenset[str]]] = {
     "suite": {
         "read":      frozenset({"owner", "member", "public_reader"}),
         "run":       frozenset({"owner", "member"}),
-        "write":     frozenset({"owner", "contributor", "maintainer"}),
+        "write":     frozenset({"owner", "contributor"}),
         "delete":    frozenset({"owner", "contributor", "maintainer",
                                 "public_admin"}),
         "publish":   frozenset({"owner", "padmin", "maintainer"}),
@@ -131,11 +133,11 @@ TABLE_B: dict[str, dict[str, frozenset[str]]] = {
     # 这里的登记与父场景动词同形,矩阵只测 write)
     "data_set": {
         "read":      frozenset({"owner", "member", "public_reader"}),
-        "write":     frozenset({"owner", "contributor", "maintainer"}),
+        "write":     frozenset({"owner", "contributor"}),
     },
     "run_scheme": {
         "read":      frozenset({"owner", "member", "public_reader"}),
-        "write":     frozenset({"owner", "contributor", "maintainer"}),
+        "write":     frozenset({"owner", "contributor"}),
     },
     # W9-2 语义换轴 + UPC 切片 7 勘误(计划 §切片 7;M2 修订):谓词
     # 对齐场景/套件 —— Normal 项目成员可读(read 补 member)、可写角色

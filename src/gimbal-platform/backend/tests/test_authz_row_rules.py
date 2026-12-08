@@ -65,10 +65,11 @@ def _tup(value):
 
 
 def test_row_rules_cover_exactly_the_type_switch_bits():
-    """场景 13 位、场景集 9 位(方案 §3.6);逐位登记开关的类型与
+    """场景 12 位、场景集 9 位(方案 §3.6;复制只有源侧一位,「在本项目复制」
+    已并入);逐位登记开关的类型与
     ``ROW_FEATURES`` 的键逐一对应,整类随模块的类型与 ``ROW_TYPE_SWITCH``
     的键逐一对应 —— 多一位、少一位、多一类、少一类都红。"""
-    assert [len(R.ROW_RULES["scenario"]), len(R.ROW_RULES["suite"])] == [13, 9]
+    assert [len(R.ROW_RULES["scenario"]), len(R.ROW_RULES["suite"])] == [12, 9]
     assert not (set(ROW_FEATURES) & set(ROW_TYPE_SWITCH)), "一个类型两种开关"
     assert set(R.ROW_RULES) == set(ROW_FEATURES) | set(ROW_TYPE_SWITCH)
     for obj_type in ROW_FEATURES:

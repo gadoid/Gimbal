@@ -4,9 +4,10 @@
 403 / 404 鉴权类错误**(抓「位说开、端点关」的假入口)。只测 True 格发现
 不了误隐藏,所以反向也钉,且分三类、不把所有 False 等同端点拒绝:
 
-* **授权拒绝**:位 False 且端点明确 403 / 404(如只读成员保存、非属主分享);
+* **授权拒绝**:位 False 且端点明确 403 / 404(如只读成员保存、他人行分享、
+  协作项目里自己的行分享、维护者就地改公共副本);
 * **产品隐藏**:位 False(类型开关)但端点放行(如协作项目原件下架、维护者
-  就地编辑公共副本)—— 前端不渲染,授权未收紧;
+  删除公共副本)—— 前端不渲染,授权未收紧;
 * **资源约束**:授权为真,对象态不满足(空套件 fork / 草稿发布 409、成员
   未发布的套件发布 422、无原件公共行下架 409)。
 
@@ -157,7 +158,7 @@ async def test_normal_writer_cells_publish_separates_admin(client):
         got = await _caps(client, h, pid, sid)
         _check(got, expected)
         assert got["hasPublicCopy"] is False
-        # edit / copyInProject / copy(到我的)/ delete
+        # edit / copy(目标 = 本项目,以及到我的)/ delete
         draft = (await client.get(f"/api/scenarios/{sid}/draft",
                                   headers=h)).json()
         assert (await client.put(f"/api/scenarios/{sid}", headers=h,
@@ -178,6 +179,26 @@ async def test_normal_writer_cells_publish_separates_admin(client):
         r = await client.post(f"/api/projects/{pid}/promotions", headers=h,
                               json={"kind": "scenario", "sourceId": sid})
         assert r.status_code in (403, 422), r.text
+
+    # 自己的行:share 位仍是 False(协作项目不开放分享),端点同拒 —— 不泄露
+    # 给「位假端点放行」;拒绝码与文案指路「加为项目成员」
+    maker = await role_headers(client, "rc_nw_o2", role="user")
+    pid2 = await mk_normal_project("sc-rc-nw2", {"rc_nw_o2": "member"})
+    await _mk_sc(client, pid2, maker, "sc-rc-nw2-mine")
+    assert (await _caps(client, maker, pid2, "sc-rc-nw2-mine"))["share"] is False
+    r = await client.post("/api/shares", headers=maker, json={
+        "resourceType": "scenario", "resourceId": "sc-rc-nw2-mine",
+        "granteeUserId": await _uid(client, reader)})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "normal_project_share_forbidden"
+    sid2 = await _mk_suite(client, pid2, maker, "sc-rc-nw2-suite")
+    assert (await _suite_list_caps(client, maker, pid2,
+                                   sid2))["share"] is False
+    r = await client.post("/api/shares", headers=maker, json={
+        "resourceType": "suite", "resourceId": str(sid2),
+        "granteeUserId": await _uid(client, reader)})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "normal_project_share_forbidden"
 
     # 发布:项目管理员 True → 200;开发者 False → 403(表 B publish = padmin)
     assert (await client.post("/api/scenarios/sc-rc-nw-a2/publish",
@@ -319,10 +340,11 @@ async def test_archived_project_freezes_delete_publish_until_restored(client):
     r = await client.post(f"/api/projects/{pid}/archive", headers=padm)
     assert r.status_code == 200, r.text
 
-    # 非属主成员:冻结后剩余查看 / 导出 / 复制(share 只属行属主)
+    # 非属主成员:冻结后剩余查看 / 导出 / 复制
     _check(await _caps(client, mem, pid, "sc-rc-ar-src"),
-           {**EXPECTED["scenario"]["archived_writer"], "share": False})
-    assert (await _caps(client, owner, pid, "sc-rc-ar-src"))["share"] is True
+           EXPECTED["scenario"]["archived_writer"])
+    # 属主本人:share 位也是 False(协作项目不开放分享,与归档无关)
+    assert (await _caps(client, owner, pid, "sc-rc-ar-src"))["share"] is False
     d = (await client.get(f"/api/suites/{sid}", headers=mem)).json()
     assert d["capabilities"] == EXPECTED["suite"]["archived_writer"]
     # 明确拒绝(表 B 归档冻结:write / delete / publish)
@@ -564,24 +586,59 @@ async def test_unpublish_takes_the_publish_right_on_originals(client):
                         "sc-rc-d3-n"))["unpublish"] is False
 
 
-async def test_product_hidden_cells_endpoint_still_allows(client):
-    """产品隐藏:能力位 False(类型开关),端点按表 B 放行。前端不渲染,
-    授权未收紧(收紧需改表 B,另议)。只剩一格:维护者就地编辑 / 删除公共
-    副本(原「协作项目原件的 unpublish 位」那一格随 D3 对齐,见上一个用例)。"""
+async def test_public_copy_is_not_edited_in_place(client):
+    """授权拒绝:公共副本不就地改 —— 维护者(= 发布者)的 edit 位 False(类型
+    开关),写端点同样拒绝(表 B write 不含维护者)。方案与数据集的写闸是
+    父场景的 write,随之同拒;场景集的改名、成员编排、整表编排走同一道
+    写闸。公共副本由原件重新发布来更新。此前这一格是「位假端点放行」。"""
     owner = await role_headers(client, "rc_ph_o", role="user")
     space = await _space(client, owner)
     await _mk_sc(client, space, owner, "sc-rc-ph-p")
-    # 维护者就地编辑 / 删除公共副本:位 False(公共只读),端点放行
+    psid = await _mk_suite(client, space, owner, "sc-rc-ph-suite",
+                           member_sids=["sc-rc-ph-p"])
     assert (await client.post("/api/scenarios/sc-rc-ph-p/publish",
                               headers=owner)).status_code == 200
-    caps = await _caps(client, owner, await _pub_pid(client, owner),
-                       "sc-rc-ph-p-public")
+    assert (await client.post(f"/api/suites/{psid}/publish",
+                              headers=owner)).status_code == 200
+    pub = await _pub_pid(client, owner)
+    copy = "sc-rc-ph-p-public"
+    caps = await _caps(client, owner, pub, copy)
     assert caps["edit"] is False and caps["delete"] is False
-    draft = (await client.get("/api/scenarios/sc-rc-ph-p-public/draft",
+    draft = (await client.get(f"/api/scenarios/{copy}/draft",
                               headers=owner)).json()
-    assert (await client.put("/api/scenarios/sc-rc-ph-p-public", headers=owner,
+    r = await client.put(f"/api/scenarios/{copy}", headers=owner, json=draft)
+    assert r.status_code in AUTHZ_REJECTED, r.text
+    # 场景集:改名与成员编排同拒
+    pub_sid = (await client.get(f"/api/projects/{pub}/suites", headers=owner)
+               ).json()["items"][0]["suiteId"]
+    r = await client.patch(f"/api/suites/{pub_sid}", headers=owner,
+                           json={"name": "rc-ph-renamed"})
+    assert r.status_code in AUTHZ_REJECTED, r.text
+    r = await client.post(f"/api/suites/{pub_sid}/members", headers=owner,
+                          json={"scenarioIds": [copy]})
+    assert r.status_code in AUTHZ_REJECTED, r.text
+    # 原件那一侧不受影响:维护者照常改原件、重新发布
+    draft = (await client.get("/api/scenarios/sc-rc-ph-p/draft",
+                              headers=owner)).json()
+    assert (await client.put("/api/scenarios/sc-rc-ph-p", headers=owner,
                              json=draft)).status_code == 200
-    assert (await client.delete("/api/scenarios/sc-rc-ph-p-public",
+    assert (await client.post("/api/scenarios/sc-rc-ph-p/publish",
+                              headers=owner)).status_code == 200
+
+
+async def test_public_copy_delete_by_maintainer_still_allows(client):
+    """产品隐藏(剩下的一格):维护者删除公共副本 —— 位 False(公共库只读,
+    菜单给的是「下架公共版」),端点按表 B delete 放行,与下架同效;无原件
+    的存量公共行只有这一条移除路径。"""
+    owner = await role_headers(client, "rc_ph_d", role="user")
+    space = await _space(client, owner)
+    await _mk_sc(client, space, owner, "sc-rc-ph-d")
+    assert (await client.post("/api/scenarios/sc-rc-ph-d/publish",
+                              headers=owner)).status_code == 200
+    caps = await _caps(client, owner, await _pub_pid(client, owner),
+                       "sc-rc-ph-d-public")
+    assert caps["delete"] is False
+    assert (await client.delete("/api/scenarios/sc-rc-ph-d-public",
                                 headers=owner)).status_code == 204
 
 

@@ -88,8 +88,9 @@ async def _require_run_async(db, user: CurrentUser, suite: Suite) -> None:
 async def _require_write(db, user: CurrentUser, suite: Suite, *,
                     verb: str = "write") -> None:
     """写闸(表 B suite.{write,delete,publish},S1.2 区感知):读判
-    先行(不可见 → 404);可读但无权 → 403。表 B = owner ∨ member ∨
-    maintainer(publish = owner ∨ padmin ∨ maintainer)。"""
+    先行(不可见 → 404);可读但无权 → 403。write = owner ∨ contributor;
+    delete / publish 另含 maintainer(公共副本不就地改,维护者改原件后
+    重新发布)。"""
     from ._ownership import can
 
     if not await can(db, user, "suite", "read", suite):
@@ -507,19 +508,28 @@ async def delete_suite(
     return Response(status_code=204)
 
 
+class SuiteForkIn(BaseModel):
+    """复制目标:缺省 = 接收人的默认私有空间。"""
+    targetProjectId: int | None = Field(default=None, ge=1)
+
+
 @router.post("/{suite_id}/fork", status_code=201)
 async def fork_suite(
     user: CurrentUser, db: DbSession, suite_id: int,
+    body: SuiteForkIn | None = None,
 ) -> dict:
-    """深拷贝为自己名下的私有 Suite,含编排配置重映射(约束 8)。
+    """深拷贝为自己名下的 Suite,含编排配置重映射(约束 8)。
     读闸即复制闸:任意可读主体均可 —— 私有空间所有者「⋯ 复制」自复制、
     协作项目成员与公共读者「复制到我的」,与场景复制
-    (``POST /projects/{id}/scenarios/{sid}/copy``)同一口径。副本落接收人
-    默认私有空间,成员场景随副本归接收人(跨属主剥离内置凭证);他人
-    私有 Suite 不可见,过不了读闸 → 404。被引用者的「转为副本」走既有
-    POST /shares/{id}/fork。空套件 409 ``suite_empty``。"""
+    (``POST /projects/{id}/scenarios/{sid}/copy``)同一口径。目标 =
+    ``targetProjectId``,过目标项目的创建门(``content.create``:私有空间
+    须属主、协作项目须可写角色、公共项目 422、归档 409),缺省落接收人
+    默认私有空间;成员场景随副本落同一个目标项目并归接收人(跨属主剥离
+    内置凭证)。他人私有 Suite 不可见,过不了读闸 → 404。被引用者的
+    「转为副本」走既有 POST /shares/{id}/fork。空套件 409 ``suite_empty``。"""
     from ..services import audit as audit_svc
     from ..services.suite_copy import deep_copy_suite, suite_owner_display
+    from ..services.zone import ProjectCreateDenied, ensure_can_create_in_project
     from ..services.zone import public_project_id as _ppid_fork
 
     suite = await _load_suite(db, suite_id)
@@ -528,8 +538,18 @@ async def fork_suite(
     from ._ownership import is_row_owner
 
     is_owner = is_row_owner(user, suite)
+    target_project = None
+    target_id = body.targetProjectId if body is not None else None
+    if target_id is not None:
+        try:
+            target_project = await ensure_can_create_in_project(
+                db, user.id, target_id)
+        except ProjectCreateDenied as e:
+            raise HTTPException(
+                e.status, {"code": e.code, "message": e.message}) from None
     out = await deep_copy_suite(
-        db, suite, user, await suite_owner_display(db, suite))
+        db, suite, user, await suite_owner_display(db, suite),
+        target_project=target_project)
     await audit_svc.record(
         db, actor_id=user.id,
         actor_name=user.display_name or user.username,
@@ -538,7 +558,9 @@ async def fork_suite(
                 else "suite.project_fork"),
         resource_type="suite", resource_id=str(suite.id),
         resource_name=suite.name,
-        detail={"copyId": out["suiteId"], "name": out["name"]})
+        detail={"copyId": out["suiteId"], "name": out["name"],
+                **({"targetProjectId": target_id} if target_id is not None
+                   else {})})
     return {"suiteId": out["suiteId"], "suiteName": out["name"],
             "memberCount": out["count"], "mode": out["mode"]}
 

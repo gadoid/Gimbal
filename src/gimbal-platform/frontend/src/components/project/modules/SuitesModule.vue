@@ -30,6 +30,11 @@
       </div>
       <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-suite-new"
               @click="newSuiteInProject">新建场景集</button>
+      <!-- 项目侧的引入入口:从我自己的私有空间挑一个场景集引入本项目(与
+           私有空间行菜单的「引入到项目…」同一条流程,这里项目是主动方) -->
+      <button v-if="canPromote" type="button" class="slib-import" data-testid="prj-suite-import-space"
+              title="从我的空间挑一个场景集引入本项目:无冲突直接复制,有冲突转项目管理员审批"
+              @click="importSpaceOpen = true">从我的空间引入…</button>
     </div>
     <!-- 列表体:固定骨架的滑轨体,卡片网格在其中滚动;加载 / 失败 / 空态同在其中 -->
     <ListBody :reset-key="page">
@@ -74,7 +79,7 @@
                     @click="openPreflight(s)"
             >▶ 执行</button>
             <button v-if="capsOf(s).copy && !capsOf(s).run" type="button" class="view-btn"
-                    :data-testid="`prj-suite-copy-${s.suiteId}`" @click="forkToMine(s)"
+                    :data-testid="`prj-suite-copy-${s.suiteId}`" @click="openCopy(s)"
             >{{ copyLabel }}</button>
             <button type="button" class="view-btn" :data-testid="`prj-suite-view-${s.suiteId}`"
                     @click="openSuite(s)">查看</button>
@@ -113,12 +118,40 @@
       @locate="preflightOpen = false"
     />
     <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
+    <!-- 引入到项目:私有空间里的套件 → 目标在弹窗里选;项目侧的「从我的空间
+         引入…」→ 目标固定为当前项目 -->
     <PromotionDialog
       :open="!!promoTarget"
       kind="suite"
       :source-id="promoTarget?.id ?? ''"
       :source-name="promoTarget?.name ?? ''"
-      @close="promoTarget = null"
+      :target-project-id="promoFixed ? projectId : undefined"
+      :target-project-name="promoFixed ? context.name : undefined"
+      @close="closePromotion"
+      @done="reload"
+    />
+    <ImportFromSpaceDialog
+      :open="importSpaceOpen"
+      kind="suite"
+      @close="importSpaceOpen = false"
+      @select="onImportFromSpace"
+    />
+    <!-- 复制:选目标项目(候选 = 我有创建权的项目) -->
+    <CopyTargetDialog
+      :open="copyOpen"
+      kind="suite"
+      :source-name="copyTarget?.name ?? ''"
+      :source-project-id="projectId"
+      @close="copyOpen = false"
+      @confirm="onCopyConfirm"
+    />
+    <!-- 转移维护者(公共库的行) -->
+    <TransferMaintenanceDialog
+      :open="transferOpen"
+      resource="suites"
+      :resource-id="transferTarget?.id ?? ''"
+      :resource-name="transferTarget?.name ?? ''"
+      @close="transferOpen = false"
       @done="reload"
     />
   </div>
@@ -141,6 +174,9 @@ import RowActionsMenu from '@/components/RowActionsMenu.vue'
 import SuiteRunPreflight from '@/components/suites/SuiteRunPreflight.vue'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
 import PromotionDialog from '@/components/project/PromotionDialog.vue'
+import ImportFromSpaceDialog from '@/components/project/ImportFromSpaceDialog.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
+import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import type { ProjectContext } from '@/api/projects'
 
 
@@ -150,11 +186,17 @@ const router = useRouter()
 const isPublic = computed(() => props.context.kind === 'public')
 const projectId = computed(() => props.context.id)
 /** 「新建场景集」= 容器级创建(落在本项目;表 C content.create,与后端创建门
- *  同键;授权体系切片 1g 前读旧键 project.content.write)。行上的动作一律
- *  读行级能力位。 */
+ *  同键)。行上的动作一律读行级能力位。 */
 const canCreate = computed(() =>
   props.context.effectivePermissions['content.create'] === true)
-/** 只影响文案(创建副本 / 复制到我的);授权判断一律来自行级能力位 */
+/** 「从我的空间引入…」:把私有空间里的套件引入本项目。资格 = 目标项目的
+ *  promotion.request(表 C:协作项目的可写角色;端点同一道门),目标只能是
+ *  协作项目,所以公共库与私有空间不出入口。 */
+const canPromote = computed(() =>
+  props.context.kind === 'normal'
+  && props.context.effectivePermissions['promotion.request'] === true)
+/** 只影响外显快捷按钮的文案(创建副本 / 复制到我的);授权判断一律来自
+ *  行级能力位 */
 const kind = computed<ProjectKind>(() =>
   props.context.kind === 'private' || props.context.kind === 'public'
     ? props.context.kind : 'normal')
@@ -165,7 +207,7 @@ const capsOf = (s: SuiteSummary) => suiteCaps(s.capabilities)
 function groupsOf(s: SuiteSummary) {
   const c = capsOf(s)
   const copyExternal = c.copy && !c.run
-  return suiteRowActions(s.capabilities, { kind: kind.value, hasPublicCopy: s.hasPublicCopy === true, isDraft: s.isDraft })
+  return suiteRowActions(s.capabilities, { hasPublicCopy: s.hasPublicCopy === true, isDraft: s.isDraft })
     .map((g) => ({ ...g, items: g.items.filter((i) => !(copyExternal && i.key === 'copy')) }))
     .filter((g) => g.items.length > 0)
 }
@@ -189,8 +231,31 @@ function latestRunTone(s: SuiteSummary): string {
 
 const {
   preflightOpen, preflightId, running, shareOpen, shareTarget, promoTarget,
-  openPreflight, forkToMine, onPreflightRun, onMenuSelect: runAction,
+  copyOpen, copyTarget, openCopy, copyTo, transferOpen, transferTarget,
+  openPreflight, onPreflightRun, onMenuSelect: runAction,
 } = useSuiteActions({ onMutated: () => void reload() })
+
+/** 引入的目标是否固定为当前项目(项目侧的「从我的空间引入…」);行菜单的
+ *  「引入到项目…」不固定,目标在弹窗里选。 */
+const importSpaceOpen = ref(false)
+const promoFixed = ref(false)
+
+function closePromotion(): void {
+  promoTarget.value = null
+  promoFixed.value = false
+}
+
+/** 项目侧引入:选定私有空间里的套件后,交给 PromotionDialog(目标 = 本项目)。 */
+function onImportFromSpace(sourceId: string, sourceName: string): void {
+  promoFixed.value = true
+  promoTarget.value = { id: sourceId, name: sourceName }
+}
+
+async function onCopyConfirm(targetProjectId: number): Promise<void> {
+  const s = copyTarget.value
+  copyOpen.value = false
+  if (s) await copyTo(s, targetProjectId)
+}
 
 async function onMenuSelect(s: SuiteSummary, key: string): Promise<void> {
   if (key === 'detail') return openSuite(s)
@@ -337,6 +402,20 @@ onMounted(() => { void reload() })
   border: 1px solid var(--sl-line);
 }
 .view-btn:hover { border-color: var(--sl-accent); color: var(--sl-accent); }
+/* 「从我的空间引入…」入口(蓝系,与场景列表的导入入口同一观感) */
+.slib-import {
+  flex: none;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.4375rem 0.75rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  color: var(--sl-accent);
+  background: rgb(var(--proof-rgb-primary) / 8%);
+  border: 1px solid rgb(var(--proof-rgb-primary) / 40%);
+  white-space: nowrap;
+}
+.slib-import:hover { background: rgb(var(--proof-rgb-primary) / 16%); }
 
 .empty { color: var(--sl-ink-3); margin: 0; }
 /* 公共说明行贴在工具条上方,留头区行距(滑轨体内的空态不吃这条) */

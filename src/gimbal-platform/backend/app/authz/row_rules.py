@@ -195,10 +195,11 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "run":            RowRule("execute", table_b("run")),
         "export":         RowRule("project.read", _READ),
         "exportByScheme": RowRule("project.read", _READ),
+        # 复制的源侧只看 copy;目标侧另算目标项目(创建门),不设
+        # 「在本项目复制」位 —— 候选目标由目标项目的 content.create 列出
         "copy":           RowRule("project.read", table_b("copy")),
-        "copyInProject":  RowRule("content.write",
-                                  both(table_b("copy"), table_b("write"))),
-        # 分享:任何成员都直接命中 project.read,但仍须是行属主本人
+        # 分享:私有空间属主直接命中 project.read,但仍须是行属主本人;
+        # 协作项目由类型开关关闭(内容随项目授权)
         "share":          RowRule("project.read",
                                   both(_READ, fact("row_owner"))),
         "promote":        RowRule("promotion.request", _READ),

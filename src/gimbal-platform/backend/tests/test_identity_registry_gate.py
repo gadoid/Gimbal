@@ -34,7 +34,7 @@ from app.models.composer_scenario import ComposerScenario
 from app.models.auth_account import AuthAccount
 from app.models.service_identity import ServiceIdentity
 
-from .helpers import make_draft, role_headers
+from .helpers import http_default_space_id, make_draft, role_headers
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 from .test_scenario_import_pipeline import _bundle, _mock_faces, _seed_env
 
@@ -252,8 +252,9 @@ async def test_import_audit_warns(client, plate_mock, monkeypatch):
     monkeypatch.setattr(settings, "REGISTRY_ONLY_IDENTITIES", "audit")
     _mock_faces(plate_mock)
     h = await role_headers(client, "gate-imp-admin1", role="admin")
+    pid = await http_default_space_id(client, h)
     await _seed_env()
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": _bundle(sid="sc-gate-imp-audit"),
         "mappings": [{"serviceKey": "fin-service-qa", "decision": "create"}],
     })
@@ -269,8 +270,9 @@ async def test_import_enforce_rejects_and_rolls_back(
     monkeypatch.setattr(settings, "REGISTRY_ONLY_IDENTITIES", "enforce")
     _mock_faces(plate_mock)
     h = await role_headers(client, "gate-imp-admin2", role="admin")
+    pid = await http_default_space_id(client, h)
     await _seed_env()
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": _bundle(sid="sc-gate-imp-enf"),
         "mappings": [{"serviceKey": "fin-service-qa", "decision": "create"}],
     })

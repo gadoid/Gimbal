@@ -313,22 +313,22 @@ const SCEN = {
 const ROW_CAPS = {
   privateOwner: {
     edit: true, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: true, promote: true, publish: true,
+    copy: true, share: true, promote: true, publish: true,
     unpublish: false, transfer: false, delete: true,
   },
   normalUser: {
     edit: false, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
   archivedWriter: {
     edit: false, schemes: true, run: false, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
   publicReader: {
     edit: false, schemes: false, run: false, export: true, exportByScheme: false,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
 }

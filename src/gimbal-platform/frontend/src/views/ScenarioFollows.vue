@@ -72,7 +72,7 @@
             <span class="signal-label">近5次</span>
             <SignalDots :runs="row.trend" :pins="row.trendPins" />
           </div>
-          <router-link class="goto-link" :to="row.isPublic ? '/scenarios/public' : '/scenarios/mine'">↗ 前往场景</router-link>
+          <router-link class="goto-link" :to="row.isPublic ? publicScenariosTo : privateScenariosTo">↗ 前往场景</router-link>
           <DropdownMenu>
             <DropdownMenuTrigger class="more-btn" @click.stop>⋯</DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="sl-menu">
@@ -118,6 +118,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { toast } from '@/utils/toast'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
 import { fetchScenarioSignals, listScenarios } from '@/api/scenario-composer'
+import { privateSpaceModuleUrl, publicProjectModuleUrl } from '@/api/projects'
 import { showError } from '@/utils/errorFallback'
 import { relTime, shortDateTime } from '@/utils/datetime'
 import { scenarioSchemesUrl } from '@/utils/links'
@@ -157,6 +158,10 @@ const overId = ref<string | null>(null)
 // 全量 starredScenarios 可过滤 —— PG迁移方案 §7 M5 的数据源随 M1 提前)。
 const followed = ref<ScenarioListItem[]>([])
 const followLoading = ref(true)
+/** 「前往场景」跳回原列表页:公共 → 公共项目的 scenarios 模块页;我的 → 默认
+ *  私有空间的 scenarios 模块页。两者都是运行时解析,未解析 / 失败回落项目列表。 */
+const publicScenariosTo = ref('/projects')
+const privateScenariosTo = ref('/projects')
 
 const rows = computed<FollowRow[]>(() =>
   followed.value
@@ -184,6 +189,8 @@ const stackedRows = computed(() =>
 )
 
 onMounted(async () => {
+  void publicProjectModuleUrl('scenarios').then((to) => { publicScenariosTo.value = to })
+  void privateSpaceModuleUrl('scenarios').then((to) => { privateScenariosTo.value = to })
   // 取数不等身份(列表先长出来);只有动常驻席存档的那两步要等 ——
   // 抢在 currentUser 到位前 prune/seed,会把状态写到匿名键上,
   // 表现成「刷新后常驻席顺序丢了」。

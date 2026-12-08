@@ -223,6 +223,26 @@ export async function getPublicProjectId(): Promise<number> {
   return hit.id
 }
 
+/** 模块页路径的寻址键(场景 / 场景集两个列表模块)。 */
+export type ListModuleKey = 'scenarios' | 'suites'
+
+/** 「我的」列表页直达地址 = 默认私有空间的 `<module>` 模块页(§4:每用户恰一
+ *  个默认私有空间;没有默认位时取首个私有空间)。可见性与 listMemberProjects
+ *  同源,同样不缓存;一个私有空间都没有、或请求失败,回落项目列表。 */
+export async function privateSpaceModuleUrl(module: ListModuleKey): Promise<string> {
+  const projects = await listMemberProjects().catch(() => [])
+  const space = projects.find((p) => p.kind === 'private' && p.isDefault)
+    ?? projects.find((p) => p.kind === 'private')
+  return space ? `/projects/${space.id}/${module}` : '/projects'
+}
+
+/** 「公共」列表页直达地址 = 公共项目的 `<module>` 模块页(公共项目 id 是运行时
+ *  数据,现取不缓存);没有公共项目、或请求失败,回落项目列表。 */
+export async function publicProjectModuleUrl(module: ListModuleKey): Promise<string> {
+  const pub = (await listProjects().catch(() => [])).find((p) => p.kind === 'public')
+  return pub ? `/projects/${pub.id}/${module}` : '/projects'
+}
+
 /** S7.3 装载状态 = 成员凭证清单(只读不落库):项目场景引用的条目 ×
  * 成员已绑/未绑(门 = 项目成员;公共项目 422)。 */
 export interface SlotStatusMember {

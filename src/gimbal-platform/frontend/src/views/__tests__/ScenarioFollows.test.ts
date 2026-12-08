@@ -67,6 +67,13 @@ vi.mock('@/api/executions', () => ({
     ],
   }),
 }))
+// 「前往场景」的两个落点运行时解析(公共项目 = 1 的场景模块 / 默认私有空间
+// = 5 的场景模块);不桩掉就去摸真 axios
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects/5/scenarios'),
+  publicProjectModuleUrl: vi.fn().mockResolvedValue('/projects/1/scenarios'),
+}))
 
 function followed(id: string): Scenario {
   return {
@@ -204,6 +211,15 @@ describe('ScenarioFollows — 关注页', () => {
   it('无关注 → 空态指出去哪儿关注,而不是「常驻席为空」', async () => {
     const w = await mountPage([])
     expect(w.find('.slib-empty').text()).toContain('还没有关注任何场景')
+    w.unmount()
+  })
+
+  it('「前往场景」直达原列表页:公共 → 公共项目场景模块;我的 → 默认私有空间场景模块', async () => {
+    const pub = { ...followed('f-pub'), visibility: 'public' } as Scenario
+    const w = await mountPage([followed('f-priv'), pub])
+    await flushPromises()
+    expect(w.findAll('.goto-link').map((a) => a.attributes('href')))
+      .toEqual(['/projects/5/scenarios', '/projects/1/scenarios'])
     w.unmount()
   })
 

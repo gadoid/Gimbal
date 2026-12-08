@@ -115,7 +115,9 @@ export interface Scenario {
 
 /** 行级能力位:类型开关 ∧ 表 B 授权谓词 ∧ 行状态,后端单源求值下发
  *  (services/row_caps)。前端只消费、不自行拼 kind / visibility / projectId
- *  判定;资源态禁用(套件空成员 / 草稿)由行字段另判,不进这里。 */
+ *  判定;资源态禁用(套件空成员 / 草稿)由行字段另判,不进这里。
+ *  ``copy`` 只说源侧(这一行能不能复制走);复制到哪个项目由目标项目的
+ *  创建门另判(表 C 的 content.create)。 */
 export interface ScenarioCapabilities {
   edit: boolean
   schemes: boolean
@@ -123,12 +125,10 @@ export interface ScenarioCapabilities {
   export: boolean
   exportByScheme: boolean
   copy: boolean
-  copyInProject: boolean
   share: boolean
   promote: boolean
   publish: boolean
   unpublish: boolean
-  /** 本轮只下发(菜单二期) */
   transfer: boolean
   delete: boolean
 }

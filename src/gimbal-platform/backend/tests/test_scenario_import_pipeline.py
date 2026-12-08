@@ -18,7 +18,11 @@ from app.services import carry_store, scenario_import
 from app.services.scenario_store import definition_from_payload
 from sqlalchemy import select
 
-from .helpers import register_and_login, register_and_login_as
+from .helpers import (
+    http_default_space_id,
+    register_and_login,
+    register_and_login_as,
+)
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
 _SCENARIO_ID = "sc-imp-1"
@@ -83,6 +87,20 @@ async def _stored_definition(sid: str) -> dict:
         return definition_from_payload(row.payload or {})
 
 
+async def _post_precheck(client, headers: dict, payload: dict):
+    pid = await http_default_space_id(client, headers)
+    return await client.post(
+        f"/api/projects/{pid}/scenarios/import/precheck",
+        headers=headers, json=payload)
+
+
+async def _post_import(client, headers: dict, payload: dict):
+    pid = await http_default_space_id(client, headers)
+    return await client.post(
+        f"/api/projects/{pid}/scenarios/import",
+        headers=headers, json=payload)
+
+
 # ── precheck ────────────────────────────────────────────────────────
 
 
@@ -95,8 +113,7 @@ async def test_precheck_analysis_branches(client, plate_mock: PlateMock):
         await db.commit()
 
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _bundle()})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["blocking"] is False
@@ -130,8 +147,7 @@ async def test_precheck_reuse_when_all_matched(client, plate_mock: PlateMock):
             updated_by_id=None, updated_by_name="seed")
         await db.commit()
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _bundle()})
     by_key = {s["serviceKey"]: s for s in r.json()["services"]}
     assert by_key["fin-service"]["suggestion"] == "reuse"
     assert by_key["fin-service"]["fieldsToAlias"] == 3
@@ -140,8 +156,8 @@ async def test_precheck_reuse_when_all_matched(client, plate_mock: PlateMock):
 async def test_precheck_blocking_missing_revision(client, plate_mock: PlateMock):
     _mock_faces(plate_mock)
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _bundle(plate={"fin": "1.0#9"})})
+    r = await _post_precheck(client, bob,
+                             {"bundle": _bundle(plate={"fin": "1.0#9"})})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["blocking"] is True
@@ -151,8 +167,8 @@ async def test_precheck_blocking_missing_revision(client, plate_mock: PlateMock)
 
 async def test_precheck_bad_bundle_422(client, plate_mock: PlateMock):
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": {"scenarioId": "sc-x"}})
+    r = await _post_precheck(client, bob,
+                             {"bundle": {"scenarioId": "sc-x"}})
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "invalid_file"
 
@@ -164,7 +180,7 @@ async def test_land_create_branch(client, plate_mock: PlateMock):
     _mock_faces(plate_mock)
     bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     env_id = await _seed_env()
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _bundle(),
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}],
@@ -223,7 +239,7 @@ async def test_land_map_branch_never_deletes_uncovered(
             updated_by_id=None, updated_by_name="seed")
         await db.commit()
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _bundle(),
         "mappings": [{"serviceKey": "fin-service", "decision": "map"}],
     })
@@ -251,7 +267,7 @@ async def test_land_url_cleared_only_with_base_url(
                                ref_mode="default"))
         await db.commit()
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _bundle(), "mappings": []})
     assert r.status_code == 201, r.text
     defn = await _stored_definition(_SCENARIO_ID)
@@ -265,16 +281,16 @@ async def test_land_id_conflict_and_new_mode(client, plate_mock: PlateMock):
     _mock_faces(plate_mock)
     bob = await register_and_login(client, "admin0", "admin0pass123")
     # 第一次导入落库
-    r1 = await client.post("/api/scenarios/import", headers=bob,
-                           json={"bundle": _bundle(), "mappings": []})
+    r1 = await _post_import(client, bob,
+                            {"bundle": _bundle(), "mappings": []})
     assert r1.status_code == 201, r1.text
     # 同 ID 再导(keep)→ 409 现状语义
-    r2 = await client.post("/api/scenarios/import", headers=bob,
-                           json={"bundle": _bundle(), "mappings": []})
+    r2 = await _post_import(client, bob,
+                            {"bundle": _bundle(), "mappings": []})
     assert r2.status_code == 409
     assert r2.json()["detail"]["code"] == "scenario_id_exists"
     # new 模式:newId 回传(P4/R7)→ 201 且最终 ID = 回传值
-    r3 = await client.post("/api/scenarios/import", headers=bob, json={
+    r3 = await _post_import(client, bob, {
         "bundle": _bundle(), "mappings": [],
         "idMode": "new", "newId": "sc-import-abc123"})
     assert r3.status_code == 201, r3.text
@@ -282,7 +298,7 @@ async def test_land_id_conflict_and_new_mode(client, plate_mock: PlateMock):
     defn = await _stored_definition("sc-import-abc123")
     assert defn["scenarioId"] == "sc-import-abc123"
     # newId 格式非法 → 422
-    r4 = await client.post("/api/scenarios/import", headers=bob, json={
+    r4 = await _post_import(client, bob, {
         "bundle": _bundle(), "mappings": [], "idMode": "new",
         "newId": "Bad_ID"})
     assert r4.status_code == 422
@@ -292,7 +308,7 @@ async def test_land_mapping_stale(client, plate_mock: PlateMock):
     _mock_faces(plate_mock)
     bob = await register_and_login(client, "admin0", "admin0pass123")
     # "映射到已有"但本机不存在该服务 → 落库重算拒绝(mapping_stale)
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _bundle(),
         "mappings": [{"serviceKey": "fin-service-qa", "decision": "map"}]})
     assert r.status_code == 409
@@ -324,12 +340,11 @@ async def test_import_open_to_user_map_reuse(
     await register_and_login(client, "admin0", "admin0pass123")  # 占首注位
     plain = await register_and_login(client, "plainuser", "pw123456")  # role=user
 
-    r = await client.post("/api/scenarios/import/precheck", headers=plain,
-                          json={"bundle": _bundle()})
+    r = await _post_precheck(client, plain, {"bundle": _bundle()})
     assert r.status_code == 200, r.text          # 门已放开(不再是 403)
     assert r.json()["blocking"] is False
 
-    r = await client.post("/api/scenarios/import", headers=plain, json={
+    r = await _post_import(client, plain, {
         "bundle": _bundle(),
         "mappings": [{"serviceKey": "fin-service", "decision": decision}]})
     assert r.status_code == 201, r.text
@@ -346,7 +361,7 @@ async def test_import_user_create_requires_alias_write(
     _mock_faces(plate_mock)
     await register_and_login(client, "admin0", "admin0pass123")
     plain = await register_and_login(client, "plainuser", "pw123456")
-    r = await client.post("/api/scenarios/import", headers=plain, json={
+    r = await _post_import(client, plain, {
         "bundle": _bundle(),
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}]})
@@ -371,7 +386,7 @@ async def test_import_admin_create_still_works(client, plate_mock: PlateMock):
 
     await _seed_env()
     h = await role_headers(client, "imp_admin7", role="admin")
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await _post_import(client, h, {
         "bundle": _bundle(),
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}]})
@@ -449,15 +464,14 @@ async def test_inconsistent_values_never_taken_over__create(
     _multi_faces(plate_mock)
     bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _multi_bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _multi_bundle()})
     by_key = {s["serviceKey"]: s for s in r.json()["services"]}
     qa = by_key["fin-service-qa"]
     assert qa["suggestion"] == "create"
     assert qa["fieldsToAlias"] == 0
     assert qa["inconsistentPaths"] == ["$.remark"]
 
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _multi_bundle(),
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}]})
@@ -491,7 +505,7 @@ async def test_inconsistent_values_never_taken_over__map_and_reuse(
     for decision in ("map", "reuse"):
         sid = f"sc-imp-m-{decision}"
         bundle = _multi_bundle(sid, svc="fin-service")
-        r = await client.post("/api/scenarios/import", headers=bob, json={
+        r = await _post_import(client, bob, {
             "bundle": bundle,
             "mappings": [{"serviceKey": "fin-service",
                           "decision": decision}]})
@@ -506,13 +520,12 @@ async def test_template_literal_mix_kept(client, plate_mock: PlateMock):
     bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     bundle = _multi_bundle(s1_remark="${vars.t}")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": bundle})
+    r = await _post_precheck(client, bob, {"bundle": bundle})
     qa = {s["serviceKey"]: s for s in r.json()["services"]}["fin-service-qa"]
     assert qa["inconsistentPaths"] == ["$.remark"]
     assert qa["fieldsToAlias"] == 0
 
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": bundle,
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}]})
@@ -529,7 +542,7 @@ async def test_consistent_values_cleared_only_from_own_carry_face(
     bob = await register_and_login_as(client, "admin0", "admin0pass123", role="super_admin")
     await _seed_env()
     bundle = _multi_bundle(s1_remark="A")
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": bundle,
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}]})
@@ -562,7 +575,7 @@ async def test_consistent_values_reuse_and_map(client, plate_mock: PlateMock):
     bob = await register_and_login(client, "admin0", "admin0pass123")
     for decision in ("map", "reuse"):
         sid = f"sc-imp-c-{decision}"
-        r = await client.post("/api/scenarios/import", headers=bob, json={
+        r = await _post_import(client, bob, {
             "bundle": _multi_bundle(sid, svc="fin-service", s1_remark="A"),
             "mappings": [{"serviceKey": "fin-service",
                           "decision": decision}]})
@@ -577,8 +590,7 @@ async def test_precheck_inconsistent_listed_for_ui(client, plate_mock: PlateMock
     落库保留的(取值摘要一并给出)。"""
     _multi_faces(plate_mock)
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _multi_bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _multi_bundle()})
     qa = {s["serviceKey"]: s for s in r.json()["services"]}["fin-service-qa"]
     assert qa["inconsistentPaths"] == ["$.remark"]
     assert qa["fieldsKeptLiteral"] == 1   # remark(不一致)
@@ -591,8 +603,7 @@ async def test_precheck_counts_by_decision(client, plate_mock: PlateMock):
     确认界面按当前选择显示。"""
     _mock_faces(plate_mock)   # fin-service 在目录但本机无任何绑定值
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _bundle()})
     fs = {s["serviceKey"]: s for s in r.json()["services"]}["fin-service"]
     assert fs["suggestion"] == "map"
     assert fs["countsByDecision"]["map"] == {
@@ -617,8 +628,7 @@ async def test_bodyless_step_counts_as_unfilled(client, plate_mock: PlateMock):
         "kind": "step", "endpoint": "fin.ep1",
         "call": {"service": "fin-service-qa", "headers": {}},
     }
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": bundle})
+    r = await _post_precheck(client, bob, {"bundle": bundle})
     qa = {s["serviceKey"]: s for s in r.json()["services"]}["fin-service-qa"]
     # remark:步骤 0 = A(字面),步骤 1 = B(不一致),步骤 3 = 无 body
     # (未填)—— 混用判不一致,三种决策都不接管
@@ -682,7 +692,7 @@ async def test_land_alias_name_race_409(client, plate_mock: PlateMock):
     await _seed_env()
     # land 对 alias_names 快照的占用检查挡不住「同一请求内」的两条同名
     # create 映射:首插未提交即撞主键,IntegrityError 须映射 409 而非 500
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _bundle(),
         "mappings": [
             {"serviceKey": "fin-service-qa", "decision": "create",
@@ -719,7 +729,7 @@ async def test_land_rechecks_rewritten_definition(client, plate_mock: PlateMock,
         return await real_convert(definition, *a, **kw)
 
     monkeypatch.setattr(scenario_import.plate_client, "convert", _convert)
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _bundle(), "mappings": []})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "convert_rejected"
@@ -776,8 +786,7 @@ def _mock_reanchor_plate(pm: PlateMock) -> None:
 async def test_precheck_reports_reanchoring(client, plate_mock: PlateMock):
     _mock_reanchor_plate(plate_mock)
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _exec_bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _exec_bundle()})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["blocking"] is False
@@ -802,8 +811,7 @@ async def test_precheck_revision_drift_reports_unresolved(
         "request": {"declarations": []},
     }
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import/precheck", headers=bob,
-                          json={"bundle": _exec_bundle()})
+    r = await _post_precheck(client, bob, {"bundle": _exec_bundle()})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["anchoring"]["anchored"] == []
@@ -820,7 +828,7 @@ async def test_land_stores_reanchored_storage_form(client,
     不锚则 dispatch carry 降级门控会灌服务绑定全表(orderPage ES 400)。"""
     _mock_reanchor_plate(plate_mock)
     bob = await register_and_login(client, "admin0", "admin0pass123")
-    r = await client.post("/api/scenarios/import", headers=bob, json={
+    r = await _post_import(client, bob, {
         "bundle": _exec_bundle(), "mappings": []})
     assert r.status_code == 201, r.text
     defn = await _stored_definition("sc-import-exec")

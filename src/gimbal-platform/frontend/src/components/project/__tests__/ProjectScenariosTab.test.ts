@@ -33,6 +33,7 @@ vi.mock('@/api/scenario-composer', () => {
       scenarioId: id, schemeId: s.schemeId, schemeName: s.name, runOptions: s.options,
     }),
     executeProjectScenario: vi.fn().mockResolvedValue({ runId: 'run-px' }),
+    copyProjectScenario: vi.fn().mockResolvedValue({ meta: { scenarioId: 'sc-copy', name: '副本' } }),
     listDataSets: vi.fn().mockResolvedValue([{ datasetId: 'd1' }]),
     updateScenario: vi.fn(),
   }
@@ -69,37 +70,37 @@ vi.mock('@/api/projects', () => ({ getDefaultPrivateSpaceId: vi.fn().mockResolve
 const CAPS = {
   privateOwner: {
     edit: true, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: true, promote: true, publish: true,
+    copy: true, share: true, promote: true, publish: true,
     unpublish: false, transfer: false, delete: true,
   },
   normalPadmin: {
     edit: true, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: true, share: false, promote: false, publish: true,
+    copy: true, share: false, promote: false, publish: true,
     unpublish: false, transfer: false, delete: true,
   },
   normalMember: {
     edit: true, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: true, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: true,
   },
   normalUser: {
     edit: false, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
   publicReader: {
     edit: false, schemes: false, run: false, export: true, exportByScheme: false,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
   publicMaintainer: {
     edit: false, schemes: false, run: false, export: true, exportByScheme: false,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: true, transfer: true, delete: false,
   },
   archivedWriter: {
     edit: false, schemes: true, run: false, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
 } satisfies Record<string, ScenarioCapabilities>
@@ -121,7 +122,10 @@ function row(
 
 function mountTab(
   rows: ScenarioListItem[] = [],
-  props: { canCreate?: boolean; kind?: 'private' | 'normal' | 'public' } = {},
+  props: {
+    canCreate?: boolean; canPromote?: boolean; projectName?: string
+    kind?: 'private' | 'normal' | 'public'
+  } = {},
 ) {
   vi.mocked(composerApi.listProjectScenarios).mockResolvedValue(
     { items: rows, total: rows.length, page: 1, pageSize: 20 } as never)
@@ -135,7 +139,7 @@ function mountTab(
     ],
   })
   return mount(ProjectScenariosTab, {
-    props: { projectId: 7, canCreate: true, kind: 'private', ...props },
+    props: { projectId: 7, projectName: '订单项目', canCreate: true, kind: 'private', ...props },
     global: {
       plugins: [router],
       stubs: {
@@ -151,7 +155,25 @@ function mountTab(
           template: '<div data-testid="ats-stub" :data-open="String(open)" :data-pid="String(projectId)" />',
         },
         ShareDialog: { template: '<div/>' },
-        PromotionDialog: { template: '<div/>' },
+        PromotionDialog: {
+          props: ['open', 'kind', 'sourceId', 'sourceName', 'targetProjectId', 'targetProjectName'],
+          template: '<div v-if="open" data-testid="promo-stub" :data-source="sourceId" :data-tpid="targetProjectId ?? \'\'" :data-tname="targetProjectName ?? \'\'" />',
+        },
+        ImportFromSpaceDialog: {
+          props: ['open', 'kind'],
+          emits: ['close', 'select'],
+          template: '<button v-if="open" data-testid="import-space-stub" @click="$emit(\'select\', \'sc-mine\', \'私有场景\')" />',
+        },
+        CopyTargetDialog: {
+          props: ['open', 'kind', 'sourceName', 'sourceProjectId'],
+          emits: ['close', 'confirm'],
+          template: '<button v-if="open" data-testid="copy-stub" :data-src="sourceName" @click="$emit(\'confirm\', 12, \'新副本\')" />',
+        },
+        TransferMaintenanceDialog: {
+          props: ['open', 'resource', 'resourceId', 'resourceName'],
+          emits: ['close', 'done'],
+          template: '<div v-if="open" data-testid="transfer-stub" :data-res="resource" :data-rid="resourceId" />',
+        },
         DropdownMenu: { template: '<div><slot /></div>' },
         DropdownMenuTrigger: { template: '<button><slot /></button>' },
         DropdownMenuContent: { template: '<div><slot /></div>' },
@@ -186,11 +208,11 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
 
   it.each([
     ['私有属主', CAPS.privateOwner, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'share', 'promote', 'publish', 'delete']],
-    ['协作 · 项目管理员', CAPS.normalPadmin, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'copyInProject', 'publish', 'delete']],
-    ['协作 · 开发者', CAPS.normalMember, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'copyInProject', 'delete']],
+    ['协作 · 项目管理员', CAPS.normalPadmin, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'publish', 'delete']],
+    ['协作 · 开发者', CAPS.normalMember, ['detail', 'edit', 'rename', 'schemes', 'run', 'export', 'exportByScheme', 'copy', 'delete']],
     ['协作 · 只读成员(edit=false、run=true)', CAPS.normalUser, ['detail', 'schemes', 'run', 'export', 'exportByScheme', 'copy']],
     ['公共 · 读者', CAPS.publicReader, ['detail', 'export', 'copy']],
-    ['公共 · 维护者(下架在、运行 / 编辑不在)', CAPS.publicMaintainer, ['detail', 'export', 'copy', 'unpublish']],
+    ['公共 · 维护者(下架 + 转移在、运行 / 编辑不在)', CAPS.publicMaintainer, ['detail', 'export', 'copy', 'unpublish', 'transfer']],
     ['归档', CAPS.archivedWriter, ['detail', 'schemes', 'export', 'exportByScheme', 'copy']],
   ] as const)('%s', async (_name, caps, expected) => {
     const w = mountTab([row('sc-a', 0, caps)])
@@ -207,13 +229,12 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
     w.unmount()
   })
 
-  it('文案只看 kind:私有「创建副本」、协作「复制到我的」;有公共版 → 更新公共版', async () => {
+  it('文案:复制统一「复制…」;引入「引入到项目…」;有公共版 → 更新公共版', async () => {
     const w = mountTab([row('sc-a', 0, CAPS.normalMember)], { kind: 'normal' })
     await flushPromises()
     await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
     await flushPromises()
-    expect(tid(w, 'copy').text()).toBe('复制到我的')
-    expect(tid(w, 'copyInProject').text()).toBe('在本项目复制')
+    expect(tid(w, 'copy').text()).toBe('复制…')
     w.unmount()
 
     const published = { ...row('sc-b', 0, CAPS.privateOwner), hasPublicCopy: true }
@@ -221,10 +242,55 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
     await flushPromises()
     await w2.find('[data-testid="prj-scen-more-sc-b"]').trigger('click')
     await flushPromises()
-    expect(tid(w2, 'copy', 'sc-b').text()).toBe('创建副本')
+    expect(tid(w2, 'copy', 'sc-b').text()).toBe('复制…')
+    expect(tid(w2, 'promote', 'sc-b').text()).toBe('引入到项目…')
     expect(tid(w2, 'publish', 'sc-b').text()).toBe('更新公共版')
     expect(w2.text()).toContain('已有公共版')
     w2.unmount()
+  })
+
+  it('行菜单「复制…」开选目标弹窗,确认后带目标与名称调 copyProjectScenario;「转移维护者…」开转移弹窗', async () => {
+    vi.mocked(composerApi.copyProjectScenario).mockClear()
+    const w = mountTab([row('sc-a', 0, CAPS.publicMaintainer)], { kind: 'public' })
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
+    await flushPromises()
+    await tid(w, 'copy').trigger('click')
+    await flushPromises()
+    const copyStub = w.find('[data-testid="copy-stub"]')
+    expect(copyStub.exists()).toBe(true)
+    await copyStub.trigger('click')
+    await flushPromises()
+    expect(composerApi.copyProjectScenario).toHaveBeenCalledWith(
+      7, 'sc-a', { targetProjectId: 12, name: '新副本' })
+
+    await tid(w, 'transfer').trigger('click')
+    await flushPromises()
+    const tStub = w.find('[data-testid="transfer-stub"]')
+    expect(tStub.exists()).toBe(true)
+    expect(tStub.attributes('data-res')).toBe('scenarios')
+    expect(tStub.attributes('data-rid')).toBe('sc-a')
+    w.unmount()
+  })
+
+  it('项目侧「从我的空间引入…」:按 canPromote 显示,选定私有源后把当前项目设为固定目标', async () => {
+    const hidden = mountTab([row('sc-a')], { canPromote: false, kind: 'private' })
+    await flushPromises()
+    expect(hidden.find('[data-testid="prj-scen-import-space"]').exists()).toBe(false)
+    hidden.unmount()
+
+    const w = mountTab([row('sc-a')], { canPromote: true, kind: 'normal', projectName: '结算项目' })
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-import-space"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="import-space-stub"]').trigger('click')
+    await flushPromises()
+    const promo = w.find('[data-testid="promo-stub"]')
+    expect(promo.exists()).toBe(true)
+    expect(promo.attributes('data-source')).toBe('sc-mine')
+    expect(promo.attributes('data-tpid')).toBe('7')
+    expect(promo.attributes('data-tname')).toBe('结算项目')
+    w.unmount()
   })
 
   it('执行项走项目 execute 面(数据集全集 + 无 schemeId)', async () => {

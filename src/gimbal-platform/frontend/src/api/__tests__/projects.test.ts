@@ -8,6 +8,7 @@ import {
   listMemberProjects, joinProject, listMyJoinRequests, withdrawJoinRequest,
   listProjectJoinRequests, approveJoinRequest, rejectJoinRequest,
   getProjectSettings, patchProjectSettings,
+  privateSpaceModuleUrl, publicProjectModuleUrl,
   type ProjectCatalogEntry, type ProjectListItem,
 } from '@/api/projects'
 
@@ -81,6 +82,34 @@ describe('api/projects', () => {
     // 没有默认空间 = §4 契约违例,不吞
     mocked.get.mockResolvedValueOnce({ data: [space(55, false)] })
     await expect(getDefaultPrivateSpaceId()).rejects.toThrow('默认私有空间不存在')
+  })
+
+  it('privateSpaceModuleUrl:默认私有空间的模块页;默认位缺失去首个私有空间;没有 / 失败回落项目列表', async () => {
+    const space = (id: number, isDefault: boolean) => (
+      { id, kind: 'private', isDefault, behaviors: {} })
+    mocked.get.mockReset()
+    mocked.get
+      .mockResolvedValueOnce({ data: [space(9, false), space(55, true), { id: 1, kind: 'public', behaviors: {} }] })
+      .mockResolvedValueOnce({ data: [space(8, false), space(9, false)] })
+      .mockResolvedValueOnce({ data: [{ id: 1, kind: 'public', behaviors: {} }] })
+      .mockRejectedValueOnce(new Error('network'))
+    expect(await privateSpaceModuleUrl('scenarios')).toBe('/projects/55/scenarios')
+    expect(await privateSpaceModuleUrl('suites')).toBe('/projects/8/suites')
+    expect(await privateSpaceModuleUrl('scenarios')).toBe('/projects')
+    expect(await privateSpaceModuleUrl('suites')).toBe('/projects')
+    expect(mocked.get).toHaveBeenCalledTimes(4)           // 每次现取,不缓存
+  })
+
+  it('publicProjectModuleUrl:公共项目的模块页;没有公共项目 / 失败回落项目列表', async () => {
+    mocked.get.mockReset()
+    mocked.get
+      .mockResolvedValueOnce({ data: [{ id: 55, kind: 'private', isDefault: true, behaviors: {} }, { id: 1, kind: 'public', behaviors: {} }] })
+      .mockResolvedValueOnce({ data: [] })
+      .mockRejectedValueOnce(new Error('network'))
+    expect(await publicProjectModuleUrl('suites')).toBe('/projects/1/suites')
+    expect(await publicProjectModuleUrl('scenarios')).toBe('/projects')
+    expect(await publicProjectModuleUrl('scenarios')).toBe('/projects')
+    expect(mocked.get).toHaveBeenCalledTimes(3)           // 现取,不缓存
   })
 
   it('成员面:add/patch/remove 路径与载荷', async () => {

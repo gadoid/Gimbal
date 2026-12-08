@@ -230,13 +230,12 @@ import {
 } from '@/api/scenario-import'
 import { useAuthStore } from '@/stores/auth'
 
-/** ``projectId``:项目内导入(目标 = 路径项目,三 kind 创建门在落库端点);
- *  缺省 = 全局面(落导入人默认私有空间)。 */
-const props = withDefaults(defineProps<{
+/** ``projectId``:项目内导入目标项目 id(三 kind 创建门在落库端点)。 */
+const props = defineProps<{
   open: boolean
   bundle: Record<string, unknown> | null
-  projectId?: number | null
-}>(), { projectId: null })
+  projectId: number
+}>()
 const emit = defineEmits<{ close: []; imported: [scenarioId: string] }>()
 
 const auth = useAuthStore()

@@ -25,6 +25,12 @@ vi.mock('@/api/scenario-composer', () => ({
 }))
 vi.mock('@/api/executions', () => ({ listExecutions: vi.fn() }))
 vi.mock('@/api/activity', () => ({ getActivity: vi.fn() }))
+// 卡头深链解析公共项目 / 默认私有空间(运行时数据):同样不能打真网络
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects'),
+  publicProjectModuleUrl: vi.fn().mockResolvedValue('/projects'),
+}))
 vi.mock('@/api/adaptations', () => ({ listBatches: vi.fn() }))
 vi.mock('@/api/constants', () => ({ list: vi.fn().mockResolvedValue([]) }))
 // 新增的 registry 卡(凭证管理 / 服务画像)同样不能打真网络

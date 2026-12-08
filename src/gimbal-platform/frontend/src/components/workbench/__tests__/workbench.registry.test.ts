@@ -25,6 +25,12 @@ vi.mock('@/api/constants', () => ({
   remove: vi.fn(),
 }))
 vi.mock('@/api/auth_sessions', () => ({ list: vi.fn().mockResolvedValue([]), listAll: vi.fn().mockResolvedValue([]) }))
+// 卡头深链解析公共项目 / 默认私有空间(运行时数据):同样不能打真网络
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects'),
+  publicProjectModuleUrl: vi.fn().mockResolvedValue('/projects'),
+}))
 vi.mock('@/utils/catalog-services', () => ({
   loadCatalogServiceRows: vi.fn().mockResolvedValue([]),
   loadCatalogEntries: vi.fn().mockResolvedValue([]),

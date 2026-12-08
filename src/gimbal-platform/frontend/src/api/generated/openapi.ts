@@ -1875,10 +1875,10 @@ export interface Scenario {
 
 // 行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
 // (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,
-// 端点仍各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。
+// 端点仍各自把关;False 的格前端隐藏入口。``copy`` 只说源侧(这一行能不能
+// 复制走),目标项目由目标侧的创建门另判。
 export interface ScenarioCapabilities {
   copy: boolean
-  copyInProject: boolean
   delete: boolean
   edit: boolean
   export: boolean
@@ -2203,7 +2203,8 @@ export interface SubscriptionConfirmation {
 
 // 套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
 // (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍
-// 各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。
+// 各自把关;False 的格前端隐藏入口。``copy`` 只说源侧,目标项目由目标侧
+// 的创建门另判。
 export interface SuiteCapabilities {
   copy: boolean
   delete: boolean
@@ -2250,6 +2251,11 @@ export interface SuiteDetailOut {
   suiteId: number
   updatedAt?: unknown | null
   visibility: unknown
+}
+
+// 复制目标:缺省 = 接收人的默认私有空间。
+export interface SuiteForkIn {
+  targetProjectId?: number | null
 }
 
 // 场景反查所属 suite(GET /api/scenarios/{id}/suites)。

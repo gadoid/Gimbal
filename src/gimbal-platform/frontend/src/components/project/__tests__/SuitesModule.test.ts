@@ -44,15 +44,19 @@ const CAPS = {
     unpublish: false, transfer: false, delete: true,
   },
   normalPadmin: {
-    edit: true, run: true, copy: true, share: true, promote: false, publish: true,
+    edit: true, run: true, copy: true, share: false, promote: false, publish: true,
     unpublish: false, transfer: false, delete: true,
   },
   publicReader: {
     edit: false, run: false, copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
-  archivedOwner: {
-    edit: false, run: false, copy: true, share: true, promote: false, publish: false,
+  publicMaintainer: {
+    edit: false, run: false, copy: true, share: false, promote: false, publish: false,
+    unpublish: true, transfer: true, delete: false,
+  },
+  archivedWriter: {
+    edit: false, run: false, copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
 } satisfies Record<string, SuiteCapabilities>
@@ -69,10 +73,19 @@ function suiteItem(
   }
 }
 
-function ctxOf(kind: 'private' | 'normal' | 'public'): ProjectContext {
+function ctxOf(
+  kind: 'private' | 'normal' | 'public',
+  extraPerms: Record<string, boolean> = {},
+): ProjectContext {
   return {
     id: 5, uid: 'pc-5', kind, name: '项目', isDefault: kind === 'private',
-    status: 'active', effectivePermissions: { 'content.create': kind !== 'public', 'content.write': kind !== 'public' },
+    status: 'active',
+    effectivePermissions: {
+      'content.create': kind !== 'public',
+      'content.write': kind !== 'public',
+      'promotion.request': kind === 'normal',
+      ...extraPerms,
+    },
     capabilities: {}, configuration: { defaultEnvironmentId: null, defaultEnvironmentName: null },
   }
 }
@@ -92,13 +105,31 @@ const stubs = {
     template: '<div v-if="open" data-testid="share-stub">{{ resource?.name }}</div>',
   },
   PromotionDialog: {
-    props: ['open', 'kind', 'sourceId', 'sourceName'],
-    template: '<div v-if="open" data-testid="promo-stub">{{ kind }}:{{ sourceName }}</div>',
+    props: ['open', 'kind', 'sourceId', 'sourceName', 'targetProjectId', 'targetProjectName'],
+    template: '<div v-if="open" data-testid="promo-stub" :data-tpid="targetProjectId ?? \'\'" :data-tname="targetProjectName ?? \'\'">{{ kind }}:{{ sourceName }}</div>',
+  },
+  ImportFromSpaceDialog: {
+    props: ['open', 'kind'],
+    emits: ['close', 'select'],
+    template: '<button v-if="open" data-testid="import-space-stub" @click="$emit(\'select\', \'88\', \'私有套件\')" />',
+  },
+  CopyTargetDialog: {
+    props: ['open', 'kind', 'sourceName', 'sourceProjectId'],
+    emits: ['close', 'confirm'],
+    template: '<button v-if="open" data-testid="copy-stub" :data-src="sourceName" @click="$emit(\'confirm\', 20, null)" />',
+  },
+  TransferMaintenanceDialog: {
+    props: ['open', 'resource', 'resourceId', 'resourceName'],
+    emits: ['close', 'done'],
+    template: '<div v-if="open" data-testid="transfer-stub" :data-res="resource" :data-rid="resourceId" />',
   },
 }
 
 async function mountModule(
-  rows: SuiteSummary[], kind: 'private' | 'normal' | 'public' = 'private') {
+  rows: SuiteSummary[],
+  kind: 'private' | 'normal' | 'public' = 'private',
+  extraPerms: Record<string, boolean> = {},
+) {
   setActivePinia(createPinia())
   vi.mocked(suitesApi.listProjectSuites).mockResolvedValue(
     { items: rows, total: rows.length, page: 1, pageSize: 12 } as never)
@@ -114,7 +145,7 @@ async function mountModule(
   const push = vi.spyOn(router, 'push')
   // attachTo body:预检弹窗 teleport 目标(document 检索,Suites.test 同款惯例)
   const w = mount(SuitesModule, {
-    props: { context: ctxOf(kind) },
+    props: { context: ctxOf(kind, extraPerms) },
     attachTo: document.body,
     global: { plugins: [router], stubs },
   })
@@ -161,21 +192,34 @@ describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
     expect(await menuKeys(pub.w)).toEqual(['detail'])   // 复制已外显,菜单不重复
     pub.w.unmount()
 
-    // 归档项目属主:执行 / 编辑 / 发布冻结,分享与复制保留
-    const arch = await mountModule([suiteItem({}, CAPS.archivedOwner)], 'private')
+    // 公共副本维护者:复制外显,菜单带下架与转移维护者
+    const maint = await mountModule([suiteItem({}, CAPS.publicMaintainer)], 'public')
+    expect(await menuKeys(maint.w)).toEqual(['detail', 'unpublish', 'transfer'])
+    await menuItem(maint.w, 'transfer').trigger('click')
+    await flushPromises()
+    const tStub = maint.w.find('[data-testid="transfer-stub"]')
+    expect(tStub.exists()).toBe(true)
+    expect(tStub.attributes('data-res')).toBe('suites')
+    expect(tStub.attributes('data-rid')).toBe('9')
+    maint.w.unmount()
+
+    // 归档(协作项目):执行 / 编辑 / 发布 / 分享全关,复制保留
+    const arch = await mountModule([suiteItem({}, CAPS.archivedWriter)], 'private')
     expect(arch.w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
     expect(arch.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('创建副本')
-    expect(await menuKeys(arch.w)).toEqual(['detail', 'share'])
+    expect(await menuKeys(arch.w)).toEqual(['detail'])
     arch.w.unmount()
   })
 
-  it('外显复制直接 fork 并进副本;菜单「进入画布编排」跳 compose', async () => {
+  it('外显复制开目标选择弹窗,确认后带目标调 forkPublicSuite 并进副本;菜单「进入画布编排」跳 compose', async () => {
     vi.mocked(suitesApi.forkPublicSuite).mockResolvedValue(
       { suiteId: 12, suiteName: '冒烟集 (副本)', memberCount: 5, mode: 'aggregate' })
     const pub = await mountModule([suiteItem({}, CAPS.publicReader)], 'public')
     await pub.w.find('button[data-testid="prj-suite-copy-9"]').trigger('click')
     await flushPromises()
-    expect(suitesApi.forkPublicSuite).toHaveBeenCalledWith(9)
+    await pub.w.find('[data-testid="copy-stub"]').trigger('click')
+    await flushPromises()
+    expect(suitesApi.forkPublicSuite).toHaveBeenCalledWith(9, 20)
     expect(pub.push).toHaveBeenCalledWith('/suites/12')
     pub.w.unmount()
 
@@ -187,17 +231,41 @@ describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
     own.w.unmount()
   })
 
-  it('草稿:分享 / 发布 / 加入项目在菜单里置灰并说明原因(资源约束不删项)', async () => {
+  it('草稿:分享 / 引入项目 / 发布在菜单里置灰并说明原因(资源约束不删项)', async () => {
     const { w } = await mountModule(
-      [suiteItem({ isDraft: true, memberCount: 0 }, CAPS.normalPadmin)], 'normal')
+      [suiteItem({ isDraft: true, memberCount: 0 }, CAPS.privateOwner)], 'private')
     const keys = await menuKeys(w)
     expect(keys).toContain('share')
+    expect(keys).toContain('promote')
     expect(keys).toContain('publish')
     expect(menuItem(w, 'share').attributes('disabled')).toBe('true')
     expect(menuItem(w, 'share').attributes('title')).toContain('草稿不可分享')
+    expect(menuItem(w, 'promote').attributes('disabled')).toBe('true')
+    expect(menuItem(w, 'promote').attributes('title')).toContain('草稿不可引入项目')
     expect(menuItem(w, 'publish').attributes('disabled')).toBe('true')
     expect(menuItem(w, 'publish').attributes('title')).toContain('草稿不可发布')
     w.unmount()
+  })
+
+  it('项目侧「从我的空间引入…」:仅协作项目且有 promotion.request 时显示,选源后固定目标', async () => {
+    const priv = await mountModule([suiteItem()], 'private')
+    expect(priv.w.find('[data-testid="prj-suite-import-space"]').exists()).toBe(false)
+    priv.w.unmount()
+
+    const ro = await mountModule([suiteItem()], 'normal', { 'promotion.request': false })
+    expect(ro.w.find('[data-testid="prj-suite-import-space"]').exists()).toBe(false)
+    ro.w.unmount()
+
+    const norm = await mountModule([suiteItem()], 'normal')
+    await norm.w.find('[data-testid="prj-suite-import-space"]').trigger('click')
+    await flushPromises()
+    await norm.w.find('[data-testid="import-space-stub"]').trigger('click')
+    await flushPromises()
+    const promo = norm.w.find('[data-testid="promo-stub"]')
+    expect(promo.text()).toBe('suite:私有套件')
+    expect(promo.attributes('data-tpid')).toBe('5')
+    expect(promo.attributes('data-tname')).toBe('项目')
+    norm.w.unmount()
   })
 
   it('能力位缺失(旧回包)= 只读:只剩查看', async () => {

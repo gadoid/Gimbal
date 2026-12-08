@@ -1,22 +1,38 @@
-<!-- PromotionDialog.vue — M2a S7.2「加入项目…」:析出分析 → 无冲突直通
-     复制 / 有冲突提交申请。数据源:auth.projects(我所在的普通项目)。 -->
+<!-- PromotionDialog.vue — 「引入到项目…」:析出分析 → 无冲突直通复制 / 有冲突
+     提交申请。两个入口共用:私有空间行菜单的「引入到项目…」(目标在弹窗里
+     选,数据源 auth.projects 里我所在的协作项目);项目侧的「从我的空间
+     引入…」(目标固定 = 当前项目,项目是主动方)。 -->
 <template>
   <div v-if="open" class="overlay" @click.self="$emit('close')">
     <div class="dialog" data-testid="promo-dialog">
       <header class="d-head">
-        <h3>加入项目</h3>
+        <h3>引入到项目</h3>
         <button type="button" class="x" @click="$emit('close')">✕</button>
       </header>
 
       <p class="hint">
         {{ kind === 'scenario' ? '场景' : '场景集' }} <b>{{ sourceName }}</b>
-        将复制进目标项目(原件保留在私有区,可继续使用)。
+        将复制进目标项目(原件保留在你的私有空间,可继续使用)。
       </p>
 
       <label class="field">目标项目
-        <select v-model="projectId" data-testid="promo-project" :disabled="busy">
+        <select
+          v-if="fixedTarget"
+          data-testid="promo-project"
+          :value="String(targetProjectId)"
+          disabled
+        >
+          <option :value="String(targetProjectId)">{{ targetProjectName }}</option>
+        </select>
+        <select
+          v-else
+          v-model="projectId"
+          data-testid="promo-project"
+          :disabled="busy"
+          @change="analyze"
+        >
           <option v-if="!memberProjects.length" value="" disabled>
-            (没有可加入的项目 —— 须先是项目成员)
+            (没有可引入的项目 —— 须先是协作项目的成员)
           </option>
           <option v-for="p in memberProjects" :key="p.id" :value="String(p.id)">
             {{ p.name }}({{ projectRoleLabel(p.role) }})
@@ -112,6 +128,10 @@ const props = defineProps<{
   kind: 'scenario' | 'suite'
   sourceId: string
   sourceName: string
+  /** 目标固定为这个项目(项目侧的「从我的空间引入…」:项目是主动方);
+   *  不传 = 调用方在弹窗里选协作项目。 */
+  targetProjectId?: number
+  targetProjectName?: string
 }>()
 const emit = defineEmits<{ close: []; done: [] }>()
 
@@ -129,6 +149,8 @@ const analysis = ref<PromotionAnalysis | null>(null)
 const busy = ref(false)
 const error = ref('')
 
+const fixedTarget = computed(() => props.targetProjectId != null)
+
 // 门控③:目标只收协作项目(normal)—— auth.projects 还含公共项目与调用者的
 // 私有空间;私有空间(通常 id 最小)混入后会成默认选中项,analyze 直接 404。
 const memberProjects = computed(() =>
@@ -137,32 +159,50 @@ const memberProjects = computed(() =>
 const submitLabel = computed(() => {
   if (!analysis.value) return '分析…'
   if (analysis.value.blockers.length) return '不可发起'
-  return analysis.value.conflicts.length ? '提交申请' : '立即加入'
+  return analysis.value.conflicts.length ? '提交申请' : '立即引入'
 })
 
-watch(() => props.open, async (open) => {
-  projectId.value = memberProjects.value[0] ? String(memberProjects.value[0].id) : ''
-  analysis.value = null
-  error.value = ''
-  if (open && memberProjects.value.length === 0) {
-    error.value = '你还不是任何项目的成员 —— 请先让项目管理员把你加进项目'
-  }
-})
+function detailMessage(e: unknown): string {
+  return String((e as { response?: { data?: { detail?: { message?: string } } } })
+    ?.response?.data?.detail?.message ?? (e as Error).message ?? e)
+}
 
-watch(projectId, async (pid) => {
+/** 析出分析。每次打开、每次换目标都显式跑一遍(不看 projectId 变没变 ——
+ *  固定目标时它不变);迟到的旧响应不覆盖新结果。 */
+let runSeq = 0
+
+async function analyze(): Promise<void> {
+  const seq = ++runSeq
   analysis.value = null
   error.value = ''
-  if (!pid || !props.open) return
+  const pid = projectId.value
+  if (!props.open || !pid) return
   busy.value = true
   try {
-    analysis.value = await analyzePromotion(Number(pid), {
+    const out = await analyzePromotion(Number(pid), {
       kind: props.kind, sourceId: props.sourceId })
+    if (seq === runSeq) analysis.value = out
   } catch (e) {
-    error.value = String((e as { response?: { data?: { detail?: { message?: string } } } })
-      ?.response?.data?.detail?.message ?? (e as Error).message ?? e)
+    if (seq === runSeq) error.value = detailMessage(e)
   } finally {
-    busy.value = false
+    if (seq === runSeq) busy.value = false
   }
+}
+
+watch(() => props.open, async (open) => {
+  runSeq += 1            // 关闭后迟到的分析结果作废
+  analysis.value = null
+  error.value = ''
+  busy.value = false
+  if (!open) return
+  projectId.value = fixedTarget.value
+    ? String(props.targetProjectId)
+    : memberProjects.value[0] ? String(memberProjects.value[0].id) : ''
+  if (!projectId.value) {
+    error.value = '你还不是任何协作项目的成员 —— 请先让项目管理员把你加进项目'
+    return
+  }
+  await analyze()
 })
 
 async function submit(): Promise<void> {
@@ -174,13 +214,12 @@ async function submit(): Promise<void> {
     if (out.status === 'copied') {
       toast.success(`已复制进项目(副本:${out.copy?.scenarioId ?? out.copy?.suiteId})`)
     } else {
-      toast.success('已提交加入申请,待项目管理员审批')
+      toast.success('已提交引入申请,待项目管理员审批')
     }
     emit('done')
     emit('close')
   } catch (e) {
-    error.value = String((e as { response?: { data?: { detail?: { message?: string } } } })
-      ?.response?.data?.detail?.message ?? (e as Error).message ?? e)
+    error.value = detailMessage(e)
   } finally {
     busy.value = false
   }

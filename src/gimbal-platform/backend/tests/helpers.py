@@ -467,3 +467,13 @@ async def http_public_project_id(client, headers: dict) -> int:
         if p.get("kind") == "public":
             return int(p["id"])
     raise AssertionError("公共项目不在可见项目列表(布景缺公共项目)")
+
+
+async def http_default_space_id(client, headers: dict) -> int:
+    """HTTP 面取当前用户默认私有空间 id(GET /projects 同源)。"""
+    r = await client.get("/api/projects", headers=headers)
+    assert r.status_code == 200, r.text
+    for p in r.json():
+        if p.get("kind") == "private" and p.get("isDefault"):
+            return int(p["id"])
+    raise AssertionError("默认私有空间不在可见项目列表")

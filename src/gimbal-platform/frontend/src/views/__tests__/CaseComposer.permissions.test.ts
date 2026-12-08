@@ -43,18 +43,18 @@ vi.mock('@/api/constants', () => ({
 const CAPS = {
   readonlyRun: {
     edit: false, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: false, transfer: false, delete: false,
   },
   owner: {
     edit: true, schemes: true, run: true, export: true, exportByScheme: true,
-    copy: true, copyInProject: false, share: true, promote: true, publish: true,
+    copy: true, share: true, promote: true, publish: true,
     unpublish: false, transfer: false, delete: true,
   },
   /** 公共副本维护者:产品上只读且公共不可执行 */
   publicMaintainer: {
     edit: false, schemes: false, run: false, export: true, exportByScheme: false,
-    copy: true, copyInProject: false, share: false, promote: false, publish: false,
+    copy: true, share: false, promote: false, publish: false,
     unpublish: true, transfer: true, delete: false,
   },
 } satisfies Record<string, ScenarioCapabilities>

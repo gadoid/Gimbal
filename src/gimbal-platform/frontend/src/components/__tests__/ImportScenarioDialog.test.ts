@@ -56,6 +56,8 @@ function pre(over: Record<string, unknown> = {}) {
   }
 }
 
+const PROJECT_ID = 42
+
 /** authz W7/W8:向导能力面。cap=alias.write 时显示「新建」决策
  *  (admin+);缺省(无能力,User)只见「映射到已有」。 */
 function mountDialog(cap?: 'alias.write') {
@@ -64,7 +66,7 @@ function mountDialog(cap?: 'alias.write') {
   const auth = useAuthStore()
   auth.capabilities = cap ? [cap] : []
   return mount(ImportScenarioDialog, {
-    props: { open: true, bundle },
+    props: { open: true, bundle, projectId: PROJECT_ID },
     global: { plugins: [pinia] },
     attachTo: document.body,
   })
@@ -112,7 +114,7 @@ describe('ImportScenarioDialog 状态机', () => {
       ],
       idMode: 'new',
       newId: 'sc-import-abc',
-    }, { projectId: null })
+    }, { projectId: PROJECT_ID })
     expect(w.emitted('imported')?.[0]).toEqual(['sc-import-abc'])
     w.unmount()
   })
@@ -142,7 +144,7 @@ describe('ImportScenarioDialog 状态机', () => {
       ],
       idMode: 'new',
       newId: 'sc-import-abc',
-    }, { projectId: null })
+    }, { projectId: PROJECT_ID })
     w.unmount()
   })
 

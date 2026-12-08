@@ -9157,14 +9157,10 @@
         "type": "object"
       },
       "ScenarioCapabilities": {
-        "description": "行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关\n(§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,\n端点仍各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。",
+        "description": "行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关\n(§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,\n端点仍各自把关;False 的格前端隐藏入口。``copy`` 只说源侧(这一行能不能\n复制走),目标项目由目标侧的创建门另判。",
         "properties": {
           "copy": {
             "title": "Copy",
-            "type": "boolean"
-          },
-          "copyInProject": {
-            "title": "Copyinproject",
             "type": "boolean"
           },
           "delete": {
@@ -9219,7 +9215,6 @@
           "export",
           "exportByScheme",
           "copy",
-          "copyInProject",
           "share",
           "promote",
           "publish",
@@ -10610,7 +10605,7 @@
         "type": "object"
       },
       "SuiteCapabilities": {
-        "description": "套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关\n(§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍\n各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。",
+        "description": "套件行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关\n(§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 入口对当前主体开放,端点仍\n各自把关;False 的格前端隐藏入口。``copy`` 只说源侧,目标项目由目标侧\n的创建门另判。",
         "properties": {
           "copy": {
             "title": "Copy",
@@ -10837,6 +10832,25 @@
           "members"
         ],
         "title": "SuiteDetailOut",
+        "type": "object"
+      },
+      "SuiteForkIn": {
+        "description": "复制目标:缺省 = 接收人的默认私有空间。",
+        "properties": {
+          "targetProjectId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetprojectid"
+          }
+        },
+        "title": "SuiteForkIn",
         "type": "object"
       },
       "SuiteLookupItem": {
@@ -26900,64 +26914,6 @@
         ]
       }
     },
-    "/api/scenarios/import": {
-      "post": {
-        "description": "一次性落库(方案 §3.3):``{bundle, idMode?, newId?, mappings?}``。\n缺省落导入人默认私有空间;项目内导入走项目路径\n``POST /projects/{id}/scenarios/import``(目标由路径显式指定)。",
-        "operationId": "import_scenario_api_scenarios_import_post",
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Import Scenario Api Scenarios Import Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Import Scenario",
-        "tags": [
-          "scenarios"
-        ]
-      }
-    },
-    "/api/scenarios/import/precheck": {
-      "post": {
-        "description": "纯读预检(方案 §3.1):结论走 200 信封,fatal 作为字段返回。",
-        "operationId": "import_precheck_api_scenarios_import_precheck_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Import Precheck Api Scenarios Import Precheck Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "summary": "Import Precheck",
-        "tags": [
-          "scenarios"
-        ]
-      }
-    },
     "/api/scenarios/preview-plate": {
       "post": {
         "description": "Forward the draft to Plate's ``/convert`` and return the verdict.\n\nDoes NOT persist anything — the draft is treated as ephemeral so the\nuser can preview before saving.  The converted payload (Plate\n/convert 的归一化结果) 也一并返回,前端导出按钮直接用它作为\n\"GIMBAL 可执行\" 的场景 JSON/YAML。",
@@ -29522,7 +29478,7 @@
     },
     "/api/suites/{suite_id}/fork": {
       "post": {
-        "description": "深拷贝为自己名下的私有 Suite,含编排配置重映射(约束 8)。\n读闸即复制闸:任意可读主体均可 —— 私有空间所有者「⋯ 复制」自复制、\n协作项目成员与公共读者「复制到我的」,与场景复制\n(``POST /projects/{id}/scenarios/{sid}/copy``)同一口径。副本落接收人\n默认私有空间,成员场景随副本归接收人(跨属主剥离内置凭证);他人\n私有 Suite 不可见,过不了读闸 → 404。被引用者的「转为副本」走既有\nPOST /shares/{id}/fork。空套件 409 ``suite_empty``。",
+        "description": "深拷贝为自己名下的 Suite,含编排配置重映射(约束 8)。\n读闸即复制闸:任意可读主体均可 —— 私有空间所有者「⋯ 复制」自复制、\n协作项目成员与公共读者「复制到我的」,与场景复制\n(``POST /projects/{id}/scenarios/{sid}/copy``)同一口径。目标 =\n``targetProjectId``,过目标项目的创建门(``content.create``:私有空间\n须属主、协作项目须可写角色、公共项目 422、归档 409),缺省落接收人\n默认私有空间;成员场景随副本落同一个目标项目并归接收人(跨属主剥离\n内置凭证)。他人私有 Suite 不可见,过不了读闸 → 404。被引用者的\n「转为副本」走既有 POST /shares/{id}/fork。空套件 409 ``suite_empty``。",
         "operationId": "fork_suite_api_suites__suite_id__fork_post",
         "parameters": [
           {
@@ -29535,6 +29491,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SuiteForkIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {

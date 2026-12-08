@@ -44,6 +44,11 @@ vi.mock('@/api/shares', () => ({
 vi.mock('@/api/handoff', () => ({
   getRoster: vi.fn().mockResolvedValue({ items: [] }),
 }))
+vi.mock('@/api/projects', () => ({
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects/7/suites'),
+  listMemberProjects: vi.fn().mockResolvedValue([]),
+  transferMaintenance: vi.fn(),
+}))
 vi.mock('@/api/executions', () => ({
   getExecutionRows: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 500 }),
 }))
@@ -59,7 +64,8 @@ function routerWith() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/suites', component: { template: '<div/>' } },
+      { path: '/projects', component: { template: '<div/>' } },
+      { path: '/projects/:id/suites', component: { template: '<div/>' } },
       { path: '/suites/:id', component: SuiteManage },
       { path: '/suites/:id/compose', component: { template: '<div/>' } },
       { path: '/suites/new', component: { template: '<div/>' } },
@@ -230,13 +236,13 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     own.w.unmount()
     document.body.innerHTML = ''
 
-    // 公共副本维护者:不可运行 → 复制外显;菜单只剩「下架公共版」、无编辑 / 删除
+    // 公共副本维护者:不可运行 → 复制外显;菜单 = 下架公共版 + 转移维护者
     const maint = mountManage(suiteDetail({
       visibility: 'public', capabilities: CAPS.publicMaintainer,
     }))
     await flushPromises()
     expect(maint.w.find('[data-testid="suite-public-fork"]').text()).toBe('复制到我的')
-    expect(await menuKeys(maint.w)).toEqual(['unpublish'])
+    expect(await menuKeys(maint.w)).toEqual(['unpublish', 'transfer'])
     maint.w.unmount()
     document.body.innerHTML = ''
   })

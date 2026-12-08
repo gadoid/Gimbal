@@ -74,6 +74,11 @@ def capabilities_of_kind(kind: str) -> dict[str, bool]:
 # unpublish 的 normal 列为 True(授权体系 1d / D3:下架权 = 发布权):普通
 # 项目的原件下架自己的公共副本,此前位恒假而端点对项目管理员放行
 # (test_row_capabilities_consistency 登记过的「产品隐藏」),位与端点对齐。
+# share 的 normal 列为 False:协作项目的内容随项目授权,不单独分享(要给谁
+# 用就把 TA 加为项目成员);POST /shares 对协作项目的源同形拒绝。分享只在
+# 私有空间成立。复制不分「到我的」与「在本项目」两位:源侧只看 copy,目标
+# 侧由目标项目的创建门判(位 = copy,前端按目标项目的 content.create
+# 列候选)。
 # 对象类型 → 功能 → kind 开关;行序即 §7 勘误登记的顺序。
 ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
     "scenario": {
@@ -83,8 +88,7 @@ ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
         "export":         {"private": True,  "public": True,  "normal": True},
         "exportByScheme": {"private": True,  "public": False, "normal": True},
         "copy":           {"private": True,  "public": True,  "normal": True},
-        "copyInProject":  {"private": False, "public": False, "normal": True},
-        "share":          {"private": True,  "public": False, "normal": True},
+        "share":          {"private": True,  "public": False, "normal": False},
         "promote":        {"private": True,  "public": False, "normal": False},
         "publish":        {"private": True,  "public": False, "normal": True},
         "unpublish":      {"private": True,  "public": True,  "normal": True},
@@ -95,7 +99,7 @@ ROW_FEATURES: dict[str, dict[str, dict[str, bool]]] = {
         "edit":       {"private": True,  "public": False, "normal": True},
         "run":        {"private": True,  "public": False, "normal": True},
         "copy":       {"private": True,  "public": True,  "normal": True},
-        "share":      {"private": True,  "public": False, "normal": True},
+        "share":      {"private": True,  "public": False, "normal": False},
         "promote":    {"private": True,  "public": False, "normal": False},
         "publish":    {"private": True,  "public": False, "normal": True},
         "unpublish":  {"private": True,  "public": True,  "normal": True},

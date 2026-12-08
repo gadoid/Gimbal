@@ -49,7 +49,8 @@ async def _load_row(db: AsyncSession, scenario_id: str) -> ComposerScenario:
 
 async def _require_owner(db, user: CurrentUser, row: ComposerScenario) -> None:
     """写闸(表 B scenario.write,UPC M2:项目关系):运行方案随父场景,
-    写权 = 父场景 can(write)(私有空间所有者 ∨ 项目可写成员 ∨ 公共维护者)。"""
+    写权 = 父场景 can(write)(私有空间所有者 ∨ 项目可写角色;公共副本
+    不就地改)。"""
     from ._ownership import can, can_read_scenario_row
 
     if not await can_read_scenario_row(db, user, row):
@@ -58,7 +59,7 @@ async def _require_owner(db, user: CurrentUser, row: ComposerScenario) -> None:
         raise HTTPException(
             403,
             detail="not_owner: only the scenario's owner (or a project "
-                   "member / maintainer) can manage run schemes")
+                   "member) can manage run schemes")
 
 
 def _to_payload(s: RunScheme) -> dict:

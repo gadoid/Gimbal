@@ -529,9 +529,11 @@ async def _create_task_core(body: TaskIn, principal: PrincipalIn,
             raise _bad("scenario_not_in_project",
                        "项目内的集成模板只能引用本项目的场景", 422)
     # S1.3 引用闸按模板可见性分流:私有/个人模板 = 可执行判(自己的 ∨
-    # 项目内可跑的);公共模板 = 引用公共副本 ∧ 维护者(表 B write 投影
-    # —— 公共副本对谁都不可直接执行,公共内容走订阅而非直跑)
-    from ._ownership import can, can_run_scenario
+    # 项目内可跑的);公共模板 = 引用公共副本 ∧ 维护者(公共副本的
+    # ``owner_id`` 就是维护者;表 B 的 write 不含维护者,公共副本不就地改,
+    # 所以这里看维护者身份本身 —— 公共副本对谁都不可直接执行,公共内容
+    # 走订阅而非直跑)
+    from ._ownership import can_run_scenario, is_row_owner
 
     if body.visibility == "public":
         from ..services.zone import public_project_id
@@ -539,7 +541,7 @@ async def _create_task_core(body: TaskIn, principal: PrincipalIn,
         if scen.project_id != await public_project_id(db):
             raise _bad("scenario_not_public",
                        "场景未发布到公共项目,先发布场景再公开模板", 422)
-        if not await can(db, user, "scenario", "write", scen):
+        if not is_row_owner(user, scen):
             raise _bad("scenario_not_owned", "只能引用你维护的公共场景")
     elif not await can_run_scenario(
             db, user, scenario_id=scen.scenario_id,
@@ -1339,15 +1341,15 @@ async def scenario_preview(
         ComposerScenario.scenario_id == scenarioId))).scalar()
     if scen is None:
         raise _bad("scenario_not_found", f"场景不存在: {scenarioId}", 404)
-    # S1.3:预览与创建闸同口径(可执行判 ∨ 公共副本维护者)
+    # S1.3:预览与创建闸同口径(可执行判 ∨ 公共副本维护者 = 副本的 owner_id)
     from ..services.zone import public_project_id
-    from ._ownership import can, can_run_scenario
+    from ._ownership import can_run_scenario, is_row_owner
 
     if not (await can_run_scenario(
                 db, user, scenario_id=scen.scenario_id,
                 owner_id=scen.owner_id, project_id=scen.project_id)
             or (scen.project_id == await public_project_id(db)
-                and await can(db, user, "scenario", "write", scen))):
+                and is_row_owner(user, scen))):
         raise _bad("scenario_not_owned",
                    "只能引用你可执行的场景(自己的 / 项目内的)")
     if schemeId:

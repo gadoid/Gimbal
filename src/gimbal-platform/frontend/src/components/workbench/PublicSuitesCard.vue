@@ -1,4 +1,4 @@
-<!-- PublicSuitesCard.vue — 工作台注册卡:公共场景集(→ /suites/public)。
+<!-- PublicSuitesCard.vue — 工作台注册卡:公共场景集(→ 公共项目 suites 模块)。
      与 PublicScenariosCard 同构(§7:分桶谓词与完整页同源 —— 这里直接
      取 visibility=public 列表,计数徽标 = 服务端 total)。行深链公共
      Suite 只读管理页(公共资源先复制再跑,卡上不给运行入口)。
@@ -13,7 +13,7 @@
       <span class="chead-title">公共场景集</span>
       <span class="chead-count">{{ total }}</span>
       <span class="chead-spacer" />
-      <router-link to="/suites/public" class="manage-link">公共场景集 →</router-link>
+      <router-link :to="publicSuitesTo" class="manage-link">公共场景集 →</router-link>
     </header>
 
     <!-- S 档:只出结论 -->
@@ -55,12 +55,15 @@ import { computed, onMounted, ref } from 'vue'
 import { useCardSize } from './registry'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { listSuites, type SuiteSummary } from '@/api/suites'
+import { publicProjectModuleUrl } from '@/api/projects'
 import { relTime } from '@/utils/datetime'
 
 const size = useCardSize()
 const rows = ref<SuiteSummary[]>([])
 const total = ref(0)
 const failed = ref(false)
+/** 卡头「公共场景集 →」的目标:公共项目的 suites 模块页(运行时解析) */
+const publicSuitesTo = ref('/projects')
 
 /** M = 5 行;L = 8 行 */
 const visible = computed(() => rows.value.slice(0, size.value === 'L' ? 8 : 5))
@@ -71,6 +74,7 @@ const contributorCount = computed(
 const wbT = (suffix: string) => `wb-card-public-suites-${suffix}`
 
 onMounted(async () => {
+  void publicProjectModuleUrl('suites').then((to) => { publicSuitesTo.value = to })
   try {
     const env = await listSuites({ visibility: 'public', page_size: 8 })
     rows.value = env.items

@@ -33,7 +33,8 @@ roles_with:
 #   mem  member       对象所属普通项目的成员(公共项目不落成员行)
 #   pad  padmin       对象所属普通项目的项目管理员
 #   con  contributor  对象所属普通项目的可写角色
-#   mnt  maintainer   公共项目对象的 owner_id(S1-b:公共项目写权跟维护者)
+#   mnt  maintainer   公共项目对象的 owner_id(发布 / 删除 / 转移 / 下架跟维护者;
+#                     就地写不开 —— 公共副本由原件重新发布来更新)
 #   pr   public_reader 对象在公共项目(全员可读)
 #   pa   public_admin  对象在公共项目 ∧ ops.write(取代 W3 steward)
 #   pla  platform_admin 对象在公共项目 ∧ 是平台模板(行事实 is_platform_template)
@@ -50,7 +51,7 @@ table_b:
     read:      [o, mem, pr]      # S7.4:ref 随引用分享退役
     copy:      [o, mem, pr]
     run:       [o, mem]
-    write:     [o, con, mnt]
+    write:     [o, con]
     delete:    [o, con, mnt, pa]
     publish:   [o, pad, mnt]
     unpublish: [mnt, pa]
@@ -58,7 +59,7 @@ table_b:
   suite:
     read:      [o, mem, pr]      # S7.4:ref 随引用分享退役
     run:       [o, mem]
-    write:     [o, con, mnt]
+    write:     [o, con]
     delete:    [o, con, mnt, pa]
     publish:   [o, pad, mnt]
     unpublish: [mnt, pa]
@@ -67,10 +68,10 @@ table_b:
   # 父场景 can();S1.2 写闸已切换,登记与父场景动词同形)
   data_set:
     read:      [o, mem, pr]      # S7.4:ref 随引用分享退役
-    write:     [o, con, mnt]
+    write:     [o, con]
   run_scheme:
     read:      [o, mem, pr]      # S7.4:ref 随引用分享退役
-    write:     [o, con, mnt]
+    write:     [o, con]
   report_definition:
     read:      [o, mem, pr]   # 切片 7 勘误:对齐场景/套件(Normal 项目成员可读)
     write:     [o, con, mnt]  # 切片 7 勘误:补 contributor(可写角色;W9-2 换轴保留)
@@ -160,6 +161,8 @@ table_c_platform_role_cells:
 # + 行级授权条件。条件只有三种来源:表 B 谓词 [table_b, 动词]、行事实
 # [fact, 名字]、两者的合取 [and, 甲, 乙];[by_side, 公共副本侧, 原件侧]
 # 按行所在的那一侧取条件。按对象类型分别登记(场景集没有 copy 动词)。
+# 复制的源侧只登记 copy:目标项目由目标侧的创建门另判,不设「在本项目
+# 复制」位。
 # 与方案 §3.6 的表逐行对应;多一行少一行、改一格都红。
 # 与方案原文的两处出入(以代码事实为准,见台账 §3.62):表中列了 rename,
 # 场景没有这一位;下架的公共副本侧还要求「有原件」。
@@ -171,7 +174,6 @@ row_rules:
     export:         {bound: project.read, row: [table_b, read]}
     exportByScheme: {bound: project.read, row: [table_b, read]}
     copy:           {bound: project.read, row: [table_b, copy]}
-    copyInProject:  {bound: content.write, row: [and, [table_b, copy], [table_b, write]]}
     share:          {bound: project.read, row: [and, [table_b, read], [fact, row_owner]]}
     promote:        {bound: promotion.request, row: [table_b, read]}
     publish:        {bound: content.publish, row: [table_b, publish]}

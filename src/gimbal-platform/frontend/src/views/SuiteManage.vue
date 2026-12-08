@@ -13,7 +13,7 @@
   <section v-else-if="detail" class="sm" data-testid="suite-manage">
     <!-- 页头 -->
     <div class="sm-head">
-      <PageBack to="/suites" label="Suite" testid="suite-manage-back" />
+      <PageBack :to="suitesBackTo" label="Suite" testid="suite-manage-back" />
       <div class="sm-head-main">
         <div class="sm-title-row">
           <span class="icon-badge" aria-hidden="true"><SlibIcon name="stack" :size="15" /></span>
@@ -47,7 +47,7 @@
           type="button"
           class="btn-secondary"
           data-testid="suite-public-fork"
-          @click="forkToMine(detail)"
+          @click="openCopy(detail)"
         >{{ copyLabel }}</button>
         <RowActionsMenu
           :groups="menuGroups"
@@ -144,7 +144,7 @@
     <!-- 四种结构说明(原型 11,画布/管理页共用) -->
     <StructureGuideDialog v-model="guideOpen" />
 
-    <!-- 分享(仅副本模式)/ 加入项目(析出分析 → 直通复制 / 冲突转审批) -->
+    <!-- 分享(仅副本模式;私有空间)/ 引入到项目(析出分析 → 直通复制 / 冲突转审批) -->
     <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
     <PromotionDialog
       :open="!!promoTarget"
@@ -152,6 +152,24 @@
       :source-id="promoTarget?.id ?? ''"
       :source-name="promoTarget?.name ?? ''"
       @close="promoTarget = null"
+      @done="load"
+    />
+    <!-- 复制:选目标项目(候选 = 我有创建权的项目) -->
+    <CopyTargetDialog
+      :open="copyOpen"
+      kind="suite"
+      :source-name="copyTarget?.name ?? ''"
+      :source-project-id="detail?.projectId ?? 0"
+      @close="copyOpen = false"
+      @confirm="onCopyConfirm"
+    />
+    <!-- 转移维护者(公共库的副本) -->
+    <TransferMaintenanceDialog
+      :open="transferOpen"
+      resource="suites"
+      :resource-id="transferTarget?.id ?? ''"
+      :resource-name="transferTarget?.name ?? ''"
+      @close="transferOpen = false"
       @done="load"
     />
   </section>
@@ -172,6 +190,8 @@ import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import SuiteRunsTab from '@/components/suites/SuiteRunsTab.vue'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
 import PromotionDialog from '@/components/project/PromotionDialog.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
+import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import RowActionsMenu from '@/components/RowActionsMenu.vue'
 import {
   getSuite, patchSuite, putSuiteComposition, suiteErrDetail,
@@ -179,6 +199,7 @@ import {
   type SuiteUnitConfig,
 } from '@/api/suites'
 import { ApiError } from '@/api/http'
+import { privateSpaceModuleUrl } from '@/api/projects'
 import { toast } from '@/utils/toast'
 import { promptAction, confirmAction } from '@/utils/confirmAction'
 import { modeMeta } from '@/utils/suiteStructure'
@@ -198,6 +219,10 @@ const router = useRouter()
 
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const detail = ref<SuiteDetail | null>(null)
+const fallbackSuitesTo = ref('/projects')
+const suitesBackTo = computed(() =>
+  detail.value?.projectId != null
+    ? `/projects/${detail.value.projectId}/suites` : fallbackSuitesTo.value)
 const tab = ref((route.query.tab === 'runs' ? 'runs' : 'compose'))
 const guideOpen = ref(false)
 
@@ -244,7 +269,6 @@ const projectCredentialScope = computed<number | null>(() =>
 const menuGroups = computed<RowActionGroup[]>(() => {
   const copyExternal = canCopy.value && !canRun.value
   return suiteRowActions(detail.value?.capabilities, {
-    kind: kind.value,
     hasPublicCopy: detail.value?.hasPublicCopy === true,
     isDraft: !!detail.value?.isDraft,
   })
@@ -456,7 +480,9 @@ async function switchMode(next: SuiteMode): Promise<void> {
 // ── 运行(先过预检;聚合 → 批次视图,编排 → 执行详情)────────────
 const {
   preflightOpen, preflightId, running, shareOpen, shareTarget, promoTarget,
-  forkToMine, onPreflightRun, onMenuSelect: runMenuAction,
+  copyOpen, copyTarget, openCopy, copyTo,
+  transferOpen, transferTarget,
+  onPreflightRun, onMenuSelect: runMenuAction,
 } = useSuiteActions({ onMutated: () => void load() })
 
 function openPreflight(): void {
@@ -474,12 +500,22 @@ function onRun(credentialSource: 'personal' | 'project'): void {
   })
 }
 
+async function onCopyConfirm(targetProjectId: number): Promise<void> {
+  const d = detail.value
+  copyOpen.value = false
+  if (d) await copyTo(d, targetProjectId)
+}
+
 async function onMenuSelect(key: string): Promise<void> {
   const d = detail.value
   if (!d) return
   if (key === 'edit') return openCanvas()
   const deleted = await runMenuAction(d, key)
-  if (deleted) void router.push('/suites')
+  // 删完回这个场景集所在项目的场景集模块
+  if (deleted) {
+    void router.push(d.projectId != null
+      ? `/projects/${d.projectId}/suites` : fallbackSuitesTo.value)
+  }
 }
 
 // ── 定位(预检 / 运行记录 → 编排页签高亮成员)───────────────────
@@ -559,7 +595,10 @@ watch(tab, (v) => {
   }
 })
 
-onMounted(() => void load())
+onMounted(() => {
+  void load()
+  void privateSpaceModuleUrl('suites').then((to) => { fallbackSuitesTo.value = to })
+})
 onBeforeUnmount(() => { if (saveTimer !== null) window.clearTimeout(saveTimer) })
 </script>
 

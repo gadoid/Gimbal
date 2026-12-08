@@ -65,8 +65,9 @@ async def _require_owner(
     db, user: CurrentUser, row: ComposerScenario, *, verb: str = "write",
 ) -> None:
     """写闸(表 B scenario.{write,delete},S1.2 区感知):读判先行
-    (不可见 → 404 不泄露存在性);可读但无写权 → 403。表 B =
-    owner(私有区)∨ member(项目)∨ maintainer(公共项目)。"""
+    (不可见 → 404 不泄露存在性);可读但无写权 → 403。write = owner(私有区)
+    ∨ contributor(项目可写角色);delete 另含 maintainer(公共副本)与
+    public_admin。公共副本不就地改,维护者改原件后重新发布。"""
     # owner_id (int user.id) is the single ownership authority
     # (canonical rule in _ownership;表 B write/delete = 属主单判,W3 起
     # admin 无旁路 —— 私有区归属主)。读判含 ref:被引用者可读 ⇒ 403
@@ -83,7 +84,8 @@ async def _require_owner(
         raise HTTPException(
             403,
             detail="not_owner: only the scenario's owner (or a project "
-                   "member / maintainer) can modify it",
+                   "writer; for deleting a public copy, its maintainer) "
+                   "can do this",
         )
 
 

@@ -13,7 +13,7 @@
     <div v-if="loadFailed" class="scp-loadfail bad" data-testid="suite-compose-load-error">
       Suite 加载失败。
       <button type="button" data-testid="suite-compose-retry" @click="loadExisting()">重试</button>
-      <RouterLink to="/suites">返回场景集</RouterLink>
+      <RouterLink :to="suitesListTo">返回场景集</RouterLink>
     </div>
     <!-- 只读态提示(与方案工作台、编排器同一口径:整页禁用并给提示) -->
     <p v-if="readonly" class="scp-ro" role="status" data-testid="suite-compose-readonly">
@@ -23,7 +23,7 @@
     <!-- 页头:草稿名可改;试跑选中段 + 完成编排(原型 12/13) -->
     <header class="scp-head">
       <div class="scp-head-main">
-        <PageBack to="/suites" label="Suite" testid="suite-compose-back" />
+        <PageBack :to="suitesListTo" label="Suite" testid="suite-compose-back" />
         <div class="scp-title-row">
           <span class="icon-badge" aria-hidden="true"><SlibIcon name="stack" :size="15" /></span>
           <input
@@ -273,6 +273,7 @@ import {
   type SuiteCapabilities,
 } from '@/api/suites'
 import { suiteCaps } from '@/utils/rowActions'
+import { privateSpaceModuleUrl } from '@/api/projects'
 import { ApiError } from '@/api/http'
 import { executionsBatchUrl } from '@/utils/links'
 import { toast } from '@/utils/toast'
@@ -331,6 +332,9 @@ const selection = ref<{ kind: 'unit' | 'edge'; id: string } | null>(null)
 const cycleMsg = ref('')
 const guideOpen = ref(false)
 const preflightOpen = ref(false)
+/** 「← Suite」/「返回场景集」的落点:默认私有空间的 suites 模块页(运行时解析,
+ *  解析不到回落项目列表) */
+const suitesListTo = ref('/projects')
 /** S8 收口:suite 所属普通项目(运行面板的凭证来源上下文) */
 const suiteProjectId = ref<number | null>(null)
 const authStore = useAuthStore()
@@ -477,6 +481,7 @@ function nodeIdExists(id: string): boolean {
 
 // ── 加载(/suites/:id/compose)───────────────────────────────────
 onMounted(async () => {
+  void privateSpaceModuleUrl('suites').then((to) => { suitesListTo.value = to })
   const routeId = routeSuiteId()
   if (routeId === null) {
     // 新建对象:首次落库成功前不可编辑(ensureSuite 建草稿后翻开)

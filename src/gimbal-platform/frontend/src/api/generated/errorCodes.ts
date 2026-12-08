@@ -146,6 +146,7 @@ export const ERROR_CODES = {
   "no_environment": true,
   "no_failed_units": true,
   "no_steps": true,
+  "normal_project_share_forbidden": true,
   "not_cancelable": true,
   "not_found": true,
   "not_initiator": true,

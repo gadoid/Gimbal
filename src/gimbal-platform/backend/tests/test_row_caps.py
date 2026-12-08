@@ -55,15 +55,14 @@ EXPECTED = {
                                      exportByScheme=1, copy=1, share=1,
                                      promote=1, publish=1, unpublish=1,
                                      delete=1),
-        # 协作项目管理员 / 开发者,看他人行:写 / 跑 / 项目内复制 / 删;
-        # 发布仅项目管理员;分享仅行属主;晋升与下架不开放
+        # 协作项目管理员 / 开发者,看他人行:写 / 跑 / 复制 / 删;发布仅项目
+        # 管理员;分享不开放(内容随项目授权,自己的行也不开);晋升不开放。
+        # 复制只有源侧一个位:复制到本项目还是别的项目,由目标项目的创建门判
         "normal_padmin": sc(edit=1, schemes=1, run=1, export=1,
-                            exportByScheme=1, copy=1, copyInProject=1,
-                            publish=1, delete=1),
+                            exportByScheme=1, copy=1, publish=1, delete=1),
         "normal_member": sc(edit=1, schemes=1, run=1, export=1,
-                            exportByScheme=1, copy=1, copyInProject=1,
-                            delete=1),
-        # 只读成员:看 / 跑 / 复制到我的(edit 与 run 是独立位)
+                            exportByScheme=1, copy=1, delete=1),
+        # 只读成员:看 / 跑 / 复制(edit 与 run 是独立位)
         "normal_user": sc(schemes=1, run=1, export=1, exportByScheme=1,
                           copy=1),
         # 公共项目:只读 + 复制到我的;维护者 / Admin+ 另有下架 / 转移
@@ -72,10 +71,8 @@ EXPECTED = {
         "public_admin": sc(export=1, copy=1, unpublish=1, transfer=1),
         # 无原件的存量公共行:下架无对象可删(资源态并入位)
         "public_maintainer_no_original": sc(export=1, copy=1, transfer=1),
-        # 归档:写 / 执行 / 发布 / 晋升 / 项目内复制 / 删除冻结;
-        # 查看 / 导出 / 复制保留
-        "archived_writer": sc(schemes=1, export=1, exportByScheme=1, copy=1,
-                              share=1),
+        # 归档(协作项目):写 / 执行 / 发布 / 删除冻结;查看 / 导出 / 复制保留
+        "archived_writer": sc(schemes=1, export=1, exportByScheme=1, copy=1),
     },
     "suite": {
         "private_owner": su(edit=1, run=1, copy=1, share=1, promote=1,
@@ -174,8 +171,7 @@ def test_cross_table_guard_module_switch_is_the_capability_matrix():
 def test_feature_keys_are_stable():
     assert SCENARIO_FEATURES == (
         "edit", "schemes", "run", "export", "exportByScheme", "copy",
-        "copyInProject", "share", "promote", "publish", "unpublish",
-        "transfer", "delete")
+        "share", "promote", "publish", "unpublish", "transfer", "delete")
     assert SUITE_FEATURES == (
         "edit", "run", "copy", "share", "promote", "publish", "unpublish",
         "transfer", "delete")
@@ -244,14 +240,21 @@ def test_scenario_normal_roles_on_another_users_row():
     assert _ev("scenario", SUPER_U, row, kind="normal") == sc()
 
 
-def test_scenario_normal_share_is_row_owner_only():
-    """分享是行属主单判(POST /shares not_owner):同项目的他人行不开。"""
+def test_scenario_share_only_in_private_space():
+    """分享只在私有空间成立(类型开关 share 的 normal / public 列关闭):
+    协作项目里自己的行也不开 —— 内容随项目授权,要给谁用就把 TA 加进项目。
+    私有空间里仍须是行属主本人。"""
     mine = _Row(NORMAL, OTHER, scenario_id="sc-mine")
     theirs = _Row(NORMAL, OWNER, scenario_id="sc-theirs")
     roles = {"roles": {NORMAL: "member"}}
-    assert _ev("scenario", OTHER_U, mine, kind="normal", **roles)["share"]
-    assert not _ev("scenario", OTHER_U, theirs, kind="normal",
-                   **roles)["share"]
+    for row in (mine, theirs):
+        assert not _ev("scenario", OTHER_U, row, kind="normal", **roles)["share"]
+    assert not _ev("scenario", OTHER_U, mine, kind="normal",
+                   roles={NORMAL: "admin"})["share"]
+    # 私有空间:属主本人(行 owner_id = 主体)可分享;同空间的他人行不可见
+    own = _Row(PRIV, OTHER, scenario_id="sc-own")
+    assert _ev("scenario", OTHER_U, own, kind="private", priv=[PRIV])["share"]
+    assert not _ev("scenario", OWNER_U, own, kind="private", priv=[PRIV])["share"]
 
 
 def test_scenario_public_cells():
@@ -272,8 +275,10 @@ def test_scenario_public_cells():
     legacy = _Row(PUBLIC, OWNER, scenario_id="sc-legacy")
     assert _ev("scenario", OWNER_U, legacy,
                kind="public") == E["public_maintainer_no_original"]
-    # Admin+ 对维护者行:就地写 / 删不在位上(类型开关),端点仍可能放行
+    # 公共库只读:就地写 / 删不在位上(类型开关)。写端点同样拒绝(表 B write
+    # 不含维护者);删除端点对维护者仍放行(与下架同效),见一致性守卫
     assert not a["edit"] and not a["delete"]
+    assert not m["edit"]
 
 
 def test_scenario_archived_writer_frozen():
@@ -284,8 +289,7 @@ def test_scenario_archived_writer_frozen():
     # 归档前本来有权的格:冻结后为 False,恢复 active 后回来
     live = _ev("scenario", OTHER_U, row, kind="normal",
                roles={NORMAL: "member"})
-    for feature in ("edit", "run", "publish", "promote", "copyInProject",
-                    "delete", "unpublish"):
+    for feature in ("edit", "run", "publish", "promote", "delete", "unpublish"):
         if live[feature]:
             assert not out[feature], feature
     assert live["edit"] and live["delete"] and not out["edit"] and not out["delete"]
@@ -326,12 +330,16 @@ def test_suite_matrix_cells():
     assert _ev("suite", SUPER_U, norm, kind="normal") == su()
 
 
-def test_suite_share_is_row_owner_only():
+def test_suite_share_only_in_private_space():
+    """与场景同形:协作项目里自己的套件也不开(类型开关),私有空间属主本人可分享。"""
     mine = _Row(NORMAL, OTHER, id=3)
     theirs = _Row(NORMAL, OWNER, id=2)
     roles = {"roles": {NORMAL: "member"}}
-    assert _ev("suite", OTHER_U, mine, kind="normal", **roles)["share"]
-    assert not _ev("suite", OTHER_U, theirs, kind="normal", **roles)["share"]
+    for row in (mine, theirs):
+        assert not _ev("suite", OTHER_U, row, kind="normal", **roles)["share"]
+    own = _Row(PRIV, OTHER, id=4)
+    assert _ev("suite", OTHER_U, own, kind="private", priv=[PRIV])["share"]
+    assert not _ev("suite", OWNER_U, own, kind="private", priv=[PRIV])["share"]
 
 
 @pytest.mark.parametrize("obj_type, read_bits", [

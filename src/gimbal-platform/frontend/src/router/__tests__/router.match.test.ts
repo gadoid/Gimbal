@@ -62,3 +62,23 @@ describe('router — 新建画布别名', () => {
     }
   })
 })
+
+describe('router — 已退役的旧列表路由不再注册', () => {
+  it('/scenarios、/scenarios/mine、/scenarios/public、/suites、/suites/public 落 catch-all 404', () => {
+    for (const path of ['/scenarios', '/scenarios/mine', '/scenarios/public',
+      '/suites', '/suites/public']) {
+      expect(router.resolve(path).matched.at(-1)?.path, path).toBe(CATCH_ALL)
+      expect(router.options.routes.some((r) => r.path === path), path).toBe(false)
+    }
+  })
+
+  it('场景 / 场景集实体页仍在:详情 / 编排 / 方案 / 管理 / 画布', () => {
+    expect(router.resolve('/scenarios/sc-1/detail').matched.at(-1)?.path)
+      .toBe('/scenarios/:scenarioId/detail')
+    expect(router.resolve('/scenarios/sc-1/schemes').matched.at(-1)?.path)
+      .toBe('/scenarios/:scenarioId/schemes')
+    expect(router.resolve('/suites/12').matched.at(-1)?.path).toBe('/suites/:id(\\d+)')
+    expect(router.resolve('/suites/12/compose').matched.at(-1)?.path).toBe(COMPOSE_PATH)
+    expect(router.resolve('/scenarios/follows').matched.at(-1)?.path).toBe('/scenarios/follows')
+  })
+})

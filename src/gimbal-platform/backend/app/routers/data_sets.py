@@ -60,12 +60,12 @@ async def _require_scenario_owner(
     if not await can_read_scenario_row(db, user, scen):
         raise not_found_404("scenario", scenario_id)
     # S1.2:数据集随父场景 —— 写权 = 父场景 can(write)(owner ∨ 项目
-    # 成员 ∨ 公共维护者),不再属主单判
+    # 可写角色;公共副本不就地改),不再属主单判
     if not await can(db, user, "scenario", "write", scen):
         raise HTTPException(
             403,
             detail="not_owner: only the scenario's owner (or a project "
-                   "member / maintainer) can manage its data sets")
+                   "member) can manage its data sets")
     return scen
 
 

@@ -81,7 +81,7 @@ describe('projectSwitchLocation — 路由表 meta 标注', () => {
     // 不多标:projectModule 是「资源详情 → 模块」语义,项目壳自身与列表页不带
     const others = router.getRoutes().filter(
       (r) => r.meta.projectModule !== undefined
-        && ![...expected.map(([p]) => p), '/scenarios/mine', '/suites'].includes(r.path))
+        && !expected.map(([p]) => p).includes(r.path))
     expect(others.map((r) => r.path)).toEqual([])
   })
 

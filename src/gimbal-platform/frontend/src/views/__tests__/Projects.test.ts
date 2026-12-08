@@ -2,8 +2,7 @@
  * Projects — M2a S7.1 项目页 IA 回归 + UPC M4 切片 11 模块化迁移。
  * 钉住:列表(公共置顶 + Admin+ 新建)、ProjectLayout 七模块(模块导航
  * 依能力渲染 / 场景与场景集模块挂原组件 / 集成任务模块 / access 模块
- * 页签权限)、context 404 错误态、公共项目深链重定向到模块路径、
- * 在本项目新建(?projectId= 深链进编排器)。
+ * 页签权限)、context 404 错误态、在本项目新建(?projectId= 深链进编排器)。
  * 页签计数徽章 / 头卡统计随切片 12 列表接入回归(本片头卡为 context
  * 口径,不含内容计数)。
  */
@@ -13,7 +12,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import ProjectsView from '@/views/ProjectsView.vue'
 import ProjectLayout from '@/views/ProjectLayout.vue'
-import PublicProjectRedirect from '@/views/PublicProjectRedirect.vue'
 import * as projectsApi from '@/api/projects'
 import * as composerApi from '@/api/scenario-composer'
 import * as suitesApi from '@/api/suites'
@@ -266,8 +264,6 @@ function makeRouter(): Router {
       { path: '/projects', component: { template: '<div/>' } },
       { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', component: ProjectLayout },
       { path: '/composer/:scenarioId', component: { template: '<div/>' } },
-      { path: '/scenarios/mine', component: { template: '<div/>' } },
-      { path: '/suites', component: { template: '<div/>' } },
       // 头卡「执行历史 / 监控指标」跳转落点
       { path: '/executions', component: { template: '<div/>' } },
       { path: '/analytics', component: { template: '<div/>' } },
@@ -1054,7 +1050,7 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     // 行级能力位(后端下发;行菜单只消费它):私有空间属主
     capabilities: {
       edit: true, schemes: true, run: true, export: true, exportByScheme: true,
-      copy: true, copyInProject: false, share: true, promote: true, publish: true,
+      copy: true, share: true, promote: true, publish: true,
       unpublish: false, transfer: false, delete: true,
     },
     hasPublicCopy: false,
@@ -1184,61 +1180,5 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     expect(w.find('[data-testid="prj-task-42"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-task-43"]').exists()).toBe(true)
     w.unmount()
-  })
-})
-
-describe('PublicProjectRedirect — 旧公共深链兜底(UPC M4 切片 11:模块路径)', () => {
-  it('解析公共项目后 replace 到项目 scenarios 模块', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: '/scenarios/public', component: PublicProjectRedirect,
-          meta: { tab: 'scenarios' } },
-        { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?',
-          component: { template: '<div/>' } },
-      ],
-    })
-    await router.push('/scenarios/public')
-    await router.isReady()
-    mount(PublicProjectRedirect, { global: { plugins: [router] } })
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/1/scenarios')
-  })
-
-  it('suites 深链 → 公共项目 suites 模块;解析失败回落项目列表', async () => {
-    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB] as never)
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: '/suites/public', component: PublicProjectRedirect,
-          meta: { tab: 'suites' } },
-        { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?',
-          component: { template: '<div/>' } },
-        { path: '/projects', component: { template: '<div/>' } },
-      ],
-    })
-    await router.push('/suites/public')
-    await router.isReady()
-    mount(PublicProjectRedirect, { global: { plugins: [router] } })
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects/1/suites')
-  })
-
-  it('解析失败回落项目列表', async () => {
-    vi.mocked(projectsApi.listProjects).mockRejectedValue(new Error('net'))
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: '/suites/public', component: PublicProjectRedirect,
-          meta: { tab: 'suites' } },
-        { path: '/projects', component: { template: '<div/>' } },
-      ],
-    })
-    await router.push('/suites/public')
-    await router.isReady()
-    mount(PublicProjectRedirect, { global: { plugins: [router] } })
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/projects')
   })
 })

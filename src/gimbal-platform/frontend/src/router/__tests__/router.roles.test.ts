@@ -45,9 +45,9 @@ describe('router — 能力矩阵守卫(authz W8)', () => {
 
   it('未登录访问受保护页 → /login 且带回跳地址', async () => {
     loginAs('user', false)
-    const to = await nav('/scenarios/mine')
+    const to = await nav('/scenarios/follows')
     expect(to.startsWith('/login')).toBe(true)
-    expect(router.currentRoute.value.query.redirect).toBe('/scenarios/mine')
+    expect(router.currentRoute.value.query.redirect).toBe('/scenarios/follows')
   })
 
   it('user(无能力)访问 users.manage / ops.write 页 → 均送到 /403,带能力键与原目标', async () => {
@@ -104,9 +104,9 @@ describe('router — authz W6 只能改密门', () => {
     loginAs('user')
     const auth = useAuthStore()
     auth.mustChangePassword = true
-    await nav('/scenarios/mine')
+    await nav('/projects')
     expect(router.currentRoute.value.path).toBe('/change-password')
-    expect(router.currentRoute.value.query.redirect).toBe('/scenarios/mine')
+    expect(router.currentRoute.value.query.redirect).toBe('/projects')
     // 改密页本身放行(唯一出口;不再追加 redirect 嵌套)
     await nav('/change-password')
     expect(router.currentRoute.value.path).toBe('/change-password')
@@ -116,9 +116,9 @@ describe('router — authz W6 只能改密门', () => {
     loginAs('user')
     const auth = useAuthStore()
     auth.mustChangePassword = true
-    await nav('/scenarios/mine')
+    await nav('/projects')
     auth.mustChangePassword = false
-    expect(await nav('/scenarios/mine')).toBe('/scenarios/mine')
+    expect(await nav('/projects')).toBe('/projects')
   })
 })
 

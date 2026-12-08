@@ -20,6 +20,12 @@ vi.mock('@/api/suites', () => ({
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
+// 非项目入口的空态链接落默认私有空间的 suites 模块页(运行时解析,空间 = 5);
+// 不桩掉就去摸真 axios
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects/5/suites'),
+}))
 
 /* reka-ui DialogPortal 真实 teleport 到 document.body(ScenarioExportMenu
  * 惯例):attachTo body + document.querySelectorAll 检索 + 原生 click。 */
@@ -95,11 +101,13 @@ describe('AddToSuiteDialog', () => {
     expect(w.emitted('update:open')).toEqual([[false]])
   })
 
-  it('没有 suite 时空态引导 + 提交禁用', async () => {
+  it('没有 suite 时空态引导 + 提交禁用;引导链接落默认私有空间的 suites 模块页', async () => {
     vi.mocked(suitesApi.listSuites).mockResolvedValue(suitesPage())
     mountDialog()
     await flushPromises()
     expect(q('[data-testid="add-to-suite-empty"]')).not.toBeNull()
+    expect(q('[data-testid="add-to-suite-empty"] a')?.getAttribute('href'))
+      .toBe('/projects/5/suites')
     expect(
       (q('[data-testid="add-to-suite-submit"]') as HTMLButtonElement).disabled,
     ).toBe(true)

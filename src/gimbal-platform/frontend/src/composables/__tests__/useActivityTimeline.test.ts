@@ -9,8 +9,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useActivityTimeline } from '@/composables/useActivityTimeline'
 import * as activityApi from '@/api/activity'
+import * as projectsApi from '@/api/projects'
 
 vi.mock('@/api/activity', () => ({ getActivity: vi.fn() }))
+// 已删除对象(详情页已不在)的行深链回默认私有空间(空间 = 5)的对应模块页:
+// 不桩掉就去摸真 axios
+vi.mock('@/api/projects', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/projects')>(),
+  privateSpaceModuleUrl: vi.fn(async (module: string) => `/projects/5/${module}`),
+}))
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
 
@@ -242,5 +249,29 @@ describe('useActivityTimeline', () => {
     expect(titles[4]).toContain('更新场景 场景 s1')
     // key 带时间戳:同一 s1 五条事件互不撞 key
     expect(new Set(t.events.value.map((e) => e.key)).size).toBe(5)
+  })
+
+  it('已删除对象回列表:详情页已不在,深链落默认私有空间的对应模块页', async () => {
+    const suiteEvent = (over: Record<string, unknown>) =>
+      ({ kind: 'suite', at: ago(1), suiteId: 9, action: 'suite.edited', ...over }) as never
+    const t = await loadWith({
+      events: [
+        suiteEvent({}),
+        suiteEvent({ action: 'suite.deleted', at: ago(2) }),
+        suiteEvent({ suiteId: null, at: ago(3) }),
+        { kind: 'scenario', at: ago(4), scenarioId: 's-gone', name: '已删',
+          action: 'scenario.deleted' },
+      ] as never[],
+    })
+    expect(t.events.value.map((e) => e.to)).toEqual([
+      '/suites/9',                 // 在册的场景集 → 管理页
+      '/projects/5/suites',        // 已删除的场景集
+      '/projects/5/suites',        // 没有 id 的场景集事件
+      '/projects/5/scenarios',     // 已删除的场景
+    ])
+    // 池子里没有已删除对象时不解析(不多打一次项目列表)
+    vi.mocked(projectsApi.privateSpaceModuleUrl).mockClear()
+    await loadWith({ events: [execEvent(1, 'done', ago(1))] })
+    expect(projectsApi.privateSpaceModuleUrl).not.toHaveBeenCalled()
   })
 })

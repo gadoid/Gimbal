@@ -146,16 +146,16 @@ async def test_public_copy_transfer_takes_the_maintainer_or_a_platform_admin(
 
 
 @pytest.mark.parametrize("kind", ("scenario", "suite"))
-async def test_public_copy_editing_belongs_to_the_maintainer_while_ops_can_unpublish(
+async def test_public_copy_cannot_be_edited_in_place_while_ops_can_unpublish(
         client, kind):
-    """维护者编辑自己的公共副本:放行;平台 admin 编辑公共副本:403;平台 admin
-    下架:放行。"""
+    """D3(2026-12-08):公共副本是只读快照 —— 平台 admin 与维护者就地编辑均
+    403(要改公共版须改原件后重新发布);平台 admin 下架仍放行。"""
     maintainer = await role_headers(client, "p1_ed_mnt")
     admin = await role_headers(client, "p1_ed_adm", role="admin")
     ident = await _public_copy(client, maintainer, kind, _tag())
 
     assert (await _edit(client, kind, ident, admin)).status_code == 403
-    assert (await _edit(client, kind, ident, maintainer)).status_code == 200
+    assert (await _edit(client, kind, ident, maintainer)).status_code == 403
     assert (await _unpublish(client, kind, ident, admin)).status_code == 200
 
 

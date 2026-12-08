@@ -644,7 +644,8 @@ class StarIn(BaseModel):
 class ScenarioCapabilities(BaseModel):
     """行级能力位(DP-08 一期;services/row_caps 单源求值):类型开关
     (§7 L3)∧ 表 B 授权谓词 ∧ 行状态。True = 对应入口对当前主体开放,
-    端点仍各自把关;False 的格前端隐藏入口。``transfer`` 本轮只下发。"""
+    端点仍各自把关;False 的格前端隐藏入口。``copy`` 只说源侧(这一行能不能
+    复制走),目标项目由目标侧的创建门另判。"""
 
     model_config = _CAMEL
 
@@ -655,7 +656,6 @@ class ScenarioCapabilities(BaseModel):
     exportByScheme: bool
     # ``copy`` 与 BaseModel.copy 同名,字段名加下划线、线上名保持 copy
     copy_: bool = Field(alias="copy")
-    copyInProject: bool
     share: bool
     promote: bool
     publish: bool

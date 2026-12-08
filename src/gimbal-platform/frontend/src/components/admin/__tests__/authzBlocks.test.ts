@@ -97,7 +97,7 @@ describe('AuthzReference — 角色能力参照', () => {
     expect(switches[1]!.findAll('td').slice(1).map((td) => td.text()))
       .toEqual(['开', '关', '开'])
     const features = w.findAll('[data-testid="authz-row-features"] tbody tr')
-    expect(features[0]!.text()).toContain('场景·申请加入项目')
+    expect(features[0]!.text()).toContain('场景·引入到项目')
     expect(features[0]!.findAll('td').slice(1).map((td) => td.text())).toEqual(['开', '关', '关'])
     expect(w.find('[data-testid="authz-row-types"]').text()).toContain('项目令牌(← 项目令牌)')
     w.unmount()

@@ -44,6 +44,11 @@ vi.mock('@/api/scenario-composer', () => ({
 }))
 vi.mock('@/api/shares', () => ({ createShare: vi.fn() }))
 vi.mock('@/api/handoff', () => ({ getRoster: vi.fn().mockResolvedValue({ items: [] }) }))
+vi.mock('@/api/projects', () => ({
+  privateSpaceModuleUrl: vi.fn().mockResolvedValue('/projects/7/suites'),
+  listMemberProjects: vi.fn().mockResolvedValue([]),
+  transferMaintenance: vi.fn(),
+}))
 vi.mock('@/api/executions', () => ({
   getExecutionRows: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 500 }),
 }))

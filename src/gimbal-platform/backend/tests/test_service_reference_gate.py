@@ -25,7 +25,7 @@ from app.models.service import Service
 from app.models.service_identity import ServiceIdentity
 from sqlalchemy import select
 
-from .helpers import make_draft, role_headers
+from .helpers import http_default_space_id, make_draft, role_headers
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 from .test_scenario_import_pipeline import _bundle, _mock_faces, _seed_env
 
@@ -146,7 +146,8 @@ async def test_import_audit_and_enforce(client, plate_mock, monkeypatch):
     await _seed_master("fin-service")
     monkeypatch.setattr(settings, "REGISTRY_ONLY_SERVICES", "audit")
     h1 = await role_headers(client, "svg-imp-a", role="admin")
-    r = await client.post("/api/scenarios/import", headers=h1, json={
+    pid1 = await http_default_space_id(client, h1)
+    r = await client.post(f"/api/projects/{pid1}/scenarios/import", headers=h1, json={
         "bundle": _bundle(sid="sc-svg-imp-a"),
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}],
@@ -159,7 +160,8 @@ async def test_import_audit_and_enforce(client, plate_mock, monkeypatch):
 
     monkeypatch.setattr(settings, "REGISTRY_ONLY_SERVICES", "enforce")
     h2 = await role_headers(client, "svg-imp-e", role="admin")
-    r = await client.post("/api/scenarios/import", headers=h2, json={
+    pid2 = await http_default_space_id(client, h2)
+    r = await client.post(f"/api/projects/{pid2}/scenarios/import", headers=h2, json={
         "bundle": _bundle(sid="sc-svg-imp-e"),
         # 上一测已建 fin-service-qa 条目 → reuse(键已注册,纯验 URL 闸)
         "mappings": [{"serviceKey": "fin-service-qa",
@@ -326,12 +328,13 @@ async def test_import_scope_gated(client, plate_mock, monkeypatch):
     env = await _seed_env()
     await _seed_master("fin-service")
     h = await role_headers(client, "svg-imp-sc", role="admin")
+    pid = await http_default_space_id(client, h)
     bundle = _bundle(sid="sc-svg-imp-sc")
     bundle["config"]["service_scope"] = [
         {"service": "ghost-svc", "envId": env}]
 
     monkeypatch.setattr(settings, "REGISTRY_ONLY_SERVICES", "audit")
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": bundle,
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "create"}],
@@ -344,7 +347,7 @@ async def test_import_scope_gated(client, plate_mock, monkeypatch):
     bundle_e = _bundle(sid="sc-svg-imp-sc-e")
     bundle_e["config"]["service_scope"] = [
         {"service": "ghost-svc", "envId": env}]
-    r = await client.post("/api/scenarios/import", headers=h, json={
+    r = await client.post(f"/api/projects/{pid}/scenarios/import", headers=h, json={
         "bundle": bundle_e,
         "mappings": [{"serviceKey": "fin-service-qa",
                       "decision": "reuse"}],

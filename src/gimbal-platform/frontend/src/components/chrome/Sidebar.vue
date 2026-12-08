@@ -389,9 +389,9 @@ function hits(entry: SidebarEntry): boolean {
 
 function isActive(entry: FlatEntry): boolean {
   if (!hits(entry)) return false
-  // 让位规则:① 更长前缀的入口优先(如 /suites 在 /suites/public 页让给
-  // 它 —— IA 调整引入的前缀包含关系);② 同路径但更具体(带 query 且
-  // 命中)的入口优先(/analytics 在 ?projectId= 页让给项目「监控指标」)。
+  // 让位规则:① 更长前缀的入口优先(一个入口的路径是另一个的前缀时,短的
+  // 那个让给长的);② 同路径但更具体(带 query 且命中)的入口优先(/analytics
+  // 在 ?projectId= 页让给项目「监控指标」)。
   return !flatEntries.value.some((e) =>
     e !== entry && hits(e) && (
       e.path.startsWith(entry.path + '/')

@@ -196,9 +196,9 @@ export function rowObjectLabel(objectType: string): string {
 
 export const ROW_FEATURE_LABEL: Record<string, string> = {
   edit: '编辑', schemes: '方案设计', run: '运行', export: '导出',
-  exportByScheme: '按方案导出', copy: '复制', copyInProject: '项目内复制',
-  share: '分享', promote: '申请加入项目', publish: '发布', unpublish: '下架',
-  transfer: '转移', delete: '删除',
+  exportByScheme: '按方案导出', copy: '复制',
+  share: '分享', promote: '引入到项目', publish: '发布', unpublish: '下架',
+  transfer: '转移维护者', delete: '删除',
   unbind: '解绑令牌', subscribe: '订阅', fork: '复制引用',
   platformize: '设为平台模板', pause: '暂停', unsubscribe: '退订', resume: '启动',
   renew: '续期', regenerate: '重新生成', rescope: '改范围', setCallback: '设回调地址',
