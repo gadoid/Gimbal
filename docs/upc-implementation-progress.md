@@ -5832,3 +5832,67 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 - 全局隐式落默认空间的创建面（`POST /scenarios`、`POST /suites` 无 `projectId` 回落）、`visibility` / `ownerName` 投影字段、生命周期档（`share` 在 read 档 / `unpublish` 在 expand 档）复核 —— 按本轮边界均未动。
 
 **停点**：代码提交 `d4d2e976` 与本节文档提交已在本地分支，本机三服务（`:8000` / `:5173` / `:8890`）已按最新代码重启并通过探活；未推送远端、未部署 `:8188`。本机 Docker `gimbal-pg` 仍在运行。
+
+### 3.85 授权看板与操作能力近期实现评审六项修复（2026-12-09，代码提交 `a80c3d70`）
+
+> 承 §3.84（`d4d2e976`）。用户要求 review 近期授权看板与操作能力实现后，按核实后的 1–6 项逐一修复。本批**零迁移**；代码已提交（`a80c3d70`）并随 §3.84（`d4d2e976` / `93f7dbd2`）一并推送远端 `origin/feat/project-first-nav-impl`；本机三服务仍运行 `d4d2e976`（未重启），共享开发机 `:8188` 未部署。
+
+**一、做了什么**
+
+1. **套件 fork 锁内重验（#1）**：`services/suite_copy.py::deep_copy_suite` 在建副本前以接收人身份调用 `lock_project_write(db, target, target_project, "content.create")`（覆到不过创建门的缺省默认私有空间路径），并在每个成员场景调用 `scenario_store.copy_scenario`（其内部会 `commit()` 释放行锁）之后、插入 `SuiteMember` 之前再锁一次，与 `integration.fork_task` 保持同一先例。新增运行时锁日志用例 `tests/test_authz_write_locks.py::test_suite_fork_locks_destination_initially_and_after_each_member_copy`（2 成员显式目标 4 次、缺省目标 3 次）。
+2. **公共内容转移维护者入审计并进授权变更流水（#2）**：`services/maintenance_transfer.py::transfer_maintenance` 对四类公共对象（场景 / 场景集 / 报告定义 / 集成模板）统一落 `action="content.transfer"` 审计行（`detail` 带 `userId = to_user.id`、`fromUserId`、`toUserId`、`project_id`、`objType`）；`services/audit.py` 将 `content.transfer` 登记进 `AUDIT_ACTIONS` 与 `AUTHZ_CHANGE_ACTIONS`（授权变更类 28 → 29 项）；前端 `components/admin/auditText.ts` 补齐 `content.transfer` 标签（`转移维护者`）、`content` 域（`公共内容`）、`report_definition` 资源标签（`报告定义`）及详情模板。
+3. **授权变更流水「受影响的人」筛选补漏（#3）**：
+   - `services/audit.py::trail_conditions` 的 `user_id` 分支从只认 `detail.userId` 扩为认齐 `_AFFECTED_USER_KEYS = ("userId", "toUserId", "fromUserId", "ownerId", "fromPrincipal", "toPrincipal")` —— 历史行无需回填即可按人筛出（私有空间转移与维护者转移的前后两位、越属主下架的属主、项目令牌换绑的前后负责人）。
+   - `routers/project_promotions.py` 的 `promotion.approve` / `promotion.reject` 审计 `detail` 补 `"userId": promo.applicant_id`，按申请人也可查到裁决记录。
+4. **授权看板补「行能力参照」（#4）**：
+   - 后端 `authz/reference.py` 新增 `row_capabilities()`，直接调在线引擎 `row_caps.bit()` 对全 10 类对象（`ROW_RULES`）× 7 种 JWT 主体形态（私有·属主、普通·管理员/开发者/只读、公共·用户/维护者/技术运营）做悲观 / 乐观两次纯求值，产出三态 `yes`（能做）/ `cond`（看条件）/ `no`（不能），附带由条件树自动提取的 `conditions`、`factLabels`、`bound`、`life`、`frozenIn`、`jwtOnly`、`tokenNarrowing`；端点仍不碰 DB（`inspect.signature` 仅 `["user"]` 守卫照常成立）。
+   - `tests/test_authz_3_board.py` 新增 `test_the_row_capabilities_match_registry_and_six_column_matrix`，对拍 `ROW_RULES` 与 `tests/test_row_caps.py::EXPECTED` 六列矩阵（含 `scenario.delete` 在公共库求值为 `no`、集成模板 `platform_template` 与执行 `initiator_self` 条件格）。
+   - 前端 `AuthzReference.vue` 在主体矩阵后新增「行能力参照（每个按钮谁能按）」表，带 10 类对象切换、`仅 JWT` 标识、条件与上界说明及令牌收窄提示；同步更新 `api/adminAuthz.ts`、`authzText.ts` 与组件单测。
+5. **场景详情页补齐 ⋯ 菜单与共享场景动作 composable（#5a）**：抽出 `composables/useScenarioActions.ts` 收拢复制（含 409 `name_taken` 建议后缀确认重试）、导出 / 按方案导出、重命名、分享、引入到项目、发布、下架、转移维护者、删除；`ProjectScenariosTab.vue` 改委托该 composable；`ScenarioDetailView.vue` 在题头挂上 `RowActionsMenu`（过滤 `detail` 与已外显的 `run / share / edit / schemes`，保留其余动作并复用四只弹窗），同步将 `scenarioId` 改为响应式监听并在删除或下架公共副本后直接返回所属项目场景列表（不再回刷 404）。
+6. **编排器复制入口改走 `CopyTargetDialog`（#5b）**：`CaseComposer.vue` 底部「另存为」与顺带核出的顶栏「复制」（`composer-duplicate`）统一改走 `CopyTargetDialog` 选目标项目与副本名，移除两处手算目标项目（`authStore.projects` / `visibility` / `getDefaultPrivateSpaceId`）的旧分支；「另存为」在可编辑态仍先冲刷草稿再弹窗，只读态直接拷贝服务端版本。
+7. **转移维护者通知补深链 + 顺带修复既有 `resource_id` bug（#6）**：`maintenance_transfer.py` 按对象类型给通知深链（场景 `/scenarios/{id}/detail`、场景集 `/suites/{id}`、集成模板 `/integrations/{id}`；报告定义无独立页留空 `None`）。同时修复 `maintenance_transfer.py` 既有 bug：`IntegrationTask` 同时有 `scenario_id`（引用场景）和 `id`（模板主键），原 `getattr(obj, "scenario_id", None) or getattr(obj, "id")` 把集成模板的动态流/审计 `resource_id` 与通知链接都取成了场景 id，改为按 `obj_type == "scenario"` 显式区分。
+
+**行为变化**（用户与接口调用方看得到的）
+
+| 面 | 之前 | 现在 |
+|---|---|---|
+| `GET /api/admin/authz/reference` | 返回 `platform` / `behaviors` / `switches` / `vocabulary` | 新增 `rowCapabilities`（全 10 类对象 × 7 主体形态纯求值矩阵） |
+| 转移维护者（四类公共对象） | 只写时间线与通知（无深链），不进审计与授权变更流水；集成模板时间线 `resource_id` 错记为 `scenario_id` | 落 `content.transfer` 审计行并进授权变更流水；通知带深链（报告定义留空）；集成模板 `resource_id` 纠正为模板 `id` |
+| 授权变更流水按「受影响的人」筛选 | 只认 `detail.userId`、用户资源与个人/项目 `access_token` 资源 | 同步认 `fromUserId / toUserId / ownerId / fromPrincipal / toPrincipal`；内容加入申请裁决补 `userId` |
+| `ScenarioDetailView` 题头 | 仅运行 / 分享 / 编排 / 方案 / 数据集五枚按钮，缺复制、导出、重命名、发布/下架、转移维护者、删除 | 新增 ⋯ 菜单与四只弹窗，与项目场景列表同源（能力位缺失时不渲染空按钮） |
+| `CaseComposer`「另存为」与顶栏「复制」 | 弹输入框或确认框，前端按 `visibility` / `authStore.projects` 自行决定目标项目 | 统一弹 `CopyTargetDialog`，由用户从有 `content.create` 的项目中选择目标与副本名 |
+| `POST /api/suites/{id}/fork` 与 `POST /api/shares`（套件副本） | `deep_copy_suite` 未加目标项目行锁（显式目标锁在成员 `copy_scenario` 提交后释放；缺省目标无锁） | 建副本前与每个成员复制提交后均按接收人身份锁目标项目（非 active 目标直接 409） |
+
+**我替你定的**（不同意直接改）
+
+1. **项目令牌生命周期写面不按 `detail.tokenId` 重复归入按人流水**：项目令牌的建/续/改范围/吊销本就各落一条 `token.*`（资源 = `access_token`）与一条 `project.token.write`（资源 = `project`）；按 `detail.tokenId` 归回会导致用户授权画像流水里每建一枚令牌出现两条重复记录。因此改为只由 `fromPrincipal / toPrincipal` 兜住换绑（`holder` / `holder_request`），避免噪声重复。
+2. **行能力参照的基线态约定**：对 `unrevoked` / `pending` / `not_removed` 按活跃态取真、不标成「看条件」，仅把真正随行内容或本人与该行关系变化的 8 项事实 + `platform_template` 标成 `cond`，并在表注写明基线前提，避免整张令牌/申请表全是「看条件」。
+3. **编排器顶栏「复制」随「另存为」一并收口到 `CopyTargetDialog`**，使全站所有场景/场景集复制入口都走同一目标选择体验。
+
+**验证**（后端经本机测试库 `127.0.0.1:15432/gimbal_test`，`xdist -n 8`；前端 Node v22.16.0）
+
+| 面 | 结果 |
+|---|---|
+| 契约三道 | 重生 `openapi.json`、`error-codes.json` 与前端 `src/api/generated/openapi.ts`；`gen_api_contract.py check`、`gen_frontend_contract.py --check`、`tests/test_api_contract.py` 全绿 |
+| 后端全量 | **4097 通过 / 2 跳过 / 0 失败**（472 秒；含新增套件 fork 锁日志、转移审计与深链、流水按人筛选、行能力参照对拍用例） |
+| 前端全量 | `vue-tsc --noEmit` 0 错、`npm run lint` 0 错、`npx vitest run --maxWorkers=2` **230 文件 2275 通过 / 1 跳过 / 0 失败** |
+| ruff | 以本机 `ruff 0.16.10` 逐文件比对全部 9 个改动 `.py` 文件与 HEAD：8 份持平、`maintenance_transfer.py` 1 → 0（0 新增） |
+| diff-check | `git diff --check` 零告警（清掉 `test_authz_write_locks.py` 末尾空行） |
+
+**过程中的纠正与勘误，照实记**
+
+- **更正本轮评审第 1 项初判**：最初评审误把 `POST /api/suites/{id}/fork` 说成「既无审计也无锁」。实际核对代码：审计已有（`suite.public_fork / owner_fork / project_fork`），显式目标也有创建门加锁；真正缺口是 `copy_scenario` 内部提交释放锁以及缺省目标不过创建门，已按实补齐。场景复制延续「与场景新建同口径只写动态流」的现状，未加审计。
+- **意外发现并修复 `maintenance_transfer.py` 既有 bug**：写集成模板转移单测时抓出 `getattr(obj, "scenario_id", None) or getattr(obj, "id")` 把 `IntegrationTask.scenario_id` 当成资源 id（动态流与深链都会指错），已改为按 `obj_type` 显式取键。
+- **初版 `trail_conditions` 曾加 `detail.tokenId` 支路**，被既有 `test_user_profile_shows_the_authorization_facts_and_nothing_private`（`trailTotal 5 != 4`）即时拦截，核查发现会与 `token.create` 等行重复，遂收回并改由 `fromPrincipal / toPrincipal` 覆盖换绑。
+
+**需要你知道的**
+
+1. **提交 / 推送 / 部署现状**：代码提交 `a80c3d70` 与本节文档提交已随 `d4d2e976` / `93f7dbd2` 一并推送远端 `origin/feat/project-first-nav-impl`（出站补丁经 `.env` 取值核对零真实密钥命中）；本机开发三服务仍运行 `d4d2e976`（未重启），共享开发机 `:8188` 未部署。契约 `AuthzReferenceOut` 新增了必填字段 `rowCapabilities`，上线时须后端先上或前后端同批。
+2. **顺带观察到一个未在本批改动的既有风险**：`deep_copy_suite` 文档串写着「单事务…任何一步失败整体回滚」，但循环内每次调用的 `scenario_store.copy_scenario` 内部已各自 `commit()` —— 若第 2 个成员复制失败，已落库的套件与前一个成员副本不会整体回滚（会残留半成品套件）。是否改为 `copy_scenario(..., commit=False)` 真正单事务，留待你拍板。
+3. **本批没有做浏览器实测**，以接口测试与组件测试为准；`ruff` 本机仍为 0.16.10，合并 / CI 侧再过 0.17.0 基线门。
+
+**没有做的 / 留给后续的**
+
+- 行为稿 §8.3 第 ⑤ 块（风险提示，二期未立项）、DP-10 Suite 订阅切片、公共副本 `delete`「产品隐藏」格是否收敛、分享未读徽章（A7）、上述 `deep_copy_suite` 真正单事务化。
+
+**停点**：评审 1–6 项（`a80c3d70`）及文档回刷均已提交并随 §3.84 一并推送远端 `origin/feat/project-first-nav-impl`；本机三服务仍运行 `d4d2e976`（未重启）、共享开发机 `:8188` 未部署，Docker `gimbal-pg` 仍在运行。

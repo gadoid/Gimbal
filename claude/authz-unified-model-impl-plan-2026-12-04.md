@@ -219,6 +219,18 @@ D1–D12 与议题 14–18 全部按建议采纳，表 C 格值无改动；全�
 
 实现、验证、行为变化与需要知道的事记在台账 §3.84。
 
+#### 授权看板与操作能力评审六项修复（2026-12-09）
+
+对授权看板与场景 / 场景集操作能力近期实现做了一轮评审并落地六项修复（零迁移）：
+
+1. **套件 fork 锁内重验补齐**（`services/suite_copy.py`）：建副本前及每个成员 `copy_scenario` 内部提交释放锁后均按接收人再锁目标项目（覆到不过创建门的缺省默认私有空间），与 `integration.fork_task` 先例一致。
+2. **公共内容维护者转移入审计与授权变更流水**（§6.1 增补）：`services/maintenance_transfer.py` 四类公共对象统一写 `content.transfer` 审计行，`AUTHZ_CHANGE_ACTIONS` 由 28 增至 29 项，前端 `auditText.ts` 补齐标签、域与模板；顺带修复集成模板转移把 `IntegrationTask.scenario_id` 误作 `resource_id` 的既有缺陷，并为场景 / 场景集 / 集成模板通知补齐深链（报告定义留空）。
+3. **授权变更流水「受影响的人」筛选扩展**（`services/audit.py`）：`trail_conditions(user_id=…)` 扩认 `fromUserId / toUserId / ownerId / fromPrincipal / toPrincipal`，`promotion.approve / reject` 审计补 `userId = applicant_id`（项目令牌生命周期已有独立 `token.*` 行，不按 `detail.tokenId` 重复归入）。
+4. **授权看板新增「行能力参照」**（§8.3 第 ① 块扩充）：`authz/reference.py::row_capabilities()` 直接调在线 `row_caps.bit()` 对全 10 类对象 × 7 主体形态做悲观 / 乐观纯求值（`yes / cond / no` + 条件键 + `jwtOnly` + `tokenNarrowing`），与 `tests/test_row_caps.py::EXPECTED` 逐格对拍，前端 `AuthzReference.vue` 增第五张表。
+5. **前端入口同源收口**：抽出 `useScenarioActions.ts`，`ScenarioDetailView` 补齐 ⋯ 菜单与四只弹窗；`CaseComposer` 底部「另存为」与顶栏「复制」统一改走 `CopyTargetDialog`。
+
+实现、验证、行为变化与勘误记在台账 §3.85。
+
 ---
 
 ## 〇、一页结论
