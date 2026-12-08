@@ -4591,7 +4591,7 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 | DP-10 Suite 订阅切片 | ⬜ 未立项 | `suite_subscription_deferred` 仍是过渡契约(`routers/integration.py:1152`) |
 | §5 四项待拍板 | 未决 | 没有新记录 |
 
-**场景 / 场景集梳理稿**(`claude/project-scenario-suite-regression-2026-12-03.md` §5.9):「需退役」里 D6、D8、E3 在代码里已不存在(全局 `POST /scenarios/import(/precheck)`、`SuiteDetailOut` 的四个投影字段、`useSuiteListView` 的 private / public 分桶;D8 随 `e04437fc`),E4 的四条旧路由与两个 Redirect 组件仍在(`router/index.ts:27–37、255、262`);「仍断线」九项未动。该表下已加核对结果。
+**场景 / 场景集梳理稿**(`claude/project-scenario-suite-regression-2026-12-03.md` §5.9):「需退役」里 D6、D8、E3 在代码里已不存在(全局 `POST /scenarios/import(/precheck)`、`SuiteDetailOut` 的四个投影字段、`useSuiteListView` 的 private / public 分桶;D8 随 `e04437fc`),E4 的四条旧路由与两个 Redirect 组件仍在(`router/index.ts:27–37、255、262`);「仍断线」九项未动。该表下已加核对结果。*(2026-12-08 勘误:12-06 对 D6 的核对有误 —— 全局 `POST /scenarios/import(/precheck)` 当时仍在 `routers/scenario_import.py` 挂载;D6 与 E4 已于 2026-12-08 一并实际退役,见 §3.84。)*
 
 **前端重设计**(盘点 §1.2–§1.4):核过的未开工项 —— 工作台卡片实例模型(`WorkbenchCardInstance` 不存在)、`needs-attention` 聚合、`recent-visits` 工作台卡(后端已落,前端只有切换器在用)、报告定义界面(无路由)、个人账户组合页(无路由)、场景统一壳(编辑 / 运行方案 / 断言 / 详情仍是四条独立路由)。框架残项三条仍在:全局搜索 `scope: 'all'` 写死(`useGlobalSearch.ts:60、73`)、头像菜单只到 `/profile` 与 `/profile/tokens`(`UserBadge.vue:80、84`;个人凭证 / 个人执行配置的入口在个人中心侧栏 `ProfileSideNav.vue`)、rem 稳定字号未核。业务页面批次 2–4 的其余六项没有逐项核。
 
@@ -5761,3 +5761,74 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 **停点**:已推送并部署(2026-12-08 傍晚,见下方补记)。测试库容器 `gimbal-test-pg` 仍在运行。
 
 **补记(2026-12-08 傍晚 — 推送与部署)**:用户指示「先推送和部署吧」。顺序与 §3.82 那次相反:**先部署、后推送**,为的是部署记录与本补记能一起上远端,本地不留尾巴。**部署**(共享开发机 `test-dev-server` / :8188;部署树即 `/root/gimbal`,后端代码 = `a6c6e928`;**无迁移、无换包**:范围内没有 alembic 版本文件,前端零改动,线上前端包仍是 §3.82 补记那一轮的):`systemctl restart gimbal-platform` 后 `Application startup complete` 无告警、`/api/health` 200、未登录探活 401 在位、live `/openapi.json` 247 路径与契约快照逐项相等、`/plate/healthz` 200(Plate 未动);逐步见 runbook-pg §4 同日 16:59 记录。**推送**:出站补丁密钥核对(仓库外脚本,4 个 `.env` 共 56 个取值,比对本节的四个提交与部署记录的补丁全文;短值巧合照旧;**取值长度 ≥6 的命中 6 处** —— 与下午那次的 0 不同,逐处核过:三个键都是两个外部服务的库名 / 用户名,取值就是各自的产品名,与 §3.82 补记里按目录名列举 `.env` 路径的那一行撞上;不是密钥、不是连接串。其中一个是仓库里此前没有出现过的产品名,随文档进了远端)后 `git push`,远端至本节的文档提交,本地与远端齐平。回滚:后端回到 `55260e49` 重启即可(无 schema 变化)。浏览器实测没有做(三件都是后端的文案与数据行为,以接口用例为准)。测试库容器 `gimbal-test-pg` 仍在运行。
+
+### 3.84 场景 / 场景集操作能力调整与退役清账（2026-12-08，代码提交 `d4d2e976`）
+
+> 承 §3.83（授权体系收尾并上线）。用户基于项目为核心的视角梳理场景 / 场景集操作能力并拍板按建议落地（含三项拍板 **D1–D3**）。本批**零迁移**；代码已提交本地分支（`d4d2e976`）并重启本机三服务，**未推送远端、未部署共享开发机 `:8188`**。
+
+**一、做了什么**
+
+1. **公共库行菜单补「转移维护者…」**（兑现回归稿 A21 / B15）：新增 `TransferMaintenanceDialog.vue`（选人走 `getRoster()`，落 `POST /scenarios/{id}/transfer` 与 `POST /suites/{id}/transfer`，422 `transferee_invalid` 等后端人话原样呈现）；`utils/rowActions.ts` 把已下发的 `transfer` 位接入场景与场景集流程段，`ProjectScenariosTab`、`SuitesModule`、`SuiteManage`（经 `useSuiteActions`）全部接线。
+2. **跨项目复制收拢（拍板 D2 + 兑现 E10）**：
+   - 退役场景第 13 位 `copyInProject`（`policies/__init__.py`、`authz/row_rules.py`、`schemas/scenario_composer.py`、`tests/authz_expected.yaml`、`frontend/src/types/scenario-composer.ts`、`components/admin/authzText.ts`）：源侧只看 `copy`，目标侧由目标项目 `content.create` 列出并经创建门终裁。
+   - 场景集 `POST /api/suites/{id}/fork` 新增可选 `SuiteForkIn.targetProjectId`（省略仍落调用者默认私有空间）；显式目标过 `zone.ensure_can_create_in_project`（公共 422 / 只读成员 403 / 非成员 404），成员场景在目标项目域解重名，审计 `detail` 补 `targetProjectId`。
+   - 前端新增 `CopyTargetDialog.vue`（读 `listMemberProjects()` 按 `behaviors['content.create'] === true` 过滤，排序「本项目 → 默认私有空间 → 其它私有空间 → 协作项目」；场景支持自定义副本名，场景集隐去名称框）；行菜单统一为「复制…」，列表外显快捷按钮仍保留 `COPY_LABEL` 文案并打开同一弹窗。
+3. **协作项目关闭单独分享（拍板 D1）**：`ROW_FEATURES` 中 `scenario` 与 `suite` 的 `share` 在 `normal` 列置 `False`（仅私有空间开放）；`routers/shares.py` 在读权限检查（404）后拦截协作项目源，返回 422 `normal_project_share_forbidden`（引导把同事加为项目成员）。
+4. **公共副本禁止就地编辑（拍板 D3，兑现 E9 / E11 的 `write`）**：表 B（`routers/_ownership.py` 与人工审定快照 `tests/authz_expected.yaml`）中 `scenario`、`suite`、`data_set`、`run_scheme` 的 `write` 移除 `maintainer`（仅 `owner`、`contributor`）；公共副本改为只读快照，更新只能改原件再发布覆盖。`routers/integration.py` 两处公共模板维护者判据相应改走 `is_row_owner`。公共副本的 `delete` 保留 `maintainer` / Admin+ 作「产品隐藏」格（能力位 `False`、端点放行）。
+5. **项目侧「从我的空间引入…」+ 文案统一**：新增 `ImportFromSpaceDialog.vue`（列我名下的私有空间并挑场景 / 场景集）；`PromotionDialog.vue` 新增固定目标模式（`targetProjectId` / `targetProjectName`，顺带修复旧版重开同一目标不重跑 `analyze` 的缺陷）；协作项目工具栏按 `context.kind === 'normal' && effectivePermissions['promotion.request'] === true` 呈现「从我的空间引入…」；行菜单「加入项目…」改称「引入到项目…」，看板行能力标签同步改称「引入到项目」。
+6. **退役全局场景导入两端点（兑现 D6，ADR 0003 #32）**：删除 `routers/scenario_import.py` 的 `APIRouter` 与 `POST /api/scenarios/import(/precheck)` 及 `main.py` 注册，退化为供 `project_scoped.py` 委托的纯共享核心（`_land_core` 的 `project_id` 改为必填关键字参数）；7 份后端测试 48 处调用迁至项目作用域路径（经新辅助 `tests/helpers.py::http_default_space_id`）；下架真源 md `systems/platform/endpoints/platform.scenarios.post_import.md`，重钉 `tests/plate/fixtures/dispatch_baseline.json` 与三处真源计数钉（152→151 / 177→176）；前端 `api/scenario-import.ts` 与 `ImportScenarioDialog.vue` 强制必填 `projectId: number`。
+7. **退役 5 条旧列表路由与两个 Redirect 组件（兑现 E4，ADR 0003 #33）**：删除 `/scenarios`、`/scenarios/mine`、`/scenarios/public`、`/suites`、`/suites/public` 路由记录及 `PrivateProjectRedirect.vue`、`PublicProjectRedirect.vue`、`PrivateProjectRedirect.test.ts`；`api/projects.ts` 新增 `privateSpaceModuleUrl` / `publicProjectModuleUrl`，全站 10 余处旧链接改走项目模块路径（`SuiteManage` 的返回与删后跳转优先回对象所属项目的 `/projects/:id/suites`）；`useBreadcrumb` 归属未解析时回落 `/projects`，并限制套件段仅匹配数字 id 或 `new`。
+8. **文档勘误与同步**：更正 `claude/project-scenario-suite-regression-2026-12-03.md` 与本台账 12-06 对 D6「已不存在」的误记；同步回刷回归稿 §五、授权方案 §3.6 与修订记录、ADR 0003 #32–#34、盘点文档停点。
+
+**行为变化**（用户与接口调用方看得到的）
+
+| 面 | 之前 | 现在 |
+|---|---|---|
+| 协作项目里的场景 / 场景集分享 | 行属主可见「分享…」，`POST /api/shares` 放行 | 行菜单无「分享…」，`POST /api/shares` 返回 422 `normal_project_share_forbidden` |
+| 场景 / 场景集复制 | 场景分「复制到我的 / 在本项目复制」两项（13 位含 `copyInProject`）；场景集 fork 恒落默认私有空间 | 统一「复制…」弹目标选择框（按我有 `content.create` 的项目列出，场景可改名）；场景能力位 12 位；`POST /suites/{id}/fork` 接受可选 `targetProjectId` |
+| 公共副本就地编辑 | 表 B `write` 含 `maintainer`，维护者直调 PUT/PATCH 可改公共副本 | 维护者与平台 admin 就地编辑均 403；改公共版须改原件再重发布 |
+| 公共库「转移维护者…」 | 仅后端端点与 `transfer` 位，前端无菜单 | 场景 / 场景集列表与 `SuiteManage` 菜单可用 |
+| 私有空间 → 协作项目引入 | 仅私有空间行菜单「加入项目…」 | 行菜单改称「引入到项目…」；协作项目工具栏新增「从我的空间引入…」反向入口 |
+| `POST /api/scenarios/import(/precheck)` | 仍挂载并隐式落默认空间 | 已移除（404 / 405），统一走 `POST /api/projects/{project_id}/scenarios/import(/precheck)` |
+| 旧列表路径 `/scenarios(/mine\|/public)`、`/suites(/public)` | 客户端重定向至项目页 | 已移除，直接命中 404 |
+
+**我替你定的**（不同意直接改）
+
+1. **复制候选不新开接口**，直接读 `GET /api/projects` 每行下发的 `behaviors['content.create'] === true`，排序「本项目 → 默认私有空间 → 其它私有空间 → 协作项目」，最终由后端创建门终裁。
+2. **套件 fork 保持向后兼容**：`targetProjectId` 可选，缺省仍落默认私有空间；显式指定目标时成员场景在目标项目域内按后缀解重名。
+3. **协作项目拦截分享的顺序与状态码**：先做读权限检查（不可见仍 404，不泄露存在性），再对协作项目源回 422 `normal_project_share_forbidden`；行菜单不另加「邀请成员」项（入口在「成员与令牌 / 加入方式」，错误文案已指引）。
+4. **公共副本 `delete` 留作「产品隐藏」格**：表 B `delete` 保留 `maintainer` / Admin+，能力位 `False`、端点放行（仅收紧 D3 的 `write`）。
+5. **转移维护者入口覆盖列表与 `SuiteManage`**，`ScenarioDetailView` 详情页未单补转移按钮（详情页现只承接运行 / 分享 / 编排 / 方案四枚快捷钮）。
+6. **实体页返回落点**：`SuiteManage` 返回与删后跳转优先回场景集所属项目的 `/projects/:id/suites`（归属未知时回默认私有空间）；`SuiteCompose`、`CaseComposer`、`ScenarioDetailView` 保持旧重定向的默认私有空间落点（若希望与面包屑完全一致改为对象所属项目，是一处小改）。
+
+**验证**（后端经本机测试库 `127.0.0.1:15432/gimbal_test`，数据目录自动隔离，`xdist -n 8`；前端 Node v22.16.0）
+
+| 面 | 结果 |
+|---|---|
+| 后端全量 | 终跑 **4094 通过 / 2 跳过 / 0 失败**（683 秒）。首轮 4092 通过 / 2 失败：失败的两条是 `tests/test_authz_p1_regression_rows.py::test_public_copy_editing_belongs_to_the_maintainer_while_ops_can_unpublish[scenario\|suite]`（仍断言 D3 之前维护者可就地编辑公共副本），更新为断言维护者与 admin 均 403 后全绿 |
+| 前端全量 | `vue-tsc --noEmit` 0 错、`npm run lint` 0 错、`npx vitest run --maxWorkers=2` **230 文件 2271 通过 / 1 跳过 / 0 失败**（新增 `CopyTargetDialog`、`TransferMaintenanceDialog`、`ImportFromSpaceDialog` 三份组件测试及固定目标 `PromotionDialog` 用例） |
+| 契约三道 | 重生 `openapi.json`、`error-codes.json` 与前端 `src/api/generated/*`；`gen_api_contract.py check`、`gen_frontend_contract.py --check`、`tests/test_api_contract.py` 全部通过 |
+| Plate & Bootstrap | `tests/plate` **693 通过**；`src/gimbal-bootstrap/tests/test_contract_drift.py -k "not real_http"` **6 通过 / 1 跳过**（活体登录探针不在静态门内） |
+| ruff | 本机 `D:/Gimbal/Scripts/python.exe` 未装基线要求的 ruff 0.17.0，无法跑 `scripts/check_ruff_baseline.py`；以本机 `ruff 0.16.10` 逐文件比对全部 31 个改动 `.py` 文件与 HEAD，每文件违规数完全持平（0 新增），新建测试文件 `test_suite_fork_target.py` 0 发现 |
+| diff-check | `git diff --check` 零告警（修复 `0003-retired-features-log.md` 末尾多出的一行空行） |
+
+**过程中的纠正，照实记**
+
+- D3 落地后定向回归立刻抓出 `routers/integration.py` 两处公共模板门控借用 `can(..., "scenario", "write", ...)` 判维护者（`test_upc_m3_fork` ×3、`test_authz_2b_template_rows` ×1 红），改走 `is_row_owner` 后全绿。
+- 改造 `PromotionDialog.vue` 支持固定目标时，发现原实现靠 `watch(projectId)` 触发分析，关闭再打开同一目标项目时不会重新跑 `analyze`；改为打开与切换目标显式触发并加 `runSeq` 防乱序。
+- 复读新弹窗时补了两处重试边界：`CopyTargetDialog` 与 `ImportFromSpaceDialog` 加载失败点「重试」成功后未自动选中第一项，以及 `ImportFromSpaceDialog` 关闭时清掉搜索防抖定时器。
+- 退役旧路由后核出 `SuiteManage.vue:16` 的 `<PageBack to="/suites">` 会落 404，已改绑对象所属项目的 `/projects/:id/suites`（兜底默认私有空间）。
+- 后端全量首轮抓出 `test_authz_p1_regression_rows.py` 的旧 D3 断言（上表已记）。
+
+**需要你知道的**
+
+1. **部署：无数据库迁移，但前后端须同批上线（或后端先上）**：前端消费去掉 `copyInProject` 后的类型与新的 `fork` `targetProjectId` 字段、不再调用已删的全局导入端点与旧路由。本机开发服务（后端 `:8000`、前端 `:5173`、Plate `:8890`）已于 2026-12-08 晚以 `d4d2e976` 重启并通过探活（live `/openapi.json` 245 路径与快照逐项一致，`SuiteForkIn` 在位、`/api/scenarios/import(/precheck)` 与 `copyInProject` 均已退场）；远端未推送、共享开发机 `:8188` 未部署。
+2. **ruff 基线门**：本机只有 ruff 0.16.10（基线是 0.17.0 生成），已逐文件比对无新增违规，合并 / CI 侧再过 0.17.0 基线门。
+3. **没有浏览器实测**，以接口测试与组件测试为准。
+
+**没有做的 / 留给后续的**
+
+- DP-10 Suite 订阅切片（待立项）、未选的列表体验与聚合/批量项（回归稿 §5.9 仍断线的 A7 / A8 / B2 / B3 / B8 / D7）；
+- 全局隐式落默认空间的创建面（`POST /scenarios`、`POST /suites` 无 `projectId` 回落）、`visibility` / `ownerName` 投影字段、生命周期档（`share` 在 read 档 / `unpublish` 在 expand 档）复核 —— 按本轮边界均未动。
+
+**停点**：代码提交 `d4d2e976` 与本节文档提交已在本地分支，本机三服务（`:8000` / `:5173` / `:8890`）已按最新代码重启并通过探活；未推送远端、未部署 `:8188`。本机 Docker `gimbal-pg` 仍在运行。

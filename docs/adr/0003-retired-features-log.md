@@ -48,6 +48,9 @@
 | 29 | 套件 fork 的「非属主仅公共」限制 | 2026-12-03 | 读闸即可:任意可读成员可复制,副本恒落接收人默认私有空间;审计动作 `suite.public_fork` / `suite.owner_fork` / `suite.project_fork` | (工作区未提交;台账 §5 D4) |
 | 30 | `can()` 归档冻结仅覆盖 write / run | 2026-12-03 | 冻结动词扩为 write / run / delete / publish(表 B 角色谓词不变);能力位在归档项目下 edit / run / publish / promote / copyInProject / delete 全 false,查看 / 导出 / 复制保留 | (工作区未提交;台账 §5 D12) |
 | 31 | 产品术语「用例集」(Suite 的中文界面叫法),以及界面里把单个场景叫「用例」的措辞 | 2026-12-03 | 场景与场景集都用「场景」:Suite 统一称「场景集」,场景统一称「场景」;产品面(界面文案 / 对外消息 / OpenAPI 描述 / 设计与盘点文档 / 测试断言)一次替换。作「测试用例」讲的「用例」与代码注释不在其内;已应用的迁移 `0048` 文档串保留原文 | (工作区未提交;15:18 生效,台账 §3.54 补记) |
+| 32 | 全局场景导入两端点 `POST /api/scenarios/import` 与 `POST /api/scenarios/import/precheck`(含真源 md `platform.scenarios.post_import.md` 与前端 `scenario-import.ts` 的无 `projectId` 回落) | 2026-12-08 | 项目作用域导入路由 `POST /api/projects/{project_id}/scenarios/import` 与 `POST /api/projects/{project_id}/scenarios/import/precheck` 唯一承接(`routers/scenario_import.py` 退化为纯共享核心模块);前端 `importPrecheck` / `importScenario` 与 `ImportScenarioDialog` 强制传入 `projectId`;真源 md 下架,真源树 177→176、三处计数钉带日期链更新 | `d4d2e976`(台账 §3.84;兑现 27–30 登记的退役候选) |
+| 33 | 5 条旧列表路由(`/scenarios`、`/scenarios/mine`、`/scenarios/public`、`/suites`、`/suites/public`)与两个重定向组件(`PrivateProjectRedirect.vue`、`PublicProjectRedirect.vue`) | 2026-12-08 | 列表页统一落在 `/projects/:projectId/scenarios` 与 `/projects/:projectId/suites`;前端工作台卡 / 关注页 / 实体页返回 / 活动时间线 / 弹窗空态链接改走 `privateSpaceModuleUrl` / `publicProjectModuleUrl`(或 `SuiteManage` 的对象所属项目),旧深链自然命中 404 | `d4d2e976`(台账 §3.84;兑现 E4 退役候选) |
+| 34 | 协作项目内容单独分享(D1)、场景 `copyInProject` 独立能力位与菜单项(D2)、公共副本由维护者就地编辑(D3) | 2026-12-08 | D1:协作项目内容随项目成员授权,`ROW_FEATURES` 关闭 `share.normal`,`POST /api/shares` 拒协作项目源(422 `normal_project_share_forbidden`);D2:复制合并为源侧 `copy` 位 + 目标选择弹窗(按目标项目 `content.create` 列出、创建门终裁;场景能力位 13→12 位);D3:表 B `scenario`/`suite`/`data_set`/`run_scheme` 的 `write` 移除 `maintainer`,公共副本改由编辑原件再发布覆盖 | `d4d2e976`(台账 §3.84) |
 
 ## 各条详情
 
@@ -193,10 +196,31 @@ legacy `run launch` 链(自举批,登记册 B6/C3 行为权威档案)/ steps api
 - **29 · fork 读闸**:原语义 = `POST /suites/{id}/fork` 非属主仅公共套件放行(404)。现语义 = 读闸即可,任意可读成员可复制,副本落接收人默认私有空间;空套件 409 `suite_empty`。存量处置 = 无;`test_suites_access_projection.py` 的 404 断言随规则翻转。
 - **30 · 归档冻结动词**:原语义 = 项目归档后 `can()` 只冻结 write / run,delete / publish 仍放行。现语义 = `_ARCHIVE_FROZEN_VERBS = ("write", "run", "delete", "publish")`,表 B 角色谓词不动(属授权收紧,非模型变更)。存量处置 = 无;归档项目的写 / 执行 / 发布 / 删除类能力位全 false。
 
-**退役候选(已登记、未执行,清理批另起切片)**:全局 `POST /scenarios/import(/precheck)`(隐式落默认空间,与冻结稿 R3 / §8 相悖;项目路由 `POST /projects/{id}/scenarios/import(/precheck)` 已接线)、`SuiteDetailOut.access` / `canShare`、`useSuiteListView` 的 private / public 两个分桶、旧路由四条重定向 + 两个 Redirect 组件。
+**退役候选(2026-12-08 已全部清账)**:全局 `POST /scenarios/import(/precheck)`(已于 2026-12-08 退役,见第 32 条)、`SuiteDetailOut.access` / `canShare`(随授权切片 1g `e04437fc` 删除)、`useSuiteListView` 的 private / public 两个分桶(已删除)、旧路由重定向 + 两个 Redirect 组件(已于 2026-12-08 退役,见第 33 条)。
 
 ### 31. 产品术语「用例集」(2026-12-03,工作区未提交;15:18 生效)
 
 - **原语义**:同一个 Suite 对象在界面上有「用例集」(项目模块 / 工作台卡 / 面包屑)与「套件」(审计流水 / 时间线 / 搜索 / 后端对外消息)两种叫法;场景在编排器、执行记录、服务画像等处又被叫「用例」(用例前置 / 无用例覆盖 / 查看失败用例)。
 - **现语义**:产品名词 = 场景 / 场景集。「用例集」全仓替换为「场景集」(界面文案、后端对外消息、OpenAPI 描述、设计与盘点文档、测试断言);界面里把场景叫「用例」的措辞改为场景说法(删除确认按 `scenario_store.delete` 的实际级联改写为「数据集与方案」)。工程叙述里作「测试用例」讲的「用例」不变。
 - **存量处置**:无数据影响(术语不入库);历史提交说明与已应用的迁移 `0048` 文档串保留原文。**未一并处理**:「套件」是同一对象的第三种叫法(界面约 35 处 + 后端对外消息约 10 处),是否统一为「场景集」待拍板。
+
+### 32. 全局场景导入两端点 `POST /api/scenarios/import(/precheck)`(2026-12-08,`d4d2e976`)
+
+- **原语义**:`routers/scenario_import.py` 暴露 `POST /api/scenarios/import` 与 `POST /api/scenarios/import/precheck`,隐式将导入场景落入调用人默认私有空间,违背项目寻址规则(导入目标须由路径 `project_id` 显式指定);前端 `api/scenario-import.ts` 在 `projectId` 缺省时回落到全局路径;真源树保留 `systems/platform/endpoints/platform.scenarios.post_import.md`。
+- **现语义**:移除全局路由及 `main.py` 注册,`routers/scenario_import.py` 改为纯共享核心模块(保留 `_http` / `_read` / `_precheck_core` / `_land_core` 供 `project_scoped.py` 委托;`_land_core` 的 `project_id` 必填,落库目标不再有缺省推断);项目作用域路由 `POST /api/projects/{project_id}/scenarios/import(/precheck)` 为唯一入口;前端 `importPrecheck` / `importScenario` 与 `ImportScenarioDialog` 均将 `projectId: number` 设为必填;真源 md `platform.scenarios.post_import.md` 下架,真源树 177→176(平台 152→151),`tests/plate` 三处计数钉带日期链更新,`dispatch_baseline.json` 重钉。
+- **存量处置**:无数据影响;后端测试原先打全局路径的调用点改为打调用者默认私有空间的项目路径(意图不变:落点就是默认私有空间)。
+
+### 33. 旧场景 / 场景集列表路由与重定向组件(2026-12-08,`d4d2e976`)
+
+- **原语义**:`/scenarios`(重定向至 `/scenarios/mine`)、`/scenarios/mine`、`/scenarios/public`、`/suites`、`/suites/public` 5 条路由记录与 `PrivateProjectRedirect.vue`、`PublicProjectRedirect.vue` 承接旧书签及站内旧跳转。
+- **现语义**:5 条路由记录、两个 Redirect 组件及 `PrivateProjectRedirect.test.ts` 一并删除;站内全部跳点(工作台三张卡、`ScenarioFollows`、`AddToSuiteDialog`、`SuiteCompose`、`CaseComposer`、`ScenarioDetailView`、`useActivityTimeline`)改走 `api/projects.ts` 新增的 `privateSpaceModuleUrl` / `publicProjectModuleUrl`(`SuiteManage` 的返回与删后跳转优先回对象自身所属项目的 `/projects/:id/suites`),同步函数 `useBreadcrumb` 在 `projectId` 未解析时回落 `/projects`(并限制套件段仅匹配数字 id 或 `new`);旧路径不再保留重定向,直接命中 404。
+- **存量处置**:无数据影响;浏览器收藏夹里若仍有旧地址须改为项目页地址。
+
+### 34. 协作项目分享(D1)、`copyInProject` 独立位(D2)、公共副本就地编辑(D3)(2026-12-08,`d4d2e976`)
+
+- **原语义**:协作项目里的场景 / 场景集对行属主本人开放「分享…」(`POST /api/shares` 放行);场景行能力位另设第 13 位 `copyInProject` 与独立菜单项「在本项目复制」;表 B `scenario` / `suite` / `data_set` / `run_scheme` 的 `write` 包含 `maintainer`,允许公共副本维护者绕过原件发布流程直接改公共副本。
+- **现语义**:
+  - **D1**:`ROW_FEATURES` 中 `scenario` 与 `suite` 的 `share` 在 `normal` 列置 `False`(仅私有空间开放);`POST /api/shares` 在读权限检查(404)后拦截协作项目源,返回 422 `normal_project_share_forbidden`(协作项目通过加成员共享)。
+  - **D2**:移除 `copyInProject` 能力位(场景行能力位 13 → 12 位)与对应规则;场景与场景集行菜单统一为「复制…」+ `CopyTargetDialog`(按 `GET /api/projects` 的 `behaviors['content.create']` 列出目标,后端创建门终裁);`POST /api/suites/{id}/fork` 新增可选 `targetProjectId` 过同一创建门(缺省仍落默认私有空间)。
+  - **D3**:表 B 中 `scenario` / `suite` / `data_set` / `run_scheme` 的 `write` 谓词改为 `{"owner", "contributor"}`(同步更新人工审定快照 `tests/authz_expected.yaml`),公共副本不再允许就地编辑,须改原件再重发布;`routers/integration.py` 两处公共模板维护者判据改走 `is_row_owner`;公共副本的 `delete` 仍保留 `maintainer` / Admin+ 作「产品隐藏」格。
+- **存量处置**:无数据迁移;已发出的历史分享副本与既有公共副本均保留原样。

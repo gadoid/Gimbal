@@ -208,6 +208,17 @@ D1–D12 与议题 14–18 全部按建议采纳，表 C 格值无改动；全�
 
 实现、验证、行为变化、需要用户知道的事记在台账 §3.83。
 
+#### 场景 / 场景集操作能力调整（2026-12-08，拍板 D1–D3）
+
+授权收尾之后，按项目核心视角对场景 / 场景集的操作能力做了一轮清理与补全（三项拍板 D1–D3 均按建议落定）：
+
+1. **D1 · 协作项目关闭分享**（§3.6）。`ROW_FEATURES` 中 `scenario` 与 `suite` 的 `share` 在 `normal` 列改为 `False`（仅私有空间开放）；`POST /api/shares` 在读权限校验（404）之后拦截协作项目源，返回 422 `normal_project_share_forbidden`（协作项目内容随项目成员授权，不再单独发副本）。
+2. **D2 · 复制合并为单一位 + 目标选择**（§3.6）。退役 `copyInProject`（场景行能力位 13 → 12 位）：源侧只看 `copy`，目标侧按目标项目 `content.create` 列出候选并由创建门终裁。`POST /api/suites/{id}/fork` 新增可选 `targetProjectId` 走同一创建门（省略仍落默认私有空间）。
+3. **D3 · 公共副本禁止就地编辑**（表 B 与 `tests/authz_expected.yaml`）。表 B 中 `scenario`、`suite`、`data_set`、`run_scheme` 的 `write` 谓词移除 `maintainer`（仅 `owner`、`contributor`）；公共库维护者只能发布覆盖、下架、转移维护者，不能就地改公共副本。`routers/integration.py` 两处公共模板维护者判据相应改走 `is_row_owner`。公共副本的 `delete` 保留 `maintainer` / Admin+，继续作为「产品隐藏」格（能力位 `False`、端点放行）。
+4. **前端接线与退役**：公共库行菜单接通「转移维护者…」；协作项目工具栏新增「从我的空间引入…」（读 `promotion.request`）；行菜单「加入项目…」改称「引入到项目…」。退役全局 `POST /api/scenarios/import(/precheck)` 与四条旧列表路由及两个 Redirect 组件（ADR 0003）。
+
+实现、验证、行为变化与需要知道的事记在台账 §3.84。
+
 ---
 
 ## 〇、一页结论
@@ -479,30 +490,29 @@ deleting 与 delete_failed 两态管理面封闭，由删除管线接管，worke
 - **行级授权条件始终求值**，与主体走哪条路到达上界无关。它是该动作的完整条件，包含「或是项目管理员」「或是平台 admin」这类备选，并与表 C 的格对齐。分享是例子：任何成员都直接命中 `project.read`，但仍须是行属主。
 - **按对象类型分别登记**。两个对象类型即使位名相同，行级授权条件也可以不同；引用的表 B 动词必须在该对象类型下已登记，否则守卫测试即红。
 
-场景现有 13 位的登记：
+场景现有 12 位的登记（原 13 位中的 `copyInProject` 于 2026-12-08 拍板 D2 退役；`rename` 为文案项，走 `edit` 位）：
 
 | 位 | 项目级上界 | 行级授权条件 |
 |---|---|---|
-| `edit`、`rename` | `content.write` | 表 B `write` |
+| `edit` | `content.write` | 表 B `write`（2026-12-08 D3：不含公共库维护者） |
 | `schemes`、`export`、`exportByScheme` | `project.read` | 表 B `read` |
 | `run` | `execute` | 表 B `run` |
-| `copy` | `project.read` | 表 B `copy`；目标侧另算目标项目 |
-| `copyInProject` | `content.write` | 表 B `copy` ∧ 表 B `write` |
-| `share` | `project.read` | 表 B `read` ∧ 行属主本人 |
+| `copy` | `project.read` | 表 B `copy`；目标侧另算目标项目创建门（`content.create`） |
+| `share` | `project.read` | 表 B `read` ∧ 行属主本人（类型开关仅私有空间开放；2026-12-08 D1 关闭协作项目） |
 | `promote` | `promotion.request` | 表 B `read` |
 | `publish` | `content.publish` | 表 B `publish` |
-| `unpublish` | `content.unpublish` | 表 B `unpublish`（公共副本侧）；原件侧为表 B `publish` ∧ 已有公共副本 |
+| `unpublish` | `content.unpublish` | 表 B `unpublish` ∧ 有原件（公共副本侧）；原件侧为表 B `publish` ∧ 已有公共副本 |
 | `transfer` | `content.transfer` | 表 B `transfer`：维护者 ∨ 平台 admin |
 | `delete` | `content.delete` | 表 B `delete`：属主、可写角色、维护者 ∨ 平台 admin |
 
-场景集现有 9 位的登记。与场景相比没有 `rename`、`schemes`、`export`、`exportByScheme`、`copyInProject`，`copy` 的行级授权条件也不同：
+场景集现有 9 位的登记。与场景相比没有 `schemes`、`export`、`exportByScheme`，`copy` 的行级授权条件也不同：
 
 | 位 | 项目级上界 | 行级授权条件 |
 |---|---|---|
-| `edit` | `content.write` | 表 B `write` |
+| `edit` | `content.write` | 表 B `write`（2026-12-08 D3：不含公共库维护者） |
 | `run` | `execute` | 表 B `run` |
-| `copy` | `project.read` | 表 B `read`。场景集没有 `copy` 动词，复制走读闸 |
-| `share` | `project.read` | 表 B `read` ∧ 行属主本人 |
+| `copy` | `project.read` | 表 B `read`。场景集没有 `copy` 动词，复制走读闸；目标侧另算目标项目创建门 |
+| `share` | `project.read` | 表 B `read` ∧ 行属主本人（类型开关仅私有空间开放；2026-12-08 D1 关闭协作项目） |
 | `promote` | `promotion.request` | 表 B `read` |
 | `publish` | `content.publish` | 表 B `publish` |
 | `unpublish` | `content.unpublish` | 同场景 |
