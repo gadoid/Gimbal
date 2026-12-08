@@ -122,9 +122,57 @@ class RefSwitches(BaseModel):
     row_types: list[RefRowType] = Field(alias="rowTypes")
 
 
+class RefRowColumn(BaseModel):
+    """行能力参照矩阵的一列:容器 × 主体形态(JWT 用户)。"""
+
+    model_config = _CAMEL
+
+    id: str
+    kind: str
+    role: str | None
+    owner: bool
+    maintainer: bool
+    platform_role: str = Field(alias="platformRole")
+
+
+class RefRowBit(BaseModel):
+    """行能力参照的一行:某一对象类型上的某一位在各主体下的求值结果。"""
+
+    model_config = _CAMEL
+
+    feature: str
+    bound: str | None
+    life: str | None
+    frozen_in: list[str] = Field(alias="frozenIn")
+    jwt_only: bool = Field(alias="jwtOnly")
+    cells: dict[str, str]
+    conditions: list[str]
+
+
+class RefRowObject(BaseModel):
+    """某一对象类型的行能力参照矩阵。"""
+
+    model_config = _CAMEL
+
+    object_type: str = Field(alias="objectType")
+    token_narrowing: str | None = Field(alias="tokenNarrowing")
+    bits: list[RefRowBit]
+
+
+class RefRowCapabilities(BaseModel):
+    """行能力参照:全对象类型 × 七种主体形态(直接调 row_caps.bit 纯求值)。"""
+
+    model_config = _CAMEL
+
+    columns: list[RefRowColumn]
+    objects: list[RefRowObject]
+    fact_labels: dict[str, str] = Field(alias="factLabels")
+
+
 class AuthzReferenceOut(BaseModel):
-    """角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、三类项目
-    × 能力开关与行级功能开关。``vocabulary`` 是合取项缩写的人话。"""
+    """角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、行能力
+    参照(全对象类型 × 七种主体形态)、三类项目 × 能力开关与行级功能开关。
+    ``vocabulary`` 是合取项缩写的人话。"""
 
     model_config = _CAMEL
 
@@ -132,6 +180,7 @@ class AuthzReferenceOut(BaseModel):
     behaviors: RefBehaviors
     switches: RefSwitches
     vocabulary: dict[str, str]
+    row_capabilities: RefRowCapabilities = Field(alias="rowCapabilities")
 
 
 # ── ② 用户授权画像 ──────────────────────────────────────────────────

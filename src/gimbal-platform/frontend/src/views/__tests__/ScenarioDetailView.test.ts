@@ -14,11 +14,28 @@ import ScenarioDetailView from '@/views/ScenarioDetailView.vue'
 import type { Scenario, ScenarioCapabilities } from '@/types/scenario-composer'
 import { scenarioCaps } from '@/utils/rowActions'
 import * as composerApi from '@/api/scenario-composer'
+import * as confirmModule from '@/utils/confirmAction'
 
+vi.mock('@/utils/confirmAction', () => ({
+  confirmAction: vi.fn().mockResolvedValue(true),
+  promptAction: vi.fn().mockResolvedValue(null),
+}))
 vi.mock('@/api/scenario-composer', () => ({
   getScenario: vi.fn(),
+  getScenarioDraft: vi.fn(),
+  updateScenario: vi.fn(),
+  copyProjectScenario: vi.fn(),
+  publishScenario: vi.fn(),
+  unpublishScenario: vi.fn(),
+  deleteScenario: vi.fn(),
   listDataSets: vi.fn().mockResolvedValue([]),
+  listRunSchemes: vi.fn().mockResolvedValue([]),
 }))
+vi.mock('@/stores/scenario-draft', () => ({
+  convertDraftToExecutable: vi.fn().mockResolvedValue({ converted: true }),
+  schemeToOverlay: (s: { serviceBindings: Record<string, unknown> }) => ({ serviceBindings: s.serviceBindings }),
+}))
+vi.mock('@/utils/download', () => ({ downloadFile: vi.fn() }))
 vi.mock('@/api/suites', () => ({
   suitesOfScenario: vi.fn().mockResolvedValue([]),
 }))
@@ -39,6 +56,7 @@ const OWNER = { edit: true, run: true, schemes: true, share: true }
 
 function scenario(
   steps: unknown[], caps: Partial<ScenarioCapabilities> | null = OWNER,
+  extra: Partial<Scenario> = {},
 ): Scenario {
   return {
     meta: {
@@ -52,12 +70,45 @@ function scenario(
     dataSetCount: 2,
     stepCount: steps.length,
     tags: [],
+    projectId: 7,
+    hasPublicCopy: false,
     ...(caps ? { capabilities: scenarioCaps(caps) } : {}),
+    ...extra,
   }
 }
 
 async function mountPage() {
-  const w = mount(ScenarioDetailView, { global: { plugins: [getActivePinia()!] } })
+  const w = mount(ScenarioDetailView, {
+    global: {
+      plugins: [getActivePinia()!],
+      stubs: {
+        ShareDialog: { template: '<div/>' },
+        CopyTargetDialog: {
+          props: ['open', 'kind', 'sourceName', 'sourceProjectId'],
+          emits: ['close', 'confirm'],
+          template: '<button v-if="open" data-testid="detail-copy-stub" :data-src="sourceName" :data-pid="sourceProjectId" @click="$emit(\'confirm\', 12, \'新副本\')" />',
+        },
+        PromotionDialog: {
+          props: ['open', 'kind', 'sourceId', 'sourceName'],
+          emits: ['close', 'done'],
+          template: '<div v-if="open" data-testid="detail-promo-stub" :data-source="sourceId" />',
+        },
+        TransferMaintenanceDialog: {
+          props: ['open', 'resource', 'resourceId', 'resourceName'],
+          emits: ['close', 'done'],
+          template: '<div v-if="open" data-testid="detail-transfer-stub" :data-res="resource" :data-rid="resourceId" />',
+        },
+        DropdownMenu: { template: '<div><slot /></div>' },
+        DropdownMenuTrigger: { template: '<button @click="$emit(\'click\', $event)"><slot /></button>' },
+        DropdownMenuContent: { template: '<div><slot /></div>' },
+        DropdownMenuItem: { template: '<div @click="$emit(\'click\', $event)"><slot /></div>' },
+        DropdownMenuSeparator: { template: '<hr/>' },
+        DropdownMenuSub: { template: '<div><slot /></div>' },
+        DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
+        DropdownMenuSubContent: { template: '<div><slot /></div>' },
+      },
+    },
+  })
   await flushPromises()
   return w
 }
@@ -198,5 +249,76 @@ describe('ScenarioDetailView — 修订小项', () => {
     const w3 = await mountPage()
     expect(w3.find('[data-testid="detail-suites"]').exists()).toBe(false)
     w3.unmount()
+  })
+})
+
+describe('ScenarioDetailView — ⋯ 行菜单(与项目场景列表共用动作)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    push.mockClear()
+    vi.mocked(confirmModule.confirmAction).mockResolvedValue(true)
+    vi.mocked(composerApi.copyProjectScenario).mockReset()
+    vi.mocked(composerApi.unpublishScenario).mockReset()
+    vi.mocked(composerApi.deleteScenario).mockReset()
+  })
+
+  it('私有属主:题头外显动作不重复出现,菜单里给出重命名 / 导出 / 复制 / 引入 / 发布 / 删除', async () => {
+    vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([], {
+      edit: true, schemes: true, run: true, export: true, exportByScheme: true,
+      copy: true, share: true, promote: true, publish: true, unpublish: false,
+      transfer: false, delete: true,
+    }))
+    const w = await mountPage()
+    expect(w.find('[data-testid="detail-menu"]').exists()).toBe(true)
+    for (const k of ['rename', 'export', 'exportByScheme', 'copy', 'promote', 'publish', 'delete']) {
+      expect(w.find(`[data-testid="detail-menu-${k}"]`).exists(), k).toBe(true)
+    }
+    for (const external of ['detail', 'edit', 'schemes', 'run', 'share', 'unpublish', 'transfer']) {
+      expect(w.find(`[data-testid="detail-menu-${external}"]`).exists(), external).toBe(false)
+    }
+
+    // 复制走 CopyTargetDialog → 跳新副本详情页
+    vi.mocked(composerApi.copyProjectScenario).mockResolvedValue(
+      scenario([], OWNER, { meta: { ...scenario([]).meta, scenarioId: 'sc-copy', name: '新副本' } }))
+    await w.find('[data-testid="detail-menu-copy"]').trigger('click')
+    await w.find('[data-testid="detail-copy-stub"]').trigger('click')
+    await flushPromises()
+    expect(composerApi.copyProjectScenario).toHaveBeenCalledWith(7, 'sc-demo', {
+      targetProjectId: 12, name: '新副本',
+    })
+    expect(push).toHaveBeenCalledWith('/scenarios/sc-copy/detail')
+
+    // 引入弹窗
+    await w.find('[data-testid="detail-menu-promote"]').trigger('click')
+    expect(w.find('[data-testid="detail-promo-stub"]').attributes('data-source')).toBe('sc-demo')
+    w.unmount()
+  })
+
+  it('公共副本维护者:菜单有导出 / 复制 / 下架 / 转移维护者;下架公共副本后回项目场景列表', async () => {
+    vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([], {
+      edit: false, schemes: false, run: false, export: true, exportByScheme: false,
+      copy: true, share: false, promote: false, publish: false, unpublish: true,
+      transfer: true, delete: false,
+    }, { visibility: 'public', projectId: 1 }))
+    vi.mocked(composerApi.unpublishScenario).mockResolvedValue({} as never)
+    const w = await mountPage()
+    for (const k of ['export', 'copy', 'unpublish', 'transfer']) {
+      expect(w.find(`[data-testid="detail-menu-${k}"]`).exists(), k).toBe(true)
+    }
+    await w.find('[data-testid="detail-menu-transfer"]').trigger('click')
+    expect(w.find('[data-testid="detail-transfer-stub"]').attributes('data-rid')).toBe('sc-demo')
+
+    await w.find('[data-testid="detail-menu-unpublish"]').trigger('click')
+    await flushPromises()
+    expect(composerApi.unpublishScenario).toHaveBeenCalledWith('sc-demo')
+    expect(push).toHaveBeenCalledWith('/projects/1/scenarios')
+    w.unmount()
+  })
+
+  it('无任何能力位(旧后端):不渲染空 ⋯ 按钮', async () => {
+    vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([], null))
+    const w = await mountPage()
+    expect(w.find('[data-testid="detail-menu"]').exists()).toBe(false)
+    w.unmount()
   })
 })

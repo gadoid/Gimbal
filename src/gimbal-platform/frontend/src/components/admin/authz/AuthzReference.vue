@@ -115,6 +115,84 @@
         </p>
       </section>
 
+      <section v-if="rowCaps" class="lib-card authz-sec">
+        <div class="authz-h-row">
+          <h3 class="authz-h">
+            行能力参照(每个按钮谁能按)
+            <QTip text="把表 C 上界、表 B 谓词、行级授权条件与类型开关一起代入在线求值引擎(row_caps.bit)的结果。能做 = 活跃状态下恒成立;看条件 = 取决于行状态或本人与该行的关系(见最后一列说明);不能 = 已被上界、条件或开关关闭" />
+          </h3>
+          <div class="authz-kinds authz-kinds--wrap" role="radiogroup" aria-label="对象类型">
+            <button
+              v-for="obj in rowCaps.objects"
+              :key="obj.objectType"
+              type="button"
+              role="radio"
+              class="authz-kind"
+              :class="{ 'is-on': obj.objectType === rowObjType }"
+              :aria-checked="obj.objectType === rowObjType"
+              :data-testid="`authz-row-obj-${obj.objectType}`"
+              @click="rowObjType = obj.objectType"
+            >{{ rowObjectLabel(obj.objectType) }}</button>
+          </div>
+        </div>
+
+        <table v-if="activeRowObj" class="slib-table authz-rowcaps" data-testid="authz-row-caps">
+          <thead>
+            <tr>
+              <th>功能位</th>
+              <th>生命周期</th>
+              <th
+                v-for="col in rowCaps.columns"
+                :key="col.id"
+                class="c-center"
+                :title="rowColumnTitle(col)"
+              >{{ rowColumnLabel(col) }}</th>
+              <th>条件 / 上界</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="bit in activeRowObj.bits"
+              :key="bit.feature"
+              :data-testid="`authz-row-bit-${activeRowObj.objectType}-${bit.feature}`"
+            >
+              <td>
+                {{ ROW_FEATURE_LABEL[bit.feature] ?? bit.feature }}
+                <span class="authz-key">{{ bit.feature }}</span>
+                <span v-if="bit.jwtOnly" class="authz-jwt" title="此功能仅接受网页/JWT 主体,访问令牌不可用">仅 JWT</span>
+              </td>
+              <td class="muted" :title="bit.frozenIn.length ? `冻结于:${bit.frozenIn.join('、')}` : '不受项目归档冻结'">
+                {{ bit.life ? lifeLabel(bit.life) : '不限' }}
+              </td>
+              <td
+                v-for="col in rowCaps.columns"
+                :key="col.id"
+                class="c-center"
+                :class="`is-${bit.cells[col.id] ?? 'none'}`"
+                :data-testid="`authz-rcell-${activeRowObj.objectType}-${bit.feature}-${col.id}`"
+                :title="bit.cells[col.id] === 'cond' ? rowConditionSummary(bit, rowCaps.factLabels) : undefined"
+              >{{ rowVerdictText(bit.cells[col.id]) }}</td>
+              <td class="muted authz-cond">
+                <span v-if="bit.conditions.length">{{ rowConditionSummary(bit, rowCaps.factLabels) }}</span>
+                <span class="authz-bound">
+                  {{ bit.bound ? `上界:${behaviorLabel(bit.bound)}` : '无项目级上界' }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p class="authz-legend" data-testid="authz-row-caps-legend">
+          <span class="authz-on">能做</span>活跃状态下直接可用;
+          <span class="is-cond">看条件</span>取决于具体行状态或本人与该行的关系;
+          <span class="authz-off">不能</span>。
+          按进行中项目、未吊销令牌、待审批申请、未软删模板求值(归档冻结见「生命周期」列)。
+          <span v-if="activeRowObj?.tokenNarrowing">
+            访问令牌主体另受收窄:{{ rowCaps.factLabels[activeRowObj.tokenNarrowing] ?? activeRowObj.tokenNarrowing }}。
+          </span>
+        </p>
+      </section>
+
       <section class="lib-card authz-sec">
         <h3 class="authz-h">
           三类项目 × 能力开关
@@ -183,9 +261,10 @@ import QTip from '@/components/scenario-lib/QTip.vue'
 import { containerCapabilityLabel } from '@/utils/capabilityText'
 import { platformRoleLabel } from '@/utils/platformRole'
 import {
-  authzKindLabel, behaviorLabel, capabilityLabel, cellText, columnLabel, columnTitle,
-  groupBehaviors, lifeLabel, rowFeatureText, rowObjectLabel, switchLabel, verdictText,
-  verdictTitle,
+  ROW_FEATURE_LABEL, authzKindLabel, behaviorLabel, capabilityLabel, cellText, columnLabel,
+  columnTitle, groupBehaviors, lifeLabel, rowColumnLabel, rowColumnTitle,
+  rowConditionSummary, rowFeatureText, rowObjectLabel, rowVerdictText, switchLabel,
+  verdictText, verdictTitle,
 } from '../authzText'
 
 /** 矩阵的容器切换顺序:普通项目在最前(日常最常问的那张) */
@@ -195,9 +274,15 @@ const reference = ref<AuthzReference | null>(null)
 const loading = ref(true)
 const failed = ref(false)
 const kind = ref<AuthzKind>('normal')
+const rowObjType = ref('scenario')
 
 const matrix = computed(() => reference.value?.behaviors.matrices[kind.value] ?? { columns: [], cells: {} })
 const groups = computed(() => groupBehaviors(reference.value?.behaviors.table ?? []))
+const rowCaps = computed(() => reference.value?.rowCapabilities ?? null)
+const activeRowObj = computed(() => {
+  const objs = rowCaps.value?.objects ?? []
+  return objs.find((o) => o.objectType === rowObjType.value) ?? objs[0] ?? null
+})
 
 function switchClass(on: boolean | null): string {
   return on === true ? 'authz-on' : (on === false ? 'authz-off' : 'authz-na')
@@ -221,6 +306,7 @@ onMounted(async () => {
 .authz-h-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.625rem; }
 .authz-h-row .authz-h { margin: 0; }
 .authz-kinds { display: inline-flex; gap: 0.125rem; padding: 0.125rem; border-radius: 0.5rem; background: var(--soft-neutral-bg); }
+.authz-kinds--wrap { flex-wrap: wrap; }
 .authz-kind {
   border: 0; background: transparent; cursor: pointer;
   padding: 0.1875rem 0.625rem; border-radius: 0.375rem;
@@ -242,11 +328,18 @@ onMounted(async () => {
 .authz-on { color: var(--sl-ok); font-weight: 600; }
 .authz-off { color: var(--color-text-tertiary); }
 .authz-na { color: var(--color-text-tertiary); font-style: italic; }
-.is-row { color: var(--sl-accent); }
+.is-row, .is-cond { color: var(--sl-accent); }
 .is-platform { color: var(--proof-warn, #b7791f); }
 .is-yes { color: var(--sl-ok); font-weight: 600; }
 .is-no { color: var(--color-text-tertiary); }
 .is-none { color: var(--color-text-tertiary); }
+.authz-jwt {
+  margin-left: 0.375rem; padding: 0.0625rem 0.3125rem; border-radius: 0.25rem;
+  font-size: 0.625rem; font-weight: 600;
+  color: var(--proof-warn, #b7791f);
+  background: color-mix(in srgb, var(--proof-warn, #b7791f) 14%, transparent);
+}
+.authz-bound { display: inline-block; margin-left: 0.375rem; color: var(--color-text-tertiary); }
 .authz-legend { margin: 0.75rem 0 0; font-size: 0.71875rem; color: var(--proof-text); line-height: 1.7; }
 .authz-rowtype { margin-right: 0.5rem; white-space: nowrap; }
 .muted { color: var(--color-text-secondary); }

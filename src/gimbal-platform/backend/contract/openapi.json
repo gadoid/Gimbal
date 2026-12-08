@@ -1312,13 +1312,16 @@
         "type": "object"
       },
       "AuthzReferenceOut": {
-        "description": "角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、三类项目\n× 能力开关与行级功能开关。``vocabulary`` 是合取项缩写的人话。",
+        "description": "角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、行能力\n参照(全对象类型 × 七种主体形态)、三类项目 × 能力开关与行级功能开关。\n``vocabulary`` 是合取项缩写的人话。",
         "properties": {
           "behaviors": {
             "$ref": "#/components/schemas/RefBehaviors"
           },
           "platform": {
             "$ref": "#/components/schemas/RefPlatform"
+          },
+          "rowCapabilities": {
+            "$ref": "#/components/schemas/RefRowCapabilities"
           },
           "switches": {
             "$ref": "#/components/schemas/RefSwitches"
@@ -1335,7 +1338,8 @@
           "platform",
           "behaviors",
           "switches",
-          "vocabulary"
+          "vocabulary",
+          "rowCapabilities"
         ],
         "title": "AuthzReferenceOut",
         "type": "object"
@@ -8292,6 +8296,152 @@
         "title": "RefRole",
         "type": "object"
       },
+      "RefRowBit": {
+        "description": "行能力参照的一行:某一对象类型上的某一位在各主体下的求值结果。",
+        "properties": {
+          "bound": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bound"
+          },
+          "cells": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Cells",
+            "type": "object"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "frozenIn": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Frozenin",
+            "type": "array"
+          },
+          "jwtOnly": {
+            "title": "Jwtonly",
+            "type": "boolean"
+          },
+          "life": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Life"
+          }
+        },
+        "required": [
+          "feature",
+          "bound",
+          "life",
+          "frozenIn",
+          "jwtOnly",
+          "cells",
+          "conditions"
+        ],
+        "title": "RefRowBit",
+        "type": "object"
+      },
+      "RefRowCapabilities": {
+        "description": "行能力参照:全对象类型 × 七种主体形态(直接调 row_caps.bit 纯求值)。",
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/RefRowColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "factLabels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Factlabels",
+            "type": "object"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/RefRowObject"
+            },
+            "title": "Objects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "objects",
+          "factLabels"
+        ],
+        "title": "RefRowCapabilities",
+        "type": "object"
+      },
+      "RefRowColumn": {
+        "description": "行能力参照矩阵的一列:容器 × 主体形态(JWT 用户)。",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "maintainer": {
+            "title": "Maintainer",
+            "type": "boolean"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "boolean"
+          },
+          "platformRole": {
+            "title": "Platformrole",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "role",
+          "owner",
+          "maintainer",
+          "platformRole"
+        ],
+        "title": "RefRowColumn",
+        "type": "object"
+      },
       "RefRowFeature": {
         "properties": {
           "feature": {
@@ -8316,6 +8466,40 @@
           "kinds"
         ],
         "title": "RefRowFeature",
+        "type": "object"
+      },
+      "RefRowObject": {
+        "description": "某一对象类型的行能力参照矩阵。",
+        "properties": {
+          "bits": {
+            "items": {
+              "$ref": "#/components/schemas/RefRowBit"
+            },
+            "title": "Bits",
+            "type": "array"
+          },
+          "objectType": {
+            "title": "Objecttype",
+            "type": "string"
+          },
+          "tokenNarrowing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokennarrowing"
+          }
+        },
+        "required": [
+          "objectType",
+          "tokenNarrowing",
+          "bits"
+        ],
+        "title": "RefRowObject",
         "type": "object"
       },
       "RefRowType": {

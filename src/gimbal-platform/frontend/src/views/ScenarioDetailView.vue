@@ -52,10 +52,12 @@
       </dl>
       <!-- 题头动作读场景的行能力位(授权体系切片 2c;与列表的 ⋯ 菜单同一份登记,
            此处全部无门控):立即执行 = run、分享 = share、编排 / 管理数据集 = edit、
-           方案 = schemes;断言覆盖徽标是读面入口,不设门。缺位一律只读。 -->
+           方案 = schemes;其余动作(重命名 / 导出 / 按方案导出 / 复制 / 引入 / 发布 /
+           下架 / 转移维护者 / 删除)收进 ⋯ 菜单(与列表共享 useScenarioActions);
+           断言覆盖徽标是读面入口,不设门。缺位一律只读。 -->
       <div class="head-actions">
         <button v-if="caps.run" class="btn primary" data-testid="detail-run" @click="goRun">▶ 立即运行</button>
-        <button v-if="caps.share" class="btn" data-testid="detail-share" @click="shareOpen = true">分享…</button>
+        <button v-if="caps.share" class="btn" data-testid="detail-share" @click="onShareClick">分享…</button>
         <button v-if="caps.edit" class="btn" data-testid="detail-compose" @click="goScenario(4)">编排</button>
         <button v-if="caps.schemes" class="btn" data-testid="detail-schemes" @click="router.push(scenarioSchemesUrl(scenarioId))">方案</button>
         <!-- 断言覆盖率徽标(原型修订 v2.2:整体可点直达注册表,不与
@@ -71,6 +73,15 @@
         <!-- 「管理数据集」改指方案工作台(阶段③ Task 5):工作台数据区
              承担「+ 新建数据集」与 tile 管理职能 -->
         <button v-if="caps.edit" class="btn" data-testid="detail-datasets" @click="router.push(scenarioSchemesUrl(scenarioId))">管理数据集</button>
+        <RowActionsMenu
+          v-if="scenario"
+          :groups="menuGroups"
+          trigger-test-id="detail-menu"
+          :item-test-id="(key: string) => `detail-menu-${key}`"
+          :child-test-id="(key: string, childKey: string) => `detail-menu-${key}-${childKey}`"
+          @open="prefetchSchemes"
+          @select="onMenuSelect"
+        />
         <button class="btn ghost" @click="router.back()">返回</button>
       </div>
     </header>
@@ -179,25 +190,61 @@
 
     <div v-else-if="!loading" class="notice fatal">
       场景不存在或无权查看。
-      <button class="linklike" @click="goScenarioList">返回场景库</button>
+      <button class="linklike" @click="goScenarioList()">返回场景库</button>
     </div>
-    <!-- P2:分享弹窗(引用/副本;现有引用可撤销) -->
-    <ShareDialog v-model:open="shareOpen" :resource="shareResource" />
+    <!-- 分享弹窗(副本模式) -->
+    <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
+    <!-- 复制弹窗(选目标项目:本项目 / 我的空间 / 其它可写项目) -->
+    <CopyTargetDialog
+      :open="copyOpen"
+      kind="scenario"
+      :source-name="copyTarget?.name ?? ''"
+      :source-project-id="copyTarget?.projectId ?? 0"
+      @close="copyOpen = false"
+      @confirm="onCopyConfirm"
+    />
+    <!-- 引入到项目(私有空间场景) -->
+    <PromotionDialog
+      :open="!!promoTarget"
+      kind="scenario"
+      :source-id="promoTarget?.id ?? ''"
+      :source-name="promoTarget?.name ?? ''"
+      @close="closePromotion"
+      @done="reload"
+    />
+    <!-- 转移维护者(公共库场景) -->
+    <TransferMaintenanceDialog
+      :open="transferOpen"
+      resource="scenarios"
+      :resource-id="transferTarget?.id ?? ''"
+      :resource-name="transferTarget?.name ?? ''"
+      @close="transferOpen = false"
+      @done="reload"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
-import { getScenario } from '@/api/scenario-composer'
+import { getScenario, listRunSchemes, type SchemeV2 } from '@/api/scenario-composer'
 import { suitesOfScenario, type SuiteLookupItem } from '@/api/suites'
 import { privateSpaceModuleUrl } from '@/api/projects'
+import RowActionsMenu from '@/components/RowActionsMenu.vue'
 import ShareDialog from '@/components/sharing/ShareDialog.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
+import PromotionDialog from '@/components/project/PromotionDialog.vue'
+import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
+import { useScenarioActions, type ScenarioActionTarget } from '@/composables/useScenarioActions'
 import { showError } from '@/utils/errorFallback'
-import { composerUrl, scenarioSchemesUrl, scenarioAssertionsUrl } from '@/utils/links'
-import { scenarioCaps } from '@/utils/rowActions'
+import {
+  composerUrl, scenarioAssertionsUrl, scenarioDetailUrl, scenarioSchemesUrl,
+} from '@/utils/links'
+import {
+  scenarioCaps, scenarioRowActions, type RowActionChild, type RowActionGroup,
+} from '@/utils/rowActions'
 import { relTime } from '@/utils/datetime'
 import { valueJson } from '@/utils/value-display'
 import type { Extract, Assign, Assertion } from '@/types/m2'
@@ -206,20 +253,17 @@ import type { Scenario } from '@/types/scenario-composer'
 const route = useRoute()
 const router = useRouter()
 const store = useScenarioComposerStore()
-const scenarioId = route.params.scenarioId as string
+const scenarioId = computed(() => String(route.params.scenarioId ?? ''))
 
 const loading = ref(false)
 
-const shareOpen = ref(false)
-const shareResource = computed(() => ({
-  type: 'scenario' as const,
-  id: scenarioId,
-  name: scenario.value?.meta?.name || scenarioId,
-}))
-
-/** 「返回场景库」(场景不存在或无权查看时)的落点:默认私有空间的 scenarios
- *  模块页(运行时解析,解析不到回落项目列表)。 */
-async function goScenarioList(): Promise<void> {
+/** 「返回场景库」(场景不存在或无权查看 / 删或下架公共副本后离页)的落点:
+ *  优先回到所在项目的场景模块,否则默认私有空间。 */
+async function goScenarioList(projectId?: number | null): Promise<void> {
+  if (projectId != null) {
+    await router.push(`/projects/${projectId}/scenarios`)
+    return
+  }
   await router.push(await privateSpaceModuleUrl('scenarios'))
 }
 
@@ -229,9 +273,100 @@ const scenarioRef = ref<Scenario | null>(null)
 const scenario = computed(() => scenarioRef.value)
 /** 行能力位(详情回包随行下发;与列表 ⋯ 菜单同一份登记),缺位一律只读 */
 const caps = computed(() => scenarioCaps(scenario.value?.capabilities))
-const dataSets = computed(() => store.dataSetsOfScenario(scenarioId))
+const dataSets = computed(() => store.dataSetsOfScenario(scenarioId.value))
 const totalRows = computed(() => dataSets.value.reduce((s, d) => s + d.rowCount, 0))
 const steps = computed(() => (scenario.value?.steps ?? []) as unknown[])
+
+// ── ⋯ 行菜单(与项目场景列表共享 useScenarioActions)────────────────
+const HEADER_EXTERNAL = new Set(['detail', 'edit', 'schemes', 'run', 'share'])
+const schemes = ref<SchemeV2[] | null>(null)
+const schemesLoading = ref(false)
+
+const actionTarget = computed<ScenarioActionTarget | null>(() => {
+  const s = scenario.value
+  if (!s) return null
+  return {
+    scenarioId: scenarioId.value,
+    name: s.meta?.name || scenarioId.value,
+    projectId: s.projectId,
+    hasPublicCopy: s.hasPublicCopy,
+  }
+})
+
+const menuGroups = computed<RowActionGroup[]>(() => {
+  const s = scenario.value
+  if (!s) return []
+  const items: RowActionChild[] = (schemes.value ?? []).map((sc) => ({
+    key: sc.schemeId, label: sc.name,
+  }))
+  return scenarioRowActions(s.capabilities, {
+    hasPublicCopy: s.hasPublicCopy === true,
+    schemes: { loading: schemesLoading.value, items },
+  })
+    .map((g) => ({ ...g, items: g.items.filter((i) => !HEADER_EXTERNAL.has(i.key)) }))
+    .filter((g) => g.items.length > 0)
+})
+
+const {
+  copyOpen, copyTarget, openCopy, onCopyConfirm,
+  exportScenario, exportByScheme, rename,
+  shareOpen, shareTarget, openShare,
+  promoTarget, openPromotion, closePromotion,
+  transferOpen, transferTarget, openTransfer,
+  publish, unpublish, remove,
+} = useScenarioActions({
+  onMutated: (action) => {
+    if (action === 'remove') return
+    if (action === 'unpublish' && scenario.value?.visibility === 'public') return
+    void reload()
+  },
+  onCopied: (saved) => {
+    void router.push(scenarioDetailUrl(saved.meta.scenarioId))
+  },
+})
+
+function onShareClick(): void {
+  if (actionTarget.value) openShare(actionTarget.value)
+}
+
+async function prefetchSchemes(): Promise<void> {
+  if (!caps.value.exportByScheme || schemes.value !== null || schemesLoading.value) return
+  schemesLoading.value = true
+  try {
+    schemes.value = await listRunSchemes(scenarioId.value)
+  } catch {
+    schemes.value = []
+  } finally {
+    schemesLoading.value = false
+  }
+}
+
+async function onMenuSelect(key: string, childKey?: string): Promise<void> {
+  const t = actionTarget.value
+  if (!t) return
+  switch (key) {
+    case 'rename': return void rename(t)
+    case 'export': return void exportScenario(t)
+    case 'exportByScheme': {
+      const sc = schemes.value?.find((s) => s.schemeId === childKey)
+      if (sc) void exportByScheme(t, sc)
+      return
+    }
+    case 'copy': return openCopy(t)
+    case 'promote': return openPromotion(t)
+    case 'publish': return void publish(t)
+    case 'unpublish': {
+      const isPublicCopy = scenario.value?.visibility === 'public'
+      if (await unpublish(t) && isPublicCopy) await goScenarioList(t.projectId)
+      return
+    }
+    case 'transfer': return openTransfer(t)
+    case 'delete': {
+      if (await remove(t)) await goScenarioList(t.projectId)
+      return
+    }
+  }
+}
 
 // ── 防御式读取(steps 为 plate 形,但字段可能缺失)────────────
 function pick<T = unknown>(s: unknown, ...path: string[]): T | undefined {
@@ -303,7 +438,7 @@ const summaryStats = computed(() => {
 })
 
 // ── 文案推导 ────────────────────────────────────────────────
-const shortId = computed(() => (scenarioId.length > 18 ? `${scenarioId.slice(0, 18)}…` : scenarioId))
+const shortId = computed(() => (scenarioId.value.length > 18 ? `${scenarioId.value.slice(0, 18)}…` : scenarioId.value))
 const moduleText = computed(() => {
   const m = scenario.value?.meta
   if (!m) return '—'
@@ -370,35 +505,45 @@ function strategyNote(t: Record<string, unknown>): string {
 
 // ── 跳转 ────────────────────────────────────────────────────
 function goScenario(step = 4) {
-  router.push(composerUrl(scenarioId, step))
+  router.push(composerUrl(scenarioId.value, step))
 }
 /** 运行统一走编排器的 RunDialog(数据集/次数并发/用户与服务绑定) */
 function goRun() {
-  router.push(composerUrl(scenarioId))
+  router.push(composerUrl(scenarioId.value))
 }
 
 // ── P1 尾巴②:所属 suite 反查(§9)─────────────────────────────
 // 与主数据并行加载、互不阻塞:非属主/admin 403、加载失败 → 行不渲染
 // (增强信息,缺席不打扰正文)。
 const suites = ref<SuiteLookupItem[]>([])
-void suitesOfScenario(scenarioId)
-  .then((items) => { suites.value = items })
-  .catch(() => { /* 非属主或增强失败:静默留白 */ })
 
-onMounted(async () => {
+function loadSuites(id: string): void {
+  void suitesOfScenario(id)
+    .then((items) => { if (scenarioId.value === id) suites.value = items })
+    .catch(() => { if (scenarioId.value === id) suites.value = [] })
+}
+
+async function reload(): Promise<void> {
+  const id = scenarioId.value
+  schemes.value = null
+  schemesLoading.value = false
+  loadSuites(id)
   loading.value = true
   try {
     const [s] = await Promise.all([
-      getScenario(scenarioId),
-      store.fetchDataSets(scenarioId),
+      getScenario(id),
+      store.fetchDataSets(id),
     ])
-    scenarioRef.value = s
+    if (scenarioId.value === id) scenarioRef.value = s
   } catch (e) {
     showError('加载场景详情', undefined, (e as Error).message)
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(() => { void reload() })
+watch(scenarioId, () => { void reload() })
 </script>
 
 <style scoped>

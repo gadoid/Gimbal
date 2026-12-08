@@ -428,6 +428,10 @@ describe('describeAuditDetail', () => {
       detail: { save_mode: 'copy', system: 'fin', from: '1.0#1', to: '1.0#2',
                 ops: 0, kind: 'cross_line', batch_id: 'bt-2', copy_scenario_id: 'sc-2' },
     }))).toBe('场景「sc-1」从 1.0#1 适配到 1.0#2（存为副本「sc-2」；0 步方案）')
+    expect(describeAuditDetail(row({
+      action: 'content.transfer', resourceType: 'report_definition', resourceId: '8',
+      detail: { resource_name: '月结报表', fromUserId: 2, toUserId: 5, objType: 'report_definition' },
+    }))).toBe('转移报告定义「月结报表」的维护者：用户 #2 → 用户 #5')
   })
 
   it('认不出的动作回落 k=v 紧凑串(resource_name 不重复出镜)', () => {

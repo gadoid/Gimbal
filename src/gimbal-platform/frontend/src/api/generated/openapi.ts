@@ -246,11 +246,13 @@ export interface AuthReferencesOut {
   scenarioRefs?: ScenarioRefsOut
 }
 
-// 角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、三类项目
-// × 能力开关与行级功能开关。``vocabulary`` 是合取项缩写的人话。
+// 角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、行能力
+// 参照(全对象类型 × 七种主体形态)、三类项目 × 能力开关与行级功能开关。
+// ``vocabulary`` 是合取项缩写的人话。
 export interface AuthzReferenceOut {
   behaviors: RefBehaviors
   platform: RefPlatform
+  rowCapabilities: RefRowCapabilities
   switches: RefSwitches
   vocabulary: Record<string, unknown>
 }
@@ -1712,10 +1714,45 @@ export interface RefRole {
   role: unknown
 }
 
+// 行能力参照的一行:某一对象类型上的某一位在各主体下的求值结果。
+export interface RefRowBit {
+  bound: unknown | null
+  cells: Record<string, unknown>
+  conditions: Array<unknown>
+  feature: unknown
+  frozenIn: Array<unknown>
+  jwtOnly: boolean
+  life: unknown | null
+}
+
+// 行能力参照:全对象类型 × 七种主体形态(直接调 row_caps.bit 纯求值)。
+export interface RefRowCapabilities {
+  columns: Array<RefRowColumn>
+  factLabels: Record<string, unknown>
+  objects: Array<RefRowObject>
+}
+
+// 行能力参照矩阵的一列:容器 × 主体形态(JWT 用户)。
+export interface RefRowColumn {
+  id: unknown
+  kind: unknown
+  maintainer: boolean
+  owner: boolean
+  platformRole: unknown
+  role: unknown | null
+}
+
 export interface RefRowFeature {
   feature: unknown
   kinds: Record<string, boolean>
   objectType: unknown
+}
+
+// 某一对象类型的行能力参照矩阵。
+export interface RefRowObject {
+  bits: Array<RefRowBit>
+  objectType: unknown
+  tokenNarrowing: unknown | null
 }
 
 // 整类随模块开关的对象类型:它的每个位跟着哪一个能力开关。

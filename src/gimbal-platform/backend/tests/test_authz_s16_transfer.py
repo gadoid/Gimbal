@@ -89,8 +89,25 @@ class TestScenarioTransfer:
             assert len(acts) >= 3
             assert {"fromUserId", "toUserId"} <= set(acts[0].detail)
             notes = (await db.execute(sa_sel(Notification).where(
-                Notification.type == "maintenance_transferred"))).all()
+                Notification.type == "maintenance_transferred"))).scalars().all()
             assert len(notes) >= 4  # 每次转移新旧各一(best-effort)
+            # 通知带深链:场景 → 详情页
+            assert {n.link for n in notes} == {
+                "/scenarios/sc-s16-t-public/detail"}
+            # 审计(授权变更类):每次转移一行,资源 = 这份公共内容,受影响的人
+            # = 新维护者(userId;流水按人筛认这个键),前后两位各带 id
+            from app.models.permission import AuditLog
+
+            rows = (await db.execute(sa_sel(AuditLog).where(
+                AuditLog.action == "content.transfer"))).scalars().all()
+            assert len(rows) >= 3
+            last = rows[-1]
+            assert (last.resource_type, last.resource_id) == (
+                "scenario", "sc-s16-t-public")
+            assert last.detail["userId"] == new_uid
+            assert last.detail["fromUserId"] == third
+            assert last.detail["toUserId"] == new_uid
+            assert last.detail["objType"] == "scenario"
 
     async def test_private_object_not_applicable(self, client):
         h = await role_headers(client, "s16_pv", role="user")
@@ -125,6 +142,20 @@ class TestSuiteAndReportTransfer:
 
         row = await _row(Suite, id=copy_id)
         assert row.owner_id == new_uid
+        # 审计行 + 通知深链(场景集 → 管理页)
+        from app.core import db as db_module
+        from app.models.permission import AuditLog, Notification
+        from sqlalchemy import select as sa_sel
+
+        async with db_module.SessionLocal() as db:
+            row = (await db.execute(sa_sel(AuditLog).where(
+                AuditLog.action == "content.transfer"))).scalar_one()
+            assert (row.resource_type, row.resource_id) == (
+                "suite", str(copy_id))
+            assert row.detail["userId"] == new_uid
+            notes = (await db.execute(sa_sel(Notification.link).where(
+                Notification.type == "maintenance_transferred"))).scalars().all()
+        assert set(notes) == {f"/suites/{copy_id}"}
 
     async def test_report_definition_transfer(self, client):
         from app.models.report_definition import ReportDefinitionRow
@@ -155,6 +186,20 @@ class TestSuiteAndReportTransfer:
         assert r.status_code == 200, r.text
         row = await _row(ReportDefinitionRow, id=did)
         assert row.owner_id == new_uid
+        # 报告定义没有独立详情页:审计照记,通知深链留空
+        from app.core import db as db_module
+        from app.models.permission import AuditLog, Notification
+        from sqlalchemy import select as sa_sel
+
+        async with db_module.SessionLocal() as db:
+            rows = (await db.execute(sa_sel(AuditLog).where(
+                AuditLog.action == "content.transfer"))).scalars().all()
+            assert len(rows) == 2
+            assert (rows[-1].resource_type, rows[-1].resource_id) == (
+                "report_definition", str(did))
+            links = (await db.execute(sa_sel(Notification.link).where(
+                Notification.type == "maintenance_transferred"))).scalars().all()
+        assert set(links) == {None}
 
 
 class TestIntegrationTemplateTransfer:
@@ -214,6 +259,18 @@ class TestIntegrationTemplateTransfer:
                 IntegrationSubscription.holder_id).where(
                 IntegrationSubscription.template_id == tid))).scalars().all()
         assert insts == [await _uid(client, h_adm, "s16_isub")], insts
+        # 审计行(资源类型沿用时间线的 integration 域)+ 通知深链 → 模板详情页
+        from app.models.permission import AuditLog, Notification
+
+        async with db_module.SessionLocal() as db:
+            row = (await db.execute(sa_sel(AuditLog).where(
+                AuditLog.action == "content.transfer"))).scalar_one()
+            assert (row.resource_type, row.resource_id) == (
+                "integration", str(tid))
+            assert row.detail["objType"] == "integration_template"
+            links = (await db.execute(sa_sel(Notification.link).where(
+                Notification.type == "maintenance_transferred"))).scalars().all()
+        assert set(links) == {f"/integrations/{tid}"}
 
 
 class TestDisposalDefaultPublicTransferee:

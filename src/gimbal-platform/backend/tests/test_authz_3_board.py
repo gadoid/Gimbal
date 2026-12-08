@@ -261,6 +261,78 @@ async def test_the_switches_are_the_registries(client):
             for obj, features in ROW_RULES.items() for feature in features]
 
 
+async def test_the_row_capabilities_match_registry_and_six_column_matrix(client):
+    """行能力参照:全对象类型与 ROW_RULES 逐位对齐;场景 / 场景集对着
+    tests/test_row_caps.EXPECTED 的六列矩阵逐格对拍。"""
+    from app.authz.row_rules import JWT_ONLY, TOKEN_NARROWING
+
+    from tests.test_row_caps import EXPECTED
+
+    rc = (await _reference(client))["rowCapabilities"]
+    col_ids = [c["id"] for c in rc["columns"]]
+    assert col_ids == [
+        "private:owner", "normal:admin", "normal:member", "normal:user",
+        "public:reader", "public:maintainer", "public:ops"]
+    assert [o["objectType"] for o in rc["objects"]] == list(ROW_RULES)
+
+    by_obj = {o["objectType"]: o for o in rc["objects"]}
+    fact_labels = rc["factLabels"]
+    for obj_type, bits in ROW_RULES.items():
+        obj = by_obj[obj_type]
+        assert obj["tokenNarrowing"] == TOKEN_NARROWING.get(obj_type)
+        if obj["tokenNarrowing"] is not None:
+            assert obj["tokenNarrowing"] in fact_labels
+        assert [b["feature"] for b in obj["bits"]] == list(bits)
+        for bit in obj["bits"]:
+            rule = bits[bit["feature"]]
+            assert bit["bound"] == rule.bound
+            assert bit["life"] == (B.TABLE_C[rule.bound].life.value
+                                   if rule.bound else None)
+            assert bit["jwtOnly"] == (bit["feature"] in JWT_ONLY.get(obj_type, frozenset()))
+            assert set(bit["cells"]) == set(col_ids)
+            assert set(bit["cells"].values()) <= {"yes", "cond", "no"}
+            if "cond" in bit["cells"].values():
+                assert bit["conditions"], (obj_type, bit["feature"])
+                assert set(bit["conditions"]) <= set(fact_labels)
+            else:
+                assert bit["conditions"] == []
+
+    # 场景 / 场景集逐格对拍六列矩阵(tests/test_row_caps.EXPECTED)
+    for obj_type in ("scenario", "suite"):
+        exp = EXPECTED[obj_type]
+        bits_map = {b["feature"]: b for b in by_obj[obj_type]["bits"]}
+        for feat, bit in bits_map.items():
+            cells = bit["cells"]
+            # 私有空间:未发布(False)与已发布(True)的组合决定 yes / cond / no
+            p0, p1 = exp["private_owner"][feat], exp["private_owner_published"][feat]
+            assert cells["private:owner"] == ("yes" if p0 else ("cond" if p1 else "no")), (obj_type, feat)
+            # 普通项目:开发者与只读无条件行状态;项目管理员仅 unpublish 看 has_public_copy
+            assert cells["normal:member"] == ("yes" if exp["normal_member"][feat] else "no"), (obj_type, feat)
+            assert cells["normal:user"] == ("yes" if exp["normal_user"][feat] else "no"), (obj_type, feat)
+            if feat == "unpublish":
+                assert cells["normal:admin"] == "cond"
+            else:
+                assert cells["normal:admin"] == ("yes" if exp["normal_padmin"][feat] else "no"), (obj_type, feat)
+            # 公共库:普通读者;维护者按有/无原件分 yes / cond / no;技术运营同维护者
+            assert cells["public:reader"] == ("yes" if exp["public_reader"][feat] else "no"), (obj_type, feat)
+            m0 = exp["public_maintainer_no_original"][feat]
+            m1 = exp["public_maintainer"][feat]
+            assert cells["public:maintainer"] == ("yes" if m0 else ("cond" if m1 else "no")), (obj_type, feat)
+            assert cells["public:ops"] == ("yes" if m0 else ("cond" if exp["public_admin"][feat] else "no")), (obj_type, feat)
+        # 关键兜底:公共副本删除在 ROW_FEATURES 里关闭,这里直接求值为 no
+        assert bits_map["delete"]["cells"]["public:maintainer"] == "no"
+        assert bits_map["delete"]["cells"]["public:ops"] == "no"
+
+    # 典型跨行 / 平台条件位
+    tpl_bits = {b["feature"]: b for b in by_obj["integration_template"]["bits"]}
+    assert tpl_bits["edit"]["cells"]["public:ops"] == "cond"
+    assert tpl_bits["edit"]["conditions"] == ["platform_template"]
+    exec_bits = {b["feature"]: b for b in by_obj["execution"]["bits"]}
+    assert exec_bits["cancel"]["cells"]["normal:admin"] == "yes"
+    assert exec_bits["cancel"]["cells"]["normal:member"] == "cond"
+    assert exec_bits["cancel"]["conditions"] == ["initiator_self"]
+
+
 # ── ② 用户授权画像 ────────────────────────────────────────────────────
 
 async def test_user_profile_shows_the_authorization_facts_and_nothing_private(client):
@@ -594,9 +666,11 @@ async def test_the_trail_can_be_filtered_by_person_project_time_and_category(cli
     assert [(row["resourceId"], row["detail"]["project_id"]) for row in page["items"]] == [
         (str(promo_id), pid)]
 
-    # 三个筛选取交集:类别 + 项目 + 受影响的人 → 只剩那一条成员添加
+    # 三个筛选取交集:类别 + 项目 + 受影响的人 → 成员添加与那条被驳回的申请
+    # (promotion.reject 补了 applicant 的 userId 后,按申请人也能查到)
     page = await _page(client, root, category="authz", project_id=pid, user_id=muid)
-    assert [row["action"] for row in page["items"]] == ["project.member_added"]
+    assert [row["action"] for row in page["items"]] == [
+        "promotion.reject", "project.member_added"]
 
     # 操作者;时间段(未来起、过去止都为空)
     pad_id = await _uid("b3_tr_pad")
@@ -605,6 +679,54 @@ async def test_the_trail_can_be_filtered_by_person_project_time_and_category(cli
     assert (await _page(client, root, since="2100-01-01T00:00:00Z"))["total"] == 0
     assert (await _page(client, root, until="2000-01-01T00:00:00Z"))["total"] == 0
     assert (await _page(client, root, since="2000-01-01T00:00:00Z"))["total"] > 0
+
+
+async def test_the_trail_affected_person_covers_transfer_unpublish_and_project_token(
+        client):
+    """「受影响的人」筛选不只认 detail.userId:还认转移维护者的前后两位
+    (fromUserId / toUserId)、越属主下架的属主(ownerId)、以及项目令牌换绑的
+    前后负责人(fromPrincipal / toPrincipal)—— 新行与历史行都能被按人筛出。"""
+    root = await _root(client)
+    alice = await role_headers(client, "b3_af_alice")
+    bob = await role_headers(client, "b3_af_bob")
+    alice_id, bob_id = await _uid("b3_af_alice"), await _uid("b3_af_bob")
+
+    # 1) 维护者转移(content.transfer):属授权变更类,且前后两位都能按受影响的人筛到
+    assert (await client.post("/api/scenarios", headers=alice,
+                              json=make_draft("sc-b3-af"))).status_code == 201
+    assert (await client.post("/api/scenarios/sc-b3-af/publish",
+                              headers=alice)).status_code == 200
+    assert (await client.post("/api/scenarios/sc-b3-af-public/transfer",
+                              headers=alice,
+                              json={"toUserId": bob_id})).status_code == 200
+    for uid in (alice_id, bob_id):
+        page = await _page(client, root, category="authz", user_id=uid,
+                           action="content.transfer")
+        assert [(r["resourceType"], r["resourceId"]) for r in page["items"]] == [
+            ("scenario", "sc-b3-af-public")]
+
+    # 2) 越属主下架(scenario.admin_unpublish):detail 记 ownerId = bob(现任维护者)
+    assert (await client.post("/api/scenarios/sc-b3-af-public/unpublish",
+                              headers=root)).status_code == 200
+    page = await _page(client, root, category="authz", user_id=bob_id,
+                       action="scenario.admin_unpublish")
+    assert [r["resourceId"] for r in page["items"]] == ["sc-b3-af-public"]
+
+    # 3) 项目令牌换绑(project.token.write op=holder):资源是项目,新旧负责人记在
+    # fromPrincipal / toPrincipal —— 两人都能按受影响的人筛到
+    pid = await mk_normal_project(
+        "b3-af-pt", {"b3_af_alice": _A, "b3_af_bob": _A})
+    tok = await _project_token(client, alice, pid, "b3-af-tok")
+    r = await client.put(
+        f"/api/projects/{pid}/tokens/{tok['id']}/holder",
+        headers=bob, json={"userId": bob_id})
+    assert r.status_code == 200, r.text
+    for uid in (alice_id, bob_id):
+        page = await _page(client, root, category="authz", user_id=uid,
+                           action="project.token.write")
+        assert any(r["detail"].get("op") == "holder"
+                   and r["detail"].get("tokenId") == tok["id"]
+                   for r in page["items"])
 
 
 async def test_the_trail_exports_as_csv_with_the_same_filters(client):

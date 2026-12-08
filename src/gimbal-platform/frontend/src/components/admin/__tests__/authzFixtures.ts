@@ -106,6 +106,67 @@ export const REFERENCE: AuthzReference = {
     rowTypes: [{ objectType: 'project_token', capability: 'project_token' }],
   },
   vocabulary: VOCAB,
+  rowCapabilities: {
+    columns: [
+      { id: 'private:owner', kind: 'private', role: null, owner: true, maintainer: false, platformRole: 'user' },
+      { id: 'normal:admin', kind: 'normal', role: 'admin', owner: false, maintainer: false, platformRole: 'user' },
+      { id: 'normal:member', kind: 'normal', role: 'member', owner: false, maintainer: false, platformRole: 'user' },
+      { id: 'normal:user', kind: 'normal', role: 'user', owner: false, maintainer: false, platformRole: 'user' },
+      { id: 'public:reader', kind: 'public', role: null, owner: false, maintainer: false, platformRole: 'user' },
+      { id: 'public:maintainer', kind: 'public', role: null, owner: false, maintainer: true, platformRole: 'user' },
+      { id: 'public:ops', kind: 'public', role: null, owner: false, maintainer: false, platformRole: 'admin' },
+    ],
+    objects: [
+      {
+        objectType: 'scenario',
+        tokenNarrowing: null,
+        bits: [
+          {
+            feature: 'unpublish', bound: 'content.unpublish', life: 'shrink',
+            frozenIn: ['deleting', 'delete_failed'], jwtOnly: false,
+            cells: {
+              'private:owner': 'cond', 'normal:admin': 'cond', 'normal:member': 'no',
+              'normal:user': 'no', 'public:reader': 'no', 'public:maintainer': 'cond',
+              'public:ops': 'cond',
+            },
+            conditions: ['has_public_copy', 'has_original'],
+          },
+          {
+            feature: 'delete', bound: 'content.delete', life: 'expand',
+            frozenIn: ARCHIVED_FROZEN, jwtOnly: false,
+            cells: {
+              'private:owner': 'yes', 'normal:admin': 'yes', 'normal:member': 'yes',
+              'normal:user': 'no', 'public:reader': 'no', 'public:maintainer': 'no',
+              'public:ops': 'no',
+            },
+            conditions: [],
+          },
+        ],
+      },
+      {
+        objectType: 'execution',
+        tokenNarrowing: 'initiated_token',
+        bits: [
+          {
+            feature: 'delete', bound: 'execution.delete', life: 'shrink',
+            frozenIn: ['deleting', 'delete_failed'], jwtOnly: true,
+            cells: {
+              'private:owner': 'yes', 'normal:admin': 'yes', 'normal:member': 'cond',
+              'normal:user': 'cond', 'public:reader': 'no', 'public:maintainer': 'no',
+              'public:ops': 'no',
+            },
+            conditions: ['initiator_self'],
+          },
+        ],
+      },
+    ],
+    factLabels: {
+      has_public_copy: '原件已有公共副本',
+      has_original: '公共行有原件(forked_from_id 非空)',
+      initiator_self: '主体是这条执行的发起人',
+      initiated_token: '这条执行由主体的这枚令牌发起',
+    },
+  },
 }
 
 function trailRow(id: number, action: string, detail: Record<string, unknown>): AuditLogRow {

@@ -263,7 +263,7 @@
       :source-name="copyTarget?.name ?? ''"
       :source-project-id="projectId"
       @close="copyOpen = false"
-      @confirm="copyRow"
+      @confirm="onCopyConfirm"
     />
     <!-- 转移维护者(公共库的行) -->
     <TransferMaintenanceDialog
@@ -281,20 +281,18 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useScenarioListView } from '@/composables/useScenarioListView'
+import { useScenarioActions, type ScenarioActionTarget } from '@/composables/useScenarioActions'
 import {
-  executeProjectScenario, getScenarioDraft, listDataSets, listRunSchemes,
-  updateRunScheme, updateScenario, type SchemeV2,
+  executeProjectScenario, listDataSets, listRunSchemes,
+  updateRunScheme, type SchemeV2,
 } from '@/api/scenario-composer'
 import { listProjectSuites, type SuiteSummary } from '@/api/suites'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
-import { convertDraftToExecutable, schemeToOverlay } from '@/stores/scenario-draft'
 import { composerUrl, scenarioDetailUrl, scenarioSchemesUrl } from '@/utils/links'
 import { FollowCapError } from '@/composables/useFollowLayout'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
-import { downloadFile } from '@/utils/download'
-import { confirmAction, promptAction } from '@/utils/confirmAction'
 import {
   scenarioCaps, scenarioRowActions, type ProjectKind, type RowActionChild,
 } from '@/utils/rowActions'
@@ -514,28 +512,59 @@ function rowMenu(row: ScenarioListItem) {
   })
 }
 
+// ── 行动作(与场景详情页共用单点 composable)────────────────────────
+const {
+  copyOpen, copyTarget, openCopy, onCopyConfirm,
+  exportScenario, exportByScheme, rename,
+  shareOpen, shareTarget, openShare,
+  promoTarget, promoFixed, openPromotion, openFixedPromotion, closePromotion,
+  transferOpen, transferTarget, openTransfer,
+  publish, unpublish, remove,
+} = useScenarioActions({
+  onMutated: () => void load(),
+  onCopied: (_saved, targetProjectId) => {
+    if (targetProjectId === props.projectId) void load()
+  },
+})
+
+const importSpaceOpen = ref(false)
+/** 项目侧引入:选定私有空间里的场景后,交给 PromotionDialog(目标 = 本项目)。 */
+function onImportFromSpace(sourceId: string, sourceName: string): void {
+  openFixedPromotion(sourceId, sourceName)
+}
+
+function targetOf(row: ScenarioListItem): ScenarioActionTarget {
+  return {
+    scenarioId: row.meta.scenarioId,
+    name: row.meta.name || row.meta.scenarioId,
+    projectId: props.projectId,
+    hasPublicCopy: row.hasPublicCopy,
+  }
+}
+
 // ── 行菜单分发 ───────────────────────────────────────────────────
 function onMenuSelect(row: ScenarioListItem, key: string, childKey?: string): void {
   const id = row.meta.scenarioId
+  const t = targetOf(row)
   switch (key) {
     case 'detail': return openScenario(id)
     case 'edit': return void router.push(composerUrl(id))
     case 'schemes': return goSchemes(row)
     case 'run': return void runVerify(row)
-    case 'export': return void exportRow(row)
+    case 'export': return void exportScenario(t)
     case 'exportByScheme': {
       const sc = schemesByScenario.get(id)?.find((s) => s.schemeId === childKey)
-      if (sc) void exportByScheme(row, sc)
+      if (sc) void exportByScheme(t, sc)
       return
     }
-    case 'copy': return openCopy(row)
-    case 'share': return openShare(row)
-    case 'promote': return openPromotion(row)
-    case 'publish': return void publish(row)
-    case 'unpublish': return void unpublish(row)
-    case 'transfer': return openTransfer(row)
+    case 'copy': return openCopy(t)
+    case 'share': return openShare(t)
+    case 'promote': return openPromotion(t)
+    case 'publish': return void publish(t)
+    case 'unpublish': return void unpublish(t)
+    case 'transfer': return openTransfer(t)
     case 'delete': return void removeRow(row)
-    case 'rename': return void renameScenario(row)
+    case 'rename': return void rename(t)
   }
 }
 
@@ -554,173 +583,9 @@ async function runVerify(row: ScenarioListItem): Promise<void> {
   }
 }
 
-// ── 复制(目标由 CopyTargetDialog 选:本项目 / 我的空间 / 其它我有创建权的
-//    项目;候选按目标项目的 content.create 列出,落库端点终裁)───────────
-const copyOpen = ref(false)
-const copyTarget = ref<{ id: string; name: string } | null>(null)
-
-function openCopy(row: ScenarioListItem): void {
-  copyTarget.value = { id: row.meta.scenarioId, name: row.meta.name || row.meta.scenarioId }
-  copyOpen.value = true
-}
-
-/** 弹窗 confirm:源 = 路径项目,目标 = 选定的项目;``name`` 空 = 沿用默认命名。 */
-async function copyRow(targetProjectId: number, name: string | null): Promise<void> {
-  const t = copyTarget.value
-  copyOpen.value = false
-  if (!t) return
-  try {
-    const saved = await scenStore.copyProjectScenario(
-      props.projectId, t.id, targetProjectId, name ?? undefined)
-    toast.success(`已创建副本：${saved.meta.name || saved.meta.scenarioId}`)
-    if (targetProjectId === props.projectId) await load()
-  } catch (e) {
-    showError('复制', undefined, (e as Error).message)
-  }
-}
-
-// ── 导出(可执行形态;方案子菜单 = 方案绑定物化进导出文件)────────
-async function downloadExecutable(row: ScenarioListItem, scheme: SchemeV2 | null): Promise<void> {
-  const draft = await getScenarioDraft(row.meta.scenarioId)
-  const converted = await convertDraftToExecutable(draft, scheme ? schemeToOverlay(scheme) : undefined)
-  const filename = `${row.meta.scenarioId}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`
-  downloadFile(filename, JSON.stringify(converted, null, 2), 'application/json')
-  toast.success(scheme ? `已按方案「${scheme.name}」导出 ${filename}` : `已导出 ${filename}`)
-}
-
-async function exportRow(row: ScenarioListItem): Promise<void> {
-  try {
-    await downloadExecutable(row, null)
-  } catch (e) {
-    toast.error(`导出失败: ${(e as Error).message}`)
-  }
-}
-
-async function exportByScheme(row: ScenarioListItem, scheme: SchemeV2): Promise<void> {
-  try {
-    await downloadExecutable(row, scheme)
-  } catch (e) {
-    toast.error(`导出失败: ${(e as Error).message}`)
-  }
-}
-
-// ── 重命名:拉 draft 只改 meta.name 走既有 PUT(软校验,重名不拦)────
-async function renameScenario(row: ScenarioListItem): Promise<void> {
-  const id = row.meta.scenarioId
-  const name = await promptAction(
-    '场景名称(1–64 字符)', '重命名场景', { inputValue: row.meta.name })
-  if (name === null) return
-  const trimmed = name.trim()
-  if (!trimmed || trimmed === row.meta.name) return
-  if (trimmed.length > 64) { toast.error('名称最长 64 字符'); return }
-  try {
-    const draft = await getScenarioDraft(id)
-    draft.definition.meta = { ...draft.definition.meta, name: trimmed }
-    await updateScenario(id, draft)
-    toast.success(`已重命名为 ${trimmed}`)
-    await load() // 当前页重拉(名称列/筛选索引同步)
-  } catch (e) {
-    showError('重命名', undefined, (e as Error).message)
-  }
-}
-
-// ── 分享 / 引入到项目 / 转移维护者 ──────────────────────────────
-const shareOpen = ref(false)
-const shareTarget = ref<{
-  type: 'scenario' | 'suite'; id: string; name: string
-} | null>(null)
-
-function openShare(row: ScenarioListItem): void {
-  shareTarget.value = {
-    type: 'scenario',
-    id: row.meta.scenarioId,
-    name: row.meta.name || row.meta.scenarioId,
-  }
-  shareOpen.value = true
-}
-
-const promoTarget = ref<{ id: string; name: string } | null>(null)
-/** 引入的目标是否固定为当前项目(项目侧的「从我的空间引入…」);行菜单的
- *  「引入到项目…」不固定,目标在弹窗里选。 */
-const promoFixed = ref(false)
-const importSpaceOpen = ref(false)
-
-function openPromotion(row: ScenarioListItem): void {
-  promoFixed.value = false
-  promoTarget.value = { id: row.meta.scenarioId, name: row.meta.name || row.meta.scenarioId }
-}
-
-function closePromotion(): void {
-  promoTarget.value = null
-  promoFixed.value = false
-}
-
-/** 项目侧引入:选定私有空间里的场景后,交给 PromotionDialog(目标 = 本项目)。 */
-function onImportFromSpace(sourceId: string, sourceName: string): void {
-  promoFixed.value = true
-  promoTarget.value = { id: sourceId, name: sourceName }
-}
-
-const transferOpen = ref(false)
-const transferTarget = ref<{ id: string; name: string } | null>(null)
-
-function openTransfer(row: ScenarioListItem): void {
-  transferTarget.value = { id: row.meta.scenarioId, name: row.meta.name || row.meta.scenarioId }
-  transferOpen.value = true
-}
-
-// ── 发布 / 下架 / 删除 ───────────────────────────────────────────
-async function publish(row: ScenarioListItem): Promise<void> {
-  const label = row.meta.name || row.meta.scenarioId
-  const ok = await confirmAction(
-    row.hasPublicCopy
-      ? `确认更新场景 ${label} 的公共版？公共副本将被本版本覆盖。`
-      : `确认发布场景 ${label} 到公共库？发布后所有登录用户可见。`,
-    row.hasPublicCopy ? '更新公共版' : '发布到公共库',
-    { type: 'info', confirmButtonText: row.hasPublicCopy ? '更新' : '发布', cancelButtonText: '取消' },
-  )
-  if (!ok) return
-  try {
-    await scenStore.publishScenario(row.meta.scenarioId)
-    toast.success(row.hasPublicCopy ? '已更新公共版' : '已发布')
-    await load() // 当前页重拉(hasPublicCopy / 能力位随之下发)
-  } catch (e) {
-    showError('发布', undefined, (e as Error).message)
-  }
-}
-
-async function unpublish(row: ScenarioListItem): Promise<void> {
-  const label = row.meta.name || row.meta.scenarioId
-  const ok = await confirmAction(
-    `确认下架场景 ${label} 的公共版？公共副本将被删除,他人列表立即移除;原件不受影响。`,
-    '下架公共版',
-    { type: 'warning', confirmButtonText: '下架', cancelButtonText: '取消' },
-  )
-  if (!ok) return
-  try {
-    await scenStore.unpublishScenario(row.meta.scenarioId)
-    toast.success('已下架公共版')
-    await load()
-  } catch (e) {
-    showError('下架', undefined, (e as Error).message)
-  }
-}
-
 async function removeRow(row: ScenarioListItem): Promise<void> {
-  const label = row.meta.name || row.meta.scenarioId
-  const ok = await confirmAction(
-    `确认删除场景 ${label}？其下所有数据集与方案将一并删除，操作不可撤销。`,
-    '删除场景',
-    { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-  )
-  if (!ok) return
-  try {
-    await scenStore.removeScenario(row.meta.scenarioId)
-    toast.success(`已删除：${label}`)
+  if (await remove(targetOf(row))) {
     selection.value = new Set([...selection.value].filter((id) => id !== row.meta.scenarioId))
-    await load()
-  } catch (e) {
-    showError('删除', undefined, (e as Error).message)
   }
 }
 

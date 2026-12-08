@@ -34,8 +34,42 @@ from .subjects import USER, Subject
 YES = "yes"                # 直接命中:能做
 BY_ROW = "row"             # 落进行级管辖:看行(行上的资格由行能力位判)
 NEEDS_PLATFORM = "platform"  # 格里有表 A 的能力名:另需平台能力
+COND = "cond"              # 行能力参照:看行状态或本人与该行的关系(如已有公共副本 / 发起人本人)
 NO = "no"                  # 不能
 VERDICTS: tuple[str, ...] = (YES, BY_ROW, NEEDS_PLATFORM, NO)
+ROW_VERDICTS: tuple[str, ...] = (YES, COND, NO)
+
+#: 行能力参照的七种主体形态(JWT 用户;固定列序,覆盖三类容器的典型身份):
+#: (列 id, 容器类型, 成员角色, 私有属主, 公共维护者, 平台角色)
+ROW_COLUMNS: tuple[tuple[str, str, str | None, bool, bool, str], ...] = (
+    ("private:owner",     Project.KIND_PRIVATE, None,                      True,  False, "user"),
+    ("normal:admin",      Project.KIND_NORMAL,  ProjectMember.ROLE_ADMIN,  False, False, "user"),
+    ("normal:member",     Project.KIND_NORMAL,  ProjectMember.ROLE_MEMBER, False, False, "user"),
+    ("normal:user",       Project.KIND_NORMAL,  ProjectMember.ROLE_USER,   False, False, "user"),
+    ("public:reader",     Project.KIND_PUBLIC,  None,                      False, False, "user"),
+    ("public:maintainer", Project.KIND_PUBLIC,  None,                      False, True,  "user"),
+    ("public:ops",        Project.KIND_PUBLIC,  None,                      False, False, "admin"),
+)
+
+#: 行能力参照里按行状态 / 本人关系区分的条件事实(这些事实为假 → 悲观,
+#: 为真 → 乐观;悲观假而乐观真的格标为 ``cond``)。基线态(未吊销、待审批、
+#: 未软删)两端恒真 —— 终态行是只读或不存在,不把所有格都染成「看条件」。
+_CONDITIONAL_FACTS: tuple[str, ...] = (
+    "has_public_copy",
+    "has_original",
+    "holder_subscribed",
+    "pending_holder_self",
+    "applicant_self",
+    "initiator_self",
+    "target_scenario_exists",
+    "subscription_confirmed",
+)
+_PLATFORM_TEMPLATE_KEY = "platform_template"
+_ROW_PROJECT_IDS: dict[str, int] = {
+    Project.KIND_PRIVATE: 11,
+    Project.KIND_NORMAL: 22,
+    Project.KIND_PUBLIC: 33,
+}
 
 #: 三类容器,投影里的固定顺序
 KINDS: tuple[str, ...] = (Project.KIND_PRIVATE, Project.KIND_PUBLIC,
@@ -171,7 +205,146 @@ def row_features_of(kind: str) -> list[dict[str, Any]]:
             for feature in features]
 
 
+def _row_cond_keys(obj_type: str, cond: Any) -> list[str]:
+    """从 ``ROW_RULES`` 的行级授权条件树里摘出造成 ``cond`` 的条件键(保序去重)。"""
+    from ..routers._ownership import TABLE_B
+
+    seen: list[str] = []
+
+    def walk(node: Any) -> None:
+        if node is None:
+            return
+        tag, *rest = node
+        if tag in ("and", "either", "by_side"):
+            walk(rest[0])
+            walk(rest[1])
+        elif tag == "fact":
+            name = rest[0]
+            if name in _CONDITIONAL_FACTS and name not in seen:
+                seen.append(name)
+        elif tag == "table_b":
+            preds = TABLE_B.get(obj_type, {}).get(rest[0], frozenset())
+            if "platform_admin" in preds and _PLATFORM_TEMPLATE_KEY not in seen:
+                seen.append(_PLATFORM_TEMPLATE_KEY)
+
+    walk(cond)
+    return seen
+
+
+def _row_verdict(
+    obj_type: str, feature: str,
+    col: tuple[str, str, str | None, bool, bool, str],
+) -> str:
+    """用在线行能力位引擎 ``row_caps.bit`` 对合成行做悲观 / 乐观两次纯求值:
+    两真 = 能做(yes),悲观假乐观真 = 看条件(cond),两假 = 不能(no)。"""
+    from ..services import row_caps
+
+    _col_id, kind, role, owner, maintainer, platform_role = col
+    pid = _ROW_PROJECT_IDS[kind]
+    user = SimpleNamespace(id=1, role=platform_role)
+    project = SimpleNamespace(
+        id=pid, kind=kind,
+        owner_id=1 if owner else None,
+        status=Project.STATUS_ACTIVE,
+    )
+    ctx = AuthzContext(
+        project_roles={pid: role} if role is not None else {},
+        private_project_ids=frozenset({pid}) if owner else frozenset(),
+        public_project_id=_ROW_PROJECT_IDS[Project.KIND_PUBLIC],
+    )
+
+    def eval_once(optimistic: bool) -> bool:
+        row = SimpleNamespace(
+            id=1, scenario_id="ref-row",
+            project_id=pid,
+            owner_id=1 if (owner or maintainer) else 2,
+            forked_from_id="ref-orig" if optimistic else None,
+            revoked_at=None,
+            holder_pending_id=1 if optimistic else 2,
+            status="pending",
+            applicant_id=1 if optimistic else 2,
+            user_id=1 if optimistic else 2,
+            removed_at=None,
+            token_id=None,
+            is_platform_template=optimistic,
+        )
+        loaded: dict[str, bool] = {
+            "has_public_copy": optimistic,
+            "holder_subscribed": optimistic,
+            "target_scenario_exists": optimistic,
+            "subscription_confirmed": optimistic,
+        }
+        if obj_type == "execution":
+            loaded["initiator_self"] = optimistic
+        return row_caps.bit(
+            user, obj_type, feature, row, project=project, ctx=ctx,
+            loaded=loaded,
+        )
+
+    pessimistic = eval_once(False)
+    optimistic = eval_once(True)
+    if pessimistic and optimistic:
+        return YES
+    if optimistic:
+        return COND
+    return NO
+
+
+def row_capabilities() -> dict[str, Any]:
+    """全对象类型 × 七种主体形态的行能力参照(直接调 ``row_caps.bit`` 纯求值)。
+
+    把表 C(项目级上界)、表 B(行级谓词)、``ROW_RULES``(行级授权条件)与
+    ``ROW_FEATURES / ROW_TYPE_SWITCH``(容器开关)的最终合取结果摊在一张表里:
+    界面直接回答「某类对象的某个按钮,在三类容器下谁能按」,不让看表的人自己
+    人肉对三张表。"""
+    from .row_rules import JWT_ONLY, ROW_FACTS, ROW_RULES, TOKEN_NARROWING
+
+    objects = []
+    for obj_type, bits in ROW_RULES.items():
+        jwt_only_set = JWT_ONLY.get(obj_type, frozenset())
+        bit_rows = []
+        for feature, rule in bits.items():
+            cells = {
+                col[0]: _row_verdict(obj_type, feature, col)
+                for col in ROW_COLUMNS
+            }
+            bit_rows.append({
+                "feature": feature,
+                "bound": rule.bound,
+                "life": TABLE_C[rule.bound].life.value if rule.bound else None,
+                "frozenIn": ([status for status in Project.STATUSES
+                              if frozen(rule.bound, status)]
+                             if rule.bound else []),
+                "jwtOnly": feature in jwt_only_set,
+                "cells": cells,
+                "conditions": (_row_cond_keys(obj_type, rule.row)
+                               if COND in cells.values() else []),
+            })
+        objects.append({
+            "objectType": obj_type,
+            "tokenNarrowing": TOKEN_NARROWING.get(obj_type),
+            "bits": bit_rows,
+        })
+
+    fact_labels = {
+        **{k: ROW_FACTS[k] for k in _CONDITIONAL_FACTS},
+        _PLATFORM_TEMPLATE_KEY: "公共模板标为平台模板(is_platform_template)",
+        **{v: ROW_FACTS[v] for v in TOKEN_NARROWING.values()},
+    }
+    return {
+        "columns": [
+            {"id": col_id, "kind": kind, "role": role, "owner": owner,
+             "maintainer": maintainer, "platformRole": platform_role}
+            for col_id, kind, role, owner, maintainer, platform_role
+            in ROW_COLUMNS
+        ],
+        "objects": objects,
+        "factLabels": fact_labels,
+    }
+
+
 def reference() -> dict[str, Any]:
     """看板第 ① 块的全部内容。"""
     return {"platform": platform(), "behaviors": behaviors(),
-            "switches": switches(), "vocabulary": dict(TERM_LABELS)}
+            "switches": switches(), "vocabulary": dict(TERM_LABELS),
+            "row_capabilities": row_capabilities()}

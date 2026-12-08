@@ -344,8 +344,9 @@ async def approve_promotion(
         actor_name=user.display_name or user.username,
         action="promotion.approve",
         resource_type="project_promotion", resource_id=str(promo.id),
+        # userId = 申请人:授权变更流水「按受影响的人筛」认这个键
         detail={"project_id": promo.project_id, "kind": promo.kind,
-                "source_id": promo.source_id,
+                "source_id": promo.source_id, "userId": promo.applicant_id,
                 "conflicts": len(conflicts)},
     )
     return _promo_out(promo, copy=copy)
@@ -392,7 +393,7 @@ async def reject_promotion(
         action="promotion.reject",
         resource_type="project_promotion", resource_id=str(promo.id),
         detail={"project_id": promo.project_id, "kind": promo.kind,
-                "source_id": promo.source_id,
+                "source_id": promo.source_id, "userId": promo.applicant_id,
                 "conflicts": len(promo.conflicts or []),
                 "reason": body.reason},
     )

@@ -12,12 +12,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
-import * as confirmModule from '@/utils/confirmAction'
 import CaseComposer from '@/views/CaseComposer.vue'
 import * as api from '@/api/scenario-composer'
 import * as projectsApi from '@/api/projects'
-import { useAuthStore } from '@/stores/auth'
-import type { ProjectContext } from '@/api/projects'
+import type { ProjectContext, ProjectOut } from '@/api/projects'
 import type { Scenario, ScenarioCapabilities } from '@/types/scenario-composer'
 
 const AUTOSAVE_MS = 2500
@@ -185,36 +183,45 @@ describe('CaseComposer · 已有对象:能力位 edit 驱动(直达)', () => {
     w.unmount()
   })
 
-  it('只读另存为:直接拷贝服务端版本(不先保存原件);目标随源项目类型', async () => {
+  it('只读另存为与顶栏复制:统一开 CopyTargetDialog 选目标项目,不先保存原件', async () => {
     vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario(CAPS.readonlyRun))
     const update = vi.fn()
     vi.spyOn(api, 'updateScenario').mockImplementation(update)
-    vi.mocked(confirmModule.promptAction).mockResolvedValue('只读副本')
     const copy = vi.fn().mockImplementation(async (_p, _id, body) => ({
-      ...sampleScenario(CAPS.owner), meta: { ...sampleScenario(CAPS.owner).meta,
-        scenarioId: 'sc-copy', name: body.name } }))
+      ...sampleScenario(CAPS.owner),
+      meta: { ...sampleScenario(CAPS.owner).meta, scenarioId: 'sc-copy', name: body.name || '副本' },
+    }))
     vi.spyOn(api, 'copyProjectScenario').mockImplementation(copy)
-    vi.spyOn(projectsApi, 'getDefaultPrivateSpaceId').mockResolvedValue(55)
-    const auth = useAuthStore()
-    auth.currentUser = { id: 1 } as never
+    vi.spyOn(projectsApi, 'listMemberProjects').mockResolvedValue([
+      { id: 55, uid: 'u-55', name: '我的空间', description: '', kind: 'private', isDefault: true, status: 'active', myRole: null, memberCount: 0, behaviors: { 'content.create': true } },
+      { id: 12, uid: 'u-12', name: '目标协作项目', description: '', kind: 'normal', isDefault: false, status: 'active', myRole: 'member', memberCount: 2, behaviors: { 'content.create': true } },
+      { id: 7, uid: 'u-7', name: '只读协作项目', description: '', kind: 'normal', isDefault: false, status: 'active', myRole: 'user', memberCount: 3, behaviors: { 'content.create': false } },
+    ] as ProjectOut[])
 
-    // 源在私有空间(不在 auth.projects 的协作 / 公共列表里)→ 创建副本 = 同一空间
+    // 1) 另存为:只读不冲刷原件 → 弹 CopyTargetDialog(只列有 content.create 的目标)
     const w = await mountPage()
     await btnByText(w, '另存为')!.trigger('click')
     await flushPromises()
     expect(update).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="copy-dialog"]').exists()).toBe(true)
+    const opts = w.findAll('[data-testid="copy-target"] option').map((o) => o.attributes('value'))
+    expect(opts).toEqual(['55', '12'])
+    await w.find('[data-testid="copy-target"]').setValue('12')
+    await w.find('[data-testid="copy-name"]').setValue('只读副本')
+    await w.find('[data-testid="copy-confirm"]').trigger('click')
+    await flushPromises()
     expect(copy).toHaveBeenCalledTimes(1)
     expect(copy.mock.calls[0][0]).toBe(7)
-    expect(copy.mock.calls[0][2]).toMatchObject({ targetProjectId: 7, name: '只读副本' })
+    expect(copy.mock.calls[0][2]).toMatchObject({ targetProjectId: 12, name: '只读副本' })
     w.unmount()
 
-    // 源在协作项目 → 复制到我的默认私有空间(mountPage 每次新建 pinia,取新实例)
+    // 2) 顶栏「复制」按钮同走 CopyTargetDialog(不再硬编码默认私有空间)
     document.body.innerHTML = ''
     const w2 = await mountPage()
-    const auth2 = useAuthStore()
-    auth2.currentUser = { id: 1 } as never
-    auth2.projects = [{ id: 7, name: '协作项目', kind: 'normal', role: 'member' }]
-    await btnByText(w2, '另存为')!.trigger('click')
+    await w2.find('[data-testid="composer-duplicate"]').trigger('click')
+    await flushPromises()
+    expect(w2.find('[data-testid="copy-dialog"]').exists()).toBe(true)
+    await w2.find('[data-testid="copy-confirm"]').trigger('click')
     await flushPromises()
     expect(update).not.toHaveBeenCalled()
     expect(copy).toHaveBeenCalledTimes(2)

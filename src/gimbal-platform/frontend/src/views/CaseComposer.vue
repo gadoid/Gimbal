@@ -294,6 +294,16 @@
       @confirm="onRunConfirm"
       @save-as-scheme="onSaveAsScheme"
     />
+
+    <!-- ═══════ 另存为 / 顶栏复制:统一走选目标项目弹窗 ═══════ -->
+    <CopyTargetDialog
+      :open="copyDialogOpen"
+      kind="scenario"
+      :source-name="meta.name || scenarioId || ''"
+      :source-project-id="sourceProjectId"
+      @close="copyDialogOpen = false"
+      @confirm="onCopyTargetConfirm"
+    />
   </div>
 </template>
 
@@ -308,6 +318,7 @@ import CaseComposerConfig from '@/components/composer/CaseComposerConfig.vue'
 import CaseComposerCanvas from '@/components/composer/CaseComposerCanvas.vue'
 import RunDialog from '@/components/composer/RunDialog.vue'
 import ConstantPoolPanel from '@/components/composer/ConstantPoolPanel.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import { provideInsertTarget, useInsertTarget } from '@/composables/useInsertTarget'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { useSystemPrefill } from '@/composables/useSystemPrefill'
@@ -322,12 +333,10 @@ import { showError } from '@/utils/errorFallback'
 import { relTime } from '@/utils/datetime'
 import { executionUrl, composerUrl } from '@/utils/links'
 import { seedScenarioName } from '@/composables/useScenarioName'
-import { confirmAction, promptAction } from '@/utils/confirmAction'
+import { confirmAction } from '@/utils/confirmAction'
 import { lintDraft } from '@/utils/draft-lint'
 import * as api from '@/api/scenario-composer'
-import {
-  getDefaultPrivateSpaceId, getProjectContext, privateSpaceModuleUrl,
-} from '@/api/projects'
+import { getProjectContext, privateSpaceModuleUrl } from '@/api/projects'
 import { scenarioCaps } from '@/utils/rowActions'
 import { ApiError } from '@/api/http'
 import type {
@@ -522,11 +531,6 @@ const runDialogOpen = ref(false)
  * projectId,新建态取 ?projectId= 深链;只认我所在的**普通**项目
  * (公共项目无项目凭证,私有区 null → 不显示凭证来源切换)。 */
 const authStore = useAuthStore()
-function requireCurrentUser(): { id: number } {
-  const me = authStore.currentUser?.id
-  if (me == null) throw new Error('未登录')
-  return { id: me }
-}
 const runProjectId = computed<number | null>(() => {
   const raw = (scenario.value as { projectId?: number | null } | null)
     ?.projectId ?? createProjectId.value ?? null
@@ -1072,15 +1076,23 @@ function genScenarioId(name: string): string {
   return id.length > 128 ? id.slice(0, 128) : id
 }
 
-// ── 另存为 ───────────────────────────────────────
+// ── 另存为 / 顶栏复制(统一走 CopyTargetDialog 选目标项目)────────────
 const saveAsBusy = ref(false)
+const copyDialogOpen = ref(false)
+/** true = 另存为(保持当前步进);false = 顶栏复制(从第 1 步打开副本) */
+const copyKeepStep = ref(false)
+const sourceProjectId = computed(() =>
+  (scenario.value as { projectId?: number | null } | null)?.projectId ?? 0)
 
-/** 另存为 → 项目路径 copy {name}(入口门 = editable ∨ copyAllowed);
- * 重名 409(name_taken)→ 确认弹窗用服务端 suggestion 重发;成功跳转
- * 打开副本(原场景不动)。数据集/方案随行由既有 copy 语义保证。 */
+/** 另存为 → 先按可编辑位决定是否冲刷当前草稿,再开 CopyTargetDialog 选
+ *  目标项目与副本名(与列表 / 详情页「复制…」同一弹窗、同一套目标规则)。 */
 async function saveAs() {
   const id = scenarioId.value
   if (!id || saveAsBusy.value) return
+  if ((scenario.value as { projectId?: number | null } | null)?.projectId == null) {
+    showError('另存为', undefined, '该场景没有项目归属,无法复制')
+    return
+  }
   saveAsBusy.value = true
   try {
     // 可编辑:副本 = 最新草稿(先保存原件);只读:直接拷贝服务端版本,
@@ -1089,29 +1101,29 @@ async function saveAs() {
       toast.error('当前草稿保存失败,已中止另存为')
       return
     }
-    const input = await promptAction(
-      '副本名称(留空 = 沿用「(副本)」后缀)', '另存为',
-      { inputValue: meta.value.name })
-    if (input === null) return
-    const name = input.trim()
-    // 切片 12 D5:复制走项目路径(源 = 场景归属项目,目标 = 我的默认
-    // 私有空间);重名 409(name_taken)按**目标项目域**给 suggestion。
-    const srcPid = (scenario.value as { projectId?: number | null } | null)
-      ?.projectId
-    if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
-    // 目标:私有空间「创建副本」= 同一空间;协作 / 公共「复制到我的」= 我的默认私有空间
-      const inNormalProject = authStore.projects.some((p) => p.id === srcPid)
-      const isPublic = scenario.value?.visibility === 'public'
-      const copyToDefault = inNormalProject || isPublic
-      if (copyToDefault) requireCurrentUser()
-      const targetProjectId = copyToDefault
-        ? await getDefaultPrivateSpaceId()
-        : srcPid
-      let saved: Scenario
+    copyKeepStep.value = true
+    copyDialogOpen.value = true
+  } finally {
+    saveAsBusy.value = false
+  }
+}
+
+/** CopyTargetDialog confirm:目标项目由用户选,重名 409(name_taken)弹
+ *  suggestion 确认重发;成功跳转打开副本(原场景不动)。 */
+async function onCopyTargetConfirm(targetProjectId: number, name: string | null) {
+  const id = scenarioId.value
+  copyDialogOpen.value = false
+  if (!id || saveAsBusy.value) return
+  const srcPid = (scenario.value as { projectId?: number | null } | null)?.projectId
+  if (srcPid == null) {
+    showError(copyKeepStep.value ? '另存为' : '复制', undefined, '该场景没有项目归属,无法复制')
+    return
+  }
+  saveAsBusy.value = true
+  try {
+    let saved: Scenario
     try {
-      saved = await api.copyProjectScenario(srcPid, id, {
-        targetProjectId, ...(name ? { name } : {}),
-      })
+      saved = await store.copyProjectScenario(srcPid, id, targetProjectId, name ?? undefined)
     } catch (e) {
       if (e instanceof ApiError && e.status === 409
           && e.hasCode('name_taken')
@@ -1120,18 +1132,18 @@ async function saveAs() {
         const ok = await confirmAction(
           `已有同名场景。使用「${suggestion}」创建副本?`,
           '重名确认', { type: 'info', confirmButtonText: '使用后缀名' })
-        if (!ok) return false
-        saved = await api.copyProjectScenario(srcPid, id, {
-          targetProjectId, name: suggestion,
-        })
+        if (!ok) return
+        saved = await store.copyProjectScenario(srcPid, id, targetProjectId, suggestion)
       } else {
         throw e
       }
     }
     toast.success(`已创建副本:${saved.meta.name}`)
-    router.push(composerUrl(saved.meta.scenarioId, stepIdx.value + 1))
+    router.push(copyKeepStep.value
+      ? composerUrl(saved.meta.scenarioId, stepIdx.value + 1)
+      : composerUrl(saved.meta.scenarioId))
   } catch (e) {
-    showError('另存为', undefined, (e as Error).message)
+    showError(copyKeepStep.value ? '另存为' : '复制', undefined, (e as Error).message)
   } finally {
     saveAsBusy.value = false
   }
@@ -1328,30 +1340,15 @@ async function onToggleStar() {
   }
 }
 
-async function onDuplicate() {
-  if (!scenario.value) return
-  const ok = await confirmAction(
-    `复制 "${scenario.value.meta.name}" 为新场景?`,
-    '复制场景',
-    { type: 'info' },
-  )
-  if (!ok) return // 用户取消或 ESC 关闭
-  try {
-    // 复制统一走服务端(切片 12 D5:项目路径复制,目标 = 我的默认私有
-    // 空间;生成唯一新 id,不再本地拼 `${id}-copy`)。
-    const srcPid = (scenario.value as { projectId?: number | null } | null)
-      ?.projectId
-    if (srcPid == null) throw new Error('该场景没有项目归属,无法复制')
-    const me = authStore.currentUser?.id
-    if (me == null) throw new Error('未登录')
-    const target = await getDefaultPrivateSpaceId()
-    const saved = await store.copyProjectScenario(
-      srcPid, scenario.value.meta.scenarioId, target)
-    toast.success('已复制')
-    router.push(composerUrl(saved.meta.scenarioId))
-  } catch (e) {
-    showError('复制', undefined, (e as Error).message)
+function onDuplicate() {
+  if (!scenario.value || saveAsBusy.value) return
+  const srcPid = (scenario.value as { projectId?: number | null } | null)?.projectId
+  if (srcPid == null) {
+    showError('复制', undefined, '该场景没有项目归属,无法复制')
+    return
   }
+  copyKeepStep.value = false
+  copyDialogOpen.value = true
 }
 
 /** 「返回场景库」的落点:默认私有空间的 scenarios 模块页(运行时解析,

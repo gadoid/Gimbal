@@ -101,6 +101,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'adaptation.submit': '提交适配',
   // 授权体系第 3 期(行为稿 §8.4「访问留痕」):查看他人的授权画像
   'authz.profile.read': '查看授权画像',
+  // 公共内容的维护者转移(场景 / 场景集 / 报告定义 / 集成模板)
+  'content.transfer': '转移维护者',
 }
 
 export function auditActionLabel(action: string): string {
@@ -135,6 +137,7 @@ const ACTION_DOMAIN_LABELS: Record<string, string> = {
   credential: '凭证',
   execution: '执行',
   authz: '授权',
+  content: '公共内容',
 }
 
 export interface AuditActionGroup {
@@ -180,6 +183,7 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   access_token: '访问令牌',
   project: '项目',
   project_promotion: '加入申请',
+  report_definition: '报告定义',
 }
 
 // resource_name 快照上线前的老记录:各类型 detail 里可当名称用的字段
@@ -565,6 +569,12 @@ export function describeAuditDetail(row: AuditLogRow): string {
     // 授权体系第 3 期:查看他人授权画像的留痕(资源 = 被查看的用户)
     case 'authz.profile.read':
       return `查看「${s(d.username) || auditResourceName(row) || rid}」的授权画像（当时是${roleLabel(d.role)}）`
+    case 'content.transfer': {
+      const what = auditResourceText(row)
+      const from = d.fromUserId != null ? `用户 #${String(d.fromUserId)}` : '无'
+      const to = d.toUserId != null ? `用户 #${String(d.toUserId)}` : '?'
+      return `转移${what}的维护者：${from} → ${to}`
+    }
     case 'suite.owner_fork':
     case 'suite.public_fork': {
       const from = s(d.resource_name) || `#${rid}`

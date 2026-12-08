@@ -918,7 +918,7 @@
       ],
       "sites": [
         "app/services/project_access.py:56",
-        "app/services/suite_copy.py:130"
+        "app/services/suite_copy.py:135"
       ],
       "statuses": [
         404
@@ -1957,8 +1957,8 @@
       ],
       "sites": [
         "app/routers/project_promotions.py:307",
-        "app/routers/project_promotions.py:368",
-        "app/routers/project_promotions.py:413",
+        "app/routers/project_promotions.py:369",
+        "app/routers/project_promotions.py:414",
         "app/services/project_join.py:65"
       ],
       "statuses": [
@@ -3173,7 +3173,7 @@
       ],
       "sites": [
         "app/routers/suites.py:391",
-        "app/services/suite_copy.py:142"
+        "app/services/suite_copy.py:147"
       ],
       "statuses": [
         409
@@ -3203,8 +3203,8 @@
       "sites": [
         "app/routers/suites.py:1235",
         "app/routers/suites.py:1893",
-        "app/services/suite_copy.py:120",
-        "app/services/suite_copy.py:206"
+        "app/services/suite_copy.py:125",
+        "app/services/suite_copy.py:217"
       ],
       "statuses": [
         409
@@ -3251,7 +3251,7 @@
       "sites": [
         "app/routers/suites.py:596",
         "app/routers/suites.py:814",
-        "app/services/suite_copy.py:146"
+        "app/services/suite_copy.py:151"
       ],
       "statuses": [
         409

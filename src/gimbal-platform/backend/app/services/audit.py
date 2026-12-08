@@ -144,6 +144,10 @@ AUDIT_ACTIONS = (
     # ── 授权体系第 3 期:授权看板只读(行为稿 §8.4「访问留痕」)。看别人的
     # 授权画像写一条 —— 超管对超管也留痕;看自己的不记
     "authz.profile.read",  # 查看他人的授权画像(资源 = 被查看的用户)
+    # 公共内容的维护者转移(场景 / 场景集 / 报告定义 / 集成模板四类公共行共用
+    # services/maintenance_transfer):改变的是「谁能更新、谁能下架这份公共
+    # 内容」,属授权变更;此前只记时间线,变更流水里查不到
+    "content.transfer",
 )
 
 #: 授权变更类动作:改变了「谁能做什么、谁能进哪里」的写(行为稿 §6.1 那张
@@ -166,6 +170,9 @@ AUTHZ_CHANGE_ACTIONS: tuple[str, ...] = (
     "project.deleted", "project.transferred",
     # 公共内容越属主下架
     "scenario.admin_unpublish", "suite.admin_unpublish",
+    # 公共内容的维护者转移(行为稿 §3.4;§6.1 的表没有列它 —— 它改变的是
+    # 谁能更新 / 下架公共内容,2026-12-09 补进授权变更类)
+    "content.transfer",
 )
 
 #: 审计读面的动作类别(查询参数 category 的取值)
@@ -176,6 +183,14 @@ EXPORT_LIMIT = 10_000
 
 #: 令牌类审计行的资源类型(令牌写面的资源是令牌:既不是人,也不是项目)
 _TOKEN_RESOURCE = "access_token"
+
+#: detail 里记「受影响的人」的键。约定写法是 ``userId``(成员增删改角色、加入
+#: 申请的裁决、维护者转移);其余各键是既有动作落库时的形状,读面一并认 ——
+#: 历史行因此也筛得出,不依赖写面回填:私有空间转移与维护者转移的前后两位
+#: (``fromUserId`` / ``toUserId``)、越属主下架的属主(``ownerId``)、项目令牌
+#: 换绑的前后负责人(``fromPrincipal`` / ``toPrincipal``)。
+_AFFECTED_USER_KEYS: tuple[str, ...] = (
+    "userId", "toUserId", "fromUserId", "ownerId", "fromPrincipal", "toPrincipal")
 
 # 审计与通知词表(实现评审 E.5):登记但全仓无人发射的 legacy 动作 —— 对应的
 # 表 / 面已退役,不再有新行。不从 AUDIT_ACTIONS 摘除:历史行仍可按 chip
@@ -306,10 +321,12 @@ def trail_conditions(
     * ``action``:动作名精确匹配;
     * ``category``:动作类别(``AUDIT_CATEGORIES`` 的键;未登记即编码错误);
     * ``actor_id``:操作者;
-    * ``user_id``:受影响的人 —— 资源列是这位用户;或 detail 里记着
-      ``userId``(成员增删改角色、加入申请的裁决都是这样记的);或是他
-      负责的令牌上的写(签发 / 续期 / 改范围 / 吊销 / 强制失效的资源是
-      令牌,detail 不记人);
+    * ``user_id``:受影响的人 —— 资源列是这位用户;或 detail 里记着他
+      (约定键 ``userId``;另有既有动作的几个同义键,见 :data:`_AFFECTED_USER_KEYS`
+      —— 两类转移的前后两位、越属主下架的属主、项目令牌换绑的前后负责人);
+      或是他负责的令牌上的写(签发 / 续期 / 改范围 / 吊销 / 强制失效的资源是
+      令牌,detail 不记人);项目令牌的换绑由 ``fromPrincipal`` / ``toPrincipal``
+      兜住(其生命周期写面已另落 ``token.*``,不按 ``detail.tokenId`` 重复归);
     * ``project_id``:项目 —— 资源列是这个项目;或 detail 里记着
       ``project_id``(项目令牌签发、项目凭证等);或是这个项目的令牌上的写;
     * ``since`` / ``until``:时间的下界与上界(含)。
@@ -332,7 +349,8 @@ def trail_conditions(
         uid = str(user_id)
         conditions.append(or_(
             and_(AuditLog.resource_type == "user", AuditLog.resource_id == uid),
-            func.jsonb_extract_path_text(AuditLog.detail, "userId") == uid,
+            *(func.jsonb_extract_path_text(AuditLog.detail, key) == uid
+              for key in _AFFECTED_USER_KEYS),
             and_(AuditLog.resource_type == _TOKEN_RESOURCE,
                  AuditLog.resource_id.in_(_token_ids(principal_id=user_id)))))
     if project_id is not None:

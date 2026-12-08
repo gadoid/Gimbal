@@ -38,13 +38,15 @@ async def transfer_maintenance(
     """转移公共项目对象的维护者(调用方负责闸与公共项目校验)。
 
     ``obj`` 需带 ``owner_id``(integration 模板另带 ``id``);落库后
-    记动态流(``*.maintainer_transferred``,detail from/to)并通知新
-    旧维护者(通知失败不阻断,best-effort)。
+    记动态流(``*.maintainer_transferred``,detail from/to)、记审计
+    (``content.transfer``,授权变更类)并通知新旧维护者(通知失败不阻断,
+    best-effort)。
     """
     old_owner_id = obj.owner_id
     resource_type, kind = _KIND[obj_type]
-    resource_id = str(getattr(obj, "scenario_id", None)
-                      or getattr(obj, "id"))
+    # 只有场景的主业务键是 scenario_id;集成模板也有 scenario_id 列(引用的场景),
+    # 它的主键是 id —— 不能按属性存在性猜,直接按 obj_type 取
+    resource_id = str(obj.scenario_id if obj_type == "scenario" else obj.id)
     obj.owner_id = to_user.id
 
     if obj_type == "integration_template":
@@ -65,7 +67,27 @@ async def transfer_maintenance(
                 "fromUserId": old_owner_id, "toUserId": to_user.id,
                 "by": actor.display_name or actor.username})
 
-    # 新旧维护者都收通知(best-effort)
+    # 审计(授权变更类):转移改变的是「谁能更新、谁能下架这份公共内容」,
+    # 只记时间线的话,授权看板的变更流水里查不到。受影响的人 = 新维护者
+    # (记在 ``userId`` —— 流水按人筛认这个键);前后两位各带 id 供读。
+    from . import audit as audit_svc
+
+    await audit_svc.record(
+        db, actor_id=actor.id,
+        actor_name=actor.display_name or actor.username,
+        action="content.transfer",
+        resource_type=resource_type, resource_id=resource_id,
+        resource_name=obj_name or resource_id,
+        detail={"userId": to_user.id,
+                "fromUserId": old_owner_id, "toUserId": to_user.id,
+                "project_id": getattr(obj, "project_id", None),
+                "objType": obj_type})
+
+    # 新旧维护者都收通知(best-effort)。深链按对象类型给落点:场景 → 详情页,
+    # 场景集 → 管理页,集成模板 → 详情页;报告定义没有独立页面,不给链接
+    link = {"scenario": f"/scenarios/{resource_id}/detail",
+            "suite": f"/suites/{resource_id}",
+            "integration": f"/integrations/{resource_id}"}.get(resource_type)
     for uid, role in ((old_owner_id, "old"), (to_user.id, "new")):
         if uid is None:
             continue
@@ -78,8 +100,7 @@ async def transfer_maintenance(
                       f"{to_user.display_name or to_user.username}"
                       + ("(你不再是维护者)" if role == "old"
                          else "(你成为维护者)")),
-                link=(f"/scenarios/{resource_id}/detail"
-                      if resource_type == "scenario" else None))
+                link=link)
         except Exception as e:  # noqa: BLE001 — 通知是增强,转移主链不阻断
             logger.warning("maintenance_transfer: 转移通知失败,转移面继续:{}", e)
             await db.rollback()

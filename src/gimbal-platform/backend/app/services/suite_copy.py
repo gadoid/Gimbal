@@ -112,7 +112,12 @@ async def deep_copy_suite(
     ``target_project`` = 副本落的项目,由调用方先过该项目的创建门
     (``zone.ensure_can_create_in_project``,与场景复制同一口径);缺省 =
     接收人的默认私有空间。显式指定时成员场景的重名软校验按目标项目域
-    (:func:`_resolve_name_in_project`),缺省沿用接收人名下(owner 域)。"""
+    (:func:`_resolve_name_in_project`),缺省沿用接收人名下(owner 域)。
+
+    写点的锁内重验(与集成模板 fork 同一先例):写全部落在 ``target_project``,
+    建副本之前以**接收人**的身份锁一次(显式目标刚在创建门里锁过,重复加锁
+    无害;缺省的默认私有空间不过门,靠这一把);成员场景的复制内部会提交
+    (提交即释放锁),所以每个成员复制完、写下一行之前再锁一次。"""
     members = (await db.execute(
         select(SuiteMember).where(SuiteMember.suite_id == suite.id)
         .order_by(SuiteMember.sort))).scalars().all()
@@ -159,6 +164,10 @@ async def deep_copy_suite(
         name = f"{name}-{i}"
 
     from datetime import datetime, timezone
+
+    from ..authz.gates import lock_project_write
+
+    await lock_project_write(db, target, target_project, "content.create")
     new_suite = Suite(
         name=name, description=suite.description, owner_id=target.id,
         project_id=target_project.id,
@@ -194,6 +203,8 @@ async def deep_copy_suite(
             activity_detail={"viaSuite": suite.id},
             origin_id=src.scenario_id,
             origin_owner_name=src.owner_name or "")
+        # copy_scenario 内部已提交(提交即释放锁):下一次写之前再锁一次
+        await lock_project_write(db, target, target_project, "content.create")
         db.add(SuiteMember(
             suite_id=new_suite.id,
             scenario_id=out.meta.scenario_id,

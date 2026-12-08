@@ -103,6 +103,26 @@ describe('AuthzReference — 角色能力参照', () => {
     w.unmount()
   })
 
+  it('行能力参照:七列主体求值、对象切换、条件说明、仅 JWT 标记与令牌收窄提示', async () => {
+    const w = mount(AuthzReference)
+    await flushPromises()
+    expect(texts(w, '[data-testid="authz-row-caps"] thead th')).toEqual([
+      '功能位', '生命周期', '私有·属主', '普通·项目管理员', '普通·开发者',
+      '普通·只读成员', '公共·用户', '公共·维护者', '公共·技术运营', '条件 / 上界',
+    ])
+    expect(w.find('[data-testid="authz-rcell-scenario-unpublish-private:owner"]').text()).toBe('看条件')
+    expect(w.find('[data-testid="authz-rcell-scenario-delete-public:maintainer"]').text()).toBe('不能')
+    expect(w.find('[data-testid="authz-row-bit-scenario-unpublish"]').text())
+      .toContain('原件已有公共副本；公共行有原件(forked_from_id 非空)')
+    // 切到执行:出现「仅 JWT」标记与令牌收窄提示
+    await w.find('[data-testid="authz-row-obj-execution"]').trigger('click')
+    expect(w.find('[data-testid="authz-row-bit-execution-delete"]').text()).toContain('仅 JWT')
+    expect(w.find('[data-testid="authz-rcell-execution-delete-normal:admin"]').text()).toBe('能做')
+    expect(w.find('[data-testid="authz-rcell-execution-delete-normal:member"]').text()).toBe('看条件')
+    expect(w.find('[data-testid="authz-row-caps-legend"]').text()).toContain('这条执行由主体的这枚令牌发起')
+    w.unmount()
+  })
+
   it('读失败给提示,不白屏', async () => {
     vi.mocked(authzApi.getAuthzReference).mockRejectedValue(new Error('boom'))
     const w = mount(AuthzReference)

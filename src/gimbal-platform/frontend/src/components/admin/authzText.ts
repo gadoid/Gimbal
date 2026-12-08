@@ -7,7 +7,8 @@
 // row_rules 段,与 utils/capabilityText.ts 同一口径):那边增删了键而这里
 // 没跟,__tests__/authzText.test.ts 即红。认不出的键回落原键,不报错。
 import type {
-  AuthzKind, RefBehavior, RefCell, RefColumn, RefVerdict,
+  AuthzKind, RefBehavior, RefCell, RefColumn, RefRowBit, RefRowColumn,
+  RefRowVerdict, RefVerdict,
 } from '@/api/adminAuthz'
 import { CAPABILITY_TEXT, containerCapabilityLabel } from '@/utils/capabilityText'
 import { platformRoleLabel } from '@/utils/platformRole'
@@ -212,6 +213,43 @@ export const ROW_FEATURE_LABEL: Record<string, string> = {
 /** 「项目令牌·吊销」 */
 export function rowFeatureText(objectType: string, feature: string): string {
   return `${rowObjectLabel(objectType)}·${ROW_FEATURE_LABEL[feature] ?? feature}`
+}
+
+// ── 行能力参照(全对象类型 × 七种主体形态) ──────────────────────────
+
+export const ROW_VERDICT_LABEL: Record<RefRowVerdict, string> = {
+  yes: '能做',
+  cond: '看条件',
+  no: '不能',
+}
+
+/** 行能力矩阵的一列短标签(容器简写 · 主体角色) */
+export function rowColumnLabel(col: RefRowColumn): string {
+  const prefix = col.kind === 'private' ? '私有' : col.kind === 'normal' ? '普通' : '公共'
+  if (col.owner) return `${prefix}·属主`
+  if (col.maintainer) return `${prefix}·维护者`
+  if (col.role) return `${prefix}·${projectRoleLabel(col.role)}`
+  return `${prefix}·${platformRoleLabel(col.platformRole)}`
+}
+
+export function rowColumnTitle(col: RefRowColumn): string {
+  const kind = authzKindLabel(col.kind)
+  const platform = `平台角色:${platformRoleLabel(col.platformRole)}`
+  if (col.owner) return `${kind} · 空间属主(${platform})`
+  if (col.maintainer) return `${kind} · 当前行的维护者(${platform})`
+  if (col.role) return `${kind} · ${projectRoleLabel(col.role)}(${platform})`
+  return `${kind} · ${platformRoleLabel(col.platformRole)}(非维护者)`
+}
+
+export function rowVerdictText(v: RefRowVerdict | undefined): string {
+  return v ? ROW_VERDICT_LABEL[v] : '—'
+}
+
+export function rowConditionSummary(
+  bit: RefRowBit,
+  factLabels: Record<string, string>,
+): string {
+  return bit.conditions.map((k) => factLabels[k] ?? k).join('；')
 }
 
 // ── 画像上的枚举 ───────────────────────────────────────────────────

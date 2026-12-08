@@ -103,12 +103,48 @@ export interface RefSwitches {
   rowTypes: RefRowType[]
 }
 
+/** 行能力参照矩阵的一列:容器 × 主体形态(JWT 用户) */
+export interface RefRowColumn {
+  id: string
+  kind: AuthzKind
+  role: ProjectRole | null
+  owner: boolean
+  maintainer: boolean
+  platformRole: PlatformRole
+}
+
+/** 能做 / 看条件(随行状态或本人与该行的关系)/ 不能 */
+export type RefRowVerdict = 'yes' | 'cond' | 'no'
+
+export interface RefRowBit {
+  feature: string
+  bound: string | null
+  life: string | null
+  frozenIn: string[]
+  jwtOnly: boolean
+  cells: Record<string, RefRowVerdict>
+  conditions: string[]
+}
+
+export interface RefRowObject {
+  objectType: string
+  tokenNarrowing: string | null
+  bits: RefRowBit[]
+}
+
+export interface RefRowCapabilities {
+  columns: RefRowColumn[]
+  objects: RefRowObject[]
+  factLabels: Record<string, string>
+}
+
 export interface AuthzReference {
   platform: RefPlatform
   behaviors: RefBehaviors
   switches: RefSwitches
   /** 合取项缩写的人话(o 属主 / mem 任意成员 / con 可写角色 / pad 项目管理员 …) */
   vocabulary: Record<string, string>
+  rowCapabilities: RefRowCapabilities
 }
 
 // ── ② 用户授权画像 ────────────────────────────────────────────────
