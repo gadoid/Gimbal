@@ -1,9 +1,12 @@
 <!-- UserDetailAdmin.vue — 用户管理 → 用户页(钻取子页,点行进入)。
-     页面化而非直达功能页:概览 + 访问令牌两个 tab 起步,后续按用户维度的
-     板块(使用情况/审计切片等)在此扩 tab,不再回到列表面加菜单项。
+     页面化而非直达功能页:概览 + 访问令牌 + 项目与授权三个 tab,后续按用户
+     维度的板块在此扩 tab,不再回到列表面加菜单项。
      * 概览:基础信息(用户名/昵称/角色/状态/创建时间);
      * 访问令牌:该用户的令牌 + 使用信息(经此令牌注册的任务/最近调用含
-       被拒),复用 TokensSection(admin 定属主 + 强制失效)。
+       被拒),复用 TokensSection(admin 定属主 + 强制失效);
+     * 项目与授权:用户授权画像(授权体系第 3 期,授权看板第 ② 块的另一入口)
+       —— 所在项目与角色、私有空间计数、令牌概要、落到他身上的授权变更;
+       画像里的跳转去授权看板。
      面包屑返回 /admin/users(列表 syncUrl,搜索/页码不丢)。 -->
 <template>
   <section class="slib udt">
@@ -42,6 +45,7 @@
       <TabsList>
         <TabsTrigger value="overview" data-testid="udt-tab-overview">概览</TabsTrigger>
         <TabsTrigger value="tokens" data-testid="udt-tab-tokens">访问令牌</TabsTrigger>
+        <TabsTrigger value="authz" data-testid="udt-tab-authz">项目与授权</TabsTrigger>
       </TabsList>
 
       <!-- 概览:基础信息(扩展板块时在此加 TabsTrigger/TabsContent) -->
@@ -66,6 +70,16 @@
           :owner-name="user.display_name || user.username"
         />
       </TabsContent>
+
+      <!-- 项目与授权:用户授权画像。画像里点到别的项目 / 人、或去看变更
+           流水,去授权看板(那边有对应的整块) -->
+      <TabsContent value="authz">
+        <AuthzUserProfile
+          :user-id="user.id"
+          @open-project="(id: number) => toBoard({ tab: 'projects', projectId: String(id) })"
+          @open-trail="(f: AuditLogFilters) => toBoard({ tab: 'trail', ...trailFiltersToQuery(f) })"
+        />
+      </TabsContent>
     </Tabs>
   </section>
 </template>
@@ -74,6 +88,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import TokensSection from '@/components/profile/TokensSection.vue'
+import AuthzUserProfile from '@/components/admin/authz/AuthzUserProfile.vue'
+import { trailFiltersToQuery } from '@/components/admin/trailQuery'
+import type { AuditLogFilters } from '@/api/admin'
 import { get, type UserOut } from '@/api/users'
 import { mediumDateTime } from '@/utils/datetime'
 import { platformRoleLabel } from '@/utils/platformRole'
@@ -90,6 +107,11 @@ const tab = ref('overview')
 
 // 角色文案单点(utils/platformRole.ts,D11 称谓统一);缺位按用户
 const roleText = computed(() => platformRoleLabel(user.value?.role) || '用户')
+
+/** 画像里的跳转 → 授权看板 */
+function toBoard(query: Record<string, string>): void {
+  void router.push({ path: '/admin/authz', query })
+}
 
 onMounted(async () => {
   const id = Number.parseInt(String(route.params.id), 10)

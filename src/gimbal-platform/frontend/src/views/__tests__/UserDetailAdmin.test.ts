@@ -1,7 +1,8 @@
 /** UserDetailAdmin — 用户管理 → 用户页(点行钻取)。
  * 契约:按路由 :id 取用户(GET /users/{id});标题 = 昵称∨用户名 +
  * 角色/状态 pill;概览 tab 默认(基础信息),访问令牌 tab 才挂
- * TokensSection(admin 定属主,按 owner 取数,惰性);用户不存在 →
+ * TokensSection(admin 定属主,按 owner 取数,惰性);「项目与授权」页签 =
+ * 用户授权画像(授权看板第 ② 块的另一入口,授权体系第 3 期);用户不存在 →
  * 空态 + 返回入口。 */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -10,7 +11,14 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import UserDetailAdmin from '@/views/UserDetailAdmin.vue'
 import * as usersApi from '@/api/users'
 import * as tokenApi from '@/api/access-tokens'
+import * as authzApi from '@/api/adminAuthz'
+import { USER_PROFILE } from '@/components/admin/__tests__/authzFixtures'
 
+vi.mock('@/api/adminAuthz', () => ({
+  getAuthzReference: vi.fn(),
+  getAuthzUserProfile: vi.fn(),
+  getAuthzProjectProfile: vi.fn(),
+}))
 vi.mock('@/api/users', () => ({
   get: vi.fn(),
 }))
@@ -109,6 +117,36 @@ describe('UserDetailAdmin — 用户页', () => {
     expect(w.text()).toContain('找不到该用户')
     expect(tokenApi.listAccessTokens).not.toHaveBeenCalled()
     expect(w.find('[data-testid="udt-back"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('「项目与授权」页签:按这个人的 id 取授权画像,不另取别的;默认不取(惰性)', async () => {
+    vi.mocked(authzApi.getAuthzUserProfile).mockResolvedValue(USER_PROFILE)
+    const w = await mountAt('/admin/users/2')
+    expect(w.find('[data-testid="udt-tab-authz"]').text()).toBe('项目与授权')
+    expect(authzApi.getAuthzUserProfile).not.toHaveBeenCalled()
+    ;(w.vm as unknown as { tab: string }).tab = 'authz'
+    await flushPromises()
+    expect(authzApi.getAuthzUserProfile).toHaveBeenCalledWith(2)
+    expect(w.find('[data-testid="authz-user-memberships"]').text()).toContain('结算平台')
+    w.unmount()
+  })
+
+  it('画像里的跳转去授权看板:项目行 → 项目画像;「查看全部」→ 变更流水', async () => {
+    vi.mocked(authzApi.getAuthzUserProfile).mockResolvedValue(USER_PROFILE)
+    const w = await mountAt('/admin/users/2')
+    ;(w.vm as unknown as { tab: string }).tab = 'authz'
+    await flushPromises()
+    await w.find('[data-testid="authz-membership-6"]').trigger('click')
+    await flushPromises()
+    expect(w.router.currentRoute.value.path).toBe('/admin/authz')
+    expect(w.router.currentRoute.value.query).toEqual({ tab: 'projects', projectId: '6' })
+    await w.router.push('/admin/users/2')
+    ;(w.vm as unknown as { tab: string }).tab = 'authz'
+    await flushPromises()
+    await w.find('[data-testid="authz-user-open-trail"]').trigger('click')
+    await flushPromises()
+    expect(w.router.currentRoute.value.query).toEqual({ tab: 'trail', category: 'authz', userId: '7' })
     w.unmount()
   })
 

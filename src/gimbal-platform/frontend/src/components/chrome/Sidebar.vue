@@ -216,6 +216,10 @@ interface SidebarGroup {
 const ActivityLineIcon: Component = (_props, { attrs }) =>
   h(SlibIcon, { name: 'activity', size: 16, ...attrs })
 
+// 授权看板同理:页头是 SlibIcon('lock'),侧栏同一颗
+const LockLineIcon: Component = (_props, { attrs }) =>
+  h(SlibIcon, { name: 'lock', size: 16, ...attrs })
+
 const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
   overview: DashboardIcon,
   scenarios: ArchiveIcon,
@@ -345,6 +349,8 @@ const groups = computed<SidebarGroup[]>(() => [
       { path: '/run', label: '跨项目执行', icon: PlayIcon },
       { path: '/service-admin', label: '服务注册', icon: LayersIcon, cap: 'ops.write' },
       { path: '/admin/users', label: '用户管理', icon: GearIcon, cap: 'users.manage' },
+      // 授权体系第 3 期:授权看板(只读),与用户管理同一能力门
+      { path: '/admin/authz', label: '授权看板', icon: LockLineIcon, cap: 'users.manage' },
     ],
   },
 ])

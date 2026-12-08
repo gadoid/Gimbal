@@ -159,24 +159,55 @@ async def dispose_private_containers(db: AsyncSession, user_id: int) -> int:
     return int(res.rowcount or 0)
 
 
-async def count_valid_admins(
-    db: AsyncSession, project_id: int, *, exclude_user_id: int | None = None,
-) -> int:
-    """项目有效管理员数(与触发器 project_member_admin_invariant 同口径:
-    role=admin ∧ 用户在场 ∧ is_active ∧ 非系统用户)。``exclude_user_id``
+def _valid_admin_conds(
+    project_id: int | None = None, exclude_user_id: int | None = None,
+) -> list:
+    """「有效项目管理员行」的口径(与触发器 project_member_admin_invariant
+    同一条):role=admin ∧ 用户在场 ∧ is_active ∧ 非系统用户。``exclude_user_id``
     = 把这个人的 admin 行视作不存在(问的是「拿掉他之后还剩几名」)。"""
     conds = [
-        ProjectMember.project_id == project_id,
         ProjectMember.role == ProjectMember.ROLE_ADMIN,
         User.is_active.is_(True),
         User.is_system.is_(False),
     ]
+    if project_id is not None:
+        conds.append(ProjectMember.project_id == project_id)
     if exclude_user_id is not None:
         conds.append(ProjectMember.user_id != exclude_user_id)
+    return conds
+
+
+async def count_valid_admins(
+    db: AsyncSession, project_id: int, *, exclude_user_id: int | None = None,
+) -> int:
+    """项目有效管理员数(口径见 :func:`_valid_admin_conds`)。"""
+    conds = _valid_admin_conds(project_id, exclude_user_id)
     return (await db.execute(
         select(func.count()).select_from(ProjectMember)
         .join(User, User.id == ProjectMember.user_id)
         .where(*conds))).scalar_one()
+
+
+async def valid_admin_ids_by_project(
+    db: AsyncSession, project_ids: list[int],
+) -> dict[int, set[int]]:
+    """多个项目各自的有效管理员(用户 id;授权看板的用户 / 项目授权画像用)。
+
+    口径同 :func:`count_valid_admins`,一条查询,不逐项目打库。给的是集合而
+    不是计数:看板要标的是「**他**是不是唯一有效的项目管理员」—— 只数个数
+    会把已停用的管理员行也标成末位(项目里恰好只剩一名有效管理员时)。
+    没有有效管理员的项目不出现在结果里(调用方按空集取)。"""
+    if not project_ids:
+        return {}
+    rows = await db.execute(
+        select(ProjectMember.project_id, ProjectMember.user_id)
+        .join(User, User.id == ProjectMember.user_id)
+        .where(ProjectMember.project_id.in_(project_ids),
+               *_valid_admin_conds()))
+    valid: dict[int, set[int]] = {}
+    for project_id, user_id in rows:
+        valid.setdefault(project_id, set()).add(user_id)
+    return valid
 
 
 async def projects_where_sole_valid_admin(

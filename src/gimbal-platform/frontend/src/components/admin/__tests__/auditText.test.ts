@@ -140,6 +140,31 @@ describe('auditActionLabel', () => {
   it('未知动作回落原键', () => {
     expect(auditActionLabel('x.unknown')).toBe('x.unknown')
   })
+
+  // 授权体系第 3 期:查看他人授权画像的留痕 —— 新的 authz 域要有中文组名
+  it('authz.profile.read 有标签与中文组名(授权看板的访问留痕)', () => {
+    expect(auditActionLabel('authz.profile.read')).toBe('查看授权画像')
+    expect(auditActionGroups(['authz.profile.read'])[0]!.label).toBe('授权')
+  })
+})
+
+describe('auditResourceText — 授权变更流水里的资源', () => {
+  // 授权体系第 3 期:此前这三类回落成英文类型名(access_token「x」/ project「y」)
+  it('访问令牌 / 项目 / 加入申请给中文名', () => {
+    expect(auditResourceText(row({
+      resourceType: 'access_token', resourceId: '7', detail: { resource_name: 'agent-sys' },
+    }))).toBe('访问令牌「agent-sys」')
+    expect(auditResourceText(row({
+      resourceType: 'project', resourceId: '4', detail: { resource_name: '结算平台' },
+    }))).toBe('项目「结算平台」')
+    expect(auditResourceText(row({
+      resourceType: 'project_promotion', resourceId: '9', detail: { resource_name: '结算场景' },
+    }))).toBe('加入申请「结算场景」')
+    // 没有名称的老记录照旧回落 type:id(现状格式不变)
+    expect(auditResourceText(row({
+      resourceType: 'project_promotion', resourceId: '9', detail: {},
+    }))).toBe('project_promotion:9')
+  })
 })
 
 describe('auditResourceText', () => {
@@ -412,6 +437,18 @@ describe('describeAuditDetail', () => {
     expect(describeAuditDetail(row({
       action: 'future.action', detail: {},
     }))).toBe('—')
+  })
+
+  // 授权体系第 3 期(行为稿 §8.4):查看他人授权画像的留痕
+  it('查看授权画像:被查看的人 + 当时的角色;角色文案走单点', () => {
+    expect(describeAuditDetail(row({
+      action: 'authz.profile.read', resourceType: 'user', resourceId: '12',
+      detail: { resource_name: '张三', username: 'zhang', role: 'admin' },
+    }))).toBe('查看「zhang」的授权画像（当时是技术运营）')
+    expect(describeAuditDetail(row({
+      action: 'authz.profile.read', resourceType: 'user', resourceId: '12',
+      detail: { resource_name: '张三', role: 'super_admin' },
+    }))).toBe('查看「张三」的授权画像（当时是超级管理员）')
   })
 })
 

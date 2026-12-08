@@ -200,6 +200,7 @@ export function buildCrumbs(route: CrumbRouteLike, names: CrumbNames): CrumbSegm
     return [HOME, { label: '服务管理', to: '/service-admin', kind: 'mid' }, { label: hit.alias, kind: 'leaf' }]
   }
   if (path === '/admin/users') return [HOME, { label: '用户管理', kind: 'leaf' }]
+  if (path === '/admin/authz') return [HOME, { label: '授权看板', kind: 'leaf' }]
   if ((hit = m('/admin/users/:id'))) {
     const id = num(hit.id)
     return [HOME, { label: '用户管理', to: '/admin/users', kind: 'mid' }, { label: (id == null ? null : names.userName(id)) ?? `用户 #${hit.id}`, kind: 'leaf' }]

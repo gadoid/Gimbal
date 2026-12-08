@@ -961,7 +961,7 @@
       ],
       "sites": [
         "app/routers/projects.py:1104",
-        "app/services/project_space.py:545"
+        "app/services/project_space.py:576"
       ],
       "statuses": [
         409
@@ -1833,6 +1833,7 @@
       "sites": [
         "app/authz/gates.py:113",
         "app/routers/adaptations.py:64",
+        "app/routers/authz_board.py:64",
         "app/routers/carry.py:118",
         "app/routers/carry.py:126",
         "app/routers/exec_configs.py:272",
@@ -1873,7 +1874,7 @@
         "app/services/project_promotion.py:55",
         "app/services/project_promotion.py:89",
         "app/services/project_promotion.py:102",
-        "app/services/project_space.py:296",
+        "app/services/project_space.py:327",
         "app/services/scenario_faces.py:47",
         "app/services/scenario_faces.py:88",
         "app/services/zone.py:127"
@@ -2310,7 +2311,7 @@
         "app/routers/projects.py:361",
         "app/routers/projects.py:697",
         "app/routers/projects.py:1050",
-        "app/services/project_space.py:359"
+        "app/services/project_space.py:390"
       ],
       "statuses": [
         409
@@ -3551,7 +3552,7 @@
         ]
       ],
       "sites": [
-        "app/services/project_space.py:556"
+        "app/services/project_space.py:587"
       ],
       "statuses": [
         422
@@ -3777,6 +3778,6 @@
     ],
     "int_codes_module": "app/routers/_codes.py",
     "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常/helper 调用位点枚举,位点增删即契约变化;无码纯 message detail 不入面",
-    "scanned_files": 215
+    "scanned_files": 219
   }
 }

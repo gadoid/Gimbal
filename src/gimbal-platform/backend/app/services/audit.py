@@ -11,9 +11,12 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from datetime import datetime
+
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..models.access_token import AccessToken
 from ..models.permission import AuditLog
 
 # 动作词表(权限方案 §6 清单;新动作在此登记,便于审计 tab 过滤)
@@ -138,7 +141,41 @@ AUDIT_ACTIONS = (
     "execution.rerun",     # 重跑(资源 = 被重跑的那条,detail.rerun_as = 新执行)
     "execution.cancel",    # JWT 取消(令牌通道照旧记 inbound.run fn=cancel)
     "adaptation.submit",   # 适配提交(应用 / 回滚早已记,提交此前没有)
+    # ── 授权体系第 3 期:授权看板只读(行为稿 §8.4「访问留痕」)。看别人的
+    # 授权画像写一条 —— 超管对超管也留痕;看自己的不记
+    "authz.profile.read",  # 查看他人的授权画像(资源 = 被查看的用户)
 )
+
+#: 授权变更类动作:改变了「谁能做什么、谁能进哪里」的写(行为稿 §6.1 那张
+#: 表里的全部)。授权看板的「授权变更流水」按它筛(行为稿 §8.3 第 ④ 块);
+#: 每一项都在 AUDIT_ACTIONS 里(tests/test_authz_3_board.py 钉着)
+AUTHZ_CHANGE_ACTIONS: tuple[str, ...] = (
+    # 人事
+    "user.create", "user.role_change", "user.delete", "user.reset_password",
+    # 访问令牌
+    "token.create", "token.renew", "token.regenerate", "token.scope.write",
+    "token.revoke", "token.invalidate",
+    # 项目令牌(全生命周期与换绑)
+    "project.token.write",
+    # 成员与加入
+    "project.member_added", "project.member_role_changed", "project.member_removed",
+    "promotion.approve", "promotion.reject", "project.join_request_rejected",
+    # 项目生命周期(加入方式在 project.settings_patched 里)
+    "project.created", "project.patched", "project.settings_patched",
+    "project.archived", "project.restored", "project.delete_started",
+    "project.deleted", "project.transferred",
+    # 公共内容越属主下架
+    "scenario.admin_unpublish", "suite.admin_unpublish",
+)
+
+#: 审计读面的动作类别(查询参数 category 的取值)
+AUDIT_CATEGORIES: dict[str, tuple[str, ...]] = {"authz": AUTHZ_CHANGE_ACTIONS}
+
+#: 导出的行数上限(审计读面不分页地取;超出即截断,响应头带 truncated)
+EXPORT_LIMIT = 10_000
+
+#: 令牌类审计行的资源类型(令牌写面的资源是令牌:既不是人,也不是项目)
+_TOKEN_RESOURCE = "access_token"
 
 # 审计与通知词表(实现评审 E.5):登记但全仓无人发射的 legacy 动作 —— 对应的
 # 表 / 面已退役,不再有新行。不从 AUDIT_ACTIONS 摘除:历史行仍可按 chip
@@ -245,17 +282,85 @@ async def record_inbound(db: AsyncSession, principal, action: str, *,
                 **(detail or {})})
 
 
+def _token_ids(**owner: int):
+    """负责人(``principal_id``)或所属项目(``project_id``)满足条件的令牌 id。
+
+    审计行的资源列是文本,这里一并转成文本 —— 令牌类审计行的资源是令牌,
+    既不是人也不是项目。"""
+    return select(cast(AccessToken.id, String)).where(*[
+        getattr(AccessToken, column) == bound for column, bound in owner.items()])
+
+
+def trail_conditions(
+    *,
+    action: str | None = None,
+    actor_id: int | None = None,
+    user_id: int | None = None,
+    project_id: int | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    category: str | None = None,
+) -> list:
+    """审计读面的筛选条件(授权看板的授权变更流水,行为稿 §8.3 第 ④ 块)。
+
+    * ``action``:动作名精确匹配;
+    * ``category``:动作类别(``AUDIT_CATEGORIES`` 的键;未登记即编码错误);
+    * ``actor_id``:操作者;
+    * ``user_id``:受影响的人 —— 资源列是这位用户;或 detail 里记着
+      ``userId``(成员增删改角色、加入申请的裁决都是这样记的);或是他
+      负责的令牌上的写(签发 / 续期 / 改范围 / 吊销 / 强制失效的资源是
+      令牌,detail 不记人);
+    * ``project_id``:项目 —— 资源列是这个项目;或 detail 里记着
+      ``project_id``(项目令牌签发、项目凭证等);或是这个项目的令牌上的写;
+    * ``since`` / ``until``:时间的下界与上界(含)。
+
+    令牌那两支按令牌行现查负责人 / 所属项目:历史行因此也筛得出,不依赖
+    写面在 detail 里记人记项目;令牌行已删的查不回(删令牌本身另有行)。
+
+    detail 的两个键按文本比:PG 的 JSON 列里数字与字符串都写成文本
+    (``jsonb_extract_path_text``,PG-only,ADR-0003 #18)。"""
+    conditions: list = []
+    if action is not None:
+        conditions.append(AuditLog.action == action)
+    if category is not None:
+        if category not in AUDIT_CATEGORIES:
+            raise KeyError(f"未登记的审计动作类别:{category!r}")
+        conditions.append(AuditLog.action.in_(AUDIT_CATEGORIES[category]))
+    if actor_id is not None:
+        conditions.append(AuditLog.actor_id == actor_id)
+    if user_id is not None:
+        uid = str(user_id)
+        conditions.append(or_(
+            and_(AuditLog.resource_type == "user", AuditLog.resource_id == uid),
+            func.jsonb_extract_path_text(AuditLog.detail, "userId") == uid,
+            and_(AuditLog.resource_type == _TOKEN_RESOURCE,
+                 AuditLog.resource_id.in_(_token_ids(principal_id=user_id)))))
+    if project_id is not None:
+        pid = str(project_id)
+        conditions.append(or_(
+            and_(AuditLog.resource_type == "project",
+                 AuditLog.resource_id == pid),
+            func.jsonb_extract_path_text(AuditLog.detail, "project_id") == pid,
+            and_(AuditLog.resource_type == _TOKEN_RESOURCE,
+                 AuditLog.resource_id.in_(_token_ids(project_id=project_id)))))
+    if since is not None:
+        conditions.append(AuditLog.created_at >= since)
+    if until is not None:
+        conditions.append(AuditLog.created_at <= until)
+    return conditions
+
+
 async def list_page(
     db: AsyncSession,
     *,
     action: str | None = None,
     page: int = 1,
     page_size: int = 50,
+    **filters,
 ) -> tuple[list[AuditLog], int]:
-    """审计查询(admin only;新→旧)。"""
-    base = select(AuditLog)
-    if action:
-        base = base.where(AuditLog.action == action)
+    """审计查询(admin only;新→旧分页)。``filters`` 见 :func:`trail_conditions`。"""
+    base = select(AuditLog).where(
+        *trail_conditions(action=action, **filters))
     total = (await db.execute(
         select(func.count()).select_from(base.subquery())
     )).scalar_one()
@@ -264,3 +369,13 @@ async def list_page(
         .offset((page - 1) * page_size).limit(page_size)
     )).scalars().all()
     return list(rows), int(total)
+
+
+async def export_rows(
+    db: AsyncSession, *, limit: int = EXPORT_LIMIT, **filters,
+) -> list[AuditLog]:
+    """导出用:筛选后的全部行,新→旧,至多 ``limit`` 条。``filters`` 见
+    :func:`trail_conditions`。"""
+    return list((await db.execute(
+        select(AuditLog).where(*trail_conditions(**filters))
+        .order_by(AuditLog.id.desc()).limit(limit))).scalars().all())

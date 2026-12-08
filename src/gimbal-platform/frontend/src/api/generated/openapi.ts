@@ -137,9 +137,11 @@ export interface AuditLogOut {
   resourceType?: unknown | null
 }
 
-// M4 Page 信封(§6.3)+ 可过滤动作词表。
+// M4 Page 信封(§6.3)+ 可过滤动作词表 + 授权变更类动作(看板的流水
+// 按「授权变更」筛时,前端据此给 chip;授权体系第 3 期)。
 export interface AuditLogPage {
   actions?: Array<unknown>
+  authzActions?: Array<unknown>
   items: Array<AuditLogOut>
   page?: number
   pageSize?: number
@@ -242,6 +244,15 @@ export interface AuthListOut {
 export interface AuthReferencesOut {
   identityRefs?: Array<IdentityRefItem>
   scenarioRefs?: ScenarioRefsOut
+}
+
+// 角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、三类项目
+// × 能力开关与行级功能开关。``vocabulary`` 是合取项缩写的人话。
+export interface AuthzReferenceOut {
+  behaviors: RefBehaviors
+  platform: RefPlatform
+  switches: RefSwitches
+  vocabulary: Record<string, unknown>
 }
 
 export interface BatchDetail {
@@ -1161,6 +1172,27 @@ export interface MemberPatchIn {
   role: "admin" | "member" | "user"
 }
 
+export interface MemberRow {
+  addedAt?: unknown | null
+  displayName?: unknown | null
+  isActive: boolean
+  role: unknown
+  soleAdmin: boolean
+  userId: number
+  username: unknown
+}
+
+// 所在的一个普通项目与在其中的角色。``soleAdmin`` = 他是这个项目唯一
+// 有效的项目管理员(停用或删除他之前要知道的事)。
+export interface Membership {
+  addedAt?: unknown | null
+  projectId: number
+  projectName: unknown
+  role: unknown
+  soleAdmin: boolean
+  status: unknown
+}
+
 export type Metric = "pass_rate" | "fail_count" | "total" | "avg_duration_ms" | "max_duration_ms"
 
 export interface NotificationListOut {
@@ -1237,6 +1269,23 @@ export interface ParamSlot {
 }
 
 export type Pause = "none" | "on_failure" | "every_step"
+
+export interface PendingJoin {
+  createdAt: unknown
+  displayName?: unknown | null
+  id: number
+  userId: number
+  username: unknown
+}
+
+export interface PendingPromotion {
+  applicantId: number
+  applicantName: unknown
+  createdAt: unknown
+  id: number
+  kind: unknown
+  sourceId: unknown
+}
 
 // 连通测速结果(服务配置管理抽屉)。
 // 
@@ -1497,6 +1546,22 @@ export interface ProjectPatchIn {
   name?: unknown | null
 }
 
+// 项目授权画像:仅普通项目,不含任何内容数据。``capabilities`` 是这类
+// 容器的能力开关;``rowFeatures`` 是逐位的行级功能开关。
+export interface ProjectProfileOut {
+  capabilities: Record<string, boolean>
+  createdAt: unknown
+  id: number
+  joinMode?: unknown | null
+  joinRequests: Array<PendingJoin>
+  members: Array<MemberRow>
+  name: unknown
+  promotions: Array<PendingPromotion>
+  rowFeatures: Array<RowFeatureState>
+  status: unknown
+  tokens: Array<ProjectTokenRow>
+}
+
 // 项目作用域创建:定义接受内嵌 definition 或顶层展开(与全局面
 // 同形);``public`` 旗标拒绝(422,不静默忽略)。
 export interface ProjectReportCreateIn {
@@ -1541,12 +1606,38 @@ export interface ProjectSettingsPatchIn {
   joinMode?: "apply" | "direct" | null
 }
 
+export interface ProjectTokenBrief {
+  createdAt: unknown
+  expiresAt: unknown
+  hint: unknown
+  id: number
+  kind: unknown
+  lastUsedAt?: unknown | null
+  name: unknown
+  projectId: number
+  projectName: unknown
+  status: unknown
+}
+
 export interface ProjectTokenCreateIn {
   callbackUrl?: unknown | null
   name: unknown
   principalId?: number | null
   scope?: ScopeIn
   ttlDays?: number
+}
+
+// 项目令牌与它的负责人(现任;待确认的接任人另给)。
+export interface ProjectTokenRow {
+  expiresAt: unknown
+  hint: unknown
+  holderId: number
+  holderName: unknown
+  id: number
+  name: unknown
+  pendingHolderId?: number | null
+  pendingHolderName?: unknown | null
+  status: unknown
 }
 
 export interface ProjectTransferIn {
@@ -1563,6 +1654,81 @@ export interface ReadIn {
 export interface RebindComboIn {
   comboId: number
   expectedRevision: number
+}
+
+export interface RefBehavior {
+  cells: Record<string, RefCell>
+  frozenIn: Array<unknown>
+  key: unknown
+  life: unknown
+  noProject: unknown
+}
+
+export interface RefBehaviors {
+  keys: Array<unknown>
+  matrices: Record<string, RefMatrix>
+  table: Array<RefBehavior>
+}
+
+// 表 A 的一项:哪几个平台角色持有它。
+export interface RefCapability {
+  name: unknown
+  roles: Array<unknown>
+}
+
+// 能力开关:三类容器各是开(True)/ 关(False)/ 不适用(None)。
+export interface RefCapabilitySwitch {
+  kinds: Record<string, boolean | null>
+  name: unknown
+}
+
+// 表 C 的一格:备选项的列表,备选项之间是「或」;每个备选项是一串
+// 合取项(「且」)。合取项是谓词缩写、``row`` 或表 A 的能力名。
+export interface RefCell {
+  alternatives: Array<Array<unknown>>
+}
+
+// 主体矩阵的一列:代进去求值的主体形态。
+export interface RefColumn {
+  id: unknown
+  owner: boolean
+  platformRole: unknown
+  role: unknown | null
+}
+
+// 某一类容器的主体矩阵:格是 yes / row / platform / no 之一。
+export interface RefMatrix {
+  cells: Record<string, Record<string, unknown>>
+  columns: Array<RefColumn>
+}
+
+export interface RefPlatform {
+  capabilities: Array<RefCapability>
+  roles: Array<RefRole>
+}
+
+export interface RefRole {
+  capabilities: Array<unknown>
+  role: unknown
+}
+
+export interface RefRowFeature {
+  feature: unknown
+  kinds: Record<string, boolean>
+  objectType: unknown
+}
+
+// 整类随模块开关的对象类型:它的每个位跟着哪一个能力开关。
+export interface RefRowType {
+  capability: unknown
+  objectType: unknown
+}
+
+export interface RefSwitches {
+  capabilities: Array<RefCapabilitySwitch>
+  kinds: Array<unknown>
+  rowFeatures: Array<RefRowFeature>
+  rowTypes: Array<RefRowType>
 }
 
 // Payload for POST /auth/refresh.
@@ -1599,6 +1765,13 @@ export interface RollbackReport {
   conflicts?: Array<RollbackConflictItem>
   restored?: Array<RestoredEntity>
   status: unknown
+}
+
+// 这个项目类型下的一个行级功能开关。
+export interface RowFeatureState {
+  enabled: boolean
+  feature: unknown
+  objectType: unknown
 }
 
 export interface RunOptions {
@@ -2187,6 +2360,18 @@ export interface TestResult {
   status_code?: number | null
 }
 
+// 令牌概要:名称、状态、提示码 —— 提示码以外没有任何标识符。
+export interface TokenBrief {
+  createdAt: unknown
+  expiresAt: unknown
+  hint: unknown
+  id: number
+  kind: unknown
+  lastUsedAt?: unknown | null
+  name: unknown
+  status: unknown
+}
+
 export interface TokenCreateIn {
   callbackUrl?: unknown | null
   kind?: unknown
@@ -2291,6 +2476,25 @@ export interface UserPatchIn {
   is_active?: boolean | null
   new_password?: unknown | null
   role?: "user" | "admin" | "super_admin" | null
+}
+
+// 用户授权画像。``privateSpaceCount`` 只给计数:私有空间的名称与内容
+// 不出现。``trail`` 是落到这个人身上的授权变更流水,最新在前。
+export interface UserProfileOut {
+  capabilities: Array<unknown>
+  createdAt: unknown
+  displayName?: unknown | null
+  id: number
+  isActive: boolean
+  memberships: Array<Membership>
+  pendingTokens: Array<ProjectTokenBrief>
+  personalTokens: Array<TokenBrief>
+  privateSpaceCount: number
+  projectTokens: Array<ProjectTokenBrief>
+  role: unknown
+  trail: Array<AuditLogOut>
+  trailTotal: number
+  username: unknown
 }
 
 // Public-facing user view. ``created_at`` is serialized to ISO 8601 string.

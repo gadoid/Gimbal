@@ -99,6 +99,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'execution.rerun': '重跑执行',
   'execution.cancel': '取消执行',
   'adaptation.submit': '提交适配',
+  // 授权体系第 3 期(行为稿 §8.4「访问留痕」):查看他人的授权画像
+  'authz.profile.read': '查看授权画像',
 }
 
 export function auditActionLabel(action: string): string {
@@ -132,6 +134,7 @@ const ACTION_DOMAIN_LABELS: Record<string, string> = {
   exec_config: '执行配置',
   credential: '凭证',
   execution: '执行',
+  authz: '授权',
 }
 
 export interface AuditActionGroup {
@@ -173,6 +176,10 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   exec_config: '执行配置',
   execution: '执行',
   integration: '集成任务',
+  // 授权变更流水里的几类资源(授权体系第 3 期):此前回落成英文类型名
+  access_token: '访问令牌',
+  project: '项目',
+  project_promotion: '加入申请',
 }
 
 // resource_name 快照上线前的老记录:各类型 detail 里可当名称用的字段
@@ -555,6 +562,9 @@ export function describeAuditDetail(row: AuditLogRow): string {
         ? `存为副本「${s(d.copy_scenario_id)}」` : '直接保存'
       return `场景「${rid}」从 ${s(d.from)} 适配到 ${s(d.to)}（${how}；${num(d.ops)} 步方案）`
     }
+    // 授权体系第 3 期:查看他人授权画像的留痕(资源 = 被查看的用户)
+    case 'authz.profile.read':
+      return `查看「${s(d.username) || auditResourceName(row) || rid}」的授权画像（当时是${roleLabel(d.role)}）`
     case 'suite.owner_fork':
     case 'suite.public_fork': {
       const from = s(d.resource_name) || `#${rid}`

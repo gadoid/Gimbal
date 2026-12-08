@@ -40,6 +40,7 @@ function makeRouter() {
       { path: '/analytics', component: { template: '<div/>' } },
       { path: '/service-admin', component: { template: '<div/>' } },
       { path: '/admin/users', component: { template: '<div/>' } },
+      { path: '/admin/authz', component: { template: '<div/>' } },
       { path: '/projects/:projectId(\\d+)/:module([a-z-]+)?', component: { template: '<div/>' } },
     ],
   })
@@ -112,10 +113,12 @@ describe('Sidebar — 项目/全局两分组', () => {
     const wrapper = await mountSidebar({ isAdmin: true })
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     // 分析组(V1.2 §1;原「观测 / 记录」)常驻:执行记录 + 集成列表可用,数据分析灰占位
-    // (字段来源分析 disabled 渲染为 span,不在 a.nav-item 之列)
+    // (字段来源分析 disabled 渲染为 span,不在 a.nav-item 之列);授权看板
+    // (授权体系第 3 期)紧随用户管理 —— 同一能力门 users.manage
     expect(hrefs).toEqual([
       '/executions', '/integrations', '/analytics',
       '/services', '/adaptations', '/run', '/service-admin', '/admin/users',
+      '/admin/authz',
     ])
     // brand(platform)已归属贯通顶栏:侧栏不再出现 brand 与回工作台入口
     expect(wrapper.find('[data-testid="sb-brand"]').exists()).toBe(false)
@@ -137,6 +140,7 @@ describe('Sidebar — 项目/全局两分组', () => {
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     expect(hrefs).not.toContain('/service-admin')
     expect(hrefs).not.toContain('/admin/users')
+    expect(hrefs).not.toContain('/admin/authz')
     expect(hrefs).not.toContain('/projects')
     wrapper.unmount()
   })

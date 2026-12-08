@@ -150,6 +150,8 @@ describe('buildCrumbs — 全局页(根 = 工作台)', () => {
     expect(labels('/service-admin')).toEqual(['工作台', '服务管理'])
     expect(labels('/service-admin/pay', { alias: 'pay' })).toEqual(['工作台', '服务管理', 'pay'])
     expect(labels('/admin/users')).toEqual(['工作台', '用户管理'])
+    // 授权看板(授权体系第 3 期):「全局」组里与用户管理并列的一页
+    expect(labels('/admin/authz')).toEqual(['工作台', '授权看板'])
     expect(labels('/admin/users/42', { id: '42' })).toEqual(['工作台', '用户管理', 'alice'])
     expect(labels('/admin/users/43', { id: '43' })).toEqual(['工作台', '用户管理', '用户 #43'])
   })

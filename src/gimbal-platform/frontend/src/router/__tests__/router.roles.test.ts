@@ -57,6 +57,8 @@ describe('router — 能力矩阵守卫(authz W8)', () => {
     expect(await nav('/admin/users')).toBe('/403?cap=users.manage&from=/admin/users')
     expect(router.currentRoute.value.query).toEqual({ cap: 'users.manage', from: '/admin/users' })
     expect(await nav('/service-admin')).toBe('/403?cap=ops.write&from=/service-admin')
+    // 授权看板(授权体系第 3 期):与用户管理同一能力门
+    expect(await nav('/admin/authz')).toBe('/403?cap=users.manage&from=/admin/authz')
     // /403 自己不能再被守卫拦下(不带 requiresCap),否则是重定向环
     expect(router.currentRoute.value.meta.requiresCap).toBeUndefined()
   })
@@ -64,6 +66,7 @@ describe('router — 能力矩阵守卫(authz W8)', () => {
   it('admin(ops.write)访问 ops 页放行、users.manage 页送到 /403', async () => {
     loginAs('admin')
     expect(await nav('/admin/users')).toBe('/403?cap=users.manage&from=/admin/users')
+    expect(await nav('/admin/authz')).toBe('/403?cap=users.manage&from=/admin/authz')
     // 服务注册(2026-11-13 身份面+地址合并页)= ops.write
     expect(await nav('/service-admin')).toBe('/service-admin')
     // 旧独立部署页已并入 → 重定向服务注册(书签兼容)
@@ -83,6 +86,7 @@ describe('router — 能力矩阵守卫(authz W8)', () => {
   it('super_admin(表 A 全能力)全通 + /profile 全员可达', async () => {
     loginAs('super_admin')
     expect(await nav('/admin/users')).toBe('/admin/users')
+    expect(await nav('/admin/authz')).toBe('/admin/authz')
     loginAs('user')
     // 子页面化:/profile 空子路径重定向到账号子页 —— 可达性断言落到重定向目标
     expect(await nav('/profile')).toBe('/profile/account')

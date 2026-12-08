@@ -105,6 +105,13 @@ export const routes = [
     redirect: (to: RouteLocationGeneric) => `/admin/users/${to.params.id}`,
   },
   {
+    // 授权看板(授权体系第 3 期):角色能力参照 / 用户与项目授权画像 /
+    // 授权变更流水。只读;与用户管理同一能力门(users.manage)
+    path: '/admin/authz',
+    component: () => import('@/views/AuthzBoard.vue'),
+    meta: { requiresAuth: true, requiresCap: 'users.manage' },
+  },
+  {
     // S7.1 IA 修正:项目管理页退役 —— Admin+ 建项目/管成员收编进
     // /projects(列表新建 + 详情成员页签)
     path: '/admin/projects',

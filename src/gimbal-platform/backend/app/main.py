@@ -23,6 +23,7 @@ from .routers import (
     admin,
     auth,
     auth_sessions,
+    authz_board,
     catalog,
     carry,
     constants,
@@ -348,8 +349,11 @@ def create_app() -> FastAPI:
     app.include_router(catalog.router, prefix="/api")
     # 活动时间线服务端合流:三源一次请求
     app.include_router(activity.router, prefix="/api")
-    # 审计日志查询(admin only)
+    # 审计日志查询(admin only;授权体系第 3 期起带流水筛选与导出)
     app.include_router(admin.router, prefix="/api")
+    # 授权看板只读(授权体系第 3 期):角色能力参照、用户 / 项目授权画像。
+    # 与用户管理同一能力门(users.manage)
+    app.include_router(authz_board.router, prefix="/api")
     # run-schemes CRUD lives on scenario-nested paths; register BEFORE
     # scenarios' /{scenario_id} catch-all.
     app.include_router(run_schemes.router, prefix="/api")

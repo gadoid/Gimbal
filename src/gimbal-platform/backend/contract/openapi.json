@@ -836,13 +836,20 @@
         "type": "object"
       },
       "AuditLogPage": {
-        "description": "M4 Page 信封(§6.3)+ 可过滤动作词表。",
+        "description": "M4 Page 信封(§6.3)+ 可过滤动作词表 + 授权变更类动作(看板的流水\n按「授权变更」筛时,前端据此给 chip;授权体系第 3 期)。",
         "properties": {
           "actions": {
             "items": {
               "type": "string"
             },
             "title": "Actions",
+            "type": "array"
+          },
+          "authzActions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Authzactions",
             "type": "array"
           },
           "items": {
@@ -1302,6 +1309,35 @@
           }
         },
         "title": "AuthReferencesOut",
+        "type": "object"
+      },
+      "AuthzReferenceOut": {
+        "description": "角色能力参照:平台三角色 × 能力面、表 C 与各容器的主体矩阵、三类项目\n× 能力开关与行级功能开关。``vocabulary`` 是合取项缩写的人话。",
+        "properties": {
+          "behaviors": {
+            "$ref": "#/components/schemas/RefBehaviors"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/RefPlatform"
+          },
+          "switches": {
+            "$ref": "#/components/schemas/RefSwitches"
+          },
+          "vocabulary": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Vocabulary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "platform",
+          "behaviors",
+          "switches",
+          "vocabulary"
+        ],
+        "title": "AuthzReferenceOut",
         "type": "object"
       },
       "BatchDetail": {
@@ -5710,6 +5746,108 @@
         "title": "MemberPatchIn",
         "type": "object"
       },
+      "MemberRow": {
+        "properties": {
+          "addedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addedat"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "isActive": {
+            "title": "Isactive",
+            "type": "boolean"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "soleAdmin": {
+            "title": "Soleadmin",
+            "type": "boolean"
+          },
+          "userId": {
+            "title": "Userid",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "username",
+          "isActive",
+          "role",
+          "soleAdmin"
+        ],
+        "title": "MemberRow",
+        "type": "object"
+      },
+      "Membership": {
+        "description": "所在的一个普通项目与在其中的角色。``soleAdmin`` = 他是这个项目唯一\n有效的项目管理员(停用或删除他之前要知道的事)。",
+        "properties": {
+          "addedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addedat"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          },
+          "projectName": {
+            "title": "Projectname",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "soleAdmin": {
+            "title": "Soleadmin",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "projectName",
+          "status",
+          "role",
+          "soleAdmin"
+        ],
+        "title": "Membership",
+        "type": "object"
+      },
       "Metric": {
         "enum": [
           "pass_rate",
@@ -6074,6 +6212,85 @@
         ],
         "title": "Pause",
         "type": "string"
+      },
+      "PendingJoin": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "userId": {
+            "title": "Userid",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "username",
+          "createdAt"
+        ],
+        "title": "PendingJoin",
+        "type": "object"
+      },
+      "PendingPromotion": {
+        "properties": {
+          "applicantId": {
+            "title": "Applicantid",
+            "type": "integer"
+          },
+          "applicantName": {
+            "title": "Applicantname",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "sourceId": {
+            "title": "Sourceid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "applicantId",
+          "applicantName",
+          "kind",
+          "sourceId",
+          "createdAt"
+        ],
+        "title": "PendingPromotion",
+        "type": "object"
       },
       "PingOut": {
         "description": "连通测速结果(服务配置管理抽屉)。\n\n``ok`` 只表示「拿到了 HTTP 响应」—— 401/404 也是可达,与拨测\n(auth_probe,验登录态)语义不同,别混用。",
@@ -7267,6 +7484,95 @@
         "title": "ProjectPatchIn",
         "type": "object"
       },
+      "ProjectProfileOut": {
+        "description": "项目授权画像:仅普通项目,不含任何内容数据。``capabilities`` 是这类\n容器的能力开关;``rowFeatures`` 是逐位的行级功能开关。",
+        "properties": {
+          "capabilities": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "joinMode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joinmode"
+          },
+          "joinRequests": {
+            "items": {
+              "$ref": "#/components/schemas/PendingJoin"
+            },
+            "title": "Joinrequests",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/MemberRow"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/PendingPromotion"
+            },
+            "title": "Promotions",
+            "type": "array"
+          },
+          "rowFeatures": {
+            "items": {
+              "$ref": "#/components/schemas/RowFeatureState"
+            },
+            "title": "Rowfeatures",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectTokenRow"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "createdAt",
+          "capabilities",
+          "rowFeatures",
+          "members",
+          "joinRequests",
+          "promotions",
+          "tokens"
+        ],
+        "title": "ProjectProfileOut",
+        "type": "object"
+      },
       "ProjectReportCreateIn": {
         "description": "项目作用域创建:定义接受内嵌 definition 或顶层展开(与全局面\n同形);``public`` 旗标拒绝(422,不静默忽略)。",
         "properties": {
@@ -7496,6 +7802,73 @@
         "title": "ProjectSettingsPatchIn",
         "type": "object"
       },
+      "ProjectTokenBrief": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastusedat"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "integer"
+          },
+          "projectName": {
+            "title": "Projectname",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "hint",
+          "expiresAt",
+          "createdAt",
+          "projectId",
+          "projectName"
+        ],
+        "title": "ProjectTokenBrief",
+        "type": "object"
+      },
       "ProjectTokenCreateIn": {
         "properties": {
           "callbackUrl": {
@@ -7543,6 +7916,73 @@
           "name"
         ],
         "title": "ProjectTokenCreateIn",
+        "type": "object"
+      },
+      "ProjectTokenRow": {
+        "description": "项目令牌与它的负责人(现任;待确认的接任人另给)。",
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "holderId": {
+            "title": "Holderid",
+            "type": "integer"
+          },
+          "holderName": {
+            "title": "Holdername",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pendingHolderId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pendingholderid"
+          },
+          "pendingHolderName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pendingholdername"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "hint",
+          "expiresAt",
+          "holderId",
+          "holderName"
+        ],
+        "title": "ProjectTokenRow",
         "type": "object"
       },
       "ProjectTransferIn": {
@@ -7599,6 +8039,342 @@
           "expectedRevision"
         ],
         "title": "RebindComboIn",
+        "type": "object"
+      },
+      "RefBehavior": {
+        "properties": {
+          "cells": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RefCell"
+            },
+            "title": "Cells",
+            "type": "object"
+          },
+          "frozenIn": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Frozenin",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "life": {
+            "title": "Life",
+            "type": "string"
+          },
+          "noProject": {
+            "title": "Noproject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "life",
+          "frozenIn",
+          "noProject",
+          "cells"
+        ],
+        "title": "RefBehavior",
+        "type": "object"
+      },
+      "RefBehaviors": {
+        "properties": {
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "matrices": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RefMatrix"
+            },
+            "title": "Matrices",
+            "type": "object"
+          },
+          "table": {
+            "items": {
+              "$ref": "#/components/schemas/RefBehavior"
+            },
+            "title": "Table",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys",
+          "table",
+          "matrices"
+        ],
+        "title": "RefBehaviors",
+        "type": "object"
+      },
+      "RefCapability": {
+        "description": "表 A 的一项:哪几个平台角色持有它。",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "roles"
+        ],
+        "title": "RefCapability",
+        "type": "object"
+      },
+      "RefCapabilitySwitch": {
+        "description": "能力开关:三类容器各是开(True)/ 关(False)/ 不适用(None)。",
+        "properties": {
+          "kinds": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Kinds",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kinds"
+        ],
+        "title": "RefCapabilitySwitch",
+        "type": "object"
+      },
+      "RefCell": {
+        "description": "表 C 的一格:备选项的列表,备选项之间是「或」;每个备选项是一串\n合取项(「且」)。合取项是谓词缩写、``row`` 或表 A 的能力名。",
+        "properties": {
+          "alternatives": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          }
+        },
+        "required": [
+          "alternatives"
+        ],
+        "title": "RefCell",
+        "type": "object"
+      },
+      "RefColumn": {
+        "description": "主体矩阵的一列:代进去求值的主体形态。",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "boolean"
+          },
+          "platformRole": {
+            "title": "Platformrole",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "owner",
+          "platformRole"
+        ],
+        "title": "RefColumn",
+        "type": "object"
+      },
+      "RefMatrix": {
+        "description": "某一类容器的主体矩阵:格是 yes / row / platform / no 之一。",
+        "properties": {
+          "cells": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Cells",
+            "type": "object"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/RefColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "cells"
+        ],
+        "title": "RefMatrix",
+        "type": "object"
+      },
+      "RefPlatform": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/RefCapability"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RefRole"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles",
+          "capabilities"
+        ],
+        "title": "RefPlatform",
+        "type": "object"
+      },
+      "RefRole": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "capabilities"
+        ],
+        "title": "RefRole",
+        "type": "object"
+      },
+      "RefRowFeature": {
+        "properties": {
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "kinds": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Kinds",
+            "type": "object"
+          },
+          "objectType": {
+            "title": "Objecttype",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objectType",
+          "feature",
+          "kinds"
+        ],
+        "title": "RefRowFeature",
+        "type": "object"
+      },
+      "RefRowType": {
+        "description": "整类随模块开关的对象类型:它的每个位跟着哪一个能力开关。",
+        "properties": {
+          "capability": {
+            "title": "Capability",
+            "type": "string"
+          },
+          "objectType": {
+            "title": "Objecttype",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objectType",
+          "capability"
+        ],
+        "title": "RefRowType",
+        "type": "object"
+      },
+      "RefSwitches": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/RefCapabilitySwitch"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "rowFeatures": {
+            "items": {
+              "$ref": "#/components/schemas/RefRowFeature"
+            },
+            "title": "Rowfeatures",
+            "type": "array"
+          },
+          "rowTypes": {
+            "items": {
+              "$ref": "#/components/schemas/RefRowType"
+            },
+            "title": "Rowtypes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kinds",
+          "capabilities",
+          "rowFeatures",
+          "rowTypes"
+        ],
+        "title": "RefSwitches",
         "type": "object"
       },
       "RefreshIn": {
@@ -7740,6 +8516,30 @@
           "status"
         ],
         "title": "RollbackReport",
+        "type": "object"
+      },
+      "RowFeatureState": {
+        "description": "这个项目类型下的一个行级功能开关。",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "objectType": {
+            "title": "Objecttype",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objectType",
+          "feature",
+          "enabled"
+        ],
+        "title": "RowFeatureState",
         "type": "object"
       },
       "RunOptions": {
@@ -10706,6 +11506,64 @@
         "title": "TestResult",
         "type": "object"
       },
+      "TokenBrief": {
+        "description": "令牌概要:名称、状态、提示码 —— 提示码以外没有任何标识符。",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastusedat"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "hint",
+          "expiresAt",
+          "createdAt"
+        ],
+        "title": "TokenBrief",
+        "type": "object"
+      },
       "TokenCreateIn": {
         "properties": {
           "callbackUrl": {
@@ -11168,6 +12026,110 @@
           }
         },
         "title": "UserPatchIn",
+        "type": "object"
+      },
+      "UserProfileOut": {
+        "description": "用户授权画像。``privateSpaceCount`` 只给计数:私有空间的名称与内容\n不出现。``trail`` 是落到这个人身上的授权变更流水,最新在前。",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "displayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayname"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "isActive": {
+            "title": "Isactive",
+            "type": "boolean"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "pendingTokens": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectTokenBrief"
+            },
+            "title": "Pendingtokens",
+            "type": "array"
+          },
+          "personalTokens": {
+            "items": {
+              "$ref": "#/components/schemas/TokenBrief"
+            },
+            "title": "Personaltokens",
+            "type": "array"
+          },
+          "privateSpaceCount": {
+            "title": "Privatespacecount",
+            "type": "integer"
+          },
+          "projectTokens": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectTokenBrief"
+            },
+            "title": "Projecttokens",
+            "type": "array"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "trail": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogOut"
+            },
+            "title": "Trail",
+            "type": "array"
+          },
+          "trailTotal": {
+            "title": "Trailtotal",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "role",
+          "isActive",
+          "createdAt",
+          "capabilities",
+          "memberships",
+          "privateSpaceCount",
+          "personalTokens",
+          "projectTokens",
+          "pendingTokens",
+          "trailTotal",
+          "trail"
+        ],
+        "title": "UserProfileOut",
         "type": "object"
       },
       "UserPublic": {
@@ -12999,7 +13961,7 @@
     },
     "/api/admin/audit-logs": {
       "get": {
-        "description": "特权写审计(权限方案 §6):新→旧分页;``action`` 精确过滤;\n``actions`` 带回词表供前端过滤 chip。",
+        "description": "特权写审计(权限方案 §6):新→旧分页。``action`` 精确过滤;``category``\n按动作类别筛(``authz`` = 授权变更类动作,即授权变更流水);``actor_id``\n操作者;``user_id`` 受影响的人;``project_id`` 项目;``since`` / ``until``\n时间段。``actions`` 带回词表供前端过滤 chip,``authzActions`` 是授权变更\n类动作(行为稿 §8.3 第 ④ 块)。",
         "operationId": "list_audit_logs_api_admin_audit_logs_get",
         "parameters": [
           {
@@ -13017,6 +13979,108 @@
                 }
               ],
               "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "authz",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
             }
           },
           {
@@ -13073,6 +14137,285 @@
         "summary": "List Audit Logs",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/audit-logs/export": {
+      "get": {
+        "description": "导出筛选后的审计行(CSV,UTF-8 带 BOM,Excel 可直接打开;至多\n``audit_svc.EXPORT_LIMIT`` 条,截断时响应头 ``X-Audit-Truncated: 1``)。\n筛选参数与分页读面相同。detail 是原始 JSON;可读文案在界面上。",
+        "operationId": "export_audit_logs_api_admin_audit_logs_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "authz",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Export Audit Logs",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/authz/projects/{project_id}": {
+      "get": {
+        "description": "一个普通项目的授权现状:成员与角色(标出末位管理员)、待审批的申请、\n项目令牌与负责人、这类容器的能力开关与行级功能开关(行为稿 §8.3 第\n③ 块)。不含任何内容数据。",
+        "operationId": "project_profile_api_admin_authz_projects__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Project Profile",
+        "tags": [
+          "admin-authz"
+        ]
+      }
+    },
+    "/api/admin/authz/reference": {
+      "get": {
+        "description": "表 A、表 C、能力开关与行级功能开关的求值结果(行为稿 §8.3 第 ① 块)。\n纯求值,不查库:界面不可能与代码漂移。",
+        "operationId": "authz_reference_api_admin_authz_reference_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthzReferenceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Authz Reference",
+        "tags": [
+          "admin-authz"
+        ]
+      }
+    },
+    "/api/admin/authz/users/{user_id}": {
+      "get": {
+        "description": "一个人在平台上的授权:平台角色与能力、所在普通项目与角色(标出他是\n不是唯一有效的项目管理员)、私有空间**计数**、令牌概要、落到他身上的\n授权变更流水(行为稿 §8.3 第 ② 块)。",
+        "operationId": "user_profile_api_admin_authz_users__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "User Profile",
+        "tags": [
+          "admin-authz"
         ]
       }
     },
