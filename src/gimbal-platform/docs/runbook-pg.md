@@ -98,6 +98,30 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-08 14:4x — 拉取 `55260e49` 重新部署(无迁移,重启后端 + 换包;2d/2e/第 3 期上线)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「先完成当前实现的推送和平台侧的重新
+  部署」;工作树 `55260e49` = 推送后的远端头,自上一轮部署的 `d82ebda4` 起,覆盖授权体系
+  切片 2d(平台用户行能力位、表 D 的平台角色规则,`0bdb4173`)、2e(审计前值、敏感写补
+  审计、成员变更通知当事人,`c010fb9f`)与第 3 期(授权看板只读,`764d6bc2`),连同两笔
+  文档与上轮部署记录合计 8 个提交。**推送在先**:出站补丁密钥核对(4 个 `.env` 56 个
+  取值,出站补丁 13078 行,命中 318 处全部是 <6 字符的短值巧合,≥6 字符 0 处)后快进
+  `d82ebda4..55260e49`。**无新迁移**:范围内没有 alembic 版本文件,live `alembic
+  current` = `0081_project_join (head)`,按手册备份挂在迁移步上,本轮不动库、无 dump)。
+  后端:`systemctl restart gimbal-platform`,启动日志 `Application startup complete`
+  无告警;`/api/health` 200;未登录探活三个新端点 `GET /api/admin/authz/reference` /
+  `GET /api/admin/authz/users/7` / `GET /api/admin/authz/projects/1` 401 在位;live
+  `/openapi.json` 247 路径与契约快照逐项相等(243→247,无多、无少)。前端拉取侧门槛
+  vue-tsc 0 / eslint 0 / vitest 228 个文件 2255 passed + 1 skipped(node v22.23.3,
+  `--maxWorkers=2`)→ vite build → 换包,入口 `index-C2wloO3n.js`;:8188 入口 HTML 与
+  dist 逐字节一致、**全部 351 个文件** sha256 与构建产物相同(上轮 343)、`/login` 200、
+  `/admin/authz` 回落 SPA 壳、新入口资产经 :8188 200、`GET /api/admin/authz/reference`
+  经 :8188 401;旧包留 `dist.bak-20261208-1443`(换包前核对过备份与线上包 343 文件
+  逐字节一致 = 本日 09:1x 轮 `index-D3ijZh3R.js`)。前后端同一次上(2d 的用户面板读
+  平台角色行能力位、第 3 期新前端读 `/api/admin/authz/*` 新端点,对旧后端都会错)。
+  **Plate 未动**:`/plate/healthz` 经 :8188 200。回滚:后端回到上一轮代码重启即可
+  (无 schema 变化);前端恢复 `dist.bak-20261208-1443`。**浏览器实测仍未做**(台账
+  §3.82「需要你知道的」①–⑦ 是部署后的手工核对步骤,等账号)。
+
 - **2026-12-08 09:1x — 拉取 `d82ebda4` 重新部署(无迁移,重启后端 + 换包;2a/2b/2c 上线)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉最新实现重新部署」;工作树
   `d82ebda4`,自上一轮部署的 `1dbb0593` 前端包 / `0b20020d` 后端起,覆盖授权体系
