@@ -21,6 +21,7 @@ carryOverrides(业务参数值内联,null=显式注入 JSON null,与 carry_store
 from __future__ import annotations
 
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -338,6 +339,39 @@ async def _clear_default(db: AsyncSession,
         ).values(is_default=False))
 
 
+async def _default_id(db: AsyncSession, principal_id: int | None,
+                      project_id: int | None) -> int | None:
+    """同侧现任默认配置的 id(设默认时被换掉的那一个);没有 → None。口径同
+    :func:`_clear_default` 的清位条件。"""
+    stmt = select(ExecConfig.id).where(ExecConfig.is_default.is_(True))
+    if principal_id is not None:
+        stmt = stmt.where(ExecConfig.principal_id == principal_id)
+    else:
+        stmt = stmt.where(ExecConfig.project_id == project_id)
+    return (await db.execute(stmt)).scalars().first()
+
+
+async def _audit_write(db: AsyncSession, user, op: str, row, *,
+                       extra: dict | None = None) -> None:
+    """执行配置写面审计(授权体系切片 2e):五个写面此前零审计。配置是执行的
+    身份与地址出处(bindings、carryOverrides),谁在什么时候建过、改过、换过
+    默认、删过,出事时要查得到。
+
+    只记坐标与改动面,**载荷不落** —— carryOverrides 的值是业务参数,可能
+    内联敏感值(§4「零凭证值」说的是不存凭证,不等于值都不敏感)。``row`` 要
+    有 ``id`` / ``name`` / ``principal_id`` / ``project_id``;删除后行已不在,
+    调用方传删前取的快照。个人面与项目面都记。"""
+    from ..services import audit as audit_svc
+
+    await audit_svc.record(
+        db, actor_id=user.id, actor_name=user.display_name or user.username,
+        action="exec_config.write", resource_type="exec_config",
+        resource_id=str(row.id), resource_name=row.name,
+        detail={"op": op,
+                "scope": "user" if row.principal_id is not None else "project",
+                "project_id": row.project_id, **(extra or {})})
+
+
 @router.get("", response_model=list[ExecConfigView])
 async def list_exec_configs(
     user: CurrentUser, db: DbSession, request: Request,
@@ -405,6 +439,7 @@ async def create_exec_config_core(
         await db.rollback()
         raise _integrity_conflict(e, body.name) from e
     await db.refresh(row)
+    await _audit_write(db, user, "create", row)
     return await _view_for(db, user, row)
 
 
@@ -455,6 +490,8 @@ async def patch_exec_config_core(
     row = await _access_write(db, config_id, user,
                                allow_project=allow_project)
     _name_before = row.name
+    # 审计前值(授权体系切片 2e):改之前的名称与版本
+    _revision_before = int(row.revision or 0)
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
         from ..services.service_aliases import BindingAliasInvalid, validate_slot_overrides
@@ -498,6 +535,13 @@ async def patch_exec_config_core(
                     "revision": e.current_revision}) from e
     except IntegrityError as e:
         raise _name_conflict(body.name or _name_before) from e
+    # 真写成了才留痕:碰到的内容面 + 名称与版本的前值(无内容变化的空写
+    # 上面已经返回,不记)
+    await _audit_write(db, user, "update", row, extra={
+        "name_from": _name_before, "revision_from": _revision_before,
+        "revision": int(row.revision or 0),
+        "changed": [f for f in ("name", "systems", "description", "tags")
+                    if getattr(body, f) is not None]})
     return await _view_for(db, user, row)
 
 
@@ -520,6 +564,8 @@ async def set_default_exec_config_core(
     → 409)。``allow_project`` 仅项目路由薄委托传 True。"""
     row = await _access_write(db, config_id, user,
                                allow_project=allow_project)
+    default_from = await _default_id(              # 审计前值:原默认配置
+        db, row.principal_id, row.project_id)
     await _clear_default(db, row.principal_id, row.project_id)
     row.is_default = True
     try:
@@ -531,6 +577,8 @@ async def set_default_exec_config_core(
             detail={"code": "exec_config_default_conflict",
                     "message": "并发切换默认执行配置冲突,请重试"}) from e
     await db.refresh(row)
+    await _audit_write(db, user, "set_default", row,
+                       extra={"default_from": default_from})
     return await _view_for(db, user, row)
 
 
@@ -572,6 +620,8 @@ async def copy_exec_config_core(
         await db.rollback()
         raise _integrity_conflict(e, body.name) from e
     await db.refresh(row)
+    await _audit_write(db, user, "copy", row,
+                       extra={"source_id": src.id, "source_name": src.name})
     return await _view_for(db, user, row)
 
 
@@ -599,8 +649,13 @@ async def delete_exec_config_core(
             detail={"code": "exec_config_in_use",
                     "message": "该执行配置已被集成订阅绑定:请先在订阅里"
                                "重绑其他配置或退订,再删除本行"})
+    # 审计要的坐标删前取快照:删后提交,行已不在。删成了才留痕
+    snapshot = SimpleNamespace(id=row.id, name=row.name,
+                               principal_id=row.principal_id,
+                               project_id=row.project_id)
     await db.delete(row)
     await db.commit()
+    await _audit_write(db, user, "delete", snapshot)
 
 
 @router.get("/{config_id}/drift")

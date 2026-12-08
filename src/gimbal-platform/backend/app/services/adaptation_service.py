@@ -1794,6 +1794,23 @@ def _expand_ops_to_similar(payload: dict, ops: list) -> tuple[list, int]:
     return expanded, applied
 
 
+async def _audit_submit(db: AsyncSession, *, user, scenario_id: str,
+                        detail: dict) -> None:
+    """适配提交留痕(授权体系切片 2e):应用 / 回滚早已记审计,提交 —— 直接
+    改写场景的那一步 —— 此前只落个人时间线。记修订线与方案规模;op 内容
+    不进审计行,快照在 adaptation_snapshots,按 ``batch_id`` 可查。"""
+    if getattr(user, "id", None) is None:
+        return
+    from . import audit as audit_svc
+
+    await audit_svc.record(
+        db, actor_id=user.id,
+        actor_name=(getattr(user, "display_name", None)
+                    or getattr(user, "username", None) or ""),
+        action="adaptation.submit", resource_type="scenario",
+        resource_id=scenario_id, detail=detail)
+
+
 async def submit_adaptation(
     db: AsyncSession, *, scenario_id: str, ops: list,
     target_revision: str, save_mode: str,
@@ -1886,6 +1903,11 @@ async def submit_adaptation(
             before_json={"source": scenario_id,
                          "target_revision": target_revision}))
         await db.commit()
+        await _audit_submit(db, user=user, scenario_id=scenario_id, detail={
+            "save_mode": "copy", "system": sys_, "from": from_ref,
+            "to": target_revision, "ops": len(effective_ops),
+            "batch_id": batch_id, "kind": kind,
+            "copy_scenario_id": result["new_scenario_id"]})
         await activity_svc.record(
             db, actor_id=getattr(user, "id", None),
             kind="scenario.version_change",
@@ -1922,6 +1944,11 @@ async def submit_adaptation(
         operator_name=operator_name, closed_at=_utcnow()))
     await endpoint_ref_index.sync_scenario(db, scenario_id, row.payload)
     await db.commit()
+    await _audit_submit(db, user=user, scenario_id=scenario_id, detail={
+        "save_mode": "direct", "system": sys_, "from": from_ref,
+        "to": target_revision, "ops": len(effective_ops),
+        "batch_id": batch_id, "kind": kind,
+        **({"structure_ops": True} if structure_kinds else {})})
     await scenario_store.post_save_chain(db, row)
 
     await activity_svc.record(

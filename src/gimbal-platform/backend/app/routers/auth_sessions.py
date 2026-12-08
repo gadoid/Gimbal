@@ -484,4 +484,9 @@ async def test_auth(
 
     ok, status_code, message = await auth_probe.probe(
         login_url, a.username, password)
+    # 拨测是明文出口(授权体系切片 2e):每次留痕,记坐标与结果,不记口令
+    from ..services import audit as audit_svc
+    await audit_svc.record_credential_probe(
+        session, actor=user, account=a, ok=ok, status_code=status_code,
+        pool="personal")
     return TestResult(ok=ok, status_code=status_code, message=message)

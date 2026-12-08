@@ -246,6 +246,165 @@ describe('describeAuditDetail', () => {
     }))).toBe('下架公共套件「回归套件」')
   })
 
+  // 授权体系切片 2e:审计前值(方案 §6.2)。detail 的形状照后端落库的来;
+  // 切片之前的老记录没有 *_from,只说改成了什么,不编造前值
+  it('前值:项目改名与简介、默认环境、成员改角色', () => {
+    expect(describeAuditDetail(row({
+      action: 'project.patched', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', name: '结算平台', name_from: '结算',
+                description: '新简介', description_from: '' },
+    }))).toBe('修改项目「结算平台」：名称「结算」→「结算平台」；简介改为「新简介」')
+    expect(describeAuditDetail(row({
+      action: 'project.patched', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台' },
+    }))).toBe('修改项目「结算平台」')
+    expect(describeAuditDetail(row({
+      action: 'project.settings_patched', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', defaultEnvironmentId: 3, defaultEnvironmentId_from: 2 },
+    }))).toBe('默认环境 #2 → #3')
+    expect(describeAuditDetail(row({
+      action: 'project.settings_patched', resourceType: 'project', resourceId: '4',
+      detail: { defaultEnvironmentId: null, defaultEnvironmentId_from: 3 },
+    }))).toBe('默认环境 #3 → （未设）')
+    expect(describeAuditDetail(row({
+      action: 'project.settings_patched', resourceType: 'project', resourceId: '4',
+      detail: { joinMode: 'direct' },
+    }))).toBe('加入方式 可直接加入')
+    expect(describeAuditDetail(row({
+      action: 'project.member_role_changed', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', userId: 7, role: 'user', role_from: 'member' },
+    }))).toBe('把用户 #7 的项目角色 开发者 → 只读成员')
+    expect(describeAuditDetail(row({
+      action: 'project.member_role_changed', resourceType: 'project', resourceId: '4',
+      detail: { userId: 7, role: 'user' },
+    }))).toBe('把用户 #7 的项目角色 改为 只读成员')
+  })
+
+  it('成员添加 / 移除的来源;账户组合更新的前值', () => {
+    expect(describeAuditDetail(row({
+      action: 'project.member_added', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', userId: 7, role: 'admin', via: 'join_request' },
+    }))).toBe('把用户 #7 添加为项目管理员（经加入申请批准）')
+    expect(describeAuditDetail(row({
+      action: 'project.member_removed', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', userId: 7, via: 'leave' },
+    }))).toBe('移除用户 #7（本人自助退出）')
+    const entry = { service: 'fin-service', alias: 'qa' }
+    expect(describeAuditDetail(row({
+      action: 'account_combo.update', resourceType: 'account_combo', resourceId: '1',
+      detail: { resource_name: 'c2', project_id: 2, name: 'c2', name_from: 'c1',
+                description: 'd2', description_from: 'd1', entries: [entry],
+                entries_from: [], revision: 2, revision_from: 1 },
+    }))).toBe('修改账户组合「c2」：名称「c1」→「c2」；说明「d2」；条目 0 条 → 1 条；版本 1 → 2')
+    expect(describeAuditDetail(row({
+      action: 'account_combo.update', resourceType: 'account_combo', resourceId: '1',
+      detail: { resource_name: 'c2', project_id: 2, entries: [entry, entry],
+                entries_from: [entry], revision: 3, revision_from: 2 },
+    }))).toBe('修改账户组合「c2」：条目 1 条 → 2 条；版本 2 → 3')
+    expect(describeAuditDetail(row({
+      action: 'account_combo.update', resourceType: 'account_combo', resourceId: '1',
+      detail: { resource_name: 'c2', project_id: 2, entries: [{ ...entry, alias: 'uat' }],
+                entries_from: [entry], revision: 3, revision_from: 2 },
+    }))).toBe('修改账户组合「c2」：条目 已替换(1 条)；版本 2 → 3')
+  })
+
+  it('项目凭证:口令与账户字段只说「改了」,不回显;换默认带原默认凭证', () => {
+    expect(describeAuditDetail(row({
+      action: 'project.credential.write', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', op: 'update', credentialId: 2,
+                system: 'crm', username: 'cb',
+                changed: ['account_fields', 'password', 'system'],
+                before: { system: 'fin' }, after: { system: 'crm' } },
+    }))).toBe('修改项目凭证「cb」：改账户字段；改密码；系统 fin → crm')   // 跟 changed 的顺序
+    expect(describeAuditDetail(row({
+      action: 'project.credential.write', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', op: 'default', credentialId: 2,
+                system: 'crm', username: 'cb', default_from: 1 },
+    }))).toBe('把项目凭证「cb」设为默认（原默认凭证 #1）')
+    expect(describeAuditDetail(row({
+      action: 'project.credential.write', resourceType: 'project', resourceId: '4',
+      detail: { resource_name: '结算平台', op: 'create', credentialId: 2,
+                system: 'crm', username: 'cb' },
+    }))).toBe('新建项目凭证「cb」（crm）')
+  })
+
+  it('令牌改集成模板:列出改之前的值;老记录没有 before 时文案不变', () => {
+    expect(describeAuditDetail(row({
+      action: 'inbound.task.write', resourceType: 'access_token', resourceId: '7',
+      detail: { fn: 'patch', task: 5, name: '日结v2', token_name: 'agent-sys',
+                identity_mode: 'personal',
+                changed: ['name', 'triggerCron'],
+                before: { name: '日结', triggerCron: '*/5 * * * *' } },
+    }))).toBe('经令牌「agent-sys」修改集成任务「日结v2」（个人模式）；改前：名称 日结、触发周期 */5 * * * *')
+    expect(describeAuditDetail(row({
+      action: 'inbound.task.write', resourceType: 'access_token', resourceId: '7',
+      detail: { fn: 'patch', task: 5, name: '日结', token_name: 'agent-sys',
+                identity_mode: 'personal' },
+    }))).toBe('经令牌「agent-sys」修改集成任务「日结」（个人模式）')
+  })
+
+  // 敏感写补审计(方案 §6.3)
+  it('执行配置五个写面;个人面与项目面分得清', () => {
+    const base = { action: 'exec_config.write', resourceType: 'exec_config' }
+    expect(describeAuditDetail(row({ ...base, resourceId: '9',
+      detail: { resource_name: 'proj', op: 'create', scope: 'project', project_id: 3 },
+    }))).toBe('新建项目 #3 执行配置「proj」')
+    expect(describeAuditDetail(row({ ...base, resourceId: '9',
+      detail: { resource_name: 'renamed', op: 'update', scope: 'user', project_id: null,
+                name_from: 'mine', revision_from: 0, revision: 1,
+                changed: ['name', 'description'] },
+    }))).toBe('修改个人 执行配置「renamed」：名称「mine」→「renamed」；版本 0 → 1（名称、说明）')
+    expect(describeAuditDetail(row({ ...base, resourceId: '9',
+      detail: { resource_name: 'x', op: 'set_default', scope: 'user', project_id: null,
+                default_from: 4 },
+    }))).toBe('把个人 执行配置「x」设为默认（原默认配置 #4）')
+    expect(describeAuditDetail(row({ ...base, resourceId: '10',
+      detail: { resource_name: 'copy', op: 'copy', scope: 'user', project_id: null,
+                source_id: 9, source_name: 'renamed' },
+    }))).toBe('复制个人 执行配置「copy」（源「renamed」）')
+    expect(describeAuditDetail(row({ ...base, resourceId: '10',
+      detail: { resource_name: 'copy', op: 'delete', scope: 'user', project_id: null },
+    }))).toBe('删除个人 执行配置「copy」')
+  })
+
+  it('凭证拨测、执行删除 / 重跑 / 取消、适配提交', () => {
+    expect(describeAuditDetail(row({
+      action: 'credential.probe', resourceType: 'auth_account', resourceId: '5',
+      detail: { resource_name: 'qu', pool: 'project', system: 'fin', env_id: 2,
+                project_id: 3, ok: true, status_code: 200 },
+    }))).toBe('拨测项目 #3 凭证「qu」（fin × 环境#2）：成功（200）')
+    expect(describeAuditDetail(row({
+      action: 'credential.probe', resourceType: 'auth_account', resourceId: '5',
+      detail: { resource_name: 'qu', pool: 'personal', system: 'fin', env_id: 2,
+                project_id: null, ok: false, status_code: null },
+    }))).toBe('拨测个人池 凭证「qu」（fin × 环境#2）：失败')
+    expect(describeAuditDetail(row({
+      action: 'execution.delete', resourceType: 'execution', resourceId: '9',
+      detail: { execution: 9, scenario_id: 'sc-1', source_type: 'scenario',
+                status: 'canceled' },
+    }))).toBe('删除执行 #9（场景「sc-1」；状态 canceled）')
+    expect(describeAuditDetail(row({
+      action: 'execution.rerun', resourceType: 'execution', resourceId: '9',
+      detail: { execution: 9, scenario_id: null, source_type: 'ad_hoc',
+                rerun_as: 12 },
+    }))).toBe('从执行 #9 重跑出执行 #12（临时调用）')
+    expect(describeAuditDetail(row({
+      action: 'execution.cancel', resourceType: 'execution', resourceId: '9',
+      detail: { execution: 9, scenario_id: 'sc-1', source_type: 'scenario',
+                status_at_cancel: 'running' },
+    }))).toBe('取消执行 #9（场景「sc-1」；取消时 running）')
+    expect(describeAuditDetail(row({
+      action: 'adaptation.submit', resourceType: 'scenario', resourceId: 'sc-1',
+      detail: { save_mode: 'direct', system: 'fin', from: '1.0#1', to: '1.0#2',
+                ops: 2, kind: 'correction', batch_id: 'bt-1' },
+    }))).toBe('场景「sc-1」从 1.0#1 适配到 1.0#2（直接保存；2 步方案）')
+    expect(describeAuditDetail(row({
+      action: 'adaptation.submit', resourceType: 'scenario', resourceId: 'sc-1',
+      detail: { save_mode: 'copy', system: 'fin', from: '1.0#1', to: '1.0#2',
+                ops: 0, kind: 'cross_line', batch_id: 'bt-2', copy_scenario_id: 'sc-2' },
+    }))).toBe('场景「sc-1」从 1.0#1 适配到 1.0#2（存为副本「sc-2」；0 步方案）')
+  })
+
   it('认不出的动作回落 k=v 紧凑串(resource_name 不重复出镜)', () => {
     expect(describeAuditDetail(row({
       action: 'future.action', detail: { resource_name: 'X', n: 3 },

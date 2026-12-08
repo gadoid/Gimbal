@@ -73,6 +73,11 @@ export type SwitchableType =
   | 'project_join.approved'
   | 'project_join.rejected'
   | 'project_join.joined'
+  // 授权体系切片 2e(D10):项目管理员添加成员、改成员角色、移除成员时通知
+  // 当事人(授权相关,常开);自助退出与本人直接加入不发
+  | 'project_member.added'
+  | 'project_member.role_changed'
+  | 'project_member.removed'
 
 /** 授权类通知不可被本人关闭(议题 16):个人设置里只以「常开」提示展示,
  *  不出开关。真源 = 后端 services/notifications.py NOTIFICATION_ALWAYS_ON,
@@ -86,6 +91,9 @@ export const ALWAYS_ON_TYPES: readonly SwitchableType[] = [
   'project_join.approved',
   'project_join.rejected',
   'project_join.joined',
+  'project_member.added',
+  'project_member.role_changed',
+  'project_member.removed',
   'account',
   'project',
 ]
@@ -114,6 +122,9 @@ const ALL_TYPES: readonly SwitchableType[] = [
   'project_join.approved',
   'project_join.rejected',
   'project_join.joined',
+  'project_member.added',
+  'project_member.role_changed',
+  'project_member.removed',
 ]
 
 /** 本人可关闭的类型 = 后端创建期词表 − 授权类(个人设置的通知开关逐项
@@ -145,6 +156,10 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   'project_join.approved': '加入项目申请已批准',
   'project_join.rejected': '加入项目申请被驳回',
   'project_join.joined': '有成员加入项目',
+  // 切片 2e:成员变更通知当事人(与管理员手动增删成员是同一回事的两端)
+  'project_member.added': '被添加为项目成员',
+  'project_member.role_changed': '项目角色变更',
+  'project_member.removed': '被移出项目',
   'carry.shadowed': '公共层 carry 变更',
   project_token: '项目令牌',
   account: '密码被重置',

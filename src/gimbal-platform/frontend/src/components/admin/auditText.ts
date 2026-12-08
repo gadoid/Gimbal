@@ -5,6 +5,7 @@
 // * 详情:按动作渲染中文模板,原始 JSON 由组件收进展开区。
 import type { AuditLogRow } from '@/api/admin'
 import { platformRoleLabel } from '@/utils/platformRole'
+import { projectRoleLabel } from '@/utils/projectRole'
 
 /** 审计动作中文标签;键集 = 后端 services/audit.py AUDIT_ACTIONS。 */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -91,6 +92,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'integration.unknown_outcome_auto_closed': '未知结果自动收口',
   'integration.subscription_reconciled': '订阅状态纠正',
   'share_ref.retire': '引用转副本(一次性升级)',
+  // 授权体系切片 2e(方案 §6.3):敏感写补审计 —— 此前零审计的六面
+  'exec_config.write': '执行配置变更',
+  'credential.probe': '凭证拨测',
+  'execution.delete': '删除执行',
+  'execution.rerun': '重跑执行',
+  'execution.cancel': '取消执行',
+  'adaptation.submit': '提交适配',
 }
 
 export function auditActionLabel(action: string): string {
@@ -121,6 +129,9 @@ const ACTION_DOMAIN_LABELS: Record<string, string> = {
   deployment: '部署',
   service_registry: '服务注册表',
   share_ref: '引用分享',
+  exec_config: '执行配置',
+  credential: '凭证',
+  execution: '执行',
 }
 
 export interface AuditActionGroup {
@@ -157,6 +168,11 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   adaptation_op: '适配单',
   adaptation_batch: '适配批次',
   integration_credential: '平台凭证',
+  auth_account: '凭证',
+  account_combo: '账户组合',
+  exec_config: '执行配置',
+  execution: '执行',
+  integration: '集成任务',
 }
 
 // resource_name 快照上线前的老记录:各类型 detail 里可当名称用的字段
@@ -222,6 +238,38 @@ const INBOUND_TASK_FN_LABELS: Record<string, string> = {
   run: '触发',
 }
 
+// ── 审计前值(授权体系切片 2e):各写点 changed / before 里字段的人话 ──
+
+const TEMPLATE_FIELD_LABELS: Record<string, string> = {
+  name: '名称', schemeId: '执行方案', triggerCron: '触发周期',
+  resultPolicy: '结果策略', visibility: '可见性', targetSystem: '目标系统',
+  clientRef: '客户引用', callbackPath: '回调路径',
+}
+
+const CREDENTIAL_FIELD_LABELS: Record<string, string> = {
+  system: '系统', env_id: '环境', token_type: '令牌类型', expires_in: '有效期',
+}
+
+const EXEC_CONFIG_FIELD_LABELS: Record<string, string> = {
+  name: '名称', systems: '系统配置', description: '说明', tags: '标签',
+}
+
+const EXECUTION_SOURCE_LABELS: Record<string, string> = {
+  scenario: '场景', suite: '套件编排', ad_hoc: '临时调用',
+  integration_subscription: '集成任务',
+}
+
+/** 执行在详情列里的对象:场景来源写场景 id,其余来源写名称。 */
+function executionTarget(d: Record<string, unknown>): string {
+  const source = s(d.source_type)
+  if (source === 'scenario') return `场景「${s(d.scenario_id)}」`
+  return EXECUTION_SOURCE_LABELS[source] ?? (source || '未知来源')
+}
+
+function labeled(fields: unknown[], labels: Record<string, string>): string {
+  return listOf(fields).map((f) => labels[String(f)] ?? String(f)).join('、')
+}
+
 /** 入站操作的身份后缀(authz C1:平台模式退役,恒个人)。 */
 function inboundIdentity(d: Record<string, unknown>): string {
   return '个人模式'
@@ -241,6 +289,45 @@ function onOff(v: unknown): string {
 
 function num(v: unknown): string {
   return typeof v === 'number' ? String(v) : '0'
+}
+
+type Show = (v: unknown) => string
+
+function show(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '（空）'
+  return typeof v === 'object' ? JSON.stringify(v) : String(v)
+}
+
+const ref: Show = (v) => (v == null ? '（未设）' : `#${String(v)}`)
+
+/** 名称这类带引号的「前 → 后」;没有前值时只说改成了什么。 */
+function renamed(from: unknown, to: unknown): string {
+  return from === undefined ? `改为「${show(to)}」` : `「${show(from)}」→「${show(to)}」`
+}
+
+const projectName: Show = (v) => projectRoleLabel(typeof v === 'string' ? v : null)
+
+/** 「前 → 后」。前值是 undefined(切片 2e 之前的老记录)时只说改成了什么,
+ *  不编造前值(与 user.role_change 的老记录同一条规矩)。 */
+function changed(from: unknown, to: unknown, render: Show = show): string {
+  return from === undefined ? `改为 ${render(to)}` : `${render(from)} → ${render(to)}`
+}
+
+/** 成员 / 执行方案这类列表改了什么:条数变了说条数,否则说「已替换」。 */
+function listChanged(from: unknown, to: unknown): string {
+  const a = Array.isArray(from) ? from.length : null
+  const b = Array.isArray(to) ? to.length : null
+  return a !== null && a !== b ? `${a} 条 → ${b} 条` : `已替换(${b ?? 0} 条)`
+}
+
+/** 长文本(项目简介、组合说明)在详情列里截断;全文在展开的原始 JSON 里。 */
+function clip(v: unknown, max = 40): string {
+  const text = s(v)
+  return text.length > max ? `${text.slice(0, max)}…` : text || '（空）'
+}
+
+function listOf(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : []
 }
 
 /** 详情列:按动作渲染中文一句话;认不出的动作回落 k=v 紧凑串。 */
@@ -336,7 +423,14 @@ export function describeAuditDetail(row: AuditLogRow): string {
     case 'inbound.task.write': {
       const fn = INBOUND_TASK_FN_LABELS[s(d.fn)] ?? '变更'
       const name = s(d.name) ? `「${s(d.name)}」` : `#${String(d.task ?? '')}`
+      const before = d.before
+      const was = before && typeof before === 'object' && !Array.isArray(before)
+        ? Object.entries(before)
+            .map(([k, v]) => `${TEMPLATE_FIELD_LABELS[k] ?? k} ${show(v)}`)
+            .join('、')
+        : ''
       return `经令牌「${s(d.token_name) || rid}」${fn}集成任务${name}（${inboundIdentity(d)}）`
+        + (was ? `；改前：${was}` : '')
     }
     case 'inbound.denied':
       return `令牌请求被拒：${s(d.reason) || '未知原因'}${s(d.token_hint) ? `（令牌 ${s(d.token_hint)}）` : ''}`
@@ -355,6 +449,111 @@ export function describeAuditDetail(row: AuditLogRow): string {
         : d.subscription != null ? `集成订阅 #${String(d.subscription)}`
         : d.instance != null ? `集成实例 #${String(d.instance)}` : ''
       return `补发令牌「${rid}」的回调 ${s(d.event_type)}${target ? `（${target}）` : ''}：投递 #${String(d.delivery ?? '')} → 新投递 #${String(d.new_delivery ?? '')}`
+    }
+    // ── 项目与成员(切片 2e 起带前值;老记录只说改成了什么)──────
+    case 'project.patched': {
+      const name = auditResourceName(row) || rid
+      const parts: string[] = []
+      if ('name' in d) parts.push(`名称${renamed(d.name_from, d.name)}`)
+      if ('description' in d) parts.push(`简介改为「${clip(d.description)}」`)
+      return parts.length ? `修改项目「${name}」：${parts.join('；')}` : `修改项目「${name}」`
+    }
+    case 'project.settings_patched': {
+      const parts: string[] = []
+      if ('defaultEnvironmentId' in d) {
+        parts.push(`默认环境 ${changed(
+          d.defaultEnvironmentId_from, d.defaultEnvironmentId, ref)}`)
+      }
+      if ('joinMode' in d) {
+        parts.push(`加入方式 ${d.joinMode === 'direct' ? '可直接加入' : '需申请'}`)
+      }
+      return parts.join('；') || '—'
+    }
+    case 'project.member_added': {
+      const via = d.via === 'join_request' ? '（经加入申请批准）'
+        : d.via === 'join' ? '（本人直接加入）' : ''
+      return `把用户 #${String(d.userId ?? '')} 添加为${projectRoleLabel(s(d.role))}${via}`
+    }
+    case 'project.member_role_changed':
+      return `把用户 #${String(d.userId ?? '')} 的项目角色 ${
+        changed(d.role_from, d.role, projectName)}`
+    case 'project.member_removed':
+      return `移除用户 #${String(d.userId ?? '')}${
+        d.via === 'leave' ? '（本人自助退出）' : ''}`
+    // ── 项目凭证:建 / 改 / 换默认 / 删;口令只说「改密码」──────
+    case 'project.credential.write': {
+      const who = `凭证「${s(d.username) || `#${String(d.credentialId ?? '')}`}」`
+      const op = s(d.op)
+      if (op === 'create') return `新建项目${who}（${s(d.system)}）`
+      if (op === 'delete') return `删除项目${who}（${s(d.system)}）`
+      if (op === 'default') {
+        return `把项目${who}设为默认${
+          d.default_from != null ? `（原默认凭证 #${String(d.default_from)}）` : ''}`
+      }
+      const before = (d.before ?? {}) as Record<string, unknown>
+      const after = (d.after ?? {}) as Record<string, unknown>
+      const parts = listOf(d.changed).map((f) => {
+        const field = String(f)
+        if (field === 'password') return '改密码'
+        if (field === 'account_fields') return '改账户字段'
+        if (field === 'is_default') return '设为默认'
+        return `${CREDENTIAL_FIELD_LABELS[field] ?? field} ${changed(before[field], after[field])}`
+      })
+      return `修改项目${who}：${parts.join('；') || '—'}`
+    }
+    // ── 账户组合 ──────────────────────────────────────────────
+    case 'account_combo.create':
+      return `新建账户组合「${auditResourceName(row) || rid}」`
+    case 'account_combo.delete':
+      return `删除账户组合「${auditResourceName(row) || rid}」`
+    case 'account_combo.set_default':
+      return `把账户组合「${auditResourceName(row) || rid}」设为默认`
+    case 'account_combo.update': {
+      const name = auditResourceName(row) || rid
+      const parts: string[] = []
+      if ('name' in d) parts.push(`名称${renamed(d.name_from, d.name)}`)
+      if ('description' in d) parts.push(`说明「${clip(d.description)}」`)
+      if ('entries' in d) parts.push(`条目 ${listChanged(d.entries_from, d.entries)}`)
+      parts.push(`版本 ${num(d.revision_from)} → ${num(d.revision)}`)
+      return `修改账户组合「${name}」：${parts.join('；')}`
+    }
+    // ── 敏感写补审计(切片 2e):只记坐标与改动面,载荷值不进审计行 ──
+    case 'exec_config.write': {
+      const name = auditResourceName(row) || rid
+      const what = `${d.scope === 'project' ? `项目 #${String(d.project_id ?? '')} ` : '个人 '}执行配置「${name}」`
+      const op = s(d.op)
+      if (op === 'create') return `新建${what}`
+      if (op === 'delete') return `删除${what}`
+      if (op === 'copy') {
+        return `复制${what}（源「${s(d.source_name) || `#${String(d.source_id ?? '')}`}」）`
+      }
+      if (op === 'set_default') {
+        return `把${what}设为默认${
+          d.default_from != null ? `（原默认配置 #${String(d.default_from)}）` : ''}`
+      }
+      const touched = listOf(d.changed)
+      const parts: string[] = []
+      if (touched.includes('name')) parts.push(`名称${renamed(d.name_from, name)}`)
+      parts.push(`版本 ${num(d.revision_from)} → ${num(d.revision)}（${labeled(touched, EXEC_CONFIG_FIELD_LABELS)}）`)
+      return `修改${what}：${parts.join('；')}`
+    }
+    case 'credential.probe': {
+      const where = d.pool === 'project' ? `项目 #${String(d.project_id ?? '')} ` : '个人池 '
+      const outcome = d.ok
+        ? `成功${d.status_code != null ? `（${String(d.status_code)}）` : ''}`
+        : '失败'
+      return `拨测${where}凭证「${auditResourceName(row) || rid}」（${s(d.system)} × 环境${ref(d.env_id)}）：${outcome}`
+    }
+    case 'execution.delete':
+      return `删除执行 #${rid}（${executionTarget(d)}；状态 ${s(d.status)}）`
+    case 'execution.rerun':
+      return `从执行 #${rid} 重跑出执行 #${String(d.rerun_as ?? '')}（${executionTarget(d)}）`
+    case 'execution.cancel':
+      return `取消执行 #${rid}（${executionTarget(d)}；取消时 ${s(d.status_at_cancel)}）`
+    case 'adaptation.submit': {
+      const how = d.save_mode === 'copy'
+        ? `存为副本「${s(d.copy_scenario_id)}」` : '直接保存'
+      return `场景「${rid}」从 ${s(d.from)} 适配到 ${s(d.to)}（${how}；${num(d.ops)} 步方案）`
     }
     case 'suite.owner_fork':
     case 'suite.public_fork': {

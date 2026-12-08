@@ -76,11 +76,17 @@ NOTIFICATION_TYPES = (
     "project_join.approved",
     "project_join.rejected",
     "project_join.joined",
+    # 授权体系切片 2e(D10 / 议题 17):项目管理员增删成员、改成员角色时
+    # 通知当事人 —— 此前被加进来、被改了角色、被移出去的人都毫无感知。
+    # 三型都是授权类(常开);自助退出与本人直接加入不发(当事人就是操作者)
+    "project_member.added",
+    "project_member.role_changed",
+    "project_member.removed",
 )
 
 # 授权类通知不可被本人关闭(议题 16,2026-12-04 拍板;落地 2026-12-05
-# 清理):角色变更、加入审批三型、密码被重置、项目删除撤权公示 ——
-# 当事人若能提前关掉,授权被改变时将毫无感知。偏好读写与创建期过滤
+# 清理):角色变更、加入审批、成员增删与改角色(切片 2e)、密码被重置、
+# 项目删除撤权公示 —— 当事人若能提前关掉,授权被改变时将毫无感知。偏好读写与创建期过滤
 # 三处都以 :func:`switchable_types` 为准;存量偏好里残留的授权类不再生效。
 NOTIFICATION_ALWAYS_ON = (
     "role_changed",
@@ -91,6 +97,9 @@ NOTIFICATION_ALWAYS_ON = (
     "project_join.approved",
     "project_join.rejected",
     "project_join.joined",
+    "project_member.added",
+    "project_member.role_changed",
+    "project_member.removed",
     "account",
     "project",
 )

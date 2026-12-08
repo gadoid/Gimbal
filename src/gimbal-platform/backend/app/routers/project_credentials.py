@@ -163,9 +163,25 @@ async def _get_cred(db: AsyncSession, project_id: int, cid: int) -> AuthAccount:
     return a
 
 
+async def _current_default_id(db: AsyncSession, a: AuthAccount) -> int | None:
+    """同池同 system 现任默认凭证的 id —— 设默认时被摘掉的那一个;没有,
+    或要设的就是它自己 → None(口径同 credential_store.set_default 的清位条件)。"""
+    return (await db.execute(select(AuthAccount.id).where(
+        AuthAccount.project_id == a.project_id,
+        AuthAccount.system == a.system,
+        AuthAccount.is_default.is_(True),
+        AuthAccount.id != a.id))).scalar_one_or_none()
+
+
+# 审计前值(授权体系切片 2e)记改之前值的列:口令与 account_fields 不在其中
+# —— 口令永不落审计,account_fields 是自由 JSON,可能内联敏感值,只记「改没改」
+_BEFORE_COLUMNS = ("system", "env_id", "token_type", "expires_in")
+
+
 async def _after_write(db: AsyncSession, user, proj: Project, op: str,
-                       a) -> None:
-    """审计 + 查询面缓存失效 + 复活钩子(best-effort,均不阻断写面)。"""
+                       a, *, extra: dict | None = None) -> None:
+    """审计 + 查询面缓存失效 + 复活钩子(best-effort,均不阻断写面)。
+    ``extra`` 是调用方补的审计前值(改之前的列值、原默认凭证)。"""
     # 查询面项目池键 (请求人, alias, pool) 随凭证写面整体作废
     # (创建/改密/默认位/删除同清 —— 与 auth_sessions 个人钩子同闭环;
     # S2 起属主维度 = 发起查询的请求人,凭证写面拿不到,按池维度整清)
@@ -173,7 +189,7 @@ async def _after_write(db: AsyncSession, user, proj: Project, op: str,
     _qvr.drop_project_pool(proj.id)
     await _audit(db, user, "project.credential.write", proj, {
         "op": op, "credentialId": a.id,
-        "system": a.system, "username": a.username})
+        "system": a.system, "username": a.username, **(extra or {})})
     if op == "delete":
         return
     try:
@@ -283,10 +299,12 @@ async def set_default_project_credential(
 ) -> ProjectCredentialOut:
     proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
+    default_from = await _current_default_id(db, a)   # 审计前值:原默认凭证
     await _set_default(db, a)
     await db.commit()
     await db.refresh(a)
-    await _after_write(db, user, proj, "default", a)
+    await _after_write(db, user, proj, "default", a,
+                       extra={"default_from": default_from})
     return await _out(db, user, a)
 
 
@@ -299,6 +317,14 @@ async def patch_project_credential(
     proj = await _manage_gate_write(db, user, project_id)
     a = await _get_cred(db, proj.id, cid)
     _require_maskable_password(payload.password)
+    # 审计前值(授权体系切片 2e):请求碰到的列各记改之前(``before``)与改之后
+    # (``after``)的值;``changed`` 是碰到的全部字段 —— 口令与 account_fields
+    # 在里面,值不在
+    touched = sorted(payload.model_fields_set)
+    columns = [col for col in _BEFORE_COLUMNS if col in payload.model_fields_set]
+    before = {col: getattr(a, col) for col in columns}
+    default_from = (await _current_default_id(db, a)
+                    if payload.is_default else None)
     if "system" in payload.model_fields_set:
         a.system = payload.system
     if "env_id" in payload.model_fields_set:
@@ -334,7 +360,11 @@ async def patch_project_credential(
             detail={"code": _code if _msg else "update_conflict",
                     "message": _msg or "更新冲突"}) from e
     await db.refresh(a)
-    await _after_write(db, user, proj, "update", a)
+    extra: dict = {"changed": touched, "before": before,
+                   "after": {col: getattr(a, col) for col in columns}}
+    if payload.is_default:
+        extra["default_from"] = default_from
+    await _after_write(db, user, proj, "update", a, extra=extra)
     return await _out(db, user, a)
 
 
@@ -378,4 +408,9 @@ async def test_project_credential(
         return TestResult(ok=False, message="加密凭据已损坏，请重新录入")
     ok, status_code, message = await auth_probe.probe(
         login_url, a.username, password)
+    # 拨测是明文出口(授权体系切片 2e):每次留痕,记坐标与结果,不记口令
+    from ..services import audit as audit_svc
+    await audit_svc.record_credential_probe(
+        db, actor=user, account=a, ok=ok, status_code=status_code,
+        pool="project", project_id=proj.id)
     return TestResult(ok=ok, status_code=status_code, message=message)

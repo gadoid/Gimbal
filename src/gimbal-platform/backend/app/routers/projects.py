@@ -56,8 +56,9 @@ from ..core.deps import CurrentUser, MemberUser
 from ..models.project import Project, ProjectMember
 from ..models.user import User
 from ..policies import capabilities_of_kind
+from ..services import notifications as notify_svc
 from ..services import project_access
-from ..services.project_join import supersede_pending
+from ..services.project_join import ROLE_LABELS, supersede_pending
 from ..services.project_space import (
     count_valid_admins,
     create_private_space,
@@ -685,6 +686,8 @@ async def patch_project(
     proj = await require_project(db, user, project_id, "project.update",
                                  closed=_public_protected("公共项目不可修改"))
     await lock_project_write(db, user, proj, "project.update")   # R3-7 写点重验
+    # 审计前值(授权体系切片 2e):提交之后行上只剩新值,改之前先取
+    name_from, description_from = proj.name, proj.description
     if body.name is not None and body.name != proj.name:
         proj.name = body.name
         try:
@@ -699,7 +702,14 @@ async def patch_project(
         proj.description = body.description
     await db.commit()
     await db.refresh(proj)
-    await _audit(db, user, "project.patched", proj, {})
+    # 请求碰到的字段各记「改后值 + _from 前值」;没碰的不出现
+    detail: dict[str, Any] = {}
+    if body.name is not None:
+        detail["name"], detail["name_from"] = proj.name, name_from
+    if body.description is not None:
+        detail["description"] = proj.description
+        detail["description_from"] = description_from
+    await _audit(db, user, "project.patched", proj, detail)
     return ProjectOut(
         id=proj.id, uid=str(proj.project_uid), name=proj.name,
         kind=proj.kind, description=proj.description,
@@ -781,6 +791,9 @@ async def patch_project_settings(
         closed=_no_members("私有/公共项目没有成员,不设加入方式")
         if touch_join else None)
     await lock_project_write(db, user, proj, "project.settings")   # R3-7 写点重验
+    # 审计前值(授权体系切片 2e):原默认环境 —— 清空(传 null)时是它,换错
+    # 了要能查到换之前是哪个
+    env_from = proj.default_environment_id
     if touch_join:
         proj.join_mode = body.joinMode
     if touch_env:
@@ -798,6 +811,7 @@ async def patch_project_settings(
     detail: dict[str, Any] = {}
     if touch_env:
         detail["defaultEnvironmentId"] = proj.default_environment_id
+        detail["defaultEnvironmentId_from"] = env_from
     if touch_join:
         detail["joinMode"] = proj.join_mode
     await _audit(db, user, "project.settings_patched", proj, detail)
@@ -1409,6 +1423,14 @@ async def add_member(
     # 切片 3:这个人若有待审批的加入申请,随这次添加一并关闭(同一事务;
     # 申请行在成员行之后锁,与批准、直接加入同一锁序)
     await supersede_pending(db, project_id, body.userId, actor_id=user.id)
+    # D10(授权体系切片 2e):通知当事人 —— 与成员行同一事务,添加回滚时通知
+    # 一并撤销。申请被批准那条路另发 project_join.approved,这里不发第二次
+    await notify_svc.create_notification(
+        db, user_id=body.userId, type_="project_member.added",
+        title="你已被添加为项目成员",
+        body=f"{user.display_name or user.username} 把你添加为项目"
+             f"「{proj.name}」的{ROLE_LABELS.get(body.role, body.role)}",
+        link=f"/projects/{project_id}", commit=False)
     await db.commit()
     await _audit(db, user, "project.member_added", proj,
                  {"userId": m.user_id, "role": m.role})
@@ -1445,7 +1467,19 @@ async def patch_member(
         raise _last_admin_blocked("最后一个项目管理员不能降级(项目不能无人可管)")
     demoted = (m.role == ProjectMember.ROLE_ADMIN
                and body.role != ProjectMember.ROLE_ADMIN)
+    # 审计前值(授权体系切片 2e):改之前的角色
+    role_from = m.role
     m.role = body.role
+    if role_from != body.role:
+        # D10(授权体系切片 2e):角色真的变了才通知当事人;改成原角色的空操作
+        # 不发。与成员行同一事务 —— 提交撞末位约束回滚时通知一并撤销
+        await notify_svc.create_notification(
+            db, user_id=member_user_id, type_="project_member.role_changed",
+            title="项目角色已变更",
+            body=f"{user.display_name or user.username} 把你在项目"
+                 f"「{proj.name}」的角色从{ROLE_LABELS.get(role_from, role_from)}"
+                 f"改为{ROLE_LABELS.get(body.role, body.role)}",
+            link=f"/projects/{project_id}", commit=False)
     try:
         await db.commit()
     except IntegrityError as e:
@@ -1462,7 +1496,8 @@ async def patch_member(
         from .project_tokens import notify_holder_lost
         await notify_holder_lost(db, project_id, member_user_id)
     await _audit(db, user, "project.member_role_changed", proj,
-                 {"userId": member_user_id, "role": body.role})
+                 {"userId": member_user_id, "role": body.role,
+                  "role_from": role_from})
     behaviors, valid_admins = await _viewer_actions(db, user, proj)
     target = await db.get(User, member_user_id)
     return _member_row(m, target, _actions_for(
@@ -1505,6 +1540,14 @@ async def remove_member(
     # CheckViolation 500 收场)
     await _audit(db, user, "project.member_removed", proj,
                  {"userId": member_user_id}, commit=False)
+    # D10(授权体系切片 2e):通知被移出的当事人,与删除同一事务。自助退出
+    # 不发 —— 当事人就是操作者
+    await notify_svc.create_notification(
+        db, user_id=member_user_id, type_="project_member.removed",
+        title="你已被移出项目",
+        body=f"{user.display_name or user.username} 把你移出了项目"
+             f"「{proj.name}」",
+        link="/projects", commit=False)
     await db.delete(m)
     try:
         await db.commit()

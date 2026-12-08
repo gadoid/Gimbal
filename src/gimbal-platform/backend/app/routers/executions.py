@@ -954,7 +954,35 @@ async def get_scenario_snapshot(
         snap, viewer_id=user.id, owner_id=ex.owner_id)
 
 
-# ── delete ─────────────────────────────────────────────────────
+# ── 留痕(授权体系切片 2e):删除 / 重跑 / JWT 取消此前没有审计 ──────────
+
+async def _audit_execution(
+    session: AsyncSession, user, action: str, ex: Execution, detail: dict,
+) -> None:
+    """执行面三个动作(删除 / 重跑 / 取消)的审计行;资源 = 执行。``ex`` 上只
+    读 id、场景与来源 —— 删除的调用方在删之前读好再传(``_execution_trail``)。"""
+    await _audit_trail(session, user, action, _execution_trail(ex), detail)
+
+
+def _execution_trail(ex: Execution) -> dict:
+    """一条执行在审计里的坐标。整单删除之后行上什么都查不到,调用方删前取。"""
+    return {"id": ex.id, "name": ex.scenario_name or ex.scenario_id or "",
+            "scenario_id": ex.scenario_id, "source_type": ex.source_type}
+
+
+async def _audit_trail(
+    session: AsyncSession, user, action: str, trail: dict, detail: dict,
+) -> None:
+    from ..services import audit as audit_svc
+
+    await audit_svc.record(
+        session, actor_id=user.id, actor_name=user.display_name or user.username,
+        action=action, resource_type="execution", resource_id=str(trail["id"]),
+        resource_name=trail["name"],
+        detail={"execution": trail["id"], "scenario_id": trail["scenario_id"],
+                "source_type": trail["source_type"], **detail})
+
+
 @router.delete("/{execution_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_execution(
     ex: ReadableExecution,
@@ -980,10 +1008,22 @@ async def delete_execution(
                           "待收口或先取消",
             },
         )
+    # 审计要的坐标删前取:整单删除之后,这条执行是什么就查不到了
+    trail, status_at_delete = _execution_trail(ex), ex.status
     await execution_store.delete_execution(session, ex)
+    await _audit_trail(session, user, "execution.delete", trail,
+                       {"status": status_at_delete})
 
 
 # ── rerun(同配置重跑,执行设计 §3.4/§3.5)───────────────────────
+
+async def _audit_rerun(
+    session: AsyncSession, user, source: Execution, execution_id: int,
+) -> None:
+    """重跑留痕:重跑是另一次发起,记「从哪条重跑出哪条」。"""
+    await _audit_execution(session, user, "execution.rerun", source,
+                           {"rerun_as": execution_id})
+
 
 async def _rerun_integration(
         ex: Execution, user, session) -> JSONResponse:
@@ -1045,6 +1085,7 @@ async def _rerun_integration(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": e.code, "message": e.message}) from None
+    await _audit_rerun(session, user, ex, execution_id)
     execution_queue.ensure_workers()
     return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content={
         "executionId": execution_id})
@@ -1190,10 +1231,12 @@ async def rerun_execution(
         _env_replay = ({"environmentId": cfg.get("environmentId"),
                         "environmentSource": cfg.get("environmentSource")}
                        if cfg.get("environmentId") is not None else None)
-        return await run_dispatcher.dispatch_run(
+        out = await run_dispatcher.dispatch_run(
             session, user_id=user.id, req=req, preloaded_scenario=scen,
             exec_replay=_exec_replay, env_replay=_env_replay,
         )
+        await _audit_rerun(session, user, ex, out.execution_id)
+        return out
     except NotFound as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1264,6 +1307,8 @@ async def cancel_execution(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "not_cancelable", "message": message},
         )
+    # 审计要的「取消时的状态」在收口之前取:僵尸单下面会立即终态化
+    status_at_cancel = ex.status
     live = await run_dispatcher.request_cancel(session, ex.id)
     # 单元级取消方案 P4 顺带修:此前取消位只 execute 不 commit,DB 位从未
     # 落库,全靠进程内 _cancel_hint 快速通道兜着(单进程下无感;重启/多实例
@@ -1302,6 +1347,11 @@ async def cancel_execution(
     from ..services import audit as audit_svc
     await audit_svc.record_inbound(session, principal, "inbound.run", detail={
         "fn": "cancel", "execution": ex.id})
+    if not principal.is_token:
+        # JWT 取消此前没有审计(授权体系切片 2e)。令牌通道只记上面那条
+        # inbound.run —— 两个通道各一条,不重复
+        await _audit_execution(session, principal.user, "execution.cancel", ex,
+                               {"status_at_cancel": status_at_cancel})
     disp = await execution_store.scenario_display_map(
         session, principal.user, [ex.scenario_id])
     # 取消位已写(live)→ 响应即呈「取消中」+ 说明文案(等在飞单元还是当前行,

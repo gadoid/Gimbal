@@ -192,6 +192,13 @@ def _view(db: AsyncSession, combo: AccountCombo, *,
         capabilities=capabilities)
 
 
+def _raw_entries(combo: AccountCombo) -> list[dict]:
+    """条目的原样字典(service → alias 的身份引用,不含凭证值)。"""
+    return [ComboEntry.model_validate(e).model_dump()
+            for e in (combo.payload or {}).get("entries") or []
+            if isinstance(e, dict)]
+
+
 async def _caps(db: AsyncSession, user, combo: AccountCombo,
                 ) -> AccountComboCapabilities:
     """单行的能力位(详情与写回包;列表走批量求值)。"""
@@ -300,6 +307,10 @@ async def update_account_combo(
             status.HTTP_404_NOT_FOUND,
             detail={"code": "account_combo_not_found",
                     "message": f"账户组合不存在: {combo_id}"})
+    # 审计前值(授权体系切片 2e):改之前的名称、说明、条目与版本 —— 提交
+    # 之后行上只剩新值
+    name_from, description_from = combo.name, combo.description
+    entries_from, revision_from = _raw_entries(combo), combo.revision
     try:
         await combo_svc.update_combo(
             db, combo, name=body.name, description=body.description,
@@ -309,7 +320,17 @@ async def update_account_combo(
     except combo_svc.ComboError as e:
         raise _combo_error(e) from None
     await db.commit()
-    await _audit(db, user, "account_combo.update", combo)
+    # 请求碰到的字段各记「改后值 + _from 前值」;没碰的不出现。版本总是记:
+    # 条目有实质变化才 +1,它是身份映射的版本
+    extra: dict = {"revision": combo.revision, "revision_from": revision_from}
+    if body.name is not None:
+        extra["name"], extra["name_from"] = combo.name, name_from
+    if body.description is not None:
+        extra["description"] = combo.description
+        extra["description_from"] = description_from
+    if body.entries is not None:
+        extra["entries"], extra["entries_from"] = _raw_entries(combo), entries_from
+    await _audit(db, user, "account_combo.update", combo, extra)
     refs = await combo_svc.referencing_schemes(db, combo.id)
     return _view(db, combo, refs=refs,
                 capabilities=await _caps(db, user, combo))

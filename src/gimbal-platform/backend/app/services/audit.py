@@ -3,6 +3,11 @@
 只记**特权写**——角色变更/删除用户/重置密码/公告/carry 写/适配 ops
 应用/别名写;普通读与成员自身常规 CRUD 不记。best-effort:审计失败
 不阻断业务(特权写已发生,审计是事后取证面,不因日志故障回滚操作)。
+
+例外(授权体系切片 2e,方案 §6.3):有几面虽是成员自己的操作也记 ——
+执行配置写面、凭证拨测、执行的删除 / 重跑 / 取消、适配提交。它们决定
+执行拿什么身份、往哪个地址发请求,或直接改写场景;出了事要能回答
+「谁在什么时候动过」。审计行只记坐标与改动面,载荷里的值不落。
 """
 from __future__ import annotations
 
@@ -123,6 +128,16 @@ AUDIT_ACTIONS = (
     # 引用分享退场(ADR-0003 #20):一次性升级转换工具
     # services/share_ref_retire.py 发射(有意不接线),照常登记
     "share_ref.retire",
+    # ── 授权体系切片 2e(方案 §6.3):敏感写补审计 —— 此前零审计的六面。
+    # 成员自己的操作也记:它们决定执行拿什么身份、往哪发请求,或直接
+    # 改写场景。行里只记坐标与改动面,载荷值不落(执行配置的
+    # carryOverrides、凭证口令、拨测回话里的令牌预览)
+    "exec_config.write",   # 执行配置建/改/设默认/复制/删(detail.op;个人面与项目面)
+    "credential.probe",    # 凭证拨测(个人池与项目池;明文出口,记坐标与结果)
+    "execution.delete",    # 删除已收口的执行(只认 JWT)
+    "execution.rerun",     # 重跑(资源 = 被重跑的那条,detail.rerun_as = 新执行)
+    "execution.cancel",    # JWT 取消(令牌通道照旧记 inbound.run fn=cancel)
+    "adaptation.submit",   # 适配提交(应用 / 回滚早已记,提交此前没有)
 )
 
 # 审计与通知词表(实现评审 E.5):登记但全仓无人发射的 legacy 动作 —— 对应的
@@ -188,6 +203,24 @@ async def record(
     except Exception as e:  # noqa: BLE001
         await db.rollback()
         logger.warning("audit: record {} failed: {}", action, e)
+
+
+async def record_credential_probe(
+    db: AsyncSession, *, actor, account, ok: bool, status_code: int | None,
+    pool: str, project_id: int | None = None,
+) -> None:
+    """凭证拨测留痕(授权体系切片 2e):拨测是明文出口 —— 解密后的口令发给了
+    实例的登录口,每一次都要查得到是谁、对哪条凭证、结果如何。
+
+    ``pool`` 是 ``personal``(个人池)或 ``project``(项目池,带 ``project_id``)。
+    **不记**口令,也不记拨测回话(成功的回话里带令牌预览);只记坐标与结果。"""
+    await record(
+        db, actor_id=actor.id, actor_name=actor.display_name or actor.username,
+        action="credential.probe", resource_type="auth_account",
+        resource_id=str(account.id), resource_name=account.username,
+        detail={"pool": pool, "system": account.system,
+                "env_id": account.env_id, "project_id": project_id,
+                "ok": ok, "status_code": status_code})
 
 
 async def record_inbound(db: AsyncSession, principal, action: str, *,

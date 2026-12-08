@@ -41,8 +41,9 @@ from .project_promotion import project_admin_ids
 JOINED = "joined"
 PENDING = "pending"
 
-#: 批准时定的角色在通知文案里的叫法(与手动添加的白名单同一组取值)
-_ROLE_LABELS = {
+#: 项目角色在通知文案里的叫法(批准、手动添加、改角色三处通知当事人时
+#: 共用;与可授角色同一组取值,新增角色时这里要跟着补)
+ROLE_LABELS = {
     ProjectMember.ROLE_ADMIN: "项目管理员",
     ProjectMember.ROLE_MEMBER: "成员",
     ProjectMember.ROLE_USER: "只读成员",
@@ -157,7 +158,7 @@ async def approve(
     await notify_svc.create_notification(
         db, user_id=req.user_id, type_="project_join.approved",
         title="加入项目申请已批准",
-        body=f"你已成为项目「{proj.name}」的{_ROLE_LABELS[role]}",
+        body=f"你已成为项目「{proj.name}」的{ROLE_LABELS[role]}",
         link=f"/projects/{proj.id}", payload={"requestId": req.id}, commit=False)
     return req
 

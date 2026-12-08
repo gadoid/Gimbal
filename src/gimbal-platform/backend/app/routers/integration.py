@@ -781,6 +781,25 @@ async def get_task(task_id: int, principal: PrincipalIn, db: DbSession) -> dict:
     return await _tpl_out_full(db, tpl, sub, user, actor=principal)
 
 
+# patch 的请求字段 → 模板列(审计前值用;键与请求体、与审计里的 ``changed`` 同名)
+_PATCH_FIELDS = {
+    "name": "name", "schemeId": "scheme_id", "triggerCron": "trigger_cron",
+    "resultPolicy": "result_policy", "clientRef": "client_ref",
+    "callbackPath": "callback_path_override", "targetSystem": "target_system",
+}
+
+
+def _patch_before(tpl: IntegrationTask, touched: set[str]) -> dict:
+    """patch 审计的前值:请求碰到的字段在模板上的现值。可见性是派生值
+    (``project_id`` 非空即公共),按输出面同一算式取;解绑(tokenId)另有一条
+    ``token.task.unbind``,不在这里。"""
+    out = {field: getattr(tpl, attr) for field, attr in _PATCH_FIELDS.items()
+           if field in touched}
+    if "visibility" in touched:
+        out["visibility"] = "public" if tpl.project_id is not None else "private"
+    return out
+
+
 @router.patch("/tasks/{task_id}")
 async def patch_task(
     task_id: int, body: TaskPatch, principal: PrincipalIn, db: DbSession,
@@ -859,6 +878,10 @@ async def patch_task(
             detail={"task": tpl.id, "token": unbind_token_id,
                     "token_name": old_tok.name if old_tok else None})
         return await _tpl_out_full(db, tpl, sub, user, actor=principal)
+    # 审计前值(授权体系切片 2e):令牌通道的 patch 审计给 ``changed`` 的每个
+    # 字段记改之前的值(``before``,键与 ``changed`` 同名)。只对令牌求 ——
+    # JWT 通道不发这条审计
+    before = _patch_before(tpl, body.model_fields_set) if principal.is_token else {}
     if body.triggerCron is not None:
         try:
             parse_cron(body.triggerCron)
@@ -964,7 +987,7 @@ async def patch_task(
                     "确认订阅")
     await audit_svc.record_inbound(db, principal, "inbound.task.write", detail={
         "fn": "patch", "task": tpl.id, "name": tpl.name,
-        "changed": sorted(body.model_fields_set)})
+        "changed": sorted(body.model_fields_set), "before": before})
     sub = await integration_runner.get_subscription(db, tpl.id, user.id)
     return await _tpl_out_full(db, tpl, sub, user, actor=principal)
 
