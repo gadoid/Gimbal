@@ -2223,6 +2223,21 @@ export interface UnreadCountOut {
   roleVersion?: unknown | null
 }
 
+// 平台用户行的能力位(缺位一律只读:旧后端 / /auth/me 不带)。
+// 
+// * ``editProfile`` / ``resetPassword``:持 ``users.manage`` 对任何一行,或本人
+//   对自己那一行(自助);
+// * ``setRole``:持 ``users.manage``,且这一行还有别的角色可落(末位在职超管
+//   只能保持「超级管理员」);可选的角色另见 ``grantableRoles``;
+export interface UserCapabilities {
+  activate: boolean
+  deactivate: boolean
+  delete: boolean
+  editProfile: boolean
+  resetPassword: boolean
+  setRole: boolean
+}
+
 // Payload for POST /users(admin 开号,M2.5 收紧:任何登录用户都能
 // 自行开号的 spec-1 遗留已闭合 —— 用户管理页是唯一开号入口)。
 export interface UserCreateIn {
@@ -2246,10 +2261,25 @@ export interface UserDeleteIn {
 
 // Page 信封(§6.3):用户列表分页(接口收紧已随 M2.5 落地)。
 export interface UserListOut {
-  items: Array<UserPublic>
+  items: Array<UserOut>
   page?: number
   pageSize?: number
   total?: number
+}
+
+// 用户管理面的一行。
+export interface UserOut {
+  blockedReason?: unknown | null
+  capabilities?: UserCapabilities | null
+  created_at: unknown | null
+  display_name: unknown
+  grantableRoles?: Array<"user" | "admin" | "super_admin"> | null
+  id: number
+  is_active: boolean
+  is_system?: boolean
+  role?: "user" | "admin" | "super_admin"
+  updated_at?: unknown | null
+  username: unknown
 }
 
 // Payload for PATCH /users/{user_id}.  All fields optional.

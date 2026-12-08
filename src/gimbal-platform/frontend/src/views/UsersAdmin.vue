@@ -3,6 +3,9 @@
      创建表单 = 定稿范式(useForm + zod + FormField);角色/状态用 Signal
      状态色 chip。功能面与迁移前逐条对齐:搜索/角色筛选/创建/编辑昵称/
      升降级(末位 admin 保护)/重置密码/启停/删除(输入用户名确认)。
+     行操作只读后端下发的行能力位(授权体系切片 2d,utils/rowCaps 的
+     userRowActions):末位在职超管的判定在后端、全平台一次计数 —— 此前按
+     当前页的行数估,跨页会误判。
      审计 tab 已退役(与通知中心纯重复,通知中心为唯一入口);
      行/用户名可点 → 用户页 /admin/users/:id(概览 + 访问令牌…可扩展
      的按用户钻取面;原全局平铺令牌 tab 已退役),列表开 syncUrl 保证
@@ -50,7 +53,7 @@
           :class="rowClass(row)"
           class="cursor-pointer"
           :title="`查看 ${row.username} 的用户页`"
-          @click="onCommand('detail', row)"
+          @click="openDetail(row)"
         >
           <TableCell>
             <span class="avatar" :style="{ background: avatarColor(row.id) }">
@@ -80,39 +83,37 @@
             {{ formatDate(row.created_at) }}
           </TableCell>
           <TableCell class="text-center" @click.stop>
-            <span v-if="isSelf(row)" class="text-caption text-muted-foreground">— 自助 —</span>
-            <DropdownMenu v-else>
+            <!-- 本人那一行不出管理菜单(个人资料页是自助入口);末位保护把本人
+                 的角色挡下时,原因照后端给的 blockedReason 提示 -->
+            <span
+              v-if="isSelf(row)"
+              class="text-caption text-muted-foreground"
+              :title="row.blockedReason ?? undefined"
+              :data-testid="`user-self-${row.id}`"
+            >— 自助 —<span v-if="row.blockedReason" class="blocked-mark">⚠</span></span>
+            <DropdownMenu v-else-if="acts(row).menu.length">
               <DropdownMenuTrigger
                 class="more-button rounded-chip border border-signal-line bg-signal-card px-2.5 py-0.5 text-body text-muted-foreground transition-colors hover:border-signal hover:text-signal-ink"
                 aria-label="更多操作"
                 :data-testid="`user-more-${row.id}`"
               >⋯</DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem data-testid="act-edit" @click="onCommand('edit', row)">编辑昵称</DropdownMenuItem>
-                <DropdownMenuItem
-                  v-for="r in OTHER_ROLES"
-                  :key="r"
-                  :data-testid="`act-role-${r}`"
-                  :disabled="!canSetRole(row, r)"
-                  :title="canSetRole(row, r) ? '' : '不能降级最后一个 admin'"
-                  @click="onCommand('set-role', row, r)"
-                >设为 {{ roleLabel(r) }}</DropdownMenuItem>
-                <DropdownMenuItem data-testid="act-reset-pw" @click="onCommand('reset-pw', row)">重置密码</DropdownMenuItem>
-                <DropdownMenuItem
-                  v-if="!row.is_system"
-                  data-testid="act-toggle-active" @click="onCommand(row.is_active ? 'deactivate' : 'activate', row)"
-                >
-                  {{ row.is_active ? '停用账号' : '启用账号' }}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  v-if="!row.is_system"
-                  data-testid="act-delete"
-                  class="text-signal-failed focus:bg-signal-failed/10 focus:text-signal-failed"
-                  @click="onCommand('delete', row)"
-                >删除</DropdownMenuItem>
+                <template v-for="(item, i) in acts(row).menu" :key="item.key">
+                  <DropdownMenuSeparator v-if="item.key === 'delete' && i > 0" />
+                  <DropdownMenuItem
+                    :data-testid="menuItemTestId(item.key)"
+                    :class="{ 'text-signal-failed focus:bg-signal-failed/10 focus:text-signal-failed': item.danger }"
+                    @click="onMenuItem(item.key, row)"
+                  >{{ item.label }}</DropdownMenuItem>
+                </template>
               </DropdownMenuContent>
             </DropdownMenu>
+            <!-- 行上没有能力位(旧后端)/ 没有可做的项:只读 -->
+            <span
+              v-else
+              class="text-caption text-muted-foreground"
+              :title="acts(row).blockedReason ?? undefined"
+            >—</span>
           </TableCell>
         </TableRow>
     </TableBody>
@@ -372,6 +373,7 @@ import * as usersApi from '@/api/users'
 import { useServerList } from '@/composables/useServerList'
 import { mediumDateTime } from '@/utils/datetime'
 import { PLATFORM_ROLE_LABEL, platformRoleLabel, type PlatformRole } from '@/utils/platformRole'
+import { userRowActions } from '@/utils/rowCaps'
 import type { UserOut, ResetPasswordOut } from '@/api/users'
 import ListPage from '@/layouts/ListPage.vue'
 import { Button } from '@/components/ui/button'
@@ -440,7 +442,6 @@ function isSelf(row: UserOut): boolean {
  * 响应,role 一定是新值(is_admin 派生位已停发)。文案单点
  * utils/platformRole.ts(D11 称谓统一)。 */
 type Role = PlatformRole
-const OTHER_ROLES: Role[] = ['user', 'admin', 'super_admin']
 function roleOf(u: UserOut): Role {
   const r = (u as { role?: Role }).role
   if (r === 'user' || r === 'admin' || r === 'super_admin') return r
@@ -452,10 +453,33 @@ function roleChipClass(r: Role): string {
     : r === 'admin' ? 'bg-info/10 text-info'
     : 'bg-signal-soft text-signal'
 }
-function canSetRole(row: UserOut, target: Role): boolean {
-  if (roleOf(row) === target) return false
-  if (roleOf(row) === 'super_admin' && target !== 'super_admin' && adminCount.value <= 1) return false
-  return true
+
+/** 行操作只读后端下发的能力位(utils/rowCaps 的纯适配;授权体系切片 2d)。
+ *  末位在职超管的判定在后端(全平台一次计数)—— 此前这里按当前页的行数估,
+ *  跨页会误判,且数的是全部超管而不是在职的。 */
+function acts(row: UserOut) {
+  return userRowActions(row)
+}
+
+/** 菜单项 → 既有 testid(用例按它找) */
+const MENU_TESTID: Record<string, string> = {
+  editProfile: 'act-edit',
+  resetPassword: 'act-reset-pw',
+  deactivate: 'act-toggle-active',
+  activate: 'act-toggle-active',
+  delete: 'act-delete',
+}
+function menuItemTestId(key: string): string {
+  return key.startsWith('setRole:') ? `act-role-${key.slice('setRole:'.length)}` : MENU_TESTID[key]
+}
+
+async function onMenuItem(key: string, row: UserOut): Promise<void> {
+  if (key === 'editProfile') openEdit(row)
+  else if (key === 'resetPassword') await resetPassword(row)
+  else if (key === 'deactivate') await setActive(row, false)
+  else if (key === 'activate') await setActive(row, true)
+  else if (key === 'delete') openDelete(row)
+  else if (key.startsWith('setRole:')) await setRole(row, key.slice('setRole:'.length) as Role)
 }
 
 function rowClass(row: UserOut): string {
@@ -471,18 +495,9 @@ function formatDate(value: string): string {
   return mediumDateTime(d).slice(0, 10)
 }
 
-// ── command dispatch ────────────────────────────────────
-async function onCommand(cmd: string, row: UserOut, arg?: string): Promise<void> {
-  switch (cmd) {
-    case 'edit':       openEdit(row); return
-    case 'set-role':   await setRole(row, arg as Role); return
-    case 'reset-pw':   await resetPassword(row); return
-    // 点行/用户名进用户页(概览 + 访问令牌…,可扩展的按用户钻取面)
-    case 'detail':     void router.push(`/admin/users/${row.id}`); return
-    case 'activate':   await setActive(row, true); return
-    case 'deactivate': await setActive(row, false); return
-    case 'delete':     openDelete(row); return
-  }
+// ── 行钻取:点行 / 用户名进用户页(概览 + 访问令牌…,可扩展的按用户钻取面)──
+function openDetail(row: UserOut): void {
+  void router.push(`/admin/users/${row.id}`)
 }
 
 async function setRole(row: UserOut, target: Role): Promise<void> {
@@ -731,6 +746,11 @@ onMounted(async () => {
 
 .you-mark {
   @apply ml-1 rounded-chip bg-signal-soft px-[0.3125rem] text-[0.59375rem] font-bold text-signal;
+}
+
+/* 末位保护等人话的提示记号(原因在 title 里,后端 blockedReason) */
+.blocked-mark {
+  @apply ml-1 text-signal-warn;
 }
 
 .chip {

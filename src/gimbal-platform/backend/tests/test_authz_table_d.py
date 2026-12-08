@@ -11,12 +11,14 @@
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 import yaml
 from app.authz import grants as G
 from app.authz.behaviors import TABLE_C
+from app.routers._ownership import CAPABILITIES, roles_with
 
 _YAML = yaml.safe_load(
     Path(__file__).with_name("authz_expected.yaml").read_text(encoding="utf-8"))
@@ -40,14 +42,16 @@ def test_registry_matches_hand_transcribed_snapshot():
         assert tuple(row["revoke_if"]) == rule.revoke_if, (kind, action)
 
 
-def test_table_d_holds_the_four_project_role_rows_and_the_two_positions():
-    """项目角色四个动作(方案 §3.7 的三行 + D9 的自助退出,切片 2a),加切片
-    2b 的两种「只授某个位置」的授予物。平台角色(2d)随切片登记 —— 多登记
-    一行就得有读它的端点。"""
+def test_table_d_holds_exactly_the_registered_grant_kinds_and_actions():
+    """项目角色四个动作(方案 §3.7 的三行 + D9 的自助退出,切片 2a),切片 2b
+    的两种「只授某个位置」的授予物,平台角色三个动作(切片 2d)—— 多登记
+    一行就得有读它的端点。开号没有登记行:新建的账号不可能是系统账号。"""
     assert set(G.TABLE_D) == {
         (G.PROJECT_ROLE, G.ADD), (G.PROJECT_ROLE, G.CHANGE),
         (G.PROJECT_ROLE, G.REMOVE), (G.PROJECT_ROLE, G.LEAVE),
-        (G.TOKEN_HOLDER, G.ASSIGN), (G.PUBLIC_MAINTAINER, G.ASSIGN)}
+        (G.TOKEN_HOLDER, G.ASSIGN), (G.PUBLIC_MAINTAINER, G.ASSIGN),
+        (G.PLATFORM_ROLE, G.CHANGE), (G.PLATFORM_ROLE, G.DEACTIVATE),
+        (G.PLATFORM_ROLE, G.DELETE)}
 
 
 def test_the_two_positions_grant_no_role_and_qualify_the_target():
@@ -120,9 +124,9 @@ def test_leave_is_open_to_the_member_and_not_to_the_admin_gate():
 
 @pytest.mark.parametrize("bad, message", [
     ({("project_role", "add"): G.Grant("member.manag", G.ROLES, (), ())},
-     "表 C 未登记:member.manag"),
+     "表 C / 表 A 未登记:member.manag"),
     ({("project_role", "add"): G.Grant("member.manage", ("owner",), (), ())},
-     "未登记的项目角色"),
+     "未登记的可授角色"),
     ({("project_role", "add"): G.Grant("member.manage", G.ROLES, ("target_emplyed",), ())},
      "未登记的条件:'target_emplyed'"),
 ])
@@ -270,11 +274,113 @@ def test_leave_is_only_on_ones_own_row():
 
 # ── 与表 C 的接缝 ─────────────────────────────────────────────────────
 
-def test_every_grantor_is_a_table_c_key_and_leave_follows_the_member_removal_profile():
-    """授予人是表 C 的键(导入时已校验,这里钉住取值);自助退出的生命周期
-    与成员移除同档 —— 归档是可完整恢复的快照,人员离开靠停用账号处置
-    (方案 §3.5)。"""
-    assert all(r.grantor in TABLE_C for r in G.TABLE_D.values())
+def test_every_grantor_is_a_table_c_key_or_a_table_a_capability():
+    """授予人是表 C 的键(导入时已校验,这里钉住取值);平台域的授予(平台
+    角色)以表 A 的能力名为授予人 —— 平台能力判定只在平台域(方案 §3.8),
+    今天只有 users.manage 一种。"""
+    for (kind, _action), r in G.TABLE_D.items():
+        assert r.grantor in TABLE_C or r.grantor in CAPABILITIES, (kind, r)
+        assert (r.grantor in CAPABILITIES) == (kind == G.PLATFORM_ROLE), kind
+    assert {r.grantor for (k, _), r in G.TABLE_D.items()
+            if k == G.PLATFORM_ROLE} == {"users.manage"}
+
+
+def test_platform_role_rules_mirror_the_project_role_shape():
+    """平台角色(方案 §3.7 首行,切片 2d):持 ``users.manage``(超管)才能改;能
+    改成三种平台角色(顺序同表 A);降级不要求目标在职;末位在职超管不可降、
+    不可停用、不可删除;停用与删除不能对本人做、不能对系统账号做。"""
+    change = G.rule(G.PLATFORM_ROLE, G.CHANGE)
+    assert change.grantor == "users.manage"
+    assert change.roles == ("user", "admin", "super_admin") == G.PLATFORM_ROLES
+    assert change.grant_if == ("target_not_system",)
+    assert change.revoke_if == ("valid_manager_remains",)
+    for action in (G.DEACTIVATE, G.DELETE):
+        rule = G.rule(G.PLATFORM_ROLE, action)
+        assert rule.grantor == "users.manage" and rule.roles == ()
+        assert rule.grant_if == ("target_not_system", "target_not_self")
+        assert rule.revoke_if == ("valid_manager_remains",)
+    # 「用户管理者」= 表 A 里持 users.manage 的角色;今天只有超管
+    assert set(roles_with("users.manage")) == {"super_admin"}
+
+
+def test_the_last_valid_manager_cannot_be_demoted_deactivated_or_deleted():
+    """末位保护按**在职**的用户管理者数:停用的超管不占名额、也拦不住别人;
+    项目那一侧的同款口径(A4(②))。"""
+    def facts(role="super_admin", active=True, count=1):
+        return G.MemberFacts(role=role, employed=active, valid_admins=count,
+                             own_row=False, system=False)
+
+    actions = (G.CHANGE, G.DEACTIVATE, G.DELETE)
+    last = facts()
+    assert all(G.revoke_permits(G.PLATFORM_ROLE, a, last) is False for a in actions)
+    why = "最后一名在职的超级管理员,不能降级、停用或删除;请先指定另一名超级管理员"
+    assert all(G.blocked_reason(G.PLATFORM_ROLE, a, last) == why for a in actions)
+    # 已停用的超管:降级、删除不减员,不拦
+    for off in (facts(active=False, count=0), facts(active=False, count=1)):
+        assert all(G.revoke_permits(G.PLATFORM_ROLE, a, off) is True for a in actions)
+    # 另有一名在职超管;或目标本来就不是超管
+    for free in (facts(count=2), facts(role="admin", count=1), facts(role="user", count=0)):
+        assert all(G.revoke_permits(G.PLATFORM_ROLE, a, free) is True for a in actions)
+    # 可授角色:末位在职超管只能保持现角色
+    assert G.grantable_roles(G.CHANGE, last, grant_kind=G.PLATFORM_ROLE) \
+        == ("super_admin",)
+    assert G.grantable_roles(G.CHANGE, facts(count=2), grant_kind=G.PLATFORM_ROLE) \
+        == G.PLATFORM_ROLES
+
+
+def test_self_and_system_targets_fail_closed():
+    """停用与删除的授予资格:非系统、非本人。两项事实没给按不成立算(默认
+    拒绝);改角色不看本人(超管可以降自己,只要不是末位)。"""
+    base = {"role": "admin", "employed": True, "valid_admins": 5}
+    both = G.MemberFacts(**base, own_row=False, system=False)
+    assert G.grant_permits(G.PLATFORM_ROLE, G.DEACTIVATE, both) is True
+    assert G.grant_permits(G.PLATFORM_ROLE, G.DELETE, both) is True
+    for facts in (G.MemberFacts(**base),                        # 两项都没给
+                  G.MemberFacts(**base, system=False),          # 本人没给
+                  G.MemberFacts(**base, own_row=False),         # 系统没给
+                  G.MemberFacts(**base, own_row=True, system=False),
+                  G.MemberFacts(**base, own_row=False, system=True)):
+        assert G.grant_permits(G.PLATFORM_ROLE, G.DEACTIVATE, facts) is False
+        assert G.grant_permits(G.PLATFORM_ROLE, G.DELETE, facts) is False
+    assert G.grant_permits(G.PLATFORM_ROLE, G.CHANGE,
+                           G.MemberFacts(**base, own_row=True, system=False)) is True
+    assert G.grant_permits(G.PLATFORM_ROLE, G.CHANGE,
+                           G.MemberFacts(**base, system=True)) is False
+
+
+def test_user_actions_match_a_hand_written_table():
+    """用户行的能力位,按方案 §4.6「平台用户」逐格手数(不从登记表推)。"""
+    def row(*, role="admin", active=True, count=2, own=False, manage=True):
+        out = dataclasses.asdict(G.user_actions(G.MemberFacts(
+            role=role, employed=active, valid_admins=count, own_row=own,
+            system=False), can_manage=manage))
+        return {**out, "grantable_roles": list(out["grantable_roles"])}
+
+    ALL = ["user", "admin", "super_admin"]
+    SELF_ONLY = {"edit_profile": True, "set_role": False, "grantable_roles": [],
+                 "deactivate": False, "activate": False, "delete": False,
+                 "reset_password": True, "blocked_reason": None}
+    # 管不了用户的请求者(技术运营看列表):只有本人那一行的两个自助位
+    assert row(manage=False, own=True) == SELF_ONLY
+    assert row(manage=False) == {**SELF_ONLY, "edit_profile": False,
+                                 "reset_password": False}
+    # 超管看别人:全部可做,三种角色都可授
+    assert row(own=False) == {**SELF_ONLY, "set_role": True, "grantable_roles": ALL,
+                              "deactivate": True, "delete": True,
+                              "edit_profile": True}
+    # 超管看自己(另有一名在职超管):可以降自己、重置密码;不能停用、删除自己
+    assert row(role="super_admin", own=True) == {
+        **SELF_ONLY, "set_role": True, "grantable_roles": ALL}
+    # 末位在职超管:那一行只能保持现角色,不出停用与删除,给出原因
+    why = G.BLOCKED_REASONS["valid_manager_remains"]
+    for own in (False, True):
+        assert row(role="super_admin", count=1, own=own) == {
+            **SELF_ONLY, "grantable_roles": ["super_admin"], "blocked_reason": why}
+    # 已停用的行:只有「启用」,没有「停用」;已停用的超管可以降、可以删
+    OFF = {**SELF_ONLY, "set_role": True, "grantable_roles": ALL,
+           "activate": True, "delete": True}
+    assert row(active=False) == OFF
+    assert row(role="super_admin", active=False, count=0) == OFF
     assert TABLE_C["member.manage"].life is TABLE_C["member.leave"].life
     assert {k for k, c in TABLE_C["member.leave"].cells.items() if c} \
         == {"normal"}

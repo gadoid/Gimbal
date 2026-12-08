@@ -53,11 +53,47 @@ class UserPatchIn(BaseModel):
     new_password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
-# UserOut 曾是 UserPublic 的逐字段拷贝("独立演化"从未发生,只留下
-# 双份漂移风险)— 收敛为同一 schema 的别名。
+# UserOut 曾是 UserPublic 的逐字段拷贝("独立演化"从未发生,只留下双份漂移
+# 风险)— 基础字段收敛为同一 schema;用户管理面在自己这边加行能力位(授权体系
+# 切片 2d,方案 §4.6「平台用户」):只在 /users 的列表与单行回包上下发,
+# /auth/me 的形状不变。位与 grantableRoles / blockedReason 读表 D 的平台角色
+# 规则(app/authz/grants.py),与两个写端点同一次判定。
 from .auth import UserPublic  # noqa: E402
 
-UserOut = UserPublic
+
+class UserCapabilities(BaseModel):
+    """平台用户行的能力位(缺位一律只读:旧后端 / /auth/me 不带)。
+
+    * ``editProfile`` / ``resetPassword``:持 ``users.manage`` 对任何一行,或本人
+      对自己那一行(自助);
+    * ``setRole``:持 ``users.manage``,且这一行还有别的角色可落(末位在职超管
+      只能保持「超级管理员」);可选的角色另见 ``grantableRoles``;
+    * ``deactivate`` / ``activate``:持 ``users.manage``、不是本人;停用另须操作
+      之后平台仍有在职的用户管理者。已是目标状态时为假(停用只对在职的行,
+      启用只对已停用的行);
+    * ``delete``:持 ``users.manage``、不是本人,且操作之后平台仍有在职的用户
+      管理者。
+
+    资源约束不进位:该用户是某些普通项目的最后一个有效项目管理员时,停用与
+    删除由端点回 409 ``user_last_project_admin``。
+    """
+
+    editProfile: bool
+    setRole: bool
+    deactivate: bool
+    activate: bool
+    delete: bool
+    resetPassword: bool
+
+
+class UserOut(UserPublic):
+    """用户管理面的一行。"""
+
+    capabilities: UserCapabilities | None = None
+    # 这次能落的角色(末位在职超管只剩现角色;管不了用户的请求者为空)
+    grantableRoles: list[Role] | None = None
+    # 撤销资格不成立时的人话(与请求者无关或能做时为空)
+    blockedReason: str | None = None
 
 class UserListOut(PageOut[UserOut]):
     """Page 信封(§6.3):用户列表分页(接口收紧已随 M2.5 落地)。"""

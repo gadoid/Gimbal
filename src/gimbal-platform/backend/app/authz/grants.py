@@ -21,9 +21,12 @@
 登记范围:项目角色四种动作(切片 2a);项目令牌负责人、公共行维护者各一行
 (切片 2b)—— 这两种不授角色,只授「某个位置」,表里登记的是**目标须满足的
 条件**(签发 / 换绑时指定的负责人须是现任项目管理员;公共行的受让人须在职、
-非系统、非现任维护者),由各自的端点读(:func:`maintainer_assignable`)。
-平台角色随 2d 登记:一行登记就得有读它的端点和一致性用例,先登记后消费
-等于写一份没人对的声明。
+非系统、非现任维护者),由各自的端点读(:func:`maintainer_assignable`);
+平台角色三种动作(切片 2d:改角色 / 停用 / 删除),由用户管理的两个写端点读
+(:func:`user_actions` 同时给出用户列表每行的能力位)—— 一行登记就得有读它
+的端点和一致性用例,先登记后消费等于写一份没人对的声明。开号(新增)没有
+登记行:新建的账号不可能是系统账号,能开成哪些角色由请求体的白名单把守
+(守卫对拍 :data:`PLATFORM_ROLES`)。
 
 端点与能力位同源:成员三个写端点、自助退出端点在锁内判的,与成员列表每行
 下发的 ``capabilities`` / ``grantableRoles`` / ``blockedReason``,是这里同一组
@@ -35,33 +38,54 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from ..models.project import ProjectMember
-from ..routers._ownership import is_row_owner_id
+from ..routers._ownership import (
+    CAPABILITIES,
+    is_row_owner_id,
+    roles_with,
+)
+from ..routers._ownership import (
+    ROLES as PLATFORM_ROLES,
+)
 from .behaviors import TABLE_C
 
-#: 授予物:项目角色 / 项目令牌的负责人(问责主体)/ 公共行的维护者
+#: 授予物:项目角色 / 平台角色 / 项目令牌的负责人(问责主体)/ 公共行的维护者
 PROJECT_ROLE = "project_role"
+PLATFORM_ROLE = "platform_role"
 TOKEN_HOLDER = "token_holder"
 PUBLIC_MAINTAINER = "public_maintainer"
+
+#: 平台的三种角色,权威顺序同表 A(低 → 高);单源是 ``_ownership.ROLES``
 
 #: 项目的三种角色,按权威顺序(下拉、快照与可授角色都按它排);单源是
 #: ``ProjectMember`` 的三个常量
 ROLES: tuple[str, ...] = (
     ProjectMember.ROLE_ADMIN, ProjectMember.ROLE_MEMBER, ProjectMember.ROLE_USER)
 
-#: 动作:新增成员(含批准加入申请、可直接加入)/ 改角色 / 移除 / 自助退出;
-#: 指定(签发或发起换绑时指定负责人、转移公共行的维护者)
+#: 动作:新增成员(含批准加入申请、可直接加入)/ 改角色 / 移除 / 自助退出 /
+#: 停用 / 删除(平台用户的两个撤销动作);指定(签发或发起换绑时指定负责人、
+#: 转移公共行的维护者)
 ADD, CHANGE, REMOVE, LEAVE, ASSIGN = "add", "change", "remove", "leave", "assign"
+DEACTIVATE, DELETE = "deactivate", "delete"
+
+#: 哪些角色持有「用户管理者」资格(表 A 的 users.manage:超管)
+MANAGE_USERS = "users.manage"
 
 
 @dataclass(frozen=True)
 class MemberFacts:
-    """求值用的事实:目标成员行的角色、目标是否在职(在职 ∧ 非系统)、项目
-    当前有效管理员数(**含目标自己**)。``valid_admins`` 缺省 0 —— 不给这个
-    事实的调用方(新增成员)用不到它,万一用到也落在「末位」的保守一侧。"""
+    """求值用的事实:目标行的角色、目标是否在职(在职 ∧ 非系统)、容器当前
+    有效管理员数(**含目标自己**;项目角色数的是项目的有效项目管理员,平台
+    角色数的是全平台在职的用户管理者)。``valid_admins`` 缺省 0 —— 不给这个
+    事实的调用方(新增成员)用不到它,万一用到也落在「末位」的保守一侧。
+
+    ``own_row``(这一行是不是请求者本人)与 ``system``(目标是不是系统账号)
+    只有平台规则读;没给是 ``None``,按不成立算(默认拒绝)。"""
 
     role: str
     employed: bool
     valid_admins: int = 0
+    own_row: bool | None = None
+    system: bool | None = None
 
 
 def employed(user: Any) -> bool:
@@ -93,10 +117,35 @@ def _target_employed(facts: Any) -> bool:
     return facts.employed is True
 
 
+def _remains(facts: MemberFacts, is_valid: Any) -> bool:
+    """拿掉目标这一行之后还剩几名 = 现有数减去目标自己(他得是有效的才减);
+    剩下的为零即末位。已停用的管理员行被降级或删除不减员,不得误拦。"""
+    return not (is_valid(facts) and facts.valid_admins <= 1)
+
+
 def _valid_admin_remains(facts: MemberFacts) -> bool:
-    """操作之后项目仍有有效管理员。拿掉目标这一行之后还剩几名 = 现有数
-    减去目标自己(他得是有效的才减);剩下的为零即末位。"""
-    return not (is_valid_admin(facts) and facts.valid_admins <= 1)
+    """操作之后项目仍有有效项目管理员。"""
+    return _remains(facts, is_valid_admin)
+
+
+def is_valid_manager(facts: MemberFacts) -> bool:
+    """这一行算不算有效的用户管理者:持 ``users.manage`` 的角色 ∧ 在职。"""
+    return facts.role in roles_with(MANAGE_USERS) and facts.employed is True
+
+
+def _valid_manager_remains(facts: MemberFacts) -> bool:
+    """操作之后平台仍有在职的用户管理者。降级、停用、删除三条路共用 ——
+    平台降到零在职超管,此后无人能恢复(停用可逆的那条路也一并封死)。
+    只有应用层这一道,没有数据库触发器(方案 §4.7 登记的已知差异)。"""
+    return _remains(facts, is_valid_manager)
+
+
+def _target_not_system(facts: MemberFacts) -> bool:
+    return facts.system is False
+
+
+def _target_not_self(facts: MemberFacts) -> bool:
+    return facts.own_row is False
 
 
 def _target_not_current(facts: TargetFacts) -> bool:
@@ -124,6 +173,9 @@ def _target_project_admin(facts: TargetFacts) -> bool:
 QUALIFICATIONS: dict[str, Any] = {
     "target_employed": _target_employed,
     "valid_admin_remains": _valid_admin_remains,
+    "valid_manager_remains": _valid_manager_remains,
+    "target_not_system": _target_not_system,
+    "target_not_self": _target_not_self,
     "target_not_current": _target_not_current,
     "target_project_admin": _target_project_admin,
 }
@@ -132,6 +184,8 @@ QUALIFICATIONS: dict[str, Any] = {
 BLOCKED_REASONS: dict[str, str] = {
     "valid_admin_remains": "最后一名有效项目管理员,不能降级、移除或退出;"
                            "请先指定另一名项目管理员",
+    "valid_manager_remains": "最后一名在职的超级管理员,不能降级、停用或删除;"
+                             "请先指定另一名超级管理员",
 }
 
 
@@ -161,6 +215,23 @@ TABLE_D: dict[tuple[str, str], Grant] = {
     # (422 transferee_invalid)。
     (PUBLIC_MAINTAINER, ASSIGN): Grant(
         "content.transfer", (), ("target_employed", "target_not_current"), ()),
+    # 平台角色(切片 2d):与项目角色同形。降级不要求目标在职(已停用的超管
+    # 可以降、可以删);停用与删除不能对本人做;三条路都有末位保护 —— 判的
+    # 是「操作之后平台仍有在职的用户管理者」。授予人是表 A 的能力名(平台域,
+    # 不在表 C 里):持 users.manage 的是超管。
+    (PLATFORM_ROLE, CHANGE):     Grant(MANAGE_USERS, PLATFORM_ROLES,
+                                       ("target_not_system",), ("valid_manager_remains",)),
+    (PLATFORM_ROLE, DEACTIVATE): Grant(MANAGE_USERS, (),
+                                       ("target_not_system", "target_not_self"),
+                                       ("valid_manager_remains",)),
+    (PLATFORM_ROLE, DELETE):     Grant(MANAGE_USERS, (),
+                                       ("target_not_system", "target_not_self"),
+                                       ("valid_manager_remains",)),
+}
+
+#: 每种授予物能授的角色;不授角色的授予物是空
+_ROLE_POOLS: dict[str, tuple[str, ...]] = {
+    PROJECT_ROLE: ROLES, PLATFORM_ROLE: PLATFORM_ROLES,
 }
 
 
@@ -170,11 +241,12 @@ def _validate(table: dict[tuple[str, str], Grant]) -> None:
     ``ValueError``(导入时对 :data:`TABLE_D` 执行一次)。"""
     for (kind, action), rule in table.items():
         where = f"表 D {kind}.{action}"
-        if rule.grantor not in TABLE_C:
-            raise ValueError(f"{where}: 表 C 未登记:{rule.grantor}")
-        unknown = [r for r in rule.roles if r not in ROLES]
+        # 授予人是表 C 的键,或(平台域的授予)表 A 的能力名
+        if rule.grantor not in TABLE_C and rule.grantor not in CAPABILITIES:
+            raise ValueError(f"{where}: 表 C / 表 A 未登记:{rule.grantor}")
+        unknown = [r for r in rule.roles if r not in _ROLE_POOLS.get(kind, ())]
         if unknown:
-            raise ValueError(f"{where}: 未登记的项目角色:{unknown}")
+            raise ValueError(f"{where}: 未登记的可授角色:{unknown}")
         for cond in (*rule.grant_if, *rule.revoke_if):
             if cond not in QUALIFICATIONS:
                 raise ValueError(f"{where}: 未登记的条件:{cond!r}")
@@ -224,12 +296,14 @@ def blocked_reason(grant_kind: str, action: str, facts: MemberFacts) -> str | No
     return None if failed is None else BLOCKED_REASONS[failed]
 
 
-def grantable_roles(action: str, facts: MemberFacts) -> tuple[str, ...]:
+def grantable_roles(action: str, facts: MemberFacts, *,
+                    grant_kind: str = PROJECT_ROLE) -> tuple[str, ...]:
     """这次授予能落的角色。撤销资格不成立时只能保持现角色(末位有效管理员
-    的下拉里只剩「项目管理员」一项),否则是规则登记的全部角色。"""
-    if not revoke_permits(PROJECT_ROLE, action, facts):
+    的下拉里只剩「项目管理员」一项,末位在职超管只剩「超级管理员」),否则是
+    规则登记的全部角色。"""
+    if not revoke_permits(grant_kind, action, facts):
         return (facts.role,)
-    return rule(PROJECT_ROLE, action).roles
+    return rule(grant_kind, action).roles
 
 
 @dataclass(frozen=True)
@@ -270,3 +344,53 @@ def member_actions(facts: MemberFacts, *, can_manage: bool, may_leave: bool,
     return MemberActions(
         change_role=change_role, remove=remove, leave=leave,
         grantable_roles=roles, blocked_reason=reason)
+
+
+@dataclass(frozen=True)
+class UserActions:
+    """平台用户行上,请求者对这一行能做什么(方案 §4.6「平台用户」)。"""
+
+    edit_profile: bool
+    set_role: bool
+    grantable_roles: tuple[str, ...]
+    deactivate: bool
+    activate: bool
+    delete: bool
+    reset_password: bool
+    blocked_reason: str | None
+
+
+def user_actions(facts: MemberFacts, *, can_manage: bool) -> UserActions:
+    """平台用户行的能力位。``can_manage``:请求者持 ``users.manage``;行条件读
+    表 D 的平台角色规则 —— 改角色看可授角色,停用与删除不能对本人做、且操作
+    之后平台仍有在职的用户管理者。两个写端点在应用层判的是同一组
+    ``grantable_roles`` / ``revoke_permits``:列表说能做的,端点一定放行;
+    说不行的,一定拒绝。
+
+    本人那一行:改资料与重置密码是自助动作(端点放行);停用与删除端点拒绝
+    (403 / 409)。「启用」与「停用」同一条授予资格(非系统、非本人),末位保护
+    只在停用那一侧。资源约束不进位:该用户是某些普通项目的最后一个有效项目
+    管理员时,停用与删除由端点回 409 ``user_last_project_admin``。
+    管不了用户的请求者:管理位一律为假、可授角色为空,也不给原因。"""
+    own = facts.own_row is True
+    if not can_manage:
+        return UserActions(
+            edit_profile=own, set_role=False, grantable_roles=(),
+            deactivate=False, activate=False, delete=False,
+            reset_password=own, blocked_reason=None)
+    roles = grantable_roles(CHANGE, facts, grant_kind=PLATFORM_ROLE)
+    reason = next((r for r in (
+        blocked_reason(PLATFORM_ROLE, action, facts)
+        for action in (CHANGE, DEACTIVATE, DELETE)) if r is not None), None)
+    may_toggle = grant_permits(PLATFORM_ROLE, DEACTIVATE, facts)
+    return UserActions(
+        edit_profile=True,
+        set_role=any(r != facts.role for r in roles),
+        grantable_roles=roles,
+        deactivate=(facts.employed is True and may_toggle
+                    and revoke_permits(PLATFORM_ROLE, DEACTIVATE, facts)),
+        activate=facts.employed is False and may_toggle,
+        delete=(grant_permits(PLATFORM_ROLE, DELETE, facts)
+                and revoke_permits(PLATFORM_ROLE, DELETE, facts)),
+        reset_password=True,
+        blocked_reason=reason)

@@ -9,7 +9,9 @@ import { describe, it, expect } from 'vitest'
 import {
   accountComboRowActions, credentialRowActions, execConfigRowActions,
   integrationTaskActions, joinRequestActions, promotionActions, tokenRowActions,
+  userRowActions,
 } from '@/utils/rowCaps'
+import { USER_BITS } from '@/api/users'
 import { ACCOUNT_COMBO_BITS } from '@/api/accountCombos'
 import { EXEC_CONFIG_BITS } from '@/api/execConfigs'
 import { INTEGRATION_TASK_BITS } from '@/api/integration'
@@ -35,6 +37,13 @@ const BACKEND_BITS: Record<string, readonly string[]> = {
   ],
 }
 
+/** 平台用户行的位名不在 row_rules 段(读表 D 的平台角色规则),对拍的是后端
+ *  tests/test_authz_2d_user_rows.py 的 _BITS 与 app/schemas/user.py 的
+ *  UserCapabilities(人工抄录) */
+const PLATFORM_USER_BITS = [
+  'editProfile', 'setRole', 'deactivate', 'activate', 'delete', 'resetPassword',
+]
+
 const same = (a: readonly string[]) => [...a].sort()
 const NO_DEFAULT = { isDefault: false }
 const DEFAULT = { isDefault: true }
@@ -54,6 +63,36 @@ describe('位名与后端登记逐一对应', () => {
 })
 
 describe('缺位一律只读', () => {
+  it('平台用户:位名与后端登记逐一对应', () => {
+    expect(same(USER_BITS)).toEqual(same(PLATFORM_USER_BITS))
+  })
+
+  it('平台用户:能力位缺失 = 不出菜单、没有原因', () => {
+    const row = { role: 'user' as const, is_active: true }
+    expect(userRowActions(row)).toEqual({ menu: [], blockedReason: null })
+    expect(userRowActions({ ...row, capabilities: undefined })).toEqual({ menu: [], blockedReason: null })
+    // 位不是字面 true(旧缓存里的别的真值)一律只读
+    expect(userRowActions({
+      ...row, capabilities: { editProfile: 1, setRole: 'yes', delete: true as never } as never,
+    }).menu.map((i) => i.key)).toEqual(['delete'])
+  })
+
+  it('平台用户:角色项只列可授角色里除现角色以外的;启停各管一个方向', () => {
+    const caps = {
+      editProfile: true, setRole: true, deactivate: true, activate: true, delete: true, resetPassword: true,
+    }
+    // grantableRoles 缺位:即使 setRole 为真也没有角色项可选
+    expect(userRowActions({ capabilities: caps, role: 'user', is_active: true }).menu.map((i) => i.key))
+      .toEqual(['editProfile', 'resetPassword', 'deactivate', 'delete'])
+    const active = userRowActions({ capabilities: caps, role: 'user', is_active: true, grantableRoles: ['user', 'admin'] })
+    expect(active.menu.map((i) => i.key)).toEqual(['editProfile', 'setRole:admin', 'resetPassword', 'deactivate', 'delete'])
+    const off = userRowActions({ capabilities: caps, role: 'super_admin', is_active: false, grantableRoles: ['super_admin'] })
+    expect(off.menu.map((i) => i.key)).toEqual(['editProfile', 'resetPassword', 'activate', 'delete'])
+    expect(userRowActions({ capabilities: caps, role: 'x' as never, is_active: true, blockedReason: '最后一名…' }).blockedReason)
+      .toBe('最后一名…')
+    expect(active.menu.at(-1)).toMatchObject({ key: 'delete', danger: true })
+  })
+
   it('能力位缺失(旧后端 / 旧缓存)= 全假', () => {
     expect(tokenRowActions(undefined)).toEqual(
       { accept: false, decline: false, renew: false, menu: [] })

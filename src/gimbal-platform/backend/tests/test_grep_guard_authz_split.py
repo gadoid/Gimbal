@@ -37,7 +37,7 @@ PLATFORM_DOMAIN: dict[str, int] = {
     # public.govern,只剩「normal 项目的创建 = Admin+」这一处
     "app/routers/projects.py": 1,
     "app/routers/query_views.py": 1,
-    "app/routers/users.py": 3,
+    "app/routers/users.py": 1,       # 2d:三处收成一个 _can_manage 助手
     "app/services/access_token.py": 1,
     "app/services/adaptation_service.py": 1,
     # services/project_access.py 随切片 1g 出清单(1 → 0):旧 10 键投影

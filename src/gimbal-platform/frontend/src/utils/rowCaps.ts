@@ -13,7 +13,9 @@ import type { ProjectCredentialCapabilities } from '@/api/project_credentials'
 import type { ProjectTokenCapabilities } from '@/api/project_tokens'
 import type { PromotionCapabilities } from '@/api/project-promotions'
 import type { JoinRequestCapabilities } from '@/api/projects'
+import type { UserOut } from '@/api/users'
 import { compact } from './rowActions'
+import { platformRoleLabel, type PlatformRole } from './platformRole'
 
 /** 缺位一律只读:能力位缺失(旧缓存 / 旧后端 / 个人行)或不是字面 true = 假。 */
 function yes<C, K extends keyof C>(c: Partial<C> | null | undefined, key: K): boolean {
@@ -182,5 +184,47 @@ export function accountComboRowActions(
     edit: yes(c, 'edit'),
     setDefault: yes(c, 'setDefault') && !opts.isDefault,
     delete: yes(c, 'delete'),
+  }
+}
+
+
+// ── 平台用户(授权体系切片 2d) ─────────────────────────────────────────
+
+export interface UserMenuItem {
+  key: 'editProfile' | `setRole:${PlatformRole}` | 'resetPassword' | 'deactivate'
+    | 'activate' | 'delete'
+  label: string
+  /** 危险区红字 */
+  danger?: boolean
+}
+
+export interface UserRowActions {
+  /** ⋯ 菜单:只列能力位为真的项;空 = 不出菜单 */
+  menu: UserMenuItem[]
+  /** 撤销资格不成立时后端给的人话(末位在职超管的那一行);能做或与请求者
+   *  无关时为空 */
+  blockedReason: string | null
+}
+
+/** 角色项只列 grantableRoles 里除现角色以外的(末位在职超管只剩现角色 → 不出
+ *  角色项);停用只对在职的行、启用只对已停用的行 —— 两个位各管一个方向。 */
+export function userRowActions(
+  row: Pick<UserOut, 'capabilities' | 'grantableRoles' | 'blockedReason' | 'role' | 'is_active'>,
+): UserRowActions {
+  const c = row.capabilities
+  const otherRoles = (row.grantableRoles ?? []).filter((r) => r !== row.role)
+  return {
+    menu: compact([
+      yes(c, 'editProfile') && { key: 'editProfile', label: '编辑昵称' },
+      ...(yes(c, 'setRole')
+        ? otherRoles.map((r) => ({
+            key: `setRole:${r}` as const, label: `设为 ${platformRoleLabel(r)}` }))
+        : []),
+      yes(c, 'resetPassword') && { key: 'resetPassword', label: '重置密码' },
+      yes(c, 'deactivate') && row.is_active && { key: 'deactivate', label: '停用账号' },
+      yes(c, 'activate') && !row.is_active && { key: 'activate', label: '启用账号' },
+      yes(c, 'delete') && { key: 'delete', label: '删除', danger: true },
+    ]),
+    blockedReason: row.blockedReason ?? null,
   }
 }

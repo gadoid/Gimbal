@@ -16,6 +16,7 @@ import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import UsersAdmin from '@/views/UsersAdmin.vue'
 import * as usersApi from '@/api/users'
+import type { UserOut } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 
@@ -31,10 +32,26 @@ vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
-const USERS = [
-  { id: 1, username: 'root', display_name: 'Root', role: 'super_admin', is_active: true, created_at: '2026-01-01T00:00:00Z' },
-  { id: 2, username: 'alice', display_name: '', role: 'user', is_active: true, created_at: '2026-02-01T00:00:00Z' },
-  { id: 3, username: 'bob', display_name: 'Bob', role: 'user', is_active: false, created_at: '2026-03-01T00:00:00Z' },
+/** 行能力位夹具(授权体系切片 2d:后端按表 D 的平台角色规则逐行下发)。
+ *  root 是唯一的在职超管:改不了自己的角色、停用不了、删不了,带原因;
+ *  alice / bob 是别人的行:全部可做(bob 已停用 → 只有「启用」)。 */
+const WHY_LAST = '最后一名在职的超级管理员,不能降级、停用或删除;请先指定另一名超级管理员'
+const MANAGE = { editProfile: true, setRole: true, deactivate: true, activate: false, delete: true, resetPassword: true }
+const ALL_ROLES = ['user', 'admin', 'super_admin'] as const
+const USERS: UserOut[] = [
+  {
+    id: 1, username: 'root', display_name: 'Root', role: 'super_admin', is_active: true, created_at: '2026-01-01T00:00:00Z',
+    capabilities: { ...MANAGE, setRole: false, deactivate: false, delete: false },
+    grantableRoles: ['super_admin'], blockedReason: WHY_LAST,
+  },
+  {
+    id: 2, username: 'alice', display_name: '', role: 'user', is_active: true, created_at: '2026-02-01T00:00:00Z',
+    capabilities: MANAGE, grantableRoles: [...ALL_ROLES], blockedReason: null,
+  },
+  {
+    id: 3, username: 'bob', display_name: 'Bob', role: 'user', is_active: false, created_at: '2026-03-01T00:00:00Z',
+    capabilities: { ...MANAGE, deactivate: false, activate: true }, grantableRoles: [...ALL_ROLES], blockedReason: null,
+  },
 ]
 
 /** Portal 内元素查询(shadcn Dialog/DropdownMenu 渲染在 body) */
@@ -256,6 +273,62 @@ describe('UsersAdmin — 行操作(DropdownMenu 经 Portal 渲染)', () => {
     await w.find('[data-testid="user-row-2"]').trigger('click')
     await vi.waitFor(() =>
       expect(w.router.currentRoute.value.path).toBe('/admin/users/2'))
+    w.unmount()
+  })
+
+  it('行上没有能力位(旧后端)→ 只读,不出菜单', async () => {
+    loginAs(1)
+    vi.mocked(usersApi.list).mockResolvedValue({
+      items: USERS.map(({ capabilities, grantableRoles, blockedReason, ...bare }) => bare as never),
+      total: 3, page: 1, pageSize: 50,
+    })
+    const w = await mountPage()
+    expect(w.find('[data-testid="user-more-2"]').exists()).toBe(false)
+    expect(w.find('[data-testid="user-more-3"]').exists()).toBe(false)
+    // 本行仍在(「— 自助 —」不依赖能力位),点行钻取照常
+    expect(w.find('[data-testid="user-self-1"]').text()).toContain('自助')
+    w.unmount()
+  })
+
+  it('末位在职超管看自己那一行:不出菜单,带后端给的原因', async () => {
+    loginAs(1)
+    const w = await mountPage()
+    expect(w.find('[data-testid="user-more-1"]').exists()).toBe(false)
+    const self = w.find('[data-testid="user-self-1"]')
+    expect(self.text()).toContain('自助')
+    expect(self.find('.blocked-mark').exists()).toBe(true)
+    expect(self.attributes('title')).toBe(WHY_LAST)
+    // 别人的行没有原因提示
+    expect(w.find('[data-testid="user-row-2"] .blocked-mark').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('角色项只列可授角色:只能保持现角色的那一行不出「设为 …」', async () => {
+    loginAs(4)                                   // 换一个人登录,root 就成了「别人」
+    vi.mocked(usersApi.list).mockResolvedValue({
+      items: USERS, total: 3, page: 1, pageSize: 50,
+    })
+    const w = await mountPage()
+    await openMenu(w, 1)
+    const scope = qAll('[role="menu"]').at(-1)!
+    const labels = [...scope.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim())
+    expect(labels).toEqual(['编辑昵称', '重置密码'])     // 没有「设为 …」「停用账号」「删除」
+    expect(scope.querySelector('[data-testid^="act-role-"]')).toBeNull()
+    // alice 的行(现角色 user):三种角色里除现角色以外的两项
+    await openMenu(w, 2)
+    const alice = qAll('[role="menu"]').at(-1)!
+    expect([...alice.querySelectorAll('[data-testid^="act-role-"]')].map((el) => el.getAttribute('data-testid')))
+      .toEqual(['act-role-admin', 'act-role-super_admin'])
+    w.unmount()
+  })
+
+  it('已停用的行:菜单给「启用账号」,没有「停用账号」', async () => {
+    loginAs(1)
+    const w = await mountPage()
+    await openMenu(w, 3)
+    const labels = qAll('[role="menuitem"]').map((el) => el.textContent?.trim())
+    expect(labels).toContain('启用账号')
+    expect(labels).not.toContain('停用账号')
     w.unmount()
   })
 

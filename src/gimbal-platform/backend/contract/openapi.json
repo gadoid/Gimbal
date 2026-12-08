@@ -10853,6 +10853,45 @@
         "title": "UnreadCountOut",
         "type": "object"
       },
+      "UserCapabilities": {
+        "description": "平台用户行的能力位(缺位一律只读:旧后端 / /auth/me 不带)。\n\n* ``editProfile`` / ``resetPassword``:持 ``users.manage`` 对任何一行,或本人\n  对自己那一行(自助);\n* ``setRole``:持 ``users.manage``,且这一行还有别的角色可落(末位在职超管\n  只能保持「超级管理员」);可选的角色另见 ``grantableRoles``;\n* ``deactivate`` / ``activate``:持 ``users.manage``、不是本人;停用另须操作\n  之后平台仍有在职的用户管理者。已是目标状态时为假(停用只对在职的行,\n  启用只对已停用的行);\n* ``delete``:持 ``users.manage``、不是本人,且操作之后平台仍有在职的用户\n  管理者。\n\n资源约束不进位:该用户是某些普通项目的最后一个有效项目管理员时,停用与\n删除由端点回 409 ``user_last_project_admin``。",
+        "properties": {
+          "activate": {
+            "title": "Activate",
+            "type": "boolean"
+          },
+          "deactivate": {
+            "title": "Deactivate",
+            "type": "boolean"
+          },
+          "delete": {
+            "title": "Delete",
+            "type": "boolean"
+          },
+          "editProfile": {
+            "title": "Editprofile",
+            "type": "boolean"
+          },
+          "resetPassword": {
+            "title": "Resetpassword",
+            "type": "boolean"
+          },
+          "setRole": {
+            "title": "Setrole",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "editProfile",
+          "setRole",
+          "deactivate",
+          "activate",
+          "delete",
+          "resetPassword"
+        ],
+        "title": "UserCapabilities",
+        "type": "object"
+      },
       "UserCreateIn": {
         "description": "Payload for POST /users(admin 开号,M2.5 收紧:任何登录用户都能\n自行开号的 spec-1 遗留已闭合 —— 用户管理页是唯一开号入口)。",
         "properties": {
@@ -10937,7 +10976,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/UserPublic"
+              "$ref": "#/components/schemas/UserOut"
             },
             "title": "Items",
             "type": "array"
@@ -10962,6 +11001,114 @@
           "items"
         ],
         "title": "UserListOut",
+        "type": "object"
+      },
+      "UserOut": {
+        "description": "用户管理面的一行。",
+        "properties": {
+          "blockedReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blockedreason"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "grantableRoles": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "user",
+                    "admin",
+                    "super_admin"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grantableroles"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "is_system": {
+            "default": false,
+            "title": "Is System",
+            "type": "boolean"
+          },
+          "role": {
+            "default": "user",
+            "enum": [
+              "user",
+              "admin",
+              "super_admin"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "is_active",
+          "created_at"
+        ],
+        "title": "UserOut",
         "type": "object"
       },
       "UserPatchIn": {
@@ -28805,7 +28952,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserPublic"
+                  "$ref": "#/components/schemas/UserOut"
                 }
               }
             },
@@ -28938,7 +29085,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserPublic"
+                  "$ref": "#/components/schemas/UserOut"
                 }
               }
             },
@@ -28994,7 +29141,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserPublic"
+                  "$ref": "#/components/schemas/UserOut"
                 }
               }
             },

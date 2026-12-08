@@ -287,3 +287,11 @@ table_d:
     assign: {grantor: token.manage,     roles: [], grant_if: [target_project_admin], revoke_if: []}
   public_maintainer:
     assign: {grantor: content.transfer, roles: [], grant_if: [target_employed, target_not_current], revoke_if: []}
+  # 平台角色(方案 §3.7 首行,切片 2d):与项目角色同形。降级不要求目标在职;停用与
+  # 删除不能对本人做;三条路都有末位保护(操作之后平台仍有在职的用户管理者,
+  # valid_manager_remains)。授予人是表 A 的能力名(平台域,不在表 C 里)。开号没有
+  # 登记行(新建的账号不可能是系统账号;可开成的角色由请求体白名单把守)。
+  platform_role:
+    change:     {grantor: users.manage, roles: [user, admin, super_admin], grant_if: [target_not_system], revoke_if: [valid_manager_remains]}
+    deactivate: {grantor: users.manage, roles: [],                      grant_if: [target_not_system, target_not_self], revoke_if: [valid_manager_remains]}
+    delete:     {grantor: users.manage, roles: [],                      grant_if: [target_not_system, target_not_self], revoke_if: [valid_manager_remains]}

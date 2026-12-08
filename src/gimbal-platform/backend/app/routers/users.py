@@ -18,6 +18,13 @@ Hard business constraints:
   409 / code 4092.
 * Reset-password returns a fresh random 12-char plaintext password exactly
   once; only the bcrypt hash is persisted.
+
+授权体系切片 2d(方案 §3.7 / §4.6 / §4.7):末位保护的三处判定(降级、停用、
+删除)读表 D 的平台角色规则(``app/authz/grants.py``);用户列表与单行回包每行
+下发 ``capabilities`` / ``grantableRoles`` / ``blockedReason``,与这两个写端点
+是同一组函数的两次调用 —— 位为真端点必放行,位为假端点必拒绝。在职的用户
+管理者数是全局一次查询(此前前端按当前页的行数估,跨页会误判)。平台末位
+保护只有应用层这一道,没有数据库触发器(方案 §4.7 登记的已知差异)。
 """
 from __future__ import annotations
 
@@ -31,6 +38,16 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz.grants import (
+    CHANGE,
+    DEACTIVATE,
+    DELETE,
+    PLATFORM_ROLE,
+    MemberFacts,
+    grantable_roles,
+    revoke_permits,
+    user_actions,
+)
 from ..core.db import get_db
 from ..core.deps import AdminUser, CurrentUser, MemberUser
 from ..core.security import hash_password
@@ -38,6 +55,7 @@ from ..models.auth_account import AuthAccount
 from ..models.constant_entry import ConstantEntry
 from ..models.user import User
 from ..schemas.user import (
+    UserCapabilities,
     UserCreateIn,
     UserDeleteIn,
     UserListOut,
@@ -88,16 +106,41 @@ async def _count_admins(db: AsyncSession) -> int:
     ).scalar_one()
 
 
-async def _remaining_admins(db: AsyncSession, target: User) -> int:
-    """A4(②):对 ``target`` 降级 / 停用 / 删除之后剩余的在职管理员数。
-    目标自身在职则不计入(与 ``routers/projects.py`` 成员降级 / 移除的
-    ``count_valid_admins`` 预检同款)—— 已停用的管理员行被降级或删除
-    不减员,不得误拦。"""
-    remaining = await _count_admins(db)
-    if (target.is_active and not target.is_system
-            and target.role in roles_with("users.manage")):
-        remaining -= 1
-    return remaining
+def _can_manage(caller: User) -> bool:
+    """请求者持 ``users.manage``(表 A:超管)。"""
+    return has_capability(caller, "users.manage")
+
+
+def _facts(target: User, *, valid_admins: int,
+           viewer_id: int | None = None) -> MemberFacts:
+    """表 D 平台角色规则要的事实(纯函数):目标的角色、是否在职(在职 ∧ 非
+    系统)、是不是请求者本人、全平台在职的用户管理者数(**含目标自己**)。
+    已停用的超管不算有效:被降级或删除不减员,不得误拦(A4(②))。"""
+    return MemberFacts(
+        role=target.role,
+        employed=bool(target.is_active) and not target.is_system,
+        valid_admins=valid_admins,
+        own_row=(target.id == viewer_id) if viewer_id is not None else None,
+        system=bool(target.is_system))
+
+
+async def _user_row(db: AsyncSession, viewer: User, target: User, *,
+                    valid_admins: int | None = None) -> UserOut:
+    """用户管理面的一行:基础字段 + 行能力位(与写端点同一组表 D 函数)。
+    ``valid_admins`` 由列表每页算一次传入,行内不查库。"""
+    if valid_admins is None:
+        valid_admins = await _count_admins(db)
+    acts = user_actions(
+        _facts(target, valid_admins=valid_admins, viewer_id=viewer.id),
+        can_manage=_can_manage(viewer))
+    out = _user_out(target)
+    out.capabilities = UserCapabilities(
+        editProfile=acts.edit_profile, setRole=acts.set_role,
+        deactivate=acts.deactivate, activate=acts.activate,
+        delete=acts.delete, resetPassword=acts.reset_password)
+    out.grantableRoles = list(acts.grantable_roles)
+    out.blockedReason = acts.blocked_reason
+    return out
 
 
 # ── GET /roster — 成员选择器 ─────────────────
@@ -155,8 +198,11 @@ async def list_users(
         base.order_by(User.id)
         .offset((page - 1) * page_size).limit(page_size)
     )).scalars().all()
+    # 在职的用户管理者数全局算一次(不分页):末位保护看的是全平台
+    valid_admins = await _count_admins(db) if _can_manage(user) else 0
     return UserListOut(
-        items=[_user_out(u) for u in rows],
+        items=[await _user_row(db, user, u, valid_admins=valid_admins)
+               for u in rows],
         total=total, page=page, page_size=page_size,
     )
 
@@ -182,7 +228,7 @@ async def get_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=code_detail(USER_NOT_FOUND, "用户不存在"),
         )
-    return _user_out(target)
+    return await _user_row(db, user, target)
 
 
 # ── POST / ─────────────────────────────────────────────────────────────
@@ -233,7 +279,7 @@ async def create_user(
         resource_name=new_user.display_name or new_user.username,
         detail={"username": new_user.username, "role": new_user.role},
     )
-    return _user_out(new_user)
+    return await _user_row(db, user, new_user)
 
 
 # ── PATCH /{user_id} ───────────────────────────────────────────────────
@@ -277,7 +323,7 @@ async def patch_user(
     prev_role, prev_active = target.role, target.is_active
 
     # ── authorization (privilege-escalation fix) ──
-    if not has_capability(caller, "users.manage"):
+    if not _can_manage(caller):
         if target.id != caller.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -289,35 +335,32 @@ async def patch_user(
                 detail=code_detail(MEMBER_PATCH_FORBIDDEN, "只有管理员可以变更角色"),
             )
 
-    # 末位保护按表 A 判「是否用户管理者」(更名只动表,不动这里)
-    managers = roles_with("users.manage")
-    demoting_admin = (
-        "role" in data
-        and data["role"] not in managers
-        and target.role in managers
-    )
-    if demoting_admin:
-        # A4(②):计数只数在职、目标自身不计入(_remaining_admins)
-        remaining = await _remaining_admins(db, target)
-        if remaining <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=code_detail(LAST_ADMIN, "不能降级最后一个管理员"),
-            )
+    # 末位保护读表 D 的平台角色规则(app/authz/grants.py,方案 §3.7):降级与
+    # 停用之后,平台仍须有在职的用户管理者。计数只数在职、目标自身不计入
+    # (A4(②))—— 已停用的超管被降级不减员,不拦。降级那一侧看可授角色:
+    # 末位在职超管只能保持「超级管理员」。规则的另一半(目标非系统、停用不做
+    # 本人)是上面的 system_user_protected 与下方「自改面」的 403。
+    facts = _facts(target, valid_admins=await _count_admins(db),
+                   viewer_id=caller.id)
+    demoted = ("role" in data and data["role"] != target.role
+               and data["role"] not in grantable_roles(
+                   CHANGE, facts, grant_kind=PLATFORM_ROLE))
+    if demoted:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=code_detail(LAST_ADMIN, "不能降级最后一个管理员"),
+        )
 
     # A4(②):末位保护覆盖停用轴(此前只有降级轴)—— 停用一名在职管理员
     # 后若再无在职管理员 → 409;否则平台降到零在职超管,此后无人能恢复
-    deactivating_admin = (
-        "is_active" in data and prev_active and not data["is_active"]
-        and target.role in managers
-    )
-    if deactivating_admin:
-        remaining = await _remaining_admins(db, target)
-        if remaining <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=code_detail(LAST_ADMIN, "不能停用最后一个管理员"),
-            )
+    deactivating = ("is_active" in data and prev_active
+                    and not data["is_active"]
+                    and not revoke_permits(PLATFORM_ROLE, DEACTIVATE, facts))
+    if deactivating:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=code_detail(LAST_ADMIN, "不能停用最后一个管理员"),
+        )
 
     # A4(①):自改面不得提权、不得绕过改密流程 —— 本人改本人时 is_active
     # 与 new_password 一律拒(有无 users.manage 同口径):停用不是自助动作
@@ -477,7 +520,7 @@ async def patch_user(
             resource_name=target.display_name or target.username,
             detail={"reason": "deactivated", "count": revoked_tokens},
         )
-    return _user_out(target)
+    return await _user_row(db, caller, target)
 
 
 # ── 重置密码三件套(reset-password 入口与 PATCH 改他人密码共用)────────
@@ -602,7 +645,7 @@ async def reset_password(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=code_detail(USER_NOT_FOUND, "用户不存在"),
         )
-    if not has_capability(caller, "users.manage") and caller.id != target.id:
+    if not _can_manage(caller) and caller.id != target.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=code_detail(RESET_OTHER_PASSWORD, "只有管理员或本人可以重置该密码"),
@@ -687,20 +730,21 @@ async def delete_user(
                     "message": "系统用户(__platform__)受保护,不能删除"},
         )
 
-    if not has_capability(caller, "users.manage"):
+    if not _can_manage(caller):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=code_detail(ADMIN_REQUIRED, "需要管理员权限"),
         )
 
-    if target.role in roles_with("users.manage"):
-        # A4(②):计数只数在职、目标自身不计入(_remaining_admins)
-        remaining = await _remaining_admins(db, target)
-        if remaining <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=code_detail(LAST_ADMIN, "不能删除最后一个管理员"),
-            )
+    # 末位保护读表 D「平台角色 · 删除」(与降级、停用同一个条件):操作之后
+    # 平台仍须有在职的用户管理者
+    facts = _facts(target, valid_admins=await _count_admins(db),
+                   viewer_id=caller.id)
+    if not revoke_permits(PLATFORM_ROLE, DELETE, facts):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=code_detail(LAST_ADMIN, "不能删除最后一个管理员"),
+        )
 
     # UPC §13:普通项目最后一个有效管理员离职前必须交接管理员权限
     # 或归档 —— DB 延迟约束触发器兜底,这里先给人话 409。

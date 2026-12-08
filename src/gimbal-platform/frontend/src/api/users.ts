@@ -1,8 +1,40 @@
 /** users.ts — typed wrappers around /api/users/* endpoints. */
 import http from './http'
 import type { UserPublic } from './auth'
+import type { PlatformRole } from '@/utils/platformRole'
 
-export type UserOut = UserPublic
+/** 平台用户行的能力位(授权体系切片 2d,方案 §4.6「平台用户」)。位名与后端
+ *  app/schemas/user.py 的 UserCapabilities 逐一对应;与 PATCH / DELETE /users
+ *  两个写端点出自同一组表 D 函数(app/authz/grants.py 的平台角色规则)——
+ *  位为真端点必放行,位为假端点必拒绝。缺位一律只读(旧后端、/auth/me)。 */
+export interface UserCapabilities {
+  /** 改昵称:持 users.manage 对任何一行,或本人对自己 */
+  editProfile: boolean
+  /** 还有别的角色可落(末位在职超管只能保持现角色 → 假);可选项见 grantableRoles */
+  setRole: boolean
+  /** 停用:不是本人,且操作之后平台仍有在职的用户管理者;只对在职的行 */
+  deactivate: boolean
+  /** 启用:不是本人;只对已停用的行 */
+  activate: boolean
+  /** 删除:不是本人,且操作之后平台仍有在职的用户管理者 */
+  delete: boolean
+  /** 重置密码:持 users.manage 对任何一行,或本人对自己 */
+  resetPassword: boolean
+}
+
+/** 位名表(对拍见 utils/__tests__/rowCaps.test.ts) */
+export const USER_BITS: readonly (keyof UserCapabilities)[] = [
+  'editProfile', 'setRole', 'deactivate', 'activate', 'delete', 'resetPassword',
+]
+
+/** 用户管理面的一行:公共字段 + 行能力位。/auth/me 的用户对象不带后三项。 */
+export type UserOut = UserPublic & {
+  capabilities?: UserCapabilities
+  /** 这次能落的角色;末位在职超管只剩现角色 */
+  grantableRoles?: PlatformRole[] | null
+  /** 撤销资格不成立时后端给的人话;能做或与请求者无关时为空 */
+  blockedReason?: string | null
+}
 
 export interface UserCreateIn {
   username: string
