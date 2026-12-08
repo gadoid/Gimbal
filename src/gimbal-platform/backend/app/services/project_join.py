@@ -42,10 +42,12 @@ JOINED = "joined"
 PENDING = "pending"
 
 #: 项目角色在通知文案里的叫法(批准、手动添加、改角色三处通知当事人时
-#: 共用;与可授角色同一组取值,新增角色时这里要跟着补)
+#: 共用;与可授角色同一组取值,新增角色时这里要跟着补)。与界面同一口径
+#: (称谓单点,授权体系切片 2c):``member`` 界面上叫「开发者」,通知里
+#: 原先叫「成员」—— 同一个角色两个词,后端这一半随收尾片统一(台账 §3.83)
 ROLE_LABELS = {
     ProjectMember.ROLE_ADMIN: "项目管理员",
-    ProjectMember.ROLE_MEMBER: "成员",
+    ProjectMember.ROLE_MEMBER: "开发者",
     ProjectMember.ROLE_USER: "只读成员",
 }
 
@@ -82,6 +84,36 @@ async def supersede_pending(
                 decided_by=actor_id, decided_at=datetime.now(UTC))
         .execution_options(synchronize_session=False))
     return res.rowcount or 0
+
+
+#: 项目进入删除流程时,待审批申请的收口理由(申请人看得到)
+DISPOSAL_REASON = "项目已进入删除流程"
+
+
+async def close_pending_for_disposal(db: AsyncSession, proj: Project) -> int:
+    """项目进入删除流程:它的待审批加入申请全部关闭为 ``rejected``,理由
+    写明原因、没有裁决人,申请人各收一条通知(行为稿 H6 的另一半 ——
+    此前申请一直挂到项目管理员裁决时才 409)。项目后来被恢复,申请人
+    看到的就是「上次申请被驳回 + 这条理由」,可以重新申请。
+
+    调用方已持有项目行锁 —— 申请行永远最后动,与批准 / 驳回串行:后到的
+    一方在锁内复查被挡下。返回关闭的条数。不提交;通知行与关闭同生共死。"""
+    rows = list((await db.execute(
+        select(ProjectJoinRequest)
+        .where(ProjectJoinRequest.project_id == proj.id,
+               ProjectJoinRequest.status == ProjectJoinRequest.STATUS_PENDING)
+        .order_by(ProjectJoinRequest.id))).scalars().all())
+    for req in rows:
+        req.status = ProjectJoinRequest.STATUS_REJECTED
+        req.reason = DISPOSAL_REASON
+        req.decided_by = None
+        req.decided_at = datetime.now(UTC)
+        await notify_svc.create_notification(
+            db, user_id=req.user_id, type_="project_join.rejected",
+            title="加入项目申请已关闭",
+            body=f"项目「{proj.name}」已进入删除流程,你的加入申请已关闭",
+            link="/projects", payload={"requestId": req.id}, commit=False)
+    return len(rows)
 
 
 async def join_or_apply(

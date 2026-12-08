@@ -1160,7 +1160,7 @@
       ],
       "sites": [
         "app/routers/exec_configs.py:319",
-        "app/routers/exec_configs.py:575"
+        "app/routers/exec_configs.py:580"
       ],
       "statuses": [
         409
@@ -1174,7 +1174,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:647"
+        "app/routers/exec_configs.py:652"
       ],
       "statuses": [
         409
@@ -1234,7 +1234,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:530"
+        "app/routers/exec_configs.py:535"
       ],
       "statuses": [
         409
@@ -1332,7 +1332,7 @@
       "sites": [
         "app/routers/integration.py:114",
         "app/routers/integration.py:1086",
-        "app/services/project_join.py:97"
+        "app/services/project_join.py:129"
       ],
       "statuses": [
         403
@@ -1630,8 +1630,8 @@
       "sites": [
         "app/routers/project_join_requests.py:143",
         "app/routers/projects.py:1416",
-        "app/services/project_join.py:114",
-        "app/services/project_join.py:148"
+        "app/services/project_join.py:146",
+        "app/services/project_join.py:180"
       ],
       "statuses": [
         409
@@ -1646,7 +1646,7 @@
       ],
       "sites": [
         "app/routers/projects.py:1408",
-        "app/services/project_join.py:141"
+        "app/services/project_join.py:173"
       ],
       "statuses": [
         422
@@ -1869,8 +1869,8 @@
         "app/routers/report_definitions.py:131",
         "app/routers/scenarios.py:675",
         "app/routers/webhook_deliveries.py:56",
-        "app/services/project_join.py:54",
-        "app/services/project_join.py:103",
+        "app/services/project_join.py:56",
+        "app/services/project_join.py:135",
         "app/services/project_promotion.py:55",
         "app/services/project_promotion.py:89",
         "app/services/project_promotion.py:102",
@@ -1945,7 +1945,7 @@
         "app/routers/project_promotions.py:307",
         "app/routers/project_promotions.py:368",
         "app/routers/project_promotions.py:413",
-        "app/services/project_join.py:63"
+        "app/services/project_join.py:65"
       ],
       "statuses": [
         409
@@ -2333,7 +2333,7 @@
         "app/routers/integration.py:75",
         "app/routers/project_promotions.py:144",
         "app/routers/runs.py:272",
-        "app/services/project_join.py:109",
+        "app/services/project_join.py:141",
         "app/services/scheme_repair.py:289"
       ],
       "statuses": [
@@ -2376,7 +2376,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:383",
+        "app/routers/exec_configs.py:388",
         "app/routers/integration.py:422",
         "app/routers/scenarios.py:446",
         "app/routers/suites.py:257"
@@ -3694,8 +3694,8 @@
     "app/routers/asset_packages.py:32": "e.code",
     "app/routers/auth_sessions.py:290": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
     "app/routers/auth_sessions.py:403": "_msg or '更新冲突:同系统同环境已存在同名账户'",
-    "app/routers/exec_configs.py:422": "e.code",
-    "app/routers/exec_configs.py:503": "e.code",
+    "app/routers/exec_configs.py:427": "e.code",
+    "app/routers/exec_configs.py:508": "e.code",
     "app/routers/executions.py:1087": "e.code",
     "app/routers/executions.py:1243": "e.code",
     "app/routers/executions.py:1248": "e.code",

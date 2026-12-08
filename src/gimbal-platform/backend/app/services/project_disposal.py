@@ -137,12 +137,18 @@ async def switch_default_away(db: AsyncSession, proj: Project,
 
 async def start_disposal(db: AsyncSession, actor: Any,
                          proj: Project) -> None:
-    """入口事务段:外部状态 → deleting + 三步 pending 进度行(**幂等
-    插入**)+ 严格审计(直接 ``db.add`` + flush,失败上抛整笔回滚 ——
-    与 0075 处置审计同纪律)。调用方已过门(可见性/管理/内容闸)、
+    """入口事务段:外部状态 → deleting + 待审批加入申请关闭 + 三步 pending
+    进度行(**幂等插入**)+ 严格审计(直接 ``db.add`` + flush,失败上抛整笔
+    回滚 —— 与 0075 处置审计同纪律)。调用方已过门(可见性/管理/内容闸)、
     行锁、默认私有空间原子切换与历史台账行收口;调用方 commit。"""
     from ..models.permission import AuditLog  # 函数内取:测试注入面一致
     proj.status = Project.STATUS_DELETING
+    # H6 的另一半(行为稿;台账 §3.83 ②):项目进入删除流程,待审批的
+    # 加入申请随之关闭并通知申请人 —— 此前一直挂到管理员裁决时才 409。
+    # 只有普通项目有加入申请
+    from .project_join import close_pending_for_disposal
+    closed = (await close_pending_for_disposal(db, proj)
+              if proj.kind == Project.KIND_NORMAL else 0)
     # H5+C11(实现评审): 进度行改幂等插入 —— 入口状态闸之外的重入(直调 /
     # 竞态)不再撞 uq_project_disposal_step(project_id, step) 报 500;
     # 已在案的步骤行原样保留(断点与退避记账不归零)。列级 default
@@ -156,7 +162,8 @@ async def start_disposal(db: AsyncSession, actor: Any,
         actor_name=actor.display_name or actor.username,
         action="project.delete_started", resource_type="project",
         resource_id=str(proj.id),
-        detail={"name": proj.name, "kind": proj.kind}))
+        detail={"name": proj.name, "kind": proj.kind,
+                "joinRequestsClosed": closed}))
     # strict:进度行/审计任何失败上抛,项目状态翻转随整笔回滚
     await db.flush()
 

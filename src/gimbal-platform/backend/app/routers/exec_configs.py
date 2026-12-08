@@ -360,15 +360,20 @@ async def _audit_write(db: AsyncSession, user, op: str, row, *,
     只记坐标与改动面,**载荷不落** —— carryOverrides 的值是业务参数,可能
     内联敏感值(§4「零凭证值」说的是不存凭证,不等于值都不敏感)。``row`` 要
     有 ``id`` / ``name`` / ``principal_id`` / ``project_id``;删除后行已不在,
-    调用方传删前取的快照。个人面与项目面都记。"""
+    调用方传删前取的快照。
+
+    **只记项目面**(授权体系收尾,台账 §3.83 ③):项目配置是执行的公共身份
+    出处,谁动过都要查得到;个人面的配置是每个用户自己的常用操作,建、改、
+    换默认、复制、删各记一行只会把审计页淹掉 —— 用户拍板个人面不记。"""
+    if row.project_id is None:
+        return
     from ..services import audit as audit_svc
 
     await audit_svc.record(
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="exec_config.write", resource_type="exec_config",
         resource_id=str(row.id), resource_name=row.name,
-        detail={"op": op,
-                "scope": "user" if row.principal_id is not None else "project",
+        detail={"op": op, "scope": "project",
                 "project_id": row.project_id, **(extra or {})})
 
 

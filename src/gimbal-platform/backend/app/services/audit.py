@@ -135,7 +135,7 @@ AUDIT_ACTIONS = (
     # 成员自己的操作也记:它们决定执行拿什么身份、往哪发请求,或直接
     # 改写场景。行里只记坐标与改动面,载荷值不落(执行配置的
     # carryOverrides、凭证口令、拨测回话里的令牌预览)
-    "exec_config.write",   # 执行配置建/改/设默认/复制/删(detail.op;个人面与项目面)
+    "exec_config.write",   # 执行配置建/改/设默认/复制/删(detail.op;只记项目面,台账 §3.83)
     "credential.probe",    # 凭证拨测(个人池与项目池;明文出口,记坐标与结果)
     "execution.delete",    # 删除已收口的执行(只认 JWT)
     "execution.rerun",     # 重跑(资源 = 被重跑的那条,detail.rerun_as = 新执行)

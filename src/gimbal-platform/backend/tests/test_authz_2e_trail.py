@@ -272,20 +272,26 @@ async def test_template_patch_by_token_records_the_values_before(client):
 
 # ── 敏感写补审计(§6.3)───────────────────────────────────────────────
 
-async def test_every_exec_config_write_face_leaves_a_row_without_the_payload(client):
-    me = await role_headers(client, "e2e_ec_me")
-    uid = await _uid("e2e_ec_me")
+async def test_project_exec_config_writes_leave_a_row_without_the_payload(client):
+    """项目面五个写面各留一条:前值、改动面、从哪条复制、换下的是哪条默认、
+    删前的名称;载荷值不落;被拒的写不记。"""
+    pad = await role_headers(client, "e2e_ec_pad")
+    uid = await _uid("e2e_ec_pad")
     secret = "e2e-carry-s3cr3t"
     # carryOverrides 的值是业务参数,可能内联敏感值:配置行照存,审计行不存
     systems = [{"service": "crm", "bindings": {}, "carryOverrides": {"apiKey": secret}}]
+    # me 是项目里的开发者:写项目配置会被拒(见文末)
+    me = await role_headers(client, "e2e_ec_me")
+    pid = await mk_normal_project("e2e-ec", {"e2e_ec_pad": _A, "e2e_ec_me": _M})
+    base = f"/api/projects/{pid}/exec-configs"
 
     def mine(row: dict, **extra) -> dict:
         return {"actor": uid, "resource": str(row["id"]),
-                "resource_name": row["name"], "scope": "user",
-                "project_id": None, **extra}
+                "resource_name": row["name"], "scope": "project",
+                "project_id": pid, **extra}
 
     async def create(name: str) -> dict:
-        r = await client.post("/api/exec-configs", headers=me,
+        r = await client.post(base, headers=pad,
                               json={"name": name, "systems": systems})
         assert r.status_code == 201, r.text
         return r.json()
@@ -295,7 +301,7 @@ async def test_every_exec_config_write_face_leaves_a_row_without_the_payload(cli
         mine(main, op="create")]
 
     # 改:名称与版本的前值 + 碰到的内容面
-    r = await client.patch(f"/api/exec-configs/{main['id']}", headers=me, json={
+    r = await client.patch(f"{base}/{main['id']}", headers=pad, json={
         "expectedRevision": 0, "name": "renamed", "description": "d"})
     assert r.status_code == 200, r.text
     renamed = r.json()
@@ -303,13 +309,13 @@ async def test_every_exec_config_write_face_leaves_a_row_without_the_payload(cli
         mine(renamed, op="update", name_from="mine", revision_from=0,
              revision=renamed["revision"], changed=["name", "description"])]
     # 空写(只带版本号)不记:什么都没改
-    r = await client.patch(f"/api/exec-configs/{main['id']}", headers=me, json={
+    r = await client.patch(f"{base}/{main['id']}", headers=pad, json={
         "expectedRevision": renamed["revision"]})
     assert r.status_code == 200, r.text
     assert len(await _audits("exec_config.write", resource=str(main["id"]))) == 2
 
     # 复制:记从哪一条复制
-    r = await client.post(f"/api/exec-configs/{main['id']}/copy", headers=me,
+    r = await client.post(f"{base}/{main['id']}/copy", headers=pad,
                           json={"name": "copy-of-renamed"})
     assert r.status_code == 201, r.text
     copy = r.json()
@@ -317,10 +323,10 @@ async def test_every_exec_config_write_face_leaves_a_row_without_the_payload(cli
         mine(copy, op="copy", source_id=main["id"], source_name="renamed")]
 
     # 设默认:前值是被换下的那一条(第一次没有默认,前值为空)
-    assert (await client.post(f"/api/exec-configs/{copy['id']}/default",
-                              headers=me)).status_code == 200
-    assert (await client.post(f"/api/exec-configs/{main['id']}/default",
-                              headers=me)).status_code == 200
+    assert (await client.post(f"{base}/{copy['id']}/default",
+                              headers=pad)).status_code == 200
+    assert (await client.post(f"{base}/{main['id']}/default",
+                              headers=pad)).status_code == 200
     (first,) = await _audits("exec_config.write", resource=str(copy["id"]),
                              op="set_default")
     (second,) = await _audits("exec_config.write", resource=str(main["id"]),
@@ -328,26 +334,52 @@ async def test_every_exec_config_write_face_leaves_a_row_without_the_payload(cli
     assert (first["default_from"], second["default_from"]) == (None, copy["id"])
 
     # 删:行已经不在,名称是删前取的
-    assert (await client.delete(f"/api/exec-configs/{copy['id']}",
-                                headers=me)).status_code == 204
+    assert (await client.delete(f"{base}/{copy['id']}",
+                                headers=pad)).status_code == 204
     assert await _audits("exec_config.write", resource=str(copy["id"]),
                          op="delete") == [mine(copy, op="delete")]
 
     # 被拒的写不记:成员动不了项目配置,403 之后没有它的行
-    pad = await role_headers(client, "e2e_ec_pad")
-    pid = await mk_normal_project("e2e-ec", {"e2e_ec_pad": _A, "e2e_ec_me": _M})
-    r = await client.post(f"/api/projects/{pid}/exec-configs", headers=pad,
-                          json={"name": "proj", "systems": systems})
-    assert r.status_code == 201, r.text
-    proj = r.json()
-    (row,) = await _audits("exec_config.write", resource=str(proj["id"]))
-    assert (row["scope"], row["project_id"], row["actor"]) == (
-        "project", pid, await _uid("e2e_ec_pad"))
+    r = await client.post(base, headers=me,
+                          json={"name": "theirs", "systems": systems})
+    assert r.status_code == 403, r.text
+    assert [row for row in await _audits("exec_config.write")
+            if row["actor"] == await _uid("e2e_ec_me")] == []
 
     # 载荷值一条都不落
     dump = json.dumps(await _audits("exec_config.write"), ensure_ascii=False)
     assert secret not in dump
     assert "carryOverrides" not in dump
+
+
+async def test_personal_exec_config_writes_leave_no_audit_row(client):
+    """个人面的执行配置是每个用户自己的常用操作:建、改、复制、设默认、删
+    都不记审计,只记项目面(授权体系收尾,台账 §3.83 ③)。"""
+    me = await role_headers(client, "e2e_ec_prs")
+    uid = await _uid("e2e_ec_prs")
+    systems = [{"service": "crm", "bindings": {}, "carryOverrides": {"k": "v"}}]
+    base = "/api/exec-configs"
+
+    r = await client.post(base, headers=me, json={"name": "mine", "systems": systems})
+    assert r.status_code == 201, r.text
+    main = r.json()
+    r = await client.patch(f"{base}/{main['id']}", headers=me, json={
+        "expectedRevision": 0, "name": "renamed"})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"{base}/{main['id']}/copy", headers=me,
+                          json={"name": "copy-of-renamed"})
+    assert r.status_code == 201, r.text
+    copy = r.json()
+    assert (await client.post(f"{base}/{copy['id']}/default",
+                              headers=me)).status_code == 200
+    assert (await client.delete(f"{base}/{copy['id']}",
+                                headers=me)).status_code == 204
+
+    # 五个写面都打成了,一行都没有:按人没有,按资源也没有
+    rows = await _audits("exec_config.write")
+    assert [row for row in rows if row["actor"] == uid] == []
+    assert [row for row in rows
+            if row["resource"] in {str(main["id"]), str(copy["id"])}] == []
 
 
 async def test_a_probe_leaves_a_row_with_the_outcome_not_the_secret(
@@ -543,14 +575,14 @@ async def test_member_changes_notify_the_party_and_nobody_else(client):
     assert r.status_code == 201, r.text
     assert await _notes(dev, "project_member.added") == [{
         "title": "你已被添加为项目成员",
-        "body": "e2e_nt_pad 把你添加为项目「e2e-nt」的成员", "link": link}]
+        "body": "e2e_nt_pad 把你添加为项目「e2e-nt」的开发者", "link": link}]
 
     # 改角色:从什么改成什么
     r = await client.patch(f"{base}/{dev}", headers=pad, json={"role": _U})
     assert r.status_code == 200, r.text
     assert await _notes(dev, "project_member.role_changed") == [{
         "title": "项目角色已变更",
-        "body": "e2e_nt_pad 把你在项目「e2e-nt」的角色从成员改为只读成员",
+        "body": "e2e_nt_pad 把你在项目「e2e-nt」的角色从开发者改为只读成员",
         "link": link}]
     # 改成原角色是空操作:不再发
     r = await client.patch(f"{base}/{dev}", headers=pad, json={"role": _U})

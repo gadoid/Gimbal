@@ -15,6 +15,7 @@
       申请后被手动添加    → 同一事务里关闭为 superseded
       需申请改可直接加入  → 旧申请不自动批准;本人直接加入时关闭
       申请后项目归档      → 批准被生命周期门挡住;申请保留,恢复后可批
+      申请后项目删除      → 入口关闭为驳回(理由写明、无裁决人),申请人收通知
       申请人停用          → 批准时锁内复查 422
       用户删除            → 申请行级联删除
 
@@ -31,6 +32,8 @@ from app.models.permission import AuditLog, Notification
 from app.models.project import Project, ProjectMember
 from app.models.project_join_request import ProjectJoinRequest
 from app.models.user import User
+from app.services.project_disposal import start_disposal
+from app.services.project_join import DISPOSAL_REASON
 from httpx import AsyncClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -131,6 +134,25 @@ async def _notified(username: str, type_: str) -> int:
         return len((await db.execute(select(Notification.id).where(
             Notification.user_id == await _uid(username),
             Notification.type == type_))).scalars().all())
+
+
+async def _note_texts(username: str, type_: str) -> list[dict]:
+    """某人收到的某一型通知(id 升序):标题、正文、链接。"""
+    uid = await _uid(username)
+    async with db_module.SessionLocal() as db:
+        rows = (await db.execute(select(Notification).where(
+            Notification.user_id == uid, Notification.type == type_)
+            .order_by(Notification.id))).scalars().all()
+    return [{"title": n.title, "body": n.body, "link": n.link} for n in rows]
+
+
+async def _admin_admin(client: AsyncClient, s: SimpleNamespace, tag: str) -> dict:
+    """既是项目管理员、又是平台 admin 的用户(删普通项目两个身份都要有)。"""
+    h = await role_headers(client, f"{tag}_pad", role="admin")
+    r = await client.post(f"/api/projects/{s.pid}/members", headers=s.h_pa,
+                          json={"userId": await _uid(f"{tag}_pad"), "role": "admin"})
+    assert r.status_code == 201, r.text
+    return h
 
 
 async def _audits(action: str, pid: int, **want) -> list[dict]:
@@ -642,6 +664,97 @@ class TestApprove:
         assert (await client.post(f"/api/projects/{s.pid}/restore",
                                   headers=s.h_pa)).status_code == 200
         assert (await client.post(url, headers=s.h_pa, json={})).status_code == 200
+
+    async def test_approve_notification_names_the_role_the_way_the_ui_does(
+            self, client: AsyncClient):
+        """通知里的项目角色叫法与界面同一口径(称谓单点,D11 的后端那一半):
+        ``member`` 叫「开发者」;另两个角色原本就一致。"""
+        for i, (role, label) in enumerate(
+                [("member", "开发者"), ("admin", "项目管理员"), ("user", "只读成员")]):
+            s = await _scene(client, f"lbl{i}")
+            await _apply(client, s.h_out, s.pid)
+            rid = (await _requests(s.pid))[0][0]
+            r = await client.post(
+                f"/api/projects/{s.pid}/join-requests/{rid}/approve",
+                headers=s.h_pa, json={"role": role})
+            assert r.status_code == 200, r.text
+            assert await _note_texts(f"lbl{i}_out", "project_join.approved") == [{
+                "title": "加入项目申请已批准",
+                "body": f"你已成为项目「lbl{i}-项目」的{label}",
+                "link": f"/projects/{s.pid}"}]
+
+    async def test_deleting_the_project_closes_pending_requests_and_tells_applicants(
+            self, client: AsyncClient):
+        """行为稿 H6 的另一半:项目进入删除流程,待审批的加入申请随之关闭 ——
+        驳回态、理由写明原因、没有裁决人;申请人各收一条通知;删除入口的
+        审计记关闭条数。只动待审批的:已撤回的申请原样留着。不再挂到
+        管理员裁决时才 409。"""
+        s = await _scene(client, "dj1")
+        # out 申请后撤回;out2 的申请待审批
+        await _apply(client, s.h_out, s.pid)
+        r_withdrawn = (await _requests(s.pid))[0][0]
+        assert (await client.post(f"{JOIN}/{r_withdrawn}/withdraw",
+                                  headers=s.h_out)).status_code == 200
+        await _apply(client, s.h_out2, s.pid)
+        r_pending = (await _requests(s.pid))[1][0]
+        # 只跑入口事务(不推进管线):项目停在 deleting,申请行留在库里看得见
+        out, pa_id = await _uid("dj1_out"), await _uid("dj1_pa")
+        async with db_module.SessionLocal() as db:
+            proj = await db.get(Project, s.pid, with_for_update=True)
+            await start_disposal(db, await db.get(User, pa_id), proj)
+            await db.commit()
+        assert await _requests(s.pid) == [
+            (r_withdrawn, out, "withdrawn", None, ""),
+            (r_pending, await _uid("dj1_out2"), "rejected", None, DISPOSAL_REASON)]
+        async with db_module.SessionLocal() as db:
+            rows = {rid: (decider, decided) for rid, decider, decided in (await db.execute(
+                select(ProjectJoinRequest.id, ProjectJoinRequest.decided_by,
+                       ProjectJoinRequest.decided_at)
+                .where(ProjectJoinRequest.project_id == s.pid))).all()}
+        # 系统关闭:有裁决时间、没有裁决人;撤回那一行的裁决人仍是申请人本人
+        assert rows[r_pending][0] is None and rows[r_pending][1] is not None
+        assert rows[r_withdrawn][0] == out
+        told = {"title": "加入项目申请已关闭",
+                "body": "项目「dj1-项目」已进入删除流程,你的加入申请已关闭",
+                "link": "/projects"}
+        assert await _note_texts("dj1_out2", "project_join.rejected") == [told]
+        # 撤回过的人与项目管理员都不收
+        assert await _note_texts("dj1_out", "project_join.rejected") == []
+        assert await _note_texts("dj1_pa", "project_join.rejected") == []
+        assert await _note_texts("dj1_pb", "project_join.rejected") == []
+        (row,) = await _audits("project.delete_started", s.pid)
+        assert row["joinRequestsClosed"] == 1 and row["actor"] == pa_id
+        # 关了就是关了:管理员再批是 409,不会冒出成员行
+        r = await client.post(
+            f"/api/projects/{s.pid}/join-requests/{r_pending}/approve",
+            headers=s.h_pa, json={})
+        assert r.status_code == 409, r.text
+        assert await _role_of(s.pid, "dj1_out2") is None
+
+    async def test_delete_endpoint_leaves_no_pending_request_behind(
+            self, client: AsyncClient):
+        """走真实端点:删除被受理后不再有待审批的申请,通知与审计留下;
+        没有待审批申请时入口审计记 0。"""
+        s = await _scene(client, "dj2")
+        h_pad = await _admin_admin(client, s, "dj2")
+        await _apply(client, s.h_out, s.pid)
+        r = await client.delete(f"/api/projects/{s.pid}", headers=h_pad)
+        assert r.status_code == 204, r.text
+        # 清空的项目当场物理删除,申请行随项目级联;即使还没删到,也没有 pending
+        assert all(x[2] == "rejected" for x in await _requests(s.pid))
+        assert await _note_texts("dj2_out", "project_join.rejected") == [{
+            "title": "加入项目申请已关闭",
+            "body": "项目「dj2-项目」已进入删除流程,你的加入申请已关闭",
+            "link": "/projects"}]
+        (row,) = await _audits("project.delete_started", s.pid)
+        assert row["joinRequestsClosed"] == 1
+
+        t = await _scene(client, "dj3")
+        h_pad = await _admin_admin(client, t, "dj3")
+        assert (await client.delete(f"/api/projects/{t.pid}",
+                                    headers=h_pad)).status_code == 204
+        (row,) = await _audits("project.delete_started", t.pid)
+        assert row["joinRequestsClosed"] == 0
 
     async def test_management_faces_are_for_project_admins_only(
             self, client: AsyncClient):
