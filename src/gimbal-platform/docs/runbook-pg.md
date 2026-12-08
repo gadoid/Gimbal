@@ -98,6 +98,30 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-08 09:1x — 拉取 `d82ebda4` 重新部署(无迁移,重启后端 + 换包;2a/2b/2c 上线)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉最新实现重新部署」;工作树
+  `d82ebda4`,自上一轮部署的 `1dbb0593` 前端包 / `0b20020d` 后端起,覆盖授权体系
+  切片 2a(表 D、成员行能力位、自助退出)、2b(行能力位求值改读登记、六类行接入)
+  与 2c(前端消费行能力位、无权解释页、只读体验统一),合计 21 个提交。**无新
+  迁移**:范围内没有 alembic 版本文件,live `alembic current` = `0081_project_join
+  (head)`,按手册备份挂在迁移步上,本轮不动库、无 dump)。后端:`systemctl restart
+  gimbal-platform`,启动日志 `Application startup complete` 无告警;`/api/health`
+  200,未登录探活 `POST /api/me/visits` / `GET /api/projects/1/bindings` 401 在位,
+  新端点 `POST /api/projects/1/members/leave`(2a 自助退出)401 在位;live
+  `/openapi.json` 243 路径与契约快照逐项相等(无多、无少)。前端拉取侧门槛
+  vue-tsc 0 / eslint 0 / vitest rc=0(node v22.23.3,`--maxWorkers=2`;用例计数行
+  被脚本截去,同一棵树在台账 §3.79 的记录是 224 个文件 2199 passed + 1 skipped)
+  → vite build → 换包,入口 `index-D3ijZh3R.js`;两设计稿页已在早前切片从源里
+  删除,本轮无需再删;:8188 入口 HTML 与 dist 逐字节一致、**全部 343 个文件**
+  sha256 与构建产物相同、`/login` 200、两设计稿路径回落 SPA 壳、新入口资产经
+  :8188 200、`POST /api/projects/1/members/leave` 经 :8188 401;旧包留
+  `dist.bak-20261208-0914`(= 12-07 11:3x 轮 `index-i0MhVQrP.js`)。前后端同一次
+  上(2a 起的前端读行能力位,对旧后端会整片只读——本轮消除了这个不同步)。
+  **Plate 未动**:本轮范围只改 gimbal-platform,Plate(`gimbal-plate`,12-07 09:21
+  起的进程)代码不在范围内;`/plate/healthz` 经 :8188 200(其 `git_head` 字段是
+  实时读仓库的,不代表进程内代码版本,只当探活用)。回滚:后端回到上一轮代码
+  重启即可(无 schema 变化);前端恢复 `dist.bak-20261208-0914`。
+
 - **2026-12-07 09:1x — 拉取 `0b20020d` 重新部署(0080→0081 + 换包 + Plate 重启)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉最新版本实现代码,重新部署
   平台前后端和 Plate 服务」;工作树 `0b20020d`,自 `9f666d05` 快进 **86 提交**,
