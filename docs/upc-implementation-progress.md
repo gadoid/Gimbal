@@ -6166,3 +6166,34 @@ failed。ad-hoc 引擎面同场景 `done`(场景本体无涉)。**登记专项�
 - ① 的下一批候选：B2/B3/B8（场景集列表体验，`SuitesModule.vue` 一个组件内）与 DP-09（执行配置深度编辑器，大件）；报告定义 UI 归 ① 还是批次 4 待口径。
 - 浏览器实测不做，以组件用例为准（沿用 §3.86 口径）。
 - 本批未提交、未推送、未部署（等指示）。
+
+### 3.89 评审复核：约束失败不牵连调用方 + 晚到失败不串面板（2026-12-09）
+
+> 承 §3.88（代码 `4112054b` / `39d8692c`，均已推送）。用户给出两条评审意见并要求「检查这两个问题」——逐条回代码核实，**两条都属实**，先写复现用例当场转红、再修：
+> ① `copy_scenario` 的 `except IntegrityError` 里还有一句 `db.rollback()`：SAVEPOINT 退出时已把副本自己的行撤干净、外层事务还是活的，这一句把**调用方事务里此前的写入一并撤掉**（副本 id 撞库与数据集 / 方案约束失败都走它，`commit=False` 同样）；既有「保留调用方写入」用例只注入 `RuntimeError`（走 SAVEPOINT 上下管理员的自动回滚），盖不到这条分支。
+> ② §3.88 前端批的 `MemberZone.loadSettings` / `SuiteCompose.loadSchemes` 不校验请求归属：在成员 A 上重试，随后打开 B 的设置（B 已成功），A 晚到的失败把 B 标成「方案加载失败」——同批给 `IntegrationCreateDialog` / `AccountCombosModule` 加了序号守卫，这两处漏了。本批**零迁移、接口形状无变化**；改动在工作区，提交待指示。
+
+**做了什么**
+
+1. **后端（`scenario_store.py`）**：删掉 `except IntegrityError` 分支里的 `await db.rollback()`，注释改口径（「异常路径上不动整个会话的 rollback」）。范围核实：`create()`（:350）与保存路径（:478）的 rollback 是那两个函数**自持整个事务**的语义（它们内部就 `commit`），`publish_copy` 重发布（:1204）的整体回滚由它自己的 `except` 兜底 —— 修复后 `copy_scenario` 不再越权重置会话，这三处不受影响、不动。
+2. **后端用例 +2**（`tests/test_scenario_copy_transaction.py`）：
+   - 约束失败保调用方（注入 `IntegrityError`、场景行已插、`commit=False`）：裸异常照旧抛，调用方未提交的改名随后照常提交成功，目标项目一行没多；
+   - 撞库保调用方（`ValueError` 分支、真实数据库抛的 `IntegrityError`、默认 `commit=True` 路径）：同上。
+   两例在修复前的代码上**当场红**（调用方的 `display_name` 被那句 rollback 撤回旧值）—— 复现即变异证据，不再单独做变异轮。
+3. **前端（`MemberZone.vue` / `SuiteCompose.vue`）**：`loadSettings` / `loadSchemes` 加请求序号，**结果、错误、loading 三态都只认最近一次**：重试在途时切到别的成员 / 单元，前一次晚到的失败与成功都不再写状态（`loading` 的复位也归位到最新那次）。
+4. **前端用例 +2**：MemberZone —— A 重试在途、打开 B 的设置（缓存命中成功）、A 晚到失败才回来 → B 不被标失败、选项还在；SuiteCompose —— A 重试在途、切到 B 成功、A 晚到失败 → B 的检查器不被标失败。两例修复前红、修复后绿（复现即变异证据）。
+
+**验证**
+
+| 面 | 结果 |
+|---|---|
+| 后端全量 | **4120 通过 / 2 跳过 / 0 失败**（512 秒；原 4118，新增 2 例）；复制事务 8 例 + 套件并发 9 例单独复跑亦绿 |
+| 前端全量 | `vue-tsc --noEmit` 0 错、`npm run lint` 0 错、`npx vitest run --maxWorkers=2` **235 文件 2316 通过 / 1 跳过 / 0 失败**（原 2314，新增 2 例） |
+| 其余各门 | 契约三道全绿（接口形状无变化）；ruff 基线门 `exit=0`；宽捕获守卫随全量通过；`git diff --check` 零告警 |
+| 变异 | 两条评审意见各由「修复前红 → 修复后绿」的复现用例钉死，没有再单独变异轮 |
+
+**需要你知道的**
+
+- 后端那条的**行为变化面**：`copy_scenario` 碰到约束类 `IntegrityError` 时不再重置整个会话 —— 调用方接到的异常不变（场景行撞库仍是 `ValueError` 冲突、数据集 / 方案约束仍是裸 `IntegrityError`），变的是会话里调用方自己的未提交写入得以保留。`deep_copy_suite`（套件深拷贝）不受影响：成员复制的失败仍由它整体回滚。
+- 测试库容器 `gimbal-test-pg` 已停（停前确认无其它连接）。
+- 本批未提交、未推送、未部署（等指示）。
