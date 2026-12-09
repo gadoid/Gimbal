@@ -868,7 +868,8 @@ async def copy_scenario(
     }
     # 副本的写入(场景行、默认方案、数据集、方案)关在一个 SAVEPOINT 里:
     # 任一步失败只撤副本自己的行,调用方事务里此前的写入不受牵连,之后
-    # 谁来提交都不会把半份副本带进库。
+    # 谁来提交都不会把半份副本带进库。IntegrityError(撞库 / 约束)同样
+    # 只回到保存点 —— 异常路径上不动整个会话的 rollback()。
     row_inserted = False
     try:
         async with db.begin_nested():
@@ -911,7 +912,9 @@ async def copy_scenario(
             # fork 调用方(确定性重挂模板建议方案)。
             scheme_map = await scheme_store.copy_schemes(db, scenario_id, new_sid)
     except IntegrityError as e:
-        await db.rollback()
+        # SAVEPOINT 退出时已把副本自己的行撤干净、外层事务还是活的 ——
+        # 这里不能再 db.rollback():那句会把调用方事务里此前的写入一并
+        # 撤掉(评审意见:约束失败同样要保调用方,不只是 RuntimeError)。
         if row_inserted:
             # 不是场景行撞库(数据集 / 方案的约束):照旧原样抛,只是不再
             # 留下半份副本

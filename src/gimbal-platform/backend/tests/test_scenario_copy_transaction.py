@@ -27,6 +27,7 @@ from __future__ import annotations
 import pytest
 from app.core import db as db_module
 from app.models import ComposerDataSet, ComposerRunScheme, ComposerScenario, User
+from sqlalchemy.exc import IntegrityError
 from app.services import activity, scenario_store, scheme_store
 from httpx import AsyncClient
 from sqlalchemy import func, select
@@ -193,6 +194,66 @@ async def test_a_duplicate_copy_id_is_still_a_conflict_and_nothing_is_written(
                 db, sid, new_owner="someone", new_owner_id=uid,
                 new_sid=taken, project_id=dest)
     assert await _rows(dest) == before
+
+
+async def test_a_constraint_failure_spares_the_callers_earlier_writes(
+        client, monkeypatch) -> None:
+    """数据集 / 方案上的约束失败(裸 IntegrityError,场景行已插进去):
+    只撤副本自己的行;调用方此前未提交的写入不受牵连 —— commit=False 路径,
+    调用方随后照常提交自己那部分。
+
+    修前 ``except IntegrityError`` 里还有一句 ``db.rollback()`` —— SAVEPOINT
+    退出时已把副本的行撤干净、外层事务还是活的,这一句把调用方的事务一并
+    撤掉。既有「保留调用方写入」用例只注入 RuntimeError(走 SAVEPOINT 的
+    自动回滚),盖不到这条分支(评审意见)。"""
+    h, _space, dest, sid = await _source(client, "sctx-spare-c")
+    uid = await _uid(client, h)
+    before = await _rows(dest)
+
+    async def constraint_blowup(*args, **kwargs):
+        raise IntegrityError(
+            "INSERT INTO run_schemes …", {}, Exception("uq_run_scheme_default"))
+
+    monkeypatch.setattr(scheme_store, "copy_schemes", constraint_blowup)
+
+    async with db_module.SessionLocal() as db:
+        me = await db.get(User, uid)
+        me.display_name = "调用方此前的写入"           # 还没提交
+        with pytest.raises(IntegrityError, match="uq_run_scheme_default"):
+            await scenario_store.copy_scenario(
+                db, sid, new_owner="someone", new_owner_id=uid,
+                project_id=dest, commit=False)
+        await db.commit()                            # 调用方照常提交自己那部分
+
+    assert await _rows(dest) == before, "约束失败不该给目标项目留下半份副本"
+    async with db_module.SessionLocal() as db:
+        assert (await db.get(User, uid)).display_name == "调用方此前的写入"
+
+
+async def test_a_duplicate_copy_id_spares_the_callers_earlier_writes(
+        client) -> None:
+    """副本 id 撞库(ValueError 分支,场景行没插进去):调用方的写入同样
+    不受牵连 —— 复制的默认路径(commit=True),撞库的 IntegrityError 由
+    真实数据库抛出,不是注入的。"""
+    h, _space, dest, sid = await _source(client, "sctx-spare-dup")
+    uid = await _uid(client, h)
+    taken = "sc-sctx-spare-dup-taken"
+    r = await client.post("/api/scenarios", headers=h, json=make_draft(taken))
+    assert r.status_code == 201, r.text
+    before = await _rows(dest)
+
+    async with db_module.SessionLocal() as db:
+        me = await db.get(User, uid)
+        me.display_name = "调用方此前的写入"
+        with pytest.raises(ValueError, match="scenario_id_exists"):
+            await scenario_store.copy_scenario(
+                db, sid, new_owner="someone", new_owner_id=uid,
+                new_sid=taken, project_id=dest)
+        await db.commit()
+
+    assert await _rows(dest) == before
+    async with db_module.SessionLocal() as db:
+        assert (await db.get(User, uid)).display_name == "调用方此前的写入"
 
 
 # ── 重发布:删旧公共副本 + 复制 ──────────────────────────────────────
