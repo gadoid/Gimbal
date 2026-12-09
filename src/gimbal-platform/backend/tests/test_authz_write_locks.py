@@ -577,8 +577,8 @@ async def test_template_read_faces_do_not_lock(client, lock_log, face, method,
 
 async def test_fork_locks_the_destination_before_the_copy_and_before_the_template(
         client, lock_log):
-    """fork 的写落在目标项目:复制之前锁一次;复制场景内部会提交(提交即释放
-    锁),建模板之前再锁一次。缺省目标是本人的默认私有空间(不过门),也锁。"""
+    """fork 的写落在目标项目:复制之前锁一次;复制场景在末尾提交一次(提交即
+    释放锁),建模板之前再锁一次。缺省目标是本人的默认私有空间(不过门),也锁。"""
     owner = await role_headers(client, "wl_fork_owner")
     tid = await _mk_public_tpl(client, owner, "sc-wl-fork", "wl-fork-tpl")
     user = await role_headers(client, "wl_fork_user")
@@ -594,8 +594,9 @@ async def test_fork_locks_the_destination_before_the_copy_and_before_the_templat
 
 
 # ── 场景集深拷贝:建副本前锁一次,每个成员复制完、下一行写之前再验一次 ─────
-# (锁内重验的次数在这里;「复制中途没有提交、失败整体回滚」在
-#  tests/test_suite_fork_transaction.py)
+# 这里数的是锁内重验被调用了几次(协议的形状)。「复制中途没有提交、失败
+# 整体回滚」与「另一会话真的在复制进行中归档 / 降级时,数据状态如何」
+# 按数据状态断言,在 tests/test_suite_fork_transaction.py。
 
 async def test_suite_fork_locks_destination_initially_and_after_each_member_copy(
         client, lock_log):
