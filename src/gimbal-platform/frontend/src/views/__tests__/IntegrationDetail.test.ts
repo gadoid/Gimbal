@@ -7,6 +7,8 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import IntegrationDetail from '@/views/IntegrationDetail.vue'
 import * as api from '@/api/integration'
 import * as projectsApi from '@/api/projects'
+import { platformizeTask } from '@/api/projects'
+import { confirmAction } from '@/utils/confirmAction'
 import type { ProjectContext } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 
@@ -20,6 +22,8 @@ vi.mock('@/api/integration', async (importOriginal) => {
     deleteIntegrationTask: vi.fn(),
     pauseMySubscription: vi.fn(),
     resumeMySubscription: vi.fn(),
+    unsubscribeIntegrationTask: vi.fn(),
+    forkIntegrationTask: vi.fn(),
   }
 })
 vi.mock('@/api/projects', () => ({
@@ -27,7 +31,11 @@ vi.mock('@/api/projects', () => ({
   isProjectOut: (p: { behaviors?: unknown }) => 'behaviors' in p,
   listMyJoinRequests: vi.fn().mockResolvedValue([]),
   getProjectContext: vi.fn(),
+  platformizeTask: vi.fn(),
+  transferMaintenance: vi.fn(),
 }))
+vi.mock('@/utils/confirmAction', () => ({ confirmAction: vi.fn(), promptAction: vi.fn() }))
+vi.mock('@/api/handoff', () => ({ getRoster: vi.fn() }))
 vi.mock('@/api/access-tokens', () => ({
   getAccessToken: vi.fn(),
 }))
@@ -135,11 +143,51 @@ async function mountPage(path = '/projects/3/integrations/20') {
     attachTo: document.body,
     global: {
       plugins: [router, pinia],
-      stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } },
+      stubs: {
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+        // ⋯ 菜单就地渲染;题头 ⋯ 背后的四个弹窗换成会回传入参的桩
+        DropdownMenu: { template: '<div><slot /></div>' },
+        DropdownMenuTrigger: { template: '<button><slot /></button>' },
+        DropdownMenuContent: { template: '<div><slot /></div>' },
+        DropdownMenuItem: { template: '<div><slot /></div>' },
+        DropdownMenuSeparator: { template: '<hr/>' },
+        DropdownMenuSub: { template: '<div><slot /></div>' },
+        DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
+        DropdownMenuSubContent: { template: '<div><slot /></div>' },
+        CopyTargetDialog: {
+          props: ['open', 'kind', 'sourceName', 'sourceProjectId'],
+          emits: ['close', 'confirm'],
+          template: '<button v-if="open" data-testid="copy-stub" :data-kind="kind" :data-src="sourceName" :data-pid="sourceProjectId" @click="$emit(\'confirm\', 12, \'副本名\')" />',
+        },
+        TransferMaintenanceDialog: {
+          props: ['open', 'resource', 'resourceId', 'resourceName'],
+          emits: ['close', 'done'],
+          template: '<button v-if="open" data-testid="transfer-stub" :data-res="resource" :data-rid="resourceId" @click="$emit(\'done\')" />',
+        },
+        IntegrationEditDialog: {
+          props: ['open', 'task'],
+          emits: ['close', 'saved'],
+          template: '<button v-if="open" data-testid="edit-stub" :data-tid="task ? String(task.id) : \'\'" :data-name="task ? task.name : \'\'" @click="$emit(\'saved\', task)" />',
+        },
+        SubscriptionDialog: {
+          name: 'SubscriptionDialog',
+          props: ['open', 'taskId', 'projectCredentialsAvailable'],
+          emits: ['close', 'done'],
+          template: '<button v-if="open" data-testid="sub-stub" :data-tid="String(taskId)" @click="$emit(\'done\')" />',
+        },
+      },
     },
   })
   await flushPromises()
   return { w, router }
+}
+
+/** 题头 ⋯ 的菜单项 key 集(testid 形如 idtl-menu-<key>) */
+async function openMenu(w: Awaited<ReturnType<typeof mountPage>>['w']): Promise<string[]> {
+  await w.find('[data-testid="idtl-more"]').trigger('click')
+  await flushPromises()
+  return w.findAll('[data-testid^="idtl-menu-"]').map((e) =>
+    e.attributes('data-testid')!.slice('idtl-menu-'.length))
 }
 
 describe('IntegrationDetail — 项目集成详情', () => {
@@ -312,6 +360,181 @@ describe('IntegrationDetail — 项目集成详情', () => {
     expect(w.text()).toContain('agent-nightly · gtk_ab12…9f3c')
     expect(w.text()).toContain('https://agent.internal/gimbal/callback')
     expect(w.text()).toContain('运行正常')
+    w.unmount()
+  })
+})
+
+// ── 题头 ⋯:模板管理面(编辑 / 复制 / 转为平台模板 / 转移维护者)与题头没外显的
+//    订阅 / 退订,与列表行的菜单同一份登记(梳理稿「新增 1 / 2 / 3」)──────────
+describe('IntegrationDetail — 题头 ⋯ 与行菜单同一份登记', () => {
+  const IDLE = { state: 'idle' as const, enabled: true, lastRunAt: '2026-11-05T01:00:00Z',
+    lastError: '', pausedReason: '', nextRunAt: null, failStreak: 0, runStatus: 'ok',
+    checkStatus: 'pass', checkMessage: '', checkChangedAt: null }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf())
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(
+      mkTask({ tokenId: null, tokenName: null, instance: IDLE }))
+  })
+
+  it('已订阅的可写角色:⋯ 是 编辑 / 退订 —— 题头外显的执行 / 暂停 / 删除不重复', async () => {
+    const { w } = await mountPage()
+    for (const key of ['run', 'pause', 'delete']) {
+      expect(w.find(`[data-testid="idtl-${key}"]`).exists()).toBe(true)
+    }
+    expect(await openMenu(w)).toEqual(['edit', 'unsubscribe'])
+    w.unmount()
+  })
+
+  it('公共 · 维护者:⋯ 是 编辑 / 复制… / 转移维护者;复制确认后带目标与名称调 fork 并跳到副本', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null, tokenName: null, subscribed: false, instance: null,
+      capabilities: { ...OFF, edit: true, fork: true, transfer: true },
+    }))
+    vi.mocked(api.forkIntegrationTask).mockResolvedValue(
+      mkTask({ id: 77, name: '物流轨迹同步 副本', projectId: 12 }))
+    const { w, router } = await mountPage()
+    expect(await openMenu(w)).toEqual(['edit', 'copy', 'transfer'])
+    await w.find('[data-testid="idtl-menu-copy"]').trigger('click')
+    const stub = w.find('[data-testid="copy-stub"]')
+    expect(stub.attributes('data-kind')).toBe('integration')
+    expect(stub.attributes('data-src')).toBe('物流轨迹同步')
+    expect(stub.attributes('data-pid')).toBe('3')
+    await stub.trigger('click')
+    await flushPromises()
+    expect(api.forkIntegrationTask).toHaveBeenCalledWith(20, { projectId: 12, name: '副本名' })
+    expect(router.currentRoute.value.path).toBe('/projects/12/integrations/77')
+    w.unmount()
+  })
+
+  it('公共 · 读者(只有复制位):外显的都收起,⋯ 里只有「复制…」', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
+      kind: 'public',
+      effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': false },
+      capabilities: { integration_template: true, execution: false },
+    }))
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null, tokenName: null, subscribed: false, instance: null,
+      capabilities: { ...OFF, fork: true },
+    }))
+    const { w } = await mountPage()
+    expect(await openMenu(w)).toEqual(['copy'])
+    expect(w.find('[data-testid="idtl-menu-copy"]').text()).toBe('复制…')
+    w.unmount()
+  })
+
+  it('转为平台模板:确认后调用端点并重读详情;取消则不调', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null, tokenName: null, subscribed: false, instance: null,
+      capabilities: { ...OFF, fork: true, platformize: true },
+    }))
+    vi.mocked(platformizeTask).mockResolvedValue({ platformTemplate: true })
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    let w = (await mountPage()).w
+    await openMenu(w)
+    await w.find('[data-testid="idtl-menu-platformize"]').trigger('click')
+    await flushPromises()
+    expect(platformizeTask).not.toHaveBeenCalled()
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledTimes(1)
+    w.unmount()
+
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    w = (await mountPage()).w
+    await openMenu(w)
+    await w.find('[data-testid="idtl-menu-platformize"]').trigger('click')
+    await flushPromises()
+    expect(platformizeTask).toHaveBeenCalledWith(20)
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledTimes(3)
+    w.unmount()
+  })
+
+  it('转移维护者…与编辑…:弹窗拿到当前任务,完成后重读详情', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null, tokenName: null, subscribed: false, instance: null,
+      capabilities: { ...OFF, edit: true, transfer: true },
+    }))
+    const { w } = await mountPage()
+    expect(await openMenu(w)).toEqual(['edit', 'transfer'])
+    await w.find('[data-testid="idtl-menu-transfer"]').trigger('click')
+    const tStub = w.find('[data-testid="transfer-stub"]')
+    expect(tStub.attributes('data-res')).toBe('integration-tasks')
+    expect(tStub.attributes('data-rid')).toBe('20')
+    await tStub.trigger('click')
+    await flushPromises()
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledTimes(2)
+
+    await openMenu(w)
+    await w.find('[data-testid="idtl-menu-edit"]').trigger('click')
+    const eStub = w.find('[data-testid="edit-stub"]')
+    expect(eStub.attributes('data-tid')).toBe('20')
+    expect(eStub.attributes('data-name')).toBe('物流轨迹同步')
+    await eStub.trigger('click')
+    await flushPromises()
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledTimes(3)
+    w.unmount()
+  })
+
+  it('停在「待重新确认」的订阅者:⋯ 给 重新确认(开订阅弹窗)与 退订(先确认)', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf({
+      effectivePermissions: { 'project.read': true, 'integration.manage': false, 'execute': true },
+    }))
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null, tokenName: null, capabilities: SUBSCRIBER,
+      instance: { ...IDLE, state: 'paused', pausedReason: 'template_changed' },
+    }))
+    vi.mocked(api.unsubscribeIntegrationTask).mockResolvedValue(undefined)
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const { w } = await mountPage()
+    expect(await openMenu(w)).toEqual(['subscribe', 'unsubscribe'])
+    expect(w.find('[data-testid="idtl-menu-subscribe"]').text()).toBe('重新确认')
+
+    await w.find('[data-testid="idtl-menu-subscribe"]').trigger('click')
+    const sStub = w.find('[data-testid="sub-stub"]')
+    expect(sStub.exists()).toBe(true)
+    expect(sStub.attributes('data-tid')).toBe('20')
+    await sStub.trigger('click')
+    await flushPromises()
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledTimes(2)
+
+    await openMenu(w)
+    await w.find('[data-testid="idtl-menu-unsubscribe"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(api.unsubscribeIntegrationTask).not.toHaveBeenCalled()
+
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    await openMenu(w)
+    await w.find('[data-testid="idtl-menu-unsubscribe"]').trigger('click')
+    await flushPromises()
+    expect(api.unsubscribeIntegrationTask).toHaveBeenCalledWith(20)
+    // 首次读取 + 订阅完成后重读 + 退订完成后重读;取消的那一次不重读
+    expect(api.getProjectIntegrationTask).toHaveBeenCalledTimes(3)
+    w.unmount()
+  })
+
+  it('⋯ 只认能力位:管理面与订阅面一位都没有、能力位缺失、上下文读取失败,都不出 ⋯', async () => {
+    // 管不了模板、已订阅且无须重新确认:题头只剩暂停 / 启动
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null, tokenName: null,
+      capabilities: { ...OFF, pause: true, resume: true }, instance: IDLE,
+    }))
+    let w = (await mountPage()).w
+    expect(w.find('[data-testid="idtl-pause"]').exists()).toBe(true)
+    expect(w.find('[data-testid="idtl-more"]').exists()).toBe(false)
+    w.unmount()
+
+    const bare = mkTask({ tokenId: null, tokenName: null, instance: IDLE })
+    delete bare.capabilities
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(bare)
+    w = (await mountPage()).w
+    expect(w.find('[data-testid="idtl-more"]').exists()).toBe(false)
+    w.unmount()
+
+    vi.mocked(projectsApi.getProjectContext).mockRejectedValue(new Error('context unavailable'))
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({ instance: IDLE }))
+    w = (await mountPage()).w
+    expect(w.find('[data-testid="idtl-more"]').exists()).toBe(false)
     w.unmount()
   })
 })

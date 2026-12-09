@@ -107,6 +107,13 @@ export interface IntegrationTaskActions {
   /** 注册令牌的详情(名称 / 回调)只有管得了模板的人取得到:与「只解绑」同一个
    *  上界,读同一个位 */
   tokenDetail: boolean
+  /** 模板管理面的四个位(入口在行上的 ⋯ 菜单与详情页头,登记在
+   *  utils/rowActions.ts 的 integrationTaskRowActions):编辑 = 改模板的建议值;
+   *  复制 / 转为平台模板 / 转移维护者只对公共模板成立 */
+  edit: boolean
+  fork: boolean
+  platformize: boolean
+  transfer: boolean
 }
 
 export function integrationTaskActions(
@@ -121,6 +128,10 @@ export function integrationTaskActions(
     unbind: yes(c, 'unbind'),
     delete: yes(c, 'delete'),
     tokenDetail: yes(c, 'unbind'),
+    edit: yes(c, 'edit'),
+    fork: yes(c, 'fork'),
+    platformize: yes(c, 'platformize'),
+    transfer: yes(c, 'transfer'),
   }
 }
 

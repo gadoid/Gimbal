@@ -21,9 +21,10 @@ export interface IntegrationInstance {
 }
 
 /** 集成模板的位名(与后端登记逐一对应,授权体系切片 2b ⑤;适配在
- *  utils/rowCaps.ts)。四个订阅面的位(run / pause / unsubscribe / resume)说的是
- *  「我的那份订阅」;fork / platformize / transfer / edit 这一面目前没有入口,
- *  照登记列出。 */
+ *  utils/rowCaps.ts 与 utils/rowActions.ts)。四个订阅面的位(run / pause /
+ *  unsubscribe / resume)说的是「我的那份订阅」;fork / platformize / transfer
+ *  只对公共模板成立,edit 是模板管理 —— 入口在行上的 ⋯ 菜单(公共库行另把
+ *  「复制…」外显),与详情页头同一份登记。 */
 export const INTEGRATION_TASK_BITS = [
   'edit', 'unbind', 'delete', 'run', 'subscribe', 'fork', 'platformize',
   'transfer', 'pause', 'unsubscribe', 'resume',
@@ -228,6 +229,27 @@ export async function patchIntegrationTask(
 
 export async function deleteIntegrationTask(id: number): Promise<void> {
   await http.delete(`/integration/tasks/${id}`)
+}
+
+/** 公共模板复制(D8,1C):目标项目缺省 = 本人默认私有空间,显式 = 有创建权的
+ *  项目(公共项目 422);name 缺省沿用源模板名。副本 = 模板 + 它引用的场景
+ *  (含数据集与方案)+ 首份订阅,归复制者所有。 */
+export async function forkIntegrationTask(
+  id: number, body: { projectId?: number | null; name?: string | null } = {},
+): Promise<IntegrationTaskItem> {
+  const { data } = await http.post<IntegrationTaskItem>(
+    `/integration/tasks/${id}/fork`, body)
+  return data
+}
+
+/** 转移维护者(仅公共模板;现任维护者或平台 admin 可做)。连带:解绑注册令牌
+ *  (回调停发)、删除原维护者自己的实例;其他订阅不动。受让人资格由端点读
+ *  表 D 判(422 transferee_invalid 带文案)。 */
+export async function transferIntegrationTask(
+  id: number, toUserId: number,
+): Promise<{ transferredTo: number; taskId: number }> {
+  const { data } = await http.post(`/integration/tasks/${id}/transfer`, { toUserId })
+  return data
 }
 
 /** UPC 3B:立即执行改走队列(202),受理即返回 executionId,

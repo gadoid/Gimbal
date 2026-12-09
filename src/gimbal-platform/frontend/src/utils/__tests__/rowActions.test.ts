@@ -1,21 +1,26 @@
 // rowActions.test.ts — 行菜单适配器:能力位 → 四段菜单,六列矩阵逐格。
 // 期望位与后端 tests/test_row_caps.py EXPECTED 同表;菜单项只随能力位变,
 // 「复制…」不分 kind(目标在弹窗里选);外显过的动作由宿主用 withoutExternal
-// 从菜单里去掉。
+// 从菜单里去掉。集成模板同此(行上与详情页头共用一份登记)。
 import { describe, it, expect } from 'vitest'
 import {
   scenarioRowActions, suiteRowActions, scenarioCaps, suiteCaps, onlyDetail,
   EXPORT_SCHEME_RETRY, SUITE_COPY_LABEL, SUITE_EMPTY_HINT, SUITE_RUN_LABEL,
-  withoutExternal, type SchemeListOptions,
+  withoutExternal, integrationCaps, integrationTaskRowActions,
+  INTEGRATION_COPY_LABEL, type SchemeListOptions,
 } from '@/utils/rowActions'
 import type { ScenarioCapabilities } from '@/types/scenario-composer'
 import type { SuiteCapabilities } from '@/api/suites'
+import type { IntegrationTaskCapabilities } from '@/api/integration'
 
 function sc(on: Partial<ScenarioCapabilities>): ScenarioCapabilities {
   return scenarioCaps(on)
 }
 function su(on: Partial<SuiteCapabilities>): SuiteCapabilities {
   return suiteCaps(on)
+}
+function ig(on: Partial<IntegrationTaskCapabilities>): IntegrationTaskCapabilities {
+  return integrationCaps(on)
 }
 
 const SCHEME_ITEMS: SchemeListOptions = { status: 'ready', items: [{ key: 's1', label: '默认方案' }] }
@@ -221,5 +226,122 @@ describe('suiteRowActions · 六列矩阵', () => {
     const pub = labels(suiteRowActions(caps, { hasPublicCopy: true, isDraft: false }))
     expect(pub.copy).toBe('复制…')
     expect(pub.publish).toBe('更新公共版')
+  })
+})
+
+// ── 集成模板矩阵(行上与详情页头共用一份登记)──────────────────────────
+// 期望位与后端 tests/authz_expected.yaml 的 row_rules 段 + policies 的逐位
+// 容器开关同表:执行 / 订阅与暂停、启动只在私有空间和普通项目;复制、转为
+// 平台模板、转移维护者只对公共模板成立。资源态(已订阅 / 待重新确认 / 已暂停)
+// 由宿主按行字段给出,适配器只据此定出不出、叫什么。
+const LIVE = { paused: false, subscribed: true, reconfirm: false }
+const run = (
+  caps: Partial<IntegrationTaskCapabilities>,
+  opts: Partial<Parameters<typeof integrationTaskRowActions>[1]> = {},
+) => integrationTaskRowActions(ig(caps), { ...LIVE, ...opts })
+
+/** 列表行已经平铺在行上的动作(「收进 ⋯」是梳理稿的修改 6,另行处理) */
+const LIST_EXTERNAL = ['detail', 'run', 'subscribe', 'togglePause', 'unsubscribe', 'unbind', 'delete']
+/** 详情页头已经外显的动作(订阅 / 退订留在 ⋯ 里) */
+const DETAIL_EXTERNAL = ['detail', 'run', 'togglePause', 'unbind', 'delete']
+
+/** 位簇(只列为真的;合起来再过 ig 补全) */
+const SUBSCRIBED = { run: true, pause: true, unsubscribe: true, resume: true }
+const MANAGE = { edit: true, unbind: true, delete: true }
+
+interface IntegrationCase {
+  name: string
+  caps: IntegrationTaskCapabilities
+  opts: Partial<Parameters<typeof integrationTaskRowActions>[1]>
+  expected: string[]
+}
+const INTEGRATION_MATRIX: IntegrationCase[] = [
+  { name: '私有空间属主 / 协作 · 可写角色(自己订阅了一份)', caps: ig({ ...SUBSCRIBED, ...MANAGE, subscribe: true }), opts: {}, expected: ['detail', 'edit', 'run', 'togglePause', 'unsubscribe', 'unbind', 'delete'] },
+  { name: '可写角色(还没订阅):没有订阅行,就没有执行 / 暂停 / 退订', caps: ig({ ...MANAGE, subscribe: true }), opts: { subscribed: false }, expected: ['detail', 'edit', 'subscribe', 'unbind', 'delete'] },
+  { name: '协作 · 只读成员(他人模板的本人订阅)', caps: ig(SUBSCRIBED), opts: {}, expected: ['detail', 'run', 'togglePause', 'unsubscribe'] },
+  { name: '只读成员(停在「内容已变更 · 待确认」):订阅项叫「重新确认」', caps: ig({ ...SUBSCRIBED, subscribe: true }), opts: { reconfirm: true }, expected: ['detail', 'run', 'subscribe', 'togglePause', 'unsubscribe'] },
+  { name: '公共 · 读者', caps: ig({ fork: true }), opts: {}, expected: ['detail', 'copy'] },
+  { name: '公共 · 读者(历史遗留的本人订阅)', caps: ig({ fork: true, unsubscribe: true }), opts: {}, expected: ['detail', 'unsubscribe', 'copy'] },
+  { name: '公共 · 维护者(不是平台 Admin+)', caps: ig({ ...MANAGE, fork: true, transfer: true, unsubscribe: true }), opts: {}, expected: ['detail', 'edit', 'unsubscribe', 'copy', 'unbind', 'transfer', 'delete'] },
+  { name: '公共 · Admin+(非维护者)', caps: ig({ fork: true, platformize: true, transfer: true }), opts: {}, expected: ['detail', 'copy', 'platformize', 'transfer'] },
+  { name: '归档(协作 · 可写角色):扩张档的位冻结,收缩档照常', caps: ig({ unbind: true, unsubscribe: true, pause: true }), opts: {}, expected: ['detail', 'togglePause', 'unsubscribe', 'unbind'] },
+  { name: '能力位缺失(旧后端 / 旧缓存)', caps: ig({}), opts: {}, expected: ['detail'] },
+]
+
+describe('integrationTaskRowActions · 逐位矩阵', () => {
+  it.each(INTEGRATION_MATRIX)('$name', ({ caps, opts, expected }) => {
+    const gs = integrationTaskRowActions(caps, { ...LIVE, ...opts })
+    expect(keys(gs)).toEqual(expected)
+    // 四段顺序与归属固定;危险段的项都带 danger
+    expect(gs.map((g) => g.key)).toEqual(
+      (['browse', 'reuse', 'flow', 'danger'] as const).filter(
+        (k) => gs.some((g) => g.key === k)))
+    const danger = gs.find((g) => g.key === 'danger')
+    if (danger) expect(danger.items.every((i) => i.danger)).toBe(true)
+  })
+
+  it('暂停 / 启动是两个位,按实例状态取其一:已暂停给「恢复」,否则「暂停」', () => {
+    expect(labels(run({ pause: true, resume: true }, { paused: true })).togglePause).toBe('恢复')
+    expect(labels(run({ pause: true, resume: true })).togglePause).toBe('暂停')
+    // 只剩其中一个位也出这一项(两个位上界不同,各读各的)
+    expect(keys(run({ resume: true }, { paused: true }))).toContain('togglePause')
+    // 两个位都没有:这一项不出现
+    expect(keys(run({ edit: true }, { paused: true }))).not.toContain('togglePause')
+  })
+
+  it('已订阅且无须重新确认 = 没有「订阅」这个对象;要重新确认时才回来,并改叫「重新确认」', () => {
+    const caps = { subscribe: true }
+    expect(keys(run(caps))).not.toContain('subscribe')
+    expect(labels(run(caps, { subscribed: false })).subscribe).toBe('订阅')
+    expect(labels(run(caps, { reconfirm: true })).subscribe).toBe('重新确认')
+  })
+
+  it('新增入口的文案:编辑… / 复制… / 转为平台模板 / 转移维护者…', () => {
+    const l = labels(run({ edit: true, fork: true, platformize: true, transfer: true }))
+    expect(l.edit).toBe('编辑…')
+    expect(l.copy).toBe('复制…')
+    expect(l.copy).toBe(INTEGRATION_COPY_LABEL)
+    expect(l.platformize).toBe('转为平台模板')
+    expect(l.transfer).toBe('转移维护者…')
+    // 转为平台模板不进危险段(单向,但确认弹窗里另有警示)
+    const flow = run({ platformize: true }).find((g) => g.key === 'flow')!
+    expect(flow.items[0]!.danger).toBeFalsy()
+  })
+
+  it('列表行:订阅面的动作照旧平铺,⋯ 只留模板管理面;公共库的行把「复制…」外显', () => {
+    // 协作项目里管得了模板的人:⋯ 里只有「编辑」
+    const manager = integrationTaskRowActions(INTEGRATION_MATRIX[0]!.caps, LIVE)
+    expect(keys(withoutExternal(manager, LIST_EXTERNAL))).toEqual(['edit'])
+    // 公共 · 维护者:复制外显 → ⋯ 是 编辑 / 转移维护者(解绑与删除平铺在行上)
+    const maintainer = integrationTaskRowActions(INTEGRATION_MATRIX[6]!.caps, LIVE)
+    expect(keys(withoutExternal(maintainer, [...LIST_EXTERNAL, 'copy'])))
+      .toEqual(['edit', 'transfer'])
+    // 公共 · 读者:查看与复制都外显 → 一项不剩,宿主不渲染 ⋯
+    const reader = integrationTaskRowActions(INTEGRATION_MATRIX[4]!.caps, LIVE)
+    expect(withoutExternal(reader, [...LIST_EXTERNAL, 'copy'])).toEqual([])
+    // 公共 · Admin+(非维护者):⋯ 是 转为平台模板 / 转移维护者
+    const admin = integrationTaskRowActions(INTEGRATION_MATRIX[7]!.caps, LIVE)
+    expect(keys(withoutExternal(admin, [...LIST_EXTERNAL, 'copy'])))
+      .toEqual(['platformize', 'transfer'])
+    // 还没订阅的可写角色:订阅平铺在行上,⋯ 里不重复
+    const unsubscribed = integrationTaskRowActions(INTEGRATION_MATRIX[1]!.caps, { ...LIVE, subscribed: false })
+    expect(keys(withoutExternal(unsubscribed, LIST_EXTERNAL))).toEqual(['edit'])
+  })
+
+  it('详情页头:外显的是执行 / 暂停 / 解绑 / 删除,复制与订阅 / 退订留在 ⋯ 里', () => {
+    const maintainer = integrationTaskRowActions(INTEGRATION_MATRIX[6]!.caps, LIVE)
+    expect(keys(withoutExternal(maintainer, DETAIL_EXTERNAL)))
+      .toEqual(['edit', 'unsubscribe', 'copy', 'transfer'])
+    // 已订阅的只读成员:⋯ 里是 退订
+    const subscriber = integrationTaskRowActions(INTEGRATION_MATRIX[2]!.caps, LIVE)
+    expect(keys(withoutExternal(subscriber, DETAIL_EXTERNAL))).toEqual(['unsubscribe'])
+    // 停在待重新确认:⋯ 里是 重新确认 + 退订
+    const stale = integrationTaskRowActions(INTEGRATION_MATRIX[3]!.caps, { ...LIVE, reconfirm: true })
+    const menu = withoutExternal(stale, DETAIL_EXTERNAL)
+    expect(keys(menu)).toEqual(['subscribe', 'unsubscribe'])
+    expect(labels(menu).subscribe).toBe('重新确认')
+    // 没订阅、也管不了模板的读者:一项不剩
+    const reader = integrationTaskRowActions(INTEGRATION_MATRIX[4]!.caps, LIVE)
+    expect(keys(withoutExternal(reader, DETAIL_EXTERNAL))).toEqual(['copy'])
   })
 })

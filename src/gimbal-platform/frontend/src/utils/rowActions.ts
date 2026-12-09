@@ -4,9 +4,11 @@
 // 行状态),组件里不出现 kind / visibility / projectId 的授权性比较。
 // 「复制…」只看源侧的 copy 位:复制到哪个项目由目标项目的创建门另判
 // (弹窗按目标项目的 content.create 列候选)。资源态禁用(套件草稿、方案
-// 未加载)走 disabled + hint,不删项。其余各类行(项目令牌、项目凭证、
-// 执行配置、账户组合……)的适配同此范式,在 utils/rowCaps.ts(授权体系
-// 切片 2c)。
+// 未加载)走 disabled + hint,不删项。集成模板也是四段菜单
+// (integrationTaskRowActions,行上与详情页头共用);其余各类行(项目令牌、
+// 项目凭证、执行配置、账户组合……)的适配同此范式,在 utils/rowCaps.ts(授权
+// 体系切片 2c)。
+import type { IntegrationTaskCapabilities } from '@/api/integration'
 import type { SuiteCapabilities } from '@/api/suites'
 import type { ScenarioCapabilities } from '@/types/scenario-composer'
 
@@ -52,6 +54,11 @@ const NO_SUITE: SuiteCapabilities = {
   edit: false, run: false, copy: false, share: false, promote: false,
   publish: false, unpublish: false, transfer: false, delete: false,
 }
+const NO_INTEGRATION: IntegrationTaskCapabilities = {
+  edit: false, unbind: false, delete: false, run: false, subscribe: false,
+  fork: false, platformize: false, transfer: false, pause: false,
+  unsubscribe: false, resume: false,
+}
 
 /** 能力位缺失(全局聚合列表 / 旧缓存)= 只读:仅查看类入口。 */
 export function scenarioCaps(c: Partial<ScenarioCapabilities> | null | undefined): ScenarioCapabilities {
@@ -59,6 +66,11 @@ export function scenarioCaps(c: Partial<ScenarioCapabilities> | null | undefined
 }
 export function suiteCaps(c: Partial<SuiteCapabilities> | null | undefined): SuiteCapabilities {
   return { ...NO_SUITE, ...(c ?? {}) } as SuiteCapabilities
+}
+export function integrationCaps(
+  c: Partial<IntegrationTaskCapabilities> | null | undefined,
+): IntegrationTaskCapabilities {
+  return { ...NO_INTEGRATION, ...(c ?? {}) } as IntegrationTaskCapabilities
 }
 
 /** 场景集外显的复制按钮文案(列表与详情页;菜单项同一句)。目标在弹窗里选
@@ -206,6 +218,65 @@ export function suiteRowActions(
           disabled: opts.isDraft, hint: opts.isDraft ? '草稿不可发布(完成编排后可发布)' : undefined,
         },
         c.unpublish && { key: 'unpublish', label: '下架公共版' },
+        c.transfer && { key: 'transfer', label: '转移维护者…' },
+      ]),
+    },
+    {
+      key: 'danger',
+      items: compact([
+        c.delete && { key: 'delete', label: '删除', danger: true },
+      ]),
+    },
+  )
+}
+
+export interface IntegrationRowActionOptions {
+  /** 实例已暂停:运行段给「恢复」,否则给「暂停」—— 暂停 / 启动是两个位
+   *  (上界不同),按实例状态取其一 */
+  paused: boolean
+  /** 本人已有一份订阅(资源态):已订阅且无须重新确认时没有「订阅」这个对象 */
+  subscribed: boolean
+  /** 实例停在「内容已变更 / 已转私有 · 待确认」:订阅项叫「重新确认」 */
+  reconfirm: boolean
+}
+
+/** 集成任务外显的复制按钮文案(公共库的行)。与场景集同一句:目标在弹窗里选。 */
+export const INTEGRATION_COPY_LABEL = '复制…'
+
+/** 集成模板的 ⋯ 菜单(行上与详情页头同一份登记)。四个订阅面的位说的是
+ *  「我的那份订阅」;复制 / 转为平台模板 / 转移维护者只对公共模板成立;
+ *  编辑是模板管理。已订阅且无须重新确认时不出「订阅」(资源态,与列表行上
+ *  平铺的订阅按钮同一规则)。宿主用 withoutExternal 去掉本页已外显的动作。 */
+export function integrationTaskRowActions(
+  caps: Partial<IntegrationTaskCapabilities> | null | undefined,
+  opts: IntegrationRowActionOptions,
+): RowActionGroup[] {
+  const c = integrationCaps(caps)
+  return groups(
+    {
+      key: 'browse',
+      items: compact([
+        { key: 'detail', label: '查看详情' },
+        c.edit && { key: 'edit', label: '编辑…' },
+      ]),
+    },
+    {
+      key: 'reuse',
+      items: compact([
+        c.run && { key: 'run', label: '立即执行' },
+        c.subscribe && (!opts.subscribed || opts.reconfirm) && {
+          key: 'subscribe', label: opts.reconfirm ? '重新确认' : '订阅',
+        },
+        (c.pause || c.resume) && { key: 'togglePause', label: opts.paused ? '恢复' : '暂停' },
+        c.unsubscribe && { key: 'unsubscribe', label: '退订' },
+        c.fork && { key: 'copy', label: INTEGRATION_COPY_LABEL },
+      ]),
+    },
+    {
+      key: 'flow',
+      items: compact([
+        c.unbind && { key: 'unbind', label: '解绑令牌' },
+        c.platformize && { key: 'platformize', label: '转为平台模板' },
         c.transfer && { key: 'transfer', label: '转移维护者…' },
       ]),
     },

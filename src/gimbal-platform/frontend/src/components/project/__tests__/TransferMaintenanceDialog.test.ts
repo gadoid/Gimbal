@@ -1,16 +1,19 @@
 /**
  * TransferMaintenanceDialog — 公共库行「转移维护者…」。
- * 读 roster 选受让人,调 transferMaintenance;失败透出后端人话。
+ * 读 roster 选受让人,场景 / 场景集调 transferMaintenance,集成模板调
+ * transferIntegrationTask(端点路径不同形);失败透出后端人话。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import { getRoster } from '@/api/handoff'
 import { transferMaintenance } from '@/api/projects'
+import { transferIntegrationTask } from '@/api/integration'
 import { toast } from '@/utils/toast'
 
 vi.mock('@/api/handoff', () => ({ getRoster: vi.fn() }))
 vi.mock('@/api/projects', () => ({ transferMaintenance: vi.fn() }))
+vi.mock('@/api/integration', () => ({ transferIntegrationTask: vi.fn() }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
@@ -60,6 +63,28 @@ describe('TransferMaintenanceDialog', () => {
 
     expect(w.find('[data-testid="transfer-error"]').text()).toContain('受让人账号未启用')
     expect(w.emitted('close')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('集成模板:走 integration 的转移端点(不走场景 / 场景集的),说明里点明实例删除与令牌解绑', async () => {
+    vi.mocked(transferIntegrationTask).mockResolvedValue({ transferredTo: 10, taskId: 42 })
+    const w = mount(TransferMaintenanceDialog, {
+      props: { open: false, resource: 'integration-tasks', resourceId: 42, resourceName: '每日巡检' },
+    })
+    await w.setProps({ open: true })
+    await flushPromises()
+
+    expect(w.find('.hint').text()).toContain('把集成任务 每日巡检 的维护者转给')
+    expect(w.find('.hint').text()).toContain('你名下的实例随之删除,注册令牌同时解绑')
+    expect(w.find('.hint').text()).not.toContain('原件仍归你')
+
+    await w.find('[data-testid="transferee-select"]').setValue('10')
+    await w.find('[data-testid="transfer-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(transferIntegrationTask).toHaveBeenCalledWith(42, 10)
+    expect(transferMaintenance).not.toHaveBeenCalled()
+    expect(w.emitted('done')).toHaveLength(1)
     w.unmount()
   })
 })

@@ -4,7 +4,9 @@
      (dl + 解绑行) + 最近运行(实例快照:定时运行不落执行记录,不能
      按场景查)。令牌状态/回调/缺项从令牌详情(getAccessToken)取,只有管得
      了模板的人去取(读行上的「只解绑」那个位)。操作入口与列表页读同一份
-     行能力位(授权体系切片 2c;适配在 utils/rowCaps.ts)。 -->
+     行能力位(授权体系切片 2c;适配在 utils/rowCaps.ts):外显的执行 / 暂停 /
+     解绑 / 删除照旧,模板管理面的四个动作(编辑 / 复制 / 转为平台模板 /
+     转移维护者)在题头的 ⋯ 里,与行菜单同一份登记(utils/rowActions)。 -->
 <template>
   <section class="slib idtl">
     <!-- 面包屑 + 标题 + 状态 pills + 操作 -->
@@ -45,6 +47,14 @@
           v-if="canDelete" type="button" class="idtl-btn danger"
           data-testid="idtl-delete" @click="remove"
         >删除</button>
+        <!-- ⋯:模板管理面的动作,与列表行的菜单同一份登记(外显了的不再重复给) -->
+        <RowActionsMenu
+          v-if="menuGroups.length"
+          :groups="menuGroups"
+          trigger-test-id="idtl-more"
+          :item-test-id="(key: string) => `idtl-menu-${key}`"
+          @select="onMenu"
+        />
       </div>
     </header>
 
@@ -159,6 +169,39 @@
       :open="unbindOpen" :task="task"
       @close="unbindOpen = false" @done="reload"
     />
+    <!-- 复制(公共模板):选目标项目(候选 = 我有 integration.create 的项目) -->
+    <CopyTargetDialog
+      :open="copyOpen"
+      kind="integration"
+      :source-name="copyTarget?.name ?? ''"
+      :source-project-id="ctxProjectId ?? 0"
+      @close="copyOpen = false"
+      @confirm="onCopyConfirm"
+    />
+    <!-- 转移维护者(公共库的行) -->
+    <TransferMaintenanceDialog
+      :open="transferOpen"
+      resource="integration-tasks"
+      :resource-id="transferTarget?.id ?? 0"
+      :resource-name="transferTarget?.name ?? ''"
+      @close="transferOpen = false"
+      @done="reload"
+    />
+    <!-- 编辑模板的建议值(名称 / 执行方案 / 触发周期 / 结果策略) -->
+    <IntegrationEditDialog
+      :open="editOpen"
+      :task="editTask"
+      @close="editOpen = false"
+      @saved="reload"
+    />
+    <!-- 订阅 / 重新确认(⋯ 菜单;与列表行同一个弹窗) -->
+    <SubscriptionDialog
+      :open="subOpen"
+      :task-id="task?.id ?? 0"
+      :project-credentials-available="task?.projectCredentialsAvailable"
+      @close="subOpen = false"
+      @done="reload"
+    />
   </section>
 </template>
 
@@ -166,19 +209,28 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UnbindTokenDialog from '@/components/integration/UnbindTokenDialog.vue'
+import IntegrationEditDialog from '@/components/integration/IntegrationEditDialog.vue'
+import SubscriptionDialog from '@/components/integration/SubscriptionDialog.vue'
+import RowActionsMenu from '@/components/RowActionsMenu.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
+import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import {
   getProjectIntegrationTask, runIntegrationTask, deleteIntegrationTask,
   pauseMySubscription, resumeMySubscription, integrationErr,
+  unsubscribeIntegrationTask,
   RUN_BADGE_TEXT, type IntegrationTaskItem,
 } from '@/api/integration'
 import { getAccessToken } from '@/api/access-tokens'
 import { getProjectToken } from '@/api/project_tokens'
 import { getProjectContext, type ProjectContext } from '@/api/projects'
 import { executionEntryEnabled } from '@/router/projectModules'
+import { useIntegrationTaskActions } from '@/composables/useIntegrationTaskActions'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
 import { integrationTaskActions } from '@/utils/rowCaps'
+import { integrationTaskRowActions, withoutExternal } from '@/utils/rowActions'
+import { confirmAction } from '@/utils/confirmAction'
 
 const route = useRoute()
 const router = useRouter()
@@ -485,6 +537,69 @@ const canTogglePause = computed(() =>
   !!acts.value && (isPaused.value ? acts.value.resume : acts.value.pause))
 const canUnbind = computed(() => !!acts.value?.unbind && !!task.value?.tokenId)
 const canDelete = computed(() => !!acts.value?.delete)
+
+// ── ⋯ 菜单:模板管理面(编辑 / 复制 / 转为平台模板 / 转移维护者)与订阅面里
+//    题头没外显的两项(订阅 / 退订),与列表行的菜单同一份登记,去掉题头已外显
+//    的动作(执行 / 暂停 · 启动 / 解绑 / 删除);上下文未就绪时 acts 为空,菜单
+//    随之收起 ────────────────────────────────────────────────────────
+const {
+  copyOpen, copyTarget, copyTo,
+  transferOpen, transferTarget,
+  editOpen, editTarget, onMenuSelect: runMenuAction,
+} = useIntegrationTaskActions({ onMutated: () => void reload() })
+
+const subOpen = ref(false)
+
+const menuGroups = computed(() => {
+  const t = task.value
+  if (!t || !acts.value) return []
+  const reason = t.instance?.pausedReason
+  return withoutExternal(integrationTaskRowActions(t.capabilities, {
+    paused: isPaused.value,
+    subscribed: t.subscribed === true,
+    reconfirm: reason === 'template_changed' || reason === 'made_private',
+  }), ['detail', 'run', 'togglePause', 'unbind', 'delete'])
+})
+
+/** 编辑弹窗读的是当前详情;打开期间路由切到别的任务则不出(表单不串档) */
+const editTask = computed(() =>
+  task.value && task.value.id === editTarget.value?.id ? task.value : null)
+
+/** 退订:本人那份订阅上的收缩动作,与列表行同一句说明;实例与执行历史随之删除 */
+async function unsubscribeTask(): Promise<void> {
+  const t = task.value
+  if (!t || !acts.value?.unsubscribe) return
+  const ok = await confirmAction(
+    `退订「${t.name}」?你的实例与执行历史将删除,重新订阅需再次确认。`,
+    '退订',
+    { type: 'warning', confirmButtonText: '退订' },
+  )
+  if (!ok) return
+  try {
+    await unsubscribeIntegrationTask(t.id)
+    toast.success('已退订')
+    await reload()
+  } catch (e) {
+    toast.error(integrationErr(e))
+  }
+}
+
+async function onMenu(key: string): Promise<void> {
+  const t = task.value
+  if (!t) return
+  if (key === 'subscribe') {
+    subOpen.value = true
+    return
+  }
+  if (key === 'unsubscribe') return unsubscribeTask()
+  await runMenuAction(t, key)
+}
+
+async function onCopyConfirm(targetProjectId: number, name: string | null): Promise<void> {
+  const t = copyTarget.value
+  copyOpen.value = false
+  if (t) await copyTo(t, targetProjectId, name)
+}
 
 async function runNow(): Promise<void> {
   const t = task.value

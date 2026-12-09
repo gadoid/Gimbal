@@ -2,7 +2,11 @@
      新建受 integration_template 能力 + 表 C integration.create 约束(没有行可读);
      行上的动作(立即执行 / 订阅 / 暂停 / 退订 / 解绑 / 删除)只读行上的能力位
      (授权体系切片 2c;适配在 utils/rowCaps.ts),缺位一律只读 —— 不再按
-     canManage / subscribed / 项目写权自推。执行入口另受 execution 能力约束。 -->
+     canManage / subscribed / 项目写权自推。执行入口另受 execution 能力约束。
+     模板管理面的四个位(编辑 / 复制 / 转为平台模板 / 转移维护者)走行上的 ⋯ 菜单
+     (utils/rowActions 的四段登记,与详情页头同一份;动作实现在
+     useIntegrationTaskActions);公共库的行另把「复制…」外显 —— 那是普通读者
+     在公共模板上唯一能做的事。 -->
 <template>
   <div class="list-frame__fill">
     <div class="slib-toolbar">
@@ -122,6 +126,23 @@
               >删除</button>
               <button type="button" class="act-btn" :data-testid="`prj-task-detail-${t.id}`"
                       @click="openDetail(t)">详情</button>
+              <!-- 公共库的行:复制外显(公共模板不能直接订阅和执行,得先复制走);
+                   其余模板管理动作进 ⋯(外显了的不再重复给,一项不剩不渲染) -->
+              <button
+                v-if="acts(t).fork && !acts(t).run"
+                type="button"
+                class="act-btn"
+                :title="COPY_TARGET_HINT"
+                :data-testid="`prj-task-copy-${t.id}`"
+                @click="openCopy(t)"
+              >{{ INTEGRATION_COPY_LABEL }}</button>
+              <RowActionsMenu
+                v-if="rowGroups(t).length"
+                :groups="rowGroups(t)"
+                :trigger-test-id="`prj-task-more-${t.id}`"
+                :item-test-id="(key: string) => `prj-task-${key}-${t.id}`"
+                @select="(key: string) => onRowMenu(t, key)"
+              />
             </td>
           </tr>
         </tbody>
@@ -174,6 +195,31 @@
       @close="subTask = null"
       @done="onSubscribed"
     />
+    <!-- 复制(公共模板):选目标项目(候选 = 我有 integration.create 的项目) -->
+    <CopyTargetDialog
+      :open="copyOpen"
+      kind="integration"
+      :source-name="copyTarget?.name ?? ''"
+      :source-project-id="projectId"
+      @close="copyOpen = false"
+      @confirm="onCopyConfirm"
+    />
+    <!-- 转移维护者(公共库的行) -->
+    <TransferMaintenanceDialog
+      :open="transferOpen"
+      resource="integration-tasks"
+      :resource-id="transferTarget?.id ?? 0"
+      :resource-name="transferTarget?.name ?? ''"
+      @close="transferOpen = false"
+      @done="loadTasks"
+    />
+    <!-- 编辑模板的建议值(名称 / 执行方案 / 触发周期 / 结果策略) -->
+    <IntegrationEditDialog
+      :open="editOpen"
+      :task="editTask"
+      @close="editOpen = false"
+      @saved="onEdited"
+    />
   </div>
 </template>
 
@@ -181,8 +227,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import IntegrationCreateDialog from '@/components/integration/IntegrationCreateDialog.vue'
+import IntegrationEditDialog from '@/components/integration/IntegrationEditDialog.vue'
 import SubscriptionDialog from '@/components/integration/SubscriptionDialog.vue'
 import UnbindTokenDialog from '@/components/integration/UnbindTokenDialog.vue'
+import RowActionsMenu from '@/components/RowActionsMenu.vue'
+import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
+import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import {
   listProjectIntegrationTasks,
   runIntegrationTask,
@@ -196,16 +246,21 @@ import {
 } from '@/api/integration'
 import { executionEntryEnabled } from '@/router/projectModules'
 import { useClientPager } from '@/composables/useClientPager'
+import { useIntegrationTaskActions } from '@/composables/useIntegrationTaskActions'
 import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import { integrationTaskActions } from '@/utils/rowCaps'
+import { INTEGRATION_COPY_LABEL, integrationTaskRowActions, withoutExternal } from '@/utils/rowActions'
 import type { ProjectContext } from '@/api/projects'
 
 const props = defineProps<{ context: ProjectContext }>()
 const router = useRouter()
 const formatTime = shortDateTime
+
+/** 「复制…」的悬浮说明:公共模板不能直接订阅和执行,目标在弹窗里选 */
+const COPY_TARGET_HINT = '公共模板不能直接订阅和执行:复制到你的项目后才能订阅'
 
 const projectId = computed(() => props.context.id)
 /** 新建集成任务 = 模板能力 ∧ 表 C integration.create(私有空间属主 / 普通
@@ -289,6 +344,46 @@ function acts(t: IntegrationTaskItem) {
 function needsReconfirm(t: IntegrationTaskItem): boolean {
   return t.instance?.pausedReason === 'template_changed'
     || t.instance?.pausedReason === 'made_private'
+}
+
+// ── 模板管理面:⋯ 菜单与外显的复制(动作实现在 useIntegrationTaskActions)──
+/** 行上的 ⋯ = 全部登记减去本行已经外显的动作:订阅面那几个动作照旧平铺在行上
+ *  (「收进 ⋯」是梳理稿的「修改 6」,另行处理),公共库的行把「复制…」外显。
+ *  空段已剔除,一项不剩宿主不渲染 ⋯ —— 私有空间 / 协作项目里没有绑定令牌的
+ *  可写行,⋯ 里只有「编辑」。 */
+function rowGroups(t: IntegrationTaskItem) {
+  const a = acts(t)
+  const external = ['detail', 'run', 'subscribe', 'togglePause', 'unsubscribe', 'unbind', 'delete']
+  if (a.fork && !a.run) external.push('copy')
+  return withoutExternal(integrationTaskRowActions(t.capabilities, {
+    paused: isPaused(t), subscribed: t.subscribed === true, reconfirm: needsReconfirm(t),
+  }), external)
+}
+
+const {
+  copyOpen, copyTarget, openCopy, copyTo,
+  transferOpen, transferTarget,
+  editOpen, editTarget, onMenuSelect: runMenuAction,
+} = useIntegrationTaskActions({ onMutated: () => void loadTasks() })
+
+/** 编辑弹窗读的是列表里的那一行(按 id 取,重拉之后仍是最新值) */
+const editTask = computed(() =>
+  tasks.value.find((t) => t.id === editTarget.value?.id) ?? null)
+
+async function onRowMenu(t: IntegrationTaskItem, key: string): Promise<void> {
+  if (key === 'detail') return openDetail(t)
+  await runMenuAction(t, key)
+}
+
+async function onCopyConfirm(targetProjectId: number, name: string | null): Promise<void> {
+  const t = copyTarget.value
+  copyOpen.value = false
+  if (t) await copyTo(t, targetProjectId, name)
+}
+
+async function onEdited(): Promise<void> {
+  editOpen.value = false
+  await loadTasks()
 }
 
 async function unsubscribe(t: IntegrationTaskItem): Promise<void> {

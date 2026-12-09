@@ -117,4 +117,35 @@ describe('CopyTargetDialog', () => {
     expect((w.find('[data-testid="copy-confirm"]').element as HTMLButtonElement).disabled).toBe(false)
     w.unmount()
   })
+
+  it('集成任务:候选按 integration.create 列(与后端 fork 的创建门同键),可改副本名', async () => {
+    // 一个项目只开了集成创建、另一个只开了内容创建 —— 两把钥匙各管各的候选
+    vi.mocked(listMemberProjects).mockResolvedValue([
+      proj({ id: 2, name: '只可建内容', kind: 'private', isDefault: true,
+        behaviors: { 'content.create': true, 'integration.create': false } }),
+      proj({ id: 3, name: '只可建集成', kind: 'private', isDefault: false,
+        behaviors: { 'content.create': false, 'integration.create': true } }),
+    ])
+    const w = mount(CopyTargetDialog, {
+      props: { open: false, kind: 'integration', sourceName: '每日巡检', sourceProjectId: 1 },
+    })
+    await w.setProps({ open: true })
+    await flushPromises()
+
+    expect(w.find('[data-testid="copy-dialog"] h3').text()).toBe('复制集成任务')
+    expect(w.findAll('[data-testid="copy-target"] option').map((o) => o.text()))
+      .toEqual(['我的空间 · 只可建集成'])
+    // 集成任务可以改副本名;留空 = 沿用原名称(不是「名称 (副本)」)
+    const name = w.find('[data-testid="copy-name"]')
+    expect(name.exists()).toBe(true)
+    expect(name.attributes('maxlength')).toBe('128')
+    expect(name.attributes('placeholder')).toBe('留空沿用原名称')
+    expect(w.text()).toContain('公共模板不能直接订阅和执行')
+    await w.find('[data-testid="copy-confirm"]').trigger('click')
+    expect(w.emitted('confirm')).toEqual([[3, null]])
+    await w.find('[data-testid="copy-name"]').setValue(' 巡检副本 ')
+    await w.find('[data-testid="copy-confirm"]').trigger('click')
+    expect(w.emitted('confirm')?.[1]).toEqual([3, '巡检副本'])
+    w.unmount()
+  })
 })

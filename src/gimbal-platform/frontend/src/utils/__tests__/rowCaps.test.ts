@@ -156,6 +156,7 @@ describe('集成模板与订阅面', () => {
     const none = {
       run: false, subscribe: false, pause: false, resume: false,
       unsubscribe: false, unbind: false, delete: false, tokenDetail: false,
+      edit: false, fork: false, platformize: false, transfer: false,
     }
     expect(integrationTaskActions(undefined)).toEqual(none)
     expect(integrationTaskActions(null)).toEqual(none)
@@ -163,6 +164,16 @@ describe('集成模板与订阅面', () => {
     expect(integrationTaskActions({
       run: true, resume: true, unbind: true,
     })).toEqual({ ...none, run: true, resume: true, unbind: true, tokenDetail: true })
+  })
+
+  it('模板管理面的四个位各读各的(入口在行上的 ⋯ 菜单与详情页头)', () => {
+    expect(integrationTaskActions({
+      edit: true, fork: true, platformize: true, transfer: true,
+    })).toMatchObject({ edit: true, fork: true, platformize: true, transfer: true })
+    // 只有复制位(公共库的普通读者):其余三个不跟着出现
+    expect(integrationTaskActions({ fork: true })).toMatchObject({
+      edit: false, fork: true, platformize: false, transfer: false,
+    })
   })
 
   it('注册令牌的详情与「只解绑」读同一个位', () => {

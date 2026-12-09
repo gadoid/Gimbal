@@ -1,7 +1,9 @@
 <!-- TransferMaintenanceDialog.vue — 转移维护者(公共库里的行;表 B transfer =
      维护者 ∨ 平台 admin)。受让人取成员选择器 roster(在职、不含自己);受让
      资格由端点读表 D「公共行维护者 · 指定」判(422 transferee_invalid 带文案)
-     —— 这里照常出入口,失败原样给出。 -->
+     —— 这里照常出入口,失败原样给出。场景 / 场景集走 /{resource}/{id}/transfer,
+     集成模板走 /integration/tasks/{id}/transfer(连带解绑注册令牌、删除原维护者
+     自己的实例,说明文案随行)。 -->
 <template>
   <div v-if="open" class="overlay" @click.self="emit('close')">
     <div class="dialog" data-testid="transfer-dialog">
@@ -12,7 +14,10 @@
 
       <p class="hint">
         把{{ RESOURCE_LABEL[resource] }} <b>{{ resourceName }}</b> 的维护者转给:
-        转移后你不再能更新或下架它的公共版(原件仍归你)。
+        <template v-if="isIntegration">
+          转移后你不再能修改或删除这个公共模板;你名下的实例随之删除,注册令牌同时解绑(回调停发)。
+        </template>
+        <template v-else>转移后你不再能更新或下架它的公共版(原件仍归你)。</template>
       </p>
 
       <label class="field">新维护者
@@ -43,21 +48,27 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getRoster, type RosterItem } from '@/api/handoff'
 import { transferMaintenance } from '@/api/projects'
+import { transferIntegrationTask } from '@/api/integration'
 import { suiteErrDetail } from '@/api/suites'
 import { toast } from '@/utils/toast'
 
-const RESOURCE_LABEL = { scenarios: '场景', suites: '场景集' } as const
+const RESOURCE_LABEL = {
+  scenarios: '场景', suites: '场景集', 'integration-tasks': '集成任务',
+} as const
 
 const props = defineProps<{
   open: boolean
-  resource: 'scenarios' | 'suites'
+  /** 集成模板的端点路径与前两类不同形(多一段 tasks),这里按资源分派 */
+  resource: 'scenarios' | 'suites' | 'integration-tasks'
   resourceId: string | number
   resourceName: string
 }>()
 const emit = defineEmits<{ close: []; done: [] }>()
+
+const isIntegration = computed(() => props.resource === 'integration-tasks')
 
 const roster = ref<RosterItem[]>([])
 const loading = ref(false)
@@ -87,7 +98,11 @@ async function submit(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    await transferMaintenance(props.resource, props.resourceId, who.id)
+    if (props.resource === 'integration-tasks') {
+      await transferIntegrationTask(Number(props.resourceId), who.id)
+    } else {
+      await transferMaintenance(props.resource, props.resourceId, who.id)
+    }
     toast.success(`维护者已转移给 ${who.display_name || who.username}`)
     emit('done')
     emit('close')

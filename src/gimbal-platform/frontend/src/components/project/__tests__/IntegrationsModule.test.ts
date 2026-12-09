@@ -20,6 +20,8 @@ vi.mock('@/api/integration', async (importOriginal) => {
     pauseMySubscription: vi.fn(),
     resumeMySubscription: vi.fn(),
     patchIntegrationTask: vi.fn(),
+    forkIntegrationTask: vi.fn(),
+    transferIntegrationTask: vi.fn(),
     fetchScenarioPreview: vi.fn().mockResolvedValue({
       authAliases: [], missingCredentials: [], workingPreview: false,
     }),
@@ -37,10 +39,15 @@ vi.mock('@/api/projects', () => ({
   listMyJoinRequests: vi.fn().mockResolvedValue([]),
   listProjects: vi.fn().mockResolvedValue([]),
   getPublicProjectId: vi.fn().mockResolvedValue(1),
+  platformizeTask: vi.fn(),
+  transferMaintenance: vi.fn(),
 }))
+vi.mock('@/utils/confirmAction', () => ({ confirmAction: vi.fn(), promptAction: vi.fn() }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
+import { platformizeTask } from '@/api/projects'
+import { confirmAction } from '@/utils/confirmAction'
 
 function ctxOf(over: Partial<ProjectContext> = {}): ProjectContext {
   // 表 C 的扩张档键(integration.create / manage / execute)归档起由后端投影
@@ -149,6 +156,31 @@ async function mountModule(context = ctxOf()) {
           emits: ['close', 'done'],
           template: '<div v-if="open" data-testid="sub-dialog-stub"><button data-testid="sub-done" @click="$emit(\'done\')">done</button></div>',
         },
+        // 模板管理面的三个弹窗:桩只回传宿主给的入参,动作由桩的点击事件触发
+        CopyTargetDialog: {
+          props: ['open', 'kind', 'sourceName', 'sourceProjectId'],
+          emits: ['close', 'confirm'],
+          template: '<button v-if="open" data-testid="copy-stub" :data-kind="kind" :data-src="sourceName" :data-pid="sourceProjectId" @click="$emit(\'confirm\', 12, \'副本名\')" />',
+        },
+        TransferMaintenanceDialog: {
+          props: ['open', 'resource', 'resourceId', 'resourceName'],
+          emits: ['close', 'done'],
+          template: '<button v-if="open" data-testid="transfer-stub" :data-res="resource" :data-rid="resourceId" @click="$emit(\'done\')" />',
+        },
+        IntegrationEditDialog: {
+          props: ['open', 'task'],
+          emits: ['close', 'saved'],
+          template: '<button v-if="open" data-testid="edit-stub" :data-tid="task ? String(task.id) : \'\'" :data-name="task ? task.name : \'\'" @click="$emit(\'saved\', task)" />',
+        },
+        // ⋯ 菜单就地渲染(不走传送门),菜单项可在组件里直接找
+        DropdownMenu: { template: '<div><slot /></div>' },
+        DropdownMenuTrigger: { template: '<button><slot /></button>' },
+        DropdownMenuContent: { template: '<div><slot /></div>' },
+        DropdownMenuItem: { template: '<div><slot /></div>' },
+        DropdownMenuSeparator: { template: '<hr/>' },
+        DropdownMenuSub: { template: '<div><slot /></div>' },
+        DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
+        DropdownMenuSubContent: { template: '<div><slot /></div>' },
       },
     },
   })
@@ -443,6 +475,193 @@ describe('IntegrationsModule — 项目集成任务', () => {
     await flushPromises()
     expect(w.find('[data-testid="prj-task-20"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-task-foot"]').text()).toContain('当前筛选')
+    w.unmount()
+  })
+})
+
+// ── 模板管理面的入口(梳理稿「新增 1 / 2 / 3」):行上的 ⋯ 菜单与外显的复制 ──
+/** 行上平铺着的动作的 testid 后缀(⋯ 菜单项的 key 不与它们重名) */
+const FLAT = ['more', 'run', 'sub', 'pause', 'unsub', 'unbind', 'delete', 'detail', 'copy']
+const PUBLIC_CTX = ctxOf({
+  kind: 'public',
+  effectivePermissions: { 'project.read': true, 'integration.create': false, 'integration.manage': false, 'execute': false },
+  capabilities: { integration_template: true, execution: false },
+})
+
+type Mounted = Awaited<ReturnType<typeof mountModule>>
+async function menuKeys(w: Mounted['w'], id = 42): Promise<string[]> {
+  await w.find(`[data-testid="prj-task-more-${id}"]`).trigger('click')
+  await flushPromises()
+  return w.findAll(`[data-testid$="-${id}"]`)
+    .map((e) => e.attributes('data-testid')!)
+    .filter((t) => t.startsWith('prj-task-') && t !== `prj-task-${id}`)   // 行本体不算
+    .map((t) => t.slice('prj-task-'.length, -(`-${id}`).length))
+    .filter((k) => !FLAT.includes(k))
+}
+
+describe('IntegrationsModule — 模板管理面的入口(⋯ 菜单与外显的复制)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('公共库:复制外显(普通读者在公共模板上唯一能做的事);⋯ 按位给 编辑 / 转移 / 转为平台模板', async () => {
+    // 读者:只有复制位 → 复制外显,⋯ 一项不剩(不渲染空的 ⋯)
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true }, subscribed: false, instance: null }),
+    ])
+    let w = (await mountModule(PUBLIC_CTX)).w
+    const copy = w.find('[data-testid="prj-task-copy-42"]')
+    expect(copy.exists()).toBe(true)
+    expect(copy.text()).toBe('复制…')
+    expect(w.find('[data-testid="prj-task-more-42"]').exists()).toBe(false)
+    w.unmount()
+
+    // 维护者:⋯ 是 编辑 / 转移维护者(删除平铺在行上,不重复给)
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true, edit: true, transfer: true, delete: true }, subscribed: false, instance: null }),
+    ])
+    w = (await mountModule(PUBLIC_CTX)).w
+    expect(await menuKeys(w)).toEqual(['edit', 'transfer'])
+    expect(w.find('[data-testid="prj-task-edit-42"]').text()).toBe('编辑…')
+    expect(w.find('[data-testid="prj-task-transfer-42"]').text()).toBe('转移维护者…')
+    expect(w.find('[data-testid="prj-task-delete-42"]').text()).toBe('删除')
+    w.unmount()
+
+    // 平台 Admin+(非维护者):⋯ 是 转为平台模板 / 转移维护者
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true, platformize: true, transfer: true }, subscribed: false, instance: null }),
+    ])
+    w = (await mountModule(PUBLIC_CTX)).w
+    expect(await menuKeys(w)).toEqual(['platformize', 'transfer'])
+    expect(w.find('[data-testid="prj-task-platformize-42"]').text()).toBe('转为平台模板')
+    w.unmount()
+  })
+
+  it('私有空间 / 协作项目:⋯ 里只有「编辑」;订阅面的动作照旧平铺(收进 ⋯ 是另一项,不在本批)', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([taskOf()])
+    const { w } = await mountModule()
+    expect(await menuKeys(w)).toEqual(['edit'])
+    for (const key of ['run', 'pause', 'unsub', 'delete', 'detail']) {
+      expect(w.find(`[data-testid="prj-task-${key}-42"]`).exists()).toBe(true)
+    }
+    // 复制只对公共模板成立:这里没有复制
+    expect(w.find('[data-testid="prj-task-copy-42"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('「⋯」只认能力位:管理面一位都没有的行、没有能力位的行,都不渲染 ⋯', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: SUBSCRIBER }),
+    ])
+    let w = (await mountModule()).w
+    expect(w.find('[data-testid="prj-task-more-42"]').exists()).toBe(false)
+    w.unmount()
+
+    const bare = taskOf({ tokenId: 9 })
+    delete bare.capabilities
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([bare])
+    w = (await mountModule()).w
+    expect(w.find('[data-testid="prj-task-more-42"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('复制…:开选目标弹窗(种类 = 集成任务,源 = 本行);确认后带目标与副本名调 fork,并跳到副本的详情', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true }, subscribed: false, instance: null }),
+    ])
+    vi.mocked(api.forkIntegrationTask).mockResolvedValue(taskOf({ id: 77, name: '每日冒烟 副本', projectId: 12 }))
+    const { w, router } = await mountModule(PUBLIC_CTX)
+    await w.find('[data-testid="prj-task-copy-42"]').trigger('click')
+    const stub = w.find('[data-testid="copy-stub"]')
+    expect(stub.exists()).toBe(true)
+    expect(stub.attributes('data-kind')).toBe('integration')
+    expect(stub.attributes('data-src')).toBe('每日冒烟')
+    expect(stub.attributes('data-pid')).toBe('7')
+    await stub.trigger('click')
+    await flushPromises()
+    expect(api.forkIntegrationTask).toHaveBeenCalledWith(42, { projectId: 12, name: '副本名' })
+    expect(router.currentRoute.value.path).toBe('/projects/12/integrations/77')
+    w.unmount()
+  })
+
+  it('复制失败不跳转(fork 抛错:错误提示后留在列表)', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true }, subscribed: false, instance: null }),
+    ])
+    vi.mocked(api.forkIntegrationTask).mockRejectedValue(new Error('fork 依赖未就绪'))
+    const { w, router } = await mountModule(PUBLIC_CTX)
+    await w.find('[data-testid="prj-task-copy-42"]').trigger('click')
+    await w.find('[data-testid="copy-stub"]').trigger('click')
+    await flushPromises()
+    expect(api.forkIntegrationTask).toHaveBeenCalledWith(42, { projectId: 12, name: '副本名' })
+    expect(router.currentRoute.value.path).toBe('/projects/7/integrations')
+    w.unmount()
+  })
+
+  it('转移维护者…:开转移弹窗(资源 = 集成任务,带行 id 与名称),完成后重拉列表', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true, edit: true, transfer: true }, subscribed: false, instance: null }),
+    ])
+    const { w } = await mountModule(PUBLIC_CTX)
+    await w.find('[data-testid="prj-task-more-42"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="prj-task-transfer-42"]').trigger('click')
+    await flushPromises()
+    const stub = w.find('[data-testid="transfer-stub"]')
+    expect(stub.exists()).toBe(true)
+    expect(stub.attributes('data-res')).toBe('integration-tasks')
+    expect(stub.attributes('data-rid')).toBe('42')
+    await stub.trigger('click')
+    await flushPromises()
+    expect(api.listProjectIntegrationTasks).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+
+  it('转为平台模板:先确认;确认后调用端点并重拉列表,取消则什么都不做', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([
+      taskOf({ capabilities: { ...OFF, fork: true, platformize: true }, subscribed: false, instance: null }),
+    ])
+    vi.mocked(platformizeTask).mockResolvedValue({ platformTemplate: true })
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    let w = (await mountModule(PUBLIC_CTX)).w
+    await w.find('[data-testid="prj-task-more-42"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="prj-task-platformize-42"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    // 单向动作:说明里点明现任维护者随即失权、不能再转回
+    expect(vi.mocked(confirmAction).mock.calls[0]![0]).toContain('现任维护者不再能改')
+    expect(platformizeTask).not.toHaveBeenCalled()
+    expect(api.listProjectIntegrationTasks).toHaveBeenCalledTimes(1)
+    w.unmount()
+
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    w = (await mountModule(PUBLIC_CTX)).w
+    await w.find('[data-testid="prj-task-more-42"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="prj-task-platformize-42"]').trigger('click')
+    await flushPromises()
+    expect(platformizeTask).toHaveBeenCalledWith(42)
+    expect(api.listProjectIntegrationTasks).toHaveBeenCalledTimes(3)
+    w.unmount()
+  })
+
+  it('编辑…:开编辑弹窗并读列表里的那一行;保存后关弹窗、重拉列表', async () => {
+    vi.mocked(api.listProjectIntegrationTasks).mockResolvedValue([taskOf()])
+    const { w } = await mountModule()
+    await w.find('[data-testid="prj-task-more-42"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="prj-task-edit-42"]').trigger('click')
+    await flushPromises()
+    const stub = w.find('[data-testid="edit-stub"]')
+    expect(stub.exists()).toBe(true)
+    expect(stub.attributes('data-tid')).toBe('42')
+    expect(stub.attributes('data-name')).toBe('每日冒烟')
+    await stub.trigger('click')
+    await flushPromises()
+    expect(api.listProjectIntegrationTasks).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid="edit-stub"]').exists()).toBe(false)
     w.unmount()
   })
 })
