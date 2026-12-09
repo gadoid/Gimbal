@@ -22,6 +22,7 @@ class ResizeObserverStub {
 
 import SuiteCompose from '@/views/SuiteCompose.vue'
 import * as suitesApi from '@/api/suites'
+import * as composerApi from '@/api/scenario-composer'
 
 vi.mock('@/api/suites', () => ({
   createSuite: vi.fn(),
@@ -530,5 +531,50 @@ describe('SuiteCompose — 加载不等于改动(自动保存只在用户改动�
     await flushPromises()
     expect(suitesApi.putSuiteComposition).toHaveBeenCalledTimes(1)   // 没有重试
     vi.useRealTimers()
+  })
+})
+
+/** ── 检查器方案清单失败态(台账 §3.88 同款③)─────────────────────
+ *  useSuiteSchemes 修前失败静默返回空:检查器冒充「无方案」。现在读不到
+ *  给错误行 + 重试(强刷)。场景 id 用本文件其它用例没碰过的,避开模块级
+ *  方案缓存(它们已把 sc-login / sc-order / sc-pay 缓存成空)。 */
+describe('SuiteCompose — 检查器方案清单读不到', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    localStorage.clear()
+    document.body.innerHTML = ''
+  })
+
+  it('读不到给错误行 + 重试;重试成功补齐选项、错误行消失', async () => {
+    vi.mocked(suitesApi.createSuite).mockResolvedValue(draftSummary())
+    vi.mocked(composerApi.listRunSchemes).mockRejectedValue(new Error('方案拉取失败'))
+
+    const { w } = await mountCompose('/suites/new')
+    const vm = w.vm as unknown as {
+      addUnit(id: string, role: 'main'): Promise<void>
+    }
+    await vm.addUnit('sc-fresh-scheme', 'main')
+    await flushPromises()
+
+    const err = w.find('[data-testid="suite-unit-scheme-err-sc-fresh-scheme"]')
+    expect(err.exists()).toBe(true)
+    expect(err.text()).toContain('方案加载失败')
+
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([{
+      schemeId: 'sk-1', name: '方案一', isDefault: true,
+      dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+      options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+      repairStatus: 'ready', revision: 1,
+    } as never])
+    await w.find('[data-testid="suite-unit-scheme-retry-sc-fresh-scheme"]').trigger('click')
+    await flushPromises()
+
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-fresh-scheme"]').exists())
+      .toBe(false)
+    const opts = w.findAll('[data-testid="suite-unit-settings-sc-fresh-scheme"] option')
+      .map((o) => o.text())
+    expect(opts).toEqual(['默认方案', '方案一'])
+    w.unmount()
   })
 })

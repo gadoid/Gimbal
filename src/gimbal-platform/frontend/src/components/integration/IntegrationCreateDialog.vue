@@ -49,15 +49,23 @@
           <select
             v-model="form.schemeId"
             data-testid="ig-form-scheme"
-            :disabled="!form.scenarioId"
+            :disabled="!form.scenarioId || schemeLoading"
             @change="loadPreview"
           >
-            <option value="">默认方案</option>
+            <option value="">{{ schemeLoading ? '加载方案中…' : '默认方案' }}</option>
             <option v-for="s in schemes" :key="s.schemeId" :value="s.schemeId">
               {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}
             </option>
           </select>
         </label>
+        <p v-if="schemeLoadError" class="ig-err" data-testid="ig-form-scheme-err">
+          {{ schemeLoadError }}
+          <button
+            type="button" class="ig-retry"
+            data-testid="ig-form-scheme-retry"
+            @click="retrySchemes"
+          >重试</button>
+        </p>
 
         <div class="ig-field-row">
           <label class="ig-field">触发周期(5 段 cron)
@@ -142,6 +150,10 @@ const scenarios = ref<{ scenarioId: string; name: string }[]>([])
 const schemes = ref<{ schemeId: string; name: string; isDefault: boolean }[]>([])
 const scenarioLoading = ref(false)
 const scenarioLoadError = ref('')
+const schemeLoading = ref(false)
+const schemeLoadError = ref('')
+/** 方案清单请求的序号:响应按发起时的场景归位,只认最近一次 */
+let schemeSeq = 0
 const preview = ref<ScenarioPreview | null>(null)
 const form = reactive({
   name: '',
@@ -175,6 +187,7 @@ function resetForm(): void {
   form.visibility = isProjectMode.value && props.projectKind === 'public' ? 'public' : 'private'
   formErr.value = ''
   scenarioLoadError.value = ''
+  schemeLoadError.value = ''
   schemes.value = []
   preview.value = null
 }
@@ -229,17 +242,42 @@ async function loadPreview(): Promise<void> {
   }
 }
 
-async function onScenarioChange(): Promise<void> {
-  schemes.value = []
-  form.schemeId = ''
-  preview.value = null
-  if (!form.scenarioId) return
-  try {
-    schemes.value = await listRunSchemes(form.scenarioId)
-  } catch {
+/** 方案清单按发起时的场景归位:切场景后,前一次的晚到响应作废(与
+ *  useSchemeLists 同一纪律)。失败显性成错误行 + 重试,不当「没有方案」
+ *  —— 修前 catch 落空数组,下拉只剩「默认方案」,让人以为场景只有默认方案。 */
+async function fetchSchemes(reset: boolean): Promise<void> {
+  const sid = form.scenarioId
+  schemeLoadError.value = ''
+  if (!sid) return
+  if (reset) {
     schemes.value = []
+    form.schemeId = ''
   }
+  const mine = ++schemeSeq
+  schemeLoading.value = true
+  try {
+    const list = await listRunSchemes(sid)
+    if (schemeSeq !== mine) return             // 期间又切过场景:这一次作废
+    schemes.value = list
+  } catch (e) {
+    if (schemeSeq !== mine) return
+    schemes.value = []
+    schemeLoadError.value = integrationErr(e)
+  } finally {
+    if (schemeSeq === mine) schemeLoading.value = false
+  }
+}
+
+async function onScenarioChange(): Promise<void> {
+  preview.value = null
+  const mine = schemeSeq + 1
+  await fetchSchemes(true)
+  if (schemeSeq !== mine) return               // 期间切过场景:预检让给最新那次
   await loadPreview()
+}
+
+async function retrySchemes(): Promise<void> {
+  await fetchSchemes(false)
 }
 
 async function save(): Promise<void> {
@@ -336,6 +374,7 @@ const projectIndex = ref<Map<number, ProjectOut>>(new Map())
 .ig-field select:disabled { opacity: .65; }
 .ig-field-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 0.625rem; }
 .ig-err { margin: 0; font-size: 0.78125rem; color: var(--sl-bad); }
+.ig-retry { margin-left: 0.375rem; border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; }
 .ig-warn { margin: 0; font-size: 0.78125rem; color: var(--sl-warn); }
 .ig-hint { margin: 0; font-size: 0.71875rem; color: var(--c-text-secondary); line-height: 1.6; }
 .ig-dialog-acts { display: flex; justify-content: flex-end; gap: 0.5rem; }

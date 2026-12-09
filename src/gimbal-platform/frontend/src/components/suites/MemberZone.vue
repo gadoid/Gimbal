@@ -30,7 +30,7 @@
           <UnitSettings
             v-if="settingsId === m.scenarioId"
             :member="m" :unit="unitOf(m.scenarioId)" :orchestrate="isOrch"
-            :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading"
+            :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
             :dataset-rows="datasetRows"
             @patch="(p) => $emit('unit-config', m.scenarioId, p)"
           />
@@ -61,7 +61,7 @@
           <UnitSettings
             v-if="settingsId === m.scenarioId"
             :member="m" :unit="unitOf(m.scenarioId)" :orchestrate="false"
-            :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading"
+            :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
             :dataset-rows="datasetRows"
             @patch="(p) => $emit('unit-config', m.scenarioId, p)"
           />
@@ -86,7 +86,7 @@
             <UnitSettings
               v-if="settingsId === m.scenarioId"
               :member="m" :unit="unitOf(m.scenarioId)" :orchestrate="true"
-              :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading"
+              :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
               :dataset-rows="datasetRows"
               @patch="(p) => $emit('unit-config', m.scenarioId, p)"
             />
@@ -128,7 +128,7 @@
             <UnitSettings
               v-if="settingsId === main[0].scenarioId"
               :member="main[0]" :unit="unitOf(main[0].scenarioId)" :orchestrate="true"
-              :schemes="schemesFor(main[0].scenarioId)" :loading="settingsLoading"
+              :schemes="schemesFor(main[0].scenarioId)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
               :dataset-rows="datasetRows"
               @patch="(p) => $emit('unit-config', main[0].scenarioId, p)"
             />
@@ -150,7 +150,7 @@
               <UnitSettings
                 v-if="settingsId === m.scenarioId"
                 :member="m" :unit="unitOf(m.scenarioId)" :orchestrate="true"
-                :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading"
+                :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
                 :dataset-rows="datasetRows"
                 @patch="(p) => $emit('unit-config', m.scenarioId, p)"
               />
@@ -178,7 +178,7 @@
               <UnitSettings
                 v-if="settingsId === id"
                 :member="memberById(id)!" :unit="unitOf(id)" :orchestrate="true"
-                :schemes="schemesFor(id)" :loading="settingsLoading"
+                :schemes="schemesFor(id)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
                 :dataset-rows="datasetRows"
                 @patch="(p) => $emit('unit-config', id, p)"
               />
@@ -213,7 +213,7 @@
           <UnitSettings
             v-if="settingsId === m.scenarioId"
             :member="m" :unit="unitOf(m.scenarioId)" :orchestrate="isOrch"
-            :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading"
+            :schemes="schemesFor(m.scenarioId)" :loading="settingsLoading" :failed="settingsFailed" @retry="retrySettings"
             :dataset-rows="datasetRows"
             @patch="(p) => $emit('unit-config', m.scenarioId, p)"
           />
@@ -294,23 +294,25 @@ function refOf(id: string): string {
 // ── 单元设置(懒加载方案 + 数据集行)────────────────────────────
 const settingsId = ref<string | null>(null)
 const settingsLoading = ref(false)
+/** 方案清单读不到(≠ 没有方案):面板显示错误说明,重试强刷 */
+const settingsFailed = ref(false)
 const schemeList = ref<SchemeV2[]>([])
 const datasetRows = ref<{ datasetId: string; name: string; rowCount: number }[]>([])
 const { schemesOf, datasetOf } = useSuiteSchemes()
 
-async function toggleSettings(scenarioId: string): Promise<void> {
-  if (settingsId.value === scenarioId) {
-    settingsId.value = null
-    return
-  }
-  settingsId.value = scenarioId
+async function loadSettings(sid: string, force: boolean): Promise<void> {
   settingsLoading.value = true
+  settingsFailed.value = false
   schemeList.value = []
   datasetRows.value = []
   try {
-    const schemes = await schemesOf(scenarioId)
+    const schemes = await schemesOf(sid, force)
+    if (schemes === null) {                 // 读不到,不当「无方案」
+      settingsFailed.value = true
+      return
+    }
     schemeList.value = schemes
-    const scheme = schemes.find((s) => s.schemeId === (unitOf(scenarioId).schemeId
+    const scheme = schemes.find((s) => s.schemeId === (unitOf(sid).schemeId
       ?? schemes.find((x) => x.isDefault)?.schemeId)) ?? schemes[0]
     const ids = [...new Set([...(scheme?.dataSetIds ?? []),
       ...(scheme?.dataSetSelection ?? []).map((d) => d.datasetId)])]
@@ -320,27 +322,47 @@ async function toggleSettings(scenarioId: string): Promise<void> {
       if (ds) rows.push({ datasetId: ds.datasetId, name: ds.name, rowCount: ds.rowCount })
     }
     datasetRows.value = rows
+    // 重试成功顺带把这一行的 chip 从「方案读取失败」换回来
+    schemeNames.value = new Map(schemeNames.value).set(sid, schemeNameFor(sid, schemes))
   } finally {
     settingsLoading.value = false
   }
+}
+
+async function toggleSettings(scenarioId: string): Promise<void> {
+  if (settingsId.value === scenarioId) {
+    settingsId.value = null
+    return
+  }
+  settingsId.value = scenarioId
+  await loadSettings(scenarioId, false)
+}
+
+async function retrySettings(): Promise<void> {
+  if (settingsId.value) await loadSettings(settingsId.value, true)
 }
 
 function schemesFor(scenarioId: string): SchemeV2[] {
   return settingsId.value === scenarioId ? schemeList.value : []
 }
 
-// 方案名 chip:默认方案 / 具体方案名(缓存;无方案 = 裸基线)
+// 方案名 chip:默认方案 / 具体方案名(缓存;无方案 = 裸基线;
+// 读不到 = 「方案读取失败」,不再冒充「裸基线」)
 const schemeNames = ref(new Map<string, string>())
+function schemeNameFor(sid: string, list: SchemeV2[] | null): string {
+  if (list === null) return '方案读取失败'
+  const unit = unitOf(sid)
+  const pick = unit.schemeId
+    ? list.find((s) => s.schemeId === unit.schemeId)
+    : (list.find((s) => s.isDefault) ?? null)
+  return pick ? `${pick.isDefault && !unit.schemeId ? '默认方案' : pick.name}` : '裸基线'
+}
 watch(() => props.detail.members, (ms) => {
   for (const m of ms) {
     if (schemeNames.value.has(m.scenarioId)) continue
     void schemesOf(m.scenarioId).then((list) => {
-      const unit = unitOf(m.scenarioId)
-      const pick = unit.schemeId
-        ? list.find((s) => s.schemeId === unit.schemeId)
-        : (list.find((s) => s.isDefault) ?? null)
       schemeNames.value = new Map(schemeNames.value).set(
-        m.scenarioId, pick ? `${pick.isDefault && !unit.schemeId ? '默认方案' : pick.name}` : '裸基线')
+        m.scenarioId, schemeNameFor(m.scenarioId, list))
     })
   }
 }, { immediate: true })
@@ -349,7 +371,8 @@ function schemeNameOf(id: string): string {
   return schemeNames.value.get(id) ?? ''
 }
 
-// 多行方案标记(约束 5:编排模式只跑一行;从聚合切编排时提示选行)
+// 多行方案标记(约束 5:编排模式只跑一行;从聚合切编排时提示选行)。
+// 读不到时跳过不猜:同一行的方案名 chip 已标「方案读取失败」
 const multiRowIds = ref(new Set<string>())
 watch([() => props.detail.members, () => props.detail.mode], async ([ms]) => {
   const next = new Set<string>()
@@ -357,6 +380,7 @@ watch([() => props.detail.members, () => props.detail.mode], async ([ms]) => {
     const unit = unitOf(m.scenarioId)
     if (unit.row) continue   // 已选定行
     const schemes = await schemesOf(m.scenarioId)
+    if (schemes === null) continue
     const pick = unit.schemeId
       ? schemes.find((s) => s.schemeId === unit.schemeId)
       : (schemes.find((s) => s.isDefault) ?? null)

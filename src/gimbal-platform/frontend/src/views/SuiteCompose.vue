@@ -196,6 +196,7 @@
             :member="selMember" :unit="units[selUnitId] || {}"
             :orchestrate="inference.mode === 'compose'"
             :schemes="schemeList" :dataset-rows="datasetRows" :loading="schemesLoading"
+            :failed="schemesFailed" @retry="onRetrySchemes"
             @patch="(p) => onUnitPatch(selUnitId, p)"
           />
           <button
@@ -873,14 +874,21 @@ function removeMember(sid: string): void {
 const schemeList = ref<SchemeV2[]>([])
 const datasetRows = ref<{ datasetId: string; name: string; rowCount: number }[]>([])
 const schemesLoading = ref(false)
+/** 方案清单读不到(≠ 没有方案,§3.88 同款③):面板错误说明 + 重试强刷 */
+const schemesFailed = ref(false)
 const { schemesOf, datasetOf } = useSuiteSchemes()
 
-async function loadSchemes(scenarioId: string): Promise<void> {
+async function loadSchemes(scenarioId: string, force = false): Promise<void> {
   schemesLoading.value = true
+  schemesFailed.value = false
   schemeList.value = []
   datasetRows.value = []
   try {
-    const list = await schemesOf(scenarioId)
+    const list = await schemesOf(scenarioId, force)
+    if (list === null) {                  // 读不到,不当「无方案」
+      schemesFailed.value = true
+      return
+    }
     schemeList.value = list
     const rows: { datasetId: string; name: string; rowCount: number }[] = []
     for (const s of list) {
@@ -893,6 +901,10 @@ async function loadSchemes(scenarioId: string): Promise<void> {
   } finally {
     schemesLoading.value = false
   }
+}
+
+function onRetrySchemes(): void {
+  if (selection.value?.kind === 'unit') void loadSchemes(selection.value.id, true)
 }
 
 watch(selection, (sel) => {

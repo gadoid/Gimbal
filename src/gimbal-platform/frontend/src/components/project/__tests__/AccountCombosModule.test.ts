@@ -420,3 +420,104 @@ describe('账户组合模块(切片 13)', () => {
     w.unmount()
   })
 })
+
+/** ── 绑定候选的失败态与晚到隔离(台账 §3.88 同款②)─────────────────
+ *  修前两处 catch 落空:失败显示成「该场景暂无运行方案。」/候选空白。
+ *  现在失败显性成错误行 + 就地重试;切场景后晚到响应作废。 */
+describe('账户组合 — 绑定候选失败态(§3.88 同款②)', () => {
+  function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((res) => { resolve = res })
+    return { promise, resolve }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12)])
+    vi.mocked(api.probeComboContext).mockResolvedValue(probeOf({}))
+    vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
+      items: [{ meta: { scenarioId: 'sc-1', name: '场景一' } }],
+      total: 1, page: 1, pageSize: 100,
+    } as never)
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([])
+  })
+
+  async function openBind() {
+    const w = mountModule()
+    await flushPromises()
+    await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('场景候选加载失败:错误行 + 重试;重试成功补齐候选', async () => {
+    vi.mocked(composerApi.listProjectScenarios).mockRejectedValueOnce(new Error('网络不通'))
+    const w = await openBind()
+
+    const err = w.find('[data-testid="prj-acb-bind-scenario-err"]')
+    expect(err.exists()).toBe(true)
+    expect(err.text()).toContain('网络不通')
+    expect(w.find('[data-testid="prj-acb-bind-scenario-retry"]').exists()).toBe(true)
+
+    await w.find('[data-testid="prj-acb-bind-scenario-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-bind-scenario-err"]').exists()).toBe(false)
+    expect(w.findAll('[data-testid="prj-acb-bind-scenario"] option').map((o) => o.text()))
+      .toContain('场景一')
+    w.unmount()
+  })
+
+  it('方案候选加载失败不再冒充「该场景暂无运行方案」:错误行 + 重试补齐', async () => {
+    vi.mocked(composerApi.listRunSchemes).mockRejectedValueOnce(new Error('方案拉取失败'))
+    const w = await openBind()
+
+    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
+    await flushPromises()
+    const err = w.find('[data-testid="prj-acb-bind-scheme-err"]')
+    expect(err.exists()).toBe(true)
+    expect(err.text()).toContain('方案拉取失败')
+    // 失败 ≠ 没有:「该场景暂无运行方案。」不出现
+    expect(w.text()).not.toContain('该场景暂无运行方案')
+
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([
+      schemeOf('sk-1', { isDefault: true }),
+    ])
+    await w.find('[data-testid="prj-acb-bind-scheme-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-bind-scheme-err"]').exists()).toBe(false)
+    expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
+      .toEqual(['— 选择运行方案 —', '方案sk-1(默认)'])
+    w.unmount()
+  })
+
+  it('切场景后,前一次的晚到方案响应作废', async () => {
+    vi.mocked(composerApi.listProjectScenarios).mockResolvedValue({
+      items: [
+        { meta: { scenarioId: 'sc-1', name: '场景A' } },
+        { meta: { scenarioId: 'sc-2', name: '场景B' } },
+      ],
+      total: 2, page: 1, pageSize: 100,
+    } as never)
+    const a = deferred<SchemeV2[]>()
+    const b = deferred<SchemeV2[]>()
+    vi.mocked(composerApi.listRunSchemes)
+      .mockReturnValueOnce(a.promise)
+      .mockReturnValueOnce(b.promise)
+
+    const w = await openBind()
+    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-1')
+    await w.find('[data-testid="prj-acb-bind-scenario"]').setValue('sc-2')
+    // A 的晚到响应这时才回来:作废,不写进 B 的下拉
+    a.resolve([schemeOf('sk-a')])
+    await flushPromises()
+    expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
+      .toEqual(['加载方案中…'])
+
+    b.resolve([schemeOf('sk-b', { isDefault: true })])
+    await flushPromises()
+    expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
+      .toEqual(['— 选择运行方案 —', '方案sk-b(默认)'])
+    w.unmount()
+  })
+})

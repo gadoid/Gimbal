@@ -13,6 +13,18 @@
         <option value="">默认方案</option>
         <option v-for="s in schemes" :key="s.schemeId" :value="s.schemeId">{{ s.name }}</option>
       </select>
+      <!-- 读不到 ≠ 没有方案(§3.88 同款③):错误说明 + 就地重试 -->
+      <em
+        v-if="failed"
+        class="uset-note uset-err"
+        :data-testid="`suite-unit-scheme-err-${member.scenarioId}`"
+      >方案加载失败
+        <button
+          type="button" class="uset-retry"
+          :data-testid="`suite-unit-scheme-retry-${member.scenarioId}`"
+          @click="emit('retry')"
+        >重试</button>
+      </em>
     </label>
 
     <label v-if="orchestrate" class="uset-field">
@@ -103,10 +115,13 @@ const props = defineProps<{
   datasetRows: { datasetId: string; name: string; rowCount: number }[]
   orchestrate?: boolean
   loading?: boolean
+  /** 方案清单读不到(≠ 没有方案):显示错误说明,重试交给宿主强刷 */
+  failed?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'patch', patch: Partial<SuiteUnitConfig>): void
+  (e: 'retry'): void
 }>()
 
 const rowOptions = computed(() => props.datasetRows.flatMap((d) =>
@@ -188,6 +203,8 @@ function onMapRow(i: number, pos: 0 | 1, value: string): void {
 }
 .uset input { width: 3.5rem; }
 .uset-note { font-style: normal; font-size: 0.6875rem; color: var(--proof-muted); }
+.uset-err { color: var(--proof-failed); }
+.uset-retry { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; }
 
 /* 同名改名(map)编辑区 */
 .uset-map {

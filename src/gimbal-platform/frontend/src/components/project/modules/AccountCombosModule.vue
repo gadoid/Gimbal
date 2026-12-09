@@ -220,14 +220,27 @@
             </select>
             <select v-model="bindSchemeId" class="acb-alias" data-testid="prj-acb-bind-scheme"
                     :disabled="!bindScenarioId || schemeLoading">
-              <option value="" disabled>— 选择运行方案 —</option>
+              <option value="" disabled>{{ schemeLoading ? '加载方案中…' : '— 选择运行方案 —' }}</option>
               <option v-for="s in schemeOptions" :key="s.schemeId" :value="s.schemeId"
                       :disabled="s.repairStatus === 'blocked'">
                 {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}{{ s.repairStatus === 'blocked' ? '(待修复,不可改绑)' : '' }}
               </option>
             </select>
-            <p v-if="bindScenarioId && !schemeLoading && !schemeOptions.length"
+            <p v-if="bindScenarioId && !schemeLoading && !schemeLoadError && !schemeOptions.length"
                class="hint">该场景暂无运行方案。</p>
+            <!-- 失败不当「没有方案」:错误行 + 就地重试(§3.88 同款②) -->
+            <p v-if="schemeLoadError" class="acb-err" data-testid="prj-acb-bind-scheme-err">
+              方案加载失败({{ schemeLoadError }})
+              <button type="button" class="acb-err-retry"
+                      data-testid="prj-acb-bind-scheme-retry"
+                      @click="onBindScenarioChange">重试</button>
+            </p>
+            <p v-if="scenarioLoadError" class="acb-err" data-testid="prj-acb-bind-scenario-err">
+              场景候选加载失败({{ scenarioLoadError }})
+              <button type="button" class="acb-err-retry"
+                      data-testid="prj-acb-bind-scenario-retry"
+                      @click="loadBindSources">重试</button>
+            </p>
           </div>
           <p class="hint">组合与方案父场景须同项目(硬同区);blocked 方案须经
             方案工作台修复命令改绑。</p>
@@ -413,8 +426,12 @@ const bindScenarioId = ref('')
 const bindSchemeId = ref('')
 const scenarioOptions = ref<{ scenarioId: string; name: string }[]>([])
 const scenarioLoading = ref(false)
+const scenarioLoadError = ref('')
 const schemeOptions = ref<SchemeV2[]>([])
 const schemeLoading = ref(false)
+const schemeLoadError = ref('')
+/** 方案候选请求的序号:响应按发起时的场景归位,只认最近一次 */
+let schemeSeq = 0
 const hasBindTarget = computed(() => bindScenarioId.value !== '' && bindSchemeId.value !== '')
 
 function resetDialogState(): void {
@@ -427,6 +444,8 @@ function resetDialogState(): void {
   bindScenarioId.value = ''
   bindSchemeId.value = ''
   schemeOptions.value = []
+  scenarioLoadError.value = ''
+  schemeLoadError.value = ''
 }
 
 function openCreate(): void {
@@ -475,30 +494,45 @@ function removeEntry(i: number): void {
 }
 
 /** 绑定候选:同项目场景(硬同区,跨项目后端 422 scope_mismatch 兜底)
- *  → 场景的运行方案(blocked 不可改绑,§20.3)。 */
+ *  → 场景的运行方案(blocked 不可改绑,§20.3)。失败不当「没有候选」:
+ *  显性成错误行 + 就地重试(§3.88 同款②;修前 catch 落空,失败显示成
+ *  「该场景暂无运行方案」)。 */
 async function loadBindSources(): Promise<void> {
   if (scenarioOptions.value.length || scenarioLoading.value) return
   scenarioLoading.value = true
+  scenarioLoadError.value = ''
   try {
     const page = await listProjectScenarios(projectId.value, { page: 1, page_size: 100 })
     scenarioOptions.value = page.items.map((it) => ({
       scenarioId: it.meta.scenarioId, name: it.meta.name,
     }))
-  } catch { /* 候选空,不阻塞表单 */ } finally {
+  } catch (e) {
+    scenarioLoadError.value = (e as Error).message || '未知错误'
+  } finally {
     scenarioLoading.value = false
   }
 }
 
+/** 方案候选按发起时的场景归位:切换后前一次的晚到响应作废(与
+ *  useSchemeLists 同一纪律)。 */
 async function onBindScenarioChange(): Promise<void> {
   bindSchemeId.value = ''
   schemeOptions.value = []
+  schemeLoadError.value = ''
   const sid = bindScenarioId.value
   if (!sid) return
+  const mine = ++schemeSeq
   schemeLoading.value = true
   try {
-    schemeOptions.value = await listRunSchemes(sid)
-  } catch { /* 候选空 */ } finally {
-    schemeLoading.value = false
+    const list = await listRunSchemes(sid)
+    if (schemeSeq !== mine) return             // 期间又切过场景:这一次作废
+    schemeOptions.value = list
+  } catch (e) {
+    if (schemeSeq !== mine) return
+    schemeOptions.value = []
+    schemeLoadError.value = (e as Error).message || '未知错误'
+  } finally {
+    if (schemeSeq === mine) schemeLoading.value = false
   }
 }
 
@@ -904,6 +938,8 @@ onMounted(() => {
   border-radius: 0.375rem; padding: 0.4375rem 0.625rem; font-size: 0.8125rem; font-weight: 600;
 }
 .acb-formerror { margin: 0; color: var(--proof-failed); font-size: 0.75rem; }
+.acb-err { margin: 0; color: var(--proof-failed); font-size: 0.6875rem; }
+.acb-err-retry { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; }
 .probe-block { margin: 0; color: var(--proof-failed); font-size: 0.8125rem; }
 
 .f-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
