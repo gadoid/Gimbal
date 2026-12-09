@@ -98,6 +98,33 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-09 09:27 — 拉取 `d4d2e976`/`a80c3d70` 重新部署(无迁移,重启后端 + 换包;§3.84/§3.85 上线)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉取当前分支最新更新,在当前环境
+  重新部署平台前后端」;部署树 `/root/gimbal` 以 rebase 方式把本地 docs 提交
+  `b330c752` 落到远端新头 `fe29abd7` 之上(台账停点一处冲突,两侧内容并留),
+  后端代码 = `d4d2e976`(场景 / 场景集操作能力调整与退役清账,§3.84)+
+  `a80c3d70`(授权看板与操作能力评审六项修复,§3.85),`fe29abd7` / `97930be0`
+  为纯文档。**无新迁移**:范围内没有 alembic 版本文件,live `alembic current` =
+  `0081_project_join (head)`,不动库、无 dump)。后端:`systemctl restart
+  gimbal-platform`,启动日志 `Application startup complete` 无告警;`/api/health`
+  200;未登录探活 `GET /api/admin/authz/reference` 401 在位;退役端点
+  `POST /api/scenarios/import/precheck` 404(§3.84 退役全局导入,下架生效);
+  live `/openapi.json` **245 路径**与契约快照逐项相等(247→245,随 §3.84 退役
+  两导入端点,快照已在 `d4d2e976` 内重钉)。前端拉取侧门槛 vue-tsc 0 /
+  eslint 0 / vitest 230 文件 2275 passed + 1 skipped(node v22.23.3,
+  `--maxWorkers=2`)→ vite build → 换包,入口 `index-hHXXaDDi.js`(上轮
+  `index-C2wloO3n.js`);:8188 入口 HTML 与 dist 逐字节一致、**全部 348 个
+  文件** sha256 与构建产物相同(上轮 351,净差 3 = 154 旧-only 对 151 新-only:
+  含 §3.84 退役的 Private/PublicProjectRedirect 两个 Redirect 组件 4 个 chunk,
+  其余为共享 chunk 合并 / 内容改名对冲;新旧同名文件除新 index.html 外逐字节
+  一致)、`/login` 200、`/admin/authz` 回落 SPA 壳 200、新入口资产经
+  :8188 200、`GET /api/admin/authz/reference` 经 :8188 401;旧包留
+  `dist.bak-20261209-0927`(= 12-08 14:4x 轮 `index-C2wloO3n.js`)。前后端
+  同一次上(§3.84 前端退役旧路由对旧后端与旧前端都会错;§3.85 ⑥ 场景详情
+  ⋯ 菜单与编排器复制走前端新交互)。**Plate 未动**:`/plate/healthz` 经
+  :8188 200。回滚:后端回到 `a6c6e928` 重启即可(无 schema 变化);前端恢复
+  `dist.bak-20261209-0927`。浏览器实测未做(等账号)。
+
 - **2026-12-08 16:59 — 收尾片上线(无迁移、无换包,只重启后端)**
   (共享开发机 `test-dev-server` / :8188,用户指示「先推送和部署吧」;部署树
   `/root/gimbal`,后端代码 = `a6c6e928`(授权体系收尾片:通知称谓统一「开发者」、
