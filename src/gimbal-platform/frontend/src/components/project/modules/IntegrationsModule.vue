@@ -1,12 +1,13 @@
 <!-- IntegrationsModule.vue — 项目集成任务模块。
      新建受 integration_template 能力 + 表 C integration.create 约束(没有行可读);
-     行上的动作(立即执行 / 订阅 / 暂停 / 退订 / 解绑 / 删除)只读行上的能力位
-     (授权体系切片 2c;适配在 utils/rowCaps.ts),缺位一律只读 —— 不再按
-     canManage / subscribed / 项目写权自推。执行入口另受 execution 能力约束。
-     模板管理面的四个位(编辑 / 复制 / 转为平台模板 / 转移维护者)走行上的 ⋯ 菜单
-     (utils/rowActions 的四段登记,与详情页头同一份;动作实现在
-     useIntegrationTaskActions);公共库的行另把「复制…」外显 —— 那是普通读者
-     在公共模板上唯一能做的事。 -->
+     行上的动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts 与
+     utils/rowActions.ts),缺位一律只读 —— 不按 canManage / subscribed / 项目写权
+     自推。执行入口另受 execution 能力约束。
+     行上外显的只有执行与详情(公共库的行另把「复制…」外显 —— 那是普通读者在
+     公共模板上唯一能做的事),其余都在 ⋯ 里:订阅 / 暂停 / 退订 / 解绑 / 编辑 /
+     转为平台模板 / 转移维护者 / 删除,与详情页头同一份登记(梳理稿修改 6)。
+     动作实现在 useIntegrationTaskActions(复制 / 转为平台模板 / 转移 / 编辑,
+     以及退订 / 删除的确认与调用);确认一律走统一确认弹窗,没有原生 confirm。 -->
 <template>
   <div class="list-frame__fill">
     <div class="slib-toolbar">
@@ -53,7 +54,7 @@
           <th style="width:10.625rem">调度 / 下次触发</th>
           <th style="width:8.75rem">最近结果</th>
           <th style="width:5.625rem">状态</th>
-          <th style="width:16rem" class="c-center">操作</th>
+          <th style="width:11rem" class="c-center">操作</th>
         </tr></thead>
         <tbody>
           <tr v-for="t in paged" :key="t.id" class="slib-row"
@@ -74,9 +75,10 @@
             </td>
             <td><span class="svc-flag" :class="taskStateTone(t)">{{ taskStateLabel(t) }}</span></td>
             <td class="c-center task-actions" @click.stop>
-              <!-- 行内动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts):
-                   立即执行 / 订阅 / 暂停 / 退订是「我的那份订阅」上的动作,解绑 / 删除
-                   是模板管理;已订阅、已绑定令牌这些资源态照行字段判 -->
+              <!-- 外显执行与详情,其余进 ⋯(梳理稿修改 6)。菜单项由登记按行能力位与
+                   资源态生成(已订阅 / 已暂停 / 待重新确认 / 是否绑了令牌),本页已
+                   外显的不再重复给;一项不剩就不渲染 ⋯。行内动作只读行上的能力位
+                   (授权体系切片 2c;适配在 utils/rowCaps.ts),缺位一律只读 -->
               <button
                 v-if="canExecute && acts(t).run"
                 type="button"
@@ -85,51 +87,11 @@
                 :data-testid="`prj-task-run-${t.id}`"
                 @click="runTaskNow(t)"
               >{{ taskRunning === t.id ? '执行中…' : '▶ 执行' }}</button>
-              <button
-                v-if="acts(t).subscribe && (!t.subscribed || needsReconfirm(t))"
-                type="button"
-                class="act-btn primary"
-                :data-testid="`prj-task-sub-${t.id}`"
-                @click="subTask = t"
-              >{{ needsReconfirm(t) ? '重新确认' : '订阅' }}</button>
-              <button
-                v-if="acts(t).togglePause"
-                type="button"
-                class="act-btn"
-                :disabled="taskManagingId === t.id"
-                :data-testid="`prj-task-pause-${t.id}`"
-                @click="togglePause(t)"
-              >{{ isPaused(t) ? '恢复' : '暂停' }}</button>
-              <button
-                v-if="acts(t).unsubscribe"
-                type="button"
-                class="act-btn danger"
-                :disabled="taskManagingId === t.id"
-                :data-testid="`prj-task-unsub-${t.id}`"
-                @click="unsubscribe(t)"
-              >退订</button>
-              <button
-                v-if="acts(t).unbind && t.tokenId"
-                type="button"
-                class="act-btn"
-                :disabled="taskManagingId === t.id"
-                :data-testid="`prj-task-unbind-${t.id}`"
-                @click="unbindTask = t"
-              >解绑</button>
-              <button
-                v-if="acts(t).delete"
-                type="button"
-                class="act-btn danger"
-                :disabled="taskManagingId === t.id"
-                :data-testid="`prj-task-delete-${t.id}`"
-                @click="removeTask(t)"
-              >删除</button>
               <button type="button" class="act-btn" :data-testid="`prj-task-detail-${t.id}`"
                       @click="openDetail(t)">详情</button>
-              <!-- 公共库的行:复制外显(公共模板不能直接订阅和执行,得先复制走);
-                   其余模板管理动作进 ⋯(外显了的不再重复给,一项不剩不渲染) -->
+              <!-- 公共库的行:复制外显(公共模板不能直接订阅和执行,得先复制走) -->
               <button
-                v-if="acts(t).fork && !acts(t).run"
+                v-if="externalizesCopy(t)"
                 type="button"
                 class="act-btn"
                 :title="COPY_TARGET_HINT"
@@ -236,8 +198,6 @@ import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceD
 import {
   listProjectIntegrationTasks,
   runIntegrationTask,
-  deleteIntegrationTask,
-  unsubscribeIntegrationTask,
   pauseMySubscription,
   resumeMySubscription,
   integrationErr,
@@ -346,17 +306,26 @@ function needsReconfirm(t: IntegrationTaskItem): boolean {
     || t.instance?.pausedReason === 'made_private'
 }
 
-// ── 模板管理面:⋯ 菜单与外显的复制(动作实现在 useIntegrationTaskActions)──
-/** 行上的 ⋯ = 全部登记减去本行已经外显的动作:订阅面那几个动作照旧平铺在行上
- *  (「收进 ⋯」是梳理稿的「修改 6」,另行处理),公共库的行把「复制…」外显。
- *  空段已剔除,一项不剩宿主不渲染 ⋯ —— 私有空间 / 协作项目里没有绑定令牌的
- *  可写行,⋯ 里只有「编辑」。 */
+// ── ⋯ 菜单与外显的复制(动作实现在 useIntegrationTaskActions)────────────
+/** 公共库的行(有复制位、没有执行位)把「复制…」外显:普通读者在公共模板上
+ *  唯一能做的事。复制与执行不会同时成立 —— 复制只对公共模板,执行只在
+ *  私有空间与协作项目。 */
+function externalizesCopy(t: IntegrationTaskItem): boolean {
+  return acts(t).fork && !acts(t).run
+}
+
+/** 行上外显的只有执行与详情(梳理稿修改 6),其余全进 ⋯:订阅 / 暂停 / 退订 /
+ *  解绑 / 编辑 / 转为平台模板 / 转移维护者 / 删除。一项不剩宿主不渲染 ⋯ ——
+ *  没有能力位的行只剩外显的详情。 */
 function rowGroups(t: IntegrationTaskItem) {
-  const a = acts(t)
-  const external = ['detail', 'run', 'subscribe', 'togglePause', 'unsubscribe', 'unbind', 'delete']
-  if (a.fork && !a.run) external.push('copy')
+  const external = ['run', 'detail']
+  if (externalizesCopy(t)) external.push('copy')
   return withoutExternal(integrationTaskRowActions(t.capabilities, {
-    paused: isPaused(t), subscribed: t.subscribed === true, reconfirm: needsReconfirm(t),
+    paused: isPaused(t),
+    subscribed: t.subscribed === true,
+    reconfirm: needsReconfirm(t),
+    tokenBound: !!t.tokenId,
+    busy: taskManagingId.value === t.id,
   }), external)
 }
 
@@ -364,15 +333,45 @@ const {
   copyOpen, copyTarget, openCopy, copyTo,
   transferOpen, transferTarget,
   editOpen, editTarget, onMenuSelect: runMenuAction,
+  unsubscribe: confirmUnsubscribe, remove: confirmRemove,
 } = useIntegrationTaskActions({ onMutated: () => void loadTasks() })
 
 /** 编辑弹窗读的是列表里的那一行(按 id 取,重拉之后仍是最新值) */
 const editTask = computed(() =>
   tasks.value.find((t) => t.id === editTarget.value?.id) ?? null)
 
+/** 管理动作在途:同一时间只做一项,本行的暂停 / 退订 / 解绑 / 删除随之置灰
+ *  (与这几项平铺在行上时的置灰同一口径)。action 返回是否做成。 */
+async function manage(
+  t: IntegrationTaskItem, action: () => Promise<boolean>,
+): Promise<boolean> {
+  if (taskManagingId.value !== null) return false
+  taskManagingId.value = t.id
+  try {
+    return await action()
+  } finally {
+    taskManagingId.value = null
+  }
+}
+
+/** ⋯ 菜单的分发:订阅面的动作在本页就地实现,模板管理面的四项交给
+ *  useIntegrationTaskActions。 */
 async function onRowMenu(t: IntegrationTaskItem, key: string): Promise<void> {
-  if (key === 'detail') return openDetail(t)
-  await runMenuAction(t, key)
+  if (key === 'subscribe') {
+    subTask.value = t
+  } else if (key === 'togglePause') {
+    await togglePause(t)
+  } else if (key === 'unbind') {
+    unbindTask.value = t
+  } else if (key === 'unsubscribe') {
+    // 退订 / 删除先走统一确认弹窗(没有原生 confirm);做成后重拉列表,
+    // 取消或失败不重拉
+    if (await manage(t, () => confirmUnsubscribe(t))) await loadTasks()
+  } else if (key === 'delete') {
+    if (await manage(t, () => confirmRemove(t))) await loadTasks()
+  } else {
+    await runMenuAction(t, key)
+  }
 }
 
 async function onCopyConfirm(targetProjectId: number, name: string | null): Promise<void> {
@@ -384,21 +383,6 @@ async function onCopyConfirm(targetProjectId: number, name: string | null): Prom
 async function onEdited(): Promise<void> {
   editOpen.value = false
   await loadTasks()
-}
-
-async function unsubscribe(t: IntegrationTaskItem): Promise<void> {
-  if (!acts(t).unsubscribe || taskManagingId.value !== null) return
-  if (!window.confirm(`退订「${t.name}」?你的实例与执行历史将删除,重新订阅需再次确认。`)) return
-  taskManagingId.value = t.id
-  try {
-    await unsubscribeIntegrationTask(t.id)
-    toast.success('已退订')
-    await loadTasks()
-  } catch (e) {
-    toast.error(integrationErr(e))
-  } finally {
-    taskManagingId.value = null
-  }
 }
 
 async function runTaskNow(t: IntegrationTaskItem): Promise<void> {
@@ -426,21 +410,6 @@ async function togglePause(t: IntegrationTaskItem): Promise<void> {
       await pauseMySubscription(t.id)
       toast.success('已暂停(可随时恢复)')
     }
-    await loadTasks()
-  } catch (e) {
-    toast.error(integrationErr(e))
-  } finally {
-    taskManagingId.value = null
-  }
-}
-
-async function removeTask(t: IntegrationTaskItem): Promise<void> {
-  if (!acts(t).delete || taskManagingId.value !== null) return
-  if (!window.confirm(`删除功能「${t.name}」?已添加的卡片会显示「已移除」。`)) return
-  taskManagingId.value = t.id
-  try {
-    await deleteIntegrationTask(t.id)
-    toast.success('已删除')
     await loadTasks()
   } catch (e) {
     toast.error(integrationErr(e))

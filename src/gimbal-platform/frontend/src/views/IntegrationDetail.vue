@@ -5,8 +5,9 @@
      按场景查)。令牌状态/回调/缺项从令牌详情(getAccessToken)取,只有管得
      了模板的人去取(读行上的「只解绑」那个位)。操作入口与列表页读同一份
      行能力位(授权体系切片 2c;适配在 utils/rowCaps.ts):外显的执行 / 暂停 /
-     解绑 / 删除照旧,模板管理面的四个动作(编辑 / 复制 / 转为平台模板 /
-     转移维护者)在题头的 ⋯ 里,与行菜单同一份登记(utils/rowActions)。 -->
+     解绑 / 删除照旧,⋯ 里是模板管理面的四个动作(编辑 / 复制 / 转为平台模板 /
+     转移维护者)与题头没外显的订阅 / 退订,与行菜单同一份登记(utils/rowActions);
+     删除与退订走统一确认弹窗,文案与列表行同一份(useIntegrationTaskActions)。 -->
 <template>
   <section class="slib idtl">
     <!-- 面包屑 + 标题 + 状态 pills + 操作 -->
@@ -215,9 +216,8 @@ import RowActionsMenu from '@/components/RowActionsMenu.vue'
 import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import {
-  getProjectIntegrationTask, runIntegrationTask, deleteIntegrationTask,
+  getProjectIntegrationTask, runIntegrationTask,
   pauseMySubscription, resumeMySubscription, integrationErr,
-  unsubscribeIntegrationTask,
   RUN_BADGE_TEXT, type IntegrationTaskItem,
 } from '@/api/integration'
 import { getAccessToken } from '@/api/access-tokens'
@@ -230,7 +230,6 @@ import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
 import { integrationTaskActions } from '@/utils/rowCaps'
 import { integrationTaskRowActions, withoutExternal } from '@/utils/rowActions'
-import { confirmAction } from '@/utils/confirmAction'
 
 const route = useRoute()
 const router = useRouter()
@@ -546,6 +545,7 @@ const {
   copyOpen, copyTarget, copyTo,
   transferOpen, transferTarget,
   editOpen, editTarget, onMenuSelect: runMenuAction,
+  unsubscribe: confirmUnsubscribe, remove: removeTask,
 } = useIntegrationTaskActions({ onMutated: () => void reload() })
 
 const subOpen = ref(false)
@@ -558,6 +558,8 @@ const menuGroups = computed(() => {
     paused: isPaused.value,
     subscribed: t.subscribed === true,
     reconfirm: reason === 'template_changed' || reason === 'made_private',
+    // 没绑令牌就没有「解绑」这个对象(题头的外显按钮同一条件)
+    tokenBound: !!t.tokenId,
   }), ['detail', 'run', 'togglePause', 'unbind', 'delete'])
 })
 
@@ -565,23 +567,12 @@ const menuGroups = computed(() => {
 const editTask = computed(() =>
   task.value && task.value.id === editTarget.value?.id ? task.value : null)
 
-/** 退订:本人那份订阅上的收缩动作,与列表行同一句说明;实例与执行历史随之删除 */
+/** 退订:确认文案与调用在 useIntegrationTaskActions(与列表行同一句、同一套
+ *  确认弹窗);做成后重读详情,取消或失败不动 */
 async function unsubscribeTask(): Promise<void> {
   const t = task.value
   if (!t || !acts.value?.unsubscribe) return
-  const ok = await confirmAction(
-    `退订「${t.name}」?你的实例与执行历史将删除,重新订阅需再次确认。`,
-    '退订',
-    { type: 'warning', confirmButtonText: '退订' },
-  )
-  if (!ok) return
-  try {
-    await unsubscribeIntegrationTask(t.id)
-    toast.success('已退订')
-    await reload()
-  } catch (e) {
-    toast.error(integrationErr(e))
-  }
+  if (await confirmUnsubscribe(t)) await reload()
 }
 
 async function onMenu(key: string): Promise<void> {
@@ -635,17 +626,12 @@ async function togglePause(): Promise<void> {
   }
 }
 
+/** 删除:统一确认弹窗(红色;文案与列表行同一份,没有原生 confirm),删完回
+ *  当前项目的集成页;取消或失败留在本页 */
 async function remove(): Promise<void> {
   const t = task.value
   if (!t || !canDelete.value) return
-  if (!window.confirm(`删除功能「${t.name}」?已添加的卡片会显示「已移除」。`)) return
-  try {
-    await deleteIntegrationTask(t.id)
-    toast.success('已删除')
-    void router.replace(projectIntegrationsPath.value)
-  } catch (e) {
-    toast.error(integrationErr(e))
-  }
+  if (await removeTask(t)) void router.replace(projectIntegrationsPath.value)
 }
 
 // ── 最近运行(实例快照;runStatus 人话映射与集成中心同源)────────

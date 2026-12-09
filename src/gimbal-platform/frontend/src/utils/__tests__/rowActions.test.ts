@@ -7,11 +7,12 @@ import {
   scenarioRowActions, suiteRowActions, scenarioCaps, suiteCaps, onlyDetail,
   EXPORT_SCHEME_RETRY, SUITE_COPY_LABEL, SUITE_EMPTY_HINT, SUITE_RUN_LABEL,
   withoutExternal, integrationCaps, integrationTaskRowActions,
-  INTEGRATION_COPY_LABEL, type SchemeListOptions,
+  INTEGRATION_BUSY_HINT, INTEGRATION_COPY_LABEL, type SchemeListOptions,
 } from '@/utils/rowActions'
 import type { ScenarioCapabilities } from '@/types/scenario-composer'
 import type { SuiteCapabilities } from '@/api/suites'
 import type { IntegrationTaskCapabilities } from '@/api/integration'
+import type { RowActionItem } from '@/utils/rowActions'
 
 function sc(on: Partial<ScenarioCapabilities>): ScenarioCapabilities {
   return scenarioCaps(on)
@@ -232,17 +233,20 @@ describe('suiteRowActions · 六列矩阵', () => {
 // ── 集成模板矩阵(行上与详情页头共用一份登记)──────────────────────────
 // 期望位与后端 tests/authz_expected.yaml 的 row_rules 段 + policies 的逐位
 // 容器开关同表:执行 / 订阅与暂停、启动只在私有空间和普通项目;复制、转为
-// 平台模板、转移维护者只对公共模板成立。资源态(已订阅 / 待重新确认 / 已暂停)
-// 由宿主按行字段给出,适配器只据此定出不出、叫什么。
-const LIVE = { paused: false, subscribed: true, reconfirm: false }
+// 平台模板、转移维护者只对公共模板成立。资源态(已订阅 / 待重新确认 / 已暂停 /
+// 是否绑了令牌 / 管理动作在途)由宿主按行字段给出,适配器只据此定出不出、
+// 叫什么、置不置灰。
+type IgOpts = Parameters<typeof integrationTaskRowActions>[1]
+const LIVE: IgOpts = { paused: false, subscribed: true, reconfirm: false, tokenBound: true }
 const run = (
   caps: Partial<IntegrationTaskCapabilities>,
-  opts: Partial<Parameters<typeof integrationTaskRowActions>[1]> = {},
+  opts: Partial<IgOpts> = {},
 ) => integrationTaskRowActions(ig(caps), { ...LIVE, ...opts })
 
-/** 列表行已经平铺在行上的动作(「收进 ⋯」是梳理稿的修改 6,另行处理) */
-const LIST_EXTERNAL = ['detail', 'run', 'subscribe', 'togglePause', 'unsubscribe', 'unbind', 'delete']
-/** 详情页头已经外显的动作(订阅 / 退订留在 ⋯ 里) */
+/** 列表行外显的只有执行与详情(梳理稿修改 6:其余全进 ⋯);公共库的行另把
+ *  复制外显(宿主按行追加 'copy') */
+const LIST_EXTERNAL = ['detail', 'run']
+/** 详情页头外显的动作(复制与订阅 / 退订留在 ⋯ 里) */
 const DETAIL_EXTERNAL = ['detail', 'run', 'togglePause', 'unbind', 'delete']
 
 /** 位簇(只列为真的;合起来再过 ig 补全) */
@@ -252,7 +256,7 @@ const MANAGE = { edit: true, unbind: true, delete: true }
 interface IntegrationCase {
   name: string
   caps: IntegrationTaskCapabilities
-  opts: Partial<Parameters<typeof integrationTaskRowActions>[1]>
+  opts: Partial<IgOpts>
   expected: string[]
 }
 const INTEGRATION_MATRIX: IntegrationCase[] = [
@@ -266,6 +270,7 @@ const INTEGRATION_MATRIX: IntegrationCase[] = [
   { name: '公共 · Admin+(非维护者)', caps: ig({ fork: true, platformize: true, transfer: true }), opts: {}, expected: ['detail', 'copy', 'platformize', 'transfer'] },
   { name: '归档(协作 · 可写角色):扩张档的位冻结,收缩档照常', caps: ig({ unbind: true, unsubscribe: true, pause: true }), opts: {}, expected: ['detail', 'togglePause', 'unsubscribe', 'unbind'] },
   { name: '能力位缺失(旧后端 / 旧缓存)', caps: ig({}), opts: {}, expected: ['detail'] },
+  { name: '有 unbind 位但模板没绑令牌:没有「解绑」这个对象', caps: ig(MANAGE), opts: { tokenBound: false }, expected: ['detail', 'edit', 'delete'] },
 ]
 
 describe('integrationTaskRowActions · 逐位矩阵', () => {
@@ -308,24 +313,47 @@ describe('integrationTaskRowActions · 逐位矩阵', () => {
     expect(flow.items[0]!.danger).toBeFalsy()
   })
 
-  it('列表行:订阅面的动作照旧平铺,⋯ 只留模板管理面;公共库的行把「复制…」外显', () => {
-    // 协作项目里管得了模板的人:⋯ 里只有「编辑」
-    const manager = integrationTaskRowActions(INTEGRATION_MATRIX[0]!.caps, LIVE)
-    expect(keys(withoutExternal(manager, LIST_EXTERNAL))).toEqual(['edit'])
-    // 公共 · 维护者:复制外显 → ⋯ 是 编辑 / 转移维护者(解绑与删除平铺在行上)
-    const maintainer = integrationTaskRowActions(INTEGRATION_MATRIX[6]!.caps, LIVE)
-    expect(keys(withoutExternal(maintainer, [...LIST_EXTERNAL, 'copy'])))
-      .toEqual(['edit', 'transfer'])
+  it('列表行:外显的只有执行与详情,其余全进 ⋯;公共库的行把「复制…」外显', () => {
+    /** 列表行上的 ⋯(copy = 这一行的复制外显了) */
+    const menu = (i: number, copy = false, opts: Partial<IgOpts> = {}) =>
+      keys(withoutExternal(
+        integrationTaskRowActions(INTEGRATION_MATRIX[i]!.caps, { ...LIVE, ...opts }),
+        copy ? [...LIST_EXTERNAL, 'copy'] : LIST_EXTERNAL))
+    // 协作项目里管得了模板的人:订阅 / 暂停 / 退订 / 解绑 / 编辑 / 删除都在 ⋯ 里
+    expect(menu(0)).toEqual(['edit', 'togglePause', 'unsubscribe', 'unbind', 'delete'])
+    // 还没订阅的可写角色:⋯ 里有「订阅」
+    expect(menu(1, false, { subscribed: false })).toEqual(['edit', 'subscribe', 'unbind', 'delete'])
+    // 只读成员(他人模板的本人订阅):⋯ 里是 暂停 / 退订
+    expect(menu(2)).toEqual(['togglePause', 'unsubscribe'])
+    // 公共 · 维护者:复制外显 → ⋯ 是 编辑 / 退订 / 解绑 / 转移维护者 / 删除
+    expect(menu(6, true)).toEqual(['edit', 'unsubscribe', 'unbind', 'transfer', 'delete'])
     // 公共 · 读者:查看与复制都外显 → 一项不剩,宿主不渲染 ⋯
-    const reader = integrationTaskRowActions(INTEGRATION_MATRIX[4]!.caps, LIVE)
-    expect(withoutExternal(reader, [...LIST_EXTERNAL, 'copy'])).toEqual([])
+    expect(menu(4, true)).toEqual([])
     // 公共 · Admin+(非维护者):⋯ 是 转为平台模板 / 转移维护者
-    const admin = integrationTaskRowActions(INTEGRATION_MATRIX[7]!.caps, LIVE)
-    expect(keys(withoutExternal(admin, [...LIST_EXTERNAL, 'copy'])))
-      .toEqual(['platformize', 'transfer'])
-    // 还没订阅的可写角色:订阅平铺在行上,⋯ 里不重复
-    const unsubscribed = integrationTaskRowActions(INTEGRATION_MATRIX[1]!.caps, { ...LIVE, subscribed: false })
-    expect(keys(withoutExternal(unsubscribed, LIST_EXTERNAL))).toEqual(['edit'])
+    expect(menu(7, true)).toEqual(['platformize', 'transfer'])
+    // 能力位缺失:只剩外显的详情,没有 ⋯
+    expect(menu(9)).toEqual([])
+  })
+
+  it('管理动作在途:暂停 / 退订 / 解绑 / 删除置灰并说明,其余项不受牵连', () => {
+    const caps = ig({ ...SUBSCRIBED, ...MANAGE, subscribe: true, fork: true, transfer: true })
+    const items = (busy: boolean): Record<string, RowActionItem> =>
+      Object.fromEntries(
+        integrationTaskRowActions(caps, { ...LIVE, busy, subscribed: false })
+          .flatMap((g) => g.items).map((i) => [i.key, i]))
+    const busy = items(true)
+    for (const key of ['togglePause', 'unsubscribe', 'unbind', 'delete']) {
+      expect(busy[key]).toMatchObject({ disabled: true, hint: INTEGRATION_BUSY_HINT })
+    }
+    // 危险项的红字、置灰项的文案都不因置灰丢失
+    expect(busy.delete!.danger).toBe(true)
+    expect(busy.unsubscribe!.label).toBe('退订')
+    for (const key of ['detail', 'edit', 'run', 'subscribe', 'copy', 'transfer']) {
+      expect(busy[key]!.disabled).toBeUndefined()
+      expect(busy[key]!.hint).toBeUndefined()
+    }
+    // 没有在途:谁都不置灰
+    expect(Object.values(items(false)).some((i) => i.disabled)).toBe(false)
   })
 
   it('详情页头:外显的是执行 / 暂停 / 解绑 / 删除,复制与订阅 / 退订留在 ⋯ 里', () => {
@@ -343,5 +371,8 @@ describe('integrationTaskRowActions · 逐位矩阵', () => {
     // 没订阅、也管不了模板的读者:一项不剩
     const reader = integrationTaskRowActions(INTEGRATION_MATRIX[4]!.caps, LIVE)
     expect(keys(withoutExternal(reader, DETAIL_EXTERNAL))).toEqual(['copy'])
+    // 模板没绑令牌:题头没有「解绑」,⋯ 里也不补一个(没有这个对象)
+    const unbound = integrationTaskRowActions(INTEGRATION_MATRIX[0]!.caps, { ...LIVE, tokenBound: false })
+    expect(keys(withoutExternal(unbound, DETAIL_EXTERNAL))).toEqual(['edit', 'unsubscribe'])
   })
 })

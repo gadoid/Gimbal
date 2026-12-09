@@ -9,6 +9,7 @@ import * as api from '@/api/integration'
 import * as projectsApi from '@/api/projects'
 import { platformizeTask } from '@/api/projects'
 import { confirmAction } from '@/utils/confirmAction'
+import { deleteConfirmText, unsubscribeConfirmText } from '@/composables/useIntegrationTaskActions'
 import type { ProjectContext } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 
@@ -305,20 +306,37 @@ describe('IntegrationDetail — 项目集成详情', () => {
     w.unmount()
   })
 
-  it('删除后返回当前项目集成页', async () => {
+  it('删除:统一确认弹窗(红色);确认后回当前项目集成页,取消则留在本页', async () => {
     vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
       tokenId: null,
       tokenName: null,
       instance: { ...mkTask().instance!, state: 'idle', pausedReason: '' },
     }))
     vi.mocked(api.deleteIntegrationTask).mockResolvedValue(undefined)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const native = vi.spyOn(window, 'confirm')
+    // 取消:不调端点、不离开本页
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const cancelled = await mountPage()
+    await cancelled.w.find('[data-testid="idtl-delete"]').trigger('click')
+    await flushPromises()
+    expect(api.deleteIntegrationTask).not.toHaveBeenCalled()
+    expect(cancelled.router.currentRoute.value.path).toBe('/projects/3/integrations/20')
+    cancelled.w.unmount()
+
+    vi.mocked(confirmAction).mockResolvedValue(true)
     const { w, router } = await mountPage()
     await w.find('[data-testid="idtl-delete"]').trigger('click')
     await flushPromises()
+    const [text, , options] = vi.mocked(confirmAction).mock.calls[1]!
+    // 文案与列表行同一份(useIntegrationTaskActions);旧文案的「功能」不再出现
+    expect(text).toBe(deleteConfirmText('物流轨迹同步'))
+    expect(text).not.toContain('功能「')
+    expect(options).toMatchObject({ danger: true, confirmButtonText: '删除' })
     expect(api.deleteIntegrationTask).toHaveBeenCalledWith(20)
     expect(router.currentRoute.value.path).toBe('/projects/3/integrations')
-    confirm.mockRestore()
+    // 浏览器原生 confirm 不再使用(梳理稿修改 5)
+    expect(native).not.toHaveBeenCalled()
+    native.mockRestore()
     w.unmount()
   })
 
@@ -501,6 +519,9 @@ describe('IntegrationDetail — 题头 ⋯ 与行菜单同一份登记', () => {
     await w.find('[data-testid="idtl-menu-unsubscribe"]').trigger('click')
     await flushPromises()
     expect(confirmAction).toHaveBeenCalledTimes(1)
+    // 文案与列表行同一份;普通确认(不是红色)
+    expect(vi.mocked(confirmAction).mock.calls[0]![0]).toBe(unsubscribeConfirmText('物流轨迹同步'))
+    expect(vi.mocked(confirmAction).mock.calls[0]![2]!.danger).toBeFalsy()
     expect(api.unsubscribeIntegrationTask).not.toHaveBeenCalled()
 
     vi.mocked(confirmAction).mockResolvedValue(true)

@@ -238,20 +238,33 @@ export interface IntegrationRowActionOptions {
   subscribed: boolean
   /** 实例停在「内容已变更 / 已转私有 · 待确认」:订阅项叫「重新确认」 */
   reconfirm: boolean
+  /** 模板上绑着注册令牌:没绑就没有「解绑」这个对象(与详情页头的外显按钮
+   *  同一条件)—— 只看 unbind 位的话,没绑令牌的行会多出一个点了没用的项 */
+  tokenBound: boolean
+  /** 本行有一项管理动作在途(暂停 / 退订 / 解绑 / 删除):这几项置灰并说明,
+   *  与动作平铺在行上时的置灰同一口径;不删项 */
+  busy?: boolean
 }
 
 /** 集成任务外显的复制按钮文案(公共库的行)。与场景集同一句:目标在弹窗里选。 */
 export const INTEGRATION_COPY_LABEL = '复制…'
 
+/** 管理动作在途时 ⋯ 里那几项的置灰说明 */
+export const INTEGRATION_BUSY_HINT = '本行有操作进行中,稍候再试'
+
 /** 集成模板的 ⋯ 菜单(行上与详情页头同一份登记)。四个订阅面的位说的是
  *  「我的那份订阅」;复制 / 转为平台模板 / 转移维护者只对公共模板成立;
- *  编辑是模板管理。已订阅且无须重新确认时不出「订阅」(资源态,与列表行上
- *  平铺的订阅按钮同一规则)。宿主用 withoutExternal 去掉本页已外显的动作。 */
+ *  编辑是模板管理。已订阅且无须重新确认时不出「订阅」(资源态,两处的菜单
+ *  同一规则)。宿主用 withoutExternal 去掉本页已外显的动作:列表行外显执行 /
+ *  详情(公共库的行另把复制外显),详情页头外显执行 / 暂停 / 解绑 / 删除。 */
 export function integrationTaskRowActions(
   caps: Partial<IntegrationTaskCapabilities> | null | undefined,
   opts: IntegrationRowActionOptions,
 ): RowActionGroup[] {
   const c = integrationCaps(caps)
+  /** 管理动作在途:置灰 + 说明(授权与资源态都没变,只是这一刻不能点) */
+  const gated = (item: RowActionItem): RowActionItem =>
+    opts.busy ? { ...item, disabled: true, hint: INTEGRATION_BUSY_HINT } : item
   return groups(
     {
       key: 'browse',
@@ -267,15 +280,15 @@ export function integrationTaskRowActions(
         c.subscribe && (!opts.subscribed || opts.reconfirm) && {
           key: 'subscribe', label: opts.reconfirm ? '重新确认' : '订阅',
         },
-        (c.pause || c.resume) && { key: 'togglePause', label: opts.paused ? '恢复' : '暂停' },
-        c.unsubscribe && { key: 'unsubscribe', label: '退订' },
+        (c.pause || c.resume) && gated({ key: 'togglePause', label: opts.paused ? '恢复' : '暂停' }),
+        c.unsubscribe && gated({ key: 'unsubscribe', label: '退订' }),
         c.fork && { key: 'copy', label: INTEGRATION_COPY_LABEL },
       ]),
     },
     {
       key: 'flow',
       items: compact([
-        c.unbind && { key: 'unbind', label: '解绑令牌' },
+        c.unbind && opts.tokenBound && gated({ key: 'unbind', label: '解绑令牌' }),
         c.platformize && { key: 'platformize', label: '转为平台模板' },
         c.transfer && { key: 'transfer', label: '转移维护者…' },
       ]),
@@ -283,7 +296,7 @@ export function integrationTaskRowActions(
     {
       key: 'danger',
       items: compact([
-        c.delete && { key: 'delete', label: '删除', danger: true },
+        c.delete && gated({ key: 'delete', label: '删除', danger: true }),
       ]),
     },
   )
