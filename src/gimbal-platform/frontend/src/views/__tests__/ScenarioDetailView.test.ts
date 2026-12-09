@@ -11,9 +11,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import ScenarioDetailView from '@/views/ScenarioDetailView.vue'
+import { useRoute } from 'vue-router'
 import type { Scenario, ScenarioCapabilities } from '@/types/scenario-composer'
 import { scenarioCaps } from '@/utils/rowActions'
 import * as composerApi from '@/api/scenario-composer'
+import * as draftStore from '@/stores/scenario-draft'
 import * as confirmModule from '@/utils/confirmAction'
 
 vi.mock('@/utils/confirmAction', () => ({
@@ -43,9 +45,12 @@ vi.mock('@/api/suites', () => ({
 const push = vi.fn()
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
+  // 路由是同一个响应对象:用例可以改 params.scenarioId 模拟「从 A 切到 B」
+  const { reactive } = await import('vue')
+  const route = reactive({ params: { scenarioId: 'sc-demo' }, query: {} })
   return {
     ...actual,
-    useRoute: () => ({ params: { scenarioId: 'sc-demo' } }),
+    useRoute: () => route,
     useRouter: () => ({ push, back: vi.fn() }),
   }
 })
@@ -53,6 +58,16 @@ vi.mock('vue-router', async (importOriginal) => {
 /** 场景属主的行能力位(授权体系切片 1g 起详情回包随行下发;2c 起题头动作读它,
  *  缺位一律只读) */
 const OWNER = { edit: true, run: true, schemes: true, share: true }
+
+function scheme(
+  schemeId: string, name: string, bindings: Record<string, unknown> = {},
+): never {
+  return {
+    schemeId, name, isDefault: true, dataSetSelection: [], injectionEntryIds: [],
+    serviceBindings: bindings,
+    options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+  } as never
+}
 
 function scenario(
   steps: unknown[], caps: Partial<ScenarioCapabilities> | null = OWNER,
@@ -99,9 +114,11 @@ async function mountPage() {
           template: '<div v-if="open" data-testid="detail-transfer-stub" :data-res="resource" :data-rid="resourceId" />',
         },
         DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<button @click="$emit(\'click\', $event)"><slot /></button>' },
+        // 桩不再自己 $emit('click'):父级的 @click 经属性透传落到根元素上,
+        // 一次点击只触发一次(与真实组件一致;此前是两次)
+        DropdownMenuTrigger: { template: '<button><slot /></button>' },
         DropdownMenuContent: { template: '<div><slot /></div>' },
-        DropdownMenuItem: { template: '<div @click="$emit(\'click\', $event)"><slot /></div>' },
+        DropdownMenuItem: { template: '<div><slot /></div>' },
         DropdownMenuSeparator: { template: '<hr/>' },
         DropdownMenuSub: { template: '<div><slot /></div>' },
         DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
@@ -187,22 +204,37 @@ describe('ScenarioDetailView — 修订小项', () => {
     w.unmount()
   })
 
-  it('题头动作读场景的行能力位(授权体系切片 2c):属主五个入口都在', async () => {
+  it('题头动作读场景的行能力位(授权体系切片 2c):属主的入口都在;「配置运行…」直达运行配置', async () => {
     vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([]) as never)
     const w = await mountPage()
-    for (const key of ['run', 'share', 'compose', 'schemes', 'datasets']) {
+    for (const key of ['run', 'share', 'compose', 'schemes']) {
       expect(w.find(`[data-testid="detail-${key}"]`).exists(), key).toBe(true)
     }
     // 断言覆盖徽标是读面入口,不设门
     expect(w.find('[data-testid="assert-cov-badge"]').exists()).toBe(true)
+
+    // 运行入口说清下一步:不是「立即运行」,是去配置(方案 / 数据集 / 凭证来源),
+    // 到编排器直接打开运行弹窗
+    const run = w.find('[data-testid="detail-run"]')
+    expect(run.text()).toBe('▶ 配置运行…')
+    expect(run.text()).not.toContain('立即运行')
+    await run.trigger('click')
+    expect(push).toHaveBeenCalledWith('/composer/sc-demo?step=1&run=1')
+
+    // 「方案」与「管理数据集」是同一个工作台:合成一个入口,不再两个按钮
+    // 指向同一个地址
+    expect(w.find('[data-testid="detail-datasets"]').exists()).toBe(false)
+    expect(w.find('[data-testid="detail-schemes"]').text()).toBe('方案与数据集')
+    await w.find('[data-testid="detail-schemes"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/scenarios/sc-demo/schemes')
     w.unmount()
   })
 
-  it('只读成员(run、schemes 为真,edit、share 为假):可运行、可看方案,没有编排 / 分享 / 管理数据集', async () => {
+  it('只读成员(run、schemes 为真,edit、share 为假):可运行、可看方案与数据集,没有编排 / 分享', async () => {
     vi.mocked(composerApi.getScenario).mockResolvedValue(
       scenario([], { edit: false, run: true, schemes: true, share: false }) as never)
     const w = await mountPage()
-    expect(w.find('[data-testid="detail-run"]').exists()).toBe(true)
+    expect(w.find('[data-testid="detail-run"]').text()).toBe('▶ 配置运行…')
     expect(w.find('[data-testid="detail-schemes"]').exists()).toBe(true)
     for (const key of ['compose', 'share', 'datasets']) {
       expect(w.find(`[data-testid="detail-${key}"]`).exists(), key).toBe(false)
@@ -256,6 +288,11 @@ describe('ScenarioDetailView — ⋯ 行菜单(与项目场景列表共用动作
   beforeEach(() => {
     setActivePinia(createPinia())
     push.mockClear()
+    // 路由与取数桩回到默认:「A 切到 B」那条用例改过它们
+    const route = useRoute() as unknown as { params: { scenarioId: string } }
+    route.params.scenarioId = 'sc-demo'
+    vi.mocked(composerApi.getScenario).mockReset()
+    vi.mocked(composerApi.listRunSchemes).mockReset().mockResolvedValue([])
     vi.mocked(confirmModule.confirmAction).mockResolvedValue(true)
     vi.mocked(composerApi.copyProjectScenario).mockReset()
     vi.mocked(composerApi.unpublishScenario).mockReset()
@@ -291,6 +328,88 @@ describe('ScenarioDetailView — ⋯ 行菜单(与项目场景列表共用动作
     // 引入弹窗
     await w.find('[data-testid="detail-menu-promote"]').trigger('click')
     expect(w.find('[data-testid="detail-promo-stub"]').attributes('data-source')).toBe('sc-demo')
+    w.unmount()
+  })
+
+  it('按方案导出:加载失败不是「暂无方案」—— 说失败、给重试;重试拿到方案后可导出', async () => {
+    const exporter = { ...OWNER, export: true, exportByScheme: true, copy: true }
+    vi.mocked(composerApi.getScenario).mockResolvedValue(scenario([], exporter) as never)
+    vi.mocked(composerApi.listRunSchemes).mockRejectedValueOnce(new Error('500') as never)
+    const w = await mountPage()
+    const openMenu = async () => {
+      await w.find('[data-testid="detail-menu"]').trigger('click')
+      await flushPromises()
+    }
+    await openMenu()
+    const item = w.find('[data-testid="detail-menu-exportByScheme"]')
+    expect(item.text()).toBe('按方案导出')
+    expect(item.attributes('title')).toBe('方案加载失败')
+    expect(w.html()).not.toContain('该场景暂无方案')      // 失败不冒充「没有」
+    const retry = w.find('[data-testid="detail-menu-exportBySchemeRetry"]')
+    expect(retry.text()).toBe('重试加载方案')
+
+    // 重试:这一次取到了
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([scheme('s1', '标准回归')])
+    await retry.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="detail-menu-exportBySchemeRetry"]').exists()).toBe(false)
+    expect(w.find('[data-testid="detail-menu-exportByScheme-s1"]').text()).toBe('标准回归')
+    expect(w.find('[data-testid="detail-menu-exportByScheme"]').attributes('title'))
+      .toBeUndefined()
+    w.unmount()
+
+    // 真的没有方案:才说「暂无方案」,没有重试项
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([])
+    const empty = await mountPage()
+    await empty.find('[data-testid="detail-menu"]').trigger('click')
+    await flushPromises()
+    expect(empty.find('[data-testid="detail-menu-exportByScheme"]').attributes('title'))
+      .toBe('该场景暂无方案')
+    expect(empty.find('[data-testid="detail-menu-exportBySchemeRetry"]').exists()).toBe(false)
+    empty.unmount()
+  })
+
+  it('按方案导出:从 A 切到 B,A 的慢响应不会盖掉 B 的清单 —— B 只展示、只导出自己的方案', async () => {
+    vi.mocked(composerApi.getScenario).mockImplementation(async (id: string) => scenario([], {
+      ...OWNER, export: true, exportByScheme: true,
+    }, { meta: { ...scenario([]).meta, scenarioId: id, name: `场景 ${id}` } }) as never)
+    let releaseA: (v: unknown[]) => void = () => {}
+    vi.mocked(composerApi.listRunSchemes).mockImplementation((id: string) => {
+      if (id === 'sc-a') {
+        return new Promise<never>((resolve) => { releaseA = resolve as unknown as (v: unknown[]) => void })
+      }
+      return Promise.resolve([scheme('s-b', 'B 的方案', { svc: 'B' })]) as never
+    })
+    const route = useRoute() as unknown as { params: { scenarioId: string } }
+    route.params.scenarioId = 'sc-a'
+    const w = await mountPage()
+    await w.find('[data-testid="detail-menu"]').trigger('click')   // 打开 A 的菜单:预取挂起
+    await flushPromises()
+    expect(w.find('[data-testid="detail-menu-exportByScheme"]').attributes('title')).toBe('方案加载中…')
+
+    // 同一个组件实例切到 B
+    route.params.scenarioId = 'sc-b'
+    await flushPromises()
+    expect(w.text()).toContain('场景 sc-b')
+    await w.find('[data-testid="detail-menu"]').trigger('click')   // 打开 B 的菜单
+    await flushPromises()
+
+    // A 的慢响应这时候才回来
+    releaseA([scheme('s-a', 'A 的方案', { svc: 'A' })])
+    await flushPromises()
+    const children = w.findAll('[data-testid^="detail-menu-exportByScheme-"]')
+    expect(children.map((c) => c.text())).toEqual(['B 的方案'])
+
+    // 导出:当前场景 B × B 的方案(不是 B × A 的方案)
+    vi.mocked(draftStore.convertDraftToExecutable).mockClear()
+    await children[0]!.trigger('click')
+    await flushPromises()
+    expect(composerApi.getScenarioDraft).toHaveBeenCalledWith('sc-b')
+    const overlay = vi.mocked(draftStore.convertDraftToExecutable).mock.calls[0]?.[1]
+    expect(overlay).toEqual({ serviceBindings: { svc: 'B' } })
+    const { downloadFile } = await import('@/utils/download')
+    expect(vi.mocked(downloadFile).mock.calls[0]?.[0]).toMatch(/^sc-b-/)
+    route.params.scenarioId = 'sc-demo'
     w.unmount()
   })
 

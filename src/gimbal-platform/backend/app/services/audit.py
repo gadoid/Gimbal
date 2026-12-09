@@ -185,12 +185,17 @@ EXPORT_LIMIT = 10_000
 _TOKEN_RESOURCE = "access_token"
 
 #: detail 里记「受影响的人」的键。约定写法是 ``userId``(成员增删改角色、加入
-#: 申请的裁决、维护者转移);其余各键是既有动作落库时的形状,读面一并认 ——
-#: 历史行因此也筛得出,不依赖写面回填:私有空间转移与维护者转移的前后两位
-#: (``fromUserId`` / ``toUserId``)、越属主下架的属主(``ownerId``)、项目令牌
-#: 换绑的前后负责人(``fromPrincipal`` / ``toPrincipal``)。
+#: 申请的裁决、维护者转移、**令牌类写面上的令牌负责人**);其余各键是既有动作
+#: 落库时的形状,读面一并认 —— 历史行因此也筛得出,不依赖写面回填:私有
+#: 空间转移与维护者转移的前后两位(``fromUserId`` / ``toUserId``)、越属主
+#: 下架的属主(``ownerId``)、项目令牌换绑的前后负责人(``fromPrincipal`` /
+#: ``toPrincipal``)。
 _AFFECTED_USER_KEYS: tuple[str, ...] = (
     "userId", "toUserId", "fromUserId", "ownerId", "fromPrincipal", "toPrincipal")
+
+#: 令牌类审计行(资源 = 令牌)上「事件发生时的负责人」所在的键:``userId`` 是
+#: 现行写法;``principal_id`` 只在项目令牌签发的旧行上有(当时就记着负责人)。
+_TOKEN_HOLDER_KEYS: tuple[str, ...] = ("userId", "principal_id")
 
 # 审计与通知词表(实现评审 E.5):登记但全仓无人发射的 legacy 动作 —— 对应的
 # 表 / 面已退役,不再有新行。不从 AUDIT_ACTIONS 摘除:历史行仍可按 chip
@@ -280,7 +285,8 @@ async def record_inbound(db: AsyncSession, principal, action: str, *,
     """令牌发起的操作统一落审计(webhook v4 §7.2):JWT 调用方 no-op;
     actor 取 Principal.user(令牌属主),资源列 =
     ``access_token`` / 令牌 id —— 令牌「最近调用」即按资源列取
-    ``inbound.run`` ∪ ``inbound.denied``。detail 恒带令牌快照。"""
+    ``inbound.run`` ∪ ``inbound.denied``。detail 恒带令牌快照,并以
+    ``userId`` 记下这次调用时的负责人(归属不随其后的换绑挪动)。"""
     if not getattr(principal, "is_token", False):
         return
     u = principal.user
@@ -291,6 +297,7 @@ async def record_inbound(db: AsyncSession, principal, action: str, *,
         resource_id=str(tok.id),
         detail={"token_id": tok.id, "token_name": tok.name,
                 "token_kind": tok.kind, "identity_mode": principal.identity_mode,
+                "userId": u.id,
                 # M2b Q2:项目令牌同时记录项目(actor = 负责人)
                 **({"project_id": tok.project_id}
                    if getattr(tok, "project_id", None) is not None else {}),
@@ -324,15 +331,23 @@ def trail_conditions(
     * ``user_id``:受影响的人 —— 资源列是这位用户;或 detail 里记着他
       (约定键 ``userId``;另有既有动作的几个同义键,见 :data:`_AFFECTED_USER_KEYS`
       —— 两类转移的前后两位、越属主下架的属主、项目令牌换绑的前后负责人);
-      或是他负责的令牌上的写(签发 / 续期 / 改范围 / 吊销 / 强制失效的资源是
-      令牌,detail 不记人);项目令牌的换绑由 ``fromPrincipal`` / ``toPrincipal``
-      兜住(其生命周期写面已另落 ``token.*``,不按 ``detail.tokenId`` 重复归);
+      或是**事件发生时由他负责的令牌**上的写(签发 / 续期 / 改范围 / 吊销 /
+      强制失效的资源是令牌,负责人记在 detail 的 ``userId``,见
+      :data:`_TOKEN_HOLDER_KEYS`);项目令牌的换绑由 ``fromPrincipal`` /
+      ``toPrincipal`` 兜住(其生命周期写面已另落 ``token.*``,不按
+      ``detail.tokenId`` 重复归);
     * ``project_id``:项目 —— 资源列是这个项目;或 detail 里记着
       ``project_id``(项目令牌签发、项目凭证等);或是这个项目的令牌上的写;
     * ``since`` / ``until``:时间的下界与上界(含)。
 
-    令牌那两支按令牌行现查负责人 / 所属项目:历史行因此也筛得出,不依赖
-    写面在 detail 里记人记项目;令牌行已删的查不回(删令牌本身另有行)。
+    令牌的归属以**事件发生时**为准:令牌之后换绑给谁,不挪动历史行;
+    令牌行之后被删,历史行照常归在事件时的负责人名下。
+
+    **旧数据的兜底口径**:事件时负责人没记进 detail 的行(写面补记之前
+    落的),令牌行还在就按**现**负责人归 —— 换绑过的令牌,换绑前的旧行因此
+    会跟着现负责人走,这是旧数据还原不了的部分;令牌行已删(随用户 / 项目
+    删除)的查不回,这些行不出现在任何人的画像里,审计页不按人筛时照常
+    可见。项目那一支按令牌行现查(令牌不跨项目,归属不变)。
 
     detail 的两个键按文本比:PG 的 JSON 列里数字与字符串都写成文本
     (``jsonb_extract_path_text``,PG-only,ADR-0003 #18)。"""
@@ -351,8 +366,15 @@ def trail_conditions(
             and_(AuditLog.resource_type == "user", AuditLog.resource_id == uid),
             *(func.jsonb_extract_path_text(AuditLog.detail, key) == uid
               for key in _AFFECTED_USER_KEYS),
+            # 项目令牌签发的旧行:事件时的负责人当时就记在 principal_id
             and_(AuditLog.resource_type == _TOKEN_RESOURCE,
-                 AuditLog.resource_id.in_(_token_ids(principal_id=user_id)))))
+                 func.jsonb_extract_path_text(
+                     AuditLog.detail, "principal_id") == uid),
+            # 旧数据兜底:没记事件时负责人的令牌行,按令牌的现负责人归
+            and_(AuditLog.resource_type == _TOKEN_RESOURCE,
+                 AuditLog.resource_id.in_(_token_ids(principal_id=user_id)),
+                 *(func.jsonb_extract_path_text(AuditLog.detail, key).is_(None)
+                   for key in _TOKEN_HOLDER_KEYS))))
     if project_id is not None:
         pid = str(project_id)
         conditions.append(or_(

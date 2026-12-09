@@ -189,12 +189,20 @@
             </tr>
             <tr v-if="expandedId === r.meta.scenarioId" class="scheme-panel-row" @click.stop>
               <td :colspan="canCreate ? 10 : 9">
-                <div v-if="schemesLoadingId === r.meta.scenarioId" class="empty">方案加载中…</div>
+                <div v-if="schemeLists.stateOf(r.meta.scenarioId)?.status === 'loading'" class="empty">方案加载中…</div>
+                <!-- 加载失败不是「没有方案」:说明并给重试 -->
+                <div
+                  v-else-if="schemeLists.stateOf(r.meta.scenarioId)?.status === 'error'"
+                  class="empty"
+                  :data-testid="`prj-scen-scheme-error-${r.meta.scenarioId}`"
+                >方案加载失败
+                  <button type="button" class="retry-link" @click.stop="prefetchSchemes(r)">重试</button>
+                </div>
                 <ScenarioSchemeStrip
                   v-else
                   :scenario-id="r.meta.scenarioId"
                   :scenario-name="r.meta.name || r.meta.scenarioId"
-                  :schemes="schemesByScenario.get(r.meta.scenarioId) ?? []"
+                  :schemes="schemeLists.stateOf(r.meta.scenarioId)?.items ?? []"
                   :can-edit="capsOf(r).edit"
                   :can-run="capsOf(r).run"
                   :kind="kind"
@@ -278,10 +286,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useScenarioListView } from '@/composables/useScenarioListView'
 import { useScenarioActions, type ScenarioActionTarget } from '@/composables/useScenarioActions'
+import { useSchemeLists } from '@/composables/useSchemeLists'
 import {
   executeProjectScenario, listDataSets, listRunSchemes,
   updateRunScheme, type SchemeV2,
@@ -294,7 +303,8 @@ import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import {
-  scenarioCaps, scenarioRowActions, type ProjectKind, type RowActionChild,
+  EXPORT_SCHEME_RETRY, scenarioCaps, scenarioRowActions, type ProjectKind,
+  type RowActionChild,
 } from '@/utils/rowActions'
 import StarToggle from '@/components/scenario-lib/StarToggle.vue'
 import SystemChip from '@/components/SystemChip.vue'
@@ -447,28 +457,18 @@ async function onImported(scenarioId: string): Promise<void> {
   void router.push(scenarioDetailUrl(scenarioId))
 }
 
-// ── 方案(行内展开 + 行菜单「按方案导出」共用一份缓存)───────────
+// ── 方案(行内展开 + 行菜单「按方案导出」共用一份缓存;加载失败不算「没有
+//    方案」,与详情页同一份 composable:失败可重试、晚到的响应不串场景)──
 const expandedId = ref<string | null>(null)
-const schemesLoadingId = ref<string | null>(null)
-const schemesByScenario = reactive(new Map<string, SchemeV2[]>())
+const schemeLists = useSchemeLists()
 
 function goSchemes(row: ScenarioListItem): void {
   void router.push(scenarioSchemesUrl(row.meta.scenarioId))
 }
 
-async function prefetchSchemes(row: ScenarioListItem): Promise<void> {
-  const id = row.meta.scenarioId
-  if (!capsOf(row).exportByScheme || schemesByScenario.has(id)
-      || schemesLoadingId.value === id) return
-  schemesLoadingId.value = id
-  try {
-    schemesByScenario.set(id, await listRunSchemes(id))
-  } catch {
-    schemesByScenario.set(id, [])
-  } finally {
-    // 只清自己的加载态:A 的慢请求回来时不得灭掉 B 正在显示的 spinner
-    if (schemesLoadingId.value === id) schemesLoadingId.value = null
-  }
+function prefetchSchemes(row: ScenarioListItem): void {
+  if (!capsOf(row).exportByScheme) return
+  void schemeLists.load(row.meta.scenarioId)
 }
 
 async function toggleExpand(row: ScenarioListItem): Promise<void> {
@@ -478,7 +478,7 @@ async function toggleExpand(row: ScenarioListItem): Promise<void> {
     return
   }
   expandedId.value = id
-  await prefetchSchemes(row)
+  prefetchSchemes(row)
 }
 
 async function updateScheme(
@@ -494,7 +494,7 @@ async function updateScheme(
     }
     const { schemeId, isDefault, ...rest } = { ...scheme, options }
     await updateRunScheme(id, schemeId, rest)
-    schemesByScenario.set(id, await listRunSchemes(id))
+    schemeLists.set(id, await listRunSchemes(id))
     toast.success(`已更新 ${scheme.name}`)
   } catch (e) {
     showError('更新方案', undefined, (e as Error).message)
@@ -502,13 +502,13 @@ async function updateScheme(
 }
 
 function rowMenu(row: ScenarioListItem) {
-  const loaded = schemesByScenario.get(row.meta.scenarioId)
-  const schemes: RowActionChild[] | null = loaded
-    ? loaded.map((sc) => ({ key: sc.schemeId, label: sc.name }))
-    : null
+  const id = row.meta.scenarioId
+  const state = schemeLists.stateOf(id)
+  const items: RowActionChild[] = (state?.items ?? []).map(
+    (sc) => ({ key: sc.schemeId, label: sc.name }))
   return scenarioRowActions(row.capabilities, {
     hasPublicCopy: row.hasPublicCopy === true,
-    schemes: { loading: schemesLoadingId.value === row.meta.scenarioId, items: schemes ?? [] },
+    schemes: state ? { status: state.status, items } : null,
   })
 }
 
@@ -553,10 +553,11 @@ function onMenuSelect(row: ScenarioListItem, key: string, childKey?: string): vo
     case 'run': return void runVerify(row)
     case 'export': return void exportScenario(t)
     case 'exportByScheme': {
-      const sc = schemesByScenario.get(id)?.find((s) => s.schemeId === childKey)
+      const sc = schemeLists.stateOf(id)?.items.find((s) => s.schemeId === childKey)
       if (sc) void exportByScheme(t, sc)
       return
     }
+    case EXPORT_SCHEME_RETRY: return void schemeLists.load(id, { force: true })
     case 'copy': return openCopy(t)
     case 'share': return openShare(t)
     case 'promote': return openPromotion(t)
@@ -622,6 +623,7 @@ async function toggleStar(row: ScenarioListItem): Promise<void> {
 
 .sys-cell { display: flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; }
 .empty { color: var(--sl-ink-3); margin: 0; }
+.retry-link { border: 0; background: none; color: var(--sl-accent); cursor: pointer; padding: 0 0 0 0.375rem; font-size: inherit; }
 .pub-flag { color: var(--sl-accent); }
 .hidden { display: none; }
 

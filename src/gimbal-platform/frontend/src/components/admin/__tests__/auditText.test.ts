@@ -490,3 +490,50 @@ describe('auditActionGroups — 筛选下拉的域分组(2026-10-20)', () => {
       [...vocab, 'suite.owner_fork', 'suite.public_fork'].sort())
   })
 })
+
+describe('describeAuditDetail — 私有空间行', () => {
+  it('画像里的私有空间行(资源类型 private_space):只说发生了什么,不给名称', () => {
+    const moved = row({
+      action: 'project.transferred', resourceType: 'private_space', resourceId: '12',
+      detail: { fromUserId: 2, toUserId: 3, toUserName: '张三' },
+    })
+    expect(auditResourceText(moved)).toBe('私有空间')
+    expect(describeAuditDetail(moved)).toBe('私有空间从 用户 #2 转给 用户 #3（张三）')
+    // 受让人没有名字快照时只有编号
+    expect(describeAuditDetail(row({
+      action: 'project.transferred', resourceType: 'private_space', resourceId: '12',
+      detail: { fromUserId: 2, toUserId: 3 },
+    }))).toBe('私有空间从 用户 #2 转给 用户 #3')
+    // 改名行:后端不给名称与简介,文案也不编
+    expect(describeAuditDetail(row({
+      action: 'project.patched', resourceType: 'private_space', resourceId: '12',
+      detail: {},
+    }))).toBe('修改私有空间（名称与简介不在画像里展示）')
+    for (const [action, text] of [
+      ['project.archived', '归档私有空间'],
+      ['project.restored', '恢复私有空间'],
+      ['project.default_switched', '切换默认私有空间'],
+      ['project.delete_started', '发起删除私有空间'],
+      ['project.deleted', '私有空间已删除'],
+    ] as const) {
+      expect(describeAuditDetail(row({
+        action, resourceType: 'private_space', resourceId: '12', detail: {},
+      })), action).toBe(text)
+    }
+  })
+
+  it('审计页的全量转移行:一句话说清从谁转给谁(数量、令牌留在原始 JSON)', () => {
+    const full = row({
+      action: 'project.transferred', resourceType: 'project', resourceId: '12',
+      detail: {
+        name: '机密空间', fromUserId: 2, toUserId: 3, toUserName: '张三',
+        scenarios: 4, suites: 1, templates: 2, unboundTokens: [{ tokenId: 9 }],
+      },
+    })
+    const text = describeAuditDetail(full)
+    expect(text).toBe('私有空间「机密空间」从 用户 #2 转给 用户 #3（张三）')
+    for (const hidden of ['scenarios', 'unboundTokens', 'templates']) {
+      expect(text).not.toContain(hidden)
+    }
+  })
+})

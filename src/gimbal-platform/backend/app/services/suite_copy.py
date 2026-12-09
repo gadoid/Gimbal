@@ -114,10 +114,32 @@ async def deep_copy_suite(
     接收人的默认私有空间。显式指定时成员场景的重名软校验按目标项目域
     (:func:`_resolve_name_in_project`),缺省沿用接收人名下(owner 域)。
 
+    **提交只在本函数末尾一次**:成员场景走 ``copy_scenario(commit=False)``,
+    场景行、默认方案、数据集、方案、事件全部只入队。本函数返回之前,
+    目标项目里不会出现半份副本 —— 第二个成员失败、或中途的锁内重验
+    拒绝,新场景集、成员关系、已复制的成员场景一起回滚。
+
     写点的锁内重验(与集成模板 fork 同一先例):写全部落在 ``target_project``,
     建副本之前以**接收人**的身份锁一次(显式目标刚在创建门里锁过,重复加锁
-    无害;缺省的默认私有空间不过门,靠这一把);成员场景的复制内部会提交
-    (提交即释放锁),所以每个成员复制完、写下一行之前再锁一次。"""
+    无害;缺省的默认私有空间不过门,靠这一把)。锁持有到本函数末尾的提交;
+    每个成员复制完、写下一行之前再验一次 —— 复制中途不再有提交,这一验
+    读的是锁内的角色与状态,是「处理到一半还能不能写」的最后一道。"""
+    # 失败即整体回滚,不等调用方在请求结束时关会话:目标项目的行锁与已入队
+    # 的副本(场景集、成员关系、成员场景、事件)当场撤掉,再原样抛给调用方
+    # 映射 —— 只回滚、不吞错。
+    try:
+        return await _copy_suite_rows(
+            db, suite, target, sharer_disp, target_project=target_project)
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def _copy_suite_rows(
+    db: AsyncSession, suite: Suite, target: User, sharer_disp: str,
+    *, target_project: Project | None,
+) -> dict:
+    """:func:`deep_copy_suite` 的写入本体:全部只入队,末尾提交一次。"""
     members = (await db.execute(
         select(SuiteMember).where(SuiteMember.suite_id == suite.id)
         .order_by(SuiteMember.sort))).scalars().all()
@@ -202,8 +224,9 @@ async def deep_copy_suite(
             activity_kind="scenario.share_copy",
             activity_detail={"viaSuite": suite.id},
             origin_id=src.scenario_id,
-            origin_owner_name=src.owner_name or "")
-        # copy_scenario 内部已提交(提交即释放锁):下一次写之前再锁一次
+            origin_owner_name=src.owner_name or "",
+            commit=False)      # 只入队:提交统一在本函数末尾
+        # 下一行写之前再验一次(锁内重读角色与状态;拒绝即整体回滚)
         await lock_project_write(db, target, target_project, "content.create")
         db.add(SuiteMember(
             suite_id=new_suite.id,

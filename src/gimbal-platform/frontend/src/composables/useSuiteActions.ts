@@ -1,10 +1,10 @@
 // useSuiteActions.ts — 场景集行操作的单一实现(项目场景集列表与详情页共用)。
 //
 // 覆盖 ⋯ 菜单与外显按钮背后的动作:运行(先过预检)、复制(fork;目标由
-// CopyTargetDialog 选,缺省我的默认私有空间)、重命名、分享、引入到项目、
-// 发布、下架、转移维护者、删除。入口是否出现由行级能力位(utils/rowActions)
-// 决定;这里只做动作与错误人话,不判权。弹窗本体由宿主渲染,这里只管开关
-// 与目标。
+// CopyTargetDialog 选 —— 本项目、我的空间或我有创建权的协作项目)、重命名、
+// 分享、引入到项目、发布、下架、转移维护者、删除。入口是否出现由行级能力位
+// (utils/rowActions)决定;这里只做动作与错误人话,不判权。弹窗本体由宿主
+// 渲染,这里只管开关与目标。
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -71,8 +71,9 @@ export function useSuiteActions(opts: {
     }
   }
 
-  // ── 复制(fork):目标由弹窗选,落进目标项目(成员场景随副本);缺省 = 我的
-  //    默认私有空间。弹窗由宿主渲染,confirm 时把目标交回来 ────────────
+  // ── 复制(fork):目标由弹窗选,落进目标项目(成员场景随副本);弹窗默认
+  //    选中的是本项目(我在源项目里有创建权时),否则是我的默认私有空间。
+  //    弹窗由宿主渲染,confirm 时把目标交回来 ────────────
   const copyOpen = ref(false)
   const copyTarget = ref<SuiteActionTarget | null>(null)
 

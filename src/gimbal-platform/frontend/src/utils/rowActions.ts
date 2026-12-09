@@ -61,22 +61,31 @@ export function suiteCaps(c: Partial<SuiteCapabilities> | null | undefined): Sui
   return { ...NO_SUITE, ...(c ?? {}) } as SuiteCapabilities
 }
 
-/** 列表上外显的快捷复制按钮文案;菜单里的「复制…」带目标选择,文案不分 kind */
-export const COPY_LABEL: Record<ProjectKind, string> = {
-  private: '创建副本',
-  normal: '复制到我的',
-  public: '复制到我的',
-}
+/** 场景集外显的复制按钮文案(列表与详情页;菜单项同一句)。目标在弹窗里选
+ *  —— 本项目、我的空间、我有创建权的协作项目 —— 所以不叫「复制到我的」:
+ *  那会让人以为一定落到自己的空间,而弹窗默认选中的可能是本项目。 */
+export const SUITE_COPY_LABEL = '复制…'
 
 function publishLabel(hasPublicCopy: boolean): string {
   return hasPublicCopy ? '更新公共版' : '发布到公共库'
 }
 
+/** 「按方案导出」的方案清单状态(列表与详情页打开菜单时预取)。失败不
+ *  缓存成空:失败就是失败,菜单给重试项;没有方案才说没有。 */
+export interface SchemeListOptions {
+  status: 'loading' | 'error' | 'ready'
+  items: RowActionChild[]
+}
+
 export interface ScenarioRowActionOptions {
   hasPublicCopy: boolean
-  /** 按方案导出的方案清单(打开行菜单时预取);未取到 / 加载中 = 置灰说明 */
-  schemes?: { loading: boolean; items: RowActionChild[] } | null
+  /** 按方案导出的方案清单(打开行菜单时预取);未取到 / 加载中 / 加载失败 /
+   *  没有方案 = 置灰说明 */
+  schemes?: SchemeListOptions | null
 }
+
+/** 重试项的 key:方案清单加载失败时出现在「按方案导出」下面 */
+export const EXPORT_SCHEME_RETRY = 'exportBySchemeRetry'
 
 export function scenarioRowActions(
   caps: Partial<ScenarioCapabilities> | null | undefined,
@@ -84,10 +93,10 @@ export function scenarioRowActions(
 ): RowActionGroup[] {
   const c = scenarioCaps(caps)
   const schemeList = opts.schemes ?? null
-  const schemeHint = !schemeList
+  const schemeHint = !schemeList || schemeList.status === 'loading'
     ? '方案加载中…'
-    : schemeList.loading
-      ? '方案加载中…'
+    : schemeList.status === 'error'
+      ? '方案加载失败'
       : schemeList.items.length === 0 ? '该场景暂无方案' : undefined
   return groups(
     {
@@ -102,12 +111,21 @@ export function scenarioRowActions(
     {
       key: 'reuse',
       items: compact([
-        c.run && { key: 'run', label: '执行' },
+        // 三个运行入口说清下一步:这一下不经任何选择,直接以全部数据集发起
+        // 一次验证执行(会落执行记录);要选方案 / 凭证来源去详情页的
+        // 「配置运行…」,场景集的执行先过「运行前检查…」
+        c.run && {
+          key: 'run', label: '用全部数据集执行',
+          hint: '不选方案与数据集,直接发起一次验证执行',
+        },
         c.export && { key: 'export', label: '导出 JSON' },
         c.exportByScheme && {
           key: 'exportByScheme', label: '按方案导出',
           disabled: schemeHint !== undefined, hint: schemeHint,
           children: schemeHint === undefined ? schemeList!.items : undefined,
+        },
+        c.exportByScheme && schemeList?.status === 'error' && {
+          key: EXPORT_SCHEME_RETRY, label: '重试加载方案',
         },
         c.copy && { key: 'copy', label: '复制…' },
       ]),
@@ -137,7 +155,15 @@ export interface SuiteRowActionOptions {
   hasPublicCopy: boolean
   /** 草稿(画布拖入创建的占位):发布 / 分享是资源约束,置灰说明 */
   isDraft: boolean
+  /** 空场景集(没有成员):运行是资源约束,置灰说明 —— 与外显按钮同一口径 */
+  isEmpty?: boolean
 }
+
+/** 「运行前检查」的文案:场景集的执行先打开预检(查依赖 / 凭证 / 在途
+ *  冲突),确认之后才发起;省略号表示还有下一步。 */
+export const SUITE_RUN_LABEL = '运行前检查…'
+
+export const SUITE_EMPTY_HINT = '空场景集无可执行成员'
 
 export function suiteRowActions(
   caps: Partial<SuiteCapabilities> | null | undefined,
@@ -156,8 +182,12 @@ export function suiteRowActions(
     {
       key: 'reuse',
       items: compact([
-        c.run && { key: 'run', label: '执行' },
-        c.copy && { key: 'copy', label: '复制…' },
+        c.run && {
+          key: 'run', label: SUITE_RUN_LABEL,
+          disabled: !!opts.isEmpty,
+          hint: opts.isEmpty ? SUITE_EMPTY_HINT : undefined,
+        },
+        c.copy && { key: 'copy', label: SUITE_COPY_LABEL },
       ]),
     },
     {
@@ -186,6 +216,17 @@ export function suiteRowActions(
       ]),
     },
   )
+}
+
+/** 菜单里去掉本页已经外显的同一动作:外显按钮与 ⋯ 不重复给同一件事;空段
+ *  随之剔除,一项不剩宿主就不渲染 ⋯。 */
+export function withoutExternal(
+  gs: RowActionGroup[], external: string[],
+): RowActionGroup[] {
+  const shown = new Set(external)
+  return gs
+    .map((g) => ({ ...g, items: g.items.filter((i) => !shown.has(i.key)) }))
+    .filter((g) => g.items.length > 0)
 }
 
 /** 菜单是否只剩「查看」一项(整段无权时 ⋯ 仍可点,只给查看)。 */

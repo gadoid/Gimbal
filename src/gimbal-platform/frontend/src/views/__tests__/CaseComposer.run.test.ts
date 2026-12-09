@@ -296,6 +296,24 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     }))
     w.unmount()
   })
+
+  it('深链 ?run=1(场景详情页「配置运行…」)→ 到了就打开运行弹窗、不预选方案,query 即清', async () => {
+    mockRoute.query = { run: '1' }
+    vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario())
+    vi.spyOn(api, 'getScenarioDraft').mockResolvedValue({
+      assertion_registry: { entries: [] },
+    } as any)
+    const w = mountPage()
+    await flushPromises()
+
+    const dlg = w.findComponent({ name: 'RunDialog' })
+    expect(dlg.exists()).toBe(true)                          // 直达运行配置,不用再找「运行」
+    expect(dlg.props('initialSchemeId')).toBeNull()          // 不替用户选方案
+    expect(routerMock.replace).toHaveBeenCalledWith(expect.objectContaining({
+      query: expect.objectContaining({ run: undefined }),   // 防刷新重复弹
+    }))
+    w.unmount()
+  })
 })
 
 describe('CaseComposer — 契约降级(阶段二 Task 8 → 阶段③ v2 消费面)', () => {

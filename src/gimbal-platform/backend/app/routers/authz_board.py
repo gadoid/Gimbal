@@ -7,7 +7,9 @@
 边界(行为稿 §8.4):
 
 * **不越过数据面** —— 私有空间只给计数,不给名称;令牌只给名称、状态与
-  提示码;项目画像仅普通项目,不含任何内容数据;
+  提示码;项目画像仅普通项目,不含任何内容数据。画像里带的授权变更流水
+  同样守这条:每行只给这个页面允许展示的字段(``authz/profile_trail``)
+  —— 私有空间上的写不给名称与内容;
 * **访问留痕** —— 查看他人的授权画像写审计(``authz.profile.read``),超管对
   超管也留痕;看自己的不记(本人看得到的东西不比别处多)。
 
@@ -23,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ..authz import reference
+from ..authz import profile_trail, reference
 from ..core.db import get_db
 from ..core.deps import AdminUser
 from ..models.access_token import AccessToken
@@ -33,7 +35,6 @@ from ..models.project_promotion import ProjectPromotion
 from ..models.user import User
 from ..policies import capabilities_of_kind
 from ..routers._ownership import capabilities_of
-from ..schemas.admin import AuditLogOut
 from ..schemas.authz_board import (
     AuthzReferenceOut,
     MemberRow,
@@ -101,7 +102,11 @@ async def user_profile(
 ) -> UserProfileOut:
     """一个人在平台上的授权:平台角色与能力、所在普通项目与角色(标出他是
     不是唯一有效的项目管理员)、私有空间**计数**、令牌概要、落到他身上的
-    授权变更流水(行为稿 §8.3 第 ② 块)。"""
+    授权变更流水(行为稿 §8.3 第 ② 块)。
+
+    流水每行只给这个页面允许展示的字段:``detail`` 按动作走白名单,私有
+    空间上的写不给名称与内容(对象列称 ``private_space``)—— 全量在审计
+    页按人筛。"""
     target = await db.get(User, user_id)
     if target is None or target.is_system:
         raise _not_found("user", user_id)
@@ -145,6 +150,7 @@ async def user_profile(
 
     trail_rows, trail_total = await audit_svc.list_page(
         db, category="authz", user_id=target.id, page=1, page_size=TRAIL_ROWS)
+    trail_kinds = await profile_trail.project_kinds(db, trail_rows)
 
     # 访问留痕:看别人的才记。这条动作不在授权变更类动作里,不进上面的流水
     if viewer.id != target.id:
@@ -170,7 +176,8 @@ async def user_profile(
                                          projectName=name)
                        for tok, name in pending],
         trailTotal=trail_total,
-        trail=[AuditLogOut.model_validate(row) for row in trail_rows])
+        trail=[profile_trail.trail_row(row, trail_kinds)
+               for row in trail_rows])
 
 
 # ── ③ 项目授权画像 ──────────────────────────────────────────────────

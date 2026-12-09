@@ -27,6 +27,13 @@ export function composerUrl(scenarioId: string, step = 1): string {
   return `/composer/${encodeURIComponent(scenarioId)}?step=${step}`
 }
 
+/** 编排器,并直接打开运行配置弹窗(场景详情页「配置运行…」的落点:到了
+ *  就选方案 / 数据集 / 凭证来源,不必先找到「运行」按钮)。不预选方案;
+ *  预选某个方案的是工作台那条 `?runScheme=` 深链。 */
+export function composerRunUrl(scenarioId: string): string {
+  return `${composerUrl(scenarioId)}&run=1`
+}
+
 /** 断言管理编辑器 — 场景级注册表(spec v2 §7)。
  *  entryId 给定时带 `?entry=` —— 编辑器进入「聚焦单条」态(只渲染该条);
  *  省略则进全量视图(列表 + 手工新建)。 */

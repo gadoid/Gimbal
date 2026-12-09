@@ -2522,7 +2522,10 @@ export interface UserPatchIn {
 }
 
 // 用户授权画像。``privateSpaceCount`` 只给计数:私有空间的名称与内容
-// 不出现。``trail`` 是落到这个人身上的授权变更流水,最新在前。
+// 不出现。``trail`` 是落到这个人身上的授权变更流水,最新在前;每行只带
+// 这个页面允许展示的字段 —— ``detail`` 按动作走白名单,私有空间上的写
+// 不给名称与内容(对象列的资源类型是 ``private_space``,见
+// ``authz/profile_trail``)。
 export interface UserProfileOut {
   capabilities: Array<unknown>
   createdAt: unknown

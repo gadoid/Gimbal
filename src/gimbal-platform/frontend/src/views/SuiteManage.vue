@@ -31,15 +31,19 @@
         </div>
       </div>
       <div class="sm-head-actions">
+        <!-- 运行入口说清下一步:「运行前检查…」先打开预检,确认之后才发起执行
+             (空场景集置灰);「复制…」的目标在弹窗里选,所以不叫「复制到我的」。
+             这两个外显了的动作不再进 ⋯ -->
         <button
           v-if="canRun"
           type="button"
           class="sm-run"
           data-testid="suite-manage-run"
           :disabled="!detail.members.length"
+          :title="!detail.members.length ? SUITE_EMPTY_HINT : '先检查依赖、凭证与在途冲突,确认后再发起执行'"
           @click="openPreflight"
         >
-          <span class="sm-run-main">▶ 运行</span>
+          <span class="sm-run-main">▶ {{ SUITE_RUN_LABEL }}</span>
           <span class="sm-run-sub">{{ channelDesc }}</span>
         </button>
         <button
@@ -47,8 +51,9 @@
           type="button"
           class="btn-secondary"
           data-testid="suite-public-fork"
+          title="选择目标项目:本项目、我的空间,或我有创建权的协作项目"
           @click="openCopy(detail)"
-        >{{ copyLabel }}</button>
+        >{{ SUITE_COPY_LABEL }}</button>
         <RowActionsMenu
           :groups="menuGroups"
           trigger-test-id="suite-manage-menu"
@@ -207,7 +212,8 @@ import { useSuiteActions } from '@/composables/useSuiteActions'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { useAuthStore } from '@/stores/auth'
 import {
-  COPY_LABEL, suiteCaps, suiteRowActions, type ProjectKind, type RowActionGroup,
+  SUITE_COPY_LABEL, SUITE_EMPTY_HINT, SUITE_RUN_LABEL, suiteCaps, suiteRowActions,
+  withoutExternal, type ProjectKind, type RowActionGroup,
 } from '@/utils/rowActions'
 
 const AUTOSAVE_MS = 800
@@ -251,8 +257,8 @@ const caps = computed(() => suiteCaps(detail.value?.capabilities))
 const canEdit = computed(() => caps.value.edit)
 const canRun = computed(() => caps.value.run)
 const canCopy = computed(() => caps.value.copy)
-/** 文案用:所属项目的 kind(私有「创建副本」/ 其余「复制到我的」)。
- *  公共副本按 visibility;协作项目 = 我的项目清单里的成员关系;其余 = 私有空间。 */
+/** kind 只用来判断运行前能不能选项目凭证(协作项目 = 我的项目清单里的
+ *  成员关系;公共副本按 visibility;其余 = 私有空间)。 */
 const kind = computed<ProjectKind>(() => {
   const d = detail.value
   if (!d) return 'normal'
@@ -260,23 +266,20 @@ const kind = computed<ProjectKind>(() => {
   const hit = useAuthStore().projects.find((p) => p.id === d.projectId)
   return hit && (hit.kind as string) !== 'private' ? 'normal' : 'private'
 })
-const copyLabel = computed(() => COPY_LABEL[kind.value])
 /** 协作项目(我为其成员)运行前可选项目凭证;其余 null = 只显个人 */
 const projectCredentialScope = computed<number | null>(() =>
   kind.value === 'normal' ? (detail.value?.projectId ?? null) : null)
-/** 详情页自身即「查看 / 管理」:菜单去掉 detail 项;复制已在头部外显时
- *  (可复制且不可运行)菜单不再重复给。 */
+/** ⋯ 菜单 = 全部动作减去本页已经外显的:详情页自身即「查看 / 管理」;可运行
+ *  时运行在头部外显;不可运行而可复制时复制在头部外显。一项不剩不渲染 ⋯。 */
 const menuGroups = computed<RowActionGroup[]>(() => {
-  const copyExternal = canCopy.value && !canRun.value
-  return suiteRowActions(detail.value?.capabilities, {
+  const external = ['detail']
+  if (canRun.value) external.push('run')
+  if (canCopy.value && !canRun.value) external.push('copy')
+  return withoutExternal(suiteRowActions(detail.value?.capabilities, {
     hasPublicCopy: detail.value?.hasPublicCopy === true,
     isDraft: !!detail.value?.isDraft,
-  })
-    .map((g) => ({
-      ...g,
-      items: g.items.filter((i) => i.key !== 'detail' && !(copyExternal && i.key === 'copy')),
-    }))
-    .filter((g) => g.items.length > 0)
+    isEmpty: !detail.value?.members.length,
+  }), external)
 })
 const memberIds = computed(() => new Set(members.value.map((m) => m.scenarioId)))
 const mainMembers = computed(() =>
@@ -551,11 +554,11 @@ const readonlyBanner = computed<{ text: string; tone: string } | null>(() => {
   const d = detail.value
   if (!d || canEdit.value) return null
   if (d.visibility === 'public') {
-    return { text: '公共 Suite —— 只读;先「复制到我的」,在副本上运行或编辑', tone: 'info' }
+    return { text: '公共 Suite —— 只读;先「复制…」到自己的空间或项目,在副本上运行或编辑', tone: 'info' }
   }
   if (canRun.value) {
-    // 普通项目只读成员:可运行、可复制到我的;编辑需项目可写角色
-    return { text: '项目成员视角:可运行、可复制到我的;编辑需项目可写角色', tone: 'info' }
+    // 普通项目只读成员:可运行、可复制;编辑需项目可写角色
+    return { text: '项目成员视角:可运行、可复制;编辑需项目可写角色', tone: 'info' }
   }
   return null
 })

@@ -81,6 +81,19 @@ async def list_audit_logs(
     )
 
 
+#: 电子表格会把以这些开头的单元格当公式执行(OWASP「CSV Injection」):
+#: ``= + - @``,以及制表 / 回车 / 换行 —— 后三种让表格跳到下一个字符再
+#: 判断。前面垫了空白的同样算(表格先吃掉前导空白)。
+_FORMULA_HEADS = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def spreadsheet_text(value: str) -> str:
+    """可控文本列的导出形态:会被表格当成公式的单元格前置一个单引号
+    (表格按文本显示,内容不丢);其余原样 —— 中文、逗号、引号由 csv 模块
+    照常加引号往返。"""
+    return f"'{value}" if value.lstrip(" ").startswith(_FORMULA_HEADS) else value
+
+
 @router.get("/audit-logs/export")
 async def export_audit_logs(
     user: AdminUser,
@@ -95,7 +108,10 @@ async def export_audit_logs(
 ) -> Response:
     """导出筛选后的审计行(CSV,UTF-8 带 BOM,Excel 可直接打开;至多
     ``audit_svc.EXPORT_LIMIT`` 条,截断时响应头 ``X-Audit-Truncated: 1``)。
-    筛选参数与分页读面相同。detail 是原始 JSON;可读文案在界面上。"""
+    筛选参数与分页读面相同。detail 是原始 JSON;可读文案在界面上。
+
+    操作者名、资源名这类可控文本逐列过 :func:`spreadsheet_text`:以公式
+    前缀开头的单元格前置单引号,表格打开时按文本显示、不当公式执行。"""
     rows = await audit_svc.export_rows(
         db, **_filters(action=action, category=category, actor_id=actor_id,
                        user_id=user_id, project_id=project_id,
@@ -112,10 +128,14 @@ async def export_audit_logs(
         if row.actor_id is not None:
             actor = f"{actor}(#{row.actor_id})" if actor else f"#{row.actor_id}"
         writer.writerow([
-            row.id, ensure_aware(row.created_at).isoformat(), actor,
-            row.action, row.resource_type or "", row.resource_id or "",
-            (row.detail or {}).get("resource_name") or "",
-            json.dumps(detail, ensure_ascii=False, sort_keys=True, default=str),
+            row.id, ensure_aware(row.created_at).isoformat(),
+            spreadsheet_text(actor),
+            spreadsheet_text(row.action),
+            spreadsheet_text(row.resource_type or ""),
+            spreadsheet_text(row.resource_id or ""),
+            spreadsheet_text((row.detail or {}).get("resource_name") or ""),
+            spreadsheet_text(json.dumps(
+                detail, ensure_ascii=False, sort_keys=True, default=str)),
         ])
     return Response(
         content=buffer.getvalue().encode("utf-8"),

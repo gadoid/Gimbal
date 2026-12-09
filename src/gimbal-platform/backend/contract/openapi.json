@@ -12227,7 +12227,7 @@
         "type": "object"
       },
       "UserProfileOut": {
-        "description": "用户授权画像。``privateSpaceCount`` 只给计数:私有空间的名称与内容\n不出现。``trail`` 是落到这个人身上的授权变更流水,最新在前。",
+        "description": "用户授权画像。``privateSpaceCount`` 只给计数:私有空间的名称与内容\n不出现。``trail`` 是落到这个人身上的授权变更流水,最新在前;每行只带\n这个页面允许展示的字段 —— ``detail`` 按动作走白名单,私有空间上的写\n不给名称与内容(对象列的资源类型是 ``private_space``,见\n``authz/profile_trail``)。",
         "properties": {
           "capabilities": {
             "items": {
@@ -14340,7 +14340,7 @@
     },
     "/api/admin/audit-logs/export": {
       "get": {
-        "description": "导出筛选后的审计行(CSV,UTF-8 带 BOM,Excel 可直接打开;至多\n``audit_svc.EXPORT_LIMIT`` 条,截断时响应头 ``X-Audit-Truncated: 1``)。\n筛选参数与分页读面相同。detail 是原始 JSON;可读文案在界面上。",
+        "description": "导出筛选后的审计行(CSV,UTF-8 带 BOM,Excel 可直接打开;至多\n``audit_svc.EXPORT_LIMIT`` 条,截断时响应头 ``X-Audit-Truncated: 1``)。\n筛选参数与分页读面相同。detail 是原始 JSON;可读文案在界面上。\n\n操作者名、资源名这类可控文本逐列过 :func:`spreadsheet_text`:以公式\n前缀开头的单元格前置单引号,表格打开时按文本显示、不当公式执行。",
         "operationId": "export_audit_logs_api_admin_audit_logs_export_get",
         "parameters": [
           {
@@ -14571,7 +14571,7 @@
     },
     "/api/admin/authz/users/{user_id}": {
       "get": {
-        "description": "一个人在平台上的授权:平台角色与能力、所在普通项目与角色(标出他是\n不是唯一有效的项目管理员)、私有空间**计数**、令牌概要、落到他身上的\n授权变更流水(行为稿 §8.3 第 ② 块)。",
+        "description": "一个人在平台上的授权:平台角色与能力、所在普通项目与角色(标出他是\n不是唯一有效的项目管理员)、私有空间**计数**、令牌概要、落到他身上的\n授权变更流水(行为稿 §8.3 第 ② 块)。\n\n流水每行只给这个页面允许展示的字段:``detail`` 按动作走白名单,私有\n空间上的写不给名称与内容(对象列称 ``private_space``)—— 全量在审计\n页按人筛。",
         "operationId": "user_profile_api_admin_authz_users__user_id__get",
         "parameters": [
           {

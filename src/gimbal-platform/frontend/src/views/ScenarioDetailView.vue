@@ -51,15 +51,20 @@
         <div><dt>最后编辑</dt><dd>{{ updateTimeText }}</dd></div>
       </dl>
       <!-- 题头动作读场景的行能力位(授权体系切片 2c;与列表的 ⋯ 菜单同一份登记,
-           此处全部无门控):立即执行 = run、分享 = share、编排 / 管理数据集 = edit、
-           方案 = schemes;其余动作(重命名 / 导出 / 按方案导出 / 复制 / 引入 / 发布 /
-           下架 / 转移维护者 / 删除)收进 ⋯ 菜单(与列表共享 useScenarioActions);
-           断言覆盖徽标是读面入口,不设门。缺位一律只读。 -->
+           此处全部无门控):配置运行 = run、分享 = share、编排 = edit、
+           方案与数据集 = schemes 或 edit;其余动作(重命名 / 导出 / 按方案导出 / 复制 /
+           引入 / 发布 / 下架 / 转移维护者 / 删除)收进 ⋯ 菜单(与列表共享
+           useScenarioActions);断言覆盖徽标是读面入口,不设门。缺位一律只读。 -->
       <div class="head-actions">
-        <button v-if="caps.run" class="btn primary" data-testid="detail-run" @click="goRun">▶ 立即运行</button>
+        <!-- 三个运行入口说清下一步:这一下不直接发起执行 —— 直达编排器的运行
+             配置(方案 / 数据集 / 凭证来源),在那里确认才发起;列表行上的
+             「用全部数据集执行」才是直接发起 -->
+        <button v-if="caps.run" class="btn primary" data-testid="detail-run" @click="goRun">▶ 配置运行…</button>
         <button v-if="caps.share" class="btn" data-testid="detail-share" @click="onShareClick">分享…</button>
         <button v-if="caps.edit" class="btn" data-testid="detail-compose" @click="goScenario(4)">编排</button>
-        <button v-if="caps.schemes" class="btn" data-testid="detail-schemes" @click="router.push(scenarioSchemesUrl(scenarioId))">方案</button>
+        <!-- 方案与数据集在同一个工作台(数据区在方案的编辑区里,默认方案没有
+             数据区)—— 合成一个入口,不再给两个按钮指向同一个地址 -->
+        <button v-if="caps.schemes || caps.edit" class="btn" data-testid="detail-schemes" @click="router.push(scenarioSchemesUrl(scenarioId))">方案与数据集</button>
         <!-- 断言覆盖率徽标(原型修订 v2.2:整体可点直达注册表,不与
              「断言注册表→」链接割裂 — 徽标即入口)。覆盖口径:
              含 assertion 策略的步骤 / 总步骤。 -->
@@ -70,9 +75,6 @@
           title="逐步骤断言覆盖情况 — 点击进入断言注册表"
           @click="router.push(scenarioAssertionsUrl(scenarioId))"
         >断言覆盖 {{ coveredSteps }}/{{ steps.length }}</button>
-        <!-- 「管理数据集」改指方案工作台(阶段③ Task 5):工作台数据区
-             承担「+ 新建数据集」与 tile 管理职能 -->
-        <button v-if="caps.edit" class="btn" data-testid="detail-datasets" @click="router.push(scenarioSchemesUrl(scenarioId))">管理数据集</button>
         <RowActionsMenu
           v-if="scenario"
           :groups="menuGroups"
@@ -229,7 +231,7 @@ import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
-import { getScenario, listRunSchemes, type SchemeV2 } from '@/api/scenario-composer'
+import { getScenario } from '@/api/scenario-composer'
 import { suitesOfScenario, type SuiteLookupItem } from '@/api/suites'
 import { privateSpaceModuleUrl } from '@/api/projects'
 import RowActionsMenu from '@/components/RowActionsMenu.vue'
@@ -238,12 +240,15 @@ import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import PromotionDialog from '@/components/project/PromotionDialog.vue'
 import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import { useScenarioActions, type ScenarioActionTarget } from '@/composables/useScenarioActions'
+import { useSchemeLists } from '@/composables/useSchemeLists'
 import { showError } from '@/utils/errorFallback'
 import {
-  composerUrl, scenarioAssertionsUrl, scenarioDetailUrl, scenarioSchemesUrl,
+  composerRunUrl, composerUrl, scenarioAssertionsUrl, scenarioDetailUrl,
+  scenarioSchemesUrl,
 } from '@/utils/links'
 import {
-  scenarioCaps, scenarioRowActions, type RowActionChild, type RowActionGroup,
+  EXPORT_SCHEME_RETRY, scenarioCaps, scenarioRowActions, withoutExternal,
+  type RowActionChild, type RowActionGroup,
 } from '@/utils/rowActions'
 import { relTime } from '@/utils/datetime'
 import { valueJson } from '@/utils/value-display'
@@ -279,8 +284,9 @@ const steps = computed(() => (scenario.value?.steps ?? []) as unknown[])
 
 // ── ⋯ 行菜单(与项目场景列表共享 useScenarioActions)────────────────
 const HEADER_EXTERNAL = new Set(['detail', 'edit', 'schemes', 'run', 'share'])
-const schemes = ref<SchemeV2[] | null>(null)
-const schemesLoading = ref(false)
+// 「按方案导出」的方案清单:与列表同一份预取(按场景 id 归位 —— 从 A 切到 B
+// 之后 A 的晚到响应只写 A 那一格;加载失败可重试)
+const schemeLists = useSchemeLists()
 
 const actionTarget = computed<ScenarioActionTarget | null>(() => {
   const s = scenario.value
@@ -296,15 +302,14 @@ const actionTarget = computed<ScenarioActionTarget | null>(() => {
 const menuGroups = computed<RowActionGroup[]>(() => {
   const s = scenario.value
   if (!s) return []
-  const items: RowActionChild[] = (schemes.value ?? []).map((sc) => ({
+  const state = schemeLists.stateOf(scenarioId.value)
+  const items: RowActionChild[] = (state?.items ?? []).map((sc) => ({
     key: sc.schemeId, label: sc.name,
   }))
-  return scenarioRowActions(s.capabilities, {
+  return withoutExternal(scenarioRowActions(s.capabilities, {
     hasPublicCopy: s.hasPublicCopy === true,
-    schemes: { loading: schemesLoading.value, items },
-  })
-    .map((g) => ({ ...g, items: g.items.filter((i) => !HEADER_EXTERNAL.has(i.key)) }))
-    .filter((g) => g.items.length > 0)
+    schemes: state ? { status: state.status, items } : null,
+  }), [...HEADER_EXTERNAL])
 })
 
 const {
@@ -329,16 +334,9 @@ function onShareClick(): void {
   if (actionTarget.value) openShare(actionTarget.value)
 }
 
-async function prefetchSchemes(): Promise<void> {
-  if (!caps.value.exportByScheme || schemes.value !== null || schemesLoading.value) return
-  schemesLoading.value = true
-  try {
-    schemes.value = await listRunSchemes(scenarioId.value)
-  } catch {
-    schemes.value = []
-  } finally {
-    schemesLoading.value = false
-  }
+function prefetchSchemes(): void {
+  if (!caps.value.exportByScheme) return
+  void schemeLists.load(scenarioId.value)
 }
 
 async function onMenuSelect(key: string, childKey?: string): Promise<void> {
@@ -348,10 +346,12 @@ async function onMenuSelect(key: string, childKey?: string): Promise<void> {
     case 'rename': return void rename(t)
     case 'export': return void exportScenario(t)
     case 'exportByScheme': {
-      const sc = schemes.value?.find((s) => s.schemeId === childKey)
+      // 只认当前场景自己那一格的清单(不会是上一个场景晚到的那份)
+      const sc = schemeLists.stateOf(t.scenarioId)?.items.find((s) => s.schemeId === childKey)
       if (sc) void exportByScheme(t, sc)
       return
     }
+    case EXPORT_SCHEME_RETRY: return void schemeLists.load(t.scenarioId, { force: true })
     case 'copy': return openCopy(t)
     case 'promote': return openPromotion(t)
     case 'publish': return void publish(t)
@@ -507,9 +507,10 @@ function strategyNote(t: Record<string, unknown>): string {
 function goScenario(step = 4) {
   router.push(composerUrl(scenarioId.value, step))
 }
-/** 运行统一走编排器的 RunDialog(数据集/次数并发/用户与服务绑定) */
+/** 运行入口直达编排器的运行配置(方案 / 数据集 / 次数并发 / 凭证来源),
+ *  在那里确认才发起 —— 与列表行上「用全部数据集执行」的直接发起区分开。 */
 function goRun() {
-  router.push(composerUrl(scenarioId.value))
+  router.push(composerRunUrl(scenarioId.value))
 }
 
 // ── P1 尾巴②:所属 suite 反查(§9)─────────────────────────────
@@ -525,8 +526,8 @@ function loadSuites(id: string): void {
 
 async function reload(): Promise<void> {
   const id = scenarioId.value
-  schemes.value = null
-  schemesLoading.value = false
+  // 换了场景或内容有变:方案清单下次打开菜单重新取(在途的旧请求随之作废)
+  schemeLists.forget(id)
   loadSuites(id)
   loading.value = true
   try {

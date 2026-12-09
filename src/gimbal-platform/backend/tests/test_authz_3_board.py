@@ -20,7 +20,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
-from app.authz import AuthzContext, project_behaviors, reference, subject_of
+from app.authz import AuthzContext, profile_trail, project_behaviors, reference, subject_of
 from app.authz import behaviors as B
 from app.authz.row_rules import ROW_RULES
 from app.core import db as db_module
@@ -408,7 +408,7 @@ async def test_user_profile_shows_the_authorization_facts_and_nothing_private(cl
         assert secret not in dump, secret
 
     # 授权变更流水:最新在前,四条都是落到他身上的 —— 含两枚令牌的签发
-    # (资源是令牌、detail 不记人,按令牌的负责人归到他名下)
+    # (资源是令牌,事件发生时的负责人记在 detail.userId,归到他名下)
     assert body["trailTotal"] == 4
     assert [(row["action"], row["resourceId"]) for row in body["trail"]] == [
         ("user.role_change", str(tuid)),
@@ -432,6 +432,103 @@ async def test_user_profile_shows_the_authorization_facts_and_nothing_private(cl
          "role": _A, "soleAdmin": False},
         {"projectId": third, "projectName": "b3-up-third", "status": "active",
          "role": _A, "soleAdmin": False}]
+
+
+async def test_a_private_space_transfer_shows_in_both_profiles_without_the_space(
+        client):
+    """一次真实的私有空间转移:转出人、转入人两侧画像都说明「私有空间从谁
+    转给了谁」,但只带这个页面允许展示的字段 —— 审计行里的空间名、场景 /
+    场景集 / 报告定义 / 集成模板数量、解绑的令牌都不进画像。全量仍在审计页。"""
+    root = await _root(client)
+    alice = await role_headers(client, "b3_ps_alice")
+    await role_headers(client, "b3_ps_bob")
+    alice_id, bob_id = await _uid("b3_ps_alice"), await _uid("b3_ps_bob")
+
+    # alice 的第二个私有空间:里面有内容,改过名,然后整体转给 bob
+    r = await client.post("/api/projects", headers=alice, json={
+        "name": "b3-机密空间-原", "kind": "private", "description": "b3-机密简介"})
+    assert r.status_code == 201, r.text
+    space = r.json()["id"]
+    assert (await client.post(f"/api/projects/{space}/scenarios", headers=alice,
+                              json=make_draft("sc-b3-ps"))).status_code == 201
+    assert (await client.post(f"/api/projects/{space}/suites", headers=alice,
+                              json={"name": "b3-机密套件"})).status_code == 201
+    assert (await client.patch(f"/api/projects/{space}", headers=alice,
+                               json={"name": "b3-机密空间-新"})).status_code == 200
+    r = await client.post(f"/api/projects/{space}/transfer", headers=alice,
+                          json={"toUserId": bob_id})
+    assert r.status_code == 204, r.text
+
+    # 审计页上这条转移行是全量的(取证面不变):空间名与各项计数都在
+    full = (await _page(client, root, action="project.transferred"))["items"]
+    assert [(row["resourceType"], row["resourceId"]) for row in full] == [
+        ("project", str(space))]
+    assert full[0]["detail"]["name"] == "b3-机密空间-新"
+    assert (full[0]["detail"]["scenarios"], full[0]["detail"]["suites"]) == (1, 1)
+    assert full[0]["detail"]["fromUserId"] == alice_id
+
+    async def space_rows(user_id: int) -> list[dict]:
+        body = (await _profile(client, root, user_id)).json()
+        for secret in ("b3-机密空间-原", "b3-机密空间-新", "b3-机密套件",
+                       "b3-机密简介", "scenarios", "suites", "reportDefinitions",
+                       "templates", "unboundTokens", "defaultSwitchedTo"):
+            assert secret not in json.dumps(body, ensure_ascii=False), secret
+        # 画像里每一行的 detail 都在白名单里(动作没登记就一个键都没有)
+        for row in body["trail"]:
+            assert set(row["detail"]) <= {
+                "resource_name", *profile_trail.PROFILE_DETAIL_KEYS.get(row["action"], ())}
+        return [row for row in body["trail"] if row["resourceId"] == str(space)]
+
+    # 转出人一侧:这条转移只称「私有空间」,给的是前后两位
+    alice_rows = await space_rows(alice_id)
+    assert [(row["action"], row["resourceType"], row["detail"]) for row in alice_rows] == [
+        ("project.transferred", "private_space",
+         {"fromUserId": alice_id, "toUserId": bob_id, "toUserName": "b3_ps_bob"})]
+    # 转入人一侧:同一条转移
+    bob_rows = await space_rows(bob_id)
+    assert [(row["action"], row["resourceType"], row["detail"]) for row in bob_rows] == [
+        ("project.transferred", "private_space",
+         {"fromUserId": alice_id, "toUserId": bob_id, "toUserName": "b3_ps_bob"})]
+
+
+def test_the_profile_allowlist_covers_every_change_action():
+    """白名单覆盖全部授权变更类动作(新增动作时必须在这里定画像给什么);
+    私有空间仍给的键是同动作白名单的子集。"""
+    from app.authz import profile_trail as P
+
+    assert set(P.PROFILE_DETAIL_KEYS) == set(audit_svc.AUTHZ_CHANGE_ACTIONS)
+    for action, keys in P.PRIVATE_SPACE_KEYS.items():
+        assert set(keys) <= set(P.PROFILE_DETAIL_KEYS[action]), action
+
+
+def test_a_row_the_profile_does_not_know_gives_nothing():
+    """没登记的动作:detail 一个键都不给;资源是项目而认不出类型(项目已删、
+    又没有「发起删除」那一行)的,按私有空间处理 —— 名称不给。普通项目的行
+    名称照给。"""
+    from datetime import UTC as _UTC
+
+    from app.authz import profile_trail as P
+    from app.models.permission import AuditLog as _Log
+
+    def row(action: str, rtype: str, rid: str, detail: dict) -> _Log:
+        return _Log(id=1, actor_id=None, actor_name="x", action=action,
+                    resource_type=rtype, resource_id=rid, detail=detail,
+                    created_at=datetime(2026, 1, 1, tzinfo=_UTC))
+
+    assert P.trail_row(row("x.y", "user", "1", {"a": 1, "resource_name": "n"}),
+                       {}).detail == {"resource_name": "n"}
+    assert P.trail_row(
+        row("project.patched", "project", "7", {"name": "秘密", "name_from": "旧"}),
+        {}).resource_type == "private_space"
+    assert P.trail_row(
+        row("project.patched", "project", "7", {"name": "秘密", "name_from": "旧"}),
+        {}).detail == {}
+    named = P.trail_row(
+        row("project.patched", "project", "7",
+            {"name": "可见", "name_from": "旧", "description": "d"}),
+        {7: "normal"})
+    assert (named.resource_type, named.detail) == (
+        "project", {"name": "可见", "name_from": "旧", "description": "d"})
 
 
 async def test_looking_at_someone_elses_profile_leaves_an_audit_row(client):
@@ -633,8 +730,8 @@ async def test_the_trail_can_be_filtered_by_person_project_time_and_category(cli
     assert [row["resourceId"] for row in page["items"]] == [str(duid)]
     assert "role_from" in page["items"][0]["detail"]
 
-    # 令牌写(签发 / 续期 / 改范围 / 吊销 / 强制失效)资源是令牌,detail 不记人
-    # 也不记项目:按令牌的负责人 / 所属项目归回去 —— 别人对他的令牌做的处置
+    # 令牌写(签发 / 续期 / 改范围 / 吊销 / 强制失效)资源是令牌,事件发生时的
+    # 负责人记在 detail.userId:按它归回去 —— 别人对他的令牌做的处置
     # 出现在他本人的流水里
     theirs = await _personal_token(client, await role_headers(client, "b3_tr_member"), "b3-tr-令牌")
     r = await client.post(f"/api/access-tokens/{theirs['id']}/invalidate",
@@ -729,6 +826,109 @@ async def test_the_trail_affected_person_covers_transfer_unpublish_and_project_t
                    for r in page["items"])
 
 
+async def test_token_trail_belongs_to_the_holder_at_the_time(client):
+    """令牌类流水的归属以事件发生时的负责人为准(资源是令牌,负责人记在
+    detail.userId):项目令牌从 alice 换绑给 bob 之后,换绑前的签发 / 续期
+    仍归 alice、不出现在 bob 名下,换绑后的归 bob;令牌随项目删除(令牌行
+    没了)之后这些行照常归在各自名下 —— 不再靠令牌行现查。"""
+    root = await _root(client)
+    alice = await role_headers(client, "b3_th_alice")
+    bob = await role_headers(client, "b3_th_bob", role="admin")   # 删项目要平台管理员
+    alice_id, bob_id = await _uid("b3_th_alice"), await _uid("b3_th_bob")
+    pid = await mk_normal_project(
+        "b3-th", {"b3_th_alice": _A, "b3_th_bob": _A})
+    tok = await _project_token(client, alice, pid, "b3-th-令牌")   # 负责人 = alice
+    assert (await client.post(
+        f"/api/projects/{pid}/tokens/{tok['id']}/renew", headers=alice,
+        json={"ttlDays": 30})).status_code == 200
+
+    async def token_rows(user_id: int) -> list[tuple[str, int | None]]:
+        """这个人名下资源是令牌的授权变更行:(动作, detail.userId),新→旧。"""
+        return [(row["action"], row["detail"].get("userId"))
+                for row in (await _page(client, root, category="authz",
+                                        user_id=user_id))["items"]
+                if row["resourceType"] == "access_token"]
+
+    alice_era = [("token.renew", alice_id), ("token.create", alice_id)]
+    assert await token_rows(alice_id) == alice_era
+    assert await token_rows(bob_id) == []
+
+    # 换绑:alice 发起,bob 确认接任
+    assert (await client.put(
+        f"/api/projects/{pid}/tokens/{tok['id']}/holder", headers=alice,
+        json={"userId": bob_id})).status_code == 200
+    assert (await client.post(
+        f"/api/projects/{pid}/tokens/{tok['id']}/holder/accept",
+        headers=bob)).status_code == 200
+    # 换绑之后的写归 bob
+    assert (await client.post(
+        f"/api/projects/{pid}/tokens/{tok['id']}/regenerate",
+        headers=bob)).status_code == 200
+    assert await token_rows(alice_id) == alice_era            # 换绑前的行没挪走
+    assert await token_rows(bob_id) == [("token.regenerate", bob_id)]   # 也没多出来
+
+    # 令牌随项目删除(令牌行物理删除):行照常归在事件时的负责人名下
+    assert (await client.delete(f"/api/projects/{pid}", headers=bob)).status_code == 204
+    assert await token_rows(alice_id) == alice_era
+    assert await token_rows(bob_id) == [("token.regenerate", bob_id)]
+
+
+async def test_token_trail_for_rows_written_before_the_holder_was_recorded(client):
+    """旧数据的兜底口径:事件时负责人没记进 detail 的令牌行,令牌行还在就
+    按**现**负责人归(换绑过的跟着现负责人走 —— 旧数据还原不了的部分);
+    当时就记着负责人的(项目令牌签发的 ``principal_id``)按事件时归;令牌行
+    删了就不再归到任何人名下,只在审计页不按人筛时可见。"""
+    root = await _root(client)
+    alice = await role_headers(client, "b3_lg_alice")
+    bob = await role_headers(client, "b3_lg_bob", role="admin")   # 删项目要平台管理员
+    alice_id, bob_id = await _uid("b3_lg_alice"), await _uid("b3_lg_bob")
+    pid = await mk_normal_project(
+        "b3-lg", {"b3_lg_alice": _A, "b3_lg_bob": _A})
+    tok = await _project_token(client, alice, pid, "b3-lg-令牌")
+    async with db_module.SessionLocal() as s:
+        await s.execute(insert(AuditLog), [
+            {"actor_id": alice_id, "actor_name": "alice",
+             "action": "token.renew", "resource_type": "access_token",
+             "resource_id": str(tok["id"]), "detail": {"ttl_days": 30},
+             "created_at": datetime(2026, 1, 1, tzinfo=UTC)},
+            {"actor_id": alice_id, "actor_name": "alice",
+             "action": "token.create", "resource_type": "access_token",
+             "resource_id": str(tok["id"]), "detail": {"principal_id": alice_id},
+             "created_at": datetime(2025, 12, 31, tzinfo=UTC)}])
+        await s.commit()
+
+    async def legacy(uid: int | None, action: str) -> list[str]:
+        """按人筛(不传 = 不按人筛)出来的、没记事件时负责人的那一类行。"""
+        params = {"action": action, **({"user_id": uid} if uid else {})}
+        return [row["resourceId"]
+                for row in (await _page(client, root, **params))["items"]
+                if row["resourceType"] == "access_token"
+                and "userId" not in row["detail"]]
+
+    # 换绑前:两条旧行都归现任负责人 alice
+    assert await legacy(alice_id, "token.renew") == [str(tok["id"])]
+    assert await legacy(alice_id, "token.create") == [str(tok["id"])]
+    assert await legacy(bob_id, "token.renew") == []
+    assert await legacy(bob_id, "token.create") == []
+
+    # 换绑给 bob(本人发起换给自己,立即生效)
+    assert (await client.put(
+        f"/api/projects/{pid}/tokens/{tok['id']}/holder", headers=bob,
+        json={"userId": bob_id})).status_code == 200
+    # 没记人的续期行跟着现负责人走;记了 principal_id 的签发行不动
+    assert await legacy(alice_id, "token.renew") == []
+    assert await legacy(bob_id, "token.renew") == [str(tok["id"])]
+    assert await legacy(alice_id, "token.create") == [str(tok["id"])]
+    assert await legacy(bob_id, "token.create") == []
+
+    # 令牌随项目删除:没记人的那行查不回负责人,不再归到任何人名下;
+    # 审计页不按人筛时它还在
+    assert (await client.delete(f"/api/projects/{pid}", headers=bob)).status_code == 204
+    assert await legacy(bob_id, "token.renew") == []
+    assert await legacy(alice_id, "token.create") == [str(tok["id"])]
+    assert await legacy(None, "token.renew") == [str(tok["id"])]
+
+
 async def test_the_trail_exports_as_csv_with_the_same_filters(client):
     root = await _root(client)
     pad = await role_headers(client, "b3_ex_pad")
@@ -782,3 +982,52 @@ async def test_export_is_capped_and_says_so(client):
     # 表头 + 上限那么多个数据行
     assert r.content.decode("utf-8").count("\n") == audit_svc.EXPORT_LIMIT + 1
     assert (await _page(client, root, action="user.create"))["total"] == audit_svc.EXPORT_LIMIT + 5
+
+
+async def test_export_neutralizes_formula_like_text_and_keeps_the_rest_intact(client):
+    """操作者名、资源名、资源 id 是用户可控文本:以 ``= + - @`` 开头(含前面
+    垫空白、以制表符起头)的单元格导出时前置单引号 —— 表格打开时按文本
+    显示,不当公式执行;不以这些开头的中文、逗号、引号原样往返。"""
+    root = await _root(client)
+    root_id = await _uid("b3_root")
+    hostile = [
+        "=cmd|' /C calc'!A0",     # DDE 载荷(带逗号、单引号、感叹号)
+        "+8613800000000",         # 加号起头:表格会当成算式
+        "-1+1",
+        "@SUM(A1:A2)",
+        "\t=1+1",                 # 制表符起头:表格跳到下一个字符再判断
+        "  =1+1",                 # 前导空白
+    ]
+    plain = '张三, 「队长」"引号"'
+    names = hostile + [plain, ""]
+    async with db_module.SessionLocal() as s:
+        await s.execute(insert(AuditLog), [
+            {"actor_id": root_id, "actor_name": name, "action": "project.patched",
+             "resource_type": "scenario", "resource_id": f"=id-{i}",
+             "detail": {"resource_name": name, "name": "=1+1"},
+             "created_at": datetime(2026, 1, 1, tzinfo=UTC)}
+            for i, name in enumerate(names)])
+        await s.commit()
+    r = await client.get(f"{LOGS}/export", headers=root,
+                         params={"action": "project.patched"})
+    assert r.status_code == 200, r.text
+    rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+    assert len(rows) == 1 + len(names)
+    assert rows[0] == ["id", "时间", "操作者", "动作", "资源类型", "资源", "名称", "详情"]
+    by_name = {row[6].lstrip("'"): row for row in rows[1:]}
+
+    for name in hostile:
+        row = by_name[name]
+        # 名称列与操作者列都按文本导出:前置一个单引号,其余逐字符不变
+        assert row[6] == f"'{name}"
+        assert row[2] == f"'{name}(#{root_id})"
+    # 不以公式前缀开头的:一个字符都不动(中文、逗号、引号往返后原样)
+    row = by_name[plain]
+    assert (row[2], row[6]) == (f"{plain}(#{root_id})", plain)
+    # 只有编号的操作者(名字为空)照旧
+    row = by_name[""]
+    assert (row[2], row[6]) == (f"#{root_id}", "")
+    # 资源列同样处理;详情列以 { 起头不是公式,内容照旧能解析回原对象
+    for row in rows[1:]:
+        assert row[5].startswith("'=id-")
+        assert json.loads(row[7]) == {"name": "=1+1"}

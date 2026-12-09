@@ -195,7 +195,7 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
     expect(w.find('[data-testid="suite-readonly-banner"]').text()).toContain('公共 Suite')
     // 头部:运行位 false → 复制外显(caps.copy && !caps.run)
     expect(w.find('[data-testid="suite-manage-run"]').exists()).toBe(false)
-    expect(w.find('[data-testid="suite-public-fork"]').text()).toBe('复制到我的')
+    expect(w.find('[data-testid="suite-public-fork"]').text()).toBe('复制…')
     // 复制已在头部外显:⋯ 整表无项 → 不给空菜单(读者无下架 / 转移)
     expect(w.find('[data-testid="suite-manage-menu"]').exists()).toBe(false)
     w.unmount()
@@ -241,9 +241,48 @@ describe('SuiteManage — 管理页(20/21/30)', () => {
       visibility: 'public', capabilities: CAPS.publicMaintainer,
     }))
     await flushPromises()
-    expect(maint.w.find('[data-testid="suite-public-fork"]').text()).toBe('复制到我的')
+    expect(maint.w.find('[data-testid="suite-public-fork"]').text()).toBe('复制…')
     expect(await menuKeys(maint.w)).toEqual(['unpublish', 'transfer'])
     maint.w.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('运行入口三态:可运行 → 头部「运行前检查…」、⋯ 不重复给;空集 → 置灰且 ⋯ 里没有绕过的入口;只读 → 两处都没有', async () => {
+    // (menuKeys 会滤掉 suite-manage-run* —— 头部按钮与同名菜单项共用一个
+    //  testid,所以这里直接数打开菜单后 body 里这个 testid 的个数)
+    const opened = async (w: ReturnType<typeof mount>) => {
+      await w.find('[data-testid="suite-manage-menu"]').trigger('click')
+      await flushPromises()
+      return document.body.querySelectorAll('[data-testid="suite-manage-run"]').length
+    }
+
+    // 可运行:说清先过预检;按钮可点;⋯ 里没有第二个运行入口
+    const live = mountManage(suiteDetail())
+    await flushPromises()
+    const run = live.w.find('[data-testid="suite-manage-run"]')
+    expect(run.text()).toContain('运行前检查…')
+    expect(run.attributes('disabled')).toBeUndefined()
+    expect(await opened(live.w)).toBe(1)
+    live.w.unmount()
+    document.body.innerHTML = ''
+
+    // 空场景集:外显置灰并说明;⋯ 里也没有能打开预检的运行项
+    const empty = mountManage(suiteDetail({ members: [], memberCount: 0 }))
+    await flushPromises()
+    const dead = empty.w.find('[data-testid="suite-manage-run"]')
+    expect(dead.attributes('disabled')).toBeDefined()
+    expect(dead.attributes('title')).toBe('空场景集无可执行成员')
+    expect(await opened(empty.w)).toBe(1)
+    empty.w.unmount()
+    document.body.innerHTML = ''
+
+    // 只读(不可运行、无其余动作):头部没有运行,⋯ 整表无项不渲染
+    const bare = mountManage(suiteDetail({
+      capabilities: { ...CAPS.publicReader, copy: false } }))
+    await flushPromises()
+    expect(bare.w.find('[data-testid="suite-manage-run"]').exists()).toBe(false)
+    expect(bare.w.find('[data-testid="suite-manage-menu"]').exists()).toBe(false)
+    bare.w.unmount()
     document.body.innerHTML = ''
   })
 

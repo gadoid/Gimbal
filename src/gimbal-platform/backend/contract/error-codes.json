@@ -674,7 +674,7 @@
     "callback_host_not_allowed": {
       "sites": [
         "app/routers/access_tokens.py:325",
-        "app/routers/access_tokens.py:653",
+        "app/routers/access_tokens.py:654",
         "app/routers/project_tokens.py:259"
       ],
       "statuses": [
@@ -918,7 +918,7 @@
       ],
       "sites": [
         "app/services/project_access.py:56",
-        "app/services/suite_copy.py:135"
+        "app/services/suite_copy.py:157"
       ],
       "statuses": [
         404
@@ -1392,8 +1392,8 @@
     "holder_not_project_admin": {
       "sites": [
         "app/routers/project_tokens.py:253",
-        "app/routers/project_tokens.py:433",
-        "app/routers/project_tokens.py:472"
+        "app/routers/project_tokens.py:434",
+        "app/routers/project_tokens.py:473"
       ],
       "statuses": [
         409,
@@ -1847,7 +1847,7 @@
       "sites": [
         "app/authz/gates.py:113",
         "app/routers/adaptations.py:64",
-        "app/routers/authz_board.py:64",
+        "app/routers/authz_board.py:65",
         "app/routers/carry.py:118",
         "app/routers/carry.py:126",
         "app/routers/exec_configs.py:272",
@@ -2582,7 +2582,7 @@
     },
     "regenerate_required": {
       "sites": [
-        "app/routers/access_tokens.py:533"
+        "app/routers/access_tokens.py:534"
       ],
       "statuses": [
         409
@@ -2910,7 +2910,7 @@
     },
     "scope_alias_unknown": {
       "sites": [
-        "app/routers/access_tokens.py:391"
+        "app/routers/access_tokens.py:392"
       ],
       "statuses": [
         422
@@ -2918,7 +2918,7 @@
     },
     "scope_auth_unknown": {
       "sites": [
-        "app/routers/access_tokens.py:398"
+        "app/routers/access_tokens.py:399"
       ],
       "statuses": [
         422
@@ -3173,7 +3173,7 @@
       ],
       "sites": [
         "app/routers/suites.py:391",
-        "app/services/suite_copy.py:147"
+        "app/services/suite_copy.py:169"
       ],
       "statuses": [
         409
@@ -3203,8 +3203,8 @@
       "sites": [
         "app/routers/suites.py:1235",
         "app/routers/suites.py:1893",
-        "app/services/suite_copy.py:125",
-        "app/services/suite_copy.py:217"
+        "app/services/suite_copy.py:147",
+        "app/services/suite_copy.py:240"
       ],
       "statuses": [
         409
@@ -3251,7 +3251,7 @@
       "sites": [
         "app/routers/suites.py:596",
         "app/routers/suites.py:814",
-        "app/services/suite_copy.py:151"
+        "app/services/suite_copy.py:173"
       ],
       "statuses": [
         409
@@ -3469,9 +3469,9 @@
         "app/routers/access_tokens.py:56",
         "app/routers/access_tokens.py:68",
         "app/routers/access_tokens.py:78",
-        "app/routers/access_tokens.py:709",
+        "app/routers/access_tokens.py:712",
         "app/routers/project_tokens.py:127",
-        "app/routers/project_tokens.py:515"
+        "app/routers/project_tokens.py:516"
       ],
       "statuses": [
         404
@@ -3495,10 +3495,10 @@
     },
     "token_revoked": {
       "sites": [
-        "app/routers/access_tokens.py:713",
-        "app/routers/project_tokens.py:396",
-        "app/routers/project_tokens.py:470",
-        "app/routers/project_tokens.py:532",
+        "app/routers/access_tokens.py:716",
+        "app/routers/project_tokens.py:397",
+        "app/routers/project_tokens.py:471",
+        "app/routers/project_tokens.py:533",
         "app/services/access_token.py:739"
       ],
       "statuses": [
@@ -3698,11 +3698,11 @@
     "app/core/deps.py:121": "e.code",
     "app/routers/_error_mapping.py:28": "str(msg).split(': ', 1)[-1]",
     "app/routers/_error_mapping.py:51": "msg",
-    "app/routers/access_tokens.py:531": "e.code",
-    "app/routers/access_tokens.py:561": "e.code",
-    "app/routers/access_tokens.py:595": "e.code",
-    "app/routers/access_tokens.py:647": "e.code",
-    "app/routers/access_tokens.py:686": "e.code",
+    "app/routers/access_tokens.py:532": "e.code",
+    "app/routers/access_tokens.py:562": "e.code",
+    "app/routers/access_tokens.py:596": "e.code",
+    "app/routers/access_tokens.py:648": "e.code",
+    "app/routers/access_tokens.py:688": "e.code",
     "app/routers/account_combos.py:271": "e.code",
     "app/routers/account_combos.py:82": "e.code",
     "app/routers/asset_packages.py:32": "e.code",
@@ -3793,6 +3793,6 @@
     ],
     "int_codes_module": "app/routers/_codes.py",
     "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常/helper 调用位点枚举,位点增删即契约变化;无码纯 message detail 不入面",
-    "scanned_files": 219
+    "scanned_files": 220
   }
 }

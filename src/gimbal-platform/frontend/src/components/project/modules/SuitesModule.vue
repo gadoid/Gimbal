@@ -1,10 +1,10 @@
 <!-- 三类项目共用的场景集列表。外显按钮与 ⋯ 菜单的门控全部来自后端下发的
-     行级能力位(capabilities):组件只消费,不自行按 kind 判断;文案差异
-     (创建副本 / 复制到我的)只看 kind。运行先过预检;动作实现在
-     useSuiteActions(与详情页共用一份)。 -->
+     行级能力位(capabilities):组件只消费,不自行按 kind 判断。同一个动作
+     不在一行里给两遍:外显了的(查看 / 运行 / 复制)不再进 ⋯,一项不剩就不
+     渲染 ⋯。运行先过预检;动作实现在 useSuiteActions(与详情页共用一份)。 -->
 <template>
   <div class="list-frame__fill">
-    <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共场景集不可直接运行，复制到我的后即可编辑与运行。</p>
+    <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共场景集不可直接运行，复制到自己的空间或项目后即可编辑与运行。</p>
     <div class="slib-toolbar">
       <input
         v-model="q"
@@ -70,17 +70,21 @@
         <footer class="sc-foot">
           <span class="sc-owner" :title="s.ownerName ?? undefined">{{ s.ownerName || '—' }}</span>
           <div class="sc-ops" @click.stop>
-            <!-- 外显最多两个高频安全动作:运行(可跑即外显)/ 复制(不可跑时外显);
-                 其余进 ⋯ -->
+            <!-- 外显最多两个高频安全动作:运行(可跑即外显)/ 复制(不可跑时外显),
+                 另有「查看」;其余进 ⋯,外显过的不再重复给。
+                 「运行前检查…」:先打开预检,确认之后才发起执行;空场景集置灰。
+                 「复制…」:目标在弹窗里选(本项目 / 我的空间 / 我有创建权的协作
+                 项目),所以不叫「复制到我的」 -->
             <button v-if="capsOf(s).run" type="button" class="run-btn"
                     :disabled="s.memberCount === 0"
-                    :title="s.memberCount === 0 ? '空场景集无可执行成员' : undefined"
+                    :title="s.memberCount === 0 ? SUITE_EMPTY_HINT : '先检查依赖、凭证与在途冲突,确认后再发起执行'"
                     :data-testid="`prj-suite-run-${s.suiteId}`"
                     @click="openPreflight(s)"
-            >▶ 执行</button>
+            >▶ {{ SUITE_RUN_LABEL }}</button>
             <button v-if="capsOf(s).copy && !capsOf(s).run" type="button" class="view-btn"
+                    :title="COPY_TARGET_HINT"
                     :data-testid="`prj-suite-copy-${s.suiteId}`" @click="openCopy(s)"
-            >{{ copyLabel }}</button>
+            >{{ SUITE_COPY_LABEL }}</button>
             <button type="button" class="view-btn" :data-testid="`prj-suite-view-${s.suiteId}`"
                     @click="openSuite(s)">查看</button>
             <RowActionsMenu
@@ -165,7 +169,10 @@ import { shortDateTime } from '@/utils/datetime'
 import { MODE_LABEL } from '@/utils/suiteStructure'
 import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
 import { useSuiteActions } from '@/composables/useSuiteActions'
-import { COPY_LABEL, suiteCaps, suiteRowActions, type ProjectKind } from '@/utils/rowActions'
+import {
+  SUITE_COPY_LABEL, SUITE_EMPTY_HINT, SUITE_RUN_LABEL, suiteCaps, suiteRowActions,
+  withoutExternal,
+} from '@/utils/rowActions'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { ListBody } from '@/components/ui/list'
@@ -195,21 +202,21 @@ const canCreate = computed(() =>
 const canPromote = computed(() =>
   props.context.kind === 'normal'
   && props.context.effectivePermissions['promotion.request'] === true)
-/** 只影响外显快捷按钮的文案(创建副本 / 复制到我的);授权判断一律来自
- *  行级能力位 */
-const kind = computed<ProjectKind>(() =>
-  props.context.kind === 'private' || props.context.kind === 'public'
-    ? props.context.kind : 'normal')
-const copyLabel = computed(() => COPY_LABEL[kind.value])
+/** 「复制…」的悬浮说明:目标不是固定的「我的空间」,在弹窗里选 */
+const COPY_TARGET_HINT = '选择目标项目:本项目、我的空间,或我有创建权的协作项目'
+
 /** 行级能力位(后端下发);缺失(旧缓存)= 只读 */
 const capsOf = (s: SuiteSummary) => suiteCaps(s.capabilities)
-/** ⋯ 菜单:复制已外显(可复制且不可运行)时菜单不再重复给;空段已剔除 */
+/** ⋯ 菜单 = 全部动作减去这一行已经外显的(「查看」恒外显;可运行时运行外显;
+ *  不可运行而可复制时复制外显);空段已剔除,一项不剩宿主不渲染 ⋯ */
 function groupsOf(s: SuiteSummary) {
   const c = capsOf(s)
-  const copyExternal = c.copy && !c.run
-  return suiteRowActions(s.capabilities, { hasPublicCopy: s.hasPublicCopy === true, isDraft: s.isDraft })
-    .map((g) => ({ ...g, items: g.items.filter((i) => !(copyExternal && i.key === 'copy')) }))
-    .filter((g) => g.items.length > 0)
+  const external = ['detail']
+  if (c.run) external.push('run')
+  if (c.copy && !c.run) external.push('copy')
+  return withoutExternal(suiteRowActions(s.capabilities, {
+    hasPublicCopy: s.hasPublicCopy === true, isDraft: s.isDraft,
+    isEmpty: s.memberCount === 0 }), external)
 }
 
 // ── 场景集卡片流(切片 12 收敛:项目桶走项目路径列表,useServerList

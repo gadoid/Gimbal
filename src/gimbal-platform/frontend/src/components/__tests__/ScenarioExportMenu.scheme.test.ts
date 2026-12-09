@@ -4,9 +4,11 @@
  *
  * 方案子项把方案的 overlay({serviceBindings};dataSetIds 有意不带 —
  * spec §7.3 导出是场景级)交给 store.exportJson 物化导出。方案来源 =
- * 开菜单时 listRunSchemes(draft.scenarioId)(V1 sidecar 读侧已下线);
- * 读侧失败/无方案 → 子菜单落「该场景暂无方案」置灰,默认导出不受影响
- * (静默降级)。
+ * 开菜单时 listRunSchemes(draft.scenarioId)(V1 sidecar 读侧已下线)。
+ * 清单走 useSchemeLists(与场景库行菜单、详情页同一个组合式函数):
+ * 加载中 / 加载失败 / 没有方案分得清 —— 读侧失败(非属主 403 等)子菜单
+ * 说明「方案加载失败」并可就地重试,不再落「该场景暂无方案」;默认导出
+ * 不受影响;晚到的响应按场景归位,不串场景。
  *
  * 建件遵循 UsersCard.test.ts 惯例:ElementPlus 插件 + attachTo
  * document.body,弹层走真实 teleport,以 document.querySelectorAll 检索、
@@ -20,16 +22,19 @@
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import ScenarioExportMenu from '../ScenarioExportMenu.vue'
 
-/** 组件与测试共享的 mock store 单例(draft 可按测试覆写;组件只读
- *  draft.scenarioId — 方案列表已不经 draft 携带)。 */
-const mockStore = vi.hoisted(() => ({
+const mockStoreRaw = vi.hoisted(() => ({
   draft: null as null | { scenarioId: string | null },
   exportJson: vi.fn().mockResolvedValue(undefined),
   exportYaml: vi.fn().mockResolvedValue(undefined),
   copyJson: vi.fn(),
 }))
+/** 组件与测试共享的 mock store(组件只读 draft.scenarioId — 方案列表已不
+ *  经 draft 携带)。包一层 reactive:测试里换 draft.scenarioId 时,组件上
+ *  按它求值的清单跟着换(真实 store 的 draft 是响应式的)。 */
+const mockStore = reactive(mockStoreRaw)
 
 vi.mock('@/stores/scenario-draft', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/stores/scenario-draft')>()
@@ -58,6 +63,16 @@ const schemes = [
     stepTo: null, nRuns: 2, parallel: 3, plugins: null, logSub: null },
 ]
 
+/** 可控的取数桩:每次调用挂起一行,测试按场景 id 放行 */
+function deferred() {
+  const calls: { id: string; resolve: (v: unknown) => void }[] = []
+  listRunSchemesMock.mockImplementation(((id: string) =>
+    new Promise((resolve) => { calls.push({ id, resolve }) })) as never)
+  const release = (id: string, list: unknown) =>
+    calls.filter((c) => c.id === id).forEach((c) => c.resolve(list))
+  return release
+}
+
 function mountMenu() {
   return mount(ScenarioExportMenu, {
     global: {},
@@ -73,14 +88,38 @@ async function openMenu(w: ReturnType<typeof mountMenu>): Promise<HTMLElement[]>
   return [...document.querySelectorAll('[role=menuitem]')] as HTMLElement[]
 }
 
+/** 当前在文档里的菜单项文字(主菜单 + 已展开的子菜单) */
+function menuTexts(): string[] {
+  return [...document.querySelectorAll('[role=menuitem]')]
+    .map((i) => i.textContent?.trim() ?? '')
+}
+
+/** 子菜单里的方案项(teleport 到 body),按出现顺序 */
+function schemeItems(): HTMLElement[] {
+  return [...document.querySelectorAll('[data-testid^="export-scheme-"]')] as HTMLElement[]
+}
+
+/** 「重试加载方案」项(加载失败时才在子菜单里) */
+function retryButton(): HTMLElement {
+  const el = [...document.querySelectorAll('[data-testid="export-sub-retry"]')]
+    .find((el): el is HTMLElement => el instanceof HTMLElement)
+  if (!el) throw new Error('「重试加载方案」不在文档中')
+  return el
+}
+
+/** 主菜单里的「按方案导出」子菜单触发器 */
+function subTrigger(): HTMLElement {
+  const el = [...document.querySelectorAll('[data-testid="export-sub-trigger"]')]
+    .find((el): el is HTMLElement => el instanceof HTMLElement)
+  if (!el) throw new Error('按方案导出子菜单触发器不在文档中')
+  return el
+}
+
 /** 展开按方案导出子菜单(主菜单须已开),返回子项(teleport 到 body)。 */
 async function openSchemeSub(): Promise<HTMLElement[]> {
-  const subTrigger = [...document.querySelectorAll('[data-testid="export-sub-trigger"]')]
-    .find((el): el is HTMLElement => el instanceof HTMLElement)
-  if (!subTrigger) throw new Error('按方案导出子菜单触发器不在文档中')
-  subTrigger.click()
+  subTrigger().click()
   await flushPromises()
-  return [...document.querySelectorAll('[data-testid^="export-scheme-"]')] as HTMLElement[]
+  return schemeItems()
 }
 
 beforeEach(() => {
@@ -135,6 +174,21 @@ describe('ScenarioExportMenu — 按方案导出(新 CRUD 取数)', () => {
     w.unmount()
   })
 
+  it('加载中子菜单触发器置灰(点了不展开);取到后列出方案', async () => {
+    const release = deferred()
+    const w = mountMenu()
+    await openMenu(w)
+    subTrigger().click()
+    await flushPromises()
+    expect(document.querySelector('[data-testid="export-sub"]')).toBeNull()
+
+    release('sc-test', schemes)
+    await flushPromises()
+    expect((await openSchemeSub()).map((i) => i.dataset.testid)).toEqual([
+      'export-scheme-rs-001', 'export-scheme-rs-002', 'export-scheme-rs-003'])
+    w.unmount()
+  })
+
   it('无方案 → 子菜单落「该场景暂无方案」,导出 JSON 零参调用(行为不变)', async () => {
     listRunSchemesMock.mockResolvedValue([])
     const w = mountMenu()
@@ -146,9 +200,7 @@ describe('ScenarioExportMenu — 按方案导出(新 CRUD 取数)', () => {
 
     const subItems = await openSchemeSub()
     expect(subItems).toHaveLength(0)
-    const emptyHint = [...document.querySelectorAll('[role=menuitem]')]
-      .find((i) => i.textContent!.includes('该场景暂无方案'))
-    expect(emptyHint).toBeTruthy()
+    expect(menuTexts()).toContain('该场景暂无方案')
 
     items.find((i) => i.textContent!.includes('导出 JSON'))!.click()
     await flushPromises()
@@ -157,17 +209,79 @@ describe('ScenarioExportMenu — 按方案导出(新 CRUD 取数)', () => {
     w.unmount()
   })
 
-  it('listRunSchemes 失败(非属主 403 等)静默降级 — 默认导出不受影响', async () => {
+  it('新建未保存场景(草稿没有服务端 id)→ 不取方案,子菜单落「该场景暂无方案」', async () => {
+    mockStore.draft = { scenarioId: null }
+    const w = mountMenu()
+    await openMenu(w)
+    expect(listRunSchemesMock).not.toHaveBeenCalled()
+    await openSchemeSub()
+    expect(menuTexts()).toContain('该场景暂无方案')
+    expect(menuTexts()).not.toContain('方案加载失败')
+    w.unmount()
+  })
+
+  it('listRunSchemes 失败 → 说明「方案加载失败」而不是「暂无方案」;默认导出不受影响', async () => {
     listRunSchemesMock.mockRejectedValue(new Error('Request failed with status code 403'))
     const w = mountMenu()
     const items = await openMenu(w)
-    await openSchemeSub()
-    const emptyHint = [...document.querySelectorAll('[role=menuitem]')]
-      .find((i) => i.textContent!.includes('该场景暂无方案'))
-    expect(emptyHint).toBeTruthy()
+    expect(items).toHaveLength(4)
+    const subItems = await openSchemeSub()
+    expect(subItems).toHaveLength(0)
+    expect(menuTexts()).toContain('方案加载失败')
+    expect(menuTexts()).toContain('重试加载方案')
+    expect(menuTexts()).not.toContain('该场景暂无方案')
+
     items.find((i) => i.textContent!.includes('导出 JSON'))!.click()
     await flushPromises()
     expect(mockStore.exportJson).toHaveBeenCalledTimes(1)
+    expect(mockStore.exportJson.mock.calls[0]).toHaveLength(0) // 无 overlay 参
+    w.unmount()
+  })
+
+  it('重试不关菜单:仍失败就还是失败说明,成功后方案就地出现、可直接导出', async () => {
+    listRunSchemesMock
+      .mockRejectedValueOnce(new Error('403'))
+      .mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValueOnce(schemes)
+    const w = mountMenu()
+    await openMenu(w)
+    await openSchemeSub()
+
+    retryButton().click()
+    await flushPromises()
+    expect(listRunSchemesMock).toHaveBeenCalledTimes(2)
+    expect(menuTexts()).toContain('方案加载失败')
+
+    retryButton().click()
+    await flushPromises()
+    expect(listRunSchemesMock).toHaveBeenCalledTimes(3)
+    expect(menuTexts()).not.toContain('方案加载失败')
+    const subItems = schemeItems()
+    expect(subItems.map((i) => i.dataset.testid)).toEqual([
+      'export-scheme-rs-001', 'export-scheme-rs-002', 'export-scheme-rs-003'])
+    subItems[0]!.click()
+    await flushPromises()
+    expect(mockStore.exportJson).toHaveBeenCalledTimes(1)
+    expect(mockStore.exportJson).toHaveBeenCalledWith({
+      serviceBindings: { 'fin-service': { alias: 'qa1' } } })
+    w.unmount()
+  })
+
+  it('换场景之后,上一个场景晚到的清单不写进当前场景的子菜单', async () => {
+    const release = deferred()
+    const w = mountMenu()
+    mockStore.draft = { scenarioId: 'sc-a' }
+    await w.find('.se-trigger').trigger('click')            // A:挂起
+    mockStore.draft = { scenarioId: 'sc-b' }
+    await w.find('.se-trigger').trigger('click')            // B:再点触发器(菜单被切换关)
+    await w.find('.se-trigger').trigger('click')            // B:重新打开
+    release('sc-b', [schemes[0]])
+    await flushPromises()
+    expect((await openSchemeSub()).map((i) => i.dataset.testid)).toEqual(['export-scheme-rs-001'])
+
+    release('sc-a', [schemes[1], schemes[2]])               // A 的慢响应这时才到
+    await flushPromises()
+    expect(schemeItems().map((i) => i.dataset.testid)).toEqual(['export-scheme-rs-001'])
     w.unmount()
   })
 })

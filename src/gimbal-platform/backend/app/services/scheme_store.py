@@ -132,7 +132,11 @@ def _to_wire(row: ComposerRunScheme, *,
     }
 
 
-async def ensure_default_scheme(db: AsyncSession, scenario_id: str) -> None:
+async def ensure_default_scheme(
+    db: AsyncSession, scenario_id: str, *, commit: bool = True,
+) -> None:
+    """``commit=False``:调用方自持事务(场景集的单事务深拷贝)—— 默认方案
+    行只入队,随调用方的事务一起成败。"""
     hit = (await db.execute(
         select(ComposerRunScheme.id).where(
             ComposerRunScheme.scenario_id == scenario_id,
@@ -148,7 +152,8 @@ async def ensure_default_scheme(db: AsyncSession, scenario_id: str) -> None:
             is_default=True,
             payload=dict(_EMPTY_PAYLOAD),
         ))
-        await db.commit()
+        if commit:
+            await db.commit()
 
 
 async def list_schemes(

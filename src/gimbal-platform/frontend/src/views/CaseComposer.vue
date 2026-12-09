@@ -847,7 +847,8 @@ onMounted(async () => {
     void probeNewTarget()
   }
   if (wantsFocus) focusJump.value = { stepIdx: fs, strategyIdx: fy }
-  // 工作台「▶ 运行此方案」深链(阶段③):?runScheme=rs-xxx 打开弹窗并预选。
+  // 工作台「▶ 运行此方案」深链(阶段③):?runScheme=rs-xxx 打开弹窗并预选;
+  // 场景详情页「配置运行…」深链:?run=1 只打开弹窗、不预选(到了就选)。
   // 前提:深链仅 onMounted 首载可达(draft 刚加载,dirty 恒 false),故
   // 直开弹窗不经 openRunDialog 的 dirty-flush;若未来把深链入口扩展到
   // 已加载页面(如页内跳转),必须改走 openRunDialog() 复用落库守卫。
@@ -855,10 +856,12 @@ onMounted(async () => {
   // watch(runDialogOpen) 统一拉取,到达后 RunDialog 的 schemes watch
   // 按 initialSchemeId 落位预选(列表先空不丢预选)。
   const runSchemeQ = route.query.runScheme
-  if (typeof runSchemeQ === 'string' && runSchemeQ) {
+  const wantsRun = route.query.run === '1'
+  if ((typeof runSchemeQ === 'string' && !!runSchemeQ) || wantsRun) {
     runDialogOpen.value = true
-    initialSchemeId.value = runSchemeQ
-    router.replace({ query: { ...route.query, runScheme: undefined } })
+    initialSchemeId.value = typeof runSchemeQ === 'string' && runSchemeQ ? runSchemeQ : null
+    router.replace({
+      query: { ...route.query, runScheme: undefined, run: undefined } })
   }
   // 目录名非阻塞拉取(fire-and-forget, 不 await):到达晚于下方首次
   // checkSystemMismatch → 由 watch 重算;失败静默降级。

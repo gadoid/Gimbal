@@ -184,6 +184,9 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   project: '项目',
   project_promotion: '加入申请',
   report_definition: '报告定义',
+  // 用户授权画像里的私有空间行(后端投影:资源类型换成 private_space,
+  // 不带名称与内容)
+  private_space: '私有空间',
 }
 
 // resource_name 快照上线前的老记录:各类型 detail 里可当名称用的字段
@@ -214,10 +217,12 @@ export function auditResourceName(row: AuditLogRow): string | null {
   return name
 }
 
-/** 对象列文本:有名称「类型「名」」,老记录回落 type:id(现状格式)。 */
+/** 对象列文本:有名称「类型「名」」,老记录回落 type:id(现状格式)。
+ *  授权画像里的私有空间行只有「私有空间」—— 不带名称,也不带编号。 */
 export function auditResourceText(row: AuditLogRow): string {
   const type = row.resourceType ?? ''
   const typeLabel = RESOURCE_TYPE_LABELS[type] ?? type
+  if (type === 'private_space') return typeLabel
   const name = auditResourceName(row)
   if (name) return `${typeLabel}「${name}」`
   if (type || row.resourceId) {
@@ -341,10 +346,35 @@ function listOf(v: unknown): unknown[] {
   return Array.isArray(v) ? v : []
 }
 
+/** 「用户 #id(名字)」:名字没有就只有编号。 */
+function userRef(id: unknown, name?: unknown): string {
+  const label = s(name)
+  return `用户 #${String(id ?? '')}${label ? `（${label}）` : ''}`
+}
+
+/** 授权画像里的私有空间行:后端只给「私有空间」与转移的前后两位,名称与
+ *  内容不进画像(行为稿 §8.4)—— 这里也只说发生了什么。 */
+function privateSpaceDetail(action: string, d: Record<string, unknown>): string {
+  switch (action) {
+    case 'project.created': return '新建私有空间'
+    case 'project.patched': return '修改私有空间（名称与简介不在画像里展示）'
+    case 'project.settings_patched': return '修改私有空间设置'
+    case 'project.archived': return '归档私有空间'
+    case 'project.restored': return '恢复私有空间'
+    case 'project.default_switched': return '切换默认私有空间'
+    case 'project.delete_started': return '发起删除私有空间'
+    case 'project.deleted': return '私有空间已删除'
+    case 'project.transferred':
+      return `私有空间从 ${userRef(d.fromUserId)} 转给 ${userRef(d.toUserId, d.toUserName)}`
+    default: return '—'
+  }
+}
+
 /** 详情列:按动作渲染中文一句话;认不出的动作回落 k=v 紧凑串。 */
 export function describeAuditDetail(row: AuditLogRow): string {
   const d = row.detail ?? {}
   const rid = row.resourceId ?? ''
+  if (row.resourceType === 'private_space') return privateSpaceDetail(row.action, d)
   switch (row.action) {
     case 'user.create':
       return `新建用户「${s(d.username) || rid}」，初始角色 ${roleLabel(d.role)}`
@@ -491,6 +521,14 @@ export function describeAuditDetail(row: AuditLogRow): string {
     case 'project.member_removed':
       return `移除用户 #${String(d.userId ?? '')}${
         d.via === 'leave' ? '（本人自助退出）' : ''}`
+    // 私有空间转移(审计页的全量行):一句话说清从谁转给谁;空间里的内容
+    // 数量、解绑的令牌等在展开的原始 JSON 里
+    case 'project.transferred': {
+      // 这一行没有名称快照:空间名在 detail.name
+      const name = auditResourceName(row) || s(d.name) || rid
+      return `私有空间「${name}」从 ${userRef(d.fromUserId)} 转给 ${
+        userRef(d.toUserId, d.toUserName)}`
+    }
     // ── 项目凭证:建 / 改 / 换默认 / 删;口令只说「改密码」──────
     case 'project.credential.write': {
       const who = `凭证「${s(d.username) || `#${String(d.credentialId ?? '')}`}」`

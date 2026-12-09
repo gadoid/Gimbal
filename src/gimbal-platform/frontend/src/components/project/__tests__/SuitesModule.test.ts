@@ -1,6 +1,6 @@
 /**
  * SuitesModule — 三类项目共用的场景集列表。外显按钮与 ⋯ 菜单只随后端下发的
- * 行级能力位变(组件不按 kind 判权,kind 只改复制文案);运行先过预检;
+ * 行级能力位变(组件不按 kind 判权);外显过的动作不进 ⋯;运行先过预检;
  * 资源态(空成员 / 草稿)由行字段在前端禁用并说明原因,能力位不删项。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
@@ -174,27 +174,35 @@ beforeEach(() => {
 })
 
 describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
-  it('可运行行:执行外显、复制进菜单;菜单 = 编排 / 重命名 / 执行 / 复制 / 分享 / 加入项目 / 发布 / 删除', async () => {
+  it('可运行行:「运行前检查…」与「查看」外显,⋯ 不再重复给;菜单 = 编排 / 重命名 / 复制 / 分享 / 加入项目 / 发布 / 删除', async () => {
     const { w } = await mountModule([suiteItem()])
-    expect(w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(true)
+    const run = w.find('[data-testid="prj-suite-run-9"]')
+    expect(run.exists()).toBe(true)
+    expect(run.text()).toBe('▶ 运行前检查…')
     expect(w.find('button[data-testid="prj-suite-copy-9"]').exists()).toBe(false)
     expect(w.find('[data-testid="suites-public-note"]').exists()).toBe(false)
+    // 「查看 / 管理」与「执行」已外显:菜单里不再有同一件事
     expect(await menuKeys(w)).toEqual([
-      'detail', 'edit', 'rename', 'run', 'copy', 'share', 'promote', 'publish', 'delete'])
+      'edit', 'rename', 'copy', 'share', 'promote', 'publish', 'delete'])
     w.unmount()
   })
 
-  it('不可运行行(公共读者 / 归档):复制外显(文案随 kind)、执行不在;外显后菜单不再重复给', async () => {
+  it('不可运行行(公共读者 / 归档):复制外显「复制…」、执行不在;菜单无剩余动作就不渲染 ⋯', async () => {
     const pub = await mountModule([suiteItem({}, CAPS.publicReader)], 'public')
     expect(pub.w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
-    expect(pub.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('复制到我的')
-    expect(pub.w.find('[data-testid="suites-public-note"]').exists()).toBe(true)
-    expect(await menuKeys(pub.w)).toEqual(['detail'])   // 复制已外显,菜单不重复
+    expect(pub.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('复制…')
+    // 目标在弹窗里选(本项目 / 我的空间 / 协作项目),悬浮说明讲清楚
+    expect(pub.w.find('button[data-testid="prj-suite-copy-9"]').attributes('title'))
+      .toContain('目标项目')
+    expect(pub.w.find('[data-testid="suites-public-note"]').text())
+      .toContain('复制到自己的空间或项目后即可编辑与运行')
+    // 「查看」外显、复制外显:⋯ 一项不剩 → 不渲染空菜单
+    expect(pub.w.find('[data-testid="prj-suite-more-9"]').exists()).toBe(false)
     pub.w.unmount()
 
-    // 公共副本维护者:复制外显,菜单带下架与转移维护者
+    // 公共副本维护者:复制外显,菜单 = 下架 + 转移维护者(「查看」不再重复)
     const maint = await mountModule([suiteItem({}, CAPS.publicMaintainer)], 'public')
-    expect(await menuKeys(maint.w)).toEqual(['detail', 'unpublish', 'transfer'])
+    expect(await menuKeys(maint.w)).toEqual(['unpublish', 'transfer'])
     await menuItem(maint.w, 'transfer').trigger('click')
     await flushPromises()
     const tStub = maint.w.find('[data-testid="transfer-stub"]')
@@ -203,12 +211,45 @@ describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
     expect(tStub.attributes('data-rid')).toBe('9')
     maint.w.unmount()
 
-    // 归档(协作项目):执行 / 编辑 / 发布 / 分享全关,复制保留
+    // 归档(协作项目):执行 / 编辑 / 发布 / 分享全关,复制保留(文案不随 kind 变)
     const arch = await mountModule([suiteItem({}, CAPS.archivedWriter)], 'private')
     expect(arch.w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
-    expect(arch.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('创建副本')
-    expect(await menuKeys(arch.w)).toEqual(['detail'])
+    expect(arch.w.find('button[data-testid="prj-suite-copy-9"]').text()).toBe('复制…')
+    expect(arch.w.find('[data-testid="prj-suite-more-9"]').exists()).toBe(false)
     arch.w.unmount()
+  })
+
+  it('运行入口三态:可运行 → 外显可点、菜单不重复;空集 → 外显置灰、菜单里也没有绕过的入口;只读 → 两处都没有', async () => {
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'aggregate', unitCount: 2, estimatedRuns: 2,
+      runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    // 可运行:文案说清先过预检;点外显按钮开预检(不直接发起)
+    const live = await mountModule([suiteItem({ memberCount: 2 })])
+    const run = live.w.find('[data-testid="prj-suite-run-9"]')
+    expect(run.attributes('disabled')).toBeUndefined()
+    expect(run.attributes('title')).toContain('确认后再发起执行')
+    expect(await menuKeys(live.w)).not.toContain('run')
+    await run.trigger('click')
+    await flushPromises()
+    expect(suitesApi.validateSuite).toHaveBeenCalledWith(9)
+    expect(suitesApi.runSuite).not.toHaveBeenCalled()
+    live.w.unmount()
+
+    // 空场景集:外显置灰并说明;菜单里没有运行项(不会出现「按钮点不动、菜单却能开预检」)
+    const empty = await mountModule([suiteItem({ memberCount: 0 })])
+    const dead = empty.w.find('[data-testid="prj-suite-run-9"]')
+    expect(dead.attributes('disabled')).toBeDefined()
+    expect(dead.attributes('title')).toBe('空场景集无可执行成员')
+    expect(await menuKeys(empty.w)).not.toContain('run')
+    empty.w.unmount()
+
+    // 只读成员(不可运行):外显与菜单都不给运行
+    const readOnly = await mountModule(
+      [suiteItem({}, { ...CAPS.normalPadmin, run: false, edit: false })], 'normal')
+    expect(readOnly.w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
+    expect(await menuKeys(readOnly.w)).not.toContain('run')
+    readOnly.w.unmount()
   })
 
   it('外显复制开目标选择弹窗,确认后带目标调 forkPublicSuite 并进副本;菜单「进入画布编排」跳 compose', async () => {
@@ -268,11 +309,12 @@ describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
     norm.w.unmount()
   })
 
-  it('能力位缺失(旧回包)= 只读:只剩查看', async () => {
+  it('能力位缺失(旧回包)= 只读:只有外显的「查看」,⋯ 里一项不剩就不渲染', async () => {
     const { w } = await mountModule([{ ...suiteItem(), capabilities: undefined }])
     expect(w.find('[data-testid="prj-suite-run-9"]').exists()).toBe(false)
     expect(w.find('button[data-testid="prj-suite-copy-9"]').exists()).toBe(false)
-    expect(await menuKeys(w)).toEqual(['detail'])
+    expect(w.find('[data-testid="prj-suite-view-9"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-suite-more-9"]').exists()).toBe(false)
     w.unmount()
   })
 })

@@ -593,15 +593,17 @@ async def test_fork_locks_the_destination_before_the_copy_and_before_the_templat
     assert lock_log.count((space.id, "integration.create", None)) == 2, lock_log
 
 
-# ── 场景集深拷贝:每次成员复制提交释放锁,下一次写前重锁 ───────────────
+# ── 场景集深拷贝:建副本前锁一次,每个成员复制完、下一行写之前再验一次 ─────
+# (锁内重验的次数在这里;「复制中途没有提交、失败整体回滚」在
+#  tests/test_suite_fork_transaction.py)
 
 async def test_suite_fork_locks_destination_initially_and_after_each_member_copy(
         client, lock_log):
     """POST /suites/{id}/fork 写全部落在目标项目:建副本前锁一次;每个成员
-    场景的 copy_scenario 内部会提交(提交即释放锁),所以每个成员复制完、
-    插 SuiteMember 之前再锁一次。显式目标另加入口创建门里的那一次锁;缺省
-    目标(本人默认私有空间)不过创建门,靠 deep_copy_suite 的初始锁 + 每成员
-    后重锁。"""
+    场景复制完、插 SuiteMember 之前再验一次(单事务,锁持有到末尾的提交;
+    这一验读的是锁内的角色与状态)。显式目标另加入口创建门里的那一次锁;
+    缺省目标(本人默认私有空间)不过创建门,靠 deep_copy_suite 的初始锁 +
+    每成员后的重验。"""
     owner = await role_headers(client, "wl_sf_owner")
     dest_pid = await mk_normal_project("wl-sf-dest", {"wl_sf_owner": _MEMBER})
     for sid in ("sc-wl-sf-1", "sc-wl-sf-2"):

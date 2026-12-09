@@ -1,7 +1,7 @@
 <!--
   ScenarioExportMenu.vue — 复用的场景导出菜单(批次 6 迁移 shadcn DropdownMenu)
   - 三个动作: JSON / YAML / 复制;按方案导出 = 方案子菜单(与场景库行菜单同款,
-    闭包持方案对象按身份导出,加载中 / 无方案置灰说明)
+    闭包持方案对象按身份导出,加载中 / 加载失败 / 无方案各有置灰说明)
   - 触发器 = 编排页顶栏图形按钮同款(36×36 图标钮,下载形;无草稿置灰,
     title 说明) — 与旁边 icon-btn 一列站齐,不再自带文字 + 箭头
   - 内部直接读 Pinia store (scenario-draft),所以挂载点不需要传 props
@@ -35,10 +35,10 @@
       <DropdownMenuItem class="sl-menu-item" :disabled="exporting" @click="onCommand('copy')">复制 JSON</DropdownMenuItem>
       <!-- 按方案导出(spec §8):方案的 serviceBindings 物化进导出(envId 不进导出,ADR-0003 #21)。
            形态与场景库行菜单同款(2026-09-22 重设计):方案平铺为子菜单项,
-           闭包持方案对象(同名方案以身份区分不串台);加载中 / 无方案有
-           置灰说明;Separator 与上方三动作分组。菜单面板走 sl-menu 体系。
-           P8 注:overlay 产物含导出人明文凭证 —— 可导入(导入侧 P2 清空
-           users)但不适合当传递文件,提示写在触发器 title。 -->
+           闭包持方案对象(同名方案以身份区分不串台);加载中 / 加载失败 /
+           无方案各有置灰说明;Separator 与上方三动作分组。菜单面板走
+           sl-menu 体系。P8 注:overlay 产物含导出人明文凭证 —— 可导入
+           (导入侧 P2 清空 users)但不适合当传递文件,提示写在触发器 title。 -->
       <DropdownMenuSeparator />
       <DropdownMenuSub>
         <DropdownMenuSubTrigger class="sl-menu-item" :disabled="schemesLoading" data-testid="export-sub-trigger">
@@ -46,6 +46,16 @@
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent class="sl-menu" data-testid="export-sub">
           <DropdownMenuItem v-if="schemesLoading" class="sl-menu-item" disabled>方案加载中…</DropdownMenuItem>
+          <!-- 加载失败不是「没有方案」:说明并给重试。重试不关菜单(select
+               阻止默认的选中即关),结果就地刷新;默认导出不受影响。 -->
+          <template v-else-if="schemesFailed">
+            <DropdownMenuItem class="sl-menu-item" disabled>方案加载失败</DropdownMenuItem>
+            <DropdownMenuItem
+              class="sl-menu-item"
+              data-testid="export-sub-retry"
+              @select.prevent="refreshSchemes"
+            >重试加载方案</DropdownMenuItem>
+          </template>
           <DropdownMenuItem v-else-if="!schemes.length" class="sl-menu-item" disabled>该场景暂无方案</DropdownMenuItem>
           <DropdownMenuItem
             v-for="s in schemes"
@@ -65,7 +75,7 @@
 import { computed, ref } from 'vue'
 import { useScenarioDraftStore, schemeToOverlay } from '@/stores/scenario-draft'
 import { toast } from '@/utils/toast'
-import { listRunSchemes } from '@/api/scenario-composer'
+import { useSchemeLists } from '@/composables/useSchemeLists'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
@@ -75,31 +85,31 @@ import type { SchemeV2 } from '@/api/scenario-composer'
 
 const store = useScenarioDraftStore()
 const exporting = ref(false)
+const schemeLists = useSchemeLists()
 
 const hasDraft = computed(() => !!store.draft)
 /** 图形按钮的 title/aria-label;无草稿时顺带说明为什么置灰。 */
 const labelText = computed(() => hasDraft.value ? '导出' : '导出（当前无草稿）')
 
+/** 当前草稿场景的方案清单(按场景 id 归位);新建未保存场景没有服务端
+ *  id,也就没有方案可按。 */
+const schemeList = computed(() => {
+  const sid = store.draft?.scenarioId
+  return sid ? schemeLists.stateOf(sid) : null
+})
+const schemes = computed(() => schemeList.value?.items ?? [])
+const schemesLoading = computed(() => schemeList.value?.status === 'loading')
+const schemesFailed = computed(() => schemeList.value?.status === 'error')
+
 /** 按方案导出迁方案工作台 CRUD(阶段④:V1 sidecar 读侧回填下线)— 点开
  *  菜单(触发按钮 click,即开菜单手势)重取方案列表(运行弹窗「另存为
- *  方案」后此处即时可见);新建未保存场景无服务端 id / 非属主 403 →
- *  空列表,子菜单落「该场景暂无方案」(静默降级)。 */
-const schemes = ref<SchemeV2[]>([])
-const schemesLoading = ref(false)
+ *  方案」后此处即时可见)。清单走 useSchemeLists:读侧失败(非属主 403
+ *  等)就是失败,子菜单说明并给重试,不当成「暂无方案」;换场景之后上一个
+ *  场景晚到的响应只写它自己那一格,碰不到当前草稿的清单。 */
 async function refreshSchemes() {
   const sid = store.draft?.scenarioId
-  if (!sid) {
-    schemes.value = []
-    return
-  }
-  schemesLoading.value = true
-  try {
-    schemes.value = await listRunSchemes(sid)
-  } catch {
-    schemes.value = [] // 非属主等读侧失败 — 默认导出不受影响
-  } finally {
-    schemesLoading.value = false
-  }
+  if (!sid) return
+  await schemeLists.load(sid, { force: true })   // 每次开菜单都重取
 }
 
 async function onCommand(cmd: string) {

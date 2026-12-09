@@ -293,15 +293,59 @@ describe('ProjectScenariosTab · 行菜单六列矩阵(只消费能力位)', () 
     w.unmount()
   })
 
-  it('执行项走项目 execute 面(数据集全集 + 无 schemeId)', async () => {
+  it('执行项走项目 execute 面(数据集全集 + 无 schemeId);文案说清是直接发起', async () => {
     const w = mountTab([row('sc-a', 0, CAPS.normalUser)], { canCreate: false, kind: 'normal' })
     await flushPromises()
     await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
     await flushPromises()
+    // 这一下真的会产生执行记录:文案不能只写「执行」
+    expect(tid(w, 'run').text()).toBe('用全部数据集执行')
+    expect(tid(w, 'run').attributes('title')).toBe('不选方案与数据集,直接发起一次验证执行')
     await tid(w, 'run').trigger('click')
     await flushPromises()
     expect(composerApi.executeProjectScenario).toHaveBeenCalledWith(
       7, 'sc-a', { dataSetIds: ['d1'] })
+    w.unmount()
+  })
+
+  it('按方案导出:加载失败说「失败」并给重试,不冒充「暂无方案」;重试取到后可导出', async () => {
+    vi.mocked(composerApi.listRunSchemes).mockRejectedValueOnce(new Error('500'))
+    const w = mountTab([row('sc-a', 2)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-more-sc-a"]').trigger('click')
+    await flushPromises()
+    const item = tid(w, 'exportByScheme')
+    expect(item.attributes('title')).toBe('方案加载失败')
+    expect(w.html()).not.toContain('该场景暂无方案')       // 失败 ≠ 没有
+    const retry = tid(w, 'exportBySchemeRetry')
+    expect(retry.text()).toBe('重试加载方案')
+
+    // 重试:这一次取到了 → 子菜单里是方案
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValueOnce([
+      { schemeId: 'sX', name: '重试拿到的方案', isDefault: true, dataSetSelection: [],
+        injectionEntryIds: [], serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null } },
+    ] as never)
+    await retry.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-scen-exportBySchemeRetry-sc-a"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-scen-export-scheme-sX"]').text()).toBe('重试拿到的方案')
+    w.unmount()
+  })
+
+  it('行内方案面板:加载失败给说明与重试,不显示成「没有方案」', async () => {
+    vi.mocked(composerApi.listRunSchemes).mockRejectedValueOnce(new Error('500'))
+    const w = mountTab([row('sc-a', 2)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    const failed = w.find('[data-testid="prj-scen-scheme-error-sc-a"]')
+    expect(failed.text()).toContain('方案加载失败')
+    expect(w.find('.scheme-card').exists()).toBe(false)
+
+    await failed.find('button').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-scen-scheme-error-sc-a"]').exists()).toBe(false)
+    expect(w.findAll('.scheme-card').length).toBe(3)       // 默认 mock:预览最多 3 张
     w.unmount()
   })
 

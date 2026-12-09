@@ -368,7 +368,8 @@ async def create_token(
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.create", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"kind": tok.kind, "ttl_days": body.ttlDays,
+        detail={"userId": tok.principal_id, "kind": tok.kind,
+                "ttl_days": body.ttlDays,
                 "scope": {"aliases": body.scope.aliases,
                           "auth_ids": body.scope.authIds},
                 "callback_set": bool(body.callbackUrl)})
@@ -538,7 +539,7 @@ async def renew_core(db: AsyncSession, user, tok: AccessToken,
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.renew", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"ttl_days": body.ttlDays})
+        detail={"userId": tok.principal_id, "ttl_days": body.ttlDays})
     await at.revive_token_tasks(db, tok)
     return {"id": tok.id, "expiresAt": _iso(tok.expires_at)}
 
@@ -569,7 +570,7 @@ async def regenerate_core(db: AsyncSession, user, tok: AccessToken) -> dict:
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.regenerate", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"kind": tok.kind})
+        detail={"userId": tok.principal_id, "kind": tok.kind})
     await at.revive_token_tasks(db, tok)
     return {"id": tok.id, "token": plaintext,
             "expiresAt": _iso(tok.expires_at)}
@@ -618,8 +619,8 @@ async def put_scope_core(db: AsyncSession, user, tok: AccessToken,
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.scope.write", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"from": old, "to": {"aliases": body.aliases,
-                                    "authIds": body.authIds}})
+        detail={"userId": tok.principal_id, "from": old,
+                "to": {"aliases": body.aliases, "authIds": body.authIds}})
     return {"unsatisfied": unsatisfied}
 
 
@@ -663,7 +664,8 @@ async def put_callback_core(db: AsyncSession, user, tok: AccessToken,
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.callback.write", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"from": old_url, "to": tok.callback_url,
+        detail={"userId": tok.principal_id, "from": old_url,
+                "to": tok.callback_url,
                 "secret_generated": bool(new_secret)})
     return {"id": tok.id, "callbackUrl": tok.callback_url,
             "callbackSecret": new_secret}
@@ -690,7 +692,8 @@ async def rotate_secret_core(db: AsyncSession, user, tok: AccessToken) -> dict:
     await audit_svc.record(
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.callback_secret.rotate", resource_type="access_token",
-        resource_id=str(tok.id), resource_name=tok.name, detail={})
+        resource_id=str(tok.id), resource_name=tok.name,
+        detail={"userId": tok.principal_id})
     return {"id": tok.id, "callbackSecret": new_secret}
 
 
@@ -734,7 +737,8 @@ async def invalidate_token(
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.invalidate", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"reason": at.REASON_ADMIN, "note": body.note})
+        detail={"userId": tok.principal_id,
+                "reason": at.REASON_ADMIN, "note": body.note})
     return {"id": tok.id, "status": tok.status}
 
 
@@ -767,7 +771,8 @@ async def revoke_core(db: AsyncSession, user, tok: AccessToken) -> dict:
         db, actor_id=user.id, actor_name=user.display_name or user.username,
         action="token.revoke", resource_type="access_token",
         resource_id=str(tok.id), resource_name=tok.name,
-        detail={"kind": tok.kind, "pending_tasks": len(pending)})
+        detail={"userId": tok.principal_id, "kind": tok.kind,
+                "pending_tasks": len(pending)})
     from ..services.webhook_outbox import wake
     wake()
     return {"id": tok.id, "revoked": True,

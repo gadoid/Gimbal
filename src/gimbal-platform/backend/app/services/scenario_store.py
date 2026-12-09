@@ -801,6 +801,10 @@ async def copy_scenario(
     # 请求主体:传入则回包带行级能力位(复制入项目 / 复制到我的的回包
     # 会替换前端详情对象)
     viewer: Any = None,
+    # 事务归属:缺省自持事务(场景行、数据集、方案、事件各自提交后返回);
+    # ``False`` = 调用方自持事务 —— 这里只入队不提交,随调用方的事务一起
+    # 成败(场景集的单事务深拷贝;services/suite_copy.deep_copy_suite)
+    commit: bool = True,
 ) -> Scenario:
     """深拷贝场景 + 数据集(替代 V1 公共库"复制到我的")。
 
@@ -813,6 +817,9 @@ async def copy_scenario(
     ``activity_kind``/``activity_detail``(F1 分发复用):事件落账的
     kind/detail 覆盖 —— 缺省 ``scenario.save_as``;分发传
     ``scenario.handoff_received`` + 发送方信息,写入点保持唯一。
+
+    ``commit=False`` 时全部写入(场景行、默认方案、数据集、方案、事件)
+    都不提交:中途任何一步失败,由调用方的事务整体回滚,不留半份副本。
     """
     import copy as _copy
     from uuid import uuid4 as _uuid4
@@ -846,14 +853,28 @@ async def copy_scenario(
     draft = ScenarioDraft.model_validate(payload)
     from datetime import datetime as _dt
     from datetime import timezone as _tz
-    await create(
-        db, draft, owner=new_owner, owner_id=new_owner_id,
-        project_id=project_id,
-        forked_from_id=origin_id or scenario_id,
-        forked_from_owner_name=origin_owner_name
-        or (src.owner_name or ""),
-        forked_from_at=_dt.now(_tz.utc).replace(tzinfo=None),
-    )
+    forked = {
+        "owner": new_owner, "owner_id": new_owner_id,
+        "project_id": project_id,
+        "forked_from_id": origin_id or scenario_id,
+        "forked_from_owner_name": origin_owner_name or (src.owner_name or ""),
+        "forked_from_at": _dt.now(_tz.utc).replace(tzinfo=None),
+    }
+    try:
+        if commit:
+            await create(db, draft, **forked)
+        else:
+            row = await create_in_transaction(db, draft, **forked)
+            await db.flush()
+    except IntegrityError as e:
+        await db.rollback()
+        code = _integrity_conflict_code(e)
+        raise ValueError(_integrity_message(code, scenario_id)) from e
+    if not commit:
+        # 与 create() 的提交后两步同款(行上的库默认列、默认方案物化),
+        # 只是不提交
+        await db.refresh(row)
+        await scheme_store.ensure_default_scheme(db, row.scenario_id, commit=False)
 
     # data_sets 级联拷贝(Case 层已解散,数据集直接挂场景)
     dss = (
@@ -886,8 +907,10 @@ async def copy_scenario(
     _scheme_map = await scheme_store.copy_schemes(db, scenario_id, new_sid)
     if scheme_map_out is not None:
         scheme_map_out.update(_scheme_map)
-    await db.commit()
-    # 事件落账(业务提交后):副本的创建事件归新属主的时间线。
+    if commit:
+        await db.commit()
+    # 事件落账:自持事务时在业务提交之后(副本的创建事件归新属主的时间线);
+    # 调用方自持事务时随业务一起成败。
     await activity.record(
         db,
         actor_id=new_owner_id,
@@ -899,6 +922,7 @@ async def copy_scenario(
             "sourceScenarioId": scenario_id,
             **(activity_detail or {}),
         },
+        commit=commit,
     )
     return await to_read_shape(db, await _get_row(db, new_sid), viewer=viewer)
 
