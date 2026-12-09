@@ -98,6 +98,31 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-09 12:27 — `6e98fe30`/`dd6a84d2` 上线(无迁移,重启后端 + 换包;§3.86 上线)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「按建议,然后不用实测了」(提交、
+  推送、部署,浏览器实测不做);部署树 `/root/gimbal`,后端代码 = `6e98fe30`
+  (授权审计一致性四项与场景 / 场景集按钮五项修复,台账 §3.86:套件 fork 真单
+  事务、画像流水投影、令牌流水按事件时负责人、审计 CSV 防公式注入、按方案导出
+  三态、运行入口文案、场景集外显与 ⋯ 去重),`dd6a84d2` 只动 ruff 配置与基线
+  (不影响运行时)。**无新迁移**:范围内没有 alembic 版本文件,live `alembic current` =
+  `0081_project_join (head)`,不动库、无 dump。后端:`systemctl restart
+  gimbal-platform`(12:26:47),12:26:50 `Application startup complete`,启动日志
+  无 ERROR / WARNING;`/api/health` 200;未登录探活 `GET /api/admin/authz/reference`、
+  `GET /api/admin/audit-logs/export`、`GET /api/admin/authz/users/1` 均 401 在位;
+  live `/openapi.json` **245 路径**(路径与方法集合)与契约快照一致,接口形状没有
+  变化。前端拉取侧门槛 vue-tsc 0 / eslint 0 / vitest 231 文件 2295 passed + 1
+  skipped(node v22.23.3,`--maxWorkers=2`)→ vite build → 换包:新包先拷到
+  `dist.new-*`、**349 个文件** sha256 与构建产物全同后再换入,入口 `index-CTTCVlQv.js`
+  (上轮 `index-hHXXaDDi.js`,348 个文件);:8188 入口 HTML 与 dist 逐字节一致、
+  全部 349 个文件经 :8188 取回的 sha256 与构建产物相同、`/login` 200、
+  `/admin/authz` 回落 SPA 壳 200、`/api/health` 经 :8188 200、
+  `GET /api/admin/authz/reference` 经 :8188 401。前后端同一次上(画像的
+  `private_space` 资源类型是后端新给的;错开时旧前端只把它显示成原始类型名,
+  不泄露内容)。**Plate 未动**:`/plate/healthz` 经 :8188 200。旧包留
+  `dist.bak-20261209-1227`(= 同日 09:27 轮)。回滚:后端回到 `a80c3d70` 重启
+  即可(无 schema 变化);前端恢复 `dist.bak-20261209-1227`。浏览器实测按用户
+  指示不做。
+
 - **2026-12-09 09:27 — 拉取 `d4d2e976`/`a80c3d70` 重新部署(无迁移,重启后端 + 换包;§3.84/§3.85 上线)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉取当前分支最新更新,在当前环境
   重新部署平台前后端」;部署树 `/root/gimbal` 以 rebase 方式把本地 docs 提交
