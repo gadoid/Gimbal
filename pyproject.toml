@@ -61,6 +61,13 @@ dev-mode-dirs = ["src"]
 [tool.ruff]
 line-length = 100
 
+# 执行位不入库(仓库全部文件在 git 里都是 100644):带 shebang 的脚本在 Linux
+# 检出后一律是「有 shebang 但不可执行」,EXE001 在服务器与 CI 上必红,而基线
+# 是在没有这条发现的环境里生成的。脚本一律 `python scripts/x.py` 调用、不靠
+# 执行位,这条规则在本仓库没有可满足的形态,整个仓库关掉。
+[tool.ruff.lint.per-file-ignores]
+"*.py" = ["EXE001"]
+
 [tool.mypy]
 python_version = "3.11"
 
