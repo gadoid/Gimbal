@@ -319,6 +319,22 @@ describe('SuitesModule — 外显按钮与 ⋯ 菜单按能力位', () => {
   })
 })
 
+describe('SuitesModule — 只有卡片一种形态', () => {
+  it('工具条上没有「卡片 / 列表」切换(2026-12-09 拍板):场景集恒为卡片网格', async () => {
+    const { w } = await mountModule([suiteItem()])
+    // 此前的「列表」只是同一张卡片排成一列,名不副实 —— 切换与单列样式一并去掉
+    expect(w.find('[data-testid="prj-suite-view-toggle"]').exists()).toBe(false)
+    expect(w.find('.suite-grid').exists()).toBe(true)
+    expect(w.find('.suite-list').exists()).toBe(false)
+    expect(w.find('.slib-toolbar').text()).not.toContain('列表')
+    // 工具条上其余的东西照旧
+    expect(w.find('[data-testid="prj-suite-mode-filter"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-suite-q"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-suite-9"]').exists()).toBe(true)
+    w.unmount()
+  })
+})
+
 describe('SuitesModule — 动作', () => {
   it('执行先过预检:切项目凭证按项目口径 validate,确认后带凭证来源发起', async () => {
     vi.mocked(suitesApi.validateSuite).mockResolvedValue({

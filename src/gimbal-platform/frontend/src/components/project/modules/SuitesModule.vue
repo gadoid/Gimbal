@@ -1,7 +1,9 @@
 <!-- 三类项目共用的场景集列表。外显按钮与 ⋯ 菜单的门控全部来自后端下发的
      行级能力位(capabilities):组件只消费,不自行按 kind 判断。同一个动作
      不在一行里给两遍:外显了的(查看 / 运行 / 复制)不再进 ⋯,一项不剩就不
-     渲染 ⋯。运行先过预检;动作实现在 useSuiteActions(与详情页共用一份)。 -->
+     渲染 ⋯。运行先过预检;动作实现在 useSuiteActions(与详情页共用一份)。
+     只有卡片一种形态:此前工具条上的「卡片 / 列表」切换去掉(2026-12-09 拍板)
+     —— 那个「列表」不是表格,只是同一张卡片排成一列;真表格等批量操作需要时再做。 -->
 <template>
   <div class="list-frame__fill">
     <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共场景集不可直接运行，复制到自己的空间或项目后即可编辑与运行。</p>
@@ -24,10 +26,6 @@
         >{{ m.label }}</button>
       </div>
       <span class="flex-1" />
-      <div class="seg-group" data-testid="prj-suite-view-toggle">
-        <button type="button" class="seg-btn" :class="{ on: viewMode === 'grid' }" @click="viewMode = 'grid'">卡片</button>
-        <button type="button" class="seg-btn" :class="{ on: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
-      </div>
       <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-suite-new"
               @click="newSuiteInProject">新建场景集</button>
       <!-- 项目侧的引入入口:从我自己的私有空间挑一个场景集引入本项目(与
@@ -40,7 +38,7 @@
     <ListBody :reset-key="page">
     <div v-if="loading" class="empty list-frame__state">加载中…</div>
     <div v-else-if="error" class="empty list-frame__state">加载失败 <button type="button" @click="reload">重试</button></div>
-    <div v-else-if="items.length" class="suite-grid" :class="{ 'suite-list': viewMode === 'list' }">
+    <div v-else-if="items.length" class="suite-grid">
       <article
         v-for="s in items" :key="s.suiteId" class="suite-card"
         :data-testid="`prj-suite-${s.suiteId}`"
@@ -225,7 +223,6 @@ const {
   q, modeFilter, items, total, page, pageSize, loading, error, reload,
 } = useSuiteListView({ kind: 'project', projectId: projectId.value })
 const modeFilters = suiteModeFilters()
-const viewMode = ref<'grid' | 'list'>('grid')
 
 /** 最近执行徽章口径:有失败 → 坏;有通过 → 好;无记录 → 灰 */
 function latestRunTone(s: SuiteSummary): string {
@@ -313,7 +310,6 @@ onMounted(() => { void reload() })
   grid-template-columns: repeat(auto-fill, minmax(21.25rem, 1fr));
   gap: 0.875rem;
 }
-.suite-list { grid-template-columns: 1fr; }
 .suite-card {
   display: flex;
   flex-direction: column;
