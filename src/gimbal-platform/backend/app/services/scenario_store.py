@@ -331,9 +331,10 @@ async def create(
     ``project_access.resolve_content_target`` 三 kind 统一校验。
     ``viewer`` = 请求主体,传入则回包带行级能力位(to_read_shape)。
 
-    提交包装器:常规创建/copy/fork/迁移脚本等既有调用方行为
-    零变化;导入流水线走 :func:`create_in_transaction` 自管事务
-    (别名/carry/场景单事务,场景导入 v2.3 方案 §6)。
+    提交包装器:常规创建 / 迁移脚本等既有调用方行为零变化;导入流水线走
+    :func:`create_in_transaction` 自管事务(别名/carry/场景单事务,场景
+    导入 v2.3 方案 §6);复制走 :func:`copy_scenario` 自己的一次事务
+    (副本的场景行与默认方案、数据集、方案一起提交)。
     """
     scenario_id = (draft.definition.get("scenarioId")
                    or (draft.definition.get("meta") or {}).get("scenarioId")
@@ -801,9 +802,10 @@ async def copy_scenario(
     # 请求主体:传入则回包带行级能力位(复制入项目 / 复制到我的的回包
     # 会替换前端详情对象)
     viewer: Any = None,
-    # 事务归属:缺省自持事务(场景行、数据集、方案、事件各自提交后返回);
-    # ``False`` = 调用方自持事务 —— 这里只入队不提交,随调用方的事务一起
-    # 成败(场景集的单事务深拷贝;services/suite_copy.deep_copy_suite)
+    # 事务归属:缺省自持事务 —— 场景行、默认方案、数据集、方案关在一个
+    # SAVEPOINT 里,末尾一次提交(事件在其后);``False`` = 调用方自持事务
+    # —— 同样只入队不提交,随调用方的事务一起成败(场景集的单事务深拷贝;
+    # services/suite_copy.deep_copy_suite)
     commit: bool = True,
 ) -> Scenario:
     """深拷贝场景 + 数据集(替代 V1 公共库"复制到我的")。
@@ -818,8 +820,12 @@ async def copy_scenario(
     kind/detail 覆盖 —— 缺省 ``scenario.save_as``;分发传
     ``scenario.handoff_received`` + 发送方信息,写入点保持唯一。
 
-    ``commit=False`` 时全部写入(场景行、默认方案、数据集、方案、事件)
-    都不提交:中途任何一步失败,由调用方的事务整体回滚,不留半份副本。
+    **副本是一次事务**:场景行、默认方案、数据集、方案要么全在、要么全
+    不在。修前 ``create()`` 先把场景行提交落库,再拷数据集与方案 —— 中途
+    失败会留下一个没有数据集和方案的副本行,调用方随后的提交还会把待写
+    的半截带进库。现在副本的写入关在一个 SAVEPOINT 里:任一步失败只撤
+    副本自己的行,调用方事务里此前的写入不受牵连。``commit=False`` 时
+    连末尾那次提交也交给调用方。
     """
     import copy as _copy
     from uuid import uuid4 as _uuid4
@@ -860,55 +866,68 @@ async def copy_scenario(
         "forked_from_owner_name": origin_owner_name or (src.owner_name or ""),
         "forked_from_at": _dt.now(_tz.utc).replace(tzinfo=None),
     }
+    # 副本的写入(场景行、默认方案、数据集、方案)关在一个 SAVEPOINT 里:
+    # 任一步失败只撤副本自己的行,调用方事务里此前的写入不受牵连,之后
+    # 谁来提交都不会把半份副本带进库。
+    row_inserted = False
     try:
-        if commit:
-            await create(db, draft, **forked)
-        else:
+        async with db.begin_nested():
             row = await create_in_transaction(db, draft, **forked)
-            await db.flush()
+            await db.flush()                    # 场景行在此落库(撞库在此浮出)
+            row_inserted = True
+            # 与 create() 的提交后两步同款(行上的库默认列、默认方案物化),
+            # 只是不提交
+            await db.refresh(row)
+            await scheme_store.ensure_default_scheme(
+                db, row.scenario_id, commit=False)
+
+            # data_sets 级联拷贝(Case 层已解散,数据集直接挂场景)
+            dss = (
+                await db.execute(
+                    select(ComposerDataSet).where(
+                        ComposerDataSet.scenario_id == scenario_id
+                    )
+                )
+            ).scalars().all()
+            for ds in dss:
+                new_dsid = f"{ds.dataset_id}-copy-{suffix}"[:128]
+                db.add(ComposerDataSet(
+                    dataset_id=new_dsid,
+                    scenario_id=new_sid,
+                    name=ds.name,
+                    description=ds.description,
+                    rows=(strip_sensitive_columns(ds.rows or [])
+                          # 数据集敏感列:跨属主(属主自己的数据不外带)或
+                          # 发布/晋升(公共副本不落敏感列,S1.3)剥;同属主
+                          # 普通副本(拍板 #5 缺省口径)保留。
+                          if (cross_owner or strip == "always")
+                          else _copy.deepcopy(ds.rows or [])),
+                    # 变量锁本地放开清单按名存储 — 深拷贝必须带走,否则分叉
+                    # 场景的解锁语义静默丢失
+                    var_unlocks=list(ds.var_unlocks or []),
+                ))
+            # 方案随场景深拷贝 — 迁出 payload 后不再随 deepcopy 自动带走,
+            # 显式复制(新 scheme_id,仿上方 data_sets 循环)。映射透传给
+            # fork 调用方(确定性重挂模板建议方案)。
+            scheme_map = await scheme_store.copy_schemes(db, scenario_id, new_sid)
     except IntegrityError as e:
         await db.rollback()
+        if row_inserted:
+            # 不是场景行撞库(数据集 / 方案的约束):照旧原样抛,只是不再
+            # 留下半份副本
+            raise
         code = _integrity_conflict_code(e)
         raise ValueError(_integrity_message(code, scenario_id)) from e
-    if not commit:
-        # 与 create() 的提交后两步同款(行上的库默认列、默认方案物化),
-        # 只是不提交
-        await db.refresh(row)
-        await scheme_store.ensure_default_scheme(db, row.scenario_id, commit=False)
-
-    # data_sets 级联拷贝(Case 层已解散,数据集直接挂场景)
-    dss = (
-        await db.execute(
-            select(ComposerDataSet).where(
-                ComposerDataSet.scenario_id == scenario_id
-            )
-        )
-    ).scalars().all()
-    for ds in dss:
-        new_dsid = f"{ds.dataset_id}-copy-{suffix}"[:128]
-        db.add(ComposerDataSet(
-            dataset_id=new_dsid,
-            scenario_id=new_sid,
-            name=ds.name,
-            description=ds.description,
-            rows=(strip_sensitive_columns(ds.rows or [])
-                  # 数据集敏感列:跨属主(属主自己的数据不外带)或
-                  # 发布/晋升(公共副本不落敏感列,S1.3)剥;同属主
-                  # 普通副本(拍板 #5 缺省口径)保留。
-                  if (cross_owner or strip == "always")
-                  else _copy.deepcopy(ds.rows or [])),
-            # 变量锁本地放开清单按名存储 — 深拷贝必须带走,否则分叉
-            # 场景的解锁语义静默丢失
-            var_unlocks=list(ds.var_unlocks or []),
-        ))
-    # 方案随场景深拷贝 — 迁出 payload 后不再随 deepcopy 自动带走,
-    # 显式复制(新 scheme_id,仿上方 data_sets 循环)。映射透传给
-    # fork 调用方(确定性重挂模板建议方案)。
-    _scheme_map = await scheme_store.copy_schemes(db, scenario_id, new_sid)
     if scheme_map_out is not None:
-        scheme_map_out.update(_scheme_map)
+        scheme_map_out.update(scheme_map)
     if commit:
-        await db.commit()
+        # 提交本身失败(连接断、延迟约束)就当场撤掉:不让会话里的半份副本
+        # 等着被谁提交
+        try:
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
     # 事件落账:自持事务时在业务提交之后(副本的创建事件归新属主的时间线);
     # 调用方自持事务时随业务一起成败。
     await activity.record(
@@ -1145,6 +1164,9 @@ async def publish_copy(
       (= 维护者);原件不动(private、可继续执行/维护)。
     * 重发布 = 删旧副本再复制(全级联:数据集/方案/suite 引用清洗),
       同 id 覆盖内容 —— 订阅者经指纹闸在下次执行暂停待确认。
+      删旧与复制是**同一次事务**:删旧只写不提交、先把删除刷下去(同一个
+      主键要先删后插),再复制,末尾提交一次 —— 复制中途失败,旧副本原样
+      还在(修前删旧先提交,中间失败公共副本会消失)。
     Returns ``(公共副本读形态, 是否新建)``。
     """
     from .zone import public_project_id
@@ -1156,20 +1178,32 @@ async def publish_copy(
     copy_sid = public_copy_id(scenario_id)
     existing = await get_row(db, copy_sid)
     created = existing is None
-    if existing is not None:
-        # H2: 重发布 = 同 id 覆盖副本,引用它的模板仍然有效(订阅者经指纹
-        # 闸在下次执行暂停待确认)—— 删旧副本不触发模板软删
-        await delete(db, copy_sid, retire_templates=False)
     meta = ((src.payload or {}).get("definition") or {}).get("meta") or {}
-    out = await copy_scenario(
-        db, scenario_id,
-        new_owner=src.owner_name or "", new_owner_id=src.owner_id,
-        new_name=str(meta.get("name") or scenario_id),  # 公共列表显示原名
-        new_sid=copy_sid, project_id=pid,
-        strip="always", activity_kind="scenario.published",
-        activity_detail={"via": "publish_copy",
-                         "sourceScenarioId": scenario_id})
-    return out, created
+    copy_kwargs = {
+        "new_owner": src.owner_name or "", "new_owner_id": src.owner_id,
+        "new_name": str(meta.get("name") or scenario_id),  # 公共列表显示原名
+        "new_sid": copy_sid, "project_id": pid,
+        "strip": "always", "activity_kind": "scenario.published",
+        "activity_detail": {"via": "publish_copy",
+                            "sourceScenarioId": scenario_id},
+    }
+    if created:
+        out = await copy_scenario(db, scenario_id, **copy_kwargs)
+        return out, True
+
+    # H2:重发布 = 同 id 覆盖副本,引用它的模板仍然有效(订阅者经指纹闸在
+    # 下次执行暂停待确认)—— 删旧副本不触发模板软删。删旧只写不提交,先把
+    # 删除刷下去(同一个主键要先删后插),再复制,末尾提交一次。
+    try:
+        await delete(db, copy_sid, retire_templates=False, commit=False)
+        await db.flush()
+        out = await copy_scenario(db, scenario_id, commit=False, **copy_kwargs)
+        await db.commit()
+    except Exception:
+        # 失败即整体回滚(删旧也一起撤掉),不等调用方在请求结束时关会话
+        await db.rollback()
+        raise
+    return out, False
 
 
 async def unpublish_public_copy(db: AsyncSession, copy_sid: str) -> None:
