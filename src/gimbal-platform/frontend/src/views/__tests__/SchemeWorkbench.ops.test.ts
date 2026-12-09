@@ -205,6 +205,9 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     await flushPromises()
     expect(spy).toHaveBeenCalledWith('sc-wb', 'rs-002')
     expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
+    // 不可恢复的删除 → 红色确认(确认强度两档,梳理稿修改 7)
+    expect(confirmAction).toHaveBeenCalledWith(
+      expect.any(String), '删除方案', expect.objectContaining({ danger: true }))
     expect(w.find('.scheme-item.selected').text()).toContain('默认方案')
   })
 

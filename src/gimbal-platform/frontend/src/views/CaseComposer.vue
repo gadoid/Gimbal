@@ -1365,7 +1365,8 @@ async function onDelete() {
   const ok = await confirmAction(
     `确定删除场景 "${scenario.value.meta.name}"? 此操作不可恢复。`,
     '删除场景',
-    { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
+    // 不可恢复的删除 → 红色确认(原本靠已弃用的 confirmButtonClass,改传 danger)
+    { type: 'warning', danger: true, confirmButtonText: '删除', cancelButtonText: '取消' },
   )
   if (!ok) return // 用户取消或 ESC 关闭
   try {

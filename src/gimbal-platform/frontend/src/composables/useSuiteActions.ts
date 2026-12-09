@@ -163,7 +163,8 @@ export function useSuiteActions(opts: {
     const ok = await confirmAction(
       `确认删除场景集 ${s.name}？成员场景不受影响,操作不可撤销。`,
       '删除场景集',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      // 不可恢复的删除 → 红色确认(确认强度两档,梳理稿修改 7)
+      { type: 'warning', danger: true, confirmButtonText: '删除', cancelButtonText: '取消' },
     )
     if (!ok) return false
     try {

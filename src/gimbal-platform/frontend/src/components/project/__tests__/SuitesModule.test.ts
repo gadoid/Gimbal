@@ -9,6 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SuitesModule from '@/components/project/modules/SuitesModule.vue'
 import * as suitesApi from '@/api/suites'
+import { confirmAction } from '@/utils/confirmAction'
 import type { ProjectContext } from '@/api/projects'
 import type { SuiteCapabilities, SuiteSummary } from '@/api/suites'
 
@@ -373,13 +374,16 @@ describe('SuitesModule — 动作', () => {
     w.unmount()
   })
 
-  it('菜单删除:确认后 deleteSuite 并重拉列表', async () => {
+  it('菜单删除:红色确认后 deleteSuite 并重拉列表', async () => {
     const { w } = await mountModule([suiteItem()])
     vi.mocked(suitesApi.deleteSuite).mockResolvedValue(undefined as never)
     await menuKeys(w)
     await menuItem(w, 'delete').trigger('click')
     await flushPromises()
     expect(suitesApi.deleteSuite).toHaveBeenCalledWith(9)
+    // 不可恢复的删除 → 红色确认(确认强度两档,梳理稿修改 7)
+    expect(confirmAction).toHaveBeenCalledWith(
+      expect.any(String), '删除场景集', expect.objectContaining({ danger: true }))
     expect(suitesApi.listProjectSuites).toHaveBeenCalledTimes(2)
     w.unmount()
   })

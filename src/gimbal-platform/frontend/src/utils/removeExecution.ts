@@ -14,10 +14,11 @@ export async function removeExecution(
   id: number,
   remove: (id: number) => Promise<unknown>,
 ): Promise<boolean> {
+  // 不可恢复的删除 → 红色确认(确认强度两档,梳理稿修改 7)
   const ok = await confirmAction(
     `确认删除 execution #${id}？删除后不可撤销。`,
     '删除 execution',
-    { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    { type: 'warning', danger: true, confirmButtonText: '删除', cancelButtonText: '取消' },
   )
   if (!ok) return false
   try {

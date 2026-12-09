@@ -497,12 +497,12 @@
             <p class="m-0 font-semibold">删除会被拦截:仍有 {{ deleteBlocking.length }} 个本人场景引用(模板)</p>
             <p class="m-0 mt-0.5">先解除身份条目的 ref,或先清理场景里的模板引用;他人场景与快照不会阻断删除。</p>
           </div>
-          <p class="m-0 text-body">要继续请输入 <code class="font-mono">{{ deleteTarget.username }}</code> 确认：</p>
-          <Input v-model="deleteConfirmInput" :placeholder="`输入 ${deleteTarget.username} 以确认`" data-testid="del-confirm" />
+          <!-- 确认强度两档(梳理稿修改 7,2026-12-09 拍板):不可恢复的删除用红色确认,
+               不再要求输入账户名;被引用情况仍内联在上方预告 -->
         </div>
         <DialogFooter>
           <Button variant="outline" @click="deleteOpen = false">取消</Button>
-          <Button variant="destructive" :disabled="!deleteConfirmed || deleteSubmitting" data-testid="del-submit" @click="submitDelete">
+          <Button variant="destructive" :disabled="deleteSubmitting" data-testid="del-submit" @click="submitDelete">
             确认删除
           </Button>
         </DialogFooter>
@@ -1095,11 +1095,10 @@ function rememberTest(id: number, ok: boolean): void {
   catch { /* 隐私模式等写入失败 — 内存态仍生效 */ }
 }
 
-// ── delete ─────────────────────────────────────────────────────
+// ── delete(红色确认;2026-12-09 起不再要求输入账户名)────────────
 const deleteOpen = ref(false)
 const deleteSubmitting = ref(false)
 const deleteTarget = ref<AuthSession | null>(null)
-const deleteConfirmInput = ref('')
 /** 删除框内联的 409 拦截预告(与反查侧板同源同口径) */
 const deleteRefs = ref<AuthReferences | null>(null)
 
@@ -1172,24 +1171,19 @@ function kindTitle(k: string): string {
   return KIND_TITLES[k] ?? k
 }
 
-const deleteConfirmed = computed(() =>
-  Boolean(deleteTarget.value && deleteConfirmInput.value === deleteTarget.value.username),
-)
-
 function openDelete(row: AuthSession) {
   deleteTarget.value = row
-  deleteConfirmInput.value = ''
   deleteRefs.value = null
   deleteOpen.value = true
-  // 预取反查(打开即查,不另设"检查引用"步骤):失败静默 — 硬确认仍在,
-  // 409 拦截兜底语义不变
+  // 预取反查(打开即查,不另设"检查引用"步骤):失败静默 —— 后端 409 拦截
+  // 兜底语义不变
   getReferences(row.id)
     .then((d) => { deleteRefs.value = d })
     .catch(() => { deleteRefs.value = null })
 }
 
 async function submitDelete() {
-  if (!deleteTarget.value || !deleteConfirmed.value) return
+  if (!deleteTarget.value) return
   deleteSubmitting.value = true
   try {
     await store.deleteAuth(deleteTarget.value.id)

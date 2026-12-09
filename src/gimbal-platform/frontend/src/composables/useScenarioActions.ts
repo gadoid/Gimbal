@@ -222,7 +222,8 @@ export function useScenarioActions(opts: {
     const ok = await confirmAction(
       `确认删除场景 ${label}？其下所有数据集与方案将一并删除，操作不可撤销。`,
       '删除场景',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      // 不可恢复的删除 → 红色确认(确认强度两档,梳理稿修改 7)
+      { type: 'warning', danger: true, confirmButtonText: '删除', cancelButtonText: '取消' },
     )
     if (!ok) return false
     try {

@@ -2,7 +2,8 @@
      ListPage 骨架 + shadcn Table/Select/DropdownMenu/Dialog/RadioGroup;
      创建表单 = 定稿范式(useForm + zod + FormField);角色/状态用 Signal
      状态色 chip。功能面与迁移前逐条对齐:搜索/角色筛选/创建/编辑昵称/
-     升降级(末位 admin 保护)/重置密码/启停/删除(输入用户名确认)。
+     升降级(末位 admin 保护)/重置密码/启停/删除(红色确认 + 资源处置三选一;
+     2026-12-09 起不再要求输入用户名,梳理稿修改 7)。
      行操作只读后端下发的行能力位(授权体系切片 2d,utils/rowCaps 的
      userRowActions):末位在职超管的判定在后端、全平台一次计数 —— 此前按
      当前页的行数估,跨页会误判。
@@ -336,18 +337,14 @@
               </SelectContent>
             </Select>
           </label>
-
-          <p class="m-0 text-body">
-            要继续请输入 <code class="font-mono">{{ deleteTarget.username }}</code> 确认
-            <span v-if="disposal === 'purge'" class="text-signal-failed">(连带删除场景,请再次确认)</span>:
-          </p>
-          <Input v-model="deleteConfirmInput" :placeholder="`输入 ${deleteTarget.username} 以确认`" data-testid="delete-confirm" />
         </div>
         <DialogFooter>
           <Button variant="outline" @click="deleteOpen = false">取消</Button>
+          <!-- 确认强度两档(梳理稿修改 7,2026-12-09 拍板):不可恢复的删除用红色确认,
+               不再要求输入用户名 —— 处置方式是必填信息,留在弹窗里 -->
           <Button
             variant="destructive"
-            :disabled="!deleteConfirmed || deleteSubmitting"
+            :disabled="deleteSubmitting"
             data-testid="delete-submit"
             @click="submitDelete"
           >{{ deleteSubmitting ? '删除中…' : '确认删除' }}</Button>
@@ -663,16 +660,11 @@ async function submitEdit() {
   }
 }
 
-// ── delete user(输入用户名硬确认)─────────────────────────
+// ── delete user(红色确认;2026-12-09 起不再要求输入用户名)──────────
 const deleteOpen = ref(false)
 const deleteSubmitting = ref(false)
 const deleteTarget = ref<UserOut | null>(null)
-const deleteConfirmInput = ref('')
-
-const deleteConfirmed = computed(() =>
-  Boolean(deleteTarget.value && deleteConfirmInput.value === deleteTarget.value.username),
-)
-/** P2-2 处置三选一(默认转公共库);transfer 需受让人;purge 二次确认在文案。 */
+/** P2-2 处置三选一(默认转公共库);transfer 需受让人。 */
 const disposal = ref<'publicize' | 'transfer' | 'purge'>('publicize')
 const transferTo = ref('')
 
@@ -682,14 +674,13 @@ const transferCandidates = computed(() =>
 
 function openDelete(row: UserOut) {
   deleteTarget.value = row
-  deleteConfirmInput.value = ''
   disposal.value = 'publicize'
   transferTo.value = ''
   deleteOpen.value = true
 }
 
 async function submitDelete() {
-  if (!deleteTarget.value || !deleteConfirmed.value) return
+  if (!deleteTarget.value) return
   if (disposal.value === 'transfer' && !transferTo.value) {
     toast.error('请选择受让成员')
     return

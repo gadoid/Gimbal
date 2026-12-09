@@ -270,8 +270,9 @@ async function onDuplicate(s: SchemeV2) {
 async function onDelete(s: SchemeV2) {
   if (!canEdit.value) return   // 只读态兜底
   if (!(await confirmDiscardForOps())) return
+  // 不可恢复的删除 → 红色确认(确认强度两档,梳理稿修改 7)
   const ok = await confirmAction(`删除方案「${s.name}」?此操作不可恢复。`, '删除方案',
-    { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+    { type: 'warning', danger: true, confirmButtonText: '删除', cancelButtonText: '取消' })
   if (!ok) return
   try {
     await deleteRunScheme(scenarioId, s.schemeId)

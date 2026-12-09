@@ -332,7 +332,7 @@ describe('UsersAdmin — 行操作(DropdownMenu 经 Portal 渲染)', () => {
     w.unmount()
   })
 
-  it('删除:P2-2 处置三选一在场,默认 publicize;确认后 remove(id, 处置体)', async () => {
+  it('删除:P2-2 处置三选一在场,默认 publicize;不再要求输入用户名,确认后 remove(id, 处置体)', async () => {
     loginAs(1)
     const w = await mountPage()
     await openMenu(w, 2)
@@ -340,11 +340,12 @@ describe('UsersAdmin — 行操作(DropdownMenu 经 Portal 渲染)', () => {
     // P2-2:三选一在场(radix 异步挂载,等待出现再断言)
     await vi.waitFor(() =>
       expect(q('[data-testid="disposal-group"]').exists()).toBe(true))
-    // 未输入确认词时不可提交
-    expect((q('[data-testid="delete-submit"]').element as HTMLButtonElement).disabled).toBe(true)
-    await q('[data-testid="delete-confirm"]').setValue('alice')
+    // 确认强度两档(梳理稿修改 7,2026-12-09 拍板):没有「输入用户名」这道门槛,
+    // 「确认删除」是红色确认、弹窗一开就能点
+    expect(document.body.querySelector('[data-testid="delete-confirm"]')).toBeNull()
     await vi.waitFor(() =>
       expect((q('[data-testid="delete-submit"]').element as HTMLButtonElement).disabled).toBe(false))
+    expect(q('[data-testid="delete-submit"]').classes()).toContain('bg-destructive')
     await q('[data-testid="delete-submit"]').trigger('click')
     await vi.waitFor(() =>
       expect(usersApi.remove).toHaveBeenCalledWith(2, { disposal: 'publicize' }))

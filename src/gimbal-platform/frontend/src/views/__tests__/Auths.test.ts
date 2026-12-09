@@ -272,15 +272,17 @@ describe('Auths — 创建 / 编辑 / 删除', () => {
     w.unmount()
   })
 
-  it('删除:输入 username 前 disabled,输入后 remove(id)', async () => {
+  it('删除:不再要求输入账户名(确认强度两档)—— 弹窗一开「确认删除」即可点,点了 remove(id)', async () => {
     const w = mountPage()
     await flushPromises()
     await openRowMenu(w)
     await clickMenuItem('auth-del')
 
+    // 没有「输入 username」那道门槛;按钮是红色确认
+    expect(document.body.querySelector('[data-testid="del-confirm"]')).toBeNull()
     const submit = q('[data-testid="del-submit"]')
-    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
-    await q('[data-testid="del-confirm"]').setValue('u')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(false)
+    expect(submit.classes()).toContain('bg-destructive')
     await submit.trigger('click')
     await vi.waitFor(() => expect(api.remove).toHaveBeenCalledWith(1))
     w.unmount()
@@ -318,7 +320,7 @@ describe('Auths — 被引用列与反查侧板(重构 §1)', () => {
 
     await openRowMenu(w)
     await clickMenuItem('auth-del')
-    await q('[data-testid="del-confirm"]').setValue('u')
+    // 不要求输入账户名:开弹窗即可确认;拦截由后端 409 兜底
     await q('[data-testid="del-submit"]').trigger('click')
     await flushPromises()
 
