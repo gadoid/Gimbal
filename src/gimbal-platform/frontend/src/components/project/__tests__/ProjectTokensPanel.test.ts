@@ -367,6 +367,169 @@ describe('Q2 项目令牌 · 回调设置与签名密钥轮换', () => {
   })
 })
 
+// ── 吊销(梳理稿「修改 8」):确认弹窗列出受影响的集成任务,做法照个人令牌 ──────
+describe('Q2 项目令牌 · 吊销列出受影响的集成任务', () => {
+  const task = (id: number, name: string, projectId: number | null = 3) => ({
+    id, name, cronText: '每 5 分钟', triggerCron: '*/5 * * * *', projectId,
+    satisfied: true, missing: [], hint: '',
+  })
+  const detailOf = (tasks: ReturnType<typeof task>[]) =>
+    ({ ...TOKEN, scope: { aliases: [], auths: [] }, recentCalls: [], tasks }) as never
+  const taskNames = () =>
+    [...document.body.querySelectorAll('[data-testid="prj-tok-revoke-task"]')]
+      .map((e) => e.querySelector('span')!.textContent!.trim())
+
+  async function mountTokens(items: unknown[] = [TOKEN]) {
+    vi.spyOn(tokApi, 'listProjectTokens').mockResolvedValue({
+      items, quota: { used: items.length, limit: 5 },
+    } as never)
+    const w = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true },
+      attachTo: document.body,
+      global: {
+        stubs: {
+          // 受影响任务上的「打开」是 RouterLink:这里没有路由器,桩成 a 并透出目标
+          RouterLink: { props: ['to'], template: '<a :data-to="to"><slot /></a>' },
+          TokenSecretDialog: true,
+        },
+      },
+    })
+    await flushPromises()
+    return w
+  }
+
+  /** 从行上的 ⋯ 点「吊销」(菜单经 Portal 渲染进 body) */
+  async function askRevoke(w: ReturnType<typeof mount>, id = 11) {
+    await w.find(`[data-testid="prj-tok-more-${id}"]`).trigger('click')
+    await flushPromises()
+    await q(`[data-testid="prj-tok-revoke-${id}"]`).trigger('click')
+    await flushPromises()
+  }
+
+  it('吊销前列出经这张令牌注册的任务:名称、条数与「打开」的项目路径;确认后才吊销并重拉', async () => {
+    vi.spyOn(tokApi, 'getProjectToken')
+      .mockResolvedValue(detailOf([task(42, '每日冒烟'), task(43, '夜间对账', null)]))
+    const revoke = vi.spyOn(tokApi, 'revokeProjectToken')
+      .mockResolvedValue({ id: 11, revoked: true, pendingTasks: [] })
+    const w = await mountTokens()
+    await askRevoke(w)
+    expect(tokApi.getProjectToken).toHaveBeenCalledWith(3, 11)
+    expect(q('[data-testid="prj-tok-revoke-summary"]').text()).toContain('经这张令牌注册的 2 个任务将暂停')
+    expect(taskNames()).toEqual(['每日冒烟', '夜间对账'])
+    // 任务带所属项目走项目路径;不带的走全局路径
+    expect([...document.body.querySelectorAll('[data-testid="prj-tok-revoke-open"]')]
+      .map((e) => e.getAttribute('data-to')))
+      .toEqual(['/projects/3/integrations/42', '/integrations/43'])
+    expect(revoke).not.toHaveBeenCalled()
+
+    await q('[data-testid="prj-tok-revoke-confirm"]').trigger('click')
+    await flushPromises()
+    expect(revoke).toHaveBeenCalledWith(3, 11)
+    expect(tokApi.listProjectTokens).toHaveBeenCalledTimes(2)
+    expect(document.body.querySelector('[data-testid="prj-tok-revoke-dialog"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('没有注册任务:明说「没有」,照样能吊销;点取消则什么都不做', async () => {
+    vi.spyOn(tokApi, 'getProjectToken').mockResolvedValue(detailOf([]))
+    const revoke = vi.spyOn(tokApi, 'revokeProjectToken')
+      .mockResolvedValue({ id: 11, revoked: true, pendingTasks: [] })
+    let w = await mountTokens()
+    await askRevoke(w)
+    expect(q('[data-testid="prj-tok-revoke-dialog"]').text()).toContain('没有经这张令牌注册的任务')
+    expect(document.body.querySelector('[data-testid="prj-tok-revoke-summary"]')).toBeNull()
+    await q('[data-testid="prj-tok-revoke-cancel"]').trigger('click')
+    await flushPromises()
+    expect(revoke).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="prj-tok-revoke-dialog"]')).toBeNull()
+    w.unmount()
+
+    w = await mountTokens()
+    await askRevoke(w)
+    await q('[data-testid="prj-tok-revoke-confirm"]').trigger('click')
+    await flushPromises()
+    expect(revoke).toHaveBeenCalledWith(3, 11)
+    w.unmount()
+  })
+
+  it('任务清单读取失败:错误行 + 重试(不当「没有」),不拦吊销入口', async () => {
+    const detail = vi.spyOn(tokApi, 'getProjectToken')
+      .mockRejectedValueOnce(new Error('读取失败'))
+      .mockResolvedValue(detailOf([task(42, '每日冒烟')]))
+    const revoke = vi.spyOn(tokApi, 'revokeProjectToken')
+      .mockResolvedValue({ id: 11, revoked: true, pendingTasks: [] })
+    const w = await mountTokens()
+    await askRevoke(w)
+    expect(q('[data-testid="prj-tok-revoke-err"]').text()).toContain('读取失败')
+    // 失败不是「没有」:不说没有任务,明说可能没列全
+    expect(q('[data-testid="prj-tok-revoke-dialog"]').text()).not.toContain('没有经这张令牌注册的任务')
+    expect(q('[data-testid="prj-tok-revoke-dialog"]').text()).toContain('可能没有列全')
+    expect(q('[data-testid="prj-tok-revoke-confirm"]').attributes('disabled')).toBeUndefined()
+    expect(revoke).not.toHaveBeenCalled()
+
+    await q('[data-testid="prj-tok-revoke-retry"]').trigger('click')
+    await flushPromises()
+    expect(detail).toHaveBeenCalledTimes(2)
+    expect(taskNames()).toEqual(['每日冒烟'])
+    expect(document.body.querySelector('[data-testid="prj-tok-revoke-err"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('任务清单读取在途:「吊销」先不可点(先看到后果),读到之后放开', async () => {
+    let release!: (v: unknown) => void
+    vi.spyOn(tokApi, 'getProjectToken').mockImplementation(
+      () => new Promise((resolve) => { release = resolve }) as never)
+    const w = await mountTokens()
+    await askRevoke(w)
+    expect(q('[data-testid="prj-tok-revoke-dialog"]').text()).toContain('正在读取')
+    expect(q('[data-testid="prj-tok-revoke-confirm"]').attributes('disabled')).toBeDefined()
+
+    release(detailOf([task(42, '每日冒烟')]))
+    await flushPromises()
+    expect(q('[data-testid="prj-tok-revoke-confirm"]').attributes('disabled')).toBeUndefined()
+    expect(taskNames()).toEqual(['每日冒烟'])
+    w.unmount()
+  })
+
+  it('「改为重新生成」:关掉吊销弹窗,改走重新生成的确认;吊销端点不动', async () => {
+    const regen = vi.spyOn(tokApi, 'regenerateProjectToken')
+      .mockResolvedValue({ id: 11, token: 'gtk_new', callbackSecret: null })
+    const revoke = vi.spyOn(tokApi, 'revokeProjectToken')
+      .mockResolvedValue({ id: 11, revoked: true, pendingTasks: [] })
+    vi.spyOn(tokApi, 'getProjectToken').mockResolvedValue(detailOf([task(42, '每日冒烟')]))
+    vi.spyOn(confirmUtil, 'confirmAction').mockResolvedValue(true)
+    const w = await mountTokens()
+    await askRevoke(w)
+    await q('[data-testid="prj-tok-revoke-to-regen"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="prj-tok-revoke-dialog"]')).toBeNull()
+    expect(confirmUtil.confirmAction).toHaveBeenCalledTimes(1)
+    expect(regen).toHaveBeenCalledWith(3, 11)
+    expect(revoke).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('关了甲的弹窗又开乙的:甲晚到的任务清单不顶掉乙的', async () => {
+    let releaseA!: (v: unknown) => void
+    vi.spyOn(tokApi, 'getProjectToken').mockImplementation(((_pid: number, id: number) =>
+      id === 11
+        ? new Promise((resolve) => { releaseA = resolve })
+        : Promise.resolve(detailOf([task(90, '乙的任务')]))) as never)
+    const w = await mountTokens([TOKEN, { ...TOKEN, id: 12, name: 'ops' }])
+    await askRevoke(w, 11)                          // 甲的清单在途
+    await q('[data-testid="prj-tok-revoke-cancel"]').trigger('click')
+    await flushPromises()
+    await askRevoke(w, 12)
+    expect(taskNames()).toEqual(['乙的任务'])
+
+    releaseA(detailOf([task(80, '甲的任务')]))
+    await flushPromises()
+    expect(taskNames()).toEqual(['乙的任务'])
+    expect(q('[data-testid="prj-tok-revoke-dialog"]').text()).toContain('吊销「ops」')
+    w.unmount()
+  })
+})
+
 describe('Q1 成员角色:项目用户(DP-05 文案 = 只读成员)', () => {
   it('角色下拉含只读成员,改角色下发 user', async () => {
     vi.spyOn(handoffApi, 'getRoster').mockResolvedValue([] as never)

@@ -62,6 +62,12 @@ async function clickInlineTest(w: ReturnType<typeof mount>, id = 1) {
   await flushPromises()
 }
 
+/** 编辑也是行内一键(auth-edit-inline-{id}),不再进菜单(梳理稿删除 3)。 */
+async function clickInlineEdit(w: ReturnType<typeof mount>, id = 1) {
+  await w.find(`[data-testid="auth-edit-inline-${id}"]`).trigger('click')
+  await flushPromises()
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.restoreAllMocks()
@@ -194,8 +200,7 @@ describe('Auths — 创建 / 编辑 / 删除', () => {
   it('编辑:实体键预填且锁定;password 留空 → patch 载荷不带 password/username', async () => {
     const w = mountPage()
     await flushPromises()
-    await openRowMenu(w)
-    await clickMenuItem('auth-edit')
+    await clickInlineEdit(w)
 
     const sys = q('[data-testid="f-system"]').element as HTMLInputElement
     const uname = q('[data-testid="f-username"]').element as HTMLInputElement
@@ -213,6 +218,16 @@ describe('Auths — 创建 / 编辑 / 删除', () => {
     expect('password' in payload).toBe(false)
     expect('username' in payload).toBe(false)
     expect('system' in payload).toBe(false)
+    w.unmount()
+  })
+
+  it('⋯ 里不再有「编辑」:行内已有编辑按钮,菜单只剩 设为默认 / 删除(梳理稿删除 3)', async () => {
+    const w = mountPage()
+    await flushPromises()
+    expect(w.find('[data-testid="auth-edit-inline-1"]').exists()).toBe(true)
+    await openRowMenu(w)
+    expect(document.body.querySelector('[data-testid="auth-edit"]')).toBeNull()
+    expect(q('[data-testid="auth-del"]').exists()).toBe(true)
     w.unmount()
   })
 
@@ -514,8 +529,7 @@ describe('Auths — 表单渐进披露', () => {
   it('编辑:高级项有非缺省值(expires 3600≠7200)自动展开', async () => {
     const w = mountPage()
     await flushPromises()
-    await openRowMenu(w)
-    await clickMenuItem('auth-edit')
+    await clickInlineEdit(w)
     expect((q('[data-testid="f-advanced-body"]').element as HTMLElement).style.display)
       .toBe('')
     w.unmount()

@@ -7,7 +7,7 @@
      归属明细,到期 ≤14 天亮临期);接任待办升为行内 banner;管理操作
      收敛为「续期」+ ⋯ 菜单(编辑范围 / 回调设置 / 轮换签名密钥 / 换绑 /
      重新生成 / 吊销,都读行上的能力位);三个自绘 modal → ui/Dialog;
-     重新生成/吊销走 confirmAction(原生 confirm 退役)。 -->
+     重新生成走 confirmAction,吊销走列出受影响任务的确认弹窗(原生 confirm 退役)。 -->
 <template>
   <div class="ptp list-frame__fill" data-testid="project-tokens">
     <div class="head">
@@ -201,6 +201,55 @@
       </DialogContent>
     </Dialog>
 
+    <!-- 吊销确认(梳理稿修改 8;与个人令牌同一套):先列出经这张令牌注册的集成任务
+         —— 它们会随之暂停,要逐个「解绑令牌」后由管理者接管;只想换明文的改走
+         「重新生成」。任务清单读令牌详情,读取失败显性成错误行 + 重试,不当「没有」 -->
+    <Dialog :open="revoking !== null" @update:open="(v) => !v && (revoking = null)">
+      <DialogContent class="max-w-[32rem]">
+        <div data-testid="prj-tok-revoke-dialog">
+          <DialogHeader>
+            <DialogTitle>吊销「{{ revoking?.name }}」?</DialogTitle>
+          </DialogHeader>
+          <p class="hint">吊销是终态:令牌永久不可用,不能续期或重新生成,只保留查看。</p>
+
+          <p class="hint">
+            只是想换一个明文?用「重新生成」:令牌 id 不变,旧明文立即作废,经它注册的定时任务不受影响。
+            <button type="button" class="link-btn" data-testid="prj-tok-revoke-to-regen" @click="revokeToRegen">改为重新生成</button>
+          </p>
+
+          <div class="revoke-box">
+            <p v-if="revokeLoading" class="hint">正在读取经这张令牌注册的任务…</p>
+            <template v-else-if="revokeLoadErr">
+              <p class="err" data-testid="prj-tok-revoke-err">{{ revokeLoadErr }}</p>
+              <p class="hint">受影响的任务可能没有列全,可以重试,或直接吊销。</p>
+              <button type="button" class="link-btn" data-testid="prj-tok-revoke-retry" @click="loadRevokeTasks">重试</button>
+            </template>
+            <template v-else-if="revokeTasks.length">
+              <p class="revoke-warn" data-testid="prj-tok-revoke-summary">
+                经这张令牌注册的 {{ revokeTasks.length }} 个任务将暂停,需要在集成任务详情「解绑令牌」后由你接管:
+              </p>
+              <ul class="revoke-list">
+                <li v-for="tk in revokeTasks" :key="tk.id" class="revoke-task" data-testid="prj-tok-revoke-task">
+                  <span>{{ tk.name }}</span>
+                  <RouterLink :to="revokeTaskPath(tk)" class="link-btn" data-testid="prj-tok-revoke-open">打开</RouterLink>
+                </li>
+              </ul>
+              <p class="hint">解绑后任务改由你的账号管理,不再向这张令牌的回调地址推送事件。</p>
+            </template>
+            <p v-else class="hint">没有经这张令牌注册的任务。</p>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" data-testid="prj-tok-revoke-cancel" @click="revoking = null">取消</Button>
+            <Button
+              variant="destructive" data-testid="prj-tok-revoke-confirm"
+              :disabled="revokingBusy || revokeLoading" @click="doRevoke"
+            >吊销</Button>
+          </DialogFooter>
+        </div>
+      </DialogContent>
+    </Dialog>
+
     <TokenSecretDialog
       :open="!!secret"
       :title="secret?.title ?? ''"
@@ -220,6 +269,7 @@
  * (_require_manage)。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   acceptProjectTokenHolder, createProjectToken, declineProjectTokenHolder,
   getProjectScopeCandidates, getProjectToken, listProjectTokens, putProjectTokenScope,
@@ -273,7 +323,7 @@ function onMenu(key: TokenMenuItem['key'], t: ProjectTokenItem): void {
   else if (key === 'regenerate') void regenerate(t)
   else if (key === 'setCallback') void openCallback(t)
   else if (key === 'rotateSecret') void rotateSecret(t)
-  else void revoke(t)
+  else void askRevoke(t)
 }
 /** 令牌列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
 const { page, pageSize, paged } = useClientPager(() => rows.value, 20, 'prj-tokens')
@@ -494,20 +544,72 @@ async function regenerate(t: ProjectTokenItem): Promise<void> {
   }
 }
 
-async function revoke(t: ProjectTokenItem): Promise<void> {
-  const ok = await confirmAction(
-    `吊销「${t.name}」?吊销是终态,经它注册的任务将暂停。`,
-    '吊销令牌',
-    { danger: true, confirmButtonText: '吊销' },
-  )
-  if (!ok) return
+// ── 吊销(梳理稿修改 8;个人令牌同款):先列出经这张令牌注册的集成任务 ——
+//    它们会随之暂停,要逐个「解绑令牌」后由管理者接管。任务清单取自令牌详情
+//    (与个人令牌同一个核心)。读取失败显性成错误行 + 重试,不当「没有」,也不
+//    拦吊销入口;读取在途时「吊销」先不可点(让人先看到后果) ──────────────
+const revoking = ref<ProjectTokenItem | null>(null)
+const revokeTasks = ref<{ id: number; name: string; projectId?: number | null }[]>([])
+const revokeLoading = ref(false)
+const revokeLoadErr = ref('')
+const revokingBusy = ref(false)
+/** 任务清单请求的序号:读了 A 的过程中切到 B,A 晚到的响应作废 */
+let revokeSeq = 0
+
+async function loadRevokeTasks(): Promise<void> {
+  const t = revoking.value
+  if (!t) return
+  const mine = ++revokeSeq
+  revokeLoading.value = true
+  revokeLoadErr.value = ''
+  try {
+    const d = await getProjectToken(props.projectId, t.id)
+    if (revokeSeq !== mine) return           // 期间换了令牌:这一次作废
+    revokeTasks.value = d.tasks.map((x) => ({ id: x.id, name: x.name, projectId: x.projectId }))
+  } catch (e) {
+    if (revokeSeq !== mine) return
+    revokeTasks.value = []
+    revokeLoadErr.value = String((e as Error).message ?? e) || '读取失败'
+  } finally {
+    if (revokeSeq === mine) revokeLoading.value = false
+  }
+}
+
+async function askRevoke(t: ProjectTokenItem): Promise<void> {
+  revoking.value = t
+  revokeTasks.value = []
+  revokeLoadErr.value = ''
+  await loadRevokeTasks()
+}
+
+/** 受影响任务的详情路径:任务带所属项目就走项目路径(与集成任务列表同一条) */
+function revokeTaskPath(tk: { id: number; projectId?: number | null }): string {
+  return tk.projectId != null
+    ? `/projects/${tk.projectId}/integrations/${tk.id}`
+    : `/integrations/${tk.id}`
+}
+
+async function doRevoke(): Promise<void> {
+  const t = revoking.value
+  if (!t || revokingBusy.value) return
+  revokingBusy.value = true
   try {
     await revokeProjectToken(props.projectId, t.id)
     toast.success('项目令牌已吊销')
+    revoking.value = null
     await load()
   } catch (e) {
     showError('吊销', e)
+  } finally {
+    revokingBusy.value = false
   }
+}
+
+/** 只是想换一个明文:关掉吊销确认,改走「重新生成」(它自带确认) */
+function revokeToRegen(): void {
+  const t = revoking.value
+  revoking.value = null
+  if (t) void regenerate(t)
 }
 
 async function openHolder(t: ProjectTokenItem): Promise<void> {
@@ -665,4 +767,20 @@ watch(() => props.projectId, () => void load())
 .ck { display: flex; align-items: center; gap: 0.25rem; font-size: 0.78125rem; color: var(--sl-ink); cursor: pointer; }
 .ck input { accent-color: var(--sl-accent); }
 .err { color: var(--sl-bad); font-size: 0.78125rem; margin: 0; }
+.revoke-box {
+  display: flex; flex-direction: column; gap: 0.5rem;
+  padding: 0.625rem 0.75rem; border: 1px solid var(--sl-line); border-radius: 0.5rem;
+}
+.revoke-warn { margin: 0; font-size: 0.78125rem; font-weight: 600; color: var(--sl-warn); }
+.revoke-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.375rem; }
+.revoke-task {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.375rem 0.625rem; border: 1px solid var(--sl-line); border-radius: 0.375rem;
+  font-size: 0.78125rem; color: var(--sl-ink); background: var(--c-surface);
+}
+.link-btn {
+  padding: 0; border: none; background: none; font: inherit; font-size: 0.75rem;
+  color: var(--sl-accent); cursor: pointer; text-decoration: none;
+}
+.link-btn:hover { text-decoration: underline; }
 </style>

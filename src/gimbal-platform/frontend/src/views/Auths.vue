@@ -231,7 +231,8 @@
                 </td>
                 <td>
                   <div class="cell-acts">
-                    <!-- 高频操作升为一键:测试连通不进菜单(结果回写行内状态) -->
+                    <!-- 高频操作升为一键:测试连通、编辑都在行内,不进菜单(梳理稿删除 3:
+                         ⋯ 里的「编辑」与行内按钮重复,去掉) -->
                     <button
                       type="button" class="svc-link"
                       :data-testid="`auth-test-inline-${u.row.id}`"
@@ -254,7 +255,6 @@
                           class="sl-menu-item" data-testid="auth-set-default"
                           @click="makeDefault(u.row)"
                         >设为默认</DropdownMenuItem>
-                        <DropdownMenuItem class="sl-menu-item" data-testid="auth-edit" @click="openEdit(u.row)">编辑</DropdownMenuItem>
                         <DropdownMenuItem
                           class="sl-menu-item danger"
                           data-testid="auth-del"
