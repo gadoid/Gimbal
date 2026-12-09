@@ -121,6 +121,22 @@ describe('项目令牌', () => {
     ])
   })
 
+  it('回调设置与轮换签名密钥各读各的位,排在编辑范围之后、换绑之前(此前两个位没有入口)', () => {
+    expect(tokenRowActions({
+      rescope: true, setCallback: true, rotateSecret: true, rebind: true,
+    }).menu).toEqual([
+      { key: 'rescope', label: '编辑范围' },
+      { key: 'setCallback', label: '回调设置…' },
+      { key: 'rotateSecret', label: '轮换签名密钥' },
+      { key: 'rebind', label: '换绑负责人' },
+    ])
+    // 只开其中一个:另一个不出现(不按「有回调就给轮换」自推)
+    expect(tokenRowActions({ setCallback: true }).menu).toEqual(
+      [{ key: 'setCallback', label: '回调设置…' }])
+    expect(tokenRowActions({ rotateSecret: true }).menu).toEqual(
+      [{ key: 'rotateSecret', label: '轮换签名密钥' }])
+  })
+
   it('接任待办的两个动作各读各的位:被降级的接任人确认不了、仍可拒绝', () => {
     expect(tokenRowActions({ accept: false, decline: true })).toMatchObject(
       { accept: false, decline: true })

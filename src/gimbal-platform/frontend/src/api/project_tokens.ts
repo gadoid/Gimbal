@@ -29,7 +29,9 @@ export interface ProjectTokenHolder {
 }
 
 /** 项目令牌的位名(与后端登记逐一对应,授权体系切片 2b ②;适配在
- *  utils/rowCaps.ts)。setCallback / rotateSecret 这一面没有入口,照登记列出。 */
+ *  utils/rowCaps.ts)。setCallback / rotateSecret 的入口在行上的 ⋯ 菜单
+ *  (与个人令牌同一套做法:设置回调时若还没有签名密钥会自动生成,密钥明文
+ *  只在响应里出现一次)。 */
 export const PROJECT_TOKEN_BITS = [
   'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret',
   'rebind', 'revoke', 'accept', 'decline',
@@ -106,6 +108,22 @@ export function putProjectTokenScope(
 export function revokeProjectToken(pid: number, id: number) {
   return http.delete<{ id: number; revoked: boolean; pendingTasks: { id: number; name: string }[] }>(
     `${base(pid)}/${id}`).then((r) => r.data)
+}
+
+/** 改回调地址(与个人令牌同一核心):设置地址时若还没有签名密钥则自动生成,
+ *  明文一次性随响应返回(`callbackSecret`);传 null = 清空地址、保留密钥。
+ *  回调主机不在白名单内 422;已吊销令牌 409。 */
+export function putProjectTokenCallback(
+  pid: number, id: number, url: string | null,
+): Promise<{ id: number; callbackUrl: string | null; callbackSecret?: string | null }> {
+  return http.put(`${base(pid)}/${id}/callback`, { url }).then((r) => r.data)
+}
+
+/** 轮换签名密钥:新明文一次性返回;在途投递行按新密钥签发。 */
+export function rotateProjectTokenSecret(
+  pid: number, id: number,
+): Promise<{ id: number; callbackSecret: string }> {
+  return http.post(`${base(pid)}/${id}/callback-secret/rotate`).then((r) => r.data)
 }
 
 export interface HolderOut {

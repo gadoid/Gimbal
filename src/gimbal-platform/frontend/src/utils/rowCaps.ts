@@ -25,7 +25,7 @@ function yes<C, K extends keyof C>(c: Partial<C> | null | undefined, key: K): bo
 // ── 项目令牌 ──────────────────────────────────────────────────────────
 
 export interface TokenMenuItem {
-  key: 'rescope' | 'rebind' | 'regenerate' | 'revoke'
+  key: 'rescope' | 'setCallback' | 'rotateSecret' | 'rebind' | 'regenerate' | 'revoke'
   label: string
   /** 危险区红字 */
   danger?: boolean
@@ -51,6 +51,8 @@ export function tokenRowActions(
     renew: yes(c, 'renew'),
     menu: compact([
       yes(c, 'rescope') && { key: 'rescope', label: '编辑范围' },
+      yes(c, 'setCallback') && { key: 'setCallback', label: '回调设置…' },
+      yes(c, 'rotateSecret') && { key: 'rotateSecret', label: '轮换签名密钥' },
       yes(c, 'rebind') && { key: 'rebind', label: '换绑负责人' },
       yes(c, 'regenerate') && { key: 'regenerate', label: '重新生成' },
       yes(c, 'revoke') && { key: 'revoke', label: '吊销', danger: true },

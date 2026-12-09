@@ -5,8 +5,9 @@
      不是平台的);待确认的新负责人在本页确认 / 拒绝接任(深链
      ?tab=tokens)。重塑:行卡信息分层(主行身份/状态,次行
      归属明细,到期 ≤14 天亮临期);接任待办升为行内 banner;管理操作
-     收敛为「续期」+ ⋯ 菜单;三个自绘 modal → ui/Dialog;重新生成/吊销
-     走 confirmAction(原生 confirm 退役)。 -->
+     收敛为「续期」+ ⋯ 菜单(编辑范围 / 回调设置 / 轮换签名密钥 / 换绑 /
+     重新生成 / 吊销,都读行上的能力位);三个自绘 modal → ui/Dialog;
+     重新生成/吊销走 confirmAction(原生 confirm 退役)。 -->
 <template>
   <div class="ptp list-frame__fill" data-testid="project-tokens">
     <div class="head">
@@ -59,6 +60,8 @@
           <span>范围 {{ t.scopeCounts.aliases }} 别名 / {{ t.scopeCounts.auths }} 项目凭证</span>
           <span class="dot">·</span>
           <span>注册任务 {{ t.taskCounts.total }}</span>
+          <span class="dot">·</span>
+          <span :title="t.callbackUrl ?? ''">回调 {{ t.callbackUrl ? '已设置' : '未设置' }}</span>
           <span class="dot">·</span>
           <span :class="{ 'warn-text': expiringSoon(t) }">到期 {{ fmt(t.expiresAt) }}</span>
           <span class="dot">·</span>
@@ -169,10 +172,39 @@
       </DialogContent>
     </Dialog>
 
+    <!-- 回调设置(与个人令牌同一套):设置地址时若还没有签名密钥会自动生成,
+         明文一次性展示;清除地址保留密钥 -->
+    <Dialog :open="callbackOf !== null" @update:open="(v) => !v && (callbackOf = null)">
+      <DialogContent class="max-w-[25rem]">
+        <div data-testid="prj-tok-callback-dialog">
+          <DialogHeader>
+            <DialogTitle>回调地址 · {{ callbackOf?.name }}</DialogTitle>
+          </DialogHeader>
+          <p class="hint">
+            外部系统投递结果时回调这个地址(须在回调主机白名单内)。不设地址时令牌仍可轮询使用;
+            清除地址会停用回调,签名密钥保留,再次设置地址可直接复用。
+          </p>
+          <input v-model="callbackUrl" class="field-input" :placeholder="PH_URL" data-testid="prj-tok-callback-url" />
+          <p v-if="callbackError" class="err" data-testid="prj-tok-callback-err">{{ callbackError }}</p>
+          <DialogFooter>
+            <Button
+              v-if="callbackOf?.callbackUrl"
+              type="button" variant="outline" data-testid="prj-tok-callback-clear"
+              :disabled="saving" @click="clearCallback"
+            >清除回调</Button>
+            <Button type="button" variant="outline" @click="callbackOf = null">取消</Button>
+            <Button data-testid="prj-tok-callback-save" :disabled="saving || !callbackUrl.trim()" @click="saveCallback">
+              {{ saving ? '保存中…' : '保存' }}
+            </Button>
+          </DialogFooter>
+        </div>
+      </DialogContent>
+    </Dialog>
+
     <TokenSecretDialog
       :open="!!secret"
       :title="secret?.title ?? ''"
-      subtitle="项目令牌:外部调用只能访问本项目,执行用项目凭证"
+      :subtitle="secret?.subtitle ?? SECRET_SUBTITLE"
       :token="secret?.token"
       :callback-secret="secret?.callbackSecret"
       @close="secret = null"
@@ -183,15 +215,16 @@
 <script setup lang="ts">
 /**
  * ProjectTokensPanel —— M2b Q2 项目令牌面板。
- * api/project_tokens:列表 / 候选 / 签发 / 续期 / 重新生成 / 范围 / 吊销 /
- * 换绑(本人立即,他人待确认)/ 接任确认。门由后端把(_require_manage)。
+ * api/project_tokens:列表 / 候选 / 签发 / 续期 / 重新生成 / 范围 / 回调 /
+ * 签名密钥轮换 / 吊销 / 换绑(本人立即,他人待确认)/ 接任确认。门由后端把
+ * (_require_manage)。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   acceptProjectTokenHolder, createProjectToken, declineProjectTokenHolder,
   getProjectScopeCandidates, getProjectToken, listProjectTokens, putProjectTokenScope,
-  rebindProjectTokenHolder, regenerateProjectToken, renewProjectToken,
-  revokeProjectToken,
+  putProjectTokenCallback, rebindProjectTokenHolder, regenerateProjectToken,
+  renewProjectToken, revokeProjectToken, rotateProjectTokenSecret,
   type ProjectScopeCandidates, type ProjectTokenItem,
 } from '@/api/project_tokens'
 import { listMembers, type ProjectMember } from '@/api/projects'
@@ -230,13 +263,16 @@ function acts(t: ProjectTokenItem) {
   return tokenRowActions(t.capabilities)
 }
 const MENU_TESTID: Record<TokenMenuItem['key'], string> = {
-  rescope: 'prj-tok-scope', rebind: 'prj-tok-holder',
+  rescope: 'prj-tok-scope', setCallback: 'prj-tok-callback', rotateSecret: 'prj-tok-rotate',
+  rebind: 'prj-tok-holder',
   regenerate: 'prj-tok-regen', revoke: 'prj-tok-revoke',
 }
 function onMenu(key: TokenMenuItem['key'], t: ProjectTokenItem): void {
   if (key === 'rescope') void openScope(t)
   else if (key === 'rebind') void openHolder(t)
   else if (key === 'regenerate') void regenerate(t)
+  else if (key === 'setCallback') void openCallback(t)
+  else if (key === 'rotateSecret') void rotateSecret(t)
   else void revoke(t)
 }
 /** 令牌列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
@@ -260,7 +296,81 @@ const saving = ref(false)
 const formError = ref('')
 const holderOf = ref<ProjectTokenItem | null>(null)
 const holderTarget = ref(0)
-const secret = ref<{ title: string; token?: string | null; callbackSecret?: string | null } | null>(null)
+const secret = ref<{
+  title: string
+  subtitle?: string
+  token?: string | null
+  callbackSecret?: string | null
+} | null>(null)
+/** 一次性展示的缺省说明(签发 / 重新生成);回调与轮换另给各自的说明 */
+const SECRET_SUBTITLE = '项目令牌:外部调用只能访问本项目,执行用项目凭证'
+
+// ── 回调设置与签名密钥轮换(与个人令牌同一套做法;明文只出现一次)────────
+const callbackOf = ref<ProjectTokenItem | null>(null)
+const callbackUrl = ref('')
+const callbackError = ref('')
+
+function openCallback(t: ProjectTokenItem): void {
+  callbackError.value = ''
+  callbackUrl.value = t.callbackUrl ?? ''
+  callbackOf.value = t
+}
+
+async function saveCallback(): Promise<void> {
+  const t = callbackOf.value
+  if (!t || !callbackUrl.value.trim()) return
+  saving.value = true
+  callbackError.value = ''
+  try {
+    const out = await putProjectTokenCallback(props.projectId, t.id, callbackUrl.value.trim())
+    if (out.callbackSecret) {
+      secret.value = {
+        title: `回调已设置 · ${t.name}`,
+        subtitle: '签名密钥只展示这一次,请立即交给接收方;丢失可「轮换签名密钥」重新生成',
+        token: null,
+        callbackSecret: out.callbackSecret,
+      }
+    } else {
+      toast.success('回调地址已更新')
+    }
+    callbackOf.value = null
+    await load()
+  } catch (e) {
+    callbackError.value = String((e as Error).message ?? e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function clearCallback(): Promise<void> {
+  const t = callbackOf.value
+  if (!t) return
+  saving.value = true
+  try {
+    await putProjectTokenCallback(props.projectId, t.id, null)
+    toast.success('回调已清除(签名密钥保留,再次设置地址可直接复用)')
+    callbackOf.value = null
+    await load()
+  } catch (e) {
+    callbackError.value = String((e as Error).message ?? e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function rotateSecret(t: ProjectTokenItem): Promise<void> {
+  try {
+    const out = await rotateProjectTokenSecret(props.projectId, t.id)
+    secret.value = {
+      title: `签名密钥已轮换 · ${t.name}`,
+      subtitle: '在途投递行按新密钥签发;请把新密钥交给接收方',
+      token: null,
+      callbackSecret: out.callbackSecret,
+    }
+  } catch (e) {
+    showError('轮换签名密钥', e)
+  }
+}
 
 function fmt(iso: string | null): string {
   return iso ? iso.slice(0, 16).replace('T', ' ') : '—'
