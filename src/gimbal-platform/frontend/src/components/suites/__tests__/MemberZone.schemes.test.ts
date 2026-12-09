@@ -164,3 +164,60 @@ describe('MemberZone — 晚到的失败不串别的成员(§3.89 问题二)', (
     w.unmount()
   })
 })
+
+/** ── 数据集晚到的请求归属(§3.90 问题三)───────────────────────────
+ *  方案返回后的 datasetOf 循环没有再核对序号:A 等数据集时切到 B
+ *  (B 已完整),A 的数据集晚到回来把 B 的数据行选项顶掉。 */
+describe('MemberZone — 数据集晚到不串别的成员(§3.90 问题三)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('A 的数据集晚到,B 已加载完的数据行选项不被替换', async () => {
+    const lateDs = deferredReject<{ datasetId: string; name: string; rowCount: number }>()
+    vi.mocked(composerApi.listRunSchemes).mockImplementation(((sid: string) => {
+      const scheme: Record<string, unknown> = {
+        schemeId: sid === 'sc-f6' ? 'sk-a' : 'sk-b',
+        name: sid === 'sc-f6' ? 'A方案' : 'B方案',
+        isDefault: true,
+        dataSetIds: [sid === 'sc-f6' ? 'ds-a' : 'ds-b'],
+        dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+        options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+        repairStatus: 'ready', revision: 1,
+      }
+      return Promise.resolve([scheme] as never)
+    }) as never)
+    vi.mocked(composerApi.getDataSet).mockImplementation(((id: string) => {
+      if (id === 'ds-a') return lateDs.promise
+      return Promise.resolve({ datasetId: 'ds-b', name: 'B数据集', rowCount: 2 } as never)
+    }) as never)
+
+    // 编排模式(chain)才出「数据行」选择,聚合模式不渲染该下拉
+    const detail = detailOf([
+      memberOf('sc-f6', '成员六'), memberOf('sc-f7', '成员七')])
+    detail.mode = 'chain'
+    const w = await mountZone(detail)
+
+    // 打开 A 的设置:方案已返回,数据集在途
+    await w.find('[data-testid="suite-member-row-sc-f6"] button.more').trigger('click')
+    await w.find('[data-testid="suite-member-row-sc-f6"] .mrow-menu button').trigger('click')
+    await flushPromises()
+
+    // 切到 B:方案 + 数据集都齐
+    await w.find('[data-testid="suite-member-row-sc-f7"] button.more').trigger('click')
+    await w.find('[data-testid="suite-member-row-sc-f7"] .mrow-menu button').trigger('click')
+    await flushPromises()
+    const rowSel = w.findAll('[data-testid="suite-unit-settings-sc-f7"] select')[1]
+    expect(rowSel.findAll('option').map((o) => o.text())).toEqual([
+      '裸基线(不带数据集行)', 'B数据集 · 第 0 行', 'B数据集 · 第 1 行',
+    ])
+
+    // A 的数据集晚到:B 的数据行选项不被替换
+    lateDs.resolve({ datasetId: 'ds-a', name: 'A数据集', rowCount: 1 })
+    await flushPromises()
+    expect(rowSel.findAll('option').map((o) => o.text())).toEqual([
+      '裸基线(不带数据集行)', 'B数据集 · 第 0 行', 'B数据集 · 第 1 行',
+    ])
+    w.unmount()
+  })
+})

@@ -317,6 +317,9 @@ async function loadSettings(sid: string, force: boolean): Promise<void> {
       return
     }
     schemeList.value = schemes
+    // chip 只依赖方案清单、按 sid 归位,不等慢数据集:方案回来了就先把
+    // 这一行的 chip 从「方案读取失败」换回来
+    schemeNames.value = new Map(schemeNames.value).set(sid, schemeNameFor(sid, schemes))
     const scheme = schemes.find((s) => s.schemeId === (unitOf(sid).schemeId
       ?? schemes.find((x) => x.isDefault)?.schemeId)) ?? schemes[0]
     const ids = [...new Set([...(scheme?.dataSetIds ?? []),
@@ -326,9 +329,10 @@ async function loadSettings(sid: string, force: boolean): Promise<void> {
       const ds = await datasetOf(id)
       if (ds) rows.push({ datasetId: ds.datasetId, name: ds.name, rowCount: ds.rowCount })
     }
+    // 数据集晚到:期间换过目标,这一次作废(§3.90 问题三 —— datasetOf
+    // 循环是 await,晚到的行不得顶掉当前成员的面板)
+    if (settingsSeq !== mine) return
     datasetRows.value = rows
-    // 重试成功顺带把这一行的 chip 从「方案读取失败」换回来
-    schemeNames.value = new Map(schemeNames.value).set(sid, schemeNameFor(sid, schemes))
   } finally {
     if (settingsSeq === mine) settingsLoading.value = false
   }

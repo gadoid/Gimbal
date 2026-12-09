@@ -634,3 +634,74 @@ describe('SuiteCompose — 晚到的失败不串当前单元', () => {
     w.unmount()
   })
 })
+
+/** ── 数据集晚到的请求归属(§3.90 问题三)───────────────────────────
+ *  方案返回后的 datasetOf 循环没有再核对序号:A 等数据集时切到 B
+ *  (B 已完整),A 的数据集晚到回来写进检查器的 datasetRows。 */
+describe('SuiteCompose — 数据集晚到不串当前单元', () => {
+  function deferred<T>(): {
+    promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void
+  } {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    localStorage.clear()
+    document.body.innerHTML = ''
+  })
+
+  it('A 的数据集晚到,B 的检查器 datasetRows 不被替换', async () => {
+    vi.mocked(suitesApi.createSuite).mockResolvedValue(draftSummary())
+    const lateDs = deferred<{ datasetId: string; name: string; rows: unknown[] }>()
+    vi.mocked(composerApi.listRunSchemes).mockImplementation(((sid: string) => {
+      if (sid === 'sc-ds-a') {
+        return Promise.resolve([{
+          schemeId: 'sk-a', name: 'A方案', isDefault: true, dataSetIds: ['ds-a'],
+          dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+          options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+          repairStatus: 'ready', revision: 1,
+        } as never])
+      }
+      return Promise.resolve([{
+        schemeId: 'sk-b', name: 'B方案', isDefault: true, dataSetIds: ['ds-b'],
+        dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+        options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+        repairStatus: 'ready', revision: 1,
+      } as never])
+    }) as never)
+    vi.mocked(composerApi.getDataSet).mockImplementation(((id: string) => {
+      if (id === 'ds-a') return lateDs.promise
+      return Promise.resolve({ datasetId: 'ds-b', name: 'B数据集', rows: [{}, {}] } as never)
+    }) as never)
+
+    const { w } = await mountCompose('/suites/new')
+    const vm = w.vm as unknown as {
+      addUnit(id: string, role: 'main'): Promise<void>
+    }
+    // 打开 A:方案已返回,数据集在途
+    await vm.addUnit('sc-ds-a', 'main')
+    await flushPromises()
+    // 切到 B:方案 + 数据集都齐
+    await vm.addUnit('sc-ds-b', 'main')
+    await flushPromises()
+
+    const rowsOf = () => (w.findComponent({ name: 'UnitSettings' })
+      .props('datasetRows') as { datasetId: string; name: string }[])
+    expect(rowsOf()).toEqual([
+      { datasetId: 'ds-b', name: 'B数据集', rowCount: 2 },
+    ])
+
+    // A 的数据集晚到:B 的检查器 datasetRows 不被替换
+    lateDs.resolve({ datasetId: 'ds-a', name: 'A数据集', rows: [{}] })
+    await flushPromises()
+    expect(rowsOf()).toEqual([
+      { datasetId: 'ds-b', name: 'B数据集', rowCount: 2 },
+    ])
+    w.unmount()
+  })
+})

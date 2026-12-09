@@ -902,6 +902,9 @@ async function loadSchemes(scenarioId: string, force = false): Promise<void> {
         if (d) rows.push({ datasetId: ds, name: d.name || ds, rowCount: d.rows.length })
       }
     }
+    // 数据集晚到:期间换过单元,这一次作废(§3.90 问题三 —— datasetOf
+    // 循环是 await,晚到的行不得顶掉当前单元的检查器)
+    if (schemesSeq !== mine) return
     datasetRows.value = rows
   } finally {
     if (schemesSeq === mine) schemesLoading.value = false
