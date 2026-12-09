@@ -578,3 +578,59 @@ describe('SuiteCompose — 检查器方案清单读不到', () => {
     w.unmount()
   })
 })
+
+/** ── 晚到响应的请求归属(§3.89 问题二)───────────────────────────────
+ *  修前 loadSchemes 不校验请求归属:A 的请求在途,切到 B 成功之后 A
+ *  晚到的失败把 B 的检查器标成「方案加载失败」。 */
+describe('SuiteCompose — 晚到的失败不串当前单元', () => {
+  function deferred<T>(): {
+    promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void
+  } {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    localStorage.clear()
+    document.body.innerHTML = ''
+  })
+
+  it('A 的重试在途,切到 B 成功后 A 才失败:B 的检查器不被标失败', async () => {
+    vi.mocked(suitesApi.createSuite).mockResolvedValue(draftSummary())
+    const lateA = deferred<composerApi.SchemeV2[]>()
+    let aArmed = false
+    vi.mocked(composerApi.listRunSchemes).mockImplementation(((sid: string) => {
+      if (sid !== 'sc-late-a') return Promise.resolve([] as never)
+      if (aArmed) return lateA.promise
+      return Promise.reject(new Error('boom'))     // A 从未读成功,没有缓存可退
+    }) as never)
+
+    const { w } = await mountCompose('/suites/new')
+    const vm = w.vm as unknown as {
+      addUnit(id: string, role: 'main'): Promise<void>
+    }
+    await vm.addUnit('sc-late-a', 'main')
+    await flushPromises()
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-late-a"]').exists())
+      .toBe(true)
+
+    // 重试在途,随后切到 B(立即成功)
+    aArmed = true
+    await w.find('[data-testid="suite-unit-scheme-retry-sc-late-a"]').trigger('click')
+    await vm.addUnit('sc-late-b', 'main')
+    await flushPromises()
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-late-b"]').exists())
+      .toBe(false)
+
+    // A 的晚到失败这时才回来:B 的检查器不被标失败
+    lateA.reject(new Error('late boom'))
+    await flushPromises()
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-late-b"]').exists())
+      .toBe(false)
+    w.unmount()
+  })
+})

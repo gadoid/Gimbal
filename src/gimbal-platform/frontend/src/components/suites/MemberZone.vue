@@ -299,14 +299,19 @@ const settingsFailed = ref(false)
 const schemeList = ref<SchemeV2[]>([])
 const datasetRows = ref<{ datasetId: string; name: string; rowCount: number }[]>([])
 const { schemesOf, datasetOf } = useSuiteSchemes()
+/** 单元设置请求的序号:结果、错误、loading 都只认最近一次 —— 重试在途
+ *  时切到别的成员,前一次晚到的失败 / 成功都不再写状态(§3.89 问题二)。 */
+let settingsSeq = 0
 
 async function loadSettings(sid: string, force: boolean): Promise<void> {
+  const mine = ++settingsSeq
   settingsLoading.value = true
   settingsFailed.value = false
   schemeList.value = []
   datasetRows.value = []
   try {
     const schemes = await schemesOf(sid, force)
+    if (settingsSeq !== mine) return           // 期间换过目标:这一次作废
     if (schemes === null) {                 // 读不到,不当「无方案」
       settingsFailed.value = true
       return
@@ -325,7 +330,7 @@ async function loadSettings(sid: string, force: boolean): Promise<void> {
     // 重试成功顺带把这一行的 chip 从「方案读取失败」换回来
     schemeNames.value = new Map(schemeNames.value).set(sid, schemeNameFor(sid, schemes))
   } finally {
-    settingsLoading.value = false
+    if (settingsSeq === mine) settingsLoading.value = false
   }
 }
 

@@ -877,14 +877,19 @@ const schemesLoading = ref(false)
 /** 方案清单读不到(≠ 没有方案,§3.88 同款③):面板错误说明 + 重试强刷 */
 const schemesFailed = ref(false)
 const { schemesOf, datasetOf } = useSuiteSchemes()
+/** 检查器方案请求的序号:结果、错误、loading 都只认最近一次 —— 前一个
+ *  单元晚到的失败 / 成功不再写当前单元的状态(§3.89 问题二)。 */
+let schemesSeq = 0
 
 async function loadSchemes(scenarioId: string, force = false): Promise<void> {
+  const mine = ++schemesSeq
   schemesLoading.value = true
   schemesFailed.value = false
   schemeList.value = []
   datasetRows.value = []
   try {
     const list = await schemesOf(scenarioId, force)
+    if (schemesSeq !== mine) return           // 期间换过单元:这一次作废
     if (list === null) {                  // 读不到,不当「无方案」
       schemesFailed.value = true
       return
@@ -899,7 +904,7 @@ async function loadSchemes(scenarioId: string, force = false): Promise<void> {
     }
     datasetRows.value = rows
   } finally {
-    schemesLoading.value = false
+    if (schemesSeq === mine) schemesLoading.value = false
   }
 }
 

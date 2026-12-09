@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import MemberZone from '@/components/suites/MemberZone.vue'
 import * as composerApi from '@/api/scenario-composer'
+import type { SchemeV2 } from '@/api/scenario-composer'
 import type { SuiteDetail, SuiteMemberItem } from '@/api/suites'
 
 vi.mock('@/api/scenario-composer', () => ({
@@ -101,6 +102,65 @@ describe('MemberZone — 方案清单读不到(§3.88 同款③)', () => {
 
     expect(w.find('[data-testid="suite-member-row-sc-f3"]').text())
       .toContain('默认方案')
+    w.unmount()
+  })
+})
+
+/** ── 晚到响应的请求归属(§3.89 问题二)─────────────────────────────
+ *  修前 loadSettings 不校验请求归属:在 A 上重试,随后打开 B 的设置,
+ *  A 晚到的失败把已成功的 B 标成「方案加载失败」。 */
+function deferredReject<T>(): {
+  promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void
+} {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+describe('MemberZone — 晚到的失败不串别的成员(§3.89 问题二)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('A 上重试在途,打开 B 的设置(缓存命中成功);A 晚到的失败不把 B 标失败', async () => {
+    const lateA = deferredReject<SchemeV2[]>()
+    let aRetryArmed = false
+    vi.mocked(composerApi.listRunSchemes).mockImplementation(((sid: string) => {
+      if (sid !== 'sc-f4') {
+        return Promise.resolve([schemeOf('sk-b', 'B方案')] as never)
+      }
+      if (aRetryArmed) return lateA.promise
+      return Promise.reject(new Error('boom'))     // A 从未读成功,没有缓存可退
+    }) as never)
+
+    const w = await mountZone(detailOf([
+      memberOf('sc-f4', '成员四'), memberOf('sc-f5', '成员五')]))
+
+    // 打开 A 的设置 → 失败态
+    await w.find('[data-testid="suite-member-row-sc-f4"] button.more').trigger('click')
+    await w.find('[data-testid="suite-member-row-sc-f4"] .mrow-menu button').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-f4"]').exists()).toBe(true)
+
+    // 重试在途(强刷,绕过缓存)
+    aRetryArmed = true
+    await w.find('[data-testid="suite-unit-scheme-retry-sc-f4"]').trigger('click')
+
+    // 打开 B 的设置:缓存命中,立即成功
+    await w.find('[data-testid="suite-member-row-sc-f5"] button.more').trigger('click')
+    await w.find('[data-testid="suite-member-row-sc-f5"] .mrow-menu button').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-f5"]').exists()).toBe(false)
+    expect(w.findAll('[data-testid="suite-unit-settings-sc-f5"] option').map((o) => o.text()))
+      .toEqual(['默认方案', 'B方案'])
+
+    // A 的晚到失败这时才回来:B 的面板不被标失败、选项还在
+    lateA.reject(new Error('late boom'))
+    await flushPromises()
+    expect(w.find('[data-testid="suite-unit-scheme-err-sc-f5"]').exists()).toBe(false)
+    expect(w.findAll('[data-testid="suite-unit-settings-sc-f5"] option').map((o) => o.text()))
+      .toEqual(['默认方案', 'B方案'])
     w.unmount()
   })
 })
