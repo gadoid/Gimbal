@@ -64,7 +64,7 @@ const props = defineProps<{
   open: boolean
   kind: 'scenario' | 'suite'
   sourceName: string
-  /** 源所在项目:列在候选里时标「本项目」并排在最前 */
+  /** 源所在项目:列在候选里时标「本项目」(排序见 rank) */
   sourceProjectId: number
 }>()
 const emit = defineEmits<{
@@ -79,10 +79,13 @@ const error = ref('')
 const targetId = ref('')
 const name = ref('')
 
-/** 排序:本项目 → 默认私有空间 → 我的其它私有空间 → 协作项目(按名)。 */
+/** 排序:默认私有空间 → 本项目 → 我的其它私有空间 → 协作项目(按名)。
+ *  默认选第一位 = 默认私有空间(B5 拍板 2026-12-09:贴原「复制到我的」的
+ *  语义;本项目退第二位,候选里仍标「本项目」)。 */
 function rank(p: ProjectOut): number {
-  if (p.id === props.sourceProjectId) return 0
-  if (p.kind === 'private') return p.isDefault ? 1 : 2
+  if (p.kind === 'private' && p.isDefault) return 0
+  if (p.id === props.sourceProjectId) return 1
+  if (p.kind === 'private') return 2
   return 3
 }
 

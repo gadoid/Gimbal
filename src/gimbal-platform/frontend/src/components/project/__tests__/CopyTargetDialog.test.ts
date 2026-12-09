@@ -1,7 +1,8 @@
 /**
  * CopyTargetDialog — 「复制…」目标选择(场景 / 场景集共用)。
  * 候选 = behaviors['content.create'] === true 的项目(前端不拼角色);
- * 排序 = 本项目 → 默认私有空间 → 其它私有空间 → 协作项目(按名)。
+ * 排序 = 默认私有空间 → 本项目 → 其它私有空间 → 协作项目(按名)。
+ * 默认选第一位 = 默认私有空间(B5 拍板 2026-12-09:贴原「复制到我的」)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -36,7 +37,7 @@ describe('CopyTargetDialog', () => {
     vi.mocked(listMemberProjects).mockResolvedValue(POOL)
   })
 
-  it('只列 content.create=true 的项目;排序:本项目 → 默认空间 → 其它空间 → 协作项目', async () => {
+  it('只列 content.create=true 的项目;排序:默认空间 → 本项目 → 其它空间 → 协作项目', async () => {
     const w = mount(CopyTargetDialog, {
       props: { open: false, kind: 'scenario', sourceName: '下单', sourceProjectId: 6 },
     })
@@ -45,13 +46,31 @@ describe('CopyTargetDialog', () => {
 
     const opts = w.findAll('[data-testid="copy-target"] option')
     expect(opts.map((o) => o.text())).toEqual([
-      '本项目 · 订单项目',
       '我的空间 · 我的空间(默认)',
+      '本项目 · 订单项目',
       '我的空间 · 实验空间',
       '协作项目 · 结算项目',
     ])
-    // 公共库与只读项目不出现;默认选中第一项(本项目)
-    expect((w.find('[data-testid="copy-target"]').element as HTMLSelectElement).value).toBe('6')
+    // 公共库与只读项目不出现;默认选中第一位(B5:默认私有空间)
+    expect((w.find('[data-testid="copy-target"]').element as HTMLSelectElement).value).toBe('3')
+    w.unmount()
+  })
+
+  it('源在我的非默认空间时,默认空间仍排在本项目前', async () => {
+    const w = mount(CopyTargetDialog, {
+      props: { open: false, kind: 'scenario', sourceName: '试算', sourceProjectId: 2 },
+    })
+    await w.setProps({ open: true })
+    await flushPromises()
+
+    const opts = w.findAll('[data-testid="copy-target"] option')
+    expect(opts.map((o) => o.text())).toEqual([
+      '我的空间 · 我的空间(默认)',
+      '本项目 · 实验空间',
+      '协作项目 · 订单项目',
+      '协作项目 · 结算项目',
+    ])
+    expect((w.find('[data-testid="copy-target"]').element as HTMLSelectElement).value).toBe('3')
     w.unmount()
   })
 
@@ -93,7 +112,8 @@ describe('CopyTargetDialog', () => {
     await w.find('[data-testid="copy-retry"]').trigger('click')
     await flushPromises()
     expect(w.find('[data-testid="copy-retry"]').exists()).toBe(false)
-    expect((w.find('[data-testid="copy-target"]').element as HTMLSelectElement).value).toBe('6')
+    // 重试成功后自动选中第一位(B5:默认私有空间)
+    expect((w.find('[data-testid="copy-target"]').element as HTMLSelectElement).value).toBe('3')
     expect((w.find('[data-testid="copy-confirm"]').element as HTMLButtonElement).disabled).toBe(false)
     w.unmount()
   })
