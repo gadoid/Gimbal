@@ -18,7 +18,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import Executions from '@/views/Executions.vue'
 import ExecutionsList from '@/views/ExecutionsList.vue'
 import {
-  cancelExecution, listExecutions, rerunExecution,
+  cancelExecution, getExecutionsSummary, listExecutions, rerunExecution,
 } from '@/api/executions'
 import { useExecutionsStore } from '@/stores/executions'
 import { removeExecution } from '@/utils/removeExecution'
@@ -192,6 +192,70 @@ describe('ExecutionsList — 重跑按钮读能力位 rerun', () => {
     const link = w.find('[data-testid="exec-rerun-suite-1"]')
     expect(link.exists()).toBe(true)
     expect(link.text()).toBe('重新运行 Suite')
+    w.unmount()
+  })
+})
+
+// ── 列表行的删除(行操作梳理「新增 7」):此前列表里能取消、能重跑,删要进详情 ──
+describe('ExecutionsList — 删除按钮 = 资格 ∧ 终态(与详情页同一口径)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(removeExecution).mockResolvedValue(true)
+  })
+
+  it('位为真且已收口才出「删除」;位为假、在飞、能力位缺位都不出', async () => {
+    const { w } = await mountList([
+      rowOf(1, { status: 'done', capabilities: caps({ delete: true }) }),
+      // 有资格但还在飞(端点只删已收口的执行,409 execution_not_terminal)
+      rowOf(2, { status: 'running', capabilities: caps({ delete: true }) }),
+      // 已收口,但这个主体没有资格
+      rowOf(3, { status: 'done', capabilities: caps({ delete: false }) }),
+      // 已取消也是终态:能删
+      rowOf(4, { status: 'canceled', capabilities: caps({ delete: true }) }),
+      // 能力位缺位(旧响应)一律只读
+      rowOf(5, { status: 'done', capabilities: undefined }),
+    ])
+    expect(w.find('[data-testid="exec-delete-1"]').exists()).toBe(true)
+    expect(w.find('[data-testid="exec-delete-1"]').text()).toBe('删除')
+    for (const id of [2, 3, 5]) {
+      expect(w.find(`[data-testid="exec-delete-${id}"]`).exists()).toBe(false)
+    }
+    expect(w.find('[data-testid="exec-delete-4"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('点「删除」走统一的确认 → 删除流程,删完重取当前页与 KPI', async () => {
+    const { w } = await mountList([rowOf(1, { capabilities: caps({ delete: true }) })])
+    vi.mocked(listExecutions).mockClear()
+    vi.mocked(getExecutionsSummary).mockClear()
+    await w.find('[data-testid="exec-delete-1"]').trigger('click')
+    await flushPromises()
+    expect(removeExecution).toHaveBeenCalledTimes(1)
+    const [id, remove] = vi.mocked(removeExecution).mock.calls[0]!
+    expect(id).toBe(1)
+    expect(typeof remove).toBe('function')
+    expect(listExecutions).toHaveBeenCalledTimes(1)
+    expect(getExecutionsSummary).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('确认框里取消:不重取列表', async () => {
+    vi.mocked(removeExecution).mockResolvedValue(false)
+    const { w } = await mountList([rowOf(1, { capabilities: caps({ delete: true }) })])
+    vi.mocked(listExecutions).mockClear()
+    await w.find('[data-testid="exec-delete-1"]').trigger('click')
+    await flushPromises()
+    expect(removeExecution).toHaveBeenCalledWith(1, expect.any(Function))
+    expect(listExecutions).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('点行上的「删除」不会顺带展开那一行', async () => {
+    const { w } = await mountList([rowOf(1, { capabilities: caps({ delete: true }) })])
+    await w.find('[data-testid="exec-delete-1"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="exec-expand-1"]').exists()).toBe(false)
     w.unmount()
   })
 })

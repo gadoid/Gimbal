@@ -207,6 +207,14 @@
                   variant="link" size="sm" class="h-7 px-2 text-warning"
                   @click.stop="cancel(row)"
                 >取消</Button>
+                <!-- 删除读行能力位 delete;「已收口」是资源态(端点 409
+                     execution_not_terminal),与详情页同一口径合成 -->
+                <Button
+                  v-if="row.capabilities?.delete && isTerminalExecutionStatus(row.status)"
+                  variant="link" size="sm" class="h-7 px-2 text-failed"
+                  :data-testid="`exec-delete-${row.id}`"
+                  @click.stop="removeRow(row)"
+                >删除</Button>
               </div>
             </TableCell>
           </TableRow>
@@ -294,12 +302,13 @@ import { toast } from '@/utils/toast'
 import { useExecutionsStore } from '@/stores/executions'
 import {
   cancelExecution, getExecutionsSummary, listExecutions, rerunExecution,
-  type ExecutionsSummary, type ExecutionStatus,
+  remove, type ExecutionsSummary, type ExecutionStatus,
   getBatchSummary,
 } from '@/api/executions'
 import { executionStatusText, isTerminalExecutionStatus } from '@/utils/executionStatus'
 import { isScenarioBacked } from '@/utils/executionKind'
 import { executionUrl, runnerUrl } from '@/utils/links'
+import { removeExecution } from '@/utils/removeExecution'
 import { showError } from '@/utils/errorFallback'
 import { getProject } from '@/api/projects'
 import { Button } from '@/components/ui/button'
@@ -598,6 +607,16 @@ async function cancel(row: ExecutionListItem) {
     }
   }
   await fetchFiltered().catch(() => undefined)
+}
+
+/** 删除(梳理稿「新增 7」):资格读行能力位 delete,与详情页同一套确认与提示
+ *  (utils/removeExecution);此前列表里能取消、能重跑,删要进详情。删完重取
+ *  当前页与 KPI(这单不再计入通过率)。 */
+async function removeRow(row: ExecutionListItem) {
+  const ok = await removeExecution(row.id, remove)
+  if (!ok) return
+  await fetchFiltered().catch(() => undefined)
+  refreshSummary()
 }
 
 let handle: ReturnType<typeof setInterval> | null = null
