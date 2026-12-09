@@ -111,6 +111,8 @@
           <span v-else-if="p.myRole" class="pc-badge">{{ projectRoleLabel(p.myRole) }}</span>
           <!-- 私有空间没有成员角色;默认位是资源事实,与切换器的「默认」徽标同源(isDefault) -->
           <span v-else-if="p.kind === 'private' && p.isDefault" class="pc-badge" data-testid="prj-default-badge">默认</span>
+          <!-- 已归档是资源事实(不是授权):卡片上标出来,⋯ 里的「恢复」才有落点 -->
+          <span v-if="p.status === 'archived'" class="pc-badge wait" data-testid="prj-archived-badge">已归档</span>
           <span class="flex-1" />
           <!-- 整卡可点;菜单区止冒泡,点菜单不进详情 -->
           <span v-if="hasCardMenu(p)" class="pc-menu" @click.stop>
@@ -132,6 +134,16 @@
                   class="sl-menu-item" :data-testid="`prj-default-${p.id}`"
                   @click="makeDefault(p)"
                 >设为默认空间</DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="canArchive(p)"
+                  class="sl-menu-item" :data-testid="`prj-archive-${p.id}`"
+                  @click="archiveCard(p)"
+                >归档项目</DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="canRestore(p)"
+                  class="sl-menu-item" :data-testid="`prj-restore-${p.id}`"
+                  @click="restoreCard(p)"
+                >恢复为活跃</DropdownMenuItem>
                 <DropdownMenuItem
                   v-if="canDeleteProject(p)"
                   class="sl-menu-item danger" :data-testid="`prj-del-${p.id}`"
@@ -257,8 +269,9 @@ import { toTypedSchema } from '@/utils/zod-typed-schema'
 import { z } from 'zod'
 import { useForm } from 'vee-validate'
 import {
-  createProject, deleteProject, isProjectOut, joinProject, listMyJoinRequests,
-  listProjects, setDefaultSpace, withdrawJoinRequest,
+  archiveProject, createProject, deleteProject, isProjectOut, joinProject,
+  listMyJoinRequests, listProjects, restoreProject, setDefaultSpace,
+  withdrawJoinRequest,
   type ProjectCatalogEntry, type ProjectJoinRequest, type ProjectListItem,
   type ProjectOut,
 } from '@/api/projects'
@@ -476,10 +489,10 @@ async function withdrawJoin(p: ProjectCatalogEntry): Promise<void> {
   }
 }
 
-// ── 卡片 ⋯ 菜单(编辑 / 成员管理 / 删除):每一项读列表下发的 behaviors(表 C
-//    的项目级投影)里自己那一个键 —— 授权体系切片 1g 前是 canManage 合成位 +
-//    平台能力。公共库整卡不出菜单:表 C 给平台 Admin+ 的公共库 member.manage
-//    是「清理遗留行」的语义,不是成员管理入口 ─────────────────────────────
+// ── 卡片 ⋯ 菜单(编辑 / 成员管理 / 设为默认 / 归档 / 恢复 / 删除):每一项读
+//    列表下发的 behaviors(表 C 的项目级投影)里自己那一个键 —— 授权体系切片
+//    1g 前是 canManage 合成位 + 平台能力。公共库整卡不出菜单:表 C 给平台
+//    Admin+ 的公共库 member.manage 是「清理遗留行」的语义,不是成员管理入口 ──
 function canEditInfo(p: ProjectOut): boolean {
   return p.behaviors['project.update'] === true
 }
@@ -498,8 +511,47 @@ function canSetDefault(p: ProjectOut): boolean {
   return p.kind === 'private' && !p.isDefault && p.status === 'active'
     && p.behaviors['project.update'] === true
 }
+/** 归档 / 恢复(梳理稿「新增 6」):资格各读自己那一个键。表 C 把生命周期档
+ *  一并求进位 —— project.archive 仅活跃时为真、project.restore 仅归档时为真,
+ *  所以两行不会同时出现;此前归档只能进设置页找,归档项目在列表上没有任何
+ *  标记,恢复更没有入口。 */
+function canArchive(p: ProjectOut): boolean {
+  return p.behaviors['project.archive'] === true
+}
+function canRestore(p: ProjectOut): boolean {
+  return p.behaviors['project.restore'] === true
+}
 function hasCardMenu(p: ProjectOut): boolean {
   return canEditInfo(p) || canManageMembers(p) || canDeleteProject(p) || canSetDefault(p)
+    || canArchive(p) || canRestore(p)
+}
+
+async function archiveCard(p: ProjectOut): Promise<void> {
+  const ok = await confirmAction(
+    `归档项目「${p.name}」?归档后冻结新写入与执行,可随时恢复。`,
+    '归档项目',
+    { confirmButtonText: '归档' },
+  )
+  if (!ok) return
+  try {
+    await archiveProject(p.id)
+    toast.success('项目已归档')
+    void refreshProjectNames()
+    await reload()
+  } catch (e) {
+    showError('归档项目', undefined, (e as Error).message)
+  }
+}
+
+async function restoreCard(p: ProjectOut): Promise<void> {
+  try {
+    await restoreProject(p.id)
+    toast.success('项目已恢复为活跃')
+    void refreshProjectNames()
+    await reload()
+  } catch (e) {
+    showError('恢复项目', undefined, (e as Error).message)
+  }
 }
 
 async function makeDefault(p: ProjectOut): Promise<void> {

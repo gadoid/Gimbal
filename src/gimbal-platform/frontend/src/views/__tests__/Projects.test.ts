@@ -1182,3 +1182,132 @@ describe('ProjectLayout — 模块内容行级形态(2026-11-18 stitch 迁移)',
     w.unmount()
   })
 })
+
+// ── 卡片 ⋯ 的归档 / 恢复(行操作梳理「新增 6」):各读 behaviors 里自己那一个键 ──
+// 表 C 把生命周期档求进位:project.archive 仅活跃时为真、project.restore 仅归档时
+// 为真 —— 两项不同时出现。此前归档只能进设置页找,归档项目在列表上没有任何标记。
+describe('ProjectsView — 卡片 ⋯ 的归档与恢复', () => {
+  const inBody = (tid: string) => document.body.querySelector(`[data-testid="${tid}"]`)
+  function clickInBody(tid: string): void {
+    const el = inBody(tid)
+    if (!(el instanceof HTMLElement)) throw new Error(`body 里找不到 ${tid}`)
+    el.click()
+  }
+  /** 活跃的项目管理员行:归档位为真 */
+  const LIVE = (over: Record<string, unknown> = {}) => ({
+    ...MINE, id: 61, name: '结算项目', myRole: 'admin', status: 'active',
+    behaviors: { 'project.read': true, 'project.update': true, 'project.archive': true },
+    ...over,
+  })
+  /** 已归档的项目管理员行:恢复位为真,扩张档的位已冻结 */
+  const ARCHIVED = (over: Record<string, unknown> = {}) => ({
+    ...MINE, id: 62, name: '旧项目', myRole: 'admin', status: 'archived',
+    behaviors: { 'project.read': true, 'project.restore': true, 'project.delete': true },
+    ...over,
+  })
+
+  beforeEach(() => {
+    vi.mocked(confirmAction).mockReset()
+    vi.mocked(refreshProjectNames).mockClear()
+  })
+
+  it('归档只在活跃且 project.archive 为真的卡上;恢复只在归档且 project.restore 为真的卡上', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      PUB, LIVE(), ARCHIVED(),
+      // 普通成员:两位都没有
+      { ...MINE, id: 63, myRole: 'member', behaviors: { 'project.read': true } },
+      // 只有归档位、别的都没有的行:⋯ 也得出(否则这一位没有入口)
+      { ...MINE, id: 64, myRole: 'admin', behaviors: { 'project.archive': true } },
+    ] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    const items = async (id: number) => {
+      await w.find(`[data-testid="prj-more-${id}"]`).trigger('click')
+      await flushPromises()
+      return {
+        archive: inBody(`prj-archive-${id}`) !== null,
+        restore: inBody(`prj-restore-${id}`) !== null,
+        archiveText: inBody(`prj-archive-${id}`)?.textContent?.trim(),
+        restoreText: inBody(`prj-restore-${id}`)?.textContent?.trim(),
+      }
+    }
+    expect(await items(61)).toMatchObject({ archive: true, restore: false, archiveText: '归档项目' })
+    expect(await items(62)).toMatchObject({ archive: false, restore: true, restoreText: '恢复为活跃' })
+    // 普通成员:整卡不出 ⋯
+    expect(w.find('[data-testid="prj-more-63"]').exists()).toBe(false)
+    expect(await items(64)).toMatchObject({ archive: true, restore: false })
+    w.unmount()
+  })
+
+  it('归档的项目在卡片上带「已归档」标记;活跃的卡没有', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([LIVE(), ARCHIVED()] as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    expect(w.find('[data-testid="prj-card-62"] [data-testid="prj-archived-badge"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-card-62"]').text()).toContain('已归档')
+    expect(w.find('[data-testid="prj-card-61"] [data-testid="prj-archived-badge"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('归档:确认 → 调接口 → 刷新列表与项目名表;取消确认则什么都不做', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, LIVE()] as never)
+    vi.mocked(projectsApi.archiveProject).mockReset()
+    vi.mocked(projectsApi.archiveProject).mockResolvedValue(LIVE({ status: 'archived' }) as never)
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    let w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-more-61"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-archive-61')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(confirmAction).mock.calls[0]![0]).toContain('归档后冻结新写入与执行,可随时恢复')
+    expect(projectsApi.archiveProject).not.toHaveBeenCalled()
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    w.unmount()
+
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    w = await mountView(ProjectsView, { isAdmin: false })
+    const loads = vi.mocked(projectsApi.listProjects).mock.calls.length
+    await w.find('[data-testid="prj-more-61"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-archive-61')
+    await flushPromises()
+    expect(projectsApi.archiveProject).toHaveBeenCalledWith(61)
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(loads + 1)
+    expect(toast.success).toHaveBeenCalledWith('项目已归档')
+    expect(refreshProjectNames).toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('恢复:不经确认 → 调接口 → 刷新列表与项目名表', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, ARCHIVED()] as never)
+    vi.mocked(projectsApi.restoreProject).mockResolvedValue(
+      ARCHIVED({ status: 'active' }) as never)
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    const loads = vi.mocked(projectsApi.listProjects).mock.calls.length
+    await w.find('[data-testid="prj-more-62"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-restore-62')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(projectsApi.restoreProject).toHaveBeenCalledWith(62)
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(loads + 1)
+    expect(toast.success).toHaveBeenCalledWith('项目已恢复为活跃')
+    expect(refreshProjectNames).toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('归档失败:错误走 showError,不刷新列表,不抛未处理异常', async () => {
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([PUB, LIVE()] as never)
+    vi.mocked(projectsApi.archiveProject).mockReset()
+    vi.mocked(projectsApi.archiveProject).mockRejectedValue(new Error('project_not_active'))
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    const { showError } = await import('@/utils/errorFallback')
+    const w = await mountView(ProjectsView, { isAdmin: false })
+    await w.find('[data-testid="prj-more-61"]').trigger('click')
+    await flushPromises()
+    clickInBody('prj-archive-61')
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith('归档项目', undefined, 'project_not_active')
+    expect(projectsApi.listProjects).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+})
