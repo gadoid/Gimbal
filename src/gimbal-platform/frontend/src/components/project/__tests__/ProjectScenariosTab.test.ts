@@ -4,13 +4,15 @@
  * 菜单项只随后端下发的 capabilities 变;组件不出现 kind / visibility 的
  * 授权判断(kind 只改文案)。
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProjectScenariosTab from '@/components/project/ProjectScenariosTab.vue'
 import * as composerApi from '@/api/scenario-composer'
 import * as suitesApi from '@/api/suites'
+import { confirmAction } from '@/utils/confirmAction'
+import { toast } from '@/utils/toast'
 import type { ScenarioListItem, ScenarioCapabilities } from '@/types/scenario-composer'
 
 vi.mock('@/api/scenario-composer', () => {
@@ -36,6 +38,7 @@ vi.mock('@/api/scenario-composer', () => {
     copyProjectScenario: vi.fn().mockResolvedValue({ meta: { scenarioId: 'sc-copy', name: '副本' } }),
     listDataSets: vi.fn().mockResolvedValue([{ datasetId: 'd1' }]),
     updateScenario: vi.fn(),
+    deleteScenario: vi.fn().mockResolvedValue(undefined),
   }
 })
 
@@ -65,6 +68,8 @@ vi.mock('@/api/scenario-filter-groups', () => ({
   listFilterGroups: vi.fn().mockResolvedValue([]),
 }))
 vi.mock('@/api/projects', () => ({ getDefaultPrivateSpaceId: vi.fn().mockResolvedValue(55) }))
+// 确认走统一封装(批量删除 / 单条删除):jsdom 下无人可点,mock 掉
+vi.mock('@/utils/confirmAction', () => ({ confirmAction: vi.fn(), promptAction: vi.fn() }))
 
 // ── 能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表)──────────
 const CAPS = {
@@ -529,13 +534,12 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
 describe('ProjectScenariosTab · 导入 / 加入场景集接线', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('容器级动作随 canCreate(表 C content.create):无权不见新建 / 导入 / 加入场景集 / 勾选列', async () => {
+  it('容器级动作随 canCreate(表 C content.create):无权不见新建 / 导入 / 加入场景集', async () => {
     const w = mountTab([row('sc-a')], { canCreate: false })
     await flushPromises()
     expect(w.find('[data-testid="prj-scen-new"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-scen-import"]').exists()).toBe(false)
     expect(w.find('[data-testid="prj-scen-add-suite"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-scen-select-sc-a"]').exists()).toBe(false)
     w.unmount()
   })
 
@@ -566,6 +570,125 @@ describe('ProjectScenariosTab · 导入 / 加入场景集接线', () => {
     expect(stub.attributes('data-open')).toBe('true')
     expect(stub.attributes('data-pid')).toBe('7')
     expect(suitesApi.listProjectSuites).toHaveBeenCalledWith(7, { page_size: 100 })
+    w.unmount()
+  })
+})
+
+describe('ProjectScenariosTab · 批量删除(梳理稿新增 9,只做批量删除)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    // 模块 mock 不随 restoreAllMocks 回到工厂默认:每个用例自己声明确认结果
+    vi.mocked(confirmAction).mockReset()
+    vi.mocked(composerApi.deleteScenario).mockResolvedValue(undefined)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const del = (w: ReturnType<typeof mountTab>) =>
+    w.find('[data-testid="prj-scen-batch-del"]')
+  const sel = (w: ReturnType<typeof mountTab>, id: string) =>
+    w.find(`[data-testid="prj-scen-select-${id}"]`)
+  const checked = (w: ReturnType<typeof mountTab>, id: string) =>
+    (sel(w, id).element as HTMLInputElement).checked
+
+  it('行都不能删:勾选列照旧(创建权,给加入场景集用),「删除」不出', async () => {
+    const w = mountTab([row('sc-a', 0, CAPS.normalUser)])
+    await flushPromises()
+    expect(sel(w, 'sc-a').exists()).toBe(true)
+    expect(del(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('没有创建权但行能删:出勾选列与「删除」,不出「加入场景集」(各看各的资格)', async () => {
+    const w = mountTab([row('sc-a')], { canCreate: false })
+    await flushPromises()
+    expect(sel(w, 'sc-a').exists()).toBe(true)
+    expect(del(w).exists()).toBe(true)
+    expect(w.find('[data-testid="prj-scen-add-suite"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('没有创建权、行也不能删:勾选列与「删除」都不出', async () => {
+    const w = mountTab([row('sc-a', 0, CAPS.normalUser)], { canCreate: false })
+    await flushPromises()
+    expect(sel(w, 'sc-a').exists()).toBe(false)
+    expect(del(w).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('勾选 → 删除 (N) → 确认一次(红色)→ 逐条删 → 重拉;删掉的出勾选', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    const w = mountTab([row('sc-a'), row('sc-b'), row('sc-c')])
+    await flushPromises()
+    expect((del(w).element as HTMLButtonElement).disabled).toBe(true)
+    expect(del(w).text()).toBe('删除')
+    await sel(w, 'sc-a').setValue(true)
+    await sel(w, 'sc-b').setValue(true)
+    expect(del(w).text()).toBe('删除 (2)')
+    expect(del(w).attributes('title')).toBe('删除勾选的 2 个场景')
+
+    const loadsBefore = vi.mocked(composerApi.listProjectScenarios).mock.calls.length
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(confirmAction).toHaveBeenCalledWith(
+      '删除勾选的 2 个场景？其下所有数据集与方案将一并删除，操作不可撤销。',
+      '批量删除场景',
+      expect.objectContaining({ danger: true }))
+    expect(vi.mocked(composerApi.deleteScenario).mock.calls.map((c) => c[0])).toEqual(['sc-a', 'sc-b'])
+    expect(vi.mocked(composerApi.listProjectScenarios).mock.calls.length).toBe(loadsBefore + 1)
+    expect(checked(w, 'sc-a')).toBe(false)
+    expect(checked(w, 'sc-c')).toBe(false)
+    w.unmount()
+  })
+
+  it('勾选里混有没有删除资格的行:不动它,按钮只数能删的,悬浮与确认文案都点明', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    const w = mountTab([row('sc-a'), row('sc-c', 0, CAPS.normalUser)])
+    await flushPromises()
+    await sel(w, 'sc-a').setValue(true)
+    await sel(w, 'sc-c').setValue(true)
+    expect(del(w).text()).toBe('删除 (1)')
+    expect(del(w).attributes('title')).toBe('删除勾选的 1 个场景(另有 1 个你没有删除权限,不会动)')
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(vi.mocked(confirmAction).mock.calls[0]![0])
+      .toContain('另有 1 个你没有删除权限，不会动。')
+    expect(vi.mocked(composerApi.deleteScenario).mock.calls.map((c) => c[0])).toEqual(['sc-a'])
+    // 没有资格的那条还在勾选里
+    expect(checked(w, 'sc-c')).toBe(true)
+    w.unmount()
+  })
+
+  it('取消:一条不删、勾选不动', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const w = mountTab([row('sc-a'), row('sc-b')])
+    await flushPromises()
+    await sel(w, 'sc-a').setValue(true)
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(composerApi.deleteScenario).not.toHaveBeenCalled()
+    expect(checked(w, 'sc-a')).toBe(true)
+    w.unmount()
+  })
+
+  it('一条删失败:不中断,失败的点名,没删成的留在勾选里', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    const ok = vi.spyOn(toast, 'success').mockImplementation(() => 0)
+    const bad = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+    vi.mocked(composerApi.deleteScenario).mockImplementation(async (id: string) => {
+      if (id === 'sc-b') throw new Error('场景正在执行')
+    })
+    const w = mountTab([row('sc-a'), row('sc-b')])
+    await flushPromises()
+    await sel(w, 'sc-a').setValue(true)
+    await sel(w, 'sc-b').setValue(true)
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(vi.mocked(composerApi.deleteScenario).mock.calls.map((c) => c[0])).toEqual(['sc-a', 'sc-b'])
+    expect(ok).toHaveBeenCalledWith('已删除 1 个场景')
+    expect(bad).toHaveBeenCalledWith('批量删除场景失败: 1 个失败：sc-b（场景正在执行）')
+    expect(checked(w, 'sc-a')).toBe(false)
+    expect(checked(w, 'sc-b')).toBe(true)
     w.unmount()
   })
 })

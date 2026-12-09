@@ -44,6 +44,17 @@
           : '勾选场景后加入场景集'"
         @click="atsOpen = true"
       >加入场景集{{ selectedCount ? ` (${selectedCount})` : '' }}</button>
+      <!-- 批量删除(梳理稿新增 9,2026-12-09 拍板「只做批量删除」):确认一次、
+           逐条删;勾选里没有删除资格的不动(悬浮说明与确认文案里都点明) -->
+      <button
+        v-if="anyDeletable"
+        type="button"
+        class="slib-batch-del"
+        data-testid="prj-scen-batch-del"
+        :disabled="!deletableSelected.length || batchDeleting"
+        :title="batchDeleteTitle"
+        @click="batchRemoveSelected"
+      >删除{{ deletableSelected.length ? ` (${deletableSelected.length})` : '' }}</button>
       <!-- 导入「导出 JSON」产物:目标 = 本项目(三 kind 创建门在落库端点) -->
       <button
         v-if="canCreate"
@@ -94,7 +105,7 @@
     <div v-if="loading" class="empty list-frame__state">加载中…</div>
     <table v-else-if="paged.length" class="slib-table">
         <thead><tr>
-          <th v-if="canCreate" style="width:1.875rem" class="c-center">
+          <th v-if="showSelect" style="width:1.875rem" class="c-center">
             <input
               type="checkbox"
               data-testid="prj-scen-select-page"
@@ -117,7 +128,7 @@
             <tr class="slib-row"
                 :data-testid="`prj-scen-${r.meta.scenarioId}`"
                 @click="openScenario(r.meta.scenarioId)">
-              <td v-if="canCreate" class="c-center" @click.stop>
+              <td v-if="showSelect" class="c-center" @click.stop>
                 <input
                   type="checkbox"
                   :data-testid="`prj-scen-select-${r.meta.scenarioId}`"
@@ -188,7 +199,7 @@
               </td>
             </tr>
             <tr v-if="expandedId === r.meta.scenarioId" class="scheme-panel-row" @click.stop>
-              <td :colspan="canCreate ? 10 : 9">
+              <td :colspan="showSelect ? 10 : 9">
                 <div v-if="schemeLists.stateOf(r.meta.scenarioId)?.status === 'loading'" class="empty">方案加载中…</div>
                 <!-- 加载失败不是「没有方案」:说明并给重试 -->
                 <div
@@ -290,6 +301,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useScenarioListView } from '@/composables/useScenarioListView'
 import { useScenarioActions, type ScenarioActionTarget } from '@/composables/useScenarioActions'
+import { useBatchDelete, type BatchDeleteItem } from '@/composables/useBatchDelete'
 import { useSchemeLists } from '@/composables/useSchemeLists'
 import {
   executeProjectScenario, listDataSets, listRunSchemes,
@@ -378,6 +390,12 @@ function openScenario(id: string): void {
 
 /** 行级能力位(后端下发);缺失(旧缓存)= 只读 */
 const capsOf = (row: ScenarioListItem) => scenarioCaps(row.capabilities)
+
+/** 列表里有能删的行才出批量删除;勾选列给批量动作用,各看各的资格 ——
+ *  有「加入场景集」的资格(content.create),或列表里有能删的行(批量删除)
+ *  就出。删除的资格不借创建权来判。 */
+const anyDeletable = computed(() => filterableRows.value.some((r) => capsOf(r).delete))
+const showSelect = computed(() => props.canCreate || anyDeletable.value)
 
 // ── 批量勾选 + 加入本项目场景集 ─────────────────────────────────
 const selection = ref(new Set<string>())
@@ -519,13 +537,44 @@ const {
   shareOpen, shareTarget, openShare,
   promoTarget, promoFixed, openPromotion, openFixedPromotion, closePromotion,
   transferOpen, transferTarget, openTransfer,
-  publish, unpublish, remove,
+  publish, unpublish, remove, removeOne,
 } = useScenarioActions({
   onMutated: () => void load(),
   onCopied: (_saved, targetProjectId) => {
     if (targetProjectId === props.projectId) void load()
   },
 })
+
+// ── 批量删除(确认一次、逐条删;能否删只看行能力位 delete)────────────
+const { busy: batchDeleting, run: batchDelete } = useBatchDelete({
+  noun: '场景',
+  consequence: '其下所有数据集与方案将一并删除',
+  remove: removeOne,
+  onDone: () => void load(),
+})
+/** 勾选的场景(名称从已加载行找;找不到的行不进批次)。 */
+const selectedItems = computed<BatchDeleteItem[]>(() =>
+  [...selection.value].flatMap((id) => {
+    const r = filterableRows.value.find((x) => x.meta.scenarioId === id)
+    return r ? [{ id, name: r.meta.name || id, can: capsOf(r).delete }] : []
+  }))
+const deletableSelected = computed(() => selectedItems.value.filter((i) => i.can))
+const batchDeleteTitle = computed(() => {
+  const n = deletableSelected.value.length
+  if (!n) return '勾选场景后批量删除'
+  const skipped = selectedItems.value.length - n
+  return skipped > 0
+    ? `删除勾选的 ${n} 个场景(另有 ${skipped} 个你没有删除权限,不会动)`
+    : `删除勾选的 ${n} 个场景`
+})
+
+async function batchRemoveSelected(): Promise<void> {
+  const res = await batchDelete(selectedItems.value)
+  if (!res) return
+  // 删掉的出勾选;没删成的(失败 / 没有资格)留着,看得清是哪几条
+  const gone = new Set(res.deletedIds)
+  selection.value = new Set([...selection.value].filter((id) => !gone.has(id)))
+}
 
 const importSpaceOpen = ref(false)
 /** 项目侧引入:选定私有空间里的场景后,交给 PromotionDialog(目标 = 本项目)。 */
@@ -647,6 +696,27 @@ async function toggleStar(row: ScenarioListItem): Promise<void> {
   border-color: rgb(var(--proof-rgb-muted) / 25%);
 }
 .slib-addsuite:not(:disabled):hover { background: rgb(var(--proof-rgb-passed) / 18%); }
+
+/* 批量删除入口(红系以示不可恢复;与加入场景集同排、同一套基座) */
+.slib-batch-del {
+  flex: none;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.4375rem 0.75rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  color: var(--sl-bad);
+  background: rgb(var(--proof-rgb-failed) / 10%);
+  border: 1px solid rgb(var(--proof-rgb-failed) / 45%);
+  white-space: nowrap;
+}
+.slib-batch-del:disabled {
+  cursor: not-allowed;
+  color: var(--c-text-tertiary, var(--color-text-tertiary));
+  background: transparent;
+  border-color: rgb(var(--proof-rgb-muted) / 25%);
+}
+.slib-batch-del:not(:disabled):hover { background: rgb(var(--proof-rgb-failed) / 18%); }
 
 /* 导入入口(蓝系以示「流入」) */
 .slib-import {

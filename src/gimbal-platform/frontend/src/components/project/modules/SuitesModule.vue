@@ -3,7 +3,9 @@
      不在一行里给两遍:外显了的(查看 / 运行 / 复制)不再进 ⋯,一项不剩就不
      渲染 ⋯。运行先过预检;动作实现在 useSuiteActions(与详情页共用一份)。
      只有卡片一种形态:此前工具条上的「卡片 / 列表」切换去掉(2026-12-09 拍板)
-     —— 那个「列表」不是表格,只是同一张卡片排成一列;真表格等批量操作需要时再做。 -->
+     —— 那个「列表」不是表格,只是同一张卡片排成一列。批量删除(2026-12-09 拍板
+     「只做批量删除」)直接在卡片上勾选,不为它做真表格;确认一次、逐条删,
+     能否删只看行能力位 delete(实现在 useBatchDelete,与场景列表共用)。 -->
 <template>
   <div class="list-frame__fill">
     <p v-if="isPublic" class="empty" data-testid="suites-public-note">公共场景集不可直接运行，复制到自己的空间或项目后即可编辑与运行。</p>
@@ -25,6 +27,26 @@
           @click="modeFilter = m.key"
         >{{ m.label }}</button>
       </div>
+      <!-- 批量删除(梳理稿新增 9,2026-12-09 拍板「只做批量删除」):卡片上勾选、
+           确认一次、逐条删;勾选里没有删除资格的不动(悬浮说明与确认文案里都点明)。
+           服务端分页,「全选」只管当前页 -->
+      <template v-if="anyDeletable">
+        <input
+          type="checkbox"
+          data-testid="prj-suite-select-page"
+          :checked="pageAllSelected"
+          title="全选/清空本页"
+          @change="togglePage"
+        />
+        <button
+          type="button"
+          class="slib-batch-del"
+          data-testid="prj-suite-batch-del"
+          :disabled="!deletableSelected.length || batchDeleting"
+          :title="batchDeleteTitle"
+          @click="batchRemoveSelected"
+        >删除{{ deletableSelected.length ? ` (${deletableSelected.length})` : '' }}</button>
+      </template>
       <span class="flex-1" />
       <button v-if="canCreate" type="button" class="slib-create" data-testid="prj-suite-new"
               @click="newSuiteInProject">新建场景集</button>
@@ -45,6 +67,17 @@
         @click="openSuite(s)"
       >
         <header class="sc-tags">
+          <!-- 勾选给批量删除用;点它不触发卡片的「查看」 -->
+          <input
+            v-if="anyDeletable"
+            type="checkbox"
+            class="sc-select"
+            :data-testid="`prj-suite-select-${s.suiteId}`"
+            :checked="selection.has(s.suiteId)"
+            :title="capsOf(s).delete ? `勾选「${s.name}」` : `「${s.name}」你没有删除权限,批量删除时会跳过`"
+            @click.stop
+            @change="toggleRow(s)"
+          />
           <span class="mode-chip" :class="s.mode">{{ MODE_LABEL[s.mode] || s.mode }}编排</span>
           <span v-if="s.isDraft" class="draft-chip">草稿</span>
           <span v-if="s.hasPublicCopy" class="pub-chip">已有公共版</span>
@@ -160,13 +193,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { createProjectSuite, type SuiteSummary } from '@/api/suites'
 import { shortDateTime } from '@/utils/datetime'
 import { MODE_LABEL } from '@/utils/suiteStructure'
 import { useSuiteListView, suiteModeFilters } from '@/composables/useSuiteListView'
 import { useSuiteActions } from '@/composables/useSuiteActions'
+import { useBatchDelete, type BatchDeleteItem } from '@/composables/useBatchDelete'
 import {
   SUITE_COPY_LABEL, SUITE_EMPTY_HINT, SUITE_RUN_LABEL, suiteCaps, suiteRowActions,
   withoutExternal,
@@ -224,6 +258,35 @@ const {
 } = useSuiteListView({ kind: 'project', projectId: projectId.value })
 const modeFilters = suiteModeFilters()
 
+// ── 批量勾选(给批量删除用)──────────────────────────────────────────
+/** 有能删的卡片才出勾选与批量删除 */
+const anyDeletable = computed(() => items.value.some((s) => capsOf(s).delete))
+const selection = ref(new Set<number>())
+const pageAllSelected = computed(() =>
+  items.value.length > 0 && items.value.every((s) => selection.value.has(s.suiteId)))
+
+function toggleRow(s: SuiteSummary): void {
+  const next = new Set(selection.value)
+  if (next.has(s.suiteId)) next.delete(s.suiteId)
+  else next.add(s.suiteId)
+  selection.value = next
+}
+
+function togglePage(): void {
+  const ids = items.value.map((s) => s.suiteId)
+  const all = ids.every((id) => selection.value.has(id))
+  const next = new Set(selection.value)
+  for (const id of ids) {
+    if (all) next.delete(id)
+    else next.add(id)
+  }
+  selection.value = next
+}
+
+// 服务端分页:翻页 / 换筛选 / 改搜索词之后,先前的勾选既看不到、也核不了
+// 能力位 —— 清掉,不让看不见的卡片被删
+watch([page, modeFilter, q], () => { selection.value = new Set() })
+
 /** 最近执行徽章口径:有失败 → 坏;有通过 → 好;无记录 → 灰 */
 function latestRunTone(s: SuiteSummary): string {
   const r = s.latestRun
@@ -236,8 +299,40 @@ function latestRunTone(s: SuiteSummary): string {
 const {
   preflightOpen, preflightId, running, shareOpen, shareTarget, promoTarget,
   copyOpen, copyTarget, openCopy, copyTo, transferOpen, transferTarget,
-  openPreflight, onPreflightRun, onMenuSelect: runAction,
+  openPreflight, onPreflightRun, onMenuSelect: runAction, removeOne, removeErr,
 } = useSuiteActions({ onMutated: () => void reload() })
+
+// ── 批量删除(确认一次、逐条删;能否删只看行能力位 delete)────────────
+const { busy: batchDeleting, run: batchDelete } = useBatchDelete({
+  noun: '场景集',
+  consequence: '成员场景不受影响',
+  remove: (id) => removeOne(Number(id)),
+  errDetail: removeErr,
+  onDone: () => void reload(),
+})
+/** 勾选的场景集(只可能在当前页;找不到的不进批次)。 */
+const selectedItems = computed<BatchDeleteItem[]>(() =>
+  [...selection.value].flatMap((id) => {
+    const s = items.value.find((x) => x.suiteId === id)
+    return s ? [{ id: String(id), name: s.name, can: capsOf(s).delete }] : []
+  }))
+const deletableSelected = computed(() => selectedItems.value.filter((i) => i.can))
+const batchDeleteTitle = computed(() => {
+  const n = deletableSelected.value.length
+  if (!n) return '勾选场景集后批量删除'
+  const skipped = selectedItems.value.length - n
+  return skipped > 0
+    ? `删除勾选的 ${n} 个场景集(另有 ${skipped} 个你没有删除权限,不会动)`
+    : `删除勾选的 ${n} 个场景集`
+})
+
+async function batchRemoveSelected(): Promise<void> {
+  const res = await batchDelete(selectedItems.value)
+  if (!res) return
+  // 删掉的出勾选;没删成的(失败 / 没有资格)留着,看得清是哪几张
+  const gone = new Set(res.deletedIds)
+  selection.value = new Set([...selection.value].filter((id) => !gone.has(String(id))))
+}
 
 /** 引入的目标是否固定为当前项目(项目侧的「从我的空间引入…」);行菜单的
  *  「引入到项目…」不固定,目标在弹窗里选。 */
@@ -419,6 +514,29 @@ onMounted(() => { void reload() })
   white-space: nowrap;
 }
 .slib-import:hover { background: rgb(var(--proof-rgb-primary) / 16%); }
+
+/* 批量删除入口(红系以示不可恢复;与场景列表同一个观感) */
+.slib-batch-del {
+  flex: none;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.4375rem 0.75rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  color: var(--sl-bad);
+  background: rgb(var(--proof-rgb-failed) / 10%);
+  border: 1px solid rgb(var(--proof-rgb-failed) / 45%);
+  white-space: nowrap;
+}
+.slib-batch-del:disabled {
+  cursor: not-allowed;
+  color: var(--c-text-tertiary, var(--color-text-tertiary));
+  background: transparent;
+  border-color: rgb(var(--proof-rgb-muted) / 25%);
+}
+.slib-batch-del:not(:disabled):hover { background: rgb(var(--proof-rgb-failed) / 18%); }
+/* 卡片上的勾选:不跟着标签行被压缩 */
+.sc-select { flex: none; margin: 0; cursor: pointer; }
 
 .empty { color: var(--sl-ink-3); margin: 0; }
 /* 公共说明行贴在工具条上方,留头区行距(滑轨体内的空态不吃这条) */

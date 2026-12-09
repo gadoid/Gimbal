@@ -216,6 +216,12 @@ export function useScenarioActions(opts: {
     }
   }
 
+  /** 删一条,不确认、不提示 —— 单条删除与批量删除(useBatchDelete)共用;
+   *  确认与汇总各在自己那一层。 */
+  async function removeOne(scenarioId: string): Promise<void> {
+    await scenStore.removeScenario(scenarioId)
+  }
+
   /** 删除;返回是否成功(详情页据此离开,失败留在原页)。 */
   async function remove(t: ScenarioActionTarget): Promise<boolean> {
     const label = t.name || t.scenarioId
@@ -227,7 +233,7 @@ export function useScenarioActions(opts: {
     )
     if (!ok) return false
     try {
-      await scenStore.removeScenario(t.scenarioId)
+      await removeOne(t.scenarioId)
       toast.success(`已删除：${label}`)
       opts.onMutated?.('remove')
       return true
@@ -243,6 +249,6 @@ export function useScenarioActions(opts: {
     shareOpen, shareTarget, openShare,
     promoTarget, promoFixed, openPromotion, openFixedPromotion, closePromotion,
     transferOpen, transferTarget, openTransfer,
-    publish, unpublish, remove,
+    publish, unpublish, remove, removeOne,
   }
 }

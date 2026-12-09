@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import SuitesModule from '@/components/project/modules/SuitesModule.vue'
 import * as suitesApi from '@/api/suites'
 import { confirmAction } from '@/utils/confirmAction'
+import { toast } from '@/utils/toast'
 import type { ProjectContext } from '@/api/projects'
 import type { SuiteCapabilities, SuiteSummary } from '@/api/suites'
 
@@ -431,6 +432,117 @@ describe('SuitesModule — 动作', () => {
     await retry.trigger('click')
     await flushPromises()
     expect(w.find('[data-testid="prj-suite-9"]').exists()).toBe(true)
+    w.unmount()
+  })
+})
+
+describe('SuitesModule — 批量删除(梳理稿新增 9,只做批量删除)', () => {
+  beforeEach(() => {
+    vi.mocked(suitesApi.deleteSuite).mockResolvedValue(undefined as never)
+  })
+
+  const del = (w: Mounted['w']) => w.find('[data-testid="prj-suite-batch-del"]')
+  const sel = (w: Mounted['w'], id: number) => w.find(`[data-testid="prj-suite-select-${id}"]`)
+  const selPage = (w: Mounted['w']) => w.find('[data-testid="prj-suite-select-page"]')
+  const checked = (w: Mounted['w'], id: number) =>
+    (sel(w, id).element as HTMLInputElement).checked
+
+  it('有能删的卡片才出勾选、「全选本页」与「删除」;行都不能删时三样都不出', async () => {
+    const a = await mountModule([suiteItem()])
+    expect(sel(a.w, 9).exists()).toBe(true)
+    expect(selPage(a.w).exists()).toBe(true)
+    expect(del(a.w).exists()).toBe(true)
+    a.w.unmount()
+    const b = await mountModule([suiteItem({ capabilities: CAPS.publicReader })])
+    expect(sel(b.w, 9).exists()).toBe(false)
+    expect(selPage(b.w).exists()).toBe(false)
+    expect(del(b.w).exists()).toBe(false)
+    b.w.unmount()
+  })
+
+  it('点卡片上的勾选不打开场景集;勾选后「删除 (N)」可点', async () => {
+    const { w, push } = await mountModule([
+      suiteItem(), suiteItem({ suiteId: 10, name: '回归集' }),
+    ])
+    expect((del(w).element as HTMLButtonElement).disabled).toBe(true)
+    await sel(w, 9).trigger('click')
+    expect(checked(w, 9)).toBe(true)
+    expect(del(w).text()).toBe('删除 (1)')
+    expect(push).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('全选本页:只勾当前页的卡片;换筛选重新取数后勾选清空', async () => {
+    const { w } = await mountModule([
+      suiteItem(), suiteItem({ suiteId: 10, name: '回归集' }),
+    ])
+    await selPage(w).setValue(true)
+    expect(checked(w, 9)).toBe(true)
+    expect(checked(w, 10)).toBe(true)
+    expect(del(w).text()).toBe('删除 (2)')
+    // 服务端分页:看不到的卡片核不了能力位,重新取数即清勾选
+    await w.find('[data-testid="prj-suite-filter-chain"]').trigger('click')
+    await flushPromises()
+    expect(checked(w, 9)).toBe(false)
+    expect(del(w).text()).toBe('删除')
+    w.unmount()
+  })
+
+  it('勾选 → 删除 (N) → 确认一次(红色)→ 逐条删 → 重拉;没有删除资格的不动', async () => {
+    const { w } = await mountModule([
+      suiteItem({ suiteId: 9, name: '冒烟集' }),
+      suiteItem({ suiteId: 10, name: '回归集' }),
+      suiteItem({ suiteId: 11, name: '巡检集', capabilities: CAPS.publicReader }),
+    ])
+    await sel(w, 9).setValue(true)
+    await sel(w, 10).setValue(true)
+    await sel(w, 11).setValue(true)
+    expect(del(w).text()).toBe('删除 (2)')
+    expect(del(w).attributes('title')).toBe('删除勾选的 2 个场景集(另有 1 个你没有删除权限,不会动)')
+
+    const loadsBefore = vi.mocked(suitesApi.listProjectSuites).mock.calls.length
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(confirmAction).toHaveBeenCalledWith(
+      '删除勾选的 2 个场景集？成员场景不受影响，操作不可撤销。另有 1 个你没有删除权限，不会动。',
+      '批量删除场景集',
+      expect.objectContaining({ danger: true }))
+    expect(vi.mocked(suitesApi.deleteSuite).mock.calls.map((c) => c[0])).toEqual([9, 10])
+    expect(vi.mocked(suitesApi.listProjectSuites).mock.calls.length).toBe(loadsBefore + 1)
+    expect(checked(w, 9)).toBe(false)
+    // 没有资格的那张还在勾选里
+    expect(checked(w, 11)).toBe(true)
+    w.unmount()
+  })
+
+  it('取消:一条不删、勾选不动', async () => {
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    const { w } = await mountModule([suiteItem()])
+    await sel(w, 9).setValue(true)
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(suitesApi.deleteSuite).not.toHaveBeenCalled()
+    expect(checked(w, 9)).toBe(true)
+    w.unmount()
+  })
+
+  it('一条删失败:不中断,失败的点名;没删成的留在勾选里', async () => {
+    vi.mocked(suitesApi.deleteSuite).mockImplementation((id: number) =>
+      (id === 10 ? Promise.reject(new Error('成员场景正在执行')) : Promise.resolve(undefined)))
+    const { w } = await mountModule([
+      suiteItem({ suiteId: 9, name: '冒烟集' }),
+      suiteItem({ suiteId: 10, name: '回归集' }),
+    ])
+    await sel(w, 9).setValue(true)
+    await sel(w, 10).setValue(true)
+    await del(w).trigger('click')
+    await flushPromises()
+    expect(vi.mocked(suitesApi.deleteSuite).mock.calls.map((c) => c[0])).toEqual([9, 10])
+    expect(toast.success).toHaveBeenCalledWith('已删除 1 个场景集')
+    expect(toast.error).toHaveBeenCalledWith('批量删除场景集失败: 1 个失败：回归集（成员场景正在执行）')
+    expect(checked(w, 9)).toBe(false)
+    expect(checked(w, 10)).toBe(true)
     w.unmount()
   })
 })

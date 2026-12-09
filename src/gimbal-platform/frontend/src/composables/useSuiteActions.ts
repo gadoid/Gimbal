@@ -158,6 +158,17 @@ export function useSuiteActions(opts: {
     }
   }
 
+  /** 删一条,不确认、不提示 —— 单条删除与批量删除(useBatchDelete)共用;
+   *  确认与汇总各在自己那一层。 */
+  async function removeOne(suiteId: number): Promise<void> {
+    await deleteSuite(suiteId)
+  }
+
+  /** 删除失败的原因:409 / 422 的 detail 文案优先,没有再退到 message。 */
+  function removeErr(e: unknown): string {
+    return suiteErrDetail(e)?.message || (e as Error).message
+  }
+
   /** 删除;返回是否成功(详情页据此离开,失败留在原页)。 */
   async function remove(s: SuiteActionTarget): Promise<boolean> {
     const ok = await confirmAction(
@@ -168,12 +179,12 @@ export function useSuiteActions(opts: {
     )
     if (!ok) return false
     try {
-      await deleteSuite(s.suiteId)
+      await removeOne(s.suiteId)
       toast.success(`已删除：${s.name}`)
       opts.onMutated?.()
       return true
     } catch (e) {
-      showError('删除', undefined, suiteErrDetail(e)?.message || (e as Error).message)
+      showError('删除', undefined, removeErr(e))
       return false
     }
   }
@@ -211,7 +222,7 @@ export function useSuiteActions(opts: {
     preflightOpen, preflightId, running,
     openPreflight, onPreflightRun,
     copyOpen, copyTarget, openCopy, copyTo,
-    rename, publish, unpublish, remove,
+    rename, publish, unpublish, remove, removeOne, removeErr,
     shareOpen, shareTarget, openShare,
     promoTarget, openPromotion,
     transferOpen, transferTarget, openTransfer,
