@@ -98,6 +98,30 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-10 09:1x — 拉取 `b2d2ea9b` 重新部署(无迁移,重启后端 + 换包;§3.87–§3.97 上线)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉最新分支的最新代码重新部署」;
+  部署树 `/root/gimbal` 从 `feat/project-first-nav-impl`(`03060e90`)切到**最新分支**
+  `feat/row-actions-menu`(当前分支是它的祖先,快进无冲突),工作树 = 推送后的远端头
+  `b2d2ea9b`。自上一轮上线的 `6e98fe30` 起共 19 个提交:后端一处(`a1654f47`,
+  scenarios 约束失败不再牵连调用方——`scenario_store` / `scheme_store` 的
+  `except IntegrityError` 里删掉多余的 `db.rollback()`,台账 §3.88 之前置修复),
+  前端大半是行操作「⋯」菜单批次(集成任务行收进 ⋯ 与原生确认框退役、项目卡归档 /
+  恢复、项目令牌回调与吊销列受影响任务、执行记录行删除、删除确认统一两档、
+  场景 / 场景集批量删除、方案下拉晚到失败隔离、数据集晚到不串面板,台账 §3.87–§3.97)。
+  **无新迁移**:范围内没有 alembic 版本文件,live `alembic current` = `0081_project_join
+  (head)`,不动库、无 dump。后端:`systemctl restart gimbal-platform`(09:04:35),
+  09:04:39 `Application startup complete`,启动日志无 ERROR / WARNING;`/api/health` 200。
+  前端拉取侧门槛 vue-tsc 0 / eslint 0 / vitest rc=0(node v22.23.3,`--maxWorkers=2`,
+  217s;用例计数行被脚本截去,同门槛口径按 rc=0 记)→ vite build → 换包,入口
+  `index--oswX8n1.js`(上轮 `index-CTTCVlQv.js`,349 个文件);:8188 入口 HTML 与
+  dist 逐字节一致、**全部 352 个文件**经 :8188 取回的 sha256 与构建产物相同、
+  `/login` 200、`/admin/authz` 回落 SPA 壳 200、`/api/health` 经 :8188 200、
+  `GET /api/admin/authz/reference` 经 :8188 401。**Plate 未动**:本轮范围只改
+  gimbal-platform 前后端,`/plate/healthz` 经 :8188 200。旧包留
+  `dist.bak-20261210-0912`(换包前核对过备份与线上包 349 文件一致)。回滚:后端回到
+  `6e98fe30` 重启即可(无 schema 变化);前端恢复 `dist.bak-20261210-0912`。
+  浏览器实测未做。
+
 - **2026-12-09 12:27 — `6e98fe30`/`dd6a84d2` 上线(无迁移,重启后端 + 换包;§3.86 上线)**
   (共享开发机 `test-dev-server` / :8188,用户指示「按建议,然后不用实测了」(提交、
   推送、部署,浏览器实测不做);部署树 `/root/gimbal`,后端代码 = `6e98fe30`
