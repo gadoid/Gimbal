@@ -98,6 +98,33 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-10 20:1x — 拉取 `364f57de` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
+  非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「拉取最新代码 部署 平台前后端 和 Plate服务」。**共享开发机
+  `test-dev-server` / :8188 从本机连不上,本轮未动**:主机名不解析,SSH 配置里三个目标
+  分别 refused / 超时 / publickey 拒绝,候选地址的 :8188 无响应(与 11-21、12-10 凌晨两次
+  结论一致)。按 09:1x 轮的记录,那台机的 Plate 自 12-07 起没再重启;此后 Plate 包代码
+  零改动,语料只删一条(`platform.scenarios.post_import` 端点定义,`d4d2e976`),而
+  registry 是启动时装入内存的 —— 要它跟上语料,须在那台机自己的会话里重启。本机:
+  工作树 `b2d2ea9b` → `364f57de`(快进 1 个提交,只有 09:1x 轮的 runbook 记录,应用代码
+  与 `b2d2ea9b` 相同);`plate/artifacts` 检出 `105b782b` = `origin/plate/artifacts`。
+  起服前三服务与 Docker Desktop 均处停止态,容器 `gimbal-pg`(restart=no)为
+  `Exited (255)`,PG 日志「database system was not properly shut down; automatic
+  recovery」(redo 3F/935368F0 → 3F/935369A0);Docker Desktop 起来后手动
+  `docker start gimbal-pg`(宿主 15432)。**无迁移**:live `alembic current` =
+  `0081_project_join (head)` = 代码 head,public 54 表,不动库、无 dump。
+  `src/restart-services.ps1` 起三服务(20:14:54–55;后端单进程、不带 `--reload`):
+  后端 `Application startup complete` 无 ERROR / WARNING,`/api/health` 200,未登录探活
+  `GET /api/auth/me` / `GET /api/admin/authz/reference` 401 在位,live `/openapi.json`
+  **245 路径 / 315 个方法**与契约快照逐项相等;Plate `127.0.0.1:8890` 启动无告警,
+  `/healthz` 200(`m2_pool` pooled、commit `105b782b`;`git_head` 是实时读仓库的,只当
+  探活);前端 vite dev `:5173` ready 820 ms,`/` / `/login` / `/admin/authz` 200,代理下
+  `/api/health` 200、`/api/auth/me` 401、`/plate/healthz` 200,`/src/main.ts` 转换 200。
+  经办附记:从会话外壳直接调 `restart-services.ps1`,外壳因服务继承管道不返回;停掉
+  外壳后三进程 PID 不变、探活照常(Start-Process 脱离会话属实)。前端门槛本轮没跑
+  (应用代码与 09:1x 轮的 `b2d2ea9b` 相同,那轮 vue-tsc 0 / eslint 0 / vitest rc=0)。
+  浏览器实测未做。
+
 - **2026-12-10 09:1x — 拉取 `b2d2ea9b` 重新部署(无迁移,重启后端 + 换包;§3.87–§3.97 上线)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉最新分支的最新代码重新部署」;
   部署树 `/root/gimbal` 从 `feat/project-first-nav-impl`(`03060e90`)切到**最新分支**
