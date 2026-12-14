@@ -575,7 +575,7 @@ class TestExecution:
         ex = await _execution(ex_id)
         assert ex.scenario_name == f"临时调用 · {SVC} · {EP} 等 2 步"
         snap = await _snapshot(ex_id)
-        assert [s["id"] for s in snap["definition"]["steps"]] == ["s1", "s2"]
+        assert [s["endpoint"] for s in snap["definition"]["steps"]] == [EP, EP]
         assert snap["definition"]["steps"][1]["strategy"][0]["scope"] == "scenario"
         ex = await _wait_terminal(ex_id)
         assert ex.status == "done", ex.config_json

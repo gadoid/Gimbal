@@ -1090,11 +1090,13 @@ def build_adhoc_payload(
       —— 别名默认层正好注入该标签);别名未配凭证则省略,接口若需认证由
       执行器步骤级报错(方案 §五);
     * definition 级 ``scenarioId`` 只为满足 plate/执行器形状(前缀 sc),
-      执行行挂载的是 :func:`adhoc_placeholder_id`。
+      执行行挂载的是 :func:`adhoc_placeholder_id`;
+    * 步骤不带 ``id``:plate 与执行器的 Step 模型都是 ``extra="forbid"``,
+      多一个键 convert 即拒(400 invalid_action)。
     """
     systems = sorted({str(st["endpoint"]).split(".")[0] for st in steps})
     out_steps: list[dict] = []
-    for i, st in enumerate(steps):
+    for st in steps:
         svc = str(st["service"])
         call: dict[str, Any] = {"service": svc}
         cred = credential_by_service.get(svc)
@@ -1105,7 +1107,7 @@ def build_adhoc_payload(
             # 执行器 call.py 缺键报 PATH_PARAM_MISSING)
             call["path_params"] = {str(k): v for k, v in st["pathParams"].items()}
         step: dict[str, Any] = {
-            "kind": "step", "id": f"s{i + 1}",
+            "kind": "step",
             "endpoint": str(st["endpoint"]),
             "call": call,
             "request": {"kind": "request", "body": st.get("body", {})},
