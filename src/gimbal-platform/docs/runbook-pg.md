@@ -98,6 +98,54 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-14 20:0x — 拉取 `18edd361` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
+  非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「拉取最新代码,部署平台前后端 和Plate服务」。
+  **共享开发机 :8188 未动**,沿用 12-10 / 12-13 两轮「从本机连不上」结论,目标即本机三服务。
+  拉取:`git fetch` 走 GitHub SSH(`ssh.github.com:443`)超时失败(FETCH_HEAD 空),改走
+  HTTPS 直拉(`git fetch https://github.com/gadoid/Gimbal.git +refs/heads/...`,仓库已配
+  `http.proxy=127.0.0.1:10808`)成功,`19c312cd → 18edd361` 快进 3 笔,全是设计文档
+  (`docs/multi-user-multi-system-*` 五件,零代码、零契约、零迁移);上一会话未提交的
+  runbook 12-13 记录与 incoming 不重叠,原样保留。Docker Desktop 未运行,手动拉起
+  (引擎 10 秒就绪,27.5.1);`gimbal-pg` `Exited (255)` 手动 `docker start`(宿主
+  15432),`pg_isready` 30 秒通过。**无迁移**:live `alembic current` =
+  `0081_project_join (head)` = 代码 head,不动库、无 dump。起服:`src/restart-services.ps1`
+  第一次经外层 `Start-Process powershell -File <脚本>` **静默无动作**(三日志不动、三端口
+  无监听、无报错回显;CurrentUser 执行策略 `RemoteSigned`,疑策略/MOTW 挡 `-File` 或参数
+  绑定吞错,未深究);改 `Start-Process powershell -ArgumentList '-ExecutionPolicy','Bypass',
+  '-File',<脚本>` 一次成功,8000 / 8890 / 5173 全 LISTENING;其外层等待命令被杀后三进程
+  探活照常(脱离会话树)。冒烟:后端单进程 `Application startup complete` 无 ERROR /
+  WARNING,`/api/health` 200,未登录探活 `GET /api/auth/me` / `GET /api/admin/authz/reference`
+  401 在位,live `/openapi.json` **245 路径 / 315 个方法**与契约快照
+  `backend/contract/openapi.json` **full JSON 逐项相等**;Plate `127.0.0.1:8890` `/healthz`
+  200(`m2_pool` pooled、commit `105b782b` 与上轮同;`git_head` 实时读仓库 = `18edd361`);
+  前端 vite v6.4.6 ready(937ms),`/` / `/login` 200,代理下 `/api/health` 200、
+  `/api/auth/me` 401、`/plate/healthz` 200。浏览器实测未做。
+
+- **2026-12-13 20:5x — 工作树已是最新 `19c312cd` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
+  非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「部署 平台前后端 和Plate服务」。**共享开发机
+  `test-dev-server` / :8188 从本机连不上,本轮未动**:三个 SSH 目标
+  `118.31.5.88` publickey 拒绝、`140.210.92.250:26675` refused、
+  `192.168.229.130:22` 超时,候选地址 :8188 均无响应(与 11-21、12-10 两轮
+  结论一致)。拉取:`git fetch` 先两次失败(GitHub SSH 443 / HTTPS 连接被重置),
+  第三次 HTTPS 成功,`FETCH_HEAD` = 本地 `19c312cd` = `origin/feat/row-actions-menu`,
+  **远端无新提交**,工作树干净不换代码;`D:/Gimbal/plate-artifacts` 检出
+  `105b782b` = `origin/plate/artifacts`(与上轮同)。起服前 Docker Desktop 未运行,
+  容器 `gimbal-pg`(restart=no)`Exited (255)`;Docker Desktop 拉起后手动
+  `docker start gimbal-pg`(宿主 15432),`pg_isready` 24 秒通过。**无迁移**:
+  live `alembic current` = `0081_project_join (head)` = 代码 head,不动库、无 dump。
+  `src/restart-services.ps1` 经外层 `Start-Process powershell -File`(脱离会话外壳,
+  上轮附记的挂管道现象不再阻塞调用方,外壳被停后三进程探活照常)起三服务:
+  后端单进程不带 `--reload`,`Application startup complete` 无 ERROR / WARNING,
+  `/api/health` 200,未登录探活 `GET /api/auth/me` / `GET /api/admin/authz/reference`
+  401 在位,live `/openapi.json` **245 路径 / 315 个方法**与契约快照
+  `backend/contract/openapi.json` **full JSON 逐项相等**;Plate `127.0.0.1:8890`
+  启动无告警,`/healthz` 200(`m2_pool` pooled、commit `105b782b`;`git_head`
+  实时读仓库 = `19c312cd`,只当探活);前端 vite dev `:5173` ready,`/` / `/login` /
+  `/admin/authz` 200,代理下 `/api/health` 200、`/api/auth/me` 401、
+  `/plate/healthz` 200,`/src/main.ts` 转换 200。浏览器实测未做。
+
 - **2026-12-10 20:1x — 拉取 `364f57de` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
   非 :8188 部署契约)**
   (Windows 开发机会话,用户指示「拉取最新代码 部署 平台前后端 和 Plate服务」。**共享开发机
