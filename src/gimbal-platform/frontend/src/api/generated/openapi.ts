@@ -1317,6 +1317,7 @@ export interface PrecheckResult {
   envMixed?: boolean
   envUnspecified?: boolean
   envWarnings?: Array<unknown>
+  execConfigError?: Record<string, unknown> | null
   found?: boolean
   missingAuths?: Array<unknown>
   notCircled?: Array<unknown>

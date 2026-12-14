@@ -6432,6 +6432,18 @@
             "title": "Envwarnings",
             "type": "array"
           },
+          "execConfigError": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigerror"
+          },
           "found": {
             "default": true,
             "title": "Found",
@@ -26349,7 +26361,7 @@
     },
     "/api/run/precheck": {
       "post": {
-        "description": "批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。\n\nwebhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做\n预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)\n不传即自动以当前令牌预检。JWT 只能预检自己可管理的令牌\n(``can_manage``;user 角色仅限自己的个人令牌)。",
+        "description": "批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。\n\n每条按派发同序解析生效执行配置(显式 > 项目默认;不可加载 = 该条\n不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定随配置生效\n—— 省略配置 ID 与派发一样落到项目默认行。``schemeId=\"raw\"`` 是零方案\n的裸配方,与执行同款不做方案/数据集判定,其余检查照常。\n\nwebhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做\n预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)\n不传即自动以当前令牌预检。JWT 只能预检自己可管理的令牌\n(``can_manage``;user 角色仅限自己的个人令牌)。",
         "operationId": "precheck_run_api_run_precheck_post",
         "parameters": [
           {
@@ -26460,7 +26472,7 @@
     },
     "/api/runs/preview": {
       "post": {
-        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。",
+        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
         "operationId": "preview_effective_config_api_runs_preview_post",
         "requestBody": {
           "content": {

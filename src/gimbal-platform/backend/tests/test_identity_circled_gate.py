@@ -289,7 +289,8 @@ async def test_row_binding_outside_circled(client, plate_mock, monkeypatch):
 @pytest.mark.asyncio
 async def test_precheck_endpoint_not_circled_advisory(client, plate_mock):
     """预检端点 advisory:notCircled 差集 + scheme_valid=False(真拒在
-    派发 409);未按执行配置口径 = 空清单。"""
+    派发 409);省略配置 ID 落项目默认行,本场景无默认行 = 空清单(省略
+    而默认行带圈定的腿见 test_precheck_dispatch_consistency)。"""
     from app.models.composer_run_scheme import ComposerRunScheme
     from app.services import scheme_store
     h, uid, _ = await _setup_pair(client, "circ7", "sc-circ-7")

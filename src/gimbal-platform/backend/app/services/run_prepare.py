@@ -856,6 +856,7 @@ async def resolve_effective_config(
     slot_map: dict[str, str] | None = None,
     exec_carry_overrides: dict[str, dict[str, Any]] | None = None,
     exec_carry_removals: "dict[str, list[str]] | None" = None,
+    skip_carry: bool = False,
 ) -> EffectiveConfig:
     """组合环境/地址/条目装载/carry(预览与执行同源;见类注释)。
 
@@ -865,7 +866,10 @@ async def resolve_effective_config(
     分层②:``slot_map``({声明条目: 池取用条目},执行配置绑定)与
     ``exec_carry_overrides``({目录服务: {字段: 值}},区规则已由调用方
     裁)—— 预览逐值带来源:被覆盖条目标 ``slotSource='exec_config'``,
-    carry 覆盖值标 ``source='exec_config'``(§5 守则「自证每个值的来路」)。"""
+    carry 覆盖值标 ``source='exec_config'``(§5 守则「自证每个值的来路」)。
+
+    ``skip_carry``:与 :func:`prepare_exec` 同名同义(raw 保留字关闭
+    carry)—— 不装配 carry,``carry`` / ``carry_defaults`` 为空。"""
     from . import carry_store, service_aliases
     from .carry_injection import _step_service, merge_carry_tiers
     from .env_chain import EnvChoice
@@ -916,6 +920,13 @@ async def resolve_effective_config(
             if lookup.get(a, a) not in by_slot)
     elif injection:
         missing = sorted(injection)
+
+    if skip_carry:
+        # raw 保留字:carry 关闭(prepare_exec 同款)—— 不装配、不查层序
+        return EffectiveConfig(
+            env=(env.snapshot() if env and env.env_id is not None else None),
+            services=services_out, auths=auths_out, missing_auths=missing,
+            carry={}, carry_defaults={})
 
     # carry:tier 序逐层归并,逐 path 标注来源(作用域:键层级);
     # 分层②:执行配置覆盖层压在层序之上(场景显式在 carry_face 已先行);

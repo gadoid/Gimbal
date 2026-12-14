@@ -679,7 +679,7 @@ export interface PrecheckItem {
   scenarioId: string
   schemeId: string
   /** §8.5:按该执行配置口径预检(换用 slot_map 折进有效身份集合,
-   *  与派发同一折叠);缺省 = 不按执行配置口径 */
+   *  与派发同一折叠);缺省 = 项目默认行(同派发) */
   execConfigId?: number
 }
 
@@ -721,6 +721,10 @@ export interface PrecheckResult {
   envContext?: { environmentId: number; environmentSource: string } | null
   /** §8.5:跨标签凭证提示(账户标签 ≠ 执行标签 —— 凭证解耦,不拦截) */
   envWarnings?: string[]
+  /** 生效执行配置不可加载(码同派发面 404 exec_config_not_found):非空即
+   *  该条不可跑(schemeValid=false),其余检查不进行。省略 execConfigId 与
+   *  派发一样落到项目默认行,默认行失权同样在此报 */
+  execConfigError?: { code: string; message?: string } | null
 }
 
 /** 批量预检:队列 N 条一次发回判定面(失效判定的服务端唯一实现,§1.6) */

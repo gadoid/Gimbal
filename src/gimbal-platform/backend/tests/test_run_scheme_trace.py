@@ -1,9 +1,12 @@
 """RunRequest 方案溯源:config_json 快照携带 schemeId/schemeName(快照语义,
-改名不断链);缺省字段不阻断既有运行。"""
+改名不断链);缺省字段不阻断既有运行。显式给出的方案须属于本场景 ——
+不存在的 ID 是 422 scheme_not_owned(test_run_scheme_ownership),不再当
+纯溯源字段放行。"""
 from pathlib import Path
 
 from sqlalchemy import select
 
+from app.models.composer_run_scheme import ComposerRunScheme
 from app.models.execution import Execution
 from .helpers import launch_ok as _ok, make_draft, wait_until
 from .test_scenario_visibility_and_copy import _member
@@ -14,6 +17,16 @@ async def _setup(client, username="alice"):
     r = await client.post("/api/scenarios", headers=h, json=make_draft())
     assert r.status_code == 201, r.text
     return h, r.json()["meta"]["scenarioId"]
+
+
+async def _default_scheme_id(sid: str) -> str:
+    from app.core.db import SessionLocal
+    from app.services import scheme_store
+    async with SessionLocal() as db:
+        await scheme_store.ensure_default_scheme(db, sid)
+        return (await db.execute(select(ComposerRunScheme.scheme_id).where(
+            ComposerRunScheme.scenario_id == sid,
+            ComposerRunScheme.is_default.is_(True)))).scalar_one()
 
 
 def _mock_fanout(monkeypatch) -> list:
@@ -48,16 +61,17 @@ async def _execution_config_json(execution_id: int) -> dict:
 
 async def test_config_json_carries_scheme_trace(client, monkeypatch):
     h, sid = await _setup(client)
+    scheme_id = await _default_scheme_id(sid)
     cases = _mock_fanout(monkeypatch)
     r = await client.post("/api/runs", headers=h, json={
         "scenarioId": sid, "dataSetIds": [], "dataSetSelection": [],
         "injectionEntryIds": [], "serviceBindings": {},
-        "schemeId": "rs-042", "schemeName": "冒烟方案",
+        "schemeId": scheme_id, "schemeName": "冒烟方案",
     })
     assert r.status_code == 201, r.text
     await wait_until(lambda: len(cases) >= 1)
     config_json = await _execution_config_json(r.json()["executionId"])
-    assert config_json.get("schemeId") == "rs-042"
+    assert config_json.get("schemeId") == scheme_id
     assert config_json.get("schemeName") == "冒烟方案"
 
 

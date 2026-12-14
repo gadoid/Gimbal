@@ -3,8 +3,9 @@
 请求 ``steps`` 是配方,与入站调用同一原则收紧(§三):只能带锚点、服务别名、
 值与取回声明;method / path / headers / 地址 / 凭证 / 版本全部由平台按
 plate 定义、别名表、环境版本线补。校验全部在派发前完成(§四 2–6),
-不通过即 4xx、不建执行行;顺序:结构 → 锚点存在 → 服务别名 → 地址落点
-→ 版本 → 组装 → 干跑 convert。身份闸(§四.1,403)在路由层。
+不通过即 4xx、不建执行行;顺序:结构 → 锚点存在 → 服务别名 → 执行配置
+换用 → 地址落点 → 版本 → 取用 → 组装 → 干跑 convert。身份闸(§四.1,
+403)在路由层。
 
 干跑 convert 的结果不缓存进执行:执行期按正常链路再 convert 一次,
 「派发前校验」与「执行」走同一代码路径,不分叉。
@@ -243,7 +244,7 @@ async def check_addresses(
 ) -> None:
     """§四.4 + §8.2:地址落点走执行同一条 ③ 层链(``base_urls_for``,
     标签 = 身份标签 > 平台默认 —— adhoc 无项目归属;``identity_names``
-    = 本次临时调用的身份条目名集)。缺 422 ``adhoc_service_unresolved``。"""
+    = 换用后的有效身份条目名集)。缺 422 ``adhoc_service_unresolved``。"""
     from . import env_chain, service_aliases as _sa
     from .run_materialize import service_url_resolved
 
@@ -264,6 +265,31 @@ async def check_addresses(
             "以下服务未配置地址(所选标签的部署表均缺),"
             "执行器无从落地址: " + "、".join(missing),
             extra={"services": missing})
+
+
+async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
+                         services: list[str]) -> dict[str, str]:
+    """执行配置绑定的取用换条目映射({声明条目: 换用条目})。
+
+    临时调用无项目:显式只能选发起主体本人的个人行(派发段
+    ``_resolve_dispatch_exec_cfg`` 同口径);解析失败 404
+    ``exec_config_not_found``,码与状态同派发面。步骤的 ``call.service``
+    即条目名(``build_adhoc_payload`` 同形),换用表按它查。"""
+    from .exec_config import ExecConfigNotFound, load_choice
+    from .service_aliases import slot_lookup_overrides
+
+    config_id = getattr(req, "exec_config_id", None)
+    if config_id is None:
+        return {}
+    try:
+        cfg = await load_choice(db, user_id, None, config_id)
+    except ExecConfigNotFound as e:
+        raise AdhocRejected("exec_config_not_found", str(e),
+                            status=404) from None
+    if cfg is None or not (cfg.explicit and cfg.bindings):
+        return {}
+    return await slot_lookup_overrides(
+        db, [{"call": {"service": n}} for n in services], None, cfg.bindings)
 
 
 async def _latest_on_line(system: str, line: str) -> str | None:
@@ -299,7 +325,7 @@ async def resolve_versions(
     identity_names: list[str] | None = None,
 ) -> dict[str, str]:
     """§四.5 / P3-D6 + §8.2:``release`` 指定的系统用它;否则**本次标签**
-    (身份标签 > 平台默认;``identity_names`` = 临时调用的身份条目名集)
+    (身份标签 > 平台默认;``identity_names`` = 换用后的有效身份条目名集)
     的 ``lines[系统]`` → 线内最新修订。取不到(无标签 / 标签未声明该
     系统 / plate 无此线)→ 422 ``adhoc_version_unresolved``。
     """
@@ -388,11 +414,16 @@ async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
     endpoint_services = await lookup_endpoint_services(steps)
     rows = await load_alias_rows(db, services)
     check_services(steps, rows, endpoint_services)
-    # §8.2:标签 = 身份标签 > 平台默认(rows = 条目名;无项目归属)
-    await check_addresses(db, services, user_id, identity_names=list(rows))
+    # 执行配置换用先于地址 / 版本 / 取用三项校验:换用后的条目才是实际
+    # 取用的身份(派发段 _resolve_slot_and_circled 同一折叠)。按声明条目
+    # 判,版本线会随声明条目的标签算,地址与账户也不按最终身份校验。
+    slot_map = await _exec_slot_map(db, req, user_id, services)
+    effective = [slot_map.get(n, n) for n in rows]
+    # §8.2:标签 = 身份标签 > 平台默认(条目名;无项目归属)
+    await check_addresses(db, services, user_id, identity_names=effective)
     meta_plate = await resolve_versions(db, steps, req.release,
                                         user_id=user_id,
-                                        identity_names=list(rows))
+                                        identity_names=effective)
     # 身份条目须在本人个人池可取用(adhoc 无
     # 项目归属)—— 此前缺账户静默漏到引擎层匿名调用;与场景派发
     # identity_missing 硬门同口径(422 是 adhoc 的拒发通道)。排在
@@ -400,7 +431,7 @@ async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
     # missing/ambiguous 分类报 —— 差集统一报
     # 「未登记」会把 account_ambiguous 误标,排障指向错误修复面。
     _picked, _missing_ids, _ambig_ids = await pick_bindings_full(
-        db, user_id, list(rows))
+        db, user_id, effective)
     if _missing_ids:
         raise AdhocRejected(
             "identity_missing",

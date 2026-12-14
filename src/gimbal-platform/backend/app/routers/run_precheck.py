@@ -33,8 +33,10 @@ from ..models import ComposerDataSet
 from ..models.composer_scenario import ComposerScenario
 from ..services import run_dispatcher, scenario_store, scheme_store
 from ..services.access_token import Principal
+from ..services.exec_config import ExecConfigChoice
 from ..services.run_dispatcher import definition_from_payload
 from ..services.run_materialize import referenced_services
+from ..services.run_params import RAW_SCHEME_ID
 
 router = APIRouter(prefix="/run", tags=["runs"])
 
@@ -87,8 +89,8 @@ class PrecheckItem(BaseModel):
     scenario_id: str = Field(alias="scenarioId", min_length=3, max_length=128)
     scheme_id: str = Field(alias="schemeId", min_length=1, max_length=128)
     # §8.5:按该执行配置的口径预检(换用 slot_map 折进有效身份集合,
-    # 与派发同一折叠);缺省 None = 不按执行配置口径。不可加载 = 忽略
-    #(执行配置自身的可用性在它的页面暴露,这里不连坐)。
+    # 与派发同一折叠);缺省 None = 项目默认行(同派发)。不可加载 =
+    # 该条不可跑(``execConfigError``,码同派发面 404)。
     exec_config_id: "int | None" = Field(default=None, alias="execConfigId", ge=1)
 
 
@@ -163,6 +165,11 @@ class PrecheckResult(BaseModel):
     # §20.3:稳定错误码携带方案 revision(修复命令的 expected_revision 数据源)
     repair_revision: "int | None" = Field(default=None,
                                          alias="repairRevision")
+    # 生效执行配置不可加载({code, message};派发面同一配置是 404,码同
+    # ``exec_config_not_found``):非空即该条不可跑(scheme_valid=False),
+    # 其余检查不进行 —— 派发在该处拒绝,按「无配置」继续预检会给出相反结论
+    exec_config_error: dict | None = Field(default=None,
+                                             alias="execConfigError")
 
 
 @router.post("/precheck", response_model=list[PrecheckResult])
@@ -173,6 +180,11 @@ async def precheck_run(
     token_id: Annotated[int | None, Query(alias="tokenId", ge=1)] = None,
 ) -> list[PrecheckResult]:
     """批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。
+
+    每条按派发同序解析生效执行配置(显式 > 项目默认;不可加载 = 该条
+    不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定随配置生效
+    —— 省略配置 ID 与派发一样落到项目默认行。``schemeId="raw"`` 是零方案
+    的裸配方,与执行同款不做方案/数据集判定,其余检查照常。
 
     webhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做
     预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)
@@ -205,56 +217,43 @@ async def precheck_run(
                 scheme_found=False, scheme_valid=False,
             ))
             continue
-        _slot_map, _circled = await _item_slot_map(db, user, item, scen_row)
         one = await _precheck_one(
             db, scen_row, item, token=token,
             user_id=user.id if user is not None else None,
-            user=user, slot_map=_slot_map, circled=_circled)
+            user=user, resolve_exec_cfg=True)
         # 评审二轮 P1-2(AC-45 口径):blocked 装配闸先行 —— 辅助的内置
         # 凭证告警会 resolve_exec_auths 解密执行人身份,repair_blocked 时
         # 一并跳过,凭证调用数为零
-        if not one.repair_blocked:
+        if not one.repair_blocked and one.exec_config_error is None:
             one.builtin_auth_shadowed = await builtin_auth_shadowed(
                 user.id if user is not None else None, scen_row)
         out.append(one)
     return out
 
 
-async def _item_slot_map(db, user, item: PrecheckItem,
-                         scen_row) -> tuple[dict[str, str],
-                                            frozenset[str]]:
-    """§8.5 ``PrecheckItem.execConfigId``:按执行配置口径预检(§11.2
-    单选 —— 显式须本人个人行或当前项目行)—— 换用 slot_map 折进有效
-    身份集合(与派发同一折叠);圈定集(决策 1 阶段 1)一并带回
-    (advisory 差集在 ``_precheck_one`` 算)。不可加载 = 忽略(他人
-    配置/已删/无 use 权限:执行配置自身页面暴露,这里不连坐,派发面
-    fail-closed 兜底)。"""
-    if item.exec_config_id is None or user is None:
-        return {}, frozenset()
+async def _item_exec_choice(
+    db, user, item: PrecheckItem, scen_row,
+) -> "tuple[ExecConfigChoice | None, PrecheckResult | None]":
+    """生效执行配置(§11.2 单选,``load_choice`` 单源 —— 与派发同一解析:
+    显式 = 本人个人行或当前项目行;未显式 = 项目默认行,默认行同样过
+    use 面)。圈定对默认行同样生效(决策 1),所以省略配置 ID 也要解析。
+
+    解析失败不降级:派发面同一配置是 404 ``exec_config_not_found``,预检
+    若按「无配置」口径继续,会对一个派发必拒的条目给出可跑结论。返回
+    ``(生效配置, None)`` 或 ``(None, 该条的不可跑结论)``。"""
+    if user is None:
+        return None, None
+    from ..services.exec_config import ExecConfigNotFound, load_choice
     try:
-        from ..services.exec_config import load_choice
-        cfg = await load_choice(db, user.id, scen_row.project_id,
-                                item.exec_config_id)
-    except Exception as e:  # noqa: BLE001 — 预检不因配置不可加载而连坐
-        logger.warning("run_precheck: 执行配置加载失败,该配置跳过鉴权预检:{}", e)
-        return {}, frozenset()
-    if cfg is None:
-        return {}, frozenset()
-    circled = cfg.circled
-    if not cfg.explicit or not cfg.bindings:
-        return {}, circled
-    from ..services.scenario_store import get_row as _get_scen
-    scen = await _get_scen(db, item.scenario_id)
-    if scen is None:
-        return {}, circled
-    from ..services.service_aliases import slot_lookup_overrides
-    try:
-        return await slot_lookup_overrides(
-            db, (definition_from_payload(scen.payload or {})
-                 ).get("steps") or [], None, cfg.bindings), circled
-    except Exception as e:  # noqa: BLE001 — 覆盖解析失败,按无覆盖预检
-        logger.warning("run_precheck: slot 覆盖解析失败,按无覆盖口径预检:{}", e)
-        return {}, circled
+        return await load_choice(
+            db, user.id, scen_row.project_id, item.exec_config_id), None
+    except ExecConfigNotFound as e:
+        bad = PrecheckResult(scenario_id=item.scenario_id,
+                             scheme_id=item.scheme_id)
+        bad.scheme_valid = False
+        bad.exec_config_error = {"code": "exec_config_not_found",
+                                 "message": str(e)}
+        return None, bad
 
 
 async def builtin_auth_shadowed(executor_id: int | None,
@@ -286,23 +285,37 @@ async def _precheck_one(
     db: AsyncSession, scen: ComposerScenario, item: PrecheckItem,
     *, token: "Any | None" = None, user_id: int | None = None,
     user: "Any | None" = None,
-    slot_map: dict[str, str] | None = None,
-    circled: "frozenset[str] | None" = None,
+    resolve_exec_cfg: bool = False,
 ) -> PrecheckResult:
+    """一条「用例 × 方案」的预检结论。
+
+    ``resolve_exec_cfg``:批量预检端点传 True —— 按派发同序解析生效执行
+    配置(显式 > 项目默认),换用与圈定随配置生效;场景集校验不传(逐
+    单元派发不吃换用与圈定,见 graph_dispatch)。"""
     result = PrecheckResult(scenario_id=item.scenario_id, scheme_id=item.scheme_id)
     raw_payload = scen.payload or {}
 
     # ── 方案本体 ──────────────────────────────────────────────────
-    try:
-        scheme = await scheme_store.get_row(db, scen.scenario_id, item.scheme_id)
-    except KeyError:
-        result.scheme_found = False
-        result.scheme_valid = False
-        return result
+    scheme = None
+    payload: dict[str, Any]
+    if item.scheme_id == RAW_SCHEME_ID:
+        # raw 保留字:零方案的虚拟裸配方(派发同款,_gate_scheme=None)——
+        # 不取方案与组合绑定,无数据集与注入条目;身份/凭证/标签/圈定的
+        # 检查照常。执行可用而预检判「方案无效」,是对可跑的裸调用给出
+        # 不可跑结论。
+        payload = scheme_store.normalized(None)
+    else:
+        try:
+            scheme = await scheme_store.get_row(
+                db, scen.scenario_id, item.scheme_id)
+        except KeyError:
+            result.scheme_found = False
+            result.scheme_valid = False
+            return result
 
     # ── §20.3 统一装配闸(先于一切数据集/身份/凭证/地址解析;AC-45:
     # blocked 在凭证解析前返回授权投影,凭证调用数为零)────────────
-    if scheme.repair_status == "blocked":
+    if scheme is not None and scheme.repair_status == "blocked":
         result.scheme_valid = False
         result.repair_blocked = True
         result.repair_code = "scheme_repair_required"
@@ -316,7 +329,8 @@ async def _precheck_one(
             result.repair_reason = GENERIC_PROJECTION
         return result
 
-    payload: dict[str, Any] = scheme_store.normalized(scheme.payload)
+    if scheme is not None:
+        payload = scheme_store.normalized(scheme.payload)
     selection = payload.get("dataSetSelection") or []
     entry_ids = payload.get("injectionEntryIds") or []
     # M3 执行装配:组合垫底(预检面,v4 §3.2「该处垫底,与执行同基础」)
@@ -325,7 +339,26 @@ async def _precheck_one(
     from ..services.account_combo import combo_base, pad_bindings
     bindings = pad_bindings(
         payload.get("serviceBindings") or {},
-        await combo_base(db, scheme.account_combo_id))
+        await combo_base(db, scheme.account_combo_id if scheme is not None
+                         else None))
+
+    # ── 执行配置(§11.2 单选)与换用(分层②):顺序同派发 —— 先定方案与
+    # 组合绑定,再取配置,再按有效绑定算换用(dispatch_target:_validated_
+    # bindings → 组合垫底 → _resolve_slot_and_circled)。换用表以服务键的
+    # 绑定级别名为键查,绑定传空时「方案把服务映到条目、配置再换掉该
+    # 条目」的换用整条丢失,预检看到的是换用前的身份。
+    exec_cfg: ExecConfigChoice | None = None
+    if resolve_exec_cfg:
+        exec_cfg, cfg_error = await _item_exec_choice(db, user, item, scen)
+        if cfg_error is not None:
+            return cfg_error
+    slot_map: dict[str, str] = {}
+    if exec_cfg is not None and exec_cfg.explicit and exec_cfg.bindings:
+        from ..services.service_aliases import slot_lookup_overrides
+        slot_map = await slot_lookup_overrides(
+            db, definition_from_payload(raw_payload).get("steps") or [],
+            bindings, exec_cfg.bindings)
+    circled = exec_cfg.circled if exec_cfg is not None else frozenset()
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
     ds_ids = sorted({s.get("datasetId") for s in selection

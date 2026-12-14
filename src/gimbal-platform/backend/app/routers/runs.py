@@ -36,7 +36,9 @@ from ..schemas.scenario_composer import (
     DataSetSelection, RunOptions, RunRequest, RunResponse, ServiceBinding,
 )
 from ..services import access_token as at
-from ..services import run_dispatcher, run_params, scenario_store
+from ..services import (
+    run_dispatcher, run_params, scenario_store, scheme_store,
+)
 from ..services.access_token import Principal
 
 
@@ -101,6 +103,17 @@ def _reject_inbound_recipe(body: RunRequest) -> None:
             })
 
 
+def _scheme_not_owned(scheme_id: str) -> HTTPException:
+    """显式给出的方案不属于目标场景 —— 422 ``scheme_not_owned``(令牌面
+    ``_apply_scheme_recipe`` 与 JWT 手动发起同码)。"""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={
+            "code": "scheme_not_owned",
+            "message": f"执行方案不存在或不属于该场景: {scheme_id}",
+        })
+
+
 async def _apply_scheme_recipe(
     db: AsyncSession, scen, body: RunRequest,
 ):
@@ -133,12 +146,7 @@ async def _apply_scheme_recipe(
             scheme = await scheme_store.get_row(
                 db, scen.scenario_id, body.scheme_id)
         except KeyError:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "code": "scheme_not_owned",
-                    "message": f"执行方案不存在或不属于该场景: {body.scheme_id}",
-                }) from None
+            raise _scheme_not_owned(body.scheme_id) from None
     else:
         scheme = await scheme_store.resolve_for_run(
             db, scen.scenario_id, None)
@@ -400,7 +408,9 @@ async def preview_effective_config(
     —— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台
     默认**(显式链位不承载,ADR-0003 #21)。
     绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。
-    执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。"""
+    执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。
+    ``schemeId="raw"``:零方案裸配方(与执行同款),carry 关闭并带
+    ``carrySkipped: true``。"""
     from pydantic import ValidationError
 
     from ..schemas.scenario_composer import (ServiceBinding,
@@ -441,7 +451,10 @@ async def preview_effective_config(
             "code": "binding_invalid",
             "message": e.errors()[0].get("msg", str(e))}) from None
     scheme_id = body.get("schemeId")
-    if scheme_id:
+    # raw 保留字:零方案的虚拟裸配方(与派发同款)—— 不查方案、不取方案
+    # 与组合绑定、carry 关闭。执行可用而预览 404,就没有可比的基准。
+    _raw = scheme_id == run_params.RAW_SCHEME_ID
+    if scheme_id and not _raw:
         try:
             sch = await scheme_store.get_row(db, sid, scheme_id)
             # §20.3 统一装配闸(UPC M3 预览装配面):blocked 方案不进入
@@ -541,8 +554,8 @@ async def preview_effective_config(
         project_id=scen.project_id, environment=env,
         cred_project_id=cred_project_id,
         slot_map=_slot_map or None, exec_carry_overrides=_exec_carry,
-        exec_carry_removals=_exec_removals)
-    return {
+        exec_carry_removals=_exec_removals, skip_carry=_raw)
+    out = {
         "env": cfg.env,
         "services": cfg.services,
         "auths": cfg.auths,
@@ -550,6 +563,10 @@ async def preview_effective_config(
         "carry": cfg.carry,
         "carryDefaults": cfg.carry_defaults,
     }
+    if _raw:
+        # carry 关闭要显式可辨:空对象不等于「未配置 carry」
+        out["carrySkipped"] = True
+    return out
 
 
 @router.post("", response_model=RunResponse, status_code=status.HTTP_201_CREATED)
@@ -644,6 +661,16 @@ async def post_run(
         if principal.is_token:
             # M1:配方一律取服务端方案(方案由场景属主维护,可信来源)
             await _apply_scheme_recipe(db, scen, body)
+        elif body.scheme_id and body.scheme_id != run_params.RAW_SCHEME_ID:
+            # JWT 面与令牌面同闸:显式给出的方案必须属于本场景。派发段
+            # resolve_for_run 的回落服务重跑 / 集成链与「模板上存了已删
+            # 方案 id」的存量场景;页面用缓存的方案清单发起,方案已被删除
+            # 时静默落到默认方案会跑错配方。
+            try:
+                await scheme_store.get_row(
+                    db, scen.scenario_id, body.scheme_id)
+            except KeyError:
+                raise _scheme_not_owned(body.scheme_id) from None
         # ④ 个人模式(JWT 或个人令牌):资格见 _require_can_run(属主 ∨ admin ∨
         # 引用,§7.6;public 不开执行 —— 公共资源跑需先 fork,不变量 7)
         await _require_can_run(db, user, scen, what="this scenario")

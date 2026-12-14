@@ -94,6 +94,9 @@ export interface EffectiveConfigPreview {
   missingAuths: string[]
   carry: Record<string, Record<string, PreviewCarryValue>>
   carryDefaults: Record<string, PreviewCarryValue>
+  /** schemeId="raw"(零方案裸配方)专属:carry 关闭,不装配(派发同款);
+   *  空的 carry / carryDefaults 不等于「未配置 carry」 */
+  carrySkipped?: boolean
 }
 
 export function previewEffectiveConfig(
