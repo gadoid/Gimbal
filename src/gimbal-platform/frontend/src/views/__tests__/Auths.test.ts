@@ -239,6 +239,43 @@ describe('Auths — 创建 / 编辑 / 删除', () => {
     w.unmount()
   })
 
+  it('编辑:存量账号字段为 null 时,没动过的字段按 null 写回,不变成空串(第二轮评审 P2-02)', async () => {
+    vi.mocked(api.list).mockResolvedValue({
+      items: [{ ...sample, accountFields: { note: null, retry: 3 } }],
+      total: 1, page: 1, pageSize: 50, tokenTypeCounts: { Bearer: 1 },
+    } as never)
+    const w = mountPage()
+    await flushPromises()
+    await clickInlineEdit(w)
+    // null 在输入框里显示为空;个人池的 patch 恒带整份 accountFields,
+    // 此前这里会把 null 写成 '' 落库
+    expect((q('[data-testid="f-af-value-0"]').element as HTMLInputElement).value).toBe('')
+    await q('[data-testid="f-password"]').setValue('newpass')
+    await q('form').trigger('submit')
+    await vi.waitFor(() => expect(api.patch).toHaveBeenCalled())
+    const payload = vi.mocked(api.patch).mock.calls[0][1] as Record<string, unknown>
+    expect(payload.accountFields).toEqual({ note: null, retry: 3 })
+    w.unmount()
+  })
+
+  it('编辑:null 那行改成了文本就提交文本;用户新增的空行仍提交空串(与预置 null 分得开)', async () => {
+    vi.mocked(api.list).mockResolvedValue({
+      items: [{ ...sample, accountFields: { note: null } }],
+      total: 1, page: 1, pageSize: 50, tokenTypeCounts: { Bearer: 1 },
+    } as never)
+    const w = mountPage()
+    await flushPromises()
+    await clickInlineEdit(w)
+    await q('[data-testid="f-af-value-0"]').setValue('改过了')
+    await q('[data-testid="f-af-add"]').trigger('click')
+    await q('[data-testid="f-af-key-1"]').setValue('added')
+    await q('form').trigger('submit')
+    await vi.waitFor(() => expect(api.patch).toHaveBeenCalled())
+    const payload = vi.mocked(api.patch).mock.calls[0][1] as Record<string, unknown>
+    expect(payload.accountFields).toEqual({ note: '改过了', added: '' })
+    w.unmount()
+  })
+
   it('编辑:账号字段重名 → 拦截提交并点名重复的键(此前后一行静默覆盖前一行)', async () => {
     vi.mocked(api.list).mockResolvedValue({
       items: [{ ...sample, accountFields: { orgNo: 'A' } }],

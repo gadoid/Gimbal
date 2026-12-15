@@ -684,6 +684,12 @@ export interface PrecheckItem {
   /** §8.5:按该执行配置口径预检(换用 slot_map 折进有效身份集合,
    *  与派发同一折叠);缺省 = 项目默认行(同派发) */
   execConfigId?: number
+  /** 2026-12-15 第二轮评审 P1-03:右栏的临时换绑随预检下发,与派发请求
+   *  同一份 —— 给了就只认它(空对象 = 明确不带,与派发「只认请求」同款);
+   *  缺省 = 不带,后端按方案原值预检。令牌面不得携带(422) */
+  serviceBindings?: Record<string, ServiceBinding>
+  /** 所选凭证来源(与派发请求同一字段);缺省 = 不带,后端两个池都报 */
+  credentialSource?: 'personal' | 'project'
 }
 
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
@@ -728,6 +734,21 @@ export interface PrecheckResult {
    *  该条不可跑(schemeValid=false),其余检查不进行。省略 execConfigId 与
    *  派发一样落到项目默认行,默认行失权同样在此报 */
   execConfigError?: { code: string; message?: string } | null
+  /** 生效上下文不可用(2026-12-15 第二轮评审 P1-03,码同派发面):临时绑定
+   *  的别名失效(binding_alias_unknown / binding_alias_mismatch,带 service /
+   *  alias)、方案绑定的账户组合已不存在(identity_combo_missing)、选了项目
+   *  凭证而执行人用不了(credential_source_invalid)。非空即该条不可跑,
+   *  其余检查不进行 —— 派发在同一处拒绝 */
+  contextError?: {
+    code: string
+    message?: string
+    service?: string
+    alias?: string
+    comboId?: number
+  } | null
+  /** 登录口缺(软信号,不拦截):账户可解,但所属「系统 × 标签」实例未配登录
+   *  地址 —— 派发 409 login_missing 的同一组;按所选凭证池判 */
+  loginMissing?: Array<{ alias: string; system: string; envId: number }>
 }
 
 /** 批量预检:队列 N 条一次发回判定面(失效判定的服务端唯一实现,§1.6) */

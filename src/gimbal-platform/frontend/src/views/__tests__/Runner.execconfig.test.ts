@@ -23,8 +23,11 @@ vi.mock('@/api/scenario-composer', async (importOriginal) => {
       items: [{ scenarioId: 'sc-1', name: '场景一', visibility: 'private' }],
       total: 1,
     }),
+    // 方案 wire 的必填键给全:执行器按方案原值展平默认方案的绑定与参数
+    // (预检与发起同源),不再只读自建方案的
     listRunSchemes: vi.fn().mockResolvedValue([
-      { schemeId: 'default', name: '默认', isDefault: true },
+      { schemeId: 'default', name: '默认', isDefault: true, dataSetSelection: [],
+        injectionEntryIds: [], serviceBindings: {}, options: {} },
     ]),
     precheckRun: vi.fn(),
     runScenario: vi.fn().mockResolvedValue({ runId: 'r', executionId: 1 }),
@@ -129,23 +132,29 @@ describe('Runner 执行配置选择器(分层②)', () => {
 
   it('预检与发起带同一个执行配置:选定 → 整队重跑并带 execConfigId;改回默认链 → 不带', async () => {
     const w = await mountAndQueue()
-    // 入队时没选配置:预检不带(后端按项目默认行预检)
+    // 入队时没选配置:预检不带(后端按项目默认行预检);绑定与凭证来源照常带
     expect(precheckRun).toHaveBeenCalledTimes(1)
-    expect(precheckRun).toHaveBeenLastCalledWith(
-      [{ scenarioId: 'sc-1', schemeId: 'default' }])
+    expect(precheckRun).toHaveBeenLastCalledWith([{
+      scenarioId: 'sc-1', schemeId: 'default',
+      serviceBindings: {}, credentialSource: 'personal',
+    }])
 
     await w.get('[data-testid="runner-exec-config"]').setValue('8')
     await flushPromises()
-    expect(precheckRun).toHaveBeenLastCalledWith(
-      [{ scenarioId: 'sc-1', schemeId: 'default', execConfigId: 8 }])
+    expect(precheckRun).toHaveBeenLastCalledWith([{
+      scenarioId: 'sc-1', schemeId: 'default', execConfigId: 8,
+      serviceBindings: {}, credentialSource: 'personal',
+    }])
     expect(w.text()).toContain('预检通过')
     // 右栏运行面板拿到同一个配置(它再透传给生效预览)
     expect(w.findComponent({ name: 'RunConfigPanel' }).props('execConfigId')).toBe(8)
 
     await w.get('[data-testid="runner-exec-config"]').setValue('')
     await flushPromises()
-    expect(precheckRun).toHaveBeenLastCalledWith(
-      [{ scenarioId: 'sc-1', schemeId: 'default' }])
+    expect(precheckRun).toHaveBeenLastCalledWith([{
+      scenarioId: 'sc-1', schemeId: 'default',
+      serviceBindings: {}, credentialSource: 'personal',
+    }])
     expect(w.findComponent({ name: 'RunConfigPanel' }).props('execConfigId')).toBe(null)
     w.unmount()
   })

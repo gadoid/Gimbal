@@ -84,7 +84,8 @@ const emit = defineEmits<{
       /** 溯源:本次执行按哪个方案发起(两态都带) */
       schemeId: string
       schemeName: string
-      stepTo?: number
+      /** 0-based 含端点;null = 运行全部步骤(缺省同义) */
+      stepTo?: number | null
       nRuns?: number
       parallel?: number
       serviceBindings?: Record<string, ServiceBinding>

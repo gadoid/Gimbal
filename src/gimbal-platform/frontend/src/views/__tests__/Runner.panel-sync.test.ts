@@ -87,8 +87,14 @@ vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
         schemes.value = SCHEMES
         loading.value = false
       })
+      // 真装配体的 invalidate(切回已装配的场景时作废在途的那次):这里没有
+      // 在途场景,只需把 loading / 错误面回落
+      const invalidate = vi.fn(() => {
+        loading.value = false
+        loadError.value = ''
+      })
       return {
-        load, loading, loadError, scenario, schemes,
+        load, invalidate, loading, loadError, scenario, schemes,
         dataSets: ref([]), registry: ref({ entries: [] }),
         serviceRows: ref([{ service: 'svc-a', declaredUrl: null }]),
         stepNames: ref(['登录', '下单']), surface: { deadIds: ref([]) },
@@ -152,11 +158,18 @@ describe('Runner × RunConfigPanel 联动:右栏的配置就是发起用的配�
 
   it('右栏点自建方案 chip → 预检按这个方案重跑,发起也用它(不再发起默认方案)', async () => {
     const w = await mountAndQueue()
-    expect(precheckRun).toHaveBeenLastCalledWith([{ scenarioId: 'sc-1', schemeId: 'default' }])
+    // 预检入参与发起同源:绑定(空也显式带)与凭证来源一并下发(第二轮评审 P1-03)
+    expect(precheckRun).toHaveBeenLastCalledWith([{
+      scenarioId: 'sc-1', schemeId: 'default',
+      serviceBindings: {}, credentialSource: 'personal',
+    }])
 
     await w.get('[data-testid="scheme-chip-s-custom"]').trigger('click')
     await settled()
-    expect(precheckRun).toHaveBeenLastCalledWith([{ scenarioId: 'sc-1', schemeId: 's-custom' }])
+    expect(precheckRun).toHaveBeenLastCalledWith([{
+      scenarioId: 'sc-1', schemeId: 's-custom',
+      serviceBindings: {}, credentialSource: 'personal',
+    }])
     // 卡片上的方案下拉与右栏 chip 说的是同一件事
     expect((w.get('[data-testid="queue-scheme"]').element as HTMLSelectElement).value)
       .toBe('s-custom')

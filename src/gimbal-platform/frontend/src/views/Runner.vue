@@ -80,104 +80,140 @@
             队列是空的 — 点右上「＋ 从场景库添加」挑几条。要跑单条,在编排页点「运行」也可以。
           </div>
 
-          <div v-for="(item, i) in queue" :key="`${item.scenarioId}:${i}`"
-            class="queue-item"
-            :class="{ selected: i === selectedIdx, fatal: isFatal(item) }"
-            :data-testid="`queue-item-${i}`"
-            @click="selectedIdx = i">
-            <div class="queue-item-main">
-              <div class="queue-title">
-                <span class="queue-name">{{ item.name }}</span>
-                <span class="queue-sid mono">{{ item.scenarioId }}</span>
-                <span v-if="isCustomized(item)" class="queue-custom" title="右栏改过方案原值以外的配置">已定制</span>
-                <span class="zone-spacer"></span>
-                <a class="queue-open" title="在编排页打开这条场景" @click.stop
-                  :href="composerUrl(item.scenarioId)">打开编排 ↗</a>
-              </div>
-              <div class="queue-scheme">
-                <span class="scheme-label">方案</span>
-                <select class="scheme-select" data-testid="queue-scheme"
-                  :value="item.schemeId"
-                  @click.stop
-                  @change="onItemSchemeChange(item, ($event.target as HTMLSelectElement).value)">
-                  <option v-for="s in item.schemes" :key="s.schemeId" :value="s.schemeId">
-                    {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}
-                  </option>
-                </select>
-                <span class="scheme-meta">{{ schemeMeta(item) }}</span>
-              </div>
-              <!-- 预检结果 = 普通文字行,不是状态 pill(§1.4:别发明用例生命周期) -->
-              <div class="precheck-line" :data-testid="`precheck-${i}`">
-                <template v-if="item.prechecking">预检中…</template>
-                <template v-else-if="!item.precheck">
-                  <span class="pc-faint">未预检(预检服务不可达 ≠ 不可跑,发起不拦)</span>
-                </template>
-                <template v-else-if="item.precheck.schemeValid">
-                  <span class="pc-ok">预检通过</span>
-                  <template v-if="item.precheck.unboundServices.length">
-                    <span class="pc-warn">
-                      {{ item.precheck.unboundServices.length }} 条服务引用未声明 — 现场填 URL 即可(右栏「用户与服务」)
-                    </span>
+          <!-- 发起中整块 inert(指针、键盘都进不去):点击启动那一刻的配置就是发出去的那份 -->
+          <div class="queue-list" :class="{ 'is-locked': launching }" data-testid="runner-queue"
+            :inert="launching || undefined">
+            <div v-for="(item, i) in queue" :key="`${item.scenarioId}:${i}`"
+              class="queue-item"
+              :class="{ selected: i === selectedIdx, fatal: isFatal(item) }"
+              :data-testid="`queue-item-${i}`"
+              @click="selectedIdx = i">
+              <div class="queue-item-main">
+                <div class="queue-title">
+                  <span class="queue-name">{{ item.name }}</span>
+                  <span class="queue-sid mono">{{ item.scenarioId }}</span>
+                  <span v-if="isCustomized(item)" class="queue-custom" title="右栏改过方案原值以外的配置">已定制</span>
+                  <span class="zone-spacer"></span>
+                  <a class="queue-open" title="在编排页打开这条场景" @click.stop
+                    :href="composerUrl(item.scenarioId)">打开编排 ↗</a>
+                </div>
+                <div class="queue-scheme">
+                  <span class="scheme-label">方案</span>
+                  <select class="scheme-select" data-testid="queue-scheme"
+                    :value="item.schemeId"
+                    @click.stop
+                    @change="onItemSchemeChange(item, ($event.target as HTMLSelectElement).value)">
+                    <option v-for="s in item.schemes" :key="s.schemeId" :value="s.schemeId">
+                      {{ s.name }}{{ s.isDefault ? '(默认)' : '' }}
+                    </option>
+                  </select>
+                  <span class="scheme-meta">{{ schemeMeta(item) }}</span>
+                </div>
+                <!-- 预检结果 = 普通文字行,不是状态 pill(§1.4:别发明用例生命周期) -->
+                <div class="precheck-line" :data-testid="`precheck-${i}`">
+                  <template v-if="item.prechecking">预检中…</template>
+                  <template v-else-if="!item.precheck">
+                    <span class="pc-faint">未预检(预检服务不可达 ≠ 不可跑,发起不拦)</span>
                   </template>
-                  <span
-                    v-if="item.precheck.builtinAuthShadowed?.length"
-                    class="pc-warn"
-                    :data-testid="`precheck-shadowed-${i}`"
-                  >
-                    此场景依赖属主的内置凭证({{ item.precheck.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;
-                    <a class="pc-fix" @click.stop href="/profile/credentials">去「我的凭证」补齐 ↗</a>
-                  </span>
-                  <span
-                    v-if="item.precheck.missingAuths?.length"
-                    class="pc-warn"
-                    data-testid="runner-missing-auths"
-                  >凭证条目未装载:{{ item.precheck.missingAuths.join('、') }}<template v-if="item.precheck.projectMissingAuths != null && !item.precheck.projectMissingAuths.length"> — 项目凭证已覆盖,发起前在右侧切「项目凭证」即可</template><template v-if="item.precheck.envUnspecified"> — 若全数未装载,根因多是标签不可解析(见下)</template>;
-                  </span>
-                  <span
-                    v-if="item.precheck.ambiguousAuths?.length"
-                    class="pc-warn"
-                    data-testid="runner-ambiguous-auths"
-                  >身份条目命中多候选账户(同引用多行且无同标签唯一命中):{{ item.precheck.ambiguousAuths.join('、') }} — 发起会被预检硬门拦截(409);请调整条目环境标签或清理同名账户;
-                  </span>
-                  <span
-                    v-if="item.precheck.envMixed"
-                    class="pc-warn"
-                    data-testid="runner-env-mixed"
-                  >身份条目的环境标签不一致(混拼)— 发起会被预检硬门拦截;
-                    <a class="pc-fix" @click.stop href="/service-admin">去「服务注册」统一条目标签 ↗</a>
-                  </span>
-                  <span
-                    v-if="item.precheck.envUnspecified"
-                    class="pc-warn"
-                    data-testid="runner-env-unspecified"
-                  >执行标签不可解析:条目标签 &gt; 项目默认 &gt; 平台默认 均未命中 — 发起会被预检硬门拦截;给身份条目设置标签,或建/设默认环境 ↗</span>
-                  <span
-                    v-for="(w, wi) in item.precheck.envWarnings ?? []"
-                    :key="`envwarn-${wi}`"
-                    class="pc-warn"
-                    :data-testid="`runner-env-warning-${i}-${wi}`"
-                  >{{ w }}</span>
-                </template>
-                <template v-else-if="item.precheck.execConfigError">
-                  <!-- 配置不可用不是方案的问题:派发面同一配置是 404,要修的
-                       是启动条的执行配置下拉,不是方案工作台 -->
-                  <span class="pc-fatal" data-testid="runner-exec-config-error">{{ execConfigErrorText(item) }}</span>
-                  <a class="pc-fix" data-testid="runner-exec-config-fix" @click.stop.prevent="focusExecConfig">选执行配置 ↗</a>
-                </template>
-                <template v-else>
-                  <span class="pc-fatal">这个方案跑不了,换一个方案就能跑。</span>
-                  <span v-if="item.precheck.deadDatasetIds.length" class="pc-fatal">
-                    数据集 {{ item.precheck.deadDatasetIds.join('、') }} 已删除;
-                  </span>
-                  <span v-if="item.precheck.danglingEntryIds.length" class="pc-fatal">
-                    {{ item.precheck.danglingEntryIds.length }} 条注入条目悬空;
-                  </span>
-                  <span v-if="!item.precheck.schemeFound" class="pc-fatal">方案已被删除。</span>
-                  <a class="pc-fix" @click.stop :href="scenarioSchemesUrl(item.scenarioId)">去方案工作台修复 ↗</a>
-                </template>
+                  <template v-else-if="item.precheck.schemeValid">
+                    <span class="pc-ok">预检通过</span>
+                    <!-- 地址未落点:预检里是软信号(执行器没有「重新预检」入口,
+                         在别处补完部署要能直接发起),派发硬门 409 address_missing
+                         —— 文案如实说会拦、怎么修。旧文案「现场填 URL 即可」
+                         是 S6 之前的话:右栏只能选身份条目,地址由部署表按标签
+                         给出。去处按方案类型分:自建方案的绑定在右栏是只读摘要,
+                         要改得去方案工作台;默认方案才能在右栏选条目 -->
+                    <span
+                      v-if="item.precheck.unboundServices.length"
+                      class="pc-warn"
+                      data-testid="runner-unbound"
+                    >{{ item.precheck.unboundServices.length }} 条服务的地址未落点:{{ item.precheck.unboundServices.join('、') }}(没绑身份条目,或该标签没有部署地址)— 发起会被拦(409);<template v-if="hasReadonlyScheme(item)">自建方案的绑定只读:去方案工作台给方案绑身份条目,或换回默认方案在右栏绑 <a class="pc-fix" @click.stop :href="scenarioSchemesUrl(item.scenarioId, item.schemeId)">方案工作台 ↗</a></template><template v-else>在右栏「用户与服务」给服务选一个身份条目</template>,或去服务注册补部署地址</span>
+                    <span
+                      v-if="item.precheck.builtinAuthShadowed?.length"
+                      class="pc-warn"
+                      :data-testid="`precheck-shadowed-${i}`"
+                    >
+                      此场景依赖属主的内置凭证({{ item.precheck.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;
+                      <a class="pc-fix" @click.stop href="/profile/credentials">去「我的凭证」补齐 ↗</a>
+                    </span>
+                    <!-- 缺槽清单按所选凭证来源点名(2026-12-15 第二轮评审 P1-03):
+                         选了项目凭证,个人池缺什么与这次执行无关,反之亦然 -->
+                    <span
+                      v-if="item.precheck.missingAuths?.length && item.credentialSource !== 'project'"
+                      class="pc-warn"
+                      data-testid="runner-missing-auths"
+                    >凭证条目未装载:{{ item.precheck.missingAuths.join('、') }}<template v-if="item.precheck.projectMissingAuths != null && !item.precheck.projectMissingAuths.length"> — 项目凭证已覆盖,发起前在右侧切「项目凭证」即可</template><template v-if="item.precheck.envUnspecified"> — 若全数未装载,根因多是标签不可解析(见下)</template>;
+                    </span>
+                    <span
+                      v-if="item.credentialSource === 'project' && item.precheck.projectMissingAuths?.length"
+                      class="pc-warn"
+                      data-testid="runner-project-missing"
+                    >项目凭证池未登记:{{ item.precheck.projectMissingAuths.join('、') }} — 发起会被拦(409);请项目管理员登记,或在右栏把凭证来源改回个人
+                      <a v-if="i === selectedIdx && runProjectId != null" class="pc-fix" @click.stop :href="projectCredentialsUrl(runProjectId)">去项目凭证登记 ↗</a>
+                    </span>
+                    <span
+                      v-if="item.precheck.loginMissing?.length"
+                      class="pc-warn"
+                      data-testid="runner-login-missing"
+                    >账户已装载,但所属「系统 × 标签」的实例未配登录口:{{ item.precheck.loginMissing.map((m) => `${m.alias}(系统 ${m.system} × 标签#${m.envId})`).join('、') }} — 发起会被拦(409);去实例配置维护登录地址
+                    </span>
+                    <span
+                      v-if="item.precheck.ambiguousAuths?.length"
+                      class="pc-warn"
+                      data-testid="runner-ambiguous-auths"
+                    >身份条目命中多候选账户(同引用多行且无同标签唯一命中):{{ item.precheck.ambiguousAuths.join('、') }} — 发起会被预检硬门拦截(409);请调整条目环境标签或清理同名账户;
+                    </span>
+                    <span
+                      v-if="item.precheck.envMixed"
+                      class="pc-warn"
+                      data-testid="runner-env-mixed"
+                    >身份条目的环境标签不一致(混拼)— 发起会被预检硬门拦截;
+                      <a class="pc-fix" @click.stop href="/service-admin">去「服务注册」统一条目标签 ↗</a>
+                    </span>
+                    <span
+                      v-if="item.precheck.envUnspecified"
+                      class="pc-warn"
+                      data-testid="runner-env-unspecified"
+                    >执行标签不可解析:条目标签 &gt; 项目默认 &gt; 平台默认 均未命中 — 发起会被预检硬门拦截;给身份条目设置标签,或建/设默认环境 ↗</span>
+                    <span
+                      v-for="(w, wi) in item.precheck.envWarnings ?? []"
+                      :key="`envwarn-${wi}`"
+                      class="pc-warn"
+                      :data-testid="`runner-env-warning-${i}-${wi}`"
+                    >{{ w }}</span>
+                  </template>
+                  <template v-else-if="item.precheck.execConfigError">
+                    <!-- 配置不可用不是方案的问题:派发面同一配置是 404,要修的
+                         是启动条的执行配置下拉,不是方案工作台 -->
+                    <span class="pc-fatal" data-testid="runner-exec-config-error">{{ execConfigErrorText(item) }}</span>
+                    <a class="pc-fix" data-testid="runner-exec-config-fix" @click.stop.prevent="focusExecConfig">选执行配置 ↗</a>
+                  </template>
+                  <template v-else-if="item.precheck.contextError">
+                    <!-- 生效上下文不可用(右栏的绑定 / 凭证来源,或方案绑定的
+                         组合):派发在同一处以同一码拒绝。要修的在右栏或
+                         方案工作台,不是「换一个方案」 -->
+                    <span class="pc-fatal" data-testid="runner-context-error">{{ contextErrorText(item) }}</span>
+                    <a
+                      v-if="contextErrorFixHref(item)"
+                      class="pc-fix" @click.stop
+                      :href="contextErrorFixHref(item)!"
+                    >{{ item.precheck.contextError.code === 'identity_combo_missing' ? '去方案工作台重新绑定组合 ↗' : '去方案工作台改方案的绑定 ↗' }}</a>
+                  </template>
+                  <template v-else>
+                    <span class="pc-fatal">这个方案跑不了,换一个方案就能跑。</span>
+                    <span v-if="item.precheck.deadDatasetIds.length" class="pc-fatal">
+                      数据集 {{ item.precheck.deadDatasetIds.join('、') }} 已删除;
+                    </span>
+                    <span v-if="item.precheck.danglingEntryIds.length" class="pc-fatal">
+                      {{ item.precheck.danglingEntryIds.length }} 条注入条目悬空;
+                    </span>
+                    <span v-if="!item.precheck.schemeFound" class="pc-fatal">方案已被删除。</span>
+                    <a class="pc-fix" @click.stop :href="scenarioSchemesUrl(item.scenarioId)">去方案工作台修复 ↗</a>
+                  </template>
+                </div>
               </div>
+              <button class="queue-remove" title="移出队列" @click.stop="removeFromQueue(i)">×</button>
             </div>
-            <button class="queue-remove" title="移出队列" @click.stop="removeFromQueue(i)">×</button>
           </div>
         </div>
       </div>
@@ -206,26 +242,28 @@
         </div>
         <!-- 队列条持有运行配置,面板是它的编辑器:换选中条重新挂载(:key),
              挂载时从条目回填(initial-scheme-id / initial-opts),改动经
-             change 即时写回。预检、发起、生效预览消费的是同一份 -->
-        <RunConfigPanel
-          v-else
-          :key="`${selectedItem?.scenarioId}:${selectedIdx}`"
-          :footer="false"
-          :project-id="runProjectId"
-          :exec-config-id="execConfigId ? Number(execConfigId) : null"
-          :initial-scheme-id="selectedItem?.schemeId"
-          :initial-opts="selectedItem?.payload?.opts ?? null"
-          :scenario="assembly.scenario.value"
-          :data-sets="assembly.dataSets.value"
-          :schemes="assembly.schemes.value"
-          :service-rows="assembly.serviceRows.value"
-          :step-orchestration-names="assembly.stepNames.value"
-          :assertion-entries="assembly.registry.value.entries"
-          :dead-entry-ids="assembly.surface.deadIds.value"
-          data-testid="runner-panel"
-          @change="onPanelChange"
-          @confirm="onPanelChange"
-        />
+             change 即时写回。预检、发起、生效预览消费的是同一份。
+             外层与队列同款:发起中整块 inert -->
+        <div v-else class="panel-host" :class="{ 'is-locked': launching }"
+          data-testid="runner-panel" :inert="launching || undefined">
+          <RunConfigPanel
+            :key="`${selectedItem?.scenarioId}:${selectedIdx}`"
+            :footer="false"
+            :project-id="runProjectId"
+            :exec-config-id="execConfigId ? Number(execConfigId) : null"
+            :initial-scheme-id="selectedItem?.schemeId"
+            :initial-opts="selectedItem ? panelInitialOpts(selectedItem) : null"
+            :scenario="assembly.scenario.value"
+            :data-sets="assembly.dataSets.value"
+            :schemes="assembly.schemes.value"
+            :service-rows="assembly.serviceRows.value"
+            :step-orchestration-names="assembly.stepNames.value"
+            :assertion-entries="assembly.registry.value.entries"
+            :dead-entry-ids="assembly.surface.deadIds.value"
+            @change="onPanelChange"
+            @confirm="onPanelChange"
+          />
+        </div>
 
         <!-- 启动条(原型右栏底):启动的是可跑的条,跑不了的留在队列里 -->
         <div class="launch-bar">
@@ -268,7 +306,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, toRaw, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 import ListPage from '@/layouts/ListPage.vue'
@@ -279,11 +317,15 @@ import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { listScenarioOptions, listRunSchemes, precheckRun, runScenario } from '@/api/scenario-composer'
 import { ApiError } from '@/api/http'
-import type { PrecheckResult, SchemeV2, DataSetSelection } from '@/api/scenario-composer'
+import type {
+  PrecheckItem, PrecheckResult, RunRequest, SchemeV2, DataSetSelection,
+} from '@/api/scenario-composer'
 import { listExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
 import type { ScenarioOptionsItem } from '@/types/scenario-composer'
 import { buildRunRequest, useRunAssembly, type RunConfirmOpts } from '@/composables/useRunAssembly'
-import { composerUrl, executionsBatchUrl, scenarioSchemesUrl } from '@/utils/links'
+import {
+  composerUrl, executionsBatchUrl, projectCredentialsUrl, scenarioSchemesUrl,
+} from '@/utils/links'
 
 const router = useRouter()
 
@@ -294,11 +336,17 @@ const pageTip = '发起执行的地方:搭一条队列 — 每条选方案 → �
   + '\n\n'
   + '预检走服务端(POST /run/precheck,判定复用 preview-plate 装配链):失效判定服务端唯一实现,队列 N 条不必各装配一次。单条执行的总量闸(rows × 注入条目 × nRuns ≤ 200)由后端 dispatch 拦截;队列的跨执行合计待定。'
 
-/** 单条队列项:一次性挑选,不落库(§1.2/§8)。队列条持有这条的运行配置:
- *  schemeId(卡片上的方案下拉与右栏的方案 chip 写同一个值)+ payload
- *  (右栏改动经 change 即时写回的绑定 / 凭证来源 / 参数);没动过右栏的
- *  条 payload 为空,按所选方案展平(默认方案 = 基线)。预检、发起、右栏的
- *  生效预览消费的都是这一份。 */
+/** 单条队列项:一次性挑选,不落库(§1.2/§8)。队列条持有这条的运行配置,
+ *  分两层存(2026-12-15 第二轮评审 P1-01):
+ *  - 方案级:schemeId(卡片上的方案下拉与右栏的方案 chip 写同一个值)+
+ *    payload(右栏改动经 change 即时写回的绑定 / 参数)—— 换方案即作废,
+ *    payload 为空 = 没动过右栏,按所选方案展平(默认方案 = 基线);
+ *  - 执行级:credentialSource —— 这次执行用哪个凭证池,与方案无关,
+ *    换方案不动它。预检、发起、右栏回填都经 payloadOf 取同一份。
+ *  payload.opts 是完整的编辑状态(2026-12-16 第三轮评审 P1-01):空绑定
+ *  (serviceBindings 为空对象)、1 次、1 并发、全部步骤(stepTo 为 null)都
+ *  显式存着 —— 默认方案自带配置时它们就是「清空后」的配置;省略缺省字段
+ *  只在拼请求那一步(buildRunRequest)。 */
 interface QueueItem {
   scenarioId: string
   name: string
@@ -312,6 +360,12 @@ interface QueueItem {
   /** 这份预检结论所带的执行配置('' = 没带,后端按项目默认行预检)——
    *  execConfigError 的文案据此分「选定的那套」与「项目默认行」 */
   precheckCfgId: string
+  /** 这份预检对应的生效上下文指纹(= 预检入参):方案 / 绑定 / 凭证来源 /
+   *  执行配置任一变了指纹才变,syncPrecheck 据此决定要不要重跑 */
+  precheckKey: string
+  /** 执行级配置:凭证来源不跟方案走 */
+  credentialSource: 'personal' | 'project'
+  /** 方案级配置(不含凭证来源);null = 没动过右栏 */
   payload: { selection: DataSetSelection[]; opts: RunConfirmOpts } | null
 }
 
@@ -383,6 +437,8 @@ async function addToQueue(sid: string) {
       prechecking: true,
       precheckSeq: 0,
       precheckCfgId: '',
+      precheckKey: '',
+      credentialSource: 'personal',
       payload: null,
     }
     queue.value.push(item)
@@ -390,7 +446,7 @@ async function addToQueue(sid: string) {
     // 改它的字段不触发 computed(启动条的「可跑/预检中」计数会滞留)
     const reactiveItem = queue.value[queue.value.length - 1]!
     selectedIdx.value = queue.value.length - 1
-    void precheckItem(reactiveItem)
+    syncPrecheck(reactiveItem)
   } catch (e) {
     showError('加入队列', e)
   } finally {
@@ -408,28 +464,55 @@ function clearQueue() {
   selectedIdx.value = 0
 }
 
-/** 换方案 = 换一个「用例 × 方案」判定面(§1.4):预检必须重跑,已应用的
- *  定制配置作废(它是绑在被换掉的方案上的)。 */
-async function onItemSchemeChange(item: QueueItem, schemeId: string) {
+/** 换方案 = 换一个「用例 × 方案」判定面(§1.4):已应用的方案级配置作废
+ *  (它是绑在被换掉的方案上的);执行级的凭证来源不动。预检由调用方经
+ *  syncPrecheck 重跑 —— 右栏改方案时后面还紧跟一次写回,两步合成一次。 */
+function resetScheme(item: QueueItem, schemeId: string) {
   item.schemeId = schemeId
   item.payload = null
-  item.precheck = null
-  item.prechecking = true
-  void precheckItem(item)
 }
 
-async function precheckItem(item: QueueItem) {
-  const seq = ++item.precheckSeq
+function onItemSchemeChange(item: QueueItem, schemeId: string) {
+  resetScheme(item, schemeId)
+  syncPrecheck(item)
+}
+
+/** 预检入参 = 发起请求的同一份生效上下文(payloadOf)。2026-12-15 第二轮
+ *  评审 P1-03:此前只带 scenarioId / schemeId / execConfigId,右栏的临时
+ *  换绑与凭证来源进不了预检,后端按方案原值判 —— 换绑后「预检通过但发起
+ *  409」,或方案原值跑不了、右栏修好了预检仍判跑不了(启动键禁用)。
+ *  绑定空也显式带 {}:与派发「只认请求」同款;不带(缺省)后端才会按
+ *  方案原值预检。整批共用的执行配置同样随预检下发(省略 = 项目默认行)。 */
+function precheckBodyOf(item: QueueItem, cfgId: string): PrecheckItem {
+  const { opts } = payloadOf(item)
+  return {
+    scenarioId: item.scenarioId, schemeId: item.schemeId,
+    ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
+    serviceBindings: opts.serviceBindings ?? {},
+    credentialSource: item.credentialSource,
+  }
+}
+
+/** 生效上下文变了才重跑预检。右栏每次输入都会写回队列条,但只有方案 /
+ *  绑定 / 凭证来源 / 执行配置进了预检入参 —— 指纹(= 预检入参)没变就
+ *  不重跑(改次数、并发不触发)。指纹没变且已有结论或在检中:不动;
+ *  「未预检」(预检服务不可达)不占指纹,下次上下文同步时再试。 */
+function syncPrecheck(item: QueueItem): void {
   const cfgId = execConfigId.value
+  const body = precheckBodyOf(item, cfgId)
+  const key = JSON.stringify(body)
+  if (item.precheckKey === key && (item.precheck || item.prechecking)) return
+  item.precheckKey = key
+  item.precheck = null
+  item.prechecking = true
+  void precheckItem(item, body, cfgId)
+}
+
+async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) {
+  const seq = ++item.precheckSeq
   try {
-    // 整批共用的执行配置随预检下发,口径与发起同一套:后端按派发同序解析
-    // (省略 = 项目默认行)。不带的话,选了非默认配置时预检查的是默认行、
-    // 发起用的是选定行
-    const [res] = await precheckRun([{
-      scenarioId: item.scenarioId, schemeId: item.schemeId,
-      ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
-    }])
-    if (seq !== item.precheckSeq) return   // 晚到:期间已换方案 / 换配置
+    const [res] = await precheckRun([body])
+    if (seq !== item.precheckSeq) return   // 晚到:期间已换方案 / 换配置 / 换绑
     item.precheck = res
     item.precheckCfgId = cfgId
   } catch {
@@ -438,6 +521,13 @@ async function precheckItem(item: QueueItem) {
   } finally {
     if (seq === item.precheckSeq) item.prechecking = false
   }
+}
+
+/** 这条选的是自建方案(右栏对它只给只读摘要:绑定与参数都改不了,
+ *  能改的只有凭证来源);默认方案才可在右栏临时换绑 */
+function hasReadonlyScheme(item: QueueItem): boolean {
+  const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
+  return !!scheme && !scheme.isDefault
 }
 
 /** 方案判定终态(卡片红调的依据):预检落定且 schemeValid=false */
@@ -483,38 +573,76 @@ const runProjectId = computed<number | null>(() => {
   return authStore.projects.some((p) => p.id === pid && p.kind === 'normal')
     ? pid : null
 })
-const loadedFor = ref<string | null>(null)
+// 选中条的场景变了:装配体里不是这个场景(没装配过,或在途的是别的)才取
+// 数;已经是这个场景(切走了又切回来)不取数,但要把在途的那次作废 ——
+// 2026-12-16 第三轮评审 P1-02:快速 A → B → A,B 的请求还悬着,此前按「A 已
+// 装配过」跳过重载、序号不前进,B 落地照常写状态,选中的是 A、装配体里
+// 却是 B。判据直接看装配体当前拿着哪个场景,不另记一份(另记的那份只在
+// load 成功时更新,与装配体的现状可以不同步)。
 watch(() => [selectedItem.value?.scenarioId, selectedItem.value?.schemeId] as const,
-  async ([sid]) => {
+  ([sid]) => {
     if (!sid) return
-    if (loadedFor.value !== sid) {
-      await assembly.load()
-      loadedFor.value = sid
-    }
+    const assembled = (assembly.scenario.value as { meta?: { scenarioId?: string } } | null)
+      ?.meta?.scenarioId
+    if (assembled === sid) { assembly.invalidate(); return }
+    void assembly.load()
   }, { immediate: true })
 
 /** 右栏的任何改动即时写回选中条 —— 队列条持有运行配置,右栏是它的编辑器。
  *  (2026-12-15 评审 P1-01:此前右栏内嵌态没有确认键,面板里的方案 chip /
  *  绑定 / 凭证来源 / 参数到不了这里 —— 用户在生效预览里看到的是自建方案
  *  + 项目凭证,预检与发起用的却是卡片上的方案与方案原值。)
- *  方案变了 = 换判定面,预检重跑(同卡片上的方案下拉);绑定 / 凭证来源 /
- *  参数不在预检入参里,发起时随请求下发。 */
+ *  方案变了 = 换判定面,方案级配置作废(同卡片上的方案下拉);绑定 /
+ *  凭证来源 / 参数存进这条。写回后同步预检:方案 / 绑定 / 凭证来源都
+ *  进了预检入参(第二轮评审 P1-03),指纹变了才重跑。 */
 function onPanelChange(selection: DataSetSelection[], opts: RunConfirmOpts) {
   const item = selectedItem.value
   if (!item) return
-  // 先换方案(它会清掉上一方案的配置),再存这一份
-  if (opts.schemeId !== item.schemeId) onItemSchemeChange(item, opts.schemeId)
-  item.payload = { selection, opts }
+  // 凭证来源是执行级的选择:单独存在条上,不随 payload 走
+  item.credentialSource = opts.credentialSource === 'project' ? 'project' : 'personal'
+  // 先换方案(它会清掉上一方案的配置),再存这一份方案级配置
+  if (opts.schemeId !== item.schemeId) resetScheme(item, opts.schemeId)
+  item.payload = { selection, opts: schemeLevelOpts(opts) }
+  syncPrecheck(item)
 }
 
-/** 右栏改过配置(超出方案自身的值):默认方案 = 带了参数 / 绑定 / 调试 /
- *  凭证来源;自建方案的参数只读,能改的只有凭证来源 */
+/** 面板交来的载荷里剥掉凭证来源 —— 它在条上另有落点,payload 只装方案级 */
+function schemeLevelOpts(opts: RunConfirmOpts): RunConfirmOpts {
+  const rest: RunConfirmOpts = { ...opts }
+  delete rest.credentialSource
+  return rest
+}
+
+/** 把条上的凭证来源合回载荷:选了项目凭证才带键(与 buildRunRequest 同口径) */
+function withCredentialSource(opts: RunConfirmOpts, item: QueueItem): RunConfirmOpts {
+  return item.credentialSource === 'project'
+    ? { ...opts, credentialSource: 'project' } : opts
+}
+
+/** 配置的取值指纹:别名绑定(按键排序)/ 停止步骤 / 次数 / 并发 / 调试 ——
+ *  空绑定、全部步骤、1 次、1 并发都是取值,缺键与取缺省值同一个指纹 */
+function valueKeyOf(opts: RunConfirmOpts): string {
+  const bindings: Array<[string, string]> = []
+  for (const [svc, b] of Object.entries(opts.serviceBindings ?? {})) {
+    if (b?.alias) bindings.push([svc, b.alias])
+  }
+  bindings.sort((x, y) => x[0].localeCompare(y[0]))
+  return JSON.stringify([
+    bindings, opts.stepTo ?? null, opts.nRuns ?? 1, opts.parallel ?? 1, opts.debug ?? null,
+  ])
+}
+
+/** 右栏的配置在取值上不同于方案自身:选了项目凭证,或默认方案带了方案
+ *  原值之外的取值;自建方案的参数只读,能改的只有凭证来源。
+ *  (2026-12-16 第三轮评审 P1-01:右栏的载荷改存完整的编辑状态后,「带没
+ *  带键」不再说明问题 —— 清空默认方案自带的绑定 / 改回 1 次,同样是定制;
+ *  改回方案原值则不再算。)*/
 function isCustomized(item: QueueItem): boolean {
-  const opts = item.payload?.opts
-  if (!opts) return false
-  const scheme = item.schemes.find((s) => s.schemeId === opts.schemeId)
-  if (scheme && !scheme.isDefault) return opts.credentialSource === 'project'
-  return Object.keys(opts).some((k) => k !== 'schemeId' && k !== 'schemeName')
+  if (item.credentialSource === 'project') return true
+  if (!item.payload) return false
+  const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
+  if (scheme && !scheme.isDefault) return false
+  return valueKeyOf(item.payload.opts) !== valueKeyOf(schemeLevelOf(item).opts)
 }
 
 // ── 发起:前端逐条顺序调 runScenario(§1.2),共享 batchId ──────────
@@ -526,15 +654,11 @@ const execConfigs = ref<ExecConfigRow[]>([])
 const execConfigId = ref('')
 
 /** 换执行配置 = 整队的判定面都变了:每条的预检结论是按上一套配置算的
- *  (省略 = 项目默认行,显式 = 选定行),必须整体重跑,同 onItemSchemeChange。
+ *  (省略 = 项目默认行,显式 = 选定行),指纹随之全变,逐条同步即整体重跑。
  *  发起中下拉已禁用,到不了这里。 */
 watch(execConfigId, () => {
   if (launching.value) return
-  for (const item of queue.value) {
-    item.precheck = null
-    item.prechecking = true
-    void precheckItem(item)
-  }
+  for (const item of queue.value) syncPrecheck(item)
 })
 
 /** 执行配置不可用(后端 execConfigError,码同派发面 404
@@ -545,6 +669,40 @@ function execConfigErrorText(item: QueueItem): string {
   return item.precheckCfgId
     ? '选定的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;换一套配置或改回「(默认链)」即可'
     : '项目默认执行配置不可用(你无权使用)— 发起会被同样拒绝;显式选一套你有权使用的配置即可'
+}
+
+/** 生效上下文不可用(预检 contextError,码同派发面 409):按码说清是哪一处的
+ *  选择不成立、去哪改 —— 都不是「方案跑不了」。后端 message 只点名到哪个
+ *  别名 / 哪条规则,去处由这里补。绑定分两种:payload 为空 = 绑定是方案
+ *  自带的(读方案不洗已删的别名条目,只剥退役字段),右栏临时改绑能发起,
+ *  要改方案本身得去方案工作台;payload 非空 = 右栏临时换的,改右栏。 */
+function contextErrorText(item: QueueItem): string {
+  const err = item.precheck?.contextError
+  if (!err) return ''
+  const rejected = ' — 发起会被同样拒绝'
+  if (err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch') {
+    const what = err.message ?? `服务 ${err.service} 的别名 ${err.alias}`
+    return item.payload
+      ? `右栏的绑定无效:${what}${rejected};在右栏「用户与服务」改绑,或改回「用服务键本身」`
+      : `方案里的绑定已失效:${what}${rejected};右栏「用户与服务」临时改绑即可发起,要改方案本身去方案工作台`
+  }
+  if (err.code === 'identity_combo_missing') {
+    return `方案绑定的账户组合已不存在${rejected};去方案工作台重新绑定组合`
+  }
+  if (err.code === 'credential_source_invalid') {
+    return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};在右栏把凭证来源改回「个人凭证」`
+  }
+  return `生效执行上下文不可用:${err.message ?? err.code}${rejected};检查右栏的绑定与凭证来源`
+}
+
+/** 上下文不可用时方案工作台那条链接的落点(在右栏能改的不给):组合缺失
+ *  → 该场景的方案工作台;方案自带的绑定失效 → 直达这个方案 */
+function contextErrorFixHref(item: QueueItem): string | null {
+  const err = item.precheck?.contextError
+  if (!err) return null
+  if (err.code === 'identity_combo_missing') return scenarioSchemesUrl(item.scenarioId)
+  const binding = err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch'
+  return binding && !item.payload ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null
 }
 
 /** 修复入口在启动条的下拉,不跳页:把焦点交过去 */
@@ -558,28 +716,49 @@ onMounted(() => {
     .catch(() => { execConfigs.value = [] })   // 读不到不阻塞发队列
 })
 
+/** 这条的运行配置(预检、发起、右栏回填的唯一出处):动过右栏用存回的
+ *  payload,没动过按所选方案展平;凭证来源从条上合回来。 */
 function payloadOf(item: QueueItem): { selection: DataSetSelection[]; opts: RunConfirmOpts } {
-  if (item.payload) return item.payload
+  const base = item.payload ?? schemeLevelOf(item)
+  return { selection: base.selection, opts: withCredentialSource(base.opts, item) }
+}
+
+/** 所选方案自身的配置(方案原值展平,与 RunConfigPanel confirm 同构,不允许
+ *  运行时篡改)。默认方案 = 基线:没有数据集 / 注入(写面就剥掉),但它的
+ *  绑定与运行参数同样是方案原值 —— 右栏照它回填,预检与发起也得照它。
+ *  (2026-12-15 第二轮评审 P1-03 核对时多查出的一处:此前只展平自建方案,
+ *  默认方案一律回 { schemeId, schemeName },没动右栏直接发起就按「不绑、
+ *  跑 1 次」发出,而右栏显示的是方案原值;绑定的别名已删时照原值带出,
+ *  预检与派发在同一处以同一码拒绝,不静默换成服务键本身。) */
+function schemeLevelOf(item: QueueItem): { selection: DataSetSelection[]; opts: RunConfirmOpts } {
   const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
-  if (scheme && !scheme.isDefault) {
-    // 自建方案原样展平(与 RunConfigPanel confirm 同构,不允许运行时篡改)
-    return {
-      selection: scheme.dataSetSelection.map((x) => ({ ...x })),
-      opts: {
-        schemeId: scheme.schemeId,
-        schemeName: scheme.name,
-        ...(scheme.options.step_to != null ? { stepTo: scheme.options.step_to } : {}),
-        ...(scheme.options.n_runs !== 1 ? { nRuns: scheme.options.n_runs } : {}),
-        ...(scheme.options.parallel !== 1 ? { parallel: scheme.options.parallel } : {}),
-        ...(Object.keys(scheme.serviceBindings).length
-          ? { serviceBindings: { ...scheme.serviceBindings } } : {}),
-        ...(scheme.injectionEntryIds.length
-          ? { injectionEntryIds: [...scheme.injectionEntryIds] } : {}),
-      },
-    }
+  if (!scheme) {
+    return { selection: [], opts: { schemeId: item.schemeId, schemeName: '默认方案' } }
   }
-  const dft = scheme ?? { schemeId: item.schemeId, name: '默认方案' }
-  return { selection: [], opts: { schemeId: dft.schemeId, schemeName: dft.name } }
+  return {
+    selection: scheme.isDefault ? [] : scheme.dataSetSelection.map((x) => ({ ...x })),
+    opts: {
+      schemeId: scheme.schemeId,
+      schemeName: scheme.name,
+      ...(scheme.options.step_to != null ? { stepTo: scheme.options.step_to } : {}),
+      ...(scheme.options.n_runs != null && scheme.options.n_runs !== 1
+        ? { nRuns: scheme.options.n_runs } : {}),
+      ...(scheme.options.parallel != null && scheme.options.parallel !== 1
+        ? { parallel: scheme.options.parallel } : {}),
+      ...(Object.keys(scheme.serviceBindings).length
+        ? { serviceBindings: { ...scheme.serviceBindings } } : {}),
+      ...(!scheme.isDefault && scheme.injectionEntryIds.length
+        ? { injectionEntryIds: [...scheme.injectionEntryIds] } : {}),
+    },
+  }
+}
+
+/** 右栏挂载时的回填:动过右栏给存回的 payload,没动过按方案展平;两种
+ *  情况都把条上的凭证来源合回去 —— 凭证来源不在 payload 里,面板只认
+ *  initialOpts,不合回去就会显示成个人凭证。全默认(没动过 + 个人)给 null */
+function panelInitialOpts(item: QueueItem): RunConfirmOpts | null {
+  if (!item.payload && item.credentialSource !== 'project') return null
+  return withCredentialSource(item.payload?.opts ?? schemeLevelOf(item).opts, item)
 }
 
 /** 客户端生成批次键(执行设计 §1.2):b-<base36 时间戳>-<随机>,执行记录
@@ -599,53 +778,82 @@ function fmtLaunchError(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/** 定版:脱离响应式的普通对象(深拷贝)。buildRunRequest 的返回值里
+ *  dataSetSelection / serviceBindings 等仍是队列条上的响应式引用,握着
+ *  它们就是握着还会被改的源;JSON 往返之后是纯数据。 */
+function freezeRequest(req: RunRequest): RunRequest {
+  return JSON.parse(JSON.stringify(req)) as RunRequest
+}
+
 /** 启动可跑的条(原型语义):预检未过的不连坐 — 留在队列里等换方案/修复,
  *  末尾汇总告知。全部不可跑时按钮本就禁用。 */
 async function launchQueue() {
   if (launching.value) return
   const targets = queue.value.filter((q) => !q.prechecking && q.precheck?.schemeValid)
   if (targets.length === 0) return
-  launching.value = true
   const batchId = genBatchId()
+  // 点击启动这一刻整批定版(2026-12-15 第二轮评审 P1-02):请求体一次拼完
+  // 并脱离响应式,循环里只发不读 —— 此前逐条现读,第一条请求未返回时改
+  // 第二条,第二条就按改后的配置发出。整批共用的执行配置同样在此取定;
+  // 发起期间队列与右栏整块 inert(见模板),这里的定版是不依赖它的兜底。
+  const cfgId = execConfigId.value
+  const plan = targets.map((item) => {
+    const { selection, opts } = payloadOf(item)
+    return {
+      item: toRaw(item),
+      name: item.name,
+      request: freezeRequest({
+        ...buildRunRequest(item.scenarioId, selection, opts),
+        // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
+        ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
+        batchId,
+      }),
+    }
+  })
+  launching.value = true
   const failures: string[] = []
   // 只移除**已成功发起**的队列项 —— 此前
   // clearQueue() 无条件清空,发起失败(409 硬门等)的条也被清走,与
-  // 「留在队列等修复」的注释/文案矛盾。
-  const launchedKeys = new Set<string>()
-  const keyOf = (q: QueueItem) => `${q.scenarioId}:${q.schemeId}`
+  // 「留在队列等修复」的注释/文案矛盾。按对象身份认条,不按
+  // scenarioId:schemeId 拼 —— 发起中换方案会让拼出来的键对不上。
+  const launched = new Set<QueueItem>()
   let done = 0
-  for (const item of [...targets]) {
+  for (const entry of plan) {
     done += 1
-    launchProgress.value = `发起中 ${done}/${targets.length}…`
-    const { selection, opts } = payloadOf(item)
+    launchProgress.value = `发起中 ${done}/${plan.length}…`
     try {
-      await runScenario({
-        ...buildRunRequest(item.scenarioId, selection, opts),
-        // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
-        ...(execConfigId.value ? { execConfigId: Number(execConfigId.value) } : {}),
-        batchId,
-      })
-      launchedKeys.add(keyOf(item))
+      await runScenario(entry.request)
+      launched.add(entry.item)
     } catch (e) {
       // 单条失败不连坐(404 数据集被删 / 409 超闸与预检硬门等)— 记下继续,末尾汇总
-      failures.push(`${item.name}:${fmtLaunchError(e)}`)
+      failures.push(`${entry.name}:${fmtLaunchError(e)}`)
     }
   }
   launching.value = false
   const skipped = queue.value.length - targets.length
+  const okCount = targets.length - failures.length
   const parts: string[] = []
   if (failures.length) {
-    parts.push(`${targets.length - failures.length}/${targets.length} 条已发起,${failures.length} 条失败:${failures.join('；')}`)
-    parts.push(`${failures.length} 条已留在队列,可修复后重发`)
+    parts.push(`${okCount}/${targets.length} 条已发起,${failures.length} 条失败:${failures.join('；')}`)
   } else {
     parts.push(`已发起 ${targets.length} 条(批次 ${batchId})`)
   }
   if (skipped > 0) parts.push(`${skipped} 条未启动(方案跑不了,已留在队列)`)
-  if (failures.length) toast.warning({ message: parts.join('；'), duration: 8000 })
-  else toast.success(parts.join('；'))
-  queue.value = queue.value.filter((q) => !launchedKeys.has(keyOf(q)))
+  if (failures.length) parts.push(`${failures.length} 条已留在队列,可修复后重发`)
+  queue.value = queue.value.filter((q) => !launched.has(toRaw(q)))
   if (selectedIdx.value >= queue.value.length) selectedIdx.value = 0
-  router.push(executionsBatchUrl(batchId))
+  // 队列里还有没发出去的(发起失败的 / 没通过预检的)就留在执行器:队列在
+  // 内存里,一跳走就随组件卸载没了,「已留在队列,可修复后重发」得是真话
+  // (2026-12-15 真实走查多查出的一处:此前无条件跳批次页,留下的那条随跳转
+  // 丢失,全部被拒时还跳去一个空批次页)。留下时吐司点名批次号,已发起的
+  // 去「执行记录」看;全部发出去了才照旧跳批次页。
+  const staying = queue.value.length > 0
+  if (staying && failures.length && okCount > 0) {
+    parts.push(`已发起的在批次 ${batchId},右上「执行记录」可查`)
+  }
+  if (failures.length || staying) toast.warning({ message: parts.join('；'), duration: 8000 })
+  else toast.success(parts.join('；'))
+  if (!staying) router.push(executionsBatchUrl(batchId))
 }
 </script>
 
@@ -736,6 +944,11 @@ async function launchQueue() {
 .queue-item.selected { border-color: var(--sl-accent); background: var(--proof-selected); }
 .queue-item.fatal { border-color: var(--sl-bad); background: var(--proof-failed-bg); }
 .queue-item.fatal.selected { border-color: var(--sl-bad); background: var(--proof-failed-bg); }
+/* 队列条与右栏的锁定壳(发起中):条目间距沿用卡片原值;inert 连同淡化
+   一起生效 —— 指针、键盘都进不去 */
+.queue-list { display: flex; flex-direction: column; gap: 0.625rem; }
+.panel-host { min-width: 0; transition: opacity .15s; }
+.is-locked { opacity: 0.6; }
 .queue-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.375rem; }
 .queue-title { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
 .queue-name {

@@ -1302,15 +1302,18 @@ export interface PingOut {
 
 // 「这条用例 × 这个方案」预检入参(执行设计 §1.6)。
 export interface PrecheckItem {
+  credentialSource?: "personal" | "project" | null
   execConfigId?: number | null
   scenarioId: unknown
   schemeId: unknown
+  serviceBindings?: Record<string, ServiceBinding> | null
 }
 
 // 单条预检结论。字段全部是「这条方案配置」的事实,不是用例状态。
 export interface PrecheckResult {
   ambiguousAuths?: Array<unknown>
   builtinAuthShadowed?: Array<unknown>
+  contextError?: Record<string, unknown> | null
   danglingEntryIds?: Array<unknown>
   deadDatasetIds?: Array<unknown>
   envContext?: Record<string, unknown> | null
@@ -1319,6 +1322,7 @@ export interface PrecheckResult {
   envWarnings?: Array<unknown>
   execConfigError?: Record<string, unknown> | null
   found?: boolean
+  loginMissing?: Array<Record<string, unknown>>
   missingAuths?: Array<unknown>
   notCircled?: Array<unknown>
   outOfScopeTargets?: Array<Record<string, unknown>>

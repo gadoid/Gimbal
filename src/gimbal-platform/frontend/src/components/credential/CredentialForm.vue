@@ -188,12 +188,19 @@ const emit = defineEmits<{
 // 账号字段不走 vee-validate(外置 KV 行,提交时聚合)
 const { accountFields: initialFields, ...initialForm } = props.initialValues
 /** 一行账号字段:value 是输入框里的文本;raw 是初值里的原值 —— 存量可能是
- *  数字 / 布尔 / 嵌套(后端收任意 JSON 字典,执行期按 str() 注入,文本是
- *  它的显示形态)。键与显示值都没动的行提交原值:此前编辑任何一项都会把
- *  整个集合按文本写回(2026-12-15 评审 P2-01)。 */
-interface AccountFieldRow { key: string; value: string; raw?: unknown }
+ *  数字 / 布尔 / 嵌套 / null(后端收任意 JSON 字典,执行期按 str() 注入,
+ *  文本是它的显示形态)。键与显示值都没动的行提交原值:此前编辑任何一项
+ *  都会把整个集合按文本写回(2026-12-15 评审 P2-01)。preset 区分「初值
+ *  带来的行」与「用户新增的行」—— 此前拿 raw != null 兼判,原值为 null
+ *  的预置行被当成新增行,没动过也提交成空串(第二轮评审 P2-02)。 */
+interface AccountFieldRow { key: string; value: string; raw?: unknown; preset?: boolean }
+/** 原值的显示形态(null / undefined 显示为空)—— 回填与「没动过」判定
+ *  共用这一个函数,两处口径不可能再分叉 */
+function displayOf(value: unknown): string {
+  return value == null ? '' : String(value)
+}
 function afRow(key: string, value: unknown): AccountFieldRow {
-  return { key, value: value == null ? '' : String(value), raw: value }
+  return { key, value: displayOf(value), raw: value, preset: true }
 }
 const accountFields = ref<AccountFieldRow[]>(
   Object.entries(initialFields).map(([key, value]) => afRow(key, value)))
@@ -256,7 +263,7 @@ function accountFieldsToObject(): { fields: Record<string, unknown>; dupKeys: st
       continue
     }
     seen.add(k)
-    const untouched = af.raw != null && String(af.raw) === af.value
+    const untouched = af.preset === true && displayOf(af.raw) === af.value
     fields[k] = untouched ? af.raw : af.value
   }
   return { fields, dupKeys }

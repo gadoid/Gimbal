@@ -7,6 +7,10 @@
  * - initialSchemeId 是宿主驱动的方案切换(执行器卡片上的方案下拉),chip 跟随;
  * - 凭证来源是执行级的选择,自建方案下也要能切(此前只在默认方案分支里);
  * - 弹层壳(footer=true)不发 change:它只在点确认时拿载荷,行为不变。
+ * - 2026-12-16 第三轮评审 P1-01:change 载荷是**完整的编辑状态** —— 默认
+ *   方案态恒带绑定 / 停止步骤 / 次数 / 并发,空绑定、全部步骤、1 次、1 并发
+ *   也是取值;initialOpts 按键回填(存了哪个键就用哪个键的值)。省略缺省
+ *   字段只在拼 API 请求的那一步(buildRunRequest)。
  *
  * 两个真实组件之间的联动在 views/__tests__/Runner.panel-sync.test.ts。
  */
@@ -46,6 +50,8 @@ type MountOpts = {
   initialOpts?: RunConfirmOpts | null
   initialSchemeId?: string | null
   schemes?: SchemeV2[]
+  /** 场景步数(停于步骤下拉的选项数);不给 = 0,下拉只有「运行全部步骤」 */
+  stepCount?: number
 }
 function mountPanel(o: MountOpts = {}) {
   const router = createRouter({
@@ -60,6 +66,9 @@ function mountPanel(o: MountOpts = {}) {
       projectId: o.projectId ?? 7,
       initialOpts: o.initialOpts ?? null,
       initialSchemeId: o.initialSchemeId ?? null,
+      ...(o.stepCount
+        ? { scenario: { meta: { scenarioId: 'sc-1', name: '场景' }, stepCount: o.stepCount } as never }
+        : {}),
     },
     global: {
       plugins: [router],
@@ -81,15 +90,18 @@ describe('RunConfigPanel 右栏内嵌:改动即发 change', () => {
     listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
   })
 
-  it('挂载不发;改凭证来源 → change 带 credentialSource,其余是方案原值', async () => {
+  it('挂载不发;改凭证来源 → change 带 credentialSource,其余是方案原值(完整状态)', async () => {
     const w = mountPanel()
     await flushPromises()
     expect(w.emitted('change')).toBeUndefined()
 
     await w.get('[data-testid="credential-source"]').setValue('project')
     expect(changes(w)).toHaveLength(1)
+    // 方案原值也显式带着(空绑定 / 全部步骤 / 1 次 / 1 并发是取值)
     expect(last(w)).toEqual({
-      schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
+      schemeId: 'rs-def', schemeName: '默认方案',
+      serviceBindings: {}, stepTo: null, nRuns: 1, parallel: 1,
+      credentialSource: 'project',
     })
     w.unmount()
   })
@@ -105,13 +117,13 @@ describe('RunConfigPanel 右栏内嵌:改动即发 change', () => {
     w.unmount()
   })
 
-  it('参数按后端上限钳位后发出(0 → 1 不带;999 → 64)', async () => {
+  it('参数按后端上限钳位后发出(0 → 1;999 → 64)', async () => {
     const w = mountPanel()
     await flushPromises()
     await w.get('[data-testid="n-runs"]').setValue(999)
     expect(last(w).nRuns).toBe(64)
     await w.get('[data-testid="n-runs"]').setValue(0)
-    expect(last(w)).not.toHaveProperty('nRuns')
+    expect(last(w).nRuns).toBe(1)
     w.unmount()
   })
 
@@ -170,7 +182,7 @@ describe('RunConfigPanel 右栏内嵌:从宿主回填(initialSchemeId / initialO
     await w.get('[data-testid="n-runs"]').setValue(1)
     expect(last(w)).toEqual({
       schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
-      stepTo: 1, parallel: 2,
+      stepTo: 1, nRuns: 1, parallel: 2,
       serviceBindings: { fin: { alias: 'fin-maker' } },
       debug: { pause: 'every_step', breakpoints: ['step-001:call_before'] },
     })
@@ -182,6 +194,79 @@ describe('RunConfigPanel 右栏内嵌:从宿主回填(initialSchemeId / initialO
     await flushPromises()
     expect((w.get('[data-testid="credential-source"]').element as HTMLSelectElement).value).toBe('personal')
     expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('')
+    w.unmount()
+  })
+})
+
+// ── 2026-12-16 第三轮评审 P1-01:载荷是完整的编辑状态 ──────────────
+// 默认方案自带配置时,「清空」也是取值:空绑定、全部步骤、1 次、1 并发。
+// 此前载荷按「与缺省不同才带」拼,清空后发出的是 { schemeId, schemeName };
+// 宿主存下它,切走再切回时面板按键非空才回填 —— 这些键被方案原值顶回,
+// 右栏显示方案原值,发起用的却是清空后的值;再改任意一项,被顶回的值
+// 就随 change 写回去,清空的结果静默丢失。
+describe('RunConfigPanel 右栏内嵌:完整编辑状态(2026-12-16 第三轮评审 P1-01)', () => {
+  /** 默认方案自带配置:一个绑定、停于第 2 步后、2 次 × 3 并发 */
+  const OWN_SCHEME: SchemeV2 = {
+    ...DEFAULT_SCHEME,
+    serviceBindings: { fin: { alias: 'fin-maker' } },
+    options: { step_from: null, step_to: 1, n_runs: 2, parallel: 3, subscribe: null },
+  }
+  const CLEARED: RunConfirmOpts = {
+    schemeId: 'rs-def', schemeName: '默认方案',
+    serviceBindings: {}, stepTo: null, nRuns: 1, parallel: 1,
+  }
+  const val = (w: ReturnType<typeof mountPanel>, id: string): string =>
+    ((w.get(`[data-testid="${id}"]`).element) as HTMLInputElement | HTMLSelectElement).value
+  /** 按序号选下拉项再触发 change。「运行全部步骤」那项的值是 null,jsdom 里
+   *  它的 DOM value 不是空串,setValue('') 选不中,只能按序号来 */
+  async function pickIndex(w: ReturnType<typeof mountPanel>, id: string, idx: number): Promise<void> {
+    const sel = w.get(`[data-testid="${id}"]`)
+    ;(sel.element as HTMLSelectElement).selectedIndex = idx
+    await sel.trigger('change')
+  }
+
+  beforeEach(() => {
+    listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
+  })
+
+  it('清空默认方案自带的配置 → change 显式带空绑定 / 全部步骤 / 1 次 / 1 并发', async () => {
+    const w = mountPanel({ schemes: [OWN_SCHEME, CUSTOM_SCHEME], stepCount: 2 })
+    await flushPromises()
+    expect(val(w, 'binding-alias')).toBe('fin-maker')       // 方案原值起步
+    expect(val(w, 'n-runs')).toBe('2')
+    await w.get('[data-testid="binding-alias"]').setValue('')
+    await pickIndex(w, 'step-to', 0)                     // 运行全部步骤
+    await w.get('[data-testid="n-runs"]').setValue(1)
+    await w.get('[data-testid="parallel"]').setValue(1)
+    expect(last(w)).toEqual(CLEARED)
+    w.unmount()
+  })
+
+  it('initialOpts 按键回填:清空后的值不被方案原值顶回;之后改一处,发出的是「清空 + 这一处」', async () => {
+    const w = mountPanel({ schemes: [OWN_SCHEME, CUSTOM_SCHEME], stepCount: 2, initialOpts: CLEARED })
+    await flushPromises()
+    expect(val(w, 'binding-alias')).toBe('')
+    expect((w.get('[data-testid="step-to"]').element as HTMLSelectElement).selectedIndex).toBe(0)
+    expect(val(w, 'n-runs')).toBe('1')
+    expect(val(w, 'parallel')).toBe('1')
+    expect(w.emitted('change')).toBeUndefined()               // 回填不算改动
+    await w.get('[data-testid="n-runs"]').setValue(3)
+    expect(last(w)).toEqual({ ...CLEARED, nRuns: 3 })
+    w.unmount()
+  })
+
+  it('initialOpts 不带某个键(宿主没存这一项)→ 这一项仍从方案原值起步', async () => {
+    // 只带凭证来源的形态(动过右栏之前就选了项目凭证的条目):四个键都没有
+    const w = mountPanel({
+      schemes: [OWN_SCHEME, CUSTOM_SCHEME], stepCount: 2,
+      initialOpts: { schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project' },
+    })
+    await flushPromises()
+    expect(val(w, 'credential-source')).toBe('project')
+    expect(val(w, 'binding-alias')).toBe('fin-maker')
+    expect((w.get('[data-testid="step-to"]').element as HTMLSelectElement).selectedIndex).toBe(2)
+    expect(val(w, 'n-runs')).toBe('2')
+    expect(val(w, 'parallel')).toBe('3')
     w.unmount()
   })
 })

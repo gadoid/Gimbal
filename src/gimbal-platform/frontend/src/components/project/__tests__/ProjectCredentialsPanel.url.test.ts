@@ -274,6 +274,20 @@ describe('账号字段:存量值不被字符串化、重名拦截(2026-12-15 评
     w.unmount()
   })
 
+  it('原值为 null 的字段:改了别的字段时,null 不被写成空串(第二轮评审 P2-02)', async () => {
+    vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({ items: [{
+      ...CRED, accountFields: { note: null, orgNo: 'A' },
+    }] } as never)
+    const w = await openEdit()
+    expect((q('[data-testid="f-af-value-0"]')!.element as HTMLInputElement).value).toBe('')
+    await q('[data-testid="f-af-value-1"]')!.setValue('B')
+    await q('form')!.trigger('submit')
+    await vi.waitFor(() => expect(credApi.patchProjectCredential).toHaveBeenCalled())
+    const patch = vi.mocked(credApi.patchProjectCredential).mock.calls[0][2]
+    expect(patch).toEqual({ accountFields: { note: null, orgNo: 'B' } })
+    w.unmount()
+  })
+
   it('重名 → 不发 patch,提示点名重复的键', async () => {
     vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({ items: [{
       ...CRED, accountFields: { orgNo: 'A' },

@@ -22,8 +22,11 @@ vi.mock('@/api/scenario-composer', async (importOriginal) => {
       items: [{ scenarioId: 'sc-1', name: '共享场景', visibility: 'private' }],
       total: 1,
     }),
+    // 方案 wire 的必填键给全:执行器按方案原值展平默认方案的绑定与参数
+    // (预检与发起同源),不再只读自建方案的
     listRunSchemes: vi.fn().mockResolvedValue([
-      { schemeId: 'default', name: '默认', isDefault: true },
+      { schemeId: 'default', name: '默认', isDefault: true, dataSetSelection: [],
+        injectionEntryIds: [], serviceBindings: {}, options: {} },
     ]),
     precheckRun: vi.fn(),
     runScenario: vi.fn(),

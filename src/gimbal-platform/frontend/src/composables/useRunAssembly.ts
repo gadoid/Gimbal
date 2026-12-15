@@ -38,11 +38,14 @@ import { normalizeRegistry } from '@/utils/assertion-registry'
 import { useInjectableSurface } from '@/composables/useInjectableSurface'
 import { stepService } from '@/types/plate'
 
-/** confirm 上送形状(RunDialog 面板 emit 的 opts,与 RunRequest 对齐) */
+/** confirm 上送形状(RunDialog 面板 emit 的 opts,与 RunRequest 对齐)。
+ *  默认方案态下这是完整的编辑状态(2026-12-16 第三轮评审 P1-01):stepTo /
+ *  nRuns / parallel / serviceBindings 恒带,null 与空对象同样是取值。 */
 export interface RunConfirmOpts {
   schemeId: string
   schemeName: string
-  stepTo?: number
+  /** 0-based 含端点;null = 运行全部步骤(显式取值;缺省同义,buildRunRequest 一律不带) */
+  stepTo?: number | null
   nRuns?: number
   parallel?: number
   serviceBindings?: Record<string, ServiceBinding>
@@ -134,11 +137,22 @@ export function useRunAssembly(scenarioId: Ref<string | null | undefined>) {
     scenario.value?.stepCount ?? steps.value.length)
 
   // ── 取数(时序坑见文件头)─────────────────────────────────────
+  /** 请求序号(执行器 precheckSeq 同款):装配体跟着选中条换场景,快速
+   *  A → B 时两次 load 并发,此前谁后落定谁覆盖 —— A 晚到就把 B 的右栏
+   *  渲染成 A 的场景与方案(2026-12-15 第二轮评审 P2-01)。只认最新一次:
+   *  晚到的旧结果不写任何状态,返回 false 让调用方知道这次作废。 */
+  let loadSeq = 0
   async function load(): Promise<boolean> {
     const sid = scenarioId.value
     if (!sid || sid === 'new') return false
+    const seq = ++loadSeq
     loading.value = true
     loadError.value = null
+    /** 这次的结果还能落地:序号仍是最新,且装配体跟的场景没变。后者是
+     *  2026-12-16 第三轮评审 P1-02 补的:快速 A → B → A,切回已经装配过的
+     *  A 时宿主不发新的 load(没有新序号)、只作废在途的;少了作废这一步
+     *  的宿主,在途的 B 仍是「最新一次」,落地就把选中的 A 渲染成 B。 */
+    const stale = (): boolean => seq !== loadSeq || scenarioId.value !== sid
     try {
       const [sc, dr, dss, schemesList] = await Promise.all([
         getScenario(sid),
@@ -146,6 +160,7 @@ export function useRunAssembly(scenarioId: Ref<string | null | undefined>) {
         listDataSets({ scenarioId: sid }),
         listRunSchemes(sid),
       ])
+      if (stale()) return false   // 晚到:期间已切到别的场景
       // ⚠ 以下赋值必须同一个同步 tick 落完(不得插 await):消费方的自建
       // 方案失效判定同时读 dataSets 与 deadIds(由 registry 派生),中间插
       // await 会让方案在不完整的判定面上先求值一次 → 活方案闪现「已失效」。
@@ -156,12 +171,22 @@ export function useRunAssembly(scenarioId: Ref<string | null | undefined>) {
       schemes.value = schemesList
       loaded.value = true
     } catch (e) {
+      if (stale()) return false
       loadError.value = e instanceof Error ? e.message : String(e)
       return false
     } finally {
-      loading.value = false
+      if (seq === loadSeq) loading.value = false
     }
     return true
+  }
+
+  /** 作废在途的那次(宿主切回装配体里已有的场景时调用):序号前进,晚到
+   *  的结果按序号作废;loading 与错误面立即回落到「已是那个场景」的现状。
+   *  只动在途判定,不动已落地的 scenario / schemes。 */
+  function invalidate(): void {
+    loadSeq += 1
+    loading.value = false
+    loadError.value = null
   }
 
   /** 方案表重取(另存成功后整表替换;新数组引用 → 面板绑定 watch 重置
@@ -201,6 +226,6 @@ export function useRunAssembly(scenarioId: Ref<string | null | undefined>) {
     serviceRows, stepNames, stepCount, steps,
     surface,
     // 动作
-    load, refreshSchemes, saveAsScheme, dispatch,
+    load, invalidate, refreshSchemes, saveAsScheme, dispatch,
   }
 }

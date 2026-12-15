@@ -16,6 +16,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 import * as api from '@/api/scenario-composer'
 import type { SchemeV2 } from '@/api/scenario-composer'
+import type { Scenario } from '@/types/scenario-composer'
 import { useRunAssembly } from '@/composables/useRunAssembly'
 import { _resetEndpointFullCacheForTest } from '@/composables/useEndpointFull'
 
@@ -154,3 +155,157 @@ describe('useRunAssembly — dispatch / 另存(§1.5 收编段)', () => {
 
 /** 组合式无宿主组件;断言后让事件循环走完即可(keep 本文件无悬挂定时器)。 */
 function w_unmount_safe() { /* no-op */ }
+
+type ScenarioLike = { meta: { scenarioId: string; name: string }; stepCount: number }
+/** 挂起的取数 Promise 的放手函数(类型跟 api.getScenario 的返回对齐) */
+type ResolveScenario = (v: Scenario) => void
+
+describe('useRunAssembly — 装配的过期保护(2026-12-15 第二轮评审 P2-01)', () => {
+  // 执行器里装配体跟着选中条走:快速 A → B 时两次 load 并发,此前谁后落定
+  // 谁覆盖 —— A 晚到就把 B 的右栏渲染成 A 的场景 / 方案。
+  function scenarioOf(id: string): Scenario {
+    return { meta: { scenarioId: id, name: id.toUpperCase() }, stepCount: 1 } as never
+  }
+
+  it('UA-6 先发后至:切到别的场景后,旧场景晚到的结果作废,状态留在新场景', async () => {
+    const sid = ref<string | null>('sc-a')
+    const asm = useRunAssembly(sid)
+    let resolveA!: ResolveScenario
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise<Scenario>((r) => { resolveA = r }))
+      .mockResolvedValueOnce(scenarioOf('sc-b'))
+    const loadingA = asm.load()                       // A:悬着
+    expect(asm.loading.value).toBe(true)
+
+    sid.value = 'sc-b'                                 // 用户切到 B
+    expect(await asm.load()).toBe(true)                // B:先落定
+    expect((asm.scenario.value as unknown as ScenarioLike).meta.scenarioId).toBe('sc-b')
+
+    resolveA(scenarioOf('sc-a'))                       // A:此刻才回来
+    expect(await loadingA).toBe(false)                 // 那一次作废
+    expect((asm.scenario.value as unknown as ScenarioLike).meta.scenarioId).toBe('sc-b')
+    expect(asm.loading.value).toBe(false)
+    w_unmount_safe()
+  })
+
+  it('UA-6b 晚到的是旧场景的失败:不把错误面写给新场景', async () => {
+    const sid = ref<string | null>('sc-a')
+    const asm = useRunAssembly(sid)
+    let rejectA!: (e: Error) => void
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise((_, r) => { rejectA = r }))
+      .mockResolvedValueOnce(scenarioOf('sc-b') as never)
+    const loadingA = asm.load()
+
+    sid.value = 'sc-b'
+    expect(await asm.load()).toBe(true)
+
+    rejectA(new Error('boom-a'))
+    expect(await loadingA).toBe(false)
+    expect(asm.loadError.value).toBeNull()
+    expect(asm.loaded.value).toBe(true)
+    w_unmount_safe()
+  })
+
+  it('UA-6c 最新的一次失败照常落错误面(过期保护不吞当前场景的错)', async () => {
+    const sid = ref<string | null>('sc-a')
+    const asm = useRunAssembly(sid)
+    let resolveA!: ResolveScenario
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise<Scenario>((r) => { resolveA = r }))
+      .mockRejectedValueOnce(new Error('boom-b'))
+    const loadingA = asm.load()
+
+    sid.value = 'sc-b'
+    expect(await asm.load()).toBe(false)
+    resolveA(scenarioOf('sc-a'))
+    expect(await loadingA).toBe(false)
+
+    expect(asm.loadError.value).toBe('boom-b')
+    expect(asm.loading.value).toBe(false)
+    w_unmount_safe()
+  })
+
+  // ── 2026-12-16 第三份评审 P1-02:快速 A → B → A ──────────────
+  // 上面的序号只认「最新一次 load」。切回已经装配过的 A 时宿主不再发
+  // load(没有新序号),在途的 B 就成了最新 —— 它落地照常写状态,选中的是
+  // A、装配体里却是 B。两条:宿主一切换就作废在途的(invalidate);落地时
+  // 除了序号还比对「场景号还是不是发起时的那个」。
+
+  it('UA-7 invalidate 作废在途的那次:晚到不写状态,loading 与错误面立即回落', async () => {
+    const sid = ref<string | null>('sc-a')
+    const asm = useRunAssembly(sid)
+    vi.spyOn(api, 'getScenario').mockResolvedValueOnce(scenarioOf('sc-a') as never)
+    expect(await asm.load()).toBe(true)                 // A 装配完成
+
+    let resolveB!: ResolveScenario
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise<Scenario>((r) => { resolveB = r }))
+    sid.value = 'sc-b'
+    const loadingB = asm.load()                         // B:悬着
+    expect(asm.loading.value).toBe(true)
+
+    sid.value = 'sc-a'                                  // B 没回来就切回 A
+    expect(asm.loading.value).toBe(true)                // 还在途上(宿主此刻画「取数中」)
+
+    asm.invalidate()                                    // 宿主:装配体里已是 A,作废在途的 B
+    expect(asm.loading.value).toBe(false)
+    expect(asm.loadError.value).toBeNull()
+
+    resolveB(scenarioOf('sc-b'))                        // B 此刻才到
+    expect(await loadingB).toBe(false)                  // 作废
+    expect((asm.scenario.value as unknown as ScenarioLike).meta.scenarioId).toBe('sc-a')
+    expect(asm.loading.value).toBe(false)
+    w_unmount_safe()
+  })
+
+  it('UA-7b 宿主没作废时:晚到结果按「场景号已不是发起时的那个」丢弃(成功、失败两支)', async () => {
+    const sid = ref<string | null>('sc-b')
+    const asm = useRunAssembly(sid)
+    let resolveB!: ResolveScenario
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise<Scenario>((r) => { resolveB = r }))
+    const loadingB = asm.load()                         // B:悬着
+    sid.value = 'sc-a'                                  // 切走:没有新的 load,也没人作废
+    resolveB(scenarioOf('sc-b'))                        // B 此刻才到
+    expect(await loadingB).toBe(false)
+    expect(asm.scenario.value).toBeNull()               // 没有把 B 的数据写进来
+    expect(asm.loading.value).toBe(false)
+
+    let rejectB!: (e: Error) => void
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise((_, r) => { rejectB = r }))
+    sid.value = 'sc-b'
+    const loadingB2 = asm.load()
+    sid.value = 'sc-a'
+    rejectB(new Error('boom-b'))
+    expect(await loadingB2).toBe(false)
+    expect(asm.loadError.value).toBeNull()              // 失败那一支同理
+    expect(asm.loading.value).toBe(false)
+    w_unmount_safe()
+  })
+
+  it('UA-7c 作废不依赖场景号:同一个场景内在途的那次,invalidate 之后落地也不写状态', async () => {
+    // 上面两条里「序号」与「场景号」两道闸互相冗余(去掉任一,用例仍绿)。
+    // 序号这一道单独的职责:作废与场景切换无关 —— 宿主说作废就是作废
+    const sid = ref<string | null>('sc-a')
+    const asm = useRunAssembly(sid)
+    let resolveA!: ResolveScenario
+    vi.spyOn(api, 'getScenario')
+      .mockImplementationOnce(() => new Promise<Scenario>((r) => { resolveA = r }))
+    const loadingA = asm.load()
+    expect(asm.loading.value).toBe(true)
+
+    sid.value = null                                      // 没有选中任何场景
+    asm.invalidate()
+    sid.value = 'sc-a'                                    // 又选回来:场景号与在途的相同
+    expect(asm.loading.value).toBe(false)
+
+    resolveA(scenarioOf('sc-a'))                          // 在途的那次此刻才到
+    expect(await loadingA).toBe(false)                    // 仍按序号作废
+    expect(asm.scenario.value).toBeNull()
+    expect(asm.loaded.value).toBe(false)
+    expect(asm.loading.value).toBe(false)
+    w_unmount_safe()
+  })
+})

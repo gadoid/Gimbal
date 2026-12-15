@@ -331,7 +331,8 @@ const props = withDefaults(defineProps<{
    *  透传给生效预览:预览与预检、发起按同一套配置算;null = 不带 */
   execConfigId?: number | null
   /** 右栏内嵌:这条队列项已存的配置(宿主每次换选中条重新挂载本面板并
-   *  传入)—— 凭证来源 / 绑定 / 参数 / 调试从它取初值;null = 方案原值 */
+   *  传入)—— 凭证来源 / 绑定 / 参数 / 调试按键从它取初值,没有的键留在
+   *  方案原值;null = 方案原值 */
   initialOpts?: RunConfirmOpts | null
 }>(), {
   projectId: null,
@@ -382,13 +383,13 @@ const emit = defineEmits<{
       /** 溯源:本次执行按哪个方案发起(两态都带) */
       schemeId: string
       schemeName: string
-      /** 0-based 含端点(引擎 halt_at);缺省 = 全量运行 */
-      stepTo?: number
+      /** 0-based 含端点(引擎 halt_at);null = 运行全部步骤;缺省同义 */
+      stepTo?: number | null
       /** 每行数据的重复执行次数(执行器内展开,台账计 attempts 列) */
       nRuns?: number
       /** fan-out 并发度(1–200) */
       parallel?: number
-      /** service → {alias}(M2a S6);空绑定条目不随 confirm 下发 */
+      /** service → {alias}(M2a S6);别名条目为空的行不落,全空时是空对象 */
       serviceBindings?: Record<string, ServiceBinding>
       /** 断言注入条目 id:与数据集行**交叉**成 case;空选不随 confirm 下送 */
       injectionEntryIds?: string[]
@@ -507,20 +508,30 @@ watch(selected, (s) => {
 // ── 右栏内嵌:从宿主回填这条队列项已存的配置 ─────────────────────
 // 上面两个 immediate 的 watch 先铺方案原值,这里再覆盖右栏改过的项。
 // credentialSource 不跟方案走(执行级的选择),不在那两个 watch 里。
+// 按键回填(2026-12-16 第三轮评审 P1-01):存了哪个键就用哪个键的值,
+// 值是「空 / 1 / 全部步骤」照样用 —— 默认方案自带配置时,清空后的状态
+// 也是配置;没有的键才是「宿主没存这一项」,留在方案原值。此前按「非空
+// 才回填」,清空后的值被方案原值顶回:右栏显示方案原值,发起用的却是
+// 清空后的值;再改任何一项,顶回来的值就随 change 写回宿主。
 {
   const init = props.initialOpts
   if (init) {
     if (init.credentialSource === 'project') credentialSource.value = 'project'
-    if (init.stepTo != null) stepTo.value = init.stepTo
-    if (init.nRuns != null) nRuns.value = init.nRuns
-    if (init.parallel != null) parallel.value = init.parallel
+    if ('stepTo' in init) stepTo.value = init.stepTo ?? null
+    if ('nRuns' in init) nRuns.value = init.nRuns ?? 1
+    if ('parallel' in init) parallel.value = init.parallel ?? 1
     if (init.debug) {
       debugEnabled.value = true
       debugPause.value = init.debug.pause ?? 'on_failure'
       debugBreakpoints.value = (init.debug.breakpoints ?? []).join(', ')
     }
-    for (const [svc, b] of Object.entries(init.serviceBindings ?? {})) {
-      if (b?.alias && bindings.value[svc]) bindings.value[svc] = { alias: b.alias }
+    if ('serviceBindings' in init) {
+      // 整份替换:存下的绑定里没有的服务键 = 用服务键本身
+      const saved = init.serviceBindings ?? {}
+      for (const svc of Object.keys(bindings.value)) {
+        const alias = saved[svc]?.alias
+        bindings.value[svc] = alias ? { alias } : {}
+      }
     }
   }
 }
@@ -565,7 +576,12 @@ const totalRuns = computed(() => {
 
 /** 当前配置 → 载荷(confirm 与 change 同构):默认方案 = 右栏的绑定与参数,
  *  自建方案原样展平(不允许运行时篡改,D3);溯源两键恒带;凭证来源是
- *  执行级的选择,两条路径都带。输入按后端 schema 上限钳位(防 422)。 */
+ *  执行级的选择,两条路径都带。输入按后端 schema 上限钳位(防 422)。
+ *  默认方案态的载荷是**完整的编辑状态**(2026-12-16 第三轮评审 P1-01):
+ *  绑定、停止步骤、次数、并发恒带 —— 空绑定、全部步骤、1 次、1 并发也是
+ *  取值。默认方案自带配置时,「清空」只有靠它们才存得下来;此前按「与
+ *  缺省不同才带」拼,清空后的载荷与「没动过」没有区别。省略缺省字段挪到
+ *  拼 API 请求的那一步(useRunAssembly.buildRunRequest),请求形状不变。 */
 function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts } | null {
   const s = selected.value
   if (!s) return null
@@ -590,10 +606,10 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
       selection: [],
       opts: {
         ...common,
-        ...(stepTo.value !== null ? { stepTo: stepTo.value } : {}),
-        ...(nr !== 1 ? { nRuns: nr } : {}),
-        ...(par !== 1 ? { parallel: par } : {}),
-        ...(Object.keys(serviceBindings).length ? { serviceBindings } : {}),
+        serviceBindings,
+        stepTo: stepTo.value ?? null,
+        nRuns: nr,
+        parallel: par,
         ...(debugSpec ? { debug: debugSpec } : {}),
         ...credential,
       },
@@ -634,7 +650,7 @@ function onConfirm() {
 
 // 右栏内嵌(footer=false):输入一变就把当前配置交给宿主。弹层壳不发 ——
 // 它只在确认时拿。不在挂载时发:没动过右栏的条目没有「已存配置」,
-// 宿主按方案原值发起,与这里未改动时的载荷一致。
+// 宿主按方案原值发起,与这里未改动时的载荷取值一致。
 watch(
   [selectedId, bindings, stepTo, nRuns, parallel,
    debugEnabled, debugPause, debugBreakpoints, credentialSource],

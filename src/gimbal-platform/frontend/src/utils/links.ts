@@ -47,3 +47,8 @@ export function scenarioSchemesUrl(scenarioId: string, schemeId?: string): strin
   const base = `/scenarios/${encodeURIComponent(scenarioId)}/schemes`
   return schemeId ? `${base}?scheme=${encodeURIComponent(schemeId)}` : base
 }
+
+/** 项目凭证页签(多用户执行改造第一批:直达 ?tab=credentials) */
+export function projectCredentialsUrl(projectId: number | string): string {
+  return `/projects/${encodeURIComponent(String(projectId))}/exec-configs?tab=credentials`
+}
