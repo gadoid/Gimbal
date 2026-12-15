@@ -256,6 +256,28 @@ async def test_gate_cross_tag_account_not_blocked(
     assert any(f"#{e2}" in w for w in out["envWarnings"])
 
 
+async def test_gate_same_tag_account_has_no_cross_tag_hint(
+        client, plate_mock: PlateMock):
+    """同标签凭证:账户标签 = 执行标签 → 不出「跨标签」提示。(2026-12-15
+    真实走查多查出的一处:提示按「账户标签 ≠ 执行标签」写,生成时却没比
+    —— 配置完全正确也逐条提示「执行期 401 自然暴露」。)"""
+    h = await register_and_login(client, "hg_same", "pw123456")
+    uid = await _uid("hg_same")
+    env = await _env_id("hg-same")
+    await _seed_identity("qa1", env)
+    await _seed_account(uid, env)              # 账户与条目同标签
+    await _seed_instance("svc", env)
+    await _seed_deploy("svc", env)
+    await _seed_scenario(client, h, "sc-hg-same", ["qa1"])
+    sid = await _mk_scheme("sc-hg-same")
+    r = await client.post("/api/run/precheck", headers=h, json=[
+        {"scenarioId": "sc-hg-same", "schemeId": sid}])
+    assert r.status_code == 200, r.text
+    out = r.json()[0]
+    assert out["schemeValid"] is True
+    assert out["envWarnings"] == [], out["envWarnings"]
+
+
 async def test_gate_precheck_soft_signals_stay_soft(client, plate_mock: PlateMock):
     """scope_missing 仍软(200 + scheme_valid=False,真拒在 403 范围闸);
     out_of_scope_targets 只记录不拦截(直连地址属范围外目标)。"""

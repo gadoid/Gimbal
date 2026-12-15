@@ -18,9 +18,9 @@
 """
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -28,15 +28,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
 from ..core.deps import principal_or_user
-from ._ownership import can_read_scenario_row
 from ..models import ComposerDataSet
 from ..models.composer_scenario import ComposerScenario
+from ..schemas.scenario_composer import ServiceBinding
 from ..services import run_dispatcher, scenario_store, scheme_store
 from ..services.access_token import Principal
-from ..services.exec_config import ExecConfigChoice
+from ..services.exec_config import ExecConfigNotFound
 from ..services.run_dispatcher import definition_from_payload
 from ..services.run_materialize import referenced_services
 from ..services.run_params import RAW_SCHEME_ID
+from ._ownership import can_read_scenario_row
 
 router = APIRouter(prefix="/run", tags=["runs"])
 
@@ -44,6 +45,13 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 
 _MAX_BATCH = 20
+
+#: 令牌面不得携带的预检入参(与派发面 runs._INBOUND_FORBIDDEN_FIELDS 的
+#: 对应两项同义):属性名 → 对外字段名
+_INBOUND_CONTEXT_FIELDS = (
+    ("service_bindings", "serviceBindings"),
+    ("credential_source", "credentialSource"),
+)
 
 # ── 预检硬门(redesign §8.5)────────────────────────
 # 三条派发路径(UI/JWT、access token、webhook 定时)统一硬拦截:把
@@ -92,6 +100,16 @@ class PrecheckItem(BaseModel):
     # 与派发同一折叠);缺省 None = 项目默认行(同派发)。不可加载 =
     # 该条不可跑(``execConfigError``,码同派发面 404)。
     exec_config_id: "int | None" = Field(default=None, alias="execConfigId", ge=1)
+    # 2026-12-15 第二轮评审 P1-03:右栏的临时换绑与凭证来源随预检下发,
+    # 与派发请求同一份(执行器从队列条的同一出处取)—— 生效预览与派发
+    # 认的是它们,此前预检只看方案原值。``serviceBindings`` 缺省 None =
+    # 不带(按方案原值预检:场景集校验、令牌范围预检);给了就只认它,
+    # ``{}`` 也是一份明确的不带,与派发「只认请求」同款。令牌面(令牌
+    # 路径与 ``tokenId`` 范围预检)不得携带,与派发同码 422 拒收。
+    service_bindings: dict[str, ServiceBinding] | None = Field(
+        default=None, alias="serviceBindings")
+    credential_source: Literal["personal", "project"] | None = Field(
+        default=None, alias="credentialSource")
 
 
 class PrecheckResult(BaseModel):
@@ -170,6 +188,16 @@ class PrecheckResult(BaseModel):
     # 其余检查不进行 —— 派发在该处拒绝,按「无配置」继续预检会给出相反结论
     exec_config_error: dict | None = Field(default=None,
                                              alias="execConfigError")
+    # 生效上下文不可用(2026-12-15 第二轮评审 P1-03):临时绑定的别名失效
+    # (binding_alias_unknown / binding_alias_mismatch)、方案绑定的账户
+    # 组合已不存在(identity_combo_missing)、选了项目凭证而执行人用不了
+    # (credential_source_invalid)—— 码同派发面。非空即该条不可跑
+    # (scheme_valid=False),其余检查不进行:派发在同一处拒绝。
+    context_error: dict | None = Field(default=None, alias="contextError")
+    # 登录口缺(软信号,不拦截):账户可解,但所属「系统 × 标签」实例未配
+    # 登录地址 —— 派发 409 login_missing 的同一组 ``{alias, system,
+    # envId}``;按所选凭证池判。此前预检不报,到发起才暴露。
+    login_missing: list[dict] = Field(default_factory=list, alias="loginMissing")
 
 
 @router.post("/precheck", response_model=list[PrecheckResult])
@@ -200,6 +228,22 @@ async def precheck_run(
         if token is None or not at_svc.can_manage(user, token):
             token = None      # 不可管理 = 当作没传(不带范围预检,不 404 连坐;
                               # §5.3:JWT 只能预检自己可管理的令牌)
+    # 令牌面拒收入站的生效上下文(与派发面 _reject_inbound_recipe 同码):
+    # 令牌执行时绑定由服务端按方案读取、凭证恒走令牌范围,预检若认了
+    # 请求里的临时绑定 / 凭证来源,结论就不是令牌发起会得到的那一个。
+    if token is not None:
+        for item in items:
+            offenders = [label for attr, label in _INBOUND_CONTEXT_FIELDS
+                         if getattr(item, attr) is not None]
+            if offenders:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "inbound_field_not_allowed",
+                        "message": ("令牌调用不能携带执行配方,以下字段由服务端按"
+                                    "运行方案读取: " + "、".join(offenders)),
+                        "fields": offenders,
+                    })
     out: list[PrecheckResult] = []
     for item in items:
         scen_row = await scenario_store.get_row(db, item.scenario_id)
@@ -231,29 +275,31 @@ async def precheck_run(
     return out
 
 
-async def _item_exec_choice(
-    db, user, item: PrecheckItem, scen_row,
-) -> "tuple[ExecConfigChoice | None, PrecheckResult | None]":
-    """生效执行配置(§11.2 单选,``load_choice`` 单源 —— 与派发同一解析:
-    显式 = 本人个人行或当前项目行;未显式 = 项目默认行,默认行同样过
-    use 面)。圈定对默认行同样生效(决策 1),所以省略配置 ID 也要解析。
+def _unrunnable(item: PrecheckItem, **fields: Any) -> PrecheckResult:
+    """「这条跑不了」的最小结论(scheme_valid=False + 指定字段):生效
+    配置 / 上下文不可加载时用 —— 其余检查不进行,派发在同一处拒绝。"""
+    bad = PrecheckResult(scenario_id=item.scenario_id,
+                         scheme_id=item.scheme_id, **fields)
+    bad.scheme_valid = False
+    return bad
 
-    解析失败不降级:派发面同一配置是 404 ``exec_config_not_found``,预检
-    若按「无配置」口径继续,会对一个派发必拒的条目给出可跑结论。返回
-    ``(生效配置, None)`` 或 ``(None, 该条的不可跑结论)``。"""
-    if user is None:
-        return None, None
-    from ..services.exec_config import ExecConfigNotFound, load_choice
-    try:
-        return await load_choice(
-            db, user.id, scen_row.project_id, item.exec_config_id), None
-    except ExecConfigNotFound as e:
-        bad = PrecheckResult(scenario_id=item.scenario_id,
-                             scheme_id=item.scheme_id)
-        bad.scheme_valid = False
-        bad.exec_config_error = {"code": "exec_config_not_found",
-                                 "message": str(e)}
-        return None, bad
+
+def _declared(auth_aliases: list[str], slot_map: dict | None,
+              taken: set[str]) -> list[str]:
+    """取用名集合 → 声明名清单(报告键回声明名;折叠与派发漏斗同口径)。"""
+    lookup = slot_map or {}
+    return sorted(a for a in set(auth_aliases) if lookup.get(a, a) in taken)
+
+
+def _token_faces_of(definition: dict) -> set[str]:
+    """登录态面的身份名集(硬门与预检共用同一份):token 裸引 / call.user
+    引用的条目才要求实例配了登录口 —— 静态令牌形态(纯字段面引用,
+    引擎 PreToken)是合法配置,不硬拦。setup/teardown 条目一并扫描。"""
+    from ..services.auth_ref_scan import scan_token_faces
+    from ..services.service_aliases import setup_teardown_nodes
+    return scan_token_faces(
+        [*(definition.get("steps") or []),
+         *setup_teardown_nodes(definition)])
 
 
 async def builtin_auth_shadowed(executor_id: int | None,
@@ -333,32 +379,47 @@ async def _precheck_one(
         payload = scheme_store.normalized(scheme.payload)
     selection = payload.get("dataSetSelection") or []
     entry_ids = payload.get("injectionEntryIds") or []
-    # M3 执行装配:组合垫底(预检面,v4 §3.2「该处垫底,与执行同基础」)
-    # —— 缺身份/环境判定按生效绑定(组合 < 方案)算,不再把组合条目
-    # 误报成 identity_missing。
-    from ..services.account_combo import combo_base, pad_bindings
-    bindings = pad_bindings(
-        payload.get("serviceBindings") or {},
-        await combo_base(db, scheme.account_combo_id if scheme is not None
-                         else None))
 
-    # ── 执行配置(§11.2 单选)与换用(分层②):顺序同派发 —— 先定方案与
-    # 组合绑定,再取配置,再按有效绑定算换用(dispatch_target:_validated_
-    # bindings → 组合垫底 → _resolve_slot_and_circled)。换用表以服务键的
-    # 绑定级别名为键查,绑定传空时「方案把服务映到条目、配置再换掉该
-    # 条目」的换用整条丢失,预检看到的是换用前的身份。
-    exec_cfg: ExecConfigChoice | None = None
-    if resolve_exec_cfg:
-        exec_cfg, cfg_error = await _item_exec_choice(db, user, item, scen)
-        if cfg_error is not None:
-            return cfg_error
-    slot_map: dict[str, str] = {}
-    if exec_cfg is not None and exec_cfg.explicit and exec_cfg.bindings:
-        from ..services.service_aliases import slot_lookup_overrides
-        slot_map = await slot_lookup_overrides(
-            db, definition_from_payload(raw_payload).get("steps") or [],
-            bindings, exec_cfg.bindings)
-    circled = exec_cfg.circled if exec_cfg is not None else frozenset()
+    # ── 生效执行上下文(execution_context 单源,2026-12-15 第二轮评审
+    # P1-03):绑定 / 换用 / 圈定 / 标签 / 凭证池与派发、生效预览取的是
+    # 同一份,「先方案与组合绑定、再取配置、再按有效绑定算换用、再解
+    # 标签」的顺序只在那里写一遍。请求带了临时绑定就只认它(与派发
+    # 同款),不带按方案原值(组合垫底,v4 §3.2「该处垫底,与执行同基础」
+    # —— 缺身份/环境判定按生效绑定算,不再把组合条目误报成
+    # identity_missing)。不可加载与派发同码:配置 → execConfigError
+    # (不按「无配置」口径继续,否则对派发必拒的条目给出可跑结论);
+    # 别名失效 / 组合缺失 → contextError。────────────────────────
+    from ..schemas.scenario_composer import scrub_retired_bindings
+    from ..services.execution_context import ComboMissing, resolve_effective_context
+    from ..services.service_aliases import BindingAliasInvalid
+    _request_bindings = (
+        {k: b.model_dump(by_alias=True)
+         for k, b in item.service_bindings.items()}
+        if item.service_bindings is not None else None)
+    try:
+        ctx = await resolve_effective_context(
+            db, user_id=user_id, scenario_payload=raw_payload,
+            project_id=scen.project_id, scheme=scheme,
+            base_bindings=(scrub_retired_bindings(payload.get("serviceBindings"))
+                           if scheme is not None else None),
+            request_bindings=_request_bindings,
+            exec_config_id=item.exec_config_id,
+            load_exec_config=resolve_exec_cfg,
+            credential_source=item.credential_source)
+    except ExecConfigNotFound as e:
+        return _unrunnable(item, exec_config_error={
+            "code": "exec_config_not_found", "message": str(e)})
+    except BindingAliasInvalid as e:
+        return _unrunnable(item, context_error={
+            "code": e.code, "message": e.message,
+            "service": e.service, "alias": e.alias})
+    except ComboMissing as e:
+        return _unrunnable(item, context_error={
+            "code": "identity_combo_missing", "message": str(e),
+            "comboId": e.combo_id})
+    bindings = ctx.bindings
+    slot_map = ctx.slot_map
+    circled = ctx.circled
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
     ds_ids = sorted({s.get("datasetId") for s in selection
@@ -378,27 +439,28 @@ async def _precheck_one(
     )
     result.dangling_entry_ids = dangling
 
-    # ── 有效身份清单(§8.2:标签解析的唯一输入)────────────────────
-    # 先于地址/凭证判定 —— 标签 = 有效身份标签 > 项目默认 > 平台默认,
-    # 一次解析向下复用(替换旧的三处独立环境解析,口径不可能再漂移)。
-    from ..services import service_aliases as _sa
-    _auth_aliases = await _sa.exec_auth_aliases_of_definition(
-        db, definition_from_payload(raw_payload), bindings)
-    _lookup = slot_map or {}
-    _folded = [n for n in (_lookup.get(a, a) for a in _auth_aliases)
-               if n]
-    from ..services.env_chain import EnvMixed, resolve_execution_tag
-    _env = None
-    _env_mixed = False
-    try:
-        _env = await resolve_execution_tag(
-            db, identity_names=_folded, project_id=scen.project_id)
-    except EnvMixed as e:
-        _env_mixed = True      # 混拼:派发侧 409(env_mixed);预检如实单列
+    # ── 有效身份清单与标签(§8.2:标签解析的唯一输入)—— 都在上下文里:
+    # 先于地址/凭证判定,一次解析向下复用。标签 = 有效身份标签 > 项目
+    # 默认 > 平台默认;混拼带在上下文里:派发侧 409(env_mixed),预检
+    # 如实单列,其余检查照做。
+    _auth_aliases, _folded, _lookup = ctx.auth_aliases, ctx.folded, slot_map or {}
+    from ..services.env_chain import EnvMixed
+    _env = ctx.env
+    _env_mixed = ctx.env is None
+    if _env_mixed:
         result.env_mixed = True
-        result.env_warnings.append(str(e))
+        result.env_warnings.append(str(EnvMixed(ctx.env_mixed)))
     if _env is not None and _env.env_id is not None:
         result.env_context = _env.snapshot()
+
+    # ── 凭证来源不可用:派发 409 credential_source_invalid(先于圈定,
+    # 与派发漏斗同序:凭证池裁决在预检硬门之前)────────────────────
+    if ctx.credential_source_invalid:
+        result.scheme_valid = False
+        result.context_error = {
+            "code": "credential_source_invalid",
+            "message": "项目凭证只能用于你所在普通项目的场景"}
+        return result
 
     # ── 决策 1 圈定即承诺(阶段 1,advisory):按 PrecheckItem.
     # execConfigId 口径,换用后取用集 ⊄ 圈定集 → notCircled 差集
@@ -415,47 +477,54 @@ async def _precheck_one(
         definition=definition_from_payload(raw_payload), env=_env)
 
     # ── S8 收口:凭证缺槽(个人池差集 + 项目池差集)────────────────
-    # 与派发 fail-fast 同源:exec_auth_aliases_of_definition 清单 ∪
-    # pick_bindings 取用;§8.3 取用不校验标签。「标签不可解析」单列
-    # 信号(env_unspecified 根因语义,§8.2)—— 全数 missing 是表象;
-    # 混拼不连坐(根因已由 envMixed 点名)。
+    # 分类与派发硬门同一个函数(_gate_classify_identities):条目未登记 /
+    # 账户缺 / 账户歧义 / 登录口缺 / 跨标签,一次算清;此前这里另走
+    # pick_bindings_full 再各自映射。§8.3 取用不校验标签。「标签不可
+    # 解析」单列信号(env_unspecified 根因语义,§8.2)—— 全数 missing
+    # 是表象;混拼不连坐(根因已由 envMixed 点名)。软硬口径不变:缺槽
+    # 与登录口缺是提示,不置 scheme_valid=False。
+    _personal = _project = None
     if _auth_aliases:
-        from ..services.run_prepare import pick_bindings_full
         if _env is None or _env.env_id is None:
             result.env_unspecified = not _env_mixed
         # 取用按换用后条目判(与派发漏斗同折叠;报告键回声明名)。
-        # missing/ambiguous 分类 —— 歧义条目
-        # (同引用多候选,执行 409)不再混标「缺失」误导排障;闸面
-        # 行为不变(两者均不可取用)。
-        _picked, _pmiss, _pamb = await pick_bindings_full(
-            db, user_id, _folded)
-        result.ambiguous_auths = sorted(
-            a for a in set(_auth_aliases)
-            if _lookup.get(a, a) in set(_pamb))
-        result.missing_auths = sorted(
-            a for a in set(_auth_aliases)
-            if _lookup.get(a, a) in set(_pmiss))
+        # 登录口判定与硬门同一份登录态面(_token_faces_of)。
+        _faces = _token_faces_of(definition_from_payload(raw_payload))
+        _personal = await _gate_classify_identities(
+            db, auth_aliases=_auth_aliases, user_id=user_id,
+            slot_map=slot_map, login_required=_faces)
+        result.missing_auths = _declared(
+            _auth_aliases, slot_map,
+            set(_personal["identity_missing"]) | set(_personal["account_missing"]))
+        result.ambiguous_auths = _declared(
+            _auth_aliases, slot_map, set(_personal["account_ambiguous"]))
         from ..services.zone import can_use_project_credentials
         if user_id is not None and await can_use_project_credentials(
                 db, user_id, scen.project_id):
-            _pp, _ppmiss, _ppamb = await pick_bindings_full(
-                db, None, _folded, cred_project_id=scen.project_id)
-            result.project_ambiguous_auths = sorted(
-                a for a in set(_auth_aliases)
-                if _lookup.get(a, a) in set(_ppamb))
-            result.project_missing_auths = sorted(
-                a for a in set(_auth_aliases)
-                if _lookup.get(a, a) in set(_ppmiss))
+            _project = await _gate_classify_identities(
+                db, auth_aliases=_auth_aliases, user_id=user_id,
+                cred_project_id=scen.project_id,
+                slot_map=slot_map, login_required=_faces)
+            result.project_missing_auths = _declared(
+                _auth_aliases, slot_map,
+                set(_project["identity_missing"]) | set(_project["account_missing"]))
+            result.project_ambiguous_auths = _declared(
+                _auth_aliases, slot_map, set(_project["account_ambiguous"]))
 
-    # ── §8.5 跨标签凭证提示(不拦截):账户标签 ≠ 执行标签 ──────────
-    if _auth_aliases and _env is not None and _env.env_id is not None:
-        _cls = await _gate_classify_identities(
-            db, auth_aliases=_auth_aliases, user_id=user_id,
-            slot_map=slot_map, login_required=set())
-        result.env_warnings.extend(
-            f"身份 {w['alias']} 的账户标签 #{w['accountEnvId']} 与执行标签"
-            f" #{_env.env_id} 不同(凭证解耦,不拦截;执行期 401 自然暴露)"
-            for w in _cls["cross_tag"])
+    # ── 登录口缺 + §8.5 跨标签凭证提示(都不拦截):按所选凭证池判 ──
+    # —— 选了项目凭证就报项目池的登录口与标签,此前恒按个人池。
+    _chosen = _project if ctx.cred_project_id is not None else _personal
+    if _chosen is not None:
+        result.login_missing = _chosen["login_missing"]
+        if _env is not None and _env.env_id is not None:
+            # 只提示真的跨标签的(账户标签 ≠ 执行标签)。此前没比,配置完全
+            # 正确也逐条提示「执行期 401 自然暴露」(2026-12-15 真实走查
+            # 多查出的一处)
+            result.env_warnings.extend(
+                f"身份 {w['alias']} 的账户标签 #{w['accountEnvId']} 与执行标签"
+                f" #{_env.env_id} 不同(凭证解耦,不拦截;执行期 401 自然暴露)"
+                for w in _chosen["cross_tag"]
+                if w["accountEnvId"] != _env.env_id)
 
     # ── webhook v4 §5.3:令牌范围预检(缺项分类 + 范围外目标)─────
     if token is not None:
@@ -618,18 +687,16 @@ async def precheck_hard_gate(
     # 「条目未登记」而不是「标签不可解析」,错误码不给表象)。登录口
     # 判定收窄到登录态面(token 裸引/call.user)—— 静态令牌形态
     # (纯字段面引用,引擎 PreToken)是合法配置,不硬拦。
-    from ..services.auth_ref_scan import scan_token_faces
     from ..services.service_aliases import setup_teardown_nodes
     cls = await _gate_classify_identities(
         db, auth_aliases=auth_aliases, user_id=user_id,
         cred_project_id=cred_project_id, slot_map=slot_map,
-        # setup/teardown 条目并入登录态面扫描 ——
-        # 其 params 可含 ${auth.*} 裸引(经 setup_teardown_nodes 进
-        # auth_aliases,却漏在 steps-only 的 login_required 外),登录口
-        # 缺失预检绿、运行期才暴露(引擎静态令牌降级步骤级 401)。
-        login_required=scan_token_faces(
-            [*(definition.get("steps") or []),
-             *setup_teardown_nodes(definition)]))
+        # 登录态面与预检软面同一份(_token_faces_of):setup/teardown
+        # 条目并入扫描 —— 其 params 可含 ${auth.*} 裸引(经
+        # setup_teardown_nodes 进 auth_aliases,却漏在 steps-only 的
+        # login_required 外),登录口缺失预检绿、运行期才暴露(引擎
+        # 静态令牌降级步骤级 401)。
+        login_required=_token_faces_of(definition))
     if cls["identity_missing"]:
         raise PrecheckGateError(
             GATE_IDENTITY_MISSING,

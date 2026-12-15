@@ -97,6 +97,7 @@ if TYPE_CHECKING:
     # 导入(避开模块加载期的环);注解经 __future__ annotations 延迟
     # 求值,不在此处求值。CI 的 pyflakes 未定义名守卫在此报
     # F821(引号前向引用指向一个模块级不存在的名字)。
+    from .execution_context import EffectiveContext
     from .gimbal_server_session import ServerSessionPool
 
 
@@ -972,13 +973,24 @@ async def dispatch_target(
     _scen, _scen_owner_id, _scen_project_id = await _load_scenario_context(
         db, target, user_id)
 
+    # 生效执行上下文(2026-12-15 第二轮评审 P1-03):新鲜发起的库场景路径
+    # 走 execution_context 单源 —— 预检与生效预览取的是同一份,「先绑定、
+    # 再取配置、再算换用、再解标签、再定凭证池」的顺序只在那里写一遍。
+    # 下面的各解析辅助函数见到上下文就直接取用;重跑回放 / graph /
+    # adhoc 没有上下文(None),仍走各自的既有编排 → _resolve_dispatch_context
+    _ctx = await _resolve_dispatch_context(
+        db, user_id, req, target=target, token=token,
+        scenario_payload=scenario_payload, gate_scheme=_gate_scheme,
+        scen_project_id=_scen_project_id, exec_replay=exec_replay,
+        env_replay=env_replay)
+
     # 执行配置分层②(§11.2 单选)与 ④ 重跑快照 → _resolve_dispatch_exec_cfg
     _req_exec_id, _exec_cfg = await _resolve_dispatch_exec_cfg(
         db, user_id, req, target=target, token=token, exec_replay=exec_replay,
-        scen_project_id=_scen_project_id)
+        scen_project_id=_scen_project_id, ctx=_ctx)
 
     # authz M2a S6:绑定校验先行(§8.2 标签解析要吃有效身份集合)
-    _bindings = await _validated_bindings(db, req)
+    _bindings = await _validated_bindings(db, req, ctx=_ctx)
 
     # ── M3 执行装配:组合垫底(单场景 JWT 面,v4 §3.2「prepare/
     #    dispatcher 后端权威垫底,不依赖前端拼全」)───────────────────
@@ -987,7 +999,8 @@ async def dispatch_target(
     # 绑定唯一事实源 = 方案显式列 account_combo_id;组合行缺失
     # (删除竞态;库层 fk_scheme_combo_zone NO ACTION 使 API 面近不可达)
     # fail-closed 归 identity_combo_missing,不静默缺身份。
-    if _gate_scheme is not None and _gate_scheme.account_combo_id is not None:
+    if _ctx is None and _gate_scheme is not None \
+            and _gate_scheme.account_combo_id is not None:
         from .account_combo import combo_base, pad_bindings
         _combo = await combo_base(db, _gate_scheme.account_combo_id)
         if _combo.missing:
@@ -1002,7 +1015,7 @@ async def dispatch_target(
     env_choice, env_warnings, _project_id = await _resolve_execution_env(
         db, req, target=target, scenario_payload=scenario_payload,
         steps=steps, bindings=_bindings, exec_cfg=_exec_cfg,
-        exec_replay=exec_replay, env_replay=env_replay)
+        exec_replay=exec_replay, env_replay=env_replay, ctx=_ctx)
 
     # fanout 计算(compute_run_fanout 单源;params 合成单虚行)→
     # _resolve_dispatch_fanout
@@ -1020,7 +1033,7 @@ async def dispatch_target(
         db, exec_cfg=_exec_cfg, exec_replay=exec_replay)
     # S8 凭证池裁决(个人池 / 项目池;graph 全单元同项目)→ _resolve_cred_project
     cred_project_id = await _resolve_cred_project(
-        db, req, user_id, _scen_project_id)
+        db, req, user_id, _scen_project_id, ctx=_ctx)
     if _scen_owner_id is not None and user_id != _scen_owner_id:
         scenario_payload, fanout_datasets = _strip_cross_owner_payload(
             scenario_payload, fanout_datasets)
@@ -1040,11 +1053,12 @@ async def dispatch_target(
     # 注入清单(唯一实现)与 graph 全图缺槽 fail-fast → _resolve_auth_aliases
     auth_aliases = await _resolve_auth_aliases(
         db, user_id, scenario_payload, _bindings,
-        graph=getattr(req, "graph", None), cred_project_id=cred_project_id)
+        graph=getattr(req, "graph", None), cred_project_id=cred_project_id,
+        ctx=_ctx)
     # S5 取用覆盖 + 决策 1 圈定(重跑照查快照)→ _resolve_slot_and_circled
     _slot_map, _circled = await _resolve_slot_and_circled(
         db, steps=steps, bindings=_bindings, exec_cfg=_exec_cfg,
-        exec_replay=exec_replay)
+        exec_replay=exec_replay, ctx=_ctx)
     # M3 §8.5 预检硬门(三路径统一漏斗)→ _dispatch_precheck_gate
     await _dispatch_precheck_gate(
         db, req=req, target=target, project_id=_project_id,
@@ -1158,10 +1172,60 @@ def _validate_debug_request(req: RunRequest, *, total_runs: int) -> None:
         raise Conflict("debug_single_run", "调试执行要求 nRuns=1")
 
 
+async def _resolve_dispatch_context(
+    db: AsyncSession, user_id: int, req: RunRequest, *, target: RunTarget,
+    token: object | None, scenario_payload: dict, gate_scheme,
+    scen_project_id: int | None, exec_replay: dict | None,
+    env_replay: dict | None,
+) -> EffectiveContext | None:
+    """新鲜发起的库场景路径的生效执行上下文(execution_context 单源;
+    预检与生效预览取的是同一份,2026-12-15 第二轮评审 P1-03)。重跑回放
+    (任一快照在)、graph(逐单元物化)与 adhoc(专属校验链)没有上下文
+    → None,调用方走各自的既有编排。
+
+    请求绑定 = ``req.service_bindings``:页面路径由客户端展平方案绑定后
+    送来,只认请求;令牌路径在路由层已按方案覆写,到这里同样是请求值。
+    领域错误在此映射成派发面原有状态码,先后 = 解析器的固定顺序(配置
+    404 → 绑定 409 → 组合 409)。标签混拼与凭证来源可用性不在这里报:
+    分别留给 _resolve_execution_env 与 _resolve_cred_project 在原有位置
+    报(凭证来源的检查排在扇出计算之后,提前会改多错并存时的首错)。"""
+    if (target.source_type != "scenario"
+            or getattr(req, "graph", None) is not None
+            or (exec_replay or None) is not None
+            or (env_replay or None) is not None):
+        return None
+    from .exec_config import ExecConfigNotFound
+    from .execution_context import ComboMissing, resolve_effective_context
+    from .service_aliases import BindingAliasInvalid
+    # 项目令牌:执行配置解析的目标项目 = 令牌所属项目(与场景项目同区,
+    # 区锁上游已保证);其余跟随场景所属项目
+    _proj = (token.project_id
+             if token is not None and getattr(token, "kind", None) == "project"
+             else None)
+    try:
+        return await resolve_effective_context(
+            db, user_id=user_id, scenario_payload=scenario_payload,
+            project_id=scen_project_id, scheme=gate_scheme,
+            request_bindings={
+                k: b.model_dump(by_alias=True)
+                for k, b in (req.service_bindings or {}).items()},
+            exec_config_id=getattr(req, "exec_config_id", None),
+            exec_choice_project_id=_proj,
+            credential_source=getattr(req, "credential_source", None))
+    except ExecConfigNotFound as e:
+        raise NotFound("exec_config_not_found", str(e)) from None
+    except BindingAliasInvalid as e:
+        raise Conflict(e.code, e.message,
+                       extra={"service": e.service, "alias": e.alias}) from None
+    except ComboMissing as e:
+        raise Conflict("identity_combo_missing", str(e)) from None
+
+
 async def _resolve_dispatch_exec_cfg(
     db: AsyncSession, user_id: int, req: RunRequest, *, target: RunTarget,
     token: object | None, exec_replay: dict | None,
     scen_project_id: int | None,
+    ctx: EffectiveContext | None = None,
 ) -> tuple:
     """执行配置 §11.2 单选(0072 全入口,计划切片 2 —— 「令牌/编排/
     临时不吃」的旧排除随本片取消):Explicit > ProjectDefault > None
@@ -1182,7 +1246,10 @@ async def _resolve_dispatch_exec_cfg(
     编排调用按 ``exec_config_not_found`` 失败,不降级。
     ④ 分层:``exec_replay``(重跑)传入终值快照 —— 不回查配置行、
     不走解析(§7:配置后改不影响历史执行)。返回 (req_exec_id, exec_cfg)。
+    ``ctx`` 在场(新鲜发起的库场景路径)= 直接取上下文里的那份。
     """
+    if ctx is not None:
+        return ctx.exec_config_id, ctx.exec_cfg
     _req_exec_id = getattr(req, "exec_config_id", None)
     if (exec_replay or None) is not None:
         return exec_replay.get("execConfigId") or None, None
@@ -1220,10 +1287,14 @@ async def _resolve_dispatch_exec_cfg(
         raise NotFound("exec_config_not_found", str(e)) from None
 
 
-async def _validated_bindings(db: AsyncSession, req: RunRequest) -> dict:
+async def _validated_bindings(db: AsyncSession, req: RunRequest,
+                              ctx: EffectiveContext | None = None) -> dict:
     """authz M2a S6:绑定 = 服务键 → 别名;选的别名须存在且同基础服务
     (先行 —— §8.2 标签解析要吃有效身份集合,绑定校验必须在前)。
+    ``ctx`` 在场 = 已校验并垫过组合的那一份直接取用。
     """
+    if ctx is not None:
+        return ctx.bindings
     _bindings = {k: b.model_dump(by_alias=True)
                  for k, b in (req.service_bindings or {}).items()}
     from .service_aliases import BindingAliasInvalid, validate_binding_aliases
@@ -1239,6 +1310,7 @@ async def _resolve_execution_env(
     db: AsyncSession, req: RunRequest, *, target: RunTarget,
     scenario_payload: dict, steps: list, bindings: dict, exec_cfg,
     exec_replay: dict | None, env_replay: dict | None,
+    ctx: EffectiveContext | None = None,
 ):
     """§8.2 标签解析链:**有效调用身份标签 >
     项目默认 > 平台默认**。显式注入(RunRequest/graph 的
@@ -1281,7 +1353,15 @@ async def _resolve_execution_env(
             _sm = await _slo(db, steps, bindings, exec_cfg.bindings)
             _tag_names = list(dict.fromkeys(
                 _sm.get(a, a) for a in _tag_names if _sm.get(a, a)))
-    if env_replay is not None:
+    if ctx is not None:
+        # 上下文已由 execution_context 解析:标签直接取;混拼带在 ctx 里,
+        # 在这里按派发面口径报 409(位置与此前一致,先于扇出计算)
+        if ctx.env is None:
+            raise Conflict(
+                "env_mixed", str(EnvMixed(ctx.env_mixed)),
+                extra={"identities": ctx.env_mixed}) from None
+        env_choice = ctx.env or NO_ENV
+    elif env_replay is not None:
         env_choice = EnvChoice.from_snapshot(env_replay) or NO_ENV
     elif getattr(req, "graph", None) is not None:
         env_choice = NO_ENV
@@ -1369,11 +1449,20 @@ async def _resolve_carry_removals(db: AsyncSession, *, exec_cfg,
 
 async def _resolve_cred_project(db: AsyncSession, req: RunRequest,
                                 user_id: int,
-                                scen_project_id: int | None) -> int | None:
+                                scen_project_id: int | None,
+                                ctx: EffectiveContext | None = None,
+                                ) -> int | None:
     """S8 凭证来源:缺省 / 'personal' = 执行人个人池;'project' = 场景所属
     普通项目的项目凭证池(执行人须是项目成员)。编排(graph):全部单元
     须同属一个普通项目 —— 凭证池只有一个,不跨项目混取。
+    ``ctx`` 在场:裁决已在上下文里,这里只负责在原有位置报不可用。
     """
+    if ctx is not None:
+        if ctx.credential_source_invalid:
+            raise Conflict(
+                "credential_source_invalid",
+                "项目凭证只能用于你所在普通项目的场景")
+        return ctx.cred_project_id
     if getattr(req, "credential_source", None) != "project":
         return None
     from .zone import can_use_project_credentials
@@ -1418,7 +1507,9 @@ def _strip_cross_owner_payload(scenario_payload: dict, fanout_datasets: list):
 
 async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
                                 scenario_payload: dict, bindings: dict, *,
-                                graph, cred_project_id: int | None) -> list:
+                                graph, cred_project_id: int | None,
+                                ctx: EffectiveContext | None = None,
+                                ) -> list:
     """注入清单 —— 唯一实现(service_aliases.exec_auth_aliases:模板扫描
     (steps + config.setup/teardown,webhook v4 §3.2)∪ 生效别名声明
     条目(S6:绑定选别名即换用))。存档口径(§4.1 拍板):
@@ -1429,7 +1520,10 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
     清单 —— 否则单元缺槽要到执行期才步骤级报错。TOK-02
     个人池与项目凭证池同闸 —— 个人池缺身份
     静默漏到引擎层匿名调用 —— 双池统一 fail-fast。
+    ``ctx`` 在场(非 graph 的库场景路径)= 清单已在上下文里。
     """
+    if ctx is not None:
+        return ctx.auth_aliases
     auth_aliases = await service_aliases.exec_auth_aliases_of_definition(
         db, definition_from_payload(scenario_payload), bindings)
     if graph is None:
@@ -1470,7 +1564,8 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
 
 async def _resolve_slot_and_circled(db: AsyncSession, *, steps: list,
                                     bindings: dict, exec_cfg,
-                                    exec_replay: dict | None):
+                                    exec_replay: dict | None,
+                                    ctx: EffectiveContext | None = None):
     """S5 失败即中止:注入清单在执行人池解不到账户 → 整单拒发(否则
     告警继续、执行期步骤级报错;预检口径与执行对齐)。取用裁决与
     注入/预览同一份(pick_bindings)。分层②:显式选定配置的绑定把
@@ -1479,8 +1574,10 @@ async def _resolve_slot_and_circled(db: AsyncSession, *, steps: list,
     graph/adhoc 不吃配置,天然不圈)非空圈定集 = 白名单生效;重跑按
     首发快照照查(§7 配置后改不影响历史执行)。比对在 precheck_hard_gate
     同一道门;行级 @slot 绑定在 _resolve_row_bindings 同一码拦截。
-    返回 (slot_map, circled)。
+    返回 (slot_map, circled)。``ctx`` 在场 = 两项都已在上下文里。
     """
+    if ctx is not None:
+        return dict(ctx.slot_map), ctx.circled
     _slot_map: dict[str, str] = {}
     if (exec_replay or None) is not None:
         _slot_map = dict(exec_replay.get("slotMap") or {})

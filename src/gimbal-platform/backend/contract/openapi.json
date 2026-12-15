@@ -6340,6 +6340,21 @@
       "PrecheckItem": {
         "description": "「这条用例 × 这个方案」预检入参(执行设计 §1.6)。",
         "properties": {
+          "credentialSource": {
+            "anyOf": [
+              {
+                "enum": [
+                  "personal",
+                  "project"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credentialsource"
+          },
           "execConfigId": {
             "anyOf": [
               {
@@ -6363,6 +6378,20 @@
             "minLength": 1,
             "title": "Schemeid",
             "type": "string"
+          },
+          "serviceBindings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ServiceBinding"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servicebindings"
           }
         },
         "required": [
@@ -6388,6 +6417,18 @@
             },
             "title": "Builtinauthshadowed",
             "type": "array"
+          },
+          "contextError": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contexterror"
           },
           "danglingEntryIds": {
             "items": {
@@ -6448,6 +6489,14 @@
             "default": true,
             "title": "Found",
             "type": "boolean"
+          },
+          "loginMissing": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Loginmissing",
+            "type": "array"
           },
           "missingAuths": {
             "items": {

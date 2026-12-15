@@ -416,8 +416,7 @@ async def preview_effective_config(
     from ..schemas.scenario_composer import (ServiceBinding,
                                              scrub_retired_bindings)
     from ..services import run_prepare, scenario_store, scheme_store
-    from ..services.service_aliases import (BindingAliasInvalid,
-                                            validate_binding_aliases)
+    from ..services.service_aliases import BindingAliasInvalid
     from ..services.scenario_store import definition_from_payload
 
     sid = body.get("scenarioId")
@@ -454,6 +453,11 @@ async def preview_effective_config(
     # raw 保留字:零方案的虚拟裸配方(与派发同款)—— 不查方案、不取方案
     # 与组合绑定、carry 关闭。执行可用而预览 404,就没有可比的基准。
     _raw = scheme_id == run_params.RAW_SCHEME_ID
+    sch = None
+    # 预览面的绑定底 = 方案原值(「组合 < 方案 < 请求」):执行器把方案
+    # 绑定展平后随请求送来,这里再铺一层,省略绑定的调用方看到的仍是
+    # 「按方案跑」;组合垫底在解析器里做
+    _scheme_b: dict = {}
     if scheme_id and not _raw:
         try:
             sch = await scheme_store.get_row(db, sid, scheme_id)
@@ -470,67 +474,21 @@ async def preview_effective_config(
                     "message": ("运行方案处于待修复状态(组合依赖受阻),"
                                 "请先在方案修复入口完成修复(§20.3)")})
             # §8.2:方案不携带环境链位(ADR-0003 #21)—— 存量 payload 键不再消费
-            # M3 执行装配:组合垫底(预览面,v4 §3.2「组合 < 方案 < 请求」
-            # —— 与执行同基础,预览解析别名/凭证终值)
-            from ..services.account_combo import combo_base, pad_bindings
-            _scheme_b = pad_bindings(
-                scrub_retired_bindings((sch.payload or {}).get(
-                    "serviceBindings")),
-                await combo_base(db, sch.account_combo_id))
-            bindings_raw = {**_scheme_b, **bindings_raw}
+            _scheme_b = scrub_retired_bindings(
+                (sch.payload or {}).get("serviceBindings"))
         except KeyError:
             raise HTTPException(404, detail={
                 "code": "run_scheme_not_found",
                 "message": f"run scheme {scheme_id} not found"}) from None
-    bindings = bindings_raw
-    try:
-        await validate_binding_aliases(db, bindings)
-    except BindingAliasInvalid as e:
-        raise HTTPException(422, detail={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias}) from None
     # 分层②:执行配置(§11.2 单选 —— 显式 = 本人个人行或当前项目行,
     # 未显式 = 项目默认行;个人默认不参与后端解析;预览与执行同源)。
-    _exec_cfg = None
-    try:
-        from ..services.exec_config import (
-            ExecConfigNotFound, carry_overrides_for, carry_removals_for,
-            load_choice)
-        _req_exec = body.get("execConfigId")
-        if _req_exec is not None and not isinstance(_req_exec, int):
-            raise HTTPException(422, detail={
-                "code": "exec_config_invalid",
-                "message": "execConfigId 须是整数"})
-        _exec_cfg = await load_choice(db, user.id, scen.project_id, _req_exec)
-    except ExecConfigNotFound as e:
-        raise HTTPException(404, detail={
-            "code": "exec_config_not_found",
-            "message": str(e)}) from None
-    _slot_map: dict[str, str] = {}
-    if _exec_cfg is not None and _exec_cfg.explicit and _exec_cfg.bindings:
-        from ..services.service_aliases import slot_lookup_overrides
-        _slot_map = await slot_lookup_overrides(
-            db, definition_from_payload(scen.payload or {})
-            .get("steps") or [], bindings, _exec_cfg.bindings)
-    # §11.2 单选:选定配置的 carry 覆盖 = 「选定执行配置层」;项目 Carry
-    # 资源层在 env/carry 链内正交参与,不再合并项目默认配置层(单选已含)
-    _exec_carry = carry_overrides_for(_exec_cfg)
-    _exec_removals = carry_removals_for(_exec_cfg)
-    # §8.2:标签 = 有效身份(绑定 + 执行配置换用后)标签 > 项目 > 平台
-    from ..services import env_chain
-    from ..services.service_aliases import exec_auth_aliases_of_definition
-    _tag_names = list(await exec_auth_aliases_of_definition(
-        db, definition_from_payload(scen.payload or {}), bindings))
-    if _slot_map:
-        _tag_names = list(dict.fromkeys(
-            _slot_map.get(a, a) for a in _tag_names if _slot_map.get(a, a)))
-    try:
-        env = await env_chain.resolve_execution_tag(
-            db, identity_names=_tag_names, project_id=scen.project_id)
-    except env_chain.EnvMixed as e:
-        raise HTTPException(409, detail={
-            "code": "env_mixed", "message": str(e),
-            "identities": e.entries}) from None
+    from ..services.exec_config import (
+        ExecConfigNotFound, carry_overrides_for, carry_removals_for)
+    _req_exec = body.get("execConfigId")
+    if _req_exec is not None and not isinstance(_req_exec, int):
+        raise HTTPException(422, detail={
+            "code": "exec_config_invalid",
+            "message": "execConfigId 须是整数"})
     # S8:凭证来源(同执行请求 credentialSource;项目凭证须是项目成员)
     cred_src = body.get("credentialSource")
     if principal.project_id is not None:
@@ -539,15 +497,51 @@ async def preview_effective_config(
         raise HTTPException(422, detail={
             "code": "credential_source_invalid",
             "message": "credentialSource 只能是 personal / project"})
-    cred_project_id = None
-    if cred_src == "project":
-        from ..services.zone import can_use_project_credentials
-        if not await can_use_project_credentials(
-                db, user.id, scen.project_id):
-            raise HTTPException(409, detail={
-                "code": "credential_source_invalid",
-                "message": "项目凭证只能用于你所在普通项目的场景"})
-        cred_project_id = scen.project_id
+    # 生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
+    # 绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
+    # 再取配置、再算换用、再解标签」的顺序只在那里写一遍。领域错误在此
+    # 映射成预览面的状态码,先后 = 解析器的固定顺序(配置 404 → 绑定
+    # 422 → 组合 409);标签混拼与凭证来源可用性带在上下文里,各面在
+    # 自己的位置报
+    from ..services.execution_context import ComboMissing, resolve_effective_context
+    try:
+        ctx = await resolve_effective_context(
+            db, user_id=user.id, scenario_payload=scen.payload or {},
+            project_id=scen.project_id, scheme=sch,
+            request_bindings={**_scheme_b, **bindings_raw},
+            exec_config_id=_req_exec, credential_source=cred_src,
+            exec_choice_project_id=principal.project_id)
+    except ExecConfigNotFound as e:
+        raise HTTPException(404, detail={
+            "code": "exec_config_not_found",
+            "message": str(e)}) from None
+    except BindingAliasInvalid as e:
+        raise HTTPException(422, detail={
+            "code": e.code, "message": e.message,
+            "service": e.service, "alias": e.alias}) from None
+    except ComboMissing as e:
+        # 与派发同码(此前预览在组合行缺失时静默按「无组合」继续)
+        raise HTTPException(409, detail={
+            "code": "identity_combo_missing", "message": str(e)}) from None
+    bindings = ctx.bindings
+    _exec_cfg = ctx.exec_cfg
+    _slot_map = ctx.slot_map
+    # §8.2:标签 = 有效身份(绑定 + 执行配置换用后)标签 > 项目 > 平台
+    if ctx.env is None:
+        from ..services.env_chain import EnvMixed
+        raise HTTPException(409, detail={
+            "code": "env_mixed", "message": str(EnvMixed(ctx.env_mixed)),
+            "identities": ctx.env_mixed}) from None
+    env = ctx.env
+    cred_project_id = ctx.cred_project_id
+    if ctx.credential_source_invalid:
+        raise HTTPException(409, detail={
+            "code": "credential_source_invalid",
+            "message": "项目凭证只能用于你所在普通项目的场景"})
+    # §11.2 单选:选定配置的 carry 覆盖 = 「选定执行配置层」;项目 Carry
+    # 资源层在 env/carry 链内正交参与,不再合并项目默认配置层(单选已含)
+    _exec_carry = carry_overrides_for(_exec_cfg)
+    _exec_removals = carry_removals_for(_exec_cfg)
     cfg = await run_prepare.resolve_effective_config(
         db, definition_from_payload(scen.payload or {}),
         bindings=bindings, user_id=user.id,

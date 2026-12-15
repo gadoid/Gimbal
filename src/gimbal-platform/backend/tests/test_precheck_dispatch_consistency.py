@@ -157,10 +157,15 @@ async def _project_default_config(project_id: int, aliases: list[str]) -> int:
 
 
 async def _precheck(client, h, sid: str, scheme_id: str,
-                    exec_config_id: int | None = None) -> dict:
+                    exec_config_id: int | None = None, **extra) -> dict:
     item: dict = {"scenarioId": sid, "schemeId": scheme_id}
     if exec_config_id is not None:
         item["execConfigId"] = exec_config_id
+    item.update(extra)
+    return await _precheck_item(client, h, item)
+
+
+async def _precheck_item(client, h, item: dict) -> dict:
     r = await client.post("/api/run/precheck", headers=h, json=[item])
     assert r.status_code == 200, r.text
     assert len(r.json()) == 1
@@ -344,3 +349,381 @@ async def test_raw_precheck_for_token_caller(client, plate_mock: PlateMock):  # 
     assert out["schemeFound"] is True
     assert out["schemeValid"] is True
     assert out["scopeMissing"] == []
+
+
+# ── T24:临时换绑 × 凭证来源 —— 预检与派发同一份生效上下文 ──────────
+#
+# 2026-12-15 第二轮外部评审 P1-03:预检只收方案原值,生效预览与派发认的是
+# 请求里的临时绑定与凭证来源 —— 右栏换绑后「预检通过但发起 409」,或方案
+# 原值跑不了、右栏修好了预检仍判跑不了(启动键禁用,想启动也启动不了)。
+# PrecheckItem 补 serviceBindings / credentialSource,预检经与派发同一个
+# 解析器(execution_context.resolve_effective_context)取绑定 / 换用 / 圈定 /
+# 标签 / 凭证池。
+
+
+def _plain_step() -> dict:
+    """不带模板身份引用的步骤:身份只经「服务 SVC → 条目」的绑定注入 ——
+    右栏临时换绑改的就是它(不带绑定 = 该服务不注入身份)。"""
+    return {"kind": "step",
+            "call": {"service": SVC, "method": "GET", "path": "/x"},
+            "request": {"kind": "request", "body": {}}, "strategy": []}
+
+
+async def _project_account(pid: int, env_id: int, username: str) -> None:
+    """项目池账户(system = SVC)。"""
+    async with db_module.SessionLocal() as s:
+        s.add(AuthAccount(owner_id=None, project_id=pid, system=SVC,
+                          env_id=env_id, username=username,
+                          password_enc=fernet_encrypt("p"),
+                          is_default=False))
+        await s.commit()
+
+
+async def _t24_pair(client, username: str, sid: str, *,
+                    accounts: tuple[str, ...] = ("a", "b"),
+                    ) -> tuple[dict, int, str, str, int]:
+    """两身份 t24-a / t24-b 同标签(base = SVC);``accounts`` = 执行人个人池
+    有账户的身份;场景步骤不带模板引用。返回 (请求头, uid, 场景 id,
+    默认方案 id, 标签 id)。"""
+    h = await register_and_login(client, username, "pw123456")
+    uid = await _user_id(username)
+    env = await _env(f"env-{username}")
+    await _identity("t24-a", env, f"{username}-a")
+    await _identity("t24-b", env, f"{username}-b")
+    for which in accounts:
+        await _account(uid, env, f"{username}-{which}")
+    await _deploy(env)
+    await _instance(env)
+    r = await client.post("/api/scenarios", headers=h, json=_draft(
+        sid, steps=[_plain_step()]))
+    assert r.status_code in (200, 201), r.text
+    return h, uid, sid, await _default_scheme_id(sid), env
+
+
+async def _dispatch_ok(client, h, payload: dict) -> None:
+    r = await client.post("/api/runs", headers=h, json=payload)
+    assert r.status_code == 201, r.text
+    await _wait_terminal(r.json()["executionId"])
+
+
+async def test_t24_override_binding_precheck_matches_dispatch(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811 — 形参沿用夹具名
+):
+    """右栏临时换绑后,预检与派发对同一个绑定给同一个结论:换到未圈定的
+    条目 → 派发 409 identity_not_circled,预检 notCircled 同一组(此前预检
+    不收绑定,按方案原值判「通过」);换到已圈定的 → 预检可跑,派发通过。"""
+    h, _uid, sid, scheme_id, _env = await _t24_pair(client, "b0_t24a", "sc-b0-t24a")
+    await _project_default_config(await _scenario_project_id(sid), ["t24-a"])
+    await _capture_fanout(monkeypatch)
+
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, serviceBindings={SVC: {"alias": "t24-b"}}, dataSetIds=[]))
+    assert det["code"] == "identity_not_circled"
+    assert det["aliases"] == ["t24-b"]
+
+    bad = await _precheck(client, h, sid, scheme_id,
+                          serviceBindings={SVC: {"alias": "t24-b"}})
+    assert bad["schemeValid"] is False
+    assert bad["notCircled"] == ["t24-b"]
+
+    ok = await _precheck(client, h, sid, scheme_id,
+                         serviceBindings={SVC: {"alias": "t24-a"}})
+    assert ok["schemeValid"] is True
+    assert ok["notCircled"] == []
+    await _dispatch_ok(client, h, _run_payload(
+        scenarioId=sid, serviceBindings={SVC: {"alias": "t24-a"}}, dataSetIds=[]))
+
+
+async def test_t24_override_rescues_false_negative(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """方案原值绑到未圈定的条目:预检与派发都判不可跑。右栏临时换到已圈定
+    的条目后,派发能过 —— 此前预检仍按方案原值判「跑不了」,启动键禁用。"""
+    h, _uid, sid, _default, _env = await _t24_pair(client, "b0_t24b", "sc-b0-t24b")
+    await _project_default_config(await _scenario_project_id(sid), ["t24-a"])
+    scheme_id = await _scheme(sid, "映到B", {
+        "serviceBindings": {SVC: {"alias": "t24-b"}}})
+    await _capture_fanout(monkeypatch)
+    bound = {"alias": "t24-b"}
+
+    plain = await _precheck(client, h, sid, scheme_id)
+    assert plain["schemeValid"] is False
+    assert plain["notCircled"] == ["t24-b"]
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, serviceBindings={SVC: bound},
+        dataSetIds=[]))
+    assert det["code"] == "identity_not_circled"
+
+    fixed = await _precheck(client, h, sid, scheme_id,
+                            serviceBindings={SVC: {"alias": "t24-a"}})
+    assert fixed["schemeValid"] is True
+    assert fixed["notCircled"] == []
+    await _dispatch_ok(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id,
+        serviceBindings={SVC: {"alias": "t24-a"}}, dataSetIds=[]))
+
+
+async def test_t24_credential_source_project_precheck(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """选了项目凭证:预检按项目池判登录口与跨标签(个人池判不出来),项目
+    来源不可用时与派发同码 credential_source_invalid。缺槽仍是软信号,
+    但清单按生效上下文算。"""
+    from tests.helpers import mk_normal_project
+
+    username = "b0_t24c"
+    h = await register_and_login(client, username, "pw123456")
+    uid = await _user_id(username)
+    pid = await mk_normal_project("b0-t24c", {username: "member"})
+    e1, e2 = await _env("b0-t24c-e1"), await _env("b0-t24c-e2")
+    await _identity("t24-a", e1, f"{username}-a")
+    await _identity("t24-b", e1, f"{username}-b")
+    await _account(uid, e1, f"{username}-a")            # 个人池:只有 a
+    await _project_account(pid, e1, f"{username}-a")    # 项目池:a、b 都有
+    await _project_account(pid, e2, f"{username}-b")    # b 的账户落在 e2
+    await _deploy(e1)
+    await _instance(e1)                                 # e2 没有登录口
+    sid = "sc-b0-t24c"
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h, json=_draft(
+        sid, steps=[_step("t24-a"), _step("t24-b")]))
+    assert r.status_code in (200, 201), r.text
+    scheme_id = await _default_scheme_id(sid)
+    await _capture_fanout(monkeypatch)
+
+    # 个人来源:个人池缺 b(软信号),项目池齐全 —— 两份清单都是池的事实
+    personal = await _precheck(client, h, sid, scheme_id, credentialSource="personal")
+    assert personal["missingAuths"] == ["t24-b"]
+    assert personal["projectMissingAuths"] == []
+    assert personal["loginMissing"] == []
+
+    # 项目来源:项目池取用 b 的账户在 e2 —— 登录口缺(派发 409 login_missing
+    # 的同一组),跨标签提示点名 b
+    project = await _precheck(client, h, sid, scheme_id, credentialSource="project")
+    assert project["contextError"] is None
+    assert project["schemeValid"] is True              # 缺登录口仍是软信号
+    assert project["loginMissing"] == [
+        {"alias": "t24-b", "system": SVC, "envId": e2}]
+    assert any("t24-b" in w for w in project["envWarnings"])
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, credentialSource="project", dataSetIds=[]))
+    assert det["code"] == "login_missing"
+    assert det["logins"] == [{"alias": "t24-b", "system": SVC, "envId": e2}]
+
+    # 个人来源的派发参照:个人池缺 b → 409 account_missing
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, credentialSource="personal", dataSetIds=[]))
+    assert det["code"] == "account_missing"
+    assert det["aliases"] == ["t24-b"]
+
+    # 给 e2 补上登录口:预检登录口清单清空,派发通过
+    await _instance(e2)
+    fixed = await _precheck(client, h, sid, scheme_id, credentialSource="project")
+    assert fixed["loginMissing"] == []
+    await _dispatch_ok(client, h, _run_payload(
+        scenarioId=sid, credentialSource="project", dataSetIds=[]))
+
+
+async def test_t24_credential_source_invalid_matches_dispatch(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """场景不在普通项目里却选项目凭证:派发 409 credential_source_invalid,
+    预检 contextError 同码且不可跑(此前预检不认凭证来源,照常「通过」)。"""
+    h, _uid, sid, scheme_id, _env = await _t24_pair(client, "b0_t24d", "sc-b0-t24d")
+
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, credentialSource="project", dataSetIds=[]))
+    assert det["code"] == "credential_source_invalid"
+
+    out = await _precheck(client, h, sid, scheme_id, credentialSource="project")
+    assert out["schemeValid"] is False
+    assert out["contextError"]["code"] == "credential_source_invalid"
+
+
+async def test_t24_token_face_rejects_inbound_context(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """令牌面派发拒收入站配方(serviceBindings / credentialSource → 422
+    inbound_field_not_allowed):预检的令牌路径与 tokenId 范围预检同码拒收。"""
+    from .inbound_fixtures import mk_token, mk_user
+    from .test_adhoc_run import _personal
+
+    await mk_user("b0_t24tok", role="admin")
+    uid = await _user_id("b0_t24tok")
+    env = await _env("b0-t24-tok")
+    await _identity("tok-a", env, "b0_t24tok-a")
+    await _account(uid, env, "b0_t24tok-a")
+    await _deploy(env)
+    await _instance(env)
+    sid = "sc-b0-t24tok"
+    async with db_module.SessionLocal() as db:
+        await scenario_store.create(
+            db, ScenarioDraft.model_validate(_draft(
+                sid, steps=[_step("tok-a", service="tok-a")])),
+            owner="b0_t24tok", owner_id=uid)
+    scheme_id = await _default_scheme_id(sid)
+    inbound = [
+        {"serviceBindings": {"tok-a": {"alias": "tok-a"}}},
+        {"credentialSource": "project"},
+    ]
+
+    # 派发参照:令牌调用带同样的键
+    h = await _personal(client, "b0_t24tok", scope_aliases=("tok-a",),
+                        cred_usernames=("b0_t24tok-a",))
+    for extra in inbound:
+        r = await client.post("/api/runs", headers=h, json=_run_payload(
+            scenarioId=sid, dataSetIds=[], **extra))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "inbound_field_not_allowed"
+
+    # 令牌路径的预检:同码
+    for extra in inbound:
+        r = await client.post("/api/run/precheck", headers=h, json=[
+            {"scenarioId": sid, "schemeId": scheme_id, **extra}])
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "inbound_field_not_allowed"
+    ok = await _precheck(client, h, sid, scheme_id)
+    assert ok["schemeValid"] is True
+
+    # JWT 按令牌范围预检(?tokenId):同样拒收;不带照常
+    jwt_h = await register_and_login(client, "b0_t24tok_jwt", "pw123456")
+    jwt_uid = await _user_id("b0_t24tok_jwt")
+    tok_id, _plain = await mk_token(principal_id=jwt_uid, scope_aliases=(),
+                                    scope_auths=[])
+    for extra in inbound:
+        r = await client.post(f"/api/run/precheck?tokenId={tok_id}",
+                              headers=jwt_h, json=[
+                                  {"scenarioId": sid, "schemeId": scheme_id,
+                                   **extra}])
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "inbound_field_not_allowed"
+
+
+async def test_t24_context_error_binding_alias_unknown(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """临时绑定选了不存在的别名:派发 409 binding_alias_unknown,预检
+    contextError 同码且不可跑(此前预检不校验绑定,报成可发起的「缺账户」)。"""
+    h, _uid, sid, scheme_id, _env = await _t24_pair(client, "b0_t24e", "sc-b0-t24e")
+
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, serviceBindings={SVC: {"alias": "ghost-alias"}},
+        dataSetIds=[]))
+    assert det["code"] == "binding_alias_unknown"
+
+    out = await _precheck(client, h, sid, scheme_id,
+                          serviceBindings={SVC: {"alias": "ghost-alias"}})
+    assert out["schemeValid"] is False
+    assert out["contextError"]["code"] == "binding_alias_unknown"
+    assert out["contextError"]["service"] == SVC
+    assert out["contextError"]["alias"] == "ghost-alias"
+
+
+async def test_t24_parity_matrix_override_x_source(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """对拍表:临时绑定 × 凭证来源,逐格对齐预检与派发。预检有**硬信号**
+    (上下文不可用、圈定)的格,派发必须拒;派发的拒绝码要么就是那个
+    硬信号码,要么是一项**软信号**(缺账户、缺地址、缺登录口 —— 硬门里
+    账户 / 登录口 / 地址排在圈定之前),且点名的那一组与预检的清单一致。
+    两面都放行的格,预检不得有任何缺项清单。个人池只有 a 的账户;不带
+    绑定时服务不注入身份,标签落到默认链,那里没有部署地址。"""
+    h, _uid, sid, scheme_id, _env = await _t24_pair(
+        client, "b0_t24f", "sc-b0-t24f", accounts=("a",))
+    await _project_default_config(await _scenario_project_id(sid), ["t24-a"])
+    await _capture_fanout(monkeypatch)
+    soft_codes = {"account_missing", "identity_missing", "address_missing",
+                  "login_missing", "account_ambiguous"}
+
+    def _hard(out: dict) -> str | None:
+        """预检的硬信号 → 派发面同码(None = 没有硬信号)。"""
+        if out["contextError"] is not None:
+            return out["contextError"]["code"]
+        if out["notCircled"]:
+            return "identity_not_circled"
+        return None
+
+    def _same_names(code: str, det: dict, out: dict) -> bool:
+        """软信号的点名清单与预检的对应清单逐项相同。"""
+        if code == "address_missing":
+            return det["services"] == out["unboundServices"]
+        if code in ("account_missing", "identity_missing"):
+            return det["aliases"] == out["missingAuths"]
+        if code == "login_missing":
+            return det["logins"] == out["loginMissing"]
+        return code == "account_ambiguous" and det["aliases"] == out["ambiguousAuths"]
+
+    for source in (None, "personal", "project"):
+        for alias in (None, "t24-a", "t24-b"):
+            extra: dict = {}
+            if source is not None:
+                extra["credentialSource"] = source
+            if alias is not None:
+                extra["serviceBindings"] = {SVC: {"alias": alias}}
+            out = await _precheck(client, h, sid, scheme_id, **extra)
+            r = await client.post("/api/runs", headers=h, json=_run_payload(
+                scenarioId=sid, dataSetIds=[], **extra))
+            code = _hard(out)
+            cell = (source, alias, r.text)
+            if r.status_code == 201:
+                # 两面都放行:预检既没有硬信号,也没有任何缺项清单
+                assert code is None and out["schemeValid"] is True, cell
+                assert not out["unboundServices"], cell
+                assert not out["missingAuths"], cell
+                await _wait_terminal(r.json()["executionId"])
+                continue
+            assert r.status_code == 409, cell
+            det = r.json()["detail"]
+            if code is not None:
+                assert out["schemeValid"] is False, cell
+            if det["code"] == code:
+                if code == "identity_not_circled":
+                    assert det["aliases"] == out["notCircled"], cell
+                continue
+            # 派发先撞上一项软信号:清单必须是预检报的那一组
+            assert det["code"] in soft_codes, cell
+            assert _same_names(det["code"], det, out), cell
+
+
+async def test_t24_preview_same_resolver_same_order(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """生效预览是三入口之一,经同一个解析器:多错并存的先后 = 派发面
+    (配置 404 先于绑定;此前预览先验绑定,同一对错误给 422);组合缺失与
+    派发同码 409 identity_combo_missing(此前预览静默按「无组合」继续,
+    派发则拒)。解析器在 API 面近不可达的组合缺失(库层外键),用替身把
+    它抛到预览面前,钉的是预览面的映射。"""
+    h, _uid, sid, scheme_id, _env = await _t24_pair(
+        client, "b0_t24pv", "sc-b0-t24pv")
+    ghost = {SVC: {"alias": "ghost-alias"}}
+
+    # ① 配置不可用先于绑定失效 —— 预览与派发同一先后、同一码
+    r = await client.post("/api/runs/preview", headers=h, json={
+        "scenarioId": sid, "schemeId": scheme_id,
+        "execConfigId": 999999, "serviceBindings": ghost})
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "exec_config_not_found"
+    code, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, dataSetIds=[], execConfigId=999999,
+        serviceBindings=ghost))
+    assert (code, det["code"]) == (404, "exec_config_not_found")
+
+    # ② 只有绑定失效:码相同,状态码各面沿用既有(预览 422、派发 409)
+    r = await client.post("/api/runs/preview", headers=h, json={
+        "scenarioId": sid, "serviceBindings": ghost})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "binding_alias_unknown"
+    code, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, dataSetIds=[], serviceBindings=ghost))
+    assert (code, det["code"]) == (409, "binding_alias_unknown")
+
+    # ③ 组合缺失:预览 409 同码,不静默按「无组合」继续
+    import app.services.execution_context as ec
+
+    async def _combo_gone(*_a, **_k):
+        raise ec.ComboMissing("combo row gone")
+
+    monkeypatch.setattr(ec, "resolve_effective_context", _combo_gone)
+    r = await client.post("/api/runs/preview", headers=h,
+                          json={"scenarioId": sid})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "identity_combo_missing"
