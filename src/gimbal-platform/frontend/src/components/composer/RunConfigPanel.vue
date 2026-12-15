@@ -265,6 +265,7 @@
       :service-bindings="previewBindings"
       :env-names="previewEnvNames"
       :credential-source="projectId != null ? credentialSource : undefined"
+      :exec-config-id="execConfigId ?? undefined"
       @close="previewOpen = false"
     />
   </div>
@@ -311,8 +312,12 @@ const props = withDefaults(defineProps<{
   /** authz M2a S8:场景所属普通项目(项目区运行入口传入;非空 = 显示
    *  凭证来源切换,可选项目凭证) */
   projectId?: number | null
+  /** 宿主整批选定的执行配置(执行配置分层②,执行器启动条下拉)—— 只
+   *  透传给生效预览:预览与预检、发起按同一套配置算;null = 不带 */
+  execConfigId?: number | null
 }>(), {
   projectId: null,
+  execConfigId: null,
   footer: true,
   scenario: null,
   dataSets: () => [] as DataSetSummary[],

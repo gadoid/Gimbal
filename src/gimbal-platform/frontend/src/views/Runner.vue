@@ -158,6 +158,12 @@
                     :data-testid="`runner-env-warning-${i}-${wi}`"
                   >{{ w }}</span>
                 </template>
+                <template v-else-if="item.precheck.execConfigError">
+                  <!-- 配置不可用不是方案的问题:派发面同一配置是 404,要修的
+                       是启动条的执行配置下拉,不是方案工作台 -->
+                  <span class="pc-fatal" data-testid="runner-exec-config-error">{{ execConfigErrorText(item) }}</span>
+                  <a class="pc-fix" data-testid="runner-exec-config-fix" @click.stop.prevent="focusExecConfig">选执行配置 ↗</a>
+                </template>
                 <template v-else>
                   <span class="pc-fatal">这个方案跑不了,换一个方案就能跑。</span>
                   <span v-if="item.precheck.deadDatasetIds.length" class="pc-fatal">
@@ -202,6 +208,7 @@
           v-else
           :footer="false"
           :project-id="runProjectId"
+          :exec-config-id="execConfigId ? Number(execConfigId) : null"
           :scenario="assembly.scenario.value"
           :data-sets="assembly.dataSets.value"
           :schemes="assembly.schemes.value"
@@ -225,9 +232,10 @@
             </template>
           </div>
           <div class="launch-actions">
-            <!-- 执行配置分层②:整批共用的执行上下文(在哪/以谁/带什么
-                 业务参数)——「(默认链)」= 默认配置自动占位(env 位④/
-                 私有区 carry);显式选定才带绑定与项目区 carry 覆盖 -->
+            <!-- 执行配置分层②:整批共用的执行上下文(以谁/带什么 carry/
+                 圈哪些条目)——「(默认链)」= 不显式选,项目默认配置生效
+                 (带它的 carry 覆盖与圈定,不自动换用条目);预检随同一个
+                 选择下发,换选择整队重跑 -->
             <label class="exec-cfg-label" for="runner-exec-config">执行配置</label>
             <select id="runner-exec-config" class="exec-cfg-select"
               data-testid="runner-exec-config" v-model="execConfigId"
@@ -237,7 +245,7 @@
                 {{ c.name }}{{ c.isDefault ? '(默认)' : '' }}
               </option>
             </select>
-            <QTip text="执行配置 = 这批执行共用的外部支撑:环境、条目绑定、carry 覆盖。不选 = 默认链(你的默认配置自动生效:环境兜底 + 私有区 carry);显式选定一套才会带绑定换用条目与项目区 carry 覆盖(执行人负责,预览可自证每个值的来路)。" />
+            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 项目的默认配置生效(没有项目默认配置 = 不带配置):只带它的 carry 覆盖和圈定,不自动换用条目。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
             <Button v-if="queue.length" variant="outline" size="sm" :disabled="launching"
               data-testid="runner-clear" @click="clearQueue">清空</Button>
             <Button size="sm" data-testid="runner-launch"
@@ -289,6 +297,12 @@ interface QueueItem {
   schemeId: string
   precheck: PrecheckResult | null
   prechecking: boolean
+  /** 预检请求序号(台账 §3.88 做法):换方案、换执行配置都会重跑预检,
+   *  晚到的旧结论不得覆盖新选择 */
+  precheckSeq: number
+  /** 这份预检结论所带的执行配置('' = 没带,后端按项目默认行预检)——
+   *  execConfigError 的文案据此分「选定的那套」与「项目默认行」 */
+  precheckCfgId: string
   payload: { selection: DataSetSelection[]; opts: RunConfirmOpts } | null
 }
 
@@ -358,6 +372,8 @@ async function addToQueue(sid: string) {
       schemeId: schemes.find((s) => s.isDefault)?.schemeId ?? schemes[0]?.schemeId ?? '',
       precheck: null,
       prechecking: true,
+      precheckSeq: 0,
+      precheckCfgId: '',
       payload: null,
     }
     queue.value.push(item)
@@ -394,13 +410,24 @@ async function onItemSchemeChange(item: QueueItem, schemeId: string) {
 }
 
 async function precheckItem(item: QueueItem) {
+  const seq = ++item.precheckSeq
+  const cfgId = execConfigId.value
   try {
-    const [res] = await precheckRun([{ scenarioId: item.scenarioId, schemeId: item.schemeId }])
+    // 整批共用的执行配置随预检下发,口径与发起同一套:后端按派发同序解析
+    // (省略 = 项目默认行)。不带的话,选了非默认配置时预检查的是默认行、
+    // 发起用的是选定行
+    const [res] = await precheckRun([{
+      scenarioId: item.scenarioId, schemeId: item.schemeId,
+      ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
+    }])
+    if (seq !== item.precheckSeq) return   // 晚到:期间已换方案 / 换配置
     item.precheck = res
+    item.precheckCfgId = cfgId
   } catch {
+    if (seq !== item.precheckSeq) return
     item.precheck = null   // 预检不可达 ≠ 不可跑:留「未预检」文字行,发起不拦
   } finally {
-    item.prechecking = false
+    if (seq === item.precheckSeq) item.prechecking = false
   }
 }
 
@@ -469,9 +496,36 @@ function applyPayload(selection: DataSetSelection[], opts: RunConfirmOpts) {
 const launching = ref(false)
 const launchProgress = ref('')
 
-// 执行配置分层②:整批共用的执行上下文('' = 默认链,默认配置自动占位)
+// 执行配置分层②:整批共用的执行上下文('' = 不显式选,项目默认配置生效)
 const execConfigs = ref<ExecConfigRow[]>([])
 const execConfigId = ref('')
+
+/** 换执行配置 = 整队的判定面都变了:每条的预检结论是按上一套配置算的
+ *  (省略 = 项目默认行,显式 = 选定行),必须整体重跑,同 onItemSchemeChange。
+ *  发起中下拉已禁用,到不了这里。 */
+watch(execConfigId, () => {
+  if (launching.value) return
+  for (const item of queue.value) {
+    item.precheck = null
+    item.prechecking = true
+    void precheckItem(item)
+  }
+})
+
+/** 执行配置不可用(后端 execConfigError,码同派发面 404
+ *  exec_config_not_found):这条不可跑的原因在配置不在方案。文案按当时
+ *  预检所带的配置分两种 —— 显式选定的那套不可用 / 没选时项目默认行不可用
+ *  (默认行没有使用权限同样拒绝,不降为无配置)。 */
+function execConfigErrorText(item: QueueItem): string {
+  return item.precheckCfgId
+    ? '选定的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;换一套配置或改回「(默认链)」即可'
+    : '项目默认执行配置不可用(你无权使用)— 发起会被同样拒绝;显式选一套你有权使用的配置即可'
+}
+
+/** 修复入口在启动条的下拉,不跳页:把焦点交过去 */
+function focusExecConfig(): void {
+  document.getElementById('runner-exec-config')?.focus()
+}
 
 onMounted(() => {
   void loadPicker()
