@@ -1138,11 +1138,11 @@
         ]
       ],
       "sites": [
-        "app/routers/auth_sessions.py:256",
-        "app/routers/auth_sessions.py:372",
+        "app/routers/auth_sessions.py:275",
+        "app/routers/auth_sessions.py:391",
         "app/routers/deployments.py:140",
-        "app/routers/project_credentials.py:248",
-        "app/routers/project_credentials.py:333",
+        "app/routers/project_credentials.py:255",
+        "app/routers/project_credentials.py:340",
         "app/routers/projects.py:804",
         "app/routers/services.py:735"
       ],
@@ -1866,8 +1866,8 @@
         "app/routers/integration.py:1762",
         "app/routers/integration.py:1842",
         "app/routers/integration.py:1903",
-        "app/routers/project_credentials.py:115",
-        "app/routers/project_credentials.py:159",
+        "app/routers/project_credentials.py:118",
+        "app/routers/project_credentials.py:162",
         "app/routers/project_join_requests.py:224",
         "app/routers/project_promotions.py:129",
         "app/routers/project_scoped.py:243",
@@ -2264,7 +2264,7 @@
       ],
       "sites": [
         "app/routers/adaptations.py:283",
-        "app/routers/auth_sessions.py:174",
+        "app/routers/auth_sessions.py:186",
         "app/routers/exec_configs.py:224",
         "app/routers/scenario_filter_groups.py:47"
       ],
@@ -2481,7 +2481,7 @@
         ]
       ],
       "sites": [
-        "app/routers/project_credentials.py:126"
+        "app/routers/project_credentials.py:129"
       ],
       "statuses": [
         409
@@ -3707,8 +3707,8 @@
     "app/routers/account_combos.py:271": "e.code",
     "app/routers/account_combos.py:82": "e.code",
     "app/routers/asset_packages.py:32": "e.code",
-    "app/routers/auth_sessions.py:290": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
-    "app/routers/auth_sessions.py:403": "_msg or '更新冲突:同系统同环境已存在同名账户'",
+    "app/routers/auth_sessions.py:309": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
+    "app/routers/auth_sessions.py:422": "_msg or '更新冲突:同系统同环境已存在同名账户'",
     "app/routers/exec_configs.py:427": "e.code",
     "app/routers/exec_configs.py:508": "e.code",
     "app/routers/executions.py:1087": "e.code",
@@ -3721,8 +3721,8 @@
     "app/routers/integration.py:1453": "e.code",
     "app/routers/integration.py:1595": "e.code",
     "app/routers/integration.py:527": "e.code",
-    "app/routers/project_credentials.py:278": "_code",
-    "app/routers/project_credentials.py:360": "_code if _msg else 'update_conflict'",
+    "app/routers/project_credentials.py:285": "_code",
+    "app/routers/project_credentials.py:367": "_code if _msg else 'update_conflict'",
     "app/routers/project_scoped.py:92": "e.code",
     "app/routers/query_views.py:114": "e.code",
     "app/routers/query_views.py:165": "e.code",

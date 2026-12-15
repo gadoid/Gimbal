@@ -250,6 +250,76 @@ class TestCredentialCrudGates:
         assert hits == []
 
 
+# ── ①-b 账号扩展字段的读面(2026-12-15 评审 P1-02)──────────────────
+
+class TestAccountFieldsReadFaces:
+    """``accountFields`` 是自由 JSON,可能内联敏感的登录参数:项目池行的
+    值只有项目管理员(``credential.manage``)读得到。成员在**两个**读面上
+    都拿不到 —— 管理面列表(成员视图)与检索面(``GET /auths?source=
+    project|all``);成员按名引用只需要 username。个人池行是本人的,原样。
+    执行期注入走服务端物化,不经这两个读面。"""
+
+    @staticmethod
+    def _fields() -> dict:
+        return {"orgNo": "SECRET-ORG", "apiUser": "secret-user"}
+
+    async def test_member_gets_no_account_fields_on_either_face(
+            self, client):
+        h_admin = await role_headers(client, "s8_fa", role="user")
+        h_member = await role_headers(client, "s8_fm", role="user")
+        pid = await _mk_project(
+            "s8-af", members={"s8_fa": "admin", "s8_fm": "member"})
+        env = await _seed_registry_base()
+        await _mk_project_credential(
+            pid, username="af-proj-u", account_fields=self._fields())
+        # 成员自己的个人池账户也带字段:个人池是本人的,必须原样返回
+        r = await client.post("/api/auths", headers=h_member, json={
+            "system": "fin", "envId": env, "username": "af-me",
+            "password": "pw123456", "accountFields": {"my": "own"}})
+        assert r.status_code in (200, 201), r.text
+
+        base = f"/api/projects/{pid}/credentials"
+        # 管理面:成员视图没有账号字段(与 username 掩码同一口径);管理员有
+        items = (await client.get(base, headers=h_member)).json()["items"]
+        assert len(items) == 1
+        assert items[0]["username"] == "" and items[0]["accountFields"] == {}
+        items = (await client.get(base, headers=h_admin)).json()["items"]
+        assert items[0]["username"] == "af-proj-u"
+        assert items[0]["accountFields"] == self._fields()
+
+        # 检索面:项目池行给成员时字段为空;本人池行原样;管理员拿得到值
+        for src in ("project", "all"):
+            r = await client.get(
+                f"/api/auths?source={src}&project_id={pid}", headers=h_member)
+            assert r.status_code == 200, r.text
+            by_source = {it["source"]: it for it in r.json()["items"]}
+            assert by_source["project"]["username"] == "af-proj-u"   # 按名引用要的
+            assert by_source["project"]["accountFields"] == {}
+            if src == "all":
+                assert by_source["personal"]["accountFields"] == {"my": "own"}
+        r = await client.get(
+            f"/api/auths?source=project&project_id={pid}", headers=h_admin)
+        assert r.json()["items"][0]["accountFields"] == self._fields()
+
+    async def test_management_write_responses_keep_fields_for_admin(
+            self, client):
+        """管理员经写端点的回包(新建 / 修改)照常带值 —— 裁剪只在读面。"""
+        h_admin = await role_headers(client, "s8_fw", role="user")
+        pid = await _mk_project("s8-afw", members={"s8_fw": "admin"})
+        env = await _seed_registry_base()
+        r = await client.post(
+            f"/api/projects/{pid}/credentials", headers=h_admin,
+            json={"system": "fin", "envId": env, "username": "afw-u",
+                  "password": "pw123456", "accountFields": {"orgNo": "X-1"}})
+        assert r.status_code == 201, r.text
+        assert r.json()["accountFields"] == {"orgNo": "X-1"}
+        r = await client.patch(
+            f"/api/projects/{pid}/credentials/{r.json()['id']}",
+            headers=h_admin, json={"accountFields": {"orgNo": "X-2"}})
+        assert r.status_code == 200, r.text
+        assert r.json()["accountFields"] == {"orgNo": "X-2"}
+
+
 # ── ② 手动执行:项目池取用 + 预览 + 门 ────────────────────────────
 
 class TestManualRunProjectSource:

@@ -2,10 +2,13 @@
 
 项目凭证 = 归属项目的登录账户(``auth_accounts.project_id``;owner_id
 NULL)。修订总原则 1:唯一的共享账户;只有项目管理员能录入 / 修改,
-成员只能选用。可见性双口径:**本管理面列表**
-仍掩码(``_member_view``:成员视图 ``username=''``,密码恒掩码);
-**检索面**(``GET /auth?source=project``)username 对成员明文 —— 按名
-引用必需,掩码在此面不适用。
+成员只能选用。可见性三口径:**本管理面列表**掩码(``_member_view``:
+成员视图 ``username=''``、``account_fields={}``,密码恒掩码);**检索面**
+(``GET /auth?source=project``)username 对成员明文 —— 按名引用必需,掩码
+在此面不适用;**账号扩展字段**(``account_fields``,自由 JSON,可能内联
+敏感的登录参数)在两个读面上都只给项目管理员(``credential.manage``),
+成员拿到空字典 —— 执行期注入走服务端物化,不经读面(2026-12-15 评审
+P1-02)。
 
 Endpoints(前缀 ``/projects/{project_id}/credentials``):
 
@@ -201,8 +204,12 @@ async def _after_write(db: AsyncSession, user, proj: Project, op: str,
 
 
 def _member_view(out: ProjectCredentialOut) -> ProjectCredentialOut:
-    """成员视图:不给账号(用户名);密码本就恒掩码。"""
-    return out.model_copy(update={"username": ""})
+    """成员视图:不给账号(用户名)与账号扩展字段;密码本就恒掩码。
+
+    account_fields 可能内联敏感的登录参数(见上方审计注释),成员按名引用
+    只需要 username —— 与检索面 ``GET /auths?source=project`` 同一口径
+    (2026-12-15 评审 P1-02)。"""
+    return out.model_copy(update={"username": "", "account_fields": {}})
 
 
 # ── list ────────────────────────────────────────────────────────

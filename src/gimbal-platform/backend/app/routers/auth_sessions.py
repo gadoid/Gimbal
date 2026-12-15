@@ -25,6 +25,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..authz import AuthzContext, project_behaviors, subject_of
 from ..core.db import get_db
 from ..core.deps import CurrentUser
 from ..core.security import fernet_decrypt, fernet_encrypt
@@ -64,12 +65,19 @@ def _safe_decrypt(encrypted: str) -> str:
 
 
 def _to_out(a: AuthAccount, *, login_url: str = "",
-            identity_count: int = 0, scenario_count: int = 0) -> AuthAccountOut:
+            identity_count: int = 0, scenario_count: int = 0,
+            expose_account_fields: bool = True) -> AuthAccountOut:
     """username 明文(账户实体键);password 恒掩码。
 
     ``source`` 按行派生(owner XOR project CHECK 保证恰一)—— 项目池行
     自动带 ``source="project"`` 徽标(2c 双源检索);管理面 ``_member_view``
     掩码口径不受影响。
+
+    ``account_fields`` 是自由 JSON,可能内联敏感的登录参数:调用方传
+    ``expose_account_fields=False`` 时给空字典。项目池行只对有该项目
+    ``credential.manage`` 的请求者给值(2026-12-15 评审 P1-02)—— 成员按名
+    引用只需要 username,执行期注入走服务端物化、不经这里。个人池行是
+    本人的,调用方不传这个参数。
     """
     return AuthAccountOut(
         id=a.id,
@@ -80,7 +88,7 @@ def _to_out(a: AuthAccount, *, login_url: str = "",
         token_type=a.token_type,
         expires_in=a.expires_in,
         is_default=a.is_default,
-        account_fields=a.account_fields or {},
+        account_fields=(a.account_fields or {}) if expose_account_fields else {},
         login_url=login_url,
         identity_ref_count=identity_count,
         scenario_ref_count=scenario_count,
@@ -163,12 +171,16 @@ async def list_auths(
     口径,与执行链「单池互斥选一」(credential_source)无涉 —— 有序
     池回退不存在,合并去重也无从谈起(两池行本就是不同实体)。
     项目池行 **username 对成员可见**(按名引用必需;``_member_view``
-    掩码只在 /projects/{id}/credentials 管理面保留)。门与项目凭证面同源:
+    掩码只在 /projects/{id}/credentials 管理面保留);项目池行的
+    ``accountFields`` 只给项目管理员(``credential.manage``),成员拿到空
+    字典 —— 它可能内联敏感的登录参数,按名引用用不到(2026-12-15 评审
+    P1-02)。门与项目凭证面同源:
     任意项目成员可读(表 C ``credential.read``)、非成员 404、公共项目 409
     ``public_project_no_credentials``;Admin+ 非成员不旁路。``env_id`` 精确
     过滤(执行标签同键域)。
     """
     pool_clause = AuthAccount.owner_id == user.id
+    can_see_project_fields = True
     if source in ("project", "all"):
         if project_id is None:
             raise HTTPException(
@@ -184,6 +196,11 @@ async def list_auths(
         proj = await require_project(
             session, user, project_id, "credential.read",
             closed=_closed(project_id))
+        # 与项目凭证管理面同一个位(表 C credential.manage;与写端点的门
+        # 同键):项目池行的 account_fields 只给有它的请求者
+        who = subject_of(user)
+        can_see_project_fields = project_behaviors(
+            who, proj, await AuthzContext.load(session, who))["credential.manage"]
         if source == "project":
             pool_clause = AuthAccount.project_id == proj.id
         else:
@@ -232,7 +249,9 @@ async def list_auths(
     items = [
         _to_out(a, login_url=urls.get(a.id, ""),
                 identity_count=counts.get(a.id, {}).get("identity_count", 0),
-                scenario_count=counts.get(a.id, {}).get("scenario_count", 0))
+                scenario_count=counts.get(a.id, {}).get("scenario_count", 0),
+                # 个人池行是本人的,恒给;项目池行看管理位
+                expose_account_fields=a.project_id is None or can_see_project_fields)
         for a in rows
     ]
     return AuthListOut(
