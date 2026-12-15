@@ -614,10 +614,12 @@
       <div class="drawer-body">
         <div v-if="drawerError" class="svc-banner bad" data-testid="cfg-err">{{ drawerError }}</div>
 
-        <!-- ① 实例网络端点与拓扑上下文 -->
+        <!-- ① 部署:当前服务 × 环境的 API 地址、连通性与实例拓扑(切实例后重载)。
+             抽屉四区的次序与命名按页面稿 P03(多用户执行改造第一批,台账 §3.99):
+             部署 → 系统认证与版本 → 调用身份 → Carry 与引用 -->
         <section class="svc-panel">
           <div class="svc-panel-head">
-            <span class="svc-panel-title">实例网络端点与拓扑上下文</span>
+            <span class="svc-panel-title">部署 · 实例网络端点与拓扑上下文</span>
             <span class="svc-panel-right">
               <span class="chip" :class="pairReady(drawer.svc, drawer.envId) ? 'ok' : 'warn'"
                     data-testid="cfg-readiness">
@@ -711,14 +713,50 @@
           <p class="move-hint" data-testid="cfg-tag-hint">点击标签框修改;新增标签不存在时自动登记为环境定义。</p>
         </section>
 
-        <!-- ② 调用身份与凭据槽位 -->
+        <!-- ② 系统认证与版本(登录口 / 版本线):同系统同环境共享 —— 写明保存后
+             受影响的服务 -->
+        <section class="svc-panel">
+          <div class="svc-panel-head">
+            <span class="svc-panel-title">系统认证与版本(登录口 / 版本线)</span>
+            <span class="svc-panel-desc" data-testid="cfg-auth-scope">
+              (系统, 环境) 的部署事实,同系统同环境的服务共享 —— 保存后对这
+              {{ siblingNames(drawer.svc.system).length }} 个服务一并生效:{{
+                siblingNames(drawer.svc.system).join('、') }};登录口用于凭证拨测,
+              版本线用于执行期版本解析
+            </span>
+          </div>
+          <div class="alias-form-row">
+            <label class="field flex-1">
+              <span class="field-label">登录地址(login URL)</span>
+              <input v-model="instForm.loginUrl" class="field-input mono"
+                data-testid="inst-form-url" :placeholder="PH_LOGIN_URL" />
+              <span class="field-hint">拨测把账户凭据发往该地址;缺席时拨测明确报错</span>
+            </label>
+            <label class="field" style="width:12rem">
+              <span class="field-label">版本线</span>
+              <input v-model="instForm.line" class="field-input mono"
+                data-testid="inst-form-line" placeholder="如 1.0(可选)" />
+            </label>
+          </div>
+          <div class="row-acts">
+            <Button size="sm" data-testid="inst-form-save"
+                    :disabled="instSaving" @click="saveInstance">
+              {{ instSaving ? '保存中…' : '保存实例配置' }}
+            </Button>
+          </div>
+          <p v-if="instFormError" class="err">{{ instFormError }}</p>
+        </section>
+
+        <!-- ③ 调用身份:条目名 → 账户引用。改账户引用是全局生效的变更(所有引用
+             它的场景同改)—— 只在这里显式编辑或到子页管理;编排页的凭证列不再
+             直接改全局身份(页面稿 P08,台账 §3.99) -->
         <section class="svc-panel">
           <div class="svc-panel-head">
             <span class="svc-panel-title">
-              调用身份与凭据槽位
+              调用身份
               <span class="count-badge" data-testid="cfg-faces-count">{{ drawerAliases.length }}</span>
             </span>
-            <span class="svc-panel-desc">条目名 → 账户引用(系统 × 环境);维护以子页为准</span>
+            <span class="svc-panel-desc" data-testid="cfg-faces-scope">条目名 → 账户引用(系统 × 环境);账户引用是全局的,保存后所有引用该条目的场景同时生效 —— 在这里显式编辑,或到子页管理</span>
             <span class="svc-panel-right">
               <router-link :to="`/service-admin/${encodeURIComponent(drawer.svc.name)}?tab=faces`"
                            class="svc-link" data-testid="cfg-faces-link">子页管理 ↗</router-link>
@@ -851,43 +889,19 @@
           </div>
         </section>
 
-        <!-- ③ 实例配置(登录口 / 版本线)-->
-        <section class="svc-panel">
-          <div class="svc-panel-head">
-            <span class="svc-panel-title">实例配置(登录口 / 版本线)</span>
-            <span class="svc-panel-desc">
-              (系统, 环境) 的部署事实,同系统服务共享;登录口用于凭证拨测,
-              版本线用于执行期版本解析
-            </span>
-          </div>
-          <div class="alias-form-row">
-            <label class="field flex-1">
-              <span class="field-label">登录地址(login URL)</span>
-              <input v-model="instForm.loginUrl" class="field-input mono"
-                data-testid="inst-form-url" :placeholder="PH_LOGIN_URL" />
-              <span class="field-hint">拨测把账户凭据发往该地址;缺席时拨测明确报错</span>
-            </label>
-            <label class="field" style="width:12rem">
-              <span class="field-label">版本线</span>
-              <input v-model="instForm.line" class="field-input mono"
-                data-testid="inst-form-line" placeholder="如 1.0(可选)" />
-            </label>
-          </div>
-          <div class="row-acts">
-            <Button size="sm" data-testid="inst-form-save"
-                    :disabled="instSaving" @click="saveInstance">
-              {{ instSaving ? '保存中…' : '保存实例配置' }}
-            </Button>
-          </div>
-          <p v-if="instFormError" class="err">{{ instFormError }}</p>
-        </section>
-
-        <!-- ④ carry 默认值(实例)(§8.9 部署级默认值:系统 × 环境,
-             值对该系统全部服务在本环境生效 —— 实例档压过服务档)-->
+        <!-- ④ Carry 与引用:实例档 carry 默认值(§8.9 部署级默认值:系统 × 环境,
+             值对该系统全部服务在本环境生效 —— 实例档压过服务档);更细的层
+             (服务档 / 条目档)与服务字段面在服务子页维护,这里给入口 -->
         <ServiceBindingEditor v-if="drawer.svc.system"
           :key="`inst-carry-${drawer.svc.system}-${drawer.envId}`"
           :service-key="drawer.svc.system"
           :instance-env-id="drawer.envId" />
+        <p class="recon-note" data-testid="cfg-carry-links">
+          上层(服务档 / 条目档)与服务字段面在服务子页维护:
+          <router-link class="svc-link" data-testid="cfg-carry-fields-link"
+                       :to="`/service-admin/${encodeURIComponent(drawer.svc.name)}?tab=fields`"
+          >字段默认值 ↗</router-link>
+        </p>
       </div>
 
       <!-- 抽屉底部固定动作条 -->
@@ -1120,6 +1134,10 @@ function focusedCurrentEnv(envId: number): EnvironmentRow | undefined {
 }
 function siblingsOf(system: string): number {
   return services.value.filter((s) => s.system === system).length
+}
+/** 同系统的服务名(抽屉「系统认证与版本」区:写明保存后受影响的服务) */
+function siblingNames(system: string): string[] {
+  return services.value.filter((s) => s.system === system).map((s) => s.name)
 }
 function pairReady(svc: ServiceRow, envId: number): boolean {
   return !!depOf(svc.name, envId) && !!instOf(svc.system, envId)?.loginUrl

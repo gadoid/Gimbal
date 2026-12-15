@@ -205,9 +205,9 @@
           <div class="svc-panel">
             <div class="svc-panel-head">
               <span class="svc-panel-title">身份条目</span>
-              <span class="svc-panel-desc">
+              <span class="svc-panel-desc" data-testid="faces-scope">
                 「{{ key }}」登记的身份条目(条目名 → 本服务 + 环境 + 账户引用);
-                执行注入按 ref 取执行者本人池的账户
+                执行注入按 ref 取执行者本人池的账户;改账户引用是全局的,保存后所有引用该条目的场景同时生效
               </span>
               <span class="svc-panel-right">
                 <input

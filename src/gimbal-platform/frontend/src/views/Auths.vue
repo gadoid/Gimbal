@@ -15,8 +15,8 @@
   <section class="slib list-frame list-frame--inset">
     <PageHead
       icon="lock"
-      title="凭证管理中心"
-      subtitle="系统环境测试授权配置与 Token 自动化注入中心:账户只存一份登录信息,身份条目按 ref 引用,改密一处、所有装载它的条目/场景同时生效"
+      title="我的凭证"
+      subtitle="个人凭证池,只有本人可用:账户只存一份登录信息,身份条目按 ref 引用,改密一处、所有装载它的条目/场景同时生效。项目共享的账户在项目的「项目凭证」页签,是另一个池"
       :count="rowsTotal ? `${sysCount} 系统 · ${bindCount} 个账户` : undefined"
       :meta="metaText"
     >
@@ -314,131 +314,20 @@
         <DialogHeader>
           <DialogTitle>{{ editingId ? '编辑账户' : '+ 新增账户' }}</DialogTitle>
         </DialogHeader>
-        <form class="flex flex-col gap-3" @submit="onSubmitForm">
-          <div class="grid grid-cols-2 gap-3">
-            <FormField v-slot="{ componentField }" name="system">
-              <FormItem>
-                <FormLabel>系统<span class="required-dot">*</span></FormLabel>
-                <FormControl>
-                  <!-- 主档选择(C1 收口):系统来自服务主档,不再自由文本;
-                       未注册系统的存量行/深链预填值并入选项(标「未注册」) -->
-                  <select v-bind="componentField" :disabled="!!editingId"
-                    class="native-select" data-testid="f-system">
-                    <option value="" disabled>选择系统(主档)</option>
-                    <option v-for="o in systemChoices" :key="o.value" :value="o.value">
-                      {{ o.value }}{{ o.registered ? '' : '(未注册)' }}
-                    </option>
-                  </select>
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-            <FormField v-slot="{ componentField }" name="envId">
-              <FormItem>
-                <FormLabel>环境<span class="required-dot">*</span></FormLabel>
-                <FormControl>
-                  <!-- 原生 select(P1-8):jsdom 可测 + 键盘可达;Phase 2 页面
-                       重做时统一 ui/Select。编辑态锁定(envId 是实体键第四位;
-                       patch 载荷本就不发 envId,不锁会被「已保存」静默丢弃) -->
-                  <select v-bind="componentField" class="native-select"
-                    :disabled="!!editingId" data-testid="f-env">
-                    <option value="" disabled>选择环境</option>
-                    <option v-for="e in envs" :key="e.id" :value="String(e.id)">
-                      {{ e.name }}
-                    </option>
-                  </select>
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-          </div>
-
-          <FormField v-slot="{ componentField }" name="username">
-            <FormItem>
-              <FormLabel>username<span class="required-dot">*</span></FormLabel>
-              <FormControl>
-                <Input v-bind="componentField" :disabled="!!editingId"
-                  placeholder="登录用户名(同系统内唯一,创建后不可改)" data-testid="f-username" />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-
-          <FormField v-slot="{ componentField }" name="password">
-            <FormItem>
-              <FormLabel>password<span v-if="!editingId" class="required-dot">*</span></FormLabel>
-              <FormControl>
-                <Input v-bind="componentField" type="password"
-                  :placeholder="editingId ? '留空表示不修改(改密一处,所有装载它的条目/场景同时生效)' : '登录密码'" data-testid="f-password" />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-
-          <!-- 渐进披露:90% 场景是 system+env+账号密码;账号字段/token
-               类型/有效期收进「高级」折叠区(默认收起;深链预填或编辑态
-               有非缺省值时自动展开;v-show 保持字段常驻,vee-validate
-               不感知)。system/env/username 是实体键,编辑态锁定 -->
-          <button
-            type="button" class="adv-toggle" data-testid="f-advanced-toggle"
-            @click="advancedOpen = !advancedOpen"
-          >{{ advancedOpen ? '▾' : '▸' }} 高级(账号字段 / token 类型 / 有效期)</button>
-
-          <div v-show="advancedOpen" class="flex flex-col gap-3" data-testid="f-advanced-body">
-            <!-- FormField 外置 KV 行(vee-validate 不管控,提交时聚合) -->
-            <div class="flex flex-col gap-1.5">
-              <label class="text-label font-medium text-signal-ink">账号字段(供 ${slot.X.field} 注入,如 orgNo)</label>
-              <div class="flex flex-col gap-2">
-                <div v-for="(af, i) in accountFields" :key="i" class="flex items-center gap-2">
-                  <Input v-model="af.key" placeholder="字段名,例 orgNo" class="flex-1"
-                    :data-testid="`f-af-key-${i}`" />
-                  <Input v-model="af.value" placeholder="值" class="flex-1"
-                    :data-testid="`f-af-value-${i}`" />
-                  <Button type="button" variant="ghost" size="sm" :data-testid="`f-af-del-${i}`"
-                    @click="accountFields.splice(i, 1)">✕</Button>
-                </div>
-                <Button type="button" variant="outline" size="sm" data-testid="f-af-add"
-                  @click="accountFields.push({ key: '', value: '' })">+ 加字段</Button>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-              <FormField v-slot="{ componentField }" name="token_type">
-                <FormItem>
-                  <FormLabel>token_type</FormLabel>
-                  <FormControl>
-                    <Select v-bind="componentField">
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Bearer">Bearer</SelectItem>
-                        <SelectItem value="Basic">Basic</SelectItem>
-                        <SelectItem value="Cookie">Cookie</SelectItem>
-                        <SelectItem value="Authorization">Authorization（整段头）</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-              <FormField v-slot="{ componentField }" name="expires_in">
-                <FormItem>
-                  <FormLabel>expires_in（秒）</FormLabel>
-                  <FormControl>
-                    <div class="relative w-[8.75rem]">
-                      <Input v-bind="componentField" type="number" :min="0" :max="86400"
-                        class="pr-12" data-testid="f-expires" />
-                      <span
-                        v-if="expiresHintText" class="expires-hint"
-                        :data-testid="'f-expires-hint'"
-                      >{{ expiresHintText }}</span>
-                    </div>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-            </div>
-          </div>
-
+        <!-- 共用凭证表单(个人池 / 项目池同一张,多用户执行改造第一批):本页只留
+             弹窗壳、页脚(连通性验证 / 取消 / 创建·保存)与落库。每次打开换 :key 并给
+             初值,表单组件在建立时取值。 -->
+        <CredentialForm
+          :key="formKey"
+          :initial-values="formInitial"
+          :editing="!!editingId"
+          :envs="envs"
+          :registered-systems="svcSystems"
+          :known-systems="formKnownSystems"
+          :catalog-loaded="svcLoaded"
+          @submit="onFormSubmit"
+        >
+          <template #footer>
           <DialogFooter class="mt-1 flex items-center justify-between gap-2 sm:justify-between">
             <!-- 连通性验证(原型弹窗脚):只对已落库账户可用 —— 拨测走
                  实例 login_url + 存量密码;新建态保存后再验 -->
@@ -466,7 +355,8 @@
               <Button type="submit" :disabled="submitting">{{ editingId ? '保存' : '创建' }}</Button>
             </span>
           </DialogFooter>
-        </form>
+          </template>
+        </CredentialForm>
       </DialogContent>
     </Dialog>
 
@@ -575,9 +465,6 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
 import { computed, onMounted, ref, watch } from 'vue'
-import { toTypedSchema } from '@/utils/zod-typed-schema'
-import { z } from 'zod'
-import { useForm } from 'vee-validate'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { useAuthSessionsStore } from '@/stores/auth_sessions'
@@ -592,15 +479,15 @@ import { shortDateTime } from '@/utils/datetime'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
 import CredentialTestDialog from '@/components/credential/CredentialTestDialog.vue'
+import CredentialForm from '@/components/credential/CredentialForm.vue'
+import { blankCredentialValues, type CredentialFormValues } from '@/components/credential/credentialForm'
 import { Button } from '@/components/ui/button'
 import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
-import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { FormField, FormItem, FormLabel, FormControl, FormMessage } from '@/components/ui/form'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const store = useAuthSessionsStore()
@@ -849,47 +736,17 @@ async function copyUsername(name: string): Promise<void> {
   }
 }
 
-/** 弹窗内 expires_in 人类可读提示("2 小时")。 */
-const expiresHintText = computed(() => {
-  const n = Number((formValues as Record<string, unknown>).expires_in)
-  if (!Number.isFinite(n) || n <= 0) return ''
-  if (n % 86400 === 0) return `${n / 86400} 天`
-  if (n % 3600 === 0) return `${n / 3600} 小时`
-  if (n % 60 === 0) return `${n / 60} 分钟`
-  return `${n} 秒`
-})
-
-// ── create / edit(定稿范式;password 条件必填在 submit 内补判)──
+// ── create / edit(表单本体在 components/credential/CredentialForm.vue,与
+//    项目凭证共用同一张;这里只管弹窗壳、初值与落库)────────────────
 const createOpen = ref(false)
 const editingId = ref<number | null>(null)
 const submitting = ref(false)
-/** 渐进披露:高级区(账号字段/token/有效期)默认收起 */
-const advancedOpen = ref(false)
+/** 每次打开弹窗递增:表单组件在建立时取初值(弹窗关着时它不在树上) */
+const formKey = ref(0)
+const formInitial = ref<CredentialFormValues>(blankCredentialValues())
 
-const schema = toTypedSchema(z.object({
-  // 实体键三件套(编辑态锁定;系统来自主档选择)
-  system: z.string().min(1, '请选择系统'),
-  // 环境选值是字符串 id(必选,无「不限」)
-  envId: z.string().min(1, '请选择环境').refine((v) => v !== '', '请选择环境'),
-  username: z.string().min(1, '请输入 username'),
-  // 编辑态可留空(= 不修改) — 创建态必填由 onSubmitForm 补判
-  password: z.string(),
-  token_type: z.enum(['Bearer', 'Basic', 'Cookie', 'Authorization']),
-  expires_in: z.coerce.number().int('整数秒').min(0).max(86400, '最大 86400'),
-}))
-
-const { handleSubmit, resetForm, setFieldError, values: formValues } = useForm({
-  validationSchema: schema,
-  initialValues: {
-    system: '', envId: '',
-    username: '', password: '',
-    token_type: 'Bearer' as const, expires_in: 7200,
-  },
-})
-
-// ── 表单辅面:环境选项 + 账号字段 KV 行(vee-validate 外置)──────
+// ── 表单辅面:环境选项 ────────────────────────────────────────────
 const envs = ref<Array<{ id: number; name: string }>>([])
-const accountFields = ref<Array<{ key: string; value: string }>>([])
 
 // ── 系统主档读面(C1 收口):系统选项来自主档,不再自由文本 ─────────
 const svcSystems = ref<string[]>([])
@@ -898,57 +755,38 @@ const svcDesc = ref<Record<string, string>>({})
 /** 主档不可达时不判「未注册」(避免全员误报),选项退化为行取值并集 */
 const svcLoaded = ref(false)
 const registeredSystems = computed<Set<string>>(() => new Set(svcSystems.value))
-/** 深链预填/组头「+ 登记」/编辑行可能带来主档外的系统 — 并入选项 */
+/** 深链预填/组头「+ 登记」可能带来主档外的系统 — 并入选项 */
 const systemExtra = ref('')
-const systemChoices = computed<Array<{ value: string; registered: boolean }>>(() => {
-  const pool = [
-    ...svcSystems.value,
-    ...rows.value.map((r) => r.system).filter(Boolean),
-  ]
-  if (systemExtra.value) pool.push(systemExtra.value)
-  const reg = registeredSystems.value
-  // 主档不可达时不标「未注册」(svcLoaded 门,与组头徽章同口径)
-  return [...new Set(pool)].sort()
-    .map((value) => ({ value, registered: !svcLoaded.value || reg.has(value) }))
-})
+/** 表单的系统选项来源之二:列表行出现过的系统 ∪ 深链预填的系统
+ *  (之一是主档;未注册的标「未注册」) */
+const formKnownSystems = computed<string[]>(() => [
+  ...rows.value.map((r) => r.system).filter(Boolean),
+  ...(systemExtra.value ? [systemExtra.value] : []),
+])
 
-function accountFieldsFromRow(row: AuthSession): Array<{ key: string; value: string }> {
+function accountFieldsFromRow(row: AuthSession): Record<string, string> {
   const src = row.accountFields
-  if (!src || typeof src !== 'object') return []
-  return Object.entries(src).map(([k, v]) => ({ key: k, value: v == null ? '' : String(v) }))
+  if (!src || typeof src !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(src).map(([k, v]) => [k, v == null ? '' : String(v)]))
 }
 
-function accountFieldsToObject(): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const af of accountFields.value) {
-    const k = af.key.trim()
-    if (k) out[k] = af.value
-  }
-  return out
+function openForm(values: CredentialFormValues): void {
+  formInitial.value = values
+  formKey.value += 1
+  createOpen.value = true
 }
 
 /** ``system``/``envId``:执行配置枢纽「缺失深链预填直达」(分层③);
  *  旧 ``?newSlot=`` 深链随槽概念退役,收到 system 预填位。 */
 function openCreate(system = '', envId = '') {
   editingId.value = null
-  accountFields.value = []
   modalTestPhase.value = 'idle'
   modalTestMsg.value = ''
   // 预填系统可能不在主档(深链/未注册存量)→ 并入选项,保证回显不落空
   systemExtra.value = system
-  // 高级区:无实体键预填时保持收起
-  advancedOpen.value = false
-  resetForm({
-    values: {
-      system, envId,
-      username: '', password: '', token_type: 'Bearer', expires_in: 7200,
-    },
-  })
-  createOpen.value = true
+  openForm(blankCredentialValues({ system, envId }))
 }
-
-/** 置为 system 默认账户(default 型条目的取用行;0059 起按
- * (池, system) 唯一,后端原子清除旧默认)。 */
 async function makeDefault(row: AuthSession) {
   try {
     await apiSetDefault(row.id)
@@ -961,40 +799,24 @@ async function makeDefault(row: AuthSession) {
 
 function openEdit(row: AuthSession) {
   editingId.value = row.id
-  accountFields.value = accountFieldsFromRow(row)
   modalTestPhase.value = 'idle'
   modalTestMsg.value = ''
   // 编辑行的系统可能是主档外存量 — 并入选项(锁定态回显不落空)
   systemExtra.value = row.system
-  // 编辑态:高级项有非缺省值时自动展开,一眼看到全部存量
-  advancedOpen.value = Boolean(
-    accountFields.value.length
-    || row.token_type !== 'Bearer' || row.expires_in !== 7200)
-  resetForm({
-    values: {
-      system: row.system,
-      envId: row.envId != null ? String(row.envId) : '',
-      username: row.username,
-      password: '',
-      // AuthSession.token_type 是宽 string;schema 是枚举 — 数据源即四选一
-      token_type: row.token_type as 'Bearer' | 'Basic' | 'Cookie' | 'Authorization',
-      expires_in: row.expires_in,
-    },
+  openForm({
+    system: row.system,
+    envId: row.envId != null ? String(row.envId) : '',
+    username: row.username,
+    password: '',
+    // AuthSession.token_type 是宽 string;表单是枚举 — 数据源即四选一
+    token_type: row.token_type as CredentialFormValues['token_type'],
+    expires_in: row.expires_in,
+    accountFields: accountFieldsFromRow(row),
   })
-  createOpen.value = true
 }
 
-const onSubmitForm = handleSubmit(async (values) => {
+async function onFormSubmit(values: CredentialFormValues): Promise<void> {
   if (submitting.value) return
-  // 创建态 password 必填(schema 静态化,条件规则在此单点补判)
-  if (!editingId.value && !values.password) {
-    setFieldError('password', '请输入 password')
-    return
-  }
-  if (!values.envId) {
-    setFieldError('envId', '请选择环境')
-    return
-  }
   submitting.value = true
   try {
     if (editingId.value) {
@@ -1002,7 +824,7 @@ const onSubmitForm = handleSubmit(async (values) => {
       const patch: Record<string, unknown> = {
         token_type: values.token_type,
         expires_in: values.expires_in,
-        accountFields: accountFieldsToObject(),
+        accountFields: values.accountFields,
       }
       if (values.password) patch.password = values.password
       await store.patchAuth(editingId.value, patch)
@@ -1011,7 +833,7 @@ const onSubmitForm = handleSubmit(async (values) => {
       await store.createAuth({
         system: values.system,
         envId: Number(values.envId),
-        accountFields: accountFieldsToObject(),
+        accountFields: values.accountFields,
         username: values.username,
         password: values.password,
         token_type: values.token_type,
@@ -1028,7 +850,7 @@ const onSubmitForm = handleSubmit(async (values) => {
   } finally {
     submitting.value = false
   }
-})
+}
 
 // ── test ───────────────────────────────────────────────────────
 // 状态机:开弹框即 testing(在途不假失败);返回/异常切终态。
@@ -1247,32 +1069,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* 高级区折叠开关(渐进披露):贴表单节奏的弱化文字钮 */
-.adv-toggle {
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 0.71875rem;
-  color: var(--sl-ink-3, var(--proof-muted));
-  cursor: pointer;
-}
-.adv-toggle:hover { color: var(--sl-ink, var(--sl-ink)); }
-
-/* 原生 select(表单环境字段):观感对齐 ui/Input */
-.native-select {
-  height: 2.25rem;
-  width: 100%;
-  padding: 0 0.625rem;
-  font-size: 0.875rem;
-  color: var(--sl-ink);
-  background: var(--c-surface);
-  border: 1px solid var(--sl-line);
-  border-radius: 0.5rem;
-  outline: none;
-}
-.native-select:focus { border-color: var(--sl-accent); }
-
 /* ── 按系统分组的账户表格(组级状态 = 分组头 3px 左缘色带)──────── */
 .tb-select { height: 2.125rem; width: 8.75rem; font-size: 0.78125rem; flex: none; }
 
@@ -1418,17 +1214,7 @@ onMounted(async () => {
 /* 取数 200 封顶提示(随底栏条数统计同列) */
 .auth-foot-warn { color: var(--sl-warn); }
 
-/* 弹窗:expires 人类可读提示 + 连通性验证 */
-.expires-hint {
-  position: absolute;
-  right: 0.5rem;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 0.65625rem;
-  color: var(--sl-ink-3);
-  white-space: nowrap;
-  pointer-events: none;
-}
+/* 弹窗页脚:连通性验证 */
 .modal-test { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .modal-test-btn {
   padding: 0;
@@ -1511,8 +1297,4 @@ onMounted(async () => {
 
 .link { color: var(--sl-accent); }
 .link:hover { text-decoration: underline; }
-
-.required-dot {
-  @apply ml-1 font-bold text-signal-failed;
-}
 </style>

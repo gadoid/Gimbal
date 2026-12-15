@@ -1,7 +1,13 @@
-<!-- ProjectConfigPanel.vue — 项目 Carry 与装配面(UPC M4 切片 11:
+<!-- ProjectConfigPanel.vue — 项目 Carry 与资源检查面(UPC M4 切片 11:
      旧「配置」页签的 Carry 部分收敛进 exec-configs 模块;旧页签的
      默认环境部分拆去 settings 模块 —— 本面板不再含默认环境节,其唯一
      写面 PATCH /projects/{id}/settings 由 SettingsModule 消费)。
+     多用户执行改造第一批(台账 §3.99;页面稿 P06):原「项目配置中心」的
+     左栏锚点导航撤下,分区按职责归入模块页签,由 section 决定渲染哪一组 ——
+     carry = 默认值(只读)+ carry 同步;check = 实例×凭证匹配 + 身份条目
+     装载 + 生效预览。项目凭证自成页签,由 ExecConfigsModule 直接挂
+     ProjectCredentialsPanel(实例区的「登记」经 go-credentials 切过去)。
+     分区 id(prj-cfg-*)保留作锚点。
      配置页逻辑(用户决策):一条配置 = 默认环境标签;标签圈定注册簿
      「服务实例」,凭证按 (system, env) 与实例匹配 —— 「服务实例 ×
      凭证匹配」分区(InstanceCredentialMatchPanel)。**手写配置空间
@@ -15,41 +21,12 @@
      全员可看(后端读 carry.read,授权体系 1c / B5)。 -->
 <template>
   <div class="panel" data-testid="prj-config-panel">
-    <!-- ══ 原型 _6 · 配置中心(左栏导航 + 右侧分区)════════════════ -->
-    <div class="cfg-shell">
-      <aside class="cfg-rail" data-testid="prj-cfg-nav">
-        <div class="cfg-rail-head">
-          <span class="cfg-rail-icon" aria-hidden="true">⚙</span>
-          <div>
-            <b>项目配置中心</b>
-            <span class="muted">{{ isPublic ? '全局默认(公共项目层)' : '项目层配置' }}</span>
-          </div>
-        </div>
-        <nav class="cfg-rail-nav">
-          <button
-            v-for="n in navSections" :key="n.id"
-            type="button" class="cfg-rail-item"
-            :class="{ on: activeSection === n.id }"
-            :data-testid="`prj-cfg-nav-${n.id}`"
-            @click="goSection(n.id)"
-          >
-            <span class="rail-dot" aria-hidden="true" />
-            <span class="rail-t">{{ n.title }}</span>
-            <span v-if="n.count != null" class="cfg-nav-count">{{ n.count }}</span>
-          </button>
-        </nav>
-        <p class="cfg-rail-note">
-          参数优先级准则:单步场景覆写 &gt; 场景级配置 &gt; 服务级画像 &gt;
-          <b>当前项目全局兜底</b>。
-        </p>
-      </aside>
-
-      <div class="cfg-body">
+    <div class="cfg-body">
 
       <!-- ① 服务实例 × 凭证匹配(调整:一条配置圈定实例,
            凭证按 (system, env) 匹配;数据 = 注册簿实例 + 部署地址 +
            项目/个人凭证池,全现成端点) -->
-      <section v-if="!isPublic" id="prj-cfg-instances" class="cfg-section" data-testid="prj-inst-section">
+      <section v-if="section === 'check' && !isPublic" id="prj-cfg-instances" class="cfg-section" data-testid="prj-inst-section">
         <h2>服务实例 × 凭证匹配</h2>
         <p class="hint">
           默认标签下的注册簿实例:API 地址 / 登录口 / 版本线来自服务注册;每行匹配
@@ -59,14 +36,14 @@
           :project-id="projectId"
           :env-id="defaultEnvironmentId"
           :can-manage="canManageCredential"
-          @register="goSection('prj-cfg-credentials')"
+          @register="emit('go-credentials')"
         />
       </section>
 
       <!-- ③ 默认值(只读):普通项目 = 项目层;公共项目 = 全局默认。
            手写编辑已退场 —— 项目层值来自 plate 同步(下方「carry 同步」),
            公共层由变更适配中心维护;此处只呈现当前生效值。 -->
-      <section id="prj-cfg-carry" class="cfg-section">
+      <section v-if="section === 'carry'" id="prj-cfg-carry" class="cfg-section">
         <h2>{{ isPublic ? '全局默认(公共项目层)' : '项目层 carry 默认值' }}</h2>
         <p class="hint">
           兜底层当前生效值(只读):{{ isPublic
@@ -103,7 +80,7 @@
 
       <!-- ④ 身份条目装载 = 成员凭证清单(普通项目,只读不落库;口径自
            槽位切条目,C2b:条目 ref 能在成员池解析到账户 = 已装载) -->
-      <section v-if="!isPublic" id="prj-cfg-slots" class="cfg-section">
+      <section v-if="section === 'check' && !isPublic" id="prj-cfg-slots" class="cfg-section">
         <h2>身份条目装载(成员凭证清单)</h2>
         <p class="hint">
           项目场景引用的身份条目 × 成员装载情况 —— 条目按 ref 取执行者本人池的账户,装载到位执行才不缺凭据。
@@ -137,14 +114,11 @@
         </p>
       </section>
 
-      <!-- ④·5 项目凭证(S8):项目管理员维护,成员只读不见明文 -->
-      <section v-if="!isPublic" id="prj-cfg-credentials" class="cfg-section">
-        <h2>项目凭证</h2>
-        <ProjectCredentialsPanel :project="{ id: projectId }" :can-manage="canManageCredential" />
-      </section>
+      <!-- ④·5 项目凭证(S8):2026-12-15 起自成模块页签(ExecConfigsModule 挂
+           ProjectCredentialsPanel,页头写明是哪个池),不再在本面板里 -->
 
       <!-- ⑤ 生效预览(普通项目):选场景 → 逐值带来源 -->
-      <section v-if="!isPublic" id="prj-cfg-preview" class="cfg-section">
+      <section v-if="section === 'check' && !isPublic" id="prj-cfg-preview" class="cfg-section">
         <h2>生效预览</h2>
         <p class="hint">选一个项目场景,预览本次执行将生效的 环境 / 地址 / 身份条目装载 / carry(逐值带来源)。</p>
         <div class="row">
@@ -171,7 +145,7 @@
            漂移读 carry.read(B5 / 动线稿议题 7:结构 diff,没有值,成员都可
            只读观测);勾选生成批是写,门 = carry.batch.manage(私有空间属主 /
            项目管理员)—— 没有这一位的不渲染勾选与「生成批」 -->
-      <section v-if="!isPublic" id="prj-cfg-drift" class="cfg-section">
+      <section v-if="section === 'carry' && !isPublic" id="prj-cfg-drift" class="cfg-section">
         <h2>carry 同步(项目层 ← plate)</h2>
         <p v-if="canOpenBatch" class="hint">
           本项目层绑定值 vs plate 字段面的三类 diff;勾选生成的值表批只作用于项目层(公共层/个人层互不影响)—— 手写编辑退场后,这里是项目层值的维护入口。
@@ -191,8 +165,7 @@
            (默认环境标签)」冲突;存量变体数据与后端端点保留,执行链
            仍按 场景显式 > 显式个人 > 项目默认配置 > 项目层 消费。 -->
 
-      </div><!-- /.cfg-body -->
-    </div><!-- /.cfg-shell -->
+    </div><!-- /.cfg-body -->
 
     <EffectivePreviewDialog
       :open="previewOpen"
@@ -220,17 +193,24 @@ import { listProjectScenarios } from '@/api/scenario-composer'
 import { showError } from '@/utils/errorFallback'
 import CarryDriftPanel from '@/components/carry/CarryDriftPanel.vue'
 import InstanceCredentialMatchPanel from '@/components/project/InstanceCredentialMatchPanel.vue'
-import ProjectCredentialsPanel from '@/components/project/ProjectCredentialsPanel.vue'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 
 const props = defineProps<{
   projectId: number
   kind: string
+  /** 本页签渲染哪一组分区:carry = 默认值(只读)+ carry 同步;
+   *  check = 实例×凭证匹配 + 身份条目装载 + 生效预览 */
+  section: 'carry' | 'check'
   /** 项目凭证的登记与维护(表 C credential.manage) */
   canManageCredential: boolean
   /** carry 同步的生成批(表 C carry.batch.manage) */
   canOpenBatch: boolean
   defaultEnvironmentId: number | null
+}>()
+
+const emit = defineEmits<{
+  /** 实例×凭证匹配区的「登记」:切到模块的「项目凭证」页签 */
+  'go-credentials': []
 }>()
 
 const isPublic = computed(() => props.kind === 'public')
@@ -242,33 +222,6 @@ const defaultsTarget = computed<ScopeTarget>(() =>
   (isPublic.value ? { scope: 'global' } : projectTarget.value))
 const defaultsTid = computed(() =>
   (isPublic.value ? 'prj-cfg-global' : 'prj-cfg-project'))
-
-// ── 原型 _6:配置中心左栏导航(锚点;计数用已有数据如实填充)────
-// slots 在下方声明;computed 惰性求值,渲染时已初始化。
-const activeSection = ref(isPublic.value ? 'prj-cfg-carry' : 'prj-cfg-instances')
-const navSections = computed(() => {
-  const out: Array<{ id: string; title: string; hint: string; count: number | null }> = []
-  if (!isPublic.value) {
-    out.push({ id: 'prj-cfg-instances', title: '实例 × 凭证', hint: '标签下实例与凭证匹配',
-      count: null })
-  }
-  out.push({ id: 'prj-cfg-carry', title: isPublic.value ? '全局默认(只读)' : '项目层默认值(只读)',
-    hint: '兜底参数当前生效值', count: null })
-  if (!isPublic.value) {
-    out.push({ id: 'prj-cfg-slots', title: '身份条目装载', hint: '条目 × 成员装载矩阵',
-      count: slots.value.length || null })
-    out.push({ id: 'prj-cfg-credentials', title: '项目凭证', hint: '项目池账户,成员只读',
-      count: null })
-    out.push({ id: 'prj-cfg-preview', title: '生效预览', hint: '逐值带来源', count: null })
-    out.push({ id: 'prj-cfg-drift', title: 'carry 同步', hint: '项目层 vs plate 字段面', count: null })
-  }
-  return out
-})
-
-function goSection(id: string): void {
-  activeSection.value = id
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
 
 // ── 环境名表(生效预览弹框消费;默认环境选择面在 settings 模块)──
 const envs = ref<EnvironmentRow[]>([])
@@ -341,14 +294,14 @@ async function loadScenOptions(pid: number): Promise<void> {
 async function loadAll(): Promise<void> {
   // 跨项目重载时清上一项目的预览选区(场景 id 属于旧项目)
   previewScenario.value = ''
-  const jobs: Promise<void>[] = [
-    listEnvironments().then((rows) => { envs.value = rows }),
-    loadDefaults(),
-  ]
-  if (!isPublic.value) {
+  // 只拉本页签用得到的数据(两组分区各归一个页签)
+  const jobs: Promise<void>[] = []
+  if (props.section === 'carry') jobs.push(loadDefaults())
+  if (props.section === 'check' && !isPublic.value) {
     slotsError.value = false
     scenError.value = false
     jobs.push(
+      listEnvironments().then((rows) => { envs.value = rows }),
       getSlotStatus(props.projectId)
         .then((r) => { slots.value = r.slots })
         .catch(() => { slots.value = []; slotsError.value = true }),
@@ -376,88 +329,8 @@ watch(() => props.projectId, () => void loadAll())
 <style scoped>
 .panel { display: flex; flex-direction: column; gap: 1rem; }
 
-/* ── 原型 _6 · 配置中心(左栏 3 / 右侧 9)───────────────────── */
-.cfg-shell {
-  display: grid;
-  grid-template-columns: 15.625rem minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-.cfg-rail {
-  position: sticky;
-  top: 4.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  padding: 0.875rem;
-  background: var(--c-surface);
-  border: 1px solid var(--sl-line);
-  border-radius: 0.625rem;
-}
+/* ── 分区纵列(页签由 ExecConfigsModule 持有;左栏锚点导航已撤)── */
 .cfg-body { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
-.cfg-rail-head { display: flex; align-items: center; gap: 0.625rem; }
-.cfg-rail-icon {
-  flex: none;
-  width: 2.25rem; height: 2.25rem;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 1rem;
-  color: var(--sl-accent);
-  background: var(--sl-accent-soft);
-  border-radius: 0.5rem;
-}
-.cfg-rail-head b { display: block; font-size: 0.9375rem; color: var(--sl-ink); }
-.cfg-rail-head .muted { display: block; font-size: 0.71875rem; }
-.cfg-rail-nav { display: flex; flex-direction: column; gap: 0.125rem; }
-.cfg-rail-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4375rem 0.5rem;
-  text-align: left;
-  font: inherit;
-  font-size: 0.78125rem;
-  cursor: pointer;
-  background: none;
-  border: none;
-  border-radius: 0.375rem;
-  color: var(--sl-ink-2);
-}
-.cfg-rail-item:hover { background: var(--soft-neutral-bg); color: var(--sl-ink); }
-.cfg-rail-item.on { background: var(--sl-accent-soft); color: var(--sl-accent); font-weight: 600; }
-.rail-dot {
-  flex: none;
-  width: 0.375rem; height: 0.375rem;
-  border-radius: 50%;
-  background: var(--sl-line);
-}
-.cfg-rail-item.on .rail-dot { background: var(--sl-accent); }
-.rail-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cfg-rail-note {
-  margin: 0.25rem 0 0;
-  padding: 0.5rem 0.625rem;
-  font-size: 0.6875rem;
-  line-height: 1.5;
-  color: var(--sl-ink-3);
-  background: var(--soft-neutral-bg);
-  border-radius: 0.375rem;
-}
-.cfg-rail-note b { color: var(--sl-ink); }
-.cfg-nav-count {
-  flex: none;
-  min-width: 1.125rem;
-  padding: 0 0.25rem;
-  font-size: 0.65625rem;
-  text-align: center;
-  color: var(--sl-accent);
-  background: var(--sl-accent-soft);
-  border-radius: 62.4375rem;
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 56.25rem) {
-  .cfg-shell { grid-template-columns: 1fr; }
-  .cfg-rail { position: static; }
-}
 /* 锚点跳转落点不被页头遮住 */
 .cfg-section { scroll-margin-top: 4.5rem; }
 

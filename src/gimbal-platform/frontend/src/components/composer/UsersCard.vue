@@ -2,10 +2,15 @@
   UsersCard.vue — ③ 配置页第 7 张卡:实例 → 调用身份 → 凭证映射(紧凑行)。
 
   服务范围每加入一个实例,这里就有一行:
-    [实例(服务+环境 tag)+「+」] [调用身份下拉] [凭证下拉] [×]
-  「+」新建身份;身份下拉可切已有身份;凭证下拉列出该实例 system 下
-  用户可见的凭证(本人池 + 项目池),选中即建立 username 引用映射。
-  Admin 即时 PATCH 全局身份;非 Admin 只能新建 username-ref 草稿。
+    [实例(服务+环境 tag)+「+」] [调用身份下拉] [凭证] [×]
+  「+」新建身份;身份下拉可切已有身份;凭证列出该实例 system 下用户
+  可见的凭证(本人池 + 项目池)。
+  凭证列按角色分道(多用户执行改造第一批,台账 §3.99;页面稿 P08):
+  Admin = 只读,显示该身份当前解析到的账户 —— 改绑是改全局身份条目
+  (所有引用它的场景即时生效),2026-12-15 起不在这里直接改,入口收到
+  服务注册的身份条目注册表(「去改绑 ↗」);非 Admin = 选凭证转入
+  「新建调用身份」草稿(保存场景时才登记 username-ref 条目),不动
+  已有身份。「+ 新建凭证」只写本人池,建好后不再自动绑定。
   「×」把该实例移出服务范围(注册表事实不变)。
 -->
 <template>
@@ -15,8 +20,13 @@
       <div>
         <h3>凭证与调用身份</h3>
         <p class="c-head-desc">
-          一行 = 一个实例;选择调用身份与可见凭证完成 username 映射
+          一行 = 一个实例;选择调用身份后,凭证列显示它当前解析到的账户
           (场景只存条目名引用,凭证本体在池加密保存)
+        </p>
+        <p v-if="canManage" class="c-head-desc uc-rebind-note" data-testid="uc-rebind-note">
+          调用身份是全局共享的:换账户请到身份维护页改绑,会影响所有引用它的场景 —— 这里不直接改。
+          <Button variant="link" size="sm" class="uc-op" data-testid="uc-registry-refresh"
+                  @click="refreshRegistry">改好了,刷新 ⟳</Button>
         </p>
       </div>
     </div>
@@ -82,7 +92,33 @@
               </select>
             </td>
             <td>
+              <!-- Admin:只读。凭证列显示该身份当前解析到的账户;改绑 = 改全局
+                   身份条目(所有引用它的场景即时生效),不在这里直接改 —— 入口
+                   收到服务注册的身份条目注册表(显式编辑;新标签页打开,草稿不丢) -->
+              <template v-if="canManage">
+                <span
+                  class="uc-cred-text"
+                  :data-testid="`uc-cred-text-${instKey(inst)}-${idx}`"
+                >{{ credentialText(inst, row) }}</span>
+                <a
+                  v-if="maintainable(inst, row)"
+                  class="uc-op uc-link"
+                  :href="maintainHref(inst)"
+                  target="_blank" rel="noopener"
+                  :data-testid="`uc-cred-maintain-${instKey(inst)}-${idx}`"
+                  title="到服务注册的身份条目注册表改账户引用(全局生效)"
+                >去改绑 ↗</a>
+                <Button
+                  variant="link" size="sm" class="uc-op"
+                  :disabled="!maintainable(inst, row)"
+                  :data-testid="`uc-cred-new-${instKey(inst)}-${idx}`"
+                  @click="openNewCredential(inst, row)"
+                >+ 新建凭证</Button>
+              </template>
+              <!-- 非 Admin:选凭证 = 转入「新建调用身份」草稿(保存场景时才
+                   登记 username-ref 条目),不动已有身份 -->
               <select
+                v-else
                 class="uc-select"
                 :value="credentialValue(inst, row)"
                 :disabled="!identityForRow(inst, row) || identityForRow(inst, row)?.pending"
@@ -127,8 +163,9 @@
           </DialogTitle>
         </DialogHeader>
         <p class="import-hint">
-          凭证写入本人池(Fernet 加密);建好后会尝试绑定到当前选中的调用身份
-          (非 Admin 则新建一条 username-ref 草稿)。
+          {{ canManage
+            ? '凭证写入本人池(Fernet 加密)。调用身份是全局共享的,建好后不在这里自动绑定 —— 要让当前身份用这个账户,请到身份维护页改绑。'
+            : '凭证写入本人池(Fernet 加密);建好后转入「新建调用身份」草稿(保存场景时登记 username-ref 条目)。' }}
         </p>
         <div class="uc-form">
           <div class="uc-form-row">
@@ -225,7 +262,7 @@ import { list as listAuths, create as createAuth } from '@/api/auth_sessions'
 import type { AuthSession } from '@/api/auth_sessions'
 import { listEnvironments } from '@/api/environments'
 import type { EnvironmentRow } from '@/api/environments'
-import { createAlias, patchAlias } from '@/api/service-aliases'
+import { createAlias } from '@/api/service-aliases'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
 import type { AuthDraftView } from '@/types/scenario-composer'
 import type { UserAuthView } from '@/types/plate'
@@ -252,7 +289,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [Record<string, UserAuthView>]
   'update:authDrafts': [AuthDraftView[]]
-  /** Admin 即时登记/改绑后,父级重拉 overview */
+  /** Admin 即时登记身份后、或点卡头「改好了,刷新」后,父级重拉 overview */
   'registry-changed': []
   /** 「×」:把实例移出服务范围 */
   'remove-instance': [ScopedServiceInstanceView]
@@ -537,8 +574,15 @@ function rowHint(
 ): string {
   const id = identityForRow(inst, row)
   if (!id) return '先选择或新建调用身份'
-  if (id.pending) return `待保存:${id.refUsername}`
+  if (id.pending) return canManage.value ? '' : `待保存:${id.refUsername}`
   const acc = mappedAccount(inst, id)
+  if (canManage.value) {
+    // 管理员的凭证列是只读文本(credentialText 已含账户、池与缺项说明),
+    // 只补一句环境不一致的提示
+    return acc && acc.envId !== id.envId
+      ? `凭证环境 ${envName(acc.envId)},执行登录口按账户环境`
+      : ''
+  }
   if (id.refMode === 'default') {
     return acc
       ? `默认账户:${acc.username}`
@@ -558,6 +602,47 @@ function rowHint(
   return ''
 }
 
+/** 管理员凭证列的只读文本:该身份当前解析到的账户(与下拉同一口径) */
+function credentialText(
+  inst: ScopedServiceInstanceView, row: MapRow,
+): string {
+  const id = identityForRow(inst, row)
+  if (!id) return '—'
+  if (id.pending) return `待保存 · ${id.refUsername}`
+  const acc = mappedAccount(inst, id)
+  if (id.refMode === 'default') {
+    return acc ? `默认 · ${acc.username}` : '默认账户(执行者池)'
+  }
+  if (!acc) {
+    // A1:歧义 ≠ 缺账户 —— 多候选无同标签唯一命中时执行将 409
+    const ambig = poolAll.value.filter(
+      (a) => a.system === inst.system && a.username === id.refUsername,
+    ).length > 1
+    return ambig
+      ? `username ${id.refUsername || '?'}(多候选歧义,执行将 409)`
+      : `username ${id.refUsername || '?'}(不在我的池)`
+  }
+  return `${acc.username} · ${envName(acc.envId)}`
+    + (acc.source === 'project' ? ' · 项目池' : '')
+}
+
+/** 已登记的身份才有维护入口(待保存草稿在注册表里还不存在) */
+function maintainable(inst: ScopedServiceInstanceView, row: MapRow): boolean {
+  const id = identityForRow(inst, row)
+  return !!id && !id.pending
+}
+
+/** 显式维护入口:该服务在服务注册里的身份条目注册表(账户引用在那里编辑) */
+function maintainHref(inst: ScopedServiceInstanceView): string {
+  return `/service-admin/${encodeURIComponent(inst.service)}?tab=faces`
+}
+
+/** 到别处改绑后回来:重拉身份注册表(父级)与凭证池(本卡) */
+function refreshRegistry(): void {
+  emit('registry-changed')
+  void refreshPool()
+}
+
 function onCredentialChange(
   inst: ScopedServiceInstanceView, row: MapRow, e: Event,
 ): void {
@@ -572,13 +657,16 @@ function onCredentialChange(
   const acc = poolAll.value.find((a) => String(a.id) === value)
   const id = identityForRow(inst, row)
   if (!acc || !id) return
-  void bind(inst, row, id, acc)
+  bind(inst, row, id, acc)
 }
 
-async function bind(
+/** 选凭证的落点(只有非 Admin 的凭证下拉会走到):转入新建身份草稿。
+ *  此前 Admin 走 PATCH 全局身份条目(即时生效,所有引用它的场景同改)——
+ *  「选一下就改全局」已取消,改绑入口收到服务注册(行内「去改绑 ↗」)。 */
+function bind(
   inst: ScopedServiceInstanceView, row: MapRow,
   id: IdentityRow, acc: AuthSession,
-): Promise<void> {
+): void {
   if (id.pending) {
     toast.info('该调用身份待保存 —— 已绑定草稿账户')
     return
@@ -587,32 +675,13 @@ async function bind(
     toast.info('已绑定')
     return
   }
-  if (!canManage.value) {
-    openNewIdentity({
-      inst,
-      row,
-      envId: id.envId,
-      prefillUsername: acc.username,
-      prefillName: suggestIdentityName(inst, acc.username, envName(acc.envId)),
-    })
-    return
-  }
-  try {
-    await patchAlias(id.aliasName, {
-      refMode: 'username', refUsername: acc.username,
-    })
-    // A2:改绑 = PATCH 全局身份条目(admin 即时生效),toast 需全局
-    // 口径;项目池账户附带池口径提示(单池互斥解析)。
-    toast.success(`已将 ${id.aliasName} 全局绑定到 ${acc.username}`
-      + '(该身份条目为全局注册,所有引用它的场景即时生效)')
-    if (acc.source === 'project') {
-      toast.info('该账户在项目池:username 引用仅在项目凭证源执行时'
-        + '可解析,个人池执行将 account_missing')
-    }
-    emit('registry-changed')
-  } catch (e) {
-    toast.error(errMsg(e))
-  }
+  openNewIdentity({
+    inst,
+    row,
+    envId: id.envId,
+    prefillUsername: acc.username,
+    prefillName: suggestIdentityName(inst, acc.username, envName(acc.envId)),
+  })
 }
 
 // ── 新建身份 ───────────────────────────────────────────────────
@@ -831,11 +900,14 @@ async function submitCredential(): Promise<void> {
     await refreshPool()
     const row = mapRows.value.find((r) => r.id === activeRowId.value)
     const id = row ? identityForRow(inst, row) : null
-    if (!row || !id) {
+    if (canManage.value) {
+      // 不自动绑定:改绑是改全局身份条目,入口在服务注册(行内「去改绑 ↗」)
+      toast.info(`已新建凭证 ${created.username}(本人池)—— 调用身份是全局共享的,`
+        + '要让它用这个账户,请点行内「去改绑 ↗」到身份维护页改')
+      activeRowId.value = null
+    } else if (!row || !id) {
       toast.info('凭证已创建 —— 再选择/新建调用身份完成映射')
       activeRowId.value = null
-    } else if (canManage.value) {
-      await bind(inst, row, id, created)
     } else {
       openNewIdentity({
         inst,
@@ -998,4 +1070,13 @@ function errMsg(e: unknown): string {
 
 .uc-del { color: var(--sl-bad); }
 .uc-op { height: 1.5rem; padding: 0 0.375rem; font-size: 0.6875rem; }
+.uc-rebind-note { margin-top: 0.125rem; }
+.uc-cred-text { font-size: 0.75rem; }
+.uc-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  color: var(--c-accent, var(--accent));
+}
+.uc-link:hover { text-decoration: underline; }
 </style>

@@ -14,10 +14,35 @@
         /exec-configs,本片交付列表面 + 骨架,承接登记见台账 §3.45。
      ② 项目 Carry 与装配面(区块门 = project_carry):旧「配置」页签的
         Carry 部分 —— ProjectConfigPanel 收编(旧页签的默认环境部分
-        拆去 settings 模块,面板内已移除该节)。 -->
+        拆去 settings 模块,面板内已移除该节)。
+
+     多用户执行改造第一批(2026-12-15,台账 §3.99;页面稿 P02 / P06):模块改为
+     页签(模块内页签 ?tab=,与成员与令牌模块同款)——
+       执行配置  ?tab=exec         项目 ExecConfig 列表(原区块 ①)
+       项目凭证  ?tab=credentials  直达页签;页头写明维护的是哪个池
+       Carry     ?tab=carry        默认值(只读)+ carry 同步
+       资源检查  ?tab=check        实例×凭证匹配 + 身份条目装载 + 生效预览
+     原「项目配置中心」长面板的左栏锚点导航随之撤下:六个分区按职责归入
+     Carry / 资源检查 两个页签(ProjectConfigPanel 按 section 渲染),项目
+     凭证自成页签。旧页内锚点 #prj-cfg-instances / -slots / -preview /
+     -carry / -drift / -credentials 仍可深链(按 hash 落到对应页签)。
+     项目凭证页签按容器能力 project_credential_pool 判定(能力矩阵:仅普通
+     项目为真)—— 此前面板只按「非公共」判断,私有空间也会渲染出一节,而后端
+     并不给它这个池。 -->
 <template>
-  <!-- ① 项目 ExecConfig -->
-  <section v-if="execConfigCap" class="xc-section" data-testid="prj-xc-section">
+  <!-- 页签条(模块内页签 ?tab=,与成员与令牌模块同款) -->
+  <nav class="tabs" data-testid="prj-xc-tabs">
+    <button
+      v-for="t in visibleTabs" :key="t.key"
+      type="button" class="tab"
+      :class="{ on: tab === t.key }"
+      :data-testid="`prj-xc-tab-${t.key}`"
+      @click="switchTab(t.key)"
+    >{{ t.label }}</button>
+  </nav>
+
+  <!-- ① 执行配置 -->
+  <section v-if="tab === 'exec' && execConfigCap" class="xc-section" data-testid="prj-xc-section">
     <header class="xc-head">
       <h2>项目执行配置</h2>
       <p class="hint">
@@ -87,20 +112,42 @@
     </template>
   </section>
 
-  <!-- ② 项目 Carry 与装配面(旧「配置」页签的 Carry 部分) -->
+  <!-- ② 项目凭证(直达页签 ?tab=credentials):页头写明维护的是哪个池 ——
+       与个人中心「我的凭证」是两个池,写入面各走各的端点 -->
+  <section
+    v-else-if="tab === 'credentials'"
+    id="prj-cfg-credentials" class="xc-section" data-testid="prj-cfg-credentials"
+  >
+    <header class="xc-head">
+      <h2 data-testid="prj-cred-pool-title">{{ context.name }} 项目凭证</h2>
+      <p class="hint" data-testid="prj-cred-pool-hint">
+        项目共享的登录账户池:项目管理员维护,成员只读(不见用户名与口令)。
+        与「我的凭证」(个人中心)是两个池 —— 这里的登记不进任何人的个人池,个人凭证也不会出现在这里。
+      </p>
+    </header>
+    <ProjectCredentialsPanel :project="{ id: projectId }" :can-manage="canManageCredential" />
+  </section>
+
+  <!-- ③ Carry / ④ 资源检查(旧「配置」页签的 Carry 部分与装配面;分区由
+       ProjectConfigPanel 按 section 渲染)。:key="tab":两个页签互切时重新挂载 ——
+       面板只在挂载时按 section 取数,原地改属性不会重取 -->
   <ProjectConfigPanel
-    v-if="carryCap"
+    v-else-if="carryCap"
+    :key="tab"
+    :section="tab === 'check' ? 'check' : 'carry'"
     :project-id="projectId"
     :kind="context.kind"
     :can-manage-credential="canManageCredential"
     :can-open-batch="canOpenBatch"
     :default-environment-id="defaultEnvironmentId"
-    data-testid="prj-carry-section"
+    :data-testid="tab === 'carry' ? 'prj-carry-section' : 'prj-check-section'"
+    @go-credentials="switchTab('credentials')"
   />
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   createProjectExecConfig, deleteProjectExecConfig, listProjectExecConfigs,
   setDefaultProjectExecConfig, type ExecConfigRow,
@@ -112,14 +159,49 @@ import { execConfigRowActions } from '@/utils/rowCaps'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import ProjectConfigPanel from '@/components/project/ProjectConfigPanel.vue'
+import ProjectCredentialsPanel from '@/components/project/ProjectCredentialsPanel.vue'
 import type { ProjectContext } from '@/api/projects'
 
 const props = defineProps<{ context: ProjectContext }>()
 
+const route = useRoute()
+const router = useRouter()
 const projectId = computed(() => props.context.id)
 const caps = computed(() => props.context.capabilities)
 const execConfigCap = computed(() => caps.value['project_exec_config'] === true)
 const carryCap = computed(() => caps.value['project_carry'] === true)
+const isPublic = computed(() => props.context.kind === 'public')
+/** 项目凭证池(能力矩阵 project_credential_pool:仅普通项目开启) */
+const credentialPoolCap = computed(() => caps.value['project_credential_pool'] === true)
+
+// ── 页签(模块内页签 ?tab=;registry 顺序 = 缺省落首个可见页签)────────
+type TabKey = 'exec' | 'credentials' | 'carry' | 'check'
+const TAB_KEYS: readonly TabKey[] = ['exec', 'credentials', 'carry', 'check']
+/** 旧页内锚点 → 页签(左栏锚点导航撤下后,书签 / 深链仍落到所在页签 ——
+ *  只落页签,不滚到分区:分区在页签内自上而下排列,六个 id 全在这张表里) */
+const HASH_TO_TAB: Record<string, TabKey> = {
+  'prj-cfg-instances': 'check', 'prj-cfg-slots': 'check', 'prj-cfg-preview': 'check',
+  'prj-cfg-carry': 'carry', 'prj-cfg-drift': 'carry', 'prj-cfg-drift-readonly': 'carry',
+  'prj-cfg-credentials': 'credentials',
+}
+const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() => [
+  ...(execConfigCap.value ? [{ key: 'exec' as const, label: '执行配置' }] : []),
+  ...(credentialPoolCap.value ? [{ key: 'credentials' as const, label: '项目凭证' }] : []),
+  ...(carryCap.value ? [{ key: 'carry' as const, label: 'Carry' }] : []),
+  ...(carryCap.value && !isPublic.value ? [{ key: 'check' as const, label: '资源检查' }] : []),
+])
+/** 当前页签:?tab= 合法且可见 → 用它;否则按旧锚点 hash 落;否则首个可见 */
+const tab = computed<TabKey>(() => {
+  const q = String(route.query.tab ?? '')
+  if ((TAB_KEYS as readonly string[]).includes(q)
+      && visibleTabs.value.some((x) => x.key === q)) return q as TabKey
+  const h = HASH_TO_TAB[String(route.hash ?? '').replace(/^#/, '')]
+  if (h && visibleTabs.value.some((x) => x.key === h)) return h
+  return visibleTabs.value[0].key
+})
+function switchTab(key: TabKey): void {
+  void router.replace({ query: { ...route.query, tab: key }, hash: '' })
+}
 /** 写面各读表 C 的那一个键(与后端写门同键;归档起由投影冻结):
  *  项目执行配置 = exec_config.manage(私有 owner / normal admin);
  *  项目凭证的登记 = credential.manage(normal admin);
@@ -220,10 +302,32 @@ async function removeXc(r: ExecConfigRow): Promise<void> {
   }
 }
 
-onMounted(() => { if (execConfigCap.value) void loadXc() })
+// 执行配置列表只在落到该页签时拉(落到别的页签不必取;刷新走各写面自己重拉)
+let xcLoaded = false
+watch(tab, (t) => {
+  if (t === 'exec' && !xcLoaded) {
+    xcLoaded = true
+    void loadXc()
+  }
+}, { immediate: true })
 </script>
 
 <style scoped>
+/* 下划线活跃页签(与成员与令牌模块同款令牌色) */
+.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--sl-line); }
+.tab {
+  border: none;
+  background: none;
+  padding: 0.45rem 0.9rem;
+  cursor: pointer;
+  font-size: 0.875rem;
+  color: var(--sl-ink-2);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.tab:hover { color: var(--sl-ink); }
+.tab.on { color: var(--sl-accent); border-bottom-color: var(--sl-accent); font-weight: 600; }
+
 .xc-section {
   display: flex;
   flex-direction: column;

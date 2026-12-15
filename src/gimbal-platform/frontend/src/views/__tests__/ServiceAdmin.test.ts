@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import ServiceAdmin from '@/views/ServiceAdmin.vue'
 import * as envApi from '@/api/environments'
 import * as depApi from '@/api/deployments'
@@ -127,6 +128,24 @@ beforeEach(() => {
 
 async function mountPage() {
   const w = mount(ServiceAdmin, { global: { plugins: [createPinia()] }, attachTo: document.body })
+  await flushPromises()
+  return w
+}
+
+/** 带路由挂载:要断言 router-link 渲染出的 href 时用(其余用例不带路由) */
+async function mountPageWithRouter() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/service-admin', component: ServiceAdmin },
+      { path: '/service-admin/:alias', component: { template: '<div/>' } },
+    ],
+  })
+  await router.push('/service-admin')
+  await router.isReady()
+  const w = mount(ServiceAdmin, {
+    global: { plugins: [createPinia(), router] }, attachTo: document.body,
+  })
   await flushPromises()
   return w
 }
@@ -351,6 +370,43 @@ describe('ServiceAdmin — 配置管理抽屉', () => {
     expect(face.text()).toContain('merchant-b')
     expect(face.text()).toContain('已托管(不回显)')
     expect(w.get('[data-testid="cfg-faces-count"]').text()).toContain('1')
+    w.unmount()
+  })
+
+  it('抽屉分区按「部署 → 系统认证与版本 → 调用身份 → Carry 与引用」排列(页面稿 P03)', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const titles = w.findAll('[data-testid="cfg-drawer"] .svc-panel-title').map((el) => el.text())
+    expect(titles[0]).toContain('部署')
+    expect(titles[1]).toContain('系统认证与版本')
+    expect(titles[2]).toContain('调用身份')
+    w.unmount()
+  })
+
+  it('系统认证与版本:写明同系统同环境共享,并列出保存后受影响的服务', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const scope = w.get('[data-testid="cfg-auth-scope"]').text()
+    expect(scope).toContain('同系统同环境')
+    expect(scope).toContain('fin-service')
+    expect(scope).toContain('fin-report-service')
+    w.unmount()
+  })
+
+  it('调用身份:写明账户引用是全局的(保存后所有引用它的场景同时生效)—— 编排页撤下拉后的显式维护处', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const scope = w.get('[data-testid="cfg-faces-scope"]').text()
+    expect(scope).toContain('全局')
+    expect(scope).toContain('所有引用')
+    w.unmount()
+  })
+
+  it('Carry 与引用:给出到服务子页「字段默认值」的维护入口', async () => {
+    const w = await mountPageWithRouter()
+    await openDrawer(w, 'fin-service', 1)
+    expect(w.get('[data-testid="cfg-carry-fields-link"]').attributes('href'))
+      .toBe('/service-admin/fin-service?tab=fields')
     w.unmount()
   })
 

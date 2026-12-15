@@ -1,10 +1,13 @@
 /**
  * UsersCard.vue — 实例 → 调用身份 → 凭证映射(紧凑行;2026-11-21 交互轮)。
  *
- * 一行 = 一个实例:[实例名+「+」] [身份下拉] [凭证下拉] [×]。
- * 覆盖:身份/凭证下拉按实例 system 过滤、Admin 选中凭证即 PATCH、
- * 非 Admin 选中凭证 → 新建身份草稿、Admin 新建身份、新建凭证、
- * 待保存草稿、× 移出范围、遗留明文清除。
+ * 一行 = 一个实例:[实例名+「+」] [身份下拉] [凭证] [×]。
+ * 凭证列按角色分道(多用户执行改造第一批,台账 §3.99;页面稿 P08):
+ * Admin = 只读文本 + 「去改绑 ↗」显式维护入口,发不出 PATCH;
+ * 非 Admin = 凭证下拉,选中转入新建身份草稿。
+ * 覆盖:身份/凭证下拉按实例 system 过滤、Admin 凭证列只读与维护入口、
+ * 非 Admin 选中凭证 → 新建身份草稿、Admin 新建身份、新建凭证(Admin 建后
+ * 不自动绑定)、待保存草稿、× 移出范围、遗留明文清除。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
@@ -18,6 +21,7 @@ import { listEnvironments } from '@/api/environments'
 import { createAlias, patchAlias } from '@/api/service-aliases'
 import { confirmAction } from '@/utils/confirmAction'
 import { useAuthStore } from '@/stores/auth'
+import { toast } from '@/utils/toast'
 import type { AuthDraftView } from '@/types/scenario-composer'
 
 vi.mock('@/api/auth_sessions', () => ({
@@ -133,8 +137,8 @@ beforeEach(() => {
 })
 
 describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
-  it('一行 = 一个实例;身份/凭证下拉按实例 system 过滤', async () => {
-    const { w } = mountCard()
+  it('一行 = 一个实例;身份下拉与(非 Admin 的)凭证下拉按实例 system 过滤', async () => {
+    const { w } = mountCard({ caps: [] })
     await flush()
     expect(w.find(`[data-testid="uc-row-${FIN_ROW}-0"]`).exists()).toBe(true)
     expect(w.find(`[data-testid="uc-row-${LOGI_ROW}-0"]`).exists()).toBe(true)
@@ -152,8 +156,8 @@ describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
     w.unmount()
   })
 
-  it('切换身份 → 凭证下拉跟随该身份的映射;default 身份取系统默认账户', async () => {
-    const { w } = mountCard()
+  it('切换身份 → 凭证下拉跟随该身份的映射;default 身份取系统默认账户(非 Admin)', async () => {
+    const { w } = mountCard({ caps: [] })
     await flush()
     await w.find(`[data-testid="uc-id-select-${FIN_ROW}-0"]`).setValue('fin-default')
     await flush()
@@ -164,16 +168,46 @@ describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
     w.unmount()
   })
 
-  it('Admin 选中凭证 → PATCH 身份 ref + registry-changed', async () => {
+  it('Admin:凭证列不出下拉 —— 只读显示该身份解析到的账户,给显式维护入口,发不出 PATCH', async () => {
     const { w } = mountCard({ caps: ['ops.write'] })
     await flush()
-    await w.find(`[data-testid="uc-cred-select-${FIN_ROW}-0"]`).setValue('2')
-    await flush()
-    expect(patchAlias).toHaveBeenCalledWith('fin-qa', {
-      refMode: 'username', refUsername: 'qa2',
+    expect(w.find(`[data-testid="uc-cred-select-${FIN_ROW}-0"]`).exists()).toBe(false)
+    expect(w.find(`[data-testid="uc-cred-text-${FIN_ROW}-0"]`).text()).toBe('qa1 · dev')
+    // 显式维护入口 = 该服务在服务注册里的身份条目注册表;新标签页打开,草稿不丢
+    const link = w.find(`[data-testid="uc-cred-maintain-${FIN_ROW}-0"]`)
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toBe('/service-admin/fin?tab=faces')
+    expect(link.attributes('target')).toBe('_blank')
+    // 卡头说明:调用身份全局共享,改绑不在这里做
+    expect(w.find('[data-testid="uc-rebind-note"]').text()).toContain('全局共享')
+    expect(patchAlias).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('Admin:default 身份显示「默认 · 账户」;待保存草稿没有维护入口', async () => {
+    const { w } = mountCard({
+      caps: ['ops.write'],
+      drafts: [{ name: 'fin-draft', baseService: 'fin', envId: 1, username: 'qa2' }],
     })
-    expect(w.findComponent(UsersCard).emitted('registry-changed'))
-      .toBeTruthy()
+    await flush()
+    // 切到 default 身份 → 取系统默认账户 qa1
+    await w.find(`[data-testid="uc-id-select-${FIN_ROW}-0"]`).setValue('fin-default')
+    await flush()
+    expect(w.find(`[data-testid="uc-cred-text-${FIN_ROW}-0"]`).text()).toBe('默认 · qa1')
+    // 切到待保存草稿 → 注册表里还没有它,没有维护入口
+    await w.find(`[data-testid="uc-id-select-${FIN_ROW}-0"]`).setValue('fin-draft')
+    await flush()
+    expect(w.find(`[data-testid="uc-cred-text-${FIN_ROW}-0"]`).text()).toBe('待保存 · qa2')
+    expect(w.find(`[data-testid="uc-cred-maintain-${FIN_ROW}-0"]`).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('Admin:点卡头「改好了,刷新」→ registry-changed(到别处改绑后回来重拉)', async () => {
+    const { w } = mountCard({ caps: ['ops.write'] })
+    await flush()
+    await w.find('[data-testid="uc-registry-refresh"]').trigger('click')
+    expect(w.findComponent(UsersCard).emitted('registry-changed')).toBeTruthy()
+    expect(patchAlias).not.toHaveBeenCalled()
     w.unmount()
   })
 
@@ -193,8 +227,29 @@ describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
     w.unmount()
   })
 
-  it('新建凭证:system/env 由实例/身份派生;Admin 建后自动绑定', async () => {
-    const { w } = mountCard()
+  it('新建凭证:system/env 由实例/身份派生;Admin 建后只入本人池,不再自动绑定', async () => {
+    const { w } = mountCard({ caps: ['ops.write'] })
+    await flush()
+    await w.find(`[data-testid="uc-cred-new-${FIN_ROW}-0"]`).trigger('click')
+    await flush()
+    await new DOMWrapper(q('[data-testid="uc-cred-username"]')!)
+      .setValue('new1')
+    await new DOMWrapper(q('[data-testid="uc-cred-password"]')!)
+      .setValue('secret1')
+    q('[data-testid="uc-cred-submit"]')!.click()
+    await flush()
+    expect(createAuth).toHaveBeenCalledWith({
+      system: 'fin', envId: 1, username: 'new1', password: 'secret1',
+    })
+    // 改绑是改全局身份条目:这里不发 PATCH,提示去身份维护页
+    expect(patchAlias).not.toHaveBeenCalled()
+    expect(w.findComponent(UsersCard).emitted('registry-changed')).toBeUndefined()
+    expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('改绑'))
+    w.unmount()
+  })
+
+  it('非 Admin 新建凭证:建后转入「新建调用身份」弹窗并预填 username', async () => {
+    const { w } = mountCard({ caps: [] })
     await flush()
     await w.find(`[data-testid="uc-cred-select-${FIN_ROW}-0"]`).setValue('__new__')
     await flush()
@@ -207,9 +262,9 @@ describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
     expect(createAuth).toHaveBeenCalledWith({
       system: 'fin', envId: 1, username: 'new1', password: 'secret1',
     })
-    expect(patchAlias).toHaveBeenCalledWith('fin-qa', {
-      refMode: 'username', refUsername: 'new1',
-    })
+    expect(patchAlias).not.toHaveBeenCalled()
+    expect((q('[data-testid="uc-id-username"]') as HTMLInputElement).value)
+      .toBe('new1')
     w.unmount()
   })
 
@@ -246,8 +301,9 @@ describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
     w.unmount()
   })
 
-  it('待保存草稿进身份下拉;选中后凭证下拉禁用并提示', async () => {
+  it('待保存草稿进身份下拉;选中后凭证下拉禁用并提示(非 Admin)', async () => {
     const { w } = mountCard({
+      caps: [],
       drafts: [{ name: 'fin-draft', baseService: 'fin', envId: 1,
                  username: 'qa2' }],
     })

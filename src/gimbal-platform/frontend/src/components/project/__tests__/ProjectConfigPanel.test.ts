@@ -1,10 +1,12 @@
-/** ProjectConfigPanel —— 项目 Carry 与装配面(UPC M4 切片 11:旧
+/** ProjectConfigPanel —— 项目 Carry 与资源检查面(UPC M4 切片 11:旧
  *  「配置」页签的 Carry 部分收敛进 exec-configs 模块;默认环境节已拆去
  *  settings 模块,写面 PATCH /projects/{id}/settings,旧 PATCH 带
  *  defaultEnvironmentId 现返回 422 —— 环境两用例随拆分迁出本文件,由
  *  modules/__tests__/SettingsModule.test.ts 承接)。
- *  普通项目:实例×凭证匹配/项目层 carry 只读/装载状态/生效预览;
- *  公共项目:全局默认只读视图,无实例/装载/预览节。 */
+ *  多用户执行改造第一批(台账 §3.99;页面稿 P06):左栏锚点导航撤下,分区按
+ *  section 分两组 —— carry = 默认值(只读)+ carry 同步;check = 实例×凭证
+ *  匹配 + 身份条目装载 + 生效预览。项目凭证迁到模块的「项目凭证」页签
+ *  (见 ExecConfigsModule.test.ts)。公共项目只有 carry(全局默认只读)。 */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -29,10 +31,14 @@ vi.mock('@/utils/toast', () => ({
  *  面板不再收整只 ProjectOut)。写面的两个位由父级按表 C 传入(授权体系
  *  切片 1g):manage 同时给 credential.manage 与 carry.batch.manage;要分开
  *  测时直接传对象。 */
+/** section = 页签分组:carry = 默认值(只读)+ carry 同步;check = 实例×
+ *  凭证匹配 + 身份条目装载 + 生效预览。缺省 check(装载 / 预览 / 匹配的
+ *  用例多在这一组);carry 类用例显式传 'carry'。 */
+type Section = 'carry' | 'check'
 const panelProps = (id: number, kind: string, manage = true,
-  defaultEnvironmentId: number | null = 7) => ({
+  defaultEnvironmentId: number | null = 7, section: Section = 'check') => ({
   projectId: id, kind, canManageCredential: manage, canOpenBatch: manage,
-  defaultEnvironmentId,
+  defaultEnvironmentId, section,
 })
 
 beforeEach(() => {
@@ -95,7 +101,8 @@ afterEach(() => { document.body.innerHTML = '' })
 /** FE-07 备正:面板不读 route.query(?path 深链已随决策 2B 撤除);
  * router 仅满足子组件依赖 */
 function mountPanel(p: { projectId: number; kind: string; canManageCredential: boolean;
-  canOpenBatch: boolean; defaultEnvironmentId: number | null } = panelProps(3, 'normal')) {
+  canOpenBatch: boolean; defaultEnvironmentId: number | null; section: Section }
+  = panelProps(3, 'normal')) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: { template: '<div/>' } }],
@@ -108,11 +115,44 @@ function mountPanel(p: { projectId: number; kind: string; canManageCredential: b
 }
 
 describe('ProjectConfigPanel — 普通项目', () => {
-  it('默认环境节已拆去 settings 模块:面板不再渲染环境选择与保存', async () => {
+  it('默认环境节已拆去 settings 模块:两个页签都不渲染环境选择与保存', async () => {
+    for (const section of ['carry', 'check'] as const) {
+      const w = mountPanel(panelProps(3, 'normal', true, 7, section))
+      await flushPromises()
+      expect(w.find('[data-testid="prj-config-env"]').exists()).toBe(false)
+      expect(w.find('[data-testid="prj-config-env-save"]').exists()).toBe(false)
+      w.unmount()
+    }
+  })
+
+  it('左栏锚点导航已撤下(分区归页签):不再渲染 prj-cfg-nav', async () => {
     const w = mountPanel()
     await flushPromises()
-    expect(w.find('[data-testid="prj-config-env"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-config-env-save"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-cfg-nav"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('两个页签各拉各的数据:资源检查不拉默认值,Carry 不拉装载 / 场景候选', async () => {
+    const check = mountPanel(panelProps(3, 'normal', true, 7, 'check'))
+    await flushPromises()
+    expect(projectsApi.getSlotStatus).toHaveBeenCalledTimes(1)
+    expect(carryApi.getDefaults).not.toHaveBeenCalled()
+    check.unmount()
+    vi.mocked(projectsApi.getSlotStatus).mockClear()
+    vi.mocked(scenApi.listProjectScenarios).mockClear()
+    const carry = mountPanel(panelProps(3, 'normal', true, 7, 'carry'))
+    await flushPromises()
+    expect(carryApi.getDefaults).toHaveBeenCalledTimes(1)
+    expect(projectsApi.getSlotStatus).not.toHaveBeenCalled()
+    expect(scenApi.listProjectScenarios).not.toHaveBeenCalled()
+    carry.unmount()
+  })
+
+  it('资源检查页签:实例区的「登记」发 go-credentials(由模块切到项目凭证页签)', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-testid="prj-inst-reg-fin"]').trigger('click')
+    expect(w.emitted('go-credentials')).toHaveLength(1)
     w.unmount()
   })
 
@@ -146,8 +186,8 @@ describe('ProjectConfigPanel — 普通项目', () => {
     w.unmount()
   })
 
-  it('默认值(只读):项目层键值呈现;手写编辑面不再渲染', async () => {
-    const w = mountPanel()
+  it('默认值(只读):项目层键值呈现;手写编辑面不再渲染(Carry 页签)', async () => {
+    const w = mountPanel(panelProps(3, 'normal', true, 7, 'carry'))
     await flushPromises()
     const row = w.find('[data-testid="prj-cfg-project-row-0"]')
     expect(row.exists()).toBe(true)
@@ -171,14 +211,16 @@ describe('ProjectConfigPanel — 普通项目', () => {
     w.unmount()
   })
 
-  it('手写配置空间退场:按键编辑 / 项目执行配置分区不再渲染', async () => {
-    const w = mountPanel()
-    await flushPromises()
-    expect(w.find('[data-testid="prj-config-svc"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-exec-configs"]').exists()).toBe(false)
-    expect(w.find('[data-testid="prj-ec-add-open"]').exists()).toBe(false)
+  it('手写配置空间退场:两个页签都不渲染按键编辑 / 项目执行配置分区', async () => {
+    for (const section of ['carry', 'check'] as const) {
+      const w = mountPanel(panelProps(3, 'normal', true, 7, section))
+      await flushPromises()
+      expect(w.find('[data-testid="prj-config-svc"]').exists()).toBe(false)
+      expect(w.find('[data-testid="prj-exec-configs"]').exists()).toBe(false)
+      expect(w.find('[data-testid="prj-ec-add-open"]').exists()).toBe(false)
+      w.unmount()
+    }
     expect(execApi.listExecConfigs).not.toHaveBeenCalled()
-    w.unmount()
   })
 })
 
@@ -188,7 +230,7 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
     const open = vi.spyOn(adaptApi, 'openCarryBatch').mockResolvedValue(
       { batchId: 'bt-x', ops: [], snapshots: [] } as never)
     const createOp = vi.spyOn(adaptApi, 'createOp').mockResolvedValue({} as never)
-    const w = mountPanel()
+    const w = mountPanel(panelProps(3, 'normal', true, 7, 'carry'))
     await flushPromises()
     expect(carryApi.getDrift).toHaveBeenCalledWith({ scope: 'project', projectId: 3 })
     const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
@@ -211,7 +253,7 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
     const adaptApi = await import('@/api/adaptations')
     const open = vi.spyOn(adaptApi, 'openCarryBatch').mockResolvedValue(
       { batchId: 'bt-x', ops: [], snapshots: [] } as never)
-    const w = mountPanel(panelProps(3, 'normal', false))
+    const w = mountPanel(panelProps(3, 'normal', false, 7, 'carry'))
     await flushPromises()
     expect(carryApi.getDrift).toHaveBeenCalledWith({ scope: 'project', projectId: 3 })
     const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
@@ -225,14 +267,23 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
     w.unmount()
   })
 
-  it('两个写面各读各的位:能开批但管不了凭证 → 无「登记凭证」,有勾选生成', async () => {
+  it('两个写面各读各的位:能开批但管不了凭证 → 资源检查无「登记凭证」', async () => {
     const w = mountPanel({
       projectId: 3, kind: 'normal', canManageCredential: false, canOpenBatch: true,
-      defaultEnvironmentId: 7,
+      defaultEnvironmentId: 7, section: 'check',
     })
     await flushPromises()
     expect(w.find('[data-testid="prj-inst-row-fin"]').exists()).toBe(true)
     expect(w.find('[data-testid="prj-inst-reg-fin"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('两个写面各读各的位:能开批但管不了凭证 → Carry 有勾选生成,不挂只读说明', async () => {
+    const w = mountPanel({
+      projectId: 3, kind: 'normal', canManageCredential: false, canOpenBatch: true,
+      defaultEnvironmentId: 7, section: 'carry',
+    })
+    await flushPromises()
     expect(w.find('[data-testid="prj-cfg-drift-readonly"]').exists()).toBe(false)
     const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
     expect(panel.find('input[type="checkbox"]').exists()).toBe(true)
@@ -240,13 +291,22 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
     w.unmount()
   })
 
-  it('两个写面各读各的位:管得了凭证但开不了批 → 有「登记凭证」,漂移只读', async () => {
+  it('两个写面各读各的位:管得了凭证但开不了批 → 资源检查有「登记凭证」', async () => {
     const w = mountPanel({
       projectId: 3, kind: 'normal', canManageCredential: true, canOpenBatch: false,
-      defaultEnvironmentId: 7,
+      defaultEnvironmentId: 7, section: 'check',
     })
     await flushPromises()
     expect(w.find('[data-testid="prj-inst-reg-fin"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('两个写面各读各的位:管得了凭证但开不了批 → Carry 漂移只读', async () => {
+    const w = mountPanel({
+      projectId: 3, kind: 'normal', canManageCredential: true, canOpenBatch: false,
+      defaultEnvironmentId: 7, section: 'carry',
+    })
+    await flushPromises()
     expect(w.find('[data-testid="prj-cfg-drift-readonly"]').exists()).toBe(true)
     const panel = w.find('[data-testid="carry-drift-prj-cfg"]')
     expect(panel.find('input[type="checkbox"]').exists()).toBe(false)
@@ -254,7 +314,7 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
   })
 
   it('公共项目不挂漂移节(公共层漂移在变更适配页)', async () => {
-    const w = mountPanel(panelProps(1, 'public'))
+    const w = mountPanel(panelProps(1, 'public', true, 7, 'carry'))
     await flushPromises()
     expect(w.find('[data-testid="carry-drift-prj-cfg"]').exists()).toBe(false)
     expect(carryApi.getDrift).not.toHaveBeenCalled()
@@ -263,8 +323,8 @@ describe('ProjectConfigPanel — carry 漂移(S7.6)', () => {
 })
 
 describe('ProjectConfigPanel — 公共项目', () => {
-  it('只显全局默认编辑器;无默认环境/按服务/装载/预览节', async () => {
-    const w = mountPanel(panelProps(1, 'public'))
+  it('只显全局默认视图;无默认环境/按服务/装载/预览节', async () => {
+    const w = mountPanel(panelProps(1, 'public', true, 7, 'carry'))
     await flushPromises()
     expect(w.find('[data-testid="prj-config-env"]').exists()).toBe(false)
     // 编辑器 tid 锚:公共项目 = 全局层(prj-cfg-global-* 行),非项目层
@@ -281,32 +341,36 @@ describe('ProjectConfigPanel — 公共项目', () => {
 
 
 describe('ProjectConfigPanel — S8 项目凭证/装载项目覆盖', () => {
-  it('项目凭证节渲染(管理员视图带用户名);装载状态带「项目凭证 · 已登记」chip', async () => {
-    const w = mountPanel()
-    await flushPromises()
-    expect(w.find('[data-testid="project-credentials"]').exists()).toBe(true)
-    const row = w.find('[data-testid="prj-cred-11"]')
-    expect(row.text()).toContain('proj-u')
-    // slot-status 的 qa 槽带项目覆盖标记(projectBound 由 getSlotStatus 供给,
-    // 上方 mock 未带 → 再按带标记的返回断言 chip)
-    expect(w.find('[data-testid="prj-slot-qa"]').exists()).toBe(true)
+  it('项目凭证已迁到模块的「项目凭证」页签:本面板两个页签都不再渲染它', async () => {
+    for (const section of ['carry', 'check'] as const) {
+      const w = mountPanel(panelProps(3, 'normal', true, 7, section))
+      await flushPromises()
+      expect(w.find('[data-testid="project-credentials"]').exists()).toBe(false)
+      expect(w.find('[data-testid="prj-cred-11"]').exists()).toBe(false)
+      w.unmount()
+    }
+    expect(credApi.listProjectCredentials).not.toHaveBeenCalled()
   })
 
-  it('公共项目无项目凭证节', async () => {
-    const w = mountPanel(panelProps(1, 'public'))
+  it('装载状态:身份条目装载清单在资源检查页签', async () => {
+    const w = mountPanel()
     await flushPromises()
-    expect(w.find('[data-testid="project-credentials"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-slot-qa"]').exists()).toBe(true)
+    w.unmount()
   })
 })
 
 describe('ProjectConfigPanel — ⑧ 项目执行配置(2026-11-18 退场)', () => {
   it('分区整体撤下:不再拉取 / 渲染(端点与存量数据保留,由执行链消费)', async () => {
-    // 覆盖普通 + 公共两种项目形态
-    for (const p of [panelProps(3, 'normal'), panelProps(1, 'public')]) {
-      const w = mountPanel(p)
-      await flushPromises()
-      expect(w.find('[data-testid="prj-exec-configs"]').exists()).toBe(false)
-      w.unmount()
+    // 覆盖普通 + 公共两种项目形态 × 两个页签
+    for (const section of ['carry', 'check'] as const) {
+      for (const p of [panelProps(3, 'normal', true, 7, section),
+                      panelProps(1, 'public', true, 7, section)]) {
+        const w = mountPanel(p)
+        await flushPromises()
+        expect(w.find('[data-testid="prj-exec-configs"]').exists()).toBe(false)
+        w.unmount()
+      }
     }
     expect(execApi.listExecConfigs).not.toHaveBeenCalled()
   })
@@ -316,7 +380,7 @@ describe('ProjectConfigPanel — ⑧ 项目执行配置(2026-11-18 退场)', () 
 describe('ProjectConfigPanel — FE-02 读面降级', () => {
   it('默认值读取失败 → 「读取失败」提示,不误报「暂无兜底参数」', async () => {
     vi.spyOn(carryApi, 'getDefaults').mockRejectedValue(new Error('down'))
-    const w = mountPanel()
+    const w = mountPanel(panelProps(3, 'normal', true, 7, 'carry'))
     await flushPromises()
     expect(w.get('[data-testid="prj-cfg-project-err"]').text()).toContain('默认值读取失败')
     expect(w.text()).not.toContain('该层暂无兜底参数')

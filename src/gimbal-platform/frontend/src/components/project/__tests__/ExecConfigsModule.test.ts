@@ -7,11 +7,16 @@
  * project.content.write —— 开发者(member)也有该位,看得见按钮、点下去必
  * 403。读面不变:成员照常看列表。Carry 装配面的两个写面位各读各的键
  * (credential.manage / carry.batch.manage),在下面单独钉。
+ * 多用户执行改造第一批(台账 §3.99;页面稿 P02 / P06):模块改为页签
+ * (?tab=exec | credentials | carry | check),项目凭证直达并在页头写明是
+ * 哪个池;旧页内锚点按 hash 落页签 —— 在最后一个 describe 钉。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import ExecConfigsModule from '@/components/project/modules/ExecConfigsModule.vue'
+import ProjectConfigPanel from '@/components/project/ProjectConfigPanel.vue'
 import * as api from '@/api/execConfigs'
 import type { ProjectBehaviors, ProjectContext } from '@/api/projects'
 import type { ExecConfigRow } from '@/api/execConfigs'
@@ -65,14 +70,41 @@ function rowOf(id: number, over: Partial<ExecConfigRow> = {}): ExecConfigRow {
  *  exec_config.manage,管得了的项目里三位的真值相同。 */
 const ROW_FULL = { edit: true, delete: true, setDefault: true }
 
-async function mountModule(context: ProjectContext) {
+/** 模块读 ?tab= 与 hash(页签),挂载要带路由;路由留在 lastRouter 供断言。 */
+let lastRouter: Router
+async function mountModule(
+  context: ProjectContext,
+  opts: { tab?: string; hash?: string } = {},
+) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/projects/:projectId/:module', component: { template: '<div/>' } }],
+  })
+  await router.push({
+    path: '/projects/7/exec-configs',
+    query: opts.tab ? { tab: opts.tab } : {},
+    hash: opts.hash ?? '',
+  })
+  await router.isReady()
+  lastRouter = router
   const w = mount(ExecConfigsModule, {
     props: { context },
-    global: { stubs: { ProjectConfigPanel: true } },
+    global: {
+      plugins: [router],
+      stubs: { ProjectConfigPanel: true, ProjectCredentialsPanel: true },
+    },
   })
   await flushPromises()
   return w
 }
+
+/** 四个页签的标签文案(按出现顺序) */
+function tabLabels(w: ReturnType<typeof mount>): string[] {
+  return w.findAll('[data-testid^="prj-xc-tab-"]').map((b) => b.text())
+}
+
+/** 容器能力全开的普通项目(四个页签都在) */
+const FULL_CAPS = { project_exec_config: true, project_carry: true, project_credential_pool: true }
 
 describe('ExecConfigsModule — 写面门控读 exec_config.manage(门控①)', () => {
   beforeEach(() => {
@@ -157,11 +189,164 @@ describe('ExecConfigsModule — 写面门控读 exec_config.manage(门控①)', 
   it('Carry 装配面的两个写面位各读各的键:凭证 = credential.manage,开批 = carry.batch.manage', async () => {
     const w = await mountModule(ctxOf({
       'project.read': true, 'credential.manage': true, 'carry.batch.manage': false,
-    }, { capabilities: { project_exec_config: true, project_carry: true } }))
+    }, { capabilities: { project_exec_config: true, project_carry: true } }), { tab: 'carry' })
     const panel = w.find('project-config-panel-stub')
     expect(panel.exists()).toBe(true)
     expect(panel.attributes('canmanagecredential')).toBe('true')
     expect(panel.attributes('canopenbatch')).toBe('false')
+    expect(panel.attributes('section')).toBe('carry')
+    w.unmount()
+  })
+})
+
+describe('ExecConfigsModule — 页签与项目凭证直达(多用户执行改造第一批)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([rowOf(1, { isDefault: true })])
+  })
+
+  it('普通项目四个页签齐全;缺省落「执行配置」', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }))
+    expect(tabLabels(w)).toEqual(['执行配置', '项目凭证', 'Carry', '资源检查'])
+    expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(true)
+    expect(w.find('project-credentials-panel-stub').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('?tab=credentials 直达:页头写明是哪个池,凭证位随 credential.manage', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { tab: 'credentials' })
+    expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(false)
+    expect(w.find('[data-testid="prj-cred-pool-title"]').text()).toBe('订单项目 项目凭证')
+    // 两个池的边界写在页头:项目池 vs 个人中心「我的凭证」
+    const hint = w.find('[data-testid="prj-cred-pool-hint"]').text()
+    expect(hint).toContain('我的凭证')
+    expect(hint).toContain('两个池')
+    const panel = w.find('project-credentials-panel-stub')
+    expect(panel.exists()).toBe(true)
+    expect(panel.attributes('canmanage')).toBe('true')
+    expect(panel.attributes('project')).toBe('[object Object]')
+    // 落在项目凭证页签时不拉执行配置列表
+    expect(api.listProjectExecConfigs).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('点页签 → ?tab= 随之变化(可复制、可刷新的直达地址)', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }))
+    await w.find('[data-testid="prj-xc-tab-credentials"]').trigger('click')
+    await flushPromises()
+    expect(lastRouter.currentRoute.value.query.tab).toBe('credentials')
+    expect(w.find('[data-testid="prj-cred-pool-title"]').exists()).toBe(true)
+    await w.find('[data-testid="prj-xc-tab-check"]').trigger('click')
+    await flushPromises()
+    expect(lastRouter.currentRoute.value.query.tab).toBe('check')
+    expect(w.find('project-config-panel-stub').attributes('section')).toBe('check')
+    w.unmount()
+  })
+
+  it('?tab= 不合法或不可见 → 落首个可见页签', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { tab: 'nope' })
+    expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('旧页内锚点仍可深链:#prj-cfg-credentials → 项目凭证;#prj-cfg-drift → Carry;#prj-cfg-slots → 资源检查', async () => {
+    const a = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { hash: '#prj-cfg-credentials' })
+    expect(a.find('[data-testid="prj-cred-pool-title"]').exists()).toBe(true)
+    a.unmount()
+    const b = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { hash: '#prj-cfg-drift' })
+    expect(b.find('project-config-panel-stub').attributes('section')).toBe('carry')
+    b.unmount()
+    const c = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { hash: '#prj-cfg-slots' })
+    expect(c.find('project-config-panel-stub').attributes('section')).toBe('check')
+    c.unmount()
+  })
+
+  it('分区 id 全在映射里:公共项目的只读漂移锚点 #prj-cfg-drift-readonly 也落 Carry(不回落首页签)', async () => {
+    // 正常项目首页签是「执行配置」—— 映射缺这一条就会落错
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { hash: '#prj-cfg-drift-readonly' })
+    expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(false)
+    expect(w.find('project-config-panel-stub').attributes('section')).toBe('carry')
+    w.unmount()
+  })
+
+  it('公共项目只有 Carry 页签(全局默认只读);不出项目凭证与资源检查', async () => {
+    const w = await mountModule(ctxOf({ 'project.read': true }, {
+      kind: 'public', capabilities: { project_carry: true },
+    }))
+    expect(tabLabels(w)).toEqual(['Carry'])
+    expect(w.find('project-config-panel-stub').attributes('section')).toBe('carry')
+    w.unmount()
+  })
+
+  it('私有空间没有项目凭证页签(能力矩阵 project_credential_pool 关)', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, {
+      kind: 'private', isDefault: true,
+      capabilities: { project_exec_config: true, project_carry: true },
+    }))
+    expect(tabLabels(w)).toEqual(['执行配置', 'Carry', '资源检查'])
+    w.unmount()
+  })
+
+  it('同一实例内 Carry → 资源检查(不重新挂载)也要拉资源检查的数据', async () => {
+    const projectsApi = await import('@/api/projects')
+    const getSlots = vi.spyOn(projectsApi, 'getSlotStatus').mockResolvedValue({
+      slots: [{ slot: 'qa', scenarios: ['sc-1'], members: [
+        { userId: 1, username: 'u1', displayName: 'U1', bound: true },
+      ] }],
+    } as never)
+    vi.spyOn(projectsApi, 'getInstanceCredentialMatches').mockResolvedValue({
+      envId: null, instances: [],
+    } as never)
+    const carryApi = await import('@/api/carry')
+    vi.spyOn(carryApi, 'getDefaults').mockResolvedValue({ '$.a': { value: 'v' } } as never)
+    vi.spyOn(carryApi, 'getDrift').mockResolvedValue({
+      services: [], plateReachable: true, scope: 'project', scopeId: 7,
+    } as never)
+    const envApi = await import('@/api/environments')
+    vi.spyOn(envApi, 'listEnvironments').mockResolvedValue([] as never)
+    const scenApi = await import('@/api/scenario-composer')
+    vi.spyOn(scenApi, 'listProjectScenarios').mockResolvedValue({
+      items: [], total: 0, page: 1, page_size: 100,
+    } as never)
+    const context = ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/projects/:projectId/:module', component: { template: '<div/>' } }],
+    })
+    await router.push('/projects/7/exec-configs?tab=carry')
+    await router.isReady()
+    lastRouter = router
+    const w = mount(ExecConfigsModule, {
+      props: { context },
+      global: { plugins: [router], stubs: { ProjectCredentialsPanel: true } },
+    })
+    await flushPromises()
+    // Carry 页签:有默认值表,没有装载清单
+    expect(w.find('[data-testid="prj-cfg-project-row-0"]').exists()).toBe(true)
+    expect(getSlots).not.toHaveBeenCalled()
+    // 切到资源检查:装载清单要出现,不能显示成「没有引用」
+    await w.find('[data-testid="prj-xc-tab-check"]').trigger('click')
+    await flushPromises()
+    expect(getSlots).toHaveBeenCalledWith(7)
+    expect(w.find('[data-testid="prj-slot-qa"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('还没有引用任何身份条目')
+    w.unmount()
+  })
+
+  it('资源检查区的「登记」→ 切到项目凭证页签', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { tab: 'check' })
+    w.findComponent(ProjectConfigPanel).vm.$emit('go-credentials')
+    await flushPromises()
+    expect(lastRouter.currentRoute.value.query.tab).toBe('credentials')
+    expect(w.find('[data-testid="prj-cred-pool-title"]').exists()).toBe(true)
     w.unmount()
   })
 })

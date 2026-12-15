@@ -352,6 +352,21 @@ describe('IntegrationDetail — 项目集成详情', () => {
     w.unmount()
   })
 
+  it('缺凭证横幅(项目凭证源):入口直达项目的「项目凭证」页签', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({
+      tokenId: null,
+      tokenName: null,
+      instance: {
+        ...mkTask().instance!, state: 'paused', pausedReason: 'missing_credential',
+        credentialSource: 'project',
+      },
+    }))
+    const { w } = await mountPage()
+    const link = w.findAll('a').find((el) => el.text() === '去项目凭证')
+    expect(link?.attributes('href')).toBe('/projects/3/exec-configs?tab=credentials')
+    w.unmount()
+  })
+
   it('项目上下文读取失败时保留任务只读内容,不展示操作', async () => {
     vi.mocked(projectsApi.getProjectContext).mockRejectedValue(new Error('context unavailable'))
     const { w } = await mountPage()

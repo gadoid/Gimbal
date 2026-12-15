@@ -147,6 +147,15 @@ describe('ServiceAliasDetail — 服务模式(身份条目子页)', () => {
     w.unmount()
   })
 
+  it('身份条目页写明改账户引用是全局的(编排页「去改绑 ↗」的落点)', async () => {
+    setAuth(false)
+    const { w } = await mountAt('/service-admin/fin-service?tab=faces')
+    const scope = w.get('[data-testid="faces-scope"]').text()
+    expect(scope).toContain('全局')
+    expect(scope).toContain('所有引用')
+    w.unmount()
+  })
+
   it('faces 行内搜索 → q 下推(300ms 防抖)', async () => {
     setAuth(false)
     const { w } = await mountAt('/service-admin/fin-service')

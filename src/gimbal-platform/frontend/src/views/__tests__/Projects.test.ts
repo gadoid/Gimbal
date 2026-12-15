@@ -1027,11 +1027,13 @@ describe('ProjectLayout — 七模块(UPC M4 切片 11)', () => {
   it('exec-configs 模块:列表走切片 7 项目路径', async () => {
     const execApi = await import('@/api/execConfigs')
     vi.mocked(execApi.listProjectExecConfigs).mockResolvedValue([])
-    const { w } = await mountLayout('/projects/7/exec-configs', MINE_ADMIN_CTX)
+    const { w, router } = await mountLayout('/projects/7/exec-configs', MINE_ADMIN_CTX)
     await flushPromises()
     expect(execApi.listProjectExecConfigs).toHaveBeenCalledWith(7)
     expect(w.find('[data-testid="prj-xc-section"]').exists()).toBe(true)
-    // carry/装配面(旧 config 页签的 Carry 部分)同模块渲染
+    // carry/装配面(旧 config 页签的 Carry 部分)同模块、自有页签(多用户执行改造第一批)
+    await router.push('/projects/7/exec-configs?tab=carry')
+    await flushPromises()
     expect(w.find('[data-testid="prj-carry-section"]').exists()).toBe(true)
     w.unmount()
   })

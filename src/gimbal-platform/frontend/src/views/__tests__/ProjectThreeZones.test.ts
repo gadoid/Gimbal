@@ -478,11 +478,13 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
     await flushPromises()
     expect(tid('prj-acb-new')).toBeTruthy()
 
-    // 项目 ExecConfig + 项目 Carry 双区块
+    // 项目执行配置页签;Carry 自成页签(多用户执行改造第一批:模块改为页签)
     await router.push('/projects/5/exec-configs')
     await flushPromises()
     expect(tid('prj-xc-section')).toBeTruthy()
     expect(tid('prj-xc-create')).toBeTruthy() // exec_config.manage(属主)→ 新建(门控①)
+    await router.push('/projects/5/exec-configs?tab=carry')
+    await flushPromises()
     expect(tid('prj-carry-section')).toBeTruthy()
 
     // 默认环境(settings 模块;canUpdate → 选择器可用 + 保存钮)
@@ -681,6 +683,8 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     await router.push('/projects/7/exec-configs')
     await flushPromises()
     expect(tid('prj-xc-name')).toBeNull()
+    await router.push('/projects/7/exec-configs?tab=carry')
+    await flushPromises()
     expect(tid('prj-carry-section')).toBeTruthy()
   })
 })
