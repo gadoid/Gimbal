@@ -98,6 +98,52 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-15 20:5x — 拉取 `fbb71a68` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
+  非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「拉取最新代码 部署 前后端 和Plate服务」。
+  **共享开发机 :8188 未动**,沿用 12-10 / 12-13 / 12-14 三轮「从本机连不上」结论,目标即本机
+  三服务(三个 SSH 目标 `118.31.5.88` publickey 拒绝、`140.210.92.250:26675` refused、
+  `192.168.229.130:22` 超时,三处 :8188 均无响应)。拉取:`git fetch` 走 GitHub SSH
+  (`ssh.github.com:443`)超时,改走 HTTPS 直拉成功,`8bef57e0 → fbb71a68` 快进 10 笔,
+  41 个文件:前端第一批(`ceb6d8d5` 维护边界)与两笔评审整改(`78baa588` 前端、`bb7dbbd5`
+  后端:项目凭证的账号扩展字段只在两个读面给项目管理员),其余是设计稿与台账;范围内
+  **没有 alembic 版本文件、没有依赖文件**(package.json / requirements 未动)。起服前三
+  服务与 Docker Desktop 均处停止态;Docker Desktop 手动拉起(引擎 27.5.1),`gimbal-pg`
+  `Exited (255)` 手动 `docker start`(宿主 15432),`pg_isready` 21 秒通过,PG 日志
+  「database system was not properly shut down; automatic recovery」(redo 40/3E7CC338 →
+  40/3E98CB50)。**无迁移**:live `alembic current` = `0081_project_join (head)` = 代码
+  head,public 54 表,不动库、无 dump。`plate/artifacts` 远端仍是 `105b782b`(检出一致,
+  Plate 包代码本轮零改动)。起服:`src/restart-services.ps1` 经
+  `Start-Process powershell -ArgumentList '-ExecutionPolicy','Bypass','-File',<脚本>`
+  一次成功(20:59:21–22),8000 / 8890 / 5173 全 LISTENING。冒烟:后端单进程不带
+  `--reload`,`Application startup complete` 无 ERROR / WARNING,`/api/health` 200,未登录
+  探活 `GET /api/auth/me` / `GET /api/admin/authz/reference` 401 在位,live `/openapi.json`
+  **245 路径 / 315 个方法**与契约快照 `backend/contract/openapi.json` **full JSON 逐项相等**
+  (契约快照本轮随 `bb7dbbd5` 重生过,这条有实际内容);Plate `127.0.0.1:8890` 启动无告警,
+  `/healthz` 200(`m2_pool` pooled、commit `105b782b` 与上轮同;`git_head` 实时读仓库 =
+  `fbb71a68`),语料盘上 platform 151 / fin 23 / jira 2(登记表启动时装入,与 12-15 12:3x
+  共享机重启后的数一致);前端 vite v6.4.6 ready(797ms),`/` / `/login` / `/admin/authz`
+  200,代理下 `/api/health` 200、`/api/auth/me` 401、`/plate/healthz` 200,`/src/main.ts`
+  转换 200。**应用代码本轮真的变了**(前三轮都是零改动跳过门槛),所以另做三项本机独立
+  核对:①dev server 是按需编译的,从入口沿 import 关系(含动态 import)爬模块图:622 个
+  模块(463 个唯一路径,`.vue` 266 / `.ts` 166)转换零失败,`vite-err.log` 为空,15 个改动
+  的非测试前端文件全部在图内(盘上另有 9 个 `.vue`、12 个 `.ts` 不可达:`ui/badge`、
+  `ui/drawer` 一组、`VersionHints`、`api/generated` 的契约文件等,本轮都没改);②前端三道
+  门槛 vue-tsc 0 / eslint 0 / vitest 243 文件 2479 passed + 1 skipped(node v22.16.0,
+  222.8 秒),与提交记录一致;③后端只跑断言账号字段 / `/auths` 读面的 17 个文件,用一次性
+  库 `gimbal_deploytest_20261215`(建 → 跑 → 删,不碰开发库):258 passed / **4 failed,
+  四条全在 `test_migrations.py`、同一个报错** —— `alembic/versions/0003_pg_trgm_indexes.py:29`
+  的 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public` 撞
+  `pg_extension_name_index`(`pg_trgm` already exists)。查明是**测试并行竞态,与本轮改动
+  无关**(本轮没动迁移文件):`temp_schema()` 只按 schema 隔离,扩展是库级对象;后端
+  `pyproject.toml` 的 `addopts = "-n auto"` 在本机 24 核 = 24 个 worker,新库上一批迁移
+  用例同时跑到 0003,先到的建上、其余报唯一冲突。复跑验证:`test_migrations.py` 串行
+  `-n 0` **25 passed**;并行默认配置在另一个新库上**再复现**(5 failed / 20 passed,输的
+  是另 5 条:0049 / 0050 / 0051 / 0052 / 0066 —— 看时序,不认用例)。提交记录里的全量
+  (4140 passed / 3 skipped)没撞上。对运行中的服务无影响(起服只校验不迁移,库已在 head、
+  扩展早已在);**未修**,留待后续处理。后端全量本轮没跑。浏览器实测未做。回滚:工作树回
+  `8bef57e0` 后重跑 `restart-services.ps1` 即可(无 schema 变化)。本记录未提交。
+
 - **2026-12-15 12:3x — `4d652d2b` 前端换包 + Plate 重启对齐语料(无迁移,后端未动)**
   (共享开发机 `test-dev-server` / :8188,用户指示「提交,继续处理后续内容」。部署树 `/root/gimbal`,
   工作树 = 推送后的远端头 `4d652d2b`(自 12:0x 轮的 `8bef57e0` 快进两笔:`1841343b` 执行器
