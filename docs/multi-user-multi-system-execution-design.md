@@ -1,6 +1,6 @@
 # Gimbal 多用户、多系统编排与执行资源改造
 
-**需求讨论稿 v0.8 · 2026-12-15**
+**需求讨论稿 v0.10 · 2026-12-16**
 
 [返回设计总览](multi-user-multi-system-overview.md) · 配套文档 [业务动线与功能页重构方案](multi-user-multi-system-page-plan.md) 按 P01～P15 说明入口、页面布局、保存范围和交付顺序。
 
@@ -10,6 +10,8 @@ v0.5（2026-12-15）记录第 0 批完成：§5.1 的「批量预检」「RAW」
 
 v0.6（2026-12-15）记录当日评审的六项决定，见 §7「评审记录」：首批不含 P05 共用编辑器；交付顺序收窄调整；Q01 的键来源定为「场景声明、同键即同一位置」；矩阵按系统展示、格内逐服务列出；载体用模板引用、首期接受不自动刷新（T06 的通过条件随之改写）；Carry 首期按共享（T23 按共享判）。追问的三项同日定下：原第二批「编排与运行」紧随映射来源之后，为第三步；Carry「随人」选框列入计划；Q02～Q04 按建议确认（Q04 只定了不新增指定环境）。
 
+v0.10（2026-12-16）记录对第三份外部评审的整改（台账 §3.102）：执行器右栏的两条 P1 —— 清空默认方案自带的配置后切换队列，右栏与发起不一致；快速切回原场景时装配结果串位。纯前端，零后端 / 零契约 / 零迁移，本稿条文与用例编号不变；§8 的核实补充记一条（两条已修、各有前端用例），地址未落点的软硬口径一项注明第三份评审再次点名。评审另提的两条新问题（方案数据两份来源、超限输入的显示值）已对代码核实并复现，只记录、未修（台账 §3.103），§8 的核实补记一条。
+v0.9（2026-12-15）记录对当日第二份外部评审的整改（台账 §3.101）：执行动线的五条（换方案丢项目凭证、发起后仍可改待发条目、预检与执行用的绑定不同、装配无过期保护、原值为 `null` 的账号字段被写成空串），以及「执行配置解析分散」的第一步（预检、生效预览、派发三入口共用一份解析；Adhoc、Graph、集成链留到第三步开场）。§8 新增 T24（临时换绑与凭证来源下预检与派发一致），T08、T09、T18 补本机真实走查的结果；§9 补解析器与新用例的入口。T01～T23 编号不变。
 v0.8（2026-12-15）记录对当日外部评审的整改（台账 §3.100）：A05（项目凭证）的账号扩展字段读面收口、A04 与 A05 共用的表单对账号字段的处理、执行器右栏的配置与发起一致；本稿条文与用例编号不变。
 v0.7（2026-12-15）记录第一批（维护边界）已于 2026-12-15 完成（v0.7，台账 §3.99）：A03、A04、A05、B01 四行的可行性补落地情况；§8 的 T09、T18 补用例覆盖到哪一步。纯前端，零后端 / 零契约 / 零迁移；逐项见台账 §3.99。
 
@@ -289,7 +291,7 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 
 ## 8. 验收场景基线
 
-下列是评审用例，未执行。涉及待决能力的用例需随决策补充精确预期。T21～T23 为 v0.4 据 v0.3 评审稿新增，T01～T20 编号不变。
+下列是评审用例，未执行。涉及待决能力的用例需随决策补充精确预期。T21～T23 为 v0.4 据 v0.3 评审稿新增，T01～T20 编号不变。T24 为 v0.9 据 2026-12-15 第二份评审新增。
 
 | 编号 | 场景 | 通过条件 |
 |---|---|---|
@@ -300,8 +302,8 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 | T05 | 两位销售员 | 同角色不同参与者可独立换人，不相互覆盖 |
 | T06 | A → B → A | 最后一步恢复 A 的正确认证上下文。过期的口径按 2026-12-15 评审：模板写法下那一步以认证失败停下、不重放，用户重新发起（原「含过期刷新」改写） |
 | T07 | 同一系统多组织 | 多候选明确消歧，组织参数和会话一致 |
-| T08 | 无需认证的接口 | 不要求无关账户 |
-| T09 | 编排中补齐、临时换人、取消 | 保留原草稿，管理员和普通用户都不会隐式改写共享身份（2026-12-15 第一批：管理员侧由 `UsersCard` 用例保证 —— 那列发不出 `PATCH`；非管理员只进草稿。临时换人未做） |
+| T08 | 无需认证的接口 | 不要求无关账户（2026-12-15 本机真实走查：步骤不带任何身份引用的场景，预检通过、不要求任何账户） |
+| T09 | 编排中补齐、临时换人、取消 | 保留原草稿，管理员和普通用户都不会隐式改写共享身份（2026-12-15 第一批：管理员侧由 `UsersCard` 用例保证 —— 那列发不出 `PATCH`；非管理员只进草稿。临时换人未做。2026-12-15 本机真实走查：普通成员一侧已走 —— 编排页「凭证与调用身份」加身份映射、换凭证选择，全程没有写请求；管理员一侧未走，技术运营账号不拥有可编辑的场景） |
 | T10 | SIT 切换 UAT | 步骤保持不变，取数、调试和运行目标一致，缺项明确阻断 |
 | T11 | 数据集行级账户 | 各行独立匹配，缺失或越界能定位到行 |
 | T12 | 多场景并行与重试 | 认证会话、变量和结果相互隔离 |
@@ -310,12 +312,13 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 | T15 | 个人令牌运行有权限的项目场景 | 按本人凭证解析，项目配置不改变凭证归属 |
 | T16 | 旧 RAW 与增强 RAW | 旧请求跳过方案并关闭 Carry。新增覆盖仅作用于指定参与者和系统 |
 | T17 | Adhoc 多系统 | 旧步骤形状与版本选择兼容。新增参数路径验证后再启用 |
-| T18 | 更新密码、换账户、删除后同名重建 | 原 ID 的改密保留引用，新 ID 复核范围，错误可定位（2026-12-15 第一批：改密 patch 只带 password 有用例；换账户未做，同名重建见下方核实补充） |
+| T18 | 更新密码、换账户、删除后同名重建 | 原 ID 的改密保留引用，新 ID 复核范围，错误可定位（2026-12-15 第一批：改密 patch 只带 password 有用例；换账户未做，同名重建见下方核实补充。2026-12-15 本机真实走查：改密、删除、同名重建三步都走通，重建后身份条目仍引用到它；个人池的编辑表单发整份表单（其余字段按原值写回），「只带 password」说的是项目池表单） |
 | T19 | 复制、导入和跨项目迁移 | 缺项待修复，不外带秘密值，不猜测替代组合 |
 | T20 | 普通与集成历史重跑 | 展示各自配置来源和差异，重新检查当前使用权限 |
 | T21 | 配置来源三态的预检与派发一致（v0.4） | 省略配置 ID、显式选同一默认、显式选失效配置，三种输入下批量预检与派发给出的有效身份、圈定和环境一致。失效配置报同一错误 |
 | T22 | 方案、组合与配置换用叠加（v0.4） | 方案把某服务映到一个身份，配置再换掉该身份。预检与派发看到同一个最终身份，环境与圈定判断一致 |
 | T23 | 换账户后的 Carry（v0.4） | 同一服务先后用 A、B 执行，核对服务端返回的实际操作者与组织字段。组织字段按业务确认的结论判定：共享则各步相同，随人则各步不同（2026-12-15 评审定：首期按共享判，各步相同；「随人」分支随已列入计划的「随人」选框补） |
+| T24 | 右栏临时换绑与凭证来源下的预检与派发（v0.9） | 预检与派发对同一份生效绑定与同一个凭证来源给同一个结论。预检有硬信号（上下文不可用、未圈定）的格，派发必拒且码相同；派发因软信号（缺账户、缺地址、缺登录口）拒绝时，点名的那一组与预检的清单一致；两面都放行的格，预检不得有任何缺项清单。生效预览与派发多错并存时先后相同（配置 404 先于绑定），组合缺失同码 409 |
 
 另需覆盖项目归档、令牌过期或轮换、接口版本失效、默认配置缺失、混合环境、重复请求、取消和 Webhook 投递失败。对旧请求建议比对升级前后的实际账户 ID、环境、接口修订、Carry 来源、结果及错误码，不能只比较 HTTP 状态。
 
@@ -333,6 +336,10 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 - T15 已有用例（v0.5）：个人令牌运行有权限的项目场景，按本人凭证池解析，项目池的同名账户不参与；经接口改本人账户口令后，同一张令牌不重签即可再跑；本人池缺账户是 409 account_missing，带 credentialSource=project 是 422。
 - T23 的预期取决于业务对组织类字段的确认，确认前不执行（v0.4）。（2026-12-15 评审定：首期按共享判，共享分支可执行；「随人」分支随已列入计划的「随人」选框补，见 §7 评审记录的追问决定。）
 - 现有测试缺口五类：RAW 的预览与预检、个人令牌运行项目场景、同一服务切换账户、并行数据行不串号、批量预检与派发的一致性。（v0.5：五类均已补齐，见迁移稿 §0。）
+- T24 对应的现状差异已修（v0.9）：预检此前不收临时绑定与凭证来源，按方案原值判，派发只认请求。现在预检、生效预览、派发经同一份解析（`services/execution_context.py`），九格对拍与「预览同序同码」有用例。Adhoc、Graph、集成链仍各自编排，留到第三步开场收拢。
+- 地址未落点在预检里是软信号（黄字、计入可跑），在派发里是硬门（409 `address_missing`）。这是既有口径，v0.9 未改，待定：改成硬信号并给执行器加「重新预检」入口，或维持现状（v0.9 只把文案改准）。（v0.10：仍未改；第三份外部评审再次点名，建议第三步「编排与运行」重构之前定下统一规则。）
+- 执行器右栏的两处「看到的与发出的不一致」已修（v0.10，台账 §3.102）：默认方案自带配置时，用户清空后切走再切回，右栏被方案原值顶回而发起照清空后的值发；快速 A → B → A 时晚到的装配结果落到 A 的右栏。修法是右栏载荷存完整的编辑状态、面板按键回填、「已定制」按取值判定，装配的过期保护补成「宿主立即作废 + 落地时校验序号与场景号」两道闸。各有前端用例（`Runner.queue-state.test.ts`、`RunConfigPanel.embed.test.ts`、`useRunAssembly.test.ts`），不涉及预检与派发口径，没有新增 T 号。
+- 执行器右栏另有两处不一致已核实、**未修**（v0.10，台账 §3.103）：方案在别的页面改过之后，右栏显示装配体重取来的新方案，预检与发起用入队时的快照（执行器手里有两份方案数据，没有版本比对，也没有提示）；次数 / 并发填超限值时输入框照显，载荷按上限钳位，卡片摘要与请求是钳位后的值。修法待定：评审建议前者走「入队后以队列持有的方案为准，检测到新版本时提示刷新，刷新后重新预检」，后者「失焦时修正次数与并发，或显示校验错误并禁用启动」。方案读面已带 `revision`（后端 `services/scheme_store.py`），做版本比对不缺字段。修法定了再定是否立 T 号（「方案版本一致性」目前没有 T）。
 
 ## 9. 代码与验证入口
 
@@ -344,7 +351,7 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 | 组合与执行配置 | [组合页面](../src/gimbal-platform/frontend/src/components/project/modules/AccountCombosModule.vue) · [组合合并](../src/gimbal-platform/backend/app/services/account_combo.py) · [配置选择](../src/gimbal-platform/backend/app/services/exec_config.py) |
 | 执行主体和范围 | [执行资格](../src/gimbal-platform/backend/app/routers/_ownership.py) · [令牌范围](../src/gimbal-platform/backend/app/services/access_token.py) · [项目令牌测试](../src/gimbal-platform/backend/tests/test_authz_m2b_q2_project_tokens.py) |
 | RAW、参数与临时调用 | [运行与预览](../src/gimbal-platform/backend/app/routers/runs.py) · [参数契约](../src/gimbal-platform/backend/app/services/run_params.py) · [Adhoc](../src/gimbal-platform/backend/app/services/adhoc_run.py) · [入站参数测试](../src/gimbal-platform/backend/tests/test_run_params_inbound.py) · [临时调用测试](../src/gimbal-platform/backend/tests/test_adhoc_run.py) |
-| 取数、预检和派发 | [查询上下文](../src/gimbal-platform/backend/app/services/query_context.py) · [预检](../src/gimbal-platform/backend/app/routers/run_precheck.py) · [派发](../src/gimbal-platform/backend/app/services/run_dispatcher.py) |
+| 取数、预检和派发 | [查询上下文](../src/gimbal-platform/backend/app/services/query_context.py) · [预检](../src/gimbal-platform/backend/app/routers/run_precheck.py) · [派发](../src/gimbal-platform/backend/app/services/run_dispatcher.py) · [生效执行上下文](../src/gimbal-platform/backend/app/services/execution_context.py)（v0.9） |
 | Carry | [构建](../src/gimbal-platform/backend/app/services/carry_injection.py) · [物化](../src/gimbal-platform/backend/app/services/run_materialize.py) |
 | 批量、自动执行与历史 | [Graph](../src/gimbal-platform/backend/app/services/graph_dispatch.py) · [集成任务](../src/gimbal-platform/backend/app/services/integration_dispatch.py) · [重跑](../src/gimbal-platform/backend/app/routers/executions.py) · [配置绑定测试](../src/gimbal-platform/backend/tests/test_upc_m3_exec_config_binding.py) |
 | 运行时和迁移 | [凭证装载](../src/gimbal-platform/backend/app/services/run_prepare.py) · [认证管理](../src/gimbal/auth/manager.py) · [认证会话](../src/gimbal/auth/session.py) · [场景资产包](../src/gimbal-platform/backend/app/services/scenario_asset_package.py) |
@@ -352,7 +359,7 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 | 引擎 | [会话登记表](../src/gimbal/auth/registry.py) · [预处理](../src/gimbal/preprocessor/scenario_preprocessor.py) · [编译检查](../src/gimbal/compiler/pipeline.py) · [调用与认证注入](../src/gimbal/strategy/builtin/call.py) · [引擎服务](../src/gimbal/core/server.py) |
 | 契约门与迁移 | [契约生成](../scripts/gen_api_contract.py) · [前端类型生成](../scripts/gen_frontend_contract.py) · [契约守卫测试](../src/gimbal-platform/backend/tests/test_api_contract.py) · [迁移漂移门](../scripts/check_migration_drift.py) |
 
-现有测试缺口五类已在第 0 批补齐（v0.5）：`test_raw_preview`、`test_precheck_dispatch_consistency`、`test_personal_token_project_scenario`、`test_v02_identity_isolation`。Adhoc 携带执行配置的用例已有，见配置绑定测试里的 `test_adhoc_personal_config_only`。
+现有测试缺口五类已在第 0 批补齐（v0.5）：`test_raw_preview`、`test_precheck_dispatch_consistency`、`test_personal_token_project_scenario`、`test_v02_identity_isolation`。Adhoc 携带执行配置的用例已有，见配置绑定测试里的 `test_adhoc_personal_config_only`。v0.9 新增[解析器用例](../src/gimbal-platform/backend/tests/test_execution_context.py)，`test_precheck_dispatch_consistency` 增 T24 八条；执行器这一侧的用例见前端 `views/__tests__/Runner.queue-state.test.ts`（v0.10 增补清空配置的恢复、快速切回不串位、「已定制」按取值判定；面板与装配体两层分别在 `components/composer/__tests__/RunConfigPanel.embed.test.ts`、`composables/__tests__/useRunAssembly.test.ts`）。
 
 ---
 
@@ -362,3 +369,5 @@ v0.2 增加一项前置决策 [Q00 配置与组合的边界](multi-user-multi-sy
 *2026-12-15 v0.6 —— 记录当日评审的六项决定：§7 新增「评审记录」表（日期、问题号、决定、影响项、验收证据），同日追问的三项也记入表内（原第二批紧随映射来源之后、「随人」选框列入计划、Q02～Q04 确认），Q01 的键来源标为已定，节首注明首批范围已定；§2.1 的格内展示标为已定；§6 的 B04 注明共用编辑器后置；§8 的 T06 通过条件按「不自动刷新、认证失败即停」改写，T23 注明首期按共享判、「随人」分支随选框补。T01～T23 编号不变。*
 *2026-12-15 v0.7 —— 记录第一批（维护边界）已于 2026-12-15 完成（v0.7，台账 §3.99）：§6 的 A03、A04、A05、B01 补落地情况；§8 的 T09、T18 注明用例覆盖到哪一步、哪些未做。T01～T23 编号不变。*
 *2026-12-15 v0.8 —— 记录对当日外部评审的整改（台账 §3.100）：仅版本说明，条文未动。T01～T23 编号不变。*
+*2026-12-15 v0.9 —— 记录对当日第二份外部评审的整改（台账 §3.101）：§8 新增 T24，T08、T09、T18 补本机真实走查的结果，核实补充增两条（T24 的现状差异已修、地址未落点的软硬口径待定）；§9 的「取数、预检和派发」补解析器入口，新用例补一句。T01～T23 编号不变，新增 T24。*
+*2026-12-16 v0.10 —— 记录对第三份外部评审的整改（台账 §3.102）：§8 的核实补充增一条（执行器右栏两处不一致已修、各有前端用例），地址未落点一条注明评审再次点名；§9 的执行器用例一句补三份用例文件。评审另提的两条新问题只记录、未修（台账 §3.103）：版本说明补一句，§8 的核实补充再增一条。T01～T24 编号不变，没有新增 T 号。*
