@@ -98,6 +98,65 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-15 12:3x — `4d652d2b` 前端换包 + Plate 重启对齐语料(无迁移,后端未动)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「提交,继续处理后续内容」。部署树 `/root/gimbal`,
+  工作树 = 推送后的远端头 `4d652d2b`(自 12:0x 轮的 `8bef57e0` 快进两笔:`1841343b` 执行器
+  页面的预检与生效预览带整批选定的执行配置、配置不可用单独说明(台账 §3.98);`4d652d2b`
+  设计稿 v0.5,纯文档)。**无新迁移**:范围内没有 alembic 版本文件,live `alembic current` 仍 =
+  `0081_project_join (head)`。**后端未动**:本范围零后端改动,进程仍是 12:0x 轮起的那个
+  (pid 3951992)。前端:拉取侧门槛 vue-tsc 0 / eslint 0 / vitest 241 文件 2431 passed +
+  1 skipped(node v22.23.3)→ vite build 21.5 秒 → 新包先拷到 `dist.new-20261215-1232`、
+  **352 个文件** sha256 与构建产物全同后再换入,入口 `index-DtxMQnyi.js`(上轮
+  `index--oswX8n1.js`,352 个文件;141 个带哈希的文件换了名字,同路径的 211 个里只有
+  `index.html` 内容变了);:8188 入口 HTML 与 dist 逐字节一致、**全部 352 个文件**经 :8188
+  取回的 sha256 与构建产物相同、旧入口取回 404、`/login` 200、`/admin/authz` 回落 SPA 壳
+  200、`/api/health` 经 :8188 200、`GET /api/admin/authz/reference` 经 :8188 401。旧包留
+  `dist.bak-20261215-1232`(换包前核对过备份与换包前的线上包 352 文件一致)。
+  **Plate 重启对齐语料**(12-10 20:1x 轮记的欠账):自 12-07 09:1x 轮重启 Plate 的 `0b20020d`
+  起,`src/gimbal_plate`、`src/gimbal-plate`、`src/gimbal` 与语料目录 `systems/` 的差异只有
+  一条 —— `d4d2e976` 删了 `systems/platform/endpoints/platform.scenarios.post_import.md`;
+  登记表是启动时装入内存的,重启前 `GET /api/systems/platform/endpoint` 回 **152** 条、仍带着
+  那条(单项 200),磁盘上已是 151 个文件。重启前只读核对:共享库 57 个场景里引用它的 0 个、
+  在途执行 0。`systemctl restart gimbal-plate`(12:35:26),12:35:29 `Application startup
+  complete`,`/healthz` 200 且 `m2_pool` pooled(约 3 秒),启动日志无 ERROR / WARNING;重启后
+  登记表 `platform` **151** / `fin` 23 / `jira` 2,与磁盘文件数一致,那条端点单项取回 404;
+  `/plate/healthz` 经 :8188 200;后端日志自 Plate 重启起无 Plate 相关失败。`healthz` 的
+  `git_head` 是实时读仓库的(`4d652d2b`),只当探活。回滚:前端恢复 `dist.bak-20261215-1232`;
+  Plate 那条端点定义已退役,不需要回。浏览器实测未做(没有测试账号,不往共享库建数据);已开着
+  页面的人刷新一次即拿到新包。
+
+- **2026-12-15 12:0x — 切到最新分支 `feat/multi-system-batch0`,远端头 `8bef57e0` 只重启后端
+  (无迁移;多用户执行改造第 0 批上线,前端包未变、未换包)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「切换到最新代码 最新分支」后「继续 0 阶段收尾」。
+  部署树 `/root/gimbal` 从 `feat/row-actions-menu`(`18edd361`)切到**最新分支**
+  `feat/multi-system-batch0`(它包含前者,快进无冲突),工作树的后端 = 推送后的远端头
+  `8bef57e0`。自上一轮上线的 `b2d2ea9b` 起,后端只有第 0 批的三笔(`3e275a29` 六项一致性
+  修复、`d597acb5` 临时调用组装的步骤不带 `id`、`8bef57e0` 补 V02 / T15 测试),其余都是
+  设计文档。**无新迁移**:范围内没有 alembic 版本文件,live `alembic current` =
+  `0081_project_join (head)` = 代码 head,不动库、无 dump。部署前只读核对:远端头 = 本地头、
+  执行记录在途 0(近 7 天 0)、启用中的集成订阅 0。后端:`systemctl restart gimbal-platform`
+  (12:07:55,优雅停机 drained 3 in-flight dispatcher(s)),12:08:00 `Application startup
+  complete`,中断约 3 秒,启动日志无 ERROR / WARNING;`/api/health` 直连与经 :8188 均 200;
+  未登录探活 `GET /api/auth/me`、`GET /api/admin/authz/reference` 经 :8188 均 401 在位;
+  live `/openapi.json` **245 路径 / 315 个方法**,路径与方法集合重启前后都与契约快照一致,
+  **完整 JSON 重启前不等、重启后逐项相等**(运行中的旧进程没有第 0 批的契约内容,
+  `PrecheckResult.execConfigError` 重启后才在线上出现)。前端:门槛在第 0 批的干净树上跑过
+  vue-tsc 0 / eslint 0 / vitest 240 文件 2425 passed + 1 skipped(node v22.23.3;**本机默认
+  node 是 v18.17.0,项目要求 ≥22.12,vitest 起不来,须先切 nvm 的 22**)→ vite build
+  22.9 秒 → **352 个文件 sha256 与线上包逐一相同**(入口 `index--oswX8n1.js` 不变;第 0 批的
+  前端改动只有类型与注释,产物不变)→ **未换包、无新备份**;:8188 入口 HTML 与 dist 逐字节
+  一致、`/login` 200、`/admin/authz` 回落 SPA 壳 200。**执行器页面的收尾修复(台账 §3.98)
+  不在本轮**:改动在工作区、未提交,构建前 `git stash` 暂存、构建后 `stash pop` 恢复,
+  前后差异指纹一致,产物里不含它;提交推送后另走一轮换包。**Plate 未动**:`/plate/healthz`
+  经 :8188 200,进程仍是 12-07 09:21 起的那个(pid 3337308);12-10 20:1x 轮记的语料对齐
+  (`d4d2e976` 删的一条端点定义要重启 Plate 才跟上)仍未做。全量复跑用独立的一次性测试库
+  容器(不碰共享库,用完即删):后端 4138 passed / 3 skipped / 0 failed(504 秒;提交记录是
+  4139 / 2,多出的 1 条跳过是需要真实 Plate 可达的本机回环用例,复跑时把 Plate 地址指向
+  不可达端口以隔离),12 条修复用例在修复前的代码 `57631425` 上全部失败。共享开发库的
+  只读计数记在 `docs/multi-user-multi-system-migration.md` §0。回滚:后端回到 `b2d2ea9b`
+  重启即可(无 schema 变化);前端包未动。浏览器实测未做;部署时有一个客户端
+  (172.16.18.62)在轮询未读数,重启后照常。
+
 - **2026-12-14 20:0x — 拉取 `18edd361` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
   非 :8188 部署契约)**
   (Windows 开发机会话,用户指示「拉取最新代码,部署平台前后端 和Plate服务」。
