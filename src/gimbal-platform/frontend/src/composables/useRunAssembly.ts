@@ -53,6 +53,39 @@ export interface RunConfirmOpts {
   credentialSource?: 'personal' | 'project'
 }
 
+/** confirm / change 载荷 → RunRequest:数据集 ids 派生 + dataSetSelection 权威
+ *  键 + 溯源两键恒带;方案不携带 prefix/mergePolicy/auths/injectCredentials,
+ *  不出现。编排页运行弹窗(dispatch)与执行器队列(Runner)共用 —— 发起
+ *  请求的形状只在这里拼一次(2026-12-15 评审 P1-01 之前执行器自己拼了一份,
+ *  还漏了 runOptions.debug)。 */
+export function buildRunRequest(
+  scenarioId: string,
+  dataSetSelection: DataSetSelection[],
+  opts: RunConfirmOpts,
+): RunRequest {
+  // W19:执行参数收进 runOptions(M2 生成物形状,内层 snake_case;
+  // 全默认时不带键)
+  const ro: RunOptions = {}
+  if (opts.stepTo != null) ro.step_to = opts.stepTo
+  if (opts.nRuns && opts.nRuns !== 1) ro.n_runs = opts.nRuns
+  if (opts.parallel && opts.parallel !== 1) ro.parallel = opts.parallel
+  if (opts.debug) ro.debug = opts.debug
+  return {
+    scenarioId,
+    schemeId: opts.schemeId,
+    schemeName: opts.schemeName,
+    dataSetIds: dataSetSelection.map((s) => s.datasetId),
+    ...(dataSetSelection.length ? { dataSetSelection } : {}),
+    ...(Object.keys(ro).length ? { runOptions: ro } : {}),
+    ...(opts.serviceBindings && Object.keys(opts.serviceBindings).length
+      ? { serviceBindings: opts.serviceBindings } : {}),
+    ...(opts.injectionEntryIds?.length
+      ? { injectionEntryIds: opts.injectionEntryIds } : {}),
+    ...(opts.credentialSource === 'project'
+      ? { credentialSource: 'project' } : {}),
+  }
+}
+
 export function useRunAssembly(scenarioId: Ref<string | null | undefined>) {
   // ── 取数落点 ─────────────────────────────────────────────────
   const scenario = ref<Scenario | null>(null)
@@ -149,37 +182,15 @@ export function useRunAssembly(scenarioId: Ref<string | null | undefined>) {
     return true
   }
 
-  /** dispatch 段:confirm 载荷 → RunRequest(dataSetIds 派生 + dataSetSelection
-   * 权威键 + 溯源两键恒带;方案不携带 prefix/mergePolicy/auths/injectCredentials
-   * 不出现)。网络/4xx 异常原样抛给调用方(各自的错误呈现不同)。 */
+  /** dispatch 段:confirm 载荷 → RunRequest(buildRunRequest;网络 / 4xx 异常
+   *  原样抛给调用方,各自的错误呈现不同)。 */
   async function dispatch(
     dataSetSelection: DataSetSelection[],
     opts: RunConfirmOpts,
   ): Promise<RunScenarioResult> {
     const sid = scenarioId.value
     if (!sid) throw new Error('scenarioId is not set')
-    // W19:执行参数收进 runOptions(M2 生成物形状,内层 snake_case;
-    // 全默认时不带键)
-    const ro: RunOptions = {}
-    if (opts.stepTo != null) ro.step_to = opts.stepTo
-    if (opts.nRuns && opts.nRuns !== 1) ro.n_runs = opts.nRuns
-    if (opts.parallel && opts.parallel !== 1) ro.parallel = opts.parallel
-    if (opts.debug) ro.debug = opts.debug
-    const body: RunRequest = {
-      scenarioId: sid,
-      schemeId: opts.schemeId,
-      schemeName: opts.schemeName,
-      dataSetIds: dataSetSelection.map((s) => s.datasetId),
-      ...(dataSetSelection.length ? { dataSetSelection } : {}),
-      ...(Object.keys(ro).length ? { runOptions: ro } : {}),
-      ...(opts.serviceBindings && Object.keys(opts.serviceBindings).length
-        ? { serviceBindings: opts.serviceBindings } : {}),
-      ...(opts.injectionEntryIds?.length
-        ? { injectionEntryIds: opts.injectionEntryIds } : {}),
-      ...(opts.credentialSource === 'project'
-        ? { credentialSource: 'project' } : {}),
-    }
-    return runScenario(body)
+    return runScenario(buildRunRequest(sid, dataSetSelection, opts))
   }
 
   return {

@@ -257,3 +257,35 @@ describe('读取列表失败(页面稿 P02:提供重试,不能显示为「没有
     w.unmount()
   })
 })
+
+describe('账号字段:存量值不被字符串化、重名拦截(2026-12-15 评审 P2-01)', () => {
+  it('只改一个字段:没动的数字 / 嵌套值按原值写回,patch 只带 accountFields', async () => {
+    vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({ items: [{
+      ...CRED, accountFields: { retry: 3, meta: { x: 1 }, orgNo: 'A' },
+    }] } as never)
+    const w = await openEdit()
+    // 行序 = 对象键序:0 retry、1 meta、2 orgNo;输入框里按文本显示
+    expect((q('[data-testid="f-af-value-0"]')!.element as HTMLInputElement).value).toBe('3')
+    await q('[data-testid="f-af-value-2"]')!.setValue('B')
+    await q('form')!.trigger('submit')
+    await vi.waitFor(() => expect(credApi.patchProjectCredential).toHaveBeenCalled())
+    const patch = vi.mocked(credApi.patchProjectCredential).mock.calls[0][2]
+    expect(patch).toEqual({ accountFields: { retry: 3, meta: { x: 1 }, orgNo: 'B' } })
+    w.unmount()
+  })
+
+  it('重名 → 不发 patch,提示点名重复的键', async () => {
+    vi.spyOn(credApi, 'listProjectCredentials').mockResolvedValue({ items: [{
+      ...CRED, accountFields: { orgNo: 'A' },
+    }] } as never)
+    const w = await openEdit()
+    await q('[data-testid="f-af-add"]')!.trigger('click')
+    await q('[data-testid="f-af-key-1"]')!.setValue(' orgNo ')   // 去首尾空白后重名
+    await q('[data-testid="f-af-value-1"]')!.setValue('B')
+    await q('form')!.trigger('submit')
+    await vi.waitFor(() => expect(
+      q('[data-testid="f-account-fields-error"]')!.text()).toContain('orgNo'))
+    expect(credApi.patchProjectCredential).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})

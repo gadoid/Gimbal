@@ -764,11 +764,12 @@ const formKnownSystems = computed<string[]>(() => [
   ...(systemExtra.value ? [systemExtra.value] : []),
 ])
 
-function accountFieldsFromRow(row: AuthSession): Record<string, string> {
+/** 行上的账号字段原样交给共用表单:显示(按文本)与「没动过的行提交原值」
+ *  都由表单做 —— 这里不先转字符串(2026-12-15 评审 P2-01) */
+function accountFieldsFromRow(row: AuthSession): Record<string, unknown> {
   const src = row.accountFields
-  if (!src || typeof src !== 'object') return {}
-  return Object.fromEntries(
-    Object.entries(src).map(([k, v]) => [k, v == null ? '' : String(v)]))
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return {}
+  return { ...src }
 }
 
 function openForm(values: CredentialFormValues): void {

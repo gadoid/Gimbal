@@ -7,6 +7,15 @@
   `footer=false`(队列级「发起执行」取代单条确认),宽度自适应容器,不读
   固定弹窗宽。
 
+  两种宿主下的状态归属:
+  - 弹层壳:面板自己持有状态,点「发起运行」才 emit confirm(经闸)。
+  - 右栏内嵌(footer=false):队列条持有运行配置,面板只是它的编辑器 ——
+    挂载时从 initialSchemeId / initialOpts 取这条已存的配置,之后任何
+    输入变化都 emit change(与 confirm 同构的载荷,不过闸),宿主存回队列
+    条;生效预览、预检、发起消费的是同一份。(2026-12-15 评审 P1-01:此前
+    内嵌态没有确认键,面板里的方案 chip / 绑定 / 凭证来源 / 参数只进面板
+    自己的生效预览,预检与发起用的是队列卡片上的方案与方案原值。)
+
   显式绑定 / 降级 / 总量闸 / 失效判定等纯函数来自 utils/run-bindings.ts
   (单源,§1.5);死集输入 = 宿主传入的 deadEntryIds(useInjectableSurface
   的唯一派生,本组件不复算)。
@@ -67,17 +76,6 @@
           <span v-if="degraded(row.service)" class="rd-bind-warn">别名已删,该服务退回服务键本身</span>
         </div>
         <p v-if="!serviceRows.length" class="rd-empty">场景未声明且未引用任何 service</p>
-      </section>
-
-      <!-- 凭证来源(authz M2a S8:项目区场景可选项目凭证;缺省个人)。
-           §8.2 后无「执行环境」显式位 —— 环境随身份标签链解析
-           (身份 > 项目默认 > 平台默认),预检缺项会以 409 指路 -->
-      <section v-if="projectId != null" class="run-section">
-        <label class="run-label">凭证来源 <span class="muted small">(手动执行默认个人凭证,可切换项目凭证)</span></label>
-        <select v-model="credentialSource" class="env-select" data-testid="credential-source">
-          <option value="personal">个人凭证(我的账户池)</option>
-          <option value="project">项目凭证(项目管理员维护)</option>
-        </select>
       </section>
 
       <!-- 基础设置(stepTo / nRuns × parallel;凭证策略·前缀·预设不进方案,ADR-0003 #25) -->
@@ -197,6 +195,19 @@
       </div>
     </template>
 
+    <!-- 凭证来源(authz M2a S8:项目区场景可选项目凭证;缺省个人)。它是这次
+         执行级的选择,与方案无关 —— 两条方案路径都要能切(此前只放在默认
+         方案的分支里,自建方案下切不了项目凭证)。
+         §8.2 后无「执行环境」显式位 —— 环境随身份标签链解析
+         (身份 > 项目默认 > 平台默认),预检缺项会以 409 指路 -->
+    <section v-if="selected && projectId != null" class="run-section">
+      <label class="run-label">凭证来源 <span class="muted small">(手动执行默认个人凭证,可切换项目凭证)</span></label>
+      <select v-model="credentialSource" class="env-select" data-testid="credential-source">
+        <option value="personal">个人凭证(我的账户池)</option>
+        <option value="project">项目凭证(项目管理员维护)</option>
+      </select>
+    </section>
+
     <!-- 错误显示 -->
     <div v-if="lastRunError" class="run-error">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -219,7 +230,8 @@
       </div>
     </div>
 
-    <!-- footer(摘要 + 确认/取消):仅弹层壳渲染;右栏内嵌由宿主给队列级动作 -->
+    <!-- footer(摘要 + 确认/取消):仅弹层壳渲染;右栏内嵌时面板的任何改动
+         经 change 事件即时交给宿主(执行器存回它自己的队列条),由宿主发起 -->
     <footer v-if="footer" class="run-footer">
       <div class="run-summary">
         <span v-if="selected?.isDefault" class="summary-chip">基线 ×{{ nRuns || 1 }}</span>
@@ -279,6 +291,7 @@ import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue
 import { listAllAliases, type ServiceAliasRow } from '@/api/service-aliases'
 import type { DataSetSelection, ServiceBinding, SchemeV2 } from '@/api/scenario-composer'
 import { EMPTY_RUN_OPTIONS } from '@/api/scenario-composer'
+import type { RunConfirmOpts } from '@/composables/useRunAssembly'
 import { scenarioSchemesUrl } from '@/utils/links'
 import type { Scenario, DataSetSummary } from '@/types/scenario-composer'
 import type { AssertionEntry, LegacyAssertionEntry } from '@/types/assertion-registry'
@@ -299,7 +312,9 @@ const props = withDefaults(defineProps<{
   lastRunError?: string | null
   /** 运行方案(default 置顶由宿主保证) */
   schemes: SchemeV2[]
-  /** 深链预选(工作台「▶ 运行此方案」);null/不在列表 = 默认方案 */
+  /** 方案的初值:弹层壳 = 深链预选(工作台「▶ 运行此方案」);右栏内嵌 =
+   *  队列条当前的方案,宿主换方案(卡片上的下拉)时 chip 跟随。
+   *  null / 不在列表 = 默认方案 */
   initialSchemeId?: string | null
   /** 绑定行 = 声明 ∪ 引用并集(D3);declaredUrl null = 未声明引用行 */
   serviceRows: ServiceRow[]
@@ -315,9 +330,13 @@ const props = withDefaults(defineProps<{
   /** 宿主整批选定的执行配置(执行配置分层②,执行器启动条下拉)—— 只
    *  透传给生效预览:预览与预检、发起按同一套配置算;null = 不带 */
   execConfigId?: number | null
+  /** 右栏内嵌:这条队列项已存的配置(宿主每次换选中条重新挂载本面板并
+   *  传入)—— 凭证来源 / 绑定 / 参数 / 调试从它取初值;null = 方案原值 */
+  initialOpts?: RunConfirmOpts | null
 }>(), {
   projectId: null,
   execConfigId: null,
+  initialOpts: null,
   footer: true,
   scenario: null,
   dataSets: () => [] as DataSetSummary[],
@@ -376,6 +395,13 @@ const emit = defineEmits<{
       /** authz M2a S8:'project' = 用场景所属项目的项目凭证 */
       credentialSource?: 'personal' | 'project'
     },
+  ]
+  /** 右栏内嵌(footer=false):任何输入变化即发出,载荷与 confirm 同构但
+   *  不经过 confirm 的闸(总量闸在后端 dispatch 侧另有权威实现)。宿主
+   *  据此把右栏的配置存回它的队列条 —— 预检、发起、生效预览同一份 */
+  change: [
+    dataSetSelection: DataSetSelection[],
+    opts: RunConfirmOpts,
   ]
   /** 另存为方案(仅默认方案态):当前绑定与参数存为自建方案 */
   saveAsScheme: [body: Omit<SchemeV2, 'schemeId' | 'isDefault'>]
@@ -478,6 +504,35 @@ watch(selected, (s) => {
   saveAsName.value = ''
 }, { immediate: true })
 
+// ── 右栏内嵌:从宿主回填这条队列项已存的配置 ─────────────────────
+// 上面两个 immediate 的 watch 先铺方案原值,这里再覆盖右栏改过的项。
+// credentialSource 不跟方案走(执行级的选择),不在那两个 watch 里。
+{
+  const init = props.initialOpts
+  if (init) {
+    if (init.credentialSource === 'project') credentialSource.value = 'project'
+    if (init.stepTo != null) stepTo.value = init.stepTo
+    if (init.nRuns != null) nRuns.value = init.nRuns
+    if (init.parallel != null) parallel.value = init.parallel
+    if (init.debug) {
+      debugEnabled.value = true
+      debugPause.value = init.debug.pause ?? 'on_failure'
+      debugBreakpoints.value = (init.debug.breakpoints ?? []).join(', ')
+    }
+    for (const [svc, b] of Object.entries(init.serviceBindings ?? {})) {
+      if (b?.alias && bindings.value[svc]) bindings.value[svc] = { alias: b.alias }
+    }
+  }
+}
+
+// 宿主驱动的方案切换(执行器队列卡片上的方案下拉):宿主把队列条的方案
+// 传回来,chip 跟着走。面板里点 chip 是反方向(chip → change → 宿主存回),
+// 传回来的是同一个值,这里不重复触发。
+watch(() => props.initialSchemeId, (id) => {
+  if (!id || id === selectedId.value) return
+  if (props.schemes.some((s) => s.schemeId === id)) selectedId.value = id
+})
+
 // ── 另存为方案(仅默认方案态)──────────────────────────────────
 function onSaveAsScheme() {
   const name = saveAsName.value.trim()
@@ -508,10 +563,60 @@ const totalRuns = computed(() => {
   return sumRows(selected.value) * Math.max(selected.value.injectionEntryIds.length, 1)
 })
 
+/** 当前配置 → 载荷(confirm 与 change 同构):默认方案 = 右栏的绑定与参数,
+ *  自建方案原样展平(不允许运行时篡改,D3);溯源两键恒带;凭证来源是
+ *  执行级的选择,两条路径都带。输入按后端 schema 上限钳位(防 422)。 */
+function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts } | null {
+  const s = selected.value
+  if (!s) return null
+  const nr = Math.min(64, Math.max(1, Math.floor(nRuns.value || 1)))
+  const par = Math.min(64, Math.max(1, Math.floor(parallel.value || 1)))
+  const credential = props.projectId != null && credentialSource.value === 'project'
+    ? { credentialSource: 'project' as const } : {}
+  const common = { schemeId: s.schemeId, schemeName: s.name }
+  if (s.isDefault) {
+    const serviceBindings = assembleExplicitBindings(bindings.value, props.serviceRows)
+    // C6:调试装载(仅默认方案基线单 case;引擎约束 nRuns=1)
+    const debugSpec = (debugEnabled.value && nr === 1)
+      ? {
+          pause: debugPause.value,
+          ...(debugBreakpoints.value.trim()
+            ? { breakpoints: debugBreakpoints.value.split(/[,，]/)
+                .map((x) => x.trim()).filter(Boolean) }
+            : {}),
+        }
+      : undefined
+    return {
+      selection: [],
+      opts: {
+        ...common,
+        ...(stepTo.value !== null ? { stepTo: stepTo.value } : {}),
+        ...(nr !== 1 ? { nRuns: nr } : {}),
+        ...(par !== 1 ? { parallel: par } : {}),
+        ...(Object.keys(serviceBindings).length ? { serviceBindings } : {}),
+        ...(debugSpec ? { debug: debugSpec } : {}),
+        ...credential,
+      },
+    }
+  }
+  return {
+    selection: s.dataSetSelection.map((x) => ({ ...x })),
+    opts: {
+      ...common,
+      ...(s.options.step_to != null ? { stepTo: s.options.step_to } : {}),
+      ...(s.options.n_runs !== 1 ? { nRuns: s.options.n_runs } : {}),
+      ...(s.options.parallel !== 1 ? { parallel: s.options.parallel } : {}),
+      ...(Object.keys(s.serviceBindings).length ? { serviceBindings: { ...s.serviceBindings } } : {}),
+      ...(s.injectionEntryIds.length ? { injectionEntryIds: [...s.injectionEntryIds] } : {}),
+      ...credential,
+    },
+  }
+}
+
 function onConfirm() {
   const s = selected.value
   if (!s) return
-  // 输入钳位(与后端 schema 上限一致,防 422)
+  // 输入钳位写回(摘要 chips 与载荷同值;与后端 schema 上限一致,防 422)
   nRuns.value = Math.min(64, Math.max(1, Math.floor(nRuns.value || 1)))
   parallel.value = Math.min(64, Math.max(1, Math.floor(parallel.value || 1)))
   // 总量闸前置:dispatch 侧 rows × nRuns > 200 整单 409 too_many_runs,
@@ -523,43 +628,23 @@ function onConfirm() {
     return
   }
   if (!s.isDefault && schemeInvalid(s)) return   // 失效禁跑(按钮也禁,双保险)
-  const common = { schemeId: s.schemeId, schemeName: s.name }
-  // C6:调试装载(仅默认方案基线单 case;引擎约束 nRuns=1)
-  const debugSpec = (s.isDefault && debugEnabled.value && nRuns.value === 1)
-    ? {
-        pause: debugPause.value,
-        ...(debugBreakpoints.value.trim()
-          ? { breakpoints: debugBreakpoints.value.split(/[,，]/)
-              .map((x) => x.trim()).filter(Boolean) }
-          : {}),
-      }
-    : undefined
-  if (s.isDefault) {
-    const serviceBindings = assembleExplicitBindings(bindings.value, props.serviceRows)
-    emit('confirm', [], {
-      ...common,
-      ...(stepTo.value !== null ? { stepTo: stepTo.value } : {}),
-      ...(nRuns.value !== 1 ? { nRuns: nRuns.value } : {}),
-      ...(parallel.value !== 1 ? { parallel: parallel.value } : {}),
-      ...(Object.keys(serviceBindings).length ? { serviceBindings } : {}),
-      ...(debugSpec ? { debug: debugSpec } : {}),
-      ...(props.projectId != null && credentialSource.value === 'project'
-        ? { credentialSource: 'project' } : {}),
-    })
-    return
-  }
-  // 自建方案:原样展平(不允许运行时篡改,D3)
-  emit('confirm', s.dataSetSelection.map((x) => ({ ...x })), {
-    ...common,
-    ...(s.options.step_to != null ? { stepTo: s.options.step_to } : {}),
-    ...(s.options.n_runs !== 1 ? { nRuns: s.options.n_runs } : {}),
-    ...(s.options.parallel !== 1 ? { parallel: s.options.parallel } : {}),
-    ...(Object.keys(s.serviceBindings).length ? { serviceBindings: { ...s.serviceBindings } } : {}),
-    ...(s.injectionEntryIds.length ? { injectionEntryIds: [...s.injectionEntryIds] } : {}),
-    ...(props.projectId != null && credentialSource.value === 'project'
-      ? { credentialSource: 'project' } : {}),
-  })
+  const p = currentPayload()
+  if (p) emit('confirm', p.selection, p.opts)
 }
+
+// 右栏内嵌(footer=false):输入一变就把当前配置交给宿主。弹层壳不发 ——
+// 它只在确认时拿。不在挂载时发:没动过右栏的条目没有「已存配置」,
+// 宿主按方案原值发起,与这里未改动时的载荷一致。
+watch(
+  [selectedId, bindings, stepTo, nRuns, parallel,
+   debugEnabled, debugPause, debugBreakpoints, credentialSource],
+  () => {
+    if (props.footer) return
+    const p = currentPayload()
+    if (p) emit('change', p.selection, p.opts)
+  },
+  { deep: true },
+)
 
 // ── S7.3 生效预览:当前方案 + 绑定 + 环境的逐值解析(同 preview 接口)──
 const previewOpen = ref(false)

@@ -257,15 +257,14 @@ function openEdit(c: AuthSession): void {
     password: '',
     token_type: c.token_type as CredentialFormValues['token_type'],
     expires_in: c.expires_in,
-    accountFields: (!src || typeof src !== 'object') ? {}
-      : Object.fromEntries(
-        Object.entries(src).map(([k, v]) => [k, v == null ? '' : String(v)])),
+    // 原样交给共用表单(存量可能是数字 / 嵌套;没动过的行由表单按原值提交)
+    accountFields: (!src || typeof src !== 'object' || Array.isArray(src)) ? {} : { ...src },
   })
 }
 
 /** 账号字段是否没变(存量值可能是非字符串,按字符串比) */
 function sameAccountFields(
-  a: Record<string, unknown> | null | undefined, b: Record<string, string>,
+  a: Record<string, unknown> | null | undefined, b: Record<string, unknown>,
 ): boolean {
   const norm = (ent: Array<[string, unknown]>) =>
     JSON.stringify(ent.map(([k, v]) => [k, v == null ? '' : String(v)]).sort())

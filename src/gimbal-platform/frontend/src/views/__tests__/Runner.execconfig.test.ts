@@ -40,9 +40,12 @@ vi.mock('@/api/execConfigs', () => ({
   ]),
 }))
 
-vi.mock('@/composables/useRunAssembly', async () => {
+vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
+  // 只桩装配体本身;buildRunRequest(发起请求的拼装)用原模块的
+  const orig = await importOriginal<typeof import('@/composables/useRunAssembly')>()
   const { ref } = await import('vue')
   return {
+    ...orig,
     useRunAssembly: () => ({
       load: vi.fn().mockResolvedValue(undefined),
       loading: ref(false), loadError: ref(''),

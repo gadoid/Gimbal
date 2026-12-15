@@ -1,0 +1,187 @@
+/**
+ * RunConfigPanel 右栏内嵌态(footer=false)与宿主之间的状态契约 ——
+ * 2026-12-15 评审 P1-01 的修法:
+ * - 队列条持有运行配置,面板是它的编辑器:挂载时不发 change(没动过就没有
+ *   「已存配置」);之后任何输入变化都发 change,载荷与 confirm 同构;
+ * - initialOpts 回填这条已存的配置(凭证来源 / 参数 / 绑定 / 调试);
+ * - initialSchemeId 是宿主驱动的方案切换(执行器卡片上的方案下拉),chip 跟随;
+ * - 凭证来源是执行级的选择,自建方案下也要能切(此前只在默认方案分支里);
+ * - 弹层壳(footer=true)不发 change:它只在点确认时拿载荷,行为不变。
+ *
+ * 两个真实组件之间的联动在 views/__tests__/Runner.panel-sync.test.ts。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import RunConfigPanel from '@/components/composer/RunConfigPanel.vue'
+import type { DataSetSelection, SchemeV2 } from '@/api/scenario-composer'
+import type { RunConfirmOpts } from '@/composables/useRunAssembly'
+import type { ServiceAliasRow } from '@/api/service-aliases'
+
+const listAllAliasesMock = vi.hoisted(() => vi.fn())
+vi.mock('@/api/service-aliases', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/api/service-aliases')>()
+  return { ...real, listAllAliases: listAllAliasesMock }
+})
+
+const aliasRow = (aliasName: string, baseService: string): ServiceAliasRow =>
+  ({ aliasName, baseService, slot: null, kind: 'plate', envId: null,
+    refMode: 'default', refUsername: null, display: '', createdAt: '', updatedAt: '' })
+
+const DEFAULT_SCHEME: SchemeV2 = {
+  schemeId: 'rs-def', name: '默认方案', isDefault: true,
+  dataSetSelection: [], injectionEntryIds: [], serviceBindings: {},
+  options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+}
+const CUSTOM_SCHEME: SchemeV2 = {
+  schemeId: 'rs-1', name: '冒烟', isDefault: false,
+  dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
+  serviceBindings: { fin: { alias: 'fin-maker' } },
+  options: { step_from: null, step_to: 1, n_runs: 2, parallel: 1, subscribe: null },
+}
+
+type MountOpts = {
+  footer?: boolean
+  projectId?: number | null
+  initialOpts?: RunConfirmOpts | null
+  initialSchemeId?: string | null
+  schemes?: SchemeV2[]
+}
+function mountPanel(o: MountOpts = {}) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div/>' } }],
+  })
+  return mount(RunConfigPanel, {
+    props: {
+      footer: o.footer ?? false,
+      schemes: o.schemes ?? [DEFAULT_SCHEME, CUSTOM_SCHEME],
+      serviceRows: [{ service: 'fin', declaredUrl: null }],
+      projectId: o.projectId ?? 7,
+      initialOpts: o.initialOpts ?? null,
+      initialSchemeId: o.initialSchemeId ?? null,
+    },
+    global: {
+      plugins: [router],
+      stubs: { EffectivePreviewDialog: true, QTip: true },
+    },
+  })
+}
+
+type Payload = { selection: DataSetSelection[]; opts: RunConfirmOpts }
+function changes(w: ReturnType<typeof mountPanel>): Payload[] {
+  const ev = w.emitted('change') as Array<[DataSetSelection[], RunConfirmOpts]> | undefined
+  return (ev ?? []).map(([selection, opts]) => ({ selection, opts }))
+}
+const last = (w: ReturnType<typeof mountPanel>): RunConfirmOpts =>
+  changes(w).at(-1)!.opts
+
+describe('RunConfigPanel 右栏内嵌:改动即发 change', () => {
+  beforeEach(() => {
+    listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
+  })
+
+  it('挂载不发;改凭证来源 → change 带 credentialSource,其余是方案原值', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.emitted('change')).toBeUndefined()
+
+    await w.get('[data-testid="credential-source"]').setValue('project')
+    expect(changes(w)).toHaveLength(1)
+    expect(last(w)).toEqual({
+      schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
+    })
+    w.unmount()
+  })
+
+  it('弹层壳(footer=true)同样操作不发 change —— 只在确认时拿载荷', async () => {
+    const w = mountPanel({ footer: true })
+    await flushPromises()
+    await w.get('[data-testid="credential-source"]').setValue('project')
+    await w.get('[data-testid="n-runs"]').setValue(3)
+    expect(w.emitted('change')).toBeUndefined()
+    await w.get('[data-testid="run-confirm"]').trigger('click')
+    expect(w.emitted('confirm')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('参数按后端上限钳位后发出(0 → 1 不带;999 → 64)', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('[data-testid="n-runs"]').setValue(999)
+    expect(last(w).nRuns).toBe(64)
+    await w.get('[data-testid="n-runs"]').setValue(0)
+    expect(last(w)).not.toHaveProperty('nRuns')
+    w.unmount()
+  })
+
+  it('自建方案下也有凭证来源选择器;切项目凭证 → change = 方案原值 + credentialSource', async () => {
+    const w = mountPanel({ initialSchemeId: 'rs-1' })
+    await flushPromises()
+    const sel = w.find('[data-testid="credential-source"]')
+    expect(sel.exists()).toBe(true)
+    await sel.setValue('project')
+    expect(last(w)).toEqual({
+      schemeId: 'rs-1', schemeName: '冒烟',
+      stepTo: 1, nRuns: 2,
+      serviceBindings: { fin: { alias: 'fin-maker' } },
+      credentialSource: 'project',
+    })
+    expect(changes(w).at(-1)!.selection).toEqual([{ datasetId: 'ds-1' }])
+    w.unmount()
+  })
+})
+
+describe('RunConfigPanel 右栏内嵌:从宿主回填(initialSchemeId / initialOpts)', () => {
+  beforeEach(() => {
+    listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
+  })
+
+  it('initialSchemeId = 队列条当前的方案:挂载即选中;宿主换方案 → chip 跟随,不在列表的值忽略', async () => {
+    const w = mountPanel({ initialSchemeId: 'rs-1' })
+    await flushPromises()
+    expect(w.get('[data-testid="scheme-chip-rs-1"]').classes()).toContain('active')
+    // 宿主驱动(执行器卡片上的方案下拉):预选值变了 → chip 跟着走
+    await w.setProps({ initialSchemeId: 'rs-def' })
+    expect(w.get('[data-testid="scheme-chip-rs-def"]').classes()).toContain('active')
+    await w.setProps({ initialSchemeId: 'rs-gone' })
+    expect(w.get('[data-testid="scheme-chip-rs-def"]').classes()).toContain('active')
+    w.unmount()
+  })
+
+  it('initialOpts 回填已存配置:凭证来源 / 参数 / 绑定 / 调试;之后任何改动发出的载荷都带着它们', async () => {
+    const w = mountPanel({
+      initialOpts: {
+        schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
+        nRuns: 3, parallel: 2, stepTo: 1,
+        serviceBindings: { fin: { alias: 'fin-maker' } },
+        debug: { pause: 'every_step', breakpoints: ['step-001:call_before'] },
+      },
+    })
+    await flushPromises()
+    // 注:nRuns=3 时调试不进载荷(引擎约束调试只在单 case)
+    expect((w.get('[data-testid="credential-source"]').element as HTMLSelectElement).value).toBe('project')
+    expect((w.get('[data-testid="n-runs"]').element as HTMLInputElement).value).toBe('3')
+    expect((w.get('[data-testid="parallel"]').element as HTMLInputElement).value).toBe('2')
+    expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('fin-maker')
+    expect((w.get('[data-testid="debug-breakpoints"]').element as HTMLInputElement).value)
+      .toBe('step-001:call_before')
+
+    await w.get('[data-testid="n-runs"]').setValue(1)
+    expect(last(w)).toEqual({
+      schemeId: 'rs-def', schemeName: '默认方案', credentialSource: 'project',
+      stepTo: 1, parallel: 2,
+      serviceBindings: { fin: { alias: 'fin-maker' } },
+      debug: { pause: 'every_step', breakpoints: ['step-001:call_before'] },
+    })
+    w.unmount()
+  })
+
+  it('没给 initialOpts:一切从方案原值起步(凭证来源 = 个人)', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect((w.get('[data-testid="credential-source"]').element as HTMLSelectElement).value).toBe('personal')
+    expect((w.get('[data-testid="binding-alias"]').element as HTMLSelectElement).value).toBe('')
+    w.unmount()
+  })
+})

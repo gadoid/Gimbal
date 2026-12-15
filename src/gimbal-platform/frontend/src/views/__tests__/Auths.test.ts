@@ -221,6 +221,42 @@ describe('Auths — 创建 / 编辑 / 删除', () => {
     w.unmount()
   })
 
+  it('编辑:存量账号字段是数字 / 嵌套值时,没动过的字段按原值写回,不被字符串化(评审 P2-01)', async () => {
+    vi.mocked(api.list).mockResolvedValue({
+      items: [{ ...sample, accountFields: { retry: 3, meta: { x: 1 }, orgNo: 'A' } }],
+      total: 1, page: 1, pageSize: 50, tokenTypeCounts: { Bearer: 1 },
+    } as never)
+    const w = mountPage()
+    await flushPromises()
+    await clickInlineEdit(w)
+    // 输入框里按文本显示;提交时没动的行要带着原值回去
+    expect((q('[data-testid="f-af-value-0"]').element as HTMLInputElement).value).toBe('3')
+    await q('[data-testid="f-password"]').setValue('newpass')
+    await q('form').trigger('submit')
+    await vi.waitFor(() => expect(api.patch).toHaveBeenCalled())
+    const payload = vi.mocked(api.patch).mock.calls[0][1] as Record<string, unknown>
+    expect(payload.accountFields).toEqual({ retry: 3, meta: { x: 1 }, orgNo: 'A' })
+    w.unmount()
+  })
+
+  it('编辑:账号字段重名 → 拦截提交并点名重复的键(此前后一行静默覆盖前一行)', async () => {
+    vi.mocked(api.list).mockResolvedValue({
+      items: [{ ...sample, accountFields: { orgNo: 'A' } }],
+      total: 1, page: 1, pageSize: 50, tokenTypeCounts: { Bearer: 1 },
+    } as never)
+    const w = mountPage()
+    await flushPromises()
+    await clickInlineEdit(w)
+    await q('[data-testid="f-af-add"]').trigger('click')
+    await q('[data-testid="f-af-key-1"]').setValue(' orgNo ')   // 去首尾空白后重名
+    await q('[data-testid="f-af-value-1"]').setValue('B')
+    await q('form').trigger('submit')
+    await vi.waitFor(() => expect(
+      q('[data-testid="f-account-fields-error"]').text()).toContain('orgNo'))
+    expect(api.patch).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('⋯ 里不再有「编辑」:行内已有编辑按钮,菜单只剩 设为默认 / 删除(梳理稿删除 3)', async () => {
     const w = mountPage()
     await flushPromises()

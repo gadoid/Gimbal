@@ -89,7 +89,7 @@
               <div class="queue-title">
                 <span class="queue-name">{{ item.name }}</span>
                 <span class="queue-sid mono">{{ item.scenarioId }}</span>
-                <span v-if="item.payload" class="queue-custom" title="右栏应用过定制配置">已定制</span>
+                <span v-if="isCustomized(item)" class="queue-custom" title="右栏改过方案原值以外的配置">已定制</span>
                 <span class="zone-spacer"></span>
                 <a class="queue-open" title="在编排页打开这条场景" @click.stop
                   :href="composerUrl(item.scenarioId)">打开编排 ↗</a>
@@ -186,7 +186,7 @@
       <div class="runner-card runner-right">
         <div class="zone-head">
           <span class="zone-name">运行配置</span>
-          <QTip text="面板确认键在这里的语义是「把这套配置应用到本条」— 不直接发起;整批发起用下面的启动条。" />
+          <QTip text="右栏的改动即时应用到选中条 —— 方案、绑定、凭证来源、参数,改了就是发起时用的那一份;这里不直接发起,整批发起用下面的启动条。" />
           <span class="zone-spacer"></span>
           <span class="zone-hint" data-testid="runner-config-target">
             {{ selectedItem ? (selectedItem.name || selectedItem.scenarioId) : '—' }}
@@ -204,11 +204,17 @@
         <div v-else-if="assembly.loadError.value" class="queue-empty">
           装配失败:{{ assembly.loadError.value }}
         </div>
+        <!-- 队列条持有运行配置,面板是它的编辑器:换选中条重新挂载(:key),
+             挂载时从条目回填(initial-scheme-id / initial-opts),改动经
+             change 即时写回。预检、发起、生效预览消费的是同一份 -->
         <RunConfigPanel
           v-else
+          :key="`${selectedItem?.scenarioId}:${selectedIdx}`"
           :footer="false"
           :project-id="runProjectId"
           :exec-config-id="execConfigId ? Number(execConfigId) : null"
+          :initial-scheme-id="selectedItem?.schemeId"
+          :initial-opts="selectedItem?.payload?.opts ?? null"
           :scenario="assembly.scenario.value"
           :data-sets="assembly.dataSets.value"
           :schemes="assembly.schemes.value"
@@ -217,7 +223,8 @@
           :assertion-entries="assembly.registry.value.entries"
           :dead-entry-ids="assembly.surface.deadIds.value"
           data-testid="runner-panel"
-          @confirm="(sel, opts) => applyPayload(sel, opts)"
+          @change="onPanelChange"
+          @confirm="onPanelChange"
         />
 
         <!-- 启动条(原型右栏底):启动的是可跑的条,跑不了的留在队列里 -->
@@ -274,9 +281,8 @@ import { listScenarioOptions, listRunSchemes, precheckRun, runScenario } from '@
 import { ApiError } from '@/api/http'
 import type { PrecheckResult, SchemeV2, DataSetSelection } from '@/api/scenario-composer'
 import { listExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
-import type { RunOptions } from '@/types/m2'
 import type { ScenarioOptionsItem } from '@/types/scenario-composer'
-import { useRunAssembly, type RunConfirmOpts } from '@/composables/useRunAssembly'
+import { buildRunRequest, useRunAssembly, type RunConfirmOpts } from '@/composables/useRunAssembly'
 import { composerUrl, executionsBatchUrl, scenarioSchemesUrl } from '@/utils/links'
 
 const router = useRouter()
@@ -288,8 +294,11 @@ const pageTip = '发起执行的地方:搭一条队列 — 每条选方案 → �
   + '\n\n'
   + '预检走服务端(POST /run/precheck,判定复用 preview-plate 装配链):失效判定服务端唯一实现,队列 N 条不必各装配一次。单条执行的总量闸(rows × 注入条目 × nRuns ≤ 200)由后端 dispatch 拦截;队列的跨执行合计待定。'
 
-/** 单条队列项:一次性挑选,不落库(§1.2/§8)。payload = 右栏「应用」过的
- *  定制配置;缺省按所选方案展平(默认方案 = 基线)。 */
+/** 单条队列项:一次性挑选,不落库(§1.2/§8)。队列条持有这条的运行配置:
+ *  schemeId(卡片上的方案下拉与右栏的方案 chip 写同一个值)+ payload
+ *  (右栏改动经 change 即时写回的绑定 / 凭证来源 / 参数);没动过右栏的
+ *  条 payload 为空,按所选方案展平(默认方案 = 基线)。预检、发起、右栏的
+ *  生效预览消费的都是这一份。 */
 interface QueueItem {
   scenarioId: string
   name: string
@@ -445,7 +454,7 @@ const precheckingCount = computed(() =>
 
 /** 方案行的摘要文字(数据集组数 / 注入条数 / 次数)— 只读真实存量 */
 function schemeMeta(item: QueueItem): string {
-  const payload = item.payload
+  const payload = item.payload && isCustomized(item) ? item.payload : null
   if (payload) {
     const parts: string[] = []
     parts.push(payload.selection.length ? `${payload.selection.length} 数据集` : '基线')
@@ -484,12 +493,28 @@ watch(() => [selectedItem.value?.scenarioId, selectedItem.value?.schemeId] as co
     }
   }, { immediate: true })
 
-/** 右栏面板确认 = 把这套配置存为本条的定制 payload(不发起) */
-function applyPayload(selection: DataSetSelection[], opts: RunConfirmOpts) {
+/** 右栏的任何改动即时写回选中条 —— 队列条持有运行配置,右栏是它的编辑器。
+ *  (2026-12-15 评审 P1-01:此前右栏内嵌态没有确认键,面板里的方案 chip /
+ *  绑定 / 凭证来源 / 参数到不了这里 —— 用户在生效预览里看到的是自建方案
+ *  + 项目凭证,预检与发起用的却是卡片上的方案与方案原值。)
+ *  方案变了 = 换判定面,预检重跑(同卡片上的方案下拉);绑定 / 凭证来源 /
+ *  参数不在预检入参里,发起时随请求下发。 */
+function onPanelChange(selection: DataSetSelection[], opts: RunConfirmOpts) {
   const item = selectedItem.value
   if (!item) return
+  // 先换方案(它会清掉上一方案的配置),再存这一份
+  if (opts.schemeId !== item.schemeId) onItemSchemeChange(item, opts.schemeId)
   item.payload = { selection, opts }
-  toast.success('已应用到本条')
+}
+
+/** 右栏改过配置(超出方案自身的值):默认方案 = 带了参数 / 绑定 / 调试 /
+ *  凭证来源;自建方案的参数只读,能改的只有凭证来源 */
+function isCustomized(item: QueueItem): boolean {
+  const opts = item.payload?.opts
+  if (!opts) return false
+  const scheme = item.schemes.find((s) => s.schemeId === opts.schemeId)
+  if (scheme && !scheme.isDefault) return opts.credentialSource === 'project'
+  return Object.keys(opts).some((k) => k !== 'schemeId' && k !== 'schemeName')
 }
 
 // ── 发起:前端逐条顺序调 runScenario(§1.2),共享 batchId ──────────
@@ -595,23 +620,7 @@ async function launchQueue() {
     const { selection, opts } = payloadOf(item)
     try {
       await runScenario({
-        scenarioId: item.scenarioId,
-        schemeId: opts.schemeId,
-        schemeName: opts.schemeName,
-        dataSetIds: selection.map((s) => s.datasetId),
-        ...(selection.length ? { dataSetSelection: selection } : {}),
-        ...(() => {
-          const ro: RunOptions = {}
-          if (opts.stepTo != null) ro.step_to = opts.stepTo
-          if (opts.nRuns && opts.nRuns !== 1) ro.n_runs = opts.nRuns
-          if (opts.parallel && opts.parallel !== 1) ro.parallel = opts.parallel
-          return Object.keys(ro).length ? { runOptions: ro } : {}
-        })(),
-        ...(opts.serviceBindings && Object.keys(opts.serviceBindings).length
-          ? { serviceBindings: opts.serviceBindings } : {}),
-        ...(opts.injectionEntryIds?.length ? { injectionEntryIds: opts.injectionEntryIds } : {}),
-        // S8 收口:面板确认的凭证来源随发起下发(缺省 = 个人)
-        ...(opts.credentialSource ? { credentialSource: opts.credentialSource } : {}),
+        ...buildRunRequest(item.scenarioId, selection, opts),
         // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
         ...(execConfigId.value ? { execConfigId: Number(execConfigId.value) } : {}),
         batchId,

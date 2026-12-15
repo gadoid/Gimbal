@@ -98,6 +98,7 @@
           <Button type="button" variant="outline" size="sm" data-testid="f-af-add"
             @click="accountFields.push({ key: '', value: '' })">+ 加字段</Button>
         </div>
+        <p v-if="afError" class="text-signal-failed" data-testid="f-account-fields-error">{{ afError }}</p>
       </div>
 
       <div class="grid grid-cols-2 gap-3">
@@ -186,8 +187,18 @@ const emit = defineEmits<{
 
 // 账号字段不走 vee-validate(外置 KV 行,提交时聚合)
 const { accountFields: initialFields, ...initialForm } = props.initialValues
-const accountFields = ref<Array<{ key: string; value: string }>>(
-  Object.entries(initialFields).map(([key, value]) => ({ key, value })))
+/** 一行账号字段:value 是输入框里的文本;raw 是初值里的原值 —— 存量可能是
+ *  数字 / 布尔 / 嵌套(后端收任意 JSON 字典,执行期按 str() 注入,文本是
+ *  它的显示形态)。键与显示值都没动的行提交原值:此前编辑任何一项都会把
+ *  整个集合按文本写回(2026-12-15 评审 P2-01)。 */
+interface AccountFieldRow { key: string; value: string; raw?: unknown }
+function afRow(key: string, value: unknown): AccountFieldRow {
+  return { key, value: value == null ? '' : String(value), raw: value }
+}
+const accountFields = ref<AccountFieldRow[]>(
+  Object.entries(initialFields).map(([key, value]) => afRow(key, value)))
+/** 行内错误(提交时判):重名字段 */
+const afError = ref('')
 
 const schema = toTypedSchema(z.object({
   // 实体键三件套(编辑态锁定;系统来自主档选择)
@@ -231,13 +242,24 @@ const systemChoices = computed((): SystemChoice[] => {
     .map((value) => ({ value, registered: !props.catalogLoaded || reg.has(value) }))
 })
 
-function accountFieldsToObject(): Record<string, string> {
-  const out: Record<string, string> = {}
+/** KV 行 → 账号字段:键去首尾空白,空键的行不计;重名报错(此前后一行
+ *  静默覆盖前一行);没动过的行提交原值 */
+function accountFieldsToObject(): { fields: Record<string, unknown>; dupKeys: string[] } {
+  const fields: Record<string, unknown> = {}
+  const dupKeys: string[] = []
+  const seen = new Set<string>()
   for (const af of accountFields.value) {
     const k = af.key.trim()
-    if (k) out[k] = af.value
+    if (!k) continue
+    if (seen.has(k)) {
+      if (!dupKeys.includes(k)) dupKeys.push(k)
+      continue
+    }
+    seen.add(k)
+    const untouched = af.raw != null && String(af.raw) === af.value
+    fields[k] = untouched ? af.raw : af.value
   }
-  return out
+  return { fields, dupKeys }
 }
 
 /** 弹窗内 expires_in 人类可读提示("2 小时")。 */
@@ -265,7 +287,14 @@ const onSubmit = handleSubmit((values) => {
       || `密码至少 ${props.minPassword} 位`)
     return
   }
-  emit('submit', { ...values, accountFields: accountFieldsToObject() })
+  const { fields, dupKeys } = accountFieldsToObject()
+  if (dupKeys.length) {
+    afError.value = `字段名重复:${dupKeys.join('、')} —— 同名字段只有一行能生效,请改名或删掉多余的一行`
+    advancedOpen.value = true
+    return
+  }
+  afError.value = ''
+  emit('submit', { ...values, accountFields: fields })
 })
 </script>
 
