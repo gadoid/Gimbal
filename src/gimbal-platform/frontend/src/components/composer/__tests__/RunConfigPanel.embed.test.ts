@@ -270,3 +270,61 @@ describe('RunConfigPanel 右栏内嵌:完整编辑状态(2026-12-16 第三轮评
     w.unmount()
   })
 })
+
+/** 输入框当前显示的文本(按 test id) */
+const shown = (w: ReturnType<typeof mountPanel>, id: string): string =>
+  (w.get(`[data-testid="${id}"]`).element as HTMLInputElement).value
+
+describe('RunConfigPanel · 超限的次数 / 并发度:输入框显示的就是会发出的值(台账 §3.103 ②)', () => {
+  beforeEach(() => {
+    listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
+  })
+
+  it('内嵌态:填 65 → 载荷按上限是 64;失焦后输入框也写回 64(此前显示 65、发出 64)', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('[data-testid="n-runs"]').setValue(65)
+    await w.get('[data-testid="parallel"]').setValue(65)
+    expect(last(w).nRuns).toBe(64)
+    expect(last(w).parallel).toBe(64)
+    // 只动了值、还没失焦:输入框还是用户填的
+    expect(shown(w, 'n-runs')).toBe('65')
+
+    // 任一框失焦,两个框一起写回
+    await w.get('[data-testid="n-runs"]').trigger('blur')
+    expect(shown(w, 'n-runs')).toBe('64')
+    expect(shown(w, 'parallel')).toBe('64')
+    // 写回不改变载荷(载荷本来就一直按钳位算)
+    expect(last(w)).toMatchObject({ nRuns: 64, parallel: 64 })
+    w.unmount()
+  })
+
+  it('弹层壳:同样在失焦时写回,摘要 chips 与确认载荷同值', async () => {
+    const w = mountPanel({ footer: true })
+    await flushPromises()
+    await w.get('[data-testid="n-runs"]').setValue(65)
+    await w.get('[data-testid="n-runs"]').trigger('blur')
+    await flushPromises()
+    expect(shown(w, 'n-runs')).toBe('64')
+    expect(w.get('.run-summary').text()).toContain('基线 ×64')
+    await w.get('[data-testid="run-confirm"]').trigger('click')
+    const opts = w.emitted('confirm')?.[0]?.[1] as RunConfirmOpts
+    expect(opts.nRuns).toBe(64)
+    w.unmount()
+  })
+
+  it('清空或填 0:失焦回到下限 1;小数向下取整', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await w.get('[data-testid="n-runs"]').setValue('')
+    await w.get('[data-testid="n-runs"]').trigger('blur')
+    expect(shown(w, 'n-runs')).toBe('1')
+    await w.get('[data-testid="parallel"]').setValue(0)
+    await w.get('[data-testid="parallel"]').trigger('blur')
+    expect(shown(w, 'parallel')).toBe('1')
+    await w.get('[data-testid="n-runs"]').setValue(3.7)
+    await w.get('[data-testid="n-runs"]').trigger('blur')
+    expect(shown(w, 'n-runs')).toBe('3')
+    w.unmount()
+  })
+})

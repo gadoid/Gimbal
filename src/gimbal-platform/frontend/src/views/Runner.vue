@@ -109,6 +109,15 @@
                   </select>
                   <span class="scheme-meta">{{ schemeMeta(item) }}</span>
                 </div>
+                <!-- 方案在别处改过(台账 §3.103 ①):队列条以入队时的方案为准
+                     (右栏读的也是它,看到的 = 会发出的);装配体重取到的一份
+                     与快照不同就在这里提示,由用户决定要不要刷新 —— 不自动
+                     跟随,那会静默盖掉这条上已经做好的临时配置 -->
+                <span v-if="isSchemeStale(item)" class="pc-warn" :data-testid="`scheme-stale-${i}`">
+                  方案在别处改过 —— 这条仍按入队时的方案发起(右栏显示的就是它)
+                  <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
+                    @click.stop.prevent="refreshSchemes(item)">刷新方案</a>
+                </span>
                 <!-- 预检结果 = 普通文字行,不是状态 pill(§1.4:别发明用例生命周期) -->
                 <div class="precheck-line" :data-testid="`precheck-${i}`">
                   <template v-if="item.prechecking">预检中…</template>
@@ -243,11 +252,14 @@
         <!-- 队列条持有运行配置,面板是它的编辑器:换选中条重新挂载(:key),
              挂载时从条目回填(initial-scheme-id / initial-opts),改动经
              change 即时写回。预检、发起、生效预览消费的是同一份。
-             外层与队列同款:发起中整块 inert -->
+             外层与队列同款:发起中整块 inert。
+             方案表读条上的快照,不读装配体重取的那份(台账 §3.103 ①):
+             此前右栏读装配体的,方案在别处改过之后右栏显示新配置、发起的是
+             条上的旧配置 -->
         <div v-else class="panel-host" :class="{ 'is-locked': launching }"
           data-testid="runner-panel" :inert="launching || undefined">
           <RunConfigPanel
-            :key="`${selectedItem?.scenarioId}:${selectedIdx}`"
+            :key="`${selectedItem?.scenarioId}:${selectedIdx}:${panelEpoch}`"
             :footer="false"
             :project-id="runProjectId"
             :exec-config-id="execConfigId ? Number(execConfigId) : null"
@@ -255,7 +267,7 @@
             :initial-opts="selectedItem ? panelInitialOpts(selectedItem) : null"
             :scenario="assembly.scenario.value"
             :data-sets="assembly.dataSets.value"
-            :schemes="assembly.schemes.value"
+            :schemes="selectedItem?.schemes ?? []"
             :service-rows="assembly.serviceRows.value"
             :step-orchestration-names="assembly.stepNames.value"
             :assertion-entries="assembly.registry.value.entries"
@@ -367,6 +379,10 @@ interface QueueItem {
   credentialSource: 'personal' | 'project'
   /** 方案级配置(不含凭证来源);null = 没动过右栏 */
   payload: { selection: DataSetSelection[]; opts: RunConfirmOpts } | null
+  /** 装配体重取到的这份场景的方案(每次选中另一条再切回都会重取);
+   *  与 schemes(入队时的快照)内容不同 = 方案在别处改过,卡片提示并给
+   *  「刷新方案」键。null = 还没有可比的一份(台账 §3.103 ①) */
+  freshSchemes: SchemeV2[] | null
 }
 
 // ── 场景库面板(只列能跑的)──────────────────────────────────────
@@ -419,6 +435,8 @@ function inQueue(sid: string): boolean {
 // ── 队列 ─────────────────────────────────────────────────────────
 const queue = ref<QueueItem[]>([])
 const selectedIdx = ref(0)
+/** 右栏面板的挂载代数(进 :key):「刷新方案」落在选中条上时推进一次 */
+const panelEpoch = ref(0)
 const selectedItem = computed(() => queue.value[selectedIdx.value] ?? null)
 
 async function addToQueue(sid: string) {
@@ -440,6 +458,7 @@ async function addToQueue(sid: string) {
       precheckKey: '',
       credentialSource: 'personal',
       payload: null,
+      freshSchemes: null,
     }
     queue.value.push(item)
     // push 后必须取响应式代理再交给预检:闭包里的 item 是原始对象,
@@ -587,6 +606,62 @@ watch(() => [selectedItem.value?.scenarioId, selectedItem.value?.schemeId] as co
     if (assembled === sid) { assembly.invalidate(); return }
     void assembly.load()
   }, { immediate: true })
+
+// 装配体落地(场景与方案表同一 tick 落位):把重取到的方案记到这条上,
+// 供 isSchemeStale 与快照比对。只记选中条的那一份 —— 装配体只装配选中
+// 条的场景;别的条要到被选中、装配体重取时才比。
+watch(() => [
+  (assembly.scenario.value as { meta?: { scenarioId?: string } } | null)?.meta?.scenarioId,
+  assembly.schemes.value,
+] as const, ([sid, schemes]) => {
+  const item = selectedItem.value
+  if (!item || item.scenarioId !== sid || !schemes.length) return
+  item.freshSchemes = schemes
+})
+
+/** 方案的内容指纹。不只比 revision:不能假设每条写路径都推进它(修复
+ *  状态、组合重绑各有各的写法);名字这类不影响执行的变化也算「改过」。
+ *  repairReason 是读时按请求者投影的,不进指纹。 */
+function schemeSig(s: SchemeV2): string {
+  return JSON.stringify([
+    s.schemeId, s.revision ?? null, s.name, s.isDefault, s.repairStatus ?? null,
+    s.accountComboId ?? null, s.serviceBindings, s.dataSetSelection,
+    s.injectionEntryIds, s.options,
+  ])
+}
+
+/** 两份方案表是否不同(与顺序无关;多一条、少一条、哪一条内容变了都算) */
+function schemesDiffer(a: SchemeV2[], b: SchemeV2[]): boolean {
+  if (a.length !== b.length) return true
+  const sa = a.map(schemeSig).sort()
+  const sb = b.map(schemeSig).sort()
+  return sa.some((x, i) => x !== sb[i])
+}
+
+/** 方案在别处改过:装配体重取到的一份与条上的快照不同 */
+function isSchemeStale(item: QueueItem): boolean {
+  return item.freshSchemes !== null && schemesDiffer(item.schemes, item.freshSchemes)
+}
+
+/** 「刷新方案」:以重取到的那份换掉条上的快照。执行级的凭证来源不动;
+ *  方案级配置作废(它绑在被换掉的版本上);所选方案已被删就回落默认;
+ *  预检随方案重跑(指纹里带着方案与绑定)。
+ *  刷新的是选中条时右栏重新挂载(推进 panelEpoch):面板不重挂的话,只会把
+ *  绑定与参数换成新方案的,调试开关这类不跟方案走的本地状态还留着,并且
+ *  把这份混合状态再发一次 change 写回条上 —— 「方案级配置作废」就不成立。
+ *  刷新的是别的条时右栏挂着的是另一条,不碰。 */
+function refreshSchemes(item: QueueItem) {
+  const fresh = item.freshSchemes
+  if (!fresh) return
+  item.schemes = fresh
+  item.freshSchemes = null
+  if (!fresh.some((s) => s.schemeId === item.schemeId)) {
+    item.schemeId = fresh.find((s) => s.isDefault)?.schemeId ?? fresh[0]?.schemeId ?? ''
+  }
+  item.payload = null
+  syncPrecheck(item)
+  if (item === selectedItem.value) panelEpoch.value += 1
+}
 
 /** 右栏的任何改动即时写回选中条 —— 队列条持有运行配置,右栏是它的编辑器。
  *  (2026-12-15 评审 P1-01:此前右栏内嵌态没有确认键,面板里的方案 chip /

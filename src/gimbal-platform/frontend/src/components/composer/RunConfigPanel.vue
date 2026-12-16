@@ -94,9 +94,9 @@
           <div class="adv-field">
             <span class="adv-name">执行次数 / 并发度</span>
             <div class="num-row">
-              <input type="number" v-model.number="nRuns" class="adv-input" data-testid="n-runs" min="1" max="64" />
+              <input type="number" v-model.number="nRuns" class="adv-input" data-testid="n-runs" min="1" max="64" @blur="clampCounts" />
               <span class="num-sep">次 ×</span>
-              <input type="number" v-model.number="parallel" class="adv-input" data-testid="parallel" min="1" max="64" />
+              <input type="number" v-model.number="parallel" class="adv-input" data-testid="parallel" min="1" max="64" @blur="clampCounts" />
               <span class="num-sep">并发</span>
             </div>
           </div>
@@ -582,11 +582,25 @@ const totalRuns = computed(() => {
  *  取值。默认方案自带配置时,「清空」只有靠它们才存得下来;此前按「与
  *  缺省不同才带」拼,清空后的载荷与「没动过」没有区别。省略缺省字段挪到
  *  拼 API 请求的那一步(useRunAssembly.buildRunRequest),请求形状不变。 */
+/** 次数 / 并发度的钳位(与后端 schema 上限一致,防 422):空、0、非数 → 1,
+ *  小数向下取整,上限 64。v-model.number 在输入框清空时给的是 ''。 */
+function clampCount(v: unknown): number {
+  return Math.min(64, Math.max(1, Math.floor(Number(v) || 1)))
+}
+
+/** 失焦时把钳位值写回输入框 —— 载荷一直按钳位算,但此前只有弹层壳的确认键
+ *  会把值写回:内嵌态填 65,输入框显示 65、发出去的是 64,同一屏的卡片摘要
+ *  却写「64 次」;切走再切回输入框自己变成 64(台账 §3.103 ②)。两种模式都写回。 */
+function clampCounts(): void {
+  nRuns.value = clampCount(nRuns.value)
+  parallel.value = clampCount(parallel.value)
+}
+
 function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts } | null {
   const s = selected.value
   if (!s) return null
-  const nr = Math.min(64, Math.max(1, Math.floor(nRuns.value || 1)))
-  const par = Math.min(64, Math.max(1, Math.floor(parallel.value || 1)))
+  const nr = clampCount(nRuns.value)
+  const par = clampCount(parallel.value)
   const credential = props.projectId != null && credentialSource.value === 'project'
     ? { credentialSource: 'project' as const } : {}
   const common = { schemeId: s.schemeId, schemeName: s.name }
@@ -632,9 +646,9 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
 function onConfirm() {
   const s = selected.value
   if (!s) return
-  // 输入钳位写回(摘要 chips 与载荷同值;与后端 schema 上限一致,防 422)
-  nRuns.value = Math.min(64, Math.max(1, Math.floor(nRuns.value || 1)))
-  parallel.value = Math.min(64, Math.max(1, Math.floor(parallel.value || 1)))
+  // 输入钳位写回(摘要 chips 与载荷同值;失焦时已写回过一次,这里兜底 ——
+  // 比如填完没失焦直接点了确认)
+  clampCounts()
   // 总量闸前置:dispatch 侧 rows × nRuns > 200 整单 409 too_many_runs,
   // 同闸提前拦(后端权威定义:app/core/config.py MAX_RUNS_PER_EXECUTION)。
   // 文案分态:自建方案参数只读 → 指去工作台;默认方案态参数就地可调。
