@@ -107,6 +107,65 @@ async def test_face_preview_pad(client: AsyncClient):
     assert auths[ALIAS]["bindingId"] > 0
 
 
+async def _put_default(client: AsyncClient, h: dict, sid: str, *,
+                       combo_id: int | None = None,
+                       service_bindings: dict | None = None) -> str:
+    """改默认方案(PUT 整包):绑组合、设绑定;返回默认方案 id。"""
+    rows = (await client.get(f"/api/scenarios/{sid}/run-schemes",
+                             headers=h)).json()
+    default = next(r for r in rows if r["isDefault"])
+    r = await client.put(
+        f"/api/scenarios/{sid}/run-schemes/{default['schemeId']}", headers=h,
+        json={"name": default["name"],
+              **({"accountComboId": combo_id} if combo_id is not None else {}),
+              "dataSetSelection": [], "injectionEntryIds": [],
+              "serviceBindings": service_bindings or {}, "options": {
+                  "step_from": None, "step_to": None,
+                  "n_runs": 1, "parallel": 1, "subscribe": None}})
+    assert r.status_code == 200, r.text
+    return default["schemeId"]
+
+
+async def test_face_preview_default_scheme_reads_combo(client: AsyncClient):
+    """默认方案绑了组合:生效预览带默认方案的 schemeId 时同样读组合
+    (2026-12-16 第四份评审 P1-02)。预检与派发一直按 schemeId 读方案、
+    取组合;预览此前收不到默认方案的 schemeId(执行器右栏对默认方案
+    不传),三个入口对同一个方案给出不同的身份。"""
+    h, _uid, combo_id, sid, _ds, _qa = await _seed(client, "pvd")
+    default_id = await _put_default(client, h, sid, combo_id=combo_id)
+    r = await client.post("/api/runs/preview", headers=h, json={
+        "scenarioId": sid, "schemeId": default_id,
+        "serviceBindings": {}})
+    assert r.status_code == 200, r.text
+    auths = r.json()["auths"]
+    assert ALIAS in auths, auths
+
+
+async def test_face_preview_request_bindings_authoritative(client: AsyncClient):
+    """预览的绑定来源与派发同一条规则(2026-12-16 第四份评审 P1-02):
+    请求带了 serviceBindings 就只认请求 —— 用户清空的绑定不被方案原值
+    合并回来,``{}`` 是一份明确的不带;没带才以方案原值铺底。此前一律
+    「方案铺底、请求覆盖」:执行器对默认方案补传 schemeId 之后,右栏里
+    清空的绑定会在预览里被合并回来,派发却按清空后的发。"""
+    h, _uid, _combo, sid, _ds, _qa = await _seed(client, "pva")
+    default_id = await _put_default(
+        client, h, sid,
+        service_bindings={"fin-service": {"alias": ALIAS}})
+
+    # ① 带了空绑定 = 明确不带(派发同款):预览不得把方案原值合并回来
+    r = await client.post("/api/runs/preview", headers=h, json={
+        "scenarioId": sid, "schemeId": default_id,
+        "serviceBindings": {}})
+    assert r.status_code == 200, r.text
+    assert ALIAS not in r.json()["auths"], r.json()["auths"]
+
+    # ② 没带:仍以方案原值铺底(省略绑定的调用方看到的是「按方案跑」)
+    r = await client.post("/api/runs/preview", headers=h, json={
+        "scenarioId": sid, "schemeId": default_id})
+    assert r.status_code == 200, r.text
+    assert ALIAS in r.json()["auths"], r.json()["auths"]
+
+
 async def test_face_precheck_pad(client: AsyncClient):
     """预检面:与执行同基础(v4 §3.2)—— 组合条目垫底后,组合别名
     不再被误报 identity_missing(missingAuths 为空)。"""

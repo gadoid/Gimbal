@@ -454,9 +454,12 @@ async def preview_effective_config(
     # 与组合绑定、carry 关闭。执行可用而预览 404,就没有可比的基准。
     _raw = scheme_id == run_params.RAW_SCHEME_ID
     sch = None
-    # 预览面的绑定底 = 方案原值(「组合 < 方案 < 请求」):执行器把方案
-    # 绑定展平后随请求送来,这里再铺一层,省略绑定的调用方看到的仍是
-    # 「按方案跑」;组合垫底在解析器里做
+    # 预览面的绑定来源与派发同一条规则(2026-12-16 第四份评审 P1-02):请求
+    # 带了 serviceBindings 就只认请求 —— 用户清空的绑定不被方案原值合并
+    # 回来,``{}`` 是一份明确的不带;没带才以方案原值铺底,省略绑定的调用
+    # 方看到的仍是「按方案跑」。此前一律「方案铺底、请求覆盖」:执行器
+    # 右栏对默认方案补传 schemeId 之后,右栏里清空的绑定会在预览里被合并
+    # 回来,派发却按清空后的发。组合垫底在解析器里做,与绑定来源无关。
     _scheme_b: dict = {}
     if scheme_id and not _raw:
         try:
@@ -508,7 +511,8 @@ async def preview_effective_config(
         ctx = await resolve_effective_context(
             db, user_id=user.id, scenario_payload=scen.payload or {},
             project_id=scen.project_id, scheme=sch,
-            request_bindings={**_scheme_b, **bindings_raw},
+            request_bindings=(bindings_raw if _raw_bindings is not None else None),
+            base_bindings=_scheme_b,
             exec_config_id=_req_exec, credential_source=cred_src,
             exec_choice_project_id=principal.project_id)
     except ExecConfigNotFound as e:
