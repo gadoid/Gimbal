@@ -467,8 +467,9 @@ async def test_t24_credential_source_project_precheck(
     client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
     """选了项目凭证:预检按项目池判登录口与跨标签(个人池判不出来),项目
-    来源不可用时与派发同码 credential_source_invalid。缺槽仍是软信号,
-    但清单按生效上下文算。"""
+    来源不可用时与派发同码 credential_source_invalid。清单按生效上下文算;
+    缺槽与缺登录口按所选池阻断(2026-12-16 第五份评审:此前只提示 ——
+    预检「通过」、发起 409)。"""
     from tests.helpers import mk_normal_project
 
     username = "b0_t24c"
@@ -490,17 +491,19 @@ async def test_t24_credential_source_project_precheck(
     scheme_id = await _default_scheme_id(sid)
     await _capture_fanout(monkeypatch)
 
-    # 个人来源:个人池缺 b(软信号),项目池齐全 —— 两份清单都是池的事实
+    # 个人来源:个人池缺 b(阻断,与下面派发 409 account_missing 同判),
+    # 项目池齐全 —— 两份清单都是池的事实
     personal = await _precheck(client, h, sid, scheme_id, credentialSource="personal")
     assert personal["missingAuths"] == ["t24-b"]
     assert personal["projectMissingAuths"] == []
     assert personal["loginMissing"] == []
+    assert personal["schemeValid"] is False
 
     # 项目来源:项目池取用 b 的账户在 e2 —— 登录口缺(派发 409 login_missing
-    # 的同一组),跨标签提示点名 b
+    # 的同一组,预检同判阻断),跨标签提示点名 b
     project = await _precheck(client, h, sid, scheme_id, credentialSource="project")
     assert project["contextError"] is None
-    assert project["schemeValid"] is True              # 缺登录口仍是软信号
+    assert project["schemeValid"] is False             # 缺登录口阻断
     assert project["loginMissing"] == [
         {"alias": "t24-b", "system": SVC, "envId": e2}]
     assert any("t24-b" in w for w in project["envWarnings"])
@@ -515,10 +518,11 @@ async def test_t24_credential_source_project_precheck(
     assert det["code"] == "account_missing"
     assert det["aliases"] == ["t24-b"]
 
-    # 给 e2 补上登录口:预检登录口清单清空,派发通过
+    # 给 e2 补上登录口:预检登录口清单清空、转为可跑,派发通过
     await _instance(e2)
     fixed = await _precheck(client, h, sid, scheme_id, credentialSource="project")
     assert fixed["loginMissing"] == []
+    assert fixed["schemeValid"] is True
     await _dispatch_ok(client, h, _run_payload(
         scenarioId=sid, credentialSource="project", dataSetIds=[]))
 

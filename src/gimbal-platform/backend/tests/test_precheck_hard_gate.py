@@ -323,6 +323,10 @@ async def test_gate_suites_validate_stays_warn(client, plate_mock: PlateMock):
              if i.get("code") == "unbound_services"]
     assert items and "ghost" in str(items[0])
     assert items[0]["level"] == "warn"
+    # 凭证池缺槽同样进条目(2026-12-16 起阻断;原因取预检面同一份清单,
+    # 此前只有数据集/注入两项,其余不可跑的原因是空的括号)
+    bad = [i for i in out["items"] if i.get("code") == "scheme_invalid"]
+    assert bad and "凭证池缺 ['ghost']" in bad[0]["message"], out["items"]
 
 
 # ── 三路径各一例 ──────────────────────────────────────────────
@@ -381,7 +385,9 @@ async def test_path_webhook_scheduled_pauses(
 
 async def test_path_precheck_contract_fields(client, plate_mock: PlateMock):
     """路径③:预检端点新契约 —— 混拼 envMixed=true + envContext=None +
-    envUnspecified=False(根因不连坐);健康面 envContext 钉 identity。"""
+    envUnspecified=False(根因不连坐);健康面 envContext 钉 identity。
+    混拼阻断(2026-12-16 第五份评审,与派发 409 env_mixed 同判):标签
+    定不下来,地址与凭证池的检查不进行 —— 优先提示环境冲突。"""
     h = await register_and_login(client, "hg_pc", "pw123456")
     e1, e2 = await _env_id("hg-pc-1"), await _env_id("hg-pc-2")
     await _seed_identity("a-dev", e1)
@@ -395,7 +401,9 @@ async def test_path_precheck_contract_fields(client, plate_mock: PlateMock):
     assert out["envMixed"] is True
     assert out["envContext"] is None
     assert out["envUnspecified"] is False       # 混拼不误报「标签不可解析」
-    assert out["missingAuths"] == ["a-dev", "a-sit"]
+    assert out["schemeValid"] is False          # 阻断
+    assert out["missingAuths"] == []            # 凭证池的检查不进行
+    assert out["checkError"] is None            # 是配置问题,不是预检没完成
 
 
 # ── adhoc:EnvMixed 映射 409 ───────────────────────────────────

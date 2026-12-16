@@ -518,10 +518,19 @@ async def test_precheck_reports_dead_dataset_dangling_and_unbound(
     assert r.status_code == 200, r.text
     res = {x["schemeId"]: x for x in r.json()}
     good_res, bad_res = res[good], res[bad]
-    # 好方案:数据集在、条目活、方案环境有部署地址 → 可跑
-    assert good_res["schemeValid"] is True
+    # 好方案:数据集在、条目活、方案环境有部署地址 —— 但条目 fin.order 在
+    # 执行人池里没装载账户:派发 409 account_missing,预检同判阻断并点名
+    # (2026-12-16 第五份评审;此前缺槽只提示,这里断言的是「可跑」,
+    # 发起却会被拒)
+    assert good_res["schemeValid"] is False
     assert good_res["deadDatasetIds"] == [] and good_res["danglingEntryIds"] == []
     assert good_res["unboundServices"] == []
+    assert good_res["missingAuths"] == ["fin.order"]
+    from .test_precheck_dispatch_consistency import _dispatch_error
+    from .test_run_m1_capabilities import _run_payload
+    _, det = await _dispatch_error(client, auth, _run_payload(
+        scenarioId="sc-test", dataSetIds=[], schemeId=good))
+    assert det["code"] == "account_missing"
     # 坏方案:数据集已删 + 条目悬空;换一个方案就能跑(不是用例禁跑)
     assert bad_res["schemeValid"] is False
     assert bad_res["deadDatasetIds"] == ["ds-gone"]
@@ -529,6 +538,26 @@ async def test_precheck_reports_dead_dataset_dangling_and_unbound(
     # §8.2:标签按场景身份解析(与方案无关)—— 条目钉 er-dev且该
     # 标签有部署行,坏方案的地址同样就绪(坏在数据集/注入,不在地址)
     assert bad_res["unboundServices"] == []
+
+    # 装载账户后重新预检:好方案可跑(阻断不是终态)。条目是 ref_mode
+    # default → 取该系统的默认账户
+    from app.core.security import fernet_encrypt
+    from app.models import AuthAccount
+
+    from .test_access_tokens import _user_id
+    async with db_module.SessionLocal() as db:
+        db.add(AuthAccount(owner_id=await _user_id("alice"), system="fin",
+                           env_id=env_id, username="alice-fin",
+                           password_enc=fernet_encrypt("p"), is_default=True))
+        await db.commit()
+    res = {x["schemeId"]: x for x in (await client.post(
+        "/api/run/precheck", headers=auth, json=[
+            {"scenarioId": "sc-test", "schemeId": good},
+            {"scenarioId": "sc-test", "schemeId": bad},
+        ])).json()}
+    assert res[good]["schemeValid"] is True, res[good]
+    assert res[good]["missingAuths"] == []
+    assert res[bad]["schemeValid"] is False        # 坏在数据集/注入,与账户无关
 
 
 async def test_precheck_env_unspecified_signal(

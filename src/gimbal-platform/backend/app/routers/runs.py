@@ -166,6 +166,11 @@ async def _apply_scheme_recipe(
                     "message": ("运行方案处于待修复状态(组合依赖受阻),"
                                 "请先在方案修复入口完成修复(§20.3)"),
                 }) from None
+    # 方案版本校验(2026-12-16 第五份评审):令牌调用可带 expectedRevision
+    # (不在禁带清单里),不静默忽略 —— 判定只在派发段做一处(令牌调用同样
+    # 经 dispatch_target:带了就与装配消费的那一行比,不一致 409 同码)。
+    # 此前这里另写了一份;变异核对发现拿掉它 0 红(派发段先于装配落地就
+    # 拒了),冗余的一份删掉。
     payload = (scheme.payload if scheme is not None else {}) or {}
     from ..schemas.scenario_composer import scrub_retired_bindings
     # ── M3 执行装配:组合垫底(令牌面,v4 §3.2「覆写源 = {**组合,
@@ -476,6 +481,22 @@ async def preview_effective_config(
                     "code": "scheme_repair_required",
                     "message": ("运行方案处于待修复状态(组合依赖受阻),"
                                 "请先在方案修复入口完成修复(§20.3)")})
+            # 方案版本校验(2026-12-16 第五份评审):预览带 expectedRevision
+            # 时与刚取到的这一行比,不一致与派发同码 409 —— 三个入口对
+            # 「哪个版本的方案」给同一个答案。
+            from ..services.scheme_store import SchemeRevisionConflict, check_scheme_revision
+            _expected_rev = body.get("expectedRevision")
+            if _expected_rev is not None and not isinstance(_expected_rev, int):
+                raise HTTPException(422, detail={
+                    "code": "expected_revision_invalid",
+                    "message": "expectedRevision 须是整数"})
+            try:
+                check_scheme_revision(sch, _expected_rev)
+            except SchemeRevisionConflict as e:
+                raise HTTPException(409, detail={
+                    "code": "scheme_revision_conflict", "message": str(e),
+                    "expectedRevision": e.expected,
+                    "currentRevision": e.actual}) from None
             # §8.2:方案不携带环境链位(ADR-0003 #21)—— 存量 payload 键不再消费
             _scheme_b = scrub_retired_bindings(
                 (sch.payload or {}).get("serviceBindings"))

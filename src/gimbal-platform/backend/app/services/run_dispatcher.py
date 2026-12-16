@@ -967,6 +967,25 @@ async def dispatch_target(
                 "运行方案处于待修复状态(组合依赖受阻),请先在方案"
                 "修复入口完成修复后再执行(§20.3)",
             )
+        # 方案版本校验(2026-12-16 第五份评审):请求带了 expectedRevision 就
+        # 与刚取到的这一行比 —— 下面的装配消费的也是它,校验与使用之间没有
+        # 第二次读取。只在新鲜发起的库场景路径上做:重跑回放走首发快照、
+        # graph 逐单元物化、临时调用没有方案,这些请求不带这个字段。
+        if (getattr(req, "expected_revision", None) is not None
+                and target.source_type == "scenario"
+                and getattr(req, "graph", None) is None
+                and (exec_replay or None) is None
+                and (env_replay or None) is None):
+            from .scheme_store import SchemeRevisionConflict, check_scheme_revision
+            try:
+                check_scheme_revision(_gate_scheme, req.expected_revision)
+            except SchemeRevisionConflict as e:
+                raise Conflict(
+                    "scheme_revision_conflict", str(e),
+                    extra={"expectedRevision": e.expected,
+                           "currentRevision": e.actual,
+                           **({"schemeId": e.scheme_id} if e.scheme_id else {}),
+                           }) from None
 
     # authz W6 执行人 ≠ 属主的脱敏上下文 + S4/S8 坐标 → _load_scenario_context
     # (提前:§11.2 单选解析需要场景项目坐标 —— 显式项目配置/项目默认兜底)

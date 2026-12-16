@@ -274,6 +274,37 @@ async def resolve_for_run(
     return scheme
 
 
+class SchemeRevisionConflict(Exception):
+    """调用方看到的方案版本与库里的不一致 —— 派发面 / 生效预览 409
+    ``scheme_revision_conflict``,预检 ``contextError`` 同码。
+
+    2026-12-16 第五份评审:执行器的入队快照锁得住随请求下发的绑定与参数,
+    锁不住账户组合(派发时按方案现读);带上 ``expectedRevision`` 由服务端
+    在读取处判定,关掉「检查与使用之间」的窗口。"""
+
+    def __init__(self, scheme_id: str, expected: int, actual: int) -> None:
+        self.scheme_id = scheme_id
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"方案 {scheme_id} 在别处改过(你看到的是第 {expected} 版,"
+            f"现在是第 {actual} 版):刷新方案后重新发起")
+
+
+def check_scheme_revision(scheme, expected_revision: int | None) -> None:
+    """方案版本校验 —— 预检 / 生效预览 / 派发三入口共用的唯一实现。
+
+    请求带了 ``expectedRevision`` 就与**已经取到的那一行**比:校验与后续
+    装配消费同一份记录,不会校验完再读出另一个版本。不带 = 旧客户端,
+    不校验;``scheme`` 为空(raw / 场景无方案)同样不校验。"""
+    if expected_revision is None or scheme is None:
+        return
+    actual = int(getattr(scheme, "revision", 0) or 0)
+    if actual != int(expected_revision):
+        raise SchemeRevisionConflict(
+            str(getattr(scheme, "scheme_id", "")), int(expected_revision), actual)
+
+
 async def update_scheme(
     db: AsyncSession, scenario_id: str, scheme_id: str, *,
     name: str | None, payload: dict | None,

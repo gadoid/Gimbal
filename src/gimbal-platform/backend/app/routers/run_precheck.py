@@ -110,6 +110,12 @@ class PrecheckItem(BaseModel):
         default=None, alias="serviceBindings")
     credential_source: Literal["personal", "project"] | None = Field(
         default=None, alias="credentialSource")
+    # 方案版本校验(2026-12-16 第五份评审):调用方看到的方案 revision。
+    # 带了就与库里的当前版本比,不一致 → contextError
+    # {code: scheme_revision_conflict, expectedRevision, currentRevision},
+    # 该条不可跑 —— 派发带同一个值时 409 同码。缺省 None = 不校验。
+    expected_revision: int | None = Field(default=None, ge=1,
+                                           alias="expectedRevision")
 
 
 class PrecheckResult(BaseModel):
@@ -123,13 +129,17 @@ class PrecheckResult(BaseModel):
     found: bool = True
     # 方案本体存在(方案被删 → 不可跑,前端提示去工作台重建)
     scheme_found: bool = Field(default=True, alias="schemeFound")
-    # 以上任一不成立即 False — 「这个方案跑不了,换一个方案就能跑」
+    # 以上任一不成立即 False — 「这个方案跑不了,换一个方案就能跑」。
+    # 2026-12-16(第五份评审)起 = 「派发硬门会不会拒」:地址未落点、标签
+    # 混拼 / 不可解析、所选凭证池缺槽或歧义、缺登录口、预检没完成同样
+    # 阻断,清单只在 blocking_reasons 一处。
     scheme_valid: bool = Field(default=True, alias="schemeValid")
     # 方案引用但已删的数据集(换方案可解)
     dead_dataset_ids: list[str] = Field(default_factory=list, alias="deadDatasetIds")
     # dispatch 侧同口径判死的注入条目 id(执行时会被跳过)
     dangling_entry_ids: list[str] = Field(default_factory=list, alias="danglingEntryIds")
-    # steps 引用了、但声明 URL 与绑定 URL 双缺的 service(引擎会显式报错)
+    # steps 引用了、但三层地址链皆缺的 service —— 阻断(派发 409
+    # address_missing 同判)。「查表失败」不在这里,单列 checkError
     unbound_services: list[str] = Field(default_factory=list, alias="unboundServices")
     # webhook v4 §5.3:令牌范围缺项(按 §3.3 分类:未授权 / 已删除);
     # 令牌路径自动以当前令牌预检,JWT 可传 tokenId 预检自己可管理的令牌
@@ -137,7 +147,8 @@ class PrecheckResult(BaseModel):
     # S8 收口:身份条目在执行人**个人池**未装载(与派发 fail-fast 同源
     # pick_bindings 取用差集;空 = 全部可取用)。歧义单列(复核收口
     # 同引用多候选无同标签唯一命中,执行将 409
-    # account_ambiguous —— 混标「缺失」误导排障)
+    # account_ambiguous —— 混标「缺失」误导排障)。
+    # 按所选凭证池非空即阻断(2026-12-16 起:派发硬门在同一处拒)
     missing_auths: list[str] = Field(default_factory=list, alias="missingAuths")
     ambiguous_auths: list[str] = Field(default_factory=list, alias="ambiguousAuths")
     # 项目凭证池的缺槽清单(None = 不适用:场景不属普通项目 / 执行人非
@@ -194,9 +205,15 @@ class PrecheckResult(BaseModel):
     # (credential_source_invalid)—— 码同派发面。非空即该条不可跑
     # (scheme_valid=False),其余检查不进行:派发在同一处拒绝。
     context_error: dict | None = Field(default=None, alias="contextError")
-    # 登录口缺(软信号,不拦截):账户可解,但所属「系统 × 标签」实例未配
-    # 登录地址 —— 派发 409 login_missing 的同一组 ``{alias, system,
-    # envId}``;按所选凭证池判。此前预检不报,到发起才暴露。
+    # 预检没完成(2026-12-16 第五份评审):{code, message} —— 目前只有
+    # ``address_lookup_failed``(部署地址查表失败)。非空即该条不可跑
+    # (scheme_valid=False),其余检查不进行。与「地址确实缺失」
+    # (unboundServices,阻断)分开报:查表失败不是用户的配置问题,不该
+    # 引导去改本来正常的部署;重新预检即可。
+    check_error: dict | None = Field(default=None, alias="checkError")
+    # 登录口缺:账户可解,但所属「系统 × 标签」实例未配登录地址 —— 派发
+    # 409 login_missing 的同一组 ``{alias, system, envId}``;按所选凭证池
+    # 判。阻断(2026-12-16 起,此前只提示)。
     login_missing: list[dict] = Field(default_factory=list, alias="loginMissing")
 
 
@@ -291,6 +308,55 @@ def _declared(auth_aliases: list[str], slot_map: dict | None,
     return sorted(a for a in set(auth_aliases) if lookup.get(a, a) in taken)
 
 
+def blocking_reasons(result: PrecheckResult, *,
+                     project_pool: bool = False) -> list[tuple[str, str]]:
+    """这条为什么不可跑 —— ``[(码, 中文短语)]``,可跑 = 空清单。
+
+    「预检通过 ⇔ 派发硬门会放行」的单一出处(2026-12-16 第五份评审):
+    ``_precheck_one`` 末尾由它定 ``scheme_valid``;场景集离线校验复用
+    ``_precheck_one``,把短语写进条目(执行器预检行按字段自己渲染,不用
+    它)。次序 = 结论里排查的先后:生效配置 / 上下文 → 环境 → 方案引用
+    → 地址 → 凭证池。``project_pool`` = 按项目凭证池判缺槽(选了项目
+    凭证),否则按个人池;登录口清单本来就是按所选池报的。"""
+    out: list[tuple[str, str]] = []
+    if result.repair_blocked:
+        out.append((result.repair_code or "scheme_repair_required",
+                    result.repair_reason or "方案待修复"))
+    for code, err in (("exec_config_error", result.exec_config_error),
+                      ("context_error", result.context_error),
+                      ("check_error", result.check_error)):
+        if err:
+            out.append((str(err.get("code") or code),
+                        str(err.get("message") or "预检没完成")))
+    if result.env_mixed:
+        out.append(("env_mixed", "身份标签混拼(先统一标签)"))
+    if result.not_circled:
+        out.append(("identity_not_circled", f"未圈定身份 {result.not_circled}"))
+    if result.dead_dataset_ids:
+        out.append(("dead_dataset", f"失效数据集 {result.dead_dataset_ids}"))
+    if result.dangling_entry_ids:
+        out.append(("dangling_entry", f"悬空注入 {result.dangling_entry_ids}"))
+    if result.env_unspecified:
+        out.append(("env_unspecified", "标签不可解析(先建默认环境或给条目标签)"))
+    if result.unbound_services:
+        out.append(("address_missing", f"服务未落点 {result.unbound_services}"))
+    if result.scope_missing:
+        out.append(("token_scope_missing",
+                    f"令牌范围缺项 {[m.get('name') for m in result.scope_missing]}"))
+    missing = (result.project_missing_auths if project_pool
+               else result.missing_auths) or []
+    ambiguous = (result.project_ambiguous_auths if project_pool
+                 else result.ambiguous_auths) or []
+    if missing:
+        out.append(("account_missing", f"凭证池缺 {missing}"))
+    if ambiguous:
+        out.append(("account_ambiguous", f"账户歧义 {ambiguous}"))
+    if result.login_missing:
+        out.append(("login_missing",
+                    f"缺登录口 {[m.get('alias') for m in result.login_missing]}"))
+    return out
+
+
 def _token_faces_of(definition: dict) -> set[str]:
     """登录态面的身份名集(硬门与预检共用同一份):token 裸引 / call.user
     引用的条目才要求实例配了登录口 —— 静态令牌形态(纯字段面引用,
@@ -375,6 +441,17 @@ async def _precheck_one(
             result.repair_reason = GENERIC_PROJECTION
         return result
 
+    # ── 方案版本校验(2026-12-16 第五份评审):带了 expectedRevision 就与刚
+    # 取到的这一行比(校验与下面的装配消费同一份记录)。与派发同码
+    # scheme_revision_conflict、同先后(待修复闸之后)。────────────────
+    try:
+        scheme_store.check_scheme_revision(
+            scheme, getattr(item, "expected_revision", None))
+    except scheme_store.SchemeRevisionConflict as e:
+        return _unrunnable(item, context_error={
+            "code": "scheme_revision_conflict", "message": str(e),
+            "expectedRevision": e.expected, "currentRevision": e.actual})
+
     if scheme is not None:
         payload = scheme_store.normalized(scheme.payload)
     selection = payload.get("dataSetSelection") or []
@@ -441,8 +518,9 @@ async def _precheck_one(
 
     # ── 有效身份清单与标签(§8.2:标签解析的唯一输入)—— 都在上下文里:
     # 先于地址/凭证判定,一次解析向下复用。标签 = 有效身份标签 > 项目
-    # 默认 > 平台默认;混拼带在上下文里:派发侧 409(env_mixed),预检
-    # 如实单列,其余检查照做。
+    # 默认 > 平台默认。混拼 = 阻断(2026-12-16 第五份评审,与派发硬门
+    # 409 env_mixed 同判):地址无从选、凭证池也定不下来,后面的检查没有
+    # 意义,直接返回并优先提示环境冲突。
     _auth_aliases, _folded, _lookup = ctx.auth_aliases, ctx.folded, slot_map or {}
     from ..services.env_chain import EnvMixed
     _env = ctx.env
@@ -450,6 +528,8 @@ async def _precheck_one(
     if _env_mixed:
         result.env_mixed = True
         result.env_warnings.append(str(EnvMixed(ctx.env_mixed)))
+        result.scheme_valid = False
+        return result
     if _env is not None and _env.env_id is not None:
         result.env_context = _env.snapshot()
 
@@ -471,18 +551,29 @@ async def _precheck_one(
         if result.not_circled:
             result.scheme_valid = False
 
-    # ── 未落点的服务引用(steps 引用 × 三层地址链皆缺)──────────
-    result.unbound_services = await _gate_unbound_services(
-        db, project_id=scen.project_id,
-        definition=definition_from_payload(raw_payload), env=_env)
+    # ── 未落点的服务引用(steps 引用 × 三层地址链皆缺)—— 阻断(与派发
+    # 硬门 409 address_missing 同判)。查表失败不算「缺」:那是预检没完成,
+    # 单列 checkError(此前保守地按未解析多报,会把用户引去改本来正常的
+    # 部署;2026-12-16 第五份评审)。──────────────────────────────────
+    try:
+        result.unbound_services = await _gate_unbound_services(
+            db, project_id=scen.project_id,
+            definition=definition_from_payload(raw_payload), env=_env,
+            strict=True)
+    except AddressLookupFailed:
+        logger.warning("run_precheck: 别名基址查表失败,预检未完成(checkError)")
+        return _unrunnable(item, check_error={
+            "code": "address_lookup_failed",
+            "message": "部署地址查询失败,预检没有完成;稍后重新预检"})
 
     # ── S8 收口:凭证缺槽(个人池差集 + 项目池差集)────────────────
     # 分类与派发硬门同一个函数(_gate_classify_identities):条目未登记 /
     # 账户缺 / 账户歧义 / 登录口缺 / 跨标签,一次算清;此前这里另走
     # pick_bindings_full 再各自映射。§8.3 取用不校验标签。「标签不可
     # 解析」单列信号(env_unspecified 根因语义,§8.2)—— 全数 missing
-    # 是表象;混拼不连坐(根因已由 envMixed 点名)。软硬口径不变:缺槽
-    # 与登录口缺是提示,不置 scheme_valid=False。
+    # 是表象。软硬口径(2026-12-16 第五份评审改):按所选凭证池判,缺槽与
+    # 登录口缺都阻断 —— 派发硬门本来就在同一处拒;此前只提示、schemeValid
+    # 仍为真,界面上「预检通过」却发不出去。
     _personal = _project = None
     if _auth_aliases:
         if _env is None or _env.env_id is None:
@@ -511,8 +602,8 @@ async def _precheck_one(
             result.project_ambiguous_auths = _declared(
                 _auth_aliases, slot_map, set(_project["account_ambiguous"]))
 
-    # ── 登录口缺 + §8.5 跨标签凭证提示(都不拦截):按所选凭证池判 ──
-    # —— 选了项目凭证就报项目池的登录口与标签,此前恒按个人池。
+    # ── 登录口缺 + §8.5 跨标签凭证提示:按所选凭证池判 —— 选了项目凭证
+    # 就报项目池的登录口与标签,此前恒按个人池。跨标签只是提示(不拦截)。
     _chosen = _project if ctx.cred_project_id is not None else _personal
     if _chosen is not None:
         result.login_missing = _chosen["login_missing"]
@@ -541,24 +632,35 @@ async def _precheck_one(
             result.scheme_valid = False
         result.out_of_scope_targets = used.out_of_scope["targets"]
 
-    result.scheme_valid = result.scheme_valid and not (
-        result.dead_dataset_ids or result.dangling_entry_ids)
+    # ── 可跑与否 = 派发硬门会不会拒(2026-12-16 第五份评审:预检与派发
+    # 同判),清单在 blocking_reasons 一处:条目未登记 / 账户缺 / 账户歧义 /
+    # 登录口缺、标签不可解析、地址未落点,都是派发 409 的同一组;此前只把
+    # 方案自身的问题(数据集被删、注入悬空、未圈定)算作不可跑。──────
+    result.scheme_valid = result.scheme_valid and not blocking_reasons(
+        result, project_pool=ctx.cred_project_id is not None)
     return result
-
 
 
 # ── M3 §8.5 共用分类私有函数(硬门与 _precheck_one 同一套判定)────
 
 
+class AddressLookupFailed(Exception):
+    """部署地址查表失败 —— 预检面用它把「查询异常」与「地址确实缺失」
+    分开(2026-12-16 第五份评审)。派发硬门不用:那边保守地按缺失拒绝。"""
+
+
 async def _gate_unbound_services(
     db: AsyncSession, *, project_id, definition: dict, env,
+    strict: bool = False,
 ) -> list[str]:
     """未落点的服务引用(steps 引用 × 地址链皆缺)—— 与执行期地址链
     同口径:③ 标签部署地址 > ④ 缺口引擎报错(① 绑定 url 随 S6 退役;
     ② authored 声明随架构终态 2026-11-21 退役,场景不持有地址)。
     落点判定共用 ``run_materialize.service_url_resolved``(物化
     ``_apply_services`` 同一实现,规则不第二份重写);③ 层按需查询
-    (不整表拉)。混拼/无标签时不给 ③(地址无从选,宁可多报缺)。"""
+    (不整表拉)。混拼/无标签时不给 ③(地址无从选,宁可多报缺)。
+    ``strict`` = 查表失败抛 ``AddressLookupFailed`` 而不是按未解析多报
+    (预检面 True:查询异常单列;派发硬门 False:保守拒绝)。"""
     from ..services.run_materialize import service_url_resolved
 
     steps = definition.get("steps") or []
@@ -571,7 +673,9 @@ async def _gate_unbound_services(
             from ..services import service_aliases
             alias_urls = await service_aliases.base_urls_for(
                 db, candidates, env=env)
-        except Exception as e:  # noqa: BLE001 — 查表失败保守多报(不误放行)
+        except Exception as e:  # 下面原样抛出(BLE001 不记):预检报未完成
+            if strict:
+                raise AddressLookupFailed from e
             logger.warning("run_precheck: 别名基址查表失败,按未解析保守多报:{}", e)
             alias_urls = {}
         candidates = [s for s in candidates if not service_url_resolved(

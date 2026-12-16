@@ -537,6 +537,14 @@ class RunRequest(BaseModel):
     # 基线/旧客户端不传;纯记录,不参与任何分发语义。
     scheme_id: str | None = Field(default=None, alias="schemeId", max_length=128)
     scheme_name: str | None = Field(default=None, alias="schemeName", max_length=64)
+    # 方案版本校验(2026-12-16 第五份评审):调用方看到的方案 revision。
+    # 带了就与库里的当前版本比(与后续装配消费同一份方案行),不一致
+    # 409 scheme_revision_conflict —— 入队快照锁得住随请求下发的绑定与
+    # 参数,锁不住账户组合(派发时按方案现读)。缺省 None = 旧客户端,
+    # 不校验;raw 裸配方不参与;重跑回放走首发快照,不校验。令牌调用
+    # 可带(不在禁带清单里),同样校验,不静默忽略。
+    expected_revision: int | None = Field(default=None, ge=1,
+                                           alias="expectedRevision")
     # 批次键(执行设计 §1.2/§6):前端队列逐条顺序发起时共用一个客户端
     # 生成的 batch_id,Execution.batch_id 落列、执行记录据此归并。可选 —
     # 单条发起(运行对话框/重跑)不传;纯归并键,不参与任何分发语义(每条

@@ -6367,6 +6367,18 @@
             ],
             "title": "Execconfigid"
           },
+          "expectedRevision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedrevision"
+          },
           "scenarioId": {
             "maxLength": 128,
             "minLength": 3,
@@ -6417,6 +6429,18 @@
             },
             "title": "Builtinauthshadowed",
             "type": "array"
+          },
+          "checkError": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkerror"
           },
           "contextError": {
             "anyOf": [
@@ -8935,6 +8959,18 @@
               }
             ],
             "title": "Execconfigid"
+          },
+          "expectedRevision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedrevision"
           },
           "graph": {
             "anyOf": [

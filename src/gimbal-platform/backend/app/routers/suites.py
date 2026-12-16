@@ -1507,7 +1507,11 @@ async def validate_suite(
 
     if mode == "aggregate":
         # ── 聚合:逐成员(只 main)+ 默认方案可运行性与总量 ─────────
-        from .run_precheck import PrecheckItem, _precheck_one
+        from .run_precheck import (
+            PrecheckItem,
+            _precheck_one,
+            blocking_reasons,
+        )
 
         def _name_of(sid: str, scen) -> str:
             meta = scenario_store._meta_from_row(scen) if scen is not None else None
@@ -1548,20 +1552,19 @@ async def validate_suite(
             if not pc.repair_blocked and (sh := await _shadowed_item(
                     user.id, scen, _name_of(m.scenario_id, scen))):
                 items.append(sh)
-            if not pc.scheme_valid:
-                detail = []
-                if pc.dead_dataset_ids:
-                    detail.append(f"失效数据集 {pc.dead_dataset_ids}")
-                if pc.dangling_entry_ids:
-                    detail.append(f"悬空注入 {pc.dangling_entry_ids}")
+            # 不可跑的原因按预检面同一份清单写进条目(2026-12-16 起地址、
+            # 标签、凭证池缺槽、缺登录口也阻断);服务未落点仍单列一条
+            # (码不变),这里不重复
+            _other = [t for c, t in blocking_reasons(pc) if c != "address_missing"]
+            if _other:
                 items.append(_vitem(
                     "warn", "scheme_invalid",
-                    f"「{_name_of(m.scenario_id, scen)}」默认方案不可跑({';'.join(detail)}),发起时跳过",
+                    f"「{_name_of(m.scenario_id, scen)}」默认方案不可跑({';'.join(_other)}),发起时跳过",
                     units=[m.scenario_id]))
-            elif pc.unbound_services:
+            if pc.unbound_services:
                 items.append(_vitem(
                     "warn", "unbound_services",
-                    f"「{_name_of(m.scenario_id, scen)}」服务未绑定 URL:{pc.unbound_services}(M3 起派发前预检将拦截)",
+                    f"「{_name_of(m.scenario_id, scen)}」服务未落点:{pc.unbound_services}(部署地址补齐后可发起)",
                     units=[m.scenario_id]))
             try:
                 fd, inj, _se, _sd = await run_dispatcher.compute_run_fanout(
