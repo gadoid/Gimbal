@@ -269,11 +269,16 @@
       </div>
     </footer>
 
-    <!-- S7.3 生效预览(弹层/右栏共见;固定场景 = 当前场景) -->
+    <!-- S7.3 生效预览(弹层/右栏共见;固定场景 = 当前场景)。
+         默认方案也带 schemeId(2026-12-16 第四份评审 P1-02):后端允许默认
+         方案绑账户组合,预检与派发按 schemeId 读方案、取组合,预览此前收
+         不到默认方案的 schemeId,同一个方案三个入口给出不同的身份。绑定
+         随载荷那一份送出(清空的行不送),后端只认请求 —— 不会把方案原值
+         合并回来 -->
     <EffectivePreviewDialog
       :open="previewOpen"
       :scenario-id="previewScenarioId || undefined"
-      :scheme-id="selected && !selected.isDefault ? selected.schemeId : undefined"
+      :scheme-id="selected?.schemeId"
       :service-bindings="previewBindings"
       :env-names="previewEnvNames"
       :credential-source="projectId != null ? credentialSource : undefined"
@@ -679,8 +684,9 @@ watch(
 // ── S7.3 生效预览:当前方案 + 绑定 + 环境的逐值解析(同 preview 接口)──
 const previewOpen = ref(false)
 const previewScenarioId = computed(() => props.scenario?.meta?.scenarioId ?? '')
-/** 预览透传的绑定:显式条目(同 confirm 口径 assembleExplicitBindings;
- *  自建方案按 D3 原样透传方案绑定),alias 空条目不送 */
+/** 预览透传的绑定 = 会随发起下发的那一份:显式条目(同 confirm 口径
+ *  assembleExplicitBindings;自建方案按 D3 原样透传方案绑定),alias 空条目
+ *  不送 —— 派发请求也是这样,后端对两个入口同一条规则:带了就只认请求 */
 const previewBindings = computed<Record<string, { alias: string }>>(() => {
   const src = (selected.value && !selected.value.isDefault)
     ? selected.value.serviceBindings

@@ -328,3 +328,43 @@ describe('RunConfigPanel · 超限的次数 / 并发度:输入框显示的就是
     w.unmount()
   })
 })
+
+// ── 2026-12-16 第四份评审 P1-02:生效预览对默认方案也带方案号 ──────────
+// 后端允许默认方案绑账户组合,预检与派发按 schemeId 读方案、取组合;预览
+// 此前收不到默认方案的 schemeId(这里对默认方案传 undefined),同一个方案
+// 三个入口给出不同的身份。绑定随载荷那一份送出(清空的行不送),与派发
+// 同一条规则:请求带了就只认请求。
+describe('RunConfigPanel · 生效预览:默认方案也带方案号,绑定与发起载荷同源', () => {
+  /** 默认方案自带一个绑定 */
+  const OWN: SchemeV2 = {
+    ...DEFAULT_SCHEME,
+    serviceBindings: { fin: { alias: 'fin-maker' } },
+  }
+  const previewOf = (w: ReturnType<typeof mountPanel>) =>
+    w.findComponent({ name: 'EffectivePreviewDialog' }).props()
+
+  beforeEach(() => {
+    listAllAliasesMock.mockReset().mockResolvedValue([aliasRow('fin', 'fin'), aliasRow('fin-maker', 'fin')])
+  })
+
+  it('默认方案:预览带 schemeId(此前是 undefined),绑定 = 会随发起下发的那一份', async () => {
+    const w = mountPanel({ schemes: [OWN, CUSTOM_SCHEME], stepCount: 2 })
+    await flushPromises()
+    expect(previewOf(w).schemeId).toBe('rs-def')
+    expect(previewOf(w).serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
+
+    // 清空绑定:预览送出的也是「不带」—— 后端不会把方案原值合并回来
+    await w.get('[data-testid="binding-alias"]').setValue('')
+    expect(previewOf(w).serviceBindings).toEqual({})
+    expect(last(w).serviceBindings).toEqual({})             // 与发起载荷同一份
+    w.unmount()
+  })
+
+  it('自建方案:照旧带 schemeId 与方案自己的绑定', async () => {
+    const w = mountPanel({ schemes: [OWN, CUSTOM_SCHEME], initialSchemeId: 'rs-1', stepCount: 2 })
+    await flushPromises()
+    expect(previewOf(w).schemeId).toBe('rs-1')
+    expect(previewOf(w).serviceBindings).toEqual({ fin: { alias: 'fin-maker' } })
+    w.unmount()
+  })
+})

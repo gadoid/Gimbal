@@ -216,6 +216,8 @@ describe('Runner 队列配置状态:执行级与方案级分开存', () => {
     assemblyCtl.schemes = null
     assemblyCtl.refs = null
     vi.mocked(runScenario).mockResolvedValue({ runId: 'r', executionId: 1 })
+    // 方案桩回到缺省(clearAllMocks 不重置实现;用例里换过桩的不带进下一条)
+    vi.mocked(listRunSchemes).mockResolvedValue(SCHEMES)
   })
 
   it('P2-01 旧场景的装配晚到作废时不记为「已装配」:切回去会重新装配', async () => {
@@ -358,6 +360,8 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     assemblyCtl.schemes = null
     assemblyCtl.refs = null
     vi.mocked(runScenario).mockResolvedValue({ runId: 'r', executionId: 1 })
+    // 方案桩回到缺省(clearAllMocks 不重置实现;用例里换过桩的不带进下一条)
+    vi.mocked(listRunSchemes).mockResolvedValue(SCHEMES)
   })
 
   function precheckCount(): number {
@@ -482,7 +486,8 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
       serviceBindings: { 'svc-a': { alias: 't24-a' } },
       options: { n_runs: 2, parallel: 3 },
     }]
-    vi.mocked(listRunSchemes).mockResolvedValueOnce(assemblyCtl.schemes)
+    // 发起前还会再取一次方案核对(第四份评审 P2-01),桩要一直给这一份
+    vi.mocked(listRunSchemes).mockResolvedValue(assemblyCtl.schemes)
     const w = await mountAndQueue('sc-1', (it) => pc(it?.schemeId ?? 'default',
       it?.serviceBindings?.['svc-a']?.alias === 't24-a' ? {} : { schemeValid: false }))
     expect(precheckRun).toHaveBeenLastCalledWith([{
@@ -592,6 +597,8 @@ describe('Runner 发起后的去向(2026-12-15 真实走查多查出的一处)',
     assemblyCtl.schemes = null
     assemblyCtl.refs = null
     vi.mocked(runScenario).mockResolvedValue({ runId: 'r', executionId: 1 })
+    // 方案桩回到缺省(clearAllMocks 不重置实现;用例里换过桩的不带进下一条)
+    vi.mocked(listRunSchemes).mockResolvedValue(SCHEMES)
   })
 
   function routeOf(w: ReturnType<typeof mountRunner>): { path: string; query: Record<string, unknown> } {
@@ -659,6 +666,8 @@ describe('Runner 第三份评审(2026-12-16):清空的配置要能恢复、快�
     assemblyCtl.schemes = null
     assemblyCtl.refs = null
     vi.mocked(runScenario).mockResolvedValue({ runId: 'r', executionId: 1 })
+    // 方案桩回到缺省(clearAllMocks 不重置实现;用例里换过桩的不带进下一条)
+    vi.mocked(listRunSchemes).mockResolvedValue(SCHEMES)
   })
 
   const val = (w: ReturnType<typeof mountRunner>, id: string): string =>
@@ -758,6 +767,70 @@ describe('Runner 第三份评审(2026-12-16):清空的配置要能恢复、快�
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
     expect(launched()[0]![3]).toEqual({ n_runs: 2 })
+    w.unmount()
+  })
+})
+
+describe('Runner 预检没应答的条(2026-12-16 第四份评审 P2-02)', () => {
+  // 文案此前写「预检服务不可达 ≠ 不可跑,发起不拦」,行为却是:没有预检
+  // 结论的条不计入可跑、不会被发起,只有这一条时启动键就是禁用的。行为
+  // 保留(保守),文案改成如实的,并给单条「重新预检」入口。
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    useAuthStore().projects = [
+      { id: 7, name: '示例项目', kind: 'normal', role: 'member' },
+    ] as never
+    vi.clearAllMocks()
+    assemblyCtl.hold = null
+    assemblyCtl.load = null
+    assemblyCtl.schemes = null
+    assemblyCtl.refs = null
+    vi.mocked(runScenario).mockResolvedValue({ runId: 'r', executionId: 1 })
+    // 方案桩回到缺省(clearAllMocks 不重置实现;用例里换过桩的不带进下一条)
+    vi.mocked(listRunSchemes).mockResolvedValue(SCHEMES)
+  })
+
+  const toastText = (arg: string | { message: string }): string =>
+    typeof arg === 'string' ? arg : arg.message
+
+  it('文案如实:没预检结论不会发起;「重新预检」点了、通过了,启动键才可用', async () => {
+    const w = await mountWithPicker()
+    // 入队那一次预检就没应答(mountWithPicker 铺的是「通过」的桩,这里盖掉)
+    vi.mocked(precheckRun).mockRejectedValue(new Error('network down'))
+    await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
+    await settled()
+    const line = w.get('[data-testid="precheck-0"]').text()
+    expect(line).toContain('未预检')
+    expect(line).not.toContain('发起不拦')
+    expect(line).not.toContain('≠ 不可跑')
+    // 行为没变:不算可跑,启动键禁用
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动可跑的 0 条')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+
+    vi.mocked(precheckRun).mockImplementation(async ([it]) => [pc(it?.schemeId ?? 'default')])
+    await w.get('[data-testid="precheck-retry-0"]').trigger('click')
+    await settled()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动可跑的 1 条')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('启动汇总不把「没预检」说成「方案跑不了」', async () => {
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
+    const w = await mountAndQueue()                                   // A:预检通过
+    vi.mocked(precheckRun).mockRejectedValueOnce(new Error('network down'))
+    await w.get('[data-testid="runner-add-btn-sc-2"]').trigger('click')   // B:没应答
+    await settled()
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(launched().map((x) => x[0])).toEqual(['sc-1'])
+    expect(w.get('[data-testid="queue-item-0"]').text()).toContain('sc-2')
+    expect(warn).toHaveBeenCalledTimes(1)
+    const said = toastText(warn.mock.calls[0]![0])
+    expect(said).toContain('1 条还没预检')
+    expect(said).not.toContain('方案跑不了')
     w.unmount()
   })
 })

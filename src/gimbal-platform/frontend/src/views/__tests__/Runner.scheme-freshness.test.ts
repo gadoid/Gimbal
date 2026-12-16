@@ -22,9 +22,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Ref } from 'vue'
 import Runner from '@/views/Runner.vue'
-import { precheckRun, runScenario } from '@/api/scenario-composer'
+import { listRunSchemes, precheckRun, runScenario } from '@/api/scenario-composer'
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import { useAuthStore } from '@/stores/auth'
+import { toast } from '@/utils/toast'
 
 /** 「服务端的方案」:按场景号存;用例在两步之间改它 */
 const server = vi.hoisted(() => ({
@@ -191,7 +192,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     seedServer()
   })
 
-  it('切回后右栏显示的 = 会发出的(条上的快照);卡片提示方案有更新', async () => {
+  it('切回后右栏显示的 = 条上的快照;卡片提示方案有更新;不刷新就启动会被发起前的核对拦下', async () => {
     const w = await mountAndQueueA()
     expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-a')
 
@@ -207,10 +208,17 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     expect(hint.exists()).toBe(true)
     expect(hint.text()).toContain('别处')
 
-    // 不刷新就发起:发出去的就是看到的 t24-a
+    // 不刷新就点启动:发起前核对发现方案变了,这条不发(第四份评审 P2-01;
+    // 此前这里断言的是「发出去的就是看到的 t24-a」—— 快照锁不住账户组合,
+    // 带着旧快照发起不再被允许,得先刷新)
+    vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
-    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-a' } })
+    // 队列里还有场景二那条(没被改过,照常发起);A 没发、留在队列第一条
+    const sent = vi.mocked(runScenario).mock.calls.map((c) =>
+      (c[0] as unknown as { scenarioId: string }).scenarioId)
+    expect(sent).toEqual(['sc-2'])
+    expect(w.get('[data-testid="queue-item-0"]').text()).toContain('sc-1')
     w.unmount()
   })
 
@@ -418,6 +426,98 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     // 发出去的也只有新方案的绑定,没有调试
     expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
     expect(lastRunFor('sc-1').runOptions).toBeUndefined()
+    w.unmount()
+  })
+
+  // ── 2026-12-16 第四份评审 ──────────────────────────────────────
+  it('P1-01 只改了账户组合、显式绑定没变:刷新后也要重跑预检', async () => {
+    const w = await mountAndQueueA()
+    await changeElsewhere(w, () => {
+      server.schemes['sc-1'] = [scheme({ ...BASE_A(), revision: 4, accountComboId: 7 })]
+    })
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
+    const before = vi.mocked(precheckRun).mock.calls.length
+
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    // 预检请求体里没有组合(后端按 schemeId 自己读),指纹没变;但结论必须
+    // 按新方案重算 —— 否则新方案顶着旧方案的预检结论
+    expect(vi.mocked(precheckRun).mock.calls.length).toBe(before + 1)
+    w.unmount()
+  })
+
+  it('P2-01 启动前再核对一次方案:入队后被改过的那条不发起,留在队列并出提示', async () => {
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
+    const w = await mountAndQueueA()
+    // 别处改了 A 的默认方案。队列里只有这一条,没有「切走再切回」,执行器
+    // 还不知道 —— 卡片上没有提示
+    server.schemes['sc-1'] = [scheme({
+      revision: 4, serviceBindings: { 'svc-a': { alias: 't24-b' } },
+    })]
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(runScenario).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="queue-item-0"]').exists()).toBe(true)
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
+    const said = warn.mock.calls.map((c) => (typeof c[0] === 'string' ? c[0] : c[0]?.message)).join('｜')
+    expect(said).toContain('方案在别处改过')
+    expect(said).not.toContain('已发起 0 条')          // 一条都没发,就不摆「发起」的架子
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    // 刷新成最新方案再启动:按新方案的绑定发出
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(lastRunFor('sc-1').serviceBindings).toEqual({ 'svc-a': { alias: 't24-b' } })
+    w.unmount()
+  })
+
+  it('P2-01 启动前的核对只拦被改过的那一条;没改过的照常发起', async () => {
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
+    const w = await mountAndQueueA()
+    await w.get('[data-testid="runner-add-btn-sc-2"]').trigger('click')
+    await settled()
+    server.schemes['sc-2'] = [scheme({ name: '默认(改了名)' })]   // 只有 B 的变了
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    const sent = vi.mocked(runScenario).mock.calls.map((c) =>
+      (c[0] as unknown as { scenarioId: string }).scenarioId)
+    expect(sent).toEqual(['sc-1'])
+    // B 留在队列(现在是第一条),带着提示与刷新键
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
+    expect(w.find('[data-testid="scheme-refresh-0"]').exists()).toBe(true)
+    const said = warn.mock.calls.map((c) => (typeof c[0] === 'string' ? c[0] : c[0]?.message)).join('｜')
+    expect(said).toContain('已发起 1 条')
+    w.unmount()
+  })
+
+  it('P2-01 启动前取不到方案(接口报错):整批不发起,条目都留在队列', async () => {
+    vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
+    const w = await mountAndQueueA()
+    vi.mocked(listRunSchemes).mockRejectedValueOnce(new Error('network down'))
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(runScenario).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="queue-item-0"]').exists()).toBe(true)
+    // 没有误判成「方案在别处改过」
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('提示如实说:这条还是入队时的方案,启动前会核对,不一样就不发起', async () => {
+    const w = await mountAndQueueA()
+    await changeElsewhere(w, () => {
+      server.schemes['sc-1'] = [scheme({ ...BASE_A(), revision: 4, accountComboId: 7 })]
+    })
+    const hint = w.get('[data-testid="scheme-stale-0"]').text()
+    expect(hint).toContain('入队时')
+    expect(hint).toContain('启动前')
+    expect(hint).toContain('刷新方案')
     w.unmount()
   })
 })

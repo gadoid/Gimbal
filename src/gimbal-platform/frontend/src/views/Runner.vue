@@ -112,9 +112,13 @@
                 <!-- 方案在别处改过(台账 §3.103 ①):队列条以入队时的方案为准
                      (右栏读的也是它,看到的 = 会发出的);装配体重取到的一份
                      与快照不同就在这里提示,由用户决定要不要刷新 —— 不自动
-                     跟随,那会静默盖掉这条上已经做好的临时配置 -->
+                     跟随,那会静默盖掉这条上已经做好的临时配置。
+                     提示只说做得到的(第四份评审 P2-01):入队时锁住的是名称、
+                     绑定、数据集选择、注入条目与运行参数;账户组合是后端派发
+                     时现读的 —— 所以启动前再核对一次方案(launchQueue),
+                     不一样就不发起 -->
                 <span v-if="isSchemeStale(item)" class="pc-warn" :data-testid="`scheme-stale-${i}`">
-                  方案在别处改过 —— 这条仍按入队时的方案发起(右栏显示的就是它)
+                  方案在别处改过 —— 这条还是入队时的方案;启动前会再核对,不一样就不发起
                   <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
                     @click.stop.prevent="refreshSchemes(item)">刷新方案</a>
                 </span>
@@ -122,7 +126,11 @@
                 <div class="precheck-line" :data-testid="`precheck-${i}`">
                   <template v-if="item.prechecking">预检中…</template>
                   <template v-else-if="!item.precheck">
-                    <span class="pc-faint">未预检(预检服务不可达 ≠ 不可跑,发起不拦)</span>
+                    <!-- 文案如实(第四份评审 P2-02):没有预检结论的条不计入可跑、
+                         不会被发起(保守,行为没变);此前写的是「≠ 不可跑,发起不拦」 -->
+                    <span class="pc-faint">未预检(预检服务没应答)—— 没有预检结论不会发起;</span>
+                    <a class="pc-fix" :data-testid="`precheck-retry-${i}`"
+                      @click.stop.prevent="syncPrecheck(item)">重新预检</a>
                   </template>
                   <template v-else-if="item.precheck.schemeValid">
                     <span class="pc-ok">预检通过</span>
@@ -512,14 +520,23 @@ function precheckBodyOf(item: QueueItem, cfgId: string): PrecheckItem {
   }
 }
 
+/** 预检的去重指纹 = 预检入参 + 所选方案的内容指纹。入参里没有的东西后端
+ *  按 schemeId 自己读:账户组合、数据集选择、注入条目、修复状态 —— 只改
+ *  组合时入参不变,结论却要重算(2026-12-16 第四份评审 P1-01:刷新方案后
+ *  旧方案的预检结论还留着)。 */
+function precheckKeyOf(item: QueueItem, body: PrecheckItem): string {
+  const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
+  return JSON.stringify([body, scheme ? schemeSig(scheme) : null])
+}
+
 /** 生效上下文变了才重跑预检。右栏每次输入都会写回队列条,但只有方案 /
- *  绑定 / 凭证来源 / 执行配置进了预检入参 —— 指纹(= 预检入参)没变就
- *  不重跑(改次数、并发不触发)。指纹没变且已有结论或在检中:不动;
- *  「未预检」(预检服务不可达)不占指纹,下次上下文同步时再试。 */
+ *  绑定 / 凭证来源 / 执行配置进了预检入参 —— 指纹没变就不重跑(改次数、
+ *  并发不触发)。指纹没变且已有结论或在检中:不动;「未预检」(预检服务
+ *  没应答)不占指纹,下次上下文同步时再试(卡片上也有「重新预检」键)。 */
 function syncPrecheck(item: QueueItem): void {
   const cfgId = execConfigId.value
   const body = precheckBodyOf(item, cfgId)
-  const key = JSON.stringify(body)
+  const key = precheckKeyOf(item, body)
   if (item.precheckKey === key && (item.precheck || item.prechecking)) return
   item.precheckKey = key
   item.precheck = null
@@ -536,7 +553,7 @@ async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) 
     item.precheckCfgId = cfgId
   } catch {
     if (seq !== item.precheckSeq) return
-    item.precheck = null   // 预检不可达 ≠ 不可跑:留「未预检」文字行,发起不拦
+    item.precheck = null   // 预检没应答:留「未预检」文字行与重试键;没有结论的条不计入可跑
   } finally {
     if (seq === item.precheckSeq) item.prechecking = false
   }
@@ -659,6 +676,9 @@ function refreshSchemes(item: QueueItem) {
     item.schemeId = fresh.find((s) => s.isDefault)?.schemeId ?? fresh[0]?.schemeId ?? ''
   }
   item.payload = null
+  // 方案换了结论必须重算,不靠指纹判断(第四份评审 P1-01:只改了账户组合
+  // 时入参不变,旧方案的预检结论会留到发起);清掉指纹 = 强制重跑一次
+  item.precheckKey = ''
   syncPrecheck(item)
   if (item === selectedItem.value) panelEpoch.value += 1
 }
@@ -886,6 +906,45 @@ async function launchQueue() {
     }
   })
   launching.value = true
+  // 发起前再核对一次方案(2026-12-16 第四份评审 P2-01):入队时锁住的是随
+  // 请求下发的那几样(名称、绑定、数据集选择、注入条目、运行参数);账户
+  // 组合是后端派发时按 schemeId 现读的 —— 方案在别处改过而执行器没重取过
+  // (队列里只有这一条、或一直停在同一条上),旧的显式绑定就会和新的组合
+  // 一起跑。逐条重取比对:变了的那条不发起、留在队列、出提示(与切走再切
+  // 回时同一个提示与刷新键);取不到方案 = 核对不了,整批不发起。
+  launchProgress.value = '发起前核对方案…'
+  const held = new Set<QueueItem>()
+  let verifyError: string | null = null
+  try {
+    for (const item of targets) {
+      const fresh = await listRunSchemes(item.scenarioId)
+      if (schemesDiffer(item.schemes, fresh)) {
+        item.freshSchemes = fresh
+        held.add(toRaw(item))
+      }
+    }
+  } catch (e) {
+    verifyError = e instanceof Error ? e.message : String(e)
+  }
+  launchProgress.value = ''
+  if (verifyError !== null) {
+    launching.value = false
+    toast.warning({
+      message: `发起前核对方案失败:${verifyError} —— 一条都没发起,条目都在队列里,请稍后重试`,
+      duration: 8000,
+    })
+    return
+  }
+  if (held.size === targets.length) {
+    launching.value = false
+    toast.warning({
+      message: `${held.size} 条方案在别处改过,未启动:都还在队列里,点「刷新方案」换成最新的再启动`,
+      duration: 8000,
+    })
+    return
+  }
+  // 核对通过的才发;请求体仍是点击那一刻定版的那一份(上面已拼好)
+  const sending = plan.filter((entry) => !held.has(entry.item))
   const failures: string[] = []
   // 只移除**已成功发起**的队列项 —— 此前
   // clearQueue() 无条件清空,发起失败(409 硬门等)的条也被清走,与
@@ -893,9 +952,9 @@ async function launchQueue() {
   // scenarioId:schemeId 拼 —— 发起中换方案会让拼出来的键对不上。
   const launched = new Set<QueueItem>()
   let done = 0
-  for (const entry of plan) {
+  for (const entry of sending) {
     done += 1
-    launchProgress.value = `发起中 ${done}/${plan.length}…`
+    launchProgress.value = `发起中 ${done}/${sending.length}…`
     try {
       await runScenario(entry.request)
       launched.add(entry.item)
@@ -905,15 +964,24 @@ async function launchQueue() {
     }
   }
   launching.value = false
-  const skipped = queue.value.length - targets.length
-  const okCount = targets.length - failures.length
+  // 没发出去的按原因分开说(此前一律说「方案跑不了」:没预检结论的、方案
+  // 在别处改过的、还在预检中的都被说成跑不了)
+  const attempted = new Set(sending.map((entry) => entry.item))
+  const left = queue.value.filter((q) => !attempted.has(toRaw(q)))
+  const unchecked = left.filter((q) => !q.prechecking && !q.precheck).length
+  const checking = left.filter((q) => q.prechecking).length
+  const blocked = left.length - unchecked - checking - held.size
+  const okCount = sending.length - failures.length
   const parts: string[] = []
   if (failures.length) {
-    parts.push(`${okCount}/${targets.length} 条已发起,${failures.length} 条失败:${failures.join('；')}`)
+    parts.push(`${okCount}/${sending.length} 条已发起,${failures.length} 条失败:${failures.join('；')}`)
   } else {
-    parts.push(`已发起 ${targets.length} 条(批次 ${batchId})`)
+    parts.push(`已发起 ${sending.length} 条(批次 ${batchId})`)
   }
-  if (skipped > 0) parts.push(`${skipped} 条未启动(方案跑不了,已留在队列)`)
+  if (held.size) parts.push(`${held.size} 条方案在别处改过,未启动:已留在队列,「刷新方案」后再启动`)
+  if (unchecked) parts.push(`${unchecked} 条还没预检(预检服务没应答),已留在队列 —— 点卡片上的「重新预检」`)
+  if (checking) parts.push(`${checking} 条还在预检中,已留在队列`)
+  if (blocked > 0) parts.push(`${blocked} 条方案跑不了,已留在队列`)
   if (failures.length) parts.push(`${failures.length} 条已留在队列,可修复后重发`)
   queue.value = queue.value.filter((q) => !launched.has(toRaw(q)))
   if (selectedIdx.value >= queue.value.length) selectedIdx.value = 0
