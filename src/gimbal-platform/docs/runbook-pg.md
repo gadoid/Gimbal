@@ -98,6 +98,32 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-16 09:2x — 拉取 `88be38fc` 重启后端 + 前端换包(无迁移;Plate 未动)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉取最新实现,跑一遍 前后端全量,没问题的话重新部署」。部署树 `/root/gimbal`
+  从 `fbb71a68` 快进四笔到远端头 `88be38fc`(`b642f818` runbook 记录、`b1701b34` 生效执行上下文收成单一出处、`966b7bf9`
+  执行器队列配置分两层、`88be38fc` 台账 §3.101～§3.103 与设计稿 v0.10);自上一轮上线的 `4d652d2b` 起,这一轮带上线的还有
+  `bb7dbbd5`(项目凭证账号扩展字段的读面收口)与 `78baa588`(执行器右栏配置即时写回队列条、共用表单的账号字段处理),
+  即台账 §3.100～§3.103 全部。**无新迁移**:范围内没有 alembic 版本文件,代码 head = live `alembic current` =
+  `0081_project_join (head)`。**Plate 未动**:`src/gimbal_plate`、`src/gimbal-plate` 与语料目录自 12-15 12:3x 轮重启它的
+  `4d652d2b` 以来没有变化,进程仍是那个(pid 3987908),`/plate/healthz` 经 :8188 200。部署前只读核对:远端头 = 拉取后的
+  本地头、在途执行 0(近 7 天 0)、启用中的集成订阅 0(只读事务,只取计数)。**全量在拉取后的干净树上重跑**(node
+  v22.23.3):前端 vue-tsc 0 / eslint 0 / vitest 244 文件 2510 passed + 1 skipped;后端 4159 passed / 3 skipped / 0 failed
+  (628 秒;迁移用例在并行整轮里一起跑过,这次没有撞上 `test_migrations.py` 的并行竞态;3 个跳过是需要真 gimbal CLI ×2 与
+  真实 Plate 可达 ×1 的环境条件);契约三道全绿;ruff 对范围内改动的六个后端文件逐个比 `4d652d2b` 的基线零新增
+  (`run_precheck.py` 19 → 18)。**先重启后端、再换前端包** —— `b1701b34` 的提交说明写明两端须一起上线:新后端兼容旧前端,
+  新前端多发的预检字段在旧后端上会被静默忽略。后端:`systemctl restart gimbal-platform`(09:21:55,优雅停机 drained
+  3 in-flight dispatcher(s)),09:22:00 `Application startup complete`,中断约 5 秒,启动日志与部署窗口内 0 ERROR /
+  0 WARNING / 无 5xx;`/api/health` 直连与经 :8188 均 200,未登录的 `/api/auth/me`、`/api/admin/authz/reference` 经 :8188
+  均 401;live `/openapi.json` **245 路径 / 315 个方法**,重启前与新契约快照不等、重启后**逐项相等**,`PrecheckItem` 的
+  `serviceBindings` / `credentialSource` 与 `PrecheckResult` 的 `contextError` / `loginMissing` 重启后才在线上出现。
+  前端:vite build 43.7 秒 → 新包先拷到 `dist.new-20261216-0923`、**352 个文件** sha256 与构建产物全同后 09:24:11 换入,
+  入口 `index-Ce566MOK.js`(上轮 `index-DtxMQnyi.js`;149 个带哈希的文件换了名字,同路径的 203 个里只有 `index.html`
+  内容变了);:8188 入口 HTML 与 dist 逐字节一致、**全部 352 个文件**经 :8188 取回的 sha256 与构建产物相同、旧入口取回
+  404、`/login` 200、`/admin/authz` 与 `/projects/7/exec-configs` 回落 SPA 壳 200、`/api/health` 经 :8188 200、
+  `GET /api/admin/authz/reference` 经 :8188 401。旧包留 `dist.bak-20261216-0923`(整目录改名,备份就是换包前的线上包,
+  352 个文件)。回滚:前端恢复 `dist.bak-20261216-0923`;后端回到 `4d652d2b` 重启即可(无 schema 变化;两端要一起回)。
+  浏览器实测未做(没有测试账号,不往共享库建数据);已开着页面的人刷新一次即拿到新包。**本记录未提交**(等用户指示)。
+
 - **2026-12-15 20:5x — 拉取 `fbb71a68` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
   非 :8188 部署契约)**
   (Windows 开发机会话,用户指示「拉取最新代码 部署 前后端 和Plate服务」。
