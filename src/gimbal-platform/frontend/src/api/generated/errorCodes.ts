@@ -98,6 +98,7 @@ export const ERROR_CODES = {
   "exec_config_revision_conflict": true,
   "exec_config_unsupported": true,
   "execution_not_terminal": true,
+  "expected_revision_invalid": true,
   "explicit_scheme_invalid": true,
   "filter_required": true,
   "filters_too_large": true,

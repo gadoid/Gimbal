@@ -274,7 +274,10 @@
          方案绑账户组合,预检与派发按 schemeId 读方案、取组合,预览此前收
          不到默认方案的 schemeId,同一个方案三个入口给出不同的身份。绑定
          随载荷那一份送出(清空的行不送),后端只认请求 —— 不会把方案原值
-         合并回来 -->
+         合并回来。
+         方案版本随请求带出(2026-12-16 第五份评审):方案表里的那个方案是
+         第几版就带几,后端与库里的当前版本比,不一致 409 —— 此前面板手里的
+         方案表可以是入队时的旧版本,预览却按新版本解析 -->
     <EffectivePreviewDialog
       :open="previewOpen"
       :scenario-id="previewScenarioId || undefined"
@@ -283,7 +286,9 @@
       :env-names="previewEnvNames"
       :credential-source="projectId != null ? credentialSource : undefined"
       :exec-config-id="execConfigId ?? undefined"
+      :expected-revision="selected?.revision"
       @close="previewOpen = false"
+      @scheme-conflict="emit('previewConflict')"
     />
   </div>
 </template>
@@ -411,6 +416,10 @@ const emit = defineEmits<{
   ]
   /** 另存为方案(仅默认方案态):当前绑定与参数存为自建方案 */
   saveAsScheme: [body: Omit<SchemeV2, 'schemeId' | 'isDefault'>]
+  /** 生效预览被判方案版本不一致(2026-12-16 第五份评审):面板手里的
+   *  方案与库里的当前版本不同。预览弹层自己显示后端的话;宿主可据此重取
+   *  方案并给出「刷新」入口(执行器) */
+  previewConflict: []
 }>()
 
 // ── 方案选择(spec §7 两路径)──────────────────────────────────
@@ -441,11 +450,17 @@ const bindings = ref<Record<string, ServiceBinding>>({})
 // 依赖含 selected:深链自建方案挂载时本 watch guard return 过一次,切回
 // 默认方案必须重算填充 — 否则 bindings 恒空,绑定行 v-model 对 undefined
 // 求值直接渲染崩溃。切换即重置(与参数 watch(selected) 同语义)。
-watch([() => props.schemes, () => props.serviceRows, selected], () => {
+// 默认方案对象、服务行、选中方案都没换 —— 只是列表里别的方案增删改 ——
+// 右栏的临时换绑不动(2026-12-16 第五份评审 P1-01:执行器静默更新可选列表
+// 时所选方案沿用原对象;此前列表一变就按方案原值重置,用户调好的换绑没了)。
+watch([() => props.schemes, () => props.serviceRows, selected],
+  ([schemes, rows, sel], [prevSchemes, prevRows, prevSel]) => {
   if (!selected.value?.isDefault) return
-  const d = props.schemes.find((s) => s.isDefault)
+  const d = schemes.find((s) => s.isDefault)
+  if (d !== undefined && d === prevSchemes?.find((s) => s.isDefault)
+      && rows === prevRows && sel === prevSel) return
   const next: Record<string, ServiceBinding> = {}
-  for (const r of props.serviceRows) {
+  for (const r of rows) {
     const b = d?.serviceBindings?.[r.service]
     next[r.service] = { ...(b?.alias ? { alias: b.alias } : {}) }
   }

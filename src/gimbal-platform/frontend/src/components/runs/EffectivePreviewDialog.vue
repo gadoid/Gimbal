@@ -138,6 +138,7 @@
  * 标签链解析,§8.2 后不再有请求级 environmentId)。
  */
 import { computed, ref, watch } from 'vue'
+import { ApiError } from '@/api/http'
 import {
   previewEffectiveConfig, carrySourceLabel, PREVIEW_SOURCE_LABELS,
   type EffectiveConfigPreview,
@@ -158,9 +159,18 @@ const props = defineProps<{
   credentialSource?: 'personal' | 'project'
   /** 执行配置分层②:显式选定(缺省 = 默认链);与执行同链 */
   execConfigId?: number
+  /** 方案版本校验(2026-12-16 第五份评审):父级手里的方案是第几版;带了
+   *  就与库里的当前版本比,不一致 409 scheme_revision_conflict —— 预览的
+   *  不再是「调用方以为的那个方案」。缺省 = 不校验 */
+  expectedRevision?: number
 }>()
 
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{
+  close: []
+  /** 预览被判方案版本不一致(409 scheme_revision_conflict):宿主可据此
+   *  重取方案、给出「刷新」入口(执行器);预览面自己只显示后端的话 */
+  schemeConflict: []
+}>()
 
 const pickable = computed(() => !props.scenarioId)
 const pickedId = ref('')
@@ -216,10 +226,12 @@ async function run(): Promise<void> {
       serviceBindings: props.serviceBindings,
       credentialSource: props.credentialSource,
       execConfigId: props.execConfigId,
+      ...(props.expectedRevision != null ? { expectedRevision: props.expectedRevision } : {}),
     })
   } catch (e) {
     cfg.value = null
     error.value = String((e as Error)?.message ?? e)
+    if (e instanceof ApiError && e.code === 'scheme_revision_conflict') emit('schemeConflict')
   } finally {
     loading.value = false
   }

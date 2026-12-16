@@ -113,38 +113,52 @@
                      (右栏读的也是它,看到的 = 会发出的);装配体重取到的一份
                      与快照不同就在这里提示,由用户决定要不要刷新 —— 不自动
                      跟随,那会静默盖掉这条上已经做好的临时配置。
-                     提示只说做得到的(第四份评审 P2-01):入队时锁住的是名称、
-                     绑定、数据集选择、注入条目与运行参数;账户组合是后端派发
-                     时现读的 —— 所以启动前再核对一次方案(launchQueue),
-                     不一样就不发起 -->
+                     挂上来的一份有四个来处:选中另一条再切回时装配体重取、
+                     预检判版本不一致、发起被后端拒绝、生效预览判版本不一致
+                     (2026-12-16 第五份评审:入队快照锁得住随请求下发的绑定与
+                     参数,锁不住账户组合 —— 派发时现读;所以预检与发起都带
+                     快照的版本 expectedRevision,由后端在读取处核对) -->
                 <span v-if="isSchemeStale(item)" class="pc-warn" :data-testid="`scheme-stale-${i}`">
-                  方案在别处改过 —— 这条还是入队时的方案;启动前会再核对,不一样就不发起
-                  <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
-                    @click.stop.prevent="refreshSchemes(item)">刷新方案</a>
+                  <template v-if="isSelectedSchemeGone(item)">
+                    所选的方案在别处被删了 —— 发起会被拒绝;
+                    <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
+                      @click.stop.prevent="refreshSchemes(item)">刷新方案</a>(回落到默认方案)
+                  </template>
+                  <template v-else>
+                    方案在别处改过 —— 这条还是入队时的方案;发起时后端会核对版本,不一样就拒绝
+                    <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
+                      @click.stop.prevent="refreshSchemes(item)">刷新方案</a>
+                  </template>
                 </span>
-                <!-- 预检结果 = 普通文字行,不是状态 pill(§1.4:别发明用例生命周期) -->
+                <!-- 预检结果 = 普通文字行,不是状态 pill(§1.4:别发明用例生命周期)。
+                     三态(2026-12-16 第五份评审):通过 / 未过 / 没完成。
+                     未过 = 发起会被派发硬门拒的那一组,后端 schemeValid=false:
+                     地址未落点、标签混拼或不可解析、所选凭证池缺槽 / 歧义 /
+                     缺登录口、方案自身的问题(数据集被删、注入悬空、待修复)、
+                     生效配置或上下文不可用。此前地址 / 标签 / 缺槽 / 登录口挂在
+                     「预检通过」下面当提示,「通过」的条发起却被 409 拒。
+                     没完成 = 没有结论:预检服务没应答、部署地址查表失败
+                     (checkError)—— 不是配置问题,重新预检即可。
+                     未过与没完成的行都带「重新预检」:要修的多在别的页面
+                     (部署、账户、登录口、方案工作台),修完回来结论不会自己变 -->
                 <div class="precheck-line" :data-testid="`precheck-${i}`">
                   <template v-if="item.prechecking">预检中…</template>
+                  <!-- ── 没完成:没有结论 ── -->
                   <template v-else-if="!item.precheck">
                     <!-- 文案如实(第四份评审 P2-02):没有预检结论的条不计入可跑、
                          不会被发起(保守,行为没变);此前写的是「≠ 不可跑,发起不拦」 -->
                     <span class="pc-faint">未预检(预检服务没应答)—— 没有预检结论不会发起;</span>
                     <a class="pc-fix" :data-testid="`precheck-retry-${i}`"
-                      @click.stop.prevent="syncPrecheck(item)">重新预检</a>
+                      @click.stop.prevent="retryPrecheck(item)">重新预检</a>
                   </template>
-                  <template v-else-if="item.precheck.schemeValid">
+                  <template v-else-if="item.precheck.checkError">
+                    <span class="pc-fatal" data-testid="runner-check-error">预检没完成:{{ item.precheck.checkError.message ?? '部署地址查询失败' }} —— 没有结论,这条不会发起;</span>
+                    <a class="pc-fix" :data-testid="`precheck-retry-${i}`"
+                      @click.stop.prevent="retryPrecheck(item)">重新预检</a>
+                  </template>
+                  <!-- ── 通过 ── -->
+                  <template v-else-if="isRunnableResult(item)">
                     <span class="pc-ok">预检通过</span>
-                    <!-- 地址未落点:预检里是软信号(执行器没有「重新预检」入口,
-                         在别处补完部署要能直接发起),派发硬门 409 address_missing
-                         —— 文案如实说会拦、怎么修。旧文案「现场填 URL 即可」
-                         是 S6 之前的话:右栏只能选身份条目,地址由部署表按标签
-                         给出。去处按方案类型分:自建方案的绑定在右栏是只读摘要,
-                         要改得去方案工作台;默认方案才能在右栏选条目 -->
-                    <span
-                      v-if="item.precheck.unboundServices.length"
-                      class="pc-warn"
-                      data-testid="runner-unbound"
-                    >{{ item.precheck.unboundServices.length }} 条服务的地址未落点:{{ item.precheck.unboundServices.join('、') }}(没绑身份条目,或该标签没有部署地址)— 发起会被拦(409);<template v-if="hasReadonlyScheme(item)">自建方案的绑定只读:去方案工作台给方案绑身份条目,或换回默认方案在右栏绑 <a class="pc-fix" @click.stop :href="scenarioSchemesUrl(item.scenarioId, item.schemeId)">方案工作台 ↗</a></template><template v-else>在右栏「用户与服务」给服务选一个身份条目</template>,或去服务注册补部署地址</span>
                     <span
                       v-if="item.precheck.builtinAuthShadowed?.length"
                       class="pc-warn"
@@ -153,80 +167,62 @@
                       此场景依赖属主的内置凭证({{ item.precheck.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;
                       <a class="pc-fix" @click.stop href="/profile/credentials">去「我的凭证」补齐 ↗</a>
                     </span>
-                    <!-- 缺槽清单按所选凭证来源点名(2026-12-15 第二轮评审 P1-03):
-                         选了项目凭证,个人池缺什么与这次执行无关,反之亦然 -->
-                    <span
-                      v-if="item.precheck.missingAuths?.length && item.credentialSource !== 'project'"
-                      class="pc-warn"
-                      data-testid="runner-missing-auths"
-                    >凭证条目未装载:{{ item.precheck.missingAuths.join('、') }}<template v-if="item.precheck.projectMissingAuths != null && !item.precheck.projectMissingAuths.length"> — 项目凭证已覆盖,发起前在右侧切「项目凭证」即可</template><template v-if="item.precheck.envUnspecified"> — 若全数未装载,根因多是标签不可解析(见下)</template>;
-                    </span>
-                    <span
-                      v-if="item.credentialSource === 'project' && item.precheck.projectMissingAuths?.length"
-                      class="pc-warn"
-                      data-testid="runner-project-missing"
-                    >项目凭证池未登记:{{ item.precheck.projectMissingAuths.join('、') }} — 发起会被拦(409);请项目管理员登记,或在右栏把凭证来源改回个人
-                      <a v-if="i === selectedIdx && runProjectId != null" class="pc-fix" @click.stop :href="projectCredentialsUrl(runProjectId)">去项目凭证登记 ↗</a>
-                    </span>
-                    <span
-                      v-if="item.precheck.loginMissing?.length"
-                      class="pc-warn"
-                      data-testid="runner-login-missing"
-                    >账户已装载,但所属「系统 × 标签」的实例未配登录口:{{ item.precheck.loginMissing.map((m) => `${m.alias}(系统 ${m.system} × 标签#${m.envId})`).join('、') }} — 发起会被拦(409);去实例配置维护登录地址
-                    </span>
-                    <span
-                      v-if="item.precheck.ambiguousAuths?.length"
-                      class="pc-warn"
-                      data-testid="runner-ambiguous-auths"
-                    >身份条目命中多候选账户(同引用多行且无同标签唯一命中):{{ item.precheck.ambiguousAuths.join('、') }} — 发起会被预检硬门拦截(409);请调整条目环境标签或清理同名账户;
-                    </span>
-                    <span
-                      v-if="item.precheck.envMixed"
-                      class="pc-warn"
-                      data-testid="runner-env-mixed"
-                    >身份条目的环境标签不一致(混拼)— 发起会被预检硬门拦截;
-                      <a class="pc-fix" @click.stop href="/service-admin">去「服务注册」统一条目标签 ↗</a>
-                    </span>
-                    <span
-                      v-if="item.precheck.envUnspecified"
-                      class="pc-warn"
-                      data-testid="runner-env-unspecified"
-                    >执行标签不可解析:条目标签 &gt; 项目默认 &gt; 平台默认 均未命中 — 发起会被预检硬门拦截;给身份条目设置标签,或建/设默认环境 ↗</span>
-                    <span
-                      v-for="(w, wi) in item.precheck.envWarnings ?? []"
-                      :key="`envwarn-${wi}`"
-                      class="pc-warn"
-                      :data-testid="`runner-env-warning-${i}-${wi}`"
-                    >{{ w }}</span>
                   </template>
-                  <template v-else-if="item.precheck.execConfigError">
-                    <!-- 配置不可用不是方案的问题:派发面同一配置是 404,要修的
-                         是启动条的执行配置下拉,不是方案工作台 -->
-                    <span class="pc-fatal" data-testid="runner-exec-config-error">{{ execConfigErrorText(item) }}</span>
-                    <a class="pc-fix" data-testid="runner-exec-config-fix" @click.stop.prevent="focusExecConfig">选执行配置 ↗</a>
-                  </template>
-                  <template v-else-if="item.precheck.contextError">
-                    <!-- 生效上下文不可用(右栏的绑定 / 凭证来源,或方案绑定的
-                         组合):派发在同一处以同一码拒绝。要修的在右栏或
-                         方案工作台,不是「换一个方案」 -->
-                    <span class="pc-fatal" data-testid="runner-context-error">{{ contextErrorText(item) }}</span>
-                    <a
-                      v-if="contextErrorFixHref(item)"
-                      class="pc-fix" @click.stop
-                      :href="contextErrorFixHref(item)!"
-                    >{{ item.precheck.contextError.code === 'identity_combo_missing' ? '去方案工作台重新绑定组合 ↗' : '去方案工作台改方案的绑定 ↗' }}</a>
-                  </template>
+                  <!-- ── 未过:发起会被拒,逐条说清是哪一处、去哪改 ── -->
                   <template v-else>
-                    <span class="pc-fatal">这个方案跑不了,换一个方案就能跑。</span>
-                    <span v-if="item.precheck.deadDatasetIds.length" class="pc-fatal">
-                      数据集 {{ item.precheck.deadDatasetIds.join('、') }} 已删除;
-                    </span>
-                    <span v-if="item.precheck.danglingEntryIds.length" class="pc-fatal">
-                      {{ item.precheck.danglingEntryIds.length }} 条注入条目悬空;
-                    </span>
-                    <span v-if="!item.precheck.schemeFound" class="pc-fatal">方案已被删除。</span>
-                    <a class="pc-fix" @click.stop :href="scenarioSchemesUrl(item.scenarioId)">去方案工作台修复 ↗</a>
+                    <span class="pc-fatal" data-testid="precheck-blocked">预检未过 —— 这条不会发起;</span>
+                    <template v-if="item.precheck.contextError">
+                      <!-- 生效上下文不可用(右栏的绑定 / 凭证来源,或方案绑定的
+                           组合,或方案版本对不上):派发在同一处以同一码拒绝。
+                           要修的在右栏或方案工作台,不是「换一个方案」 -->
+                      <span class="pc-fatal" data-testid="runner-context-error">{{ contextErrorText(item) }}</span>
+                      <a
+                        v-if="contextErrorFixHref(item)"
+                        class="pc-fix" @click.stop
+                        :href="contextErrorFixHref(item)!"
+                      >{{ item.precheck.contextError.code === 'identity_combo_missing' ? '去方案工作台重新绑定组合 ↗' : '去方案工作台改方案的绑定 ↗' }}</a>
+                      <!-- 版本对不上(第五份评审):这一行说「刷新方案」,键在卡片
+                           上方的「方案在别处改过」提示里(重取到的一份挂到条上就出);
+                           不重复给。这一种不给「重新预检」—— 带着旧版本重检还是不一致 -->
+                    </template>
+                    <template v-else-if="item.precheck.execConfigError">
+                      <!-- 配置不可用不是方案的问题:派发面同一配置是 404,要修的
+                           是启动条的执行配置下拉,不是方案工作台 -->
+                      <span class="pc-fatal" data-testid="runner-exec-config-error">{{ execConfigErrorText(item) }}</span>
+                      <a class="pc-fix" data-testid="runner-exec-config-fix" @click.stop.prevent="focusExecConfig">选执行配置 ↗</a>
+                    </template>
+                    <template v-else>
+                      <!-- 地址未落点的去处按方案类型分:自建方案的绑定在右栏是
+                           只读摘要,要改得去方案工作台;默认方案才能在右栏选条目。
+                           旧文案「现场填 URL 即可」是 S6 之前的话:右栏只能选身份
+                           条目,地址由部署表按标签给出。缺槽清单按所选凭证来源
+                           点名(2026-12-15 第二轮评审 P1-03):选了项目凭证,个人
+                           池缺什么与这次执行无关,反之亦然 -->
+                      <span
+                        v-for="line in blockingLines(item)"
+                        :key="line.key"
+                        class="pc-fatal"
+                        :data-testid="line.testid"
+                      >{{ line.text }}<a v-if="line.href" class="pc-fix" @click.stop :href="line.href">{{ line.link ?? '去处理 ↗' }}</a></span>
+                      <span v-if="blockingLines(item).length === 0" class="pc-fatal">
+                        这个方案跑不了,换一个方案就能跑。
+                        <a class="pc-fix" @click.stop :href="scenarioSchemesUrl(item.scenarioId)">去方案工作台修复 ↗</a>
+                      </span>
+                    </template>
+                    <!-- 版本对不上的那一行靠「刷新方案」;其余未过的都能重检 -->
+                    <a
+                      v-if="item.precheck.contextError?.code !== 'scheme_revision_conflict'"
+                      class="pc-fix" :data-testid="`precheck-retry-${i}`"
+                      @click.stop.prevent="retryPrecheck(item)"
+                    >重新预检</a>
                   </template>
+                  <!-- 跨标签凭证等提示(不拦截):通过与未过两种结论下都可能带 -->
+                  <span
+                    v-for="(w, wi) in item.precheck?.envWarnings ?? []"
+                    :key="`envwarn-${wi}`"
+                    class="pc-warn"
+                    :data-testid="`runner-env-warning-${i}-${wi}`"
+                  >{{ w }}</span>
                 </div>
               </div>
               <button class="queue-remove" title="移出队列" @click.stop="removeFromQueue(i)">×</button>
@@ -282,6 +278,7 @@
             :dead-entry-ids="assembly.surface.deadIds.value"
             @change="onPanelChange"
             @confirm="onPanelChange"
+            @preview-conflict="selectedItem && refetchFreshSchemes(selectedItem)"
           />
         </div>
 
@@ -291,7 +288,8 @@
             <template v-if="queue.length === 0">队列是空的</template>
             <template v-else>
               队列 {{ queue.length }} 条 · <strong>{{ runnableCount }} 条可跑</strong>
-              <template v-if="blockedCount"> · {{ blockedCount }} 条当前方案跑不了(换方案或修复,不连坐)</template>
+              <template v-if="blockedCount"> · {{ blockedCount }} 条预检未过(修复后重新预检,不连坐)</template>
+              <template v-if="incompleteCount"> · {{ incompleteCount }} 条预检没完成(重新预检)</template>
               <template v-if="precheckingCount"> · {{ precheckingCount }} 条预检中</template>
               · 逐条顺序发起 · 按批次在执行记录里归并
             </template>
@@ -512,12 +510,23 @@ function onItemSchemeChange(item: QueueItem, schemeId: string) {
  *  方案原值预检。整批共用的执行配置同样随预检下发(省略 = 项目默认行)。 */
 function precheckBodyOf(item: QueueItem, cfgId: string): PrecheckItem {
   const { opts } = payloadOf(item)
+  const expectedRevision = selectedRevision(item)
   return {
     scenarioId: item.scenarioId, schemeId: item.schemeId,
     ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
     serviceBindings: opts.serviceBindings ?? {},
     credentialSource: item.credentialSource,
+    // 方案版本(2026-12-16 第五份评审):条上的快照是第几版就带几,后端与
+    // 库里的当前版本比 —— 不一致这条判为不可跑(contextError 同码并带两边
+    // 的版本号),并发起的请求带同一个值
+    ...(expectedRevision != null ? { expectedRevision } : {}),
   }
+}
+
+/** 条上所选方案的版本(入队快照里的那个);方案表里没有它 = null(不带) */
+function selectedRevision(item: QueueItem): number | null {
+  const rev = item.schemes.find((s) => s.schemeId === item.schemeId)?.revision
+  return typeof rev === 'number' ? rev : null
 }
 
 /** 预检的去重指纹 = 预检入参 + 所选方案的内容指纹。入参里没有的东西后端
@@ -551,11 +560,36 @@ async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) 
     if (seq !== item.precheckSeq) return   // 晚到:期间已换方案 / 换配置 / 换绑
     item.precheck = res
     item.precheckCfgId = cfgId
+    // 后端判方案版本不一致 = 这条的快照已经旧了(装配体没重取过时这里
+    // 是唯一的发现处):重取一份挂到条上,卡片出「方案在别处改过」与
+    // 「刷新方案」;配置不动,换不换最新由用户决定
+    if (res.contextError?.code === 'scheme_revision_conflict') void refetchFreshSchemes(item)
   } catch {
     if (seq !== item.precheckSeq) return
     item.precheck = null   // 预检没应答:留「未预检」文字行与重试键;没有结论的条不计入可跑
   } finally {
     if (seq === item.precheckSeq) item.prechecking = false
+  }
+}
+
+/** 强制重新预检(2026-12-16 第五份评审:阻断与未完成的行都要能重检)。
+ *  要修的多在别的页面 —— 部署地址、账户、登录口、方案 —— 修完回来结论
+ *  不会自己变,点这里按当前上下文重算。清掉指纹 = 不走去重。 */
+function retryPrecheck(item: QueueItem): void {
+  item.precheckKey = ''
+  syncPrecheck(item)
+}
+
+/** 重取这条场景的方案,挂到条上等用户决定刷不刷(freshSchemes)。只有
+ *  所选方案确实不同才挂:没变就不出提示。预检判版本冲突、发起被拒、生效
+ *  预览判冲突三处共用;取不到就算了(那一处的提示已经在,这里只是补
+ *  「刷新方案」入口),不另报错。 */
+async function refetchFreshSchemes(item: QueueItem): Promise<void> {
+  try {
+    const fresh = await listRunSchemes(item.scenarioId)
+    if (selectedSchemeStale(item, fresh)) item.freshSchemes = fresh
+  } catch {
+    /* 重取不到:保留条上的快照,由触发处的那条提示说话 */
   }
 }
 
@@ -566,15 +600,141 @@ function hasReadonlyScheme(item: QueueItem): boolean {
   return !!scheme && !scheme.isDefault
 }
 
-/** 方案判定终态(卡片红调的依据):预检落定且 schemeValid=false */
+/** 方案判定终态(卡片红调的依据):预检落定且不可跑 —— 未过与没完成
+ *  (checkError)都算:两种都不会发起 */
 function isFatal(item: QueueItem): boolean {
-  return !item.prechecking && item.precheck !== null && !item.precheck.schemeValid
+  return !item.prechecking && item.precheck !== null && !isRunnableResult(item)
 }
 
-const runnableCount = computed(() =>
-  queue.value.filter((q) => !q.prechecking && q.precheck?.schemeValid).length)
+/** 这条结论算「通过」= 发起会被放行。后端 2026-12-16 起带着硬门会拒的
+ *  信号时 schemeValid 就是 false;这里再自己看一遍信号,配着旧后端(软
+ *  口径:schemeValid 仍为 true)时也按未过处理 —— 发起本来就会被 409 拒,
+ *  「预检通过」是误导。预检没完成(checkError)后端恒置 schemeValid=false,
+ *  不另判 */
+function isRunnableResult(item: QueueItem): boolean {
+  const p = item.precheck
+  return !!p && p.schemeValid && !hasGateSignals(p, item.credentialSource)
+}
+
+function isRunnable(item: QueueItem): boolean {
+  return !item.prechecking && isRunnableResult(item)
+}
+
+/** 派发硬门会拒的信号(与后端 run_precheck.blocking_reasons 同一组里的
+ *  地址 / 标签 / 凭证池几项;配置、上下文、方案自身的问题各有自己的行)。
+ *  缺槽与歧义按所选凭证池判:选了项目凭证,个人池缺什么与这次执行无关 */
+function hasGateSignals(p: PrecheckResult, source: 'personal' | 'project'): boolean {
+  const missing = source === 'project' ? p.projectMissingAuths : p.missingAuths
+  const ambiguous = source === 'project' ? p.projectAmbiguousAuths : p.ambiguousAuths
+  return p.unboundServices.length > 0 || !!p.envMixed || !!p.envUnspecified
+    || (missing?.length ?? 0) > 0 || (ambiguous?.length ?? 0) > 0
+    || (p.loginMissing?.length ?? 0) > 0 || (p.notCircled?.length ?? 0) > 0
+}
+
+/** 预检未过时卡片上的一行原因:说清是哪一处、去哪改(href = 去处的链接) */
+interface BlockLine { key: string; text: string; testid?: string; href?: string | null; link?: string }
+
+/** 未过原因逐行(上下文 / 配置两类错误另有专门的两行,不在这里)。次序与
+ *  后端排查的先后一致:场景与方案本体 → 方案引用 → 地址 → 凭证池 → 标签 */
+function blockingLines(item: QueueItem): BlockLine[] {
+  const p = item.precheck
+  if (!p) return []
+  const project = item.credentialSource === 'project'
+  const rejected = ' — 发起会被拦(409)'
+  const fix = '去方案工作台修复 ↗'
+  const out: BlockLine[] = []
+  if (!p.found) out.push({ key: 'found', text: '场景不可读或已不存在。' })
+  if (!p.schemeFound) out.push({ key: 'scheme-gone', text: '方案已被删除。' })
+  if (p.repairBlocked) {
+    out.push({
+      key: 'repair', text: `方案待修复:${p.repairReason ?? '组合依赖受阻'}${rejected};`,
+      href: scenarioSchemesUrl(item.scenarioId, item.schemeId), link: fix,
+    })
+  }
+  if (p.deadDatasetIds.length) {
+    out.push({
+      key: 'dead-ds', text: `数据集 ${p.deadDatasetIds.join('、')} 已删除;换一个方案就能跑`,
+      href: scenarioSchemesUrl(item.scenarioId), link: fix,
+    })
+  }
+  if (p.danglingEntryIds.length) {
+    out.push({
+      key: 'dangling', text: `${p.danglingEntryIds.length} 条注入条目悬空;换一个方案就能跑`,
+      href: scenarioSchemesUrl(item.scenarioId), link: fix,
+    })
+  }
+  if (p.unboundServices.length) {
+    // 去处按方案类型分:自建方案的绑定在右栏是只读摘要,要改得去方案
+    // 工作台;默认方案才能在右栏选条目。地址由部署表按标签给出
+    const readonly = hasReadonlyScheme(item)
+    out.push({
+      key: 'unbound', testid: 'runner-unbound',
+      text: `${p.unboundServices.length} 条服务的地址未落点:${p.unboundServices.join('、')}(没绑身份条目,或该标签没有部署地址)${rejected};`
+        + (readonly
+          ? '自建方案的绑定只读:去方案工作台给方案绑身份条目,或换回默认方案在右栏绑'
+          : '在右栏「用户与服务」给服务选一个身份条目')
+        + ',或去服务注册补部署地址',
+      href: readonly ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null,
+      link: readonly ? '方案工作台 ↗' : undefined,
+    })
+  }
+  const missing = (project ? p.projectMissingAuths : p.missingAuths) ?? []
+  if (missing.length) {
+    out.push({
+      key: project ? 'project-missing' : 'missing',
+      testid: project ? 'runner-project-missing' : 'runner-missing-auths',
+      text: (project
+        ? `项目凭证池未登记:${missing.join('、')}${rejected};请项目管理员登记,或在右栏把凭证来源改回个人`
+        : `凭证条目未装载:${missing.join('、')}${rejected};`
+          + (p.projectMissingAuths != null && !p.projectMissingAuths.length
+            ? '项目凭证已覆盖 — 在右侧切「项目凭证」即可' : '去「我的凭证」登记账户')
+          + (p.envUnspecified ? ';若全数未装载,根因多是标签不可解析(见下)' : '')),
+      href: project && item === selectedItem.value && runProjectId.value != null
+        ? projectCredentialsUrl(runProjectId.value) : null,
+      link: '去项目凭证登记 ↗',
+    })
+  }
+  const ambiguous = (project ? p.projectAmbiguousAuths : p.ambiguousAuths) ?? []
+  if (ambiguous.length) {
+    out.push({
+      key: 'ambiguous', testid: 'runner-ambiguous-auths',
+      text: `身份条目命中多候选账户(同引用多行且无同标签唯一命中):${ambiguous.join('、')}${rejected};请调整条目环境标签或清理同名账户;`,
+    })
+  }
+  if (p.loginMissing?.length) {
+    out.push({
+      key: 'login', testid: 'runner-login-missing',
+      text: `账户已装载,但所属「系统 × 标签」的实例未配登录口:${p.loginMissing.map((m) => `${m.alias}(系统 ${m.system} × 标签#${m.envId})`).join('、')}${rejected};去实例配置维护登录地址`,
+    })
+  }
+  if (p.notCircled?.length) {
+    out.push({
+      key: 'not-circled', testid: 'runner-not-circled',
+      text: `身份条目不在执行配置的圈定范围里:${p.notCircled.join('、')}${rejected};换一套执行配置,或去改配置的圈定`,
+    })
+  }
+  if (p.envMixed) {
+    out.push({
+      key: 'env-mixed', testid: 'runner-env-mixed',
+      text: '身份条目的环境标签不一致(混拼)— 发起会被拦(409);',
+      href: '/service-admin', link: '去「服务注册」统一条目标签 ↗',
+    })
+  }
+  if (p.envUnspecified) {
+    out.push({
+      key: 'env-unspecified', testid: 'runner-env-unspecified',
+      text: '执行标签不可解析:条目标签 > 项目默认 > 平台默认 均未命中 — 发起会被拦(409);给身份条目设置标签,或建/设默认环境',
+    })
+  }
+  return out
+}
+
+const runnableCount = computed(() => queue.value.filter((q) => isRunnable(q)).length)
 const blockedCount = computed(() =>
-  queue.value.filter((q) => isFatal(q)).length)
+  queue.value.filter((q) => isFatal(q) && !q.precheck?.checkError).length)
+/** 预检没有结论的:服务没应答、部署地址查表失败 —— 重新预检即可 */
+const incompleteCount = computed(() =>
+  queue.value.filter((q) => !q.prechecking && (!q.precheck || !!q.precheck.checkError)).length)
 const precheckingCount = computed(() =>
   queue.value.filter((q) => q.prechecking).length)
 
@@ -624,16 +784,26 @@ watch(() => [selectedItem.value?.scenarioId, selectedItem.value?.schemeId] as co
     void assembly.load()
   }, { immediate: true })
 
-// 装配体落地(场景与方案表同一 tick 落位):把重取到的方案记到这条上,
-// 供 isSchemeStale 与快照比对。只记选中条的那一份 —— 装配体只装配选中
-// 条的场景;别的条要到被选中、装配体重取时才比。
+// 装配体落地(场景与方案表同一 tick 落位):把重取到的方案与这条的快照比对。
+// 只看选中条 —— 装配体只装配选中条的场景;别的条要到被选中、装配体重取
+// 时才比,以及启动前那一次(launchQueue)。
 watch(() => [
   (assembly.scenario.value as { meta?: { scenarioId?: string } } | null)?.meta?.scenarioId,
   assembly.schemes.value,
 ] as const, ([sid, schemes]) => {
   const item = selectedItem.value
   if (!item || item.scenarioId !== sid || !schemes.length) return
-  item.freshSchemes = schemes
+  if (selectedSchemeStale(item, schemes)) {
+    item.freshSchemes = schemes          // 所选方案变了 / 被删:提示,由用户决定刷不刷
+    return
+  }
+  // 所选方案没变,变的只是别的方案(2026-12-16 第五份评审 P1-01):静默更新
+  // 可选列表,这条的临时配置与预检结论都不动。所选方案沿用条上原来那个
+  // 对象 —— 右栏面板按对象身份判定「方案换了才重置」,换了对象会把右栏里
+  // 调好的临时配置冲掉
+  const cur = item.schemes.find((s) => s.schemeId === item.schemeId)!
+  item.schemes = schemes.map((s) => (s.schemeId === cur.schemeId ? cur : s))
+  item.freshSchemes = null
 })
 
 /** 方案的内容指纹。不只比 revision:不能假设每条写路径都推进它(修复
@@ -647,17 +817,25 @@ function schemeSig(s: SchemeV2): string {
   ])
 }
 
-/** 两份方案表是否不同(与顺序无关;多一条、少一条、哪一条内容变了都算) */
-function schemesDiffer(a: SchemeV2[], b: SchemeV2[]): boolean {
-  if (a.length !== b.length) return true
-  const sa = a.map(schemeSig).sort()
-  const sb = b.map(schemeSig).sort()
-  return sa.some((x, i) => x !== sb[i])
+/** 所选方案在别处改过或被删。执行一致性只看它:这条会发出什么由所选方案
+ *  决定,别的方案增删改与它无关。此前比的是整份列表 —— 别人给这个场景
+ *  新增一个方案,这条就被拦下,点「刷新方案」还把临时配置冲掉
+ *  (2026-12-16 第五份评审 P1-01)。 */
+function selectedSchemeStale(item: QueueItem, fresh: SchemeV2[]): boolean {
+  const cur = item.schemes.find((s) => s.schemeId === item.schemeId)
+  const next = fresh.find((s) => s.schemeId === item.schemeId)
+  return !cur || !next || schemeSig(cur) !== schemeSig(next)
 }
 
-/** 方案在别处改过:装配体重取到的一份与条上的快照不同 */
+/** 方案在别处改过:装配体重取到的一份里,所选方案与条上的快照不同 */
 function isSchemeStale(item: QueueItem): boolean {
-  return item.freshSchemes !== null && schemesDiffer(item.schemes, item.freshSchemes)
+  return item.freshSchemes !== null && selectedSchemeStale(item, item.freshSchemes)
+}
+
+/** 所选的方案在别处被删(提示与刷新后的回落都说清) */
+function isSelectedSchemeGone(item: QueueItem): boolean {
+  return item.freshSchemes !== null
+    && !item.freshSchemes.some((s) => s.schemeId === item.schemeId)
 }
 
 /** 「刷新方案」:以重取到的那份换掉条上的快照。执行级的凭证来源不动;
@@ -787,6 +965,11 @@ function contextErrorText(item: QueueItem): string {
   if (err.code === 'credential_source_invalid') {
     return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};在右栏把凭证来源改回「个人凭证」`
   }
+  if (err.code === 'scheme_revision_conflict') {
+    const versions = err.expectedRevision != null && err.currentRevision != null
+      ? `(你看到的是第 ${err.expectedRevision} 版,现在是第 ${err.currentRevision} 版)` : ''
+    return `方案在别处改过${versions} —— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成最新的再启动`
+  }
   return `生效执行上下文不可用:${err.message ?? err.code}${rejected};检查右栏的绑定与凭证来源`
 }
 
@@ -864,27 +1047,45 @@ function genBatchId(): string {
 }
 
 /** 启动失败的错误行:M3 §8.5 预检硬门 409 七码(env_mixed /
- * env_unspecified / identity_missing / account_missing / account_ambiguous
- * / login_missing / address_missing)带结构化 code + 自含指引文案
- * (上下文名单在 message 里),标「预检未过」与网络/超闸类失败区分。 */
+ *  env_unspecified / identity_missing / account_missing / account_ambiguous
+ *  / login_missing / address_missing)带结构化 code + 自含指引文案
+ *  (上下文名单在 message 里),标「预检未过」与网络/超闸类失败区分。 */
 function fmtLaunchError(e: unknown): string {
   if (e instanceof ApiError && e.status === 409 && typeof e.code === 'string')
     return `预检未过(${e.code}):${e.message}`
   return e instanceof Error ? e.message : String(e)
 }
 
+/** 发起被拒的那一条原因是「方案与入队时不同」:版本对不上(409
+ *  scheme_revision_conflict)、方案已不在(422 scheme_not_owned)、方案在
+ *  别处被标了待修复(409 scheme_repair_required —— 入队时的预检把它判成
+ *  不可跑,到发起才报说明条上的快照已经旧了;后端的待修复闸先于版本
+ *  核对)。这三种不说成「失败」—— 条目留在队列,重取一份方案挂到条上,
+ *  卡片出提示与「刷新方案」(重取到的一份里确实不同才算)。 */
+function isStaleSchemeRejection(e: unknown): boolean {
+  return e instanceof ApiError
+    && (e.code === 'scheme_revision_conflict' || e.code === 'scheme_not_owned'
+      || e.code === 'scheme_repair_required')
+}
+
 /** 定版:脱离响应式的普通对象(深拷贝)。buildRunRequest 的返回值里
  *  dataSetSelection / serviceBindings 等仍是队列条上的响应式引用,握着
- *  它们就是握着还会被改的源;JSON 往返之后是纯数据。 */
+ *  它就是握着还会被改的源;JSON 往返之后是纯数据。 */
 function freezeRequest(req: RunRequest): RunRequest {
   return JSON.parse(JSON.stringify(req)) as RunRequest
 }
 
 /** 启动可跑的条(原型语义):预检未过的不连坐 — 留在队列里等换方案/修复,
- *  末尾汇总告知。全部不可跑时按钮本就禁用。 */
+ *  末尾汇总告知。全部不可跑时按钮本就禁用。
+ *
+ *  方案在别处改过或被删由后端在读取处判定(2026-12-16 第五份评审 P2-01:
+ *  此前启动前逐条重取比对,N 条就多 N 次串行请求):请求带条上快照的
+ *  版本(expectedRevision),对不上就拒绝;被拒的条留在队列、重取一份方案
+ *  挂到条上,「刷新方案」由用户点 —— 不自动换成最新的,那会静默盖掉这条
+ *  上已经做好的临时配置。 */
 async function launchQueue() {
   if (launching.value) return
-  const targets = queue.value.filter((q) => !q.prechecking && q.precheck?.schemeValid)
+  const targets = queue.value.filter((q) => isRunnable(q))
   if (targets.length === 0) return
   const batchId = genBatchId()
   // 点击启动这一刻整批定版(2026-12-15 第二轮评审 P1-02):请求体一次拼完
@@ -894,6 +1095,7 @@ async function launchQueue() {
   const cfgId = execConfigId.value
   const plan = targets.map((item) => {
     const { selection, opts } = payloadOf(item)
+    const expectedRevision = selectedRevision(item)
     return {
       item: toRaw(item),
       name: item.name,
@@ -901,64 +1103,36 @@ async function launchQueue() {
         ...buildRunRequest(item.scenarioId, selection, opts),
         // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
         ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
+        ...(expectedRevision != null ? { expectedRevision } : {}),
         batchId,
       }),
     }
   })
   launching.value = true
-  // 发起前再核对一次方案(2026-12-16 第四份评审 P2-01):入队时锁住的是随
-  // 请求下发的那几样(名称、绑定、数据集选择、注入条目、运行参数);账户
-  // 组合是后端派发时按 schemeId 现读的 —— 方案在别处改过而执行器没重取过
-  // (队列里只有这一条、或一直停在同一条上),旧的显式绑定就会和新的组合
-  // 一起跑。逐条重取比对:变了的那条不发起、留在队列、出提示(与切走再切
-  // 回时同一个提示与刷新键);取不到方案 = 核对不了,整批不发起。
-  launchProgress.value = '发起前核对方案…'
-  const held = new Set<QueueItem>()
-  let verifyError: string | null = null
-  try {
-    for (const item of targets) {
-      const fresh = await listRunSchemes(item.scenarioId)
-      if (schemesDiffer(item.schemes, fresh)) {
-        item.freshSchemes = fresh
-        held.add(toRaw(item))
-      }
-    }
-  } catch (e) {
-    verifyError = e instanceof Error ? e.message : String(e)
-  }
-  launchProgress.value = ''
-  if (verifyError !== null) {
-    launching.value = false
-    toast.warning({
-      message: `发起前核对方案失败:${verifyError} —— 一条都没发起,条目都在队列里,请稍后重试`,
-      duration: 8000,
-    })
-    return
-  }
-  if (held.size === targets.length) {
-    launching.value = false
-    toast.warning({
-      message: `${held.size} 条方案在别处改过,未启动:都还在队列里,点「刷新方案」换成最新的再启动`,
-      duration: 8000,
-    })
-    return
-  }
-  // 核对通过的才发;请求体仍是点击那一刻定版的那一份(上面已拼好)
-  const sending = plan.filter((entry) => !held.has(entry.item))
   const failures: string[] = []
+  const stale = new Set<QueueItem>()
   // 只移除**已成功发起**的队列项 —— 此前
   // clearQueue() 无条件清空,发起失败(409 硬门等)的条也被清走,与
   // 「留在队列等修复」的注释/文案矛盾。按对象身份认条,不按
   // scenarioId:schemeId 拼 —— 发起中换方案会让拼出来的键对不上。
   const launched = new Set<QueueItem>()
   let done = 0
-  for (const entry of sending) {
+  for (const entry of plan) {
     done += 1
-    launchProgress.value = `发起中 ${done}/${sending.length}…`
+    launchProgress.value = `发起中 ${done}/${plan.length}…`
     try {
       await runScenario(entry.request)
       launched.add(entry.item)
     } catch (e) {
+      // 方案对不上:留在队列,卡片出提示(重取到的一份里确实不同才算;
+      // 重取不到或其实没变,照一般失败报,不吞)
+      if (isStaleSchemeRejection(e)) {
+        await refetchFreshSchemes(entry.item)
+        if (entry.item.freshSchemes) {
+          stale.add(entry.item)
+          continue
+        }
+      }
       // 单条失败不连坐(404 数据集被删 / 409 超闸与预检硬门等)— 记下继续,末尾汇总
       failures.push(`${entry.name}:${fmtLaunchError(e)}`)
     }
@@ -966,22 +1140,27 @@ async function launchQueue() {
   launching.value = false
   // 没发出去的按原因分开说(此前一律说「方案跑不了」:没预检结论的、方案
   // 在别处改过的、还在预检中的都被说成跑不了)
-  const attempted = new Set(sending.map((entry) => entry.item))
+  const attempted = new Set(plan.map((entry) => entry.item))
   const left = queue.value.filter((q) => !attempted.has(toRaw(q)))
   const unchecked = left.filter((q) => !q.prechecking && !q.precheck).length
+  const incomplete = left.filter((q) => !q.prechecking && q.precheck?.checkError).length
   const checking = left.filter((q) => q.prechecking).length
-  const blocked = left.length - unchecked - checking - held.size
-  const okCount = sending.length - failures.length
+  const blocked = left.length - unchecked - incomplete - checking
+  const okCount = plan.length - failures.length - stale.size
   const parts: string[] = []
-  if (failures.length) {
-    parts.push(`${okCount}/${sending.length} 条已发起,${failures.length} 条失败:${failures.join('；')}`)
+  if (failures.length || stale.size) {
+    const detail: string[] = []
+    if (failures.length) detail.push(`${failures.length} 条失败:${failures.join('；')}`)
+    if (stale.size) detail.push(`${stale.size} 条未发起(方案与入队时不同)`)
+    parts.push(`${okCount}/${plan.length} 条已发起,${detail.join(',')}`)
   } else {
-    parts.push(`已发起 ${sending.length} 条(批次 ${batchId})`)
+    parts.push(`已发起 ${plan.length} 条(批次 ${batchId})`)
   }
-  if (held.size) parts.push(`${held.size} 条方案在别处改过,未启动:已留在队列,「刷新方案」后再启动`)
+  if (stale.size) parts.push(`${stale.size} 条的方案在别处改过或被删,后端核对版本后拒绝:已留在队列,点卡片上的「刷新方案」换成最新的再启动(刷新会清掉这条的临时配置)`)
   if (unchecked) parts.push(`${unchecked} 条还没预检(预检服务没应答),已留在队列 —— 点卡片上的「重新预检」`)
+  if (incomplete) parts.push(`${incomplete} 条预检没完成,已留在队列 —— 点卡片上的「重新预检」`)
   if (checking) parts.push(`${checking} 条还在预检中,已留在队列`)
-  if (blocked > 0) parts.push(`${blocked} 条方案跑不了,已留在队列`)
+  if (blocked > 0) parts.push(`${blocked} 条预检未过,已留在队列`)
   if (failures.length) parts.push(`${failures.length} 条已留在队列,可修复后重发`)
   queue.value = queue.value.filter((q) => !launched.has(toRaw(q)))
   if (selectedIdx.value >= queue.value.length) selectedIdx.value = 0
@@ -991,7 +1170,7 @@ async function launchQueue() {
   // 丢失,全部被拒时还跳去一个空批次页)。留下时吐司点名批次号,已发起的
   // 去「执行记录」看;全部发出去了才照旧跳批次页。
   const staying = queue.value.length > 0
-  if (staying && failures.length && okCount > 0) {
+  if (staying && (failures.length || stale.size) && okCount > 0) {
     parts.push(`已发起的在批次 ${batchId},右上「执行记录」可查`)
   }
   if (failures.length || staying) toast.warning({ message: parts.join('；'), duration: 8000 })

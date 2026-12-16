@@ -121,7 +121,10 @@ describe('Runner 预检行 · 凭证缺槽(S8 收口)', () => {
     vi.mocked(precheckRun).mockReset()
   })
 
-  it('missingAuths 非空 → 告警;项目池齐备 → 提示可切项目凭证', async () => {
+  it('missingAuths 非空 → 未过并点名;项目池齐备 → 提示可切项目凭证', async () => {
+    // 2026-12-16 第五份评审起缺槽是未过(发起会被派发硬门 409 account_missing
+    // 拒,此前挂在「预检通过」下面)。这里给的是旧后端的软口径
+    // (schemeValid=true),钉住执行器自己看信号
     vi.mocked(precheckRun).mockResolvedValue([pc({
       missingAuths: ['qa1'], projectMissingAuths: [],
     })])
@@ -129,6 +132,8 @@ describe('Runner 预检行 · 凭证缺槽(S8 收口)', () => {
     const line = w.get('[data-testid="runner-missing-auths"]')
     expect(line.text()).toContain('qa1')
     expect(line.text()).toContain('项目凭证')
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
   })
 
   it('个人池齐备 → 不出缺槽行(旧后端无字段同理)', async () => {

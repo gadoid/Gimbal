@@ -448,6 +448,13 @@ export interface RunRequest {
    *  个人行须属本人、项目行须属场景所在项目且有执行面,否则 404;编排
    *  (graph)显式携带 → 409 */
   execConfigId?: number
+  /** 方案版本校验(2026-12-16 第五份评审):调用方看到的方案 revision。
+   *  带了就与库里的当前版本比,不一致 409 scheme_revision_conflict(带
+   *  expectedRevision / currentRevision);不带 = 不校验(旧客户端兼容)。
+   *  raw 裸配方与重跑回放不参与。执行器的预检、生效预览、发起三处带
+   *  同一个值 —— 入队快照锁得住随请求下发的绑定与参数,锁不住账户组合
+   *  (派发时按方案现读),窗口只能由服务端在读取处判定 */
+  expectedRevision?: number
 }
 
 // ── C5(P3-05):suite 编排执行规格 ──────────────────────────────
@@ -690,6 +697,10 @@ export interface PrecheckItem {
   serviceBindings?: Record<string, ServiceBinding>
   /** 所选凭证来源(与派发请求同一字段);缺省 = 不带,后端两个池都报 */
   credentialSource?: 'personal' | 'project'
+  /** 所选方案的版本(RunRequest.expectedRevision 同一个字段):入队快照里
+   *  是第几版就带几 —— 与当前版本不一致时这条判为不可跑,contextError
+   *  码 scheme_revision_conflict 并带两边的版本号 */
+  expectedRevision?: number
 }
 
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
@@ -700,18 +711,24 @@ export interface PrecheckResult {
   found: boolean
   /** 方案本体存在(被删 → 不可跑,去工作台重建) */
   schemeFound: boolean
-  /** 「这个方案跑不了,换一个方案就能跑」— 不是用例禁跑 */
+  /** 「派发硬门会不会拒」(2026-12-16 第五份评审起):false = 发起会被 409
+   *  —— 方案自身的问题(数据集被删 / 注入悬空 / 待修复)、地址未落点、
+   *  标签混拼或不可解析、所选凭证池缺槽 / 歧义 / 缺登录口、生效配置或
+   *  上下文不可用、预检没完成(checkError)。此前地址 / 标签 / 缺槽 /
+   *  登录口只提示、这里仍为 true,「预检通过」的条发起被拒 */
   schemeValid: boolean
   /** 方案引用但已删的数据集 */
   deadDatasetIds: string[]
   /** dispatch 侧同口径判死的注入条目 id(执行时会被跳过) */
   danglingEntryIds: string[]
-  /** steps 引用了、但声明 URL 与绑定 URL 双缺的 service */
+  /** steps 引用了、但三层地址链皆缺的 service —— 阻断(409 address_missing)。
+   *  「查表失败」不在这里,单列 checkError */
   unboundServices: string[]
   /** authz W6:场景依赖属主内置凭证、而我名下没有同名别名的清单
    * (执行人 ≠ 属主时内置凭证当空 → 跑起来必在认证段失败);空 = 无告警 */
   builtinAuthShadowed?: string[]
-  /** S8 收口:身份条目在我个人池未装载(派发 fail-fast 同源);空 = 齐备 */
+  /** S8 收口:身份条目在我个人池未装载(派发 fail-fast 同源);空 = 齐备。
+   *  按所选凭证池非空即阻断(2026-12-16 起) */
   missingAuths?: string[]
   /** 歧义单列 —— 同引用多候选无同标签唯一命中
    *  (执行将 409 account_ambiguous),不再混标「缺失」误导排障 */
@@ -745,9 +762,23 @@ export interface PrecheckResult {
     service?: string
     alias?: string
     comboId?: number
+    /** code = scheme_revision_conflict(第五份评审):调用方带的版本与库里
+     *  的当前版本 */
+    expectedRevision?: number
+    currentRevision?: number
   } | null
-  /** 登录口缺(软信号,不拦截):账户可解,但所属「系统 × 标签」实例未配登录
-   *  地址 —— 派发 409 login_missing 的同一组;按所选凭证池判 */
+  /** 预检没完成(2026-12-16 第五份评审):{code, message},目前只有
+   *  address_lookup_failed(部署地址查表失败)。非空即该条不可跑、其余检查
+   *  不进行 —— 与「地址确实缺失」(unboundServices,阻断)分开:查表失败
+   *  不是配置问题,不该引去改本来正常的部署;重新预检即可 */
+  checkError?: { code: string; message?: string } | null
+  /** 方案待修复(§20.3):schemeValid=false,去方案工作台走修复入口 */
+  repairBlocked?: boolean
+  repairReason?: string | null
+  /** 换用后取用集不在执行配置圈定集里的条目(409 identity_not_circled) */
+  notCircled?: string[]
+  /** 登录口缺:账户可解,但所属「系统 × 标签」实例未配登录地址 —— 派发
+   *  409 login_missing 的同一组;按所选凭证池判。阻断(2026-12-16 起) */
   loginMissing?: Array<{ alias: string; system: string; envId: number }>
 }
 

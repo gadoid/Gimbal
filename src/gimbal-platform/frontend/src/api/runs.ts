@@ -18,6 +18,10 @@ export interface PreviewRequest {
   /** 执行配置分层②:显式选定(缺省 = 默认链,默认配置占 env 位④/
    *  私有区 carry);与执行同链 */
   execConfigId?: number
+  /** 方案版本校验(2026-12-16 第五份评审,与发起请求同一个字段):带了就与
+   *  库里的当前版本比,不一致 409 scheme_revision_conflict(待修复闸之后);
+   *  缺省 = 不校验 */
+  expectedRevision?: number
 }
 
 /** 来源标签 → 中文(S7.3 生效预览展示;口径 = run_prepare.resolve_effective_config)。

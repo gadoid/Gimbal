@@ -1304,6 +1304,7 @@ export interface PingOut {
 export interface PrecheckItem {
   credentialSource?: "personal" | "project" | null
   execConfigId?: number | null
+  expectedRevision?: number | null
   scenarioId: unknown
   schemeId: unknown
   serviceBindings?: Record<string, ServiceBinding> | null
@@ -1313,6 +1314,7 @@ export interface PrecheckItem {
 export interface PrecheckResult {
   ambiguousAuths?: Array<unknown>
   builtinAuthShadowed?: Array<unknown>
+  checkError?: Record<string, unknown> | null
   contextError?: Record<string, unknown> | null
   danglingEntryIds?: Array<unknown>
   deadDatasetIds?: Array<unknown>
@@ -1839,6 +1841,7 @@ export interface RunRequest {
   dataSetIds?: Array<unknown>
   dataSetSelection?: Array<DataSetSelection>
   execConfigId?: number | null
+  expectedRevision?: number | null
   graph?: GraphSpec | null
   injectionEntryIds?: Array<unknown>
   params?: Record<string, unknown> | null

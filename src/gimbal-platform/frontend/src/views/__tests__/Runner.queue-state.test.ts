@@ -437,6 +437,9 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     const line = w.get('[data-testid="precheck-0"]')
     expect(line.text()).not.toContain('这个方案跑不了')
     expect(line.text()).not.toContain('预检通过')
+    // 未过的行带「重新预检」(它没有 href);在右栏能改的不给跳走链接
+    expect(line.find('[data-testid="precheck-retry-0"]').exists()).toBe(true)
+    expect(line.find('a.pc-fix[href]').exists()).toBe(false)
     expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
 
     // 改回「用服务键本身」→ 绑定清空 → 预检恢复
@@ -448,7 +451,11 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     w.unmount()
   })
 
-  it('登录口缺与项目池缺槽:按所选凭证来源点名(软信号,仍可发起)', async () => {
+  it('登录口缺与项目池缺槽:按所选凭证来源点名;未过、不可发起(2026-12-16 第五份评审起)', async () => {
+    // 此前是挂在「预检通过」下面的提示、仍可发起 —— 发起却被派发硬门 409
+    // 拒(login_missing / account_missing)。后端现在带着这些信号时
+    // schemeValid=false;这里故意给 schemeValid=true(旧后端的软口径),
+    // 钉住执行器自己看信号:配着旧后端也不把这种条算成可跑
     const w = await mountAndQueue('sc-1', (it) => pc(it?.schemeId ?? 'default', {
       missingAuths: ['t24-a'], projectMissingAuths: ['t24-b'],
       loginMissing: [{ alias: 't24-b', system: 'svc-a', envId: 2 }],
@@ -456,12 +463,15 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
 
     // 个人来源:点名个人池缺的 t24-a;项目池缺什么与这次执行无关,不显示
     let line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('预检未过')
     expect(line.get('[data-testid="runner-missing-auths"]').text()).toContain('t24-a')
     expect(line.find('[data-testid="runner-project-missing"]').exists()).toBe(false)
     const login = line.get('[data-testid="runner-login-missing"]')
     expect(login.text()).toContain('t24-b')
     expect(login.text()).toContain('svc-a')
-    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    expect(line.find('[data-testid="precheck-retry-0"]').exists()).toBe(true)
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('1 条预检未过')
 
     // 切到项目凭证:点名项目池缺的 t24-b;个人池缺什么不再显示;登记入口直达
     // 这个项目的「项目凭证」页签(第一批给的 ?tab=credentials 深链)
@@ -472,8 +482,8 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     expect(line.find('[data-testid="runner-missing-auths"]').exists()).toBe(false)
     expect(line.get('[data-testid="runner-project-missing"] a.pc-fix').attributes('href'))
       .toBe('/projects/7/exec-configs?tab=credentials')
-    expect(line.text()).toContain('预检通过')
-    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    expect(line.text()).not.toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
     w.unmount()
   })
 
@@ -486,7 +496,8 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
       serviceBindings: { 'svc-a': { alias: 't24-a' } },
       options: { n_runs: 2, parallel: 3 },
     }]
-    // 发起前还会再取一次方案核对(第四份评审 P2-01),桩要一直给这一份
+    // 方案桩持续给这一份(此前启动前还会再取一次核对,第四份评审 P2-01;
+    // 第五份评审起由后端按版本判定,不再重取;桩留着不碍事)
     vi.mocked(listRunSchemes).mockResolvedValue(assemblyCtl.schemes)
     const w = await mountAndQueue('sc-1', (it) => pc(it?.schemeId ?? 'default',
       it?.serviceBindings?.['svc-a']?.alias === 't24-a' ? {} : { schemeValid: false }))
@@ -552,22 +563,27 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     expect(err.text()).toContain('项目凭证用不了')
     expect(err.text()).toContain('改回「个人凭证」')
     expect(err.text()).toContain('发起会被同样拒绝')
-    expect(line.find('a.pc-fix').exists()).toBe(false)   // 在右栏能改的不跳走
+    expect(line.find('a.pc-fix[href]').exists()).toBe(false)   // 在右栏能改的不跳走
     w.unmount()
   })
 
-  it('地址未落点:仍是软信号(可发起),但文案说清发起会被拦与怎么修', async () => {
-    // 预检软 / 派发硬是既有口径(执行器没有「重新预检」入口,补完要能直接
-    // 发起),本轮不改;但旧文案写的是「现场填 URL 即可」—— 右栏早已不能填
-    // URL(地址由部署表按标签给出),也没说派发会 409 address_missing。
-    // 2026-12-15 真实走查多查出的一处。
-    const w = await mountAndQueue('sc-1', () => pc('default', { unboundServices: ['svc-a'] }))
+  it('地址未落点:未过、不可发起;文案说清发起会被拦与怎么修,去处按方案类型分', async () => {
+    // 2026-12-16 第五份评审起是未过(此前是挂在「预检通过」下面的提示、
+    // 仍可发起,发起却被派发硬门 409 address_missing 拒)。旧文案还写着
+    // 「现场填 URL 即可」—— 右栏早已不能填 URL(地址由部署表按标签给出)
+    const w = await mountAndQueue('sc-1', () => pc('default', {
+      schemeValid: false, unboundServices: ['svc-a'],
+    }))
     const line = w.get('[data-testid="runner-unbound"]')
     expect(line.text()).toContain('svc-a')
     expect(line.text()).toContain('发起会被拦(409')
     expect(line.text()).toContain('身份条目')
     expect(line.text()).not.toContain('现场填 URL')
-    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    // 未过的行带「重新预检」:在别处补完部署,回来点它重检(没有 href 的那个键)
+    expect(w.get('[data-testid="precheck-0"]').get('[data-testid="precheck-retry-0"]').text())
+      .toBe('重新预检')
     // 默认方案:右栏能临时换绑,去处指右栏,不给跳走链接
     expect(line.text()).toContain('在右栏「用户与服务」')
     expect(line.find('a.pc-fix').exists()).toBe(false)
@@ -578,6 +594,149 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     const ro = w.get('[data-testid="runner-unbound"]')
     expect(ro.text()).toContain('自建方案的绑定只读')
     expect(ro.get('a.pc-fix').attributes('href')).toBe('/scenarios/sc-1/schemes?scheme=s-custom')
+    w.unmount()
+  })
+
+  // ── 2026-12-16 第五份评审:三态(通过 / 未过 / 没完成)+ 重新预检 ──
+  it('部署地址查表失败(checkError):预检没完成,不是地址缺失;重新预检后通过', async () => {
+    let fail = true
+    const w = await mountAndQueue('sc-1', () => pc('default', fail
+      ? { schemeValid: false, checkError: { code: 'address_lookup_failed', message: '部署地址查询失败,预检没有完成;稍后重新预检' } }
+      : {}))
+    const line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('预检没完成')
+    expect(line.text()).toContain('部署地址查询失败')
+    expect(line.find('[data-testid="runner-unbound"]').exists()).toBe(false)   // 不说成缺地址
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('1 条预检没完成')
+    expect(w.text()).not.toContain('条预检未过')
+
+    // 在别处修不了什么 —— 服务恢复后点「重新预检」
+    fail = false
+    const before = vi.mocked(precheckRun).mock.calls.length
+    await line.get('[data-testid="precheck-retry-0"]').trigger('click')
+    await settled()
+    expect(vi.mocked(precheckRun).mock.calls.length).toBe(before + 1)
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('阻断的条在别处修好后点「重新预检」:结论重算,启动键恢复', async () => {
+    // 预检的去重指纹没变(入参相同),所以不能只是「同步预检」—— 必须重发
+    let deployed = false
+    const w = await mountAndQueue('sc-1', () => pc('default', deployed
+      ? {} : { schemeValid: false, unboundServices: ['svc-a'] }))
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+
+    deployed = true                                   // 在「服务注册」补了部署地址
+    const before = vi.mocked(precheckRun).mock.calls.length
+    await w.get('[data-testid="precheck-retry-0"]').trigger('click')
+    await settled()
+    expect(vi.mocked(precheckRun).mock.calls.length).toBe(before + 1)
+    expect(w.find('[data-testid="runner-unbound"]').exists()).toBe(false)
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('标签混拼:未过,去「服务注册」统一标签;其余检查没做的清单不显示', async () => {
+    const w = await mountAndQueue('sc-1', () => pc('default', {
+      schemeValid: false, envMixed: true, missingAuths: [],
+    }))
+    const line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('预检未过')
+    const mixed = line.get('[data-testid="runner-env-mixed"]')
+    expect(mixed.text()).toContain('混拼')
+    expect(mixed.get('a.pc-fix').attributes('href')).toBe('/service-admin')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('方案待修复:未过,去处是方案工作台的修复入口', async () => {
+    const w = await mountAndQueue('sc-1', () => pc('default', {
+      schemeValid: false, repairBlocked: true, repairReason: '绑定的账户组合已不存在',
+    }))
+    const line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('方案待修复')
+    expect(line.text()).toContain('绑定的账户组合已不存在')
+    expect(line.get('a.pc-fix[href]').attributes('href')).toBe('/scenarios/sc-1/schemes?scheme=default')
+    w.unmount()
+  })
+
+  it('数据集被删:未过,说清换一个方案就能跑', async () => {
+    const w = await mountAndQueue('sc-1', () => pc('default', {
+      schemeValid: false, deadDatasetIds: ['ds-gone'],
+    }))
+    const line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('数据集 ds-gone 已删除')
+    expect(line.text()).toContain('换一个方案就能跑')
+    expect(line.find('[data-testid="precheck-retry-0"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  // ── 执行器自己看硬门信号:逐个信号单独变,各自都要判未过(钉住清单)──
+  // 新后端带着这些信号时 schemeValid 就是 false;这里一律给旧后端的软口径
+  // (schemeValid=true),配着旧后端也不把这种条算成可跑 —— 发起本来就会被 409 拒
+  it.each<[string, Partial<PrecheckResult>]>([
+    ['地址未落点', { unboundServices: ['svc-a'] }],
+    ['标签混拼', { envMixed: true }],
+    ['标签不可解析', { envUnspecified: true }],
+    ['个人池缺槽', { missingAuths: ['t24-a'] }],
+    ['账户歧义', { ambiguousAuths: ['t24-a'] }],
+    ['缺登录口', { loginMissing: [{ alias: 't24-a', system: 'svc-a', envId: 2 }] }],
+    ['条目未圈定', { notCircled: ['t24-a'] }],
+  ])('schemeValid=true 但带着「%s」:按未过处理,不可发起', async (_label, signal) => {
+    const w = await mountAndQueue('sc-1', () => pc('default', signal))
+    const line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('预检未过')
+    expect(line.text()).not.toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it.each<[string, Partial<PrecheckResult>]>([
+    ['项目池缺槽', { projectMissingAuths: ['t24-b'] }],
+    ['项目池歧义', { projectAmbiguousAuths: ['t24-c'] }],
+  ])('schemeValid=true 但带着「%s」(选了项目凭证):按未过处理,不可发起', async (_label, signal) => {
+    const w = await mountAndQueue('sc-1', (it) => pc('default',
+      it?.credentialSource === 'project' ? signal : { projectMissingAuths: [] }))
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')   // 个人来源:与它无关
+
+    await w.get('[data-testid="credential-source"]').setValue('project')
+    await settled()
+    const line = w.get('[data-testid="precheck-0"]')
+    expect(line.text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('按所选凭证池判:个人池缺槽、项目池齐备 → 切到项目凭证即通过(两份清单后端都报)', async () => {
+    const w = await mountAndQueue('sc-1', () => pc('default',
+      { missingAuths: ['t24-a'], projectMissingAuths: [] }))
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()   // 个人来源:缺 t24-a
+
+    await w.get('[data-testid="credential-source"]').setValue('project')
+    await settled()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('启动汇总把「预检没完成」与「预检未过」分开说', async () => {
+    vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    const w = await mountAndQueue('sc-1', (it) => (it?.scenarioId === 'sc-2'
+      ? pc('default', { schemeValid: false, checkError: { code: 'address_lookup_failed', message: '部署地址查询失败' } })
+      : pc(it?.schemeId ?? 'default')))                       // sc-1:通过
+    await w.get('[data-testid="runner-add-btn-sc-2"]').trigger('click')
+    await settled()
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    const said = vi.mocked(toast.warning).mock.calls
+      .map((c) => (typeof c[0] === 'string' ? c[0] : c[0]?.message)).join('｜')
+    expect(said).toContain('已发起 1 条')
+    expect(said).toContain('1 条预检没完成')
+    expect(said).not.toContain('预检未过')
     w.unmount()
   })
 })
