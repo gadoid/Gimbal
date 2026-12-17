@@ -29,13 +29,22 @@
 
 本轮只接三个入口(派发限新鲜发起的库场景路径);重跑回放、graph、adhoc
 与集成链仍走各自既有的编排,留待第三步「编排与运行」开场收拢。
+
+参与者(映射来源第一步,2026-12-17;台账 §3.108):场景声明的「键 ×
+服务 → 标签」在这里按选定的执行配置行折成身份条目,作为 ``slot_map``
+的第二个来源(第 ④ 步)。与换用表不同:项目默认行的参与者映射同样生效
+(Q05),换用仍只在显式选定时效。步骤引用了却没有映射的标签是缺口
+(``participant_gaps``),调用面在自己的位置报(预检未过 / 派发 409 /
+预览只展示);声明的标签与登记条目同名直接抛 ``ParticipantLabelClash``
+—— 那个名字无从判断是哪一个,下游任何一种猜法都可能跑成别人的身份。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import participants
 from .account_combo import combo_base, pad_bindings
 from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
 from .exec_config import ExecConfigChoice, load_choice
@@ -52,7 +61,9 @@ __all__ = [
     "BindingAliasInvalid",
     "ComboMissing",
     "EffectiveContext",
+    "ParticipantLabelClash",
     "resolve_effective_context",
+    "resolve_participant_map",
 ]
 
 
@@ -63,6 +74,15 @@ class ComboMissing(Exception):
         super().__init__(
             f"方案绑定的账户组合 #{combo_id} 已不存在,请重新绑定组合(§3.2)")
         self.combo_id = combo_id
+
+
+class ParticipantLabelClash(Exception):
+    """声明的参与者标签同时是登记的身份条目名(「后登记撞名」)。预检
+    ``contextError`` / 派发与生效预览 409 ``participant_label_conflict``。"""
+
+    def __init__(self, labels: list[str]) -> None:
+        super().__init__(participants.clash_message(labels))
+        self.labels = list(labels)
 
 
 @dataclass(frozen=True)
@@ -88,6 +108,33 @@ class EffectiveContext:
     cred_project_id: int | None
     # 选了项目凭证而执行人用不了(非成员 / 场景不在普通项目):派发面 409
     credential_source_invalid: bool
+    # 参与者(映射来源第一步):声明标签 → 映射到的条目(已并进 slot_map;
+    # 令牌范围按最终身份比对时只折这一部分 —— 换用表在令牌面不生效,
+    # 保持原样)与缺口(步骤引用了却没有映射的标签,契约形状
+    # [{key, display, service, label}])
+    participant_map: dict[str, str] = field(default_factory=dict)
+    participant_gaps: list[dict] = field(default_factory=list)
+
+
+async def _resolve_participants(
+    db: AsyncSession, definition: dict, declared: dict,
+    auth_aliases: list[str], exec_cfg: ExecConfigChoice | None,
+) -> tuple[dict[str, str], list[dict]]:
+    """声明的标签落到哪个条目(第 ④ 步的参与者来源,令牌范围那一面也走
+    这里):只看被步骤引用的标签 —— 撞名抛 ``ParticipantLabelClash``;
+    映射 = 执行配置行(显式或项目默认)的 ``participants``;没有映射的
+    是缺口,不抛(调用面决定怎么报)。"""
+    referenced = participants.referenced_labels(declared, auth_aliases)
+    if not referenced:
+        return {}, []
+    clash = await participants.registered_clashes(db, referenced)
+    if clash:
+        raise ParticipantLabelClash(clash)
+    bases = await participants.base_services_of(
+        db, {service for _k, _d, service in declared.values()})
+    mapping = participants.slot_map_for(
+        declared, exec_cfg.participants if exec_cfg is not None else None, bases)
+    return mapping, participants.gaps_for(declared, referenced, mapping)
 
 
 async def resolve_effective_context(
@@ -109,9 +156,10 @@ async def resolve_effective_context(
     ① 执行配置 ``load_choice``(显式 > 项目默认;不可加载抛
     ``ExecConfigNotFound``,不降级)→ ② 绑定合并与别名校验(失效抛
     ``BindingAliasInvalid``)→ ③ 组合垫底(组合行缺失抛 ``ComboMissing``,
-    不静默缺身份)→ ④ 换用表与圈定 → ⑤ 注入清单与换用后取用集合 →
-    ⑥ 标签(混拼进 ``env_mixed``)→ ⑦ 凭证池(不可用进
-    ``credential_source_invalid``)。
+    不静默缺身份)→ ④ 换用表与圈定 → ⑤ 注入清单,紧随其后的 ④b
+    参与者来源(撞名抛 ``ParticipantLabelClash``;缺口不抛,带在
+    ``participant_gaps``)与换用后取用集合 → ⑥ 标签(混拼进
+    ``env_mixed``)→ ⑦ 凭证池(不可用进 ``credential_source_invalid``)。
 
     ``scheme`` = 生效方案行(None = raw / 无方案:不取组合);
     ``exec_choice_project_id`` = 执行配置解析的目标项目,仅项目令牌需要
@@ -152,9 +200,25 @@ async def resolve_effective_context(
             exec_cfg.bindings)
     circled = exec_cfg.circled if exec_cfg is not None else frozenset()
 
-    # ⑤ 注入清单(模板扫描 ∪ 生效别名声明条目)与换用后的取用集合
+    # ⑤ 注入清单(模板扫描 ∪ 生效别名声明条目)
     auth_aliases = await exec_auth_aliases_of_definition(
         db, definition, bindings)
+
+    # ④b 参与者来源(映射来源第一步):排在注入清单之后 —— 缺口只算被步骤
+    # 引用的标签。映射并进换用表(同一个形状:声明名 → 池取用条目),
+    # 下游(标签、凭证池、硬门、resolve_exec_auths 改回声明标签、引擎的
+    # config.users[<标签>])一律不动。
+    declared = participants.resolve_labels(definition)
+    participant_map: dict[str, str] = {}
+    participant_gaps: list[dict] = []
+    if declared:
+        participant_map, participant_gaps = await _resolve_participants(
+            db, definition, declared, auth_aliases, exec_cfg)
+        if participant_map:
+            slot_map = {**slot_map, **participant_map}
+
+    # 换用后的取用集合(缺口标签映射不到,留在集合里也只是悬空名:标签
+    # 解析与凭证解析都按「未登记」另有分类,不在这里连坐)
     lookup = slot_map or {}
     folded = [n for n in (lookup.get(a, a) for a in auth_aliases) if n]
 
@@ -182,4 +246,42 @@ async def resolve_effective_context(
         auth_aliases=auth_aliases, folded=folded,
         env=env, env_mixed=env_mixed,
         cred_project_id=cred_project_id,
-        credential_source_invalid=source_invalid)
+        credential_source_invalid=source_invalid,
+        participant_map=participant_map, participant_gaps=participant_gaps)
+
+
+async def resolve_participant_map(
+    db: AsyncSession, *, user_id: int | None, scenario_payload: dict | None,
+    project_id: int | None, exec_config_id: int | None = None,
+    exec_choice_project_id: int | None = None,
+) -> dict[str, str]:
+    """只算参与者映射(令牌范围那一面用):范围比对的是最终身份 —— 声明
+    标签得先折成条目名(解析稿点名的坑:未登记的名字不参与范围比对,
+    不折就会被放行)。与 :func:`resolve_effective_context` 同一个
+    ``_resolve_participants``、同一份配置行(显式 > 项目默认);配置行
+    加载不到就当没有映射(派发段会以 ``exec_config_not_found`` 拒,
+    这里不抢在范围闸之前报)。缺口不在这里报:范围比对本来就看不到未
+    登记的标签,缺口到派发段以 ``participant_unmapped`` 拒(与 JWT 面
+    同一处)。撞名抛 ``ParticipantLabelClash``。场景没有引用参与者 =
+    空表。"""
+    definition = definition_from_payload(scenario_payload)
+    declared = participants.resolve_labels(definition)
+    if not declared:
+        return {}
+    auth_aliases = await exec_auth_aliases_of_definition(db, definition, None)
+    if not participants.referenced_labels(declared, auth_aliases):
+        return {}
+    exec_cfg: ExecConfigChoice | None = None
+    if user_id is not None:
+        from .exec_config import ExecConfigNotFound
+        try:
+            exec_cfg = await load_choice(
+                db, user_id,
+                exec_choice_project_id if exec_choice_project_id is not None
+                else project_id,
+                exec_config_id)
+        except ExecConfigNotFound:
+            return {}
+    mapping, _gaps = await _resolve_participants(
+        db, definition, declared, auth_aliases, exec_cfg)
+    return mapping

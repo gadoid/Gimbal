@@ -1029,6 +1029,18 @@ async def dispatch_target(
         scen_project_id=_scen_project_id, exec_replay=exec_replay,
         env_replay=env_replay)
 
+    # 参与者待匹配(映射来源第一步):步骤引用了场景声明的参与者标签,而
+    # 所选取的执行配置行里没有映射 —— 预检在同一位置判未过
+    # (participantGaps),这里 409,先于标签 / 凭证池 / 硬门:缺口标签
+    # 报成「条目未登记」会把人引去服务注册页,该去的是执行配置。
+    # 重跑回放没有上下文(回放 execSlotMap 快照),不走这里。
+    if _ctx is not None and _ctx.participant_gaps:
+        from . import participants
+        raise Conflict(
+            "participant_unmapped",
+            participants.unmapped_message(_ctx.participant_gaps),
+            extra={"participants": list(_ctx.participant_gaps)})
+
     # 执行配置分层②(§11.2 单选)与 ④ 重跑快照 → _resolve_dispatch_exec_cfg
     _req_exec_id, _exec_cfg = await _resolve_dispatch_exec_cfg(
         db, user_id, req, target=target, token=token, exec_replay=exec_replay,
@@ -1240,7 +1252,11 @@ async def _resolve_dispatch_context(
             or (env_replay or None) is not None):
         return None
     from .exec_config import ExecConfigNotFound
-    from .execution_context import ComboMissing, resolve_effective_context
+    from .execution_context import (
+        ComboMissing,
+        ParticipantLabelClash,
+        resolve_effective_context,
+    )
     from .service_aliases import BindingAliasInvalid
     # 项目令牌:执行配置解析的目标项目 = 令牌所属项目(与场景项目同区,
     # 区锁上游已保证);其余跟随场景所属项目
@@ -1264,6 +1280,11 @@ async def _resolve_dispatch_context(
                        extra={"service": e.service, "alias": e.alias}) from None
     except ComboMissing as e:
         raise Conflict("identity_combo_missing", str(e)) from None
+    except ParticipantLabelClash as e:
+        # 声明的参与者标签与登记的身份条目同名(「后登记撞名」):预检
+        # contextError、生效预览 409 同码
+        raise Conflict("participant_label_conflict", str(e),
+                       extra={"labels": e.labels}) from None
 
 
 async def _resolve_dispatch_exec_cfg(

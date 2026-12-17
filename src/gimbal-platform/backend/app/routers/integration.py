@@ -566,6 +566,7 @@ async def _create_task_core(body: TaskIn, principal: PrincipalIn,
     # 场景限定);§20.3 schedule 创建面(§11.5 将生效配方):显式绑定
     # 查该行,未绑定 = 默认方案 —— 写点即核对,不再等订阅/派发闸。
     await _require_scheme_ready(db, scen, body.schemeId or None)
+    await _require_no_participants(scen)
     if principal.is_token:
         # 令牌注册范围闸(§5.4:注册 422;按将生效的方案核对,未指定
         # → 运行期同源回落默认/首个)
@@ -741,6 +742,21 @@ async def _scheme_payload_for(
         return row.payload or {}
     row = await scheme_store.resolve_for_run(db, scen.scenario_id, None)
     return (row.payload or {}) if row is not None else None
+
+
+async def _require_no_participants(scen: ComposerScenario) -> None:
+    """集成链没有接统一执行上下文(映射来源第一步,2026-12-17;留待第三步):
+    步骤引用了参与者标签的场景在注册(建模板)与订阅确认两处显式拒绝
+    ``participant_unsupported`` —— 不拦会落到运行期「条目未登记 /
+    引用了未声明的标签」,暂停原因说不清该去哪改。"""
+    from ..services import participants
+    from ..services.scenario_store import definition_from_payload
+
+    if participants.has_participant_refs(definition_from_payload(scen.payload)):
+        raise _bad(
+            "participant_unsupported",
+            "场景的步骤引用了参与者:集成模板暂不支持,请换用直引身份条目的"
+            "场景(留待第三步接入统一执行上下文)", 422)
 
 
 async def _require_token_scope(
@@ -1569,6 +1585,9 @@ async def subscribe_task(
             "target_zone_mismatch",
             "模板与执行目标不在同一项目(§11.5):请将模板迁入目标项目"
             "或重建模板后再确认订阅", 409)
+    # 参与者(映射来源第一步):模板建好之后场景加了参与者 —— 确认面同样
+    # 拒绝(与注册面同码)
+    await _require_no_participants(scen)
     dto = await _apply_credential_default(
         db, tpl, body.confirmation.model_dump())
     try:

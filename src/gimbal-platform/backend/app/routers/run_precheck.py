@@ -229,6 +229,13 @@ class PrecheckResult(BaseModel):
     # 409 login_missing 的同一组 ``{alias, system, envId}``;按所选凭证池
     # 判。阻断(2026-12-16 起,此前只提示)。
     login_missing: list[dict] = Field(default_factory=list, alias="loginMissing")
+    # 参与者待匹配(映射来源第一步,2026-12-17):步骤引用了场景声明的
+    # 参与者标签,而所选取的执行配置行里没有它的映射 ——
+    # ``[{key, display, service, label}]``。非空即该条不可跑,其余检查
+    # 不进行(派发在同一处、硬门之前 409 participant_unmapped);缺口
+    # 标签不再报成「条目未登记」。
+    participant_gaps: list[dict] = Field(
+        default_factory=list, alias="participantGaps")
 
 
 @router.post("/precheck", response_model=list[PrecheckResult])
@@ -344,6 +351,10 @@ def blocking_reasons(result: PrecheckResult, *,
                         str(err.get("message") or "预检没完成")))
     if result.env_mixed:
         out.append(("env_mixed", "身份标签混拼(先统一标签)"))
+    if result.participant_gaps:
+        out.append(("participant_unmapped", "参与者待匹配 "
+                    + str([g.get("label") for g in result.participant_gaps])
+                    + "(到执行配置里为「参与者 × 服务」指定条目)"))
     if result.not_circled:
         out.append(("identity_not_circled", f"未圈定身份 {result.not_circled}"))
     if result.dead_dataset_ids:
@@ -483,7 +494,11 @@ async def _precheck_one(
     # (不按「无配置」口径继续,否则对派发必拒的条目给出可跑结论);
     # 别名失效 / 组合缺失 → contextError。────────────────────────
     from ..schemas.scenario_composer import scrub_retired_bindings
-    from ..services.execution_context import ComboMissing, resolve_effective_context
+    from ..services.execution_context import (
+        ComboMissing,
+        ParticipantLabelClash,
+        resolve_effective_context,
+    )
     from ..services.service_aliases import BindingAliasInvalid
     _request_bindings = (
         {k: b.model_dump(by_alias=True)
@@ -510,9 +525,22 @@ async def _precheck_one(
         return _unrunnable(item, context_error={
             "code": "identity_combo_missing", "message": str(e),
             "comboId": e.combo_id})
+    except ParticipantLabelClash as e:
+        # 声明的参与者标签与登记的身份条目同名(「后登记撞名」):派发与
+        # 生效预览 409 同码
+        return _unrunnable(item, context_error={
+            "code": "participant_label_conflict", "message": str(e),
+            "labels": e.labels})
     bindings = ctx.bindings
     slot_map = ctx.slot_map
     circled = ctx.circled
+
+    # ── 参与者待匹配(映射来源第一步):步骤引用了参与者标签、所选取的
+    # 执行配置行里没有映射 —— 派发在解析上下文之后、硬门之前 409
+    # participant_unmapped,这里同位判未过、其余检查不进行(缺口标签不再
+    # 报成「条目未登记」)。──────────────────────────────────────────
+    if ctx.participant_gaps:
+        return _unrunnable(item, participant_gaps=list(ctx.participant_gaps))
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
     ds_ids = sorted({s.get("datasetId") for s in selection
@@ -636,9 +664,11 @@ async def _precheck_one(
     # ── webhook v4 §5.3:令牌范围预检(缺项分类 + 范围外目标)─────
     if token is not None:
         from ..services import access_token as at_svc
+        # 参与者标签先折成最终身份再比对(与执行面令牌分支同一个映射;
+        # 缺口与撞名在上面已经判未过,到这里映射是齐的)
         used = await at_svc.used_sets_for_definition(
             db, definition_from_payload(raw_payload), bindings,
-            project_id=scen.project_id)
+            project_id=scen.project_id, lookup=ctx.participant_map)
         missing = await at_svc.check_scope(db, token, token.principal_id,
                                            used)
         if missing:

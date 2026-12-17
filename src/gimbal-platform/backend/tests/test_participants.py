@@ -404,6 +404,64 @@ async def test_import_rejects_a_step_using_the_label_on_another_service(
     await _no_scenario("sc-pt-imp-mism")
 
 
+IMP_RAW, IMP_NEW = "fin-service-qa", "fin-service-rn"
+
+
+def _rename_bundle(sid: str, services: dict, ref: str) -> tuple[dict, list]:
+    """一步在 ``fin-service-qa`` 上引用 ``ref``,服务键换名为
+    ``fin-service-rn``(create 带 createName)的导入包与映射。"""
+    bundle = _import_bundle(sid, [{"key": "maker", "services": services}],
+                            service=IMP_RAW, ref=ref)
+    bundle["config"]["services"] = {IMP_RAW: "https://src"}
+    return bundle, [{"serviceKey": IMP_RAW, "decision": "create",
+                     "createName": IMP_NEW}]
+
+
+@pytest.mark.parametrize("given, label", [
+    ("maker-login", "maker-login"),             # 带了的标签照留(不等于生成值)
+    ("", "p-maker-fin-service-qa"),             # 没带:按原服务键生成
+])
+async def test_import_rename_keeps_the_declaration_in_step_with_the_step(
+    client: AsyncClient, plate_mock: PlateMock,  # noqa: F811
+    given: str, label: str,
+):
+    """导入换名:步骤的服务键与 config.services 的键同步改写,参与者声明的
+    服务键也跟着改 —— 不改的话参与者校验看到的是「步骤在新别名上、声明
+    还在原服务键上」,以 participant_service_mismatch 拒收,这个包就导不
+    进来。标签不变:带了的照留;没带的按**原**服务键生成(作者在模板里
+    引用的就是它),换名不改变标签。"""
+    _mock_faces(plate_mock)
+    await _seed_env()               # create 新建条目要有默认环境
+    h = await _importer(client, "pt_imp_rename")
+    bundle, mappings = _rename_bundle("sc-pt-imp-rn", {IMP_RAW: given}, label)
+    r = await _import(client, h, bundle, mappings)
+    assert r.status_code == 201, r.text
+    assert await _read_back(client, h, "sc-pt-imp-rn") == [
+        {"key": "maker", "display": "maker", "services": {IMP_NEW: label}}]
+    r = await client.get("/api/scenarios/sc-pt-imp-rn/draft", headers=h)
+    call = r.json()["definition"]["steps"][0]["call"]
+    assert call["service"] == IMP_NEW
+    assert call["headers"]["Authorization"] == f"${{auth.{label}.token}}"
+
+
+async def test_import_rename_does_not_overwrite_another_declared_service(
+    client: AsyncClient, plate_mock: PlateMock,  # noqa: F811
+):
+    """参与者同时声明在原服务键和新别名名上:换名把两个服务并成一个键,
+    声明不静默覆盖(否则新别名上的那个标签凭空消失)—— 留给保存面的校验
+    按 participant_service_mismatch 报。"""
+    _mock_faces(plate_mock)
+    await _seed_env()
+    h = await _importer(client, "pt_imp_rename2")
+    bundle, mappings = _rename_bundle(
+        "sc-pt-imp-rn2", {IMP_RAW: "maker-login", IMP_NEW: "p-maker-other"},
+        "maker-login")
+    r = await _import(client, h, bundle, mappings)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "participant_service_mismatch"
+    await _no_scenario("sc-pt-imp-rn2")
+
+
 async def test_import_registry_gate_treats_declared_labels_as_known(
     client: AsyncClient, plate_mock: PlateMock,  # noqa: F811
 ):

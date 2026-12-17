@@ -6556,6 +6556,14 @@
             "title": "Outofscopetargets",
             "type": "array"
           },
+          "participantGaps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Participantgaps",
+            "type": "array"
+          },
           "projectAmbiguousAuths": {
             "anyOf": [
               {

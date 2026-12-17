@@ -428,6 +428,7 @@ async def used_sets_for_definition(
     bindings: dict[str, dict] | None = None,
     *, project_id: int | None,
     extra_scan_nodes: list | None = None,
+    lookup: dict[str, str] | None = None,
 ) -> ScopeSets:
     """场景执行/任务注册的资源集合(§3.2 表第一列)。
 
@@ -439,6 +440,12 @@ async def used_sets_for_definition(
       (``extra_scan_nodes`` 传入,routes 面按需);
     * 内置认证(``config.users`` 键)与白名单外 setup/teardown 策略
       条目只记录不拦截。
+
+    ``lookup`` = 参与者标签 → 身份条目名(映射来源第一步,2026-12-17;
+    调用面按选定的执行配置行算好传入):凭证集比对的是最终身份 ——
+    声明标签不是登记条目,不折的话范围比对会跳过它(未登记名不参与
+    比对),映射到范围外条目也被放行。换用表不走这个口(令牌面不吃
+    换用,保持原样)。
     """
     from . import service_aliases
     from .auth_ref_scan import scan_auth_aliases
@@ -464,6 +471,8 @@ async def used_sets_for_definition(
     if extra_scan_nodes:
         auths = list(dict.fromkeys(
             [*auths, *scan_auth_aliases(extra_scan_nodes)]))
+    if lookup:
+        auths = list(dict.fromkeys(lookup.get(a, a) for a in auths))
     # 白名单外 setup/teardown 条目(同源 _SAFE_STRATEGY_KINDS;个人模式
     # 只记录,平台模式另由只读闸拒绝 D30)
     from .integration_runner import _SAFE_STRATEGY_KINDS

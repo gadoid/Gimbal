@@ -185,6 +185,97 @@ def resolve_labels(definition: dict | None) -> dict[str, tuple[str, str, str]]:
             for p in items for service, label in p["services"].items()}
 
 
+# ── 解析(执行链:execution_context 第 ④ 步与令牌范围)────────────
+# 前半(上面)管「声明合不合法、标签是什么」;这里管「标签落到哪个身份
+# 条目」。映射只在执行配置行上(``systems[].participants``,按目录服务
+# 一条),本模块不读配置行 —— 调用面把选定的那一行的 ``participants``
+# 传进来(显式选定的行或项目默认行都算,Q05)。
+
+
+def slot_map_for(declared: dict[str, tuple[str, str, str]],
+                 cfg_participants: dict[str, dict[str, str]] | None,
+                 bases: dict[str, str] | None = None) -> dict[str, str]:
+    """声明的「键 × 服务 → 标签」× 执行配置行的参与者绑定(目录服务 →
+    {键: 条目名})→ 标签 → 条目名(写进 ``slot_map``,与换用表同一个形状)。
+
+    声明的服务有两种写法:就是目录(基础)服务名 —— 直接对上;或者是
+    别名式的服务键(令牌能调用的场景只能用这种:令牌范围的别名须是登记
+    条目)—— 按 ``bases`` 折回它的基础服务再对。都没有 = 不映射(缺口)。"""
+    cfg = cfg_participants or {}
+    bases = bases or {}
+    out: dict[str, str] = {}
+    for label, (key, _display, service) in declared.items():
+        row = cfg.get(service) or cfg.get(bases.get(service, "")) or {}
+        target = row.get(key)
+        if target:
+            out[label] = target
+    return out
+
+
+def gaps_for(declared: dict[str, tuple[str, str, str]], referenced: set[str],
+             slot_map: dict[str, str]) -> list[dict]:
+    """步骤引用了、却没有映射的声明标签 → ``[{key, display, service,
+    label}]``(按标签排序;契约形状,预检 / 派发 / 预览原样带出)。"""
+    return [
+        {"key": key, "display": display, "service": service, "label": label}
+        for label, (key, display, service) in sorted(declared.items())
+        if label in referenced and label not in slot_map]
+
+
+def referenced_labels(declared: dict, auth_aliases: list[str]) -> set[str]:
+    """声明的标签里被引用到的那些(``auth_aliases`` = 注入清单,含
+    setup / teardown 的 params;声明了但没人引用的标签不构成缺口)。"""
+    return {a for a in auth_aliases if a in declared}
+
+
+async def registered_clashes(db: AsyncSession, labels: set[str]) -> list[str]:
+    """``labels`` 里已经是登记的身份条目名的 —— 「后登记撞名」:场景先
+    声明了标签,之后有人登记了同名的条目。保存面只查得到反方向的撞名。"""
+    names = sorted(labels)
+    if not names:
+        return []
+    rows = (await db.execute(select(ServiceIdentity.alias_name).where(
+        ServiceIdentity.alias_name.in_(names)))).scalars().all()
+    return sorted(set(rows))
+
+
+async def base_services_of(db: AsyncSession, names: set[str]) -> dict[str, str]:
+    """``names`` 里是登记条目的那些 → 它们的基础服务。"""
+    if not names:
+        return {}
+    rows = (await db.execute(select(
+        ServiceIdentity.alias_name, ServiceIdentity.base_service).where(
+        ServiceIdentity.alias_name.in_(sorted(names))))).all()
+    return {alias: base for alias, base in rows if base}
+
+
+def unmapped_message(gaps: list[dict]) -> str:
+    who = "、".join(
+        f"参与者 {g['key']}({g['display']})在服务 {g['service']} 上" for g in gaps)
+    return ("以下参与者在所选取的执行配置里还没有匹配身份条目,请到执行配置"
+            "里为「参与者 × 服务」指定条目: " + who)
+
+
+def clash_message(labels: list[str]) -> str:
+    return ("以下名字既是场景声明的参与者标签、又是登记的身份条目,无从判断"
+            "步骤引用的是哪一个;请改名其一(场景里的参与者键 / 服务名,或"
+            "身份条目名): " + "、".join(labels))
+
+
+def has_participant_refs(definition: dict | None) -> bool:
+    """定义里有步骤(setup / teardown 的 params 也算)引用了声明的参与者
+    标签 —— 没有接统一执行上下文的入口(场景集、集成链)据此显式拒绝。"""
+    declared = resolve_labels(definition)
+    if not declared:
+        return False
+    from .auth_ref_scan import scan_auth_aliases
+    from .service_aliases import setup_teardown_nodes
+
+    defn = definition or {}
+    nodes = [*(defn.get("steps") or []), *setup_teardown_nodes(defn)]
+    return any(name in declared for name in scan_auth_aliases(nodes))
+
+
 def _check_steps(definition: dict, owners: dict[str, tuple[str, str, str]]) -> None:
     """步骤引用了某个声明的标签,这一步就必须跑在该标签对应的基础服务上
     (参与者解析出的身份条目与条目的 service 同基础服务,是写闸保证的;
@@ -207,6 +298,31 @@ def _check_steps(definition: dict, owners: dict[str, tuple[str, str, str]]) -> N
                     "participant_service_mismatch",
                     f"第 {idx + 1} 步引用了参与者 {hit[0]} 在服务 {hit[2]} 上的"
                     f"标签 {name},但这一步跑在服务 {svc} 上")
+
+
+def rename_declared_service(definition: dict, old: str, new: str) -> None:
+    """导入换名(``decision=create`` 带 ``createName``):步骤的 ``call.service``
+    与 ``config.services`` 的键同步改写,参与者声明的服务键也跟着改 ——
+    不改的话随后的 :func:`check_and_normalize` 看到的是「步骤在新别名上、
+    声明还在原服务键上」,以 ``participant_service_mismatch`` 拒收。标签
+    不变:带了的照留(模板引用的是标签);没带的按**原**服务键补上 ——
+    作者在模板里引用的就是按原服务键算出来的那个,换名不改变标签。
+
+    形状不对的条目不碰,留给 :func:`check_and_normalize` 报;新键已被同一
+    参与者声明时也不改(换名把两个服务并成一个键),同样由它报不匹配,
+    不静默覆盖。"""
+    cfg = definition.get("config")
+    raw = cfg.get("participants") if isinstance(cfg, dict) else None
+    if not isinstance(raw, list):
+        return
+    for item in raw:
+        services = item.get("services") if isinstance(item, dict) else None
+        if not isinstance(services, dict) or old not in services or new in services:
+            continue
+        key = item.get("key")
+        if (services[old] is None or services[old] == "") and isinstance(key, str):
+            services[old] = label_for(key, old)
+        item["services"] = {(new if s == old else s): lab for s, lab in services.items()}
 
 
 async def check_and_normalize(db: AsyncSession, definition: dict) -> list[dict] | None:

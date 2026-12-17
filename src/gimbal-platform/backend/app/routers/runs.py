@@ -260,6 +260,32 @@ def _deny_token_scope(missing: "list[at.ScopeMissing]") -> HTTPException:
         })
 
 
+async def _token_participant_lookup(db, user_id: int, scen, body, principal) -> dict:
+    """令牌范围的参与者映射(映射来源第一步,2026-12-17):范围比对的是
+    最终身份 —— 声明标签先按选定的执行配置行(显式 > 项目默认,与派发段
+    同一行)折成条目名。不折的话未登记的标签不参与范围比对,映射到范围外
+    的条目也会被放行。撞名与派发同码 409、在范围闸之前报;缺口由派发段
+    拒(同码,范围比对看不到未登记的标签,不必在这里重复)。"""
+    from ..services.execution_context import (
+        ParticipantLabelClash,
+        resolve_participant_map,
+    )
+
+    _tok = principal.token
+    try:
+        return await resolve_participant_map(
+            db, user_id=user_id, scenario_payload=scen.payload,
+            project_id=scen.project_id,
+            exec_config_id=getattr(body, "exec_config_id", None),
+            exec_choice_project_id=(
+                getattr(_tok, "project_id", None)
+                if getattr(_tok, "kind", None) == "project" else None))
+    except ParticipantLabelClash as e:
+        raise HTTPException(409, detail={
+            "code": "participant_label_conflict", "message": str(e),
+            "labels": e.labels}) from None
+
+
 def _scope_missing_detail(missing: "list[at.ScopeMissing]",
                           **extra) -> dict:
     """§7.2 ``inbound.denied`` 的范围拒绝 detail(拒绝原因与缺项;
@@ -545,7 +571,12 @@ async def preview_effective_config(
     # 映射成预览面的状态码,先后 = 解析器的固定顺序(配置 404 → 绑定
     # 422 → 组合 409);标签混拼与凭证来源可用性带在上下文里,各面在
     # 自己的位置报
-    from ..services.execution_context import ComboMissing, resolve_effective_context
+    from ..services import participants as participants_svc
+    from ..services.execution_context import (
+        ComboMissing,
+        ParticipantLabelClash,
+        resolve_effective_context,
+    )
     try:
         ctx = await resolve_effective_context(
             db, user_id=user.id, scenario_payload=scen.payload or {},
@@ -566,6 +597,11 @@ async def preview_effective_config(
         # 与派发同码(此前预览在组合行缺失时静默按「无组合」继续)
         raise HTTPException(409, detail={
             "code": "identity_combo_missing", "message": str(e)}) from None
+    except ParticipantLabelClash as e:
+        # 声明的参与者标签与登记的身份条目同名:与派发同码
+        raise HTTPException(409, detail={
+            "code": "participant_label_conflict", "message": str(e),
+            "labels": e.labels}) from None
     bindings = ctx.bindings
     _exec_cfg = ctx.exec_cfg
     _slot_map = ctx.slot_map
@@ -600,6 +636,19 @@ async def preview_effective_config(
         "carry": cfg.carry,
         "carryDefaults": cfg.carry_defaults,
     }
+    # 参与者(映射来源第一步):步骤引用到的声明标签逐个列出 —— 解析到的
+    # 条目,或 null(缺口只展示不抛;真拒在派发 participant_unmapped)。
+    # 没有参与者的场景不带这个键(响应形状不变)。
+    _declared = participants_svc.resolve_labels(
+        definition_from_payload(scen.payload or {}))
+    _refs = set(ctx.auth_aliases)
+    _participants = [
+        {"key": key, "display": display, "service": service, "label": label,
+         "identity": ctx.participant_map.get(label)}
+        for label, (key, display, service) in sorted(_declared.items())
+        if label in _refs]
+    if _participants:
+        out["participants"] = _participants
     if _raw:
         # carry 关闭要显式可辨:空对象不等于「未配置 carry」
         out["carrySkipped"] = True
@@ -715,6 +764,11 @@ async def post_run(
             # graph 链 unit 授权(§8.2):请求侧逐个过属主闸。rerun
             # 不重放 graph,此处即唯一入口(令牌路径已被 M1 拒)。
             seen_unit_ids: set[str] = set()
+            _participant_units: list[str] = []
+            # 参与者(映射来源第一步):graph 逐单元物化,没有统一执行上下文
+            # —— 单元场景的步骤引用了参与者标签就显式拒绝(场景集编排
+            # 同码);排在属主闸之后,不向无权者透露场景内容
+            from ..services import participants
             for unit in [
                 *body.graph.units,
                 *body.graph.before,
@@ -732,6 +786,15 @@ async def post_run(
                     )
                 await _require_can_run(db, user, unit_scen,
                                        what=f"graph unit: {unit.scenario_id}")
+                if participants.has_participant_refs(
+                        scenario_store.definition_from_payload(unit_scen.payload)):
+                    _participant_units.append(unit.scenario_id)
+            if _participant_units:
+                raise HTTPException(409, detail={
+                    "code": "participant_unsupported",
+                    "message": ("编排图里以下场景的步骤引用了参与者,暂不支持: "
+                                + "、".join(_participant_units)),
+                    "scenarios": _participant_units})
         if principal.is_token:
             # ⑤ 令牌范围:别名集 ⊆ 范围别名 ∧ 凭证集 ⊆ 范围凭证
             # (场景执行面:方案绑定 + 场景定义;§3.2)
@@ -743,7 +806,9 @@ async def post_run(
                 {k: b.model_dump()
                  for k, b in (body.service_bindings or {}).items()},
                 project_id=scen.project_id,
-                extra_scan_nodes=extra_nodes)
+                extra_scan_nodes=extra_nodes,
+                lookup=await _token_participant_lookup(
+                    db, user.id, scen, body, principal))
             missing = await at.check_scope(
                 db, principal.token, user.id, used)
             if missing:

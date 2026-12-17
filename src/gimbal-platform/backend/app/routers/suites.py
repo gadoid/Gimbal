@@ -1243,8 +1243,27 @@ async def run_suite(
         raise HTTPException(status_code=409, detail={
             "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
 
+    # ── 参与者(映射来源第一步,2026-12-17):场景集没有接统一执行上下文 ——
+    # 步骤引用了参与者标签的场景显式拒绝,不拦会落到运行期「条目未登记 /
+    # 引用了未声明的标签」。编排模式图不能跳过单元,整体 409;聚合模式
+    # 逐成员归 skipped(下面)。校验面同口径。留待第三步接入后放开。──
+    from ..services import participants
+    _participant_ids: list[str] = []
+    for m in members:
+        _pscen = await scenario_store.get_row(db, m.scenario_id)
+        if (_pscen is not None and participants.has_participant_refs(
+                scenario_store.definition_from_payload(_pscen.payload))):
+            _participant_ids.append(m.scenario_id)
+
     # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
     if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
+        if _participant_ids:
+            raise HTTPException(status_code=409, detail={
+                "code": "participant_unsupported",
+                "message": ("编排模式下所有单元都必须可运行,以下成员的步骤"
+                            "引用了参与者,场景集暂不支持: "
+                            + "、".join(_participant_ids)),
+                "scenarios": _participant_ids})
         in_flight = await _in_flight_batch(db, runner_id, suite_id)
         if in_flight is not None:
             raise _in_flight_409(in_flight)
@@ -1286,16 +1305,19 @@ async def run_suite(
     plain: list[dict] = [
         {"scenarioId": sid, "req": None, "skip_reason": "scenario_not_found"}
         for sid in stale_ids
-    ] + [
-        {
+    ]
+    for sid in scen_rows:
+        if sid in _participant_ids:
+            plain.append({"scenarioId": sid, "req": None,
+                          "skip_reason": "participant_unsupported"})
+            continue
+        plain.append({
             "scenarioId": sid,
             "req": (_req_from_scheme(sid, default_schemes[sid], batch_id,
                                      credential_source=_cred_src)
                     if default_schemes[sid] is not None
                     else RunRequest(scenarioId=sid, batchId=batch_id)),
-        }
-        for sid in scen_rows
-    ]
+        })
 
     # ── 总量预检(与 dispatch 同一份计算;校验类失败提前归 skipped)──
     total_runs = 0
@@ -1394,6 +1416,15 @@ def _vitem(level: str, code: str, message: str, *,
     if action:
         it["action"] = action
     return it
+
+
+def _has_participant_refs(scen) -> bool:
+    """成员场景的步骤引用了参与者标签(映射来源第一步,2026-12-17:场景集
+    没有接统一执行上下文,这类场景显式拒绝 ``participant_unsupported``)。"""
+    from ..services import participants
+
+    return participants.has_participant_refs(
+        scenario_store.definition_from_payload(scen.payload or {}))
 
 
 async def _default_scheme_of(db, scenario_id: str) -> dict | None:
@@ -1541,6 +1572,15 @@ async def validate_suite(
                                     f"成员「{_name_of(m.scenario_id, scen)}」不可运行,发起时跳过",
                                     units=[m.scenario_id]))
                 continue
+            # 参与者(映射来源第一步):步骤引用了参与者标签的场景集暂不
+            # 支持 —— 发起时跳过(与运行面同口径,见 run_suite)
+            if _has_participant_refs(scen):
+                items.append(_vitem(
+                    "warn", "participant_unsupported",
+                    f"成员「{_name_of(m.scenario_id, scen)}」的步骤引用了参与者,"
+                    "场景集暂不支持,发起时跳过",
+                    units=[m.scenario_id]))
+                continue
             scheme = await _default_scheme_of(db, m.scenario_id)
             if scheme is None:
                 if (sh := await _shadowed_item(
@@ -1622,6 +1662,24 @@ async def validate_suite(
             items.append(_vitem("error", "units_not_runnable",
                                 f"编排模式下所有单元都必须可运行,不可运行:"
                                 f"{'、'.join(not_runnable)}"))
+            return {"ok": False, "mode": mode,
+                    "unitCount": len(members), "estimatedRuns": 0,
+                    "runCap": settings.SUITE_RUN_TOTAL_CAP, "gates": gates_n,
+                    "degraded": False, "inFlight": None, "items": items}
+
+        # 参与者(映射来源第一步):图不能跳过单元 —— 步骤引用了参与者标签
+        # 的场景集暂不支持,整体禁跑并列出(运行面 409 同码)
+        _participant_units = [
+            names[m.scenario_id] for m in members
+            if (scen := scen_by_unit.get(m.scenario_id)) is not None
+            and _has_participant_refs(scen)]
+        if _participant_units:
+            items.append(_vitem(
+                "error", "participant_unsupported",
+                "编排模式下所有单元都必须可运行,以下单元的步骤引用了参与者,"
+                "场景集暂不支持:" + "、".join(_participant_units),
+                units=[m.scenario_id for m in members
+                       if names[m.scenario_id] in _participant_units]))
             return {"ok": False, "mode": mode,
                     "unitCount": len(members), "estimatedRuns": 0,
                     "runCap": settings.SUITE_RUN_TOTAL_CAP, "gates": gates_n,

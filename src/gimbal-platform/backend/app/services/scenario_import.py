@@ -791,12 +791,15 @@ async def land(
         hit = renames.get(call.get("service"))
         if hit and call.get("user") == hit[0]:
             call["user"] = hit[1]
+    # 参与者声明的服务键跟着步骤改(标签不变;解析稿 §2「导入改写」)
+    from . import participants
     for key, new_name in eff_key.items():
         if new_name == key:
             continue
         # create 换名:call.service 与 config.services 键同步改写
         if key in services_cfg:
             services_cfg[new_name] = services_cfg.pop(key)
+        participants.rename_declared_service(defn, key, new_name)
         for step in defn.get("steps") or []:
             call = step.get("call") if isinstance(step, dict) else None
             if isinstance(call, dict) and call.get("service") == key:
@@ -911,8 +914,7 @@ async def land(
     # 参与者声明(映射来源第一步):与保存面同一道校验、同一处补全标签。
     # create_in_transaction 把错误映射交给调用方 —— 导入这一面显式转成
     # ImportRejected(422,码同保存面),否则是 500。放在注册表闸之前:
-    # 声明不合法先报声明本身,不把它的标签报成「身份条目未登记」。
-    from . import participants
+        # 声明不合法先报声明本身,不把它的标签报成「身份条目未登记」。
     try:
         await participants.check_and_normalize(db, defn)
     except participants.DeclarationError as e:
