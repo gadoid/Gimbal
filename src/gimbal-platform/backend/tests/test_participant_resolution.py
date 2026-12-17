@@ -577,3 +577,143 @@ async def test_copy_reports_the_participant_code(
                           headers=h, json={"targetProjectId": pid})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["code"] == "participant_label_conflict"
+
+
+# ── 映射目标的当前归属(第七份评审 P1-02:绑定失效)────────────────
+
+
+async def _repoint(alias: str, base: str | None) -> None:
+    """直接改条目的基础服务(模拟管理员重指 external 条目);None = 删掉条目
+    (执行配置里的绑定是 JSON,条目的引用计数管不到)。"""
+    async with db_module.SessionLocal() as s:
+        if base is None:
+            await s.execute(sa.delete(ServiceIdentity).where(
+                ServiceIdentity.alias_name == alias))
+        else:
+            await s.execute(sa.update(ServiceIdentity).where(
+                ServiceIdentity.alias_name == alias).values(base_service=base))
+        await s.commit()
+
+
+async def test_repointed_target_is_a_stale_binding(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """执行配置保存时校验过「条目属于这个基础服务」,之后条目被重指到别的
+    服务:预检 contextError、派发与生效预览 409 participant_binding_stale,
+    点名参与者、声明服务、绑定的条目与它现在的服务,提示重新绑定;不建
+    执行(不自动换用别的身份)。指回来就过。"""
+    h, _uid, sid, scheme_id = await _pair(
+        client, "pr_stale", "sc-pr-stale", extra=(OTHER,))
+    cfg_id = await _mk_config(client, h, mapping={"maker": OTHER},
+                              circled=(BOUND, OTHER))
+    item = {"scenarioId": sid, "schemeId": scheme_id, "execConfigId": cfg_id}
+    assert (await _precheck_item(client, h, item))["schemeValid"] is True
+
+    await _repoint(OTHER, "t24-elsewhere")
+    out = await _precheck_item(client, h, item)
+    assert out["schemeValid"] is False, out
+    err = out["contextError"]
+    assert err["code"] == "participant_binding_stale"
+    assert "重新绑定" in err["message"] and OTHER in err["message"]
+    assert err["bindings"] == [{
+        "key": "maker", "display": "制单人", "service": SVC, "label": LABEL,
+        "target": OTHER, "now": "t24-elsewhere"}]
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[], execConfigId=cfg_id))
+    assert (status, det["code"]) == (409, "participant_binding_stale")
+    assert det["bindings"] == err["bindings"]
+    r = await _preview(client, h, sid, scheme_id, cfg_id)
+    assert (r.status_code, r.json()["detail"]["code"]) == (
+        409, "participant_binding_stale")
+    await _no_execution(sid)
+
+    await _repoint(OTHER, SVC)
+    assert (await _precheck_item(client, h, item))["schemeValid"] is True
+
+
+async def test_deleted_target_is_a_stale_binding(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """绑定的条目被删:同一个码,说「已不存在」(now 为 null);不建执行。"""
+    h, _uid, sid, scheme_id = await _pair(
+        client, "pr_stale2", "sc-pr-stale2", extra=(OTHER,))
+    cfg_id = await _mk_config(client, h, mapping={"maker": OTHER},
+                              circled=(BOUND, OTHER))
+    await _repoint(OTHER, None)
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id, "execConfigId": cfg_id})
+    assert out["schemeValid"] is False, out
+    err = out["contextError"]
+    assert err["code"] == "participant_binding_stale"
+    assert "已不存在" in err["message"]
+    assert err["bindings"][0]["target"] == OTHER
+    assert err["bindings"][0]["now"] is None
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[], execConfigId=cfg_id))
+    assert (status, det["code"]) == (409, "participant_binding_stale")
+    await _no_execution(sid)
+
+
+async def test_token_face_reports_the_stale_binding_before_the_scope_gate(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """令牌面:绑定失效同样先于范围闸报 409(范围比对那一面与派发走同一个
+    解析)。"""
+    h, sid, scheme_id, pid = await _token_fixture(client, "pr_tokstale")
+    await _project_default(pid, mapping={"maker": "other-entry"},
+                           circled=("maker-entry", "other-entry"))
+    await _repoint("other-entry", "t24-elsewhere")
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert (status, det["code"]) == (409, "participant_binding_stale"), det
+    assert det["bindings"][0]["now"] == "t24-elsewhere"
+
+
+# ── 范围比对与派发用同一份映射(第七份评审 P1-03)────────────────
+
+
+async def test_token_scope_check_and_dispatch_consume_one_mapping(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """范围比对用的映射与派发装载的必须是同一份:范围比对通过之后、派发
+    之前执行配置被改(映射从范围内的 maker-entry 换成范围外的
+    other-entry)→ 409 exec_config_changed,不建执行。不钉住的话,派发重新
+    读配置解析出的是另一个身份 —— 装载的就是没比对过的那个。"""
+    from app.services import access_token as at
+
+    h, sid, scheme_id, pid = await _token_fixture(client, "pr_tokpin")
+    await _project_default(pid, mapping={"maker": "maker-entry"},
+                           circled=("maker-entry", "other-entry"))
+    real = at.check_scope
+
+    async def _flip_after_check(db, token, uid, used):
+        missing = await real(db, token, uid, used)
+        if not missing:
+            await _set_project_default_mapping(pid, {"maker": "other-entry"})
+        return missing
+
+    monkeypatch.setattr(at, "check_scope", _flip_after_check)
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert (status, det["code"]) == (409, "exec_config_changed"), det
+    await _no_execution(sid)
+
+
+async def test_unreferenced_stale_binding_does_not_block(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """没被步骤引用的参与者,它的映射失效了也不阻断(与缺口、撞名同一
+    口径:没人会把它当凭证用);被引用的那个照常解析。"""
+    h, _uid, sid, scheme_id = await _pair(
+        client, "pr_unrefstale", "sc-pr-unrefstale", extra=(OTHER,))
+    cfg_id = await _mk_config(
+        client, h, mapping={"maker": BOUND, "auditor": OTHER},
+        circled=(BOUND, OTHER))
+    r = await client.put(f"/api/scenarios/{sid}", headers=h, json=_draft(
+        sid, DECL + [{"key": "auditor", "services": {SVC: ""}}]))
+    assert r.status_code == 200, r.text
+    await _repoint(OTHER, "t24-elsewhere")
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id, "execConfigId": cfg_id})
+    assert out["schemeValid"] is True, out
+    assert out["contextError"] is None

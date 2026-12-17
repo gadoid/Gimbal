@@ -137,3 +137,24 @@ def test_projection_carries_participants_when_present():
     systems = [{**_LEGACY_SYSTEMS[0], "participants": {}}]
     out = exec_config_svc.execution_projection(SimpleNamespace(payload={"systems": systems}))
     assert "participants" not in out["systems"][0]
+
+
+async def test_meta_only_patch_and_copy_keep_participants(client, fresh_db):
+    """编辑器保真所依赖的两条后端契约(第七份评审 P1-01):PATCH 不带
+    ``systems``(只改名称 / 说明 / 标签)= 条目原样,连形状都不变;复制把
+    ``participants`` 一并带走。"""
+    h = await register_and_login(client, "pcfg_keep", "pw123456")
+    await _seed("pcfg_keep")
+    r = await _create(client, h, [
+        {"service": SVC, "participants": {"maker": MAKER}, "bindings": {}}])
+    assert r.status_code == 201, r.text
+    row = r.json()
+    before = row["systems"]
+    r = await client.patch(f"/api/exec-configs/{row['id']}", headers=h, json={
+        "expectedRevision": row["revision"], "description": "只改说明"})
+    assert r.status_code == 200, r.text
+    assert r.json()["systems"] == before
+    r = await client.post(f"/api/exec-configs/{row['id']}/copy", headers=h,
+                          json={"name": "副本"})
+    assert r.status_code == 201, r.text
+    assert r.json()["systems"][0]["participants"] == {"maker": MAKER}

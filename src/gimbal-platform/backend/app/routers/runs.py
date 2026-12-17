@@ -265,8 +265,11 @@ async def _token_participant_lookup(db, user_id: int, scen, body, principal) -> 
     最终身份 —— 声明标签先按选定的执行配置行(显式 > 项目默认,与派发段
     同一行)折成条目名。不折的话未登记的标签不参与范围比对,映射到范围外
     的条目也会被放行。撞名与派发同码 409、在范围闸之前报;缺口由派发段
-    拒(同码,范围比对看不到未登记的标签,不必在这里重复)。"""
+    拒(同码,范围比对看不到未登记的标签,不必在这里重复)。返回的映射
+    由派发段核对(第七份评审 P1-03):派发自己再解析一次,两次不一致
+    → 409 exec_config_changed —— 装载的必须是这里比对过的那一份。"""
     from ..services.execution_context import (
+        ParticipantBindingStale,
         ParticipantLabelClash,
         resolve_participant_map,
     )
@@ -284,6 +287,10 @@ async def _token_participant_lookup(db, user_id: int, scen, body, principal) -> 
         raise HTTPException(409, detail={
             "code": "participant_label_conflict", "message": str(e),
             "labels": e.labels}) from None
+    except ParticipantBindingStale as e:
+        raise HTTPException(409, detail={
+            "code": "participant_binding_stale", "message": str(e),
+            "bindings": e.items}) from None
 
 
 def _scope_missing_detail(missing: "list[at.ScopeMissing]",
@@ -574,6 +581,7 @@ async def preview_effective_config(
     from ..services import participants as participants_svc
     from ..services.execution_context import (
         ComboMissing,
+        ParticipantBindingStale,
         ParticipantLabelClash,
         resolve_effective_context,
     )
@@ -602,6 +610,11 @@ async def preview_effective_config(
         raise HTTPException(409, detail={
             "code": "participant_label_conflict", "message": str(e),
             "labels": e.labels}) from None
+    except ParticipantBindingStale as e:
+        # 映射到的条目已不存在 / 已改挂到别的服务:与派发同码
+        raise HTTPException(409, detail={
+            "code": "participant_binding_stale", "message": str(e),
+            "bindings": e.items}) from None
     bindings = ctx.bindings
     _exec_cfg = ctx.exec_cfg
     _slot_map = ctx.slot_map
@@ -795,20 +808,22 @@ async def post_run(
                     "message": ("编排图里以下场景的步骤引用了参与者,暂不支持: "
                                 + "、".join(_participant_units)),
                     "scenarios": _participant_units})
+        _checked_map: dict | None = None
         if principal.is_token:
             # ⑤ 令牌范围:别名集 ⊆ 范围别名 ∧ 凭证集 ⊆ 范围凭证
             # (场景执行面:方案绑定 + 场景定义;§3.2)
             from ..services.scenario_store import definition_from_payload
             extra_nodes = _injection_nodes(scen, body)
             definition = definition_from_payload(scen.payload)
+            _checked_map = await _token_participant_lookup(
+                db, user.id, scen, body, principal)
             used = await at.used_sets_for_definition(
                 db, definition,
                 {k: b.model_dump()
                  for k, b in (body.service_bindings or {}).items()},
                 project_id=scen.project_id,
                 extra_scan_nodes=extra_nodes,
-                lookup=await _token_participant_lookup(
-                    db, user.id, scen, body, principal))
+                lookup=_checked_map)
             missing = await at.check_scope(
                 db, principal.token, user.id, used)
             if missing:
@@ -843,6 +858,8 @@ async def post_run(
             preloaded_scenario=scen,  # 已为归属检查加载,不再二次查询
             token=principal.token if principal.is_token else None,
             trace=trace,
+            # 范围比对用过的那份参与者映射钉给派发(第七份评审 P1-03)
+            checked_participant_map=_checked_map,
         )
     except run_dispatcher.NotFound as e:
         raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})

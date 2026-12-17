@@ -61,6 +61,7 @@ __all__ = [
     "BindingAliasInvalid",
     "ComboMissing",
     "EffectiveContext",
+    "ParticipantBindingStale",
     "ParticipantLabelClash",
     "resolve_effective_context",
     "resolve_participant_map",
@@ -83,6 +84,17 @@ class ParticipantLabelClash(Exception):
     def __init__(self, labels: list[str]) -> None:
         super().__init__(participants.clash_message(labels))
         self.labels = list(labels)
+
+
+class ParticipantBindingStale(Exception):
+    """参与者映射到的条目已不存在,或已改挂到别的基础服务(执行配置保存时
+    校验过,之后条目被重指 / 删除重建)。预检 ``contextError`` / 派发、生效
+    预览与令牌面 409 ``participant_binding_stale`` —— 提示重新绑定,不自动
+    换用别的身份。"""
+
+    def __init__(self, items: list[dict]) -> None:
+        super().__init__(participants.stale_message(items))
+        self.items = list(items)
 
 
 @dataclass(frozen=True)
@@ -122,8 +134,10 @@ async def _resolve_participants(
 ) -> tuple[dict[str, str], list[dict]]:
     """声明的标签落到哪个条目(第 ④ 步的参与者来源,令牌范围那一面也走
     这里):只看被步骤引用的标签 —— 撞名抛 ``ParticipantLabelClash``;
-    映射 = 执行配置行(显式或项目默认)的 ``participants``;没有映射的
-    是缺口,不抛(调用面决定怎么报)。"""
+    映射 = 执行配置行(显式或项目默认)的 ``participants``;映射到的条目
+    现在已不存在、或已改挂到别的基础服务的抛 ``ParticipantBindingStale``
+    (保存时的校验管不到之后的重指 / 删除);没有映射的是缺口,不抛
+    (调用面决定怎么报)。"""
     referenced = participants.referenced_labels(declared, auth_aliases)
     if not referenced:
         return {}, []
@@ -134,6 +148,10 @@ async def _resolve_participants(
         db, {service for _k, _d, service in declared.values()})
     mapping = participants.slot_map_for(
         declared, exec_cfg.participants if exec_cfg is not None else None, bases)
+    stale = await participants.stale_targets(
+        db, declared, mapping, bases, only=referenced)
+    if stale:
+        raise ParticipantBindingStale(stale)
     return mapping, participants.gaps_for(declared, referenced, mapping)
 
 

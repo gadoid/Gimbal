@@ -249,6 +249,46 @@ async def base_services_of(db: AsyncSession, names: set[str]) -> dict[str, str]:
     return {alias: base for alias, base in rows if base}
 
 
+async def stale_targets(
+    db: AsyncSession, declared: dict[str, tuple[str, str, str]],
+    mapping: dict[str, str], bases: dict[str, str], *,
+    only: set[str],
+) -> list[dict]:
+    """映射到的条目里现在不能用的(第七份评审 P1-02):已不存在,或基础服务
+    已不是声明服务的基础服务。执行配置保存时校验过一次「条目已登记、
+    同基础服务」,之后条目可以被重指(external 条目)或删掉同名重建,而
+    绑定是配置里的 JSON,条目的引用计数管不到 —— 不在解析时再核一次,
+    步骤就会拿着属于别的服务的身份去跑。只看 ``only`` 里的标签(被步骤
+    引用的;没人引用的映射失效了也不阻断,与缺口、撞名同一口径)。
+    → ``[{key, display, service, label, target, now}]``(``now`` = 条目现在
+    的基础服务,不存在 = None),按标签排序。``bases`` = 登记条目 → 基础
+    服务(声明服务是别名式写法时按它折回)。"""
+    if not mapping:
+        return []
+    target_bases = await base_services_of(db, set(mapping.values()))
+    out: list[dict] = []
+    for label, (key, display, service) in sorted(declared.items()):
+        target = mapping.get(label)
+        if not target or label not in only:
+            continue
+        now = target_bases.get(target)
+        if now != bases.get(service, service):
+            out.append({"key": key, "display": display, "service": service,
+                        "label": label, "target": target, "now": now})
+    return out
+
+
+def stale_message(items: list[dict]) -> str:
+    def _one(i: dict) -> str:
+        gone = i["now"] is None
+        return (f"参与者 {i['key']}({i['display']})在服务 {i['service']} 上"
+                f"绑定的身份条目 {i['target']} "
+                + ("已不存在" if gone else f"现在属于服务 {i['now']}"))
+
+    return ("执行配置里的参与者绑定已失效,请到执行配置里重新绑定: "
+            + "、".join(_one(i) for i in items))
+
+
 def unmapped_message(gaps: list[dict]) -> str:
     who = "、".join(
         f"参与者 {g['key']}({g['display']})在服务 {g['service']} 上" for g in gaps)

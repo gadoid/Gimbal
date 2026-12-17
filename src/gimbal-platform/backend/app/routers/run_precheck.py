@@ -496,6 +496,7 @@ async def _precheck_one(
     from ..schemas.scenario_composer import scrub_retired_bindings
     from ..services.execution_context import (
         ComboMissing,
+        ParticipantBindingStale,
         ParticipantLabelClash,
         resolve_effective_context,
     )
@@ -531,6 +532,12 @@ async def _precheck_one(
         return _unrunnable(item, context_error={
             "code": "participant_label_conflict", "message": str(e),
             "labels": e.labels})
+    except ParticipantBindingStale as e:
+        # 映射到的条目已不存在 / 已改挂到别的服务(第七份评审 P1-02):
+        # 派发、生效预览与令牌面 409 同码
+        return _unrunnable(item, context_error={
+            "code": "participant_binding_stale", "message": str(e),
+            "bindings": e.items})
     bindings = ctx.bindings
     slot_map = ctx.slot_map
     circled = ctx.circled

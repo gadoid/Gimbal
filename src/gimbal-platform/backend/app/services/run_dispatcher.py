@@ -857,6 +857,7 @@ async def dispatch_run(
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
     fresh_launch: bool = True,
+    checked_participant_map: dict | None = None,
 ) -> RunResponse:
     """库中场景的派发入口 = 取场景 → :func:`dispatch_target`(P3 §六)。
 
@@ -870,6 +871,10 @@ async def dispatch_run(
     ``env_replay``(§8.2 快照兼容):重跑传入首发环境快照
     (``{environmentId, environmentSource}``)—— 直用不重解析;
     缺键旧行传 None = 按新链正常解析。
+    ``checked_participant_map``(2026-12-17 第七份评审 P1-03):令牌面把
+    范围比对用过的那份参与者映射(声明标签 → 条目)钉进来 —— 派发这里
+    重新读配置再解析一次,两次之间配置可能被改;装载的必须是范围比对
+    放行过的那一份,不一致就拒(见 :func:`dispatch_target`)。
 
     ``preloaded_scenario``: the runs router already loads the scenario
     row for the ownership check — pass it here to avoid querying
@@ -900,7 +905,8 @@ async def dispatch_run(
                   source_revision=str(int(getattr(scen, "revision", 0) or 0))),
         token=token, trace=trace,
         exec_replay=exec_replay, env_replay=env_replay,
-        fresh_launch=fresh_launch)
+        fresh_launch=fresh_launch,
+        checked_participant_map=checked_participant_map)
 
 
 async def dispatch_target(
@@ -915,6 +921,7 @@ async def dispatch_target(
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
     fresh_launch: bool = True,
+    checked_participant_map: dict | None = None,
 ) -> RunResponse:
     """Validate + 入队 + return runId（C11：执行配方进 execution_jobs，
     worker 认领驱动；本函数不再 spawn 进程内 fanout）。
@@ -1028,6 +1035,25 @@ async def dispatch_target(
         scenario_payload=scenario_payload, gate_scheme=_gate_scheme,
         scen_project_id=_scen_project_id, exec_replay=exec_replay,
         env_replay=env_replay)
+
+    # 范围比对与派发用同一份映射(第七份评审 P1-03):令牌面在路由层解析
+    # 过一次参与者映射做范围比对(checked_participant_map),这里又读了一
+    # 次配置 —— 两次之间配置可以被改。装载的必须是比对放行过的那一份:
+    # 不一致就 409(客户端重试会按新配置重新比对),不让没比对过的身份
+    # 进凭证装载。JWT 面没有范围比对,不传,不受影响。
+    if checked_participant_map and (
+            _ctx is None or _ctx.participant_map != checked_participant_map):
+        _now = {} if _ctx is None else _ctx.participant_map
+        raise Conflict(
+            "exec_config_changed",
+            "执行配置在令牌范围检查之后被修改,参与者映射已变化,请重试",
+            extra={"participants": [
+                {"label": label, "checked": target, "now": _now.get(label)}
+                for label, target in sorted(checked_participant_map.items())
+                if _now.get(label) != target] + [
+                {"label": label, "checked": None, "now": target}
+                for label, target in sorted(_now.items())
+                if label not in checked_participant_map]})
 
     # 参与者待匹配(映射来源第一步):步骤引用了场景声明的参与者标签,而
     # 所选取的执行配置行里没有映射 —— 预检在同一位置判未过
@@ -1254,6 +1280,7 @@ async def _resolve_dispatch_context(
     from .exec_config import ExecConfigNotFound
     from .execution_context import (
         ComboMissing,
+        ParticipantBindingStale,
         ParticipantLabelClash,
         resolve_effective_context,
     )
@@ -1285,6 +1312,11 @@ async def _resolve_dispatch_context(
         # contextError、生效预览 409 同码
         raise Conflict("participant_label_conflict", str(e),
                        extra={"labels": e.labels}) from None
+    except ParticipantBindingStale as e:
+        # 映射到的条目已不存在 / 已改挂到别的服务(第七份评审 P1-02):
+        # 预检 contextError、生效预览与令牌面 409 同码
+        raise Conflict("participant_binding_stale", str(e),
+                       extra={"bindings": e.items}) from None
 
 
 async def _resolve_dispatch_exec_cfg(
