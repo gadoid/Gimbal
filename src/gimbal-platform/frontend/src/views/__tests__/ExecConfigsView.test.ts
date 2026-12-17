@@ -270,7 +270,8 @@ describe('ExecConfigsView', () => {
     expect(w.get('[data-testid="ec-meta-desc"]').text()).toContain('商户B端回归主配置')
     expect(w.find('[data-testid="ec-name"]').exists()).toBe(false)
     expect(w.find('[data-testid="ec-desc"]').exists()).toBe(false)
-    // 编辑态:回填 + 改说明 + 卡片级保存(PATCH 含元信息与 systems)
+    // 编辑态:回填 + 改说明 + 卡片级保存(PATCH 只带元信息:条目没动就不
+    // 提交 systems,后端缺省 = 保持原样 —— 第七份评审 P1-01)
     await enterMetaEdit(w)
     expect((w.get('[data-testid="ec-desc"]').element as HTMLInputElement).value)
       .toBe('商户B端回归主配置')
@@ -280,10 +281,10 @@ describe('ExecConfigsView', () => {
     // v8.2:取消/保存统一在头卡动作行(底部常驻条撤下)
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
-    expect(ec.updateExecConfig).toHaveBeenCalledWith(21, expect.objectContaining({
+    expect(ec.updateExecConfig).toHaveBeenCalledWith(21, {
+      expectedRevision: 0,
       name: '元信息套', description: '新说明', tags: ['UAT', '核心'],
-      systems: [expect.objectContaining({ service: 'fin-service' })],
-    }))
+    })
     expect(toast.success).toHaveBeenCalledWith('配置已保存')
     w.unmount()
   })
@@ -1197,6 +1198,85 @@ describe('FE-02 失败≠空态(旁路/条目面降级)', () => {
     // 就绪度页签:取用条目解析不到 → 「读取失败」而非「未登记」
     await openTab(w, 'readiness')
     expect(w.text()).not.toContain('✕ 未登记')
+    w.unmount()
+  })
+})
+
+describe('第七份评审 P1-01:本页不编辑的键保真(participants / carryRemovals)', () => {
+  // 接口建的配置:条目里有本页没有写面的键。后端对 systems 是整体替换,
+  // 编辑器装载后不回写就等于清空 —— 此前只改说明都会。
+  const FULL: ExecConfigRow = {
+    id: 31, name: '接口建的配置', isDefault: false, revision: 0,
+    description: '原说明', tags: [],
+    systems: [{
+      service: 'fin-service', aliases: ['merchant-b'], bindings: {},
+      carryOverrides: {}, carryRemovals: ['/headers/legacy'],
+      participants: { creator: 'merchant-b' },
+    }],
+  }
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    _resetAliasCacheForTest()
+    setup([FULL])
+    ec.updateExecConfig.mockResolvedValue(FULL)
+  })
+
+  it('只改说明 → 不提交 systems(后端缺省 = 保持原样)', async () => {
+    const w = await mountPage()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('新说明')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig).toHaveBeenCalledWith(31, {
+      expectedRevision: 0, name: '接口建的配置', description: '新说明', tags: [],
+    })
+    w.unmount()
+  })
+
+  it('动了条目 → participants / carryRemovals 随 systems 原样回写', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await pickAlias(w, 0, 'merchant-sit')     // 加一个换用:条目变了
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    const body = ec.updateExecConfig.mock.calls[0][1]
+    expect(body.systems).toHaveLength(1)
+    expect(body.systems?.[0]).toEqual(expect.objectContaining({
+      service: 'fin-service',
+      participants: { creator: 'merchant-b' },
+      carryRemovals: ['/headers/legacy'],
+    }))
+    w.unmount()
+  })
+
+  it('行换了服务 → 装载时带过来的键不跟着走(它们是按原服务写的)', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    const body = ec.updateExecConfig.mock.calls[0][1]
+    expect(body.systems?.[0]).toEqual(expect.objectContaining({ service: 'crm' }))
+    expect(body.systems?.[0]).not.toHaveProperty('participants')
+    expect(body.systems?.[0]).not.toHaveProperty('carryRemovals')
+    w.unmount()
+  })
+
+  it('取消 → 回到装载时的原样,之后只改说明的保存仍不碰 systems', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await w.get('[data-testid="ec-cancel"]').trigger('click')
+    await flushPromises()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('新说明')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledWith(31, {
+      expectedRevision: 0, name: '接口建的配置', description: '新说明', tags: [],
+    })
     w.unmount()
   })
 })

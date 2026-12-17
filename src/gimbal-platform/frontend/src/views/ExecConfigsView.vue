@@ -726,6 +726,12 @@ interface SysRow {
   pickQuery: string
   binds: BindRow[]
   carries: CarryRow[]
+  /** 装载时条目里本页不编辑的键(participants、carryRemovals 等)与它当时
+   *  的服务:保存时原样回写 —— 后端对 systems 是整体替换,装载后不回写
+   *  就等于清空(第七份评审 P1-01)。这些键都是按「装载时的那个服务」写的,
+   *  行换了服务就不带走。新行没有。 */
+  extra: Record<string, unknown>
+  extraFor: string
 }
 
 /** 页面功能说明(v8):原机制横幅/底栏提示/头卡说明统一收进页头问号。
@@ -972,7 +978,8 @@ function toggleNode(i: number): void {
 /** 追加节点(虚线大卡):新行默认展开且直接进入编辑态 */
 function addNode(): void {
   sysRows.value.push({ service: '', aliases: [], instanceFilter: '',
-                       pickQuery: '', binds: [], carries: [] })
+                       pickQuery: '', binds: [], carries: [],
+                       extra: {}, extraFor: '' })
   const i = sysRows.value.length - 1
   expanded.value = { ...expanded.value, [i]: true }
   editing.value = { ...editing.value, [i]: true }
@@ -1316,29 +1323,36 @@ function fillForm(c: ExecConfigRow): void {
   }
   draftRevision.value = c.revision ?? 0
   metaEditing.value = false
-  sysRows.value = (c.systems ?? []).map((s) => ({
-    service: s.service,
-    // §8.10 圈定集:新行直取;存量行缺省(未圈定)→ 按 bindings 声明键
-    // 推导(老配置平滑过渡,保存时固化进 aliases)
-    aliases: s.aliases?.length ? [...s.aliases] : Object.keys(s.bindings ?? {}),
-    instanceFilter: '',
-    pickQuery: '',
-    binds: Object.entries(s.bindings ?? {}).map(([alias, slot]) => ({ alias, slot })),
-    // null 三态:null → isNull(修复旧实现 null 被折成 '' 存回的丢真)。
-    // 计划切片 5:条目可为 union({"value"}|{"removed"}),保留 raw 原样,
-    // 展示解码(entryDisplay 同式)—— 保存原样回写,union 形不破。
-    carries: Object.entries(s.carryOverrides ?? {})
-      .map(([field, value]) => ({
-        field,
-        value: decodeCarryText(value),
-        isNull: value === null
-          || (typeof value === 'object' && value !== null
-            && !('removed' in value) && (value as { value?: unknown }).value === null),
-        removed: typeof value === 'object' && value !== null
-          && 'removed' in value && (value as { removed?: unknown }).removed === true,
-        raw: value,
-      })),
-  }))
+  sysRows.value = (c.systems ?? []).map((s) => {
+    // 本页不编辑的键原样留下(participants、carryRemovals …),保存时原样回写
+    const { service, aliases, bindings, carryOverrides, ...extra }
+      = s as SystemSubConfig & Record<string, unknown>
+    return {
+      service,
+      // §8.10 圈定集:新行直取;存量行缺省(未圈定)→ 按 bindings 声明键
+      // 推导(老配置平滑过渡,保存时固化进 aliases)
+      aliases: aliases?.length ? [...aliases] : Object.keys(bindings ?? {}),
+      instanceFilter: '',
+      pickQuery: '',
+      binds: Object.entries(bindings ?? {}).map(([alias, slot]) => ({ alias, slot })),
+      // null 三态:null → isNull(修复旧实现 null 被折成 '' 存回的丢真)。
+      // 计划切片 5:条目可为 union({"value"}|{"removed"}),保留 raw 原样,
+      // 展示解码(entryDisplay 同式)—— 保存原样回写,union 形不破。
+      carries: Object.entries(carryOverrides ?? {})
+        .map(([field, value]) => ({
+          field,
+          value: decodeCarryText(value),
+          isNull: value === null
+            || (typeof value === 'object' && value !== null
+              && !('removed' in value) && (value as { value?: unknown }).value === null),
+          removed: typeof value === 'object' && value !== null
+            && 'removed' in value && (value as { removed?: unknown }).removed === true,
+          raw: value,
+        })),
+      extra,
+      extraFor: service,
+    }
+  })
   // 节点展开态复位(v4:默认全展开);两态复位(v6:默认只读)
   expanded.value = {}
   editing.value = {}
@@ -1486,7 +1500,25 @@ function payloadOf(): SystemSubConfig[] {
           .map(({ field, c }) => [field, (isUnionEntry(c.raw) ? c.raw
             : c.isNull ? null : c.value) as CarryOverrideEntry | string | null]),
       ),
+      // 本页不编辑的键原样回写(participants、carryRemovals …);行换了服务
+      // 就不带走 —— 它们是按装载时的那个服务写的,跟着走到别的服务上,
+      // 后端写闸会拒(参与者条目与条目的服务不同源),而本页又没法改它
+      ...(s.extraFor === service ? s.extra : {}),
     }))
+}
+
+/** 与键序无关的 JSON 深比较(判断条目回写后与装载时是否一样)。 */
+function sameJson(a: unknown, b: unknown): boolean {
+  return stableJson(a) === stableJson(b)
+}
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`
+  if (v !== null && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    return `{${Object.keys(o).sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(',')}}`
+  }
+  return JSON.stringify(v) ?? 'null'
 }
 
 /** 计划切片 5:union 条目识别({"value"} | {"removed"} 两形)。 */
@@ -1531,12 +1563,11 @@ async function save(): Promise<void> {
     error.value = '子配置里服务名重复'
     return
   }
-  const body = {
+  const meta = {
     name,
     // v7 配置级元信息(卡片级保存与底栏保存同一路径:全量写入)
     description: form.value.description.trim(),
     tags: [...new Set(form.value.tags.map((t) => t.trim()).filter(Boolean))],
-    systems: payloadOf(),
   }
   saving.value = true
   // selectConfig 会复位到编辑页签 —— 用户停在
@@ -1545,15 +1576,22 @@ async function save(): Promise<void> {
   const tabBefore = activeTab.value
   try {
     if (mode.value === 'create') {
-      const created = await createExecConfig(body)
+      const created = await createExecConfig({ ...meta, systems: payloadOf() })
       await reload()
       selectConfig(created.id)
       toast.success('配置已创建')
     } else if (selectedId.value != null) {
       // 0072(验收 8):按打开草稿时的版本 CAS;内容变化由后端触发器
       // 推进 revision,selectConfig 回填即取到新版本
+      const systems = payloadOf()
       await updateExecConfig(selectedId.value, {
-        ...body, expectedRevision: draftRevision.value })
+        ...meta, expectedRevision: draftRevision.value,
+        // 条目没动(回写结果与装载时一样)就不提交 systems —— 后端缺省 =
+        // 保持原样,本页不编辑的键连「原样回写」都不经手(第七份评审
+        // P1-01)。存量行按 bindings 推导的圈定集与装载时不同,照旧提交
+        // (保存固化);只改名称 / 说明 / 标签的保存因此碰不到 systems。
+        ...(sameJson(systems, selected.value?.systems ?? []) ? {} : { systems }),
+      })
       await reload()
       selectConfig(selectedId.value)
       toast.success('配置已保存')

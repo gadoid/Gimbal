@@ -22,6 +22,13 @@ export interface SystemSubConfig {
    *  union(null = 显式注入 JSON null;存量裸形 str|null 兼容读写)。
    *  删键 = 不覆盖,走层序合成 */
   carryOverrides: Record<string, CarryOverrideEntry | string | null>
+  /** §11.4 remove 指针(相对该服务对象)。本页不编辑:装载时原样保留、
+   *  保存时原样回写(后端对 systems 是整体替换,不回写 = 清空)。 */
+  carryRemovals?: string[]
+  /** 映射来源第一片(2026-12-17):{参与者键: 身份条目名},基础服务 = 本条
+   *  的 service。本页暂不编辑(第三片):装载时原样保留、保存时原样回写
+   *  (第七份评审 P1-01:只改说明就把它清空过)。后端对空值不存不回。 */
+  participants?: Record<string, string>
 }
 
 /** carryOverrides 条目 union(与 schemas/carry.CarryEntry 同形)。 */
