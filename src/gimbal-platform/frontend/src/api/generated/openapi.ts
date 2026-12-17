@@ -2377,6 +2377,7 @@ export interface SystemSubConfig {
   bindings?: Record<string, unknown>
   carryOverrides?: Record<string, _CarryEntryValue | _CarryEntryRemoved | unknown | null>
   carryRemovals?: Array<unknown>
+  participants?: Record<string, unknown>
   service: unknown
 }
 

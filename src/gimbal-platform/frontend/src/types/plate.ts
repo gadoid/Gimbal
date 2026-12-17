@@ -315,13 +315,24 @@ export interface ServiceScopeRef {
   envId?: number
 }
 
+/** 参与者声明(映射来源第一步,2026-12-17;台账 §3.108):场景在
+ *  config.participants 声明参与者 —— 稳定短键、显示名、各基础服务上的认证
+ *  标签(保存时由后端生成并写回;步骤按 `${auth.<标签>.token}` 引用)。 */
+export type ScenarioParticipant = {
+  key: string;
+  display: string;
+  /** 基础服务名 → 认证标签 */
+  services: Record<string, string>;
+};
+
 /** 平台侧 Config:setup/teardown 平台不建模(opaque 透传);users 为平台表单形态;
- *  var_locks / service_scope 为平台旁挂(不进 M2 生成物)。 */
+ *  var_locks / service_scope / participants 为平台旁挂(不进 M2 生成物)。 */
 export type ConfigView = Omit<WithRequired<Config,
   'services' | 'users' | 'timePolicy' | 'retry' | 'vars'>,
   'setup' | 'teardown' | 'users' | 'timePolicy'> & {
     setup: unknown[]; teardown: unknown[]; var_locks?: string[];
     service_scope?: ServiceScopeRef[];
+    participants?: ScenarioParticipant[];
     users: Record<string, UserAuthView>;
     timePolicy: TimeoutPolicy | RecordPolicy;
   }
