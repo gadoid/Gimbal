@@ -228,7 +228,7 @@
                   <!-- ① 服务:主档选择器;主档缺席/为空 → 降级手输;存量值落兜底组 -->
                   <select v-if="svcRows.length" v-model="s.service"
                           class="field-select node-svc" :data-testid="`ec-sys-${i}`"
-                          @change="s.instanceFilter = ''">
+                          @change="onServiceChange(s)">
                     <option value="">(选择服务…)</option>
                     <option v-for="sv in svcRows" :key="sv.name" :value="sv.name"
                             :title="sv.description || sv.name">{{ svcLabel(sv) }}</option>
@@ -238,7 +238,7 @@
                   </select>
                   <Input v-else v-model="s.service" class="node-svc"
                          placeholder="目录服务名,如 fin-service"
-                         :data-testid="`ec-sys-${i}`" />
+                         :data-testid="`ec-sys-${i}`" @change="onServiceChange(s)" />
                 <span v-if="s.service && sysTag(s.service)"
                         class="svc-flag violet mono">{{ sysTag(s.service) }}</span>
                 <!-- v8·1:节点状态徽章组统一贴服务选框(未圈选/加载中/未登记/
@@ -726,12 +726,15 @@ interface SysRow {
   pickQuery: string
   binds: BindRow[]
   carries: CarryRow[]
-  /** 装载时条目里本页不编辑的键(participants、carryRemovals 等)与它当时
-   *  的服务:保存时原样回写 —— 后端对 systems 是整体替换,装载后不回写
-   *  就等于清空(第七份评审 P1-01)。这些键都是按「装载时的那个服务」写的,
-   *  行换了服务就不带走。新行没有。 */
+  /** 装载时条目里本页不编辑的键(participants、carryRemovals 等):保存时
+   *  原样回写 —— 后端对 systems 是整体替换,装载后不回写就等于清空(第七份
+   *  评审 P1-01)。新行没有。 */
   extra: Record<string, unknown>
-  extraFor: string
+  /** 这一行上的内容(圈定、换用、carry、extra)是按哪个服务写的:装载时 =
+   *  条目的服务,新行 = ''。换服务 = 整条替换(第八份评审 P1-02):行上有
+   *  内容先确认,确认后清空并改成新服务;取消恢复原服务。保存时 extra 只在
+   *  服务与它一致时回写。 */
+  svcOf: string
 }
 
 /** 页面功能说明(v8):原机制横幅/底栏提示/头卡说明统一收进页头问号。
@@ -979,7 +982,7 @@ function toggleNode(i: number): void {
 function addNode(): void {
   sysRows.value.push({ service: '', aliases: [], instanceFilter: '',
                        pickQuery: '', binds: [], carries: [],
-                       extra: {}, extraFor: '' })
+                       extra: {}, svcOf: '' })
   const i = sysRows.value.length - 1
   expanded.value = { ...expanded.value, [i]: true }
   editing.value = { ...editing.value, [i]: true }
@@ -1350,7 +1353,7 @@ function fillForm(c: ExecConfigRow): void {
           raw: value,
         })),
       extra,
-      extraFor: service,
+      svcOf: service,
     }
   })
   // 节点展开态复位(v4:默认全展开);两态复位(v6:默认只读)
@@ -1500,11 +1503,75 @@ function payloadOf(): SystemSubConfig[] {
           .map(({ field, c }) => [field, (isUnionEntry(c.raw) ? c.raw
             : c.isNull ? null : c.value) as CarryOverrideEntry | string | null]),
       ),
-      // 本页不编辑的键原样回写(participants、carryRemovals …);行换了服务
-      // 就不带走 —— 它们是按装载时的那个服务写的,跟着走到别的服务上,
-      // 后端写闸会拒(参与者条目与条目的服务不同源),而本页又没法改它
-      ...(s.extraFor === service ? s.extra : {}),
+      // 本页不编辑的键原样回写(participants、carryRemovals …)。它们是按
+      // svcOf 那个服务写的:换服务走 onServiceChange 时已连同整行清掉,
+      // 这里再核一次服务一致才回写(兜底)
+      ...(s.svcOf === service ? s.extra : {}),
     }))
+}
+
+// ── 换服务 = 整条服务配置替换(第八份评审 P1-02)─────────────────
+
+/** 非空的 unknown(空对象 / 空数组 / null / '' 都算没有)。 */
+function hasContent(v: unknown): boolean {
+  if (v === undefined || v === null || v === '') return false
+  if (Array.isArray(v)) return v.length > 0
+  if (typeof v === 'object') return Object.keys(v as object).length > 0
+  return true
+}
+
+/** 行上会被换服务清掉的内容,逐类点名(确认提示用;空数组 = 行上没有
+ *  内容,换服务不必确认)。 */
+function rowContentSummary(s: SysRow): string[] {
+  const out: string[] = []
+  const circled = s.aliases.map((a) => a.trim()).filter(Boolean).length
+  const binds = s.binds.filter((b) => b.alias.trim() && b.slot.trim()).length
+  if (circled) out.push(`圈定别名 ${circled} 个`)
+  if (binds) out.push(`换用 ${binds} 条`)
+  if (s.carries.length) out.push(`carry 覆盖 ${s.carries.length} 条`)
+  const extraKeys = Object.keys(s.extra).filter((k) => hasContent(s.extra[k]))
+  if (extraKeys.length) {
+    out.push(`本页不能编辑的键 ${extraKeys.length} 个(${extraKeys.join('、')})`)
+  }
+  return out
+}
+
+function clearRowContent(s: SysRow): void {
+  s.aliases = []
+  s.binds = []
+  s.carries = []
+  s.extra = {}
+  s.pickQuery = ''
+}
+
+/** 服务选框 / 手输框 change:换服务 = 整条替换。行上有内容先确认 —— 这些
+ *  内容都是按原服务的条目登记的,跟着走到别的服务上后端写闸会拒(用户
+ *  被卡住),碰巧过闸的就是错配置;确认 → 清空并改成新服务,取消 →
+ *  恢复原服务。没有内容的新行直接换。选回原服务不算换。 */
+async function onServiceChange(s: SysRow): Promise<void> {
+  const next = s.service.trim()
+  const prev = s.svcOf
+  s.instanceFilter = ''
+  if (next === prev) return
+  const summary = rowContentSummary(s)
+  if (summary.length) {
+    // 本页不能编辑的键(participants、carryRemovals)清掉之后这一页没法
+    // 加回来 —— 提示里说清楚;行上没有这类键时不提
+    const extraNote = summary.some((x) => x.startsWith('本页不能编辑的键'))
+      ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
+    const ok = await confirmAction(
+      `「${prev || '原服务'}」上已有 ${summary.join('、')}。切换为「${next}」会清空这些内容`
+      + `(它们是按原服务的条目登记的${extraNote})。`,
+      '切换服务', { type: 'warning', danger: true, confirmButtonText: '清空并切换' })
+    if (!ok) {
+      s.service = prev
+      return
+    }
+    // 确认期间服务又被改过(不再是当时要换成的那个)= 这一次作废
+    if (s.service.trim() !== next) return
+  }
+  clearRowContent(s)
+  s.svcOf = next
 }
 
 /** 与键序无关的 JSON 深比较(判断条目回写后与装载时是否一样)。 */

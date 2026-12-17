@@ -1251,14 +1251,17 @@ describe('第七份评审 P1-01:本页不编辑的键保真(participants / carry
     w.unmount()
   })
 
-  it('行换了服务 → 装载时带过来的键不跟着走(它们是按原服务写的)', async () => {
+  it('行换了服务 → 整条服务配置替换(装载时带过来的键也不跟着走)', async () => {
+    // 第八份评审 P1-02 起,换服务 = 整条替换(有内容先确认,下面一组用例
+    // 盯细节);这条守的是其中的「本页不编辑的键不跟着走」
     const w = await mountPage()
     await enterEdit(w)
     await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
     const body = ec.updateExecConfig.mock.calls[0][1]
-    expect(body.systems?.[0]).toEqual(expect.objectContaining({ service: 'crm' }))
+    expect(body.systems?.[0]).toEqual({ service: 'crm', aliases: [], bindings: {}, carryOverrides: {} })
     expect(body.systems?.[0]).not.toHaveProperty('participants')
     expect(body.systems?.[0]).not.toHaveProperty('carryRemovals')
     w.unmount()
@@ -1268,6 +1271,7 @@ describe('第七份评审 P1-01:本页不编辑的键保真(participants / carry
     const w = await mountPage()
     await enterEdit(w)
     await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
     await w.get('[data-testid="ec-cancel"]').trigger('click')
     await flushPromises()
     await enterMetaEdit(w)
@@ -1277,6 +1281,214 @@ describe('第七份评审 P1-01:本页不编辑的键保真(participants / carry
     expect(ec.updateExecConfig).toHaveBeenCalledWith(31, {
       expectedRevision: 0, name: '接口建的配置', description: '新说明', tags: [],
     })
+    w.unmount()
+  })
+})
+
+describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
+  // 行上的内容(圈定、换用、carry、本页不能编辑的键)都是按原服务的条目
+  // 登记的:跟着走到别的服务上,后端写闸会拒(用户被卡住),碰巧过闸的
+  // 就是错配置。此前换服务只换服务名,其余原样保留。
+  const LOADED: ExecConfigRow = {
+    id: 41, name: '内容齐全', isDefault: false, revision: 0,
+    description: '', tags: [],
+    systems: [{
+      service: 'fin-service', aliases: ['merchant-b', 'merchant-sit'],
+      bindings: { 'merchant-b': 'merchant-sit' },
+      carryOverrides: { 'merchant.grade': 'B' },
+      carryRemovals: ['/headers/legacy'],
+      participants: { maker: 'merchant-b' },
+    }],
+  }
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    _resetAliasCacheForTest()
+    setup([LOADED])
+    ec.updateExecConfig.mockResolvedValue(LOADED)
+  })
+
+  it('行上有内容 → 先确认,提示列出将被清空的内容', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    const [message, title] = vi.mocked(confirmAction).mock.calls[0]
+    expect(title).toBe('切换服务')
+    expect(message).toContain('fin-service')
+    expect(message).toContain('crm')
+    expect(message).toContain('圈定别名 2 个')
+    expect(message).toContain('换用 1 条')
+    expect(message).toContain('carry 覆盖 1 条')
+    expect(message).toContain('本页不能编辑的键 2 个')
+    expect(message).toContain('participants')
+    expect(message).toContain('carryRemovals')
+    w.unmount()
+  })
+
+  it('确认 → 整条替换:保存的条目只剩新服务名', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig.mock.calls[0][1].systems).toEqual([
+      { service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    w.unmount()
+  })
+
+  it('取消 → 恢复成原服务,内容不动(之后保存不提交 systems)', async () => {
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    expect((w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement).value)
+      .toBe('fin-service')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig.mock.calls[0][1].systems).toBeUndefined()
+    w.unmount()
+  })
+
+  it('新行(还没有内容)选服务 → 不确认', async () => {
+    const w = await mountPage()
+    await w.get('[data-testid="ec-node-add-card"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="ec-sys-1"]').setValue('crm')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    // 选完服务再加内容、再换:这时才确认
+    await w.get('[data-testid="ec-sys-1"]').setValue('fin-service')
+    expect(confirmAction).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('确认还没答的时候又改回原服务 → 这一次作废:清空不发生', async () => {
+    // 不作废的话:确认之后会按「换成 crm」清空整行并记 svcOf = crm,而
+    // 服务名已经被改回 fin-service
+    const w = await mountPage()
+    await enterEdit(w)
+    let answer: (ok: boolean) => void = () => {}
+    vi.mocked(confirmAction).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => { answer = resolve }))
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="ec-sys-0"]').setValue('fin-service')
+    answer(true)
+    await flushPromises()
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig.mock.calls[0][1].systems).toBeUndefined()
+    w.unmount()
+  })
+
+  it('取消之后再选原服务 → 不算换服务,不再确认', async () => {
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    await w.get('[data-testid="ec-sys-0"]').setValue('fin-service')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig.mock.calls[0][1].systems).toBeUndefined()
+    w.unmount()
+  })
+
+  it('换完之后这一行就属于新服务:再换时提示点名的是新服务', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    await pickAlias(w, 0, 'admin')                    // 给 crm 加一个圈定
+    await w.get('[data-testid="ec-sys-0"]').setValue('fin-service')
+    await flushPromises()
+    const [message] = vi.mocked(confirmAction).mock.calls[1]
+    expect(message).toContain('「crm」上已有 圈定别名 1 个')
+    expect(message).not.toContain('换用')
+    w.unmount()
+  })
+
+  it('只有换用的行:提示只点名额有的内容(空的本页不能编辑的键不列)', async () => {
+    setup([ROW])
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    const [message] = vi.mocked(confirmAction).mock.calls[0]
+    expect(message).toContain('圈定别名 1 个')        // ROW 的圈定集按绑定声明键推导
+    expect(message).toContain('换用 1 条')
+    expect(message).toContain('carry 覆盖 1 条')
+    expect(message).not.toContain('本页不能编辑的键')
+    w.unmount()
+  })
+
+  it('本页不能编辑的键是空值(接口建的空对象 / 空数组)→ 不算内容', async () => {
+    setup([{
+      ...ROW, systems: [{
+        ...ROW.systems![0], participants: {}, carryRemovals: [],
+      }],
+    }])
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    const [message] = vi.mocked(confirmAction).mock.calls[0]
+    expect(message).toContain('换用 1 条')
+    expect(message).not.toContain('本页不能编辑的键')
+    w.unmount()
+  })
+
+  it('行上只有空值 → 换服务不确认', async () => {
+    setup([{
+      ...ROW, systems: [{
+        service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+        participants: {}, carryRemovals: [],
+      }],
+    }])
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect((w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement).value).toBe('crm')
+    w.unmount()
+  })
+
+  it('主档缺席 → 手输服务名,改完同样走确认', async () => {
+    vi.mocked(svcApi.listServices).mockResolvedValue(
+      { services: [], unregistered: [], plateReachable: true } as never)
+    const w = await mountPage()
+    await enterEdit(w)
+    const input = w.get('[data-testid="ec-sys-0"]')
+    expect(input.element.tagName).toBe('INPUT')
+    await input.setValue('crm')
+    await input.trigger('change')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(confirmAction).mock.calls[0][0]).toContain('圈定别名 2 个')
+    w.unmount()
+  })
+
+  it('服务名与行内容对不上时(极端时序:手输还没失焦就保存),本页不能编辑的键不跟着走', async () => {
+    // 兜底子句:真实操作里失焦的 change 先于保存按钮的 click;这里直接造
+    // 「服务名变了、换服务处理还没跑」的状态
+    vi.mocked(svcApi.listServices).mockResolvedValue(
+      { services: [], unregistered: [], plateReachable: true } as never)
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')     // 只触发 input
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    const sys = ec.updateExecConfig.mock.calls[0][1].systems?.[0]
+    expect(sys?.service).toBe('crm')
+    expect(sys).not.toHaveProperty('participants')
+    expect(sys).not.toHaveProperty('carryRemovals')
     w.unmount()
   })
 })
