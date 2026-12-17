@@ -9,11 +9,18 @@
 布景:条目 ``settle-service-sit``(标签的版本线 2.1)与
 ``settle-service-uat``(标签的版本线 1.0)同锚一个基础服务;个人执行
 配置把前者换用为后者。
+
+第八份外部评审(2026-12-17;台账 §3.111)补三条,同一个口径 —— 装载的
+身份必须是校验过的、也是在令牌范围内的:换用目标之后被重指到别的基础
+服务 → 409 ``slot_alias_mismatch``;令牌范围比对的是换用后的条目(此前
+比对声明名、装载换用目标);范围比对用过的换用表钉给派发核对。布景相应
+调整:令牌范围缺省带上换用目标的账户(``swap_in_scope``)。
 """
 from __future__ import annotations
 
 import uuid
 
+import sqlalchemy as sa
 from app.core import db as db_module
 from app.core.security import fernet_encrypt
 from app.models import (
@@ -50,17 +57,19 @@ UAT_USER = "uat-user"
 
 
 async def _seed_uat_target(*, account_owner: int | None,
-                           deploy: bool = True) -> None:
-    """uat 标签的环境 + 条目 UAT + 实例版本线 1.0。``account_owner``
-    非空时在其个人池补 UAT 的账户;``deploy`` 控制 uat 标签的部署行。"""
+                           deploy: bool = True, alias: str = UAT,
+                           account: str = UAT_USER) -> None:
+    """uat 标签的环境 + 条目(缺省 UAT)+ 实例版本线 1.0。``account_owner``
+    非空时在其个人池补该条目的账户;``deploy`` 控制 uat 标签的部署行;
+    ``alias`` / ``account`` = 另种一个换用目标(钉住那条用例)。"""
     async with db_module.SessionLocal() as s:
         env = Environment(name=f"env-uat-{uuid.uuid4().hex[:6]}",
                           is_default=False)
         s.add(env)
         await s.flush()
-        s.add(ServiceIdentity(alias_name=UAT, base_service=SERVICE,
+        s.add(ServiceIdentity(alias_name=alias, base_service=SERVICE,
                               env_id=env.id, ref_mode="username",
-                              ref_username=UAT_USER))
+                              ref_username=account))
         s.add(SystemEnvInstance(system=SYSTEM, env_id=env.id, line="1.0"))
         if deploy:
             s.add(Deployment(base_service=SERVICE, env_id=env.id,
@@ -68,24 +77,29 @@ async def _seed_uat_target(*, account_owner: int | None,
         if account_owner is not None:
             s.add(AuthAccount(
                 owner_id=account_owner, system=SYSTEM, env_id=env.id,
-                username=UAT_USER, password_enc=fernet_encrypt("uat-pass"),
+                username=account, password_enc=fernet_encrypt("uat-pass"),
                 is_default=False))
         await s.commit()
 
 
 async def _swap_ready(client, plate_mock: PlateMock, username: str, *,  # noqa: F811
                       account_owner: bool = True,
-                      deploy: bool = True) -> tuple[dict, int]:
+                      deploy: bool = True,
+                      swap_in_scope: bool = True) -> tuple[dict, int]:
     """被调条目 SVC + 属主账户 + uat 条目(按参数补账户 / 部署)+ 个人
-    令牌(范围 = SVC 条目 ∪ 属主默认账户)+ plate 桩。返回 (请求头, uid)。"""
+    令牌(范围 = SVC 条目 ∪ 属主默认账户;``swap_in_scope`` = 再带上换用
+    目标的账户 —— 范围比对的是换用后的身份,不带的话换用发起会被拒)+
+    plate 桩。返回 (请求头, uid)。"""
     await _seed_target()
     await mk_user(username)
     uid = await _user_id(username)
     account_user = await _seed_user_auth(username)
     await _seed_uat_target(account_owner=uid if account_owner else None,
                            deploy=deploy)
-    h = await _personal(client, username, scope_aliases=(SVC,),
-                        cred_usernames=(account_user,))
+    h = await _personal(
+        client, username, scope_aliases=(SVC,),
+        cred_usernames=((account_user, UAT_USER) if swap_in_scope
+                        else (account_user,)))
     _plate_ready(plate_mock)
     return h, uid
 
@@ -158,4 +172,77 @@ async def test_account_checked_against_swapped_identity(
     d = r.json()["detail"]
     assert d["code"] == "identity_missing"
     assert d["aliases"] == [UAT]
+    assert await _executions() == []
+
+
+async def _repoint(alias: str, base: str) -> None:
+    """直接改条目的基础服务(模拟管理员重指 external 条目)。"""
+    async with db_module.SessionLocal() as s:
+        await s.execute(sa.update(ServiceIdentity).where(
+            ServiceIdentity.alias_name == alias).values(base_service=base))
+        await s.commit()
+
+
+async def test_token_scope_compares_the_swapped_identity(
+    client, plate_mock: PlateMock,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """令牌范围里只有声明条目 SVC 的账户:换用后装载的是 UAT 的账户 →
+    403,点名 UAT,不建执行行。此前比对的是声明名、放行 —— 装载的 UAT
+    从没比对过(上面三条用例的令牌范围就只有 SVC,是这个漏洞的写照)。"""
+    h, uid = await _swap_ready(client, plate_mock, "ad_cfg_scope",
+                               swap_in_scope=False)
+    cfg_id = await _swap_config(uid)
+    r = await _post(client, h, {**_body(), "execConfigId": cfg_id})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["missing"] == [
+        {"kind": "auth", "name": UAT, "deleted": False}]
+    assert await _executions() == []
+
+
+async def test_stale_swap_target_is_rejected(
+    client, plate_mock: PlateMock,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """执行配置保存时校验过「同基础服务」,之后换用目标被重指到别的服务:
+    409 slot_alias_mismatch(与写闸同码,点名声明条目与换用条目),不建
+    执行行 —— 不为了兼容失效的历史绑定,继续装载跨服务的身份。"""
+    h, uid = await _swap_ready(client, plate_mock, "ad_cfg_stale")
+    cfg_id = await _swap_config(uid)
+    await _repoint(UAT, "settle-elsewhere")
+    r = await _post(client, h, {**_body(), "execConfigId": cfg_id})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert d["code"] == "slot_alias_mismatch"
+    assert (d["service"], d["alias"]) == (SVC, UAT)
+    assert await _executions() == []
+
+
+async def test_scope_check_and_dispatch_consume_one_swap_map(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """范围比对之后、派发之前配置里的换用目标被改(UAT → UAT2;UAT2 的
+    账户不在范围内)→ 409 exec_config_changed,不建执行行。"""
+    from app.services import access_token as at
+
+    UAT2, UAT2_USER = "settle-service-uat2", "uat-user-2"
+    h, uid = await _swap_ready(client, plate_mock, "ad_cfg_pin")
+    await _seed_uat_target(account_owner=uid, alias=UAT2, account=UAT2_USER)
+    cfg_id = await _swap_config(uid)
+    real = at.check_scope
+
+    async def _flip_after_check(db, token, owner, used):
+        missing = await real(db, token, owner, used)
+        if not missing:
+            async with db_module.SessionLocal() as s:
+                row = await s.get(ExecConfig, cfg_id)
+                row.payload = {"systems": [
+                    {"service": SERVICE, "bindings": {SVC: UAT2}}]}
+                await s.commit()
+        return missing
+
+    monkeypatch.setattr(at, "check_scope", _flip_after_check)
+    r = await _post(client, h, {**_body(), "execConfigId": cfg_id})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert d["code"] == "exec_config_changed"
+    assert d["slots"] == [{"label": SVC, "checked": UAT, "now": UAT2}]
     assert await _executions() == []

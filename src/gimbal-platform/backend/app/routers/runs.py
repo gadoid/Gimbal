@@ -260,29 +260,51 @@ def _deny_token_scope(missing: "list[at.ScopeMissing]") -> HTTPException:
         })
 
 
-async def _token_participant_lookup(db, user_id: int, scen, body, principal) -> dict:
-    """令牌范围的参与者映射(映射来源第一步,2026-12-17):范围比对的是
-    最终身份 —— 声明标签先按选定的执行配置行(显式 > 项目默认,与派发段
-    同一行)折成条目名。不折的话未登记的标签不参与范围比对,映射到范围外
-    的条目也会被放行。撞名与派发同码 409、在范围闸之前报;缺口由派发段
-    拒(同码,范围比对看不到未登记的标签,不必在这里重复)。返回的映射
-    由派发段核对(第七份评审 P1-03):派发自己再解析一次,两次不一致
-    → 409 exec_config_changed —— 装载的必须是这里比对过的那一份。"""
+async def _token_slot_map(db, user_id: int, scen, body, principal, *,
+                           scheme) -> dict:
+    """令牌范围比对用的换算表(声明名 → 实际取用的条目)= 生效执行上下文
+    的整份 ``slot_map``:执行配置的旧换用 ∪ 参与者映射(映射来源第一步,
+    2026-12-17;第八份评审扩到旧换用)。范围比对的是最终身份 —— 不折的
+    话,参与者标签(未登记名)不参与比对、映射到范围外的条目会被放行;
+    旧换用则是比对声明名、装载换用目标(access_token.py 注释「令牌面不吃
+    换用」自 0072 起已不成立)。
+
+    输入与派发段 ``_resolve_dispatch_context`` 逐项相同(方案行 = 路由层
+    刚应用的那一张、请求绑定、显式配置 id、令牌所属项目),所以这里
+    比对的与派发装载的是同一份解析;返回的表由派发段核对(第七份评审
+    P1-03),两次不一致 → 409 exec_config_changed。
+
+    解析里的领域错误:撞名 / 绑定失效 → 409 同码,在范围闸之前报;执行
+    配置不可加载、绑定别名失效、组合缺失 → **不抢在范围闸之前报**,
+    当作空表(没有可比对的身份)继续 —— 派发段会以同一个错误拒
+    (404 exec_config_not_found / 409 同码),装载不会发生;空表也在核对
+    之列,两次之间配置变出来的换用同样会被 409 拦下。"""
+    from ..services.exec_config import ExecConfigNotFound
     from ..services.execution_context import (
+        ComboMissing,
         ParticipantBindingStale,
         ParticipantLabelClash,
-        resolve_participant_map,
+        resolve_effective_context,
     )
+    from ..services.service_aliases import BindingAliasInvalid
 
     _tok = principal.token
     try:
-        return await resolve_participant_map(
+        ctx = await resolve_effective_context(
             db, user_id=user_id, scenario_payload=scen.payload,
-            project_id=scen.project_id,
+            project_id=scen.project_id, scheme=scheme,
+            request_bindings={
+                k: b.model_dump(by_alias=True)
+                for k, b in (body.service_bindings or {}).items()},
             exec_config_id=getattr(body, "exec_config_id", None),
             exec_choice_project_id=(
                 getattr(_tok, "project_id", None)
-                if getattr(_tok, "kind", None) == "project" else None))
+                if getattr(_tok, "kind", None) == "project" else None),
+            credential_source=getattr(body, "credential_source", None))
+    except ExecConfigNotFound:
+        return {}
+    except (BindingAliasInvalid, ComboMissing):
+        return {}
     except ParticipantLabelClash as e:
         raise HTTPException(409, detail={
             "code": "participant_label_conflict", "message": str(e),
@@ -291,6 +313,7 @@ async def _token_participant_lookup(db, user_id: int, scen, body, principal) -> 
         raise HTTPException(409, detail={
             "code": "participant_binding_stale", "message": str(e),
             "bindings": e.items}) from None
+    return dict(ctx.slot_map)
 
 
 def _scope_missing_detail(missing: "list[at.ScopeMissing]",
@@ -367,8 +390,8 @@ async def _post_adhoc_run(
             })
     run_id = run_dispatcher.new_run_id()   # 占位 id 先于派发用到
     try:
-        payload = await adhoc_run.prepare_adhoc(db, body, run_id=run_id,
-                                         user_id=principal.user.id)
+        payload, _slot_map = await adhoc_run.prepare_adhoc(
+            db, body, run_id=run_id, user_id=principal.user.id)
     except adhoc_run.AdhocRejected as e:
         raise HTTPException(
             status_code=e.status,
@@ -378,8 +401,10 @@ async def _post_adhoc_run(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "plate_unavailable",
                     "message": f"临时调用派发前校验需要 plate: {e}"}) from None
-    # ⑤ 令牌范围:别名集 = steps[].service;凭证集 = 别名表凭证默认
-    used = await at.used_sets_for_adhoc(db, body.steps)
+    # ⑤ 令牌范围:别名集 = steps[].service;凭证集 = 别名表凭证默认,
+    # 按校验链解析出的换用表折成最终身份(第八份评审:此前比对的是声明
+    # 名,装载的是换用目标 —— 范围外的账户照常被装载)
+    used = await at.used_sets_for_adhoc(db, body.steps, lookup=_slot_map)
     missing = await at.check_scope(db, principal.token,
                                    principal.user.id, used)
     if missing:
@@ -421,7 +446,9 @@ async def _post_adhoc_run(
     try:
         resp = await run_dispatcher.dispatch_target(
             db, principal.user.id, body, target, run_id=run_id,
-            token=principal.token, trace=trace)
+            token=principal.token, trace=trace,
+            # 范围比对用过的换用表钉给派发核对(与库场景同一道)
+            checked_slot_map=_slot_map)
     except run_dispatcher.NotFound as e:
         raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})
     except run_dispatcher.Conflict as e:
@@ -757,9 +784,11 @@ async def post_run(
                     "code": "run_source_conflict",
                     "message": 'schemeId:"raw" 是裸配方,无数据集语义',
                 })
+        _tok_scheme = None
         if principal.is_token:
-            # M1:配方一律取服务端方案(方案由场景属主维护,可信来源)
-            await _apply_scheme_recipe(db, scen, body)
+            # M1:配方一律取服务端方案(方案由场景属主维护,可信来源)。
+            # 记下应用的方案行:令牌范围的换算表要按派发段同一组输入解析
+            _tok_scheme = await _apply_scheme_recipe(db, scen, body)
         elif body.scheme_id and body.scheme_id != run_params.RAW_SCHEME_ID:
             # JWT 面与令牌面同闸:显式给出的方案必须属于本场景。派发段
             # resolve_for_run 的回落服务重跑 / 集成链与「模板上存了已删
@@ -808,22 +837,23 @@ async def post_run(
                     "message": ("编排图里以下场景的步骤引用了参与者,暂不支持: "
                                 + "、".join(_participant_units)),
                     "scenarios": _participant_units})
-        _checked_map: dict | None = None
+        _checked_slot_map: dict | None = None
         if principal.is_token:
             # ⑤ 令牌范围:别名集 ⊆ 范围别名 ∧ 凭证集 ⊆ 范围凭证
-            # (场景执行面:方案绑定 + 场景定义;§3.2)
+            # (场景执行面:方案绑定 + 场景定义;§3.2)。凭证集按换算表
+            # 折成最终身份再比(旧换用 ∪ 参与者映射)
             from ..services.scenario_store import definition_from_payload
             extra_nodes = _injection_nodes(scen, body)
             definition = definition_from_payload(scen.payload)
-            _checked_map = await _token_participant_lookup(
-                db, user.id, scen, body, principal)
+            _checked_slot_map = await _token_slot_map(
+                db, user.id, scen, body, principal, scheme=_tok_scheme)
             used = await at.used_sets_for_definition(
                 db, definition,
                 {k: b.model_dump()
                  for k, b in (body.service_bindings or {}).items()},
                 project_id=scen.project_id,
                 extra_scan_nodes=extra_nodes,
-                lookup=_checked_map)
+                lookup=_checked_slot_map)
             missing = await at.check_scope(
                 db, principal.token, user.id, used)
             if missing:
@@ -858,8 +888,8 @@ async def post_run(
             preloaded_scenario=scen,  # 已为归属检查加载,不再二次查询
             token=principal.token if principal.is_token else None,
             trace=trace,
-            # 范围比对用过的那份参与者映射钉给派发(第七份评审 P1-03)
-            checked_participant_map=_checked_map,
+            # 范围比对用过的那份换算表钉给派发(第七份评审 P1-03)
+            checked_slot_map=_checked_slot_map,
         )
     except run_dispatcher.NotFound as e:
         raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})

@@ -355,18 +355,22 @@ async def validate_binding_aliases(
 async def validate_slot_overrides(
     db: AsyncSession, alias_overrides: dict[str, str] | None,
 ) -> None:
-    """执行配置绑定(换用条目)写面闸:声明
-    条目与换用目标都须存在,且同基础服务 —— 换用只换「池内取哪条身份」,
-    不许借道把别家基础服务的凭证注入原槽位发往原地址(运行时 precheck
-    只拦「目标不存在」,跨基础服务此前任何层都不拦;与
-    ``validate_binding_aliases`` 两分支同款口径)。
+    """执行配置绑定(换用条目)的归属闸:声明条目与换用目标都须存在,且
+    同基础服务 —— 换用只换「池内取哪条身份」,不许借道把别家基础服务的
+    凭证注入原槽位发往原地址(与 ``validate_binding_aliases`` 两分支同款
+    口径)。两处调用,同一道闸:
+
+    * 写面(新建与 PATCH):不过 → 调用面映射 422;
+    * 运行期(``slot_lookup_overrides``,2026-12-17 第八份评审):写面只
+      在保存时过一次,之后条目可以被重指(``patch_alias``)或删掉
+      (``delete_alias``;配置里的绑定是 JSON,引用计数管不到)——
+      换用表出表之前再核一次,不过 → 预检 contextError、派发 409。
 
     刻意差异:本闸**键侧无回落** ——
     ``validate_binding_aliases`` 的服务键允许未注册(回落自身为基础
     服务),而这里声明条目必须真实存在于注册表:换用键是池内取用条目,
-    未注册 = 无池身份,绑定在运行时被 ``slot_lookup_overrides`` 静默
-    忽略(label 未命中)—— 写面 422 优于静默接受死配置。对齐时勿反
-    向抄回落。"""
+    未注册 = 无池身份 —— 写面 422 优于静默接受死配置;运行期同样拒
+    (此前落到「条目未登记」的误导性分类)。对齐时勿反向抄回落。"""
     pairs = {k: v for k, v in (alias_overrides or {}).items() if k != v}
     if not pairs:
         return
@@ -676,6 +680,12 @@ async def slot_lookup_overrides(
     行(最终账号)。覆盖只换**池内命中哪条** —— 注入标签(场景步骤
     ``call.user``/``${auth.*}`` 引用的声明条目)不变,场景零改动可跑。
     ``${auth.X}`` 模板直引条目的标签不受别名键覆盖影响(无别名关系)。
+
+    出表之前过归属闸 ``validate_slot_overrides``(2026-12-17 第八份
+    评审;不过抛 ``BindingAliasInvalid``):写面只在保存时校验过一次,
+    之后换用目标可以被重指到别的基础服务或删掉 —— 换用表只从这里出,
+    出的每一份都复核,库场景与临时调用两个调用面就是同一道门。只有被
+    步骤引用的声明条目出表,没人引用的绑定失效不在这里拦。
     """
     if not alias_overrides:
         return {}
@@ -689,6 +699,7 @@ async def slot_lookup_overrides(
         lookup = alias_overrides.get(alias)
         if label and lookup and lookup != label and label not in out:
             out[label] = lookup
+    await validate_slot_overrides(db, out)
     return out
 
 

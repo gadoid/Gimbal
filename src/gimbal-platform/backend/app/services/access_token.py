@@ -441,11 +441,13 @@ async def used_sets_for_definition(
     * 内置认证(``config.users`` 键)与白名单外 setup/teardown 策略
       条目只记录不拦截。
 
-    ``lookup`` = 参与者标签 → 身份条目名(映射来源第一步,2026-12-17;
-    调用面按选定的执行配置行算好传入):凭证集比对的是最终身份 ——
-    声明标签不是登记条目,不折的话范围比对会跳过它(未登记名不参与
-    比对),映射到范围外条目也被放行。换用表不走这个口(令牌面不吃
-    换用,保持原样)。
+    ``lookup`` = 换算表(声明名 → 实际取用的条目;调用面按选定的执行
+    配置行算好传入,2026-12-17 映射来源第一步 / 第八份评审):凭证集
+    比对的是最终身份 —— 参与者标签不是登记条目,不折的话范围比对会
+    跳过它(未登记名不参与比对),映射到范围外条目也被放行;执行配置的
+    旧换用同理(此前「令牌面不吃换用」的注释自 0072 令牌面可选执行
+    配置起已不成立:比对的是声明名、装载的是换用目标)。表里是生效
+    上下文的整份 ``slot_map`` —— 旧换用 ∪ 参与者映射。
     """
     from . import service_aliases
     from .auth_ref_scan import scan_auth_aliases
@@ -492,11 +494,16 @@ async def used_sets_for_definition(
                       "strategyEntries": unsafe_entries})
 
 
-async def used_sets_for_adhoc(db: AsyncSession, steps: list) -> ScopeSets:
+async def used_sets_for_adhoc(
+    db: AsyncSession, steps: list, *, lookup: dict[str, str] | None = None,
+) -> ScopeSets:
     """临时调用的资源集合(§3.2 表第二列):别名集 = ``steps[].service``
     (必为别名,``adhoc_run`` 校验链保证);凭证集 = 别名表凭证默认(
-    ``build_adhoc_payload`` 的 credential_by_service 即该面);无范围外
-    标记(请求钉不了任何 URL/凭证)。"""
+    ``build_adhoc_payload`` 的 credential_by_service 即该面),按
+    ``lookup``(执行配置的换用表,声明条目 → 换用条目;``adhoc_run.
+    prepare_adhoc`` 返回的那一份,2026-12-17 第八份评审)折成最终身份
+    —— 与场景面同一个口径:装载的身份必须在范围内;无范围外标记(请求
+    钉不了任何 URL/凭证)。"""
     from . import service_aliases
 
     names = list(dict.fromkeys(
@@ -506,6 +513,8 @@ async def used_sets_for_adhoc(db: AsyncSession, steps: list) -> ScopeSets:
     if names:
         hits = await service_aliases.credential_aliases_for(db, names)
         auths = sorted(set(hits.values()))
+    if lookup:
+        auths = sorted({lookup.get(a, a) for a in auths})
     return ScopeSets(
         aliases=names, auths=auths,
         out_of_scope={"targets": [], "builtinAuths": [],

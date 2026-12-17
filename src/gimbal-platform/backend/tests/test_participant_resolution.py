@@ -403,10 +403,11 @@ async def test_rerun_replays_the_participant_mapping(
 # ── 令牌范围按最终身份 ──────────────────────────────────────────
 
 
-async def _token_fixture(client, user: str):
+async def _token_fixture(client, user: str, decl: list | None = None):
     """令牌面布景。令牌能调用的场景,步骤的服务键是登记过的别名(令牌范围
     的别名有外键约束)—— 参与者按那个服务键声明(maker-entry),执行配置
     行按目录服务存。个人令牌的范围 = maker-entry 的条目与账户。
+    ``decl`` = 参与者声明(缺省只有 maker;步骤引用的是 maker 的标签)。
     返回 (请求头, 场景 id, 方案 id, 项目 id)。"""
     await mk_user(user, role="admin")
     uid = await _user_id(user)
@@ -420,7 +421,8 @@ async def _token_fixture(client, user: str):
     async with db_module.SessionLocal() as db:
         await scenario_store.create(
             db, ScenarioDraft.model_validate(_draft(
-                sid, [{"key": "maker", "services": {"maker-entry": ""}}],
+                sid, decl if decl is not None else [
+                    {"key": "maker", "services": {"maker-entry": ""}}],
                 label=participants.label_for("maker", "maker-entry"),
                 service="maker-entry")),
             owner=user, owner_id=uid)
@@ -717,3 +719,101 @@ async def test_unreferenced_stale_binding_does_not_block(
         "scenarioId": sid, "schemeId": scheme_id, "execConfigId": cfg_id})
     assert out["schemeValid"] is True, out
     assert out["contextError"] is None
+
+
+# ── 核对的范围与「比对过」的含义(第八份评审 P1-01 / P2-01)────────
+
+
+async def test_mapping_added_after_the_scope_check_is_rejected(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """范围比对时还没有映射(空表),比对之后、派发之前配置被改成映射到
+    范围外的 other-entry → 409 exec_config_changed,不建执行。空表也是
+    「比对过」的结果(比对时没有这个身份);此前空表被当成「没比对过」,
+    核对整段跳过 —— 装载的是没比对过的身份。"""
+    from app.services import access_token as at
+
+    h, sid, scheme_id, pid = await _token_fixture(client, "pr_tokappear")
+    await _project_default(pid, circled=("maker-entry", "other-entry"))
+    real = at.check_scope
+
+    async def _map_after_check(db, token, uid, used):
+        missing = await real(db, token, uid, used)
+        if not missing:
+            await _set_project_default_mapping(pid, {"maker": "other-entry"})
+        return missing
+
+    monkeypatch.setattr(at, "check_scope", _map_after_check)
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert (status, det["code"]) == (409, "exec_config_changed"), det
+    assert det["slots"] == [{
+        "label": participants.label_for("maker", "maker-entry"),
+        "checked": None, "now": "other-entry"}]
+    await _no_execution(sid)
+
+
+async def test_unreferenced_mapping_changed_after_the_check_is_not_a_conflict(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """一致性核对只比生效映射(被步骤引用的标签):没被步骤引用的 auditor,
+    它的映射在比对之后变了,不影响这次执行装载的身份 —— 照常发起,装载的
+    仍是比对过的 maker-entry。此前配置行里的整份映射都进核对,这里会误报
+    exec_config_changed。"""
+    from app.services import access_token as at
+
+    label = participants.label_for("maker", "maker-entry")
+    h, sid, scheme_id, pid = await _token_fixture(client, "pr_tokunref", [
+        {"key": "maker", "services": {"maker-entry": ""}},
+        {"key": "auditor", "services": {"maker-entry": ""}}])
+    await _project_default(
+        pid, mapping={"maker": "maker-entry", "auditor": "other-entry"},
+        circled=("maker-entry", "other-entry"))
+    real = at.check_scope
+
+    async def _flip_unreferenced(db, token, uid, used):
+        missing = await real(db, token, uid, used)
+        if not missing:
+            await _set_project_default_mapping(
+                pid, {"maker": "maker-entry", "auditor": "maker-entry"})
+        return missing
+
+    monkeypatch.setattr(at, "check_scope", _flip_unreferenced)
+    plate_mock.behaviour = "echo"
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert r.status_code == 201, r.text
+    await _wait(lambda: len(cases) >= 1)
+    assert cases[0]["config"]["users"][label]["username"] == (
+        "pr_tokunref-maker-entry")
+
+
+async def test_mapping_removed_after_the_scope_check_is_rejected(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """评审矩阵的另一头(A→空):范围比对时映射到范围内的 maker-entry,比对
+    之后、派发之前映射被拿掉 → 409 exec_config_changed(核对先于缺口检查;
+    明细里 checked 是比对过的那个、now 为空),不建执行。"""
+    from app.services import access_token as at
+
+    h, sid, scheme_id, pid = await _token_fixture(client, "pr_tokremove")
+    await _project_default(pid, mapping={"maker": "maker-entry"},
+                           circled=("maker-entry", "other-entry"))
+    real = at.check_scope
+
+    async def _remove_after_check(db, token, uid, used):
+        missing = await real(db, token, uid, used)
+        if not missing:
+            await _set_project_default_mapping(pid, {})
+        return missing
+
+    monkeypatch.setattr(at, "check_scope", _remove_after_check)
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert (status, det["code"]) == (409, "exec_config_changed"), det
+    assert det["slots"] == [{
+        "label": participants.label_for("maker", "maker-entry"),
+        "checked": "maker-entry", "now": None}]
+    await _no_execution(sid)

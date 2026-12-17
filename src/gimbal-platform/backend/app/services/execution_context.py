@@ -64,7 +64,6 @@ __all__ = [
     "ParticipantBindingStale",
     "ParticipantLabelClash",
     "resolve_effective_context",
-    "resolve_participant_map",
 ]
 
 
@@ -107,7 +106,9 @@ class EffectiveContext:
     exec_cfg: ExecConfigChoice | None
     # 生效绑定:服务键 → {alias}(已校验、组合垫底)
     bindings: dict[str, dict]
-    # 执行配置换用表(声明条目 → 池取用条目;仅显式配置)与圈定集
+    # 换算表(声明名 → 实际取用的条目;仅显式配置):执行配置的旧换用 ∪
+    # 参与者映射。只有被步骤引用的声明名在里面;令牌范围比对与派发核对
+    # 用的都是这一份(装载的身份 = 比对过的身份)
     slot_map: dict[str, str]
     circled: frozenset[str]
     # 注入清单(按生效绑定)与换用后的取用集合
@@ -120,10 +121,10 @@ class EffectiveContext:
     cred_project_id: int | None
     # 选了项目凭证而执行人用不了(非成员 / 场景不在普通项目):派发面 409
     credential_source_invalid: bool
-    # 参与者(映射来源第一步):声明标签 → 映射到的条目(已并进 slot_map;
-    # 令牌范围按最终身份比对时只折这一部分 —— 换用表在令牌面不生效,
-    # 保持原样)与缺口(步骤引用了却没有映射的标签,契约形状
-    # [{key, display, service, label}])
+    # 参与者(映射来源第一步):**生效**映射 —— 被步骤引用的声明标签 →
+    # 映射到的条目(已并进 slot_map;第八份评审 P2-01:配置行里整份映射
+    # 不在这里,没人引用的标签不算生效映射)与缺口(步骤引用了却没有
+    # 映射的标签,契约形状 [{key, display, service, label}])
     participant_map: dict[str, str] = field(default_factory=dict)
     participant_gaps: list[dict] = field(default_factory=list)
 
@@ -132,12 +133,15 @@ async def _resolve_participants(
     db: AsyncSession, definition: dict, declared: dict,
     auth_aliases: list[str], exec_cfg: ExecConfigChoice | None,
 ) -> tuple[dict[str, str], list[dict]]:
-    """声明的标签落到哪个条目(第 ④ 步的参与者来源,令牌范围那一面也走
-    这里):只看被步骤引用的标签 —— 撞名抛 ``ParticipantLabelClash``;
-    映射 = 执行配置行(显式或项目默认)的 ``participants``;映射到的条目
-    现在已不存在、或已改挂到别的基础服务的抛 ``ParticipantBindingStale``
-    (保存时的校验管不到之后的重指 / 删除);没有映射的是缺口,不抛
-    (调用面决定怎么报)。"""
+    """声明的标签落到哪个条目(第 ④ 步的参与者来源;令牌范围那一面走
+    :func:`resolve_effective_context` 的整份 ``slot_map``):只看被步骤
+    引用的标签 —— 撞名抛 ``ParticipantLabelClash``;映射 = 执行配置行
+    (显式或项目默认)的 ``participants``;映射到的条目现在已不存在、或
+    已改挂到别的基础服务的抛 ``ParticipantBindingStale``(保存时的校验
+    管不到之后的重指 / 删除);没有映射的是缺口,不抛(调用面决定怎么
+    报)。返回的映射只含被引用的标签(第八份评审 P2-01:生效映射 ——
+    它并进 ``slot_map`` 参与装载、范围比对与派发核对;没人引用的标签
+    不装载,它的映射变了也不算「装载的身份变了」)。"""
     referenced = participants.referenced_labels(declared, auth_aliases)
     if not referenced:
         return {}, []
@@ -152,7 +156,9 @@ async def _resolve_participants(
         db, declared, mapping, bases, only=referenced)
     if stale:
         raise ParticipantBindingStale(stale)
-    return mapping, participants.gaps_for(declared, referenced, mapping)
+    effective = {label: target for label, target in mapping.items()
+                 if label in referenced}
+    return effective, participants.gaps_for(declared, referenced, mapping)
 
 
 async def resolve_effective_context(
@@ -174,8 +180,10 @@ async def resolve_effective_context(
     ① 执行配置 ``load_choice``(显式 > 项目默认;不可加载抛
     ``ExecConfigNotFound``,不降级)→ ② 绑定合并与别名校验(失效抛
     ``BindingAliasInvalid``)→ ③ 组合垫底(组合行缺失抛 ``ComboMissing``,
-    不静默缺身份)→ ④ 换用表与圈定 → ⑤ 注入清单,紧随其后的 ④b
-    参与者来源(撞名抛 ``ParticipantLabelClash``;缺口不抛,带在
+    不静默缺身份)→ ④ 换用表与圈定(换用目标的归属在
+    ``slot_lookup_overrides`` 出表前复核,失效同样抛
+    ``BindingAliasInvalid``)→ ⑤ 注入清单,紧随其后的 ④b 参与者来源
+    (撞名抛 ``ParticipantLabelClash``;缺口不抛,带在
     ``participant_gaps``)与换用后取用集合 → ⑥ 标签(混拼进
     ``env_mixed``)→ ⑦ 凭证池(不可用进 ``credential_source_invalid``)。
 
@@ -209,7 +217,10 @@ async def resolve_effective_context(
             raise ComboMissing(combo_id)
         bindings = pad_bindings(bindings, combo)
 
-    # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用)与圈定
+    # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用)与圈定。
+    # 换用表只从 slot_lookup_overrides 出 —— 出表前复核换用目标的归属
+    # (2026-12-17 第八份评审:写面只在保存时校验,之后目标被重指 / 删掉
+    # 的不再装载;BindingAliasInvalid 由调用面按原位置映射)
     definition = definition_from_payload(scenario_payload)
     slot_map: dict[str, str] = {}
     if exec_cfg is not None and exec_cfg.explicit and exec_cfg.bindings:
@@ -266,40 +277,3 @@ async def resolve_effective_context(
         cred_project_id=cred_project_id,
         credential_source_invalid=source_invalid,
         participant_map=participant_map, participant_gaps=participant_gaps)
-
-
-async def resolve_participant_map(
-    db: AsyncSession, *, user_id: int | None, scenario_payload: dict | None,
-    project_id: int | None, exec_config_id: int | None = None,
-    exec_choice_project_id: int | None = None,
-) -> dict[str, str]:
-    """只算参与者映射(令牌范围那一面用):范围比对的是最终身份 —— 声明
-    标签得先折成条目名(解析稿点名的坑:未登记的名字不参与范围比对,
-    不折就会被放行)。与 :func:`resolve_effective_context` 同一个
-    ``_resolve_participants``、同一份配置行(显式 > 项目默认);配置行
-    加载不到就当没有映射(派发段会以 ``exec_config_not_found`` 拒,
-    这里不抢在范围闸之前报)。缺口不在这里报:范围比对本来就看不到未
-    登记的标签,缺口到派发段以 ``participant_unmapped`` 拒(与 JWT 面
-    同一处)。撞名抛 ``ParticipantLabelClash``。场景没有引用参与者 =
-    空表。"""
-    definition = definition_from_payload(scenario_payload)
-    declared = participants.resolve_labels(definition)
-    if not declared:
-        return {}
-    auth_aliases = await exec_auth_aliases_of_definition(db, definition, None)
-    if not participants.referenced_labels(declared, auth_aliases):
-        return {}
-    exec_cfg: ExecConfigChoice | None = None
-    if user_id is not None:
-        from .exec_config import ExecConfigNotFound
-        try:
-            exec_cfg = await load_choice(
-                db, user_id,
-                exec_choice_project_id if exec_choice_project_id is not None
-                else project_id,
-                exec_config_id)
-        except ExecConfigNotFound:
-            return {}
-    mapping, _gaps = await _resolve_participants(
-        db, definition, declared, auth_aliases, exec_cfg)
-    return mapping

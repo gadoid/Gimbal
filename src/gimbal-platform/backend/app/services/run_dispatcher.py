@@ -857,7 +857,7 @@ async def dispatch_run(
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
     fresh_launch: bool = True,
-    checked_participant_map: dict | None = None,
+    checked_slot_map: dict | None = None,
 ) -> RunResponse:
     """库中场景的派发入口 = 取场景 → :func:`dispatch_target`(P3 §六)。
 
@@ -871,10 +871,11 @@ async def dispatch_run(
     ``env_replay``(§8.2 快照兼容):重跑传入首发环境快照
     (``{environmentId, environmentSource}``)—— 直用不重解析;
     缺键旧行传 None = 按新链正常解析。
-    ``checked_participant_map``(2026-12-17 第七份评审 P1-03):令牌面把
-    范围比对用过的那份参与者映射(声明标签 → 条目)钉进来 —— 派发这里
-    重新读配置再解析一次,两次之间配置可能被改;装载的必须是范围比对
-    放行过的那一份,不一致就拒(见 :func:`dispatch_target`)。
+    ``checked_slot_map``(2026-12-17 第七份评审 P1-03;第八份评审扩到
+    整份换算表):令牌面把范围比对用过的那份换算表(声明名 → 实际取用
+    的条目:旧换用 ∪ 参与者映射)钉进来 —— 派发这里重新读配置再解析
+    一次,两次之间配置可能被改;装载的必须是范围比对放行过的那一份,
+    不一致就拒(见 :func:`dispatch_target`)。
 
     ``preloaded_scenario``: the runs router already loads the scenario
     row for the ownership check — pass it here to avoid querying
@@ -906,7 +907,7 @@ async def dispatch_run(
         token=token, trace=trace,
         exec_replay=exec_replay, env_replay=env_replay,
         fresh_launch=fresh_launch,
-        checked_participant_map=checked_participant_map)
+        checked_slot_map=checked_slot_map)
 
 
 async def dispatch_target(
@@ -921,7 +922,7 @@ async def dispatch_target(
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
     fresh_launch: bool = True,
-    checked_participant_map: dict | None = None,
+    checked_slot_map: dict | None = None,
 ) -> RunResponse:
     """Validate + 入队 + return runId（C11：执行配方进 execution_jobs，
     worker 认领驱动；本函数不再 spawn 进程内 fanout）。
@@ -1036,24 +1037,17 @@ async def dispatch_target(
         scen_project_id=_scen_project_id, exec_replay=exec_replay,
         env_replay=env_replay)
 
-    # 范围比对与派发用同一份映射(第七份评审 P1-03):令牌面在路由层解析
-    # 过一次参与者映射做范围比对(checked_participant_map),这里又读了一
-    # 次配置 —— 两次之间配置可以被改。装载的必须是比对放行过的那一份:
-    # 不一致就 409(客户端重试会按新配置重新比对),不让没比对过的身份
-    # 进凭证装载。JWT 面没有范围比对,不传,不受影响。
-    if checked_participant_map and (
-            _ctx is None or _ctx.participant_map != checked_participant_map):
-        _now = {} if _ctx is None else _ctx.participant_map
-        raise Conflict(
-            "exec_config_changed",
-            "执行配置在令牌范围检查之后被修改,参与者映射已变化,请重试",
-            extra={"participants": [
-                {"label": label, "checked": target, "now": _now.get(label)}
-                for label, target in sorted(checked_participant_map.items())
-                if _now.get(label) != target] + [
-                {"label": label, "checked": None, "now": target}
-                for label, target in sorted(_now.items())
-                if label not in checked_participant_map]})
+    # 范围比对与派发用同一份换算表(第七份评审 P1-03;第八份评审 P1-01
+    # / P2-01):令牌面在路由层解析过一次做范围比对(checked_slot_map =
+    # 旧换用 ∪ 生效的参与者映射),这里又读了一次配置 —— 两次之间配置
+    # 可以被改。装载的必须是比对放行过的那一份:不一致就 409(客户端
+    # 重试会按新配置重新比对),不让没比对过的身份进凭证装载。
+    # ``is not None``:空表也是「比对过」的结果(比对时没有换用;之后才
+    # 出现的映射,同样没比对过);None = 这个调用面没有范围比对(JWT),
+    # 不核对。没有上下文的路径(临时调用)在 _resolve_slot_and_circled
+    # 之后核对自己解析出的那一份。
+    if checked_slot_map is not None and _ctx is not None:
+        _assert_same_slot_map(checked_slot_map, _ctx.slot_map)
 
     # 参与者待匹配(映射来源第一步):步骤引用了场景声明的参与者标签,而
     # 所选取的执行配置行里没有映射 —— 预检在同一位置判未过
@@ -1142,6 +1136,10 @@ async def dispatch_target(
     _slot_map, _circled = await _resolve_slot_and_circled(
         db, steps=steps, bindings=_bindings, exec_cfg=_exec_cfg,
         exec_replay=exec_replay, ctx=_ctx)
+    # 临时调用(令牌面专属,没有上下文):路由层范围比对用过的换用表与
+    # 这里按配置重新解析的一份核对(同上;adhoc 没有 rerun / graph)
+    if checked_slot_map is not None and _ctx is None:
+        _assert_same_slot_map(checked_slot_map, _slot_map)
     # M3 §8.5 预检硬门(三路径统一漏斗)→ _dispatch_precheck_gate
     await _dispatch_precheck_gate(
         db, req=req, target=target, project_id=_project_id,
@@ -1253,6 +1251,23 @@ def _validate_debug_request(req: RunRequest, *, total_runs: int) -> None:
             "调试执行仅支持单 case（数据集行 × 注入族须为 1）")
     if int(req.n_runs or 1) != 1:
         raise Conflict("debug_single_run", "调试执行要求 nRuns=1")
+
+
+def _assert_same_slot_map(checked: dict[str, str], now: dict[str, str]) -> None:
+    """范围比对用过的换算表与派发这里解析出的是同一份,不是就 409
+    ``exec_config_changed``(带逐条的 checked / now;只列不一致的)。"""
+    if now == checked:
+        return
+    raise Conflict(
+        "exec_config_changed",
+        "执行配置在令牌范围检查之后被修改,装载的身份已变化,请重试",
+        extra={"slots": [
+            {"label": label, "checked": target, "now": now.get(label)}
+            for label, target in sorted(checked.items())
+            if now.get(label) != target] + [
+            {"label": label, "checked": None, "now": target}
+            for label, target in sorted(now.items())
+            if label not in checked]})
 
 
 async def _resolve_dispatch_context(
@@ -1680,9 +1695,17 @@ async def _resolve_slot_and_circled(db: AsyncSession, *, steps: list,
     if (exec_replay or None) is not None:
         _slot_map = dict(exec_replay.get("slotMap") or {})
     elif exec_cfg is not None and exec_cfg.explicit and exec_cfg.bindings:
-        from .service_aliases import slot_lookup_overrides
-        _slot_map = await slot_lookup_overrides(db, steps, bindings,
-                                                exec_cfg.bindings)
+        from .service_aliases import BindingAliasInvalid, slot_lookup_overrides
+        try:
+            _slot_map = await slot_lookup_overrides(
+                db, steps, bindings, exec_cfg.bindings)
+        except BindingAliasInvalid as e:
+            # 换用目标的归属在出表前复核不过(已不存在 / 改挂到别的基础
+            # 服务):与统一上下文路径同码 409。走到这里的是没有上下文的
+            # 路径(临时调用;路由层的校验链已先拦,这里是兜底)
+            raise Conflict(e.code, e.message,
+                           extra={"service": e.service, "alias": e.alias}
+                           ) from None
     if (exec_replay or None) is not None:
         _circled: frozenset[str] = frozenset(
             exec_replay.get("circledAliases") or [])

@@ -671,11 +671,11 @@ async def _precheck_one(
     # ── webhook v4 §5.3:令牌范围预检(缺项分类 + 范围外目标)─────
     if token is not None:
         from ..services import access_token as at_svc
-        # 参与者标签先折成最终身份再比对(与执行面令牌分支同一个映射;
-        # 缺口与撞名在上面已经判未过,到这里映射是齐的)
+        # 先折成最终身份再比对(执行配置换用 ∪ 参与者映射,与执行面令牌
+        # 分支同一份换算表;缺口与撞名在上面已经判未过,到这里映射是齐的)
         used = await at_svc.used_sets_for_definition(
             db, definition_from_payload(raw_payload), bindings,
-            project_id=scen.project_id, lookup=ctx.participant_map)
+            project_id=scen.project_id, lookup=ctx.slot_map)
         missing = await at_svc.check_scope(db, token, token.principal_id,
                                            used)
         if missing:

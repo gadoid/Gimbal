@@ -274,9 +274,15 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
     临时调用无项目:显式只能选发起主体本人的个人行(派发段
     ``_resolve_dispatch_exec_cfg`` 同口径);解析失败 404
     ``exec_config_not_found``,码与状态同派发面。步骤的 ``call.service``
-    即条目名(``build_adhoc_payload`` 同形),换用表按它查。"""
+    即条目名(``build_adhoc_payload`` 同形),换用表按它查。
+
+    换用目标的归属在这里复核(``slot_lookup_overrides`` 出表前的同一道
+    闸,2026-12-17 第八份评审):声明条目与换用目标都须存在、同基础服务,
+    不过 409 ``slot_alias_unknown`` / ``slot_alias_mismatch``(码与状态
+    同库场景的派发面)—— 保存时校验过,之后目标被重指 / 删掉的,不再
+    装载。"""
     from .exec_config import ExecConfigNotFound, load_choice
-    from .service_aliases import slot_lookup_overrides
+    from .service_aliases import BindingAliasInvalid, slot_lookup_overrides
 
     config_id = getattr(req, "exec_config_id", None)
     if config_id is None:
@@ -288,8 +294,14 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
                             status=404) from None
     if cfg is None or not (cfg.explicit and cfg.bindings):
         return {}
-    return await slot_lookup_overrides(
-        db, [{"call": {"service": n}} for n in services], None, cfg.bindings)
+    try:
+        return await slot_lookup_overrides(
+            db, [{"call": {"service": n}} for n in services], None,
+            cfg.bindings)
+    except BindingAliasInvalid as e:
+        raise AdhocRejected(
+            e.code, e.message, status=409,
+            extra={"service": e.service, "alias": e.alias}) from None
 
 
 async def _latest_on_line(system: str, line: str) -> str | None:
@@ -398,11 +410,14 @@ def display_name(steps: list[dict]) -> str:
 
 
 async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
-                        user_id: int) -> dict:
-    """§四 2–6 + §五:返回构造好、已干跑 convert 通过的容器 payload。
+                        user_id: int) -> tuple[dict, dict[str, str]]:
+    """§四 2–6 + §五:返回 (构造好、已干跑 convert 通过的容器 payload,
+    执行配置换用表 ``{声明条目: 换用条目}``)。
 
-    不建行、不改库;任何一步不通过抛 :class:`AdhocRejected`(422)或
-    ``plate_client.PlateUnavailableError``(路由 503)。
+    不建行、不改库;任何一步不通过抛 :class:`AdhocRejected`(422;执行
+    配置不在 404、换用目标失效 409)或 ``plate_client.PlateUnavailableError``
+    (路由 503)。换用表一并返回(2026-12-17 第八份评审):路由层的令牌
+    范围比对与派发核对用的就是校验链这一份,不再各读一次配置。
     """
     steps = req.steps
     check_structure(steps, req.release)
@@ -453,4 +468,4 @@ async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
         credential_by_service={n: n for n in rows},
         name=display_name(steps))
     await dry_run_convert(payload)
-    return payload
+    return payload, slot_map
