@@ -20,8 +20,14 @@
  * 改由后端判定 —— 预检与发起都带条上快照的版本(expectedRevision),对不上
  * 就拒绝(409 scheme_revision_conflict;方案已不在 422 scheme_not_owned)。
  * 此前是启动前逐条重取比对(N 条多 N 次串行请求)。这里的 runScenario /
- * precheckRun 桩照后端的行为写(serverSchemeOf / revisionMismatch),与
+ * precheckRun 桩照后端的行为写(serverSchemeOf / versionMismatch),与
  * tests/test_scheme_revision_check.py 同款。
+ *
+ * 2026-12-17 第六份外部评审(台账 §3.107):版本 = 实体 + 修订(方案编号删了
+ * 会被复用、修订从 1 起,只比修订拦不住「删除后同号同版重建」),预检与发起
+ * 成对带 expectedRevision / expectedSchemeUid,快照缺任一样都不带;被后端
+ * 判对不上的那一刻旧的预检结论就作废(P2-02),重取不到最新方案也有恢复
+ * 入口「重新获取方案」(P2-01)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -36,9 +42,11 @@ import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 
-/** 「服务端的方案」:按场景号存;用例在两步之间改它 */
+/** 「服务端的方案」:按场景号存;用例在两步之间改它来模拟别处的修改。
+ *  down = 方案接口不通(重取失败)—— 每条用例开头复位,不会跨用例残留 */
 const server = vi.hoisted(() => ({
   schemes: {} as Record<string, SchemeV2[]>,
+  down: false,
 }))
 
 vi.mock('@/api/scenario-composer', async (importOriginal) => {
@@ -52,8 +60,10 @@ vi.mock('@/api/scenario-composer', async (importOriginal) => {
       ],
       total: 2,
     }),
-    listRunSchemes: vi.fn(async (sid: string) =>
-      JSON.parse(JSON.stringify(server.schemes[sid] ?? [])) as SchemeV2[]),
+    listRunSchemes: vi.fn(async (sid: string) => {
+      if (server.down) throw new Error('network down')
+      return JSON.parse(JSON.stringify(server.schemes[sid] ?? [])) as SchemeV2[]
+    }),
     precheckRun: vi.fn(),
     runScenario: vi.fn().mockResolvedValue({ runId: 'r', executionId: 1 }),
   }
@@ -118,9 +128,12 @@ vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
   }
 })
 
+/** 方案读面:实体(schemeUid,库生成、删除重建必不同)+ 修订;用例可以
+ *  用 schemeUid: undefined 模拟旧后端的读面(没有实体) */
 function scheme(over: Partial<SchemeV2>): SchemeV2 {
   return {
     schemeId: 'default', name: '默认', isDefault: true, revision: 3,
+    schemeUid: `uid-${over.schemeId ?? 'default'}`,
     dataSetSelection: [], injectionEntryIds: [], serviceBindings: {}, options: {},
     ...over,
   }
@@ -163,6 +176,7 @@ async function settled(): Promise<void> {
 
 /** 服务端:两个场景各一份默认方案(A 的默认方案绑 t24-a) */
 function seedServer(): void {
+  server.down = false
   server.schemes = {
     'sc-1': [DEFAULT_A()],
     'sc-2': [scheme({ serviceBindings: {} })],
@@ -174,21 +188,30 @@ function serverSchemeOf(it: { scenarioId: string; schemeId?: string }): SchemeV2
   return (server.schemes[it.scenarioId] ?? []).find((s) => s.schemeId === it.schemeId)
 }
 
-/** 请求带的版本与服务端当前的方案对不上(带了才比:旧客户端不带 = 不校验) */
-function revisionMismatch(it: { scenarioId: string; schemeId?: string; expectedRevision?: number }): boolean {
+type Seen = { scenarioId: string; schemeId?: string; expectedRevision?: number; expectedSchemeUid?: string }
+
+/** 请求带的「实体 + 修订」与服务端当前的方案对不上(两样都带了才比:旧
+ *  客户端不带 = 不校验;只带一样后端 422,前端拼不出来)。实体不同 = 删除后
+ *  在同一个编号上重建(修订可能相同) */
+function versionMismatch(it: Seen): boolean {
   const cur = serverSchemeOf(it)
-  return !!cur && it.expectedRevision != null && it.expectedRevision !== cur.revision
+  return !!cur && it.expectedRevision != null && it.expectedSchemeUid != null
+    && (it.expectedRevision !== cur.revision || it.expectedSchemeUid !== cur.schemeUid)
 }
 
-function conflictError(it: { scenarioId: string; schemeId?: string; expectedRevision?: number }): ApiError {
+function conflictError(it: Seen): ApiError {
   const cur = serverSchemeOf(it)
-  return new ApiError(409, 'scheme_revision_conflict',
-    `方案 ${it.schemeId} 在别处改过(你看到的是第 ${it.expectedRevision} 版,现在是第 ${cur?.revision} 版):刷新方案后重新发起`,
-    { expectedRevision: it.expectedRevision, currentRevision: cur?.revision })
+  const recreated = it.expectedSchemeUid !== cur?.schemeUid
+  return new ApiError(409, 'scheme_revision_conflict', recreated
+    ? `方案 ${it.schemeId} 已被删除后重建(不是你看到的那个方案):刷新方案后重新发起`
+    : `方案 ${it.schemeId} 在别处改过(你看到的是第 ${it.expectedRevision} 版,现在是第 ${cur?.revision} 版):刷新方案后重新发起`,
+    { expectedRevision: it.expectedRevision, currentRevision: cur?.revision,
+      ...(recreated ? { schemeRecreated: true } : {}) })
 }
 
-/** 发起:方案已不在 → 422 scheme_not_owned;待修复闸先于版本核对 → 409
- *  scheme_repair_required;版本对不上 → 409 */
+/** 发起:路由层查过方案在、派发段读之前被删 → 404 run_scheme_not_found
+ *  (2026-12-17 起不回落默认方案);更早被查出来 → 422 scheme_not_owned;
+ *  待修复闸先于版本核对 → 409 scheme_repair_required;版本对不上 → 409 */
 function serveRunScenario(): void {
   vi.mocked(runScenario).mockImplementation(async (req) => {
     const cur = serverSchemeOf(req)
@@ -199,7 +222,7 @@ function serveRunScenario(): void {
       throw new ApiError(409, 'scheme_repair_required',
         '运行方案处于待修复状态(组合依赖受阻),请先在方案修复入口完成修复后再执行(§20.3)')
     }
-    if (revisionMismatch(req)) throw conflictError(req)
+    if (versionMismatch(req)) throw conflictError(req)
     return { runId: 'r', executionId: 1 }
   })
 }
@@ -210,18 +233,21 @@ function servePrecheck(): void {
   vi.mocked(precheckRun).mockImplementation(async ([it]) => {
     const base = pc(it?.schemeId ?? 'default')
     const cur = it ? serverSchemeOf(it) : undefined
+    if (it && !cur) return [{ ...base, schemeFound: false, schemeValid: false }]
     if (cur?.repairStatus === 'blocked') {
       return [{
         ...base, schemeValid: false, repairBlocked: true,
         repairReason: '绑定的账户组合已不存在', repairRevision: cur.revision,
       }]
     }
-    if (it && revisionMismatch(it)) {
+    if (it && versionMismatch(it)) {
+      const err = conflictError(it)
       return [{
         ...base, schemeValid: false,
         contextError: {
-          code: 'scheme_revision_conflict', message: `方案 ${it.schemeId} 在别处改过`,
+          code: 'scheme_revision_conflict', message: err.message,
           expectedRevision: it.expectedRevision, currentRevision: serverSchemeOf(it)?.revision,
+          ...('schemeRecreated' in err.detail! ? { schemeRecreated: true } : {}),
         },
       }]
     }
@@ -250,6 +276,13 @@ async function changeElsewhere(w: ReturnType<typeof mountRunner>, mutate: () => 
 
 const val = (w: ReturnType<typeof mountRunner>, sel: string): string =>
   (w.get(sel).element as HTMLInputElement | HTMLSelectElement).value
+
+/** 这个场景的发起请求(队列里不止一条时,别的场景也在发) */
+function runsFor(sid: string): Record<string, unknown>[] {
+  return vi.mocked(runScenario).mock.calls
+    .map((c) => c[0] as unknown as Record<string, unknown>)
+    .filter((r) => r.scenarioId === sid)
+}
 
 /** 这个场景最近一次的发起请求(队列里不止一条时,最后一次调用是别的场景的) */
 function lastRunFor(sid: string): Record<string, unknown> {
@@ -605,22 +638,45 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     w.unmount()
   })
 
-  it('被拒之后重取不到方案(接口报错):按一般失败说,不误判成「方案在别处改过」', async () => {
-    vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
+  it('P2-01 被拒之后重取不到方案(接口报错):留在队列、结论作废,提示照出、键是「重新获取方案」', async () => {
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => 0)   // toast.warning 返回吐司 id(number)
     const w = await mountAndQueueA()
+    await w.get('[data-testid="n-runs"]').setValue(3)
+    await settled()
     server.schemes['sc-1'] = [scheme({ revision: 4 })]
-    vi.mocked(listRunSchemes).mockRejectedValueOnce(new Error('network down'))
+    server.down = true                                   // 被拒后的自动重取不通
 
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()
     expect(runScenario).toHaveBeenCalledTimes(1)
     expect(w.find('[data-testid="queue-item-0"]').exists()).toBe(true)
-    // 没有重取到一份可比的,就不出「方案改过」的提示(没有刷新键可点)
-    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
-    const said = vi.mocked(toast.warning).mock.calls
-      .map((c) => (typeof c[0] === 'string' ? c[0] : c[0]?.message)).join('｜')
-    expect(said).toContain('1 条失败')
-    expect(said).toContain('在别处改过')                  // 后端的话原样带到
+    // 此前按一般失败说、不出提示:预检行写着「点刷新方案」却没有键(第六份
+    // 评审 P2-01 —— 死路)。现在:提示照出(依据是预检的冲突结论,不靠重取到
+    // 的一份),键是「重新获取方案」;汇总按「方案与入队时不同」说
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('方案在别处改过')
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('重新获取方案')
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-context-error"]').text()).toContain('第 4 版')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    expect(val(w, '[data-testid="n-runs"]')).toBe('3')      // 临时配置不动
+    const said = warn.mock.calls.map((c) => (typeof c[0] === 'string' ? c[0] : c[0]?.message)).join('｜')
+    expect(said).toContain('1 条未发起(方案与入队时不同)')
+    expect(said).toContain('重新获取方案')
+    expect(said).not.toContain('1 条失败')
+
+    // 点「重新获取方案」:只取不换 —— 取到后键变回「刷新方案」,配置还在;
+    // 再点才换成最新的方案(清掉方案级配置)、预检通过
+    server.down = false
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('刷新方案')
+    expect(val(w, '[data-testid="n-runs"]')).toBe('3')
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    expect(val(w, '[data-testid="n-runs"]')).toBe('1')
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
     w.unmount()
   })
 
@@ -743,7 +799,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
 
   it('生效预览判版本不一致:预览请求带快照的版本,弹层显示后端的话,卡片出提示与刷新键', async () => {
     vi.mocked(previewEffectiveConfig).mockImplementation(async (body) => {
-      if (revisionMismatch(body)) throw conflictError(body)
+      if (versionMismatch(body)) throw conflictError(body)
       return { env: null, services: {}, auths: {}, missingAuths: [], carry: {}, carryDefaults: {} }
     })
     servePrecheck()
@@ -758,7 +814,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     await w.get('[data-testid="run-preview-open"]').trigger('click')
     await settled()
     expect(vi.mocked(previewEffectiveConfig).mock.calls.at(-1)?.[0])
-      .toMatchObject({ scenarioId: 'sc-1', schemeId: 'default', expectedRevision: 3 })
+      .toMatchObject({ scenarioId: 'sc-1', schemeId: 'default', expectedRevision: 3, expectedSchemeUid: 'uid-default' })
     expect(w.get('[data-testid="preview-error"]').text()).toContain('第 3 版')
     expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
     expect(w.find('[data-testid="scheme-refresh-0"]').exists()).toBe(true)
@@ -842,6 +898,229 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
     await changeElsewhere(w, () => { server.schemes['sc-1'] = [DEFAULT_A()] })
     expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('被删')
     expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('刷新')
+    w.unmount()
+  })
+})
+
+// ── 2026-12-17 第六份外部评审(台账 §3.107)────────────────────────
+// P1-01 版本 = 实体 + 修订;P2-01 重取失败后的恢复入口;P2-02 派发判冲突
+// 的那一刻旧预检结论作废。
+describe('Runner × RunConfigPanel:第六份评审 —— 实体 + 修订、冲突后结论作废、恢复入口', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    useAuthStore().projects = [
+      { id: 7, name: '示例项目', kind: 'normal', role: 'member' },
+    ] as never
+    vi.clearAllMocks()
+    seedServer()
+    serveRunScenario()
+  })
+
+  const saidOf = (spy: { mock: { calls: unknown[][] } }): string =>
+    spy.mock.calls.map((c) => (typeof c[0] === 'string' ? c[0] : (c[0] as { message?: string } | undefined)?.message)).join('｜')
+
+  it('P2-02 发起被后端判版本冲突(重取成功):旧的「预检通过」立刻作废 —— 未过、不计可跑、启动键禁用', async () => {
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    const w = await mountAndQueueA()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    server.schemes['sc-1'] = [scheme({ revision: 4 })]       // 预检之后、发起之前被改
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(runScenario).toHaveBeenCalledTimes(1)
+    // 此前卡片仍写「预检通过」、启动条仍把它算作可跑、启动键还能点(再点
+    // 再被拒)。现在:预检按当前上下文重跑,后端给的是版本冲突
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-context-error"]').text()).toContain('第 3 版')
+    expect(w.get('[data-testid="runner-context-error"]').text()).toContain('第 4 版')
+    expect(w.find('[data-testid="precheck-retry-0"]').exists()).toBe(false)
+    expect(w.get('[data-testid="runner-launch"]').text()).toContain('启动可跑的 0 条')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    // 提示与「刷新方案」照出;临时配置不动
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('方案在别处改过')
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('刷新方案')
+    expect(saidOf(warn)).toContain('1 条未发起(方案与入队时不同)')
+    // 重取只发一次:入队那一次 + 被拒后那一次(预检重跑判冲突,与发起被拒
+    // 共用在途的那一次重取,不重复请求)
+    expect(vi.mocked(listRunSchemes).mock.calls.filter(([sid]) => sid === 'sc-1')).toHaveLength(2)
+
+    // 刷新后按新方案重跑预检:通过,可启动;发出的请求带新的「实体 + 修订」
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(lastRunFor('sc-1')).toMatchObject({ expectedRevision: 4, expectedSchemeUid: 'uid-default' })
+    expect(w.find('[data-testid="queue-item-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('P2-02 生效预览判版本冲突后:预检结论同样作废(未过、不可启动),不只出提示', async () => {
+    vi.mocked(previewEffectiveConfig).mockImplementation(async (body) => {
+      if (versionMismatch(body)) throw conflictError(body)
+      return { env: null, services: {}, auths: {}, missingAuths: [], carry: {}, carryDefaults: {} }
+    })
+    servePrecheck()
+    const w = mountRunner(true)
+    await settled()
+    await w.get('[data-testid="runner-open-picker"]').trigger('click')
+    await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
+    await settled()
+    server.schemes['sc-1'] = [scheme({ revision: 4 })]
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+
+    await w.get('[data-testid="run-preview-open"]').trigger('click')
+    await settled()
+    expect(w.get('[data-testid="preview-error"]').text()).toContain('第 3 版')
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('P2-01 预检判冲突、自动重取失败:提示与「重新获取方案」都在;再取不到就报错、键留着、配置不动', async () => {
+    const err = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+    const w = await mountAndQueueA()
+    await w.get('[data-testid="n-runs"]').setValue(3)
+    await settled()
+    server.schemes['sc-1'] = [scheme({ revision: 4 })]
+    server.down = true                                // 方案接口不通(自动重取失败)
+    await w.get('[data-testid="binding-alias"]').setValue('t24-b')   // 右栏换绑 → 预检带着第 3 版重跑
+    await settled()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('方案在别处改过')
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('重新获取方案')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')   // 还是取不到
+    await settled()
+    expect(saidOf(err)).toContain('重新获取方案失败')
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(true)
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('重新获取方案')
+    expect(val(w, '[data-testid="n-runs"]')).toBe('3')  // 快照与临时配置都没动
+    expect(val(w, '[data-testid="binding-alias"]')).toBe('t24-b')
+
+    server.down = false
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')   // 这次取到了
+    await settled()
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('刷新方案')
+    expect(val(w, '[data-testid="n-runs"]')).toBe('3')
+    w.unmount()
+  })
+
+  it('「重新获取方案」取到的一份与条上的快照一致(别处又改了回去):没有可换的,结论按现状重算,提示撤掉', async () => {
+    const w = await mountAndQueueA()
+    server.schemes['sc-1'] = [scheme({ revision: 4 })]
+    server.down = true
+    await w.get('[data-testid="binding-alias"]').setValue('t24-b')   // 预检带着第 3 版重跑 → 冲突
+    await settled()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('重新获取方案')
+
+    server.schemes['sc-1'] = [DEFAULT_A()]              // 别处改了回去(第 3 版,实体相同)
+    server.down = false
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    expect(w.find('[data-testid="scheme-stale-0"]').exists()).toBe(false)
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('P1-01 删除后同号重建(实体不同、修订相同):预检判冲突并说是「重建」,提示与请求都按实体', async () => {
+    server.schemes['sc-1'] = [DEFAULT_A(), CUSTOM()]
+    const w = await mountAndQueueA()
+    await w.get('[data-testid="queue-scheme"]').setValue('s-custom')
+    await settled()
+    // 别处:删掉自建方案,又在同一个编号上重建 —— 名字、修订都相同,只有实体
+    // 不同。只比修订(或读面上的任何别的字段)会放行:两个方案可以绑着完全
+    // 不同的账户组合
+    server.schemes['sc-1'] = [DEFAULT_A(), { ...CUSTOM(), schemeUid: 'uid-reborn' }]
+    await changeElsewhere(w, () => { /* 改动已经在上面做了 */ })
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('删除后重建')
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('刷新方案')
+
+    // 不刷新就启动(场景二照常发起,这里只看场景一):请求带条上快照的
+    // 「实体 + 修订」,后端按实体判冲突
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(runsFor('sc-1')).toHaveLength(1)
+    expect(lastRunFor('sc-1')).toMatchObject({ expectedRevision: 2, expectedSchemeUid: 'uid-s-custom' })
+    expect(w.get('[data-testid="runner-context-error"]').text()).toContain('删除后重建')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+
+    // 刷新成重建后的那个方案:预检通过,请求带新的实体
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检通过')
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(runsFor('sc-1')).toHaveLength(2)
+    expect(lastRunFor('sc-1')).toMatchObject({ expectedRevision: 2, expectedSchemeUid: 'uid-reborn' })
+    expect(w.find('[data-testid^="queue-item-"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('预检与发起成对带「实体 + 修订」;快照缺任一样就都不带(后端 422 半对)', async () => {
+    server.schemes['sc-1'] = [scheme({ schemeUid: undefined })]     // 旧后端的读面:没有实体
+    const w = await mountAndQueueA()
+    expect(vi.mocked(precheckRun).mock.calls.at(-1)?.[0][0]).not.toHaveProperty('expectedRevision')
+    expect(vi.mocked(precheckRun).mock.calls.at(-1)?.[0][0]).not.toHaveProperty('expectedSchemeUid')
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(lastRunFor('sc-1')).not.toHaveProperty('expectedRevision')
+    expect(lastRunFor('sc-1')).not.toHaveProperty('expectedSchemeUid')
+    w.unmount()
+  })
+
+  it('方案被删、重取又取不到:没有可比的一份,提示仍说「被删」,键是「重新获取方案」;取到后回落默认', async () => {
+    vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    server.schemes['sc-1'] = [DEFAULT_A(), CUSTOM()]
+    const w = await mountAndQueueA()
+    await w.get('[data-testid="queue-scheme"]').setValue('s-custom')
+    await settled()
+    server.schemes['sc-1'] = [DEFAULT_A()]               // 自建方案被删,执行器不知道
+    server.down = true                                   // 方案接口不通
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('被删')
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).not.toContain('回落到默认方案')   // 还没有一份可回落
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('重新获取方案')
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('方案已被删除')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+
+    server.down = false
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')   // 取到:键变「刷新方案」,说清回落
+    await settled()
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('回落到默认方案')
+    expect(w.get('[data-testid="scheme-refresh-0"]').text()).toContain('刷新方案')
+    expect(val(w, '[data-testid="queue-scheme"]')).toBe('s-custom')    // 这一步只取不换
+    await w.get('[data-testid="scheme-refresh-0"]').trigger('click')
+    await settled()
+    expect(val(w, '[data-testid="queue-scheme"]')).toBe('default')
+    w.unmount()
+  })
+
+  it('路由层查过之后方案才被删:404 run_scheme_not_found → 提示「被删」、留在队列、结论作废(不回落默认方案)', async () => {
+    vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    vi.mocked(runScenario).mockImplementation(async () => {
+      throw new ApiError(404, 'run_scheme_not_found', '执行方案不存在或不属于该场景: s-custom')
+    })
+    server.schemes['sc-1'] = [DEFAULT_A(), CUSTOM()]
+    const w = await mountAndQueueA()
+    await w.get('[data-testid="queue-scheme"]').setValue('s-custom')
+    await settled()
+    server.schemes['sc-1'] = [DEFAULT_A()]               // 派发段读之前被删,执行器不知道
+
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(runScenario).toHaveBeenCalledTimes(1)
+    expect(lastRunFor('sc-1').schemeId).toBe('s-custom')
+    expect(w.find('[data-testid="queue-item-0"]').exists()).toBe(true)
+    expect(w.get('[data-testid="scheme-stale-0"]').text()).toContain('被删')
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
     w.unmount()
   })
 })

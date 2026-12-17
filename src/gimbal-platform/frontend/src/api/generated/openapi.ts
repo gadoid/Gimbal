@@ -1305,6 +1305,7 @@ export interface PrecheckItem {
   credentialSource?: "personal" | "project" | null
   execConfigId?: number | null
   expectedRevision?: number | null
+  expectedSchemeUid?: unknown | null
   scenarioId: unknown
   schemeId: unknown
   serviceBindings?: Record<string, ServiceBinding> | null
@@ -1842,6 +1843,7 @@ export interface RunRequest {
   dataSetSelection?: Array<DataSetSelection>
   execConfigId?: number | null
   expectedRevision?: number | null
+  expectedSchemeUid?: unknown | null
   graph?: GraphSpec | null
   injectionEntryIds?: Array<unknown>
   params?: Record<string, unknown> | null

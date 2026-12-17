@@ -453,8 +453,13 @@ export interface RunRequest {
    *  expectedRevision / currentRevision);不带 = 不校验(旧客户端兼容)。
    *  raw 裸配方与重跑回放不参与。执行器的预检、生效预览、发起三处带
    *  同一个值 —— 入队快照锁得住随请求下发的绑定与参数,锁不住账户组合
-   *  (派发时按方案现读),窗口只能由服务端在读取处判定 */
+   *  (派发时按方案现读),窗口只能由服务端在读取处判定。2026-12-17 第六份
+   *  评审:版本 = 实体 + 修订,与 expectedSchemeUid 成对(只带一样后端 422) */
   expectedRevision?: number
+  /** 调用方看到的方案实体(schemeUid,库生成、删除重建必不同)。方案编号取
+   *  最小未用(删了会被复用)、修订从 1 起 —— 只比修订,「删除后同号同版重建」
+   *  会被放行;与 expectedRevision 一起确认「还是不是那一个方案」 */
+  expectedSchemeUid?: string
 }
 
 // ── C5(P3-05):suite 编排执行规格 ──────────────────────────────
@@ -548,6 +553,9 @@ export interface SchemeV2 {
    *  expectedRevision 显式 CAS,并发保存不再最后写入覆盖 */
   repairStatus?: 'ready' | 'blocked' | null
   revision?: number
+  /** 不可复用的方案身份(库生成):删除重建 = 新身份,编号与修订都可能相同。
+   *  执行器的版本核对带它(2026-12-17 第六份评审);旧后端的读面没有 */
+  schemeUid?: string
   /** UPC M2(§16.1)/切片 13:绑定的账户组合(显式列双向映射,组合 v4
    *  方案级绑定;null/缺省 = 解绑)。PUT 是整包替换 —— 保存/重命名/
    *  复制随 wire 整包回传(缺键 = 静默解绑,v4 §4.2「静默丢键」陷阱)。 */
@@ -699,8 +707,10 @@ export interface PrecheckItem {
   credentialSource?: 'personal' | 'project'
   /** 所选方案的版本(RunRequest.expectedRevision 同一个字段):入队快照里
    *  是第几版就带几 —— 与当前版本不一致时这条判为不可跑,contextError
-   *  码 scheme_revision_conflict 并带两边的版本号 */
+   *  码 scheme_revision_conflict 并带两边的版本号。与 expectedSchemeUid 成对 */
   expectedRevision?: number
+  /** 所选方案的实体(RunRequest.expectedSchemeUid 同一个字段) */
+  expectedSchemeUid?: string
 }
 
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
@@ -766,6 +776,9 @@ export interface PrecheckResult {
      *  的当前版本 */
     expectedRevision?: number
     currentRevision?: number
+    /** code = scheme_revision_conflict(第六份评审):对不上的是实体 —— 方案被
+     *  删除后在同一个编号上重建(两边的修订可能相同) */
+    schemeRecreated?: boolean
   } | null
   /** 预检没完成(2026-12-16 第五份评审):{code, message},目前只有
    *  address_lookup_failed(部署地址查表失败)。非空即该条不可跑、其余检查

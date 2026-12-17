@@ -20,8 +20,9 @@ export interface PreviewRequest {
   execConfigId?: number
   /** 方案版本校验(2026-12-16 第五份评审,与发起请求同一个字段):带了就与
    *  库里的当前版本比,不一致 409 scheme_revision_conflict(待修复闸之后);
-   *  缺省 = 不校验 */
+   *  缺省 = 不校验。与 expectedSchemeUid 成对(第六份评审:版本 = 实体 + 修订) */
   expectedRevision?: number
+  expectedSchemeUid?: string
 }
 
 /** 来源标签 → 中文(S7.3 生效预览展示;口径 = run_prepare.resolve_effective_config)。

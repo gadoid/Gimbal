@@ -117,17 +117,28 @@
                      预检判版本不一致、发起被后端拒绝、生效预览判版本不一致
                      (2026-12-16 第五份评审:入队快照锁得住随请求下发的绑定与
                      参数,锁不住账户组合 —— 派发时现读;所以预检与发起都带
-                     快照的版本 expectedRevision,由后端在读取处核对) -->
+                     快照的「实体 + 修订」,由后端在读取处核对)。
+                     提示不只靠重取到的一份(2026-12-17 第六份评审 P2-01):预检
+                     结论本身是「版本冲突 / 方案已不在」时同样出提示;那时还没
+                     有可比的一份,键是「重新获取方案」—— 点了现取,取不到报错、
+                     键留着,取到后变回「刷新方案」 -->
                 <span v-if="isSchemeStale(item)" class="pc-warn" :data-testid="`scheme-stale-${i}`">
-                  <template v-if="isSelectedSchemeGone(item)">
+                  <template v-if="schemeStaleKind(item) === 'gone'">
                     所选的方案在别处被删了 —— 发起会被拒绝;
                     <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
-                      @click.stop.prevent="refreshSchemes(item)">刷新方案</a>(回落到默认方案)
+                      @click.stop.prevent="refreshSchemes(item)">{{ refreshLabel(item) }}</a>
+                    <template v-if="item.freshSchemes">(回落到默认方案)</template>
+                  </template>
+                  <template v-else-if="schemeStaleKind(item) === 'recreated'">
+                    所选的方案被删除后重建了(编号相同,不是入队时的那一个)—— 这条还是入队时的方案,发起时后端会核对版本,不一样就拒绝
+                    <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
+                      @click.stop.prevent="refreshSchemes(item)">{{ refreshLabel(item) }}</a>
                   </template>
                   <template v-else>
                     方案在别处改过 —— 这条还是入队时的方案;发起时后端会核对版本,不一样就拒绝
                     <a class="pc-fix" :data-testid="`scheme-refresh-${i}`"
-                      @click.stop.prevent="refreshSchemes(item)">刷新方案</a>
+                      @click.stop.prevent="refreshSchemes(item)">{{ refreshLabel(item) }}</a>
+                    <template v-if="!item.freshSchemes">(最新的方案还没取到:点它重新取,取到后再点「刷新方案」)</template>
                   </template>
                 </span>
                 <!-- 预检结果 = 普通文字行,不是状态 pill(§1.4:别发明用例生命周期)。
@@ -278,7 +289,7 @@
             :dead-entry-ids="assembly.surface.deadIds.value"
             @change="onPanelChange"
             @confirm="onPanelChange"
-            @preview-conflict="selectedItem && refetchFreshSchemes(selectedItem)"
+            @preview-conflict="onPreviewConflict"
           />
         </div>
 
@@ -471,7 +482,7 @@ async function addToQueue(sid: string) {
     // 改它的字段不触发 computed(启动条的「可跑/预检中」计数会滞留)
     const reactiveItem = queue.value[queue.value.length - 1]!
     selectedIdx.value = queue.value.length - 1
-    syncPrecheck(reactiveItem)
+    void syncPrecheck(reactiveItem)
   } catch (e) {
     showError('加入队列', e)
   } finally {
@@ -499,7 +510,7 @@ function resetScheme(item: QueueItem, schemeId: string) {
 
 function onItemSchemeChange(item: QueueItem, schemeId: string) {
   resetScheme(item, schemeId)
-  syncPrecheck(item)
+  void syncPrecheck(item)
 }
 
 /** 预检入参 = 发起请求的同一份生效上下文(payloadOf)。2026-12-15 第二轮
@@ -510,23 +521,27 @@ function onItemSchemeChange(item: QueueItem, schemeId: string) {
  *  方案原值预检。整批共用的执行配置同样随预检下发(省略 = 项目默认行)。 */
 function precheckBodyOf(item: QueueItem, cfgId: string): PrecheckItem {
   const { opts } = payloadOf(item)
-  const expectedRevision = selectedRevision(item)
   return {
     scenarioId: item.scenarioId, schemeId: item.schemeId,
     ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
     serviceBindings: opts.serviceBindings ?? {},
     credentialSource: item.credentialSource,
-    // 方案版本(2026-12-16 第五份评审):条上的快照是第几版就带几,后端与
-    // 库里的当前版本比 —— 不一致这条判为不可跑(contextError 同码并带两边
-    // 的版本号),并发起的请求带同一个值
-    ...(expectedRevision != null ? { expectedRevision } : {}),
+    // 方案版本(2026-12-16 第五份评审):条上的快照是哪一版就带哪一版,后端
+    // 与库里的当前版本比 —— 不一致这条判为不可跑(contextError 同码并带
+    // 两边的版本号),发起的请求带同一对
+    ...selectedVersion(item),
   }
 }
 
-/** 条上所选方案的版本(入队快照里的那个);方案表里没有它 = null(不带) */
-function selectedRevision(item: QueueItem): number | null {
-  const rev = item.schemes.find((s) => s.schemeId === item.schemeId)?.revision
-  return typeof rev === 'number' ? rev : null
+/** 条上所选方案的版本 = 实体 + 修订(入队快照里的那个)。两样都有才带:
+ *  后端要求成对(只带一样 422)—— 方案编号取最小未用、修订从 1 起,只比
+ *  修订拦不住「删除后同号同版重建」(2026-12-17 第六份评审 P1-01)。方案表
+ *  里没有它、或读面没带实体(旧后端)= 都不带(后端不校验,旧客户端兼容) */
+function selectedVersion(item: QueueItem): Pick<PrecheckItem, 'expectedRevision' | 'expectedSchemeUid'> {
+  const s = item.schemes.find((x) => x.schemeId === item.schemeId)
+  return typeof s?.revision === 'number' && s.schemeUid
+    ? { expectedRevision: s.revision, expectedSchemeUid: s.schemeUid }
+    : {}
 }
 
 /** 预检的去重指纹 = 预检入参 + 所选方案的内容指纹。入参里没有的东西后端
@@ -542,15 +557,17 @@ function precheckKeyOf(item: QueueItem, body: PrecheckItem): string {
  *  绑定 / 凭证来源 / 执行配置进了预检入参 —— 指纹没变就不重跑(改次数、
  *  并发不触发)。指纹没变且已有结论或在检中:不动;「未预检」(预检服务
  *  没应答)不占指纹,下次上下文同步时再试(卡片上也有「重新预检」键)。 */
-function syncPrecheck(item: QueueItem): void {
+function syncPrecheck(item: QueueItem): Promise<void> {
+  // 经响应式代理写:发起计划里握着的是脱离响应式的对象,改它不触发更新
+  const target = reactiveItemOf(item)
   const cfgId = execConfigId.value
-  const body = precheckBodyOf(item, cfgId)
-  const key = precheckKeyOf(item, body)
-  if (item.precheckKey === key && (item.precheck || item.prechecking)) return
-  item.precheckKey = key
-  item.precheck = null
-  item.prechecking = true
-  void precheckItem(item, body, cfgId)
+  const body = precheckBodyOf(target, cfgId)
+  const key = precheckKeyOf(target, body)
+  if (target.precheckKey === key && (target.precheck || target.prechecking)) return Promise.resolve()
+  target.precheckKey = key
+  target.precheck = null
+  target.prechecking = true
+  return precheckItem(target, body, cfgId)
 }
 
 async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) {
@@ -562,7 +579,8 @@ async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) 
     item.precheckCfgId = cfgId
     // 后端判方案版本不一致 = 这条的快照已经旧了(装配体没重取过时这里
     // 是唯一的发现处):重取一份挂到条上,卡片出「方案在别处改过」与
-    // 「刷新方案」;配置不动,换不换最新由用户决定
+    // 「刷新方案」;配置不动,换不换最新由用户决定。取不到也没关系(第六份
+    // 评审 P2-01):提示与键依据这份冲突结论照出,键是「重新获取方案」
     if (res.contextError?.code === 'scheme_revision_conflict') void refetchFreshSchemes(item)
   } catch {
     if (seq !== item.precheckSeq) return
@@ -575,22 +593,47 @@ async function precheckItem(item: QueueItem, body: PrecheckItem, cfgId: string) 
 /** 强制重新预检(2026-12-16 第五份评审:阻断与未完成的行都要能重检)。
  *  要修的多在别的页面 —— 部署地址、账户、登录口、方案 —— 修完回来结论
  *  不会自己变,点这里按当前上下文重算。清掉指纹 = 不走去重。 */
-function retryPrecheck(item: QueueItem): void {
-  item.precheckKey = ''
-  syncPrecheck(item)
+/** 强制重新预检并等它落地:发起被拒 / 生效预览判冲突之后旧结论作废用
+ *  (2026-12-17 第六份评审 P2-02 —— 不等用户再点一次启动去撞同一个拒绝) */
+function retryPrecheck(item: QueueItem): Promise<void> {
+  reactiveItemOf(item).precheckKey = ''
+  return syncPrecheck(item)
+}
+
+/** 条的响应式代理:发起计划里握着的是脱离响应式的对象(toRaw),改它的
+ *  字段不触发更新;找不到(已被移出队列)就原样返回 */
+function reactiveItemOf(item: QueueItem): QueueItem {
+  return queue.value.find((q) => toRaw(q) === toRaw(item)) ?? item
 }
 
 /** 重取这条场景的方案,挂到条上等用户决定刷不刷(freshSchemes)。只有
  *  所选方案确实不同才挂:没变就不出提示。预检判版本冲突、发起被拒、生效
- *  预览判冲突三处共用;取不到就算了(那一处的提示已经在,这里只是补
- *  「刷新方案」入口),不另报错。 */
-async function refetchFreshSchemes(item: QueueItem): Promise<void> {
-  try {
-    const fresh = await listRunSchemes(item.scenarioId)
-    if (selectedSchemeStale(item, fresh)) item.freshSchemes = fresh
-  } catch {
-    /* 重取不到:保留条上的快照,由触发处的那条提示说话 */
-  }
+ *  预览判冲突三处共用;取不到就算了(提示与恢复入口依据预检的冲突结论照出,
+ *  不靠这一份),不另报错。同一条在途的重取共用一次(预检判冲突后自己的那
+ *  一次与调用方的那一次不重复发)。 */
+const refetching = new WeakMap<QueueItem, Promise<void>>()
+function refetchFreshSchemes(item: QueueItem): Promise<void> {
+  const key = toRaw(item)
+  const running = refetching.get(key)
+  if (running) return running
+  const p = (async () => {
+    const target = reactiveItemOf(item)
+    try {
+      const fresh = await listRunSchemes(target.scenarioId)
+      if (selectedSchemeStale(target, fresh)) target.freshSchemes = fresh
+    } catch {
+      /* 重取不到:保留条上的快照;卡片上的「重新获取方案」可再试 */
+    }
+  })().finally(() => { refetching.delete(key) })
+  refetching.set(key, p)
+  return p
+}
+
+/** 生效预览判版本冲突(EffectivePreviewDialog → RunConfigPanel → 这里):
+ *  与发起被拒同样处理 —— 旧结论作废、重跑预检,并重取一份方案。 */
+function onPreviewConflict(): void {
+  const item = selectedItem.value
+  if (item) void Promise.all([retryPrecheck(item), refetchFreshSchemes(item)])
 }
 
 /** 这条选的是自建方案(右栏对它只给只读摘要:绑定与参数都改不了,
@@ -811,7 +854,7 @@ watch(() => [
  *  repairReason 是读时按请求者投影的,不进指纹。 */
 function schemeSig(s: SchemeV2): string {
   return JSON.stringify([
-    s.schemeId, s.revision ?? null, s.name, s.isDefault, s.repairStatus ?? null,
+    s.schemeId, s.revision ?? null, s.schemeUid ?? null, s.name, s.isDefault, s.repairStatus ?? null,
     s.accountComboId ?? null, s.serviceBindings, s.dataSetSelection,
     s.injectionEntryIds, s.options,
   ])
@@ -827,15 +870,49 @@ function selectedSchemeStale(item: QueueItem, fresh: SchemeV2[]): boolean {
   return !cur || !next || schemeSig(cur) !== schemeSig(next)
 }
 
-/** 方案在别处改过:装配体重取到的一份里,所选方案与条上的快照不同 */
+/** 预检结论属于「条上的快照与库里的方案对不上」:版本冲突(含删除后同号
+ *  重建)、方案已不在。出路都是换成最新的方案,不是「重新预检」—— 也不是
+ *  非得先重取到一份可比的方案才提示(第六份评审 P2-01:此前重取失败时预检行
+ *  写着「点刷新方案」却没有键) */
+function hasStalePrecheck(item: QueueItem): boolean {
+  const p = item.precheck
+  if (!p) return false
+  return p.contextError?.code === 'scheme_revision_conflict' || !p.schemeFound
+}
+
+/** 方案在别处改过或被删:重取到的一份里所选方案与快照不同,或预检已判
+ *  版本冲突 / 方案已不在 */
 function isSchemeStale(item: QueueItem): boolean {
-  return item.freshSchemes !== null && selectedSchemeStale(item, item.freshSchemes)
+  return (item.freshSchemes !== null && selectedSchemeStale(item, item.freshSchemes))
+    || hasStalePrecheck(item)
 }
 
 /** 所选的方案在别处被删(提示与刷新后的回落都说清) */
 function isSelectedSchemeGone(item: QueueItem): boolean {
   return item.freshSchemes !== null
     && !item.freshSchemes.some((s) => s.schemeId === item.schemeId)
+}
+
+/** 提示分三种:gone = 所选方案被删(刷新后回落默认);recreated = 删除后在
+ *  同一个编号上重建(实体不同,修订可能相同);changed = 改过。重取到的一份
+ *  在手就按它判,没有就按预检结论判 */
+function schemeStaleKind(item: QueueItem): 'gone' | 'recreated' | 'changed' {
+  if (item.freshSchemes !== null) {
+    if (isSelectedSchemeGone(item)) return 'gone'
+    const cur = item.schemes.find((s) => s.schemeId === item.schemeId)
+    const next = item.freshSchemes.find((s) => s.schemeId === item.schemeId)
+    return cur?.schemeUid && next?.schemeUid && cur.schemeUid !== next.schemeUid
+      ? 'recreated' : 'changed'
+  }
+  const p = item.precheck
+  if (p && !p.schemeFound) return 'gone'
+  return p?.contextError?.schemeRecreated ? 'recreated' : 'changed'
+}
+
+/** 键的文字:有可比的一份 = 「刷新方案」(点了就换);还没有 = 「重新获取
+ *  方案」(点了只取不换) */
+function refreshLabel(item: QueueItem): string {
+  return item.freshSchemes ? '刷新方案' : '重新获取方案'
 }
 
 /** 「刷新方案」:以重取到的那份换掉条上的快照。执行级的凭证来源不动;
@@ -845,20 +922,38 @@ function isSelectedSchemeGone(item: QueueItem): boolean {
  *  绑定与参数换成新方案的,调试开关这类不跟方案走的本地状态还留着,并且
  *  把这份混合状态再发一次 change 写回条上 —— 「方案级配置作废」就不成立。
  *  刷新的是别的条时右栏挂着的是另一条,不碰。 */
-function refreshSchemes(item: QueueItem) {
-  const fresh = item.freshSchemes
-  if (!fresh) return
-  item.schemes = fresh
-  item.freshSchemes = null
+async function refreshSchemes(item: QueueItem): Promise<void> {
+  const target = reactiveItemOf(item)
+  if (target.freshSchemes === null) {
+    // 还没有可比的一份(自动重取没取到):现取(第六份评审 P2-01)。取不到就
+    // 报错、键留着可再试 —— 条上的快照与临时配置都不动;取到的与快照一致
+    // (别处又改了回去)就没有可换的,结论按现状重算;确实不同就挂到条上,
+    // 换不换仍由用户再点一次「刷新方案」(换会清掉这条的临时配置)
+    let fresh: SchemeV2[]
+    try {
+      fresh = await listRunSchemes(target.scenarioId)
+    } catch (e) {
+      showError('重新获取方案', e)
+      return
+    }
+    if (!selectedSchemeStale(target, fresh)) {
+      void retryPrecheck(target)
+      return
+    }
+    target.freshSchemes = fresh
+    return
+  }
+  const fresh = target.freshSchemes
+  target.schemes = fresh
+  target.freshSchemes = null
   if (!fresh.some((s) => s.schemeId === item.schemeId)) {
     item.schemeId = fresh.find((s) => s.isDefault)?.schemeId ?? fresh[0]?.schemeId ?? ''
   }
   item.payload = null
   // 方案换了结论必须重算,不靠指纹判断(第四份评审 P1-01:只改了账户组合
   // 时入参不变,旧方案的预检结论会留到发起);清掉指纹 = 强制重跑一次
-  item.precheckKey = ''
-  syncPrecheck(item)
-  if (item === selectedItem.value) panelEpoch.value += 1
+  void retryPrecheck(target)
+  if (target === selectedItem.value) panelEpoch.value += 1
 }
 
 /** 右栏的任何改动即时写回选中条 —— 队列条持有运行配置,右栏是它的编辑器。
@@ -876,7 +971,7 @@ function onPanelChange(selection: DataSetSelection[], opts: RunConfirmOpts) {
   // 先换方案(它会清掉上一方案的配置),再存这一份方案级配置
   if (opts.schemeId !== item.schemeId) resetScheme(item, opts.schemeId)
   item.payload = { selection, opts: schemeLevelOpts(opts) }
-  syncPrecheck(item)
+  void syncPrecheck(item)
 }
 
 /** 面板交来的载荷里剥掉凭证来源 —— 它在条上另有落点,payload 只装方案级 */
@@ -931,7 +1026,7 @@ const execConfigId = ref('')
  *  发起中下拉已禁用,到不了这里。 */
 watch(execConfigId, () => {
   if (launching.value) return
-  for (const item of queue.value) syncPrecheck(item)
+  for (const item of queue.value) void syncPrecheck(item)
 })
 
 /** 执行配置不可用(后端 execConfigError,码同派发面 404
@@ -966,6 +1061,9 @@ function contextErrorText(item: QueueItem): string {
     return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};在右栏把凭证来源改回「个人凭证」`
   }
   if (err.code === 'scheme_revision_conflict') {
+    if (err.schemeRecreated) {
+      return '方案被删除后重建了(编号相同,不是你看到的那个方案)—— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成重建后的再启动'
+    }
     const versions = err.expectedRevision != null && err.currentRevision != null
       ? `(你看到的是第 ${err.expectedRevision} 版,现在是第 ${err.currentRevision} 版)` : ''
     return `方案在别处改过${versions} —— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成最新的再启动`
@@ -1065,7 +1163,7 @@ function fmtLaunchError(e: unknown): string {
 function isStaleSchemeRejection(e: unknown): boolean {
   return e instanceof ApiError
     && (e.code === 'scheme_revision_conflict' || e.code === 'scheme_not_owned'
-      || e.code === 'scheme_repair_required')
+      || e.code === 'run_scheme_not_found' || e.code === 'scheme_repair_required')
 }
 
 /** 定版:脱离响应式的普通对象(深拷贝)。buildRunRequest 的返回值里
@@ -1095,7 +1193,6 @@ async function launchQueue() {
   const cfgId = execConfigId.value
   const plan = targets.map((item) => {
     const { selection, opts } = payloadOf(item)
-    const expectedRevision = selectedRevision(item)
     return {
       item: toRaw(item),
       name: item.name,
@@ -1103,7 +1200,7 @@ async function launchQueue() {
         ...buildRunRequest(item.scenarioId, selection, opts),
         // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
         ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
-        ...(expectedRevision != null ? { expectedRevision } : {}),
+        ...selectedVersion(item),
         batchId,
       }),
     }
@@ -1124,11 +1221,15 @@ async function launchQueue() {
       await runScenario(entry.request)
       launched.add(entry.item)
     } catch (e) {
-      // 方案对不上:留在队列,卡片出提示(重取到的一份里确实不同才算;
-      // 重取不到或其实没变,照一般失败报,不吞)
+      // 方案对不上:留在队列,卡片出提示。旧的「预检通过」当场作废(第六份
+      // 评审 P2-02:此前卡片仍写「预检通过」、启动条仍把它算作可跑)—— 按
+      // 当前上下文重跑预检,后端给的是版本冲突 / 方案已不在的真实结论,这条
+      // 不再可跑;同时重取一份方案挂到条上(确实不同才算)。重取不到也按
+      // 「方案与入队时不同」说(键是「重新获取方案」);重取到的一份其实没变、
+      // 重跑的预检也通过了,照一般失败报,不吞
       if (isStaleSchemeRejection(e)) {
-        await refetchFreshSchemes(entry.item)
-        if (entry.item.freshSchemes) {
+        await Promise.all([retryPrecheck(entry.item), refetchFreshSchemes(entry.item)])
+        if (entry.item.freshSchemes || hasStalePrecheck(entry.item)) {
           stale.add(entry.item)
           continue
         }
@@ -1156,7 +1257,12 @@ async function launchQueue() {
   } else {
     parts.push(`已发起 ${plan.length} 条(批次 ${batchId})`)
   }
-  if (stale.size) parts.push(`${stale.size} 条的方案在别处改过或被删,后端核对版本后拒绝:已留在队列,点卡片上的「刷新方案」换成最新的再启动(刷新会清掉这条的临时配置)`)
+  if (stale.size) {
+    parts.push(`${stale.size} 条的方案在别处改过或被删,后端核对后拒绝:已留在队列,点卡片上的「刷新方案」换成最新的再启动(刷新会清掉这条的临时配置)`)
+    if ([...stale].some((q) => q.freshSchemes === null)) {
+      parts.push('没取到最新方案的那几条,键是「重新获取方案」:点它重新取,取到后再点「刷新方案」')
+    }
+  }
   if (unchecked) parts.push(`${unchecked} 条还没预检(预检服务没应答),已留在队列 —— 点卡片上的「重新预检」`)
   if (incomplete) parts.push(`${incomplete} 条预检没完成,已留在队列 —— 点卡片上的「重新预检」`)
   if (checking) parts.push(`${checking} 条还在预检中,已留在队列`)

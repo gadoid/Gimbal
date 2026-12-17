@@ -161,8 +161,10 @@ const props = defineProps<{
   execConfigId?: number
   /** 方案版本校验(2026-12-16 第五份评审):父级手里的方案是第几版;带了
    *  就与库里的当前版本比,不一致 409 scheme_revision_conflict —— 预览的
-   *  不再是「调用方以为的那个方案」。缺省 = 不校验 */
+   *  不再是「调用方以为的那个方案」。缺省 = 不校验。2026-12-17 第六份评审:
+   *  版本 = 实体 + 修订,expectedSchemeUid 与它成对(只带一样后端 422) */
   expectedRevision?: number
+  expectedSchemeUid?: string
 }>()
 
 const emit = defineEmits<{
@@ -226,7 +228,8 @@ async function run(): Promise<void> {
       serviceBindings: props.serviceBindings,
       credentialSource: props.credentialSource,
       execConfigId: props.execConfigId,
-      ...(props.expectedRevision != null ? { expectedRevision: props.expectedRevision } : {}),
+      ...(props.expectedRevision != null && props.expectedSchemeUid
+        ? { expectedRevision: props.expectedRevision, expectedSchemeUid: props.expectedSchemeUid } : {}),
     })
   } catch (e) {
     cfg.value = null

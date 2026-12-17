@@ -287,6 +287,7 @@
       :credential-source="projectId != null ? credentialSource : undefined"
       :exec-config-id="execConfigId ?? undefined"
       :expected-revision="selected?.revision"
+      :expected-scheme-uid="selected?.schemeUid"
       @close="previewOpen = false"
       @scheme-conflict="emit('previewConflict')"
     />
