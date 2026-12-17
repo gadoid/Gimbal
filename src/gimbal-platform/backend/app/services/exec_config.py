@@ -72,6 +72,10 @@ class ExecConfigChoice:
         default_factory=dict)
     # 圈定集(条目名并集;空 = 未圈定,执行闸跳过)
     circled: frozenset[str] = field(default_factory=frozenset)
+    # 参与者绑定(映射来源第一步):目录服务名 → {参与者键: 条目名}。
+    # 与 bindings 是两个来源:这里的映射选定行是默认行时同样生效
+    # (Q05),旧换用仍只在显式选定时效
+    participants: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 EMPTY_CHOICE = ExecConfigChoice(
@@ -109,16 +113,19 @@ def _body_key(key: str) -> str:
 def _flatten(systems: Any) -> tuple[dict[str, str],
                                     dict[str, dict[str, Any]],
                                     dict[str, tuple[str, ...]],
-                                    frozenset[str]]:
+                                    frozenset[str],
+                                    dict[str, dict[str, str]]]:
     """payload systems → 链条值对象(计划切片 5 union 贯通):
     carryOverrides 条目 = ``{"value"}`` | ``{"removed": true}`` 两形
     (严格 union)或存量裸形(str | None)—— 三形都收;union 值行拆出
     JSON 值(None = 显式注入 JSON null),tombstone 行归入该服务的
-    removals(体路径,与 carryRemovals 指针解码后的键同域)。"""
+    removals(体路径,与 carryRemovals 指针解码后的键同域)。
+    末项 = 参与者绑定(服务 → {键: 条目名},映射来源第一步)。"""
     bindings: dict[str, str] = {}
     carries: dict[str, dict[str, Any]] = {}
     removals: dict[str, tuple[str, ...]] = {}
     circled: set[str] = set()
+    participants: dict[str, dict[str, str]] = {}
     for s in systems or []:
         if not isinstance(s, dict):
             continue
@@ -126,6 +133,11 @@ def _flatten(systems: Any) -> tuple[dict[str, str],
             if isinstance(k, str) and isinstance(v, str) and v:
                 bindings[k] = v
         svc = str(s.get("service") or "")
+        _pm = {
+            k: v for k, v in (s.get("participants") or {}).items()
+            if isinstance(k, str) and k and isinstance(v, str) and v}
+        if _pm:
+            participants[svc] = _pm
         carry = s.get("carryOverrides")
         if isinstance(carry, dict) and carry:
             vals: dict[str, Any] = {}
@@ -151,16 +163,16 @@ def _flatten(systems: Any) -> tuple[dict[str, str],
         for a in (s.get("aliases") or []):
             if isinstance(a, str) and a.strip():
                 circled.add(a.strip())
-    return bindings, carries, removals, frozenset(circled)
+    return bindings, carries, removals, frozenset(circled), participants
 
 
 def choice_of_row(row: ExecConfig, *, explicit: bool) -> ExecConfigChoice:
-    bindings, carries, removals, circled = _flatten(
+    bindings, carries, removals, circled, participants = _flatten(
         (row.payload or {}).get("systems"))
     return ExecConfigChoice(
         config_id=row.id, name=row.name, is_default=row.is_default,
         explicit=explicit, bindings=bindings, carry_overrides=carries,
-        carry_removals=removals, circled=circled)
+        carry_removals=removals, circled=circled, participants=participants)
 
 
 async def can_use_project_config(
@@ -264,6 +276,13 @@ def execution_projection(row: ExecConfig) -> dict:
                 str(p) for p in (s.get("carryRemovals") or [])
                 if isinstance(p, str) and p),
         })
+        # 参与者绑定进指纹(映射来源第一步)—— **只在非空时带键**:存量
+        # 配置的投影逐字节不变,已绑定的订阅不会因为这次改动被迫重确认
+        _pm = {
+            str(k): str(v) for k, v in (s.get("participants") or {}).items()
+            if isinstance(k, str) and k and isinstance(v, str) and v}
+        if _pm:
+            systems[-1]["participants"] = dict(sorted(_pm.items()))
     return {"systems": systems}
 
 

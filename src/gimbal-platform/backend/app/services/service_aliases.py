@@ -532,6 +532,46 @@ async def service_reference_audit(
     return sorted(set(keys) - known), with_url
 
 
+async def validate_participant_bindings(
+    db: AsyncSession, systems: list | None,
+) -> None:
+    """执行配置条目参与者绑定的写面闸(映射来源第一步,2026-12-17):
+    ``systems[].participants`` = {参与者键: 身份条目名},基础服务 = 该条的
+    ``service``。键的字符集(``participant_key_invalid``);条目须已登记
+    (``slot_alias_unknown``)且基础服务就是该条的 ``service``
+    (``slot_alias_mismatch``)—— 参与者解析出的身份条目最终会把凭证注入
+    这个服务的地址,与 :func:`validate_slot_overrides` 同一款口径。
+    ``systems`` 的元素是 ``SystemSubConfig`` 模型。"""
+    from .participants import KEY_RE
+    pairs: list[tuple[str, str, str]] = []        # (service, 键, 条目名)
+    for s in systems or []:
+        service = str(getattr(s, "service", "") or "")
+        for key, target in (getattr(s, "participants", None) or {}).items():
+            if not KEY_RE.match(str(key)):
+                raise BindingAliasInvalid(
+                    "participant_key_invalid",
+                    f"参与者键 {key!r} 须以字母开头,只含字母、数字、下划线,"
+                    "1～32 位(不含连字符)", service=service, alias=str(key))
+            pairs.append((service, str(key), str(target)))
+    if not pairs:
+        return
+    base_of = dict((await db.execute(
+        select(ServiceIdentity.alias_name, ServiceIdentity.base_service).where(
+            ServiceIdentity.alias_name.in_({t for _, _, t in pairs})))).all())
+    for service, key, target in pairs:
+        if target not in base_of:
+            raise BindingAliasInvalid(
+                "slot_alias_unknown",
+                f"参与者 {key} 在 {service} 上绑定的身份条目 {target!r} 不存在",
+                service=service, alias=target)
+        if base_of[target] != service:
+            raise BindingAliasInvalid(
+                "slot_alias_mismatch",
+                f"参与者 {key} 绑定的身份条目 {target!r} 属于基础服务 "
+                f"{base_of[target]},不是 {service}",
+                service=service, alias=target)
+
+
 async def same_base_violations(
     db: AsyncSession, definition: dict,
     *, extra_bases: "dict[str, str] | None" = None,
@@ -732,6 +772,13 @@ async def registry_gate_outcome(
             # 手配(§3.3 阶段 2)随保存同事务建条目 —— 引用名此刻未
             # 入库,闸判定时视为「将登记」(时序:闸在 store 落池前)。
             unreg = [n for n in unreg if n not in extra_known]
+        # 参与者声明的标签(映射来源第一步)不是注册表的条目:它由执行
+        # 配置的参与者映射解析到条目,存在闸这里视为「已知」。同基础服务
+        # 的比对不用叠层:same_base_violations 对未登记名本来就跳过,而
+        # 声明的标签不可能是已登记条目(保存面查撞名),步骤与标签的服务
+        # 对不对得上由保存面的参与者校验判。
+        from .participants import resolve_labels
+        unreg = [n for n in unreg if n not in resolve_labels(definition)]
         base_v = await same_base_violations(db, definition,
                                             extra_bases=extra_bases)
     if svm in ("audit", "enforce"):

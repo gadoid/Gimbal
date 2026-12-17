@@ -908,6 +908,15 @@ async def land(
     except ValueError as e:
         code = str(e).split(":", 1)[0]
         raise ImportRejected(code, 422, str(e)) from e
+    # 参与者声明(映射来源第一步):与保存面同一道校验、同一处补全标签。
+    # create_in_transaction 把错误映射交给调用方 —— 导入这一面显式转成
+    # ImportRejected(422,码同保存面),否则是 500。放在注册表闸之前:
+    # 声明不合法先报声明本身,不把它的标签报成「身份条目未登记」。
+    from . import participants
+    try:
+        await participants.check_and_normalize(db, defn)
+    except participants.DeclarationError as e:
+        raise ImportRejected(e.code, 422, str(e)) from e
     # ── 注册化闸判定单源:身份三态 + 服务引用三态
     # 的解析与判定在 service_aliases.registry_gate_outcome(与保存面
     # _registry_gates 同源;此前本文件重实现判定分支且未知 mode 静默

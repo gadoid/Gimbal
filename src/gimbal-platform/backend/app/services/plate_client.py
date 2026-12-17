@@ -153,7 +153,10 @@ def _now_iso() -> str:
 # extra_forbidden → 执行 plate_rejected(首例「订单创建
 # (call格式)(副本)」,服务范围重构起旁挂首次落进 config)。
 # 同款单点收口:只在 plate 边界剥,存储/解析面不动。
-_PLATFORM_SIDECAR_CONFIG_KEYS = ("var_locks", "service_scope")
+# participants(2026-12-17,映射来源第一步):场景声明的参与者(键 / 显示名 /
+# 各基础服务的认证标签)—— 平台在保存时校验并生成标签,执行链按标签物化
+# config.users;Plate 的 Config 同样不建模它,与上面两个键同款只在边界剥。
+_PLATFORM_SIDECAR_CONFIG_KEYS = ("var_locks", "service_scope", "participants")
 
 async def convert(scenario_dict: dict[str, Any]) -> dict[str, Any]:
     """POST /api/scenario/action/convert(consumer 固定 "gimbal")。

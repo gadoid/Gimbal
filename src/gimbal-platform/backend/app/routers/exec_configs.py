@@ -103,6 +103,19 @@ class SystemSubConfig(BaseModel):
                     " /headers/legacy 删除该键)—— 值覆盖后按序执行;"
                     "被删键从生效 carry 对象消失且不回填,高层值覆盖可"
                     "重新定义")
+    # 映射来源第一步(2026-12-17,Q02):参与者绑定。场景声明的参与者按
+    # 「参与者 × 基础服务」各有一个认证标签,标签解析到这里 —— 基础服务 =
+    # 本条的 service,绑定落到「参与者 × 基础服务」。单元格引用身份条目,
+    # 不引用账户(同一条目在个人池与项目池各取各的账户)。写面闸:键的
+    # 字符集、条目须已登记且与本条 service 同基础服务。与旧的换用
+    # bindings 是两个来源:这里的映射选定行是默认行时同样生效(Q05),
+    # 旧换用仍只在显式选定时效。订阅指纹投影只在非空时带键。
+    # exclude_if:空的绑定不进存储、不进回包 —— 存量配置的 systems 形状
+    # 逐字节不变(读面回读、订阅指纹同理)
+    participants: dict[str, str] = Field(
+        default_factory=dict, max_length=64, exclude_if=lambda v: not v,
+        description="{参与者键: 身份条目名} —— 步骤按「参与者 × 基础服务」"
+                    "引用的标签解析到的条目;基础服务 = 本条的 service")
 
     @field_validator("carryRemovals")
     @classmethod
@@ -418,10 +431,17 @@ async def create_exec_config_core(
     传入 —— 路径 = 唯一归属)。"""
     # 写面闸:换用目标须存在且同基础服务,
     # 落库前拦(422 口径同 scenarios 的 binding 校验)
-    from ..services.service_aliases import BindingAliasInvalid, validate_slot_overrides
+    from ..services.service_aliases import (
+        BindingAliasInvalid,
+        validate_participant_bindings,
+        validate_slot_overrides,
+    )
     try:
         await validate_slot_overrides(db, {
             k: v for s in body.systems for k, v in s.bindings.items()})
+        # 参与者绑定同一道写面闸(映射来源第一步):键的字符集、条目须已
+        # 登记且与本条 service 同基础服务
+        await validate_participant_bindings(db, body.systems)
     except BindingAliasInvalid as e:
         raise HTTPException(status_code=422, detail={
             "code": e.code, "message": e.message,
@@ -499,10 +519,15 @@ async def patch_exec_config_core(
     _revision_before = int(row.revision or 0)
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
-        from ..services.service_aliases import BindingAliasInvalid, validate_slot_overrides
+        from ..services.service_aliases import (
+            BindingAliasInvalid,
+            validate_participant_bindings,
+            validate_slot_overrides,
+        )
         try:
             await validate_slot_overrides(db, {
                 k: v for s in body.systems for k, v in s.bindings.items()})
+            await validate_participant_bindings(db, body.systems)
         except BindingAliasInvalid as e:
             raise HTTPException(status_code=422, detail={
                 "code": e.code, "message": e.message,

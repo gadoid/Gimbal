@@ -11573,6 +11573,15 @@
             "title": "Carryremovals",
             "type": "array"
           },
+          "participants": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "{参与者键: 身份条目名} —— 步骤按「参与者 × 基础服务」引用的标签解析到的条目;基础服务 = 本条的 service",
+            "maxProperties": 64,
+            "title": "Participants",
+            "type": "object"
+          },
           "service": {
             "description": "目录服务名(分组键)",
             "maxLength": 128,

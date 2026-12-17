@@ -503,6 +503,10 @@ async def _create_scenario_core(
             "auth_draft_account_not_found": 422,
             "auth_draft_alias_taken": 409,
             "auth_draft_owner_required": 403,
+            # 参与者声明(映射来源第一步):形状 / 撞名 / 步骤服务不符 → 422
+            "participant_invalid": 422,
+            "participant_label_conflict": 422,
+            "participant_service_mismatch": 422,
         })
     if _made_auths:
         try:
@@ -1424,6 +1428,10 @@ async def put_scenario(
             "auth_draft_account_not_found": 422,
             "auth_draft_alias_taken": 409,
             "auth_draft_owner_required": 403,
+            # 参与者声明(映射来源第一步):形状 / 撞名 / 步骤服务不符 → 422
+            "participant_invalid": 422,
+            "participant_label_conflict": 422,
+            "participant_service_mismatch": 422,
         })
     if body.auth_drafts:
         try:

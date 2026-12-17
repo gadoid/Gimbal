@@ -31,7 +31,14 @@ from ..schemas.scenario_composer import (
     ScenarioListItem,
     ScenarioMeta,
 )
-from . import activity, endpoint_ref_index, run_injection, run_params, scheme_store
+from . import (
+    activity,
+    endpoint_ref_index,
+    participants,
+    run_injection,
+    run_params,
+    scheme_store,
+)
 from .run_semantics import (
     INTEGRATION,
     PIN,
@@ -69,6 +76,17 @@ def _strip_user_view_keys(definition: dict) -> dict:
         return definition
     return {**definition,
             "config": {**definition["config"], "users": cleaned}}
+
+
+def _with_participants(stored_definition: dict, decl: list[dict] | None) -> dict:
+    """把校验、补全后的参与者声明写回存储定义的 config(平台旁挂键
+    definition.config.participants;没有声明 = 不写键)。config 另拷一份,
+    不动调用方传入的 dict。"""
+    if decl is None:
+        return stored_definition
+    stored_definition["config"] = {
+        **(stored_definition.get("config") or {}), "participants": decl}
+    return stored_definition
 
 
 async def gates_for_mutation(
@@ -244,6 +262,10 @@ async def create_in_transaction(
             "(definition.config.users)——引用请改为身份条目名"
             "(${auth.*} 模板 / call.user),手配凭证请走认证管理或"
             "配置页落池后引用")
+    # 参与者声明(映射来源第一步):校验、补全标签、查撞名与步骤服务,
+    # 结果随 stored_definition 落库(见 _with_participants)。创建、更新、
+    # 复制与导入都经这里,单一写入口。
+    _participants = await participants.check_and_normalize(db, draft.definition)
     # 调用身份草稿:随保存**同事务**建 username-ref 条目(不建账户、
     # 不碰密码 —— 凭证走 POST /auths)。校验失败在场景行 add 之前整单
     # ValueError,调用方映射后回滚。owner_id 缺省(系统管道)不收草稿;
@@ -273,11 +295,11 @@ async def create_in_transaction(
     # 顶层 scenarioId（M2 必填身份字段）由行写入。读侧 _meta_from_row
     # 从行的列组装展示 meta（createTime/updateTime/scenarioId/owner）。
     # Release 6.2：锚点步骤 call 的 binding 派生字段出存储（6.2）。
-    stored_definition = _strip_user_view_keys(strip_binding_fields({
+    stored_definition = _with_participants(_strip_user_view_keys(strip_binding_fields({
         **draft.definition,
         "scenarioId": server_owned.scenario_id,
         "meta": _strip_platform_meta(def_meta),
-    }))
+    })), _participants)
     payload = ScenarioDraft(
         definition=stored_definition,
         orchestration=draft.orchestration,
@@ -450,11 +472,13 @@ async def update(
     })
     # 同 create —— 平台元数据出定义，定义即纯 M2 实例。
     # Release 6.2：锚点步骤 call 的 binding 派生字段出存储（6.2）。
-    stored_definition = _strip_user_view_keys(strip_binding_fields({
+    # 参与者声明随保存校验并补全标签(与 create 同一入口)。
+    _participants = await participants.check_and_normalize(db, draft.definition)
+    stored_definition = _with_participants(_strip_user_view_keys(strip_binding_fields({
         **draft.definition,
         "scenarioId": server_owned.scenario_id,
         "meta": _strip_platform_meta(def_meta),
-    }))
+    })), _participants)
     row.owner_name = effective_owner
     # 方案不经 payload(阶段④:runSchemes sidecar 键下线)— 编排容器
     # 原样落库,方案读写唯一面是 /run-schemes CRUD(scheme_store)。
