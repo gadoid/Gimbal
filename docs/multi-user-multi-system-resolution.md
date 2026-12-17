@@ -1,6 +1,6 @@
 # 领域模型、执行解析与外部调用
 
-**v0.16 · 技术评审提案**　[设计总览](multi-user-multi-system-overview.md) · [页面动线](multi-user-multi-system-page-plan.md) · [验证计划](multi-user-multi-system-migration.md)
+**v0.17 · 技术评审提案**　[设计总览](multi-user-multi-system-overview.md) · [页面动线](multi-user-multi-system-page-plan.md) · [验证计划](multi-user-multi-system-migration.md)
 
 本稿在 Q00 采用统一配置中心的假设下推演。标注「建议」的名称均为逻辑概念或示例，不能直接作为数据库迁移、客户端请求或正式 OpenAPI 使用。
 
@@ -11,6 +11,8 @@ v0.4 依据 v0.3 评审稿修正：绑定粒度改为「参与者 × 基础服�
 v0.5（2026-12-15）记录第 0 批完成：§2、§3、§4 里批量预检、RAW、Adhoc、显式坏方案四处「先修再验」的差异已关闭，按修复后改写；§5.2 更正「步骤级未知字段会被静默剥除」；V02 三项实跑通过，§5.1、§5.4、§5.6 同步。第 0 批改动的后端文件行号已偏移。
 
 v0.6（2026-12-15）据当日评审修正：§1 写明参与者键的规则（同一归属内键相同即同一业务位置，首期不设显式关联），格内展示标为已定；§5.2 载体定为模板引用并接受不自动刷新；§5.4 硬约束两行标为已定；§5.5 的 Carry 一行改为首期不做，并记下「随人」选框的形状与代价。同日追问定：「随人」选框列入计划，单列为一个列项，前置是业务确认要随人的字段清单，并保证每个账户都填了这个字段。逐条决定见需求稿 §7「评审记录」。
+
+v0.17（2026-12-17）记录对第八份外部评审的整改（台账 §3.111）。①空映射也算比对过：`run_dispatcher.dispatch_target` 的核对从 `if checked_… and` 改成 `is not None`（空表是「比对过」的结果，None 才是没有范围比对的调用面），参数改名 `checked_slot_map`，409 `exec_config_changed` 的明细键改 `slots`。②核对只比生效映射：`_resolve_participants` 的 `participant_map` 只含被步骤引用的标签。③旧换用的运行期归属：闸放进 `slot_lookup_overrides` 本身（出表前 `validate_slot_overrides`，与写闸同一个函数）—— 库场景与临时调用同一道门，码沿用 `slot_alias_unknown` / `slot_alias_mismatch`；只看生效的换用；§5.4 那一行的待定项了结。④令牌范围：路由层 `_token_slot_map` 按派发段同一组输入解析整份生效上下文，`slot_map` 整份（旧换用 ∪ 生效的参与者映射）进范围比对并钉给派发；临时调用由 `prepare_adhoc` 返回校验链解析出的换用表，同口径；预检的令牌路径同样折旧换用；`resolve_participant_map` 删除。§2「现状对应」第 5 步与「四处」的令牌范围一行各补一笔。集成链对失效的换用是换用不生效、记告警，不阻断（它还没接统一上下文，留给第三步）。
 
 v0.16（2026-12-17）记录对第七份外部评审的整改（台账 §3.110）。①映射目标复核：`services/participants.py` 的 `stale_targets` 在解析时回查映射到的条目 —— 已不存在、或当前基础服务不是声明服务的基础服务（别名式的声明服务按它的基础服务折回），抛 `ParticipantBindingStale`（预检 `contextError`，派发 / 生效预览 / 令牌面 409 `participant_binding_stale`）；只看被步骤引用的标签。§2「现状对应」第 5 步与 §5.4 各补一笔。②令牌面：路由层范围比对用过的那份映射钉给派发（`dispatch_run(checked_participant_map=…)`），派发自己解析完核对，不一致 409 `exec_config_changed` —— 选「核对后拒绝」而不是「直接用钉住的那一份」：两次之间配置既然变了，圈定集等其余部分也跟着变了。§2「四处」的令牌范围一行补一笔。③旧换用 `bindings` 运行期同样不回查换用目标，是存量行为，这次没动，记入待定。
 
@@ -113,7 +115,7 @@ v0.7（2026-12-15）记录第一批（维护边界）已于 2026-12-15 完成（
 | 2 确定配置来源 | 后端 `services/exec_config.py:188-238` 单选，显式或项目默认，失败关闭。批量预检走同一单选，省略配置 ID 时取项目默认行（v0.5）；执行配置行的参与者绑定随行（`ExecConfigChoice.participants`，v0.15） |
 | 3 收集需求 | 后端 `services/service_aliases.py:414` 的 `exec_auth_aliases`，五个装载入口的唯一实现。扫描器在 `services/auth_ref_scan.py` |
 | 4 解析身份与账户 | 后端 `services/execution_context.py`（预检 / 生效预览 / 派发共用的解析器）第 ④ 步：换用表由 `services/service_aliases.py` 的 `slot_lookup_overrides` 产出（仅显式选定配置）；紧随注入清单的参与者来源（v0.15）由 `services/participants.py` 的 `slot_map_for` 产出 —— 声明的「键 × 服务 → 标签」按选定行（显式或项目默认）的 `participants` 折成条目名，并进同一张 `slot_map`。`services/run_prepare.py` 的 `resolve_exec_auths` 按映射取条目和账户，仍按原标签注入，不用改 |
-| 5 检查 | 后端 `routers/run_precheck.py` 的 `blocking_reasons`（预检）与 `precheck_hard_gate`（派发直接调用）。v0.15：参与者缺口与撞名先于硬门 —— 预检未过（`participantGaps` / `contextError`）、派发 409（`participant_unmapped` / `participant_label_conflict`）；圈定比对的是折算后的最终身份。v0.16：映射目标在解析时复核 —— 条目已不存在或已改挂到别的服务，预检 `contextError`、派发与生效预览 409 `participant_binding_stale`（先于硬门） |
+| 5 检查 | 后端 `routers/run_precheck.py` 的 `blocking_reasons`（预检）与 `precheck_hard_gate`（派发直接调用）。v0.15：参与者缺口与撞名先于硬门 —— 预检未过（`participantGaps` / `contextError`）、派发 409（`participant_unmapped` / `participant_label_conflict`）；圈定比对的是折算后的最终身份。v0.16：映射目标在解析时复核 —— 条目已不存在或已改挂到别的服务，预检 `contextError`、派发与生效预览 409 `participant_binding_stale`（先于硬门）。v0.17：`participant_map` 只含生效映射（被步骤引用的标签）—— 没人引用的映射变了不算「装载的身份变了」；旧换用的换用目标同样在 `slot_lookup_overrides` 出表前复核（`slot_alias_unknown` / `slot_alias_mismatch`） |
 | 6 留档 | 快照记录换用表（v0.15 起含参与者映射）、carry 覆盖、圈定集与环境，重跑回放，不回查配置行 |
 
 **顺序（v0.4，v0.5 落实）**　先定目标与合法的方案、组合，再取有效配置，再按有效的服务绑定计算换用。批量预检在第 0 批已改为同一顺序（v0.5）。预览、批量预检、快捷运行、取数和派发应共用同一份输入和解析结果，各自保留权限；快捷运行与取数尚未接入。
@@ -124,7 +126,7 @@ v0.7（2026-12-15）记录第一批（维护边界）已于 2026-12-15 完成（
 
 | 消费点 | 现状 | 引入参与者后 |
 |---|---|---|
-| 令牌范围 | 后端 `services/access_token.py:462` 用注入清单算可用身份。解析不出的名字静默跳过，靠硬门兜（`:406-413`） | 先解析再比对，否则未解析的参与者在范围层被放行。**v0.15 已做**：`used_sets_for_definition` 多一个 `lookup`，执行面的令牌分支先用同一份配置行算出映射再比对，预检的令牌路径同样；集成链（注册与定时复核）没有接，对引用了参与者的场景显式拒绝。**v0.16**：令牌面的范围比对与派发钉同一份映射 —— 派发自己解析完核对，不一致 409 `exec_config_changed`（两次读取之间配置可以被改；此前派发装载的是没比对过的身份） |
+| 令牌范围 | 后端 `services/access_token.py:462` 用注入清单算可用身份。解析不出的名字静默跳过，靠硬门兜（`:406-413`） | 先解析再比对，否则未解析的参与者在范围层被放行。**v0.15 已做**：`used_sets_for_definition` 多一个 `lookup`，执行面的令牌分支先用同一份配置行算出映射再比对，预检的令牌路径同样；集成链（注册与定时复核）没有接，对引用了参与者的场景显式拒绝。**v0.16**：令牌面的范围比对与派发钉同一份映射 —— 派发自己解析完核对，不一致 409 `exec_config_changed`（两次读取之间配置可以被改；此前派发装载的是没比对过的身份）。**v0.17**：核对的与钉住的都是整份换算表 `slot_map`（旧换用 ∪ 生效的参与者映射），空表也算比对过；令牌面按派发段同一组输入解析（`_token_slot_map`；临时调用用 `prepare_adhoc` 返回的换用表），旧换用同样折成最终身份再比对 —— 此前比对声明名、装载换用目标 |
 | 订阅指纹 | 后端 `services/integration_runner.py:596-684` 含步骤与别名凭证默认命中 | 改写步骤即改变指纹，需要重新确认。**v0.15**：集成链没有接参与者解析 —— 引用了参与者的场景在模板注册与订阅确认处显式拒绝（`participant_unsupported`），指纹怎样计入参与者映射留待第三步；执行配置一侧，订阅指纹的投影已带参与者绑定（非空才带键，台账 §3.108） |
 | 环境标签 | 后端 `services/run_dispatcher.py:1272-1294` 用注入清单折叠后的标签判定 | 解析出的条目标签不一致仍会 409。**v0.15 已做**：参与者映射并进换用表之后再折叠，判定与报错点名的都是最终身份 —— 映射到的条目标签不一致照样 `env_mixed`（`tests/test_participant_resolution.py`，台账 §3.109） |
 | 导入改写 | 后端 `services/scenario_import.py:188-218` 假定标签就是条目名 | 改写规则要先过参与者解析。**v0.15**：导入面过同一道声明校验并补全标签（`scenario_import.land`，不合法 422）；导入换名（新建别名时）步骤的服务键改到哪，声明的服务键跟到哪，标签不变 —— 模板引用的是标签，没带标签的按原服务键生成；别名本身的改写规则未动 |
@@ -276,7 +278,7 @@ v0.7（2026-12-15）记录第一批（维护边界）已于 2026-12-15 完成（
 | 隔离靠单执行进程 | 引擎 `core/server.py:311`、`auth/registry.py:70`；V02② 实测通过（v0.5） | 接受。引擎放开进程内并发时先改会话键 |
 | 注入清单不等于真实依赖 | 后端 `services/service_aliases.py:414-437`、`routers/run_precheck.py:573-621`、`:637-649` | 按步骤确认真实依赖。没人用的默认身份缺账户、属于另一环境或不在圈定集内时，硬门会 409；引擎不为其登录 |
 | Carry 不跟账户走 | 后端 `services/carry_injection.py:280-324`、`services/run_materialize.py:282-331` | 首期按共享（2026-12-15 评审已定）。后续若要随人，用字段上的「随人」选框，取本步执行人的账户级字段（选框已列入计划）；不能把所有 Carry 改成跟随账户 |
-| 绑定引用的条目归属会变（external 条目可重指，条目可删掉同名重建） | 后端 `routers/service_aliases.py` 的 `patch_alias` / `delete_alias`；台账 §3.110 | 参与者映射在解析时复核（条目存在且基础服务一致），不一致阻断、提示重新绑定（v0.16）；旧换用 bindings 运行期同样不回查，是存量行为，要不要加同一道门待定 |
+| 绑定引用的条目归属会变（external 条目可重指，条目可删掉同名重建） | 后端 `routers/service_aliases.py` 的 `patch_alias` / `delete_alias`；台账 §3.110 | 参与者映射在解析时复核（条目存在且基础服务一致），不一致阻断、提示重新绑定（v0.16）；旧换用 bindings 同样在 `slot_lookup_overrides` 出表前复核（v0.17）：预检 `contextError`、派发与临时调用 409 `slot_alias_unknown` / `slot_alias_mismatch`；集成链是换用不生效、记告警。存量配置用 `scripts/audit_stale_exec_config_bindings.py` 在部署前核对 |
 
 ### 5.5 数据与契约变更的代价
 
@@ -316,3 +318,4 @@ v0.7（2026-12-15）记录第一批（维护边界）已于 2026-12-15 完成（
 *2026-12-17 v0.14 —— 记录对第六份外部评审的整改对解析面的影响（台账 §3.107）：版本说明写明实体 + 修订与新鲜发起严格读取两处（解析器的规则不变）。Q00～Q09 编号不变。*
 *2026-12-17 v0.15 —— 记录第二步「映射来源」第一片落地（台账 §3.108、§3.109）：§2「现状对应」换成真实落点，「四处对解析结果的语义」表补落地情况；版本说明写明六处；§1.1 补一段 v0.15 落地情况。Q00～Q09 编号不变。*
 *2026-12-17 v0.16 —— 记录对第七份外部评审的整改（台账 §3.110）：§2 第 5 步、「四处」的令牌范围一行与 §5.4 各补一笔；版本说明写明三处。Q00～Q09 编号不变。*
+*2026-12-17 v0.17 —— 记录对第八份外部评审的整改（台账 §3.111）：§2 第 5 步、「四处」的令牌范围一行与 §5.4 各补一笔；版本说明写明四处。Q00～Q09 编号不变。*
