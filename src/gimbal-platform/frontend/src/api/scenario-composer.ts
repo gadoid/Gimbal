@@ -779,6 +779,8 @@ export interface PrecheckResult {
     /** code = scheme_revision_conflict(第六份评审):对不上的是实体 —— 方案被
      *  删除后在同一个编号上重建(两边的修订可能相同) */
     schemeRecreated?: boolean
+    /** code = participant_label_conflict(映射来源第一步):同名的参与者标签 */
+    labels?: string[]
   } | null
   /** 预检没完成(2026-12-16 第五份评审):{code, message},目前只有
    *  address_lookup_failed(部署地址查表失败)。非空即该条不可跑、其余检查
@@ -793,6 +795,19 @@ export interface PrecheckResult {
   /** 登录口缺:账户可解,但所属「系统 × 标签」实例未配登录地址 —— 派发
    *  409 login_missing 的同一组;按所选凭证池判。阻断(2026-12-16 起) */
   loginMissing?: Array<{ alias: string; system: string; envId: number }>
+  /** 参与者待匹配(映射来源第一步,2026-12-17):步骤引用了场景声明的参与者
+   *  标签,而所选取的执行配置行里没有它的映射。非空即该条不可跑(schemeValid
+   *  =false)、其余检查不进行 —— 派发在同一处 409 participant_unmapped;
+   *  缺口标签不再报成「条目未登记」 */
+  participantGaps?: ParticipantGap[]
+}
+
+/** 一个待匹配的参与者:键 / 显示名 / 声明的服务键 / 标签 */
+export interface ParticipantGap {
+  key: string
+  display: string
+  service: string
+  label: string
 }
 
 /** 批量预检:队列 N 条一次发回判定面(失效判定的服务端唯一实现,§1.6) */

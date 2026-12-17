@@ -1329,6 +1329,7 @@ export interface PrecheckResult {
   missingAuths?: Array<unknown>
   notCircled?: Array<unknown>
   outOfScopeTargets?: Array<Record<string, unknown>>
+  participantGaps?: Array<Record<string, unknown>>
   projectAmbiguousAuths?: Array<unknown> | null
   projectMissingAuths?: Array<unknown> | null
   repairBlocked?: boolean

@@ -102,6 +102,18 @@ export interface EffectiveConfigPreview {
   /** schemeId="raw"(零方案裸配方)专属:carry 关闭,不装配(派发同款);
    *  空的 carry / carryDefaults 不等于「未配置 carry」 */
   carrySkipped?: boolean
+  /** 参与者(映射来源第一步,2026-12-17):步骤引用到的参与者标签逐个列出,
+   *  identity = 解析到的身份条目,null = 缺口(只展示不抛;真拒在派发 409
+   *  participant_unmapped)。没有参与者的场景不带这个键 */
+  participants?: PreviewParticipant[]
+}
+
+export interface PreviewParticipant {
+  key: string
+  display: string
+  service: string
+  label: string
+  identity: string | null
 }
 
 export function previewEffectiveConfig(
