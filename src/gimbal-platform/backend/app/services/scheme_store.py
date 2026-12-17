@@ -280,29 +280,50 @@ class SchemeRevisionConflict(Exception):
 
     2026-12-16 第五份评审:执行器的入队快照锁得住随请求下发的绑定与参数,
     锁不住账户组合(派发时按方案现读);带上 ``expectedRevision`` 由服务端
-    在读取处判定,关掉「检查与使用之间」的窗口。"""
+    在读取处判定,关掉「检查与使用之间」的窗口。
 
-    def __init__(self, scheme_id: str, expected: int, actual: int) -> None:
+    2026-12-17 第六份评审 P1-01:方案编号取最小未用(删了会被复用),新方案
+    的修订又从 1 起 —— 只比修订,「删除后同号同版重建」会被放行(两个方案
+    可以绑着完全不同的账户组合)。版本 = 实体 + 修订:实体是库生成的
+    ``schemeUid``,删除重建必不同;``recreated`` 标明这一种。"""
+
+    def __init__(self, scheme_id: str, expected: int, actual: int, *,
+                 recreated: bool = False) -> None:
         self.scheme_id = scheme_id
         self.expected = expected
         self.actual = actual
+        self.recreated = recreated
         super().__init__(
-            f"方案 {scheme_id} 在别处改过(你看到的是第 {expected} 版,"
-            f"现在是第 {actual} 版):刷新方案后重新发起")
+            (f"方案 {scheme_id} 已被删除后重建(不是你看到的那个方案):"
+             f"刷新方案后重新发起") if recreated else
+            (f"方案 {scheme_id} 在别处改过(你看到的是第 {expected} 版,"
+             f"现在是第 {actual} 版):刷新方案后重新发起"))
 
 
-def check_scheme_revision(scheme, expected_revision: int | None) -> None:
+def check_scheme_version(scheme, expected_revision: int | None,
+                         expected_scheme_uid: str | None = None) -> None:
     """方案版本校验 —— 预检 / 生效预览 / 派发三入口共用的唯一实现。
 
-    请求带了 ``expectedRevision`` 就与**已经取到的那一行**比:校验与后续
-    装配消费同一份记录,不会校验完再读出另一个版本。不带 = 旧客户端,
-    不校验;``scheme`` 为空(raw / 场景无方案)同样不校验。"""
-    if expected_revision is None or scheme is None:
+    请求带了 ``expectedRevision`` 与 ``expectedSchemeUid`` 就与**已经取到
+    的那一行**比:先比实体,再比修订;校验与后续装配消费同一份记录,不会
+    校验完再读出另一个版本。两样都不带 = 旧客户端,不校验;``scheme`` 为空
+    (raw / 场景无方案)同样不校验。只带一样在入口就拒(422)—— 只比修订
+    正是第六份评审指出的放行口子,走到这里说明入口漏了,抛错不静默放行。"""
+    if expected_revision is None and expected_scheme_uid is None:
         return
+    if expected_revision is None or expected_scheme_uid is None:
+        raise ValueError("expectedRevision 与 expectedSchemeUid 须成对")
+    if scheme is None:
+        return
+    scheme_id = str(getattr(scheme, "scheme_id", ""))
+    if str(getattr(scheme, "scheme_uid", "") or "") != str(expected_scheme_uid):
+        raise SchemeRevisionConflict(
+            scheme_id, int(expected_revision),
+            int(getattr(scheme, "revision", 0) or 0), recreated=True)
     actual = int(getattr(scheme, "revision", 0) or 0)
     if actual != int(expected_revision):
         raise SchemeRevisionConflict(
-            str(getattr(scheme, "scheme_id", "")), int(expected_revision), actual)
+            scheme_id, int(expected_revision), actual)
 
 
 async def update_scheme(

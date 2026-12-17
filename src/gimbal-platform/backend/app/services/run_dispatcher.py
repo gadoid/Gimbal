@@ -856,11 +856,14 @@ async def dispatch_run(
     trace: dict | None = None,
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
+    fresh_launch: bool = True,
 ) -> RunResponse:
     """库中场景的派发入口 = 取场景 → :func:`dispatch_target`(P3 §六)。
 
     对外签名不变(runs 路由 / Suite 成员三处调用零改动);
     临时调用由路由层自行构造 :class:`RunTarget` 直接走第二段。
+    ``fresh_launch``(2026-12-17 第六份评审):重跑路由传 False —— 历史重跑
+    不套新鲜发起的严格读取(见 :func:`dispatch_target`)。
     ``exec_replay``(④ 分层):重跑传入的执行配置**终值**快照
     (slotMap/carryOverrides/execConfigId)—— 不回查配置行(§7:
     配置后改不影响历史执行)。
@@ -896,7 +899,8 @@ async def dispatch_run(
                   payload=scen.payload or {}, source_type="scenario",
                   source_revision=str(int(getattr(scen, "revision", 0) or 0))),
         token=token, trace=trace,
-        exec_replay=exec_replay, env_replay=env_replay)
+        exec_replay=exec_replay, env_replay=env_replay,
+        fresh_launch=fresh_launch)
 
 
 async def dispatch_target(
@@ -910,6 +914,7 @@ async def dispatch_target(
     trace: dict | None = None,
     exec_replay: dict | None = None,
     env_replay: dict | None = None,
+    fresh_launch: bool = True,
 ) -> RunResponse:
     """Validate + 入队 + return runId（C11：执行配方进 execution_jobs，
     worker 认领驱动；本函数不再 spawn 进程内 fanout）。
@@ -948,43 +953,64 @@ async def dispatch_target(
     # ── §20.3 统一装配闸(UPC M3 execute 面)────────────────────────
     # 方案待修复(blocked)不进入执行装配 —— 先于执行配置/凭证/别名解析
     # 与执行行创建(AC-45 在单场景面的成立)。闸按 §7 选择口径取**生效
-    # 方案**(resolve_for_run 单源,与查询面同款回落):显式 id 可解析 =
-    # 该行;缺省/悬空/跨场景 = 默认方案 —— schemeId 缺省不再是可绕过闸
-    # 的"纯溯源"字段(服务端强制)。新鲜发起的悬空 / 跨场景显式 id 已在
-    # 路由层拦成 422 scheme_not_owned(令牌面与 JWT 面),走到这里的回落
-    # 只剩重跑回放与集成链。
-    # 唯一免闸 = "raw" 保留字(显式零方案意图)。Suite 直跑成员经此闸
-    # → Conflict 归 skipped(聚合面语义:单成员禁跑不掀批次,reason
-    # 记 scheme_repair_required)。
+    # 方案**,与查询面同款口径。唯一免闸 = "raw" 保留字(显式零方案
+    # 意图)。Suite 直跑成员经此闸 → Conflict 归 skipped(聚合面语义:
+    # 单成员禁跑不掀批次,reason 记 scheme_repair_required)。
+    #
+    # 2026-12-17 第六份评审 P1-01 —— 生效方案怎么读,分两种发起:
+    # * 新鲜发起(JWT / 令牌 / 场景集成员;没有重跑回放、没有 graph):
+    #   显式指定的方案读不到就 404 ``run_scheme_not_found``,**不回落**。
+    #   此前一律 resolve_for_run(缺省 / 悬空 / 跨场景 → 默认方案),路由
+    #   层查过它在、派发段读之前被删的那个窗口里,回落会让这次执行跑成
+    #   默认方案的配方(账户组合按它现读)。未指定方案的请求仍取默认。
+    # * 重跑回放(``fresh_launch=False``,重跑路由显式传)/ graph / 临时
+    #   调用:照旧 resolve_for_run(既有兼容策略,历史重跑的方案后来被删
+    #   仍按默认方案重跑)。是不是重跑不能从回放参数推 —— 没有配置终值
+    #   快照的旧行回放参数本来就是空。
     _gate_scheme = None
-    if getattr(req, "scheme_id", None) != RAW_SCHEME_ID:
+    _req_scheme_id = getattr(req, "scheme_id", None)
+    _fresh = (fresh_launch
+              and target.source_type == "scenario"
+              and getattr(req, "graph", None) is None)
+    if _req_scheme_id != RAW_SCHEME_ID:
         from .scheme_store import resolve_for_run as _scheme_resolve_for_run
-        _gate_scheme = await _scheme_resolve_for_run(
-            db, target.scenario_id, getattr(req, "scheme_id", None))
+        if _fresh and _req_scheme_id:
+            from .scheme_store import get_row as _scheme_get_row
+            try:
+                _gate_scheme = await _scheme_get_row(
+                    db, target.scenario_id, _req_scheme_id)
+            except KeyError:
+                raise NotFound(
+                    "run_scheme_not_found",
+                    f"执行方案不存在或不属于该场景: {_req_scheme_id}",
+                ) from None
+        else:
+            _gate_scheme = await _scheme_resolve_for_run(
+                db, target.scenario_id, _req_scheme_id)
         if _gate_scheme is not None and _gate_scheme.repair_status == "blocked":
             raise Conflict(
                 "scheme_repair_required",
                 "运行方案处于待修复状态(组合依赖受阻),请先在方案"
                 "修复入口完成修复后再执行(§20.3)",
             )
-        # 方案版本校验(2026-12-16 第五份评审):请求带了 expectedRevision 就
-        # 与刚取到的这一行比 —— 下面的装配消费的也是它,校验与使用之间没有
-        # 第二次读取。只在新鲜发起的库场景路径上做:重跑回放走首发快照、
-        # graph 逐单元物化、临时调用没有方案,这些请求不带这个字段。
-        if (getattr(req, "expected_revision", None) is not None
-                and target.source_type == "scenario"
-                and getattr(req, "graph", None) is None
-                and (exec_replay or None) is None
-                and (env_replay or None) is None):
-            from .scheme_store import SchemeRevisionConflict, check_scheme_revision
+        # 方案版本校验(2026-12-16 第五份评审;2026-12-17 第六份补实体):
+        # 请求带了 expectedRevision + expectedSchemeUid 就与刚取到的这一行
+        # 比 —— 下面的装配消费的也是它,校验与使用之间没有第二次读取。
+        # 只在新鲜发起的库场景路径上做:重跑回放走首发快照、graph 逐单元
+        # 物化、临时调用没有方案,这些请求不带这一对。
+        if _fresh and getattr(req, "expected_revision", None) is not None:
+            from .scheme_store import SchemeRevisionConflict, check_scheme_version
             try:
-                check_scheme_revision(_gate_scheme, req.expected_revision)
+                check_scheme_version(
+                    _gate_scheme, req.expected_revision,
+                    getattr(req, "expected_scheme_uid", None))
             except SchemeRevisionConflict as e:
                 raise Conflict(
                     "scheme_revision_conflict", str(e),
                     extra={"expectedRevision": e.expected,
                            "currentRevision": e.actual,
                            **({"schemeId": e.scheme_id} if e.scheme_id else {}),
+                           **({"schemeRecreated": True} if e.recreated else {}),
                            }) from None
 
     # authz W6 执行人 ≠ 属主的脱敏上下文 + S4/S8 坐标 → _load_scenario_context

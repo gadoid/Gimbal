@@ -1167,7 +1167,13 @@ def _req_from_scheme(
 
     执行参数自 M10 起存 ``options``(RunOptions 形状)—— 旧平铺键
     stepTo/nRuns/parallel 是迁移前残留,读了永远取不到值(W19 修复:
-    直接透传 options;缺省 = 全默认)。"""
+    直接透传 options;缺省 = 全默认)。
+
+    2026-12-17 第六份评审:配方取自这份读面,把读到的「实体 + 修订」写进
+    请求 —— 派发段照它核对,读面与派发之间方案变了(同号重建 / 改过 /
+    被删)这一成员按 skipped 记原因,不会「配方取自旧版、组合取自新版」。
+    读面没带这一对的(旧数据)不写,派发段不校验。"""
+    _rev, _uid = scheme.get("revision"), scheme.get("schemeUid")
     return RunRequest(
         scenarioId=scenario_id,
         batchId=batch_id,
@@ -1180,6 +1186,8 @@ def _req_from_scheme(
         schemeId=scheme.get("schemeId"),
         schemeName=scheme.get("name"),
         credentialSource=credential_source,
+        **({"expectedRevision": _rev, "expectedSchemeUid": _uid}
+           if _rev is not None and _uid else {}),
     )
 
 

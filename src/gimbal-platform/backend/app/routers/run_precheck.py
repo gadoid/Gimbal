@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -116,6 +116,20 @@ class PrecheckItem(BaseModel):
     # 该条不可跑 —— 派发带同一个值时 409 同码。缺省 None = 不校验。
     expected_revision: int | None = Field(default=None, ge=1,
                                            alias="expectedRevision")
+    # 2026-12-17 第六份评审 P1-01:版本 = 实体 + 修订(方案编号删了会被
+    # 复用、修订从 1 起,只比修订拦不住删除后同号重建)。与
+    # expectedRevision 成对,只带一样 422;实体不同 → contextError 另带
+    # schemeRecreated=true。
+    expected_scheme_uid: str | None = Field(
+        default=None, alias="expectedSchemeUid", max_length=64)
+
+    @model_validator(mode="after")
+    def _expected_scheme_pair(self) -> PrecheckItem:
+        if (self.expected_revision is None) != (self.expected_scheme_uid is None):
+            raise ValueError(
+                "expectedRevision 与 expectedSchemeUid 须同时提供(方案版本 = "
+                "实体 + 修订;只比修订拦不住删除后同号重建)")
+        return self
 
 
 class PrecheckResult(BaseModel):
@@ -441,16 +455,18 @@ async def _precheck_one(
             result.repair_reason = GENERIC_PROJECTION
         return result
 
-    # ── 方案版本校验(2026-12-16 第五份评审):带了 expectedRevision 就与刚
-    # 取到的这一行比(校验与下面的装配消费同一份记录)。与派发同码
-    # scheme_revision_conflict、同先后(待修复闸之后)。────────────────
+    # ── 方案版本校验(2026-12-16 第五份评审):带了 expectedRevision 与
+    # expectedSchemeUid 就与刚取到的这一行比(实体 + 修订;校验与下面的
+    # 装配消费同一份记录)。与派发同码 scheme_revision_conflict、同先后
+    # (待修复闸之后);实体不同另带 schemeRecreated(2026-12-17 第六份)。──
     try:
-        scheme_store.check_scheme_revision(
-            scheme, getattr(item, "expected_revision", None))
+        scheme_store.check_scheme_version(
+            scheme, item.expected_revision, item.expected_scheme_uid)
     except scheme_store.SchemeRevisionConflict as e:
         return _unrunnable(item, context_error={
             "code": "scheme_revision_conflict", "message": str(e),
-            "expectedRevision": e.expected, "currentRevision": e.actual})
+            "expectedRevision": e.expected, "currentRevision": e.actual,
+            **({"schemeRecreated": True} if e.recreated else {})})
 
     if scheme is not None:
         payload = scheme_store.normalized(scheme.payload)

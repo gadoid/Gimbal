@@ -1231,9 +1231,13 @@ async def rerun_execution(
         _env_replay = ({"environmentId": cfg.get("environmentId"),
                         "environmentSource": cfg.get("environmentSource")}
                        if cfg.get("environmentId") is not None else None)
+        # fresh_launch=False(2026-12-17 第六份评审):重跑不套新鲜发起的
+        # 严格读取 —— 首发用的方案后来被删,照旧按 resolve_for_run 的回落
+        # 重跑(新鲜发起读不到显式方案是 404,不回落)。
         out = await run_dispatcher.dispatch_run(
             session, user_id=user.id, req=req, preloaded_scenario=scen,
             exec_replay=_exec_replay, env_replay=_env_replay,
+            fresh_launch=False,
         )
         await _audit_rerun(session, user, ex, out.execution_id)
         return out

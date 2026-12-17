@@ -89,10 +89,17 @@ async def test_dispatch_target_blocked_scheme_rejected_before_assembly(
 
 async def test_dispatch_target_stale_scheme_id_recipes_from_request(
         client: AsyncClient, monkeypatch):
-    """悬空溯源 schemeId(方案已删/他属)按 §7 回落**默认方案**复核闸
-    (与令牌面/查询面同口径):默认方案 ready → 闸放行、执行照常入队
-    (此腿只验「回落复核不过度拦截」,执行成败与闸无关,断言拿到
-    executionId;blocked 默认方案的拦截腿 = 下一个用例)。"""
+    """悬空溯源 schemeId(方案已删/他属)分两种发起(2026-12-17 第六份外部评审
+    P1-01,台账 §3.107):
+
+    * 新鲜发起:显式指定的方案读不到就 ``NotFound`` ``run_scheme_not_found``,
+      **不回落** —— 此前回落默认方案复核闸后照常入队,一次执行会跑成默认
+      方案的配方(账户组合按它现读)。路由层查过它在、派发段读之前被删的
+      那个窗口里同样如此(见 tests/test_scheme_revision_check.py);
+    * 重跑回放(``fresh_launch=False``,重跑路由显式传):保留回落 —— 按 §7
+      回落**默认方案**复核闸(与查询面同口径):默认方案 ready → 闸放行、
+      执行照常入队。这一腿只验「回落复核不过度拦截」,执行成败与闸无关,
+      断言拿到 executionId;blocked 默认方案的拦截腿 = 下一个用例。"""
     from app.schemas.scenario_composer import RunRequest
     from app.services import run_dispatcher
 
@@ -108,8 +115,18 @@ async def test_dispatch_target_stale_scheme_id_recipes_from_request(
         user_id = (await s.execute(select(User.id).where(
             User.username == "m3st_own"))).scalar_one()
         req = RunRequest(scenarioId="sc-m3st", schemeId="rs-999")
+        with pytest.raises(run_dispatcher.NotFound) as ei:
+            await run_dispatcher.dispatch_run(s, user_id, req)
+        assert ei.value.code == "run_scheme_not_found"
+        n_exec = (await s.execute(select(func.count()).select_from(Execution).where(
+            Execution.scenario_id == "sc-m3st"))).scalar_one()
+        assert n_exec == 0, "新鲜发起读不到显式方案:不回落、不建执行行"
+        await s.rollback()
+        # 重跑回放:回落默认方案复核闸(ready)→ 放行入队
+        req = RunRequest(scenarioId="sc-m3st", schemeId="rs-999")
         try:
-            resp = await run_dispatcher.dispatch_run(s, user_id, req)
+            resp = await run_dispatcher.dispatch_run(
+                s, user_id, req, fresh_launch=False)
             await s.commit()
         except run_dispatcher.Conflict as e:
             # 唯一不允许的是闸码本身;其它 Conflict 只证明闸已放行

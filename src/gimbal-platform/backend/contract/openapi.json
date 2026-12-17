@@ -6379,6 +6379,18 @@
             ],
             "title": "Expectedrevision"
           },
+          "expectedSchemeUid": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedschemeuid"
+          },
           "scenarioId": {
             "maxLength": 128,
             "minLength": 3,
@@ -8971,6 +8983,18 @@
               }
             ],
             "title": "Expectedrevision"
+          },
+          "expectedSchemeUid": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedschemeuid"
           },
           "graph": {
             "anyOf": [

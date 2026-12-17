@@ -128,7 +128,9 @@ async def _apply_scheme_recipe(
       链的选择段不漂移),无方案 = 空配方(基线执行口径);
     - 覆盖 serviceBindings / dataSetIds / dataSetSelection /
       injectionEntryIds,runOptions 以方案 options 为底、仅用请求的
-      ``stepTo`` 覆盖;``schemeId`` / ``schemeName`` 写方案真值(溯源)。
+      ``stepTo`` 覆盖;``schemeId`` / ``schemeName`` 写方案真值(溯源);
+    - 2026-12-17:调用方没带 ``expectedRevision`` / ``expectedSchemeUid``
+      时,把读到的这一对写进请求(派发段照它核对,见下)。
 
     返回所应用的方案行(无方案/raw = None;§7-③,唯一调用方)。
     """
@@ -171,6 +173,14 @@ async def _apply_scheme_recipe(
     # 经 dispatch_target:带了就与装配消费的那一行比,不一致 409 同码)。
     # 此前这里另写了一份;变异核对发现拿掉它 0 红(派发段先于装配落地就
     # 拒了),冗余的一份删掉。
+    # 方案版本盖章(2026-12-17 第六份评审):配方取自这一行,把读到的
+    # 「实体 + 修订」写进请求 —— 派发段照它核对,这里与派发段之间方案变了
+    # (同号重建 / 改过)就拒,不会「配方取自旧版、组合取自新版」。调用方
+    # 自己带了的不动(新旧由派发段判)。
+    if (scheme is not None and body.expected_revision is None
+            and body.expected_scheme_uid is None):
+        body.expected_revision = int(scheme.revision or 0)
+        body.expected_scheme_uid = str(scheme.scheme_uid)
     payload = (scheme.payload if scheme is not None else {}) or {}
     from ..schemas.scenario_composer import scrub_retired_bindings
     # ── M3 执行装配:组合垫底(令牌面,v4 §3.2「覆写源 = {**组合,
@@ -483,20 +493,28 @@ async def preview_effective_config(
                                 "请先在方案修复入口完成修复(§20.3)")})
             # 方案版本校验(2026-12-16 第五份评审):预览带 expectedRevision
             # 时与刚取到的这一行比,不一致与派发同码 409 —— 三个入口对
-            # 「哪个版本的方案」给同一个答案。
-            from ..services.scheme_store import SchemeRevisionConflict, check_scheme_revision
+            # 「哪个版本的方案」给同一个答案。2026-12-17 第六份评审:版本 =
+            # 实体 + 修订,expectedSchemeUid 成对(只带一样 422);实体不同
+            # 是「删除后重建」,另带 schemeRecreated。
+            from ..services.scheme_store import SchemeRevisionConflict, check_scheme_version
             _expected_rev = body.get("expectedRevision")
+            _expected_uid = body.get("expectedSchemeUid")
             if _expected_rev is not None and not isinstance(_expected_rev, int):
                 raise HTTPException(422, detail={
                     "code": "expected_revision_invalid",
                     "message": "expectedRevision 须是整数"})
+            if (_expected_rev is None) != (_expected_uid is None):
+                raise HTTPException(422, detail={
+                    "code": "expected_revision_invalid",
+                    "message": "expectedRevision 与 expectedSchemeUid 须同时提供"})
             try:
-                check_scheme_revision(sch, _expected_rev)
+                check_scheme_version(sch, _expected_rev, _expected_uid)
             except SchemeRevisionConflict as e:
                 raise HTTPException(409, detail={
                     "code": "scheme_revision_conflict", "message": str(e),
                     "expectedRevision": e.expected,
-                    "currentRevision": e.actual}) from None
+                    "currentRevision": e.actual,
+                    **({"schemeRecreated": True} if e.recreated else {})}) from None
             # §8.2:方案不携带环境链位(ADR-0003 #21)—— 存量 payload 键不再消费
             _scheme_b = scrub_retired_bindings(
                 (sch.payload or {}).get("serviceBindings"))

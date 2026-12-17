@@ -545,6 +545,12 @@ class RunRequest(BaseModel):
     # 可带(不在禁带清单里),同样校验,不静默忽略。
     expected_revision: int | None = Field(default=None, ge=1,
                                            alias="expectedRevision")
+    # 2026-12-17 第六份评审 P1-01:方案编号取最小未用(删了会被复用),新
+    # 方案的修订又从 1 起 —— 只比修订,「删除后同号同版重建」会被放行。
+    # 版本 = 实体(schemeUid,库生成、不复用)+ 修订,两样须成对:只带
+    # 一样 422(见 _expected_scheme_pair)。
+    expected_scheme_uid: str | None = Field(
+        default=None, alias="expectedSchemeUid", max_length=64)
     # 批次键(执行设计 §1.2/§6):前端队列逐条顺序发起时共用一个客户端
     # 生成的 batch_id,Execution.batch_id 落列、执行记录据此归并。可选 —
     # 单条发起(运行对话框/重跑)不传;纯归并键,不参与任何分发语义(每条
@@ -591,6 +597,15 @@ class RunRequest(BaseModel):
     @property
     def debug(self) -> DebugSpec | None:
         return self.opts.debug
+
+    @model_validator(mode="after")
+    def _expected_scheme_pair(self) -> RunRequest:
+        """``expectedRevision`` 与 ``expectedSchemeUid`` 要么都带、要么都不带。"""
+        if (self.expected_revision is None) != (self.expected_scheme_uid is None):
+            raise ValueError(
+                "expectedRevision 与 expectedSchemeUid 须同时提供(方案版本 = "
+                "实体 + 修订;只比修订拦不住删除后同号重建)")
+        return self
 
 
 class RunResponse(BaseModel):
