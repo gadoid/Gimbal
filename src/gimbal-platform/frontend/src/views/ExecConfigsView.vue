@@ -732,8 +732,9 @@ interface SysRow {
   extra: Record<string, unknown>
   /** 这一行上的内容(圈定、换用、carry、extra)是按哪个服务写的:装载时 =
    *  条目的服务,新行 = ''。换服务 = 整条替换(第八份评审 P1-02):行上有
-   *  内容先确认,确认后清空并改成新服务;取消恢复原服务。保存时 extra 只在
-   *  服务与它一致时回写。 */
+   *  内容先确认,确认后清空并改成新服务;取消恢复原服务。保存前由
+   *  reconcileServiceRows 保证「服务名 = 内容所属的服务」(第九份评审
+   *  P2-02),payloadOf 据此把 extra 原样回写。 */
   svcOf: string
 }
 
@@ -1503,10 +1504,11 @@ function payloadOf(): SystemSubConfig[] {
           .map(({ field, c }) => [field, (isUnionEntry(c.raw) ? c.raw
             : c.isNull ? null : c.value) as CarryOverrideEntry | string | null]),
       ),
-      // 本页不编辑的键原样回写(participants、carryRemovals …)。它们是按
-      // svcOf 那个服务写的:换服务走 onServiceChange 时已连同整行清掉,
-      // 这里再核一次服务一致才回写(兜底)
-      ...(s.svcOf === service ? s.extra : {}),
+      // 本页不编辑的键原样回写(participants、carryRemovals …)。能走到
+      // 这里的行,save() 已先经 reconcileServiceRows 保证「服务名 = 这一
+      // 行内容所属的服务」(不一致的行在确认后整行清空、或取消中止保存)
+      // —— extra 按当前服务原样回写即可(第九份评审 P2-02 后不再二次判)
+      ...s.extra,
     }))
 }
 
@@ -1544,6 +1546,27 @@ function clearRowContent(s: SysRow): void {
   s.pickQuery = ''
 }
 
+/** 换服务的确认(服务框 change 与保存前的兜底共用):行上没有内容直接
+ *  换;有内容先确认 —— 提示逐类点名将清空的内容。本页不能编辑的键
+ *  (participants、carryRemovals)清掉之后这一页没法加回来,提示里
+ *  说清楚;行上没有这类键时不提。 */
+async function confirmServiceSwitch(s: SysRow, next: string): Promise<boolean> {
+  const summary = rowContentSummary(s)
+  if (!summary.length) return true
+  const extraNote = summary.some((x) => x.startsWith('本页不能编辑的键'))
+    ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
+  return confirmAction(
+    `「${s.svcOf || '原服务'}」上已有 ${summary.join('、')}。切换为「${next}」会清空这些内容`
+    + `(它们是按原服务的条目登记的${extraNote})。`,
+    '切换服务', { type: 'warning', danger: true, confirmButtonText: '清空并切换' })
+}
+
+/** 整行替换:换服务后这一行就属于新服务。 */
+function applyServiceSwitch(s: SysRow, next: string): void {
+  clearRowContent(s)
+  s.svcOf = next
+}
+
 /** 服务选框 / 手输框 change:换服务 = 整条替换。行上有内容先确认 —— 这些
  *  内容都是按原服务的条目登记的,跟着走到别的服务上后端写闸会拒(用户
  *  被卡住),碰巧过闸的就是错配置;确认 → 清空并改成新服务,取消 →
@@ -1553,25 +1576,30 @@ async function onServiceChange(s: SysRow): Promise<void> {
   const prev = s.svcOf
   s.instanceFilter = ''
   if (next === prev) return
-  const summary = rowContentSummary(s)
-  if (summary.length) {
-    // 本页不能编辑的键(participants、carryRemovals)清掉之后这一页没法
-    // 加回来 —— 提示里说清楚;行上没有这类键时不提
-    const extraNote = summary.some((x) => x.startsWith('本页不能编辑的键'))
-      ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
-    const ok = await confirmAction(
-      `「${prev || '原服务'}」上已有 ${summary.join('、')}。切换为「${next}」会清空这些内容`
-      + `(它们是按原服务的条目登记的${extraNote})。`,
-      '切换服务', { type: 'warning', danger: true, confirmButtonText: '清空并切换' })
-    if (!ok) {
-      s.service = prev
-      return
-    }
-    // 确认期间服务又被改过(不再是当时要换成的那个)= 这一次作废
-    if (s.service.trim() !== next) return
+  if (!(await confirmServiceSwitch(s, next))) {
+    s.service = prev
+    return
   }
-  clearRowContent(s)
-  s.svcOf = next
+  // 确认期间服务又被改过(不再是当时要换成的那个)= 这一次作废
+  if (s.service.trim() !== next) return
+  applyServiceSwitch(s, next)
+}
+
+/** 保存前的整行一致性兜底(第九份评审 P2-02):行上有内容而服务名与它
+ *  所属的服务不一致 —— 极端时序:服务名改了、change 还没跑就点了保存,
+ *  圈定 / 换用 / carry 会挂在新的服务名下提交(payloadOf 的服务一致性
+ *  兜底只护得住本页不能编辑的键)。这里补走同一次确认;false = 用户
+ *  取消,保存中止(与 pick/openCreate 的放弃确认同一交互)。change 已经
+ *  跑过的行此处看到的是一致的,不会重复确认。 */
+async function reconcileServiceRows(): Promise<boolean> {
+  for (const s of sysRows.value) {
+    const service = s.service.trim()
+    if (!service || service === s.svcOf) continue
+    if (!(await confirmServiceSwitch(s, service))) return false
+    if (s.service.trim() !== service) return false   // 确认期间又被改过:作废
+    applyServiceSwitch(s, service)
+  }
+  return true
 }
 
 /** 与键序无关的 JSON 深比较(判断条目回写后与装载时是否一样)。 */
@@ -1636,6 +1664,8 @@ async function save(): Promise<void> {
     description: form.value.description.trim(),
     tags: [...new Set(form.value.tags.map((t) => t.trim()).filter(Boolean))],
   }
+  // 换服务整行一致性兜底(见 reconcileServiceRows);取消则中止保存
+  if (!(await reconcileServiceRows())) return
   saving.value = true
   // selectConfig 会复位到编辑页签 —— 用户停在
   // 就绪度/预览页签保存时不应被跳走;保存后恢复原页签(切配置/新建的

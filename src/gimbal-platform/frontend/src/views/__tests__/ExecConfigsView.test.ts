@@ -1475,9 +1475,10 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
     w.unmount()
   })
 
-  it('服务名与行内容对不上时(极端时序:手输还没失焦就保存),本页不能编辑的键不跟着走', async () => {
-    // 兜底子句:真实操作里失焦的 change 先于保存按钮的 click;这里直接造
-    // 「服务名变了、换服务处理还没跑」的状态
+  it('手输改了服务名、change 还没跑就保存 → 保存前补同一次确认,整条替换', async () => {
+    // 极端时序兜底(第九份评审 P2-02):真实操作里失焦的 change 先于保存
+    // 按钮的 click;这里只触发 input 直接点保存。此前圈定 / 换用 / carry
+    // 会挂在新的服务名下提交,只有本页不能编辑的键被兜底拦住
     vi.mocked(svcApi.listServices).mockResolvedValue(
       { services: [], unregistered: [], plateReachable: true } as never)
     const w = await mountPage()
@@ -1485,10 +1486,25 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
     await w.get('[data-testid="ec-sys-0"]').setValue('crm')     // 只触发 input
     await w.get('[data-testid="ec-save"]').trigger('click')
     await flushPromises()
-    const sys = ec.updateExecConfig.mock.calls[0][1].systems?.[0]
-    expect(sys?.service).toBe('crm')
-    expect(sys).not.toHaveProperty('participants')
-    expect(sys).not.toHaveProperty('carryRemovals')
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig.mock.calls[0][1].systems).toEqual([
+      { service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    w.unmount()
+  })
+
+  it('保存前的换服务确认被取消 → 不调接口,行保持原样', async () => {
+    vi.mocked(svcApi.listServices).mockResolvedValue(
+      { services: [], unregistered: [], plateReachable: true } as never)
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig).not.toHaveBeenCalled()
+    expect((w.get('[data-testid="ec-sys-0"]').element as HTMLInputElement).value)
+      .toBe('crm')
     w.unmount()
   })
 })
