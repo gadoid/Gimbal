@@ -23,7 +23,7 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from sqlalchemy import select, text, update
@@ -38,6 +38,10 @@ from .cron_expr import next_fire
 from .run_materialize import referenced_services
 from .run_semantics import PIN, ref_category
 from .scenario_store import definition_from_payload, steps_from_payload
+
+if TYPE_CHECKING:                     # 只为类型标注:运行期在函数内取
+    from .integration_context import ConsentInputs
+
 
 # 与 gimbal/protocols/result.py 同口径(评审 E1:state_vars 不收敏感键)
 _REDACT_KEYS = ("authorization", "cookie", "x-auth-token", "token",
@@ -1003,35 +1007,34 @@ async def resolve_confirmation_shape(
         row_dict=row_dict, dataset_name=dataset_name)
 
 
+async def confirmation_inputs(
+    db, tpl: IntegrationTask, scen: ComposerScenario,
+    shape: ConfirmationShape,
+    exec_config: dict | None = None,
+) -> ConsentInputs:
+    """shape(装载行)→ 同意指纹的输入(确认提交面:指纹与跨环境判定
+    共用同一份,模板环境只解析一次)。装袋只有一处
+    (:mod:`integration_context`)。``exec_config``(0072)= 绑定解析出的
+    指纹组块(:func:`exec_config.fingerprint_block`;无配置 = None)。
+    别名查询失败向上抛(确认面 503 口径)。"""
+    from . import integration_context as _ic
+
+    return await _ic.consent_inputs_of_shape(
+        db, tpl, scen, shape, exec_config=exec_config)
+
+
 async def confirmation_fingerprint(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
     exec_config: dict | None = None,
 ) -> str:
     """shape(装载行)→ 同意指纹(订阅摘要 / 重确认 / 派发前三个
-    计算点同一算法)。``exec_config``(0072)= 绑定解析出的指纹组块
+    计算点同一算法;输入由 :func:`confirmation_inputs` 一处装齐)。
+    ``exec_config``(0072)= 绑定解析出的指纹组块
     (:func:`exec_config.fingerprint_block`;无配置 = None)。别名
     查询失败向上抛(确认面 503 口径)。"""
-    # 目标身份先取快照:别名/绑定查询可能中途提交并使 ORM 行过期
-    # (过期属性的同步读 = MissingGreenlet),快照必须落袋于任何
-    # 内部 await 之前。
-    target_identity = await _target_identity_of(db, tpl, scen)
-    alias_urls = await _alias_urls_of(
-        db, scen.payload, await _template_env(db, scen, shape.scheme_payload))
-    from .service_aliases import credential_alias_hits
-    hits = await credential_alias_hits(
-        db, definition_from_payload(scen.payload).get("steps") or [],
-        shape.bindings)
-    slot_bindings = await _slot_bindings_of(
-        db, tpl, scen, shape.scheme_payload, shape.row_dict)
-    return consent_fingerprint_of(
-        scen.payload, shape.scheme_payload, shape.row_dict,
-        shape.confirmation["triggerCron"], alias_urls,
-        alias_creds=hits, slot_bindings=slot_bindings,
-        scheme_identity=await _scheme_identity_of(db, shape.scheme),
-        target_identity=target_identity,
-        confirmation=shape.confirmation,
-        exec_config=exec_config)
+    inputs = await confirmation_inputs(db, tpl, scen, shape, exec_config)
+    return inputs.fingerprint()
 
 
 async def _scheme_of_subscription(
@@ -1087,7 +1090,7 @@ async def subscription_view(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
     exec_config: dict | None = None,
-) -> dict:
+) -> tuple[dict, ConsentInputs]:
     """订阅确认摘要(W0a③ + 0071):只暴露执行所需结构信息(步骤
     系统·方法·只读标记、凭证别名、服务地址、数据集名、cron),不含
     场景全文与数据值(私有场景可见性边界,§2.1)。
@@ -1103,12 +1106,14 @@ async def subscription_view(
     integration 取当前定义),readonly 与只读闸同口径 —— 含
     ``query_safe``(如 jira search 是 POST 但实际只读)。契约不可得
     显示「未知方法」且标「写」(fail-closed:看不出写不写的按写对待)。
+
+    返回 ``(摘要, 指纹输入)``:输入就是这份摘要的指纹所用的那一份
+    (模板环境、服务地址各只解析一次)—— 调用方另有要用模板环境的
+    地方(跨环境判定)直接拿它,不再解析第二遍。
     """
     aliases = await _auth_aliases_of(db, scen.payload, shape.bindings)
-    alias_urls = await _alias_urls_of(
-        db, scen.payload, await _template_env(db, scen, shape.scheme_payload))
-    fp = await confirmation_fingerprint(
-        db, tpl, scen, shape, exec_config)
+    inputs = await confirmation_inputs(db, tpl, scen, shape, exec_config)
+    fp = inputs.fingerprint()
     meta_plate = (((definition_from_payload(scen.payload) or {}).get("meta") or {})
                   .get("plate") or {})
     steps = []
@@ -1133,12 +1138,13 @@ async def subscription_view(
     echo = dict(shape.confirmation)
     if echo.get("credentialSource") is None:
         echo["credentialSource"] = "personal"
-    return {"fingerprint": fp,
-            "confirmation": echo,
-            "schemeUid": shape.confirmation["schemeUid"],
-            "steps": steps, "authAliases": aliases,
-            "baseUrls": alias_urls, "datasetName": shape.dataset_name,
-            "cron": shape.confirmation["triggerCron"]}
+    return ({"fingerprint": fp,
+             "confirmation": echo,
+             "schemeUid": shape.confirmation["schemeUid"],
+             "steps": steps, "authAliases": aliases,
+             "baseUrls": inputs.alias_urls, "datasetName": shape.dataset_name,
+             "cron": shape.confirmation["triggerCron"]},
+            inputs)
 
 
 async def scenario_aliases(

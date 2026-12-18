@@ -64,6 +64,7 @@ from ..models.execution_runtime import IntegrationCancellationOutbox
 from ..models.integration_subscription import IntegrationSubscription
 from ..models.integration_task import IntegrationTask
 from . import execution_queue as _eq
+from . import integration_context as _ic
 from . import integration_runner as _ir
 from .cron_expr import next_fire
 from .executor_registry import active_instance
@@ -548,7 +549,6 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         strip_row_binding_columns,
     )
     from .run_semantics import working_preview
-    from .service_aliases import credential_alias_hits
 
     now = _ir._now()
 
@@ -569,6 +569,9 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                     f"运行方案「{scheme.name}」处于待修复状态(组合依赖受阻),"
                     "执行已暂停;请在方案修复入口完成修复后重新确认订阅",
                     pause_reason="scheme_blocked")
+    # 场景定义只解包一次(纯函数,取 payload.definition):同一次解析里
+    # 令牌范围、指纹输入、换用表、圈定、跨环境判定、预检硬门共用这一份
+    definition = _dfp(scen.payload)
 
     if working_preview(scen.payload):
         raise _fail("channel",
@@ -611,8 +614,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                         pause_reason=at_svc.PAUSE_TOKEN_EXPIRED)
         # #6 超出令牌范围(绑定取 _exec_shape_of_scheme 的方案绑定)
         _used = await at_svc.used_sets_for_definition(
-            db, _dfp(scen.payload), dict(scheme_payload.get("serviceBindings")
-                                         or {}),
+            db, definition, dict(scheme_payload.get("serviceBindings") or {}),
             project_id=scen.project_id)
         if (sub.credential_source == "project"
                 and not at_svc.is_project_token(_token)):
@@ -724,17 +726,17 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         alias_urls = await _ir._alias_urls_of(db, scen.payload, tpl_env)
     except Exception as e:
         raise _fail("channel", f"服务地址解析失败,本轮未执行: {e}") from e
-    hits = await credential_alias_hits(
-        db, _dfp(scen.payload).get("steps") or [], bindings)
-    fp = _ir.consent_fingerprint_of(
-        scen.payload, scheme_payload, row_dict,
-        sub.trigger_cron, alias_urls, alias_creds=hits,
-        slot_bindings=await _ir._slot_bindings_of(
-            db, tpl, scen, scheme_payload, row_dict),
-        scheme_identity=await _ir._scheme_identity_of(db, scheme),
-        target_identity=await _ir._target_identity_of(db, tpl, scen),
+    # 指纹输入一处装齐(目标身份、凭证默认命中、行级绑定、方案身份;环境
+    # 与地址是上面刚解析的那一份)—— 与确认摘要、确认提交、收口重算同
+    # 一装袋(integration_context)。DTO 里的确认投影与方案身份也取这
+    # 一份:同一次解析里这两个事实不再算第二遍(此前 DTO 另算,与指纹
+    # 之间隔着装载)。
+    inputs = await _ic.consent_inputs(
+        db, tpl, scen, scheme=scheme, scheme_payload=scheme_payload,
+        bindings=bindings, row_dict=row_dict,
         confirmation=_ir.confirmation_of_subscription(sub),
-        exec_config=_cfg_block)
+        exec_config=_cfg_block, template_env=tpl_env, alias_urls=alias_urls)
+    fp = inputs.fingerprint()
     if (sub.consent_fingerprint or "") != fp:
         raise _fail("auth",
                     "模板内容已变更(场景/方案/数据集/服务地址/执行配置),"
@@ -754,7 +756,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     from .service_aliases import BindingAliasInvalid
     try:
         _cfg_slot = await resolve_subscription_swap_map(
-            db, _dfp(scen.payload), bindings, _cfg_row)
+            db, definition, bindings, _cfg_row)
     except BindingAliasInvalid as e:
         raise _fail(
             "auth",
@@ -765,7 +767,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         from .service_aliases import exec_auth_aliases_of_definition
         _used_aliases = {_cfg_slot.get(a, a) for a in
                          await exec_auth_aliases_of_definition(
-                             db, _dfp(scen.payload), bindings)}
+                             db, definition, bindings)}
         _off = sorted(_used_aliases - set(_cfg_choice.circled))
         if _off:
             raise _fail("auth",
@@ -790,7 +792,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         # 基础设施故障:本轮失败、不暂停(重新抛出领域失败,不是盲接)
         try:
             _cross = await cross_env_swap_of(
-                db, scen, _dfp(scen.payload), bindings, _cfg_slot, tpl_env)
+                db, scen, definition, bindings, _cfg_slot, tpl_env)
         except Exception as e:
             raise _fail("channel",
                         f"换用后的执行环境解析失败,本轮未执行: {e}") from e
@@ -799,16 +801,20 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                 *_cross, face="dispatch"), pause_reason="precheck_config")
 
     holder = sub.holder_id
+    # 凭证池一次解析,往下都用这一份:预检硬门、装载、首行账号列、DTO
+    # 此前各算一次(一次派发最多 4 次),成员关系在中间被改时四处可能
+    # 各说各话;现在的值 = 原来第一次(硬门)那一次。
+    cred_project_id = await _ir.instance_cred_project_id(db, sub, tpl)
     # M3 §8.5 预检硬门 —— 与装载同一份换用表(2026-12-18 第十份评审
     # P1-02:此前这里漏传,硬门查的是被换掉的声明身份,只有换用目标有
     # 账户的合法订阅被暂停 missing_credential、要求登记一个不会用的账户)
     try:
         await precheck_hard_gate(
             db, project_id=scen.project_id,
-            definition=_dfp(scen.payload),
+            definition=definition,
             user_id=holder or -1, bindings=bindings,
             slot_map=_cfg_slot or None,
-            cred_project_id=await _ir.instance_cred_project_id(db, sub, tpl),
+            cred_project_id=cred_project_id,
             env=tpl_env)
     except PrecheckGateError as e:
         _reason = ("missing_credential" if e.code in _GATE_CREDENTIAL_CODES
@@ -833,7 +839,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                 {k: list(v) for k, v in
                  (carry_removals_for(_cfg_choice) or {}).items()}
                 if _cfg_choice is not None else None),
-            cred_project_id=await _ir.instance_cred_project_id(db, sub, tpl))
+            cred_project_id=cred_project_id)
     except MissingAuthAliases as e:
         raise _fail("auth", f"缺少凭证: {','.join(e.missing)}",
                     pause_reason="missing_credential") from e
@@ -845,9 +851,8 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     _refs = row_binding_refs(row_dict)
     row_over: dict = {}
     if _refs:
-        _cred_pid = await _ir.instance_cred_project_id(db, sub, tpl)
         _hit, _miss, _amb = await lookup_row_bindings(
-            db, holder, set(_refs.items()), cred_project_id=_cred_pid)
+            db, holder, set(_refs.items()), cred_project_id=cred_project_id)
         if _miss or _amb:
             raise _fail("auth",
                         "数据集账号列缺少/歧义绑定: " + ",".join(
@@ -856,7 +861,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         try:
             row_over = await resolve_row_bindings(
                 _ir.db_module.SessionLocal, holder, set(_refs.items()),
-                cred_project_id=_cred_pid)
+                cred_project_id=cred_project_id)
         except AuthResolveError as e:
             raise _fail("auth", f"凭证解析失败: {e}",
                         pause_reason="missing_credential") from e
@@ -875,11 +880,11 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     converted = (await plate_client.convert(composed)).get("converted") or {}
 
     dto = {
-        "confirmation": _ir.confirmation_of_subscription(sub),
+        "confirmation": inputs.confirmation,
         "execConfig": {"id": sub.exec_config_id,
                        "revision": sub.exec_config_revision,
                        "block": _cfg_block or None},
-        "schemeIdentity": await _ir._scheme_identity_of(db, scheme),
+        "schemeIdentity": inputs.scheme_identity,
         "schemePayloadVersion": getattr(scheme, "revision", None)
         if scheme is not None else None,
         "aliasUrls": alias_urls,
@@ -888,7 +893,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         "carry": _prep_carry_snapshot(prep.carry_ctx),
         "convertedTarget": converted,
         "environment": tpl_env,
-        "credProjectId": await _ir.instance_cred_project_id(db, sub, tpl),
+        "credProjectId": cred_project_id,
         "scenarioOwnerId": scen.owner_id,
         "scenarioProjectId": scen.project_id,
         "datasetRow": row_dict,
@@ -1761,22 +1766,14 @@ async def _reconfirm_fingerprint_now(db, sub, tpl) -> str | None:
         # 模板环境解析失败不再降级成「无环境」去硬算指纹(第十二份评审
         # P2-01 的同款:降级后的地址与确认时不同,会被说成「又变了」)——
         # 按失败口径交给外层返回 None。这条路径本身是 fail-closed(重算
-        # 不出来就不恢复),但不再把「算不出」说成「内容变了」。
-        tpl_env = await _ir._template_env(db, scen, scheme_payload)
-        alias_urls = await _ir._alias_urls_of(db, scen.payload, tpl_env)
-        from ..services.scenario_store import definition_from_payload as _dfp
-        from .service_aliases import credential_alias_hits
-        hits = await credential_alias_hits(
-            db, _dfp(scen.payload).get("steps") or [], bindings)
-        return _ir.consent_fingerprint_of(
-            scen.payload, scheme_payload, row_dict,
-            sub.trigger_cron, alias_urls, alias_creds=hits,
-            slot_bindings=await _ir._slot_bindings_of(
-                db, tpl, scen, scheme_payload, row_dict),
-            scheme_identity=await _ir._scheme_identity_of(db, scheme),
-            target_identity=await _ir._target_identity_of(db, tpl, scen),
+        # 不出来就不恢复),但不再把「算不出」说成「内容变了」。装袋与
+        # 派发前同一处(integration_context):查询异常从这里向上抛。
+        inputs = await _ic.consent_inputs(
+            db, tpl, scen, scheme=scheme, scheme_payload=scheme_payload,
+            bindings=bindings, row_dict=row_dict,
             confirmation=_ir.confirmation_of_subscription(sub),
             exec_config=_cfg_block)
+        return inputs.fingerprint()
     except Exception as e:  # noqa: BLE001
         logger.warning("integration_dispatch: 重确认指纹重算失败: %s", e)
         return None

@@ -1442,14 +1442,17 @@ async def _apply_credential_default(
 
 async def _cross_env_swap_note(
     db: AsyncSession, tpl: IntegrationTask, scen, scheme_payload: dict,
-    bindings: dict, cfg_row, *, face: str = "confirm",
+    bindings: dict, cfg_row, *, face: str = "confirm", template_env=None,
 ) -> str | None:
     """跨环境换用的不支持原因 —— 摘要、确认提交、恢复与派发同一判定
     (``integration_dispatch.cross_env_swap_of``;第十二份评审:此前允许
     用户确认出一份必然无法运行的订阅,第一次触发才被告知不支持)。
     None = 没有跨环境换用。失效的换用(目标已删 / 重指)不在这里报:
     派发段按 precheck_config 暂停并点名。环境解析的基础设施故障向上
-    抛,调用方按订阅面 503 收口。"""
+    抛,调用方按订阅面 503 收口。
+
+    ``template_env``:摘要与确认提交面把指纹输入里那一份模板环境传进来
+    (同一次请求里不解析第二遍);恢复面不传,在这里解析。"""
     from ..services import integration_dispatch as _idp
     from ..services.scenario_store import definition_from_payload
     from ..services.service_aliases import BindingAliasInvalid
@@ -1462,8 +1465,9 @@ async def _cross_env_swap_note(
         return None
     if not slot_map:
         return None
-    template_env = await integration_runner._template_env(
-        db, scen, scheme_payload)
+    if template_env is None:
+        template_env = await integration_runner._template_env(
+            db, scen, scheme_payload)
     hit = await _idp.cross_env_swap_of(
         db, scen, definition, bindings, slot_map, template_env)
     return (None if hit is None
@@ -1516,12 +1520,14 @@ async def _summary_for(
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
-        out = await integration_runner.subscription_view(
+        out, inputs = await integration_runner.subscription_view(
             db, tpl, scen, shape, exec_config=cfg_block)
         # 跨环境换用:摘要阶段就给出不支持的原因(前端据此提示并禁用
-        # 确认;与确认提交、恢复、派发同一判定)
+        # 确认;与确认提交、恢复、派发同一判定)。模板环境取指纹输入里
+        # 那一份 —— 同一次请求里不解析第二遍。
         out["crossEnvSwap"] = await _cross_env_swap_note(
-            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row)
+            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row,
+            template_env=inputs.template_env)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message,
                    404 if e.code == "scenario_not_found" else 422) from None
@@ -1665,11 +1671,14 @@ async def subscribe_task(
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
-        fp = await integration_runner.confirmation_fingerprint(
+        # 指纹输入装一次:指纹与下面的跨环境判定共用同一份模板环境
+        inputs = await integration_runner.confirmation_inputs(
             db, tpl, scen, shape, exec_config=cfg_block)
+        fp = inputs.fingerprint()
         # 跨环境换用:服务端校验(摘要已提示并禁用确认,这里是最终保护)
         _cross_env = await _cross_env_swap_note(
-            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row)
+            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row,
+            template_env=inputs.template_env)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message, 422) from None
     except PlateUnavailableError as e:
