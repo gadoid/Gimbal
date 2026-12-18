@@ -681,3 +681,95 @@ async def test_stale_swap_target_pauses_the_subscription(
     assert sub.paused_reason == "precheck_config"
     assert "jira-svc-uat" in (sub.last_error or "")
     assert "换用" in (sub.last_error or "")
+
+
+# ── 集成预检与实际装载同一份换用表(第十份评审 P1-02,2026-12-18)────
+
+
+async def _swap_subscription(client, pm, tag: str, *,
+                             accounts: tuple[str, ...]):
+    """带换用的订阅布景:声明条目 A(jira-svc,步骤的服务键即条目名)被
+    执行配置换用为 B(jira-svc-uat),同基础服务、同标签;服务主档行 +
+    登录口实例 + 两个条目;``accounts`` 里的账户种进持有人个人池与项目池
+    两处(订阅缺省用哪个池不影响断言)。返回 (订阅人请求头, 模板 id,
+    订阅人 uid)。"""
+    from app.core.security import fernet_encrypt
+    from app.models import AuthAccount, Service, ServiceIdentity, SystemEnvInstance
+
+    from tests.helpers import seed_service_runtime
+
+    pm.fulls.update(FULLS)
+    a, b = f"ec_{tag}_1", f"ec_{tag}_2"
+    u1 = await register_and_login(client, a, "pw123456")
+    u2 = await register_and_login(client, b, "pw123456")
+    tid = await _mk_normal_tid(client, u1, f"sc-{tag}", {"jira": "1.0#1"},
+                               owner=a, member=b)
+    uid2 = await _user_id(b)
+    pid = await _normal_pid(f"np-sc-{tag}")     # _mk_normal_tid 的项目名
+    env = await seed_service_runtime("jira-svc")
+    users = {"jira-svc": f"{tag}-a", "jira-svc-uat": f"{tag}-b"}
+    async with db_module.SessionLocal() as s:
+        s.add(Service(name="jira-svc", system="jira", kind="plate"))
+        s.add(SystemEnvInstance(system="jira", env_id=env,
+                                login_url="http://jira-login"))
+        for alias, user in users.items():
+            s.add(ServiceIdentity(alias_name=alias, base_service="jira-svc",
+                                  env_id=env, ref_mode="username",
+                                  ref_username=user))
+        for alias in accounts:
+            for owner, project in ((uid2, None), (None, pid)):
+                s.add(AuthAccount(
+                    owner_id=owner, project_id=project, system="jira",
+                    env_id=env, username=users[alias],
+                    password_enc=fernet_encrypt("p"), is_default=False))
+        await s.commit()
+    cfg = (await client.post("/api/exec-configs", headers=u2, json={
+        "name": "换uat", "systems": [{"service": "jira-svc",
+                                      "aliases": ["jira-svc", "jira-svc-uat"],
+                                      "bindings": {"jira-svc": "jira-svc-uat"}}]}
+    )).json()
+    assert cfg.get("id"), cfg
+    r, _p = await _subscribe_with(client, u2, tid, cfg["id"])
+    assert r.status_code == 200, r.text
+    return u2, tid, uid2
+
+
+async def test_subscription_runs_when_only_the_swapped_target_has_an_account(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """预检与装载消费同一份换用表:项目 / 个人池里只有换用目标 B 的账户
+    —— 实际执行用的是 B,订阅应照常跑完。此前集成链调预检硬门时漏传
+    换用表,硬门检查的是被换掉的声明身份 A,合法订阅被暂停
+    missing_credential、要求登记一个根本不会用的账户。装载清单直接断言:
+    注入标签是声明条目 A、取用的是换用目标 B 的账户(§3.112 记的那个
+    缺口 —— 集成链「全绿换用运行」只有变异守、没有直接断言 —— 补上)。"""
+    from app.services import run_prepare as _rp
+
+    loaded: list[tuple[str, str]] = []
+    _orig = _rp.prepare_exec
+
+    async def _capture(*a, **kw):
+        prep = await _orig(*a, **kw)
+        loaded.extend((r.alias, r.username) for r in prep.resolved_auths)
+        return prep
+
+    monkeypatch.setattr(_rp, "prepare_exec", _capture)   # 集成链调用时才按名导入
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swpa", accounts=("jira-svc-uat",))
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "idle", sub.last_error
+    assert set(loaded) == {("jira-svc", "swpa-b")}, loaded
+
+
+async def test_subscription_pauses_when_the_swapped_target_has_no_account(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """对照:只有声明身份 A 的账户 —— 实际装载的 B 缺账户,订阅暂停
+    missing_credential,错误点名 B(不是那个有账户、也不会被用到的 A)。"""
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swpb", accounts=("jira-svc",))
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "paused", sub.last_error
+    assert sub.paused_reason == "missing_credential"
+    assert "jira-svc-uat" in (sub.last_error or "")
+    assert "预检未过(account_missing)" in (sub.last_error or "")

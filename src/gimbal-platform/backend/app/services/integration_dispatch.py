@@ -675,12 +675,15 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                         pause_reason="precheck_config")
 
     holder = sub.holder_id
-    # M3 §8.5 预检硬门
+    # M3 §8.5 预检硬门 —— 与装载同一份换用表(2026-12-18 第十份评审
+    # P1-02:此前这里漏传,硬门查的是被换掉的声明身份,只有换用目标有
+    # 账户的合法订阅被暂停 missing_credential、要求登记一个不会用的账户)
     try:
         await precheck_hard_gate(
             db, project_id=scen.project_id,
             definition=_dfp(scen.payload),
             user_id=holder or -1, bindings=bindings,
+            slot_map=_cfg_slot or None,
             cred_project_id=await _ir.instance_cred_project_id(db, sub, tpl),
             env=tpl_env)
     except PrecheckGateError as e:

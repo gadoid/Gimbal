@@ -47,6 +47,7 @@ from .test_adhoc_run import (
     _seed_target,
     _seed_user_auth,
     _snapshot,
+    _step,
     _wait_terminal,
 )
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
@@ -278,3 +279,52 @@ async def test_executor_env_and_addresses_follow_the_swapped_identity(
     assert cases[0]["slot_map"] == {SVC: UAT}
     resolved = ex.config_json["resolvedServices"]
     assert resolved[SVC]["url"] == "https://settle.uat.local"
+
+
+async def test_multi_identity_swap_resolves_one_env(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """多身份换用后的环境判定(第十份评审 P1-01):两步 —— 第 1 步声明
+    SIT、执行配置换用为 UAT;第 2 步声明 UAT、不换用。最终身份都是 UAT,
+    应 201、两个服务地址都是 UAT 的。此前路由层的 env_mixed 兜底按声明
+    身份算(SIT + UAT),合法请求被误判混拼 409;派发段(按最终身份)
+    根本到不了。"""
+    from ._fanout_stub import _capture_fanout
+
+    _h, uid = await _swap_ready(client, plate_mock, "ad_cfg_multi",
+                                swap_in_scope=False)
+    cfg_id = await _swap_config(uid)             # {SVC: UAT}
+    # 令牌范围:两个服务键都在范围内;凭证只放行最终身份 UAT 的账户
+    h = await _personal(client, "ad_cfg_multi", scope_aliases=(SVC, UAT),
+                        cred_usernames=(UAT_USER,))
+    cases = await _capture_fanout(monkeypatch)
+    r = await _post(client, h, {"steps": [_step(), _step(service=UAT)],
+                                "execConfigId": cfg_id})
+    assert r.status_code == 201, r.text
+    ex = await _wait_terminal(r.json()["executionId"])
+    assert ex.status == "done", str(ex.config_json)[:300]
+    assert cases[0]["slot_map"] == {SVC: UAT}
+    resolved = ex.config_json["resolvedServices"]
+    assert {resolved[SVC]["url"], resolved[UAT]["url"]} == {
+        "https://settle.uat.local"}
+
+
+async def test_mixed_env_without_a_swap_is_still_rejected(
+    client, plate_mock: PlateMock,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """路由层那份按声明身份的 env_mixed 兜底删掉之后,真正的混环境仍被
+    拒:两个声明身份分属 SIT / UAT、没有换用把它们折到同一环境 —— 409
+    env_mixed,明细点名两个条目(与删除前同码同形);不建执行行。拒绝点
+    是 prepare_adhoc 的校验链(check_addresses / resolve_versions,按最终
+    身份 —— 无换用时声明身份就是最终身份);派发段的环境解析同样按最终
+    身份,是装载前的第二道(变异核对见台账 §3.113)。"""
+    _h, _uid = await _swap_ready(client, plate_mock, "ad_cfg_mixed0",
+                                 swap_in_scope=False)
+    h = await _personal(client, "ad_cfg_mixed0", scope_aliases=(SVC, UAT),
+                        cred_usernames=("qa-cred-user", UAT_USER))
+    r = await _post(client, h, {"steps": [_step(), _step(service=UAT)]})
+    assert r.status_code == 409, r.text
+    det = r.json()["detail"]
+    assert det["code"] == "env_mixed"
+    assert set(det["identities"]) == {SVC, UAT}
+    assert await _executions() == []

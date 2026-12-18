@@ -420,23 +420,16 @@ async def _post_adhoc_run(
         scenario_id=run_prepare.adhoc_placeholder_id(run_id),
         payload=payload, source_type="ad_hoc")
     # §7.1 追溯:临时调用地址全部经 ③(标签部署地址;§8.2 链 =
-    # 身份标签 > 平台默认);无内置认证、无范围外目标。EnvMixed →
-    # 409(M3 §8.5;正常时序里 check_addresses 已先拦,此处兜底)。
-    from ..services import env_chain as _ec, service_aliases as sa_svc
-    try:
-        _trace_env = await _ec.resolve_execution_tag(
-            db, identity_names=used.aliases)
-    except _ec.EnvMixed as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "env_mixed", "message": str(e),
-                    "identities": e.entries}) from None
-    alias_urls = await sa_svc.base_urls_for(
-        db, used.aliases, env=_trace_env)
+    # 身份标签 > 平台默认);无内置认证、无范围外目标。服务地址与环境
+    # 不在这里算(2026-12-18 第十份评审 P1-01):此前路由层按**声明身份**
+    # 自己推一次环境做 env_mixed 兜底与地址预计算 —— 换用后的最终身份
+    # 都在同一环境时,声明身份 SIT + UAT 会被误判混拼 409,合法请求到不了
+    # 派发段。现在 resolvedServices 只由派发段按生效环境生成(同一份换算
+    # 表折出的最终身份);混环境由 prepare_adhoc 的校验链按最终身份先报
+    # (check_addresses / resolve_versions,同码 409、同 identities 明细),
+    # 派发段的环境解析同样按最终身份,是装载前的第二道 —— 这一层不再有
+    # 独立的环境判定。
     trace = {
-        "resolvedServices": {
-            svc: {"url": alias_urls.get(svc), "source": "alias", "alias": svc}
-            for svc in used.aliases},
         "builtinAuths": [],
         "token": {"id": principal.token.id, "name": principal.token.name,
                   "kind": principal.token.kind},
