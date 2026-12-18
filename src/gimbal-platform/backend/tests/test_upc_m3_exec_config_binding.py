@@ -630,3 +630,54 @@ def test_0072_upgrade_leg() -> None:
                 assert rev2 == 1, "升级后的库上触发器推进内容版本"
         finally:
             eng.dispose()
+
+
+async def test_stale_swap_target_pauses_the_subscription(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """换用目标在确认之后失效(被删;引用计数管不到执行配置的 JSON):
+    订阅暂停 precheck_config、错误点名换用(第九份评审 P1-02,2026-12-18)
+    —— 不静默回退成「按声明身份执行」(那会把另一条有效的换用一起丢掉,
+    无人值守的订阅也拿不到任何提示)。恢复路径与圈定未覆盖同款:修执行
+    配置后 resume。"""
+    from app.models import ServiceIdentity
+    from sqlalchemy import delete as sa_delete
+
+    from tests.helpers import seed_service_runtime
+
+    plate_mock.fulls.update(FULLS)
+    u1 = await register_and_login(client, "ec_sw1", "pw123456")
+    u2 = await register_and_login(client, "ec_sw2", "pw123456")
+    tid = await _mk_normal_tid(client, u1, "sc-ecsw", {"jira": "1.0#1"},
+                               owner="ec_sw1", member="ec_sw2")
+    uid2 = await _user_id("ec_sw2")
+    # 声明条目(服务键即条目名)与换用目标,同基础服务 —— 确认时写闸过,
+    # 之后目标被删(执行配置里的绑定是 JSON,引用计数管不到)
+    await seed_service_runtime("jira-svc")
+    async with db_module.SessionLocal() as s:
+        s.add(ServiceIdentity(alias_name="jira-svc", base_service="jira-svc",
+                              env_id=await seed_service_runtime("jira-svc"),
+                              ref_mode="default"))
+        s.add(ServiceIdentity(alias_name="jira-svc-uat",
+                              base_service="jira-svc",
+                              env_id=await seed_service_runtime("jira-svc"),
+                              ref_mode="default"))
+        await s.commit()
+    cfg = (await client.post("/api/exec-configs", headers=u2, json={
+        "name": "换uat", "systems": [{"service": "jira-svc",
+                                      "aliases": ["jira-svc"],
+                                      "bindings": {"jira-svc": "jira-svc-uat"}}]}
+    )).json()
+    assert cfg["id"], cfg
+    r, _p = await _subscribe_with(client, u2, tid, cfg["id"])
+    assert r.status_code == 200, r.text
+
+    async with db_module.SessionLocal() as s:
+        await s.execute(sa_delete(ServiceIdentity).where(
+            ServiceIdentity.alias_name == "jira-svc-uat"))
+        await s.commit()
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, uid2)
+    assert sub.state == "paused", sub.last_error
+    assert sub.paused_reason == "precheck_config"
+    assert "jira-svc-uat" in (sub.last_error or "")
+    assert "换用" in (sub.last_error or "")

@@ -636,18 +636,32 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     # 0072 换池取用与圈定即承诺
     _cfg_choice = (_cfg_choice_of(_cfg_row, explicit=True)
                    if _cfg_row is not None else None)
+    # 换用表在这一处解析一次,圈定检查与装载(prepare_exec(slot_map=…))
+    # 消费同一份(第九份评审 P1-02,2026-12-18):换用目标在确认之后被
+    # 删 / 重指 → 订阅暂停 precheck_config(与圈定未覆盖同款收口),不
+    # 静默回退成「按声明身份执行」—— 那会把另一条有效的换用一起丢掉,
+    # 无人值守的订阅更是拿不到「执行身份 ≠ 授权意图」的任何提示;基础
+    # 设施故障不吞 —— 交给任务体外层的解析段兜底(本轮失败、订阅不
+    # 暂停,保住重试能力)。
     _cfg_slot: dict[str, str] = {}
     if (_cfg_choice is not None and _cfg_choice.explicit
             and _cfg_choice.bindings):
-        from .service_aliases import slot_lookup_overrides as _slo
+        from .service_aliases import (
+            BindingAliasInvalid,
+        )
+        from .service_aliases import (
+            slot_lookup_overrides as _slo,
+        )
         try:
             _cfg_slot = dict(await _slo(
                 db, _dfp(scen.payload).get("steps") or [],
                 bindings, _cfg_choice.bindings))
-        except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "integration_dispatch: 配置换用解析失败,按无换用执行:%s", e)
-            _cfg_slot = {}
+        except BindingAliasInvalid as e:
+            raise _fail(
+                "auth",
+                f"绑定配置的换用已失效({e.service} → {e.alias}),"
+                f"{e.message} —— 订阅已暂停;请修执行配置后恢复",
+                pause_reason="precheck_config") from None
     if _cfg_choice is not None and _cfg_choice.circled:
         from .service_aliases import exec_auth_aliases_of_definition
         _used_aliases = {_cfg_slot.get(a, a) for a in
@@ -686,7 +700,7 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
             scenario_owner_id=scen.owner_id,
             environment=tpl_env,
             project_id=scen.project_id,
-            slot_overrides=_cfg_slot or None,
+            slot_map=_cfg_slot or None,
             exec_carry_overrides=carry_overrides_for(_cfg_choice),
             exec_carry_removals=(
                 {k: list(v) for k, v in

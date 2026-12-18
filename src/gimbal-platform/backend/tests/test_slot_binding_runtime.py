@@ -28,7 +28,10 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import sqlalchemy as sa
 from app.core import db as db_module
+from app.core.security import fernet_encrypt
+from app.models import AuthAccount, ServiceIdentity
 from app.models.exec_config import ExecConfig
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import scenario_store
@@ -421,3 +424,81 @@ async def test_dispatch_without_context_rejects_a_stale_swap(
                 exec_replay=None, ctx=None)
     assert ei.value.code == "slot_alias_mismatch"
     assert ei.value.extra == {"service": A, "alias": B}
+
+
+async def test_trace_resolved_services_follow_the_swapped_identity(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """库场景的追溯与执行同源(第九份评审 P2-01):换用跨环境时,
+    config_json 的 resolvedServices 必须记实际执行环境的地址 —— 此前
+    路由层按声明身份自己推环境,换用到别的环境时记录的是原环境地址。"""
+    from app.models import Deployment, SystemEnvInstance
+    from app.models.execution import Execution
+
+    plate_mock.behaviour = "echo"
+    h = await register_and_login(client, "rt_trace", "pw123456")
+    uid = await _user_id("rt_trace")
+    env1, env2 = await _env("env-rt-trace1"), await _env("env-rt-trace2")
+    await _identity(A, env1, "rt_trace-a")
+    await _identity(B, env2, "rt_trace-b")
+    await _account(uid, env1, "rt_trace-a")
+    await _account(uid, env2, "rt_trace-b")
+    async with db_module.SessionLocal() as s:
+        for e, url in ((env1, "http://trace-sit"), (env2, "http://trace-uat")):
+            s.add(Deployment(base_service=SVC, env_id=e, base_url=url))
+            s.add(SystemEnvInstance(system=SVC, env_id=e, line="1.0",
+                                    login_url="http://trace-login"))
+        await s.commit()
+    r = await client.post("/api/scenarios", headers=h, json=make_draft(
+        "sc-rt-trace", steps=[_step(A)]))
+    assert r.status_code in (200, 201), r.text
+    scheme_id = (await _mk_custom(client, h, "sc-rt-trace"))["schemeId"]
+    cfg_id = await _swap_config(client, h, {A: B}, circled=(A, B))
+    _patch_launch_capture(monkeypatch, [])
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId="sc-rt-trace", schemeId=scheme_id, dataSetIds=[],
+        serviceBindings={SVC: {"alias": A}}, execConfigId=cfg_id))
+    assert r.status_code == 201, r.text
+    async with db_module.SessionLocal() as s:
+        cfg = (await s.execute(sa.select(Execution.config_json).where(
+            Execution.scenario_id == "sc-rt-trace"))).scalar_one()
+    assert cfg["resolvedServices"][SVC]["url"] == "http://trace-uat"
+
+
+async def test_prepare_exec_consumes_the_precomputed_swap_map(client):
+    """装载消费调用方解析好的那一份换用表(第九份评审 P1-02 的第 4 点):
+    集成链在圈定检查时解析过一次,prepare_exec 不再自己解析、也没有
+    「解析失败按无换用」的静默回退 —— 换用表就是装载的换用表。"""
+    from app.models import Service
+    from app.services import run_prepare
+    from sqlalchemy import select as sa_select
+
+    A2, B2 = "t24-pa", "t24-pb"
+    await register_and_login(client, "rt_prep", "pw123456")
+    uid = await _user_id("rt_prep")
+    env = await _env("env-rt-prep")
+    async with db_module.SessionLocal() as s:
+        if (await s.execute(sa_select(Service.id).where(
+                Service.name == SVC))).scalar_one_or_none() is None:
+            s.add(Service(name=SVC, system=SVC, kind="plate"))
+        for alias, user in ((A2, "rt_prep-a"), (B2, "rt_prep-b")):
+            s.add(ServiceIdentity(alias_name=alias, base_service=SVC,
+                                  env_id=env, ref_mode="username",
+                                  ref_username=user))
+        for user in ("rt_prep-a", "rt_prep-b"):
+            s.add(AuthAccount(owner_id=uid, system=SVC, env_id=env,
+                              username=user,
+                              password_enc=fernet_encrypt("p"),
+                              is_default=False))
+        await s.commit()
+
+    async def _usernames(slot_map):
+        prep = await run_prepare.prepare_exec(
+            db_module.SessionLocal, make_draft(
+                "sc-rt-prep", steps=[_step(A2)]),
+            owner_id=uid, resolve_mode="none", with_auth=True,
+            slot_map=slot_map)
+        return {r.alias: r.username for r in prep.resolved_auths}
+
+    assert (await _usernames({A2: B2}))[A2] == "rt_prep-b"     # 换用生效
+    assert (await _usernames(None))[A2] == "rt_prep-a"         # 对照:声明条目

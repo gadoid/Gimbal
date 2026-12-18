@@ -246,3 +246,35 @@ async def test_scope_check_and_dispatch_consume_one_swap_map(
     assert d["code"] == "exec_config_changed"
     assert d["slots"] == [{"label": SVC, "checked": UAT, "now": UAT2}]
     assert await _executions() == []
+
+
+async def test_executor_env_and_addresses_follow_the_swapped_identity(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """换用跨环境时,执行环境与服务地址跟着换用后的身份(第九份评审
+    P1-01 / P2-01 的临时调用面):版本线与凭证链早已按最终身份
+    (prepare_adhoc 校验链),但派发段的环境解析此前还按声明身份 ——
+    装载的是 UAT 的账户与版本,环境与地址却落在 SIT。断言到 worker 实参
+    (env_snapshot)与 config_json 的 resolvedServices(追溯与执行同源)。"""
+    from app.models import Environment
+
+    from ._fanout_stub import _capture_fanout
+
+    h, uid = await _swap_ready(client, plate_mock, "ad_cfg_env")
+    cfg_id = await _swap_config(uid)
+    async with db_module.SessionLocal() as s:
+        uat_env = (await s.execute(sa.select(ServiceIdentity.env_id).where(
+            ServiceIdentity.alias_name == UAT))).scalar_one()
+        sit_env = (await s.execute(sa.select(Environment.id).where(
+            Environment.is_default.is_(True)))).scalar_one()
+    cases = await _capture_fanout(monkeypatch)
+    r = await _post(client, h, {**_body(), "execConfigId": cfg_id})
+    assert r.status_code == 201, r.text
+    ex = await _wait_terminal(r.json()["executionId"])
+    assert ex.status == "done", str(ex.config_json)[:300]
+    assert len(cases) == 1
+    assert cases[0]["env_snapshot"]["environmentId"] == uat_env
+    assert cases[0]["env_snapshot"]["environmentId"] != sit_env
+    assert cases[0]["slot_map"] == {SVC: UAT}
+    resolved = ex.config_json["resolvedServices"]
+    assert resolved[SVC]["url"] == "https://settle.uat.local"

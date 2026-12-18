@@ -670,7 +670,7 @@ async def prepare_exec(
     environment: Any = None,
     project_id: int | None = None,
     cred_project_id: int | None = None,
-    slot_overrides: dict[str, str] | None = None,
+    slot_map: dict[str, str] | None = None,
     exec_carry_overrides: dict[str, dict[str, Any]] | None = None,
     exec_carry_removals: "dict[str, list[str]] | None" = None,
     skip_carry: bool = False,
@@ -686,8 +686,11 @@ async def prepare_exec(
       ``lenient`` 仅记录(执行期步骤级报错);``with_auth=False``
       供调用方在更早处已用同一函数做过 fail-fast 解析(单场景链的
       认证先行序),跳过重复解密;
-      分层②:``slot_overrides``({别名全名: 条目名},显式选定配置的
-      绑定)→ ``slot_lookup_overrides`` 换池取用,注入标签不变;
+      分层②:``slot_map``({声明条目: 池取用条目},调用方解析好的生效
+      换用表)换池取用,注入标签不变 —— 本函数不再自己解析、也没有
+      「解析失败按无换用」的静默回退(2026-12-18 第九份评审 P1-02:
+      集成链在圈定检查时解析一次,预检、圈定与装载消费同一份;失效的
+      换用在解析处暂停订阅,不在这里被吞掉);
     * 别名地址:``base_urls_for``(③层数据源;查表失败降级空表);
       ``environment``(``env_chain.EnvChoice``)= 派发时已解析的
       环境选择,并入部署表地址(缺省 = 旧 ③ 行为);
@@ -723,19 +726,8 @@ async def prepare_exec(
             scenario_owner_id=scenario_owner_id,
             project_kind=_proj_kind))
 
-    # 分层②:显式选定配置的绑定 → {声明条目: 池取用条目}(换池内
-    # 命中哪条;注入标签不变)。解析失败不阻塞(缺条目由既有 fail-fast
-    # 判定给出可读错误,覆盖层只是增强)。
-    slot_map: dict[str, str] = {}
-    if slot_overrides:
-        try:
-            async with db_factory() as s:
-                slot_map = await service_aliases.slot_lookup_overrides(
-                    s, steps, bindings, slot_overrides)
-        except Exception:  # noqa: BLE001
-            logger.opt(exception=True).warning(
-                "run_prepare: exec-config slot overrides lookup failed")
-            slot_map = {}
+    # 分层②:换用表由调用方传入(见 docstring);缺省 = 无换用
+    slot_map = slot_map or {}
 
     # ①② 凭证清单 + 解析(owner 级短会话);清单扫描源含 config.setup/
     # teardown(webhook v4 §3.2 —— setup 引用的凭证同时进清单与注入)

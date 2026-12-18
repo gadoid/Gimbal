@@ -1069,6 +1069,19 @@ async def dispatch_target(
     # authz M2a S6:绑定校验先行(§8.2 标签解析要吃有效身份集合)
     _bindings = await _validated_bindings(db, req, ctx=_ctx)
 
+    # S5 取用覆盖 + 决策 1 圈定(重跑照查快照)→ _resolve_slot_and_circled
+    # (第九份评审 P1-01:换用表先于环境解析 —— 临时调用的执行环境与服务
+    #  地址要按换用后的最终身份定:声明身份在 SIT、换用目标在 UAT 时,
+    #  版本线与凭证链早已跟最终身份(prepare_adhoc 校验链),环境不能再
+    #  按声明身份解析,否则装载的是 UAT、执行的是 SIT)
+    _slot_map, _circled = await _resolve_slot_and_circled(
+        db, steps=steps, bindings=_bindings, exec_cfg=_exec_cfg,
+        exec_replay=exec_replay, ctx=_ctx)
+    # 临时调用(令牌面专属,没有上下文):路由层范围比对用过的换用表与
+    # 这里按配置重新解析的一份核对(同上;adhoc 没有 rerun / graph)
+    if checked_slot_map is not None and _ctx is None:
+        _assert_same_slot_map(checked_slot_map, _slot_map)
+
     # ── M3 执行装配:组合垫底(单场景 JWT 面,v4 §3.2「prepare/
     #    dispatcher 后端权威垫底,不依赖前端拼全」)───────────────────
     # 生效身份 = {**组合条目, **请求绑定}(组合永远垫底,面内覆盖序
@@ -1092,7 +1105,24 @@ async def dispatch_target(
     env_choice, env_warnings, _project_id = await _resolve_execution_env(
         db, req, target=target, scenario_payload=scenario_payload,
         steps=steps, bindings=_bindings, exec_cfg=_exec_cfg,
-        exec_replay=exec_replay, env_replay=env_replay, ctx=_ctx)
+        exec_replay=exec_replay, env_replay=env_replay, ctx=_ctx,
+        slot_map=_slot_map)
+
+    # 追溯与执行同源(第九份评审 P2-01):resolvedServices 由本次生效的
+    # 环境链生成 —— 路由层预计算的那份按声明身份自己推环境,换用跨环境
+    # 时会与实际执行分叉(库场景与临时调用都覆写;重跑回放没有本段解析,
+    # 沿用调用方传入的追溯)。地址只取决于「服务键 → 基础服务 → 本环境
+    # 的部署」:换用不改基础服务(闸保证),环境对了地址就对了。
+    if trace is not None and (_ctx is not None
+                              or target.source_type == "ad_hoc"):
+        from .run_materialize import (
+            referenced_services,
+            resolve_service_sources,
+        )
+        from .service_aliases import base_urls_for
+        trace["resolvedServices"] = resolve_service_sources(
+            steps, alias_base_urls=await base_urls_for(
+                db, referenced_services(steps), env=env_choice))
 
     # fanout 计算(compute_run_fanout 单源;params 合成单虚行)→
     # _resolve_dispatch_fanout
@@ -1132,14 +1162,6 @@ async def dispatch_target(
         db, user_id, scenario_payload, _bindings,
         graph=getattr(req, "graph", None), cred_project_id=cred_project_id,
         ctx=_ctx)
-    # S5 取用覆盖 + 决策 1 圈定(重跑照查快照)→ _resolve_slot_and_circled
-    _slot_map, _circled = await _resolve_slot_and_circled(
-        db, steps=steps, bindings=_bindings, exec_cfg=_exec_cfg,
-        exec_replay=exec_replay, ctx=_ctx)
-    # 临时调用(令牌面专属,没有上下文):路由层范围比对用过的换用表与
-    # 这里按配置重新解析的一份核对(同上;adhoc 没有 rerun / graph)
-    if checked_slot_map is not None and _ctx is None:
-        _assert_same_slot_map(checked_slot_map, _slot_map)
     # M3 §8.5 预检硬门(三路径统一漏斗)→ _dispatch_precheck_gate
     await _dispatch_precheck_gate(
         db, req=req, target=target, project_id=_project_id,
@@ -1424,6 +1446,7 @@ async def _resolve_execution_env(
     scenario_payload: dict, steps: list, bindings: dict, exec_cfg,
     exec_replay: dict | None, env_replay: dict | None,
     ctx: EffectiveContext | None = None,
+    slot_map: dict[str, str] | None = None,
 ):
     """§8.2 标签解析链:**有效调用身份标签 >
     项目默认 > 平台默认**。显式注入(RunRequest/graph 的
@@ -1438,9 +1461,11 @@ async def _resolve_execution_env(
       整图,逐单元解析不可达);
     * scenario/adhoc 现解析:有效身份 = 绑定 + 执行配置换用(slot_map)
       后的取用集合;adhoc 无项目归属,身份自 payload 定义扫描
-      (call.user = 条目名,与 prepare_adhoc 校验链同口径 —— 派发侧
-      填身份名,否则执行标签恒为平台默认,校验过的
-      地址/版本线与实际执行可能不是同一套)。
+      (call.user = 条目名,与 prepare_adhoc 校验链同口径)。换用表由
+      调用方传入(dispatch_target 先于本函数解析的那一份,2026-12-18
+      第九份评审 P1-01:临时调用的执行环境必须按换用后的最终身份 ——
+      此前 ad_hoc 分支按声明身份,版本线与凭证链跟最终身份、环境与
+      地址却落回声明侧的环境)。
 
     返回 (env_choice, env_warnings, project_id);project_id 供下游
     carry/凭证/硬门坐标用(rerun 回放同样需要)。§6.3 环境告警(本次
@@ -1450,10 +1475,15 @@ async def _resolve_execution_env(
     # 身份/项目坐标先集(rerun 回放也需要 project_id 供硬门地址/分区判定)
     _tag_names: list[str] = []
     _project_id: int | None = None
+    _slot = slot_map or {}
     if target.source_type == "ad_hoc":
         from . import service_aliases as _sa
         _tag_names = list(await _sa.exec_auth_aliases_of_definition(
             db, definition_from_payload(scenario_payload), bindings))
+        # 按换用后的最终身份定环境(与 prepare_adhoc 的地址 / 版本 / 取用
+        # 三项校验同一份最终身份)
+        _tag_names = list(dict.fromkeys(
+            _slot.get(a, a) for a in _tag_names if _slot.get(a, a)))
     elif target.source_type == "scenario":
         from sqlalchemy import select as _sel
         _project_id = (await db.execute(_sel(ComposerScenario.project_id).where(
@@ -1461,11 +1491,10 @@ async def _resolve_execution_env(
         from . import service_aliases as _sa
         _tag_names = list(await _sa.exec_auth_aliases_of_definition(
             db, definition_from_payload(scenario_payload), bindings))
-        if exec_cfg is not None and exec_cfg.explicit and exec_cfg.bindings:
-            from .service_aliases import slot_lookup_overrides as _slo
-            _sm = await _slo(db, steps, bindings, exec_cfg.bindings)
-            _tag_names = list(dict.fromkeys(
-                _sm.get(a, a) for a in _tag_names if _sm.get(a, a)))
+        # 换用表用调用方传入的那一份(与装载、核对同一份),不再在这里
+        # 按配置行第二次解析
+        _tag_names = list(dict.fromkeys(
+            _slot.get(a, a) for a in _tag_names if _slot.get(a, a)))
     if ctx is not None:
         # 上下文已由 execution_context 解析:标签直接取;混拼带在 ctx 里,
         # 在这里按派发面口径报 409(位置与此前一致,先于扇出计算)
@@ -2946,7 +2975,7 @@ async def _fanout(
         bindings={k: b.model_dump(by_alias=True)
                   for k, b in (service_bindings or {}).items()},
         # 分层②:显式选定配置的条目覆盖与 carry 覆盖(纯值随配方)
-        slot_overrides=None, exec_carry_overrides=exec_carry_overrides,
+        exec_carry_overrides=exec_carry_overrides,
         exec_carry_removals=exec_carry_removals,
         # 入站参数(设计 决策 3):raw 保留字 → 跳过 carry
         skip_carry=skip_carry)
