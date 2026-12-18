@@ -349,6 +349,10 @@ export interface SubscriptionSummary {
    *  与可绑定清单(对话框选择用) */
   execConfig?: SubscriptionExecConfigRef | null
   execConfigOptions?: SubscriptionExecConfigOption[]
+  /** 绑定的执行配置换用跨环境(集成订阅暂不支持):不支持的原因;有值
+   *  就不能确认(确认提交 409 exec_config_cross_env)。null = 没有跨环境
+   *  换用 */
+  crossEnvSwap?: string | null
 }
 
 export async function fetchSubscriptionSummary(

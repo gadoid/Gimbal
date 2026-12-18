@@ -62,7 +62,7 @@
         <div v-if="(summary.execConfigOptions ?? []).length" class="sub-src">
           <label class="sub-hint">
             执行配置:
-            <select v-model="execConfigId" data-testid="sub-exec-config">
+            <select v-model="execConfigId" data-testid="sub-exec-config" @change="crossEnvNote = null">
               <option :value="null">
                 未显式绑定{{ summary.execConfig ? `(现按默认「${summary.execConfig.name}」解析)` : '(无项目默认,零配置执行)' }}
               </option>
@@ -73,6 +73,9 @@
             </select>
           </label>
         </div>
+        <!-- 第十二份评审:跨环境换用在确认面拦 —— 摘要 / 预览给的原因,
+             有原因就不能确认(集成订阅暂不支持跨环境换用) -->
+        <p v-if="crossEnvNote" class="sub-err" data-testid="sub-cross-env">{{ crossEnvNote }}</p>
       </template>
       <!-- 独立渲染(不挂 summary 的 else-if 链):409 重拉摘要后摘要与
            「请重新核对」提示需同时可见 -->
@@ -82,7 +85,7 @@
         <button type="button" class="sub-ghost" @click="$emit('close')">取消</button>
         <button
           type="button" class="sub-primary" data-testid="sub-confirm"
-          :disabled="loading || confirming || !summary"
+          :disabled="loading || confirming || !summary || !!crossEnvNote"
           @click="confirm"
         >{{ confirming ? '确认中…' : '确认订阅' }}</button>
       </div>
@@ -115,10 +118,15 @@ const execConfigId = ref<number | null>(null)
 const loading = ref(false)
 const confirming = ref(false)
 const errText = ref('')
+/** 跨环境换用(第十二份评审):摘要 / 预览给的原因,有原因就不能确认。
+ *  它属于「当前选中的执行配置」—— 改选后清掉,确认时按新选择重新预览
+ *  (只改凭证来源不动配置时不清:原因与凭证来源无关)。 */
+const crossEnvNote = ref<string | null>(null)
 
 async function loadSummary(): Promise<void> {
   summary.value = null
   errText.value = ''
+  crossEnvNote.value = null
   loading.value = true
   try {
     summary.value = await fetchSubscriptionSummary(props.taskId)
@@ -128,6 +136,7 @@ async function loadSummary(): Promise<void> {
     // 0072:绑定回显(未显式 = null)
     execConfigId.value =
       summary.value.confirmation.execConfigId ?? null
+    crossEnvNote.value = summary.value.crossEnvSwap ?? null
   } catch (e) {
     errText.value = integrationErr(e)
   } finally {
@@ -140,7 +149,7 @@ watch(() => props.open, (v) => {
 })
 
 async function confirm(): Promise<void> {
-  if (!summary.value) return   // 确认按钮本就禁用,守卫兜底
+  if (!summary.value || crossEnvNote.value) return   // 确认按钮本就禁用,守卫兜底
   confirming.value = true
   try {
     // 0071:单次提交确认 DTO 与 expectedFingerprint —— 凭证来源是
@@ -162,6 +171,12 @@ async function confirm(): Promise<void> {
       const preview = await previewSubscriptionConfirmation(
         props.taskId, confirmation)
       expected = preview.fingerprint
+      // 第十二份评审:预览说改选的这份配置换用跨环境 → 显示原因、不提交
+      // (走到预览时原因必已清掉:改选配置即清,只改凭证来源时按钮本就禁用)
+      if (preview.crossEnvSwap) {
+        crossEnvNote.value = preview.crossEnvSwap
+        return
+      }
     }
     await subscribeIntegrationTask(props.taskId, confirmation, expected)
     toast.success('已订阅 — 内容已确认,按周期执行')

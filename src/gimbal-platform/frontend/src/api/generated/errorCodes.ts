@@ -91,6 +91,7 @@ export const ERROR_CODES = {
   "environment_mixed": true,
   "environment_not_found": true,
   "exec_config_changed": true,
+  "exec_config_cross_env": true,
   "exec_config_default_conflict": true,
   "exec_config_in_use": true,
   "exec_config_invalid": true,

@@ -1427,7 +1427,6 @@ async function confirmDiscard(verb: string): Promise<boolean> {
     { type: 'warning', danger: true, confirmButtonText: `放弃并${verb}` })
 }
 
-/** 移除服务节点:该节点有绑定/carry 时先确认(误点即丢数据) */
 /** 移除服务节点 = 丢弃这一行上的全部内容。行上有内容先确认 —— 范围与
  *  换服务、清空服务名同一份判断(rowContentSummary:圈定 / 换用 / carry /
  *  本页不能编辑的键都算)。此前只看换用与 carry,只有圈定、或只有
