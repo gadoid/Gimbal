@@ -1428,15 +1428,21 @@ async function confirmDiscard(verb: string): Promise<boolean> {
 }
 
 /** 移除服务节点:该节点有绑定/carry 时先确认(误点即丢数据) */
+/** 移除服务节点 = 丢弃这一行上的全部内容。行上有内容先确认 —— 范围与
+ *  换服务、清空服务名同一份判断(rowContentSummary:圈定 / 换用 / carry /
+ *  本页不能编辑的键都算)。此前只看换用与 carry,只有圈定、或只有
+ *  participants 的行不经确认直接删,而参与者映射在这一页删了加不回来
+ *  (第十一份评审的建议项)。没有内容的行直接移除。 */
 async function removeNode(i: number): Promise<void> {
   const s = sysRows.value[i]
   if (!s) return
-  const binds = s.binds.filter((b) => b.alias && b.slot).length
-  const carries = s.carries.length
-  if (binds || carries) {
+  const summary = rowContentSummary(s)
+  if (summary.length) {
     const name = s.service || `服务 ${i + 1}`
+    const extraNote = summary.some((x) => x.startsWith('本页不能编辑的键'))
+      ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
     const ok = await confirmAction(
-      `移除「${name}」将同时丢弃其 ${binds} 条绑定与 ${carries} 条 carry 覆盖(保存后生效)。`,
+      `移除「${name}」将同时丢弃其 ${summary.join('、')}(保存后生效${extraNote})。`,
       '移除服务节点', { type: 'warning', danger: true, confirmButtonText: '移除' })
     if (!ok) return
   }

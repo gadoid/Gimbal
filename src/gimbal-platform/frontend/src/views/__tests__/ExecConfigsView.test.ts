@@ -1605,3 +1605,81 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
     w.unmount()
   })
 })
+
+describe('第十一份评审建议项:移除服务节点的确认范围与换服务同一份判断', () => {
+  // 此前「移除」只在有换用 / carry 时确认;只有圈定、或只有本页不能编辑的键
+  // (participants、carryRemovals)的行不经确认直接删 —— 这些内容跟着整行
+  // 一起丢,而参与者映射在这一页删了还加不回来。确认范围复用
+  // rowContentSummary(与换服务、清空服务名同一份「行上有没有内容」的判断)。
+  const meta = { isDefault: false, revision: 0, description: '', tags: [] }
+  const CIRCLED: ExecConfigRow = {
+    ...meta, id: 51, name: '只有圈定',
+    systems: [{ service: 'fin-service', aliases: ['merchant-b', 'merchant-sit'],
+                bindings: {}, carryOverrides: {} }],
+  }
+  const ONLY_PARTICIPANTS: ExecConfigRow = {
+    ...meta, id: 52, name: '只有参与者映射',
+    systems: [{ service: 'fin-service', aliases: [], bindings: {},
+                carryOverrides: {}, participants: { maker: 'merchant-b' } }],
+  }
+  const BARE: ExecConfigRow = {
+    ...meta, id: 53, name: '空行',
+    systems: [{ service: 'fin-service', aliases: [], bindings: {},
+                carryOverrides: {} }],
+  }
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    _resetAliasCacheForTest()
+    setup([CIRCLED])
+  })
+
+  it('只有圈定的行 → 先确认,提示点名圈定;取消则保留', async () => {
+    const w = await mountPage()
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    await w.get('[data-testid="ec-sys-rm-0"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(confirmAction).mock.calls[0][0]).toContain('圈定别名 2 个')
+    expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('只有 participants 的行 → 先确认,提示点名它并说明保存后需另行重新配置', async () => {
+    setup([ONLY_PARTICIPANTS])
+    const w = await mountPage()
+    vi.mocked(confirmAction).mockResolvedValueOnce(true)
+    await w.get('[data-testid="ec-sys-rm-0"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    const message = vi.mocked(confirmAction).mock.calls[0][0]
+    expect(message).toContain('participants')
+    expect(message).toContain('重新配置')
+    expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('有换用与 carry 的行 → 仍确认,提示两类都点名', async () => {
+    setup([ROW])
+    const w = await mountPage()
+    vi.mocked(confirmAction).mockResolvedValueOnce(true)
+    await w.get('[data-testid="ec-sys-rm-0"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    const message = vi.mocked(confirmAction).mock.calls[0][0]
+    expect(message).toContain('换用 1 条')
+    expect(message).toContain('carry 覆盖 1 条')
+    expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('没有内容的行 → 不确认,直接移除', async () => {
+    setup([BARE])
+    const w = await mountPage()
+    await w.get('[data-testid="ec-sys-rm-0"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
