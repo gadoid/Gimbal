@@ -1570,12 +1570,21 @@ function applyServiceSwitch(s: SysRow, next: string): void {
 /** 服务选框 / 手输框 change:换服务 = 整条替换。行上有内容先确认 —— 这些
  *  内容都是按原服务的条目登记的,跟着走到别的服务上后端写闸会拒(用户
  *  被卡住),碰巧过闸的就是错配置;确认 → 清空并改成新服务,取消 →
- *  恢复原服务。没有内容的新行直接换。选回原服务不算换。 */
+ *  恢复原服务。没有内容的新行直接换。选回原服务不算换。
+ *  清空服务名不算换服务(第十份评审 P2-02):行上有内容时恢复原服务并
+ *  提示 —— 服务名为空的行保存时会被整个滤掉(payloadOf),等于不经确认
+ *  删掉这一条;要删用条目上的「移除」(明确的删除动作)。没有内容的行
+ *  照常清空。 */
 async function onServiceChange(s: SysRow): Promise<void> {
   const next = s.service.trim()
   const prev = s.svcOf
   s.instanceFilter = ''
   if (next === prev) return
+  if (!next && rowContentSummary(s).length) {
+    s.service = prev
+    error.value = '该服务条目还有内容,不能清空服务名;要删除这一条请用条目上的「移除」'
+    return
+  }
   if (!(await confirmServiceSwitch(s, next))) {
     s.service = prev
     return
@@ -1587,14 +1596,23 @@ async function onServiceChange(s: SysRow): Promise<void> {
 
 /** 保存前的整行一致性兜底(第九份评审 P2-02):行上有内容而服务名与它
  *  所属的服务不一致 —— 极端时序:服务名改了、change 还没跑就点了保存,
- *  圈定 / 换用 / carry 会挂在新的服务名下提交(payloadOf 的服务一致性
- *  兜底只护得住本页不能编辑的键)。这里补走同一次确认;false = 用户
- *  取消,保存中止(与 pick/openCreate 的放弃确认同一交互)。change 已经
- *  跑过的行此处看到的是一致的,不会重复确认。 */
+ *  圈定 / 换用 / carry / 本页不能编辑的键会挂在新的服务名下提交。这里
+ *  补走同一次确认;false = 用户取消,保存中止(与 pick/openCreate 的放弃
+ *  确认同一交互)。change 已经跑过的行此处看到的是一致的,不会重复确认。
+ *  服务名被清空的行同样在这里兜(第十份评审 P2-02):行上有内容而服务名
+ *  为空 —— 保存会把这一条整个丢掉(后端对 systems 是整体替换),是用户
+ *  没打算做的删除 → 不调接口,提示用「移除」;没有内容的空行照常忽略
+ *  (新加的行还没选服务)。 */
 async function reconcileServiceRows(): Promise<boolean> {
-  for (const s of sysRows.value) {
+  for (const [i, s] of sysRows.value.entries()) {
     const service = s.service.trim()
-    if (!service || service === s.svcOf) continue
+    if (!service) {
+      if (!rowContentSummary(s).length) continue
+      error.value = `第 ${i + 1} 个服务条目还有内容,服务名不能为空;`
+        + '要删除这一条请用条目上的「移除」'
+      return false
+    }
+    if (service === s.svcOf) continue
     if (!(await confirmServiceSwitch(s, service))) return false
     if (s.service.trim() !== service) return false   // 确认期间又被改过:作废
     applyServiceSwitch(s, service)

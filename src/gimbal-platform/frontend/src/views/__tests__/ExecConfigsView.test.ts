@@ -1492,6 +1492,103 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
     w.unmount()
   })
 
+  describe('清空服务名(第十份评审 P2-02)', () => {
+    // 有内容的行把服务名清空:payloadOf 会把空服务名的行整行丢掉,后端对
+    // systems 是整体替换 —— 等于不经确认删掉整行(圈定 / 换用 / carry /
+    // 参与者映射)。要删用条目上的「移除」;没有内容的空行照常忽略
+    it('手输把服务名清成全空格、change 还没跑就保存 → 不调接口,提示用「移除」', async () => {
+      vi.mocked(svcApi.listServices).mockResolvedValue(
+        { services: [], unregistered: [], plateReachable: true } as never)
+      const w = await mountPage()
+      await enterEdit(w)
+      await w.get('[data-testid="ec-sys-0"]').setValue('   ')   // 只触发 input
+      await w.get('[data-testid="ec-save"]').trigger('click')
+      await flushPromises()
+      expect(ec.updateExecConfig).not.toHaveBeenCalled()
+      expect(confirmAction).not.toHaveBeenCalled()
+      expect(w.get('[data-testid="ec-err"]').text()).toContain('「移除」')
+      w.unmount()
+    })
+
+    it('选框选回「(选择服务…)」而行上有内容 → 服务名恢复、不弹确认、提示用「移除」', async () => {
+      const w = await mountPage()
+      await enterEdit(w)
+      await w.get('[data-testid="ec-sys-0"]').setValue('')
+      await flushPromises()
+      expect(confirmAction).not.toHaveBeenCalled()
+      expect((w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement).value)
+        .toBe('fin-service')
+      expect(w.get('[data-testid="ec-err"]').text()).toContain('「移除」')
+      // 行上的内容还在:保存照常提交,条目原样
+      await w.get('[data-testid="ec-save"]').trigger('click')
+      await flushPromises()
+      expect(ec.updateExecConfig.mock.calls[0][1].systems).toBeUndefined()
+      w.unmount()
+    })
+
+    it('没有内容的新行清空服务名 → 照常:不提示,保存时该行不提交', async () => {
+      const w = await mountPage()
+      await w.get('[data-testid="ec-node-add-card"]').trigger('click')
+      await flushPromises()
+      await w.get('[data-testid="ec-sys-1"]').setValue('crm')
+      await w.get('[data-testid="ec-sys-1"]').setValue('')
+      await flushPromises()
+      expect(confirmAction).not.toHaveBeenCalled()
+      expect(w.find('[data-testid="ec-err"]').exists()).toBe(false)
+      await w.get('[data-testid="ec-save"]').trigger('click')
+      await flushPromises()
+      expect(ec.updateExecConfig.mock.calls[0][1].systems).toBeUndefined()
+      w.unmount()
+    })
+
+    it('只有本页不能编辑的键(participants)的行 → 同样拦:这一页删了加不回来', async () => {
+      const ONLY_EXTRA: ExecConfigRow = {
+        id: 43, name: '只有参与者映射', isDefault: false, revision: 0,
+        description: '', tags: [],
+        systems: [{ service: 'fin-service', aliases: [], bindings: {},
+                    carryOverrides: {}, participants: { maker: 'merchant-b' } }],
+      }
+      setup([ONLY_EXTRA])
+      ec.updateExecConfig.mockResolvedValue(ONLY_EXTRA)
+      const w = await mountPage()
+      await enterEdit(w)
+      await w.get('[data-testid="ec-sys-0"]').setValue('')
+      await flushPromises()
+      expect(confirmAction).not.toHaveBeenCalled()
+      expect((w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement).value)
+        .toBe('fin-service')
+      expect(w.get('[data-testid="ec-err"]').text()).toContain('「移除」')
+      // 行没动:保存不提交 systems,participants 原样留在服务端
+      await w.get('[data-testid="ec-save"]').trigger('click')
+      await flushPromises()
+      expect(ec.updateExecConfig.mock.calls[0][1].systems).toBeUndefined()
+      w.unmount()
+    })
+
+    // 第 2 条只有 participants(本页不能编辑的键):保存前的兜底同样要算它
+    it('保存前的兜底点名是第几个条目;只有 participants 的行同样拦', async () => {
+      const TWO: ExecConfigRow = {
+        ...LOADED, id: 42, name: '两条',
+        systems: [LOADED.systems![0],
+                  { service: 'crm', aliases: [], bindings: {}, carryOverrides: {},
+                    participants: { maker: 'crm-b' } }],
+      }
+      setup([TWO])
+      // 主档缺席 → 手输框(setup 之后覆盖:setup 自己会把主档桩回填成目录)
+      vi.mocked(svcApi.listServices).mockResolvedValue(
+        { services: [], unregistered: [], plateReachable: true } as never)
+      ec.updateExecConfig.mockResolvedValue(TWO)
+      const w = await mountPage()
+      await enterEdit(w, 1)
+      await w.get('[data-testid="ec-sys-1"]').setValue('   ')   // 只触发 input
+      await w.get('[data-testid="ec-save"]').trigger('click')
+      await flushPromises()
+      expect(ec.updateExecConfig).not.toHaveBeenCalled()
+      expect(w.get('[data-testid="ec-err"]').text()).toContain('第 2 个服务条目')
+      w.unmount()
+    })
+  })
+
   it('保存前的换服务确认被取消 → 不调接口,行保持原样', async () => {
     vi.mocked(svcApi.listServices).mockResolvedValue(
       { services: [], unregistered: [], plateReachable: true } as never)
