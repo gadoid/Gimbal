@@ -402,6 +402,84 @@ class ParseFailure(Exception):
         self.late_result = late_result
 
 
+async def _env_label(db, env_id: int | None) -> str:
+    """环境展示名(标签链解析到「无环境」时记为「无」)。"""
+    from sqlalchemy import select as _sel
+
+    from ..models import Environment
+    if env_id is None:
+        return "无"
+    row = (await db.execute(_sel(Environment.name).where(
+        Environment.id == env_id))).scalar_one_or_none()
+    return str(row) if row else f"#{env_id}"
+
+
+async def _assert_swap_stays_in_template_env(
+        db, scen, definition: dict, bindings: dict,
+        slot_map: dict[str, str]) -> None:
+    """集成订阅暂不支持跨环境换用(第十一份评审 P1-01 的最小保护):
+    换用后的最终身份按标签链(身份 > 项目默认 > 平台默认)解析出的环境
+    必须与模板环境一致,且自身不分属多个环境 —— 否则 ``ParseFailure``
+    (暂停 ``precheck_config``,错误点名跨环境的「声明条目 → 换用条目」
+    与两侧环境)。两边都走同一条标签链(与 ``_template_env`` 同一解析);
+    环境解析的基础设施故障不吞:本轮失败(channel)、订阅不暂停。"""
+    from .env_chain import EnvMixed, resolve_execution_tag
+    from .service_aliases import exec_auth_aliases_of_definition
+
+    tail = ("—— 集成订阅暂不支持跨环境换用;订阅已暂停;"
+            "请把换用目标改到模板所在环境,或解除绑定后恢复")
+
+    async def _env_of(names: list[str]):
+        try:
+            return await resolve_execution_tag(
+                db, identity_names=names, project_id=scen.project_id)
+        except EnvMixed:
+            raise
+        except Exception as e:  # 基础设施故障:本轮失败、不暂停
+            raise ParseFailure(
+                "channel",
+                f"换用后的执行环境解析失败,本轮未执行: {e}") from e
+
+    declared = list(await exec_auth_aliases_of_definition(
+        db, definition, bindings))
+    final = [slot_map.get(a, a) for a in declared]
+    try:
+        template_env = await _env_of(declared)
+    except EnvMixed as e:
+        raise ParseFailure(
+            "auth",
+            "模板的身份条目分属多个环境"
+            f"({e}),带换用的订阅无法确认换用后仍在模板环境 {tail}",
+            pause_reason="precheck_config") from None
+    try:
+        final_env = await _env_of(final)
+    except EnvMixed as e:
+        raise ParseFailure(
+            "auth",
+            "绑定配置的换用跨环境:换用后的身份分属多个环境"
+            f"({e}) {tail}",
+            pause_reason="precheck_config") from None
+    if final_env.env_id == template_env.env_id:
+        return
+    crossing = []
+    for a in declared:
+        b = slot_map.get(a, a)
+        if b == a:
+            continue
+        ea = await _env_of([a])
+        eb = await _env_of([b])
+        if ea.env_id != eb.env_id:
+            crossing.append(
+                f"{a}(环境「{await _env_label(db, ea.env_id)}」) → "
+                f"{b}(环境「{await _env_label(db, eb.env_id)}」)")
+    raise ParseFailure(
+        "auth",
+        "绑定配置的换用跨环境:" + "、".join(crossing)
+        + "(账户与登录口跟换用后的条目走,业务请求地址仍按模板环境解析) "
+        + tail,
+        pause_reason="precheck_config")
+
+
 async def parse_execution_context(db, sub, tpl, scen) -> dict:
     """解析不可变 DTO(集成派发的全部前置闸,锁外执行;本函数是唯一
     一份 —— 旧实现 ``integration_runner.run_instance`` 已随 S13 清理
@@ -673,6 +751,21 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                         f"绑定配置的圈定未覆盖取用身份: {','.join(_off)}"
                         " —— 订阅已暂停;请修圈定或重绑后恢复",
                         pause_reason="precheck_config")
+
+    # 跨环境换用的最小保护(2026-12-18 第十一份评审 P1-01):集成链的
+    # 环境与业务地址按模板的声明身份解析(上面的 tpl_env / alias_urls,
+    # 订阅确认指纹同此),账户与登录口却按换用后的条目走 —— 换用跨环境
+    # 时执行器收到「换用侧的账户 + 模板环境的业务地址」(红用例实测:
+    # 装载 B 的账户,地址仍是 A 所在环境的)。长期做法是确认 / 摘要 /
+    # 指纹 / 预检 / 装载统一按最终身份定环境 —— 牵动订阅知情同意指纹,
+    # 只改派发一处会与确认时的指纹不一致(评审的对照实测:暂停
+    # template_changed),随 Runner 拆分做;在那之前先明确阻断:换用后
+    # 的最终身份与模板环境不一致、或自身分属多个环境 → 暂停
+    # precheck_config,不装载、不出执行器请求。环境解析的基础设施故障
+    # 不吞:本轮失败、订阅不暂停(channel,保住重试)。
+    if _cfg_slot:
+        await _assert_swap_stays_in_template_env(
+            db, scen, _dfp(scen.payload), bindings, _cfg_slot)
 
     holder = sub.holder_id
     # M3 §8.5 预检硬门 —— 与装载同一份换用表(2026-12-18 第十份评审

@@ -26,8 +26,10 @@ import asyncio
 import pytest
 from alembic import command
 from app.core import db as db_module
+from app.models import Environment, ServiceIdentity
 from app.models.exec_config import ExecConfig
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import select as _sel
 
 from tests.helpers import make_draft, mk_normal_project, register_and_login
 from tests.integration_3b import (
@@ -687,16 +689,24 @@ async def test_stale_swap_target_pauses_the_subscription(
 
 
 async def _swap_subscription(client, pm, tag: str, *,
-                             accounts: tuple[str, ...]):
+                             accounts: tuple[str, ...],
+                             cross_env: bool = False):
     """带换用的订阅布景:声明条目 A(jira-svc,步骤的服务键即条目名)被
-    执行配置换用为 B(jira-svc-uat),同基础服务、同标签;服务主档行 +
-    登录口实例 + 两个条目;``accounts`` 里的账户种进持有人个人池与项目池
-    两处(订阅缺省用哪个池不影响断言)。返回 (订阅人请求头, 模板 id,
+    执行配置换用为 B(jira-svc-uat),同基础服务;服务主档行 + 登录口
+    实例 + 两个条目;``accounts`` 里的账户种进持有人个人池与项目池
+    两处(订阅缺省用哪个池不影响断言)。``cross_env``:B 放在另一个
+    环境(自己的部署地址 ``https://uat-sub.invalid`` 与登录口
+    ``https://uat-login.invalid``),A 仍在默认环境 —— 集成订阅跨环境
+    换用的布景(缺省同环境、同标签)。返回 (订阅人请求头, 模板 id,
     订阅人 uid)。"""
     from app.core.security import fernet_encrypt
-    from app.models import AuthAccount, Service, ServiceIdentity, SystemEnvInstance
+    from app.models import (
+        AuthAccount,
+        Service,
+        SystemEnvInstance,
+    )
 
-    from tests.helpers import seed_service_runtime
+    from tests.helpers import seed_deployment, seed_service_runtime
 
     pm.fulls.update(FULLS)
     a, b = f"ec_{tag}_1", f"ec_{tag}_2"
@@ -706,21 +716,35 @@ async def _swap_subscription(client, pm, tag: str, *,
                                owner=a, member=b)
     uid2 = await _user_id(b)
     pid = await _normal_pid(f"np-sc-{tag}")     # _mk_normal_tid 的项目名
-    env = await seed_service_runtime("jira-svc")
+    env = await seed_service_runtime("jira-svc")     # 默认环境 + 部署行
+    target_env = env
     users = {"jira-svc": f"{tag}-a", "jira-svc-uat": f"{tag}-b"}
+
+    def _env_of(alias: str) -> int:
+        return target_env if alias == "jira-svc-uat" else env
+
     async with db_module.SessionLocal() as s:
+        if cross_env:
+            s.add(Environment(name=f"UAT-{tag}", is_default=False))
+            await s.flush()
+            target_env = (await s.execute(_sel(Environment.id).where(
+                Environment.name == f"UAT-{tag}"))).scalar_one()
+            await seed_deployment(s, "jira-svc", "https://uat-sub.invalid",
+                                  env_id=target_env)
+            s.add(SystemEnvInstance(system="jira", env_id=target_env,
+                                    login_url="https://uat-login.invalid"))
         s.add(Service(name="jira-svc", system="jira", kind="plate"))
         s.add(SystemEnvInstance(system="jira", env_id=env,
                                 login_url="http://jira-login"))
         for alias, user in users.items():
             s.add(ServiceIdentity(alias_name=alias, base_service="jira-svc",
-                                  env_id=env, ref_mode="username",
+                                  env_id=_env_of(alias), ref_mode="username",
                                   ref_username=user))
         for alias in accounts:
             for owner, project in ((uid2, None), (None, pid)):
                 s.add(AuthAccount(
                     owner_id=owner, project_id=project, system="jira",
-                    env_id=env, username=users[alias],
+                    env_id=_env_of(alias), username=users[alias],
                     password_enc=fernet_encrypt("p"), is_default=False))
         await s.commit()
     cfg = (await client.post("/api/exec-configs", headers=u2, json={
@@ -773,3 +797,162 @@ async def test_subscription_pauses_when_the_swapped_target_has_no_account(
     assert sub.paused_reason == "missing_credential"
     assert "jira-svc-uat" in (sub.last_error or "")
     assert "预检未过(account_missing)" in (sub.last_error or "")
+
+
+async def test_subscription_pauses_when_the_swap_crosses_environments(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """跨环境换用的最小保护(第十一份评审 P1-01):声明条目 A 在默认
+    环境,换用目标 B 在另一个环境(各有部署地址与登录口)。集成链的环境
+    与业务地址按模板的声明身份解析(订阅确认指纹同此),账户与登录口却
+    按换用后的条目走 —— 修复前订阅照常跑完:装载的是 B 的账户,业务
+    地址是 A 所在环境的。现在暂停 precheck_config、提示跨环境换用暂不
+    支持,不装载、不出执行器请求。"""
+    from app.models import Execution
+    from app.services import run_prepare as _rp
+
+    loaded: list[tuple[str, str]] = []
+    urls: list[dict] = []
+    _orig = _rp.prepare_exec
+
+    async def _capture(*a, **kw):
+        prep = await _orig(*a, **kw)
+        loaded.extend((r.alias, r.username) for r in prep.resolved_auths)
+        urls.append(dict(prep.alias_base_urls))
+        return prep
+
+    monkeypatch.setattr(_rp, "prepare_exec", _capture)
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swxc", accounts=("jira-svc-uat",),
+        cross_env=True)
+    r = await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "paused", (
+        f"state={sub.state} last_error={sub.last_error} "
+        f"loaded={loaded} urls={urls}")
+    assert sub.paused_reason == "precheck_config"
+    assert "跨环境" in (sub.last_error or "")
+    assert "jira-svc" in (sub.last_error or "")
+    assert "jira-svc-uat" in (sub.last_error or "")
+    assert loaded == [] and urls == []
+    async with db_module.SessionLocal() as s:
+        ex = await s.get(Execution, r["executionId"])
+        assert ex is not None and not ex.executor_run_id
+
+
+# ── 跨环境换用守卫的单元面(同一道标签链、混拼、无标签兜底、基础设施故障)──
+
+
+def _xenv_step(name: str) -> dict:
+    """只靠 `${auth.<条目>.*}` 引用点名身份的步骤(服务名不带条目行)。"""
+    return {"kind": "step", "call": {"service": "xenv-svc", "method": "POST",
+                                     "path": "/x"},
+            "request": {"kind": "request", "body": {},
+                        "headers": {"Authorization": f"${{auth.{name}.token}}"}}}
+
+
+async def _default_env_id() -> int:
+    """默认环境 id(条目的 env_id 非空,布景先确保默认环境存在)。"""
+    from tests.helpers import seed_service_runtime
+
+    return await seed_service_runtime("xenv-svc")
+
+
+async def _xenv_scene(tag: str, identities: dict[str, int | str]) -> None:
+    """环境与条目布景:新建一个 UAT 环境,``identities`` = 条目名 → 标签
+    ("UAT" = 这个新环境)。"""
+    async with db_module.SessionLocal() as s:
+        s.add(Environment(name=f"UAT-{tag}", is_default=False))
+        await s.flush()
+        uat = (await s.execute(_sel(Environment.id).where(
+            Environment.name == f"UAT-{tag}"))).scalar_one()
+        for alias, env_id in identities.items():
+            s.add(ServiceIdentity(
+                alias_name=alias, base_service="xenv-svc",
+                env_id=uat if env_id == "UAT" else env_id,
+                ref_mode="username", ref_username=f"{tag}-{alias}"))
+        await s.commit()
+
+
+async def _guard(definition: dict, slot_map: dict[str, str]):
+    from types import SimpleNamespace
+
+    from app.services.integration_dispatch import (
+        _assert_swap_stays_in_template_env,
+    )
+    async with db_module.SessionLocal() as db:
+        return await _assert_swap_stays_in_template_env(
+            db, SimpleNamespace(project_id=None), definition, {}, slot_map)
+
+
+async def test_cross_env_guard_names_both_sides_of_the_swap(client):
+    """守卫在换用后的环境 ≠ 模板环境时暂停 precheck_config,错误点名
+    「声明条目(环境) → 换用条目(环境)」;同环境不拦。"""
+    from app.services.integration_dispatch import ParseFailure
+
+    dflt = await _default_env_id()
+    await _xenv_scene("swxg", {"xenv-a": dflt, "xenv-b": "UAT"})
+    definition = {"steps": [_xenv_step("xenv-a")]}
+    with pytest.raises(ParseFailure) as ei:
+        await _guard(definition, {"xenv-a": "xenv-b"})
+    assert ei.value.run_status == "auth"
+    assert ei.value.pause_reason == "precheck_config"
+    assert "跨环境" in ei.value.error and "暂不支持" in ei.value.error
+    assert "xenv-a(环境「" in ei.value.error
+    assert "xenv-b(环境「UAT-swxg」)" in ei.value.error
+    # 同环境的换用(标签相同)不拦
+    await _xenv_scene("swxg2", {"xenv-c": dflt, "xenv-d": dflt})
+    assert await _guard({"steps": [_xenv_step("xenv-c")]},
+                        {"xenv-c": "xenv-d"}) is None
+
+
+async def test_cross_env_guard_reports_mixed_final_identities(client):
+    """换用后的身份自身分属多个环境(一个换到 UAT、另一个留在模板环境)
+    —— 同样暂停 precheck_config,错误说明「分属多个环境」。"""
+    from app.services.integration_dispatch import ParseFailure
+
+    dflt = await _default_env_id()
+    await _xenv_scene(
+        "swxm", {"xenv-a": dflt, "xenv-c": dflt, "xenv-b": "UAT"})
+    definition = {"steps": [_xenv_step("xenv-a"), _xenv_step("xenv-c")]}
+    with pytest.raises(ParseFailure) as ei:
+        await _guard(definition, {"xenv-a": "xenv-b"})
+    assert ei.value.pause_reason == "precheck_config"
+    assert "分属多个环境" in ei.value.error
+
+
+async def test_cross_env_guard_pauses_on_a_mixed_template_with_a_swap(client):
+    """模板自己的身份条目就分属多个环境(模板环境定不下来),又带着换用
+    —— 无从确认换用后仍在模板环境:同样暂停 precheck_config,错误说明
+    是模板的身份条目混拼。"""
+    from app.services.integration_dispatch import ParseFailure
+
+    dflt = await _default_env_id()
+    await _xenv_scene("swxp", {"xenv-a": "UAT", "xenv-c": dflt,
+                               "xenv-b": dflt})
+    definition = {"steps": [_xenv_step("xenv-a"), _xenv_step("xenv-c")]}
+    with pytest.raises(ParseFailure) as ei:
+        await _guard(definition, {"xenv-a": "xenv-b"})
+    assert ei.value.pause_reason == "precheck_config"
+    assert ei.value.error.startswith("模板的身份条目分属多个环境")
+
+
+async def test_cross_env_guard_fails_the_round_on_infra_errors(
+        client, monkeypatch):
+    """环境解析的基础设施故障不吞、也不暂停订阅:本轮失败(channel),
+    下一轮可重试。"""
+    from app.services import env_chain
+    from app.services.integration_dispatch import ParseFailure
+
+    dflt = await _default_env_id()
+    await _xenv_scene("swxi", {"xenv-a": dflt, "xenv-b": "UAT"})
+
+    async def _boom(*a, **kw):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(env_chain, "resolve_execution_tag", _boom)
+    with pytest.raises(ParseFailure) as ei:
+        await _guard({"steps": [_xenv_step("xenv-a")]},
+                     {"xenv-a": "xenv-b"})
+    assert ei.value.run_status == "channel"
+    assert ei.value.pause_reason is None
+    assert "db down" in ei.value.error
