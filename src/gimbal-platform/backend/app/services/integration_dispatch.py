@@ -414,70 +414,84 @@ async def _env_label(db, env_id: int | None) -> str:
     return str(row) if row else f"#{env_id}"
 
 
-async def _assert_swap_stays_in_template_env(
+async def resolve_subscription_swap_map(
+        db, definition: dict, bindings: dict, cfg_row) -> dict[str, str]:
+    """订阅绑定的执行配置 → 生效换用表 ``{声明条目: 换用条目}``。派发、
+    确认摘要、确认提交、恢复四个面同一实现。换用目标已被删 / 重指抛
+    ``BindingAliasInvalid``(各面按自己的口径收口);没有配置行、或行里
+    没有换用 = 空表。"""
+    from .exec_config import choice_of_row
+    from .service_aliases import slot_lookup_overrides
+
+    choice = (choice_of_row(cfg_row, explicit=True)
+              if cfg_row is not None else None)
+    if choice is None or not (choice.explicit and choice.bindings):
+        return {}
+    return dict(await slot_lookup_overrides(
+        db, definition.get("steps") or [], bindings, choice.bindings))
+
+
+async def cross_env_swap_of(
         db, scen, definition: dict, bindings: dict,
-        slot_map: dict[str, str]) -> None:
-    """集成订阅暂不支持跨环境换用(第十一份评审 P1-01 的最小保护):
-    换用后的最终身份按标签链(身份 > 项目默认 > 平台默认)解析出的环境
-    必须与模板环境一致,且自身不分属多个环境 —— 否则 ``ParseFailure``
-    (暂停 ``precheck_config``,错误点名跨环境的「声明条目 → 换用条目」
-    与两侧环境)。两边都走同一条标签链(与 ``_template_env`` 同一解析);
-    环境解析的基础设施故障不吞:本轮失败(channel)、订阅不暂停。"""
+        slot_map: dict[str, str], template_env) -> tuple[str, str] | None:
+    """集成订阅暂不支持跨环境换用(第十一份评审 P1-01 的最小保护,
+        第十二份评审起确认 / 恢复两面复用):换用后的最终身份按标签链
+    (身份 > 项目默认 > 平台默认)解析出的环境必须与 ``template_env``
+    一致,且自身不分属多个环境。返回 ``(种类, 明细)`` —— ``cross_env``
+    的明细是「声明条目(环境「X」) → 换用条目(环境「Y」)」,``mixed``
+    是换用后的身份分属多个环境;None = 换用后仍在模板环境。环境解析的
+    基础设施故障向上抛,调用方按各面口径收口(派发:本轮失败、订阅不
+    暂停)。模板自身的身份条目混拼不在这里判 —— 由模板环境解析处收口
+    (派发暂停 ``precheck_config``,确认面 503)。"""
     from .env_chain import EnvMixed, resolve_execution_tag
     from .service_aliases import exec_auth_aliases_of_definition
 
-    tail = ("—— 集成订阅暂不支持跨环境换用;订阅已暂停;"
-            "请把换用目标改到模板所在环境,或解除绑定后恢复")
-
-    async def _env_of(names: list[str]):
-        try:
-            return await resolve_execution_tag(
-                db, identity_names=names, project_id=scen.project_id)
-        except EnvMixed:
-            raise
-        except Exception as e:  # 基础设施故障:本轮失败、不暂停
-            raise ParseFailure(
-                "channel",
-                f"换用后的执行环境解析失败,本轮未执行: {e}") from e
-
     declared = list(await exec_auth_aliases_of_definition(
         db, definition, bindings))
-    final = [slot_map.get(a, a) for a in declared]
     try:
-        template_env = await _env_of(declared)
+        final_env = await resolve_execution_tag(
+            db, identity_names=[slot_map.get(a, a) for a in declared],
+            project_id=scen.project_id)
     except EnvMixed as e:
-        raise ParseFailure(
-            "auth",
-            "模板的身份条目分属多个环境"
-            f"({e}),带换用的订阅无法确认换用后仍在模板环境 {tail}",
-            pause_reason="precheck_config") from None
-    try:
-        final_env = await _env_of(final)
-    except EnvMixed as e:
-        raise ParseFailure(
-            "auth",
-            "绑定配置的换用跨环境:换用后的身份分属多个环境"
-            f"({e}) {tail}",
-            pause_reason="precheck_config") from None
+        return "mixed", f"换用后的身份分属多个环境({e})"
     if final_env.env_id == template_env.env_id:
-        return
+        return None
     crossing = []
     for a in declared:
         b = slot_map.get(a, a)
         if b == a:
             continue
-        ea = await _env_of([a])
-        eb = await _env_of([b])
+        ea = await resolve_execution_tag(
+            db, identity_names=[a], project_id=scen.project_id)
+        eb = await resolve_execution_tag(
+            db, identity_names=[b], project_id=scen.project_id)
         if ea.env_id != eb.env_id:
             crossing.append(
                 f"{a}(环境「{await _env_label(db, ea.env_id)}」) → "
                 f"{b}(环境「{await _env_label(db, eb.env_id)}」)")
-    raise ParseFailure(
-        "auth",
-        "绑定配置的换用跨环境:" + "、".join(crossing)
-        + "(账户与登录口跟换用后的条目走,业务请求地址仍按模板环境解析) "
-        + tail,
-        pause_reason="precheck_config")
+    return ("cross_env",
+            "、".join(crossing) or "换用后的身份所在环境与模板环境不同")
+
+
+_CROSS_ENV_TAILS = {
+    "dispatch": "—— 集成订阅暂不支持跨环境换用;订阅已暂停;"
+                "请把换用目标改到模板所在环境,或解除绑定后恢复",
+    "confirm": "—— 集成订阅暂不支持跨环境换用;"
+               "请把换用目标改到模板所在环境,或不绑定这份执行配置后再确认",
+    "resume": "—— 集成订阅暂不支持跨环境换用;"
+              "请先把换用目标改到模板所在环境,或解除绑定,再恢复",
+}
+
+
+def cross_env_swap_message(kind: str, detail: str, *, face: str) -> str:
+    """跨环境换用不支持的提示(三个面同一份措辞,只换结尾的处置建议):
+    ``face`` ∈ dispatch / confirm / resume。"""
+    head = "绑定配置的换用跨环境:" + detail
+    if kind == "cross_env":
+        head += "(账户与登录口跟换用后的条目走,业务请求地址仍按模板环境解析) "
+    else:
+        head += " "
+    return head + _CROSS_ENV_TAILS[face]
 
 
 async def parse_execution_context(db, sub, tpl, scen) -> dict:
@@ -675,12 +689,28 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                     f"执行配置不可用: {e} —— 订阅已暂停;请修复绑定或"
                     "重新确认后恢复",
                     pause_reason="precheck_config") from e
-    # S2.1 模板环境
+    # S2.1 模板环境:按**生效**方案载荷解析(与 _exec_shape_of_scheme 的
+    # 合并结果、确认摘要、重确认指纹同源)。此前读的是原始 scheme.payload:
+    # raw 无方案时 scheme 为 None,读 .payload 抛异常、被兜底吞成「无环境」
+    # —— 地址解析为空,派发指纹与确认指纹不一致,订阅被误判「模板内容
+    # 已变更」暂停(第十二份评审 P1-01;上一轮的跨环境守卫排在它之后,
+    # 因此到不了);基础设施故障同样被吞成无环境,一次短暂故障变成需要
+    # 人工恢复的长期停跑(P2-01)。现在分类:模板自身的身份条目分属多个
+    # 环境是配置问题 → 暂停 precheck_config;其余异常是基础设施故障 →
+    # 本轮失败(channel)、订阅不暂停;合法的「无环境」(标签链全空)照旧
+    # 继续后续业务校验。
+    from .env_chain import EnvMixed as _EnvMixed
     try:
-        tpl_env = await _ir._template_env(db, scen, scheme.payload or {})
-    except Exception as e:  # noqa: BLE001
-        logger.warning("integration_dispatch: 模板环境查询失败,按无环境解析:%s", e)
-        tpl_env = None
+        tpl_env = await _ir._template_env(db, scen, scheme_payload)
+    except _EnvMixed as e:
+        raise _fail(
+            "auth",
+            f"模板的身份条目分属多个环境({e}) —— 同一次执行的地址/登录口/"
+            "版本线必须落同一标签;订阅已暂停;请统一这些身份条目的标签,"
+            "或改用项目/平台默认后恢复",
+            pause_reason="precheck_config") from None
+    except Exception as e:
+        raise _fail("channel", f"模板环境解析失败,本轮未执行: {e}") from e
 
     # W0a③ 同意闸(恒生效):按订阅行自己的七项确认值重算指纹 —— 模板
     # 建议变化不覆盖确认值、不触发重确认;方案按固化 UID 已在上文解析。
@@ -721,25 +751,16 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     # 无人值守的订阅更是拿不到「执行身份 ≠ 授权意图」的任何提示;基础
     # 设施故障不吞 —— 交给任务体外层的解析段兜底(本轮失败、订阅不
     # 暂停,保住重试能力)。
-    _cfg_slot: dict[str, str] = {}
-    if (_cfg_choice is not None and _cfg_choice.explicit
-            and _cfg_choice.bindings):
-        from .service_aliases import (
-            BindingAliasInvalid,
-        )
-        from .service_aliases import (
-            slot_lookup_overrides as _slo,
-        )
-        try:
-            _cfg_slot = dict(await _slo(
-                db, _dfp(scen.payload).get("steps") or [],
-                bindings, _cfg_choice.bindings))
-        except BindingAliasInvalid as e:
-            raise _fail(
-                "auth",
-                f"绑定配置的换用已失效({e.service} → {e.alias}),"
-                f"{e.message} —— 订阅已暂停;请修执行配置后恢复",
-                pause_reason="precheck_config") from None
+    from .service_aliases import BindingAliasInvalid
+    try:
+        _cfg_slot = await resolve_subscription_swap_map(
+            db, _dfp(scen.payload), bindings, _cfg_row)
+    except BindingAliasInvalid as e:
+        raise _fail(
+            "auth",
+            f"绑定配置的换用已失效({e.service} → {e.alias}),"
+            f"{e.message} —— 订阅已暂停;请修执行配置后恢复",
+            pause_reason="precheck_config") from None
     if _cfg_choice is not None and _cfg_choice.circled:
         from .service_aliases import exec_auth_aliases_of_definition
         _used_aliases = {_cfg_slot.get(a, a) for a in
@@ -762,10 +783,20 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     # template_changed),随 Runner 拆分做;在那之前先明确阻断:换用后
     # 的最终身份与模板环境不一致、或自身分属多个环境 → 暂停
     # precheck_config,不装载、不出执行器请求。环境解析的基础设施故障
-    # 不吞:本轮失败、订阅不暂停(channel,保住重试)。
+    # 不吞:本轮失败、订阅不暂停(channel,保住重试)。第十二份评审起
+    # 确认摘要 / 确认提交 / 恢复三个面复用同一判定(cross_env_swap_of),
+    # 不再让用户确认出一份必然无法运行的订阅。
     if _cfg_slot:
-        await _assert_swap_stays_in_template_env(
-            db, scen, _dfp(scen.payload), bindings, _cfg_slot)
+        # 基础设施故障:本轮失败、不暂停(重新抛出领域失败,不是盲接)
+        try:
+            _cross = await cross_env_swap_of(
+                db, scen, _dfp(scen.payload), bindings, _cfg_slot, tpl_env)
+        except Exception as e:
+            raise _fail("channel",
+                        f"换用后的执行环境解析失败,本轮未执行: {e}") from e
+        if _cross is not None:
+            raise _fail("auth", cross_env_swap_message(
+                *_cross, face="dispatch"), pause_reason="precheck_config")
 
     holder = sub.holder_id
     # M3 §8.5 预检硬门 —— 与装载同一份换用表(2026-12-18 第十份评审
@@ -1694,8 +1725,13 @@ async def _consume_closeout_signals(db, sub, tpl, *,
         if fp_now is None or fp_now != (sub.consent_fingerprint or ""):
             sub.state = "paused"
             sub.paused_reason = "template_changed"
-            sub.last_error = ("重确认之后 Scheme、配置或模板又变了,"
-                              "请重新确认订阅")
+            # 重算没成功(装载 / 环境解析故障)与「又变了」分开说:前者
+            # 不是用户改了内容,文案不能指认用户
+            sub.last_error = (
+                "重确认之后 Scheme、配置或模板又变了,请重新确认订阅"
+                if fp_now is not None else
+                "重确认后的指纹没有算出来(装载或环境解析故障),"
+                "为保险起见先暂停;请稍后重新确认订阅")
             sub.next_run_at = None
             failure_pause = True
     if sub.resume_requested:
@@ -1722,11 +1758,11 @@ async def _reconfirm_fingerprint_now(db, sub, tpl) -> str | None:
         from ..services.exec_config import bindable_config
         _cfg_row, _cfg_block = await bindable_config(
             db, sub.holder_id, tpl.project_id, sub.exec_config_id)
-        try:
-            tpl_env = await _ir._template_env(db, scen, scheme_payload)
-        except Exception as e:  # noqa: BLE001
-            logger.debug("integration_dispatch: 模板环境重算失败,按无环境: %s", e)
-            tpl_env = None
+        # 模板环境解析失败不再降级成「无环境」去硬算指纹(第十二份评审
+        # P2-01 的同款:降级后的地址与确认时不同,会被说成「又变了」)——
+        # 按失败口径交给外层返回 None。这条路径本身是 fail-closed(重算
+        # 不出来就不恢复),但不再把「算不出」说成「内容变了」。
+        tpl_env = await _ir._template_env(db, scen, scheme_payload)
         alias_urls = await _ir._alias_urls_of(db, scen.payload, tpl_env)
         from ..services.scenario_store import definition_from_payload as _dfp
         from .service_aliases import credential_alias_hits

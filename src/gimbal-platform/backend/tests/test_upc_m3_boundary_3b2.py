@@ -557,6 +557,48 @@ class TestCloseoutSignals:
         assert sub.reconfirmed_pending is False
         assert sub.next_run_at is None
 
+    async def test_reconfirm_signal_recompute_failure_pauses_honestly(
+            self, client, monkeypatch):
+        """②重算失败腿(第十二份评审 P2-01 点名的指纹重算路径):收口重算
+        指纹时模板环境查询出一次故障 —— 这条路径本就 fail-closed(算不出
+        来不恢复),但此前故障被降级成「无环境」硬算,失配之后说成「内容
+        又变了」,指认用户改了东西。现在不降级:按「指纹没有算出来」暂停
+        template_changed,文案不指认内容变化;执行本身按冻结值成功。"""
+        _no_workers(monkeypatch)
+        _plate_passthrough(monkeypatch)
+        _materialize_passthrough(monkeypatch)
+        await register_and_login(client, "b2_sig7", "pw123456")
+        uid = await _uid_of("b2_sig7")
+        _tpl, sub_id, _ = await _seed_case(monkeypatch, "b2sig7", owner=uid)
+        epoch = await seed_executor_instance()
+        handle = _ok_handle(epoch)
+        _use_handle(monkeypatch, handle)
+        ex_id = await _claim_manual(sub_id)
+        job = await _claim_job()
+        await _manual_advance(ex_id, job, handle)
+        async with db_module.SessionLocal() as s:
+            await s.execute(sa.update(IntegrationSubscription).where(
+                IntegrationSubscription.id == sub_id).values(
+                reconfirmed_pending=True))
+            await s.commit()
+        calls = {"n": 0}
+
+        async def _flaky(*a, **kw):
+            calls["n"] += 1
+            raise RuntimeError("db down once")
+
+        monkeypatch.setattr(_ir, "_template_env", _flaky)   # 只影响收口重算
+        await _idp.run_integration_job(job)
+        ex = await _ex_of(ex_id)
+        assert ex.status == "done"             # 执行本身按冻结值成功
+        sub = await _sub_of(sub_id)
+        assert (sub.state, sub.paused_reason) == ("paused", "template_changed")
+        assert sub.reconfirmed_pending is False
+        assert sub.next_run_at is None
+        assert "没有算出来" in (sub.last_error or ""), sub.last_error
+        assert "又变了" not in (sub.last_error or ""), sub.last_error
+        assert calls["n"] == 1                 # 只有收口重算那一次
+
     async def test_stale_running_reconfirm_409(self, client, monkeypatch):
         """无在飞执行的 running(认领并发竞争腿,直推残留态):重确认
         409 subscription_running,原指纹保持。"""

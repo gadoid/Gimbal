@@ -1440,6 +1440,59 @@ async def _apply_credential_default(
     return out
 
 
+async def _cross_env_swap_note(
+    db: AsyncSession, tpl: IntegrationTask, scen, scheme_payload: dict,
+    bindings: dict, cfg_row, *, face: str = "confirm",
+) -> str | None:
+    """跨环境换用的不支持原因 —— 摘要、确认提交、恢复与派发同一判定
+    (``integration_dispatch.cross_env_swap_of``;第十二份评审:此前允许
+    用户确认出一份必然无法运行的订阅,第一次触发才被告知不支持)。
+    None = 没有跨环境换用。失效的换用(目标已删 / 重指)不在这里报:
+    派发段按 precheck_config 暂停并点名。环境解析的基础设施故障向上
+    抛,调用方按订阅面 503 收口。"""
+    from ..services import integration_dispatch as _idp
+    from ..services.scenario_store import definition_from_payload
+    from ..services.service_aliases import BindingAliasInvalid
+
+    definition = definition_from_payload(scen.payload)
+    try:
+        slot_map = await _idp.resolve_subscription_swap_map(
+            db, definition, bindings, cfg_row)
+    except BindingAliasInvalid:
+        return None
+    if not slot_map:
+        return None
+    template_env = await integration_runner._template_env(
+        db, scen, scheme_payload)
+    hit = await _idp.cross_env_swap_of(
+        db, scen, definition, bindings, slot_map, template_env)
+    return (None if hit is None
+            else _idp.cross_env_swap_message(*hit, face=face))
+
+
+async def _resume_cross_env_note(db: AsyncSession, tpl: IntegrationTask,
+                                 scen, sub, user) -> str | None:
+    """恢复前的跨环境换用校验:按订阅行自己的方案选择与执行配置绑定
+    装载(与派发同一解析)。绑定的执行配置已不可用 → 交给派发段收口
+    (返回 None);其余异常按订阅面 503。"""
+    from ..services.exec_config import ExecConfigNotFound, bindable_config
+    try:
+        cfg_row, _cfg_block = await bindable_config(
+            db, user.id, tpl.project_id, sub.exec_config_id)
+    except ExecConfigNotFound:
+        return None
+    try:
+        scheme = await integration_runner._scheme_of_subscription(
+            db, scen, sub)
+        scheme_payload, bindings, _row_dict, _ = \
+            await integration_runner._exec_shape_of_scheme(db, scen, scheme)
+        return await _cross_env_swap_note(
+            db, tpl, scen, scheme_payload, bindings, cfg_row, face="resume")
+    except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
+        raise _bad("alias_unavailable",
+                   f"服务地址解析失败,暂不能恢复: {e}", 503) from None
+
+
 async def _summary_for(
     db: AsyncSession, tpl: IntegrationTask, user: User, dto: dict,
 ) -> dict:
@@ -1465,6 +1518,10 @@ async def _summary_for(
             db, tpl, scen, dto)
         out = await integration_runner.subscription_view(
             db, tpl, scen, shape, exec_config=cfg_block)
+        # 跨环境换用:摘要阶段就给出不支持的原因(前端据此提示并禁用
+        # 确认;与确认提交、恢复、派发同一判定)
+        out["crossEnvSwap"] = await _cross_env_swap_note(
+            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message,
                    404 if e.code == "scenario_not_found" else 422) from None
@@ -1610,6 +1667,9 @@ async def subscribe_task(
             db, tpl, scen, dto)
         fp = await integration_runner.confirmation_fingerprint(
             db, tpl, scen, shape, exec_config=cfg_block)
+        # 跨环境换用:服务端校验(摘要已提示并禁用确认,这里是最终保护)
+        _cross_env = await _cross_env_swap_note(
+            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message, 422) from None
     except PlateUnavailableError as e:
@@ -1618,6 +1678,8 @@ async def subscribe_task(
     except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
         raise _bad("alias_unavailable",
                    f"服务地址解析失败,暂不能订阅: {e}", 503) from None
+    if _cross_env:
+        raise _bad("exec_config_cross_env", _cross_env, 409)
     # §20.3 schedule 启用/重新确认面:解析出的方案 blocked → 409 ——
     # 不把阻塞方案确认成可派发订阅(既有阻塞订阅由派发闸暂停,不自动
     # 恢复)。
@@ -1962,6 +2024,16 @@ async def resume_my_subscription(
                         "scheme_repair_required",
                         "运行方案处于待修复状态(组合依赖受阻),请先在"
                         "方案修复入口完成修复(§20.3)", 409) from None
+    # 跨环境换用:恢复时再校验(第十二份评审)—— 仍带着跨环境换用的订阅
+    # 恢复后下一次运行还会被派发段拦下,在这里直接说清楚怎么改
+    if tpl.scenario_id:
+        _scen = (await db.execute(select(ComposerScenario).where(
+            ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
+        if _scen is not None:
+            _cross_env = await _resume_cross_env_note(
+                db, tpl, _scen, sub, user)
+            if _cross_env:
+                raise _bad("exec_config_cross_env", _cross_env, 409)
     if sub.state == "paused":
         # UPC 3B 订阅状态门(运行时边界用例):名下有非终态 Execution 时
         # 恢复被拒 —— 收口后再启动;自动复活钩子同场景只置

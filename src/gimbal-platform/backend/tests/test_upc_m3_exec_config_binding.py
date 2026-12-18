@@ -22,6 +22,10 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import json
+import sys
+from pathlib import Path
 
 import pytest
 from alembic import command
@@ -79,13 +83,18 @@ async def _mk_normal_tid(client, h, tid_sid: str, plate: dict, *,
     return r.json()["id"]
 
 
-async def _subscribe_with(client, h, tid: int, exec_config_id: int | None):
+async def _subscribe_with(client, h, tid: int, exec_config_id: int | None,
+                        scheme_choice: str = "default"):
     """带执行配置绑定的确认流(与 SubscriptionDialog 同序):摘要 →
-    改绑选值 → preview 重取指纹 → subscribe 提交(预览/确认同解析)。"""
+    改绑选值 → preview 重取指纹 → subscribe 提交(预览/确认同解析)。
+    ``scheme_choice``:"raw" = 不选执行方案(后端明确支持的空配方模式)。"""
     s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
         headers=h)).json()
-    conf = {**s["confirmation"], "execConfigId": exec_config_id}
+    conf = {**s["confirmation"], "execConfigId": exec_config_id,
+            "schemeChoice": scheme_choice}
+    if scheme_choice == "raw":
+        conf["schemeId"] = None
     pv = await client.post(
         f"/api/integration/tasks/{tid}/subscription/preview",
         headers=h, json=conf)
@@ -93,6 +102,7 @@ async def _subscribe_with(client, h, tid: int, exec_config_id: int | None):
         # 绑定解析失败(预览与执行同一解析):直接把错误面交给断言
         return pv, {}
     p = pv.json()
+    assert p.get("crossEnvSwap") is None, p.get("crossEnvSwap")
     r = await client.post(
         f"/api/integration/tasks/{tid}/subscribe",
         headers=h, json={"confirmation": conf,
@@ -111,6 +121,16 @@ async def _manual_run(client, h, tid: int, monkeypatch) -> dict:
     assert r.status_code == 202, r.text
     await drive_integration_job()
     return r.json()
+
+
+async def _exec_status(r: dict) -> str | None:
+    """手动派发返回体对应的执行行状态(None = 没有执行行)。订阅面在
+    「一轮失败、不暂停」之后也留在 idle —— 断言跑完要看执行行。"""
+    from app.models import Execution
+
+    async with db_module.SessionLocal() as s:
+        ex = await s.get(Execution, r["executionId"])
+        return ex.status if ex is not None else None
 
 
 async def _rebound_events(tpl_id: int) -> list[dict]:
@@ -690,7 +710,20 @@ async def test_stale_swap_target_pauses_the_subscription(
 
 async def _swap_subscription(client, pm, tag: str, *,
                              accounts: tuple[str, ...],
-                             cross_env: bool = False):
+                             cross_env: bool = False,
+                             scheme_choice: str = "default"):
+    """带换用的订阅布景 + 确认流(布景见 _swap_scene)。"""
+    u2, tid, uid2, _cfg_id = await _swap_scene(
+        client, pm, tag, accounts=accounts, cross_env=cross_env)
+    r, _p = await _subscribe_with(client, u2, tid, _cfg_id,
+                                  scheme_choice=scheme_choice)
+    assert r.status_code == 200, r.text
+    return u2, tid, uid2
+
+
+async def _swap_scene(client, pm, tag: str, *,
+                      accounts: tuple[str, ...],
+                      cross_env: bool = False):
     """带换用的订阅布景:声明条目 A(jira-svc,步骤的服务键即条目名)被
     执行配置换用为 B(jira-svc-uat),同基础服务;服务主档行 + 登录口
     实例 + 两个条目;``accounts`` 里的账户种进持有人个人池与项目池
@@ -753,9 +786,7 @@ async def _swap_subscription(client, pm, tag: str, *,
                                       "bindings": {"jira-svc": "jira-svc-uat"}}]}
     )).json()
     assert cfg.get("id"), cfg
-    r, _p = await _subscribe_with(client, u2, tid, cfg["id"])
-    assert r.status_code == 200, r.text
-    return u2, tid, uid2
+    return u2, tid, uid2, cfg["id"]
 
 
 async def test_subscription_runs_when_only_the_swapped_target_has_an_account(
@@ -821,6 +852,7 @@ async def test_subscription_pauses_when_the_swap_crosses_environments(
         return prep
 
     monkeypatch.setattr(_rp, "prepare_exec", _capture)
+    await _confirm_as_legacy(monkeypatch)     # 订阅在确认面拦截之前确认
     u2, tid, _uid = await _swap_subscription(
         client, plate_mock, "swxc", accounts=("jira-svc-uat",),
         cross_env=True)
@@ -839,7 +871,348 @@ async def test_subscription_pauses_when_the_swap_crosses_environments(
         assert ex is not None and not ex.executor_run_id
 
 
-# ── 跨环境换用守卫的单元面(同一道标签链、混拼、无标签兜底、基础设施故障)──
+# ── 确认面拦跨环境换用:摘要给原因、确认提交 409、恢复再校验(第十二份评审)──
+
+
+async def _confirm_as_legacy(monkeypatch):
+    """让确认面放行跨环境换用 —— 模拟「拦截之前确认的存量订阅」(派发段
+    的守卫仍是最后一道)。返回原函数(之后要按现行规则校验时用
+    monkeypatch.setattr 设回去;不要 monkeypatch.undo —— 它会连测试库的
+    布线一起撤掉)。"""
+    from app.routers import integration as _router
+
+    async def _no_note(*a, **kw):
+        return None
+
+    orig = _router._cross_env_swap_note
+    monkeypatch.setattr(_router, "_cross_env_swap_note", _no_note)
+    return orig
+
+
+async def test_summary_reports_cross_env_swap_and_subscribe_is_rejected(
+        client, plate_mock):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """跨环境换用在确认面就拦:摘要 / 预览给出不支持的原因(点名「声明
+    条目 → 换用条目」),确认提交 409 exec_config_cross_env,不落订阅。
+    此前允许用户确认出一份必然无法运行的订阅,第一次触发才被告知。"""
+    u2, tid, _uid, cfg_id = await _swap_scene(
+        client, plate_mock, "swcfm", accounts=("jira-svc-uat",),
+        cross_env=True)
+    # 不带这份配置:没有跨环境换用,摘要照常
+    s = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    assert s["crossEnvSwap"] is None
+    conf = {**s["confirmation"], "execConfigId": cfg_id}
+    pv = await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=u2, json=conf)
+    assert pv.status_code == 200, pv.text
+    note = pv.json()["crossEnvSwap"]
+    assert note and "跨环境" in note, note
+    assert "jira-svc(环境「" in note and "jira-svc-uat(环境「UAT-swcfm」)" in note
+    assert "业务请求地址仍按模板环境解析" in note
+    assert "再确认" in note and "订阅已暂停" not in note
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe", headers=u2,
+        json={"confirmation": conf,
+              "expectedFingerprint": pv.json()["fingerprint"]})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "exec_config_cross_env"
+    assert "跨环境" in r.json()["detail"]["message"]
+    assert await _inst(tid, _uid) is None
+
+
+async def test_resume_rejects_while_the_swap_crosses_environments(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """恢复时再校验:派发段拦下(precheck_config)的跨环境订阅,没改配置
+    就恢复 → 409 exec_config_cross_env、仍暂停;把换用目标挪回模板环境
+    之后再恢复 → 通过。"""
+    _orig_note = await _confirm_as_legacy(monkeypatch)
+    u2, tid, uid2 = await _swap_subscription(
+        client, plate_mock, "swres", accounts=("jira-svc-uat",),
+        cross_env=True)
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, uid2)
+    assert sub.paused_reason == "precheck_config"
+    from app.routers import integration as _router
+    monkeypatch.setattr(_router, "_cross_env_swap_note", _orig_note)
+                                            # 恢复面按现行规则校验
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscription/resume", headers=u2)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "exec_config_cross_env"
+    assert "再恢复" in r.json()["detail"]["message"]
+    sub = await _inst(tid, uid2)
+    assert sub.state == "paused"
+    # 把换用目标挪回模板所在环境 → 不再跨环境 → 恢复通过
+    async with db_module.SessionLocal() as s:
+        dflt = (await s.execute(_sel(Environment.id).where(
+            Environment.is_default.is_(True)))).scalar()
+        row = (await s.execute(_sel(ServiceIdentity).where(
+            ServiceIdentity.alias_name == "jira-svc-uat"))).scalar_one()
+        row.env_id = dflt
+        await s.commit()
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscription/resume", headers=u2)
+    assert r.status_code == 200, r.text
+    sub = await _inst(tid, uid2)
+    assert sub.state == "idle"
+
+
+# ── 存量审计脚本(第十二份评审):只读,只列跨环境换用的订阅 ──────────
+
+
+def _load_audit_script():
+    """按文件装载存量审计脚本(与 test_slot_binding_runtime._load_script
+    同款:脚本会把 backend 目录插到 sys.path,装完撤掉)。"""
+    spec = importlib.util.spec_from_file_location(
+        "audit_cross_env_subscriptions",
+        Path(__file__).resolve().parents[4] / "scripts"
+        / "audit_cross_env_subscriptions.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    path = list(sys.path)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path[:] = path
+        sys.modules.pop(spec.name, None)
+    return module
+
+
+async def test_audit_script_lists_cross_env_subscriptions(
+        client, plate_mock, monkeypatch, capsys, tmp_path):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """部署前核对的只读脚本:按派发段同一套解析逐个订阅判,只列跨环境
+    换用的 —— 订阅 / 模板 / 执行配置的 id 与名称、声明条目 → 换用条目、
+    模板环境与最终环境、订阅状态与暂停原因;同环境换用与没带配置的不列;
+    换用目标已失效的单列带原因;输出里不含地址。跨环境那一条按「确认面
+    拦截之前确认的存量订阅」布景。"""
+    from sqlalchemy import delete as sa_delete
+
+    mod = _load_audit_script()
+    await _confirm_as_legacy(monkeypatch)     # 两份订阅都在确认面拦截之前确认
+    u2, tid, uid2, x_cfg = await _swap_scene(
+        client, plate_mock, "swadx", accounts=("jira-svc-uat",),
+        cross_env=True)
+    r, _p = await _subscribe_with(client, u2, tid, x_cfg)
+    assert r.status_code == 200, r.text
+    x_sub = await _inst(tid, uid2)
+    # 同一模板的另一个订阅人:换到默认环境里的另一个条目(同环境)→ 不列
+    u1 = await register_and_login(client, "ec_swadx_1", "pw123456")
+    uid1 = await _user_id("ec_swadx_1")
+    async with db_module.SessionLocal() as s:
+        dflt, dflt_name = (await s.execute(_sel(
+            Environment.id, Environment.name).where(
+            Environment.is_default.is_(True)))).one()
+        uat = (await s.execute(_sel(Environment.id).where(
+            Environment.name == "UAT-swadx"))).scalar_one()
+        s.add(ServiceIdentity(alias_name="jira-svc-b2",
+                              base_service="jira-svc", env_id=dflt,
+                              ref_mode="username", ref_username="swadx-c"))
+        await s.commit()
+    z_cfg = (await client.post("/api/exec-configs", headers=u1, json={
+        "name": "换同环境", "systems": [
+            {"service": "jira-svc",
+             "aliases": ["jira-svc", "jira-svc-b2"],
+             "bindings": {"jira-svc": "jira-svc-b2"}}]})).json()
+    assert z_cfg.get("id"), z_cfg
+    r, _p = await _subscribe_with(client, u1, tid, z_cfg["id"])
+    assert r.status_code == 200, r.text
+    z_sub = await _inst(tid, uid1)
+
+    async with db_module.SessionLocal() as s:
+        out = await mod.collect(s)
+    assert (out["subscriptions"], out["bound"]) == (2, 2), out
+    assert out["unresolved"] == []
+    assert [i["subscriptionId"] for i in out["crossEnv"]] == [x_sub.id], out
+    assert z_sub is not None
+    row = out["crossEnv"][0]
+    assert (row["templateId"], row["templateName"]) == (tid, "fixes")
+    assert (row["execConfigId"], row["execConfigName"]) == (x_cfg, "换uat")
+    assert row["holderId"] == uid2 and row["kind"] == "cross_env"
+    assert row["swaps"] == [{"declared": "jira-svc",
+                             "target": "jira-svc-uat"}]
+    assert (row["templateEnvId"], row["templateEnv"]) == (dflt, dflt_name)
+    assert (row["finalEnvId"], row["finalEnv"]) == (uat, "UAT-swadx")
+    assert row["state"] == x_sub.state and row["pausedReason"] is None
+    assert "jira-svc" in row["detail"] and "jira-svc-uat" in row["detail"]
+
+    # 命令行输出:清单一行点全 id、名称与两侧环境;不带地址;--json 落全量
+    out_path = tmp_path / "xenv.json"
+    assert await mod.main(out_path) == 0
+    text = capsys.readouterr().out
+    assert "跨环境换用(升级后会暂停) : 1" in text
+    line = mod._line(row)
+    for needle in (f"#{x_sub.id}", f"#{tid}", f"#{x_cfg}「换uat」",
+                   "jira-svc → jira-svc-uat", f"{dflt_name} → UAT-swadx"):
+        assert needle in line, line
+    assert line in text
+    assert "invalid" not in text and "http" not in text
+    dumped = json.loads(out_path.read_text(encoding="utf-8"))
+    assert [i["subscriptionId"] for i in dumped["crossEnv"]] == [x_sub.id]
+
+    # 同环境那一份改成不带配置(重新确认):不计入「绑定了配置」,也不列
+    r, _p = await _subscribe_with(client, u1, tid, None)
+    assert r.status_code == 200, r.text
+    assert (await _inst(tid, uid1)).exec_config_id is None
+    async with db_module.SessionLocal() as s:
+        out = await mod.collect(s)
+    assert (out["subscriptions"], out["bound"]) == (2, 1), out
+    assert [i["subscriptionId"] for i in out["crossEnv"]] == [x_sub.id]
+    assert out["unresolved"] == []
+
+    # 换用后的身份自身分属多个环境:定不出「最终环境」,照常列出、不崩
+    # (判定与最终环境的解析都按混拼布:脚本不该再去硬算最终环境)
+    from app.services import integration_dispatch as _idp
+    from app.services.env_chain import EnvMixed
+
+    async def _mixed(*a, **kw):
+        return "mixed", "换用后的身份分属多个环境(…)"
+
+    async def _mixed_env(*a, **kw):
+        raise EnvMixed({"jira-svc": dflt, "jira-svc-b2": dflt})
+
+    r, _p = await _subscribe_with(client, u1, tid, z_cfg["id"])   # 再带配置
+    assert r.status_code == 200, r.text
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_idp, "cross_env_swap_of", _mixed)
+        mp.setattr(mod, "resolve_execution_tag", _mixed_env)
+        async with db_module.SessionLocal() as s:
+            out = await mod.collect(s)
+    rows = {i["subscriptionId"]: i for i in out["crossEnv"]}
+    assert sorted(rows) == sorted([x_sub.id, z_sub.id]), out
+    for i in rows.values():                  # 两份都列出:最终环境记不出
+        assert (i["kind"], i["finalEnvId"]) == ("mixed", None)
+        assert i["finalEnv"].startswith("分属多个环境")
+        assert (i["templateEnvId"], i["templateEnv"]) == (dflt, dflt_name)
+    assert rows[z_sub.id]["swaps"] == [{"declared": "jira-svc",
+                                        "target": "jira-svc-b2"}]
+
+    # 换用目标之后被删:不再进跨环境清单,单列为 stale_swap(派发段按这个
+    # 原因暂停)
+    async with db_module.SessionLocal() as s:
+        await s.execute(sa_delete(ServiceIdentity).where(
+            ServiceIdentity.alias_name == "jira-svc-uat"))
+        await s.commit()
+    async with db_module.SessionLocal() as s:
+        out = await mod.collect(s)
+    assert out["crossEnv"] == [] and out["bound"] == 2, out
+    assert [(i["subscriptionId"], i["reason"])
+            for i in out["unresolved"]] == [(x_sub.id, "stale_swap")]
+
+
+# ── 派发段的模板环境:按生效方案载荷解析、基础设施故障不吞(第十二份评审 P1-01 / P2-01)──
+
+
+async def test_raw_subscription_with_a_same_env_swap_runs(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """raw 无方案 + 同环境换用 → 照常执行。此前派发段的模板环境读的是
+    原始 scheme.payload(raw 时 scheme 为 None),读 .payload 抛异常、被
+    兜底吞成「无环境」—— 地址解析为空,派发指纹 ≠ 确认指纹,订阅被误判
+    「模板内容已变更」暂停(确认摘要与重确认指纹用的是生效方案载荷)。"""
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swraw", accounts=("jira-svc-uat",),
+        scheme_choice="raw")
+    r = await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "idle", (
+        f"{sub.state}/{sub.paused_reason}: {sub.last_error}")
+    assert await _exec_status(r) == "done"     # 真跑完(失败一轮也留在 idle)
+
+
+async def test_raw_subscription_with_a_cross_env_swap_pauses_precheck_config(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """raw 无方案 + 跨环境换用 → 走到跨环境守卫,暂停 precheck_config
+    (此前在它之前就被误判 template_changed,守卫到不了)。"""
+    await _confirm_as_legacy(monkeypatch)     # 订阅在确认面拦截之前确认
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swrx", accounts=("jira-svc-uat",),
+        cross_env=True, scheme_choice="raw")
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "paused"
+    assert sub.paused_reason == "precheck_config", sub.last_error
+    assert "跨环境" in (sub.last_error or "")
+
+
+async def test_transient_env_failure_fails_the_round_without_pausing(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """订阅确认之后、第一次派发时模板环境查询出一次临时故障:本轮失败、
+    订阅不暂停、故障过去后下一轮照常。此前异常被吞成「无环境」,指纹
+    失配 → 误判 template_changed 暂停 —— 一次短暂故障变成需要人工恢复
+    的长期停跑。"""
+    from app.models import Execution
+    from app.services import integration_runner as _ir
+
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swinf", accounts=("jira-svc-uat",))
+    _orig = _ir._template_env
+    calls = {"n": 0}
+
+    async def _flaky(*a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("db down once")
+        return await _orig(*a, **kw)
+
+    monkeypatch.setattr(_ir, "_template_env", _flaky)
+    r = await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state != "paused", (
+        f"{sub.state}/{sub.paused_reason}: {sub.last_error}")
+    assert calls["n"] == 1          # 本轮在环境解析处收口,没有往下走
+    async with db_module.SessionLocal() as s:
+        ex = await s.get(Execution, r["executionId"])
+        assert ex.status == "failed"
+    # 故障过去之后,下一轮照常跑完
+    r = await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "idle", (
+        f"{sub.state}/{sub.paused_reason}: {sub.last_error}")
+    assert await _exec_status(r) == "done"
+
+
+async def test_dispatch_feeds_the_effective_scheme_payload_to_env_and_fingerprint(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """派发段的模板环境解析与同意指纹吃的是同一份**生效**方案载荷
+    (``_exec_shape_of_scheme`` 的返回值 —— 账户组合与方案绑定合并后的
+    那一份),不各自去读方案行的原始载荷(第十二份评审点出的相关隐患:
+    原始载荷可能漏掉组合提供的生效绑定,环境与指纹的输入就和确认时不
+    一样)。布景没有真实的账户组合,用桩模拟「合并多出来的内容」:给
+    生效载荷打一个不进指纹的标记键,断言两处拿到的载荷都带着它。"""
+    from app.services import integration_runner as _ir
+
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "sweff", accounts=("jira-svc-uat",))
+    seen: dict[str, list] = {"env": [], "fp": []}
+    _shape, _env, _fp = (_ir._exec_shape_of_scheme, _ir._template_env,
+                         _ir.consent_fingerprint_of)
+
+    async def _marked_shape(*a, **kw):
+        out = await _shape(*a, **kw)
+        out[0]["_merged"] = True            # 模拟组合合并多出来的内容
+        return out
+
+    async def _spy_env(_db, _scen, payload, *a, **kw):
+        seen["env"].append(payload)
+        return await _env(_db, _scen, payload, *a, **kw)
+
+    def _spy_fp(_scen_payload, scheme_payload, *a, **kw):
+        seen["fp"].append(scheme_payload)
+        return _fp(_scen_payload, scheme_payload, *a, **kw)
+
+    monkeypatch.setattr(_ir, "_exec_shape_of_scheme", _marked_shape)
+    monkeypatch.setattr(_ir, "_template_env", _spy_env)
+    monkeypatch.setattr(_ir, "consent_fingerprint_of", _spy_fp)
+    await _manual_run(client, u2, tid, monkeypatch)     # 确认在打桩之前
+    sub = await _inst(tid, _uid)
+    assert sub.state == "idle", (
+        f"{sub.state}/{sub.paused_reason}: {sub.last_error}")
+    assert seen["env"] and all(p.get("_merged") for p in seen["env"]), seen["env"]
+    assert seen["fp"] and all(p.get("_merged") for p in seen["fp"]), seen["fp"]
+
+
+# ── 跨环境换用判定的单元面(同一道标签链、混拼、三个面的措辞、基础设施故障)──
 
 
 def _xenv_step(name: str) -> dict:
@@ -873,75 +1246,78 @@ async def _xenv_scene(tag: str, identities: dict[str, int | str]) -> None:
         await s.commit()
 
 
-async def _guard(definition: dict, slot_map: dict[str, str]):
+async def _cross_of(definition: dict, slot_map: dict[str, str],
+                    template_env_id: int):
+    """按模板环境 ``template_env_id`` 判一份换用表(与派发 / 确认 / 恢复
+    同一函数)。"""
     from types import SimpleNamespace
 
-    from app.services.integration_dispatch import (
-        _assert_swap_stays_in_template_env,
-    )
+    from app.services.env_chain import EnvChoice
+    from app.services.integration_dispatch import cross_env_swap_of
     async with db_module.SessionLocal() as db:
-        return await _assert_swap_stays_in_template_env(
-            db, SimpleNamespace(project_id=None), definition, {}, slot_map)
+        return await cross_env_swap_of(
+            db, SimpleNamespace(project_id=None), definition, {}, slot_map,
+            EnvChoice(template_env_id, "identity"))
 
 
-async def test_cross_env_guard_names_both_sides_of_the_swap(client):
-    """守卫在换用后的环境 ≠ 模板环境时暂停 precheck_config,错误点名
-    「声明条目(环境) → 换用条目(环境)」;同环境不拦。"""
-    from app.services.integration_dispatch import ParseFailure
-
+async def test_cross_env_check_names_both_sides_of_the_swap(client):
+    """换用后的环境 ≠ 模板环境 → ("cross_env", 「声明条目(环境) → 换用
+    条目(环境)」);同环境(标签相同)不拦。"""
     dflt = await _default_env_id()
     await _xenv_scene("swxg", {"xenv-a": dflt, "xenv-b": "UAT"})
-    definition = {"steps": [_xenv_step("xenv-a")]}
-    with pytest.raises(ParseFailure) as ei:
-        await _guard(definition, {"xenv-a": "xenv-b"})
-    assert ei.value.run_status == "auth"
-    assert ei.value.pause_reason == "precheck_config"
-    assert "跨环境" in ei.value.error and "暂不支持" in ei.value.error
-    assert "xenv-a(环境「" in ei.value.error
-    assert "xenv-b(环境「UAT-swxg」)" in ei.value.error
-    # 同环境的换用(标签相同)不拦
+    hit = await _cross_of({"steps": [_xenv_step("xenv-a")]},
+                          {"xenv-a": "xenv-b"}, dflt)
+    assert hit is not None
+    kind, detail = hit
+    assert kind == "cross_env"
+    assert "xenv-a(环境「" in detail
+    assert "xenv-b(环境「UAT-swxg」)" in detail
     await _xenv_scene("swxg2", {"xenv-c": dflt, "xenv-d": dflt})
-    assert await _guard({"steps": [_xenv_step("xenv-c")]},
-                        {"xenv-c": "xenv-d"}) is None
+    assert await _cross_of({"steps": [_xenv_step("xenv-c")]},
+                           {"xenv-c": "xenv-d"}, dflt) is None
 
 
-async def test_cross_env_guard_reports_mixed_final_identities(client):
+async def test_cross_env_check_reports_mixed_final_identities(client):
     """换用后的身份自身分属多个环境(一个换到 UAT、另一个留在模板环境)
-    —— 同样暂停 precheck_config,错误说明「分属多个环境」。"""
-    from app.services.integration_dispatch import ParseFailure
-
+    —— ("mixed", …)。"""
     dflt = await _default_env_id()
     await _xenv_scene(
         "swxm", {"xenv-a": dflt, "xenv-c": dflt, "xenv-b": "UAT"})
-    definition = {"steps": [_xenv_step("xenv-a"), _xenv_step("xenv-c")]}
-    with pytest.raises(ParseFailure) as ei:
-        await _guard(definition, {"xenv-a": "xenv-b"})
-    assert ei.value.pause_reason == "precheck_config"
-    assert "分属多个环境" in ei.value.error
+    hit = await _cross_of(
+        {"steps": [_xenv_step("xenv-a"), _xenv_step("xenv-c")]},
+        {"xenv-a": "xenv-b"}, dflt)
+    assert hit is not None and hit[0] == "mixed"
+    assert "分属多个环境" in hit[1]
 
 
-async def test_cross_env_guard_pauses_on_a_mixed_template_with_a_swap(client):
-    """模板自己的身份条目就分属多个环境(模板环境定不下来),又带着换用
-    —— 无从确认换用后仍在模板环境:同样暂停 precheck_config,错误说明
-    是模板的身份条目混拼。"""
-    from app.services.integration_dispatch import ParseFailure
+async def test_cross_env_message_differs_only_by_face(client):
+    """三个面(派发 / 确认 / 恢复)同一份措辞,只换结尾的处置建议;混拼
+    的那一种不带「业务地址仍按模板环境解析」的说明。"""
+    from app.services.integration_dispatch import cross_env_swap_message
 
-    dflt = await _default_env_id()
-    await _xenv_scene("swxp", {"xenv-a": "UAT", "xenv-c": dflt,
-                               "xenv-b": dflt})
-    definition = {"steps": [_xenv_step("xenv-a"), _xenv_step("xenv-c")]}
-    with pytest.raises(ParseFailure) as ei:
-        await _guard(definition, {"xenv-a": "xenv-b"})
-    assert ei.value.pause_reason == "precheck_config"
-    assert ei.value.error.startswith("模板的身份条目分属多个环境")
+    detail = "A(环境「X」) → B(环境「Y」)"
+    msgs = {face: cross_env_swap_message("cross_env", detail, face=face)
+            for face in ("dispatch", "confirm", "resume")}
+    head = ("绑定配置的换用跨环境:" + detail
+            + "(账户与登录口跟换用后的条目走,业务请求地址仍按模板环境解析)"
+            " —— 集成订阅暂不支持跨环境换用;")
+    for face, msg in msgs.items():
+        assert msg.startswith(head), face
+    assert "订阅已暂停" in msgs["dispatch"]
+    assert "订阅已暂停" not in msgs["confirm"]
+    assert "再确认" in msgs["confirm"]
+    assert "再恢复" in msgs["resume"]
+    mixed = cross_env_swap_message(
+        "mixed", "换用后的身份分属多个环境(…)", face="dispatch")
+    assert "业务请求地址仍按模板环境解析" not in mixed
+    assert mixed.startswith("绑定配置的换用跨环境:换用后的身份分属多个环境(…) ")
 
 
-async def test_cross_env_guard_fails_the_round_on_infra_errors(
+async def test_cross_env_check_leaves_infra_errors_to_the_caller(
         client, monkeypatch):
-    """环境解析的基础设施故障不吞、也不暂停订阅:本轮失败(channel),
-    下一轮可重试。"""
+    """环境解析的基础设施故障不被判成「跨环境」:原样上抛,由调用方按
+    各面口径收口(派发:本轮失败、订阅不暂停 —— 见订阅级用例)。"""
     from app.services import env_chain
-    from app.services.integration_dispatch import ParseFailure
 
     dflt = await _default_env_id()
     await _xenv_scene("swxi", {"xenv-a": dflt, "xenv-b": "UAT"})
@@ -950,9 +1326,84 @@ async def test_cross_env_guard_fails_the_round_on_infra_errors(
         raise RuntimeError("db down")
 
     monkeypatch.setattr(env_chain, "resolve_execution_tag", _boom)
-    with pytest.raises(ParseFailure) as ei:
-        await _guard({"steps": [_xenv_step("xenv-a")]},
-                     {"xenv-a": "xenv-b"})
-    assert ei.value.run_status == "channel"
-    assert ei.value.pause_reason is None
-    assert "db down" in ei.value.error
+    with pytest.raises(RuntimeError, match="db down"):
+        await _cross_of({"steps": [_xenv_step("xenv-a")]},
+                        {"xenv-a": "xenv-b"}, dflt)
+
+
+async def test_mixed_template_env_pauses_the_subscription(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """模板自身的身份条目分属多个环境(模板环境定不下来)是配置问题:
+    暂停 precheck_config、错误点名混拼。此前模板环境查询的异常被一律
+    吞成「无环境」继续跑(第十二份评审的分类表:最终环境混拼 →
+    precheck_config)。"""
+    from app.services import integration_runner as _ir
+    from app.services.env_chain import EnvMixed
+
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swmix", accounts=("jira-svc-uat",))
+
+    async def _mixed(*a, **kw):
+        raise EnvMixed({"jira-svc": 1, "jira-svc-uat": 2})
+
+    monkeypatch.setattr(_ir, "_template_env", _mixed)
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state == "paused"
+    assert sub.paused_reason == "precheck_config", sub.last_error
+    assert sub.last_error.startswith("模板的身份条目分属多个环境")
+
+
+async def test_mixed_template_env_pauses_even_without_a_swap(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """模板自身混拼、不带换用的订阅同样暂停(第十二份评审的分类表:环境
+    混拼是配置问题 → precheck_config)。此前这类订阅的模板环境查询异常
+    被吞成「无环境」继续跑 —— 确认面对它本就是 503,只可能是存量。"""
+    from app.services import integration_runner as _ir
+    from app.services.env_chain import EnvMixed
+
+    u2, tid, uid2, _cfg = await _swap_scene(
+        client, plate_mock, "swmx0", accounts=("jira-svc",))
+    r, _p = await _subscribe_with(client, u2, tid, None)      # 不带执行配置
+    assert r.status_code == 200, r.text
+    assert (await _inst(tid, uid2)).exec_config_id is None
+
+    async def _mixed(*a, **kw):
+        raise EnvMixed({"jira-svc": 1, "jira-svc-uat": 2})
+
+    monkeypatch.setattr(_ir, "_template_env", _mixed)
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, uid2)
+    assert sub.state == "paused"
+    assert sub.paused_reason == "precheck_config", sub.last_error
+    assert sub.last_error.startswith("模板的身份条目分属多个环境")
+
+
+async def test_guard_infra_failure_fails_the_round_without_pausing(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """跨环境判定里的环境解析遇到基础设施故障:本轮失败、订阅不暂停
+    (与模板环境查询故障同口径;不判成跨环境、也不吞)。"""
+    from app.models import Execution
+    from app.services import env_chain
+
+    u2, tid, _uid = await _swap_subscription(
+        client, plate_mock, "swginf", accounts=("jira-svc-uat",))
+    _orig = env_chain.resolve_execution_tag
+    calls = {"n": 0}
+
+    async def _flaky(*a, **kw):
+        # 第 1 次 = 派发段的模板环境查询(放行);之后 = 跨环境判定
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise RuntimeError("db down")
+        return await _orig(*a, **kw)
+
+    monkeypatch.setattr(env_chain, "resolve_execution_tag", _flaky)
+    r = await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, _uid)
+    assert sub.state != "paused", (
+        f"{sub.state}/{sub.paused_reason}: {sub.last_error}")
+    assert calls["n"] >= 2
+    async with db_module.SessionLocal() as s:
+        ex = await s.get(Execution, r["executionId"])
+        assert ex.status == "failed"      # 本轮失败,没有往下装载 / 派发
