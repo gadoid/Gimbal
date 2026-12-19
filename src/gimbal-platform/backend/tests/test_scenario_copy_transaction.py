@@ -27,10 +27,10 @@ from __future__ import annotations
 import pytest
 from app.core import db as db_module
 from app.models import ComposerDataSet, ComposerRunScheme, ComposerScenario, User
-from sqlalchemy.exc import IntegrityError
 from app.services import activity, scenario_store, scheme_store
 from httpx import AsyncClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.helpers import default_space_id, make_draft, mk_normal_project, role_headers

@@ -240,7 +240,7 @@ async def test_gate_cross_tag_account_not_blocked(
     await _seed_instance("svc", e2)           # 登录口随账户标签(§8.3)
     await _seed_deploy("svc", e1)             # 地址随执行标签
     await _seed_scenario(client, h, "sc-hg-cross", ["qa1"])
-    cap = await _capture_fanout(monkeypatch)
+    await _capture_fanout(monkeypatch)
     r = await client.post("/api/runs", headers=h, json=_run_payload(
         scenarioId="sc-hg-cross", dataSetIds=[]))
     assert r.status_code == 201, r.text
@@ -257,7 +257,7 @@ async def test_gate_cross_tag_account_not_blocked(
 
 
 async def test_gate_same_tag_account_has_no_cross_tag_hint(
-        client, plate_mock: PlateMock):
+        client, plate_mock: PlateMock):  # noqa: F811 — 夹具参数遮蔽
     """同标签凭证:账户标签 = 执行标签 → 不出「跨标签」提示。(2026-12-15
     真实走查多查出的一处:提示按「账户标签 ≠ 执行标签」写,生成时却没比
     —— 配置完全正确也逐条提示「执行期 401 自然暴露」。)"""
