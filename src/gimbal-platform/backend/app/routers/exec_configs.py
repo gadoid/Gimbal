@@ -435,11 +435,12 @@ async def create_exec_config_core(
         BindingAliasInvalid,
         validate_participant_bindings,
         validate_slot_overrides,
-        validate_unique_services,
+        validate_systems_shape,
     )
     try:
-        # 分组键查重排在最前(同一服务只能有一条子配置;PATCH / 复制同闸)
-        validate_unique_services(body.systems)
+        # 分组键的两道闸排在最前(服务名不带空白、同一服务只有一条子配置;
+        # PATCH / 复制同闸)
+        validate_systems_shape(body.systems)
         await validate_slot_overrides(db, {
             k: v for s in body.systems for k, v in s.bindings.items()})
         # 参与者绑定同一道写面闸(映射来源第一步):键的字符集、条目须已
@@ -526,10 +527,10 @@ async def patch_exec_config_core(
             BindingAliasInvalid,
             validate_participant_bindings,
             validate_slot_overrides,
-            validate_unique_services,
+            validate_systems_shape,
         )
         try:
-            validate_unique_services(body.systems)      # 分组键查重在最前
+            validate_systems_shape(body.systems)      # 分组键的两道闸在最前
             await validate_slot_overrides(db, {
                 k: v for s in body.systems for k, v in s.bindings.items()})
             await validate_participant_bindings(db, body.systems)
@@ -642,16 +643,16 @@ async def copy_exec_config_core(
     复用的通道,决策 7 代价的补偿)。副本恒非默认、同 scope。
 
     载荷深拷贝、不经另两道写闸(换用 / 参与者条目的失效在运行期有复核);
-    只拦分组键重复 —— 存量行里的重复子配置不该被原样再复制一份,消息
-    指向要改的源配置。"""
+    只拦分组键的两道闸(服务名带空白、重复)—— 存量行里的坏形状不该被
+    原样再复制一份,消息指向要改的源配置。"""
     src = await _access_write(db, config_id, user,
                                allow_project=allow_project)
     from ..services.service_aliases import (
         BindingAliasInvalid,
-        validate_unique_services,
+        validate_systems_shape,
     )
     try:
-        validate_unique_services((src.payload or {}).get("systems"),
+        validate_systems_shape((src.payload or {}).get("systems"),
                                  source=f"源配置「{src.name}」(#{src.id})")
     except BindingAliasInvalid as e:
         raise HTTPException(status_code=422, detail={

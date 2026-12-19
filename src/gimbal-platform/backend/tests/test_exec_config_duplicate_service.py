@@ -18,6 +18,16 @@
 读面对存量行不改(:func:`test_flatten_of_a_legacy_duplicate_row_is_last_wins`
 钉现状),存量行由审计脚本点名
 (:func:`test_audit_script_lists_duplicate_services`)。
+
+分组键还有一道闸(2026-12-19;台账 §3.121;第十四份评审 P2-01):服务名
+不能带首尾空白,也不能是纯空白 —— 422 ``exec_config_service_key_invalid``。
+此前 ``"fin.order"`` 与 ``"fin.order "`` 在后端是两个服务(查重按原样比),
+而前端编辑器保存前会去掉首尾空白再比:直写 API 能存进去,页面上却存不
+回来。带空白的服务键在运行期与任何步骤服务都对不上(这一条的参与者
+绑定、carry 不生效),所以读面照旧不改,存量由审计脚本点名。闸放在写面
+而不是模型上:回包 ``ExecConfigView.systems`` 用的也是 ``SystemSubConfig``,
+模型上一加校验,存量行里带空白的服务键会让读面直接报错。多错并存时
+首错是这一道(先服务名、后查重)。
 """
 from __future__ import annotations
 
@@ -279,4 +289,127 @@ async def test_audit_script_lists_duplicate_services(
     text_out = capsys.readouterr().out
     assert "服务名重复" in text_out
     for item in out["duplicateServices"]:
+        assert mod._line(item) in text_out
+
+
+# ── 服务名的空白(第十四份评审 P2-01)──────────────────────────
+
+KEY_CODE = "exec_config_service_key_invalid"
+
+
+@pytest.mark.parametrize("padded", [
+    "fin.order ", " fin.order", " fin.order ", "\tfin.order\n", "   "])
+async def test_create_rejects_service_names_with_surrounding_whitespace(
+        client, fresh_db, padded):
+    """服务名带首尾空白(含制表 / 换行)或纯空白 → 422,``service`` 是原样
+    的键,不落行。修复前 201。"""
+    sc = await _scene(client, "dup_pad")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "带空白的服务名", "systems": [
+            {"service": SVC, "participants": {"maker": MAKER}},
+            {"service": padded, "participants": {"checker": CHECKER}}]})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (KEY_CODE, padded), detail
+    assert repr(padded) in detail["message"]      # 消息里看得出空白在哪
+    assert await _rows(client, sc["h"]) == []
+
+
+async def test_the_reviewers_reproduction_is_rejected_and_wins_the_first_error(
+        client, fresh_db):
+    """评审的复现:``fin.order`` 与 ``fin.order ``(末尾一个空格)—— 修复前
+    201:查重按原样比,把它当成两个服务。现在 422、码是服务名不合法(这个
+    请求只有这一个错 —— 带空白的键与原样的键不是重复)。真有两个错的
+    请求(一对原样重复 + 另一个带空白)首错仍是服务名:先服务名、后查重。"""
+    sc = await _scene(client, "dup_rep")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "评审的复现",
+        "systems": [{"service": SVC}, {"service": f"{SVC} "}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == KEY_CODE, r.text
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "多错并存", "systems": [
+            {"service": SVC}, {"service": SVC}, {"service": f"{OTHER} "}]})
+    assert r.status_code == 422, r.text
+    assert (r.json()["detail"]["code"], r.json()["detail"]["service"]) == (
+        KEY_CODE, f"{OTHER} "), r.text
+
+
+async def test_whitespace_gate_on_patch_copy_and_the_project_path(
+        client, fresh_db):
+    """PATCH 显式给 ``systems``、项目面的创建、复制带空白服务键的存量行
+    —— 同一道闸;PATCH 被拒时行与版本不动;复制的消息指向源配置;存量
+    行本身读得回来(读面不改)、只改说明照常可存。"""
+    sc = await _scene(client, "dup_pad2")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "改前", "systems": [_DUP[0]]})
+    assert r.status_code == 201, r.text
+    row = r.json()
+    r = await client.patch(f"/api/exec-configs/{row['id']}", headers=sc["h"],
+                           json={"expectedRevision": 0, "systems": [{
+                               "service": f" {SVC}",
+                               "participants": {"maker": MAKER}}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == KEY_CODE, r.text
+    after = (await _rows(client, sc["h"]))[0]
+    assert after["revision"] == 0
+
+    pid = await http_default_space_id(client, sc["h"])
+    r = await client.post(f"/api/projects/{pid}/exec-configs", headers=sc["h"],
+                          json={"name": "项目带空白",
+                                "systems": [{"service": f"{OTHER}\t"}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == KEY_CODE, r.text
+
+    src = await _seed_legacy(principal_id=sc["uid"], tag="带空白", systems=[
+        {"service": f"{SVC} ", "participants": {"maker": MAKER}}])
+    r = await client.post(f"/api/exec-configs/{src}/copy", headers=sc["h"],
+                          json={"name": "副本"})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (KEY_CODE, f"{SVC} ")
+    assert "存量带空白" in detail["message"] and f"#{src}" in detail["message"]
+    r = await client.get("/api/exec-configs", headers=sc["h"])
+    assert {x["id"] for x in r.json()} == {row["id"], src}
+
+    # 存量行:读面照旧(回包原样带出带空白的键);只改说明照常可存
+    r = await client.get(f"/api/exec-configs/{src}", headers=sc["h"])
+    assert r.status_code == 200, r.text
+    assert r.json()["systems"][0]["service"] == f"{SVC} "
+    r = await client.patch(f"/api/exec-configs/{src}", headers=sc["h"],
+                           json={"expectedRevision": 0, "description": "只改说明"})
+    assert r.status_code == 200, r.text
+
+
+async def test_audit_script_lists_malformed_service_keys(
+        client, fresh_db, capsys):
+    """存量审计脚本把带首尾空白 / 纯空白的服务键单列出来(原样的键、原因
+    padded / blank);带空白的键与原样的键是两个键,不算进重复;计入
+    「有问题的配置行数」;命令行输出点名配置与服务。条目不带参与者映射
+    —— 带了的话审计会同时把它判成失效的参与者映射,「有问题的行数」就
+    不是靠这一类算出来的了。"""
+    mod = _load_script()
+    sc = await _scene(client, "dup_mal")
+    bad = await _seed_legacy(principal_id=sc["uid"], tag="带空白", systems=[
+        {"service": f"{SVC} "},
+        {"service": f"\t{OTHER}"},
+        {"service": "   "}])
+    await _seed_legacy(principal_id=sc["uid"], tag="干净", systems=[
+        {"service": SVC, "participants": {"maker": MAKER}}])
+
+    async with db_module.SessionLocal() as s:
+        out = await mod.collect(s)
+    assert [(i["configId"], i["system"], i["reason"], i["scope"])
+            for i in out["malformedServices"]] == [
+        (bad, f"{SVC} ", "padded", "personal"),
+        (bad, f"\t{OTHER}", "padded", "personal"),
+        (bad, "   ", "blank", "personal")]
+    assert out["duplicateServices"] == []
+    assert out["staleBindings"] == [] and out["staleParticipants"] == []
+    assert out["configsWithIssues"] == 1
+
+    assert await mod.main(None) == 0
+    text_out = capsys.readouterr().out
+    assert "服务名带空白" in text_out
+    for item in out["malformedServices"]:
         assert mod._line(item) in text_out

@@ -99,6 +99,7 @@ export const ERROR_CODES = {
   "exec_config_name_exists": true,
   "exec_config_not_found": true,
   "exec_config_revision_conflict": true,
+  "exec_config_service_key_invalid": true,
   "exec_config_unsupported": true,
   "execution_not_terminal": true,
   "expected_revision_invalid": true,

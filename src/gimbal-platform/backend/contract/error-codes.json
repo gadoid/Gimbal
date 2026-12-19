@@ -1177,7 +1177,7 @@
       ],
       "sites": [
         "app/routers/exec_configs.py:332",
-        "app/routers/exec_configs.py:610"
+        "app/routers/exec_configs.py:611"
       ],
       "statuses": [
         409
@@ -1185,7 +1185,7 @@
     },
     "exec_config_duplicate_service": {
       "sites": [
-        "app/services/service_aliases.py:620"
+        "app/services/service_aliases.py:663"
       ],
       "statuses": []
     },
@@ -1197,7 +1197,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:697"
+        "app/routers/exec_configs.py:698"
       ],
       "statuses": [
         409
@@ -1259,11 +1259,17 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:565"
+        "app/routers/exec_configs.py:566"
       ],
       "statuses": [
         409
       ]
+    },
+    "exec_config_service_key_invalid": {
+      "sites": [
+        "app/services/service_aliases.py:638"
+      ],
+      "statuses": []
     },
     "exec_config_unsupported": {
       "sites": [
@@ -3848,9 +3854,9 @@
     "app/routers/asset_packages.py:32": "e.code",
     "app/routers/auth_sessions.py:309": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
     "app/routers/auth_sessions.py:422": "_msg or '更新冲突:同系统同环境已存在同名账户'",
-    "app/routers/exec_configs.py:450": "e.code",
-    "app/routers/exec_configs.py:538": "e.code",
-    "app/routers/exec_configs.py:658": "e.code",
+    "app/routers/exec_configs.py:451": "e.code",
+    "app/routers/exec_configs.py:539": "e.code",
+    "app/routers/exec_configs.py:659": "e.code",
     "app/routers/executions.py:1087": "e.code",
     "app/routers/executions.py:1247": "e.code",
     "app/routers/executions.py:1252": "e.code",

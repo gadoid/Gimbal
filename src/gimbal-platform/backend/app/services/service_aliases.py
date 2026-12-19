@@ -581,7 +581,7 @@ async def validate_participant_bindings(
 
 def _service_key_of(system: object) -> str:
     """``systems`` 条目的分组键:写面是 ``SystemSubConfig`` 模型,存量行的
-    载荷是 dict —— 查重与存量审计共用同一读法。"""
+    载荷是 dict —— 查重、空白检查与存量审计共用同一读法。"""
     if isinstance(system, dict):
         return str(system.get("service") or "")
     return str(getattr(system, "service", "") or "")
@@ -589,7 +589,9 @@ def _service_key_of(system: object) -> str:
 
 def duplicate_services(systems: list | None) -> dict[str, int]:
     """``systems[].service`` 里出现不止一次的服务键 → 出现次数(按首次
-    出现的次序)。写面闸 :func:`validate_unique_services` 与存量审计脚本
+    出现的次序;按原样比 —— 带空白的键先由 :func:`validate_service_keys`
+    拒掉,存量行里它与原样的键是两个键,运行期也确实不互相覆盖)。写面闸
+    :func:`validate_unique_services` 与存量审计脚本
     ``scripts/audit_stale_exec_config_bindings.py`` 同一实现。"""
     counts: dict[str, int] = {}
     for s in systems or []:
@@ -600,15 +602,56 @@ def duplicate_services(systems: list | None) -> dict[str, int]:
     return {k: n for k, n in counts.items() if n > 1}
 
 
+def malformed_service_keys(systems: list | None) -> list[str]:
+    """``systems[].service`` 里带首尾空白 / 纯空白的服务键(原样,按首次
+    出现的次序)。写面闸 :func:`validate_service_keys` 与存量审计脚本
+    同一实现。"""
+    out: list[str] = []
+    for s in systems or []:
+        if not isinstance(s, dict) and not hasattr(s, "service"):
+            continue
+        key = _service_key_of(s)
+        if key != key.strip() and key not in out:
+            out.append(key)
+    return out
+
+
+def validate_service_keys(systems: list | None, *,
+                          source: str = "") -> None:
+    """执行配置 ``systems`` 分组键的写面闸(一):服务名不能带首尾空白,
+    也不能是纯空白(2026-12-19,第十四份外部评审 P2-01)。
+
+    前端编辑器保存前会去掉首尾空白再比重复,后端此前按原样比 ——
+    ``"fin.order"`` 与 ``"fin.order "`` 直写 API 能存进去(两条「不同」
+    的子配置),页面上却存不回来。带空白的服务键在运行期与任何步骤服务
+    都对不上(这一条的参与者绑定、carry 不生效)。
+
+    闸放在写面而不是模型上:回包 ``ExecConfigView.systems`` 用的也是
+    ``SystemSubConfig``,模型上一加校验,存量行里带空白的服务键会让读面
+    直接报错。存量行的读面不改,由审计脚本点名。``source``:复制面给源
+    配置的称呼。"""
+    bad = malformed_service_keys(systems)
+    if not bad:
+        return
+    listed = "、".join(
+        f"{k!r}({'纯空白' if not k.strip() else '首尾空白'})" for k in bad)
+    raise BindingAliasInvalid(
+        "exec_config_service_key_invalid",
+        f"{source + ' ' if source else ''}子配置的服务名不合法:{listed}"
+        " —— 服务名不能带首尾空白,也不能是空白",
+        service=bad[0], alias=bad[0])
+
+
 def validate_unique_services(systems: list | None, *,
                              source: str = "") -> None:
-    """执行配置 ``systems`` 分组键的写面闸(创建 / PATCH / 复制同一处,
-    2026-12-19):同一个 ``service`` 只能有一条子配置。
+    """执行配置 ``systems`` 分组键的写面闸(二):同一个 ``service`` 只能
+    有一条子配置(2026-12-19,第十三份外部评审 P1-03)。与(一)的先后
+    (:func:`validate_systems_shape`)就是多错并存时的首错。
 
     ``service`` 是分组键 —— 参与者绑定、carry 覆盖与删除都按它落成「服务
     → 值」(``exec_config._flatten``,后一条覆盖前一条);重复时前一条的
-    参与者映射整段不生效,保存、读回、运行期都不提示(第十三份外部评审
-    P1-03)。排在另两道写闸之前:分组键定了,「该条的 service」才有所指。
+    参与者映射整段不生效,保存、读回、运行期都不提示。两道分组键的闸都
+    排在另两道写闸之前:分组键定了,「该条的 service」才有所指。
 
     ``source``:复制面给源配置的称呼(进消息,指向要改的那一行)。存量行
     的读面不改,由审计脚本点名。"""
@@ -623,6 +666,14 @@ def validate_unique_services(systems: list | None, *,
         " —— 同一服务只能有一条子配置(参与者绑定按服务只取最后一条,"
         "其余条目的不生效)",
         service=first, alias=first)
+
+
+def validate_systems_shape(systems: list | None, *,
+                           source: str = "") -> None:
+    """执行配置 ``systems`` 分组键的写面闸(创建 / PATCH / 复制同一处):
+    先服务名(空白),后查重。"""
+    validate_service_keys(systems, source=source)
+    validate_unique_services(systems, source=source)
 
 
 async def same_base_violations(
