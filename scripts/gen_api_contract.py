@@ -552,10 +552,17 @@ def _drift_summary(committed: str, fresh: str, label: str) -> list[str]:
     return diff[:120]
 
 
+def _write_snapshot(path: Path, text: str) -> None:
+    """按字节落盘(恒 LF)。``write_text`` 在 Windows 上走文本模式,会把
+    换行翻成 CRLF —— 工作树里的快照与 ``.gitattributes`` 钉的 ``*.json
+    text eol=lf`` 不一致(2026-12-19 发现,每次 gen 后要手工转回来)。"""
+    path.write_bytes(text.encode("utf-8"))
+
+
 def cmd_gen() -> int:
     CONTRACT.mkdir(exist_ok=True)
-    OPENAPI_JSON.write_text(build_openapi_text(), encoding="utf-8")
-    ERROR_CODES_JSON.write_text(_dump(build_error_codes()), encoding="utf-8")
+    _write_snapshot(OPENAPI_JSON, build_openapi_text())
+    _write_snapshot(ERROR_CODES_JSON, _dump(build_error_codes()))
     print(f"gen: {OPENAPI_JSON.relative_to(REPO)} / "
           f"{ERROR_CODES_JSON.relative_to(REPO)} 已重生")
     return 0
@@ -564,15 +571,17 @@ def cmd_gen() -> int:
 def cmd_check() -> int:
     drift = False
     for path, fresh in (
-        (OPENAPI_JSON, build_openapi_text()),
-        (ERROR_CODES_JSON, _dump(build_error_codes())),
+            (OPENAPI_JSON, build_openapi_text()),
+            (ERROR_CODES_JSON, _dump(build_error_codes())),
     ):
         rel = path.relative_to(REPO)
         if not path.exists():
             print(f"漂移[{rel}]: 快照缺失 — 先 python scripts/gen_api_contract.py gen")
             drift = True
             continue
-        committed = path.read_text(encoding="utf-8")
+        # 逐字节比对:按字节读,不做换行归一(Windows 上 ``read_text`` 会把
+        # CRLF 翻成 LF,入库快照被改成 CRLF 时 check 照样通过)
+        committed = path.read_bytes().decode("utf-8")
         if committed != fresh:
             drift = True
             print(f"漂移[{rel}] — 契约变更未重生快照:")
