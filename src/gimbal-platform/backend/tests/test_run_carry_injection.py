@@ -75,7 +75,8 @@ async def test_run_injects_carry_into_case_body(
     r = await client.post("/api/runs", headers=bob,
                           json=_run_payload(dataSetIds=[]))
     assert r.status_code == 201, r.text
-    await _wait(lambda: len(cases) >= 1)
+    await _wait(lambda: len(cases) >= 1, timeout_s=20.0,
+                msg="执行器拿到用例")
 
     body = cases[0]["steps"][0]["request"]["body"]
     assert body["remark"] == "压测-张三"   # 服务绑定
@@ -99,7 +100,8 @@ async def test_run_carry_degrades_when_plate_face_unavailable(
     r = await client.post("/api/runs", headers=bob,
                           json=_run_payload(dataSetIds=[]))
     assert r.status_code == 201, r.text
-    await _wait(lambda: len(cases) >= 1)
+    await _wait(lambda: len(cases) >= 1, timeout_s=20.0,
+                msg="执行器拿到用例")
 
     body = cases[0]["steps"][0]["request"]["body"]
     # 锚点在(face 拉不到 = 空面)→ fail-closed:不注入未声明字段

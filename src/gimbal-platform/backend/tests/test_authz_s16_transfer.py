@@ -99,9 +99,10 @@ class TestScenarioTransfer:
             from app.models.permission import AuditLog
 
             rows = (await db.execute(sa_sel(AuditLog).where(
-                AuditLog.action == "content.transfer"))).scalars().all()
+                AuditLog.action == "content.transfer")
+                .order_by(AuditLog.id))).scalars().all()
             assert len(rows) >= 3
-            last = rows[-1]
+            last = rows[-1]      # 按写入序取最后一行(无 ORDER BY 时行序不保证)
             assert (last.resource_type, last.resource_id) == (
                 "scenario", "sc-s16-t-public")
             assert last.detail["userId"] == new_uid

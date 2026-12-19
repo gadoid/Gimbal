@@ -360,7 +360,9 @@ async def test_row_run_error_engine_failure_e2e(
     from app.models.execution import Execution, ExecutionRow
 
     ex = None
-    for _ in range(200):
+    # 两行各起一次假引擎;并发度高的全量跑(机器负载高)下 10 秒不够 ——
+    # 2026-12-19 的 -n auto 全量在这一条上超时过,窗口放到 30 秒
+    for _ in range(600):
         async with db_module.SessionLocal() as s:
             ex = (await s.execute(
                 sa.select(Execution).order_by(Execution.id.desc()).limit(1)
