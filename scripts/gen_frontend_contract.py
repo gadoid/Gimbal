@@ -18,8 +18,10 @@
   ``validateContract.ts``(ajv;devDependency,仅测试)。
 
 生成幂等(重跑 diff 为零);``--check`` 模式与盘上文件比对,漂移
-非零退出(ext_gates 守卫位)。api 文件以 facade 模式逐步切换
-(re-export 生成类型,组件 import 面零改动)。
+非零退出(ext_gates 守卫位)。生成物按字节读写:落盘恒 LF(与
+``.gitattributes`` 的 ``eol=lf`` 一致;Windows 上文本模式会翻成 CRLF),
+``--check`` 比的是盘上真实的字节(``gen_api_contract.py`` 同款)。api
+文件以 facade 模式逐步切换(re-export 生成类型,组件 import 面零改动)。
 
 用法::
 
@@ -223,12 +225,18 @@ def _gen_codes(ec: dict) -> str:
     return "\n".join(lines)
 
 
+def _read_generated(path: Path) -> str:
+    """按字节读盘上生成物:文本模式在 Windows 上会把 CRLF 翻成 LF,
+    ``--check`` 就看不出换行被改过。"""
+    return path.read_bytes().decode("utf-8")
+
+
 def _write_if_changed(path: Path, content: str) -> bool:
-    """落盘(内容相同不动 mtime);返回是否写入。"""
-    if path.exists() and path.read_text(encoding="utf-8") == content:
+    """落盘(内容相同不动 mtime);返回是否写入。按字节落:恒 LF。"""
+    if path.exists() and _read_generated(path) == content:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.encode("utf-8"))
     return True
 
 
@@ -242,7 +250,7 @@ def main(check: bool) -> int:
     ]
     if check:
         drift = [str(p) for p, c in targets
-                 if not p.exists() or p.read_text(encoding="utf-8") != c]
+                 if not p.exists() or _read_generated(p) != c]
         if drift:
             print("[gen-frontend-contract] FAIL: 生成物与契约快照漂移:")
             for d in drift:
