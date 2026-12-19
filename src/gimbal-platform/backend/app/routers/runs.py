@@ -476,6 +476,8 @@ async def preview_effective_config(
     —— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台
     默认**(显式链位不承载,ADR-0003 #21)。
     绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。
+    解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、
+    预检同码同明细。
     执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。
     ``schemeId="raw"``:零方案裸配方(与执行同款),carry 关闭并带
     ``carrySkipped: true``。"""
@@ -595,9 +597,9 @@ async def preview_effective_config(
     # 生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
     # 绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
     # 再取配置、再算换用、再解标签」的顺序只在那里写一遍。领域错误在此
-    # 映射成预览面的状态码,先后 = 解析器的固定顺序(配置 404 → 绑定
-    # 422 → 组合 409);标签混拼与凭证来源可用性带在上下文里,各面在
-    # 自己的位置报
+    # 映射成状态码,先后 = 解析器的固定顺序,状态码与派发面相同(配置
+    # 404 → 绑定 409 → 组合 409);标签混拼与凭证来源可用性带在上下文
+    # 里,各面在自己的位置报
     from ..services import participants as participants_svc
     from ..services.execution_context import (
         ComboMissing,
@@ -618,7 +620,11 @@ async def preview_effective_config(
             "code": "exec_config_not_found",
             "message": str(e)}) from None
     except BindingAliasInvalid as e:
-        raise HTTPException(422, detail={
+        # 与派发、预检同一个答案(Runner 拆分第一步 S5,台账 §3.124):409
+        # 同码同明细。此前预览 422、派发 409 —— 这些错误说的是「这份配置
+        # 现在跑不了」(条目被删 / 重指),不是请求的形状不对;请求形状的
+        # 错误(binding_invalid 等)在前面,照旧 422。
+        raise HTTPException(409, detail={
             "code": e.code, "message": e.message,
             "service": e.service, "alias": e.alias}) from None
     except ComboMissing as e:

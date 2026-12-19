@@ -26598,7 +26598,7 @@
     },
     "/api/runs/preview": {
       "post": {
-        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
+        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
         "operationId": "preview_effective_config_api_runs_preview_post",
         "requestBody": {
           "content": {

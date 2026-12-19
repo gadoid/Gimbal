@@ -711,10 +711,11 @@ async def test_t24_preview_same_resolver_same_order(
         serviceBindings=ghost))
     assert (code, det["code"]) == (404, "exec_config_not_found")
 
-    # ② 只有绑定失效:码相同,状态码各面沿用既有(预览 422、派发 409)
+    # ② 只有绑定失效:码相同;状态码自 2026-12-19 起也相同(Runner 拆分
+    # 第一步 S5:预览 422 → 409,此前这里钉的是「预览 422、派发 409」)
     r = await client.post("/api/runs/preview", headers=h, json={
         "scenarioId": sid, "serviceBindings": ghost})
-    assert r.status_code == 422, r.text
+    assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "binding_alias_unknown"
     code, det = await _dispatch_error(client, h, _run_payload(
         scenarioId=sid, dataSetIds=[], serviceBindings=ghost))

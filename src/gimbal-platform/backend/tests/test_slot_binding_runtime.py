@@ -152,10 +152,10 @@ async def test_repointed_swap_target_is_rejected_at_runtime(
         serviceBindings={SVC: {"alias": A}}, execConfigId=cfg_id))
     assert (status, det["code"]) == (409, "slot_alias_mismatch"), det
     assert (det["service"], det["alias"]) == (A, B)
-    # 生效预览:绑定类错误在这一面历来是 422(与派发 409、预检 contextError
-    # 不同状态、同一个码)—— 沿用既有口径,不改
+    # 生效预览:409 同码同明细 —— 与派发、预检同一个答案(Runner 拆分第一
+    # 步 S5,2026-12-19;此前这一面是 422,同一件事两个答案)
     r = await client.post("/api/runs/preview", headers=h, json=item)
-    assert r.status_code == 422, r.text
+    assert r.status_code == 409, r.text
     assert r.json()["detail"]["code"] == "slot_alias_mismatch"
     assert (r.json()["detail"]["service"],
             r.json()["detail"]["alias"]) == (A, B)
