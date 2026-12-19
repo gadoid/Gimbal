@@ -16,6 +16,11 @@
 
 每个情形同时取令牌页的结论与实际派发的结论,断言两边一致。布景复用
 ``test_token_scope_subscription_swap``(布景说明见那里)。
+
+保存闸判的对象是「将生效的方案」(2026-12-19;台账 §3.121;第十四份评审
+P2-02):PATCH 带 ``schemeId: null`` 与不带同义(写入面如此,空串才是
+清除)—— 此前范围闸按「字段出现」判,把 null 当成清除后回落默认方案去
+比,默认方案带范围外条目时一次只改名的请求也被拒。
 """
 from __future__ import annotations
 
@@ -248,3 +253,48 @@ async def test_after_unsubscribing_the_page_follows_the_template_scheme(
     page = await _token_page(client, sc, scope=(_A,))
     assert page["task"]["satisfied"] is False
     assert page["task"]["missing"] == [_missing(_C)]
+
+
+# ── 保存闸判的对象:将生效的方案(第十四份评审 P2-02)───────────
+
+async def test_save_gate_judges_only_the_scheme_that_will_take_effect(
+        client, plate_mock: PlateMock):  # noqa: F811
+    """PATCH 带 ``schemeId: null`` = 不改方案(写入面如此,空串才是清除)
+    —— 范围闸不该按「清除后回落默认方案」去比。布景:默认方案绑了范围外
+    的组合条目,注册方自己的订阅用个人凭证(创建面播种的那条用项目凭证,
+    个人令牌不比凭证集 —— 先重新确认一次)。修复前:只改名 200,带 null
+    改名 422 ``resource_not_allowed``。清除(空串)回落默认方案 → 仍 422;
+    已显式选了范围内的方案时带 null → 保持那一个。"""
+    sc = await _token_swap_scene(client, plate_mock, "tsc9", extra=(_C,))
+    combo_id = await _combo(client, sc, "tsc9", _C)
+    await _put_default_scheme(client, sc["h"], sc["sid"], combo_id=combo_id)
+    await _subscribe(client, sc["h"], sc["tid"], None)
+    url = f"/api/integration/tasks/{sc['tid']}"
+    r = await client.patch(url, headers=_tok(sc["plain"]), json={"name": "只改名"})
+    assert r.status_code == 200, r.text
+    assert r.json()["schemeId"] is None
+    r = await client.patch(url, headers=_tok(sc["plain"]),
+                           json={"name": "带 null 改名", "schemeId": None})
+    assert r.status_code == 200, r.text
+    assert (r.json()["name"], r.json()["schemeId"]) == ("带 null 改名", None)
+    # 清除:回落默认方案 —— 默认方案绑了范围外的组合条目 → 422(不变)
+    r = await client.patch(url, headers=_tok(sc["plain"]),
+                           json={"schemeId": ""})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "resource_not_allowed"
+    # 切换:核对的是目标方案(绑了范围外的条目)→ 422
+    z_bad = await _new_scheme(client, sc["h"], sc["sid"], "绑范围外",
+                              {_A: {"alias": _C}})
+    r = await client.patch(url, headers=_tok(sc["plain"]),
+                           json={"schemeId": z_bad})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "resource_not_allowed"
+    # 显式选一个不带绑定的方案(范围内)→ 200;之后带 null 改名:保持它
+    z = await _new_scheme(client, sc["h"], sc["sid"], "无绑定", {})
+    r = await client.patch(url, headers=_tok(sc["plain"]), json={"schemeId": z})
+    assert r.status_code == 200, r.text
+    assert r.json()["schemeId"] == z
+    r = await client.patch(url, headers=_tok(sc["plain"]),
+                           json={"name": "再改名", "schemeId": None})
+    assert r.status_code == 200, r.text
+    assert (r.json()["name"], r.json()["schemeId"]) == ("再改名", z)

@@ -931,9 +931,13 @@ async def patch_task(
         tpl.client_ref = body.clientRef
     if "callbackPath" in body.model_fields_set:
         tpl.callback_path_override = body.callbackPath
-    if "schemeId" in body.model_fields_set and principal.is_token:
-        # 令牌保存面范围闸(§5.4:PATCH 422):换方案/清除都按**将生效**
-        # 配方核对 —— 清除后回落默认方案,默认也可能引入超范围引用。
+    # 令牌保存面范围闸(§5.4:PATCH 422):换方案 / 清除都按**将生效**
+    # 配方核对 —— 清除后回落默认方案,默认也可能引入超范围引用。判的对象
+    # 与下面的写入面同条件:``schemeId`` 为 null = 不改方案(与不传同义),
+    # 不核对;空串 = 清除,核对默认方案;有值 = 切换,核对目标方案。
+    # (第十四份评审 P2-02:此前按「字段出现」判,把 null 当成清除 —— 默认
+    # 方案带范围外条目时,一次只改名的请求也被拒。)
+    if body.schemeId is not None and principal.is_token:
         if tpl.scenario_id:
             from ..models.composer_scenario import ComposerScenario
 
