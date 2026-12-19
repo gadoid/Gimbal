@@ -15,7 +15,9 @@
   服务键与任何步骤服务都对不上,这一条的参与者绑定、carry 不生效;此前
   直写 API 能存进去(查重按原样比,``"a"`` 与 ``"a "`` 算两个服务)。写
   入口现在拒(422 ``exec_config_service_key_invalid``)。运行期**不拦**,
-  读面没有改。
+  读面没有改。首尾的 BOM(U+FEFF)同算(2026-12-20,第十五份评审 P3-01):
+  前端 ``trim()`` 去得掉、Python ``strip()`` 去不掉的字符只有这一个,
+  ``"\\ufeffa"`` 与 ``"a"`` 在页面上是同一个名字、在后端是两个键。
 
 写闸只在保存时过一次;之后条目可以被重指(external 条目)或删掉同名重建,
 而绑定是配置里的 JSON,条目的引用计数管不到。运行期现在会在解析时复核
@@ -52,11 +54,12 @@ from app.models.exec_config import ExecConfig
 from app.models.service_identity import ServiceIdentity
 from app.services.service_aliases import (
     duplicate_services,
+    malformed_service_key_reason,
     malformed_service_keys,
 )
 
-# 服务名重复 / 带空白与写面闸同一实现(validate_systems_shape):这里判出来
-# 的就是写入口会拦的
+# 服务名重复 / 带空白 / 带 BOM 与写面闸同一实现(validate_systems_shape):
+# 这里判出来的就是写入口会拦的
 
 
 def _reason(registry: dict[str, str], declared_base: str,
@@ -76,9 +79,9 @@ async def collect(session) -> dict:
     staleParticipants, duplicateServices, malformedServices}``;四个清单按
     配置行 id 升序。前两个每项带配置 id / 名称 / 归属、服务键、声明侧、
     目标、目标现在的基础服务与原因;第三个带配置 id / 名称 / 归属、重复的
-    服务键与出现次数;第四个带配置 id / 名称 / 归属、带空白的服务键(原样)
-    与原因(``padded`` 首尾空白 / ``blank`` 纯空白)。``configsWithIssues``
-    是四个清单涉及的配置行并集的行数。"""
+    服务键与出现次数;第四个带配置 id / 名称 / 归属、带空白 / BOM 的服务键
+    (原样)与原因(``padded`` 首尾空白 / ``bom`` 首尾 BOM / ``blank`` 去掉
+    之后是空)。``configsWithIssues`` 是四个清单涉及的配置行并集的行数。"""
     registry = {name: base for name, base in (await session.execute(
         select(ServiceIdentity.alias_name,
                ServiceIdentity.base_service))).all()}
@@ -104,7 +107,7 @@ async def collect(session) -> dict:
         for key in malformed_service_keys(systems):
             malformed.append({
                 **owner, "system": key, "type": "malformed",
-                "reason": "blank" if not key.strip() else "padded"})
+                "reason": malformed_service_key_reason(key)})
         for system in systems:
             if not isinstance(system, dict):
                 continue
@@ -156,7 +159,8 @@ def _line(item: dict) -> str:
         return (f"{head}  服务 {item['system']}  服务名重复 ×{item['count']}"
                 "  [运行期不拦:参与者绑定、carry 按服务只取最后一条]")
     if item["type"] == "malformed":
-        why = "纯空白" if item["reason"] == "blank" else "首尾空白"
+        why = {"blank": "纯空白",
+               "bom": "首尾 BOM(U+FEFF,不可见)"}.get(item["reason"], "首尾空白")
         return (f"{head}  服务名 {item['system']!r}  [{why};运行期不拦:与任何"
                 "步骤服务都对不上,这一条的参与者绑定、carry 不生效]")
     kind = "换用" if item["type"] == "binding" else "参与者"
@@ -175,11 +179,11 @@ async def main(json_out: Path | None) -> int:
     print("=" * 64)
     print(f"执行配置行总数            : {out['configs']}")
     print(f"有问题的配置行数          : {out['configsWithIssues']}"
-          "(失效绑定 / 服务名重复 / 服务名带空白)")
+          "(失效绑定 / 服务名重复 / 服务名带空白 / BOM)")
     print(f"失效的换用(bindings)    : {len(out['staleBindings'])}")
     print(f"失效的参与者映射          : {len(out['staleParticipants'])}")
     print(f"服务名重复的子配置        : {len(out['duplicateServices'])}")
-    print(f"服务名带空白的子配置      : {len(out['malformedServices'])}")
+    print(f"服务名带空白/BOM 的子配置 : {len(out['malformedServices'])}")
     print()
     stale = (*out["staleBindings"], *out["staleParticipants"])
     hits = (*stale, *out["duplicateServices"], *out["malformedServices"])
@@ -205,10 +209,11 @@ async def main(json_out: Path | None) -> int:
               "同一服务的多条子配置合并成一条后再保存。")
     if out["malformedServices"]:
         print()
-        print("处置(服务名带空白):运行期不拦 —— 带空白的服务键与任何步骤服务"
-              "都对不上,这一条的参与者绑定、carry 不生效;复制与改子配置会"
+        print("处置(服务名带空白 / BOM):运行期不拦 —— 这样的服务键与任何步骤"
+              "服务都对不上,这一条的参与者绑定、carry 不生效;复制与改子配置会"
               "被写入口拦(422 exec_config_service_key_invalid)。请配置属主 / "
-              "项目负责人去掉首尾空白(纯空白的是无效条目,删掉)后再保存。")
+              "项目负责人去掉首尾空白(纯空白的是无效条目,删掉);带 BOM 的把"
+              "服务名重新敲一遍(别从表格 / 文本里复制)再保存。")
 
     if json_out is not None:
         json_out.parent.mkdir(parents=True, exist_ok=True)

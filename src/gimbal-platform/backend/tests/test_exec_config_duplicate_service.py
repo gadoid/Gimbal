@@ -28,6 +28,11 @@
 而不是模型上:回包 ``ExecConfigView.systems`` 用的也是 ``SystemSubConfig``,
 模型上一加校验,存量行里带空白的服务键会让读面直接报错。多错并存时
 首错是这一道(先服务名、后查重)。
+
+同一道闸还认首尾的 BOM(2026-12-20;台账 §3.125;第十五份评审 P3-01):
+前端 ``trim()`` 去得掉、Python ``strip()`` 去不掉的字符只有 U+FEFF 一个,
+``"\ufefffin.order"`` 与 ``"fin.order"`` 在后端是两个键、在页面上是同一个
+名字 —— 与带空白的服务键是同一种前后端不一致。
 """
 from __future__ import annotations
 
@@ -50,6 +55,7 @@ MAKER = "fin-maker"          # base = fin.order
 CHECKER = "fin-checker"      # base = fin.order
 KEEPER = "stock-keeper"      # base = fin.stock
 CODE = "exec_config_duplicate_service"
+BOM = "\ufeff"
 
 #: 评审的复现:同一服务两条子配置,各绑一个参与者 —— 各自都是合法的
 #: 参与者绑定(条目已登记、同基础服务),过得了既有的两道写闸。
@@ -411,5 +417,149 @@ async def test_audit_script_lists_malformed_service_keys(
     assert await mod.main(None) == 0
     text_out = capsys.readouterr().out
     assert "服务名带空白" in text_out
+    for item in out["malformedServices"]:
+        assert mod._line(item) in text_out
+
+
+# ── 服务名首尾的 BOM(第十五份评审 P3-01)──────────────────────
+
+async def test_create_rejects_the_reviewers_bom_reproduction(
+        client, fresh_db):
+    """评审的复现:``fin.order`` 与 ``\ufefffin.order``。修复前 201:Python 的
+    ``strip()`` 不去 BOM(类别 Cf,不算空白),服务名闸不拦;查重按原样比,
+    后端把它当成两个服务。前端 ``trim()`` 去 BOM,两个都是 ``fin.order``
+    —— 页面上存不回来。现在 422、码是服务名不合法,``service`` 是原样的
+    键,消息里看得出 BOM 在哪(repr)。多错并存(一对原样重复 + 另一个带
+    BOM)首错仍是服务名。"""
+    sc = await _scene(client, "dup_bom")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "评审的复现", "systems": [
+            {"service": SVC}, {"service": BOM + SVC}]})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"], detail["alias"]) == (
+        KEY_CODE, BOM + SVC, BOM + SVC), detail
+    assert repr(BOM + SVC) in detail["message"], detail["message"]
+    assert "BOM" in detail["message"], detail["message"]
+    assert await _rows(client, sc["h"]) == []
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "多错并存", "systems": [
+            {"service": SVC}, {"service": SVC}, {"service": BOM + OTHER}]})
+    assert r.status_code == 422, r.text
+    assert (r.json()["detail"]["code"], r.json()["detail"]["service"]) == (
+        KEY_CODE, BOM + OTHER), r.text
+
+
+@pytest.mark.parametrize("key, label", [
+    (BOM + "fin.order", "首尾 BOM"),                   # 首部
+    ("fin.order" + BOM, "首尾 BOM"),                   # 尾部
+    (BOM + BOM + "fin.order", "首尾 BOM"),             # 叠两层
+    (BOM + " fin.order", "首尾空白 + 首尾 BOM"),        # BOM 在外、空白在内
+    (" " + BOM + "fin.order", "首尾空白 + 首尾 BOM"),   # 空白在外、BOM 在内
+    (BOM, "纯空白"),                                   # 只有 BOM = 空白
+    (BOM + "  " + BOM, "纯空白"),
+])
+async def test_bom_at_either_edge_is_rejected(client, fresh_db, key, label):
+    """首尾的 BOM(单独、与空白隔着、叠几层)与「只有 BOM」→ 422,``service``
+    是原样的键;消息里键用 repr、标出是哪一种毛病。修复前都是 201。"""
+    sc = await _scene(client, "dup_bom_edge")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "带 BOM 的服务名", "systems": [{"service": key}]})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (KEY_CODE, key), detail
+    assert repr(key) in detail["message"], detail["message"]
+    assert label in detail["message"], detail["message"]
+    assert await _rows(client, sc["h"]) == []
+
+
+async def test_bom_in_the_middle_is_not_this_gates_business(
+        client, fresh_db):
+    """名字中间的 BOM 不是这一道闸管的:前端 ``trim()`` 也不动它,两边是
+    同一个判断(它与 ``fin.order`` 是两个键,不构成绕过);它与任何目录服务
+    名都逐字对不上,是死条目 —— 与内部空白同口径,不在这里拦。"""
+    sc = await _scene(client, "dup_bom_mid")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "中间 BOM", "systems": [
+            {"service": SVC}, {"service": f"fin{BOM}order"}]})
+    assert r.status_code == 201, r.text
+    assert [s["service"] for s in r.json()["systems"]] == [
+        SVC, f"fin{BOM}order"]
+
+
+async def test_bom_gate_on_patch_copy_and_the_project_path(
+        client, fresh_db):
+    """PATCH 显式给 ``systems``、项目面的创建、复制带 BOM 服务键的存量行
+    —— 同一道闸;PATCH 被拒时行与版本不动;复制的消息指向源配置;存量行
+    本身读得回来(读面不改)、只改说明照常可存。"""
+    sc = await _scene(client, "dup_bom_w")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "改前", "systems": [_DUP[0]]})
+    assert r.status_code == 201, r.text
+    row = r.json()
+    r = await client.patch(f"/api/exec-configs/{row['id']}", headers=sc["h"],
+                           json={"expectedRevision": 0, "systems": [{
+                               "service": f"{SVC}{BOM}",
+                               "participants": {"maker": MAKER}}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == KEY_CODE, r.text
+    after = (await _rows(client, sc["h"]))[0]
+    assert after["revision"] == 0
+    assert _shape(after["systems"]) == _shape([_DUP[0]])
+
+    pid = await http_default_space_id(client, sc["h"])
+    r = await client.post(f"/api/projects/{pid}/exec-configs", headers=sc["h"],
+                          json={"name": "项目带 BOM",
+                                "systems": [{"service": f"{BOM}{OTHER}"}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == KEY_CODE, r.text
+
+    src = await _seed_legacy(principal_id=sc["uid"], tag="带BOM", systems=[
+        {"service": f"{BOM}{SVC}"}])
+    r = await client.post(f"/api/exec-configs/{src}/copy", headers=sc["h"],
+                          json={"name": "副本"})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (KEY_CODE, f"{BOM}{SVC}")
+    assert "存量带BOM" in detail["message"] and f"#{src}" in detail["message"]
+    assert {x["id"] for x in await _rows(client, sc["h"])} == {row["id"], src}
+
+    # 存量行:读面照旧(回包原样带出带 BOM 的键);只改说明照常可存
+    r = await client.get(f"/api/exec-configs/{src}", headers=sc["h"])
+    assert r.status_code == 200, r.text
+    assert r.json()["systems"][0]["service"] == f"{BOM}{SVC}"
+    r = await client.patch(f"/api/exec-configs/{src}", headers=sc["h"],
+                           json={"expectedRevision": 0, "description": "只改说明"})
+    assert r.status_code == 200, r.text
+
+
+async def test_audit_script_lists_bom_padded_service_keys(
+        client, fresh_db, capsys):
+    """存量审计脚本把带 BOM 的服务键列进同一类,原因 ``bom``(只有 BOM 的
+    是 ``blank``);与原样的键是两个键,不算进重复;计入「有问题的配置行
+    数」;命令行输出点名配置与服务。"""
+    mod = _load_script()
+    sc = await _scene(client, "dup_bomadt")
+    bad = await _seed_legacy(principal_id=sc["uid"], tag="带BOM", systems=[
+        {"service": f"{BOM}{SVC}"}, {"service": f"{OTHER}{BOM}"},
+        {"service": f" {BOM}{OTHER}"}, {"service": BOM}])
+    await _seed_legacy(principal_id=sc["uid"], tag="干净", systems=[
+        {"service": SVC}])
+
+    async with db_module.SessionLocal() as s:
+        out = await mod.collect(s)
+    assert [(i["configId"], i["system"], i["reason"], i["scope"])
+            for i in out["malformedServices"]] == [
+        (bad, f"{BOM}{SVC}", "bom", "personal"),
+        (bad, f"{OTHER}{BOM}", "bom", "personal"),
+        (bad, f" {BOM}{OTHER}", "bom", "personal"),
+        (bad, BOM, "blank", "personal")]
+    assert out["duplicateServices"] == []
+    assert out["staleBindings"] == [] and out["staleParticipants"] == []
+    assert out["configsWithIssues"] == 1
+
+    assert await mod.main(None) == 0
+    text_out = capsys.readouterr().out
+    assert "首尾 BOM(U+FEFF,不可见)" in text_out      # 清单行说明是 BOM
     for item in out["malformedServices"]:
         assert mod._line(item) in text_out

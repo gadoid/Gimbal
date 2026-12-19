@@ -602,29 +602,73 @@ def duplicate_services(systems: list | None) -> dict[str, int]:
     return {k: n for k, n in counts.items() if n > 1}
 
 
+#: 零宽不换行空格 / BOM(U+FEFF,类别 Cf)。前端 ``String.prototype.trim()``
+#: 去得掉、Python ``str.strip()`` 去不掉的字符只有这一个(2026-12-20,
+#: 第十五份外部评审 P3-01;基本平面逐码位比对过):不去它,带 BOM 的服务键
+#: 就绕过服务名闸,而页面上它与去掉 BOM 的名字是同一个(页面存不回来)。
+BOM = "\ufeff"
+
+
+def _edge_stripped(key: str) -> str:
+    """服务键去掉首尾的空白与 BOM 之后的形态 —— 与前端 ``trim()`` 的覆盖面
+    一致(空白 + U+FEFF;两种隔着、叠几层都去得掉)。"""
+    while True:
+        trimmed = key.strip().strip(BOM)
+        if trimmed == key:
+            return key
+        key = trimmed
+
+
 def malformed_service_keys(systems: list | None) -> list[str]:
-    """``systems[].service`` 里带首尾空白 / 纯空白的服务键(原样,按首次
-    出现的次序)。写面闸 :func:`validate_service_keys` 与存量审计脚本
-    同一实现。"""
+    """``systems[].service`` 里带首尾空白 / BOM,或去掉之后是空的服务键
+    (原样,按首次出现的次序)。写面闸 :func:`validate_service_keys` 与存量
+    审计脚本同一实现。"""
     out: list[str] = []
     for s in systems or []:
         if not isinstance(s, dict) and not hasattr(s, "service"):
             continue
         key = _service_key_of(s)
-        if key != key.strip() and key not in out:
+        if key != _edge_stripped(key) and key not in out:
             out.append(key)
     return out
+
+
+def malformed_service_key_reason(key: str) -> str:
+    """不合法的服务键是哪一种:``blank``(去掉首尾的空白与 BOM 之后是空)、
+    ``bom``(带 BOM,可同时带空白)、``padded``(只带空白)。审计脚本用。"""
+    if not _edge_stripped(key):
+        return "blank"
+    if key.strip() != key.strip().strip(BOM):
+        return "bom"
+    return "padded"
+
+
+def _key_defects(key: str) -> str:
+    """消息里的标注:纯空白 / 首尾空白 / 首尾 BOM / 首尾空白 + 首尾 BOM
+    (两种隔着的时候,各自去掉对方再看)。"""
+    if not _edge_stripped(key):
+        return "纯空白"
+    core = key.strip(BOM)
+    defects: list[str] = []
+    if core != core.strip():
+        defects.append("首尾空白")
+    if key.strip() != key.strip().strip(BOM):
+        defects.append("首尾 BOM")
+    return " + ".join(defects)
 
 
 def validate_service_keys(systems: list | None, *,
                           source: str = "") -> None:
     """执行配置 ``systems`` 分组键的写面闸(一):服务名不能带首尾空白,
-    也不能是纯空白(2026-12-19,第十四份外部评审 P2-01)。
+    也不能是纯空白(2026-12-19,第十四份外部评审 P2-01);首尾的 BOM 同样
+    不算名字的一部分(2026-12-20,第十五份外部评审 P3-01)。
 
     前端编辑器保存前会去掉首尾空白再比重复,后端此前按原样比 ——
     ``"fin.order"`` 与 ``"fin.order "`` 直写 API 能存进去(两条「不同」
     的子配置),页面上却存不回来。带空白的服务键在运行期与任何步骤服务
-    都对不上(这一条的参与者绑定、carry 不生效)。
+    都对不上(这一条的参与者绑定、carry 不生效)。前端的 ``trim()`` 还去
+    BOM,Python 的 ``strip()`` 不去 —— ``"\\ufefffin.order"`` 是同一种前后端
+    不一致。
 
     闸放在写面而不是模型上:回包 ``ExecConfigView.systems`` 用的也是
     ``SystemSubConfig``,模型上一加校验,存量行里带空白的服务键会让读面
@@ -633,12 +677,12 @@ def validate_service_keys(systems: list | None, *,
     bad = malformed_service_keys(systems)
     if not bad:
         return
-    listed = "、".join(
-        f"{k!r}({'纯空白' if not k.strip() else '首尾空白'})" for k in bad)
+    listed = "、".join(f"{k!r}({_key_defects(k)})" for k in bad)
     raise BindingAliasInvalid(
         "exec_config_service_key_invalid",
         f"{source + ' ' if source else ''}子配置的服务名不合法:{listed}"
-        " —— 服务名不能带首尾空白,也不能是空白",
+        " —— 服务名不能带首尾空白,也不能是空白;首尾的 BOM(U+FEFF,不可见,"
+        "常从表格复制 / 文本导入带进来)同样不算名字的一部分",
         service=bad[0], alias=bad[0])
 
 

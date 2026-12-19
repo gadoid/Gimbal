@@ -1184,7 +1184,7 @@
     },
     "exec_config_duplicate_service": {
       "sites": [
-        "app/services/service_aliases.py:663"
+        "app/services/service_aliases.py:707"
       ],
       "statuses": []
     },
@@ -1266,7 +1266,7 @@
     },
     "exec_config_service_key_invalid": {
       "sites": [
-        "app/services/service_aliases.py:638"
+        "app/services/service_aliases.py:681"
       ],
       "statuses": []
     },
