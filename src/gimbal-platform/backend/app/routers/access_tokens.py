@@ -124,7 +124,8 @@ async def _task_missing(
     调用方预载传入,免逐任务重查)。资源集合走
     ``services.registrant_scope_sets``:按注册方自己的订阅当前绑定的执行
     配置折换算表(装载用的是换用后的条目,2026-12-19 起与复核 #6 同
-    口径;此前只按声明名比,页面说「满足」而派发暂停)。"""
+    口径;此前只按声明名比,页面说「满足」而派发暂停)。方案绑定取法与
+    派发同源(``_task_bindings``,第十三份评审 P1-01 / P1-02)。"""
     from ..models.composer_scenario import ComposerScenario
     from ..services.scenario_store import definition_from_payload
 
@@ -133,19 +134,37 @@ async def _task_missing(
         if tpl.scenario_id else None
     if scen is None:
         return None      # 场景缺失走 run 面报错,不是范围缺项
-    bindings = await _task_bindings(db, tpl, scen)
+    sub = await at.registrant_subscription(db, tpl)
+    bindings = await _task_bindings(db, tpl, scen, sub)
     used = await at.registrant_scope_sets(
         db, tpl, definition_from_payload(scen.payload), bindings,
-        project_id=scen.project_id, tok=tok)
+        project_id=scen.project_id, tok=tok, sub=sub)
     return await at.check_scope(db, tok, tok.principal_id, used,
                                 scope=(scope_aliases, scope_auths))
 
 
-async def _task_bindings(db: AsyncSession, tpl, scen) -> dict:
-    from ..services.scheme_store import resolve_for_run
-    scheme = await resolve_for_run(db, scen.scenario_id, tpl.scheme_id)
-    payload = (scheme.payload if scheme else {}) or {}
-    return dict(payload.get("serviceBindings") or {})
+async def _task_bindings(db: AsyncSession, tpl, scen, sub) -> dict:
+    """这个注册任务在运行期会用的方案绑定 —— 与派发同一取法
+    (第十三份评审 P1-01 / P1-02,台账 §3.120):
+
+    * **先定方案**:有注册方自己的订阅,按订阅行的方案选择
+      (``_scheme_of_subscription``:raw 无方案,其余按固化的方案 UID 取
+      行);没有订阅,按模板的方案(新订阅确认时的建议)。
+    * **再合并**:方案行经 ``_scheme_bindings_of`` 合并账户组合与方案绑定
+      —— 派发的形态装载用的也是它。
+
+    此前读方案行的原始载荷、按模板的 ``scheme_id`` 取方案:方案绑了账户
+    组合时组合里的身份看不到(页面说「满足」,派发按它暂停);订阅选 raw
+    或显式方案时跟的是模板那个方案(raw 误报不满足,显式选了范围外的
+    方案却判满足)。"""
+    from ..services import integration_runner, scheme_store
+
+    if sub is not None:
+        scheme = await integration_runner._scheme_of_subscription(db, scen, sub)
+    else:
+        scheme = await scheme_store.resolve_for_run(
+            db, scen.scenario_id, tpl.scheme_id)
+    return await integration_runner._scheme_bindings_of(db, scheme)
 
 
 def _token_out(

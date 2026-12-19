@@ -702,21 +702,30 @@ async def _subscription_swap_lookup(
         return {}
 
 
+#: :func:`registrant_scope_sets` 的 ``sub`` 缺省值:没传 = 在函数里取订阅行
+_UNSET: object = object()
+
+
 async def registrant_scope_sets(
     db: AsyncSession, tpl, definition: dict, bindings: dict, *,
     project_id: int | None, tok: AccessToken | None = None,
+    sub: object = _UNSET,
 ) -> ScopeSets:
     """令牌注册的模板在运行期会用到的资源集合 —— 与派发前复核 #6 同口径
     (令牌页逐任务预检、保存面范围闸共用;2026-12-19,台账 §3.119):
 
     * 换算表按注册方自己的订阅**当前**绑定的执行配置折 —— 装载用的是
       换用后的条目(§3.111 给库场景与临时调用定下的同一口径)。注册方
-      还没确认(没有订阅)、或绑定的配置行 / 换用目标已不可用 = 不折,
-      按声明名比,与此前相同:后两种情形派发段会收口,走不到装载;
+      没有订阅行(退订之后,或创建面的播种没成 —— 普通项目模板创建时
+      会给属主播种一条确认订阅)、或绑定的配置行 / 换用目标已不可用 =
+      不折,按声明名比,与此前相同:后两种情形派发段会收口,走不到装载;
     * 订阅用项目凭证而令牌是个人令牌时不比凭证集(账户取自项目池;复核
       #6 的同一条规则)。``tok`` 为 None = 只折换算表,不带这条规则。
+    * ``sub``:调用方已经取过注册方自己的订阅行就传进来(令牌页定方案
+      时取过一次),没传才在这里取 —— 同一次请求里只读一遍。
     """
-    sub = await registrant_subscription(db, tpl)
+    if sub is _UNSET:
+        sub = await registrant_subscription(db, tpl)
     lookup: dict[str, str] = {}
     if sub is not None:
         lookup = await _subscription_swap_lookup(

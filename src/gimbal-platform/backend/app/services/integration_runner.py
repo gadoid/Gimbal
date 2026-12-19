@@ -881,6 +881,23 @@ async def _alias_urls_of(db, scen_payload: dict,
         env=env)
 
 
+async def _scheme_bindings_of(
+    db, scheme: ComposerRunScheme | None,
+) -> dict:
+    """方案行的**生效绑定**:组合垫底 + 方案显式绑定覆盖(M3,v4 §3.2 ——
+    合并终值只进返回值,不写回 ORM payload)。``scheme=None`` → ``{}``
+    (raw / 无方案)。
+
+    派发的形态装载(:func:`_exec_shape_of_scheme`)与令牌页 / 注册闸 /
+    保存闸的令牌范围比对(2026-12-19,第十三份评审 P1-01;台账 §3.120)
+    同一实现。后三个面只要绑定、不取数据集首行,所以与形态装载分开 ——
+    免得为了一份绑定多查一次数据集。"""
+    if scheme is None:
+        return {}
+    from .account_combo import scheme_bindings_with_combo
+    return dict(await scheme_bindings_with_combo(db, scheme))
+
+
 async def _exec_shape_of_scheme(
     db, scen: ComposerScenario, scheme: ComposerRunScheme | None,
 ) -> tuple[dict, dict, dict, str | None]:
@@ -888,16 +905,14 @@ async def _exec_shape_of_scheme(
     合并终值写回视图,不写回 ORM payload)+ 数据集首行(S0① 场景
     归属收口)。``scheme=None`` → 空配方(raw / 无方案场景)。
     ``_load_exec_shape``(模板建议寻址)与确认形态装载共用,不另开
-    漂移面。"""
+    漂移面。绑定取自 :func:`_scheme_bindings_of`(与令牌范围比对同源)。"""
     from .run_prepare import find_dataset_by_id
 
     scheme_payload = (scheme.payload if scheme else {}) or {}
+    bindings = await _scheme_bindings_of(db, scheme)
     if scheme is not None:
-        from .account_combo import scheme_bindings_with_combo
-        _merged = await scheme_bindings_with_combo(db, scheme)
         scheme_payload = dict(scheme_payload)
-        scheme_payload["serviceBindings"] = _merged
-    bindings = dict(scheme_payload.get("serviceBindings") or {})
+        scheme_payload["serviceBindings"] = dict(bindings)
     # P1 取一行:首个选中数据集的首行;未选 = 裸基线
     row_dict: dict = {}
     dataset_name: str | None = None

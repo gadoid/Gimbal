@@ -724,24 +724,24 @@ async def _require_scheme_ready(
             "完成修复(§20.3)", 409) from None
 
 
-async def _scheme_payload_for(
+async def _scheme_row_for(
     db: AsyncSession, scen: ComposerScenario, scheme_id: str | None,
-) -> dict | None:
-    """注册/保存面**将生效**的方案体:指定 → 必须属该场景(否则 422
+):
+    """注册/保存面**将生效**的方案行:指定 → 必须属该场景(否则 422
     ``scheme_not_owned``,与创建闸同码);未指定/清除 → 运行期同源
     回落(``resolve_for_run`` 默认/首个)—— 保存闸按生效配方核对,
-    不能只看调用方传了什么。"""
+    不能只看调用方传了什么。返回方案行(场景没有方案 = None);绑定由
+    调用方经 ``integration_runner._scheme_bindings_of`` 取(合并账户
+    组合,与派发同源)。"""
     from ..services import scheme_store
     if scheme_id:
         try:
-            row = await scheme_store.get_row(db, scen.scenario_id, scheme_id)
+            return await scheme_store.get_row(db, scen.scenario_id, scheme_id)
         except KeyError:
             raise _bad(
                 "scheme_not_owned",
                 f"执行方案不存在或不属于该场景: {scheme_id}") from None
-        return row.payload or {}
-    row = await scheme_store.resolve_for_run(db, scen.scenario_id, None)
-    return (row.payload or {}) if row is not None else None
+    return await scheme_store.resolve_for_run(db, scen.scenario_id, None)
 
 
 async def _require_no_participants(scen: ComposerScenario) -> None:
@@ -775,10 +775,16 @@ async def _require_token_scope(
     与复核 #6 同口径;此前只按声明名比,放行后派发按换用后的条目暂停)。
     方案变了订阅要重新确认,但绑定留在订阅行上、确认框预填的就是它 ——
     「将生效」的身份里包含这份换用。注册面没有订阅,按将生效方案的声明
-    身份比(执行配置是订阅确认时才绑定的,这一刻无从折)。"""
+    身份比(执行配置是订阅确认时才绑定的,这一刻无从折)。
+
+    方案绑定与派发同源(第十三份评审 P1-01,台账 §3.120):方案行经
+    ``integration_runner._scheme_bindings_of`` 合并账户组合与方案绑定
+    —— 此前读方案行的原始载荷,方案绑了账户组合时组合里的身份
+    看不到(派发按它暂停 / 装载,这里却判在范围内)。"""
+    from ..services import integration_runner
     from ..services.scenario_store import definition_from_payload
-    scheme_payload = await _scheme_payload_for(db, scen, scheme_id)
-    bindings = dict((scheme_payload or {}).get("serviceBindings") or {})
+    scheme = await _scheme_row_for(db, scen, scheme_id)
+    bindings = await integration_runner._scheme_bindings_of(db, scheme)
     definition = definition_from_payload(scen.payload)
     if tpl is None:
         used = await at_svc.used_sets_for_definition(

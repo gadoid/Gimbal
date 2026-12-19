@@ -12,7 +12,8 @@
 * **保存面范围闸**(令牌 PATCH 换方案):按注册方自己的订阅**当前**绑定折。
 
 注册面没有换算表可折:执行配置是订阅确认时才绑定的(``sub.exec_config_
-id``),模板注册那一刻还没有订阅 —— 这里不涉及。
+id``);注册闸跑在创建面的属主订阅播种之前,那一刻还没有订阅行 ——
+这里不涉及。
 
 复核 #6 另有一条既有规则:订阅用项目凭证而令牌是个人令牌时不比凭证集
 (账户取自项目池)。折换算表之后令牌页与保存闸必须跟着这条规则走,不然
@@ -50,14 +51,18 @@ _MISSING_B = {"kind": "auth", "name": _B, "deleted": False}
 
 async def _token_swap_scene(
     client, pm: PlateMock, tag: str, *, in_scope: tuple[str, ...] = (_A,),
-    member_first: bool = False,
+    member_first: bool = False, extra: tuple[str, ...] = (),
 ) -> dict:
     """令牌注册方自己的订阅 + 同环境换用的布景。令牌范围 = 条目 A +
     ``in_scope`` 里各条目在属主个人池的账户(缺省只有 A)。返回请求头、
-    属主 uid、模板 id、令牌 id 与明文、两个条目的账户 id、执行配置 id。
+    属主 uid、模板 id、场景 id、令牌 id 与明文、各条目的账户 id、执行
+    配置 id、条目 → 账户名。
     ``member_first``:项目成员比属主先注册(id 比属主小;订阅表的唯一
     索引是 (template_id, holder_id),按索引取时排在属主前面 —— 给「只看
-    注册方自己的订阅」那条用)。"""
+    注册方自己的订阅」那条用)。
+    ``extra``:在同一基础服务上再登记几个条目(账户名 = ``<tag>-`` 加条目
+    名去掉 ``jira-`` 前缀),账户同样种进两个池 —— 给账户组合 / 显式绑定
+    的用例用。"""
     from app.core.security import fernet_encrypt
 
     pm.fulls.update(FULLS)
@@ -71,7 +76,8 @@ async def _token_swap_scene(
     uid = await _user_id(owner)
     pid = await _normal_pid(f"np-sc-{tag}")          # _mk_normal_tid 的项目名
     env = await seed_service_runtime("jira-svc")
-    users = {_A: f"{tag}-a", _B: f"{tag}-b"}
+    users = {_A: f"{tag}-a", _B: f"{tag}-b",
+             **{a: f"{tag}-{a.split('-', 1)[1]}" for a in extra}}
     async with db_module.SessionLocal() as s:
         s.add(Service(name="jira-svc", system="jira", kind="plate"))
         s.add(SystemEnvInstance(system="jira", env_id=env,
@@ -107,20 +113,27 @@ async def _token_swap_scene(
                                       "aliases": [_A, _B],
                                       "bindings": {_A: _B}}]})).json()
     assert cfg.get("id"), cfg
-    return {"h": h, "uid": uid, "tid": tid, "tok": tok_id, "plain": plain,
-            "acc": acc, "cfg": cfg["id"]}
+    return {"h": h, "uid": uid, "tid": tid, "sid": f"sc-{tag}", "pid": pid,
+            "tok": tok_id, "plain": plain, "acc": acc, "cfg": cfg["id"],
+            "users": users}
 
 
 async def _subscribe(client, h: dict, tid: int, cfg_id: int | None, *,
-                     source: str = "personal") -> None:
+                     source: str = "personal", choice: str = "default",
+                     scheme_id: str | None = None) -> None:
     """属主自己走确认流(与 SubscriptionDialog 同序),带执行配置绑定。
     ``source``:个人令牌配项目凭证时复核 #6 不比凭证集(既有规则,见对照
-    用例),所以缺省显式选个人凭证。"""
+    用例),所以缺省显式选个人凭证。``choice`` / ``scheme_id``:方案选择
+    (default = 场景的默认方案;explicit 须带 schemeId;raw 无方案)。"""
     s = (await client.get(
         f"/api/integration/tasks/{tid}/subscription-summary",
         headers=h)).json()
     conf = {**s["confirmation"], "execConfigId": cfg_id,
-            "schemeChoice": "default", "credentialSource": source}
+            "schemeChoice": choice, "credentialSource": source}
+    if choice == "raw":
+        conf["schemeId"] = None
+    elif choice == "explicit":
+        conf["schemeId"] = scheme_id
     pv = await client.post(
         f"/api/integration/tasks/{tid}/subscription/preview",
         headers=h, json=conf)
@@ -320,11 +333,15 @@ async def test_token_page_follows_the_project_credential_rule(
     assert page["unsatisfied"] == []
 
 
-async def test_token_page_has_nothing_to_fold_without_a_subscription(
+async def test_token_page_has_nothing_to_fold_without_an_exec_config_binding(
         client, plate_mock: PlateMock):  # noqa: F811
-    """注册方还没订阅(没有绑定任何执行配置)→ 只按声明名比:A 在范围
-    即满足。钉住折的范围:只折**已存在的**注册方自己的订阅。"""
+    """注册方自己的订阅(重新确认过、用个人凭证)没有绑定执行配置 →
+    没有换算表可折,按声明名比:A 在范围即满足。钉住折的范围:只折
+    订阅绑定了的执行配置的换用。(不重新确认的话,在的是创建面播种的
+    那条 —— 普通项目模板缺省项目凭证,个人令牌不比凭证集,断言就不
+    落在「不折」上了。)"""
     sc = await _token_swap_scene(client, plate_mock, "tsp4")
+    await _subscribe(client, sc["h"], sc["tid"], None)
     page = await _token_page(client, sc, scope=(_A,))
     assert page["task"]["satisfied"] is True
     assert page["counts"] == {"total": 1, "unsatisfied": 0}
@@ -438,11 +455,12 @@ async def test_save_gate_follows_the_project_credential_rule(
     assert r.status_code == 200, r.text
 
 
-async def test_save_gate_has_nothing_to_fold_without_a_subscription(
+async def test_save_gate_has_nothing_to_fold_without_an_exec_config_binding(
         client, plate_mock: PlateMock):  # noqa: F811
-    """注册方还没订阅(没有绑定任何执行配置)→ 保存闸只按声明名比:A 在
-    范围即 200。"""
+    """注册方自己的订阅(重新确认过、用个人凭证)没有绑定执行配置 →
+    保存闸没有换算表可折,按声明名比:A 在范围即 200。"""
     sc = await _token_swap_scene(client, plate_mock, "tss4")
+    await _subscribe(client, sc["h"], sc["tid"], None)
     r = await client.patch(f"/api/integration/tasks/{sc['tid']}",
                            headers=_tok(sc["plain"]), json={"schemeId": ""})
     assert r.status_code == 200, r.text
