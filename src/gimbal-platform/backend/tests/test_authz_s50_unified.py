@@ -188,18 +188,19 @@ async def test_adhoc_addresses_env_aware(client, plate_mock: PlateMock):
         await s.commit()
     # adhoc 只对个人令牌开放 —— 用 JWT 直接 403 面也钉住环境链?
     # 此处仅验证地址链准备函数(prepare_adhoc 内部),走 403 之外的
-    # 途径:直接调 check_addresses
+    # 途径:直接调 check_addresses(环境由调用方解析 —— 校验链里只解析
+    # 一次,地址落点与版本线共用,Runner 拆分 S3)
     from app.services import adhoc_run
     from app.core import db as dbm
     async with dbm.SessionLocal() as s:
-        uid = await _uid("s50c")
         # 部署表在默认环境 → 通过
-        await adhoc_run.check_addresses(s, ["fin-alias"], uid)
+        tag = await adhoc_run.resolve_tag_env(s, ["fin-alias"])
+        await adhoc_run.check_addresses(s, ["fin-alias"], tag)
         # 删部署行 → 422
         await s.execute(sa.delete(Deployment))
         await s.commit()
     import pytest
     async with dbm.SessionLocal() as s:
         with pytest.raises(adhoc_run.AdhocRejected) as ei:
-            await adhoc_run.check_addresses(s, ["fin-alias"], uid)
+            await adhoc_run.check_addresses(s, ["fin-alias"], tag)
         assert ei.value.code == "adhoc_service_unresolved"

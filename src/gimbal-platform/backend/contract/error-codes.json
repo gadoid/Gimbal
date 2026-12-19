@@ -298,8 +298,8 @@
       ],
       "sites": [
         "app/routers/runs.py:383",
-        "app/services/adhoc_run.py:89",
-        "app/services/adhoc_run.py:142"
+        "app/services/adhoc_run.py:93",
+        "app/services/adhoc_run.py:146"
       ],
       "statuses": [
         422
@@ -307,9 +307,9 @@
     },
     "adhoc_invalid": {
       "sites": [
-        "app/services/adhoc_run.py:236",
-        "app/services/adhoc_run.py:393",
-        "app/services/adhoc_run.py:399"
+        "app/services/adhoc_run.py:240",
+        "app/services/adhoc_run.py:399",
+        "app/services/adhoc_run.py:405"
       ],
       "statuses": []
     },
@@ -329,25 +329,25 @@
     },
     "adhoc_service_mismatch": {
       "sites": [
-        "app/services/adhoc_run.py:204"
+        "app/services/adhoc_run.py:208"
       ],
       "statuses": []
     },
     "adhoc_service_unresolved": {
       "sites": [
-        "app/services/adhoc_run.py:263"
+        "app/services/adhoc_run.py:279"
       ],
       "statuses": []
     },
     "adhoc_step_invalid": {
       "sites": [
-        "app/services/adhoc_run.py:149"
+        "app/services/adhoc_run.py:153"
       ],
       "statuses": []
     },
     "adhoc_version_unresolved": {
       "sites": [
-        "app/services/adhoc_run.py:377"
+        "app/services/adhoc_run.py:383"
       ],
       "statuses": []
     },
@@ -1109,8 +1109,7 @@
         "app/routers/run_precheck.py:841",
         "app/routers/runs.py:644",
         "app/routers/scenarios.py:220",
-        "app/services/adhoc_run.py:257",
-        "app/services/adhoc_run.py:353",
+        "app/services/adhoc_run.py:261",
         "app/services/run_dispatcher.py:1502",
         "app/services/run_dispatcher.py:1515"
       ],
@@ -1241,7 +1240,7 @@
       "sites": [
         "app/routers/integration.py:1447",
         "app/routers/runs.py:617",
-        "app/services/adhoc_run.py:293",
+        "app/services/adhoc_run.py:309",
         "app/services/run_dispatcher.py:1341",
         "app/services/run_dispatcher.py:1411",
         "app/services/run_dispatcher.py:1422"
@@ -1448,7 +1447,7 @@
     },
     "identity_ambiguous": {
       "sites": [
-        "app/services/adhoc_run.py:457"
+        "app/services/adhoc_run.py:463"
       ],
       "statuses": []
     },
@@ -1487,7 +1486,7 @@
     "identity_missing": {
       "sites": [
         "app/routers/run_precheck.py:858",
-        "app/services/adhoc_run.py:451"
+        "app/services/adhoc_run.py:457"
       ],
       "statuses": []
     },
@@ -3890,7 +3889,7 @@
     "app/routers/suites.py:549": "e.code",
     "app/routers/suites.py:676": "payload",
     "app/services/account_combo.py:143": "e.code",
-    "app/services/adhoc_run.py:303": "e.code",
+    "app/services/adhoc_run.py:319": "e.code",
     "app/services/integration_dispatch.py:334": "*_HOLDER_INACTIVE_CLAIM_ERROR",
     "app/services/integration_dispatch.py:344": "*_HOLDER_INACTIVE_CLAIM_ERROR",
     "app/services/plate_client.py:697": "resp.json().get('error', {}).get('code', 'plate_error')",
@@ -3915,7 +3914,7 @@
       "app/routers/run_precheck.py:79 PrecheckGateError",
       "app/services/access_token.py:91 TokenAuthError",
       "app/services/account_combo.py:39 ComboError",
-      "app/services/adhoc_run.py:49 AdhocRejected",
+      "app/services/adhoc_run.py:53 AdhocRejected",
       "app/services/integration_dispatch.py:124 IntegrationClaimError",
       "app/services/integration_runner.py:500 IntegrationRunError",
       "app/services/participants.py:51 DeclarationError",

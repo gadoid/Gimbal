@@ -338,9 +338,10 @@ async def test_adhoc_snapshot(
         "resolvedServices": {"settle-service-sit": {
             "alias": "settle-service-sit", "source": "alias",
             "url": "https://settle.uat.local"}}}
-    # 次数基线:环境 3 次(校验链的地址校验 1、版本线 1 + 派发段 1);地址
-    # 2 次(校验链 1 + 派发覆写 1;装载那一次被扇出桩截掉,不计)
-    assert (lookups.env, lookups.urls) == (3, 2), vars(lookups)
+    # 次数基线:环境 2 次(校验链 1 —— 地址落点与版本线共用同一份,S3
+    # 收口,此前是各 1 次;+ 派发段 1);地址 2 次(校验链 1 + 派发覆写 1;
+    # 装载那一次被扇出桩截掉,不计)
+    assert (lookups.env, lookups.urls) == (2, 2), vars(lookups)
 
 
 # ── ⑤ graph ───────────────────────────────────────────────────────

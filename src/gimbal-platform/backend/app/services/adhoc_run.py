@@ -4,26 +4,30 @@
 值与取回声明;method / path / headers / 地址 / 凭证 / 版本全部由平台按
 plate 定义、别名表、环境版本线补。校验全部在派发前完成(§四 2–6),
 不通过即 4xx、不建执行行;顺序:结构 → 锚点存在 → 服务别名 → 执行配置
-换用 → 地址落点 → 版本 → 取用 → 组装 → 干跑 convert。身份闸(§四.1,
-403)在路由层。
+换用 → 环境(校验链里只解析一次,地址落点与版本线共用;Runner 拆分 S3)
+→ 地址落点 → 版本 → 取用 → 组装 → 干跑 convert。身份闸(§四.1,
+403)在路由层。派发段按最终身份再解析一次环境,是装载前的第二道,留在
+派发时刻(不在这里)。
 
 干跑 convert 的结果不缓存进执行:执行期按正常链路再 convert 一次,
 「派发前校验」与「执行」走同一代码路径,不分叉。
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.environment import Environment
 from ..models.service import Service
 from ..models.service_identity import ServiceIdentity
 from . import plate_client
 from .run_materialize import service_url_resolved
 from .run_prepare import build_adhoc_payload, pick_bindings_full
 from .run_semantics import PIN, ref_category
+
+if TYPE_CHECKING:
+    from . import env_chain
 
 MAX_STEPS = 10
 # 步骤白名单(§三 + 评审补项 pathParams):其余字段(含 call.* / config /
@@ -238,25 +242,37 @@ async def lookup_endpoint_services(steps: list[dict]) -> dict[str, str]:
     return out
 
 
-async def check_addresses(
-    db, services: list[str], user_id: int,
-    identity_names: list[str] | None = None,
-) -> None:
-    """§四.4 + §8.2:地址落点走执行同一条 ③ 层链(``base_urls_for``,
-    标签 = 身份标签 > 平台默认 —— adhoc 无项目归属;``identity_names``
-    = 换用后的有效身份条目名集)。缺 422 ``adhoc_service_unresolved``。"""
-    from . import env_chain, service_aliases as _sa
-    from .run_materialize import service_url_resolved
+async def resolve_tag_env(db, identity_names: list[str]) -> env_chain.EnvChoice:
+    """校验链的环境只在这里解析一次(§8.2:身份标签 > 平台默认 —— adhoc
+    无项目归属;``identity_names`` = 换用后的有效身份条目名集)。混拼 →
+    409 ``env_mixed``(M3 §8.5:此前裸冒 500 —— 路由 except 清单只认
+    AdhocRejected / PlateUnavailableError)。
 
-    # M3 §8.5:EnvMixed 映射 409 env_mixed(此前裸冒 500 —— 路由 except
-    # 清单只认 AdhocRejected/PlateUnavailableError)
+    地址落点与版本线共用这一份(Runner 拆分 S3,台账 §3.122):此前
+    ``check_addresses`` 与 ``resolve_versions`` 各解析一次 —— 两次之间
+    环境变了,地址按旧环境核过、版本线按新环境取。派发段那一次不在这
+    里:它按最终身份再解析,是装载前的第二道,留在派发时刻。"""
+    from . import env_chain
+
     try:
-        _env = await env_chain.resolve_execution_tag(
+        return await env_chain.resolve_execution_tag(
             db, identity_names=identity_names)
     except env_chain.EnvMixed as e:
         raise AdhocRejected("env_mixed", str(e), status=409,
                             extra={"identities": e.entries}) from None
-    alias_base_urls = await _sa.base_urls_for(db, list(services), env=_env)
+
+
+async def check_addresses(
+    db, services: list[str], env: env_chain.EnvChoice,
+) -> None:
+    """§四.4 + §8.2:地址落点走执行同一条 ③ 层链(``base_urls_for``)。
+    环境由调用方给(:func:`resolve_tag_env`,校验链里只解析一次;标签 =
+    身份标签 > 平台默认 —— adhoc 无项目归属),这里不解析。缺 422
+    ``adhoc_service_unresolved``。"""
+    from . import service_aliases as _sa
+    from .run_materialize import service_url_resolved
+
+    alias_base_urls = await _sa.base_urls_for(db, list(services), env=env)
     missing = [s for s in services if not service_url_resolved(
         s, alias_base_urls=alias_base_urls)]
     if missing:
@@ -333,31 +349,21 @@ async def _latest_on_line(system: str, line: str) -> str | None:
 
 async def resolve_versions(
     db: AsyncSession, steps: list[dict],
-    release: dict[str, str] | None, *, user_id: int | None,
-    identity_names: list[str] | None = None,
+    release: dict[str, str] | None, *, env: env_chain.EnvChoice,
 ) -> dict[str, str]:
     """§四.5 / P3-D6 + §8.2:``release`` 指定的系统用它;否则**本次标签**
-    (身份标签 > 平台默认;``identity_names`` = 换用后的有效身份条目名集)
-    的 ``lines[系统]`` → 线内最新修订。取不到(无标签 / 标签未声明该
-    系统 / plate 无此线)→ 422 ``adhoc_version_unresolved``。
+    (``env``:调用方解析好的那一份 —— :func:`resolve_tag_env`,校验链里
+    只解析一次)的 ``lines[系统]`` → 线内最新修订。取不到(无标签 / 标签
+    未声明该系统 / plate 无此线)→ 422 ``adhoc_version_unresolved``。
     """
     from . import env_chain
 
     systems = list(dict.fromkeys(
         _system_of(str(st["endpoint"]).strip()) for st in steps))
-    # M3 §8.5:同 check_addresses,EnvMixed → 409(不裸冒 500)
-    try:
-        choice = await env_chain.resolve_execution_tag(
-            db, identity_names=identity_names)
-    except env_chain.EnvMixed as e:
-        raise AdhocRejected("env_mixed", str(e), status=409,
-                            extra={"identities": e.entries}) from None
-    env = (await db.get(Environment, choice.env_id)
-           if choice.env_id is not None else None)
     meta_plate: dict[str, str] = {}
     unresolved: list[dict] = []
     # 重构 §1.2:版本线在 system_env_instances(ADR-0003 #17)
-    env_line_map = await env_chain.instance_lines(db, choice.env_id)
+    env_line_map = await env_chain.instance_lines(db, env.env_id)
     for system in systems:
         if release and system in release:
             meta_plate[system] = str(release[system])
@@ -434,11 +440,11 @@ async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
     # 判,版本线会随声明条目的标签算,地址与账户也不按最终身份校验。
     slot_map = await _exec_slot_map(db, req, user_id, services)
     effective = [slot_map.get(n, n) for n in rows]
-    # §8.2:标签 = 身份标签 > 平台默认(条目名;无项目归属)
-    await check_addresses(db, services, user_id, identity_names=effective)
-    meta_plate = await resolve_versions(db, steps, req.release,
-                                        user_id=user_id,
-                                        identity_names=effective)
+    # §8.2:标签 = 身份标签 > 平台默认(条目名;无项目归属)。地址落点与
+    # 版本线用同一份环境(S3:此前各解析一次)
+    env = await resolve_tag_env(db, effective)
+    await check_addresses(db, services, env)
+    meta_plate = await resolve_versions(db, steps, req.release, env=env)
     # 身份条目须在本人个人池可取用(adhoc 无
     # 项目归属)—— 此前缺账户静默漏到引擎层匿名调用;与场景派发
     # identity_missing 硬门同口径(422 是 adhoc 的拒发通道)。排在
