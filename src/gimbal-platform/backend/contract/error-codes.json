@@ -647,13 +647,13 @@
     },
     "binding_alias_mismatch": {
       "sites": [
-        "app/services/service_aliases.py:348"
+        "app/services/service_aliases.py:351"
       ],
       "statuses": []
     },
     "binding_alias_unknown": {
       "sites": [
-        "app/services/service_aliases.py:344"
+        "app/services/service_aliases.py:347"
       ],
       "statuses": []
     },
@@ -1177,11 +1177,17 @@
       ],
       "sites": [
         "app/routers/exec_configs.py:332",
-        "app/routers/exec_configs.py:605"
+        "app/routers/exec_configs.py:610"
       ],
       "statuses": [
         409
       ]
+    },
+    "exec_config_duplicate_service": {
+      "sites": [
+        "app/services/service_aliases.py:620"
+      ],
+      "statuses": []
     },
     "exec_config_in_use": {
       "shapes": [
@@ -1191,7 +1197,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:677"
+        "app/routers/exec_configs.py:697"
       ],
       "statuses": [
         409
@@ -1253,7 +1259,7 @@
         ]
       ],
       "sites": [
-        "app/routers/exec_configs.py:560"
+        "app/routers/exec_configs.py:565"
       ],
       "statuses": [
         409
@@ -2109,7 +2115,7 @@
     },
     "participant_key_invalid": {
       "sites": [
-        "app/services/service_aliases.py:555"
+        "app/services/service_aliases.py:558"
       ],
       "statuses": []
     },
@@ -3189,16 +3195,16 @@
     },
     "slot_alias_mismatch": {
       "sites": [
-        "app/services/service_aliases.py:391",
-        "app/services/service_aliases.py:572"
+        "app/services/service_aliases.py:394",
+        "app/services/service_aliases.py:575"
       ],
       "statuses": []
     },
     "slot_alias_unknown": {
       "sites": [
-        "app/services/service_aliases.py:383",
-        "app/services/service_aliases.py:387",
-        "app/services/service_aliases.py:567"
+        "app/services/service_aliases.py:386",
+        "app/services/service_aliases.py:390",
+        "app/services/service_aliases.py:570"
       ],
       "statuses": []
     },
@@ -3842,8 +3848,9 @@
     "app/routers/asset_packages.py:32": "e.code",
     "app/routers/auth_sessions.py:309": "_msg or f\"account '{payload.username}' already exists for system '{payload.system}' in this environment\"",
     "app/routers/auth_sessions.py:422": "_msg or '更新冲突:同系统同环境已存在同名账户'",
-    "app/routers/exec_configs.py:447": "e.code",
-    "app/routers/exec_configs.py:533": "e.code",
+    "app/routers/exec_configs.py:450": "e.code",
+    "app/routers/exec_configs.py:538": "e.code",
+    "app/routers/exec_configs.py:658": "e.code",
     "app/routers/executions.py:1087": "e.code",
     "app/routers/executions.py:1247": "e.code",
     "app/routers/executions.py:1252": "e.code",

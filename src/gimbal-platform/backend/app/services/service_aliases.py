@@ -313,7 +313,10 @@ def effective_alias(svc: str, bindings: dict | None) -> str:
 
 
 class BindingAliasInvalid(ValueError):
-    """绑定选择的别名不存在 / 与服务键不同基础服务(调用方映射 422)。"""
+    """执行配置写面闸不过的载体(调用方映射 422 ``{code, message,
+    service, alias}``):绑定选择的别名不存在 / 与服务键不同基础服务;
+    参与者键的字符集;``systems`` 分组键重复(:func:`validate_unique_services`,
+    ``service`` 与 ``alias`` 都是重复的服务键)。"""
 
     def __init__(self, code: str, message: str, *, service: str,
                  alias: str) -> None:
@@ -574,6 +577,52 @@ async def validate_participant_bindings(
                 f"参与者 {key} 绑定的身份条目 {target!r} 属于基础服务 "
                 f"{base_of[target]},不是 {service}",
                 service=service, alias=target)
+
+
+def _service_key_of(system: object) -> str:
+    """``systems`` 条目的分组键:写面是 ``SystemSubConfig`` 模型,存量行的
+    载荷是 dict —— 查重与存量审计共用同一读法。"""
+    if isinstance(system, dict):
+        return str(system.get("service") or "")
+    return str(getattr(system, "service", "") or "")
+
+
+def duplicate_services(systems: list | None) -> dict[str, int]:
+    """``systems[].service`` 里出现不止一次的服务键 → 出现次数(按首次
+    出现的次序)。写面闸 :func:`validate_unique_services` 与存量审计脚本
+    ``scripts/audit_stale_exec_config_bindings.py`` 同一实现。"""
+    counts: dict[str, int] = {}
+    for s in systems or []:
+        if not isinstance(s, dict) and not hasattr(s, "service"):
+            continue
+        key = _service_key_of(s)
+        counts[key] = counts.get(key, 0) + 1
+    return {k: n for k, n in counts.items() if n > 1}
+
+
+def validate_unique_services(systems: list | None, *,
+                             source: str = "") -> None:
+    """执行配置 ``systems`` 分组键的写面闸(创建 / PATCH / 复制同一处,
+    2026-12-19):同一个 ``service`` 只能有一条子配置。
+
+    ``service`` 是分组键 —— 参与者绑定、carry 覆盖与删除都按它落成「服务
+    → 值」(``exec_config._flatten``,后一条覆盖前一条);重复时前一条的
+    参与者映射整段不生效,保存、读回、运行期都不提示(第十三份外部评审
+    P1-03)。排在另两道写闸之前:分组键定了,「该条的 service」才有所指。
+
+    ``source``:复制面给源配置的称呼(进消息,指向要改的那一行)。存量行
+    的读面不改,由审计脚本点名。"""
+    dups = duplicate_services(systems)
+    if not dups:
+        return
+    listed = "、".join(f"{k} ×{n}" for k, n in dups.items())
+    first = next(iter(dups))
+    raise BindingAliasInvalid(
+        "exec_config_duplicate_service",
+        f"{source + ' ' if source else ''}子配置里服务名重复:{listed}"
+        " —— 同一服务只能有一条子配置(参与者绑定按服务只取最后一条,"
+        "其余条目的不生效)",
+        service=first, alias=first)
 
 
 async def same_base_violations(

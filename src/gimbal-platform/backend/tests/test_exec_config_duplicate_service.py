@@ -1,0 +1,282 @@
+"""执行配置 ``systems`` 的分组键查重(2026-12-19;台账 §3.120;第十三份外部
+评审 P1-03)。
+
+``systems[].service`` 是分组键:参与者绑定、carry 覆盖 / 删除按它落成
+「服务 → 值」(``exec_config._flatten``),同一个服务出现两条时**后一条
+覆盖前一条** —— 前一条的参与者映射整段不生效,保存、读回、运行期都没有
+任何提示(评审复现:两条同服务的子配置各绑 ``maker`` / ``checker``,
+展平只剩 ``{'checker'}``)。写面此前不查重:创建与 PATCH 只校验换用目标
+与参与者条目,复制对载荷深拷贝后原样落库;编排器界面拦了(「子配置里
+服务名重复」),直写 API 拦不到。
+
+现在三个写入口同一道闸 —— 422 ``exec_config_duplicate_service``
+(``service`` 是重复的服务键,消息点名全部重复的服务):
+
+* 创建(个人面与项目面同核心)、PATCH 显式给 ``systems``;
+* 复制:源配置是重复的存量行 → 拒,消息指向源配置。
+
+读面对存量行不改(:func:`test_flatten_of_a_legacy_duplicate_row_is_last_wins`
+钉现状),存量行由审计脚本点名
+(:func:`test_audit_script_lists_duplicate_services`)。
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from app.core import db as db_module
+from app.models.exec_config import ExecConfig
+from app.services import exec_config as exec_config_svc
+from httpx import AsyncClient
+from sqlalchemy import text
+
+from tests.conftest import seed_identity_fixture
+from tests.helpers import http_default_space_id, register_and_login
+from tests.test_slot_binding_runtime import _load_script
+
+SVC = "fin.order"
+OTHER = "fin.stock"
+MAKER = "fin-maker"          # base = fin.order
+CHECKER = "fin-checker"      # base = fin.order
+KEEPER = "stock-keeper"      # base = fin.stock
+CODE = "exec_config_duplicate_service"
+
+#: 评审的复现:同一服务两条子配置,各绑一个参与者 —— 各自都是合法的
+#: 参与者绑定(条目已登记、同基础服务),过得了既有的两道写闸。
+_DUP = [
+    {"service": SVC, "participants": {"maker": MAKER}},
+    {"service": SVC, "participants": {"checker": CHECKER}},
+]
+
+
+async def _scene(client: AsyncClient, user: str) -> dict:
+    """注册 + 三条身份条目(MAKER / CHECKER 同基础服务 SVC,KEEPER 在
+    OTHER);返回请求头与用户 id。"""
+    h = await register_and_login(client, user, "pw123456")
+    async with db_module.SessionLocal() as s:
+        uid = (await s.execute(text(
+            "SELECT id FROM users WHERE username = :u"), {"u": user})).scalar_one()
+        # 同 (system, env) 的第二个账户让出默认位
+        for alias, name, service, is_default in (
+                (MAKER, "maker-u", SVC, True),
+                (CHECKER, "checker-u", SVC, False),
+                (KEEPER, "keeper-u", OTHER, True)):
+            await seed_identity_fixture(
+                s, alias=alias, username=name, password="pw123456",
+                service=service, owner_id=uid, is_default=is_default)
+    return {"h": h, "uid": uid}
+
+
+async def _seed_legacy(*, principal_id=None, project_id=None,
+                       systems: list, tag: str) -> int:
+    """直插一行存量执行配置(不过写面闸)。"""
+    async with db_module.SessionLocal() as s:
+        cfg = ExecConfig(principal_id=principal_id, project_id=project_id,
+                         name=f"存量{tag}", is_default=False,
+                         payload={"systems": systems})
+        s.add(cfg)
+        await s.commit()
+        return cfg.id
+
+
+async def _rows(client: AsyncClient, h: dict) -> list[dict]:
+    r = await client.get("/api/exec-configs", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _shape(systems: list[dict]) -> list[tuple]:
+    """子配置的「服务 + 参与者映射」投影(回包会补齐缺省键,列表回读是
+    载荷原样 —— 两面按投影比)。"""
+    return [(s["service"], s.get("participants") or {}) for s in systems]
+
+
+# ── 写入口 ──────────────────────────────────────────────────────
+
+async def test_create_rejects_the_reviewers_reproduction(
+        client, fresh_db):
+    """两条同服务的子配置各绑一个参与者 → 422,不落行。修复前 201:落库
+    的行展平后只剩后一条的映射(``{'checker'}``),``maker`` 整段丢失。"""
+    sc = await _scene(client, "dup_new")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "重复服务", "systems": _DUP})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (CODE, SVC), detail
+    assert SVC in detail["message"] and detail["message"]
+    assert await _rows(client, sc["h"]) == []
+    # 多错并存:重复 + 参与者跨基础服务 —— 首错是重复(条目级的两道闸等
+    # 分组合并之后再审,不报一条即将被合并掉的子配置的错)
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "多错", "systems": [
+            {"service": SVC, "participants": {"maker": MAKER}},
+            {"service": SVC, "participants": {"keeper": KEEPER}}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == CODE, r.json()["detail"]
+
+
+@pytest.mark.parametrize("services, duplicated", [
+    ([SVC, OTHER], []),                            # 不同服务:照常可建
+    ([SVC, SVC], [SVC]),                           # 相邻两条
+    ([SVC, OTHER, SVC], [SVC]),                    # 隔开一条也算
+    ([SVC, OTHER, SVC, OTHER], [SVC, OTHER]),      # 两个服务各重复:都点名
+])
+async def test_create_gate_by_service_list(
+        client, fresh_db, services, duplicated):
+    """闸只看 ``service`` 分组键:重复的服务全部进消息,``service`` /
+    ``alias`` 取第一个;没有重复 → 201 且条目原样落库。"""
+    sc = await _scene(client, "dup_list")
+    systems = [{"service": s, "aliases": [f"{s}.a"]} for s in services]
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "按服务键", "systems": systems})
+    if not duplicated:
+        assert r.status_code == 201, r.text
+        assert [s["service"] for s in r.json()["systems"]] == services
+        return
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == CODE, detail
+    assert (detail["service"], detail["alias"]) == (duplicated[0], duplicated[0])
+    assert all(s in detail["message"] for s in duplicated), detail
+    assert await _rows(client, sc["h"]) == []
+
+
+async def test_patch_rejects_duplicates_and_leaves_the_row_alone(
+        client, fresh_db):
+    """PATCH 显式给 ``systems``:重复 → 422,校验先于 CAS —— 行的条目与
+    版本都不动。不带 ``systems`` 的 PATCH 不触发(合并式,与另两道写闸
+    同读法)。"""
+    sc = await _scene(client, "dup_pat")
+    r = await client.post("/api/exec-configs", headers=sc["h"], json={
+        "name": "改前", "systems": [_DUP[0]]})
+    assert r.status_code == 201, r.text
+    row = r.json()
+    r = await client.patch(f"/api/exec-configs/{row['id']}", headers=sc["h"],
+                           json={"expectedRevision": 0, "systems": _DUP})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (CODE, SVC), detail
+    after = (await _rows(client, sc["h"]))[0]
+    assert after["revision"] == 0
+    assert _shape(after["systems"]) == _shape([_DUP[0]])
+    r = await client.patch(f"/api/exec-configs/{row['id']}", headers=sc["h"],
+                           json={"expectedRevision": 0, "name": "只改名"})
+    assert r.status_code == 200, r.text
+    # 去重之后照常可存
+    r = await client.patch(f"/api/exec-configs/{row['id']}", headers=sc["h"],
+                           json={"expectedRevision": 1, "systems": [{
+                               "service": SVC,
+                               "participants": {"maker": MAKER,
+                                                "checker": CHECKER}}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["systems"][0]["participants"] == {
+        "maker": MAKER, "checker": CHECKER}
+
+
+async def test_project_variant_hits_the_same_gate(client, fresh_db):
+    """项目面(创建 / PATCH)与个人面共用同一核心:同一道闸。"""
+    sc = await _scene(client, "dup_prj")
+    pid = await http_default_space_id(client, sc["h"])
+    base = f"/api/projects/{pid}/exec-configs"
+    r = await client.post(base, headers=sc["h"], json={
+        "name": "项目重复", "systems": _DUP})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == CODE
+    r = await client.post(base, headers=sc["h"], json={
+        "name": "项目改前", "systems": [_DUP[0]]})
+    assert r.status_code == 201, r.text
+    row = r.json()
+    r = await client.patch(f"{base}/{row['id']}", headers=sc["h"], json={
+        "expectedRevision": 0, "systems": _DUP})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == CODE
+
+
+# ── 存量行 ──────────────────────────────────────────────────────
+
+async def test_copy_rejects_a_legacy_duplicate_source(client, fresh_db):
+    """复制对载荷深拷贝后原样落库 —— 存量的重复行会被原样再复制一份。
+    现在:422、同码,消息指向源配置,不落副本。存量行本身:只改名称 /
+    说明的 PATCH(不带 ``systems``)照常可存;显式给 ``systems`` 才要求
+    先合并。"""
+    sc = await _scene(client, "dup_copy")
+    src = await _seed_legacy(principal_id=sc["uid"], tag="重复",
+                             systems=_DUP)
+    r = await client.post(f"/api/exec-configs/{src}/copy", headers=sc["h"],
+                          json={"name": "副本"})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert (detail["code"], detail["service"]) == (CODE, SVC), detail
+    assert "存量重复" in detail["message"] and f"#{src}" in detail["message"]
+    assert [x["id"] for x in await _rows(client, sc["h"])] == [src]
+
+    r = await client.patch(f"/api/exec-configs/{src}", headers=sc["h"],
+                           json={"expectedRevision": 0, "description": "只改说明"})
+    assert r.status_code == 200, r.text
+    assert _shape(r.json()["systems"]) == _shape(_DUP)      # 条目原样
+    assert r.json()["revision"] == 1
+    r = await client.patch(f"/api/exec-configs/{src}", headers=sc["h"],
+                           json={"expectedRevision": 1, "systems": _DUP})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == CODE
+
+
+def test_flatten_of_a_legacy_duplicate_row_is_last_wins():
+    """读面对存量行不改 —— 钉的是现状,不是认可:同一服务两条时参与者
+    绑定与 carry 都是后一条覆盖前一条,前一条的 ``maker`` 整段不生效;
+    旧换用 ``bindings`` 是跨条目并集,不受影响。写面收口之后这样的行
+    只剩存量,由审计脚本点名;改读面会让这些行在运行期直接被拒,是
+    另一件事,没有做。"""
+    row = SimpleNamespace(
+        id=7, name="存量", is_default=False, payload={"systems": [
+            {"service": SVC, "participants": {"maker": MAKER},
+             "bindings": {"fin.order.old": MAKER},
+             "carryOverrides": {"grade": {"value": "A"}}},
+            {"service": SVC, "participants": {"checker": CHECKER},
+             "bindings": {"fin.order.older": CHECKER},
+             "carryOverrides": {"grade": {"value": "B"}}},
+        ]})
+    choice = exec_config_svc.choice_of_row(row, explicit=True)
+    assert choice.participants == {SVC: {"checker": CHECKER}}
+    assert choice.carry_overrides == {SVC: {"grade": "B"}}
+    assert choice.bindings == {"fin.order.old": MAKER,
+                               "fin.order.older": CHECKER}
+
+
+async def test_audit_script_lists_duplicate_services(
+        client, fresh_db, capsys):
+    """存量审计脚本(只读)把服务名重复的配置行单列出来:配置 id / 名称 /
+    归属、重复的服务与出现次数;个人行与项目行都查;没有重复的不列;
+    重复行计入「有问题的配置行数」;命令行输出点名配置与服务。"""
+    mod = _load_script()
+    sc = await _scene(client, "dup_adt")
+    pid = await http_default_space_id(client, sc["h"])
+    personal = await _seed_legacy(principal_id=sc["uid"], tag="个人", systems=[
+        {"service": SVC, "participants": {"maker": MAKER}},
+        {"service": OTHER, "participants": {"keeper": KEEPER}},
+        {"service": SVC, "participants": {"checker": CHECKER}},
+        {"service": SVC, "participants": {}}])
+    project = await _seed_legacy(project_id=pid, tag="项目", systems=_DUP)
+    await _seed_legacy(principal_id=sc["uid"], tag="干净", systems=[
+        {"service": SVC, "participants": {"maker": MAKER, "checker": CHECKER}},
+        {"service": OTHER, "participants": {"keeper": KEEPER}}])
+
+    async with db_module.SessionLocal() as s:
+        out = await mod.collect(s)
+    assert [(i["configId"], i["system"], i["count"], i["scope"],
+             i["ownerId"], i["projectId"])
+            for i in out["duplicateServices"]] == [
+        (personal, SVC, 3, "personal", sc["uid"], None),
+        (project, SVC, 2, "project", None, pid)]
+    assert (out["duplicateServices"][0]["name"], out["configs"]) == (
+        "存量个人", 3)
+    stale = {i["configId"] for i in (*out["staleBindings"],
+                                     *out["staleParticipants"])}
+    assert stale == set()                  # 条目都在、同基础服务:不失效
+    assert out["configsWithIssues"] == 2   # 两行重复的
+
+    assert await mod.main(None) == 0
+    text_out = capsys.readouterr().out
+    assert "服务名重复" in text_out
+    for item in out["duplicateServices"]:
+        assert mod._line(item) in text_out

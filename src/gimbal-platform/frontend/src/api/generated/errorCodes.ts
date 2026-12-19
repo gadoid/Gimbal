@@ -93,6 +93,7 @@ export const ERROR_CODES = {
   "exec_config_changed": true,
   "exec_config_cross_env": true,
   "exec_config_default_conflict": true,
+  "exec_config_duplicate_service": true,
   "exec_config_in_use": true,
   "exec_config_invalid": true,
   "exec_config_name_exists": true,

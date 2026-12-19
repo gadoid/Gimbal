@@ -6,7 +6,11 @@
 
 * ``bindings``(旧换用):声明条目与换用目标都须存在、同基础服务;
 * ``participants``(参与者映射):映射到的条目须存在、与该条 ``service``
-  的基础服务同(别名式的服务键折回它的基础服务)。
+  的基础服务同(别名式的服务键折回它的基础服务);
+* ``service`` 重复(2026-12-19,第十三份评审 P1-03):同一个服务出现多条
+  子配置 —— 参与者绑定、carry 按服务只取最后一条,前一条的不生效。写
+  入口(创建 / PATCH / 复制)现在查重(422 ``exec_config_duplicate_service``),
+  存量行在这里点名。这一类运行期**不拦**,读面没有改。
 
 写闸只在保存时过一次;之后条目可以被重指(external 条目)或删掉同名重建,
 而绑定是配置里的 JSON,条目的引用计数管不到。运行期现在会在解析时复核
@@ -41,6 +45,10 @@ sys.path.insert(0, str(_BACKEND))
 from app.core.db import SessionLocal
 from app.models.exec_config import ExecConfig
 from app.models.service_identity import ServiceIdentity
+from app.services.service_aliases import duplicate_services
+
+# 服务名重复与写面闸同一实现(validate_unique_services):这里判出来的就是
+# 写入口会拦的
 
 
 def _reason(registry: dict[str, str], declared_base: str,
@@ -57,8 +65,10 @@ def _reason(registry: dict[str, str], declared_base: str,
 
 async def collect(session) -> dict:
     """逐行逐条判。→ ``{configs, configsWithIssues, staleBindings,
-    staleParticipants}``;两个清单按配置行 id 升序,每项带配置 id / 名称 /
-    归属、服务键、声明侧、目标、目标现在的基础服务与原因。"""
+    staleParticipants, duplicateServices}``;三个清单按配置行 id 升序。前
+    两个每项带配置 id / 名称 / 归属、服务键、声明侧、目标、目标现在的
+    基础服务与原因;第三个带配置 id / 名称 / 归属、重复的服务键与出现
+    次数。``configsWithIssues`` 是三个清单涉及的配置行并集的行数。"""
     registry = {name: base for name, base in (await session.execute(
         select(ServiceIdentity.alias_name,
                ServiceIdentity.base_service))).all()}
@@ -69,13 +79,18 @@ async def collect(session) -> dict:
 
     stale_bindings: list[dict] = []
     stale_participants: list[dict] = []
+    duplicate: list[dict] = []
     for cfg_id, name, principal_id, project_id, payload in rows:
         owner = {
             "configId": cfg_id, "name": name,
             "scope": "personal" if principal_id is not None else "project",
             "ownerId": principal_id, "projectId": project_id,
         }
-        for system in (payload or {}).get("systems") or []:
+        systems = (payload or {}).get("systems") or []
+        for svc, count in duplicate_services(systems).items():
+            duplicate.append({**owner, "system": svc, "type": "duplicate",
+                              "count": count})
+        for system in systems:
             if not isinstance(system, dict):
                 continue
             service = str(system.get("service") or "")
@@ -107,22 +122,28 @@ async def collect(session) -> dict:
                         "reason": reason})
 
     affected = {item["configId"] for item in (*stale_bindings,
-                                              *stale_participants)}
+                                              *stale_participants,
+                                              *duplicate)}
     return {
         "configs": len(rows),
         "configsWithIssues": len(affected),
         "staleBindings": stale_bindings,
         "staleParticipants": stale_participants,
+        "duplicateServices": duplicate,
     }
 
 
 def _line(item: dict) -> str:
-    kind = "换用" if item["type"] == "binding" else "参与者"
+    if item["type"] == "duplicate":
+        detail = (f"服务名重复 ×{item['count']}  [运行期不拦:参与者绑定、"
+                  "carry 按服务只取最后一条]")
+    else:
+        kind = "换用" if item["type"] == "binding" else "参与者"
+        detail = (f"{kind} {item['declared']} → {item['target']}"
+                  f"  [{item['reason']};目标现在属于 "
+                  f"{item['targetBase'] or '(不存在)'}]")
     return (f"  配置 #{item['configId']}「{item['name']}」"
-            f"({item['scope']})  服务 {item['system']}  {kind} "
-            f"{item['declared']} → {item['target']}"
-            f"  [{item['reason']};目标现在属于 "
-            f"{item['targetBase'] or '(不存在)'}]")
+            f"({item['scope']})  服务 {item['system']}  {detail}")
 
 
 async def main(json_out: Path | None) -> int:
@@ -133,11 +154,14 @@ async def main(json_out: Path | None) -> int:
     print("执行配置失效绑定存量审计(部署前核对;只读)")
     print("=" * 64)
     print(f"执行配置行总数            : {out['configs']}")
-    print(f"含失效绑定的配置行数      : {out['configsWithIssues']}")
+    print(f"有问题的配置行数          : {out['configsWithIssues']}"
+          "(失效绑定 / 服务名重复)")
     print(f"失效的换用(bindings)    : {len(out['staleBindings'])}")
     print(f"失效的参与者映射          : {len(out['staleParticipants'])}")
+    print(f"服务名重复的子配置        : {len(out['duplicateServices'])}")
     print()
-    hits = (*out["staleBindings"], *out["staleParticipants"])
+    stale = (*out["staleBindings"], *out["staleParticipants"])
+    hits = (*stale, *out["duplicateServices"])
     if hits:
         print("── 清单(前 50,全量见 --json)──")
         for item in hits[:50]:
@@ -145,12 +169,19 @@ async def main(json_out: Path | None) -> int:
         if len(hits) > 50:
             print(f"  …(共 {len(hits)} 条)")
         print()
-        print("处置:运行期会在解析时拒绝(slot_alias_unknown / "
+    if stale:
+        print("处置(失效绑定):运行期会在解析时拒绝(slot_alias_unknown / "
               "slot_alias_mismatch / participant_binding_stale),"
               "不会装载跨服务的身份。请通知配置属主 / 项目负责人到执行"
               "配置里重新绑定后再发起。")
     else:
         print("✅ 没有失效的绑定 —— 现有执行配置在运行期复核下都能照常使用。")
+    if out["duplicateServices"]:
+        print()
+        print("处置(服务名重复):运行期不拦 —— 参与者绑定、carry 按服务只取"
+              "最后一条,前一条的不生效;复制与改子配置会被写入口拦(422 "
+              "exec_config_duplicate_service)。请配置属主 / 项目负责人把"
+              "同一服务的多条子配置合并成一条后再保存。")
 
     if json_out is not None:
         json_out.parent.mkdir(parents=True, exist_ok=True)
