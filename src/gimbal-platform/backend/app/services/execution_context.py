@@ -37,6 +37,29 @@
 (``participant_gaps``),调用面在自己的位置报(预检未过 / 派发 409 /
 预览只展示);声明的标签与登记条目同名直接抛 ``ParticipantLabelClash``
 —— 那个名字无从判断是哪一个,下游任何一种猜法都可能跑成别人的身份。
+
+每个事实的冻结时机(Runner 拆分第一步 S2,2026-12-19;台账 §3.118)——
+「冻结」= 这一次执行里该事实的值从此不再变。新鲜发起的库场景(有上下
+文)按派发请求里的先后:
+
+* 生效方案行:派发段入口读一次(版本经 ``expectedRevision`` 校验),之后
+  不再读;
+* 执行配置、生效绑定、换用表、圈定、注入清单与最终身份、环境:都在
+  :func:`resolve_effective_context` 里算一次(①～⑥),派发段、预检与生效
+  预览取的是同一份;令牌面在路由层范围比对用过的换算表钉给派发核对,
+  不一致即 409 —— 装载的身份 = 比对过的身份;
+* 服务地址:**不在这里冻结**。派发时刻的那一份只进 ``config_json`` 追溯
+  (:func:`resolve_service_addresses`);任务实际用的是 Worker 认领后
+  ``_fanout → prepare_exec``(硬门)与物化(装载)各查的那一次。派发与
+  装载之间部署地址可以变 —— 追溯与实际执行分叉的窗口属于地址快照专项
+  (派发时冻结、随任务下发);
+* 扇出、carry 覆盖与移除、凭证池:派发段各自解析一次,随任务下发;
+* 修订(版本):Worker 认领后在 ``prepare_exec`` 里解析,不在派发请求内。
+
+graph 没有上下文(逐单元物化),派发段不覆写:它的顶层追溯由路由层的
+预计算(:func:`resolve_service_addresses_by_declared`)在派发之前按**声明
+身份**算,只此一个调用方 —— 库场景新鲜发起不算这一份(算了也必然被
+派发段按生效环境覆写,2026-12-19 起去掉;台账 §3.118)。
 """
 from __future__ import annotations
 
@@ -64,6 +87,8 @@ __all__ = [
     "ParticipantBindingStale",
     "ParticipantLabelClash",
     "resolve_effective_context",
+    "resolve_service_addresses",
+    "resolve_service_addresses_by_declared",
 ]
 
 
@@ -277,3 +302,56 @@ async def resolve_effective_context(
         cred_project_id=cred_project_id,
         credential_source_invalid=source_invalid,
         participant_map=participant_map, participant_gaps=participant_gaps)
+
+
+async def resolve_service_addresses(
+    db: AsyncSession, *, steps: list, env: EnvChoice | None,
+) -> dict[str, dict]:
+    """服务地址(§7.1 ``resolvedServices`` 的形状)的唯一计算位置(Runner
+    拆分第一步 S2;台账 §3.118):被引用的服务键 → 本环境的部署地址(③
+    层)→ ``{svc: {url, source, alias}}``;无 ③ 地址的键不返回(留缺口给
+    引擎显式报错,与物化同口径)。此前派发段的追溯覆写、路由层的追溯预
+    计算、生效预览各写一遍「``base_urls_for`` 接 ``resolve_service_sources``」
+    —— 现在三处都调这里,叶子各自的规则不变。
+
+    环境**由调用方给**(上下文里解析好的那一份,或路由层按声明身份推的
+    那一份):这里不解析环境 —— 环境是另一个事实,有自己的计算位置
+    (:func:`resolve_effective_context` 第 ⑥ 步)。``env`` 为 None 或无标签
+    = 没有 ③ 层,返回空表;这个判断留在 ``base_urls_for`` 里,这里不抢。
+
+    这里的地址**不做冻结**:每次调用查一次部署表。派发时的那一次写进
+    ``config_json`` 追溯;任务实际用的是 Worker 认领后 ``prepare_exec``
+    (硬门)与物化(装载)各查的那一次 —— 派发与装载之间的窗口属于地址
+    快照专项(派发时冻结、随任务下发),不在这里收。"""
+    from . import run_materialize, service_aliases
+
+    alias_base_urls = await service_aliases.base_urls_for(
+        db, run_materialize.referenced_services(steps), env=env)
+    return run_materialize.resolve_service_sources(
+        steps, alias_base_urls=alias_base_urls)
+
+
+async def resolve_service_addresses_by_declared(
+    db: AsyncSession, *, definition: dict, project_id: int | None,
+) -> dict[str, dict]:
+    """graph 的追溯预计算(``/api/runs`` 的 ``_build_trace``,只此一个调用
+    方):环境按顶层场景的**声明身份**推 —— 注入清单不折换用表(graph
+    没有执行配置,也没有上下文);声明身份混拼时按「无环境」算出空表,
+    不抢先报错(graph 的顶层本来就不定环境 —— 逐单元各算各的,见
+    ``run_dispatcher._resolve_execution_env``)。然后走
+    :func:`resolve_service_addresses`。
+
+    这一份就是顶层 ``resolvedServices``(派发段不覆写)。库场景新鲜发起
+    不走这里:那份按声明身份推的环境必然被派发段按生效环境覆写(第九份
+    评审 P2-01),此前算了从不采用 —— 2026-12-19 起不再算(台账 §3.118)。"""
+    from . import env_chain, service_aliases
+
+    names = await service_aliases.exec_auth_aliases_of_definition(
+        db, definition, {})
+    try:
+        env = await env_chain.resolve_execution_tag(
+            db, identity_names=names, project_id=project_id)
+    except env_chain.EnvMixed:
+        env = None            # 追溯面不抢先报错(执行侧逐单元各自判)
+    return await resolve_service_addresses(
+        db, steps=definition.get("steps") or [], env=env)

@@ -862,19 +862,18 @@ async def resolve_effective_config(
 
     ``skip_carry``:与 :func:`prepare_exec` 同名同义(raw 保留字关闭
     carry)—— 不装配 carry,``carry`` / ``carry_defaults`` 为空。"""
-    from . import carry_store, service_aliases
+    from . import carry_store, execution_context, service_aliases
     from .carry_injection import _step_service, merge_carry_tiers
     from .env_chain import EnvChoice
-    from .run_materialize import (referenced_services,
-                                  resolve_service_sources)
 
     steps = definition.get("steps") or []
     env = environment if isinstance(environment, EnvChoice) else None
 
-    # 地址:③ 环境部署表(架构终态:② authored 退役,全区域一态)
-    svcs = referenced_services(steps)
-    full = await service_aliases.base_urls_for(db, svcs, env=env)
-    sources = resolve_service_sources(steps, alias_base_urls=full)
+    # 地址:③ 环境部署表(架构终态:② authored 退役,全区域一态)。计算
+    # 只在 execution_context 一处(Runner 拆分第一步 S2;与派发段追溯、
+    # 路由层预计算同一处),这里只换展示用的来源名(alias → deployment)
+    sources = await execution_context.resolve_service_addresses(
+        db, steps=steps, env=env)
     services_out: dict[str, dict] = {}
     for svc, info in sources.items():
         out = dict(info)

@@ -920,32 +920,27 @@ def _injection_nodes(scen, body: RunRequest) -> "list | None":
             if isinstance(e, dict) and e.get("id") in ids]
 
 
-async def _resolved_services(db, scen, body: RunRequest,
-                             user_id: int | None) -> dict:
+async def _resolved_services(db, scen) -> dict:
     """§7.1 ``resolvedServices``:每个被引用服务的 {url, source, alias?}
-    (地址链解析只读版,与物化同一裁决;③ 按执行同链的环境)。"""
-    from ..services import env_chain as _ec, service_aliases as sa_svc
-    from ..services.run_materialize import (
-        referenced_services, resolve_service_sources,
-    )
+    (地址链解析只读版,与物化同一裁决;③ 按执行同链的环境)。计算只在
+    ``execution_context`` 一处(Runner 拆分第一步 S2):这里按**声明身份**
+    推环境 —— graph 没有执行上下文,派发段不覆写,这一份就是顶层追溯。
+
+    只有 graph 请求走到这里(:func:`_build_trace`)。此前库场景新鲜发起
+    也算一遍,但那份必然被派发段按生效环境覆写(有上下文就覆写;声明身份
+    与换用后的环境不一致时必须覆写,第九份评审 P2-01)—— 从不被采用,
+    多一次环境解析与地址查询。请求的顶层 ``serviceBindings`` 不取:
+    此前传进来也不生效(值是 pydantic 模型,``effective_alias`` 只认
+    dict),graph 执行用的是 ``graph.serviceBindings`` ∪ 单元绑定,与这里
+    的声明身份本就同口径。"""
+    from ..services import execution_context
     from ..services.scenario_store import definition_from_payload
 
-    definition = definition_from_payload(scen.payload) if scen else {}
-    steps = definition.get("steps") or []
-    # §8.2:标签 = 场景有效身份标签 > 项目默认 > 平台默认(显式位不承载,ADR-0003 #21)
-    from ..services.service_aliases import exec_auth_aliases_of_definition
-    _tag_names = (list(await exec_auth_aliases_of_definition(
-        db, definition, dict(body.service_bindings or {})))
-        if scen is not None else [])
-    try:
-        _env = await _ec.resolve_execution_tag(
-            db, identity_names=_tag_names,
-            project_id=(scen.project_id if scen is not None else None))
-    except _ec.EnvMixed:
-        _env = None          # 派发侧会 409;追溯面不抢先报错
-    base_urls = await sa_svc.base_urls_for(
-        db, referenced_services(steps), env=_env)
-    return resolve_service_sources(steps, alias_base_urls=base_urls)
+    if scen is None:
+        return {}
+    return await execution_context.resolve_service_addresses_by_declared(
+        db, definition=definition_from_payload(scen.payload),
+        project_id=scen.project_id)
 
 
 async def _build_trace(
@@ -954,8 +949,11 @@ async def _build_trace(
 ) -> dict:
     """§7.1 执行 config_json 追溯块;dispatch 原样并入 config_json。"""
     trace: dict = {
-        "resolvedServices": await _resolved_services(
-            db, scen, body, principal.user.id),
+        # resolvedServices:只有 graph(没有执行上下文)在这里预计算;
+        # 库场景留空表,由派发段按生效环境生成(库场景经 /api/runs 必有
+        # 上下文 → 必覆写;重跑回放没有追溯块,键缺席,与此前相同)
+        "resolvedServices": (await _resolved_services(db, scen)
+                             if body.graph is not None else {}),
         "builtinAuths": _builtin_auths(scen) if scen is not None else [],
     }
     if principal.is_token:

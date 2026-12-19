@@ -1109,20 +1109,20 @@ async def dispatch_target(
         slot_map=_slot_map)
 
     # 追溯与执行同源(第九份评审 P2-01):resolvedServices 由本次生效的
-    # 环境链生成 —— 路由层预计算的那份按声明身份自己推环境,换用跨环境
-    # 时会与实际执行分叉(库场景与临时调用都覆写;重跑回放没有本段解析,
-    # 沿用调用方传入的追溯)。地址只取决于「服务键 → 基础服务 → 本环境
-    # 的部署」:换用不改基础服务(闸保证),环境对了地址就对了。
+    # 环境链生成 —— 按声明身份推的环境在换用跨环境时会与实际执行分叉
+    # (库场景与临时调用都在这里生成;graph 没有上下文,由路由层按顶层
+    # 场景的声明身份预计算、这里不覆写 —— 库场景此前在路由层也算过一遍,
+    # 必然被这里覆写,2026-12-19 起不再算;重跑回放与套件批量派发不带
+    # 追溯块)。地址只取决于「服务键 → 基础服务 → 本环境的部署」:换用
+    # 不改基础服务(闸保证),环境对了地址就对了。计算只有
+    # execution_context 一处(Runner 拆分第一步 S2);查询时机不变 ——
+    # 仍在环境判定(env_mixed 409)之后、扇出计算之前。
     if trace is not None and (_ctx is not None
                               or target.source_type == "ad_hoc"):
-        from .run_materialize import (
-            referenced_services,
-            resolve_service_sources,
-        )
-        from .service_aliases import base_urls_for
-        trace["resolvedServices"] = resolve_service_sources(
-            steps, alias_base_urls=await base_urls_for(
-                db, referenced_services(steps), env=env_choice))
+        from . import execution_context
+        trace["resolvedServices"] = (
+            await execution_context.resolve_service_addresses(
+                db, steps=steps, env=env_choice))
 
     # fanout 计算(compute_run_fanout 单源;params 合成单虚行)→
     # _resolve_dispatch_fanout

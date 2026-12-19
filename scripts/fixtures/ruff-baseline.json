@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 2866,
+  "total": 2864,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -130,7 +130,7 @@
     "src/gimbal-platform/backend/app/routers/report_definitions.py": 5,
     "src/gimbal-platform/backend/app/routers/run_precheck.py": 18,
     "src/gimbal-platform/backend/app/routers/run_schemes.py": 2,
-    "src/gimbal-platform/backend/app/routers/runs.py": 11,
+    "src/gimbal-platform/backend/app/routers/runs.py": 10,
     "src/gimbal-platform/backend/app/routers/scenario_filter_groups.py": 1,
     "src/gimbal-platform/backend/app/routers/scenarios.py": 16,
     "src/gimbal-platform/backend/app/routers/service_aliases.py": 3,
@@ -184,7 +184,7 @@
     "src/gimbal-platform/backend/app/services/run_dispatcher.py": 53,
     "src/gimbal-platform/backend/app/services/run_injection.py": 4,
     "src/gimbal-platform/backend/app/services/run_materialize.py": 4,
-    "src/gimbal-platform/backend/app/services/run_prepare.py": 19,
+    "src/gimbal-platform/backend/app/services/run_prepare.py": 18,
     "src/gimbal-platform/backend/app/services/scenario_asset_package.py": 4,
     "src/gimbal-platform/backend/app/services/scenario_import.py": 7,
     "src/gimbal-platform/backend/app/services/scenario_query.py": 2,

@@ -258,9 +258,11 @@ async def test_scenario_fresh_launch_snapshot(
         "execCarryRemovals": None,
         "resolvedServices": {_ALIAS: {"alias": _ALIAS, "source": "alias",
                                       "url": "http://uat-fin"}}}
-    # 次数基线:环境 2 次(路由层追溯预计算 1 + 上下文解析 1);地址 4 次
-    # (路由预计算 1 + 派发覆写 1 + 预检硬门 1 + 装载 1)。后面的片只减不增
-    assert (lookups.env, lookups.urls) == (2, 4), vars(lookups)
+    # 次数基线(S2 收口后的新数):环境 1 次(上下文解析 1);地址 3 次
+    # (派发覆写 1 + 预检硬门 1 + 装载 1)。S0 钉的是 2 / 4 —— 多出的各
+    # 一次是路由层按声明身份的追溯预计算,库场景那份必然被派发覆写、
+    # 从不被采用,S2 去掉(只留 graph 用)。后面的片只减不增
+    assert (lookups.env, lookups.urls) == (1, 3), vars(lookups)
 
 
 # ── ③ 重跑回放 ────────────────────────────────────────────────────
