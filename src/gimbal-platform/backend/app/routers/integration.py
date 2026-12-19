@@ -761,19 +761,32 @@ async def _require_no_participants(scen: ComposerScenario) -> None:
 
 async def _require_token_scope(
     db: AsyncSession, principal: Principal, scen: ComposerScenario,
-    scheme_id: str | None,
+    scheme_id: str | None, *, tpl: IntegrationTask | None = None,
 ) -> None:
     """令牌注册/保存的范围闸(§5.4 状态码约定:注册与保存 422)。
 
     §3.2 单一实现(``used_sets_for_definition``),与 runs ⑤ /
     ``run_precheck`` / 定时复核 #6 同口径;运行期 #6 仍兜底(范围
-    行之后被收紧的窗口)。"""
+    行之后被收紧的窗口)。
+
+    ``tpl``:保存面传入(注册面还没有模板行)。有了它就按注册方自己的
+    订阅**当前**绑定的执行配置折换算表、并沿用「订阅用项目凭证时个人
+    令牌不比凭证集」的规则(``at_svc.registrant_scope_sets``,2026-12-19
+    与复核 #6 同口径;此前只按声明名比,放行后派发按换用后的条目暂停)。
+    方案变了订阅要重新确认,但绑定留在订阅行上、确认框预填的就是它 ——
+    「将生效」的身份里包含这份换用。注册面没有订阅,按将生效方案的声明
+    身份比(执行配置是订阅确认时才绑定的,这一刻无从折)。"""
     from ..services.scenario_store import definition_from_payload
     scheme_payload = await _scheme_payload_for(db, scen, scheme_id)
     bindings = dict((scheme_payload or {}).get("serviceBindings") or {})
-    used = await at_svc.used_sets_for_definition(
-        db, definition_from_payload(scen.payload), bindings,
-        project_id=scen.project_id)
+    definition = definition_from_payload(scen.payload)
+    if tpl is None:
+        used = await at_svc.used_sets_for_definition(
+            db, definition, bindings, project_id=scen.project_id)
+    else:
+        used = await at_svc.registrant_scope_sets(
+            db, tpl, definition, bindings, project_id=scen.project_id,
+            tok=principal.token)
     missing = await at_svc.check_scope(
         db, principal.token, principal.user.id, used)
     if missing:
@@ -922,7 +935,7 @@ async def patch_task(
                 ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
             if scen_row is not None:
                 await _require_token_scope(
-                    db, principal, scen_row, body.schemeId or None)
+                    db, principal, scen_row, body.schemeId or None, tpl=tpl)
     if body.schemeId:
         # S0①(G-A):PATCH 同创建闸,方案必须属于模板场景;
         # §20.3 schedule 更新执行绑定面:blocked → 409。

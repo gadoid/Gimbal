@@ -46,6 +46,7 @@ import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
@@ -432,6 +433,44 @@ async def resolve_subscription_swap_map(
         db, definition.get("steps") or [], bindings, choice.bindings))
 
 
+@dataclass(frozen=True)
+class ExecBindingPeek:
+    """订阅绑定的执行配置行与换用表的一次解析(不抛,失败原样带着)。
+
+    派发前复核 #6(令牌范围)排在「执行配置绑定」「换用表」两道闸之前,
+    却要按最终身份比(2026-12-19,台账 §3.119;此前按声明名比,装载的是
+    换用后的条目)—— 这两样东西先在 :func:`peek_exec_binding` 里解析
+    一次,结果留给那两道闸用(同一次解析里各算一次)。解析失败不在解析处
+    报:``row_error`` / ``slot_error`` 由那两道闸在**原来的位置**重抛,
+    闸序与多错并存时的首错都不变。换用表解析不了时 ``slot`` 是空表 ——
+    复核 #6 退回按声明名比(与此前相同;这些情形走不到装载)。"""
+
+    row: object | None = None
+    block: dict | None = None
+    slot: dict[str, str] = field(default_factory=dict)
+    row_error: Exception | None = None
+    slot_error: Exception | None = None
+
+
+async def peek_exec_binding(
+    db, sub, tpl, definition: dict, bindings: dict,
+) -> ExecBindingPeek:
+    """配置行(:func:`exec_config.bindable_config`)与换用表
+    (:func:`resolve_subscription_swap_map`)各解析一次,不抛。"""
+    from .exec_config import bindable_config
+
+    try:
+        row, block = await bindable_config(
+            db, sub.holder_id, tpl.project_id, sub.exec_config_id)
+    except Exception as e:  # noqa: BLE001 — 记下来,由配置闸在原位置重抛
+        return ExecBindingPeek(row_error=e)
+    try:
+        slot = await resolve_subscription_swap_map(db, definition, bindings, row)
+    except Exception as e:  # noqa: BLE001 — 同上(换用闸)
+        return ExecBindingPeek(row=row, block=block, slot_error=e)
+    return ExecBindingPeek(row=row, block=block, slot=slot)
+
+
 async def cross_env_swap_of(
         db, scen, definition: dict, bindings: dict,
         slot_map: dict[str, str], template_env) -> tuple[str, str] | None:
@@ -521,7 +560,6 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     )
     from ..services.exec_config import (
         ExecConfigNotFound,
-        bindable_config,
         carry_overrides_for,
         carry_removals_for,
     )
@@ -572,6 +610,10 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     # 场景定义只解包一次(纯函数,取 payload.definition):同一次解析里
     # 令牌范围、指纹输入、换用表、圈定、跨环境判定、预检硬门共用这一份
     definition = _dfp(scen.payload)
+    # 执行配置行与换用表先解析一次(不抛):令牌复核 #6 要按最终身份比,
+    # 而它排在配置闸 / 换用闸之前 —— 解析结果留给那两道闸,解析失败由
+    # 它们在原来的位置重抛(闸序、多错并存时的首错都不变;ExecBindingPeek)
+    _exec = await peek_exec_binding(db, sub, tpl, definition, bindings)
 
     if working_preview(scen.payload):
         raise _fail("channel",
@@ -612,10 +654,15 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                         f"令牌「{_token.name}」已到期,任务暂停;续期或"
                         "重新生成后自动恢复",
                         pause_reason=at_svc.PAUSE_TOKEN_EXPIRED)
-        # #6 超出令牌范围(绑定取 _exec_shape_of_scheme 的方案绑定)
+        # #6 超出令牌范围(绑定取 _exec_shape_of_scheme 的方案绑定):按
+        # **最终身份**比 —— 凭证集按订阅绑定的执行配置的换算表折(装载
+        # 的是换用后的条目;§3.111 给库场景与临时调用定下的同一口径,
+        # 2026-12-19 补到集成链,台账 §3.119)。换用表解析不了时是空表:
+        # 退回按声明名比,与此前相同 —— 这些情形走不到装载,下面的配置闸
+        # / 换用闸先收口。
         _used = await at_svc.used_sets_for_definition(
             db, definition, dict(scheme_payload.get("serviceBindings") or {}),
-            project_id=scen.project_id)
+            project_id=scen.project_id, lookup=_exec.slot)
         if (sub.credential_source == "project"
                 and not at_svc.is_project_token(_token)):
             _used.auths = []
@@ -682,15 +729,17 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                     "订阅",
                     pause_reason="made_private")
 
-    # 0072 执行配置绑定解析
+    # 0072 执行配置绑定解析(行与指纹组块取上面那一次解析;解析失败的在
+    # 这里按原口径收口 —— 位置不变)
     try:
-        _cfg_row, _cfg_block = await bindable_config(
-            db, sub.holder_id, tpl.project_id, sub.exec_config_id)
+        if _exec.row_error is not None:
+            raise _exec.row_error
     except ExecConfigNotFound as e:
         raise _fail("auth",
                     f"执行配置不可用: {e} —— 订阅已暂停;请修复绑定或"
                     "重新确认后恢复",
                     pause_reason="precheck_config") from e
+    _cfg_row, _cfg_block = _exec.row, _exec.block
     # S2.1 模板环境:按**生效**方案载荷解析(与 _exec_shape_of_scheme 的
     # 合并结果、确认摘要、重确认指纹同源)。此前读的是原始 scheme.payload:
     # raw 无方案时 scheme 为 None,读 .payload 抛异常、被兜底吞成「无环境」
@@ -746,7 +795,8 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     # 0072 换池取用与圈定即承诺
     _cfg_choice = (_cfg_choice_of(_cfg_row, explicit=True)
                    if _cfg_row is not None else None)
-    # 换用表在这一处解析一次,圈定检查与装载(prepare_exec(slot_map=…))
+    # 换用表取上面那一次解析的结果(ExecBindingPeek;解析失败的在这里、
+    # 按原口径收口 —— 位置不变),圈定检查与装载(prepare_exec(slot_map=…))
     # 消费同一份(第九份评审 P1-02,2026-12-18):换用目标在确认之后被
     # 删 / 重指 → 订阅暂停 precheck_config(与圈定未覆盖同款收口),不
     # 静默回退成「按声明身份执行」—— 那会把另一条有效的换用一起丢掉,
@@ -755,14 +805,15 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     # 暂停,保住重试能力)。
     from .service_aliases import BindingAliasInvalid
     try:
-        _cfg_slot = await resolve_subscription_swap_map(
-            db, definition, bindings, _cfg_row)
+        if _exec.slot_error is not None:
+            raise _exec.slot_error
     except BindingAliasInvalid as e:
         raise _fail(
             "auth",
             f"绑定配置的换用已失效({e.service} → {e.alias}),"
             f"{e.message} —— 订阅已暂停;请修执行配置后恢复",
             pause_reason="precheck_config") from None
+    _cfg_slot = _exec.slot
     if _cfg_choice is not None and _cfg_choice.circled:
         from .service_aliases import exec_auth_aliases_of_definition
         _used_aliases = {_cfg_slot.get(a, a) for a in

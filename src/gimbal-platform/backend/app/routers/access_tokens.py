@@ -121,7 +121,10 @@ async def _task_missing(
 ) -> "list[at.ScopeMissing] | None":
     """单个注册任务的缺项(§3.3 #6 分类;与运行前复核同一口径 ——
     子集判定走 ``services.check_scope`` 单一实现(§3.2),范围集由
-    调用方预载传入,免逐任务重查)。"""
+    调用方预载传入,免逐任务重查)。资源集合走
+    ``services.registrant_scope_sets``:按注册方自己的订阅当前绑定的执行
+    配置折换算表(装载用的是换用后的条目,2026-12-19 起与复核 #6 同
+    口径;此前只按声明名比,页面说「满足」而派发暂停)。"""
     from ..models.composer_scenario import ComposerScenario
     from ..services.scenario_store import definition_from_payload
 
@@ -131,9 +134,9 @@ async def _task_missing(
     if scen is None:
         return None      # 场景缺失走 run 面报错,不是范围缺项
     bindings = await _task_bindings(db, tpl, scen)
-    used = await at.used_sets_for_definition(
-        db, definition_from_payload(scen.payload), bindings,
-        project_id=scen.project_id)
+    used = await at.registrant_scope_sets(
+        db, tpl, definition_from_payload(scen.payload), bindings,
+        project_id=scen.project_id, tok=tok)
     return await at.check_scope(db, tok, tok.principal_id, used,
                                 scope=(scope_aliases, scope_auths))
 

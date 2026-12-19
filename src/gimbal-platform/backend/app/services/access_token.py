@@ -648,13 +648,24 @@ def remap_detach_pause(sub, message: str, *,
         sub.last_error = message
 
 
+async def registrant_subscription(db: AsyncSession, tpl) -> object | None:
+    """注册方(模板属主 = 令牌属主)自己的订阅 —— #1–#4/#6 的作用域
+    (§3.3)。只读,不播种;其他订阅者不在列。"""
+    from ..models.integration_subscription import IntegrationSubscription
+
+    if tpl.owner_id is None:
+        return None
+    return (await db.execute(select(IntegrationSubscription).where(
+        IntegrationSubscription.template_id == tpl.id,
+        IntegrationSubscription.holder_id == tpl.owner_id))).scalar()
+
+
 async def token_task_instances(
     db: AsyncSession, tok: AccessToken,
 ) -> "list[tuple[object, object]]":
     """该令牌注册方自己的订阅(#1–#4/#6 作用域,§3.3):holder = 模板
     属主(= 令牌属主)的订阅。其他订阅者不在列。
     """
-    from ..models.integration_subscription import IntegrationSubscription
     from ..models.integration_task import IntegrationTask
 
     tpls = (await db.execute(select(IntegrationTask).where(
@@ -662,12 +673,61 @@ async def token_task_instances(
         IntegrationTask.token_id == tok.id))).scalars().all()
     out: list[tuple[object, object]] = []
     for tpl in tpls:
-        sub = (await db.execute(select(IntegrationSubscription).where(
-            IntegrationSubscription.template_id == tpl.id,
-            IntegrationSubscription.holder_id == tpl.owner_id))).scalar()
+        sub = await registrant_subscription(db, tpl)
         if sub is not None:
             out.append((tpl, sub))
     return out
+
+
+async def _subscription_swap_lookup(
+    db: AsyncSession, sub, tpl, definition: dict, bindings: dict,
+) -> dict[str, str]:
+    """注册方自己的订阅在运行期会用的换算表(声明条目 → 换用条目),解析
+    与派发段同一实现(``exec_config.bindable_config`` →
+    ``integration_dispatch.resolve_subscription_swap_map``)。绑定的配置行
+    不可用 / 换用目标失效 → 空表(派发段按 precheck_config 收口,这里不
+    抢先报);其余异常(基础设施故障)不吞。"""
+    from ..services.exec_config import ExecConfigNotFound, bindable_config
+    from ..services.integration_dispatch import resolve_subscription_swap_map
+    from .service_aliases import BindingAliasInvalid
+
+    try:
+        row, _block = await bindable_config(
+            db, sub.holder_id, tpl.project_id, sub.exec_config_id)
+    except ExecConfigNotFound:
+        return {}
+    try:
+        return await resolve_subscription_swap_map(db, definition, bindings, row)
+    except BindingAliasInvalid:
+        return {}
+
+
+async def registrant_scope_sets(
+    db: AsyncSession, tpl, definition: dict, bindings: dict, *,
+    project_id: int | None, tok: AccessToken | None = None,
+) -> ScopeSets:
+    """令牌注册的模板在运行期会用到的资源集合 —— 与派发前复核 #6 同口径
+    (令牌页逐任务预检、保存面范围闸共用;2026-12-19,台账 §3.119):
+
+    * 换算表按注册方自己的订阅**当前**绑定的执行配置折 —— 装载用的是
+      换用后的条目(§3.111 给库场景与临时调用定下的同一口径)。注册方
+      还没确认(没有订阅)、或绑定的配置行 / 换用目标已不可用 = 不折,
+      按声明名比,与此前相同:后两种情形派发段会收口,走不到装载;
+    * 订阅用项目凭证而令牌是个人令牌时不比凭证集(账户取自项目池;复核
+      #6 的同一条规则)。``tok`` 为 None = 只折换算表,不带这条规则。
+    """
+    sub = await registrant_subscription(db, tpl)
+    lookup: dict[str, str] = {}
+    if sub is not None:
+        lookup = await _subscription_swap_lookup(
+            db, sub, tpl, definition, bindings)
+    used = await used_sets_for_definition(
+        db, definition, bindings, project_id=project_id, lookup=lookup)
+    if (sub is not None and tok is not None
+            and sub.credential_source == "project"
+            and not is_project_token(tok)):
+        used.auths = []
+    return used
 
 
 async def pause_token_instances(

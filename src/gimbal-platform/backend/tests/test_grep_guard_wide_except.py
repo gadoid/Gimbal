@@ -60,6 +60,13 @@ _ALLOWLIST: dict[str, int] = {
     # (「原因进收口结果」的三条判例原在 integration_runner 的旧收口通道,
     #  旧通道已随 S13 清理删除)
     'services/integration_runner.py:except Exception:': 1,
+    # 延后重抛(2026-12-19,台账 §3.119):派发前令牌复核要按最终身份比,配置
+    # 行与换用表先解析一次;失败原样记在 ExecBindingPeek 里,由原来的配置闸 /
+    # 换用闸在**原来的位置**重抛(三行外)—— 闸序与多错并存时的首错不变。
+    # 可见性由重抛承载;只捕领域异常的话,基础设施故障会抢在令牌闸 /
+    # 成员闸之前报。
+    'services/integration_dispatch.py:except Exception as e:  # noqa: BLE001 — 记下来,由配置闸在原位置重抛': 1,
+    'services/integration_dispatch.py:except Exception as e:  # noqa: BLE001 — 同上(换用闸)': 1,
     # ── 显式 raise 判例(suite_version:B-1 成员修订 resolve 拒绝 →
     #    SuiteVersionError,注释块在 raise 前;预检不连坐)────────────
     'services/suite_version.py:except Exception as exc:': 1,
