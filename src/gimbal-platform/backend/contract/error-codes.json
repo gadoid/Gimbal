@@ -390,8 +390,8 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:889",
-        "app/routers/executions.py:918"
+        "app/routers/executions.py:895",
+        "app/routers/executions.py:924"
       ],
       "statuses": [
         404
@@ -537,7 +537,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:880"
+        "app/routers/executions.py:886"
       ],
       "statuses": [
         400
@@ -595,7 +595,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:340"
+        "app/routers/executions.py:346"
       ],
       "statuses": [
         422
@@ -624,7 +624,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:232"
+        "app/routers/executions.py:238"
       ],
       "statuses": [
         404
@@ -1284,7 +1284,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1003"
+        "app/routers/executions.py:1009"
       ],
       "statuses": [
         409
@@ -1832,7 +1832,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1389"
+        "app/routers/executions.py:1347"
       ],
       "statuses": [
         409
@@ -1886,8 +1886,8 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1293",
-        "app/routers/executions.py:1310"
+        "app/routers/executions.py:1251",
+        "app/routers/executions.py:1268"
       ],
       "statuses": [
         409
@@ -1907,9 +1907,9 @@
         "app/routers/carry.py:118",
         "app/routers/carry.py:126",
         "app/routers/exec_configs.py:285",
-        "app/routers/executions.py:120",
-        "app/routers/executions.py:295",
-        "app/routers/executions.py:1044",
+        "app/routers/executions.py:126",
+        "app/routers/executions.py:301",
+        "app/routers/executions.py:1050",
         "app/routers/integration.py:102",
         "app/routers/integration.py:119",
         "app/routers/integration.py:852",
@@ -1990,8 +1990,8 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1076",
-        "app/routers/executions.py:1205",
+        "app/routers/executions.py:1082",
+        "app/routers/executions.py:1182",
         "app/routers/runs.py:355",
         "app/routers/suites.py:99",
         "app/routers/suites.py:2156",
@@ -2476,8 +2476,8 @@
         "app/authz/gates.py:134",
         "app/authz/gates.py:140",
         "app/routers/adaptations.py:58",
-        "app/routers/executions.py:1068",
-        "app/routers/executions.py:1194",
+        "app/routers/executions.py:1074",
+        "app/routers/executions.py:1171",
         "app/routers/integration.py:75",
         "app/routers/project_promotions.py:144",
         "app/routers/runs.py:351",
@@ -2730,8 +2730,8 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1038",
-        "app/routers/executions.py:1137"
+        "app/routers/executions.py:1044",
+        "app/routers/executions.py:1143"
       ],
       "statuses": [
         409
@@ -2900,7 +2900,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1179",
+        "app/routers/executions.py:1156",
         "app/routers/integration.py:508",
         "app/routers/integration.py:519",
         "app/routers/integration.py:959",
@@ -2960,7 +2960,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:943"
+        "app/routers/executions.py:949"
       ],
       "statuses": [
         404
@@ -3293,7 +3293,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1052",
+        "app/routers/executions.py:1058",
         "app/routers/integration.py:1192"
       ],
       "statuses": [
@@ -3365,7 +3365,7 @@
         ]
       ],
       "sites": [
-        "app/routers/executions.py:1130"
+        "app/routers/executions.py:1136"
       ],
       "statuses": [
         409
@@ -3856,11 +3856,11 @@
     "app/routers/exec_configs.py:451": "e.code",
     "app/routers/exec_configs.py:539": "e.code",
     "app/routers/exec_configs.py:659": "e.code",
-    "app/routers/executions.py:1087": "e.code",
-    "app/routers/executions.py:1247": "e.code",
-    "app/routers/executions.py:1252": "e.code",
-    "app/routers/executions.py:812": "f'bad_{prefix}_pair'",
-    "app/routers/executions.py:820": "f'bad_{prefix}_ts'",
+    "app/routers/executions.py:1093": "e.code",
+    "app/routers/executions.py:1205": "e.code",
+    "app/routers/executions.py:1210": "e.code",
+    "app/routers/executions.py:818": "f'bad_{prefix}_pair'",
+    "app/routers/executions.py:826": "f'bad_{prefix}_ts'",
     "app/routers/integration.py:1200": "e.code",
     "app/routers/integration.py:1280": "e.code",
     "app/routers/integration.py:1555": "e.code",
@@ -3945,6 +3945,6 @@
     ],
     "int_codes_module": "app/routers/_codes.py",
     "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常/helper 调用位点枚举,位点增删即契约变化;无码纯 message detail 不入面",
-    "scanned_files": 223
+    "scanned_files": 224
   }
 }

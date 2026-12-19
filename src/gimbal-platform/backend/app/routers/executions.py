@@ -52,8 +52,14 @@ from ..schemas.execution import (
     ExecutionRowsOut,
     ExecutionSummaryOut,
 )
-from ..schemas.scenario_composer import RunRequest, RunResponse, scrub_retired_bindings
-from ..services import execution_access, execution_store, run_dispatcher, scenario_store
+from ..schemas.scenario_composer import RunRequest, RunResponse
+from ..services import (
+    execution_access,
+    execution_store,
+    run_dispatcher,
+    run_replay,
+    scenario_store,
+)
 from ..services.access_token import Principal
 from ..services.run_dispatcher import Conflict, NotFound
 
@@ -1139,41 +1145,12 @@ async def rerun_execution(
             detail={
                 "code": "rerun_unsupported",
                 "message": "该执行形态不支持按配方重放"})
-    cfg = ex.config_json or {}
-    # runOptions(W19):新行存 RunOptions dump;旧行平铺 stepTo/nRuns/
-    # parallel 回退映射(重跑语义不断链 — 历史执行照常按配方重放)。
-    run_options = cfg.get("runOptions") or {
-        "step_to": cfg.get("stepTo"),
-        "n_runs": cfg.get("nRuns") or 1,
-        "parallel": cfg.get("parallel") or 1,
-    }
-    # 入站执行参数回放(设计 2026-11-13 §5):params/schemeId("raw"
-    # 原样)按快照重放;虚行路径不消费数据集/注入 —— 回放时一并剥掉
-    # (首发混合模式方案带入的 dataSetIds 与 params 互斥,不剥会 409)。
-    # 快照语义不重校验(与 dataSetSelection 回放同口径);clientRef
-    # 不回放(与 batchId 同口径:重跑是新的一次独立发起)。
-    _replay_params = cfg.get("inboundParams") or None
-    req = RunRequest(
-        **{
-            "scenarioId": ex.scenario_id,
-            "dataSetIds": ([] if _replay_params
-                           else cfg.get("dataSetIds") or []),
-            "dataSetSelection": ([] if _replay_params
-                                 else cfg.get("dataSetSelection") or []),
-            # S6:归档形态可能带退役的 url/authAlias —— 回放剥离(历史
-            # 数据不 422;地址/凭证改由环境快照与条目装载给出)
-            "serviceBindings": scrub_retired_bindings(
-                cfg.get("serviceBindings")),
-            "injectionEntryIds": ([] if _replay_params
-                                  else cfg.get("injectionEntryIds") or []),
-            "runOptions": run_options,
-            "schemeId": cfg.get("schemeId"),
-            "schemeName": cfg.get("schemeName"),
-            # S8:凭证来源按快照回放(重跑人须仍是项目成员,派发闸判)
-            "credentialSource": cfg.get("credentialSource"),
-            **({"params": _replay_params} if _replay_params else {}),
-        }
-    )
+    # 快照 → 回放输入只有一个读取入口(Runner 拆分 S4):哪些键回放、各键
+    # 怎么回放(旧行缺键的回落、入站参数的剥离、运行选项的平铺映射、
+    # 退役绑定的剥离)只在 run_replay.replay_of 里写一遍;此前路由函数
+    # 自己逐键读 config_json。
+    replay = run_replay.replay_of(ex.config_json)
+    req = RunRequest(scenarioId=ex.scenario_id, **replay.request)
     scen = await scenario_store.get_row(session, ex.scenario_id)
     if scen is None:
         raise HTTPException(
@@ -1210,33 +1187,14 @@ async def rerun_execution(
                             "share reference) can run this scenario"),
             })
     try:
-        # 分层④:执行配置终值回放(execSlotMap/execCarryOverrides 缺键
-        # 的旧行 = 回落默认链解析;有键 = 直用首发终值,不回查配置行)
-        _exec_replay = None
-        if "execSlotMap" in cfg or "execCarryOverrides" in cfg:
-            _exec_replay = {
-                "execConfigId": cfg.get("execConfigId"),
-                "slotMap": cfg.get("execSlotMap") or {},
-                "carryOverrides": cfg.get("execCarryOverrides") or None,
-                # §11.4 remove 快照回放(旧行缺键 = 无删除)
-                "carryRemovals": cfg.get("execCarryRemovals") or None,
-                # 决策 1 圈定即承诺(阶段 1):圈定集按首发快照回放照查;
-                # 旧行缺键 = 当时未圈,空集 = 白名单关闭。
-                "circledAliases": cfg.get("execCircledAliases") or [],
-            }
-        # §8.2 快照兼容(P1-3 修复):S2.1 环境按首发快照回放 —— 经
-        # dispatch 的 env_replay 参数(旧通道经 RunRequest.environmentId
-        # 传键,字段随 §8.2 退役后被 pydantic 静默丢弃,回放从未生效);
-        # 旧行缺键 = None → 按新链正常解析。
-        _env_replay = ({"environmentId": cfg.get("environmentId"),
-                        "environmentSource": cfg.get("environmentSource")}
-                       if cfg.get("environmentId") is not None else None)
+        # 分层④(执行配置终值)与 §8.2(环境快照)的回放:分叉(哪些旧行
+        # 回落默认链解析)在 run_replay.replay_of 里,这里只往下传。
         # fresh_launch=False(2026-12-17 第六份评审):重跑不套新鲜发起的
         # 严格读取 —— 首发用的方案后来被删,照旧按 resolve_for_run 的回落
         # 重跑(新鲜发起读不到显式方案是 404,不回落)。
         out = await run_dispatcher.dispatch_run(
             session, user_id=user.id, req=req, preloaded_scenario=scen,
-            exec_replay=_exec_replay, env_replay=_env_replay,
+            exec_replay=replay.exec_replay, env_replay=replay.env_replay,
             fresh_launch=False,
         )
         await _audit_rerun(session, user, ex, out.execution_id)
