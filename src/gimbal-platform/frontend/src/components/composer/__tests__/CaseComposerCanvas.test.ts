@@ -3009,6 +3009,149 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     expect(w.find('.vs-badge').exists()).toBe(true)
     w.unmount()
   })
+
+  it.each(['先', '后'])('二十三轮 连续确认两个直接身份，旧查询%s返回时仍按第二次选择完成', async (order) => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias('bulk-' + i, 'fin-service')),
+    ])
+    const first = deferred<Awaited<ReturnType<typeof listAliases>>>()
+    const second = deferred<Awaited<ReturnType<typeof listAliases>>>()
+    const page = (name: string) => ({
+      items: [alias(name, 'fin-service')], total: 1, page: 1, pageSize: 200,
+    })
+    vi.mocked(listAliases).mockClear()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+    const s = qStepOn('fin-dev', { Authorization: '${auth.zz-first.token}' }, 'p-keeper-fin-dev')
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    try {
+      await flushPromises()
+      await execSelect(w).setValue('__direct__')
+      await flushPromises()
+      await w.find('input.hdr-val').setValue('${auth.zz-second.token}')
+      await flushPromises()
+      await execSelect(w).setValue('__direct__')
+      await flushPromises()
+      expect(vi.mocked(listAliases).mock.calls.map(([p]) => p?.alias)).toEqual(['zz-first', 'zz-second'])
+      if (order === '先') {
+        first.resolve(page('zz-first'))
+        await flushPromises()
+      }
+      second.resolve(page('zz-second'))
+      await flushPromises()
+      if (order === '后') {
+        first.resolve(page('zz-first'))
+        await flushPromises()
+      }
+      expect(execValue(w)).toBe('__direct__')
+      expect(callUserOf(s)).toBeUndefined()
+      expect(s.call?.headers).toEqual({ Authorization: '${auth.zz-second.token}' })
+      expect(await queryOnce(w)).toMatchObject({ queryAlias: 'zz-second' })
+    } finally {
+      w.unmount()
+    }
+  })
+
+  it('二十三轮 手动改写已取数的字段值后，不再显示原查询的来源徽标', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    try {
+      await w.find('tr.vsp-row').trigger('click')
+      await flushPromises()
+      expect(w.find('.vs-badge').text()).toContain('view:v2')
+      await w.findAll('.field-control input.ctl')[0].setValue('manual-fee')
+      await flushPromises()
+      expect(s.request!.body).toMatchObject({ fees: [{ cost_id: 'manual-fee' }, { cost_id: 'B-0' }] })
+      expect(w.find('.vs-badge').exists()).toBe(false)
+    } finally {
+      w.unmount()
+    }
+  })
+
+  // ── 第二十三轮:评审三条之外的边界(把两个守卫分开验、对照) ──────────
+  it('二十三轮 连续两次选择「直接身份」(中间什么都没改),旧查询先返回:不收走后来那次的「正在按名确认」,也不替它写回;后一次回来才做完', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockClear().mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias('bulk-' + i, 'fin-service')),
+    ])
+    const first = deferred<Awaited<ReturnType<typeof listAliases>>>()
+    const second = deferred<Awaited<ReturnType<typeof listAliases>>>()
+    const page = { items: [alias('zz-query', 'fin-service')], total: 1, page: 1, pageSize: 200 }
+    vi.mocked(listAliases).mockClear()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+    const s = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')                 // 又选了一次(下拉已弹回原值)
+    await flushPromises()
+    expect(vi.mocked(listAliases).mock.calls.map(([p]) => p?.alias)).toEqual(['zz-query', 'zz-query'])
+    first.resolve(page)
+    await flushPromises()
+    // 此前:旧的那次按自己的结论收场 —— 收掉「正在按名确认」;快照没变时还直接写回
+    const hint = w.find('[data-testid="exec-direct-hint"]')
+    expect(hint.exists() ? hint.text() : '').toContain('正在按名确认 zz-query')
+    expect(execValue(w)).toBe('__conflict__')
+    second.resolve(page)
+    await flushPromises()
+    expect(execValue(w)).toBe('__direct__')
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('二十三轮 查询写进的是数字:表单里改成同样的字面(42 → \'42\')徽标还在;改成别的值就不在;改回原来的值徽标回来', async () => {
+    const s = feesStep()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 42, nm: 'r' }],
+    })
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({ fees: [{ cost_id: 42 }, { cost_id: 'B-0' }] })
+    expect(w.find('.vs-badge').exists()).toBe(true)
+    const costInput = () => w.findAll('.field-control input.ctl')[0]
+    await costInput().setValue('42')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(true)            // 还是那个值
+    await costInput().setValue('43')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(false)           // 手改成了别的值
+    await costInput().setValue('42')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(true)            // 又是当时写进来的那一个
+    w.unmount()
+  })
+
+  it('二十三轮 重新取数:徽标的来源与取数时间跟着更新', async () => {
+    const s = feesStep()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), fetched_at: 'T1', view: 'v2', rows: [{ cid: 'for-A', nm: 'r' }],
+    })
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').attributes('title')).toContain('fetched_at T1')
+    vi.mocked(fetchQueryViewRows).mockResolvedValue({
+      ...rowsOf('x'), fetched_at: 'T2', view: 'v2', rows: [{ cid: 'for-A2', nm: 'r' }],
+    })
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').attributes('title')).toContain('fetched_at T2')
+    w.unmount()
+  })
 })
 
 // ── headers 常用 key 下拉(默认配置头 + 可自行新增) ──────────────────

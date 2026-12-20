@@ -1425,6 +1425,29 @@ function anchorListOf(step: StepView | null | undefined, anchorPath: string): un
   return out
 }
 
+/** 字段现在的值(与 anchorListOf 同一套实例路径解析;取不到 = undefined) */
+function valueAtPath(step: StepView | null | undefined, path: string): unknown {
+  let node: unknown = step?.request?.body
+  for (const m of path.replace(/^\$\.?/, '').matchAll(/[^.[\]]+|\[(\d+)\]/g)) {
+    if (node === null || typeof node !== 'object') return undefined
+    node = (node as Record<string, unknown>)[m[1] ?? m[0]]
+  }
+  return node
+}
+
+/** 取数写进来的值与字段现在的值还是同一个吗(来源徽标用,第二十三轮评审 P3-01):
+ *  原始值按字面比 —— 查询写进的数字、布尔在表单里过一遍就成了字符串,42 与 '42' 算
+ *  同一个;对象 / 数组按内容比。空值只与自己相等。改成了别的值 = 用户手改过,这一格
+ *  不再来自那次查询 */
+function sameCell(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (a === null || b === null || a === undefined || b === undefined) return false
+  if (typeof a === 'object' || typeof b === 'object') {
+    return typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b)
+  }
+  return String(a) === String(b)
+}
+
 /** 一次取数操作的全过程(点按钮 → 等视图索引 → 参数面 → 拉行集 → 选行前核对
  *  归属)在 useValueSourceQuery 里;这里只说怎么取 */
 const vsQuery = useValueSourceQuery({
@@ -1486,10 +1509,18 @@ function onVsToggle(open: boolean): void {
 
 /** 已查字段来源徽标(§7.5):按**步骤**记 path → view + 取数时间 + 落值那一刻锚点
  *  所在的数组行(会话级线索,重查覆写;钉 view 不钉 group — 拆组是渲染层视角)。
- *  按步骤记、渲染时再核锚点。此前是全局按路径记的:删掉已取数的 A 行,顶上来的
+ *  按步骤记、渲染时再核锚点所在的行与字段的值。此前是全局按路径记的:删掉已取数的 A 行,顶上来的
  *  B 行继承 A 的徽标;切到别的步骤,同路径的字段显示上一步的徽标(第二十二轮
  *  评审 P3-01)。 */
-type VsBadge = { view: string; fetchedAt?: string; anchor: unknown[] }
+type VsBadge = {
+  view: string
+  fetchedAt?: string
+  /** 落值那一刻锚点所在的数组行(每一层的长度与那一行) */
+  anchor: unknown[]
+  /** 取数写进来的值:字段现在的值还是它,徽标才作数(第二十三轮评审 P3-01:
+ *  此前用户手改了这一格,徽标还留着) */
+  value: unknown
+}
 const vsBadgeBook = reactive(new Map<StepView, Record<string, VsBadge>>())
 const vsBadges = computed<Record<string, { view: string; fetchedAt?: string }>>(() => {
   const step = currentStep.value
@@ -1497,8 +1528,11 @@ const vsBadges = computed<Record<string, { view: string; fetchedAt?: string }>>(
   const out: Record<string, { view: string; fetchedAt?: string }> = {}
   if (!step || !book) return out
   for (const [path, b] of Object.entries(book)) {
-    // 行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 徽标不跟过去
-    if (sameRefs(b.anchor, anchorListOf(step, path))) out[path] = { view: b.view, fetchedAt: b.fetchedAt }
+    // 行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 徽标不跟过去;
+    // 字段的值已经不是当时写进来的那一个(用户手改过)—— 徽标也不再代表它
+    if (!sameRefs(b.anchor, anchorListOf(step, path))) continue
+    if (!sameCell(b.value, valueAtPath(step, path))) continue
+    out[path] = { view: b.view, fetchedAt: b.fetchedAt }
   }
   return out
 })
@@ -1661,7 +1695,7 @@ function onVsSelect(row: Record<string, unknown>) {
   const ctx = arrayContextOf(vsQuery.state.anchorPath)
   const arrTmpls = arrayContainerTemplates(step)
   const body = JSON.parse(JSON.stringify(step.request?.body ?? {}))
-  const filled: Array<{ path: string }> = []
+  const filled: Array<{ path: string; value: unknown }> = []
   for (const f of g.fields) {
     const col = f.column || firstRowKeyLabel(row)      // column 空 = label 列(= 行首键)
     if (row[col] === undefined || row[col] === null) continue   // 缺列跳过(§7.3)
@@ -1670,7 +1704,7 @@ function onVsSelect(row: Record<string, unknown>) {
     setByPath(body, writePath.replace(/^\$\.?/, ''), row[col])
     // 徽标键 = 落值写路径(数组嵌套叶即实例路径 $.fees[0].cost_id)—
     // FieldForm 叶子行按实例路径查 queryBadges,与写值同径才亮(修轮 2)
-    filled.push({ path: writePath })
+    filled.push({ path: writePath, value: row[col] })
   }
   // 这一步名下还作数的徽标(那一行还在):换 body 之前先认一遍
   const kept = Object.entries(vsBadgeBook.get(step) ?? {})
@@ -1681,8 +1715,10 @@ function onVsSelect(row: Record<string, unknown>) {
   // 换 body 之前就已经不在了的行(被删掉、顶替),它的徽标不跟着回来
   const book: Record<string, VsBadge> = {}
   for (const [path, b] of kept) book[path] = { ...b, anchor: anchorListOf(step, path) }
-  for (const { path } of filled) {
-    book[path] = { view: g.view, fetchedAt: vsQuery.state.fetchedAt, anchor: anchorListOf(step, path) }
+  for (const { path, value } of filled) {
+    book[path] = {
+      view: g.view, fetchedAt: vsQuery.state.fetchedAt, anchor: anchorListOf(step, path), value,
+    }
   }
   vsBadgeBook.set(step, book)
   vsQuery.close()
@@ -2490,12 +2526,15 @@ const executorDirectHint = computed<string | null>(() => {
   // 说清当时为什么没有落下直接身份 —— 随注册表的状态重算(第十九轮评审 P3-01:
   // 注册表回来之前不能下「不是已登记的条目」的结论,回来之后这句也不能还留着)
   const pick = directIdentityOf(step, props.participants, svc, directStatusOf)
-  if (pick.kind === 'use') {
-    // 注册表回来(或按名确认)之后有可用的了:不替用户补做选择(那是 TA 的决定),请 TA 再选一次
-    return '现在有可用的直接身份了 —— 再选一次「直接身份」即可。'
-  }
   if (confirmingDirect.value.length) {
+    // 这一下选择的确认还在路上:先说这个。名字确认过了、有了可用的,也由当前那一次确认
+    // 回来收场 —— 连续两次确认时旧的那次先回来,不能抢在后面那次前面改口成「再选
+    // 一次」(第二十三轮评审 P2-01)
     return `正在按名确认 ${confirmingDirect.value.join('、')} 是不是已登记的身份条目…`
+  }
+  if (pick.kind === 'use') {
+    // 注册表回来之后有可用的了:不替用户补做选择(那是 TA 的决定),请 TA 再选一次
+    return '现在有可用的直接身份了 —— 再选一次「直接身份」即可。'
   }
   if (pick.kind === 'unknown') {
     if (!registryLoaded.value) return '正在确认已登记的身份条目… 稍后再选一次「直接身份」。'
@@ -2528,11 +2567,20 @@ function syncExecSelect(): void {
  *  不再接着做 —— 不能盖掉后来的选择。等待期间留在同一步、但手改了受管的身份
  *  (call.user / Authorization)、或换了服务,同样不接着做:确认回来要写的就是这
  *  几处,盖上去等于删掉用户后来的编辑(第二十二轮评审 P2-02)。确认的结果照常
- *  进注册表缓存(那是关于条目的事实,与这一步无关),只是不再往下写 */
+ *  进注册表缓存(那是关于条目的事实,与这一步无关),只是不再往下写。
+ *
+ *  另有一个**操作序号**(directConfirmSeq):每发起一次确认加一,用户重新选择执行人
+ *  (任何一种选择)也加一。连续两次确认落在同一步上时共用同一份提示状态 —— 过期
+ *  的那一次若按自己的结论去收场(收掉「正在按名确认」、清掉去处提示),等于替用户
+ *  取消了后来那一下选择,结果取决于两个请求谁先回来(第二十三轮评审 P2-01;与
+ *  第二十一轮评审 P2-01「旧索引清掉当前操作」是同一类)。序号区分的是「哪一下
+ *  选择」,编辑快照保护的是「选择之后用户的修改」,两者各管各的 */
 function directConfirmStamp(step: StepView): string {
   return JSON.stringify([stepService(step), executorStampOf(step)])
 }
+let directConfirmSeq = 0
 async function confirmDirectThenApply(names: string[], step: StepView): Promise<void> {
+  const seq = ++directConfirmSeq
   const stamp = directConfirmStamp(step)
   confirmingDirect.value = names
   try {
@@ -2547,8 +2595,12 @@ async function confirmDirectThenApply(names: string[], step: StepView): Promise<
       }
     }
   } finally {
-    confirmingDirect.value = []
+    // 只有仍是当前那一次的才收「正在按名确认」:过期的这一次不替后来那次收场
+    if (seq === directConfirmSeq) confirmingDirect.value = []
   }
+  // 过期:后来又有了一次选择(另选了执行人、或又选了一次「直接身份」)。确认的结果
+  // 已经进了缓存,其余一概不动
+  if (seq !== directConfirmSeq) return
   if (currentStep.value !== step || directHintStep.value !== step) return
   if (directConfirmStamp(step) !== stamp) {
     // 等待期间换了服务、或手改了受管的身份:那是后来的选择 —— 不盖掉,去处提示随之收起
@@ -2564,8 +2616,9 @@ async function confirmDirectThenApply(names: string[], step: StepView): Promise<
  *  选「直接身份」用哪一个由 directIdentityOf 定(第十八轮评审 P1-01:此前把
  *  call.user 一律沿用 —— 它引用参与者标签时等于「选了直接身份、留了参与者」)。 */
 function onExecutorChange(value: string): void {
-  // 另选了执行人(含就地新增参与者):「直接身份」的去处提示随之收起
+  // 另选了执行人(含就地新增参与者):「直接身份」的去处提示随之收起,在途的按名确认作废
   directHintStep.value = null
+  directConfirmSeq += 1
   if (value === EXEC_NEW) { openExecDialog(); return }
   if (value === EXEC_CONFLICT) return
   const step = currentStep.value
