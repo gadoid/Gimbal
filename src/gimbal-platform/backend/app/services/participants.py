@@ -268,6 +268,11 @@ class LabelClashes:
 
     visible: dict[str, list[str]]
     hidden: dict[str, int]
+    #: 读不到的场景**总数**(跨标签按场景 id 去重)。``hidden`` 是按标签各记一份:
+    #: 一次查多个名字(身份草稿一次保存好几个)时,同一个场景声明了其中两个,在
+    #: ``hidden`` 里出现两次 —— 文案里的「另有 N 个场景」不能用 hidden 相加
+    #: (第十八轮评审 P3-01:此前同一个私有场景被算成两个)
+    hidden_scenarios: int = 0
 
     def __bool__(self) -> bool:
         return bool(self.visible or self.hidden)
@@ -347,14 +352,16 @@ async def label_clashes(
             unreadable.setdefault(label, set()).add(row.scenario_id)
     return LabelClashes(
         {label: sorted(owners) for label, owners in sorted(visible.items())},
-        {label: len(ids) for label, ids in sorted(unreadable.items())})
+        {label: len(ids) for label, ids in sorted(unreadable.items())},
+        len({sid for ids in unreadable.values() for sid in ids}))
 
 
 def taken_message(clashes: LabelClashes) -> str:
     """登记侧撞名的提示(:func:`label_clashes` 的结果 → 文案)。读不到的那部分
     不带场景 id / 参与者键 / 服务名;**一条明细都没有时连有几个都不说** ——
     「名字被占」是登记人必须知道的,别人的场景有多少不是。有明细时才另计
-    读不到的个数(登记人看得出换个名字之外还有没有别的路)。"""
+    读不到的场景数(登记人看得出换个名字之外还有没有别的路);个数取
+    ``hidden_scenarios``(跨标签按场景去重),不是 ``hidden`` 相加。"""
     head = ("名字已是场景声明的参与者标签,不能登记为身份条目 —— 运行时无从"
             "判断步骤引用的是哪一个;")
     if not clashes.visible:
@@ -362,9 +369,8 @@ def taken_message(clashes: LabelClashes) -> str:
     who = "、".join(
         f"{label}(场景 {'、'.join(owners)})" for label, owners in clashes.visible.items())
     tail = "请换个条目名(或改场景里的参与者键): " + who
-    n_hidden = sum(clashes.hidden.values())
-    if n_hidden:
-        tail += f"(另有 {n_hidden} 个你无权查看的场景也声明了这些标签)"
+    if clashes.hidden_scenarios:
+        tail += f"(另有 {clashes.hidden_scenarios} 个你无权查看的场景也声明了这些标签)"
     return head + tail
 
 

@@ -375,9 +375,10 @@ async def test_declared_label_clashes_is_exact_and_sorted(client):
         assert "sc-pl-x" not in blind_msg
         assert blind_msg.endswith("请换个条目名。")
         assert "无权查看" not in blind_msg
-        # 有明细时才另计读不到的个数(读不到的那些本身不带任何场景信息)
+        # 有明细时才另计读不到的场景数(读不到的那些本身不带任何场景信息)
         mixed = participants.LabelClashes(
-            visible={LABEL: [f"sc-pl-x-m(maker × {SVC})"]}, hidden={auditor: 2})
+            visible={LABEL: [f"sc-pl-x-m(maker × {SVC})"]}, hidden={auditor: 2},
+            hidden_scenarios=2)
         assert participants.taken_message(mixed) == (
             "名字已是场景声明的参与者标签,不能登记为身份条目 —— 运行时无从判断"
             f"步骤引用的是哪一个;请换个条目名(或改场景里的参与者键): "
@@ -391,10 +392,13 @@ async def test_hidden_count_counts_scenarios_not_rows(monkeypatch):
     """读不到的那部分按**场景**计,不按「参与者 × 服务」的行计 —— 文案说的是
     「N 个场景」。存量场景的标签在场景内唯一(保存面把关),两者通常相等;
     绕过保存面写进来的行(同一场景、同一标签挂在两个服务上)不至于把个数
-    说多。布景不查库:直接给撞名行与读判定。"""
+    说多。跨标签同理(第十八轮评审 P3-01):一次查多个名字时,同一个场景声明了
+    其中两个,按标签各记一次 —— 总数仍按场景 id 去重。布景不查库:直接给撞名行
+    与读判定。"""
     rows = [("p-x-a", "sc-a", "x", "svc-1"),
             ("p-x-a", "sc-a", "x", "svc-2"),      # 同一场景的第二个服务
-            ("p-x-a", "sc-b", "x", "svc-1")]
+            ("p-x-a", "sc-b", "x", "svc-1"),
+            ("p-x-b", "sc-a", "y", "svc-1")]       # 同一场景声明了第二个标签
 
     async def fake_rows(_db, _names):
         return [(label, SimpleNamespace(scenario_id=sid), key, service)
@@ -405,10 +409,47 @@ async def test_hidden_count_counts_scenarios_not_rows(monkeypatch):
 
     monkeypatch.setattr(participants, "_clash_rows", fake_rows)
     monkeypatch.setattr(_ownership, "can_read_scenario_row", fake_cannot_read)
-    out = await participants.label_clashes(None, ["p-x-a"], viewer=object())
-    assert out.visible == {} and out.hidden == {"p-x-a": 2}
+    out = await participants.label_clashes(None, ["p-x-a", "p-x-b"], viewer=object())
+    assert out.visible == {} and out.hidden == {"p-x-a": 2, "p-x-b": 1}
+    assert out.hidden_scenarios == 2                   # sc-a、sc-b:不是 2 + 1
     assert participants.taken_message(out).endswith("请换个条目名。")
     mixed = participants.LabelClashes(
-        visible={"p-y-b": ["sc-c(k × svc)"]}, hidden=out.hidden)
+        visible={"p-y-b": ["sc-c(k × svc)"]}, hidden=out.hidden,
+        hidden_scenarios=out.hidden_scenarios)
     assert participants.taken_message(mixed).endswith(
         "(另有 2 个你无权查看的场景也声明了这些标签)")
+
+
+@pytest.mark.usefixtures("plate_mock")
+async def test_unreadable_scenarios_are_counted_once_across_labels(client):
+    """第十八轮评审 P3-01:一次保存好几个身份草稿 = 一次查多个名字,同一个读不到
+    的场景声明了其中两个 —— 文案里的「另有 N 个场景」此前把按标签各记一次的
+    hidden 相加(说 2 个,其实只有 1 个)。布景:A 的私有场景声明了 maker 与
+    auditor 两个标签;B 自己的存量场景声明了 maker(读得到);B 保存带两个身份
+    草稿(名字正是这两个标签)的场景 → 409,点名自己的场景,另计 1 个。"""
+    h_a, _uid_a, sid_a, _s = await _pair(client, "pl_x2_a", "sc-pl-x2-a")
+    auditor = _label("auditor", SVC + "-other")
+    r = await client.put(f"/api/scenarios/{sid_a}", headers=h_a, json=_draft(
+        sid_a, [{"key": "maker", "services": {SVC: ""}},
+                {"key": "auditor", "services": {SVC + "-other": ""}}]))
+    assert r.status_code == 200, r.text
+    h_b = await role_headers(client, "pl_x2_b")
+    env = await _latest_env()
+    body = make_draft("sc-pl-x2-b", steps=[_step(BOUND)])
+    body["definition"]["config"]["participants"] = [{"key": "maker", "services": {SVC: ""}}]
+    r = await client.post("/api/scenarios", headers=h_b, json=body)
+    assert r.status_code in (200, 201), r.text
+
+    r = await client.post("/api/scenarios", headers=h_b, json={
+        **make_draft("sc-pl-x2-b2", steps=[_step(BOUND)]),
+        "authDrafts": [
+            {"name": LABEL, "baseService": SVC, "envId": env, "username": "pl_x2_b-m"},
+            {"name": auditor, "baseService": SVC, "envId": env, "username": "pl_x2_b-a"}]})
+    assert r.status_code == 409, r.text
+    message = r.json()["detail"]
+    assert message.startswith("auth_draft_alias_is_participant_label: ")
+    assert f"sc-pl-x2-b(maker × {SVC})" in message                 # 读得到的:点名
+    assert sid_a not in message
+    assert "另有 1 个你无权查看的场景也声明了这些标签" in message   # A 的那一个场景,不是 2 个
+    assert await _identity_exists(LABEL) is False
+    assert await _identity_exists(auditor) is False
