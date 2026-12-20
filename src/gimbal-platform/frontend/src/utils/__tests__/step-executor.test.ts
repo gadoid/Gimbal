@@ -1,0 +1,179 @@
+/** 「执行人」的读 / 写规则(第十七份评审 P1-01、P2-02;台账 §3.128):
+ *  画布下拉显示的、取数用的、写回去的必须是同一个身份。 */
+import { describe, it, expect } from 'vitest'
+import { describeSite, isExecutorSite, setStepExecutor, stepExecutorOf } from '@/utils/step-executor'
+import { authRefSitesOf, type AuthRefSite, type AuthRefWhere } from '@/utils/auth-refs'
+import type { ScenarioParticipant, StepView } from '@/types/plate'
+
+const PARTS: ScenarioParticipant[] = [
+  { key: 'maker', display: '制单人',
+    services: { 'fin.order': 'p-maker-fin-order', 'fin.audit': 'p-maker-fin-audit' } },
+  { key: 'auditor', display: '审核人', services: { 'fin.order': 'p-auditor-fin-order' } },
+]
+
+function step(call: Record<string, unknown>, extra: Record<string, unknown> = {}): StepView {
+  return {
+    kind: 'step',
+    call: { kind: 'call', protocol: 'http', service: 'fin.order', method: 'POST', path: '/x', headers: {}, ...call },
+    request: { kind: 'request', body: {} }, strategy: [], ...extra,
+  } as unknown as StepView
+}
+const headersOf = (s: StepView) => (s as unknown as { call: { headers?: Record<string, unknown> } }).call.headers
+const userOf = (s: StepView) => (s as unknown as { call: { user?: unknown } }).call.user
+
+describe('authRefSitesOf(位置清单)', () => {
+  it('模板引用按出现序,标出在哪一处、是不是整条模板;call.user 排在最后', () => {
+    const s = step({
+      user: 'qa1',
+      headers: { Authorization: '${auth.p-maker-fin-order.token}', 'X-Extra': 'Bearer ${auth.auditor1.token}' },
+    }, { request: { body: { uid: '${auth.qa2.id}' } }, strategy: [{ target: '${auth.qa3.token}' }] })
+    expect(authRefSitesOf(s)).toEqual([
+      { name: 'p-maker-fin-order', where: 'header', header: 'Authorization', whole: true },
+      { name: 'auditor1', where: 'header', header: 'X-Extra', whole: false },
+      { name: 'qa2', where: 'request', whole: true },
+      { name: 'qa3', where: 'strategy', whole: true },
+      { name: 'qa1', where: 'call.user', whole: true },
+    ])
+  })
+
+  it('带首尾空白的整条模板也算整条;首尾空白之外带一个字面量就不算', () => {
+    expect(authRefSitesOf(step({ headers: { Authorization: '${ auth.p-maker-fin-order.token }' } }))[0].whole)
+      .toBe(true)
+    expect(authRefSitesOf(step({ headers: { Authorization: 'Bearer ${auth.qa1.token}' } }))[0].whole)
+      .toBe(false)
+    expect(authRefSitesOf(step({ path: '/o/${auth.qa1.id}' }))[0]).toMatchObject({ where: 'call' })
+    expect(authRefSitesOf(null)).toEqual([])
+  })
+
+  it('归执行人管的只有 call.user 与整条模板的 Authorization(不分大小写)', () => {
+    const site = (name: string, where: AuthRefWhere, header?: string, whole = true): AuthRefSite =>
+      ({ name, where, ...(header ? { header } : {}), whole })
+    expect(isExecutorSite(site('a', 'call.user'))).toBe(true)
+    expect(isExecutorSite(site('a', 'header', 'Authorization'))).toBe(true)
+    expect(isExecutorSite(site('a', 'header', 'authorization'))).toBe(true)
+    expect(isExecutorSite(site('a', 'header', 'Authorization', false))).toBe(false)
+    expect(isExecutorSite(site('a', 'header', 'X-Extra'))).toBe(false)
+    expect(isExecutorSite(site('a', 'request', 'Authorization'))).toBe(false)
+  })
+
+  it('提示里的一格:位置 + 身份名;参与者标签带上参与者键', () => {
+    const [x, u] = authRefSitesOf(step({ user: 'qa1', headers: { 'X-Extra': '${auth.p-auditor-fin-order.token}' } }))
+    expect(describeSite(x, PARTS)).toBe('请求头 X-Extra → p-auditor-fin-order(参与者「auditor」)')
+    expect(describeSite(u, PARTS)).toBe('执行用户(call.user) → qa1')
+    expect(describeSite(x)).toBe('请求头 X-Extra → p-auditor-fin-order')
+  })
+})
+
+describe('stepExecutorOf(读)', () => {
+  it('受管的几处都没有身份 = none', () => {
+    expect(stepExecutorOf(step({ headers: { 'X-Trace': 't' } }), PARTS))
+      .toEqual({ kind: 'none', name: null, key: null, conflict: [], extras: [] })
+  })
+
+  it('恰好一个名字:参与者标签 → participant;登记条目名(请求头或 call.user)→ direct', () => {
+    expect(stepExecutorOf(step({ headers: { Authorization: '${auth.p-maker-fin-order.token}' } }), PARTS))
+      .toMatchObject({ kind: 'participant', name: 'p-maker-fin-order', key: 'maker' })
+    expect(stepExecutorOf(step({ user: 'qa1' }), PARTS))
+      .toMatchObject({ kind: 'direct', name: 'qa1', key: null })
+    expect(stepExecutorOf(step({ headers: { authorization: '${auth.qa1.token}' } }), PARTS))
+      .toMatchObject({ kind: 'direct', name: 'qa1' })
+    // call.user 与 Authorization 是同一个名字:不是冲突
+    expect(stepExecutorOf(step({ user: 'qa1', headers: { Authorization: '${auth.qa1.token}' } }), PARTS))
+      .toMatchObject({ kind: 'direct', name: 'qa1', conflict: [] })
+  })
+
+  it('受管的几处对不上 = conflict:名字取 null,逐处列出(评审 P1-01 的残留态)', () => {
+    const ex = stepExecutorOf(
+      step({ user: 'query-qa', headers: { Authorization: '${auth.p-maker-fin-order.token}' } }), PARTS)
+    expect(ex.kind).toBe('conflict')
+    expect(ex.name).toBeNull()
+    expect(ex.conflict).toEqual([
+      '请求头 Authorization → p-maker-fin-order(参与者「maker」)',
+      '执行用户(call.user) → query-qa',
+    ])
+  })
+
+  it('别处的身份引用不参与判断,只列在 extras;与执行人同名的别处引用不算「另外的」(评审 P2-02 情况一)', () => {
+    const ex = stepExecutorOf(step({
+      headers: { Authorization: '${auth.p-auditor-fin-order.token}', 'X-Extra': '${auth.p-maker-fin-order.token}' },
+    }, { request: { body: { own: '${auth.p-auditor-fin-order.id}', other: '${auth.qa9.username}' } } }), PARTS)
+    expect(ex).toMatchObject({ kind: 'participant', name: 'p-auditor-fin-order', key: 'auditor' })
+    expect(ex.extras.map((s) => [s.where, s.header ?? null, s.name])).toEqual([
+      ['header', 'X-Extra', 'p-maker-fin-order'], ['request', null, 'qa9'],
+    ])
+  })
+
+  it('带首尾空白的模板也是执行人(评审 P2-02 情况二);带字面量的手写凭证不归执行人管', () => {
+    expect(stepExecutorOf(step({ headers: { Authorization: '${ auth.p-maker-fin-order.token }' } }), PARTS))
+      .toMatchObject({ kind: 'participant', key: 'maker' })
+    const hand = stepExecutorOf(step({ headers: { Authorization: 'Bearer ${auth.qa1.token}' } }), PARTS)
+    expect(hand.kind).toBe('none')
+    expect(hand.extras.map((s) => [s.header, s.whole])).toEqual([['Authorization', false]])
+  })
+
+  it('空步骤安全', () => {
+    expect(stepExecutorOf(null, PARTS).kind).toBe('none')
+    expect(stepExecutorOf(undefined).kind).toBe('none')
+  })
+})
+
+describe('setStepExecutor(写)', () => {
+  it('切到参与者:旧的执行用户(call.user)清掉,写参与者的标签(评审 P1-01)', () => {
+    const s = step({ user: 'query-qa', headers: { 'X-Trace': 't1' } })
+    setStepExecutor(s, 'p-maker-fin-order')
+    expect(userOf(s)).toBeUndefined()
+    expect(headersOf(s)).toEqual({ Authorization: '${auth.p-maker-fin-order.token}', 'X-Trace': 't1' })
+  })
+
+  it('不带身份:受管的几处都清(含 call.user、带空白的模板、小写键);手写的字面凭证保留', () => {
+    const s = step({
+      user: 'query-qa',
+      headers: {
+        authorization: '${ auth.p-maker-fin-order.token }',
+        'X-Hand': 'Bearer handwritten',
+        Authorization2: 'Bearer ${auth.qa1.token}',
+      },
+    })
+    setStepExecutor(s, null)
+    expect(userOf(s)).toBeUndefined()
+    expect(headersOf(s)).toEqual({ 'X-Hand': 'Bearer handwritten', Authorization2: 'Bearer ${auth.qa1.token}' })
+  })
+
+  it('要注入时既有 Authorization 一并清(含手写的),保证只有一行 —— 与「服务」下拉同一口径', () => {
+    const s = step({ user: 'query-qa', headers: { authorization: 'Bearer old', 'X-Trace': 't1' } })
+    setStepExecutor(s, 'fin-service-uat')
+    expect(headersOf(s)).toEqual({ Authorization: '${auth.fin-service-uat.token}', 'X-Trace': 't1' })
+    expect(userOf(s)).toBeUndefined()
+  })
+
+  it('目标就是 call.user 里那个直接身份:call.user 留着,参与者的模板行清掉,不另写请求头', () => {
+    const s = step({ user: 'query-qa', headers: { Authorization: '${auth.p-maker-fin-order.token}' } })
+    setStepExecutor(s, 'query-qa')
+    expect(userOf(s)).toBe('query-qa')
+    expect(headersOf(s)).toEqual({})
+  })
+
+  it('别处的引用不动(请求体 / 策略 / 其他请求头各有各的用途)', () => {
+    const s = step({ user: 'query-qa', headers: { 'X-Extra': '${auth.p-maker-fin-order.token}' } },
+      { request: { body: { uid: '${auth.qa2.id}' } }, strategy: [{ target: '${auth.qa3.token}' }] })
+    setStepExecutor(s, 'p-auditor-fin-order')
+    setStepExecutor(s, null)
+    expect(s.request).toEqual({ body: { uid: '${auth.qa2.id}' } })
+    expect(s.strategy).toEqual([{ target: '${auth.qa3.token}' }])
+    expect(headersOf(s)).toEqual({ 'X-Extra': '${auth.p-maker-fin-order.token}' })
+  })
+
+  it('没有 call / 没有请求头时安全;不带身份且本来就没有受管引用时不凭空造 headers', () => {
+    const bare = { kind: 'step' } as unknown as StepView
+    expect(() => setStepExecutor(bare, 'x')).not.toThrow()
+    const s = step({})
+    setStepExecutor(s, null)
+    expect(headersOf(s)).toEqual({})
+    const noHeaders = { kind: 'step', call: { service: 'fin.order' } } as unknown as StepView
+    setStepExecutor(noHeaders, null)
+    expect((noHeaders as unknown as { call: Record<string, unknown> }).call.headers).toBeUndefined()
+    setStepExecutor(noHeaders, 'qa1')
+    expect((noHeaders as unknown as { call: { headers: Record<string, unknown> } }).call.headers)
+      .toEqual({ Authorization: '${auth.qa1.token}' })
+  })
+})

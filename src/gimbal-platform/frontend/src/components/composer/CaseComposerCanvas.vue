@@ -187,7 +187,10 @@
                 :disabled="!stepService(currentStep)"
               >
                 <option value="">{{ executorLiteral ? '自带凭证(请求头里手写的,不在这里管)' : '未指定(不带身份)' }}</option>
-                <option v-if="executorStale" :value="`p:${executorKey}`" data-testid="exec-opt-stale">
+                <option v-if="executor.kind === 'conflict'" :value="EXEC_CONFLICT" data-testid="exec-opt-conflict">
+                  两处身份对不上 —— 重新选择
+                </option>
+                <option v-if="executorStale" :value="`p:${executor.key}`" data-testid="exec-opt-stale">
                   {{ executorDisplay }} · 参与者(不在本步骤的服务上)
                 </option>
                 <option v-for="p in executorParticipants" :key="p.key" :value="`p:${p.key}`"
@@ -196,6 +199,7 @@
                 <option v-if="stepService(currentStep)" value="__new__">+ 新增参与者…</option>
               </select>
               <span v-if="executorWarn" class="svc-ref-warn warn" data-testid="exec-warn">{{ executorWarn }}</span>
+              <span v-if="executorExtraNote" class="svc-ref-warn" data-testid="exec-extra">{{ executorExtraNote }}</span>
             </div>
           </div>
           <!-- 契约降级提示:失败态**可见** + 可点重试入口(SurfaceNotice,与判定面
@@ -662,9 +666,10 @@ import type { QueryViewIndexEntry } from '@/api/query-views'
 import { ApiError } from '@/api/http'
 import { parseTplRefs, refStatus } from '@/utils/tpl-refs'
 import type { TplRef } from '@/utils/tpl-refs'
-import { stepAuthRefs } from '@/utils/auth-refs'
+import { wholeAuthName } from '@/utils/auth-refs'
+import { describeSite, setStepExecutor, stepExecutorOf, type StepExecutor } from '@/utils/step-executor'
 import {
-  PARTICIPANT_KEY_RE, labelOwners, participantsOnService, participantAddError,
+  PARTICIPANT_KEY_RE, participantsOnService, participantAddError,
   participantLabelFor, withParticipantService,
 } from '@/utils/participants'
 import type { ScenarioParticipant } from '@/types/plate'
@@ -1423,23 +1428,24 @@ function resolveQueryContext(step: StepView): {
     ...(props.scenarioId ? { scenarioId: props.scenarioId } : {}),
     stepIndex: activeStepIdx.value,
     ...(svc ? { service: svc } : {}),
-    queryAlias: headerAuthTagOf(step) ?? queryAliasOf(svc),
+    // 取数用的身份 = 执行人(utils/step-executor 的读规则;第十七份评审 P1-01:
+    // 此前先读 call.user、再取请求头里第一个身份引用,与执行人下拉、执行各说各的)
+    queryAlias: (() => {
+      const ex = stepExecutorOf(step, props.participants)
+      if (ex.kind === 'conflict') return null      // 对不上:不猜,也不落到域内首键(那是静默换身份)
+      return ex.name ?? firstHeaderAuthTagOf(step) ?? queryAliasOf(svc)
+    })(),
   }
 }
 
-/** 查询别名·首选(§6.1 修订 11,同域多用户裁定):当前 step
- *  headers 的 `${auth.<tag>.…}` 引用首命中 → 该 tag 即查询别名 —— headers
- *  引用就是该步执行身份的声明,查询视角 = 执行视角(构造消解恢复至每凭证
- *  粒度:为 B 的列查到的候选就是 B 能用的)。解析复用 utils/tpl-refs
- *  (悬空徽章同源);不校验域/存在性:悬空照发,后端诚实 422「未找到查询
- *  凭证」(悬空另有徽章显形,不回退猜测)。无引用 → null → 域内首键
- *  fallback(修订 10 行为,单用户场景零变化)。 */
-function headerAuthTagOf(step: StepView): string | null {
-  // 组合 v4 §7.1 点 2:直引补齐 —— call.user 直引与 headers ${auth.*}
-  // 同为步骤执行身份声明(后端 step_auth_refs 同口径),旧版只扫
-  // headers 会漏掉 call.user 直引的身份声明。
-  const callUser = (step as unknown as { call?: { user?: string } }).call?.user
-  if (callUser) return callUser
+/** 没有执行人时的兜底(§6.1 修订 11 的原行为):请求头里不归执行人管的
+ *  `${auth.<tag>.…}` 引用首命中 → 该 tag 即查询别名(headers 引用就是该步
+ *  执行身份的声明,查询视角 = 执行视角;构造消解恢复至每凭证粒度:为 B 的
+ *  列查到的候选就是 B 能用的)。解析复用 utils/tpl-refs(悬空徽章同源);不
+ *  校验域/存在性:悬空照发,后端诚实 422「未找到查询凭证」(悬空另有徽章
+ *  显形,不回退猜测)。无引用 → null → 域内首键 fallback(修订 10 行为,
+ *  单用户场景零变化)。call.user 不在这里 —— 它归执行人管,上面已经算过。 */
+function firstHeaderAuthTagOf(step: StepView): string | null {
   for (const v of Object.values(stepHeaders(step))) {
     const ref = parseTplRefs(String(v ?? '')).find(r => r.domain === 'auth' && r.alias)
     if (ref?.alias) return ref.alias
@@ -1577,11 +1583,18 @@ async function vsLoad(g: ValueSourceGroup, refresh: boolean, params: Record<stri
   const step = currentStep.value
   if (!step) return
   vsPicker.params = params
-  vsPicker.loading = true
-  vsPicker.error = null
   vsPicker.rows = []
   vsPicker.columns = []
   vsPicker.label = ''
+  const ex = stepExecutorOf(step, props.participants)
+  if (ex.kind === 'conflict') {
+    // 执行人受管的几处对不上(第十七份评审 P1-01):取数用哪一个不明确 ——
+    // 不猜、不发。先在「执行人」里重新选,那一处会随之清掉
+    vsPicker.error = { code: 'executor_conflict', message: executorConflictText(ex), authExpired: false }
+    return
+  }
+  vsPicker.loading = true
+  vsPicker.error = null
   try {
     // 换源(2c):queryAlias 候选按本人池装载判定 — 池未载/失败先补一拍
     await ensureMyAccounts()
@@ -2239,22 +2252,14 @@ function onServiceRefChange(step: StepView, value: string) {
   if (value === '__manage__') { emit('manageScope'); return }
   const call = stepCall(step)!       // call 唯一形态;local 直改经既有 watch 传播
   call.service = value
-  // F4(registry 口径):选中已登记身份条目 → headers 直接注入
+  // F4(registry 口径):选中已登记身份条目 = 直接身份 → headers 直接注入
   // ${auth.<条目名>.*} 模板这一行(选中即写入,换选即刷新;既有大小写
   // Authorization 键先清掉,保证注入后只有一行)。切到未登记服务名时,
-  // 上一轮注入的模板行必须一并清掉 —— 留着会让请求带别的服务的 token
-  // 发出去;手写的字面 Authorization 不是注入痕迹,保留。不写 services
-  // 声明 —— 地址走部署表(按执行环境解析),写了就成快照。
-  const reg = registeredByName.value.get(value)
-  const headers = (call.headers ||= {})
-  for (const k of Object.keys(headers)) {
-    if (k.toLowerCase() !== 'authorization') continue
-    if (reg || String((headers as Record<string, unknown>)[k]).startsWith('${auth.'))
-      delete (headers as Record<string, unknown>)[k]
-  }
-  if (reg) {
-    ;(headers as Record<string, unknown>).Authorization = `$\{auth.${value}.token}`
-  }
+  // 上一轮的身份必须一并清掉 —— 留着会让请求带别的身份的 token 发出去;
+  // 手写的字面 Authorization 不是注入痕迹,保留。写入口与「执行人」下拉
+  // 是同一个(utils/step-executor):受管的 call.user 也随之归一。不写
+  // services 声明 —— 地址走部署表(按执行环境解析),写了就成快照。
+  setStepExecutor(step, registeredByName.value.has(value) ? value : null)
 }
 
 // ── 执行人(映射来源第二步第二片)──────────────────────────────────
@@ -2264,19 +2269,18 @@ function onServiceRefChange(step: StepView, value: string) {
 // 做法:在「服务」里选已登记的条目。
 const EXEC_DIRECT = '__direct__'
 const EXEC_NEW = '__new__'
+/** 受管的几处身份对不上时的占位项:只为把当前值如实显示出来(选它没有意义) */
+const EXEC_CONFLICT = '__conflict__'
 
-/** 当前步骤声明的身份里属于参与者标签的那个(键);没有 = null */
-const executorKey = computed<string | null>(() => {
-  const owners = labelOwners(props.participants)
-  for (const name of stepAuthRefs(currentStep.value)) {
-    const hit = owners.get(name)
-    if (hit) return hit.key
-  }
-  return null
-})
+/** 当前执行人 —— 读规则只有一份(utils/step-executor):归控件管的两处
+ *  (call.user、整条模板的 Authorization)恰好一个名字才是执行人;对不上是
+ *  conflict。请求里别处的身份引用不参与(第十七份评审 P2-02:此前按「第一个
+ *  命中的身份引用」显示,别的请求头里有参与者标签时选了别人也显示它)。 */
+const executor = computed<StepExecutor>(() =>
+  stepExecutorOf(currentStep.value, props.participants))
 const executorOfKey = (key: string) => props.participants?.find((p) => p.key === key)
 const executorDisplay = computed(() => {
-  const key = executorKey.value
+  const key = executor.value.key
   if (!key) return ''
   const p = executorOfKey(key)
   return p?.display || p?.key || key
@@ -2286,23 +2290,31 @@ const executorParticipants = computed(() =>
   participantsOnService(props.participants, stepService(currentStep.value)))
 /** 当前执行人的参与者不在本步骤的服务上(存量手改 / 服务被换过):下拉靠
  *  兜底 option 保留当前值,原因在 executorWarn */
-const executorStale = computed(() => {
-  const key = executorKey.value
-  return !!key && !executorParticipants.value.some((p) => p.key === key)
-})
-/** 请求头里有手写的字面凭证(不是模板引用):执行人选不了它,首项如实改名 */
+const executorStale = computed(() => executor.value.kind === 'participant'
+  && !executorParticipants.value.some((p) => p.key === executor.value.key))
+/** 请求头里有手写的字面凭证(不是整条身份模板,值也不是空的):执行人选不了
+ *  它,首项如实改名。刚加的空行 / 只有空白的值不是凭证,不算 */
 const executorLiteral = computed(() => {
   const headers = (stepHeaders(currentStep.value) || {}) as Record<string, unknown>
-  return Object.entries(headers).some(([k, v]) =>
-    k.toLowerCase() === 'authorization' && !String(v ?? '').startsWith('${auth.'))
+  return Object.entries(headers).some(([k, v]) => k.toLowerCase() === 'authorization'
+    && String(v ?? '').trim() !== '' && wholeAuthName(v) === null)
 })
 const executorModel = computed({
-  get: () => executorKey.value ? `p:${executorKey.value}`
-    : stepAuthRefs(currentStep.value).length ? EXEC_DIRECT : '',
+  get: () => executor.value.kind === 'participant' ? `p:${executor.value.key}`
+    : executor.value.kind === 'direct' ? EXEC_DIRECT
+    : executor.value.kind === 'conflict' ? EXEC_CONFLICT
+    : '',
   set: (v: string) => { onExecutorChange(v) },
 })
+/** 受管的几处对不上时的说明(下拉旁的黄警与取数被拦时的提示同一句) */
+function executorConflictText(ex: StepExecutor): string {
+  return `这一步有两处身份对不上:${ex.conflict.join('、')}。取数与执行以哪一处为准不明确 —— `
+    + '在「执行人」里重新选一个,另一处会随之清掉。'
+}
 const executorWarn = computed<string | null>(() => {
-  const key = executorKey.value
+  const ex = executor.value
+  if (ex.kind === 'conflict') return executorConflictText(ex)
+  const key = ex.kind === 'participant' ? ex.key : null
   const svc = stepService(currentStep.value)
   const p = key ? executorOfKey(key) : undefined
   if (!key || !p) return null
@@ -2318,35 +2330,39 @@ const executorWarn = computed<string | null>(() => {
   }
   return null
 })
+/** 请求里别处的身份引用(请求体 / 策略 / 其他请求头 / 带字面量的 Authorization):
+ *  有自己的业务用途,执行人不读也不删 —— 如实列出来,并说清取数用的是什么 */
+const executorExtraNote = computed<string | null>(() => {
+  const ex = executor.value
+  if (!ex.extras.length || ex.kind === 'conflict') return null
+  const list = ex.extras.map((s) => describeSite(s, props.participants)).join('、')
+  if (ex.name) return `请求里另有 ${ex.extras.length} 处身份引用不归「执行人」管:${list}。取数用的是执行人。`
+  const inHeaders = ex.extras.some((s) => s.where === 'header')
+  return `请求里有 ${ex.extras.length} 处身份引用,都不在执行人管的位置:${list}。`
+    + `没有选执行人时,取数用${inHeaders ? '请求头里第一个' : '服务域里的第一个条目'}。`
+})
 
-/** 把这一步的执行人换成 ``label``('' = 不注入):注入的模板行先清;要注入时
- *  既有 Authorization(含大小写变体)一并清,保证注入后只有一行 —— 与「服务」
- *  下拉选中已登记条目同一口径。不注入时手写的字面凭证不是注入痕迹,保留。 */
-function setExecutorLabel(label: string): void {
-  const call = stepCall(currentStep.value) as { headers?: Record<string, unknown> } | null
-  if (!call) return
-  const headers = (call.headers ||= {})
-  const injected = (v: unknown) => String(v ?? '').startsWith('${auth.')
-  for (const k of Object.keys(headers)) {
-    if (k.toLowerCase() !== 'authorization') continue
-    if (label || injected(headers[k])) delete headers[k]
-  }
-  if (label) headers.Authorization = '${auth.' + label + '.token}'
-}
-
+/** 选执行人 = 受管的几处归一到这一个身份(utils/step-executor;切换时另一处
+ *  的旧身份随之清掉 —— 此前只动 Authorization,call.user 留着,取数仍用它) */
 function onExecutorChange(value: string): void {
   if (value === EXEC_NEW) { openExecDialog(); return }
-  const svc = stepService(currentStep.value) ?? ''
+  if (value === EXEC_CONFLICT) return
+  const step = currentStep.value
+  const svc = stepService(step) ?? ''
   if (value.startsWith('p:')) {
     const key = value.slice(2)
-    setExecutorLabel(executorOfKey(key)?.services?.[svc] ?? '')
+    setStepExecutor(step, executorOfKey(key)?.services?.[svc] ?? null)
     return
   }
   if (value === EXEC_DIRECT) {
-    setExecutorLabel(registeredByName.value.has(svc) ? svc : '')
+    // 直接身份:步骤已有的 call.user 就是它,沿用;没有 → 服务本身是已登记
+    // 条目时用它(与「服务」下拉选中已登记条目同一口径)
+    const callUser = (step as unknown as { call?: { user?: unknown } }).call?.user
+    setStepExecutor(step, callUser ? String(callUser)
+      : registeredByName.value.has(svc) ? svc : null)
     return
   }
-  setExecutorLabel('')
+  setStepExecutor(step, null)
 }
 
 // 就地新增参与者:服务 = 当前步骤的服务;键的形态、数量上限、场景内标签撞名、
@@ -2373,7 +2389,7 @@ function submitExecDialog(): void {
   if (err) { execError.value = err; return }
   emit('update:participants', withParticipantService(props.participants, form))
   execOpen.value = false
-  setExecutorLabel(execLabel.value)
+  setStepExecutor(currentStep.value, execLabel.value)
   toast.info(`已新增参与者「${form.display.trim() || form.key.trim()}」—— `
     + '在执行配置里把它的认证标签绑定到身份条目之后,这一步才能运行')
 }

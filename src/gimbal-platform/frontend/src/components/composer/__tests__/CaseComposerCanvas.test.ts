@@ -1404,6 +1404,173 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     expect(execValues(w)).not.toContain('__new__')
     w.unmount()
   })
+
+  // ── 执行人 / 取数 / 写回是同一个身份(第十七份评审 P1-01、P2-02)──────
+  /** 取数按钮可用的步骤:端点 ep-vs 在目录夹具里带值来源 */
+  const qStep = (headers: Record<string, string> = {}, user?: string) => {
+    const s = stepOn('fin.order', headers, user)
+    s.endpoint = 'ep-vs'
+    ;(s.call as unknown as Record<string, unknown>).view_hints = { endpoint_id: 'ep-vs' }
+    return s
+  }
+  const rows = { view: 'v', rows: [{ x: '1', nm: 'r1' }], truncated: false, fetched_at: 'T', cached: false, stale: false }
+  /** 点一次取数,返回这次请求里的 queryAlias(undefined = 没发) */
+  const queryOnce = async (w: W) => {
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rows)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    return vi.mocked(fetchQueryViewRows).mock.calls.at(-1)?.[1] as { queryAlias: string | null } | undefined
+  }
+  const callUserOf = (s: StepView) => (s as unknown as { call?: { user?: unknown } }).call?.user
+  const execText = (w: W, id: string) => w.find(`[data-testid="${id}"]`).text()
+
+  it('P1-01:原有执行用户 call.user 的步骤切到参与者 → call.user 清掉、请求头写标签,取数跟着用参与者', async () => {
+    const s0 = qStep({}, 'query-qa')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('__direct__')               // 读:call.user 就是执行人
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'query-qa' })
+    await execSelect(w).setValue('p:creator')
+    // 此前:请求头写了参与者的标签,call.user 还留着,取数仍用它
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    expect(execValue(w)).toBe('p:creator')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'p-creator-fin-order' })
+    w.unmount()
+  })
+
+  it('选「未指定」清掉 call.user(此前留着 —— 下拉说「不带身份」,步骤仍带着)', async () => {
+    const s0 = qStep({}, 'query-qa')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('')
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({})
+    expect(execValue(w)).toBe('')
+    w.unmount()
+  })
+
+  it('受管的几处对不上(存量手改):下拉如实显示、黄警逐处点名;取数不发(不猜,也不落到域内首键);重选后归一', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' }, 'query-qa')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('__conflict__')
+    expect(execOptions(w).map((o) => o.text())).toContain('两处身份对不上 —— 重新选择')
+    expect(execText(w, 'exec-warn')).toContain('请求头 Authorization → p-creator-fin-order(参与者「creator」)')
+    expect(execText(w, 'exec-warn')).toContain('执行用户(call.user) → query-qa')
+    expect(await queryOnce(w)).toBeUndefined()
+    expect(w.find('.vsp-error-msg').text()).toContain('两处身份对不上')
+    // 重选审核人:两处旧身份都清掉,只剩一处;黄警消失,取数恢复
+    await execSelect(w).setValue('p:auditor')
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-auditor-fin-order.token}' })
+    expect(w.find('[data-testid="exec-warn"]').exists()).toBe(false)
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'p-auditor-fin-order' })
+    w.unmount()
+  })
+
+  it('对不上时选回「直接身份」:参与者的模板行清掉,call.user 里原有的直接身份沿用', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' }, 'query-qa')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    expect(callUserOf(s0)).toBe('query-qa')
+    expect(s0.call?.headers).toEqual({})
+    expect(execValue(w)).toBe('__direct__')
+    w.unmount()
+  })
+
+  it('P2-02 情况一:别的请求头里有参与者的标签 —— 执行人只按受管的位置判,别处如实提示', async () => {
+    const s0 = qStep({ 'X-Extra': '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    // 没有执行人就是「未指定」,不是 X-Extra 里的制单人;提示列出这处引用
+    expect(execValue(w)).toBe('')
+    expect(execText(w, 'exec-extra')).toContain('请求头 X-Extra → p-creator-fin-order(参与者「creator」)')
+    await execSelect(w).setValue('p:auditor')
+    // X-Extra 有自己的用途:不动;显示的是选中的审核人(此前显示制单人)
+    expect(s0.call?.headers).toEqual({
+      'X-Extra': '${auth.p-creator-fin-order.token}', Authorization: '${auth.p-auditor-fin-order.token}' })
+    expect(execValue(w)).toBe('p:auditor')
+    expect(execText(w, 'exec-extra')).toContain('取数用的是执行人')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'p-auditor-fin-order' })
+    w.unmount()
+  })
+
+  it('P2-02 情况二:带空白的合法模板 ${ auth.… } 也认是执行人、选「未指定」也清得掉', async () => {
+    const s0 = qStep({ Authorization: '${ auth.p-creator-fin-order.token }' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('p:creator')
+    expect(execOptions(w)[0].text()).toBe('未指定(不带身份)')   // 不是「自带凭证」:它是控件管的模板行
+    await execSelect(w).setValue('')
+    expect(s0.call?.headers).toEqual({})                  // 此前留着
+    expect(execValue(w)).toBe('')
+    w.unmount()
+  })
+
+  it('要注入时既有的 Authorization 一并清(含手写的字面凭证),保证只有一行 —— 与「服务」下拉同一口径', async () => {
+    const s0 = qStep({ authorization: 'Bearer old', 'X-Trace': 't1' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    expect(execOptions(w)[0].text()).toContain('自带凭证')
+    await execSelect(w).setValue('p:creator')
+    expect(s0.call?.headers).toEqual({
+      Authorization: '${auth.p-creator-fin-order.token}', 'X-Trace': 't1' })
+    w.unmount()
+  })
+
+  it('手写的字面凭证不归执行人管:首项如实写「自带凭证」,选「未指定」也不清它;取数沿用请求头里的引用', async () => {
+    const s0 = qStep({ Authorization: 'Bearer ${auth.qa1.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    expect(execOptions(w)[0].text()).toContain('自带凭证')
+    expect(execValue(w)).toBe('')
+    await execSelect(w).setValue('')
+    expect(s0.call?.headers).toEqual({ Authorization: 'Bearer ${auth.qa1.token}' })
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'qa1' })
+    w.unmount()
+  })
+
+  it('Authorization 行的值还空着(刚加的行 / 只有空白)不算「自带凭证」:首项仍是「未指定(不带身份)」', async () => {
+    const blanks: Record<string, string>[] = [{ Authorization: '' }, { authorization: '   ' }]
+    for (const headers of blanks) {
+      const s0 = qStep(headers)
+      const w = mountCanvas({ steps: [s0], participants: [CREATOR] }).w
+      await flushPromises()
+      expect(execValue(w)).toBe('')
+      expect(execOptions(w)[0].text()).toBe('未指定(不带身份)')
+      expect(w.find('[data-testid="exec-extra"]').exists()).toBe(false)   // 没有身份引用,没什么可提示的
+      w.unmount()
+    }
+  })
+
+  it('「服务」下拉换服务:受管的 call.user 一并归一 —— 选中已登记条目 = 换成那个直接身份,切到未登记 = 不带身份', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    const s0 = stepOn('fin-service', {}, 'query-qa')
+    const w0 = mountCanvas({
+      steps: [s0], services: { 'fin-service': 'https://a' },
+      serviceScope: [{ service: 'fin-service' }, { service: 'fin-service', envId: 1 }],
+    }).w
+    await flushPromises()
+    await w0.find('.svc-ref-select').setValue('fin-dev')
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    w0.unmount()
+
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    const s1 = stepOn('fin-dev', { Authorization: '${auth.fin-dev.token}' }, 'query-qa')
+    const w1 = mountCanvas({
+      steps: [s1], services: { 'fin-service': 'https://a' },
+      serviceScope: [{ service: 'fin-service' }, { service: 'fin-service', envId: 1 }],
+    }).w
+    await flushPromises()
+    await w1.find('.svc-ref-select').setValue('fin-service')
+    expect(callUserOf(s1)).toBeUndefined()
+    expect(s1.call?.headers).toEqual({})
+    w1.unmount()
+  })
 })
 
 // ── headers 常用 key 下拉(默认配置头 + 可自行新增) ──────────────────
