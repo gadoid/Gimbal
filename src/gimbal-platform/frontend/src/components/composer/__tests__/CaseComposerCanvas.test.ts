@@ -269,9 +269,11 @@ vi.mock('@/api/auth_sessions', () => ({
   listAll: vi.fn().mockResolvedValue([]),
 }))
 // F4 别名注册表默认空(与未 mock 时拉取失败 → registeredAliases=[] 行为
-// 一致);注入用例内 mockResolvedValueOnce 喂已登记行
+// 一致);注入用例内 mockResolvedValueOnce 喂已登记行。listAliases(带 q 的分页
+// 读面)注册表被截断时按名精确确认用(第二十轮评审 P2-02),用例内覆写
 vi.mock('@/api/service-aliases', () => ({
   listAllAliases: vi.fn(async () => []),
+  listAliases: vi.fn(),
 }))
 // carry 值表默认空(与未 mock 时拉取失败 → carryValues=null 行为一致,
 // 既有用例零影响);E8 徽标用例内 mockResolvedValueOnce 注入非空默认
@@ -2128,6 +2130,273 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     await execSelect(w).setValue('__direct__')
     const hint = execText(w, 'exec-direct-hint')
     expect(hint).toContain('截断')
+    expect(hint).not.toContain('还不是已登记的条目')
+    w.unmount()
+  })
+
+  // ── 第二十轮评审:取数操作的全过程(从点按钮到选行)与没法确认的直接身份 ──
+  /** 两个取数按钮各绑一个视图的步骤:$.a → v1(列 x)、$.b → v2(列 y) */
+  const q2Step = (headers: Record<string, string> = {}) => {
+    const s = stepOn('fin.order', headers)
+    s.endpoint = 'ep-vs2'
+    ;(s.call as unknown as Record<string, unknown>).view_hints = { endpoint_id: 'ep-vs2' }
+    return s
+  }
+  /** 参数面视图的步骤(customer_list 无参、customer_part 带 customer_id) */
+  const paramsStep = (user: string) => mkStep({
+    endpoint: 'ep-vs-params',
+    call: {
+      kind: 'call', protocol: 'http', service: 'fin.order', method: 'POST', path: '/order',
+      headers: { Authorization: `\${auth.${user}.token}` }, view_hints: { endpoint_id: 'ep-vs-params' },
+    },
+    request: { kind: 'request', body: {} },
+  })
+  const vmOf = (w: W) => w.findComponent(CaseComposerCanvas).vm as unknown as {
+    activeStepIdx: number
+    local: Array<{ call?: { user?: unknown; headers?: Record<string, unknown> } }>
+  }
+  const V2 = [{ name: 'v2', query_params: [] }] as never
+
+  it('二十轮 P1-01 情况一:同一步骤连点两个取数按钮,先点的那个视图索引慢 —— 旧索引回来不再发起查询、不盖掉正在选的候选', async () => {
+    const { fetchQueryViewIndex } = await import('@/api/query-views')
+    const s0 = q2Step({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const slow = deferred<never[]>()
+    vi.mocked(fetchQueryViewIndex).mockReset()
+      .mockImplementationOnce(() => slow.promise)                 // 字段 a(v1):索引慢
+      .mockResolvedValueOnce(V2)                                   // 字段 b(v2):索引快
+    vi.mocked(fetchQueryViewRows).mockReset()
+      .mockResolvedValueOnce({ ...rowsOf('v2'), rows: [{ x: 'v2-x', y: 'v2-y' }] })
+      .mockResolvedValueOnce({ ...rowsOf('v1'), rows: [{ x: 'v1-x', y: 'v1-y' }] })
+    await w.findAll('.vs-query-btn')[0].trigger('click')          // a:视图索引还没回来
+    await w.findAll('.vs-query-btn')[1].trigger('click')          // b:索引先回 → 开弹窗、查 v2
+    await flushPromises()
+    expect(w.find('.vsp-dialog').text()).toContain('v2')
+    expect(w.find('tr.vsp-row').text()).toContain('v2-y')
+    slow.resolve([{ name: 'v1', query_params: [] }] as never)     // a 的索引这时才回
+    await flushPromises()
+    // 此前:按 v1 重新查询,行集被 v1 的数据盖掉 —— 标题还是 v2,用户在为 b 选,写进去的是 v1 的
+    expect(fetchQueryViewRows).toHaveBeenCalledTimes(1)
+    expect(w.find('tr.vsp-row').text()).toContain('v2-y')
+    await w.find('tr.vsp-row').trigger('click')
+    expect(s0.request?.body).toMatchObject({ b: 'v2-y' })
+    w.unmount()
+  })
+
+  it('二十轮 P1-01 情况二:连点两个取数按钮,后点的先开弹窗;关掉弹窗、换了执行人之后先点的索引才回来 —— 弹窗不被重新打开,也不发请求', async () => {
+    const { fetchQueryViewIndex } = await import('@/api/query-views')
+    const s0 = q2Step({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const slow = deferred<never[]>()
+    vi.mocked(fetchQueryViewIndex).mockReset()
+      .mockImplementationOnce(() => slow.promise)
+      .mockResolvedValueOnce(V2)
+    vi.mocked(fetchQueryViewRows).mockReset()
+      .mockResolvedValue({ ...rowsOf('v2'), rows: [{ x: 'v2-x', y: 'v2-y' }] })
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await w.findAll('.vs-query-btn')[1].trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(true)
+    await w.find('.vsp-close').trigger('click')
+    await flushPromises()
+    await execSelect(w).setValue('p:auditor')
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    slow.resolve([{ name: 'v1', query_params: [] }] as never)
+    await flushPromises()
+    // 此前:已经关掉的弹窗被重新打开,还按刚切换的审核人身份把 v1 查了一遍
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    expect(fetchQueryViewRows).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('二十轮 P2-01:参数填写阶段换了步骤 —— 参数面撤掉并说明原因;确认参数、选行都不再往新步骤上发、不写回', async () => {
+    const { fetchQueryViewIndex } = await import('@/api/query-views')
+    const s0 = paramsStep('p-creator-fin-order')
+    const s1 = qStep({ Authorization: '${auth.p-auditor-fin-order.token}' })
+    vi.mocked(fetchQueryViewIndex).mockResolvedValue([{ name: 'customer_part', query_params: ['customer_id'] }] as never)
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('OLD-EX'),
+      rows: [{ 'handover_form.client_expand_id': 'OLD-EX', 'handover_form.client_expand_name': 'Old' }],
+    })
+    const { w } = mountCanvas({ steps: [s0, s1], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[1].trigger('click')          // customer_part → 参数段
+    await flushPromises()
+    await w.find('.vsp-param-row input').setValue('C1')
+    vmOf(w).activeStepIdx = 1                                     // 参数还没提交,换了步骤
+    await flushPromises()
+    // 此前:参数面原样留着;确认之后按新步骤的下标 + 新步骤的执行人查旧步骤的视图,选行写进新步骤
+    expect(w.find('.vsp-param-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.findComponent(ValueSourcePicker).vm.$emit('query', { customer_id: 'C1' })
+    await flushPromises()
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()
+    w.findComponent(ValueSourcePicker).vm.$emit('select', {
+      'handover_form.client_expand_id': 'OLD-EX', 'handover_form.client_expand_name': 'Old' })
+    await flushPromises()
+    expect(s1.request?.body ?? {}).toEqual({})
+    expect(s0.request?.body ?? {}).toEqual({})
+    w.unmount()
+  })
+
+  it('二十轮 P2-03:候选取到之后执行人变成「对不上」(第二处多了一个身份引用)—— 候选撤掉并说明;旧候选不再写回', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('old'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('old')
+    // 步骤数据被外部改了:call.user 多了一个审核人的引用(存量手改 / 父级回写)
+    vmOf(w).local[0].call!.user = 'p-auditor-fin-order'
+    await flushPromises()
+    expect(execValue(w)).toBe('__conflict__')
+    // 此前:取数身份比较的只是一个名字,冲突之后回退到请求头里第一个引用、名字没变 —— 候选留着,点了照样写回
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { x: 'old', nm: 'old-nm' })
+    await flushPromises()
+    expect(s0.request?.body ?? {}).toEqual({})
+    w.unmount()
+  })
+
+  it('二十轮 P3-01:上一个视图留下「已截断 / 缓存副本 / 取数时间」之后换一个视图取数 —— 新查询在路上时这些提示不残留', async () => {
+    const s0 = q2Step({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const pend = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewRows).mockReset()
+      .mockResolvedValueOnce({
+        ...rowsOf('a1'), truncated: true, stale: true, fetched_at: '2026-12-20T10:00:00Z',
+        rows: [{ x: 'a1', y: 'a1-y' }],
+      })
+      .mockImplementationOnce(() => pend.promise)
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-truncated').exists()).toBe(true)
+    expect(w.find('.vsp-stale').exists()).toBe(true)
+    expect(w.find('.vsp-meta').text()).toContain('10:00:00')
+    await w.find('.vsp-close').trigger('click')
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[1].trigger('click')          // 另一个视图,请求还没回
+    await flushPromises()
+    expect(w.find('.vsp-empty').text()).toBe('加载中…')
+    // 此前:行集清了,上一视图的截断 / 缓存副本 / 取数时间还挂着 —— 像是这次查询已经失败
+    expect(w.find('.vsp-truncated').exists()).toBe(false)
+    expect(w.find('.vsp-stale').exists()).toBe(false)
+    expect(w.find('.vsp-meta').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('二十轮 P2-02:注册表被截断时,受管位置上「不在取到的那一页里」的直接身份先按名精确确认 —— 确认有的照常沿用,不被替换', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias(`bulk-${i}`, 'fin-service')),
+    ] as never)
+    vi.mocked(listAliases).mockResolvedValueOnce(
+      { items: [alias('zz-query', 'fin-service')], total: 1, page: 1, pageSize: 200 } as never)
+    const s0 = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    expect(execValue(w)).toBe('__conflict__')
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    // 此前:zz-query 不在第一页,被当成悬空引用,步骤的服务 fin-dev(在第一页)顶替了它
+    expect(vi.mocked(listAliases).mock.calls[0][0]).toMatchObject({ q: 'zz-query', page: 1 })
+    expect(callUserOf(s0)).toBe('zz-query')
+    expect(s0.call?.headers).toEqual({})
+    expect(execValue(w)).toBe('__direct__')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'zz-query' })
+    w.unmount()
+  })
+
+  it('注册表被截断、按名精确确认「没有」:才算悬空,退到服务本身的条目(与不被截断时同一规则)', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias(`bulk-${i}`, 'fin-service')),
+    ] as never)
+    vi.mocked(listAliases).mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 200 } as never)
+    const s0 = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    w.unmount()
+  })
+
+  it('注册表被截断、按名确认只认名字完全相同的:子串命中的别的条目不算有 —— 仍是悬空,退到服务本身的条目', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias(`bulk-${i}`, 'fin-service')),
+    ] as never)
+    vi.mocked(listAliases).mockResolvedValueOnce(
+      { items: [alias('zz-query-2', 'fin-service')], total: 1, page: 1, pageSize: 200 } as never)
+    const s0 = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    w.unmount()
+  })
+
+  it('注册表被截断、按名确认还在路上:提示说正在按名确认;期间另选了执行人 —— 确认回来不盖掉后来的选择', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias(`bulk-${i}`, 'fin-service')),
+    ] as never)
+    const look = deferred<{ items: ReturnType<typeof alias>[]; total: number; page: number; pageSize: number }>()
+    vi.mocked(listAliases).mockImplementationOnce(() => look.promise as never)
+    const s0 = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).toContain('正在按名确认')
+    expect(execText(w, 'exec-direct-hint')).toContain('zz-query')
+    expect(callUserOf(s0)).toBe('zz-query')                  // 确认之前不动数据
+    await execSelect(w).setValue('p:keeper')                 // 等查询期间另选了执行人
+    await flushPromises()
+    expect(execValue(w)).toBe('p:keeper')
+    look.resolve({ items: [alias('zz-query', 'fin-service')], total: 1, page: 1, pageSize: 200 })
+    await flushPromises()
+    expect(execValue(w)).toBe('p:keeper')                    // 不被确认结果盖掉
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('注册表被截断、按名精确确认没查成:不改数据(真实存在的直接身份不能因为没在第一页就被换掉),提示点名它', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias(`bulk-${i}`, 'fin-service')),
+    ] as never)
+    vi.mocked(listAliases).mockRejectedValueOnce(new Error('boom'))
+    const s0 = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(execValue(w)).toBe('__conflict__')
+    expect(callUserOf(s0)).toBe('zz-query')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('没法确认')
+    expect(hint).toContain('zz-query')
     expect(hint).not.toContain('还不是已登记的条目')
     w.unmount()
   })

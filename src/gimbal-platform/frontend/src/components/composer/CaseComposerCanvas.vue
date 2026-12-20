@@ -577,13 +577,13 @@
       :entries="varRegistryEntries"
       @select="onVarPicked"
     />
-    <!-- 动态取数源选择器(§7 一查多填):行集/列序/降级态由 Canvas 拉取后
-         传入,选择器只做呈现与本地过滤。请求的时序(序号、快照、作废、选行前
-         核对归属)在 useValueSourceQuery 里 -->
+    <!-- 动态取数源选择器(§7 一查多填):行集/列序/降级态/参数面由 Canvas 拉取后
+         传入,选择器只做呈现与本地过滤。一次取数操作的全过程(点按钮 → 等视图
+         索引 → 参数面 → 拉行集 → 选行前核对归属)的时序在 useValueSourceQuery 里 -->
     <ValueSourcePicker
-      v-if="vsPicker.open"
-      v-model="vsPicker.open"
-      :view="vsPicker.group?.view ?? ''"
+      v-if="vsQuery.state.open"
+      :model-value="vsQuery.state.open"
+      :view="vsQuery.state.group?.view ?? ''"
       :label="vsQuery.state.label"
       :columns="vsQuery.state.columns"
       :rows="vsQuery.state.rows"
@@ -592,11 +592,12 @@
       :stale="vsQuery.state.stale"
       :loading="vsQuery.state.loading"
       :error="vsQuery.state.error"
-      :param-fields="vsPicker.paramFields"
-      :param-prefill="vsPicker.paramPrefill"
+      :param-fields="vsQuery.state.paramFields"
+      :param-prefill="vsQuery.state.paramPrefill"
+      @update:model-value="onVsToggle"
       @select="onVsSelect"
-      @refresh="onVsRefresh"
-      @query="onVsQuery"
+      @refresh="vsQuery.refresh()"
+      @query="vsQuery.query"
       @back-params="vsQuery.clearError()"
     />
 
@@ -665,7 +666,7 @@ import {
   listStrategyKinds, getStrategyKindFull, resolveResponsePaths,
   validateEndpointFieldStates,
 } from '@/api/scenario-composer'
-import { listAllAliases, type ServiceAliasRow } from '@/api/service-aliases'
+import { listAliases, listAllAliases, type ServiceAliasRow } from '@/api/service-aliases'
 import type { AuthDraftView } from '@/types/scenario-composer'
 import { getBindings as getCarryBindings, getDefaults as getCarryDefaults } from '@/api/carry'
 import { fetchQueryViewIndex, fetchQueryViewRows } from '@/api/query-views'
@@ -675,8 +676,8 @@ import type { TplRef } from '@/utils/tpl-refs'
 import { AUTH_REF_WHERE_LABEL, wholeAuthName } from '@/utils/auth-refs'
 import { useValueSourceQuery } from '@/composables/useValueSourceQuery'
 import {
-  describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
-  setStepExecutor, stepExecutorOf, unknownDirectOf, wrongServiceRefs, type StepExecutor,
+  danglingDirectOf, describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
+  setStepExecutor, stepExecutorOf, wrongServiceRefs, type DirectStatus, type StepExecutor,
 } from '@/utils/step-executor'
 import {
   PARTICIPANT_KEY_RE, participantsOnService, participantAddError,
@@ -1377,39 +1378,48 @@ function onVarPicked(tpl: string) {
   varPickerVal.value = null
 }
 
-// ── 动态取数源(2026-09-07 spec §7):一查多填选择器状态机 ──────────
-
-/** picker 全量状态(group 是扇出面:选行后按 g.fields 逐列落值)。 */
-interface VsPickerState {
-  open: boolean
-  group: ValueSourceGroup | null
-  /** 查钮点击字段的实例路径(数组语境锚:扇出写值沿它定位行实例) */
-  anchorPath: string
-  /** §13.5 参数面:stage params→rows */
-  stage: 'params' | 'rows'
-  paramFields: string[]
-  paramPrefill: Record<string, string>
-}
-/** 取数弹窗的「壳」:开没开、查的是哪一组、锚在哪、参数面。行集、加载态、
- *  错误与时序在 vsQuery(useValueSourceQuery)里 */
-const vsPicker = reactive<VsPickerState>({
-  open: false, group: null, anchorPath: '', stage: 'rows', paramFields: [], paramPrefill: {},
-})
+// ── 动态取数源(2026-09-07 spec §7):一查多填选择器 ──────────────────
 
 /** 取数最终会用的身份:执行人的名字;没有执行人 → 请求头里第一个身份引用
- *  (域内首键那条回退取的是本服务的已登记条目,不随步骤变) */
-function queryIdentityOf(step: StepView | null | undefined): string | null {
-  if (!step) return null
-  return stepExecutorOf(step, props.participants).name ?? firstHeaderAuthTagOf(step)
+ *  (域内首键那条回退取的是本服务的已登记条目,不随步骤变)。它是「这一次取数」
+ *  的归属之一 —— 变了,在途的操作与手里的候选就不算数 */
+function queryIdentityOf(step: StepView | null | undefined): string {
+  if (!step) return ''
+  return stepExecutorOf(step, props.participants).name ?? firstHeaderAuthTagOf(step) ?? ''
 }
+/** 作废的触发键 = 取数身份 + 闸的结果:执行人从明确变成「对不上」、引用与本步骤
+ *  的服务对不上,取数身份的名字可能没变(回退到请求头里的引用),但「现在可不可
+ *  取」变了 —— 只比名字会被蒙过去(第十九轮评审 P1-01、第二十轮评审 P2-03) */
+const queryWatchKey = computed(() =>
+  `${queryIdentityOf(currentStep.value)}|${queryBlockOf(currentStep.value)?.code ?? ''}`)
 
+/** 一次取数操作的全过程(点按钮 → 等视图索引 → 参数面 → 拉行集 → 选行前核对
+ *  归属)在 useValueSourceQuery 里;这里只说怎么取 */
 const vsQuery = useValueSourceQuery({
   current: () => currentStep.value
     ? { step: currentStep.value, stepIndex: activeStepIdx.value } : null,
-  active: () => vsPicker.open,
+  identity: queryIdentityOf,
   block: queryBlockOf,
+  // 参数面:等视图索引,按快照里的步骤算预填;取不到索引 = 无参(与此前一致)
+  paramFace: async (spec, step) => {
+    let entry: QueryViewIndexEntry | undefined
+    try {
+      entry = (await fetchQueryViewIndex()).find((v) => v.name === spec.view)
+    } catch {
+      entry = undefined
+    }
+    const fields = entry?.query_params ?? []
+    const prefill: Record<string, string> = {}
+    for (const p of fields) {
+      const v = (step.request?.body as Record<string, unknown> | undefined)?.[p]
+      prefill[p] = typeof v === 'string'
+        ? (v && !v.includes('${') ? v : '')
+        : (typeof v === 'number' || typeof v === 'boolean') && v !== null ? String(v) : ''
+    }
+    return { params: fields, prefill }
+  },
   prepare: ensureMyAccounts,
-  context: (owner) => resolveQueryContext(owner.step, owner.stepIndex),
+  context: (op) => resolveQueryContext(op.step, op.stepIndex),
   fetch: (ctx, view, refresh, params) => fetchQueryViewRows(view, {
     refresh, ...ctx,
     ...(params && Object.keys(params).length ? { params } : {}),
@@ -1421,11 +1431,15 @@ const vsQuery = useValueSourceQuery({
     return { label, columns: [...cols] }
   },
 })
-// 在途的请求与手里的候选都只属于「这一步、这个执行人」(第十九轮评审 P1-01):
-// 关弹窗、换步骤、改执行人 → 作废
-watch(() => vsPicker.open, (open) => { if (!open) vsQuery.invalidate() })
+// 一次取数操作只属于「这一步、这个身份」:换步骤、取数身份变了(含执行人变得
+// 不明确、引用与本步骤的服务对不上)→ 作废(第十九轮评审 P1-01;第二十轮评审
+// P1-01、P2-01、P2-03)
 watch(currentStep, () => { vsQuery.invalidate() })
-watch(() => queryIdentityOf(currentStep.value), () => { vsQuery.invalidate() })
+watch(queryWatchKey, () => { vsQuery.invalidate() })
+/** 弹窗自己要关(关闭钮 / 点遮罩):这次操作作废 */
+function onVsToggle(open: boolean): void {
+  if (!open) vsQuery.close()
+}
 
 /** 已查字段来源徽标(§7.5):path → view + 取数时间(会话级线索,
  *  重查覆写;钉 view 不钉 group — 拆组是渲染层视角)。 */
@@ -1556,67 +1570,18 @@ function anchorWritePath(
 }
 
 /** 查钮(§7.3):叶子绑定携带实例路径(数组行内含 [i]),分组键是
- *  模板路径 — 剥下标后匹配;命中 → 先定参数面(§13.5 索引)再开
- *  picker(锚定实例路径);无参视图直拉行集(现状零变化)。 */
-async function onFieldQuery(field: IOFieldBinding) {
+ *  模板路径 — 剥下标后匹配。命中 → 一次取数操作从这一下开始:快照(步骤、
+ *  下标、取数身份)→ 等视图索引定参数面(§13.5)→ 开选择器(锚定实例路径);
+ *  无参视图直拉行集。时序(操作序号、作废、选行前核对归属)都在
+ *  useValueSourceQuery 里 —— 等索引期间又点了别的取数按钮、换了步骤或身份,
+ *  这一下不再开弹窗(第十九轮评审 P1-01、第二十轮评审 P1-01)。参数面按快照
+ *  那一步算预填:同名约定预填 body 顶层字面量(模板串/空 → 留空手输 §13.6);
+ *  索引不可达按无参处理(rows 侧降级)。 */
+function onFieldQuery(field: IOFieldBinding): Promise<void> {
   const tmpl = toTemplatePath(field.path)
   const g = valueSourceGroups.value.find((x) => x.fields.some((f) => f.path === tmpl))
-  const step = currentStep.value
-  if (!g || !step) return
-  const idx = activeStepIdx.value
-  vsPicker.group = g
-  vsPicker.anchorPath = field.path
-  await primeParamFace(g)          // §13.5:先定参数面(索引),再开选择器
-  // 等索引期间换了步骤:不按旧步骤的分组开弹窗(第十九轮评审 P1-01)
-  if (currentStep.value !== step || activeStepIdx.value !== idx) return
-  vsQuery.clearError()             // R1 开壳清错:残错门控 template v-else 会困住参数面
-  vsPicker.open = true
-  if (!vsPicker.paramFields.length) void vsLoad(g, false, null)
-}
-
-/** §13.5 参数面:索引读 query_params;同名约定预填当前 step body 顶层
- *  字面量(模板串/空 → 留空手输 §13.6);索引不可达按无参处理(rows 侧降级)。 */
-async function primeParamFace(g: ValueSourceGroup) {
-  let entry: QueryViewIndexEntry | undefined
-  try {
-    const idx = await fetchQueryViewIndex()
-    entry = idx.find((v) => v.name === g.view)
-  } catch {
-    entry = undefined
-  }
-  const fields = entry?.query_params ?? []
-  vsPicker.paramFields = fields
-  const prefill: Record<string, string> = {}
-  for (const p of fields) {
-    const v = (currentStep.value?.request?.body as Record<string, unknown> | undefined)?.[p]
-    prefill[p] = typeof v === 'string'
-      ? (v && !v.includes('${') ? v : '')
-      : (typeof v === 'number' || typeof v === 'boolean') && v !== null ? String(v) : ''
-  }
-  vsPicker.paramPrefill = prefill
-  vsPicker.stage = fields.length ? 'params' : 'rows'
-}
-
-/** 参数段确认(§13.5):空值剔除(未填 = 未供给,后端缺键 422 兜底)→ 携参拉数。 */
-function onVsQuery(values: Record<string, string>) {
-  if (!vsPicker.group) return
-  const params: Record<string, string> = {}
-  for (const [k, v] of Object.entries(values)) {
-    const t = v.trim()
-    if (t) params[k] = t
-  }
-  void vsLoad(vsPicker.group, false, params)
-}
-
-/** 刷新钮:bypass L1/L2 缓存重拉(§7.3 refresh=1;§13.5 复用最近携参)。 */
-function onVsRefresh() {
-  if (vsPicker.group) vsLoad(vsPicker.group, true, vsQuery.state.params)
-}
-
-/** 拉行集:呈现列 = 行首键 label + 绑定显式列;ApiError → 降级态(§7.5)。
- *  时序(序号、快照、作废)在 useValueSourceQuery;这里只说怎么取。 */
-function vsLoad(g: ValueSourceGroup, refresh: boolean, params: Record<string, string> | null) {
-  return vsQuery.load({ view: g.view, fields: g.fields }, refresh, params)
+  if (!g) return Promise.resolve()
+  return vsQuery.open({ view: g.view, fields: g.fields }, field.path)
 }
 
 /**
@@ -1625,13 +1590,13 @@ function vsLoad(g: ValueSourceGroup, refresh: boolean, params: Record<string, st
  * 实例(异数组容器无实例可导 → 跳过同缺列)。徽标随落值字段同步亮起。
  */
 function onVsSelect(row: Record<string, unknown>) {
-  const g = vsPicker.group
+  const g = vsQuery.state.group
   const step = currentStep.value
   if (!g || !step) return
-  // 手里的候选还是这一步、这个执行人的吗(第十九轮评审 P1-01:旧身份的慢请求
-  // 取回的候选,不能写进新身份的请求)
+  // 手里的候选还是这一次操作、这一步、这个身份的吗(第十九轮评审 P1-01、第二十轮
+  // 评审 P2-03:旧身份 / 已不明确的身份取回的候选,不能写进请求)
   if (!vsQuery.owns()) { vsQuery.drop(); return }
-  const ctx = arrayContextOf(vsPicker.anchorPath)
+  const ctx = arrayContextOf(vsQuery.state.anchorPath)
   const arrTmpls = arrayContainerTemplates(step)
   const body = JSON.parse(JSON.stringify(step.request?.body ?? {}))
   const filled: Array<{ path: string }> = []
@@ -1649,7 +1614,7 @@ function onVsSelect(row: Record<string, unknown>) {
   for (const { path } of filled) {
     vsBadges.value[path] = { view: g.view, fetchedAt: vsQuery.state.fetchedAt }
   }
-  vsPicker.open = false
+  vsQuery.close()
 }
 
 // ── 策略角标(需求1):字段行尾显示已挂策略,点击跳转下方策略卡 ──────
@@ -2040,6 +2005,9 @@ const registryLoaded = ref(false)
 async function reloadRegistry() {
   registryDegraded.value = false
   registryLoaded.value = false
+  // 上一份注册表上按名确认过的结论不再作数
+  confirmedRegistered.value = new Set()
+  confirmedUnregistered.value = new Set()
   try {
     const rows = await listAllAliases()
     registeredAliases.value = rows
@@ -2423,32 +2391,51 @@ const executorExtraNote = computed<string | null>(() => {
 const directHintStep = ref<StepView | null>(null)
 const execSelectEl = ref<HTMLSelectElement | null>(null)
 watch(currentStep, () => { directHintStep.value = null })
-/** 可用的直接身份 = 已登记的身份条目,或待保存的身份草稿(保存时就有了)。
- *  注册表还没回来 / 没取到时,没登记的都算不上可用 —— 提示里另有说明 */
+/** 一个名字能不能当直接身份用(三种状态见 utils/step-executor 的 DirectStatus):
+ *  已登记的身份条目、待保存的身份草稿、注册表被截断时按名精确确认过的 → 可用;
+ *  确认没有的 → 悬空;注册表没回来 / 没取到 / 被截断时,不在手里的 → 没法确认
+ *  (没在取到的那一页里不等于没有 —— 第十九轮评审 P2-02、第二十轮评审 P2-02) */
 const pendingAuthNames = computed(() => new Set((props.authDrafts ?? []).map((d) => d.name)))
-function isKnownDirect(name: string): boolean {
-  return registeredByName.value.has(name) || pendingAuthNames.value.has(name)
+/** 注册表被截断时按名精确确认过的:确认有的 / 确认没有的(重拉注册表时清掉) */
+const confirmedRegistered = ref(new Set<string>())
+const confirmedUnregistered = ref(new Set<string>())
+function directStatusOf(name: string): DirectStatus {
+  if (registeredByName.value.has(name) || pendingAuthNames.value.has(name)
+    || confirmedRegistered.value.has(name)) {
+    return 'usable'
+  }
+  if (confirmedUnregistered.value.has(name)) return 'dangling'
+  if (!registryLoaded.value || registryDegraded.value || registryTruncated.value) return 'unknown'
+  return 'dangling'
 }
+/** 正在按名精确确认的名字(界面态,不入步骤数据):提示据此说「正在确认」 */
+const confirmingDirect = ref<string[]>([])
 const executorDirectHint = computed<string | null>(() => {
   if (!directHintStep.value) return null
   if (executor.value.kind === 'direct') return null   // 之后在「服务」里选了已登记条目:有了直接身份
   const step = directHintStep.value
   const svc = stepService(step) ?? ''
-  // 说清当时为什么没有可用的直接身份 —— 随注册表的状态重算(第十九轮评审 P3-01:
+  // 说清当时为什么没有落下直接身份 —— 随注册表的状态重算(第十九轮评审 P3-01:
   // 注册表回来之前不能下「不是已登记的条目」的结论,回来之后这句也不能还留着)
-  if (directIdentityOf(step, props.participants, svc, isKnownDirect)) {
-    // 注册表回来之后有可用的了:不替用户补做选择(那是 TA 的决定),请 TA 再选一次
+  const pick = directIdentityOf(step, props.participants, svc, directStatusOf)
+  if (pick.kind === 'use') {
+    // 注册表回来(或按名确认)之后有可用的了:不替用户补做选择(那是 TA 的决定),请 TA 再选一次
     return '现在有可用的直接身份了 —— 再选一次「直接身份」即可。'
   }
-  if (!registryLoaded.value) return '正在确认已登记的身份条目… 稍后再选一次「直接身份」。'
-  if (registryDegraded.value) {
-    return '已登记的身份条目没取到(加载失败),没法判断哪个身份可用 —— 点上方注册表横幅里的「重试」,再选「直接身份」。'
+  if (confirmingDirect.value.length) {
+    return `正在按名确认 ${confirmingDirect.value.join('、')} 是不是已登记的身份条目…`
   }
-  if (registryTruncated.value) {
-    return '已登记的身份条目超过 200 条、列表被截断,没法确认哪个身份可用 —— 在上方「服务」里选一个已登记的条目,选中的条目就是执行人。'
+  if (pick.kind === 'unknown') {
+    if (!registryLoaded.value) return '正在确认已登记的身份条目… 稍后再选一次「直接身份」。'
+    if (registryDegraded.value) {
+      return '已登记的身份条目没取到(加载失败),没法判断哪个身份可用 —— 点上方注册表横幅里的「重试」,再选「直接身份」。'
+    }
+    // 被截断、按名也没确认成:没在取到的那一页里不等于没有 —— 不改这一步的执行人
+    return `没法确认 ${pick.names.join('、')} 是不是已登记的身份条目(已登记的条目超过 200 条、列表被截断) —— 不改这一步的执行人。`
+      + '稍后再选一次「直接身份」,或在上方「服务」里选一个已登记的条目,选中的条目就是执行人。'
   }
-  // 悬空的直接身份(没登记、也不是待保存的草稿)不沿用 —— 点名它,让用户知道要重新选
-  const dangling = unknownDirectOf(step, props.participants, isKnownDirect)
+  // 悬空的直接身份(确认没登记、也不是待保存的草稿)不沿用 —— 点名它,让用户知道要重新选
+  const dangling = danglingDirectOf(step, props.participants, directStatusOf)
   const why = dangling ? `步骤里引用的 ${dangling} 不是已登记的条目,也不是待保存的身份草稿;` : ''
   const where = svc ? `服务 ${svc} 还不是已登记的条目` : '这一步还没有选服务'
   return `直接身份要用已登记的身份条目:${why}${where} —— 在上方「服务」里选一个已登记的条目,选中的条目就是执行人。`
@@ -2456,6 +2443,32 @@ const executorDirectHint = computed<string | null>(() => {
 /** 不改数据的选择(选「直接身份」却没有可用的):把下拉在页面上的选中项拨回当前值 */
 function syncExecSelect(): void {
   if (execSelectEl.value) execSelectEl.value.value = executorModel.value
+}
+
+/** 注册表被截断、受管位置上有没法确认的直接身份:按名精确查一次(带 q 的分页
+ *  读面,只认这一页里名字完全相同的),不为了一个名字去拉整个注册表 —— 这是
+ *  用户这一下选择的一部分,查完接着做完(第二十轮评审 P2-02):确认有的照常沿用
+ *  (它可能正是受管位置上那一个);确认没有的才算悬空,按既定规则退到服务本身
+ *  的条目;没查成的保持「没法确认」、不动数据。等查询期间换了步骤、或用户另选
+ *  了执行人(去处提示随之收起),这一下选择不再接着做 —— 不能盖掉后来的选择 */
+async function confirmDirectThenApply(names: string[], step: StepView): Promise<void> {
+  confirmingDirect.value = names
+  try {
+    for (const name of names) {
+      try {
+        const page = await listAliases({ q: name, page: 1, page_size: 200 })
+        if (page.items.some((a) => a.aliasName === name)) confirmedRegistered.value.add(name)
+        else confirmedUnregistered.value.add(name)
+      } catch {
+        // 没查成:保持「没法确认」
+      }
+    }
+  } finally {
+    confirmingDirect.value = []
+  }
+  if (currentStep.value !== step || directHintStep.value !== step) return
+  const pick = directIdentityOf(step, props.participants, stepService(step) ?? '', directStatusOf)
+  if (pick.kind === 'use') setStepExecutor(step, pick.name)
 }
 
 /** 选执行人 = 受管的几处归一到这一个身份(utils/step-executor;切换时另一处
@@ -2477,17 +2490,19 @@ function onExecutorChange(value: string): void {
   }
   if (value === EXEC_DIRECT) {
     // 用哪一个由 directIdentityOf 定:受管的几处里**可用的**直接身份(悬空的不算,
-    // 第十九轮评审 P2-02)→ 服务本身是可用的身份条目 → 没有可用的
-    const direct = directIdentityOf(step, props.participants, svc, isKnownDirect)
-    if (!direct) {
-      // 没有可用的直接身份(受管的几处里没有直接身份,服务也不是已登记条目):
-      // 不改数据 —— 既不清掉现在的执行人,也不落到「不带身份」(选了直接身份却
-      // 静默换成别的,与这次要修的缺陷是同一类);下拉弹回原值,明说去哪里选
+    // 第十九轮评审 P2-02;没法确认的不下结论,第二十轮评审 P2-02)→ 服务本身是
+    // 可用的身份条目 → 没有可用的
+    const pick = directIdentityOf(step, props.participants, svc, directStatusOf)
+    if (pick.kind !== 'use') {
+      // 没有可用的 / 没法确认:不改数据 —— 既不清掉现在的执行人,也不落到「不带
+      // 身份」(选了直接身份却静默换成别的,与第十八轮要修的缺陷是同一类);下拉
+      // 弹回原值,明说去处。被截断的先按名精确确认,确认有的接着做完这一下选择
       directHintStep.value = step
       void nextTick(syncExecSelect)
+      if (pick.kind === 'unknown' && registryTruncated.value) void confirmDirectThenApply(pick.names, step)
       return
     }
-    setStepExecutor(step, direct)
+    setStepExecutor(step, pick.name)
     return
   }
   setStepExecutor(step, null)

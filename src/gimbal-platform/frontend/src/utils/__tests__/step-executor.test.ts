@@ -2,8 +2,8 @@
  *  画布下拉显示的、取数用的、写回去的必须是同一个身份。 */
 import { describe, it, expect } from 'vitest'
 import {
-  describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
-  setStepExecutor, stepExecutorOf, unknownDirectOf, wrongServiceRefs,
+  danglingDirectOf, describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
+  setStepExecutor, stepExecutorOf, wrongServiceRefs, type DirectStatus,
 } from '@/utils/step-executor'
 import { authRefSitesOf, type AuthRefSite, type AuthRefWhere } from '@/utils/auth-refs'
 import type { ScenarioParticipant, StepView } from '@/types/plate'
@@ -182,68 +182,96 @@ describe('setStepExecutor(写)', () => {
 })
 
 describe('directIdentityOf(选「直接身份」该用哪一个;第十八轮评审 P1-01)', () => {
-  const isRegistered = (n: string) => n === 'fin-dev' || n === 'qa1'
+  const registered = ['fin-dev', 'qa1']
+  /** 注册表完整:登记了的可用,没登记的悬空 */
+  const status = (n: string): DirectStatus => (registered.includes(n) ? 'usable' : 'dangling')
+  const USE = (name: string) => ({ kind: 'use', name })
+  const NONE = { kind: 'none' }
 
   it('受管的几处里已有直接身份:call.user 里的沿用;只有请求头里有 → 用请求头里的', () => {
     expect(directIdentityOf(
       step({ user: 'qa1', headers: { Authorization: '${auth.p-maker-fin-order.token}' } }),
-      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+      PARTS, 'fin.order', status)).toEqual(USE('qa1'))
     expect(directIdentityOf(
       step({ user: 'p-maker-fin-order', headers: { Authorization: '${auth.qa1.token}' } }),
-      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+      PARTS, 'fin.order', status)).toEqual(USE('qa1'))
   })
 
   it('call.user 引用的是参与者标签 → 不算直接身份(此前被沿用:选了直接身份、留了参与者)', () => {
     // 两处都是标签:受管的几处里没有直接身份 → 服务是已登记条目就用它
-    expect(directIdentityOf(step({ user: 'p-maker-fin-order' }), PARTS, 'fin-dev', isRegistered))
-      .toBe('fin-dev')
-    // 服务不是已登记条目 → null(没有可用的直接身份,调用面不改数据、明说去哪里选)
-    expect(directIdentityOf(step({ user: 'p-maker-fin-order' }), PARTS, 'fin.order', isRegistered))
-      .toBeNull()
-    expect(directIdentityOf(step({}), PARTS, 'fin.order', isRegistered)).toBeNull()
-    expect(directIdentityOf(step({}), PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
+    expect(directIdentityOf(step({ user: 'p-maker-fin-order' }), PARTS, 'fin-dev', status))
+      .toEqual(USE('fin-dev'))
+    // 服务不是已登记条目 → none(没有可用的直接身份,调用面不改数据、明说去哪里选)
+    expect(directIdentityOf(step({ user: 'p-maker-fin-order' }), PARTS, 'fin.order', status))
+      .toEqual(NONE)
+    expect(directIdentityOf(step({}), PARTS, 'fin.order', status)).toEqual(NONE)
+    expect(directIdentityOf(step({}), PARTS, 'fin-dev', status)).toEqual(USE('fin-dev'))
   })
 
   it('两处都是直接身份且不同:沿用 call.user 里的(执行用户)', () => {
     expect(directIdentityOf(
       step({ user: 'qa1', headers: { Authorization: '${auth.qa9.token}' } }),
-      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+      PARTS, 'fin.order', status)).toEqual(USE('qa1'))
   })
 
   it('别处的身份引用、带字面量的手写凭证都不是候选;没有服务 / 空步骤安全', () => {
     expect(directIdentityOf(
       step({ headers: { 'X-Extra': '${auth.qa9.token}', Authorization: 'Bearer ${auth.qa8.token}' } }),
-      PARTS, 'fin.order', isRegistered)).toBeNull()
-    expect(directIdentityOf(null, PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
-    expect(directIdentityOf(step({}), PARTS, '', isRegistered)).toBeNull()
+      PARTS, 'fin.order', status)).toEqual(NONE)
+    expect(directIdentityOf(null, PARTS, 'fin-dev', status)).toEqual(USE('fin-dev'))
+    expect(directIdentityOf(step({}), PARTS, '', status)).toEqual(NONE)
     // 别处引用的是已登记的条目也不算:它不归执行人管,不是「这一步已有的直接身份」
     const dangling = step({ user: 'missing-qa', headers: { 'X-Extra': '${auth.qa1.token}' } })
-    expect(directIdentityOf(dangling, PARTS, 'fin.order', isRegistered)).toBeNull()
-    expect(unknownDirectOf(dangling, PARTS, isRegistered)).toBe('missing-qa')
+    expect(directIdentityOf(dangling, PARTS, 'fin.order', status)).toEqual(NONE)
+    expect(danglingDirectOf(dangling, PARTS, status)).toBe('missing-qa')
   })
 
   it('受管的几处里的直接身份必须可用(已登记 / 待保存的草稿):悬空的引用不算,退到服务本身(第十九轮评审 P2-02)', () => {
     const s = step({ user: 'p-maker-fin-order', headers: { Authorization: '${auth.missing-qa.token}' } })
     // 此前:missing-qa 只因「不是参与者标签」被当成已有的直接身份沿用
-    expect(directIdentityOf(s, PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
-    expect(directIdentityOf(s, PARTS, 'fin.order', isRegistered)).toBeNull()
-    expect(unknownDirectOf(s, PARTS, isRegistered)).toBe('missing-qa')
+    expect(directIdentityOf(s, PARTS, 'fin-dev', status)).toEqual(USE('fin-dev'))
+    expect(directIdentityOf(s, PARTS, 'fin.order', status)).toEqual(NONE)
+    expect(danglingDirectOf(s, PARTS, status)).toBe('missing-qa')
     // 可用的直接身份照旧优先于服务本身
-    expect(directIdentityOf(step({ user: 'qa1' }), PARTS, 'fin-dev', isRegistered)).toBe('qa1')
+    expect(directIdentityOf(step({ user: 'qa1' }), PARTS, 'fin-dev', status)).toEqual(USE('qa1'))
     expect(directIdentityOf(
       step({ user: 'missing-a', headers: { Authorization: '${auth.missing-b.token}' } }),
-      PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
+      PARTS, 'fin-dev', status)).toEqual(USE('fin-dev'))
   })
 
-  it('悬空的与可用的各一处:用可用的那一处;没有悬空引用时 unknownDirectOf = null', () => {
+  it('悬空的与可用的各一处:用可用的那一处;没有悬空引用时 danglingDirectOf = null', () => {
     expect(directIdentityOf(
       step({ user: 'missing-a', headers: { Authorization: '${auth.qa1.token}' } }),
-      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+      PARTS, 'fin.order', status)).toEqual(USE('qa1'))
     expect(directIdentityOf(
       step({ user: 'qa1', headers: { Authorization: '${auth.missing-b.token}' } }),
-      PARTS, 'fin.order', isRegistered)).toBe('qa1')
-    expect(unknownDirectOf(step({ user: 'qa1' }), PARTS, isRegistered)).toBeNull()
-    expect(unknownDirectOf(null, PARTS, isRegistered)).toBeNull()
+      PARTS, 'fin.order', status)).toEqual(USE('qa1'))
+    expect(danglingDirectOf(step({ user: 'qa1' }), PARTS, status)).toBeNull()
+    expect(danglingDirectOf(null, PARTS, status)).toBeNull()
+  })
+
+  it('没法确认的不下结论(第二十轮评审 P2-02):受管位置上有一个没法确认的,就不越过它去用别的;服务本身没法确认也一样', () => {
+    // 注册表被截断:zz-query 不在取到的那一页里(没法确认),fin-dev 在(可用)
+    const truncated = (n: string): DirectStatus =>
+      (n === 'zz-query' ? 'unknown' : status(n))
+    const s = step({ user: 'zz-query', headers: { Authorization: '${auth.p-maker-fin-order.token}' } })
+    // 此前:zz-query 被当成悬空引用,服务本身的 fin-dev 顶替了它
+    expect(directIdentityOf(s, PARTS, 'fin-dev', truncated)).toEqual({ kind: 'unknown', names: ['zz-query'] })
+    // 没法确认的不是悬空:提示不能对它下「不是已登记的条目」的结论
+    expect(danglingDirectOf(s, PARTS, truncated)).toBeNull()
+    // 按名确认有了 → 照常沿用
+    expect(directIdentityOf(s, PARTS, 'fin-dev', (n) => (n === 'zz-query' ? 'usable' : status(n))))
+      .toEqual(USE('zz-query'))
+    // 按名确认没有(悬空)→ 才退到服务本身
+    expect(directIdentityOf(s, PARTS, 'fin-dev', (n) => (n === 'fin-dev' ? 'usable' : 'dangling')))
+      .toEqual(USE('fin-dev'))
+    // 受管位置上确认没有、服务本身没法确认 → 同样不下结论
+    expect(directIdentityOf(step({ user: 'missing-qa' }), PARTS, 'svc-x', (n) => (n === 'svc-x' ? 'unknown' : 'dangling')))
+      .toEqual({ kind: 'unknown', names: ['svc-x'] })
+    // 多个没法确认的都点名(call.user 在前)
+    expect(directIdentityOf(
+      step({ user: 'zz-a', headers: { Authorization: '${auth.zz-b.token}' } }),
+      PARTS, '', () => 'unknown')).toEqual({ kind: 'unknown', names: ['zz-a', 'zz-b'] })
   })
 })
 

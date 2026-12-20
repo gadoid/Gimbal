@@ -15,10 +15,11 @@
  *   读  = stepExecutorOf(受管的几处恰好一个名字才是执行人;对不上 = conflict);
  *   写  = setStepExecutor(受管的几处先归一,再写新的;别处不动);
  *   取数 = 用执行人的名字(执行人是参与者 = 它的认证标签);
- *   选「直接身份」= directIdentityOf(只复用可用的直接身份;没有可用的不猜);
+ *   选「直接身份」= directIdentityOf(只复用可用的直接身份;没有可用的不猜,
+ *     没法确认的不下结论);
  *   参与者的标签与本步骤的服务对不对得上 = participantServiceMismatch(执行人的
  *   那一处)、wrongServiceRefs(步骤里每一处引用;对不上不取数 —— 第十八轮评审
- *   P1-01、P2-01,第十九轮评审 P2-01、P2-02)。
+ *   P1-01、P2-01,第十九轮评审 P2-01、P2-02,第二十轮评审 P2-02)。
  */
 import type { ScenarioParticipant, StepView } from '@/types/plate'
 import { authRefSitesOf, wholeAuthName, AUTH_REF_WHERE_LABEL, type AuthRefSite } from './auth-refs'
@@ -61,41 +62,67 @@ export function describeSite(site: AuthRefSite, participants?: ScenarioParticipa
   return `${where} → ${who}`
 }
 
+/** 一个名字能不能当「直接身份」用(第十九轮评审 P2-02、第二十轮评审 P2-02):
+ *  usable   = 已登记的身份条目,或待保存的身份草稿;
+ *  dangling = 确认没有(没登记、也不是草稿);
+ *  unknown  = 没法确认 —— 注册表没回来 / 没取到 / 被截断:没在取到的那一页里
+ *             不等于没有,真实存在的条目不能因为这样被换掉。 */
+export type DirectStatus = 'usable' | 'dangling' | 'unknown'
+
+/** 选「直接身份」该用哪一个:
+ *  use      = 沿用这一个;
+ *  none     = 确认没有可用的直接身份;
+ *  unknown  = 有没法确认的 —— 不下结论,调用面不改数据、把这些名字说出来
+ *             (或先按名精确确认)。 */
+export type DirectPick =
+  | { kind: 'use'; name: string }
+  | { kind: 'none' }
+  | { kind: 'unknown'; names: string[] }
+
 /** 用户选「直接身份」时该用哪一个(第十八轮评审 P1-01:此前把 call.user 一律
  *  当成直接身份沿用 —— 它也可以引用参与者标签,沿用等于「选了直接身份、留了
  *  参与者」;两处对不上时还会把真正的直接身份清掉)。
  *
  *  候选按序:
  *  ① 受管的几处里已有的**可用的直接身份** —— 引用的名字既不是参与者标签,
- *     又是可用的(已登记的身份条目 / 待保存的身份草稿,由 ``isKnown`` 判):
- *     call.user 优先,其次整条模板的 Authorization(按请求头顺序)—— 对不上时
- *     两边各留了一个,选「直接身份」就是留这一边;
+ *     状态又是 usable(由 ``statusOf`` 判):call.user 优先,其次整条模板的
+ *     Authorization(按请求头顺序)—— 对不上时两边各留了一个,选「直接身份」
+ *     就是留这一边;
  *  ② 步骤的服务本身是可用的身份条目(与「服务」下拉选中已登记条目同一口径);
- *  ③ 都没有 → null:**没有可用的直接身份** —— 调用面不改数据(既不清掉现在的
- *     执行人、也不落到「不带身份」),明说去「服务」里选登记条目。
+ *  ③ 都没有 → none:**没有可用的直接身份** —— 调用面不改数据(既不清掉现在
+ *     的执行人、也不落到「不带身份」),明说去「服务」里选登记条目。
  *
- *  「可用」要单独判(第十九轮评审 P2-02):悬空的引用(没登记、也不是待保存的
- *  草稿)只是「不是参与者标签」,不是可用的身份 —— 沿用它等于把一个坏引用当成
- *  已经解决好的冲突;哪一处是悬空的由 :func:`unknownDirectOf` 给调用面去说。 */
+ *  受管位置上只要有**没法确认**的直接身份,就不下结论(第二十轮评审 P2-02):它
+ *  可能正是「这一步已有的那一个」,越过它去用别的(比如服务本身的条目)等于把
+ *  一个真实存在的身份换掉。悬空的引用(确认没有)不算可用的身份;哪一处是悬空
+ *  的由 :func:`danglingDirectOf` 给调用面去说。 */
 export function directIdentityOf(
   step: StepView | null | undefined,
   participants: ScenarioParticipant[] | null | undefined,
   service: string | null | undefined,
-  isKnown: (name: string) => boolean,
-): string | null {
-  const known = managedDirectSites(step, participants).find((s) => isKnown(s.name))
-  if (known) return known.name
-  return service && isKnown(service) ? service : null
+  statusOf: (name: string) => DirectStatus,
+): DirectPick {
+  const sites = managedDirectSites(step, participants)
+  const unknown = sites.filter((s) => statusOf(s.name) === 'unknown')
+  if (unknown.length) return { kind: 'unknown', names: unknown.map((s) => s.name) }
+  const usable = sites.find((s) => statusOf(s.name) === 'usable')
+  if (usable) return { kind: 'use', name: usable.name }
+  if (service) {
+    const st = statusOf(service)
+    if (st === 'unknown') return { kind: 'unknown', names: [service] }
+    if (st === 'usable') return { kind: 'use', name: service }
+  }
+  return { kind: 'none' }
 }
 
-/** 受管的几处里**不可用**的直接身份(没登记、也不是待保存的草稿):选「直接
+/** 受管的几处里**悬空**的直接身份(确认没登记、也不是待保存的草稿):选「直接
  *  身份」时不会被沿用;调用面拿它在提示里点名,让用户重新选。没有 → null */
-export function unknownDirectOf(
+export function danglingDirectOf(
   step: StepView | null | undefined,
   participants: ScenarioParticipant[] | null | undefined,
-  isKnown: (name: string) => boolean,
+  statusOf: (name: string) => DirectStatus,
 ): string | null {
-  return managedDirectSites(step, participants).find((s) => !isKnown(s.name))?.name ?? null
+  return managedDirectSites(step, participants).find((s) => statusOf(s.name) === 'dangling')?.name ?? null
 }
 
 /** 受管的几处里引用的名字不是参与者标签的那些,call.user 在前、整条模板的
