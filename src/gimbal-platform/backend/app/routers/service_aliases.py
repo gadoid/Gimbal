@@ -94,12 +94,15 @@ async def list_aliases(
     user: CurrentUser, db: DbSession,
     base: str | None = Query(default=None),
     q: str | None = Query(default=None, max_length=128),
+    # 条目名精确过滤(第二十一轮评审 P2-03):q 是子串模糊匹配且分页,画布「按名
+    # 确认某一条目在不在」需要真正精确的读面
+    alias: str | None = Query(default=None, max_length=128),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=100, ge=1, le=200),
 ) -> AliasListOut:
-    """M4(§6.3):Page 信封 + ``q``(alias/base/display 子串)下推。"""
+    """M4(§6.3):Page 信封 + ``q``(alias/base/display 子串)+ ``alias``(条目名精确)下推。"""
     items, total = await service_aliases.list_aliases(
-        db, base=base, q=q, page=page, page_size=page_size)
+        db, base=base, q=q, alias=alias, page=page, page_size=page_size)
     return AliasListOut(
         items=[AliasOut.model_validate(a) for a in items],
         total=total, page=page, page_size=page_size,

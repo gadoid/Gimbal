@@ -63,11 +63,17 @@ async def _kinds_of(db: AsyncSession, base_services: set[str]) -> dict[str, str]
 
 async def list_aliases(
     db: AsyncSession, *, base: str | None = None, q: str | None = None,
-    page: int = 1, page_size: int = 100,
+    alias: str | None = None, page: int = 1, page_size: int = 100,
 ) -> tuple[list[dict], int]:
     """M4(§6.3):q(alias/base/display 子串)+ base 精确 + Page 信封。
-    返回 (当前页 dicts, 全量 total)。"""
+    返回 (当前页 dicts, 全量 total)。
+
+    ``alias`` = 条目名**精确**过滤:``q`` 是子串模糊匹配且分页,「按名确认某一条目
+    在不在」用它,同名条目落在后页就被当成没有(第二十一轮评审 P2-03);与 ``q``
+    可叠加(各自独立过滤)。"""
     stmt = select(ServiceIdentity)
+    if alias is not None:
+        stmt = stmt.where(ServiceIdentity.alias_name == alias)
     if base is not None:
         stmt = stmt.where(ServiceIdentity.base_service == base)
     if q:

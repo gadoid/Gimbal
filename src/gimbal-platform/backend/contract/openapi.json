@@ -28340,7 +28340,7 @@
     },
     "/api/service-aliases": {
       "get": {
-        "description": "M4(§6.3):Page 信封 + ``q``(alias/base/display 子串)下推。",
+        "description": "M4(§6.3):Page 信封 + ``q``(alias/base/display 子串)+ ``alias``(条目名精确)下推。",
         "operationId": "list_aliases_api_service_aliases_get",
         "parameters": [
           {
@@ -28374,6 +28374,23 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "alias",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Alias"
             }
           },
           {

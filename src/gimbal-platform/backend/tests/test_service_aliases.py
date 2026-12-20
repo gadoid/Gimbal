@@ -17,7 +17,7 @@ from app.services import carry_store
 from app.services.carry_injection import build_carry_context
 
 from .conftest import seed_identity_fixture
-from .helpers import make_draft as _draft, wait_until as _wait
+from .helpers import make_draft as _draft, register_and_login_as, wait_until as _wait
 from .test_carry_api import _admin
 from .test_run_bindings_injection import _last_config_json, _seed_scenario  # noqa: F401 复用
 from .test_run_m1_capabilities import _patch_launch_capture, _run_payload
@@ -301,6 +301,49 @@ async def test_kind_default_plate_and_external_requires_base_service(
     kinds = {i["aliasName"]: i["kind"] for i in r.json()["items"]}
     assert kinds["fin-service-uat"] == "plate"
     assert kinds["pay-gw"] == "integration"
+
+
+async def test_list_alias_exact_filter(client, fresh_db, plate):
+    """列表读面的 ``alias`` = 条目名精确过滤(第二十一轮评审 P2-03)。
+
+    ``q`` 是 alias/base/display 的子串模糊匹配且分页:画布「按名确认某一条目在
+    不在」此前用它 —— 同名条目落在后页就被当成没有,真实存在的身份被换掉。
+    精确过滤只返回名字完全相同的条目;``q`` 的子串语义不变;两者可叠加。"""
+    await _env_id()
+    admin = await _admin(client)
+    for name in ("fin-dev", "fin-dev-2", "x-fin-dev"):
+        await _seed_identity(alias=name, base="fin-service")
+
+    # 精确:只回名字完全相同的那一条
+    r = await client.get("/api/service-aliases", headers=admin,
+                         params={"alias": "fin-dev"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [i["aliasName"] for i in body["items"]] == ["fin-dev"]
+    assert body["total"] == 1
+    # 确认没有:空页,total = 0(不是 404 —— 它是列表读面的过滤条件)
+    r = await client.get("/api/service-aliases", headers=admin,
+                         params={"alias": "no-such-alias"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["items"], r.json()["total"]) == ([], 0)
+    # q 照旧是子串匹配:三条都命中(改前改后一致,钉住语义没被顺手改掉)
+    r = await client.get("/api/service-aliases", headers=admin,
+                         params={"q": "fin-dev"})
+    assert sorted(i["aliasName"] for i in r.json()["items"]) == [
+        "fin-dev", "fin-dev-2", "x-fin-dev"]
+    # 叠加:alias 精确 ∧ q 子串
+    r = await client.get("/api/service-aliases", headers=admin,
+                         params={"alias": "fin-dev-2", "q": "dev-2"})
+    assert [i["aliasName"] for i in r.json()["items"]] == ["fin-dev-2"]
+    r = await client.get("/api/service-aliases", headers=admin,
+                         params={"alias": "fin-dev-2", "q": "nope"})
+    assert r.json()["total"] == 0
+    # 读全员:普通用户也能按名精确查
+    r = await client.get(
+        "/api/service-aliases",
+        headers=await register_and_login_as(client, "exact_member", "pw123456", role="user"),
+        params={"alias": "x-fin-dev"})
+    assert [i["aliasName"] for i in r.json()["items"]] == ["x-fin-dev"]
 
 
 async def test_classify_services_three_buckets(fresh_db, plate):
