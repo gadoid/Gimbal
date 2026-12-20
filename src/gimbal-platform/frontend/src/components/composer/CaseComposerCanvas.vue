@@ -676,8 +676,9 @@ import type { TplRef } from '@/utils/tpl-refs'
 import { AUTH_REF_WHERE_LABEL, wholeAuthName } from '@/utils/auth-refs'
 import { sameRefs, useValueSourceQuery } from '@/composables/useValueSourceQuery'
 import {
-  danglingDirectOf, describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
-  setStepExecutor, stepExecutorOf, wrongServiceRefs, type DirectStatus, type StepExecutor,
+  danglingDirectOf, describeSite, directIdentityOf, executorStampOf, isExecutorSite,
+  participantServiceMismatch, setStepExecutor, stepExecutorOf, wrongServiceRefs,
+  type DirectStatus, type StepExecutor,
 } from '@/utils/step-executor'
 import {
   PARTICIPANT_KEY_RE, participantsOnService, participantAddError,
@@ -1380,18 +1381,23 @@ function onVarPicked(tpl: string) {
 
 // ── 动态取数源(2026-09-07 spec §7):一查多填选择器 ──────────────────
 
-/** 取数最终会用的身份:执行人的名字;没有执行人 → 请求头里第一个身份引用
- *  (域内首键那条回退取的是本服务的已登记条目,不随步骤变)。它是「这一次取数」
- *  的归属之一 —— 变了,在途的操作与手里的候选就不算数 */
+/** 取数最终会用的身份:执行人的名字;没有执行人 → 请求头里第一个身份引用;都没有
+ *  → 按步骤的服务回退到本服务的登记条目(那一条不在这里:服务单独记 —— 见
+ *  queryWatchKey 与取数操作的快照)。它是「这一次取数」的归属之一 —— 变了,在途
+ *  的操作与手里的候选就不算数 */
 function queryIdentityOf(step: StepView | null | undefined): string {
   if (!step) return ''
   return stepExecutorOf(step, props.participants).name ?? firstHeaderAuthTagOf(step) ?? ''
 }
-/** 作废的触发键 = 取数身份 + 闸的结果:执行人从明确变成「对不上」、引用与本步骤
- *  的服务对不上,取数身份的名字可能没变(回退到请求头里的引用),但「现在可不可
- *  取」变了 —— 只比名字会被蒙过去(第十九轮评审 P1-01、第二十轮评审 P2-03) */
+/** 作废的触发键 = 步骤的服务 + 取数身份 + 闸的结果:
+ *  · 服务:没有执行人、请求头里也没有身份引用时,取数最终用的身份按服务回退到本
+ *    服务的登记条目 —— 两个服务算出来的身份名字都是空,只比名字看不出换了服务
+ *    (第二十二轮评审 P2-01);
+ *  · 闸:执行人从明确变成「对不上」、引用与本步骤的服务对不上,取数身份的名字
+ *    可能没变(回退到请求头里的引用),但「现在可不可取」变了 —— 只比名字会被蒙
+ *    过去(第十九轮评审 P1-01、第二十轮评审 P2-03) */
 const queryWatchKey = computed(() =>
-  `${queryIdentityOf(currentStep.value)}|${queryBlockOf(currentStep.value)?.code ?? ''}`)
+  `${stepService(currentStep.value)}|${queryIdentityOf(currentStep.value)}|${queryBlockOf(currentStep.value)?.code ?? ''}`)
 
 /** 取数锚点沿实例路径经过的每一层数组:此刻的长度、那一行(拍平成一个列表,按
  *  位置比对)。行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 为 A
@@ -1425,6 +1431,7 @@ const vsQuery = useValueSourceQuery({
   current: () => currentStep.value
     ? { step: currentStep.value, stepIndex: activeStepIdx.value } : null,
   identity: queryIdentityOf,
+  service: (step) => stepService(step),
   anchor: anchorListOf,
   block: queryBlockOf,
   // 参数面:等视图索引,按快照里的步骤算预填;取不到索引 = 无参(与此前一致)
@@ -1458,9 +1465,9 @@ const vsQuery = useValueSourceQuery({
     return { label, columns: [...cols] }
   },
 })
-// 一次取数操作只属于「这一步、这个身份」:换步骤、取数身份变了(含执行人变得
-// 不明确、引用与本步骤的服务对不上)→ 作废(第十九轮评审 P1-01;第二十轮评审
-// P1-01、P2-01、P2-03)
+// 一次取数操作只属于「这一步、这个服务、这个身份」:换步骤、换了服务、取数身份
+// 变了(含执行人变得不明确、引用与本步骤的服务对不上)→ 作废(第十九轮评审 P1-01;
+// 第二十轮评审 P1-01、P2-01、P2-03;第二十二轮评审 P2-01)
 watch(currentStep, () => { vsQuery.invalidate() })
 watch(queryWatchKey, () => { vsQuery.invalidate() })
 // 也只属于「那一行」:锚点所在的数组行变了(这一行被删除、前面插入或重排 —— 候选
@@ -1477,9 +1484,28 @@ function onVsToggle(open: boolean): void {
   if (!open) vsQuery.close()
 }
 
-/** 已查字段来源徽标(§7.5):path → view + 取数时间(会话级线索,
- *  重查覆写;钉 view 不钉 group — 拆组是渲染层视角)。 */
-const vsBadges = ref<Record<string, { view: string; fetchedAt?: string }>>({})
+/** 已查字段来源徽标(§7.5):按**步骤**记 path → view + 取数时间 + 落值那一刻锚点
+ *  所在的数组行(会话级线索,重查覆写;钉 view 不钉 group — 拆组是渲染层视角)。
+ *  按步骤记、渲染时再核锚点。此前是全局按路径记的:删掉已取数的 A 行,顶上来的
+ *  B 行继承 A 的徽标;切到别的步骤,同路径的字段显示上一步的徽标(第二十二轮
+ *  评审 P3-01)。 */
+type VsBadge = { view: string; fetchedAt?: string; anchor: unknown[] }
+const vsBadgeBook = reactive(new Map<StepView, Record<string, VsBadge>>())
+const vsBadges = computed<Record<string, { view: string; fetchedAt?: string }>>(() => {
+  const step = currentStep.value
+  const book = step ? vsBadgeBook.get(step) : undefined
+  const out: Record<string, { view: string; fetchedAt?: string }> = {}
+  if (!step || !book) return out
+  for (const [path, b] of Object.entries(book)) {
+    // 行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 徽标不跟过去
+    if (sameRefs(b.anchor, anchorListOf(step, path))) out[path] = { view: b.view, fetchedAt: b.fetchedAt }
+  }
+  return out
+})
+/** 步骤没了(删掉、或父组件整批换过),它名下的徽标一并丢掉 */
+function pruneBadgeBook(): void {
+  for (const s of [...vsBadgeBook.keys()]) if (!local.includes(s)) vsBadgeBook.delete(s)
+}
 
 /** 当前 step 的 value_source 绑定分组(§7.3:group = vs.group || vs.view;
  *  两组同 view 各自打开选择器,前端不复用结果、不跨组覆写)。 */
@@ -1646,10 +1672,19 @@ function onVsSelect(row: Record<string, unknown>) {
     // FieldForm 叶子行按实例路径查 queryBadges,与写值同径才亮(修轮 2)
     filled.push({ path: writePath })
   }
+  // 这一步名下还作数的徽标(那一行还在):换 body 之前先认一遍
+  const kept = Object.entries(vsBadgeBook.get(step) ?? {})
+    .filter(([path, b]) => sameRefs(b.anchor, anchorListOf(step, path)))
   if (step.request) step.request.body = body
+  // 徽标记在这一步名下;锚点在换上新 body **之后**取(行对象是刚才那一份克隆 —— 同构,
+  // 同一个路径就是同一行:已有的徽标跟着重新锚定,不然第二次取数会让第一次的徽标消失)。
+  // 换 body 之前就已经不在了的行(被删掉、顶替),它的徽标不跟着回来
+  const book: Record<string, VsBadge> = {}
+  for (const [path, b] of kept) book[path] = { ...b, anchor: anchorListOf(step, path) }
   for (const { path } of filled) {
-    vsBadges.value[path] = { view: g.view, fetchedAt: vsQuery.state.fetchedAt }
+    book[path] = { view: g.view, fetchedAt: vsQuery.state.fetchedAt, anchor: anchorListOf(step, path) }
   }
+  vsBadgeBook.set(step, book)
   vsQuery.close()
 }
 
@@ -1829,6 +1864,7 @@ watch(() => props.steps, (v) => {
   // 避免与下方 emit watch 互触形成递归更新环(Maximum recursive updates)。
   if (sameSteps(v, local)) return
   local.splice(0, local.length, ...(v || []))
+  pruneBadgeBook()
 }, { deep: true })
 
 watch(() => props.orchestration, (v) => {
@@ -2489,8 +2525,15 @@ function syncExecSelect(): void {
  *  确认没有的才算悬空,按既定规则退到服务本身的条目;没查成、或后端还不认这个
  *  参数(返回了别的名字 —— 前端先于后端部署时就是这样)的保持「没法确认」、不动
  *  数据。等查询期间换了步骤、或用户另选了执行人(去处提示随之收起),这一下选择
- *  不再接着做 —— 不能盖掉后来的选择 */
+ *  不再接着做 —— 不能盖掉后来的选择。等待期间留在同一步、但手改了受管的身份
+ *  (call.user / Authorization)、或换了服务,同样不接着做:确认回来要写的就是这
+ *  几处,盖上去等于删掉用户后来的编辑(第二十二轮评审 P2-02)。确认的结果照常
+ *  进注册表缓存(那是关于条目的事实,与这一步无关),只是不再往下写 */
+function directConfirmStamp(step: StepView): string {
+  return JSON.stringify([stepService(step), executorStampOf(step)])
+}
 async function confirmDirectThenApply(names: string[], step: StepView): Promise<void> {
+  const stamp = directConfirmStamp(step)
   confirmingDirect.value = names
   try {
     for (const name of names) {
@@ -2507,6 +2550,11 @@ async function confirmDirectThenApply(names: string[], step: StepView): Promise<
     confirmingDirect.value = []
   }
   if (currentStep.value !== step || directHintStep.value !== step) return
+  if (directConfirmStamp(step) !== stamp) {
+    // 等待期间换了服务、或手改了受管的身份:那是后来的选择 —— 不盖掉,去处提示随之收起
+    directHintStep.value = null
+    return
+  }
   const pick = directIdentityOf(step, props.participants, stepService(step) ?? '', directStatusOf)
   if (pick.kind === 'use') setStepExecutor(step, pick.name)
 }
@@ -2710,6 +2758,7 @@ function removeStep(i: number) {
   }
   local.splice(i, 1)
   orch.steps.splice(i, 1)  // 保持与 local 同序同长
+  pruneBadgeBook()
   _replaceFs(moved)
   if (activeStepIdx.value >= local.length) activeStepIdx.value = Math.max(0, local.length - 1)
 }

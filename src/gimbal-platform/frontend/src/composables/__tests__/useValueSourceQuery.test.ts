@@ -24,13 +24,14 @@ const NO_PARAMS: ParamFace = { params: [], prefill: {} }
 const spec = { view: 'v', fields: [{ path: '$.a', column: 'x' }] }
 const spec2 = { view: 'v2', fields: [{ path: '$.b', column: 'y' }] }
 
-/** 一套最小的世界:当前步骤与下标、取数身份的键、身份可不可取、视图索引给的参数面、
- *  锚点所在的数组行 */
+/** 一套最小的世界:当前步骤与下标、步骤的服务、取数身份的键、身份可不可取、视图索引
+ *  给的参数面、锚点所在的数组行 */
 function mk() {
   const stepA = { kind: 'step', id: 'a' } as unknown as StepView
   const stepB = { kind: 'step', id: 'b' } as unknown as StepView
   const world = {
-    step: stepA as StepView, idx: 0, key: 'qa1', blocked: false, none: false, anchor: [] as unknown[],
+    step: stepA as StepView, idx: 0, svc: 'svc-a', key: 'qa1', blocked: false, none: false,
+    anchor: [] as unknown[],
   }
   const paramFace = vi.fn(async (): Promise<ParamFace> => NO_PARAMS)
   const prepare = vi.fn(async () => {})
@@ -38,6 +39,7 @@ function mk() {
   const q = useValueSourceQuery({
     current: () => (world.none ? null : { step: world.step, stepIndex: world.idx }),
     identity: () => world.key,
+    service: () => world.svc,
     anchor: () => world.anchor,
     block: () => (world.blocked ? { code: 'blocked', message: '身份不明确' } : null),
     paramFace,
@@ -231,6 +233,56 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     expect(d.q.owns()).toBe(true)
     d.world.anchor = ['orders', 1, { id: 'o2' }, 'fees', 1, { cost_id: 'A-0' }]
     expect(d.q.owns()).toBe(false)
+  })
+
+  it('步骤的服务进了快照:没有执行人、请求头里也没有身份引用时,两个服务算出的身份名字一样(都是空串)—— 换了服务也是另一次取数(第二十二轮评审 P2-01)', async () => {
+    // 等视图索引期间换了服务(没人调 invalidate):索引回来不开壳、不发
+    const a = mk()
+    const idx = deferred<ParamFace>()
+    a.paramFace.mockImplementationOnce(() => idx.promise)
+    a.world.key = ''
+    void a.q.open(spec, '$.a')
+    await tick()
+    a.world.svc = 'svc-b'                              // 身份的键没变(还是空串)
+    idx.resolve(NO_PARAMS)
+    await tick()
+    expect(a.q.state.open).toBe(false)                 // 此前:照常开壳,按新服务的身份去查
+    expect(a.fetcher).not.toHaveBeenCalled()
+
+    // 等账户池期间换了服务:醒来不发
+    const b = mk()
+    const pool = deferred<void>()
+    b.prepare.mockImplementationOnce(() => pool.promise)
+    void b.q.open(spec, '$.a')
+    await tick()
+    b.world.svc = 'svc-b'
+    pool.resolve()
+    await tick()
+    expect(b.fetcher).not.toHaveBeenCalled()
+
+    // 候选已在手里时换了服务:选行前核对不通过,刷新被拦下
+    const c = mk()
+    void c.q.open(spec, '$.a')
+    await tick()
+    expect(c.q.owns()).toBe(true)
+    c.world.svc = 'svc-b'
+    expect(c.q.owns()).toBe(false)                     // 此前:步骤、身份都没变,核对通过
+    await c.q.refresh()
+    expect(c.fetcher).toHaveBeenCalledTimes(1)          // 只有刚才那一次
+    expect(c.q.state.error?.message).toContain('重新取数')
+    expect(c.q.state.error?.message).toContain('服务')
+
+    // 行集在路上时换了服务:回来不写
+    const d = mk()
+    const pend = deferred<Res>()
+    d.fetcher.mockImplementationOnce(() => pend.promise)
+    void d.q.open(spec, '$.a')
+    await tick()
+    d.world.svc = 'svc-b'
+    pend.resolve(resOf('late'))
+    await tick()
+    expect(d.q.state.rows).toEqual([])
+    expect(d.q.state.error?.message).toContain('重新取数')
   })
 
   it('等视图索引期间换了步骤 / 取数身份变了 / 作废了:不按旧操作开壳、不发', async () => {
@@ -446,6 +498,7 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     const ctx = vi.fn(() => ({ queryAlias: world.key }))
     const own = useValueSourceQuery({
       current: () => ({ step: world.step, stepIndex: world.idx }),
+      service: () => 'svc-a',
       identity: () => world.key,
       anchor: () => [],
       block: () => null,
@@ -581,6 +634,7 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     const world = { step: stepA, idx: 0, alias: 'qa1' as string | null }
     const own = useValueSourceQuery({
       current: () => ({ step: world.step, stepIndex: world.idx }),
+      service: () => 'svc-a',
       identity: () => 'qa1',
       anchor: () => [],
       block: () => null,

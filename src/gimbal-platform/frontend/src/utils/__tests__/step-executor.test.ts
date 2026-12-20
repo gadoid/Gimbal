@@ -2,8 +2,8 @@
  *  画布下拉显示的、取数用的、写回去的必须是同一个身份。 */
 import { describe, it, expect } from 'vitest'
 import {
-  danglingDirectOf, describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
-  setStepExecutor, stepExecutorOf, wrongServiceRefs, type DirectStatus,
+  danglingDirectOf, describeSite, directIdentityOf, executorStampOf, isExecutorSite,
+  participantServiceMismatch, setStepExecutor, stepExecutorOf, wrongServiceRefs, type DirectStatus,
 } from '@/utils/step-executor'
 import { authRefSitesOf, type AuthRefSite, type AuthRefWhere } from '@/utils/auth-refs'
 import type { ScenarioParticipant, StepView } from '@/types/plate'
@@ -332,5 +332,40 @@ describe('participantServiceMismatch(引用的标签是不是本步骤服务上�
     expect(participantServiceMismatch(
       exOf(step({ headers: { Authorization: '${auth.p-maker-fin-order.token}' } })), PARTS, ''))
       .toEqual({ label: 'p-maker-fin-order', service: 'fin.order', here: null })
+  })
+})
+
+describe('executorStampOf(受管几处的原值;第二十二轮评审 P2-02)', () => {
+  it('只看 call.user 与各条 Authorization(不分大小写):这些变了快照就变;内容相同就是同一个快照', () => {
+    const s = step({ user: 'qa1', headers: { Authorization: '${auth.p-maker-fin-order.token}', 'X-Trace': 't1' } })
+    const before = executorStampOf(s)
+    expect(executorStampOf(step({
+      user: 'qa1', headers: { Authorization: '${auth.p-maker-fin-order.token}', 'X-Trace': 't1' },
+    }))).toBe(before)
+    headersOf(s)!.Authorization = 'Bearer ${auth.qa1.token}'       // 手改 Authorization 的值
+    const afterEdit = executorStampOf(s)
+    expect(afterEdit).not.toBe(before)
+    delete headersOf(s)!.Authorization                             // 删掉一条
+    const afterDelete = executorStampOf(s)
+    expect(afterDelete).not.toBe(afterEdit)
+    headersOf(s)!.authorization = 'Bearer x'                       // 新增一条小写的:键名不分大小写
+    expect(executorStampOf(s)).not.toBe(afterDelete)
+    const withUser = executorStampOf(s)
+    ;(s as unknown as { call: { user?: unknown } }).call.user = 'qa2'   // call.user 变了
+    expect(executorStampOf(s)).not.toBe(withUser)
+    delete (s as unknown as { call: { user?: unknown } }).call.user
+    expect(executorStampOf(s)).not.toBe(withUser)
+  })
+
+  it('不归执行人管的请求头改了不算;没有调用信息 / 空步骤安全', () => {
+    const s = step({ user: 'qa1', headers: { 'X-Trace': 't1' } })
+    const before = executorStampOf(s)
+    headersOf(s)!['X-Trace'] = 't2'
+    headersOf(s)!['X-Extra'] = 'Bearer ${auth.auditor1.token}'
+    delete headersOf(s)!['X-Trace']
+    expect(executorStampOf(s)).toBe(before)
+    expect(executorStampOf(step({}))).toBe(executorStampOf(step({})))
+    expect(executorStampOf(null)).toBe(executorStampOf(null))
+    expect(executorStampOf(undefined)).toBe(executorStampOf(null))
   })
 })

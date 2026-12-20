@@ -17,6 +17,8 @@
  *   取数 = 用执行人的名字(执行人是参与者 = 它的认证标签);
  *   选「直接身份」= directIdentityOf(只复用可用的直接身份;没有可用的不猜,
  *     没法确认的不下结论);
+ *   异步操作回来要写受管的几处之前 = executorStampOf(等待期间这几处被手改过,
+ *     就不再盖上去);
  *   参与者的标签与本步骤的服务对不对得上 = participantServiceMismatch(执行人的
  *   那一处)、wrongServiceRefs(步骤里每一处引用;对不上不取数 —— 第十八轮评审
  *   P1-01、P2-01,第十九轮评审 P2-01、P2-02,第二十轮评审 P2-02)。
@@ -207,6 +209,20 @@ export function stepExecutorOf(
     conflict: [],
     extras,
   }
+}
+
+/** 受管几处的原值(发起一个异步操作时记下,回来要写这几处之前再比一次):call.user
+ *  与各条 Authorization(不分大小写)的原值,连同请求头的先后次序。
+ *
+ * 等待期间用户手改了受管的身份(call.user、Authorization 的值,或增删、改名了一条
+ * Authorization)、换了服务之后执行人随之变了 —— 早先那一下异步操作就不能再把
+ * 它的结果盖上去:那是后来的选择(第二十二轮评审 P2-02)。别处的请求头不归执行人
+ * 管,改了不影响。 */
+export function executorStampOf(step: StepView | null | undefined): string {
+  const call = callOf(step)
+  const auth = call?.headers
+    ? Object.entries(call.headers).filter(([k]) => k.toLowerCase() === 'authorization') : []
+  return JSON.stringify([call?.user ?? null, auth])
 }
 
 /**

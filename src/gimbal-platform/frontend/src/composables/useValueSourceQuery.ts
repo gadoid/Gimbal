@@ -1,36 +1,40 @@
 /**
  * useValueSourceQuery.ts — 一次取数操作的全过程(第十九轮评审 P1-01;第二十轮
- * 评审 P1-01、P2-01、P2-03、P3-01;第二十一轮评审 P1-01、P2-01、P2-02)。
+ * 评审 P1-01、P2-01、P2-03、P3-01;第二十一轮评审 P1-01、P2-01、P2-02;第二十二轮
+ * 评审 P2-01)。
  *
  * 从点下取数按钮到选行写回,是同一次「取数操作」:
- *   点按钮 → 固定快照(步骤、下标、取数身份、锚点所在的数组行)→ 等视图索引
+ *   点按钮 → 固定快照(步骤、下标、服务、取数身份、锚点所在的数组行)→ 等视图索引
  *   (参数面)→ 填参数、确认 → 等本人账户池 → 解析身份、过闸 → 请求候选 →
  *   展示 → 核对归属 → 选行写回。
- * 期间任何一个归属条件变了(换了步骤、取数身份变了、锚点所在的数组行变了、
- * 又点了别的取数按钮、关了弹窗),这次操作就作废:还没开的不再开,开着的撤掉
+ * 期间任何一个归属条件变了(换了步骤、换了服务、取数身份变了、锚点所在的数组
+ * 行变了、又点了别的取数按钮、关了弹窗),这次操作就作废:还没开的不再开,开着的撤掉
  * 候选与参数面并说明。过期的操作到此为止,**不动当前操作的状态**。
  *
  * 规则:
  *   · **操作序号**:每点一次取数按钮一个递增的序号,作废也占一个。等视图索引
  *     回来先核序号 —— 旧的索引请求回来不能再把弹窗打开、不能再发起查询,也
  *     不能清掉后来那一次操作。
- *   · **快照**:点按钮那一刻(第一次异步等待之前)把步骤、下标、取数身份、锚点
- *     所在的数组行固定下来;之后每一次异步返回都核「这一步现在还是当前步骤
- *     吗、取数身份还是那一个吗、锚点所在的那一行还是那一行吗」。视图索引、
- *     查询上下文都用快照里的步骤与下标,不读「当前」。
+ *   · **快照**:点按钮那一刻(第一次异步等待之前)把步骤、下标、服务、取数身份、
+ *     锚点所在的数组行固定下来;之后每一次异步返回都核「这一步现在还是当前步骤
+ *     吗、服务还是那一个吗、取数身份还是那一个吗、锚点所在的那一行还是那一行
+ *     吗」。视图索引、查询上下文都用快照里的步骤与下标,不读「当前」。
+ *   · **服务也是归属之一**:没有执行人、请求头里也没有身份引用时,取数最终用的
+ *     身份按服务回退到本服务的登记条目 —— 身份的名字没变(两边都是空),换了
+ *     服务就是另一个身份(第二十二轮评审 P2-01)。
  *   · **锚点所在的数组行**:行被删除、前面插入或重排之后,同一个下标指向的
  *     就是另一行 —— 候选不能写进另一行。按每一层的长度与那一行比对(嵌套数组
  *     每一层都比;不比数组本身 —— 换成浅拷贝而那一行还是同一个对象时,写进去的
  *     就是它),没有给持久化模型加字段。
  *   · **请求序号**:每次拉行集一个递增的序号;只有仍是当前的那一次可以写
  *     状态 —— 结果、错误、加载态都算。
- *   · **作废**(invalidate):换了步骤 / 取数身份变了 / 锚点所在的数组行变了 /
- *     关弹窗 / 又点了别的取数按钮。**两个序号一起作废**:只作废操作序号,在途
+ *   · **作废**(invalidate):换了步骤 / 换了服务 / 取数身份变了 / 锚点所在的数组
+ *     行变了 / 关弹窗 / 又点了别的取数按钮。**两个序号一起作废**:只作废操作序号,在途
  *     的请求会在账户池回来之后照发,迟到的失败会盖掉刚留下的说明。弹窗还开着
  *     时,在途的请求、取到手的候选、填到一半的参数面一律撤掉,留一句说明;
  *     弹窗已关 → 悄悄作废(下次开壳本来就会重来)。
  *   · **归属**:结果记着它属于哪一次操作、按哪个身份取的;选行写回之前再核
- *     一遍(owns:序号、步骤、取数身份、锚点所在的数组行,并重新过闸 ——
+ *     一遍(owns:序号、步骤、服务、取数身份、锚点所在的数组行,并重新过闸 ——
  *     名字相同不代表现在仍可取),对不上就不写(drop)。
  *   · 结果的元数据(截断、缓存副本、取数时间)与行集一起清:新查询、作废、
  *     丢弃候选都走同一个 resetResult,不残留上一视图的提示。
@@ -62,11 +66,14 @@ export interface VsParamFace {
   prefill: Record<string, string>
 }
 
-/** 一次取数操作的快照:点取数按钮那一刻的步骤、下标、取数身份、锚点所在的数组行 */
+/** 一次取数操作的快照:点取数按钮那一刻的步骤、下标、服务、取数身份、锚点所在的数组行 */
 export interface VsQueryOp {
   id: number
   step: StepView
   stepIndex: number
+  /** 步骤的服务:取数最终用的身份可能按服务回退(没有执行人、请求头里也没有身份
+   *  引用 → 本服务的登记条目)—— 执行人、引用的名字没变,换了服务也是另一个身份 */
+  service: string
   identity: string
   /** 查钮点击字段的实例路径(如 $.fees[0].cost_id) */
   anchorPath: string
@@ -109,6 +116,8 @@ export interface VsQueryDeps {
   /** 取数身份的键:执行人的**状态**与名字(没有执行人 → 请求头里第一个身份
    *  引用)。变了就是另一次取数 —— 执行人从「明确」变成「对不上」也算 */
   identity: (step: StepView) => string
+  /** 步骤的服务:查询上下文按它解析(按服务回退的登记条目);变了就是另一次取数 */
+  service: (step: StepView) => string
   /** 身份不明确时不发:返回要显示的提示 */
   block: (step: StepView) => VsQueryError | null
   /** 取数锚点所在的数组实例:沿实例路径每一层 [i] 此刻的长度、那一行,拍平成一个
@@ -133,7 +142,7 @@ export interface VsQueryDeps {
 }
 
 export const VS_QUERY_CONTEXT_CHANGED = 'query_context_changed'
-const CONTEXT_CHANGED_MESSAGE = '这一步的步骤、执行人或取数的那一行变了,手里的候选不再算数 —— 请重新取数。'
+const CONTEXT_CHANGED_MESSAGE = '这一步的步骤、服务、执行人或取数的那一行变了,手里的候选不再算数 —— 请重新取数。'
 
 /** 两个按位置比对的列表一样吗(对象比引用、原始值比值)—— 锚点所在的数组行 */
 export function sameRefs(a: unknown[], b: unknown[]): boolean {
@@ -167,10 +176,12 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     return !!now && now.step === snap.step && now.stepIndex === snap.stepIndex
   }
 
-  /** 这一次操作还属于「这一步、这个身份、这一行」吗(序号、步骤、取数身份、锚点
-   *  所在的数组行)。索引回来、账户池回来、行集回来、选行写回之前核的都是它 */
+  /** 这一次操作还属于「这一步、这个服务、这个身份、这一行」吗(序号、步骤、服务、
+   *  取数身份、锚点所在的数组行)。索引回来、账户池回来、行集回来、选行写回之前核的
+   *  都是这个函数 */
   function belongs(held: VsQueryOp): boolean {
-    return held.id === opSeq && sameStep(held) && deps.identity(held.step) === held.identity
+    return held.id === opSeq && sameStep(held) && deps.service(held.step) === held.service
+      && deps.identity(held.step) === held.identity
       && sameRefs(held.anchor, deps.anchor(held.step, held.anchorPath))
   }
 
@@ -189,7 +200,7 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     state.error = { code: VS_QUERY_CONTEXT_CHANGED, message: CONTEXT_CHANGED_MESSAGE }
   }
 
-  /** 换步骤 / 取数身份变了 / 锚点所在的数组行变了 / 关弹窗:之前那次操作作废,
+  /** 换步骤 / 换服务 / 取数身份变了 / 锚点所在的数组行变了 / 关弹窗:之前那次操作作废,
    *  **两个序号一起作废**(操作序号管等索引的那一段,请求序号管等账户池、等行集、
    *  失败与收尾那几段 —— 只作废一个,在途的请求会在账户池回来之后照发,迟到的
    *  失败会盖掉刚留下的说明;第二十一轮评审 P2-02)。弹窗还开着时不留旧操作的
@@ -215,7 +226,7 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     state.error = null
   }
 
-  /** 手里的结果还是这一次操作、这一步、这个身份的吗 —— 选行写回之前核一遍。
+  /** 手里的结果还是这一次操作、这一步、这个服务、这个身份的吗 —— 选行写回之前核一遍。
    *  名字相同不代表现在仍可取:闸(对不上 / 跨服务标签)重新过一次 */
   function owns(): boolean {
     const held = owner
@@ -310,7 +321,8 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
       return
     }
     const held: VsQueryOp = {
-      id, step: snap.step, stepIndex: snap.stepIndex, identity: deps.identity(snap.step),
+      id, step: snap.step, stepIndex: snap.stepIndex, service: deps.service(snap.step),
+      identity: deps.identity(snap.step),
       anchorPath, anchor: deps.anchor(snap.step, anchorPath),
     }
     op = held

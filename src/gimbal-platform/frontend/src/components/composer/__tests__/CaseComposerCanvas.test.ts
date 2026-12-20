@@ -2685,6 +2685,330 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     expect(w.find('tr.vsp-row').text()).toContain('flat')
     w.unmount()
   })
+
+  it('二十二轮 等索引期间换到另一服务，两边均未指定执行人，旧操作不能借用新服务发起取数', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-qa', 'fin.order'), alias('other-qa', 'other'),
+    ])
+    const s = qStep()
+    const { w } = mountCanvas({
+      steps: [s], scenarioId: 'sc-review', serviceScope: [{ service: 'fin.order' }, { service: 'other' }],
+    })
+    await flushPromises()
+    const index = deferred<never[]>()
+    vi.mocked(fetchQueryViewIndex).mockImplementationOnce(() => index.promise)
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('other-value'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    await w.find('.svc-ref-select').setValue('other')
+    await flushPromises()
+    expect(s.call?.service).toBe('other')
+    index.resolve([])
+    await flushPromises()
+    if (w.find('tr.vsp-row').exists()) await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    w.unmount()
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()
+    expect(s.request?.body ?? {}).toEqual({})
+  })
+
+  it('二十二轮 删除已取数的行，来源徽标不得出现在前移的行上', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').text()).toContain('view:v2')
+    await w.findAll('.arr-del')[0].trigger('click')
+    await flushPromises()
+    const kept = w.find('.vs-badge').exists()
+    w.unmount()
+    expect(s.request!.body).toMatchObject({ fees: [{ cost_id: 'B-0', note: 'B' }] })
+    expect(kept).toBe(false)
+  })
+
+  it('二十二轮 不同步骤的同名字段不能共用取数来源徽标', async () => {
+    const { w } = mountCanvas({ steps: [qStep(), qStep()] })
+    await flushPromises()
+    vi.mocked(fetchQueryViewIndex).mockResolvedValueOnce([])
+    vi.mocked(fetchQueryViewRows).mockResolvedValue(rowsOf('from-step-1'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(true)
+    await w.findAll('.step-row')[1].trigger('click')
+    await flushPromises()
+    expect(vmOf(w).activeStepIdx).toBe(1)
+    const kept = w.find('.vs-badge').exists()
+    w.unmount()
+    expect(kept).toBe(false)
+  })
+
+  it('二十二轮 按名确认还在路上时手改 Authorization，确认结果不覆盖后来的编辑', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias('bulk-' + i, 'fin-service')),
+    ])
+    const look = deferred<Awaited<ReturnType<typeof listAliases>>>()
+    vi.mocked(listAliases).mockImplementationOnce(() => look.promise)
+    const s = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).toContain('按名确认')
+    const edited = 'Bearer ${auth.fin-dev.token}'
+    await w.find('input.hdr-val').setValue(edited)
+    await flushPromises()
+    expect(s.call?.headers).toEqual({ Authorization: edited })
+    look.resolve({ items: [alias('zz-query', 'fin-service')], total: 1, page: 1, pageSize: 200 })
+    await flushPromises()
+    w.unmount()
+    expect(s.call?.headers).toEqual({ Authorization: edited })
+  })
+
+  // ── 第二十二轮:评审四条之外的边界(同一条规则的别的入口、对照) ──────
+  it('二十二轮 等索引期间换到另一服务,请求头里手写的身份引用还在(取数身份的键没变):旧操作同样作废', async () => {
+    const hand = 'Bearer ${auth.p-creator-fin-order.token}'
+    const s = qStep({ Authorization: hand })
+    const { w } = mountCanvas({
+      steps: [s], scenarioId: 'sc-review', serviceScope: [{ service: 'fin.order' }, { service: 'other' }],
+    })
+    await flushPromises()
+    const index = deferred<never[]>()
+    vi.mocked(fetchQueryViewIndex).mockImplementationOnce(() => index.promise)
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('other-value'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    await w.find('.svc-ref-select').setValue('other')
+    await flushPromises()
+    expect(s.call?.headers).toEqual({ Authorization: hand })        // 手写的保留:取数身份的键没变
+    index.resolve([])
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()               // 此前:按新服务的身份去查
+    w.unmount()
+  })
+
+  it('二十二轮 候选已在弹窗里时换了服务(外部回写):候选立刻撤掉并说明原因', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    ;(vmOf(w).local[0] as unknown as { call: { service: string } }).call.service = 'other'
+    await flushPromises()
+    expect(w.find('tr.vsp-row').exists()).toBe(false)             // 此前:步骤、身份的键都没变,候选留着
+    expect(w.find('.vsp-error-msg').text()).toContain('服务')
+    w.unmount()
+  })
+
+  it('二十二轮 换了服务的同一拍就点选(作废的监听还没来得及跑):选行前核对归属,不写', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    ;(vmOf(w).local[0] as unknown as { call: { service: string } }).call.service = 'other'
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { cid: 'for-A', nm: 'r' })
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({ fees: [{ cost_id: 'A-0' }, { cost_id: 'B-0' }] })
+    w.unmount()
+  })
+
+  /** 被截断的注册表 + 一条按名确认挂起:zz-query 不在取到的那一页里 */
+  const pendingDirectConfirm = async (withScope: boolean) => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockClear().mockResolvedValueOnce([
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 199 }, (_, i) => alias('bulk-' + i, 'fin-service')),
+    ])
+    const look = deferred<Awaited<ReturnType<typeof listAliases>>>()
+    vi.mocked(listAliases).mockClear().mockImplementationOnce(() => look.promise)
+    const s = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({
+      steps: [s], participants: [KEEPER],
+      ...(withScope ? { serviceScope: [{ service: 'fin-dev' }, { service: 'other' }] } : {}),
+    })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).toContain('按名确认')
+    const finish = async () => {
+      look.resolve({ items: [alias('zz-query', 'fin-service')], total: 1, page: 1, pageSize: 200 })
+      await flushPromises()
+    }
+    return { w, s, listAliases, finish }
+  }
+
+  it('二十二轮 按名确认还在路上时手改 Authorization:确认回来不盖掉后来的编辑,去处提示随之收起;确认结果照常记下 —— 再选一次即沿用,不重查', async () => {
+    const { w, s, listAliases, finish } = await pendingDirectConfirm(false)
+    const edited = 'Bearer ${auth.fin-dev.token}'
+    await w.find('input.hdr-val').setValue(edited)
+    await flushPromises()
+    await finish()
+    expect(s.call?.headers).toEqual({ Authorization: edited })       // 后来的编辑留着(此前:被删掉)
+    expect(callUserOf(s)).toBe('zz-query')
+    // 这一下选择的提示收起(没有提示时这个元素不渲染)
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    await execSelect(w).setValue('__direct__')                       // 用户重新选:才是新的选择
+    await flushPromises()
+    expect(listAliases).toHaveBeenCalledTimes(1)                      // 确认结果在缓存里,不重查
+    expect(callUserOf(s)).toBe('zz-query')
+    expect(s.call?.headers).toEqual({})                               // 这一次才归一到执行人
+    w.unmount()
+  })
+
+  it('二十二轮 按名确认还在路上时改的是不归执行人管的请求头:确认回来照常做完这一下选择', async () => {
+    const { w, s, finish } = await pendingDirectConfirm(false)
+    ;(s.call?.headers as Record<string, string>)['X-Trace'] = 't1'
+    await finish()
+    expect(callUserOf(s)).toBe('zz-query')
+    expect(s.call?.headers).toEqual({ 'X-Trace': 't1' })              // 受管的那一条归一;别处不动
+    w.unmount()
+  })
+
+  it('二十二轮 按名确认还在路上时换了服务:确认回来不往下写(服务切换自己定的执行人不被盖),去处提示随之收起', async () => {
+    const { w, s, finish } = await pendingDirectConfirm(true)
+    await w.find('.svc-ref-select').setValue('other')
+    await flushPromises()
+    expect(s.call?.service).toBe('other')
+    expect(callUserOf(s)).toBeUndefined()                             // 切到未登记的服务:执行人清空
+    await finish()
+    expect(callUserOf(s)).toBeUndefined()                             // 此前:提示还挂着,像是那一下选择还没完
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('二十二轮 按名确认还在路上时服务被外部改了(受管的几处没动):快照里的服务对不上,确认回来不往下写', async () => {
+    const { w, s, finish } = await pendingDirectConfirm(false)
+    ;(vmOf(w).local[0] as unknown as { call: { service: string } }).call.service = 'other'
+    await flushPromises()
+    await finish()
+    expect(s.call?.service).toBe('other')
+    expect(callUserOf(s)).toBe('zz-query')
+    // 此前:照常做完这一下选择,请求头被归一(删掉)
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('二十二轮 已取数的行里经表单改了别的字段(还是那一行):徽标照旧;切到别的步骤再切回来:徽标还在', async () => {
+    const s = feesStep()
+    const other = feesStep()
+    const { w } = mountCanvas([s, other])
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-A', nm: 'r' }],
+    })
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').text()).toContain('view:v2')
+    await w.findAll('.field-control input.ctl')[1].setValue('A-edited')   // 第一行的 note
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({
+      fees: [{ cost_id: 'for-A', note: 'A-edited' }, { cost_id: 'B-0' }],
+    })
+    expect(w.find('.vs-badge').text()).toContain('view:v2')          // 还是那一行:徽标不丢
+    await w.findAll('.step-row')[1].trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(false)                 // 第二步没有取过数
+    await w.findAll('.step-row')[0].trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').text()).toContain('view:v2')          // 回到第一步:还在
+    w.unmount()
+  })
+
+  it('二十二轮 已取数的行前面插入了一行:原位置上的行不显示别人的徽标;那一行回到原位置,徽标跟着回来', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').text()).toContain('view:v2')
+    feesOf(w).unshift({ cost_id: 'C-0', note: 'C' })
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(false)                 // 下标 0 现在是 C
+    feesOf(w).shift()                                                // 刚插的那行删掉:A 回到下标 0
+    await flushPromises()
+    expect(w.find('.vs-badge').text()).toContain('view:v2')
+    w.unmount()
+  })
+
+  it('二十二轮 两次取数写回(第二行):第一行的徽标还在(写回时整份请求体换成克隆,已有的徽标重新锚到新的行对象上)', async () => {
+    const s = feesStep()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-A', nm: 'r' }],
+    })
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.vs-badge')).toHaveLength(1)
+    vi.mocked(fetchQueryViewRows).mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-B', nm: 'r' }],
+    })
+    await w.findAll('.vs-query-btn')[1].trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({ fees: [{ cost_id: 'for-A' }, { cost_id: 'for-B' }] })
+    expect(w.findAll('.vs-badge')).toHaveLength(2)                 // 此前(只按路径记时)也在;按行锚定后也要在
+    // 第一行删掉:顶上来的第二行不继承第一行的徽标;它自己的徽标按路径记,不跟着行走
+    await w.findAll('.arr-del')[0].trigger('click')
+    await flushPromises()
+    expect(w.findAll('.vs-badge')).toHaveLength(0)
+    w.unmount()
+  })
+
+  it('二十二轮 行删掉之后才再取数:早已不在的那一行的徽标不借着这一次写回复活到顶替的行上', async () => {
+    const s = feesStep()
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    feesOf(w).push({ cost_id: 'C-0', note: 'C' })                 // 三行 A、B、C
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-B', nm: 'r' }],
+    })
+    await w.findAll('.vs-query-btn')[1].trigger('click')          // 第二行 B
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.vs-badge')).toHaveLength(1)
+    await w.findAll('.arr-del')[0].trigger('click')                // A 删掉:B、C 前移
+    await flushPromises()
+    expect(w.findAll('.vs-badge')).toHaveLength(0)
+    vi.mocked(fetchQueryViewRows).mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'again', nm: 'r' }],
+    })
+    await w.findAll('.vs-query-btn')[0].trigger('click')          // 现在的第一行(B)
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.vs-badge')).toHaveLength(1)                 // 只有 B 这一次的;C 那一行没有
+    w.unmount()
+  })
+
+  it('二十二轮 在第二步取数:徽标只记在第二步(第一步的同路径字段不显示;回到第二步还在)', async () => {
+    const { w } = mountCanvas({ steps: [qStep(), qStep()] })
+    await flushPromises()
+    await w.findAll('.step-row')[1].trigger('click')
+    await flushPromises()
+    vi.mocked(fetchQueryViewIndex).mockResolvedValueOnce([])
+    vi.mocked(fetchQueryViewRows).mockResolvedValue(rowsOf('from-step-2'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(true)
+    await w.findAll('.step-row')[0].trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(false)              // 第一步没有取过数
+    await w.findAll('.step-row')[1].trigger('click')
+    await flushPromises()
+    expect(w.find('.vs-badge').exists()).toBe(true)
+    w.unmount()
+  })
 })
 
 // ── headers 常用 key 下拉(默认配置头 + 可自行新增) ──────────────────
