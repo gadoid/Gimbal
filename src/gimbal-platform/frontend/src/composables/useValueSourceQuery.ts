@@ -1,29 +1,37 @@
 /**
  * useValueSourceQuery.ts — 一次取数操作的全过程(第十九轮评审 P1-01;第二十轮
- * 评审 P1-01、P2-01、P2-03、P3-01)。
+ * 评审 P1-01、P2-01、P2-03、P3-01;第二十一轮评审 P1-01、P2-01、P2-02)。
  *
  * 从点下取数按钮到选行写回,是同一次「取数操作」:
- *   点按钮 → 固定快照(步骤、下标、取数身份)→ 等视图索引(参数面)→ 填参数、
- *   确认 → 等本人账户池 → 解析身份、过闸 → 请求候选 → 展示 → 核对归属 →
- *   选行写回。
- * 期间任何一个归属条件变了(换了步骤、取数身份变了、又点了别的取数按钮、
- * 关了弹窗),这次操作就作废:还没开的不再开,开着的撤掉候选与参数面并说明。
+ *   点按钮 → 固定快照(步骤、下标、取数身份、锚点所在的数组行)→ 等视图索引
+ *   (参数面)→ 填参数、确认 → 等本人账户池 → 解析身份、过闸 → 请求候选 →
+ *   展示 → 核对归属 → 选行写回。
+ * 期间任何一个归属条件变了(换了步骤、取数身份变了、锚点所在的数组行变了、
+ * 又点了别的取数按钮、关了弹窗),这次操作就作废:还没开的不再开,开着的撤掉
+ * 候选与参数面并说明。过期的操作到此为止,**不动当前操作的状态**。
  *
  * 规则:
  *   · **操作序号**:每点一次取数按钮一个递增的序号,作废也占一个。等视图索引
- *     回来先核序号 —— 旧的索引请求回来不能再把弹窗打开、不能再发起查询
- *     (第十九轮只管住了行集请求,视图索引请求游离在保护之外)。
- *   · **快照**:点按钮那一刻(第一次异步等待之前)把步骤、下标、取数身份固定
- *     下来;之后每一次异步返回都核「这一步现在还是当前步骤吗、取数身份还是
- *     那一个吗」。视图索引、查询上下文都用快照里的步骤与下标,不读「当前」。
+ *     回来先核序号 —— 旧的索引请求回来不能再把弹窗打开、不能再发起查询,也
+ *     不能清掉后来那一次操作。
+ *   · **快照**:点按钮那一刻(第一次异步等待之前)把步骤、下标、取数身份、锚点
+ *     所在的数组行固定下来;之后每一次异步返回都核「这一步现在还是当前步骤
+ *     吗、取数身份还是那一个吗、锚点所在的那一行还是那一行吗」。视图索引、
+ *     查询上下文都用快照里的步骤与下标,不读「当前」。
+ *   · **锚点所在的数组行**:行被删除、前面插入或重排之后,同一个下标指向的
+ *     就是另一行 —— 候选不能写进另一行。按每一层的长度与那一行比对(嵌套数组
+ *     每一层都比;不比数组本身 —— 换成浅拷贝而那一行还是同一个对象时,写进去的
+ *     就是它),没有给持久化模型加字段。
  *   · **请求序号**:每次拉行集一个递增的序号;只有仍是当前的那一次可以写
  *     状态 —— 结果、错误、加载态都算。
- *   · **作废**(invalidate):换了步骤 / 取数身份变了 / 关弹窗 / 又点了别的
- *     取数按钮。弹窗还开着时,在途的请求、取到手的候选、填到一半的参数面
- *     一律撤掉,留一句说明;弹窗已关 → 悄悄作废(下次开壳本来就会重来)。
+ *   · **作废**(invalidate):换了步骤 / 取数身份变了 / 锚点所在的数组行变了 /
+ *     关弹窗 / 又点了别的取数按钮。**两个序号一起作废**:只作废操作序号,在途
+ *     的请求会在账户池回来之后照发,迟到的失败会盖掉刚留下的说明。弹窗还开着
+ *     时,在途的请求、取到手的候选、填到一半的参数面一律撤掉,留一句说明;
+ *     弹窗已关 → 悄悄作废(下次开壳本来就会重来)。
  *   · **归属**:结果记着它属于哪一次操作、按哪个身份取的;选行写回之前再核
- *     一遍(owns:序号、步骤、取数身份,并重新过闸 —— 名字相同不代表现在仍
- *     可取),对不上就不写(drop)。
+ *     一遍(owns:序号、步骤、取数身份、锚点所在的数组行,并重新过闸 ——
+ *     名字相同不代表现在仍可取),对不上就不写(drop)。
  *   · 结果的元数据(截断、缓存副本、取数时间)与行集一起清:新查询、作废、
  *     丢弃候选都走同一个 resetResult,不残留上一视图的提示。
  *
@@ -54,12 +62,16 @@ export interface VsParamFace {
   prefill: Record<string, string>
 }
 
-/** 一次取数操作的快照:点取数按钮那一刻的步骤、下标、取数身份 */
+/** 一次取数操作的快照:点取数按钮那一刻的步骤、下标、取数身份、锚点所在的数组行 */
 export interface VsQueryOp {
   id: number
   step: StepView
   stepIndex: number
   identity: string
+  /** 查钮点击字段的实例路径(如 $.fees[0].cost_id) */
+  anchorPath: string
+  /** 锚点沿实例路径经过的每一层数组(每一层当时的长度、那一行,拍平);非数组锚点 = [] */
+  anchor: unknown[]
 }
 
 /** 手里的结果属于哪一次操作、按哪个身份取的 */
@@ -99,6 +111,11 @@ export interface VsQueryDeps {
   identity: (step: StepView) => string
   /** 身份不明确时不发:返回要显示的提示 */
   block: (step: StepView) => VsQueryError | null
+  /** 取数锚点所在的数组实例:沿实例路径每一层 [i] 此刻的长度、那一行,拍平成一个
+   *  列表(非数组锚点 = 空列表)。行被删除、前面插入或重排之后,同一个下标指向的就是
+   *  另一行 —— 取数操作属于原来的那一行(第二十一轮评审 P1-01)。列表按位置比对
+   *  (对象比引用、原始值比值),所以要拍平、每次按同一个顺序给 */
+  anchor: (step: StepView, anchorPath: string) => unknown[]
   /** 参数面:等视图索引,算出要填的参数与预填(按快照里的步骤算;只算不改) */
   paramFace: (spec: VsQuerySpec, step: StepView) => Promise<VsParamFace>
   /** 第一次异步等待(本人账户池);之后的上下文按快照定 */
@@ -116,7 +133,12 @@ export interface VsQueryDeps {
 }
 
 export const VS_QUERY_CONTEXT_CHANGED = 'query_context_changed'
-const CONTEXT_CHANGED_MESSAGE = '这一步的步骤或执行人变了,手里的候选不再算数 —— 请重新取数。'
+const CONTEXT_CHANGED_MESSAGE = '这一步的步骤、执行人或取数的那一行变了,手里的候选不再算数 —— 请重新取数。'
+
+/** 两个按位置比对的列表一样吗(对象比引用、原始值比值)—— 锚点所在的数组行 */
+export function sameRefs(a: unknown[], b: unknown[]): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i])
+}
 
 function toError(e: unknown): VsQueryError {
   return e instanceof ApiError
@@ -145,9 +167,11 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     return !!now && now.step === snap.step && now.stepIndex === snap.stepIndex
   }
 
-  /** 这一次操作还属于「这一步、这个身份」吗(序号、步骤、取数身份) */
+  /** 这一次操作还属于「这一步、这个身份、这一行」吗(序号、步骤、取数身份、锚点
+   *  所在的数组行)。索引回来、账户池回来、行集回来、选行写回之前核的都是它 */
   function belongs(held: VsQueryOp): boolean {
     return held.id === opSeq && sameStep(held) && deps.identity(held.step) === held.identity
+      && sameRefs(held.anchor, deps.anchor(held.step, held.anchorPath))
   }
 
   /** 行集与它的元数据一起清(含加载态)—— 新查询、作废、丢弃候选都走这里 */
@@ -165,11 +189,14 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     state.error = { code: VS_QUERY_CONTEXT_CHANGED, message: CONTEXT_CHANGED_MESSAGE }
   }
 
-  /** 换步骤 / 取数身份变了 / 关弹窗:之前那次操作作废。弹窗还开着时不留旧
-   *  操作的东西 —— 在途的、取到手的候选、填到一半的参数面都撤掉并说明;
-   *  弹窗已关 → 悄悄作废 */
+  /** 换步骤 / 取数身份变了 / 锚点所在的数组行变了 / 关弹窗:之前那次操作作废,
+   *  **两个序号一起作废**(操作序号管等索引的那一段,请求序号管等账户池、等行集、
+   *  失败与收尾那几段 —— 只作废一个,在途的请求会在账户池回来之后照发,迟到的
+   *  失败会盖掉刚留下的说明;第二十一轮评审 P2-02)。弹窗还开着时不留旧操作的
+   *  东西 —— 在途的、取到手的候选、填到一半的参数面都撤掉并说明;弹窗已关 → 悄悄作废 */
   function invalidate(): void {
     opSeq += 1
+    reqSeq += 1
     op = null
     owner = null
     const inFlight = state.loading
@@ -233,9 +260,8 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     state.error = null
     try {
       await deps.prepare()
-      if (mine !== reqSeq) return                       // 期间作废了 / 又拉了一次
-      if (!sameStep(held)) { invalidate(); return }     // 等待期间换了步骤:不拿旧步骤的身份去配新步骤的下标
-      if (deps.identity(held.step) !== held.identity) { invalidate(); return }
+      if (mine !== reqSeq) return                       // 期间作废了(含关弹窗)/ 又拉了一次:不发了
+      if (!belongs(held)) { invalidate(); return }      // 等待期间换了步骤 / 身份 / 那一行:不拿旧操作的身份去配新的
       const ctx = deps.context(held)
       const late = deps.block(held.step)                // 等待期间这一步的身份变得不可取:再过一遍闸
       if (late) {
@@ -269,27 +295,33 @@ export function useValueSourceQuery(deps: VsQueryDeps) {
     op = null
     owner = null
     state.open = false
-    state.group = null
-    state.anchorPath = ''
+    // 这一次操作查什么、锚在哪:点下去就定下(画布据此盯住锚点所在的数组行)
+    state.group = spec
+    state.anchorPath = anchorPath
     state.paramFields = []
     state.paramPrefill = {}
     resetResult()
     state.params = null
     state.error = null
     const snap = deps.current()
-    if (!snap) return
+    if (!snap) {
+      state.group = null
+      state.anchorPath = ''
+      return
+    }
     const held: VsQueryOp = {
       id, step: snap.step, stepIndex: snap.stepIndex, identity: deps.identity(snap.step),
+      anchorPath, anchor: deps.anchor(snap.step, anchorPath),
     }
     op = held
     const face = await deps.paramFace(spec, held.step)
     if (!belongs(held)) {
-      // 期间又点了别的取数按钮(序号变了)/ 作废了 / 换了步骤或身份:不按旧操作开弹窗
-      op = null
+      // 过期的操作到此为止:期间又点了别的取数按钮(序号变了)/ 作废了 / 换了步骤、
+      // 身份或那一行。**不动当前操作的状态** —— op 可能已经是后来那一次的,清掉它
+      // 等于把别人正在用的操作弄没(第二十一轮评审 P2-01)
+      if (op === held) op = null
       return
     }
-    state.group = spec
-    state.anchorPath = anchorPath
     state.paramFields = face.params
     state.paramPrefill = face.prefill
     state.open = true

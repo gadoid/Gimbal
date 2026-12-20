@@ -1,7 +1,7 @@
 /** 一次取数操作的全过程(第十九轮评审 P1-01;第二十轮评审 P1-01、P2-01、P2-03、P3-01):
  *  操作序号、快照、参数面、作废、归属 */
 import { describe, it, expect, vi } from 'vitest'
-import { useValueSourceQuery } from '@/composables/useValueSourceQuery'
+import { sameRefs, useValueSourceQuery } from '@/composables/useValueSourceQuery'
 import type { StepView } from '@/types/plate'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -24,17 +24,21 @@ const NO_PARAMS: ParamFace = { params: [], prefill: {} }
 const spec = { view: 'v', fields: [{ path: '$.a', column: 'x' }] }
 const spec2 = { view: 'v2', fields: [{ path: '$.b', column: 'y' }] }
 
-/** 一套最小的世界:当前步骤与下标、取数身份的键、身份可不可取、视图索引给的参数面 */
+/** 一套最小的世界:当前步骤与下标、取数身份的键、身份可不可取、视图索引给的参数面、
+ *  锚点所在的数组行 */
 function mk() {
   const stepA = { kind: 'step', id: 'a' } as unknown as StepView
   const stepB = { kind: 'step', id: 'b' } as unknown as StepView
-  const world = { step: stepA as StepView, idx: 0, key: 'qa1', blocked: false, none: false }
+  const world = {
+    step: stepA as StepView, idx: 0, key: 'qa1', blocked: false, none: false, anchor: [] as unknown[],
+  }
   const paramFace = vi.fn(async (): Promise<ParamFace> => NO_PARAMS)
   const prepare = vi.fn(async () => {})
   const fetcher = vi.fn(async (..._args: unknown[]): Promise<Res> => resOf('fresh'))
   const q = useValueSourceQuery({
     current: () => (world.none ? null : { step: world.step, stepIndex: world.idx }),
     identity: () => world.key,
+    anchor: () => world.anchor,
     block: () => (world.blocked ? { code: 'blocked', message: '身份不明确' } : null),
     paramFace,
     prepare,
@@ -59,6 +63,15 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     expect(q.state.loading).toBe(false)
     expect(q.state.error).toBeNull()
     expect(q.owns()).toBe(true)
+  })
+
+  it('sameRefs(锚点所在的数组行按位置比):对象比引用、原始值比值;长度不同就是不同', () => {
+    const row = { id: 1 }
+    expect(sameRefs([], [])).toBe(true)
+    expect(sameRefs([2, row, 'a'], [2, row, 'a'])).toBe(true)
+    expect(sameRefs([2, row], [2, { id: 1 }])).toBe(false)      // 内容一样,不是同一行
+    expect(sameRefs([2, row], [2, row, 'a'])).toBe(false)
+    expect(sameRefs([2, 'a'], [2, 'b'])).toBe(false)
   })
 
   it('等视图索引期间又点了一次取数按钮:后点的开它的;先点的索引回来不再开、不再查;关掉弹窗之后它回来也不把弹窗重新打开(第二十轮评审 P1-01)', async () => {
@@ -91,8 +104,133 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     again.resolve(NO_PARAMS)
     await tick()
     expect(q.state.open).toBe(false)
-    expect(q.state.group).toBeNull()
     expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('连点两次取数按钮,先点的那次索引回来时不动后来那次:a 先回 → b 照常取数;b 先回 → b 还能刷新(第二十一轮评审 P2-01)', async () => {
+    // a 的索引先回(过期),b 的索引后回
+    const x = mk()
+    const ia = deferred<ParamFace>()
+    const ib = deferred<ParamFace>()
+    x.paramFace.mockImplementationOnce(() => ia.promise).mockImplementationOnce(() => ib.promise)
+    void x.q.open(spec, '$.a')
+    await tick()
+    void x.q.open(spec2, '$.b')
+    await tick()
+    ia.resolve(NO_PARAMS)
+    await tick()
+    expect(x.fetcher).not.toHaveBeenCalled()
+    ib.resolve(NO_PARAMS)
+    await tick()
+    expect(x.q.state.group).toEqual(spec2)
+    // 此前:过期的那次把当前操作清掉了,b 的查询发不出去
+    expect(x.fetcher).toHaveBeenCalledTimes(1)
+    expect(x.fetcher.mock.calls[0][1]).toBe('v2')
+
+    // b 的索引先回(开壳、取数),a 的索引后回(过期)
+    const y = mk()
+    const ja = deferred<ParamFace>()
+    const jb = deferred<ParamFace>()
+    y.paramFace.mockImplementationOnce(() => ja.promise).mockImplementationOnce(() => jb.promise)
+    void y.q.open(spec, '$.a')
+    await tick()
+    void y.q.open(spec2, '$.b')
+    await tick()
+    jb.resolve(NO_PARAMS)
+    await tick()
+    expect(y.q.state.group).toEqual(spec2)
+    ja.resolve(NO_PARAMS)
+    await tick()
+    expect(y.q.state.group).toEqual(spec2)
+    expect(y.q.state.error).toBeNull()
+    await y.q.refresh()
+    // 此前:刷新被拦下,提示「重新取数」
+    expect(y.fetcher).toHaveBeenCalledTimes(2)
+    expect(y.q.owns()).toBe(true)
+  })
+
+  it('等账户池期间关弹窗:账户池回来之后不再发请求(第二十一轮评审 P2-02 情况一)', async () => {
+    const { q, prepare, fetcher } = mk()
+    const pool = deferred<void>()
+    prepare.mockImplementationOnce(() => pool.promise)
+    void q.open(spec, '$.a')
+    await tick()
+    expect(q.state.loading).toBe(true)
+    q.close()
+    pool.resolve()
+    await tick()
+    // 此前:作废只占操作序号,行集请求回来核的是请求序号 —— 弹窗关了还把查询发了出去
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(q.state.loading).toBe(false)
+  })
+
+  it('作废之后旧请求的失败不盖掉刚留下的说明(第二十一轮评审 P2-02 情况二)', async () => {
+    const { q, world, fetcher } = mk()
+    const pend = deferred<Res>()
+    fetcher.mockImplementationOnce(() => pend.promise)
+    void q.open(spec, '$.a')
+    await tick()
+    world.key = 'qa2'
+    q.invalidate()
+    expect(q.state.error?.message).toContain('重新取数')
+    pend.reject(new Error('old-error'))
+    await tick()
+    // 此前:被 old-error 盖掉
+    expect(q.state.error?.message).toContain('重新取数')
+    expect(q.state.error?.message).not.toContain('old-error')
+  })
+
+  it('锚点所在的数组行进了快照:点下去之后那一行变了(行被删除、前面插入、重排)—— 索引回来不开壳、候选不写回、刷新被拦下(第二十一轮评审 P1-01)', async () => {
+    // 等视图索引期间那一行没了(A 被删,B 顶上来)
+    const a = mk()
+    const idx = deferred<ParamFace>()
+    a.paramFace.mockImplementationOnce(() => idx.promise)
+    a.world.anchor = ['fees', 2, { cost_id: 'A-0' }]
+    void a.q.open(spec, '$.fees[0].cost_id')
+    await tick()
+    expect(a.q.state.anchorPath).toBe('$.fees[0].cost_id')
+    a.world.anchor = ['fees', 1, { cost_id: 'B-0' }]
+    idx.resolve(NO_PARAMS)
+    await tick()
+    expect(a.q.state.open).toBe(false)                  // 此前:照常开壳,为 A 查的候选写进 B
+    expect(a.fetcher).not.toHaveBeenCalled()
+
+    // 候选已在手里时那一行变了:选行前核对不通过
+    const b = mk()
+    const rowA = { cost_id: 'A-0' }
+    b.world.anchor = ['fees', 2, rowA]
+    void b.q.open(spec, '$.fees[0].cost_id')
+    await tick()
+    expect(b.q.owns()).toBe(true)
+    rowA.cost_id = 'A-1'                                // 还是那一行(改了行里的字段):照旧
+    expect(b.q.owns()).toBe(true)
+    b.world.anchor = ['fees', 1, { cost_id: 'B-0' }]
+    expect(b.q.owns()).toBe(false)                      // 此前:步骤、身份都没变,核对通过
+    await b.q.refresh()
+    expect(b.fetcher).toHaveBeenCalledTimes(1)           // 刷新也被拦下
+    expect(b.q.state.error?.message).toContain('重新取数')
+
+    // 在途的行集请求在路上那一行变了(没人调 invalidate):回来不写
+    const c = mk()
+    const pend = deferred<Res>()
+    c.fetcher.mockImplementationOnce(() => pend.promise)
+    c.world.anchor = ['fees', 2, rowA]
+    void c.q.open(spec, '$.fees[0].cost_id')
+    await tick()
+    c.world.anchor = ['fees', 2, { cost_id: 'B-0' }]    // 重排:长度没变,那一行换了
+    pend.resolve(resOf('late'))
+    await tick()
+    expect(c.q.state.rows).toEqual([])
+    expect(c.q.state.error?.message).toContain('重新取数')
+
+    // 嵌套数组:外层那一行变了也算(每一层都比)
+    const d = mk()
+    d.world.anchor = ['orders', 1, { id: 'o1' }, 'fees', 1, { cost_id: 'A-0' }]
+    void d.q.open(spec, '$.orders[0].fees[0].cost_id')
+    await tick()
+    expect(d.q.owns()).toBe(true)
+    d.world.anchor = ['orders', 1, { id: 'o2' }, 'fees', 1, { cost_id: 'A-0' }]
+    expect(d.q.owns()).toBe(false)
   })
 
   it('等视图索引期间换了步骤 / 取数身份变了 / 作废了:不按旧操作开壳、不发', async () => {
@@ -309,6 +447,7 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     const own = useValueSourceQuery({
       current: () => ({ step: world.step, stepIndex: world.idx }),
       identity: () => world.key,
+      anchor: () => [],
       block: () => null,
       paramFace: async () => NO_PARAMS,
       prepare: async () => {},
@@ -443,6 +582,7 @@ describe('useValueSourceQuery(一次取数操作的全过程)', () => {
     const own = useValueSourceQuery({
       current: () => ({ step: world.step, stepIndex: world.idx }),
       identity: () => 'qa1',
+      anchor: () => [],
       block: () => null,
       paramFace: async () => NO_PARAMS,
       prepare: async () => {},

@@ -674,7 +674,7 @@ import type { QueryViewIndexEntry } from '@/api/query-views'
 import { parseTplRefs, refStatus } from '@/utils/tpl-refs'
 import type { TplRef } from '@/utils/tpl-refs'
 import { AUTH_REF_WHERE_LABEL, wholeAuthName } from '@/utils/auth-refs'
-import { useValueSourceQuery } from '@/composables/useValueSourceQuery'
+import { sameRefs, useValueSourceQuery } from '@/composables/useValueSourceQuery'
 import {
   danglingDirectOf, describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
   setStepExecutor, stepExecutorOf, wrongServiceRefs, type DirectStatus, type StepExecutor,
@@ -1393,12 +1393,39 @@ function queryIdentityOf(step: StepView | null | undefined): string {
 const queryWatchKey = computed(() =>
   `${queryIdentityOf(currentStep.value)}|${queryBlockOf(currentStep.value)?.code ?? ''}`)
 
+/** 取数锚点沿实例路径经过的每一层数组:此刻的长度、那一行(拍平成一个列表,按
+ *  位置比对)。行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 为 A
+ *  查的候选不能写进顶上来的 B(第二十一轮评审 P1-01)。长度也进列表:原始值数组
+ *  没有行对象可比(按值比,值相同的两行分不开),后面的增删也按保守做法处理。只比
+ *  长度与那一行、不比数组本身:数组换了一份浅拷贝、那一行还是同一个对象时,写进去
+ *  的就是它。非数组锚点 = 空列表 */
+function anchorListOf(step: StepView | null | undefined, anchorPath: string): unknown[] {
+  const out: unknown[] = []
+  let node: unknown = step?.request?.body
+  for (const m of anchorPath.replace(/^\$\.?/, '').matchAll(/[^.[\]]+|\[(\d+)\]/g)) {
+    if (node === null || typeof node !== 'object') {
+      node = undefined
+      continue
+    }
+    if (m[1] !== undefined) {
+      const arr = node as unknown[]
+      const row = arr[Number(m[1])]
+      out.push(arr.length, row)
+      node = row
+    } else {
+      node = (node as Record<string, unknown>)[m[0]]
+    }
+  }
+  return out
+}
+
 /** 一次取数操作的全过程(点按钮 → 等视图索引 → 参数面 → 拉行集 → 选行前核对
  *  归属)在 useValueSourceQuery 里;这里只说怎么取 */
 const vsQuery = useValueSourceQuery({
   current: () => currentStep.value
     ? { step: currentStep.value, stepIndex: activeStepIdx.value } : null,
   identity: queryIdentityOf,
+  anchor: anchorListOf,
   block: queryBlockOf,
   // 参数面:等视图索引,按快照里的步骤算预填;取不到索引 = 无参(与此前一致)
   paramFace: async (spec, step) => {
@@ -1436,6 +1463,15 @@ const vsQuery = useValueSourceQuery({
 // P1-01、P2-01、P2-03)
 watch(currentStep, () => { vsQuery.invalidate() })
 watch(queryWatchKey, () => { vsQuery.invalidate() })
+// 也只属于「那一行」:锚点所在的数组行变了(这一行被删除、前面插入或重排 —— 候选
+// 还在时外部回写也算)→ 作废(第二十一轮评审 P1-01)。只盯同一次操作:另点了一次
+// 取数按钮路径会变,那是新操作,不作废
+watch(
+  () => ({ path: vsQuery.state.anchorPath, anchor: anchorListOf(currentStep.value, vsQuery.state.anchorPath) }),
+  (cur, prev) => {
+    if (cur.path === prev.path && !sameRefs(cur.anchor, prev.anchor)) vsQuery.invalidate()
+  },
+)
 /** 弹窗自己要关(关闭钮 / 点遮罩):这次操作作废 */
 function onVsToggle(open: boolean): void {
   if (!open) vsQuery.close()
@@ -2445,19 +2481,23 @@ function syncExecSelect(): void {
   if (execSelectEl.value) execSelectEl.value.value = executorModel.value
 }
 
-/** 注册表被截断、受管位置上有没法确认的直接身份:按名精确查一次(带 q 的分页
- *  读面,只认这一页里名字完全相同的),不为了一个名字去拉整个注册表 —— 这是
- *  用户这一下选择的一部分,查完接着做完(第二十轮评审 P2-02):确认有的照常沿用
- *  (它可能正是受管位置上那一个);确认没有的才算悬空,按既定规则退到服务本身
- *  的条目;没查成的保持「没法确认」、不动数据。等查询期间换了步骤、或用户另选
- *  了执行人(去处提示随之收起),这一下选择不再接着做 —— 不能盖掉后来的选择 */
+/** 注册表被截断、受管位置上有没法确认的直接身份:按名精确查一次 —— 用注册表读面
+ *  的条目名精确过滤(``alias`` 参数),不为了一个名字去拉整个注册表。此前用的是带
+ *  ``q`` 的模糊读面(子串匹配、分页):同名条目落在后页时被当成「没有」,真实存在
+ *  的身份照样被换掉(第二十一轮评审 P2-03)。这是用户这一下选择的一部分,查完接着
+ *  做完(第二十轮评审 P2-02):确认有的照常沿用(它可能正是受管位置上那一个);
+ *  确认没有的才算悬空,按既定规则退到服务本身的条目;没查成、或后端还不认这个
+ *  参数(返回了别的名字 —— 前端先于后端部署时就是这样)的保持「没法确认」、不动
+ *  数据。等查询期间换了步骤、或用户另选了执行人(去处提示随之收起),这一下选择
+ *  不再接着做 —— 不能盖掉后来的选择 */
 async function confirmDirectThenApply(names: string[], step: StepView): Promise<void> {
   confirmingDirect.value = names
   try {
     for (const name of names) {
       try {
-        const page = await listAliases({ q: name, page: 1, page_size: 200 })
-        if (page.items.some((a) => a.aliasName === name)) confirmedRegistered.value.add(name)
+        const page = await listAliases({ alias: name, page: 1, page_size: 200 })
+        if (page.items.some((a) => a.aliasName !== name)) continue   // 不是精确过滤的结果:没法确认
+        if (page.items.length) confirmedRegistered.value.add(name)
         else confirmedUnregistered.value.add(name)
       } catch {
         // 没查成:保持「没法确认」

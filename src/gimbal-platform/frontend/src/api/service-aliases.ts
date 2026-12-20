@@ -39,7 +39,15 @@ export interface AliasPage {
 }
 
 export function listAliases(
-  params?: { base?: string; q?: string; page?: number; page_size?: number },
+  params?: {
+    base?: string
+    /** 条目名精确过滤(q 是 alias/base/display 的子串模糊匹配且分页 —— 「按名确认
+     *  某一条目在不在」要用这个,第二十一轮评审 P2-03) */
+    alias?: string
+    q?: string
+    page?: number
+    page_size?: number
+  },
 ): Promise<AliasPage> {
   return http
     .get<AliasPage>('/service-aliases', { params })

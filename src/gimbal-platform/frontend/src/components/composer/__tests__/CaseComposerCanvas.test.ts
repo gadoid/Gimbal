@@ -2306,7 +2306,9 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     await execSelect(w).setValue('__direct__')
     await flushPromises()
     // 此前:zz-query 不在第一页,被当成悬空引用,步骤的服务 fin-dev(在第一页)顶替了它
-    expect(vi.mocked(listAliases).mock.calls[0][0]).toMatchObject({ q: 'zz-query', page: 1 })
+    // 按名确认走的是条目名精确过滤(不是子串模糊匹配的 q —— 第二十一轮评审 P2-03)
+    expect(vi.mocked(listAliases).mock.calls[0][0]).toMatchObject({ alias: 'zz-query', page: 1 })
+    expect(vi.mocked(listAliases).mock.calls[0][0]).not.toHaveProperty('q')
     expect(callUserOf(s0)).toBe('zz-query')
     expect(s0.call?.headers).toEqual({})
     expect(execValue(w)).toBe('__direct__')
@@ -2332,22 +2334,27 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     w.unmount()
   })
 
-  it('注册表被截断、按名确认只认名字完全相同的:子串命中的别的条目不算有 —— 仍是悬空,退到服务本身的条目', async () => {
+  it('注册表被截断、按名确认的读面回了别的名字(后端还不认精确过滤 —— 前端先于后端部署时就是这样):没法确认,不改数据', async () => {
     const { listAllAliases, listAliases } = await import('@/api/service-aliases')
     vi.mocked(listAllAliases).mockResolvedValueOnce([
       alias('fin-dev', 'fin-service'),
       ...Array.from({ length: 199 }, (_, i) => alias(`bulk-${i}`, 'fin-service')),
     ] as never)
+    // 旧后端忽略 alias 参数,回的是没过滤的第一页(或模糊匹配的第一页):里面没有全名相同的
     vi.mocked(listAliases).mockResolvedValueOnce(
-      { items: [alias('zz-query-2', 'fin-service')], total: 1, page: 1, pageSize: 200 } as never)
+      { items: [alias('zz-query-2', 'fin-service')], total: 201, page: 1, pageSize: 200 } as never)
     const s0 = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
     const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
     await flushPromises()
     await execSelect(w).setValue('__direct__')
     await flushPromises()
-    expect(callUserOf(s0)).toBeUndefined()
-    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
-    expect(execValue(w)).toBe('__direct__')
+    // 不能把「这一页里没有」当成「没有」—— 真实存在的身份不能被换掉
+    expect(execValue(w)).toBe('__conflict__')
+    expect(callUserOf(s0)).toBe('zz-query')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('没法确认')
+    expect(hint).toContain('zz-query')
     w.unmount()
   })
 
@@ -2398,6 +2405,284 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     expect(hint).toContain('没法确认')
     expect(hint).toContain('zz-query')
     expect(hint).not.toContain('还不是已登记的条目')
+    w.unmount()
+  })
+
+  // 第二十一轮评审，覆盖视图索引等待期间仍能操作画布的情况
+  it('取数期间删除目标行，前移的下一行不接收已删行的值', async () => {
+    const s = mkStep({
+      call: {
+        kind: 'call', protocol: 'http', service: 'fin', method: 'POST', path: '/order',
+        headers: {}, view_hints: { endpoint_id: 'ep-vs-arr' },
+      },
+      request: { kind: 'request', body: {
+        fees: [{ cost_id: 'A-0', note: 'A' }, { cost_id: 'B-0', note: 'B' }],
+      } },
+    })
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    const index = deferred<never[]>()
+    vi.mocked(fetchQueryViewIndex).mockImplementationOnce(() => index.promise)
+    vi.mocked(fetchQueryViewRows).mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-A', nm: 'r' }],
+    })
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    await w.findAll('.arr-del')[0].trigger('click')
+    await flushPromises()
+    const remaining = { fees: [{ note: 'B', cost_id: 'B-0' }] }
+    expect(s.request!.body).toMatchObject(remaining)
+    index.resolve([])
+    await flushPromises()
+    if (w.find('tr.vsp-row').exists()) await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    w.unmount()
+    expect(s.request!.body).toMatchObject(remaining)
+  })
+
+  it.each(['先', '后'])('连点 a 和 b，a 的索引%s返回时，b 仍可取数和刷新', async (order) => {
+    const { w } = mountCanvas({ steps: [q2Step()] })
+    await flushPromises()
+    const a = deferred<never[]>()
+    const b = deferred<never[]>()
+    vi.mocked(fetchQueryViewIndex)
+      .mockImplementationOnce(() => a.promise)
+      .mockImplementationOnce(() => b.promise)
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ y: 'b-v2' }],
+    })
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[1].trigger('click')
+    await flushPromises()
+    if (order === '先') {
+      a.resolve([])
+      await flushPromises()
+    }
+    b.resolve([])
+    await flushPromises()
+    if (order === '后') {
+      a.resolve([])
+      await flushPromises()
+    }
+    expect(vi.mocked(fetchQueryViewRows).mock.calls.map(([v]) => v)).toEqual(['v2'])
+    await w.find('.vsp-toolbar .vs-refresh').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(fetchQueryViewRows).mock.calls.map(([v]) => v)).toEqual(['v2', 'v2'])
+    expect(w.find('tr.vsp-row').text()).toContain('b-v2')
+    w.unmount()
+  })
+
+  it('等账户池时关闭弹窗，账户池返回后不再发起取数', async () => {
+    const { listAll } = await import('@/api/auth_sessions')
+    const prep = deferred<never[]>()
+    vi.mocked(listAll).mockImplementationOnce(() => prep.promise)
+    vi.mocked(fetchQueryViewIndex).mockResolvedValueOnce([])
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('value'))
+    const { w } = mountCanvas({ steps: [qStep({}, 'p-creator-fin-order')], participants: [CREATOR] })
+    await flushPromises()
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()
+    await w.find('.vsp-close').trigger('click')
+    await flushPromises()
+    prep.resolve([])
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    w.unmount()
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()
+  })
+
+  it('换执行人使旧查询作废，旧查询的失败不覆盖重新取数提示', async () => {
+    const req = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewIndex).mockResolvedValueOnce([])
+    vi.mocked(fetchQueryViewRows).mockImplementationOnce(() => req.promise)
+    const { w } = mountCanvas({ steps: [qStep({}, 'p-creator-fin-order')], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    await execSelect(w).setValue('p:auditor')
+    await flushPromises()
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    req.reject(new Error('old-error'))
+    await flushPromises()
+    const message = w.find('.vsp-error-msg').text()
+    w.unmount()
+    expect(message).toContain('重新取数')
+    expect(message).not.toContain('old-error')
+  })
+
+  it('按名检索的第二页才有同名身份，不得把原身份改写成服务名', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    const sorted = [
+      alias('fin-dev', 'fin-service'),
+      ...Array.from({ length: 200 }, (_, i) =>
+        alias('qa-' + String(i).padStart(3, '0') + '-zz-query', 'fin-service')),
+      alias('zz-query', 'fin-service'),
+    ]
+    vi.mocked(listAllAliases).mockResolvedValueOnce(sorted.slice(0, 200))
+    vi.mocked(listAliases).mockImplementation(async (opts) => {
+      const matches = sorted.filter((a) => a.aliasName.includes(opts?.q ?? ''))
+      const page = opts?.page ?? 1
+      const pageSize = opts?.page_size ?? 200
+      const offset = (page - 1) * pageSize
+      return { items: matches.slice(offset, offset + pageSize), total: matches.length, page, pageSize }
+    })
+    const s = qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    try {
+      await flushPromises()
+      expect(execValue(w)).toBe('__conflict__')
+      await execSelect(w).setValue('__direct__')
+      await flushPromises()
+      expect(callUserOf(s)).toBe('zz-query')
+      expect(s.call?.headers).not.toMatchObject({ Authorization: '${auth.fin-dev.token}' })
+    } finally {
+      vi.mocked(listAliases).mockReset()
+      w.unmount()
+    }
+  })
+
+  // ── 第二十一轮:取数锚点所在的数组行(评审只覆盖了「等索引期间删除」) ──
+  /** 两行费用的步骤(端点 ep-vs-arr:$.fees[].cost_id 绑 v2) */
+  const feesStep = () => mkStep({
+    call: {
+      kind: 'call', protocol: 'http', service: 'fin', method: 'POST', path: '/order',
+      headers: {}, view_hints: { endpoint_id: 'ep-vs-arr' },
+    },
+    request: { kind: 'request', body: {
+      fees: [{ cost_id: 'A-0', note: 'A' }, { cost_id: 'B-0', note: 'B' }],
+    } },
+  })
+  const feesOf = (w: W) =>
+    (vmOf(w).local[0] as unknown as { request: { body: { fees: Array<Record<string, unknown>> } } }).request.body.fees
+  /** 第一行 A 的 cost_id 取数,候选到位 */
+  const openForFirstFee = async (s: StepView) => {
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-A', nm: 'r' }],
+    })
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[0].trigger('click')
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('for-A')
+    return w
+  }
+
+  it('候选已在弹窗里时那一行被删除(外部回写):候选立刻撤掉并说明;为 A 查的候选不写进顶上来的 B', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    await w.findAll('.arr-del')[0].trigger('click')          // A 被删,B 顶上来
+    await flushPromises()
+    // 此前:步骤、执行人、序号都没变,所有核对通过
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { cid: 'for-A', nm: 'r' })
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({ fees: [{ note: 'B', cost_id: 'B-0' }] })
+    w.unmount()
+  })
+
+  it('候选已在弹窗里时数组前面插入了一行:同一下标换成了另一行 → 作废;旧候选不写', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    feesOf(w).unshift({ cost_id: 'C-0', note: 'C' })
+    await flushPromises()
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { cid: 'for-A', nm: 'r' })
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({
+      fees: [{ cost_id: 'C-0' }, { cost_id: 'A-0' }, { cost_id: 'B-0' }],
+    })
+    w.unmount()
+  })
+
+  it('候选已在弹窗里时两行对调(重排):长度没变,那一行换了 → 同样作废', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    const fees = feesOf(w)
+    fees.push(fees.shift()!)                                 // [A, B] → [B, A]
+    await flushPromises()
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { cid: 'for-A', nm: 'r' })
+    await flushPromises()
+    expect(s.request!.body).toMatchObject({ fees: [{ cost_id: 'B-0' }, { cost_id: 'A-0' }] })
+    w.unmount()
+  })
+
+  it('候选已在弹窗里时只是行里的字段变了(还是那一行):候选照旧可选,写回的还是那一行', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    feesOf(w)[0]!.note = 'A-edited'
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('for-A')
+    await w.find('tr.vsp-row').trigger('click')
+    expect(s.request!.body).toMatchObject({
+      fees: [{ cost_id: 'for-A', note: 'A-edited' }, { cost_id: 'B-0' }],
+    })
+    w.unmount()
+  })
+
+  it('数组换了一份浅拷贝(那一行还是同一个对象):只比长度与那一行、不比数组本身 —— 候选照旧可选,写回的还是那一行', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    const step0 = vmOf(w).local[0] as unknown as {
+      request: { body: { fees: Array<Record<string, unknown>> } }
+    }
+    step0.request.body.fees = [...step0.request.body.fees]
+    await flushPromises()
+    expect(w.find('.vsp-error-msg').exists()).toBe(false)
+    expect(w.find('tr.vsp-row').text()).toContain('for-A')
+    await w.find('tr.vsp-row').trigger('click')
+    expect(s.request!.body).toMatchObject({
+      fees: [{ cost_id: 'for-A', note: 'A' }, { cost_id: 'B-0' }],
+    })
+    w.unmount()
+  })
+
+  it('数组后面追加了一行:长度变了 —— 按保守做法同样作废(原始值数组没有行对象可比,后面的增删一并要求重新取数)', async () => {
+    const s = feesStep()
+    const w = await openForFirstFee(s)
+    feesOf(w).push({ cost_id: 'C-0', note: 'C' })
+    await flushPromises()
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.unmount()
+  })
+
+  it('换一行再取数是另一次操作:锚点换了不触发作废(弹窗照常开、候选写回的是新锚点那一行)', async () => {
+    const s = feesStep()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue({
+      ...rowsOf('x'), view: 'v2', rows: [{ cid: 'for-B', nm: 'r' }],
+    })
+    const { w } = mountCanvas([s])
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[0].trigger('click')     // 第一行 A
+    await flushPromises()
+    await w.find('.vsp-close').trigger('click')
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[1].trigger('click')     // 第二行 B:锚点换了一行
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(true)
+    expect(w.find('.vsp-error-msg').exists()).toBe(false)
+    await w.find('tr.vsp-row').trigger('click')
+    expect(s.request!.body).toMatchObject({
+      fees: [{ cost_id: 'A-0' }, { cost_id: 'for-B', note: 'B' }],
+    })
+    w.unmount()
+  })
+
+  it('非数组字段取数:没有数组行可比,步骤与身份不变时不受数组增删的影响', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('flat'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('flat')
     w.unmount()
   })
 })
