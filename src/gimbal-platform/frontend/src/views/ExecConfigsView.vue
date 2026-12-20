@@ -273,6 +273,23 @@
                     class="svc-link" :data-testid="`ec-goto-faces-${s.service}`"
                   >服务子页 ↗</router-link>
                 </p>
+                <!-- 存量服务名带首尾不该有的字符(空白 / BOM / 控制字符;写面闸
+                     2026-12-19 起才拦):不可见,必须说出来。只改名称 / 说明 /
+                     标签的保存不碰这一条;修正 ≠ 换服务 —— 条目配置保留,由
+                     后端重新校验归属(第十六份评审 P2-01) -->
+                <p v-if="s.storedName && s.storedName !== s.service"
+                   class="hub-note name-junk" :data-testid="`ec-name-junk-${i}`">
+                  <template v-if="!s.service">
+                    这一条的服务名是空白:运行时不生效。请选择服务,或用「移除」删掉这一条。
+                  </template>
+                  <template v-else>
+                    服务名首尾带有不可见的字符(BOM 或空白):运行时它与任何步骤服务都对不上,这一条的圈定、换用、carry 都不生效。
+                    <button v-if="!s.nameFix" type="button" class="svc-link"
+                            :data-testid="`ec-name-fix-${i}`"
+                            @click="s.nameFix = true">去掉并保留配置</button>
+                    <span v-else>已标记修正:保存后服务名为「{{ s.service }}」,条目配置保留,后端会重新校验归属。</span>
+                  </template>
+                </p>
               </div>
               <!-- 节点操作:只读/编辑切换 + 收起/展开 + 移除 -->
               <div class="node-opers">
@@ -690,6 +707,7 @@ import { ApiError } from '@/api/httpError'
 import { confirmAction } from '@/utils/confirmAction'
 import { useAliasCache } from '@/utils/alias-cache'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
+import { serviceKey } from '@/utils/serviceKey'
 import {
   listExecConfigs, createExecConfig, updateExecConfig,
   setDefaultExecConfig, copyExecConfig, deleteExecConfig,
@@ -736,6 +754,14 @@ interface SysRow {
    *  reconcileServiceRows 保证「服务名 = 内容所属的服务」(第九份评审
    *  P2-02),payloadOf 据此把 extra 原样回写。 */
   svcOf: string
+  /** 装载时库里的服务名原样(新行 = '')。与 ``service`` 不同 = 存量服务名带
+   *  首尾不该有的字符(空白 / BOM / 控制字符;写面闸 2026-12-19 起才拦):
+   *  页面按去掉之后的名字装载与比较,节点上明说;只改名称 / 说明 / 标签的
+   *  保存不碰它(第十六份评审 P2-01)。 */
+  storedName: string
+  /** 用户点了「去掉并保留配置」:保存时提交这一条 —— 服务名改成去掉之后
+   *  的形态,条目内容保留,由后端重新校验归属。修正 ≠ 换服务。 */
+  nameFix: boolean
 }
 
 /** 页面功能说明(v8):原机制横幅/底栏提示/头卡说明统一收进页头问号。
@@ -914,7 +940,7 @@ function nodeLoadState(s: SysRow): 'loading' | 'error' | 'empty' | 'ok' {
 }
 /** 表单态服务集合(去重;地址矩阵 / Ping All 地址目标 / 头卡计数用) */
 const formServices = computed(() =>
-  [...new Set(sysRows.value.map((s) => s.service.trim()).filter(Boolean))])
+  [...new Set(sysRows.value.map((s) => serviceKey(s.service)).filter(Boolean))])
 /** 节点只读/编辑两态(v6):默认只读;新加节点即编辑;fillForm 复位 */
 const editing = ref<Record<number, boolean>>({})
 function isEditing(i: number): boolean {
@@ -983,7 +1009,7 @@ function toggleNode(i: number): void {
 function addNode(): void {
   sysRows.value.push({ service: '', aliases: [], instanceFilter: '',
                        pickQuery: '', binds: [], carries: [],
-                       extra: {}, svcOf: '' })
+                       extra: {}, svcOf: '', storedName: '', nameFix: false })
   const i = sysRows.value.length - 1
   expanded.value = { ...expanded.value, [i]: true }
   editing.value = { ...editing.value, [i]: true }
@@ -1306,6 +1332,8 @@ function snapshotOf(): string {
     description: form.value.description.trim(),
     tags: form.value.tags,
     systems: payloadOf(),
+    // 点过「去掉并保留配置」也算改动(载荷不变,但保存时会提交这一条)
+    nameFix: sysRows.value.some((s) => s.nameFix),
   })
 }
 function markClean(): void {
@@ -1331,8 +1359,15 @@ function fillForm(c: ExecConfigRow): void {
     // 本页不编辑的键原样留下(participants、carryRemovals …),保存时原样回写
     const { service, aliases, bindings, carryOverrides, ...extra }
       = s as SystemSubConfig & Record<string, unknown>
+    // 存量服务名可能带首尾不该有的字符(空白 / BOM / 控制字符):按去掉之后
+    // 的名字装载 —— 节点据它命中主档、取条目、比「是不是换了服务」;原样
+    // 留在 storedName(节点上提示,保存时见 save())。此前原样装载、保存
+    // 前又拿 trim 之后的去比:只改说明也会被判成「换了服务」,确认后整条
+    // 清空(第十六份评审 P2-01)。
+    const rawName = String(service ?? '')
+    const name = serviceKey(rawName)
     return {
-      service,
+      service: name,
       // §8.10 圈定集:新行直取;存量行缺省(未圈定)→ 按 bindings 声明键
       // 推导(老配置平滑过渡,保存时固化进 aliases)
       aliases: aliases?.length ? [...aliases] : Object.keys(bindings ?? {}),
@@ -1354,7 +1389,9 @@ function fillForm(c: ExecConfigRow): void {
           raw: value,
         })),
       extra,
-      svcOf: service,
+      svcOf: name,
+      storedName: rawName,
+      nameFix: false,
     }
   })
   // 节点展开态复位(v4:默认全展开);两态复位(v6:默认只读)
@@ -1475,7 +1512,7 @@ function cancel(): void {
 
 function payloadOf(): SystemSubConfig[] {
   return sysRows.value
-    .map((s) => ({ s, service: s.service.trim() }))
+    .map((s) => ({ s, service: serviceKey(s.service) }))
     .filter(({ service }) => service)
     .map(({ s, service }) => ({
       service,
@@ -1566,10 +1603,13 @@ async function confirmServiceSwitch(s: SysRow, next: string): Promise<boolean> {
     '切换服务', { type: 'warning', danger: true, confirmButtonText: '清空并切换' })
 }
 
-/** 整行替换:换服务后这一行就属于新服务。 */
+/** 整行替换:换服务后这一行就属于新服务 —— 装载时的服务名原样(与修正
+ *  标记)不再适用。 */
 function applyServiceSwitch(s: SysRow, next: string): void {
   clearRowContent(s)
   s.svcOf = next
+  s.storedName = ''
+  s.nameFix = false
 }
 
 /** 服务选框 / 手输框 change:换服务 = 整条替换。行上有内容先确认 —— 这些
@@ -1581,7 +1621,7 @@ function applyServiceSwitch(s: SysRow, next: string): void {
  *  删掉这一条;要删用条目上的「移除」(明确的删除动作)。没有内容的行
  *  照常清空。 */
 async function onServiceChange(s: SysRow): Promise<void> {
-  const next = s.service.trim()
+  const next = serviceKey(s.service)
   const prev = s.svcOf
   s.instanceFilter = ''
   if (next === prev) return
@@ -1595,7 +1635,7 @@ async function onServiceChange(s: SysRow): Promise<void> {
     return
   }
   // 确认期间服务又被改过(不再是当时要换成的那个)= 这一次作废
-  if (s.service.trim() !== next) return
+  if (serviceKey(s.service) !== next) return
   applyServiceSwitch(s, next)
 }
 
@@ -1610,7 +1650,7 @@ async function onServiceChange(s: SysRow): Promise<void> {
  *  (新加的行还没选服务)。 */
 async function reconcileServiceRows(): Promise<boolean> {
   for (const [i, s] of sysRows.value.entries()) {
-    const service = s.service.trim()
+    const service = serviceKey(s.service)
     if (!service) {
       if (!rowContentSummary(s).length) continue
       error.value = `第 ${i + 1} 个服务条目还有内容,服务名不能为空;`
@@ -1619,7 +1659,7 @@ async function reconcileServiceRows(): Promise<boolean> {
     }
     if (service === s.svcOf) continue
     if (!(await confirmServiceSwitch(s, service))) return false
-    if (s.service.trim() !== service) return false   // 确认期间又被改过:作废
+    if (serviceKey(s.service) !== service) return false   // 确认期间又被改过:作废
     applyServiceSwitch(s, service)
   }
   return true
@@ -1676,8 +1716,24 @@ async function save(): Promise<void> {
   error.value = ''
   const name = form.value.name.trim()
   if (!name) { error.value = '配置名不能为空'; return }
-  const services = sysRows.value.map((s) => s.service.trim()).filter(Boolean)
-  if (new Set(services).size !== services.length) {
+  // 条目没动就不提交 systems(后端缺省 = 保持原样;本页不编辑的键连「原样
+  // 回写」都不经手 —— 第七份评审 P1-01)。「没动」= 与装载时逐条相同,比
+  // 的时候服务名按去掉首尾不该有的字符之后的形态比:存量行带 BOM / 空白
+  // 的,装载时就已按去掉之后的名字显示,只改名称 / 说明 / 标签不算动过它
+  // (第十六份评审 P2-01:此前 trim 之后与库里的原样不同,条目被当成动过
+  // 提交,保存前又被判成「换了服务」,确认后整条清空)。服务名是纯空白的
+  // 存量条目同理不算动过 —— 提交会把它整条丢掉。点过「去掉并保留配置」
+  // 的条目算动过。存量行按 bindings 推导的圈定集与装载时不同,照旧提交
+  // (保存固化)。条目没动时不查重、不走换服务兜底(它们只对动过的条目
+  // 有意义;存量行里的重复、空白服务名不该拦住只改说明的保存)。
+  const stored = (selected.value?.systems ?? [])
+    .map((e) => ({ ...e, service: serviceKey(String(e.service ?? '')) }))
+    .filter((e) => e.service)
+  const rowsEdited = mode.value === 'create'
+    || sysRows.value.some((s) => s.nameFix)
+    || !sameJson(payloadOf(), stored)
+  const names = payloadOf().map((s) => s.service)
+  if (rowsEdited && new Set(names).size !== names.length) {
     error.value = '子配置里服务名重复'
     return
   }
@@ -1688,7 +1744,9 @@ async function save(): Promise<void> {
     tags: [...new Set(form.value.tags.map((t) => t.trim()).filter(Boolean))],
   }
   // 换服务整行一致性兜底(见 reconcileServiceRows);取消则中止保存
-  if (!(await reconcileServiceRows())) return
+  if (rowsEdited && !(await reconcileServiceRows())) return
+  // 提交的条目取兜底之后的结果(确认换服务的行已整条替换)
+  const systems = payloadOf()
   saving.value = true
   // selectConfig 会复位到编辑页签 —— 用户停在
   // 就绪度/预览页签保存时不应被跳走;保存后恢复原页签(切配置/新建的
@@ -1696,21 +1754,16 @@ async function save(): Promise<void> {
   const tabBefore = activeTab.value
   try {
     if (mode.value === 'create') {
-      const created = await createExecConfig({ ...meta, systems: payloadOf() })
+      const created = await createExecConfig({ ...meta, systems })
       await reload()
       selectConfig(created.id)
       toast.success('配置已创建')
     } else if (selectedId.value != null) {
       // 0072(验收 8):按打开草稿时的版本 CAS;内容变化由后端触发器
       // 推进 revision,selectConfig 回填即取到新版本
-      const systems = payloadOf()
       await updateExecConfig(selectedId.value, {
         ...meta, expectedRevision: draftRevision.value,
-        // 条目没动(回写结果与装载时一样)就不提交 systems —— 后端缺省 =
-        // 保持原样,本页不编辑的键连「原样回写」都不经手(第七份评审
-        // P1-01)。存量行按 bindings 推导的圈定集与装载时不同,照旧提交
-        // (保存固化);只改名称 / 说明 / 标签的保存因此碰不到 systems。
-        ...(sameJson(systems, selected.value?.systems ?? []) ? {} : { systems }),
+        ...(rowsEdited ? { systems } : {}),
       })
       await reload()
       selectConfig(selectedId.value)
@@ -2172,6 +2225,9 @@ onMounted(async () => {
   font-size: 0.71875rem;
   color: var(--sl-ink-3);
 }
+/* 存量服务名带不可见字符 / 空白的提示:不可见的问题要看得见 */
+.name-junk { color: var(--sl-warn); font-weight: 600; line-height: 1.5; }
+.name-junk .svc-link { font-weight: 600; margin-left: 0.25rem; }
 .carry-sys + .carry-sys { margin-top: 0.625rem; }
 .carry-head {
   display: flex;

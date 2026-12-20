@@ -15,7 +15,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import ExecConfigsView from '@/views/ExecConfigsView.vue'
 import { _resetAliasCacheForTest } from '@/utils/alias-cache'
 import * as ecApi from '@/api/execConfigs'
-import type { ExecConfigRow } from '@/api/execConfigs'
+import type { ExecConfigRow, SystemSubConfig } from '@/api/execConfigs'
 import { ApiError } from '@/api/httpError'
 import * as envApi from '@/api/environments'
 import * as depApi from '@/api/deployments'
@@ -1680,6 +1680,300 @@ describe('第十一份评审建议项:移除服务节点的确认范围与换服
     await flushPromises()
     expect(confirmAction).not.toHaveBeenCalled()
     expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('第十六份评审 P2-01:存量服务名带不可见字符 / 空白', () => {
+  // 服务名闸(台账 §3.121、§3.125)之前,带首尾空白 / BOM 的服务名存得进来。
+  // 评审的复现:只改说明并保存 —— 页面装载时把名字 trim 了去比,与库里的
+  // 原样不同 → 保存前被判成「换了服务」→ 确认后整条清空(参与者映射、圈定、
+  // carry 删除全丢);而 BOM 不可见,用户看到的前后名字一模一样。
+  type Content = Pick<SystemSubConfig, 'aliases' | 'bindings' | 'carryOverrides'
+    | 'carryRemovals' | 'participants'>
+  const CONTENT: Content = {
+    aliases: ['merchant-b'], bindings: {},
+    carryOverrides: {}, carryRemovals: ['/headers/legacy'],
+    participants: { creator: 'merchant-b' },
+  }
+
+  function config(id: number, systems: SystemSubConfig[]): ExecConfigRow {
+    return { id, name: `存量 ${id}`, isDefault: false, revision: 0,
+      description: '原说明', tags: [], systems }
+  }
+  /** 评审的复现布景:服务名前有一个 BOM */
+  const BOM_ROW = config(51, [{ service: '\uFEFFfin-service', ...CONTENT }])
+  /** 修正之后的同一行(保存成功后接口回给页面的样子) */
+  const FIXED_ROW = config(51, [{ service: 'fin-service', ...CONTENT }])
+
+  async function saveDescriptionOnly(w: Awaited<ReturnType<typeof mountPage>>) {
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('仅改说明')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    _resetAliasCacheForTest()
+  })
+
+  it('评审的复现:只改说明并保存 → 不弹「切换服务」、不提交 systems(条目原样留在库里)', async () => {
+    setup([BOM_ROW])
+    ec.updateExecConfig.mockResolvedValue(BOM_ROW)
+    const w = await mountPage()
+    await saveDescriptionOnly(w)
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig).toHaveBeenCalledWith(51, {
+      expectedRevision: 0, name: '存量 51', description: '仅改说明', tags: [],
+    })
+    w.unmount()
+  })
+
+  it('节点上明说服务名带不可见字符;页面按去掉之后的名字装载(命中主档)', async () => {
+    setup([BOM_ROW])
+    const w = await mountPage()
+    const hint = w.get('[data-testid="ec-name-junk-0"]')
+    expect(hint.text()).toContain('不可见')
+    expect(hint.text()).toContain('BOM')
+    expect(hint.text()).toContain('不生效')
+    const select = w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement
+    expect(select.value).toBe('fin-service')
+    // 不再落「存量(未在主档)」兜底组
+    expect(optgroupsOf(select)).not.toContainEqual(
+      ['存量(未在主档)', ['\uFEFFfin-service']])
+    w.unmount()
+  })
+
+  it('修正服务名 ≠ 换服务:点「去掉并保留配置」→ 保存提交去掉之后的名字,圈定 / 参与者 / carry 删除都在,不弹切换确认', async () => {
+    setup([BOM_ROW])
+    ec.updateExecConfig.mockResolvedValue(FIXED_ROW)
+    const w = await mountPage()
+    await w.get('[data-testid="ec-name-fix-0"]').trigger('click')
+    await flushPromises()
+    // 保存后服务端已是去掉之后的名字
+    ec.listExecConfigs.mockResolvedValue([FIXED_ROW])
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    const body = ec.updateExecConfig.mock.calls[0][1]
+    expect(body.systems).toHaveLength(1)
+    expect(body.systems?.[0]).toEqual(expect.objectContaining({
+      service: 'fin-service', aliases: ['merchant-b'],
+      participants: { creator: 'merchant-b' }, carryRemovals: ['/headers/legacy'],
+    }))
+    expect(w.find('[data-testid="ec-name-junk-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('动了这一条的内容 → 保存时名字一并去掉、其余内容保留(不弹切换确认)', async () => {
+    setup([BOM_ROW])
+    ec.updateExecConfig.mockResolvedValue(FIXED_ROW)
+    const w = await mountPage()
+    await enterEdit(w)
+    await pickAlias(w, 0, 'merchant-sit')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(ec.updateExecConfig.mock.calls[0][1].systems?.[0]).toEqual(
+      expect.objectContaining({
+        service: 'fin-service', aliases: ['merchant-b', 'merchant-sit'],
+        participants: { creator: 'merchant-b' }, carryRemovals: ['/headers/legacy'],
+      }))
+    w.unmount()
+  })
+
+  it('换成别的服务仍然是换服务:先确认,确认后整条替换', async () => {
+    setup([BOM_ROW])
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    // 换成了别的服务:这一行是「新服务的新行」,不再带着修正提示
+    expect(w.find('[data-testid="ec-name-junk-0"]').exists()).toBe(false)
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(confirmAction).mock.calls[0][1]).toBe('切换服务')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig.mock.calls[0][1].systems).toEqual([
+      { service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    w.unmount()
+  })
+
+  it('新行选了服务:不出修正提示(只有存量行才可能带)', async () => {
+    const row = config(57, [{ service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    setup([row])
+    const w = await mountPage()
+    await w.get('[data-testid="ec-node-add-card"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="ec-sys-1"]').setValue('fin-service')
+    await flushPromises()
+    expect(w.find('[data-testid="ec-name-junk-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-name-junk-0"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('手输 / 粘贴的名字首尾带控制字符(trim() 不去的):保存提交去掉之后的形态', async () => {
+    // 主档缺席 → 手输框。这种字符页面上看不见:不去掉就原样提交、后端 422
+    const row = config(58, [{ service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    setup([row])
+    vi.mocked(svcApi.listServices).mockResolvedValue(
+      { services: [], unregistered: [], plateReachable: true } as never)
+    ec.updateExecConfig.mockResolvedValue(row)
+    const w = await mountPage()
+    await w.get('[data-testid="ec-node-add-card"]').trigger('click')
+    await flushPromises()
+    const input = w.get('[data-testid="ec-sys-1"]')
+    expect(input.element.tagName).toBe('INPUT')
+    await input.setValue('\u001Cfin-service\u0085')
+    await input.trigger('change')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    // 就绪度页签的地址矩阵按去掉之后的名字取部署行(表单里的服务集合)
+    await openTab(w, 'readiness')
+    expect(w.find('[data-testid="ec-dep-fin-service-2"]').exists()).toBe(true)
+    await openTab(w, 'edit')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    const systems = ec.updateExecConfig.mock.calls[0][1].systems
+    expect(systems?.map((s) => s.service)).toEqual(['crm', 'fin-service'])
+    w.unmount()
+  })
+
+  it.each([' fin-service ', '\u00A0fin-service', 'fin-service\u3000',
+    ' \uFEFFfin-service\uFEFF '])(
+    '首尾带空白的存量服务名 %j:只改说明的保存同样不碰条目', async (service) => {
+      const row = config(52, [{ service, ...CONTENT }])
+      setup([row])
+      ec.updateExecConfig.mockResolvedValue(row)
+      const w = await mountPage()
+      expect(w.find('[data-testid="ec-name-junk-0"]').exists()).toBe(true)
+      await saveDescriptionOnly(w)
+      expect(confirmAction).not.toHaveBeenCalled()
+      expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+      expect(ec.updateExecConfig.mock.calls[0][1]).not.toHaveProperty('systems')
+      w.unmount()
+    })
+
+  it('去掉之后重名的两条:只改说明照常可存;点「修正」再存 → 页面报重复、不调接口', async () => {
+    const row = config(53, [
+      { service: '\uFEFFfin-service', ...CONTENT },
+      { service: ' fin-service ', aliases: [], bindings: {}, carryOverrides: {} },
+    ])
+    setup([row])
+    ec.updateExecConfig.mockResolvedValue(row)
+    const w = await mountPage()
+    await saveDescriptionOnly(w)
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig.mock.calls[0][1]).not.toHaveProperty('systems')
+    await w.get('[data-testid="ec-name-fix-0"]').trigger('click')
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('服务名重复')
+    w.unmount()
+  })
+
+  it('服务名是纯空白的存量条目:只改说明的保存不提交 systems(这一条不会被悄悄删掉),提示选择服务或移除', async () => {
+    const row = config(54, [
+      { service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} },
+      { service: '   ', ...CONTENT },
+    ])
+    setup([row])
+    ec.updateExecConfig.mockResolvedValue(row)
+    const w = await mountPage()
+    const hint = w.get('[data-testid="ec-name-junk-1"]')
+    expect(hint.text()).toContain('空白')
+    expect(w.find('[data-testid="ec-name-fix-1"]').exists()).toBe(false)
+    await saveDescriptionOnly(w)
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig.mock.calls[0][1]).not.toHaveProperty('systems')
+    w.unmount()
+  })
+
+  it.each(['\u001Cfin-service', 'fin-service\u0085'])(
+    '后端多拒的控制字符 %j:同样按去掉之后的名字装载并提示', async (service) => {
+      const row = config(55, [{ service, ...CONTENT }])
+      setup([row])
+      const w = await mountPage()
+      expect(w.find('[data-testid="ec-name-junk-0"]').exists()).toBe(true)
+      expect((w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement).value)
+        .toBe('fin-service')
+      // 就绪度页签的地址矩阵按去掉之后的名字取部署行
+      await openTab(w, 'readiness')
+      expect(w.find('[data-testid="ec-dep-fin-service-2"]').exists()).toBe(true)
+      w.unmount()
+    })
+
+  it('已有内容的行上,手输成带控制字符的同一个名字(粘贴)→ 不算换服务:不确认,内容不动', async () => {
+    const row = config(59, [{ service: 'fin-service', ...CONTENT }])
+    setup([row])
+    vi.mocked(svcApi.listServices).mockResolvedValue(
+      { services: [], unregistered: [], plateReachable: true } as never)
+    ec.updateExecConfig.mockResolvedValue(row)
+    const w = await mountPage()
+    await enterEdit(w)
+    const input = w.get('[data-testid="ec-sys-0"]')
+    expect(input.element.tagName).toBe('INPUT')
+    await input.setValue('\u001Cfin-service\u0085')
+    await input.trigger('change')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    // 去掉之后与装载时一样:条目没动,不提交
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig.mock.calls[0][1]).not.toHaveProperty('systems')
+    w.unmount()
+  })
+
+  it('手输带控制字符、change 还没跑就保存(动了别的条目)→ 保存前不确认,提交的名字是去掉之后的、内容保留', async () => {
+    const row = config(60, [
+      { service: 'fin-service', ...CONTENT },
+      { service: 'crm', aliases: [], bindings: {}, carryOverrides: {} },
+    ])
+    setup([row])
+    vi.mocked(svcApi.listServices).mockResolvedValue(
+      { services: [], unregistered: [], plateReachable: true } as never)
+    ec.updateExecConfig.mockResolvedValue(row)
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('\u001Cfin-service')   // 只触发 input
+    await w.get('[data-testid="ec-sys-rm-1"]').trigger('click')             // 让条目算动过
+    await flushPromises()
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    const systems = ec.updateExecConfig.mock.calls[0][1].systems
+    expect(systems).toHaveLength(1)
+    expect(systems?.[0]).toEqual(expect.objectContaining({
+      service: 'fin-service', aliases: ['merchant-b'],
+      participants: { creator: 'merchant-b' }, carryRemovals: ['/headers/legacy'],
+    }))
+    w.unmount()
+  })
+
+  it('点了「去掉并保留配置」还没保存就切到别的配置 → 按有未保存改动先确认;没点不拦', async () => {
+    const other = config(56, [{ service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    setup([BOM_ROW, other])
+    const w = await mountPage()
+    // 没点:原样装载不算有改动(此前 trim 后的条目与库里不同,也没算过)
+    await w.get('[data-testid="ec-list-row-56"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).not.toHaveBeenCalled()
+    await w.get('[data-testid="ec-list-row-51"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="ec-name-fix-0"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="ec-list-row-56"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(confirmAction).mock.calls[0][1]).toBe('未保存的改动')
     w.unmount()
   })
 })
