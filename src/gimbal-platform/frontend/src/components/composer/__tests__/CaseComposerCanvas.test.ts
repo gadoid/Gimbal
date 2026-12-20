@@ -14,6 +14,7 @@ import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CaseComposerCanvas from '@/components/composer/CaseComposerCanvas.vue'
 import FieldForm from '@/components/composer/FieldForm.vue'
+import ValueSourcePicker from '@/components/composer/ValueSourcePicker.vue'
 import draggable from 'vuedraggable'
 import {
   getFullEndpoint, resolveResponsePaths, validateEndpointFieldStates,
@@ -1470,6 +1471,9 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
   })
 
   it('对不上时选回「直接身份」:参与者的模板行清掉,call.user 里原有的直接身份沿用', async () => {
+    // 直接身份要**可用**才沿用(已登记的身份条目;第十九轮评审 P2-02)
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('query-qa', 'fin.order')] as never)
     const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' }, 'query-qa')
     const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
     await flushPromises()
@@ -1602,6 +1606,11 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
   })
 
   it('十八轮 P1-01 情况二:对不上(call.user 是参与者标签、请求头是直接身份)→ 选「直接身份」留直接身份;另一方向选参与者留参与者', async () => {
+    // 直接身份 query-qa 是已登记的条目才沿用(第十九轮评审 P2-02:悬空的不沿用)
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases)
+      .mockResolvedValueOnce([alias('query-qa', 'fin.order')] as never)
+      .mockResolvedValueOnce([alias('query-qa', 'fin.order')] as never)
     const s0 = qStep({ Authorization: '${auth.query-qa.token}' }, 'p-creator-fin-order')
     const w0 = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] }).w
     await flushPromises()
@@ -1629,6 +1638,10 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
   })
 
   it('两处都是直接身份且不同:选「直接身份」沿用 call.user 里的(执行用户),请求头里的那个随之归一', async () => {
+    // 两个都是已登记的条目(都可沿用)—— 取舍看的才是次序,不是「哪个可用」
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(
+      [alias('query-qa', 'fin.order'), alias('qa9', 'fin.order')] as never)
     const s0 = qStep({ Authorization: '${auth.qa9.token}' }, 'query-qa')
     const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
     await flushPromises()
@@ -1755,6 +1768,367 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     const err = w.find('.vsp-error-msg').text()
     expect(err).toContain('服务 fin.order 上的标签')
     expect(err).toContain('跑在服务 fin.pay 上')
+    w.unmount()
+  })
+
+  // ── 第十九轮评审:取数请求的生命周期与最终查询身份 ─────────────────
+  /** 可由用例决定何时返回 / 抛错的 Promise */
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+  const rowsOf = (x: string) => ({
+    view: 'v', rows: [{ x, nm: `${x}-nm` }], truncated: false,
+    fetched_at: 'T', cached: false, stale: false,
+  })
+
+  it('十九轮 P1-01 情况一:旧身份的慢请求晚于新身份返回 —— 不盖掉新结果;选行写回的是当前执行人查到的数据', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const slow = deferred<ReturnType<typeof rowsOf>>()
+    const fast = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewRows).mockReset()
+      .mockImplementationOnce(() => slow.promise)     // 制单人:先发、后回
+      .mockImplementationOnce(() => fast.promise)     // 审核人:后发、先回
+    await w.find('.vs-query-btn').trigger('click')    // 制单人取数,请求未回
+    await flushPromises()
+    expect(vi.mocked(fetchQueryViewRows).mock.calls[0][1]).toMatchObject({ queryAlias: 'p-creator-fin-order' })
+    await w.find('.vsp-close').trigger('click')       // 关弹窗
+    await flushPromises()
+    await execSelect(w).setValue('p:auditor')         // 换执行人
+    await w.find('.vs-query-btn').trigger('click')    // 审核人重新取数
+    await flushPromises()
+    expect(vi.mocked(fetchQueryViewRows).mock.calls[1][1]).toMatchObject({ queryAlias: 'p-auditor-fin-order' })
+    fast.resolve(rowsOf('auditor-row'))
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('auditor-row')
+    slow.resolve(rowsOf('creator-row'))               // 制单人的旧请求这时才回
+    await flushPromises()
+    // 此前:行集被旧结果盖成 creator-row —— 执行人显示审核人,候选却是制单人查到的
+    expect(w.findAll('tr.vsp-row')).toHaveLength(1)
+    expect(w.find('tr.vsp-row').text()).toContain('auditor-row')
+    expect(w.find('tr.vsp-row').text()).not.toContain('creator-row')
+    await w.find('tr.vsp-row').trigger('click')
+    expect(s0.request?.body).toMatchObject({ a: 'auditor-row' })   // 此前写进去的是 creator-row
+    w.unmount()
+  })
+
+  it('旧请求先回、新请求还在路上:加载态不被旧请求收起,旧结果也不显示;旧请求的失败同样不算数', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const slow = deferred<ReturnType<typeof rowsOf>>()
+    const fast = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewRows).mockReset()
+      .mockImplementationOnce(() => slow.promise)
+      .mockImplementationOnce(() => fast.promise)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    await w.find('.vsp-close').trigger('click')
+    await flushPromises()
+    await execSelect(w).setValue('p:auditor')
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    slow.reject(new Error('旧请求迟到的失败'))          // 旧请求以失败告终
+    await flushPromises()
+    expect(w.find('.vsp-empty').text()).toBe('加载中…')  // 此前:loading 被旧请求的 finally 收起
+    expect(w.find('.vsp-error-msg').exists()).toBe(false)
+    expect(fetchQueryViewRows).toHaveBeenCalledTimes(2)
+    fast.resolve(rowsOf('auditor-row'))
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('auditor-row')
+    w.unmount()
+  })
+
+  it('十九轮 P1-01 情况二:等本人账户池期间换了步骤 —— 不拿旧步骤的身份去配新步骤的下标,请求根本不发', async () => {
+    const { listAll } = await import('@/api/auth_sessions')
+    const pool = deferred<never[]>()
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const s1 = qStep({ Authorization: '${auth.p-auditor-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0, s1], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    vi.mocked(listAll).mockImplementationOnce(() => pool.promise)
+    vi.mocked(fetchQueryViewRows).mockClear()
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()                               // 取数停在等账户池
+    const vm = w.findComponent(CaseComposerCanvas).vm as unknown as { activeStepIdx: number }
+    vm.activeStepIdx = 1                                // 第二步的执行人是审核人
+    await flushPromises()
+    pool.resolve([])
+    await flushPromises()
+    // 此前:发出 { stepIndex: 1, service: 'fin.order', queryAlias: 'p-creator-fin-order' }
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('开弹窗要等视图索引:等的期间换了步骤 —— 不按旧步骤的分组开弹窗、不发请求', async () => {
+    const { fetchQueryViewIndex } = await import('@/api/query-views')
+    const idx = deferred<never[]>()
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const s1 = qStep({ Authorization: '${auth.p-auditor-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0, s1], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    vi.mocked(fetchQueryViewIndex).mockImplementationOnce(() => idx.promise)
+    vi.mocked(fetchQueryViewRows).mockClear()
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    const vm = w.findComponent(CaseComposerCanvas).vm as unknown as { activeStepIdx: number }
+    vm.activeStepIdx = 1
+    await flushPromises()
+    idx.resolve([])
+    await flushPromises()
+    expect(w.find('.vsp-dialog').exists()).toBe(false)
+    expect(fetchQueryViewRows).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('候选取到之后这一步的执行人变了(弹窗还开着):候选立刻撤掉、提示重新取数;这一拍点下去的行也不写回', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('creator-row'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('creator-row')
+    // 这一步的执行人在弹窗开着时被换掉(父级回写 / 别的入口):手里的候选是旧身份取的
+    await execSelect(w).setValue('p:auditor')
+    await flushPromises()
+    // 此前:候选照旧留在弹窗里,点了才写进去;现在换执行人这一下就撤掉并说明
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    // 点击事件比重渲染先到(同一拍里已经点下去的那一行):选行前核对归属,照样不写回
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { x: 'creator-row', nm: 'creator-row-nm' })
+    await flushPromises()
+    expect(s0.request?.body ?? {}).toEqual({})          // 此前:旧身份查到的值写进了新身份的请求
+    expect(w.find('.vsp-dialog').exists()).toBe(true)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    w.unmount()
+  })
+
+  it('在途的请求因为换了执行人而作废时弹窗还开着:说明原因,不留一个空白的加载态', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const pend = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewRows).mockReset().mockImplementationOnce(() => pend.promise)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-empty').text()).toBe('加载中…')
+    await execSelect(w).setValue('p:auditor')           // 换执行人(弹窗还开着)
+    await flushPromises()
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    expect(w.find('.vsp-empty').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('在途的请求因为换了步骤而作废时弹窗还开着:同样立刻说明原因(两步的执行人相同,不等那个请求自己回来)', async () => {
+    // 两步的执行人相同:只认「取数身份变了」的监听不会响,必须是「换了步骤」这一下就作废
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const s1 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0, s1], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const pend = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewRows).mockReset().mockImplementationOnce(() => pend.promise)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    const vm = w.findComponent(CaseComposerCanvas).vm as unknown as { activeStepIdx: number }
+    vm.activeStepIdx = 1
+    await flushPromises()
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    expect(w.find('.vsp-empty').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('候选取到之后换了步骤(两步的执行人相同,弹窗还开着):候选立刻撤掉、提示重新取数;上一步的行不写进这一步', async () => {
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const s1 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0, s1], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(rowsOf('row-s0'))
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('tr.vsp-row').text()).toContain('row-s0')
+    const vm = w.findComponent(CaseComposerCanvas).vm as unknown as { activeStepIdx: number }
+    vm.activeStepIdx = 1
+    await flushPromises()
+    expect(w.find('tr.vsp-row').exists()).toBe(false)
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    // 同一拍里已经点下去的那一行:候选属于上一步,不写进这一步
+    w.findComponent(ValueSourcePicker).vm.$emit('select', { x: 'row-s0', nm: 'row-s0-nm' })
+    await flushPromises()
+    expect(s1.request?.body ?? {}).toEqual({})
+    expect(s0.request?.body ?? {}).toEqual({})
+    w.unmount()
+  })
+
+  it('没有执行人、取数回退到请求头里第一个身份引用:它在途时变了 → 同样作废并说明', async () => {
+    const s0 = qStep({ 'X-Extra': '${auth.qa1.token}', 'X-Other': '${auth.qa2.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    const pend = deferred<ReturnType<typeof rowsOf>>()
+    vi.mocked(fetchQueryViewRows).mockReset().mockImplementationOnce(() => pend.promise)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(fetchQueryViewRows).mock.calls[0][1]).toMatchObject({ queryAlias: 'qa1' })
+    // 第一个引用没了(就地改请求头):回退到的身份从 qa1 变成 qa2 —— 旧身份的在途请求作废
+    const vm = w.findComponent(CaseComposerCanvas).vm as unknown as {
+      local: Array<{ call?: { headers?: Record<string, unknown> } }>
+    }
+    delete vm.local[0].call!.headers!['X-Extra']
+    await flushPromises()
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    expect(w.find('.vsp-empty').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('十九轮 P2-01:没有执行人、手写请求头里是别的服务上的参与者标签 —— 黄警点名,取数不发', async () => {
+    const variants: Array<Record<string, string>> = [
+      { 'X-Extra': '${auth.p-auditor-fin-audit.token}' },
+      { Authorization: 'Bearer ${auth.p-auditor-fin-audit.token}' },
+    ]
+    for (const headers of variants) {
+      const s0 = qStep(headers)
+      const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+      await flushPromises()
+      expect(execValue(w)).toBe('')                       // 没有执行人
+      // 此前:没有黄警;取数回退到「请求头里第一个身份引用」,把 fin.audit 上的标签发了出去
+      const warn = execText(w, 'exec-warn')
+      expect(warn).toContain('p-auditor-fin-audit')
+      expect(warn).toContain('fin.audit')
+      expect(warn).toContain('fin.order')
+      expect(warn).toContain('p-auditor-fin-order')
+      expect(warn).toContain('participant_service_mismatch')
+      expect(warn).toContain('手写位置上的标签要自己改')
+      // 别处引用那一行照旧列出来,但取数是被拦的 —— 不说「取数用请求头里第一个」
+      expect(execText(w, 'exec-extra')).toContain('请求头')
+      expect(execText(w, 'exec-extra')).not.toContain('取数用')
+      expect(await queryOnce(w)).toBeUndefined()
+      expect(w.find('.vsp-error-msg').text()).toContain('保存会被拒')
+      w.unmount()
+    }
+  })
+
+  it('执行人没问题、只是别的请求头里有跨服务标签:黄警照给(保存会被拒),取数照发 —— 校验的是最终实际使用的查询身份', async () => {
+    const s0 = qStep({
+      Authorization: '${auth.p-creator-fin-order.token}', 'X-Extra': '${auth.p-auditor-fin-audit.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('p:creator')
+    const warn = execText(w, 'exec-warn')
+    expect(warn).toContain('X-Extra')
+    expect(warn).toContain('participant_service_mismatch')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'p-creator-fin-order' })
+    w.unmount()
+  })
+
+  it('十九轮 P2-02:对不上的两处里只有悬空的直接身份(没登记、也不是待保存的草稿),服务是已登记条目 → 用服务的条目,不沿用悬空的那一个', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    const s0 = qStepOn('fin-dev', { Authorization: '${auth.missing-qa.token}' }, 'p-keeper-fin-dev')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    expect(execValue(w)).toBe('__conflict__')
+    await execSelect(w).setValue('__direct__')
+    // 此前:悬空的 missing-qa 被当成「已有的直接身份」沿用 —— 冲突消失了,取数用 missing-qa
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    expect(w.find('[data-testid="exec-warn"]').exists()).toBe(false)
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'fin-dev' })
+    w.unmount()
+  })
+
+  it('只有悬空的直接身份、服务也不是已登记条目:不改数据,对不上的黄警还在,提示点名那个悬空的直接身份', async () => {
+    const s0 = qStep({ Authorization: '${auth.missing-qa.token}' }, 'p-creator-fin-order')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    expect(execValue(w)).toBe('__conflict__')
+    expect(callUserOf(s0)).toBe('p-creator-fin-order')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.missing-qa.token}' })
+    expect(execText(w, 'exec-warn')).toContain('两处身份对不上')
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('missing-qa')
+    expect(hint).toContain('不是已登记的条目')
+    w.unmount()
+  })
+
+  it('待保存的身份草稿算可用的直接身份', async () => {
+    const s0 = qStep({ Authorization: '${auth.draft-qa.token}' }, 'p-creator-fin-order')
+    const { w } = mountCanvas({
+      steps: [s0], participants: [CREATOR],
+      authDrafts: [{ name: 'draft-qa', baseService: 'fin.order', envId: 1, username: 'u-draft' }],
+    })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.draft-qa.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    w.unmount()
+  })
+
+  it('十九轮 P3-01:注册表还没回来时选「直接身份」→ 只说正在确认,不下「不是已登记的条目」的结论;注册表回来后提示跟着变', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    const reg = deferred<never[]>()
+    vi.mocked(listAllAliases).mockImplementationOnce(() => reg.promise)
+    const s0 = qStepOn('fin-dev')                          // fin-dev 其实是已登记条目
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    // 此前:提示「服务 fin-dev 还不是已登记的条目」;注册表回来后这句还留着
+    expect(execText(w, 'exec-direct-hint')).toContain('正在确认')
+    expect(execText(w, 'exec-direct-hint')).not.toContain('还不是已登记的条目')
+    reg.resolve([alias('fin-dev', 'fin-service')] as never)
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).not.toContain('还不是已登记的条目')
+    expect(execText(w, 'exec-direct-hint')).toContain('再选一次')
+    expect(s0.call?.headers).toEqual({})                   // 不替用户补做选择
+    await execSelect(w).setValue('__direct__')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('注册表加载失败:提示说没取到、要去重试,不下「不是已登记的条目」的结论;重试成功后提示跟着变', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockRejectedValueOnce(new Error('boom'))
+    const s0 = qStepOn('fin-dev')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('没取到')
+    expect(hint).toContain('重试')
+    expect(hint).not.toContain('还不是已登记的条目')
+    const again = deferred<never[]>()
+    vi.mocked(listAllAliases).mockImplementationOnce(() => again.promise)
+    await w.find('[data-testid="registry-retry"]').trigger('click')
+    await flushPromises()
+    // 重试进行中同样只是「正在确认」:降级横幅已经收起,这一拍不能反过来下结论
+    expect(execText(w, 'exec-direct-hint')).toContain('正在确认')
+    expect(execText(w, 'exec-direct-hint')).not.toContain('还不是已登记的条目')
+    again.resolve([alias('fin-dev', 'fin-service')] as never)
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).not.toContain('没取到')
+    expect(execText(w, 'exec-direct-hint')).not.toContain('正在确认')
+    expect(execText(w, 'exec-direct-hint')).toContain('再选一次')
+    w.unmount()
+  })
+
+  it('注册表被截断(达到上限):提示说没法确认,不下「不是已登记的条目」的结论', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(
+      Array.from({ length: 200 }, (_, i) => alias(`bulk-${i}`, 'fin-service')) as never)
+    const s0 = qStepOn('fin-dev')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('截断')
+    expect(hint).not.toContain('还不是已登记的条目')
     w.unmount()
   })
 })
@@ -3513,6 +3887,34 @@ describe('CaseComposerCanvas — value_source 一查多填(spec §7.3)', () => {
     expect(input.exists()).toBe(true)
     expect((input.element as HTMLInputElement).value).toBe('C9')
     // 开壳清错:关闭重开不残错(vsLoad 不跑,残错会盖住参数段)
+    await w.find('.vsp-close').trigger('click')
+    await w.findAll('.vs-query-btn')[1].trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-error').exists()).toBe(false)
+    expect(w.find('.vsp-param-row input').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('R1 开壳清错:错误态下直接关弹窗、重开 —— 残错不盖住参数面(参数面视图不开壳就重取,残错只能靠开壳那一下清)', async () => {
+    const steps = [mkStep({
+      call: {
+        kind: 'call', protocol: 'http', service: 'fin', method: 'POST', path: '/order',
+        headers: {}, view_hints: { endpoint_id: 'ep-vs-params' },
+      },
+      request: { kind: 'request', body: {} },
+    })]
+    vi.mocked(fetchQueryViewIndex).mockResolvedValue([
+      { name: 'customer_part', query_params: ['customer_id'] },
+    ] as any[])
+    vi.mocked(fetchQueryViewRows).mockRejectedValueOnce(new Error('上游查询失败'))
+    const { w } = mountCanvas(steps)
+    await flushPromises()
+    await w.findAll('.vs-query-btn')[1].trigger('click')   // → 参数段
+    await flushPromises()
+    await w.find('.vsp-param-query').trigger('click')      // 携参查询 → 失败
+    await flushPromises()
+    expect(w.find('.vsp-error').exists()).toBe(true)
+    // 不经「↩ 改参数」,直接关弹窗再重开
     await w.find('.vsp-close').trigger('click')
     await w.findAll('.vs-query-btn')[1].trigger('click')
     await flushPromises()

@@ -578,25 +578,26 @@
       @select="onVarPicked"
     />
     <!-- 动态取数源选择器(§7 一查多填):行集/列序/降级态由 Canvas 拉取后
-         传入,选择器只做呈现与本地过滤 -->
+         传入,选择器只做呈现与本地过滤。请求的时序(序号、快照、作废、选行前
+         核对归属)在 useValueSourceQuery 里 -->
     <ValueSourcePicker
       v-if="vsPicker.open"
       v-model="vsPicker.open"
       :view="vsPicker.group?.view ?? ''"
-      :label="vsPicker.label"
-      :columns="vsPicker.columns"
-      :rows="vsPicker.rows"
-      :truncated="vsPicker.truncated"
-      :fetched-at="vsPicker.fetchedAt"
-      :stale="vsPicker.stale"
-      :loading="vsPicker.loading"
-      :error="vsPicker.error"
+      :label="vsQuery.state.label"
+      :columns="vsQuery.state.columns"
+      :rows="vsQuery.state.rows"
+      :truncated="vsQuery.state.truncated"
+      :fetched-at="vsQuery.state.fetchedAt"
+      :stale="vsQuery.state.stale"
+      :loading="vsQuery.state.loading"
+      :error="vsQuery.state.error"
       :param-fields="vsPicker.paramFields"
       :param-prefill="vsPicker.paramPrefill"
       @select="onVsSelect"
       @refresh="onVsRefresh"
       @query="onVsQuery"
-      @back-params="vsPicker.error = null"
+      @back-params="vsQuery.clearError()"
     />
 
     <!-- 就地新增参与者:只填键与显示名;服务 = 当前步骤的服务,标签按规则生成并预览。
@@ -669,13 +670,13 @@ import type { AuthDraftView } from '@/types/scenario-composer'
 import { getBindings as getCarryBindings, getDefaults as getCarryDefaults } from '@/api/carry'
 import { fetchQueryViewIndex, fetchQueryViewRows } from '@/api/query-views'
 import type { QueryViewIndexEntry } from '@/api/query-views'
-import { ApiError } from '@/api/http'
 import { parseTplRefs, refStatus } from '@/utils/tpl-refs'
 import type { TplRef } from '@/utils/tpl-refs'
-import { wholeAuthName } from '@/utils/auth-refs'
+import { AUTH_REF_WHERE_LABEL, wholeAuthName } from '@/utils/auth-refs'
+import { useValueSourceQuery } from '@/composables/useValueSourceQuery'
 import {
-  describeSite, directIdentityOf, participantServiceMismatch, setStepExecutor,
-  stepExecutorOf, type StepExecutor,
+  describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
+  setStepExecutor, stepExecutorOf, unknownDirectOf, wrongServiceRefs, type StepExecutor,
 } from '@/utils/step-executor'
 import {
   PARTICIPANT_KEY_RE, participantsOnService, participantAddError,
@@ -1384,27 +1385,47 @@ interface VsPickerState {
   group: ValueSourceGroup | null
   /** 查钮点击字段的实例路径(数组语境锚:扇出写值沿它定位行实例) */
   anchorPath: string
-  /** label 列名(= 投影行首键;行集到位后回填) */
-  label: string
-  /** 呈现列序(label 打头 + 绑定显式列;行集到位后回填) */
-  columns: string[]
-  rows: Array<Record<string, unknown>>
-  truncated: boolean
-  fetchedAt: string
-  stale: boolean
-  loading: boolean
-  error: { code: string; message: string; authExpired?: boolean } | null
-  /** §13.5 参数面:stage params→rows;params = 最近一次携参(refresh 复用) */
+  /** §13.5 参数面:stage params→rows */
   stage: 'params' | 'rows'
   paramFields: string[]
   paramPrefill: Record<string, string>
-  params: Record<string, string> | null
 }
+/** 取数弹窗的「壳」:开没开、查的是哪一组、锚在哪、参数面。行集、加载态、
+ *  错误与时序在 vsQuery(useValueSourceQuery)里 */
 const vsPicker = reactive<VsPickerState>({
-  open: false, group: null, anchorPath: '', label: '', columns: [], rows: [],
-  truncated: false, fetchedAt: '', stale: false, loading: false, error: null,
-  stage: 'rows', paramFields: [], paramPrefill: {}, params: null,
+  open: false, group: null, anchorPath: '', stage: 'rows', paramFields: [], paramPrefill: {},
 })
+
+/** 取数最终会用的身份:执行人的名字;没有执行人 → 请求头里第一个身份引用
+ *  (域内首键那条回退取的是本服务的已登记条目,不随步骤变) */
+function queryIdentityOf(step: StepView | null | undefined): string | null {
+  if (!step) return null
+  return stepExecutorOf(step, props.participants).name ?? firstHeaderAuthTagOf(step)
+}
+
+const vsQuery = useValueSourceQuery({
+  current: () => currentStep.value
+    ? { step: currentStep.value, stepIndex: activeStepIdx.value } : null,
+  active: () => vsPicker.open,
+  block: queryBlockOf,
+  prepare: ensureMyAccounts,
+  context: (owner) => resolveQueryContext(owner.step, owner.stepIndex),
+  fetch: (ctx, view, refresh, params) => fetchQueryViewRows(view, {
+    refresh, ...ctx,
+    ...(params && Object.keys(params).length ? { params } : {}),
+  }),
+  present: (res, fields) => {
+    const label = firstRowKeyLabel(res.rows[0] ?? {})
+    const cols = new Set<string>([label])
+    for (const f of fields) if (f.column) cols.add(f.column)
+    return { label, columns: [...cols] }
+  },
+})
+// 在途的请求与手里的候选都只属于「这一步、这个执行人」(第十九轮评审 P1-01):
+// 关弹窗、换步骤、改执行人 → 作废
+watch(() => vsPicker.open, (open) => { if (!open) vsQuery.invalidate() })
+watch(currentStep, () => { vsQuery.invalidate() })
+watch(() => queryIdentityOf(currentStep.value), () => { vsQuery.invalidate() })
 
 /** 已查字段来源徽标(§7.5):path → view + 取数时间(会话级线索,
  *  重查覆写;钉 view 不钉 group — 拆组是渲染层视角)。 */
@@ -1426,7 +1447,7 @@ const valueSourceGroups = computed<ValueSourceGroup[]>(() =>
  * 装载(§3.6)。后端凭证闸把 alias=None 视作「无凭证」(bearer 视图
  * 422 query_credential_required)。
  */
-function resolveQueryContext(step: StepView): {
+function resolveQueryContext(step: StepView, stepIndex: number): {
   scenarioId?: string
   stepIndex: number
   service?: string
@@ -1435,7 +1456,7 @@ function resolveQueryContext(step: StepView): {
   const svc = stepService(step)
   return {
     ...(props.scenarioId ? { scenarioId: props.scenarioId } : {}),
-    stepIndex: activeStepIdx.value,
+    stepIndex,                // 取数一开始固定下来的下标(不读「当前」下标:等的期间可能换了步骤)
     ...(svc ? { service: svc } : {}),
     // 取数用的身份 = 执行人(utils/step-executor 的读规则;第十七份评审 P1-01:
     // 此前先读 call.user、再取请求头里第一个身份引用,与执行人下拉、执行各说各的)
@@ -1540,11 +1561,15 @@ function anchorWritePath(
 async function onFieldQuery(field: IOFieldBinding) {
   const tmpl = toTemplatePath(field.path)
   const g = valueSourceGroups.value.find((x) => x.fields.some((f) => f.path === tmpl))
-  if (!g || !currentStep.value) return
+  const step = currentStep.value
+  if (!g || !step) return
+  const idx = activeStepIdx.value
   vsPicker.group = g
   vsPicker.anchorPath = field.path
   await primeParamFace(g)          // §13.5:先定参数面(索引),再开选择器
-  vsPicker.error = null            // R1 开壳清错:残错门控 template v-else 会困住参数面
+  // 等索引期间换了步骤:不按旧步骤的分组开弹窗(第十九轮评审 P1-01)
+  if (currentStep.value !== step || activeStepIdx.value !== idx) return
+  vsQuery.clearError()             // R1 开壳清错:残错门控 template v-else 会困住参数面
   vsPicker.open = true
   if (!vsPicker.paramFields.length) void vsLoad(g, false, null)
 }
@@ -1585,52 +1610,13 @@ function onVsQuery(values: Record<string, string>) {
 
 /** 刷新钮:bypass L1/L2 缓存重拉(§7.3 refresh=1;§13.5 复用最近携参)。 */
 function onVsRefresh() {
-  if (vsPicker.group) vsLoad(vsPicker.group, true, vsPicker.params)
+  if (vsPicker.group) vsLoad(vsPicker.group, true, vsQuery.state.params)
 }
 
 /** 拉行集:呈现列 = 行首键 label + 绑定显式列;ApiError → 降级态(§7.5)。
- *  发起前清空上一组行集/列序 — 加载期不显示他组残留。 */
-async function vsLoad(g: ValueSourceGroup, refresh: boolean, params: Record<string, string> | null) {
-  const step = currentStep.value
-  if (!step) return
-  vsPicker.params = params
-  vsPicker.rows = []
-  vsPicker.columns = []
-  vsPicker.label = ''
-  const block = queryBlockOf(step)
-  if (block) {
-    // 执行人不明确:受管的几处对不上(第十七轮评审 P1-01),或参与者引用的不是
-    // 本步骤服务上的标签(第十八轮评审 P2-01)—— 不猜、不发。先在「执行人」里重新选
-    vsPicker.error = { code: block.code, message: block.message, authExpired: false }
-    return
-  }
-  vsPicker.loading = true
-  vsPicker.error = null
-  try {
-    // 换源(2c):queryAlias 候选按本人池装载判定 — 池未载/失败先补一拍
-    await ensureMyAccounts()
-    const ctx = resolveQueryContext(step)
-    const res = await fetchQueryViewRows(g.view, {
-      refresh, ...ctx,
-      ...(params && Object.keys(params).length ? { params } : {}),
-    })
-    const label = firstRowKeyLabel(res.rows[0] ?? {})
-    const cols = new Set<string>([label])
-    for (const f of g.fields) if (f.column) cols.add(f.column)
-    vsPicker.rows = res.rows
-    vsPicker.label = label
-    vsPicker.columns = [...cols]
-    vsPicker.truncated = res.truncated
-    vsPicker.fetchedAt = res.fetched_at
-    vsPicker.stale = res.stale
-  } catch (e) {
-    vsPicker.error = e instanceof ApiError
-      ? { code: String(e.code ?? ''), message: e.message,
-          authExpired: e.hasCode('sut_auth_expired') }
-      : { code: '', message: e instanceof Error ? e.message : String(e) }
-  } finally {
-    vsPicker.loading = false
-  }
+ *  时序(序号、快照、作废)在 useValueSourceQuery;这里只说怎么取。 */
+function vsLoad(g: ValueSourceGroup, refresh: boolean, params: Record<string, string> | null) {
+  return vsQuery.load({ view: g.view, fields: g.fields }, refresh, params)
 }
 
 /**
@@ -1642,6 +1628,9 @@ function onVsSelect(row: Record<string, unknown>) {
   const g = vsPicker.group
   const step = currentStep.value
   if (!g || !step) return
+  // 手里的候选还是这一步、这个执行人的吗(第十九轮评审 P1-01:旧身份的慢请求
+  // 取回的候选,不能写进新身份的请求)
+  if (!vsQuery.owns()) { vsQuery.drop(); return }
   const ctx = arrayContextOf(vsPicker.anchorPath)
   const arrTmpls = arrayContainerTemplates(step)
   const body = JSON.parse(JSON.stringify(step.request?.body ?? {}))
@@ -1658,7 +1647,7 @@ function onVsSelect(row: Record<string, unknown>) {
   }
   if (step.request) step.request.body = body
   for (const { path } of filled) {
-    vsBadges.value[path] = { view: g.view, fetchedAt: vsPicker.fetchedAt }
+    vsBadges.value[path] = { view: g.view, fetchedAt: vsQuery.state.fetchedAt }
   }
   vsPicker.open = false
 }
@@ -2045,8 +2034,12 @@ const registeredByName = computed(
 /** FE-02 三态(2c 硬化):拉取失败显式降级(≠空注册表),截断提示 >200。 */
 const registryDegraded = ref(false)
 const registryTruncated = ref(false)
+/** 注册表确认过没有(成功、失败都算确认过;重试期间重新算「没确认」):没确认
+ *  之前「没登记」不说明任何事 —— 去处提示据此不下结论(第十九轮评审 P3-01) */
+const registryLoaded = ref(false)
 async function reloadRegistry() {
   registryDegraded.value = false
+  registryLoaded.value = false
   try {
     const rows = await listAllAliases()
     registeredAliases.value = rows
@@ -2057,6 +2050,8 @@ async function reloadRegistry() {
   } catch {
     // 失败 ≠「没有已登记条目」:降级横幅 + 重试;手工选择不受影响
     registryDegraded.value = true
+  } finally {
+    registryLoaded.value = true
   }
 }
 onMounted(() => {
@@ -2336,44 +2331,71 @@ function executorConflictText(ex: StepExecutor): string {
   return `这一步有两处身份对不上:${ex.conflict.join('、')}。取数与执行以哪一处为准不明确 —— `
     + '在「执行人」里重新选一个,另一处会随之清掉。'
 }
-/** 下拉旁的黄警(取数被拦时也是这句话):受管的几处对不上 / 引用的标签不是本
- *  步骤服务上的那一个 / 标签与登记的身份条目同名 */
+/** 步骤里引用的参与者标签中,不属于本步骤服务的那些 → 说明(下拉旁的黄警与取数
+ *  被拦时的提示是同一句);没有 → null。后端保存面查的是步骤的**每一处**身份引用
+ *  (participants._check_steps),这里同口径:执行人受管的两处、手写的请求头、请求
+ *  体、策略里的引用都算(第十九轮评审 P2-01:此前只看执行人的那一处)。执行人
+ *  位置上的那一处可以靠重选改绑;手写位置上的要自己改 */
+function wrongServiceText(step: StepView): string | null {
+  const svc = stepService(step) ?? ''
+  const wrongs = wrongServiceRefs(step, props.participants, svc)
+  if (!wrongs.length) return null
+  const names = new Map((props.participants ?? []).map((p) => [p.key, p.display || p.key]))
+  const nameOf = (key: string) => names.get(key) ?? key
+  const managed = (w: ReturnType<typeof wrongServiceRefs>[number]) => isExecutorSite(w.site)
+  const where = (w: ReturnType<typeof wrongServiceRefs>[number]) =>
+    w.site.where === 'header' && w.site.header ? `请求头 ${w.site.header}` : AUTH_REF_WHERE_LABEL[w.site.where]
+  if (!svc) {
+    const declared = [...new Set(wrongs.map((w) => w.service))]
+    return wrongs.map((w) => `参与者「${nameOf(w.key)}」在步骤里引用的是它在服务 ${w.service} 上的标签 ${w.label}`).join(';')
+      + ',而这一步还没有选服务:保存会被拒(participant_service_mismatch)。'
+      + `先在上方「服务」里选一个服务${declared.length === 1 ? `(选 ${declared[0]} 即与标签对得上)` : ''}。`
+  }
+  const sentences = wrongs.map((w) => {
+    const here = w.here ? `它在 ${svc} 上的标签是 ${w.here}` : `它没有在 ${svc} 上声明`
+    return managed(w)
+      ? `参与者「${nameOf(w.key)}」在步骤里引用的是它在服务 ${w.service} 上的标签 ${w.label},`
+        + `而这一步跑在服务 ${svc} 上(${here})`
+      : `${where(w)}引用了参与者「${nameOf(w.key)}」在服务 ${w.service} 上的标签 ${w.label},`
+        + `而这一步跑在服务 ${svc} 上(${here})`
+  })
+  const actions: string[] = []
+  const rebind = wrongs.find((w) => managed(w) && w.here)
+  if (rebind) actions.push(`重新选「${nameOf(rebind.key)}」即改用本步骤服务上的标签`)
+  if (wrongs.some((w) => !managed(w))) actions.push('手写位置上的标签要自己改成它在当前服务上的那一个')
+  actions.push('把服务改回它声明的服务')
+  return `${sentences.join(';')}:保存会被拒(participant_service_mismatch)。${actions.join(',或')}。`
+}
+
+/** 下拉旁的黄警(取数被拦时也是这句话):受管的几处对不上 / 步骤里有不属于本
+ *  步骤服务的参与者标签 / 标签与登记的身份条目同名 */
 function executorWarnText(ex: StepExecutor, step: StepView): string | null {
   if (ex.kind === 'conflict') return executorConflictText(ex)
+  const wrong = wrongServiceText(step)
+  if (wrong) return wrong
   const key = ex.kind === 'participant' ? ex.key : null
   const p = key ? executorOfKey(key) : undefined
   if (!key || !p) return null
-  const svc = stepService(step) ?? ''
-  const name = p.display || p.key
-  const wrong = participantServiceMismatch(ex, props.participants, svc)
-  if (wrong) {
-    const declared = Object.keys(p.services ?? {}).join('、') || '(无)'
-    if (!svc) {
-      return `参与者「${name}」在步骤里引用的是它在服务 ${wrong.service} 上的标签 ${wrong.label},`
-        + `而这一步还没有选服务:保存会被拒(participant_service_mismatch)。把服务选回 ${wrong.service}。`
-    }
-    const here = wrong.here
-      ? `它在 ${svc} 上的标签是 ${wrong.here}`
-      : `它没有在 ${svc} 上声明(声明在 ${declared} 上)`
-    return `参与者「${name}」在步骤里引用的是它在服务 ${wrong.service} 上的标签 ${wrong.label},`
-      + `而这一步跑在服务 ${svc} 上(${here}):保存会被拒(participant_service_mismatch)。`
-      + (wrong.here ? `重新选「${name}」即改用本步骤服务上的标签。` : '重新选执行人,或把服务改回去。')
-  }
-  const label = p.services[svc]
-  if (registeredByName.value.has(label)) {
+  const label = p.services[stepService(step) ?? '']
+  if (label && registeredByName.value.has(label)) {
     return `认证标签 ${label} 与登记的身份条目同名:运行时无从判断步骤引用的是哪一个,会被拦。`
       + '改名参与者键,或改身份条目名。'
   }
   return null
 }
 const executorWarn = computed<string | null>(() => executorWarnText(executor.value, currentStep.value))
-/** 取数之前的闸(不发时返回要显示的提示):受管的几处对不上,或参与者引用的不是
- *  本步骤服务上的标签 —— 不猜,也不把别的服务上的标签发出去 */
+/** 取数之前的闸(不发时返回要显示的提示)。看的是**最终实际会用的查询身份**:
+ *  执行人的名字;没有执行人 → 请求头里第一个身份引用 —— 手写的请求头里也可能
+ *  是别的服务上的标签(第十九轮评审 P2-01:只看执行人,这条回退路径就绕了过去)。
+ *  那个身份若是别的服务上的参与者标签 → 不发,提示把这一步所有对不上的引用都
+ *  列出来;别的引用对不上、但查询身份没问题的,只给黄警、照发 */
 function queryBlockOf(step: StepView): { code: string; message: string } | null {
   const ex = stepExecutorOf(step, props.participants)
   if (ex.kind === 'conflict') return { code: 'executor_conflict', message: executorConflictText(ex) }
-  if (participantServiceMismatch(ex, props.participants, stepService(step))) {
-    return { code: 'participant_service_mismatch', message: executorWarnText(ex, step) ?? '' }
+  const alias = ex.name ?? firstHeaderAuthTagOf(step)
+  const wrongs = wrongServiceRefs(step, props.participants, stepService(step) ?? '')
+  if (alias && wrongs.some((w) => w.label === alias)) {
+    return { code: 'participant_service_mismatch', message: wrongServiceText(step) ?? '' }
   }
   return null
 }
@@ -2389,8 +2411,10 @@ const executorExtraNote = computed<string | null>(() => {
       + (executorMismatch.value ? '' : '取数用的是执行人。')
   }
   const inHeaders = ex.extras.some((s) => s.where === 'header')
-  return `请求里有 ${ex.extras.length} 处身份引用,都不在执行人管的位置:${list}。`
-    + `没有选执行人时,取数用${inHeaders ? '请求头里第一个' : '服务域里的第一个条目'}。`
+  const found = `请求里有 ${ex.extras.length} 处身份引用,都不在执行人管的位置:${list}。`
+  // 回退到的那一个正是别的服务上的标签时取数是被拦的(黄警在上面),不说「取数用…」
+  if (queryBlockOf(currentStep.value)) return found
+  return found + `没有选执行人时,取数用${inHeaders ? '请求头里第一个' : '服务域里的第一个条目'}。`
 })
 
 /** 用户选了「直接身份」却没有可用的那一步(界面态,不入步骤数据):在这一步上
@@ -2399,12 +2423,35 @@ const executorExtraNote = computed<string | null>(() => {
 const directHintStep = ref<StepView | null>(null)
 const execSelectEl = ref<HTMLSelectElement | null>(null)
 watch(currentStep, () => { directHintStep.value = null })
+/** 可用的直接身份 = 已登记的身份条目,或待保存的身份草稿(保存时就有了)。
+ *  注册表还没回来 / 没取到时,没登记的都算不上可用 —— 提示里另有说明 */
+const pendingAuthNames = computed(() => new Set((props.authDrafts ?? []).map((d) => d.name)))
+function isKnownDirect(name: string): boolean {
+  return registeredByName.value.has(name) || pendingAuthNames.value.has(name)
+}
 const executorDirectHint = computed<string | null>(() => {
   if (!directHintStep.value) return null
   if (executor.value.kind === 'direct') return null   // 之后在「服务」里选了已登记条目:有了直接身份
-  const svc = stepService(currentStep.value)
+  const step = directHintStep.value
+  const svc = stepService(step) ?? ''
+  // 说清当时为什么没有可用的直接身份 —— 随注册表的状态重算(第十九轮评审 P3-01:
+  // 注册表回来之前不能下「不是已登记的条目」的结论,回来之后这句也不能还留着)
+  if (directIdentityOf(step, props.participants, svc, isKnownDirect)) {
+    // 注册表回来之后有可用的了:不替用户补做选择(那是 TA 的决定),请 TA 再选一次
+    return '现在有可用的直接身份了 —— 再选一次「直接身份」即可。'
+  }
+  if (!registryLoaded.value) return '正在确认已登记的身份条目… 稍后再选一次「直接身份」。'
+  if (registryDegraded.value) {
+    return '已登记的身份条目没取到(加载失败),没法判断哪个身份可用 —— 点上方注册表横幅里的「重试」,再选「直接身份」。'
+  }
+  if (registryTruncated.value) {
+    return '已登记的身份条目超过 200 条、列表被截断,没法确认哪个身份可用 —— 在上方「服务」里选一个已登记的条目,选中的条目就是执行人。'
+  }
+  // 悬空的直接身份(没登记、也不是待保存的草稿)不沿用 —— 点名它,让用户知道要重新选
+  const dangling = unknownDirectOf(step, props.participants, isKnownDirect)
+  const why = dangling ? `步骤里引用的 ${dangling} 不是已登记的条目,也不是待保存的身份草稿;` : ''
   const where = svc ? `服务 ${svc} 还不是已登记的条目` : '这一步还没有选服务'
-  return `直接身份要用已登记的身份条目:${where} —— 在上方「服务」里选一个已登记的条目,选中的条目就是执行人。`
+  return `直接身份要用已登记的身份条目:${why}${where} —— 在上方「服务」里选一个已登记的条目,选中的条目就是执行人。`
 })
 /** 不改数据的选择(选「直接身份」却没有可用的):把下拉在页面上的选中项拨回当前值 */
 function syncExecSelect(): void {
@@ -2429,8 +2476,9 @@ function onExecutorChange(value: string): void {
     return
   }
   if (value === EXEC_DIRECT) {
-    const direct = directIdentityOf(
-      step, props.participants, svc, (n) => registeredByName.value.has(n))
+    // 用哪一个由 directIdentityOf 定:受管的几处里**可用的**直接身份(悬空的不算,
+    // 第十九轮评审 P2-02)→ 服务本身是可用的身份条目 → 没有可用的
+    const direct = directIdentityOf(step, props.participants, svc, isKnownDirect)
     if (!direct) {
       // 没有可用的直接身份(受管的几处里没有直接身份,服务也不是已登记条目):
       // 不改数据 —— 既不清掉现在的执行人,也不落到「不带身份」(选了直接身份却

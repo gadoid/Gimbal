@@ -15,9 +15,10 @@
  *   读  = stepExecutorOf(受管的几处恰好一个名字才是执行人;对不上 = conflict);
  *   写  = setStepExecutor(受管的几处先归一,再写新的;别处不动);
  *   取数 = 用执行人的名字(执行人是参与者 = 它的认证标签);
- *   选「直接身份」= directIdentityOf(只复用真正的直接身份;没有可用的不猜);
- *   参与者的标签与本步骤的服务对不对得上 = participantServiceMismatch(对不上
- *   不取数 —— 第十八轮评审 P1-01、P2-01)。
+ *   选「直接身份」= directIdentityOf(只复用可用的直接身份;没有可用的不猜);
+ *   参与者的标签与本步骤的服务对不对得上 = participantServiceMismatch(执行人的
+ *   那一处)、wrongServiceRefs(步骤里每一处引用;对不上不取数 —— 第十八轮评审
+ *   P1-01、P2-01,第十九轮评审 P2-01、P2-02)。
  */
 import type { ScenarioParticipant, StepView } from '@/types/plate'
 import { authRefSitesOf, wholeAuthName, AUTH_REF_WHERE_LABEL, type AuthRefSite } from './auth-refs'
@@ -65,25 +66,71 @@ export function describeSite(site: AuthRefSite, participants?: ScenarioParticipa
  *  参与者」;两处对不上时还会把真正的直接身份清掉)。
  *
  *  候选按序:
- *  ① 受管的几处里已有的**直接身份**(引用的名字不是参与者标签):call.user
- *     优先,其次整条模板的 Authorization(按请求头顺序)—— 对不上时两边各留了
- *     一个,选「直接身份」就是留这一边;
- *  ② 步骤的服务本身是已登记的身份条目(与「服务」下拉选中已登记条目同一口径);
+ *  ① 受管的几处里已有的**可用的直接身份** —— 引用的名字既不是参与者标签,
+ *     又是可用的(已登记的身份条目 / 待保存的身份草稿,由 ``isKnown`` 判):
+ *     call.user 优先,其次整条模板的 Authorization(按请求头顺序)—— 对不上时
+ *     两边各留了一个,选「直接身份」就是留这一边;
+ *  ② 步骤的服务本身是可用的身份条目(与「服务」下拉选中已登记条目同一口径);
  *  ③ 都没有 → null:**没有可用的直接身份** —— 调用面不改数据(既不清掉现在的
- *     执行人、也不落到「不带身份」),明说去「服务」里选登记条目。 */
+ *     执行人、也不落到「不带身份」),明说去「服务」里选登记条目。
+ *
+ *  「可用」要单独判(第十九轮评审 P2-02):悬空的引用(没登记、也不是待保存的
+ *  草稿)只是「不是参与者标签」,不是可用的身份 —— 沿用它等于把一个坏引用当成
+ *  已经解决好的冲突;哪一处是悬空的由 :func:`unknownDirectOf` 给调用面去说。 */
 export function directIdentityOf(
   step: StepView | null | undefined,
   participants: ScenarioParticipant[] | null | undefined,
   service: string | null | undefined,
-  isRegistered: (name: string) => boolean,
+  isKnown: (name: string) => boolean,
 ): string | null {
+  const known = managedDirectSites(step, participants).find((s) => isKnown(s.name))
+  if (known) return known.name
+  return service && isKnown(service) ? service : null
+}
+
+/** 受管的几处里**不可用**的直接身份(没登记、也不是待保存的草稿):选「直接
+ *  身份」时不会被沿用;调用面拿它在提示里点名,让用户重新选。没有 → null */
+export function unknownDirectOf(
+  step: StepView | null | undefined,
+  participants: ScenarioParticipant[] | null | undefined,
+  isKnown: (name: string) => boolean,
+): string | null {
+  return managedDirectSites(step, participants).find((s) => !isKnown(s.name))?.name ?? null
+}
+
+/** 受管的几处里引用的名字不是参与者标签的那些,call.user 在前、整条模板的
+ *  Authorization 按请求头顺序在后(选「直接身份」时的取舍次序) */
+function managedDirectSites(
+  step: StepView | null | undefined,
+  participants: ScenarioParticipant[] | null | undefined,
+): AuthRefSite[] {
   const owners = labelOwners(participants)
   const sites = authRefSitesOf(step).filter(isExecutorSite)
-  const user = sites.find((s) => s.where === 'call.user')
-  const direct = user && !owners.has(user.name) ? user
-    : sites.find((s) => s.where === 'header' && !owners.has(s.name))
-  if (direct) return direct.name
-  return service && isRegistered(service) ? service : null
+  return [...sites.filter((s) => s.where === 'call.user'), ...sites.filter((s) => s.where === 'header')]
+    .filter((s) => !owners.has(s.name))
+}
+
+/** 步骤里引用的参与者标签中,不属于步骤所在服务的那些(第十九轮评审 P2-01)。
+ *  标签 = 「参与者 × 服务」各一个:步骤换了服务、或手写的位置上写了别的服务上
+ *  的那一个,保存面都会按 participant_service_mismatch 拒 —— 后端查的是步骤的
+ *  **每一处**身份引用(``participants._check_steps``),这里是同口径:执行人受管
+ *  的两处、别的请求头、请求体、策略里的引用都算。取数是否发,只看最终实际使用
+ *  的那一个身份在不在里面(调用面判)。 */
+export function wrongServiceRefs(
+  step: StepView | null | undefined,
+  participants: ScenarioParticipant[] | null | undefined,
+  service: string | null | undefined,
+): Array<{ site: AuthRefSite; label: string; service: string; here: string | null; key: string }> {
+  const owners = labelOwners(participants)
+  const out: Array<{ site: AuthRefSite; label: string; service: string; here: string | null; key: string }> = []
+  for (const site of authRefSitesOf(step)) {
+    const owner = owners.get(site.name)
+    if (!owner) continue
+    const here = participants?.find((p) => p.key === owner.key)?.services?.[service ?? '']
+    if (here === site.name) continue
+    out.push({ site, label: site.name, service: owner.service, here: here || null, key: owner.key })
+  }
+  return out
 }
 
 /** 执行人是参与者时,步骤引用的标签是不是「本步骤服务上」的那一个(第十八轮

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
-  setStepExecutor, stepExecutorOf,
+  setStepExecutor, stepExecutorOf, unknownDirectOf, wrongServiceRefs,
 } from '@/utils/step-executor'
 import { authRefSitesOf, type AuthRefSite, type AuthRefWhere } from '@/utils/auth-refs'
 import type { ScenarioParticipant, StepView } from '@/types/plate'
@@ -216,6 +216,63 @@ describe('directIdentityOf(选「直接身份」该用哪一个;第十八轮评�
       PARTS, 'fin.order', isRegistered)).toBeNull()
     expect(directIdentityOf(null, PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
     expect(directIdentityOf(step({}), PARTS, '', isRegistered)).toBeNull()
+    // 别处引用的是已登记的条目也不算:它不归执行人管,不是「这一步已有的直接身份」
+    const dangling = step({ user: 'missing-qa', headers: { 'X-Extra': '${auth.qa1.token}' } })
+    expect(directIdentityOf(dangling, PARTS, 'fin.order', isRegistered)).toBeNull()
+    expect(unknownDirectOf(dangling, PARTS, isRegistered)).toBe('missing-qa')
+  })
+
+  it('受管的几处里的直接身份必须可用(已登记 / 待保存的草稿):悬空的引用不算,退到服务本身(第十九轮评审 P2-02)', () => {
+    const s = step({ user: 'p-maker-fin-order', headers: { Authorization: '${auth.missing-qa.token}' } })
+    // 此前:missing-qa 只因「不是参与者标签」被当成已有的直接身份沿用
+    expect(directIdentityOf(s, PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
+    expect(directIdentityOf(s, PARTS, 'fin.order', isRegistered)).toBeNull()
+    expect(unknownDirectOf(s, PARTS, isRegistered)).toBe('missing-qa')
+    // 可用的直接身份照旧优先于服务本身
+    expect(directIdentityOf(step({ user: 'qa1' }), PARTS, 'fin-dev', isRegistered)).toBe('qa1')
+    expect(directIdentityOf(
+      step({ user: 'missing-a', headers: { Authorization: '${auth.missing-b.token}' } }),
+      PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
+  })
+
+  it('悬空的与可用的各一处:用可用的那一处;没有悬空引用时 unknownDirectOf = null', () => {
+    expect(directIdentityOf(
+      step({ user: 'missing-a', headers: { Authorization: '${auth.qa1.token}' } }),
+      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+    expect(directIdentityOf(
+      step({ user: 'qa1', headers: { Authorization: '${auth.missing-b.token}' } }),
+      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+    expect(unknownDirectOf(step({ user: 'qa1' }), PARTS, isRegistered)).toBeNull()
+    expect(unknownDirectOf(null, PARTS, isRegistered)).toBeNull()
+  })
+})
+
+describe('wrongServiceRefs(步骤里每一处引用的参与者标签是否属于本步骤的服务;第十九轮评审 P2-01)', () => {
+  it('受管位置与手写位置都查;对得上的、不是参与者标签的不算', () => {
+    const s = step({
+      user: 'qa1',
+      headers: {
+        Authorization: '${auth.p-maker-fin-order.token}',     // 对得上
+        'X-Extra': '${auth.p-maker-fin-audit.token}',         // fin.audit 上的标签 → 对不上
+        'X-Ok': '${auth.qa9.token}',                           // 不是参与者标签
+      },
+    }, { request: { body: { who: '${auth.p-auditor-fin-order.token}' } } })   // 对得上
+    expect(wrongServiceRefs(s, PARTS, 'fin.order')).toEqual([{
+      site: { name: 'p-maker-fin-audit', where: 'header', header: 'X-Extra', whole: true },
+      label: 'p-maker-fin-audit', service: 'fin.audit', here: 'p-maker-fin-order', key: 'maker',
+    }])
+    expect(wrongServiceRefs(s, PARTS, 'fin.pay')).toHaveLength(3)      // 三个标签都不是 fin.pay 上的
+    expect(wrongServiceRefs(s, PARTS, '')).toHaveLength(3)
+    expect(wrongServiceRefs(null, PARTS, 'fin.order')).toEqual([])
+  })
+
+  it('call.user 里的标签也查;带字面量的手写凭证里的标签同样算', () => {
+    const s = step({ user: 'p-maker-fin-audit', headers: { Authorization: 'Bearer ${auth.p-maker-fin-audit.token}' } })
+    const wrongs = wrongServiceRefs(s, PARTS, 'fin.order')
+    expect(wrongs.map((w) => [w.site.where, w.site.header ?? null, w.site.whole, w.label])).toEqual([
+      ['header', 'Authorization', false, 'p-maker-fin-audit'],
+      ['call.user', null, true, 'p-maker-fin-audit'],
+    ])
   })
 })
 
