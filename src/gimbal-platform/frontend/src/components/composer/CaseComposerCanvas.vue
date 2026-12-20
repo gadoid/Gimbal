@@ -176,11 +176,13 @@
 
             <!-- 执行人(映射来源第二步第二片):这一步以谁的身份发请求。参与者 = 场景
                  声明的业务角色,选中即在请求头写 ${auth.<标签>.token};标签落到哪个
-                 身份条目在执行配置里定。「直接身份」= 在上方「服务」里选已登记的
-                 条目(原有做法,不变)。 -->
+                 身份条目在执行配置里定。「直接身份」= 用已登记的身份条目(步骤里
+                 已有的,或在上方「服务」里选;原有做法,不变);没有可用的直接身份时
+                 不改数据,提示去「服务」里选。 -->
             <div class="svc-ref exec-ref" data-testid="exec-ref">
               <span class="svc-ref-label">执行人</span>
               <select
+                ref="execSelectEl"
                 v-model="executorModel"
                 class="svc-ref-select exec-select"
                 data-testid="exec-select"
@@ -193,6 +195,9 @@
                 <option v-if="executorStale" :value="`p:${executor.key}`" data-testid="exec-opt-stale">
                   {{ executorDisplay }} · 参与者(不在本步骤的服务上)
                 </option>
+                <option v-if="executorRebind" :value="`p:${executor.key}${EXEC_REBIND}`" data-testid="exec-opt-rebind">
+                  {{ executorDisplay }} · 参与者(引用的是它在服务 {{ executorMismatch?.service }} 上的标签)
+                </option>
                 <option v-for="p in executorParticipants" :key="p.key" :value="`p:${p.key}`"
                         :data-testid="`exec-opt-${p.key}`">{{ p.display || p.key }} · 参与者</option>
                 <option value="__direct__">直接身份 —— 在上方「服务」里选已登记的条目</option>
@@ -200,6 +205,7 @@
               </select>
               <span v-if="executorWarn" class="svc-ref-warn warn" data-testid="exec-warn">{{ executorWarn }}</span>
               <span v-if="executorExtraNote" class="svc-ref-warn" data-testid="exec-extra">{{ executorExtraNote }}</span>
+              <span v-if="executorDirectHint" class="svc-ref-warn" data-testid="exec-direct-hint">{{ executorDirectHint }}</span>
             </div>
           </div>
           <!-- 契约降级提示:失败态**可见** + 可点重试入口(SurfaceNotice,与判定面
@@ -667,7 +673,10 @@ import { ApiError } from '@/api/http'
 import { parseTplRefs, refStatus } from '@/utils/tpl-refs'
 import type { TplRef } from '@/utils/tpl-refs'
 import { wholeAuthName } from '@/utils/auth-refs'
-import { describeSite, setStepExecutor, stepExecutorOf, type StepExecutor } from '@/utils/step-executor'
+import {
+  describeSite, directIdentityOf, participantServiceMismatch, setStepExecutor,
+  stepExecutorOf, type StepExecutor,
+} from '@/utils/step-executor'
 import {
   PARTICIPANT_KEY_RE, participantsOnService, participantAddError,
   participantLabelFor, withParticipantService,
@@ -1431,8 +1440,10 @@ function resolveQueryContext(step: StepView): {
     // 取数用的身份 = 执行人(utils/step-executor 的读规则;第十七份评审 P1-01:
     // 此前先读 call.user、再取请求头里第一个身份引用,与执行人下拉、执行各说各的)
     queryAlias: (() => {
+      // 执行人不明确(受管的几处对不上 / 参与者引用的不是本步骤服务上的标签)时
+      // 走不到这里:vsLoad 在取数之前先过 queryBlockOf 那道闸 —— 不猜,也不落到
+      // 域内首键(那是静默换身份)
       const ex = stepExecutorOf(step, props.participants)
-      if (ex.kind === 'conflict') return null      // 对不上:不猜,也不落到域内首键(那是静默换身份)
       return ex.name ?? firstHeaderAuthTagOf(step) ?? queryAliasOf(svc)
     })(),
   }
@@ -1586,11 +1597,11 @@ async function vsLoad(g: ValueSourceGroup, refresh: boolean, params: Record<stri
   vsPicker.rows = []
   vsPicker.columns = []
   vsPicker.label = ''
-  const ex = stepExecutorOf(step, props.participants)
-  if (ex.kind === 'conflict') {
-    // 执行人受管的几处对不上(第十七份评审 P1-01):取数用哪一个不明确 ——
-    // 不猜、不发。先在「执行人」里重新选,那一处会随之清掉
-    vsPicker.error = { code: 'executor_conflict', message: executorConflictText(ex), authExpired: false }
+  const block = queryBlockOf(step)
+  if (block) {
+    // 执行人不明确:受管的几处对不上(第十七轮评审 P1-01),或参与者引用的不是
+    // 本步骤服务上的标签(第十八轮评审 P2-01)—— 不猜、不发。先在「执行人」里重新选
+    vsPicker.error = { code: block.code, message: block.message, authExpired: false }
     return
   }
   vsPicker.loading = true
@@ -2266,11 +2277,15 @@ function onServiceRefChange(step: StepView, value: string) {
 // 参与者 = 场景声明的业务角色:选中即在请求头写 ${auth.<标签>.token},标签是
 // 「参与者 × 服务」一个(call.service 不动 —— 后端要求步骤服务与标签声明的
 // 服务是同一个);标签落到哪个身份条目在执行配置里定。「直接身份」沿用原
-// 做法:在「服务」里选已登记的条目。
+// 做法:用已登记的身份条目(步骤里已有的,或在「服务」里选)。
 const EXEC_DIRECT = '__direct__'
 const EXEC_NEW = '__new__'
 /** 受管的几处身份对不上时的占位项:只为把当前值如实显示出来(选它没有意义) */
 const EXEC_CONFLICT = '__conflict__'
+/** 占位项的后缀:p:<键>~ = 这个参与者在本步骤的服务上声明了,但步骤引用的是
+ *  它在别的服务上的标签(第十八轮评审 P2-01)。当前值用占位项,把 p:<键> 让给
+ *  「重新选同一个参与者 = 改用本步骤服务上的标签」 */
+const EXEC_REBIND = '~'
 
 /** 当前执行人 —— 读规则只有一份(utils/step-executor):归控件管的两处
  *  (call.user、整条模板的 Authorization)恰好一个名字才是执行人;对不上是
@@ -2292,6 +2307,15 @@ const executorParticipants = computed(() =>
  *  兜底 option 保留当前值,原因在 executorWarn */
 const executorStale = computed(() => executor.value.kind === 'participant'
   && !executorParticipants.value.some((p) => p.key === executor.value.key))
+/** 执行人是参与者,但步骤引用的标签不是它在本步骤服务上的那一个(同一个参与者
+ *  在别的服务上的标签是另一个名字):黄警点名两个服务、取数不发(第十八轮评审
+ *  P2-01:此前只看「它有没有在这个服务上声明」,取数把别的服务上的标签发了出去) */
+const executorMismatch = computed(() =>
+  participantServiceMismatch(executor.value, props.participants, stepService(currentStep.value)))
+/** 上面这种情形里,参与者就声明在本步骤的服务上:下拉当前值用占位项 p:<键>~,
+ *  「<显示名> · 参与者」那一项照常在列 —— 选它即改用本步骤服务上的标签 */
+const executorRebind = computed(() => !!executorMismatch.value
+  && executorParticipants.value.some((p) => p.key === executor.value.key))
 /** 请求头里有手写的字面凭证(不是整条身份模板,值也不是空的):执行人选不了
  *  它,首项如实改名。刚加的空行 / 只有空白的值不是凭证,不算 */
 const executorLiteral = computed(() => {
@@ -2300,7 +2324,8 @@ const executorLiteral = computed(() => {
     && String(v ?? '').trim() !== '' && wholeAuthName(v) === null)
 })
 const executorModel = computed({
-  get: () => executor.value.kind === 'participant' ? `p:${executor.value.key}`
+  get: () => executor.value.kind === 'participant'
+    ? `p:${executor.value.key}${executorRebind.value ? EXEC_REBIND : ''}`
     : executor.value.kind === 'direct' ? EXEC_DIRECT
     : executor.value.kind === 'conflict' ? EXEC_CONFLICT
     : '',
@@ -2311,17 +2336,28 @@ function executorConflictText(ex: StepExecutor): string {
   return `这一步有两处身份对不上:${ex.conflict.join('、')}。取数与执行以哪一处为准不明确 —— `
     + '在「执行人」里重新选一个,另一处会随之清掉。'
 }
-const executorWarn = computed<string | null>(() => {
-  const ex = executor.value
+/** 下拉旁的黄警(取数被拦时也是这句话):受管的几处对不上 / 引用的标签不是本
+ *  步骤服务上的那一个 / 标签与登记的身份条目同名 */
+function executorWarnText(ex: StepExecutor, step: StepView): string | null {
   if (ex.kind === 'conflict') return executorConflictText(ex)
   const key = ex.kind === 'participant' ? ex.key : null
-  const svc = stepService(currentStep.value)
   const p = key ? executorOfKey(key) : undefined
   if (!key || !p) return null
-  if (!(svc in (p.services ?? {}))) {
-    return `参与者「${p.display || p.key}」声明在服务 ${Object.keys(p.services ?? {}).join('、') || '(无)'} 上,`
-      + `这一步跑在服务 ${svc || '(未选)'} 上:保存会被拒(participant_service_mismatch)。`
-      + '重新选执行人,或把服务改回去。'
+  const svc = stepService(step) ?? ''
+  const name = p.display || p.key
+  const wrong = participantServiceMismatch(ex, props.participants, svc)
+  if (wrong) {
+    const declared = Object.keys(p.services ?? {}).join('、') || '(无)'
+    if (!svc) {
+      return `参与者「${name}」在步骤里引用的是它在服务 ${wrong.service} 上的标签 ${wrong.label},`
+        + `而这一步还没有选服务:保存会被拒(participant_service_mismatch)。把服务选回 ${wrong.service}。`
+    }
+    const here = wrong.here
+      ? `它在 ${svc} 上的标签是 ${wrong.here}`
+      : `它没有在 ${svc} 上声明(声明在 ${declared} 上)`
+    return `参与者「${name}」在步骤里引用的是它在服务 ${wrong.service} 上的标签 ${wrong.label},`
+      + `而这一步跑在服务 ${svc} 上(${here}):保存会被拒(participant_service_mismatch)。`
+      + (wrong.here ? `重新选「${name}」即改用本步骤服务上的标签。` : '重新选执行人,或把服务改回去。')
   }
   const label = p.services[svc]
   if (registeredByName.value.has(label)) {
@@ -2329,37 +2365,81 @@ const executorWarn = computed<string | null>(() => {
       + '改名参与者键,或改身份条目名。'
   }
   return null
-})
+}
+const executorWarn = computed<string | null>(() => executorWarnText(executor.value, currentStep.value))
+/** 取数之前的闸(不发时返回要显示的提示):受管的几处对不上,或参与者引用的不是
+ *  本步骤服务上的标签 —— 不猜,也不把别的服务上的标签发出去 */
+function queryBlockOf(step: StepView): { code: string; message: string } | null {
+  const ex = stepExecutorOf(step, props.participants)
+  if (ex.kind === 'conflict') return { code: 'executor_conflict', message: executorConflictText(ex) }
+  if (participantServiceMismatch(ex, props.participants, stepService(step))) {
+    return { code: 'participant_service_mismatch', message: executorWarnText(ex, step) ?? '' }
+  }
+  return null
+}
 /** 请求里别处的身份引用(请求体 / 策略 / 其他请求头 / 带字面量的 Authorization):
  *  有自己的业务用途,执行人不读也不删 —— 如实列出来,并说清取数用的是什么 */
 const executorExtraNote = computed<string | null>(() => {
   const ex = executor.value
   if (!ex.extras.length || ex.kind === 'conflict') return null
   const list = ex.extras.map((s) => describeSite(s, props.participants)).join('、')
-  if (ex.name) return `请求里另有 ${ex.extras.length} 处身份引用不归「执行人」管:${list}。取数用的是执行人。`
+  // 引用的标签与本步骤的服务对不上时取数是被拦的(黄警在上面),不说「取数用的是执行人」
+  if (ex.name) {
+    return `请求里另有 ${ex.extras.length} 处身份引用不归「执行人」管:${list}。`
+      + (executorMismatch.value ? '' : '取数用的是执行人。')
+  }
   const inHeaders = ex.extras.some((s) => s.where === 'header')
   return `请求里有 ${ex.extras.length} 处身份引用,都不在执行人管的位置:${list}。`
     + `没有选执行人时,取数用${inHeaders ? '请求头里第一个' : '服务域里的第一个条目'}。`
 })
 
+/** 用户选了「直接身份」却没有可用的那一步(界面态,不入步骤数据):在这一步上
+ *  明说去「服务」里选登记条目 —— 换了步骤就收起(回到这一步也不重现:它是当时
+ *  那一下选择的反馈),这一步有了直接身份、或用户另选了执行人,也收起 */
+const directHintStep = ref<StepView | null>(null)
+const execSelectEl = ref<HTMLSelectElement | null>(null)
+watch(currentStep, () => { directHintStep.value = null })
+const executorDirectHint = computed<string | null>(() => {
+  if (!directHintStep.value) return null
+  if (executor.value.kind === 'direct') return null   // 之后在「服务」里选了已登记条目:有了直接身份
+  const svc = stepService(currentStep.value)
+  const where = svc ? `服务 ${svc} 还不是已登记的条目` : '这一步还没有选服务'
+  return `直接身份要用已登记的身份条目:${where} —— 在上方「服务」里选一个已登记的条目,选中的条目就是执行人。`
+})
+/** 不改数据的选择(选「直接身份」却没有可用的):把下拉在页面上的选中项拨回当前值 */
+function syncExecSelect(): void {
+  if (execSelectEl.value) execSelectEl.value.value = executorModel.value
+}
+
 /** 选执行人 = 受管的几处归一到这一个身份(utils/step-executor;切换时另一处
- *  的旧身份随之清掉 —— 此前只动 Authorization,call.user 留着,取数仍用它) */
+ *  的旧身份随之清掉 —— 此前只动 Authorization,call.user 留着,取数仍用它)。
+ *  选「直接身份」用哪一个由 directIdentityOf 定(第十八轮评审 P1-01:此前把
+ *  call.user 一律沿用 —— 它引用参与者标签时等于「选了直接身份、留了参与者」)。 */
 function onExecutorChange(value: string): void {
+  // 另选了执行人(含就地新增参与者):「直接身份」的去处提示随之收起
+  directHintStep.value = null
   if (value === EXEC_NEW) { openExecDialog(); return }
   if (value === EXEC_CONFLICT) return
   const step = currentStep.value
   const svc = stepService(step) ?? ''
   if (value.startsWith('p:')) {
     const key = value.slice(2)
+    if (key.endsWith(EXEC_REBIND)) return            // 占位项:就是当前值
     setStepExecutor(step, executorOfKey(key)?.services?.[svc] ?? null)
     return
   }
   if (value === EXEC_DIRECT) {
-    // 直接身份:步骤已有的 call.user 就是它,沿用;没有 → 服务本身是已登记
-    // 条目时用它(与「服务」下拉选中已登记条目同一口径)
-    const callUser = (step as unknown as { call?: { user?: unknown } }).call?.user
-    setStepExecutor(step, callUser ? String(callUser)
-      : registeredByName.value.has(svc) ? svc : null)
+    const direct = directIdentityOf(
+      step, props.participants, svc, (n) => registeredByName.value.has(n))
+    if (!direct) {
+      // 没有可用的直接身份(受管的几处里没有直接身份,服务也不是已登记条目):
+      // 不改数据 —— 既不清掉现在的执行人,也不落到「不带身份」(选了直接身份却
+      // 静默换成别的,与这次要修的缺陷是同一类);下拉弹回原值,明说去哪里选
+      directHintStep.value = step
+      void nextTick(syncExecSelect)
+      return
+    }
+    setStepExecutor(step, direct)
     return
   }
   setStepExecutor(step, null)

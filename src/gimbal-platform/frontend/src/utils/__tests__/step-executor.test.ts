@@ -1,7 +1,10 @@
 /** 「执行人」的读 / 写规则(第十七份评审 P1-01、P2-02;台账 §3.128):
  *  画布下拉显示的、取数用的、写回去的必须是同一个身份。 */
 import { describe, it, expect } from 'vitest'
-import { describeSite, isExecutorSite, setStepExecutor, stepExecutorOf } from '@/utils/step-executor'
+import {
+  describeSite, directIdentityOf, isExecutorSite, participantServiceMismatch,
+  setStepExecutor, stepExecutorOf,
+} from '@/utils/step-executor'
 import { authRefSitesOf, type AuthRefSite, type AuthRefWhere } from '@/utils/auth-refs'
 import type { ScenarioParticipant, StepView } from '@/types/plate'
 
@@ -175,5 +178,74 @@ describe('setStepExecutor(写)', () => {
     setStepExecutor(noHeaders, 'qa1')
     expect((noHeaders as unknown as { call: { headers: Record<string, unknown> } }).call.headers)
       .toEqual({ Authorization: '${auth.qa1.token}' })
+  })
+})
+
+describe('directIdentityOf(选「直接身份」该用哪一个;第十八轮评审 P1-01)', () => {
+  const isRegistered = (n: string) => n === 'fin-dev' || n === 'qa1'
+
+  it('受管的几处里已有直接身份:call.user 里的沿用;只有请求头里有 → 用请求头里的', () => {
+    expect(directIdentityOf(
+      step({ user: 'qa1', headers: { Authorization: '${auth.p-maker-fin-order.token}' } }),
+      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+    expect(directIdentityOf(
+      step({ user: 'p-maker-fin-order', headers: { Authorization: '${auth.qa1.token}' } }),
+      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+  })
+
+  it('call.user 引用的是参与者标签 → 不算直接身份(此前被沿用:选了直接身份、留了参与者)', () => {
+    // 两处都是标签:受管的几处里没有直接身份 → 服务是已登记条目就用它
+    expect(directIdentityOf(step({ user: 'p-maker-fin-order' }), PARTS, 'fin-dev', isRegistered))
+      .toBe('fin-dev')
+    // 服务不是已登记条目 → null(没有可用的直接身份,调用面不改数据、明说去哪里选)
+    expect(directIdentityOf(step({ user: 'p-maker-fin-order' }), PARTS, 'fin.order', isRegistered))
+      .toBeNull()
+    expect(directIdentityOf(step({}), PARTS, 'fin.order', isRegistered)).toBeNull()
+    expect(directIdentityOf(step({}), PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
+  })
+
+  it('两处都是直接身份且不同:沿用 call.user 里的(执行用户)', () => {
+    expect(directIdentityOf(
+      step({ user: 'qa1', headers: { Authorization: '${auth.qa9.token}' } }),
+      PARTS, 'fin.order', isRegistered)).toBe('qa1')
+  })
+
+  it('别处的身份引用、带字面量的手写凭证都不是候选;没有服务 / 空步骤安全', () => {
+    expect(directIdentityOf(
+      step({ headers: { 'X-Extra': '${auth.qa9.token}', Authorization: 'Bearer ${auth.qa8.token}' } }),
+      PARTS, 'fin.order', isRegistered)).toBeNull()
+    expect(directIdentityOf(null, PARTS, 'fin-dev', isRegistered)).toBe('fin-dev')
+    expect(directIdentityOf(step({}), PARTS, '', isRegistered)).toBeNull()
+  })
+})
+
+describe('participantServiceMismatch(引用的标签是不是本步骤服务上的那一个;第十八轮评审 P2-01)', () => {
+  const exOf = (s: StepView) => stepExecutorOf(s, PARTS)
+
+  it('对得上 → null;对不上 → 标签所属的服务 + 它在本步骤服务上的标签', () => {
+    expect(participantServiceMismatch(
+      exOf(step({ headers: { Authorization: '${auth.p-maker-fin-order.token}' } })), PARTS, 'fin.order'))
+      .toBeNull()
+    // 制单人同时声明在 fin.order 与 fin.audit 上:fin.order 的步骤引用了 fin.audit 上的那一个
+    expect(participantServiceMismatch(
+      exOf(step({ headers: { Authorization: '${auth.p-maker-fin-audit.token}' } })), PARTS, 'fin.order'))
+      .toEqual({ label: 'p-maker-fin-audit', service: 'fin.audit', here: 'p-maker-fin-order' })
+  })
+
+  it('参与者根本没在本步骤的服务上声明 → here = null', () => {
+    expect(participantServiceMismatch(
+      exOf(step({ headers: { Authorization: '${auth.p-maker-fin-audit.token}' } })), PARTS, 'fin.pay'))
+      .toEqual({ label: 'p-maker-fin-audit', service: 'fin.audit', here: null })
+  })
+
+  it('不是参与者(未指定 / 直接身份 / 对不上)→ null;没有服务也算对不上', () => {
+    expect(participantServiceMismatch(exOf(step({ user: 'qa1' })), PARTS, 'fin.order')).toBeNull()
+    expect(participantServiceMismatch(exOf(step({})), PARTS, 'fin.order')).toBeNull()
+    expect(participantServiceMismatch(
+      exOf(step({ user: 'qa1', headers: { Authorization: '${auth.p-maker-fin-order.token}' } })),
+      PARTS, 'fin.order')).toBeNull()
+    expect(participantServiceMismatch(
+      exOf(step({ headers: { Authorization: '${auth.p-maker-fin-order.token}' } })), PARTS, ''))
+      .toEqual({ label: 'p-maker-fin-order', service: 'fin.order', here: null })
   })
 })

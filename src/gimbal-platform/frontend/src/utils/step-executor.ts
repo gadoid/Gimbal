@@ -14,7 +14,10 @@
  * 「未指定」也清不掉它。现在三处都走这一份:
  *   读  = stepExecutorOf(受管的几处恰好一个名字才是执行人;对不上 = conflict);
  *   写  = setStepExecutor(受管的几处先归一,再写新的;别处不动);
- *   取数 = 用执行人的名字(执行人是参与者 = 它的认证标签)。
+ *   取数 = 用执行人的名字(执行人是参与者 = 它的认证标签);
+ *   选「直接身份」= directIdentityOf(只复用真正的直接身份;没有可用的不猜);
+ *   参与者的标签与本步骤的服务对不对得上 = participantServiceMismatch(对不上
+ *   不取数 —— 第十八轮评审 P1-01、P2-01)。
  */
 import type { ScenarioParticipant, StepView } from '@/types/plate'
 import { authRefSitesOf, wholeAuthName, AUTH_REF_WHERE_LABEL, type AuthRefSite } from './auth-refs'
@@ -55,6 +58,53 @@ export function describeSite(site: AuthRefSite, participants?: ScenarioParticipa
   const where = site.where === 'header' && site.header
     ? `请求头 ${site.header}` : AUTH_REF_WHERE_LABEL[site.where]
   return `${where} → ${who}`
+}
+
+/** 用户选「直接身份」时该用哪一个(第十八轮评审 P1-01:此前把 call.user 一律
+ *  当成直接身份沿用 —— 它也可以引用参与者标签,沿用等于「选了直接身份、留了
+ *  参与者」;两处对不上时还会把真正的直接身份清掉)。
+ *
+ *  候选按序:
+ *  ① 受管的几处里已有的**直接身份**(引用的名字不是参与者标签):call.user
+ *     优先,其次整条模板的 Authorization(按请求头顺序)—— 对不上时两边各留了
+ *     一个,选「直接身份」就是留这一边;
+ *  ② 步骤的服务本身是已登记的身份条目(与「服务」下拉选中已登记条目同一口径);
+ *  ③ 都没有 → null:**没有可用的直接身份** —— 调用面不改数据(既不清掉现在的
+ *     执行人、也不落到「不带身份」),明说去「服务」里选登记条目。 */
+export function directIdentityOf(
+  step: StepView | null | undefined,
+  participants: ScenarioParticipant[] | null | undefined,
+  service: string | null | undefined,
+  isRegistered: (name: string) => boolean,
+): string | null {
+  const owners = labelOwners(participants)
+  const sites = authRefSitesOf(step).filter(isExecutorSite)
+  const user = sites.find((s) => s.where === 'call.user')
+  const direct = user && !owners.has(user.name) ? user
+    : sites.find((s) => s.where === 'header' && !owners.has(s.name))
+  if (direct) return direct.name
+  return service && isRegistered(service) ? service : null
+}
+
+/** 执行人是参与者时,步骤引用的标签是不是「本步骤服务上」的那一个(第十八轮
+ *  评审 P2-01)。标签 = 「参与者 × 服务」各一个:同一个参与者在别的服务上的标签
+ *  是另一个名字,引用了那一个,保存面按 participant_service_mismatch 拒(后端
+ *  participants._check_steps)—— 只看「它有没有在这个服务上声明」会漏掉这种。
+ *
+ *  对得上 → null;对不上 → { label: 步骤引用的标签, service: 那个标签所属的
+ *  服务, here: 它在本步骤服务上的标签(没在这个服务上声明 = null)}。 */
+export function participantServiceMismatch(
+  ex: StepExecutor,
+  participants: ScenarioParticipant[] | null | undefined,
+  service: string | null | undefined,
+): { label: string; service: string; here: string | null } | null {
+  if (ex.kind !== 'participant' || !ex.key || !ex.name) return null
+  const mine = participants?.find((p) => p.key === ex.key)
+  if (!mine) return null
+  const here = mine.services?.[service ?? '']
+  if (here === ex.name) return null
+  const owner = labelOwners(participants).get(ex.name)
+  return { label: ex.name, service: owner?.service ?? '', here: here || null }
 }
 
 /** 当前执行人。参与者标签与登记条目同名时按参与者显示(撞名另有黄警)。 */

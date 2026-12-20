@@ -1571,6 +1571,192 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     expect(s1.call?.headers).toEqual({})
     w1.unmount()
   })
+
+  // ── 第十八轮评审:反向切换与跨服务标签 ─────────────────────────────
+  /** 可取数的步骤(端点 ep-vs),服务任选 */
+  const qStepOn = (service: string, headers: Record<string, string> = {}, user?: string) => {
+    const s = stepOn(service, headers, user)
+    s.endpoint = 'ep-vs'
+    ;(s.call as unknown as Record<string, unknown>).view_hints = { endpoint_id: 'ep-vs' }
+    return s
+  }
+  const KEEPER: ScenarioParticipant = {
+    key: 'keeper', display: '仓管员', services: { 'fin-dev': 'p-keeper-fin-dev' },
+  }
+
+  it('十八轮 P1-01 情况一:call.user 引用的是参与者标签,选「直接身份」→ 不沿用标签;服务是已登记条目就用它', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    const s0 = qStepOn('fin-dev', {}, 'p-keeper-fin-dev')
+    const { w } = mountCanvas({ steps: [s0], participants: [KEEPER] })
+    await flushPromises()
+    expect(execValue(w)).toBe('p:keeper')
+    await execSelect(w).setValue('__direct__')
+    // 此前:call.user 被当成直接身份沿用 —— 界面说切到了直接身份,步骤里留着
+    // 参与者的标签、请求头是空的,取数仍用参与者
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'fin-dev' })
+    w.unmount()
+  })
+
+  it('十八轮 P1-01 情况二:对不上(call.user 是参与者标签、请求头是直接身份)→ 选「直接身份」留直接身份;另一方向选参与者留参与者', async () => {
+    const s0 = qStep({ Authorization: '${auth.query-qa.token}' }, 'p-creator-fin-order')
+    const w0 = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] }).w
+    await flushPromises()
+    expect(execValue(w0)).toBe('__conflict__')
+    await execSelect(w0).setValue('__direct__')
+    // 此前:call.user 里的参与者被沿用,请求头里的直接身份反而被清掉,对不上的黄警消失、取数仍用参与者
+    expect(callUserOf(s0)).toBeUndefined()
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.query-qa.token}' })
+    expect(execValue(w0)).toBe('__direct__')
+    expect(w0.find('[data-testid="exec-warn"]').exists()).toBe(false)
+    expect(await queryOnce(w0)).toMatchObject({ queryAlias: 'query-qa' })
+    w0.unmount()
+
+    const s1 = qStep({ Authorization: '${auth.query-qa.token}' }, 'p-creator-fin-order')
+    const w1 = mountCanvas({ steps: [s1], participants: [CREATOR, AUDITOR] }).w
+    await flushPromises()
+    await execSelect(w1).setValue('p:creator')
+    // 反方向:直接身份清掉;参与者的标签本来就由 call.user 声明,留在原处、不另写请求头
+    expect(s1.call?.headers).toEqual({})
+    expect(callUserOf(s1)).toBe('p-creator-fin-order')
+    expect(execValue(w1)).toBe('p:creator')
+    expect(w1.find('[data-testid="exec-warn"]').exists()).toBe(false)
+    expect(await queryOnce(w1)).toMatchObject({ queryAlias: 'p-creator-fin-order' })
+    w1.unmount()
+  })
+
+  it('两处都是直接身份且不同:选「直接身份」沿用 call.user 里的(执行用户),请求头里的那个随之归一', async () => {
+    const s0 = qStep({ Authorization: '${auth.qa9.token}' }, 'query-qa')
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('__conflict__')
+    await execSelect(w).setValue('__direct__')
+    expect(callUserOf(s0)).toBe('query-qa')
+    expect(s0.call?.headers).toEqual({})
+    expect(execValue(w)).toBe('__direct__')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'query-qa' })
+    w.unmount()
+  })
+
+  it('没有可用的直接身份(服务不是已登记条目):选「直接身份」不改数据、下拉回到原值,明说去「服务」里选登记条目', async () => {
+    // 正带着参与者:不清掉它(选了直接身份却静默变成不带身份,也是换了身份),也不落到直接身份
+    const s0 = qStep({ Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    await execSelect(w).setValue('__direct__')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    expect(execValue(w)).toBe('p:creator')
+    expect((execSelect(w).element as HTMLSelectElement).value).toBe('p:creator')
+    expect(execText(w, 'exec-direct-hint')).toContain('在上方「服务」里选一个已登记的条目')
+    expect(execText(w, 'exec-direct-hint')).toContain('fin.order')
+    expect(w.find('[data-testid="exec-warn"]').exists()).toBe(false)   // 这是去处提示,不是黄警
+    // 提示已经在了再选一次「直接身份」:界面态没有变化、不会重渲染,下拉也要拨回当前值
+    await execSelect(w).setValue('__direct__')
+    expect((execSelect(w).element as HTMLSelectElement).value).toBe('p:creator')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    // 另选了执行人(另一个参与者):提示收起
+    await execSelect(w).setValue('p:auditor')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-auditor-fin-order.token}' })
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    // 再选「直接身份」(还是没有可用的):提示再出现;改选「未指定」才收起
+    await execSelect(w).setValue('__direct__')
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(true)
+    expect(execValue(w)).toBe('p:auditor')
+    await execSelect(w).setValue('')
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+
+    // 本来就没有执行人:此前选了没有任何反应(下拉弹回「未指定」),现在说清为什么
+    const s1 = qStep()
+    const s2 = qStep()
+    const w1 = mountCanvas({ steps: [s1, s2], participants: [CREATOR] }).w
+    await flushPromises()
+    await execSelect(w1).setValue('__direct__')
+    expect(execText(w1, 'exec-direct-hint')).toContain('在上方「服务」里选一个已登记的条目')
+    expect(execValue(w1)).toBe('')
+    // 提示只属于当时那一步的选择:换了步骤就收起,回来也不重现
+    const vm = w1.findComponent(CaseComposerCanvas).vm as unknown as { activeStepIdx: number }
+    vm.activeStepIdx = 1
+    await flushPromises()
+    expect(w1.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    vm.activeStepIdx = 0
+    await flushPromises()
+    expect(w1.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w1.unmount()
+  })
+
+  it('提示之后在「服务」里选了已登记条目 → 它就是执行人,提示消失', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    const s0 = qStepOn('fin-service')
+    const w = mountCanvas({
+      steps: [s0], services: { 'fin-service': 'https://a' },
+      serviceScope: [{ service: 'fin-service' }, { service: 'fin-service', envId: 1 }],
+    }).w
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    expect(execText(w, 'exec-direct-hint')).toContain('fin-service')
+    expect(s0.call?.headers).toEqual({})
+    await w.find('.svc-ref-select').setValue('fin-dev')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('十八轮 P2-01:引用的是同一参与者在别的服务上的标签 → 下拉明示、黄警点名两个服务、取数不发;重选该参与者即改用本步骤服务上的标签', async () => {
+    const s0 = qStep({
+      Authorization: '${auth.p-auditor-fin-audit.token}', 'X-Extra': '${auth.qa9.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    // 此前:显示「审核人」、没有黄警、取数把 fin.audit 上的标签发了出去,到保存才被拒
+    expect(execValue(w)).toBe('p:auditor~')
+    const rebind = execOptions(w).filter((o) => (o.element as HTMLOptionElement).value === 'p:auditor~')
+    expect(rebind).toHaveLength(1)
+    expect(rebind[0].text()).toContain('服务 fin.audit 上的标签')
+    const warn = execText(w, 'exec-warn')
+    expect(warn).toContain('p-auditor-fin-audit')
+    expect(warn).toContain('fin.audit')
+    expect(warn).toContain('fin.order')
+    expect(warn).toContain('p-auditor-fin-order')
+    expect(warn).toContain('participant_service_mismatch')
+    expect(warn).toContain('重新选「审核人」即改用本步骤服务上的标签')
+    // 别处引用照旧列出来,但取数是被拦的 —— 不说「取数用的是执行人」
+    expect(execText(w, 'exec-extra')).toContain('请求头 X-Extra → qa9')
+    expect(execText(w, 'exec-extra')).not.toContain('取数用的是执行人')
+    expect(await queryOnce(w)).toBeUndefined()
+    const err = w.find('.vsp-error-msg').text()
+    expect(err).toContain('participant_service_mismatch')
+    expect(err).toContain('服务 fin.audit 上的标签')            // 弹层里说的是黄警那句话,不只有码
+    expect(err).toContain('保存会被拒')
+    // 「审核人」这一项照常在列:选它 = 改用它在 fin.order 上的标签
+    await execSelect(w).setValue('p:auditor')
+    expect(s0.call?.headers).toEqual({
+      'X-Extra': '${auth.qa9.token}', Authorization: '${auth.p-auditor-fin-order.token}' })
+    expect(execValue(w)).toBe('p:auditor')
+    expect(w.find('[data-testid="exec-warn"]').exists()).toBe(false)
+    expect(execText(w, 'exec-extra')).toContain('取数用的是执行人')
+    expect(await queryOnce(w)).toMatchObject({ queryAlias: 'p-auditor-fin-order' })
+    w.unmount()
+  })
+
+  it('参与者没在本步骤的服务上声明(存量手改):取数同样不发(此前把别的服务上的标签发了出去)', async () => {
+    const s0 = qStepOn('fin.pay', { Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('p:creator')
+    expect(execText(w, 'exec-warn')).toContain('fin.order')
+    expect(execText(w, 'exec-warn')).toContain('fin.pay')
+    expect(await queryOnce(w)).toBeUndefined()
+    const err = w.find('.vsp-error-msg').text()
+    expect(err).toContain('服务 fin.order 上的标签')
+    expect(err).toContain('跑在服务 fin.pay 上')
+    w.unmount()
+  })
 })
 
 // ── headers 常用 key 下拉(默认配置头 + 可自行新增) ──────────────────
