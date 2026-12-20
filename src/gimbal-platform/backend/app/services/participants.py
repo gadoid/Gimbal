@@ -14,7 +14,10 @@
 * 标签按「参与者 × 基础服务」一个:一个标签只能对应一个账户,同一参与者
   在同一系统的两个基础服务上是两个标签。标签由平台在保存时生成并随声明
   存下(显式映射保留,导入与复制时按同一规则校验撞名)。标签与身份条目名
-  共用命名空间(不能带点):撞名报错,不由新声明接管旧引用。
+  共用命名空间(不能带点):撞名报错,不由新声明接管旧引用 —— 两个方向
+  都拦:场景保存时查已登记的条目名(:func:`check_and_normalize`),登记
+  条目时查存量场景声明的标签(:func:`declared_label_clashes`,第二步
+  第二片;此前只拦前一个方向)。
 * 参与者步骤就是普通步骤:``call.service`` = 基础服务名,请求头里是
   ``${auth.<标签>.token}``。引擎与 Plate 看到的与直引没有区别 —— 标签在
   ``config.users`` 里由平台物化,账户来自执行配置的参与者映射
@@ -29,9 +32,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.service_identity import ServiceIdentity
@@ -237,6 +241,60 @@ async def registered_clashes(db: AsyncSession, labels: set[str]) -> list[str]:
     rows = (await db.execute(select(ServiceIdentity.alias_name).where(
         ServiceIdentity.alias_name.in_(names)))).scalars().all()
     return sorted(set(rows))
+
+
+class ParticipantLabelTaken(ValueError):
+    """要登记的身份条目名已是存量场景声明的参与者标签(「后登记撞名」的
+    登记侧):条目登记 / 实例建身份 / 导入建条目 / 身份草稿在落库前拒 ——
+    场景先声明了标签(保存面只查得到已登记的名字),之后登记同名条目,运行
+    时就无从判断步骤引用的是哪一个。消息不带码前缀,码由调用面给
+    (``participant_label_conflict`` / ``auth_draft_alias_is_participant_label``)。"""
+
+
+async def declared_label_clashes(
+    db: AsyncSession, names: Iterable[str],
+) -> dict[str, list[str]]:
+    """``names`` 里已是存量场景声明的参与者标签的 → 标签 → 说明清单
+    (每条「<场景 id>(<参与者键> × <服务>)」,两侧都排序)。
+
+    只看库里的场景行(未保存的编辑态不参与);声明不合法的条目按读面的
+    宽容解析跳过(:func:`declared_of`),保存面由写面把关。粗筛走载荷文本
+    (两个方言都行),精判在 Python 里按声明结构 —— 登记是低频操作,一次
+    全表扫可接受;场景上万之后再考虑索引。"""
+    wanted = {n for n in names if n}
+    if not wanted:
+        return {}
+    from sqlalchemy import Text
+
+    from ..models.composer_scenario import ComposerScenario
+
+    def _lit(name: str) -> str:
+        # LIKE 的通配符按字面比(条目名的下划线很常见)
+        escaped = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f'%"{escaped}"%'
+
+    text = cast(ComposerScenario.payload, Text)
+    stmt = select(ComposerScenario.scenario_id, ComposerScenario.payload).where(
+        or_(*[text.like(_lit(name), escape="\\") for name in sorted(wanted)]))
+    out: dict[str, list[str]] = {}
+    for scenario_id, payload in (await db.execute(stmt)).all():
+        # 行里存的是容器 {definition, orchestration};声明在 definition.config
+        defn = payload.get("definition") if isinstance(payload, dict) else None
+        for p in declared_of(defn):
+            for service, label in p.services.items():
+                if label in wanted:
+                    out.setdefault(label, []).append(
+                        f"{scenario_id}({p.key} × {service})")
+    return {label: sorted(owners) for label, owners in sorted(out.items())}
+
+
+def taken_message(clashes: dict[str, list[str]]) -> str:
+    """登记侧撞名的提示(:func:`declared_label_clashes` 的结果 → 文案)。"""
+    who = "、".join(
+        f"{label}(场景 {'、'.join(owners)})" for label, owners in clashes.items())
+    return ("名字已是场景声明的参与者标签,不能登记为身份条目 —— 运行时无从"
+            "判断步骤引用的是哪一个;请换个条目名(或改场景里的参与者键): "
+            + who)
 
 
 async def base_services_of(db: AsyncSession, names: set[str]) -> dict[str, str]:

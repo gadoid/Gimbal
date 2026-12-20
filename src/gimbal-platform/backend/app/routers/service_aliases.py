@@ -131,6 +131,8 @@ async def create_alias(
     user: MemberUser, body: AliasCreate, db: DbSession,
 ) -> AliasOut:
     """登记身份条目(Admin+;条目全部团队共享)。"""
+    from ..services.participants import ParticipantLabelTaken
+
     try:
         created = await service_aliases.create_alias(
             db, alias_name=body.alias_name,
@@ -141,6 +143,12 @@ async def create_alias(
         # 强约束:裸声明不猜;plate 不可达且主档未登记时不能登记
         # (kind=external 不受此约束 —— 第三方无目录概念)
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    except ParticipantLabelTaken as e:
+        # 名字是存量场景声明的参与者标签(标签与条目名共用命名空间):
+        # 登记侧在落库前拒,与场景保存侧的 participant_label_conflict 同码
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "participant_label_conflict",
+            "message": str(e)}) from e
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     from ..services import audit as audit_svc

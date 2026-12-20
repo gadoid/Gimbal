@@ -502,6 +502,9 @@ async def _create_scenario_core(
             "auth_draft_name_duplicated": 422,
             "auth_draft_account_not_found": 422,
             "auth_draft_alias_taken": 409,
+            # 引用名是场景声明的参与者标签(本次保存的 / 存量场景的;第二步
+            # 第二片,auth_drafts.materialize):同属名字被占,409
+            "auth_draft_alias_is_participant_label": 409,
             "auth_draft_owner_required": 403,
             # 参与者声明(映射来源第一步):形状 / 撞名 / 步骤服务不符 → 422
             "participant_invalid": 422,
@@ -1427,8 +1430,9 @@ async def put_scenario(
             "auth_draft_name_duplicated": 422,
             "auth_draft_account_not_found": 422,
             "auth_draft_alias_taken": 409,
+            "auth_draft_alias_is_participant_label": 409,
             "auth_draft_owner_required": 403,
-            # 参与者声明(映射来源第一步):形状 / 撞名 / 步骤服务不符 → 422
+            # 参与者声明(映射来源第一步)同 create 一组码
             "participant_invalid": 422,
             "participant_label_conflict": 422,
             "participant_service_mismatch": 422,

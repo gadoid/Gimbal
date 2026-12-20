@@ -38,6 +38,7 @@ from . import endpoint_anchoring, plate_client, scenario_store
 from .scenario_store import definition_from_payload
 from . import service_aliases as alias_svc
 from . import service_names
+from .participants import ParticipantLabelTaken
 from .carry_injection import build_carry_context
 from .run_materialize import referenced_services
 
@@ -862,6 +863,13 @@ async def land(
                 await carry_store_put(db, name, entries, user,
                                       project_id=target.id)
     except ValueError as e:
+        # 导入要建的条目名是存量场景声明的参与者标签(登记侧的撞名检查,
+        # create_alias_in_transaction 收口;ParticipantLabelTaken 是
+        # ValueError 的子类,先于下一条判):回滚,409 与条目登记同码
+        if isinstance(e, ParticipantLabelTaken):
+            await db.rollback()
+            raise ImportRejected(
+                "participant_label_conflict", 409, str(e)) from e
         # 条目 env 必填兜底(no_environment):空环境库上导入建条目是
         # 环境前置缺位,不是文件问题 —— 映射为可读的 422,不落库
         if not str(e).startswith("no_environment"):

@@ -719,6 +719,7 @@ async def put_service_instance(
     """
     from sqlalchemy.exc import IntegrityError
 
+    from ..services.participants import ParticipantLabelTaken
     from ..services.service_aliases import (
         UnknownBaseService, create_alias_in_transaction)
 
@@ -803,6 +804,11 @@ async def put_service_instance(
         except UnknownBaseService as e:
             raise HTTPException(status.HTTP_409_CONFLICT, {
                 "code": "unknown_base_service", "message": str(e)}) from e
+        except ParticipantLabelTaken as e:
+            # 身份名是存量场景声明的参与者标签:登记侧拒(与条目登记同码)
+            raise HTTPException(status.HTTP_409_CONFLICT, {
+                "code": "participant_label_conflict",
+                "message": str(e)}) from e
         except ValueError as e:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,

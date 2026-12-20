@@ -817,3 +817,105 @@ async def test_mapping_removed_after_the_scope_check_is_rejected(
         "label": participants.label_for("maker", "maker-entry"),
         "checked": "maker-entry", "now": None}]
     await _no_execution(sid)
+
+
+# ── 取数面(映射来源第二步第二片:取数先解析参与者,再判身份)────────
+
+
+async def _ctx(sid: str, uid: int, **kw):
+    """查询取数上下文(查询视图 rows 路由的前提)→ ("ok", ctx) /
+    ("err", QueryContextError)。"""
+    from app.services import query_context as qc
+
+    async with db_module.SessionLocal() as s:
+        user = type("U", (), {"id": uid})()
+        try:
+            return "ok", await qc.resolve_query_context(
+                s, user=user, scenario_id=sid, step_index=0, **kw)
+        except qc.QueryContextError as e:
+            return "err", e
+        finally:
+            await s.rollback()
+
+
+async def test_query_face_resolves_the_participant_before_the_identity(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """步骤的执行人是参与者:请求里的名字是认证标签,不是登记条目 —— 取数
+    链按执行链同款把它解析成身份条目(query_alias = 映射到的条目),地址仍按
+    步骤的服务键取。没有映射是 409 participant_unmapped(路由面同码),不报
+    成「无部署地址」—— 此前标签被当成一个不存在的身份条目:环境链全空 →
+    422 deployment_url_missing,指错了去处。"""
+    h, uid, sid, _scheme_id = await _pair(client, "pr_query", "sc-pr-query")
+
+    kind, err = await _ctx(sid, uid)
+    assert (kind, err.code, err.status) == (
+        "err", "participant_unmapped", 409), (kind, getattr(err, "code", None))
+    assert "maker" in err.message and SVC in err.message
+    r = await client.get("/api/query-views/v1/rows",
+                         params={"scenarioId": sid, "stepIndex": 0}, headers=h)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "participant_unmapped"
+
+    # 项目默认行里有映射(取数面没有显式选配置的入参:生效的是默认链)→ 解析到条目
+    pid = await _scenario_project_id(sid)
+    await _project_default(pid, mapping={"maker": BOUND})
+    kind, ctx = await _ctx(sid, uid)
+    assert kind == "ok"
+    assert ctx.query_alias == BOUND                # 不是标签 p-maker-b0-svc
+    assert ctx.service == SVC
+    assert ctx.service_url == "http://b0-deploy"
+
+
+async def test_query_face_reports_clash_and_stale_binding(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """与执行链同一套规则、同一组码:映射到的条目被重指 / 删除 → 409
+    participant_binding_stale;声明的标签与登记的身份条目同名 → 409
+    participant_label_conflict(不猜是哪一个)。"""
+    _h, uid, sid, _scheme_id = await _pair(
+        client, "pr_qerr", "sc-pr-qerr", extra=(OTHER,))
+    pid = await _scenario_project_id(sid)
+    await _project_default(pid, mapping={"maker": OTHER},
+                           circled=(BOUND, OTHER))
+
+    await _repoint(OTHER, "t24-elsewhere")
+    kind, err = await _ctx(sid, uid)
+    assert (kind, err.code, err.status) == (
+        "err", "participant_binding_stale", 409)
+    assert OTHER in err.message and "重新绑定" in err.message
+
+    await _repoint(OTHER, SVC)
+    kind, ctx = await _ctx(sid, uid)
+    assert (kind, ctx.query_alias) == ("ok", OTHER)
+
+    await _register_identity(LABEL)
+    kind, err = await _ctx(sid, uid)
+    assert (kind, err.code, err.status) == (
+        "err", "participant_label_conflict", 409)
+
+
+async def test_query_face_keeps_the_ambiguity_rule(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """参与者标签 + 另一个直接身份:仍然 422 query_identity_ambiguous(不取
+    第一个);显式 query_alias 点名参与者标签 → 按映射解析(§7.1 的消歧通路
+    对参与者同样开着)。"""
+    h, uid, sid, _scheme_id = await _pair(
+        client, "pr_qamb", "sc-pr-qamb", extra=(OTHER,))
+    step = _step(LABEL)
+    step["call"]["headers"]["X-Other"] = f"${{auth.{BOUND}.token}}"
+    body = make_draft(sid, steps=[step])
+    body["definition"]["config"]["participants"] = DECL
+    r = await client.put(f"/api/scenarios/{sid}", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    pid = await _scenario_project_id(sid)
+    await _project_default(pid, mapping={"maker": OTHER})   # 证明走的是映射
+
+    kind, err = await _ctx(sid, uid)
+    assert (kind, err.code, err.status) == (
+        "err", "query_identity_ambiguous", 422)
+    kind, ctx = await _ctx(sid, uid, query_alias=LABEL)
+    assert (kind, ctx.query_alias) == ("ok", OTHER)
+    kind, ctx = await _ctx(sid, uid, query_alias=BOUND)
+    assert (kind, ctx.query_alias) == ("ok", BOUND)

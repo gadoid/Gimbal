@@ -57,12 +57,17 @@ async def base_overrides(
 async def materialize(
     db: AsyncSession, drafts: list[AuthDraftIn], *,
     owner_id: int, project_id: int | None = None,
+    own_labels: set[str] | None = None,
 ) -> list[str]:
     """身份草稿同事务落库;返回引用名清单(响应 ``newAuths`` 面)。
 
     先全量校验(环境/服务主档/条目名冲突/账户可见性),任一不过 →
     整单 ValueError,不落半截;校验全过才 add 行(flush 由调用方的
     事务边界统一,唯一索引兜并发)。
+
+    ``own_labels`` = 本次保存的场景自己声明的参与者标签(还没落库,查库
+    查不到):草稿名与它同名同样拒 —— 场景与条目同一事务落库,不拦的话
+    保存完就是「标签同时是登记的条目名」。
     """
     if not drafts:
         return []
@@ -74,6 +79,23 @@ async def materialize(
         raise _err(
             "auth_draft_name_duplicated",
             "调用身份引用名重复:" + "、".join(dup))
+
+    # 参与者标签(映射来源第二步第二片):引用名是场景声明的参与者标签 ——
+    # 别名注册表是团队共享的,标签与条目名共用命名空间,同名则运行时无从
+    # 判断步骤引用的是哪一个。本次保存的场景自己的声明、存量场景的声明
+    # 都查;与下面「引用名已登记」同一类冲突(路由 409),换个名字即解。
+    from . import participants
+
+    own = sorted(set(names) & (own_labels or set()))
+    if own:
+        raise _err(
+            "auth_draft_alias_is_participant_label",
+            "引用名是本次保存的场景声明的参与者标签,不能再登记成身份条目: "
+            + "、".join(own) + " —— 换个名字")
+    clashes = await participants.declared_label_clashes(db, names)
+    if clashes:
+        raise _err("auth_draft_alias_is_participant_label",
+                   participants.taken_message(clashes))
 
     # 环境:一次性取全(缺任一 → 422)
     env_ids = {d.env_id for d in drafts}

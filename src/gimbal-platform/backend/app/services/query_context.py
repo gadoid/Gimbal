@@ -35,6 +35,7 @@ from ..services.auth_ref_scan import step_auth_refs
 from ..services.env_chain import (
     EnvMixed, deployment_urls, resolve_execution_tag,
 )
+from ..services import participants
 from ..services.scenario_store import definition_from_payload, get_row
 from ..services.service_aliases import effective_alias
 
@@ -140,7 +141,25 @@ async def resolve_query_context(
     else:
         bindings = (definition.get("config") or {}).get("serviceBindings")
 
-    if query_alias:
+    # ── 参与者来源(映射来源第二步第二片):步骤的「执行人」是场景声明的参与者
+    #    时,请求里的名字是认证标签 ``p-<键>-<服务>``,不是登记的身份条目 ——
+    #    先按执行链同款把它解析成条目(execution_context._resolve_participants
+    #    的同一套规则与码:撞名 / 绑定失效 / 没映射),再判身份。此前标签被当成
+    #    一个不存在的条目:环境链全空 → deployment_url_missing,指错了去处。
+    #    取数面没有显式选配置的入参,生效的是默认链(项目默认行;与执行面未
+    #    显式选配置时同一条)。只看这一次取数用到的那一个标签(显式点名的,
+    #    或步骤唯一直接身份)。
+    declared = participants.resolve_labels(definition)
+    part_label: str | None = None
+    if declared:
+        if query_alias:
+            part_label = query_alias if query_alias in declared else None
+        else:
+            part_label = next((r for r in direct_refs if r in declared), None)
+    if part_label is not None:
+        alias = await _resolve_participant_query_alias(
+            db, user.id, row.project_id, declared, part_label)
+    elif query_alias:
         alias = query_alias        # 显式点名(消歧;优先级最高)
     elif len(direct_refs) == 1:
         alias = direct_refs[0]     # 步骤声明的直接身份优先(执行视角)
@@ -171,3 +190,40 @@ async def resolve_query_context(
     return QueryContext(
         service=svc, service_url=url, scenario_owner_id=row.owner_id,
         query_alias=alias, project_id=row.project_id)
+
+
+async def _resolve_participant_query_alias(
+    db: AsyncSession, user_id: int, project_id: int | None,
+    declared: dict[str, tuple[str, str, str]], label: str,
+) -> str:
+    """参与者标签 → 映射到的身份条目(查询身份)。规则与码同执行链
+    (:func:`execution_context._resolve_participants`;这里只看这一个标签):
+    标签同时是登记的身份条目名 → 409 ``participant_label_conflict``;映射到
+    的条目已不存在 / 已改挂别的服务 → 409 ``participant_binding_stale``;
+    所选取的执行配置行里没有映射 → 409 ``participant_unmapped``。"""
+    from ..services import participants
+    from ..services.exec_config import load_choice
+
+    clash = await participants.registered_clashes(db, {label})
+    if clash:
+        raise QueryContextError(
+            "participant_label_conflict",
+            participants.clash_message(clash), status=409)
+    bases = await participants.base_services_of(
+        db, {service for _k, _d, service in declared.values()})
+    exec_cfg = await load_choice(db, user_id, project_id, None)
+    mapping = participants.slot_map_for(
+        declared, exec_cfg.participants if exec_cfg is not None else None, bases)
+    stale = await participants.stale_targets(
+        db, declared, mapping, bases, only={label})
+    if stale:
+        raise QueryContextError(
+            "participant_binding_stale",
+            participants.stale_message(stale), status=409)
+    target = mapping.get(label)
+    if not target:
+        raise QueryContextError(
+            "participant_unmapped",
+            participants.unmapped_message(
+                participants.gaps_for(declared, {label}, mapping)), status=409)
+    return target

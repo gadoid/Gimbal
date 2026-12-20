@@ -353,8 +353,8 @@
     },
     "alias_name_taken": {
       "sites": [
-        "app/services/scenario_import.py:712",
-        "app/services/scenario_import.py:887"
+        "app/services/scenario_import.py:713",
+        "app/services/scenario_import.py:895"
       ],
       "statuses": []
     },
@@ -647,13 +647,13 @@
     },
     "binding_alias_mismatch": {
       "sites": [
-        "app/services/service_aliases.py:351"
+        "app/services/service_aliases.py:361"
       ],
       "statuses": []
     },
     "binding_alias_unknown": {
       "sites": [
-        "app/services/service_aliases.py:347"
+        "app/services/service_aliases.py:357"
       ],
       "statuses": []
     },
@@ -716,7 +716,7 @@
         "app/core/deps.py:173",
         "app/routers/access_tokens.py:231",
         "app/routers/projects.py:339",
-        "app/services/scenario_import.py:646"
+        "app/services/scenario_import.py:647"
       ],
       "statuses": [
         403
@@ -724,7 +724,7 @@
     },
     "carry_binding_conflict": {
       "sites": [
-        "app/services/scenario_import.py:884"
+        "app/services/scenario_import.py:892"
       ],
       "statuses": []
     },
@@ -808,8 +808,8 @@
     },
     "convert_rejected": {
       "sites": [
-        "app/services/scenario_import.py:655",
-        "app/services/scenario_import.py:836"
+        "app/services/scenario_import.py:656",
+        "app/services/scenario_import.py:837"
       ],
       "statuses": []
     },
@@ -1021,7 +1021,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:762"
+        "app/routers/services.py:763"
       ],
       "statuses": [
         422
@@ -1029,8 +1029,8 @@
     },
     "deployment_url_missing": {
       "sites": [
-        "app/services/query_context.py:158",
-        "app/services/query_context.py:164"
+        "app/services/query_context.py:177",
+        "app/services/query_context.py:183"
       ],
       "statuses": []
     },
@@ -1125,7 +1125,7 @@
     },
     "environment_mixed": {
       "sites": [
-        "app/services/query_context.py:156"
+        "app/services/query_context.py:175"
       ],
       "statuses": [
         409
@@ -1145,7 +1145,7 @@
         "app/routers/project_credentials.py:255",
         "app/routers/project_credentials.py:340",
         "app/routers/projects.py:804",
-        "app/routers/services.py:735"
+        "app/routers/services.py:736"
       ],
       "statuses": [
         404,
@@ -1184,7 +1184,7 @@
     },
     "exec_config_duplicate_service": {
       "sites": [
-        "app/services/service_aliases.py:712"
+        "app/services/service_aliases.py:722"
       ],
       "statuses": []
     },
@@ -1266,7 +1266,7 @@
     },
     "exec_config_service_key_invalid": {
       "sites": [
-        "app/services/service_aliases.py:686"
+        "app/services/service_aliases.py:696"
       ],
       "statuses": []
     },
@@ -1461,7 +1461,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:369",
-        "app/services/scenario_import.py:934"
+        "app/services/scenario_import.py:942"
       ],
       "statuses": [
         422
@@ -1507,7 +1507,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:354",
-        "app/services/scenario_import.py:929"
+        "app/services/scenario_import.py:937"
       ],
       "statuses": [
         422
@@ -1537,7 +1537,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:884"
+        "app/routers/services.py:890"
       ],
       "statuses": [
         409
@@ -1551,7 +1551,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:960"
+        "app/routers/services.py:966"
       ],
       "statuses": [
         409
@@ -1567,7 +1567,7 @@
     },
     "internal_error": {
       "sites": [
-        "app/services/scenario_import.py:419"
+        "app/services/scenario_import.py:420"
       ],
       "statuses": []
     },
@@ -1587,12 +1587,12 @@
     },
     "invalid_file": {
       "sites": [
-        "app/services/scenario_import.py:93",
-        "app/services/scenario_import.py:97",
-        "app/services/scenario_import.py:106",
-        "app/services/scenario_import.py:109",
-        "app/services/scenario_import.py:635",
-        "app/services/scenario_import.py:697"
+        "app/services/scenario_import.py:94",
+        "app/services/scenario_import.py:98",
+        "app/services/scenario_import.py:107",
+        "app/services/scenario_import.py:110",
+        "app/services/scenario_import.py:636",
+        "app/services/scenario_import.py:698"
       ],
       "statuses": []
     },
@@ -1671,8 +1671,8 @@
     },
     "mapping_stale": {
       "sites": [
-        "app/services/scenario_import.py:715",
-        "app/services/scenario_import.py:721"
+        "app/services/scenario_import.py:716",
+        "app/services/scenario_import.py:722"
       ],
       "statuses": []
     },
@@ -1741,13 +1741,13 @@
     },
     "meta_plate_invalid_ref": {
       "sites": [
-        "app/services/scenario_import.py:666"
+        "app/services/scenario_import.py:667"
       ],
       "statuses": []
     },
     "meta_plate_required": {
       "sites": [
-        "app/services/scenario_import.py:438"
+        "app/services/scenario_import.py:439"
       ],
       "statuses": []
     },
@@ -1840,7 +1840,7 @@
     },
     "no_environment": {
       "sites": [
-        "app/services/scenario_import.py:870"
+        "app/services/scenario_import.py:878"
       ],
       "statuses": []
     },
@@ -1937,7 +1937,7 @@
         "app/routers/report_definitions.py:94",
         "app/routers/report_definitions.py:128",
         "app/routers/report_definitions.py:131",
-        "app/routers/scenarios.py:681",
+        "app/routers/scenarios.py:684",
         "app/routers/webhook_deliveries.py:56",
         "app/services/project_join.py:56",
         "app/services/project_join.py:135",
@@ -1975,7 +1975,7 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:1468",
+        "app/routers/scenarios.py:1472",
         "app/routers/suites.py:2216"
       ],
       "statuses": [
@@ -2106,6 +2106,7 @@
       "sites": [
         "app/routers/runs.py:313",
         "app/routers/runs.py:641",
+        "app/services/query_context.py:220",
         "app/services/run_dispatcher.py:1355"
       ],
       "statuses": [
@@ -2114,13 +2115,13 @@
     },
     "participant_invalid": {
       "sites": [
-        "app/services/participants.py:81"
+        "app/services/participants.py:85"
       ],
       "statuses": []
     },
     "participant_key_invalid": {
       "sites": [
-        "app/services/service_aliases.py:558"
+        "app/services/service_aliases.py:568"
       ],
       "statuses": []
     },
@@ -2130,14 +2131,22 @@
           "code",
           "labels",
           "message"
+        ],
+        [
+          "code",
+          "message"
         ]
       ],
       "sites": [
         "app/routers/runs.py:309",
         "app/routers/runs.py:636",
-        "app/services/participants.py:133",
-        "app/services/participants.py:384",
-        "app/services/run_dispatcher.py:1350"
+        "app/routers/service_aliases.py:149",
+        "app/routers/services.py:809",
+        "app/services/participants.py:137",
+        "app/services/participants.py:442",
+        "app/services/query_context.py:209",
+        "app/services/run_dispatcher.py:1350",
+        "app/services/scenario_import.py:871"
       ],
       "statuses": [
         409
@@ -2145,15 +2154,18 @@
     },
     "participant_service_mismatch": {
       "sites": [
-        "app/services/participants.py:337"
+        "app/services/participants.py:395"
       ],
       "statuses": []
     },
     "participant_unmapped": {
       "sites": [
+        "app/services/query_context.py:225",
         "app/services/run_dispatcher.py:1059"
       ],
-      "statuses": []
+      "statuses": [
+        409
+      ]
     },
     "participant_unsupported": {
       "shapes": [
@@ -2217,8 +2229,8 @@
     },
     "payload_too_large": {
       "sites": [
-        "app/services/scenario_import.py:83",
-        "app/services/scenario_import.py:88"
+        "app/services/scenario_import.py:84",
+        "app/services/scenario_import.py:89"
       ],
       "statuses": []
     },
@@ -2251,7 +2263,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:281",
-        "app/routers/scenarios.py:1561"
+        "app/routers/scenarios.py:1565"
       ],
       "statuses": [
         502
@@ -2273,7 +2285,7 @@
         "app/routers/endpoint_catalog.py:154",
         "app/routers/endpoint_catalog.py:313",
         "app/routers/scenarios.py:294",
-        "app/routers/scenarios.py:1573"
+        "app/routers/scenarios.py:1577"
       ],
       "statuses": [
         422,
@@ -2298,16 +2310,16 @@
         "app/routers/integration.py:1708",
         "app/routers/runs.py:400",
         "app/routers/scenarios.py:286",
-        "app/routers/scenarios.py:1566",
+        "app/routers/scenarios.py:1570",
         "app/routers/strategy_catalog.py:60",
         "app/services/query_view_runner.py:107",
         "app/services/query_view_runner.py:116",
-        "app/services/scenario_import.py:451",
-        "app/services/scenario_import.py:463",
-        "app/services/scenario_import.py:476",
-        "app/services/scenario_import.py:658",
-        "app/services/scenario_import.py:681",
-        "app/services/scenario_import.py:840"
+        "app/services/scenario_import.py:452",
+        "app/services/scenario_import.py:464",
+        "app/services/scenario_import.py:477",
+        "app/services/scenario_import.py:659",
+        "app/services/scenario_import.py:682",
+        "app/services/scenario_import.py:841"
       ],
       "statuses": [
         502,
@@ -2571,7 +2583,7 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:1197",
+        "app/routers/scenarios.py:1200",
         "app/routers/suites.py:2174"
       ],
       "statuses": [
@@ -2682,7 +2694,7 @@
       ],
       "sites": [
         "app/routers/query_views.py:102",
-        "app/services/query_context.py:100"
+        "app/services/query_context.py:101"
       ],
       "statuses": [
         422
@@ -2700,7 +2712,7 @@
     },
     "query_identity_ambiguous": {
       "sites": [
-        "app/services/query_context.py:130"
+        "app/services/query_context.py:131"
       ],
       "statuses": [
         422
@@ -2871,8 +2883,8 @@
     "scenario_id_exists": {
       "sites": [
         "app/services/scenario_faces.py:99",
-        "app/services/scenario_import.py:704",
-        "app/services/scenario_import.py:987"
+        "app/services/scenario_import.py:705",
+        "app/services/scenario_import.py:995"
       ],
       "statuses": [
         409
@@ -2914,7 +2926,7 @@
         "app/routers/runs.py:751",
         "app/routers/runs.py:757",
         "app/routers/runs.py:824",
-        "app/services/query_context.py:94",
+        "app/services/query_context.py:95",
         "app/services/run_dispatcher.py:901"
       ],
       "statuses": [
@@ -3020,7 +3032,7 @@
         "app/routers/run_schemes.py:199",
         "app/routers/runs.py:164",
         "app/routers/runs.py:545",
-        "app/services/query_context.py:119",
+        "app/services/query_context.py:120",
         "app/services/run_dispatcher.py:999",
         "app/services/scheme_repair.py:286"
       ],
@@ -3075,7 +3087,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:753"
+        "app/routers/services.py:754"
       ],
       "statuses": [
         422
@@ -3089,7 +3101,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:794"
+        "app/routers/services.py:795"
       ],
       "statuses": [
         409
@@ -3111,7 +3123,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:728"
+        "app/routers/services.py:729"
       ],
       "statuses": [
         404
@@ -3127,7 +3139,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:392",
-        "app/services/scenario_import.py:954"
+        "app/services/scenario_import.py:962"
       ],
       "statuses": [
         422
@@ -3147,7 +3159,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:778"
+        "app/routers/services.py:779"
       ],
       "statuses": [
         422
@@ -3163,7 +3175,7 @@
       ],
       "sites": [
         "app/routers/scenarios.py:398",
-        "app/services/scenario_import.py:960"
+        "app/services/scenario_import.py:968"
       ],
       "statuses": [
         422
@@ -3171,7 +3183,7 @@
     },
     "service_url_invalid": {
       "sites": [
-        "app/services/query_context.py:168"
+        "app/services/query_context.py:187"
       ],
       "statuses": []
     },
@@ -3200,16 +3212,16 @@
     },
     "slot_alias_mismatch": {
       "sites": [
-        "app/services/service_aliases.py:394",
-        "app/services/service_aliases.py:575"
+        "app/services/service_aliases.py:404",
+        "app/services/service_aliases.py:585"
       ],
       "statuses": []
     },
     "slot_alias_unknown": {
       "sites": [
-        "app/services/service_aliases.py:386",
-        "app/services/service_aliases.py:390",
-        "app/services/service_aliases.py:570"
+        "app/services/service_aliases.py:396",
+        "app/services/service_aliases.py:400",
+        "app/services/service_aliases.py:580"
       ],
       "statuses": []
     },
@@ -3247,7 +3259,7 @@
         ]
       ],
       "sites": [
-        "app/routers/scenarios.py:971"
+        "app/routers/scenarios.py:974"
       ],
       "statuses": [
         409
@@ -3255,7 +3267,7 @@
     },
     "step_service_required": {
       "sites": [
-        "app/services/query_context.py:107"
+        "app/services/query_context.py:108"
       ],
       "statuses": []
     },
@@ -3727,7 +3739,7 @@
       "sites": [
         "app/routers/integration.py:1132",
         "app/routers/report_definitions.py:136",
-        "app/routers/scenarios.py:1475",
+        "app/routers/scenarios.py:1479",
         "app/routers/suites.py:2222"
       ],
       "statuses": [
@@ -3757,7 +3769,7 @@
         ]
       ],
       "sites": [
-        "app/routers/services.py:804"
+        "app/routers/services.py:805"
       ],
       "statuses": [
         409
@@ -3884,7 +3896,7 @@
     "app/routers/scenario_import.py:27": "detail",
     "app/routers/scenarios.py:199": "e.code",
     "app/routers/scenarios.py:469": "e.code",
-    "app/routers/services.py:819": "code",
+    "app/routers/services.py:825": "code",
     "app/routers/suites.py:376": "e.code",
     "app/routers/suites.py:549": "e.code",
     "app/routers/suites.py:676": "payload",
@@ -3902,10 +3914,10 @@
     "app/services/scenario_asset_package.py:721": "e.code",
     "app/services/scenario_faces.py:60": "e.code",
     "app/services/scenario_faces.py:97": "_msg.split(':', 1)[0]",
-    "app/services/scenario_import.py:630": "e.code",
-    "app/services/scenario_import.py:913": "code",
-    "app/services/scenario_import.py:921": "e.code",
-    "app/services/scenario_import.py:991": "code",
+    "app/services/scenario_import.py:631": "e.code",
+    "app/services/scenario_import.py:921": "code",
+    "app/services/scenario_import.py:929": "e.code",
+    "app/services/scenario_import.py:999": "code",
     "app/services/scheme_repair.py:327": "e.code",
     "app/services/zone.py:136": "e.detail['code']"
   },
@@ -3917,10 +3929,10 @@
       "app/services/adhoc_run.py:53 AdhocRejected",
       "app/services/integration_dispatch.py:124 IntegrationClaimError",
       "app/services/integration_runner.py:500 IntegrationRunError",
-      "app/services/participants.py:51 DeclarationError",
+      "app/services/participants.py:55 DeclarationError",
       "app/services/plate_client.py:60 PlateRejectedError",
       "app/services/project_promotion.py:33 PromotionError",
-      "app/services/query_context.py:42 QueryContextError",
+      "app/services/query_context.py:43 QueryContextError",
       "app/services/query_view_runner.py:46 QueryViewError",
       "app/services/report_definitions.py:39 ReportFaceError",
       "app/services/run_dispatcher.py:4484 NotFound",
@@ -3928,9 +3940,9 @@
       "app/services/run_params.py:43 ParamsError",
       "app/services/scenario_asset_package.py:63 AssetBundleError",
       "app/services/scenario_faces.py:25 ScenarioFaceError",
-      "app/services/scenario_import.py:55 ImportRejected",
+      "app/services/scenario_import.py:56 ImportRejected",
       "app/services/scheme_repair.py:66 RepairCommandError",
-      "app/services/service_aliases.py:315 BindingAliasInvalid",
+      "app/services/service_aliases.py:325 BindingAliasInvalid",
       "app/services/service_scope.py:27 ServiceScopeError",
       "app/services/suite_version.py:20 SuiteVersionError",
       "app/services/zone.py:84 ProjectCreateDenied"

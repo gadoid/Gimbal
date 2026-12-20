@@ -124,7 +124,17 @@ async def create_alias_in_transaction(
     ``catalog_names`` 为调用方在事务外预取的 plate 目录集合(P7-④:
     plate 调用不进事务)。旧 ``slot`` 参数随挂认证下拉退役(P2-B.6,
     条目模型无槽)。
-    """
+
+    名字不能是存量场景声明的参与者标签(与身份条目名共用命名空间,映射
+    来源第二步第二片):撞了抛 :class:`participants.ParticipantLabelTaken`
+    (``ValueError`` 的子类),不落库。条目路由 / 实例建身份 / 导入建条目
+    都经这里 —— 登记入口的唯一收口。"""
+    from . import participants
+
+    clashes = await participants.declared_label_clashes(db, [alias_name])
+    if clashes:
+        raise participants.ParticipantLabelTaken(
+            participants.taken_message(clashes))
     if env_id is None:
         env_id = await _default_env_id(db)
     if base_service:

@@ -276,7 +276,9 @@ async def create_in_transaction(
                 "auth_draft_owner_required: 调用身份草稿须保存者即场景属主")
         from .auth_drafts import materialize
         await materialize(db, draft.auth_drafts, owner_id=owner_id,
-                          project_id=project_id)
+                          project_id=project_id,
+                          own_labels={lab for p in (_participants or [])
+                                      for lab in p["services"].values()})
     # 入站参数契约写时校验(设计 §2.1):槽位 ⊆ vars 标量键
     run_params.validate_param_slots(
         draft.definition,
@@ -428,8 +430,12 @@ async def update(
                 "auth_draft_owner_required: 调用身份草稿仅场景属主可随保存"
                 "创建(维护者改他人场景请手填引用名)")
         from .auth_drafts import materialize
+        # 本次保存的参与者声明(草稿先于下方 check_and_normalize 落库:按请求
+        # 里的声明算标签,声明不合法时退回读面的宽容解析,报错留给它)
         await materialize(db, draft.auth_drafts, owner_id=user_id,
-                          project_id=row.project_id)
+                          project_id=row.project_id,
+                          own_labels=set(participants.resolve_labels(
+                              draft.definition)))
     # 入站参数契约缺键保留(设计挂账:前端契约编辑面
     # 不接线):**逐键**判定 —— 请求未携带该键而存量行有值则保留存量
     # (防前端整包保存/适配操作把 API 侧维护的契约抹掉);显式携带
