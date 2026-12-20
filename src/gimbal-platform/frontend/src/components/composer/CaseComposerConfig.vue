@@ -1,7 +1,7 @@
 <!--
   CaseComposerConfig.vue — ③ 配置 (平面风统一)
-  样式走 composer.css 共享层; 7 个子区块:
-  时间策略 / 重试 / 前置 / 后置 / 变量 / 服务 / 用户认证
+  样式走 composer.css 共享层; 8 个子区块:
+  时间策略 / 重试 / 前置 / 后置 / 变量 / 服务 / 用户认证 / 参与者
 -->
 <template>
   <div class="c-page c-form">
@@ -429,6 +429,117 @@
       @remove-instance="removeInstanceGroup"
     />
 
+    <!-- 参与者(映射来源):场景里的业务角色。步骤在「执行人」里选参与者;「参与者 ×
+         服务」的认证标签绑定到哪个身份条目在执行配置里定 —— 换人只改执行配置,
+         场景不动。键是稳定短名(步骤的模板引用按标签写),显示名只是标签 -->
+    <div class="c-card participants-card" data-testid="cfg-participants">
+      <div class="c-card-head">
+        <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a4 4 0 014-4h6a4 4 0 014 4v2"/><circle cx="18.5" cy="7" r="2.5"/></svg>
+        <div>
+          <h3>参与者</h3>
+          <p class="c-head-desc">场景里的业务角色(如制单人、审核人)—— 步骤的「执行人」选参与者;「参与者 × 服务」绑定到哪个身份条目在执行配置里定,换人只改执行配置、场景不动</p>
+        </div>
+      </div>
+      <div v-if="!participantRows.length" class="c-empty" data-testid="cfg-part-empty">
+        <p>还没有参与者 —— 在步骤的「执行人」下拉里新增,或点下方添加</p>
+      </div>
+      <table v-else class="users-table slib-table">
+        <thead><tr><th style="width:11rem">显示名</th><th>键</th><th>服务 × 认证标签</th><th style="width:5rem">引用步骤</th><th style="width:8rem"></th></tr></thead>
+        <tbody>
+          <tr v-for="p in participantRows" :key="p.key" :data-testid="`cfg-part-row-${p.key}`">
+            <td><Input v-model="p.display" class="h-8" placeholder="显示名(空 = 用键)"
+                       :data-testid="`cfg-part-display-${p.key}`" /></td>
+            <td><code class="alias">{{ p.key }}</code></td>
+            <td>
+              <span v-for="(label, service) in p.services" :key="service" class="part-svc"
+                    :data-testid="`cfg-part-svc-${p.key}-${service}`"
+                    :title="'步骤请求头里写 ' + '$' + '{auth.' + label + '.token}'">
+                <span class="mono">{{ service }}</span>
+                <span class="part-arrow">→</span>
+                <code class="mono">{{ label }}</code>
+                <button type="button" class="part-svc-x" :data-testid="`cfg-part-svc-rm-${p.key}-${service}`"
+                        title="移除这个服务(它的认证标签随之移除)"
+                        @click="removeParticipantService(p.key, service)">×</button>
+              </span>
+            </td>
+            <td :data-testid="`cfg-part-refs-${p.key}`">{{ stepCountOf(p) ? `${stepCountOf(p)} 步` : '—' }}</td>
+            <td class="part-ops">
+              <button type="button" class="part-addsvc" :data-testid="`cfg-part-addsvc-${p.key}`"
+                      @click="openPartDialog(p.key)">+ 服务</button>
+              <button type="button" class="svc-x" :data-testid="`cfg-part-rm-${p.key}`"
+                      title="移除参与者" @click="removeParticipant(p.key)">×</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="users-actions">
+        <button type="button" class="c-add" data-testid="cfg-part-add" @click="openPartDialog()">+ 添加参与者</button>
+      </div>
+
+      <!-- 新增参与者 / 给已有参与者加服务:键的形态、数量上限、场景内标签撞名在这里
+           先拦(与后端同一规则的子集);与登记的身份条目撞名、步骤与标签的服务对
+           得上没有,由后端保存面把关 -->
+      <Dialog :open="partOpen" @update:open="partOpen = $event">
+        <DialogContent class="max-w-[30rem]">
+          <DialogHeader>
+            <DialogTitle data-testid="cfg-part-dlg">{{ partTarget ? `给「${partDisplayName}」加服务` : '新增参与者' }}</DialogTitle>
+          </DialogHeader>
+          <p class="import-hint">
+            同一个参与者在每个服务上各有一个认证标签,按「p-键-服务」生成;标签绑定到哪个身份条目在执行配置里定。
+          </p>
+          <div class="svc-form">
+            <div v-if="!partTarget" class="svc-form-row">
+              <span class="c-inline-label">键</span>
+              <Input v-model="partForm.key" class="h-8" placeholder="如 creator(字母开头,不含连字符)"
+                     data-testid="cfg-part-dlg-key" @update:model-value="partError = ''" />
+            </div>
+            <div v-if="!partTarget" class="svc-form-row">
+              <span class="c-inline-label">显示名</span>
+              <Input v-model="partForm.display" class="h-8" placeholder="如 制单人(空 = 用键)"
+                     data-testid="cfg-part-dlg-display" />
+            </div>
+            <div class="svc-form-row">
+              <span class="c-inline-label">服务</span>
+              <select v-model="partForm.service" class="svc-native" data-testid="cfg-part-dlg-service">
+                <option value="" disabled>选择服务</option>
+                <option v-for="s in serviceCandidates" :key="s" :value="s">{{ s }}</option>
+              </select>
+            </div>
+            <p v-if="!serviceCandidates.length" class="svc-env-line">
+              还没有可选的服务 —— 先给步骤选服务(候选 = 步骤引用的服务键 ∪ 已登记的服务)。
+            </p>
+            <p v-else-if="partForm.service && PARTICIPANT_KEY_RE.test(partForm.key.trim())"
+               class="svc-env-line" data-testid="cfg-part-dlg-preview">
+              认证标签:{{ participantLabelFor(partForm.key.trim(), partForm.service) }}
+            </p>
+            <p v-if="partError" class="pick-err" data-testid="cfg-part-dlg-err">{{ partError }}</p>
+          </div>
+          <DialogFooter class="mt-1">
+            <Button type="button" variant="outline" data-testid="cfg-part-dlg-cancel"
+                    @click="partOpen = false">取消</Button>
+            <Button type="button" data-testid="cfg-part-dlg-ok" @click="submitPartDialog">
+              {{ partTarget ? '添加' : '添加参与者' }}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <!-- 移除被步骤引用的参与者 / 服务:确认,不连带改步骤 —— 步骤里的模板引用
+           留给作者换执行人(配置步拿不到步骤,也不该替作者改请求) -->
+      <Dialog :open="partConfirmOpen" @update:open="partConfirmOpen = $event">
+        <DialogContent class="max-w-[30rem]">
+          <DialogHeader><DialogTitle>移除前先确认</DialogTitle></DialogHeader>
+          <p class="import-hint" data-testid="cfg-part-confirm">{{ partConfirmText }}</p>
+          <DialogFooter class="mt-1">
+            <Button type="button" variant="outline" data-testid="cfg-part-confirm-cancel"
+                    @click="partConfirmOpen = false">先不改</Button>
+            <Button type="button" variant="destructive" data-testid="cfg-part-confirm-ok"
+                    @click="confirmPartRemoval">确认移除</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+
     <!-- 断言管理纯展示列表(spec v3 §5)— 编辑入口搬家至测试数据页;
          每条「加入本次执行」预勾运行面板(Task 6 preset) -->
     <div class="c-card are-entry-card">
@@ -476,9 +587,13 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
-import type { ConfigView, RetryPolicyView, ServiceScopeRef } from '@/types/plate'
+import type { ConfigView, RetryPolicyView, ServiceScopeRef, ScenarioParticipant } from '@/types/plate'
 import { parseJson } from '../../utils/json'
 import { scenarioSchemesUrl } from '@/utils/links'
+import {
+  PARTICIPANT_KEY_RE, participantAddError, participantLabelFor,
+  withParticipantService, withoutParticipantService, withoutParticipant,
+} from '@/utils/participants'
 import type { AssertionEntry, LegacyAssertionEntry } from '@/types/assertion-registry'
 import { isLegacyEntry } from '@/types/assertion-registry'
 import type { AuthDraftView } from '@/types/scenario-composer'
@@ -523,6 +638,9 @@ const props = defineProps<{
   projectId?: number | null
   /** 步骤引用键(每步一条,含重复)—— 范围自动收敛的输入(父级 computed) */
   stepServiceKeys?: string[]
+  /** 每一步声明的身份引用(模板 ∪ call.user;父级 computed)—— 只读:参与者
+   *  卡数「有几个步骤引用了它」,移除前据此确认。配置步不改步骤。 */
+  stepAuthRefs?: string[][]
   /** 父级保存态:saving→clean 沿自动保存链重拉解析(本地选入的键
    *  落库后才有事实 —— 缝 1:事实列不滞留「保存后解析」) */
   saveState?: 'clean' | 'dirty' | 'saving'
@@ -1075,6 +1193,89 @@ function clearAllDeclared(): void {
   serviceRows.value = []
 }
 
+// ── 参与者(config.participants;映射来源第二步第二片)────────────────
+// 声明的解析与标签生成的唯一一份在后端(services/participants.py);这里
+// 的行只是它的编辑态 —— 保存面仍由后端 check_and_normalize 把关。
+const participantRows = ref<ScenarioParticipant[]>(
+  (props.modelValue?.participants ?? []).map((p) => ({ ...p, services: { ...p.services } })))
+
+/** 引用了这个参与者任一标签的步骤数(只读;步骤里的引用不在这里改) */
+function stepCountOf(p: ScenarioParticipant): number {
+  const labels = new Set(Object.values(p.services ?? {}))
+  return (props.stepAuthRefs ?? [])
+    .filter((refs) => refs.some((r) => labels.has(r))).length
+}
+function stepsReferencing(label: string): number {
+  return (props.stepAuthRefs ?? []).filter((refs) => refs.includes(label)).length
+}
+
+/** 可选的服务:步骤引用的服务键(含别名式的键 —— 令牌能调用的场景只能
+ *  声明在这种键上)∪ 已登记的服务;去重。 */
+const serviceCandidates = computed(() => {
+  const out: string[] = []
+  const push = (s: string) => { if (s && !out.includes(s)) out.push(s) }
+  for (const k of props.stepServiceKeys ?? []) push(k)
+  for (const s of overview.value?.services ?? []) push(s.name)
+  return out
+})
+
+const partOpen = ref(false)
+/** 给哪个已有参与者加服务('' = 新参与者:键与显示名可填) */
+const partTarget = ref('')
+const partForm = reactive({ key: '', display: '', service: '' })
+const partError = ref('')
+const partDisplayName = computed(() =>
+  participantRows.value.find((p) => p.key === partTarget.value)?.display ?? partTarget.value)
+
+function openPartDialog(key = ''): void {
+  partTarget.value = key
+  partForm.key = key
+  partForm.display = partDisplayName.value
+  partForm.service = ''
+  partError.value = ''
+  partOpen.value = true
+}
+
+function submitPartDialog(): void {
+  const err = participantAddError(participantRows.value, partForm)
+  if (err) { partError.value = err; return }
+  participantRows.value = withParticipantService(participantRows.value, partForm)
+  partOpen.value = false
+}
+
+/** 移除被步骤引用的参与者 / 服务前的确认;没人引用的直接移除。确认文案
+ *  说清有几个步骤引用了 —— 移除后那些步骤里的模板引用会悬空。 */
+const partConfirmOpen = ref(false)
+const partConfirmText = ref('')
+let partConfirmRun: (() => void) | null = null
+function confirmPartRemoval(): void {
+  partConfirmOpen.value = false
+  partConfirmRun?.()
+  partConfirmRun = null
+}
+function askBeforeRemove(count: number, text: string, run: () => void): void {
+  if (!count) { run(); return }
+  partConfirmText.value = `${text}:${count} 个步骤的请求里引用了它的认证标签,移除后这些引用会悬空 —— 运行时会被拦。先把那些步骤的执行人换掉,或确认移除。`
+  partConfirmRun = run
+  partConfirmOpen.value = true
+}
+function removeParticipantService(key: string, service: string): void {
+  const p = participantRows.value.find((x) => x.key === key)
+  if (!p) return
+  askBeforeRemove(
+    stepsReferencing(p.services[service] ?? ''),
+    `移除参与者「${p.display || p.key}」在服务 ${service} 上的声明`,
+    () => { participantRows.value = withoutParticipantService(participantRows.value, key, service) })
+}
+function removeParticipant(key: string): void {
+  const p = participantRows.value.find((x) => x.key === key)
+  if (!p) return
+  askBeforeRemove(
+    stepCountOf(p),
+    `移除参与者「${p.display || p.key}」`,
+    () => { participantRows.value = withoutParticipant(participantRows.value, key) })
+}
+
 /**
  * 当前编辑态折叠成的 ConfigView(emit watch 发出的同一形状)。
  * 提取成单一函数供两处共用:emit 直接发;入向 watch 用它做
@@ -1103,6 +1304,15 @@ function emitShape(): ConfigView {
     ...(local.service_scope?.length
       ? { service_scope: [...local.service_scope] } : {}),
     ...(varLocks.length ? { var_locks: varLocks } : {}),
+    // 参与者声明(平台旁挂键;空则省键,同上)。此前这里不带它:接口建的声明
+    // 只要在这个页面动一下任何配置就被冲掉(第二步第二片,台账 §3.127)。
+    // 存储形态固定为 key / display / services(后端 normalize 写回的形状)
+    ...(participantRows.value.length
+      ? {
+        participants: participantRows.value.map((p) => ({
+          key: p.key, display: p.display, services: { ...p.services },
+        })),
+      } : {}),
   }
 }
 
@@ -1129,9 +1339,10 @@ watch(() => props.modelValue, (v) => {
   varsRows.value = Object.entries(v.vars || {}).map(
     ([key, value]) => ({ key, value, locked: locks.includes(key) })
   )
+  participantRows.value = (v.participants ?? []).map((p) => ({ ...p, services: { ...p.services } }))
 }, { deep: true })
 
-watch([local, serviceRows, setupList, teardownList, varsRows], () => {
+watch([local, serviceRows, setupList, teardownList, varsRows, participantRows], () => {
   emit('update:modelValue', emitShape())
 }, { deep: true })
 
@@ -1182,7 +1393,7 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
 .c-page {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.vars-card, .svc-card, .users-card, .are-entry-card { grid-column: 1 / -1; }
+.vars-card, .svc-card, .users-card, .are-entry-card, .participants-card { grid-column: 1 / -1; }
 @media (max-width: 960px) {
   .c-page { grid-template-columns: 1fr; }
 }
@@ -1377,4 +1588,30 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
   font-size: 0.75rem; cursor: pointer; padding: 0;
 }
 .are-run:hover { text-decoration: underline; }
+
+/* 参与者卡:服务 × 标签 chips(标签是生成的,只读;× 只移除这个服务) */
+.part-svc {
+  display: inline-flex; align-items: center; gap: 0.375rem;
+  max-width: 100%; margin: 0 0.375rem 0.25rem 0;
+  padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+  border: 1px solid var(--c-border, var(--color-border-tertiary));
+  border-radius: 0.25rem;
+  background: var(--c-bg-secondary, var(--soft-neutral-bg));
+  font-size: 0.6875rem;
+}
+.part-svc .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-arrow { color: var(--c-text-tertiary); }
+.part-svc code.mono { color: var(--c-accent, var(--accent)); }
+.part-svc-x {
+  border: none; background: transparent; cursor: pointer; font-size: 0.875rem;
+  line-height: 1; padding: 0 0.25rem; color: var(--c-text-tertiary);
+}
+.part-svc-x:hover { color: var(--proof-failed); }
+.part-ops { white-space: nowrap; }
+.part-ops .svc-x { vertical-align: middle; }
+.part-addsvc {
+  background: transparent; border: none; color: var(--c-accent);
+  font-size: 0.75rem; cursor: pointer; padding: 0 0.5rem 0 0;
+}
+.part-addsvc:hover { text-decoration: underline; }
 </style>

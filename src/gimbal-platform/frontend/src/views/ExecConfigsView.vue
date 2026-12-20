@@ -342,6 +342,10 @@
                       </tr>
                     </tbody>
                   </table>
+                  <!-- 参与者绑定(只读列出;编辑态在下方) -->
+                  <p v-if="partCountOf(s)" class="hub-note part-view" :data-testid="`ec-part-view-${i}`">
+                    参与者绑定:<span v-for="(p, j) in partPairsOf(s)" :key="j" class="mono part-pair">{{ p.key }} → {{ p.target }}<template v-if="j < partPairsOf(s).length - 1">、</template></span>
+                  </p>
                 </div>
 
                 <!-- ── 编辑态:搜索加入 + 已选明细 + 存量 ── -->
@@ -440,6 +444,37 @@
                     </p>
                   </template>
 
+              <!-- 参与者绑定(映射来源第二步第二片):场景「配置 → 参与者」里的键,在这里
+                   落到本服务的身份条目 —— 换人只改执行配置,场景不动。条目限本服务
+                   已登记的(后端写闸同口径);保存前的本地校验在 save() -->
+              <div class="carry-sys part-bind" :data-testid="`ec-parts-${i}`">
+                <p class="carry-head">
+                  <b>参与者绑定</b>
+                  <span class="svc-panel-desc">参与者键(场景「配置 → 参与者」里的键)→ 本服务的身份条目;运行时按「参与者 × 服务」解析到它</span>
+                  <button type="button" class="svc-link part-add" :data-testid="`ec-part-add-${i}`"
+                          @click="addPartRow(s)">+ 添加绑定</button>
+                </p>
+                <div v-for="(r, j) in s.prows" :key="`pt${j}`" class="line-row"
+                     :data-testid="`ec-part-${i}-${j}`">
+                  <Input v-model="r.key" class="flex-1" placeholder="参与者键(如 creator)"
+                         :data-testid="`ec-part-key-${i}-${j}`" />
+                  <span class="lb">→</span>
+                  <select class="field-select w-full" v-model="r.target"
+                          :data-testid="`ec-part-target-${i}-${j}`">
+                    <option value="">{{ entriesOf(s).length ? '选择身份条目' : '该服务还没有登记的身份条目' }}</option>
+                    <optgroup v-for="g in swapGroups(s, '')" :key="g.env" :label="g.env">
+                      <option v-for="a in g.items" :key="a.aliasName" :value="a.aliasName"
+                              :title="aliasTitle(a)">{{ a.aliasName }}</option>
+                    </optgroup>
+                    <optgroup v-if="r.target && !partTargetKnown(s, r.target)" label="存量(不在该服务条目表)">
+                      <option :value="r.target">{{ r.target }}</option>
+                    </optgroup>
+                  </select>
+                  <button type="button" class="svc-link danger" :data-testid="`ec-part-rm-${i}-${j}`"
+                          @click="s.prows.splice(j, 1)">移除</button>
+                </div>
+              </div>
+
               <!-- ③·5 存量绑定:声明条目 ∉ 该服务注册表(未登记/跨服务)——
                    注册簿制下不再手输新增,仅保留存量可改可删 -->
               <div v-if="aliasLoad[s.service] === 'done' && legacyBinds(s).length"
@@ -492,13 +527,19 @@
                 <template v-else-if="nodeLoadState(s) === 'empty'">
                   <span>未登记条目</span>
                 </template>
-                <template v-else-if="nodeSummary(s).entries">
-                  <span>{{ nodeSummary(s).entries }} 个身份条目</span>
-                  <span class="fold-sep">|</span>
-                  <span>{{ nodeSummary(s).swaps }} 条换用</span>
-                  <span class="fold-sep">|</span>
-                  <span :class="nodeSummary(s).missing ? 'miss' : ''">
-                    {{ nodeSummary(s).missing ? `${nodeSummary(s).missing} 条缺装载` : '装载齐' }}</span>
+                <template v-else-if="nodeSummary(s).entries || partCountOf(s)">
+                  <span v-if="nodeSummary(s).entries">{{ nodeSummary(s).entries }} 个身份条目</span>
+                  <template v-if="nodeSummary(s).entries">
+                    <span class="fold-sep">|</span>
+                    <span>{{ nodeSummary(s).swaps }} 条换用</span>
+                    <span class="fold-sep">|</span>
+                    <span :class="nodeSummary(s).missing ? 'miss' : ''">
+                      {{ nodeSummary(s).missing ? `${nodeSummary(s).missing} 条缺装载` : '装载齐' }}</span>
+                  </template>
+                  <template v-if="partCountOf(s)">
+                    <span v-if="nodeSummary(s).entries" class="fold-sep">|</span>
+                    <span>{{ partCountOf(s) }} 个参与者绑定</span>
+                  </template>
                 </template>
               </template>
               <span v-else class="svc-panel-desc">未选服务</span>
@@ -708,6 +749,7 @@ import { confirmAction } from '@/utils/confirmAction'
 import { useAliasCache } from '@/utils/alias-cache'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
 import { serviceKey } from '@/utils/serviceKey'
+import { PARTICIPANT_KEY_RE } from '@/utils/participants'
 import {
   listExecConfigs, createExecConfig, updateExecConfig,
   setDefaultExecConfig, copyExecConfig, deleteExecConfig,
@@ -744,9 +786,9 @@ interface SysRow {
   pickQuery: string
   binds: BindRow[]
   carries: CarryRow[]
-  /** 装载时条目里本页不编辑的键(participants、carryRemovals 等):保存时
-   *  原样回写 —— 后端对 systems 是整体替换,装载后不回写就等于清空(第七份
-   *  评审 P1-01)。新行没有。 */
+  /** 装载时条目里本页不编辑的键(carryRemovals 等):保存时原样回写 —— 后端对
+   *  systems 是整体替换,装载后不回写就等于清空(第七份评审 P1-01)。新行没有。
+   *  participants 原先也在这里,第二步第二片起进 prows 在本页编辑。 */
   extra: Record<string, unknown>
   /** 这一行上的内容(圈定、换用、carry、extra)是按哪个服务写的:装载时 =
    *  条目的服务,新行 = ''。换服务 = 整条替换(第八份评审 P1-02):行上有
@@ -762,7 +804,13 @@ interface SysRow {
   /** 用户点了「去掉并保留配置」:保存时提交这一条 —— 服务名改成去掉之后
    *  的形态,条目内容保留,由后端重新校验归属。修正 ≠ 换服务。 */
   nameFix: boolean
+  /** 参与者绑定(映射来源第二步第二片):{参与者键 → 身份条目名} 的行编辑态,
+   *  基础服务 = 本条的 service。此前这个键放在 extra 里只能原样回写,场景
+   *  声明了参与者也没处绑。 */
+  prows: PartRow[]
 }
+
+interface PartRow { key: string; target: string }
 
 /** 页面功能说明(v8):原机制横幅/底栏提示/头卡说明统一收进页头问号。
  *  QTip 弹层支持 \n\n 分段(max-w 26.25rem)。 */
@@ -777,7 +825,9 @@ const pageHelp = `归属:个人(我的执行配置)。执行配置 = 场景外�
 
 ④ 页签:编辑配置(写面)/ 关联与就绪度(地址矩阵 + 装载就绪 + 全链路检测)/ 生效预览(选场景 → 逐值带来源,与执行同源)。
 
-⑤ 保存:「配置信息」卡动作行的「保存」为全量保存(名称/说明/标签/节点配置);切换/设默认/复制前有未保存改动会先确认。全链路检测(Ping All)= 全部服务部署行地址 ping + 圈定身份取用条目解析账户的登录拨测(逐条最长约 30s,可能较慢)。`
+⑤ 保存:「配置信息」卡动作行的「保存」为全量保存(名称/说明/标签/节点配置);切换/设默认/复制前有未保存改动会先确认。全链路检测(Ping All)= 全部服务部署行地址 ping + 圈定身份取用条目解析账户的登录拨测(逐条最长约 30s,可能较慢)。
+
+⑥ 参与者绑定:场景「配置 → 参与者」里声明的业务角色(制单人、审核人…),步骤的「执行人」选它之后,运行时按「参与者 × 服务」解析到这里的身份条目。每个服务节点内填「参与者键 → 本服务的身份条目」;同一场景换人只改这里,场景不动。项目默认配置里的绑定同样生效(没有显式选配置时用它)。`
 
 const auth = useAuthStore()
 const loading = ref(true)
@@ -1008,7 +1058,7 @@ function toggleNode(i: number): void {
 /** 追加节点(虚线大卡):新行默认展开且直接进入编辑态 */
 function addNode(): void {
   sysRows.value.push({ service: '', aliases: [], instanceFilter: '',
-                       pickQuery: '', binds: [], carries: [],
+                       pickQuery: '', binds: [], carries: [], prows: [],
                        extra: {}, svcOf: '', storedName: '', nameFix: false })
   const i = sysRows.value.length - 1
   expanded.value = { ...expanded.value, [i]: true }
@@ -1356,8 +1406,9 @@ function fillForm(c: ExecConfigRow): void {
   draftRevision.value = c.revision ?? 0
   metaEditing.value = false
   sysRows.value = (c.systems ?? []).map((s) => {
-    // 本页不编辑的键原样留下(participants、carryRemovals …),保存时原样回写
-    const { service, aliases, bindings, carryOverrides, ...extra }
+    // 本页不编辑的键原样留下(carryRemovals 等),保存时原样回写。participants
+    // 自第二步第二片起在本页编辑,从 extra 里拿出来进 prows
+    const { service, aliases, bindings, carryOverrides, participants, ...extra }
       = s as SystemSubConfig & Record<string, unknown>
     // 存量服务名可能带首尾不该有的字符(空白 / BOM / 控制字符):按去掉之后
     // 的名字装载 —— 节点据它命中主档、取条目、比「是不是换了服务」;原样
@@ -1389,6 +1440,9 @@ function fillForm(c: ExecConfigRow): void {
           raw: value,
         })),
       extra,
+      prows: Object.entries(participants ?? {}).map(([key, target]) => ({
+        key, target: String(target ?? ''),
+      })),
       svcOf: name,
       storedName: rawName,
       nameFix: false,
@@ -1546,12 +1600,73 @@ function payloadOf(): SystemSubConfig[] {
           .map(({ field, c }) => [field, (isUnionEntry(c.raw) ? c.raw
             : c.isNull ? null : c.value) as CarryOverrideEntry | string | null]),
       ),
-      // 本页不编辑的键原样回写(participants、carryRemovals …)。能走到
-      // 这里的行,save() 已先经 reconcileServiceRows 保证「服务名 = 这一
-      // 行内容所属的服务」(不一致的行在确认后整行清空、或取消中止保存)
-      // —— extra 按当前服务原样回写即可(第九份评审 P2-02 后不再二次判)
+      // 参与者绑定 {参与者键: 身份条目名}:两栏都填的行;空则省键(后端对空值
+      // 不存不回,存量行的形状不变)。没填完整的行由 save() 先在页面上拦
+      ...(Object.keys(partMapOf(s)).length ? { participants: partMapOf(s) } : {}),
+      // 本页不编辑的键原样回写(carryRemovals …)。能走到这里的行,save() 已先经
+      // reconcileServiceRows 保证「服务名 = 这一行内容所属的服务」(不一致的行
+      // 在确认后整行清空、或取消中止保存)—— extra 按当前服务原样回写即可
+      // (第九份评审 P2-02 后不再二次判)
       ...s.extra,
     }))
+}
+
+/** 行上的参与者绑定 → {键: 条目名}(两栏都填的;空行不算);'' = 没有 */
+function partMapOf(s: SysRow): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const r of s.prows) {
+    const key = r.key.trim()
+    const target = r.target.trim()
+    if (key && target) out[key] = target
+  }
+  return out
+}
+
+/** 行上有内容的绑定行数(空行不算) */
+function partCountOf(s: SysRow): number {
+  return partPairsOf(s).length
+}
+
+/** 行上的绑定行(去掉首尾空白;两栏都没填的空行不算) */
+function partPairsOf(s: SysRow): Array<{ key: string; target: string }> {
+  return s.prows
+    .map((r) => ({ key: r.key.trim(), target: r.target.trim() }))
+    .filter((r) => r.key || r.target)
+}
+
+/** 绑定的目标不在该服务条目表(条目被删 / 重指):兜底组保留原值 */
+function partTargetKnown(s: SysRow, target: string): boolean {
+  return entriesOf(s).some((a) => a.aliasName === target)
+}
+
+function addPartRow(s: SysRow): void {
+  s.prows.push({ key: '', target: '' })
+}
+
+/** 参与者绑定的本地校验(后端写闸同一规则的子集:键的形态;条目限本服务
+ *  是选框保证的,存量目标是否还有效由后端拒)→ 提示点名第几个条目;'' = 没问题。
+ *  两栏都没填的空行不算。 */
+function participantRowsError(): string {
+  for (const [i, s] of sysRows.value.entries()) {
+    const keys: string[] = []
+    for (const r of s.prows) {
+      const key = r.key.trim()
+      if (!key && !r.target.trim()) continue
+      if (!key || !r.target.trim()) {
+        return `第 ${i + 1} 个服务条目里有没填完整的参与者绑定(参与者键、身份条目都要填);补全,或删掉这一行`
+      }
+      if (!PARTICIPANT_KEY_RE.test(key)) {
+        return `第 ${i + 1} 个服务条目的参与者键「${key}」须以字母开头,只含字母、`
+          + '数字、下划线,1～32 位(不含连字符)'
+      }
+      keys.push(key)
+    }
+    if (new Set(keys).size !== keys.length) {
+      const dup = [...new Set(keys.filter((k, n) => keys.indexOf(k) !== n))]
+      return `第 ${i + 1} 个服务条目里参与者键重复(${dup.join('、')})`
+    }
+  }
+  return ''
 }
 
 // ── 换服务 = 整条服务配置替换(第八份评审 P1-02)─────────────────
@@ -1573,6 +1688,7 @@ function rowContentSummary(s: SysRow): string[] {
   if (circled) out.push(`圈定别名 ${circled} 个`)
   if (binds) out.push(`换用 ${binds} 条`)
   if (s.carries.length) out.push(`carry 覆盖 ${s.carries.length} 条`)
+  if (partCountOf(s)) out.push(`参与者绑定 ${partCountOf(s)} 条`)
   const extraKeys = Object.keys(s.extra).filter((k) => hasContent(s.extra[k]))
   if (extraKeys.length) {
     out.push(`本页不能编辑的键 ${extraKeys.length} 个(${extraKeys.join('、')})`)
@@ -1584,14 +1700,15 @@ function clearRowContent(s: SysRow): void {
   s.aliases = []
   s.binds = []
   s.carries = []
+  s.prows = []
   s.extra = {}
   s.pickQuery = ''
 }
 
 /** 换服务的确认(服务框 change 与保存前的兜底共用):行上没有内容直接
- *  换;有内容先确认 —— 提示逐类点名将清空的内容。本页不能编辑的键
- *  (participants、carryRemovals)清掉之后这一页没法加回来,提示里
- *  说清楚;行上没有这类键时不提。 */
+ *  换;有内容先确认 —— 提示逐类点名将清空的内容(圈定、换用、carry、参与者
+ *  绑定、本页不能编辑的键)。本页不能编辑的键(carryRemovals)清掉之后这一页
+ *  没法加回来,提示里说清楚;行上没有这类键时不提。 */
 async function confirmServiceSwitch(s: SysRow, next: string): Promise<boolean> {
   const summary = rowContentSummary(s)
   if (!summary.length) return true
@@ -1716,6 +1833,10 @@ async function save(): Promise<void> {
   error.value = ''
   const name = form.value.name.trim()
   if (!name) { error.value = '配置名不能为空'; return }
+  // 参与者绑定的本地校验先于一切(条目没动也查:没填完整的新行不算「动过」,
+  // 不在这里拦就会被静默丢掉)
+  const partErr = participantRowsError()
+  if (partErr) { error.value = partErr; return }
   // 条目没动就不提交 systems(后端缺省 = 保持原样;本页不编辑的键连「原样
   // 回写」都不经手 —— 第七份评审 P1-01)。「没动」= 与装载时逐条相同,比
   // 的时候服务名按去掉首尾不该有的字符之后的形态比:存量行带 BOM / 空白
@@ -2236,6 +2357,10 @@ onMounted(async () => {
   margin: 0 0 0.375rem;
   font-size: 0.75rem;
 }
+/* 参与者绑定:只读态一行「键 → 条目」;编辑态「添加绑定」贴右 */
+.part-view .part-pair { margin-left: 0.25rem; }
+.part-add { margin-left: auto; }
+.part-bind .line-row { margin-bottom: 0.375rem; }
 .sys-sub { font-size: 0.65625rem; color: var(--sl-ink-3); }
 
 /* ── 右栏随栏宽收窄的自适应 ─────────────────────────────────────── */

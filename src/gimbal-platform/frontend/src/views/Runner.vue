@@ -191,7 +191,7 @@
                         v-if="contextErrorFixHref(item)"
                         class="pc-fix" @click.stop
                         :href="contextErrorFixHref(item)!"
-                      >{{ item.precheck.contextError.code === 'identity_combo_missing' ? '去方案工作台重新绑定组合 ↗' : '去方案工作台改方案的绑定 ↗' }}</a>
+                      >{{ contextErrorFixLabel(item) }}</a>
                       <!-- 版本对不上(第五份评审):这一行说「刷新方案」,键在卡片
                            上方的「方案在别处改过」提示里(重取到的一份挂到条上就出);
                            不重复给。这一种不给「重新预检」—— 带着旧版本重检还是不一致 -->
@@ -756,6 +756,7 @@ function blockingLines(item: QueueItem): BlockLine[] {
       text: `身份条目不在执行配置的圈定范围里:${p.notCircled.join('、')}${rejected};换一套执行配置,或去改配置的圈定`,
     })
   }
+  if (p.participantGaps?.length) out.push(participantGapLine(item, p, rejected))
   if (p.envMixed) {
     out.push({
       key: 'env-mixed', testid: 'runner-env-mixed',
@@ -1039,6 +1040,28 @@ function execConfigErrorText(item: QueueItem): string {
     : '项目默认执行配置不可用(你无权使用)— 发起会被同样拒绝;显式选一套你有权使用的配置即可'
 }
 
+/** 参与者待匹配(映射来源第一步起后端就在预检里带 participantGaps;执行器
+ *  此前没有专门的行,落进兜底的「换一个方案就能跑」并指去方案工作台 ——
+ *  第七份评审 P2-01):逐个点名「参与者 × 服务」,去处是执行配置。说法按
+ *  预检所带的配置分两种 —— 显式选定的:在那套里绑;没选 = 项目默认配置在
+ *  生效(个人默认不参与后端解析):显式选一套绑好了的,或新建一套并绑定。 */
+function participantGapLine(item: QueueItem, p: PrecheckResult, rejected: string): BlockLine {
+  const gaps = p.participantGaps ?? []
+  const who = gaps.map((g) => `${g.display}(${g.key})× ${g.service}`).join('、')
+  const mine = item.precheckCfgId
+    ? execConfigs.value.find((c) => String(c.id) === item.precheckCfgId)?.name ?? ''
+    : ''
+  return {
+    key: 'participants', testid: 'runner-participant-gaps',
+    text: mine
+      ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};在这套配置里为「参与者 × 服务」指定条目`
+      : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected};没显式选配置时用的是项目默认配置`
+        + ' —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)',
+    href: '/profile/exec-configs',
+    link: mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗',
+  }
+}
+
 /** 生效上下文不可用(预检 contextError,码同派发面 409):按码说清是哪一处的
  *  选择不成立、去哪改 —— 都不是「方案跑不了」。后端 message 只点名到哪个
  *  别名 / 哪条规则,去处由这里补。绑定分两种:payload 为空 = 绑定是方案
@@ -1060,6 +1083,15 @@ function contextErrorText(item: QueueItem): string {
   if (err.code === 'credential_source_invalid') {
     return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};在右栏把凭证来源改回「个人凭证」`
   }
+  if (err.code === 'participant_label_conflict' || err.code === 'participant_binding_stale') {
+    // 后端的话已经说清是哪个标签 / 哪条绑定、该改名还是重新绑定(participants
+    // .clash_message / stale_message);这里只补「发起会被同样拒绝」,去处见
+    // contextErrorFixHref(绑定失效 → 执行配置;撞名两边都可改,不给链接)
+    const fallback = err.code === 'participant_label_conflict'
+      ? `参与者标签与登记的身份条目同名:${err.labels?.join('、') ?? ''}`
+      : '执行配置里的参与者绑定已失效'
+    return `${err.message ?? fallback}${rejected}`
+  }
   if (err.code === 'scheme_revision_conflict') {
     if (err.schemeRecreated) {
       return '方案被删除后重建了(编号相同,不是你看到的那个方案)—— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成重建后的再启动'
@@ -1071,14 +1103,23 @@ function contextErrorText(item: QueueItem): string {
   return `生效执行上下文不可用:${err.message ?? err.code}${rejected};检查右栏的绑定与凭证来源`
 }
 
-/** 上下文不可用时方案工作台那条链接的落点(在右栏能改的不给):组合缺失
- *  → 该场景的方案工作台;方案自带的绑定失效 → 直达这个方案 */
+/** 上下文不可用时那条链接的落点与文字(在右栏能改的不给):组合缺失 → 该
+ *  场景的方案工作台;方案自带的绑定失效 → 直达这个方案;参与者绑定失效 →
+ *  执行配置(个人配置页;项目默认配置的绑定要项目管理员改,那里进不去,
+ *  实际的做法是显式选 / 新建一套自己的配置) */
 function contextErrorFixHref(item: QueueItem): string | null {
   const err = item.precheck?.contextError
   if (!err) return null
   if (err.code === 'identity_combo_missing') return scenarioSchemesUrl(item.scenarioId)
+  if (err.code === 'participant_binding_stale') return '/profile/exec-configs'
   const binding = err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch'
   return binding && !item.payload ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null
+}
+function contextErrorFixLabel(item: QueueItem): string {
+  const code = item.precheck?.contextError?.code
+  if (code === 'identity_combo_missing') return '去方案工作台重新绑定组合 ↗'
+  if (code === 'participant_binding_stale') return '去执行配置里重新绑定 ↗'
+  return '去方案工作台改方案的绑定 ↗'
 }
 
 /** 修复入口在启动条的下拉,不跳页:把焦点交过去 */

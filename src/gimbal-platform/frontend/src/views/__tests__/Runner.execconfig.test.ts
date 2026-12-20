@@ -242,3 +242,121 @@ describe('Runner 预检行 · 执行配置不可用(execConfigError)', () => {
     w.unmount()
   })
 })
+
+describe('Runner 预检行 · 参与者(映射来源第二步第二片)', () => {
+  // 场景声明的参与者(步骤的执行人)在所选取的执行配置里没有匹配身份条目:预检
+  // participantGaps 非空、schemeValid=false,派发在同一处 409 participant_unmapped。
+  // 此前执行器没有专门的行,落进兜底的「这个方案跑不了,换一个方案就能跑」并
+  // 指去方案工作台(第七份评审 P2-01)—— 问题不在方案,在执行配置的绑定。
+  const GAPS = [
+    { key: 'creator', display: '制单人', service: 'fin.order', label: 'p-creator-fin-order' },
+    { key: 'auditor', display: '审核人', service: 'fin.audit', label: 'p-auditor-fin-audit' },
+  ]
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  /** 与上面的 mountAndQueue 同一流程,但预检的返回由调用方先行设定(不覆盖) */
+  async function queueWith(res: PrecheckResult[]) {
+    vi.mocked(precheckRun).mockResolvedValue(res)
+    const w = mountRunner()
+    await flushPromises()
+    await w.get('[data-testid="runner-open-picker"]').trigger('click')
+    await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('缺口:未过,逐个点名「参与者 × 服务」,去处是执行配置 —— 不再说「换一个方案就能跑」', async () => {
+    const w = await queueWith([pc({ schemeValid: false, participantGaps: GAPS })])
+    expect(w.get('[data-testid="precheck-0"]').text()).toContain('预检未过')
+    const line = w.get('[data-testid="runner-participant-gaps"]')
+    expect(line.text()).toContain('2 个参与者')
+    expect(line.text()).toContain('制单人(creator)× fin.order')
+    expect(line.text()).toContain('审核人(auditor)× fin.audit')
+    expect(line.text()).toContain('发起会被拦(409)')
+    expect(w.text()).not.toContain('换一个方案就能跑')
+    expect(w.text()).not.toContain('去方案工作台')
+    // 没显式选配置(默认链):说清生效的是项目默认配置,去处 = 我的执行配置
+    expect(line.text()).toContain('没显式选配置时用的是项目默认配置')
+    expect(line.get('a').attributes('href')).toBe('/profile/exec-configs')
+    expect(w.get('[data-testid="runner-launch"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('显式选了执行配置:点名是哪一套,提示在这套里绑定', async () => {
+    const w = await queueWith([pc({ schemeValid: false, participantGaps: GAPS })])
+    await w.get('[data-testid="runner-exec-config"]').setValue('8')
+    await flushPromises()
+    const line = w.get('[data-testid="runner-participant-gaps"]')
+    expect(line.text()).toContain('审计视角')
+    expect(line.text()).toContain('在这套配置里')
+    expect(line.text()).not.toContain('项目默认')
+    expect(line.get('a').attributes('href')).toBe('/profile/exec-configs')
+    w.unmount()
+  })
+
+  it('标签与登记的身份条目同名(contextError participant_label_conflict)→ 说清改名其一', async () => {
+    const w = await queueWith([pc({
+      schemeValid: false,
+      contextError: {
+        code: 'participant_label_conflict', labels: ['p-creator-fin-order'],
+      },
+    })])
+    const line = w.get('[data-testid="runner-context-error"]')
+    // 旧后端 / 不带 message:兜底点名标签
+    expect(line.text()).toContain('p-creator-fin-order')
+    expect(line.text()).toContain('发起会被同样拒绝')
+    // 这一种没有能直达的去处(改哪一边都行):这一行只有「重新预检」,没有指去
+    // 方案工作台 / 执行配置的链接
+    const links = w.get('[data-testid="precheck-0"]').findAll('a').map((a) => a.text())
+    expect(links).toHaveLength(1)
+    expect(links[0]).toContain('重新预检')
+    expect(w.text()).not.toContain('去方案工作台')
+    w.unmount()
+    // 带 message(后端 clash_message):原样转述,不另造一套说法
+    const w2 = await queueWith([pc({
+      schemeValid: false,
+      contextError: {
+        code: 'participant_label_conflict', labels: ['p-creator-fin-order'],
+        message: '以下名字既是场景声明的参与者标签、又是登记的身份条目,无从判断步骤引用的是哪一个;'
+          + '请改名其一(场景里的参与者键 / 服务名,或身份条目名): p-creator-fin-order',
+      },
+    })])
+    expect(w2.get('[data-testid="runner-context-error"]').text())
+      .toContain('请改名其一')
+    w2.unmount()
+  })
+
+  it('绑定失效(contextError participant_binding_stale)→ 指去执行配置重新绑定', async () => {
+    const w = await queueWith([pc({
+      schemeValid: false,
+      contextError: {
+        code: 'participant_binding_stale',
+        message: '执行配置里的参与者绑定已失效,请到执行配置里重新绑定: '
+          + '参与者 creator(制单人)在服务 fin.order 上绑定的身份条目 merchant-b 已不存在',
+      },
+    })])
+    const line = w.get('[data-testid="runner-context-error"]')
+    // 后端的话原样转述一遍(不重复「请到执行配置里重新绑定」)
+    expect(line.text()).toContain('merchant-b 已不存在')
+    expect(line.text()).toContain('发起会被同样拒绝')
+    expect(line.text()).not.toContain('执行配置里重新绑定;')
+    // 链接是这一行的兄弟节点
+    const link = w.get('[data-testid="precheck-0"]').get('a')
+    expect(link.text()).toContain('去执行配置里重新绑定')
+    expect(link.attributes('href')).toBe('/profile/exec-configs')
+    expect(w.text()).not.toContain('去方案工作台')
+    w.unmount()
+  })
+
+  it('没有参与者缺口(清单为空 / 旧后端无该字段)→ 不出这一行', async () => {
+    const w = await queueWith([pc({ participantGaps: [] })])
+    expect(w.find('[data-testid="runner-participant-gaps"]').exists()).toBe(false)
+    w.unmount()
+    const w2 = await queueWith([pc({ participantGaps: undefined })])
+    expect(w2.find('[data-testid="runner-participant-gaps"]').exists()).toBe(false)
+    w2.unmount()
+  })
+})

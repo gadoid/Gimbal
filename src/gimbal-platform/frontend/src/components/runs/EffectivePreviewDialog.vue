@@ -85,6 +85,30 @@
             </table>
           </section>
 
+          <!-- 参与者(映射来源):步骤引用到的「参与者 × 服务」→ 所选取的执行配置里
+               解析到的身份条目;null = 缺口(执行会被拒 participant_unmapped)——
+               置顶点名,去处是执行配置 -->
+          <section v-if="cfg.participants?.length">
+            <h4>参与者</h4>
+            <p v-if="participantGaps.length" class="warn" data-testid="preview-participant-gaps">
+              <b>{{ participantGaps.length }} 个参与者还没有匹配身份条目:</b>{{ participantGaps.map((p) => `${p.display}(${p.key})× ${p.service}`).join('、') }}
+              —— 执行会被拒绝,请到执行配置里为「参与者 × 服务」指定身份条目
+            </p>
+            <table class="tbl" data-testid="preview-participants">
+              <thead><tr><th>参与者</th><th>服务</th><th>认证标签</th><th style="width:11rem">身份条目</th></tr></thead>
+              <tbody>
+                <tr v-for="p in cfg.participants" :key="p.label" class="part-row"
+                    :class="{ gap: !p.identity }" :data-testid="`preview-participant-${p.label}`">
+                  <td>{{ p.display }}<span class="muted"> · {{ p.key }}</span></td>
+                  <td>{{ p.service }}</td>
+                  <td class="mono">{{ p.label }}</td>
+                  <td><span v-if="p.identity" class="mono">{{ p.identity }}</span>
+                      <span v-else class="gap-mark">未匹配</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
           <!-- carry 逐值:服务键 → path → {value, source(层·键)} -->
           <section v-if="carryRows.length">
             <h4>carry 注入值</h4>
@@ -197,8 +221,13 @@ const hasContent = computed(() => {
     Object.keys(c.services).length > 0
     || Object.keys(c.auths).length > 0
     || carryRows.value.length > 0
-    || Object.keys(c.carryDefaults).length > 0)
+    || Object.keys(c.carryDefaults).length > 0
+    || (c.participants?.length ?? 0) > 0)
 })
+
+/** 所选取的执行配置里没有映射的「参与者 × 服务」(identity 为 null) */
+const participantGaps = computed(() =>
+  (cfg.value?.participants ?? []).filter((p) => !p.identity))
 
 function envName(id: number | null): string {
   if (id == null) return '—'
@@ -277,6 +306,9 @@ section h4 { margin: 0 0 0.4rem; font-size: 0.85rem; color: var(--proof-text); }
 .muted { color: var(--color-text-tertiary); font-size: 0.82rem; }
 .src { display: inline-block; margin-left: 0.375rem; font-size: 0.7rem; padding: 0.0625rem 0.5rem; border-radius: 62.4375rem; background: var(--soft-neutral-bg); color: var(--color-text-strong); border: 1px solid var(--color-border-tertiary); }
 .warn { background: rgb(var(--proof-rgb-warning) / 10%); border: 1px solid rgb(var(--proof-rgb-warning) / 40%); color: var(--proof-warning); border-radius: 0.5rem; padding: 0.5rem 0.7rem; font-size: 0.82rem; margin: 0; }
+/* 参与者:缺口行整行黄底,「未匹配」醒目 */
+.part-row.gap td { background: rgb(var(--proof-rgb-warning) / 6%); }
+.gap-mark { color: var(--proof-warning); font-weight: 600; }
 .err { color: var(--sl-bad); font-size: 0.82rem; }
 .btn { border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; padding: 0.35rem 0.9rem; background: var(--c-surface); cursor: pointer; font-size: 0.85rem; }
 .btn.primary { background: var(--proof-light-primary); color: #fff; border-color: var(--proof-primary); }

@@ -173,6 +173,30 @@
               <span v-if="refWarning" class="svc-ref-warn" :class="refWarning.level">{{ refWarning.text }}</span>
               <div class="svc-ref-url" data-testid="svc-ref-url">URL: {{ svcUrlHint }}</div>
             </div>
+
+            <!-- 执行人(映射来源第二步第二片):这一步以谁的身份发请求。参与者 = 场景
+                 声明的业务角色,选中即在请求头写 ${auth.<标签>.token};标签落到哪个
+                 身份条目在执行配置里定。「直接身份」= 在上方「服务」里选已登记的
+                 条目(原有做法,不变)。 -->
+            <div class="svc-ref exec-ref" data-testid="exec-ref">
+              <span class="svc-ref-label">执行人</span>
+              <select
+                v-model="executorModel"
+                class="svc-ref-select exec-select"
+                data-testid="exec-select"
+                :disabled="!stepService(currentStep)"
+              >
+                <option value="">{{ executorLiteral ? '自带凭证(请求头里手写的,不在这里管)' : '未指定(不带身份)' }}</option>
+                <option v-if="executorStale" :value="`p:${executorKey}`" data-testid="exec-opt-stale">
+                  {{ executorDisplay }} · 参与者(不在本步骤的服务上)
+                </option>
+                <option v-for="p in executorParticipants" :key="p.key" :value="`p:${p.key}`"
+                        :data-testid="`exec-opt-${p.key}`">{{ p.display || p.key }} · 参与者</option>
+                <option value="__direct__">直接身份 —— 在上方「服务」里选已登记的条目</option>
+                <option v-if="stepService(currentStep)" value="__new__">+ 新增参与者…</option>
+              </select>
+              <span v-if="executorWarn" class="svc-ref-warn warn" data-testid="exec-warn">{{ executorWarn }}</span>
+            </div>
           </div>
           <!-- 契约降级提示:失败态**可见** + 可点重试入口(SurfaceNotice,与判定面
                同一份呈现)。两种降级形态共用一条 —— 无可用面(下方回落 JSON 编辑)
@@ -564,6 +588,41 @@
       @query="onVsQuery"
       @back-params="vsPicker.error = null"
     />
+
+    <!-- 就地新增参与者:只填键与显示名;服务 = 当前步骤的服务,标签按规则生成并预览。
+         声明经 update:participants 交给父级写进 config.participants -->
+    <Dialog :open="execOpen" @update:open="execOpen = $event">
+      <DialogContent class="max-w-[28rem]">
+        <DialogHeader>
+          <DialogTitle data-testid="exec-dlg">新增参与者 · 服务 {{ execService || '(未选)' }}</DialogTitle>
+        </DialogHeader>
+        <p class="exec-dlg-hint">
+          参与者是场景里的业务角色(如制单人、审核人)。这个参与者在服务
+          <b>{{ execService }}</b> 上的认证标签按「p-键-服务」生成,选中后这一步的请求头引用它;
+          它绑定到哪个身份条目在执行配置里定 —— 绑定之前这一步跑不了。
+        </p>
+        <div class="exec-dlg-form">
+          <div class="exec-dlg-row">
+            <span>键</span>
+            <Input v-model="execForm.key" class="h-8" placeholder="如 creator(字母开头,不含连字符)"
+                   data-testid="exec-dlg-key" @update:model-value="execError = ''" />
+          </div>
+          <div class="exec-dlg-row">
+            <span>显示名</span>
+            <Input v-model="execForm.display" class="h-8" placeholder="如 制单人(空 = 用键)"
+                   data-testid="exec-dlg-display" />
+          </div>
+          <p v-if="execKeyOk && execService" class="exec-dlg-preview" data-testid="exec-dlg-preview">
+            认证标签:{{ execLabel }}
+          </p>
+          <p v-if="execError" class="exec-dlg-err" data-testid="exec-dlg-err">{{ execError }}</p>
+        </div>
+        <DialogFooter class="mt-1">
+          <Button type="button" variant="outline" data-testid="exec-dlg-cancel" @click="execOpen = false">取消</Button>
+          <Button type="button" data-testid="exec-dlg-ok" @click="submitExecDialog">新增并选中</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
@@ -576,6 +635,8 @@ import SurfaceNotice from './SurfaceNotice.vue'
 import FieldForm from './FieldForm.vue'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import FieldStateSearch from './FieldStateSearch.vue'
@@ -601,6 +662,12 @@ import type { QueryViewIndexEntry } from '@/api/query-views'
 import { ApiError } from '@/api/http'
 import { parseTplRefs, refStatus } from '@/utils/tpl-refs'
 import type { TplRef } from '@/utils/tpl-refs'
+import { stepAuthRefs } from '@/utils/auth-refs'
+import {
+  PARTICIPANT_KEY_RE, labelOwners, participantsOnService, participantAddError,
+  participantLabelFor, withParticipantService,
+} from '@/utils/participants'
+import type { ScenarioParticipant } from '@/types/plate'
 import { deepDefaults, setByPath } from '@/utils/jsonpath'
 import { toScratchPath } from '@/utils/scratch-path'
 import { strategyLabelOf } from '@/utils/strategy-labels'
@@ -658,6 +725,9 @@ const props = defineProps<{
    *  (envId 必填,服务级引用已退役);步骤下拉的收敛域 = 范围实例下
    *  的身份条目 ∪ 服务级键 ∪ 步骤引用键。 */
   serviceScope?: ServiceScopeRef[]
+  /** 参与者声明(config.participants):步骤「执行人」下拉的候选;标签也进
+   *  悬空判定的已知集(声明的标签不是悬空引用)。 */
+  participants?: ScenarioParticipant[]
 }>()
 const emit = defineEmits<{
   'update:steps': [StepView[]]
@@ -665,6 +735,8 @@ const emit = defineEmits<{
   'update:fieldStates': [Record<string, Record<string, FieldState>>]
   /** 内联创建别名双写的声明面(config.services 整表替换) */
   'update:services': [Record<string, string>]
+  /** 就地新增参与者(config.participants 整表替换;父级落 config) */
+  'update:participants': [ScenarioParticipant[]]
   'varPromote': [name: string, value: unknown]
   'seedVar': [name: string, spec: Record<string, unknown>],
   /** 加入断言管理标记(spec v3 §5):FieldForm registryMark → **按域**组装
@@ -1716,10 +1788,13 @@ watch([() => props.focusJump, () => props.steps?.length], ([j]) => {
 
 /** 模板里 refStatus 的第二参:已知 alias 集合(凭证治理 2c 起)= 注册表
  *  ∪ 待保存手配名 —— users 键域退场(设计 §4.1:纯注册表恰是决策 1
- *  「引用即登记」口径;存量 users 键不再豁免悬空标记,红 chip 即清账信号) */
+ *  「引用即登记」口径;存量 users 键不再豁免悬空标记,红 chip 即清账信号)。
+ *  场景声明的参与者标签也在内:它们不是登记条目,但运行时由执行配置的参与者
+ *  绑定解析(映射来源第二步第二片)。 */
 const authAliases = computed(() => {
   const pending = (props.authDrafts ?? []).map((d) => d.name)
-  return [...new Set([...auths.value.map((a) => a.aliasName), ...pending])]
+  const labels = (props.participants ?? []).flatMap((p) => Object.values(p.services ?? {}))
+  return [...new Set([...auths.value.map((a) => a.aliasName), ...pending, ...labels])]
 })
 
 onMounted(() => {
@@ -2180,6 +2255,127 @@ function onServiceRefChange(step: StepView, value: string) {
   if (reg) {
     ;(headers as Record<string, unknown>).Authorization = `$\{auth.${value}.token}`
   }
+}
+
+// ── 执行人(映射来源第二步第二片)──────────────────────────────────
+// 参与者 = 场景声明的业务角色:选中即在请求头写 ${auth.<标签>.token},标签是
+// 「参与者 × 服务」一个(call.service 不动 —— 后端要求步骤服务与标签声明的
+// 服务是同一个);标签落到哪个身份条目在执行配置里定。「直接身份」沿用原
+// 做法:在「服务」里选已登记的条目。
+const EXEC_DIRECT = '__direct__'
+const EXEC_NEW = '__new__'
+
+/** 当前步骤声明的身份里属于参与者标签的那个(键);没有 = null */
+const executorKey = computed<string | null>(() => {
+  const owners = labelOwners(props.participants)
+  for (const name of stepAuthRefs(currentStep.value)) {
+    const hit = owners.get(name)
+    if (hit) return hit.key
+  }
+  return null
+})
+const executorOfKey = (key: string) => props.participants?.find((p) => p.key === key)
+const executorDisplay = computed(() => {
+  const key = executorKey.value
+  if (!key) return ''
+  const p = executorOfKey(key)
+  return p?.display || p?.key || key
+})
+/** 在当前步骤的服务上声明了的参与者(候选;保持声明顺序) */
+const executorParticipants = computed(() =>
+  participantsOnService(props.participants, stepService(currentStep.value)))
+/** 当前执行人的参与者不在本步骤的服务上(存量手改 / 服务被换过):下拉靠
+ *  兜底 option 保留当前值,原因在 executorWarn */
+const executorStale = computed(() => {
+  const key = executorKey.value
+  return !!key && !executorParticipants.value.some((p) => p.key === key)
+})
+/** 请求头里有手写的字面凭证(不是模板引用):执行人选不了它,首项如实改名 */
+const executorLiteral = computed(() => {
+  const headers = (stepHeaders(currentStep.value) || {}) as Record<string, unknown>
+  return Object.entries(headers).some(([k, v]) =>
+    k.toLowerCase() === 'authorization' && !String(v ?? '').startsWith('${auth.'))
+})
+const executorModel = computed({
+  get: () => executorKey.value ? `p:${executorKey.value}`
+    : stepAuthRefs(currentStep.value).length ? EXEC_DIRECT : '',
+  set: (v: string) => { onExecutorChange(v) },
+})
+const executorWarn = computed<string | null>(() => {
+  const key = executorKey.value
+  const svc = stepService(currentStep.value)
+  const p = key ? executorOfKey(key) : undefined
+  if (!key || !p) return null
+  if (!(svc in (p.services ?? {}))) {
+    return `参与者「${p.display || p.key}」声明在服务 ${Object.keys(p.services ?? {}).join('、') || '(无)'} 上,`
+      + `这一步跑在服务 ${svc || '(未选)'} 上:保存会被拒(participant_service_mismatch)。`
+      + '重新选执行人,或把服务改回去。'
+  }
+  const label = p.services[svc]
+  if (registeredByName.value.has(label)) {
+    return `认证标签 ${label} 与登记的身份条目同名:运行时无从判断步骤引用的是哪一个,会被拦。`
+      + '改名参与者键,或改身份条目名。'
+  }
+  return null
+})
+
+/** 把这一步的执行人换成 ``label``('' = 不注入):注入的模板行先清;要注入时
+ *  既有 Authorization(含大小写变体)一并清,保证注入后只有一行 —— 与「服务」
+ *  下拉选中已登记条目同一口径。不注入时手写的字面凭证不是注入痕迹,保留。 */
+function setExecutorLabel(label: string): void {
+  const call = stepCall(currentStep.value) as { headers?: Record<string, unknown> } | null
+  if (!call) return
+  const headers = (call.headers ||= {})
+  const injected = (v: unknown) => String(v ?? '').startsWith('${auth.')
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() !== 'authorization') continue
+    if (label || injected(headers[k])) delete headers[k]
+  }
+  if (label) headers.Authorization = '${auth.' + label + '.token}'
+}
+
+function onExecutorChange(value: string): void {
+  if (value === EXEC_NEW) { openExecDialog(); return }
+  const svc = stepService(currentStep.value) ?? ''
+  if (value.startsWith('p:')) {
+    const key = value.slice(2)
+    setExecutorLabel(executorOfKey(key)?.services?.[svc] ?? '')
+    return
+  }
+  if (value === EXEC_DIRECT) {
+    setExecutorLabel(registeredByName.value.has(svc) ? svc : '')
+    return
+  }
+  setExecutorLabel('')
+}
+
+// 就地新增参与者:服务 = 当前步骤的服务;键的形态、数量上限、场景内标签撞名、
+// 与登记的身份条目撞名(画布手里有注册表)在这里先拦 —— 保存面由后端把关
+const execOpen = ref(false)
+const execForm = reactive({ key: '', display: '' })
+const execError = ref('')
+const execService = computed(() => stepService(currentStep.value) ?? '')
+const execKeyOk = computed(() => PARTICIPANT_KEY_RE.test(execForm.key.trim()))
+const execLabel = computed(() => participantLabelFor(execForm.key.trim(), execService.value))
+
+function openExecDialog(): void {
+  execForm.key = ''
+  execForm.display = ''
+  execError.value = ''
+  execOpen.value = true
+}
+
+function submitExecDialog(): void {
+  const form = { ...execForm, service: execService.value }
+  const clash = execKeyOk.value && registeredByName.value.has(execLabel.value)
+    ? `生成的认证标签 ${execLabel.value} 与登记的身份条目同名 —— 保存会被拒;换个键` : ''
+  const err = participantAddError(props.participants, form) || clash
+  if (err) { execError.value = err; return }
+  emit('update:participants', withParticipantService(props.participants, form))
+  execOpen.value = false
+  setExecutorLabel(execLabel.value)
+  toast.info(`已新增参与者「${form.display.trim() || form.key.trim()}」—— `
+    + '在执行配置里把它的认证标签绑定到身份条目之后,这一步才能运行')
 }
 
 /** 策略表单候选映射(#2):kind 定字段名 — assertion 用 target,extract 用 expression */
@@ -2665,6 +2861,18 @@ function onStepReordered(evt: { oldIndex?: number; newIndex?: number }) {
   outline: none;
 }
 .svc-ref-select:focus { border-color: var(--c-accent); }
+/* 执行人行(服务引用行的下一行):同一形制,行距收紧 */
+.exec-ref { margin-top: 0.25rem; }
+.exec-select { max-width: 20rem; }
+.exec-select:disabled { opacity: 0.6; cursor: not-allowed; }
+/* 就地新增参与者弹层 */
+.exec-dlg-hint { margin: 0; font-size: 0.75rem; line-height: 1.6; color: var(--c-text-secondary); }
+.exec-dlg-form { display: flex; flex-direction: column; gap: 0.5rem; }
+.exec-dlg-row { display: flex; gap: 0.5rem; align-items: center; }
+.exec-dlg-row > span { min-width: 3.5rem; font-size: 0.75rem; color: var(--c-text-secondary); }
+.exec-dlg-row .h-8 { flex: 1; }
+.exec-dlg-preview { margin: 0; font-size: 0.6875rem; color: var(--c-text-secondary); }
+.exec-dlg-err { margin: 0; font-size: 0.75rem; color: var(--sl-bad); }
 /* 跨服务键置底置灰(可选项,非禁用 — 显示级语义,不阻断选择) */
 .svc-ref-select .dim { color: var(--color-text-tertiary); }
 /* 引用告警:黄=裸声明/跨服务(可跑但提示),红=未声明(运行前需补 URL) */

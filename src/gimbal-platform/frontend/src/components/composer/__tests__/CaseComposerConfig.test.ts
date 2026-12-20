@@ -12,7 +12,7 @@
  * 这组用例把组件挂成生产用法(父持 config,v-model 双向),
  * 复现并锁死该行为。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { mount, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -462,6 +462,239 @@ describe('CaseComposerConfig — 服务范围(实例层)', () => {
     await w.find('[data-testid="cfg-svc-clear-all"]').trigger('click')
     await flush()
     expect(config.value.services).toEqual({})
+    w.unmount()
+  })
+})
+
+describe('CaseComposerConfig — 参与者(config.participants;映射来源第二步第二片)', () => {
+  const CREATOR = { key: 'creator', display: '制单人', services: { 'fin.order': 'p-creator-fin-order' } }
+  const AUDITOR = {
+    key: 'auditor', display: '审核人',
+    services: { 'fin.order': 'p-auditor-fin-order', 'fin.audit': 'p-auditor-fin-audit' },
+  }
+  /** 每步的身份引用(stepAuthRefs 透传):第 1 步用制单人,第 2、3 步用审核人在 fin.order 上的标签 */
+  const REFS = [['p-creator-fin-order'], ['p-auditor-fin-order', 'qa1'], ['p-auditor-fin-order']]
+
+  function mountParts(initial: ConfigView, stepKeys: string[] = [], stepRefs: string[][] = []) {
+    const config = ref<ConfigView>(initial)
+    const Parent = defineComponent({
+      setup() {
+        return () => h(CaseComposerConfig, {
+          modelValue: config.value,
+          scenarioId: 'sc-cfg-test',
+          stepServiceKeys: stepKeys,
+          stepAuthRefs: stepRefs,
+          'onUpdate:modelValue': (v: ConfigView) => { config.value = v },
+        })
+      },
+    })
+    const w = mount(Parent, {
+      global: { plugins: [activePinia], stubs: { UsersCard: true } },
+      attachTo: document.body,
+    })
+    return { w, config }
+  }
+  const q = (sel: string) => document.querySelector(sel) as HTMLElement | null
+  const click = async (sel: string) => {
+    const el = q(sel)
+    expect(el, `找不到 ${sel}`).toBeTruthy()
+    el!.click()
+    await flush()
+  }
+  const withParts = (...participants: unknown[]) =>
+    ({ ...makeConfig(), participants }) as ConfigView
+  // 本组挂到 document.body 上(Dialog 与确认框传送出去);哪条用例断言失败
+  // 提前退出,留下的 DOM 会让下一条的 document.querySelector 命中旧实例
+  afterEach(() => { document.body.innerHTML = '' })
+
+  it('保真:接口建的参与者声明不随配置步的编辑被冲掉(此前 emitShape 不带这个键)', async () => {
+    const { w, config } = mountParts(withParts(CREATOR, AUDITOR))
+    await flush()
+    await w.findAll('button.c-add').filter((b) => b.text().includes('添加前置'))[0].trigger('click')
+    await flush()
+    expect(config.value.participants).toEqual([CREATOR, AUDITOR])
+    w.unmount()
+  })
+
+  it('外部变更(装载 / 切换场景)重建参与者行:没有 → 有 → 没有', async () => {
+    // 父级整份换入 modelValue(loadScenario):行要跟着换,否则下一次 emit 把
+    // 刚换进来的声明冲掉
+    const { w, config } = mountParts(makeConfig())
+    await flush()
+    expect(q('[data-testid="cfg-part-row-creator"]')).toBeNull()
+    config.value = withParts(CREATOR)
+    await flush()
+    expect(q('[data-testid="cfg-part-row-creator"]')).not.toBeNull()
+    expect(q('[data-testid="cfg-part-svc-creator-fin.order"]')?.textContent).toContain('p-creator-fin-order')
+    config.value = { ...makeConfig(), vars: { who: 'x' } } as ConfigView
+    await flush()
+    expect(q('[data-testid="cfg-part-row-creator"]')).toBeNull()
+    expect('participants' in config.value).toBe(false)
+    expect(config.value.vars).toEqual({ who: 'x' })
+    w.unmount()
+  })
+
+  it('没有参与者时不带键;卡上给出去处', async () => {
+    const { w, config } = mountParts(makeConfig())
+    await flush()
+    expect(w.find('[data-testid="cfg-participants"]').exists()).toBe(true)
+    expect(w.find('[data-testid="cfg-part-empty"]').text()).toContain('执行人')
+    expect('participants' in config.value).toBe(false)
+    w.unmount()
+  })
+
+  it('列表:显示名 / 键 / 服务 × 标签 / 引用步骤数(按标签数步骤)', async () => {
+    const { w } = mountParts(withParts(CREATOR, AUDITOR), ['fin.order', 'fin.order', 'fin.audit'], REFS)
+    await flush()
+    const creator = w.find('[data-testid="cfg-part-row-creator"]')
+    expect(creator.exists()).toBe(true)
+    const chip = creator.find('[data-testid="cfg-part-svc-creator-fin.order"]')
+    expect(chip.text()).toContain('fin.order')
+    expect(chip.text()).toContain('p-creator-fin-order')
+    expect(creator.find('[data-testid="cfg-part-refs-creator"]').text()).toContain('1')
+    const auditor = w.find('[data-testid="cfg-part-row-auditor"]')
+    expect(auditor.findAll('.part-svc')).toHaveLength(2)
+    expect(auditor.find('[data-testid="cfg-part-refs-auditor"]').text()).toContain('2')
+    w.unmount()
+  })
+
+  it('改显示名写回父 config;键与标签不动;清空显示名原样上抛(后端按用键兜底)', async () => {
+    const { w, config } = mountParts(withParts(CREATOR))
+    await flush()
+    await w.find('[data-testid="cfg-part-display-creator"]').setValue('制单员')
+    await flush()
+    expect(config.value.participants).toEqual([
+      { key: 'creator', display: '制单员', services: { 'fin.order': 'p-creator-fin-order' } },
+    ])
+    await w.find('[data-testid="cfg-part-display-creator"]').setValue('')
+    await flush()
+    expect(config.value.participants![0].display).toBe('')
+    expect(config.value.participants![0].key).toBe('creator')
+    w.unmount()
+  })
+
+  it('添加参与者:键 + 显示名 + 服务(候选 = 步骤引用的服务键 ∪ 已登记服务)→ 生成标签', async () => {
+    const { w, config } = mountParts(withParts(CREATOR), ['fin.order', 'fin-order-dev', 'fin.order'], [])
+    await flush()
+    await click('[data-testid="cfg-part-add"]')
+    const svc = q('[data-testid="cfg-part-dlg-service"]') as HTMLSelectElement
+    const options = [...svc.options].map((o) => o.value)
+    expect(options).toContain('fin-order-dev')       // 步骤引用的键
+    expect(options).toContain('fin-service')          // 已登记服务(实例总览)
+    expect(options).toContain('fin.order')
+    expect(options.filter((v) => v === 'fin.order')).toHaveLength(1)   // 去重
+    await new DOMWrapper(q('[data-testid="cfg-part-dlg-key"]')!).setValue('auditor')
+    await new DOMWrapper(q('[data-testid="cfg-part-dlg-display"]')!).setValue('审核人')
+    await new DOMWrapper(svc).setValue('fin.order')
+    await click('[data-testid="cfg-part-dlg-ok"]')
+    expect(q('[data-testid="cfg-part-dlg"]')).toBeNull()
+    expect(config.value.participants).toEqual([
+      CREATOR,
+      { key: 'auditor', display: '审核人', services: { 'fin.order': 'p-auditor-fin-order' } },
+    ])
+    w.unmount()
+  })
+
+  it('添加参与者的本地校验:键不合规 / 同一服务已声明 / 标签撞名 —— 都不写回', async () => {
+    const { w, config } = mountParts(withParts(CREATOR), ['fin.order', 'fin-order'], [])
+    await flush()
+    const before = JSON.stringify(config.value.participants)
+    await click('[data-testid="cfg-part-add"]')
+    const key = q('[data-testid="cfg-part-dlg-key"]')!
+    const svc = q('[data-testid="cfg-part-dlg-service"]') as HTMLSelectElement
+    // 键带连字符
+    await new DOMWrapper(key).setValue('order-creator')
+    await new DOMWrapper(svc).setValue('fin.order')
+    await click('[data-testid="cfg-part-dlg-ok"]')
+    expect(q('[data-testid="cfg-part-dlg-err"]')!.textContent).toContain('不含连字符')
+    // 已有参与者 + 它已有的服务
+    await new DOMWrapper(key).setValue('creator')
+    await click('[data-testid="cfg-part-dlg-ok"]')
+    expect(q('[data-testid="cfg-part-dlg-err"]')!.textContent).toContain('已经声明过了')
+    // 同一个键在 fin-order 上:与它在 fin.order 上的标签换算出同一个名字
+    await new DOMWrapper(key).setValue('creator')
+    await new DOMWrapper(svc).setValue('fin-order')
+    await click('[data-testid="cfg-part-dlg-ok"]')
+    expect(q('[data-testid="cfg-part-dlg-err"]')!.textContent).toContain('p-creator-fin-order')
+    expect(q('[data-testid="cfg-part-dlg-err"]')!.textContent).toContain('在服务 fin.order 上的标签同名')
+    expect(JSON.stringify(config.value.participants)).toBe(before)
+    expect(q('[data-testid="cfg-part-dlg"]')).toBeTruthy()
+    w.unmount()
+  })
+
+  it('给已有参与者加服务:标签按同一规则生成,别的服务不动', async () => {
+    const { w, config } = mountParts(withParts(CREATOR), ['fin.order', 'fin.audit'], [])
+    await flush()
+    await click('[data-testid="cfg-part-addsvc-creator"]')
+    await new DOMWrapper(q('[data-testid="cfg-part-dlg-service"]')!).setValue('fin.audit')
+    await click('[data-testid="cfg-part-dlg-ok"]')
+    expect(config.value.participants).toEqual([{
+      key: 'creator', display: '制单人',
+      services: { 'fin.order': 'p-creator-fin-order', 'fin.audit': 'p-creator-fin-audit' },
+    }])
+    w.unmount()
+  })
+
+  it('取消添加不写回', async () => {
+    const { w, config } = mountParts(withParts(CREATOR), ['fin.order'], [])
+    await flush()
+    await click('[data-testid="cfg-part-add"]')
+    await new DOMWrapper(q('[data-testid="cfg-part-dlg-key"]')!).setValue('auditor')
+    await click('[data-testid="cfg-part-dlg-cancel"]')
+    expect(config.value.participants).toEqual([CREATOR])
+    w.unmount()
+  })
+
+  it('移除没被引用的服务 / 参与者:直接移除;最后一个参与者移除后键省略', async () => {
+    const { w, config } = mountParts(withParts(CREATOR), [], [])
+    await flush()
+    await click('[data-testid="cfg-part-svc-rm-creator-fin.order"]')
+    // 没有服务了 = 整条没了
+    expect(w.find('[data-testid="cfg-part-row-creator"]').exists()).toBe(false)
+    expect('participants' in config.value).toBe(false)
+    w.unmount()
+  })
+
+  it('移除被步骤引用的:先确认,说清有几个步骤引用;取消则不动', async () => {
+    const { w, config } = mountParts(withParts(CREATOR, AUDITOR), ['fin.order'], REFS)
+    await flush()
+    await click('[data-testid="cfg-part-rm-auditor"]')
+    expect(q('[data-testid="cfg-part-confirm"]')!.textContent).toContain('2 个步骤')
+    await click('[data-testid="cfg-part-confirm-cancel"]')
+    expect(q('[data-testid="cfg-part-confirm"]')).toBeNull()
+    expect(config.value.participants).toEqual([CREATOR, AUDITOR])
+    // 确认 → 移除
+    await click('[data-testid="cfg-part-rm-auditor"]')
+    await click('[data-testid="cfg-part-confirm-ok"]')
+    expect(config.value.participants).toEqual([CREATOR])
+    w.unmount()
+  })
+
+  it('只移除被引用的那个服务也要确认;同一参与者没被引用的服务照常直接移除', async () => {
+    const { w, config } = mountParts(withParts(AUDITOR), ['fin.order', 'fin.audit'], REFS)
+    await flush()
+    await click('[data-testid="cfg-part-svc-rm-auditor-fin.audit"]')
+    expect(q('[data-testid="cfg-part-confirm"]')).toBeNull()      // fin.audit 没人引用
+    expect(config.value.participants![0].services).toEqual({ 'fin.order': 'p-auditor-fin-order' })
+    await click('[data-testid="cfg-part-svc-rm-auditor-fin.order"]')
+    expect(q('[data-testid="cfg-part-confirm"]')!.textContent).toContain('2 个步骤')
+    await click('[data-testid="cfg-part-confirm-ok"]')
+    expect('participants' in config.value).toBe(false)
+    w.unmount()
+  })
+
+  it('存量声明的键序与页面不同:编辑一次即按存储形态上抛,不递归', async () => {
+    const odd = { ...makeConfig(), participants: [
+      { display: '制单人', services: { 'fin.order': 'p-creator-fin-order' }, key: 'creator' },
+    ] } as ConfigView
+    const { w, config } = mountParts(odd)
+    await flush()
+    await w.find('[data-testid="cfg-part-display-creator"]').setValue('制单员')
+    await flush()
+    expect(config.value.participants).toEqual([
+      { key: 'creator', display: '制单员', services: { 'fin.order': 'p-creator-fin-order' } },
+    ])
+    expect(Object.keys(config.value.participants![0])).toEqual(['key', 'display', 'services'])
     w.unmount()
   })
 })

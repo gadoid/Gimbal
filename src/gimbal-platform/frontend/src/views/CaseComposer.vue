@@ -174,6 +174,7 @@
               :assertion-entries="registry.entries"
               :dead-entry-ids="deadEntryIds"
               :step-service-keys="stepServiceKeys"
+              :step-auth-refs="stepAuthRefs"
               :save-state="saveState"
               @run-entry="onRunEntry"
             />
@@ -192,8 +193,10 @@
               :scenario="scenario"
               :services="definition.config?.services ?? {}"
               :service-scope="definition.config?.service_scope ?? []"
+              :participants="definition.config?.participants ?? []"
               :focus-jump="focusJump"
               @update:services="onServicesUpdate"
+              @update:participants="onParticipantsUpdate"
               @var-promote="onVarPromote"
               @seed-var="seedPoolVar"
               @registry-add="onRegistryAdd"
@@ -352,6 +355,8 @@ import { useInjectableSurface } from '@/composables/useInjectableSurface'
 import { useRunAssembly, type RunConfirmOpts } from '@/composables/useRunAssembly'
 import type { FieldState, ScenarioView, StepView } from '@/types/plate'
 import { stepCall, stepEndpointId, stepService } from '@/types/plate'
+import type { ScenarioParticipant } from '@/types/plate'
+import { stepAuthRefs as stepAuthRefsOf } from '@/utils/auth-refs'
 import { classifyServices } from '@/api/service-aliases'
 
 const STEPS = [
@@ -376,6 +381,10 @@ const stepServiceKeys = computed(() =>
   (definition.value.steps ?? [])
     .map((s) => stepService(s))
     .filter((k): k is string => !!k))
+/** 每一步声明的身份引用(请求里的 ${auth.<名字>} 模板 ∪ call.user)—— 配置步
+ *  的参与者卡据此数「有几个步骤引用了它」,移除前确认(映射来源第二步第二片)。 */
+const stepAuthRefs = computed(() =>
+  (definition.value.steps ?? []).map((s) => stepAuthRefsOf(s)))
 const scenarioId = computed(() => route.params.scenarioId as string | undefined)
 /** 收拢态判定(C 组去重):统一面包屑在顶栏(Topbar),页面 crumb 隐藏 */
 const chromeMode = computed(() => (route.meta?.chromeMode as 'full' | 'collapsed' | undefined) ?? 'full')
@@ -766,6 +775,14 @@ function onServicesUpdate(services: Record<string, string>) {
   definition.value = {
     ...definition.value,
     config: { ...definition.value.config, services },
+  }
+}
+
+/** Canvas 就地新增参与者(声明面整表替换,与 services 同一做法;管理在配置步) */
+function onParticipantsUpdate(participants: ScenarioParticipant[]) {
+  definition.value = {
+    ...definition.value,
+    config: { ...definition.value.config, participants },
   }
 }
 

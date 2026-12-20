@@ -1321,9 +1321,11 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
     expect(message).toContain('圈定别名 2 个')
     expect(message).toContain('换用 1 条')
     expect(message).toContain('carry 覆盖 1 条')
-    expect(message).toContain('本页不能编辑的键 2 个')
-    expect(message).toContain('participants')
+    // 参与者绑定自第二步第二片起本页能编辑:单列一类,不再算「不能编辑的键」
+    expect(message).toContain('参与者绑定 1 条')
+    expect(message).toContain('本页不能编辑的键 1 个')
     expect(message).toContain('carryRemovals')
+    expect(message).not.toContain('participants')
     w.unmount()
   })
 
@@ -1541,7 +1543,7 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
       w.unmount()
     })
 
-    it('只有本页不能编辑的键(participants)的行 → 同样拦:这一页删了加不回来', async () => {
+    it('只有参与者绑定的行 → 同样拦:整行删掉是用户没打算做的删除', async () => {
       const ONLY_EXTRA: ExecConfigRow = {
         id: 43, name: '只有参与者映射', isDefault: false, revision: 0,
         description: '', tags: [],
@@ -1565,8 +1567,8 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
       w.unmount()
     })
 
-    // 第 2 条只有 participants(本页不能编辑的键):保存前的兜底同样要算它
-    it('保存前的兜底点名是第几个条目;只有 participants 的行同样拦', async () => {
+    // 第 2 条只有参与者绑定:保存前的兜底同样要算它
+    it('保存前的兜底点名是第几个条目;只有参与者绑定的行同样拦', async () => {
       const TWO: ExecConfigRow = {
         ...LOADED, id: 42, name: '两条',
         systems: [LOADED.systems![0],
@@ -1608,9 +1610,9 @@ describe('第八份评审 P1-02:换服务 = 整条服务配置替换', () => {
 
 describe('第十一份评审建议项:移除服务节点的确认范围与换服务同一份判断', () => {
   // 此前「移除」只在有换用 / carry 时确认;只有圈定、或只有本页不能编辑的键
-  // (participants、carryRemovals)的行不经确认直接删 —— 这些内容跟着整行
-  // 一起丢,而参与者映射在这一页删了还加不回来。确认范围复用
-  // rowContentSummary(与换服务、清空服务名同一份「行上有没有内容」的判断)。
+  // (carryRemovals;当时 participants 也在这一类)的行不经确认直接删 —— 这些
+  // 内容跟着整行一起丢。确认范围复用 rowContentSummary(与换服务、清空服务名
+  // 同一份「行上有没有内容」的判断)。
   const meta = { isDefault: false, revision: 0, description: '', tags: [] }
   const CIRCLED: ExecConfigRow = {
     ...meta, id: 51, name: '只有圈定',
@@ -1645,7 +1647,7 @@ describe('第十一份评审建议项:移除服务节点的确认范围与换服
     w.unmount()
   })
 
-  it('只有 participants 的行 → 先确认,提示点名它并说明保存后需另行重新配置', async () => {
+  it('只有参与者绑定的行 → 先确认,提示点名它(本页能编辑,不再说「需另行重新配置」)', async () => {
     setup([ONLY_PARTICIPANTS])
     const w = await mountPage()
     vi.mocked(confirmAction).mockResolvedValueOnce(true)
@@ -1653,8 +1655,8 @@ describe('第十一份评审建议项:移除服务节点的确认范围与换服
     await flushPromises()
     expect(confirmAction).toHaveBeenCalledTimes(1)
     const message = vi.mocked(confirmAction).mock.calls[0][0]
-    expect(message).toContain('participants')
-    expect(message).toContain('重新配置')
+    expect(message).toContain('参与者绑定 1 条')
+    expect(message).not.toContain('重新配置')
     expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(false)
     w.unmount()
   })
@@ -1974,6 +1976,214 @@ describe('第十六份评审 P2-01:存量服务名带不可见字符 / 空白', 
     await flushPromises()
     expect(confirmAction).toHaveBeenCalledTimes(1)
     expect(vi.mocked(confirmAction).mock.calls[0][1]).toBe('未保存的改动')
+    w.unmount()
+  })
+})
+
+describe('第二步第二片:参与者绑定(场景「参与者 × 服务」→ 身份条目)在本页编辑', () => {
+  // 后端的模型与写闸 2026-12-17 就位(systems[].participants = {参与者键: 身份条目名},
+  // 基础服务 = 本条的 service),但本页只能原样回写 —— 场景声明了参与者,页面上却
+  // 没处绑,执行器只说「去执行配置里指定条目」。本片把它从「本页不能编辑的键」里
+  // 拿出来:每个服务节点内编辑,随保存提交。
+  const meta = { isDefault: false, revision: 0, description: '', tags: [] }
+  const BOUND: ExecConfigRow = {
+    ...meta, id: 61, name: '带参与者绑定',
+    systems: [{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { creator: 'merchant-b', auditor: 'merchant-sit' },
+    }],
+  }
+  const BARE: ExecConfigRow = {
+    ...meta, id: 62, name: '没有绑定',
+    systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
+  }
+  const bodyOf = () => ec.updateExecConfig.mock.calls[0][1]
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    _resetAliasCacheForTest()
+    setup([BARE])
+    ec.updateExecConfig.mockReset()
+    ec.updateExecConfig.mockResolvedValue(BARE)
+  })
+
+  it('装载:只读态列出绑定(键 → 条目);收起态摘要带上数量', async () => {
+    setup([BOUND])
+    const w = await mountPage()
+    const view = w.get('[data-testid="ec-node-view-0"]')
+    expect(view.text()).toContain('参与者绑定')
+    expect(view.text()).toContain('creator → merchant-b')
+    expect(view.text()).toContain('auditor → merchant-sit')
+    await w.get('[data-testid="ec-node-toggle-0"]').trigger('click')
+    expect(w.get('[data-testid="ec-node-collapsed-0"]').text()).toContain('2 个参与者绑定')
+    w.unmount()
+  })
+
+  it('编辑态:绑定是「键 → 条目」行;条目候选 = 本服务全部条目(按环境分组),别的服务的不在', async () => {
+    setup([BOUND])
+    const w = await mountPage()
+    await enterEdit(w)
+    expect(w.get('[data-testid="ec-parts-0"]').text()).toContain('参与者绑定')
+    expect((w.get('[data-testid="ec-part-key-0-0"]').element as HTMLInputElement).value)
+      .toBe('creator')
+    const sel = w.get('[data-testid="ec-part-target-0-0"]').element as HTMLSelectElement
+    expect(sel.value).toBe('merchant-b')
+    expect(optgroupsOf(sel)).toEqual([
+      ['UAT', ['fin-service.merchant-b', 'merchant-b']],
+      ['SIT', ['merchant-sit']],
+    ])
+    // 后端写闸:条目的基础服务必须是本条的 service —— crm 的条目不在候选里
+    expect([...sel.options].map((o) => o.value)).not.toContain('admin')
+    w.unmount()
+  })
+
+  it('添加绑定:填键、选条目 → 保存时随 systems 提交 participants(键去首尾空白)', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-part-add-0"]').trigger('click')
+    await w.get('[data-testid="ec-part-key-0-0"]').setValue(' creator ')
+    await w.get('[data-testid="ec-part-target-0-0"]').setValue('merchant-b')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(bodyOf().systems).toEqual([{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { creator: 'merchant-b' },
+    }])
+    w.unmount()
+  })
+
+  it('改条目 → 提交改后的;删到最后一个绑定 → 条目不带 participants 键', async () => {
+    setup([BOUND])
+    ec.updateExecConfig.mockResolvedValue(BOUND)
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-part-target-0-0"]').setValue('merchant-sit')
+    await w.get('[data-testid="ec-part-rm-0-1"]').trigger('click')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf().systems?.[0].participants).toEqual({ creator: 'merchant-sit' })
+    w.unmount()
+    const w2 = await mountPage()
+    await enterEdit(w2)
+    await w2.get('[data-testid="ec-part-rm-0-0"]').trigger('click')
+    await w2.get('[data-testid="ec-part-rm-0-0"]').trigger('click')
+    await w2.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig.mock.calls.at(-1)![1].systems).toEqual([
+      { service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }])
+    w2.unmount()
+  })
+
+  it('本地校验(后端写闸同一规则的子集):没填完整 / 键不合规 / 键重复 → 不调接口,提示点名第几个条目', async () => {
+    setup([{ ...BARE, id: 63, name: '两条', systems: [
+      BARE.systems![0],
+      { service: 'crm', aliases: [], bindings: {}, carryOverrides: {} },
+    ] }])
+    const w = await mountPage()
+    await enterEdit(w, 1)
+    await w.get('[data-testid="ec-part-add-1"]').trigger('click')
+    await w.get('[data-testid="ec-part-key-1-0"]').setValue('buyer')      // 没选条目
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('第 2 个服务条目')
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('没填完整')
+    await w.get('[data-testid="ec-part-target-1-0"]').setValue('admin')
+    await w.get('[data-testid="ec-part-key-1-0"]').setValue('order-buyer')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('不含连字符')
+    await w.get('[data-testid="ec-part-key-1-0"]').setValue('buyer')
+    await w.get('[data-testid="ec-part-add-1"]').trigger('click')
+    await w.get('[data-testid="ec-part-key-1-1"]').setValue('buyer')
+    await w.get('[data-testid="ec-part-target-1-1"]').setValue('admin')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('参与者键重复')
+    // 两栏都没填的空行不算内容,照常保存
+    await w.get('[data-testid="ec-part-key-1-1"]').setValue('')
+    await w.get('[data-testid="ec-part-target-1-1"]').setValue('')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    expect(bodyOf().systems?.[1]).toEqual({
+      service: 'crm', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { buyer: 'admin' },
+    })
+    w.unmount()
+  })
+
+  it('存量目标不在该服务条目表(条目被删 / 重指)→ 兜底组保留原值,照常提交,由后端拒', async () => {
+    setup([{ ...meta, id: 64, name: '目标已不在', systems: [{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { creator: 'gone-entry' },
+    }] }])
+    const w = await mountPage()
+    await enterEdit(w)
+    const sel = w.get('[data-testid="ec-part-target-0-0"]').element as HTMLSelectElement
+    expect(sel.value).toBe('gone-entry')
+    expect(optgroupsOf(sel).map((g) => g[0])).toContain('存量(不在该服务条目表)')
+    // 原值保留:再加一条绑定、保存,存量那条原样提交(由后端判它还在不在)
+    await w.get('[data-testid="ec-part-add-0"]').trigger('click')
+    await w.get('[data-testid="ec-part-key-0-1"]').setValue('buyer')
+    await w.get('[data-testid="ec-part-target-0-1"]').setValue('merchant-b')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf().systems?.[0].participants)
+      .toEqual({ creator: 'gone-entry', buyer: 'merchant-b' })
+    w.unmount()
+  })
+
+  it('绑定算行上的内容:换服务先确认并点名,确认后清空;移除节点同样确认', async () => {
+    setup([BOUND])
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('crm')
+    await flushPromises()
+    const [message] = vi.mocked(confirmAction).mock.calls[0]
+    expect(message).toContain('参与者绑定 2 条')
+    expect(message).not.toContain('本页不能编辑的键')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf().systems).toEqual([
+      { service: 'crm', aliases: [], bindings: {}, carryOverrides: {} }])
+    w.unmount()
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    const w2 = await mountPage()
+    await w2.get('[data-testid="ec-sys-rm-0"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(confirmAction).mock.calls[0][0]).toContain('参与者绑定 2 条')
+    expect(w2.find('[data-testid="ec-node-0"]').exists()).toBe(true)
+    w2.unmount()
+  })
+
+  it('只有绑定的行清空服务名 → 按有内容处理:恢复、提示用「移除」', async () => {
+    setup([BOUND])
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-sys-0"]').setValue('')
+    await flushPromises()
+    expect((w.get('[data-testid="ec-sys-0"]').element as HTMLSelectElement).value)
+      .toBe('fin-service')
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('「移除」')
+    w.unmount()
+  })
+
+  it('后端拒了(键不合规 / 条目不存在 / 条目属于别的服务)→ 错误原样显示,行保留', async () => {
+    const w = await mountPage()
+    await enterEdit(w)
+    await w.get('[data-testid="ec-part-add-0"]').trigger('click')
+    await w.get('[data-testid="ec-part-key-0-0"]').setValue('buyer')
+    await w.get('[data-testid="ec-part-target-0-0"]').setValue('merchant-b')
+    ec.updateExecConfig.mockRejectedValueOnce(new ApiError(422, 'slot_alias_mismatch',
+      '参与者 buyer 绑定的身份条目 merchant-b 属于基础服务 fin-service,不是 crm'))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('属于基础服务 fin-service')
+    expect((w.get('[data-testid="ec-part-key-0-0"]').element as HTMLInputElement).value).toBe('buyer')
     w.unmount()
   })
 })

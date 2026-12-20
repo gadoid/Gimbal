@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { provide, defineComponent, h, ref } from 'vue'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CaseComposerCanvas from '@/components/composer/CaseComposerCanvas.vue'
 import FieldForm from '@/components/composer/FieldForm.vue'
@@ -18,7 +18,7 @@ import draggable from 'vuedraggable'
 import {
   getFullEndpoint, resolveResponsePaths, validateEndpointFieldStates,
 } from '@/api/scenario-composer'
-import type { FieldState, StepView, ServiceScopeRef } from '@/types/plate'
+import type { FieldState, StepView, ServiceScopeRef, ScenarioParticipant } from '@/types/plate'
 import type { Orchestration, StepOrchestration } from '@/types/scenario-composer'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
 import { _resetEndpointFullCacheForTest, FULL_TTL_MS } from '@/composables/useEndpointFull'
@@ -371,6 +371,8 @@ type CanvasMountOpts = {
   serviceKinds?: Record<string, 'plate' | 'external' | 'unknown'>
   /** 2c:待保存身份草稿名进悬空判定已知集(将登记放行) */
   authDrafts?: Array<{ name: string; baseService: string; envId: number; username: string }>
+  /** 参与者声明(config.participants):步骤「执行人」下拉的候选 */
+  participants?: ScenarioParticipant[]
 }
 
 /** M3 归一:历史种子把锚点写在 call.view_hints —— 就地上提为
@@ -393,6 +395,9 @@ function mountCanvas(stepsOrOpts: StepView[] | CanvasMountOpts, activeIdx = 0, a
   const orch = ref<Orchestration>(mkOrch(steps.length))
   // M4:field_states 出 step —— 增量经 v-model 捕获到 fs(断言面)
   const fs = ref<Record<string, Record<string, FieldState>>>({})
+  // 参与者声明:父级持有一份,画布的新增经 v-model 回写(生产用法镜像)
+  const parts = ref<ScenarioParticipant[] | undefined>(
+    Array.isArray(stepsOrOpts) ? undefined : stepsOrOpts.participants)
   // col-info 常驻 ConstantPoolPanel 注入 INSERT_TARGET_KEY —— 挂载 Canvas
   // 的 Parent 必须提供,否则 useSharedInsertTarget 抛错。
   const inserter = useInsertTarget()
@@ -410,9 +415,11 @@ function mountCanvas(stepsOrOpts: StepView[] | CanvasMountOpts, activeIdx = 0, a
         serviceKinds: opts.serviceKinds,
         authDrafts: opts.authDrafts,
         fieldStates: fs.value,
+        participants: parts.value,
         'onUpdate:steps': () => {},
         'onUpdate:orchestration': () => {},
         'onUpdate:fieldStates': (v: Record<string, Record<string, FieldState>>) => { fs.value = v },
+        'onUpdate:participants': (v: ScenarioParticipant[]) => { parts.value = v },
       })
     },
   })
@@ -1124,6 +1131,277 @@ describe('CaseComposerCanvas — 服务引用下拉 + 内联创建别名(spec §
       Authorization: 'Bearer handwritten',
       'X-Trace': 't1',
     })
+    w.unmount()
+  })
+})
+
+describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步第二片)', () => {
+  const CREATOR: ScenarioParticipant = {
+    key: 'creator', display: '制单人', services: { 'fin.order': 'p-creator-fin-order' },
+  }
+  const AUDITOR: ScenarioParticipant = {
+    key: 'auditor', display: '审核人',
+    services: { 'fin.order': 'p-auditor-fin-order', 'fin.audit': 'p-auditor-fin-audit' },
+  }
+  const alias = (aliasName: string, baseService: string) => ({
+    aliasName, baseService, slot: aliasName, kind: 'plate' as const, envId: 1,
+    refMode: 'default' as const, refUsername: null, display: '', createdAt: '', updatedAt: '',
+  })
+  const stepOn = (service: string, headers: Record<string, string> = {}, user?: string) => {
+    const s = stepOf(service)
+    s.call = { ...s.call!, headers, ...(user ? { user } : {}) } as any
+    return s
+  }
+  const bodyQ = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
+  const setBody = (sel: string, v: string) => new DOMWrapper(bodyQ(sel)!).setValue(v)
+  const clickBody = async (sel: string) => { bodyQ(sel)!.click(); await flushPromises() }
+  type W = ReturnType<typeof mountCanvas>['w']
+  const execSelect = (w: W) => w.find('[data-testid="exec-select"]')
+  const execValue = (w: W) => (execSelect(w).element as HTMLSelectElement).value
+  const execOptions = (w: W) => execSelect(w).findAll('option')
+  const execValues = (w: W) => execOptions(w).map((o) => (o.element as HTMLOptionElement).value)
+  /** 画布手里的步骤(父级直接传数组;画布就地改,经回传看结果) */
+  const canvasSteps = (w: W) => w.findComponent(CaseComposerCanvas).props('steps') as StepView[]
+  // 弹层传送出到 body:哪条用例提前失败,留下的 DOM 会让下一条命中旧实例
+  afterEach(() => { document.body.innerHTML = '' })
+
+  it('没有身份引用 → 未指定;引用的是登记条目 / call.user → 直接身份;选项就这三类', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')] })
+    await flushPromises()
+    expect(execValue(w)).toBe('')
+    expect(execValues(w)).toEqual(['', '__direct__', '__new__'])
+    expect(execOptions(w).map((o) => o.text())).toEqual([
+      '未指定(不带身份)', '直接身份 —— 在上方「服务」里选已登记的条目', '+ 新增参与者…',
+    ])
+    w.unmount()
+    const a = stepOn('fin.order', { Authorization: '${auth.qa1.token}' })
+    const wa = mountCanvas({ steps: [a] }).w
+    await flushPromises()
+    expect(execValue(wa)).toBe('__direct__')
+    wa.unmount()
+    const b = stepOn('fin.order', {}, 'qa1')
+    const wb = mountCanvas({ steps: [b] }).w
+    await flushPromises()
+    expect(execValue(wb)).toBe('__direct__')
+    wb.unmount()
+  })
+
+  it('在本步骤服务上声明的参与者进下拉(值 p:<键>,文字是显示名);别的服务上的不进', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    expect(execValues(w)).toEqual(['', 'p:creator', 'p:auditor', '__direct__', '__new__'])
+    expect(execOptions(w).map((o) => o.text())).toContain('制单人 · 参与者')
+    w.unmount()
+    const other = mountCanvas({ steps: [stepOn('fin.pay')], participants: [CREATOR, AUDITOR] }).w
+    await flushPromises()
+    expect(execValues(other)).toEqual(['', '__direct__', '__new__'])
+    other.unmount()
+  })
+
+  it('选参与者 → 请求头写 ${auth.<标签>.token};既有 Authorization(含大小写变体)先清,无关头不动;回显', async () => {
+    const s0 = stepOn('fin.order', { authorization: '${auth.qa1.token}', 'X-Trace': 't1' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR, AUDITOR] })
+    await flushPromises()
+    await execSelect(w).setValue('p:creator')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}', 'X-Trace': 't1' })
+    expect(execValue(w)).toBe('p:creator')
+    // 换选另一参与者:模板行随选刷新,只有一行
+    await execSelect(w).setValue('p:auditor')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-auditor-fin-order.token}', 'X-Trace': 't1' })
+    w.unmount()
+  })
+
+  it('参与者声明在多个服务上:写进去的是本步骤服务上的那一个标签(不是它名下的第一个)', async () => {
+    // auditor 名下 fin.order 在前、fin.audit 在后;这一步跑在 fin.audit 上
+    const s0 = stepOn('fin.audit')
+    const { w } = mountCanvas({ steps: [s0], participants: [AUDITOR] })
+    await flushPromises()
+    await execSelect(w).setValue('p:auditor')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-auditor-fin-audit.token}' })
+    expect(execValue(w)).toBe('p:auditor')
+    w.unmount()
+  })
+
+  it('换选「直接身份」/「未指定」:参与者的模板行清掉;服务是已登记条目时注入它的', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    const keeper: ScenarioParticipant = {
+      key: 'keeper', display: '仓管员', services: { 'fin-dev': 'p-keeper-fin-dev' },
+    }
+    const s0 = stepOn('fin-dev')
+    const { w } = mountCanvas({ steps: [s0], participants: [keeper] })
+    await flushPromises()
+    await execSelect(w).setValue('p:keeper')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    await execSelect(w).setValue('__direct__')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    await execSelect(w).setValue('')
+    expect(s0.call?.headers).toEqual({})
+    expect(execValue(w)).toBe('')
+    w.unmount()
+  })
+
+  it('不注入的时候,手写的字面凭证不是注入痕迹,保留(与「服务」下拉同一口径)', async () => {
+    const s0 = stepOn('fin.order', { Authorization: 'Bearer handwritten' })
+    const { w } = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    expect(execValue(w)).toBe('')                      // 没有模板引用 / call.user
+    expect(execOptions(w)[0].text()).toContain('自带凭证')   // 但说清请求头里有手写的凭证
+    // 服务 fin.order 不是已登记条目:选「直接身份」没有可注入的,不动手写行
+    await execSelect(w).setValue('__direct__')
+    expect(s0.call?.headers).toEqual({ Authorization: 'Bearer handwritten' })
+    await execSelect(w).setValue('')
+    expect(s0.call?.headers).toEqual({ Authorization: 'Bearer handwritten' })
+    w.unmount()
+  })
+
+  it('先选参与者再换服务:参与者的模板行随之清掉 / 换成新条目的(不带着上一个执行人的 token 发请求)', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('order-dev', 'order-svc')] as never)
+    const s0 = stepOn('fin.order')
+    const { w } = mountCanvas({
+      steps: [s0], participants: [CREATOR],
+      serviceScope: [{ service: 'fin.order' }, { service: 'order-svc', envId: 1 }, { service: 'other' }],
+    })
+    await flushPromises()
+    await execSelect(w).setValue('p:creator')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    // 换成已登记条目:注入条目自己的模板行
+    await w.find('.svc-ref-select').setValue('order-dev')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.order-dev.token}' })
+    // 回到服务键、再选参与者,然后换成未登记的服务名:模板行清掉
+    await w.find('.svc-ref-select').setValue('fin.order')
+    expect(s0.call?.headers).toEqual({})
+    await execSelect(w).setValue('p:creator')
+    await w.find('.svc-ref-select').setValue('other')
+    expect(s0.call?.service).toBe('other')
+    expect(s0.call?.headers).toEqual({})
+    w.unmount()
+  })
+
+  it('就地新增:键 + 显示名 → emit update:participants(声明在当前步骤的服务上,标签按规则生成)并选中', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], participants: [AUDITOR] })
+    await flushPromises()
+    await execSelect(w).setValue('__new__')
+    expect(bodyQ('[data-testid="exec-dlg"]')).toBeTruthy()
+    await setBody('[data-testid="exec-dlg-key"]', 'creator')
+    expect(bodyQ('[data-testid="exec-dlg-preview"]')!.textContent).toContain('p-creator-fin-order')
+    await setBody('[data-testid="exec-dlg-display"]', '  制单人 ')
+    await clickBody('[data-testid="exec-dlg-ok"]')
+    expect(bodyQ('[data-testid="exec-dlg"]')).toBeNull()
+    const canvas = w.findComponent(CaseComposerCanvas)
+    expect(canvas.emitted('update:participants')).toHaveLength(1)
+    expect(canvas.emitted('update:participants')![0][0]).toEqual([
+      AUDITOR,
+      { key: 'creator', display: '制单人', services: { 'fin.order': 'p-creator-fin-order' } },
+    ])
+    const step = canvasSteps(w)[0]
+    expect(step.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    expect(execValue(w)).toBe('p:creator')
+    w.unmount()
+  })
+
+  it('就地新增的本地校验:键不合规 / 生成的标签与登记的身份条目同名 → 不提交,留在弹层', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('p-keeper-fin-order', 'fin.order')] as never)
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')] })
+    await flushPromises()
+    await execSelect(w).setValue('__new__')
+    await setBody('[data-testid="exec-dlg-key"]', 'order-creator')
+    await clickBody('[data-testid="exec-dlg-ok"]')
+    expect(bodyQ('[data-testid="exec-dlg-err"]')!.textContent).toContain('不含连字符')
+    await setBody('[data-testid="exec-dlg-key"]', 'keeper')
+    await clickBody('[data-testid="exec-dlg-ok"]')
+    expect(bodyQ('[data-testid="exec-dlg-err"]')!.textContent).toContain('p-keeper-fin-order')
+    expect(bodyQ('[data-testid="exec-dlg-err"]')!.textContent).toContain('身份条目同名')
+    expect(w.findComponent(CaseComposerCanvas).emitted('update:participants')).toBeUndefined()
+    expect(bodyQ('[data-testid="exec-dlg"]')).toBeTruthy()
+    w.unmount()
+  })
+
+  it('键已存在(声明在别的服务上)= 给它加当前服务:显示名沿用,原有服务不动', async () => {
+    // 审核人只在 fin.audit 上声明过;当前步骤跑在 fin.order 上
+    const only = mountCanvas({ steps: [stepOn('fin.order')], participants: [
+      { ...AUDITOR, services: { 'fin.audit': 'p-auditor-fin-audit' } },
+    ] })
+    await flushPromises()
+    await execSelect(only.w).setValue('__new__')
+    await setBody('[data-testid="exec-dlg-key"]', 'auditor')
+    await clickBody('[data-testid="exec-dlg-ok"]')
+    expect(only.w.findComponent(CaseComposerCanvas).emitted('update:participants')![0][0]).toEqual([{
+      key: 'auditor', display: '审核人',
+      services: { 'fin.audit': 'p-auditor-fin-audit', 'fin.order': 'p-auditor-fin-order' },
+    }])
+    only.w.unmount()
+  })
+
+  it('取消新增:不提交,请求头不动,下拉回到原值', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('p:creator')
+    await execSelect(w).setValue('__new__')
+    await setBody('[data-testid="exec-dlg-key"]', 'auditor')
+    await clickBody('[data-testid="exec-dlg-cancel"]')
+    expect(w.findComponent(CaseComposerCanvas).emitted('update:participants')).toBeUndefined()
+    expect(bodyQ('[data-testid="exec-dlg"]')).toBeNull()
+    expect(canvasSteps(w)[0].call?.headers)
+      .toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    expect(execValue(w)).toBe('p:creator')
+    w.unmount()
+  })
+
+  it('声明了的参与者标签不判悬空;没声明的照旧悬空', async () => {
+    const s0 = stepOn('fin.order', { Authorization: '${auth.p-creator-fin-order.token}' })
+    const withDecl = mountCanvas({ steps: [s0], participants: [CREATOR] })
+    await flushPromises()
+    const chip = withDecl.w.find('.ref-chip')
+    expect(chip.exists()).toBe(true)
+    expect(chip.classes()).not.toContain('dangling')
+    expect(chip.text()).toContain('p-creator-fin-order')
+    withDecl.w.unmount()
+    const s1 = stepOn('fin.order', { Authorization: '${auth.p-creator-fin-order.token}' })
+    const without = mountCanvas({ steps: [s1] })
+    await flushPromises()
+    const chip1 = without.w.find('.ref-chip')
+    expect(chip1.classes()).toContain('dangling')
+    expect(chip1.text()).toContain('认证 p-creator-fin-order 不存在')
+    without.w.unmount()
+  })
+
+  it('步骤服务与参与者声明的服务对不上(存量手改):下拉保留当前值并明示;重新选别的服务上的参与者即改写', async () => {
+    const s0 = stepOn('fin.pay', { Authorization: '${auth.p-creator-fin-order.token}' })
+    const { w } = mountCanvas({
+      steps: [s0], participants: [CREATOR, { ...AUDITOR, services: { 'fin.pay': 'p-auditor-fin-pay' } }],
+    })
+    await flushPromises()
+    expect(execValue(w)).toBe('p:creator')
+    const mine = execOptions(w).filter((o) => (o.element as HTMLOptionElement).value === 'p:creator')
+    expect(mine).toHaveLength(1)
+    expect(mine[0].text()).toContain('不在本步骤的服务上')
+    expect(w.find('[data-testid="exec-warn"]').text()).toContain('fin.order')
+    expect(w.find('[data-testid="exec-warn"]').text()).toContain('fin.pay')
+    await execSelect(w).setValue('p:auditor')
+    expect(s0.call?.headers).toEqual({ Authorization: '${auth.p-auditor-fin-pay.token}' })
+    expect(w.find('[data-testid="exec-warn"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('认证标签与登记的身份条目同名:黄警说清运行时会被拦', async () => {
+    const { listAllAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('p-creator-fin-order', 'fin.order')] as never)
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], participants: [CREATOR] })
+    await flushPromises()
+    await execSelect(w).setValue('p:creator')
+    expect(w.find('[data-testid="exec-warn"]').text()).toContain('身份条目同名')
+    w.unmount()
+  })
+
+  it('步骤还没有服务:下拉禁用,不提供新增', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('')] })
+    await flushPromises()
+    expect(execSelect(w).attributes('disabled')).toBeDefined()
+    expect(execValues(w)).not.toContain('__new__')
     w.unmount()
   })
 })
