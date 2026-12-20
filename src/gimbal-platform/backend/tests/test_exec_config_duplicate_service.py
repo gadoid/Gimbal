@@ -42,6 +42,7 @@ import pytest
 from app.core import db as db_module
 from app.models.exec_config import ExecConfig
 from app.services import exec_config as exec_config_svc
+from app.services import service_aliases
 from httpx import AsyncClient
 from sqlalchemy import text
 
@@ -563,3 +564,43 @@ async def test_audit_script_lists_bom_padded_service_keys(
     assert "首尾 BOM(U+FEFF,不可见)" in text_out      # 清单行说明是 BOM
     for item in out["malformedServices"]:
         assert mod._line(item) in text_out
+
+
+# ── 覆盖面:前端 trim() 的超集(第十六份评审 P3-01)────────────
+
+#: JavaScript ``String.prototype.trim()`` 去掉的 25 个码位(WhiteSpace ∪
+#: LineTerminator;2026-12-20 用 node 逐码位枚举基本平面核对过)。前端
+#: ``src/utils/serviceKey.ts`` 是同一覆盖面的实现,``serviceKey.test.ts``
+#: 是这份清单的镜像 —— 两侧改了任何一边,这边或那边会红。
+JS_TRIM = (
+    list(range(0x09, 0x0E)) + [0x20, 0xA0, 0x1680]
+    + list(range(0x2000, 0x200B))
+    + [0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF])
+#: Python ``str.strip()`` 另去的五个控制字符(前端 ``trim()`` 不去)
+PY_EXTRA = [0x1C, 0x1D, 0x1E, 0x1F, 0x85]
+
+
+def test_edge_coverage_is_a_superset_of_the_frontend_trim():
+    """服务名闸的覆盖面是前端 ``trim()`` 的超集(第十六份评审 P3-01:
+    ``_edge_stripped`` 的注释原先写「一致」,略偏)。逐码位钉住:前端去得了、
+    后端不去的没有;后端多去的恰好是这五个控制字符。"""
+    assert len(JS_TRIM) == 25
+    py_stripped = {c for c in range(1, 0x10000) if chr(c).strip() == ""}
+    assert py_stripped - set(JS_TRIM) == set(PY_EXTRA)
+    assert set(JS_TRIM) - py_stripped == {0xFEFF}
+
+
+@pytest.mark.parametrize("code", JS_TRIM + PY_EXTRA,
+                         ids=lambda c: f"U+{c:04X}")
+def test_every_character_the_frontend_trims_is_rejected_at_the_edges(code):
+    """这 30 个码位在首尾(单独 / 叠两层)都过不了服务名闸;名字中间的
+    不拦(前端 ``trim()`` 也不动它;与目录服务名逐字对不上是另一回事)。"""
+    ch = chr(code)
+    key = f"{ch}fin.order{ch}"
+    assert service_aliases.malformed_service_keys([{"service": key}]) == [key]
+    with pytest.raises(service_aliases.BindingAliasInvalid) as e:
+        service_aliases.validate_service_keys([{"service": key}])
+    assert e.value.code == KEY_CODE
+    assert (e.value.service, e.value.alias) == (key, key)
+    assert service_aliases.malformed_service_keys(
+        [{"service": f"fin{ch}order"}]) == []

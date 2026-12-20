@@ -610,8 +610,13 @@ BOM = "\ufeff"
 
 
 def _edge_stripped(key: str) -> str:
-    """服务键去掉首尾的空白与 BOM 之后的形态 —— 与前端 ``trim()`` 的覆盖面
-    一致(空白 + U+FEFF;两种隔着、叠几层都去得掉)。"""
+    """服务键去掉首尾的空白与 BOM 之后的形态。覆盖面是前端 ``trim()`` 的
+    **超集**(第十六份评审 P3-01:这里原先写「一致」,略偏):前端去的
+    (空白 + U+FEFF,共 25 个码位)这里都去;另外 ``strip()`` 还去 Python
+    认作空白、前端 ``trim()`` 不去的五个控制字符(U+001C～U+001F、
+    U+0085)—— 后端更严,不构成前后端不一致。两种隔着、叠几层都去得掉。
+    前端同一覆盖面的实现在 ``src/utils/serviceKey.ts``,两侧各有用例逐码位
+    钉住(``tests/test_exec_config_duplicate_service.py``)。"""
     while True:
         trimmed = key.strip().strip(BOM)
         if trimmed == key:
