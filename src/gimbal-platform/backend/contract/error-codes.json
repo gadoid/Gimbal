@@ -647,13 +647,13 @@
     },
     "binding_alias_mismatch": {
       "sites": [
-        "app/services/service_aliases.py:361"
+        "app/services/service_aliases.py:365"
       ],
       "statuses": []
     },
     "binding_alias_unknown": {
       "sites": [
-        "app/services/service_aliases.py:357"
+        "app/services/service_aliases.py:361"
       ],
       "statuses": []
     },
@@ -1184,7 +1184,7 @@
     },
     "exec_config_duplicate_service": {
       "sites": [
-        "app/services/service_aliases.py:722"
+        "app/services/service_aliases.py:726"
       ],
       "statuses": []
     },
@@ -1241,6 +1241,7 @@
         "app/routers/integration.py:1447",
         "app/routers/runs.py:619",
         "app/services/adhoc_run.py:309",
+        "app/services/query_context.py:220",
         "app/services/run_dispatcher.py:1341",
         "app/services/run_dispatcher.py:1411",
         "app/services/run_dispatcher.py:1422"
@@ -1266,7 +1267,7 @@
     },
     "exec_config_service_key_invalid": {
       "sites": [
-        "app/services/service_aliases.py:696"
+        "app/services/service_aliases.py:700"
       ],
       "statuses": []
     },
@@ -2106,7 +2107,7 @@
       "sites": [
         "app/routers/runs.py:313",
         "app/routers/runs.py:641",
-        "app/services/query_context.py:220",
+        "app/services/query_context.py:230",
         "app/services/run_dispatcher.py:1355"
       ],
       "statuses": [
@@ -2115,13 +2116,13 @@
     },
     "participant_invalid": {
       "sites": [
-        "app/services/participants.py:85"
+        "app/services/participants.py:89"
       ],
       "statuses": []
     },
     "participant_key_invalid": {
       "sites": [
-        "app/services/service_aliases.py:568"
+        "app/services/service_aliases.py:572"
       ],
       "statuses": []
     },
@@ -2140,11 +2141,11 @@
       "sites": [
         "app/routers/runs.py:309",
         "app/routers/runs.py:636",
-        "app/routers/service_aliases.py:149",
+        "app/routers/service_aliases.py:150",
         "app/routers/services.py:809",
-        "app/services/participants.py:137",
-        "app/services/participants.py:442",
-        "app/services/query_context.py:209",
+        "app/services/participants.py:141",
+        "app/services/participants.py:513",
+        "app/services/query_context.py:212",
         "app/services/run_dispatcher.py:1350",
         "app/services/scenario_import.py:871"
       ],
@@ -2154,13 +2155,13 @@
     },
     "participant_service_mismatch": {
       "sites": [
-        "app/services/participants.py:395"
+        "app/services/participants.py:466"
       ],
       "statuses": []
     },
     "participant_unmapped": {
       "sites": [
-        "app/services/query_context.py:225",
+        "app/services/query_context.py:235",
         "app/services/run_dispatcher.py:1059"
       ],
       "statuses": [
@@ -3212,16 +3213,16 @@
     },
     "slot_alias_mismatch": {
       "sites": [
-        "app/services/service_aliases.py:404",
-        "app/services/service_aliases.py:585"
+        "app/services/service_aliases.py:408",
+        "app/services/service_aliases.py:589"
       ],
       "statuses": []
     },
     "slot_alias_unknown": {
       "sites": [
-        "app/services/service_aliases.py:396",
         "app/services/service_aliases.py:400",
-        "app/services/service_aliases.py:580"
+        "app/services/service_aliases.py:404",
+        "app/services/service_aliases.py:584"
       ],
       "statuses": []
     },
@@ -3929,7 +3930,7 @@
       "app/services/adhoc_run.py:53 AdhocRejected",
       "app/services/integration_dispatch.py:124 IntegrationClaimError",
       "app/services/integration_runner.py:500 IntegrationRunError",
-      "app/services/participants.py:55 DeclarationError",
+      "app/services/participants.py:59 DeclarationError",
       "app/services/plate_client.py:60 PlateRejectedError",
       "app/services/project_promotion.py:33 PromotionError",
       "app/services/query_context.py:43 QueryContextError",
@@ -3942,7 +3943,7 @@
       "app/services/scenario_faces.py:25 ScenarioFaceError",
       "app/services/scenario_import.py:56 ImportRejected",
       "app/services/scheme_repair.py:66 RepairCommandError",
-      "app/services/service_aliases.py:325 BindingAliasInvalid",
+      "app/services/service_aliases.py:329 BindingAliasInvalid",
       "app/services/service_scope.py:27 ServiceScopeError",
       "app/services/suite_version.py:20 SuiteVersionError",
       "app/services/zone.py:84 ProjectCreateDenied"

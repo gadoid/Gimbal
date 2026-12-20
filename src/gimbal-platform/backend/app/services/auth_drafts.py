@@ -21,6 +21,8 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,6 +60,7 @@ async def materialize(
     db: AsyncSession, drafts: list[AuthDraftIn], *,
     owner_id: int, project_id: int | None = None,
     own_labels: set[str] | None = None,
+    viewer: Any = None,
 ) -> list[str]:
     """身份草稿同事务落库;返回引用名清单(响应 ``newAuths`` 面)。
 
@@ -68,6 +71,9 @@ async def materialize(
     ``own_labels`` = 本次保存的场景自己声明的参与者标签(还没落库,查库
     查不到):草稿名与它同名同样拒 —— 场景与条目同一事务落库,不拦的话
     保存完就是「标签同时是登记的条目名」。
+
+    ``viewer`` = 保存场景的请求人:撞了存量场景的标签时,报错只给 TA 读
+    得到的场景的明细(第十七份评审 P1-02)。
     """
     if not drafts:
         return []
@@ -92,7 +98,7 @@ async def materialize(
             "auth_draft_alias_is_participant_label",
             "引用名是本次保存的场景声明的参与者标签,不能再登记成身份条目: "
             + "、".join(own) + " —— 换个名字")
-    clashes = await participants.declared_label_clashes(db, names)
+    clashes = await participants.label_clashes(db, names, viewer=viewer)
     if clashes:
         raise _err("auth_draft_alias_is_participant_label",
                    participants.taken_message(clashes))

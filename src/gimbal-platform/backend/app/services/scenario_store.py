@@ -219,6 +219,7 @@ async def create_in_transaction(
     forked_from_id: str | None = None,
     forked_from_owner_name: str | None = None,
     forked_from_at: "datetime | None" = None,
+    viewer: Any = None,
 ) -> ComposerScenario:
     """Insert a new scenario **without committing**(导入 W2/T1:建别名 +
     写 carry + 建场景单事务落库,场景导入 v2.3 方案 §6)。
@@ -278,7 +279,8 @@ async def create_in_transaction(
         await materialize(db, draft.auth_drafts, owner_id=owner_id,
                           project_id=project_id,
                           own_labels={lab for p in (_participants or [])
-                                      for lab in p["services"].values()})
+                                      for lab in p["services"].values()},
+                          viewer=viewer)
     # 入站参数契约写时校验(设计 §2.1):槽位 ⊆ vars 标量键
     run_params.validate_param_slots(
         draft.definition,
@@ -369,7 +371,8 @@ async def create(
             project_id=project_id,
             forked_from_id=forked_from_id,
             forked_from_owner_name=forked_from_owner_name,
-            forked_from_at=forked_from_at)
+            forked_from_at=forked_from_at,
+            viewer=viewer)
         await db.commit()
     except IntegrityError as e:
         await db.rollback()
@@ -435,7 +438,8 @@ async def update(
         await materialize(db, draft.auth_drafts, owner_id=user_id,
                           project_id=row.project_id,
                           own_labels=set(participants.resolve_labels(
-                              draft.definition)))
+                              draft.definition)),
+                          viewer=viewer)
     # 入站参数契约缺键保留(设计挂账:前端契约编辑面
     # 不接线):**逐键**判定 —— 请求未携带该键而存量行有值则保留存量
     # (防前端整包保存/适配操作把 API 侧维护的契约抹掉);显式携带

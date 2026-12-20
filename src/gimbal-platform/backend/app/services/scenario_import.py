@@ -851,7 +851,7 @@ async def land(
             # ref=默认账户(env 落平台默认环境;账户装载关系在服务注册
             # 页按 ref 配置,导入面不挂)
             await alias_svc.create_alias_in_transaction(
-                db, alias_name=name, catalog_names=catalog)
+                db, alias_name=name, catalog_names=catalog, viewer=user)
             alias_names.add(name)
             created_aliases.append(name)
             # carry 写接管集内的一致字面值(P7-②:敏感/不一致路径不落)
@@ -983,7 +983,7 @@ async def land(
     try:
         row = await scenario_store.create_in_transaction(
             db, draft, owner=user.display_name or user.username,
-            owner_id=user.id, project_id=target.id)
+            owner_id=user.id, project_id=target.id, viewer=user)
         await db.commit()
     except IntegrityError as e:
         # 按约束名分派:同事务还可能撞别名表

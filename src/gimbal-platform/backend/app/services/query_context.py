@@ -200,9 +200,12 @@ async def _resolve_participant_query_alias(
     (:func:`execution_context._resolve_participants`;这里只看这一个标签):
     标签同时是登记的身份条目名 → 409 ``participant_label_conflict``;映射到
     的条目已不存在 / 已改挂别的服务 → 409 ``participant_binding_stale``;
-    所选取的执行配置行里没有映射 → 409 ``participant_unmapped``。"""
+    所选取的执行配置行里没有映射 → 409 ``participant_unmapped``;生效的
+    项目默认执行配置用不了(项目已归档 / 当前用户没有这个项目的执行面)→
+    404 ``exec_config_not_found``,不降级成「没有配置」去用别的身份(与
+    执行面同码;第十七份评审 P2-01:此前这个异常没人接,落到 500)。"""
     from ..services import participants
-    from ..services.exec_config import load_choice
+    from ..services.exec_config import ExecConfigNotFound, load_choice
 
     clash = await participants.registered_clashes(db, {label})
     if clash:
@@ -211,7 +214,14 @@ async def _resolve_participant_query_alias(
             participants.clash_message(clash), status=409)
     bases = await participants.base_services_of(
         db, {service for _k, _d, service in declared.values()})
-    exec_cfg = await load_choice(db, user_id, project_id, None)
+    try:
+        exec_cfg = await load_choice(db, user_id, project_id, None)
+    except ExecConfigNotFound as e:
+        raise QueryContextError(
+            "exec_config_not_found",
+            f"参与者「{label}」的映射取不到:场景所属项目的默认执行配置不可用"
+            f"(项目已归档,或当前用户没有这个项目的执行权限)—— {e}",
+            status=404) from e
     mapping = participants.slot_map_for(
         declared, exec_cfg.participants if exec_cfg is not None else None, bases)
     stale = await participants.stale_targets(

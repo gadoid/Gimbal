@@ -138,7 +138,8 @@ async def create_alias(
             db, alias_name=body.alias_name,
             kind=body.kind, base_service=body.base_service,
             env_id=body.env_id, ref_mode=body.ref_mode,
-            ref_username=body.ref_username, display=body.display)
+            ref_username=body.ref_username, display=body.display,
+            viewer=user)
     except UnknownBaseService as e:
         # 强约束:裸声明不猜;plate 不可达且主档未登记时不能登记
         # (kind=external 不受此约束 —— 第三方无目录概念)

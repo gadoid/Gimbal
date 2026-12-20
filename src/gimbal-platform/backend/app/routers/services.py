@@ -800,7 +800,7 @@ async def put_service_instance(
                 db, alias_name=ident.alias_name, kind=svc.kind,
                 base_service=service, env_id=env_id,
                 ref_mode=ident.ref_mode, ref_username=ident.ref_username,
-                display=ident.display)
+                display=ident.display, viewer=user)
         except UnknownBaseService as e:
             raise HTTPException(status.HTTP_409_CONFLICT, {
                 "code": "unknown_base_service", "message": str(e)}) from e

@@ -919,3 +919,36 @@ async def test_query_face_keeps_the_ambiguity_rule(
     assert (kind, ctx.query_alias) == ("ok", OTHER)
     kind, ctx = await _ctx(sid, uid, query_alias=BOUND)
     assert (kind, ctx.query_alias) == ("ok", BOUND)
+
+
+async def test_query_face_reports_an_unusable_default_config(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """项目归档后(第十七份评审 P2-01):项目默认执行配置行还在,但项目不再
+    active → use 面拒(exec_config.load_choice 抛 ExecConfigNotFound)。执行
+    面对这种情形是 exec_config_not_found(派发 404 / 预检 exec_config_error);
+    取数面此前没人接这个异常 → 500。现在同码 404,**不降级**成「没有配置」
+    去用别的身份取数。归档前同一条取数是通的(对照)。"""
+    h, uid, _sid0, _scheme_id = await _pair(client, "pr_arch", "sc-pr-arch0")
+    # 默认空间不可归档 —— 另建一个私有项目,场景建在它里面
+    pid = (await client.post("/api/projects", headers=h, json={
+        "name": "归档样本", "kind": "private", "description": ""})).json()["id"]
+    sid = "sc-pr-arch"
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h, json=_draft(sid))
+    assert r.status_code in (200, 201), r.text
+    await _project_default(pid, mapping={"maker": BOUND})
+
+    kind, ctx = await _ctx(sid, uid)                      # 归档前:映射解析得到
+    assert (kind, ctx.query_alias) == ("ok", BOUND)
+
+    r = await client.post(f"/api/projects/{pid}/archive", headers=h)
+    assert r.status_code in (200, 201), r.text
+
+    kind, err = await _ctx(sid, uid)
+    assert (kind, err.code, err.status) == (
+        "err", "exec_config_not_found", 404)
+    assert LABEL in err.message and "默认执行配置不可用" in err.message
+    r = await client.get("/api/query-views/v1/rows",
+                         params={"scenarioId": sid, "stepIndex": 0}, headers=h)
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "exec_config_not_found"

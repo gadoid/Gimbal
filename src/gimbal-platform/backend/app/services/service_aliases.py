@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as sa_delete, func, or_
 from sqlalchemy import select
@@ -112,6 +112,7 @@ async def create_alias_in_transaction(
     ref_mode: str = "default",
     ref_username: str = "",
     display: str = "",
+    viewer: Any = None,
 ) -> ServiceIdentity:
     """Insert a new identity **without committing**(导入 W2/T2:建条目+写
     carry+建场景单事务落库,场景导入 v2.3 方案 §6)。
@@ -128,10 +129,11 @@ async def create_alias_in_transaction(
     名字不能是存量场景声明的参与者标签(与身份条目名共用命名空间,映射
     来源第二步第二片):撞了抛 :class:`participants.ParticipantLabelTaken`
     (``ValueError`` 的子类),不落库。条目路由 / 实例建身份 / 导入建条目
-    都经这里 —— 登记入口的唯一收口。"""
+    都经这里 —— 登记入口的唯一收口。``viewer`` = 发起登记的请求人:报错
+    只给 TA 读得到的场景的明细(第十七份评审 P1-02;不传 = 都不给)。"""
     from . import participants
 
-    clashes = await participants.declared_label_clashes(db, [alias_name])
+    clashes = await participants.label_clashes(db, [alias_name], viewer=viewer)
     if clashes:
         raise participants.ParticipantLabelTaken(
             participants.taken_message(clashes))
@@ -197,6 +199,7 @@ async def create_alias(
     ref_mode: str = "default",
     ref_username: str = "",
     display: str = "",
+    viewer: Any = None,
 ) -> dict:
     """提交包装器(W2/T2):条目路由用;导入流水线走
     :func:`create_alias_in_transaction` 自管事务。旧 ``slot`` 参数随
@@ -204,7 +207,8 @@ async def create_alias(
     row = await create_alias_in_transaction(
         db, alias_name=alias_name, kind=kind,
         base_service=base_service, env_id=env_id,
-        ref_mode=ref_mode, ref_username=ref_username, display=display)
+        ref_mode=ref_mode, ref_username=ref_username, display=display,
+        viewer=viewer)
     await db.commit()
     await db.refresh(row)  # server_default 时间列:刷新防异步懒加载
     kind_row = (await db.execute(

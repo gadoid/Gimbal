@@ -16,8 +16,8 @@
   存下(显式映射保留,导入与复制时按同一规则校验撞名)。标签与身份条目名
   共用命名空间(不能带点):撞名报错,不由新声明接管旧引用 —— 两个方向
   都拦:场景保存时查已登记的条目名(:func:`check_and_normalize`),登记
-  条目时查存量场景声明的标签(:func:`declared_label_clashes`,第二步
-  第二片;此前只拦前一个方向)。
+  条目时查存量场景声明的标签(:func:`label_clashes`,第二步
+  第二片;此前只拦前一个方向;报错只给请求人读得到的场景的明细)。
 * 参与者步骤就是普通步骤:``call.service`` = 基础服务名,请求头里是
   ``${auth.<标签>.token}``。引擎与 Plate 看到的与直引没有区别 —— 标签在
   ``config.users`` 里由平台物化,账户来自执行配置的参与者映射
@@ -34,12 +34,16 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.service_identity import ServiceIdentity
 from .auth_ref_scan import step_auth_refs
+
+if TYPE_CHECKING:
+    from ..models.composer_scenario import ComposerScenario
 
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
 # 与身份条目名共用命名空间:字符集同 auth_ref_scan._AUTH_RE 的标签段
@@ -251,11 +255,32 @@ class ParticipantLabelTaken(ValueError):
     (``participant_label_conflict`` / ``auth_draft_alias_is_participant_label``)。"""
 
 
-async def declared_label_clashes(
+@dataclass(frozen=True)
+class LabelClashes:
+    """登记名与存量场景声明的参与者标签撞名的清单(请求面的那份)。
+
+    ``visible``:请求人读得到的那部分场景 —— 标签 → 说明清单(每条
+    「<场景 id>(<参与者键> × <服务>)」,两侧都排序);``hidden``:请求人
+    **读不到**的那部分 —— 标签 → 场景数(去重计;存量场景的标签在场景内
+    唯一,通常就是行数),不带任何场景信息(第十七份评审 P1-02:撞名检查是
+    全局的,但别人私有场景的 id / 参与者键 / 服务名不能随报错泄露给无权读取
+    的人;这个数只在有明细时才随文案给出,见 :func:`taken_message`)。"""
+
+    visible: dict[str, list[str]]
+    hidden: dict[str, int]
+
+    def __bool__(self) -> bool:
+        return bool(self.visible or self.hidden)
+
+    def labels(self) -> list[str]:
+        return sorted(set(self.visible) | set(self.hidden))
+
+
+async def _clash_rows(
     db: AsyncSession, names: Iterable[str],
-) -> dict[str, list[str]]:
-    """``names`` 里已是存量场景声明的参与者标签的 → 标签 → 说明清单
-    (每条「<场景 id>(<参与者键> × <服务>)」,两侧都排序)。
+) -> list[tuple[str, ComposerScenario, str, str]]:
+    """``names`` 里已是存量场景声明的参与者标签的 → (标签, 场景行, 参与者
+    键, 服务)。**不看请求人** —— 裁剪在调用方。
 
     只看库里的场景行(未保存的编辑态不参与);声明不合法的条目按读面的
     宽容解析跳过(:func:`declared_of`),保存面由写面把关。粗筛走载荷文本
@@ -263,7 +288,7 @@ async def declared_label_clashes(
     全表扫可接受;场景上万之后再考虑索引。"""
     wanted = {n for n in names if n}
     if not wanted:
-        return {}
+        return []
     from sqlalchemy import Text
 
     from ..models.composer_scenario import ComposerScenario
@@ -274,27 +299,73 @@ async def declared_label_clashes(
         return f'%"{escaped}"%'
 
     text = cast(ComposerScenario.payload, Text)
-    stmt = select(ComposerScenario.scenario_id, ComposerScenario.payload).where(
+    stmt = select(ComposerScenario).where(
         or_(*[text.like(_lit(name), escape="\\") for name in sorted(wanted)]))
-    out: dict[str, list[str]] = {}
-    for scenario_id, payload in (await db.execute(stmt)).all():
+    out: list[tuple[str, ComposerScenario, str, str]] = []
+    for row in (await db.execute(stmt)).scalars():
         # 行里存的是容器 {definition, orchestration};声明在 definition.config
+        payload = row.payload
         defn = payload.get("definition") if isinstance(payload, dict) else None
         for p in declared_of(defn):
             for service, label in p.services.items():
                 if label in wanted:
-                    out.setdefault(label, []).append(
-                        f"{scenario_id}({p.key} × {service})")
+                    out.append((label, row, p.key, service))
+    return out
+
+
+async def declared_label_clashes(
+    db: AsyncSession, names: Iterable[str],
+) -> dict[str, list[str]]:
+    """``names`` 里已是存量场景声明的参与者标签的 → 标签 → 说明清单
+    (每条「<场景 id>(<参与者键> × <服务>)」,两侧都排序)—— **完整明细,
+    不看请求人**:审计脚本 / 管理核对用。请求面要用 :func:`label_clashes`
+    (按请求人的读取权限裁剪)。"""
+    out: dict[str, list[str]] = {}
+    for label, row, key, service in await _clash_rows(db, names):
+        out.setdefault(label, []).append(f"{row.scenario_id}({key} × {service})")
     return {label: sorted(owners) for label, owners in sorted(out.items())}
 
 
-def taken_message(clashes: dict[str, list[str]]) -> str:
-    """登记侧撞名的提示(:func:`declared_label_clashes` 的结果 → 文案)。"""
+async def label_clashes(
+    db: AsyncSession, names: Iterable[str], *, viewer: Any = None,
+) -> LabelClashes:
+    """同 :func:`declared_label_clashes` 的撞名判定,清单按请求人裁剪:
+    请求人读得到的场景才给明细,读不到的只计场景数。
+
+    ``viewer`` = 发起登记的请求人。**不传 = 全部按读不到处理**(fail-closed:
+    漏传只会少说话,不会泄露);读取判定与场景读面同一个函数
+    (``routers._ownership.can_read_scenario_row``,表 B scenario.read)。"""
+    from ..routers._ownership import can_read_scenario_row
+
+    visible: dict[str, list[str]] = {}
+    unreadable: dict[str, set[str]] = {}     # 标签 → 读不到的场景 id(按场景计)
+    for label, row, key, service in await _clash_rows(db, names):
+        if viewer is not None and await can_read_scenario_row(db, viewer, row):
+            visible.setdefault(label, []).append(
+                f"{row.scenario_id}({key} × {service})")
+        else:
+            unreadable.setdefault(label, set()).add(row.scenario_id)
+    return LabelClashes(
+        {label: sorted(owners) for label, owners in sorted(visible.items())},
+        {label: len(ids) for label, ids in sorted(unreadable.items())})
+
+
+def taken_message(clashes: LabelClashes) -> str:
+    """登记侧撞名的提示(:func:`label_clashes` 的结果 → 文案)。读不到的那部分
+    不带场景 id / 参与者键 / 服务名;**一条明细都没有时连有几个都不说** ——
+    「名字被占」是登记人必须知道的,别人的场景有多少不是。有明细时才另计
+    读不到的个数(登记人看得出换个名字之外还有没有别的路)。"""
+    head = ("名字已是场景声明的参与者标签,不能登记为身份条目 —— 运行时无从"
+            "判断步骤引用的是哪一个;")
+    if not clashes.visible:
+        return head + "请换个条目名。"
     who = "、".join(
-        f"{label}(场景 {'、'.join(owners)})" for label, owners in clashes.items())
-    return ("名字已是场景声明的参与者标签,不能登记为身份条目 —— 运行时无从"
-            "判断步骤引用的是哪一个;请换个条目名(或改场景里的参与者键): "
-            + who)
+        f"{label}(场景 {'、'.join(owners)})" for label, owners in clashes.visible.items())
+    tail = "请换个条目名(或改场景里的参与者键): " + who
+    n_hidden = sum(clashes.hidden.values())
+    if n_hidden:
+        tail += f"(另有 {n_hidden} 个你无权查看的场景也声明了这些标签)"
+    return head + tail
 
 
 async def base_services_of(db: AsyncSession, names: set[str]) -> dict[str, str]:
