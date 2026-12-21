@@ -98,6 +98,54 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-21 09:2x — 拉取 `20c100f0` 重启后端 + 前端换包(无迁移;Plate 未动)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉取最新实现 重新 部署平台前后端」。部署树 `/root/gimbal` 工作树干净、
+  本地头 `bb02f264`,`git pull --ff-only` 快进 42 笔到远端头 `20c100f0`;线上那一轮起于 `88be38fc`(12-16 09:2x,后端进程一直是
+  pid 848709),所以这一轮带上线的范围是 `88be38fc..20c100f0` 共 92 笔 —— 台账 §3.104～§3.134 全部:Runner 拆分第一步
+  S0～S5、第十～二十三份外部评审的整改、第二步「映射来源」第一片与第二片(参与者界面)。**无新迁移**:范围内没有 alembic
+  版本文件,代码 head = live `alembic current` = `0081_project_join (head)`,不动库、无 dump。**无依赖变更**:requirements /
+  pyproject / package.json / package-lock 在范围内未动(lockfile 最后一次是 12-01 的 `e0159c32`),没有装包。**Plate 未动**:
+  `src/gimbal_plate`、`src/gimbal-plate`、`src/gimbal` 与 `systems/`、`types/`、`plugins/` 在范围内零变化,进程仍是 12-15 12:3x
+  轮起的那个(pid 3987908),`plate/artifacts` 远端头 = 检出 = `105b782b`,`/plate/healthz` 经 :8188 200。部署前只读核对:拉取后
+  远端头 = 本地头;执行记录在途 0(近 7 天 0)、集成订阅 0 行(只读事务,只取计数);范围内新增的两个只读审计脚本各跑一遍 ——
+  `audit_cross_env_subscriptions.py`:订阅 0、跨环境换用 0(`85d2f37d` 的提交说明要求升级前跑:清单里的订阅升级后第一次运行
+  会暂停 `precheck_config`);`audit_stale_exec_config_bindings.py`:执行配置 3 行,失效绑定 / 服务名重复 / 服务名带空白均 0。
+  **顺序:先重启后端、再换前端包**(`85d2f37d` 纯后端可单独部署;`9fabc58e` 前端依赖本轮后端)。拉取后的干净树上的门槛:后端
+  契约三道全绿(`gen_api_contract.py check`、`gen_frontend_contract.py --check`、`check_api_doc.py`);前端 vue-tsc 0 /
+  eslint 0 / vitest 253 文件 2866 passed + 1 skipped(299.6 秒,`--maxWorkers=2`,node v22.23.3;与顶端代码提交 `1ff13d8d`
+  自记的数字一致)→ vite build 26.2 秒(v6.4.6,2001 个模块)。部署当时没有跑后端全量(用户指示里没有「跑一遍前后端全量」);
+  **部署之后补跑了两遍**(同日,用户指示「完成最后的收尾工作」):一次性测试库 `gimbal_deploytest_20261221`(建 → 跑 → 删,
+  不碰共享库),`pytest -n 8`,跑的就是 `20c100f0` 的后端代码(工作树里后端零改动)。第一遍 **4437 通过 / 2 跳过 / 1 败**
+  (595.66 秒):败的是 `tests/test_service_aliases.py::test_alias_credential_injected_from_executor_pool` —— 全量跑到
+  94%～95% 时 `wait_until` 的 5 秒窗口超时,teardown 日志里那一行随即执行完(exit=0、passed=1);单放 3 次全过
+  (2.7～5.6 秒),整个文件串行 10 条全过 —— 并行负载下的等待超时,与被测逻辑无关(同类见台账 §3.119),没有改用例。
+  第二遍 **4438 通过 / 2 跳过 / 0 败**(556.87 秒)。两条跳过都是「需要真 gimbal CLI」
+  (`tests/test_run_injectable_wire.py:82`、`:168`);比台账 §3.132 的 3 条少一条,是
+  `tests/test_scenario_import_roundtrip_local.py` 的 Plate 回环用例 —— 这台机器上 Plate 可达,它不跳过、跑了且通过。
+  ruff 基线门没有重跑。
+  后端:`systemctl restart gimbal-platform`(09:23:23,优雅停机 drained 3 in-flight dispatcher(s)),09:23:29
+  `Application startup complete`,中断约 6 秒,启动日志与部署窗口内 0 ERROR / 0 WARNING / 0 5xx;`/api/health` 直连与经
+  :8188 均 200;未登录的 `/api/auth/me`、`/api/admin/authz/reference` 经 :8188 均 401;live `/openapi.json` **245 路径 / 315
+  个方法**,路径与方法集合重启前后都与契约快照一致,完整 JSON **重启前不等、重启后逐项相等**;对旧进程只差两个路径的定义
+  (`GET /api/service-aliases` 多了 `alias` 查询参数、`POST /api/runs/preview`)与四个 schema(`PrecheckItem` /
+  `PrecheckResult` / `RunRequest` / `SystemSubConfig`)。前端:vite build → 新包先拷到 `dist.new-20261221-0924`、**352 个文件**
+  sha256 与构建产物全同后 09:29:54 换入(两次改名相隔约 60 毫秒),入口 `index-Dvfo3D7L.js`(上轮 `index-Ce566MOK.js`;
+  147 个带哈希的文件换了名字,同路径的 205 个里只有 `index.html` 内容变了);:8188 入口 HTML 与 dist 逐字节一致
+  (`Cache-Control: no-cache`)、**全部 352 个文件**经 :8188 取回的 sha256 与包内相同、旧入口取回 404、新入口 200 且带长缓存
+  (`max-age=2592000` + `public, immutable`)、`/login` 200、`/admin/authz` 与 `/projects/7/exec-configs` 回落 SPA 壳 200、
+  `/api/health` 经 :8188 200、`GET /api/admin/authz/reference` 经 :8188 401、`/plate/healthz` 经 :8188 200。**浏览器冒烟
+  (只到登录页;往轮都记「浏览器实测未做」)**:主机上 Playwright 自带的 Chromium(Chrome for Testing 156.0.8078.4,无头)
+  加载 `http://127.0.0.1:8188/login`,DOM 里挂的是新入口脚本,登录卡完整渲染(用户名 / 密码 / 登录 / 立即注册),控制台
+  0 报错 / 0 警告,截图看过。没有登录(没有测试账号,不往共享库建数据),登录后的页面没有实测。nginx error.log 在
+  09:30:22 / 09:30:41 各有一行旧入口 `open() ... failed (2: No such file or directory)`,是本轮自己探「旧入口 404」
+  留下的(来源 127.0.0.1),不是用户请求。旧包留 `dist.bak-20261221-0924`(整目录改名,备份就是换包前的线上包,352 个文件;
+  换包前核对过它与换包前的线上包逐文件一致)。回滚:只回前端 → 恢复 `dist.bak-20261221-0924` 即可(旧前端配新后端是支持的
+  组合);要回后端 → 回到 `88be38fc` 重启,**并把前端一起回到旧包**(新前端依赖本轮后端)。已开着页面的人刷新一次即拿到
+  新包。备份目录按「保留最近两份」清过(同日,用户指示「完成最后的收尾工作」):删掉 4 份最旧的
+  (`dist.bak-20261209-0927`、`dist.bak-20261209-1227`、`dist.bak-20261210-0912`、`dist.bak-20261215-1232` —— 都是
+  git 里有的提交构建出来的换包前线上包,各 8.4 MB),留 `dist.bak-20261216-0923`(上一轮的回滚点)与
+  `dist.bak-20261221-0924`(本轮的回滚点)。本记录已入库并推送(自己的哈希记不进自己,见 git log)。
+
 - **2026-12-16 09:2x — 拉取 `88be38fc` 重启后端 + 前端换包(无迁移;Plate 未动)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉取最新实现,跑一遍 前后端全量,没问题的话重新部署」。部署树 `/root/gimbal`
   从 `fbb71a68` 快进四笔到远端头 `88be38fc`(`b642f818` runbook 记录、`b1701b34` 生效执行上下文收成单一出处、`966b7bf9`
@@ -122,7 +170,7 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
   404、`/login` 200、`/admin/authz` 与 `/projects/7/exec-configs` 回落 SPA 壳 200、`/api/health` 经 :8188 200、
   `GET /api/admin/authz/reference` 经 :8188 401。旧包留 `dist.bak-20261216-0923`(整目录改名,备份就是换包前的线上包,
   352 个文件)。回滚:前端恢复 `dist.bak-20261216-0923`;后端回到 `4d652d2b` 重启即可(无 schema 变化;两端要一起回)。
-  浏览器实测未做(没有测试账号,不往共享库建数据);已开着页面的人刷新一次即拿到新包。**本记录未提交**(等用户指示)。
+  浏览器实测未做(没有测试账号,不往共享库建数据);已开着页面的人刷新一次即拿到新包。**本记录已随 `5b7eb795` 入库**(原文写「未提交」,入库时没有改;2026-12-21 更正)。
 
 - **2026-12-15 20:5x — 拉取 `fbb71a68` 本机三服务起服(无迁移;本机 Windows 开发机部署轮,
   非 :8188 部署契约)**
