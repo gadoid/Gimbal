@@ -392,8 +392,10 @@ async def test_graph_snapshot(client, monkeypatch):
                     "execConfigId": "<缺>", "execSlotMap": {},
                     "execCircledAliases": [], "execCarryOverrides": None,
                     "execCarryRemovals": None, "resolvedServices": {}}
-    # 次数基线:环境 2 次、地址 2 次(逐单元物化各 1 + 路由层预计算 1)
-    assert (lookups.env, lookups.urls) == (2, 2), vars(lookups)
+    # 次数基线:环境 3 次(派发前逐单元判定 1 —— 第二十四轮评审 P2-01:单元内
+    # 标签混拼在派发前就拒,这一步多查一次;+ 逐单元物化 1 + 路由层预计算 1)、
+    # 地址 2 次(逐单元物化 1 + 路由层预计算 1)
+    assert (lookups.env, lookups.urls) == (3, 2), vars(lookups)
 
 
 # ── ⑥ 集成订阅 ────────────────────────────────────────────────────

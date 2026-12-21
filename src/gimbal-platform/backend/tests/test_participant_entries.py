@@ -17,17 +17,33 @@ test_participant_unsupported。当前已接:
 from __future__ import annotations
 
 import sqlalchemy as sa
+from app.core import db as db_module
+from app.models.execution import Execution
+from app.services import graph_dispatch
 
+from tests.helpers import make_draft, register_and_login
 from tests.helpers import wait_until as _wait
+from tests.test_access_tokens import _user_id
 from tests.test_exec_config_chain import _last_cfg
 from tests.test_participant_resolution import (
     BOUND,
+    DECL,
     LABEL,
+    OTHER,
     _no_execution,
     _pair,
     _project_default,
 )
-from tests.test_precheck_dispatch_consistency import _scenario_project_id
+from tests.test_precheck_dispatch_consistency import (
+    SVC,
+    _account,
+    _deploy,
+    _env,
+    _identity,
+    _instance,
+    _scenario_project_id,
+    _step,
+)
 from tests.test_run_m1_capabilities import _patch_launch_capture
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
     PlateMock,
@@ -199,3 +215,242 @@ async def test_graph_run_entry_follows_the_unified_context(
     assert ex.status == "done", (ex.status, ex.last_error)
     users = launched[0]["units"][0]["scenario"]["config"]["users"]
     assert users[LABEL]["username"] == "pe_graph-t24-a"
+
+
+# ── 第二十四轮外部评审(2026-12-21):编排单元的账户与环境只认自己的 ──────
+#
+# P1-01:单元映射到的条目解不到账户(缺账户 / 歧义)时,整图凭证合并把别的
+# 单元**同名声明标签**的账户补了进来 —— B 的执行配置指定了另一个身份,物化
+# 出来用的却是 A 的账户。这里钉三件事:合并不补(物化层)、发起在派发前拒
+# (个人池与项目池同闸,与编排图入口一致)、校验面逐单元报(不再被别的单元
+# 的同名标签掩盖)。
+# P2-01:单元内环境混拼此前只在 Worker 物化时判(校验面 error、发起却受理,
+# 最终收成 plate_rejected、领域原因丢失)—— 派发前逐单元判,与其余领域结论
+# 同位 409 env_mixed(带 unit 与 identities)。
+
+SHARED = "shared-maker"     # 两个场景共用的声明标签(自定义标签,不是条目名)
+
+
+async def _same_label_two_units(client, username: str, sid_a: str, sid_b: str, *,
+                                b_account: bool = True) -> tuple[dict, int, str, str]:
+    """同一用户、同一项目(私有空间)下两个场景:声明标签 ``SHARED`` 相同、
+    参与者键不同(maker / checker);项目默认行把两个键映射到不同条目
+    (t24-a / t24-b)。``b_account=False`` = t24-b 只有条目、没有账户。
+    返回 (请求头, 用户 id, 场景 a 的 id, 场景 b 的 id)。"""
+    h = await register_and_login(client, username, "pw123456")
+    uid = await _user_id(username)
+    env = await _env(f"env-{username}")
+    await _identity(BOUND, env, f"{username}-{BOUND}")
+    await _account(uid, env, f"{username}-{BOUND}")
+    await _identity(OTHER, env, f"{username}-{OTHER}")
+    if b_account:
+        await _account(uid, env, f"{username}-{OTHER}")
+    await _deploy(env)
+    await _instance(env)
+    for sid, key, display in ((sid_a, "maker", "制单人"),
+                              (sid_b, "checker", "复核人")):
+        draft = make_draft(sid, steps=[_step(SHARED)])
+        draft["definition"]["config"]["participants"] = [
+            {"key": key, "display": display, "services": {SVC: SHARED}}]
+        r = await client.post("/api/scenarios", headers=h, json=draft)
+        assert r.status_code in (200, 201), r.text
+    pid = await _scenario_project_id(sid_a)
+    assert await _scenario_project_id(sid_b) == pid
+    await _project_default(pid, mapping={"maker": BOUND, "checker": OTHER},
+                           circled=(BOUND, OTHER))
+    return h, uid, sid_a, sid_b
+
+
+async def _mk_orch_suite_of(client, h: dict, units: dict[str, str],
+                            name: str) -> int:
+    """编排模式场景集:``units`` = {场景 id: 单元 ref}。"""
+    r = await client.post("/api/suites", headers=h,
+                          json={"name": name, "description": ""})
+    assert r.status_code in (200, 201), r.text
+    suite_id = r.json()["suiteId"]
+    r = await client.put(f"/api/suites/{suite_id}/composition", headers=h, json={
+        "rev": 0, "mode": "compose",
+        "members": [{"scenarioId": s} for s in units],
+        "modeConfig": {"units": {s: {"ref": ref} for s, ref in units.items()}}})
+    assert r.status_code == 200, r.text
+    return suite_id
+
+
+async def _no_suite_execution(suite_id: int) -> None:
+    async with db_module.SessionLocal() as s:
+        assert (await s.execute(
+            sa.select(Execution.id).where(Execution.suite_id == suite_id))
+        ).scalar_one_or_none() is None
+
+
+async def _executions_of(uid: int) -> int:
+    async with db_module.SessionLocal() as s:
+        return (await s.execute(
+            sa.select(sa.func.count()).select_from(Execution)
+            .where(Execution.owner_id == uid))).scalar_one()
+
+
+async def test_units_each_load_their_own_account_for_the_same_label(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """对照组:两个单元声明同一个标签、映射到不同条目,账户都在 —— 各自
+    装载自己的账户(整图并集不改变本单元自己的那一格)。"""
+    h, _uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u2_ok", "sc-pe-u2-ok-a", "sc-pe-u2-ok-b")
+    suite_id = await _mk_orch_suite_of(
+        client, h, {sid_a: "a", sid_b: "b"}, "同标签两单元")
+    r = await client.post(f"/api/suites/{suite_id}/validate", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True, r.json()
+
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    r = await client.post(f"/api/suites/{suite_id}/run", headers=h)
+    assert r.status_code == 201, r.text
+    ex = await _wait_final(r.json()["executionId"])
+    assert ex.status == "done", (ex.status, ex.last_error)
+    users = {u["ref"]: u["scenario"]["config"]["users"] for u in launched[0]["units"]}
+    assert users["a"][SHARED]["username"] == "pe_u2_ok-t24-a", users
+    assert users["b"][SHARED]["username"] == "pe_u2_ok-t24-b", users
+
+
+async def test_a_unit_without_its_own_account_never_borrows_the_same_label(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """物化层:t24-b 只有条目、没有账户 —— 单元 b 不注入这个标签,也**不借**
+    单元 a 的同名标签(此前合并时 seen 只收「成功装载的凭证」,a 的账户被补进
+    b)。不同声明名之间的整图共享照旧。"""
+    _h, uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u2_gap", "sc-pe-u2-gap-a", "sc-pe-u2-gap-b", b_account=False)
+    async with db_module.SessionLocal() as s:
+        graph = await graph_dispatch.materialize_graph(s, uid, {
+            "mode": "aggregate",
+            "units": [{"ref": "a", "scenarioId": sid_a},
+                      {"ref": "b", "scenarioId": sid_b}]})
+    users = {u["ref"]: (u["scenario"]["config"].get("users") or {})
+             for u in graph["units"]}
+    assert users["a"][SHARED]["username"] == "pe_u2_gap-t24-a", users
+    assert SHARED not in users["b"], users
+
+
+async def test_validation_names_the_unit_whose_own_account_is_missing(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """校验面逐单元判:t24-b 没有账户 → auth_alias_unresolved 只点名单元 b
+    (此前全图别名求并集:a 解到了,b 的同名标签缺失就被掩盖)。"""
+    h, _uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u2_val", "sc-pe-u2-val-a", "sc-pe-u2-val-b", b_account=False)
+    suite_id = await _mk_orch_suite_of(
+        client, h, {sid_a: "a", sid_b: "b"}, "缺账户校验")
+    r = await client.post(f"/api/suites/{suite_id}/validate", headers=h)
+    assert r.status_code == 200, r.text
+    items = [i for i in r.json()["items"] if i["code"] == "auth_alias_unresolved"]
+    assert [(i["refs"], i["units"]) for i in items] == [(["b"], [sid_b])], items
+    assert SHARED in items[0]["message"], items
+
+
+async def test_launch_refuses_before_dispatch_when_a_units_own_account_is_missing(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """发起面:个人凭证池下单元 b 自己的账户缺失 —— 与项目池、与编排图入口
+    同闸,派发前 409 auth_aliases_missing(credentialSource=personal),不建
+    执行(此前个人池不拦,受理后在执行期才失败,或串用单元 a 的账户)。"""
+    h, _uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u2_run", "sc-pe-u2-run-a", "sc-pe-u2-run-b", b_account=False)
+    suite_id = await _mk_orch_suite_of(
+        client, h, {sid_a: "a", sid_b: "b"}, "缺账户发起")
+    r = await client.post(f"/api/suites/{suite_id}/run", headers=h)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "auth_aliases_missing", detail
+    assert detail["credentialSource"] == "personal", detail
+    assert detail["aliases"] == [SHARED], detail
+    await _no_suite_execution(suite_id)
+
+
+async def test_launch_refuses_before_dispatch_when_a_units_target_is_ambiguous(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """发起面:单元 b 映射到的条目有两个候选账户、没有同标签唯一命中
+    (歧义同样不注入)—— 个人池下同样在派发前拒,码 auth_aliases_ambiguous。"""
+    h, uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u2_amb", "sc-pe-u2-amb-a", "sc-pe-u2-amb-b", b_account=False)
+    # 条目 t24-b 的标签是 env-pe_u2_amb;它的两个候选账户都挂在别的标签上
+    for n in ("x1", "x2"):
+        env2 = await _env(f"env-pe_u2_amb-{n}")
+        await _account(uid, env2, "pe_u2_amb-t24-b")
+    suite_id = await _mk_orch_suite_of(
+        client, h, {sid_a: "a", sid_b: "b"}, "歧义发起")
+    r = await client.post(f"/api/suites/{suite_id}/run", headers=h)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "auth_aliases_ambiguous", detail
+    assert detail["credentialSource"] == "personal", detail
+    assert detail["aliases"] == [SHARED], detail
+    await _no_suite_execution(suite_id)
+
+
+async def test_graph_run_entry_refuses_the_same_units_before_dispatch(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """对照(编排图入口本来就是双池同闸):同样的两个单元经 POST /api/runs
+    带 graph 发起,个人池缺账户同样 409 auth_aliases_missing、不建执行。"""
+    h, uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u2_gr", "sc-pe-u2-gr-a", "sc-pe-u2-gr-b", b_account=False)
+    body = {"scenarioId": sid_a, "dataSetIds": [],
+            "graph": {"mode": "aggregate",
+                      "units": [{"ref": "a", "scenarioId": sid_a},
+                                {"ref": "b", "scenarioId": sid_b}]}}
+    r = await client.post("/api/runs", headers=h, json=body)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "auth_aliases_missing", detail
+    assert detail["credentialSource"] == "personal", detail
+    assert detail["aliases"] == [SHARED], detail
+    assert await _executions_of(uid) == 0
+
+
+async def test_mixed_env_unit_is_refused_before_dispatch(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """编排单元里两个身份落在不同标签(第一步经参与者映射用 A,第二步直引
+    B):校验面 error env_mixed,发起面此前仍受理(混拼推迟到 Worker 物化才
+    判,收成 plate_rejected)—— 现在派发前逐单元判,场景集与编排图入口都
+    409 env_mixed(带 unit 与 identities,与库场景派发面同形状),不建执行。"""
+    username, sid = "pe_u_mix", "sc-pe-u-mix"
+    h = await register_and_login(client, username, "pw123456")
+    uid = await _user_id(username)
+    env1, env2 = await _env("env-u-mix-1"), await _env("env-u-mix-2")
+    for alias, env in ((BOUND, env1), (OTHER, env2)):
+        await _identity(alias, env, f"{username}-{alias}")
+        await _account(uid, env, f"{username}-{alias}")
+        await _deploy(env)
+        await _instance(env)
+    draft = make_draft(sid, steps=[_step(LABEL), _step(OTHER)])
+    draft["definition"]["config"]["participants"] = DECL
+    r = await client.post("/api/scenarios", headers=h, json=draft)
+    assert r.status_code in (200, 201), r.text
+    pid = await _scenario_project_id(sid)
+    await _project_default(pid, mapping={"maker": BOUND}, circled=(BOUND, OTHER))
+
+    suite_id = await _mk_orch_suite_of(client, h, {sid: "a"}, "混拼单元")
+    r = await client.post(f"/api/suites/{suite_id}/validate", headers=h)
+    assert r.status_code == 200, r.text
+    mixed = [i for i in r.json()["items"] if i["code"] == "env_mixed"]
+    assert mixed and mixed[0]["refs"] == ["a"], r.json()
+
+    r = await client.post(f"/api/suites/{suite_id}/run", headers=h)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "env_mixed" and detail["unit"] == "a", detail
+    assert detail["identities"] == {BOUND: env1, OTHER: env2}, detail
+    await _no_suite_execution(suite_id)
+
+    r = await client.post("/api/runs", headers=h, json={
+        "scenarioId": sid, "dataSetIds": [],
+        "graph": {"mode": "aggregate",
+                  "units": [{"ref": "a", "scenarioId": sid}]}})
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "env_mixed" and detail["unit"] == "a", detail
+    assert detail["identities"] == {BOUND: env1, OTHER: env2}, detail
+    assert await _executions_of(uid) == 0

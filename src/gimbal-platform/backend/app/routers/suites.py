@@ -1058,8 +1058,10 @@ async def _run_orchestration(
                 "message": "项目凭证只能用于你所在普通项目的 suite"})
         cred_project_id = suite.project_id
     # 逐单元的生效执行上下文(与物化同源):执行配置不可用、参与者缺口 /
-    # 撞名 / 映射失效在这里就按派发面同码拒,两种凭证池都查 —— 此前只在
-    # 选了项目凭证时走这一步,个人池要到执行期才失败(第三步开场)
+    # 撞名 / 映射失效、单元内标签混拼在这里就按派发面同码拒,两种凭证池
+    # 都查 —— 此前只在选了项目凭证时走这一步,个人池要到执行期才失败
+    # (第三步开场);混拼此前推迟到 Worker 物化才判,校验面报错而发起仍
+    # 受理(第二十四轮评审 P2-01)
     from ..services import graph_dispatch as _gd
     try:
         _missing, _ambig = await _gd.missing_auth_aliases(
@@ -1074,22 +1076,26 @@ async def _run_orchestration(
             "code": e.code, "message": str(e),
             **({"unit": e.unit} if e.unit else {}),
             **e.extra}) from None
-    if cred_project_id is not None:
-        if _ambig:
-            # 歧义独立报(此前误标「未登记」)
-            raise HTTPException(status_code=409, detail={
-                "code": "auth_aliases_ambiguous",
-                "message": ("以下身份条目命中多个候选账户(同引用多行且"
-                            "无同标签唯一命中),请调整条目环境标签或清理"
-                            "同名账户:" + "、".join(_ambig)),
-                "aliases": _ambig, "credentialSource": "project"})
-        if _missing:
-            raise HTTPException(status_code=409, detail={
-                "code": "auth_aliases_missing",
-                "message": ("以下身份条目项目凭证未登记,请项目管理员在"
-                            "项目配置页登记,或改用个人凭证:"
-                            + "、".join(_missing)),
-                "aliases": _missing, "credentialSource": "project"})
+    # 缺槽 / 歧义:两种凭证池同闸(与编排图入口 run_dispatcher.
+    # _resolve_auth_aliases 同一份码、文案与明细)。此前个人池不拦:单元
+    # 映射到的条目解不到账户时,整图凭证合并会拿别的单元的同名标签补位,
+    # 串用别人的账户(第二十四轮评审 P1-01)。
+    if _ambig:
+        # 歧义独立报(此前误标「未登记」)
+        raise HTTPException(status_code=409, detail={
+            "code": "auth_aliases_ambiguous",
+            "message": _gd.auth_aliases_ambiguous_message(_ambig),
+            "aliases": _ambig,
+            "credentialSource": ("project" if cred_project_id is not None
+                                 else "personal")})
+    if _missing:
+        raise HTTPException(status_code=409, detail={
+            "code": "auth_aliases_missing",
+            "message": _gd.auth_aliases_missing_message(
+                _missing, cred_project_id=cred_project_id),
+            "aliases": _missing,
+            "credentialSource": ("project" if cred_project_id is not None
+                                 else "personal")})
     # 评审六轮 P2-2:est 与物化乘法同语义(图级 nRuns 计入)—— 图级
     # 乘法不再绕过总 cap
     try:
@@ -1759,22 +1765,27 @@ async def validate_suite(
             from ..services.run_dispatcher import session_factory as _sf
             _ctxs = await gd.resolve_unit_contexts(
                 db, graph_spec, resolved, user.id)
-            _unit_auths = await gd.unit_exec_auths(
+            # 逐单元装载、逐单元判(不取全图并集):别的单元把同名标签解到
+            # 了,不算这个单元解到了 —— 此前对全图别名求差集,一个单元解到
+            # 就把另一个单元的缺槽掩盖掉(第二十四轮评审 P1-01)。
+            # §8.3:取用不校验标签 —— 无环境位(ADR-0003 #21:链位已删,
+            # 漏传 env_id 的 validate 恒 warn 缺陷不复存在)
+            _own_auths = await gd.unit_own_auths(
                 _sf, user.id, _ctxs, cred_project_id=cred_project_id)
-            aliases = list(dict.fromkeys(
-                a for _c in _ctxs for a in _c.auth_aliases))
-            if aliases:
-                # §8.3:取用不校验标签 —— 无环境位(ADR-0003 #21:
-                # 链位已删,漏传 env_id 的 validate 恒 warn 缺陷不复存在)
-                got = [a.alias for _one in _unit_auths for a in _one]
-                missing = set(aliases) - set(got)
-                if missing:
+            for _r, _c, _own in zip(resolved, _ctxs, _own_auths):
+                _got = {a.alias for a in _own}
+                _missing = sorted(a for a in _c.auth_aliases if a not in _got)
+                if _missing:
+                    _ref = _r["unit"]["ref"]
                     _via = ("项目凭证未登记,请项目管理员在项目配置页登记"
                             if cred_project_id is not None else
-                            "认证别名在你名下解不到(执行期以明确原因失败)")
+                            "认证别名在你名下解不到(发起会被拒绝,请先在"
+                            "「凭证管理」登记)")
                     items.append(_vitem(
                         "warn", "auth_alias_unresolved",
-                        f"{_via}:{sorted(missing)}"))
+                        f"{_via}:{_missing}",
+                        refs=[_ref],
+                        units=[ref2sid[_ref]] if _ref in ref2sid else None))
             graph = await gd.materialize_graph(
                 db, user.id, graph_spec, cred_project_id=cred_project_id)
             for e in _executor_compile(graph):

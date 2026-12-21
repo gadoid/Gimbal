@@ -1683,29 +1683,21 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
         raise Conflict(e.code, str(e), extra={
             **({"unit": e.unit} if e.unit else {}), **e.extra}) from None
     if _g_ambig:
-        # 歧义独立报(不误标「未登记」)
+        # 歧义独立报(不误标「未登记」);文案与场景集编排发起共用一份
         raise Conflict(
             "auth_aliases_ambiguous",
-            "以下身份条目命中多个候选账户(同引用多行且无同标签唯一"
-            "命中),请调整条目环境标签或清理同名账户:"
-            + "、".join(_g_ambig),
+            _gd.auth_aliases_ambiguous_message(_g_ambig),
             extra={"aliases": _g_ambig,
                    "credentialSource": ("project" if cred_project_id
                                         is not None else "personal")})
     if _g_missing:
-        if cred_project_id is not None:
-            raise Conflict(
-                "auth_aliases_missing",
-                "以下身份条目项目凭证未登记,请项目管理员在项目配置页"
-                "登记,或改用个人凭证:" + "、".join(_g_missing),
-                extra={"aliases": _g_missing,
-                       "credentialSource": "project"})
         raise Conflict(
             "auth_aliases_missing",
-            "以下身份条目在你的个人凭证池未登记,请先在「凭证管理」"
-            "登记后再发起编排:" + "、".join(_g_missing),
+            _gd.auth_aliases_missing_message(
+                _g_missing, cred_project_id=cred_project_id),
             extra={"aliases": _g_missing,
-                   "credentialSource": "personal"})
+                   "credentialSource": ("project" if cred_project_id
+                                        is not None else "personal")})
     return []      # 已按全图核对;锚点清单不再重复判
 
 

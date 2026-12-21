@@ -168,20 +168,20 @@ def unit_merged_bindings(graph_req: dict, unit: dict) -> dict[str, dict]:
 
 async def resolve_unit_contexts(
     db: AsyncSession, graph_req: dict, resolved: list[dict], owner_id: int,
-    *, resolve_env: bool = True,
 ) -> list[EffectiveContext]:
     """逐单元的生效执行上下文(第三步开场:编排的单元与库场景走同一条
     解析链,execution_context 单源)—— 绑定校验、注入清单、参与者来源、
-    标签在这里各解析一次;缺槽清单与物化共用同一份,不再各写一遍。
+    标签在这里各解析一次;派发前判定(missing_auth_aliases)与物化共用
+    同一份,不再各写一遍。
 
     执行配置取**单元场景所属项目**的默认行(单元没有显式选定的配置);
     方案显式绑定的账户组合已在 resolve_graph_units 垫进单元绑定,这里
     不再垫。领域结论与库场景派发面同码,抛 :class:`GraphDispatchError`
     (带 ``code`` 与单元 ref):执行配置不可用、绑定别名失效、参与者
     缺口 / 撞名 / 映射失效。参与者此前在这些入口上被整体拒绝
-    (``participant_unsupported``),现在与库场景同一份结论。
-    ``resolve_env`` = False:不解析标签(派发前的缺槽清单只要注入清单与
-    换算表;标签留给物化那一步,一个事实只算一次)。"""
+    (``participant_unsupported``),现在与库场景同一份结论。标签混拼不抛,
+    带在上下文里(``env`` 为 None、``env_mixed``),由调用面按各自的位置判
+    (派发前与物化时同一句;重放快照整图生效时不判)。"""
     from .exec_config import ExecConfigNotFound
     from .execution_context import (
         ParticipantBindingStale,
@@ -199,8 +199,7 @@ async def resolve_unit_contexts(
                 db, user_id=owner_id,
                 scenario_payload={"definition": r["composed"]},
                 project_id=r["scenario_row"].project_id, scheme=None,
-                request_bindings=unit_merged_bindings(graph_req, r["unit"]),
-                resolve_env=resolve_env)
+                request_bindings=unit_merged_bindings(graph_req, r["unit"]))
         except ExecConfigNotFound as e:
             raise GraphDispatchError(
                 f"单元 {ref} 执行配置不可用(exec_config_not_found): {e}",
@@ -231,13 +230,12 @@ async def resolve_unit_contexts(
     return ctxs
 
 
-async def unit_exec_auths(db_factory, owner_id: int, ctxs: list,
-                          *, cred_project_id: int | None = None) -> list[list]:
-    """逐单元的取用凭证:每单元按**自己的**注入清单与换算表
-    (``resolve_exec_auths``;参与者标签 / 换用目标折成取用条目,注入标签
-    保持声明名),再拿整图的并集 —— 与此前「全图凭证一次解析」同一口径,
-    单元之间的凭证互相可见;同一声明名的条目以本单元自己的为准(参与者
-    映射可以逐单元不同,全图一张表表达不了)。"""
+async def unit_own_auths(db_factory, owner_id: int, ctxs: list,
+                         *, cred_project_id: int | None = None) -> list[list]:
+    """逐单元**自己的**取用凭证(不合并):每单元按自己的注入清单与换算表
+    装载(``resolve_exec_auths``;参与者标签 / 换用目标折成取用条目,注入标签
+    保持声明名)。本单元映射到的条目解不到账户(缺账户 / 歧义)时,这一格里
+    就没有凭证 —— 校验面按这一份逐单元判缺槽,不取全图并集。"""
     own: list[list] = []
     for ctx in ctxs:
         own.append(
@@ -245,13 +243,22 @@ async def unit_exec_auths(db_factory, owner_id: int, ctxs: list,
                 db_factory, owner_id, ctx.auth_aliases,
                 cred_project_id=cred_project_id, slot_map=ctx.slot_map)
             if ctx.auth_aliases else [])
+    return own
+
+
+def merge_unit_auths(ctxs: list, own: list[list]) -> list[list]:
+    """整图并集:单元之间的凭证互相可见(与此前「全图凭证一次解析」同一
+    口径),但**本单元声明的注入标签只能由它自己的解析结果满足** —— 自己
+    解不到就空着,不让别的单元的同名标签补位(第二十四轮评审 P1-01:此前
+    所有权按「成功装载的凭证」判,单元 b 映射到的条目没有账户时,单元 a 的
+    同名标签被补进 b,b 用 a 的账户执行)。不同声明名之间的共享照旧;同一
+    声明名的条目以本单元自己的为准(参与者映射可以逐单元不同,全图一张表
+    表达不了)。"""
     out: list[list] = []
-    for i, mine in enumerate(own):
-        seen = {a.alias for a in mine}
+    for ctx, mine in zip(ctxs, own):
+        seen = set(ctx.auth_aliases)
         merged = list(mine)
-        for j, other in enumerate(own):
-            if j == i:
-                continue
+        for other in own:
             for a in other:
                 if a.alias not in seen:
                     seen.add(a.alias)
@@ -260,21 +267,63 @@ async def unit_exec_auths(db_factory, owner_id: int, ctxs: list,
     return out
 
 
+async def unit_exec_auths(db_factory, owner_id: int, ctxs: list,
+                          *, cred_project_id: int | None = None) -> list[list]:
+    """逐单元的取用凭证 = 自己装载的(:func:`unit_own_auths`)再取整图并集
+    (:func:`merge_unit_auths`)。"""
+    return merge_unit_auths(
+        ctxs, await unit_own_auths(
+            db_factory, owner_id, ctxs, cred_project_id=cred_project_id))
+
+
+def auth_aliases_ambiguous_message(names: list[str]) -> str:
+    """缺槽清单的歧义文案(场景集发起与编排图入口共用一份)。"""
+    return ("以下身份条目命中多个候选账户(同引用多行且无同标签唯一命中),"
+            "请调整条目环境标签或清理同名账户:" + "、".join(names))
+
+
+def auth_aliases_missing_message(names: list[str], *,
+                                 cred_project_id: int | None) -> str:
+    """缺槽清单的未登记文案:项目池指向项目凭证,个人池指向「凭证管理」。"""
+    if cred_project_id is not None:
+        return ("以下身份条目项目凭证未登记,请项目管理员在项目配置页登记,"
+                "或改用个人凭证:" + "、".join(names))
+    return ("以下身份条目在你的个人凭证池未登记,请先在「凭证管理」登记后"
+            "再发起编排:" + "、".join(names))
+
+
+def _env_mixed_error(ref: str, ctx: EffectiveContext) -> GraphDispatchError:
+    """单元内有效身份的标签不一致(混拼):与库场景派发面同码、同形状
+    (``identities`` = 条目名 → 标签),另带单元 ref。"""
+    from .env_chain import env_mixed_message
+    return GraphDispatchError(
+        f"单元 {ref} {env_mixed_message(ctx.env_mixed)}",
+        code="env_mixed", unit=ref, extra={"identities": dict(ctx.env_mixed)})
+
+
 async def missing_auth_aliases(
     db: AsyncSession, graph_req: dict, owner_id: int, *,
     cred_project_id: int | None = None,
 ) -> list[str]:
-    """编排的缺槽清单(派发 fail-fast 用):与 materialize_graph 同一份逐
-    单元上下文(``resolve_graph_units`` → ``resolve_unit_contexts``),每
-    单元的注入清单按自己的换算表折成取用条目后取并集,再对取用池
-    (``cred_project_id`` 非空 = 项目池,否则发起人个人池)求差集 ——
-    参与者标签、换用目标不是登记的条目名,按声明名去池里找会误报
-    「未登记」。缺槽 / 歧义按声明名回报。空清单 = 全部可取用。"""
+    """编排的派发前判定(两个入口共用:场景集编排发起、编排图入口):
+    与 materialize_graph 同一份逐单元上下文(``resolve_graph_units`` →
+    ``resolve_unit_contexts``)。
+
+    * 环境逐单元判:单元内有效身份的标签不一致 → ``env_mixed``(带单元
+      ref 与 ``identities``)。此前派发前不解析标签,混拼要到 Worker 物化
+      才判 —— 校验面报错、发起却受理,最后收成 plate_rejected、领域原因
+      丢失(第二十四轮评审 P2-01)。
+    * 缺槽清单:每单元的注入清单按自己的换算表折成取用条目后取并集,再对
+      取用池(``cred_project_id`` 非空 = 项目池,否则发起人个人池)求差集
+      —— 参与者标签、换用目标不是登记的条目名,按声明名去池里找会误报
+      「未登记」。缺槽 / 歧义按声明名回报。空清单 = 全部可取用。"""
     all_units = [*graph_req.get("before", []), *graph_req["units"],
                  *graph_req.get("after", [])]
     resolved = await resolve_graph_units(db, all_units, owner_id)
-    ctxs = await resolve_unit_contexts(
-        db, graph_req, resolved, owner_id, resolve_env=False)
+    ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
+    for r, ctx in zip(resolved, ctxs):
+        if ctx.env is None and ctx.env_mixed:
+            raise _env_mixed_error(r["unit"]["ref"], ctx)
     pick_names: dict[str, str] = {}          # 取用条目 → 一个引用它的声明名
     for ctx in ctxs:
         for a in ctx.auth_aliases:
@@ -377,8 +426,8 @@ async def materialize_graph(
     # §8.2 标签解析逐单元(上下文里已按**自身有效身份集合**解析:身份 >
     # 该单元场景项目默认 > 平台默认)。重放快照(``env`` 非空)仍整图
     # 生效 —— 快照就是当次执行的事实。混拼在单元内 → GraphDispatchError
-    # (派发前拒);查表失败该单元地址降级空表。
-    from .env_chain import env_mixed_message
+    # (派发前 missing_auth_aliases 已按同一句判过;这里是派发到执行之间
+    # 配置又变了的那一道);查表失败该单元地址降级空表。
     unit_urls: dict[str, dict] = {}
     unit_envs: dict[str, int | None] = {}
     for r, ctx in zip(resolved, ctxs):
@@ -386,9 +435,7 @@ async def materialize_graph(
         if env is not None and env.env_id is not None:
             ue = env                  # 重放:快照整图生效
         elif ctx.env is None and ctx.env_mixed:
-            raise GraphDispatchError(
-                f"单元 {ref} {env_mixed_message(ctx.env_mixed)}",
-                code="env_mixed", unit=ref)
+            raise _env_mixed_error(ref, ctx)
         else:
             ue = ctx.env
         unit_envs[ref] = ue.env_id if ue is not None else None
