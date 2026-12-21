@@ -409,6 +409,34 @@ async def _registry_gates(
         unreg, with_url)
 
 
+# 场景保存(create / PUT)落库时 store 级 ``ValueError("code: message")``
+# 的码 → 状态码。两个入口共用这一组;各自的差异码(scenario_id_exists /
+# scenario_id_changed)写在调用处。
+_STORE_CODE_STATUS: dict[str, int] = {
+    # 断言注册表写侧形状闸:非对象 entries 直写 → 422(PUT 同闸,整包替换语义)
+    "assertion_registry_invalid": 422,
+    # store 级版本声明闸的两种裁定 → 422(输入被拒)
+    "meta_plate_missing_system": 422,
+    "meta_plate_invalid_ref": 422,
+    # 明文快照直写 → 422(PUT:旧行无明文而本次带;存量照旧放行)
+    "plaintext_users_rejected": 422,
+    # 手配落池(auth_drafts.materialize 单源):环境 / 系统 / 重名 422,
+    # 同名条目 / 账户冲突 409,属主闸 403
+    "auth_draft_env_not_found": 422,
+    "auth_draft_service_unknown": 422,
+    "auth_draft_name_duplicated": 422,
+    "auth_draft_account_not_found": 422,
+    "auth_draft_alias_taken": 409,
+    # 引用名是场景声明的参与者标签(本次保存的 / 存量场景的):名字被占,409
+    "auth_draft_alias_is_participant_label": 409,
+    "auth_draft_owner_required": 403,
+    # 参与者声明:形状 / 撞名 / 步骤服务不符 → 422
+    "participant_invalid": 422,
+    "participant_label_conflict": 422,
+    "participant_service_mismatch": 422,
+}
+
+
 async def _service_scope_gate(db: DbSession, definition: dict) -> None:
     """范围形状/环境严格校验(与注册化闸开关无关 —— 形状错误恒拒)。
 
@@ -488,28 +516,7 @@ async def _create_scenario_core(
         # Pydantic validation errors already translated to 422 by FastAPI.
         raise value_error_http(e, {
             "scenario_id_exists": 409,
-            # 断言注册表写侧形状闸(I-01):非对象 entries 直写 → 422
-            "assertion_registry_invalid": 422,
-            # ⑥:store 级版本声明闸的两种裁定 → 422(输入被拒)
-            "meta_plate_missing_system": 422,
-            "meta_plate_invalid_ref": 422,
-            # 凭证治理 §3.5:明文快照直写 → 422
-            "plaintext_users_rejected": 422,
-            # 手配落池(§3.3 阶段 2,auth_drafts.materialize 单源):
-            # 环境/系统/重名 422,同名条目/账户冲突 409,属主闸 403
-            "auth_draft_env_not_found": 422,
-            "auth_draft_service_unknown": 422,
-            "auth_draft_name_duplicated": 422,
-            "auth_draft_account_not_found": 422,
-            "auth_draft_alias_taken": 409,
-            # 引用名是场景声明的参与者标签(本次保存的 / 存量场景的;第二步
-            # 第二片,auth_drafts.materialize):同属名字被占,409
-            "auth_draft_alias_is_participant_label": 409,
-            "auth_draft_owner_required": 403,
-            # 参与者声明(映射来源第一步):形状 / 撞名 / 步骤服务不符 → 422
-            "participant_invalid": 422,
-            "participant_label_conflict": 422,
-            "participant_service_mismatch": 422,
+            **_STORE_CODE_STATUS,
         })
     if _made_auths:
         try:
@@ -1418,24 +1425,7 @@ async def put_scenario(
     except ValueError as e:
         raise value_error_http(e, {
             "scenario_id_changed": 409,
-            # 断言注册表写侧形状闸(I-01):PUT 同闸(整包替换语义)
-            "assertion_registry_invalid": 422,
-            "meta_plate_missing_system": 422,
-            "meta_plate_invalid_ref": 422,
-            # 凭证治理 §3.5:旧行无明文而本次带 → 422(存量照旧放行)
-            "plaintext_users_rejected": 422,
-            # 手配落池(§3.3 阶段 2)同 create 一组码
-            "auth_draft_env_not_found": 422,
-            "auth_draft_service_unknown": 422,
-            "auth_draft_name_duplicated": 422,
-            "auth_draft_account_not_found": 422,
-            "auth_draft_alias_taken": 409,
-            "auth_draft_alias_is_participant_label": 409,
-            "auth_draft_owner_required": 403,
-            # 参与者声明(映射来源第一步)同 create 一组码
-            "participant_invalid": 422,
-            "participant_label_conflict": 422,
-            "participant_service_mismatch": 422,
+            **_STORE_CODE_STATUS,
         })
     if body.auth_drafts:
         try:

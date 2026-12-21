@@ -1572,8 +1572,8 @@ function resolveQueryContext(step: StepView, stepIndex: number): {
     // 此前先读 call.user、再取请求头里第一个身份引用,与执行人下拉、执行各说各的)
     queryAlias: (() => {
       // 执行人不明确(受管的几处对不上 / 参与者引用的不是本步骤服务上的标签)时
-      // 走不到这里:vsLoad 在取数之前先过 queryBlockOf 那道闸 —— 不猜,也不落到
-      // 域内首键(那是静默换身份)
+      // 走不到这里:取数在算这个上下文之前先过 queryBlockOf 那道闸(闸由
+      // useValueSourceQuery 调)—— 不猜,也不落到域内首键(那是静默换身份)
       const ex = stepExecutorOf(step, props.participants)
       return ex.name ?? firstHeaderAuthTagOf(step) ?? queryAliasOf(svc)
     })(),

@@ -30,17 +30,15 @@
  * 入口「重新获取方案」(P2-01)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Ref } from 'vue'
-import Runner from '@/views/Runner.vue'
 import { listRunSchemes, precheckRun, runScenario } from '@/api/scenario-composer'
-import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
+import type { PrecheckItem, SchemeV2 } from '@/api/scenario-composer'
 import { previewEffectiveConfig } from '@/api/runs'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
+import { mountRunner, pc, settled } from '@/test-utils/runner'
 
 /** 「服务端的方案」:按场景号存;用例在两步之间改它来模拟别处的修改。
  *  down = 方案接口不通(重取失败)—— 每条用例开头复位,不会跨用例残留 */
@@ -146,33 +144,6 @@ const CUSTOM = (): SchemeV2 => scheme({
   schemeId: 's-custom', name: '仓管员视角', isDefault: false, revision: 2,
   dataSetSelection: [{ datasetId: 'ds-9' }], options: { n_runs: 2, parallel: 3 },
 })
-
-function pc(schemeId: string): PrecheckResult {
-  return {
-    scenarioId: 'sc-1', schemeId, found: true, schemeFound: true, schemeValid: true,
-    deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
-    builtinAuthShadowed: [],
-  }
-}
-
-function mountRunner(withPreview = false) {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div/>' } },
-      { path: '/executions', component: { template: '<div/>' } }],
-  })
-  return mount(Runner, {
-    global: {
-      plugins: [router],
-      // 生效预览的弹层缺省桩掉;要测它判版本冲突那条链的用例传真弹层
-      stubs: { EffectivePreviewDialog: !withPreview, QTip: true },
-    },
-  })
-}
-
-async function settled(): Promise<void> {
-  for (let i = 0; i < 4; i++) await flushPromises()
-}
 
 /** 服务端:两个场景各一份默认方案(A 的默认方案绑 t24-a) */
 function seedServer(): void {
@@ -803,7 +774,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
       return { env: null, services: {}, auths: {}, missingAuths: [], carry: {}, carryDefaults: {} }
     })
     servePrecheck()
-    const w = mountRunner(true)                        // 真弹层(不桩)
+    const w = mountRunner({ realPreview: true })                        // 真弹层(不桩)
     await settled()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
@@ -826,7 +797,7 @@ describe('Runner × RunConfigPanel:方案在别处被改过(台账 §3.103 ①)'
       env: null, services: {}, auths: {}, missingAuths: [], carry: {}, carryDefaults: {},
     })
     servePrecheck()
-    const w = mountRunner(true)
+    const w = mountRunner({ realPreview: true })
     await settled()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
@@ -961,7 +932,7 @@ describe('Runner × RunConfigPanel:第六份评审 —— 实体 + 修订、冲�
       return { env: null, services: {}, auths: {}, missingAuths: [], carry: {}, carryDefaults: {} }
     })
     servePrecheck()
-    const w = mountRunner(true)
+    const w = mountRunner({ realPreview: true })
     await settled()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')

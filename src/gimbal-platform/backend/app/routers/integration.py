@@ -1464,12 +1464,12 @@ async def _apply_credential_default(
 
 
 async def _cross_env_swap_note(
-    db: AsyncSession, tpl: IntegrationTask, scen, scheme_payload: dict,
+    db: AsyncSession, scen, scheme_payload: dict,
     bindings: dict, cfg_row, *, face: str = "confirm", template_env=None,
 ) -> str | None:
     """跨环境换用的不支持原因 —— 摘要、确认提交、恢复与派发同一判定
-    (``integration_dispatch.cross_env_swap_of``;第十二份评审:此前允许
-    用户确认出一份必然无法运行的订阅,第一次触发才被告知不支持)。
+    (``integration_dispatch.cross_env_swap_of``):订阅绑定的执行配置把
+    声明条目换到模板所在环境之外时不支持,摘要阶段就把原因给出来。
     None = 没有跨环境换用。失效的换用(目标已删 / 重指)不在这里报:
     派发段按 precheck_config 暂停并点名。环境解析的基础设施故障向上
     抛,调用方按订阅面 503 收口。
@@ -1514,7 +1514,7 @@ async def _resume_cross_env_note(db: AsyncSession, tpl: IntegrationTask,
         scheme_payload, bindings, _row_dict, _ = \
             await integration_runner._exec_shape_of_scheme(db, scen, scheme)
         return await _cross_env_swap_note(
-            db, tpl, scen, scheme_payload, bindings, cfg_row, face="resume")
+            db, scen, scheme_payload, bindings, cfg_row, face="resume")
     except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
         raise _bad("alias_unavailable",
                    f"服务地址解析失败,暂不能恢复: {e}", 503) from None
@@ -1549,7 +1549,7 @@ async def _summary_for(
         # 确认;与确认提交、恢复、派发同一判定)。模板环境取指纹输入里
         # 那一份 —— 同一次请求里不解析第二遍。
         out["crossEnvSwap"] = await _cross_env_swap_note(
-            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row,
+            db, scen, shape.scheme_payload, shape.bindings, cfg_row,
             template_env=inputs.template_env)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message,
@@ -1700,7 +1700,7 @@ async def subscribe_task(
         fp = inputs.fingerprint()
         # 跨环境换用:服务端校验(摘要已提示并禁用确认,这里是最终保护)
         _cross_env = await _cross_env_swap_note(
-            db, tpl, scen, shape.scheme_payload, shape.bindings, cfg_row,
+            db, scen, shape.scheme_payload, shape.bindings, cfg_row,
             template_env=inputs.template_env)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message, 422) from None

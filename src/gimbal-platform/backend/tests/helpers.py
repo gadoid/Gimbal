@@ -212,7 +212,7 @@ async def seed_legacy_users(sid: str, users: dict) -> None:
 
 
 async def wait_until(
-    predicate: Callable[[], bool], timeout_s: float = 5.0, interval: float = 0.05,
+    predicate: Callable[[], bool], timeout_s: float = 20.0, interval: float = 0.05,
     msg: str = "",
 ) -> None:
     """Poll ``predicate`` until true;**超时抛 TimeoutError**(C-5,2026-10-13)。
@@ -220,6 +220,10 @@ async def wait_until(
     此前超时静默返回 —— 断言"某事没有发生"或断言写得宽松的用例会变成
     空断言(等待形同虚设)。测"预期不发生"的用例请用显式 sleep + 反断言,
     不要借 wait_until 的静默超时。
+
+    默认 20 秒:等的是后台派发链把假引擎调用送进来这类事,pytest-xdist
+    并行满载时会超过 5 秒(全量里偶发超时的那一条就是它)。超时只在失败
+    路径上花时间,放宽默认值不拖慢绿的用例。
     """
     deadline = asyncio.get_event_loop().time() + timeout_s
     while asyncio.get_event_loop().time() < deadline:

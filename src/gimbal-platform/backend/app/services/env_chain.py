@@ -34,18 +34,23 @@ from ..models.environment import Environment
 from ..models.project import Project
 
 
+def env_mixed_message(entries: dict[str, int]) -> str:
+    """标签混拼的提示文案:条目名按名排序(报错稳定)。异常与只带上下文
+    的面(预检警告、派发 / 生效预览 409)用同一句。"""
+    pairs = "、".join(
+        f"{alias}(标签#{env_id})" for alias, env_id in sorted(entries.items()))
+    return (f"env_mixed: 有效身份的部署标签不一致:{pairs} —— "
+            "同一次执行的地址/登录口/版本线必须落同一标签;请统一这些"
+            "身份条目的标签,或改用项目/平台默认")
+
+
 class EnvMixed(Exception):
     """有效身份的部署标签不一致(混拼 —— 预检/派发硬拦截)。"""
 
     def __init__(self, entries: dict[str, int]) -> None:
         # 条目名 → 标签 id(展示按名排序,报错稳定)
         self.entries = dict(sorted(entries.items()))
-        pairs = "、".join(
-            f"{alias}(标签#{env_id})" for alias, env_id in self.entries.items())
-        super().__init__(
-            f"env_mixed: 有效身份的部署标签不一致:{pairs} —— "
-            "同一次执行的地址/登录口/版本线必须落同一标签;请统一这些"
-            "身份条目的标签,或改用项目/平台默认")
+        super().__init__(env_mixed_message(self.entries))
 
 
 @dataclass(frozen=True)

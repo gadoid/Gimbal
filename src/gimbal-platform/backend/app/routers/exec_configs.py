@@ -423,14 +423,21 @@ async def create_exec_config(
                                          project_id=None)
 
 
-async def create_exec_config_core(
-    body: ExecConfigCreate, user: CurrentUser, db: DbSession, *,
-    principal_id: int | None, project_id: int | None,
-) -> ExecConfigView:
-    """创建核心(个人面 + 项目薄路由共用同一实现;归属由调用方显式
-    传入 —— 路径 = 唯一归属)。"""
-    # 写面闸:换用目标须存在且同基础服务,
-    # 落库前拦(422 口径同 scenarios 的 binding 校验)
+def _binding_invalid(code: str, message: str, *, service: str,
+                     alias: str) -> HTTPException:
+    """写面闸的 422:码、消息与出错的条目原样带出(创建 / PATCH / 复制
+    同一形状)。参数展开而不是收异常:契约清单按调用位点登记这类
+    非字面量码,收成一处会让另两个入口从清单里消失。"""
+    return HTTPException(status_code=422, detail={
+        "code": code, "message": message,
+        "service": service, "alias": alias})
+
+
+async def _validate_systems(db: DbSession, systems: list) -> None:
+    """创建与 PATCH 的 ``systems`` 写面闸,先后固定:分组键的两道闸(服务名
+    不带空白、同一服务只有一条子配置)排在最前,然后换用目标(须已登记且
+    同基础服务),然后参与者绑定(键的字符集、条目须已登记且与本条
+    service 同基础服务)。不通过 → 422。"""
     from ..services.service_aliases import (
         BindingAliasInvalid,
         validate_participant_bindings,
@@ -438,18 +445,22 @@ async def create_exec_config_core(
         validate_systems_shape,
     )
     try:
-        # 分组键的两道闸排在最前(服务名不带空白、同一服务只有一条子配置;
-        # PATCH / 复制同闸)
-        validate_systems_shape(body.systems)
+        validate_systems_shape(systems)
         await validate_slot_overrides(db, {
-            k: v for s in body.systems for k, v in s.bindings.items()})
-        # 参与者绑定同一道写面闸(映射来源第一步):键的字符集、条目须已
-        # 登记且与本条 service 同基础服务
-        await validate_participant_bindings(db, body.systems)
+            k: v for s in systems for k, v in s.bindings.items()})
+        await validate_participant_bindings(db, systems)
     except BindingAliasInvalid as e:
-        raise HTTPException(status_code=422, detail={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias})
+        raise _binding_invalid(
+            e.code, e.message, service=e.service, alias=e.alias) from e
+
+
+async def create_exec_config_core(
+    body: ExecConfigCreate, user: CurrentUser, db: DbSession, *,
+    principal_id: int | None, project_id: int | None,
+) -> ExecConfigView:
+    """创建核心(个人面 + 项目薄路由共用同一实现;归属由调用方显式
+    传入 —— 路径 = 唯一归属)。"""
+    await _validate_systems(db, body.systems)
     if body.isDefault:
         await _clear_default(db, principal_id, project_id)
     row = ExecConfig(
@@ -523,21 +534,7 @@ async def patch_exec_config_core(
     _revision_before = int(row.revision or 0)
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
-        from ..services.service_aliases import (
-            BindingAliasInvalid,
-            validate_participant_bindings,
-            validate_slot_overrides,
-            validate_systems_shape,
-        )
-        try:
-            validate_systems_shape(body.systems)      # 分组键的两道闸在最前
-            await validate_slot_overrides(db, {
-                k: v for s in body.systems for k, v in s.bindings.items()})
-            await validate_participant_bindings(db, body.systems)
-        except BindingAliasInvalid as e:
-            raise HTTPException(status_code=422, detail={
-                "code": e.code, "message": e.message,
-                "service": e.service, "alias": e.alias})
+        await _validate_systems(db, body.systems)
     # payload 合并式更新(v7):只传 systems 的旧客户端不得抹掉说明/标签;
     # description/tags 显式给值(含 ""/[])则覆盖,None = 保持。
     payload = dict(row.payload or {})
@@ -647,17 +644,13 @@ async def copy_exec_config_core(
     原样再复制一份,消息指向要改的源配置。"""
     src = await _access_write(db, config_id, user,
                                allow_project=allow_project)
-    from ..services.service_aliases import (
-        BindingAliasInvalid,
-        validate_systems_shape,
-    )
+    from ..services.service_aliases import BindingAliasInvalid, validate_systems_shape
     try:
         validate_systems_shape((src.payload or {}).get("systems"),
                                  source=f"源配置「{src.name}」(#{src.id})")
     except BindingAliasInvalid as e:
-        raise HTTPException(status_code=422, detail={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias})
+        raise _binding_invalid(
+            e.code, e.message, service=e.service, alias=e.alias) from e
     row = ExecConfig(
         principal_id=src.principal_id, project_id=src.project_id,
         name=body.name, is_default=False,

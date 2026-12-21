@@ -75,6 +75,7 @@ from .scenario_store import definition_from_payload, steps_from_payload
 from .service_aliases import (
     BindingAliasInvalid,
     exec_auth_aliases_of_definition,
+    fold_slot_names,
     slot_lookup_overrides,
     validate_binding_aliases,
 )
@@ -273,8 +274,7 @@ async def resolve_effective_context(
 
     # 换用后的取用集合(缺口标签映射不到,留在集合里也只是悬空名:标签
     # 解析与凭证解析都按「未登记」另有分类,不在这里连坐)
-    lookup = slot_map or {}
-    folded = [n for n in (lookup.get(a, a) for a in auth_aliases) if n]
+    folded = fold_slot_names(auth_aliases, slot_map)
 
     # ⑥ 标签:条目标签 > 项目默认 > 平台默认;混拼不抛,带在上下文里
     env: EnvChoice | None = None

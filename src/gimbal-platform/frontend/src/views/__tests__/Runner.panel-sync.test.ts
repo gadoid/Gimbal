@@ -12,14 +12,12 @@
  * 桩掉,看不到这一层。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Ref } from 'vue'
-import Runner from '@/views/Runner.vue'
 import { precheckRun, runScenario } from '@/api/scenario-composer'
-import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
+import type { SchemeV2 } from '@/api/scenario-composer'
 import { useAuthStore } from '@/stores/auth'
+import { mountAndQueue, settled } from '@/test-utils/runner'
 
 /** 两份方案:默认(基线)与自建(带数据集与参数)。vi.mock 的工厂是提升的,
  *  工厂里用到的值要一起提升。 */
@@ -102,45 +100,6 @@ vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
     },
   }
 })
-
-function pc(schemeId: string): PrecheckResult {
-  return {
-    scenarioId: 'sc-1', schemeId, found: true, schemeFound: true, schemeValid: true,
-    deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
-    builtinAuthShadowed: [],
-  }
-}
-
-function mountRunner() {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div/>' } },
-      { path: '/executions', component: { template: '<div/>' } }],
-  })
-  return mount(Runner, {
-    global: {
-      plugins: [router],
-      stubs: { EffectivePreviewDialog: true, QTip: true },
-    },
-  })
-}
-
-/** 等到异步链落定(入队 → 预检;选中 → 装配 → 右栏面板挂载) */
-async function settled(): Promise<void> {
-  for (let i = 0; i < 4; i++) await flushPromises()
-}
-
-/** 入队一条并等右栏面板挂好 */
-async function mountAndQueue(sid = 'sc-1') {
-  vi.mocked(precheckRun).mockImplementation(async ([it]) => [pc(it?.schemeId ?? 'default')])
-  const w = mountRunner()
-  await settled()
-  await w.get('[data-testid="runner-open-picker"]').trigger('click')
-  await w.get(`[data-testid="runner-add-btn-${sid}"`).trigger('click')
-  await settled()
-  expect(w.find('[data-testid="run-preview-open"]').exists()).toBe(true)   // 真面板在
-  return w
-}
 
 function lastRun() {
   const calls = vi.mocked(runScenario).mock.calls

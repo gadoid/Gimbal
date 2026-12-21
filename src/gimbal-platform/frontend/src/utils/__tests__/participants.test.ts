@@ -1,6 +1,7 @@
 /** 参与者声明的纯函数(映射来源第二步第二片;台账 §3.127):规则与后端
  *  services/participants.py 同一份 —— 标签生成、键的形态、数量上限、场景内
- *  标签撞名。后端的镜像用例在 tests/test_exec_config_participants.py。 */
+ *  标签撞名。后端的镜像用例在 tests/test_participants.py(执行配置里的参与者
+ *  绑定另由 tests/test_exec_config_participants.py 守)。 */
 import { describe, it, expect } from 'vitest'
 import {
   participantLabelFor, labelOwners, participantsOnService,

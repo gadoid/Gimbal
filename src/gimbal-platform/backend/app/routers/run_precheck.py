@@ -30,7 +30,7 @@ from ..core.db import get_db
 from ..core.deps import principal_or_user
 from ..models import ComposerDataSet
 from ..models.composer_scenario import ComposerScenario
-from ..schemas.scenario_composer import ServiceBinding
+from ..schemas.scenario_composer import ServiceBinding, require_scheme_version_pair
 from ..services import run_dispatcher, scenario_store, scheme_store
 from ..services.access_token import Principal
 from ..services.exec_config import ExecConfigNotFound
@@ -116,19 +116,15 @@ class PrecheckItem(BaseModel):
     # 该条不可跑 —— 派发带同一个值时 409 同码。缺省 None = 不校验。
     expected_revision: int | None = Field(default=None, ge=1,
                                            alias="expectedRevision")
-    # 2026-12-17 第六份评审 P1-01:版本 = 实体 + 修订(方案编号删了会被
-    # 复用、修订从 1 起,只比修订拦不住删除后同号重建)。与
-    # expectedRevision 成对,只带一样 422;实体不同 → contextError 另带
-    # schemeRecreated=true。
+    # 与 expectedRevision 成对(版本 = 实体 + 修订),只带一样 422;实体不同
+    # → contextError 另带 schemeRecreated=true。
     expected_scheme_uid: str | None = Field(
         default=None, alias="expectedSchemeUid", max_length=64)
 
     @model_validator(mode="after")
     def _expected_scheme_pair(self) -> PrecheckItem:
-        if (self.expected_revision is None) != (self.expected_scheme_uid is None):
-            raise ValueError(
-                "expectedRevision 与 expectedSchemeUid 须同时提供(方案版本 = "
-                "实体 + 修订;只比修订拦不住删除后同号重建)")
+        require_scheme_version_pair(
+            self.expected_revision, self.expected_scheme_uid)
         return self
 
 
@@ -428,126 +424,28 @@ async def _precheck_one(
 
     ``resolve_exec_cfg``:批量预检端点传 True —— 按派发同序解析生效执行
     配置(显式 > 项目默认),换用与圈定随配置生效;场景集校验不传(逐
-    单元派发不吃换用与圈定,见 graph_dispatch)。"""
+    单元派发不吃换用与圈定,见 graph_dispatch)。
+
+    检查按派发的先后排:方案本体与版本 → 生效执行上下文 → 数据集与
+    注入条目 → 环境 → 凭证来源 → 圈定 → 地址 → 凭证池分类 → 令牌范围。
+    哪一段定论了就直接返回,后面的检查不再进行;细则在各自的私有函数里。"""
     result = PrecheckResult(scenario_id=item.scenario_id, scheme_id=item.scheme_id)
     raw_payload = scen.payload or {}
+    definition = definition_from_payload(raw_payload)
 
-    # ── 方案本体 ──────────────────────────────────────────────────
-    scheme = None
-    payload: dict[str, Any]
-    if item.scheme_id == RAW_SCHEME_ID:
-        # raw 保留字:零方案的虚拟裸配方(派发同款,_gate_scheme=None)——
-        # 不取方案与组合绑定,无数据集与注入条目;身份/凭证/标签/圈定的
-        # 检查照常。执行可用而预检判「方案无效」,是对可跑的裸调用给出
-        # 不可跑结论。
-        payload = scheme_store.normalized(None)
-    else:
-        try:
-            scheme = await scheme_store.get_row(
-                db, scen.scenario_id, item.scheme_id)
-        except KeyError:
-            result.scheme_found = False
-            result.scheme_valid = False
-            return result
-
-    # ── §20.3 统一装配闸(先于一切数据集/身份/凭证/地址解析;AC-45:
-    # blocked 在凭证解析前返回授权投影,凭证调用数为零)────────────
-    if scheme is not None and scheme.repair_status == "blocked":
-        result.scheme_valid = False
-        result.repair_blocked = True
-        result.repair_code = "scheme_repair_required"
-        result.repair_revision = scheme.revision
-        if user is not None:
-            from ..services import scheme_repair
-            result.repair_reason = await scheme_repair.projected_reason(
-                db, user, scheme)
-        else:
-            from ..services.scheme_repair import GENERIC_PROJECTION
-            result.repair_reason = GENERIC_PROJECTION
-        return result
-
-    # ── 方案版本校验(2026-12-16 第五份评审):带了 expectedRevision 与
-    # expectedSchemeUid 就与刚取到的这一行比(实体 + 修订;校验与下面的
-    # 装配消费同一份记录)。与派发同码 scheme_revision_conflict、同先后
-    # (待修复闸之后);实体不同另带 schemeRecreated(2026-12-17 第六份)。──
-    try:
-        scheme_store.check_scheme_version(
-            scheme, item.expected_revision, item.expected_scheme_uid)
-    except scheme_store.SchemeRevisionConflict as e:
-        return _unrunnable(item, context_error={
-            "code": "scheme_revision_conflict", "message": str(e),
-            "expectedRevision": e.expected, "currentRevision": e.actual,
-            **({"schemeRecreated": True} if e.recreated else {})})
-
-    if scheme is not None:
-        payload = scheme_store.normalized(scheme.payload)
+    scheme, payload, early = await _load_scheme_for_precheck(
+        db, result, scen, item, user=user)
+    if early is not None:
+        return early
     selection = payload.get("dataSetSelection") or []
     entry_ids = payload.get("injectionEntryIds") or []
 
-    # ── 生效执行上下文(execution_context 单源,2026-12-15 第二轮评审
-    # P1-03):绑定 / 换用 / 圈定 / 标签 / 凭证池与派发、生效预览取的是
-    # 同一份,「先方案与组合绑定、再取配置、再按有效绑定算换用、再解
-    # 标签」的顺序只在那里写一遍。请求带了临时绑定就只认它(与派发
-    # 同款),不带按方案原值(组合垫底,v4 §3.2「该处垫底,与执行同基础」
-    # —— 缺身份/环境判定按生效绑定算,不再把组合条目误报成
-    # identity_missing)。不可加载与派发同码:配置 → execConfigError
-    # (不按「无配置」口径继续,否则对派发必拒的条目给出可跑结论);
-    # 别名失效 / 组合缺失 → contextError。────────────────────────
-    from ..schemas.scenario_composer import scrub_retired_bindings
-    from ..services.execution_context import (
-        ComboMissing,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
-        resolve_effective_context,
-    )
-    from ..services.service_aliases import BindingAliasInvalid
-    _request_bindings = (
-        {k: b.model_dump(by_alias=True)
-         for k, b in item.service_bindings.items()}
-        if item.service_bindings is not None else None)
-    try:
-        ctx = await resolve_effective_context(
-            db, user_id=user_id, scenario_payload=raw_payload,
-            project_id=scen.project_id, scheme=scheme,
-            base_bindings=(scrub_retired_bindings(payload.get("serviceBindings"))
-                           if scheme is not None else None),
-            request_bindings=_request_bindings,
-            exec_config_id=item.exec_config_id,
-            load_exec_config=resolve_exec_cfg,
-            credential_source=item.credential_source)
-    except ExecConfigNotFound as e:
-        return _unrunnable(item, exec_config_error={
-            "code": "exec_config_not_found", "message": str(e)})
-    except BindingAliasInvalid as e:
-        return _unrunnable(item, context_error={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias})
-    except ComboMissing as e:
-        return _unrunnable(item, context_error={
-            "code": "identity_combo_missing", "message": str(e),
-            "comboId": e.combo_id})
-    except ParticipantLabelClash as e:
-        # 声明的参与者标签与登记的身份条目同名(「后登记撞名」):派发与
-        # 生效预览 409 同码
-        return _unrunnable(item, context_error={
-            "code": "participant_label_conflict", "message": str(e),
-            "labels": e.labels})
-    except ParticipantBindingStale as e:
-        # 映射到的条目已不存在 / 已改挂到别的服务(第七份评审 P1-02):
-        # 派发、生效预览与令牌面 409 同码
-        return _unrunnable(item, context_error={
-            "code": "participant_binding_stale", "message": str(e),
-            "bindings": e.items})
-    bindings = ctx.bindings
-    slot_map = ctx.slot_map
-    circled = ctx.circled
-
-    # ── 参与者待匹配(映射来源第一步):步骤引用了参与者标签、所选取的
-    # 执行配置行里没有映射 —— 派发在解析上下文之后、硬门之前 409
-    # participant_unmapped,这里同位判未过、其余检查不进行(缺口标签不再
-    # 报成「条目未登记」)。──────────────────────────────────────────
-    if ctx.participant_gaps:
-        return _unrunnable(item, participant_gaps=list(ctx.participant_gaps))
+    ctx, early = await _resolve_context_for_precheck(
+        db, scen, item, scheme=scheme, payload=payload, user_id=user_id,
+        resolve_exec_cfg=resolve_exec_cfg)
+    if early is not None:
+        return early
+    bindings, slot_map, circled = ctx.bindings, ctx.slot_map, ctx.circled
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
     ds_ids = sorted({s.get("datasetId") for s in selection
@@ -561,31 +459,29 @@ async def _precheck_one(
         )).scalars().all()
         result.dead_dataset_ids = sorted(set(ds_ids) - set(rows))
 
-    # ── 注入条目悬空判定(dispatch 唯一实现,§1.6)────────────────
+    # ── 注入条目悬空判定(dispatch 唯一实现)──────────────────────
     _, dangling, _degraded = await run_dispatcher.filter_injection_entries(
         raw_payload, [str(e) for e in entry_ids]
     )
     result.dangling_entry_ids = dangling
 
-    # ── 有效身份清单与标签(§8.2:标签解析的唯一输入)—— 都在上下文里:
-    # 先于地址/凭证判定,一次解析向下复用。标签 = 有效身份标签 > 项目
-    # 默认 > 平台默认。混拼 = 阻断(2026-12-16 第五份评审,与派发硬门
-    # 409 env_mixed 同判):地址无从选、凭证池也定不下来,后面的检查没有
-    # 意义,直接返回并优先提示环境冲突。
-    _auth_aliases, _folded, _lookup = ctx.auth_aliases, ctx.folded, slot_map or {}
-    from ..services.env_chain import EnvMixed
-    _env = ctx.env
-    _env_mixed = ctx.env is None
-    if _env_mixed:
+    # ── 环境:标签 = 有效身份标签 > 项目默认 > 平台默认,上下文里已经
+    # 解析过一次。混拼 = 阻断(与派发硬门 409 env_mixed 同判):地址无从
+    # 选、凭证池也定不下来,后面的检查没有意义,直接返回并优先提示环境
+    # 冲突。
+    auth_aliases, folded = ctx.auth_aliases, ctx.folded
+    from ..services.env_chain import env_mixed_message
+    env, env_mixed = ctx.env, ctx.env is None
+    if env_mixed:
         result.env_mixed = True
-        result.env_warnings.append(str(EnvMixed(ctx.env_mixed)))
+        result.env_warnings.append(env_mixed_message(ctx.env_mixed))
         result.scheme_valid = False
         return result
-    if _env is not None and _env.env_id is not None:
-        result.env_context = _env.snapshot()
+    if env is not None and env.env_id is not None:
+        result.env_context = env.snapshot()
 
-    # ── 凭证来源不可用:派发 409 credential_source_invalid(先于圈定,
-    # 与派发漏斗同序:凭证池裁决在预检硬门之前)────────────────────
+    # ── 凭证来源不可用:派发 409 credential_source_invalid(先于圈定,与
+    # 派发漏斗同序:凭证池裁决在预检硬门之前)────────────────────────
     if ctx.credential_source_invalid:
         result.scheme_valid = False
         result.context_error = {
@@ -593,105 +489,241 @@ async def _precheck_one(
             "message": "项目凭证只能用于你所在普通项目的场景"}
         return result
 
-    # ── 决策 1 圈定即承诺(阶段 1,advisory):按 PrecheckItem.
-    # execConfigId 口径,换用后取用集 ⊄ 圈定集 → notCircled 差集
-    # (真拒在派发 409 identity_not_circled,故与 scope_missing 同读法
-    # 置 scheme_valid=False);未按执行配置口径预检 = 空清单。
-    if _auth_aliases and circled:
-        result.not_circled = sorted(set(_folded) - set(circled))
+    # ── 圈定即承诺:换用后取用集 ⊄ 圈定集 → notCircled 差集(真拒在派发
+    # 409 identity_not_circled);未按执行配置口径预检 = 空清单。
+    if auth_aliases and circled:
+        result.not_circled = sorted(set(folded) - set(circled))
         if result.not_circled:
             result.scheme_valid = False
 
     # ── 未落点的服务引用(steps 引用 × 三层地址链皆缺)—— 阻断(与派发
-    # 硬门 409 address_missing 同判)。查表失败不算「缺」:那是预检没完成,
-    # 单列 checkError(此前保守地按未解析多报,会把用户引去改本来正常的
-    # 部署;2026-12-16 第五份评审)。──────────────────────────────────
+    # 硬门 409 address_missing 同判)。查表失败不算「缺」:那是预检没
+    # 完成,单列 checkError。
     try:
         result.unbound_services = await _gate_unbound_services(
-            db, project_id=scen.project_id,
-            definition=definition_from_payload(raw_payload), env=_env,
-            strict=True)
+            db, definition=definition, env=env, strict=True)
     except AddressLookupFailed:
         logger.warning("run_precheck: 别名基址查表失败,预检未完成(checkError)")
         return _unrunnable(item, check_error={
             "code": "address_lookup_failed",
             "message": "部署地址查询失败,预检没有完成;稍后重新预检"})
 
-    # ── S8 收口:凭证缺槽(个人池差集 + 项目池差集)────────────────
-    # 分类与派发硬门同一个函数(_gate_classify_identities):条目未登记 /
-    # 账户缺 / 账户歧义 / 登录口缺 / 跨标签,一次算清;此前这里另走
-    # pick_bindings_full 再各自映射。§8.3 取用不校验标签。「标签不可
-    # 解析」单列信号(env_unspecified 根因语义,§8.2)—— 全数 missing
-    # 是表象。软硬口径(2026-12-16 第五份评审改):按所选凭证池判,缺槽与
-    # 登录口缺都阻断 —— 派发硬门本来就在同一处拒;此前只提示、schemeValid
-    # 仍为真,界面上「预检通过」却发不出去。
-    _personal = _project = None
-    if _auth_aliases:
-        if _env is None or _env.env_id is None:
-            result.env_unspecified = not _env_mixed
-        # 取用按换用后条目判(与派发漏斗同折叠;报告键回声明名)。
-        # 登录口判定与硬门同一份登录态面(_token_faces_of)。
-        _faces = _token_faces_of(definition_from_payload(raw_payload))
-        _personal = await _gate_classify_identities(
-            db, auth_aliases=_auth_aliases, user_id=user_id,
-            slot_map=slot_map, login_required=_faces)
-        result.missing_auths = _declared(
-            _auth_aliases, slot_map,
-            set(_personal["identity_missing"]) | set(_personal["account_missing"]))
-        result.ambiguous_auths = _declared(
-            _auth_aliases, slot_map, set(_personal["account_ambiguous"]))
-        from ..services.zone import can_use_project_credentials
-        if user_id is not None and await can_use_project_credentials(
-                db, user_id, scen.project_id):
-            _project = await _gate_classify_identities(
-                db, auth_aliases=_auth_aliases, user_id=user_id,
-                cred_project_id=scen.project_id,
-                slot_map=slot_map, login_required=_faces)
-            result.project_missing_auths = _declared(
-                _auth_aliases, slot_map,
-                set(_project["identity_missing"]) | set(_project["account_missing"]))
-            result.project_ambiguous_auths = _declared(
-                _auth_aliases, slot_map, set(_project["account_ambiguous"]))
+    # ── 凭证缺槽(个人池差集 + 项目池差集):按所选凭证池判 ─────────
+    personal, project = await _classify_credential_pools(
+        db, result, scen=scen, user_id=user_id, definition=definition,
+        auth_aliases=auth_aliases, slot_map=slot_map, env=env,
+        env_mixed=env_mixed)
+    _apply_login_signals(
+        result, chosen=(project if ctx.cred_project_id is not None else personal),
+        env=env)
 
-    # ── 登录口缺 + §8.5 跨标签凭证提示:按所选凭证池判 —— 选了项目凭证
-    # 就报项目池的登录口与标签,此前恒按个人池。跨标签只是提示(不拦截)。
-    _chosen = _project if ctx.cred_project_id is not None else _personal
-    if _chosen is not None:
-        result.login_missing = _chosen["login_missing"]
-        if _env is not None and _env.env_id is not None:
-            # 只提示真的跨标签的(账户标签 ≠ 执行标签)。此前没比,配置完全
-            # 正确也逐条提示「执行期 401 自然暴露」(2026-12-15 真实走查
-            # 多查出的一处)
-            result.env_warnings.extend(
-                f"身份 {w['alias']} 的账户标签 #{w['accountEnvId']} 与执行标签"
-                f" #{_env.env_id} 不同(凭证解耦,不拦截;执行期 401 自然暴露)"
-                for w in _chosen["cross_tag"]
-                if w["accountEnvId"] != _env.env_id)
-
-    # ── webhook v4 §5.3:令牌范围预检(缺项分类 + 范围外目标)─────
+    # ── 令牌范围预检(缺项分类 + 范围外目标)─────────────────────────
     if token is not None:
-        from ..services import access_token as at_svc
-        # 先折成最终身份再比对(执行配置换用 ∪ 参与者映射,与执行面令牌
-        # 分支同一份换算表;缺口与撞名在上面已经判未过,到这里映射是齐的)
-        used = await at_svc.used_sets_for_definition(
-            db, definition_from_payload(raw_payload), bindings,
-            project_id=scen.project_id, lookup=ctx.slot_map)
-        missing = await at_svc.check_scope(db, token, token.principal_id,
-                                           used)
-        if missing:
-            result.scope_missing = [
-                {"kind": m.kind, "name": m.name, "deleted": m.deleted}
-                for m in missing]
-            result.scheme_valid = False
-        result.out_of_scope_targets = used.out_of_scope["targets"]
+        await _apply_token_scope(
+            db, result, token=token, scen=scen, definition=definition,
+            bindings=bindings, slot_map=slot_map)
 
-    # ── 可跑与否 = 派发硬门会不会拒(2026-12-16 第五份评审:预检与派发
-    # 同判),清单在 blocking_reasons 一处:条目未登记 / 账户缺 / 账户歧义 /
-    # 登录口缺、标签不可解析、地址未落点,都是派发 409 的同一组;此前只把
-    # 方案自身的问题(数据集被删、注入悬空、未圈定)算作不可跑。──────
+    # ── 可跑与否 = 派发硬门会不会拒,清单在 blocking_reasons 一处 ────
     result.scheme_valid = result.scheme_valid and not blocking_reasons(
         result, project_pool=ctx.cred_project_id is not None)
     return result
+
+
+async def _load_scheme_for_precheck(
+    db: AsyncSession, result: PrecheckResult, scen: ComposerScenario,
+    item: PrecheckItem, *, user: "Any | None",
+) -> tuple[Any | None, dict[str, Any], PrecheckResult | None]:
+    """方案本体 → 待修复闸 → 版本校验 → 规整后的方案载荷。
+
+    返回 ``(scheme, payload, early)``:``early`` 非空表示这一条已经定论
+    (方案不存在 / 待修复 / 版本对不上),调用方原样返回它。raw 保留字:
+    ``scheme`` 为空,``payload`` 是零方案的裸配方(派发同款)—— 不取方案
+    与组合绑定,无数据集与注入条目;身份 / 凭证 / 标签 / 圈定的检查照常。"""
+    if item.scheme_id == RAW_SCHEME_ID:
+        scheme_store.check_scheme_version(
+            None, item.expected_revision, item.expected_scheme_uid)
+        return None, scheme_store.normalized(None), None
+    scheme = None
+    try:
+        scheme = await scheme_store.get_row(
+            db, scen.scenario_id, item.scheme_id)
+    except KeyError:
+        result.scheme_found = False
+        result.scheme_valid = False
+        return None, {}, result
+
+    # 待修复闸先于一切数据集 / 身份 / 凭证 / 地址解析:blocked 方案在
+    # 凭证解析前返回授权投影,凭证调用数为零
+    if scheme.repair_status == "blocked":
+        result.scheme_valid = False
+        result.repair_blocked = True
+        result.repair_code = "scheme_repair_required"
+        result.repair_revision = scheme.revision
+        if user is not None:
+            from ..services import scheme_repair
+            result.repair_reason = await scheme_repair.projected_reason(
+                db, user, scheme)
+        else:
+            from ..services.scheme_repair import GENERIC_PROJECTION
+            result.repair_reason = GENERIC_PROJECTION
+        return None, {}, result
+
+    # 版本校验:带了 expectedRevision 与 expectedSchemeUid 就与刚取到的
+    # 这一行比(实体 + 修订;校验与后面的装配消费同一份记录)。与派发同码
+    # scheme_revision_conflict、同先后(待修复闸之后);实体不同另带
+    # schemeRecreated。
+    try:
+        scheme_store.check_scheme_version(
+            scheme, item.expected_revision, item.expected_scheme_uid)
+    except scheme_store.SchemeRevisionConflict as e:
+        return None, {}, _unrunnable(item, context_error={
+            "code": "scheme_revision_conflict", "message": str(e),
+            "expectedRevision": e.expected, "currentRevision": e.actual,
+            **({"schemeRecreated": True} if e.recreated else {})})
+    return scheme, scheme_store.normalized(scheme.payload), None
+
+
+async def _resolve_context_for_precheck(
+    db: AsyncSession, scen: ComposerScenario, item: PrecheckItem, *,
+    scheme: Any | None, payload: dict[str, Any], user_id: int | None,
+    resolve_exec_cfg: bool,
+) -> tuple[Any | None, PrecheckResult | None]:
+    """生效执行上下文(execution_context 单源):绑定 / 换用 / 圈定 / 标签 /
+    凭证池与派发、生效预览取的是同一份,「先方案与组合绑定、再取配置、
+    再按有效绑定算换用、再解标签」的顺序只在那里写一遍。请求带了临时
+    绑定就只认它(与派发同款),不带按方案原值(组合垫底 —— 缺身份 / 环境
+    判定按生效绑定算,不把组合条目误报成 identity_missing)。
+
+    返回 ``(ctx, early)``。配置不可加载按「配置」报(execConfigError),
+    不按「无配置」口径继续 —— 否则对派发必拒的条目给出可跑结论;别名
+    失效 / 组合缺失 / 参与者撞名、绑定失效、缺口都是派发会拒的,
+    ``early`` 里带同一个码,其余检查不进行。"""
+    from ..schemas.scenario_composer import scrub_retired_bindings
+    from ..services.execution_context import (
+        ComboMissing,
+        ParticipantBindingStale,
+        ParticipantLabelClash,
+        resolve_effective_context,
+    )
+    from ..services.service_aliases import BindingAliasInvalid
+    request_bindings = (
+        {k: b.model_dump(by_alias=True)
+         for k, b in item.service_bindings.items()}
+        if item.service_bindings is not None else None)
+    try:
+        ctx = await resolve_effective_context(
+            db, user_id=user_id, scenario_payload=scen.payload or {},
+            project_id=scen.project_id, scheme=scheme,
+            base_bindings=(scrub_retired_bindings(payload.get("serviceBindings"))
+                           if scheme is not None else None),
+            request_bindings=request_bindings,
+            exec_config_id=item.exec_config_id,
+            load_exec_config=resolve_exec_cfg,
+            credential_source=item.credential_source)
+    except ExecConfigNotFound as e:
+        return None, _unrunnable(item, exec_config_error={
+            "code": "exec_config_not_found", "message": str(e)})
+    except BindingAliasInvalid as e:
+        return None, _unrunnable(item, context_error={
+            "code": e.code, "message": e.message,
+            "service": e.service, "alias": e.alias})
+    except ComboMissing as e:
+        return None, _unrunnable(item, context_error={
+            "code": "identity_combo_missing", "message": str(e),
+            "comboId": e.combo_id})
+    except ParticipantLabelClash as e:
+        # 声明的参与者标签与登记的身份条目同名:派发与生效预览 409 同码
+        return None, _unrunnable(item, context_error={
+            "code": "participant_label_conflict", "message": str(e),
+            "labels": e.labels})
+    except ParticipantBindingStale as e:
+        # 映射到的条目已不存在 / 已改挂到别的服务:派发、生效预览与令牌面
+        # 409 同码
+        return None, _unrunnable(item, context_error={
+            "code": "participant_binding_stale", "message": str(e),
+            "bindings": e.items})
+    # 步骤引用了参与者标签、所选取的执行配置行里没有映射:派发在解析
+    # 上下文之后、硬门之前 409 participant_unmapped,这里同位判未过
+    # (缺口标签不再报成「条目未登记」)
+    if ctx.participant_gaps:
+        return None, _unrunnable(item, participant_gaps=list(ctx.participant_gaps))
+    return ctx, None
+
+
+async def _classify_credential_pools(
+    db: AsyncSession, result: PrecheckResult, *, scen: ComposerScenario,
+    user_id: int | None, definition: dict, auth_aliases: list[str],
+    slot_map: Any, env: Any | None, env_mixed: bool,
+) -> tuple[dict | None, dict | None]:
+    """凭证缺槽分类(个人池 / 项目池),与派发硬门同一个函数
+    (``_gate_classify_identities``):条目未登记 / 账户缺 / 账户歧义 /
+    登录口缺 / 跨标签一次算清。按所选凭证池判,缺槽与登录口缺都阻断 ——
+    派发硬门本来就在同一处拒。结果写进 ``result``;返回 ``(个人池分类,
+    项目池分类)``,没有身份引用时都是 None。"""
+    if not auth_aliases:
+        return None, None
+    if env is None or env.env_id is None:
+        result.env_unspecified = not env_mixed
+    # 取用按换用后条目判(与派发漏斗同折叠;报告键回声明名)。
+    # 登录口判定与硬门同一份登录态面(_token_faces_of)。
+    faces = _token_faces_of(definition)
+    personal = await _gate_classify_identities(
+        db, auth_aliases=auth_aliases, user_id=user_id,
+        slot_map=slot_map, login_required=faces)
+    result.missing_auths = _declared(
+        auth_aliases, slot_map,
+        set(personal["identity_missing"]) | set(personal["account_missing"]))
+    result.ambiguous_auths = _declared(
+        auth_aliases, slot_map, set(personal["account_ambiguous"]))
+    from ..services.zone import can_use_project_credentials
+    if user_id is not None and await can_use_project_credentials(
+            db, user_id, scen.project_id):
+        project = await _gate_classify_identities(
+            db, auth_aliases=auth_aliases, user_id=user_id,
+            cred_project_id=scen.project_id,
+            slot_map=slot_map, login_required=faces)
+        result.project_missing_auths = _declared(
+            auth_aliases, slot_map,
+            set(project["identity_missing"]) | set(project["account_missing"]))
+        result.project_ambiguous_auths = _declared(
+            auth_aliases, slot_map, set(project["account_ambiguous"]))
+        return personal, project
+    return personal, None
+
+
+def _apply_login_signals(result: PrecheckResult, *, chosen: dict | None,
+                         env: Any | None) -> None:
+    """登录口缺与跨标签提示按所选凭证池报(选了项目凭证就报项目池的;
+    此前恒按个人池)。跨标签只是提示,不拦截;只提示真的跨标签的
+    (账户标签 ≠ 执行标签)。"""
+    if chosen is None:
+        return
+    result.login_missing = chosen["login_missing"]
+    if env is not None and env.env_id is not None:
+        result.env_warnings.extend(
+            f"身份 {w['alias']} 的账户标签 #{w['accountEnvId']} 与执行标签"
+            f" #{env.env_id} 不同(凭证解耦,不拦截;执行期 401 自然暴露)"
+            for w in chosen["cross_tag"]
+            if w["accountEnvId"] != env.env_id)
+
+
+async def _apply_token_scope(
+    db: AsyncSession, result: PrecheckResult, *, token: Any,
+    scen: ComposerScenario, definition: dict, bindings: Any, slot_map: Any,
+) -> None:
+    """令牌范围预检(缺项分类 + 范围外目标):先折成最终身份再比对(执行
+    配置换用 ∪ 参与者映射,与执行面令牌分支同一份换算表;缺口与撞名在
+    上下文那一段已经判未过,到这里映射是齐的)。"""
+    from ..services import access_token as at_svc
+    used = await at_svc.used_sets_for_definition(
+        db, definition, bindings, project_id=scen.project_id, lookup=slot_map)
+    missing = await at_svc.check_scope(db, token, token.principal_id, used)
+    if missing:
+        result.scope_missing = [
+            {"kind": m.kind, "name": m.name, "deleted": m.deleted}
+            for m in missing]
+        result.scheme_valid = False
+    result.out_of_scope_targets = used.out_of_scope["targets"]
 
 
 # ── M3 §8.5 共用分类私有函数(硬门与 _precheck_one 同一套判定)────
@@ -703,7 +735,7 @@ class AddressLookupFailed(Exception):
 
 
 async def _gate_unbound_services(
-    db: AsyncSession, *, project_id, definition: dict, env,
+    db: AsyncSession, *, definition: dict, env,
     strict: bool = False,
 ) -> list[str]:
     """未落点的服务引用(steps 引用 × 地址链皆缺)—— 与执行期地址链
@@ -762,12 +794,13 @@ async def _gate_classify_identities(
     from ..models.service_identity import ServiceIdentity
     from ..models.system_env_instance import SystemEnvInstance
     from ..services.run_prepare import _resolve_identities
+    from ..services.service_aliases import fold_slot_names
 
     out: dict = {"identity_missing": [], "account_missing": [],
                  "account_ambiguous": [], "login_missing": [],
                  "cross_tag": []}
     lookup = slot_map or {}
-    folded = [n for n in (lookup.get(a, a) for a in auth_aliases) if n]
+    folded = fold_slot_names(auth_aliases, slot_map)
     if not folded:
         return out
     picked, miss, amb = await _resolve_identities(
@@ -829,8 +862,7 @@ async def precheck_hard_gate(
     if auth_aliases is None:   # 调用方已扫过(派发漏斗)即直传,不二扫
         auth_aliases = await _sa.exec_auth_aliases_of_definition(
             db, definition, bindings)
-    lookup = slot_map or {}
-    folded = [n for n in (lookup.get(a, a) for a in auth_aliases) if n]
+    folded = _sa.fold_slot_names(auth_aliases, slot_map)
     # ① 标签(悬空名不参与判定,§8.2 —— 其根因在 ② identity_missing)
     if env is None:
         from ..services.env_chain import EnvMixed, resolve_execution_tag
@@ -844,7 +876,6 @@ async def precheck_hard_gate(
     # 「条目未登记」而不是「标签不可解析」,错误码不给表象)。登录口
     # 判定收窄到登录态面(token 裸引/call.user)—— 静态令牌形态
     # (纯字段面引用,引擎 PreToken)是合法配置,不硬拦。
-    from ..services.service_aliases import setup_teardown_nodes
     cls = await _gate_classify_identities(
         db, auth_aliases=auth_aliases, user_id=user_id,
         cred_project_id=cred_project_id, slot_map=slot_map,
@@ -906,7 +937,7 @@ async def precheck_hard_gate(
                 {"aliases": _outside})
     # ③ 地址
     unbound = await _gate_unbound_services(
-        db, project_id=project_id, definition=definition, env=env)
+        db, definition=definition, env=env)
     if unbound:
         raise PrecheckGateError(
             GATE_ADDRESS_MISSING,

@@ -15,18 +15,20 @@
  * 队列条 → 发起请求这条链)。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import type { Router } from 'vue-router'
 import type { Ref } from 'vue'
-import Runner from '@/views/Runner.vue'
 import { listRunSchemes, precheckRun, runScenario } from '@/api/scenario-composer'
 import type {
-  PrecheckItem, PrecheckResult, RunScenarioResult, SchemeV2,
+  PrecheckResult, RunScenarioResult, SchemeV2,
 } from '@/api/scenario-composer'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
+import {
+  mountAndQueue, mountRunner, mountWithPicker, pc, settled,
+} from '@/test-utils/runner'
 
 /** 挂起的发起请求的放手函数(类型跟 runScenario 的返回对齐) */
 type ResolveRun = (v: RunScenarioResult) => void
@@ -145,54 +147,6 @@ vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
     },
   }
 })
-
-function pc(schemeId: string, over: Partial<PrecheckResult> = {}): PrecheckResult {
-  return {
-    scenarioId: 'sc-1', schemeId, found: true, schemeFound: true, schemeValid: true,
-    deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
-    builtinAuthShadowed: [], ...over,
-  }
-}
-
-function mountRunner() {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div/>' } },
-      { path: '/executions', component: { template: '<div/>' } }],
-  })
-  return mount(Runner, {
-    global: {
-      plugins: [router],
-      stubs: { EffectivePreviewDialog: true, QTip: true },
-    },
-  })
-}
-
-/** 等到异步链落定(入队 → 预检;选中 → 装配 → 右栏面板挂载) */
-async function settled(): Promise<void> {
-  for (let i = 0; i < 4; i++) await flushPromises()
-}
-
-/** 预检桩:缺省按方案回「通过」;用例要特定结论的经 impl 给(入队那一次
- *  就要走它 —— 不能在挂载后另设,那会把入队预检的桩冲掉) */
-type PrecheckImpl = (it: PrecheckItem | undefined) => PrecheckResult
-
-async function mountWithPicker(impl?: PrecheckImpl) {
-  vi.mocked(precheckRun).mockImplementation(async ([it]) => [impl ? impl(it) : pc(it?.schemeId ?? 'default')])
-  const w = mountRunner()
-  await settled()
-  await w.get('[data-testid="runner-open-picker"]').trigger('click')
-  return w
-}
-
-/** 入队一条并等右栏面板挂好(别名表也落定 —— 绑定下拉要它) */
-async function mountAndQueue(sid = 'sc-1', impl?: PrecheckImpl) {
-  const w = await mountWithPicker(impl)
-  await w.get(`[data-testid="runner-add-btn-${sid}"`).trigger('click')
-  await settled()
-  expect(w.find('[data-testid="run-preview-open"]').exists()).toBe(true)   // 真面板在
-  return w
-}
 
 /** 发起请求的 (scenarioId, schemeId, credentialSource, runOptions) 四元组 */
 function launched(): Array<[string, string | undefined, string | undefined, unknown]> {

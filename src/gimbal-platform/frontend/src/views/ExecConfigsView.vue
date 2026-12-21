@@ -1529,10 +1529,8 @@ async function removeNode(i: number): Promise<void> {
   const summary = rowContentSummary(s)
   if (summary.length) {
     const name = s.service || `服务 ${i + 1}`
-    const extraNote = summary.some((x) => x.startsWith('本页不能编辑的键'))
-      ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
     const ok = await confirmAction(
-      `移除「${name}」将同时丢弃其 ${summary.join('、')}(保存后生效${extraNote})。`,
+      `移除「${name}」将同时丢弃其 ${summary.join('、')}(保存后生效${uneditableKeyNote(summary)})。`,
       '移除服务节点', { type: 'warning', danger: true, confirmButtonText: '移除' })
     if (!ok) return
   }
@@ -1696,6 +1694,13 @@ function rowContentSummary(s: SysRow): string[] {
   return out
 }
 
+/** 确认提示里补的那句:行上有本页不能编辑的键(清掉之后这一页加不回来);
+ *  没有就不提 */
+function uneditableKeyNote(summary: string[]): string {
+  return summary.some((x) => x.startsWith('本页不能编辑的键'))
+    ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
+}
+
 function clearRowContent(s: SysRow): void {
   s.aliases = []
   s.binds = []
@@ -1712,11 +1717,9 @@ function clearRowContent(s: SysRow): void {
 async function confirmServiceSwitch(s: SysRow, next: string): Promise<boolean> {
   const summary = rowContentSummary(s)
   if (!summary.length) return true
-  const extraNote = summary.some((x) => x.startsWith('本页不能编辑的键'))
-    ? ';其中本页不能编辑的键,保存后需另行重新配置' : ''
   return confirmAction(
     `「${s.svcOf || '原服务'}」上已有 ${summary.join('、')}。切换为「${next}」会清空这些内容`
-    + `(它们是按原服务的条目登记的${extraNote})。`,
+    + `(它们是按原服务的条目登记的${uneditableKeyNote(summary)})。`,
     '切换服务', { type: 'warning', danger: true, confirmButtonText: '清空并切换' })
 }
 

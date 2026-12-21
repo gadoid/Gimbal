@@ -8,12 +8,11 @@
  * 原因并指回启动条下拉,不再说「换一个方案」。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
-import Runner from '@/views/Runner.vue'
 import { precheckRun, runScenario } from '@/api/scenario-composer'
 import type { PrecheckResult } from '@/api/scenario-composer'
+import { mountAndQueueStubbedPanel, mountRunner, pc } from '@/test-utils/runner'
 
 vi.mock('@/api/scenario-composer', async (importOriginal) => {
   const orig = await importOriginal<typeof import('@/api/scenario-composer')>()
@@ -59,41 +58,8 @@ vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
   }
 })
 
-function pc(over: Partial<PrecheckResult> = {}): PrecheckResult {
-  return {
-    scenarioId: 'sc-1', schemeId: 'default', found: true,
-    schemeFound: true, schemeValid: true,
-    deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
-    builtinAuthShadowed: [], ...over,
-  }
-}
-
 const CFG_NOT_FOUND = {
   code: 'exec_config_not_found', message: 'exec config not found: 8',
-}
-
-/** attach:挂到文档上 —— 要验焦点(focus 对脱离文档的元素不生效) */
-function mountRunner({ attach = false } = {}) {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div/>' } },
-      { path: '/executions', component: { template: '<div/>' } }],
-  })
-  return mount(Runner, {
-    ...(attach ? { attachTo: document.body } : {}),
-    global: { plugins: [router], stubs: { RunConfigPanel: true, QTip: true } },
-  })
-}
-
-/** 挂载并入队一条(入队即预检一次);预检的返回由调用方先行设定 */
-async function mountAndQueue() {
-  vi.mocked(precheckRun).mockResolvedValue([pc()])
-  const w = mountRunner()
-  await flushPromises()
-  await w.get('[data-testid="runner-open-picker"]').trigger('click')
-  await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
-  await flushPromises()
-  return w
 }
 
 describe('Runner 执行配置选择器(分层②)', () => {
@@ -103,7 +69,7 @@ describe('Runner 执行配置选择器(分层②)', () => {
   })
 
   it('选择器列出本人配置(默认行带「默认」标);不选 = 默认链', async () => {
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel(pc())
     const sel = w.get('[data-testid="runner-exec-config"]')
     const options = sel.findAll('option').map((o) => o.text())
     expect(options).toEqual(['(默认链)', '商户B视角(默认)', '审计视角'])
@@ -111,7 +77,7 @@ describe('Runner 执行配置选择器(分层②)', () => {
   })
 
   it('选定 → 逐条发起带 execConfigId;不选 → 不带', async () => {
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel(pc())
     // 默认链:载荷无 execConfigId
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await flushPromises()
@@ -131,7 +97,7 @@ describe('Runner 执行配置选择器(分层②)', () => {
   })
 
   it('预检与发起带同一个执行配置:选定 → 整队重跑并带 execConfigId;改回默认链 → 不带', async () => {
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel(pc())
     // 入队时没选配置:预检不带(后端按项目默认行预检);绑定与凭证来源照常带
     expect(precheckRun).toHaveBeenCalledTimes(1)
     expect(precheckRun).toHaveBeenLastCalledWith([{
@@ -172,7 +138,7 @@ describe('Runner 预检行 · 执行配置不可用(execConfigError)', () => {
       it?.execConfigId === 8
         ? pc({ schemeValid: false, execConfigError: CFG_NOT_FOUND })
         : pc()])
-    const w = mountRunner({ attach: true })
+    const w = mountRunner({ stubPanel: true, attach: true })
     await flushPromises()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
@@ -203,7 +169,7 @@ describe('Runner 预检行 · 执行配置不可用(execConfigError)', () => {
       it?.execConfigId == null
         ? pc({ schemeValid: false, execConfigError: CFG_NOT_FOUND })
         : pc()])
-    const w = mountRunner()
+    const w = mountRunner({ stubPanel: true })
     await flushPromises()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
@@ -221,7 +187,7 @@ describe('Runner 预检行 · 执行配置不可用(execConfigError)', () => {
     vi.mocked(precheckRun).mockReset()
     vi.mocked(precheckRun).mockResolvedValue([pc()])
     vi.mocked(precheckRun).mockImplementationOnce(() => stale)   // 入队那次:悬着
-    const w = mountRunner()
+    const w = mountRunner({ stubPanel: true })
     await flushPromises()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
@@ -260,7 +226,7 @@ describe('Runner 预检行 · 参与者(映射来源第二步第二片)', () => 
   /** 与上面的 mountAndQueue 同一流程,但预检的返回由调用方先行设定(不覆盖) */
   async function queueWith(res: PrecheckResult[]) {
     vi.mocked(precheckRun).mockResolvedValue(res)
-    const w = mountRunner()
+    const w = mountRunner({ stubPanel: true })
     await flushPromises()
     await w.get('[data-testid="runner-open-picker"]').trigger('click')
     await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')

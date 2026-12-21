@@ -344,6 +344,7 @@ import RunConfigPanel from '@/components/composer/RunConfigPanel.vue'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
+import { participantGapName } from '@/utils/participants'
 import { listScenarioOptions, listRunSchemes, precheckRun, runScenario } from '@/api/scenario-composer'
 import { ApiError } from '@/api/http'
 import type {
@@ -1047,7 +1048,7 @@ function execConfigErrorText(item: QueueItem): string {
  *  生效(个人默认不参与后端解析):显式选一套绑好了的,或新建一套并绑定。 */
 function participantGapLine(item: QueueItem, p: PrecheckResult, rejected: string): BlockLine {
   const gaps = p.participantGaps ?? []
-  const who = gaps.map((g) => `${g.display}(${g.key})× ${g.service}`).join('、')
+  const who = gaps.map(participantGapName).join('、')
   const mine = item.precheckCfgId
     ? execConfigs.value.find((c) => String(c.id) === item.precheckCfgId)?.name ?? ''
     : ''
@@ -1248,7 +1249,8 @@ async function launchQueue() {
   })
   launching.value = true
   const failures: string[] = []
-  const stale = new Set<QueueItem>()
+  // 方案与入队时不同、被后端拒绝的条:留在队列(卡片出提示),不计入失败
+  const staleItems = new Set<QueueItem>()
   // 只移除**已成功发起**的队列项 —— 此前
   // clearQueue() 无条件清空,发起失败(409 硬门等)的条也被清走,与
   // 「留在队列等修复」的注释/文案矛盾。按对象身份认条,不按
@@ -1271,7 +1273,7 @@ async function launchQueue() {
       if (isStaleSchemeRejection(e)) {
         await Promise.all([retryPrecheck(entry.item), refetchFreshSchemes(entry.item)])
         if (entry.item.freshSchemes || hasStalePrecheck(entry.item)) {
-          stale.add(entry.item)
+          staleItems.add(entry.item)
           continue
         }
       }
@@ -1288,19 +1290,19 @@ async function launchQueue() {
   const incomplete = left.filter((q) => !q.prechecking && q.precheck?.checkError).length
   const checking = left.filter((q) => q.prechecking).length
   const blocked = left.length - unchecked - incomplete - checking
-  const okCount = plan.length - failures.length - stale.size
+  const okCount = plan.length - failures.length - staleItems.size
   const parts: string[] = []
-  if (failures.length || stale.size) {
+  if (failures.length || staleItems.size) {
     const detail: string[] = []
     if (failures.length) detail.push(`${failures.length} 条失败:${failures.join('；')}`)
-    if (stale.size) detail.push(`${stale.size} 条未发起(方案与入队时不同)`)
+    if (staleItems.size) detail.push(`${staleItems.size} 条未发起(方案与入队时不同)`)
     parts.push(`${okCount}/${plan.length} 条已发起,${detail.join(',')}`)
   } else {
     parts.push(`已发起 ${plan.length} 条(批次 ${batchId})`)
   }
-  if (stale.size) {
-    parts.push(`${stale.size} 条的方案在别处改过或被删,后端核对后拒绝:已留在队列,点卡片上的「刷新方案」换成最新的再启动(刷新会清掉这条的临时配置)`)
-    if ([...stale].some((q) => q.freshSchemes === null)) {
+  if (staleItems.size) {
+    parts.push(`${staleItems.size} 条的方案在别处改过或被删,后端核对后拒绝:已留在队列,点卡片上的「刷新方案」换成最新的再启动(刷新会清掉这条的临时配置)`)
+    if ([...staleItems].some((q) => q.freshSchemes === null)) {
       parts.push('没取到最新方案的那几条,键是「重新获取方案」:点它重新取,取到后再点「刷新方案」')
     }
   }
@@ -1317,7 +1319,7 @@ async function launchQueue() {
   // 丢失,全部被拒时还跳去一个空批次页)。留下时吐司点名批次号,已发起的
   // 去「执行记录」看;全部发出去了才照旧跳批次页。
   const staying = queue.value.length > 0
-  if (staying && (failures.length || stale.size) && okCount > 0) {
+  if (staying && (failures.length || staleItems.size) && okCount > 0) {
     parts.push(`已发起的在批次 ${batchId},右上「执行记录」可查`)
   }
   if (failures.length || staying) toast.warning({ message: parts.join('；'), duration: 8000 })

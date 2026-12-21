@@ -837,6 +837,19 @@ async def credential_aliases_for(
     return {name: name for name in rows}
 
 
+def fold_slot_names(
+    auth_aliases: list[str], slot_map: dict[str, str] | None,
+) -> list[str]:
+    """声明条目名按换用表换成实际取用的条目名:表里没有的保持原名,
+    换成空名的丢掉;保持传入的顺序,不去重。
+
+    换用表与 ``slot_lookup_overrides`` / 参与者映射同一个形状(声明名 →
+    池取用条目),两份映射在调用方先并成一张表再折。
+    """
+    lookup = slot_map or {}
+    return [n for n in (lookup.get(a, a) for a in auth_aliases) if n]
+
+
 async def slot_lookup_overrides(
     db: AsyncSession, steps: list,
     bindings: dict[str, dict] | None = None,

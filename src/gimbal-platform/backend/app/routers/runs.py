@@ -34,6 +34,7 @@ from ..core.db import get_db
 from ..core.deps import principal_or_user
 from ..schemas.scenario_composer import (
     DataSetSelection, RunOptions, RunRequest, RunResponse, ServiceBinding,
+    scheme_version_pair_missing,
 )
 from ..services import access_token as at
 from ..services import (
@@ -546,11 +547,9 @@ async def preview_effective_config(
                     "code": "scheme_repair_required",
                     "message": ("运行方案处于待修复状态(组合依赖受阻),"
                                 "请先在方案修复入口完成修复(§20.3)")})
-            # 方案版本校验(2026-12-16 第五份评审):预览带 expectedRevision
-            # 时与刚取到的这一行比,不一致与派发同码 409 —— 三个入口对
-            # 「哪个版本的方案」给同一个答案。2026-12-17 第六份评审:版本 =
-            # 实体 + 修订,expectedSchemeUid 成对(只带一样 422);实体不同
-            # 是「删除后重建」,另带 schemeRecreated。
+            # 方案版本校验:预览带 expectedRevision 与 expectedSchemeUid 时与
+            # 刚取到的这一行比,不一致与派发同码 409 —— 三个入口对「哪个版本
+            # 的方案」给同一个答案;实体不同是「删除后重建」,另带 schemeRecreated。
             from ..services.scheme_store import SchemeRevisionConflict, check_scheme_version
             _expected_rev = body.get("expectedRevision")
             _expected_uid = body.get("expectedSchemeUid")
@@ -558,7 +557,7 @@ async def preview_effective_config(
                 raise HTTPException(422, detail={
                     "code": "expected_revision_invalid",
                     "message": "expectedRevision 须是整数"})
-            if (_expected_rev is None) != (_expected_uid is None):
+            if scheme_version_pair_missing(_expected_rev, _expected_uid):
                 raise HTTPException(422, detail={
                     "code": "expected_revision_invalid",
                     "message": "expectedRevision 与 expectedSchemeUid 须同时提供"})
@@ -646,9 +645,9 @@ async def preview_effective_config(
     _slot_map = ctx.slot_map
     # §8.2:标签 = 有效身份(绑定 + 执行配置换用后)标签 > 项目 > 平台
     if ctx.env is None:
-        from ..services.env_chain import EnvMixed
+        from ..services.env_chain import env_mixed_message
         raise HTTPException(409, detail={
-            "code": "env_mixed", "message": str(EnvMixed(ctx.env_mixed)),
+            "code": "env_mixed", "message": env_mixed_message(ctx.env_mixed),
             "identities": ctx.env_mixed}) from None
     env = ctx.env
     cred_project_id = ctx.cred_project_id

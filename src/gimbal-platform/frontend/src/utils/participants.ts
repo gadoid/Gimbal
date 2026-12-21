@@ -55,6 +55,14 @@ export function participantsOnService(
   return (list ?? []).filter((p) => service in (p.services ?? {}))
 }
 
+/** 待匹配的参与者点名:「显示名(键)× 服务」。执行器的预检行与生效预览
+ *  弹层同一个写法 */
+export function participantGapName(
+  gap: { display: string; key: string; service: string },
+): string {
+  return `${gap.display}(${gap.key})× ${gap.service}`
+}
+
 export interface ParticipantForm { key: string; display: string; service: string }
 
 /** 新增「参与者 × 服务」之前的本地检查;'' = 可以加。与后端 normalize 同口径

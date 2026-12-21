@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import scenario_store
+from . import participants, scenario_store
 from .zone import ProjectCreateDenied
 
 
@@ -87,14 +87,12 @@ async def copy_in_project(
     except KeyError as e:
         raise ScenarioFaceError(
             404, "not_found", f"scenario not found: {scenario_id}") from e
+    except participants.DeclarationError as e:
+        # 参与者声明的校验:复制同样过保存面的撞名检查 —— 场景先声明了
+        # 标签、之后有人登记了同名条目时复制会被拦下,报声明自己的码
+        # (422),不落进下面的「id 撞库」
+        raise ScenarioFaceError(422, e.code, str(e)) from e
     except ValueError as e:
-        # 参与者声明的校验(映射来源第一步):复制同样过保存面的撞名检查
-        # —— 场景先声明了标签、之后有人登记了同名条目时复制会被拦下,
-        # 报声明自己的码(422),不落进下面的「id 撞库」
-        _msg = str(e)
-        if _msg.startswith("participant_"):
-            raise ScenarioFaceError(
-                422, _msg.split(":", 1)[0], _msg) from e
         # store 级冲突(id 撞库等)→ 409;其余形状错误不在此面出现
         raise ScenarioFaceError(
-            409, "scenario_id_exists", _msg) from e
+            409, "scenario_id_exists", str(e)) from e

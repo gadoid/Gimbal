@@ -7,12 +7,9 @@
  * 凭证」;空清单 → 不出。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
-import Runner from '@/views/Runner.vue'
 import { listScenarioOptions, precheckRun } from '@/api/scenario-composer'
-import type { PrecheckResult } from '@/api/scenario-composer'
+import { mountAndQueueStubbedPanel, pc } from '@/test-utils/runner'
 
 vi.mock('@/api/scenario-composer', async (importOriginal) => {
   const orig = await importOriginal<typeof import('@/api/scenario-composer')>()
@@ -46,34 +43,6 @@ vi.mock('@/composables/useRunAssembly', async () => {
   }
 })
 
-function pc(over: Partial<PrecheckResult> = {}): PrecheckResult {
-  return {
-    scenarioId: 'sc-1', schemeId: 'default', found: true,
-    schemeFound: true, schemeValid: true,
-    deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
-    builtinAuthShadowed: [], ...over,
-  }
-}
-
-async function mountAndQueue() {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div/>' } },
-      { path: '/executions', component: { template: '<div/>' } }],
-  })
-  const w = mount(Runner, {
-    global: {
-      plugins: [router],
-      stubs: { RunConfigPanel: true, QTip: true },
-    },
-  })
-  await flushPromises()
-  await w.get('[data-testid="runner-open-picker"]').trigger('click')
-  await w.get('[data-testid="runner-add-btn-sc-1"]').trigger('click')
-  await flushPromises()
-  return w
-}
-
 describe('Runner 场景选择器', () => {
   beforeEach(() => { setActivePinia(createPinia()) })
 
@@ -81,7 +50,7 @@ describe('Runner 场景选择器', () => {
     const { useAuthStore } = await import('@/stores/auth')
     useAuthStore().capabilities = ['users.manage', 'ops.write', 'alias.write']
     vi.mocked(listScenarioOptions).mockClear()
-    await mountAndQueue()
+    await mountAndQueueStubbedPanel()
     const calls = vi.mocked(listScenarioOptions).mock.calls
     expect(calls.length).toBeGreaterThan(0)
     for (const [params] of calls) expect(params).toMatchObject({ scope: 'mine' })
@@ -96,7 +65,7 @@ describe('Runner 预检行 · 内置凭证告警', () => {
 
   it('builtinAuthShadowed 非空 → 告警并指向「我的凭证」', async () => {
     vi.mocked(precheckRun).mockResolvedValue([pc({ builtinAuthShadowed: ['gitlab', 'jira'] })])
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel()
     const warn = w.get('[data-testid="precheck-shadowed-0"]')
     expect(warn.text()).toContain('gitlab、jira')
     expect(warn.text()).toContain('内置凭证')
@@ -105,12 +74,12 @@ describe('Runner 预检行 · 内置凭证告警', () => {
 
   it('空清单(或旧后端无该字段)→ 不出告警', async () => {
     vi.mocked(precheckRun).mockResolvedValue([pc()])
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel()
     expect(w.text()).toContain('预检通过')
     expect(w.find('[data-testid="precheck-shadowed-0"]').exists()).toBe(false)
 
     vi.mocked(precheckRun).mockResolvedValue([{ ...pc(), builtinAuthShadowed: undefined }])
-    const w2 = await mountAndQueue()
+    const w2 = await mountAndQueueStubbedPanel()
     expect(w2.find('[data-testid="precheck-shadowed-0"]').exists()).toBe(false)
   })
 })
@@ -128,7 +97,7 @@ describe('Runner 预检行 · 凭证缺槽(S8 收口)', () => {
     vi.mocked(precheckRun).mockResolvedValue([pc({
       missingAuths: ['qa1'], projectMissingAuths: [],
     })])
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel()
     const line = w.get('[data-testid="runner-missing-auths"]')
     expect(line.text()).toContain('qa1')
     expect(line.text()).toContain('项目凭证')
@@ -138,10 +107,10 @@ describe('Runner 预检行 · 凭证缺槽(S8 收口)', () => {
 
   it('个人池齐备 → 不出缺槽行(旧后端无字段同理)', async () => {
     vi.mocked(precheckRun).mockResolvedValue([pc({ missingAuths: [] })])
-    const w = await mountAndQueue()
+    const w = await mountAndQueueStubbedPanel()
     expect(w.find('[data-testid="runner-missing-auths"]').exists()).toBe(false)
     vi.mocked(precheckRun).mockResolvedValue([pc({ missingAuths: undefined })])
-    const w2 = await mountAndQueue()
+    const w2 = await mountAndQueueStubbedPanel()
     expect(w2.find('[data-testid="runner-missing-auths"]').exists()).toBe(false)
   })
 })

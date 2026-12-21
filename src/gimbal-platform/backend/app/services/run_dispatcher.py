@@ -1471,7 +1471,7 @@ async def _resolve_execution_env(
     carry/凭证/硬门坐标用(rerun 回放同样需要)。§6.3 环境告警(本次
     标签的版本线 vs 场景钉定)一并生成 —— 告警失败不阻塞执行,降级可见。
     """
-    from .env_chain import NO_ENV, EnvChoice, EnvMixed, resolve_execution_tag
+    from .env_chain import NO_ENV, EnvChoice, EnvMixed, env_mixed_message, resolve_execution_tag
     # 身份/项目坐标先集(rerun 回放也需要 project_id 供硬门地址/分区判定)
     _tag_names: list[str] = []
     _project_id: int | None = None
@@ -1500,7 +1500,7 @@ async def _resolve_execution_env(
         # 在这里按派发面口径报 409(位置与此前一致,先于扇出计算)
         if ctx.env is None:
             raise Conflict(
-                "env_mixed", str(EnvMixed(ctx.env_mixed)),
+                "env_mixed", env_mixed_message(ctx.env_mixed),
                 extra={"identities": ctx.env_mixed}) from None
         env_choice = ctx.env or NO_ENV
     elif env_replay is not None:

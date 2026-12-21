@@ -451,6 +451,26 @@ class GraphSpec(BaseModel):
     control: GraphControlSpec | None = None
 
 
+SCHEME_PAIR_REQUIRED_MESSAGE = (
+    "expectedRevision 与 expectedSchemeUid 须同时提供(方案版本 = "
+    "实体 + 修订;只比修订拦不住删除后同号重建)")
+
+
+def scheme_version_pair_missing(expected_revision: int | None,
+                                expected_scheme_uid: str | None) -> bool:
+    """请求是否只带了方案版本两样里的一样。版本 = 实体 + 修订(方案编号
+    删了会被复用、修订从 1 起,只比修订拦不住删除后同号重建)—— 预检、
+    生效预览、发起三个入口都在解析入参时问这一句。"""
+    return (expected_revision is None) != (expected_scheme_uid is None)
+
+
+def require_scheme_version_pair(expected_revision: int | None,
+                                expected_scheme_uid: str | None) -> None:
+    """只带一样 → ``ValueError``;入参模型的原样转成 422。"""
+    if scheme_version_pair_missing(expected_revision, expected_scheme_uid):
+        raise ValueError(SCHEME_PAIR_REQUIRED_MESSAGE)
+
+
 class RunRequest(BaseModel):
     """一次执行的配方(recipe):数据集/认证等全是纯值。
 
@@ -601,10 +621,8 @@ class RunRequest(BaseModel):
     @model_validator(mode="after")
     def _expected_scheme_pair(self) -> RunRequest:
         """``expectedRevision`` 与 ``expectedSchemeUid`` 要么都带、要么都不带。"""
-        if (self.expected_revision is None) != (self.expected_scheme_uid is None):
-            raise ValueError(
-                "expectedRevision 与 expectedSchemeUid 须同时提供(方案版本 = "
-                "实体 + 修订;只比修订拦不住删除后同号重建)")
+        require_scheme_version_pair(
+            self.expected_revision, self.expected_scheme_uid)
         return self
 
 

@@ -91,7 +91,7 @@
           <section v-if="cfg.participants?.length">
             <h4>参与者</h4>
             <p v-if="participantGaps.length" class="warn" data-testid="preview-participant-gaps">
-              <b>{{ participantGaps.length }} 个参与者还没有匹配身份条目:</b>{{ participantGaps.map((p) => `${p.display}(${p.key})× ${p.service}`).join('、') }}
+              <b>{{ participantGaps.length }} 个参与者还没有匹配身份条目:</b>{{ participantGaps.map(participantGapName).join('、') }}
               —— 执行会被拒绝,请到执行配置里为「参与者 × 服务」指定身份条目
             </p>
             <table class="tbl" data-testid="preview-participants">
@@ -167,6 +167,7 @@ import {
   previewEffectiveConfig, carrySourceLabel, PREVIEW_SOURCE_LABELS,
   type EffectiveConfigPreview,
 } from '@/api/runs'
+import { participantGapName } from '@/utils/participants'
 
 const props = defineProps<{
   open: boolean
