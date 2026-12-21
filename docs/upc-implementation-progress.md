@@ -9516,3 +9516,45 @@ P2-01 评审建议「在模型入口拒绝」，这里没有照做，原因要�
 **部署（2026-12-21 09:2x，共享开发机 `test-dev-server` / :8188，用户指示「拉取最新实现 重新 部署平台前后端」）**，逐步细节见 runbook §4 的 09:2x 轮。范围 = 自线上那一轮 `88be38fc` 起到 `20c100f0`，即 §3.104～§3.134 全部（Runner 拆分第一步 S0～S5、第十～二十三份评审的整改、第二步第二片）；部署树 `/root/gimbal` 从 `bb02f264` 快进 42 笔，工作树干净。无迁移（代码 head = 线上 `alembic current` = `0081_project_join`）；无依赖变更；Plate 侧无变化、未动。部署当时没有跑后端全量（用户指示里没有「跑一遍前后端全量」）；拉取后的干净树上跑的是：后端契约三道全绿；前端 vue-tsc 0 / eslint 0 / vitest 253 文件 2866 通过 + 1 跳过（与本节自记的数字一致）。**后端全量在部署之后补跑了两遍**（同日，用户指示「完成最后的收尾工作」；一次性测试库 `gimbal_deploytest_20261221`，建 → 跑 → 删，不碰共享库；`pytest -n 8`；跑的就是 `20c100f0` 的后端代码，工作树里后端零改动）：第一遍 **4437 通过 / 2 跳过 / 1 败**（595.66 秒），败的是 `tests/test_service_aliases.py::test_alias_credential_injected_from_executor_pool` —— 全量跑到 94%～95% 时 `wait_until` 的 5 秒窗口超时，teardown 日志里那一行随即执行完（exit=0、passed=1）；单放 3 次全过（2.7～5.6 秒），整个文件串行 10 条全过：并行负载下的等待超时，与被测逻辑无关（同类见 §3.119），**没有改用例，留作线索**；第二遍 **4438 通过 / 2 跳过 / 0 败**（556.87 秒）。两条跳过都是「需要真 gimbal CLI」（`tests/test_run_injectable_wire.py:82`、`:168`）；比 §3.132 的 3 条少一条，是 `tests/test_scenario_import_roundtrip_local.py` 的 Plate 回环用例 —— 共享开发机上 Plate 可达，它不跳过、跑了且通过，所以通过数是 4438。ruff 基线门没有重跑。部署前只读核对：在途执行 0（近 7 天 0）、集成订阅 0 行；两个只读审计脚本各跑一遍，均干净（跨环境订阅 0；执行配置 3 行，失效绑定 0）。**先重启后端、再换前端包**（`85d2f37d` 纯后端可单独部署，`9fabc58e` 前端依赖它）：`systemctl restart gimbal-platform` 09:23:23，09:23:29 `Application startup complete`，中断约 6 秒，0 ERROR / 0 WARNING / 0 5xx；live `/openapi.json` 245 路径 / 315 个方法，重启前与新契约不等、重启后逐项相等。前端 vite build 26.2 秒，新包先拷到 `dist.new-20261221-0924`、352 个文件 sha256 与构建产物全同后 09:29:54 换入，入口 `index-Dvfo3D7L.js`（上轮 `index-Ce566MOK.js`）；:8188 全部 352 个文件取回的 sha256 与包内相同，入口 HTML 逐字节一致，SPA 路由回落 200，旧入口 404，`/api/health` 200，未登录接口 401，`/plate/healthz` 200。**浏览器冒烟只到登录页**：主机上 Playwright 自带的 Chromium（无头）加载 `/login`，登录卡渲染、控制台 0 报错；没有登录，登录后的页面没有实测。旧包留 `dist.bak-20261221-0924`。回滚：只回前端恢复备份即可；要回后端则回到 `88be38fc` 重启并把前端一起回。**我的遗漏，如实记**：§3.127「存量影响」要求部署前在目标库上核对「条目名 = 某场景声明的标签」的行数 —— 这一轮部署前没有做（只跑了两个已入库的审计脚本，这一项当时是临时脚本、没有入库），部署之后（同日上午，整理记录时）才补核：只读，用后端同一个判定函数 `registered_clashes` —— 场景 57 行，声明了参与者的 0，身份条目 5 个，撞名 0，这台机器上登记侧的收紧不改变任何一行。至此 §3.104～§3.134 第一次上线 :8188，「留着的」第 1 条（真实浏览器 + 完整业务服务的端到端联调）现在有了可以走查的环境；合入 main 没有动。备份目录按「保留最近两份」清过（同日，用户指示「完成最后的收尾工作」）：删掉 4 份最旧的（`dist.bak-20261209-0927`、`dist.bak-20261209-1227`、`dist.bak-20261210-0912`、`dist.bak-20261215-1232`），留 `dist.bak-20261216-0923`（上一轮的回滚点）与 `dist.bak-20261221-0924`（本轮的回滚点）。
 
 **规划核对（2026-12-21，用户指示「整理，并检查后续任务规划」；只读，没有改设计稿）**：对照页面稿 §6 的交付顺序、迁移稿 §3 与各节的「留着的 / 待你定」，结论与发现如实记。① **第二步的通过标准没有闭环**：标准是订单例子过 T01～T03，后端一侧有自动化用例，界面一侧没有在真实浏览器里走过，迁移稿的验收记录里没有第二片的行；现在 :8188 是这个版本、动线稿（`20c100f0`）给了试跑步骤，这件事有了条件。② **设计稿停在 v0.21**：§3.116～§3.134 没进版本说明，需求稿的评审记录停在第十二份，迁移稿 v0.21 的待办里 Runner 拆分与预览 422 → 409 两项已做（§3.116～§3.124）仍列为待办，页面稿 §6 第二步那一行没有标完成（§3.127「没有做的」第 8 条已记）。③ **本节「留着的」漏记一项**：前端执行器 `Runner.vue`（1495 行）的队列状态提取为 composable —— 第四、六份评审的建议，记在「第二步开场」，没有做，`src/composables` 下没有对应文件（与第 3 条的后端 Runner 按职责拆文件是两件事）。④ **三个入口仍显式拒绝参与者**：场景集、编排图、集成链（`participant_unsupported`），连同订阅指纹一行，归第三步开场。⑤ **专项没有排期**：服务地址快照（派发时冻结）、集成订阅跨环境正式支持、后端 Runner 按职责拆文件的设计计划。⑥ **小尾巴**：审计脚本加「存量撞名」一项（上面补核的那一项）、执行器的去处直达某一套配置、`test_migrations.py` 的并行竞态（只绕开未修）。⑦ `origin/main` 自 11-25（`3e71a998`）没有动，功能分支领先 370 笔、可以快进；合入 main 没有动。建议的顺序是我的建议、不是决定：先在 :8188 上按动线稿走 T01～T03（需要测试账号），走查通过后合入 main，再开第三步（先把三个入口接进统一的生效上下文，再加临时换人等新界面；同时把设计稿升到 v0.22 作第三步计划的基线）。本条记录已入库并推送（自己的哈希记不进自己，见 git log）。
+
+### 3.135 前两步交付的 clean code 审查与第 1、2 批整改：不改行为的收拢与去重（2026-12-21）
+
+用户指示「对前两个步骤做一下 clean code审查吧」之后「处理」，随后指示「先提交前两批，然后处理第三批」。审查范围 = `57631425..afed347a`（第 0 批 + 第一批 + 第二步交付，含住在同一批文件里的 Runner 拆分第一步）。本节记审查的发现、第 1、2 批的整改与验证；第 3 批的计划要点记在末尾，属于下一步，没有动。
+
+**审查的做法与发现**：临时 ruff / eslint 规则按「改动前 / 改动后」两棵工作树对清点，六个只读子代理分片读，高 / 中发现逐条人工核。① 后端 28 个改动文件按复杂度规则清点 262 → 303 条，超阈的新增大函数五个：`_precheck_one` 27、`post_run` 28、`preview_effective_config` 24、`subscribe_task` 23、`run_suite` 26；② 前端超阈值 16 个，其中 11 个是改动前就有的，新增集中在 `Runner.vue`（`launchQueue` 16 → 27、`blockingLines` 35、`contextErrorText` 21、`hasGateSignals` 17、`schemeMeta` 16；另有 `useValueSourceQuery` 169 行、`ExecConfigsView.save` 20）；③ 测试面：后端测试跨文件导入 419 行 / 152 个文件（基线 320 / 128）、27 处 `_wait(` 不带超时、91 处 `monkeypatch.setattr`；前端 `CaseComposerCanvas.test.ts` 5505 行 / 200 条，Runner 五份用例里 `pc`×5、`mountRunner`×4、`settled`×3、`mountAndQueue`×4；④ 代码注释引出处（台账节号 / 评审轮次）390 行；⑤ 按名重复的领域知识若干（版本成对校验、换用表折叠、标签混拼文案、执行配置 422 映射）。评审里一条被推翻的发现如实记：标签公式「后端按码位截断 vs 前端按 UTF-16 截断」的分歧不可达 —— 键是 ASCII（`KEY_RE`）、服务名先转 ASCII 再截断，2000 组含增补面字符的对拍零差异。
+
+**第 1、2 批改了什么（每条都为行为不变）**
+
+后端（13 个文件）：
+1. `tests/helpers.py`：`wait_until` 默认超时 5 秒 → 20 秒（并行负载下的假红：此前本机全量里红过一次、单放 3/3 过）。
+2. `run_precheck.py` 死代码：两处从不使用的局部、`_gate_unbound_services` 没人传的 `project_id`、没用的 `setup_teardown_nodes` 导入；`_precheck_one`（275 行）拆成编排 + 五个私有函数（装载 / 上下文 / 凭证池分类 / 登录信号 / 令牌范围），`definition_from_payload` 从三次收成一次（读码核过：纯函数不抛、`raw_payload` 期间无改写、先于它执行的 `filter_injection_entries` 只读）。
+3. `scenario_composer.py` + `runs.py` + `run_precheck.py`：「expectedRevision 与 expectedSchemeUid 须同时提供」三处手写收成 `require_scheme_version_pair`。
+4. `exec_configs.py`：创建与 PATCH 共用 `_validate_systems`，422 映射收成 `_binding_invalid` —— **有意选了「码、消息、条目作参数」的形状**：第一版收异常对象，比对契约时发现三个 raise 点对清单不可见（动态位点 3 → 1），改成契约生成器认得的透传形式，调用位点照旧登记。
+5. `scenarios.py`：14 个共用的「store 码 → 状态码」提成就近的模块常量（脚本核过：create / update 两个生效映射逐键一致）。
+6. `scenario_faces.py`：保存面的错误分派从「拆 `str(e)` 前缀」改成按异常类型（`participants.DeclarationError` → 422 同码；store 级 ValueError → 409）。
+7. `service_aliases.fold_slot_names`：三处逐字相同的「按换用表折叠条目名」收一处，不去重、不排序（对拍 2 万组与旧写法零差异）；其余五处变体（去重 / 排序 / 集合）形状不同，没有动。
+8. `env_chain.env_mixed_message`：三处「为拼一句话构造一个异常对象」收成模块级函数（5000 组随机输入与 HEAD 的文案逐字节一致）。
+9. `integration.py`：`_cross_env_swap_note` 没用的 `tpl` 参数。
+
+前端（12 个文件 + 新 1 个）：
+1. 新 `src/test-utils/runner.ts`（98 行）：`pc`（联合重载保住三种既有调用形态 —— 用例正文零改动）、`mountRunner`（两族桩法用选项表达）、`settled`、`mountWithPicker` / `mountAndQueue`、`mountAndQueueStubbedPanel`（右栏桩掉的那一族，**给了 result 才设桩** —— `Runner.precheck` 的用例自己先设桩，收成一处时这个差异必须保留）。五份 Runner 用例净减 181 行（删 211 / 增 30），`vi.mock` 块按各自的用例留在用例文件里。
+2. `CaseComposerCanvas.vue` 取数上下文那段的注释还写着已不存在的 `vsLoad`（第二十轮收进 `useValueSourceQuery`）；说法仍成立（闸在算上下文之前过），按现在的机制改写。
+3. `utils/__tests__/participants.test.ts` 头部的后端镜像指向写错（写的 `tests/test_exec_config_participants.py`，镜像用例在 `tests/test_participants.py`；执行配置参与者绑定另有 `tests/test_exec_config_participants.py` 守）。`utils/participants.ts` 头部的后端路径没有错，不需要改。
+4. `Runner.vue`：`launchQueue` 的 `stale` 集合改名 `staleItems`；参与者缺口点名格式 `${display}(${key})× ${service}` 两处（预检行、生效预览弹层）收成 `utils/participants.ts` 的 `participantGapName`。
+5. `ExecConfigsView.vue`：两处相同的「本页不能编辑的键」确认补句收成 `uneditableKeyNote`。
+
+**行为不变与契约**：状态码、错误码、文案逐字节不变，全部改动是结构移动；`EnvMixed` 文案、`fold_slot_names`、`_STORE_CODE_STATUS` 各做了对拍 / 逐键比对，零差异。`openapi.json` 零变化；`error-codes.json` 319 个码不变，每码的状态 / 形状 / 位点数与所在文件一致（只挪行号）。有意的变化三处，如实记：① `exec_configs.py` 的非字面量码位点 3 → 2（创建与 PATCH 共用一个 raise 点）；② `scenario_faces.py` 那一条从「拆字符串」变成 `e.code`；③ `meta.helpers` 多登记 `_binding_invalid`。动态面 68 → 67。
+
+**用例**：零新增、零调整 —— 后端全部用例原样通过；前端五份 Runner 用例只挪夹具，正文零改动（夹具的行为差异「设不设桩」在共用函数里用参数保住）。
+
+**验证**：后端三道契约检查全过（`gen` 重生快照随改动入库）、`check_ruff_baseline.py` 2862 = 2862、一次性测试库全量 4438 通过 / 2 跳过 / 0 败（448 秒，-n 8，与 §3.124 之后的基线一致）、`app` 全目录无未定义名、`import app.main` 通过；前端 `vue-tsc --noEmit` 零错、`eslint src` 零发现、全量 253 个测试文件 2866 通过 / 1 跳过 / 0 败（与 §3.134 的基线一致，用例数没变）、生产构建（输出到临时目录）成功且 `src/test-utils/runner.ts` 没进打包产物。两次全量跑的都是最终这一份（后端最后一次源码改动 14:20:44、全量 14:23 起；前端最后一次改动 14:17:44、全量 14:18:58 起）。`git diff --check` 零发现；一次性库与临时文件用后即删。
+
+**我的过错三条，如实记**：① 收 `fold_slot_names` 时把 `_gate_classify_identities` 里后面还在用的 `lookup` 赋值一并删了，工作树坏了两三分钟（40 条用例 NameError）—— 线上进程不带 `--reload`、期间没有重启，没有读到坏文件；改回后 182 条通过。② 给 `Runner.queue-state` 的 import 漏了 `pc`，23 条用例报「预检没应答」（用例的 impl 在运行时才被调，ReferenceError 被执行器当「服务没应答」收口）；eslint 的 TS 配置不开 `no-undef` 没拦住，该先跑 vue-tsc。③ `_binding_invalid` 第一版收异常对象会让契约清单的动态位点 3 → 1，做结构比对时才发现 —— gen 的模块说明里写着「位点增删即契约变化」，改 422 / 409 raise 点时没有第一时间想到。
+
+**设计上的默认（按我的判断做的，不是用户的决定）**：`wait_until` 默认 5 → 20 秒（只影响测试面）；`pc` 用联合重载兼容三种既有调用；`mountAndQueueStubbedPanel` 不给 result 就不设桩；`_binding_invalid` 参数展开（为的是契约位点，不是可读性）；`fold_slot_names` 不去重不排序（调用方按原序对回条目）。
+
+**没做的**：① **领域错误映射收成一处（`context_error_of`）**：预检 / 令牌 / 生效预览 / 派发四个面各自把同一组异常映射成错误码，计划收一处而没有收 —— 契约清单按 AST 读每个 raise 点的字面量码，合成「码是变量」的一个 raise 后 `identity_combo_missing` 等三个码会从这些面上掉出清单；且预检面的组合缺失带 `comboId`、预览与派发面不带，形状本来就不统一。归第 3 批，先由用户定「组合缺失」要不要在预览与派发面也带 `comboId`。② 真实浏览器走查、合入 main：同 §3.134「留着的」，待用户定。
+
+**第 3 批计划要点（本节只记计划，没有动）**：1. `Runner.vue` 拆出 `useRunnerQueue`（队列状态、`launchQueue` 与几组超阈值的内部函数）—— 收益最大，建议第一；2. 预检硬门从路由层挪到 `services/run_gate.py`，原处留别名保测试桩点；3. 五个超阈值函数分段：`post_run`、`preview_effective_config`、`subscribe_task`、`run_suite`、`parse_execution_context`；4. 领域错误映射（先定 `comboId` 的形状，再让异常类自带明细字段，raise 点保留字面量码）；5. `participants` / `service_aliases` / `execution_context` 的模块边界；6. `CaseComposerCanvas.vue`（3300 行）按职责拆、其测试文件（5505 行）按 describe 拆；7. 测试枢纽收进 `helpers.py`；8. 注释规则：代码里只写「现在的规则和为什么」，出处留台账与提交说明（后端 390 行引出处）—— 定下规则后单独一笔。
+
+**提交**（2026-12-21，按用户「先提交前两批，然后处理第三批」的指示）：入库两笔 —— 代码一笔（后端 13 个文件 + 前端 12 个文件 + 新 `src/test-utils/runner.ts`，引用本节）、本节所在的台账一笔；**推送没有做**（用户这一轮只指示了提交）。入库的就是两次全量跑过的那一份。线上 :8188 仍是 `20c100f0` 那一轮的代码（进程 09:23 起），本轮没有部署；进程若故障重启，加载的将是入库后的这份（行为不变、已过全量）。
