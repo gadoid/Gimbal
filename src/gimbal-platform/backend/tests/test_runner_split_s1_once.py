@@ -135,12 +135,14 @@ async def test_dispatch_computes_each_fact_once(
         client, plate_mock, "s1dsp", accounts=("jira-svc-uat",))
     boxes = _spy_every(monkeypatch)
     # 只数派发段自己那一层的调用:按调用方的函数名过滤(同一条手动派发
-    # 链上还有别的函数按名导入它,不在这一片的范围里)
+    # 链上还有别的函数按名导入它,不在这一片的范围里)。拆分后(台账
+    # §3.136)这一层 = 编排器 + 它的 _ctx_* 助手 —— 层没变,数法跟着名字走
     dfp = {"n": 0}
     _dfp_orig = scenario_store.definition_from_payload
+    _dfp_callers = frozenset(("parse_execution_context", "_ctx_scheme_shape"))
 
     def _dfp_spy(*a, **kw):
-        if sys._getframe(1).f_code.co_name == "parse_execution_context":
+        if sys._getframe(1).f_code.co_name in _dfp_callers:
             dfp["n"] += 1
         return _dfp_orig(*a, **kw)
 

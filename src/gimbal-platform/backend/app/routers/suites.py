@@ -1205,48 +1205,11 @@ class _SuiteRunIn(BaseModel):
     credentialSource: Literal["personal", "project"] | None = None
 
 
-@router.post("/{suite_id}/run", status_code=201)
-async def run_suite(
-    user: CurrentUser, db: DbSession, suite_id: int,
-    body: _SuiteRunIn | None = None,
-) -> dict:
-    """聚合模式 = 逐个跑成员、无执行策略(§6.6):服务端循环分发 +
-    batch_id 归并,是聚合模式的完整实现,不依赖执行器侧 suite 能力。
-
-    实现纪律(定稿 §6.6,全部钉死):
-    - **循环前物化**:成员快照与各成员默认方案参数先取纯值,循环内
-      不触碰 ORM 实例 —— ``rollback()`` 总是使 Session 内已加载实例
-      过期,async 下访问过期属性触发懒加载抛 ``MissingGreenlet``,
-      一个成员出错会让后续成员连锁失败;发起人 id/角色同样先取纯值。
-    - **防重按 (suite, 发起人)**:本人时效窗口内的未终态批次 → 409,
-      深链只指本人批次(P1 无引用分享,锁整个 suite 会互相阻塞的说法
-      留给 P2 之后的语义;现在按人即正确形态);**不加服务端锁**
-      (事务级锁在逐成员自决 commit 下提前释放、会话级与连接池冲突,
-      接受良性竞态 —— 双开提交的后果只是多一个批次)。
-    - **总量预检**:Σ 成员 runs 复用 ``compute_run_fanout``/``fanout_total``
-      与 dispatch 同一份实现,防「预检通过、单成员 409」漂移。
-    - **逐成员 try/except**:校验类(NotFound/Conflict)进 skipped;
-      基础设施异常先 rollback,**再按落库事实归类** —— 该成员在本
-      batch_id 下已有执行行 → started 附警告(执行会照常跑,不能
-      「显示跳过实际在跑」),没有才 skipped。
-    """
-    suite = await _load_suite(db, suite_id)
-    await _require_run_async(db, user, suite)
-
-    # ── 循环前物化(纯值):发起人、成员快照、各成员默认方案 ──
-    # suite 纯值同样先行:循环内异常路径的 rollback 会过期 ORM 实例,
-    # 事后访问属性触发异步懒加载(MissingGreenlet,本仓已文档化)
-    suite_id_val = suite.id
-    runner_id = user.id
-    members = await _ordered_members(db, suite_id)
-    if not members:
-        raise HTTPException(status_code=409, detail={
-            "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
-
-    # ── 参与者(映射来源第一步,2026-12-17):场景集没有接统一执行上下文 ——
-    # 步骤引用了参与者标签的场景显式拒绝,不拦会落到运行期「条目未登记 /
-    # 引用了未声明的标签」。编排模式图不能跳过单元,整体 409;聚合模式
-    # 逐成员归 skipped(下面)。校验面同口径。留待第三步接入后放开。──
+async def _suite_participant_ids(db: DbSession, members) -> list[str]:
+    """成员里步骤引用了参与者标签的场景(映射来源第一步,2026-12-17):
+    场景集没有接统一执行上下文 —— 显式拒绝,不拦会落到运行期「条目未
+    登记 / 引用了未声明的标签」。编排模式图不能跳过单元,整体 409;
+    聚合模式逐成员归 skipped。校验面同口径。留待第三步接入后放开。"""
     from ..services import participants
     _participant_ids: list[str] = []
     for m in members:
@@ -1254,31 +1217,39 @@ async def run_suite(
         if (_pscen is not None and participants.has_participant_refs(
                 scenario_store.definition_from_payload(_pscen.payload))):
             _participant_ids.append(m.scenario_id)
+    return _participant_ids
 
-    # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
-    if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
-        if _participant_ids:
-            raise HTTPException(status_code=409, detail={
-                "code": "participant_unsupported",
-                "message": ("编排模式下所有单元都必须可运行,以下成员的步骤"
-                            "引用了参与者,场景集暂不支持: "
-                            + "、".join(_participant_ids)),
-                "scenarios": _participant_ids})
-        in_flight = await _in_flight_batch(db, runner_id, suite_id)
-        if in_flight is not None:
-            raise _in_flight_409(in_flight)
-        control: dict | None = None
-        if body and (body.only or body.toNode):
-            control = {}
-            if body.only:
-                control["only"] = body.only
-            if body.toNode:
-                control["toNode"] = body.toNode
-        return await _run_orchestration(
-            db, user, suite, members, control=control,
-            credential_source=body.credentialSource if body else None)
 
-    _cred_src = body.credentialSource if body else None
+async def _run_orchestration_face(db: DbSession, user: CurrentUser,
+                                  suite, members, body, _participant_ids):
+    """编排模式(chain/fanout/compose)走一次编排执行,防重同口径;
+    引用了参与者的单元显式 409(图不能跳过单元)。"""
+    if _participant_ids:
+        raise HTTPException(status_code=409, detail={
+            "code": "participant_unsupported",
+            "message": ("编排模式下所有单元都必须可运行,以下成员的步骤"
+                        "引用了参与者,场景集暂不支持: "
+                        + "、".join(_participant_ids)),
+            "scenarios": _participant_ids})
+    in_flight = await _in_flight_batch(db, user.id, suite.id)
+    if in_flight is not None:
+        raise _in_flight_409(in_flight)
+    control: dict | None = None
+    if body and (body.only or body.toNode):
+        control = {}
+        if body.only:
+            control["only"] = body.only
+        if body.toNode:
+            control["toNode"] = body.toNode
+    return await _run_orchestration(
+        db, user, suite, members, control=control,
+        credential_source=body.credentialSource if body else None)
+
+
+async def _aggregate_scen_rows(db: DbSession, members):
+    """聚合模式:成员场景行 + 各成员默认方案(先组合垫底,v4 §3.2 调用方
+    垫底);场景被删的记 stale(成员快照后的瞬态,FK CASCADE 随即收掉
+    成员行)。ensure_default_scheme 的自愈写入先落库。"""
     scen_rows: dict[str, object] = {}
     default_schemes: dict[str, dict | None] = {}
     stale_ids: list[str] = []
@@ -1294,14 +1265,15 @@ async def run_suite(
         # M3 执行装配:默认方案先组合垫底再进配方(v4 §3.2 调用方垫底)
         default_schemes[m.scenario_id] = await _combo_padded_scheme(
             db, next((s for s in schemes if s.get("isDefault")), None))
-    await db.commit()  # ensure_default_scheme 的自愈写入先落库
+    await db.commit()
+    return scen_rows, default_schemes, stale_ids
 
-    # ── 防重(§6.6):按 (suite, 发起人),时效窗口内的未终态批次 ──
-    in_flight = await _in_flight_batch(db, runner_id, suite_id)
-    if in_flight is not None:
-        raise _in_flight_409(in_flight)
 
-    batch_id = f"suite-{suite_id}-{runner_id}-{uuid4().hex[:12]}"
+def _plain_entries(scen_rows, default_schemes, stale_ids,
+                   _participant_ids, batch_id: str,
+                   _cred_src) -> list[dict]:
+    """逐成员的发起配方(纯值):被删的记 scenario_not_found、引用参与者的
+    记 participant_unsupported、有默认方案的按方案原值拼请求。"""
     plain: list[dict] = [
         {"scenarioId": sid, "req": None, "skip_reason": "scenario_not_found"}
         for sid in stale_ids
@@ -1318,8 +1290,14 @@ async def run_suite(
                     if default_schemes[sid] is not None
                     else RunRequest(scenarioId=sid, batchId=batch_id)),
         })
+    return plain
 
-    # ── 总量预检(与 dispatch 同一份计算;校验类失败提前归 skipped)──
+
+async def _suite_fanout_precheck(db: DbSession, plain,
+                                scen_rows) -> int:
+    """总量预检(与 dispatch 同一份计算;校验类失败提前归 skipped)。
+    Σ 成员 runs 复用 ``compute_run_fanout``/``fanout_total``,防「预检
+    通过、单成员 409」漂移。"""
     total_runs = 0
     for entry in plain:
         if entry["req"] is None:
@@ -1337,7 +1315,15 @@ async def run_suite(
             "code": "too_many_runs",
             "message": (f"suite total runs {total_runs} exceed cap "
                         f"{settings.SUITE_RUN_TOTAL_CAP} (rows x injections)")})
+    return total_runs
 
+
+async def _dispatch_members(db: DbSession, user: CurrentUser, plain,
+                            scen_rows, batch_id: str, runner_id: int):
+    """逐成员派发:校验类(NotFound/Conflict)进 skipped;基础设施异常先
+    rollback,**再按落库事实归类** —— 该成员在本 batch_id 下已有执行行 →
+    started 附警告(执行会照常跑,不能「显示跳过实际在跑」),没有才
+    skipped。返回 (started, skipped, dispatchWarnings)。"""
     started: list[int] = []
     skipped: list[dict] = []
     dispatch_warnings: list[dict] = []
@@ -1384,6 +1370,68 @@ async def run_suite(
                     "message": f"dispatch error after enqueue: {e}"})
             else:
                 skipped.append({"scenarioId": sid, "reason": "dispatch_error"})
+    return started, skipped, dispatch_warnings
+
+
+@router.post("/{suite_id}/run", status_code=201)
+async def run_suite(
+    user: CurrentUser, db: DbSession, suite_id: int,
+    body: _SuiteRunIn | None = None,
+) -> dict:
+    """聚合模式 = 逐个跑成员、无执行策略(§6.6):服务端循环分发 +
+    batch_id 归并,是聚合模式的完整实现,不依赖执行器侧 suite 能力。
+
+    实现纪律(定稿 §6.6,全部钉死):
+    - **循环前物化**:成员快照与各成员默认方案参数先取纯值,循环内
+      不触碰 ORM 实例 —— ``rollback()`` 总是使 Session 内已加载实例
+      过期,async 下访问过期属性触发懒加载抛 ``MissingGreenlet``,
+      一个成员出错会让后续成员连锁失败;发起人 id/角色同样先取纯值。
+    - **防重按 (suite, 发起人)**:本人时效窗口内的未终态批次 → 409,
+      深链只指本人批次(P1 无引用分享,锁整个 suite 会互相阻塞的说法
+      留给 P2 之后的语义;现在按人即正确形态);**不加服务端锁**
+      (事务级锁在逐成员自决 commit 下提前释放、会话级与连接池冲突,
+      接受良性竞态 —— 双开提交的后果只是多一个批次)。
+    - **总量预检**:Σ 成员 runs 复用 ``compute_run_fanout``/``fanout_total``
+      与 dispatch 同一份实现,防「预检通过、单成员 409」漂移。
+    - **逐成员 try/except**:校验类(NotFound/Conflict)进 skipped;
+      基础设施异常先 rollback,**再按落库事实归类** —— 该成员在本
+      batch_id 下已有执行行 → started 附警告(执行会照常跑,不能
+      「显示跳过实际在跑」),没有才 skipped。
+    """
+    suite = await _load_suite(db, suite_id)
+    await _require_run_async(db, user, suite)
+
+    # ── 循环前物化(纯值):发起人、成员快照、各成员默认方案 ──
+    # suite 纯值同样先行:循环内异常路径的 rollback 会过期 ORM 实例,
+    # 事后访问属性触发异步懒加载(MissingGreenlet,本仓已文档化)
+    suite_id_val = suite.id
+    runner_id = user.id
+    members = await _ordered_members(db, suite_id)
+    if not members:
+        raise HTTPException(status_code=409, detail={
+            "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
+    _participant_ids = await _suite_participant_ids(db, members)
+
+    # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
+    if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
+        return await _run_orchestration_face(
+            db, user, suite, members, body, _participant_ids)
+
+    _cred_src = body.credentialSource if body else None
+    scen_rows, default_schemes, stale_ids = await _aggregate_scen_rows(
+        db, members)
+
+    # ── 防重(§6.6):按 (suite, 发起人),时效窗口内的未终态批次 ──
+    in_flight = await _in_flight_batch(db, runner_id, suite_id)
+    if in_flight is not None:
+        raise _in_flight_409(in_flight)
+
+    batch_id = f"suite-{suite_id}-{runner_id}-{uuid4().hex[:12]}"
+    plain = _plain_entries(scen_rows, default_schemes, stale_ids,
+                           _participant_ids, batch_id, _cred_src)
+    total_runs = await _suite_fanout_precheck(db, plain, scen_rows)
+    started, skipped, dispatch_warnings = await _dispatch_members(
+        db, user, plain, scen_rows, batch_id, runner_id)
 
     # 聚合成员执行回挂 suite_id(21 页按 Suite 归并;kind 仍是
     # scenario —— 它就是该场景按默认方案的一次真实运行)
@@ -1400,6 +1448,8 @@ async def run_suite(
         "dispatchWarnings": dispatch_warnings,
         "totalRuns": total_runs,
     }
+
+
 
 
 # ── 预检(重构方案第 3 步:validate 接执行器编译)────────────────

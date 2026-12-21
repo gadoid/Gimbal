@@ -1632,19 +1632,9 @@ async def _registrant_locked(db: AsyncSession, tpl: IntegrationTask,
     return at_svc.is_project_token(tok)
 
 
-@router.post("/tasks/{task_id}/subscribe")
-async def subscribe_task(
-    task_id: int, user: CurrentUser, db: DbSession,
-    body: SubscribeIn,
-) -> dict:
-    """显式订阅/重新确认(W0a① + 0071):按确认 DTO **整组写入**同意事实
-    (确认值、凭证来源、同意指纹、consented_at)与调度字段;对
-    template_changed/made_private/scheme_blocked 暂停的订阅 = 重新确认
-    (恢复调度)。运行中的订阅竞争失败返回 409 ``subscription_running``,
-    原指纹与凭证来源保持(条件更新零行即未写)。幂等。"""
-    tpl = await db.get(IntegrationTask, task_id)
-    if tpl is None:
-        raise _bad("not_found", "功能不存在", 404)
+async def _subscribe_target(db: DbSession, tpl, user: CurrentUser):
+    """订阅的目标面:可订阅闸、Suite 延期、公共模板拒订、场景存在、
+    同区闸(§11.5)、场景无参与者 —— 都在确认形态装载之前。"""
     await _subscribable(db, tpl, user)
     # D13(1C):Suite 模板启用面统一延期(先于公共闸 —— 更具体的答复)
     _suite_gate(tpl)
@@ -1674,6 +1664,15 @@ async def subscribe_task(
     # 参与者(映射来源第一步):模板建好之后场景加了参与者 —— 确认面同样
     # 拒绝(与注册面同码)
     await _require_no_participants(scen)
+    return scen
+
+
+async def _subscribe_confirmation(db: DbSession, tpl, user: CurrentUser,
+                                  scen, body: SubscribeIn):
+    """确认形态装载 + 指纹(摘要/确认/派发同一实现;0071:方案由确认
+    DTO 解析并固化 UID,不再是模板建议绑定;0072:指纹含 exec_config
+    组块 = 投影 + revision,绑定行内容变化即失配)。返回
+    (DTO, 绑定行, 确认形态, 指纹)。"""
     dto = await _apply_credential_default(
         db, tpl, body.confirmation.model_dump())
     try:
@@ -1687,10 +1686,8 @@ async def subscribe_task(
     # 失败即拒,不降级
     cfg_row, cfg_block = await _resolve_binding(
         db, tpl, user, body.confirmation.model_dump())
-    # 确认形态装载 + 指纹(摘要/确认/派发同一实现;0071:方案由确认
-    # DTO 解析并固化 UID,不再是模板建议绑定;0072:指纹含 exec_config
-    # 组块 = 投影 + revision,绑定行内容变化即失配)
     from ..services.plate_client import PlateUnavailableError
+    _cross_env = None
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
@@ -1724,6 +1721,15 @@ async def subscribe_task(
                 "scheme_repair_required",
                 "运行方案处于待修复状态(组合依赖受阻),请先在方案修复"
                 "入口完成修复(§20.3)", 409) from None
+    return dto, cfg_row, shape, fp
+
+
+async def _subscribe_consent_gates(db: DbSession, tpl, user: CurrentUser,
+                                   dto: dict, body: SubscribeIn,
+                                   fp: str) -> None:
+    """确认比对与凭证来源闸:指纹失配 409(保存的即已通过比对的那次指纹,
+    不再二次重算,无「比对后、入库前」窗口);项目凭证须是模板普通项目
+    成员,项目令牌注册的模板恒用项目凭证。"""
     # P2.2:按 DTO 重算的指纹与回传值比对 —— 失配 409(保存的即已
     # 通过比对的那次指纹,不再二次重算,无「比对后、入库前」窗口)
     if body.expectedFingerprint != fp:
@@ -1747,13 +1753,17 @@ async def subscribe_task(
         # M2b Q2:项目令牌注册模板的注册方订阅恒用项目凭证(M3)
         raise _bad("credential_source_locked",
                    "项目令牌注册的任务恒用项目凭证,不能切换为个人凭证", 409)
-    # 同意事实(整组四项)+ 调度字段 + 绑定(0072):确认成功即同一
-    # 事务一次写入;绑定时固化「绑定点看到的版本」快照(exec_config_
-    # revision)—— 之后绑定行内容变化由指纹的组块失配暂停,快照不
-    # 随行漂移(验收 9:旧快照保持原值,重确认才落新值)。
-    from ..services.integration_runner import _now as _ir_now
-    now = _ir_now()
-    fields = {
+
+
+def _consent_fields(shape, dto: dict, cfg_row, fp: str, now) -> dict:
+    """同意事实(整组四项)+ 调度字段 + 绑定(0072):确认成功即同一事务
+    一次写入;绑定时固化「绑定点看到的版本」快照(exec_config_
+    revision)—— 之后绑定行内容变化由指纹的组块失配暂停,快照不
+    随行漂移(验收 9:旧快照保持原值,重确认才落新值)。"""
+    # 凭证来源按 **DTO 形态**判定(personal|project;投影内部已归一
+    # 为存储语义 personal→NULL,不能拿投影值比对 —— 锁定腿会漏)
+    cred_dto = (dto.get("credentialSource") or "personal")
+    return {
         "trigger_cron": shape.confirmation["triggerCron"],
         "result_policy": shape.confirmation["resultPolicy"],
         "target_system": shape.confirmation["targetSystem"],
@@ -1775,6 +1785,13 @@ async def subscribe_task(
                                  and dto.get("execConfigId") is not None
                                  else 0),
         "consent_fingerprint": fp, "consented_at": now}
+
+
+async def _upsert_subscription(db: DbSession, tpl, user: CurrentUser,
+                               fields: dict, now):
+    """写入订阅行:新建直插;既有行走条件更新(WHERE … RETURNING)——
+    运行竞争失败 409,原指纹与凭证来源保持。返回
+    (订阅行, 是否重新确认, 是否重绑, 原绑定行)。"""
     sub = await integration_runner.get_subscription(db, tpl.id, user.id)
     # 0072:重绑审计 —— 绑定行(含 None→显式/显式→None)变化即记
     # 时间线;投影与版本均相同的重绑指纹不变,闸面无事发生,只落这条
@@ -1835,9 +1852,17 @@ async def subscribe_task(
                 sub.state = "idle"
                 sub.paused_reason = ""
                 sub.next_run_at = now
-    await db.commit()
-    await db.refresh(sub)
-    # 时间线:订阅(重新确认解除待确认暂停时,补记一条 resumed 配对)
+    return sub, was_reconfirm, rebound_cfg, prev_cfg_id
+
+
+async def _record_subscription_activity(db: DbSession, tpl,
+                                        user: CurrentUser, sub,
+                                        was_reconfirm: bool,
+                                        rebound_cfg: bool,
+                                        prev_cfg_id, fields: dict) -> None:
+    """时间线:订阅(重新确认解除待确认暂停时,补记一条 resumed 配对;
+    绑定行变化另记重绑审计,from/to = 绑定行 id,None = 未显式绑定走
+    默认)。"""
     from ..services import activity as activity_svc
     await activity_svc.record(
         db, actor_id=user.id, kind="integration.subscribed",
@@ -1857,7 +1882,37 @@ async def subscribe_task(
             detail={"name": tpl.name, "from": prev_cfg_id,
                     "to": fields["exec_config_id"]},
             coalesce=False)
+
+
+@router.post("/tasks/{task_id}/subscribe")
+async def subscribe_task(
+    task_id: int, user: CurrentUser, db: DbSession,
+    body: SubscribeIn,
+) -> dict:
+    """显式订阅/重新确认(W0a① + 0071):按确认 DTO **整组写入**同意事实
+    (确认值、凭证来源、同意指纹、consented_at)与调度字段;对
+    template_changed/made_private/scheme_blocked 暂停的订阅 = 重新确认
+    (恢复调度)。运行中的订阅竞争失败返回 409 ``subscription_running``,
+    原指纹与凭证来源保持(条件更新零行即未写)。幂等。"""
+    tpl = await db.get(IntegrationTask, task_id)
+    if tpl is None:
+        raise _bad("not_found", "功能不存在", 404)
+    scen = await _subscribe_target(db, tpl, user)
+    dto, cfg_row, shape, fp = await _subscribe_confirmation(
+        db, tpl, user, scen, body)
+    await _subscribe_consent_gates(db, tpl, user, dto, body, fp)
+    from ..services.integration_runner import _now as _ir_now
+    now = _ir_now()
+    fields = _consent_fields(shape, dto, cfg_row, fp, now)
+    sub, was_reconfirm, rebound_cfg, prev_cfg_id = await _upsert_subscription(
+        db, tpl, user, fields, now)
+    await db.commit()
+    await db.refresh(sub)
+    await _record_subscription_activity(
+        db, tpl, user, sub, was_reconfirm, rebound_cfg, prev_cfg_id, fields)
     return await _tpl_out_full(db, tpl, sub, user)
+
+
 
 
 @router.delete("/tasks/{task_id}/subscription", status_code=204)

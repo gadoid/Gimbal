@@ -1758,7 +1758,7 @@ async def _dispatch_precheck_gate(
     """
     if target.source_type != "scenario" or getattr(req, "graph", None) is not None:
         return
-    from ..routers.run_precheck import PrecheckGateError, precheck_hard_gate
+    from .run_gate import PrecheckGateError, precheck_hard_gate
     try:
         await precheck_hard_gate(
             db, project_id=project_id,

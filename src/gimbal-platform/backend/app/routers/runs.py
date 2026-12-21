@@ -33,15 +33,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.db import get_db
 from ..core.deps import principal_or_user
 from ..schemas.scenario_composer import (
-    DataSetSelection, RunOptions, RunRequest, RunResponse, ServiceBinding,
+    DataSetSelection,
+    RunOptions,
+    RunRequest,
+    RunResponse,
+    ServiceBinding,
     scheme_version_pair_missing,
 )
 from ..services import access_token as at
 from ..services import (
-    run_dispatcher, run_params, scenario_store, scheme_store,
+    run_dispatcher,
+    run_params,
+    scenario_store,
+    scheme_store,
 )
 from ..services.access_token import Principal
-
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -158,7 +164,9 @@ async def _apply_scheme_recipe(
     # 与后续任何凭证解析;投影原因走 GENERIC(不透传内部 reason)。
     if scheme is not None:
         from ..services.scheme_repair import (
-            SchemeRepairRequired, require_ready,)
+            SchemeRepairRequired,
+            require_ready,
+        )
         try:
             require_ready(scheme)
         except SchemeRepairRequired:
@@ -249,7 +257,7 @@ async def _record_inbound_activity(
         detail=detail)
 
 
-def _deny_token_scope(missing: "list[at.ScopeMissing]") -> HTTPException:
+def _deny_token_scope(missing: list[at.ScopeMissing]) -> HTTPException:
     return HTTPException(
         status_code=403,
         detail={
@@ -317,7 +325,7 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
     return dict(ctx.slot_map)
 
 
-def _scope_missing_detail(missing: "list[at.ScopeMissing]",
+def _scope_missing_detail(missing: list[at.ScopeMissing],
                           **extra) -> dict:
     """§7.2 ``inbound.denied`` 的范围拒绝 detail(拒绝原因与缺项;
     令牌只记 hint 由 record_inbound 资源列承担)。"""
@@ -465,31 +473,10 @@ async def _post_adhoc_run(
     return resp
 
 
-@router.post("/preview")
-async def preview_effective_config(
-    principal: PrincipalIn, db: DbSession, body: dict,
-) -> dict:
-    """S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,
-    不含明文凭证)。读闸同预检(can_read_scenario_row)。
-
-    body:{scenarioId 必填, schemeId?/serviceBindings?/
-    credentialSource?/execConfigId?(分层②)}
-    —— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台
-    默认**(显式链位不承载,ADR-0003 #21)。
-    绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。
-    解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、
-    预检同码同明细。
-    执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。
-    ``schemeId="raw"``:零方案裸配方(与执行同款),carry 关闭并带
-    ``carrySkipped: true``。"""
-    from pydantic import ValidationError
-
-    from ..schemas.scenario_composer import (ServiceBinding,
-                                             scrub_retired_bindings)
-    from ..services import run_prepare, scenario_store, scheme_store
-    from ..services.service_aliases import BindingAliasInvalid
-    from ..services.scenario_store import definition_from_payload
-
+async def _preview_scenario(db: DbSession, principal: Principal,
+                            body: dict):
+    """预览的目标场景:sid 必填、行存在、可读(区锁与属主闸,404 不泄露
+    存在性)。"""
     sid = body.get("scenarioId")
     if not sid:
         raise HTTPException(422, detail={"code": "scenario_id_required",
@@ -504,9 +491,17 @@ async def preview_effective_config(
             or not await can_read_scenario_row(db, user, scen):
         raise HTTPException(404, detail={"code": "scenario_not_found",
                                          "message": f"scenario not found: {sid}"})
-    # 手写 dict 入口的形状门 —— serviceBindings
-    # 非 dict 形态(如 list)此前 .items() 直接 AttributeError → 500,
-    # 应 422(fail-fast 不晚崩)。
+    return scen
+
+
+def _preview_request_bindings(body: dict) -> tuple[dict, bool]:
+    """手写 dict 入口的形状门 —— serviceBindings
+    非 dict 形态(如 list)此前 .items() 直接 AttributeError → 500,
+    应 422(fail-fast 不晚崩)。返回 (绑定原值, 请求带没带):带没带决定
+    绑定来源(请求优先)。"""
+    from pydantic import ValidationError
+
+    from ..schemas.scenario_composer import ServiceBinding
     _raw_bindings = body.get("serviceBindings")
     if _raw_bindings is not None and not isinstance(_raw_bindings, dict):
         raise HTTPException(422, detail={
@@ -520,72 +515,87 @@ async def preview_effective_config(
         raise HTTPException(422, detail={
             "code": "binding_invalid",
             "message": e.errors()[0].get("msg", str(e))}) from None
+    return bindings_raw, _raw_bindings is not None
+
+
+async def _preview_scheme(db: DbSession, sid: str,
+                          body: dict) -> tuple[object | None, dict, bool]:
+    """方案面:方案行(修复闸 + 版本闸)+ 它自带的绑定原值。raw 保留字:
+    零方案的虚拟裸配方(与派发同款)—— 不查方案、不取方案与组合绑定、
+    carry 关闭。执行可用而预览 404,就没有可比的基准。"""
+    from ..schemas.scenario_composer import scrub_retired_bindings
+    from ..services import scheme_store
     scheme_id = body.get("schemeId")
-    # raw 保留字:零方案的虚拟裸配方(与派发同款)—— 不查方案、不取方案
-    # 与组合绑定、carry 关闭。执行可用而预览 404,就没有可比的基准。
     _raw = scheme_id == run_params.RAW_SCHEME_ID
+    if not (scheme_id and not _raw):
+        return None, {}, _raw
     sch = None
+    _scheme_b: dict = {}
     # 预览面的绑定来源与派发同一条规则(2026-12-16 第四份评审 P1-02):请求
     # 带了 serviceBindings 就只认请求 —— 用户清空的绑定不被方案原值合并
     # 回来,``{}`` 是一份明确的不带;没带才以方案原值铺底,省略绑定的调用
     # 方看到的仍是「按方案跑」。此前一律「方案铺底、请求覆盖」:执行器
     # 右栏对默认方案补传 schemeId 之后,右栏里清空的绑定会在预览里被合并
     # 回来,派发却按清空后的发。组合垫底在解析器里做,与绑定来源无关。
-    _scheme_b: dict = {}
-    if scheme_id and not _raw:
+    try:
+        sch = await scheme_store.get_row(db, sid, scheme_id)
+        # §20.3 统一装配闸(UPC M3 预览装配面):blocked 方案不进入
+        # 生效配置装配 —— 预览会解析别名/凭证终值,与执行同一受控
+        # 面;先于任何装配解析拒绝(错误码与执行面同源)。
+        from ..services.scheme_repair import (
+            SchemeRepairRequired,
+            require_ready,
+        )
         try:
-            sch = await scheme_store.get_row(db, sid, scheme_id)
-            # §20.3 统一装配闸(UPC M3 预览装配面):blocked 方案不进入
-            # 生效配置装配 —— 预览会解析别名/凭证终值,与执行同一受控
-            # 面;先于任何装配解析拒绝(错误码与执行面同源)。
-            from ..services.scheme_repair import (
-                SchemeRepairRequired, require_ready,)
-            try:
-                require_ready(sch)
-            except SchemeRepairRequired:
-                raise HTTPException(409, detail={
-                    "code": "scheme_repair_required",
-                    "message": ("运行方案处于待修复状态(组合依赖受阻),"
-                                "请先在方案修复入口完成修复(§20.3)")})
-            # 方案版本校验:预览带 expectedRevision 与 expectedSchemeUid 时与
-            # 刚取到的这一行比,不一致与派发同码 409 —— 三个入口对「哪个版本
-            # 的方案」给同一个答案;实体不同是「删除后重建」,另带 schemeRecreated。
-            from ..services.scheme_store import SchemeRevisionConflict, check_scheme_version
-            _expected_rev = body.get("expectedRevision")
-            _expected_uid = body.get("expectedSchemeUid")
-            if _expected_rev is not None and not isinstance(_expected_rev, int):
-                raise HTTPException(422, detail={
-                    "code": "expected_revision_invalid",
-                    "message": "expectedRevision 须是整数"})
-            if scheme_version_pair_missing(_expected_rev, _expected_uid):
-                raise HTTPException(422, detail={
-                    "code": "expected_revision_invalid",
-                    "message": "expectedRevision 与 expectedSchemeUid 须同时提供"})
-            try:
-                check_scheme_version(sch, _expected_rev, _expected_uid)
-            except SchemeRevisionConflict as e:
-                raise HTTPException(409, detail={
-                    "code": "scheme_revision_conflict", "message": str(e),
-                    "expectedRevision": e.expected,
-                    "currentRevision": e.actual,
-                    **({"schemeRecreated": True} if e.recreated else {})}) from None
-            # §8.2:方案不携带环境链位(ADR-0003 #21)—— 存量 payload 键不再消费
-            _scheme_b = scrub_retired_bindings(
-                (sch.payload or {}).get("serviceBindings"))
-        except KeyError:
-            raise HTTPException(404, detail={
-                "code": "run_scheme_not_found",
-                "message": f"run scheme {scheme_id} not found"}) from None
-    # 分层②:执行配置(§11.2 单选 —— 显式 = 本人个人行或当前项目行,
-    # 未显式 = 项目默认行;个人默认不参与后端解析;预览与执行同源)。
-    from ..services.exec_config import (
-        ExecConfigNotFound, carry_overrides_for, carry_removals_for)
+            require_ready(sch)
+        except SchemeRepairRequired:
+            raise HTTPException(409, detail={
+                "code": "scheme_repair_required",
+                "message": ("运行方案处于待修复状态(组合依赖受阻),"
+                            "请先在方案修复入口完成修复(§20.3)")})
+        # 方案版本校验:预览带 expectedRevision 与 expectedSchemeUid 时与
+        # 刚取到的这一行比,不一致与派发同码 409 —— 三个入口对「哪个版本
+        # 的方案」给同一个答案;实体不同是「删除后重建」,另带 schemeRecreated。
+        from ..services.scheme_store import SchemeRevisionConflict, check_scheme_version
+        _expected_rev = body.get("expectedRevision")
+        _expected_uid = body.get("expectedSchemeUid")
+        if _expected_rev is not None and not isinstance(_expected_rev, int):
+            raise HTTPException(422, detail={
+                "code": "expected_revision_invalid",
+                "message": "expectedRevision 须是整数"})
+        if scheme_version_pair_missing(_expected_rev, _expected_uid):
+            raise HTTPException(422, detail={
+                "code": "expected_revision_invalid",
+                "message": "expectedRevision 与 expectedSchemeUid 须同时提供"})
+        try:
+            check_scheme_version(sch, _expected_rev, _expected_uid)
+        except SchemeRevisionConflict as e:
+            raise HTTPException(409, detail={
+                "code": "scheme_revision_conflict", "message": str(e),
+                "expectedRevision": e.expected,
+                "currentRevision": e.actual,
+                **({"schemeRecreated": True} if e.recreated else {})}) from None
+        # §8.2:方案不携带环境链位(ADR-0003 #21)—— 存量 payload 键不再消费
+        _scheme_b = scrub_retired_bindings(
+            (sch.payload or {}).get("serviceBindings"))
+    except KeyError:
+        raise HTTPException(404, detail={
+            "code": "run_scheme_not_found",
+            "message": f"run scheme {scheme_id} not found"}) from None
+    return sch, _scheme_b, _raw
+
+
+def _preview_exec_choice(principal: Principal,
+                         body: dict) -> tuple[int | None, str | None]:
+    """分层②:执行配置(§11.2 单选 —— 显式 = 本人个人行或当前项目行,
+    未显式 = 项目默认行;个人默认不参与后端解析;预览与执行同源)。
+    S8:凭证来源(同执行请求 credentialSource;项目凭证须是项目成员;
+    项目令牌恒用项目凭证,M2b Q2)。"""
     _req_exec = body.get("execConfigId")
     if _req_exec is not None and not isinstance(_req_exec, int):
         raise HTTPException(422, detail={
             "code": "exec_config_invalid",
             "message": "execConfigId 须是整数"})
-    # S8:凭证来源(同执行请求 credentialSource;项目凭证须是项目成员)
     cred_src = body.get("credentialSource")
     if principal.project_id is not None:
         cred_src = "project"          # M2b Q2:项目令牌恒用项目凭证
@@ -593,26 +603,35 @@ async def preview_effective_config(
         raise HTTPException(422, detail={
             "code": "credential_source_invalid",
             "message": "credentialSource 只能是 personal / project"})
-    # 生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
-    # 绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
-    # 再取配置、再算换用、再解标签」的顺序只在那里写一遍。领域错误在此
-    # 映射成状态码,先后 = 解析器的固定顺序,状态码与派发面相同(配置
-    # 404 → 绑定 409 → 组合 409);标签混拼与凭证来源可用性带在上下文
-    # 里,各面在自己的位置报
-    from ..services import participants as participants_svc
+    return _req_exec, cred_src
+
+
+async def _resolve_preview_context(db: DbSession, *, principal: Principal,
+                                   user, scen, sch, bindings_raw: dict,
+                                   has_request_bindings: bool, scheme_b: dict,
+                                   req_exec: int | None,
+                                   cred_src) -> object:
+    """生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
+    绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
+    再取配置、再算换用、再解标签」的顺序只在那里写一遍。领域错误在此映射
+    成状态码,先后 = 解析器的固定顺序,状态码与派发面相同(配置 404 →
+    绑定 409 → 组合 409);标签混拼与凭证来源可用性带在上下文里,各面在
+    自己的位置报。"""
+    from ..services.exec_config import ExecConfigNotFound
     from ..services.execution_context import (
         ComboMissing,
         ParticipantBindingStale,
         ParticipantLabelClash,
         resolve_effective_context,
     )
+    from ..services.service_aliases import BindingAliasInvalid
     try:
-        ctx = await resolve_effective_context(
+        return await resolve_effective_context(
             db, user_id=user.id, scenario_payload=scen.payload or {},
             project_id=scen.project_id, scheme=sch,
-            request_bindings=(bindings_raw if _raw_bindings is not None else None),
-            base_bindings=_scheme_b,
-            exec_config_id=_req_exec, credential_source=cred_src,
+            request_bindings=(bindings_raw if has_request_bindings else None),
+            base_bindings=scheme_b,
+            exec_config_id=req_exec, credential_source=cred_src,
             exec_choice_project_id=principal.project_id)
     except ExecConfigNotFound as e:
         raise HTTPException(404, detail={
@@ -640,6 +659,18 @@ async def preview_effective_config(
         raise HTTPException(409, detail={
             "code": "participant_binding_stale", "message": str(e),
             "bindings": e.items}) from None
+
+
+async def _preview_response(db: DbSession, *, user, scen, ctx,
+                            raw: bool) -> dict:
+    """预览响应:生效配置逐值(env / services / auths / carry,来源见
+    run_prepare)+ 参与者面(缺口只展示不抛;真拒在派发
+    participant_unmapped)+ raw 的 carrySkipped。标签混拼与凭证来源
+    可用性在这里按预览面口径报。"""
+    from ..services import participants as participants_svc
+    from ..services import run_prepare
+    from ..services.exec_config import carry_overrides_for, carry_removals_for
+    from ..services.scenario_store import definition_from_payload
     bindings = ctx.bindings
     _exec_cfg = ctx.exec_cfg
     _slot_map = ctx.slot_map
@@ -665,7 +696,7 @@ async def preview_effective_config(
         project_id=scen.project_id, environment=env,
         cred_project_id=cred_project_id,
         slot_map=_slot_map or None, exec_carry_overrides=_exec_carry,
-        exec_carry_removals=_exec_removals, skip_carry=_raw)
+        exec_carry_removals=_exec_removals, skip_carry=raw)
     out = {
         "env": cfg.env,
         "services": cfg.services,
@@ -687,19 +718,46 @@ async def preview_effective_config(
         if label in _refs]
     if _participants:
         out["participants"] = _participants
-    if _raw:
+    if raw:
         # carry 关闭要显式可辨:空对象不等于「未配置 carry」
         out["carrySkipped"] = True
     return out
 
 
-@router.post("", response_model=RunResponse, status_code=status.HTTP_201_CREATED)
-async def post_run(
-    principal: PrincipalIn,
-    db: DbSession,
-    body: RunRequest,
-) -> RunResponse:
+@router.post("/preview")
+async def preview_effective_config(
+    principal: PrincipalIn, db: DbSession, body: dict,
+) -> dict:
+    """S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,
+    不含明文凭证)。读闸同预检(can_read_scenario_row)。
+
+    body:{scenarioId 必填, schemeId?/serviceBindings?/
+    credentialSource?/execConfigId?(分层②)}
+    —— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台
+    默认**(显式链位不承载,ADR-0003 #21)。
+    绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。
+    解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、
+    预检同码同明细。
+    执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。
+    ``schemeId="raw"``:零方案裸配方(与执行同款),carry 关闭并带
+    ``carrySkipped: true``。"""
+    scen = await _preview_scenario(db, principal, body)
     user = principal.user
+    bindings_raw, has_request_bindings = _preview_request_bindings(body)
+    sch, scheme_b, raw = await _preview_scheme(db, scen.scenario_id, body)
+    req_exec, cred_src = _preview_exec_choice(principal, body)
+    ctx = await _resolve_preview_context(
+        db, principal=principal, user=user, scen=scen, sch=sch,
+        bindings_raw=bindings_raw, has_request_bindings=has_request_bindings,
+        scheme_b=scheme_b, req_exec=req_exec, cred_src=cred_src)
+    return await _preview_response(db, user=user, scen=scen, ctx=ctx, raw=raw)
+
+
+
+
+def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
+    """入站形状的先拒(callback 路径、令牌配方、目标二选一、params
+    互斥)—— 都不依赖场景行,尽早失败。"""
     if body.callback_path is not None \
             and not at.valid_callback_path(body.callback_path):
         raise HTTPException(
@@ -738,6 +796,105 @@ async def post_run(
                     "code": "param_graph_conflict",
                     "message": "graph 编排与 params 互斥;params 只配单元场景执行",
                 })
+
+
+async def _gate_graph_units(db: DbSession, user, graph) -> None:
+    """graph 链 unit 授权(§8.2):请求侧逐个过属主闸。rerun 不重放 graph,
+    此处即唯一入口(令牌路径已被 M1 拒)。参与者(映射来源第一步):graph
+    逐单元物化,没有统一执行上下文 —— 单元场景的步骤引用了参与者标签就
+    显式拒绝(场景集编排同码);排在属主闸之后,不向无权者透露场景内容。"""
+    from ..services import participants
+    seen_unit_ids: set[str] = set()
+    _participant_units: list[str] = []
+    for unit in [
+        *graph.units,
+        *graph.before,
+        *graph.after,
+    ]:
+        if unit.scenario_id in seen_unit_ids:
+            continue
+        seen_unit_ids.add(unit.scenario_id)
+        unit_scen = await scenario_store.get_row(
+            db, unit.scenario_id)
+        if unit_scen is None:
+            raise run_dispatcher.NotFound(
+                "scenario_not_found",
+                f"scenario not found: {unit.scenario_id}",
+            )
+        await _require_can_run(db, user, unit_scen,
+                               what=f"graph unit: {unit.scenario_id}")
+        if participants.has_participant_refs(
+                scenario_store.definition_from_payload(unit_scen.payload)):
+            _participant_units.append(unit.scenario_id)
+    if _participant_units:
+        raise HTTPException(409, detail={
+            "code": "participant_unsupported",
+            "message": ("编排图里以下场景的步骤引用了参与者,暂不支持: "
+                        + "、".join(_participant_units)),
+            "scenarios": _participant_units})
+
+
+async def _gate_token_scope(db: DbSession, principal: Principal, user,
+                            scen, body: RunRequest, tok_scheme,
+) -> tuple[dict | None, object]:
+    """⑤ 令牌范围:别名集 ⊆ 范围别名 ∧ 凭证集 ⊆ 范围凭证
+    (场景执行面:方案绑定 + 场景定义;§3.2)。凭证集按换算表折成最终
+    身份再比(旧换用 ∪ 参与者映射)。返回 (范围比对用过的换算表,
+    范围集合)—— 换算表钉给派发(第七份评审 P1-03)。"""
+    from ..services.scenario_store import definition_from_payload
+    extra_nodes = _injection_nodes(scen, body)
+    definition = definition_from_payload(scen.payload)
+    checked_slot_map = await _token_slot_map(
+        db, user.id, scen, body, principal, scheme=tok_scheme)
+    used = await at.used_sets_for_definition(
+        db, definition,
+        {k: b.model_dump()
+         for k, b in (body.service_bindings or {}).items()},
+        project_id=scen.project_id,
+        extra_scan_nodes=extra_nodes,
+        lookup=checked_slot_map)
+    missing = await at.check_scope(
+        db, principal.token, user.id, used)
+    if missing:
+        from ..services import audit as _audit
+        await _audit.record_inbound(
+            db, principal, "inbound.denied",
+            detail=_scope_missing_detail(
+                missing, fn="scenario",
+                scenario_id=scen.scenario_id,
+                scheme_id=body.scheme_id))
+        raise _deny_token_scope(missing)
+    return checked_slot_map, used
+
+
+async def _record_token_inbound_run(db: DbSession, principal: Principal,
+                                    scen, resp, body: RunRequest,
+                                    used, trace) -> None:
+    """§7.2 inbound.run:资源列 = access_token/令牌 id(最近调用面);
+    detail 带范围与目标摘要 + outOfScope 标记面。"""
+    from ..services import audit as audit_svc
+    await audit_svc.record_inbound(db, principal, "inbound.run", detail={
+        "fn": "scenario", "scenario_id": scen.scenario_id,
+        "scenario_name": scen.name,
+        "execution": resp.execution_id, "run_id": resp.run_id,
+        "client_ref": body.client_ref,
+        "scheme_id": body.scheme_id,
+        "scope_aliases": used.aliases if used else [],
+        "scope_auths": used.auths if used else [],
+        # §7.2 resolvedServices 摘要(与 config_json §7.1 同源)
+        "resolvedServices": trace["resolvedServices"],
+        "outOfScope": used.out_of_scope if used else {},
+    })
+
+
+@router.post("", response_model=RunResponse, status_code=status.HTTP_201_CREATED)
+async def post_run(
+    principal: PrincipalIn,
+    db: DbSession,
+    body: RunRequest,
+) -> RunResponse:
+    user = principal.user
+    _post_run_entry_gates(principal, body)
     if body.steps is not None:
         return await _post_adhoc_run(principal, db, body)
     # Access check (mirrors V1 executions create / composer ownership):
@@ -750,7 +907,7 @@ async def post_run(
             raise run_dispatcher.NotFound(
                 "scenario_not_found", f"scenario not found: {body.scenario_id}"
             )
-        used: "at.ScopeSets | None" = None
+        used: at.ScopeSets | None = None
         if at.zone_locked_out(principal, scen.project_id):
             # M2b Q2 区锁:项目令牌只能跑本项目场景(404 不泄露存在性)
             raise run_dispatcher.NotFound(
@@ -801,68 +958,11 @@ async def post_run(
         # 引用,§7.6;public 不开执行 —— 公共资源跑需先 fork,不变量 7)
         await _require_can_run(db, user, scen, what="this scenario")
         if body.graph is not None:
-            # graph 链 unit 授权(§8.2):请求侧逐个过属主闸。rerun
-            # 不重放 graph,此处即唯一入口(令牌路径已被 M1 拒)。
-            seen_unit_ids: set[str] = set()
-            _participant_units: list[str] = []
-            # 参与者(映射来源第一步):graph 逐单元物化,没有统一执行上下文
-            # —— 单元场景的步骤引用了参与者标签就显式拒绝(场景集编排
-            # 同码);排在属主闸之后,不向无权者透露场景内容
-            from ..services import participants
-            for unit in [
-                *body.graph.units,
-                *body.graph.before,
-                *body.graph.after,
-            ]:
-                if unit.scenario_id in seen_unit_ids:
-                    continue
-                seen_unit_ids.add(unit.scenario_id)
-                unit_scen = await scenario_store.get_row(
-                    db, unit.scenario_id)
-                if unit_scen is None:
-                    raise run_dispatcher.NotFound(
-                        "scenario_not_found",
-                        f"scenario not found: {unit.scenario_id}",
-                    )
-                await _require_can_run(db, user, unit_scen,
-                                       what=f"graph unit: {unit.scenario_id}")
-                if participants.has_participant_refs(
-                        scenario_store.definition_from_payload(unit_scen.payload)):
-                    _participant_units.append(unit.scenario_id)
-            if _participant_units:
-                raise HTTPException(409, detail={
-                    "code": "participant_unsupported",
-                    "message": ("编排图里以下场景的步骤引用了参与者,暂不支持: "
-                                + "、".join(_participant_units)),
-                    "scenarios": _participant_units})
+            await _gate_graph_units(db, user, body.graph)
         _checked_slot_map: dict | None = None
         if principal.is_token:
-            # ⑤ 令牌范围:别名集 ⊆ 范围别名 ∧ 凭证集 ⊆ 范围凭证
-            # (场景执行面:方案绑定 + 场景定义;§3.2)。凭证集按换算表
-            # 折成最终身份再比(旧换用 ∪ 参与者映射)
-            from ..services.scenario_store import definition_from_payload
-            extra_nodes = _injection_nodes(scen, body)
-            definition = definition_from_payload(scen.payload)
-            _checked_slot_map = await _token_slot_map(
-                db, user.id, scen, body, principal, scheme=_tok_scheme)
-            used = await at.used_sets_for_definition(
-                db, definition,
-                {k: b.model_dump()
-                 for k, b in (body.service_bindings or {}).items()},
-                project_id=scen.project_id,
-                extra_scan_nodes=extra_nodes,
-                lookup=_checked_slot_map)
-            missing = await at.check_scope(
-                db, principal.token, user.id, used)
-            if missing:
-                from ..services import audit as _audit
-                await _audit.record_inbound(
-                    db, principal, "inbound.denied",
-                    detail=_scope_missing_detail(
-                        missing, fn="scenario",
-                        scenario_id=scen.scenario_id,
-                        scheme_id=body.scheme_id))
-                raise _deny_token_scope(missing)
+            _checked_slot_map, used = await _gate_token_scope(
+                db, principal, user, scen, body, _tok_scheme)
         # ── 入站参数五道闸(设计 2026-11-13 §2.3)────────────────────
         # 契约自场景行(scen.payload):raw 与真实方案两态同源(闸 5)。
         # 令牌/JWT 都过;顺序在 M1/互斥/归属/范围之后,派发之前。
@@ -893,28 +993,16 @@ async def post_run(
         raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})
     except run_dispatcher.Conflict as e:
         raise HTTPException(status_code=409, detail={"code": e.code, "message": e.message, **e.extra})
-    from ..services import audit as audit_svc
     if principal.is_token:
-        # §7.2 inbound.run:资源列 = access_token/令牌 id(最近调用面);
-        # detail 带范围与目标摘要 + outOfScope 标记面
-        await audit_svc.record_inbound(db, principal, "inbound.run", detail={
-            "fn": "scenario", "scenario_id": scen.scenario_id,
-            "scenario_name": scen.name,
-            "execution": resp.execution_id, "run_id": resp.run_id,
-            "client_ref": body.client_ref,
-            "scheme_id": body.scheme_id,
-            "scope_aliases": used.aliases if used else [],
-            "scope_auths": used.auths if used else [],
-            # §7.2 resolvedServices 摘要(与 config_json §7.1 同源)
-            "resolvedServices": trace["resolvedServices"],
-            "outOfScope": used.out_of_scope if used else {},
-        })
+        await _record_token_inbound_run(db, principal, scen, resp, body, used, trace)
     await _record_inbound_activity(db, principal, resp, body=body,
                                    scen=scen)
     return resp
 
 
-def _injection_nodes(scen, body: RunRequest) -> "list | None":
+
+
+def _injection_nodes(scen, body: RunRequest) -> list | None:
     """§3.2 注入条目物化:选中注入条目的值面并入凭证扫描源。"""
     ids = set(body.injection_entry_ids or [])
     if not ids:
@@ -950,7 +1038,7 @@ async def _resolved_services(db, scen) -> dict:
 
 async def _build_trace(
     db, scen, body: RunRequest, principal: Principal,
-    used: "at.ScopeSets | None",
+    used: at.ScopeSets | None,
 ) -> dict:
     """§7.1 执行 config_json 追溯块;dispatch 原样并入 config_json。"""
     trace: dict = {

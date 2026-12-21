@@ -1,0 +1,228 @@
+/**
+ * precheckLines —— Runner 卡片上预检结论的展示文字(纯函数,不持状态)。
+ * 输入是队列条与预检结论,外加三个视图侧的出处(经 ctx 传入):这条是不是
+ * 选中条、选中条的场景属哪个普通项目、执行配置行名单。次序与后端排查的
+ * 先后一致(见 buildBlockingLines 的注释)。
+ */
+import type { PrecheckResult } from '@/api/scenario-composer'
+import type { ExecConfigRow } from '@/api/execConfigs'
+import type { QueueItem } from '@/composables/useRunnerQueue'
+import { participantGapName } from '@/utils/participants'
+import { projectCredentialsUrl, scenarioSchemesUrl } from '@/utils/links'
+
+/** 展示文字的一行(卡片上「预检未过」逐行的原因;href = 去处的链接) */
+export interface BlockLine {
+  key: string
+  text: string
+  testid?: string
+  href?: string | null
+  link?: string
+}
+
+/** 视图侧的三个出处:链接只指当前视图里可达的地方 */
+export interface RunnerLineCtx {
+  /** 这条是不是当前选中条(项目凭证登记的链接只给选中条) */
+  isSelected: (item: QueueItem) => boolean
+  /** 选中条的场景所属普通项目(项目凭证登记页的去处) */
+  runProjectId: () => number | null
+  /** 执行配置行(参与者缺口那行点名当时预检所带的配置) */
+  execConfigs: () => ExecConfigRow[]
+}
+
+/** 这条选的是自建方案(右栏对它只给只读摘要:绑定与参数都改不了,
+ *  能改的只有凭证来源);默认方案才可在右栏临时换绑 */
+export function hasReadonlyScheme(item: QueueItem): boolean {
+  const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
+  return !!scheme && !scheme.isDefault
+}
+
+/** 执行配置不可用(后端 execConfigError,码同派发面 404
+ *  exec_config_not_found):这条不可跑的原因在配置不在方案。文案按当时
+ *  预检所带的配置分两种 —— 显式选定的那套不可用 / 没选时项目默认行不可用
+ *  (默认行没有使用权限同样拒绝,不降为无配置)。 */
+export function execConfigErrorText(item: QueueItem): string {
+  return item.precheckCfgId
+    ? '选定的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;换一套配置或改回「(默认链)」即可'
+    : '项目默认执行配置不可用(你无权使用)— 发起会被同样拒绝;显式选一套你有权使用的配置即可'
+}
+
+/** 参与者待匹配(映射来源第一步起后端就在预检里带 participantGaps;执行器
+ *  此前没有专门的行,落进兜底的「换一个方案就能跑」并指去方案工作台 ——
+ *  第七份评审 P2-01):逐个点名「参与者 × 服务」,去处是执行配置。说法按
+ *  预检所带的配置分两种 —— 显式选定的:在那套里绑;没选 = 项目默认配置在
+ *  生效(个人默认不参与后端解析):显式选一套绑好了的,或新建一套并绑定。 */
+function participantGapLine(
+  item: QueueItem, p: PrecheckResult, rejected: string, ctx: RunnerLineCtx,
+): BlockLine {
+  const gaps = p.participantGaps ?? []
+  const who = gaps.map(participantGapName).join('、')
+  const mine = item.precheckCfgId
+    ? ctx.execConfigs().find((c) => String(c.id) === item.precheckCfgId)?.name ?? ''
+    : ''
+  return {
+    key: 'participants', testid: 'runner-participant-gaps',
+    text: mine
+      ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};在这套配置里为「参与者 × 服务」指定条目`
+      : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected};没显式选配置时用的是项目默认配置`
+        + ' —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)',
+    href: '/profile/exec-configs',
+    link: mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗',
+  }
+}
+
+/** 生效上下文不可用(预检 contextError,码同派发面 409):按码说清是哪一处的
+ *  选择不成立、去哪改 —— 都不是「方案跑不了」。后端 message 只点名到哪个
+ *  别名 / 哪条规则,去处由这里补。绑定分两种:payload 为空 = 绑定是方案
+ *  自带的(读方案不洗已删的别名条目,只剥退役字段),右栏临时改绑能发起,
+ *  要改方案本身得去方案工作台;payload 非空 = 右栏临时换的,改右栏。 */
+export function contextErrorText(item: QueueItem): string {
+  const err = item.precheck?.contextError
+  if (!err) return ''
+  const rejected = ' — 发起会被同样拒绝'
+  if (err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch') {
+    const what = err.message ?? `服务 ${err.service} 的别名 ${err.alias}`
+    return item.payload
+      ? `右栏的绑定无效:${what}${rejected};在右栏「用户与服务」改绑,或改回「用服务键本身」`
+      : `方案里的绑定已失效:${what}${rejected};右栏「用户与服务」临时改绑即可发起,要改方案本身去方案工作台`
+  }
+  if (err.code === 'identity_combo_missing') {
+    return `方案绑定的账户组合已不存在${rejected};去方案工作台重新绑定组合`
+  }
+  if (err.code === 'credential_source_invalid') {
+    return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};在右栏把凭证来源改回「个人凭证」`
+  }
+  if (err.code === 'participant_label_conflict' || err.code === 'participant_binding_stale') {
+    // 后端的话已经说清是哪个标签 / 哪条绑定、该改名还是重新绑定(participants
+    // .clash_message / stale_message);这里只补「发起会被同样拒绝」,去处见
+    // contextErrorFixHref(绑定失效 → 执行配置;撞名两边都可改,不给链接)
+    const fallback = err.code === 'participant_label_conflict'
+      ? `参与者标签与登记的身份条目同名:${err.labels?.join('、') ?? ''}`
+      : '执行配置里的参与者绑定已失效'
+    return `${err.message ?? fallback}${rejected}`
+  }
+  if (err.code === 'scheme_revision_conflict') {
+    if (err.schemeRecreated) {
+      return '方案被删除后重建了(编号相同,不是你看到的那个方案)—— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成重建后的再启动'
+    }
+    const versions = err.expectedRevision != null && err.currentRevision != null
+      ? `(你看到的是第 ${err.expectedRevision} 版,现在是第 ${err.currentRevision} 版)` : ''
+    return `方案在别处改过${versions} —— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成最新的再启动`
+  }
+  return `生效执行上下文不可用:${err.message ?? err.code}${rejected};检查右栏的绑定与凭证来源`
+}
+
+/** 上下文不可用时那条链接的落点与文字(在右栏能改的不给):组合缺失 → 该
+ *  场景的方案工作台;方案自带的绑定失效 → 直达这个方案;参与者绑定失效 →
+ *  执行配置(个人配置页;项目默认配置的绑定要项目管理员改,那里进不去,
+ *  实际的做法是显式选 / 新建一套自己的配置) */
+export function contextErrorFixHref(item: QueueItem): string | null {
+  const err = item.precheck?.contextError
+  if (!err) return null
+  if (err.code === 'identity_combo_missing') return scenarioSchemesUrl(item.scenarioId)
+  if (err.code === 'participant_binding_stale') return '/profile/exec-configs'
+  const binding = err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch'
+  return binding && !item.payload ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null
+}
+
+export function contextErrorFixLabel(item: QueueItem): string {
+  const code = item.precheck?.contextError?.code
+  if (code === 'identity_combo_missing') return '去方案工作台重新绑定组合 ↗'
+  if (code === 'participant_binding_stale') return '去执行配置里重新绑定 ↗'
+  return '去方案工作台改方案的绑定 ↗'
+}
+
+/** 未过原因逐行(上下文 / 配置两类错误另有专门的两行,不在这里)。次序与
+ *  后端排查的先后一致:场景与方案本体 → 方案引用 → 地址 → 凭证池 → 标签 */
+export function buildBlockingLines(item: QueueItem, ctx: RunnerLineCtx): BlockLine[] {
+  const p = item.precheck
+  if (!p) return []
+  const project = item.credentialSource === 'project'
+  const rejected = ' — 发起会被拦(409)'
+  const fix = '去方案工作台修复 ↗'
+  const out: BlockLine[] = []
+  if (!p.found) out.push({ key: 'found', text: '场景不可读或已不存在。' })
+  if (!p.schemeFound) out.push({ key: 'scheme-gone', text: '方案已被删除。' })
+  if (p.repairBlocked) {
+    out.push({
+      key: 'repair', text: `方案待修复:${p.repairReason ?? '组合依赖受阻'}${rejected};`,
+      href: scenarioSchemesUrl(item.scenarioId, item.schemeId), link: fix,
+    })
+  }
+  if (p.deadDatasetIds.length) {
+    out.push({
+      key: 'dead-ds', text: `数据集 ${p.deadDatasetIds.join('、')} 已删除;换一个方案就能跑`,
+      href: scenarioSchemesUrl(item.scenarioId), link: fix,
+    })
+  }
+  if (p.danglingEntryIds.length) {
+    out.push({
+      key: 'dangling', text: `${p.danglingEntryIds.length} 条注入条目悬空;换一个方案就能跑`,
+      href: scenarioSchemesUrl(item.scenarioId), link: fix,
+    })
+  }
+  if (p.unboundServices.length) {
+    // 去处按方案类型分:自建方案的绑定在右栏是只读摘要,要改得去方案
+    // 工作台;默认方案才能在右栏选条目。地址由部署表按标签给出
+    const readonly = hasReadonlyScheme(item)
+    out.push({
+      key: 'unbound', testid: 'runner-unbound',
+      text: `${p.unboundServices.length} 条服务的地址未落点:${p.unboundServices.join('、')}(没绑身份条目,或该标签没有部署地址)${rejected};`
+        + (readonly
+          ? '自建方案的绑定只读:去方案工作台给方案绑身份条目,或换回默认方案在右栏绑'
+          : '在右栏「用户与服务」给服务选一个身份条目')
+        + ',或去服务注册补部署地址',
+      href: readonly ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null,
+      link: readonly ? '方案工作台 ↗' : undefined,
+    })
+  }
+  const missing = (project ? p.projectMissingAuths : p.missingAuths) ?? []
+  if (missing.length) {
+    out.push({
+      key: project ? 'project-missing' : 'missing',
+      testid: project ? 'runner-project-missing' : 'runner-missing-auths',
+      text: (project
+        ? `项目凭证池未登记:${missing.join('、')}${rejected};请项目管理员登记,或在右栏把凭证来源改回个人`
+        : `凭证条目未装载:${missing.join('、')}${rejected};`
+          + (p.projectMissingAuths != null && !p.projectMissingAuths.length
+            ? '项目凭证已覆盖 — 在右侧切「项目凭证」即可' : '去「我的凭证」登记账户')
+          + (p.envUnspecified ? ';若全数未装载,根因多是标签不可解析(见下)' : '')),
+      href: project && ctx.isSelected(item) && ctx.runProjectId() != null
+        ? projectCredentialsUrl(ctx.runProjectId()!) : null,
+      link: '去项目凭证登记 ↗',
+    })
+  }
+  const ambiguous = (project ? p.projectAmbiguousAuths : p.ambiguousAuths) ?? []
+  if (ambiguous.length) {
+    out.push({
+      key: 'ambiguous', testid: 'runner-ambiguous-auths',
+      text: `身份条目命中多候选账户(同引用多行且无同标签唯一命中):${ambiguous.join('、')}${rejected};请调整条目环境标签或清理同名账户;`,
+    })
+  }
+  if (p.loginMissing?.length) {
+    out.push({
+      key: 'login', testid: 'runner-login-missing',
+      text: `账户已装载,但所属「系统 × 标签」的实例未配登录口:${p.loginMissing.map((m) => `${m.alias}(系统 ${m.system} × 标签#${m.envId})`).join('、')}${rejected};去实例配置维护登录地址`,
+    })
+  }
+  if (p.notCircled?.length) {
+    out.push({
+      key: 'not-circled', testid: 'runner-not-circled',
+      text: `身份条目不在执行配置的圈定范围里:${p.notCircled.join('、')}${rejected};换一套执行配置,或去改配置的圈定`,
+    })
+  }
+  if (p.participantGaps?.length) out.push(participantGapLine(item, p, rejected, ctx))
+  if (p.envMixed) {
+    out.push({
+      key: 'env-mixed', testid: 'runner-env-mixed',
+      text: '身份条目的环境标签不一致(混拼)— 发起会被拦(409);',
+      href: '/service-admin', link: '去「服务注册」统一条目标签 ↗',
+    })
+  }
+  if (p.envUnspecified) {
+    out.push({
+      key: 'env-unspecified', testid: 'runner-env-unspecified',
+      text: '执行标签不可解析:条目标签 > 项目默认 > 平台默认 均未命中 — 发起会被拦(409);给身份条目设置标签,或建/设默认环境',
+    })
+  }
+  return out
+}

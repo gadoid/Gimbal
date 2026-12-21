@@ -534,132 +534,94 @@ def cross_env_swap_message(kind: str, detail: str, *, face: str) -> str:
     return head + _CROSS_ENV_TAILS[face]
 
 
-async def parse_execution_context(db, sub, tpl, scen) -> dict:
-    """解析不可变 DTO(集成派发的全部前置闸,锁外执行;本函数是唯一
-    一份 —— 旧实现 ``integration_runner.run_instance`` 已随 S13 清理
-    删除)。
+def _pf(run_status: str, error: str, *,
+        pause_reason: str | None = None) -> ParseFailure:
+    """解析闸失败(调用方按 run_status / pause_reason 收口)。"""
+    return ParseFailure(run_status, error, pause_reason=pause_reason)
 
-    闸序:方案固化 UID → blocked → working →
-    webhook 复核 → 成员/可见性 → 同区 → 目标执行权 → 执行配置绑定 →
-    同意指纹 → 圈定即承诺 → 预检硬门 → prepare_exec → 行绑定覆盖。
-    任一失败抛 :class:`ParseFailure`(调用方按原因收口)。
 
-    产物是 DTO,不当场物化 case;
-    秘密(用户名/口令/token)不进 DTO,只记账户引用与 credential_version,
-    物化发生在握手成功前的装载段(:func:`load_secrets`)。
-    """
-    from ..core.timeutil import ensure_aware as _ea
-    from ..models.access_token import AccessToken
-    from ..models.project import Project as _Proj
-    from ..models.user import User
-    from ..routers._ownership import can_run_scenario as _crs
-    from ..routers.run_precheck import (
-        _GATE_CREDENTIAL_CODES,
-        PrecheckGateError,
-        precheck_hard_gate,
-    )
-    from ..services.exec_config import (
-        ExecConfigNotFound,
-        carry_overrides_for,
-        carry_removals_for,
-    )
-    from ..services.exec_config import (
-        choice_of_row as _cfg_choice_of,
-    )
+async def _ctx_scheme_shape(db, sub, tpl, scen):
+    """方案固化 UID(0071 §11.5);形态装载先于全部闸(绑定/数据集解析)。
+    场景定义只解包一次(纯函数,取 payload.definition):同一次解析里
+    令牌范围、指纹输入、换用表、圈定、跨环境判定、预检硬门共用这一份。
+    执行配置行与换用表先解析一次(不抛):令牌复核 #6 要按最终身份比,
+    而它排在配置闸 / 换用闸之前 —— 解析结果留给那两道闸,解析失败由
+    它们在原来的位置重抛(闸序、多错并存时的首错都不变;ExecBindingPeek)。"""
     from ..services.scenario_store import (
         definition_from_payload as _dfp,
     )
-    from ..services.scenario_store import (
-        strip_sensitive_columns,
-    )
-    from ..services.zone import can_use_project_credentials
-    from . import access_token as at_svc
-    from . import plate_client
-    from .run_prepare import (
-        AuthResolveError,
-        MissingAuthAliases,
-        apply_row_bindings,
-        compose_scenario,
-        lookup_row_bindings,
-        prepare_exec,
-        resolve_row_bindings,
-        row_binding_refs,
-        strip_row_binding_columns,
-    )
     from .run_semantics import working_preview
-
-    now = _ir._now()
-
-    def _fail(run_status: str, error: str, *,
-              pause_reason: str | None = None) -> ParseFailure:
-        return ParseFailure(run_status, error, pause_reason=pause_reason)
 
     # 方案固化 UID(0071 §11.5);形态装载先于全部闸(绑定/数据集解析)
     scheme = await _ir._scheme_of_subscription(db, scen, sub)
     if sub.scheme_choice != "raw" and scheme is None:
-        raise _fail("auth",
-                    "确认的执行方案已失效(被删除或同号重建),请重新确认订阅",
-                    pause_reason="template_changed")
+        raise _pf("auth",
+                  "确认的执行方案已失效(被删除或同号重建),请重新确认订阅",
+                  pause_reason="template_changed")
     scheme_payload, bindings, row_dict, _ds_name = \
         await _ir._exec_shape_of_scheme(db, scen, scheme)
     if scheme is not None and scheme.repair_status == "blocked":
-        raise _fail("auth",
-                    f"运行方案「{scheme.name}」处于待修复状态(组合依赖受阻),"
-                    "执行已暂停;请在方案修复入口完成修复后重新确认订阅",
-                    pause_reason="scheme_blocked")
-    # 场景定义只解包一次(纯函数,取 payload.definition):同一次解析里
-    # 令牌范围、指纹输入、换用表、圈定、跨环境判定、预检硬门共用这一份
+        raise _pf("auth",
+                  f"运行方案「{scheme.name}」处于待修复状态(组合依赖受阻),"
+                  "执行已暂停;请在方案修复入口完成修复后重新确认订阅",
+                  pause_reason="scheme_blocked")
     definition = _dfp(scen.payload)
-    # 执行配置行与换用表先解析一次(不抛):令牌复核 #6 要按最终身份比,
-    # 而它排在配置闸 / 换用闸之前 —— 解析结果留给那两道闸,解析失败由
-    # 它们在原来的位置重抛(闸序、多错并存时的首错都不变;ExecBindingPeek)
     _exec = await peek_exec_binding(db, sub, tpl, definition, bindings)
 
     if working_preview(scen.payload):
-        raise _fail("channel",
-                    "场景声明 working(预览执行),集成任务拒绝触发:"
-                    "请在编排器钉定修订后重试(外部服务不受影响)")
+        raise _pf("channel",
+                  "场景声明 working(预览执行),集成任务拒绝触发:"
+                  "请在编排器钉定修订后重试(外部服务不受影响)")
+    return scheme, scheme_payload, bindings, row_dict, definition, _exec
 
-    # webhook v4 §3.3 复核 #1–#4/#6(令牌注册方自己的订阅)
+
+async def _ctx_token_recheck(db, tpl, sub, scen, definition,
+                             scheme_payload, _exec, now) -> None:
+    """webhook v4 §3.3 复核 #1–#4/#6(令牌注册方自己的订阅):吊销 / 失效 /
+    属主停用 / 到期,与超出令牌范围。#6 按**最终身份**比 —— 凭证集按订阅
+    绑定的执行配置的换算表折(装载的是换用后的条目;§3.111 给库场景与临时
+    调用定下的同一口径,2026-12-19 补到集成链,台账 §3.119)。换用表解析
+    不了时是空表:退回按声明名比,与此前相同 —— 这些情形走不到装载,
+    下面的配置闸 / 换用闸先收口。"""
+    from ..core.timeutil import ensure_aware as _ea
+    from ..models.access_token import AccessToken
+    from ..models.user import User
+    from . import access_token as at_svc
+
     _token = (await db.get(AccessToken, tpl.token_id)
               if tpl.token_id is not None else None)
     if _token is not None and sub.holder_id == tpl.owner_id:
         if _token.revoked_at is not None:
-            raise _fail("auth",
-                        f"令牌「{_token.name}」已吊销,任务暂停;"
-                        "请在集成详情「解绑令牌」后由账号接管",
-                        pause_reason=at_svc.PAUSE_TOKEN_REVOKED)
+            raise _pf("auth",
+                      f"令牌「{_token.name}」已吊销,任务暂停;"
+                      "请在集成详情「解绑令牌」后由账号接管",
+                      pause_reason=at_svc.PAUSE_TOKEN_REVOKED)
         if _token.invalidated_at is not None:
-            raise _fail("auth",
-                        f"令牌「{_token.name}」已失效"
-                        f"({_token.invalidated_reason or 'unknown'}),任务暂停;"
-                        "在个人设置重新生成后自动恢复",
-                        pause_reason=at_svc.PAUSE_TOKEN_INVALIDATED)
+            raise _pf("auth",
+                      f"令牌「{_token.name}」已失效"
+                      f"({_token.invalidated_reason or 'unknown'}),任务暂停;"
+                      "在个人设置重新生成后自动恢复",
+                      pause_reason=at_svc.PAUSE_TOKEN_INVALIDATED)
         if at_svc.is_project_token(_token):
             _hp = await at_svc.holder_problem(db, _token)
             if _hp is not None:
-                raise _fail("auth",
-                            f"项目令牌「{_token.name}」{_hp},任务暂停;"
-                            "项目管理员换绑负责人后自动恢复",
-                            pause_reason=at_svc.PAUSE_TOKEN_HOLDER_INVALID)
+                raise _pf("auth",
+                          f"项目令牌「{_token.name}」{_hp},任务暂停;"
+                          "项目管理员换绑负责人后自动恢复",
+                          pause_reason=at_svc.PAUSE_TOKEN_HOLDER_INVALID)
         else:
             _tok_owner = await db.get(User, _token.principal_id)
             if _tok_owner is None or not _tok_owner.is_active:
-                raise _fail("auth",
-                            f"令牌「{_token.name}」属主已停用,任务暂停;"
-                            "重新生成后自动恢复",
-                            pause_reason=at_svc.PAUSE_TOKEN_INVALIDATED)
+                raise _pf("auth",
+                          f"令牌「{_token.name}」属主已停用,任务暂停;"
+                          "重新生成后自动恢复",
+                          pause_reason=at_svc.PAUSE_TOKEN_INVALIDATED)
         if _ea(_token.expires_at) <= now:
-            raise _fail("auth",
-                        f"令牌「{_token.name}」已到期,任务暂停;续期或"
-                        "重新生成后自动恢复",
-                        pause_reason=at_svc.PAUSE_TOKEN_EXPIRED)
-        # #6 超出令牌范围(绑定取 _exec_shape_of_scheme 的方案绑定):按
-        # **最终身份**比 —— 凭证集按订阅绑定的执行配置的换算表折(装载
-        # 的是换用后的条目;§3.111 给库场景与临时调用定下的同一口径,
-        # 2026-12-19 补到集成链,台账 §3.119)。换用表解析不了时是空表:
-        # 退回按声明名比,与此前相同 —— 这些情形走不到装载,下面的配置闸
-        # / 换用闸先收口。
+            raise _pf("auth",
+                      f"令牌「{_token.name}」已到期,任务暂停;续期或"
+                      "重新生成后自动恢复",
+                      pause_reason=at_svc.PAUSE_TOKEN_EXPIRED)
+        # #6 超出令牌范围(绑定取 _exec_shape_of_scheme 的方案绑定)
         _used = await at_svc.used_sets_for_definition(
             db, definition, dict(scheme_payload.get("serviceBindings") or {}),
             project_id=scen.project_id, lookup=_exec.slot)
@@ -669,29 +631,36 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         _missing = await at_svc.check_scope(db, _token,
                                             _token.principal_id, _used)
         if _missing:
-            raise _fail("auth",
-                        "超出令牌授权范围:" + at_svc.missing_hint(_missing),
-                        pause_reason=at_svc.PAUSE_RESOURCE_NOT_ALLOWED)
+            raise _pf("auth",
+                      "超出令牌授权范围:" + at_svc.missing_hint(_missing),
+                      pause_reason=at_svc.PAUSE_RESOURCE_NOT_ALLOWED)
 
-    # 成员/可见性闸(闸序移植自旧实现,说明一并搬来,原注释随旧实现删除)。
-    # W0a③:订阅知情同意闸 —— 执行前比对成员可见性与内容指纹,不满足
-    # 即暂停并通知持有人重新确认。0071 起订阅行 holder 非空,闸恒生效。
-    # **AC-50(v2.10 §22 验收矩阵):闸覆盖私有所有者自订阅与普通项目
-    # 其他成员订阅** —— 确认过的对象(内容七要素 + 方案身份 + 七项
-    # 确认输入)变了,owner 也不例外(此前 owner 豁免是 v1.4 §2 旧口径,
-    # 与「旧订阅因 UID 变化保持暂停」冲突,已收口)。
-    # S8:普通项目模板对仍是项目成员的持有人放行(「成员也可以订阅」);
-    # 非成员(被移出项目)按转私有同口径暂停。成员复核不豁免 owner ——
-    # 普通项目模板的属主被移出项目后,自有订阅同样暂停(成员门按持有者
-    # 判,属主身份不替代成员关系)。
-    # UPC M2:私有空间模板(真实容器)与旧私有模板同语义 —— 无成员闸,
-    # 仅空间所有者可执行;转私有前的订阅者(漏网路径)按 made_private
-    # 收口。公共模板走下方公共分支:AC-50(复核 P1 终裁)对属主和非属主
-    # 都禁止直接调度 —— 持有人一律暂停,零派发。
-    # P2.3:非 owner 订阅只在 public 模板上执行。W0a⑤ 的联动暂停只覆盖
-    # 转私有那一刻 idle 的行 —— 运行中订阅跑完回 idle 会被再认领、
-    # missing_credential/auth_failed 暂停的订阅会被凭证复活钩子拉回
-    # 调度;两条漏网路径都在这道闸兜死(联动暂停降级为「提前通知」)。
+
+async def _ctx_member_gates(db, tpl, sub, scen) -> None:
+    """成员/可见性闸(闸序移植自旧实现,说明一并搬来,原注释随旧实现删除)。
+    W0a③:订阅知情同意闸 —— 执行前比对成员可见性与内容指纹,不满足
+    即暂停并通知持有人重新确认。0071 起订阅行 holder 非空,闸恒生效。
+    **AC-50(v2.10 §22 验收矩阵):闸覆盖私有所有者自订阅与普通项目
+    其他成员订阅** —— 确认过的对象(内容七要素 + 方案身份 + 七项
+    确认输入)变了,owner 也不例外(此前 owner 豁免是 v1.4 §2 旧口径,
+    与「旧订阅因 UID 变化保持暂停」冲突,已收口)。
+    S8:普通项目模板对仍是项目成员的持有人放行(「成员也可以订阅」);
+    非成员(被移出项目)按转私有同口径暂停。成员复核不豁免 owner ——
+    普通项目模板的属主被移出项目后,自有订阅同样暂停(成员门按持有者
+    判,属主身份不替代成员关系)。
+    UPC M2:私有空间模板(真实容器)与旧私有模板同语义 —— 无成员闸,
+    仅空间所有者可执行;转私有前的订阅者(漏网路径)按 made_private
+    收口。公共模板走下方公共分支:AC-50(复核 P1 终裁)对属主和非属主
+    都禁止直接调度 —— 持有人一律暂停,零派发。
+    P2.3:非 owner 订阅只在 public 模板上执行。W0a⑤ 的联动暂停只覆盖
+    转私有那一刻 idle 的行 —— 运行中订阅跑完回 idle 会被再认领、
+    missing_credential/auth_failed 暂停的订阅会被凭证复活钩子拉回
+    调度;两条漏网路径都在这道闸兜死(联动暂停降级为「提前通知」)。"""
+    from ..models.project import Project as _Proj
+    from ..models.user import User
+    from ..routers._ownership import can_run_scenario as _crs
+    from ..services.zone import can_use_project_credentials
+
     _tpl_proj_row = (await db.get(_Proj, tpl.project_id)
                      if tpl.project_id is not None else None)
     _tpl_kind = _tpl_proj_row.kind if _tpl_proj_row else None
@@ -704,82 +673,83 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
             db, sub.holder_id, tpl.project_id)
     if not _member_ok:
         if _tpl_kind == "public":
-            raise _fail("auth",
-                        "公共模板不能直接调度(AC-50):请先复制到你的普通"
-                        "项目并确认订阅",
-                        pause_reason="public_template")
-        raise _fail("auth",
-                    "模板已转为私有,或持有人已不在模板所属项目成员中 —— "
-                    "执行已暂停;满足条件后请重新确认订阅",
-                    pause_reason="made_private")
+            raise _pf("auth",
+                      "公共模板不能直接调度(AC-50):请先复制到你的普通"
+                      "项目并确认订阅",
+                      pause_reason="public_template")
+        raise _pf("auth",
+                  "模板已转为私有,或持有人已不在模板所属项目成员中 —— "
+                  "执行已暂停;满足条件后请重新确认订阅",
+                  pause_reason="made_private")
     # §11.5 同区不变量与目标执行权
     if tpl.project_id != scen.project_id:
-        raise _fail("auth",
-                    "模板与执行目标不在同一项目(§11.5 同区不变量)—— "
-                    "执行已暂停;请将模板迁入目标项目或重建模板后重新确认"
-                    "订阅",
-                    pause_reason="made_private")
+        raise _pf("auth",
+                  "模板与执行目标不在同一项目(§11.5 同区不变量)—— "
+                  "执行已暂停;请将模板迁入目标项目或重建模板后重新确认"
+                  "订阅",
+                  pause_reason="made_private")
     _holder = await db.get(User, sub.holder_id)
     if _holder is None or not await _crs(
             db, _holder, scenario_id=scen.scenario_id,
             owner_id=scen.owner_id, project_id=scen.project_id):
-        raise _fail("auth",
-                    "持有人已无目标场景执行权(模板已转为私有,或已不在"
-                    "目标项目成员中)—— 执行已暂停;满足条件后请重新确认"
-                    "订阅",
-                    pause_reason="made_private")
+        raise _pf("auth",
+                  "持有人已无目标场景执行权(模板已转为私有,或已不在"
+                  "目标项目成员中)—— 执行已暂停;满足条件后请重新确认"
+                  "订阅",
+                  pause_reason="made_private")
 
-    # 0072 执行配置绑定解析(行与指纹组块取上面那一次解析;解析失败的在
-    # 这里按原口径收口 —— 位置不变)
+
+async def _ctx_config_env(db, sub, tpl, scen, scheme_payload, _exec):
+    """0072 执行配置绑定解析(行与指纹组块取上面那一次解析;解析失败的在
+    这里按原口径收口 —— 位置不变)+ S2.1 模板环境:按**生效**方案载荷
+    解析(与 _exec_shape_of_scheme 的合并结果、确认摘要、重确认指纹同源)。
+    模板自身的身份条目分属多个环境是配置问题 → 暂停 precheck_config;
+    其余异常是基础设施故障 → 本轮失败(channel)、订阅不暂停;合法的
+    「无环境」(标签链全空)照旧继续后续业务校验。"""
+    from ..services.exec_config import ExecConfigNotFound
+    from .env_chain import EnvMixed as _EnvMixed
+
     try:
         if _exec.row_error is not None:
             raise _exec.row_error
     except ExecConfigNotFound as e:
-        raise _fail("auth",
-                    f"执行配置不可用: {e} —— 订阅已暂停;请修复绑定或"
-                    "重新确认后恢复",
-                    pause_reason="precheck_config") from e
+        raise _pf("auth",
+                  f"执行配置不可用: {e} —— 订阅已暂停;请修复绑定或"
+                  "重新确认后恢复",
+                  pause_reason="precheck_config") from e
     _cfg_row, _cfg_block = _exec.row, _exec.block
-    # S2.1 模板环境:按**生效**方案载荷解析(与 _exec_shape_of_scheme 的
-    # 合并结果、确认摘要、重确认指纹同源)。此前读的是原始 scheme.payload:
-    # raw 无方案时 scheme 为 None,读 .payload 抛异常、被兜底吞成「无环境」
-    # —— 地址解析为空,派发指纹与确认指纹不一致,订阅被误判「模板内容
-    # 已变更」暂停(第十二份评审 P1-01;上一轮的跨环境守卫排在它之后,
-    # 因此到不了);基础设施故障同样被吞成无环境,一次短暂故障变成需要
-    # 人工恢复的长期停跑(P2-01)。现在分类:模板自身的身份条目分属多个
-    # 环境是配置问题 → 暂停 precheck_config;其余异常是基础设施故障 →
-    # 本轮失败(channel)、订阅不暂停;合法的「无环境」(标签链全空)照旧
-    # 继续后续业务校验。
-    from .env_chain import EnvMixed as _EnvMixed
     try:
         tpl_env = await _ir._template_env(db, scen, scheme_payload)
     except _EnvMixed as e:
-        raise _fail(
+        raise _pf(
             "auth",
             f"模板的身份条目分属多个环境({e}) —— 同一次执行的地址/登录口/"
             "版本线必须落同一标签;订阅已暂停;请统一这些身份条目的标签,"
             "或改用项目/平台默认后恢复",
             pause_reason="precheck_config") from None
     except Exception as e:
-        raise _fail("channel", f"模板环境解析失败,本轮未执行: {e}") from e
+        raise _pf("channel", f"模板环境解析失败,本轮未执行: {e}") from e
+    return _cfg_row, _cfg_block, tpl_env
 
-    # W0a③ 同意闸(恒生效):按订阅行自己的七项确认值重算指纹 —— 模板
-    # 建议变化不覆盖确认值、不触发重确认;方案按固化 UID 已在上文解析。
-    # 目标身份按 scen.project_id 解析(目标迁移态与 tpl.project_id 分叉
-    # 时也取真实目标)。指纹的别名地址/凭证默认命中走主会话(指纹投影
-    # 自取):查询失败按失败口径收口(本轮不执行 run=channel —— 不以
-    # 空集算指纹、不跳过比对)。执行注入面(地址③层/carry)由
-    # prepare_exec 独立构建(失败降级语义)—— 指纹与执行是两个关注点,
-    # 失败策略不同(评审 §3.1A 定案)。
+
+async def _ctx_consent_slot(db, tpl, sub, scen, scheme, scheme_payload,
+                            bindings, row_dict, definition, _cfg_row,
+                            _cfg_block, _exec, tpl_env):
+    """W0a③ 同意闸(恒生效)+ 0072 换池取用与圈定即承诺 + 跨环境换用的
+    最小保护。指纹输入一处装齐(目标身份、凭证默认命中、行级绑定、方案
+    身份;环境与地址是刚解析的那一份)—— 与确认摘要、确认提交、收口
+    重算同一装袋(integration_context)。DTO 里的确认投影与方案身份也取
+    这一份:同一次解析里这两个事实不再算第二遍。换用表取上面那一次解析
+    的结果(ExecBindingPeek;解析失败的在这里、按原口径收口 —— 位置
+    不变),圈定检查与装载(prepare_exec(slot_map=…))消费同一份。
+    返回 (指纹输入, 指纹, 别名地址, 配置选择, 换用表)。"""
+    from ..services.exec_config import choice_of_row as _cfg_choice_of
+    from .service_aliases import BindingAliasInvalid
+
     try:
         alias_urls = await _ir._alias_urls_of(db, scen.payload, tpl_env)
     except Exception as e:
-        raise _fail("channel", f"服务地址解析失败,本轮未执行: {e}") from e
-    # 指纹输入一处装齐(目标身份、凭证默认命中、行级绑定、方案身份;环境
-    # 与地址是上面刚解析的那一份)—— 与确认摘要、确认提交、收口重算同
-    # 一装袋(integration_context)。DTO 里的确认投影与方案身份也取这
-    # 一份:同一次解析里这两个事实不再算第二遍(此前 DTO 另算,与指纹
-    # 之间隔着装载)。
+        raise _pf("channel", f"服务地址解析失败,本轮未执行: {e}") from e
     inputs = await _ic.consent_inputs(
         db, tpl, scen, scheme=scheme, scheme_payload=scheme_payload,
         bindings=bindings, row_dict=row_dict,
@@ -787,28 +757,23 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         exec_config=_cfg_block, template_env=tpl_env, alias_urls=alias_urls)
     fp = inputs.fingerprint()
     if (sub.consent_fingerprint or "") != fp:
-        raise _fail("auth",
-                    "模板内容已变更(场景/方案/数据集/服务地址/执行配置),"
-                    "请重新确认订阅后恢复执行",
-                    pause_reason="template_changed")
+        raise _pf("auth",
+                  "模板内容已变更(场景/方案/数据集/服务地址/执行配置),"
+                  "请重新确认订阅后恢复执行",
+                  pause_reason="template_changed")
 
-    # 0072 换池取用与圈定即承诺
     _cfg_choice = (_cfg_choice_of(_cfg_row, explicit=True)
                    if _cfg_row is not None else None)
-    # 换用表取上面那一次解析的结果(ExecBindingPeek;解析失败的在这里、
-    # 按原口径收口 —— 位置不变),圈定检查与装载(prepare_exec(slot_map=…))
-    # 消费同一份(第九份评审 P1-02,2026-12-18):换用目标在确认之后被
-    # 删 / 重指 → 订阅暂停 precheck_config(与圈定未覆盖同款收口),不
-    # 静默回退成「按声明身份执行」—— 那会把另一条有效的换用一起丢掉,
-    # 无人值守的订阅更是拿不到「执行身份 ≠ 授权意图」的任何提示;基础
-    # 设施故障不吞 —— 交给任务体外层的解析段兜底(本轮失败、订阅不
-    # 暂停,保住重试能力)。
-    from .service_aliases import BindingAliasInvalid
+    # 换用目标在确认之后被删 / 重指 → 订阅暂停 precheck_config(与圈定
+    # 未覆盖同款收口),不静默回退成「按声明身份执行」—— 那会把另一条
+    # 有效的换用一起丢掉,无人值守的订阅更是拿不到「执行身份 ≠ 授权
+    # 意图」的任何提示;基础设施故障不吞 —— 交给任务体外层的解析段
+    # 兜底(本轮失败、订阅不暂停,保住重试能力)。
     try:
         if _exec.slot_error is not None:
             raise _exec.slot_error
     except BindingAliasInvalid as e:
-        raise _fail(
+        raise _pf(
             "auth",
             f"绑定配置的换用已失效({e.service} → {e.alias}),"
             f"{e.message} —— 订阅已暂停;请修执行配置后恢复",
@@ -821,10 +786,10 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                              db, definition, bindings)}
         _off = sorted(_used_aliases - set(_cfg_choice.circled))
         if _off:
-            raise _fail("auth",
-                        f"绑定配置的圈定未覆盖取用身份: {','.join(_off)}"
-                        " —— 订阅已暂停;请修圈定或重绑后恢复",
-                        pause_reason="precheck_config")
+            raise _pf("auth",
+                      f"绑定配置的圈定未覆盖取用身份: {','.join(_off)}"
+                      " —— 订阅已暂停;请修圈定或重绑后恢复",
+                      pause_reason="precheck_config")
 
     # 跨环境换用的最小保护(2026-12-18 第十一份评审 P1-01):集成链的
     # 环境与业务地址按模板的声明身份解析(上面的 tpl_env / alias_urls,
@@ -845,20 +810,30 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
             _cross = await cross_env_swap_of(
                 db, scen, definition, bindings, _cfg_slot, tpl_env)
         except Exception as e:
-            raise _fail("channel",
-                        f"换用后的执行环境解析失败,本轮未执行: {e}") from e
+            raise _pf("channel",
+                      f"换用后的执行环境解析失败,本轮未执行: {e}") from e
         if _cross is not None:
-            raise _fail("auth", cross_env_swap_message(
+            raise _pf("auth", cross_env_swap_message(
                 *_cross, face="dispatch"), pause_reason="precheck_config")
+    return inputs, fp, alias_urls, _cfg_choice, _cfg_slot
+
+
+async def _ctx_cred_gate(db, sub, tpl, scen, definition, bindings,
+                         _cfg_slot, tpl_env) -> int | None:
+    """凭证池一次解析,往下都用这一份:预检硬门、装载、首行账号列、DTO
+    此前各算一次(一次派发最多 4 次),成员关系在中间被改时四处可能
+    各说各话;现在的值 = 原来第一次(硬门)那一次。M3 §8.5 预检硬门 ——
+    与装载同一份换用表(2026-12-18 第十份评审 P1-02:此前这里漏传,
+    硬门查的是被换掉的声明身份,只有换用目标有账户的合法订阅被暂停
+    missing_credential、要求登记一个不会用的账户)。"""
+    from .run_gate import (
+        _GATE_CREDENTIAL_CODES,
+        PrecheckGateError,
+        precheck_hard_gate,
+    )
 
     holder = sub.holder_id
-    # 凭证池一次解析,往下都用这一份:预检硬门、装载、首行账号列、DTO
-    # 此前各算一次(一次派发最多 4 次),成员关系在中间被改时四处可能
-    # 各说各话;现在的值 = 原来第一次(硬门)那一次。
     cred_project_id = await _ir.instance_cred_project_id(db, sub, tpl)
-    # M3 §8.5 预检硬门 —— 与装载同一份换用表(2026-12-18 第十份评审
-    # P1-02:此前这里漏传,硬门查的是被换掉的声明身份,只有换用目标有
-    # 账户的合法订阅被暂停 missing_credential、要求登记一个不会用的账户)
     try:
         await precheck_hard_gate(
             db, project_id=scen.project_id,
@@ -870,10 +845,32 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
     except PrecheckGateError as e:
         _reason = ("missing_credential" if e.code in _GATE_CREDENTIAL_CODES
                    else "precheck_config")
-        raise _fail("auth", f"预检未过({e.code}): {e.message}",
-                    pause_reason=_reason) from e
+        raise _pf("auth", f"预检未过({e.code}): {e.message}",
+                  pause_reason=_reason) from e
+    return cred_project_id
 
-    # N1 归一:装载准备统一 prepare_exec(strict)
+
+async def _ctx_prepare(db, sub, scen, holder, bindings, row_dict,
+                       tpl_env, _cfg_slot, _cfg_choice, cred_project_id):
+    """N1 归一:装载准备统一 prepare_exec(strict)+ M2b Q3 首行账号列
+    覆盖。行绑定失败按 missing_credential 收口;订阅执行数据集敏感列剥
+    (原件不动,指纹按原行算)。返回 (装载结果, 剥好的行)。"""
+    from ..services.exec_config import (
+        carry_overrides_for,
+        carry_removals_for,
+    )
+    from ..services.scenario_store import strip_sensitive_columns
+    from .run_prepare import (
+        AuthResolveError,
+        MissingAuthAliases,
+        apply_row_bindings,
+        lookup_row_bindings,
+        prepare_exec,
+        resolve_row_bindings,
+        row_binding_refs,
+        strip_row_binding_columns,
+    )
+
     _ui_fs = ((scen.payload or {}).get("ui") or {}).get("fieldStates") or {}
     try:
         prep = await prepare_exec(
@@ -892,11 +889,11 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
                 if _cfg_choice is not None else None),
             cred_project_id=cred_project_id)
     except MissingAuthAliases as e:
-        raise _fail("auth", f"缺少凭证: {','.join(e.missing)}",
-                    pause_reason="missing_credential") from e
+        raise _pf("auth", f"缺少凭证: {','.join(e.missing)}",
+                  pause_reason="missing_credential") from e
     except AuthResolveError as e:
-        raise _fail("auth", f"凭证解析失败: {e}",
-                    pause_reason="missing_credential") from e
+        raise _pf("auth", f"凭证解析失败: {e}",
+                  pause_reason="missing_credential") from e
 
     # M2b Q3 首行账号列覆盖
     _refs = row_binding_refs(row_dict)
@@ -905,23 +902,37 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         _hit, _miss, _amb = await lookup_row_bindings(
             db, holder, set(_refs.items()), cred_project_id=cred_project_id)
         if _miss or _amb:
-            raise _fail("auth",
-                        "数据集账号列缺少/歧义绑定: " + ",".join(
-                            f"{sl}={al}" for sl, al in (_miss + _amb)),
-                        pause_reason="missing_credential")
+            raise _pf("auth",
+                      "数据集账号列缺少/歧义绑定: " + ",".join(
+                          f"{sl}={al}" for sl, al in (_miss + _amb)),
+                      pause_reason="missing_credential")
         try:
             row_over = await resolve_row_bindings(
                 _ir.db_module.SessionLocal, holder, set(_refs.items()),
                 cred_project_id=cred_project_id)
         except AuthResolveError as e:
-            raise _fail("auth", f"凭证解析失败: {e}",
-                        pause_reason="missing_credential") from e
+            raise _pf("auth", f"凭证解析失败: {e}",
+                      pause_reason="missing_credential") from e
         prep.resolved_auths = apply_row_bindings(
             prep.resolved_auths, row_dict, row_over)
     row_dict = strip_row_binding_columns(row_dict)
     if row_dict and sub.holder_id != scen.owner_id:
         # authz W6:订阅执行数据集敏感列剥(原件不动,指纹按原行算)
         row_dict = strip_sensitive_columns([row_dict])[0]
+    return prep, row_dict
+
+
+async def _ctx_dto(db, sub, scen, scheme, row_dict, prep, inputs,
+                   fp, alias_urls, _cfg_block, _cfg_slot, tpl_env,
+                   cred_project_id) -> dict:
+    """解析产物 DTO:确认投影、配置组块、方案身份、别名地址、账户引用与
+    credential_version、carry 快照、跨次状态注入后的转换目标。秘密
+    (用户名/口令/token)不进 DTO,只记账户引用与 credential_version,
+    物化发生在握手成功前的装载段(:func:`load_secrets`)。JsonVar
+    序列化归一(UUID/datetime 等以字符串落盘;DTO 与审计不写明文,
+    秘密只在 resolved_auths 的进程内生命周期)。"""
+    from . import plate_client
+    from .run_prepare import compose_scenario
 
     # 账户引用 + credential_version(DTO 无秘密;装载按版本对账)
     accounts = await _account_refs_of(db, prep.resolved_auths)
@@ -951,9 +962,45 @@ async def parse_execution_context(db, sub, tpl, scen) -> dict:
         "loginFacts": _login_facts_of(prep.resolved_auths),
         "fingerprintSource": "consent:" + fp,
     }
-    # JsonVar 序列化归一(UUID/datetime 等以字符串落盘;DTO 与审计不写
-    # 明文,秘密只在 resolved_auths 的进程内生命周期)
     return json.loads(json.dumps(dto, ensure_ascii=False, default=str))
+
+
+async def parse_execution_context(db, sub, tpl, scen) -> dict:
+    """解析不可变 DTO(集成派发的全部前置闸,锁外执行;本函数是唯一
+    一份 —— 旧实现 ``integration_runner.run_instance`` 已随 S13 清理
+    删除)。
+
+    闸序:方案固化 UID → blocked → working →
+    webhook 复核 → 成员/可见性 → 同区 → 目标执行权 → 执行配置绑定 →
+    同意指纹 → 圈定即承诺 → 预检硬门 → prepare_exec → 行绑定覆盖。
+    任一失败抛 :class:`ParseFailure`(调用方按原因收口)。
+
+    产物是 DTO,不当场物化 case;
+    秘密(用户名/口令/token)不进 DTO,只记账户引用与 credential_version,
+    物化发生在握手成功前的装载段(:func:`load_secrets`)。
+    """
+    now = _ir._now()
+    scheme, scheme_payload, bindings, row_dict, definition, _exec = \
+        await _ctx_scheme_shape(db, sub, tpl, scen)
+    await _ctx_token_recheck(
+        db, tpl, sub, scen, definition, scheme_payload, _exec, now)
+    await _ctx_member_gates(db, tpl, sub, scen)
+    _cfg_row, _cfg_block, tpl_env = await _ctx_config_env(
+        db, sub, tpl, scen, scheme_payload, _exec)
+    inputs, fp, alias_urls, _cfg_choice, _cfg_slot = await _ctx_consent_slot(
+        db, tpl, sub, scen, scheme, scheme_payload, bindings, row_dict,
+        definition, _cfg_row, _cfg_block, _exec, tpl_env)
+    cred_project_id = await _ctx_cred_gate(
+        db, sub, tpl, scen, definition, bindings, _cfg_slot, tpl_env)
+    holder = sub.holder_id
+    prep, row_dict = await _ctx_prepare(
+        db, sub, scen, holder, bindings, row_dict,
+        tpl_env, _cfg_slot, _cfg_choice, cred_project_id)
+    return await _ctx_dto(
+        db, sub, scen, scheme, row_dict, prep, inputs,
+        fp, alias_urls, _cfg_block, _cfg_slot, tpl_env, cred_project_id)
+
+
 
 
 async def _account_refs_of(db, resolved_auths: list) -> list[dict]:
