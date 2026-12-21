@@ -22,6 +22,8 @@ import {
 import type { FieldState, StepView, ServiceScopeRef, ScenarioParticipant } from '@/types/plate'
 import type { Orchestration, StepOrchestration } from '@/types/scenario-composer'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
+import { useScenarioComposerStore } from '@/stores/scenario-composer'
+import type * as aliasesApi from '@/api/service-aliases'
 import { _resetEndpointFullCacheForTest, FULL_TTL_MS } from '@/composables/useEndpointFull'
 import { useInsertTarget, INSERT_TARGET_KEY } from '@/composables/useInsertTarget'
 import { useConstantsStore } from '@/stores/constants'
@@ -3150,6 +3152,219 @@ describe('CaseComposerCanvas — 步骤执行人(参与者;映射来源第二步
     await w.find('tr.vsp-row').trigger('click')
     await flushPromises()
     expect(w.find('.vs-badge').attributes('title')).toContain('fetched_at T2')
+    w.unmount()
+  })
+
+  // ── 前两步交付的阶段评审:两条 P2(按名确认的缓存、确认链走完) ──────────
+  /** 被截断的注册表首页:200 条与用例无关的条目 —— fin-dev、zz-* 都不在其中 */
+  const TRUNCATED_BULK = Array.from({ length: 200 }, (_, i) => alias(`bulk-${i}`, 'fin-service'))
+  type AliasPage = Awaited<ReturnType<typeof aliasesApi.listAliases>>
+  /** 按名精确确认的回包:有条目 → 有;null → 没有 */
+  const pageOf = (name: string | null) => ({
+    items: name ? [alias(name, 'fin-service')] : [], total: name ? 1 : 0, page: 1, pageSize: 200,
+  }) as AliasPage
+  /** 受管位置上只有一个直接身份(call.user → zz-query),整条模板的 Authorization 引用参与者标签 */
+  const zzQueryStep = () => qStepOn('fin-dev', { Authorization: '${auth.p-keeper-fin-dev.token}' }, 'zz-query')
+  const aliasAsked = (listAliases: typeof aliasesApi.listAliases) =>
+    vi.mocked(listAliases).mock.calls.map(([p]) => p?.alias)
+
+  it.each([
+    { order: '先', first: true, second: false },
+    { order: '后', first: true, second: false },
+    { order: '先', first: false, second: true },
+    { order: '后', first: false, second: true },
+  ])('阶段评审 P2-01 同一个名字连续两次确认、结论不同(前一次「$first」、后一次「$second」):以最后一次为准 —— 前一次的查询$order返回也不翻盘', async ({ order, first, second }) => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service'), ...TRUNCATED_BULK.slice(0, 199)] as never)
+    const a = deferred<AliasPage>()
+    const b = deferred<AliasPage>()
+    vi.mocked(listAliases).mockClear()
+      .mockImplementationOnce(() => a.promise)
+      .mockImplementationOnce(() => b.promise)
+    const s = zzQueryStep()
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    try {
+      await flushPromises()
+      await execSelect(w).setValue('__direct__')
+      await flushPromises()
+      await execSelect(w).setValue('__direct__')                 // 什么都没改,又选了一次
+      await flushPromises()
+      expect(aliasAsked(listAliases)).toEqual(['zz-query', 'zz-query'])
+      if (order === '先') { a.resolve(pageOf(first ? 'zz-query' : null)); await flushPromises() }
+      b.resolve(pageOf(second ? 'zz-query' : null))
+      await flushPromises()
+      if (order === '后') { a.resolve(pageOf(first ? 'zz-query' : null)); await flushPromises() }
+      // 后一次说「有」:沿用 zz-query;后一次说「没有」:它才算悬空,退到服务本身的条目
+      const settled = () => {
+        expect(execValue(w)).toBe('__direct__')
+        if (second) {
+          expect(callUserOf(s)).toBe('zz-query')
+          expect(s.call?.headers).toEqual({})
+        } else {
+          expect(callUserOf(s)).toBeUndefined()
+          expect(s.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+        }
+      }
+      settled()
+      // 再选一次「直接身份」:结论已在缓存里,不再查,也不翻盘
+      await execSelect(w).setValue('__direct__')
+      expect(vi.mocked(listAliases).mock.calls).toHaveLength(2)
+      settled()
+      if (!second) {
+        // 此前:两次的结论分别进了「有的」「没有的」两个集合,读取时「有」压过「没有」——
+        // 前一次的查询后回来时把「有」留在了缓存里;用户再把这个名字写回去、选「直接身份」,
+        // 就沿用了后一次已确认没有的名字
+        await w.find('input.hdr-val').setValue('${auth.zz-query.token}')
+        await flushPromises()
+        await execSelect(w).setValue('__direct__')
+        expect(vi.mocked(listAliases).mock.calls).toHaveLength(2)
+        settled()
+      }
+    } finally {
+      w.unmount()
+    }
+  })
+
+  it('阶段评审 P2-01 按名确认还在路上时注册表重拉:旧结果不写进新缓存,提示不再说「正在按名确认」', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(TRUNCATED_BULK as never)
+    const look = deferred<AliasPage>()
+    vi.mocked(listAliases).mockClear().mockImplementationOnce(() => look.promise)
+    const s = zzQueryStep()
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).toContain('正在按名确认')
+    // 注册表有了变化(store 的版本号加一 → 重拉);新的一份没被截断,里面只有 fin-dev
+    vi.mocked(listAllAliases).mockResolvedValueOnce([alias('fin-dev', 'fin-service')] as never)
+    useScenarioComposerStore().registryRev++
+    await flushPromises()
+    // 此前:重拉只清了缓存、没作废在途的确认 —— 过期的那一次收不了场,提示一直停在「正在按名确认」
+    expect(execText(w, 'exec-direct-hint')).not.toContain('正在按名确认')
+    look.resolve(pageOf('zz-query'))
+    await flushPromises()
+    // 此前:对着上一份注册表问来的「有」写进了新缓存 —— 再选一次就沿用了新注册表里没有的条目
+    await execSelect(w).setValue('__direct__')
+    expect(callUserOf(s)).toBeUndefined()
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    expect(vi.mocked(listAliases)).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('阶段评审 P2-02 受管位置上的身份确认「没有」、服务本身也不在取到的那一页里:同一下选择里接着确认服务本身的条目 —— 确认有就退到它', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(TRUNCATED_BULK as never)
+    vi.mocked(listAliases).mockClear()
+      .mockResolvedValueOnce(pageOf(null))
+      .mockResolvedValueOnce(pageOf('fin-dev'))
+    const s = zzQueryStep()
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    // 此前:确认完只重算一次 —— 重算里新冒出来的 fin-dev 停在「没法确认」,要用户再选一次才退过去
+    expect(aliasAsked(listAliases)).toEqual(['zz-query', 'fin-dev'])
+    expect(callUserOf(s)).toBeUndefined()
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.fin-dev.token}' })
+    expect(execValue(w)).toBe('__direct__')
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('阶段评审 P2-02 确认链走到服务本身的条目、它也确认「没有」:才算没有可用的直接身份 —— 不改数据,提示把两处都点名', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(TRUNCATED_BULK as never)
+    vi.mocked(listAliases).mockClear()
+      .mockResolvedValueOnce(pageOf(null))
+      .mockResolvedValueOnce(pageOf(null))
+    const s = zzQueryStep()
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(aliasAsked(listAliases)).toEqual(['zz-query', 'fin-dev'])
+    expect(callUserOf(s)).toBe('zz-query')
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('直接身份要用已登记的身份条目')
+    expect(hint).toContain('zz-query')
+    expect(hint).toContain('fin-dev')
+    expect(hint).not.toContain('没法确认')
+    expect(hint).not.toContain('正在按名确认')
+    w.unmount()
+  })
+
+  it.each([
+    ['没查成', () => Promise.reject(new Error('boom'))],
+    ['回的不是精确过滤的结果', () => Promise.resolve({
+      items: [alias('fin-dev-2', 'fin-service')], total: 201, page: 1, pageSize: 200 })],
+  ] as const)('阶段评审 P2-02 确认链的第二跳%s:保持「没法确认」、不改数据', async (_label, second) => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(TRUNCATED_BULK as never)
+    vi.mocked(listAliases).mockClear()
+      .mockResolvedValueOnce(pageOf(null))
+      .mockImplementationOnce(second)
+    const s = zzQueryStep()
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(aliasAsked(listAliases)).toEqual(['zz-query', 'fin-dev'])
+    expect(callUserOf(s)).toBe('zz-query')
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('没法确认')
+    expect(hint).toContain('fin-dev')
+    expect(hint).not.toContain('正在按名确认')
+    w.unmount()
+  })
+
+  it('阶段评审 P2-02 确认链第二跳还在路上时另选了执行人:链停下 —— 第二跳回来不写回、不改数据', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(TRUNCATED_BULK as never)
+    const second = deferred<AliasPage>()
+    vi.mocked(listAliases).mockClear()
+      .mockResolvedValueOnce(pageOf(null))
+      .mockImplementationOnce(() => second.promise)
+    const s = zzQueryStep()
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    expect(execText(w, 'exec-direct-hint')).toContain('正在按名确认 fin-dev')
+    await execSelect(w).setValue('p:keeper')                    // 等第二跳时另选了执行人
+    await flushPromises()
+    second.resolve(pageOf('fin-dev'))
+    await flushPromises()
+    expect(execValue(w)).toBe('p:keeper')
+    expect(callUserOf(s)).toBeUndefined()
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.p-keeper-fin-dev.token}' })
+    expect(w.find('[data-testid="exec-direct-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('阶段评审 P2-02 一次操作里每个名字至多问一次:两处都没法确认、其中一处问过还是没法确认 —— 不再问,停在「没法确认」并点名它', async () => {
+    const { listAllAliases, listAliases } = await import('@/api/service-aliases')
+    vi.mocked(listAllAliases).mockResolvedValueOnce(TRUNCATED_BULK as never)
+    vi.mocked(listAliases).mockClear()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce(pageOf('zz-b'))
+    // call.user 与整条模板的 Authorization 各引用一个不在首页里的名字;call.user 那一个没查成
+    const s = qStepOn('fin-dev', { Authorization: '${auth.zz-b.token}' }, 'zz-a')
+    const { w } = mountCanvas({ steps: [s], participants: [KEEPER] })
+    await flushPromises()
+    await execSelect(w).setValue('__direct__')
+    await flushPromises()
+    // 此前没有这个上限时,重算冒出来的还是 zz-a —— 会一直问下去
+    expect(aliasAsked(listAliases)).toEqual(['zz-a', 'zz-b'])
+    expect(callUserOf(s)).toBe('zz-a')
+    expect(s.call?.headers).toEqual({ Authorization: '${auth.zz-b.token}' })
+    const hint = execText(w, 'exec-direct-hint')
+    expect(hint).toContain('没法确认')
+    expect(hint).toContain('zz-a')
+    expect(hint).not.toContain('正在按名确认')
     w.unmount()
   })
 })

@@ -2113,9 +2113,10 @@ const registryLoaded = ref(false)
 async function reloadRegistry() {
   registryDegraded.value = false
   registryLoaded.value = false
-  // 上一份注册表上按名确认过的结论不再作数
-  confirmedRegistered.value = new Set()
-  confirmedUnregistered.value = new Set()
+  // 上一份注册表上按名确认过的结论不再作数;在途的按名确认是对着上一份注册表问的,
+  // 回来也不写进新缓存(前两步交付的阶段评审 P2-01)
+  directConfirmState.value = new Map()
+  invalidateDirectConfirms()
   try {
     const rows = await listAllAliases()
     registeredAliases.value = rows
@@ -2504,15 +2505,15 @@ watch(currentStep, () => { directHintStep.value = null })
  *  确认没有的 → 悬空;注册表没回来 / 没取到 / 被截断时,不在手里的 → 没法确认
  *  (没在取到的那一页里不等于没有 —— 第十九轮评审 P2-02、第二十轮评审 P2-02) */
 const pendingAuthNames = computed(() => new Set((props.authDrafts ?? []).map((d) => d.name)))
-/** 注册表被截断时按名精确确认过的:确认有的 / 确认没有的(重拉注册表时清掉) */
-const confirmedRegistered = ref(new Set<string>())
-const confirmedUnregistered = ref(new Set<string>())
+/** 注册表被截断时按名精确确认过的结论:名字 → 有 / 没有。一个名字只留最后一次
+ *  确认的结论(先确认有、后确认没有,以最后一次为准 —— 分成「有的」「没有的」两个
+ *  集合记时「有」永远压过「没有」;前两步交付的阶段评审 P2-01);重拉注册表时清掉 */
+const directConfirmState = ref(new Map<string, 'registered' | 'unregistered'>())
 function directStatusOf(name: string): DirectStatus {
-  if (registeredByName.value.has(name) || pendingAuthNames.value.has(name)
-    || confirmedRegistered.value.has(name)) {
-    return 'usable'
-  }
-  if (confirmedUnregistered.value.has(name)) return 'dangling'
+  if (registeredByName.value.has(name) || pendingAuthNames.value.has(name)) return 'usable'
+  const confirmed = directConfirmState.value.get(name)
+  if (confirmed === 'registered') return 'usable'
+  if (confirmed === 'unregistered') return 'dangling'
   if (!registryLoaded.value || registryDegraded.value || registryTruncated.value) return 'unknown'
   return 'dangling'
 }
@@ -2561,54 +2562,82 @@ function syncExecSelect(): void {
  *  ``q`` 的模糊读面(子串匹配、分页):同名条目落在后页时被当成「没有」,真实存在
  *  的身份照样被换掉(第二十一轮评审 P2-03)。这是用户这一下选择的一部分,查完接着
  *  做完(第二十轮评审 P2-02):确认有的照常沿用(它可能正是受管位置上那一个);
- *  确认没有的才算悬空,按既定规则退到服务本身的条目;没查成、或后端还不认这个
- *  参数(返回了别的名字 —— 前端先于后端部署时就是这样)的保持「没法确认」、不动
- *  数据。等查询期间换了步骤、或用户另选了执行人(去处提示随之收起),这一下选择
- *  不再接着做 —— 不能盖掉后来的选择。等待期间留在同一步、但手改了受管的身份
+ *  确认没有的才算悬空,按既定规则退到服务本身的条目;服务本身也不在取到的那一页
+ *  里时,同一下选择里接着按名确认它 —— 此前只重算一次,新冒出来的名字停在「没法
+ *  确认」,要用户再选一次才走完(前两步交付的阶段评审 P2-02)。没查成、或后端还
+ *  不认这个参数(返回了别的名字 —— 前端先于后端部署时就是这样)的保持「没法确认」、
+ *  不动数据。每个名字一次操作里至多问一次:问过还没法确认的不再问。
+ *
+ *  等查询期间换了步骤、或用户另选了执行人(去处提示随之收起),这一下选择不再
+ *  接着做 —— 不能盖掉后来的选择。等待期间留在同一步、但手改了受管的身份
  *  (call.user / Authorization)、或换了服务,同样不接着做:确认回来要写的就是这
- *  几处,盖上去等于删掉用户后来的编辑(第二十二轮评审 P2-02)。确认的结果照常
- *  进注册表缓存(那是关于条目的事实,与这一步无关),只是不再往下写。
+ *  几处,盖上去等于删掉用户后来的编辑(第二十二轮评审 P2-02)。
+ *
+ *  确认的结果进缓存(那是关于条目的事实,与这一步无关),但**只有仍是当前那一次的
+ *  才写**:后来又有了一次选择、或注册表重拉,先发出的确认回来时既不写缓存、也不
+ *  往下写 —— 写了会压过后来那一次的结论、或把对着上一份注册表问来的结论写进新
+ *  缓存(前两步交付的阶段评审 P2-01)。
  *
  *  另有一个**操作序号**(directConfirmSeq):每发起一次确认加一,用户重新选择执行人
- *  (任何一种选择)也加一。连续两次确认落在同一步上时共用同一份提示状态 —— 过期
- *  的那一次若按自己的结论去收场(收掉「正在按名确认」、清掉去处提示),等于替用户
- *  取消了后来那一下选择,结果取决于两个请求谁先回来(第二十三轮评审 P2-01;与
- *  第二十一轮评审 P2-01「旧索引清掉当前操作」是同一类)。序号区分的是「哪一下
- *  选择」,编辑快照保护的是「选择之后用户的修改」,两者各管各的 */
+ *  (任何一种选择)、注册表重拉也加一。连续两次确认落在同一步上时共用同一份提示
+ *  状态 —— 过期的那一次若按自己的结论去收场(收掉「正在按名确认」、清掉去处提示),
+ *  等于替用户取消了后来那一下选择,结果取决于两个请求谁先回来(第二十三轮评审
+ *  P2-01;与第二十一轮评审 P2-01「旧索引清掉当前操作」是同一类)。序号区分的是
+ *  「哪一下选择」,编辑快照保护的是「选择之后用户的修改」,两者各管各的 */
 function directConfirmStamp(step: StepView): string {
   return JSON.stringify([stepService(step), executorStampOf(step)])
 }
 let directConfirmSeq = 0
+/** 作废在途的按名确认:之后回来的旧结果不写缓存、不往下写、不替谁收场;「正在
+ *  按名确认」随之收起(过期的确认若不收它,提示就一直说在确认) */
+function invalidateDirectConfirms(): void {
+  directConfirmSeq += 1
+  confirmingDirect.value = []
+}
+/** 按名精确查一次:有 / 没有;没查成、或回的不是精确过滤的结果 → null(没法确认) */
+async function confirmDirectByName(name: string): Promise<'registered' | 'unregistered' | null> {
+  try {
+    const page = await listAliases({ alias: name, page: 1, page_size: 200 })
+    if (page.items.some((a) => a.aliasName !== name)) return null
+    return page.items.length ? 'registered' : 'unregistered'
+  } catch {
+    return null
+  }
+}
 async function confirmDirectThenApply(names: string[], step: StepView): Promise<void> {
   const seq = ++directConfirmSeq
   const stamp = directConfirmStamp(step)
-  confirmingDirect.value = names
+  const asked = new Set<string>()
+  let pending = names
   try {
-    for (const name of names) {
-      try {
-        const page = await listAliases({ alias: name, page: 1, page_size: 200 })
-        if (page.items.some((a) => a.aliasName !== name)) continue   // 不是精确过滤的结果:没法确认
-        if (page.items.length) confirmedRegistered.value.add(name)
-        else confirmedUnregistered.value.add(name)
-      } catch {
-        // 没查成:保持「没法确认」
+    while (pending.length) {
+      confirmingDirect.value = pending
+      for (const name of pending) {
+        asked.add(name)
+        const result = await confirmDirectByName(name)
+        // 过期:后来又有了一次选择、或注册表重拉 —— 结论不写缓存
+        if (seq !== directConfirmSeq) return
+        if (result) directConfirmState.value.set(name, result)
+        if (currentStep.value !== step || directHintStep.value !== step) return
+        if (directConfirmStamp(step) !== stamp) {
+          // 等待期间换了服务、或手改了受管的身份:那是后来的选择 —— 不盖掉,去处提示随之收起
+          directHintStep.value = null
+          return
+        }
       }
+      const pick = directIdentityOf(step, props.participants, stepService(step) ?? '', directStatusOf)
+      if (pick.kind === 'use') {
+        setStepExecutor(step, pick.name)
+        return
+      }
+      // 还有没法确认的:退到服务本身的条目时它也不在取到的那一页里 —— 接着确认它;
+      // 问过还没法确认的不在待问之列,一个都没剩就停在「没法确认」
+      pending = pick.kind === 'unknown' ? pick.names.filter((n) => !asked.has(n)) : []
     }
   } finally {
     // 只有仍是当前那一次的才收「正在按名确认」:过期的这一次不替后来那次收场
     if (seq === directConfirmSeq) confirmingDirect.value = []
   }
-  // 过期:后来又有了一次选择(另选了执行人、或又选了一次「直接身份」)。确认的结果
-  // 已经进了缓存,其余一概不动
-  if (seq !== directConfirmSeq) return
-  if (currentStep.value !== step || directHintStep.value !== step) return
-  if (directConfirmStamp(step) !== stamp) {
-    // 等待期间换了服务、或手改了受管的身份:那是后来的选择 —— 不盖掉,去处提示随之收起
-    directHintStep.value = null
-    return
-  }
-  const pick = directIdentityOf(step, props.participants, stepService(step) ?? '', directStatusOf)
-  if (pick.kind === 'use') setStepExecutor(step, pick.name)
 }
 
 /** 选执行人 = 受管的几处归一到这一个身份(utils/step-executor;切换时另一处
@@ -2618,7 +2647,7 @@ async function confirmDirectThenApply(names: string[], step: StepView): Promise<
 function onExecutorChange(value: string): void {
   // 另选了执行人(含就地新增参与者):「直接身份」的去处提示随之收起,在途的按名确认作废
   directHintStep.value = null
-  directConfirmSeq += 1
+  invalidateDirectConfirms()
   if (value === EXEC_NEW) { openExecDialog(); return }
   if (value === EXEC_CONFLICT) return
   const step = currentStep.value
