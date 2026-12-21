@@ -1676,7 +1676,12 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
             db, graph.model_dump(by_alias=True), user_id,
             cred_project_id=cred_project_id)
     except _gd.GraphDispatchError as e:
-        raise Conflict("graph_invalid", str(e)) from None
+        # 带码的 = 逐单元上下文的领域结论(执行配置不可用 / 参与者缺口、
+        # 撞名、映射失效 …),与库场景派发面同码;一般物化失败报 graph_invalid
+        if e.code is None:
+            raise Conflict("graph_invalid", str(e)) from None
+        raise Conflict(e.code, str(e), extra={
+            **({"unit": e.unit} if e.unit else {}), **e.extra}) from None
     if _g_ambig:
         # 歧义独立报(不误标「未登记」)
         raise Conflict(

@@ -200,6 +200,7 @@ async def resolve_effective_context(
     exec_choice_project_id: int | None = None,
     credential_source: str | None = None,
     load_exec_config: bool = True,
+    resolve_env: bool = True,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -218,7 +219,9 @@ async def resolve_effective_context(
     显式给(令牌所属项目),其余跟随 ``project_id``;``user_id`` 为 None
     (匿名调用面)= 不解析执行配置(显式选择同样落空);``load_exec_config``
     = False = 这一调用面不吃执行配置(场景集校验:逐单元派发不吃换用与
-    圈定,见 graph_dispatch)—— 换用表与圈定为空。
+    圈定,见 graph_dispatch)—— 换用表与圈定为空;``resolve_env`` = False
+    = 这一调用面不吃标签(编排派发前的缺槽清单只要注入清单与换算表,标签
+    留给物化那一步解析一次)—— 不查标签,``env`` 为 None、``env_mixed`` 为空。
     """
     # ① 执行配置
     exec_cfg: ExecConfigChoice | None = None
@@ -279,11 +282,12 @@ async def resolve_effective_context(
     # ⑥ 标签:条目标签 > 项目默认 > 平台默认;混拼不抛,带在上下文里
     env: EnvChoice | None = None
     env_mixed: dict[str, int] = {}
-    try:
-        env = await resolve_execution_tag(
-            db, identity_names=folded, project_id=project_id)
-    except EnvMixed as e:
-        env_mixed = e.entries
+    if resolve_env:
+        try:
+            env = await resolve_execution_tag(
+                db, identity_names=folded, project_id=project_id)
+        except EnvMixed as e:
+            env_mixed = e.entries
 
     # ⑦ 凭证池:'project' = 场景所属普通项目的项目池(执行人须是成员)
     cred_project_id: int | None = None

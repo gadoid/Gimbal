@@ -1057,13 +1057,24 @@ async def _run_orchestration(
                 "code": "credential_source_invalid",
                 "message": "项目凭证只能用于你所在普通项目的 suite"})
         cred_project_id = suite.project_id
-        from ..services import graph_dispatch as _gd
-        try:
-            _missing, _ambig = await _gd.missing_auth_aliases(
-                db, graph_spec, user.id, cred_project_id=cred_project_id)
-        except _gd.GraphDispatchError as e:
+    # 逐单元的生效执行上下文(与物化同源):执行配置不可用、参与者缺口 /
+    # 撞名 / 映射失效在这里就按派发面同码拒,两种凭证池都查 —— 此前只在
+    # 选了项目凭证时走这一步,个人池要到执行期才失败(第三步开场)
+    from ..services import graph_dispatch as _gd
+    try:
+        _missing, _ambig = await _gd.missing_auth_aliases(
+            db, graph_spec, user.id, cred_project_id=cred_project_id)
+    except _gd.GraphDispatchError as e:
+        if e.code is None:
+            # 一般物化失败
             raise HTTPException(status_code=409, detail={
                 "code": "graph_invalid", "message": str(e)}) from None
+        # 逐单元上下文的领域结论与库场景派发面同码
+        raise HTTPException(status_code=409, detail={
+            "code": e.code, "message": str(e),
+            **({"unit": e.unit} if e.unit else {}),
+            **e.extra}) from None
+    if cred_project_id is not None:
         if _ambig:
             # 歧义独立报(此前误标「未登记」)
             raise HTTPException(status_code=409, detail={
@@ -1205,32 +1216,12 @@ class _SuiteRunIn(BaseModel):
     credentialSource: Literal["personal", "project"] | None = None
 
 
-async def _suite_participant_ids(db: DbSession, members) -> list[str]:
-    """成员里步骤引用了参与者标签的场景(映射来源第一步,2026-12-17):
-    场景集没有接统一执行上下文 —— 显式拒绝,不拦会落到运行期「条目未
-    登记 / 引用了未声明的标签」。编排模式图不能跳过单元,整体 409;
-    聚合模式逐成员归 skipped。校验面同口径。留待第三步接入后放开。"""
-    from ..services import participants
-    _participant_ids: list[str] = []
-    for m in members:
-        _pscen = await scenario_store.get_row(db, m.scenario_id)
-        if (_pscen is not None and participants.has_participant_refs(
-                scenario_store.definition_from_payload(_pscen.payload))):
-            _participant_ids.append(m.scenario_id)
-    return _participant_ids
-
-
 async def _run_orchestration_face(db: DbSession, user: CurrentUser,
-                                  suite, members, body, _participant_ids):
-    """编排模式(chain/fanout/compose)走一次编排执行,防重同口径;
-    引用了参与者的单元显式 409(图不能跳过单元)。"""
-    if _participant_ids:
-        raise HTTPException(status_code=409, detail={
-            "code": "participant_unsupported",
-            "message": ("编排模式下所有单元都必须可运行,以下成员的步骤"
-                        "引用了参与者,场景集暂不支持: "
-                        + "、".join(_participant_ids)),
-            "scenarios": _participant_ids})
+                                  suite, members, body):
+    """编排模式(chain/fanout/compose)走一次编排执行,防重同口径。引用
+    了参与者的单元不再整体拒绝:逐单元走统一的生效执行上下文,缺口 /
+    撞名 / 映射失效在 _run_orchestration 的缺槽清单那一步按派发面同码
+    409(第三步开场,台账 §3.138)。"""
     in_flight = await _in_flight_batch(db, user.id, suite.id)
     if in_flight is not None:
         raise _in_flight_409(in_flight)
@@ -1270,19 +1261,16 @@ async def _aggregate_scen_rows(db: DbSession, members):
 
 
 def _plain_entries(scen_rows, default_schemes, stale_ids,
-                   _participant_ids, batch_id: str,
-                   _cred_src) -> list[dict]:
-    """逐成员的发起配方(纯值):被删的记 scenario_not_found、引用参与者的
-    记 participant_unsupported、有默认方案的按方案原值拼请求。"""
+                   batch_id: str, _cred_src) -> list[dict]:
+    """逐成员的发起配方(纯值):被删的记 scenario_not_found、有默认方案
+    的按方案原值拼请求。成员经 dispatch_run 走库场景同一条链 —— 参与者
+    的缺口 / 撞名 / 映射失效在统一的生效执行上下文里判,校验类失败
+    (NotFound / Conflict)在 _dispatch_members 归 skipped、原因记码。"""
     plain: list[dict] = [
         {"scenarioId": sid, "req": None, "skip_reason": "scenario_not_found"}
         for sid in stale_ids
     ]
     for sid in scen_rows:
-        if sid in _participant_ids:
-            plain.append({"scenarioId": sid, "req": None,
-                          "skip_reason": "participant_unsupported"})
-            continue
         plain.append({
             "scenarioId": sid,
             "req": (_req_from_scheme(sid, default_schemes[sid], batch_id,
@@ -1410,12 +1398,10 @@ async def run_suite(
     if not members:
         raise HTTPException(status_code=409, detail={
             "code": "suite_empty", "message": "suite 没有成员,无可执行场景"})
-    _participant_ids = await _suite_participant_ids(db, members)
 
     # ── 模式分流(重构方案):编排模式走一次编排执行,防重同口径 ──
     if (suite.mode or "aggregate") in ("chain", "fanout", "compose"):
-        return await _run_orchestration_face(
-            db, user, suite, members, body, _participant_ids)
+        return await _run_orchestration_face(db, user, suite, members, body)
 
     _cred_src = body.credentialSource if body else None
     scen_rows, default_schemes, stale_ids = await _aggregate_scen_rows(
@@ -1428,7 +1414,7 @@ async def run_suite(
 
     batch_id = f"suite-{suite_id}-{runner_id}-{uuid4().hex[:12]}"
     plain = _plain_entries(scen_rows, default_schemes, stale_ids,
-                           _participant_ids, batch_id, _cred_src)
+                           batch_id, _cred_src)
     total_runs = await _suite_fanout_precheck(db, plain, scen_rows)
     started, skipped, dispatch_warnings = await _dispatch_members(
         db, user, plain, scen_rows, batch_id, runner_id)
@@ -1466,15 +1452,6 @@ def _vitem(level: str, code: str, message: str, *,
     if action:
         it["action"] = action
     return it
-
-
-def _has_participant_refs(scen) -> bool:
-    """成员场景的步骤引用了参与者标签(映射来源第一步,2026-12-17:场景集
-    没有接统一执行上下文,这类场景显式拒绝 ``participant_unsupported``)。"""
-    from ..services import participants
-
-    return participants.has_participant_refs(
-        scenario_store.definition_from_payload(scen.payload or {}))
 
 
 async def _default_scheme_of(db, scenario_id: str) -> dict | None:
@@ -1622,15 +1599,6 @@ async def validate_suite(
                                     f"成员「{_name_of(m.scenario_id, scen)}」不可运行,发起时跳过",
                                     units=[m.scenario_id]))
                 continue
-            # 参与者(映射来源第一步):步骤引用了参与者标签的场景集暂不
-            # 支持 —— 发起时跳过(与运行面同口径,见 run_suite)
-            if _has_participant_refs(scen):
-                items.append(_vitem(
-                    "warn", "participant_unsupported",
-                    f"成员「{_name_of(m.scenario_id, scen)}」的步骤引用了参与者,"
-                    "场景集暂不支持,发起时跳过",
-                    units=[m.scenario_id]))
-                continue
             scheme = await _default_scheme_of(db, m.scenario_id)
             if scheme is None:
                 if (sh := await _shadowed_item(
@@ -1641,19 +1609,28 @@ async def validate_suite(
                                     units=[m.scenario_id]))
                 est += 1
                 continue
+            # 引用了参与者的成员不走特别分支:下面的 _precheck_one 与发起时
+            # 的 dispatch_run 是同一条链,缺口 / 撞名 / 映射失效在那里判。
+            # 按派发同序解析生效执行配置(项目默认行;与批量预检端点同一个
+            # 参数):成员发起时吃它 —— 参与者映射、圈定、凭证来源都来自它,
+            # 不带的话校验与发起对不上(第三步开场,台账 §3.138)
             pc = await _precheck_one(db, scen, PrecheckItem(
-                scenarioId=m.scenario_id, schemeId=scheme["schemeId"]),
+                scenarioId=m.scenario_id, schemeId=scheme["schemeId"],
+                credentialSource=credential_source),
                 # 修复既有缺陷:漏传 user_id 会让 pick_bindings 走
                 # owner_id IS NULL 的项目池分支,missingAuths 不可信
-                user_id=user.id)
+                user_id=user.id, resolve_exec_cfg=True)
             # 评审 P1-2:blocked 装配闸先行,辅助凭证告警一并跳过
             if not pc.repair_blocked and (sh := await _shadowed_item(
                     user.id, scen, _name_of(m.scenario_id, scen))):
                 items.append(sh)
             # 不可跑的原因按预检面同一份清单写进条目(2026-12-16 起地址、
             # 标签、凭证池缺槽、缺登录口也阻断);服务未落点仍单列一条
-            # (码不变),这里不重复
-            _other = [t for c, t in blocking_reasons(pc) if c != "address_missing"]
+            # (码不变),这里不重复。缺槽按所选凭证池判(与 _precheck_one
+            # 末尾定 scheme_valid 时同一个口径)
+            _other = [t for c, t in blocking_reasons(
+                pc, project_pool=cred_project_id is not None)
+                if c != "address_missing"]
             if _other:
                 items.append(_vitem(
                     "warn", "scheme_invalid",
@@ -1717,23 +1694,8 @@ async def validate_suite(
                     "runCap": settings.SUITE_RUN_TOTAL_CAP, "gates": gates_n,
                     "degraded": False, "inFlight": None, "items": items}
 
-        # 参与者(映射来源第一步):图不能跳过单元 —— 步骤引用了参与者标签
-        # 的场景集暂不支持,整体禁跑并列出(运行面 409 同码)
-        _participant_units = [
-            names[m.scenario_id] for m in members
-            if (scen := scen_by_unit.get(m.scenario_id)) is not None
-            and _has_participant_refs(scen)]
-        if _participant_units:
-            items.append(_vitem(
-                "error", "participant_unsupported",
-                "编排模式下所有单元都必须可运行,以下单元的步骤引用了参与者,"
-                "场景集暂不支持:" + "、".join(_participant_units),
-                units=[m.scenario_id for m in members
-                       if names[m.scenario_id] in _participant_units]))
-            return {"ok": False, "mode": mode,
-                    "unitCount": len(members), "estimatedRuns": 0,
-                    "runCap": settings.SUITE_RUN_TOTAL_CAP, "gates": gates_n,
-                    "degraded": False, "inFlight": None, "items": items}
+        # 参与者:逐单元的生效执行上下文在下面物化那一步解析(与执行同源),
+        # 缺口 / 撞名 / 映射失效按派发面同码出 error 条目并定位到单元
 
         # 第二遍(评审四轮 P2-4):整图全部 ready 才做阴影凭证检查 ——
         # 任意单元 blocked 时凭证解析零调用(AC-45 对整图成立)
@@ -1789,25 +1751,23 @@ async def validate_suite(
                          *graph_spec["units"],
                          *graph_spec.get("after", [])]
             resolved = await gd.resolve_graph_units(db, all_units, user.id)
-            # N1-3:认证别名清单与执行链同源(run_prepare.graph_auth_
-            # aliases:逐单元模板扫描 ∪ 绑定 ∪ 别名表凭证默认,再并集;
-            # 单元绑定合并与 materialize 同一份 gd.unit_merged_bindings),
-            # 不再手写一份收集(此前只看单元绑定,与 materialize_graph
-            # 的注入面漂移);解析按发起人(不借用属主凭证,P2 §13.3-5),
-            # 走会话工厂。
-            from ..services import run_prepare
+            # N1-3:认证别名清单与执行链同源 —— 逐单元的生效执行上下文
+            # (gd.resolve_unit_contexts,与 materialize_graph 同一份):每单元
+            # 的注入清单按自己的换算表折成取用条目(参与者标签不是登记的
+            # 条目名,不折会误报「解不到」),不再手写一份收集;解析按发起人
+            # (不借用属主凭证,P2 §13.3-5),走会话工厂。
             from ..services.run_dispatcher import session_factory as _sf
-            aliases = await run_prepare.graph_auth_aliases(
-                _sf, [(r["composed"],
-                       gd.unit_merged_bindings(graph_spec, r["unit"]))
-                      for r in resolved])
+            _ctxs = await gd.resolve_unit_contexts(
+                db, graph_spec, resolved, user.id)
+            _unit_auths = await gd.unit_exec_auths(
+                _sf, user.id, _ctxs, cred_project_id=cred_project_id)
+            aliases = list(dict.fromkeys(
+                a for _c in _ctxs for a in _c.auth_aliases))
             if aliases:
                 # §8.3:取用不校验标签 —— 无环境位(ADR-0003 #21:
                 # 链位已删,漏传 env_id 的 validate 恒 warn 缺陷不复存在)
-                got = await run_prepare.resolve_exec_auths(
-                    _sf, user.id, aliases,
-                    cred_project_id=cred_project_id)
-                missing = set(aliases) - {a.alias for a in got}
+                got = [a.alias for _one in _unit_auths for a in _one]
+                missing = set(aliases) - set(got)
                 if missing:
                     _via = ("项目凭证未登记,请项目管理员在项目配置页登记"
                             if cred_project_id is not None else
@@ -1834,7 +1794,13 @@ async def validate_suite(
                     units=[ref2sid[ref]] if ref and ref in ref2sid else None,
                     action="map" if e.code == "INPUT_AMBIGUOUS" else None))
             elif isinstance(e, gd.GraphDispatchError):
-                items.append(_vitem("error", "materialize_failed", str(e)))
+                # 带码的 = 逐单元上下文的领域结论(执行配置不可用 / 参与者
+                # 缺口、撞名、映射失效 …),与派发面同码并定位到单元
+                _unit = e.unit if e.unit and e.unit in ref2sid else None
+                items.append(_vitem(
+                    "error", e.code or "materialize_failed", str(e),
+                    refs=[e.unit] if _unit else None,
+                    units=[ref2sid[_unit]] if _unit else None))
             else:
                 # N0-3:编程错误(导入路径/类型错,如 ModuleNotFoundError/
                 # TypeError)不该无声混入降级 —— 先落 error 级日志再降级,

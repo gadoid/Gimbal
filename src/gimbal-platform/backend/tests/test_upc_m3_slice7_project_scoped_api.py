@@ -32,7 +32,13 @@ from app.models.project import Project
 from app.models.service_identity import ServiceIdentity
 from sqlalchemy import select
 
-from .helpers import make_draft, mk_normal_project, mk_user_with_space, role_headers
+from .helpers import (
+    make_draft,
+    mk_normal_project,
+    mk_user_with_space,
+    role_headers,
+    wait_until,
+)
 from .test_run_m1_capabilities import _patch_launch_capture
 from .test_scenario_composer_plate_integration import PlateMock, plate_mock  # noqa: F401
 
@@ -364,6 +370,9 @@ async def test_project_scenario_execute(client, plate_mock: PlateMock,  # noqa: 
         proj = await s.get(Project, pid)
         proj.status = "archived"
         await s.commit()
+    # 第一次执行的派发是异步的:等它到了引擎再采样 —— 采样早于它的话,这条
+    # 「归档后不再发起」的断言会被它自己的那一次 launch 撞红(并行满载时偶发)
+    await wait_until(lambda: len(calls) >= 1)
     launched = len(calls)
     r = await client.post(f"/api/projects/{pid}/scenarios/sc-s7-exe/execute",
                           headers=adm, json={})

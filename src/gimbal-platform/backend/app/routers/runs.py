@@ -800,12 +800,11 @@ def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
 
 async def _gate_graph_units(db: DbSession, user, graph) -> None:
     """graph 链 unit 授权(§8.2):请求侧逐个过属主闸。rerun 不重放 graph,
-    此处即唯一入口(令牌路径已被 M1 拒)。参与者(映射来源第一步):graph
-    逐单元物化,没有统一执行上下文 —— 单元场景的步骤引用了参与者标签就
-    显式拒绝(场景集编排同码);排在属主闸之后,不向无权者透露场景内容。"""
-    from ..services import participants
+    此处即唯一入口(令牌路径已被 M1 拒)。参与者在派发段逐单元的生效执行
+    上下文里解析(graph_dispatch.resolve_unit_contexts,与库场景同一条链;
+    第三步开场,台账 §3.138)—— 这里只管授权,排在属主闸之后,不向无权者
+    透露场景内容。"""
     seen_unit_ids: set[str] = set()
-    _participant_units: list[str] = []
     for unit in [
         *graph.units,
         *graph.before,
@@ -823,15 +822,6 @@ async def _gate_graph_units(db: DbSession, user, graph) -> None:
             )
         await _require_can_run(db, user, unit_scen,
                                what=f"graph unit: {unit.scenario_id}")
-        if participants.has_participant_refs(
-                scenario_store.definition_from_payload(unit_scen.payload)):
-            _participant_units.append(unit.scenario_id)
-    if _participant_units:
-        raise HTTPException(409, detail={
-            "code": "participant_unsupported",
-            "message": ("编排图里以下场景的步骤引用了参与者,暂不支持: "
-                        + "、".join(_participant_units)),
-            "scenarios": _participant_units})
 
 
 async def _gate_token_scope(db: DbSession, principal: Principal, user,

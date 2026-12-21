@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +32,9 @@ from .run_injection import compose_injection_scenario
 from . import service_aliases
 from . import carry_store
 from .run_materialize import materialize_run_copy, referenced_services
+
+if TYPE_CHECKING:
+    from .execution_context import EffectiveContext
 
 
 async def resolve_graph_units(
@@ -155,41 +158,153 @@ async def resolve_graph_units(
 
 def unit_merged_bindings(graph_req: dict, unit: dict) -> dict[str, dict]:
     """单元生效服务绑定 = 图级 ∪ 方案级(resolve_graph_units 已随行合入
-    unit)∪ 单元级(后者覆盖同名)—— 凭证清单(run_prepare.graph_auth_
-    aliases)与物化(materialize_run_copy)共用同一份,清单/注入面不漂移。
+    unit)∪ 单元级(后者覆盖同名)—— 逐单元的生效执行上下文
+    (resolve_unit_contexts)与物化(materialize_run_copy)共用同一份,
+    清单/注入面不漂移。
     """
     return {**(graph_req.get("serviceBindings") or {}),
             **(unit.get("serviceBindings") or {})}
+
+
+async def resolve_unit_contexts(
+    db: AsyncSession, graph_req: dict, resolved: list[dict], owner_id: int,
+    *, resolve_env: bool = True,
+) -> list[EffectiveContext]:
+    """逐单元的生效执行上下文(第三步开场:编排的单元与库场景走同一条
+    解析链,execution_context 单源)—— 绑定校验、注入清单、参与者来源、
+    标签在这里各解析一次;缺槽清单与物化共用同一份,不再各写一遍。
+
+    执行配置取**单元场景所属项目**的默认行(单元没有显式选定的配置);
+    方案显式绑定的账户组合已在 resolve_graph_units 垫进单元绑定,这里
+    不再垫。领域结论与库场景派发面同码,抛 :class:`GraphDispatchError`
+    (带 ``code`` 与单元 ref):执行配置不可用、绑定别名失效、参与者
+    缺口 / 撞名 / 映射失效。参与者此前在这些入口上被整体拒绝
+    (``participant_unsupported``),现在与库场景同一份结论。
+    ``resolve_env`` = False:不解析标签(派发前的缺槽清单只要注入清单与
+    换算表;标签留给物化那一步,一个事实只算一次)。"""
+    from .exec_config import ExecConfigNotFound
+    from .execution_context import (
+        ParticipantBindingStale,
+        ParticipantLabelClash,
+        resolve_effective_context,
+    )
+    from .participants import unmapped_message
+    from .service_aliases import BindingAliasInvalid
+
+    ctxs: list[EffectiveContext] = []
+    for r in resolved:
+        ref = r["unit"].get("ref")
+        try:
+            ctx = await resolve_effective_context(
+                db, user_id=owner_id,
+                scenario_payload={"definition": r["composed"]},
+                project_id=r["scenario_row"].project_id, scheme=None,
+                request_bindings=unit_merged_bindings(graph_req, r["unit"]),
+                resolve_env=resolve_env)
+        except ExecConfigNotFound as e:
+            raise GraphDispatchError(
+                f"单元 {ref} 执行配置不可用(exec_config_not_found): {e}",
+                code="exec_config_not_found", unit=ref) from None
+        except BindingAliasInvalid as e:
+            raise GraphDispatchError(
+                f"{e.code}: 单元 {ref}: {e.message}", code=e.code, unit=ref,
+                extra={"service": e.service, "alias": e.alias}) from None
+        except ParticipantLabelClash as e:
+            raise GraphDispatchError(
+                f"participant_label_conflict: 单元 {ref}: {e}",
+                code="participant_label_conflict", unit=ref,
+                extra={"labels": e.labels}) from None
+        except ParticipantBindingStale as e:
+            raise GraphDispatchError(
+                f"participant_binding_stale: 单元 {ref}: {e}",
+                code="participant_binding_stale", unit=ref,
+                extra={"bindings": e.items}) from None
+        # 步骤引用了参与者标签、所选取的配置行里没有映射:与派发同位
+        # (上下文之后、凭证之前)报,不把缺口标签报成「条目未登记」
+        if ctx.participant_gaps:
+            raise GraphDispatchError(
+                f"participant_unmapped: 单元 {ref}: "
+                f"{unmapped_message(ctx.participant_gaps)}",
+                code="participant_unmapped", unit=ref,
+                extra={"participants": list(ctx.participant_gaps)})
+        ctxs.append(ctx)
+    return ctxs
+
+
+async def unit_exec_auths(db_factory, owner_id: int, ctxs: list,
+                          *, cred_project_id: int | None = None) -> list[list]:
+    """逐单元的取用凭证:每单元按**自己的**注入清单与换算表
+    (``resolve_exec_auths``;参与者标签 / 换用目标折成取用条目,注入标签
+    保持声明名),再拿整图的并集 —— 与此前「全图凭证一次解析」同一口径,
+    单元之间的凭证互相可见;同一声明名的条目以本单元自己的为准(参与者
+    映射可以逐单元不同,全图一张表表达不了)。"""
+    own: list[list] = []
+    for ctx in ctxs:
+        own.append(
+            await run_prepare.resolve_exec_auths(
+                db_factory, owner_id, ctx.auth_aliases,
+                cred_project_id=cred_project_id, slot_map=ctx.slot_map)
+            if ctx.auth_aliases else [])
+    out: list[list] = []
+    for i, mine in enumerate(own):
+        seen = {a.alias for a in mine}
+        merged = list(mine)
+        for j, other in enumerate(own):
+            if j == i:
+                continue
+            for a in other:
+                if a.alias not in seen:
+                    seen.add(a.alias)
+                    merged.append(a)
+        out.append(merged)
+    return out
 
 
 async def missing_auth_aliases(
     db: AsyncSession, graph_req: dict, owner_id: int, *,
     cred_project_id: int | None = None,
 ) -> list[str]:
-    """编排的缺槽清单(派发 fail-fast 用):凭证清单与 materialize_graph
-    同源(``resolve_graph_units`` → ``graph_auth_aliases`` 逐单元并集),
-    再对取用池(``cred_project_id`` 非空 = 项目池,否则发起人个人池)求
-    差集。空清单 = 全部可取用。"""
+    """编排的缺槽清单(派发 fail-fast 用):与 materialize_graph 同一份逐
+    单元上下文(``resolve_graph_units`` → ``resolve_unit_contexts``),每
+    单元的注入清单按自己的换算表折成取用条目后取并集,再对取用池
+    (``cred_project_id`` 非空 = 项目池,否则发起人个人池)求差集 ——
+    参与者标签、换用目标不是登记的条目名,按声明名去池里找会误报
+    「未登记」。缺槽 / 歧义按声明名回报。空清单 = 全部可取用。"""
     all_units = [*graph_req.get("before", []), *graph_req["units"],
                  *graph_req.get("after", [])]
     resolved = await resolve_graph_units(db, all_units, owner_id)
-    aliases = await run_prepare.graph_auth_aliases(
-        db_module.SessionLocal,
-        [(r["composed"], unit_merged_bindings(graph_req, r["unit"]))
-         for r in resolved])
-    if not aliases:
+    ctxs = await resolve_unit_contexts(
+        db, graph_req, resolved, owner_id, resolve_env=False)
+    pick_names: dict[str, str] = {}          # 取用条目 → 一个引用它的声明名
+    for ctx in ctxs:
+        for a in ctx.auth_aliases:
+            pick_names.setdefault(ctx.slot_map.get(a, a), a)
+    if not pick_names:
         return [], []
     # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境)
     # D3:带回 (missing, ambiguous) 分类,消费方按
     # 类分道报错(歧义 ≠ 未登记)。missing/ambiguous 恒为请求槽位
     # 子集,直接回传。
     _picked, missing, ambiguous = await run_prepare.pick_bindings_full(
-        db, owner_id, aliases, cred_project_id=cred_project_id)
-    return sorted(missing), sorted(ambiguous)
+        db, owner_id, list(pick_names), cred_project_id=cred_project_id)
+    return (sorted(pick_names.get(m, m) for m in missing),
+            sorted(pick_names.get(a, a) for a in ambiguous))
 
 
 class GraphDispatchError(Exception):
-    """编排物化失败(场景缺失/convert 拒绝);路由层 → 4xx。"""
+    """编排物化失败(场景缺失/convert 拒绝);路由层 → 4xx。
+
+    ``code``:与库场景派发面同码的领域结论(执行配置不可用、绑定别名
+    失效、参与者缺口 / 撞名 / 映射失效、标签混拼)—— 调用方按它报码;
+    None = 一般的物化失败。``unit``:出问题的单元 ref;``extra``:随码
+    带回的定位信息(与派发面同形状)。"""
+
+    def __init__(self, message: str, *, code: str | None = None,
+                 unit: str | None = None, extra: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.unit = unit
+        self.extra = extra or {}
 
 
 async def materialize_graph(
@@ -253,87 +368,59 @@ async def materialize_graph(
                 if sys_ in meta_plate:
                     meta_plate[sys_] = eff
 
-    # 认证与绑定物化(graph 级一次):凭证清单与单场景链/预检
-    # 同源 —— run_prepare.graph_auth_aliases **逐单元**走
-    # exec_auth_aliases(模板扫描 ${auth.*} ∪ 步骤服务条目(图级
-    # +单元+方案合并后的绑定选别名即换槽))再并集。逐单元而非按服务
-    # 压平:两个单元给同一服务选不同别名时压平会后写覆盖先写。
-    # 选的别名须存在且同基础服务。
-    for r in resolved:
-        try:
-            await service_aliases.validate_binding_aliases(
-                db, unit_merged_bindings(graph_req, r["unit"]))
-        except service_aliases.BindingAliasInvalid as e:
-            raise GraphDispatchError(
-                f"{e.code}: 单元 {r['unit'].get('ref')}: {e.message}") from None
-    auth_aliases = await run_prepare.graph_auth_aliases(
-        db_module.SessionLocal,
-        [(r["composed"], unit_merged_bindings(graph_req, r["unit"]))
-         for r in resolved])
-    # §8.2 标签解析逐单元:每单元按**自身
-    # 有效身份集合**解析标签(身份 > 该单元场景项目默认 > 平台默认)。
-    # 重放快照(``env`` 非空)仍整图
-    # 生效 —— 快照就是当次执行的事实。混拼在单元内抛 EnvMixed →
-    # GraphDispatchError(派发前拒);查表失败该单元地址降级空表。
-    from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
-    from .service_aliases import exec_auth_aliases_of_definition
+    # 认证、绑定、参与者与标签(逐单元):与库场景同一条解析链
+    # (resolve_unit_contexts → execution_context 单源)—— 绑定校验、注入
+    # 清单、参与者来源、标签各解析一次;缺槽清单(missing_auth_aliases)与
+    # 这里共用同一份。逐单元而非按服务压平:两个单元给同一服务选不同别名
+    # (或同一声明名映射到不同条目)时,压平会后写覆盖先写。
+    ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
+    # §8.2 标签解析逐单元(上下文里已按**自身有效身份集合**解析:身份 >
+    # 该单元场景项目默认 > 平台默认)。重放快照(``env`` 非空)仍整图
+    # 生效 —— 快照就是当次执行的事实。混拼在单元内 → GraphDispatchError
+    # (派发前拒);查表失败该单元地址降级空表。
+    from .env_chain import env_mixed_message
     unit_urls: dict[str, dict] = {}
     unit_envs: dict[str, int | None] = {}
-    for r in resolved:
+    for r, ctx in zip(resolved, ctxs):
         ref = r["unit"]["ref"]
+        if env is not None and env.env_id is not None:
+            ue = env                  # 重放:快照整图生效
+        elif ctx.env is None and ctx.env_mixed:
+            raise GraphDispatchError(
+                f"单元 {ref} {env_mixed_message(ctx.env_mixed)}",
+                code="env_mixed", unit=ref)
+        else:
+            ue = ctx.env
+        unit_envs[ref] = ue.env_id if ue is not None else None
         try:
-            if env is not None and env.env_id is not None:
-                ue: EnvChoice = env          # 重放:快照整图生效
-            else:
-                _unit_aliases = await exec_auth_aliases_of_definition(
-                    db, r["composed"], unit_merged_bindings(graph_req, r["unit"]))
-                ue = await resolve_execution_tag(
-                    db, identity_names=_unit_aliases,
-                    project_id=r["scenario_row"].project_id)
-            unit_envs[ref] = ue.env_id
             unit_urls[ref] = await service_aliases.base_urls_for(
                 db, _all_referenced_services([r]), env=ue)
-        except EnvMixed as e:
-            raise GraphDispatchError(
-                f"单元 {ref} {e}") from None
         except Exception:  # noqa: BLE001 — 降级必须可见(与 prepare_exec
             # 同位置 warning 口径对齐)
             logger.opt(exception=True).warning(
-                "graph_dispatch: 单元 {} 标签/地址解析失败 → "
+                "graph_dispatch: 单元 {} 地址解析失败 → "
                 "env=None + 空地址表(该单元执行将缺地址)", ref)
             unit_envs[ref] = None
             unit_urls[ref] = {}
-    # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境)
-    exec_auths = (await run_prepare.resolve_exec_auths(
-        db_module.SessionLocal, owner_id, auth_aliases,
-        cred_project_id=cred_project_id)
-        if auth_aliases else [])
+    # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境);
+    # 每单元带自己的换算表(参与者标签 / 换用目标 → 取用条目)
+    unit_auths = await unit_exec_auths(
+        db_module.SessionLocal, owner_id, ctxs, cred_project_id=cred_project_id)
 
     # 0072(计划切片 2):graph 单元自治 + 项目默认配置 —— 各单元按
-    # **单元场景所属项目**解析项目默认(load_choice 单源,同手动执行;
+    # **单元场景所属项目**的项目默认行(load_choice 单源,同手动执行;
     # 无默认行 = 无配置层)。默认行存在而发起人无 use 面 → 拒(fail-
     # closed,「默认失权被拒」),编排面按 exec_config_not_found 失败。
     # 本片消费默认配置的 **carry 层**(覆盖/删除,验收 6 的 region/
-    # timeout/locale 一致性);默认行的换池绑定/圈定对 graph 单元的
-    # 折叠涉及逐单元身份物化链改造,随 3B Integration 事务链收口。
-    from .exec_config import (
-        ExecConfigNotFound,
-        carry_overrides_for,
-        carry_removals_for,
-        load_choice,
-    )
+    # timeout/locale 一致性)与参与者映射(并进换算表,随凭证装载);
+    # 默认行的旧换用绑定与库场景同口径 —— 只在显式选定配置时生效,单元
+    # 没有显式选择,不换用;圈定对编排单元不设闸(与此前一致)。
+    from .exec_config import carry_overrides_for, carry_removals_for
     unit_exec: list[dict] = []
-    for r in resolved:
-        try:
-            _unit_cfg = await load_choice(
-                db, owner_id, r["scenario_row"].project_id, None)
-        except ExecConfigNotFound as e:
-            raise GraphDispatchError(
-                f"单元 {r['unit'].get('ref')} 执行配置不可用"
-                f"(exec_config_not_found): {e}") from None
-        _removals = carry_removals_for(_unit_cfg)
+    for ctx in ctxs:
+        _removals = carry_removals_for(ctx.exec_cfg)
         unit_exec.append({
-            "exec_overrides": carry_overrides_for(_unit_cfg),
+            "exec_overrides": carry_overrides_for(ctx.exec_cfg),
             "exec_removals": ({k: list(v) for k, v in _removals.items()}
                               if _removals else None)})
 
@@ -366,7 +453,7 @@ async def materialize_graph(
         converted = (convert.get("converted") or {})
         materialized = materialize_run_copy(
             converted,
-            resolved_auths=exec_auths,
+            resolved_auths=unit_auths[i],
             # v2.10 §11.1:执行链不吃内置凭证(禁止资产内嵌秘密,改
             # 授权凭证引用)—— users 唯一来源 = resolved_auths。
             carry_context=carry_ctxs[i],
