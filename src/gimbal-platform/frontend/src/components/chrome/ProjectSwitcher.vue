@@ -6,7 +6,7 @@
       :class="{ open }"
       :aria-expanded="open"
       aria-haspopup="menu"
-      :title="current?.name"
+      :title="triggerTitle"
       data-testid="project-switcher-trigger"
       @click="toggleOpen"
     >
@@ -40,6 +40,24 @@
     </button>
 
     <div v-if="open" class="switcher-menu" role="menu" data-testid="project-switcher-menu">
+      <!-- 工作台:固定的第一行,与项目行同款(2026-12-22 调整)—— 下拉列的是
+           「可以切到哪里」,工作台也是一个去处,不必再绕品牌锁或右端的小房子。
+           不随检索过滤;项目列表加载中 / 失败时也在(任何时候都能回工作台)。
+           在工作台上 = 选中态 + ✓,与项目行的「当前项目」同一套标识 -->
+      <div class="switcher-home-row">
+        <button
+          type="button"
+          role="menuitem"
+          class="switcher-home"
+          :class="{ selected: onWorkbench }"
+          data-testid="project-switcher-home"
+          @click="openWorkbench"
+        >
+          <HomeIcon class="switcher-home-icon" aria-hidden="true" />
+          <span class="option-name">工作台</span>
+          <span v-if="onWorkbench" class="option-check" aria-label="当前位置">✓</span>
+        </button>
+      </div>
       <div v-if="loading" class="switcher-state">项目加载中…</div>
       <div v-else-if="error" class="switcher-state">
         <span>项目加载失败</span>
@@ -100,17 +118,18 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { StarIcon } from '@radix-icons/vue'
+import { useRoute, useRouter } from 'vue-router'
+import { HomeIcon, StarIcon } from '@radix-icons/vue'
 import { listMemberProjects, type ProjectOut } from '@/api/projects'
 import { listRecentVisits } from '@/api/visits'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { usePinnedProjects } from '@/composables/usePinnedProjects'
-import { useActiveProject } from '@/composables/useActiveProject'
+import { useActiveProject, WORKBENCH_PATH } from '@/composables/useActiveProject'
 import { useProjectSwitch } from '@/composables/useProjectSwitch'
 import { PROJECT_KIND_LABEL, projectKindShort } from '@/utils/projectKind'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const projectStore = useProjectStore()
@@ -127,14 +146,19 @@ const query = ref('')
 const searchInput = ref<HTMLInputElement | null>(null)
 
 // 当前项目与 Sidebar / ProjectTabs 同源(useActiveProject):路由项目;全局页上
-// 延续最近项目(交互稿 §7「顶部仍显示原项目」);进工作台 release 后恢复「选择项目」并禁用 ☆。
+// 延续最近项目(交互稿 §7「顶部仍显示原项目」);进工作台 release 后退出项目视角
+// 并禁用 ☆ —— 标签显示「工作台」(2026-12-22 调整:此前退回无主的「选择项目」;
+// 工作台是下拉里的一个去处,在那里时它是当前选中项,与项目页同一套逻辑)。
 const { activeProjectId } = useActiveProject()
+const onWorkbench = computed(() => route.path === WORKBENCH_PATH)
 const pinned = computed(() => isPinned(activeProjectId.value))
 const current = computed(() =>
   projects.value.find((project) => project.id === activeProjectId.value)
   ?? (projectStore.currentContext?.id === activeProjectId.value ? projectStore.currentContext : null))
 const currentLabel = computed(() =>
-  current.value?.name ?? (activeProjectId.value ? `项目 #${activeProjectId.value}` : '选择项目'))
+  onWorkbench.value ? '工作台'
+    : (current.value?.name ?? (activeProjectId.value ? `项目 #${activeProjectId.value}` : '选择项目')))
+const triggerTitle = computed(() => (onWorkbench.value ? '工作台' : current.value?.name ?? currentLabel.value))
 /** 路由指向项目但名字还拿不到(context 在途)→ 骨架标签;项目级失效(error)
  *  或拿不到项目 → 回退「项目 #id」文字,骨架不会永远挂着。 */
 const switching = computed(() => {
@@ -243,6 +267,13 @@ function openProjects(): void {
   void router.push('/projects')
 }
 
+/** 回工作台:已在工作台上就只是关下拉(不重复导航);有未保存内容由当前页
+ *  的离开保护拦截,与选项目同一条路 */
+function openWorkbench(): void {
+  open.value = false
+  if (!onWorkbench.value) void router.push(WORKBENCH_PATH)
+}
+
 function openCreate(): void {
   open.value = false
   void router.push({ path: '/projects', query: { create: '1' } })
@@ -310,6 +341,9 @@ watch(open, (value) => { if (!value) query.value = '' })
 }
 .switcher-group + .switcher-group { margin-top: 0.375rem; padding-top: 0.375rem; border-top: 1px solid var(--sl-line); }
 .switcher-search { padding: 0.25rem 0.375rem 0.375rem; }
+/* 工作台行:固定的第一行,与下方检索 / 分组用一条细线分开 */
+.switcher-home-row { padding-bottom: 0.25rem; margin-bottom: 0.25rem; border-bottom: 1px solid var(--sl-line); }
+.switcher-home-icon { flex: none; width: 0.875rem; height: 0.875rem; color: var(--sl-ink-3); }
 .switcher-search-input {
   width: 100%;
   height: 2rem;
@@ -325,7 +359,7 @@ watch(open, (value) => { if (!value) query.value = '' })
 .switcher-search-input::placeholder { color: var(--sl-ink-3); }
 .switcher-search-input:focus { border-color: var(--sl-accent); }
 .switcher-group-label { padding: 0.375rem 0.5rem; color: var(--sl-ink-3); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.04em; }
-.switcher-option {
+.switcher-option, .switcher-home {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -339,7 +373,8 @@ watch(open, (value) => { if (!value) query.value = '' })
   text-align: left;
   cursor: pointer;
 }
-.switcher-option:hover, .switcher-option.selected { background: var(--sl-accent-soft); }
+.switcher-option:hover, .switcher-option.selected,
+.switcher-home:hover, .switcher-home.selected { background: var(--sl-accent-soft); }
 .option-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; }
 .option-badge { flex: none; padding: 0 0.375rem; border-radius: 999px; background: var(--soft-neutral-bg); color: var(--sl-ink-3); font-size: 0.625rem; }
 .option-check { color: var(--sl-accent); font-size: 0.75rem; }

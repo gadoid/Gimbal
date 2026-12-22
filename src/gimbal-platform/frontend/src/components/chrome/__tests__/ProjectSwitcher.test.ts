@@ -76,6 +76,8 @@ describe('ProjectSwitcher', () => {
     ])
     expect(wrapper.find('[data-testid="project-switcher-group-recent"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="project-switcher-option-18"]').classes()).toContain('selected')
+    // 项目页上:项目行标当前,工作台行不标(它是去处,不是当前所在)
+    expect(wrapper.get('[data-testid="project-switcher-home"]').classes()).not.toContain('selected')
     expect(wrapper.find('[data-testid="project-switcher-option-1"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="project-switcher-option-7"]').exists()).toBe(true)
     // 类型徽标:普通 → 协作
@@ -252,7 +254,7 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
-  it('项目 → 全局页:延续最近项目(名字仍显示、选项标当前、☆ 可用);进工作台(release)后恢复「选择项目」', async () => {
+  it('项目 → 全局页:延续最近项目(名字仍显示、选项标当前、☆ 可用);进工作台(release)后显示「工作台」、☆ 禁用', async () => {
     // 登录态先于项目就绪(与真实应用同序):store 的身份变化 watch 以用户名为键,
     // 后设登录态会被当作换账号而全清
     const auth = useAuthStore()
@@ -276,7 +278,8 @@ describe('ProjectSwitcher', () => {
     // 进工作台 = 退出项目视角(App 的路由 watch 调 release)
     store.release()
     const home = await mountSwitcher('/home')
-    expect(home.wrapper.get('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
+    expect(home.wrapper.get('[data-testid="project-switcher-trigger"]').text()).toContain('工作台')
+    expect(home.wrapper.get('[data-testid="project-switcher-trigger"]').text()).not.toContain('选择项目')
     expect(home.wrapper.get('[data-testid="project-pin-star"]').attributes('disabled')).toBeDefined()
     home.wrapper.unmount()
   })
@@ -310,10 +313,74 @@ describe('ProjectSwitcher', () => {
     wrapper.unmount()
   })
 
-  it('工作台无当前项目时显示选择项目', async () => {
-    const { wrapper } = await mountSwitcher('/home')
-    expect(wrapper.find('[data-testid="project-switcher-trigger"]').text()).toContain('选择项目')
-    wrapper.unmount()
+  // ── 工作台是下拉里的一个去处(2026-12-22 调整;台账 §3.142)────────────
+  describe('工作台行与标签', () => {
+    it('在工作台上:标签是「工作台」(title 同),不出类型徽标、不是无主的「选择项目」', async () => {
+      const { wrapper } = await mountSwitcher('/home')
+      const trigger = wrapper.get('[data-testid="project-switcher-trigger"]')
+      expect(trigger.text()).toContain('工作台')
+      expect(trigger.text()).not.toContain('选择项目')
+      expect(trigger.attributes('title')).toBe('工作台')
+      expect(trigger.find('.switcher-kind').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('不在工作台、也没有当前项目(刚登录就进全局页)仍是「选择项目」', async () => {
+      const { wrapper } = await mountSwitcher('/services')
+      const trigger = wrapper.get('[data-testid="project-switcher-trigger"]')
+      expect(trigger.text()).toContain('选择项目')
+      expect(trigger.text()).not.toContain('工作台')
+      wrapper.unmount()
+    })
+
+    it('下拉第一行是「工作台」:在项目页点它回工作台并关下拉;项目列表加载失败时它也在', async () => {
+      vi.mocked(listMemberProjects).mockRejectedValue(new Error('boom'))
+      vi.mocked(listRecentVisits).mockRejectedValue(new Error('boom'))
+      const { wrapper, router } = await mountSwitcher('/projects/18/scenarios')
+      await wrapper.get('[data-testid="project-switcher-trigger"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('项目加载失败')      // 失败态只影响项目列表
+      const home = wrapper.get('[data-testid="project-switcher-home"]')
+      expect(home.text()).toContain('工作台')
+      expect(home.classes()).not.toContain('selected')
+      expect(home.find('.option-check').exists()).toBe(false)
+      await home.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/home')
+      expect(wrapper.find('[data-testid="project-switcher-menu"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('在工作台上打开下拉:那一行标选中带 ✓,项目行都不标当前;再点只关下拉、不重复导航', async () => {
+      const { wrapper, router } = await mountSwitcher('/home')
+      await wrapper.get('[data-testid="project-switcher-trigger"]').trigger('click')
+      await flushPromises()
+      const home = wrapper.get('[data-testid="project-switcher-home"]')
+      expect(home.classes()).toContain('selected')
+      expect(home.find('.option-check').exists()).toBe(true)
+      expect(wrapper.findAll('.switcher-option.selected')).toHaveLength(0)
+      expect(wrapper.findAll('.option-check')).toHaveLength(1)
+      const push = vi.spyOn(router, 'push')
+      await home.trigger('click')
+      await flushPromises()
+      expect(push).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="project-switcher-menu"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('「工作台」行排在检索框之前、不随检索过滤:搜不到项目时它仍在', async () => {
+      const { wrapper } = await mountSwitcher('/projects/18/scenarios')
+      await wrapper.get('[data-testid="project-switcher-trigger"]').trigger('click')
+      await wrapper.get('[data-testid="project-switcher-search"]').setValue('不存在')
+      expect(wrapper.get('[data-testid="project-switcher-search-empty"]').text()).toBe('无匹配项目')
+      expect(wrapper.get('[data-testid="project-switcher-home"]').text()).toContain('工作台')
+      // 次序:工作台行 → 检索框
+      const menu = wrapper.get('[data-testid="project-switcher-menu"]').element
+      const homeIdx = Array.from(menu.querySelectorAll('*')).indexOf(wrapper.get('[data-testid="project-switcher-home"]').element)
+      const searchIdx = Array.from(menu.querySelectorAll('*')).indexOf(wrapper.get('[data-testid="project-switcher-search"]').element)
+      expect(homeIdx).toBeLessThan(searchIdx)
+      wrapper.unmount()
+    })
   })
 
   it('☆ 与切换器同组:钉当前项目立即写入标签区,再点取消', async () => {
