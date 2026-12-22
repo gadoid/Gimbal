@@ -318,8 +318,10 @@ class ExecutionSnapshot(Base):
     临时调用组装产物)—— 来源后改不影响历史单"当时跑了什么"的导出;
     敏感度与 composer_scenarios.payload 同级(读侧同按 owner 收紧),
     随执行整删。
-    ``execution_context_snapshot``:3B 的解析 DTO 持久化面(恢复期同键
-    重建直接取它,不再调 plate);0073 只建列,写面随 3B 接入。
+    ``execution_context_snapshot``:派发时冻结的执行上下文(纯值、无
+    明文)—— 集成订阅链是解析 DTO(恢复期同键重建直接取它,不再调
+    plate),库场景链是账户引用 / 地址 / carry / 映射(Worker 只消费);
+    0073 只建列,写面随 3B 与执行上下文快照专项接入。
     一对一放本表 = 列表不加载大 JSON。
     """
 

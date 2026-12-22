@@ -14,6 +14,13 @@
      台账按单元投影 —— 与 P2 链共用)。
 
 判定门(gates)/横切断言(checks)随 graph 下发,由引擎 N1 消费。
+
+执行事实在派发那一刻算一次、冻结:``pre_dispatch_check`` → ``freeze_graph``
+产出逐单元的执行上下文快照(单元场景定义、映射、账户引用、地址、carry),随
+任务下发;``materialize_graph`` 有快照就只消费(不重读场景、不解析、不查
+表),入队之后改了场景 / 映射 / 条目 / 配置 / 地址,在途的执行用的仍是派发
+时那一份。按请求解析(校验 / 预览面)与升级前任务的上下文钉核对仍在,后者
+随后片删。
 """
 from __future__ import annotations
 
@@ -253,17 +260,17 @@ async def unit_own_auths(db_factory, owner_id: int, ctxs: list,
     return own
 
 
-def merge_unit_auths(ctxs: list, own: list[list]) -> list[list]:
+def merge_unit_auths(alias_lists: list[list], own: list[list]) -> list[list]:
     """整图并集:单元之间的凭证互相可见(与此前「全图凭证一次解析」同一
     口径),但**本单元声明的注入标签只能由它自己的解析结果满足** —— 自己
     解不到就空着,不让别的单元的同名标签补位(第二十四轮评审 P1-01:此前
     所有权按「成功装载的凭证」判,单元 b 映射到的条目没有账户时,单元 a 的
     同名标签被补进 b,b 用 a 的账户执行)。不同声明名之间的共享照旧;同一
     声明名的条目以本单元自己的为准(参与者映射可以逐单元不同,全图一张表
-    表达不了)。"""
+    表达不了)。``alias_lists``:逐单元的注入清单(声明名),与 ``own`` 同序。"""
     out: list[list] = []
-    for ctx, mine in zip(ctxs, own):
-        seen = set(ctx.auth_aliases)
+    for aliases, mine in zip(alias_lists, own):
+        seen = set(aliases)
         merged = list(mine)
         for other in own:
             for a in other:
@@ -299,7 +306,7 @@ async def unit_exec_auths(db_factory, ctxs: list, *,
     own = fold_declared(
         ctxs, await run_prepare.load_picked_auths(
             db_factory, list(picked.values())))
-    return merge_unit_auths(ctxs, own)
+    return merge_unit_auths([ctx.auth_aliases for ctx in ctxs], own)
 
 
 def auth_aliases_ambiguous_message(names: list[str]) -> str:
@@ -330,10 +337,10 @@ def _env_mixed_error(ref: str, ctx: EffectiveContext) -> GraphDispatchError:
 async def pre_dispatch_check(
     db: AsyncSession, graph_req: dict, owner_id: int, *,
     cred_project_id: int | None = None,
-) -> tuple[list[str], list[str], dict]:
+) -> tuple[list[str], list[str], dict | None]:
     """编排的派发前判定(两个入口共用:场景集编排发起、编排图入口):
     与 materialize_graph 同一份逐单元上下文(``resolve_graph_units`` →
-    ``resolve_unit_contexts``)。返回 ``(missing, ambiguous, pin)``。
+    ``resolve_unit_contexts``)。返回 ``(missing, ambiguous, snapshot)``。
 
     * 环境逐单元判:单元内有效身份的标签不一致 → ``env_mixed``(带单元
       ref 与 ``identities``)。此前派发前不解析标签,混拼要到 Worker 物化
@@ -343,8 +350,10 @@ async def pre_dispatch_check(
       取用池(``cred_project_id`` 非空 = 项目池,否则发起人个人池)求差集
       —— 参与者标签、换用目标不是登记的条目名,按声明名去池里找会误报
       「未登记」。缺槽 / 歧义按声明名回报。空清单 = 全部可取用。
-    * ``pin``:这一刻逐单元的生效执行上下文(:func:`context_pin`),随任务
-      下发;Worker 物化前按同一份核对(:func:`context_pin_drift`)。"""
+    * ``snapshot``:这一刻逐单元的执行上下文快照(:func:`freeze_graph`)——
+      单元场景定义、生效配置、映射、账户引用、地址、carry;随任务下发、落
+      快照行,Worker 按它物化,不再重读场景、不再解析。缺槽 / 歧义非空时
+      调用方本来就要拒,``snapshot`` 为 None。"""
     all_units = [*graph_req.get("before", []), *graph_req["units"],
                  *graph_req.get("after", [])]
     resolved = await resolve_graph_units(db, all_units, owner_id)
@@ -357,19 +366,106 @@ async def pre_dispatch_check(
         for a in ctx.auth_aliases:
             pick_names.setdefault(ctx.slot_map.get(a, a), a)
     if not pick_names:
-        return [], [], await context_pin(
-            db, resolved, ctxs, owner_id, cred_project_id=cred_project_id,
-            picked=[])
+        return [], [], await freeze_graph(
+            db, graph_req, resolved, ctxs,
+            cred_project_id=cred_project_id, picked=[])
     # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境)
     # D3:带回 (missing, ambiguous) 分类,消费方按
     # 类分道报错(歧义 ≠ 未登记)。missing/ambiguous 恒为请求槽位
     # 子集,直接回传。
     picked, missing, ambiguous = await run_prepare.pick_bindings_full(
         db, owner_id, list(pick_names), cred_project_id=cred_project_id)
-    pin = await context_pin(db, resolved, ctxs, owner_id,
-                            cred_project_id=cred_project_id, picked=picked)
-    return (sorted(pick_names.get(m, m) for m in missing),
-            sorted(pick_names.get(a, a) for a in ambiguous), pin)
+    if missing or ambiguous:
+        return (sorted(pick_names.get(m, m) for m in missing),
+                sorted(pick_names.get(a, a) for a in ambiguous), None)
+    snapshot = await freeze_graph(
+        db, graph_req, resolved, ctxs,
+        cred_project_id=cred_project_id, picked=picked)
+    return [], [], snapshot
+
+
+async def freeze_graph(
+    db: AsyncSession, graph_req: dict, resolved: list[dict],
+    ctxs: list[EffectiveContext], *, cred_project_id: int | None = None,
+    picked: list,
+) -> dict:
+    """编排链派发时的冻结点(每项事实在这里只算这一次;两个入口共用)。
+
+    逐单元一份,与库场景链的快照同形,另带派发时 compose 好的单元场景定义
+    (入队之后改场景不会漏进在途的编排):方案引用、生效配置行(哪一行生效
+    就记哪一行,带执行投影与修订号)、生效绑定 / 换算表 / 参与者映射 / 圈定 /
+    注入清单、执行标签、账户引用(调用方那一次取用的结果,不解析第二遍)、
+    被引用服务的地址及来源、carry 上下文与配置层的覆盖 / 删除规则。
+
+    地址查表失败该单元降级空表、carry 构建失败该单元降级为空 —— 与 Worker
+    此前的降级同口径。完整性:每个单元引用的条目都得有账户引用,缺了当场
+    抛、不出门(缺槽 / 歧义在 :func:`pre_dispatch_check` 已经拦了)。"""
+    from . import execution_snapshot as _es
+    from .carry_injection import build_carry_context
+    from .exec_config import carry_overrides_for, carry_removals_for
+
+    picks = list(picked or [])
+    refs_by_name = await _es.annotate_picked(db, picks)
+    cfg_ids = [_es.effective_config_id(c.exec_cfg, c.exec_config_id)
+               for c in ctxs]
+    rows = await _es.exec_rows(db, cfg_ids)
+    units: list[dict] = []
+    for r, ctx, cfg_id in zip(resolved, ctxs, cfg_ids):
+        ref = r["unit"]["ref"]
+        if ctx.env is None and ctx.env_mixed:
+            raise _env_mixed_error(ref, ctx)
+        accounts: dict[str, dict] = {}
+        for a in sorted(set(ctx.auth_aliases)):
+            name = ctx.slot_map.get(a, a)
+            if name not in refs_by_name:
+                raise RuntimeError(
+                    f"执行上下文冻结不完整:单元 {ref} 取用结果缺条目 {name!r}")
+            accounts[name] = refs_by_name[name]
+        try:
+            urls = await service_aliases.base_urls_for(
+                db, _all_referenced_services([r]), env=ctx.env)
+        except Exception:  # noqa: BLE001 — 降级必须可见(与 prepare_exec
+            # 同位置 warning 口径对齐)
+            logger.opt(exception=True).warning(
+                "graph_dispatch: 单元 {} 地址解析失败 → 空地址表"
+                "(该单元执行将缺地址)", ref)
+            urls = {}
+        addresses = {svc: {"url": url, "source": "alias", "alias": svc}
+                     for svc, url in (urls or {}).items() if url}
+        bindings = unit_merged_bindings(graph_req, r["unit"])
+        overrides = carry_overrides_for(ctx.exec_cfg)
+        _removals = carry_removals_for(ctx.exec_cfg)
+        removals = ({k: list(v) for k, v in _removals.items()}
+                    if _removals else None)
+        carry_ctx = None
+        try:
+            # 入参与 Worker 此前逐单元构建的逐项相同(carry 按步骤下标
+            # 索引,不能跨单元共用)
+            carry_ctx = await build_carry_context(
+                db, r["composed"], ui_field_states=None,
+                project_id=r["scenario_row"].project_id, user_id=None,
+                bindings=bindings, exec_overrides=overrides,
+                exec_removals=removals,
+                env_id=(ctx.env.env_id if ctx.env is not None else None))
+        except Exception:  # noqa: BLE001 — carry 绝不阻塞执行
+            logger.opt(exception=True).warning(
+                "graph_dispatch: 单元 {} carry 构建失败 → 该单元不带 carry", ref)
+            carry_ctx = None
+        revision, projection = rows.get(cfg_id, (None, None))
+        units.append(_es.cases_snapshot(
+            kind="unit", ref=ref, definition=r["composed"],
+            project_id=r["scenario_row"].project_id,
+            scheme=_es.scheme_ref(r.get("scheme")),
+            exec_config_id=cfg_id, exec_revision=revision,
+            exec_projection=projection, exec_source=ctx.exec_config_source,
+            bindings=bindings, slot_map=ctx.slot_map, circled=ctx.circled,
+            aliases=list(ctx.auth_aliases),
+            participant_map=ctx.participant_map,
+            env_snapshot=(ctx.env.snapshot() if ctx.env is not None else {}),
+            accounts=accounts, row_bindings=[], addresses=addresses,
+            carry_ctx=carry_ctx, carry_overrides=overrides,
+            carry_removals=removals, cred_project_id=cred_project_id))
+    return _es.graph_snapshot(units)
 
 
 async def context_pin(
@@ -378,7 +474,8 @@ async def context_pin(
     picked: list | None = None,
 ) -> dict:
     """逐单元钉住的生效执行上下文(JSON 安全;派发时算一次,随任务下发,
-    Worker 物化前再算一次比对)。
+    Worker 物化前再算一次比对)。**升级前入队的存量任务用** —— 新任务带
+    :func:`freeze_graph` 的快照、按冻结的跑;这一套随后片随回落分支一起删。
 
     * ``configs``:生效配置行 id → 执行投影(``exec_config.execution_projection``,
       与订阅确认的指纹同一份 —— 只含执行消费的内容,改说明 / 改名字不进
@@ -450,7 +547,9 @@ def _pin_change_text(change: dict) -> str:
     return "执行标签变了"
 
 
-def _context_changed_error(changes: list[dict]) -> GraphDispatchError:
+def _context_changed_error(changes: list[dict], *,
+                           headline: str = "入队之后执行上下文发生了变化",
+                           ) -> GraphDispatchError:
     """``execution_context_changed``:``unit`` = 首个变化的单元,
     ``extra["changes"]`` = 逐单元的变化明细(``unit`` / ``field`` / ``was`` /
     ``now``)。文案最多点名 3 个单元 —— dispatcherError 截断到 512 字,单元多时
@@ -463,7 +562,7 @@ def _context_changed_error(changes: list[dict]) -> GraphDispatchError:
     if len(by_unit) > _PIN_TEXT_MAX_UNITS:
         detail += f";等 {len(by_unit)} 个单元"
     return GraphDispatchError(
-        f"入队之后执行上下文发生了变化 —— {detail}",
+        f"{headline} —— {detail}",
         code="execution_context_changed", unit=changes[0]["unit"],
         extra={"changes": changes})
 
@@ -534,18 +633,20 @@ async def context_pin_drift(
     return pin_drift(pin, now), picked
 
 
-def _account_gone_error(resolved: list[dict], ctxs: list[EffectiveContext],
+def _account_gone_error(refs: list[str], slot_maps: list[dict],
+                        alias_lists: list[list],
                         gone: run_prepare.PickedAccountGone) -> GraphDispatchError:
-    """核对通过之后、装载之前取用的账户被删了:同 ``execution_context_changed``
-    的形状(``accounts`` 一栏:核对时落到的账户 → 已不存在),逐个点名用到
-    它的单元 —— 不带着少了一份凭证的清单下发。"""
+    """装载凭证时发现派发时取用的账户被删了:同 ``execution_context_changed``
+    的形状(``accounts`` 一栏:派发时落到的账户 → 已不存在),逐个点名用到
+    它的单元 —— 不带着少了一份凭证的清单下发。三个清单同序(单元 ref、
+    换算表、注入清单)。"""
     changes = [
-        {"unit": r["unit"]["ref"], "field": "accounts",
-         "was": gone.slots[ctx.slot_map.get(a, a)], "now": "missing"}
-        for r, ctx in zip(resolved, ctxs)
-        for a in dict.fromkeys(ctx.auth_aliases)
-        if ctx.slot_map.get(a, a) in gone.slots]
-    return _context_changed_error(changes)
+        {"unit": ref, "field": "accounts",
+         "was": gone.slots[slot_map.get(a, a)], "now": "missing"}
+        for ref, slot_map, aliases in zip(refs, slot_maps, alias_lists)
+        for a in dict.fromkeys(aliases) if slot_map.get(a, a) in gone.slots]
+    return _context_changed_error(
+        changes, headline="派发时取用的账户已不存在")
 
 
 class GraphDispatchError(Exception):
@@ -553,8 +654,9 @@ class GraphDispatchError(Exception):
 
     ``code``:与库场景派发面同码的领域结论(执行配置不可用、绑定别名
     失效、参与者缺口 / 撞名 / 映射失效、标签混拼)—— 调用方按它报码;
-    ``execution_context_changed`` 只在 Worker 物化前出现(入队之后上下文
-    变了,``context_pin_drift``),不进 HTTP 面;None = 一般的物化失败。
+    ``execution_context_changed`` 只在 Worker 物化阶段出现(引用的账户行
+    已不存在;存量任务的 ``context_pin_drift`` 核对不上),不进 HTTP 面;
+    None = 一般的物化失败。
     ``unit``:出问题的单元 ref;``extra``:随码带回的定位信息(与派发面
     同形状)。"""
 
@@ -574,6 +676,7 @@ async def materialize_graph(
     full: bool = False,
     env: "Any" = None,
     cred_project_id: int | None = None,
+    context: dict | None = None,
     context_pin: dict | None = None,
 ) -> dict:
     """GraphRunRequest dict → gimbal SuiteGraph dict(不执行)。
@@ -581,10 +684,17 @@ async def materialize_graph(
     ``cred_project_id``(S8 收口):非空 = 本次编排选用项目凭证 —— 全图
     凭证从该项目的项目凭证池取用(缺省 = 发起人个人池)。
 
-    ``context_pin``:派发时钉住的逐单元执行上下文(Worker 认领的任务配方
-    带来;见 :func:`pre_dispatch_check`)。非空就先核对 —— 入队之后上下文
-    变了抛 ``execution_context_changed``,不下发;None / 空(升级前入队的
-    存量任务、校验与预览面)= 不核对。
+    ``context``:派发时冻结的逐单元执行上下文(:func:`freeze_graph`,Worker
+    认领的任务配方带来)。给了就**只消费** —— 单元场景定义、映射、账户引用、
+    地址、carry 都取快照里的那一份,不重读场景、不解析上下文、不查地址、
+    不建 carry;只做 plate 版本线(执行期事实)、convert、按引用装载凭证与
+    物化。入队之后改了场景 / 映射 / 条目 / 配置 / 部署地址,在途的执行用的
+    仍是派发时那一份。引用的账户行已经不在了抛 ``execution_context_changed``,
+    不下发。
+
+    ``context_pin``:升级前入队的存量任务带的上下文钉(没有 ``context``)——
+    物化前核对,入队之后变了抛 ``execution_context_changed``、不下发。
+    两者都没有(校验与预览面)= 按请求解析。
 
     graph_req:{mode, units:[{ref,scenarioId,...}], before?, after?,
     parallel?, gates?, checks?, nRuns?}。
@@ -594,6 +704,7 @@ async def materialize_graph(
     —— 版本模型三件套(plate_pins/baseline_*/m2_hash)对 suite 执行
     与单场景同口径。
     """
+    from . import execution_snapshot as _es
 
     mode = graph_req.get("mode") or "aggregate"
     if mode not in ("aggregate", "compose", "fanout", "chain"):
@@ -604,124 +715,154 @@ async def materialize_graph(
         *graph_req["units"],
         *graph_req.get("after", []),
     ]
-    resolved = await resolve_graph_units(db, all_units, owner_id)
+    refs_in_order = [u.get("ref") for u in all_units]
+    frozen = _es.FrozenGraph(context) if context is not None else None
+    resolved: list[dict] = []
+    if frozen is not None:
+        # 快照与图对不上(配方损坏 / 被改过)= 不猜,明确失败
+        if frozen.refs() != refs_in_order:
+            raise GraphDispatchError(
+                "执行上下文快照与编排图的单元对不上",
+                code="execution_context_changed")
+        composed_list: list[dict] = frozen.definitions()
+    else:
+        resolved = await resolve_graph_units(db, all_units, owner_id)
+        composed_list = [r["composed"] for r in resolved]
 
     # RS3 §6.3/R25:同一 Suite 内同一系统版本线必须一致,执行统一到
     # 可用集合交集的最新修订;不一致/无交集 → 拒绝(错误码随
     # GraphDispatchError 面 4xx)。plate 不可用时跳过检查(resolve 内
     # 部已按成员降级,与单场景执行同口径)。
-    # r["composed"] 是 compose_scenario 的产物 —— 已解包的 definition
-    # 本体,不是容器;check_and_resolve_suite_versions 按容器形状读
+    # composed 是 compose_scenario 的产物 —— 已解包的 definition 本体,
+    # 不是容器;check_and_resolve_suite_versions 按容器形状读
     # definition.meta,调用侧须包一层 {"definition": composed}。
+    # 版本线是执行期事实(用户 2026-12-22 定不冻结):有快照也在这里解析。
     from .suite_version import (
         check_and_resolve_suite_versions,)
     suite_pins: dict[str, str] = {}
-    if any(((r["composed"].get("meta") or {}).get("plate"))
-           for r in resolved):
+    if any(((c.get("meta") or {}).get("plate")) for c in composed_list):
         # check_and_resolve 按容器形状读 definition.meta —— 包一层
         try:
             suite_pins = await check_and_resolve_suite_versions(
-                [{"definition": r["composed"]} for r in resolved])
+                [{"definition": c} for c in composed_list])
         except Exception as exc:  # plate 不可达 → 与单场景一致地失败
             from .plate_client import PlateUnavailableError
             if isinstance(exc, PlateUnavailableError):
                 raise
             raise GraphDispatchError(str(exc)) from exc
-        for r in resolved:
-            meta_plate = (r["composed"].get("meta") or {}).get("plate") or {}
+        for c in composed_list:
+            meta_plate = (c.get("meta") or {}).get("plate") or {}
             for sys_, eff in suite_pins.items():
                 if sys_ in meta_plate:
                     meta_plate[sys_] = eff
 
-    # 认证、绑定、参与者与标签(逐单元):与库场景同一条解析链
-    # (resolve_unit_contexts → execution_context 单源)—— 绑定校验、注入
-    # 清单、参与者来源、标签各解析一次;派发前判定(pre_dispatch_check)与
-    # 这里共用同一份。逐单元而非按服务压平:两个单元给同一服务选不同别名
-    # (或同一声明名映射到不同条目)时,压平会后写覆盖先写。
-    ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
-    # 入队之后、物化之前上下文变了(改映射 / 条目改指账户 / 配置行内容
-    # 变了):任务里钉住的那份与现在重新解析的对不上 → 不下发、明确终止。
-    # 核对过的取用结果留给下面的凭证装载直接消费。
-    drift, picked = await context_pin_drift(
-        db, resolved, ctxs, owner_id, pin=context_pin,
-        cred_project_id=cred_project_id)
-    if drift is not None:
-        raise drift
-    # §8.2 标签解析逐单元(上下文里已按**自身有效身份集合**解析:身份 >
-    # 该单元场景项目默认 > 平台默认)。重放快照(``env`` 非空)仍整图
-    # 生效 —— 快照就是当次执行的事实。混拼在单元内 → GraphDispatchError
-    # (派发前 pre_dispatch_check 已按同一句判过;这里是派发到执行之间
-    # 配置又变了的那一道);查表失败该单元地址降级空表。
-    unit_urls: dict[str, dict] = {}
-    unit_envs: dict[str, int | None] = {}
-    for r, ctx in zip(resolved, ctxs):
-        ref = r["unit"]["ref"]
-        if env is not None and env.env_id is not None:
-            ue = env                  # 重放:快照整图生效
-        elif ctx.env is None and ctx.env_mixed:
-            raise _env_mixed_error(ref, ctx)
-        else:
-            ue = ctx.env
-        unit_envs[ref] = ue.env_id if ue is not None else None
+    unit_urls: list[dict[str, str]]
+    unit_auths: list[list]
+    carry_ctxs: list
+    if frozen is not None:
+        # 只消费:地址、凭证(按账户引用装载)、carry 都取快照里的那一份
+        unit_urls = frozen.addresses()
         try:
-            unit_urls[ref] = await service_aliases.base_urls_for(
-                db, _all_referenced_services([r]), env=ue)
-        except Exception:  # noqa: BLE001 — 降级必须可见(与 prepare_exec
-            # 同位置 warning 口径对齐)
-            logger.opt(exception=True).warning(
-                "graph_dispatch: 单元 {} 地址解析失败 → "
-                "env=None + 空地址表(该单元执行将缺地址)", ref)
-            unit_envs[ref] = None
-            unit_urls[ref] = {}
-    # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境);
-    # 每单元带自己的换算表(参与者标签 / 换用目标 → 取用条目)。装载按
-    # 上面核对过的取用结果取账户,不按条目名再解析一遍;核对通过之后账户
-    # 被删了,不下发。
-    try:
-        unit_auths = await unit_exec_auths(
-            db_module.SessionLocal, ctxs, picked=picked)
-    except run_prepare.PickedAccountGone as e:
-        raise _account_gone_error(resolved, ctxs, e) from None
+            own = await frozen.load_unit_auths(db_module.SessionLocal)
+        except run_prepare.PickedAccountGone as e:
+            raise _account_gone_error(
+                frozen.refs(), frozen.slot_maps(), frozen.alias_lists(),
+                e) from None
+        unit_auths = merge_unit_auths(frozen.alias_lists(), own)
+        carry_ctxs = frozen.carry_contexts()
+    else:
+        # 认证、绑定、参与者与标签(逐单元):与库场景同一条解析链
+        # (resolve_unit_contexts → execution_context 单源)—— 绑定校验、注入
+        # 清单、参与者来源、标签各解析一次;派发前判定(pre_dispatch_check)与
+        # 这里共用同一份。逐单元而非按服务压平:两个单元给同一服务选不同别名
+        # (或同一声明名映射到不同条目)时,压平会后写覆盖先写。
+        ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
+        # 存量任务的上下文钉:入队之后、物化之前上下文变了(改映射 / 条目改指
+        # 账户 / 配置行内容变了):任务里钉住的那份与现在重新解析的对不上 →
+        # 不下发、明确终止。核对过的取用结果留给下面的凭证装载直接消费。
+        drift, picked = await context_pin_drift(
+            db, resolved, ctxs, owner_id, pin=context_pin,
+            cred_project_id=cred_project_id)
+        if drift is not None:
+            raise drift
+        # §8.2 标签解析逐单元(上下文里已按**自身有效身份集合**解析:身份 >
+        # 该单元场景项目默认 > 平台默认)。重放快照(``env`` 非空)仍整图
+        # 生效 —— 快照就是当次执行的事实。混拼在单元内 → GraphDispatchError
+        # (派发前 pre_dispatch_check 已按同一句判过;这里是派发到执行之间
+        # 配置又变了的那一道);查表失败该单元地址降级空表。
+        urls_by_ref: dict[str, dict] = {}
+        unit_envs: dict[str, int | None] = {}
+        for r, ctx in zip(resolved, ctxs):
+            ref = r["unit"]["ref"]
+            if env is not None and env.env_id is not None:
+                ue = env                  # 重放:快照整图生效
+            elif ctx.env is None and ctx.env_mixed:
+                raise _env_mixed_error(ref, ctx)
+            else:
+                ue = ctx.env
+            unit_envs[ref] = ue.env_id if ue is not None else None
+            try:
+                urls_by_ref[ref] = await service_aliases.base_urls_for(
+                    db, _all_referenced_services([r]), env=ue)
+            except Exception:  # noqa: BLE001 — 降级必须可见(与 prepare_exec
+                # 同位置 warning 口径对齐)
+                logger.opt(exception=True).warning(
+                    "graph_dispatch: 单元 {} 地址解析失败 → "
+                    "env=None + 空地址表(该单元执行将缺地址)", ref)
+                unit_envs[ref] = None
+                urls_by_ref[ref] = {}
+        # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境);
+        # 每单元带自己的换算表(参与者标签 / 换用目标 → 取用条目)。装载按
+        # 上面核对过的取用结果取账户,不按条目名再解析一遍;核对通过之后账户
+        # 被删了,不下发。
+        try:
+            unit_auths = await unit_exec_auths(
+                db_module.SessionLocal, ctxs, picked=picked)
+        except run_prepare.PickedAccountGone as e:
+            raise _account_gone_error(
+                [r["unit"]["ref"] for r in resolved],
+                [ctx.slot_map for ctx in ctxs],
+                [ctx.auth_aliases for ctx in ctxs], e) from None
 
-    # 0072(计划切片 2):graph 单元自治 —— 各单元按**单元场景所属项目**的
-    # 项目默认行(load_choice 单源,同手动执行;无默认行 = 无配置层);方案
-    # 固定了执行配置的单元用固定的那一行(Q04,解析器已按「显式」处理)。
-    # 默认行存在而发起人无 use 面 → 拒(fail-closed,「默认失权被拒」),
-    # 编排面按 exec_config_not_found 失败。
-    # 本片消费配置的 **carry 层**(覆盖/删除,验收 6 的 region/
-    # timeout/locale 一致性)与参与者映射(并进换算表,随凭证装载);
-    # 默认行的旧换用绑定与库场景同口径 —— 只在显式选定(或方案固定)配置
-    # 时生效,否则不换用;圈定对编排单元不设闸(与此前一致)。
-    from .exec_config import carry_overrides_for, carry_removals_for
-    unit_exec: list[dict] = []
-    for ctx in ctxs:
-        _removals = carry_removals_for(ctx.exec_cfg)
-        unit_exec.append({
-            "exec_overrides": carry_overrides_for(ctx.exec_cfg),
-            "exec_removals": ({k: list(v) for k, v in _removals.items()}
-                              if _removals else None)})
+        # 0072(计划切片 2):graph 单元自治 —— 各单元按**单元场景所属项目**的
+        # 项目默认行(load_choice 单源,同手动执行;无默认行 = 无配置层);方案
+        # 固定了执行配置的单元用固定的那一行(Q04,解析器已按「显式」处理)。
+        # 默认行存在而发起人无 use 面 → 拒(fail-closed,「默认失权被拒」),
+        # 编排面按 exec_config_not_found 失败。
+        # 本片消费配置的 **carry 层**(覆盖/删除,验收 6 的 region/
+        # timeout/locale 一致性)与参与者映射(并进换算表,随凭证装载);
+        # 默认行的旧换用绑定与库场景同口径 —— 只在显式选定(或方案固定)配置
+        # 时生效,否则不换用;圈定对编排单元不设闸(与此前一致)。
+        from .exec_config import carry_overrides_for, carry_removals_for
+        unit_exec: list[dict] = []
+        for ctx in ctxs:
+            _removals = carry_removals_for(ctx.exec_cfg)
+            unit_exec.append({
+                "exec_overrides": carry_overrides_for(ctx.exec_cfg),
+                "exec_removals": ({k: list(v) for k, v in _removals.items()}
+                                  if _removals else None)})
 
-    # carry **按单元**构建(carry 上下文按步骤下标索引,不能跨
-    # 单元共用);单单元失败降 None 不阻塞。
-    # 逐单元 carry 作用域:单元场景项目(UPC M2 起 scenarios.project_id
-    # NOT NULL —— 旧「project_id 空 = 私有区 → 执行人个人层」分支
-    # 恒不走,评审登记为死分支,M3 清理:个人层 carry 由私有空间
-    # project_id 天然承载,user_id 恒 None)。
-    # §8.9 实例档:逐单元执行标签(env_mixed 已派发前拦,单值)下传
-    # 作实例键坐标;绑定选别名 → carry 别名键随之切换
-    carry_ctxs = await run_prepare.unit_carry_contexts(
-        db_module.SessionLocal, [r["composed"] for r in resolved],
-        [{"project_id": r["scenario_row"].project_id,
-          "user_id": None,
-          "env_id": unit_envs.get(r["unit"]["ref"]),
-          "bindings": unit_merged_bindings(graph_req, r["unit"]),
-          **unit_exec[i]}
-         for i, r in enumerate(resolved)])
+        # carry **按单元**构建(carry 上下文按步骤下标索引,不能跨
+        # 单元共用);单单元失败降 None 不阻塞。
+        # 逐单元 carry 作用域:单元场景项目(UPC M2 起 scenarios.project_id
+        # NOT NULL —— 旧「project_id 空 = 私有区 → 执行人个人层」分支
+        # 恒不走,评审登记为死分支,M3 清理:个人层 carry 由私有空间
+        # project_id 天然承载,user_id 恒 None)。
+        # §8.9 实例档:逐单元执行标签(env_mixed 已派发前拦,单值)下传
+        # 作实例键坐标;绑定选别名 → carry 别名键随之切换
+        carry_ctxs = await run_prepare.unit_carry_contexts(
+            db_module.SessionLocal, [r["composed"] for r in resolved],
+            [{"project_id": r["scenario_row"].project_id,
+              "user_id": None,
+              "env_id": unit_envs.get(r["unit"]["ref"]),
+              "bindings": unit_merged_bindings(graph_req, r["unit"]),
+              **unit_exec[i]}
+             for i, r in enumerate(resolved)])
+        unit_urls = [urls_by_ref.get(ref, {}) for ref in refs_in_order]
 
     unit_payloads: dict[str, dict] = {}
     m2_info: dict | None = None
-    for i, r in enumerate(resolved):
-        composed = r["composed"]
+    for i, composed in enumerate(composed_list):
         # plate convert(gimbal 形态)
         convert = await plate_client.convert(composed)
         # M2 §5.1:/convert 响应附带构建身份(全部单元同源,取首个)
@@ -734,9 +875,9 @@ async def materialize_graph(
             # v2.10 §11.1:执行链不吃内置凭证(禁止资产内嵌秘密,改
             # 授权凭证引用)—— users 唯一来源 = resolved_auths。
             carry_context=carry_ctxs[i],
-            alias_base_urls=unit_urls.get(r["unit"]["ref"], {}),
+            alias_base_urls=unit_urls[i],
         )
-        unit_payloads[r["unit"]["ref"]] = materialized
+        unit_payloads[refs_in_order[i]] = materialized
 
     def _decl(u: dict) -> dict:
         d: dict[str, Any] = {
@@ -810,8 +951,7 @@ async def materialize_graph(
     meta_plate: dict[str, str] = {}
     endpoints_used: dict[str, set[str]] = {}
     unanchored_services: list[str] = []
-    for r in resolved:
-        defn = r["composed"]          # definition 本体(见上方勘误注)
+    for defn in composed_list:
         meta_plate.update((defn.get("meta") or {}).get("plate") or {})
         for step in (defn.get("steps") or []):
             if not isinstance(step, dict):

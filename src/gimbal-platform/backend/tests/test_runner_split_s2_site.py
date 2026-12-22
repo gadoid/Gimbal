@@ -14,7 +14,7 @@
 * **库场景新鲜发起**:只有派发段调一次计算位置(生效环境),落进
   ``config_json``;路由层不再按声明身份另算 —— 那一份必然被覆写、从不
   被采用(多出的一次环境解析与地址查询随之去掉,护栏基线 2 / 4 →
-  1 / 3);
+  1 / 3;快照专项片 A 起 Worker 不再查表,再收到 1 / 2 —— 台账 §3.145);
 * **声明身份跨环境、换用后同环境**:追溯与实际执行都是生效环境的地址
   (第九份评审 P2-01 的那一类,现在由「只有一处算」保证);
 * **graph** 只有路由层那一次(派发段不覆写);**临时调用** 只有派发段那
@@ -194,7 +194,8 @@ async def test_fresh_launch_only_dispatch_calls_the_site(
     """库场景新鲜发起:计算位置只有派发段调一次(生效环境 uat),落进
     ``config_json``;路由层不算 —— 按声明身份(sit)推的那一份必然被覆
     写,此前每次发起多一次环境解析与地址查询。护栏文件的次数基线随之
-    从 (环境 2、地址 4) 收到 (1、3)。"""
+    从 (环境 2、地址 4) 收到 (1、3);快照专项片 A 起派发时冻结地址、
+    Worker 只消费,再收到 (1、2)(台账 §3.145)。"""
     h, _u, uat, _sit, cid, cases, sid = await _scenario_scene(
         client, plate_mock, monkeypatch, "s2_sc", bindings={_ALIAS: "merchant-b"})
     seen = _spy_site(monkeypatch)
@@ -211,7 +212,7 @@ async def test_fresh_launch_only_dispatch_calls_the_site(
     assert seen["site"][0][1] == uat_services       # 派发段那份(落档)
     assert cfg["resolvedServices"] == uat_services
     assert cases[0]["config"]["services"][_ALIAS] == "http://uat-fin"
-    assert (lookups.env, lookups.urls) == (1, 3), vars(lookups)
+    assert (lookups.env, lookups.urls) == (1, 2), vars(lookups)
 
 
 async def test_declared_cross_env_swapped_into_one_env(

@@ -1064,7 +1064,7 @@ async def _run_orchestration(
     # 受理(第二十四轮评审 P2-01)
     from ..services import graph_dispatch as _gd
     try:
-        _missing, _ambig, _pin = await _gd.pre_dispatch_check(
+        _missing, _ambig, _snapshot = await _gd.pre_dispatch_check(
             db, graph_spec, user.id, cred_project_id=cred_project_id)
     except _gd.GraphDispatchError as e:
         if e.code is None:
@@ -1133,6 +1133,9 @@ async def _run_orchestration(
         # 入队物化快照(不变量 5 的证据):拼装产物 + 当时 rev
         scenario_snapshot={"graphSpec": graph_spec, "rev": suite.rev,
                            "suiteId": suite.id},
+        # 派发这一刻逐单元的执行上下文快照(单元场景定义、映射、账户引用、
+        # 地址、carry):追溯与恢复面,与任务配方里的同一份
+        context_snapshot=_snapshot,
         config_json={"kind": "graph", "suiteId": suite.id,
                      "rev": suite.rev, "mode": suite.mode,
                      "runId": run_id, "batchId": batch_id,
@@ -1152,9 +1155,9 @@ async def _run_orchestration(
                  "owner_id": user.id, "graph_spec": graph_spec,
                  "n_runs": 1, "halt_at": None, "scenario_payload": {},
                  "cred_project_id": cred_project_id,
-                 # 派发这一刻逐单元的生效执行上下文:Worker 物化前核对,
-                 # 入队之后变了就不下发(与编排图入口同一份配方键)
-                 "context_pin": _pin},
+                 # 派发这一刻逐单元的执行上下文快照:Worker 只消费,不重读
+                 # 场景、不解析(与编排图入口同一份配方键)
+                 "context": _snapshot},
     })
     _eq.ensure_workers()
     n_units = (len(graph_spec["units"]) + len(graph_spec.get("before", []))

@@ -113,7 +113,9 @@ async def _gate_classify_identities(
       明确报);**纯字段面(静态令牌形态)不在内** —— 引擎 PreToken
       (password 即 token)是合法配置,不硬拦;
     * ``cross_tag``:``{alias, accountEnvId}`` —— 可解账户的标签
-      (调用方对比执行标签后生成「凭证解耦」提示,不拦截)。
+      (调用方对比执行标签后生成「凭证解耦」提示,不拦截);
+    * ``picked``:这一次取用的结果({取用条目名: PickedIdentity})—— 派发
+      面拿去冻结进执行上下文快照,取用只在门里做一次。
     """
     from ..models.service_identity import ServiceIdentity
     from ..models.system_env_instance import SystemEnvInstance
@@ -129,6 +131,7 @@ async def _gate_classify_identities(
         return out
     picked, miss, amb = await _resolve_identities(
         db, user_id, folded, cred_project_id=cred_project_id)
+    out["picked"] = picked
     out["account_ambiguous"] = sorted(amb)
     # 缺失拆分:条目不存在 → identity_missing;条目在、取用落空 → account_missing
     if miss:
@@ -179,7 +182,8 @@ async def precheck_hard_gate(
 
     返回分类明细(预检端点填契约字段消费):``authAliases`` / ``env`` /
     ``unbound`` / ``identity_missing`` / ``account_missing`` /
-    ``account_ambiguous`` / ``login_missing`` / ``cross_tag``。
+    ``account_ambiguous`` / ``login_missing`` / ``cross_tag`` / ``picked``
+    (取用结果 —— 派发面冻结进执行上下文快照)。
     """
     from . import service_aliases as _sa
 

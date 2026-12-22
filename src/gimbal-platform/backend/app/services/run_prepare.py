@@ -369,6 +369,7 @@ async def resolve_row_bindings(
 
 async def _materialize_identities(
     db: Any, hit: dict[Any, PickedIdentity], *, strict: bool = False,
+    login_urls: dict[tuple[str, int], str] | None = None,
 ) -> dict[Any, ResolvedAuth]:
     """取用结果 → 解密值对象(共用:执行级 resolve_exec_auths 与行级
     resolve_row_bindings)。键原样保留(执行级 = 条目名,行级 = (引用位,
@@ -378,20 +379,21 @@ async def _materialize_identities(
     账户行取不到:缺省跳过这一条(取用与装载之间被删的窄窗口,与取用
     时解不到同一个下场 —— 注入不到,执行期步骤级报错);``strict`` 下
     抛 :class:`PickedAccountGone`(按核对过的取用结果装载时不许静默少
-    一份凭证)。"""
+    一份凭证)。``login_urls``:派发时冻结的登录口({(系统, 标签): 地址}
+    —— 执行上下文快照),给了就不查实例表。"""
     from ..core.security import fernet_decrypt
 
     acc_ids = {p.account_id for p in hit.values()}
     accs = {a.id: a for a in (await db.execute(
         select(DBAuthAccount).where(DBAuthAccount.id.in_(acc_ids))
     )).scalars().all()}
-    systems = {p.system for p in hit.values()}
-    inst_urls: dict[tuple[str, int], str] = {}
+    inst_urls: dict[tuple[str, int], str] = dict(login_urls or {})
+    systems = {p.system for p in hit.values()} - {sys_ for sys_, _e in inst_urls}
     if systems:
-        inst_urls = {(sys_, eid): url for sys_, eid, url in (await db.execute(
+        inst_urls.update({(sys_, eid): url for sys_, eid, url in (await db.execute(
             select(DBInstance.system, DBInstance.env_id,
                    DBInstance.login_url).where(DBInstance.system.in_(systems))
-        )).all()}
+        )).all()})
     out: dict[Any, ResolvedAuth] = {}
     gone: dict[str, int] = {}
     for key, p in hit.items():
@@ -714,6 +716,7 @@ async def prepare_exec(
     exec_carry_overrides: dict[str, dict[str, Any]] | None = None,
     exec_carry_removals: "dict[str, list[str]] | None" = None,
     skip_carry: bool = False,
+    context: dict | None = None,
 ) -> ExecPrep:
     """准备段统一入口(每次执行一次;逐 case 段保持
     compose → convert → materialize_run_copy 不变)。
@@ -742,7 +745,14 @@ async def prepare_exec(
       ``single`` = plate resolve + merge_resolve_effective(PIN 写执行
       副本 / INTEGRATION 只写 pins;plate 拒绝/不可用原样上抛
       plate_rejected/plate_unavailable);
-      ``none`` = 原样透传(集成/导出链,见模块 docstring 的定案理由)。
+      ``none`` = 原样透传(集成/导出链,见模块 docstring 的定案理由);
+    * 执行上下文快照 ``context``(库场景链 Worker):派发时冻结的那一份
+      (:mod:`execution_snapshot`)—— 别名地址、carry 上下文直接取快照,
+      不再查地址表 / 建 carry(入队之后改了部署地址或 carry,在途的执行
+      用的仍是派发时那一份);清单与凭证由调用方按快照装载
+      (``execution_snapshot.load_auths``),这里不扫清单、不解析凭证
+      (``prep.aliases`` 与 ``with_auth=False`` 时一样留空)。修订解析
+      不受影响。
 
     **副作用**(§3.1 附注):``resolve_mode="single"`` 时**原地
     修订**入参 payload 的 ``definition.meta.plate``(merge_resolve_
@@ -768,10 +778,16 @@ async def prepare_exec(
 
     # 分层②:换用表由调用方传入(见 docstring);缺省 = 无换用
     slot_map = slot_map or {}
+    from .execution_snapshot import FrozenContext
+
+    frozen = FrozenContext(context) if context is not None else None
 
     # ①② 凭证清单 + 解析(owner 级短会话);清单扫描源含 config.setup/
-    # teardown(webhook v4 §3.2 —— setup 引用的凭证同时进清单与注入)
-    if with_auth:
+    # teardown(webhook v4 §3.2 —— setup 引用的凭证同时进清单与注入)。
+    # 快照在场:清单与凭证都在快照里(调用方经 execution_snapshot.load_auths
+    # 装载),这里不扫清单、不解析 —— prep.aliases 与调用方 with_auth=False
+    # 时一样留空,产物与既有路径逐项相同
+    if frozen is None and with_auth:
         async with db_factory() as s:
             prep.aliases = await service_aliases.exec_auth_aliases_of_definition(
                 s, definition, bindings)
@@ -784,15 +800,18 @@ async def prepare_exec(
         if prep.missing_aliases and auth_policy == "strict":
             raise MissingAuthAliases(prep.missing_aliases)
 
-    # ③ 别名地址(③层数据源;失败降级空表,绝不阻塞)
-    try:
-        async with db_factory() as s:
-            prep.alias_base_urls = await service_aliases.base_urls_for(
-                s, referenced_services(steps), env=environment)
-    except Exception:  # noqa: BLE001
-        logger.opt(exception=True).warning(
-            "run_prepare: alias base_url lookup failed; skipped")
-        prep.alias_base_urls = {}
+    # ③ 别名地址(③层数据源;失败降级空表,绝不阻塞);快照在场 = 冻结的那一份
+    if frozen is not None:
+        prep.alias_base_urls = frozen.alias_base_urls()
+    else:
+        try:
+            async with db_factory() as s:
+                prep.alias_base_urls = await service_aliases.base_urls_for(
+                    s, referenced_services(steps), env=environment)
+        except Exception:  # noqa: BLE001
+            logger.opt(exception=True).warning(
+                "run_prepare: alias base_url lookup failed; skipped")
+            prep.alias_base_urls = {}
 
     # ④ 修订解析(台账输入 endpoints_used/unanchored_services 一并产出)
     prep.meta_plate = (definition.get("meta") or {}).get("plate") or {}
@@ -832,8 +851,10 @@ async def prepare_exec(
             _rs.merge_resolve_effective(
                 prep.meta_plate, prep.plate_pins, resolve_result)
 
-    # ⑤ carry(独立短会话;故障降级 None)
-    if skip_carry:
+    # ⑤ carry(独立短会话;故障降级 None);快照在场 = 冻结的那一份
+    if frozen is not None:
+        prep.carry_ctx = frozen.carry_context()
+    elif skip_carry:
         # 入站参数设计(决策 3):raw 保留字虚拟裸方案 → carry
         # 关闭。materialize 的 None 分支既有(异常降级同款),零新机制。
         prep.carry_ctx = None

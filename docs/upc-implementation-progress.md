@@ -10034,7 +10034,7 @@ P2-01 评审建议「在模型入口拒绝」，这里没有照做，原因要�
 
 **验证**：后端全量 **4504 通过 / 2 跳过 / 0 败**（一次性测试库 `gimbal_r26_20261222`，建 → 跑 → 删，不碰共享库；`test_migrations.py` 25 条串行，其余并行 4479，414 秒）；后端契约三道全绿；前端 `vue-tsc --noEmit` 0 错、`eslint src` 0 发现、vitest 全量 **258 文件 2970 通过 / 1 跳过 / 0 败**；`git diff --check` 干净。T01～T03 真实浏览器走查仍未做（用户 2026-12-22 定：收尾不走）。没有部署。
 
-**入库（2026-12-22，用户指示「先直接提交推送」）**：评审整改一笔（后端三个服务文件 + 契约快照 + 两个用例文件，前端三个源文件 + 两个用例文件，本节与六份设计稿 v0.28）与 §3.144 的计划一笔，从工作副本推到 `feat/multi-system-batch0`。部署树 `/root/gimbal` 没有动（仍是 `a024de5e`），**没有部署** —— 这一批带后端行为变化，部署时按 runbook 拉取后走，部署前重跑后端全量。提交号随后补记。
+**入库（2026-12-22，用户指示「先直接提交推送」）**：评审整改一笔（后端三个服务文件 + 契约快照 + 两个用例文件，前端三个源文件 + 两个用例文件，本节与六份设计稿 v0.28）与 §3.144 的计划一笔，从工作副本推到 `feat/multi-system-batch0`。部署树 `/root/gimbal` 没有动（仍是 `a024de5e`），**没有部署** —— 这一批带后端行为变化，部署时按 runbook 拉取后走，部署前重跑后端全量。提交号（随 §3.145 补记）：评审整改 `ca526b74`（`fix:`），§3.144 的计划 `8f7d2483`（`docs:`），从工作副本分支 `wip/s3-slice2-run-dialog` 推到 `feat/multi-system-batch0`，远端头 `8f7d2483`。
 
 ### 3.144 执行上下文快照专项的计划：派发时冻结、Worker 只消费（2026-12-22，计划，没有动代码）
 
@@ -10088,6 +10088,94 @@ P2-01 评审建议「在模型入口拒绝」，这里没有照做，原因要�
 7. 重跑保持三种既有口径，本专项不统一；Worker 只有消费一条路，口径落在派发时的构建器里。（建议如此。）
 8. 前端暂不展示快照：执行详情的「本次如何执行」留给 P11 / P15 的界面片。（建议如此。）
 
+**用户的决定（2026-12-22，逐条确认）**：①编排链改成「按派发时冻结的那一份跑」，不再「入队后变了就终止」；②凭证版本只记录、不强校验（集成链照旧）；③冻结范围在核心六类之外加上**服务地址及来源**与**编排单元的场景定义**，plate 版本线不动。其余三条按建议作默认：快照两处落库、无迁移；重跑保持三种既有口径；前端暂不展示快照。
+
 **每片的用例与守卫（计划）**：入队后改映射 / 条目改指 / 改配置内容 / 改地址 / 删账户 / 改场景 —— 执行用的是冻结的那一份，或明确失败；Worker 查库次数基线（取用 / 地址 / carry / 方案各 0 次）；快照与审计无明文；旧配方回落；重跑各项的取值口径逐一钉住；重启续跑消费同一份。变异逐条。
 
 **风险**：快照体积（单元载荷与 carry 上下文进任务配方与快照列，大场景大编排要量一下，必要时快照列存全量、配方只存引用）；`prepare_exec` 是五个入口共用的准备段，改入口要保证导出 / 预览 / 集成三条链行为不变（护栏用例）；编排链的失败语义变化要同步改 §3.140 的用例与文案。
+
+### 3.145 执行上下文快照专项 · 片 A（库场景链）的实施：派发时冻结、Worker 只消费（2026-12-22；已入库，未部署）
+
+用户逐条确认了 §3.144 的八条（记在 §3.144「用户的决定」），片 A 据此开工。本节记片 A 的实施。片 B（编排链）、片 C（临时调用与收尾）没有动。
+
+**范围**：库场景链 —— 新鲜发起（`POST /api/runs` 的库场景、聚合模式场景集的发起，都经 `dispatch_run` → `dispatch_target`）与重跑，派发段与 Worker 两头。编排图（`kind=graph`）、编排模式的场景集、临时调用不冻结：配方里没有执行上下文，走既有路径。
+
+**落地**
+
+- **新模块 `services/execution_snapshot.py`**（只管构建与读取；纯值、JSON 安全、不含明文）。
+  - 构建：`freeze_cases`（派发段的冻结点）→ `cases_snapshot`（纯装配）。快照 `v=1`、`kind=cases`：`scheme`（`schemeId` / `schemeUid` / `revision`）、`execConfig`（`id` / `source` / 行 `revision` / `projection`）、`env`（与配方里的 `env_snapshot` 同一份）、`bindings` / `slotMap` / `circled` / `aliases` / `participantMap`（`EffectiveContext` 的字段原样）、`accounts`（键 = 换用后的取用条目名；每个记 `account_id` / `credential_version` / `entry` / `env_id` / `system` / `base_service` / `identity_env_id` / `is_default` / `login_url`）、`rowBindings`（行级 `@slot`：槽、绑定名 + 同一份引用）、`addresses`（`resolve_service_addresses` 的形状：`{服务键: {url, source, alias}}`）、`carry`（`step_fields` / `service_bindings` / `global_defaults`，与集成链 DTO 同形）、`carryRules`（配置层的覆盖与删除）、`credProjectId`。
+  - 守卫两道：`assert_no_secrets`（账户引用里出现口令 / 用户名 / 令牌 / 加密后的秘密等键，构建时当场抛，用例也查）；完整性 —— 场景引用的每个条目（换用后）都得有账户引用，缺了 `freeze_cases` 当场抛、不出门（硬门通过即必然，守的是以后的改动）。
+  - 读取：`FrozenContext`（只读视图）、`carry_of_snapshot`（快照 → `CarryContext`；`step_fields` 的键是步骤下标，经 JSON 往返后是字符串键，这里还原成整数 —— 物化按下标取面，键缺席 = 无锚点；集成链恢复期读同一个形状，`integration_dispatch._carry_of_dto` 改为调它，还原只有这一处）与 `load_auths` —— 按账户引用装载（`_materialize_identities(strict=True)`），注入标签仍是声明名（场景引用不变）、取用行是快照里那个账户；行级每对（槽、绑定名）只解密一次；登录口取快照里冻结的那一个，不查实例表。账户行已经不在了抛 `PickedAccountGone`；快照版本不认识、引用的条目没有账户引用，抛 `ValueError`。
+- **派发段（`run_dispatcher.dispatch_target`）**：环境判定之后算一次服务地址（`execution_context.resolve_service_addresses`；有追溯块时写进去的就是这同一份）；硬门通过之后调 `freeze_cases`，同一事务里补读凭证版本与登录口（`annotate_picked`，两条批量查询）、取执行配置行的投影与修订号、构建 carry 上下文（入参与 Worker 此前的逐项相同；构建失败降级为空快照）。
+- **取用只做一次**：`run_gate._gate_classify_identities` 把这一刻的取用结果 `picked` 放进返回值（`precheck_hard_gate` 透传）；`_dispatch_precheck_gate` 返回门的明细（不走门的路径返回空字典）；`_resolve_row_bindings` 同时交回「行绑定配置 + 行级取用结果」。另两个读硬门返回值的地方（预检端点、集成链装载前）只读各自要的键，不受影响。
+- **两处存放、同一份**：`_dispatch_job_payload(..., context=)` 写 `args.context`；`_persist_dispatch_execution` → `_create_execution(context_snapshot=)` 写 `execution_snapshots.execution_context_snapshot`（列已有，零迁移；快照行的创建条件不变）。`models/execution.py` 的列注释补上库场景链这一路写面。
+- **Worker（`_fanout(context=…)`）**：`run_job_from_payload` 原样解包。快照在场时凭证经 `execution_snapshot.load_auths` 装载（不再走 `_fanout_auth_preflight`），`prepare_exec(context=…)` 取快照里的地址与 carry（不查表、不构建、不扫清单；plate 修订解析照旧）。`PickedAccountGone` / `ValueError` 与既有的 `AuthResolveError` 走同一条收口：排空 → 终态 `failed`、所有行计入失败、不下发；原因经 `_context_load_error` 写进 `authFailFast.error`。
+- **`run_prepare`**：`_materialize_identities` 收 `login_urls`（给了就不查实例表）；`prepare_exec` 收 `context`。
+- **注释销账**：`execution_context.resolve_service_addresses` 里「派发与装载之间的窗口属于地址快照专项」一段改为现状。
+
+**与计划不同的六件**
+
+1. **`prep.aliases` 不从快照取**。计划写「给了快照就不再扫清单」。等价用例查出：既有路径在 Worker 里本来就不扫清单（`with_auth=False`，清单是派发时扫好随配方下发的），`prep.aliases` 恒空；从快照填上会让两条路径的装载准备不同。现在快照在场时这一步什么都不做，两边都空。
+2. **重跑回放只有配置 id**。重跑不回查配置行（§7：配置后改不影响历史执行），快照里 `execConfig.id` 取首发快照的 id，`projection` / `revision` 为空；新鲜发起才读行。
+3. **账户被删的原因不另起错误码**。计划写「沿用 `execution_context_changed`」。库场景链没有「下发到执行器」这一步，沿用本链既有的认证快速失败通道（`authFailFast`，执行列表首屏「认证快速失败」处显示），处置指引与文案按计划：`执行未下发,请处理后重新发起:快照引用的账户 #N 已不存在`（多个账户按 id 升序）。`error-codes.json` 码数不变。
+4. **地址查表失败的降级只管快照这一次**。硬门自己那次查表失败仍是「保守按缺失拒绝」（没有改）；快照这一次失败才降级为空地址、不阻塞派发。
+5. **账户引用比计划多记几项**。计划列账户 id、凭证版本、取用的条目名、账户标签；装载要坐标、追溯要看落点，多记了 `system` / `base_service` / `identity_env_id` / `is_default` / `login_url`（与集成链 DTO 的账户项同形）。
+6. **`_fanout_auth_preflight` 没有改**。计划写「改为按账户引用装载」；实现成并列的 `load_auths`，旧配方（没有 `context`）仍走它 —— 片 C 删回落分支时一并删。
+
+7. **护栏文件的次数基线随之下调**（全量跑出来的，是本片要的结果）：库场景新鲜发起的地址查询 (环境 1、地址 3) → (1, 2)（派发段 1 + 预检硬门 1，装载不再查）；重跑仍是 (0, 2)，构成从「预检硬门 1 + 装载 1」变成「预检硬门 1 + 派发段冻结 1」。`tests/test_runner_split_characterization.py` 与 `tests/test_runner_split_s2_site.py` 的基线与注释一并改。
+
+**全量跑出来、随后修掉的一处缺陷（连带集成链恢复期的一处既有缺陷）**：第一次跑全量，`tests/test_run_carry_injection.py` 四条变红 —— 有锚点的步骤被当成无锚点、走了降级门控（按原值透传、不转换），声明面为空时也照样注入。原因是 `CarryContext.step_fields` 的键是步骤下标（整数），快照经 JSON 往返后成了字符串键，`carry_of_snapshot` 原样重建，物化按整数下标取不到面。修法：`carry_of_snapshot` 还原整数下标。集成链的恢复期（Worker 重启 / 续跑从快照行读 DTO）是同一种写法、同一个形状 —— `_carry_of_dto` 原样重建，恢复后有锚点的步骤同样会被当成无锚点；改成调 `execution_snapshot.carry_of_snapshot`，两处一个还原。我自己的用例此前没拦住：carry 用例的步骤没有锚点，两条路径都走降级门控、产物自然相同。现在等价用例的步骤带锚点、plate 给声明面（含容器字面量），比对注入后的请求体；另有一条往返用例钉住整数下标的还原（两处同一个）。顺带看到：plate 声明面按锚点缓存，同一个锚点换面不会再取（既有行为，没有动）。
+
+**用例**（新 `tests/test_execution_context_snapshot.py`，19 条）：入队之后条目改指账户、改部署地址与登录口、改 carry 库 —— 下发的仍是派发时那一份（三处各自改，执行器收到的 case 里看）；入队之后删账户 —— 不下发、`failed`、原因逐字；快照在任务配方与快照行里是同一份，九个键逐项，两处都没有口令与用户名、没有秘密键；快照在场时 Worker 不解析条目名、不查地址表、不建 carry（四个入口挂计数，派发返回后才装，全 0）；旧配方（没有 `context`）照常跑、按条目名解析（三个入口各 1 次）；冻结与解析两条路径在同一份布景下产物逐项相同（配置换用 + carry 覆盖 + 公共层 carry + 带锚点的步骤与 plate 声明面；比对的除了凭证与地址，还有 carry 注入后的请求体；登录口有 / 无两种形态，共跑四遍）；重跑回放配置与换算表、按现状冻结账户与地址、入队之后再改不受影响；行级 `@slot` 取用同样冻结；取用结果不完整不出门（执行行与任务都不落）；地址查表失败、carry 构建失败都降级为空、派发照常；临时调用与编排图的配方不带执行上下文；装载面拒绝坏快照（版本、不完整）；原因文案；守卫用例；carry 快照往返后步骤下标还原成整数（两处同一个还原）。另有两个既有护栏文件的基线随之下调（上面第 7 件）。
+
+写用例与跑全量时查出并改掉的四处：装载准备与解析路径不等价（上面第 1 件）；地址查表失败的告警日志里写了 `target.source_id`（没有这个属性，告警本身会抛、盖住原始异常）；重跑的配置 id 没进快照（上面第 2 件）；carry 面经 JSON 往返后步骤下标没还原（上面「随后修掉的一处缺陷」）。
+
+**变异 22 处，全部变红、无存活**（每处改完即还原，源文件前后一致）：Worker 忽略快照、派发不冻结、配方不带执行上下文、快照行不落、派发不把快照交给建行、地址查表失败不再降级、Worker 不接「账户已删」、原因不带指引、配置 id 不进快照、`prepare_exec` 不消费快照、装载不严格（账户没了静默跳过）、装载不折换用表、装载容忍不完整快照、装载不核对版本、登录口不取快照、carry 构建失败不再降级、完整性守卫关掉、账户引用清空、行级取用不进快照、地址不进快照、carry 快照还原不还原步骤下标、集成链恢复期不还原步骤下标。
+
+**验证**：后端全量 **4523 通过 / 2 跳过 / 0 败**（一次性测试库 `gimbal_sla_20261222`，建 → 跑 → 删，不碰共享库；`test_migrations.py` 25 条串行 37.83 秒，其余并行 4498 条 394.66 秒）；后端契约三道全绿（`error-codes.json` 只有行号平移与扫描文件数 225 → 226 —— 多了新模块；`openapi.json` 零变化）；ruff 基线 2845 → 2845（+0），新模块与新用例零发现。前端零变化（没有前端文件改动，不重跑）。没有迁移，迁移漂移门不受影响（模型只改了一段列注释）。T01～T03 真实浏览器走查仍未做（用户 2026-12-22 定：收尾不走）。**已入库（与片 B 同一笔，提交号见 §3.146 末「入库」）、没有部署**。
+
+**随后两片**：片 B（编排链）—— `pre_dispatch_check` 产出逐单元快照（含单元载荷、地址、carry），`materialize_graph` 按快照物化，`context_pin` 与「入队后变了就终止」退役、§3.140 的用例改写成「按冻结的跑」，`graph_dispatch.py` 拆分；片 C（临时调用与收尾）—— 临时调用的环境 / 地址 / 取用随快照走，删旧配方回落分支（`_fanout_auth_preflight` 与 `prepare_exec` 的解析入口一并收），守卫用例补齐（重启续跑同一份），解析稿 §5.4 整行销账。
+
+### 3.146 执行上下文快照专项 · 片 B（编排链）的实施：逐单元冻结、Worker 按快照物化（2026-12-22；已入库，未部署）
+
+用户指示「继续实现片B」。片 A 汇报时留的两件没有另说，按建议走：先不提交，片 B 叠在工作副本里（两片随后按用户指示「记录进度，提交推送」一笔入库）；单元场景定义存两处（任务配方与快照行）。
+
+**范围**：两个入口 —— 场景集编排发起（`POST /api/suites/{id}/run`，编排模式）与编排图入口（`POST /api/runs` 带 `graph`），派发段与 Worker 两头。聚合模式的场景集逐场景走库场景链，片 A 已经冻结。
+
+**落地**
+
+- **构建**：`graph_dispatch.freeze_graph` —— 两个入口共用的派发前判定 `pre_dispatch_check` 在缺槽 / 歧义为空时调它，产出 `execution_snapshot.graph_snapshot`。逐单元一份、与库场景链同形（`kind="unit"`，同一个读取面直接用），另带 `ref`、`definition`（派发时 compose 好的单元场景定义）、`projectId`，按 before / units / after 的顺序。取用还是 `pre_dispatch_check` 那一次（`pick_bindings_full`），不解析第二遍；地址逐单元查（连同来源记）、carry 逐单元构建（入参与 Worker 此前逐单元构建的逐项相同），查表 / 构建失败该单元降级为空；执行配置行一次批量读 —— 哪一行生效就记哪一行（方案固定 / 项目默认）。
+- **`pre_dispatch_check` 的返回**从 `(missing, ambiguous, pin)` 改为 `(missing, ambiguous, snapshot)`；缺槽 / 歧义非空时快照为 None（调用方本来就要拒）。
+- **消费**：`materialize_graph(context=…)` 有快照就只消费 —— 不重读单元场景、不解析上下文、不核对钉子、不查地址、不建 carry；逐单元按账户引用装载（新读取面 `FrozenGraph.load_unit_auths`，与库场景链同一个 `load_auths`），再取整图并集（`merge_unit_auths` 改成收「逐单元的注入清单」而不是上下文对象 ——「本单元声明的标签只能由自己的解析结果满足」这条不变）。plate 版本线（`check_and_resolve_suite_versions`）与 `convert` 仍在 Worker（执行期事实，用户定不冻结）。快照的单元与图对不上 → 明确失败；引用的账户行已经不在了 → 同码 `execution_context_changed`，原因「派发时取用的账户已不存在 —— 单元 b:取用的账户 #N 已不存在」。
+- **两处存放**：两个入口都写 `args.context` 与 `execution_snapshots.execution_context_snapshot`（场景集入口直接调 `create_execution(context_snapshot=…)`；编排图入口与库场景同一处）。`context_pin` 不再下发。
+- **回落**：升级前入队的任务带 `context_pin`、没有 `context` → 仍走核对路径（钉子、`pin_drift`、`context_pin_drift` 都还在），片 C 随回落分支一起删；校验 / 预览面（`suites validate`、直接调 `materialize_graph`）按请求解析，不变。
+
+**与计划不同的五件**
+
+1. **`graph_dispatch.py` 的拆分挪到片 C**。钉子与核对那一段随后片整段删，比先拆再删省事。
+2. **「片 B 退役 `context_pin`」落成「不再产出」**。新任务不带钉子；核对路径留给升级前入队的任务，片 C 删。
+3. **缺槽 / 歧义非空时不产出快照**。调用方本来就要 409，不为一次要拒的请求冻结。
+4. **快照里地址的形状与库场景链一致**（`{服务键: {url, source, alias}}`）。Worker 读回时折成 `{服务键: url}`，与此前 `base_urls_for` 的产物同形。
+5. **账户被删的原因码沿用 `execution_context_changed`**（计划口径），标题从「入队之后执行上下文发生了变化」换成「派发时取用的账户已不存在」—— 按冻结的跑之后，上下文并没有变。
+
+**用例**：`tests/test_orchestration_context_pin.py` 改名 `tests/test_orchestration_context_snapshot.py`，24 → 33 条。§3.140 的「入队后变了就终止」五条改写成「按冻结的跑」（映射对调、条目改指各两个入口；配置内容变一个入口），另新增三样照跑派发时那一份：单元场景改了（两个入口）、部署地址挪了、carry 库改了；账户被删不下发（两个入口，原因里不再是「上下文发生了变化」那句）；快照两处同一份、逐单元键集、没有口令与用户名；Worker 次数基线（重读场景 / 解析上下文 / 取用 / 查地址 / 建 carry 全 0，只有 `convert` 2 次；两个入口）；服务层先冻结后消费（装载、物化、账户没了、图对不上（两个方向：图里少一个单元、多一个快照里没有的单元；在账户都还在的时候判，见下面变异一节）、读取面只认编排链的形状与版本）；完整性守卫（取用结果缺条目，冻结当场抛、执行行与任务都不落）；存量任务三条半（带钉没快照 → 仍终止；没钉 → 照旧物化；钉子逐字段核对两条与服务层装载一条留在「存量」一节，随后片删）。「没跑成不收 done」的七条不动。片 A 的用例补一条「项目默认行生效时记的就是这一行」。护栏文件 `test_graph_snapshot` 的次数基线（环境 3、地址 2）→（2、2）：Worker 物化里那一次环境解析去掉，地址查询挪到派发段。
+
+**顺带改的一处（片 A 的遗漏）**：快照里的生效配置 id 此前取显式选定的那一行，项目默认行生效时记成空。改成「生效的是哪一行就记哪一行」（`execution_snapshot.effective_config_id`），库场景链与编排链同一个判定；修订号与执行投影走一次批量读（`exec_rows`）。
+
+**变异 40 处，全部变红、无存活**（每处改完即还原，源文件前后校验一致；片 A 的 22 处在最终代码上重跑，其中两处的锚点因片 B 收紧）：片 B 18 处 —— 派发前判定不产出快照、逐单元账户引用不进快照、单元场景定义不冻结、单元地址不进快照、单元 carry 不冻结、有快照仍按请求解析、快照与图的单元不核对、完整性守卫关掉、账户没了的原因不带指引、并集丢了「本单元声明名以自己的为准」、场景集入口快照行不落、场景集入口配方不带快照、编排图入口快照不交给建行与配方、编排图入口配方不带快照、Worker 不把快照交给物化、生效配置 id 不记默认行、逐单元装载不拦账户没了、编排链读取面不核对版本。**第一次跑出一处存活**：「快照与图的单元不核对」。原因在用例，不在源码：「对不上」的断言排在「删账户」之后，关掉核对之后抛的仍是账户已删的 `execution_context_changed` —— 同码同形状，断言分不出来。改成在账户都还在的时候判、两个方向都判（图里少一个单元不会悄悄只物化前面的，多一个快照里没有的单元不会悄悄丢掉），并断言文案（不带单元、写「对不上」）。改后这一处变红，片 B 的 18 处在最终用例上重跑一遍，全红。
+
+**快照体积（§3.144 的风险项，量过）**：快照 ≈ 各单元场景定义之和 + 每单元约 1.1 KB（映射、账户引用、地址、carry 等其余各项）。探针（一次性用例，跑完即删；一次性测试库 `gimbal_probe_20261222`，建 → 跑 → 删）：两个小单元 3.3 KB（任务配方共 4.8 KB）；一个单元带 100 KB 的步骤体 → 103 KB；带 1 MB → 1.00 MB；20 个单元、其中 10 个带 100 KB → 1.03 MB（任务配方 1.04 MB、快照行 1.03 MB，同一份）。与下发执行器的 SuiteGraph 同一量级（定义本来就随它走一遍）。共享库现状（只读查询）：场景 57 个、最大 45 KB、平均 6.7 KB、p95 18 KB，场景集最多 2 个成员 —— 现有数据上编排链快照在 100 KB 以内。结论：定义随快照存两处的体积可以接受，不需要改成「快照列存全量、配方只存引用」。探针顺带又碰到 §3.140 记下的待定项 ④(c)（编排图入口多单元编排终态的 `counter drift` 日志），既有问题，没有动。
+
+**验证**：后端全量 **4533 通过 / 2 跳过 / 0 败**（一次性测试库 `gimbal_slb_20261222`，建 → 跑 → 删，不碰共享库；`test_migrations.py` 25 条串行 32.86 秒，其余并行 4508 条 393.73 秒）。这一遍跑在变异之前；随后只加强了编排链用例里「图对不上」的断言（源码没有再动），加强后该文件单独重跑 33 条通过、片 B 的 18 处变异重跑全红、契约三道与 ruff 基线门在最终树上复跑全绿。最终树上的第二遍全量按用户指示（「别跑全量了，直接做后续」）在约 19% 处停掉，没有跑完 —— 部署前按 runbook 本来就要在拉取后的干净树上重跑一遍后端全量。后端契约三道全绿（`error-codes.json` 只有行号平移，扫描文件数不变；`openapi.json` 零变化）；ruff 基线 2845 → 2845（+0）。后端契约三道全绿（`error-codes.json` 只有行号平移，扫描文件数不变；`openapi.json` 零变化）；ruff 基线 2845 → 2845（+0）。前端零变化。没有迁移。T01～T03 真实浏览器走查仍未做。**已入库（提交号见本节末「入库」）、没有部署**。
+
+**进度与交接（片 C 待做；用户 2026-12-22：「如果还有太多就记录进度，提交推送，我回去再做」）**
+
+专项三片：片 A（§3.145）、片 B（本节）已落、已入库；**片 C 没有动**。片 C 的范围与入口（行号按本节入库的代码）：
+
+- **临时调用随快照走**：入口 `routers/runs.py::_post_adhoc_run`（:374）→ `adhoc_run.prepare_adhoc`（`adhoc_run.py:418`；校验链里环境 `resolve_tag_env` :245、地址 `check_addresses` :265、换用表 `_exec_slot_map` :286 各解析一次）→ `run_prepare.build_adhoc_payload`（配方带 `credential_by_service`）→ `dispatch_target(source_type="ad_hoc")`（`run_dispatcher.py:913`；:1033、:1459、:1536 三处按 adhoc 分流，不冻结，配方没有 `context`）。要做：临时调用 = 一个单元、无方案无默认层 —— 环境、地址、取用（别名表默认凭证折换用表之后的账户引用）在派发时冻结，写 `args.context` 与快照行；Worker 侧 `load_auths` 与 `prepare_exec(context=…)` 直接复用库场景链的读取面。临时调用的版本线（`resolve_versions` :350）是派发校验链的一环，与「plate 版本线是执行期事实」的口径怎么对，开工前先核。
+- **删旧配方回落分支**：`run_dispatcher._fanout_auth_preflight`（:2897）与 `_fanout` 里的分流（:3108–3114）；`run_prepare.prepare_exec` 里 Worker 走解析入口的那一侧（:790、:804、:855）；`graph_dispatch.context_pin`（:471）、`resolve_context_now`（:570）、`pin_drift`（:587）、`context_pin_drift`（:621）；`materialize_graph` 的 `context_pin` 参数与钉子核对那一段（:783–:787）；`run_dispatcher.py` :2143 的注释与 `_fanout_graph` 的 `context_pin` 参数（:2325、:2410）。**要留的**：校验 / 预览面仍按请求解析 —— `materialize_graph` 不带快照时的 `resolve_graph_units` / `resolve_unit_contexts` / 查地址 / 取用 / 建 carry（:728–:860 一带）是 `suites validate` 与直接调用在用，只删钉子核对、不删按请求解析；`prepare_exec` 的解析入口是导出 / 预览 / 集成三条链在用；`_context_changed_error`（:550）账户没了的原因在用。
+- **用例随之改**：`test_orchestration_context_snapshot.py` 的「升级前入队的存量任务」一节（:669–:816，5 条）删；`test_execution_context_snapshot.py` 的 `test_legacy_payload_without_context_resolves_by_name`（:507）删、`test_frozen_and_legacy_paths_produce_the_same_case`（:534，等价用例失去对照面，改成钉住快照产物或删）、`test_payload_without_freeze_path_has_no_context`（:772，临时调用那一半随冻结改写）；两个护栏文件（`test_runner_split_characterization.py`、`test_runner_split_s2_site.py`）里与旧配方有关的基线一并看。
+- **守卫用例补齐**：Worker 重启、行级续跑之后消费的是同一份快照（§3.144 验收 (e)，片 A / 片 B 都还没有直接钉）。
+- **收小与销账**：`graph_dispatch.py`（现 1031 行）随之收小；解析稿 §5.4 目标结构一行销账，页面稿 / 验证稿同步；本节「与计划不同」第 1、2 件随之关闭。
+- **部署口径**：片 A + 片 B 这一版可以随时部署 —— 升级前入队的任务带钉没快照，仍按钉子核对；部署带后端行为变化，按 runbook 在拉取后的干净树上重跑后端全量。片 C 删了回落分支之后，升级前入队的旧配方任务会认不出 —— 部署片 C 那一版时必须在途执行为 0（runbook 部署前只读核对已有这一项）。
+- **顺带看到、没有动**：编排图入口多单元编排终态的 `counter drift` 日志（§3.140 待定 ④(c)），体积探针又碰到一次。

@@ -1053,7 +1053,8 @@ def _prep_carry_snapshot(carry_ctx) -> dict:
     CarryContext 是纯值冻结数据类(run_materialize §4.1:step_fields /
     service_bindings / global_defaults 三字段全 JSON 值),按字段展平
     存 DTO;消费端 :func:`_carry_of_dto` 重建同构数据类 —— 与
-    resolved_auths「快照存引用 + 秘密另装」同一恢复语义。"""
+    resolved_auths「快照存引用 + 秘密另装」同一恢复语义(step_fields 的
+    步骤下标经 JSON 往返后还原成整数,还原只有 execution_snapshot 一处)。"""
     if carry_ctx is None:
         return {}
     if isinstance(carry_ctx, dict):   # 旧/测试注入形态:原样净化
@@ -1068,17 +1069,12 @@ def _prep_carry_snapshot(carry_ctx) -> dict:
 
 
 def _carry_of_dto(dto: dict):
-    """DTO carry 快照 → CarryContext(空快照 → None,零注入)。"""
-    from .run_materialize import CarryContext
-    snap = dto.get("carry") or {}
-    if not snap:
-        return None
-    if isinstance(snap, CarryContext):
-        return snap
-    return CarryContext(
-        step_fields=snap.get("step_fields") or {},
-        service_bindings=snap.get("service_bindings") or {},
-        global_defaults=snap.get("global_defaults") or {})
+    """DTO carry 快照 → CarryContext(空快照 → None,零注入)。恢复期从
+    快照行读回的 DTO 经过了 JSON 往返,步骤下标是字符串键 —— 还原与库
+    场景链同一处实现(:func:`execution_snapshot.carry_of_snapshot`)。"""
+    from .execution_snapshot import carry_of_snapshot
+
+    return carry_of_snapshot((dto or {}).get("carry"))
 
 
 async def load_secrets(db, accounts: list[dict]) -> list | None:

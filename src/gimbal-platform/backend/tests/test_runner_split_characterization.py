@@ -258,11 +258,12 @@ async def test_scenario_fresh_launch_snapshot(
         "execCarryRemovals": None,
         "resolvedServices": {_ALIAS: {"alias": _ALIAS, "source": "alias",
                                       "url": "http://uat-fin"}}}
-    # 次数基线(S2 收口后的新数):环境 1 次(上下文解析 1);地址 3 次
-    # (派发覆写 1 + 预检硬门 1 + 装载 1)。S0 钉的是 2 / 4 —— 多出的各
-    # 一次是路由层按声明身份的追溯预计算,库场景那份必然被派发覆写、
-    # 从不被采用,S2 去掉(只留 graph 用)。后面的片只减不增
-    assert (lookups.env, lookups.urls) == (1, 3), vars(lookups)
+    # 次数基线(S2 收口后的新数):环境 1 次(上下文解析 1);地址 2 次
+    # (派发段 1 + 预检硬门 1)。S0 钉的是 2 / 4 —— 多出的各一次是路由层
+    # 按声明身份的追溯预计算,库场景那份必然被派发覆写、从不被采用,S2
+    # 去掉(只留 graph 用),收到 1 / 3;快照专项片 A 起派发时冻结地址、
+    # Worker 只消费,装载那 1 次去掉(台账 §3.145)。后面的片只减不增
+    assert (lookups.env, lookups.urls) == (1, 2), vars(lookups)
 
 
 # ── ③ 重跑回放 ────────────────────────────────────────────────────
@@ -303,7 +304,7 @@ async def test_rerun_replays_the_first_launch_snapshot(
     assert "resolvedServices" not in again
     assert cases[1]["config"]["users"][_ALIAS]["username"] == "merchant-u"
     # 次数基线:环境 0 次(按首发快照回放,不重解析);地址 2 次(预检硬门 1
-    # + 装载 1)
+    # + 派发段冻结进重跑自己的快照 1;装载不再查 —— 台账 §3.145)
     assert (lookups.env, lookups.urls) == (0, 2), vars(lookups)
 
 
@@ -392,10 +393,12 @@ async def test_graph_snapshot(client, monkeypatch):
                     "execConfigId": "<缺>", "execSlotMap": {},
                     "execCircledAliases": [], "execCarryOverrides": None,
                     "execCarryRemovals": None, "resolvedServices": {}}
-    # 次数基线:环境 3 次(派发前逐单元判定 1 —— 第二十四轮评审 P2-01:单元内
-    # 标签混拼在派发前就拒,这一步多查一次;+ 逐单元物化 1 + 路由层预计算 1)、
-    # 地址 2 次(逐单元物化 1 + 路由层预计算 1)
-    assert (lookups.env, lookups.urls) == (3, 2), vars(lookups)
+    # 次数基线:环境 2 次(派发前逐单元判定 1 —— 第二十四轮评审 P2-01:单元内
+    # 标签混拼在派发前就拒,这一步多查一次;+ 路由层预计算 1)、地址 2 次
+    # (派发时冻结进逐单元快照 1 + 路由层预计算 1)。S2 钉的是 3 / 2(多出的
+    # 一次环境是逐单元物化);快照专项片 B 起 Worker 只消费,物化里的那一次
+    # 去掉(台账 §3.146)。后面的片只减不增
+    assert (lookups.env, lookups.urls) == (2, 2), vars(lookups)
 
 
 # ── ⑥ 集成订阅 ────────────────────────────────────────────────────

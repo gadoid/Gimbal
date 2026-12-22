@@ -365,10 +365,10 @@ async def resolve_service_addresses(
     (:func:`resolve_effective_context` 第 ⑥ 步)。``env`` 为 None 或无标签
     = 没有 ③ 层,返回空表;这个判断留在 ``base_urls_for`` 里,这里不抢。
 
-    这里的地址**不做冻结**:每次调用查一次部署表。派发时的那一次写进
-    ``config_json`` 追溯;任务实际用的是 Worker 认领后 ``prepare_exec``
-    (硬门)与物化(装载)各查的那一次 —— 派发与装载之间的窗口属于地址
-    快照专项(派发时冻结、随任务下发),不在这里收。"""
+    这里只算、不存:每次调用查一次部署表。库场景链派发时的那一次由
+    :mod:`execution_snapshot` 冻结进执行上下文快照(Worker 只消费、不再
+    查表;有追溯块时写的也是这同一份);临时调用没有快照,Worker 认领后
+    ``prepare_exec`` 查的那一次才是任务用的。"""
     from . import run_materialize, service_aliases
 
     alias_base_urls = await service_aliases.base_urls_for(
