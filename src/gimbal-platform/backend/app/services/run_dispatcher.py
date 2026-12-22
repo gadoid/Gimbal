@@ -1158,7 +1158,8 @@ async def dispatch_target(
             f"{settings.MAX_RUNS_PER_EXECUTION} (rows x injections)",
         )
     # 注入清单(唯一实现)与 graph 全图缺槽 fail-fast → _resolve_auth_aliases
-    auth_aliases = await _resolve_auth_aliases(
+    # (graph 另带回派发这一刻的执行上下文,随任务下发)
+    auth_aliases, _graph_pin = await _resolve_auth_aliases(
         db, user_id, scenario_payload, _bindings,
         graph=getattr(req, "graph", None), cred_project_id=cred_project_id,
         ctx=_ctx)
@@ -1213,7 +1214,8 @@ async def dispatch_target(
         cred_project_id=cred_project_id, auth_aliases=auth_aliases,
         bindings=_bindings, slot_map=_slot_map, exec_carry=_exec_carry,
         exec_removals=_exec_removals,
-        skip_carry=_skip_carry, env_choice=env_choice)
+        skip_carry=_skip_carry, env_choice=env_choice,
+        context_pin=_graph_pin)
     await _eq.enqueue(db, execution.id, kind=payload["kind"], payload=payload)
     # 惰性 ensure:lifespan 未跑（测试 ASGITransport 直连）也能驱动队列
     _eq.ensure_workers()
@@ -1651,7 +1653,7 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
                                 scenario_payload: dict, bindings: dict, *,
                                 graph, cred_project_id: int | None,
                                 ctx: EffectiveContext | None = None,
-                                ) -> list:
+                                ) -> tuple[list, dict | None]:
     """注入清单 —— 唯一实现(service_aliases.exec_auth_aliases:模板扫描
     (steps + config.setup/teardown,webhook v4 §3.2)∪ 生效别名声明
     条目(S6:绑定选别名即换用))。存档口径(§4.1 拍板):
@@ -1663,16 +1665,20 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
     个人池与项目凭证池同闸 —— 个人池缺身份
     静默漏到引擎层匿名调用 —— 双池统一 fail-fast。
     ``ctx`` 在场(非 graph 的库场景路径)= 清单已在上下文里。
+
+    返回 ``(auth_aliases, context_pin)``:graph 的第二项是派发这一刻逐
+    单元的生效执行上下文(``graph_dispatch.pre_dispatch_check``),随任务
+    下发、Worker 物化前核对;其余路径为 None。
     """
     if ctx is not None:
-        return ctx.auth_aliases
+        return ctx.auth_aliases, None
     auth_aliases = await service_aliases.exec_auth_aliases_of_definition(
         db, definition_from_payload(scenario_payload), bindings)
     if graph is None:
-        return auth_aliases
+        return auth_aliases, None
     from . import graph_dispatch as _gd
     try:
-        _g_missing, _g_ambig = await _gd.missing_auth_aliases(
+        _g_missing, _g_ambig, pin = await _gd.pre_dispatch_check(
             db, graph.model_dump(by_alias=True), user_id,
             cred_project_id=cred_project_id)
     except _gd.GraphDispatchError as e:
@@ -1698,7 +1704,7 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
             extra={"aliases": _g_missing,
                    "credentialSource": ("project" if cred_project_id
                                         is not None else "personal")})
-    return []      # 已按全图核对;锚点清单不再重复判
+    return [], pin      # 已按全图核对;锚点清单不再重复判
 
 
 async def _resolve_slot_and_circled(db: AsyncSession, *, steps: list,
@@ -2040,6 +2046,7 @@ def _dispatch_job_payload(
     selected_entries: list, scen_owner_id, scen_project_id,
     cred_project_id: int | None, auth_aliases: list, bindings: dict,
     slot_map: dict, exec_carry, exec_removals, skip_carry: bool, env_choice,
+    context_pin: dict | None = None,
 ) -> dict:
     """C11 worker 任务配方(纯装配):dispatch 校验后的完整快照,
     graph 与 cases 两种形态;worker 认领后不回查请求上下文。
@@ -2058,6 +2065,9 @@ def _dispatch_job_payload(
                 "scenario_payload": dict(scenario_payload),
                 # S8 收口:项目凭证池(None = 发起人个人池)
                 "cred_project_id": cred_project_id,
+                # 派发这一刻逐单元的生效执行上下文:Worker 物化前核对,
+                # 入队之后变了就不下发(与场景集编排发起同一份配方键)
+                "context_pin": context_pin,
             },
         }
     debug_spec = getattr(req, "debug", None)
@@ -2233,10 +2243,22 @@ async def _fanout_graph(
     scenario_payload: dict | None = None,
     env_snapshot: dict | None = None,
     cred_project_id: int | None = None,
+    context_pin: dict | None = None,
 ) -> None:
     """graph 编排执行链 —— 物化 SuiteGraph → 单 spawn →
     事件投影台账(与单场景链同读面;乘法/并发/横切面在执行器)。
     C12/C13：chain=server 时 spawn 走执行器 server 实例。
+
+    ``context_pin``(任务配方带来,升级前入队的存量任务没有这个键):派发
+    这一刻逐单元的执行上下文 —— 物化前核对,入队之后变了就不下发
+    (``execution_context_changed``)。
+
+    没跑成的执行不收 done(第二十五轮评审):Worker 侧失败(物化阶段的
+    领域拒绝 / 上下文变了 / 任务体异常)与执行器没起来(启动失败 / 等待
+    超时,且没有任何单元出结果)—— 执行显式 failed,dispatcherError 写明
+    原因与「请重新发起」,没出结果的单元计入失败。此前按计数推导:单元全
+    记 blocked(skipped)、failed=0 → done,原因只在图行与日志里。没交给
+    执行器的失败,原因写明「未下发」。
 
     取消(graph 单元级取消方案 §6「可」项):取消轮询器置位后 ——
     ① 物化完成、下发执行器之前命中 → 不下发,canceled 零计数收口;
@@ -2294,6 +2316,8 @@ async def _fanout_graph(
     status = "failed"
     result = None
     graph_sem: dict = {}
+    failure: tuple[str | None, BaseException] | None = None   # try 段的失败
+    handed_over = False                  # 交给执行器了(物化完成、开始下发)
     try:
         async with db_factory() as session:
             from .env_chain import EnvChoice
@@ -2301,7 +2325,8 @@ async def _fanout_graph(
                 session, owner_id, graph_spec, full=True,
                 env=EnvChoice.from_snapshot(env_snapshot),
                 # S8 收口:项目凭证池(None = 发起人个人池)
-                cred_project_id=cred_project_id)
+                cred_project_id=cred_project_id,
+                context_pin=context_pin)
         graph = graph_bundle["graph"]
         graph_sem = graph_bundle
         if cancel.cancel_local["set"] or execution_id in _eq._cancel_hint:
@@ -2321,6 +2346,7 @@ async def _fanout_graph(
 
         # 逐单元事件投影 → _graph_event_projection
         on_event = _graph_event_projection(unit_events, proj, ingester)
+        handed_over = True
         result = await graph_dispatch.execute_graph(
             db_factory, execution_id, run_dir, graph,
             on_event=on_event, on_log=ingester.on_log,
@@ -2336,15 +2362,35 @@ async def _fanout_graph(
             status = ("launch_timeout"
                       if result.launch_status == "timeout" else "launch_error")
     except GraphDispatchError as e:
-        logger.error("run_dispatcher: graph materialize failed {}: {}",
-                     execution_id, e)
-        status = "plate_rejected"
+        logger.error("run_dispatcher: graph materialize failed {}: {}{}",
+                     execution_id, e,
+                     # 上下文变化:文案只点名前几个单元,完整明细进日志
+                     f" changes={e.extra['changes']}"
+                     if "changes" in e.extra else "")
+        # 上下文在入队之后变了 = 调度阶段的失败,不是 plate 拒了定义
+        status = ("dispatcher_error" if e.code == "execution_context_changed"
+                  else "plate_rejected")
+        failure = (e.code, e)
     except Exception as e:
         logger.exception("run_dispatcher: graph fanout crashed {}", execution_id)
         status = "dispatcher_error"
+        failure = ("dispatcher_error", e)
     finally:
         await ingester.finalize()
         cancel.teardown()
+
+    # Worker 侧失败(物化阶段 / 上下文变了 / 任务体异常):显式 failed +
+    # 原因,不走计数推导 —— 单元没跑完时 failed=0 会被推成 done。没交给
+    # 执行器的(物化阶段失败)原因写明「未下发」;下发之后异常的,单元
+    # 可能已经在跑,行与计数按已到的事件记、没跑完的计入失败。
+    failed_reason = (None if failure is None else _graph_failure_reason(
+        *failure, undispatched=not handed_over))
+    # 执行器没起来(启动失败 / 等待启动超时)、没有任何单元出结果:同属
+    # 「没跑成」—— 此前同样按计数推成 done,只有图行记着 launch_error /
+    # launch_timeout。已经出了结果的单元说明执行器在跑,不动。
+    if (failed_reason is None and result is not None
+            and result.launch_status != "ok" and not unit_events):
+        failed_reason = _launch_failure_reason(status)
 
     # ② 取消收口判定(方案 §2,取消位命中且主体单元有 cancelled →
     # canceled;否则按真实结果收口并留痕 cancelIgnored)→ _graph_cancel_verdict
@@ -2362,9 +2408,11 @@ async def _fanout_graph(
     attempts_total = proj["attempts"] or int(
         getattr(result, "attempts", 0) or 0) or 1
     ordered_units, rows_to_write = _graph_result_rows(
-        execution_id, status, graph_spec, unit_events, attempts_total)
+        execution_id, status, graph_spec, unit_events, attempts_total,
+        graph_error=failed_reason)
     await _persist_graph_rows(db_factory, execution_id, rows_to_write,
-                              ordered_units, finished_ts)
+                              ordered_units, finished_ts,
+                              incomplete=failed_reason is not None)
     cfg_patch: dict = {}
     if proj.get("gates"):
         # 判定门结论(第 4 处):经事件通道落 config_json,21 页实测值来源
@@ -2380,7 +2428,31 @@ async def _fanout_graph(
             logger.warning(
                 "run_dispatcher: cancel 结论留档失败(config_json 未含"
                 " cancelIgnored): {}", e)
+    if failed_reason is not None:
+        # 与场景链 finalize_execution_if_stuck 同口径(任务体失败 → failed
+        # 兜底 + 完成通知;零通知会漏报)
+        await _finalize_execution(db_factory, execution_id, status=STATUS_FAILED,
+                                  dispatcher_error=failed_reason)
+        return
     await _finalize_execution(db_factory, execution_id, status=final_status)
+
+
+def _graph_failure_reason(code: str | None, exc: BaseException, *,
+                          undispatched: bool) -> str:
+    """graph Worker 失败的原因文本(进 config_json.dispatcherError,列表
+    首屏的失败原因):处置指引放最前 —— 该字段截断到 512 字,单元多时
+    不能把「请重新发起」截掉。"""
+    head = f"{code}: " if code else ""
+    lead = ("执行未下发,请处理后重新发起" if undispatched
+            else "执行异常终止,请查看日志后重新发起")
+    return f"{lead}:{head}{exc}"
+
+
+def _launch_failure_reason(row_status: str) -> str:
+    """执行器没起来的原因文本(图行状态 launch_error / launch_timeout)。"""
+    why = ("等待执行器启动超时" if row_status == "launch_timeout"
+           else "执行器启动失败")
+    return f"执行没有启动({why}),请查看执行器状态后重新发起:{row_status}"
 
 
 # ── graph 编排执行体辅助 ──────────────────────────────────────────
@@ -2649,11 +2721,13 @@ def _graph_cancel_verdict(graph_spec: dict, unit_events: dict, *,
 
 
 def _graph_result_rows(execution_id: int, status: str, graph_spec: dict,
-                       unit_events: dict, attempts_total: int) -> tuple:
+                       unit_events: dict, attempts_total: int, *,
+                       graph_error: str | None = None) -> tuple:
     """台账行装配(重构方案第 3 处):seq=0 图行(与 at-most-once 恢复路径
     同形)+ seq=1..n 逐单元行(按物化单元清单顺序;×重复变体按 unit
     标签 `ref#k` 追加在基座 ref 之后)。无事件且无 details 的单元按
-    blocked 记(被 control.only 裁剪 / 未跑)。返回
+    blocked 记(被 control.only 裁剪 / 未跑)。``graph_error`` = 图行
+    run_error(Worker 侧失败的原因)。返回
     (ordered_units, rows_to_write) —— ordered_units 供计数消费。
     """
     ordered_units: list[tuple[str, dict]] = []
@@ -2678,7 +2752,8 @@ def _graph_result_rows(execution_id: int, status: str, graph_spec: dict,
          "row_index": 0, "rep": 0,
          "status": status, "case_dir": "case-graph",
          "started_at": None, "finished_at": None,
-         "server_slot": None, "run_error": None}]
+         "server_slot": None,
+         "run_error": str(graph_error)[:2000] if graph_error else None}]
     for idx, (uid, ev) in enumerate(ordered_units, start=1):
         rows_to_write.append({
             "execution_id": execution_id, "seq": idx, "unit_id": uid,
@@ -2700,10 +2775,14 @@ def _graph_result_rows(execution_id: int, status: str, graph_spec: dict,
 
 async def _persist_graph_rows(db_factory: Any, execution_id: int,
                               rows_to_write: list, ordered_units: list,
-                              finished_ts: str) -> None:
+                              finished_ts: str, *,
+                              incomplete: bool = False) -> None:
     """行台账落库 + 计数:upsert 单源(P3.5-2 job 重跑 graph 执行 —— 恢复
     时 graph 整图重放,事件 seq 已由 ingester 续接);计数按单元累加,
     blocked/cancelled 入 skipped。行留档失败仅告警(行台账缺失,计数照常)。
+
+    ``incomplete``:Worker 侧失败,有单元没跑完 —— 没出结果的单元计入
+    失败(整单失败),不记跳过。
     """
     try:
         async with db_factory() as session:
@@ -2720,10 +2799,13 @@ async def _persist_graph_rows(db_factory: Any, execution_id: int,
                  if ev.get("status") == "passed")
     n_fail = sum(1 for _, ev in ordered_units
                  if ev.get("status") in ("failed", "error", "halted"))
+    n_skip = max(len(ordered_units) - n_pass - n_fail, 0)
+    if incomplete:
+        n_fail, n_skip = n_fail + n_skip, 0
     await _bump_counters(db_factory, execution_id,
                          passed=n_pass,
                          failed=n_fail,
-                         skipped=max(len(ordered_units) - n_pass - n_fail, 0))
+                         skipped=n_skip)
 
 
 # ── 执行前置共用段 ────────────────────────────────────────────
@@ -3842,12 +3924,14 @@ async def transition_with_retry(
 
 
 async def _finalize_execution(
-    db_factory: Any, execution_id: int, *, status: str | None = None
+    db_factory: Any, execution_id: int, *, status: str | None = None,
+    **kw: Any,
 ) -> None:
     """终态收尾(N2 后为薄壳):状态推导 + 唯一迁移函数。
 
-    ``status`` 显式覆盖用于取消终态(canceled);缺省由
-    :func:`transition_execution` 按 ``failed > 0 → failed`` 原子推导。
+    ``status`` 显式覆盖用于取消终态(canceled)与未下发的失败(failed +
+    ``dispatcher_error``,graph 链);缺省由 :func:`transition_execution` 按
+    ``failed > 0 → failed`` 原子推导。``kw`` 透传迁移函数。
     计数器由上方增量维护;校账(counterDrift)、started_at 回填、通知
     全部在迁移函数内,只在真实迁移时发生(重复收口 = 无效迁移,
     不覆写、不重复通知 —— 无守卫直接覆写是漂移面)。
@@ -3855,7 +3939,7 @@ async def _finalize_execution(
     try:
         await transition_with_retry(
             db_factory, execution_id, status,
-            backfill_started_at=_utcnow())
+            backfill_started_at=_utcnow(), **kw)
     except Exception as e:
         logger.warning("run_dispatcher: failed to update execution {}: {}", execution_id, e)
     # spec §9.1:执行终态化 → 活跃行状态出清(读侧此后走 JSONL 回放)。

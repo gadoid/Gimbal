@@ -101,6 +101,7 @@ export const ERROR_CODES = {
   "exec_config_revision_conflict": true,
   "exec_config_service_key_invalid": true,
   "exec_config_unsupported": true,
+  "execution_context_changed": true,
   "execution_not_terminal": true,
   "expected_revision_invalid": true,
   "explicit_scheme_invalid": true,

@@ -348,6 +348,53 @@ async def test_validation_names_the_unit_whose_own_account_is_missing(
     assert SHARED in items[0]["message"], items
 
 
+# ── 第二十五轮外部评审(2026-12-22):编排预检与发起同一结论 ────────────────
+#
+# P2-01:编排模式图不能跳过单元,必需账户缺失 / 歧义时发起必然 409;校验面
+# 此前只报 warn、ok 仍为 true —— 运行按钮可点、点了必败。升为 error、
+# ok:false(前端「服务端结论 ok 才放行」,不用改);单元与修复指引照旧点名。
+# 聚合模式不动(成员缺槽走库场景预检那条链,语义不变)。
+
+async def test_validation_blocks_when_a_unit_cannot_run(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """单元 b 自己的账户缺失:校验面 ok:false + error 条目(auth_alias_unresolved,
+    定位到单元 b、文案指向「凭证管理」),不再给「pass」结论。"""
+    h, _uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u3_val", "sc-pe-u3-val-a", "sc-pe-u3-val-b", b_account=False)
+    suite_id = await _mk_orch_suite_of(
+        client, h, {sid_a: "a", sid_b: "b"}, "缺账户禁跑")
+    r = await client.post(f"/api/suites/{suite_id}/validate", headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is False, body
+    item = next(i for i in body["items"] if i["code"] == "auth_alias_unresolved")
+    assert item["level"] == "error", item
+    assert item["refs"] == ["b"] and item["units"] == [sid_b], item
+    assert "凭证管理" in item["message"], item
+    assert not [i for i in body["items"] if i["code"] == "pass"], body
+
+
+async def test_validation_blocks_when_a_units_target_is_ambiguous(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """歧义同理:单元 b 映射到的条目有两个候选账户、没有同标签唯一命中,
+    发起 409 auth_aliases_ambiguous —— 校验面同一条 error、ok:false。"""
+    h, uid, sid_a, sid_b = await _same_label_two_units(
+        client, "pe_u3_amb", "sc-pe-u3-amb-a", "sc-pe-u3-amb-b", b_account=False)
+    for n in ("x1", "x2"):
+        env2 = await _env(f"env-pe_u3_amb-{n}")
+        await _account(uid, env2, "pe_u3_amb-t24-b")
+    suite_id = await _mk_orch_suite_of(
+        client, h, {sid_a: "a", sid_b: "b"}, "歧义禁跑")
+    r = await client.post(f"/api/suites/{suite_id}/validate", headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is False, body
+    item = next(i for i in body["items"] if i["code"] == "auth_alias_unresolved")
+    assert item["level"] == "error" and item["refs"] == ["b"], item
+
+
 async def test_launch_refuses_before_dispatch_when_a_units_own_account_is_missing(
     client, plate_mock: PlateMock,  # noqa: F811
 ):

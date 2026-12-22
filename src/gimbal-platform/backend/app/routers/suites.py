@@ -1064,7 +1064,7 @@ async def _run_orchestration(
     # 受理(第二十四轮评审 P2-01)
     from ..services import graph_dispatch as _gd
     try:
-        _missing, _ambig = await _gd.missing_auth_aliases(
+        _missing, _ambig, _pin = await _gd.pre_dispatch_check(
             db, graph_spec, user.id, cred_project_id=cred_project_id)
     except _gd.GraphDispatchError as e:
         if e.code is None:
@@ -1151,7 +1151,10 @@ async def _run_orchestration(
         "args": {"execution_id": execution.id, "run_id": run_id,
                  "owner_id": user.id, "graph_spec": graph_spec,
                  "n_runs": 1, "halt_at": None, "scenario_payload": {},
-                 "cred_project_id": cred_project_id},
+                 "cred_project_id": cred_project_id,
+                 # 派发这一刻逐单元的生效执行上下文:Worker 物化前核对,
+                 # 入队之后变了就不下发(与编排图入口同一份配方键)
+                 "context_pin": _pin},
     })
     _eq.ensure_workers()
     n_units = (len(graph_spec["units"]) + len(graph_spec.get("before", []))
@@ -1770,6 +1773,10 @@ async def validate_suite(
             # 就把另一个单元的缺槽掩盖掉(第二十四轮评审 P1-01)。
             # §8.3:取用不校验标签 —— 无环境位(ADR-0003 #21:链位已删,
             # 漏传 env_id 的 validate 恒 warn 缺陷不复存在)
+            # 缺账户 / 歧义是 **error**(第二十五轮评审 P2-01):编排模式图
+            # 不能跳过单元,发起必然 409(与派发面同一结论)—— 此前只报
+            # warn、ok 仍为 true,运行按钮可点、点了必败。聚合模式不动
+            # (成员缺槽由库场景预检那条链判)。
             _own_auths = await gd.unit_own_auths(
                 _sf, user.id, _ctxs, cred_project_id=cred_project_id)
             for _r, _c, _own in zip(resolved, _ctxs, _own_auths):
@@ -1782,7 +1789,7 @@ async def validate_suite(
                             "认证别名在你名下解不到(发起会被拒绝,请先在"
                             "「凭证管理」登记)")
                     items.append(_vitem(
-                        "warn", "auth_alias_unresolved",
+                        "error", "auth_alias_unresolved",
                         f"{_via}:{_missing}",
                         refs=[_ref],
                         units=[ref2sid[_ref]] if _ref in ref2sid else None))

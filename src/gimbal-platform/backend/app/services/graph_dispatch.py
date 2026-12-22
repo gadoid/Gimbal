@@ -171,7 +171,7 @@ async def resolve_unit_contexts(
 ) -> list[EffectiveContext]:
     """逐单元的生效执行上下文(第三步开场:编排的单元与库场景走同一条
     解析链,execution_context 单源)—— 绑定校验、注入清单、参与者来源、
-    标签在这里各解析一次;派发前判定(missing_auth_aliases)与物化共用
+    标签在这里各解析一次;派发前判定(pre_dispatch_check)与物化共用
     同一份,不再各写一遍。
 
     执行配置取**单元场景所属项目**的默认行(单元没有显式选定的配置);
@@ -301,13 +301,13 @@ def _env_mixed_error(ref: str, ctx: EffectiveContext) -> GraphDispatchError:
         code="env_mixed", unit=ref, extra={"identities": dict(ctx.env_mixed)})
 
 
-async def missing_auth_aliases(
+async def pre_dispatch_check(
     db: AsyncSession, graph_req: dict, owner_id: int, *,
     cred_project_id: int | None = None,
-) -> list[str]:
+) -> tuple[list[str], list[str], dict]:
     """编排的派发前判定(两个入口共用:场景集编排发起、编排图入口):
     与 materialize_graph 同一份逐单元上下文(``resolve_graph_units`` →
-    ``resolve_unit_contexts``)。
+    ``resolve_unit_contexts``)。返回 ``(missing, ambiguous, pin)``。
 
     * 环境逐单元判:单元内有效身份的标签不一致 → ``env_mixed``(带单元
       ref 与 ``identities``)。此前派发前不解析标签,混拼要到 Worker 物化
@@ -316,7 +316,9 @@ async def missing_auth_aliases(
     * 缺槽清单:每单元的注入清单按自己的换算表折成取用条目后取并集,再对
       取用池(``cred_project_id`` 非空 = 项目池,否则发起人个人池)求差集
       —— 参与者标签、换用目标不是登记的条目名,按声明名去池里找会误报
-      「未登记」。缺槽 / 歧义按声明名回报。空清单 = 全部可取用。"""
+      「未登记」。缺槽 / 歧义按声明名回报。空清单 = 全部可取用。
+    * ``pin``:这一刻逐单元的生效执行上下文(:func:`context_pin`),随任务
+      下发;Worker 物化前按同一份核对(:func:`context_pin_drift`)。"""
     all_units = [*graph_req.get("before", []), *graph_req["units"],
                  *graph_req.get("after", [])]
     resolved = await resolve_graph_units(db, all_units, owner_id)
@@ -329,15 +331,151 @@ async def missing_auth_aliases(
         for a in ctx.auth_aliases:
             pick_names.setdefault(ctx.slot_map.get(a, a), a)
     if not pick_names:
-        return [], []
+        return [], [], await context_pin(
+            db, resolved, ctxs, owner_id, cred_project_id=cred_project_id,
+            picked=[])
     # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境)
     # D3:带回 (missing, ambiguous) 分类,消费方按
     # 类分道报错(歧义 ≠ 未登记)。missing/ambiguous 恒为请求槽位
     # 子集,直接回传。
-    _picked, missing, ambiguous = await run_prepare.pick_bindings_full(
+    picked, missing, ambiguous = await run_prepare.pick_bindings_full(
         db, owner_id, list(pick_names), cred_project_id=cred_project_id)
+    pin = await context_pin(db, resolved, ctxs, owner_id,
+                            cred_project_id=cred_project_id, picked=picked)
     return (sorted(pick_names.get(m, m) for m in missing),
-            sorted(pick_names.get(a, a) for a in ambiguous))
+            sorted(pick_names.get(a, a) for a in ambiguous), pin)
+
+
+async def context_pin(
+    db: AsyncSession, resolved: list[dict], ctxs: list[EffectiveContext],
+    owner_id: int, *, cred_project_id: int | None = None,
+    picked: list | None = None,
+) -> dict:
+    """逐单元钉住的生效执行上下文(JSON 安全;派发时算一次,随任务下发,
+    Worker 物化前再算一次比对)。
+
+    * ``configs``:生效配置行 id → 执行投影(``exec_config.execution_projection``,
+      与订阅确认的指纹同一份 —— 只含执行消费的内容,改说明 / 改名字不进
+      投影);
+    * ``units``:单元 ref → 生效配置行、注入清单、换算表(声明名 → 条目)、
+      每个声明名落到的账户(取用解析的 ``account_id``;解不到的不在里面)、
+      执行标签。
+
+    ``picked``:调用方已做过的取用解析(``pick_bindings_full`` 的结果),
+    传入就不重复解析。"""
+    from sqlalchemy import select
+
+    from ..models.exec_config import ExecConfig
+    from .exec_config import execution_projection
+
+    ids = sorted({c.config_id for c in (x.exec_cfg for x in ctxs)
+                  if c is not None and c.config_id})
+    configs: dict[str, dict] = {}
+    if ids:
+        rows = (await db.execute(
+            select(ExecConfig).where(ExecConfig.id.in_(ids)))).scalars()
+        configs = {str(r.id): execution_projection(r) for r in rows}
+    if picked is None:
+        picked, _missing, _ambiguous = await run_prepare.pick_bindings_full(
+            db, owner_id, sorted({ctx.slot_map.get(a, a) for ctx in ctxs
+                                  for a in ctx.auth_aliases}),
+            cred_project_id=cred_project_id)
+    by_slot = {p.slot: p.account_id for p in picked}
+    units: dict[str, dict] = {}
+    for r, ctx in zip(resolved, ctxs):
+        names = sorted(set(ctx.auth_aliases))
+        cfg = ctx.exec_cfg
+        units[r["unit"]["ref"]] = {
+            "execConfigId": (cfg.config_id or None) if cfg is not None else None,
+            "aliases": names,
+            "slotMap": dict(sorted(ctx.slot_map.items())),
+            "accounts": {a: by_slot[ctx.slot_map.get(a, a)] for a in names
+                         if ctx.slot_map.get(a, a) in by_slot},
+            "env": ctx.env.env_id if ctx.env is not None else None,
+        }
+    return {"configs": configs, "units": units}
+
+
+#: 上下文变化的文案最多点名的单元数(完整明细在 extra["changes"])
+_PIN_TEXT_MAX_UNITS = 3
+
+
+def _pin_change_text(change: dict) -> str:
+    """一条上下文变化的人话(``field`` 见 :func:`context_pin_drift`)。"""
+    field, was, now = change["field"], change["was"], change["now"]
+    if field == "unit":
+        return "单元不在图里了"
+    if field == "execConfigId":
+        if was and now:
+            return f"生效的执行配置换了(#{was} → #{now})"
+        return "生效的执行配置变了"
+    if field == "execConfig":
+        return f"执行配置 #{now} 的内容变了"
+    if field == "aliases":
+        return "注入清单变了"
+    if field == "slotMap":
+        moved = [f"{k} {was.get(k) or '—'} → {now.get(k) or '—'}"
+                 for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)]
+        return "身份映射变了(" + "、".join(moved) + ")"
+    if field == "accounts":
+        return "取用的账户变了"
+    return "执行标签变了"
+
+
+async def context_pin_drift(
+    db: AsyncSession, resolved: list[dict], ctxs: list[EffectiveContext],
+    owner_id: int, *, pin: dict | None, cred_project_id: int | None = None,
+) -> GraphDispatchError | None:
+    """Worker 物化前核对:派发时钉住的上下文(``pin``)与现在重新解析的是
+    不是同一份。
+
+    * ``pin`` 为空(升级前入队的存量任务没有这个键)= 不核对;
+    * 一致 → None;
+    * 不一致 → ``execution_context_changed``:``unit`` = 首个变化的单元,
+      ``extra["changes"]`` = 逐单元的变化明细(``unit`` / ``field`` /
+      ``was`` / ``now``)。调用面不下发、按失败收口 —— 入队之后改了映射、
+      条目改指了账户,同一次执行不能静默换成另一套账户(第二十五轮评审
+      P1-01)。配置行按执行投影比:投影相同(只改了说明 / 名字)不算变化。"""
+    was_units = (pin or {}).get("units") or {}
+    if not was_units:
+        return None
+    now = await context_pin(db, resolved, ctxs, owner_id,
+                            cred_project_id=cred_project_id)
+    was_configs = pin.get("configs") or {}
+    changes: list[dict] = []
+    for ref, was in was_units.items():
+        is_ = now["units"].get(ref)
+        if is_ is None:
+            changes.append({"unit": ref, "field": "unit",
+                            "was": "present", "now": "missing"})
+            continue
+        cfg_id = is_["execConfigId"]
+        if was.get("execConfigId") != cfg_id:
+            changes.append({"unit": ref, "field": "execConfigId",
+                            "was": was.get("execConfigId"), "now": cfg_id})
+        elif cfg_id is not None and (was_configs.get(str(cfg_id))
+                                     != now["configs"].get(str(cfg_id))):
+            changes.append({"unit": ref, "field": "execConfig",
+                            "was": cfg_id, "now": cfg_id})
+        for field in ("aliases", "slotMap", "accounts", "env"):
+            if was.get(field) != is_[field]:
+                changes.append({"unit": ref, "field": field,
+                                "was": was.get(field), "now": is_[field]})
+    if not changes:
+        return None
+    by_unit: dict[str, list[str]] = {}
+    for c in changes:
+        by_unit.setdefault(c["unit"], []).append(_pin_change_text(c))
+    # 文案最多点名 3 个单元(完整明细在 extra["changes"] 与日志);
+    # dispatcherError 截断到 512 字,单元多时后面的单元进不了原因栏
+    named = list(by_unit.items())[:_PIN_TEXT_MAX_UNITS]
+    detail = ";".join(f"单元 {ref}:{'、'.join(texts)}" for ref, texts in named)
+    if len(by_unit) > _PIN_TEXT_MAX_UNITS:
+        detail += f";等 {len(by_unit)} 个单元"
+    return GraphDispatchError(
+        f"入队之后执行上下文发生了变化 —— {detail}",
+        code="execution_context_changed", unit=changes[0]["unit"],
+        extra={"changes": changes})
 
 
 class GraphDispatchError(Exception):
@@ -345,8 +483,10 @@ class GraphDispatchError(Exception):
 
     ``code``:与库场景派发面同码的领域结论(执行配置不可用、绑定别名
     失效、参与者缺口 / 撞名 / 映射失效、标签混拼)—— 调用方按它报码;
-    None = 一般的物化失败。``unit``:出问题的单元 ref;``extra``:随码
-    带回的定位信息(与派发面同形状)。"""
+    ``execution_context_changed`` 只在 Worker 物化前出现(入队之后上下文
+    变了,``context_pin_drift``),不进 HTTP 面;None = 一般的物化失败。
+    ``unit``:出问题的单元 ref;``extra``:随码带回的定位信息(与派发面
+    同形状)。"""
 
     def __init__(self, message: str, *, code: str | None = None,
                  unit: str | None = None, extra: dict | None = None):
@@ -364,11 +504,17 @@ async def materialize_graph(
     full: bool = False,
     env: "Any" = None,
     cred_project_id: int | None = None,
+    context_pin: dict | None = None,
 ) -> dict:
     """GraphRunRequest dict → gimbal SuiteGraph dict(不执行)。
 
     ``cred_project_id``(S8 收口):非空 = 本次编排选用项目凭证 —— 全图
     凭证从该项目的项目凭证池取用(缺省 = 发起人个人池)。
+
+    ``context_pin``:派发时钉住的逐单元执行上下文(Worker 认领的任务配方
+    带来;见 :func:`pre_dispatch_check`)。非空就先核对 —— 入队之后上下文
+    变了抛 ``execution_context_changed``,不下发;None / 空(升级前入队的
+    存量任务、校验与预览面)= 不核对。
 
     graph_req:{mode, units:[{ref,scenarioId,...}], before?, after?,
     parallel?, gates?, checks?, nRuns?}。
@@ -419,14 +565,23 @@ async def materialize_graph(
 
     # 认证、绑定、参与者与标签(逐单元):与库场景同一条解析链
     # (resolve_unit_contexts → execution_context 单源)—— 绑定校验、注入
-    # 清单、参与者来源、标签各解析一次;缺槽清单(missing_auth_aliases)与
+    # 清单、参与者来源、标签各解析一次;派发前判定(pre_dispatch_check)与
     # 这里共用同一份。逐单元而非按服务压平:两个单元给同一服务选不同别名
     # (或同一声明名映射到不同条目)时,压平会后写覆盖先写。
     ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
+    # 入队之后、物化之前上下文变了(改映射 / 条目改指账户 / 配置行内容
+    # 变了):任务里钉住的那份与现在重新解析的对不上 → 不下发、明确终止。
+    # 此前 Worker 一律按最新的配置重新解析,同一次执行静默换成另一套账户
+    # (第二十五轮评审 P1-01)。核对排在装载凭证之前。
+    drift = await context_pin_drift(
+        db, resolved, ctxs, owner_id, pin=context_pin,
+        cred_project_id=cred_project_id)
+    if drift is not None:
+        raise drift
     # §8.2 标签解析逐单元(上下文里已按**自身有效身份集合**解析:身份 >
     # 该单元场景项目默认 > 平台默认)。重放快照(``env`` 非空)仍整图
     # 生效 —— 快照就是当次执行的事实。混拼在单元内 → GraphDispatchError
-    # (派发前 missing_auth_aliases 已按同一句判过;这里是派发到执行之间
+    # (派发前 pre_dispatch_check 已按同一句判过;这里是派发到执行之间
     # 配置又变了的那一道);查表失败该单元地址降级空表。
     unit_urls: dict[str, dict] = {}
     unit_envs: dict[str, int | None] = {}
