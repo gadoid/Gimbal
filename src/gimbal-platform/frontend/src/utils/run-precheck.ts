@@ -1,0 +1,133 @@
+/**
+ * run-precheck —— 预检入参、可跑判定与执行配置选择的纯函数(单源)。
+ *
+ * 执行器(Runner)的队列与编排页的运行弹窗共用:预检入参与发起请求取自
+ * 同一份生效上下文(2026-12-15 第二轮评审 P1-03),入参里没有的东西后端按
+ * schemeId 自己读(账户组合、数据集选择、注入条目、修复状态、方案固定的
+ * 执行配置)—— 所以预检的去重指纹 = 入参 + 所选方案的内容指纹。
+ *
+ * 第三步第二片(Q04,台账 §3.141)起多两样:方案可固定执行配置;请求可带
+ * execConfigMode=project_default 明确压过固定。「这次用哪份配置」的规则在
+ * 后端解析器一处(请求显式 > 方案固定 > 项目默认),这里只负责把选择器
+ * 的值翻译成请求键、把回传的来源翻译成文字。
+ */
+import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
+import type { ExecConfigRow } from '@/api/execConfigs'
+import type { RunConfirmOpts } from '@/composables/useRunAssembly'
+
+/** 执行配置选择器的值:'' = 跟随(方案固定了用固定的那一行,否则项目默认)
+ *  —— 请求不带两个键;'project_default' = 明确跟随项目默认,压过方案固定;
+ *  其余 = 配置行 id(十进制串,显式选定)。 */
+export type ExecChoice = string
+
+export const EXEC_CHOICE_FOLLOW: ExecChoice = ''
+export const EXEC_CHOICE_PROJECT_DEFAULT: ExecChoice = 'project_default'
+
+/** 选择器的值 → 请求键(RunRequest / PrecheckItem / 预览请求同名)。两个键
+ *  互斥(同发后端 422),'' 两个都不带。认不出的值按「跟随」处理,不发坏请求 */
+export function execChoiceToRequest(
+  choice: ExecChoice,
+): Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'> {
+  if (choice === EXEC_CHOICE_FOLLOW) return {}
+  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) return { execConfigMode: 'project_default' }
+  const id = Number(choice)
+  return Number.isInteger(id) && id > 0 ? { execConfigId: id } : {}
+}
+
+/** 方案的内容指纹。不只比 revision:不能假设每条写路径都推进它(修复
+ *  状态、组合重绑各有各的写法);名字这类不影响执行的变化也算「改过」。
+ *  repairReason 是读时按请求者投影的,不进指纹;方案固定的执行配置(Q04)
+ *  进指纹 —— 换了固定的行,预检结论要重算。 */
+export function schemeSig(s: SchemeV2): string {
+  return JSON.stringify([
+    s.schemeId, s.revision ?? null, s.schemeUid ?? null, s.name, s.isDefault,
+    s.repairStatus ?? null, s.accountComboId ?? null, s.execConfigId ?? null,
+    s.serviceBindings, s.dataSetSelection, s.injectionEntryIds, s.options,
+  ])
+}
+
+/** 条上所选方案的版本 = 实体 + 修订(入队 / 开窗快照里的那个)。两样都有才
+ *  带:后端要求成对(只带一样 422)—— 方案编号取最小未用、修订从 1 起,只比
+ *  修订拦不住「删除后同号同版重建」(2026-12-17 第六份评审 P1-01)。方案表
+ *  里没有它、或读面没带实体(旧后端)= 都不带(后端不校验,旧客户端兼容) */
+export function selectedVersion(
+  scheme: SchemeV2 | null | undefined,
+): Pick<PrecheckItem, 'expectedRevision' | 'expectedSchemeUid'> {
+  return typeof scheme?.revision === 'number' && scheme.schemeUid
+    ? { expectedRevision: scheme.revision, expectedSchemeUid: scheme.schemeUid }
+    : {}
+}
+
+/** 预检入参 = 发起请求的同一份生效上下文。绑定空也显式带 {}:与派发「只认
+ *  请求」同款;不带(缺省)后端才会按方案原值预检。执行配置的两个键来自
+ *  选择器(弹窗)或启动条整批共用的那个值(执行器);方案固定的那一行不在这里
+ *  —— 后端按 schemeId 自己读。 */
+export function buildPrecheckItem(args: {
+  scenarioId: string
+  schemeId: string
+  opts: RunConfirmOpts
+  scheme?: SchemeV2 | null
+  execConfigId?: number | null
+  execConfigMode?: 'project_default' | null
+}): PrecheckItem {
+  const { scenarioId, schemeId, opts, scheme } = args
+  // 执行配置的两个键:调用方单独给(执行器启动条的值),或已经在 opts 里
+  // (弹窗的载荷带着它们)—— 同一个值,谁有听谁的
+  const execId = args.execConfigId ?? opts.execConfigId ?? null
+  const execMode = args.execConfigMode ?? opts.execConfigMode ?? null
+  return {
+    scenarioId, schemeId,
+    ...(execId != null ? { execConfigId: execId } : {}),
+    ...(execMode ? { execConfigMode: execMode } : {}),
+    serviceBindings: opts.serviceBindings ?? {},
+    // 凭证来源恒带(个人 = 'personal',与缺省同义):执行器的预检体一直是这样,
+    // 弹窗沿用同一份形状
+    credentialSource: opts.credentialSource === 'project' ? 'project' : 'personal',
+    ...selectedVersion(scheme),
+  }
+}
+
+/** 派发硬门会拒的信号(与后端 run_precheck.blocking_reasons 同一组里的
+ *  地址 / 标签 / 凭证池几项;配置、上下文、方案自身的问题各有自己的行)。
+ *  缺槽与歧义按所选凭证池判:选了项目凭证,个人池缺什么与这次执行无关 */
+export function hasGateSignals(
+  p: PrecheckResult, source: 'personal' | 'project',
+): boolean {
+  const missing = source === 'project' ? p.projectMissingAuths : p.missingAuths
+  const ambiguous = source === 'project' ? p.projectAmbiguousAuths : p.ambiguousAuths
+  return p.unboundServices.length > 0 || !!p.envMixed || !!p.envUnspecified
+    || (missing?.length ?? 0) > 0 || (ambiguous?.length ?? 0) > 0
+    || (p.loginMissing?.length ?? 0) > 0 || (p.notCircled?.length ?? 0) > 0
+}
+
+/** 这条结论算「通过」= 发起会被放行。后端 2026-12-16 起带着硬门会拒的
+ *  信号时 schemeValid 就是 false;这里再自己看一遍信号,配着旧后端(软
+ *  口径:schemeValid 仍为 true)时也按未过处理 —— 发起本来就会被 409 拒,
+ *  「预检通过」是误导。预检没完成(checkError)后端恒置 schemeValid=false,
+ *  不另判 */
+export function isRunnableResult(
+  p: PrecheckResult | null | undefined, source: 'personal' | 'project',
+): boolean {
+  return !!p && p.schemeValid && !hasGateSignals(p, source)
+}
+
+export type ExecConfigSource = NonNullable<PrecheckResult['execConfigSource']>
+
+/** 「这次生效的是哪份配置、由谁定」的文字(预检结果、生效预览同形):
+ *  方案固定 · X / 我的配置 · X / 项目配置 · X / 跟随项目默认 · X;
+ *  行名在两份清单里找(个人面 + 场景所属项目),找不到按 id 点名;
+ *  project_default 没有行 = 项目没有默认配置;null = 不带执行配置。 */
+export function effectiveConfigLabel(
+  source: ExecConfigSource | null | undefined,
+  id: number | null | undefined,
+  rows: ExecConfigRow[] = [],
+): string {
+  const name = (rows.find((c) => c.id === id)?.name) ?? (id != null ? `配置 #${id}` : '')
+  switch (source) {
+    case 'scheme': return `方案固定 · ${name}`
+    case 'personal': return `我的配置 · ${name}`
+    case 'project': return `项目配置 · ${name}`
+    case 'project_default': return name ? `跟随项目默认 · ${name}` : '跟随项目默认(项目没有默认配置)'
+    default: return '不带执行配置'
+  }
+}

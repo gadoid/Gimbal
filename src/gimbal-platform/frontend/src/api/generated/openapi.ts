@@ -1304,6 +1304,7 @@ export interface PingOut {
 export interface PrecheckItem {
   credentialSource?: "personal" | "project" | null
   execConfigId?: number | null
+  execConfigMode?: unknown | null
   expectedRevision?: number | null
   expectedSchemeUid?: unknown | null
   scenarioId: unknown
@@ -1324,6 +1325,8 @@ export interface PrecheckResult {
   envUnspecified?: boolean
   envWarnings?: Array<unknown>
   execConfigError?: Record<string, unknown> | null
+  execConfigId?: number | null
+  execConfigSource?: unknown | null
   found?: boolean
   loginMissing?: Array<Record<string, unknown>>
   missingAuths?: Array<unknown>
@@ -1843,6 +1846,7 @@ export interface RunRequest {
   dataSetIds?: Array<unknown>
   dataSetSelection?: Array<DataSetSelection>
   execConfigId?: number | null
+  execConfigMode?: unknown | null
   expectedRevision?: number | null
   expectedSchemeUid?: unknown | null
   graph?: GraphSpec | null
@@ -1872,6 +1876,7 @@ export interface RunScheme {
   accountComboId?: number | null
   dataSetIds?: Array<unknown>
   dataSetSelection?: Array<DataSetSelection>
+  execConfigId?: number | null
   expectedRevision?: number | null
   injectionEntryIds?: Array<unknown>
   isDefault?: boolean
@@ -1886,6 +1891,7 @@ export interface RunScheme {
 // 唯一键(§11.5)。
 export interface RunSchemeOut {
   accountComboId?: number | null
+  execConfigId?: number | null
   isDefault: boolean
   name: unknown
   repairReason?: unknown | null

@@ -263,6 +263,17 @@ describe('Runner 预检行 · 参与者(映射来源第二步第二片)', () => 
     w.unmount()
   })
 
+  it('方案固定的那一套缺映射(Q04):点名是方案固定的那套,去处是方案工作台', async () => {
+    const w = await queueWith([pc({
+      schemeValid: false, participantGaps: GAPS, execConfigId: 8, execConfigSource: 'scheme' })])
+    const line = w.get('[data-testid="runner-participant-gaps"]')
+    expect(line.text()).toContain('方案固定的执行配置「审计视角」')
+    expect(line.text()).not.toContain('没显式选配置时用的是项目默认配置')
+    // 改绑定不够 —— 固定本身是方案的事:去处是方案工作台,不是我的执行配置
+    expect(line.get('a').attributes('href')).toBe('/scenarios/sc-1/schemes?scheme=default')
+    w.unmount()
+  })
+
   it('标签与登记的身份条目同名(contextError participant_label_conflict)→ 说清改名其一', async () => {
     const w = await queueWith([pc({
       schemeValid: false,

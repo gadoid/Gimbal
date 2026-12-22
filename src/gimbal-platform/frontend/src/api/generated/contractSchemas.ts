@@ -678,6 +678,18 @@ export const CONTRACT_SCHEMA_DOC =
             "title": "Datasetselection",
             "type": "array"
           },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
+          },
           "expectedRevision": {
             "anyOf": [
               {
@@ -744,6 +756,17 @@ export const CONTRACT_SCHEMA_DOC =
               }
             ],
             "title": "Accountcomboid"
+          },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
           },
           "isDefault": {
             "title": "Isdefault",

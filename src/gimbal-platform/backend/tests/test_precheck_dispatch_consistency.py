@@ -3,8 +3,9 @@
 同一输入下 ``POST /api/run/precheck`` 与 ``POST /api/runs`` 必须给出同一个
 有效身份、圈定集与环境;生效执行配置不可加载时,预检报派发面同一错误码。
 
-* T21 配置来源三态:省略配置 ID 落项目默认行(默认行的圈定同样生效)、
-  显式选同一默认行、显式选失效配置(``execConfigError``;一条不连坐);
+* T21 配置来源四态:省略配置 ID 落项目默认行(默认行的圈定同样生效)、
+  显式选同一默认行、显式选失效配置(``execConfigError``;一条不连坐)、
+  方案固定了配置而请求省略(Q04,2026-12-22 —— 与显式选同一行同一个结论);
 * T22 方案绑定 × 配置换用叠加:方案把服务映到条目 X、配置再把 X 换成 Y
   —— 预检与派发看到同一个最终身份 Y(缺账户按 Y 判、环境标签随 Y);
 * RAW:``schemeId="raw"`` 是零方案的裸配方,执行可用,预检同样按方案有效
@@ -243,6 +244,40 @@ async def test_t21_failed_config_reported_not_skipped(
     assert bad["schemeValid"] is False
     assert good["execConfigError"] is None
     assert good["schemeValid"] is True
+
+
+async def test_t21_scheme_pinned_state(
+    client, plate_mock: PlateMock,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """第四态(Q04 方案固定):方案固定了配置、请求省略 —— 与显式选那一行
+    同一个结论(圈定同样生效、派发 409 同一组差集),并回传
+    ``execConfigSource=scheme``;``execConfigMode=project_default`` 明确跟随
+    项目默认,压过固定(派发照样按默认行判)。"""
+    h, sid, scheme_id = await _t21_pair(client, "b0_t21d", "sc-b0-t21d")
+    uid = await _user_id("b0_t21d")
+    pinned = await _config(uid, [{"service": SVC, "aliases": ["t21-a"]}])
+    async with db_module.SessionLocal() as s:
+        await scheme_store.update_scheme(
+            s, sid, scheme_id, name=None, payload=None, exec_config_id=pinned)
+
+    _, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert det["code"] == "identity_not_circled"
+    assert det["aliases"] == ["t21-b"]
+
+    out = await _precheck(client, h, sid, scheme_id)
+    assert out["execConfigId"] == pinned
+    assert out["execConfigSource"] == "scheme"
+    assert out["notCircled"] == ["t21-b"]
+    assert out["schemeValid"] is False
+
+    default_row_id = await _project_default_config(
+        await _scenario_project_id(sid), ["t21-a", "t21-b"])
+    follow = await _precheck(client, h, sid, scheme_id,
+                             execConfigMode="project_default")
+    assert follow["execConfigId"] == default_row_id
+    assert follow["execConfigSource"] == "project_default"
+    assert follow["schemeValid"] is True
 
 
 # ── T22:方案绑定 × 配置换用 ──────────────────────────────────────

@@ -184,6 +184,8 @@ const props = defineProps<{
   credentialSource?: 'personal' | 'project'
   /** 执行配置分层②:显式选定(缺省 = 默认链);与执行同链 */
   execConfigId?: number
+  /** Q04:明确「跟随项目默认」,方案固定了也不用;与 execConfigId 互斥 */
+  execConfigMode?: 'project_default' | null
   /** 方案版本校验(2026-12-16 第五份评审):父级手里的方案是第几版;带了
    *  就与库里的当前版本比,不一致 409 scheme_revision_conflict —— 预览的
    *  不再是「调用方以为的那个方案」。缺省 = 不校验。2026-12-17 第六份评审:
@@ -258,6 +260,7 @@ async function run(): Promise<void> {
       serviceBindings: props.serviceBindings,
       credentialSource: props.credentialSource,
       execConfigId: props.execConfigId,
+      ...(props.execConfigMode ? { execConfigMode: props.execConfigMode } : {}),
       ...(props.expectedRevision != null && props.expectedSchemeUid
         ? { expectedRevision: props.expectedRevision, expectedSchemeUid: props.expectedSchemeUid } : {}),
     })

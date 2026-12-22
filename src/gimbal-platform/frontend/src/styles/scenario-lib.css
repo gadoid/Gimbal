@@ -474,6 +474,21 @@
   border-radius: 0.25rem;
   letter-spacing: 0.02em;
 }
+/* 固定标识(方案固定了执行配置):与默认徽章同一排、同一规格;名字过长省略,全名走 title */
+.badge-pin {
+  min-width: 0;
+  max-width: 8em;
+  padding: 0.0625rem 0.375rem;
+  font-size: 0.5rem;
+  font-weight: 700;
+  color: var(--sl-ink-2);
+  background: var(--sl-divider);
+  border-radius: 0.25rem;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .status-chip {
   padding: 0.0625rem 0.4375rem;
   font-size: 0.625rem;

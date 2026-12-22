@@ -1,14 +1,31 @@
 /**
- * precheckLines —— Runner 卡片上预检结论的展示文字(纯函数,不持状态)。
- * 输入是队列条与预检结论,外加三个视图侧的出处(经 ctx 传入):这条是不是
- * 选中条、选中条的场景属哪个普通项目、执行配置行名单。次序与后端排查的
- * 先后一致(见 buildBlockingLines 的注释)。
+ * precheckLines —— 预检结论的展示文字(纯函数,不持状态)。执行器的队列
+ * 卡片与编排页的运行弹窗(第三步第二片)同一个结论条两处同文:文字里不点
+ * 「右栏」—— 绑定与凭证来源在两处都是运行面板里的那一节。
+ * 输入是队列条(或弹窗按面板状态现拼的同形输入)与预检结论,外加三个视图
+ * 侧的出处(经 ctx 传入):这条是不是选中条、选中条的场景属哪个普通项目、
+ * 执行配置行名单。次序与后端排查的先后一致(见 buildBlockingLines 的注释)。
  */
-import type { PrecheckResult } from '@/api/scenario-composer'
+import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
-import type { QueueItem } from '@/composables/useRunnerQueue'
+import type { DataSetSelection } from '@/api/scenario-composer'
+import type { RunConfirmOpts } from '@/composables/useRunAssembly'
 import { participantGapName } from '@/utils/participants'
 import { projectCredentialsUrl, scenarioSchemesUrl } from '@/utils/links'
+
+/** 文字与去处需要的那几样(执行器的队列条满足它;编排页的运行弹窗按面板
+ *  状态现拼一个 —— 第三步第二片,同一个结论条两处同文)。payload 非空 =
+ *  绑定是运行面板里临时改的(面板里就能解决),空 = 方案自带的;precheckCfgId =
+ *  这份结论所带的显式执行配置('' = 没带)。 */
+export interface PrecheckLineItem {
+  scenarioId: string
+  schemeId: string
+  schemes: Array<Pick<SchemeV2, 'schemeId' | 'isDefault'>>
+  precheck: PrecheckResult | null
+  precheckCfgId: string
+  credentialSource: 'personal' | 'project'
+  payload: { selection: DataSetSelection[]; opts: RunConfirmOpts } | null
+}
 
 /** 展示文字的一行(卡片上「预检未过」逐行的原因;href = 去处的链接) */
 export interface BlockLine {
@@ -22,7 +39,7 @@ export interface BlockLine {
 /** 视图侧的三个出处:链接只指当前视图里可达的地方 */
 export interface RunnerLineCtx {
   /** 这条是不是当前选中条(项目凭证登记的链接只给选中条) */
-  isSelected: (item: QueueItem) => boolean
+  isSelected: (item: PrecheckLineItem) => boolean
   /** 选中条的场景所属普通项目(项目凭证登记页的去处) */
   runProjectId: () => number | null
   /** 执行配置行(参与者缺口那行点名当时预检所带的配置) */
@@ -31,7 +48,7 @@ export interface RunnerLineCtx {
 
 /** 这条选的是自建方案(右栏对它只给只读摘要:绑定与参数都改不了,
  *  能改的只有凭证来源);默认方案才可在右栏临时换绑 */
-export function hasReadonlyScheme(item: QueueItem): boolean {
+export function hasReadonlyScheme(item: PrecheckLineItem): boolean {
   const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
   return !!scheme && !scheme.isDefault
 }
@@ -40,7 +57,12 @@ export function hasReadonlyScheme(item: QueueItem): boolean {
  *  exec_config_not_found):这条不可跑的原因在配置不在方案。文案按当时
  *  预检所带的配置分两种 —— 显式选定的那套不可用 / 没选时项目默认行不可用
  *  (默认行没有使用权限同样拒绝,不降为无配置)。 */
-export function execConfigErrorText(item: QueueItem): string {
+export function execConfigErrorText(item: PrecheckLineItem): string {
+  // 方案固定的那一行不可用(Q04):后端的话已说明原因,这里补去处 —— 重新固定
+  // 或取消固定在方案工作台;弹窗里也可以直接选「跟随项目默认」绕过
+  if (/方案固定/.test(item.precheck?.execConfigError?.message ?? '')) {
+    return '方案固定的执行配置不可用(已不存在,或你无权使用)— 发起会被同样拒绝;去方案工作台重新固定或取消固定,或在执行配置里选「跟随项目默认」'
+  }
   return item.precheckCfgId
     ? '选定的执行配置不可用(不存在或你无权使用)— 发起会被同样拒绝;换一套配置或改回「(默认链)」即可'
     : '项目默认执行配置不可用(你无权使用)— 发起会被同样拒绝;显式选一套你有权使用的配置即可'
@@ -49,24 +71,33 @@ export function execConfigErrorText(item: QueueItem): string {
 /** 参与者待匹配(映射来源第一步起后端就在预检里带 participantGaps;执行器
  *  此前没有专门的行,落进兜底的「换一个方案就能跑」并指去方案工作台 ——
  *  第七份评审 P2-01):逐个点名「参与者 × 服务」,去处是执行配置。说法按
- *  预检所带的配置分两种 —— 显式选定的:在那套里绑;没选 = 项目默认配置在
- *  生效(个人默认不参与后端解析):显式选一套绑好了的,或新建一套并绑定。 */
+ *  这次生效的是哪一套分三种(Q04 后多一种)—— 显式选定的:在那套里绑;
+ *  方案固定的:去工作台改固定,或显式选一套绑好了的;没选 = 项目默认配置在
+ *  生效(个人默认不参与后端解析):显式选一套绑好了的,或新建一套并绑定。
+ *  生效的那一行优先取预检回传的 execConfigId(后端按方案固定解析后的结果;
+ *  旧后端没有这个键,退回入参里的那一行)。 */
 function participantGapLine(
-  item: QueueItem, p: PrecheckResult, rejected: string, ctx: RunnerLineCtx,
+  item: PrecheckLineItem, p: PrecheckResult, rejected: string, ctx: RunnerLineCtx,
 ): BlockLine {
   const gaps = p.participantGaps ?? []
   const who = gaps.map(participantGapName).join('、')
-  const mine = item.precheckCfgId
-    ? ctx.execConfigs().find((c) => String(c.id) === item.precheckCfgId)?.name ?? ''
+  const effectiveId = p.execConfigId != null ? p.execConfigId
+    : (item.precheckCfgId ? Number(item.precheckCfgId) : null)
+  const mine = effectiveId != null
+    ? ctx.execConfigs().find((c) => c.id === effectiveId)?.name ?? ''
     : ''
+  const byScheme = p.execConfigSource === 'scheme'
   return {
     key: 'participants', testid: 'runner-participant-gaps',
-    text: mine
-      ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};在这套配置里为「参与者 × 服务」指定条目`
-      : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected};没显式选配置时用的是项目默认配置`
-        + ' —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)',
-    href: '/profile/exec-configs',
-    link: mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗',
+    text: mine && byScheme
+      ? `${gaps.length} 个参与者在方案固定的执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};去方案工作台改固定(或取消固定),或显式选一套绑好了的执行配置`
+      : mine
+        ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};在这套配置里为「参与者 × 服务」指定条目`
+        : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected};没显式选配置时用的是项目默认配置`
+          + ' —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)',
+    href: byScheme ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : '/profile/exec-configs',
+    link: byScheme ? '去方案工作台改固定 ↗'
+      : (mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗'),
   }
 }
 
@@ -75,21 +106,21 @@ function participantGapLine(
  *  别名 / 哪条规则,去处由这里补。绑定分两种:payload 为空 = 绑定是方案
  *  自带的(读方案不洗已删的别名条目,只剥退役字段),右栏临时改绑能发起,
  *  要改方案本身得去方案工作台;payload 非空 = 右栏临时换的,改右栏。 */
-export function contextErrorText(item: QueueItem): string {
+export function contextErrorText(item: PrecheckLineItem): string {
   const err = item.precheck?.contextError
   if (!err) return ''
   const rejected = ' — 发起会被同样拒绝'
   if (err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch') {
     const what = err.message ?? `服务 ${err.service} 的别名 ${err.alias}`
     return item.payload
-      ? `右栏的绑定无效:${what}${rejected};在右栏「用户与服务」改绑,或改回「用服务键本身」`
-      : `方案里的绑定已失效:${what}${rejected};右栏「用户与服务」临时改绑即可发起,要改方案本身去方案工作台`
+      ? `这里改的绑定无效:${what}${rejected};在「用户与服务」改绑,或改回「用服务键本身」`
+      : `方案里的绑定已失效:${what}${rejected};在「用户与服务」临时改绑即可发起,要改方案本身去方案工作台`
   }
   if (err.code === 'identity_combo_missing') {
     return `方案绑定的账户组合已不存在${rejected};去方案工作台重新绑定组合`
   }
   if (err.code === 'credential_source_invalid') {
-    return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};在右栏把凭证来源改回「个人凭证」`
+    return `项目凭证用不了:${err.message ?? '执行人不是场景所属普通项目的成员'}${rejected};把凭证来源改回「个人凭证」`
   }
   if (err.code === 'participant_label_conflict' || err.code === 'participant_binding_stale') {
     // 后端的话已经说清是哪个标签 / 哪条绑定、该改名还是重新绑定(participants
@@ -101,21 +132,23 @@ export function contextErrorText(item: QueueItem): string {
     return `${err.message ?? fallback}${rejected}`
   }
   if (err.code === 'scheme_revision_conflict') {
+    // 面板手里的方案是打开时的那一份(执行器 = 入队时的快照,弹窗 = 开窗时
+    // 取的表):两处都有「刷新方案」键,文字不点「入队」
     if (err.schemeRecreated) {
-      return '方案被删除后重建了(编号相同,不是你看到的那个方案)—— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成重建后的再启动'
+      return '方案被删除后重建了(编号相同,不是你看到的那个方案)—— 手里这份是重建前的,发起会被同样拒绝;点「刷新方案」换成重建后的再启动'
     }
     const versions = err.expectedRevision != null && err.currentRevision != null
       ? `(你看到的是第 ${err.expectedRevision} 版,现在是第 ${err.currentRevision} 版)` : ''
-    return `方案在别处改过${versions} —— 这条还是入队时的方案,发起会被同样拒绝;点「刷新方案」换成最新的再启动`
+    return `方案在别处改过${versions} —— 手里这份是改前的,发起会被同样拒绝;点「刷新方案」换成最新的再启动`
   }
-  return `生效执行上下文不可用:${err.message ?? err.code}${rejected};检查右栏的绑定与凭证来源`
+  return `生效执行上下文不可用:${err.message ?? err.code}${rejected};检查绑定与凭证来源`
 }
 
-/** 上下文不可用时那条链接的落点与文字(在右栏能改的不给):组合缺失 → 该
+/** 上下文不可用时那条链接的落点与文字(运行面板里能改的不给):组合缺失 → 该
  *  场景的方案工作台;方案自带的绑定失效 → 直达这个方案;参与者绑定失效 →
  *  执行配置(个人配置页;项目默认配置的绑定要项目管理员改,那里进不去,
  *  实际的做法是显式选 / 新建一套自己的配置) */
-export function contextErrorFixHref(item: QueueItem): string | null {
+export function contextErrorFixHref(item: PrecheckLineItem): string | null {
   const err = item.precheck?.contextError
   if (!err) return null
   if (err.code === 'identity_combo_missing') return scenarioSchemesUrl(item.scenarioId)
@@ -124,7 +157,7 @@ export function contextErrorFixHref(item: QueueItem): string | null {
   return binding && !item.payload ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null
 }
 
-export function contextErrorFixLabel(item: QueueItem): string {
+export function contextErrorFixLabel(item: PrecheckLineItem): string {
   const code = item.precheck?.contextError?.code
   if (code === 'identity_combo_missing') return '去方案工作台重新绑定组合 ↗'
   if (code === 'participant_binding_stale') return '去执行配置里重新绑定 ↗'
@@ -133,7 +166,7 @@ export function contextErrorFixLabel(item: QueueItem): string {
 
 /** 未过原因逐行(上下文 / 配置两类错误另有专门的两行,不在这里)。次序与
  *  后端排查的先后一致:场景与方案本体 → 方案引用 → 地址 → 凭证池 → 标签 */
-export function buildBlockingLines(item: QueueItem, ctx: RunnerLineCtx): BlockLine[] {
+export function buildBlockingLines(item: PrecheckLineItem, ctx: RunnerLineCtx): BlockLine[] {
   const p = item.precheck
   if (!p) return []
   const project = item.credentialSource === 'project'
@@ -161,15 +194,15 @@ export function buildBlockingLines(item: QueueItem, ctx: RunnerLineCtx): BlockLi
     })
   }
   if (p.unboundServices.length) {
-    // 去处按方案类型分:自建方案的绑定在右栏是只读摘要,要改得去方案
-    // 工作台;默认方案才能在右栏选条目。地址由部署表按标签给出
+    // 去处按方案类型分:自建方案的绑定在运行面板里是只读摘要,要改得去
+    // 方案工作台;默认方案才能在面板里选条目。地址由部署表按标签给出
     const readonly = hasReadonlyScheme(item)
     out.push({
       key: 'unbound', testid: 'runner-unbound',
       text: `${p.unboundServices.length} 条服务的地址未落点:${p.unboundServices.join('、')}(没绑身份条目,或该标签没有部署地址)${rejected};`
         + (readonly
-          ? '自建方案的绑定只读:去方案工作台给方案绑身份条目,或换回默认方案在右栏绑'
-          : '在右栏「用户与服务」给服务选一个身份条目')
+          ? '自建方案的绑定只读:去方案工作台给方案绑身份条目,或换回默认方案临时绑'
+          : '在「用户与服务」给服务选一个身份条目')
         + ',或去服务注册补部署地址',
       href: readonly ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null,
       link: readonly ? '方案工作台 ↗' : undefined,
@@ -181,7 +214,7 @@ export function buildBlockingLines(item: QueueItem, ctx: RunnerLineCtx): BlockLi
       key: project ? 'project-missing' : 'missing',
       testid: project ? 'runner-project-missing' : 'runner-missing-auths',
       text: (project
-        ? `项目凭证池未登记:${missing.join('、')}${rejected};请项目管理员登记,或在右栏把凭证来源改回个人`
+        ? `项目凭证池未登记:${missing.join('、')}${rejected};请项目管理员登记,或把凭证来源改回个人`
         : `凭证条目未装载:${missing.join('、')}${rejected};`
           + (p.projectMissingAuths != null && !p.projectMissingAuths.length
             ? '项目凭证已覆盖 — 在右侧切「项目凭证」即可' : '去「我的凭证」登记账户')

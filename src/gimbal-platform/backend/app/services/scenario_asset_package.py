@@ -183,6 +183,15 @@ def _validate_shape(bundle: dict) -> None:
             raise _shape_error(
                 f"schemes[{sid!r}].payload.dataSetIds 须为非空字符串数组"
                 f"(收到 {legacy_ids!r})")
+        # Q04:固定引用只收 {scope: personal|project, name: 非空字符串}
+        ref = s.get("execConfigRef")
+        if ref is not None and (
+                not isinstance(ref, dict)
+                or ref.get("scope") not in ("personal", "project")
+                or not isinstance(ref.get("name"), str) or not ref.get("name")):
+            raise _shape_error(
+                f"schemes[{sid!r}].execConfigRef 须为 "
+                "{scope: personal|project, name: 非空字符串}")
     deps = bundle.get("comboDependencies")
     if deps is not None:
         if not isinstance(deps, dict) or not all(
@@ -260,6 +269,7 @@ async def export_bundle(db: AsyncSession, row: ComposerScenario, *,
     # 修复状态走授权投影单源(ready → 投影 None,不带字段)
     projected = await scheme_repair.reasons_for_schemes(
         db, viewer, list(scheme_rows))
+    from ..models.exec_config import ExecConfig
     for s in scheme_rows:
         if s.is_default:
             default_scheme_id = s.scheme_id
@@ -286,6 +296,15 @@ async def export_bundle(db: AsyncSession, row: ComposerScenario, *,
         if reason is not None:
             out["repairStatus"] = "blocked"
             out["repairReason"] = reason
+        # Q04:方案固定的执行配置只带引用(归属层 + 名称),不带内容 ——
+        # 恢复侧按目标项目 / 导入人的同名配置重指,找不到就不固定
+        if s.exec_config_id is not None:
+            cfg = await db.get(ExecConfig, s.exec_config_id)
+            if cfg is not None:
+                out["execConfigRef"] = {
+                    "scope": ("personal" if cfg.principal_id is not None
+                              else "project"),
+                    "name": cfg.name}
         schemes_out.append(out)
 
     return {
@@ -631,6 +650,23 @@ async def _restore_bundle_once(
     restored_scheme_ids: list[str] = []
     restored_bindings = 0
     blocked_schemes: list[str] = []
+    # Q04:方案固定的执行配置按(归属层,名称)重指 —— personal = 导入人
+    # 自己的同名个人配置,project = 目标项目的同名项目配置;没有唯一同名
+    # 行就不固定(不阻断导入:固定不是可执行性的前提,运行时跟项目默认)
+    from ..models.exec_config import ExecConfig as _ExecCfg
+
+    async def _resolve_exec_pin(ref: dict) -> int | None:
+        cond = (_ExecCfg.principal_id == user.id if ref.get("scope")
+                == "personal" else _ExecCfg.project_id == project_id)
+        hits = (await db.execute(
+            select(_ExecCfg.id).where(cond, _ExecCfg.name == ref["name"])
+        )).scalars().all()
+        return int(hits[0]) if len(hits) == 1 else None
+
+    pin_refs = {str(s.get("schemeId")): s["execConfigRef"]
+                for s in schemes if s.get("execConfigRef")}
+    restored_pins = 0
+    unresolved_pins: list[str] = []
     for s in schemes:
         old_scheme_id = str(s.get("schemeId"))
         payload = s["payload"]      # 已在入口规范化(P2-10)
@@ -659,10 +695,16 @@ async def _restore_bundle_once(
             payload=payload,
             repair_status="ready", revision=1,
             account_combo_id=(None if blocked_reason
-                              else combo_map.get(old_scheme_id)))
+                              else combo_map.get(old_scheme_id)),
+            exec_config_id=(await _resolve_exec_pin(pin_refs[old_scheme_id])
+                            if old_scheme_id in pin_refs else None))
         db.add(row)
         await db.flush()
         restored_scheme_ids.append(row.scheme_id)
+        if row.exec_config_id is not None:
+            restored_pins += 1
+        elif old_scheme_id in pin_refs:
+            unresolved_pins.append(row.scheme_id)
         if blocked_reason:
             blocked_schemes.append(row.scheme_id)
             await scheme_repair.mark_blocked(
@@ -698,6 +740,10 @@ async def _restore_bundle_once(
         "blockedSchemes": blocked_schemes,
         "unimportedSchemes": [],
         "skippedCombos": skip_combos,
+        # Q04:包里带固定引用时才报(没有引用的包,报告形状不变)
+        **({"restoredExecConfigPins": restored_pins,
+            "unresolvedExecConfigPins": unresolved_pins}
+           if pin_refs else {}),
     }
     db.add(ScenarioAssetImport(
         project_id=project_id, package_id=package_id,

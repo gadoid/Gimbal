@@ -74,6 +74,8 @@ class ComposerRunScheme(Base):
             ondelete="NO ACTION", deferrable=True, initially="IMMEDIATE",
         ),
         Index("ix_scheme_combo_zone", "project_id", "account_combo_id"),
+        # 反查「哪些方案固定了这份执行配置」(删除闸)
+        Index("ix_scheme_exec_config", "exec_config_id"),
         Index("ix_scheme_scenario_zone", "project_id", "scenario_id"),
         # §20.3 目标 CHECK(列定义先于约束创建):ready ⇒ 无原因;
         # blocked ⇒ 无绑定 + 原因在册。未列状态即违约。
@@ -98,6 +100,14 @@ class ComposerRunScheme(Base):
     # §20.2 显式绑定列:绑定的唯一持久化事实(不进 payload,§16.1)
     account_combo_id: Mapped[int | None] = mapped_column(
         Integer, nullable=True)
+    # Q04(2026-12-22):方案固定的执行配置 —— 可选,显式列(与
+    # account_combo_id 同款:引用不进 payload);不固定 = NULL,运行时跟
+    # 场景所属项目的默认行。FK NO ACTION:被固定的行不可删(删除面先查、
+    # 报 409 exec_config_in_use),所以「固定」不会静默变成「不固定」
+    exec_config_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("exec_configs.id", name="fk_scheme_exec_config",
+                            ondelete="NO ACTION"),
+        nullable=True)
     # §20.3 修复状态(默认仅用于新建;旧行按 §20.5 显式分类)
     repair_status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="ready", server_default="ready")

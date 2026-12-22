@@ -693,6 +693,16 @@ async def delete_exec_config_core(
             detail={"code": "exec_config_in_use",
                     "message": "该执行配置已被集成订阅绑定:请先在订阅里"
                                "重绑其他配置或退订,再删除本行"})
+    # Q04(2026-12-22):被运行方案固定的行同样不可删 —— 删了「固定」就
+    # 静默变成「不固定」(运行时换回项目默认)。先在方案里取消固定;
+    # FK fk_scheme_exec_config NO ACTION 在库层兜底。
+    from ..services.exec_config import pinned_scheme_count
+    if await pinned_scheme_count(db, config_id) > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "exec_config_in_use",
+                    "message": "该执行配置已被运行方案固定:请先在这些方案的"
+                               "设置里取消固定或改固定其他配置,再删除本行"})
     # 审计要的坐标删前取快照:删后提交,行已不在。删成了才留痕
     snapshot = SimpleNamespace(id=row.id, name=row.name,
                                principal_id=row.principal_id,

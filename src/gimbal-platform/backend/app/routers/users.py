@@ -1307,8 +1307,15 @@ async def delete_user(
     await db.execute(
         sa_delete(ConstantEntry).where(ConstantEntry.owner_id == user_id))
     # v2.10 §5:个人执行配置 = 主体资源( principal_id NO ACTION,
-    # 与旧凭证行同口径)—— 用户删除显式收口
+    # 与旧凭证行同口径)—— 用户删除显式收口。
+    # Q04(2026-12-22):被运行方案固定的个人配置随主体删除 —— 存活场景
+    # (publicize / transfer 迁走的、公共的、普通项目的)上的固定先解离
+    # (NULL = 不固定 + revision + 1),否则 fk_scheme_exec_config NO ACTION
+    # 拒绝、整笔处置回滚(与上面组合绑定解离同位;配置本身不复存在,没有
+    # 「待修复」可置,处置后跟场景所属项目的默认行)
     from ..models.exec_config import ExecConfig
+    from ..services.exec_config import release_scheme_pins
+    _released_pins = await release_scheme_pins(db, principal_id=user_id)
     await db.execute(sa_delete(ExecConfig).where(
         ExecConfig.principal_id == user_id))
     # 评审三轮 R3-3:普通项目的晋升申请行(applicant_id NO ACTION,不随
@@ -1370,6 +1377,9 @@ async def delete_user(
                 transferee.display_name or transferee.username
             ) if transferee else None,
             "scenarios": len(scenario_ids),
+            # Q04:解离过的方案固定数(没有解离就不带这个键)
+            **({"released_scheme_pins": _released_pins}
+               if _released_pins else {}),
         },
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

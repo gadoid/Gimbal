@@ -217,6 +217,7 @@
                   :can-edit="capsOf(r).edit"
                   :can-run="capsOf(r).run"
                   :kind="kind"
+                  :project-id="projectId"
                   @update="(sc, patch) => updateScheme(r, sc, patch)"
                 />
               </td>

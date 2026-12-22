@@ -9,7 +9,7 @@
     "src/gimbal-platform/backend/alembic",
     "scripts"
   ],
-  "total": 2846,
+  "total": 2845,
   "files": {
     "scripts/audit_authored_services.py": 6,
     "scripts/audit_snapshot_users.py": 3,
@@ -93,7 +93,7 @@
     "src/gimbal-platform/backend/app/models/auth_account.py": 1,
     "src/gimbal-platform/backend/app/models/board_card.py": 1,
     "src/gimbal-platform/backend/app/models/carry_binding.py": 3,
-    "src/gimbal-platform/backend/app/models/composer_run_scheme.py": 2,
+    "src/gimbal-platform/backend/app/models/composer_run_scheme.py": 1,
     "src/gimbal-platform/backend/app/models/environment.py": 1,
     "src/gimbal-platform/backend/app/models/execution.py": 4,
     "src/gimbal-platform/backend/app/models/integration_task.py": 1,

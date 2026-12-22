@@ -18,11 +18,12 @@
  */
 import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import CaseComposer from '@/views/CaseComposer.vue'
+import { useAuthStore } from '@/stores/auth'
 import * as api from '@/api/scenario-composer'
 import { scenarioCaps } from '@/utils/rowActions'
-import type { SchemeV2 } from '@/api/scenario-composer'
+import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { Scenario } from '@/types/scenario-composer'
 import { _resetEndpointFullCacheForTest } from '@/composables/useEndpointFull'
 
@@ -64,6 +65,12 @@ vi.mock('@/api/service-aliases', () => ({
       kind: 'plate' as const, createdAt: '', updatedAt: '' },
   ])),
 }))
+
+/** 预检通过的最小结论(第三步第二片:弹窗确认前先预检) */
+const PRECHECK_PASS: PrecheckResult = {
+  scenarioId: 'sc-demo', schemeId: 'rs-dft', found: true, schemeFound: true,
+  schemeValid: true, deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
+}
 
 /** V2 fixture:listRunSchemes 保证 default 置顶 */
 const DEFAULT_SCHEME: SchemeV2 = {
@@ -124,6 +131,26 @@ async function mountComposerWithDraft() {
   return w
 }
 
+/** 项目场景版:场景属普通项目 5(auth store 里有它)—— 凭证来源下拉
+ *  (runProjectId != null)与执行配置选择器才渲染。方案卡快捷运行转弹窗
+ *  (第三步第二片)只会发生在项目区。 */
+function mountProjectPage() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().projects = [
+    { id: 5, name: '协作项目', kind: 'normal', role: 'member', isDefault: false }] as never
+  vi.spyOn(api, 'getScenario').mockResolvedValue({ ...sampleScenario(), projectId: 5 })
+  vi.spyOn(api, 'getScenarioDraft').mockResolvedValue({
+    assertion_registry: { entries: [] },
+  } as any)
+  return mount(CaseComposer, {
+    global: {
+      plugins: [pinia],
+      stubs: { teleport: true, ScenarioExportMenu: true, CaseComposerMeta: true },
+    },
+  })
+}
+
 /** 打开运行弹层(顶栏「运行」按钮 — canRun: scenario 已载入 + steps>0) */
 async function openRunDialog(w: ReturnType<typeof mount>) {
   const runBtn = w.find('header .primary-btn')
@@ -178,14 +205,27 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
   it('onRunConfirm 转发 serviceBindings + 溯源两键,无 env、不含退役键', async () => {
     const runScenario = vi.fn().mockResolvedValue({ runId: 'r-1', executionId: 1 })
     vi.spyOn(api, 'runScenario').mockImplementation(runScenario)
+    // 第三步第二片:运行弹窗确认前先预检,结论「通过」运行键才可用
+    const precheckRun = vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
     const w = await mountComposerWithDraft()
     const dlg = await openRunDialog(w)
 
     // 默认方案态绑定行平铺(不折叠),select 直接可寻址
     await dlg.find('.rd-bind-user').setValue('qa1')
+    await flushPromises()                                  // 预检落定 → 运行键可用
+    expect(dlg.find('[data-testid="run-precheck-state"]').text()).toContain('检查通过')
     await dlg.find('[data-testid="run-confirm"]').trigger('click')
     await flushPromises()
 
+    // 预检入参与发起同源:同一个方案、同一份绑定(改完绑定那一次)。按内容
+    // 找而不数次数:本文件用 stubs: { teleport: true } 收回弹层,这个桩在壳
+    // (RunDialog)每次重渲染时都会重建子树,面板跟着重挂 —— 真实的 Teleport
+    // 是原地 patch,不会重挂;重挂后的那次预检是测试环境的现象,不是产品的
+    expect(precheckRun.mock.calls.some(([items]) => JSON.stringify(items) === JSON.stringify([{
+      scenarioId: 'sc-demo', schemeId: 'rs-dft',
+      serviceBindings: { 'fin-service': { alias: 'qa1' } },
+      credentialSource: 'personal',
+    }]))).toBe(true)
     expect(runScenario).toHaveBeenCalledTimes(1)
     const body = runScenario.mock.calls[0][0]
     expect(body.scenarioId).toBe('sc-demo')
@@ -201,11 +241,13 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
   it('stepTo=0 原样上送(0 是合法 halt 索引,不被 falsy 过滤)', async () => {
     const runScenario = vi.fn().mockResolvedValue({ runId: 'r-0', executionId: 2 })
     vi.spyOn(api, 'runScenario').mockImplementation(runScenario)
+    vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
     const w = await mountComposerWithDraft()
     const dlg = await openRunDialog(w)
 
     // stepCount=1:下拉含「运行全部(null)」与「第 1 步后停止(0)」
     await dlg.find('.adv-select').setValue('0')
+    await flushPromises()
     await dlg.find('[data-testid="run-confirm"]').trigger('click')
     await flushPromises()
 
@@ -274,6 +316,29 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     w.unmount()
   })
 
+  it('发起请求带方案版本对(与预检同一个值);被后端判版本冲突时错误码交给弹窗、弹窗不关', async () => {
+    const { ApiError } = await import('@/api/httpError')
+    // 默认方案带版本(自建方案在本文件的夹具里引用了不存在数据集,运行键会禁用)
+    vi.spyOn(api, 'listRunSchemes').mockResolvedValue([
+      { ...DEFAULT_SCHEME, revision: 2, schemeUid: 'u-dft' }, SCHEME_B])
+    const precheckRun = vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
+    const runScenario = vi.spyOn(api, 'runScenario')
+      .mockRejectedValueOnce(new ApiError(409, 'scheme_revision_conflict', '方案已发生变化'))
+    const w = await mountComposerWithDraft()
+    const dlg = await openRunDialog(w)
+    await flushPromises()
+    expect(precheckRun.mock.calls.some(([items]) => items[0]?.expectedRevision === 2
+      && items[0]?.expectedSchemeUid === 'u-dft')).toBe(true)
+    await dlg.find('[data-testid="run-confirm"]').trigger('click')
+    await flushPromises()
+    expect(runScenario).toHaveBeenCalledTimes(1)
+    expect(runScenario.mock.calls[0][0]).toMatchObject({ schemeId: 'rs-dft', expectedRevision: 2, expectedSchemeUid: 'u-dft' })
+    // 被拒:弹窗留着,错误码交给弹窗(面板据此重算预检、出「刷新方案」)
+    expect(w.findComponent({ name: 'RunDialog' }).exists()).toBe(true)
+    expect(w.findComponent({ name: 'RunDialog' }).props('lastRunErrorCode')).toBe('scheme_revision_conflict')
+    w.unmount()
+  })
+
   it('深链 ?runScheme=rs-002 → 自动打开运行弹窗并预选该方案,query 即清', async () => {
     mockRoute.query = { runScheme: 'rs-002' }
     vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario())
@@ -312,6 +377,41 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     expect(routerMock.replace).toHaveBeenCalledWith(expect.objectContaining({
       query: expect.objectContaining({ run: undefined }),   // 防刷新重复弹
     }))
+    w.unmount()
+  })
+
+  it('深链 ?runScheme=rs-002&runCred=project(方案卡快捷运行转弹窗)→ 预选方案、凭证来源起初是项目凭证,预检按它判;query 即清', async () => {
+    mockRoute.query = { runScheme: 'rs-002', runCred: 'project' }
+    vi.spyOn(api, 'getScenarioDraft').mockResolvedValue({
+      assertion_registry: { entries: [] },
+    } as any)
+    const precheckRun = vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
+    const w = mountProjectPage()
+    await flushPromises()
+
+    const dlg = w.findComponent({ name: 'RunDialog' })
+    expect(dlg.props('initialSchemeId')).toBe('rs-002')
+    expect(dlg.props('initialCredentialSource')).toBe('project')
+    // 面板起初选「项目凭证」:用户在快捷运行的小弹层里选了它,转过来不静默换回个人
+    expect((dlg.find('[data-testid="credential-source"]').element as HTMLSelectElement).value)
+      .toBe('project')
+    expect(precheckRun.mock.calls.some(([items]) => items[0]?.credentialSource === 'project')).toBe(true)
+    expect(precheckRun.mock.calls.some(([items]) => items[0]?.credentialSource === 'personal')).toBe(false)
+    expect(routerMock.replace).toHaveBeenCalledWith(expect.objectContaining({
+      query: expect.objectContaining({ runScheme: undefined, runCred: undefined }),
+    }))
+    w.unmount()
+  })
+
+  it('没有 runScheme 时单带 runCred 不预选凭证来源(缺省个人凭证)', async () => {
+    mockRoute.query = { run: '1', runCred: 'project' }
+    vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
+    const w = mountProjectPage()
+    await flushPromises()
+    const dlg = w.findComponent({ name: 'RunDialog' })
+    expect(dlg.props('initialCredentialSource')).toBeNull()
+    expect((dlg.find('[data-testid="credential-source"]').element as HTMLSelectElement).value)
+      .toBe('personal')
     w.unmount()
   })
 })

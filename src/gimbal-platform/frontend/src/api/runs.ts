@@ -18,6 +18,9 @@ export interface PreviewRequest {
   /** 执行配置分层②:显式选定(缺省 = 默认链,默认配置占 env 位④/
    *  私有区 carry);与执行同链 */
   execConfigId?: number
+  /** Q04:「跟随项目默认」压过方案固定(与发起请求 execConfigMode 同一个
+   *  字段);与 execConfigId 同发 422 */
+  execConfigMode?: 'project_default'
   /** 方案版本校验(2026-12-16 第五份评审,与发起请求同一个字段):带了就与
    *  库里的当前版本比,不一致 409 scheme_revision_conflict(待修复闸之后);
    *  缺省 = 不校验。与 expectedSchemeUid 成对(第六份评审:版本 = 实体 + 修订) */
@@ -102,6 +105,10 @@ export interface EffectiveConfigPreview {
   /** schemeId="raw"(零方案裸配方)专属:carry 关闭,不装配(派发同款);
    *  空的 carry / carryDefaults 不等于「未配置 carry」 */
   carrySkipped?: boolean
+  /** Q04:这次生效的执行配置是哪一行(显式或项目默认行;null = 无配置)与
+   *  由谁定(scheme / personal / project / project_default;无配置为 null) */
+  execConfigId?: number | null
+  execConfigSource?: 'scheme' | 'personal' | 'project' | 'project_default' | null
   /** 参与者(映射来源第一步,2026-12-17):步骤引用到的参与者标签逐个列出,
    *  identity = 解析到的身份条目,null = 缺口(只展示不抛;真拒在派发 409
    *  participant_unmapped)。没有参与者的场景不带这个键 */

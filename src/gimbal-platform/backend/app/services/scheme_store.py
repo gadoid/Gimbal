@@ -57,9 +57,11 @@ def normalized(payload: dict | None) -> dict:
 
     UPC M2(§16.1):``accountComboId`` 恒剥 —— 绑定走显式列,
     payload 不保存(入参残留/历史行/直写一律剥离,无第二事实源)。
+    Q04(2026-12-22)同款:``execConfigId`` 走显式列 ``exec_config_id``。
     """
     p = dict(payload or {})
     p.pop("accountComboId", None)
+    p.pop("execConfigId", None)
     out = dict(_EMPTY_PAYLOAD)
     out.update({k: v for k, v in p.items() if k in out})
     # 旧形状兼容:只有 dataSetIds(整库语义)而无行级选择时,合成
@@ -124,6 +126,8 @@ def _to_wire(row: ComposerRunScheme, *,
         "name": row.name,
         "isDefault": bool(row.is_default),
         "accountComboId": row.account_combo_id,
+        # Q04:方案固定的执行配置(显式列;None = 不固定,运行时跟项目默认)
+        "execConfigId": row.exec_config_id,
         "repairStatus": row.repair_status,
         "repairReason": (repair_reason if row.repair_status == "blocked"
                          else None),
@@ -174,6 +178,7 @@ async def create_scheme(
     db: AsyncSession, scenario_id: str, *,
     name: str, payload: dict, is_default: bool = False,
     account_combo_id: int | None = None,
+    exec_config_id: int | None = None,
 ) -> dict:
     if not is_default and name == DEFAULT_SCHEME_NAME:
         raise ValueError("name_conflict")
@@ -194,6 +199,7 @@ async def create_scheme(
         # 状态机 [*] → Ready),修复状态不接受调用方指定
         repair_status="ready",
         account_combo_id=account_combo_id,
+        exec_config_id=exec_config_id,
         payload=_sanitize_default(payload) if is_default else normalized(payload),
     )
     db.add(row)
@@ -330,11 +336,13 @@ async def update_scheme(
     db: AsyncSession, scenario_id: str, scheme_id: str, *,
     name: str | None, payload: dict | None,
     account_combo_id: Any = _UNSET,
+    exec_config_id: Any = _UNSET,
     expected_revision: int | None = None,
 ) -> dict:
     """方案保存(整稿 PUT)。``account_combo_id``:_UNSET = 调用方未传
     (保留存量);None = 解绑;int = 换绑 —— 绑定与 revision 同事务
-    (§16.1)。blocked 方案的绑定改动由 ck_scheme_combo_repair 在库层
+    (§16.1)。``exec_config_id`` 同一组语义(Q04:None = 取消固定;int =
+    固定为该行;不传不动)。blocked 方案的绑定改动由 ck_scheme_combo_repair 在库层
     拒绝(普通 PATCH 不得清除阻塞,§20.3)—— 修复命令经
     ``services.scheme_repair`` 专用路径,不经此处。
 
@@ -380,6 +388,10 @@ async def update_scheme(
             # (库层 ck_scheme_combo_repair 兜底;此处先行给人话错误)
             raise ValueError("scheme_repair_required")
         row.account_combo_id = account_combo_id
+    if exec_config_id is not _UNSET:
+        # Q04:固定 / 取消固定(可空性由路由层 require_exec_config_bindable
+        # 先校验;修复状态机只管组合,固定与 blocked 互不相干)
+        row.exec_config_id = exec_config_id
     row.revision += 1
     await db.commit()
     return _to_wire(row)
@@ -406,9 +418,10 @@ async def copy_schemes(
     (scenario, name) 唯一索引);整组替换保证 dst ≡ src(含默认方案的
     payload 定制)。
 
-    UPC M2(§5.1/§20.3):**绑定恒剥**(副本 = 新建,不携带组合引用);
-    **阻塞继承** —— 源 blocked 则副本 blocked(同原因),普通复制
-    不得通过空绑定清除 blocked;源 ready(含空绑定)副本 ready。
+    UPC M2(§5.1/§20.3):**绑定恒剥**(副本 = 新建,不携带组合引用;
+    Q04 方案固定的执行配置同款恒剥 —— 副本不固定,运行时跟副本所属
+    项目的默认行);**阻塞继承** —— 源 blocked 则副本 blocked(同原因),
+    普通复制不得通过空绑定清除 blocked;源 ready(含空绑定)副本 ready。
     新 scheme_uid 由库默认生成(不可复用身份,删除重建是新身份)。
 
     返回 ``{源 scheme_id: 副本 scheme_id}``(1C:fork 按它确定性重挂

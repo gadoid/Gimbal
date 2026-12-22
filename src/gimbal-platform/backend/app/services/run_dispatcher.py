@@ -1065,6 +1065,9 @@ async def dispatch_target(
     _req_exec_id, _exec_cfg = await _resolve_dispatch_exec_cfg(
         db, user_id, req, target=target, token=token, exec_replay=exec_replay,
         scen_project_id=_scen_project_id, ctx=_ctx)
+    # Q04:生效配置由谁定(scheme / personal / project / project_default;
+    # 无上下文的路径不知道,快照里就不带这个键)
+    _exec_source = _ctx.exec_config_source if _ctx is not None else None
 
     # authz M2a S6:绑定校验先行(§8.2 标签解析要吃有效身份集合)
     _bindings = await _validated_bindings(db, req, ctx=_ctx)
@@ -1098,6 +1101,7 @@ async def dispatch_target(
                 "identity_combo_missing",
                 f"方案绑定的账户组合 #{_gate_scheme.account_combo_id}"
                 "已不存在,请重新绑定组合(§3.2)",
+                extra={"comboId": _gate_scheme.account_combo_id},
             )
         _bindings = pad_bindings(_bindings, _combo)
 
@@ -1194,7 +1198,8 @@ async def dispatch_target(
             row_bindings_cfg=row_bindings_cfg, bindings=_bindings,
             slot_map=_slot_map, exec_carry=_exec_carry,
             exec_removals=_exec_removals, circled=_circled,
-            req_exec_id=_req_exec_id, env_choice=env_choice,
+            req_exec_id=_req_exec_id, exec_source=_exec_source,
+            env_choice=env_choice,
             env_warnings=env_warnings,
             skipped_while_degraded=skipped_while_degraded,
             params_mode=_params_mode, skip_carry=_skip_carry,
@@ -1337,6 +1342,7 @@ async def _resolve_dispatch_context(
                 k: b.model_dump(by_alias=True)
                 for k, b in (req.service_bindings or {}).items()},
             exec_config_id=getattr(req, "exec_config_id", None),
+            exec_config_mode=getattr(req, "exec_config_mode", None),
             exec_choice_project_id=_proj,
             credential_source=getattr(req, "credential_source", None))
     except ExecConfigNotFound as e:
@@ -1345,7 +1351,9 @@ async def _resolve_dispatch_context(
         raise Conflict(e.code, e.message,
                        extra={"service": e.service, "alias": e.alias}) from None
     except ComboMissing as e:
-        raise Conflict("identity_combo_missing", str(e)) from None
+        # 带 comboId:与预检一致,界面据它直接定位到要修的组合
+        raise Conflict("identity_combo_missing", str(e),
+                       extra={"comboId": e.combo_id}) from None
     except ParticipantLabelClash as e:
         # 声明的参与者标签与登记的身份条目同名(「后登记撞名」):预检
         # contextError、生效预览 409 同码
@@ -1383,7 +1391,9 @@ async def _resolve_dispatch_exec_cfg(
     编排调用按 ``exec_config_not_found`` 失败,不降级。
     ④ 分层:``exec_replay``(重跑)传入终值快照 —— 不回查配置行、
     不走解析(§7:配置后改不影响历史执行)。返回 (req_exec_id, exec_cfg)。
-    ``ctx`` 在场(新鲜发起的库场景路径)= 直接取上下文里的那份。
+    ``ctx`` 在场(新鲜发起的库场景路径)= 直接取上下文里的那份(已含
+    Q04 的优先级:请求显式 > 方案固定 > 项目默认,``ctx.exec_config_id``
+    = 生效的显式行 id,方案固定时即固定的那一行)。
     """
     if ctx is not None:
         return ctx.exec_config_id, ctx.exec_cfg
@@ -1953,7 +1963,8 @@ def _dispatch_config_json(
     *, run_id: str, req: RunRequest, target: RunTarget,
     scenario_payload: dict, auth_aliases: list,
     cred_project_id: int | None, row_bindings_cfg: dict, bindings: dict,
-    slot_map: dict, exec_carry, exec_removals, circled, req_exec_id, env_choice,
+    slot_map: dict, exec_carry, exec_removals, circled, req_exec_id,
+    exec_source: str | None, env_choice,
     env_warnings, skipped_while_degraded, params_mode: bool,
     skip_carry: bool, chain: str, trace: dict | None,
 ) -> dict:
@@ -2003,6 +2014,12 @@ def _dispatch_config_json(
         "execCircledAliases": sorted(circled),
         **({"execConfigId": req_exec_id}
            if req_exec_id is not None else {}),
+        # Q04:生效配置由谁定(scheme = 方案固定 / personal、project = 请求
+        # 显式 / project_default = 场景所属项目的默认行;执行记录「这次按
+        # 哪份配置跑的、谁定的」)。没有上下文的路径(回放 / graph / 临时)
+        # 不带这个键
+        **({"execConfigSource": exec_source}
+           if exec_source is not None else {}),
         # S2.1 环境选择快照(environmentId/environmentSource;无环境
         # 时键缺席)—— 重跑按此回放
         **env_choice.snapshot(),

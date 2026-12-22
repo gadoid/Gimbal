@@ -20,11 +20,13 @@ import { genEntryId } from '@/utils/assertion-registry'
 import { useRunAssembly } from '@/composables/useRunAssembly'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { scenarioCaps } from '@/utils/rowActions'
-import { composerUrl, scenarioAssertionsUrl } from '@/utils/links'
+import { composerRunSchemeUrl, composerUrl, scenarioAssertionsUrl } from '@/utils/links'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
 import SchemeDataSection from '@/components/schemes/SchemeDataSection.vue'
 import SchemeInjectionSection from '@/components/schemes/SchemeInjectionSection.vue'
 import SchemeRunConfigSection from '@/components/schemes/SchemeRunConfigSection.vue'
+import SchemeExecConfigSection from '@/components/schemes/SchemeExecConfigSection.vue'
+import { useExecConfigNames } from '@/composables/useExecConfigNames'
 
 const route = useRoute()
 const router = useRouter()
@@ -96,6 +98,25 @@ const draftParallel = computed<number>({
   set: (v) => { if (draft.value) draft.value.options.parallel = v },
 })
 
+// ── 固定执行配置(第三步第二片 Q04,台账 §3.141)─────────────────────
+// 方案固定哪一套执行配置:显式列 execConfigId,随方案「保存」整包 PUT
+// (null / 缺键 = 取消固定);深 watch 即脏。能固定的只有本人的个人配置与
+// 场景所属项目的项目配置(清单与后端写面校验同口径)。
+const draftExecConfigId = computed<number | null>({
+  get: () => draft.value?.execConfigId ?? null,
+  // 没变不写:wire 缺键的方案赋 null 会新增一个键,深 watch 把方案白白弄脏
+  set: (v) => {
+    if (draft.value && (draft.value.execConfigId ?? null) !== v) draft.value.execConfigId = v
+  },
+})
+/** 场景所属项目(项目配置只能固定本项目的);没有项目 = 只列个人配置 */
+const projectId = computed<number | null>(() => scenario.value?.projectId ?? null)
+/** 左栏「固定 · 某某」的名字(与固定控件的清单同两处来源;对不上按 id 点名)。
+ *  场景详情没回之前不取(等知道是哪个项目再取一次) */
+const namesProjectId = computed<number | null | undefined>(() =>
+  scenario.value ? (scenario.value.projectId ?? null) : undefined)
+const { nameOf: execConfigNameOf } = useExecConfigNames(namesProjectId)
+
 async function saveScheme() {
   if (!canEdit.value) return   // 只读态兜底
   if (!draft.value || saving.value) return
@@ -122,11 +143,21 @@ async function saveScheme() {
       dirty.value = false
       toast.error('方案已被他人修改,已刷新为最新内容,请重新编辑保存')
     } else {
-      toast.error(`保存方案失败:${e instanceof Error ? e.message : String(e)}`)
+      toast.error(`保存方案失败:${saveErrorHint(e)}`)
     }
   } finally {
     saving.value = false
   }
+}
+
+/** 保存失败的话:固定了不能固定的执行配置(不存在 / 不是本人的个人行、不是
+ *  本项目的项目行)时补一句去处 —— 草稿保留,在「执行配置」里重新选即可 */
+function saveErrorHint(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e)
+  const code = (e as { code?: string } | null)?.code
+  return code === 'run_scheme_exec_config_not_found' || code === 'run_scheme_exec_config_scope_mismatch'
+    ? `${message} — 请在「执行配置」里重新选择(不固定,或选你有权使用的配置)`
+    : message
 }
 
 function discardDraft() {
@@ -383,6 +414,7 @@ async function onDeleteDataSet(datasetId: string) {
         :selected-id="selectedId"
         :loading="loading"
         :readonly="!canEdit"
+        :exec-config-name-of="execConfigNameOf"
         @select="onSelect"
         @create="onCreate"
         @rename="onRename"
@@ -404,12 +436,13 @@ async function onDeleteDataSet(datasetId: string) {
               <Button v-if="canEdit" data-testid="discard-scheme" size="sm" variant="outline"
                 :disabled="!dirty" @click="discardDraft">放弃</Button>
               <!-- 阶段③:RunDialog v2 深链 — ?runScheme= 选中方案 id,编排器
-                   onMounted 打开弹窗并预选(读后 replace 清 query)。composerUrl
-                   已含 ?step=1,故用 & 追加。dirty 禁用:跑的须与看见的一致;
+                   onMounted 打开弹窗并预选(读后 replace 清 query;链接拼法在
+                   utils/links 的 composerRunSchemeUrl,与方案卡快捷运行转弹窗
+                   同一个)。dirty 禁用:跑的须与看见的一致;
                    运行位独立于编辑位(只读成员可跑) -->
               <Button v-if="canRun" data-testid="run-scheme"
                 :disabled="dirty" title="先保存再运行"
-                @click="router.push(composerUrl(scenarioId) + '&runScheme=' + encodeURIComponent(draft.schemeId))">▶ 运行此方案</Button>
+                @click="router.push(composerRunSchemeUrl(scenarioId, draft.schemeId))">▶ 运行此方案</Button>
             </div>
           </header>
           <!-- 编辑区:只读态整体禁用(fieldset disabled 一刀切,各分区不再各自判权) -->
@@ -435,6 +468,12 @@ async function onDeleteDataSet(datasetId: string) {
               @manage="onManageAssertions"
             />
             <p v-if="draft.isDefault" class="hint">默认方案不可编辑数据区(始终全量基线执行)。</p>
+            <!-- 执行配置区(第三步第二片 Q04):所有方案可见(default 亦然)—
+                 固定哪一套执行配置;变更直写 draft.execConfigId,深 watch 即脏 -->
+            <SchemeExecConfigSection
+              v-model="draftExecConfigId"
+              :project-id="projectId"
+            />
             <!-- 运行配置区:所有方案可见(default 亦然,spec §6)— 绑定/参数/
                  预埋均为方案级字段;变更经 update:* 直写 draft,深 watch 即脏 -->
             <SchemeRunConfigSection

@@ -286,16 +286,21 @@
       :running="runDispatching"
       :last-run-id="lastRunId"
       :last-run-error="lastRunError"
+      :last-run-error-code="lastRunErrorCode"
       :step-orchestration-names="stepNames"
       :schemes="runSchemes"
       :initial-scheme-id="initialSchemeId"
+      :initial-credential-source="initialCredentialSource"
       :service-rows="runServiceRows"
       :assertion-entries="registry.entries"
       :dead-entry-ids="deadEntryIds"
       :project-id="runProjectId"
+      :exec-picker="true"
+      :precheck="true"
       @close="closeRunDialog"
       @confirm="onRunConfirm"
       @save-as-scheme="onSaveAsScheme"
+      @refresh-schemes="onRefreshRunSchemes"
     />
 
     <!-- ═══════ 另存为 / 顶栏复制:统一走选目标项目弹窗 ═══════ -->
@@ -599,15 +604,20 @@ const readonlyTitle = computed(() => {
     : '场景详情加载失败,保持只读;请刷新重试'
 })
 /** 深链预选(方案工作台「▶ 运行此方案」,阶段③):?runScheme=rs-xxx 传入;
+ *  ?runCred=project 一并预选项目凭证(第三步第二片:方案卡快捷运行转弹窗)。
  *  关窗即清 — 深链语义是一次性的,再次从「运行」入口打开不复活旧预选。 */
 const initialSchemeId = ref<string | null>(null)
+const initialCredentialSource = ref<'personal' | 'project' | null>(null)
 function closeRunDialog() {
   runDialogOpen.value = false
   initialSchemeId.value = null
+  initialCredentialSource.value = null
 }
 const runDispatching = ref(false)
 const lastRunId = ref<string | null>(null)
 const lastRunError = ref<string | null>(null)
+/** 最近一次发起被拒的错误码(弹窗据此在「方案对不上」时重算预检;台账 §3.141) */
+const lastRunErrorCode = ref<string | null>(null)
 
 const canRun = computed(() => !!scenario.value && steps.value.length > 0 && runAllowed.value)
 
@@ -624,7 +634,19 @@ const {
   load: loadRunAssembly,
   dispatch: dispatchRunAssembly,
   saveAsScheme: saveAsSchemeViaAssembly,
+  refreshSchemes: refreshRunSchemes,
 } = useRunAssembly(scenarioId)
+
+/** 运行弹窗的「刷新方案」(第三步第二片):预检判弹窗手里的方案表旧了
+ *  (方案在别处改过 / 被删)。重取方案表回填 schemes —— 面板按新表重选,
+ *  结论条按新的方案指纹自动重算;取不到只提示,弹窗留着。 */
+async function onRefreshRunSchemes() {
+  try {
+    await refreshRunSchemes()
+  } catch {
+    toast.error('方案表重取失败,请稍后重试')
+  }
+}
 
 /** 打开运行弹框:dirty 时先 flush 落库(运行按 scenarioId 取服务端版本,
  *  不 flush 则跑的是最后一次保存的旧编排);flush 失败中止 — 宁可不跑,
@@ -866,6 +888,7 @@ onMounted(async () => {
   if (wantsFocus) focusJump.value = { stepIdx: fs, strategyIdx: fy }
   // 工作台「▶ 运行此方案」深链(阶段③):?runScheme=rs-xxx 打开弹窗并预选;
   // 场景详情页「配置运行…」深链:?run=1 只打开弹窗、不预选(到了就选)。
+  // 方案卡快捷运行转弹窗(第三步第二片)再带 ?runCred=project 预选项目凭证。
   // 前提:深链仅 onMounted 首载可达(draft 刚加载,dirty 恒 false),故
   // 直开弹窗不经 openRunDialog 的 dirty-flush;若未来把深链入口扩展到
   // 已加载页面(如页内跳转),必须改走 openRunDialog() 复用落库守卫。
@@ -873,12 +896,14 @@ onMounted(async () => {
   // watch(runDialogOpen) 统一拉取,到达后 RunDialog 的 schemes watch
   // 按 initialSchemeId 落位预选(列表先空不丢预选)。
   const runSchemeQ = route.query.runScheme
+  const runCredQ = route.query.runCred
   const wantsRun = route.query.run === '1'
   if ((typeof runSchemeQ === 'string' && !!runSchemeQ) || wantsRun) {
     runDialogOpen.value = true
     initialSchemeId.value = typeof runSchemeQ === 'string' && runSchemeQ ? runSchemeQ : null
+    initialCredentialSource.value = runSchemeQ && runCredQ === 'project' ? 'project' : null
     router.replace({
-      query: { ...route.query, runScheme: undefined, run: undefined } })
+      query: { ...route.query, runScheme: undefined, runCred: undefined, run: undefined } })
   }
   // 目录名非阻塞拉取(fire-and-forget, 不 await):到达晚于下方首次
   // checkSystemMismatch → 由 watch 重算;失败静默降级。
@@ -1433,6 +1458,7 @@ async function onRunConfirm(
   }
   runDispatching.value = true
   lastRunError.value = null
+  lastRunErrorCode.value = null
   try {
     // RunRequest 装配收编在 useRunAssembly.dispatch(spec §6 配方键);
     // 本页只保留 composer 专属的后半段:toast + 关窗 + 800ms 导航延时
@@ -1463,6 +1489,7 @@ async function onRunConfirm(
     }, 800)
   } catch (e) {
     lastRunError.value = (e as Error).message
+    lastRunErrorCode.value = e instanceof ApiError ? String(e.code) : null
     showError('运行', undefined, (e as Error).message)
     runDispatching.value = false
   }

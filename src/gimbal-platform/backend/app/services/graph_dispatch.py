@@ -151,7 +151,11 @@ async def resolve_graph_units(
             "unit": unit,
             "scenario_row": scen,
             "composed": composed,
-            # 方案不携带环境链位(§8.2):环境解析走标签链单源
+            # 方案不携带环境链位(§8.2):环境解析走标签链单源。
+            # 方案 wire(dict)随行带出:单元的生效执行上下文读它固定的执行
+            # 配置(Q04 —— 与库场景同一个解析入口;组合已在上面的绑定里垫过,
+            # 解析器对 dict 不再垫)
+            "scheme": scheme,
         })
     return resolved
 
@@ -174,14 +178,15 @@ async def resolve_unit_contexts(
     标签在这里各解析一次;派发前判定(pre_dispatch_check)与物化共用
     同一份,不再各写一遍。
 
-    执行配置取**单元场景所属项目**的默认行(单元没有显式选定的配置);
-    方案显式绑定的账户组合已在 resolve_graph_units 垫进单元绑定,这里
-    不再垫。领域结论与库场景派发面同码,抛 :class:`GraphDispatchError`
-    (带 ``code`` 与单元 ref):执行配置不可用、绑定别名失效、参与者
-    缺口 / 撞名 / 映射失效。参与者此前在这些入口上被整体拒绝
-    (``participant_unsupported``),现在与库场景同一份结论。标签混拼不抛,
-    带在上下文里(``env`` 为 None、``env_mixed``),由调用面按各自的位置判
-    (派发前与物化时同一句;重放快照整图生效时不判)。"""
+    执行配置:方案固定了就用固定的(Q04,按「显式」过 use 面 —— 固定的行
+    发起人用不了照拒),没有固定取**单元场景所属项目**的默认行(单元没有
+    请求显式选定的配置);方案显式绑定的账户组合已在 resolve_graph_units
+    垫进单元绑定,这里不再垫。领域结论与库场景派发面同码,抛
+    :class:`GraphDispatchError`(带 ``code`` 与单元 ref):执行配置不可用、
+    绑定别名失效、参与者缺口 / 撞名 / 映射失效。参与者此前在这些入口上被
+    整体拒绝(``participant_unsupported``),现在与库场景同一份结论。标签混拼
+    不抛,带在上下文里(``env`` 为 None、``env_mixed``),由调用面按各自的
+    位置判(派发前与物化时同一句;重放快照整图生效时不判)。"""
     from .exec_config import ExecConfigNotFound
     from .execution_context import (
         ParticipantBindingStale,
@@ -198,7 +203,8 @@ async def resolve_unit_contexts(
             ctx = await resolve_effective_context(
                 db, user_id=owner_id,
                 scenario_payload={"definition": r["composed"]},
-                project_id=r["scenario_row"].project_id, scheme=None,
+                project_id=r["scenario_row"].project_id,
+                scheme=r.get("scheme"),
                 request_bindings=unit_merged_bindings(graph_req, r["unit"]))
         except ExecConfigNotFound as e:
             raise GraphDispatchError(
@@ -609,14 +615,15 @@ async def materialize_graph(
     unit_auths = await unit_exec_auths(
         db_module.SessionLocal, owner_id, ctxs, cred_project_id=cred_project_id)
 
-    # 0072(计划切片 2):graph 单元自治 + 项目默认配置 —— 各单元按
-    # **单元场景所属项目**的项目默认行(load_choice 单源,同手动执行;
-    # 无默认行 = 无配置层)。默认行存在而发起人无 use 面 → 拒(fail-
-    # closed,「默认失权被拒」),编排面按 exec_config_not_found 失败。
-    # 本片消费默认配置的 **carry 层**(覆盖/删除,验收 6 的 region/
+    # 0072(计划切片 2):graph 单元自治 —— 各单元按**单元场景所属项目**的
+    # 项目默认行(load_choice 单源,同手动执行;无默认行 = 无配置层);方案
+    # 固定了执行配置的单元用固定的那一行(Q04,解析器已按「显式」处理)。
+    # 默认行存在而发起人无 use 面 → 拒(fail-closed,「默认失权被拒」),
+    # 编排面按 exec_config_not_found 失败。
+    # 本片消费配置的 **carry 层**(覆盖/删除,验收 6 的 region/
     # timeout/locale 一致性)与参与者映射(并进换算表,随凭证装载);
-    # 默认行的旧换用绑定与库场景同口径 —— 只在显式选定配置时生效,单元
-    # 没有显式选择,不换用;圈定对编排单元不设闸(与此前一致)。
+    # 默认行的旧换用绑定与库场景同口径 —— 只在显式选定(或方案固定)配置
+    # 时生效,否则不换用;圈定对编排单元不设闸(与此前一致)。
     from .exec_config import carry_overrides_for, carry_removals_for
     unit_exec: list[dict] = []
     for ctx in ctxs:

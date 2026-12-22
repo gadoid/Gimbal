@@ -184,6 +184,13 @@ def _relax_project_zone(eng) -> None:
         conn.exec_driver_sql(
             "ALTER TABLE composer_run_schemes "
             "DROP CONSTRAINT IF EXISTS ck_scheme_combo_repair")
+        # 0082:方案固定执行配置的外键(→ exec_configs,NO ACTION)会挡住链上
+        # 0053 downgrade 的 drop_table(exec_configs)—— 不升到 head 的窗口
+        # 用例走不到 0082 的降级腿,时代造形先摘外键(列留着:ORM 造数按
+        # 当前模型写入);升到 head 时 0082 按存在性守卫真实补回
+        conn.exec_driver_sql(
+            "ALTER TABLE composer_run_schemes "
+            "DROP CONSTRAINT IF EXISTS fk_scheme_exec_config")
 
 
 def _strip_upc_shapes(eng) -> None:
@@ -206,6 +213,11 @@ def _strip_upc_shapes(eng) -> None:
             conn.exec_driver_sql(
                 f"ALTER TABLE composer_run_schemes "
                 f"DROP COLUMN IF EXISTS {c} CASCADE")
+        # 0082:方案固定执行配置的外键同样会挡 0053 downgrade 的
+        # drop_table(exec_configs);随列一并摘除(升到 head 时 0082 补回)
+        conn.exec_driver_sql(
+            "ALTER TABLE composer_run_schemes "
+            "DROP CONSTRAINT IF EXISTS fk_scheme_exec_config")
         conn.exec_driver_sql(
             "ALTER TABLE suite_members DROP COLUMN IF EXISTS project_id CASCADE")
         for c in ("project_uid", "owner_id", "is_default", "status"):

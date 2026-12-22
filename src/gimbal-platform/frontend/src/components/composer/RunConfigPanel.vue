@@ -19,6 +19,17 @@
   显式绑定 / 降级 / 总量闸 / 失效判定等纯函数来自 utils/run-bindings.ts
   (单源,§1.5);死集输入 = 宿主传入的 deadEntryIds(useInjectableSurface
   的唯一派生,本组件不复算)。
+
+  第三步第二片(台账 §3.141;两个可选能力,弹层壳开、右栏内嵌不开):
+  - execPicker:面板里带执行配置选择器(components/runs/ExecConfigPicker),
+    选择进 confirm 载荷(RunConfirmOpts.execConfigId / execConfigMode)、预检
+    与生效预览 —— 三处同一个值。右栏内嵌时整批共用的配置由执行器启动条
+    持有(execConfigId prop 只透传给预览),与此前一致。
+  - precheck:确认前先预检(utils/run-precheck 拼入参,与发起同源),结论条
+    三态 —— 通过 → 运行键可用;未过 → 逐行原因 + 去处 + 「重新检查」;没
+    完成 → 「重新检查」。按入参指纹去重(改次数、并发不重算),检查期间运行
+    键禁用,晚到的旧结论不盖掉新选择(序号)。预检、预览与执行器同一套
+    文字(views/runner/precheckLines)。
 -->
 <template>
   <div class="rc-panel">
@@ -208,6 +219,24 @@
       </select>
     </section>
 
+    <!-- 执行配置(第三步第二片):这次执行用哪一套 —— 跟随(方案固定了用固定
+         的那一行,否则项目默认)/ 明确跟随项目默认 / 显式选项目配置或我的
+         配置。与凭证来源同样是执行级的选择,两条方案路径都带 -->
+    <section v-if="execPicker && selected" class="run-section">
+      <label class="run-label" for="run-exec-config">执行配置 <span class="muted small">(换用、圈定与 carry 覆盖都来自选定的那一套)</span></label>
+      <ExecConfigPicker
+        id="run-exec-config"
+        v-model="execChoice"
+        testid="run-exec-config"
+        :personal="personalConfigs"
+        :project="projectConfigs"
+        :pinned="pinned"
+      />
+      <p class="muted small rd-exec-note">
+        「跟随」= 方案固定了执行配置就用它的,没有固定就跟项目默认;选一套 = 那一套的换用、圈定与 carry 覆盖都生效。
+      </p>
+    </section>
+
     <!-- 错误显示 -->
     <div v-if="lastRunError" class="run-error">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -229,6 +258,69 @@
         <div class="success-msg">runId: <code>{{ lastRunId }}</code></div>
       </div>
     </div>
+
+    <!-- 预检结论条(precheck 开):与执行器卡片同一套文字。通过 = 发起会被
+         放行;未过 = 逐行原因 + 去处;没完成 = 没有结论(预检服务没应答、
+         部署地址查表失败),重新检查即可。要修的多在别的页面,修完回来结论
+         不会自己变 —— 「重新检查」按当前入参重算 -->
+    <section v-if="precheck && selected" class="run-section rd-precheck" data-testid="run-precheck">
+      <div class="rd-precheck-head">
+        <span class="rd-precheck-title" :class="`is-${precheckState}`" data-testid="run-precheck-state">
+          <template v-if="precheckState === 'checking'">检查中…</template>
+          <template v-else-if="precheckState === 'pass'">检查通过 — 发起会被放行</template>
+          <template v-else-if="precheckState === 'blocked'">检查未过 — 发起会被拦</template>
+          <template v-else>检查没完成 — 没有结论,不会发起</template>
+        </span>
+        <span v-if="precheckResult" class="muted small rd-precheck-config" data-testid="run-precheck-config">
+          执行配置:{{ effectiveLabel }}
+        </span>
+        <button
+          v-if="precheckState !== 'checking'" type="button" class="ghost-btn rd-recheck"
+          data-testid="run-precheck-retry" @click="runPrecheck(true)"
+        >重新检查</button>
+        <button
+          v-if="schemesStale" type="button" class="ghost-btn rd-recheck"
+          data-testid="run-precheck-refresh-schemes" @click="emit('refreshSchemes')"
+        >刷新方案</button>
+      </div>
+      <p
+        v-if="precheckState === 'incomplete' && precheckResult?.checkError"
+        class="rd-precheck-line"
+        data-testid="run-check-error"
+      >{{ precheckResult.checkError.message ?? '预检没有完成' }} — 不是配置问题,稍后重新检查。</p>
+      <ul v-if="precheckState === 'blocked' && lineItem" class="rd-precheck-lines">
+        <template v-if="precheckResult?.contextError">
+          <li class="rd-precheck-line" data-testid="run-context-error">
+            {{ contextErrorText(lineItem) }}
+            <a v-if="contextErrorFixHref(lineItem)" class="rd-link" @click="go(contextErrorFixHref(lineItem)!)">{{ contextErrorFixLabel(lineItem) }}</a>
+          </li>
+        </template>
+        <template v-else-if="precheckResult?.execConfigError">
+          <li class="rd-precheck-line" data-testid="run-exec-config-error">{{ execConfigErrorText(lineItem) }}</li>
+        </template>
+        <template v-else>
+          <li
+            v-for="line in blockingLines" :key="line.key" class="rd-precheck-line"
+            :data-testid="line.testid"
+          >{{ line.text }}<a v-if="line.href" class="rd-link" @click="go(line.href)">{{ line.link ?? '去处理 ↗' }}</a></li>
+          <li v-if="blockingLines.length === 0" class="rd-precheck-line">
+            这个方案跑不了,换一个方案就能跑。
+            <a class="rd-link" @click="goWorkbench()">去方案工作台修复 ↗</a>
+          </li>
+          <li v-if="precheckResult?.schemeFound === false" class="rd-precheck-line">
+            点「刷新方案」重取方案表,再选一个方案。
+          </li>
+        </template>
+      </ul>
+      <p
+        v-if="precheckResult?.builtinAuthShadowed?.length" class="rd-precheck-line is-warn"
+        data-testid="run-precheck-shadowed"
+      >此场景依赖属主的内置凭证({{ precheckResult.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;<a class="rd-link" href="/profile/credentials">去「我的凭证」补齐 ↗</a></p>
+      <p
+        v-for="(w, wi) in precheckResult?.envWarnings ?? []" :key="wi"
+        class="rd-precheck-line is-warn"
+      >{{ w }}</p>
+    </section>
 
     <!-- footer(摘要 + 确认/取消):仅弹层壳渲染;右栏内嵌时面板的任何改动
          经 change 事件即时交给宿主(执行器存回它自己的队列条),由宿主发起 -->
@@ -259,7 +351,7 @@
         <button
           class="primary-btn"
           data-testid="run-confirm"
-          :disabled="running || (selected !== null && !selected.isDefault && schemeInvalid(selected))"
+          :disabled="running || (selected !== null && !selected.isDefault && schemeInvalid(selected)) || runGated"
           @click="onConfirm"
         >
           <svg v-if="!running" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
@@ -285,7 +377,8 @@
       :service-bindings="previewBindings"
       :env-names="previewEnvNames"
       :credential-source="projectId != null ? credentialSource : undefined"
-      :exec-config-id="execConfigId ?? undefined"
+      :exec-config-id="execReq.execConfigId ?? undefined"
+      :exec-config-mode="execReq.execConfigMode ?? undefined"
       :expected-revision="selected?.revision"
       :expected-scheme-uid="selected?.schemeUid"
       @close="previewOpen = false"
@@ -299,9 +392,22 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
+import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
 import { listAllAliases, type ServiceAliasRow } from '@/api/service-aliases'
-import type { DataSetSelection, ServiceBinding, SchemeV2 } from '@/api/scenario-composer'
-import { EMPTY_RUN_OPTIONS } from '@/api/scenario-composer'
+import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
+import type {
+  DataSetSelection, PrecheckItem, PrecheckResult, ServiceBinding, SchemeV2,
+} from '@/api/scenario-composer'
+import { EMPTY_RUN_OPTIONS, precheckRun } from '@/api/scenario-composer'
+import {
+  EXEC_CHOICE_FOLLOW, buildPrecheckItem, effectiveConfigLabel, execChoiceToRequest,
+  selectedVersion,
+  isRunnableResult, schemeSig, type ExecChoice,
+} from '@/utils/run-precheck'
+import {
+  buildBlockingLines, contextErrorFixHref, contextErrorFixLabel, contextErrorText,
+  execConfigErrorText, type PrecheckLineItem, type RunnerLineCtx,
+} from '@/views/runner/precheckLines'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
 import { scenarioSchemesUrl } from '@/utils/links'
 import type { Scenario, DataSetSummary } from '@/types/scenario-composer'
@@ -345,10 +451,27 @@ const props = withDefaults(defineProps<{
    *  传入)—— 凭证来源 / 绑定 / 参数 / 调试按键从它取初值,没有的键留在
    *  方案原值;null = 方案原值 */
   initialOpts?: RunConfirmOpts | null
+  /** 第三步第二片:面板里带执行配置选择器(弹层壳开;右栏内嵌不开 —— 整批
+   *  共用的配置由执行器启动条持有,经 execConfigId prop 只透传给预览) */
+  execPicker?: boolean
+  /** 第三步第二片:确认前先预检,结论条三态,运行键只在「通过」时可用
+   *  (弹层壳开;右栏内嵌不开 —— 执行器的队列自己做预检) */
+  precheck?: boolean
+  /** 深链预选凭证来源(第三步第二片:方案卡快捷运行选了项目凭证、转弹窗后
+   *  仍用它,不静默换回个人凭证);null = 缺省个人凭证。只在挂载时取一次 */
+  initialCredentialSource?: 'personal' | 'project' | null
+  /** 最近一次发起被拒的错误码(宿主给;弹层壳才有发起)。是「方案对不上」的
+   *  三码(版本冲突 / 方案已不在 / 待修复)时旧的预检结论作废,按当前入参重算
+   *  —— 结论条显示真实原因与去处(「刷新方案」键随之出现),运行键随之禁用 */
+  lastRunErrorCode?: string | null
 }>(), {
   projectId: null,
   execConfigId: null,
   initialOpts: null,
+  execPicker: false,
+  precheck: false,
+  initialCredentialSource: null,
+  lastRunErrorCode: null,
   footer: true,
   scenario: null,
   dataSets: () => [] as DataSetSummary[],
@@ -369,8 +492,44 @@ const aliasNames = computed(() => aliasRows.value.map((a) => a.aliasName))
 /** 环境名映射源(§8.2 后无运行时环境选择,仅供预览 envNames 透传);
  *  列表不可达 → 预览环境名降级为「环境 #id」 */
 const envRows = ref<Array<{ id: number; name: string }>>([])
-/** authz M2a S8:凭证来源(项目区场景;缺省个人凭证,可切项目凭证) */
-const credentialSource = ref<'personal' | 'project'>('personal')
+/** authz M2a S8:凭证来源(项目区场景;缺省个人凭证,可切项目凭证)。深链
+ *  带了 runCred=project(方案卡快捷运行转弹窗)起初就是项目凭证 */
+const credentialSource = ref<'personal' | 'project'>(
+  props.initialCredentialSource === 'project' ? 'project' : 'personal')
+
+// ── 执行配置(第三步第二片):清单、方案固定、选择器 ──────────────────
+// 清单只在需要名字时取(选择器 / 结论条):个人面 + 场景所属项目的项目配置。
+// 任一份读不到 → 那一组为空,不阻塞运行(显式选定靠 id,名字只是展示)。
+const personalConfigs = ref<ExecConfigRow[]>([])
+const projectConfigs = ref<ExecConfigRow[]>([])
+const allConfigs = computed<ExecConfigRow[]>(() =>
+  [...projectConfigs.value, ...personalConfigs.value])
+async function loadExecConfigs(): Promise<void> {
+  personalConfigs.value = []
+  projectConfigs.value = []
+  try { personalConfigs.value = await listExecConfigs() } catch { /* 个人面不可达 → 该组为空 */ }
+  if (props.projectId != null) {
+    try { projectConfigs.value = await listProjectExecConfigs(props.projectId) } catch { /* 非成员 / 不可达 → 该组为空 */ }
+  }
+}
+watch(() => props.projectId, () => {
+  if (props.execPicker || props.precheck) void loadExecConfigs()
+})
+/** 选择器的值:'' = 跟随(方案固定了用固定的,否则项目默认)。是执行级的
+ *  选择,换方案 chip 不重置(与凭证来源同语义) */
+const execChoice = ref<ExecChoice>(EXEC_CHOICE_FOLLOW)
+/** 所选方案固定的执行配置(Q04);名字在两份清单里找,找不到按 id 点名 */
+const pinned = computed<{ id: number; name: string } | null>(() => {
+  const id = selected.value?.execConfigId
+  if (id == null) return null
+  return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
+})
+/** 进请求的两个键:开了选择器 = 选择器的值;没开(右栏内嵌)= 宿主经 prop
+ *  给的整批共用配置(只给预览) */
+const execReq = computed<Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'>>(() =>
+  props.execPicker
+    ? execChoiceToRequest(execChoice.value)
+    : (props.execConfigId != null ? { execConfigId: props.execConfigId } : {}))
 onMounted(() => {
   import('@/api/environments').then(({ listEnvironments }) =>
     listEnvironments()).then((rows) => {
@@ -383,6 +542,7 @@ onMounted(() => {
       .then((rows) => { aliasRows.value = rows })
       .catch(() => { /* 别名表不可达 → 候选空,不阻塞运行 */ })
   } catch { /* 同上:同步抛同样静默 */ }
+  if (props.execPicker || props.precheck) void loadExecConfigs()
 })
 
 const emit = defineEmits<{
@@ -406,6 +566,13 @@ const emit = defineEmits<{
       injectionEntryIds?: string[]
       /** authz M2a S8:'project' = 用场景所属项目的项目凭证 */
       credentialSource?: 'personal' | 'project'
+      /** Q04:显式选定的执行配置 / 明确「跟随项目默认」(互斥;都不给 = 方案
+       *  固定 > 项目默认) */
+      execConfigId?: number
+      execConfigMode?: 'project_default'
+      /** 方案版本对(开了预检才带;与预检入参是同一个值) */
+      expectedRevision?: number
+      expectedSchemeUid?: string
     },
   ]
   /** 右栏内嵌(footer=false):任何输入变化即发出,载荷与 confirm 同构但
@@ -421,6 +588,10 @@ const emit = defineEmits<{
    *  方案与库里的当前版本不同。预览弹层自己显示后端的话;宿主可据此重取
    *  方案并给出「刷新」入口(执行器) */
   previewConflict: []
+  /** 预检判面板手里的方案表旧了(第三步第二片):方案版本与库里的不一致
+   *  (scheme_revision_conflict)/ 方案已被删。宿主重取方案表回填 schemes,
+   *  面板按新表重选并重算预检(方案指纹进了去重键,回填即重发) */
+  refreshSchemes: []
 }>()
 
 // ── 方案选择(spec §7 两路径)──────────────────────────────────
@@ -454,12 +625,18 @@ const bindings = ref<Record<string, ServiceBinding>>({})
 // 默认方案对象、服务行、选中方案都没换 —— 只是列表里别的方案增删改 ——
 // 右栏的临时换绑不动(2026-12-16 第五份评审 P1-01:执行器静默更新可选列表
 // 时所选方案沿用原对象;此前列表一变就按方案原值重置,用户调好的换绑没了)。
+// 默认方案「换没换」按内容判、不按引用(第三步第二片收尾):重取方案表(另存
+// 为方案之后、预检判版本冲突后的「刷新方案」)整表换新引用,默认方案的绑定
+// 没变时,用户叠在它上面的临时换绑要留着;绑定真变了才按新原值重置。
 watch([() => props.schemes, () => props.serviceRows, selected],
   ([schemes, rows, sel], [prevSchemes, prevRows, prevSel]) => {
   if (!selected.value?.isDefault) return
   const d = schemes.find((s) => s.isDefault)
-  if (d !== undefined && d === prevSchemes?.find((s) => s.isDefault)
-      && rows === prevRows && sel === prevSel) return
+  // 「选中的还是同一个默认方案」也按编号判:整表换新引用后 sel 与 prevSel 必然
+  // 不是同一个对象,按引用比就等于每次回填都重置
+  const sameSelection = !!prevSel?.isDefault && prevSel.schemeId === sel?.schemeId
+  if (d !== undefined && sameDefaultBindings(d, prevSchemes?.find((s) => s.isDefault))
+      && rows === prevRows && sameSelection) return
   const next: Record<string, ServiceBinding> = {}
   for (const r of rows) {
     const b = d?.serviceBindings?.[r.service]
@@ -467,6 +644,15 @@ watch([() => props.schemes, () => props.serviceRows, selected],
   }
   bindings.value = next
 }, { immediate: true })
+
+/** 两份方案表里的默认方案,对「默认方案态的绑定」而言是不是同一个:同一个方案
+ *  (编号相同)且它的绑定内容相同。修订、次数这些与绑定无关的变化不算 */
+function sameDefaultBindings(a: SchemeV2, b: SchemeV2 | undefined): boolean {
+  if (!b) return false
+  if (a === b) return true
+  return a.schemeId === b.schemeId
+    && JSON.stringify(a.serviceBindings ?? {}) === JSON.stringify(b.serviceBindings ?? {})
+}
 
 /** 绑定候选(M2a S6):与服务键同基的别名(见 utils/run-bindings.aliasCandidates) */
 function candidatesOf(svc: string): ServiceAliasRow[] {
@@ -586,6 +772,107 @@ function goWorkbench(schemeId?: string) {
   router.push(scenarioSchemesUrl(props.scenario.meta.scenarioId, schemeId))
 }
 
+// ── 预检(第三步第二片;precheck 开)────────────────────────────────
+// 入参 = 发起请求的同一份生效上下文(utils/run-precheck,与执行器同形):
+// 方案、绑定、凭证来源、执行配置的选择、方案版本对。按指纹去重:指纹 =
+// 入参 + 所选方案的内容指纹 —— 改次数、并发不进预检,不重算;方案在别处
+// 改了(组合、数据集、修复状态)入参不变结论却要重算。序号:晚到的旧结论
+// 不盖掉新选择(换方案 / 换配置 / 改绑定之后)。
+const precheckResult = ref<PrecheckResult | null>(null)
+const prechecking = ref(false)
+let precheckSeq = 0
+let precheckKey = ''
+const precheckItem = computed<PrecheckItem | null>(() => {
+  if (!props.precheck || !props.scenario || !selected.value) return null
+  const p = currentPayload()
+  if (!p) return null
+  return buildPrecheckItem({
+    scenarioId: props.scenario.meta.scenarioId, schemeId: selected.value.schemeId,
+    opts: p.opts, scheme: selected.value,
+  })
+})
+const precheckSig = computed(() => JSON.stringify([
+  precheckItem.value, selected.value ? schemeSig(selected.value) : null,
+]))
+
+async function runPrecheck(force = false): Promise<void> {
+  if (!props.precheck) return
+  const item = precheckItem.value
+  if (!item) {
+    precheckResult.value = null
+    precheckKey = ''
+    return
+  }
+  const sig = precheckSig.value
+  if (!force && sig === precheckKey && (precheckResult.value || prechecking.value)) return
+  precheckKey = sig
+  precheckResult.value = null
+  prechecking.value = true
+  const my = ++precheckSeq
+  try {
+    const [res] = await precheckRun([item])
+    if (my !== precheckSeq) return
+    precheckResult.value = res ?? null
+  } catch {
+    if (my === precheckSeq) precheckResult.value = null   // 没应答:留「没完成」与重检键
+  } finally {
+    if (my === precheckSeq) prechecking.value = false
+  }
+}
+/** 发起被后端判「方案对不上」的三码(与执行器同一组):面板手里的方案与库里
+ *  的不一致。旧的「通过」就此作废 —— 按当前入参重跑预检,后端给出真实结论
+ *  (版本冲突 / 方案已不在 / 待修复),结论条与「刷新方案」键跟着出来 */
+const SCHEME_MISMATCH_CODES = new Set(['scheme_revision_conflict', 'scheme_not_owned', 'scheme_repair_required'])
+watch(() => props.lastRunErrorCode, (code) => {
+  if (code && SCHEME_MISMATCH_CODES.has(code)) void runPrecheck(true)
+})
+watch(precheckSig, () => { void runPrecheck() }, { immediate: true })
+
+type PrecheckState = 'checking' | 'pass' | 'blocked' | 'incomplete'
+/** 三态:检查中 / 通过(发起会被放行)/ 未过(发起会被拦)/ 没完成(没有结论) */
+const precheckState = computed<PrecheckState>(() => {
+  if (prechecking.value) return 'checking'
+  const p = precheckResult.value
+  if (!p || p.checkError) return 'incomplete'
+  return isRunnableResult(p, credentialSource.value) ? 'pass' : 'blocked'
+})
+/** 运行键的闸:开了预检就只在「通过」时可用 */
+const runGated = computed(() => props.precheck && precheckState.value !== 'pass')
+/** 手里的方案表旧了:预检判版本不一致 / 方案已不在 → 出「刷新方案」键
+ *  (结论行里也写着「点刷新方案」,没有键就是空话) */
+const schemesStale = computed(() => {
+  const p = precheckResult.value
+  return !!p && (p.contextError?.code === 'scheme_revision_conflict' || p.schemeFound === false)
+})
+const effectiveLabel = computed(() => effectiveConfigLabel(
+  precheckResult.value?.execConfigSource, precheckResult.value?.execConfigId,
+  allConfigs.value))
+
+/** 结论行的输入:按面板状态现拼(与执行器队列条同形);payload 非空 =
+ *  绑定是面板里可改的(默认方案态),空 = 方案自带的 */
+const lineItem = computed<PrecheckLineItem | null>(() => {
+  const s = selected.value
+  if (!s || !props.scenario) return null
+  const p = currentPayload()
+  return {
+    scenarioId: props.scenario.meta.scenarioId, schemeId: s.schemeId,
+    schemes: props.schemes, precheck: precheckResult.value,
+    precheckCfgId: execReq.value.execConfigId != null ? String(execReq.value.execConfigId) : '',
+    credentialSource: credentialSource.value,
+    payload: s.isDefault && p ? { selection: p.selection, opts: p.opts } : null,
+  }
+})
+const lineCtx = computed<RunnerLineCtx>(() => ({
+  isSelected: () => true,
+  runProjectId: () => props.projectId ?? null,
+  execConfigs: () => allConfigs.value,
+}))
+const blockingLines = computed(() =>
+  (lineItem.value ? buildBlockingLines(lineItem.value, lineCtx.value) : []))
+
+/** 结论行里的去处:页内跳转(与 goWorkbench 同做法) */
+function go(href: string) { void router.push(href) }
+
 // ── confirm(两路径,spec §7):溯源恒带 ────────────────────────
 const totalRuns = computed(() => {
   // P2-05 乘法下沉:总运行次数 = 单元口径(行 × 注入族;nRuns 在执行器
@@ -624,6 +911,11 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
   const par = clampCount(parallel.value)
   const credential = props.projectId != null && credentialSource.value === 'project'
     ? { credentialSource: 'project' as const } : {}
+  // 执行配置的两个键只在开了选择器时进载荷(右栏内嵌由宿主在发起时加)
+  const execPick = props.execPicker ? execChoiceToRequest(execChoice.value) : {}
+  // 方案版本对只在开了预检时进载荷:预检按它判「方案在别处改过」,发起带同一
+  // 对才会被同一个核对拒绝(右栏内嵌由执行器自己带)
+  const version = props.precheck ? selectedVersion(s) : {}
   const common = { schemeId: s.schemeId, schemeName: s.name }
   if (s.isDefault) {
     const serviceBindings = assembleExplicitBindings(bindings.value, props.serviceRows)
@@ -647,6 +939,8 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
         parallel: par,
         ...(debugSpec ? { debug: debugSpec } : {}),
         ...credential,
+        ...execPick,
+        ...version,
       },
     }
   }
@@ -660,6 +954,8 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
       ...(Object.keys(s.serviceBindings).length ? { serviceBindings: { ...s.serviceBindings } } : {}),
       ...(s.injectionEntryIds.length ? { injectionEntryIds: [...s.injectionEntryIds] } : {}),
       ...credential,
+      ...execPick,
+      ...version,
     },
   }
 }
@@ -679,6 +975,7 @@ function onConfirm() {
     return
   }
   if (!s.isDefault && schemeInvalid(s)) return   // 失效禁跑(按钮也禁,双保险)
+  if (runGated.value) return                        // 预检没过 / 没完成(按钮也禁)
   const p = currentPayload()
   if (p) emit('confirm', p.selection, p.opts)
 }
@@ -688,7 +985,7 @@ function onConfirm() {
 // 宿主按方案原值发起,与这里未改动时的载荷取值一致。
 watch(
   [selectedId, bindings, stepTo, nRuns, parallel,
-   debugEnabled, debugPause, debugBreakpoints, credentialSource],
+   debugEnabled, debugPause, debugBreakpoints, credentialSource, execChoice],
   () => {
     if (props.footer) return
     const p = currentPayload()
@@ -719,6 +1016,27 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 
 <style scoped>
 .rc-panel { display: flex; flex-direction: column; min-width: 0; }
+
+/* ── 执行配置选择器的说明行 ─────────────────────────────────── */
+.rd-exec-note { margin: 0.375rem 0 0; line-height: 1.5; }
+
+/* ── 预检结论条(第三步第二片)────────────────────────────────── */
+.rd-precheck {
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--sl-line); border-radius: 0.5rem;
+  background: var(--proof-subtle);
+}
+.rd-precheck-head { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.rd-precheck-title { font-size: 0.8125rem; font-weight: 600; color: var(--proof-muted); }
+.rd-precheck-title.is-pass { color: var(--sl-good, var(--sl-accent)); }
+.rd-precheck-title.is-blocked { color: var(--sl-bad); }
+.rd-precheck-title.is-incomplete { color: var(--sl-bad); }
+.rd-precheck-config { flex: 1 1 auto; }
+.rd-recheck { font-size: 0.75rem; padding: 0.25rem 0.75rem; }
+.rd-precheck-lines { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.rd-precheck-line { margin: 0.25rem 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--sl-ink); }
+.rd-precheck-line + .rd-precheck-line { margin-top: 0.375rem; }
+.rd-precheck-line.is-warn { color: var(--proof-muted); }
 
 .run-section { margin-bottom: 1.5rem; }
 .run-section:last-child { margin-bottom: 0; }

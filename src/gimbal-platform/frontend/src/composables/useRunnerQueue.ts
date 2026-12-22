@@ -14,6 +14,10 @@ import type {
 } from '@/api/scenario-composer'
 import { ApiError } from '@/api/http'
 import { buildRunRequest, type RunConfirmOpts } from './useRunAssembly'
+import {
+  buildPrecheckItem, isRunnableResult as isRunnablePrecheck,
+  schemeSig as schemeSigOf, selectedVersion as selectedVersionOf,
+} from '@/utils/run-precheck'
 
 /** 单条队列项:一次性挑选,不落库(§1.2/§8)。队列条持有这条的运行配置,
  *  分两层存(2026-12-15 第二轮评审 P1-01):
@@ -142,16 +146,15 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
    *  方案原值预检。整批共用的执行配置同样随预检下发(省略 = 项目默认行)。 */
   function precheckBodyOf(item: QueueItem, cfgId: string): PrecheckItem {
     const { opts } = payloadOf(item)
-    return {
-      scenarioId: item.scenarioId, schemeId: item.schemeId,
-      ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
-      serviceBindings: opts.serviceBindings ?? {},
-      credentialSource: item.credentialSource,
-      // 方案版本(2026-12-16 第五份评审):条上的快照是哪一版就带哪一版,后端
-      // 与库里的当前版本比 —— 不一致这条判为不可跑(contextError 同码并带
-      // 两边的版本号),发起的请求带同一对
-      ...selectedVersion(item),
-    }
+    // 拼装在 utils/run-precheck(编排页的运行弹窗共用同一份形状);方案版本
+    // (2026-12-16 第五份评审)在里面带:条上的快照是哪一版就带哪一版,后端
+    // 与库里的当前版本比 —— 不一致这条判为不可跑(contextError 同码并带
+    // 两边的版本号),发起的请求带同一对
+    return buildPrecheckItem({
+      scenarioId: item.scenarioId, schemeId: item.schemeId, opts,
+      scheme: item.schemes.find((x) => x.schemeId === item.schemeId) ?? null,
+      execConfigId: cfgId ? Number(cfgId) : null,
+    })
   }
 
   /** 条上所选方案的版本 = 实体 + 修订(入队快照里的那个)。两样都有才带:
@@ -159,10 +162,7 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
    *  修订拦不住「删除后同号同版重建」(2026-12-17 第六份评审 P1-01)。方案表
    *  里没有它、或读面没带实体(旧后端)= 都不带(后端不校验,旧客户端兼容) */
   function selectedVersion(item: QueueItem): Pick<PrecheckItem, 'expectedRevision' | 'expectedSchemeUid'> {
-    const s = item.schemes.find((x) => x.schemeId === item.schemeId)
-    return typeof s?.revision === 'number' && s.schemeUid
-      ? { expectedRevision: s.revision, expectedSchemeUid: s.schemeUid }
-      : {}
+    return selectedVersionOf(item.schemes.find((x) => x.schemeId === item.schemeId))
   }
 
   /** 预检的去重指纹 = 预检入参 + 所选方案的内容指纹。入参里没有的东西后端
@@ -269,23 +269,11 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
    *  「预检通过」是误导。预检没完成(checkError)后端恒置 schemeValid=false,
    *  不另判 */
   function isRunnableResult(item: QueueItem): boolean {
-    const p = item.precheck
-    return !!p && p.schemeValid && !hasGateSignals(p, item.credentialSource)
+    return isRunnablePrecheck(item.precheck, item.credentialSource)
   }
 
   function isRunnable(item: QueueItem): boolean {
     return !item.prechecking && isRunnableResult(item)
-  }
-
-  /** 派发硬门会拒的信号(与后端 run_precheck.blocking_reasons 同一组里的
-   *  地址 / 标签 / 凭证池几项;配置、上下文、方案自身的问题各有自己的行)。
-   *  缺槽与歧义按所选凭证池判:选了项目凭证,个人池缺什么与这次执行无关 */
-  function hasGateSignals(p: PrecheckResult, source: 'personal' | 'project'): boolean {
-    const missing = source === 'project' ? p.projectMissingAuths : p.missingAuths
-    const ambiguous = source === 'project' ? p.projectAmbiguousAuths : p.ambiguousAuths
-    return p.unboundServices.length > 0 || !!p.envMixed || !!p.envUnspecified
-      || (missing?.length ?? 0) > 0 || (ambiguous?.length ?? 0) > 0
-      || (p.loginMissing?.length ?? 0) > 0 || (p.notCircled?.length ?? 0) > 0
   }
 
   const runnableCount = computed(() => queue.value.filter((q) => isRunnable(q)).length)
@@ -317,16 +305,8 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     return parts.join(' · ')
   }
 
-  /** 方案的内容指纹。不只比 revision:不能假设每条写路径都推进它(修复
-   *  状态、组合重绑各有各的写法);名字这类不影响执行的变化也算「改过」。
-   *  repairReason 是读时按请求者投影的,不进指纹。 */
-  function schemeSig(s: SchemeV2): string {
-    return JSON.stringify([
-      s.schemeId, s.revision ?? null, s.schemeUid ?? null, s.name, s.isDefault, s.repairStatus ?? null,
-      s.accountComboId ?? null, s.serviceBindings, s.dataSetSelection,
-      s.injectionEntryIds, s.options,
-    ])
-  }
+  /** 方案的内容指纹(utils/run-precheck;与运行弹窗的预检去重同一份) */
+  const schemeSig = schemeSigOf
 
   /** 所选方案在别处改过或被删。执行一致性只看它:这条会发出什么由所选方案
    *  决定,别的方案增删改与它无关。此前比的是整份列表 —— 别人给这个场景

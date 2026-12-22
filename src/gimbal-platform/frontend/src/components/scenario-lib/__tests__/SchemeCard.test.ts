@@ -40,6 +40,25 @@ async function edit(w: ReturnType<typeof mountCard>, text: string, value: string
 describe('SchemeCard — 方案卡', () => {
   beforeEach(() => toastState.items.splice(0, toastState.items.length))
 
+  it('方案固定了执行配置:卡头出「固定 · 某某」标识(名字由宿主给),全名走 title;没固定不出', () => {
+    const withPin = (pinnedName: string) =>
+      mount(SchemeCard, { props: { scheme: scheme({ execConfigId: 2 }), lastRun: null, pinnedName } })
+    const pinned = withPin('压测')
+    const badge = pinned.get('[data-testid="scheme-card-pin"]')
+    expect(badge.text()).toBe('固定 · 压测')
+    expect(badge.attributes('title')).toContain('「压测」')
+    pinned.unmount()
+
+    // 方案带着固定、但名字没解析出来:宿主给「配置 #id」时照样出标识(标识说的是「固定了」)
+    const unnamed = withPin('配置 #9')
+    expect(unnamed.get('[data-testid="scheme-card-pin"]').text()).toBe('固定 · 配置 #9')
+    unnamed.unmount()
+
+    const plain = mountCard(scheme(), null)
+    expect(plain.find('[data-testid="scheme-card-pin"]').exists()).toBe(false)
+    plain.unmount()
+  })
+
   it('最近执行状态 → 卡片描边 + chip 同一口径', async () => {
     const cases = [
       ['done', 'st-ok', '完成'],

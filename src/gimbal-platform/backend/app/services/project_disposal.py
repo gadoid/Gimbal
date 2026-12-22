@@ -369,6 +369,11 @@ async def _clear_container_config(
     预检与状态翻转之间建成的配置 / 直写 / 修复上线前的存量)不在物理
     删除前清掉,verify 就撞外键、项目永久卡在 deleting。dispose 步与
     verify 步共用,幂等。"""
+    # Q04:迁出本项目的场景里可能还有方案固定着这里的配置(写面只许固定
+    # 场景所属项目的项目行,但场景可随用户处置迁走)—— 先解离再删,否则
+    # fk_scheme_exec_config 拒绝、项目卡在 deleting。幂等。
+    from .exec_config import release_scheme_pins
+    await release_scheme_pins(db, project_ids=[pid])
     cfg_res = await db.execute(sa_delete(ExecConfig).where(
         ExecConfig.project_id == pid))
     n_configs = int(cfg_res.rowcount or 0)

@@ -311,14 +311,19 @@
                  (带它的 carry 覆盖与圈定,不自动换用条目);预检随同一个
                  选择下发,换选择整队重跑 -->
             <label class="exec-cfg-label" for="runner-exec-config">执行配置</label>
-            <select id="runner-exec-config" class="exec-cfg-select"
-              data-testid="runner-exec-config" v-model="execConfigId"
-              :disabled="!queue.length || launching">
-              <option value="">(默认链)</option>
-              <option v-for="c in execConfigs" :key="c.id" :value="String(c.id)">
-                {{ c.name }}{{ c.isDefault ? '(默认)' : '' }}
-              </option>
-            </select>
+            <!-- 第三步第二片:选择器提成共用组件(components/runs/ExecConfigPicker),
+                 与编排页运行弹窗同一份;清单补上选中条所属项目的项目配置
+                 (此前只列个人配置,页面稿 P07 的口径是两类都列)。整批共用:
+                 方案固定因条而异,「(默认链)」= 每条各按自己的方案固定 > 项目默认 -->
+            <ExecConfigPicker
+              id="runner-exec-config"
+              v-model="execConfigId"
+              testid="runner-exec-config"
+              follow-label="(默认链)"
+              :personal="personalConfigs"
+              :project="projectConfigs"
+              :disabled="!queue.length || launching"
+            />
             <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 项目的默认配置生效(没有项目默认配置 = 不带配置):只带它的 carry 覆盖和圈定,不自动换用条目。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
             <Button v-if="queue.length" variant="outline" size="sm" :disabled="launching"
               data-testid="runner-clear" @click="clearQueue">清空</Button>
@@ -341,10 +346,13 @@ import { useRouter } from 'vue-router'
 import ListPage from '@/layouts/ListPage.vue'
 import QTip from '@/components/scenario-lib/QTip.vue'
 import RunConfigPanel from '@/components/composer/RunConfigPanel.vue'
+import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
 import { Button } from '@/components/ui/button'
 import { showError } from '@/utils/errorFallback'
 import { listScenarioOptions } from '@/api/scenario-composer'
-import { listExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
+import {
+  listExecConfigs, listProjectExecConfigs, type ExecConfigRow,
+} from '@/api/execConfigs'
 import type { ScenarioOptionsItem } from '@/types/scenario-composer'
 import { useRunAssembly } from '@/composables/useRunAssembly'
 import { useRunnerQueue, type QueueItem } from '@/composables/useRunnerQueue'
@@ -406,8 +414,13 @@ watch(pickerQuery, (q) => {
 })
 
 // ── 执行配置(整批共用;'' = 默认链)──────────────────────────────
-const execConfigs = ref<ExecConfigRow[]>([])
 const execConfigId = ref('')
+/** 本人个人配置(个人面)与选中条所属项目的项目配置 —— 选择器的两组;
+ *  预检行的文案(参与者缺口点名当时预检所带的配置)在两份里找 */
+const personalConfigs = ref<ExecConfigRow[]>([])
+const projectConfigs = ref<ExecConfigRow[]>([])
+const execConfigs = computed<ExecConfigRow[]>(() =>
+  [...projectConfigs.value, ...personalConfigs.value])
 
 // ── 队列:状态与操作在 useRunnerQueue,这里只接线 ─────────────────
 const {
@@ -436,6 +449,16 @@ const runProjectId = computed<number | null>(() => {
   return authStore.projects.some((p) => p.id === pid && p.kind === 'normal')
     ? pid : null
 })
+// 选中条所属项目的项目配置:随选中条换场景重取。读不到(非成员 / 不可达)
+// → 该组为空,不阻塞发队列;晚到的旧结果按项目 id 核对,不盖掉新选的
+watch(runProjectId, async (pid) => {
+  projectConfigs.value = []
+  if (pid == null) return
+  try {
+    const rows = await listProjectExecConfigs(pid)
+    if (rows && pid === runProjectId.value) projectConfigs.value = rows
+  } catch { /* 非成员 / 不可达 → 该组为空,不阻塞发队列 */ }
+}, { immediate: true })
 // 选中条的场景变了:装配体里不是这个场景(没装配过,或在途的是别的)才取
 // 数;已经是这个场景(切走了又切回来)不取数,但要把在途的那次作废 ——
 // 2026-12-16 第三轮评审 P1-02:快速 A → B → A,B 的请求还悬着,此前按「A 已
@@ -490,8 +513,8 @@ function focusExecConfig(): void {
 
 onMounted(() => {
   void loadPicker()
-  listExecConfigs().then((rows) => { execConfigs.value = rows })
-    .catch(() => { execConfigs.value = [] })   // 读不到不阻塞发队列
+  listExecConfigs().then((rows) => { personalConfigs.value = rows })
+    .catch(() => { personalConfigs.value = [] })   // 读不到不阻塞发队列
 })
 </script>
 
@@ -650,11 +673,6 @@ onMounted(() => {
 .launch-text strong { color: var(--sl-ink); }
 .launch-actions { display: flex; gap: 0.5rem; align-items: center; }
 .exec-cfg-label { font-size: 0.6875rem; color: var(--proof-muted); }
-.exec-cfg-select {
-  max-width: 11.25rem; padding: 0.1875rem 0.375rem; font-size: 0.75rem;
-  border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface); color: var(--sl-ink);
-}
-.exec-cfg-select:disabled { color: var(--proof-muted); background: #F3F5F8; }
 
 .mono { font-family: var(--font-mono, monospace); }
 

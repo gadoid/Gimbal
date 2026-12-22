@@ -12,7 +12,9 @@ import ProjectScenariosTab from '@/components/project/ProjectScenariosTab.vue'
 import * as composerApi from '@/api/scenario-composer'
 import * as suitesApi from '@/api/suites'
 import { confirmAction } from '@/utils/confirmAction'
-import { toast } from '@/utils/toast'
+import { toast, toastState } from '@/utils/toast'
+import { ApiError } from '@/api/httpError'
+import * as execConfigsApi from '@/api/execConfigs'
 import type { ScenarioListItem, ScenarioCapabilities } from '@/types/scenario-composer'
 
 vi.mock('@/api/scenario-composer', () => {
@@ -30,6 +32,8 @@ vi.mock('@/api/scenario-composer', () => {
     ]),
     updateRunScheme: vi.fn().mockResolvedValue({}),
     runScenario: vi.fn().mockResolvedValue({ runId: 'run-1' }),
+    // 第三步第二片:方案卡快捷运行先预检(默认通过;分流用例显式改)
+    precheckRun: vi.fn(),
     getScenarioDraft: vi.fn(),
     schemeToRunRequest: (s: { schemeId: string; name: string; options: { n_runs: number; parallel: number } }, id: string) => ({
       scenarioId: id, schemeId: s.schemeId, schemeName: s.name, runOptions: s.options,
@@ -70,6 +74,19 @@ vi.mock('@/api/scenario-filter-groups', () => ({
 vi.mock('@/api/projects', () => ({ getDefaultPrivateSpaceId: vi.fn().mockResolvedValue(55) }))
 // 确认走统一封装(批量删除 / 单条删除):jsdom 下无人可点,mock 掉
 vi.mock('@/utils/confirmAction', () => ({ confirmAction: vi.fn(), promptAction: vi.fn() }))
+
+/** 预检通过的最小结论(方案卡快捷运行先预检;默认全部通过) */
+function precheckPass(over: Record<string, unknown> = {}): never {
+  return {
+    scenarioId: 'sc-a', schemeId: 's1', found: true, schemeFound: true, schemeValid: true,
+    deadDatasetIds: [], danglingEntryIds: [], unboundServices: [], ...over,
+  } as never
+}
+beforeEach(() => {
+  vi.mocked(composerApi.precheckRun).mockReset()
+  vi.mocked(composerApi.precheckRun).mockResolvedValue([precheckPass()])
+  toastState.items.splice(0, toastState.items.length)
+})
 
 // ── 能力位夹具(与后端 tests/test_row_caps.py EXPECTED 同表)──────────
 const CAPS = {
@@ -430,6 +447,8 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
     await flushPromises()
     await w.find('.run-link').trigger('click')
     await flushPromises()
+    // 先预检(与发起同一份入参)再直发 —— 分流用例见下一个 describe
+    expect(composerApi.precheckRun).toHaveBeenCalledTimes(1)
     expect(composerApi.runScenario).toHaveBeenCalledWith(
       expect.objectContaining({ scenarioId: 'sc-a', schemeId: 's1' }),
     )
@@ -448,6 +467,8 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
     const btn = w.find('.run-link')
     await btn.trigger('click')
     await btn.trigger('click')        // 在飞:per-scheme busy 集已含 → 早退
+    await flushPromises()             // 先预检再发起:预检回完才到发起
+    expect(composerApi.precheckRun).toHaveBeenCalledTimes(1)
     expect(composerApi.runScenario).toHaveBeenCalledTimes(1)
     release({ runId: 'run-x' })
     await flushPromises()
@@ -528,6 +549,176 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
     expect(card.text()).toContain('完成')
     expect(card.classes()).toContain('st-ok')
     w.unmount()
+  })
+})
+
+describe('ProjectScenariosTab · 方案卡快捷运行先预检(第三步第二片,台账 §3.141)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(composerApi.runScenario).mockClear()
+  })
+
+  /** 展开行内方案面板、点第一张卡的 ▶(私有项目:直接进入预检 → 发起) */
+  async function quickRun(w: ReturnType<typeof mountTab>) {
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    await w.find('.run-link').trigger('click')
+    await flushPromises()
+  }
+  const pushSpy = (w: ReturnType<typeof mountTab>) =>
+    vi.spyOn(w.vm.$router, 'push').mockResolvedValue(undefined)
+  const toasts = () => toastState.items.map((t) => `${t.kind}:${t.message}`)
+
+  it('先预检、通过才直发:入参与发起同源(同一份方案物化、同一凭证来源、同一对方案版本)', async () => {
+    const sch = (id: string, name: string, isDefault: boolean) => ({
+      schemeId: id, name, isDefault, revision: 3, schemeUid: `u-${id}`,
+      dataSetSelection: [], injectionEntryIds: [],
+      serviceBindings: { fin: { alias: 'qa1' } },
+      options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+    })
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
+      sch('s1', '标准回归', true), sch('s2', '边界值', false)])
+    const w = mountTab([row('sc-a', 2)])
+    const push = pushSpy(w)
+    await quickRun(w)
+    expect(composerApi.precheckRun).toHaveBeenCalledTimes(1)
+    // 预检入参:方案绑定取发起那一份(mock 的 schemeToRunRequest 不带绑定 → 显式空 {})
+    expect(vi.mocked(composerApi.precheckRun).mock.calls[0]![0]).toEqual([{
+      scenarioId: 'sc-a', schemeId: 's1',
+      serviceBindings: {}, credentialSource: 'personal',
+      expectedRevision: 3, expectedSchemeUid: 'u-s1',
+    }])
+    // 发起:同一份请求体 + 同一对版本(预检过了、发起时方案又变了由后端核对)
+    expect(composerApi.runScenario).toHaveBeenCalledWith(expect.objectContaining({
+      scenarioId: 'sc-a', schemeId: 's1', expectedRevision: 3, expectedSchemeUid: 'u-s1' }))
+    expect(push).not.toHaveBeenCalled()
+    expect(toasts().some((t) => t.includes('已发起执行 run-1'))).toBe(true)
+  })
+
+  it('固定了执行配置的方案:卡头出「固定 · 某某」,名字取本人个人配置 + 本项目的项目配置', async () => {
+    vi.spyOn(execConfigsApi, 'listExecConfigs').mockResolvedValue(
+      [{ id: 5, name: '我的 SIT', isDefault: false, revision: 0, systems: [] }] as never)
+    vi.spyOn(execConfigsApi, 'listProjectExecConfigs').mockResolvedValue(
+      [{ id: 2, name: '压测', isDefault: false, revision: 0, systems: [] }] as never)
+    const sch = (id: string, name: string, isDefault: boolean) => ({
+      schemeId: id, name, isDefault, dataSetSelection: [], injectionEntryIds: [],
+      serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
+    })
+    vi.mocked(composerApi.listRunSchemes).mockResolvedValue([
+      { ...sch('s1', '标准回归', true), execConfigId: 2 }, sch('s2', '边界值', false),
+    ] as never)
+    const w = mountTab([row('sc-a', 2)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    // 项目 id 随行传给方案面板 → 名字取本项目的项目配置
+    expect(execConfigsApi.listProjectExecConfigs).toHaveBeenCalledWith(7)
+    const pins = w.findAll('[data-testid="scheme-card-pin"]')
+    expect(pins.map((p) => p.text())).toEqual(['固定 · 压测'])
+  })
+
+  it('列表加载、展开面板时不预检(点 ▶ 才预检)', async () => {
+    const w = mountTab([row('sc-a', 2)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.scheme-card').length).toBeGreaterThan(0)
+    expect(composerApi.precheckRun).not.toHaveBeenCalled()
+  })
+
+  it('预检未过 → 不直发,转运行弹窗(runScheme 深链,场景与方案都保留);toast 说清没有直接发起', async () => {
+    vi.mocked(composerApi.precheckRun).mockResolvedValue(
+      [precheckPass({ schemeValid: false, unboundServices: ['fin'] })])
+    const w = mountTab([row('sc-a', 2)])
+    const push = pushSpy(w)
+    await quickRun(w)
+    expect(composerApi.runScenario).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith('/composer/sc-a?step=1&runScheme=s1')
+    expect(toasts().some((t) => t === 'info:预检未过:没有直接发起 — 已转到运行弹窗,查看原因与去处')).toBe(true)
+  })
+
+  it('预检没完成(查表失败 / 预检没应答)→ 都不直发、都转弹窗,不当成执行失败', async () => {
+    vi.mocked(composerApi.precheckRun)
+      .mockResolvedValueOnce([precheckPass({
+        schemeValid: false, checkError: { code: 'address_lookup_failed', message: '部署地址查表失败' } })])
+      .mockRejectedValueOnce(new Error('network'))
+    const w = mountTab([row('sc-a', 2)])
+    const push = pushSpy(w)
+    await quickRun(w)
+    expect(push).toHaveBeenCalledTimes(1)
+    await w.find('.run-link').trigger('click')      // 第二次:预检没应答
+    await flushPromises()
+    expect(composerApi.runScenario).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledTimes(2)
+    expect(toasts().filter((t) => t.includes('预检没完成(没有结论)')).length).toBe(2)
+    expect(toasts().some((t) => t.startsWith('error:执行失败'))).toBe(false)
+  })
+
+  it('方案版本冲突 → 转弹窗,toast 说「方案在别处改过」(弹窗按最新方案重算)', async () => {
+    vi.mocked(composerApi.precheckRun).mockResolvedValue([precheckPass({
+      schemeValid: false,
+      contextError: { code: 'scheme_revision_conflict', expectedRevision: 3, currentRevision: 4 },
+    })])
+    const w = mountTab([row('sc-a', 2)])
+    const push = pushSpy(w)
+    await quickRun(w)
+    expect(composerApi.runScenario).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith('/composer/sc-a?step=1&runScheme=s1')
+    expect(toasts().some((t) => t.includes('方案在别处改过:没有直接发起'))).toBe(true)
+  })
+
+  it('协作项目选了项目凭证:预检按项目凭证判;未过转弹窗时深链带 runCred=project(不静默换回个人)', async () => {
+    vi.mocked(composerApi.precheckRun).mockResolvedValue(
+      [precheckPass({ schemeValid: false, projectMissingAuths: ['qa1'] })])
+    const w = mountTab([row('sc-a', 2)], { kind: 'normal' })
+    const push = pushSpy(w)
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    await w.find('.run-link').trigger('click')
+    await w.get('[data-testid="quickrun-cred-source"]').setValue('project')
+    await w.find('[data-testid="quickrun-run"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(composerApi.precheckRun).mock.calls[0]![0][0])
+      .toEqual(expect.objectContaining({ credentialSource: 'project' }))
+    expect(composerApi.runScenario).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith('/composer/sc-a?step=1&runScheme=s1&runCred=project')
+  })
+
+  it('项目凭证预检通过:直发带 credentialSource=project', async () => {
+    const w = mountTab([row('sc-a', 2)], { kind: 'normal' })
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    await w.find('.run-link').trigger('click')
+    await w.get('[data-testid="quickrun-cred-source"]').setValue('project')
+    await w.find('[data-testid="quickrun-run"]').trigger('click')
+    await flushPromises()
+    expect(composerApi.runScenario).toHaveBeenCalledWith(
+      expect.objectContaining({ schemeId: 's1', credentialSource: 'project' }))
+  })
+
+  it('预检过了、发起时后端核对版本后拒(409 scheme_revision_conflict)→ 转弹窗,不当成普通失败', async () => {
+    vi.mocked(composerApi.runScenario).mockRejectedValueOnce(
+      new ApiError(409, 'scheme_revision_conflict', '方案已发生变化'))
+    const w = mountTab([row('sc-a', 2)])
+    const push = pushSpy(w)
+    await quickRun(w)
+    expect(composerApi.runScenario).toHaveBeenCalledTimes(1)
+    expect(push).toHaveBeenCalledWith('/composer/sc-a?step=1&runScheme=s1')
+    expect(toasts().some((t) => t.includes('方案在别处改过:没有直接发起'))).toBe(true)
+    expect(toasts().some((t) => t.startsWith('error:执行失败'))).toBe(false)
+  })
+
+  it('发起段的其他失败照旧 toast「执行失败」,不转弹窗', async () => {
+    vi.mocked(composerApi.runScenario).mockRejectedValueOnce(
+      new ApiError(409, 'too_many_runs', '超过单次执行上限'))
+    const w = mountTab([row('sc-a', 2)])
+    const push = pushSpy(w)
+    await quickRun(w)
+    expect(push).not.toHaveBeenCalled()
+    expect(toasts().some((t) => t.startsWith('error:执行失败'))).toBe(true)
   })
 })
 

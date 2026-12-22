@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 方案工作台左栏:列表(默认置顶)、选中、新建、重命名/复制/删除。
- *  readonly(父场景能力位 edit=false):只看可选,不显新建与行操作。 */
+ *  readonly(父场景能力位 edit=false):只看可选,不显新建与行操作。
+ *  固定了执行配置的方案在概要行出「固定 · 某某」(名字由宿主给;Q04)。 */
 import type { SchemeV2 } from '@/api/scenario-composer'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,6 +13,8 @@ defineProps<{
   selectedId: string | null
   loading?: boolean
   readonly?: boolean
+  /** 执行配置行 → 名字(「固定 · 某某」标识);不给 = 不出标识 */
+  execConfigNameOf?: (id: number) => string
 }>()
 defineEmits<{
   select: [schemeId: string]
@@ -56,6 +59,12 @@ defineEmits<{
         </div>
         <div class="scheme-meta">
           <span v-if="s.isDefault" class="tag-default">默认</span>
+          <span
+            v-if="s.execConfigId != null && execConfigNameOf"
+            class="badge badge-pin"
+            :title="`固定了执行配置「${execConfigNameOf(s.execConfigId)}」:按这个方案运行都用这一套`"
+            data-testid="scheme-item-pin"
+          >固定 · {{ execConfigNameOf(s.execConfigId) }}</span>
           <span v-if="s.dataSetSelection.length" class="badge">{{ s.dataSetSelection.length }} 数据集</span>
           <span v-if="s.injectionEntryIds.length" class="badge">{{ s.injectionEntryIds.length }} 注入</span>
         </div>

@@ -26,6 +26,7 @@
             @cancel="$emit('close')"
             @confirm="(sel, opts) => $emit('confirm', sel, opts)"
             @save-as-scheme="(body) => $emit('saveAsScheme', body)"
+            @refresh-schemes="$emit('refreshSchemes')"
           />
         </div>
       </div>
@@ -63,6 +64,16 @@ const props = withDefaults(defineProps<{
   projectId?: number | null
   /** 死条目(悬空)id — 宿主预计算(useInjectableSurface 分组),失效判定沿用 */
   deadEntryIds?: string[]
+  /** 第三步第二片:面板里带执行配置选择器(方案固定 / 跟随项目默认 / 显式
+   *  选项目配置或我的配置;选择进发起、预检、预览三处) */
+  execPicker?: boolean
+  /** 第三步第二片:确认前先预检 —— 结论条三态,运行键只在「通过」时可用 */
+  precheck?: boolean
+  /** 深链预选凭证来源(方案卡快捷运行转弹窗时随 runCred=project 带来):
+   *  'project' = 面板起初选「项目凭证」;null = 缺省(个人凭证) */
+  initialCredentialSource?: 'personal' | 'project' | null
+  /** 最近一次发起被拒的错误码(宿主给):方案对不上时面板重算预检 */
+  lastRunErrorCode?: string | null
 }>(), {
   visible: true,
   scenario: null,
@@ -74,6 +85,10 @@ const props = withDefaults(defineProps<{
   stepOrchestrationNames: () => [] as string[],
   assertionEntries: () => [] as AssertionEntry[],
   deadEntryIds: () => [] as string[],
+  execPicker: false,
+  precheck: false,
+  initialCredentialSource: null,
+  lastRunErrorCode: null,
 })
 
 const emit = defineEmits<{
@@ -92,10 +107,18 @@ const emit = defineEmits<{
       injectionEntryIds?: string[]
       /** authz M2a S8:'project' = 用场景所属项目的项目凭证 */
       credentialSource?: 'personal' | 'project'
+      /** Q04:显式选定的执行配置 / 明确「跟随项目默认」(互斥;都不给 = 方案
+       *  固定 > 项目默认) */
+      execConfigId?: number
+      execConfigMode?: 'project_default'
+      expectedRevision?: number
+      expectedSchemeUid?: string
     },
   ]
   /** 另存为方案(仅默认方案态):当前绑定与参数存为自建方案 */
   saveAsScheme: [body: Omit<SchemeV2, 'schemeId' | 'isDefault'>]
+  /** 预检判方案表旧了(版本不一致 / 方案已删):宿主重取方案表回填 schemes */
+  refreshSchemes: []
 }>()
 
 /** 面板 props = 壳 props 去掉 visible(visible 是弹层概念,面板没有) */

@@ -306,6 +306,7 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
                 k: b.model_dump(by_alias=True)
                 for k, b in (body.service_bindings or {}).items()},
             exec_config_id=getattr(body, "exec_config_id", None),
+            exec_config_mode=getattr(body, "exec_config_mode", None),
             exec_choice_project_id=(
                 getattr(_tok, "project_id", None)
                 if getattr(_tok, "kind", None) == "project" else None),
@@ -586,9 +587,11 @@ async def _preview_scheme(db: DbSession, sid: str,
 
 
 def _preview_exec_choice(principal: Principal,
-                         body: dict) -> tuple[int | None, str | None]:
+                         body: dict) -> tuple[int | None, str | None, str | None]:
     """分层②:执行配置(§11.2 单选 —— 显式 = 本人个人行或当前项目行,
     未显式 = 项目默认行;个人默认不参与后端解析;预览与执行同源)。
+    Q04:``execConfigMode=project_default``(跟随项目默认,方案固定不参与)
+    与 ``execConfigId`` 互斥;其余取值 422。
     S8:凭证来源(同执行请求 credentialSource;项目凭证须是项目成员;
     项目令牌恒用项目凭证,M2b Q2)。"""
     _req_exec = body.get("execConfigId")
@@ -596,6 +599,15 @@ def _preview_exec_choice(principal: Principal,
         raise HTTPException(422, detail={
             "code": "exec_config_invalid",
             "message": "execConfigId 须是整数"})
+    _mode = body.get("execConfigMode")
+    if _mode is not None and _mode != "project_default":
+        raise HTTPException(422, detail={
+            "code": "exec_config_invalid",
+            "message": "execConfigMode 只能是 project_default"})
+    if _mode is not None and _req_exec is not None:
+        raise HTTPException(422, detail={
+            "code": "exec_config_invalid",
+            "message": "execConfigMode=project_default 与 execConfigId 不能同时提供"})
     cred_src = body.get("credentialSource")
     if principal.project_id is not None:
         cred_src = "project"          # M2b Q2:项目令牌恒用项目凭证
@@ -603,13 +615,14 @@ def _preview_exec_choice(principal: Principal,
         raise HTTPException(422, detail={
             "code": "credential_source_invalid",
             "message": "credentialSource 只能是 personal / project"})
-    return _req_exec, cred_src
+    return _req_exec, cred_src, _mode
 
 
 async def _resolve_preview_context(db: DbSession, *, principal: Principal,
                                    user, scen, sch, bindings_raw: dict,
                                    has_request_bindings: bool, scheme_b: dict,
                                    req_exec: int | None,
+                                   exec_mode: str | None,
                                    cred_src) -> object:
     """生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
     绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
@@ -631,7 +644,8 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
             project_id=scen.project_id, scheme=sch,
             request_bindings=(bindings_raw if has_request_bindings else None),
             base_bindings=scheme_b,
-            exec_config_id=req_exec, credential_source=cred_src,
+            exec_config_id=req_exec, exec_config_mode=exec_mode,
+            credential_source=cred_src,
             exec_choice_project_id=principal.project_id)
     except ExecConfigNotFound as e:
         raise HTTPException(404, detail={
@@ -646,9 +660,11 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
             "code": e.code, "message": e.message,
             "service": e.service, "alias": e.alias}) from None
     except ComboMissing as e:
-        # 与派发同码(此前预览在组合行缺失时静默按「无组合」继续)
+        # 与派发同码(此前预览在组合行缺失时静默按「无组合」继续);带
+        # comboId 与预检一致(Q04:界面据它直接定位到要修的组合)
         raise HTTPException(409, detail={
-            "code": "identity_combo_missing", "message": str(e)}) from None
+            "code": "identity_combo_missing", "message": str(e),
+            "comboId": e.combo_id}) from None
     except ParticipantLabelClash as e:
         # 声明的参与者标签与登记的身份条目同名:与派发同码
         raise HTTPException(409, detail={
@@ -704,6 +720,9 @@ async def _preview_response(db: DbSession, *, user, scen, ctx,
         "missingAuths": cfg.missing_auths,
         "carry": cfg.carry,
         "carryDefaults": cfg.carry_defaults,
+        # Q04:生效配置是哪一行、由谁定(形状同预检结果)
+        "execConfigId": (_exec_cfg.config_id if _exec_cfg is not None else None),
+        "execConfigSource": ctx.exec_config_source,
     }
     # 参与者(映射来源第一步):步骤引用到的声明标签逐个列出 —— 解析到的
     # 条目,或 null(缺口只展示不抛;真拒在派发 participant_unmapped)。
@@ -745,11 +764,12 @@ async def preview_effective_config(
     user = principal.user
     bindings_raw, has_request_bindings = _preview_request_bindings(body)
     sch, scheme_b, raw = await _preview_scheme(db, scen.scenario_id, body)
-    req_exec, cred_src = _preview_exec_choice(principal, body)
+    req_exec, cred_src, exec_mode = _preview_exec_choice(principal, body)
     ctx = await _resolve_preview_context(
         db, principal=principal, user=user, scen=scen, sch=sch,
         bindings_raw=bindings_raw, has_request_bindings=has_request_bindings,
-        scheme_b=scheme_b, req_exec=req_exec, cred_src=cred_src)
+        scheme_b=scheme_b, req_exec=req_exec, exec_mode=exec_mode,
+        cred_src=cred_src)
     return await _preview_response(db, user=user, scen=scen, ctx=ctx, raw=raw)
 
 
@@ -765,6 +785,16 @@ def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
             detail={
                 "code": "callback_path_invalid",
                 "message": "callbackPath 必须是以 / 开头的路径段(不含协议与主机)",
+            })
+    # Q04:「跟随项目默认」与显式选配置互斥(预检、预览同码)
+    if (body.exec_config_id is not None
+            and body.exec_config_mode is not None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "exec_config_invalid",
+                "message": "execConfigMode=project_default 与 execConfigId "
+                           "不能同时提供",
             })
     if principal.is_token:
         # M1:先拒「携带配方」(不依赖场景/方案,尽早失败;graph 一并拒,

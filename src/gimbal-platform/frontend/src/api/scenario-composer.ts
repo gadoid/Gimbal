@@ -448,6 +448,10 @@ export interface RunRequest {
    *  个人行须属本人、项目行须属场景所在项目且有执行面,否则 404;编排
    *  (graph)显式携带 → 409 */
   execConfigId?: number
+  /** Q04:「跟随项目默认」—— 方案固定了执行配置也不用,按场景所属项目的
+   *  默认行解析。缺省 = 请求显式 > 方案固定 > 项目默认(规则只在后端解析器
+   *  一处);与 execConfigId 同发 422 exec_config_invalid */
+  execConfigMode?: 'project_default'
   /** 方案版本校验(2026-12-16 第五份评审):调用方看到的方案 revision。
    *  带了就与库里的当前版本比,不一致 409 scheme_revision_conflict(带
    *  expectedRevision / currentRevision);不带 = 不校验(旧客户端兼容)。
@@ -560,6 +564,12 @@ export interface SchemeV2 {
    *  方案级绑定;null/缺省 = 解绑)。PUT 是整包替换 —— 保存/重命名/
    *  复制随 wire 整包回传(缺键 = 静默解绑,v4 §4.2「静默丢键」陷阱)。 */
   accountComboId?: number | null
+  /** Q04(第三步第二片):方案固定的执行配置(显式列双向映射)。固定了 →
+   *  请求不带 execConfigId / execConfigMode 时后端用它的那一行(按「显式
+   *  选了它」处理:换用、圈定、carry 都来自它);null/缺省 = 不固定,跟项目
+   *  默认行。PUT 是整包替换:保存 / 重命名 / 复制随 wire 整包回传(缺键 =
+   *  取消固定)。运行弹窗的选择器据此多一项「跟随方案固定」 */
+  execConfigId?: number | null
 }
 
 /** 方案 → 执行配方:把方案锁定的选择/绑定/执行指令物化成 RunRequest,
@@ -699,6 +709,9 @@ export interface PrecheckItem {
   /** §8.5:按该执行配置口径预检(换用 slot_map 折进有效身份集合,
    *  与派发同一折叠);缺省 = 项目默认行(同派发) */
   execConfigId?: number
+  /** Q04:「跟随项目默认」压过方案固定(RunRequest.execConfigMode 同一个
+   *  字段);与 execConfigId 同发 422 */
+  execConfigMode?: 'project_default'
   /** 2026-12-15 第二轮评审 P1-03:右栏的临时换绑随预检下发,与派发请求
    *  同一份 —— 给了就只认它(空对象 = 明确不带,与派发「只认请求」同款);
    *  缺省 = 不带,后端按方案原值预检。令牌面不得携带(422) */
@@ -761,6 +774,12 @@ export interface PrecheckResult {
    *  该条不可跑(schemeValid=false),其余检查不进行。省略 execConfigId 与
    *  派发一样落到项目默认行,默认行失权同样在此报 */
   execConfigError?: { code: string; message?: string } | null
+  /** Q04:这次生效的是哪一行(id;显式或项目默认行;null = 无配置)与由谁定
+   *  —— scheme = 方案固定 / personal、project = 请求显式选的个人 / 项目
+   *  配置 / project_default = 场景所属项目的默认行;null = 无配置。配置不可
+   *  加载时两者皆空(原因在 execConfigError) */
+  execConfigId?: number | null
+  execConfigSource?: 'scheme' | 'personal' | 'project' | 'project_default' | null
   /** 生效上下文不可用(2026-12-15 第二轮评审 P1-03,码同派发面):临时绑定
    *  的别名失效(binding_alias_unknown / binding_alias_mismatch,带 service /
    *  alias)、方案绑定的账户组合已不存在(identity_combo_missing)、选了项目

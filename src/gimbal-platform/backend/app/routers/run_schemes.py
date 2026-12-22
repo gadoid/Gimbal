@@ -8,6 +8,10 @@ UPC M2(§16.1/§20.3):
 * DTO ``accountComboId`` ↔ ``composer_run_schemes.account_combo_id``
   显式列双向映射(唯一持久化事实,不写入 payload);写面校验经
   ``account_combo.require_combo_bindable``(存在 ∧ 可读 ∧ 同区)。
+* Q04(2026-12-22):DTO ``execConfigId`` ↔ ``composer_run_schemes.exec_config_id``
+  同款显式列(方案固定的执行配置;null = 不固定,整稿 PUT 缺省即取消
+  固定);写面校验 ``exec_config.require_exec_config_bindable``(本人个人行
+  或场景所属项目的项目行)。固定不参与修复状态机(那只是组合的)。
 * DTO 新增 ``repairStatus`` / ``repairReason``(§20.3 授权投影,经
   ``scheme_repair.reasons_for_schemes``)与 ``revision``;内部精确
   原因不直接序列化。
@@ -85,6 +89,27 @@ def _combo_binding_error(e: account_combo.ComboError) -> HTTPException:
         "code": e.code, "message": e.message, **e.detail})
 
 
+async def _require_exec_config_pinnable(
+    db, user, row, exec_config_id: int | None,
+) -> None:
+    """Q04 写面校验:能固定的只有本人个人行或场景所属项目的项目行;
+    不存在 / 归属不符 422(与组合的 require_combo_bindable 同位同节奏)。"""
+    from ..services import exec_config as _ec
+    try:
+        await _ec.require_exec_config_bindable(
+            db, user.id, row.project_id, exec_config_id)
+    except _ec.ExecConfigBindError as e:
+        if e.code == "run_scheme_exec_config_not_found":
+            raise HTTPException(status_code=422, detail={
+                "code": "run_scheme_exec_config_not_found",
+                "message": "要固定的执行配置不存在",
+                "execConfigId": e.config_id}) from None
+        raise HTTPException(status_code=422, detail={
+            "code": "run_scheme_exec_config_scope_mismatch",
+            "message": "只能固定本人的个人执行配置或场景所属项目的项目配置",
+            "execConfigId": e.config_id}) from None
+
+
 class RunSchemeOut(BaseModel):
     """方案读面响应模型(0071:从通用 object 改为带字段;payload
     投影的 options 形状随行,extra 放行)。schemeUid 是身份比较的
@@ -96,6 +121,8 @@ class RunSchemeOut(BaseModel):
     name: str
     isDefault: bool
     accountComboId: int | None = None
+    # Q04:方案固定的执行配置(None = 不固定,运行时跟项目默认)
+    execConfigId: int | None = None
     repairStatus: str
     repairReason: str | None = None
     revision: int
@@ -147,10 +174,12 @@ async def create_run_scheme(
             db, user, row, body.account_combo_id)
     except account_combo.ComboError as e:
         raise _combo_binding_error(e) from None
+    await _require_exec_config_pinnable(db, user, row, body.exec_config_id)
     try:
         return await scheme_store.create_scheme(db, scenario_id,
             name=body.name, payload=_to_payload(body),
-            account_combo_id=body.account_combo_id)
+            account_combo_id=body.account_combo_id,
+            exec_config_id=body.exec_config_id)
     except ValueError as e:
         if str(e) == "name_conflict":
             raise HTTPException(status_code=409, detail={
@@ -173,11 +202,13 @@ async def update_run_scheme(
             db, user, row, body.account_combo_id)
     except account_combo.ComboError as e:
         raise _combo_binding_error(e) from None
+    await _require_exec_config_pinnable(db, user, row, body.exec_config_id)
     try:
         await scheme_store.update_scheme(
             db, scenario_id, scheme_id,
             name=body.name, payload=_to_payload(body),
             account_combo_id=body.account_combo_id,
+            exec_config_id=body.exec_config_id,
             expected_revision=body.expected_revision)
     except KeyError:
         raise HTTPException(status_code=404, detail={

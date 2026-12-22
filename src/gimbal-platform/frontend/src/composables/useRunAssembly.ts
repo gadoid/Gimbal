@@ -54,6 +54,17 @@ export interface RunConfirmOpts {
   debug?: Pick<DebugSpec, 'pause' | 'breakpoints'>
   /** authz M2a S8:'project' = 场景所属普通项目的项目凭证池 */
   credentialSource?: 'personal' | 'project'
+  /** Q04:运行弹窗里显式选的执行配置(执行级的选择,与方案无关 —— 两条方案
+   *  路径都带);不给 = 不带键,后端按「方案固定 > 项目默认」解析 */
+  execConfigId?: number
+  /** Q04:明确「跟随项目默认」,方案固定了也不用;与 execConfigId 互斥 */
+  execConfigMode?: 'project_default'
+  /** 方案版本(实体 + 修订,成对;台账 §3.141 片 ②):运行弹窗手里的方案是开窗时
+   *  取的那一份,带了后端与库里的当前版本比,不一致 409 scheme_revision_conflict
+   *  —— 预检带了、发起也带,两者才是同一个结论(执行器与快捷运行同款)。
+   *  只在弹窗(开了预检)带;方案读面没有这两个键(旧后端)= 不带 */
+  expectedRevision?: number
+  expectedSchemeUid?: string
 }
 
 /** confirm / change 载荷 → RunRequest:数据集 ids 派生 + dataSetSelection 权威
@@ -86,6 +97,10 @@ export function buildRunRequest(
       ? { injectionEntryIds: opts.injectionEntryIds } : {}),
     ...(opts.credentialSource === 'project'
       ? { credentialSource: 'project' } : {}),
+    ...(opts.execConfigId != null ? { execConfigId: opts.execConfigId } : {}),
+    ...(opts.execConfigMode ? { execConfigMode: opts.execConfigMode } : {}),
+    ...(opts.expectedRevision != null && opts.expectedSchemeUid
+      ? { expectedRevision: opts.expectedRevision, expectedSchemeUid: opts.expectedSchemeUid } : {}),
   }
 }
 

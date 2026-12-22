@@ -386,7 +386,9 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     await settled()
     const err = w.get('[data-testid="runner-context-error"]')
     expect(err.text()).toContain('绑定')
-    expect(err.text()).toContain('右栏')
+    // 去处指运行面板里的那一节(文字不点「右栏」:编排页运行弹窗共用同一份)
+    expect(err.text()).toContain('这里改的绑定无效')
+    expect(err.text()).toContain('在「用户与服务」改绑')
     expect(err.text()).toContain('发起会被同样拒绝')
     const line = w.get('[data-testid="precheck-0"]')
     expect(line.text()).not.toContain('这个方案跑不了')
@@ -538,8 +540,8 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     // 未过的行带「重新预检」:在别处补完部署,回来点它重检(没有 href 的那个键)
     expect(w.get('[data-testid="precheck-0"]').get('[data-testid="precheck-retry-0"]').text())
       .toBe('重新预检')
-    // 默认方案:右栏能临时换绑,去处指右栏,不给跳走链接
-    expect(line.text()).toContain('在右栏「用户与服务」')
+    // 默认方案:运行面板能临时换绑,去处指面板里的「用户与服务」,不给跳走链接
+    expect(line.text()).toContain('在「用户与服务」')
     expect(line.find('a.pc-fix').exists()).toBe(false)
 
     // 自建方案:右栏对它是只读摘要,去处指方案工作台(直达这个方案)

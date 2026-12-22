@@ -6367,6 +6367,18 @@
             ],
             "title": "Execconfigid"
           },
+          "execConfigMode": {
+            "anyOf": [
+              {
+                "const": "project_default",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigmode"
+          },
           "expectedRevision": {
             "anyOf": [
               {
@@ -6520,6 +6532,28 @@
               }
             ],
             "title": "Execconfigerror"
+          },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
+          },
+          "execConfigSource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigsource"
           },
           "found": {
             "default": true,
@@ -8980,6 +9014,18 @@
             ],
             "title": "Execconfigid"
           },
+          "execConfigMode": {
+            "anyOf": [
+              {
+                "const": "project_default",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigmode"
+          },
           "expectedRevision": {
             "anyOf": [
               {
@@ -9189,6 +9235,18 @@
             "title": "Datasetselection",
             "type": "array"
           },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
+          },
           "expectedRevision": {
             "anyOf": [
               {
@@ -9255,6 +9313,17 @@
               }
             ],
             "title": "Accountcomboid"
+          },
+          "execConfigId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
           },
           "isDefault": {
             "title": "Isdefault",
@@ -26487,7 +26556,7 @@
     },
     "/api/run/precheck": {
       "post": {
-        "description": "批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。\n\n每条按派发同序解析生效执行配置(显式 > 项目默认;不可加载 = 该条\n不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定随配置生效\n—— 省略配置 ID 与派发一样落到项目默认行。``schemeId=\"raw\"`` 是零方案\n的裸配方,与执行同款不做方案/数据集判定,其余检查照常。\n\nwebhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做\n预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)\n不传即自动以当前令牌预检。JWT 只能预检自己可管理的令牌\n(``can_manage``;user 角色仅限自己的个人令牌)。",
+        "description": "批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。\n\n每条按派发同序解析生效执行配置(请求显式 > 方案固定 > 项目默认;不可\n加载 = 该条不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定\n随配置生效 —— 省略配置 ID 时方案固定了用固定的,没有固定与派发一样落到\n项目默认行(``execConfigId`` / ``execConfigSource`` 回传生效的是哪一行)。``schemeId=\"raw\"`` 是零方案\n的裸配方,与执行同款不做方案/数据集判定,其余检查照常。\n\nwebhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做\n预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)\n不传即自动以当前令牌预检。JWT 只能预检自己可管理的令牌\n(``can_manage``;user 角色仅限自己的个人令牌)。",
         "operationId": "precheck_run_api_run_precheck_post",
         "parameters": [
           {

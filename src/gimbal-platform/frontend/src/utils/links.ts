@@ -34,6 +34,19 @@ export function composerRunUrl(scenarioId: string): string {
   return `${composerUrl(scenarioId)}&run=1`
 }
 
+/** 编排器,并打开运行弹窗预选某个方案(方案工作台「▶ 运行此方案」)。第三步
+ *  第二片起方案卡的快捷运行在预检未过 / 没完成 / 方案版本冲突时也转到这里
+ *  (弹窗按最新的方案重算预检,给出逐行原因与去处);`credentialSource` 给了
+ *  就随 `runCred` 带过去 —— 用户在快捷运行的小弹层里选了项目凭证,转过去后
+ *  弹窗仍用它,不静默换回个人凭证。 */
+export function composerRunSchemeUrl(
+  scenarioId: string, schemeId: string,
+  opts: { credentialSource?: 'personal' | 'project' } = {},
+): string {
+  const cred = opts.credentialSource === 'project' ? '&runCred=project' : ''
+  return `${composerUrl(scenarioId)}&runScheme=${encodeURIComponent(schemeId)}${cred}`
+}
+
 /** 断言管理编辑器 — 场景级注册表(spec v2 §7)。
  *  entryId 给定时带 `?entry=` —— 编辑器进入「聚焦单条」态(只渲染该条);
  *  省略则进全量视图(列表 + 手工新建)。 */

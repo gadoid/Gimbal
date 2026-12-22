@@ -360,6 +360,12 @@ class RunScheme(BaseModel):
     # 未绑定。方案工作台「保存」随整稿 PUT 生效(v4 §3.4 口径)。
     account_combo_id: int | None = Field(default=None,
                                          alias="accountComboId", ge=1)
+    # Q04(2026-12-22):方案固定的执行配置 —— 同款映射到
+    # composer_run_schemes.exec_config_id 显式列(不落 payload)。null/缺省
+    # = 不固定(运行时跟场景所属项目的默认行);PUT 是整稿保存,缺省即取消
+    # 固定。能固定的只有本人个人行或场景所属项目的项目行(写面 422)。
+    exec_config_id: int | None = Field(default=None,
+                                       alias="execConfigId", ge=1)
     # 评审 P2-14(可选 CAS):传入时普通保存按 revision 条件更新(与
     # §20.3 修复命令同一乐观锁面);缺省 = 最后写入(存量客户端兼容)
     expected_revision: int | None = Field(default=None,
@@ -523,6 +529,13 @@ class RunRequest(BaseModel):
     # 不属本人 → 404。
     exec_config_id: int | None = Field(default=None, ge=1,
                                        alias="execConfigId")
+    # Q04(2026-12-22):执行配置的选取方式。"project_default" = 明确跟随
+    # 场景所属项目的默认行(方案固定了也不用);缺省 None = 请求显式
+    # execConfigId 优先,其次方案固定,再次项目默认(规则只在
+    # execution_context.resolve_effective_context 一处)。与 execConfigId
+    # 同发 422 exec_config_invalid(入口统一给)。
+    exec_config_mode: Literal["project_default"] | None = Field(
+        default=None, alias="execConfigMode")
     # authz M2a S8:凭证来源 —— 'personal'(缺省 None 同义)= 执行人个人
     # 条目装载;'project' = 场景所属普通项目的项目凭证(须是项目成员;
     # suite 编排暂不支持 → 409)。令牌调用禁止携带(_INBOUND_FORBIDDEN)。

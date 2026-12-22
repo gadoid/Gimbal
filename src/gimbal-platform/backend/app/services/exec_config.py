@@ -18,6 +18,13 @@
 * **单选对配置的全部字段生效**(§11.2 验收例):选定配置整体替换
   项目默认配置 —— 绑定/圈定/carry 覆盖都只来自选定行;项目 Carry
   资源层(公共 < 项目)与配置层正交,照常参与。
+* **方案固定(Q04,2026-12-22)** —— 运行方案可固定一份执行配置
+  (``composer_run_schemes.exec_config_id``),优先级 **Explicit >
+  SchemePin > ProjectDefault > None**:请求显式选了听请求;否则方案
+  固定了就用固定的;都没有走项目默认行。固定的行按「显式」过同一条
+  use 面(存的人能用 ≠ 跑的人能用,执行主体不符照拒,不降级)。
+  规则只在 ``services/execution_context.resolve_effective_context``
+  一处实现,预检 / 令牌槽位 / 预览 / 派发 / 编排单元共用。
 
 入口规则(0072,计划切片 2 —— 「令牌/编排/临时不吃」的旧排除随
 本片取消,load_choice 对所有入口生效):JWT 手动与个人 Token 以场景
@@ -40,10 +47,11 @@ from ..models.exec_config import ExecConfig
 
 
 class ExecConfigNotFound(LookupError):
-    """显式选定的执行配置不存在/不属本人/无 use 权限(调用方映射 404)。"""
+    """显式选定的执行配置不存在/不属本人/无 use 权限(调用方映射 404)。
+    ``message`` 可覆盖(方案固定失效时给带处置指引的话)。"""
 
-    def __init__(self, config_id: int) -> None:
-        super().__init__(f"exec config not found: {config_id}")
+    def __init__(self, config_id: int, message: str | None = None) -> None:
+        super().__init__(message or f"exec config not found: {config_id}")
         self.config_id = config_id
 
 
@@ -76,6 +84,8 @@ class ExecConfigChoice:
     # 与 bindings 是两个来源:这里的映射选定行是默认行时同样生效
     # (Q05),旧换用仍只在显式选定时效
     participants: dict[str, dict[str, str]] = field(default_factory=dict)
+    # 行的归属层(Q04 方案固定配置):personal = 个人行 / project = 项目行
+    scope: str = "project"
 
 
 EMPTY_CHOICE = ExecConfigChoice(
@@ -172,7 +182,10 @@ def choice_of_row(row: ExecConfig, *, explicit: bool) -> ExecConfigChoice:
     return ExecConfigChoice(
         config_id=row.id, name=row.name, is_default=row.is_default,
         explicit=explicit, bindings=bindings, carry_overrides=carries,
-        carry_removals=removals, circled=circled, participants=participants)
+        carry_removals=removals, circled=circled, participants=participants,
+        # getattr:测试与部分调用面用 SimpleNamespace 造行,没有归属列时按项目行
+        scope=("personal" if getattr(row, "principal_id", None) is not None
+               else "project"))
 
 
 async def can_use_project_config(
@@ -369,6 +382,93 @@ async def bound_subscription_count(db: AsyncSession, config_id: int) -> int:
         select(func.count()).select_from(IntegrationSubscription).where(
             IntegrationSubscription.exec_config_id == config_id))).scalar()
         or 0)
+
+
+async def pinned_scheme_count(db: AsyncSession, config_id: int) -> int:
+    """被多少运行方案固定(Q04 第二道删除闸):被固定的行删除 → 409,
+    提示先解除方案的固定;FK ``fk_scheme_exec_config`` NO ACTION 兜底
+    ——「固定」不会因为配置被删而静默变成「不固定」。"""
+    from ..models.composer_run_scheme import ComposerRunScheme
+
+    return int((await db.execute(
+        select(func.count()).select_from(ComposerRunScheme).where(
+            ComposerRunScheme.exec_config_id == config_id))).scalar()
+        or 0)
+
+
+async def release_scheme_pins(
+    db: AsyncSession, *, principal_id: int | None = None,
+    project_ids: list[int] | None = None,
+) -> int:
+    """配置行即将随**主体 / 容器处置**删除时,解离引用它们的方案固定
+    (Q04;用户处置、私有空间处置、项目处置三处同调,先于删配置行 ——
+    否则 ``fk_scheme_exec_config`` NO ACTION 拒绝、整笔处置回滚)。
+    返回解离的方案数。固定值置 NULL(= 不固定,运行时跟场景所属项目的
+    默认行)并 ``revision + 1``:方案的行为变了,拿着旧版本发起的执行
+    按 ``scheme_revision_conflict`` 被拒,不会按「还固定着」的理解跑。
+    组合绑定在同样位置是置 blocked 待修复;执行配置没有修复状态机,
+    处置后跟项目默认是能落地的终态(配置本身已不存在,无从修复)。"""
+    from sqlalchemy import or_
+    from sqlalchemy import update as sa_update
+
+    from ..models.composer_run_scheme import ComposerRunScheme
+
+    conds = []
+    if principal_id is not None:
+        conds.append(ExecConfig.principal_id == principal_id)
+    if project_ids:
+        conds.append(ExecConfig.project_id.in_(project_ids))
+    if not conds:
+        return 0
+    res = await db.execute(
+        sa_update(ComposerRunScheme).where(
+            ComposerRunScheme.exec_config_id.in_(
+                select(ExecConfig.id).where(or_(*conds))))
+        .values(exec_config_id=None,
+                revision=ComposerRunScheme.revision + 1))
+    return int(res.rowcount or 0)
+
+
+class ExecConfigBindError(ValueError):
+    """方案固定执行配置的写面校验不通过(调用方映射 422;``code`` ∈
+    ``run_scheme_exec_config_not_found`` / ``run_scheme_exec_config_scope_mismatch``)。"""
+
+    def __init__(self, code: str, config_id: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.config_id = config_id
+
+
+async def require_exec_config_bindable(
+    db: AsyncSession, user_id: int, scenario_project_id: int,
+    config_id: int | None,
+) -> None:
+    """方案固定执行配置的写面校验(Q04;与组合的 ``require_combo_bindable``
+    同款节奏):``None`` = 不固定,直接放行。能被固定的只有两类行 ——
+    发起人**本人**的个人配置、**场景所属项目**的项目配置;不存在 / 归属
+    不符 → :class:`ExecConfigBindError`,不降级。行加锁读(与删除闸互斥:
+    校验通过到提交之间配置不会被删掉)。use 面(项目执行权限)留给运行时
+    的 ``load_choice`` 按实际执行主体判 —— 存的人能用不代表跑的人能用。"""
+    if config_id is None:
+        return
+    row = (await db.execute(
+        select(ExecConfig).where(ExecConfig.id == config_id)
+        .with_for_update())).scalar_one_or_none()
+    if row is None:
+        raise ExecConfigBindError(
+            "run_scheme_exec_config_not_found", config_id,
+            "要固定的执行配置不存在")
+    if row.principal_id is not None:
+        # 个人配置只能由本人固定(§11.2:use = 实际执行主体本人)
+        if row.principal_id != user_id:
+            raise ExecConfigBindError(
+                "run_scheme_exec_config_scope_mismatch", config_id,
+                "只能固定本人的个人执行配置或场景所属项目的项目配置")
+    elif row.project_id != scenario_project_id:
+        # 项目配置只能固定到同一项目的场景上
+        raise ExecConfigBindError(
+            "run_scheme_exec_config_scope_mismatch", config_id,
+            "只能固定本人的个人执行配置或场景所属项目的项目配置")
 
 
 async def bindable_options(

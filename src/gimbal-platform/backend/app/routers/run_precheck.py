@@ -78,6 +78,11 @@ class PrecheckItem(BaseModel):
     # 与派发同一折叠);缺省 None = 项目默认行(同派发)。不可加载 =
     # 该条不可跑(``execConfigError``,码同派发面 404)。
     exec_config_id: "int | None" = Field(default=None, alias="execConfigId", ge=1)
+    # Q04(2026-12-22):"project_default" = 明确跟随项目默认行(方案固定了
+    # 也不用);缺省 None = 请求显式 > 方案固定 > 项目默认(与派发同一条
+    # 规则)。与 execConfigId 同发 422 exec_config_invalid。
+    exec_config_mode: Literal["project_default"] | None = Field(
+        default=None, alias="execConfigMode")
     # 2026-12-15 第二轮评审 P1-03:右栏的临时换绑与凭证来源随预检下发,
     # 与派发请求同一份(执行器从队列条的同一出处取)—— 生效预览与派发
     # 认的是它们,此前预检只看方案原值。``serviceBindings`` 缺省 None =
@@ -187,6 +192,14 @@ class PrecheckResult(BaseModel):
     # 其余检查不进行 —— 派发在该处拒绝,按「无配置」继续预检会给出相反结论
     exec_config_error: dict | None = Field(default=None,
                                              alias="execConfigError")
+    # Q04:生效配置是哪一行、由谁定(execConfigId = 生效行 id,显式或项目
+    # 默认行;None = 无配置。execConfigSource:scheme = 方案固定 /
+    # personal、project = 请求显式选的个人 / 项目配置 / project_default =
+    # 场景所属项目的默认行)。界面据此显示「方案固定 · 某某」或
+    # 「跟随项目默认 · 某某」;配置不可加载时两者皆空。
+    exec_config_id: int | None = Field(default=None, alias="execConfigId")
+    exec_config_source: str | None = Field(default=None,
+                                             alias="execConfigSource")
     # 生效上下文不可用(2026-12-15 第二轮评审 P1-03):临时绑定的别名失效
     # (binding_alias_unknown / binding_alias_mismatch)、方案绑定的账户
     # 组合已不存在(identity_combo_missing)、选了项目凭证而执行人用不了
@@ -221,9 +234,10 @@ async def precheck_run(
 ) -> list[PrecheckResult]:
     """批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。
 
-    每条按派发同序解析生效执行配置(显式 > 项目默认;不可加载 = 该条
-    不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定随配置生效
-    —— 省略配置 ID 与派发一样落到项目默认行。``schemeId="raw"`` 是零方案
+    每条按派发同序解析生效执行配置(请求显式 > 方案固定 > 项目默认;不可
+    加载 = 该条不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定
+    随配置生效 —— 省略配置 ID 时方案固定了用固定的,没有固定与派发一样落到
+    项目默认行(``execConfigId`` / ``execConfigSource`` 回传生效的是哪一行)。``schemeId="raw"`` 是零方案
     的裸配方,与执行同款不做方案/数据集判定,其余检查照常。
 
     webhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做
@@ -258,6 +272,15 @@ async def precheck_run(
                     })
     out: list[PrecheckResult] = []
     for item in items:
+        if item.exec_config_id is not None and item.exec_config_mode is not None:
+            # Q04:「跟随项目默认」与显式选配置互斥(与派发同码)
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "exec_config_invalid",
+                    "message": "execConfigMode=project_default 与 execConfigId "
+                               "不能同时提供",
+                })
         scen_row = await scenario_store.get_row(db, item.scenario_id)
         # authz W6:读闸升为 ref-aware(can_read_scenario_row)—— 引用
         # 被分享人本就可跑(§7.6),预检的 found 与内置凭证告警都应
@@ -412,6 +435,11 @@ async def _precheck_one(
         resolve_exec_cfg=resolve_exec_cfg)
     if early is not None:
         return early
+    # Q04:生效配置回传(哪一行、由谁定)—— 早退的结论(配置不可加载等)
+    # 不带,配置在那一格另报
+    result.exec_config_id = (ctx.exec_cfg.config_id
+                             if ctx.exec_cfg is not None else None)
+    result.exec_config_source = ctx.exec_config_source
     bindings, slot_map, circled = ctx.bindings, ctx.slot_map, ctx.circled
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
@@ -585,6 +613,7 @@ async def _resolve_context_for_precheck(
                            if scheme is not None else None),
             request_bindings=request_bindings,
             exec_config_id=item.exec_config_id,
+            exec_config_mode=item.exec_config_mode,
             load_exec_config=resolve_exec_cfg,
             credential_source=item.credential_source)
     except ExecConfigNotFound as e:

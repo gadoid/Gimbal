@@ -70,7 +70,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import participants
 from .account_combo import combo_base, pad_bindings
 from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
-from .exec_config import ExecConfigChoice, load_choice
+from .exec_config import ExecConfigChoice, ExecConfigNotFound, load_choice
 from .scenario_store import definition_from_payload, steps_from_payload
 from .service_aliases import (
     BindingAliasInvalid,
@@ -90,6 +90,7 @@ __all__ = [
     "resolve_effective_context",
     "resolve_service_addresses",
     "resolve_service_addresses_by_declared",
+    "scheme_pinned_exec_config",
 ]
 
 
@@ -100,6 +101,12 @@ class ComboMissing(Exception):
         super().__init__(
             f"方案绑定的账户组合 #{combo_id} 已不存在,请重新绑定组合(§3.2)")
         self.combo_id = combo_id
+
+
+# 方案固定的执行配置失效时 ExecConfigNotFound 的统一话术(预检
+# execConfigError / 派发、预览 404 exec_config_not_found 同一句)
+SCHEME_PIN_UNUSABLE = ("方案固定的执行配置不可用(已不存在,或当前执行人无权使用):"
+                       "请编辑方案,重新固定或取消固定")
 
 
 class ParticipantLabelClash(Exception):
@@ -127,7 +134,8 @@ class EffectiveContext:
     """一次「用例 × 方案 × 请求」的生效执行上下文 —— 逐项都是终值,
     不含任何明文凭证。"""
 
-    # 执行配置(§11.2 单选):显式选定的行 id(None = 未显式)与生效选择
+    # 执行配置(§11.2 单选):生效的显式行 id(请求显式或方案固定;None =
+    # 未显式 —— 跟项目默认或无配置)与生效选择
     exec_config_id: int | None
     exec_cfg: ExecConfigChoice | None
     # 生效绑定:服务键 → {alias}(已校验、组合垫底)
@@ -153,6 +161,21 @@ class EffectiveContext:
     # 映射的标签,契约形状 [{key, display, service, label}])
     participant_map: dict[str, str] = field(default_factory=dict)
     participant_gaps: list[dict] = field(default_factory=list)
+    # 生效配置由谁定(Q04 方案固定;None = 无配置):scheme = 方案固定;
+    # personal / project = 请求显式选的个人 / 项目配置;project_default =
+    # 场景所属项目的默认行。预检结果、生效预览与执行快照原样回传
+    exec_config_source: str | None = None
+
+
+def scheme_pinned_exec_config(scheme) -> int | None:
+    """方案固定的执行配置行 id(Q04):方案行对象读 ``exec_config_id``,
+    wire dict 读 ``execConfigId``;None / 无方案 / 未固定 → None。"""
+    if scheme is None:
+        return None
+    if isinstance(scheme, dict):
+        v = scheme.get("execConfigId")
+        return v if isinstance(v, int) else None
+    return getattr(scheme, "exec_config_id", None)
 
 
 async def _resolve_participants(
@@ -197,14 +220,15 @@ async def resolve_effective_context(
     base_bindings: dict | None = None,
     request_bindings: dict | None = None,
     exec_config_id: int | None = None,
+    exec_config_mode: str | None = None,
     exec_choice_project_id: int | None = None,
     credential_source: str | None = None,
     load_exec_config: bool = True,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
-    ① 执行配置 ``load_choice``(显式 > 项目默认;不可加载抛
-    ``ExecConfigNotFound``,不降级)→ ② 绑定合并与别名校验(失效抛
+    ① 执行配置 ``load_choice``(请求显式 > 方案固定 > 项目默认;不可加载
+    抛 ``ExecConfigNotFound``,不降级)→ ② 绑定合并与别名校验(失效抛
     ``BindingAliasInvalid``)→ ③ 组合垫底(组合行缺失抛 ``ComboMissing``,
     不静默缺身份)→ ④ 换用表与圈定(换用目标的归属在
     ``slot_lookup_overrides`` 出表前复核,失效同样抛
@@ -213,21 +237,42 @@ async def resolve_effective_context(
     ``participant_gaps``)与换用后取用集合 → ⑥ 标签(混拼进
     ``env_mixed``)→ ⑦ 凭证池(不可用进 ``credential_source_invalid``)。
 
-    ``scheme`` = 生效方案行(None = raw / 无方案:不取组合);
+    ``scheme`` = 生效方案行(None = raw / 无方案:不取组合);方案固定了
+    执行配置而请求没有显式选时用固定的(Q04 —— 优先级只在这里写一遍:
+    预检 / 令牌槽位 / 预览 / 派发 / 编排单元同调);固定的行按「显式」
+    过 use 面,执行主体用不了照抛 ``ExecConfigNotFound``(固定失效不回落)。
+    ``exec_config_id`` = 请求显式选定的行;``exec_config_mode`` =
+    ``"project_default"`` = 明确「跟随项目默认」,方案固定不参与;
     ``exec_choice_project_id`` = 执行配置解析的目标项目,仅项目令牌需要
     显式给(令牌所属项目),其余跟随 ``project_id``;``user_id`` 为 None
     (匿名调用面)= 不解析执行配置(显式选择同样落空);``load_exec_config``
     = False = 这一调用面不吃执行配置(场景集校验:逐单元派发不吃换用与
     圈定,见 graph_dispatch)—— 换用表与圈定为空。
     """
-    # ① 执行配置
+    # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
+    # load_choice 在未显式时取)
+    chosen_id = exec_config_id
+    exec_source: str | None = None
+    pinned = None if exec_config_mode == "project_default" \
+        else scheme_pinned_exec_config(scheme)
+    if chosen_id is None and pinned is not None:
+        chosen_id = pinned
+        exec_source = "scheme"
     exec_cfg: ExecConfigChoice | None = None
     if user_id is not None and load_exec_config:
-        exec_cfg = await load_choice(
-            db, user_id,
-            exec_choice_project_id if exec_choice_project_id is not None
-            else project_id,
-            exec_config_id)
+        try:
+            exec_cfg = await load_choice(
+                db, user_id,
+                exec_choice_project_id if exec_choice_project_id is not None
+                else project_id,
+                chosen_id)
+        except ExecConfigNotFound as e:
+            if exec_source == "scheme":
+                # 固定失效不回落:配置已删 / 当前执行人用不了,给人话与处置指引
+                raise ExecConfigNotFound(e.config_id, SCHEME_PIN_UNUSABLE) from None
+            raise
+    if exec_cfg is not None and exec_source is None:
+        exec_source = exec_cfg.scope if exec_cfg.explicit else "project_default"
 
     # ② 绑定:只认请求,或用调用面铺的底;别名须存在且同基础服务
     bindings: dict[str, dict] = dict(
@@ -295,13 +340,14 @@ async def resolve_effective_context(
             source_invalid = True
 
     return EffectiveContext(
-        exec_config_id=exec_config_id, exec_cfg=exec_cfg,
+        exec_config_id=chosen_id, exec_cfg=exec_cfg,
         bindings=bindings, slot_map=slot_map, circled=circled,
         auth_aliases=auth_aliases, folded=folded,
         env=env, env_mixed=env_mixed,
         cred_project_id=cred_project_id,
         credential_source_invalid=source_invalid,
-        participant_map=participant_map, participant_gaps=participant_gaps)
+        participant_map=participant_map, participant_gaps=participant_gaps,
+        exec_config_source=exec_source)
 
 
 async def resolve_service_addresses(

@@ -225,6 +225,8 @@ export const ERROR_CODES = {
   "run_options_step_from_unsupported": true,
   "run_options_subscribe_unsupported": true,
   "run_scheme_default_protected": true,
+  "run_scheme_exec_config_not_found": true,
+  "run_scheme_exec_config_scope_mismatch": true,
   "run_scheme_name_conflict": true,
   "run_scheme_not_found": true,
   "run_source_conflict": true,

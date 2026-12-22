@@ -1,6 +1,6 @@
 <!-- SchemeCard.vue — 我的场景内联预览面板里的方案卡片(210px)。
      顶部状态色描边 = 该方案最近一次执行结果;卡头两行(全名 / 默认徽章
-     + 状态 chip + 相对时间);卡底「次数」「并发」小徽章点击即编辑,
+     + 固定标识 + 状态 chip + 相对时间);卡底「次数」「并发」小徽章点击即编辑,
      最右「▶ 执行」。深度编辑不在本卡(跳方案管理)。 -->
 <template>
   <div class="scheme-card" :class="borderTone">
@@ -8,6 +8,13 @@
       <div class="sc-name" :title="scheme.name">{{ scheme.name }}</div>
       <div class="sc-sub">
         <span v-if="scheme.isDefault" class="badge-default">默认</span>
+        <!-- 方案固定了执行配置(Q04):卡上只出标识,固定本身在方案工作台改 -->
+        <span
+          v-if="pinnedName"
+          class="badge-pin"
+          :title="`固定了执行配置「${pinnedName}」:按这个方案运行都用这一套`"
+          data-testid="scheme-card-pin"
+        >固定 · {{ pinnedName }}</span>
         <span class="status-chip" :class="chipTone">{{ chipText }}</span>
         <span class="sc-time">{{ relTime(lastRun?.at) || '—' }}</span>
       </div>
@@ -81,7 +88,10 @@ const props = withDefaults(defineProps<{
    *  只读成员 = 不可改但可跑(edit=false、run=true 是合法组合)。 */
   canEdit?: boolean
   canRun?: boolean
-}>(), { canEdit: true, canRun: true })
+  /** 方案固定的执行配置的名字(Q04;宿主给,null = 没固定)—— 卡上只出标识,
+   *  固定本身在方案工作台改 */
+  pinnedName?: string | null
+}>(), { canEdit: true, canRun: true, pinnedName: null })
 const emit = defineEmits<{
   run: [scheme: SchemeV2]
   update: [scheme: SchemeV2, patch: { nRuns?: number; parallel?: number }]
