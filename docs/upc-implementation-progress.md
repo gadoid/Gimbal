@@ -9955,7 +9955,7 @@ P2-01 评审建议「在模型入口拒绝」，这里没有照做，原因要�
 
 用例 +10（`useExecConfigNames.test.ts` 6、`SchemeCard.test.ts` 1、`ProjectScenariosTab.test.ts` 1、`SchemeWorkbench.save.test.ts` 1、`RunConfigPanel.precheck.test.ts` 1；`SchemeWorkbench.save.test.ts` 里一条旧断言的取数次数 1 → 2，因为左栏的名字也取一次）；变异 10 处全部变红；vue-tsc 0、eslint 0、vitest 全量 2968（2967 通过 / 1 跳过 / 0 败）。
 
-**入库（2026-12-22；用户指示「处理完遗漏后一起提交推送，然后以此版本部署一轮；收尾还是先不走 T01-T03」）**：代码一笔 `c66beefb`（后端一片 + 界面三小片 + 收尾补记，60 个文件）在工作副本里提交，主树 `feat/multi-system-batch0` 快进到它。各稿 v0.26 / v0.27 版本说明里的「未入库、未部署」记的是指示下达前的状态；入库与部署以本节与 runbook 的记录为准。**部署**：这一片第一次带迁移，走 runbook §4 的原地升级（停后端 → dump → `alembic upgrade head` 0081 → 0082 → 起服 → 换前端包），过程记在 runbook 的原地升级记录，结果随后补记在本节。
+**入库（2026-12-22；用户指示「处理完遗漏后一起提交推送，然后以此版本部署一轮；收尾还是先不走 T01-T03」）**：代码一笔 `c66beefb`（后端一片 + 界面三小片 + 收尾补记，60 个文件）在工作副本里提交，主树 `feat/multi-system-batch0` 快进到它。各稿 v0.26 / v0.27 版本说明里的「未入库、未部署」记的是指示下达前的状态；入库与部署以本节与 runbook 的记录为准。**部署**：这一片第一次带迁移，走 runbook §4 的原地升级（停后端 → dump → `alembic upgrade head` 0081 → 0082 → 起服 → 换前端包），过程记在 runbook 的原地升级记录。**部署结果（2026-12-22 14:3x，`ad625101`）**：已部署到 :8188。部署前只读核对 —— 在途执行 0、集成订阅 0、两个审计脚本 0 问题，部署树上后端契约三道与 ruff 基线门全绿；后端全量（4490 通过 / 2 跳过 / 0 败）与迁移漂移门是部署前在工作副本里跑的，后端文件与提交的逐字节相同。后端：14:35:58 停服（优雅停机）→ 备份 `backups/gimbal_pre_0082_20261222-143558.dump`（55 表按名对账无缺，权限 600）→ `alembic upgrade head` 0081 → 0082 → 14:36:38 起服完成，中断约 40 秒（窗口里一条通知轮询 502，是中断本身）；终态 `alembic_version` = `0082_run_scheme_exec_config`，列 / 外键 / 索引在位，78 个方案全部不固定、public 仍 55 表；live `/openapi.json` 245 路径 / 315 个方法，重启前不等、重启后与契约快照逐项相等；启动与窗口内 0 ERROR / 0 WARNING。前端：vite build 后 353 个文件 sha256 全同换入，入口 `index-CJjWHYsK.js`，经 :8188 逐文件核对一致、旧入口 404、新入口长缓存，登录页无头浏览器冒烟通过（只到登录页，没有登录）。旧包留 `dist.bak-20261222-143748`；全程、nginx 日志与回滚见 runbook。`dist.bak` 现有四份、工作副本 `/root/gimbal-work` 与分支 `wip/s3-slice2-run-dialog` 都没有删，等指示。
 
 ### 3.142 项目下拉里的「工作台」：下拉第一行可回工作台，在工作台上标签就显示「工作台」（2026-12-22；在工作副本里完成，未入库、未部署）
 
@@ -9976,4 +9976,4 @@ P2-01 评审建议「在模型入口拒绝」，这里没有照做，原因要�
 
 **门槛**：`vue-tsc --noEmit` 0 错；`eslint src` 0 发现；本节改动前后各跑过一遍全量，都绿；本节净增 4 条（新增 5、并入 1 条旧用例）；`git diff --check` 干净。没有浏览器实测。
 
-**入库（2026-12-22）**：代码一笔 `dc4391e4`（三个文件：`ProjectSwitcher.vue`、`Topbar.vue` 的头注释、`ProjectSwitcher.test.ts`），紧随 §3.141 的那一笔；部署与 §3.141 同一轮。
+**入库（2026-12-22）**：代码一笔 `dc4391e4`（三个文件：`ProjectSwitcher.vue`、`Topbar.vue` 的头注释、`ProjectSwitcher.test.ts`），紧随 §3.141 的那一笔；部署与 §3.141 同一轮（2026-12-22 14:38 换包，入口 `index-CJjWHYsK.js`）。
