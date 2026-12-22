@@ -58,8 +58,8 @@ export interface QueueItem {
 
 /** 视图侧的三样选择,经参数注入 */
 export interface RunnerQueueDeps {
-  /** 整批共用的执行配置('' = 不显式选,项目默认配置生效):预检入参与
-   *  发起请求都带它;换选择整队重跑预检 */
+  /** 整批显式选定的执行配置('' = 不显式选 = 默认链,逐条各按自己的
+   *  方案固定 > 项目默认):预检入参与发起请求都带它;换选择整队重跑预检 */
   execConfigId: Ref<string>
   /** 入队时场景名的出处(选择器列表里找;找不到由调用方兜底) */
   scenarioNameOf: (sid: string) => string | undefined

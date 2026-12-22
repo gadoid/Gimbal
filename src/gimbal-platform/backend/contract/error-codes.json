@@ -399,7 +399,7 @@
     },
     "asset_bundle_combo_conflict": {
       "sites": [
-        "app/services/scenario_asset_package.py:599"
+        "app/services/scenario_asset_package.py:652"
       ],
       "statuses": [
         422
@@ -407,8 +407,8 @@
     },
     "asset_bundle_conflict": {
       "sites": [
-        "app/services/scenario_asset_package.py:423",
-        "app/services/scenario_asset_package.py:441"
+        "app/services/scenario_asset_package.py:476",
+        "app/services/scenario_asset_package.py:494"
       ],
       "statuses": [
         409
@@ -416,7 +416,7 @@
     },
     "asset_bundle_default_conflict": {
       "sites": [
-        "app/services/scenario_asset_package.py:467"
+        "app/services/scenario_asset_package.py:520"
       ],
       "statuses": [
         422
@@ -424,7 +424,7 @@
     },
     "asset_bundle_default_invalid": {
       "sites": [
-        "app/services/scenario_asset_package.py:474"
+        "app/services/scenario_asset_package.py:527"
       ],
       "statuses": [
         422
@@ -432,8 +432,8 @@
     },
     "asset_bundle_default_missing": {
       "sites": [
-        "app/services/scenario_asset_package.py:227",
-        "app/services/scenario_asset_package.py:462"
+        "app/services/scenario_asset_package.py:245",
+        "app/services/scenario_asset_package.py:515"
       ],
       "statuses": [
         422
@@ -441,7 +441,7 @@
     },
     "asset_bundle_format_invalid": {
       "sites": [
-        "app/services/scenario_asset_package.py:110"
+        "app/services/scenario_asset_package.py:129"
       ],
       "statuses": [
         422
@@ -449,8 +449,8 @@
     },
     "asset_bundle_scenario_invalid": {
       "sites": [
-        "app/services/scenario_asset_package.py:497",
-        "app/services/scenario_asset_package.py:510"
+        "app/services/scenario_asset_package.py:550",
+        "app/services/scenario_asset_package.py:563"
       ],
       "statuses": [
         422
@@ -458,7 +458,7 @@
     },
     "asset_bundle_schemes_missing": {
       "sites": [
-        "app/services/scenario_asset_package.py:121"
+        "app/services/scenario_asset_package.py:140"
       ],
       "statuses": [
         422
@@ -466,7 +466,7 @@
     },
     "asset_bundle_shape_invalid": {
       "sites": [
-        "app/services/scenario_asset_package.py:99"
+        "app/services/scenario_asset_package.py:100"
       ],
       "statuses": [
         422
@@ -474,7 +474,7 @@
     },
     "asset_bundle_source_missing": {
       "sites": [
-        "app/services/scenario_asset_package.py:116"
+        "app/services/scenario_asset_package.py:135"
       ],
       "statuses": [
         422
@@ -1108,7 +1108,7 @@
         "app/routers/runs.py:696",
         "app/routers/scenarios.py:220",
         "app/services/adhoc_run.py:261",
-        "app/services/graph_dispatch.py:305",
+        "app/services/graph_dispatch.py:325",
         "app/services/run_dispatcher.py:1514",
         "app/services/run_dispatcher.py:1527",
         "app/services/run_gate.py:197"
@@ -1246,7 +1246,7 @@
         "app/routers/integration.py:1447",
         "app/routers/runs.py:651",
         "app/services/adhoc_run.py:309",
-        "app/services/graph_dispatch.py:210",
+        "app/services/graph_dispatch.py:211",
         "app/services/query_context.py:220",
         "app/services/run_dispatcher.py:1349",
         "app/services/run_dispatcher.py:1423",
@@ -1285,7 +1285,7 @@
     },
     "execution_context_changed": {
       "sites": [
-        "app/services/graph_dispatch.py:481"
+        "app/services/graph_dispatch.py:465"
       ],
       "statuses": []
     },
@@ -2120,7 +2120,7 @@
       "sites": [
         "app/routers/runs.py:323",
         "app/routers/runs.py:675",
-        "app/services/graph_dispatch.py:223",
+        "app/services/graph_dispatch.py:224",
         "app/services/query_context.py:230",
         "app/services/run_dispatcher.py:1365"
       ],
@@ -2157,7 +2157,7 @@
         "app/routers/runs.py:670",
         "app/routers/service_aliases.py:153",
         "app/routers/services.py:809",
-        "app/services/graph_dispatch.py:218",
+        "app/services/graph_dispatch.py:219",
         "app/services/participants.py:141",
         "app/services/participants.py:519",
         "app/services/query_context.py:212",
@@ -2176,7 +2176,7 @@
     },
     "participant_unmapped": {
       "sites": [
-        "app/services/graph_dispatch.py:230",
+        "app/services/graph_dispatch.py:231",
         "app/services/query_context.py:235",
         "app/services/run_dispatcher.py:1059"
       ],
@@ -3942,7 +3942,7 @@
     "app/routers/suites.py:676": "payload",
     "app/services/account_combo.py:143": "e.code",
     "app/services/adhoc_run.py:319": "e.code",
-    "app/services/graph_dispatch.py:215": "e.code",
+    "app/services/graph_dispatch.py:216": "e.code",
     "app/services/integration_dispatch.py:334": "*_HOLDER_INACTIVE_CLAIM_ERROR",
     "app/services/integration_dispatch.py:344": "*_HOLDER_INACTIVE_CLAIM_ERROR",
     "app/services/plate_client.py:697": "resp.json().get('error', {}).get('code', 'plate_error')",
@@ -3953,7 +3953,7 @@
     "app/services/run_dispatcher.py:1748": "e.code",
     "app/services/run_dispatcher.py:1785": "e.code",
     "app/services/run_dispatcher.py:1823": "code",
-    "app/services/scenario_asset_package.py:767": "e.code",
+    "app/services/scenario_asset_package.py:837": "e.code",
     "app/services/scenario_faces.py:60": "e.code",
     "app/services/scenario_faces.py:94": "e.code",
     "app/services/scenario_import.py:631": "e.code",
@@ -3969,7 +3969,7 @@
       "app/services/account_combo.py:39 ComboError",
       "app/services/adhoc_run.py:53 AdhocRejected",
       "app/services/exec_config.py:432 ExecConfigBindError",
-      "app/services/graph_dispatch.py:487 GraphDispatchError",
+      "app/services/graph_dispatch.py:551 GraphDispatchError",
       "app/services/integration_dispatch.py:124 IntegrationClaimError",
       "app/services/integration_runner.py:500 IntegrationRunError",
       "app/services/participants.py:59 DeclarationError",
@@ -3982,7 +3982,7 @@
       "app/services/run_dispatcher.py:4589 Conflict",
       "app/services/run_gate.py:32 PrecheckGateError",
       "app/services/run_params.py:43 ParamsError",
-      "app/services/scenario_asset_package.py:63 AssetBundleError",
+      "app/services/scenario_asset_package.py:64 AssetBundleError",
       "app/services/scenario_faces.py:25 ScenarioFaceError",
       "app/services/scenario_import.py:56 ImportRejected",
       "app/services/scheme_repair.py:66 RepairCommandError",

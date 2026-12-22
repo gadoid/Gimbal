@@ -19,7 +19,7 @@ import type { ScenarioListItem, ScenarioCapabilities } from '@/types/scenario-co
 
 vi.mock('@/api/scenario-composer', () => {
   const sch = (id: string, name: string, isDefault: boolean) => ({
-    schemeId: id, name, isDefault, dataSetSelection: [], injectionEntryIds: [],
+    schemeId: id, name, isDefault, revision: 3, dataSetSelection: [], injectionEntryIds: [],
     serviceBindings: {}, options: { step_from: null, step_to: null, n_runs: 1, parallel: 1, subscribe: null },
   })
   return {
@@ -436,7 +436,68 @@ describe('ProjectScenariosTab · 方案内联预览(自场景库旧页移植)', 
     await input.setValue('4')
     await input.trigger('blur')
     await flushPromises()
-    expect(composerApi.updateRunScheme).toHaveBeenCalledWith('sc-a', 's1', expect.objectContaining({ options: expect.objectContaining({ parallel: 4 }) }))
+    // 整份方案回传,带读取时的版本(第二十六轮评审 P2-01:不带版本,这一页加载
+    // 之后别人刚改的固定配置会被旧缓存盖回去)
+    const [s1] = await composerApi.listRunSchemes('sc-a')
+    const { schemeId: _schemeId, isDefault: _isDefault, ...body } = s1
+    expect(composerApi.updateRunScheme).toHaveBeenCalledWith('sc-a', 's1', {
+      ...body, options: { ...s1.options, parallel: 4 }, expectedRevision: 3,
+    })
+    w.unmount()
+  })
+
+  it('方案在别处改过(409 scheme_revision_conflict):不提示成功,刷新成最新的一份并请用户重做', async () => {
+    // 这一页加载时:方案固定的是 #7、第 3 版;别人已改成固定 #9、第 4 版
+    const fresh = await composerApi.listRunSchemes('sc-a')
+    const stale = { ...fresh[0], execConfigId: 7 }
+    const latest = [{ ...fresh[0], revision: 4, execConfigId: 9 }, ...fresh.slice(1)]
+    const list = vi.mocked(composerApi.listRunSchemes)
+    const original = list.getMockImplementation()!
+    let served = 0
+    list.mockImplementation(async () => (++served === 1 ? [stale, ...fresh.slice(1)] : latest) as never)
+    const put = vi.mocked(composerApi.updateRunScheme)
+    put.mockRejectedValueOnce(new ApiError(409, 'scheme_revision_conflict', '方案已在别处修改'))
+    const w = mountTab([row('sc-a', 5)])
+    try {
+      await flushPromises()
+      await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+      await flushPromises()
+      const badge = w.findAll('.mini-badge').find((b) => b.text().includes('并发'))!
+      await badge.trigger('click')
+      const input = w.find('.mini-badge.editing input')
+      await input.setValue('4')
+      await input.trigger('blur')
+      await flushPromises()
+
+      expect(put).toHaveBeenCalledTimes(1)
+      // 回传的是这一页读到的那一份(固定 #7、第 3 版)—— 后端据此判对不上,没有写入
+      expect(put.mock.calls[0][2]).toMatchObject({ expectedRevision: 3, execConfigId: 7 })
+      expect(served).toBe(2)                        // 冲突后重取了一次
+      const toasts = toastState.items.map((t) => `${t.kind}:${t.message}`)
+      expect(toasts).toContain('error:方案 标准回归 已被他人修改,已刷新为最新内容,请重新操作')
+      expect(toasts.some((t) => t.startsWith('success:已更新'))).toBe(false)
+    } finally {
+      w.unmount()
+      list.mockImplementation(original)
+    }
+  })
+
+  it('内联编辑的其它失败照旧报「更新方案失败」,不当作版本冲突', async () => {
+    vi.mocked(composerApi.updateRunScheme).mockRejectedValueOnce(
+      new ApiError(500, 500, '数据库不可用'))
+    const w = mountTab([row('sc-a', 5)])
+    await flushPromises()
+    await w.find('[data-testid="prj-scen-scheme-chip-sc-a"]').trigger('click')
+    await flushPromises()
+    const badge = w.findAll('.mini-badge').find((b) => b.text().includes('并发'))!
+    await badge.trigger('click')
+    const input = w.find('.mini-badge.editing input')
+    await input.setValue('4')
+    await input.trigger('blur')
+    await flushPromises()
+    const toasts = toastState.items.map((t) => `${t.kind}:${t.message}`)
+    expect(toasts).toContain('error:更新方案失败: 数据库不可用')
+    expect(toasts.some((t) => t.includes('已被他人修改'))).toBe(false)
     w.unmount()
   })
 

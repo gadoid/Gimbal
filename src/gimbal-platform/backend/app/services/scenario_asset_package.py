@@ -43,6 +43,7 @@ from ..models.account_combo import AccountCombo
 from ..models.composer_data_set import ComposerDataSet
 from ..models.composer_run_scheme import ComposerRunScheme
 from ..models.composer_scenario import ComposerScenario
+from ..models.exec_config import ExecConfig
 from ..models.scenario_asset_import import ScenarioAssetImport
 from ..models.scheme_repair import (
     REASON_COMBO_CROSS_ZONE, REASON_COMBO_DEPENDENCY_INVALID,
@@ -98,6 +99,24 @@ def request_digest(bundle: dict) -> str:
 def _shape_error(why: str) -> AssetBundleError:
     return AssetBundleError(422, "asset_bundle_shape_invalid",
                             f"资产包形状不合规:{why}")
+
+
+def _ref_shape_ok(ref: Any) -> bool:
+    """``execConfigRef`` 的形状:``{scope, name[, principalId]}``(可重指)或
+    ``{scope, unresolved}``(只留痕),二选一 —— 名称与留痕同时带、都不带
+    都不合形状。"""
+    if not isinstance(ref, dict) or ref.get("scope") not in (
+            "personal", "project"):
+        return False
+    has_name = ref.get("name") is not None
+    if has_name != (ref.get("unresolved") is not None):
+        if has_name:
+            pid = ref.get("principalId")
+            return (bool(isinstance(ref["name"], str) and ref["name"])
+                    and (pid is None or (isinstance(pid, int)
+                                         and not isinstance(pid, bool) and pid > 0)))
+        return bool(isinstance(ref["unresolved"], str) and ref["unresolved"])
+    return False
 
 
 def _validate_shape(bundle: dict) -> None:
@@ -183,15 +202,14 @@ def _validate_shape(bundle: dict) -> None:
             raise _shape_error(
                 f"schemes[{sid!r}].payload.dataSetIds 须为非空字符串数组"
                 f"(收到 {legacy_ids!r})")
-        # Q04:固定引用只收 {scope: personal|project, name: 非空字符串}
+        # Q04:固定引用两种形状 —— 带名称的可以重指,不带名称的只是留痕
+        # (导出人看不到那份配置);见 _exec_config_ref
         ref = s.get("execConfigRef")
-        if ref is not None and (
-                not isinstance(ref, dict)
-                or ref.get("scope") not in ("personal", "project")
-                or not isinstance(ref.get("name"), str) or not ref.get("name")):
+        if ref is not None and not _ref_shape_ok(ref):
             raise _shape_error(
                 f"schemes[{sid!r}].execConfigRef 须为 "
-                "{scope: personal|project, name: 非空字符串}")
+                "{scope: personal|project, name: 非空字符串[, principalId: 正整数]}"
+                " 或 {scope, unresolved: 非空字符串}")
     deps = bundle.get("comboDependencies")
     if deps is not None:
         if not isinstance(deps, dict) or not all(
@@ -232,6 +250,44 @@ def _validate_shape(bundle: dict) -> None:
 
 # ── 导出 ─────────────────────────────────────────────────────────
 
+async def _can_read_project_configs(db: AsyncSession, viewer, project_id: int) -> bool:
+    """导出人对这个项目的执行配置有没有读面 —— 与项目配置列表端点同一道门
+    (``project.read`` + 能力 ``project_exec_config``)。这里只要结论:任何一步
+    不过都是「看不到」,不抛错。"""
+    from fastapi import HTTPException
+
+    from ..authz.gates import require_project
+
+    try:
+        await require_project(db, viewer, project_id, "project.read",
+                              capability="project_exec_config")
+    except HTTPException:
+        return False
+    return True
+
+
+async def _exec_config_ref(db: AsyncSession, cfg: ExecConfig, viewer,
+                           viewer_id: int) -> dict:
+    """方案固定的执行配置在包里的引用(Q04:只带引用,不带内容)。
+
+    名称跟着可见范围走(与前端「固定 · 某某」标识同一口径:看不到的配置
+    连名字都不给):
+
+    * **本人的个人配置**:带名称,并记下是谁的(``principalId``)—— 恢复时
+      只有本人导入才按名重指;包传给别人,别人名下的同名配置不会被接上;
+    * **别人的个人配置**:不带名称(``unresolved: not_visible``),恢复时
+      不重指,报告点名;
+    * **项目配置**:导出人对该项目的配置有读面才带名称,否则同上。"""
+    if cfg.principal_id is not None:
+        if cfg.principal_id == viewer_id:
+            return {"scope": "personal", "name": cfg.name,
+                    "principalId": cfg.principal_id}
+        return {"scope": "personal", "unresolved": "not_visible"}
+    if await _can_read_project_configs(db, viewer, cfg.project_id):
+        return {"scope": "project", "name": cfg.name}
+    return {"scope": "project", "unresolved": "not_visible"}
+
+
 async def export_bundle(db: AsyncSession, row: ComposerScenario, *,
                         viewer) -> dict:
     """导出场景资产包:定义(剥明文)+ 数据集 + 方案 + 组合依赖。
@@ -269,7 +325,6 @@ async def export_bundle(db: AsyncSession, row: ComposerScenario, *,
     # 修复状态走授权投影单源(ready → 投影 None,不带字段)
     projected = await scheme_repair.reasons_for_schemes(
         db, viewer, list(scheme_rows))
-    from ..models.exec_config import ExecConfig
     for s in scheme_rows:
         if s.is_default:
             default_scheme_id = s.scheme_id
@@ -296,15 +351,13 @@ async def export_bundle(db: AsyncSession, row: ComposerScenario, *,
         if reason is not None:
             out["repairStatus"] = "blocked"
             out["repairReason"] = reason
-        # Q04:方案固定的执行配置只带引用(归属层 + 名称),不带内容 ——
-        # 恢复侧按目标项目 / 导入人的同名配置重指,找不到就不固定
+        # Q04:方案固定的执行配置只带引用,不带内容 —— 带不带名称看导出人
+        # 看不看得到那份配置(_exec_config_ref);恢复侧据此重指或留待重新选择
         if s.exec_config_id is not None:
             cfg = await db.get(ExecConfig, s.exec_config_id)
             if cfg is not None:
-                out["execConfigRef"] = {
-                    "scope": ("personal" if cfg.principal_id is not None
-                              else "project"),
-                    "name": cfg.name}
+                out["execConfigRef"] = await _exec_config_ref(
+                    db, cfg, viewer, viewer_id)
         schemes_out.append(out)
 
     return {
@@ -650,23 +703,33 @@ async def _restore_bundle_once(
     restored_scheme_ids: list[str] = []
     restored_bindings = 0
     blocked_schemes: list[str] = []
-    # Q04:方案固定的执行配置按(归属层,名称)重指 —— personal = 导入人
-    # 自己的同名个人配置,project = 目标项目的同名项目配置;没有唯一同名
-    # 行就不固定(不阻断导入:固定不是可执行性的前提,运行时跟项目默认)
-    from ..models.exec_config import ExecConfig as _ExecCfg
-
-    async def _resolve_exec_pin(ref: dict) -> int | None:
-        cond = (_ExecCfg.principal_id == user.id if ref.get("scope")
-                == "personal" else _ExecCfg.project_id == project_id)
+    # Q04:方案固定的执行配置按引用重指 —— personal = 引用记的归属人就是
+    # 导入人时,接导入人自己的同名个人配置;project = 目标项目的同名项目
+    # 配置。接不上就不固定(不阻断导入:固定不是可执行性的前提,运行时跟项目
+    # 默认),报告逐条点名原因(execConfigPinIssues)。升级前导出的包没记
+    # 归属人,一律按「不是本人的」处理 —— 不接到导入人自己的同名配置上
+    async def _resolve_exec_pin(ref: dict) -> tuple[int | None, str | None]:
+        """引用 → 目标侧的配置行。返回 (行 id, 接不上的原因):
+        not_visible(包里没有名称)/ not_yours(别人的个人配置)/
+        no_match(目标侧没有唯一同名行)。"""
+        if not ref.get("name"):
+            return None, "not_visible"
+        if ref.get("scope") == "personal":
+            if ref.get("principalId") != user.id:
+                return None, "not_yours"
+            cond = ExecConfig.principal_id == user.id
+        else:
+            cond = ExecConfig.project_id == project_id
         hits = (await db.execute(
-            select(_ExecCfg.id).where(cond, _ExecCfg.name == ref["name"])
+            select(ExecConfig.id).where(cond, ExecConfig.name == ref["name"])
         )).scalars().all()
-        return int(hits[0]) if len(hits) == 1 else None
+        return (int(hits[0]), None) if len(hits) == 1 else (None, "no_match")
 
     pin_refs = {str(s.get("schemeId")): s["execConfigRef"]
                 for s in schemes if s.get("execConfigRef")}
     restored_pins = 0
     unresolved_pins: list[str] = []
+    pin_issues: list[dict] = []
     for s in schemes:
         old_scheme_id = str(s.get("schemeId"))
         payload = s["payload"]      # 已在入口规范化(P2-10)
@@ -684,6 +747,9 @@ async def _restore_bundle_once(
         taken_scheme_names.add(name)
 
         blocked_reason = combo_blocked.get(old_scheme_id)
+        pin_id, pin_reason = (
+            await _resolve_exec_pin(pin_refs[old_scheme_id])
+            if old_scheme_id in pin_refs else (None, None))
         row = ComposerRunScheme(
             scheme_id=_minted(used_scheme_ids,
                               f"rs-{uuid4().hex[:10]}"),
@@ -696,8 +762,7 @@ async def _restore_bundle_once(
             repair_status="ready", revision=1,
             account_combo_id=(None if blocked_reason
                               else combo_map.get(old_scheme_id)),
-            exec_config_id=(await _resolve_exec_pin(pin_refs[old_scheme_id])
-                            if old_scheme_id in pin_refs else None))
+            exec_config_id=pin_id)
         db.add(row)
         await db.flush()
         restored_scheme_ids.append(row.scheme_id)
@@ -705,6 +770,9 @@ async def _restore_bundle_once(
             restored_pins += 1
         elif old_scheme_id in pin_refs:
             unresolved_pins.append(row.scheme_id)
+            pin_issues.append({"schemeId": row.scheme_id,
+                               "scope": pin_refs[old_scheme_id].get("scope"),
+                               "reason": pin_reason})
         if blocked_reason:
             blocked_schemes.append(row.scheme_id)
             await scheme_repair.mark_blocked(
@@ -740,9 +808,11 @@ async def _restore_bundle_once(
         "blockedSchemes": blocked_schemes,
         "unimportedSchemes": [],
         "skippedCombos": skip_combos,
-        # Q04:包里带固定引用时才报(没有引用的包,报告形状不变)
+        # Q04:包里带固定引用时才报(没有引用的包,报告形状不变);
+        # execConfigPinIssues = 没接上的那几条:哪个方案、哪一层、为什么
         **({"restoredExecConfigPins": restored_pins,
-            "unresolvedExecConfigPins": unresolved_pins}
+            "unresolvedExecConfigPins": unresolved_pins,
+            "execConfigPinIssues": pin_issues}
            if pin_refs else {}),
     }
     db.add(ScenarioAssetImport(

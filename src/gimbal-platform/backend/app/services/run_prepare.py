@@ -55,8 +55,8 @@ from .data_set_store import get_row as get_dataset_row
 from .scenario_store import definition_from_payload
 
 __all__ = [
-    "ResolvedAuth", "AuthResolveError", "MissingAuthAliases",
-    "resolve_exec_auths", "compose_scenario", "coerce_row_value",
+    "ResolvedAuth", "AuthResolveError", "MissingAuthAliases", "PickedAccountGone",
+    "resolve_exec_auths", "load_picked_auths", "compose_scenario", "coerce_row_value",
     "built_in_users", "built_in_user_aliases", "find_dataset_by_id", "ExecPrep", "prepare_exec",
     "graph_auth_aliases", "unit_carry_contexts",
 ]
@@ -115,6 +115,18 @@ class MissingAuthAliases(RuntimeError):
     def __init__(self, missing: list[str]):
         super().__init__(f"missing auth aliases: {missing}")
         self.missing = list(missing)
+
+
+class PickedAccountGone(RuntimeError):
+    """按取用结果装载时,核对时落到的账户行已经不在了(``load_picked_auths``
+    的严格语义)。编排链据此不下发:带着少了一份凭证的清单下发,单元要到
+    执行期才因缺凭证失败,原因也说不清。
+
+    ``slots``:取用条目名 → 核对时落到的账户 id。"""
+
+    def __init__(self, slots: dict[str, int]):
+        super().__init__(f"picked accounts missing: {slots}")
+        self.slots = dict(slots)
 
 
 def _pool_clause(owner_id: int | None, cred_project_id: int | None):
@@ -356,12 +368,17 @@ async def resolve_row_bindings(
 
 
 async def _materialize_identities(
-    db: Any, hit: dict[Any, PickedIdentity],
+    db: Any, hit: dict[Any, PickedIdentity], *, strict: bool = False,
 ) -> dict[Any, ResolvedAuth]:
     """取用结果 → 解密值对象(共用:执行级 resolve_exec_auths 与行级
     resolve_row_bindings)。键原样保留(执行级 = 条目名,行级 = (引用位,
     绑定名));注入键(ResolvedAuth.alias)由调用方在 dataclasses.replace
-    里覆写。"""
+    里覆写。
+
+    账户行取不到:缺省跳过这一条(取用与装载之间被删的窄窗口,与取用
+    时解不到同一个下场 —— 注入不到,执行期步骤级报错);``strict`` 下
+    抛 :class:`PickedAccountGone`(按核对过的取用结果装载时不许静默少
+    一份凭证)。"""
     from ..core.security import fernet_decrypt
 
     acc_ids = {p.account_id for p in hit.values()}
@@ -376,9 +393,12 @@ async def _materialize_identities(
                    DBInstance.login_url).where(DBInstance.system.in_(systems))
         )).all()}
     out: dict[Any, ResolvedAuth] = {}
+    gone: dict[str, int] = {}
     for key, p in hit.items():
         a = accs.get(p.account_id)
         if a is None:
+            if strict:
+                gone[str(p.slot)] = p.account_id
             continue
         try:
             runtime = RuntimeAuthSession(
@@ -395,6 +415,8 @@ async def _materialize_identities(
             ResolvedAuth.from_runtime(
                 runtime, alias=p.slot, account_fields=a.account_fields),
             binding_id=a.id)
+    if gone:
+        raise PickedAccountGone(gone)
     return out
 
 
@@ -498,6 +520,24 @@ async def resolve_exec_auths(
             sorted(missing_names),
         )
     return resolved
+
+
+async def load_picked_auths(
+    db_factory: Any, picked: list[PickedIdentity],
+) -> dict[str, ResolvedAuth]:
+    """按**已经取用过的结果**装载凭证:键 = 取用条目名(``PickedIdentity.slot``)。
+
+    与 :func:`resolve_exec_auths` 的分别:那边按条目名重新解析一遍再解密,
+    取用与装载之间条目改指了别的账户,装载到的就是新账户;这边不解析,只按
+    核对过的 ``account_id`` 取行解密 —— 装载到的恒是核对时落到的那个账户。
+    账户行已经不在了抛 :class:`PickedAccountGone`(不静默少一份凭证)。
+
+    **只收会话工厂**(独立短会话快照读,与 :func:`resolve_exec_auths` 同)。"""
+    if not picked:
+        return {}
+    async with db_factory() as session:
+        return await _materialize_identities(
+            session, {p.slot: p for p in picked}, strict=True)
 
 
 def built_in_user_aliases(scenario_payload: dict | None) -> list[str]:

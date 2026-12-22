@@ -307,14 +307,13 @@
           </div>
           <div class="launch-actions">
             <!-- 执行配置分层②:整批共用的执行上下文(以谁/带什么 carry/
-                 圈哪些条目)——「(默认链)」= 不显式选,项目默认配置生效
-                 (带它的 carry 覆盖与圈定,不自动换用条目);预检随同一个
+                 圈哪些条目)。选择器是共用组件(components/runs/ExecConfigPicker),
+                 与编排页运行弹窗同一份;清单补上选中条所属项目的项目配置
+                 (页面稿 P07 的口径是两类都列)。不选 =「默认链」,逐条各按
+                 自己的:方案固定了执行配置用固定的那一套,否则项目默认配置
+                 (只带它的 carry 覆盖与圈定,不自动换用条目)。预检随同一个
                  选择下发,换选择整队重跑 -->
             <label class="exec-cfg-label" for="runner-exec-config">执行配置</label>
-            <!-- 第三步第二片:选择器提成共用组件(components/runs/ExecConfigPicker),
-                 与编排页运行弹窗同一份;清单补上选中条所属项目的项目配置
-                 (此前只列个人配置,页面稿 P07 的口径是两类都列)。整批共用:
-                 方案固定因条而异,「(默认链)」= 每条各按自己的方案固定 > 项目默认 -->
             <ExecConfigPicker
               id="runner-exec-config"
               v-model="execConfigId"
@@ -324,7 +323,7 @@
               :project="projectConfigs"
               :disabled="!queue.length || launching"
             />
-            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 项目的默认配置生效(没有项目默认配置 = 不带配置):只带它的 carry 覆盖和圈定,不自动换用条目。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
+            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 默认链,逐条各按自己的:方案固定了执行配置的,用固定的那一套(与显式选定同样生效);否则用项目的默认配置 —— 只带它的 carry 覆盖和圈定,不自动换用条目(没有默认配置 = 不带配置)。同一批里各条的方案固定可以不同,用的配置也就不同。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
             <Button v-if="queue.length" variant="outline" size="sm" :disabled="launching"
               data-testid="runner-clear" @click="clearQueue">清空</Button>
             <Button size="sm" data-testid="runner-launch"

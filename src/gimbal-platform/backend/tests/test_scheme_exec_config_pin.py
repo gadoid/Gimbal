@@ -11,21 +11,33 @@
 * 解析四态:方案固定 / 请求显式压过固定 / ``execConfigMode=project_default``
   压过固定 / 都没有走项目默认 —— 预检、派发、预览三面同一个结论;固定
   失效不回落(带处置指引);两键同发 422;执行快照记来源;
-* 复制恒剥固定;处置(删号)解离固定;资产包带引用、恢复按名重指;
+* 复制恒剥固定;处置(删号)解离固定;资产包带引用(名称跟着导出人的可见
+  范围走 —— 别人的个人配置不带名称)、恢复只接本人的 / 目标项目的同名配置;
 * 编排单元与令牌面认固定(同一个解析入口)。
 """
 from __future__ import annotations
 
+import json
+from uuid import uuid4
+
+import pytest
 import sqlalchemy as sa
 from app.core import db as db_module
 from app.models.composer_run_scheme import ComposerRunScheme
 from app.models.exec_config import ExecConfig
+from app.models.user import User
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import exec_config as exec_config_svc
 from app.services import graph_dispatch, scenario_store, scheme_store
+from app.services import scenario_asset_package as asset_pkg
 
 from ._fanout_stub import _capture_fanout
-from .helpers import default_space_id, register_and_login, register_and_login_as
+from .helpers import (
+    default_space_id,
+    mk_normal_project,
+    register_and_login,
+    register_and_login_as,
+)
 from .helpers import make_draft as _draft
 from .test_access_tokens import _user_id
 from .test_adhoc_run import _personal, _wait_terminal
@@ -503,7 +515,8 @@ async def test_asset_bundle_carries_ref_and_repoints(client, plate_mock: PlateMo
                                headers=h)).json()
     entry = next(x for x in bundle["schemes"]
                  if x["schemeId"] == made["schemeId"])
-    assert entry["execConfigRef"] == {"scope": "personal", "name": "固定用配置"}
+    assert entry["execConfigRef"] == {
+        "scope": "personal", "name": "固定用配置", "principalId": uid}
     assert "systems" not in str(entry["execConfigRef"])
 
     # 同人同空间恢复:按名找到本人同名个人配置 → 固定恢复
@@ -518,14 +531,15 @@ async def test_asset_bundle_carries_ref_and_repoints(client, plate_mock: PlateMo
     row = await _scheme_row(report["scenarioId"], restored)
     assert row.exec_config_id == cfg_id
 
-    # 包里的引用名在目标侧不存在:不阻断,方案不固定,报告点名
+    # 包里的引用名在目标侧不存在:不阻断,方案不固定,报告逐条点名原因
     import copy as _copy
 
     ghost = _copy.deepcopy(bundle)
     ghost["packageId"] = "q04-ghost-package"
     for x in ghost["schemes"]:
         if x.get("execConfigRef"):
-            x["execConfigRef"] = {"scope": "personal", "name": "不存在的配置"}
+            x["execConfigRef"] = {"scope": "personal", "name": "不存在的配置",
+                                  "principalId": uid}
     r = await client.post(f"/api/projects/{space}/asset-bundles",
                           headers=h, json=ghost)
     assert r.status_code == 201, r.text
@@ -535,6 +549,193 @@ async def test_asset_bundle_carries_ref_and_repoints(client, plate_mock: PlateMo
     row = await _scheme_row(report["scenarioId"],
                             report["unresolvedExecConfigPins"][0])
     assert row.exec_config_id is None
+    assert report["execConfigPinIssues"] == [
+        {"schemeId": row.scheme_id, "scope": "personal", "reason": "no_match"}]
+
+
+async def _project_with_scenario(client, owner: str, member: str, *,
+                                 sid: str) -> tuple[int, dict, dict, int, int]:
+    """普通项目(admin ``owner`` + member ``member``)与项目内一个空场景。
+    返回 (项目 id, 属主请求头, 成员请求头, 属主 id, 成员 id)。"""
+    await register_and_login(client, owner, "pw123456")
+    await register_and_login(client, member, "pw123456")
+    pid = await mk_normal_project(f"np-{sid}", {owner: "admin", member: "member"})
+    h_o = await register_and_login(client, owner, "pw123456")
+    h_m = await register_and_login(client, member, "pw123456")
+    r = await client.post(f"/api/projects/{pid}/scenarios", headers=h_o,
+                          json=_draft(sid))
+    assert r.status_code in (200, 201), r.text
+    return pid, h_o, h_m, await _user_id(owner), await _user_id(member)
+
+
+def _ref_of(bundle: dict, scheme_id: str) -> dict:
+    return next(x for x in bundle["schemes"]
+                if x["schemeId"] == scheme_id)["execConfigRef"]
+
+
+async def _restore(client, h, project_id: int, bundle: dict, tag: str) -> dict:
+    """换一个包标识再恢复(同包同目标是幂等重放,不重新导入)。"""
+    body = {**bundle, "packageId": f"q04-{tag}-{uuid4().hex[:8]}"}
+    r = await client.post(f"/api/projects/{project_id}/asset-bundles",
+                          headers=h, json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _non_default_scheme_id(report: dict) -> str:
+    return next(x for x in report["schemeIds"] if x != report["defaultSchemeId"])
+
+
+async def test_bundle_does_not_carry_others_personal_config_name(
+        client, plate_mock: PlateMock):  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+    """方案固定的是属主的个人配置:属主导出带名称与归属人;有场景读权的
+    成员导出,看不到那份个人配置 —— 引用只留痕、不带名称(包里别处也不
+    出现这个名字)。成员把包恢复到自己的空间:不固定(成员自己恰有同名
+    配置也不接),报告点名哪个方案、为什么。"""
+    sid = "sc-q04-vis"
+    _pid, h_o, h_m, uid_o, uid_m = await _project_with_scenario(
+        client, "q04_vis_o", "q04_vis_m", sid=sid)
+    cfg = await _cfg_named(uid_o, "属主回归专用", ["t21-a"])
+    made = await _pin(client, h_o, sid, cfg, name="带固定")
+    await _cfg_named(uid_m, "属主回归专用", ["t21-a"])      # 成员自己的同名配置
+
+    own = (await client.get(f"/api/scenarios/{sid}/asset-bundle",
+                            headers=h_o)).json()
+    assert _ref_of(own, made["schemeId"]) == {
+        "scope": "personal", "name": "属主回归专用", "principalId": uid_o}
+    theirs = (await client.get(f"/api/scenarios/{sid}/asset-bundle",
+                               headers=h_m)).json()
+    assert _ref_of(theirs, made["schemeId"]) == {
+        "scope": "personal", "unresolved": "not_visible"}
+    assert "属主回归专用" not in json.dumps(theirs, ensure_ascii=False)
+
+    async with db_module.SessionLocal() as s:
+        space_m = await default_space_id(s, uid_m)
+    report = await _restore(client, h_m, space_m, theirs, "vis")
+    restored = _non_default_scheme_id(report)
+    assert (await _scheme_row(report["scenarioId"], restored)).exec_config_id is None
+    assert report["restoredExecConfigPins"] == 0
+    assert report["unresolvedExecConfigPins"] == [restored]
+    assert report["execConfigPinIssues"] == [
+        {"schemeId": restored, "scope": "personal", "reason": "not_visible"}]
+
+    # 对照:属主自己恢复自己的包 → 按名接回自己的那份
+    async with db_module.SessionLocal() as s:
+        space_o = await default_space_id(s, uid_o)
+    report = await _restore(client, h_o, space_o, own, "vis-own")
+    restored = _non_default_scheme_id(report)
+    assert (await _scheme_row(report["scenarioId"], restored)).exec_config_id == cfg
+    assert report["restoredExecConfigPins"] == 1
+    assert report["unresolvedExecConfigPins"] == [] and report["execConfigPinIssues"] == []
+
+
+async def test_bundle_personal_ref_never_relinks_for_another_importer(
+        client, plate_mock: PlateMock):  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+    """属主导出的包(引用带名称与归属人)由别人导入:不接到导入人自己的
+    同名配置上(同名不同人 = 另一套配置),报告点名 not_yours。升级前导出的
+    包没记归属人 —— 同样不接。"""
+    sid = "sc-q04-yours"
+    _pid, h_o, h_m, _uid_o, uid_m = await _project_with_scenario(
+        client, "q04_yr_o", "q04_yr_m", sid=sid)
+    cfg = await _cfg_named(_uid_o, "跨人同名", ["t21-a"])
+    await _pin(client, h_o, sid, cfg, name="带固定")
+    mine = await _cfg_named(uid_m, "跨人同名", ["t21-a"])
+    own = (await client.get(f"/api/scenarios/{sid}/asset-bundle",
+                            headers=h_o)).json()
+    async with db_module.SessionLocal() as s:
+        space_m = await default_space_id(s, uid_m)
+
+    report = await _restore(client, h_m, space_m, own, "yours")
+    restored = _non_default_scheme_id(report)
+    row = await _scheme_row(report["scenarioId"], restored)
+    assert row.exec_config_id is None, "别人的个人配置不接到导入人的同名配置上"
+    assert mine != row.exec_config_id
+    assert report["execConfigPinIssues"] == [
+        {"schemeId": restored, "scope": "personal", "reason": "not_yours"}]
+
+    legacy = {**own, "packageId": "q04-legacy"}
+    for x in legacy["schemes"]:
+        x.pop("principalId", None)          # 升级前导出的包:没记归属人
+    report = await _restore(client, h_m, space_m, legacy, "legacy")
+    restored = _non_default_scheme_id(report)
+    assert (await _scheme_row(report["scenarioId"], restored)).exec_config_id is None
+    assert report["execConfigPinIssues"][0]["reason"] == "not_yours"
+
+
+async def test_bundle_project_config_ref_follows_read_access(
+        client, plate_mock: PlateMock,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """方案固定的是项目配置:对项目配置有读面的成员导出带名称;恢复接到
+    目标项目的同名项目配置(没有唯一同名行 = no_match,点名)。看不到这个
+    项目配置的人(非成员)导出引用只留痕。"""
+    sid = "sc-q04-pcfg"
+    pid, h_o, h_m, _uid_o, uid_m = await _project_with_scenario(
+        client, "q04_pc_o", "q04_pc_m", sid=sid)
+    async with db_module.SessionLocal() as s:
+        cfg = ExecConfig(project_id=pid, name="项目回归", payload={
+            "systems": [{"service": SVC, "aliases": ["t21-a"]}]})
+        s.add(cfg)
+        await s.commit()
+        cfg_id = cfg.id
+        space_m = await default_space_id(s, uid_m)
+    made = await _pin(client, h_o, sid, cfg_id, name="带固定")
+
+    bundle = (await client.get(f"/api/scenarios/{sid}/asset-bundle",
+                               headers=h_m)).json()
+    assert _ref_of(bundle, made["schemeId"]) == {"scope": "project", "name": "项目回归"}
+
+    report = await _restore(client, h_m, space_m, bundle, "pcfg-none")
+    restored = _non_default_scheme_id(report)
+    assert (await _scheme_row(report["scenarioId"], restored)).exec_config_id is None
+    assert report["execConfigPinIssues"] == [
+        {"schemeId": restored, "scope": "project", "reason": "no_match"}]
+
+    async with db_module.SessionLocal() as s:
+        same = ExecConfig(project_id=space_m, name="项目回归", payload={
+            "systems": [{"service": SVC, "aliases": ["t21-a"]}]})
+        s.add(same)
+        await s.commit()
+        same_id = same.id
+        # 非成员:对项目配置没有读面 —— 引用只留痕
+        await register_and_login(client, "q04_pc_x", "pw123456")
+        outsider = await s.get(User, await _user_id("q04_pc_x"))
+        assert await asset_pkg._exec_config_ref(
+            s, cfg, outsider, outsider.id) == {
+            "scope": "project", "unresolved": "not_visible"}
+    report = await _restore(client, h_m, space_m, bundle, "pcfg-same")
+    restored = _non_default_scheme_id(report)
+    assert (await _scheme_row(report["scenarioId"], restored)).exec_config_id == same_id
+    assert report["execConfigPinIssues"] == []
+
+
+@pytest.mark.parametrize("ref", [
+    {"scope": "personal"},                                # 既没有名称也没有留痕
+    {"scope": "personal", "unresolved": ""},              # 留痕不能是空串
+    {"scope": "personal", "name": "x", "unresolved": "y"},  # 名称与留痕不同时带
+    {"scope": "personal", "name": "x", "principalId": 0},
+    {"scope": "personal", "name": "x", "principalId": True},
+    {"scope": "team", "name": "x"},
+])
+async def test_bundle_rejects_malformed_exec_config_ref(
+        client, plate_mock: PlateMock, ref,  # noqa: F811 — 形参沿用夹具名(pytest 惯用)
+):
+    """引用的两种形状之外的写法 422(形状错误不落成 500 或被静默当成能重指)。"""
+    h, sid, _default = await _t21_pair(client, "q04_shape", "sc-q04-shape")
+    uid = await _user_id("q04_shape")
+    cfg = await _cfg_named(uid, "形状用", ["t21-a"])
+    made = await _pin(client, h, sid, cfg)
+    bundle = (await client.get(f"/api/scenarios/{sid}/asset-bundle",
+                               headers=h)).json()
+    for x in bundle["schemes"]:
+        if x["schemeId"] == made["schemeId"]:
+            x["execConfigRef"] = ref
+    bundle["packageId"] = "q04-shape-bad"
+    async with db_module.SessionLocal() as s:
+        space = await default_space_id(s, uid)
+    r = await client.post(f"/api/projects/{space}/asset-bundles",
+                          headers=h, json=bundle)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "asset_bundle_shape_invalid"
 
 
 # ── 编排单元 / 令牌面 ─────────────────────────────────────────────

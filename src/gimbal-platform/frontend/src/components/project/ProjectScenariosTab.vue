@@ -315,6 +315,7 @@ import { FollowCapError } from '@/composables/useFollowLayout'
 import { shortDateTime } from '@/utils/datetime'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
+import { ApiError } from '@/api/httpError'
 import {
   EXPORT_SCHEME_RETRY, scenarioCaps, scenarioRowActions, type ProjectKind,
   type RowActionChild,
@@ -512,10 +513,20 @@ async function updateScheme(
       ...(patch.parallel != null ? { parallel: patch.parallel } : {}),
     }
     const { schemeId, isDefault, ...rest } = { ...scheme, options }
-    await updateRunScheme(id, schemeId, rest)
+    // 整份方案回传(整稿 PUT):按读取时的版本 CAS —— 不带版本的话,这一页
+    // 加载之后别人刚改的固定配置,会被这里的旧缓存盖回去;对不上 409
+    await updateRunScheme(id, schemeId, {
+      ...rest, expectedRevision: scheme.revision,
+    })
     schemeLists.set(id, await listRunSchemes(id))
     toast.success(`已更新 ${scheme.name}`)
   } catch (e) {
+    if (e instanceof ApiError && e.code === 'scheme_revision_conflict') {
+      // 方案在别处改过:这一下没有写入。刷新成最新的一份,请用户照新内容重做
+      await schemeLists.load(id, { force: true })
+      toast.error(`方案 ${scheme.name} 已被他人修改,已刷新为最新内容,请重新操作`)
+      return
+    }
     showError('更新方案', undefined, (e as Error).message)
   }
 }

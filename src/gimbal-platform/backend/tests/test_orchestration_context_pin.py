@@ -12,6 +12,10 @@ Worker 物化时重新读项目默认行、重新解析映射 —— 入队之�
   物化前按同一份核对 —— 不一致不下发,执行按 failed 收口、dispatcherError
   写明哪个单元的什么变了、请重新发起;
 * 核对的是执行投影而不是修订号:只改名字(不进执行投影)照常执行;
+* 凭证装载消费**核对过的取用结果**(按落到的账户 id 取行解密),不按条目
+  名再解析一遍 —— 核对通过之后条目改指了账户,下发的仍是核对时落到的账户;
+  账户被删了不下发(此前装载自己再解析:核对通过之后改指,下发新账户;
+  账户没了,静默少一份凭证下发);
 * 没跑成的执行不再收成 done —— 没下发就失败(物化阶段的领域拒绝 / 上下文
   变了 / 下发之前异常)、下发之后任务体异常、执行器没起来。此前单元全记
   blocked、failed=0,执行按计数推导成 done,原因只在图行与日志里;现在
@@ -26,8 +30,9 @@ import pytest
 import sqlalchemy as sa
 from app.core import db as db_module
 from app.models import Environment, ExecConfig, ServiceIdentity
+from app.models.auth_account import AuthAccount
 from app.models.execution import ExecutionJob, ExecutionRow
-from app.services import graph_dispatch
+from app.services import graph_dispatch, run_prepare
 from app.services.graph_dispatch import GraphDispatchError
 
 from tests.test_participant_entries import (
@@ -284,6 +289,125 @@ async def test_job_without_a_pin_is_not_checked(
     assert users["a"][SHARED]["username"] == f"{user}-{OTHER}", users
 
 
+def _mutate_after_check(monkeypatch, mutate) -> None:
+    """在 Worker **核对通过之后、装载凭证之前**改布景。挂在逐单元地址解析
+    上(物化里排在上下文核对之后、凭证装载之前):第一次被调到时先执行
+    ``mutate`` 再继续。要配合 ``worker_gate`` —— 先把 Worker 挡在物化之前,
+    挂好钩再放行,派发那一侧的地址解析不会误触。"""
+    orig = graph_dispatch.service_aliases.base_urls_for
+    fired: list[int] = []
+
+    async def _gated(*a, **kw):
+        if not fired:
+            fired.append(1)
+            await mutate()
+        return await orig(*a, **kw)
+
+    monkeypatch.setattr(graph_dispatch.service_aliases, "base_urls_for", _gated)
+
+
+async def _repoint_other(user: str, uid: int) -> None:
+    """条目 t24-b 改指另一个账户(新账户同标签,取用唯一命中)。"""
+    async with db_module.SessionLocal() as s:
+        env_id = (await s.execute(sa.select(Environment.id).where(
+            Environment.name == f"env-{user}"))).scalar_one()
+        await s.execute(sa.update(ServiceIdentity).where(
+            ServiceIdentity.alias_name == OTHER).values(
+            ref_username=f"{user}-other"))
+        await s.commit()
+    await _account(uid, env_id, f"{user}-other")
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_repoint_after_the_check_passes_loads_the_checked_account(
+        client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch, entry,  # noqa: F811
+):
+    """核对通过**之后**、装载之前,单元 b 的条目改指了另一个账户。核对过的
+    是「b 落到原账户」—— 装载就必须还是原账户:凭证装载消费核对时留下的
+    取用结果,不按条目名再解析一遍(此前装载自己再解析,下发的就是新账户,
+    执行照常 done)。"""
+    user, sid_a, sid_b = f"pe_pin_late_{entry}", *_sids(f"late-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await worker_gate.hold()
+    _mutate_after_check(monkeypatch, lambda: _repoint_other(user, uid))
+    worker_gate.open()
+
+    ex = await _wait_final(ex_id)
+    assert ex.status == "done", (ex.status, ex.config_json)
+    assert not (ex.config_json or {}).get("dispatcherError"), ex.config_json
+    assert len(launched) == 1, launched
+    users = {u["ref"]: u["scenario"]["config"]["users"] for u in launched[0]["units"]}
+    assert users["a"][SHARED]["username"] == f"{user}-{BOUND}", users
+    assert users["b"][SHARED]["username"] == f"{user}-{OTHER}", (
+        "核对通过之后条目改指,下发的必须是核对时落到的账户", users)
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_account_deleted_after_the_check_passes_stops_dispatch(
+        client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch, entry,  # noqa: F811
+):
+    """核对通过之后、装载之前,单元 b 落到的账户被删了:不带着少了一份凭证
+    的清单下发(此前装载解不到就静默跳过,单元到执行期才因缺凭证失败)——
+    执行 failed、原因点名单元与账户,同 ``execution_context_changed``。"""
+    user, sid_a, sid_b = f"pe_pin_gone_{entry}", *_sids(f"gone-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+
+    async def drop_account() -> None:
+        async with db_module.SessionLocal() as s:
+            await s.execute(sa.delete(AuthAccount).where(
+                AuthAccount.owner_id == uid,
+                AuthAccount.username == f"{user}-{OTHER}"))
+            await s.commit()
+
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await worker_gate.hold()
+    _mutate_after_check(monkeypatch, drop_account)
+    worker_gate.open()
+    reason = await _assert_terminated(ex_id, launched, "单元 b", "已不存在")
+    assert "取用的账户 #" in reason, reason
+
+
+async def test_loading_consumes_the_checked_pick_at_service_level(
+        client, plate_mock: PlateMock,  # noqa: F811
+):
+    """服务层同一结论:取用结果定了之后条目改指,装载仍是取用结果里的账户,
+    注入标签是声明名;取用到的账户被删,装载直接抛错(不静默少一份)。"""
+    user, sid_a, sid_b = "pe_pin_consume", *_sids("consume")
+    _h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    graph_req = {"mode": "aggregate",
+                 "units": [{"ref": "a", "scenarioId": sid_a},
+                           {"ref": "b", "scenarioId": sid_b}]}
+    async with db_module.SessionLocal() as s:
+        resolved = await graph_dispatch.resolve_graph_units(
+            s, graph_req["units"], uid)
+        ctxs = await graph_dispatch.resolve_unit_contexts(
+            s, graph_req, resolved, uid)
+        _drift, picked = await graph_dispatch.context_pin_drift(
+            s, resolved, ctxs, uid, pin=None)
+        await _repoint_other(user, uid)
+    auths = await graph_dispatch.unit_exec_auths(
+        db_module.SessionLocal, ctxs, picked=picked)
+    assert [(r["unit"]["ref"], [(a.alias, a.username) for a in own])
+            for r, own in zip(resolved, auths)] == [
+        ("a", [(SHARED, f"{user}-{BOUND}")]), ("b", [(SHARED, f"{user}-{OTHER}")])]
+
+    async with db_module.SessionLocal() as s:
+        await s.execute(sa.delete(AuthAccount).where(
+            AuthAccount.owner_id == uid,
+            AuthAccount.username == f"{user}-{OTHER}"))
+        await s.commit()
+    with pytest.raises(run_prepare.PickedAccountGone) as e:
+        await graph_dispatch.unit_exec_auths(
+            db_module.SessionLocal, ctxs, picked=picked)
+    assert set(e.value.slots) == {OTHER}, e.value.slots
+    # 取用结果为空(清单里没有要装载的)= 空清单,不开会话
+    assert await graph_dispatch.unit_exec_auths(
+        db_module.SessionLocal, ctxs, picked={}) == [[], []]
+
+
 async def _two_unit_graph(client, tag: str) -> tuple[int, dict]:
     """两个单元(a / b)的布景(同标签、映射到不同条目),返回 (用户 id,
     图请求)—— 直接在服务层核对时用。"""
@@ -301,9 +425,9 @@ async def _drift_of(uid: int, graph_req: dict, pin) -> tuple:
             s, graph_req["units"], uid)
         ctxs = await graph_dispatch.resolve_unit_contexts(
             s, graph_req, resolved, uid)
-        now = await graph_dispatch.context_pin(s, resolved, ctxs, uid)
-        return now, await graph_dispatch.context_pin_drift(
-            s, resolved, ctxs, uid, pin=pin)
+        now, _picked = await graph_dispatch.resolve_context_now(
+            s, resolved, ctxs, uid)
+        return now, graph_dispatch.pin_drift(pin, now)
 
 
 @pytest.mark.parametrize("field, value, text, units", [

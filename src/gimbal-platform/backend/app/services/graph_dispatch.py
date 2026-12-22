@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -273,13 +274,32 @@ def merge_unit_auths(ctxs: list, own: list[list]) -> list[list]:
     return out
 
 
-async def unit_exec_auths(db_factory, owner_id: int, ctxs: list,
-                          *, cred_project_id: int | None = None) -> list[list]:
-    """逐单元的取用凭证 = 自己装载的(:func:`unit_own_auths`)再取整图并集
-    (:func:`merge_unit_auths`)。"""
-    return merge_unit_auths(
-        ctxs, await unit_own_auths(
-            db_factory, owner_id, ctxs, cred_project_id=cred_project_id))
+def fold_declared(ctxs: list,
+                 by_pick: dict[str, run_prepare.ResolvedAuth]) -> list[list]:
+    """装载好的凭证折回声明名:每单元按自己的换算表,把键为取用条目的那份
+    (:func:`run_prepare.load_picked_auths` 的结果)换成注入标签(声明名)。
+    本单元映射到的条目不在装载结果里,这一格里就没有 —— 与
+    :func:`unit_own_auths` 同一口径(校验面按这一份逐单元判缺槽)。"""
+    out: list[list] = []
+    for ctx in ctxs:
+        out.append([
+            dataclasses.replace(by_pick[ctx.slot_map.get(a, a)], alias=a)
+            for a in dict.fromkeys(ctx.auth_aliases)
+            if ctx.slot_map.get(a, a) in by_pick] if ctx.auth_aliases else [])
+    return out
+
+
+async def unit_exec_auths(db_factory, ctxs: list, *,
+                          picked: dict[str, run_prepare.PickedIdentity],
+) -> list[list]:
+    """逐单元的取用凭证(Worker 物化用):按**核对过的取用结果**装载
+    (:func:`run_prepare.load_picked_auths` —— 不再按条目名解析第二遍:取用
+    与装载之间条目改指了账户,装载到的仍是核对时落到的那个),折回声明名
+    (:func:`fold_declared`)后取整图并集(:func:`merge_unit_auths`)。"""
+    own = fold_declared(
+        ctxs, await run_prepare.load_picked_auths(
+            db_factory, list(picked.values())))
+    return merge_unit_auths(ctxs, own)
 
 
 def auth_aliases_ambiguous_message(names: list[str]) -> str:
@@ -407,7 +427,7 @@ _PIN_TEXT_MAX_UNITS = 3
 
 
 def _pin_change_text(change: dict) -> str:
-    """一条上下文变化的人话(``field`` 见 :func:`context_pin_drift`)。"""
+    """一条上下文变化的人话(``field`` 见 :func:`pin_drift`)。"""
     field, was, now = change["field"], change["was"], change["now"]
     if field == "unit":
         return "单元不在图里了"
@@ -424,29 +444,58 @@ def _pin_change_text(change: dict) -> str:
                  for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)]
         return "身份映射变了(" + "、".join(moved) + ")"
     if field == "accounts":
+        if now == "missing":
+            return f"取用的账户 #{was} 已不存在"
         return "取用的账户变了"
     return "执行标签变了"
 
 
-async def context_pin_drift(
+def _context_changed_error(changes: list[dict]) -> GraphDispatchError:
+    """``execution_context_changed``:``unit`` = 首个变化的单元,
+    ``extra["changes"]`` = 逐单元的变化明细(``unit`` / ``field`` / ``was`` /
+    ``now``)。文案最多点名 3 个单元 —— dispatcherError 截断到 512 字,单元多时
+    后面的单元进不了原因栏;完整明细在 extra 与日志。"""
+    by_unit: dict[str, list[str]] = {}
+    for c in changes:
+        by_unit.setdefault(c["unit"], []).append(_pin_change_text(c))
+    named = list(by_unit.items())[:_PIN_TEXT_MAX_UNITS]
+    detail = ";".join(f"单元 {ref}:{'、'.join(texts)}" for ref, texts in named)
+    if len(by_unit) > _PIN_TEXT_MAX_UNITS:
+        detail += f";等 {len(by_unit)} 个单元"
+    return GraphDispatchError(
+        f"入队之后执行上下文发生了变化 —— {detail}",
+        code="execution_context_changed", unit=changes[0]["unit"],
+        extra={"changes": changes})
+
+
+async def resolve_context_now(
     db: AsyncSession, resolved: list[dict], ctxs: list[EffectiveContext],
-    owner_id: int, *, pin: dict | None, cred_project_id: int | None = None,
-) -> GraphDispatchError | None:
-    """Worker 物化前核对:派发时钉住的上下文(``pin``)与现在重新解析的是
-    不是同一份。
+    owner_id: int, *, cred_project_id: int | None = None,
+) -> tuple[dict, dict[str, run_prepare.PickedIdentity]]:
+    """这一刻重新解析的逐单元执行上下文:上下文钉(:func:`context_pin`)与
+    取用结果(取用条目名 → 落到的账户),出自**同一次**取用解析 —— 核对
+    (:func:`context_pin_drift`)与随后的凭证装载(:func:`unit_exec_auths`)
+    共用这一份,装载不按条目名再解析一遍。"""
+    picked, _missing, _ambiguous = await run_prepare.pick_bindings_full(
+        db, owner_id,
+        sorted({ctx.slot_map.get(a, a) for ctx in ctxs for a in ctx.auth_aliases}),
+        cred_project_id=cred_project_id)
+    pin = await context_pin(db, resolved, ctxs, owner_id,
+                            cred_project_id=cred_project_id, picked=picked)
+    return pin, {p.slot: p for p in picked}
+
+
+def pin_drift(pin: dict | None, now: dict) -> GraphDispatchError | None:
+    """派发时钉住的上下文(``pin``)与这一刻重新解析的(``now``,
+    :func:`resolve_context_now` 的产物)比对。
 
     * ``pin`` 为空(升级前入队的存量任务没有这个键)= 不核对;
     * 一致 → None;
-    * 不一致 → ``execution_context_changed``:``unit`` = 首个变化的单元,
-      ``extra["changes"]`` = 逐单元的变化明细(``unit`` / ``field`` /
-      ``was`` / ``now``)。调用面不下发、按失败收口 —— 入队之后改了映射、
-      条目改指了账户,同一次执行不能静默换成另一套账户(第二十五轮评审
-      P1-01)。配置行按执行投影比:投影相同(只改了说明 / 名字)不算变化。"""
+    * 不一致 → ``execution_context_changed``。配置行按执行投影比:投影相同
+      (只改了说明 / 名字)不算变化。"""
     was_units = (pin or {}).get("units") or {}
     if not was_units:
         return None
-    now = await context_pin(db, resolved, ctxs, owner_id,
-                            cred_project_id=cred_project_id)
     was_configs = pin.get("configs") or {}
     changes: list[dict] = []
     for ref, was in was_units.items():
@@ -467,21 +516,36 @@ async def context_pin_drift(
             if was.get(field) != is_[field]:
                 changes.append({"unit": ref, "field": field,
                                 "was": was.get(field), "now": is_[field]})
-    if not changes:
-        return None
-    by_unit: dict[str, list[str]] = {}
-    for c in changes:
-        by_unit.setdefault(c["unit"], []).append(_pin_change_text(c))
-    # 文案最多点名 3 个单元(完整明细在 extra["changes"] 与日志);
-    # dispatcherError 截断到 512 字,单元多时后面的单元进不了原因栏
-    named = list(by_unit.items())[:_PIN_TEXT_MAX_UNITS]
-    detail = ";".join(f"单元 {ref}:{'、'.join(texts)}" for ref, texts in named)
-    if len(by_unit) > _PIN_TEXT_MAX_UNITS:
-        detail += f";等 {len(by_unit)} 个单元"
-    return GraphDispatchError(
-        f"入队之后执行上下文发生了变化 —— {detail}",
-        code="execution_context_changed", unit=changes[0]["unit"],
-        extra={"changes": changes})
+    return _context_changed_error(changes) if changes else None
+
+
+async def context_pin_drift(
+    db: AsyncSession, resolved: list[dict], ctxs: list[EffectiveContext],
+    owner_id: int, *, pin: dict | None, cred_project_id: int | None = None,
+) -> tuple[GraphDispatchError | None, dict[str, run_prepare.PickedIdentity]]:
+    """Worker 物化前核对:派发时钉住的上下文(``pin``)与现在重新解析的是
+    不是同一份。返回 ``(结论, 这一刻的取用结果)`` —— 一致时取用结果交给
+    凭证装载直接消费(:func:`unit_exec_auths`),核对与装载之间不再有第二次
+    按条目名的解析(此前装载自己再解析一遍:核对通过之后条目改指了账户,
+    下发的就是新账户)。调用面不下发、按失败收口 —— 入队之后改了映射、
+    条目改指了账户,同一次执行不能静默换成另一套账户。"""
+    now, picked = await resolve_context_now(
+        db, resolved, ctxs, owner_id, cred_project_id=cred_project_id)
+    return pin_drift(pin, now), picked
+
+
+def _account_gone_error(resolved: list[dict], ctxs: list[EffectiveContext],
+                        gone: run_prepare.PickedAccountGone) -> GraphDispatchError:
+    """核对通过之后、装载之前取用的账户被删了:同 ``execution_context_changed``
+    的形状(``accounts`` 一栏:核对时落到的账户 → 已不存在),逐个点名用到
+    它的单元 —— 不带着少了一份凭证的清单下发。"""
+    changes = [
+        {"unit": r["unit"]["ref"], "field": "accounts",
+         "was": gone.slots[ctx.slot_map.get(a, a)], "now": "missing"}
+        for r, ctx in zip(resolved, ctxs)
+        for a in dict.fromkeys(ctx.auth_aliases)
+        if ctx.slot_map.get(a, a) in gone.slots]
+    return _context_changed_error(changes)
 
 
 class GraphDispatchError(Exception):
@@ -577,9 +641,8 @@ async def materialize_graph(
     ctxs = await resolve_unit_contexts(db, graph_req, resolved, owner_id)
     # 入队之后、物化之前上下文变了(改映射 / 条目改指账户 / 配置行内容
     # 变了):任务里钉住的那份与现在重新解析的对不上 → 不下发、明确终止。
-    # 此前 Worker 一律按最新的配置重新解析,同一次执行静默换成另一套账户
-    # (第二十五轮评审 P1-01)。核对排在装载凭证之前。
-    drift = await context_pin_drift(
+    # 核对过的取用结果留给下面的凭证装载直接消费。
+    drift, picked = await context_pin_drift(
         db, resolved, ctxs, owner_id, pin=context_pin,
         cred_project_id=cred_project_id)
     if drift is not None:
@@ -611,9 +674,14 @@ async def materialize_graph(
             unit_envs[ref] = None
             unit_urls[ref] = {}
     # §8.3:取用不校验标签 —— 无环境位(取用解析按池资格,不按环境);
-    # 每单元带自己的换算表(参与者标签 / 换用目标 → 取用条目)
-    unit_auths = await unit_exec_auths(
-        db_module.SessionLocal, owner_id, ctxs, cred_project_id=cred_project_id)
+    # 每单元带自己的换算表(参与者标签 / 换用目标 → 取用条目)。装载按
+    # 上面核对过的取用结果取账户,不按条目名再解析一遍;核对通过之后账户
+    # 被删了,不下发。
+    try:
+        unit_auths = await unit_exec_auths(
+            db_module.SessionLocal, ctxs, picked=picked)
+    except run_prepare.PickedAccountGone as e:
+        raise _account_gone_error(resolved, ctxs, e) from None
 
     # 0072(计划切片 2):graph 单元自治 —— 各单元按**单元场景所属项目**的
     # 项目默认行(load_choice 单源,同手动执行;无默认行 = 无配置层);方案

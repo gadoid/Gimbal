@@ -1,7 +1,7 @@
 /**
  * Runner.vue 执行配置选择器(执行配置分层②)— 启动条整批共用的执行
- * 上下文:不选 = 项目默认配置生效(不带 execConfigId);选定 → 逐条
- * runScenario 都带 execConfigId(值 = 选定行 id)。
+ * 上下文:不选 = 默认链(不带 execConfigId,逐条各按自己的方案固定 >
+ * 项目默认);选定 → 逐条 runScenario 都带 execConfigId(值 = 选定行 id)。
  *
  * 第 0 批收尾:预检随同一个选择下发(后端按派发同序解析,省略 = 项目
  * 默认行),换选择整队重跑;配置不可用(execConfigError)在预检行说明
@@ -73,6 +73,20 @@ describe('Runner 执行配置选择器(分层②)', () => {
     const sel = w.get('[data-testid="runner-exec-config"]')
     const options = sel.findAll('option').map((o) => o.text())
     expect(options).toEqual(['(默认链)', '商户B视角(默认)', '审计视角'])
+    w.unmount()
+  })
+
+  it('帮助提示说清默认链(方案固定 > 项目默认),不再说「不选 = 项目的默认配置生效」', async () => {
+    const w = await mountAndQueueStubbedPanel(pc())
+    // 夹具把 QTip 桩掉:说明文字在桩元素的 text 属性上
+    const tip = w.findAll('q-tip-stub')
+      .map((el) => el.attributes('text') ?? '')
+      .find((t) => t.startsWith('执行配置 ='))
+    expect(tip).toBeDefined()
+    expect(tip).toContain('不选 = 默认链,逐条各按自己的')
+    expect(tip).toContain('方案固定了执行配置的,用固定的那一套')
+    expect(tip).toContain('同一批里各条的方案固定可以不同,用的配置也就不同')
+    expect(tip).not.toContain('不选 = 项目的默认配置生效')
     w.unmount()
   })
 
