@@ -98,6 +98,55 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-22 09:1x — 拉取 `02fd53fb` 重启后端 + 前端换包(无迁移;Plate 未动;后端全量是部署后补跑的)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉取最新实现部署」。部署树 `/root/gimbal` 工作树干净、
+  本地头 `68e2f9d1`,`git pull --ff-only` 快进 4 笔到远端头 `02fd53fb`(09:06);线上那一轮起于 `20c100f0`
+  (12-21 09:2x,后端进程一直是 pid 2689010),所以这一轮带上线的范围是 `20c100f0..02fd53fb` 共 13 笔 ——
+  台账 §3.135～§3.140 全部:clean code 整改第 1～3 批(结构移动、行为不变)、画布按名确认两条 P2(前端)、
+  第三步开场片(场景集 / 编排图入口接进统一的生效执行上下文)、第二十四 / 二十五轮评审整改(编排单元的
+  凭证只认自己的;派发时钉住逐单元的生效执行上下文、没跑成的编排执行不再收成 done)。**无新迁移**:范围内
+  没有 alembic 版本文件,代码 head = live `alembic current` = `0081_project_join (head)`,不动库、无 dump。
+  **无依赖变更**:requirements / pyproject / package.json / package-lock 在范围内未动,没有装包。**Plate 未动**:
+  `src/gimbal_plate`、`src/gimbal-plate`、`src/gimbal` 与 `systems/`、`types/`、`plugins/` 在范围内零变化,进程仍是
+  12-15 12:3x 轮起的那个(pid 3987908),`/plate/healthz` 经 :8188 200(其 git_head 是实时读的,已显示
+  `02fd53fb`;m2_pool 仍是 `105b782b`)。部署前只读核对:拉取后远端头 = 本地头;执行记录在途 0(近 7 天 0;
+  全表 2 行、都是 failed),重启前又核过一次;集成订阅 0 行(只读事务,只取计数);两个只读审计脚本各跑一遍 ——
+  `audit_cross_env_subscriptions.py`:订阅 0、跨环境换用 0;`audit_stale_exec_config_bindings.py`:执行配置 3 行,
+  失效绑定 / 服务名重复 / 服务名带空白均 0。拉取后的干净树上的门槛:后端契约三道全绿(`gen_api_contract.py
+  check`、`gen_frontend_contract.py --check`、`check_api_doc.py`);前端 vue-tsc 0(55.8 秒)/ eslint 0(26.1 秒)/
+  vitest 253 文件 2877 passed + 1 skipped(281.98 秒,`--maxWorkers=2`,node v22.23.3;与台账 §3.140 自记的数字
+  一致)→ vite build 26.10 秒(v6.4.6)。**后端全量没有在部署前跑 —— 这是本轮的遗漏**:台账 §3.138、§3.140 的
+  「入库」两处都写着「后端行为变化,部署前要重跑后端」,部署时只扫了提交说明里的部署提示、没有扫台账正文。
+  改为部署之后补跑一遍(同日;一次性测试库 `gimbal_deploytest_20261222`,建 → 跑 → 删,不碰共享库,
+  跑后核对库已不在;`pytest -n 8`,跑的就是 `02fd53fb` 的后端代码,工作树里后端零改动):**4469 通过 / 2 跳过 /
+  0 败**(547.86 秒;与台账 §3.140 自记的第三轮数字一致;跳过的两条按 §3.140 的记录是「需要真 gimbal CLI」,
+  `-q` 下没有另列原因)。ruff 基线门没有重跑。
+  后端:`systemctl restart gimbal-platform`(09:15:23,优雅停机 drained 3 in-flight dispatcher(s)),
+  09:15:26 `Application startup complete`,中断约 5 秒;启动日志与部署窗口内 0 ERROR / 0 WARNING / 0 5xx;
+  `/api/health` 直连与经 :8188 均 200;未登录的 `/api/auth/me`、`/api/admin/authz/reference` 经 :8188 均 401;
+  live `/openapi.json` **245 路径 / 315 个方法**,完整 JSON 与契约快照逐项相等。**与上一轮不同:这一轮
+  HTTP 面没有变化** —— 重启前旧进程的完整 JSON 就已经与快照相等(范围内契约快照只动了 `error-codes.json`,
+  319 → 320),所以没有「重启前不等、重启后相等」的对比可记。nginx error.log 在窗口里有两行:09:15:23
+  `connect() failed (111: Connection refused)`(`/api/notifications/unread-count`,来源 172.16.18.62、
+  referrer `/projects/1/overview`)—— 开着页面的人在后端重启的那几秒里的一次通知轮询被拒,是重启的中断
+  本身;09:17:25 的旧入口 `open() ... failed (2: No such file or directory)` 是本轮自己探「旧入口 404」
+  留下的(来源 127.0.0.1)。前端:vite build → 新包先拷到 `dist.new-20261222-0916`、**352 个文件**
+  sha256 与构建产物全同后 09:17:10 换入(两次改名相隔 9 毫秒),入口 `index-DJEoRoVu.js`(上轮
+  `index-Dvfo3D7L.js`;144 个带哈希的文件换了名字,同路径的 208 个里只有 `index.html` 内容变了);:8188
+  入口 HTML 与 dist 逐字节一致(`Cache-Control: no-cache`)、**全部 352 个文件**经 :8188 取回的 sha256 与
+  包内相同、旧入口取回 404、新入口 200 且带长缓存(`max-age=2592000` + `public, immutable`)、`/login` 200、
+  `/admin/authz` 与 `/projects/7/exec-configs` 回落 SPA 壳 200、`/api/health` 经 :8188 200、
+  `GET /api/admin/authz/reference` 经 :8188 401、`/plate/healthz` 经 :8188 200;经主机地址
+  `192.168.22.106:8188` 首页与 `/api/health` 均 200。**浏览器冒烟(只到登录页)**:主机上 Playwright 自带的
+  Chromium(Chrome for Testing 156.0.8078.4,无头)加载 `http://127.0.0.1:8188/login`,DOM 里挂的是新入口
+  脚本,登录卡完整渲染(用户名 / 密码 / 登录 / 立即注册),控制台 0 报错 / 0 警告,截图看过。没有登录
+  (没有测试账号,不往共享库建数据),登录后的页面没有实测。旧包留 `dist.bak-20261222-0916`(整目录改名,
+  备份就是换包前的线上包,352 个文件;换包后核对过它与换包前的线上包清单逐文件一致)。回滚:只回前端 →
+  恢复 `dist.bak-20261222-0916` 即可(本轮 HTTP 面没有变化,旧前端配新后端可用);要回后端 → 回到
+  `20c100f0` 重启,并把前端一起回到旧包。已开着页面的人刷新一次即拿到新包。备份目录现在有三份
+  (`dist.bak-20261216-0923`、`dist.bak-20261221-0924`、`dist.bak-20261222-0916`),按「保留最近两份」
+  最旧的一份可以删,本轮没有删、等指示。本记录未入库(用户这一轮只指示了拉取与部署)。
+
 - **2026-12-21 09:2x — 拉取 `20c100f0` 重启后端 + 前端换包(无迁移;Plate 未动)**
   (共享开发机 `test-dev-server` / :8188,用户指示「拉取最新实现 重新 部署平台前后端」。部署树 `/root/gimbal` 工作树干净、
   本地头 `bb02f264`,`git pull --ff-only` 快进 42 笔到远端头 `20c100f0`;线上那一轮起于 `88be38fc`(12-16 09:2x,后端进程一直是
