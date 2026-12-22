@@ -5,6 +5,8 @@
 compose(数据行合入)。五个入口全部消费本模块:
 
   单场景执行 run_dispatcher._fanout          prepare_exec(single)
+  临时调用    run_dispatcher._fanout(ad_hoc)  同上(与库场景同一个漏斗;
+                                             片 C 起同样带冻结的 context)
   Suite 编排   graph_dispatch.materialize_graph  graph_auth_aliases(逐单元
                                              并集)+ unit_carry_contexts
                                              (套件交集仍走 suite_version,
@@ -56,7 +58,8 @@ from .scenario_store import definition_from_payload
 
 __all__ = [
     "ResolvedAuth", "AuthResolveError", "MissingAuthAliases", "PickedAccountGone",
-    "resolve_exec_auths", "load_picked_auths", "compose_scenario", "coerce_row_value",
+    "PickedAccountMoved",
+    "resolve_exec_auths", "compose_scenario", "coerce_row_value",
     "built_in_users", "built_in_user_aliases", "find_dataset_by_id", "ExecPrep", "prepare_exec",
     "graph_auth_aliases", "unit_carry_contexts",
 ]
@@ -118,14 +121,27 @@ class MissingAuthAliases(RuntimeError):
 
 
 class PickedAccountGone(RuntimeError):
-    """按取用结果装载时,核对时落到的账户行已经不在了(``load_picked_auths``
-    的严格语义)。编排链据此不下发:带着少了一份凭证的清单下发,单元要到
-    执行期才因缺凭证失败,原因也说不清。
+    """按**账户引用**装载时,派发时落到的账户行已经不在了
+    (:func:`_materialize_identities` 的严格位 ``strict=True``;装载入口是
+    ``execution_snapshot.load_auths``)。库场景链 / 编排链据此不下发:带着
+    少了一份凭证的清单下发,要到执行期才因缺凭证失败,原因也说不清。
 
-    ``slots``:取用条目名 → 核对时落到的账户 id。"""
+    ``slots``:取用条目名 → 派发时落到的账户 id。"""
 
     def __init__(self, slots: dict[str, int]):
         super().__init__(f"picked accounts missing: {slots}")
+        self.slots = dict(slots)
+
+
+class PickedAccountMoved(PickedAccountGone):
+    """按账户引用装载时,派发时落到的账户行还在,但所属系统 / 环境 / 凭证池
+    与派发时不一样了(第二十七轮评审 P1-02)。装载到的会是改后的凭证,而
+    登录口 / 地址是派发时冻结的旧坐标 —— 新凭证被发往旧地址。处置与「账户
+    没了」相同(不下发),原因另说;口令 / 令牌这些凭证内容轮换不走这里
+    (凭证版本只记录)。``slots`` 同上。"""
+
+    def __init__(self, slots: dict[str, int]):
+        RuntimeError.__init__(self, f"picked accounts moved: {slots}")
         self.slots = dict(slots)
 
 
@@ -370,6 +386,7 @@ async def resolve_row_bindings(
 async def _materialize_identities(
     db: Any, hit: dict[Any, PickedIdentity], *, strict: bool = False,
     login_urls: dict[tuple[str, int], str] | None = None,
+    pool_project_id: int | None = None,
 ) -> dict[Any, ResolvedAuth]:
     """取用结果 → 解密值对象(共用:执行级 resolve_exec_auths 与行级
     resolve_row_bindings)。键原样保留(执行级 = 条目名,行级 = (引用位,
@@ -380,7 +397,14 @@ async def _materialize_identities(
     时解不到同一个下场 —— 注入不到,执行期步骤级报错);``strict`` 下
     抛 :class:`PickedAccountGone`(按核对过的取用结果装载时不许静默少
     一份凭证)。``login_urls``:派发时冻结的登录口({(系统, 标签): 地址}
-    —— 执行上下文快照),给了就不查实例表。"""
+    —— 执行上下文快照),给了就不查实例表。
+
+    ``strict`` 下另核坐标(第二十七轮评审 P1-02):取用行还在、但所属系统 /
+    环境与取用时不一样,或所在凭证池不是 ``pool_project_id`` 指的那一个
+    (None = 执行人个人池),抛 :class:`PickedAccountMoved` —— 行上的凭证
+    是改后的,登录口 / 地址却是派发时冻结的旧坐标,不能往那儿发。按条目名
+    解析的路径(非 strict)不核:取用与装载是同一时刻、同一次查询,坐标
+    自洽。"""
     from ..core.security import fernet_decrypt
 
     acc_ids = {p.account_id for p in hit.values()}
@@ -396,11 +420,17 @@ async def _materialize_identities(
         )).all()})
     out: dict[Any, ResolvedAuth] = {}
     gone: dict[str, int] = {}
+    moved: dict[str, int] = {}
     for key, p in hit.items():
         a = accs.get(p.account_id)
         if a is None:
             if strict:
                 gone[str(p.slot)] = p.account_id
+            continue
+        if strict and (
+                a.system != p.system or a.env_id != p.env_id
+                or (a.project_id or None) != (pool_project_id or None)):
+            moved[str(p.slot)] = p.account_id
             continue
         try:
             runtime = RuntimeAuthSession(
@@ -419,6 +449,8 @@ async def _materialize_identities(
             binding_id=a.id)
     if gone:
         raise PickedAccountGone(gone)
+    if moved:
+        raise PickedAccountMoved(moved)
     return out
 
 
@@ -522,24 +554,6 @@ async def resolve_exec_auths(
             sorted(missing_names),
         )
     return resolved
-
-
-async def load_picked_auths(
-    db_factory: Any, picked: list[PickedIdentity],
-) -> dict[str, ResolvedAuth]:
-    """按**已经取用过的结果**装载凭证:键 = 取用条目名(``PickedIdentity.slot``)。
-
-    与 :func:`resolve_exec_auths` 的分别:那边按条目名重新解析一遍再解密,
-    取用与装载之间条目改指了别的账户,装载到的就是新账户;这边不解析,只按
-    核对过的 ``account_id`` 取行解密 —— 装载到的恒是核对时落到的那个账户。
-    账户行已经不在了抛 :class:`PickedAccountGone`(不静默少一份凭证)。
-
-    **只收会话工厂**(独立短会话快照读,与 :func:`resolve_exec_auths` 同)。"""
-    if not picked:
-        return {}
-    async with db_factory() as session:
-        return await _materialize_identities(
-            session, {p.slot: p for p in picked}, strict=True)
 
 
 def built_in_user_aliases(scenario_payload: dict | None) -> list[str]:
@@ -746,7 +760,8 @@ async def prepare_exec(
       副本 / INTEGRATION 只写 pins;plate 拒绝/不可用原样上抛
       plate_rejected/plate_unavailable);
       ``none`` = 原样透传(集成/导出链,见模块 docstring 的定案理由);
-    * 执行上下文快照 ``context``(库场景链 Worker):派发时冻结的那一份
+    * 执行上下文快照 ``context``(库场景链 / 临时调用的 Worker):派发时冻结
+      的那一份
       (:mod:`execution_snapshot`)—— 别名地址、carry 上下文直接取快照,
       不再查地址表 / 建 carry(入队之后改了部署地址或 carry,在途的执行
       用的仍是派发时那一份);清单与凭证由调用方按快照装载
@@ -1055,7 +1070,7 @@ async def graph_auth_aliases(
     键全局生效 —— 单元 A 显式绑定的服务,单元 B 的别名默认被误排除。
 
     ``units``:每单元 ``(definition, merged_bindings)``;绑定合并与
-    materialize_run_copy 同一份(见 graph_dispatch.unit_merged_bindings)。
+    materialize_run_copy 同一份(见 graph_units.unit_merged_bindings)。
     """
     aliases: dict[str, None] = {}
     async with db_factory() as s:

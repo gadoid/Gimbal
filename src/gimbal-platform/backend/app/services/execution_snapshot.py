@@ -4,12 +4,18 @@
 一份纯值快照:Worker 只按快照装载,不再按条目名取用、查地址、建 carry ——
 入队之后改了映射、条目、执行配置、部署地址,在途的执行用的仍是派发时确认
 的那一份。集成订阅链的解析 DTO(``integration_dispatch._ctx_dto``)是同一个
-范式,这里把它推到库场景链(片 A)与编排链(片 B)。
+范式,这里把它推到库场景链(片 A)、编排链(片 B)与临时调用(片 C —— 与库
+场景走同一个派发漏斗 ``dispatch_target``,同一个冻结点)。
 
 快照里**没有明文**:账户只记引用(账户 id、凭证版本、取用的条目、标签、登录
 口),口令 / 用户名 / 令牌在 Worker 装载时按账户 id 取行解密,只存在于执行期
 内存(``ResolvedAuth``)。凭证版本只记录、不强校验(要防的是换账户,不是换
-口令);引用的账户行已经不在了抛 ``PickedAccountGone``,调用面不下发。
+口令 —— 账户轮换口令,在途的执行用新口令);引用的账户行已经不在了抛
+``PickedAccountGone``,账户还在但所属系统 / 环境 / 凭证池变了抛
+``PickedAccountMoved``,调用面都不下发(第二十七轮评审 P1-02:坐标变了,
+新凭证会被发往派发时冻结的旧地址 / 旧登录口)。编排单元的场景定义进快照
+前清空内置凭证基座(``config.users``)—— 存量场景里的历史明文不随新的快照
+再落两处(第二十七轮评审 P1-03)。
 
 存放两处、同一份:任务配方 ``payload.args.context``(Worker 的消费面,跨
 Worker 重启与行级续跑都在)与 ``execution_snapshots.execution_context_snapshot``
@@ -17,8 +23,9 @@ Worker 重启与行级续跑都在)与 ``execution_snapshots.execution_context_s
 
 编排链是同一个范式、一个单元一份:每个单元的快照与库场景链同形(同一个
 读取面直接用),另带派发时 compose 好的单元场景定义(入队之后改场景不会漏进
-在途的编排);构建在 :func:`graph_dispatch.freeze_graph`,读取面是
-:class:`FrozenGraph`。
+在途的编排);构建在 :func:`graph_context.freeze_graph`,读取面是
+:class:`FrozenGraph`。执行配置的修订号与执行投影都是装载时那一次读行带
+出来的(``ExecConfigChoice``),快照不二次读(第二十七轮评审 P1-01)。
 """
 from __future__ import annotations
 
@@ -44,8 +51,8 @@ __all__ = [
     "carry_of_snapshot",
     "carry_snapshot",
     "cases_snapshot",
+    "definition_for_snapshot",
     "effective_config_id",
-    "exec_rows",
     "freeze_cases",
     "graph_snapshot",
     "load_auths",
@@ -65,13 +72,36 @@ def _plain(value: Any) -> Any:
 
 
 def assert_no_secrets(snapshot: dict) -> None:
-    """账户引用(执行级与行级)里没有秘密键 —— 有就是构建写错了,当场抛。"""
+    """快照里没有明文 —— 有就是构建写错了,当场抛:①账户引用(执行级与
+    行级)里没有秘密键;②编排单元的场景定义(``definition``)不带内置凭证
+    基座 —— ``config.users`` 必须是空的(第二十七轮评审 P1-03:存量场景
+    留着的历史明文只在原件里,不随快照再落两处)。"""
     refs = [*(snapshot.get("accounts") or {}).values(),
             *(snapshot.get("rowBindings") or [])]
     for ref in refs:
         bad = FORBIDDEN_REF_KEYS & set(ref)
         if bad:
             raise ValueError(f"执行上下文快照不得携带秘密键: {sorted(bad)}")
+    definition = snapshot.get("definition")
+    config = definition.get("config") if isinstance(definition, dict) else None
+    if isinstance(config, dict) and config.get("users"):
+        raise ValueError("执行上下文快照不得携带场景内置凭证(config.users)")
+
+
+def definition_for_snapshot(composed: dict) -> dict:
+    """编排单元进快照的场景定义:内置凭证基座(``config.users``)清空,不改
+    入参。执行链不吃内置凭证(users 的唯一来源是按账户引用装载的清单),
+    存量场景里留着的历史明文不该随新的持久化快照再落两处(第二十七轮评审
+    P1-03)。清理语义与 ``scenario_store.strip_builtin_credentials`` 是同一
+    份(键留着、值置空表)—— 那边收的是容器,这里收的是 compose 好的定义
+    本体,套一层再调。"""
+    from . import scenario_store
+
+    cfg = composed.get("config")
+    if not (isinstance(cfg, dict) and cfg.get("users")):
+        return composed
+    return scenario_store.strip_builtin_credentials(
+        {"definition": {**composed, "config": dict(cfg)}})["definition"]
 
 
 # ── 账户引用 ──────────────────────────────────────────────────────
@@ -188,19 +218,6 @@ def effective_config_id(exec_cfg, fallback: int | None = None) -> int | None:
     return (getattr(exec_cfg, "config_id", None) or None) or (fallback or None)
 
 
-async def exec_rows(db: AsyncSession, ids) -> dict[int, tuple[int, dict]]:
-    """执行配置行 id → (修订号, 执行投影),一次批量读。"""
-    from ..models.exec_config import ExecConfig
-    from .exec_config import execution_projection
-
-    want = sorted({int(i) for i in ids if i})
-    if not want:
-        return {}
-    rows = (await db.execute(
-        select(ExecConfig).where(ExecConfig.id.in_(want)))).scalars().all()
-    return {int(r.id): (r.revision, execution_projection(r)) for r in rows}
-
-
 def cases_snapshot(*, scheme, exec_config_id: int | None,
                    exec_revision: int | None, exec_projection: dict | None,
                    exec_source: str | None,
@@ -220,7 +237,10 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
     * ``scheme``:方案(实体 uid + 修订;重跑按回落规则取到的那一行);
     * ``exec_config_id``:生效配置行的 id(显式 / 方案固定 / 项目默认;
       重跑回放 = 首发快照里的 id);``exec_revision`` / ``exec_projection``:
-      行的修订号与执行投影 —— 重跑回放不回查配置行,这两项为空;
+      行的修订号与执行投影 —— 装载时那一次读行带出来的(与单元实际消费
+      的内容同出一版),重跑回放不回查配置行,这两项为空;
+    * ``definition``(编排单元):派发时 compose 好的场景定义,内置凭证基座
+      已清空(:func:`definition_for_snapshot`);
     * ``accounts``::func:`annotate_picked` 的产物,键 = 取用条目名;
     * ``row_bindings``:行级 ``@slot`` 覆盖,每对 (槽, 绑定名) 一条引用;
     * ``addresses``:被引用的服务键 → {url, source, alias}
@@ -301,26 +321,35 @@ class FrozenContext:
 
 async def load_auths(db_factory: Any, data: dict) -> tuple[list[ResolvedAuth],
                                                            dict[tuple[str, str], ResolvedAuth]]:
-    """按快照装载凭证(不解析条目名):返回 (执行级清单,行级覆盖映射),
-    与派发前 ``_fanout_auth_preflight`` 的产物同形。
+    """按快照装载凭证(不解析条目名):返回 (执行级清单,行级覆盖映射)——
+    库场景链 / 临时调用的 Worker(``run_dispatcher._fanout``)与编排链逐单元
+    (:meth:`FrozenGraph.load_unit_auths`)都经这里装载。
 
     * 执行级:注入标签 = 声明名(场景引用不变),取用行 = 快照里那个账户;
     * 行级:{(槽, 绑定名): ResolvedAuth},每个 (槽, 绑定名) 只解密一次;
     * 账户行已经不在了抛 :class:`PickedAccountGone` —— 不带着少了一份
-      凭证的清单下发。登录口取快照里冻结的那一个,不查实例表。
+      凭证的清单下发。登录口取快照里冻结的那一个,不查实例表;
+    * 取用行还在、但所属系统 / 环境 / 凭证池与派发时不一样了抛
+      :class:`PickedAccountMoved`,同样不下发(第二十七轮评审 P1-02):
+      口令、令牌类型这些凭证内容轮换照旧用新的,坐标变了就不能再往派发时
+      冻结的旧地址 / 旧登录口发。坐标取快照里的引用,凭证池取快照的
+      ``credProjectId``。
     """
     if data.get("v") != SNAPSHOT_VERSION:
         raise ValueError(f"未知的执行上下文快照版本: {data.get('v')!r}")
     fc = FrozenContext(data)
     accounts = data.get("accounts") or {}
     rows = data.get("rowBindings") or []
+    pool = data.get("credProjectId")
     async with db_factory() as session:
         by_entry = (await _materialize_identities(
             session, {ref["entry"]: _identity_of(ref) for ref in accounts.values()},
-            strict=True, login_urls=fc.login_urls()) if accounts else {})
+            strict=True, login_urls=fc.login_urls(), pool_project_id=pool)
+            if accounts else {})
         row = (await _materialize_identities(
             session, {(x["slot"], x["entry"]): _identity_of(x) for x in rows},
-            strict=True, login_urls=fc.login_urls()) if rows else {})
+            strict=True, login_urls=fc.login_urls(), pool_project_id=pool)
+            if rows else {})
     lookup = fc.slot_map
     exec_auths = []
     for a in dict.fromkeys(fc.aliases):
@@ -350,8 +379,9 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
     * carry:在派发时构建上下文(与 Worker 此前构建的入参逐项相同);故障
       降级为空快照(carry 是增强不是前置条件,与此前同口径);
     * 执行配置行:生效的是哪一行(显式 / 方案固定 / 项目默认)就记哪一行;
-      新鲜发起取执行投影与修订号,重跑回放不回查配置行、只记首发快照里的
-      id(§7:配置后改不影响历史执行)。
+      修订号与执行投影是装载时那一次读行带出来的(``ExecConfigChoice``),
+      与消费的内容同出一版,这里不二次读(第二十七轮评审 P1-01);重跑回放
+      不回查配置行、只记首发快照里的 id(§7:配置后改不影响历史执行)。
     """
     from loguru import logger
 
@@ -360,9 +390,8 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
     refs = await annotate_picked(
         db, [*(picked or {}).values(), *(row_picked or {}).values()])
     cfg_id = effective_config_id(exec_cfg, exec_config_id)
-    rows = (await exec_rows(db, [cfg_id])
-            if cfg_id and exec_cfg is not None else {})
-    revision, projection = rows.get(cfg_id, (None, None))
+    revision = getattr(exec_cfg, "revision", None)
+    projection = getattr(exec_cfg, "projection", None)
     carry_ctx = None
     if not skip_carry:
         try:
@@ -403,7 +432,7 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
 
 def graph_snapshot(units: list[dict]) -> dict:
     """编排链的快照:逐单元一份,按 before / units / after 的顺序。构建见
-    :func:`graph_dispatch.freeze_graph`,读取面是 :class:`FrozenGraph`。"""
+    :func:`graph_context.freeze_graph`,读取面是 :class:`FrozenGraph`。"""
     return {"v": SNAPSHOT_VERSION, "kind": "graph", "units": list(units)}
 
 
@@ -445,6 +474,7 @@ class FrozenGraph:
 
     async def load_unit_auths(self, db_factory: Any) -> list[list[ResolvedAuth]]:
         """逐单元按快照里的账户引用装载(不解析条目名;注入标签仍是声明名)。
-        引用的账户行已经不在了抛 :class:`PickedAccountGone`;快照不完整、
-        版本不认识抛 ``ValueError``。"""
+        引用的账户行已经不在了抛 :class:`PickedAccountGone`,所属系统 / 环境 /
+        凭证池变了抛 :class:`PickedAccountMoved`;快照不完整、版本不认识抛
+        ``ValueError``。"""
         return [(await load_auths(db_factory, u.data))[0] for u in self.units]

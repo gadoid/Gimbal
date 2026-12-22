@@ -17,15 +17,15 @@
   一行(项目默认行也记);
 * Worker 不重读场景、不解析上下文、不查地址、不建 carry(次数基线);plate
   版本线相关的 convert 仍在 Worker;
-* 升级前入队的存量任务(带 ``context_pin``、没有快照):仍按钉子核对、变了就
-  终止;没有钉的照旧物化 —— 这一段随后片随回落分支一起删;
+* 升级前入队的任务(没有快照、带旧键 ``context_pin``):片 C 起不再回落到按
+  请求物化 —— 明确失败、不下发;按请求解析只留给校验 / 预览面;
+* Worker 重启(任务仍在队里、被重新认领)消费的是同一份快照(§3.144 验收 (e));
 * 没跑成的执行不收 done —— 没下发就失败(物化阶段的领域拒绝 / 任务体异常)、
   执行器没起来。
 """
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 
 import pytest
@@ -42,15 +42,16 @@ from app.models.execution import (
 )
 from app.services import (
     carry_injection,
+    execution_context,
     execution_snapshot,
     graph_dispatch,
     plate_client,
-    run_dispatcher,
     run_prepare,
     service_aliases,
 )
 from app.services.graph_dispatch import GraphDispatchError
 
+from tests.test_execution_context_snapshot import _silence_claims
 from tests.test_participant_entries import (
     SHARED,
     _mk_orch_suite_of,
@@ -60,6 +61,7 @@ from tests.test_participant_resolution import BOUND, OTHER, _set_project_default
 from tests.test_precheck_dispatch_consistency import (
     SVC,
     _account,
+    _env,
     _scenario_project_id,
 )
 from tests.test_scenario_composer_plate_integration import (  # noqa: F401
@@ -244,21 +246,6 @@ async def _move_deployment() -> None:
         await s.execute(sa.update(Deployment).where(
             Deployment.base_url == OLD_DEP).values(base_url=NEW_DEP))
         await s.commit()
-
-
-def _pin_of(ctx: dict) -> dict:
-    """把逐单元快照折成升级前的上下文钉(``context_pin`` 的形状)—— 用来
-    模拟升级前入队的存量任务。"""
-    units = {u["ref"]: {"execConfigId": u["execConfig"]["id"],
-                        "aliases": list(u["aliases"]),
-                        "slotMap": dict(u["slotMap"]),
-                        "accounts": {a: u["accounts"][u["slotMap"].get(a, a)]
-                                     ["account_id"] for a in u["aliases"]},
-                        "env": (u.get("env") or {}).get("environmentId")}
-            for u in ctx["units"]}
-    configs = {str(u["execConfig"]["id"]): u["execConfig"]["projection"]
-               for u in ctx["units"] if u["execConfig"]["id"] is not None}
-    return {"configs": configs, "units": units}
 
 
 # ── 按冻结的跑 ─────────────────────────────────────────────────────
@@ -556,7 +543,7 @@ async def test_account_deleted_after_enqueue_stops_dispatch(
         await s.commit()
     worker_gate.open()
     reason = await _assert_terminated(ex_id, launched, "单元 b", "已不存在")
-    assert "取用的账户 #" in reason, reason
+    assert "派发时取用的账户已不存在 —— 单元 b:取用的账户 #" in reason, reason
     assert "入队之后执行上下文发生了变化" not in reason, reason
 
 
@@ -666,37 +653,79 @@ async def test_incomplete_picks_never_leave_dispatch(
             Execution.scenario_id.in_([sid_a, sid_b])))).scalar_one() == 0
 
 
-# ── 升级前入队的存量任务(随后片随回落分支一起删)──────────────────
+# ── 升级前入队的任务 / Worker 重启 ─────────────────────────────────
 
 
-async def test_job_with_only_a_pin_is_still_checked(
-    client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch,  # noqa: F811
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_job_without_snapshot_fails_undispatched(
+    client, plate_mock: PlateMock, monkeypatch, entry,  # noqa: F811
 ):
-    """升级前入队的任务带 context_pin、没有快照:仍按钉子核对,入队之后映射
-    变了就终止、不下发(配方形状由快照折出来模拟)。"""
-    user, sid_a, sid_b = "pe_frozen_legacy", *_sids("legacy")
+    """升级前入队的编排任务(没有快照,带的是旧键 ``context_pin``):不再回落到
+    按请求物化 —— 片 C 起 Worker 只消费快照,没有快照就明确失败、不下发,原因
+    写明「升级前入队的任务,请重新发起」;旧键也不会让任务体崩在「多出一个
+    参数」上(部署片 C 那一版时在途执行须为 0)。"""
+    user, sid_a, sid_b = f"pe_frozen_legacy_{entry}", *_sids(f"legacy-{entry}")
     h, _uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
     launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
-    orig = run_dispatcher._fanout_graph
+    from app.services import execution_queue as eq
 
-    async def _as_legacy_job(**kw):
-        kw["context_pin"] = _pin_of(kw.pop("context"))
-        return await orig(**kw)
+    real_enqueue = eq.enqueue
 
-    monkeypatch.setattr(run_dispatcher, "_fanout_graph", _as_legacy_job)
-    ex_id = await _launch(client, h, "suite", {sid_a: "a", sid_b: "b"}, user)
-    await worker_gate.hold()
-    pid = await _scenario_project_id(sid_a)
-    await _set_project_default_mapping(pid, {"maker": OTHER, "checker": BOUND})
-    worker_gate.open()
-    await _assert_terminated(ex_id, launched, "单元 a", "单元 b", SHARED)
+    async def _legacy_recipe(db, execution_id, *, kind, payload):
+        """两个入口共用的入队口:入队的配方改成升级前的形状(没有快照、带
+        旧键 context_pin)。"""
+        payload["args"]["context"] = None
+        payload["args"]["context_pin"] = {"configs": {}, "units": {}}
+        return await real_enqueue(db, execution_id, kind=kind, payload=payload)
+
+    monkeypatch.setattr(eq, "enqueue", _legacy_recipe)
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await _assert_undispatched_failure(
+        ex_id, head="dispatcher_error: ", needle="没有执行上下文快照",
+        row_status="dispatcher_error")
+    assert launched == [], f"不得下发执行器(实际下发:{_dispatched(launched)})"
 
 
-async def test_job_without_a_pin_is_not_checked(
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_queued_job_survives_backend_restart_and_runs_the_frozen_one(
+    client, plate_mock: PlateMock, monkeypatch, entry,  # noqa: F811
+):
+    """验收 (e) · Worker 重启(编排链):逐单元的快照落在任务里,不靠进程内
+    状态。任务入队时没有 Worker 认领(认领通道关着 = 后端重启);入队之后
+    条目改指、单元场景改了、部署地址挪了;认领通道恢复(重启后的 Worker 从
+    库里认领同一条任务),用的仍是派发时那一份。"""
+    user, sid_a, sid_b = f"pe_frozen_restart_{entry}", *_sids(f"restart-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    real_claim = _silence_claims(monkeypatch)
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await asyncio.sleep(0.6)
+    assert launched == [], "重启前任务该还在队里"
+    async with db_module.SessionLocal() as s:
+        assert (await s.execute(sa.select(ExecutionJob.status).where(
+            ExecutionJob.execution_id == ex_id))).scalar_one() == "queued"
+
+    await _repoint_other(user, uid)
+    await _edit_scenario(sid_b, "/edited")
+    await _move_deployment()
+    from app.services import execution_queue as eq
+    monkeypatch.setattr(eq, "claim_next", real_claim)
+    eq.ensure_workers()
+    graph = await _assert_ran_frozen(ex_id, launched, user)
+    by_ref = {u["ref"]: u["scenario"] for u in graph["units"]}
+    assert by_ref["b"]["steps"][0]["call"]["path"] == "/x"       # 派发时的定义
+    assert by_ref["a"]["config"]["services"][SVC] == OLD_DEP      # 派发时的地址
+
+
+# ── 校验 / 预览面:按请求解析 ───────────────────────────────────────
+
+
+async def test_validate_path_materializes_by_request(
     client, plate_mock: PlateMock,  # noqa: F811
 ):
-    """既没有快照、也没有钉(校验 / 预览面):不核对、按请求物化(缺键不是
-    「上下文变了」)。"""
+    """没有快照(校验 / 预览面,直接调物化):按请求解析、物化 —— 这一条路径
+    Worker 不再走(任务没有快照就明确失败),只留给 ``suites validate`` 与
+    直接调用;条目此刻指到谁就用谁。"""
     user, sid_a, sid_b = "pe_frozen_nopin", *_sids("nopin")
     _h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
     pid = await _scenario_project_id(sid_a)
@@ -708,110 +737,6 @@ async def test_job_without_a_pin_is_not_checked(
                       {"ref": "b", "scenarioId": sid_b}]})
     users = {u["ref"]: u["scenario"]["config"]["users"] for u in graph["units"]}
     assert users["a"][SHARED]["username"] == f"{user}-{OTHER}", users
-
-
-async def test_loading_consumes_the_checked_pick_at_service_level(
-    client, plate_mock: PlateMock,  # noqa: F811
-):
-    """存量路径的服务层结论:取用结果定了之后条目改指,装载仍是取用结果里的
-    账户,注入标签是声明名;取用到的账户被删,装载直接抛错(不静默少一份)。"""
-    user, uid, graph_req = await _two_unit_graph(client, "consume")
-    async with db_module.SessionLocal() as s:
-        resolved = await graph_dispatch.resolve_graph_units(
-            s, graph_req["units"], uid)
-        ctxs = await graph_dispatch.resolve_unit_contexts(
-            s, graph_req, resolved, uid)
-        _drift, picked = await graph_dispatch.context_pin_drift(
-            s, resolved, ctxs, uid, pin=None)
-        await _repoint_other(user, uid)
-    auths = await graph_dispatch.unit_exec_auths(
-        db_module.SessionLocal, ctxs, picked=picked)
-    assert [(r["unit"]["ref"], [(a.alias, a.username) for a in own])
-            for r, own in zip(resolved, auths)] == [
-        ("a", [(SHARED, f"{user}-{BOUND}")]), ("b", [(SHARED, f"{user}-{OTHER}")])]
-
-    async with db_module.SessionLocal() as s:
-        await s.execute(sa.delete(AuthAccount).where(
-            AuthAccount.owner_id == uid,
-            AuthAccount.username == f"{user}-{OTHER}"))
-        await s.commit()
-    with pytest.raises(run_prepare.PickedAccountGone) as e:
-        await graph_dispatch.unit_exec_auths(
-            db_module.SessionLocal, ctxs, picked=picked)
-    assert set(e.value.slots) == {OTHER}, e.value.slots
-    # 取用结果为空(清单里没有要装载的)= 空清单,不开会话
-    assert await graph_dispatch.unit_exec_auths(
-        db_module.SessionLocal, ctxs, picked={}) == [[], []]
-
-
-async def _drift_of(uid: int, graph_req: dict, pin) -> tuple:
-    """布景不动:重新算一份钉,并与给的那份比。返回 (现在的钉, 结论)。"""
-    async with db_module.SessionLocal() as s:
-        resolved = await graph_dispatch.resolve_graph_units(
-            s, graph_req["units"], uid)
-        ctxs = await graph_dispatch.resolve_unit_contexts(
-            s, graph_req, resolved, uid)
-        now, _picked = await graph_dispatch.resolve_context_now(
-            s, resolved, ctxs, uid)
-        return now, graph_dispatch.pin_drift(pin, now)
-
-
-@pytest.mark.parametrize("field, value, text, units", [
-    ("execConfigId", 999, "生效的执行配置换了(#999 → #{cfg})", "b"),
-    # 两个单元同用一行默认配置:行内容变了两个单元都受影响
-    ("execConfig", ["t24-only"], "执行配置 #{cfg} 的内容变了", "ab"),
-    ("aliases", ["other-label"], "注入清单变了", "b"),
-    ("slotMap", {SHARED: BOUND}, f"身份映射变了({SHARED} {BOUND} → {OTHER})", "b"),
-    ("accounts", {SHARED: 424242}, "取用的账户变了", "b"),
-    ("env", 424242, "执行标签变了", "b"),
-])
-async def test_each_pinned_field_is_compared_on_its_own(
-    client, plate_mock: PlateMock, field, value, text, units,  # noqa: F811
-):
-    """存量路径:逐字段各自核对(布景不动,只改钉住的那一份里的单元 b):生效
-    配置行换了 / 配置行内容变了 / 注入清单 / 换算表 / 落到的账户 / 执行标签,
-    各报各的并定位到单元;原样、空钉、没有钉 → None。"""
-    _user, uid, graph_req = await _two_unit_graph(client, "fields")
-    pin, same = await _drift_of(uid, graph_req, None)   # 先拿一份真实的钉
-    assert same is None                                 # 没有钉 = 不核对
-    assert (await _drift_of(uid, graph_req, pin))[1] is None
-    assert (await _drift_of(uid, graph_req, {}))[1] is None
-    assert pin["units"]["b"]["env"] is not None         # 布景里单元有执行标签
-    cfg = pin["units"]["b"]["execConfigId"]
-    tampered = copy.deepcopy(pin)
-    if field == "execConfig":
-        tampered["configs"][str(cfg)]["systems"][0]["aliases"] = value
-    else:
-        tampered["units"]["b"][field] = value
-    err = (await _drift_of(uid, graph_req, tampered))[1]
-    assert err is not None and err.code == "execution_context_changed", err
-    assert err.unit == units[0], err
-    assert text.format(cfg=cfg) in str(err), str(err)
-    assert sorted({c["unit"] for c in err.extra["changes"]}) == list(units), (
-        err.extra)
-    assert {c["field"] for c in err.extra["changes"]} == {field}, err.extra
-
-
-async def test_drift_text_names_at_most_three_units(
-    client, plate_mock: PlateMock,  # noqa: F811
-):
-    """存量路径:变化的单元多于 3 个,文案只点名前 3 个、以「等 n 个单元」收尾
-    (dispatcherError 截断到 512 字,不能把后面的单元把处置指引挤掉);
-    完整明细在 extra["changes"]。"""
-    _user, uid, graph_req = await _two_unit_graph(client, "cap")
-    pin, _same = await _drift_of(uid, graph_req, None)
-    tampered = copy.deepcopy(pin)
-    for ref in ("a", "b"):
-        tampered["units"][ref]["env"] = 424242
-    for phantom in ("c", "d"):          # 钉里有、图里没有的单元
-        tampered["units"][phantom] = copy.deepcopy(pin["units"]["b"])
-    err = (await _drift_of(uid, graph_req, tampered))[1]
-    text = str(err)
-    assert err.unit == "a", err
-    assert text.endswith("等 4 个单元"), text
-    assert "单元 c:" in text and "单元 d:" not in text, text
-    assert sorted({c["unit"] for c in err.extra["changes"]}) == [
-        "a", "b", "c", "d"], err.extra
 
 
 # ── 没跑成的执行不收 done ──────────────────────────────────────────
@@ -927,3 +852,208 @@ async def test_executor_timeout_with_unit_results_keeps_their_verdict(
         ("graph", "launch_timeout"), ("a", "passed"), ("b", "failed")], rows
     assert (ex.passed, ex.failed, ex.skipped) == (1, 1, 0), (
         ex.passed, ex.failed, ex.skipped)
+
+
+# ── 第二十七轮评审整改(2026-12-22,台账 §3.148)─────────────────────
+#
+# 派发期间的一致性收进快照专项的验收口径:同一次派发同一份执行配置只装载
+# 一次,冻结记的就是那一次读到的(P1-01);取用的账户所属系统 / 环境 / 凭证池
+# 变了不下发,口令轮换照旧(P1-02);存量场景的内置凭证基座不随新的快照再落
+# 两处(P1-03)。评审给的回归用例在 test_review_local.py,这里钉各条的边界与
+# 原因文案。
+
+
+async def _account_id(uid: int, username: str) -> int:
+    async with db_module.SessionLocal() as s:
+        return (await s.execute(sa.select(AuthAccount.id).where(
+            AuthAccount.owner_id == uid,
+            AuthAccount.username == username))).scalar_one()
+
+
+async def _scenario_definition(sid: str) -> dict:
+    """库存场景的定义原件。"""
+    async with db_module.SessionLocal() as s:
+        row = (await s.execute(sa.select(ComposerScenario).where(
+            ComposerScenario.scenario_id == sid))).scalar_one()
+        return json.loads(json.dumps(row.payload))["definition"]
+
+
+async def _set_builtin_users(sid: str, users: dict) -> None:
+    """存量场景带着内置凭证基座(``config.users``:发布不剥离的历史明文)。"""
+    async with db_module.SessionLocal() as s:
+        row = (await s.execute(sa.select(ComposerScenario).where(
+            ComposerScenario.scenario_id == sid))).scalar_one()
+        payload = json.loads(json.dumps(row.payload))
+        payload["definition"]["config"]["users"] = users
+        row.payload = payload
+        await s.commit()
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_config_is_loaded_once_and_frozen_from_that_read(
+    client, plate_mock: PlateMock, monkeypatch, entry,  # noqa: F811
+):
+    """同一次派发同一份配置只装载一次(第二十七轮评审 P1-01):两个单元共用的
+    项目默认行只读一次,冻结记的修订号 / 执行投影就是那一次读到的(两个单元
+    逐项相同)。最后一个单元解析完、冻结之前管理员改了默认行 —— 记下的仍是
+    装载时那一版,执行也按那一版跑。此前逐单元各读一遍、冻结时再读一遍:两个
+    单元之间改配置,冻结出来的是两版拼的一套;冻结前改,记下的版本与跑的
+    内容对不上。"""
+    user, sid_a, sid_b = f"pe_frozen_once_{entry}", *_sids(f"once-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    pid = await _scenario_project_id(sid_a)
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    loads: list[tuple] = []
+    caches: list[int] = []
+    loaded: dict = {}
+    scope: dict = {}
+    real_resolve = execution_context.resolve_effective_context
+    real_load = execution_context.load_choice
+
+    async def _load(db, user_id, project_id, config_id, **kw):
+        if scope.get("cached"):            # 只数派发里带缓存的那一段
+            loads.append((user_id, project_id, config_id))
+        return await real_load(db, user_id, project_id, config_id, **kw)
+
+    async def _resolve(*a, **kw):
+        cache = kw.get("exec_cache")
+        if cache is None:                  # 不带缓存的调用面(校验 / 预览)不计
+            return await real_resolve(*a, **kw)
+        caches.append(id(cache))
+        scope["cached"] = True
+        try:
+            ctx = await real_resolve(*a, **kw)
+        finally:
+            scope["cached"] = False
+        if ctx.exec_cfg is not None:
+            loaded.setdefault("revision", ctx.exec_cfg.revision)
+            loaded.setdefault("projection", ctx.exec_cfg.projection)
+        if len(caches) == 2:               # 两个单元都解析完、冻结之前:改默认行
+            await _set_project_default_mapping(
+                pid, {"maker": OTHER, "checker": BOUND})
+        return ctx
+
+    monkeypatch.setattr(execution_context, "resolve_effective_context", _resolve)
+    monkeypatch.setattr(execution_context, "load_choice", _load)
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await _assert_ran_frozen(ex_id, launched, user)
+    _, snap = await _frozen(ex_id)
+    units = _units(snap)
+    assert len(caches) == 2 and len(set(caches)) == 1, caches   # 同一次派发同一个缓存
+    assert loads == [(uid, pid, None)], loads                  # 两个单元、一次装载
+    assert loaded["projection"]["systems"][0]["participants"] == {
+        "maker": BOUND, "checker": OTHER}
+    async with db_module.SessionLocal() as s:
+        default = (await s.execute(sa.select(ExecConfig).where(
+            ExecConfig.project_id == pid,
+            ExecConfig.is_default.is_(True)))).scalar_one()
+    assert default.revision == loaded["revision"] + 1          # 改动确实落在行上
+    mapping = loaded["projection"]["systems"][0]["participants"]
+    for ref in ("a", "b"):
+        assert units[ref]["execConfig"] == {
+            "id": default.id, "source": "project_default",
+            **loaded}, (ref, units[ref]["execConfig"], loaded)
+    assert (units["a"]["slotMap"][SHARED], units["b"]["slotMap"][SHARED]) == (
+        mapping["maker"], mapping["checker"]) == (BOUND, OTHER)
+
+
+@pytest.mark.parametrize("change", ["env", "system"])
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_account_moved_after_enqueue_stops_dispatch(
+    client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch, entry, change,  # noqa: F811
+):
+    """入队之后单元 b 取用的账户改挂到别的环境 / 别的系统(第二十七轮评审
+    P1-02):登录口与地址是派发时冻结的旧坐标,改后的凭证不能往那儿发 ——
+    不下发,执行 failed,原因点名单元与账户、说清是「已变化」(不是「已不
+    存在」)。修复前只按账户 id 装载,改后的凭证照常发往旧登录口。"""
+    user, sid_a, sid_b = f"pe_frozen_moved_{change}_{entry}", *_sids(
+        f"moved-{change}-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await worker_gate.hold()
+    acc_id = await _account_id(uid, f"{user}-{OTHER}")
+    patch = {"password": "rotated-pass"}
+    if change == "env":
+        patch["envId"] = await _env(f"moved-{change}-{entry}")
+    else:
+        patch["system"] = f"{SVC}-moved"
+    r = await client.patch(f"/api/auths/{acc_id}", headers=h, json=patch)
+    assert r.status_code == 200, r.text
+    worker_gate.open()
+    reason = await _assert_terminated(
+        ex_id, launched, "单元 b", "的所属系统、环境或凭证池已变化")
+    assert (f"派发时取用的账户所属系统、环境或凭证池已变化 —— 单元 b:取用的账户 "
+            f"#{acc_id} 的所属系统、环境或凭证池已变化") in reason, reason
+    assert "已不存在" not in reason, reason
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_password_rotated_after_enqueue_runs_with_the_new_one(
+    client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch, entry,  # noqa: F811
+):
+    """入队之后单元 b 取用的账户换了口令(凭证内容轮换,坐标没变):照常下发,
+    用的是新口令 —— 凭证版本只记录、不强校验(要防的是账户没了 / 挪了坐标,
+    不是换口令)。"""
+    user, sid_a, sid_b = f"pe_frozen_rot_{entry}", *_sids(f"rot-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await worker_gate.hold()
+    acc_id = await _account_id(uid, f"{user}-{OTHER}")
+    r = await client.patch(f"/api/auths/{acc_id}", headers=h,
+                           json={"password": "rotated-pass"})
+    assert r.status_code == 200, r.text
+    worker_gate.open()
+    graph = await _assert_ran_frozen(ex_id, launched, user)
+    users = {u["ref"]: u["scenario"]["config"]["users"][SHARED] for u in graph["units"]}
+    assert users["b"]["password"] == "rotated-pass", users
+    assert users["a"]["password"] == "p", users            # 没换的那一个不受影响
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+async def test_builtin_users_cleared_in_the_frozen_definition(
+    client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch, entry,  # noqa: F811
+):
+    """存量场景的内置凭证基座(``config.users``,历史明文)不随新的快照再落两处
+    (第二十七轮评审 P1-03):单元定义进快照前清空,别的配置键与步骤原样;执行器
+    拿到的 users 只有装载的那一份;场景原件不动。修复前明文随单元定义进了任务
+    配方与快照行。"""
+    user, sid_a, sid_b = f"pe_frozen_old_{entry}", *_sids(f"old-{entry}")
+    h, _uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    legacy = {"old": {"username": "sample", "password": "pe-legacy-sentinel"}}
+    await _set_builtin_users(sid_b, legacy)
+    original = await _scenario_definition(sid_b)
+    launched = _patch_pipeline(monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    ex_id = await _launch(client, h, entry, {sid_a: "a", sid_b: "b"}, user)
+    await worker_gate.hold()
+    payload, row = await _frozen(ex_id)
+    frozen = _units(row)["b"]["definition"]
+    assert frozen["config"].get("users", {}) == {}, frozen["config"]
+    assert frozen["config"]["participants"] == original["config"]["participants"]
+    assert frozen["steps"] == original["steps"]
+    for where, blob in (("配方", payload), ("快照行", row)):
+        assert "pe-legacy-sentinel" not in json.dumps(blob, ensure_ascii=False), where
+    worker_gate.open()
+    graph = await _assert_ran_frozen(ex_id, launched, user)
+    by_ref = {u["ref"]: u["scenario"] for u in graph["units"]}
+    assert set(by_ref["b"]["config"]["users"]) == {SHARED}, by_ref["b"]["config"]
+    assert (await _scenario_definition(sid_b))["config"]["users"] == legacy   # 原件不动
+
+
+def test_account_gone_error_wording_moved_vs_gone():
+    """编排链「取用的账户不能再用」的原因:行不在了 = 已不存在;行还在、坐标
+    变了 = 已变化。同一领域码 ``execution_context_changed``、同一形状
+    (``extra["changes"]`` 逐单元「派发时落到的账户 → 已不存在 / 已变化」)。"""
+    refs, maps, aliases = ["a", "b"], [{}, {"m": "t"}], [[SHARED], ["m", SHARED]]
+    moved = graph_dispatch._account_gone_error(
+        refs, maps, aliases, run_prepare.PickedAccountMoved({"t": 7}))
+    assert str(moved) == ("派发时取用的账户所属系统、环境或凭证池已变化 —— "
+                          "单元 b:取用的账户 #7 的所属系统、环境或凭证池已变化")
+    assert (moved.code, moved.unit) == ("execution_context_changed", "b")
+    assert moved.extra == {"changes": [
+        {"unit": "b", "field": "accounts", "was": 7, "now": "moved"}]}
+    gone = graph_dispatch._account_gone_error(
+        refs, maps, aliases, run_prepare.PickedAccountGone({"t": 7}))
+    assert str(gone) == "派发时取用的账户已不存在 —— 单元 b:取用的账户 #7 已不存在"
+    assert gone.extra["changes"][0]["now"] == "missing"

@@ -167,6 +167,7 @@ async def test_gather_exception_still_closes_pump_and_finalizes(
     """
     import pytest
 
+    from app.services import execution_snapshot as _es
     from app.services import gimbal_server_session
     from app.services import plate_client as pc
     from app.services import run_dispatcher as rd
@@ -181,6 +182,15 @@ async def test_gather_exception_still_closes_pump_and_finalizes(
     monkeypatch.setattr(gimbal_server_session, "ServerSessionPool",
                         _TrailingLogPool)
     monkeypatch.setattr(rd, "compose_scenario", _boom)
+    # 执行上下文快照专项片 C:Worker 只消费快照 —— 直调 _fanout 也得带一份
+    # (这里没有身份,一份空快照),否则按「升级前入队的旧配方」明确失败,
+    # 到不了这条用例要测的异常路径
+    context = _es.cases_snapshot(
+        scheme=None, exec_config_id=None, exec_revision=None,
+        exec_projection=None, exec_source=None, bindings={}, slot_map={},
+        circled=(), aliases=[], participant_map={}, env_snapshot={},
+        accounts={}, row_bindings=[], addresses={}, carry_ctx=None,
+        carry_overrides=None, carry_removals=None, cred_project_id=None)
 
     h = await register_and_login(client, "trail2", "pw123456")
     async with db_module.SessionLocal() as s:
@@ -198,7 +208,8 @@ async def test_gather_exception_still_closes_pump_and_finalizes(
             run_id="run-trail2",
             scenario_payload={"scenarioId": "sc-trail2", "definition": {}},
             datasets=[{"datasetId": None, "rows": [(0, {})]}],
-            injections=[None], owner_id=user.id, auth_aliases=[])
+            injections=[None], owner_id=user.id, auth_aliases=[],
+            context=context)
 
     # 异常路径的 close(吐尾行+EOF)→ finalize 冲刷:紧随异常查库,
     # 行已在、对账一致(ticker 0.5s 首拍前,修复前此处必为空)

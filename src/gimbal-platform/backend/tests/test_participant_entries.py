@@ -16,6 +16,7 @@ test_participant_unsupported。当前已接:
 """
 from __future__ import annotations
 
+import pytest
 import sqlalchemy as sa
 from app.core import db as db_module
 from app.models.execution import Execution
@@ -456,20 +457,28 @@ async def test_graph_run_entry_refuses_the_same_units_before_dispatch(
     assert await _executions_of(uid) == 0
 
 
+@pytest.mark.parametrize("other_account", [True, False],
+                         ids=["accounts-ok", "other-account-missing"])
 async def test_mixed_env_unit_is_refused_before_dispatch(
-    client, plate_mock: PlateMock,  # noqa: F811
+    client, plate_mock: PlateMock, other_account,  # noqa: F811
 ):
     """编排单元里两个身份落在不同标签(第一步经参与者映射用 A,第二步直引
     B):校验面 error env_mixed,发起面此前仍受理(混拼推迟到 Worker 物化才
     判,收成 plate_rejected)—— 现在派发前逐单元判,场景集与编排图入口都
-    409 env_mixed(带 unit 与 identities,与库场景派发面同形状),不建执行。"""
-    username, sid = "pe_u_mix", "sc-pe-u-mix"
+    409 env_mixed(带 unit 与 identities,与库场景派发面同形状),不建执行。
+
+    ``other-account-missing``:混拼与缺账户并存时仍报混拼 —— 派发前判定先
+    判标签、后取用(库场景链同样混拼先于账户缺失);冻结点里另有一句同判
+    是不出门的兜底,两道并存时只靠它,缺槽会抢在混拼前面报出来。"""
+    tag = "ok" if other_account else "gap"
+    username, sid = f"pe_u_mix_{tag}", f"sc-pe-u-mix-{tag}"
     h = await register_and_login(client, username, "pw123456")
     uid = await _user_id(username)
     env1, env2 = await _env("env-u-mix-1"), await _env("env-u-mix-2")
     for alias, env in ((BOUND, env1), (OTHER, env2)):
         await _identity(alias, env, f"{username}-{alias}")
-        await _account(uid, env, f"{username}-{alias}")
+        if other_account or alias == BOUND:      # 条目在、账户缺的那一半
+            await _account(uid, env, f"{username}-{alias}")
         await _deploy(env)
         await _instance(env)
     draft = make_draft(sid, steps=[_step(LABEL), _step(OTHER)])

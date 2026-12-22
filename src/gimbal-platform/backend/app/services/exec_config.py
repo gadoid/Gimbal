@@ -86,6 +86,13 @@ class ExecConfigChoice:
     participants: dict[str, dict[str, str]] = field(default_factory=dict)
     # 行的归属层(Q04 方案固定配置):personal = 个人行 / project = 项目行
     scope: str = "project"
+    # 行的修订号与执行投影(与订阅确认指纹同一个块,见 fingerprint_block)。
+    # 与上面的内容出自**同一次读行**:执行上下文快照记的就是装载时消费
+    # 的那一版,不另查第二遍(第二十七轮评审 P1-01 —— 派发期间配置被改,
+    # 二次读到的修订 / 投影与单元实际用的内容对不上)。None = 没有行
+    # (EMPTY_CHOICE / 造出来的行没有这一列)。
+    revision: int | None = None
+    projection: dict | None = None
 
 
 EMPTY_CHOICE = ExecConfigChoice(
@@ -179,13 +186,18 @@ def _flatten(systems: Any) -> tuple[dict[str, str],
 def choice_of_row(row: ExecConfig, *, explicit: bool) -> ExecConfigChoice:
     bindings, carries, removals, circled, participants = _flatten(
         (row.payload or {}).get("systems"))
+    # getattr:造出来的行(SimpleNamespace)可能没有修订号列
+    _rev = getattr(row, "revision", None)
     return ExecConfigChoice(
         config_id=row.id, name=row.name, is_default=row.is_default,
         explicit=explicit, bindings=bindings, carry_overrides=carries,
         carry_removals=removals, circled=circled, participants=participants,
         # getattr:测试与部分调用面用 SimpleNamespace 造行,没有归属列时按项目行
         scope=("personal" if getattr(row, "principal_id", None) is not None
-               else "project"))
+               else "project"),
+        # 修订号与投影与上面摊平的内容同出这一行(快照不再二次读)
+        revision=(int(_rev) if _rev is not None else None),
+        projection=execution_projection(row))
 
 
 async def can_use_project_config(

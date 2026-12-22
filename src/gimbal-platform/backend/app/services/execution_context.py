@@ -178,6 +178,15 @@ def scheme_pinned_exec_config(scheme) -> int | None:
     return getattr(scheme, "exec_config_id", None)
 
 
+def exec_source_of(exec_cfg: ExecConfigChoice) -> str:
+    """已装载的生效配置行「由谁定」(Q04)的推导单源:请求显式选定 → 该行
+    所属池(personal / project);未显式 = 项目默认行。方案固定由调用面
+    记 ``scheme``(固定的那一行也经 load_choice 装载,不看它的 explicit)。
+    派发段没有上下文、却装载了配置行的路径(临时调用显式选了本人的
+    个人行)与这里同一条推导。"""
+    return exec_cfg.scope if exec_cfg.explicit else "project_default"
+
+
 async def _resolve_participants(
     db: AsyncSession, definition: dict, declared: dict,
     auth_aliases: list[str], exec_cfg: ExecConfigChoice | None,
@@ -224,6 +233,7 @@ async def resolve_effective_context(
     exec_choice_project_id: int | None = None,
     credential_source: str | None = None,
     load_exec_config: bool = True,
+    exec_cache: dict | None = None,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -248,6 +258,14 @@ async def resolve_effective_context(
     (匿名调用面)= 不解析执行配置(显式选择同样落空);``load_exec_config``
     = False = 这一调用面不吃执行配置(场景集校验:逐单元派发不吃换用与
     圈定,见 graph_dispatch)—— 换用表与圈定为空。
+    ``exec_cache`` = 同一次派发里执行配置行的装载缓存(``graph_context.
+    resolve_unit_contexts`` 逐单元解析时给;键 = (执行主体, 目标项目,
+    显式 / 固定的行 id),行 id 为空 = 该项目的默认行 —— 整次派发认第一次
+    读到的那一行,中途把默认换成别的行也不换):同一份配置在一次派发里
+    只读一次。逐单元各读一遍的话,管理员恰好在两个单元之间改了配置,冻结
+    出来的就是两个版本拼起来的一套(第二十七轮评审 P1-01)。没有行(无默认
+    行)同样记一次。None = 不缓存(预检、预览、库场景链与临时调用的单次
+    解析)。
     """
     # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
     # load_choice 在未显式时取)
@@ -260,19 +278,24 @@ async def resolve_effective_context(
         exec_source = "scheme"
     exec_cfg: ExecConfigChoice | None = None
     if user_id is not None and load_exec_config:
-        try:
-            exec_cfg = await load_choice(
-                db, user_id,
-                exec_choice_project_id if exec_choice_project_id is not None
-                else project_id,
-                chosen_id)
-        except ExecConfigNotFound as e:
-            if exec_source == "scheme":
-                # 固定失效不回落:配置已删 / 当前执行人用不了,给人话与处置指引
-                raise ExecConfigNotFound(e.config_id, SCHEME_PIN_UNUSABLE) from None
-            raise
+        _proj = (exec_choice_project_id if exec_choice_project_id is not None
+                 else project_id)
+        _key = (user_id, _proj, chosen_id)
+        if exec_cache is not None and _key in exec_cache:
+            exec_cfg = exec_cache[_key]
+        else:
+            try:
+                exec_cfg = await load_choice(db, user_id, _proj, chosen_id)
+            except ExecConfigNotFound as e:
+                if exec_source == "scheme":
+                    # 固定失效不回落:配置已删 / 当前执行人用不了,给人话与处置指引
+                    raise ExecConfigNotFound(
+                        e.config_id, SCHEME_PIN_UNUSABLE) from None
+                raise
+            if exec_cache is not None:
+                exec_cache[_key] = exec_cfg
     if exec_cfg is not None and exec_source is None:
-        exec_source = exec_cfg.scope if exec_cfg.explicit else "project_default"
+        exec_source = exec_source_of(exec_cfg)
 
     # ② 绑定:只认请求,或用调用面铺的底;别名须存在且同基础服务
     bindings: dict[str, dict] = dict(

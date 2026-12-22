@@ -226,7 +226,7 @@ async def resolve_unit_scheme(
     row_spec: Any = None,
 ) -> tuple[dict | None, str | None]:
     """编排**单元**的方案选择(评审四轮 P2-5:预检与执行器共用单源,
-    与 ``graph_dispatch.resolve_graph_units`` 同语义):
+    与 ``graph_units.resolve_graph_units`` 同语义):
 
     * 显式 ``scheme_id`` → 该方案(找不到 = 引用失效,error 非空);
     * 仅选行(row_spec,无 schemeId)→ 默认方案;

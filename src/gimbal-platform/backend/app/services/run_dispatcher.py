@@ -89,7 +89,6 @@ from .run_prepare import (
     compose_scenario,
     find_dataset_by_id,
     prepare_exec,
-    resolve_exec_auths,
 )
 
 if TYPE_CHECKING:
@@ -1065,9 +1064,18 @@ async def dispatch_target(
     _req_exec_id, _exec_cfg = await _resolve_dispatch_exec_cfg(
         db, user_id, req, target=target, token=token, exec_replay=exec_replay,
         scen_project_id=_scen_project_id, ctx=_ctx)
-    # Q04:生效配置由谁定(scheme / personal / project / project_default;
-    # 无上下文的路径不知道,快照里就不带这个键)
-    _exec_source = _ctx.exec_config_source if _ctx is not None else None
+    # Q04:生效配置由谁定(scheme / personal / project / project_default)。
+    # 有上下文的路径直接取;没有上下文、却装载了配置行的只有一种情形 ——
+    # 临时调用显式选了发起主体本人的个人行(它没有默认层,片 C 起它的执行
+    # 上下文快照同样记来源)—— 按同一条推导记 personal。回放 / graph /
+    # 没选配置的路径仍为 None:快照与 config_json 都不带这个键。
+    if _ctx is not None:
+        _exec_source = _ctx.exec_config_source
+    elif _exec_cfg is not None:
+        from .execution_context import exec_source_of
+        _exec_source = exec_source_of(_exec_cfg)
+    else:
+        _exec_source = None
 
     # authz M2a S6:绑定校验先行(§8.2 标签解析要吃有效身份集合)
     _bindings = await _validated_bindings(db, req, ctx=_ctx)
@@ -1121,28 +1129,29 @@ async def dispatch_target(
     # 不改基础服务(闸保证),环境对了地址就对了。计算只有
     # execution_context 一处(Runner 拆分第一步 S2);查询时机不变 ——
     # 仍在环境判定(env_mixed 409)之后、扇出计算之前。
-    # 执行上下文快照(库场景链,非编排):服务地址在这一刻算好、冻结 ——
-    # Worker 不再查表;追溯块写的也是这同一份。查表失败降级空表(carry
-    # 与地址此前在 Worker 侧同样是「查不到不拦执行」),不阻塞派发。
-    _snap_needed = (target.source_type == "scenario"
-                    and getattr(req, "graph", None) is None)
+    # 执行上下文快照(库场景链与临时调用,非编排):服务地址在这一刻算好、
+    # 冻结 —— Worker 不再查表;追溯块写的也是这同一份。查表失败降级空表
+    # (carry 与地址此前在 Worker 侧同样是「查不到不拦执行」),不阻塞派发。
+    # 临时调用(片 C 起):它没有上下文,追溯块照旧要这一份、查表失败照旧
+    # 上抛(校验链的 check_addresses 刚核过地址)—— 冻结用的是同一次查表。
+    _snap_needed = getattr(req, "graph", None) is None
     _addresses: dict = {}
     if _snap_needed:
         from . import execution_context
-        try:
+        if target.source_type == "ad_hoc" and trace is not None:
             _addresses = await execution_context.resolve_service_addresses(
                 db, steps=steps, env=env_choice)
-        except Exception:  # noqa: BLE001 — 地址查表失败不阻塞派发
-            logger.opt(exception=True).warning(
-                "run_dispatcher: 服务地址解析失败,执行上下文快照"
-                "按空地址冻结(场景 {})", target.scenario_id)
-        if trace is not None and _ctx is not None:
             trace["resolvedServices"] = _addresses
-    elif trace is not None and target.source_type == "ad_hoc":
-        from . import execution_context
-        trace["resolvedServices"] = (
-            await execution_context.resolve_service_addresses(
-                db, steps=steps, env=env_choice))
+        else:
+            try:
+                _addresses = await execution_context.resolve_service_addresses(
+                    db, steps=steps, env=env_choice)
+            except Exception:  # noqa: BLE001 — 地址查表失败不阻塞派发
+                logger.opt(exception=True).warning(
+                    "run_dispatcher: 服务地址解析失败,执行上下文快照"
+                    "按空地址冻结(场景 {})", target.scenario_id)
+            if trace is not None and _ctx is not None:
+                trace["resolvedServices"] = _addresses
 
     # fanout 计算(compute_run_fanout 单源;params 合成单虚行)→
     # _resolve_dispatch_fanout
@@ -1198,11 +1207,12 @@ async def dispatch_target(
         db, user_id, fanout_datasets, req,
         circled=_circled, token=token, cred_project_id=cred_project_id)
 
-    # 执行上下文快照(库场景链,非编排):上面逐项算好的身份映射 / 生效
-    # 配置 / 环境 / 账户引用 / 服务地址 / carry 在这一刻冻结成纯值,随配方
-    # 下发并落 execution_snapshots —— Worker 只消费(入队之后改了映射、
-    # 条目、配置、部署地址,在途的执行用的仍是这一份)。重跑回放同样冻结:
-    # 配置 / 环境 / carry 取首发快照,账户与地址按重跑发起时的现状取。
+    # 执行上下文快照(库场景链与临时调用,非编排):上面逐项算好的身份映射 /
+    # 生效配置 / 环境 / 账户引用 / 服务地址 / carry 在这一刻冻结成纯值,随
+    # 配方下发并落 execution_snapshots —— Worker 只消费(入队之后改了映射、
+    # 条目、配置、部署地址,在途的执行用的仍是这一份)。临时调用 = 一个单元,
+    # 无方案无默认层(片 C)。重跑回放同样冻结:配置 / 环境 / carry 取首发
+    # 快照,账户与地址按重跑发起时的现状取。
     _context = None
     if _snap_needed:
         from . import execution_snapshot as _es
@@ -1722,7 +1732,8 @@ async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
     ``ctx`` 在场(非 graph 的库场景路径)= 清单已在上下文里。
 
     返回 ``(auth_aliases, context)``:graph 的第二项是派发这一刻逐单元的
-    执行上下文快照(``graph_dispatch.pre_dispatch_check`` → ``freeze_graph``),
+    执行上下文快照(``graph_context.pre_dispatch_check`` → ``freeze_graph``;
+    经 graph_dispatch 重导出),
     随任务下发、落快照行,Worker 按它物化;其余路径为 None。
     """
     if ctx is not None:
@@ -1810,17 +1821,26 @@ async def _dispatch_precheck_gate(
     """M3 §8.5 预检硬门:三路径统一 —— UI/JWT、access
     token 都经本漏斗;判定与 /run/precheck 共用一套分类(run_precheck
     私有函数,「不开第二份」)。webhook 定时路径在 integration_runner
-    装载前接同一门。graph(逐单元物化)与 adhoc(check_addresses
-    专属链)不走此门。旧 auth_aliases_missing 缺失检查由门的
-    identity_missing/account_missing 细分承接(码更准,文案承接)。
+    装载前接同一门。graph 逐单元物化不走此门。旧 auth_aliases_missing
+    缺失检查由门的 identity_missing/account_missing 细分承接(码更准,
+    文案承接)。
+
+    临时调用走**取用门**(``run_gate.precheck_pick_gate``,片 C):它有专属
+    校验链(地址 / 版本 / 取用在路由层先核),全量硬门才判的项不判;但它的
+    执行上下文同样在派发时冻结,冻结要的是派发这一刻的取用结果。
 
     返回门的分类明细(``picked`` = 这一次的取用结果,执行上下文快照
-    的账户引用从这里来);不走门的路径返回空字典。
+    的账户引用从这里来);编排图不走门,返回空字典(逐单元的取用在全图
+    核对那一步)。
     """
-    if target.source_type != "scenario" or getattr(req, "graph", None) is not None:
+    if getattr(req, "graph", None) is not None:
         return {}
-    from .run_gate import PrecheckGateError, precheck_hard_gate
+    from .run_gate import PrecheckGateError, precheck_hard_gate, precheck_pick_gate
     try:
+        if target.source_type == "ad_hoc":
+            return await precheck_pick_gate(
+                db, auth_aliases=auth_aliases, user_id=user_id,
+                slot_map=slot_map or None, cred_project_id=cred_project_id)
         return await precheck_hard_gate(
             db, project_id=project_id,
             definition=definition_from_payload(scenario_payload),
@@ -2069,8 +2089,9 @@ def _dispatch_config_json(
            if req_exec_id is not None else {}),
         # Q04:生效配置由谁定(scheme = 方案固定 / personal、project = 请求
         # 显式 / project_default = 场景所属项目的默认行;执行记录「这次按
-        # 哪份配置跑的、谁定的」)。没有上下文的路径(回放 / graph / 临时)
-        # 不带这个键
+        # 哪份配置跑的、谁定的」)。没有上下文、也没有装载配置行的路径
+        # (回放 / graph / 没选配置)不带这个键;临时调用显式选了个人行时
+        # 为 personal(与它的执行上下文快照同一个值)
         **({"execConfigSource": exec_source}
            if exec_source is not None else {}),
         # S2.1 环境选择快照(environmentId/environmentSource;无环境
@@ -2120,9 +2141,9 @@ def _dispatch_job_payload(
 ) -> dict:
     """C11 worker 任务配方(纯装配):dispatch 校验后的完整快照,
     graph 与 cases 两种形态;worker 认领后不回查请求上下文。
-    ``context``:派发时冻结的执行上下文(库场景链 = cases 形态;编排图 =
-    graph 形态,逐单元一份;None = 这条路径不冻结,Worker 按请求解析的既有
-    路径)。
+    ``context``:派发时冻结的执行上下文(库场景链与临时调用 = cases 形态;
+    编排图 = graph 形态,逐单元一份)—— Worker 只消费它,配方里没有的
+    (升级前入队的任务)明确失败、不回落。
     """
     if getattr(req, "graph", None) is not None:
         return {
@@ -2139,8 +2160,7 @@ def _dispatch_job_payload(
                 # S8 收口:项目凭证池(None = 发起人个人池)
                 "cred_project_id": cred_project_id,
                 # 派发这一刻逐单元的执行上下文快照:Worker 只消费,不重读
-                # 场景、不解析(与场景集编排发起同一份配方键)。升级前入队的
-                # 存量配方带的是 context_pin,Worker 仍按它核对
+                # 场景、不解析(与场景集编排发起同一份配方键)
                 "context": context,
             },
         }
@@ -2182,8 +2202,8 @@ def _dispatch_job_payload(
             # 配方缺键 = False(缺省不跳),回放语义不受影响。
             "skip_carry": skip_carry,
             # 派发时冻结的执行上下文(账户引用 / 地址 / carry / 映射):
-            # Worker 只按它装载、不回查;升级前入队的配方缺这个键 = 走
-            # 既有的按条目名解析路径
+            # Worker 只按它装载、不回查(库场景链与临时调用同一份形态);
+            # 配方里没有它的(升级前入队的任务)明确失败、不回落
             "context": context,
         },
     }
@@ -2212,6 +2232,9 @@ async def run_job_from_payload(job: dict) -> None:
     if p["kind"] == "graph":
         # B6③:单链后配方不再携带链选择;升级前入队的存量配方(chain=legacy)
         # 由 worker 消费时一律按 server 链执行(键忽略,仅台账可读)。
+        # 升级前入队的配方还可能带早已退役的上下文钉(context_pin)——
+        # 摘掉它,任务体按「没有快照」明确失败,不崩在多出一个参数上。
+        args.pop("context_pin", None)
         await _fanout_graph(db_factory=_session_factory, **args)
         return
     # S6:升级前入队的配方可能带 url/authAlias —— 剥离退役字段再重建
@@ -2309,6 +2332,13 @@ async def _record_unit_cancel(db_factory: Any, execution_id: int,
             execution_id)
 
 
+#: 片 C 起,任务配方里没有执行上下文快照(升级前入队的任务)的原因 —— 两条
+#: 链的 Worker 都不回落到「按请求再解析一遍」(那正是快照专项要关掉的窗口),
+#: 明确失败、不下发。部署那一版时在途执行须为 0。
+_LEGACY_RECIPE_ERROR = (
+    "任务配方里没有执行上下文快照(升级前入队的任务),请重新发起")
+
+
 async def _fanout_graph(
     *,
     db_factory: Any,
@@ -2322,17 +2352,16 @@ async def _fanout_graph(
     env_snapshot: dict | None = None,
     cred_project_id: int | None = None,
     context: dict | None = None,
-    context_pin: dict | None = None,
 ) -> None:
     """graph 编排执行链 —— 物化 SuiteGraph → 单 spawn →
     事件投影台账(与单场景链同读面;乘法/并发/横切面在执行器)。
     C12/C13：chain=server 时 spawn 走执行器 server 实例。
 
-    ``context``(任务配方带来):派发时冻结的逐单元执行上下文 —— 物化只
+    ``context``(任务配方带来,必有):派发时冻结的逐单元执行上下文 —— 物化只
     消费,入队之后改了场景 / 映射 / 条目 / 配置 / 地址,在途的执行用的仍是
     派发时那一份;引用的账户行已经不在了不下发(``execution_context_changed``)。
-    ``context_pin``:升级前入队的存量任务带的上下文钉(没有 ``context``)——
-    物化前核对,变了就不下发。
+    片 C 起没有快照的配方(升级前入队的任务,带的是早已退役的上下文钉)不
+    回落到按请求物化 —— 明确失败、不下发;按请求解析只留给校验 / 预览面。
 
     没跑成的执行不收 done(第二十五轮评审):Worker 侧失败(物化阶段的
     领域拒绝 / 上下文变了 / 任务体异常)与执行器没起来(启动失败 / 等待
@@ -2400,6 +2429,10 @@ async def _fanout_graph(
     failure: tuple[str | None, BaseException] | None = None   # try 段的失败
     handed_over = False                  # 交给执行器了(物化完成、开始下发)
     try:
+        if context is None:
+            # 片 C:Worker 只消费快照 —— 升级前入队的任务(没有快照)不回落
+            # 到按请求物化;走下面「没下发就失败」的收口,原因写明重新发起
+            raise RuntimeError(_LEGACY_RECIPE_ERROR)
         async with db_factory() as session:
             from .env_chain import EnvChoice
             graph_bundle = await graph_dispatch.materialize_graph(
@@ -2407,7 +2440,7 @@ async def _fanout_graph(
                 env=EnvChoice.from_snapshot(env_snapshot),
                 # S8 收口:项目凭证池(None = 发起人个人池)
                 cred_project_id=cred_project_id,
-                context=context, context_pin=context_pin)
+                context=context)
         graph = graph_bundle["graph"]
         graph_sem = graph_bundle
         if cancel.cancel_local["set"] or execution_id in _eq._cancel_hint:
@@ -2894,32 +2927,17 @@ async def _persist_graph_rows(db_factory: Any, execution_id: int,
 # 新执行面特性只接这些缝,不再平铺进 _fanout 主体。
 
 
-async def _fanout_auth_preflight(
-    db_factory, owner_id: int, auth_aliases: list[str], datasets,
-    *, cred_project_id: int | None, slot_map: dict | None,
-) -> tuple:
-    """鉴权预检:owner 级解密一次 + 行账号列覆盖绑定(每 (槽, 绑定名)
-    只解密一次)。解密失败 = AuthResolveError fail-fast(V1 严格语义,
-    调用方整单收口);注入清单为空直接跳过解析。"""
-    exec_auths = (
-        await resolve_exec_auths(
-            db_factory, owner_id, auth_aliases,
-            cred_project_id=cred_project_id, slot_map=slot_map)
-        if auth_aliases else [])
-    row_auths_map = await run_prepare.resolve_row_bindings(
-        db_factory, owner_id,
-        {(s, a) for ds in datasets for _i, r in ds["rows"]
-         for s, a in run_prepare.row_binding_refs(r).items()},
-        cred_project_id=cred_project_id)
-    return exec_auths, row_auths_map
-
-
 def _context_load_error(e: Exception) -> str:
     """执行上下文快照装载失败的执行侧原因(整单失败写进原因栏;解密
     失败另走 AuthResolveError 的原文)。处置指引与编排链同一句,账户不在了
-    说清是哪几个 —— 用户要去补的就是它们。"""
+    说清是哪几个 —— 用户要去补的就是它们;账户还在、所属系统 / 环境 /
+    凭证池变了(第二十七轮评审 P1-02)另说一句,重新发起即可。"""
+    _ids = sorted({int(v) for v in getattr(e, "slots", {}).values()})
+    if isinstance(e, run_prepare.PickedAccountMoved):
+        return ("执行未下发,请处理后重新发起:快照引用的账户 #"
+                + "、#".join(str(i) for i in _ids)
+                + " 的所属系统、环境或凭证池已变化")
     if isinstance(e, run_prepare.PickedAccountGone):
-        _ids = sorted({int(v) for v in e.slots.values()})
         return ("执行未下发,请处理后重新发起:快照引用的账户 #"
                 + "、#".join(str(i) for i in _ids) + " 已不存在")
     return str(e)
@@ -3020,10 +3038,11 @@ async def _fanout(
     ``env_snapshot``(S2.1):dispatch 落档的环境选择(与 config_json 同
     一份快照;旧配方缺键 = 无环境 = 旧 ③ 行为)。
 
-    ``context``(执行上下文快照):派发时冻结的执行上下文 —— 账户按引用
+    ``context``(执行上下文快照,必有):派发时冻结的执行上下文 —— 账户按引用
     装载(不按条目名取用)、地址与 carry 取快照里的那一份,全程不回查
     映射 / 条目 / 配置 / 部署表;引用的账户已不在了整单失败、不下发。
-    None(升级前入队的配方、临时调用)= 既有的解析路径。
+    片 C 起库场景链与临时调用都带快照,Worker 只有消费这一条路;没有快照的
+    配方(升级前入队的任务)不回落到按条目名解析 —— 明确失败、不下发。
 
     ``halt_at``(V1 step_to 移植):0-based 含端点,透传执行器
     ``options.step_to`` —— RuntimeControl 在该步后停(剩余步显示
@@ -3045,6 +3064,24 @@ async def _fanout(
     其后照旧。
     """
     from . import execution_queue as _eq
+
+    if context is None:
+        # 片 C:Worker 只消费快照。升级前入队的配方没有执行上下文 —— 不回落
+        # 到按条目名解析(那正是快照专项要关掉的窗口),明确失败、不下发;
+        # 放在启动执行器池之前,不为一条跑不了的任务起实例。
+        total_rows = (sum(len(ds["rows"]) for ds in datasets)
+                      * len(injections or [None]))
+        log_path = _jsonl_path()
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        logger.error(
+            "run_dispatcher: execution {} has no execution context in its "
+            "job payload (queued before the snapshot slice); not dispatched",
+            execution_id)
+        await _fail_whole_execution(
+            db_factory, log_path, execution_id=execution_id,
+            run_id=run_id, total_rows=total_rows,
+            error="执行未下发,请处理后重新发起:" + _LEGACY_RECIPE_ERROR)
+        return
 
     # C11 取消轮询器:DB 位 → 局部标志(0.5s 节拍;行边界同步读)
     cancel_local, cancel_poller = _start_cancel_poller(db_factory, execution_id)
@@ -3097,27 +3134,21 @@ async def _fanout(
     if debug is not None:
         debug_sessions[execution_id] = {"session": server_pool.first}
 
-    # 执行用认证:owner 级解密一次,逐行注入 run 副本的 Config.users。
+    # 执行用认证:按快照里的账户引用装载,逐行注入 run 副本的 Config.users。
     # 解密失败 = fail-fast(V1 严格语义):整单 execution 记为
     # failed,所有行计入 failed 计数,不带着空/坏凭证打环境。
     try:
-        if context is not None:
-            # 执行上下文快照在配方里(派发时冻结):按账户引用装载,不解析
-            # 条目名 —— 入队之后改了映射 / 条目,在途的执行不受影响。
-            from . import execution_snapshot as _es
-            exec_auths, row_auths_map = await _es.load_auths(
-                db_factory, context)
-        else:
-            # C1 切片 1:鉴权预检抽至 _fanout_auth_preflight(注入清单为空
-            # 直接跳过解析;M2b Q3 行账号列覆盖绑定每个 (槽, 绑定名) 只解
-            # 密一次)。
-            exec_auths, row_auths_map = await _fanout_auth_preflight(
-                db_factory, owner_id, auth_aliases, datasets,
-                cred_project_id=cred_project_id, slot_map=slot_map)
+        # 执行上下文快照在配方里(派发时冻结):按账户引用装载,不解析
+        # 条目名 —— 入队之后改了映射 / 条目,在途的执行不受影响。
+        from . import execution_snapshot as _es
+        exec_auths, row_auths_map = await _es.load_auths(
+            db_factory, context)
     except (AuthResolveError, run_prepare.PickedAccountGone,
             ValueError) as e:
         # PickedAccountGone:派发时取用的账户行在入队之后被删了 —— 不带着
-        # 少了一份凭证的清单下发;ValueError:快照不完整 / 版本不认识。
+        # 少了一份凭证的清单下发;PickedAccountMoved(它的子类):行还在、
+        # 所属系统 / 环境 / 凭证池变了 —— 不把改后的凭证往冻结的旧地址发;
+        # ValueError:快照不完整 / 版本不认识。
         logger.error(
             "run_dispatcher: auth resolve failed for execution {}: {}",
             execution_id, e,

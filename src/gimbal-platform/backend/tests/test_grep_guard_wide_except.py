@@ -9,9 +9,12 @@ role_literals 守卫同构的双断言:白名单之外新增即红;白名单条�
 
 文件级豁免(单点判例,仿 owner_compare 的 _ownership/zone 豁免):
 
-* ``run_dispatcher.py`` / ``graph_dispatch.py`` / ``gimbal_server_session.py``
+* ``run_dispatcher.py`` / ``gimbal_server_session.py``
   —— dispatcher 域已扫(2026-11-23,58 处分类:真静默 8 处补 warning、
   刻意静默 9 处保留判例在档),余量按登记册 C6 渐进口径不重复冻结;
+  (``graph_dispatch.py`` 原在此列,2026-12-22 随执行上下文快照专项片 C
+  拆分收编:逐单元上下文拆到 graph_context / graph_units,本文件只剩物化
+  与执行,余下 3 处宽捕获三行内均可见);
 * ``plate_client.py`` —— 兜底出口带 reason 载荷回传消费者告警,可见性
   由上游承载(登记册 C6 留观察);
 * ``jsonpath.py`` —— 镜像拷贝(backend/gimbal/plate 三处同步约束),
@@ -34,7 +37,6 @@ _APP = Path(__file__).resolve().parents[1] / "app"
 # 文件级豁免(判例见模块注释)
 _EXEMPT_FILES = {
     "run_dispatcher.py",
-    "graph_dispatch.py",
     "gimbal_server_session.py",
     "plate_client.py",
     "jsonpath.py",

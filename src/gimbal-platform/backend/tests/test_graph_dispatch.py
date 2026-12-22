@@ -402,6 +402,60 @@ class TestGraphCompositionInline:
         users = unit["scenario"]["config"].get("users") or {}
         assert "fin.order-qa9" in users   # 注入键 = 条目名;修复前到不了这行
 
+    async def test_graph_level_binding_materializes_and_unit_overrides(
+            self, client, monkeypatch):
+        """图级 ``serviceBindings`` 是请求面的正式键(GraphSpec:图级垫底、
+        单元覆盖同名),合并只有 ``graph_units.unit_merged_bindings`` 一处 ——
+        校验 / 预览面的按请求物化、派发时冻结、逐单元上下文都吃这一份。
+        片 C 把编排模块拆成三层时这个函数原样搬进 graph_units,图级这一半
+        此前没有用例(变异查出)。两个条目都不占默认位:users 里只会有绑定
+        选中的那一个,断言不受「步骤服务默认命中的身份」干扰。"""
+        await register_and_login(client, "gi_b11", "gi_b11pass123")
+        h = await register_and_login(client, "gi_o11", "gi_o11pass123")
+        await self._mk_svc_scenario(client, h, "sc-gi-11")
+        await self._fake_convert_patch(monkeypatch)
+
+        from app.models.user import User
+        from app.services import graph_dispatch, graph_units, scheme_store
+
+        from .conftest import seed_identity_fixture
+        async with db_module.SessionLocal() as s:
+            uid = (await s.execute(sa.select(User.id).where(
+                User.username == "gi_o11"))).scalar_one()
+            for n in ("qa11", "qa12"):
+                await seed_identity_fixture(
+                    s, alias=f"fin.order-{n}", username=f"u{n}", password="p",
+                    service="fin.order", owner_id=uid, is_default=False)
+            await scheme_store.ensure_default_scheme(s, "sc-gi-11")
+            await s.commit()
+        # 纯函数:图级 ∪ 单元级,单元级覆盖同名
+        graph_level = {"serviceBindings": {"fin.order": {"alias": "fin.order-qa11"}}}
+        assert graph_units.unit_merged_bindings(
+            graph_level, {"serviceBindings": {}}) == {
+            "fin.order": {"alias": "fin.order-qa11"}}
+        assert graph_units.unit_merged_bindings(
+            graph_level,
+            {"serviceBindings": {"fin.order": {"alias": "fin.order-qa12"}}}) == {
+            "fin.order": {"alias": "fin.order-qa12"}}
+
+        def _req(unit_bindings: dict | None) -> dict:
+            unit = {"ref": "a", "scenarioId": "sc-gi-11"}
+            if unit_bindings:
+                unit["serviceBindings"] = unit_bindings
+            return {"mode": "chain",
+                    "serviceBindings": graph_level["serviceBindings"],
+                    "units": [unit]}
+
+        async with db_module.SessionLocal() as s:
+            by_graph = await graph_dispatch.materialize_graph(s, uid, _req(None))
+            overridden = await graph_dispatch.materialize_graph(
+                s, uid, _req({"fin.order": {"alias": "fin.order-qa12"}}))
+        users = [g["units"][0]["scenario"]["config"].get("users") or {}
+                 for g in (by_graph, overridden)]
+        assert "fin.order-qa11" in users[0], users          # 图级绑定生效
+        assert "fin.order-qa12" in users[1], users          # 单元级覆盖同名
+        assert "fin.order-qa11" not in users[1], users
+
     async def test_map_and_control_passthrough(self, client, monkeypatch):
         import pytest
 
@@ -678,6 +732,59 @@ class TestGraphN1Unification:
             })
         # graph 级解析一次、resolved_auths 全单元共享:两单元 users 都含
         # 两条目名(压平实现下单元 a 只剩 fin.order-qa2)
+        for u in graph["units"]:
+            users = u["scenario"]["config"].get("users") or {}
+            assert {"fin.order-qa1", "fin.order-qa2"} <= set(users), (
+                u["ref"], users)
+
+    async def test_frozen_units_share_the_whole_graph_credentials(
+            self, client, monkeypatch):
+        """同一条口径在冻结路径上(片 C 由变异查出:按请求解析那一半有上一
+        条用例,Worker 按快照物化这一半没有):派发时冻结、Worker 只消费 ——
+        逐单元按账户引用装载之后同样取整图并集,两个单元的 users 都两条
+        齐备。"""
+        await register_and_login(client, "gn_b10", "gn_b10pass123")
+        h = await register_and_login(client, "gn_o10", "gn_o10pass123")
+        plain = [{"kind": "step",
+                  "call": {"service": "fin.order", "method": "POST",
+                           "path": "/x"},
+                  "request": {"kind": "request", "body": {"amount": 1}},
+                  "strategy": []}]
+        r = await client.post("/api/scenarios", headers=h,
+                              json=make_draft("sc-gn-10", steps=plain))
+        assert r.status_code in (200, 201), r.text
+        await self._fake_convert(monkeypatch)
+
+        from app.models.user import User
+        from app.services import graph_dispatch, scheme_store
+
+        from .conftest import seed_identity_fixture
+        async with db_module.SessionLocal() as s:
+            uid = (await s.execute(sa.select(User.id).where(
+                User.username == "gn_o10"))).scalar_one()
+            await seed_identity_fixture(
+                s, alias="fin.order-qa1", username="qa1-u", password="p",
+                service="fin.order", owner_id=uid)
+            await seed_identity_fixture(
+                s, alias="fin.order-qa2", username="qa2-u", password="p",
+                service="fin.order", owner_id=uid, is_default=False)
+            await scheme_store.ensure_default_scheme(s, "sc-gn-10")
+            await s.commit()
+        req = {
+            "mode": "chain",
+            "units": [
+                {"ref": "a", "scenarioId": "sc-gn-10",
+                 "serviceBindings": {"fin.order": {"alias": "fin.order-qa1"}}},
+                {"ref": "b", "scenarioId": "sc-gn-10",
+                 "serviceBindings": {"fin.order": {"alias": "fin.order-qa2"}}},
+            ],
+        }
+        async with db_module.SessionLocal() as s:
+            missing, ambiguous, snapshot = await graph_dispatch.pre_dispatch_check(
+                s, req, uid)
+            assert (missing, ambiguous) == ([], [])
+            graph = await graph_dispatch.materialize_graph(
+                s, uid, req, context=snapshot)
         for u in graph["units"]:
             users = u["scenario"]["config"].get("users") or {}
             assert {"fin.order-qa1", "fin.order-qa2"} <= set(users), (

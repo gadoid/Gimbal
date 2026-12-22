@@ -189,19 +189,6 @@ async def _seed_built_in_user(client: AsyncClient, headers: dict) -> None:
     await _seed_ds(client, headers)
 
 
-class _FakeAuth:
-    """materialize_run_copy(_apply_users)只消费这些属性(与 AuthSession
-    解密后一致)。"""
-
-    def __init__(self, alias: str) -> None:
-        self.alias = alias
-        self.url = "http://exec"
-        self.username = "exec-user"
-        self.password = "exec-pass"
-        self.token_type = "bearer"
-        self.expires_in = 3600
-
-
 async def _post_run(client: AsyncClient, headers: dict, **extra: object):
     return await client.post("/api/runs", headers=headers, json=_run_payload(**extra))
 
@@ -229,18 +216,12 @@ async def test_service_binding_auth_merge_keeps_built_in(
             service="svc", owner_id=_uid)
         await _s.commit()
 
-    from app.services import run_dispatcher as rd
-
     payloads: list[dict] = []
     _patch_launch_capture(monkeypatch, payloads)
-
-    async def _fake_resolve(db_factory, owner_id, aliases, *, env_id=None,
-                            cred_project_id=None, slot_map=None):
-        # S3.1:resolve_exec_auths 增环境参数(fanout 传入配方快照环境);
-        # S8:增项目凭证池参数;分层②:增槽位取用覆盖(标签→取用槽)参数
-        return [_FakeAuth(a) for a in aliases]
-
-    monkeypatch.setattr(rd, "resolve_exec_auths", _fake_resolve)
+    # 执行上下文快照专项片 C:Worker 按快照里的账户引用装载,「按条目名解析」
+    # 那个入口(原 _fanout_auth_preflight → resolve_exec_auths)已经删除、
+    # 无桩可打 —— 这里走真实装载:上面布的四件套就是派发时冻结、Worker
+    # 装载的那个账户,断言不变。
 
     r = await _post_run(
         client, bob, serviceBindings={"svc": {"alias": "svc-qa9"}}

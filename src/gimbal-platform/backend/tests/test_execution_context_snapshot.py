@@ -14,14 +14,20 @@
 * 快照存两处、同一份(任务配方 ``args.context`` 与
   ``execution_snapshots.execution_context_snapshot``),里面没有明文;
 * Worker 在快照在场时不解析条目名、不查地址表、不建 carry、不扫清单;
-* 同一份布景下,冻结路径与既有的解析路径(升级前入队的配方、临时调用)
-  产物逐项相同 —— 冻结只改「什么时候算」,不改「算出来是什么」;
+* 同一份布景下,派发时冻结的快照与派发之后**按请求**再算一遍(导出 / 预览 /
+  集成三条链仍在用的 ``prepare_exec`` 解析入口)产物逐项相同 —— 冻结只改
+  「什么时候算」,不改「算出来是什么」;
+* 升级前入队的配方(没有执行上下文)不再回落到按条目名解析:明确失败、不下发
+  (片 C;部署那一版时在途执行须为 0);
+* Worker 重启(任务仍在队里、被重新认领)与行级续跑消费的是同一份快照
+  (§3.144 验收 (e));
 * 重跑:配置 / 换用取首发快照,账户与地址按重跑发起时的现状;
 * 行级 ``@slot`` 取用同样冻结;没有取用结果就不出门(完整性守卫)。
 """
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 from types import SimpleNamespace
 
@@ -32,8 +38,10 @@ from app.core.security import fernet_encrypt
 from app.models import (
     AuthAccount,
     Deployment,
+    ExecConfig,
     Execution,
     ExecutionJob,
+    ExecutionRow,
     ExecutionSnapshot,
     Service,
     ServiceIdentity,
@@ -48,6 +56,8 @@ from app.services import (
     service_aliases,
 )
 from app.services import run_prepare as rp
+from app.services.env_chain import EnvChoice
+from app.services.exec_config import execution_projection
 
 from .helpers import make_draft as _draft
 from .helpers import register_and_login
@@ -56,6 +66,7 @@ from .test_authz_m2b_q3_dataset_accounts import _binding, _mk_ds, _seed_alias
 from .test_authz_s8_project_credentials import _STEP as _ROW_STEP
 from .test_exec_config_chain import _default_env_id, _mk_config, _uid
 from .test_precheck_dispatch_consistency import (
+    _env,
     _project_default_config,
     _scenario_project_id,
 )
@@ -122,7 +133,8 @@ class _Scene:
         return _OLD_LOGIN.format(self.base)
 
 
-async def _pair(client, user: str, sid: str, *, step: dict | None = None) -> _Scene:
+async def _pair(client, user: str, sid: str, *, step: dict | None = None,
+                vars_map: dict | None = None) -> _Scene:
     h = await register_and_login(client, user, "pw123456")
     uid = await _uid(user)
     tag = sid.removeprefix("sc-")
@@ -131,7 +143,7 @@ async def _pair(client, user: str, sid: str, *, step: dict | None = None) -> _Sc
     id_a = await _seed(base, uid, a, u1)
     id_b = await _seed(base, uid, b, u2)
     r = await client.post("/api/scenarios", headers=h, json=_draft(
-        sid, steps=[step or _step(a)]))
+        sid, steps=[step or _step(a)], vars_map=vars_map))
     assert r.status_code in (200, 201), r.text
     return _Scene(user, sid, h, base, a, b, u1, u2, id_a, id_b)
 
@@ -216,8 +228,7 @@ async def _move_address_and_login(base: str) -> None:
 
 
 def _strip_context_from_payload(monkeypatch) -> None:
-    """模拟升级前入队的配方:快照行照落,任务里不带执行上下文 → Worker 走
-    既有的解析路径。"""
+    """模拟升级前入队的配方:快照行照落,任务里不带执行上下文。"""
     orig = run_dispatcher._dispatch_job_payload
 
     def _no_ctx(*a, **kw):
@@ -225,6 +236,19 @@ def _strip_context_from_payload(monkeypatch) -> None:
         return orig(*a, **kw)
 
     monkeypatch.setattr(run_dispatcher, "_dispatch_job_payload", _no_ctx)
+
+
+def _silence_claims(monkeypatch):
+    """认领通道关着(模拟后端重启:任务入队、还没有 Worker 认领)。返回原认领
+    函数,恢复时装回去。"""
+    from app.services import execution_queue as eq
+
+    async def _no_claim(db, kinds=eq.TASK_KINDS):
+        return None
+
+    real = eq.claim_next
+    monkeypatch.setattr(eq, "claim_next", _no_claim)
+    return real
 
 
 def _count_queries(monkeypatch) -> dict[str, int]:
@@ -260,6 +284,12 @@ def _prep_view(prep) -> dict:
     return {"aliases": list(prep.aliases),
             "addresses": dict(prep.alias_base_urls),
             "carry": execution_snapshot.carry_snapshot(prep.carry_ctx)}
+
+
+def _auth_view(auths) -> list:
+    """凭证的可比形态(明文只留在用例进程内,不落盘、不进断言消息之外)。"""
+    return [(a.alias, a.username, a.password, a.url, dict(a.account_fields),
+             a.binding_id) for a in auths]
 
 
 def _case_view(case: dict) -> dict:
@@ -504,11 +534,12 @@ async def test_worker_does_not_requery_when_frozen(
     assert cases[0]["config"]["users"][sc.a]["username"] == sc.u1
 
 
-async def test_legacy_payload_without_context_resolves_by_name(
+async def test_legacy_payload_without_context_fails_undispatched(
     client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch,  # noqa: F811
 ):
-    """升级前入队的配方(没有执行上下文)照常能跑,走既有的解析路径 ——
-    同样改指条目,这条路径下发的就是改后的账户(既有行为,回落口径)。"""
+    """升级前入队的配方(没有执行上下文)不再回落到按条目名解析 —— 片 C 起
+    Worker 只有一条路:按快照装载。没有快照的旧配方明确失败、不下发,原因写明
+    「升级前入队的任务,请重新发起」(部署片 C 那一版时在途执行须为 0)。"""
     plate_mock.behaviour = "echo"
     sc = await _pair(client, "snplegacy", "sc-snp-legacy")
     _strip_context_from_payload(monkeypatch)
@@ -520,27 +551,108 @@ async def test_legacy_payload_without_context_resolves_by_name(
     assert row is not None and row["kind"] == "cases"   # 快照行照落
     hits = _count_queries(monkeypatch)
 
-    await _repoint(sc.a, sc.u2)
     worker_gate.open()
+    ex = await _wait_terminal(ex_id)
+    assert ex.status == "failed", (ex.status, ex.config_json)
+    assert cases == [], f"没有快照的旧配方不得下发执行器(实际下发:{len(cases)})"
+    assert hits == {}, f"旧配方不该再按条目名解析:{hits}"
+    reason = ((ex.config_json or {}).get("authFailFast") or {}).get("error") or ""
+    assert reason == ("执行未下发,请处理后重新发起:任务配方里没有执行上下文快照"
+                      "(升级前入队的任务),请重新发起"), reason
+    assert (ex.passed, ex.failed) == (0, 1), (ex.passed, ex.failed)
+
+
+async def test_queued_job_survives_backend_restart_and_runs_the_frozen_one(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """验收 (e) · Worker 重启:快照落在任务里,不靠进程内状态。任务入队时没有
+    Worker 认领(认领通道关着 = 后端重启);入队之后改了条目指向、挪了部署
+    地址与登录口;认领通道恢复(重启后的 Worker 从库里认领同一条任务),
+    下发的仍是派发时那一份。"""
+    plate_mock.behaviour = "echo"
+    real_claim = _silence_claims(monkeypatch)
+    sc = await _pair(client, "snprestart", "sc-snp-restart")
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    ex_id = await _launch(client, sc)
+    await asyncio.sleep(0.6)
+    async with db_module.SessionLocal() as s:
+        status = (await s.execute(sa.select(ExecutionJob.status).where(
+            ExecutionJob.execution_id == ex_id))).scalar_one()
+    assert status == "queued" and cases == [], "重启前任务该还在队里"
+
+    await _repoint(sc.a, sc.u2)
+    await _move_address_and_login(sc.base)
+    from app.services import execution_queue as eq
+    monkeypatch.setattr(eq, "claim_next", real_claim)
+    eq.ensure_workers()
     ex = await _wait_terminal(ex_id)
     assert ex.status == "done", (ex.status, ex.config_json)
     assert len(cases) == 1, len(cases)
-    assert cases[0]["config"]["users"][sc.a]["username"] == sc.u2
-    # 既有路径在 Worker 里再算一遍的三处:解析条目名、查地址表、建 carry
-    assert set(hits) == {"_resolve_identities", "base_urls_for",
-                         "build_carry_context"}, hits
+    assert cases[0]["config"]["users"][sc.a]["username"] == sc.u1
+    assert cases[0]["config"]["services"][sc.a] == sc.dep
+    assert cases[0]["config"]["users"][sc.a]["url"] == sc.login
 
 
-async def test_frozen_and_legacy_paths_produce_the_same_case(
+async def test_row_level_resume_consumes_the_same_snapshot(
     client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
-    """同一份布景(配置换用 + carry 覆盖 + 公共层 carry + 部署 + 登录口)跑
-    四遍:冻结 / 解析路径交替 —— case 里的凭证、地址、carry 注入后的请求体,
-    装载准备里的清单 / 地址 / carry 逐项相同;冻结只改「什么时候算」。
-    步骤带锚点、plate 给声明面:carry 面经 JSON 往返后步骤下标要还原成整数
-    —— 不还原,有锚点的步骤会被当成无锚点走降级门控(原值透传、不转换),
-    声明面是空的时候也照样注入。登录口有与没有(实例行删掉,静态令牌形态
-    不硬拦)两种形态下两条路径的产物也相同。"""
+    """验收 (e) · 行级续跑:两行的一单首轮都跑完;模拟崩溃残留(第二行回退成
+    未执行 —— 行与计数复位、执行置回 queued、同一条任务回队),续跑之前改了
+    条目指向与部署地址;重跑只补第二行,用的仍是派发时冻结的那一份,任务配方
+    与快照行原样未动。"""
+    plate_mock.behaviour = "echo"
+    sc = await _pair(client, "snpresume", "sc-snp-resume", vars_map={"x": "0"})
+    r = await _mk_ds(client, sc.h, sc.sid, [{"x": "1"}, {"x": "2"}])
+    assert r.status_code == 201, r.text
+    ds_id = r.json()["datasetId"]
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    r = await client.post("/api/runs", headers=sc.h, json=_run_payload(
+        scenarioId=sc.sid, dataSetIds=[ds_id]))
+    assert r.status_code == 201, r.text
+    ex_id = r.json()["executionId"]
+    ex = await _wait_terminal(ex_id)
+    assert ex.status == "done" and len(cases) == 2, (ex.status, len(cases))
+    payload, ctx = await _frozen(ex_id)
+
+    async with db_module.SessionLocal() as s:
+        ex = await s.get(Execution, ex_id)
+        ex.status, ex.finished_at = "queued", None
+        ex.passed -= 1                       # seq=1 的计数随行一起回退
+        await s.execute(sa.delete(ExecutionRow).where(
+            ExecutionRow.execution_id == ex_id, ExecutionRow.seq == 1))
+        job = (await s.execute(sa.select(ExecutionJob).where(
+            ExecutionJob.execution_id == ex_id))).scalar_one()
+        job.status, job.claimed_by = "queued", None
+        job.claimed_at = job.heartbeat_at = None
+        await s.commit()
+    await _repoint(sc.a, sc.u2)
+    await _move_address_and_login(sc.base)
+    from app.services import execution_queue as eq
+    eq.ensure_workers()
+    ex = await _wait_terminal(ex_id)
+    assert ex.status == "done", (ex.status, ex.config_json)
+    assert (ex.passed, ex.failed) == (2, 0), (ex.passed, ex.failed)
+    assert len(cases) == 3, "只重跑了 seq=1 一行"
+    for case in cases:                       # 续跑的那一行也是派发时那一份
+        assert case["config"]["users"][sc.a]["username"] == sc.u1
+        assert case["config"]["services"][sc.a] == sc.dep
+        assert case["config"]["users"][sc.a]["url"] == sc.login
+    assert await _frozen(ex_id) == (payload, ctx), "同一条任务、同一份快照"
+
+
+async def test_frozen_and_by_request_preparations_agree(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """同一份布景(配置换用 + carry 覆盖 + 公共层 carry + 部署 + 登录口):派发时
+    冻结的快照,与派发之后按请求再算一遍(导出 / 预览 / 集成三条链仍在用的
+    ``prepare_exec`` 解析入口 + 按名解析凭证)逐项相同 —— 装载准备里的地址与
+    carry、按引用装载与按名解析的凭证(账户、口令、登录口、条目账号字段);
+    冻结只改「什么时候算」。步骤带锚点、plate 给声明面:carry 面经 JSON 往返后
+    步骤下标要还原成整数 —— 不还原,有锚点的步骤会被当成无锚点走降级门控
+    (原值透传、不转换)。登录口有与没有(实例行删掉,静态令牌形态不硬拦)
+    两种形态下也相同。"""
     plate_mock.behaviour = "echo"
     plate_mock.services = [{"name": "snp-equiv-svc"}]
     endpoint = "snp-equiv.face.call"
@@ -569,48 +681,70 @@ async def test_frozen_and_legacy_paths_produce_the_same_case(
     _patch_launch_capture(monkeypatch, cases)
     preps: list = []
     _record_preps(monkeypatch, preps)
-    plain_payload = run_dispatcher._dispatch_job_payload
+    uid = await _uid(sc.user)
 
-    async def _both_paths() -> tuple[dict, dict]:
-        """跑两遍,返回 (冻结路径的产物, 解析路径的产物)。"""
-        n0 = len(cases)
-        await _wait_terminal(await _launch(
-            client, sc, execConfigId=cid))
-        frozen = (_case_view(cases[n0]), _prep_view(preps[-1]))
-        _strip_context_from_payload(monkeypatch)
-        try:
-            await _wait_terminal(await _launch(
-                client, sc, execConfigId=cid))
-            legacy = (_case_view(cases[-1]), _prep_view(preps[-1]))
-        finally:
-            monkeypatch.setattr(run_dispatcher, "_dispatch_job_payload",
-                                plain_payload)
-        return frozen, legacy
+    async def _both() -> tuple[dict, list, dict, list, dict]:
+        """跑一遍冻结路径(记下 Worker 的装载准备与按快照装载的凭证),再把
+        同一份布景按请求算一遍。返回 (冻结的准备, 冻结的凭证, 按请求的准备,
+        按请求的凭证, 下发的 case)。"""
+        preps.clear()
+        ex_id = await _launch(client, sc, execConfigId=cid)
+        await _wait_terminal(ex_id)
+        payload, ctx = await _frozen(ex_id)
+        args = payload["args"]
+        frozen_auths, _rows = await execution_snapshot.load_auths(
+            db_module.SessionLocal, ctx)
+        by_req = await rp.prepare_exec(
+            db_module.SessionLocal, copy.deepcopy(args["scenario_payload"]),
+            owner_id=uid,
+            ui_field_states=((args["scenario_payload"].get("ui") or {})
+                             .get("fieldStates") or {}),
+            auth_policy="strict", scenario_owner_id=args["scenario_owner_id"],
+            environment=EnvChoice.from_snapshot(args["env_snapshot"]),
+            project_id=args["scenario_project_id"],
+            cred_project_id=args["cred_project_id"],
+            bindings=args["service_bindings"], slot_map=args["slot_map"],
+            exec_carry_overrides=args["exec_carry_overrides"],
+            exec_carry_removals=args["exec_carry_removals"],
+            skip_carry=args["skip_carry"])
+        return (_prep_view(preps[-1]), _auth_view(frozen_auths),
+                _prep_view(by_req), _auth_view(by_req.resolved_auths),
+                _case_view(cases[-1]))
 
-    frozen, legacy = await _both_paths()
-    assert frozen == legacy, (frozen, legacy)
-    assert frozen[0]["users"][sc.a]["username"] == sc.u2     # 换用生效
-    assert frozen[0]["services"] == {sc.a: sc.dep}
-    assert frozen[1]["aliases"] == []       # Worker 不扫清单(两条路径同)
-    assert frozen[1]["addresses"] == {sc.a: sc.dep}
-    assert frozen[1]["carry"]["service_bindings"], frozen[1]["carry"]
+    def _without_aliases(view: dict) -> dict:
+        return {k: v for k, v in view.items() if k != "aliases"}
+
+    frozen_prep, frozen_auths, req_prep, req_auths, case = await _both()
+    assert _without_aliases(frozen_prep) == _without_aliases(req_prep), (
+        frozen_prep, req_prep)
+    assert frozen_prep["aliases"] == []            # Worker 不扫清单
+    assert frozen_auths == req_auths, (frozen_auths, req_auths)
+    assert frozen_auths[0][:2] == (sc.a, sc.u2)    # 换用生效:取用的是 b 的那一行
+    assert frozen_auths[0][3] == sc.login
+    assert frozen_prep["addresses"] == {sc.a: sc.dep}
+    assert frozen_prep["carry"]["service_bindings"], frozen_prep["carry"]
+    assert case["services"] == {sc.a: sc.dep}
     # 声明面生效:按面注入,容器字面量按声明类型还原(不是原值透传)
-    assert frozen[0]["bodies"] == [{"order_id": "o-1", "remark": "R-1",
-                                    "supplier": [{"id": "S-9"}]}], frozen[0]
+    assert case["bodies"] == [{"order_id": "o-1", "remark": "R-1",
+                               "supplier": [{"id": "S-9"}]}], case
 
     # 声明面为空(目录拉不到 / 合法空声明)时 fail-closed、不注入:由
     # tests/test_run_carry_injection.py 的两条在冻结路径上钉着;这里不换面
     # 再跑 —— plate 声明面按锚点缓存,同一个锚点换面不会再取
 
-    # 登录口:实例行没有(两条路径都是 "" —— 静态令牌形态不硬拦)
+    # 登录口:实例行没有(冻结时记的就是 "" —— 静态令牌形态不硬拦;按请求
+    # 现查也是 "")
     async with db_module.SessionLocal() as s:
         await s.execute(sa.delete(SystemEnvInstance).where(
             SystemEnvInstance.system == sc.base))
         await s.commit()
-    frozen, legacy = await _both_paths()
-    assert frozen == legacy, (frozen, legacy)
-    assert frozen[0]["users"][sc.a]["url"] == "", frozen[0]["users"]
-    assert len(cases) == 4, len(cases)
+    frozen_prep, frozen_auths, req_prep, req_auths, case = await _both()
+    assert _without_aliases(frozen_prep) == _without_aliases(req_prep), (
+        frozen_prep, req_prep)
+    assert frozen_auths == req_auths, (frozen_auths, req_auths)
+    assert frozen_auths[0][3] == ""
+    assert case["users"][sc.a]["url"] == ""
+    assert len(cases) == 2, len(cases)
 
 
 async def test_rerun_replays_rules_and_freezes_current_accounts_and_addresses(
@@ -769,10 +903,9 @@ async def test_carry_build_failure_freezes_empty_carry(
     assert len(cases) == 1, len(cases)
 
 
-def test_payload_without_freeze_path_has_no_context():
-    """临时调用(ad_hoc)不冻结:配方里的执行上下文为空。编排图的配方键也是
-    ``context``(片 B:逐单元快照由全图核对那一步产出,这里不冻结时为空);
-    不再下发 ``context_pin``。"""
+def test_payload_carries_the_frozen_context_verbatim():
+    """两种配方都带派发时冻结的执行上下文(库场景与临时调用 = cases 形态;
+    编排图 = graph 形态,逐单元一份),原样下发、不再有 ``context_pin``。"""
     env = SimpleNamespace(snapshot=dict)
     common = {"chain": "server", "execution_id": 1, "run_id": "r",
               "user_id": 1, "scenario_payload": {}, "fanout_datasets": [],
@@ -781,16 +914,20 @@ def test_payload_without_freeze_path_has_no_context():
               "auth_aliases": [], "bindings": {}, "slot_map": {},
               "exec_carry": None, "exec_removals": None, "skip_carry": False,
               "env_choice": env}
-    adhoc = SimpleNamespace(graph=None, debug=None, step_to=None, n_runs=1,
-                            parallel=1)
-    p = run_dispatcher._dispatch_job_payload(req=adhoc, **common)
-    assert p["kind"] == "cases" and p["args"]["context"] is None
+    cases_req = SimpleNamespace(graph=None, debug=None, step_to=None,
+                                n_runs=1, parallel=1)
+    ctx = {"v": 1, "kind": "cases", "accounts": {}}
+    p = run_dispatcher._dispatch_job_payload(
+        req=cases_req, context=ctx, **common)
+    assert p["kind"] == "cases" and p["args"]["context"] == ctx
+    assert "context_pin" not in p["args"]
 
     graph = SimpleNamespace(graph=SimpleNamespace(
         model_dump=lambda by_alias: {"mode": "aggregate"}), n_runs=1,
         step_to=None)
-    p = run_dispatcher._dispatch_job_payload(req=graph, **common)
-    assert p["kind"] == "graph" and p["args"]["context"] is None
+    g_ctx = {"v": 1, "kind": "graph", "units": []}
+    p = run_dispatcher._dispatch_job_payload(req=graph, context=g_ctx, **common)
+    assert p["kind"] == "graph" and p["args"]["context"] == g_ctx
     assert "context_pin" not in p["args"]
 
 
@@ -849,3 +986,273 @@ def test_assert_no_secrets_catches_plain_keys():
         execution_snapshot.assert_no_secrets(
             {"rowBindings": [{"slot": "qa1", "entry": "snp-b",
                               **ref, "username": "u"}]})
+
+
+# ── 第二十七轮评审整改(2026-12-22,台账 §3.148)─────────────────────
+#
+# 派发期间的一致性收进快照专项的验收口径:同一次派发里执行配置只装载一次、
+# 冻结记的就是装载时读到的那一版(P1-01);按账户引用装载时核坐标 —— 所属
+# 系统 / 环境 / 凭证池变了不下发,口令轮换照旧(P1-02);编排单元的场景定义
+# 进快照前清空内置凭证基座(P1-03)。评审给的回归用例在 test_review_local.py,
+# 这里钉各条的边界与原因文案。
+
+
+async def test_config_edited_between_load_and_freeze_records_the_loaded_one(
+    client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch,  # noqa: F811
+):
+    """装载之后、冻结之前配置行被改了(库场景链):快照记的修订号 / 执行投影是
+    装载时读到的那一版,换算表也是那一版的 —— 冻结点不二次读行。此前冻结时
+    再读一遍:记下的是改后的修订 / 投影,这次执行实际消费的却是装载时那一
+    版,追溯看到的版本与跑的内容对不上。"""
+    plate_mock.behaviour = "echo"
+    sc = await _pair(client, "snponce", "sc-snp-once")
+    cid = await _mk_config(await _uid(sc.user), "套", bindings={sc.a: sc.b},
+                           service=sc.base)
+    loaded: dict = {}
+    real = execution_context.resolve_effective_context
+
+    async def _edit_after_load(*a, **kw):
+        ctx = await real(*a, **kw)
+        if not loaded and ctx.exec_cfg is not None and ctx.exec_cfg.config_id == cid:
+            loaded["revision"] = ctx.exec_cfg.revision
+            loaded["projection"] = ctx.exec_cfg.projection
+            async with db_module.SessionLocal() as s:
+                row = await s.get(ExecConfig, cid)
+                payload = copy.deepcopy(row.payload)
+                for system in payload["systems"]:
+                    system["bindings"] = {}          # 换用被去掉
+                row.payload = payload
+                await s.commit()
+        return ctx
+
+    monkeypatch.setattr(execution_context, "resolve_effective_context",
+                        _edit_after_load)
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    ex_id = await _launch(client, sc, execConfigId=cid)
+    await worker_gate.hold()
+    assert loaded["projection"]["systems"][0]["bindings"] == {sc.a: sc.b}
+    _, ctx = await _frozen(ex_id)
+    assert ctx["execConfig"] == {"id": cid, "source": "personal", **loaded}, (
+        ctx["execConfig"], loaded)
+    assert ctx["slotMap"] == {sc.a: sc.b}      # 装载时那一版的换用照常生效
+    async with db_module.SessionLocal() as s:
+        row = (await s.execute(sa.select(ExecConfig).where(
+            ExecConfig.id == cid))).scalar_one()
+    assert row.revision == loaded["revision"] + 1      # 改动确实落在行上
+    assert execution_projection(row) != loaded["projection"]
+    worker_gate.open()
+    ex = await _wait_terminal(ex_id)
+    assert ex.status == "done", (ex.status, ex.config_json)
+    assert cases[0]["config"]["users"][sc.a]["username"] == sc.u2
+
+
+async def test_dispatch_scoped_config_cache(monkeypatch):
+    """派发内的装载缓存按 (执行主体, 目标项目, 行 id) 记:同一份配置第二次解析
+    不再读;换项目 / 换执行主体 / 换行各读各的;没有行(无默认行)同样只读一次
+    (None 也是一次读的结果);不给缓存就每次都读。不连库:会查库的三个协作者
+    换成桩,``db`` 给 None —— 解析走到任何一个真查询都会在这里炸。"""
+    calls: list[tuple] = []
+
+    async def _fake(db, user_id, project_id, config_id):
+        calls.append((user_id, project_id, config_id))
+        if project_id == 930:
+            return None
+        return execution_context.ExecConfigChoice(
+            config_id=config_id or 7, name="", is_default=config_id is None,
+            explicit=config_id is not None, revision=3)
+
+    async def _no_aliases(*a, **kw):
+        return []
+
+    async def _none(*a, **kw):
+        return None
+
+    monkeypatch.setattr(execution_context, "load_choice", _fake)
+    monkeypatch.setattr(execution_context, "validate_binding_aliases", _none)
+    monkeypatch.setattr(execution_context, "exec_auth_aliases_of_definition",
+                        _no_aliases)
+    monkeypatch.setattr(execution_context, "resolve_execution_tag", _none)
+    cache: dict = {}
+
+    async def go(**kw):
+        return await execution_context.resolve_effective_context(
+            None, scenario_payload={"definition": {"steps": []}}, scheme=None, **kw)
+
+    first = await go(user_id=1, project_id=910, exec_cache=cache)
+    again = await go(user_id=1, project_id=910, exec_cache=cache)
+    assert again.exec_cfg is first.exec_cfg                    # 同一份,不再读
+    await go(user_id=1, project_id=920, exec_cache=cache)       # 别的项目的默认行
+    await go(user_id=2, project_id=910, exec_cache=cache)       # 别的执行主体
+    await go(user_id=1, project_id=910, exec_config_id=5,       # 显式行
+             exec_cache=cache)
+    await go(user_id=1, project_id=930, exec_cache=cache)
+    await go(user_id=1, project_id=930, exec_cache=cache)       # 没有行:也只读一次
+    await go(user_id=1, project_id=910)                         # 不给缓存:每次都读
+    assert calls == [(1, 910, None), (1, 920, None), (2, 910, None), (1, 910, 5),
+                     (1, 930, None), (1, 910, None)], calls
+    assert set(cache) == {(1, 910, None), (1, 920, None), (2, 910, None),
+                          (1, 910, 5), (1, 930, None)}
+    assert cache[(1, 930, None)] is None
+
+
+@pytest.mark.parametrize("change", ["envId", "system"])
+async def test_account_moved_after_enqueue_fails_without_dispatch(
+    client, plate_mock: PlateMock, worker_gate: _Gate, monkeypatch, change,  # noqa: F811
+):
+    """入队之后账户改挂到别的环境 / 别的系统(第二十七轮评审 P1-02):登录口与
+    地址是派发时冻结的旧坐标,改后的凭证不能往那儿发 —— 不下发,整单失败,
+    原因点名账户、说清是坐标变了(不是「已不存在」)。修复前只按账户 id 装载,
+    改后的凭证照常发往旧登录口。"""
+    plate_mock.behaviour = "echo"
+    sc = await _pair(client, "snpmoved", "sc-snp-moved")
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    ex_id = await _launch(client, sc)
+    await worker_gate.hold()
+    patch = {"password": "rotated-pass"}
+    if change == "envId":
+        patch[change] = await _env(f"snp-moved-{change}")
+    else:
+        patch[change] = f"{sc.base}-moved"
+    r = await client.patch(f"/api/auths/{sc.id_a}", headers=sc.h, json=patch)
+    assert r.status_code == 200, r.text
+    worker_gate.open()
+    ex = await _wait_terminal(ex_id)
+    assert ex.status == "failed", (ex.status, ex.config_json)
+    assert cases == [], f"账户坐标变了,不得下发执行器(实际下发:{len(cases)})"
+    reason = ((ex.config_json or {}).get("authFailFast") or {}).get("error") or ""
+    assert reason == (f"执行未下发,请处理后重新发起:快照引用的账户 #{sc.id_a} "
+                      "的所属系统、环境或凭证池已变化"), reason
+    assert (ex.passed, ex.failed) == (0, 1), (ex.passed, ex.failed)
+
+
+async def test_strict_load_checks_coordinates_not_credentials(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """按账户引用装载(库场景链 / 编排链 / 临时调用的 Worker 共用同一个装载
+    面):口令轮换照旧用新的(凭证版本只记录);所属环境 / 系统变了、所在凭证池
+    与快照指的不是同一个 → ``PickedAccountMoved``,行级 ``@slot`` 引用同样核;
+    行不在了 → ``PickedAccountGone``。按条目名解析的路径(校验 / 预览面)不核
+    坐标:取用与装载是同一次查询,坐标自洽。"""
+    sc = await _pair(client, "snpstrict", "sc-snp-strict")
+    env = await _default_env_id()
+
+    def _snap(entry: str, acc: dict) -> dict:
+        return {"v": 1, "kind": "cases", "aliases": [entry], "slotMap": {},
+                "accounts": {entry: acc}, "rowBindings": [], "credProjectId": None}
+
+    async def _patch(acc_id: int, **values) -> None:
+        async with db_module.SessionLocal() as s:
+            await s.execute(sa.update(AuthAccount).where(
+                AuthAccount.id == acc_id).values(**values))
+            await s.commit()
+
+    load = execution_snapshot.load_auths
+    ref = {"account_id": sc.id_a, "credential_version": 1, "entry": sc.a,
+           "env_id": env, "system": sc.base, "base_service": sc.base,
+           "identity_env_id": env, "is_default": False, "login_url": sc.login}
+    snap = _snap(sc.a, ref)
+    auths, _ = await load(db_module.SessionLocal, snap)
+    assert _auth_view(auths) == [(sc.a, sc.u1, f"pw-{sc.u1}", sc.login, {}, sc.id_a)]
+
+    # 口令轮换(凭证版本随之推进):照旧装载,用的是新口令
+    await _patch(sc.id_a, password_enc=fernet_encrypt("rotated-pass"),
+                 credential_version=2)
+    auths, _ = await load(db_module.SessionLocal, snap)
+    assert auths[0].password == "rotated-pass" and auths[0].url == sc.login
+
+    # 坐标变了:环境 / 系统
+    other = await _env("snp-strict-other")
+    for values in ({"env_id": other}, {"system": f"{sc.base}-moved"}):
+        await _patch(sc.id_a, **values)
+        with pytest.raises(rp.PickedAccountMoved) as e:
+            await load(db_module.SessionLocal, snap)
+        assert e.value.slots == {sc.a: sc.id_a}
+        assert isinstance(e.value, rp.PickedAccountGone)   # 子类:既有调用面照接
+    # 按条目名解析的路径不核坐标(非 strict)
+    async with db_module.SessionLocal() as s:
+        out = await rp._materialize_identities(s, {sc.a: rp.PickedIdentity(
+            slot=sc.a, account_id=sc.id_a, env_id=env, system=sc.base,
+            base_service=sc.base, identity_env_id=env)})
+    assert out[sc.a].username == sc.u1
+
+    # 坐标复原、换池:行挪进了项目池,快照记的是个人池 —— 同样不发
+    pid = await _scenario_project_id(sc.sid)
+    await _patch(sc.id_a, env_id=env, system=sc.base, owner_id=None, project_id=pid)
+    with pytest.raises(rp.PickedAccountMoved) as e:
+        await load(db_module.SessionLocal, snap)
+    assert e.value.slots == {sc.a: sc.id_a}
+    auths, _ = await load(db_module.SessionLocal, {**snap, "credProjectId": pid})
+    assert auths[0].username == sc.u1                   # 快照指的就是这个池:照常
+
+    # 行级 @slot 引用:同一道核对
+    rows = {"v": 1, "kind": "cases", "aliases": [], "slotMap": {}, "accounts": {},
+            "rowBindings": [{"slot": "qa1", **ref, "account_id": sc.id_b,
+                             "entry": sc.b}], "credProjectId": None}
+    _, row_map = await load(db_module.SessionLocal, rows)
+    assert row_map[("qa1", sc.b)].username == sc.u2
+    await _patch(sc.id_b, env_id=other)
+    with pytest.raises(rp.PickedAccountMoved) as e:
+        await load(db_module.SessionLocal, rows)
+    assert e.value.slots == {sc.b: sc.id_b}
+    async with db_module.SessionLocal() as s:
+        await s.execute(sa.delete(AuthAccount).where(AuthAccount.id == sc.id_b))
+        await s.commit()
+    with pytest.raises(rp.PickedAccountGone) as e:
+        await load(db_module.SessionLocal, rows)
+    assert not isinstance(e.value, rp.PickedAccountMoved)
+
+
+def test_context_load_error_names_the_moved_accounts():
+    """整单失败的原因:账户坐标变了点名账户 id、说「已变化」—— 不说「已不
+    存在」(用户要去查的方向不一样:一个是补账户,一个是看账户被挪到哪了)。"""
+    moved = run_dispatcher._context_load_error(rp.PickedAccountMoved({"a": 7, "b": 3}))
+    assert moved == ("执行未下发,请处理后重新发起:快照引用的账户 #3、#7 "
+                     "的所属系统、环境或凭证池已变化")
+    assert "已不存在" not in moved
+
+
+def test_assert_no_secrets_catches_builtin_users():
+    """构建守卫(第二十七轮评审 P1-03):编排单元的场景定义带着内置凭证基座
+    (``config.users`` 非空)不许进快照 —— ``cases_snapshot`` 这一道就拦。
+    键在、值是空表(冻结前清空的产物)放行。"""
+    users = {"old": {"username": "u", "password": "snp-legacy-sentinel"}}
+
+    def _unit(definition: dict) -> dict:
+        return execution_snapshot.cases_snapshot(
+            scheme=None, exec_config_id=None, exec_revision=None,
+            exec_projection=None, exec_source=None, bindings={}, slot_map={},
+            circled=[], aliases=[], participant_map={}, env_snapshot={},
+            accounts={}, row_bindings=[], addresses={}, carry_ctx=None,
+            carry_overrides=None, carry_removals=None, cred_project_id=None,
+            kind="unit", ref="a", definition=definition)
+
+    with pytest.raises(ValueError, match="不得携带场景内置凭证"):
+        _unit({"steps": [], "config": {"users": users}})
+    assert _unit({"steps": [], "config": {"users": {}}})["definition"] == {
+        "steps": [], "config": {"users": {}}}
+    assert _unit({"steps": []})["definition"] == {"steps": []}
+
+
+def test_definition_for_snapshot_clears_builtin_users_only():
+    """单元定义进快照前清空 ``config.users``:键留着、值是空表(与
+    ``strip_builtin_credentials`` 同一份语义);别的配置键与步骤原样;入参不改
+    (原件里作者自己的东西不因冻结而丢,返回的也不与入参共用那一层);没有
+    内置凭证的定义原样返回。"""
+    users = {"old": {"username": "u", "password": "snp-legacy-sentinel"}}
+    composed = {"meta": {"tags": ["a"]},
+                "steps": [{"kind": "step", "call": {"path": "/x"}}],
+                "config": {"users": users, "retries": 1,
+                           "participants": [{"key": "maker", "display": "制单人",
+                                             "services": {"s": "shared-maker"}}]}}
+    out = execution_snapshot.definition_for_snapshot(composed)
+    assert out["config"]["users"] == {} and out["config"] is not composed["config"]
+    assert out["config"]["retries"] == 1
+    assert out["config"]["participants"] == composed["config"]["participants"]
+    assert out["steps"] == composed["steps"] and out["meta"] == composed["meta"]
+    assert "snp-legacy-sentinel" not in json.dumps(out, ensure_ascii=False)
+    assert composed["config"]["users"] == users            # 入参没被改
+    clean = {"steps": [], "config": {"retries": 2}}
+    assert execution_snapshot.definition_for_snapshot(clean) == clean
+    assert execution_snapshot.definition_for_snapshot({"steps": []}) == {"steps": []}

@@ -265,6 +265,32 @@ class TestSuiteRunWithProjectSource:
         assert not [it for it in r.json()["items"]
                     if it.get("code") == "auth_alias_unresolved"]
 
+    async def test_by_request_materialize_uses_project_pool(
+            self, client, plate_mock):  # noqa: F811 — 夹具按对象上的标记注册
+        """校验 / 预览面按请求物化(没有快照):选了项目凭证就从项目池取用 ——
+        ``materialize_graph`` 自己那一次 ``unit_own_auths`` 要带上项目池。
+        上一条只看路由层的缺槽清单(另算的一次);物化出来的单元里带没带上
+        项目凭证此前没人看(片 C 把这一面收成「只给校验 / 预览面」,变异查出)。"""
+        plate_mock.behaviour = "echo"
+        h = await register_and_login(client, "l1_bm", "pw123456")
+        pid = await _mk_project("l1-bm", members={"l1_bm": "member"})
+        await _seed_project_scenario(client, h, pid, sid="sc-l1bm")
+        await _mk_project_credential(pid)
+        from app.models.user import User
+        from app.services import graph_dispatch
+        async with db_module.SessionLocal() as s:
+            uid = (await s.execute(sa.select(User.id).where(
+                User.username == "l1_bm"))).scalar_one()
+        req = {"mode": "aggregate",
+               "units": [{"ref": "a", "scenarioId": "sc-l1bm"}]}
+        async with db_module.SessionLocal() as s:
+            bundle = await graph_dispatch.materialize_graph(
+                s, uid, req, full=True, cred_project_id=pid)
+            personal = await graph_dispatch.materialize_graph(
+                s, uid, req, full=True)
+        assert _unit_users(bundle["graph"], "a")["qa1"]["url"] == "http://proj-auth"
+        assert "qa1" not in _unit_users(personal["graph"], "a")   # 个人池里没有
+
 
 class TestPrecheckMissingAuths:
     async def test_missing_and_project_pool(self, client, plate_mock):

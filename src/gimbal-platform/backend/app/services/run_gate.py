@@ -159,6 +159,61 @@ async def _gate_classify_identities(
     return out
 
 
+def _raise_identity_missing(cls: dict) -> None:
+    if cls["identity_missing"]:
+        raise PrecheckGateError(
+            GATE_IDENTITY_MISSING,
+            "以下身份条目未登记或已悬空,请先在服务注册页登记: "
+            + "、".join(cls["identity_missing"]),
+            {"aliases": cls["identity_missing"]})
+
+
+def _raise_account_errors(cls: dict, *, cred_project_id: int | None) -> None:
+    """条目在、凭证池里取不到(落空 / 歧义)—— 与 :func:`_raise_identity_missing`
+    分开:全量硬门在两者之间判标签可解析,取用门只判这两段。"""
+    if cls["account_missing"]:
+        _proj = cred_project_id is not None
+        raise PrecheckGateError(
+            GATE_ACCOUNT_MISSING,
+            ("以下身份条目项目凭证未登记,请项目管理员在项目配置页登记,"
+             "或改用个人凭证:" if _proj else
+             "以下身份条目在你名下未装载,请先在凭证管理登记账户或换绑条目:")
+            + "、".join(cls["account_missing"]),
+            {"aliases": cls["account_missing"],
+             "credentialSource": "project" if _proj else "personal"})
+    if cls["account_ambiguous"]:
+        raise PrecheckGateError(
+            GATE_ACCOUNT_AMBIGUOUS,
+            "以下身份条目命中多候选账户(同系统多标签且无同标签唯一"
+            "命中),请补充同标签账户或改绑: "
+            + "、".join(cls["account_ambiguous"]),
+            {"aliases": cls["account_ambiguous"]})
+
+
+async def precheck_pick_gate(
+    db: AsyncSession, *, auth_aliases: list[str], user_id: int,
+    slot_map: dict[str, str] | None = None,
+    cred_project_id: int | None = None,
+) -> dict:
+    """取用门(临时调用的派发段用):只做身份 / 账户这一段,并交回**这一刻**的
+    取用结果(``picked``,派发段冻结进执行上下文快照)。
+
+    临时调用有专属校验链(``adhoc_run.prepare_adhoc``:结构 → 地址 → 版本 →
+    取用),不走全量硬门;它的执行上下文同样在派发时冻结,而冻结要的是派发
+    这一刻的取用 —— 校验链那一次在路由层、结果没有带回,两次之间账户可以
+    变。这里按硬门同一套分类再取用一次:取用结果交给派发段;条目 / 账户在这个
+    窗口里解不到,按硬门同码拒(不带缺一份的取用结果出门)。登录口、圈定、
+    地址、标签这些只有全量硬门才判的项这里不判 —— 临时调用的拒发口径不变。
+    """
+    cls = await _gate_classify_identities(
+        db, auth_aliases=auth_aliases, user_id=user_id,
+        cred_project_id=cred_project_id, slot_map=slot_map,
+        login_required=())      # 登录口不在这一道判
+    _raise_identity_missing(cls)
+    _raise_account_errors(cls, cred_project_id=cred_project_id)
+    return {"authAliases": auth_aliases, "picked": cls["picked"]}
+
+
 async def precheck_hard_gate(
     db: AsyncSession, *, project_id, definition: dict, user_id,
     bindings: "dict | None" = None,
@@ -213,35 +268,17 @@ async def precheck_hard_gate(
         # login_required 外),登录口缺失预检绿、运行期才暴露(引擎
         # 静态令牌降级步骤级 401)。
         login_required=_token_faces_of(definition))
-    if cls["identity_missing"]:
-        raise PrecheckGateError(
-            GATE_IDENTITY_MISSING,
-            "以下身份条目未登记或已悬空,请先在服务注册页登记: "
-            + "、".join(cls["identity_missing"]),
-            {"aliases": cls["identity_missing"]})
+    # 判定顺序(先于 env_unspecified:悬空条目的根因是「条目未登记」而不是
+    # 「标签不可解析」,错误码不给表象)与文案只有这一份 —— 取用门
+    # (precheck_pick_gate)共用
+    _raise_identity_missing(cls)
     if folded and (env is None or env.env_id is None):
         raise PrecheckGateError(
             GATE_ENV_UNSPECIFIED,
             "执行标签不可解析:场景用到身份条目,但 条目标签 > 项目默认"
             " > 平台默认 均未命中 —— 请为条目设置标签,或建/设项目或"
             "平台默认环境", {"aliases": sorted(set(folded))})
-    if cls["account_missing"]:
-        _proj = cred_project_id is not None
-        raise PrecheckGateError(
-            GATE_ACCOUNT_MISSING,
-            ("以下身份条目项目凭证未登记,请项目管理员在项目配置页登记,"
-             "或改用个人凭证:" if _proj else
-             "以下身份条目在你名下未装载,请先在凭证管理登记账户或换绑条目:")
-            + "、".join(cls["account_missing"]),
-            {"aliases": cls["account_missing"],
-             "credentialSource": "project" if _proj else "personal"})
-    if cls["account_ambiguous"]:
-        raise PrecheckGateError(
-            GATE_ACCOUNT_AMBIGUOUS,
-            "以下身份条目命中多候选账户(同系统多标签且无同标签唯一"
-            "命中),请补充同标签账户或改绑: "
-            + "、".join(cls["account_ambiguous"]),
-            {"aliases": cls["account_ambiguous"]})
+    _raise_account_errors(cls, cred_project_id=cred_project_id)
     if cls["login_missing"]:
         raise PrecheckGateError(
             GATE_LOGIN_MISSING,
