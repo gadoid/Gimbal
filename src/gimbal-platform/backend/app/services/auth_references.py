@@ -144,16 +144,15 @@ async def _identity_name_map(
     return out
 
 
-async def references(
-    db: AsyncSession, *, user, account: AuthAccount,
-) -> dict:
-    """反查面板数据:ref 条目清单 + 场景引用(条目名聚合,可见名 +
-    不可见计数)。"""
-    by_alias = await _scan_scenario_refs(db)
-    idents = await identities_for_account(db, account)
-    hits: list[ScenarioRef] = []
-    for ident in idents:
-        hits.extend(by_alias.get(ident.alias_name, []))
+def _identity_ref(ident: ServiceIdentity) -> dict:
+    return {"alias_name": ident.alias_name, "base_service": ident.base_service,
+            "env_id": ident.env_id, "ref_mode": ident.ref_mode,
+            "ref_username": ident.ref_username or None}
+
+
+async def _scenario_refs_out(db: AsyncSession, *, user, hits: list[ScenarioRef]) -> dict:
+    """场景引用的回包形状:看得读的场景给名字,其余只计数(可见性 =
+    ``can_pure(…, "scenario", "read", …)``,与场景读面同一道判定)。"""
     from types import SimpleNamespace
 
     from ..routers._ownership import can_pure
@@ -168,20 +167,43 @@ async def references(
                                            project_id=r.project_id),
                            **_ctx)]
     return {
-        "identity_refs": [
-            {"alias_name": i.alias_name, "base_service": i.base_service,
-             "env_id": i.env_id, "ref_mode": i.ref_mode,
-             "ref_username": i.ref_username or None}
-            for i in idents
+        "visible": [
+            {"scenario_id": r.scenario_id, "name": r.name,
+             "kinds": sorted(r.kinds), "owner_id": r.owner_id}
+            for r in sorted(visible, key=lambda r: r.scenario_id)
         ],
-        "scenario_refs": {
-            "visible": [
-                {"scenario_id": r.scenario_id, "name": r.name,
-                 "kinds": sorted(r.kinds), "owner_id": r.owner_id}
-                for r in sorted(visible, key=lambda r: r.scenario_id)
-            ],
-            "hidden_count": len(hits) - len(visible),
-        },
+        "hidden_count": len(hits) - len(visible),
+    }
+
+
+async def references(
+    db: AsyncSession, *, user, account: AuthAccount,
+) -> dict:
+    """反查面板数据:ref 条目清单 + 场景引用(条目名聚合,可见名 +
+    不可见计数)。"""
+    by_alias = await _scan_scenario_refs(db)
+    idents = await identities_for_account(db, account)
+    hits: list[ScenarioRef] = []
+    for ident in idents:
+        hits.extend(by_alias.get(ident.alias_name, []))
+    return {
+        "identity_refs": [_identity_ref(i) for i in idents],
+        "scenario_refs": await _scenario_refs_out(db, user=user, hits=hits),
+    }
+
+
+async def alias_references(
+    db: AsyncSession, *, user, ident: ServiceIdentity,
+) -> dict:
+    """条目的被引用反查(按条目名,与哪个账户来装载无关):模板 / 快照里引用了
+    这个条目名的场景 —— 维护动线收尾片 2(页面稿 P03「列出可见依赖」)。
+    回包与账户的反查同一个形状:``identity_refs`` 就是这个条目自己(带上它的
+    引用规则),侧板首段照旧渲染。"""
+    by_alias = await _scan_scenario_refs(db)
+    return {
+        "identity_refs": [_identity_ref(ident)],
+        "scenario_refs": await _scenario_refs_out(
+            db, user=user, hits=by_alias.get(ident.alias_name, [])),
     }
 
 

@@ -10,6 +10,7 @@
  * 显式 baseService(主档第三方服务)。q 检索覆盖 alias/base/slot。
  */
 import http from '@/api/http'
+import type { AuthReferences } from '@/api/auth_sessions'
 
 export type AliasKind = 'plate' | 'external' | 'integration'
 
@@ -28,6 +29,9 @@ export interface ServiceAliasRow {
   display: string
   createdAt: string | null
   updatedAt: string | null
+  /** 模板引用该条目名的场景数(列表随行下发;与账户列表的 scenarioRefCount 同一
+   *  口径 —— 模板才算,快照不进计数,不看可见性;null = 非列表回包,没算) */
+  scenarioRefCount?: number | null
 }
 
 /** M4 Page 信封(§6.3)。 */
@@ -51,6 +55,15 @@ export function listAliases(
 ): Promise<AliasPage> {
   return http
     .get<AliasPage>('/service-aliases', { params })
+    .then(({ data }) => data)
+}
+
+/** 条目的被引用反查(与账户的反查同一个回包形状):identityRefs 就是这个条目
+ *  自己;scenarioRefs = 模板 / 快照里引用了它的场景,场景名按查看权限过滤、
+ *  读不到的只计数。读全员。 */
+export function getAliasReferences(aliasName: string): Promise<AuthReferences> {
+  return http
+    .get<AuthReferences>(`/service-aliases/${encodeURIComponent(aliasName)}/references`)
     .then(({ data }) => data)
 }
 

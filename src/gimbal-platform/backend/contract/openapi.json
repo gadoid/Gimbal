@@ -612,6 +612,17 @@
             ],
             "title": "Refusername"
           },
+          "scenarioRefCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenariorefcount"
+          },
           "slot": {
             "anyOf": [
               {
@@ -6208,6 +6219,37 @@
         "title": "ParamSlot",
         "type": "object"
       },
+      "ParticipantOverride": {
+        "additionalProperties": false,
+        "description": "请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个\n「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景\n``config.participants`` 里的键与声明服务(二者定位到标签\n``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与\n生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在\n``execution_context.resolve_effective_context`` 一处,三个入口\n(发起 / 预检 / 生效预览)同调。",
+        "properties": {
+          "identity": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Identity",
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "service": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "service",
+          "identity"
+        ],
+        "title": "ParticipantOverride",
+        "type": "object"
+      },
       "Pause": {
         "enum": [
           "none",
@@ -6403,6 +6445,20 @@
             ],
             "title": "Expectedschemeuid"
           },
+          "participantOverrides": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ParticipantOverride"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantoverrides"
+          },
           "scenarioId": {
             "maxLength": 128,
             "minLength": 3,
@@ -6596,6 +6652,14 @@
               "type": "object"
             },
             "title": "Participantgaps",
+            "type": "array"
+          },
+          "participantOverrides": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Participantoverrides",
             "type": "array"
           },
           "projectAmbiguousAuths": {
@@ -9080,6 +9144,20 @@
             ],
             "description": "入站执行参数(须命中场景 paramSlots 契约)",
             "title": "Params"
+          },
+          "participantOverrides": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ParticipantOverride"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantoverrides"
           },
           "release": {
             "anyOf": [
@@ -22704,6 +22782,64 @@
         ]
       }
     },
+    "/api/projects/{project_id}/credentials/{cid}/references": {
+      "get": {
+        "description": "被引用反查(页面稿 P02「查看引用」):谁在装载这个项目账户 —— ref 到\n它的身份条目 + 经条目取到凭据的场景。与个人池 ``GET /auths/{id}/references``\n同一实现(``auth_references.references`` 与池无关:条目按 system + ref 匹配,\n是「可能取到」的超集;模板引用才是真依赖,快照只展示);场景名按查看权限\n过滤,不可见的只计数。任意成员可读(表 C ``credential.read``),非成员 404。",
+        "operationId": "get_project_credential_references_api_projects__project_id__credentials__cid__references_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Cid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthReferencesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Project Credential References",
+        "tags": [
+          "project-credentials"
+        ]
+      }
+    },
     "/api/projects/{project_id}/credentials/{cid}/test": {
       "post": {
         "description": "拨测 = 实例登录口 + 项目账户凭据(§4.3:缺席明确报,不回退)。",
@@ -26380,6 +26516,54 @@
               ],
               "title": "Credentialsource"
             }
+          },
+          {
+            "in": "query",
+            "name": "execConfigId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Execconfigid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "execConfigMode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Execconfigmode"
+            }
+          },
+          {
+            "in": "query",
+            "name": "participantOverrides",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Participantoverrides"
+            }
           }
         ],
         "responses": {
@@ -26665,9 +26849,103 @@
         ]
       }
     },
+    "/api/runs/participant-candidates": {
+      "get": {
+        "description": "一个「参与者 × 服务」这一次能选哪些身份条目(第三步第三片,Q05;\n实现 ``participants.candidates``):运行弹窗「补齐」抽屉与画布「检查此步」\n取数。\n\n候选 = 同基础服务上的全部登记条目,每个按**这次执行的凭证池**取用一次\n(取得到带账户与登录口;取不到标 account_missing / account_ambiguous);\n``poolAccounts`` = 这个系统下所选池里的全部账户(候选为空而它不为空 =\n「账户登记好了、还没有身份条目指向它」)。JWT 专属(令牌面没有这个交互\n面);读闸同生效预览(读不到 404,不泄露存在性)。``credentialSource=\nproject`` 同执行:须是场景所属普通项目的成员,否则 409\n``credential_source_invalid``。声明的「参与者 × 服务」不在场景里 404\n``participant_not_declared``。不带口令、不带账号扩展字段。",
+        "operationId": "participant_candidates_api_runs_participant_candidates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scenarioId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 3,
+              "title": "Scenarioid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 1,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Service",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "credentialSource",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "personal",
+                    "project"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Credentialsource"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Participant Candidates Api Runs Participant Candidates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Participant Candidates",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/api/runs/preview": {
       "post": {
-        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
+        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整\n``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;\n令牌面不得携带(422),不合法 409 ``participant_override_invalid``。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
         "operationId": "preview_effective_config_api_runs_preview_post",
         "requestBody": {
           "content": {
@@ -28709,6 +28987,54 @@
           }
         ],
         "summary": "Patch Alias",
+        "tags": [
+          "service-aliases"
+        ]
+      }
+    },
+    "/api/service-aliases/{alias_name}/references": {
+      "get": {
+        "description": "条目的被引用反查(页面稿 P03「列出可见依赖」):模板 / 快照里引用了这个\n条目名的场景,场景名按查看权限过滤、读不到的只计数;``identity_refs`` 就是这个\n条目自己。与账户的反查(``GET /auths/{id}/references``)同一个回包形状、同一段\n可见性判定。读全员(与条目列表同一道门)。",
+        "operationId": "get_alias_references_api_service_aliases__alias_name__references_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "alias_name",
+            "required": true,
+            "schema": {
+              "title": "Alias Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthReferencesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Alias References",
         "tags": [
           "service-aliases"
         ]

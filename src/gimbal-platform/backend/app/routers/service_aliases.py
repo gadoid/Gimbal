@@ -18,9 +18,13 @@ from ..schemas.page import PageOut
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sqlalchemy import select
+
 from ..core.db import get_db
 from ..core.deps import CurrentUser, MemberUser
-from ..services import service_aliases
+from ..models.service_identity import ServiceIdentity
+from ..schemas.auth_session import AuthReferencesOut
+from ..services import auth_references, service_aliases
 from ..services.service_aliases import UnknownBaseService
 
 router = APIRouter(prefix="/service-aliases", tags=["service-aliases"])
@@ -44,6 +48,9 @@ class AliasOut(BaseModel):
     display: str = Field(default="", alias="display")
     created_at: str | None = Field(default=None, alias="createdAt")
     updated_at: str | None = Field(default=None, alias="updatedAt")
+    # 模板引用该条目名的场景数(列表随行给;与账户列表的 scenarioRefCount 同一
+    # 口径 —— 模板才算,快照不进计数,不看可见性;非列表的回包不填)
+    scenario_ref_count: int | None = Field(default=None, alias="scenarioRefCount")
 
 
 class AliasListOut(PageOut[AliasOut]):
@@ -103,10 +110,35 @@ async def list_aliases(
     """M4(§6.3):Page 信封 + ``q``(alias/base/display 子串)+ ``alias``(条目名精确)下推。"""
     items, total = await service_aliases.list_aliases(
         db, base=base, q=q, alias=alias, page=page, page_size=page_size)
+    # 场景引用数(维护动线收尾片 2,页面稿 P03「调用身份…引用数」):指纹缓存,
+    # 场景与条目没动过就不重扫
+    counts = await auth_references.cached_scenario_refs(db)
+    for it in items:
+        it["scenarioRefCount"] = counts.get(it["aliasName"], 0)
     return AliasListOut(
         items=[AliasOut.model_validate(a) for a in items],
         total=total, page=page, page_size=page_size,
     )
+
+
+@router.get("/{alias_name}/references", response_model=AuthReferencesOut)
+async def get_alias_references(
+    alias_name: str, user: CurrentUser, db: DbSession,
+) -> AuthReferencesOut:
+    """条目的被引用反查(页面稿 P03「列出可见依赖」):模板 / 快照里引用了这个
+    条目名的场景,场景名按查看权限过滤、读不到的只计数;``identity_refs`` 就是这个
+    条目自己。与账户的反查(``GET /auths/{id}/references``)同一个回包形状、同一段
+    可见性判定。读全员(与条目列表同一道门)。"""
+    ident = (await db.execute(
+        select(ServiceIdentity).where(
+            ServiceIdentity.alias_name == alias_name))).scalar_one_or_none()
+    if ident is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "not_found",
+                    "message": f"alias not found: {alias_name}"})
+    return AuthReferencesOut.model_validate(
+        await auth_references.alias_references(db, user=user, ident=ident))
 
 
 class ServiceKindsOut(BaseModel):

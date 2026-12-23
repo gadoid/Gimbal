@@ -119,6 +119,21 @@ describe('buildPrecheckItem · 预检入参与发起同源', () => {
     expect(selectedVersion(undefined)).toEqual({})
     expect(selectedVersion(scheme({ schemeUid: 'u-1' }))).toEqual({})
   })
+
+  it('请求级的临时调整(第三步第三片,Q05):与发起请求同一份,给了才带;带的是拷贝', () => {
+    const over = [{ key: 'maker', service: 'pay-service', identity: 'qa-temp' }]
+    const item = buildPrecheckItem({
+      scenarioId: 'sc-1', schemeId: 'rs-1',
+      opts: { schemeId: 'rs-1', schemeName: 'x', participantOverrides: over },
+    })
+    expect(item.participantOverrides).toEqual(over)
+    expect(item.participantOverrides).not.toBe(over)
+    const none = buildPrecheckItem({
+      scenarioId: 'sc-1', schemeId: 'rs-1',
+      opts: { schemeId: 'rs-1', schemeName: 'x', participantOverrides: [] },
+    })
+    expect(none).not.toHaveProperty('participantOverrides')
+  })
 })
 
 describe('schemeSig · 方案的内容指纹', () => {

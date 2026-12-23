@@ -14,13 +14,17 @@
 <template>
   <form class="flex flex-col gap-3" data-testid="credential-form" @submit="onSubmit">
     <div class="grid grid-cols-2 gap-3">
-      <FormField v-slot="{ componentField }" name="system">
+      <FormField v-slot="{ field }" name="system">
         <FormItem>
           <FormLabel>系统<span class="required-dot">*</span></FormLabel>
           <FormControl>
             <!-- 主档选择(C1 收口):系统来自服务主档,不再自由文本;
-                 未注册系统的存量行/深链预填值并入选项(标「未注册」) -->
-            <select v-bind="componentField" :disabled="editing"
+                 未注册系统的存量行/深链预填值并入选项(标「未注册」)。
+                 原生 select 绑 `field`(带 value):`componentField` 给的是
+                 modelValue(给组件用),原生 select 不认 —— 初值落不到选项
+                 上,回显成第一项(编辑态锁定的系统、深链 / 登记预填的系统
+                 都显示错;2026-12-23 维护动线收尾片修) -->
+            <select v-bind="field" :disabled="editing"
               class="native-select" data-testid="f-system">
               <option value="" disabled>选择系统(主档)</option>
               <option v-for="o in systemChoices" :key="o.value" :value="o.value">
@@ -31,13 +35,14 @@
           <FormMessage />
         </FormItem>
       </FormField>
-      <FormField v-slot="{ componentField }" name="envId">
+      <FormField v-slot="{ field }" name="envId">
         <FormItem>
           <FormLabel>环境<span class="required-dot">*</span></FormLabel>
           <FormControl>
             <!-- 原生 select:jsdom 可测 + 键盘可达。编辑态锁定(envId 是实体键
-                 第四位;patch 载荷本就不发 envId,不锁会被「已保存」静默丢弃) -->
-            <select v-bind="componentField" class="native-select"
+                 第四位;patch 载荷本就不发 envId,不锁会被「已保存」静默丢弃)。
+                 同上绑 `field`(带 value),初值才落得到选项上 -->
+            <select v-bind="field" class="native-select"
               :disabled="editing" data-testid="f-env">
               <option value="" disabled>选择环境</option>
               <option v-for="e in envs" :key="e.id" :value="String(e.id)">

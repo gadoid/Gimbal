@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -1048,19 +1049,28 @@ async def test_config_edited_between_load_and_freeze_records_the_loaded_one(
 
 
 async def test_dispatch_scoped_config_cache(monkeypatch):
-    """派发内的装载缓存按 (执行主体, 目标项目, 行 id) 记:同一份配置第二次解析
-    不再读;换项目 / 换执行主体 / 换行各读各的;没有行(无默认行)同样只读一次
-    (None 也是一次读的结果);不给缓存就每次都读。不连库:会查库的三个协作者
-    换成桩,``db`` 给 None —— 解析走到任何一个真查询都会在这里炸。"""
+    """派发内的装载缓存(``ExecChoiceCache``)按行记、不按来源记:同一行第二次
+    解析不再读 —— 经「显式 / 固定」与「项目默认」两个来源进入的同一行也共用
+    一份内容(第二十八轮评审 P1-01;默认行是哪一行另查一次,内容以先读到的
+    那一版为准),每个单元的 ``explicit`` 仍按自己的来源定;同一份个人行换项目
+    选也是同一份;换项目 / 换执行主体 / 换行各读各的;没有行(无默认行)同样
+    只读一次;显式选到别的项目的项目行不命中、照旧拒;不给缓存就每次都读。
+    不连库:会查库的三个协作者换成桩,``db`` 给 None —— 解析走到任何一个真
+    查询都会在这里炸。"""
     calls: list[tuple] = []
 
     async def _fake(db, user_id, project_id, config_id):
         calls.append((user_id, project_id, config_id))
-        if project_id == 930:
-            return None
+        if project_id == 930 and config_id is None:
+            return None                        # 该项目没有默认行
+        if config_id == 5 and project_id == 920:
+            raise execution_context.ExecConfigNotFound(5)   # 别的项目的项目行
         return execution_context.ExecConfigChoice(
-            config_id=config_id or 7, name="", is_default=config_id is None,
-            explicit=config_id is not None, revision=3)
+            config_id=(config_id if config_id is not None
+                       else (8 if project_id == 920 else 7)),
+            name="", is_default=config_id is None,
+            explicit=config_id is not None, revision=3,
+            project_id=(None if config_id == 6 else project_id))   # 6 = 个人行
 
     async def _no_aliases(*a, **kw):
         return []
@@ -1073,27 +1083,38 @@ async def test_dispatch_scoped_config_cache(monkeypatch):
     monkeypatch.setattr(execution_context, "exec_auth_aliases_of_definition",
                         _no_aliases)
     monkeypatch.setattr(execution_context, "resolve_execution_tag", _none)
-    cache: dict = {}
+    cache = execution_context.ExecChoiceCache()
 
     async def go(**kw):
         return await execution_context.resolve_effective_context(
             None, scenario_payload={"definition": {"steps": []}}, scheme=None, **kw)
 
-    first = await go(user_id=1, project_id=910, exec_cache=cache)
-    again = await go(user_id=1, project_id=910, exec_cache=cache)
-    assert again.exec_cfg is first.exec_cfg                    # 同一份,不再读
-    await go(user_id=1, project_id=920, exec_cache=cache)       # 别的项目的默认行
-    await go(user_id=2, project_id=910, exec_cache=cache)       # 别的执行主体
-    await go(user_id=1, project_id=910, exec_config_id=5,       # 显式行
+    first = await go(user_id=1, project_id=910, exec_cache=cache)       # 默认行
+    again = await go(user_id=1, project_id=910, exec_cache=cache)       # 不再读
+    assert again.exec_cfg == first.exec_cfg and first.exec_cfg.explicit is False
+    pinned = await go(user_id=1, project_id=910, exec_config_id=7,      # 同一行、显式
+                      exec_cache=cache)
+    assert pinned.exec_cfg == dataclasses.replace(first.exec_cfg, explicit=True)
+    assert pinned.exec_cfg.explicit is True
+    assert first.exec_cfg.explicit is False                             # 不被改写
+    await go(user_id=1, project_id=920, exec_cache=cache)               # 别的项目的默认行
+    await go(user_id=2, project_id=910, exec_cache=cache)               # 别的执行主体
+    await go(user_id=1, project_id=910, exec_config_id=5,               # 显式行
              exec_cache=cache)
-    await go(user_id=1, project_id=930, exec_cache=cache)
-    await go(user_id=1, project_id=930, exec_cache=cache)       # 没有行:也只读一次
-    await go(user_id=1, project_id=910)                         # 不给缓存:每次都读
+    assert (await go(user_id=1, project_id=930, exec_cache=cache)).exec_cfg is None
+    assert (await go(user_id=1, project_id=930, exec_cache=cache)).exec_cfg is None
+    mine = await go(user_id=1, project_id=910, exec_config_id=6,        # 个人行
+                    exec_cache=cache)
+    elsewhere = await go(user_id=1, project_id=920, exec_config_id=6,   # 换项目选它
+                         exec_cache=cache)
+    assert elsewhere.exec_cfg == mine.exec_cfg and mine.exec_cfg.explicit is True
+    # 显式选到别的项目的项目行:这一行在项目 910 名下读过、内容已在缓存里,
+    # 在项目 920 名下选它仍不命中、照旧拒
+    with pytest.raises(execution_context.ExecConfigNotFound):
+        await go(user_id=1, project_id=920, exec_config_id=5, exec_cache=cache)
+    assert (await go(user_id=1, project_id=910)).exec_cfg is not None    # 不给缓存
     assert calls == [(1, 910, None), (1, 920, None), (2, 910, None), (1, 910, 5),
-                     (1, 930, None), (1, 910, None)], calls
-    assert set(cache) == {(1, 910, None), (1, 920, None), (2, 910, None),
-                          (1, 910, 5), (1, 930, None)}
-    assert cache[(1, 930, None)] is None
+                     (1, 930, None), (1, 910, 6), (1, 920, 5), (1, 910, None)], calls
 
 
 @pytest.mark.parametrize("change", ["envId", "system"])

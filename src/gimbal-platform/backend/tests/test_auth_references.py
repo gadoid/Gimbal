@@ -15,16 +15,16 @@
 from __future__ import annotations
 
 import sqlalchemy as sa
-
 from app.core import db as db_module
 from app.models.composer_run_scheme import ComposerRunScheme
 from app.models.composer_scenario import ComposerScenario
+from app.models.service_identity import ServiceIdentity
 from app.models.user import User
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import scenario_store
 
 from .conftest import seed_identity_fixture
-from .helpers import make_draft, register_and_login
+from .helpers import login_user, make_draft, register_and_login
 
 ALIAS = "qa1"  # 身份条目名(场景引用键)
 ACCOUNT_USER = "qa1-user"
@@ -60,10 +60,10 @@ async def _seed(owner_ids: dict[str, int]) -> None:
             if visibility != "private":
                 # S1.3 起 set_visibility 退役:公共行(迁移形态)直改。
                 # §20.2 复合 FK:方案行随场景同迁(挂起约束 + 同步携带)
-                from sqlalchemy import text as _txt, update as _upd
-
                 from app.models.composer_run_scheme import ComposerRunScheme
                 from app.services.zone import public_project_id
+                from sqlalchemy import text as _txt
+                from sqlalchemy import update as _upd
                 pub = await public_project_id(s)
                 await s.execute(_txt(
                     "SET CONSTRAINTS fk_scheme_scenario_zone DEFERRED"))
@@ -219,3 +219,88 @@ async def test_delete_clean_account_204(client):
 
     r = await client.delete(f"/api/auths/{aid}", headers=own)
     assert r.status_code == 204, r.text
+
+
+# ── 条目的被引用反查与列表计数(维护动线收尾片 2,页面稿 P03;台账 §3.151)──
+
+async def test_alias_references_by_viewer(client):
+    """GET /service-aliases/{alias}/references:identity_refs 就是这个条目自己;
+    场景 = 引用了条目名的场景(模板 / 快照都列,各标 kind),可见性看查看人。"""
+    own, _ = await _setup(client)
+    r = await client.get(f"/api/service-aliases/{ALIAS}/references", headers=own)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [i["aliasName"] for i in body["identityRefs"]] == [ALIAS]
+    assert body["identityRefs"][0]["refMode"] == "username"
+    assert {v["scenarioId"]: v["kinds"] for v in body["scenarioRefs"]["visible"]} == {
+        "sc-own-tpl": ["template"], "sc-own-snap": ["snapshot"],
+        "sc-other-pub": ["template"]}
+    assert body["scenarioRefs"]["hidden_count"] == 1     # sc-other-prv
+    # 换一个查看人:他人的私有场景读得到,own_user 的两条读不到
+    other = await login_user(client, "other_user", "pw123456")
+    body = (await client.get(
+        f"/api/service-aliases/{ALIAS}/references", headers=other)).json()
+    assert {v["scenarioId"] for v in body["scenarioRefs"]["visible"]} == {
+        "sc-other-pub", "sc-other-prv"}
+    assert body["scenarioRefs"]["hidden_count"] == 2
+
+
+async def test_alias_references_404_for_unknown_alias(client):
+    own, _ = await _setup(client)
+    r = await client.get("/api/service-aliases/no-such-alias/references",
+                         headers=own)
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "not_found"
+
+
+async def test_alias_list_carries_scenario_ref_count(client):
+    """条目列表随行带 scenarioRefCount,口径同账户列表(模板引用去重、快照不计);
+    新增一个引用它的场景后计数跟着变(指纹缓存随场景表变化重扫)。"""
+    own, _ = await _setup(client)
+
+    async def count() -> int:
+        r = await client.get("/api/service-aliases", headers=own,
+                             params={"alias": ALIAS})
+        assert r.json()["total"] == 1, r.text
+        return r.json()["items"][0]["scenarioRefCount"]
+
+    assert await count() == 3      # sc-own-tpl + sc-other-pub + sc-other-prv
+    # 再登记一个条目 qa-other 和一条只引用它的场景:qa1 的计数不受别的条目影响
+    async with db_module.SessionLocal() as s:
+        env_id = (await s.execute(sa.select(ServiceIdentity.env_id).where(
+            ServiceIdentity.alias_name == ALIAS))).scalar_one()
+        s.add(ServiceIdentity(alias_name="qa-other", base_service="fin-service",
+                              env_id=env_id, ref_mode="default"))
+        await scenario_store.create(
+            s, ScenarioDraft.model_validate(make_draft(
+                "sc-other-alias",
+                steps=[_tpl_step("fin.order.book", "${auth.qa-other.token}")],
+                name="sc-other-alias")),
+            owner="own_user", owner_id=await _uid("own_user"))
+        await s.commit()
+    assert await count() == 3
+    r = await client.get("/api/service-aliases", headers=own,
+                         params={"alias": "qa-other"})
+    assert r.json()["items"][0]["scenarioRefCount"] == 1
+    # 条目的反查只列引用了「这个」条目名的场景
+    body = (await client.get(
+        f"/api/service-aliases/{ALIAS}/references", headers=own)).json()
+    assert "sc-other-alias" not in {
+        v["scenarioId"] for v in body["scenarioRefs"]["visible"]}
+    async with db_module.SessionLocal() as s:
+        await scenario_store.create(
+            s, ScenarioDraft.model_validate(make_draft(
+                "sc-alias-new",
+                steps=[_tpl_step("fin.order.book", "${auth.qa1.token}")],
+                name="sc-alias-new")),
+            owner="own_user", owner_id=await _uid("own_user"))
+        await s.commit()
+    assert await count() == 4
+
+
+async def test_alias_write_response_does_not_carry_count(client):
+    """改条目的回包不是列表,计数不填(与账户写回包同)。"""
+    _, admin = await _setup(client)
+    r = await client.patch(f"/api/service-aliases/{ALIAS}", headers=admin,
+                           json={"display": "QA 一号"})
+    assert r.status_code == 200, r.text
+    assert r.json()["scenarioRefCount"] is None

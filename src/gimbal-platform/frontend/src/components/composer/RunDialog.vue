@@ -40,6 +40,9 @@ import RunConfigPanel from './RunConfigPanel.vue'
 import type { DataSetSelection, ServiceBinding, SchemeV2 } from '@/api/scenario-composer'
 import type { Scenario, DataSetSummary } from '@/types/scenario-composer'
 import type { AssertionEntry, LegacyAssertionEntry } from '@/types/assertion-registry'
+import type { ScenarioParticipant } from '@/types/plate'
+import type { ParticipantOverride } from '@/api/runs'
+import type { ExecChoice } from '@/utils/run-precheck'
 
 const props = withDefaults(defineProps<{
   /** 弹层显隐(父级亦可直接 v-if;默认 true 兼容外部 v-if 用法) */
@@ -74,8 +77,18 @@ const props = withDefaults(defineProps<{
   initialCredentialSource?: 'personal' | 'project' | null
   /** 最近一次发起被拒的错误码(宿主给):方案对不上时面板重算预检 */
   lastRunErrorCode?: string | null
+  /** 第三步第三片:场景声明的参与者(config.participants)—— 传了才出
+   *  面板的「参与者」一节(明细表 + 就地补齐 / 临时调整,仅本次使用) */
+  participantDecls?: ScenarioParticipant[]
+  /** 第三步第三片 · 画布:从编排页顶部继承的调试条件 —— 执行配置选择器与
+   *  调试期的临时调整当「仅这次提交」的初值(复制一份,之后与画布各管各的;
+   *  null = 不继承)。同一份配置、同一个方案,调整落到的还是原来那一格 */
+  initialExecChoice?: ExecChoice | null
+  initialParticipantOverrides?: ParticipantOverride[] | null
 }>(), {
   visible: true,
+  initialExecChoice: null,
+  initialParticipantOverrides: null,
   scenario: null,
   dataSets: () => [] as DataSetSummary[],
   running: false,
@@ -89,6 +102,7 @@ const props = withDefaults(defineProps<{
   precheck: false,
   initialCredentialSource: null,
   lastRunErrorCode: null,
+  participantDecls: () => [] as ScenarioParticipant[],
 })
 
 const emit = defineEmits<{
@@ -113,6 +127,9 @@ const emit = defineEmits<{
       execConfigMode?: 'project_default'
       expectedRevision?: number
       expectedSchemeUid?: string
+      /** 请求级的临时调整(第三步第三片,Q05):[{key, service, identity}],
+       *  与预检、生效预览同一份;随发起或取消清除 */
+      participantOverrides?: ParticipantOverride[]
     },
   ]
   /** 另存为方案(仅默认方案态):当前绑定与参数存为自建方案 */

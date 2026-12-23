@@ -1,0 +1,254 @@
+<!-- ComposerDebugBar.vue — 编排页顶部的调试条件(第三步第三片 · 画布;页面稿 P07;
+     台账 §3.154)。
+
+     跨四步保留「现在按什么条件看这个场景」:执行配置 / 凭证来源 / 调试期的临时
+     调整。结论(生效预览 + 预检)在宿主的 useComposerDebug 里,这里只呈现与改条件:
+     · 摘要:生效配置由谁定 · 实际环境 · 凭证池 · 几个系统(读不到如实说);
+     · 「检查 N」:预检的阻断行逐条列出(与执行器、运行弹窗同一个结论条),参与者
+       缺口可就地补齐 —— 抽屉与运行弹窗同一个共用件,选中的条目进调试期的调整;
+     · 有未保存的改动时标「保存后更新」,不显示成「没有缺项」;读失败报错 + 重试;
+     · 调试调整只属于当前场景的编辑期间:不改执行配置、不写入场景,可逐项 / 全部恢复。 -->
+<template>
+  <div class="debug-bar" data-testid="composer-debug-bar">
+    <template v-if="!ready">
+      <span class="dbg-muted" data-testid="debug-bar-unsaved">
+        保存场景后才能按调试条件检查身份、环境与地址(取数也按它解析)。
+      </span>
+    </template>
+    <template v-else>
+      <ExecConfigPicker
+        v-model="execChoice"
+        testid="debug-exec-config"
+        :personal="debug.personalConfigs.value"
+        :project="debug.projectConfigs.value"
+        :pinned="debug.pinned.value"
+      />
+      <select
+        v-if="debug.poolAvailable.value"
+        v-model="credentialSource"
+        class="dbg-select"
+        data-testid="debug-credential-source"
+      >
+        <option value="personal">个人池</option>
+        <option value="project">项目池</option>
+      </select>
+      <span class="dbg-summary" data-testid="debug-summary">{{ summaryText }}</span>
+      <span v-if="dirty" class="dbg-note" data-testid="debug-stale">有未保存的改动 —— 保存后更新</span>
+      <span v-if="conditions.overrides.length" class="dbg-overrides" data-testid="debug-overrides">
+        调试调整 {{ conditions.overrides.length }} 项
+        <button type="button" class="dbg-btn" data-testid="debug-overrides-restore-all" @click="debug.restoreAllOverrides()">全部恢复</button>
+      </span>
+      <button
+        type="button"
+        class="dbg-btn dbg-check"
+        :class="checkTone"
+        data-testid="debug-check"
+        :disabled="debug.loading.value || !debug.scheme.value"
+        @click="showLines = !showLines"
+      >{{ checkLabel }}</button>
+      <button
+        v-if="error"
+        type="button"
+        class="dbg-btn"
+        data-testid="debug-retry"
+        @click="debug.refresh()"
+      >重试</button>
+      <button
+        type="button"
+        class="dbg-btn"
+        data-testid="debug-preview"
+        :disabled="!debug.preview.value"
+        @click="emit('open-preview')"
+      >生效明细</button>
+      <a class="dbg-link" href="/profile/exec-configs" data-testid="debug-manage" @click.prevent="go('/profile/exec-configs')">去维护执行配置 ↗</a>
+
+      <div v-if="showLines" class="dbg-lines" data-testid="debug-lines">
+        <div v-if="loading" class="dbg-muted" data-testid="debug-lines-loading">检查中…</div>
+        <template v-else-if="!error">
+          <div v-if="!debug.scheme.value" class="dbg-muted" data-testid="debug-lines-no-scheme">
+            场景还没有运行方案 —— 预检以方案为单位,建一个方案后才能检查发起会不会被拦。
+          </div>
+          <p v-else-if="!blockingCount" class="dbg-ok" data-testid="debug-lines-pass">检查通过 —— 按这份条件发起会被放行。</p>
+          <div v-for="line in allLines" :key="line.key" class="dbg-line" :data-testid="`debug-line-${line.key}`">
+            <span>{{ line.text }}</span>
+            <button
+              v-if="line.action === 'fill-participants'"
+              type="button"
+              class="dbg-btn"
+              :data-testid="`debug-line-act-${line.key}`"
+              @click="openFirstGap()"
+            >就地补齐</button>
+            <a v-else-if="line.href" :href="line.href" class="dbg-link" :data-testid="`debug-line-link-${line.key}`" @click.prevent="go(line.href)">{{ line.link ?? '去处理 ↗' }}</a>
+          </div>
+        </template>
+      </div>
+
+      <div v-if="error" class="dbg-error" data-testid="debug-error">
+        <span>{{ error.message }}</span>
+        <button
+          v-if="error.code === 'participant_override_invalid' && conditions.overrides.length"
+          type="button"
+          class="dbg-btn"
+          data-testid="debug-error-restore"
+          @click="debug.restoreAllOverrides()"
+        >恢复全部调试调整</button>
+      </div>
+
+      <!-- 有目标才挂(抽屉里有站内链接;宿主测试环境没装路由时不白白告警) -->
+      <ParticipantAdjustDrawer
+        v-if="target"
+        :open="true"
+        :scenario-id="scenarioId!"
+        :scenario-name="scenarioName"
+        :participant="target"
+        :credential-source="conditions.credentialSource"
+        :project-id="projectId"
+        :current="target ? debug.currentOf(target.label) : null"
+        :env-names="debug.envNames.value"
+        apply-label="调试期间使用"
+        apply-hint="「调试期间使用」只在当前场景的编辑期间保留:不改执行配置、不写入场景,可随时恢复;点「运行」时带进运行弹窗,由你在那里确认。要长久地换,去维护执行配置里这一格的绑定。"
+        @update:open="(o) => { if (!o) target = null }"
+        @apply="onApply"
+        @restore="onRestore"
+      />
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
+import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
+import type { ParticipantTarget } from '@/components/runs/ParticipantAdjustDrawer.vue'
+import type { ComposerDebug } from '@/composables/useComposerDebug'
+import type { ExecChoice } from '@/utils/run-precheck'
+
+const props = defineProps<{
+  debug: ComposerDebug
+  scenarioId: string | null
+  scenarioName?: string
+  projectId?: number | null
+  /** 有未保存的改动 */
+  dirty?: boolean
+}>()
+
+const emit = defineEmits<{
+  /** 「生效明细」:宿主打开生效预览弹层(入参与这里的预览同一份) */
+  'open-preview': []
+}>()
+
+const router = useRouter()
+/** 去处的链接走站内路由(与运行面板同一做法;整页刷新会丢调试条件) */
+function go(href: string): void { void router.push(href) }
+
+const debug = props.debug
+const ready = debug.ready
+const conditions = debug.conditions
+
+const execChoice = computed<ExecChoice>({
+  get: () => conditions.execChoice,
+  set: (v) => { conditions.execChoice = v },
+})
+const credentialSource = computed<'personal' | 'project'>({
+  get: () => conditions.credentialSource,
+  set: (v) => { conditions.credentialSource = v },
+})
+
+const summaryText = computed(() => {
+  if (debug.loading.value && !debug.preview.value) return '检查中…'
+  const p = debug.previewError.value
+  if (p) return `生效预览读不到(${p.code || '失败'}):${p.message}`
+  const s = debug.summary.value
+  if (s.env == null || s.systems == null) return '生效预览还没有回来'
+  return `${s.config} · 实际环境 ${s.env} · ${s.pool} · ${s.systems} 个系统`
+})
+
+const showLines = ref(false)
+const loading = debug.loading
+/** 读失败(预览或预检)最先要给人看的那一条 */
+const error = computed(() => debug.previewError.value ?? debug.checkError.value)
+const checkTone = computed(() => {
+  if (error.value) return 'bad'
+  if (props.dirty) return 'muted'
+  return debug.blockingCount.value ? 'bad' : 'ok'
+})
+const checkLabel = computed(() => {
+  if (loading.value && !debug.check.value) return '检查中…'
+  if (!debug.scheme.value) return '未预检(没有运行方案)'
+  const n = debug.blockingCount.value
+  return n ? `检查 ${n}` : '检查通过'
+})
+
+/** 逐行:阻断行 + 上下文 / 配置两类错误(各有专门的话) */
+const allLines = computed(() => [
+  ...(debug.execConfigErrorLine.value
+    ? [{ key: 'exec-config', text: debug.execConfigErrorLine.value }] : []),
+  ...(debug.contextErrorLine.value
+    ? [{ key: 'context', text: debug.contextErrorLine.value }] : []),
+  ...debug.checkLines.value,
+])
+const blockingCount = debug.blockingCount
+
+// ── 就地补齐(抽屉与运行弹窗同一个共用件;选中的条目进调试期的调整)──────
+const target = ref<ParticipantTarget | null>(null)
+function openFirstGap(): void {
+  const gap = debug.check.value?.participantGaps?.find((g) => !debug.overrideOf(g.key, g.service))
+    ?? debug.check.value?.participantGaps?.[0]
+  if (!gap) return
+  target.value = {
+    key: gap.key, display: gap.display, service: gap.service, label: gap.label,
+    steps: debug.preview.value?.participants?.find((p) => p.label === gap.label)?.steps,
+  }
+}
+function onApply(identity: string): void {
+  const t = target.value
+  if (!t) return
+  debug.setOverride(t.key, t.service, identity)
+  target.value = null
+}
+function onRestore(): void {
+  const t = target.value
+  if (!t) return
+  debug.restoreOverride(t.key, t.service)
+  target.value = null
+}
+</script>
+
+<style scoped>
+.debug-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem;
+  padding: 0.375rem 0.75rem; font-size: 0.75rem;
+  border: 1px solid var(--sl-line); border-radius: 0.375rem;
+  background: var(--c-surface); color: var(--sl-ink);
+}
+.debug-bar :deep(.exec-cfg-select) { max-width: 13rem; }
+.dbg-select {
+  max-width: 7rem; padding: 0.1875rem 0.375rem; font-size: 0.75rem;
+  border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface); color: var(--sl-ink);
+}
+.dbg-summary { color: var(--sl-ink); }
+.dbg-muted { color: var(--proof-muted); }
+.dbg-note { color: #8a5a00; }
+.dbg-overrides { color: var(--sl-ink); }
+.dbg-btn {
+  padding: 0.0625rem 0.5rem; font-size: 0.75rem; cursor: pointer;
+  border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface); color: var(--sl-ink);
+}
+.dbg-btn:disabled { cursor: default; color: var(--proof-muted); }
+.dbg-check.ok { border-color: #2f7d4f; color: #2f7d4f; }
+.dbg-check.bad { border-color: #b3261e; color: #b3261e; font-weight: 600; }
+.dbg-check.muted { color: #8a5a00; }
+.dbg-link { color: var(--sl-ink); text-decoration: underline; }
+.dbg-lines {
+  flex-basis: 100%; padding: 0.5rem 0.75rem; font-size: 0.75rem;
+  border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface);
+}
+.dbg-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.125rem 0; }
+.dbg-ok { margin: 0; color: #2f7d4f; }
+.dbg-error {
+  flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+  padding: 0.375rem 0.625rem; color: #b3261e;
+  border: 1px solid #e5b4b0; border-radius: 0.375rem; background: #fdf3f2;
+}
+</style>

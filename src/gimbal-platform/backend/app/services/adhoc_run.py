@@ -262,6 +262,17 @@ async def resolve_tag_env(db, identity_names: list[str]) -> env_chain.EnvChoice:
                             extra={"identities": e.entries}) from None
 
 
+def unresolved_address_error(missing: list[str]) -> AdhocRejected:
+    """422 ``adhoc_service_unresolved``:被引用的服务没有落到地址。校验链的
+    :func:`check_addresses` 与派发段冻结前的 :func:`check_frozen_addresses`
+    共用同一句文案与明细。"""
+    return AdhocRejected(
+        "adhoc_service_unresolved",
+        "以下服务未配置地址(所选标签的部署表均缺),"
+        "执行器无从落地址: " + "、".join(missing),
+        extra={"services": missing})
+
+
 async def check_addresses(
     db, services: list[str], env: env_chain.EnvChoice,
 ) -> None:
@@ -276,11 +287,19 @@ async def check_addresses(
     missing = [s for s in services if not service_url_resolved(
         s, alias_base_urls=alias_base_urls)]
     if missing:
-        raise AdhocRejected(
-            "adhoc_service_unresolved",
-            "以下服务未配置地址(所选标签的部署表均缺),"
-            "执行器无从落地址: " + "、".join(missing),
-            extra={"services": missing})
+        raise unresolved_address_error(missing)
+
+
+def check_frozen_addresses(services: list[str], resolved: dict) -> None:
+    """派发段冻结前核地址完整性(第二十八轮评审 P2-01):校验链核过之后到
+    派发这一刻,部署地址可能被撤 —— 查表成功但缺地址,不能按空表冻结入队
+    (执行器拿到缺地址的任务)。``resolved`` = 这次查表落到的服务键
+    (``execution_context.resolve_service_addresses`` 的返回,只有落到地址
+    的键);被引用的服务里不在其中的即缺失,与校验链同码 422、不建执行行。
+    不另查库。"""
+    missing = [s for s in services if s not in resolved]
+    if missing:
+        raise unresolved_address_error(missing)
 
 
 async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,

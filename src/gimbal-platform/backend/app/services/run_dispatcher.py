@@ -1141,6 +1141,12 @@ async def dispatch_target(
         if target.source_type == "ad_hoc" and trace is not None:
             _addresses = await execution_context.resolve_service_addresses(
                 db, steps=steps, env=env_choice)
+            # 冻结前核完整性(第二十八轮评审 P2-01):校验链核过之后到派发这一
+            # 刻部署地址可能被撤 —— 查表成功但缺地址,不能按空表冻结入队(执行器
+            # 拿到缺地址的任务);与校验链同码 422,不建执行行。不另查库。
+            from . import adhoc_run as _adhoc
+            from .run_materialize import referenced_services as _referenced
+            _adhoc.check_frozen_addresses(_referenced(steps), _addresses)
             trace["resolvedServices"] = _addresses
         else:
             try:
@@ -1173,6 +1179,12 @@ async def dispatch_target(
     if _scen_owner_id is not None and user_id != _scen_owner_id:
         scenario_payload, fanout_datasets = _strip_cross_owner_payload(
             scenario_payload, fanout_datasets)
+        # 已是剥过基座与敏感列的副本,落库就用它
+        _stored_payload = scenario_payload
+    else:
+        # 落库的副本不带内置凭证基座(第二十八轮评审 P1-02);派发段后面的
+        # 计算仍用带基座的那一份
+        _stored_payload = _payload_for_storage(scenario_payload)
 
     # 3. Allocate runId + Execution row
     # total_runs 必须按实际行数算(与 _fanout 的迭代口径一致)— 旧的
@@ -1203,9 +1215,14 @@ async def dispatch_target(
         env=env_choice, circled=_circled)
 
     # M2b Q3 行级 @slot 账号列 fail-fast(含令牌范围核对)→ _resolve_row_bindings
+    # 请求级的临时调整(第三步第三片):生效的那些随上下文来(没有上下文的
+    # 路径恒为空);行级 @slot 与它指到不同身份的在这里拒(Q05 冲突规则),
+    # 留档进执行上下文快照与 config_json
+    _over_rows = list(_ctx.participant_override_rows) if _ctx is not None else []
     row_bindings_cfg, _row_hit = await _resolve_row_bindings(
         db, user_id, fanout_datasets, req,
-        circled=_circled, token=token, cred_project_id=cred_project_id)
+        circled=_circled, token=token, cred_project_id=cred_project_id,
+        overrides=(_ctx.participant_overrides if _ctx is not None else None))
 
     # 执行上下文快照(库场景链与临时调用,非编排):上面逐项算好的身份映射 /
     # 生效配置 / 环境 / 账户引用 / 服务地址 / carry 在这一刻冻结成纯值,随
@@ -1222,6 +1239,7 @@ async def dispatch_target(
             bindings=_bindings,
             slot_map=_slot_map, circled=_circled, aliases=auth_aliases,
             participant_map=(_ctx.participant_map if _ctx is not None else {}),
+            participant_overrides=_over_rows,
             env_choice=env_choice, picked=_gate.get("picked") or {},
             row_picked=_row_hit, addresses=_addresses,
             definition=definition_from_payload(scenario_payload),
@@ -1242,7 +1260,7 @@ async def dispatch_target(
     # _persist_dispatch_execution
     execution = await _persist_dispatch_execution(
         db, user_id=user_id, req=req, target=target,
-        scenario_payload=scenario_payload, run_id=run_id,
+        scenario_payload=_stored_payload, run_id=run_id,
         total_runs=total_runs, scen_project_id=_scen_project_id,
         token=token, trace=trace,
         config_json=_dispatch_config_json(
@@ -1257,7 +1275,8 @@ async def dispatch_target(
             env_warnings=env_warnings,
             skipped_while_degraded=skipped_while_degraded,
             params_mode=_params_mode, skip_carry=_skip_carry,
-            chain=chain, trace=trace),
+            chain=chain, trace=trace,
+            participant_overrides=_over_rows),
         context_snapshot=_context)
 
     # 执行配方入队,worker 认领驱动(spawn 进程内 fanout 不是执行路径)。
@@ -1268,7 +1287,7 @@ async def dispatch_target(
     from . import execution_queue as _eq
     payload = _dispatch_job_payload(
         req=req, chain=chain, execution_id=execution.id, run_id=run_id,
-        user_id=user_id, scenario_payload=scenario_payload,
+        user_id=user_id, scenario_payload=_stored_payload,
         fanout_datasets=fanout_datasets, selected_entries=selected_entries,
         scen_owner_id=_scen_owner_id, scen_project_id=_scen_project_id,
         cred_project_id=cred_project_id, auth_aliases=auth_aliases,
@@ -1381,6 +1400,7 @@ async def _resolve_dispatch_context(
         ComboMissing,
         ParticipantBindingStale,
         ParticipantLabelClash,
+        ParticipantOverrideInvalid,
         resolve_effective_context,
     )
     from .service_aliases import BindingAliasInvalid
@@ -1399,7 +1419,12 @@ async def _resolve_dispatch_context(
             exec_config_id=getattr(req, "exec_config_id", None),
             exec_config_mode=getattr(req, "exec_config_mode", None),
             exec_choice_project_id=_proj,
-            credential_source=getattr(req, "credential_source", None))
+            credential_source=getattr(req, "credential_source", None),
+            # 请求级的临时调整(第三步第三片):入口处已拒令牌 / 编排图 /
+            # 临时调用,走到这里的只有 JWT 手动发起的库场景
+            participant_overrides=(
+                [o.model_dump() for o in req.participant_overrides]
+                if getattr(req, "participant_overrides", None) else None))
     except ExecConfigNotFound as e:
         raise NotFound("exec_config_not_found", str(e)) from None
     except BindingAliasInvalid as e:
@@ -1419,6 +1444,11 @@ async def _resolve_dispatch_context(
         # 预检 contextError、生效预览与令牌面 409 同码
         raise Conflict("participant_binding_stale", str(e),
                        extra={"bindings": e.items}) from None
+    except ParticipantOverrideInvalid as e:
+        # 请求级的临时调整不合法(第三步第三片):预检 contextError、生效
+        # 预览 409 同码,reason 与明细随带
+        raise Conflict("participant_override_invalid", str(e),
+                       extra={"reason": e.reason, **e.detail}) from None
 
 
 async def _resolve_dispatch_exec_cfg(
@@ -1714,6 +1744,18 @@ def _strip_cross_owner_payload(scenario_payload: dict, fanout_datasets: list):
     return payload, datasets
 
 
+def _payload_for_storage(scenario_payload: dict) -> dict:
+    """落库的场景载荷副本(任务配方的 ``args.scenario_payload`` 与快照行的
+    ``source_snapshot``):内置凭证基座 ``config.users`` 清空、不改原件
+    (第二十八轮评审 P1-02)。存量场景里的历史明文此前只在跨属主时剥,属主
+    自己执行仍随执行再落两处;执行链自 v2.10 §11.1 起不吃内置凭证(users
+    唯一来源 = 凭证池),执行行为不变。派发段后面的计算(预检告警、令牌范围
+    按名字看内置认证)仍用带基座的那一份,只有落库的副本剥。"""
+    from .scenario_store import strip_builtin_credentials
+
+    return strip_builtin_credentials(copy.deepcopy(scenario_payload))
+
+
 async def _resolve_auth_aliases(db: AsyncSession, user_id: int,
                                 scenario_payload: dict, bindings: dict, *,
                                 graph, cred_project_id: int | None,
@@ -1856,13 +1898,24 @@ async def _dispatch_precheck_gate(
 async def _resolve_row_bindings(db: AsyncSession, user_id: int,
                                 fanout_datasets: list, req: RunRequest, *,
                                 circled, token: object | None,
-                                cred_project_id: int | None) -> tuple[dict, dict]:
+                                cred_project_id: int | None,
+                                overrides: dict[str, str] | None = None,
+                                ) -> tuple[dict, dict]:
     """M2b Q3 数据集按账号驱动:行账号列 ``@slot.<槽>`` = 本次凭证池里的
     绑定名。派发前扫全部选中行 fail-fast(缺失 / 环境不符整单拒发);
     令牌调用另核对覆盖绑定 id ⊆ 令牌范围。返回 (row_bindings_cfg,
     行级取用结果):row_bindings_cfg = {datasetId:rowIndex: {槽: 绑定 id}},
     取用结果 = {(槽, 绑定名): PickedIdentity}(执行上下文快照的行级账户
     引用从这里来);无行引用时恒空。
+
+    ``overrides`` = 本次生效的请求级临时调整(标签 → 条目,第三步第三片)。
+    Q05 冲突规则:同一个参与者标签,临时调整与数据行的 ``@slot`` 指到不同
+    的最终身份 → 409 ``participant_override_conflict``,带两处来源与行位
+    (界面据此同时显示两处并定位到那一行)。按**身份条目**比,不按显示名,
+    也不按账户 —— 两个条目指向同一个账户也是两处指定。行里指的就是临时
+    调整的那一个条目不算冲突(同一处指定说了两遍)。没有临时调整的标签
+    照旧 —— 行级覆盖执行配置的映射是旧模式,行为不变。预检不扫数据行,
+    这一道只在派发。
     """
     _row_refs = [
         (fd.get("datasetId"), i, slot, alias)
@@ -1874,6 +1927,25 @@ async def _resolve_row_bindings(db: AsyncSession, user_id: int,
         raise Conflict(
             "dataset_binding_unsupported",
             "suite 编排暂不支持数据集账号列(@slot.<槽>)")
+    if overrides:
+        _clash = [(d, i, s, a) for d, i, s, a in _row_refs
+                  if s in overrides and a != overrides[s]]
+        if _clash:
+            _rows_out = [{"datasetId": d, "rowIndex": i, "slot": s, "alias": a}
+                         for d, i, s, a in _clash]
+            raise Conflict(
+                "participant_override_conflict",
+                "本次的临时调整与数据行的账号列指向不同的身份: "
+                + "、".join(
+                    f"@slot.{r['slot']} 临时用条目 {overrides[r['slot']]},"
+                    f"数据集 {r['datasetId']} 行 {r['rowIndex']} 指向条目 "
+                    f"{r['alias']}" for r in _rows_out[:20])
+                + ";请去掉这一行的账号列,或取消这一项临时调整",
+                extra={
+                    "participants": [
+                        {"label": s, "identity": overrides[s]}
+                        for s in sorted({r["slot"] for r in _rows_out})],
+                    "rows": _rows_out[:20]})
     _hit, _miss, _amb = await run_prepare.lookup_row_bindings(
         db, user_id, {(s, a) for _d, _i, s, a in _row_refs},
         cred_project_id=cred_project_id)
@@ -2040,6 +2112,7 @@ def _dispatch_config_json(
     exec_source: str | None, env_choice,
     env_warnings, skipped_while_degraded, params_mode: bool,
     skip_carry: bool, chain: str, trace: dict | None,
+    participant_overrides: list[dict] | None = None,
 ) -> dict:
     """config_json 台账配方(纯装配):dispatch 校验后的终值快照逐键
     落档 —— 重跑(rerun)按此回放,worker 不回查请求上下文。
@@ -2085,6 +2158,10 @@ def _dispatch_config_json(
         # 决策 1 圈定即承诺(阶段 1):圈定集终值快照 —— 重跑照查
         # (单一规则不豁免);旧行缺键 = 当时未圈,回放空集 = 跳过。
         "execCircledAliases": sorted(circled),
+        # 请求级的临时调整(第三步第三片,Q05):纯记录,不参与回放 —— 重跑
+        # 按 execSlotMap 回放最终身份(调整已并进去),不重新解析调整
+        **({"participantOverrides": [dict(r) for r in participant_overrides]}
+           if participant_overrides else {}),
         **({"execConfigId": req_exec_id}
            if req_exec_id is not None else {}),
         # Q04:生效配置由谁定(scheme = 方案固定 / personal、project = 请求

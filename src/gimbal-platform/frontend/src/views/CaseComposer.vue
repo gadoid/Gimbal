@@ -134,6 +134,30 @@
       </div>
     </div>
 
+    <!-- ═══════ 调试条件(第三步第三片 · 画布;页面稿 P07)═══════
+         跨四步保留:执行配置 / 凭证来源 / 调试期的临时调整。画布每步的缺项
+         标识、「检查此步」、取数旁「将用谁」与取数请求都按它;有未保存的改动时
+         结论标「保存后更新」。编辑区之外 —— 只读态也看得见 -->
+    <ComposerDebugBar
+      :debug="debug"
+      :scenario-id="savedScenarioId"
+      :scenario-name="meta.name"
+      :project-id="runProjectId"
+      :dirty="debug.stale.value"
+      @open-preview="debugPreviewOpen = true"
+    />
+    <EffectivePreviewDialog
+      :open="debugPreviewOpen"
+      :scenario-id="savedScenarioId ?? undefined"
+      :scheme-id="debug.scheme.value?.schemeId"
+      :env-names="debug.envNames.value"
+      :credential-source="runProjectId != null ? debug.conditions.credentialSource : undefined"
+      :exec-config-id="debugExec.execConfigId ?? undefined"
+      :exec-config-mode="debugExec.execConfigMode ?? undefined"
+      :participant-overrides="debug.conditions.overrides"
+      @close="debugPreviewOpen = false"
+    />
+
     <!-- ═══════ Body (4 步 sub-views) ═══════ -->
     <!-- 只读态整页禁用(与方案工作台、场景集画布同一口径;授权体系切片 2c
          前只挂一枚标签、输入照常可改,保存时才拦):编辑区整块 inert,
@@ -194,6 +218,8 @@
               :services="definition.config?.services ?? {}"
               :service-scope="definition.config?.service_scope ?? []"
               :participants="definition.config?.participants ?? []"
+              :debug="debug"
+              :scenario-name="meta.name"
               :focus-jump="focusJump"
               @update:services="onServicesUpdate"
               @update:participants="onParticipantsUpdate"
@@ -290,13 +316,17 @@
       :step-orchestration-names="stepNames"
       :schemes="runSchemes"
       :initial-scheme-id="initialSchemeId"
-      :initial-credential-source="initialCredentialSource"
+      :initial-credential-source="initialCredentialSource
+        ?? (runProjectId != null ? debug.conditions.credentialSource : null)"
+      :initial-exec-choice="debug.conditions.execChoice"
+      :initial-participant-overrides="debug.conditions.overrides"
       :service-rows="runServiceRows"
       :assertion-entries="registry.entries"
       :dead-entry-ids="deadEntryIds"
       :project-id="runProjectId"
       :exec-picker="true"
       :precheck="true"
+      :participant-decls="definition.config?.participants ?? []"
       @close="closeRunDialog"
       @confirm="onRunConfirm"
       @save-as-scheme="onSaveAsScheme"
@@ -325,6 +355,10 @@ import CaseComposerResource from '@/components/composer/CaseComposerResource.vue
 import CaseComposerConfig from '@/components/composer/CaseComposerConfig.vue'
 import CaseComposerCanvas from '@/components/composer/CaseComposerCanvas.vue'
 import RunDialog from '@/components/composer/RunDialog.vue'
+import ComposerDebugBar from '@/components/composer/ComposerDebugBar.vue'
+import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
+import { useComposerDebug } from '@/composables/useComposerDebug'
+import { execChoiceToRequest } from '@/utils/run-precheck'
 import ConstantPoolPanel from '@/components/composer/ConstantPoolPanel.vue'
 import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import { provideInsertTarget, useInsertTarget } from '@/composables/useInsertTarget'
@@ -603,6 +637,21 @@ const readonlyTitle = computed(() => {
     ? '公共项目只读、项目已归档或无写权限 —— 请到有写权限的项目新建'
     : '场景详情加载失败,保持只读;请刷新重试'
 })
+/** 调试条件(第三步第三片 · 画布;台账 §3.154):顶栏下面那一条,跨四步保留。
+ *  结论只认已保存的那一份 —— 有未保存的改动时标「保存后更新」,保存成功
+ *  (lastSavedAt 变)后重取;换场景时调试期的调整清掉(只属于那一个场景的
+ *  编辑期间)。点「运行」时当「仅这次提交」的初值带进运行弹窗 */
+const debug = useComposerDebug({
+  scenarioId: () => savedScenarioId.value,
+  projectId: () => runProjectId.value,
+  participants: () => definition.value.config?.participants ?? [],
+  savedStamp: () => lastSavedAt.value?.getTime() ?? null,
+  dirty: () => saveState.value !== 'clean',
+})
+const debugPreviewOpen = ref(false)
+/** 「生效明细」弹层的入参与调试预览同一份:选择器的值 → 请求键 */
+const debugExec = computed(() => execChoiceToRequest(debug.conditions.execChoice))
+
 /** 深链预选(方案工作台「▶ 运行此方案」,阶段③):?runScheme=rs-xxx 传入;
  *  ?runCred=project 一并预选项目凭证(第三步第二片:方案卡快捷运行转弹窗)。
  *  关窗即清 — 深链语义是一次性的,再次从「运行」入口打开不复活旧预选。 */

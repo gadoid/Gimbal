@@ -87,7 +87,9 @@
 
           <!-- 参与者(映射来源):步骤引用到的「参与者 × 服务」→ 所选取的执行配置里
                解析到的身份条目;null = 缺口(执行会被拒 participant_unmapped)——
-               置顶点名,去处是执行配置 -->
+               置顶点名,去处是执行配置。第三步第三片:行上另带用于哪几步、实际
+               账户与来源(执行配置 / 本次临时调整 + 原条目);运行弹窗带了临时
+               调整时预览按它解析 -->
           <section v-if="cfg.participants?.length">
             <h4>参与者</h4>
             <p v-if="participantGaps.length" class="warn" data-testid="preview-participant-gaps">
@@ -95,15 +97,26 @@
               —— 执行会被拒绝,请到执行配置里为「参与者 × 服务」指定身份条目
             </p>
             <table class="tbl" data-testid="preview-participants">
-              <thead><tr><th>参与者</th><th>服务</th><th>认证标签</th><th style="width:11rem">身份条目</th></tr></thead>
+              <thead><tr><th>参与者</th><th>服务</th><th>认证标签</th><th>用于</th><th style="width:9rem">身份条目</th><th>账户</th><th style="width:9rem">来源</th></tr></thead>
               <tbody>
                 <tr v-for="p in cfg.participants" :key="p.label" class="part-row"
-                    :class="{ gap: !p.identity }" :data-testid="`preview-participant-${p.label}`">
+                    :class="{ gap: !p.identity, over: p.source === 'request_override' }"
+                    :data-testid="`preview-participant-${p.label}`">
                   <td>{{ p.display }}<span class="muted"> · {{ p.key }}</span></td>
                   <td>{{ p.service }}</td>
                   <td class="mono">{{ p.label }}</td>
+                  <td>{{ usedBy(p) || '—' }}</td>
                   <td><span v-if="p.identity" class="mono">{{ p.identity }}</span>
                       <span v-else class="gap-mark">未匹配</span></td>
+                  <td>
+                    <span v-if="p.account">{{ p.account.username }}</span>
+                    <span v-else class="muted">{{ p.identity ? '取不到账户' : '—' }}</span>
+                  </td>
+                  <td>
+                    <span v-if="p.source === 'request_override'" class="src is-override" data-testid="preview-participant-source">本次临时<span v-if="p.originalIdentity"> · 原 {{ p.originalIdentity }}</span><span v-else-if="'originalIdentity' in p"> · 原为缺口</span></span>
+                    <span v-else-if="p.source === 'exec_config'" class="src" data-testid="preview-participant-source">执行配置</span>
+                    <span v-else class="muted">—</span>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -165,7 +178,7 @@ import { computed, ref, watch } from 'vue'
 import { ApiError } from '@/api/http'
 import {
   previewEffectiveConfig, carrySourceLabel, PREVIEW_SOURCE_LABELS,
-  type EffectiveConfigPreview,
+  type EffectiveConfigPreview, type ParticipantOverride, type PreviewParticipant,
 } from '@/api/runs'
 import { participantGapName } from '@/utils/participants'
 
@@ -192,6 +205,9 @@ const props = defineProps<{
    *  版本 = 实体 + 修订,expectedSchemeUid 与它成对(只带一样后端 422) */
   expectedRevision?: number
   expectedSchemeUid?: string
+  /** 请求级的临时调整(第三步第三片,Q05):运行弹窗里的那一份 —— 预览按它
+   *  解析,与预检、发起同一份 */
+  participantOverrides?: ParticipantOverride[]
 }>()
 
 const emit = defineEmits<{
@@ -228,6 +244,15 @@ const hasContent = computed(() => {
     || (c.participants?.length ?? 0) > 0)
 })
 
+/** 「用于」:步骤序号(与报错里的「第 N 步」同一个数)+ 前置 / 收尾 */
+function usedBy(p: PreviewParticipant): string {
+  const parts: string[] = []
+  if (p.steps?.length) parts.push(`第 ${p.steps.join('、')} 步`)
+  if (p.hooks?.includes('setup')) parts.push('前置')
+  if (p.hooks?.includes('teardown')) parts.push('收尾')
+  return parts.join('、')
+}
+
 /** 所选取的执行配置里没有映射的「参与者 × 服务」(identity 为 null) */
 const participantGaps = computed(() =>
   (cfg.value?.participants ?? []).filter((p) => !p.identity))
@@ -263,6 +288,8 @@ async function run(): Promise<void> {
       ...(props.execConfigMode ? { execConfigMode: props.execConfigMode } : {}),
       ...(props.expectedRevision != null && props.expectedSchemeUid
         ? { expectedRevision: props.expectedRevision, expectedSchemeUid: props.expectedSchemeUid } : {}),
+      ...(props.participantOverrides?.length
+        ? { participantOverrides: props.participantOverrides.map((o) => ({ ...o })) } : {}),
     })
   } catch (e) {
     cfg.value = null
@@ -312,6 +339,8 @@ section h4 { margin: 0 0 0.4rem; font-size: 0.85rem; color: var(--proof-text); }
 .warn { background: rgb(var(--proof-rgb-warning) / 10%); border: 1px solid rgb(var(--proof-rgb-warning) / 40%); color: var(--proof-warning); border-radius: 0.5rem; padding: 0.5rem 0.7rem; font-size: 0.82rem; margin: 0; }
 /* 参与者:缺口行整行黄底,「未匹配」醒目 */
 .part-row.gap td { background: rgb(var(--proof-rgb-warning) / 6%); }
+.part-row.over td { background: var(--proof-subtle); }
+.src.is-override { background: var(--proof-light-primary); color: #fff; border-color: var(--proof-primary); }
 .gap-mark { color: var(--proof-warning); font-weight: 600; }
 .err { color: var(--sl-bad); font-size: 0.82rem; }
 .btn { border: 1px solid var(--color-border-secondary); border-radius: 0.375rem; padding: 0.35rem 0.9rem; background: var(--c-surface); cursor: pointer; font-size: 0.85rem; }

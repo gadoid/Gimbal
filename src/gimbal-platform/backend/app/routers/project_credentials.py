@@ -3,7 +3,9 @@
 项目凭证 = 归属项目的登录账户(``auth_accounts.project_id``;owner_id
 NULL)。修订总原则 1:唯一的共享账户;只有项目管理员能录入 / 修改,
 成员只能选用。可见性三口径:**本管理面列表**掩码(``_member_view``:
-成员视图 ``username=''``、``account_fields={}``,密码恒掩码);**检索面**
+成员视图 ``username=''``、``account_fields={}``,密码恒掩码;引用计数
+``identityRefCount`` / ``scenarioRefCount`` 照给,口径同个人池列表 ——
+条目按 system + ref 匹配、不看池,是「可能取到」的超集);**检索面**
 (``GET /auth?source=project``)username 对成员明文 —— 按名引用必需,掩码
 在此面不适用;**账号扩展字段**(``account_fields``,自由 JSON,可能内联
 敏感的登录参数)在两个读面上都只给项目管理员(``credential.manage``),
@@ -21,6 +23,10 @@ Endpoints(前缀 ``/projects/{project_id}/credentials``):
   (池, system) 唯一,清旧默认不看 env)—— 同上
 - DELETE /{cid}       删除 —— 同上(依赖它的项目源实例下次执行暂停)
 - POST   /{cid}/test  拨测 —— 实例 login_url + 账户凭据(§4.3)
+- GET    /{cid}/references  被引用反查 —— 任意成员(``credential.read``):ref 到
+                      该账户的身份条目 + 经条目取到凭据的场景(与个人池
+                      ``GET /auths/{id}/references`` 同一实现,2026-12-23
+                      维护动线收尾)
 
 **行能力位**(授权体系切片 2b):列表与新建 / 改 / 设默认的回包每行带
 ``capabilities{edit, delete, setDefault, probe}``(登记在 ``authz/row_rules`` 的
@@ -61,9 +67,10 @@ from ..schemas.auth_session import (
     AuthAccountCreateIn,
     AuthAccountOut,
     AuthAccountPatchIn,
+    AuthReferencesOut,
     TestResult,
 )
-from ..services import auth_probe
+from ..services import auth_probe, auth_references
 from ..services.account_integrity import account_integrity_conflict
 
 # r6 小项闸已上提单源(TOK-08a:个人池对齐同款),本地名保留免改调用点
@@ -101,16 +108,19 @@ class ProjectCredentialListOut(BaseModel):
 
 async def _out(db: AsyncSession, user, a: AuthAccount, *,
                login_url: str = "", capabilities: dict[str, bool] | None = None,
+               identity_count: int = 0, scenario_count: int = 0,
                ) -> ProjectCredentialOut:
-    """单行的回包视图。列表给批量求好的位(``capabilities``);没给就现算
-    (新建 / 改 / 设默认的写回包)。"""
+    """单行的回包视图。列表给批量求好的位(``capabilities``)与引用计数;没给
+    就现算位(新建 / 改 / 设默认的写回包,计数不填、恒 0)。"""
     if capabilities is None:
         from ..services import row_caps
 
         capabilities = (await row_caps.for_row(
             db, user, "project_credential", a)).capabilities
     return ProjectCredentialOut(
-        **_to_out(a, login_url=login_url).model_dump(),
+        **_to_out(a, login_url=login_url,
+                  identity_count=identity_count,
+                  scenario_count=scenario_count).model_dump(),
         capabilities=ProjectCredentialCapabilities(**capabilities))
 
 
@@ -235,8 +245,13 @@ async def list_project_credentials(
     from ..services import row_caps
 
     caps = await row_caps.attach(db, user, rows, "project_credential")
+    # 引用计数(与个人池列表同一次扫、同一口径:auth_references.account_ref_counts)
+    counts = await auth_references.account_ref_counts(db, list(rows))
     items = [await _out(db, user, a, login_url=urls.get(a.id, ""),
-               capabilities=caps[a.id].capabilities) for a in rows]
+               capabilities=caps[a.id].capabilities,
+               identity_count=counts.get(a.id, {}).get("identity_count", 0),
+               scenario_count=counts.get(a.id, {}).get("scenario_count", 0))
+        for a in rows]
     if not can_manage:
         items = [_member_view(o) for o in items]
     return ProjectCredentialListOut(items=items)
@@ -388,6 +403,24 @@ async def delete_project_credential(
     await db.delete(a)
     await db.commit()
     await _after_write(db, user, proj, "delete", snapshot)
+
+
+# ── references ─────────────────────────────────────────────────
+@router.get("/{cid}/references", response_model=AuthReferencesOut)
+async def get_project_credential_references(
+    user: CurrentUser, db: DbSession, project_id: int,
+    cid: Annotated[int, PathParam(ge=1)],
+) -> AuthReferencesOut:
+    """被引用反查(页面稿 P02「查看引用」):谁在装载这个项目账户 —— ref 到
+    它的身份条目 + 经条目取到凭据的场景。与个人池 ``GET /auths/{id}/references``
+    同一实现(``auth_references.references`` 与池无关:条目按 system + ref 匹配,
+    是「可能取到」的超集;模板引用才是真依赖,快照只展示);场景名按查看权限
+    过滤,不可见的只计数。任意成员可读(表 C ``credential.read``),非成员 404。"""
+    proj = await require_project(db, user, project_id, "credential.read",
+                                 closed=_closed(project_id))
+    a = await _get_cred(db, proj.id, cid)
+    return AuthReferencesOut.model_validate(
+        await auth_references.references(db, user=user, account=a))
 
 
 # ── test ───────────────────────────────────────────────────────

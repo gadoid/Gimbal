@@ -7,6 +7,20 @@
  * 字符串码如 sut_auth_expired 由 normalizeError 透传,§7.5 降级判定面)。
  */
 import http from './http'
+import type { ParticipantOverride } from './runs'
+
+/** 画布的调试条件(第三步第三片 · 画布,台账 §3.154):与发起 / 预检 / 生效预览
+ *  同一组入参 —— 取数走后端同一个解析入口,相同入口条件下取数、预览与执行
+ *  是同一份结论。不带 = 执行面未显式选配置时的那一条链。 */
+export interface QueryDebugConditions {
+  /** 当前认定的生效方案(与预览同源;缺省由后端回落默认方案) */
+  schemeId?: string | null
+  credentialSource?: 'personal' | 'project'
+  execConfigId?: number
+  execConfigMode?: 'project_default'
+  /** 调试期的临时调整 [{key, service, identity}];GET 没有请求体,以 JSON 串走 */
+  participantOverrides?: ParticipantOverride[]
+}
 
 export interface QueryViewRowsResult {
   view: string
@@ -52,7 +66,7 @@ export async function fetchQueryViewRows(
     service?: string | null
     /** §13.5 点击期参数(序列化为 JSON-object 字符串查询参;空对象不携带) */
     params?: Record<string, unknown>
-  } = {},
+  } & QueryDebugConditions = {},
 ): Promise<QueryViewRowsResult> {
   const { data } = await http.get(`/query-views/${encodeURIComponent(name)}/rows`, {
     params: {
@@ -64,6 +78,12 @@ export async function fetchQueryViewRows(
       ...(opts.service ? { service: opts.service } : {}),
       ...(opts.params && Object.keys(opts.params).length
         ? { params: JSON.stringify(opts.params) } : {}),
+      ...(opts.schemeId ? { schemeId: opts.schemeId } : {}),
+      ...(opts.credentialSource ? { credentialSource: opts.credentialSource } : {}),
+      ...(opts.execConfigId != null ? { execConfigId: opts.execConfigId } : {}),
+      ...(opts.execConfigMode ? { execConfigMode: opts.execConfigMode } : {}),
+      ...(opts.participantOverrides?.length
+        ? { participantOverrides: JSON.stringify(opts.participantOverrides) } : {}),
     },
   })
   return data

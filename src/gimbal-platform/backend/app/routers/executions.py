@@ -954,8 +954,9 @@ async def get_scenario_snapshot(
             },
         )
     # S9③(实现评审):快照里的存量明文凭证(config.users)只回显给发起人
-    # 本人 —— 写入侧只对「发起人 ≠ 场景属主」剥离,属主本人发起的执行
-    # 原样带明文,而本端点对项目成员开放:非发起人再剥一层(读面同单源)。
+    # 本人 —— 而本端点对项目成员开放:非发起人再剥一层(读面同单源)。
+    # 写入侧自第二十八轮评审 P1-02 起不分属主一律不带(run_dispatcher.
+    # _payload_for_storage);这一层留给存量执行行里已经落下的副本。
     return scenario_store.payload_for_viewer(
         snap, viewer_id=user.id, owner_id=ex.owner_id)
 

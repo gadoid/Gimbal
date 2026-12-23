@@ -10,7 +10,9 @@
  * - 公共项目 409 public_project_no_credentials(无成员,凭证无意义)。
  */
 import http from './http'
-import type { AuthSession, AuthSessionCreateIn, AuthSessionPatchIn, TestResult } from './auth_sessions'
+import type {
+  AuthReferences, AuthSession, AuthSessionCreateIn, AuthSessionPatchIn, TestResult,
+} from './auth_sessions'
 
 /** 项目凭证的位名(与后端登记逐一对应,授权体系切片 2b ④;适配在
  *  utils/rowCaps.ts)。 */
@@ -62,6 +64,16 @@ export function removeProjectCredential(
   projectId: number, id: number,
 ): Promise<void> {
   return http.delete(`${base(projectId)}/${id}`).then(() => undefined)
+}
+
+/** 被引用反查(与个人池 GET /auths/{id}/references 同一回包形状):谁在装载
+ *  这个项目账户 —— ref 到它的身份条目 + 经条目取到凭据的场景;场景名按查看
+ *  权限过滤,不可见的只计数。任意成员可读(表 C credential.read)。 */
+export function getProjectCredentialReferences(
+  projectId: number, id: number,
+): Promise<AuthReferences> {
+  return http.get<AuthReferences>(`${base(projectId)}/${id}/references`)
+    .then((r) => r.data)
 }
 
 export function testProjectCredential(

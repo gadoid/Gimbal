@@ -30,6 +30,15 @@
     完成 → 「重新检查」。按入参指纹去重(改次数、并发不重算),检查期间运行
     键禁用,晚到的旧结论不盖掉新选择(序号)。预检、预览与执行器同一套
     文字(views/runner/precheckLines)。
+
+  第三步第三片(台账 §3.152;Q05「仅本次使用」,两个可选能力,弹层壳开):
+  - participantDecls:场景声明的参与者 —— 传了才出「参与者」一节:生效预览
+    的参与者行(被哪几步用到 / 身份条目 / 实际账户 / 由谁定);缺口可就地
+    补齐、已匹配的可临时调整(components/runs/ParticipantAdjustDrawer)。调整
+    只存在本面板里:随发起或取消清除,不改执行配置;进 confirm 载荷
+    (RunConfirmOpts.participantOverrides)、预检、生效预览 —— 三处同一份,
+    后端并进参与者映射后与执行配置的映射走同一道门。执行器右栏不传声明
+    (队列条不带调整),这一节不出、载荷不带键,与此前一致。
 -->
 <template>
   <div class="rc-panel">
@@ -237,6 +246,86 @@
       </p>
     </section>
 
+    <!-- 参与者(第三步第三片,Q05):场景声明的「参与者 × 服务」这一次用哪个身份
+         条目 —— 生效预览的参与者行(被哪几步用到 / 身份条目 / 实际账户 / 由谁
+         定)。缺口可就地补齐、已匹配的可临时调整:仅本次使用,随发起或取消
+         清除、不改执行配置;并进参与者映射后与执行配置的映射走同一道门,
+         预检 / 预览 / 发起带同一份。宿主传了声明才出这一节 -->
+    <section v-if="showParticipants && selected" class="run-section" data-testid="run-participants">
+      <div class="rd-part-head">
+        <label class="run-label rd-part-title">参与者 <span class="muted small">(场景声明 × 服务:这次用哪个身份条目)</span></label>
+        <span v-if="participantOverrides.length" class="rd-part-adjust" data-testid="run-participant-adjust-count">
+          临时调整 {{ participantOverrides.length }} 项 · 仅这次提交
+          <button type="button" class="ghost-btn rd-recheck" data-testid="run-participant-restore-all" @click="restoreAllOverrides()">全部恢复</button>
+        </span>
+      </div>
+      <p v-if="participantsLoading" class="muted small rd-part-note" data-testid="run-participants-loading">解析参与者…</p>
+      <p v-else-if="participantsError" class="rd-precheck-line rd-part-note" data-testid="run-participants-error">
+        参与者解析失败:{{ participantsError }} — 不是「没有参与者」。
+        <button type="button" class="ghost-btn rd-recheck" data-testid="run-participants-retry" @click="loadParticipants()">重试</button>
+      </p>
+      <table v-else-if="participantRows.length" class="rd-part-table" data-testid="run-participant-table">
+        <thead>
+          <tr><th>参与者</th><th>服务</th><th>用于</th><th>身份条目</th><th>账户</th><th>来源</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="p in participantRows" :key="p.label"
+            class="rd-part-row" :class="{ gap: !p.identity, over: p.source === 'request_override' }"
+            :data-testid="`run-participant-${p.label}`"
+          >
+            <td>{{ p.display }}<span class="muted"> · {{ p.key }}</span></td>
+            <td>{{ p.service }}</td>
+            <td>{{ participantUsedBy(p) || '—' }}</td>
+            <td>
+              <span v-if="p.identity" class="mono">{{ p.identity }}</span>
+              <span v-else class="gap-mark">未匹配</span>
+            </td>
+            <td>
+              <span v-if="p.account">{{ p.account.username }}</span>
+              <span v-else class="muted">{{ p.identity ? '取不到账户' : '—' }}</span>
+            </td>
+            <td>
+              <span v-if="p.source === 'request_override'" class="rd-part-src is-override" data-testid="run-participant-source">本次临时<span v-if="p.originalIdentity"> · 原 {{ p.originalIdentity }}</span><span v-else-if="'originalIdentity' in p"> · 原为缺口</span></span>
+              <span v-else-if="p.source === 'exec_config'" class="rd-part-src" data-testid="run-participant-source">执行配置</span>
+              <span v-else class="muted">—</span>
+            </td>
+            <td class="rd-part-ops">
+              <button
+                v-if="!p.identity" type="button" class="ghost-btn rd-recheck"
+                :data-testid="`run-participant-fill-${p.label}`" @click="openAdjust(p)"
+              >补齐</button>
+              <template v-else>
+                <button
+                  type="button" class="ghost-btn rd-recheck"
+                  :data-testid="`run-participant-adjust-${p.label}`" @click="openAdjust(p)"
+                >{{ p.source === 'request_override' ? '换一个' : '临时调整' }}</button>
+                <button
+                  v-if="p.source === 'request_override'" type="button" class="ghost-btn rd-recheck"
+                  :data-testid="`run-participant-restore-${p.label}`" @click="restoreOverride(p)"
+                >恢复</button>
+              </template>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="muted small rd-part-note" data-testid="run-participants-none">没有步骤引用场景声明的参与者。</p>
+
+      <ParticipantAdjustDrawer
+        :open="adjustTarget !== null"
+        :scenario-id="previewScenarioId"
+        :scenario-name="scenario?.meta?.name"
+        :participant="adjustTarget"
+        :credential-source="credentialSource"
+        :project-id="projectId"
+        :current="adjustCurrent"
+        :env-names="previewEnvNames"
+        @update:open="(o) => { if (!o) adjustTarget = null }"
+        @apply="onParticipantApply"
+        @restore="onParticipantRestore"
+      />
+    </section>
+
     <!-- 错误显示 -->
     <div v-if="lastRunError" class="run-error">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -245,6 +334,14 @@
       <div>
         <div class="err-title">运行失败</div>
         <div class="err-msg">{{ lastRunError }}</div>
+        <!-- 第三步第三片(Q05 冲突规则):临时调整与数据行的账号列指到不同的
+             身份 —— 后端的话里有两处来源与行位;页内给「恢复」,去掉这次调整
+             (或去数据集里改那一行的账号列) -->
+        <button
+          v-if="lastRunErrorCode === 'participant_override_conflict' && participantOverrides.length"
+          type="button" class="ghost-btn rd-fix-btn" data-testid="run-conflict-restore"
+          @click="restoreAllOverrides()"
+        >恢复全部临时调整</button>
       </div>
     </div>
 
@@ -293,6 +390,11 @@
           <li class="rd-precheck-line" data-testid="run-context-error">
             {{ contextErrorText(lineItem) }}
             <a v-if="contextErrorFixHref(lineItem)" class="rd-link" @click="go(contextErrorFixHref(lineItem)!)">{{ contextErrorFixLabel(lineItem) }}</a>
+            <a
+              v-if="contextErrorRestoresOverrides(lineItem) && participantOverrides.length"
+              class="rd-link" data-testid="run-overrides-restore"
+              @click="restoreAllOverrides()"
+            >恢复全部临时调整 ↗</a>
           </li>
         </template>
         <template v-else-if="precheckResult?.execConfigError">
@@ -302,7 +404,7 @@
           <li
             v-for="line in blockingLines" :key="line.key" class="rd-precheck-line"
             :data-testid="line.testid"
-          >{{ line.text }}<a v-if="line.href" class="rd-link" @click="go(line.href)">{{ line.link ?? '去处理 ↗' }}</a></li>
+          >{{ line.text }}<a v-if="line.action === 'fill-participants'" class="rd-link" data-testid="run-gap-fill" @click="openFirstGap()">就地补齐 ↗</a><a v-if="line.href" class="rd-link" @click="go(line.href)">{{ line.link ?? '去处理 ↗' }}</a></li>
           <li v-if="blockingLines.length === 0" class="rd-precheck-line">
             这个方案跑不了,换一个方案就能跑。
             <a class="rd-link" @click="goWorkbench()">去方案工作台修复 ↗</a>
@@ -381,6 +483,7 @@
       :exec-config-mode="execReq.execConfigMode ?? undefined"
       :expected-revision="selected?.revision"
       :expected-scheme-uid="selected?.schemeUid"
+      :participant-overrides="participantOverrides"
       @close="previewOpen = false"
       @scheme-conflict="emit('previewConflict')"
     />
@@ -393,6 +496,11 @@ import { useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
+import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
+import {
+  previewEffectiveConfig,
+  type ParticipantOverride, type PreviewParticipant, type PreviewRequest,
+} from '@/api/runs'
 import { listAllAliases, type ServiceAliasRow } from '@/api/service-aliases'
 import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
 import type {
@@ -406,12 +514,14 @@ import {
 } from '@/utils/run-precheck'
 import {
   buildBlockingLines, contextErrorFixHref, contextErrorFixLabel, contextErrorText,
-  execConfigErrorText, type PrecheckLineItem, type RunnerLineCtx,
+  contextErrorRestoresOverrides, execConfigErrorText, type PrecheckLineItem,
+  type RunnerLineCtx,
 } from '@/views/runner/precheckLines'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
 import { scenarioSchemesUrl } from '@/utils/links'
 import type { Scenario, DataSetSummary } from '@/types/scenario-composer'
 import type { AssertionEntry, LegacyAssertionEntry } from '@/types/assertion-registry'
+import type { ScenarioParticipant } from '@/types/plate'
 import {
   MAX_TOTAL_RUNS, aliasCandidates, assembleExplicitBindings, datasetLabel,
   degradedAlias, isSchemeInvalid, liveEntryIdSet, schemeInvalidReason,
@@ -464,14 +574,25 @@ const props = withDefaults(defineProps<{
    *  三码(版本冲突 / 方案已不在 / 待修复)时旧的预检结论作废,按当前入参重算
    *  —— 结论条显示真实原因与去处(「刷新方案」键随之出现),运行键随之禁用 */
   lastRunErrorCode?: string | null
+  /** 第三步第三片:场景声明的参与者(config.participants)。传了才出「参与者」
+   *  一节(明细表 + 就地补齐 / 临时调整);执行器右栏不传 */
+  participantDecls?: ScenarioParticipant[]
+  /** 第三步第三片 · 画布:编排页顶部的调试条件当「仅这次提交」的初值(执行
+   *  配置的选择 / 调试期的临时调整;复制一份,恢复、换一个都不回写画布)。
+   *  null = 不继承。只在挂载时取一次 */
+  initialExecChoice?: ExecChoice | null
+  initialParticipantOverrides?: ParticipantOverride[] | null
 }>(), {
   projectId: null,
+  initialExecChoice: null,
+  initialParticipantOverrides: null,
   execConfigId: null,
   initialOpts: null,
   execPicker: false,
   precheck: false,
   initialCredentialSource: null,
   lastRunErrorCode: null,
+  participantDecls: () => [] as ScenarioParticipant[],
   footer: true,
   scenario: null,
   dataSets: () => [] as DataSetSummary[],
@@ -496,6 +617,11 @@ const envRows = ref<Array<{ id: number; name: string }>>([])
  *  带了 runCred=project(方案卡快捷运行转弹窗)起初就是项目凭证 */
 const credentialSource = ref<'personal' | 'project'>(
   props.initialCredentialSource === 'project' ? 'project' : 'personal')
+/** 参与者的临时调整(第三步第三片,Q05「仅本次使用」):[{key, service,
+ *  identity}],按「键 × 服务」一条;只存在本面板里,随发起或取消清除。声明
+ *  排在预检与右栏内嵌的 watch 之前 —— 它们 immediate 的那次同步求值要读它 */
+const participantOverrides = ref<ParticipantOverride[]>(
+  [...(props.initialParticipantOverrides ?? [])])
 
 // ── 执行配置(第三步第二片):清单、方案固定、选择器 ──────────────────
 // 清单只在需要名字时取(选择器 / 结论条):个人面 + 场景所属项目的项目配置。
@@ -517,7 +643,7 @@ watch(() => props.projectId, () => {
 })
 /** 选择器的值:'' = 跟随(方案固定了用固定的,否则项目默认)。是执行级的
  *  选择,换方案 chip 不重置(与凭证来源同语义) */
-const execChoice = ref<ExecChoice>(EXEC_CHOICE_FOLLOW)
+const execChoice = ref<ExecChoice>(props.initialExecChoice ?? EXEC_CHOICE_FOLLOW)
 /** 所选方案固定的执行配置(Q04);名字在两份清单里找,找不到按 id 点名 */
 const pinned = computed<{ id: number; name: string } | null>(() => {
   const id = selected.value?.execConfigId
@@ -573,6 +699,8 @@ const emit = defineEmits<{
       /** 方案版本对(开了预检才带;与预检入参是同一个值) */
       expectedRevision?: number
       expectedSchemeUid?: string
+      /** 请求级的临时调整(第三步第三片):与预检、生效预览同一份 */
+      participantOverrides?: ParticipantOverride[]
     },
   ]
   /** 右栏内嵌(footer=false):任何输入变化即发出,载荷与 confirm 同构但
@@ -866,12 +994,63 @@ const lineCtx = computed<RunnerLineCtx>(() => ({
   isSelected: () => true,
   runProjectId: () => props.projectId ?? null,
   execConfigs: () => allConfigs.value,
+  // 带了参与者明细表:缺口的去处先给页内的「就地补齐」(第三步第三片)
+  canAdjustParticipants: () => showParticipants.value,
 }))
 const blockingLines = computed(() =>
   (lineItem.value ? buildBlockingLines(lineItem.value, lineCtx.value) : []))
 
 /** 结论行里的去处:页内跳转(与 goWorkbench 同做法) */
 function go(href: string) { void router.push(href) }
+
+// ── 参与者的临时调整(第三步第三片,Q05「仅本次使用」)───────────
+const adjustTarget = ref<PreviewParticipant | null>(null)
+/** 抽屉针对的那一格现在的身份(由谁定、调整前的原条目) */
+const adjustCurrent = computed(() => adjustTarget.value
+  ? {
+      identity: adjustTarget.value.identity,
+      source: adjustTarget.value.source ?? null,
+      originalIdentity: adjustTarget.value.originalIdentity,
+    }
+  : null)
+function openAdjust(p: PreviewParticipant): void { adjustTarget.value = p }
+/** 结论条缺口行的「就地补齐」:打开第一个缺口的抽屉 */
+function openFirstGap(): void {
+  const gap = participantRows.value.find((p) => !p.identity)
+  if (gap) openAdjust(gap)
+}
+function withoutOverride(p: Pick<PreviewParticipant, 'key' | 'service'>): ParticipantOverride[] {
+  return participantOverrides.value.filter((o) => !(o.key === p.key && o.service === p.service))
+}
+function onParticipantApply(identity: string): void {
+  const p = adjustTarget.value
+  if (!p) return
+  participantOverrides.value = [
+    ...withoutOverride(p), { key: p.key, service: p.service, identity }]
+  adjustTarget.value = null
+}
+function onParticipantRestore(): void {
+  const p = adjustTarget.value
+  if (!p) return
+  participantOverrides.value = withoutOverride(p)
+  adjustTarget.value = null
+}
+function restoreOverride(p: PreviewParticipant): void {
+  participantOverrides.value = withoutOverride(p)
+  if (adjustTarget.value?.label === p.label) adjustTarget.value = null
+}
+function restoreAllOverrides(): void {
+  participantOverrides.value = []
+  adjustTarget.value = null
+}
+/** 「用于」:步骤序号(与报错里的「第 N 步」同一个数)+ 前置 / 收尾 */
+function participantUsedBy(p: PreviewParticipant): string {
+  const parts: string[] = []
+  if (p.steps?.length) parts.push(`第 ${p.steps.join('、')} 步`)
+  if (p.hooks?.includes('setup')) parts.push('前置')
+  if (p.hooks?.includes('teardown')) parts.push('收尾')
+  return parts.join('、')
+}
 
 // ── confirm(两路径,spec §7):溯源恒带 ────────────────────────
 const totalRuns = computed(() => {
@@ -916,6 +1095,9 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
   // 方案版本对只在开了预检时进载荷:预检按它判「方案在别处改过」,发起带同一
   // 对才会被同一个核对拒绝(右栏内嵌由执行器自己带)
   const version = props.precheck ? selectedVersion(s) : {}
+  // 请求级的临时调整(第三步第三片):两条方案路径都带;没有 = 不带键
+  const overrides = participantOverrides.value.length
+    ? { participantOverrides: participantOverrides.value.map((o) => ({ ...o })) } : {}
   const common = { schemeId: s.schemeId, schemeName: s.name }
   if (s.isDefault) {
     const serviceBindings = assembleExplicitBindings(bindings.value, props.serviceRows)
@@ -941,6 +1123,7 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
         ...credential,
         ...execPick,
         ...version,
+        ...overrides,
       },
     }
   }
@@ -956,6 +1139,7 @@ function currentPayload(): { selection: DataSetSelection[]; opts: RunConfirmOpts
       ...credential,
       ...execPick,
       ...version,
+      ...overrides,
     },
   }
 }
@@ -985,7 +1169,8 @@ function onConfirm() {
 // 宿主按方案原值发起,与这里未改动时的载荷取值一致。
 watch(
   [selectedId, bindings, stepTo, nRuns, parallel,
-   debugEnabled, debugPause, debugBreakpoints, credentialSource, execChoice],
+   debugEnabled, debugPause, debugBreakpoints, credentialSource, execChoice,
+   participantOverrides],
   () => {
     if (props.footer) return
     const p = currentPayload()
@@ -1012,6 +1197,59 @@ const previewBindings = computed<Record<string, { alias: string }>>(() => {
 })
 const previewEnvNames = computed<Record<number, string>>(() =>
   Object.fromEntries(envRows.value.map((e) => [e.id, e.name])))
+
+// ── 参与者(第三步第三片,Q05「仅本次使用」)────────────────────────
+/** 宿主传了声明才出这一节(执行器右栏不传:队列条不带临时调整) */
+const showParticipants = computed(() => props.participantDecls.length > 0)
+/** 生效预览的入参(预览弹层与这里的参与者明细取数同一份):当前方案、会随
+ *  发起下发的绑定、凭证来源、执行配置的选择、方案版本对、临时调整 */
+const previewBody = computed<PreviewRequest | null>(() => {
+  const s = selected.value
+  const sid = previewScenarioId.value
+  if (!s || !sid) return null
+  const v = selectedVersion(s)
+  return {
+    scenarioId: sid,
+    schemeId: s.schemeId,
+    serviceBindings: previewBindings.value,
+    ...(props.projectId != null ? { credentialSource: credentialSource.value } : {}),
+    ...(execReq.value.execConfigId != null ? { execConfigId: execReq.value.execConfigId } : {}),
+    ...(execReq.value.execConfigMode ? { execConfigMode: execReq.value.execConfigMode } : {}),
+    ...(v.expectedRevision != null && v.expectedSchemeUid ? v : {}),
+    ...(participantOverrides.value.length
+      ? { participantOverrides: participantOverrides.value.map((o) => ({ ...o })) } : {}),
+  }
+})
+const participantRows = ref<PreviewParticipant[]>([])
+const participantsLoading = ref(false)
+const participantsError = ref('')
+let participantsSeq = 0
+async function loadParticipants(): Promise<void> {
+  if (!showParticipants.value) {
+    participantRows.value = []
+    return
+  }
+  const body = previewBody.value
+  if (!body) return
+  const my = ++participantsSeq
+  participantsLoading.value = true
+  participantsError.value = ''
+  try {
+    const cfg = await previewEffectiveConfig(body)
+    if (my !== participantsSeq) return
+    participantRows.value = cfg.participants ?? []
+  } catch (e) {
+    if (my !== participantsSeq) return
+    // 读失败:明细空着 + 报错,不显示成「没有参与者 / 没有缺口」
+    participantRows.value = []
+    participantsError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (my === participantsSeq) participantsLoading.value = false
+  }
+}
+// 入参变了(方案 / 绑定 / 凭证来源 / 执行配置 / 版本 / 临时调整)就重取;排在
+// 全部声明之后 —— immediate 的 watch 同步求值,读得到下面声明的调整状态
+watch(() => JSON.stringify(previewBody.value), () => { void loadParticipants() }, { immediate: true })
 </script>
 
 <style scoped>
@@ -1037,6 +1275,23 @@ const previewEnvNames = computed<Record<number, string>>(() =>
 .rd-precheck-line { margin: 0.25rem 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--sl-ink); }
 .rd-precheck-line + .rd-precheck-line { margin-top: 0.375rem; }
 .rd-precheck-line.is-warn { color: var(--proof-muted); }
+
+/* ── 参与者明细(第三步第三片)──────────────────────────────── */
+.rd-part-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.rd-part-title { margin-bottom: 0.5rem; }
+.rd-part-adjust { font-size: 0.75rem; color: var(--sl-ink); display: inline-flex; align-items: center; gap: 0.5rem; }
+.rd-part-note { margin: 0; }
+.rd-part-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+.rd-part-table th, .rd-part-table td { text-align: left; padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--proof-border); vertical-align: top; }
+.rd-part-table th { color: var(--color-text-secondary); font-weight: 500; white-space: nowrap; }
+.rd-part-row.gap td { background: rgb(var(--proof-rgb-warning) / 6%); }
+.rd-part-row.over td { background: var(--proof-subtle); }
+.rd-part-row .mono { font-family: ui-monospace, monospace; font-size: 0.72rem; }
+.gap-mark { color: var(--proof-warning); font-weight: 600; }
+.rd-part-src { display: inline-block; font-size: 0.6875rem; padding: 0 0.4rem; border-radius: 62.4375rem; background: var(--soft-neutral-bg); border: 1px solid var(--color-border-tertiary); white-space: nowrap; }
+.rd-part-src.is-override { background: var(--proof-light-primary); color: #fff; border-color: var(--proof-primary); }
+.rd-part-ops { white-space: nowrap; }
+.rd-part-ops .rd-recheck + .rd-recheck { margin-left: 0.25rem; }
 
 .run-section { margin-bottom: 1.5rem; }
 .run-section:last-child { margin-bottom: 0; }

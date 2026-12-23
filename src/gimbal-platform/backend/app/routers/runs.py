@@ -25,15 +25,16 @@ Error mapping (per the agreed run-failure semantics):
 """
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
-from ..core.deps import principal_or_user
+from ..core.deps import CurrentUser, principal_or_user
 from ..schemas.scenario_composer import (
     DataSetSelection,
+    ParticipantOverride,
     RunOptions,
     RunRequest,
     RunResponse,
@@ -74,6 +75,10 @@ _INBOUND_FORBIDDEN_FIELDS = (
     # 选本人个人行或当前项目行,项目 Token 只能显式选令牌所属项目的
     # 行(派发面 _resolve_dispatch_exec_cfg fail-closed 校验);故
     # execConfigId 不再列入令牌禁带清单。
+    # 第三步第三片(Q05 / Q06):请求级的临时调整只对 JWT 手动发起开放 ——
+    # 令牌面只带执行配置;预检若认了请求里的调整,结论就不是令牌发起会
+    # 得到的那一个(run_precheck._INBOUND_CONTEXT_FIELDS 同一项)。
+    ("participant_overrides", "participantOverrides"),
 )
 # runOptions 只开放 stepTo(截断执行,无地址/凭证语义);其余键任何
 # 非缺省值都拒 —— 尤其 nRuns/parallel(资源面)与 debug(强制 server 链)。
@@ -456,6 +461,12 @@ async def _post_adhoc_run(
         raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})
     except run_dispatcher.Conflict as e:
         raise HTTPException(status_code=409, detail={"code": e.code, "message": e.message, **e.extra})
+    except adhoc_run.AdhocRejected as e:
+        # 派发段冻结前的核验与校验链同一通道(第二十八轮评审 P2-01:地址被撤
+        # → 422 adhoc_service_unresolved,不建执行行)
+        raise HTTPException(
+            status_code=e.status,
+            detail={"code": e.code, "message": e.message, **e.extra}) from None
     from ..services import audit as audit_svc
     await audit_svc.record_inbound(db, principal, "inbound.run", detail={
         "fn": "adhoc",
@@ -623,7 +634,9 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
                                    has_request_bindings: bool, scheme_b: dict,
                                    req_exec: int | None,
                                    exec_mode: str | None,
-                                   cred_src) -> object:
+                                   cred_src,
+                                   req_overrides: list[dict] | None = None,
+                                   ) -> object:
     """生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
     绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
     再取配置、再算换用、再解标签」的顺序只在那里写一遍。领域错误在此映射
@@ -635,6 +648,7 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
         ComboMissing,
         ParticipantBindingStale,
         ParticipantLabelClash,
+        ParticipantOverrideInvalid,
         resolve_effective_context,
     )
     from ..services.service_aliases import BindingAliasInvalid
@@ -646,7 +660,8 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
             base_bindings=scheme_b,
             exec_config_id=req_exec, exec_config_mode=exec_mode,
             credential_source=cred_src,
-            exec_choice_project_id=principal.project_id)
+            exec_choice_project_id=principal.project_id,
+            participant_overrides=req_overrides)
     except ExecConfigNotFound as e:
         raise HTTPException(404, detail={
             "code": "exec_config_not_found",
@@ -675,14 +690,75 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
         raise HTTPException(409, detail={
             "code": "participant_binding_stale", "message": str(e),
             "bindings": e.items}) from None
+    except ParticipantOverrideInvalid as e:
+        # 请求级的临时调整不合法(第三步第三片):与派发 409 同码,reason 与
+        # 明细随带 —— 说的也是「这份调整现在用不了」,不是请求的形状不对
+        # (形状不对在 _preview_participant_overrides 里 422)
+        raise HTTPException(409, detail={
+            "code": "participant_override_invalid", "message": str(e),
+            "reason": e.reason, **e.detail}) from None
+
+
+def _preview_participant_overrides(principal: Principal,
+                                   body: dict) -> list[dict] | None:
+    """预览 body 里的 ``participantOverrides`` → 解析入口要的那一份
+    (``[{key, service, identity}]``;None = 没带)。令牌面带了 422
+    ``inbound_field_not_allowed``(与派发、预检同一道禁令 —— 预检若不认,
+    「先预览再发起」两步看到的就不是同一份);形状不对 422
+    ``participant_override_invalid``(手写 dict 入口,与 serviceBindings
+    同款 fail-fast,不留到解析里 AttributeError)。"""
+    raw = body.get("participantOverrides")
+    if raw is None:
+        return None
+    if principal.is_token:
+        raise HTTPException(422, detail={
+            "code": "inbound_field_not_allowed",
+            "message": "令牌调用不能携带执行配方,以下字段由服务端按"
+                       "运行方案读取: participantOverrides",
+            "fields": ["participantOverrides"]})
+    if not isinstance(raw, list):
+        raise HTTPException(422, detail={
+            "code": "participant_override_invalid",
+            "message": "participantOverrides 须是 [{key, service, identity}] 列表"})
+    from pydantic import ValidationError
+
+    out: list[dict] = []
+    for i, o in enumerate(raw):
+        try:
+            m = ParticipantOverride.model_validate(o)
+        except ValidationError as e:
+            raise HTTPException(422, detail={
+                "code": "participant_override_invalid",
+                "message": f"participantOverrides[{i}] 形状不对: 须为 "
+                           f"{{key, service, identity}}",
+                "fields": sorted({x["loc"][-1] for x in e.errors()
+                                  if x.get("loc")})}) from None
+        out.append(m.model_dump())
+    return out
+
+
+async def _account_usernames(db: DbSession, auths: dict[str, dict]) -> dict[int, str]:
+    """预览的条目装载行 → ``{账户 id: 账号}``。只取账号这一列:口令与账号
+    扩展字段不出预览面(执行人看的是「实际用哪个账户」,不是凭证)。"""
+    ids = sorted({a["bindingId"] for a in auths.values() if a.get("bindingId")})
+    if not ids:
+        return {}
+    from sqlalchemy import select
+
+    from ..models import AuthAccount
+    rows = (await db.execute(
+        select(AuthAccount.id, AuthAccount.username).where(
+            AuthAccount.id.in_(ids)))).all()
+    return {rid: name for rid, name in rows}
 
 
 async def _preview_response(db: DbSession, *, user, scen, ctx,
                             raw: bool) -> dict:
     """预览响应:生效配置逐值(env / services / auths / carry,来源见
     run_prepare)+ 参与者面(缺口只展示不抛;真拒在派发
-    participant_unmapped)+ raw 的 carrySkipped。标签混拼与凭证来源
-    可用性在这里按预览面口径报。"""
+    participant_unmapped;每行带步骤、来源、原条目与实际账户 —— 第三步
+    第三片,运行弹窗的参与者明细表据它画)+ raw 的 carrySkipped。标签混拼
+    与凭证来源可用性在这里按预览面口径报。"""
     from ..services import participants as participants_svc
     from ..services import run_prepare
     from ..services.exec_config import carry_overrides_for, carry_removals_for
@@ -713,10 +789,16 @@ async def _preview_response(db: DbSession, *, user, scen, ctx,
         cred_project_id=cred_project_id,
         slot_map=_slot_map or None, exec_carry_overrides=_exec_carry,
         exec_carry_removals=_exec_removals, skip_carry=raw)
+    # 条目装载行带上账号(第三步第三片):预览面给执行人看「实际用的是哪个
+    # 账户」—— 账号是其本人个人池或所在项目池的,与检索面同一个口径
+    _names = await _account_usernames(db, cfg.auths)
     out = {
         "env": cfg.env,
         "services": cfg.services,
-        "auths": cfg.auths,
+        "auths": {
+            label: {**row, **({"username": _names[row["bindingId"]]}
+                              if row.get("bindingId") in _names else {})}
+            for label, row in cfg.auths.items()},
         "missingAuths": cfg.missing_auths,
         "carry": cfg.carry,
         "carryDefaults": cfg.carry_defaults,
@@ -727,20 +809,97 @@ async def _preview_response(db: DbSession, *, user, scen, ctx,
     # 参与者(映射来源第一步):步骤引用到的声明标签逐个列出 —— 解析到的
     # 条目,或 null(缺口只展示不抛;真拒在派发 participant_unmapped)。
     # 没有参与者的场景不带这个键(响应形状不变)。
-    _declared = participants_svc.resolve_labels(
-        definition_from_payload(scen.payload or {}))
+    # 第三步第三片:每行另带 —— 哪几步用到(steps / hooks)、这一格的身份由
+    # 谁定(source:exec_config = 生效执行配置行的映射 / request_override =
+    # 本次请求的临时调整;缺口为 null)、调整前执行配置里的原条目
+    # (originalIdentity,只有调整过的行带;null = 原来是缺口)、这一格实际
+    # 取到的账户(account;取不到为 null —— 缺口或所选池里没有)。
+    _defn = definition_from_payload(scen.payload or {})
+    _declared = participants_svc.resolve_labels(_defn)
+    _locations = participants_svc.ref_locations(_defn)
+    _originals = {row["label"]: row["originalIdentity"]
+                  for row in ctx.participant_override_rows}
     _refs = set(ctx.auth_aliases)
-    _participants = [
-        {"key": key, "display": display, "service": service, "label": label,
-         "identity": ctx.participant_map.get(label)}
-        for label, (key, display, service) in sorted(_declared.items())
-        if label in _refs]
+    _participants = []
+    for label, (key, display, service) in sorted(_declared.items()):
+        if label not in _refs:
+            continue
+        identity = ctx.participant_map.get(label)
+        _auth = cfg.auths.get(label) or {}
+        _row = {
+            "key": key, "display": display, "service": service, "label": label,
+            "identity": identity,
+            "steps": list(_locations.get(label, {}).get("steps", [])),
+            "hooks": list(_locations.get(label, {}).get("hooks", [])),
+            "source": (None if identity is None else
+                       "request_override" if label in _originals
+                       else "exec_config"),
+            "account": ({"id": _auth["bindingId"],
+                         "username": _names.get(_auth["bindingId"]),
+                         "envId": _auth["envId"],
+                         "isDefault": _auth["isDefault"]}
+                        if _auth.get("bindingId") in _names else None)}
+        if label in _originals:
+            _row["originalIdentity"] = _originals[label]
+        _participants.append(_row)
     if _participants:
         out["participants"] = _participants
     if raw:
         # carry 关闭要显式可辨:空对象不等于「未配置 carry」
         out["carrySkipped"] = True
     return out
+
+
+@router.get("/participant-candidates")
+async def participant_candidates(
+    user: CurrentUser, db: DbSession,
+    scenario_id: Annotated[str, Query(alias="scenarioId", min_length=3,
+                                      max_length=128)],
+    key: Annotated[str, Query(min_length=1, max_length=32)],
+    service: Annotated[str, Query(min_length=1, max_length=128)],
+    credential_source: Annotated[
+        Literal["personal", "project"] | None,
+        Query(alias="credentialSource")] = None,
+) -> dict:
+    """一个「参与者 × 服务」这一次能选哪些身份条目(第三步第三片,Q05;
+    实现 ``participants.candidates``):运行弹窗「补齐」抽屉与画布「检查此步」
+    取数。
+
+    候选 = 同基础服务上的全部登记条目,每个按**这次执行的凭证池**取用一次
+    (取得到带账户与登录口;取不到标 account_missing / account_ambiguous);
+    ``poolAccounts`` = 这个系统下所选池里的全部账户(候选为空而它不为空 =
+    「账户登记好了、还没有身份条目指向它」)。JWT 专属(令牌面没有这个交互
+    面);读闸同生效预览(读不到 404,不泄露存在性)。``credentialSource=
+    project`` 同执行:须是场景所属普通项目的成员,否则 409
+    ``credential_source_invalid``。声明的「参与者 × 服务」不在场景里 404
+    ``participant_not_declared``。不带口令、不带账号扩展字段。"""
+    from ..services import participants as participants_svc
+    from ..services.execution_context import can_use_project_credentials
+    from ..services.run_dispatcher import definition_from_payload
+    from ._ownership import can_read_scenario_row
+
+    scen = await scenario_store.get_row(db, scenario_id)
+    if scen is None or not await can_read_scenario_row(db, user, scen):
+        raise HTTPException(404, detail={"code": "scenario_not_found",
+                                         "message": f"scenario not found: {scenario_id}"})
+    cred_project_id = None
+    if credential_source == "project":
+        if await can_use_project_credentials(db, user.id, scen.project_id):
+            cred_project_id = scen.project_id
+        else:
+            raise HTTPException(409, detail={
+                "code": "credential_source_invalid",
+                "message": "项目凭证只能用于你所在普通项目的场景"})
+    try:
+        return await participants_svc.candidates(
+            db, definition=definition_from_payload(scen.payload or {}),
+            key=key, service=service, user_id=user.id,
+            cred_project_id=cred_project_id)
+    except KeyError:
+        raise HTTPException(404, detail={
+            "code": "participant_not_declared",
+            "message": (f"参与者 {key} 在服务 {service} 上不是该场景声明的"
+                        f"参与者")}) from None
 
 
 @router.post("/preview")
@@ -755,6 +914,9 @@ async def preview_effective_config(
     —— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台
     默认**(显式链位不承载,ADR-0003 #21)。
     绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。
+    ``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整
+    ``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;
+    令牌面不得携带(422),不合法 409 ``participant_override_invalid``。
     解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、
     预检同码同明细。
     执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。
@@ -765,11 +927,12 @@ async def preview_effective_config(
     bindings_raw, has_request_bindings = _preview_request_bindings(body)
     sch, scheme_b, raw = await _preview_scheme(db, scen.scenario_id, body)
     req_exec, cred_src, exec_mode = _preview_exec_choice(principal, body)
+    req_overrides = _preview_participant_overrides(principal, body)
     ctx = await _resolve_preview_context(
         db, principal=principal, user=user, scen=scen, sch=sch,
         bindings_raw=bindings_raw, has_request_bindings=has_request_bindings,
         scheme_b=scheme_b, req_exec=req_exec, exec_mode=exec_mode,
-        cred_src=cred_src)
+        cred_src=cred_src, req_overrides=req_overrides)
     return await _preview_response(db, user=user, scen=scen, ctx=ctx, raw=raw)
 
 
@@ -800,6 +963,27 @@ def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
         # M1:先拒「携带配方」(不依赖场景/方案,尽早失败;graph 一并拒,
         # D20:令牌请求带 graph 一律 422)
         _reject_inbound_recipe(body)
+    # 请求级的临时调整(第三步第三片):只有库场景的单场景路径解析它 ——
+    # 临时调用没有场景声明的参与者,编排图逐单元取各自执行配置的映射
+    # (与 graph 显式携带执行配置 409 exec_config_unsupported 同一个先例:
+    # 静默丢弃会制造「看似生效」的假象)
+    if body.participant_overrides:
+        if body.steps is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "participant_overrides_unsupported",
+                    "message": "临时调用(steps)没有场景声明的参与者,不接受"
+                               "临时调整(participantOverrides)",
+                })
+        if body.graph is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "participant_overrides_unsupported",
+                    "message": "编排(graph)的参与者按单元取各自执行配置的映射,"
+                               "不支持请求级的临时调整(participantOverrides)",
+                })
     # P3 临时调用:scenarioId 与 steps 二选一
     if (body.scenario_id is None) == (body.steps is None):
         raise HTTPException(

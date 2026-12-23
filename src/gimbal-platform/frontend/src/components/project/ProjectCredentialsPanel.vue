@@ -6,7 +6,12 @@
      —— 登录地址在环境×系统实例,装载在身份条目;一处改密所有装载
      同时生效。行卡对齐个人凭证页语言(username mono 领衔 + 默认 chip +
      类型徽章 + 引用计数);操作「测试」一键 + ⋯ 菜单(与 Auths 同构);
-     拨测走共享 CredentialTestDialog;删除走 confirmAction。 -->
+     拨测走共享 CredentialTestDialog;删除走 confirmAction。
+     2026-12-23(维护动线收尾,页面稿 P02):列表按系统 / 环境 / 凭证类型筛选 +
+     搜索(客户端过滤,与「我的凭证」同一套口径);资源检查区「登记凭证」带过来
+     的预填(系统 / 标签)在挂载时打开登记表单,表单关了发 prefill-done 回来源;
+     行上的引用计数点开反查(GET /projects/{id}/credentials/{cid}/references,
+     侧板与「我的凭证」共用 CredentialRefsSheet)。 -->
 <template>
   <div class="pcp" data-testid="project-credentials">
     <div class="head">
@@ -22,6 +27,33 @@
     <p class="hint">
       项目共享的登录账户:手动执行可切换为项目凭证,项目集成默认用它;成员看不到明文。
     </p>
+    <div
+      v-if="!loading && !loadError && rows.length" class="slib-toolbar pcp-filters"
+      data-testid="prj-cred-filters"
+    >
+      <input
+        v-model="search" class="slib-search" placeholder="搜索 username / system"
+        data-testid="prj-cred-search"
+      />
+      <!-- 客户端过滤:系统取值来自已加载数据,环境选项与表单共用(与「我的凭证」同) -->
+      <select v-model="systemFilter" class="slib-search pcp-select" aria-label="按系统筛选" data-testid="prj-cred-filter-system">
+        <option value="">全部系统</option>
+        <option v-for="s in systemOptions" :key="s" :value="s">{{ s }}</option>
+      </select>
+      <select v-model="envFilter" class="slib-search pcp-select" aria-label="按环境筛选" data-testid="prj-cred-filter-env">
+        <option value="">全部环境</option>
+        <option v-for="e in envs" :key="e.id" :value="String(e.id)">{{ e.name }}</option>
+      </select>
+      <span class="svc-stats tight">
+        <button
+          v-for="t in TT_FILTERS" :key="t" type="button" class="svc-chip"
+          :class="{ on: typeFilter === t }" :data-testid="`prj-cred-tt-filter-${t}`"
+          @click="typeFilter = t"
+        >{{ t === 'all' ? '全部类型' : t }}</button>
+      </span>
+      <button v-if="hasFilter" type="button" class="svc-link" data-testid="prj-cred-filter-clear" @click="clearFilters">清除筛选</button>
+      <span class="muted pcp-count" data-testid="prj-cred-filter-count">{{ filtered.length }} / {{ rows.length }}</span>
+    </div>
     <p v-if="loading" class="hint">加载中…</p>
     <div v-else-if="loadError" class="empty-cta" data-testid="prj-cred-load-error">
       <p>项目凭证读取失败 —— 不代表没有账户。</p>
@@ -30,6 +62,10 @@
     <div v-else-if="!rows.length" class="empty-cta" data-testid="prj-cred-empty">
       <p>尚未登记项目账户 —— 成员执行将各自使用个人凭证。</p>
       <Button v-if="canManage" variant="outline" size="sm" @click="openCreate">+ 登记账户</Button>
+    </div>
+    <div v-else-if="!filtered.length" class="empty-cta" data-testid="prj-cred-nomatch">
+      <p>没有符合筛选条件的账户。</p>
+      <Button variant="outline" size="sm" data-testid="prj-cred-nomatch-clear" @click="clearFilters">清除筛选</Button>
     </div>
     <div v-else class="lib-card">
       <table class="slib-table">
@@ -44,7 +80,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="c in rows" :key="c.id" :data-testid="`prj-cred-${c.id}`" class="cred-row">
+          <tr v-for="c in filtered" :key="c.id" :data-testid="`prj-cred-${c.id}`" class="cred-row">
             <td>
               <div class="cell-slot">
                 <span class="mono slot-name">{{ c.username }}</span>
@@ -63,8 +99,20 @@
             </td>
             <td>
               <div class="cell-refs">
-                <span v-if="c.identityRefCount" class="svc-chip ref-chip">{{ c.identityRefCount }} 条目</span>
-                <span v-if="c.scenarioRefCount" class="svc-chip ref-chip">{{ c.scenarioRefCount }} 场景</span>
+                <!-- 引用方向:身份条目按 ref 装载本账户;场景经条目取到 —— 点开反查
+                     (数据取项目池的端点,侧板与「我的凭证」共用 CredentialRefsSheet) -->
+                <button
+                  v-if="c.identityRefCount" type="button" class="svc-chip"
+                  :data-testid="`prj-cred-refs-${c.id}`"
+                  :title="`${c.identityRefCount} 个身份条目 ref 本账户 — 点击反查`"
+                  @click="openRefs(c)"
+                >{{ c.identityRefCount }} 条目</button>
+                <button
+                  v-if="c.scenarioRefCount" type="button" class="svc-chip"
+                  :data-testid="`prj-cred-refs-scenario-${c.id}`"
+                  :title="`${c.scenarioRefCount} 个场景引用装载本账户的条目,点击反查`"
+                  @click="openRefs(c)"
+                >{{ c.scenarioRefCount }} 场景</button>
                 <span v-if="!c.identityRefCount && !c.scenarioRefCount" class="muted unref">未被引用</span>
               </div>
             </td>
@@ -133,6 +181,17 @@
       @update:open="testOpen = $event"
       @retest="onRetest"
     />
+
+    <!-- 被引用反查侧板(与个人凭证页共享件)。项目池的删除不按引用拦截
+         (依赖它的实例下次执行暂停),没有个人页那条底部预警 -->
+    <CredentialRefsSheet
+      :open="refsOpen"
+      :title="refsTitle"
+      :loading="refsLoading"
+      :data="refsData"
+      :env-name="envName"
+      @update:open="refsOpen = $event"
+    />
   </div>
 </template>
 
@@ -146,13 +205,13 @@
  * 表单与个人凭证页共用 components/credential/CredentialForm.vue(多用户
  * 执行改造第一批,台账 §3.99);patch 只带改动的键。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
-  createProjectCredential, listProjectCredentials, patchProjectCredential,
-  removeProjectCredential, setProjectCredentialDefault,
+  createProjectCredential, getProjectCredentialReferences, listProjectCredentials,
+  patchProjectCredential, removeProjectCredential, setProjectCredentialDefault,
   testProjectCredential, type ProjectCredentialRow,
 } from '@/api/project_credentials'
-import type { AuthSession, AuthSessionPatchIn } from '@/api/auth_sessions'
+import type { AuthReferences, AuthSession, AuthSessionPatchIn } from '@/api/auth_sessions'
 import { credentialRowActions } from '@/utils/rowCaps'
 import type { CredentialMenuItem } from '@/utils/rowCaps'
 import { listEnvironments } from '@/api/environments'
@@ -160,8 +219,9 @@ import { listServices } from '@/api/services'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
-import CredentialTestDialog from '@/components/credential/CredentialTestDialog.vue'
 import CredentialForm from '@/components/credential/CredentialForm.vue'
+import CredentialRefsSheet from '@/components/credential/CredentialRefsSheet.vue'
+import CredentialTestDialog from '@/components/credential/CredentialTestDialog.vue'
 import { blankCredentialValues, type CredentialFormValues } from '@/components/credential/credentialForm'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -169,11 +229,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 const props = defineProps<{
   project: { id: number }
+  /** 资源检查区「登记凭证」带过来的预填(实例的系统与当前标签):挂载时
+   *  按它打开登记表单;表单关了(保存或取消)发 prefill-done,由模块切回来源 */
+  prefill?: { system: string; envId: number } | null
   /** 能否维护(表 C credential.manage,父级按项目 context 传入;归档起
    *  由投影冻结为假)。只决定出不出「登记账户」与「登录地址」列 —— 行上的
    *  测试 / ⋯ 菜单读行能力位(授权体系切片 2c)。 */
   canManage?: boolean
 }>()
+const emit = defineEmits<{ 'prefill-done': [] }>()
 
 /** token_type → 徽标配色档(与个人凭证页同族) */
 const ttClass: Record<string, string> = {
@@ -181,6 +245,32 @@ const ttClass: Record<string, string> = {
 }
 
 const rows = ref<ProjectCredentialRow[]>([])
+
+// ── 筛选(客户端过滤;项目池接口一次给全量,没有分页参数)──────────────
+const TT_FILTERS = ['all', 'Bearer', 'Basic', 'Cookie', 'Authorization'] as const
+const search = ref('')
+const systemFilter = ref('')
+const envFilter = ref('')
+const typeFilter = ref<(typeof TT_FILTERS)[number]>('all')
+const hasFilter = computed(() => Boolean(
+  search.value.trim() || systemFilter.value || envFilter.value || typeFilter.value !== 'all'))
+const systemOptions = computed<string[]>(() =>
+  [...new Set(rows.value.map((r) => r.system).filter(Boolean))].sort())
+/** 成员视图的 username 是空的(服务端掩码):搜索只按系统命中 */
+const filtered = computed<ProjectCredentialRow[]>(() => {
+  const q = search.value.trim().toLowerCase()
+  return rows.value.filter((c) =>
+    (!q || c.username.toLowerCase().includes(q) || c.system.toLowerCase().includes(q))
+    && (!systemFilter.value || c.system === systemFilter.value)
+    && (!envFilter.value || String(c.envId) === envFilter.value)
+    && (typeFilter.value === 'all' || c.token_type === typeFilter.value))
+})
+function clearFilters(): void {
+  search.value = ''
+  systemFilter.value = ''
+  envFilter.value = ''
+  typeFilter.value = 'all'
+}
 
 /** 行内动作只读行上的能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
 function acts(c: ProjectCredentialRow) {
@@ -215,7 +305,10 @@ const svcSystems = ref<string[]>([])
 const svcLoaded = ref(false)
 /** 表单的系统选项来源之二:列表行出现过的系统(之一是主档;编辑行可能是主档外存量) */
 const knownSystems = computed<string[]>(() =>
-  [...new Set(rows.value.map((r) => r.system).filter(Boolean))])
+  [...new Set([
+    ...rows.value.map((r) => r.system).filter(Boolean),
+    ...(props.prefill?.system ? [props.prefill.system] : []),
+  ])])
 
 const envName = computed(() => (id: number | null) =>
   id == null ? '环境未定' : envNames.value[id] ?? `环境 #${id}`)
@@ -369,8 +462,49 @@ async function remove(c: AuthSession): Promise<void> {
   }
 }
 
+// ── 被引用反查(侧板与个人凭证页共用;数据取项目池的端点)──────────
+const refsOpen = ref(false)
+const refsLoading = ref(false)
+const refsData = ref<AuthReferences | null>(null)
+const refsTarget = ref<AuthSession | null>(null)
+const refsTitle = computed(() => {
+  const t = refsTarget.value
+  if (!t) return ''
+  // 成员视图没有账号(username 掩码):标题用 系统 / 环境名
+  return `被引用 · ${t.username || `${t.system} / ${envName.value(t.envId)}`}`
+})
+function openRefs(c: ProjectCredentialRow): void {
+  refsTarget.value = c
+  refsData.value = null
+  refsOpen.value = true
+  void loadRefs()
+}
+async function loadRefs(): Promise<void> {
+  const t = refsTarget.value
+  if (!t) return
+  refsLoading.value = true
+  try {
+    refsData.value = await getProjectCredentialReferences(props.project.id, t.id)
+  } catch (e) {
+    showError('反查', e)
+    refsData.value = null
+  } finally {
+    refsLoading.value = false
+  }
+}
+
+// ── 预填登记(资源检查区「登记凭证」带系统与标签过来)────────────────
+watch(formOpen, (open) => {
+  if (!open && props.prefill) emit('prefill-done')
+})
+
 onMounted(async () => {
   await load()
+  if (props.prefill) {
+    editing.value = null
+    openForm(blankCredentialValues({
+      system: props.prefill.system, envId: String(props.prefill.envId) }))
+  }
   listEnvironments().then((rows_) => {
     envs.value = rows_.map((e) => ({ id: e.id, name: e.name }))
     envNames.value = Object.fromEntries(rows_.map((e) => [e.id, e.name]))
@@ -387,6 +521,9 @@ onMounted(async () => {
 
 <style scoped>
 .pcp { display: flex; flex-direction: column; gap: 0.5rem; }
+.pcp-filters { flex-wrap: wrap; }
+.pcp-select { width: auto; height: 2.125rem; }
+.pcp-count { font-size: 0.75rem; margin-left: auto; white-space: nowrap; }
 .head { display: flex; align-items: center; gap: 0.5rem; }
 .label { font-size: 0.8125rem; font-weight: 600; color: var(--sl-ink); }
 .hint { margin: 0; color: var(--sl-ink-3); font-size: 0.75rem; }
@@ -424,7 +561,6 @@ onMounted(async () => {
 }
 .tgt-ctx { font-size: 0.6875rem; }
 .cell-refs { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
-.ref-chip { height: auto; min-height: 1.1875rem; padding: 0 0.5rem; font-size: 0.6875rem; cursor: default; }
 .unref { font-size: 0.6875rem; }
 .cell-acts { display: flex; align-items: center; justify-content: flex-end; gap: 0.375rem; }
 .muted { color: var(--sl-ink-3); }

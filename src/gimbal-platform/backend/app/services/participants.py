@@ -193,6 +193,13 @@ def resolve_labels(definition: dict | None) -> dict[str, tuple[str, str, str]]:
             for p in items for service, label in p["services"].items()}
 
 
+def label_index(declared: dict[str, tuple[str, str, str]]) -> dict[tuple[str, str], str]:
+    """(键, 声明服务) → 标签 —— :func:`resolve_labels` 的反查;同一个键在
+    几个服务上就是几条。请求级的临时调整按这一对定位到标签。"""
+    return {(key, service): label
+            for label, (key, _display, service) in declared.items()}
+
+
 # ── 解析(执行链:execution_context 第 ④ 步与令牌范围)────────────
 # 前半(上面)管「声明合不合法、标签是什么」;这里管「标签落到哪个身份
 # 条目」。映射只在执行配置行上(``systems[].participants``,按目录服务
@@ -234,6 +241,60 @@ def referenced_labels(declared: dict, auth_aliases: list[str]) -> set[str]:
     """声明的标签里被引用到的那些(``auth_aliases`` = 注入清单,含
     setup / teardown 的 params;声明了但没人引用的标签不构成缺口)。"""
     return {a for a in auth_aliases if a in declared}
+
+
+def ref_locations(definition: dict | None) -> dict[str, dict]:
+    """声明的标签在定义里被引用的位置 —— 标签 → ``{"steps": [序号…],
+    "hooks": ["setup" | "teardown"…]}``(序号从 1 起、升序;与保存面报错
+    里的「第 N 步」同一个数)。扫描口径同 :func:`_check_steps` 的
+    ``step_auth_refs``(模板引用 + ``call.user`` 直引);setup / teardown
+    条目没有步骤序号,按所在槽记。没人引用的标签不在里面 —— 生效预览的
+    参与者行、候选读面据它说清「哪几步用到这个参与者」。"""
+    defn = definition or {}
+    out: dict[str, dict] = {}
+
+    def _add(label: str, *, step: int | None = None,
+             hook: str | None = None) -> None:
+        loc = out.setdefault(label, {"steps": [], "hooks": []})
+        # 每一步只扫一次、step_auth_refs 自己去重,步骤序号不会重;同一个槽
+        # (setup / teardown)可以有多个条目都引用同一个标签,槽名去重
+        if step is not None:
+            loc["steps"].append(step)
+        if hook is not None and hook not in loc["hooks"]:
+            loc["hooks"].append(hook)
+
+    steps = defn.get("steps")
+    if isinstance(steps, list):
+        for idx, st in enumerate(steps):
+            if isinstance(st, dict):
+                for label in step_auth_refs(st):
+                    _add(label, step=idx + 1)
+    cfg = defn.get("config")
+    if isinstance(cfg, dict):
+        from .auth_ref_scan import scan_auth_aliases
+
+        for slot in ("setup", "teardown"):
+            entries = cfg.get(slot)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if isinstance(entry, dict):
+                    for label in scan_auth_aliases([entry]):
+                        _add(label, hook=slot)
+    return out
+
+
+def override_message(items: list[dict]) -> str:
+    """临时调整指定的条目现在不可用的提示(:func:`stale_targets` 的结果
+    → 文案;与 :func:`stale_message` 同形,话说在「这一次的调整」上)。"""
+    def _one(i: dict) -> str:
+        gone = i["now"] is None
+        return (f"参与者 {i['key']}({i['display']})在服务 {i['service']} 上"
+                f"临时指定的身份条目 {i['target']} "
+                + ("不存在" if gone else f"现在属于服务 {i['now']}"))
+
+    return ("本次的临时调整不可用,请换一个身份条目: "
+            + "、".join(_one(i) for i in items))
 
 
 async def registered_clashes(db: AsyncSession, labels: set[str]) -> list[str]:
@@ -435,6 +496,102 @@ def clash_message(labels: list[str]) -> str:
     return ("以下名字既是场景声明的参与者标签、又是登记的身份条目,无从判断"
             "步骤引用的是哪一个;请改名其一(场景里的参与者键 / 服务名,或"
             "身份条目名): " + "、".join(labels))
+
+
+async def candidates(
+    db: AsyncSession, *, definition: dict | None, key: str, service: str,
+    user_id: int, cred_project_id: int | None = None,
+) -> dict:
+    """一个「参与者 × 服务」这一次能选哪些身份条目(候选读面,第三步第三片;
+    ``GET /runs/participant-candidates`` 的实现,回包即 wire 形状)。
+
+    候选 = 基础服务与声明服务相同的基础服务上的全部登记条目 —— 临时调整
+    只能指到同基础服务的条目(执行配置保存面、解析时核的是同一条规则)。
+    每个条目按**这次执行的凭证池**(执行人个人池,或 ``cred_project_id``
+    的项目池)取用一次,口径与派发硬门同一个 ``_resolve_identities``:
+    取得到的带账户(账号明文 —— 执行人自己的池,与检索面同一个口径;不带
+    口令与账号扩展字段),取不到的标 ``account_missing`` / ``account_ambiguous``。
+    ``loginUrl`` = 这个账户「系统 × 标签」的实例登录口(没有实例行或没配
+    = null:以登录态面引用这个条目的步骤派发时会 409 login_missing)。
+
+    ``poolAccounts`` = 这个系统(基础服务所属的系统)下、所选池里的全部账户
+    —— 候选为空而它不为空,就是「账户登记好了、还没有身份条目指向它」,
+    界面据此把人指去服务注册登记条目,而不是去登记凭证。
+
+    声明的「参与者 × 服务」不存在抛 ``KeyError``(调用面 404)。
+    """
+    from sqlalchemy import select as _select
+
+    from ..models.auth_account import AuthAccount
+    from ..models.service import Service
+    from ..models.system_env_instance import SystemEnvInstance
+    from . import run_prepare
+
+    declared = resolve_labels(definition)
+    label = label_index(declared).get((key, service))
+    if label is None:
+        raise KeyError((key, service))
+    display = declared[label][1]
+    base = (await base_services_of(db, {service})).get(service, service)
+    svc = (await db.execute(_select(Service.system).where(
+        Service.name == base))).first()
+    system = svc.system if svc is not None else None
+    idents = (await db.execute(
+        _select(ServiceIdentity).where(ServiceIdentity.base_service == base)
+        .order_by(ServiceIdentity.alias_name))).scalars().all()
+    names = [i.alias_name for i in idents]
+    picked, _missing, ambiguous = (
+        await run_prepare._resolve_identities(
+            db, user_id, names, cred_project_id=cred_project_id)
+        if names else ({}, [], []))
+    amb = set(ambiguous)
+    acc_ids = sorted({p.account_id for p in picked.values()})
+    accs = ({a.id: a for a in (await db.execute(_select(
+        AuthAccount.id, AuthAccount.username, AuthAccount.env_id,
+        AuthAccount.is_default).where(AuthAccount.id.in_(acc_ids)))).all()}
+        if acc_ids else {})
+    envs = sorted({accs[p.account_id].env_id for p in picked.values()
+                   if p.account_id in accs})
+    urls: dict[int, str] = {}
+    if system is not None and envs:
+        urls = {env: url for env, url in (await db.execute(_select(
+            SystemEnvInstance.env_id, SystemEnvInstance.login_url).where(
+            SystemEnvInstance.system == system,
+            SystemEnvInstance.env_id.in_(envs)))).all() if url}
+    rows: list[dict] = []
+    for i in idents:
+        p = picked.get(i.alias_name)
+        acc = accs.get(p.account_id) if p is not None else None
+        row: dict = {
+            "aliasName": i.alias_name, "display": i.display or None,
+            "envId": i.env_id, "baseService": i.base_service,
+            "refMode": i.ref_mode, "account": None, "problem": None,
+            "loginUrl": None}
+        if acc is None:
+            row["problem"] = ("account_ambiguous" if i.alias_name in amb
+                              else "account_missing")
+        else:
+            row["account"] = {
+                "id": acc.id, "username": acc.username, "envId": acc.env_id,
+                "isDefault": bool(acc.is_default)}
+            row["loginUrl"] = urls.get(acc.env_id)
+        rows.append(row)
+    pool: list[dict] = []
+    if system is not None:
+        pool = [
+            {"id": a.id, "username": a.username, "envId": a.env_id,
+             "isDefault": bool(a.is_default)}
+            for a in (await db.execute(_select(
+                AuthAccount.id, AuthAccount.username, AuthAccount.env_id,
+                AuthAccount.is_default).where(
+                AuthAccount.system == system,
+                run_prepare._pool_clause(user_id, cred_project_id))
+                .order_by(AuthAccount.username, AuthAccount.id))).all()]
+    return {
+        "key": key, "display": display, "service": service, "label": label,
+        "baseService": base, "system": system,
+        "credentialSource": "project" if cred_project_id is not None else "personal",
+        "candidates": rows, "poolAccounts": pool}
 
 
 def has_participant_refs(definition: dict | None) -> bool:

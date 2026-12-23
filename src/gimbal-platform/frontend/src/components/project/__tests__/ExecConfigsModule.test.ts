@@ -17,6 +17,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import ExecConfigsModule from '@/components/project/modules/ExecConfigsModule.vue'
 import ProjectConfigPanel from '@/components/project/ProjectConfigPanel.vue'
+import ProjectCredentialsPanel from '@/components/project/ProjectCredentialsPanel.vue'
 import * as api from '@/api/execConfigs'
 import type { ProjectBehaviors, ProjectContext } from '@/api/projects'
 import type { ExecConfigRow } from '@/api/execConfigs'
@@ -340,13 +341,33 @@ describe('ExecConfigsModule — 页签与项目凭证直达(多用户执行改�
     w.unmount()
   })
 
-  it('资源检查区的「登记」→ 切到项目凭证页签', async () => {
+  it('资源检查区的「登记」→ 切到项目凭证页签并带预填(系统与标签);表单关了 → 切回资源检查', async () => {
     const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
       { tab: 'check' })
-    w.findComponent(ProjectConfigPanel).vm.$emit('go-credentials')
+    w.findComponent(ProjectConfigPanel).vm.$emit('go-credentials', { system: 'fin-service', envId: 7 })
     await flushPromises()
     expect(lastRouter.currentRoute.value.query.tab).toBe('credentials')
     expect(w.find('[data-testid="prj-cred-pool-title"]').exists()).toBe(true)
+    const panel = w.findComponent(ProjectCredentialsPanel)
+    expect(panel.props('prefill')).toEqual({ system: 'fin-service', envId: 7 })
+    // 登记表单关了(保存或取消):回到来源;新登记的账户出现在实例 × 凭证匹配里
+    panel.vm.$emit('prefill-done')
+    await flushPromises()
+    expect(lastRouter.currentRoute.value.query.tab).toBe('check')
+    expect(w.find('[data-testid="prj-check-section"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('带预填进项目凭证页签后自己点别的页签:预填不留着(下次进来不凭空弹登记表单)', async () => {
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, { capabilities: FULL_CAPS }),
+      { tab: 'check' })
+    w.findComponent(ProjectConfigPanel).vm.$emit('go-credentials', { system: 'fin-service', envId: 7 })
+    await flushPromises()
+    await w.find('[data-testid="prj-xc-tab-check"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-testid="prj-xc-tab-credentials"]').trigger('click')
+    await flushPromises()
+    expect(w.findComponent(ProjectCredentialsPanel).props('prefill')).toBeNull()
     w.unmount()
   })
 })

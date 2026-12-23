@@ -486,17 +486,24 @@ class TestForeignExecutionDesensitized:
             json={"name": "ds", "rows": [{"amount": 1, "password": "pw"}]})
         ds_id = r.json()["datasetId"]
 
-        # 属主自跑:凭证与敏感列原样进执行
+        # 属主自跑:落库的两份副本(快照 / 任务参数)也不带 config.users
+        # (第二十八轮评审 P1-02:落库的场景载荷副本不分属主一律不带历史
+        # 明文;执行链自 v2.10 §11.1 起不吃它);数据集敏感列照旧原样进执行
         kw, snap = await self._run_capture(client, monkeypatch, h_owner, ds_id)
-        assert snap["definition"]["config"]["users"] == _USERS
+        assert not snap["definition"]["config"].get("users")
+        assert not kw["scenario_payload"]["definition"]["config"].get("users")
         assert kw["datasets"][0]["rows"][0][1] == {"amount": 1, "password": "pw"}
 
-        # 成员执行人:快照/任务参数无 config.users,数据集敏感列剥
+        # 成员执行人:config.users 同样没有,数据集敏感列剥
         h_ref = await role_headers(client, "ex_ref", role="user")
         kw, snap = await self._run_capture(client, monkeypatch, h_ref, ds_id)
         assert not snap["definition"]["config"].get("users")
         assert not kw["scenario_payload"]["definition"]["config"].get("users")
         assert kw["datasets"][0]["rows"][0][1] == {"amount": 1}
+        # 剥的是副本:场景原件不动(属主导出面照旧带自有明文)
+        r = await client.get("/api/scenarios/sc-w6-ex/draft", headers=h_owner)
+        assert r.status_code == 200, r.text
+        assert r.json()["definition"]["config"]["users"] == _USERS
 
 
 async def test_graph_units_strip_rows_for_foreign_runner(

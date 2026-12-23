@@ -875,6 +875,21 @@
                 <span class="k">条目展示名</span>
                 <span class="v">{{ a.display || '—' }}</span>
               </div>
+              <div>
+                <!-- 场景引用数(页面稿 P03「引用数」;列表随行下发,模板引用才算):
+                     点开反查侧板看是哪些场景(可见依赖) -->
+                <span class="k">场景引用</span>
+                <span class="v">
+                  <button
+                    v-if="a.scenarioRefCount" type="button" class="chip refs-chip"
+                    :data-testid="`face-refs-${a.aliasName}`"
+                    :title="`${a.scenarioRefCount} 个场景的模板引用了这个条目 — 点击查看`"
+                    @click="openAliasRefs(a)"
+                  >{{ a.scenarioRefCount }} 场景</button>
+                  <span v-else-if="a.scenarioRefCount === 0" class="alias-refs-none">未被引用</span>
+                  <span v-else class="alias-refs-none">—</span>
+                </span>
+              </div>
             </div>
             <div v-if="accountFieldsOf(drawer.svc, a).length" class="alias-fields">
               <span class="env-label">默认字段:</span>
@@ -921,6 +936,18 @@
         </Button>
       </footer>
     </aside>
+
+    <!-- 条目的被引用反查侧板(与凭证两页共用 CredentialRefsSheet):首段是这个
+         条目自己的引用规则,其后是引用了它的场景;读不到的场景只计数 -->
+    <CredentialRefsSheet
+      :open="aliasRefsOpen"
+      :title="aliasRefsTitle"
+      :loading="aliasRefsLoading"
+      :data="aliasRefsData"
+      :env-name="refsEnvName"
+      :description="ALIAS_REFS_DESC"
+      @update:open="aliasRefsOpen = $event"
+    />
   </section>
 </template>
 
@@ -945,19 +972,20 @@ import {
   type ServiceRow, type InstanceRow,
 } from '@/api/services'
 import {
-  listAliases, createAlias, patchAlias, deleteAlias,
+  listAliases, createAlias, patchAlias, deleteAlias, getAliasReferences,
   type ServiceAliasRow,
 } from '@/api/service-aliases'
 import {
   listAll as listAllAuths, setDefault as setDefaultAuth,
   testConnection,
-  type AuthSession, type TestResult,
+  type AuthReferences, type AuthSession, type TestResult,
 } from '@/api/auth_sessions'
 import { confirmAction } from '@/utils/confirmAction'
 import { useAliasCache } from '@/utils/alias-cache'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
 import { toast } from '@/utils/toast'
 import ServiceBindingEditor from '@/components/carry/ServiceBindingEditor.vue'
+import CredentialRefsSheet from '@/components/credential/CredentialRefsSheet.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -1770,9 +1798,29 @@ async function pingEndpoint(): Promise<void> {
   }
 }
 
+/** 共享登录入口保存前的确认(页面稿 P03「若操作要修改共享登录入口,先显示影响
+ *  范围」;维护动线收尾片 2,台账 §3.151):登录口是 (系统, 环境) 的部署事实,同系统
+ *  的服务在本环境共用一份 —— 改它之前把一并生效的服务列出来。只在登录口真的改了、
+ *  且同系统还有别的服务时问:原样保存、只改版本线 / 备注 / API 地址的不问;系统只有
+ *  一个服务时这份事实没别人共用,也不问。两条保存路径(「保存实例配置」与底部的
+ *  「保存配置变更」)都先过这里,取消则什么都不写。 */
+async function confirmSharedLoginChange(): Promise<boolean> {
+  const f = instForm.value
+  const before = (instOf(f.system, f.envId)?.loginUrl ?? '').trim()
+  if (f.loginUrl.trim() === before) return true
+  const names = siblingNames(f.system)
+  if (!names.some((n) => n !== drawer.value?.svc.name)) return true
+  return confirmAction(
+    `登录口由「${f.system} × ${envNameOf(f.envId)}」的服务共享,保存后同系统的 ${names.length} 个服务一并改用新地址:${names.join('、')}。已托管的凭据此后拨测打到新地址;登录地址变了,存量口令可能需要在凭证里重录。`,
+    '修改共享登录入口',
+    { confirmButtonText: '保存' },
+  )
+}
+
 async function saveInstance(): Promise<void> {
   instFormError.value = ''
   const f = instForm.value
+  if (!(await confirmSharedLoginChange())) return
   instSaving.value = true
   try {
     await putInstance(f.system, f.envId, {
@@ -1791,6 +1839,7 @@ async function saveInstance(): Promise<void> {
 async function saveDrawerConfig(): Promise<void> {
   const d = drawer.value
   if (!d) return
+  if (!(await confirmSharedLoginChange())) return
   savingDrawer.value = true
   drawerError.value = ''
   try {
@@ -1814,6 +1863,37 @@ async function saveDrawerConfig(): Promise<void> {
     drawerError.value = msg(e)
   } finally {
     savingDrawer.value = false
+  }
+}
+
+// ── 条目的被引用反查(维护动线收尾片 2,页面稿 P03「引用数 / 列出可见依赖」;
+// 台账 §3.151):侧板与凭证两页共用,数据取条目自己的反查端点 ──────────
+const ALIAS_REFS_DESC = '场景的模板或 config.users 快照引用了这个条目;场景经它取到凭据'
+const aliasRefsOpen = ref(false)
+const aliasRefsLoading = ref(false)
+const aliasRefsData = ref<AuthReferences | null>(null)
+const aliasRefsTarget = ref<ServiceAliasRow | null>(null)
+const aliasRefsTitle = computed(() => `被引用 · ${aliasRefsTarget.value?.aliasName ?? ''}`)
+const refsEnvName = (id: number | null): string =>
+  id == null ? '环境未定' : envNameOf(id)
+function openAliasRefs(a: ServiceAliasRow): void {
+  aliasRefsTarget.value = a
+  aliasRefsData.value = null
+  aliasRefsOpen.value = true
+  void loadAliasRefs()
+}
+async function loadAliasRefs(): Promise<void> {
+  const a = aliasRefsTarget.value
+  if (!a) return
+  aliasRefsLoading.value = true
+  try {
+    aliasRefsData.value = await getAliasReferences(a.aliasName)
+  } catch (e) {
+    // 失败 ≠ 没有引用:侧板空着,错误走 toast(不显示成「无场景引用」)
+    aliasRefsData.value = null
+    toast.error(`反查失败:${msg(e)}`)
+  } finally {
+    aliasRefsLoading.value = false
   }
 }
 
@@ -2294,6 +2374,9 @@ onMounted(async () => {
 .alias-grid .k { font-size: 0.625rem; color: var(--sl-ink-3); }
 .alias-grid .v { font-size: 0.75rem; color: var(--sl-ink); }
 .alias-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 0.375rem; }
+.refs-chip { cursor: pointer; font-family: inherit; }
+.refs-chip:hover { color: var(--sl-accent); background: var(--sl-accent-soft); }
+.alias-refs-none { color: var(--sl-ink-3); }
 .drawer-foot {
   display: flex; align-items: center; gap: 0.5rem;
   padding: 0.625rem 1.25rem; border-top: 1px solid var(--sl-line);

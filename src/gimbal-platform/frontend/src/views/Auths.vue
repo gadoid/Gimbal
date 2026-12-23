@@ -398,67 +398,26 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <!-- ── 被引用反查侧板(重构 §1.2/§1.3:条目 ref + 场景)─────────
-         原型 H-auths-v2 = 右侧滑入面板:用 Sheet(side=right)。 -->
-    <Sheet :open="refsOpen" @update:open="refsOpen = $event">
-      <SheetContent
-        side="right"
-        class="flex w-[28.75rem] max-w-[92vw] flex-col gap-0 p-0 sm:max-w-[28.75rem]"
-        data-testid="refs-sheet"
-      >
-        <SheetHeader class="border-b border-signal-line px-4 py-3">
-          <SheetTitle class="text-left">被引用 · {{ refsTarget?.username }}</SheetTitle>
-          <SheetDescription class="text-left">
-            身份条目按 ref 装载本账户;场景经条目取到凭据(§1.4)
-          </SheetDescription>
-        </SheetHeader>
-        <div class="flex-1 overflow-y-auto px-4 py-3 text-caption">
-          <p v-if="refsLoading" class="m-0 py-4 text-center text-muted-foreground">扫描引用中…</p>
-          <template v-else-if="refsData">
-            <h4 class="m-0 mb-1.5 text-label font-semibold text-signal-ink">
-              身份条目({{ refsData.identityRefs.length }})
-            </h4>
-            <div v-for="a in refsData.identityRefs" :key="a.aliasName" class="ref-row">
-              <router-link
-                :to="`/service-admin/${encodeURIComponent(a.aliasName)}?tab=credential`"
-                class="mono link"
-              >{{ a.aliasName }}</router-link>
-              <span class="ref-dim">→ {{ a.baseService }} · {{ envName(a.envId) }} · {{ refModeText(a) }}</span>
-            </div>
-            <p v-if="!refsData.identityRefs.length" class="ref-dim m-0">无身份条目装载</p>
-
-            <h4 class="m-0 mb-1.5 mt-4 text-label font-semibold text-signal-ink">
-              场景引用(可见 {{ refsData.scenarioRefs.visible.length }})
-            </h4>
-            <div v-for="v in refsData.scenarioRefs.visible" :key="v.scenarioId" class="ref-row">
-              <router-link :to="`/scenarios/${v.scenarioId}/detail`" class="link">
-                {{ v.name }}
-              </router-link>
-              <span
-                v-for="k in v.kinds"
-                :key="k"
-                class="svc-flag"
-                :class="KIND_TONE[k] ?? 'ink'"
-                :title="kindTitle(k)"
-              >{{ kindLabel(k) }}</span>
-            </div>
-            <p v-if="!refsData.scenarioRefs.visible.length" class="ref-dim m-0">无可见场景引用</p>
-            <p
-              v-if="refsData.scenarioRefs.hidden_count"
-              class="ref-dim m-0 mt-1"
-              data-testid="refs-hidden-count"
-            >另有 {{ refsData.scenarioRefs.hidden_count }} 条不可见(他人私有场景,仅计数不显名)</p>
-
-            <!-- 原型 H-auths-v2 抽屉底部淡红预警:与 DELETE 409 同口径
-                 (本人场景的模板引用才拦截)提前告知,避免撞 409 -->
-            <div v-if="drawerBlocking.length" class="drawer-warn" data-testid="refs-block-warn">
-              <p class="m-0 font-semibold">删除会被拦截:仍有 {{ drawerBlocking.length }} 个本人场景引用(模板)</p>
-              <p class="m-0 mt-0.5">先解除身份条目的 ref,或先清理场景里的模板引用;他人场景与快照不会阻断删除。</p>
-            </div>
-          </template>
+    <!-- ── 被引用反查侧板(重构 §1.2/§1.3:条目 ref + 场景)—— 与项目凭证面板
+         共用 CredentialRefsSheet(2026-12-23 维护动线收尾片);底部的删除拦截
+         预警是个人池独有的,留在本页的 footer 插槽里 ───────────────── -->
+    <CredentialRefsSheet
+      :open="refsOpen"
+      :title="`被引用 · ${refsTarget?.username}`"
+      :loading="refsLoading"
+      :data="refsData"
+      :env-name="envName"
+      @update:open="refsOpen = $event"
+    >
+      <!-- 原型 H-auths-v2 抽屉底部淡红预警:与 DELETE 409 同口径
+           (本人场景的模板引用才拦截)提前告知,避免撞 409 -->
+      <template v-if="drawerBlocking.length" #footer>
+        <div class="drawer-warn" data-testid="refs-block-warn">
+          <p class="m-0 font-semibold">删除会被拦截:仍有 {{ drawerBlocking.length }} 个本人场景引用(模板)</p>
+          <p class="m-0 mt-0.5">先解除身份条目的 ref,或先清理场景里的模板引用;他人场景与快照不会阻断删除。</p>
         </div>
-      </SheetContent>
-    </Sheet>
+      </template>
+    </CredentialRefsSheet>
   </section>
 </template>
 
@@ -471,7 +430,7 @@ import { useAuthSessionsStore } from '@/stores/auth_sessions'
 import { useAuthStore } from '@/stores/auth'
 import {
   getReferences, list as apiList, setDefault as apiSetDefault,
-  type AuthReferences, type AuthSession, type IdentityRefItem, type TestResult,
+  type AuthReferences, type AuthSession, type TestResult,
 } from '@/api/auth_sessions'
 import { listEnvironments } from '@/api/environments'
 import { listServices } from '@/api/services'
@@ -486,17 +445,12 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import CredentialRefsSheet from '@/components/credential/CredentialRefsSheet.vue'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const store = useAuthSessionsStore()
 
-/** 引用类型 → 徽标配色档:模板引用绿、快照(不拦截)灰。 */
-const KIND_TONE: Record<string, string> = {
-  template: 'green',
-  snapshot: 'ink',
-}
 /** token_type → 徽标配色档(与 .svc-flag 同族) */
 const ttClass: Record<string, string> = {
   Bearer: 'blue',
@@ -952,12 +906,6 @@ const drawerBlocking = computed(() => {
   )
 })
 
-function refModeText(a: IdentityRefItem): string {
-  return a.refMode === 'username'
-    ? `ref ${a.refUsername}`
-    : 'ref 默认'
-}
-
 function openRefs(row: AuthSession) {
   refsTarget.value = row
   refsData.value = null
@@ -976,22 +924,6 @@ async function loadRefs() {
   } finally {
     refsLoading.value = false
   }
-}
-
-const KIND_LABELS: Record<string, string> = {
-  template: '模板', snapshot: '快照',
-}
-const KIND_TITLES: Record<string, string> = {
-  template: 'steps 里的 ${auth.<条目名>.*} 模板 — 下次运行会用到',
-  snapshot: 'config.users 的同名快照副本 — 自足,不随账户池轮换',
-}
-
-function kindLabel(k: string): string {
-  return KIND_LABELS[k] ?? k
-}
-
-function kindTitle(k: string): string {
-  return KIND_TITLES[k] ?? k
 }
 
 function openDelete(row: AuthSession) {
@@ -1274,7 +1206,6 @@ onMounted(async () => {
 }
 .more-link:hover { text-decoration: underline; }
 
-/* ── 反查侧板 ─────────────────────────────────────────────── */
 .drawer-warn {
   margin-top: 0.875rem;
   padding: 0.5rem 0.625rem;
@@ -1286,16 +1217,4 @@ onMounted(async () => {
   border-radius: 0.5rem;
 }
 
-.ref-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.1875rem 0;
-  flex-wrap: wrap;
-}
-
-.ref-dim { font-size: 0.6875rem; color: var(--sl-ink-3); }
-
-.link { color: var(--sl-accent); }
-.link:hover { text-decoration: underline; }
 </style>

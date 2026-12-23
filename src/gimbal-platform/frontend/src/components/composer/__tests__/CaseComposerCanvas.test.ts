@@ -9,7 +9,7 @@
  * listAuths)全部 mock — 挂载级测试不碰网络。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { provide, defineComponent, h, ref } from 'vue'
+import { provide, defineComponent, h, reactive, ref } from 'vue'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CaseComposerCanvas from '@/components/composer/CaseComposerCanvas.vue'
@@ -29,6 +29,10 @@ import { useInsertTarget, INSERT_TARGET_KEY } from '@/composables/useInsertTarge
 import { useConstantsStore } from '@/stores/constants'
 import type { ConstantEntry } from '@/types/constants'
 import { fetchQueryViewIndex, fetchQueryViewRows } from '@/api/query-views'
+import type { ComposerDebug } from '@/composables/useComposerDebug'
+import type { EffectiveConfigPreview, ParticipantOverride, PreviewParticipant } from '@/api/runs'
+import { queryHintOf, stepDebugStatus } from '@/utils/composerDebug'
+import type { StepDebugStatus } from '@/utils/composerDebug'
 
 // ── plate 代理 API mock(挂载即触发的:listStrategyKinds/listAuths) ──
 vi.mock('@/api/scenario-composer', () => ({
@@ -378,6 +382,9 @@ type CanvasMountOpts = {
   authDrafts?: Array<{ name: string; baseService: string; envId: number; username: string }>
   /** 参与者声明(config.participants):步骤「执行人」下拉的候选 */
   participants?: ScenarioParticipant[]
+  /** 画布顶部的调试条件(第三步第三片 · 画布):用例给一份假的(真组合式函数
+   *  另有 useComposerDebug.test.ts) */
+  debug?: ComposerDebug | null
 }
 
 /** M3 归一:历史种子把锚点写在 call.view_hints —— 就地上提为
@@ -421,6 +428,7 @@ function mountCanvas(stepsOrOpts: StepView[] | CanvasMountOpts, activeIdx = 0, a
         authDrafts: opts.authDrafts,
         fieldStates: fs.value,
         participants: parts.value,
+        debug: opts.debug,
         'onUpdate:steps': () => {},
         'onUpdate:orchestration': () => {},
         'onUpdate:fieldStates': (v: Record<string, Record<string, FieldState>>) => { fs.value = v },
@@ -5715,6 +5723,242 @@ describe('CaseComposerCanvas — fsMap 位置重映射与回流(复核收口 202
     const canvas = w.findComponent(CaseComposerCanvas)
     const last = canvas.emitted('update:fieldStates')!.at(-1)![0] as any
     expect(last).toEqual({ '0': { '$.orderId': 'carry' } })
+    w.unmount()
+  })
+})
+
+// ── 调试条件(第三步第三片 · 画布;台账 §3.154)────────────────────────
+const dbgDeferred = <T,>() => {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+/** 假的调试条件(画布与 StepDebugPanel 读到的那几个成员):逐步结论走真的纯函数 */
+function fakeDebug(over: {
+  ready?: boolean; stale?: boolean; key?: string
+  query?: Record<string, unknown>
+  preview?: EffectiveConfigPreview | null
+  participants?: ScenarioParticipant[]
+} = {}) {
+  const ready = ref(over.ready ?? true)
+  const stale = ref(over.stale ?? false)
+  const conditionsKey = ref(over.key ?? 'k1')
+  const queryParams = ref<Record<string, unknown>>(
+    over.query ?? { schemeId: 'rs-1', credentialSource: 'personal', execConfigId: 7 })
+  const envNames = ref<Record<number, string>>({ 1: 'SIT' })
+  const preview = ref<EffectiveConfigPreview | null>(over.preview ?? null)
+  const participants = over.participants ?? []
+  const overrides = ref<ParticipantOverride[]>([])
+  const statusOf = (step: StepView, stepIndex: number, identity: string | null) =>
+    stepDebugStatus({ step, stepIndex, identity, participants, envNames: envNames.value },
+      preview.value)
+  return {
+    ready, stale, conditionsKey, queryParams, envNames, preview,
+    conditions: reactive({ execChoice: '7', credentialSource: 'personal', overrides: [] }),
+    stepStatus: statusOf,
+    queryHint: (st: StepDebugStatus) => queryHintOf(st, envNames.value),
+    currentOf: (label: string) => ({
+      identity: preview.value?.participants?.find((p) => p.label === label)?.identity ?? null,
+      source: null,
+    }),
+    overrideOf: (key: string, service: string) =>
+      overrides.value.find((o) => o.key === key && o.service === service),
+    setOverride: (key: string, service: string, identity: string) => {
+      overrides.value = [...overrides.value.filter((o) => !(o.key === key && o.service === service)),
+        { key, service, identity }]
+    },
+    restoreOverride: (key: string, service: string) => {
+      overrides.value = overrides.value.filter((o) => !(o.key === key && o.service === service))
+    },
+    restoreAllOverrides: () => { overrides.value = [] },
+  } as unknown as ComposerDebug
+}
+/** 可取数的步骤(端点 ep-vs:$.a / $.b 带值来源) */
+const dbgStep = (headers: Record<string, string> = {}): StepView => ({
+  kind: 'step', description: 'dbg', endpoint: 'ep-vs',
+  call: { kind: 'call', protocol: 'http', service: 'fin.order', method: 'GET', path: '/x', headers },
+  request: { kind: 'request', body: {} }, strategy: [],
+} as StepView)
+const MAKER: ScenarioParticipant = {
+  key: 'maker', display: '制单人', services: { 'fin.order': 'p-maker-fin-order' },
+}
+const dbgPreview = (partRow: Record<string, unknown>): EffectiveConfigPreview => ({
+  env: { environmentId: 1, environmentSource: 'identity' },
+  services: { 'fin.order': { url: 'http://b0', source: 'alias' } },
+  auths: {}, missingAuths: [], carry: {}, carryDefaults: {},
+  participants: [{
+    key: 'maker', display: '制单人', service: 'fin.order', label: 'p-maker-fin-order',
+    steps: [1], hooks: [], ...partRow,
+  } as unknown as PreviewParticipant],
+})
+/** 顶部换了调试条件(指纹变):画布据它作废在途的取数 */
+const setDebugKey = (debug: ComposerDebug, key: string) => {
+  ;(debug as unknown as { conditionsKey: { value: string } }).conditionsKey.value = key
+}
+const dbgRows = { view: 'v', rows: [{ x: '1', nm: 'r1' }], truncated: false, fetched_at: 'T', cached: false, stale: false }
+
+describe('CaseComposerCanvas — 调试条件(第三步第三片 · 画布)', () => {
+  it('宿主没给调试条件:取数请求不带调试键,没有缺项标识、账户行与取数旁小字(与此前一致)', async () => {
+    const { w } = mountCanvas({ steps: [dbgStep()], scenarioId: 'sc-1' })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(dbgRows)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    const opts = vi.mocked(fetchQueryViewRows).mock.calls.at(-1)![1] as Record<string, unknown>
+    expect(opts).toMatchObject({ scenarioId: 'sc-1', stepIndex: 0 })
+    for (const k of ['schemeId', 'credentialSource', 'execConfigId', 'execConfigMode', 'participantOverrides']) {
+      expect(opts).not.toHaveProperty(k)
+    }
+    expect(w.find('[data-testid^="step-issue-"]').exists()).toBe(false)
+    expect(w.find('[data-testid="step-debug"]').exists()).toBe(false)
+    expect(w.find('[data-testid="vs-query-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('传了调试条件:取数请求带同一组(方案 / 凭证来源 / 执行配置 / 调试期的调整)', async () => {
+    const debug = fakeDebug({
+      query: {
+        schemeId: 'rs-1', credentialSource: 'project', execConfigMode: 'project_default',
+        participantOverrides: [{ key: 'maker', service: 'fin.order', identity: 'qa-temp' }],
+      },
+      preview: dbgPreview({ identity: 'qa-temp', source: 'request_override', originalIdentity: null,
+        account: { id: 11, username: 'maker01', envId: 1, isDefault: false } }),
+      participants: [MAKER],
+    })
+    const s0 = dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })
+    const { w } = mountCanvas({ steps: [s0], scenarioId: 'sc-1', participants: [MAKER], debug })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(dbgRows)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(fetchQueryViewRows).mock.calls.at(-1)![1]).toMatchObject({
+      scenarioId: 'sc-1', stepIndex: 0, queryAlias: 'p-maker-fin-order',
+      schemeId: 'rs-1', credentialSource: 'project', execConfigMode: 'project_default',
+      participantOverrides: [{ key: 'maker', service: 'fin.order', identity: 'qa-temp' }],
+    })
+    w.unmount()
+  })
+
+  it('步骤流的缺项标识:这一步的身份是缺口时亮「!」并点名;身份账户齐备、或有未保存的改动时不出', async () => {
+    const gap = fakeDebug({
+      preview: dbgPreview({ identity: null, source: null, account: null }), participants: [MAKER],
+    })
+    const s0 = dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })
+    const w0 = mountCanvas({ steps: [s0], scenarioId: 'sc-1', participants: [MAKER], debug: gap }).w
+    await flushPromises()
+    const mark = w0.find('[data-testid="step-issue-0"]')
+    expect(mark.exists()).toBe(true)
+    expect(mark.classes()).toContain('gap')
+    expect(mark.attributes('title')).toContain('未匹配身份条目')
+    w0.unmount()
+
+    const ok = fakeDebug({
+      preview: dbgPreview({ identity: 'qa-maker', source: 'exec_config',
+        account: { id: 11, username: 'maker01', envId: 1, isDefault: false } }),
+      participants: [MAKER],
+    })
+    const w1 = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug: ok }).w
+    await flushPromises()
+    expect(w1.find('[data-testid="step-issue-0"]').exists()).toBe(false)
+    w1.unmount()
+
+    const stale = fakeDebug({ stale: true, preview: dbgPreview({ identity: null, source: null, account: null }),
+      participants: [MAKER] })
+    const w2 = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug: stale }).w
+    await flushPromises()
+    expect(w2.find('[data-testid="step-issue-0"]').exists()).toBe(false)
+    w2.unmount()
+  })
+
+  it('当前步骤的账户行与「检查此步」:身份条目 · 账户 · 环境 · 地址逐项列出;缺口那一项带「补齐」', async () => {
+    const debug = fakeDebug({
+      preview: dbgPreview({ identity: 'qa-maker', source: 'exec_config',
+        account: { id: 11, username: 'maker01', envId: 1, isDefault: false } }),
+      participants: [MAKER],
+    })
+    const { w } = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug })
+    await flushPromises()
+    expect(w.find('[data-testid="step-account"]').text()).toBe('qa-maker · maker01')
+    expect(w.find('[data-testid="step-check-list"]').exists()).toBe(false)
+    await w.find('[data-testid="step-check"]').trigger('click')
+    const items = w.findAll('[data-testid^="step-check-item-"]').map((x) => x.text())
+    expect(items.join(' | ')).toContain('身份条目 qa-maker')
+    expect(items.join(' | ')).toContain('账户 maker01 · SIT')
+    expect(items.join(' | ')).toContain('环境 SIT(身份标签)')
+    expect(items.join(' | ')).toContain('地址 http://b0')
+    w.unmount()
+  })
+
+  it('取数旁显示将用的环境与参与者;还不知道(没有生效预览)时不出字', async () => {
+    const known = fakeDebug({
+      preview: dbgPreview({ identity: 'qa-maker', source: 'request_override', originalIdentity: 'qa-old',
+        account: { id: 11, username: 'maker01', envId: 1, isDefault: false } }),
+      participants: [MAKER],
+    })
+    const w0 = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug: known }).w
+    await flushPromises()
+    const hint = w0.find('[data-testid="vs-query-hint"]')
+    expect(hint.text()).toBe('SIT · maker01')
+    expect(hint.attributes('title')).toContain('身份条目 qa-maker(调试期临时指定)')
+    w0.unmount()
+
+    const unknown = fakeDebug({ preview: null, participants: [MAKER] })
+    const w1 = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug: unknown }).w
+    await flushPromises()
+    expect(w1.find('[data-testid="vs-query-hint"]').exists()).toBe(false)
+    w1.unmount()
+  })
+
+  it('已查字段的徽标注明取数那一刻的条件;之后顶部换了调试条件 —— 徽标提示是按原条件取的,不自动重取', async () => {
+    const debug = fakeDebug({
+      preview: dbgPreview({ identity: 'qa-maker', source: 'exec_config',
+        account: { id: 11, username: 'maker01', envId: 1, isDefault: false } }),
+      participants: [MAKER],
+    })
+    const { w } = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug })
+    await flushPromises()
+    vi.mocked(fetchQueryViewRows).mockClear().mockResolvedValue(dbgRows)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    await w.find('tr.vsp-row').trigger('click')
+    await flushPromises()
+    const badge = w.find('.vs-badge')
+    expect(badge.exists()).toBe(true)
+    expect(badge.classes()).not.toContain('changed')
+    expect(badge.attributes('title')).toContain('取数时将用 SIT · maker01')
+
+    setDebugKey(debug, 'k2')                             // 顶部换了调试条件
+    await flushPromises()
+    expect(w.find('.vs-badge').classes()).toContain('changed')
+    expect(w.find('.vs-badge').attributes('title')).toContain('调试条件之后变过')
+    expect(fetchQueryViewRows).toHaveBeenCalledTimes(1)  // 不自动重放
+    w.unmount()
+  })
+
+  it('调试条件变了也是另一次取数:在途的请求作废、弹窗里说明重新取数,不留空白的加载态', async () => {
+    const debug = fakeDebug({ preview: null, participants: [MAKER] })
+    const { w } = mountCanvas({ steps: [dbgStep({ Authorization: '${auth.p-maker-fin-order.token}' })],
+      scenarioId: 'sc-1', participants: [MAKER], debug })
+    await flushPromises()
+    const pend = dbgDeferred<typeof dbgRows>()
+    vi.mocked(fetchQueryViewRows).mockReset().mockImplementationOnce(() => pend.promise)
+    await w.find('.vs-query-btn').trigger('click')
+    await flushPromises()
+    expect(w.find('.vsp-empty').text()).toBe('加载中…')
+    setDebugKey(debug, 'k2')
+    await flushPromises()
+    expect(w.find('.vsp-error-msg').text()).toContain('重新取数')
+    expect(w.find('.vsp-empty').exists()).toBe(false)
+    pend.resolve(dbgRows)
+    await flushPromises()
+    expect(w.find('tr.vsp-row').exists()).toBe(false)   // 旧条件取回的候选不写进来
     w.unmount()
   })
 })

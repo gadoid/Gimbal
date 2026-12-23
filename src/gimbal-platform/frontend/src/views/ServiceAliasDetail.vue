@@ -147,6 +147,19 @@
                         ref 用户名 — 取 username = <code class="mono">{{ row!.refUsername || '?' }}</code> 的账户
                       </template>
                     </td></tr>
+                <!-- 场景引用(页面稿 P03「引用数 / 列出可见依赖」):模板引用这个条目名的
+                     场景数,点开反查侧板 -->
+                <tr v-if="isAliasMode"><th>场景引用</th>
+                    <td data-testid="alias-refs-cell">
+                      <button
+                        v-if="row!.scenarioRefCount" type="button" class="svc-chip refs-chip"
+                        data-testid="alias-refs-open"
+                        :title="`${row!.scenarioRefCount} 个场景的模板引用了这个条目 — 点击查看`"
+                        @click="openRefs(row!)"
+                      >{{ row!.scenarioRefCount }} 场景</button>
+                      <span v-else-if="row!.scenarioRefCount === 0">未被引用</span>
+                      <span v-else>—</span>
+                    </td></tr>
               </tbody>
             </table>
           </div>
@@ -270,7 +283,7 @@
 
             <table class="ov-table mt-2" data-testid="faces-table">
               <thead><tr>
-                <th>身份条目</th><th>环境</th><th>账户装载</th><th>展示名</th>
+                <th>身份条目</th><th>环境</th><th>账户装载</th><th>展示名</th><th>场景引用</th>
                 <th style="width:8.25rem" class="c-center">操作</th>
               </tr></thead>
               <tbody>
@@ -301,6 +314,16 @@
                     >用户名 {{ a.refUsername || '?' }}</span>
                   </td>
                   <td class="mono">{{ a.display || '—' }}</td>
+                  <td>
+                    <button
+                      v-if="a.scenarioRefCount" type="button" class="svc-chip refs-chip"
+                      :data-testid="`face-refs-${a.aliasName}`"
+                      :title="`${a.scenarioRefCount} 个场景的模板引用了这个条目 — 点击查看`"
+                      @click="openRefs(a)"
+                    >{{ a.scenarioRefCount }} 场景</button>
+                    <span v-else-if="a.scenarioRefCount === 0" class="muted">未被引用</span>
+                    <span v-else class="muted">—</span>
+                  </td>
                   <td class="c-center">
                     <div class="row-acts">
                       <button
@@ -376,6 +399,18 @@
 
       </Tabs>
     </template>
+
+    <!-- 条目的被引用反查侧板(与凭证两页、服务注册抽屉共用 CredentialRefsSheet):
+         首段是这个条目自己的引用规则,其后是引用了它的场景;读不到的场景只计数 -->
+    <CredentialRefsSheet
+      :open="refsOpen"
+      :title="`被引用 · ${refsTarget?.aliasName ?? ''}`"
+      :loading="refsLoading"
+      :data="refsData"
+      :env-name="refsEnvName"
+      :description="REFS_DESC"
+      @update:open="refsOpen = $event"
+    />
   </section>
 </template>
 
@@ -391,12 +426,15 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import ServiceBindingEditor from '@/components/carry/ServiceBindingEditor.vue'
+import CredentialRefsSheet from '@/components/credential/CredentialRefsSheet.vue'
+import type { AuthReferences } from '@/api/auth_sessions'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
 import { loadCatalogServiceNames, loadCatalogServiceRows } from '@/utils/catalog-services'
 import {
   listAllAliases, listAliases, createAlias, patchAlias, deleteAlias,
+  getAliasReferences,
   type ServiceAliasRow,
 } from '@/api/service-aliases'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
@@ -457,6 +495,36 @@ const systemOf = computed(() =>
 function instOf(system: string, envId: number): InstanceRow | undefined {
   return instances.value.find((i) => i.system === system && i.envId === envId)
 }
+// ── 条目的被引用反查(维护动线收尾片 2,页面稿 P03「引用数 / 列出可见依赖」;
+// 台账 §3.151):概览的「场景引用」与身份条目表的一列都点开这一个侧板 ──────
+const REFS_DESC = '场景的模板或 config.users 快照引用了这个条目;场景经它取到凭据'
+const refsOpen = ref(false)
+const refsLoading = ref(false)
+const refsData = ref<AuthReferences | null>(null)
+const refsTarget = ref<ServiceAliasRow | null>(null)
+const refsEnvName = (id: number | null): string =>
+  id == null ? '环境未定' : envNameOf(id)
+function openRefs(a: ServiceAliasRow): void {
+  refsTarget.value = a
+  refsData.value = null
+  refsOpen.value = true
+  void loadRefs()
+}
+async function loadRefs(): Promise<void> {
+  const a = refsTarget.value
+  if (!a) return
+  refsLoading.value = true
+  try {
+    refsData.value = await getAliasReferences(a.aliasName)
+  } catch (e) {
+    // 失败 ≠ 没有引用:侧板空着(不显示成「无场景引用」),错误走统一提示
+    refsData.value = null
+    showError('反查', e)
+  } finally {
+    refsLoading.value = false
+  }
+}
+
 function envNameOf(envId: number): string {
   return envs.value.find((e) => e.id === envId)?.name ?? `环境#${envId}`
 }

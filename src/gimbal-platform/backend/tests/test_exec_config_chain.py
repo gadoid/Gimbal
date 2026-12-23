@@ -880,3 +880,24 @@ async def test_carry_removal_pointer_write_validation(client):
             ExecConfig.principal_id == await _uid("ec_rp"),
             ExecConfig.name == "ok-rm"))).scalar_one()
     assert row.payload["systems"][0]["carryRemovals"] == ["/headers/legacy"]
+
+
+def test_choice_of_row_carries_the_row_project():
+    """装载结果带行所属的项目(``ExecConfigChoice.project_id``;第二十八轮评审
+    P1-01 —— 派发内的装载缓存按行复用内容,靠它核对「这一行确实属于当前
+    项目」):项目行带它的项目;个人行为 None;造出来的行没有这一列也按 None。
+    不连库。"""
+    from types import SimpleNamespace
+
+    from app.services.exec_config import choice_of_row
+
+    row = SimpleNamespace(id=5, name="cfg", is_default=False,
+                          principal_id=None, project_id=910,
+                          payload={"systems": []}, revision=3)
+    assert choice_of_row(row, explicit=True).project_id == 910
+    assert choice_of_row(row, explicit=True).scope == "project"
+    row.principal_id, row.project_id = 7, None            # 个人行
+    choice = choice_of_row(row, explicit=False)
+    assert (choice.project_id, choice.scope) == (None, "personal")
+    del row.project_id                                    # 没有这一列的行
+    assert choice_of_row(row, explicit=False).project_id is None

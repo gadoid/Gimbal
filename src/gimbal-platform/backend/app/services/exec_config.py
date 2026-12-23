@@ -93,6 +93,10 @@ class ExecConfigChoice:
     # (EMPTY_CHOICE / 造出来的行没有这一列)。
     revision: int | None = None
     projection: dict | None = None
+    # 行所属的项目(项目行;个人行为 None)。派发内的装载缓存按行复用内容时
+    # 用它核对「这一行确实属于当前项目」—— 显式选到别的项目的行照旧拒,
+    # 不因为行内容已经在缓存里就放过去。
+    project_id: int | None = None
 
 
 EMPTY_CHOICE = ExecConfigChoice(
@@ -197,7 +201,8 @@ def choice_of_row(row: ExecConfig, *, explicit: bool) -> ExecConfigChoice:
                else "project"),
         # 修订号与投影与上面摊平的内容同出这一行(快照不再二次读)
         revision=(int(_rev) if _rev is not None else None),
-        projection=execution_projection(row))
+        projection=execution_projection(row),
+        project_id=getattr(row, "project_id", None))
 
 
 async def can_use_project_config(

@@ -152,7 +152,8 @@ describe('ProjectConfigPanel — 普通项目', () => {
     const w = mountPanel()
     await flushPromises()
     await w.find('[data-testid="prj-inst-reg-fin"]').trigger('click')
-    expect(w.emitted('go-credentials')).toHaveLength(1)
+    // 载荷 = 实例的系统与当前标签(项目凭证页按它预填登记表单,页面稿 P02)
+    expect(w.emitted('go-credentials')).toEqual([[{ system: 'fin', envId: 7 }]])
     w.unmount()
   })
 

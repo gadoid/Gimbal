@@ -27,13 +27,16 @@ export interface PrecheckLineItem {
   payload: { selection: DataSetSelection[]; opts: RunConfirmOpts } | null
 }
 
-/** 展示文字的一行(卡片上「预检未过」逐行的原因;href = 去处的链接) */
+/** 展示文字的一行(卡片上「预检未过」逐行的原因;href = 去处的链接;
+ *  action = 页内动作 —— fill-participants = 打开参与者「补齐」抽屉(第三步
+ *  第三片,运行弹窗里才有;链接由宿主渲染成按钮) */
 export interface BlockLine {
   key: string
   text: string
   testid?: string
   href?: string | null
   link?: string
+  action?: 'fill-participants'
 }
 
 /** 视图侧的三个出处:链接只指当前视图里可达的地方 */
@@ -44,6 +47,14 @@ export interface RunnerLineCtx {
   runProjectId: () => number | null
   /** 执行配置行(参与者缺口那行点名当时预检所带的配置) */
   execConfigs: () => ExecConfigRow[]
+  /** 运行弹窗里带了参与者明细表(第三步第三片,可就地补齐):参与者缺口的
+   *  去处先给「就地补齐」(仅本次使用),去执行配置另作长久之计。执行器的
+   *  右栏没有这张表(队列条不带临时调整),不给 */
+  canAdjustParticipants?: () => boolean
+  /** 就地补齐是哪一种(第三步第三片):缺省 = 运行弹窗的「仅本次使用」;
+   *  'debug' = 画布顶部调试条的「调试期间使用」(当前场景编辑期间保留)——
+   *  同一个动作,话不一样 */
+  adjustMode?: 'submission' | 'debug'
 }
 
 /** 这条选的是自建方案(右栏对它只给只读摘要:绑定与参数都改不了,
@@ -87,6 +98,21 @@ function participantGapLine(
     ? ctx.execConfigs().find((c) => c.id === effectiveId)?.name ?? ''
     : ''
   const byScheme = p.execConfigSource === 'scheme'
+  // 运行弹窗里能就地补齐(第三步第三片):先给页内动作 —— 「仅本次使用」顶上,
+  // 长久的绑定仍去执行配置(去处的链接照旧给)
+  const where = byScheme ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : '/profile/exec-configs'
+  const goLabel = byScheme ? '去方案工作台改固定 ↗'
+    : (mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗')
+  if (ctx.canAdjustParticipants?.()) {
+    return {
+      key: 'participants', testid: 'runner-participant-gaps',
+      text: `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected}`
+      + (ctx.adjustMode === 'debug'
+        ? ' —— 就地补齐(调试期间使用,不改执行配置、不写入场景),或去执行配置里为「参与者 × 服务」指定条目'
+        : ' —— 在「参与者」里就地补齐(仅本次使用,不改执行配置),或去执行配置里为「参与者 × 服务」指定条目'),
+      href: where, link: goLabel, action: 'fill-participants',
+    }
+  }
   return {
     key: 'participants', testid: 'runner-participant-gaps',
     text: mine && byScheme
@@ -95,9 +121,7 @@ function participantGapLine(
         ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};在这套配置里为「参与者 × 服务」指定条目`
         : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected};没显式选配置时用的是项目默认配置`
           + ' —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)',
-    href: byScheme ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : '/profile/exec-configs',
-    link: byScheme ? '去方案工作台改固定 ↗'
-      : (mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗'),
+    href: where, link: goLabel,
   }
 }
 
@@ -131,6 +155,19 @@ export function contextErrorText(item: PrecheckLineItem): string {
       : '执行配置里的参与者绑定已失效'
     return `${err.message ?? fallback}${rejected}`
   }
+  if (err.code === 'participant_override_invalid') {
+    // 请求级的临时调整不合法(第三步第三片):后端的话点名了是哪一项、哪一条
+    // (participants.override_message 等);这里补「怎么办」—— 恢复这一项,或换
+    // 一个条目。场景在选完之后被改过(声明变了 / 步骤不再引用)也落在这里
+    const what: Record<string, string> = {
+      undeclared: '这一项临时调整对不上场景里的参与者(场景可能改过)',
+      duplicate: '同一个参与者临时调整了两次、指向不同的条目',
+      unreferenced: '调整的参与者没有被任何步骤引用,调整不生效(场景可能改过)',
+      target: '临时指定的身份条目不可用',
+    }
+    return `${what[err.reason ?? ''] ?? '临时调整不合法'}:${err.message ?? ''}${rejected}`
+      + ';换一个身份条目,或恢复为执行配置的映射'
+  }
   if (err.code === 'scheme_revision_conflict') {
     // 面板手里的方案是打开时的那一份(执行器 = 入队时的快照,弹窗 = 开窗时
     // 取的表):两处都有「刷新方案」键,文字不点「入队」
@@ -147,12 +184,15 @@ export function contextErrorText(item: PrecheckLineItem): string {
 /** 上下文不可用时那条链接的落点与文字(运行面板里能改的不给):组合缺失 → 该
  *  场景的方案工作台;方案自带的绑定失效 → 直达这个方案;参与者绑定失效 →
  *  执行配置(个人配置页;项目默认配置的绑定要项目管理员改,那里进不去,
- *  实际的做法是显式选 / 新建一套自己的配置) */
+ *  实际的做法是显式选 / 新建一套自己的配置);临时调整不合法 → 页内「恢复」
+ *  (contextErrorRestoresOverrides) */
 export function contextErrorFixHref(item: PrecheckLineItem): string | null {
   const err = item.precheck?.contextError
   if (!err) return null
   if (err.code === 'identity_combo_missing') return scenarioSchemesUrl(item.scenarioId)
   if (err.code === 'participant_binding_stale') return '/profile/exec-configs'
+  // 临时调整不合法:页内动作(恢复),不给外链
+  if (err.code === 'participant_override_invalid') return null
   const binding = err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch'
   return binding && !item.payload ? scenarioSchemesUrl(item.scenarioId, item.schemeId) : null
 }
@@ -162,6 +202,12 @@ export function contextErrorFixLabel(item: PrecheckLineItem): string {
   if (code === 'identity_combo_missing') return '去方案工作台重新绑定组合 ↗'
   if (code === 'participant_binding_stale') return '去执行配置里重新绑定 ↗'
   return '去方案工作台改方案的绑定 ↗'
+}
+
+/** 临时调整不合法那一行的页内动作:恢复全部临时调整(运行弹窗里有调整时
+ *  面板据此渲染按钮;与 contextErrorFixHref 互斥 —— 这个码不给外链) */
+export function contextErrorRestoresOverrides(item: PrecheckLineItem): boolean {
+  return item.precheck?.contextError?.code === 'participant_override_invalid'
 }
 
 /** 未过原因逐行(上下文 / 配置两类错误另有专门的两行,不在这里)。次序与

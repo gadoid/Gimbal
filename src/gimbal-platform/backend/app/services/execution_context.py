@@ -38,6 +38,14 @@
 预览只展示);声明的标签与登记条目同名直接抛 ``ParticipantLabelClash``
 —— 那个名字无从判断是哪一个,下游任何一种猜法都可能跑成别人的身份。
 
+请求级的临时调整(第三步第三片,台账 §3.152;Q05):一次发起把某个
+「参与者 × 服务」临时指到另一个身份条目(``participant_overrides``),
+在 ④b 并进参与者映射 —— 之后没有分叉:取用、圈定、令牌范围比的都是并
+进去的最终身份,与执行配置的映射走同一道门;派发时随换算表冻结进快照,
+重跑按首发快照回放。它与数据行 ``@slot`` 指到不同最终身份的冲突在派发段
+拒(Q05 冲突规则,``run_dispatcher._resolve_row_bindings``)。令牌面与临时
+调用不带(入口处拒),编排图逐单元取各自执行配置的映射。
+
 每个事实的冻结时机(Runner 拆分第一步 S2,2026-12-19;台账 §3.118)——
 「冻结」= 这一次执行里该事实的值从此不再变。新鲜发起的库场景(有上下
 文)按派发请求里的先后:
@@ -63,6 +71,7 @@ graph 没有上下文(逐单元物化),派发段不覆写:它的顶层追溯由�
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,8 +94,10 @@ __all__ = [
     "BindingAliasInvalid",
     "ComboMissing",
     "EffectiveContext",
+    "ExecChoiceCache",
     "ParticipantBindingStale",
     "ParticipantLabelClash",
+    "ParticipantOverrideInvalid",
     "resolve_effective_context",
     "resolve_service_addresses",
     "resolve_service_addresses_by_declared",
@@ -129,6 +140,24 @@ class ParticipantBindingStale(Exception):
         self.items = list(items)
 
 
+class ParticipantOverrideInvalid(Exception):
+    """请求级的临时调整(第三步第三片,Q05「仅本次使用」)不合法。``reason``:
+
+    * ``undeclared`` —— 调的不是场景声明的「参与者 × 服务」;
+    * ``duplicate`` —— 同一个位置调了两次(给了两个不同的条目);
+    * ``unreferenced`` —— 声明了但没有步骤引用,调整不生效(不静默丢弃:
+      页面只在被引用的参与者上给调整,走到这里是场景在选完之后被改了);
+    * ``target`` —— 指定的身份条目已不存在,或已改挂到别的基础服务。
+
+    预检 ``contextError`` / 生效预览、派发 409 ``participant_override_invalid``
+    (同码,``reason`` 与明细随带)。"""
+
+    def __init__(self, reason: str, message: str, **detail: object) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class EffectiveContext:
     """一次「用例 × 方案 × 请求」的生效执行上下文 —— 逐项都是终值,
@@ -161,6 +190,15 @@ class EffectiveContext:
     # 映射的标签,契约形状 [{key, display, service, label}])
     participant_map: dict[str, str] = field(default_factory=dict)
     participant_gaps: list[dict] = field(default_factory=list)
+    # 请求级的临时调整(第三步第三片,Q05):**生效**的那些 —— 标签 →
+    # 条目(已并进 participant_map 与 slot_map,取用 / 圈定 / 令牌范围
+    # 比的都是它);``participant_override_rows`` 是展示与留档用的那一份
+    # ``[{key, display, service, label, identity, originalIdentity}]``
+    # (originalIdentity = 执行配置行原来的映射,None = 原来是缺口)。没有
+    # 调整 = 两个都空。派发段据它核数据行的行级 ``@slot`` 有没有指着别的
+    # 最终身份(Q05 冲突规则)
+    participant_overrides: dict[str, str] = field(default_factory=dict)
+    participant_override_rows: list[dict] = field(default_factory=list)
     # 生效配置由谁定(Q04 方案固定;None = 无配置):scheme = 方案固定;
     # personal / project = 请求显式选的个人 / 项目配置;project_default =
     # 场景所属项目的默认行。预检结果、生效预览与执行快照原样回传
@@ -187,10 +225,36 @@ def exec_source_of(exec_cfg: ExecConfigChoice) -> str:
     return exec_cfg.scope if exec_cfg.explicit else "project_default"
 
 
+def _override_labels(declared: dict, overrides: list[dict]) -> dict[str, str]:
+    """请求级的临时调整 ``[{key, service, identity}]`` → 标签 → 身份条目
+    (纯函数,不查库)。不是场景声明的「参与者 × 服务」、同一个位置给了两个
+    不同条目的抛 ``ParticipantOverrideInvalid``;同一个位置重复给同一个
+    条目算一条。条目本身在不在、还属不属于这个服务,由
+    :func:`_resolve_participants` 查库核。"""
+    index = participants.label_index(declared)
+    out: dict[str, str] = {}
+    for o in overrides:
+        key, service, identity = o["key"], o["service"], o["identity"]
+        label = index.get((key, service))
+        if label is None:
+            raise ParticipantOverrideInvalid(
+                "undeclared",
+                f"临时调整的参与者 {key} 在服务 {service} 上不是场景声明的"
+                f"参与者", key=key, service=service)
+        if out.setdefault(label, identity) != identity:
+            raise ParticipantOverrideInvalid(
+                "duplicate",
+                f"参与者 {key}({declared[label][1]})在服务 {service} 上临时"
+                f"调整了两次,指向不同的身份条目",
+                key=key, service=service)
+    return out
+
+
 async def _resolve_participants(
     db: AsyncSession, definition: dict, declared: dict,
     auth_aliases: list[str], exec_cfg: ExecConfigChoice | None,
-) -> tuple[dict[str, str], list[dict]]:
+    overrides: list[dict] | None = None,
+) -> tuple[dict[str, str], list[dict], list[dict]]:
     """声明的标签落到哪个条目(第 ④ 步的参与者来源;令牌范围那一面走
     :func:`resolve_effective_context` 的整份 ``slot_map``):只看被步骤
     引用的标签 —— 撞名抛 ``ParticipantLabelClash``;映射 = 执行配置行
@@ -199,10 +263,19 @@ async def _resolve_participants(
     管不到之后的重指 / 删除);没有映射的是缺口,不抛(调用面决定怎么
     报)。返回的映射只含被引用的标签(第八份评审 P2-01:生效映射 ——
     它并进 ``slot_map`` 参与装载、范围比对与派发核对;没人引用的标签
-    不装载,它的映射变了也不算「装载的身份变了」)。"""
+    不装载,它的映射变了也不算「装载的身份变了」)。
+
+    ``overrides`` = 请求级的临时调整(第三步第三片,Q05;None / 空 = 没有)。
+    调整并进映射之后,下游一律不动 —— 取用、圈定、令牌范围比的都是并进去
+    的那个最终身份,与执行配置的映射走同一道门。调整本身的四道核
+    (:class:`ParticipantOverrideInvalid`)在配置行的失效核对**之前**;被调整
+    的位置这一次不再看配置行的映射 —— 配置里那一格失效了(条目被删 /
+    重指),这一次用一个可用的条目顶上,是「仅本次使用」的本意,改配置是
+    另一件事。返回 ``(生效映射, 缺口, 调整明细)``。"""
     referenced = participants.referenced_labels(declared, auth_aliases)
-    if not referenced:
-        return {}, []
+    over = _override_labels(declared, overrides) if overrides else {}
+    if not referenced and not over:
+        return {}, [], []
     clash = await participants.registered_clashes(db, referenced)
     if clash:
         raise ParticipantLabelClash(clash)
@@ -210,13 +283,107 @@ async def _resolve_participants(
         db, {service for _k, _d, service in declared.values()})
     mapping = participants.slot_map_for(
         declared, exec_cfg.participants if exec_cfg is not None else None, bases)
+    originals = {label: mapping.get(label) for label in over}
+    if over:
+        # 声明了、但没有步骤引用:调整无从生效,也不静默丢掉(页面只在被引用
+        # 的参与者上给调整 —— 走到这里是场景在选完之后被改了,重新预览)
+        orphan = sorted(label for label in over if label not in referenced)
+        if orphan:
+            raise ParticipantOverrideInvalid(
+                "unreferenced",
+                "以下参与者没有被任何步骤引用,临时调整不生效;请重新预览: "
+                + "、".join(declared[label][0] for label in orphan),
+                participants=[
+                    {"key": declared[label][0], "display": declared[label][1],
+                     "service": declared[label][2], "label": label}
+                    for label in orphan])
+        # 指定的条目与配置行映射过的是同一道核对:已登记、仍是声明服务的基础服务
+        bad = await participants.stale_targets(
+            db, declared, over, bases, only=set(over))
+        if bad:
+            raise ParticipantOverrideInvalid(
+                "target", participants.override_message(bad), bindings=bad)
+        mapping = {**mapping, **over}
+    # 配置行映射的失效核对看全部被引用的标签:被调整的位置在 mapping 里
+    # 已经是调整后的条目(上一行并进去的),它的配置原值不再参与
     stale = await participants.stale_targets(
         db, declared, mapping, bases, only=referenced)
     if stale:
         raise ParticipantBindingStale(stale)
     effective = {label: target for label, target in mapping.items()
                  if label in referenced}
-    return effective, participants.gaps_for(declared, referenced, mapping)
+    rows = [
+        {"key": declared[label][0], "display": declared[label][1],
+         "service": declared[label][2], "label": label,
+         "identity": over[label], "originalIdentity": originals[label]}
+        for label in sorted(over)]
+    return effective, participants.gaps_for(declared, referenced, mapping), rows
+
+
+class ExecChoiceCache:
+    """同一次派发里执行配置行的装载缓存(第二十七轮评审 P1-01;第二十八轮
+    P1-01 改成两层)。两层:
+
+    * **行** —— (执行主体, 行 id) → 那一行摊平后的内容(``explicit=False`` 的
+      底本:绑定、carry、圈定、参与者映射、修订号、执行投影同出一次读行)。
+      同一行经不同来源进入共用这一份:一个单元的方案固定了它、另一个单元跟
+      随项目默认(第二十八轮评审 P1-01 —— 此前缓存键里带着「来源」,同一行经
+      固定与默认各读一遍,管理员在两个单元之间改了它,制单与审核就拼成了
+      两版);同一份个人行在不同项目的单元里被显式选中,也是同一份。
+    * **默认行指向** —— (执行主体, 目标项目) → 该项目的默认行是哪一行
+      (None = 没有默认行)。整次派发认第一次读到的:中途把默认换成别的行
+      也不换。
+
+    每个单元拿到的 :class:`ExecConfigChoice` 按本单元自己的来源定
+    ``explicit``(显式 / 方案固定 = True,默认 = False)—— 旧换用只对显式
+    选定的行生效,这条规则不随缓存走。行不属于当前项目(显式选到别的项目的
+    项目行)不命中,照旧经 ``load_choice`` 拒;装载失败同样不缓存、逐单元照抛。
+    ``load_choice`` 仍是唯一的读行入口(预检、预览与单次解析不给缓存)。"""
+
+    def __init__(self) -> None:
+        self._rows: dict[tuple[int, int], ExecConfigChoice] = {}
+        self._defaults: dict[tuple[int, int | None], int | None] = {}
+
+    async def load(
+        self, db: AsyncSession, user_id: int, project_id: int | None,
+        config_id: int | None,
+    ) -> ExecConfigChoice | None:
+        """:func:`exec_config.load_choice` 的缓存版,入参与返回同义。"""
+        if config_id is not None:
+            return dataclasses.replace(
+                await self._row(db, user_id, project_id, config_id),
+                explicit=True)
+        key = (user_id, project_id)
+        if key not in self._defaults:
+            # 默认行是哪一行只查这一次;内容以行缓存里先到的那一版为准
+            choice = await load_choice(db, user_id, project_id, None)
+            self._defaults[key] = (choice.config_id if choice is not None
+                                   else None)
+            if choice is not None:
+                self._rows.setdefault(
+                    (user_id, choice.config_id),
+                    dataclasses.replace(choice, explicit=False))
+        row_id = self._defaults[key]
+        if row_id is None:
+            return None
+        return dataclasses.replace(
+            self._rows[(user_id, row_id)], explicit=False)
+
+    async def _row(
+        self, db: AsyncSession, user_id: int, project_id: int | None,
+        row_id: int,
+    ) -> ExecConfigChoice:
+        key = (user_id, row_id)
+        cached = self._rows.get(key)
+        if (cached is not None
+                and (cached.project_id is None
+                     or cached.project_id == project_id)):
+            return cached
+        choice = dataclasses.replace(
+            await load_choice(db, user_id, project_id, row_id), explicit=False)
+        if cached is None:                 # 别的项目名下读到的同一行不入表
+            self._rows[key] = choice
+        return choice
 
 
 async def resolve_effective_context(
@@ -233,7 +400,8 @@ async def resolve_effective_context(
     exec_choice_project_id: int | None = None,
     credential_source: str | None = None,
     load_exec_config: bool = True,
-    exec_cache: dict | None = None,
+    exec_cache: ExecChoiceCache | None = None,
+    participant_overrides: list[dict] | None = None,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -258,14 +426,19 @@ async def resolve_effective_context(
     (匿名调用面)= 不解析执行配置(显式选择同样落空);``load_exec_config``
     = False = 这一调用面不吃执行配置(场景集校验:逐单元派发不吃换用与
     圈定,见 graph_dispatch)—— 换用表与圈定为空。
-    ``exec_cache`` = 同一次派发里执行配置行的装载缓存(``graph_context.
-    resolve_unit_contexts`` 逐单元解析时给;键 = (执行主体, 目标项目,
-    显式 / 固定的行 id),行 id 为空 = 该项目的默认行 —— 整次派发认第一次
-    读到的那一行,中途把默认换成别的行也不换):同一份配置在一次派发里
-    只读一次。逐单元各读一遍的话,管理员恰好在两个单元之间改了配置,冻结
-    出来的就是两个版本拼起来的一套(第二十七轮评审 P1-01)。没有行(无默认
-    行)同样记一次。None = 不缓存(预检、预览、库场景链与临时调用的单次
-    解析)。
+    ``exec_cache`` = 同一次派发里执行配置行的装载缓存
+    (:class:`ExecChoiceCache`;``graph_context.resolve_unit_contexts`` 逐单元
+    解析时给):同一行只读一次,经「方案固定」与「项目默认」两个来源进入的
+    也共用同一份内容与修订号,每个单元的选择来源与显式语义仍按自己的定;
+    默认行是哪一行整次派发认第一次读到的。逐单元各读一遍的话,管理员恰好在
+    两个单元之间改了配置,冻结出来的就是两个版本拼起来的一套(第二十七轮、
+    第二十八轮评审的 P1-01)。None = 不缓存(预检、预览、库场景链与临时调用
+    的单次解析)。
+    ``participant_overrides`` = 请求级的临时调整 ``[{key, service, identity}]``
+    (第三步第三片,Q05;None = 没有):在 ④b 并进参与者映射,不合法抛
+    :class:`ParticipantOverrideInvalid`(四道核见 :func:`_resolve_participants`)。
+    只有 JWT 手动发起 / 预检 / 生效预览三个入口给 —— 令牌面与临时调用只带
+    执行配置(Q06),编排图逐单元取各自执行配置的映射,入口处拒。
     """
     # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
     # load_choice 在未显式时取)
@@ -280,20 +453,16 @@ async def resolve_effective_context(
     if user_id is not None and load_exec_config:
         _proj = (exec_choice_project_id if exec_choice_project_id is not None
                  else project_id)
-        _key = (user_id, _proj, chosen_id)
-        if exec_cache is not None and _key in exec_cache:
-            exec_cfg = exec_cache[_key]
-        else:
-            try:
-                exec_cfg = await load_choice(db, user_id, _proj, chosen_id)
-            except ExecConfigNotFound as e:
-                if exec_source == "scheme":
-                    # 固定失效不回落:配置已删 / 当前执行人用不了,给人话与处置指引
-                    raise ExecConfigNotFound(
-                        e.config_id, SCHEME_PIN_UNUSABLE) from None
-                raise
-            if exec_cache is not None:
-                exec_cache[_key] = exec_cfg
+        try:
+            exec_cfg = (await exec_cache.load(db, user_id, _proj, chosen_id)
+                        if exec_cache is not None
+                        else await load_choice(db, user_id, _proj, chosen_id))
+        except ExecConfigNotFound as e:
+            if exec_source == "scheme":
+                # 固定失效不回落:配置已删 / 当前执行人用不了,给人话与处置指引
+                raise ExecConfigNotFound(
+                    e.config_id, SCHEME_PIN_UNUSABLE) from None
+            raise
     if exec_cfg is not None and exec_source is None:
         exec_source = exec_source_of(exec_cfg)
 
@@ -330,13 +499,17 @@ async def resolve_effective_context(
     # ④b 参与者来源(映射来源第一步):排在注入清单之后 —— 缺口只算被步骤
     # 引用的标签。映射并进换用表(同一个形状:声明名 → 池取用条目),
     # 下游(标签、凭证池、硬门、resolve_exec_auths 改回声明标签、引擎的
-    # config.users[<标签>])一律不动。
+    # config.users[<标签>])一律不动。请求级的临时调整(Q05)也在这一步并
+    # 进去 —— 先于映射,之后没有分叉。
     declared = participants.resolve_labels(definition)
     participant_map: dict[str, str] = {}
     participant_gaps: list[dict] = []
-    if declared:
-        participant_map, participant_gaps = await _resolve_participants(
-            db, definition, declared, auth_aliases, exec_cfg)
+    participant_rows: list[dict] = []
+    if declared or participant_overrides:
+        (participant_map, participant_gaps,
+         participant_rows) = await _resolve_participants(
+            db, definition, declared, auth_aliases, exec_cfg,
+            overrides=participant_overrides)
         if participant_map:
             slot_map = {**slot_map, **participant_map}
 
@@ -370,7 +543,10 @@ async def resolve_effective_context(
         cred_project_id=cred_project_id,
         credential_source_invalid=source_invalid,
         participant_map=participant_map, participant_gaps=participant_gaps,
-        exec_config_source=exec_source)
+        exec_config_source=exec_source,
+        participant_overrides={
+            row["label"]: row["identity"] for row in participant_rows},
+        participant_override_rows=participant_rows)
 
 
 async def resolve_service_addresses(

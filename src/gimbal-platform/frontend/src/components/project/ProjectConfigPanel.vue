@@ -36,7 +36,7 @@
           :project-id="projectId"
           :env-id="defaultEnvironmentId"
           :can-manage="canManageCredential"
-          @register="emit('go-credentials')"
+          @register="emit('go-credentials', $event)"
         />
       </section>
 
@@ -209,8 +209,9 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  /** 实例×凭证匹配区的「登记」:切到模块的「项目凭证」页签 */
-  'go-credentials': []
+  /** 实例×凭证匹配区的「登记」:切到模块的「项目凭证」页签,带上这一行实例的
+   *  系统与当前标签(登记表单按它预填;保存或取消后回到资源检查) */
+  'go-credentials': [target: { system: string; envId: number }]
 }>()
 
 const isPublic = computed(() => props.kind === 'public')

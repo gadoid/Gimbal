@@ -6,7 +6,8 @@
      GET /projects/{id}/instance-credential-matches?envId=
      = 环境下实例行 × 部署地址(经服务主档归系统)× 项目池凭证(成员
      视图 username 脱敏)× 个人池计数,一次拉齐。
-     页面只读呈现 + 「登记项目凭证」跳到下方项目凭证分区(池管理仍在那)。
+     页面只读呈现 + 「登记凭证」带着这一行的系统与标签切到「项目凭证」页签
+     (登记表单按它预填;保存或取消后回到这里,池管理在那个页签)。
      不提供手写配置空间 —— 值的维护在服务注册(实例/地址)与凭证池。 -->
 <template>
   <div class="icm" data-testid="prj-inst-match">
@@ -69,7 +70,7 @@
                 v-if="canManage && !r.projectCredentials.length"
                 type="button" class="reg-btn"
                 :data-testid="`prj-inst-reg-${r.system}`"
-                @click="$emit('register')"
+                @click="emitRegister(r)"
               >登记凭证</button>
             </td>
           </tr>
@@ -92,7 +93,15 @@ const props = defineProps<{
    *  聚合接口不再带面级 canManage —— 授权体系切片 1g) */
   canManage: boolean
 }>()
-defineEmits<{ register: [] }>()
+/** 「登记凭证」带上这一行的系统与当前标签(页面稿 P02:根据来源预填
+ *  系统和环境;由模块转给项目凭证页签的登记表单) */
+const emit = defineEmits<{
+  register: [target: { system: string; envId: number }]
+}>()
+
+function emitRegister(r: MatchRow): void {
+  if (props.envId != null) emit('register', { system: r.system, envId: props.envId })
+}
 
 type MatchRow = MatchInstance
 

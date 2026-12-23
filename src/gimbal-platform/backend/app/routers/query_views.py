@@ -13,6 +13,12 @@ CurrentUser 鉴权(查询身份是场景执行账号,不是平台用户自己)�
   这条通道要 ``ops.write``:四条「让后端向某台主机发请求」的路径里,只有
   它的目标地址由调用方自己填;其余三条(上下文通道取数、部署测速、登录
   拨测)的目标都来自登记表,而登记地址的入口一律要 ``ops.write``。
+
+上下文通道的入参与发起 / 预检 / 生效预览是同一组(第三步第三片 · 画布
+调试条件,台账 §3.154):``schemeId``、``credentialSource``、
+``execConfigId`` / ``execConfigMode``、``participantOverrides``(JSON 串)
+→ ``query_context.resolve_query_context`` 走 ``execution_context`` 的同
+一个解析入口。相同入口条件下取数、预览与执行是同一份结论。
 """
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ router = APIRouter(prefix="/query-views", tags=["query-views"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-def _loader(db: DbSession, cred_project_id: "int | None" = None):
+def _loader(db: DbSession, cred_project_id: int | None = None):
     """凭证装载闭包:runner 在凭证闸内按需调用(黑名单键在它之前
     已降级 —— 绝不急切装载,保持"401 拉黑不打 DB"语义)。
 
@@ -69,6 +75,44 @@ async def list_views(user: CurrentUser) -> dict:
     return {"items": items}
 
 
+def _query_overrides(raw: str | None) -> list[dict] | None:
+    """``participantOverrides`` 查询参数(JSON 字符串)→ 解析入口要的那一份
+    (``[{key, service, identity}]``;None = 没带)。GET 没有请求体,调整列表
+    以 JSON 串传;形状不对 422 ``participant_override_invalid``,与生效预览
+    的手写 dict 入口同码(第三步第三片 · 画布调试条件,台账 §3.154)。"""
+    if raw is None or raw == "":
+        return None
+    bad = "participantOverrides 须是 [{key, service, identity}] 的 JSON 列表"
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422, detail={"code": "participant_override_invalid",
+                                     "msg": bad}) from e
+    if not isinstance(data, list):
+        raise HTTPException(
+            status_code=422, detail={"code": "participant_override_invalid",
+                                     "msg": bad})
+    from pydantic import ValidationError
+
+    from app.schemas.scenario_composer import ParticipantOverride
+
+    out: list[dict] = []
+    for i, o in enumerate(data):
+        try:
+            m = ParticipantOverride.model_validate(o)
+        except ValidationError as e:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "participant_override_invalid",
+                        "msg": f"participantOverrides[{i}] 形状不对: 须为 "
+                               f"{{key, service, identity}}",
+                        "fields": sorted({x["loc"][-1] for x in e.errors()
+                                          if x.get("loc")})}) from None
+        out.append(m.model_dump())
+    return out
+
+
 @router.get("/{name}/rows")
 async def get_rows(
     name: str,
@@ -89,14 +133,32 @@ async def get_rows(
     # 与执行面 credentialSource 同口径)
     credential_source: Annotated[str | None, Query(
         alias="credentialSource", pattern="^(personal|project)$")] = None,
+    # 第三步第三片 · 画布调试条件(台账 §3.154):与发起 / 预检 / 生效预览
+    # 同一组入参,取数走同一个解析入口 —— 相同入口条件下取数、预览与执行
+    # 是同一份结论。不带 = 执行面未显式选配置时的那一条链。
+    exec_config_id: Annotated[int | None, Query(alias="execConfigId")] = None,
+    exec_config_mode: Annotated[str | None, Query(
+        alias="execConfigMode")] = None,
+    participant_overrides: Annotated[str | None, Query(
+        alias="participantOverrides")] = None,
 ) -> dict:
     # ── 地址来源(01-04):显式覆盖优先,上下文解析兜底,双缺拒绝 ──
     cred_owner_id, ctx_service = user.id, service   # 凭证装载身份 = 请求人(S2)
-    cred_project_id: "int | None" = None
+    cred_project_id: int | None = None
     if service_url and not has_capability(user, "ops.write"):
         # 显式地址 = 调用方自填出站目标,与登记地址的入口同口径(模块 docstring);
         # 判在参数组合校验之前:无权用这条通道的主体,先看到的是「无权」
         raise capability_error("ops.write")
+    if exec_config_mode not in (None, "project_default"):
+        # Q04:「跟随项目默认」与显式选配置互斥(预检、预览、派发同码)
+        raise HTTPException(status_code=422, detail={
+            "code": "exec_config_invalid",
+            "msg": "execConfigMode 只能是 project_default"})
+    if exec_config_id is not None and exec_config_mode is not None:
+        raise HTTPException(status_code=422, detail={
+            "code": "exec_config_invalid",
+            "msg": "execConfigMode=project_default 与 execConfigId 不能同时提供"})
+    req_overrides = _query_overrides(participant_overrides)
     if not service_url:
         if scenario_id is None or step_index is None:
             raise HTTPException(status_code=422, detail={
@@ -107,7 +169,10 @@ async def get_rows(
             ctx = await query_context.resolve_query_context(
                 db, user=user, scenario_id=scenario_id,
                 step_index=step_index, scheme_id=scheme_id,
-                query_alias=query_alias)
+                query_alias=query_alias, exec_config_id=exec_config_id,
+                exec_config_mode=exec_config_mode,
+                credential_source=credential_source,
+                participant_overrides=req_overrides)
         except query_context.QueryContextError as e:
             raise HTTPException(
                 status_code=e.status,
@@ -118,21 +183,27 @@ async def get_rows(
         # 查询身份单源解析(显式 query_alias > 步骤直接身份 > 生效别名
         # —— 显式别名同时是 §7.1 多直接身份的消歧手段,在上下文内短路)
         query_alias = ctx.query_alias
-        # §7.1 点 4:项目池资格(请求人须是场景所属普通项目成员 —— 与
-        # 执行面 can_use_project_credentials 同判;显式覆盖通道无场景
-        # 语境 → 恒个人池)
+        # §7.1 点 4:凭证池按解析器第 ⑦ 步定下的那一个(项目池资格与执行面
+        # can_use_project_credentials 同判;选了项目凭证而用不了在解析器里
+        # 已 409 credential_source_invalid)
+        cred_project_id = ctx.cred_project_id
+    else:
+        # 显式直连通道没有场景语境:执行配置与临时调整都无从解析 —— 带了
+        # 就拒,不静默丢弃(静默丢弃会制造「看似生效」的假象)
+        if exec_config_id is not None or exec_config_mode is not None:
+            raise HTTPException(status_code=422, detail={
+                "code": "exec_config_invalid",
+                "msg": "显式 service_url 直连通道不解析执行配置,不能带 "
+                       "execConfigId / execConfigMode"})
+        if req_overrides:
+            raise HTTPException(status_code=409, detail={
+                "code": "participant_overrides_unsupported",
+                "msg": "显式 service_url 直连通道没有场景语境,不接受临时调整"
+                       "(participantOverrides)"})
         if credential_source == "project":
-            from app.services.zone import can_use_project_credentials
-            if ctx.project_id is None or not await can_use_project_credentials(
-                    db, user.id, ctx.project_id):
-                raise HTTPException(status_code=409, detail={
-                    "code": "credential_source_invalid",
-                    "msg": "项目凭证只能用于你所在普通项目的场景"})
-            cred_project_id = ctx.project_id
-    elif credential_source == "project":
-        raise HTTPException(status_code=409, detail={
-            "code": "credential_source_invalid",
-            "msg": "显式 service_url 直连通道无项目语境,项目凭证不可用"})
+            raise HTTPException(status_code=409, detail={
+                "code": "credential_source_invalid",
+                "msg": "显式 service_url 直连通道无项目语境,项目凭证不可用"})
     click: dict[str, Any] | None = None
     if params:
         try:

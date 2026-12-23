@@ -5,8 +5,82 @@
  * 本次执行将生效的 地址/条目装载/carry 逐值带来源,不含明文凭证;
  * 读闸同预检(不可读场景 404,不泄露存在性)。环境随身份标签链解析
  * (§8.2:身份 > 项目默认 > 平台默认),与执行同源。
+ *
+ * 第三步第三片(台账 §3.152;Q05)起另有两样:预览的参与者行带步骤、来源、
+ * 原条目与实际账户(运行弹窗的参与者明细表据它画);请求可带
+ * participantOverrides —— 请求级的临时调整,与发起、预检同一个字段。候选
+ * 读面 GET /runs/participant-candidates:一个「参与者 × 服务」这一次能选
+ * 哪些身份条目(JWT 专属)。
  */
 import http from './http'
+
+/** 请求级的临时调整(仅本次使用):场景声明的一个「参与者 × 服务」这一次
+ *  用哪个身份条目。key / service 定位到标签 p-<键>-<服务>;identity = 登记
+ *  的身份条目名。并进执行配置的参与者映射后走同一道门,随发起清除、不改
+ *  执行配置;编排图 / 临时调用 / 令牌面不可携带(后端 409 / 422) */
+export interface ParticipantOverride {
+  key: string
+  service: string
+  identity: string
+}
+
+/** 候选读面的入参(与发起请求的同一份凭证来源:候选按这次执行的池取用) */
+export interface ParticipantCandidatesParams {
+  scenarioId: string
+  key: string
+  service: string
+  credentialSource?: 'personal' | 'project'
+}
+
+/** 候选里这一个条目在所选池里取用不到账户的原因 */
+export type CandidateProblem = 'account_missing' | 'account_ambiguous'
+
+export interface CandidateAccount {
+  id: number
+  username: string
+  envId: number
+  isDefault: boolean
+}
+
+export interface ParticipantCandidate {
+  aliasName: string
+  display: string | null
+  envId: number
+  baseService: string
+  refMode: string
+  /** 取到的账户(账号明文 —— 是执行人自己的池;不带口令与账号扩展字段) */
+  account: CandidateAccount | null
+  /** 取不到的原因;null = 可用 */
+  problem: CandidateProblem | null
+  /** 这个账户「系统 × 标签」的实例登录口;null = 没有实例行或没配(以
+   *  登录态面引用这个条目的步骤派发时会 409 login_missing) */
+  loginUrl: string | null
+}
+
+export interface ParticipantCandidates {
+  key: string
+  display: string
+  service: string
+  label: string
+  /** 声明服务的基础服务(别名式的服务键折回基础服务) */
+  baseService: string
+  /** 基础服务所属的系统;null = 基础服务不在主档 */
+  system: string | null
+  credentialSource: 'personal' | 'project'
+  candidates: ParticipantCandidate[]
+  /** 这个系统下、所选池里的全部账户 —— 候选为空而它不为空,就是「账户
+   *  登记好了、还没有身份条目指向它」 */
+  poolAccounts: CandidateAccount[]
+}
+
+/** 候选读面:读闸同生效预览(读不到 404);声明的「参与者 × 服务」不在
+ *  场景里 404 participant_not_declared;选项目凭证而执行人不是成员 409 */
+export async function getParticipantCandidates(
+  params: ParticipantCandidatesParams,
+): Promise<ParticipantCandidates> {
+  return http.get<ParticipantCandidates>('/runs/participant-candidates', { params })
+    .then((r) => r.data)
+}
 
 export interface PreviewRequest {
   scenarioId: string
@@ -26,6 +100,9 @@ export interface PreviewRequest {
    *  缺省 = 不校验。与 expectedSchemeUid 成对(第六份评审:版本 = 实体 + 修订) */
   expectedRevision?: number
   expectedSchemeUid?: string
+  /** 请求级的临时调整(第三步第三片,Q05):与发起、预检同一个字段、同一次
+   *  解析;令牌面不得携带(422),不合法 409 participant_override_invalid */
+  participantOverrides?: ParticipantOverride[]
 }
 
 /** 来源标签 → 中文(S7.3 生效预览展示;口径 = run_prepare.resolve_effective_config)。
@@ -88,6 +165,8 @@ export interface PreviewAuth {
    *  取用行 = configuredSlot;缺省 = 别名声明槽) */
   slotSource?: string
   configuredSlot?: string
+  /** 这一行实际取到的账户的账号(第三步第三片;不带口令与账号扩展字段) */
+  username?: string
 }
 
 export interface PreviewCarryValue {
@@ -115,12 +194,31 @@ export interface EffectiveConfigPreview {
   participants?: PreviewParticipant[]
 }
 
+/** 这一行实际取到的账户(取不到 = null:缺口,或所选池里没有它引用的账户) */
+export interface PreviewParticipantAccount {
+  id: number
+  username: string
+  envId: number
+  isDefault: boolean
+}
+
 export interface PreviewParticipant {
   key: string
   display: string
   service: string
   label: string
   identity: string | null
+  /** 被哪几步用到(序号从 1 起,与报错里的「第 N 步」同一个数) */
+  steps?: number[]
+  /** 前置 / 收尾条目里引用到的(setup / teardown,没有步骤序号) */
+  hooks?: Array<'setup' | 'teardown'>
+  /** 这一格的身份由谁定:exec_config = 生效执行配置行的映射;request_override
+   *  = 本次请求的临时调整;缺口 null。旧后端不带这个键(undefined) */
+  source?: 'exec_config' | 'request_override' | null
+  /** 调整前执行配置里的原条目 —— 只有临时调整过的行带;null = 原来是缺口 */
+  originalIdentity?: string | null
+  /** 实际取到的账户;取不到为 null。旧后端不带这个键 */
+  account?: PreviewParticipantAccount | null
 }
 
 export function previewEffectiveConfig(

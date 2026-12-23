@@ -283,14 +283,17 @@ async def test_preview_lists_participants(
     client, plate_mock: PlateMock,  # noqa: F811
 ):
     """预览带 participants:键 / 显示名 / 服务 / 标签 / 解析到的条目;缺口
-    只展示(identity 为 null)不抛。没有参与者的场景不带这个键。"""
+    只展示(identity 为 null)不抛。没有参与者的场景不带这个键。
+    每行另带步骤、来源、实际账户(第三步第三片):缺口这一行 source /
+    account 为 null。"""
     h, _uid, sid, scheme_id = await _pair(client, "pr_pv", "sc-pr-pv")
     cfg_id = await _mk_config(client, h)
     r = await _preview(client, h, sid, scheme_id, cfg_id)
     assert r.status_code == 200, r.text
     assert r.json()["participants"] == [
         {"key": "maker", "display": "制单人", "service": SVC,
-         "label": LABEL, "identity": None}]
+         "label": LABEL, "identity": None,
+         "steps": [1], "hooks": [], "source": None, "account": None}]
 
     await _patch_config(client, h, cfg_id, mapping={"maker": BOUND})
     r = await _preview(client, h, sid, scheme_id, cfg_id)
@@ -911,7 +914,11 @@ async def test_query_face_keeps_the_ambiguity_rule(
     r = await client.put(f"/api/scenarios/{sid}", headers=h, json=body)
     assert r.status_code == 200, r.text
     pid = await _scenario_project_id(sid)
-    await _project_default(pid, mapping={"maker": OTHER})   # 证明走的是映射
+    # 证明走的是映射。圈定要含 t24-b:取数面自台账 §3.154 起与执行同一道
+    # 圈定门(圈定外的身份 409 identity_not_circled,见
+    # test_query_face_debug_context.py),这里钉的只是消歧与映射
+    await _project_default(pid, mapping={"maker": OTHER},
+                           circled=(BOUND, OTHER))
 
     kind, err = await _ctx(sid, uid)
     assert (kind, err.code, err.status) == (

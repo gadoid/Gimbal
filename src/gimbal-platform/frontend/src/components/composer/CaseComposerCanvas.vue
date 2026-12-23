@@ -85,6 +85,16 @@
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
+                    <!-- 调试条件下的缺项标识(第三步第三片 · 画布):这一步的身份 / 账户 /
+                         环境 / 地址有缺项或不对时亮「!」,悬停列出是哪几项;没有调试
+                         条件(未保存)或还不知道时不亮 —— 不把「还不知道」画成缺项 -->
+                    <span
+                      v-if="stepIssue(s, i)"
+                      class="step-issue"
+                      :class="stepIssue(s, i)!.tone"
+                      :title="stepIssue(s, i)!.items.filter((x) => x.tone === 'gap' || x.tone === 'bad').map((x) => x.text).join('\n')"
+                      :data-testid="`step-issue-${i}`"
+                    >!</span>
                   </div>
                   <div v-if="stepPath(s)" class="ep-path">{{ stepPath(s) }}</div>
                   <div class="step-actions">
@@ -207,6 +217,17 @@
               <span v-if="executorExtraNote" class="svc-ref-warn" data-testid="exec-extra">{{ executorExtraNote }}</span>
               <span v-if="executorDirectHint" class="svc-ref-warn" data-testid="exec-direct-hint">{{ executorDirectHint }}</span>
             </div>
+            <!-- 账户行 + 「检查此步」(第三步第三片 · 画布):按顶部的调试条件说清这一步
+                 用谁的身份、取得到哪个账户;执行人是参与者时可就地补齐 / 临时调整 -->
+            <StepDebugPanel
+              v-if="debug"
+              :debug="debug"
+              :step="currentStep"
+              :step-index="activeStepIdx"
+              :identity="queryIdentityOf(currentStep)"
+              :scenario-id="scenarioId ?? null"
+              :scenario-name="scenarioName"
+            />
           </div>
           <!-- 契约降级提示:失败态**可见** + 可点重试入口(SurfaceNotice,与判定面
                同一份呈现)。两种降级形态共用一条 —— 无可用面(下方回落 JSON 编辑)
@@ -316,6 +337,7 @@
                   :state-control="true"
                   :overlay="fsOf(currentStep)"
                   :query-badges="vsBadges"
+                  :query-hint="queryHint"
                   @strategy-jump="onStrategyJump"
                   @update:body="(v: unknown) => { if (currentStep.request) (currentStep.request as Record<string, unknown>).body = v }"
                   @field-extract="(f) => onFieldExtract(f, 'request')"
@@ -712,6 +734,9 @@ import type {
 import type { Extract } from '@/types/m2'
 import { stepCall, stepEndpointId, stepHeaders, stepService, stepMethod, stepPath } from '@/types/plate'
 import { useEndpointProjection } from '@/composables/useEndpointProjection'
+import StepDebugPanel from './StepDebugPanel.vue'
+import type { ComposerDebug } from '@/composables/useComposerDebug'
+import type { QueryBadge, QueryHint, StepDebugStatus } from '@/utils/composerDebug'
 import type { Orchestration, StepOrchestration } from '@/types/scenario-composer'
 import type { RegistryMark } from '@/types/assertion-registry'
 import { parseJson } from '../../utils/json'
@@ -745,6 +770,12 @@ const props = defineProps<{
   /** 参与者声明(config.participants):步骤「执行人」下拉的候选;标签也进
    *  悬空判定的已知集(声明的标签不是悬空引用)。 */
   participants?: ScenarioParticipant[]
+  /** 画布顶部的调试条件(第三步第三片 · 画布,台账 §3.154):取数请求带它、
+   *  逐步的缺项标识 / 账户行 / 取数旁「将用谁」都从它读。宿主没给(或未保存
+   *  场景)= 没有调试条件,取数与此前一致 */
+  debug?: ComposerDebug | null
+  /** 场景名(抽屉里可复制的问题摘要用;可选) */
+  scenarioName?: string
 }>()
 const emit = defineEmits<{
   'update:steps': [StepView[]]
@@ -1389,15 +1420,42 @@ function queryIdentityOf(step: StepView | null | undefined): string {
   if (!step) return ''
   return stepExecutorOf(step, props.participants).name ?? firstHeaderAuthTagOf(step) ?? ''
 }
-/** 作废的触发键 = 步骤的服务 + 取数身份 + 闸的结果:
+/** 作废的触发键 = 步骤的服务 + 取数身份 + 闸的结果 + 调试条件:
  *  · 服务:没有执行人、请求头里也没有身份引用时,取数最终用的身份按服务回退到本
  *    服务的登记条目 —— 两个服务算出来的身份名字都是空,只比名字看不出换了服务
  *    (第二十二轮评审 P2-01);
  *  · 闸:执行人从明确变成「对不上」、引用与本步骤的服务对不上,取数身份的名字
  *    可能没变(回退到请求头里的引用),但「现在可不可取」变了 —— 只比名字会被蒙
- *    过去(第十九轮评审 P1-01、第二十轮评审 P2-03) */
+ *    过去(第十九轮评审 P1-01、第二十轮评审 P2-03);
+ *  · 调试条件(第三步第三片 · 画布):画布顶部那一组变了,取数会用别的身份或别的
+ *    环境 —— 条件一变先作废(在途的、手里的候选都不算数),不拿旧条件取回的候选
+ *    去配新的。没有再往 useValueSourceQuery 的归属核对里加一项:宿主每次条件变了
+ *    都先作废、点选发生在作废之后,那一道核对没有可观察的区别(变异跑出来存活) */
 const queryWatchKey = computed(() =>
-  `${stepService(currentStep.value)}|${queryIdentityOf(currentStep.value)}|${queryBlockOf(currentStep.value)?.code ?? ''}`)
+  `${stepService(currentStep.value)}|${queryIdentityOf(currentStep.value)}|${queryBlockOf(currentStep.value)?.code ?? ''}`
+  + `|${debugKey.value}`)
+
+/** 调试条件的指纹(画布顶部那一组);没有调试条件、或有未保存的改动 = '' */
+const debugKey = computed(() => props.debug?.ready.value ? props.debug.conditionsKey.value : '')
+/** 这一步在调试条件下的结论(没有调试条件、或有未保存的改动 = null:不出标识 ——
+ *  结论还是保存那一刻的) */
+function stepStatusOf(step: StepView, index: number): StepDebugStatus | null {
+  const d = props.debug
+  if (!d?.ready.value || d.stale.value) return null
+  return d.stepStatus(step, index, queryIdentityOf(step))
+}
+/** 步骤流里的缺项标识:只在有缺项 / 不对时出 */
+function stepIssue(step: StepView, index: number): StepDebugStatus | null {
+  const st = stepStatusOf(step, index)
+  return st && (st.tone === 'gap' || st.tone === 'bad') ? st : null
+}
+/** 取数旁的小字:将用的环境与参与者(页面稿 P08)。还不知道、或没有调试条件时
+ *  不出字 —— 不写一个可能错的上去 */
+const queryHint = computed<QueryHint | null>(() => {
+  const d = props.debug
+  const st = stepStatusOf(currentStep.value, activeStepIdx.value)
+  return d && st ? d.queryHint(st) : null
+})
 
 /** 取数锚点沿实例路径经过的每一层数组:此刻的长度、那一行(拍平成一个列表,按
  *  位置比对)。行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 为 A
@@ -1515,6 +1573,11 @@ function onVsToggle(open: boolean): void {
 type VsBadge = {
   view: string
   fetchedAt?: string
+  /** 取数那一刻「将用谁」的小字(环境 · 账户)与调试条件的指纹(第三步第三片 ·
+   *  画布):之后顶部换了条件,徽标注明原来源、并提示条件已变 —— 旧查询结果不覆盖、
+   *  不重放(页面稿 P07) */
+  source?: string
+  cond?: string
   /** 落值那一刻锚点所在的数组行(每一层的长度与那一行) */
   anchor: unknown[]
   /** 取数写进来的值:字段现在的值还是它,徽标才作数(第二十三轮评审 P3-01:
@@ -1522,17 +1585,20 @@ type VsBadge = {
   value: unknown
 }
 const vsBadgeBook = reactive(new Map<StepView, Record<string, VsBadge>>())
-const vsBadges = computed<Record<string, { view: string; fetchedAt?: string }>>(() => {
+const vsBadges = computed<Record<string, QueryBadge>>(() => {
   const step = currentStep.value
   const book = step ? vsBadgeBook.get(step) : undefined
-  const out: Record<string, { view: string; fetchedAt?: string }> = {}
+  const out: Record<string, QueryBadge> = {}
   if (!step || !book) return out
   for (const [path, b] of Object.entries(book)) {
     // 行被删除、前面插入或重排之后,同一个下标指向的就是另一行 —— 徽标不跟过去;
     // 字段的值已经不是当时写进来的那一个(用户手改过)—— 徽标也不再代表它
     if (!sameRefs(b.anchor, anchorListOf(step, path))) continue
     if (!sameCell(b.value, valueAtPath(step, path))) continue
-    out[path] = { view: b.view, fetchedAt: b.fetchedAt }
+    out[path] = {
+      view: b.view, fetchedAt: b.fetchedAt, source: b.source,
+      changed: b.cond !== undefined && b.cond !== debugKey.value,
+    }
   }
   return out
 })
@@ -1568,6 +1634,9 @@ function resolveQueryContext(step: StepView, stepIndex: number): {
     ...(props.scenarioId ? { scenarioId: props.scenarioId } : {}),
     stepIndex,                // 取数一开始固定下来的下标(不读「当前」下标:等的期间可能换了步骤)
     ...(svc ? { service: svc } : {}),
+    // 调试条件(第三步第三片 · 画布):与预览、预检同一份 —— 后端按与发起同一个
+    // 解析入口折身份、定环境与凭证池。未保存(没有稳定 id)= 不带,与此前一致
+    ...(props.debug?.ready.value ? props.debug.queryParams.value : {}),
     // 取数用的身份 = 执行人(utils/step-executor 的读规则;第十七份评审 P1-01:
     // 此前先读 call.user、再取请求头里第一个身份引用,与执行人下拉、执行各说各的)
     queryAlias: (() => {
@@ -1718,6 +1787,7 @@ function onVsSelect(row: Record<string, unknown>) {
   for (const { path, value } of filled) {
     book[path] = {
       view: g.view, fetchedAt: vsQuery.state.fetchedAt, anchor: anchorListOf(step, path), value,
+      ...(queryHint.value ? { source: queryHint.value.text, cond: debugKey.value } : {}),
     }
   }
   vsBadgeBook.set(step, book)
@@ -3111,6 +3181,14 @@ function onStepReordered(evt: { oldIndex?: number; newIndex?: number }) {
   font-family: var(--font-mono); font-weight: 700;
   background: var(--color-border-tertiary); color: var(--color-text-secondary); cursor: default;
 }
+/* 调试条件下的缺项标识(第三步第三片 · 画布):这一步有缺项 / 不对时亮「!」 */
+.step-issue {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1rem; height: 1rem; border-radius: 50%;
+  font-size: 0.6875rem; font-weight: 700; cursor: help;
+}
+.step-issue.gap { background: var(--proof-warning-bg); color: var(--proof-warning); }
+.step-issue.bad { background: #fde7e5; color: #b3261e; }
 .svc-tag {
   background: var(--soft-neutral-bg); color: var(--color-text-strong);
   max-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

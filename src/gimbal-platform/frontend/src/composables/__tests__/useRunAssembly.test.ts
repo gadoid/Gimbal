@@ -151,6 +151,21 @@ describe('useRunAssembly — dispatch / 另存(§1.5 收编段)', () => {
     w_unmount_safe()
   })
 
+  it('UA-4d 请求级的临时调整(第三步第三片,Q05):随载荷上送,拷贝一份;没有 = 不带键', async () => {
+    const runScenario = vi.fn().mockResolvedValue({ runId: 'r-4', executionId: 6 })
+    vi.spyOn(api, 'runScenario').mockImplementation(runScenario)
+    const { asm } = await mountedAssembly()
+    const over = [{ key: 'maker', service: 'pay-service', identity: 'qa-temp' }]
+
+    await asm.dispatch([], { schemeId: 'rs-1', schemeName: '冒烟', participantOverrides: over })
+    expect(runScenario.mock.calls[0][0].participantOverrides).toEqual(over)
+    expect(runScenario.mock.calls[0][0].participantOverrides).not.toBe(over)
+
+    await asm.dispatch([], { schemeId: 'rs-1', schemeName: '冒烟' })
+    expect('participantOverrides' in runScenario.mock.calls[1][0]).toBe(false)
+    w_unmount_safe()
+  })
+
   it('UA-5 saveAsScheme → POST createRunScheme + 重取整表替换', async () => {
     const created: SchemeV2 = { ...DEFAULT_SCHEME, schemeId: 'rs-new', name: '回归', isDefault: false }
     vi.mocked(api.listRunSchemes)

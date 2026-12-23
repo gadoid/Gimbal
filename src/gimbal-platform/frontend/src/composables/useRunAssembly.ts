@@ -31,6 +31,7 @@ import {
   type DataSetSelection, type RunScenarioResult, type RunRequest,
   type SchemeV2, type ServiceBinding,
 } from '@/api/scenario-composer'
+import type { ParticipantOverride } from '@/api/runs'
 import type { DebugSpec, RunOptions } from '@/types/m2'
 import type { DataSetSummary, Scenario, ScenarioDraft } from '@/types/scenario-composer'
 import type { AssertionRegistry } from '@/types/assertion-registry'
@@ -65,6 +66,11 @@ export interface RunConfirmOpts {
    *  只在弹窗(开了预检)带;方案读面没有这两个键(旧后端)= 不带 */
   expectedRevision?: number
   expectedSchemeUid?: string
+  /** 请求级的临时调整(第三步第三片,Q05;台账 §3.152):[{key, service,
+   *  identity}] —— 场景声明的某个「参与者 × 服务」这一次用哪个身份条目,
+   *  仅这次提交:不改执行配置,发起或取消后清除(状态只在运行弹窗的面板里,
+   *  不进执行器队列)。预检、生效预览与发起带同一份 */
+  participantOverrides?: ParticipantOverride[]
 }
 
 /** confirm / change 载荷 → RunRequest:数据集 ids 派生 + dataSetSelection 权威
@@ -101,6 +107,8 @@ export function buildRunRequest(
     ...(opts.execConfigMode ? { execConfigMode: opts.execConfigMode } : {}),
     ...(opts.expectedRevision != null && opts.expectedSchemeUid
       ? { expectedRevision: opts.expectedRevision, expectedSchemeUid: opts.expectedSchemeUid } : {}),
+    ...(opts.participantOverrides?.length
+      ? { participantOverrides: opts.participantOverrides.map((o) => ({ ...o })) } : {}),
   }
 }
 

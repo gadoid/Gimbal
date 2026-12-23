@@ -103,6 +103,7 @@ export interface AliasOut {
   kind?: unknown
   refMode?: unknown
   refUsername?: unknown | null
+  scenarioRefCount?: number | null
   slot?: unknown | null
   updatedAt?: unknown | null
 }
@@ -1270,6 +1271,18 @@ export interface ParamSlot {
   type?: "string" | "number" | "boolean"
 }
 
+// 请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个
+// 「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景
+// ``config.participants`` 里的键与声明服务(二者定位到标签
+// ``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与
+// 生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在
+// ``execution_context.resolve_effective_context`` 一处,三个入口
+export interface ParticipantOverride {
+  identity: unknown
+  key: unknown
+  service: unknown
+}
+
 export type Pause = "none" | "on_failure" | "every_step"
 
 export interface PendingJoin {
@@ -1307,6 +1320,7 @@ export interface PrecheckItem {
   execConfigMode?: unknown | null
   expectedRevision?: number | null
   expectedSchemeUid?: unknown | null
+  participantOverrides?: Array<ParticipantOverride> | null
   scenarioId: unknown
   schemeId: unknown
   serviceBindings?: Record<string, ServiceBinding> | null
@@ -1333,6 +1347,7 @@ export interface PrecheckResult {
   notCircled?: Array<unknown>
   outOfScopeTargets?: Array<Record<string, unknown>>
   participantGaps?: Array<Record<string, unknown>>
+  participantOverrides?: Array<Record<string, unknown>>
   projectAmbiguousAuths?: Array<unknown> | null
   projectMissingAuths?: Array<unknown> | null
   repairBlocked?: boolean
@@ -1852,6 +1867,7 @@ export interface RunRequest {
   graph?: GraphSpec | null
   injectionEntryIds?: Array<unknown>
   params?: Record<string, unknown> | null
+  participantOverrides?: Array<ParticipantOverride> | null
   release?: Record<string, unknown> | null
   reportDefinitionId?: number | null
   runOptions?: RunOptions | null

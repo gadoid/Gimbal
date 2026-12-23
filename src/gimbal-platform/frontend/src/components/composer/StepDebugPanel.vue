@@ -1,0 +1,173 @@
+<!-- StepDebugPanel.vue — 画布「当前步骤」里的账户行与「检查此步」(第三步第三片 · 画布;
+     页面稿 P08;台账 §3.154)。
+
+     按画布顶部的调试条件(宿主 useComposerDebug 的生效预览)说清这一步「用谁的
+     身份条目、取得到哪个账户」:
+     · 账户行:身份条目 · 账户 · 环境;缺口写「未匹配」,取不到账户如实写;
+     · 执行人是参与者时可「补齐」/「临时调整」/「换一个」/「恢复」—— 抽屉与
+       运行弹窗同一个共用件,选中的条目进调试期的调整(不改执行配置、不写入场景,
+       当前场景编辑期间保留)。抽屉是传送出去的侧层,画布不动:参数、展开位置与
+       滚动位置都留着(页面稿 P08 第 4 点);
+     · 「检查此步」:这一步在当前条件下的逐项结论(身份 → 账户 → 环境 → 地址)。
+       预览还没有 = 「还不知道」,不显示成「没有缺项」。 -->
+<template>
+  <div class="step-debug" data-testid="step-debug">
+    <div class="sd-row">
+      <span class="svc-ref-label">账户</span>
+      <span v-if="!ready" class="sd-muted" data-testid="step-account">保存场景后可检查</span>
+      <template v-else>
+        <span class="sd-account" :class="status.tone" data-testid="step-account">{{ accountText }}</span>
+        <button
+          v-if="status.target"
+          type="button"
+          class="sd-btn"
+          data-testid="step-account-adjust"
+          @click="openDrawer"
+        >{{ adjustText }}</button>
+        <button
+          v-if="status.target && overridden"
+          type="button"
+          class="sd-btn"
+          data-testid="step-account-restore"
+          @click="restore"
+        >恢复</button>
+      </template>
+      <button
+        type="button"
+        class="sd-btn sd-check"
+        :class="status.tone"
+        data-testid="step-check"
+        :disabled="!ready"
+        @click="show = !show"
+      >检查此步</button>
+    </div>
+    <div v-if="show" class="sd-list" data-testid="step-check-list">
+      <div
+        v-for="(item, i) in status.items"
+        :key="i"
+        class="sd-item"
+        :class="item.tone"
+        :data-testid="`step-check-item-${i}`"
+      >
+        <span class="sd-mark">{{ MARK[item.tone] }}</span>
+        <span>{{ item.text }}</span>
+        <button
+          v-if="item.tone === 'gap' && status.target && i === firstGap"
+          type="button"
+          class="sd-btn"
+          data-testid="step-check-fix"
+          @click="openDrawer"
+        >{{ adjustText }}</button>
+      </div>
+    </div>
+
+    <ParticipantAdjustDrawer
+      v-if="drawerOpen && status.target"
+      :open="true"
+      :scenario-id="scenarioId ?? ''"
+      :scenario-name="scenarioName"
+      :participant="status.target"
+      :credential-source="conditions.credentialSource"
+      :project-id="projectId"
+      :current="status.target ? debug.currentOf(status.target.label) : null"
+      :env-names="debug.envNames.value"
+      apply-label="调试期间使用"
+      apply-hint="「调试期间使用」只在当前场景的编辑期间保留:不改执行配置、不写入场景,可随时恢复;点「运行」时带进运行弹窗,由你在那里确认。要长久地换,去维护执行配置里这一格的绑定。"
+      @update:open="(o) => { drawerOpen = o }"
+      @apply="onApply"
+      @restore="onRestore"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
+import type { ComposerDebug } from '@/composables/useComposerDebug'
+import type { StepView } from '@/types/plate'
+
+const props = defineProps<{
+  debug: ComposerDebug
+  step: StepView
+  /** 0 起 */
+  stepIndex: number
+  /** 这一步实际点名的身份(与取数用的那一个同名);null = 没点名 */
+  identity: string | null
+  scenarioId: string | null
+  scenarioName?: string
+  projectId?: number | null
+}>()
+
+const MARK = { ok: '✓', muted: '·', gap: '!', bad: '✕' } as const
+
+const debug = props.debug
+const ready = debug.ready
+const conditions = debug.conditions
+
+const status = computed(() => debug.stepStatus(props.step, props.stepIndex, props.identity))
+const target = computed(() => status.value.target)
+const overridden = computed(() => !!target.value
+  && !!debug.overrideOf(target.value.key, target.value.service))
+const firstGap = computed(() => status.value.items.findIndex((i) => i.tone === 'gap'))
+
+const accountText = computed(() => {
+  const s = status.value
+  if (s.account) return `${s.identity} · ${s.account.username}`
+  if (s.identity) return `${s.identity} · 取不到账户`
+  const gap = s.items.find((i) => i.tone === 'gap')
+  return gap ? '未匹配' : '—'
+})
+const adjustText = computed(() => {
+  if (!target.value) return ''
+  if (!status.value.identity) return '补齐'
+  return overridden.value ? '换一个' : '临时调整'
+})
+
+const show = ref(false)
+const drawerOpen = ref(false)
+function openDrawer(): void { drawerOpen.value = true }
+function onApply(identity: string): void {
+  const t = target.value
+  if (!t) return
+  debug.setOverride(t.key, t.service, identity)
+  drawerOpen.value = false
+}
+function onRestore(): void {
+  restore()
+  drawerOpen.value = false
+}
+function restore(): void {
+  const t = target.value
+  if (t) debug.restoreOverride(t.key, t.service)
+}
+
+</script>
+
+<style scoped>
+.step-debug { display: flex; flex-direction: column; gap: 0.25rem; }
+.sd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-height: 1.5rem; }
+.sd-account { font-size: 0.75rem; }
+.sd-account.ok { color: #2f7d4f; }
+.sd-account.gap { color: #8a5a00; font-weight: 600; }
+.sd-account.bad { color: #b3261e; font-weight: 600; }
+.sd-account.muted { color: var(--proof-muted); }
+.sd-muted { font-size: 0.75rem; color: var(--proof-muted); }
+.sd-btn {
+  padding: 0.0625rem 0.5rem; font-size: 0.75rem; cursor: pointer;
+  border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface); color: var(--sl-ink);
+}
+.sd-btn:disabled { cursor: default; color: var(--proof-muted); }
+.sd-check.ok { border-color: #2f7d4f; color: #2f7d4f; }
+.sd-check.gap { border-color: #8a5a00; color: #8a5a00; }
+.sd-check.bad { border-color: #b3261e; color: #b3261e; }
+.sd-list {
+  padding: 0.375rem 0.625rem; font-size: 0.75rem;
+  border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface);
+}
+.sd-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.125rem 0; }
+.sd-item.ok .sd-mark { color: #2f7d4f; }
+.sd-item.gap { color: #8a5a00; }
+.sd-item.bad { color: #b3261e; }
+.sd-item.muted { color: var(--proof-muted); }
+.sd-mark { width: 0.875rem; text-align: center; }
+</style>

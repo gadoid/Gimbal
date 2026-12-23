@@ -23,6 +23,8 @@ import * as svcApi from '@/api/services'
 import * as aliasApi from '@/api/service-aliases'
 import * as authApi from '@/api/auth_sessions'
 import { _resetAliasCacheForTest } from '@/utils/alias-cache'
+import { confirmAction } from '@/utils/confirmAction'
+import { toast } from '@/utils/toast'
 import type { ServiceRow, InstanceRow } from '@/api/services'
 import type { ServiceAliasRow } from '@/api/service-aliases'
 import type { AuthSession, TestResult } from '@/api/auth_sessions'
@@ -36,6 +38,7 @@ vi.mock('@/api/service-aliases', () => ({
   createAlias: vi.fn(),
   patchAlias: vi.fn(),
   deleteAlias: vi.fn(),
+  getAliasReferences: vi.fn(),
 }))
 vi.mock('@/api/auth_sessions', () => ({
   listAll: vi.fn(),
@@ -448,6 +451,8 @@ describe('ServiceAdmin — 配置管理抽屉', () => {
   })
 
   it('实例配置与说明 → putInstance;底部保存合并 url+实例', async () => {
+    // 登录口改了、同系统还有别的服务 → 先确认「修改共享登录入口」(下面单独有用例钉)
+    vi.mocked(confirmAction).mockResolvedValue(true)
     vi.spyOn(svcApi, 'putInstance').mockResolvedValue({
       system: 'fin', envId: 1, envName: '测试', groupId: 'g-fin-1',
       tags: ['测试'], loginUrl: 'http://fin/auth2',
@@ -846,6 +851,159 @@ describe('FE-02 失败≠空态(读面降级三态)', () => {
     // review 收口(P2-7):计数 chip 同步降级 —— 不再与降级文案并显假「0 个」
     expect(slots).toContain('读取失败')
     expect(slots).not.toContain('0 个配置槽位')
+    w.unmount()
+  })
+})
+
+// ── 共享登录入口的保存前确认(页面稿 P03;维护动线收尾片 2,台账 §3.151)────
+describe('ServiceAdmin — 共享登录入口的保存前确认', () => {
+  it('登录口改了、同系统还有别的服务 → 先确认:标题 + 文案列出同系统全部服务;确认后才写', async () => {
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(true)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="inst-form-url"]').setValue('http://fin/auth2')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const [message, title] = confirm.mock.calls[0] as unknown as [string, string]
+    expect(title).toBe('修改共享登录入口')
+    expect(message).toContain('fin × 测试')
+    expect(message).toContain('2 个服务')
+    expect(message).toContain('fin-service、fin-report-service')
+    expect(put).toHaveBeenCalledWith('fin', 1, expect.objectContaining({ loginUrl: 'http://fin/auth2' }))
+    w.unmount()
+  })
+
+  it('登录口没改(只改版本线 / 备注)→ 不问,直接保存', async () => {
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(true)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="inst-form-line"]').setValue('2.0')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(put).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('确认框点了取消 → 登录口不写、不提示成功', async () => {
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(false)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="inst-form-url"]').setValue('http://fin/auth2')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(put).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('系统只有一个服务 → 这份登录口没别人共用,不问', async () => {
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(true)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'wms-service', 1)
+    await w.get('[data-testid="inst-form-url"]').setValue('http://wms/auth')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(put).toHaveBeenCalledWith('wms', 1, expect.objectContaining({ loginUrl: 'http://wms/auth' }))
+    w.unmount()
+  })
+
+  it('「保存实例配置」这一条路径同样先确认;取消则不写', async () => {
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(false)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="inst-form-url"]').setValue('http://fin/auth2')
+    await w.get('[data-testid="inst-form-save"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(put).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+// ── 调用身份卡的场景引用(页面稿 P03「引用数 / 可见依赖」;台账 §3.151)────
+describe('ServiceAdmin — 调用身份卡的场景引用', () => {
+  /** 条目列表带计数:计数 > 0 / = 0 / 没算(null)三种形态各一个条目 */
+  function withCounts() {
+    const extra: ServiceAliasRow[] = [
+      { ...ALIASES[0], aliasName: 'fin-service.zero', slot: 'fin-service.zero',
+        refMode: 'default', refUsername: null, scenarioRefCount: 0 },
+      { ...ALIASES[0], aliasName: 'fin-service.na', slot: 'fin-service.na',
+        refMode: 'default', refUsername: null, scenarioRefCount: null },
+    ]
+    const all = [{ ...ALIASES[0], scenarioRefCount: 2 }, ...extra, ALIASES[1]]
+    vi.mocked(aliasApi.listAliases).mockImplementation((params?: {
+      base?: string; q?: string; page?: number; page_size?: number
+    }) => {
+      const base = params?.base
+      const items = base ? all.filter((a) => a.baseService === base) : all
+      return Promise.resolve({
+        items: params?.page_size === 1 ? [] : items,
+        total: items.length, page: params?.page ?? 1, pageSize: params?.page_size ?? 100,
+      })
+    })
+  }
+  const bodyText = (sel: string): string =>
+    document.body.querySelector(sel)?.textContent ?? ''
+
+  it('计数来自条目列表:> 0 出可点 chip;0 显示「未被引用」;没算显示 —', async () => {
+    withCounts()
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    expect(w.get('[data-testid="face-refs-fin-service.merchant-b"]').text()).toBe('2 场景')
+    const zero = w.get('[data-testid="face-card-fin-service.zero"]')
+    expect(zero.text()).toContain('未被引用')
+    expect(zero.find('[data-testid="face-refs-fin-service.zero"]').exists()).toBe(false)
+    const na = w.get('[data-testid="face-card-fin-service.na"]')
+    expect(na.text()).not.toContain('未被引用')
+    expect(na.find('[data-testid="face-refs-fin-service.na"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('点开 → 取这个条目的反查端点 → 侧板列出条目自己的引用规则与引用它的场景;读不到的只计数', async () => {
+    withCounts()
+    vi.mocked(aliasApi.getAliasReferences).mockResolvedValue({
+      identityRefs: [{ aliasName: 'fin-service.merchant-b', baseService: 'fin-service',
+        envId: 1, refMode: 'username', refUsername: 'merchant-b' }],
+      scenarioRefs: {
+        visible: [{ scenarioId: 'sc-pay', name: '支付对账', kinds: ['template'], ownerId: 7 }],
+        hidden_count: 1,
+      },
+    })
+    const w = await mountPageWithRouter()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="face-refs-fin-service.merchant-b"]').trigger('click')
+    await vi.waitFor(() => expect(bodyText('[data-testid="refs-sheet"]')).toContain('支付对账'))
+    expect(aliasApi.getAliasReferences).toHaveBeenCalledWith('fin-service.merchant-b')
+    expect(bodyText('[data-testid="refs-sheet"]')).toContain('被引用 · fin-service.merchant-b')
+    expect(bodyText('[data-testid="refs-sheet"]')).toContain('ref merchant-b')
+    expect(bodyText('[data-testid="refs-hidden-count"]')).toContain('1 条不可见')
+    w.unmount()
+  })
+
+  it('反查失败:报错,侧板不出「无场景引用」(失败 ≠ 没有引用)', async () => {
+    withCounts()
+    vi.mocked(aliasApi.getAliasReferences).mockRejectedValue(new Error('boom'))
+    const w = await mountPageWithRouter()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="face-refs-fin-service.merchant-b"]').trigger('click')
+    // 页面里别的面(字段面等)也可能报错:只看有没有一条是这次反查的
+    await vi.waitFor(() => expect(
+      vi.mocked(toast.error).mock.calls.some((c) => String(c[0]).includes('反查失败')),
+    ).toBe(true))
+    // 等加载态过去再断言:失败后侧板是空的,不能渲染成「无」
+    await vi.waitFor(() => expect(bodyText('[data-testid="refs-sheet"]')).not.toContain('扫描引用中'))
+    const sheet = bodyText('[data-testid="refs-sheet"]')
+    expect(sheet).not.toContain('无身份条目装载')
+    expect(sheet).not.toContain('无可见场景引用')
     w.unmount()
   })
 })

@@ -366,3 +366,78 @@ describe('ServiceAliasDetail — FE-02 读面降级三态', () => {
     w.unmount()
   })
 })
+
+// ── 条目的场景引用(页面稿 P03「引用数 / 可见依赖」;维护动线收尾片 2,台账 §3.151)
+describe('ServiceAliasDetail — 场景引用', () => {
+  /** 条目列表带计数:条目模式读 listAllAliases,身份条目表读 listAliases */
+  function withCounts(counts: Record<string, number | null>) {
+    vi.spyOn(aliasApi, 'listAllAliases').mockResolvedValue(
+      ALIAS_ROWS.map((a) => ({ ...a, scenarioRefCount: counts[a.aliasName] ?? null })))
+    vi.spyOn(aliasApi, 'listAliases').mockResolvedValue({
+      items: FACES.map((a) => ({ ...a, scenarioRefCount: counts[a.aliasName] ?? null })),
+      total: FACES.length, page: 1, pageSize: 10,
+    })
+  }
+  const bodyText = (sel: string): string =>
+    document.body.querySelector(sel)?.textContent ?? ''
+
+  it('条目模式:概览的「场景引用」= 列表随行的计数;> 0 可点,0 显示未被引用,没算显示 —', async () => {
+    setAuth(false)
+    withCounts({ 'fin-service-uat': 3 })
+    const one = await mountAt('/service-admin/fin-service-uat')
+    expect(one.w.get('[data-testid="alias-refs-open"]').text()).toBe('3 场景')
+    one.w.unmount()
+    document.body.innerHTML = ''
+    withCounts({ 'fin-service-uat': 0 })
+    const zero = await mountAt('/service-admin/fin-service-uat')
+    expect(zero.w.get('[data-testid="alias-refs-cell"]').text()).toContain('未被引用')
+    expect(zero.w.find('[data-testid="alias-refs-open"]').exists()).toBe(false)
+    zero.w.unmount()
+    document.body.innerHTML = ''
+    withCounts({})
+    const na = await mountAt('/service-admin/fin-service-uat')
+    expect(na.w.get('[data-testid="alias-refs-cell"]').text().trim()).toBe('—')
+    expect(na.w.find('[data-testid="alias-refs-open"]').exists()).toBe(false)
+    na.w.unmount()
+  })
+
+  it('服务模式:身份条目表多一列「场景引用」;点开取这个条目的反查端点,侧板列出条目与场景', async () => {
+    setAuth(false)
+    withCounts({ 'fin-service-uat': 2, 'fin-service': 0 })
+    vi.spyOn(aliasApi, 'getAliasReferences').mockResolvedValue({
+      identityRefs: [{ aliasName: 'fin-service-uat', baseService: 'fin-service',
+        envId: 1, refMode: 'default', refUsername: null }],
+      scenarioRefs: {
+        visible: [{ scenarioId: 'sc-pay', name: '支付对账', kinds: ['template'], ownerId: 5 }],
+        hidden_count: 2,
+      },
+    })
+    const { w } = await mountAt('/service-admin/fin-service?tab=faces')
+    expect(w.get('[data-testid="faces-table"]').text()).toContain('场景引用')
+    expect(w.get('[data-testid="face-refs-fin-service-uat"]').text()).toBe('2 场景')
+    expect(w.get('[data-testid="face-row-fin-service"]').text()).toContain('未被引用')
+    await w.get('[data-testid="face-refs-fin-service-uat"]').trigger('click')
+    await vi.waitFor(() => expect(bodyText('[data-testid="refs-sheet"]')).toContain('支付对账'))
+    expect(aliasApi.getAliasReferences).toHaveBeenCalledWith('fin-service-uat')
+    expect(bodyText('[data-testid="refs-sheet"]')).toContain('被引用 · fin-service-uat')
+    expect(bodyText('[data-testid="refs-sheet"]')).toContain('ref 默认')
+    expect(bodyText('[data-testid="refs-hidden-count"]')).toContain('2 条不可见')
+    w.unmount()
+  })
+
+  it('反查失败:报错,侧板不出「无场景引用」(失败 ≠ 没有引用)', async () => {
+    setAuth(false)
+    withCounts({ 'fin-service-uat': 2 })
+    vi.spyOn(aliasApi, 'getAliasReferences').mockRejectedValue(new Error('boom'))
+    const { w } = await mountAt('/service-admin/fin-service-uat')
+    await w.get('[data-testid="alias-refs-open"]').trigger('click')
+    // 等加载态过去再断言:失败后侧板是空的,不能渲染成「无」
+    await vi.waitFor(() => expect(aliasApi.getAliasReferences).toHaveBeenCalled())
+    await vi.waitFor(() => expect(bodyText('[data-testid="refs-sheet"]')).not.toContain('扫描引用中'))
+    const sheet = bodyText('[data-testid="refs-sheet"]')
+    expect(sheet).not.toContain('无身份条目装载')
+    expect(sheet).not.toContain('无可见场景引用')
+    expect(bodyText('[data-testid="refs-hidden-count"]')).toBe('')
+    w.unmount()
+  })
+})

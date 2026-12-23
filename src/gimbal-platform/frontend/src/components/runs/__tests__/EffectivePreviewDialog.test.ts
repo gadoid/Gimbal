@@ -96,4 +96,60 @@ describe('EffectivePreviewDialog — 参与者', () => {
     expect(w.get('[data-testid="preview-participant-gaps"]').text()).toContain('制单人(creator)')
     w.unmount()
   })
+
+  it('第三步第三片:行上带 用于 / 账户 / 来源;运行弹窗带了临时调整 → 预览按它解析,行上标「本次临时 · 原条目」', async () => {
+    const over = [{ key: 'creator', service: 'fin.order', identity: 'merchant-c' }]
+    const w = mount(EffectivePreviewDialog, {
+      props: { open: false, scenarioId: 'sc-1', participantOverrides: over },
+    })
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({
+      ...BASE,
+      participants: [
+        { key: 'creator', display: '制单人', service: 'fin.order', label: 'p-creator-fin-order',
+          identity: 'merchant-c', steps: [1, 3], hooks: ['setup'], source: 'request_override',
+          originalIdentity: 'merchant-b',
+          account: { id: 12, username: 'mc', envId: 1, isDefault: false } },
+        { key: 'auditor', display: '审核人', service: 'fin.order', label: 'p-auditor-fin-order',
+          identity: 'qa-auditor', steps: [2], hooks: [], source: 'exec_config',
+          account: { id: 13, username: 'au', envId: 1, isDefault: true } },
+        { key: 'ghost', display: '幽灵人', service: 'fin.order', label: 'p-ghost-fin-order',
+          identity: null, steps: [4], hooks: [], source: null, account: null },
+        { key: 'noacc', display: '无账户', service: 'fin.order', label: 'p-noacc-fin-order',
+          identity: 'qa-noacc', steps: [5], hooks: [], source: 'exec_config', account: null },
+      ],
+    })
+    await w.setProps({ open: true })
+    await flushPromises()
+    // 请求带上运行弹窗里的那一份(与预检、发起同一份)
+    expect(previewEffectiveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      scenarioId: 'sc-1', participantOverrides: over,
+    }))
+    const adjusted = w.get('[data-testid="preview-participant-p-creator-fin-order"]')
+    expect(adjusted.text()).toContain('第 1、3 步、前置')
+    expect(adjusted.text()).toContain('merchant-c')
+    expect(adjusted.text()).toContain('mc')
+    expect(adjusted.text()).toContain('本次临时 · 原 merchant-b')
+    expect(adjusted.classes()).toContain('over')
+    const mapped = w.get('[data-testid="preview-participant-p-auditor-fin-order"]')
+    expect(mapped.text()).toContain('第 2 步')
+    expect(mapped.text()).toContain('au')
+    expect(mapped.text()).toContain('执行配置')
+    expect(mapped.text()).not.toContain('本次临时')
+    const gap = w.get('[data-testid="preview-participant-p-ghost-fin-order"]')
+    expect(gap.text()).toContain('第 4 步')
+    expect(gap.text()).toContain('未匹配')
+    expect(gap.text()).not.toContain('取不到账户')
+    expect(w.get('[data-testid="preview-participant-p-noacc-fin-order"]').text()).toContain('取不到账户')
+    w.unmount()
+  })
+
+  it('运行弹窗没带临时调整 → 预览请求里没有这个键', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue(BASE)
+    const w = mount(EffectivePreviewDialog, { props: { open: false, scenarioId: 'sc-1' } })
+    await w.setProps({ open: true })
+    await flushPromises()
+    const body: object = vi.mocked(previewEffectiveConfig).mock.calls.at(-1)![0]
+    expect('participantOverrides' in body).toBe(false)
+    w.unmount()
+  })
 })

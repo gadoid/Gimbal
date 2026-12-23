@@ -30,7 +30,11 @@ from ..core.db import get_db
 from ..core.deps import principal_or_user
 from ..models import ComposerDataSet
 from ..models.composer_scenario import ComposerScenario
-from ..schemas.scenario_composer import ServiceBinding, require_scheme_version_pair
+from ..schemas.scenario_composer import (
+    ParticipantOverride,
+    ServiceBinding,
+    require_scheme_version_pair,
+)
 from ..services import run_dispatcher, scenario_store, scheme_store
 from ..services.access_token import Principal
 from ..services.exec_config import ExecConfigNotFound
@@ -46,10 +50,12 @@ PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 _MAX_BATCH = 20
 
 #: 令牌面不得携带的预检入参(与派发面 runs._INBOUND_FORBIDDEN_FIELDS 的
-#: 对应两项同义):属性名 → 对外字段名
+#: 对应三项同义):属性名 → 对外字段名。第三项(请求级的临时调整,第三步
+#: 第三片)给了就拒 —— 包括空列表,与前两项「给了就只认它」同一个判法
 _INBOUND_CONTEXT_FIELDS = (
     ("service_bindings", "serviceBindings"),
     ("credential_source", "credentialSource"),
+    ("participant_overrides", "participantOverrides"),
 )
 
 # ── 预检硬门(redesign §8.5)────────────────────────
@@ -93,6 +99,11 @@ class PrecheckItem(BaseModel):
         default=None, alias="serviceBindings")
     credential_source: Literal["personal", "project"] | None = Field(
         default=None, alias="credentialSource")
+    # 请求级的临时调整(第三步第三片,Q05):与发起请求同一个字段、同一次
+    # 解析 —— 预检认了它,结论才是带着这份调整发起会得到的那一个。缺省
+    # None = 没有。令牌面不得携带(与派发同码 422 拒收)。
+    participant_overrides: list[ParticipantOverride] | None = Field(
+        default=None, alias="participantOverrides")
     # 方案版本校验(2026-12-16 第五份评审):调用方看到的方案 revision。
     # 带了就与库里的当前版本比,不一致 → contextError
     # {code: scheme_revision_conflict, expectedRevision, currentRevision},
@@ -223,6 +234,13 @@ class PrecheckResult(BaseModel):
     # 标签不再报成「条目未登记」。
     participant_gaps: list[dict] = Field(
         default_factory=list, alias="participantGaps")
+    # 请求级的临时调整里生效的那些(第三步第三片,Q05):
+    # ``[{key, display, service, label, identity, originalIdentity}]``,与
+    # 生效预览的参与者行、执行快照里的那一份同形。空 = 这次没有调整。
+    # 调整本身不合法走 ``contextError``(participant_override_invalid),
+    # 该条不可跑 —— 派发 409 同码
+    participant_overrides: list[dict] = Field(
+        default_factory=list, alias="participantOverrides")
 
 
 @router.post("/precheck", response_model=list[PrecheckResult])
@@ -440,6 +458,7 @@ async def _precheck_one(
     result.exec_config_id = (ctx.exec_cfg.config_id
                              if ctx.exec_cfg is not None else None)
     result.exec_config_source = ctx.exec_config_source
+    result.participant_overrides = list(ctx.participant_override_rows)
     bindings, slot_map, circled = ctx.bindings, ctx.slot_map, ctx.circled
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
@@ -591,13 +610,14 @@ async def _resolve_context_for_precheck(
 
     返回 ``(ctx, early)``。配置不可加载按「配置」报(execConfigError),
     不按「无配置」口径继续 —— 否则对派发必拒的条目给出可跑结论;别名
-    失效 / 组合缺失 / 参与者撞名、绑定失效、缺口都是派发会拒的,
-    ``early`` 里带同一个码,其余检查不进行。"""
+    失效 / 组合缺失 / 参与者撞名、绑定失效、缺口、临时调整不合法都是派发
+    会拒的,``early`` 里带同一个码,其余检查不进行。"""
     from ..schemas.scenario_composer import scrub_retired_bindings
     from ..services.execution_context import (
         ComboMissing,
         ParticipantBindingStale,
         ParticipantLabelClash,
+        ParticipantOverrideInvalid,
         resolve_effective_context,
     )
     from ..services.service_aliases import BindingAliasInvalid
@@ -615,7 +635,10 @@ async def _resolve_context_for_precheck(
             exec_config_id=item.exec_config_id,
             exec_config_mode=item.exec_config_mode,
             load_exec_config=resolve_exec_cfg,
-            credential_source=item.credential_source)
+            credential_source=item.credential_source,
+            participant_overrides=(
+                [o.model_dump() for o in item.participant_overrides]
+                if item.participant_overrides else None))
     except ExecConfigNotFound as e:
         return None, _unrunnable(item, exec_config_error={
             "code": "exec_config_not_found", "message": str(e)})
@@ -638,6 +661,12 @@ async def _resolve_context_for_precheck(
         return None, _unrunnable(item, context_error={
             "code": "participant_binding_stale", "message": str(e),
             "bindings": e.items})
+    except ParticipantOverrideInvalid as e:
+        # 请求级的临时调整不合法(第三步第三片):派发与生效预览 409 同码,
+        # reason 与明细随带(界面据它定位到是哪一项、哪一条)
+        return None, _unrunnable(item, context_error={
+            "code": "participant_override_invalid", "message": str(e),
+            "reason": e.reason, **e.detail})
     # 步骤引用了参与者标签、所选取的执行配置行里没有映射:派发在解析
     # 上下文之后、硬门之前 409 participant_unmapped,这里同位判未过
     # (缺口标签不再报成「条目未登记」)

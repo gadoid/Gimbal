@@ -16,6 +16,7 @@ import type {
   EndpointFullView, StrategyKindView, StrategyKindDetailView,
 } from '@/types/plate'
 import type { RunOptions } from '@/types/m2'
+import type { ParticipantOverride } from './runs'
 
 // ── scenarios ────────────────────────────────────────────────
 /** 列表筛选参数(M1 服务端化):多值维度收逗号联合字符串(与后端口径
@@ -464,6 +465,13 @@ export interface RunRequest {
    *  最小未用(删了会被复用)、修订从 1 起 —— 只比修订,「删除后同号同版重建」
    *  会被放行;与 expectedRevision 一起确认「还是不是那一个方案」 */
   expectedSchemeUid?: string
+  /** 请求级的临时调整(第三步第三片,Q05;台账 §3.152):[{key, service,
+   *  identity}] —— 场景声明的某个「参与者 × 服务」这一次用哪个身份条目。
+   *  并进执行配置的参与者映射后走同一道门,派发时随换算表冻结;随发起
+   *  清除、不改执行配置。缺省不带。JWT 手动发起专属:令牌携带 422
+   *  inbound_field_not_allowed;编排图 / 临时调用携带 409
+   *  participant_overrides_unsupported */
+  participantOverrides?: ParticipantOverride[]
 }
 
 // ── C5(P3-05):suite 编排执行规格 ──────────────────────────────
@@ -724,6 +732,9 @@ export interface PrecheckItem {
   expectedRevision?: number
   /** 所选方案的实体(RunRequest.expectedSchemeUid 同一个字段) */
   expectedSchemeUid?: string
+  /** 请求级的临时调整(RunRequest.participantOverrides 同一个字段):预检
+   *  认了它,结论才是带着这份调整发起会得到的那一个。令牌面不得携带(422) */
+  participantOverrides?: ParticipantOverride[]
 }
 
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
@@ -800,6 +811,19 @@ export interface PrecheckResult {
     schemeRecreated?: boolean
     /** code = participant_label_conflict(映射来源第一步):同名的参与者标签 */
     labels?: string[]
+    /** code = participant_binding_stale:失效的那几格(participants.stale_targets
+     *  的形状:key / display / service / label / target / now) */
+    bindings?: Array<{
+      key: string; display: string; service: string; label: string
+      target: string; now: string | null
+    }>
+    /** code = participant_override_invalid(第三步第三片):调整本身不合法的
+     *  四种之一 —— undeclared 不是声明的「参与者 × 服务」/ duplicate 同一处
+     *  调了两次 / unreferenced 没有步骤引用 / target 条目不存在或已属于别的
+     *  基础服务;明细随带(key / service / participants / bindings) */
+    reason?: 'undeclared' | 'duplicate' | 'unreferenced' | 'target'
+    key?: string
+    participants?: Array<{ key: string; display: string; service: string; label: string }>
   } | null
   /** 预检没完成(2026-12-16 第五份评审):{code, message},目前只有
    *  address_lookup_failed(部署地址查表失败)。非空即该条不可跑、其余检查
@@ -819,6 +843,17 @@ export interface PrecheckResult {
    *  =false)、其余检查不进行 —— 派发在同一处 409 participant_unmapped;
    *  缺口标签不再报成「条目未登记」 */
   participantGaps?: ParticipantGap[]
+  /** 请求级的临时调整里生效的那些(第三步第三片):与生效预览的参与者行、
+   *  执行快照里的那一份同形。空 = 这次没有调整;调整不合法走 contextError */
+  participantOverrides?: ParticipantOverrideRow[]
+}
+
+/** 生效的一条临时调整:请求里的那三项 + 场景里的显示名与标签 + 调整前
+ *  执行配置里的原条目(null = 原来是缺口) */
+export interface ParticipantOverrideRow extends ParticipantOverride {
+  display: string
+  label: string
+  originalIdentity: string | null
 }
 
 /** 一个待匹配的参与者:键 / 显示名 / 声明的服务键 / 标签 */

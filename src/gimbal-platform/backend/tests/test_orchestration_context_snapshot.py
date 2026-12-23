@@ -560,6 +560,58 @@ async def _two_unit_graph(client, tag: str) -> tuple[str, int, dict]:
                                  {"ref": "b", "scenarioId": sid_b}]}
 
 
+_OPTIONS = {"step_from": None, "step_to": None, "n_runs": 1, "parallel": 1,
+            "subscribe": None}
+
+
+async def _project_default_row_id(pid: int) -> int:
+    async with db_module.SessionLocal() as s:
+        return (await s.execute(sa.select(ExecConfig.id).where(
+            ExecConfig.project_id == pid,
+            ExecConfig.is_default.is_(True)))).scalar_one()
+
+
+async def _pinned_scheme(client, h: dict, sid: str, cfg: int) -> str:
+    """经 API 新建一个固定了 ``cfg`` 的非默认方案,返回方案 id。"""
+    r = await client.post(f"/api/scenarios/{sid}/run-schemes", headers=h, json={
+        "name": "固定配置", "isDefault": False, "dataSetSelection": [],
+        "injectionEntryIds": [], "serviceBindings": {}, "options": _OPTIONS,
+        "execConfigId": cfg})
+    assert r.status_code == 201, r.text
+    return r.json()["schemeId"]
+
+
+async def _launch_mixed(client, h: dict, entry: str, a: str, b: str, *,
+                        pinned: str, pinned_first: bool) -> int:
+    """两个单元入队:单元 a 带 ``schemeId``(它的方案固定了项目的默认行),
+    单元 b 不带方案(裸基线,跟项目默认)—— 同一行经两个来源进入(第二十八轮
+    评审 P1-01)。``pinned_first`` = 固定的单元排在前面。"""
+    order = ([("a", a, pinned), ("b", b, None)] if pinned_first
+             else [("b", b, None), ("a", a, pinned)])
+    if entry == "graph":
+        units = [{"ref": ref, "scenarioId": sid,
+                  **({"schemeId": sch} if sch else {})}
+                 for ref, sid, sch in order]
+        r = await client.post("/api/runs", headers=h, json={
+            "scenarioId": a, "dataSetIds": [],
+            "graph": {"mode": "aggregate", "units": units}})
+    else:
+        r = await client.post("/api/suites", headers=h,
+                              json={"name": "同行的两个来源", "description": ""})
+        assert r.status_code in (200, 201), r.text
+        suite_id = r.json()["suiteId"]
+        r = await client.put(f"/api/suites/{suite_id}/composition", headers=h, json={
+            "rev": 0, "mode": "compose",
+            "members": [{"scenarioId": sid} for _ref, sid, _sch in order],
+            "modeConfig": {"units": {
+                sid: {"ref": ref, **({"schemeId": sch} if sch else {})}
+                for ref, sid, sch in order}}})
+        assert r.status_code == 200, r.text
+        r = await client.post(f"/api/suites/{suite_id}/run", headers=h)
+    assert r.status_code == 201, r.text
+    return r.json()["executionId"]
+
+
 async def test_service_level_freeze_then_consume(
     client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
@@ -1057,3 +1109,57 @@ def test_account_gone_error_wording_moved_vs_gone():
         refs, maps, aliases, run_prepare.PickedAccountGone({"t": 7}))
     assert str(gone) == "派发时取用的账户已不存在 —— 单元 b:取用的账户 #7 已不存在"
     assert gone.extra["changes"][0]["now"] == "missing"
+
+
+# ── 同一行经不同来源进入:只读一次(第二十八轮评审 P1-01)─────────────
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+@pytest.mark.parametrize("pinned_first", [True, False])
+async def test_mixed_sources_read_the_row_once(
+    client, plate_mock: PlateMock, monkeypatch, entry, pinned_first,  # noqa: F811
+):
+    """单元 a 显式带的方案固定了项目的默认行,单元 b 不带方案、跟项目默认 ——
+    同一行经两个来源进入:行内容只读一次。固定的单元先解析:读一次,随后的
+    默认单元只查「默认行是哪一行」;默认单元先解析:读一次,固定的单元直接
+    命中。此前缓存键里带着来源,两个来源各读一遍,管理员在两个单元之间改了
+    这一行,两个单元就拼成了两版。"""
+    user, sid_a, sid_b = f"pe_mixed_{entry}", *_sids(f"mixed-{entry}")
+    h, uid, sid_a, sid_b = await _same_label_two_units(client, user, sid_a, sid_b)
+    pid = await _scenario_project_id(sid_a)
+    cfg_id = await _project_default_row_id(pid)
+    pinned = await _pinned_scheme(client, h, sid_a, cfg_id)
+    launched = _patch_pipeline(
+        monkeypatch, _events(("a", "passed"), ("b", "passed")))
+    loads: list[tuple] = []
+    scope: dict = {}
+    real_load = execution_context.load_choice
+    real_resolve = execution_context.resolve_effective_context
+
+    async def _load(db, user_id, project_id, config_id, **kw):
+        if scope.get("cached"):            # 只数派发里带缓存的那一段
+            loads.append((user_id, project_id, config_id))
+        return await real_load(db, user_id, project_id, config_id, **kw)
+
+    async def _resolve(*a, **kw):
+        if kw.get("exec_cache") is None:   # 不带缓存的调用面(校验 / 预览)不计
+            return await real_resolve(*a, **kw)
+        scope["cached"] = True
+        try:
+            return await real_resolve(*a, **kw)
+        finally:
+            scope["cached"] = False
+
+    monkeypatch.setattr(execution_context, "resolve_effective_context", _resolve)
+    monkeypatch.setattr(execution_context, "load_choice", _load)
+    ex_id = await _launch_mixed(client, h, entry, sid_a, sid_b, pinned=pinned,
+                                pinned_first=pinned_first)
+    await _assert_ran_frozen(ex_id, launched, user)
+    _, snap = await _frozen(ex_id)
+    units = _units(snap)
+    assert (units["a"]["execConfig"]["source"],
+            units["b"]["execConfig"]["source"]) == ("scheme", "project_default")
+    assert (units["a"]["execConfig"]["id"],
+            units["b"]["execConfig"]["id"]) == (cfg_id, cfg_id)
+    assert loads == ([(uid, pid, cfg_id), (uid, pid, None)] if pinned_first
+                     else [(uid, pid, None)]), loads

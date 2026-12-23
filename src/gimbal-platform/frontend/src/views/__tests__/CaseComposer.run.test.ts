@@ -296,7 +296,10 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
 
   it('saveAsScheme → createRunScheme POST + 重取 listRunSchemes 整表替换', async () => {
     const created: SchemeV2 = { ...SCHEME_B, schemeId: 'rs-new', name: '回归集' }
+    // 第 1 次是画布顶部调试条的(挂载时取方案表,定当前认定的那一个方案;台账
+    // §3.154),第 2 次才是运行弹窗装配的
     vi.mocked(api.listRunSchemes)
+      .mockResolvedValueOnce([DEFAULT_SCHEME, SCHEME_B])
       .mockResolvedValueOnce([DEFAULT_SCHEME, SCHEME_B])
       .mockResolvedValueOnce([DEFAULT_SCHEME, SCHEME_B, created])
     vi.mocked(api.createRunScheme).mockResolvedValue(created)
@@ -310,8 +313,9 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     expect(api.createRunScheme).toHaveBeenCalledTimes(1)
     expect(api.createRunScheme).toHaveBeenCalledWith('sc-demo',
       expect.objectContaining({ name: '回归集', dataSetSelection: [] }))
-    // 另存成功后重取(整表替换 → RunDialog 收到含新方案的 V2 列表)
-    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
+    // 另存成功后重取(整表替换 → RunDialog 收到含新方案的 V2 列表);多出的
+    // 一次是顶部调试条挂载时那一次
+    expect(api.listRunSchemes).toHaveBeenCalledTimes(3)
     expect(dlg.props('schemes')).toEqual([DEFAULT_SCHEME, SCHEME_B, created])
     w.unmount()
   })
@@ -395,11 +399,37 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     // 面板起初选「项目凭证」:用户在快捷运行的小弹层里选了它,转过来不静默换回个人
     expect((dlg.find('[data-testid="credential-source"]').element as HTMLSelectElement).value)
       .toBe('project')
-    expect(precheckRun.mock.calls.some(([items]) => items[0]?.credentialSource === 'project')).toBe(true)
-    expect(precheckRun.mock.calls.some(([items]) => items[0]?.credentialSource === 'personal')).toBe(false)
+    // 顶部调试条(画布的调试条件)也按自己的条件预检 —— 这里只看弹窗那一份
+    // (深链选的方案 rs-002)
+    const dialogItems = precheckRun.mock.calls
+      .map(([items]) => items[0]).filter((i) => i?.schemeId === 'rs-002')
+    expect(dialogItems.some((i) => i.credentialSource === 'project')).toBe(true)
+    expect(dialogItems.some((i) => i.credentialSource === 'personal')).toBe(false)
     expect(routerMock.replace).toHaveBeenCalledWith(expect.objectContaining({
       query: expect.objectContaining({ runScheme: undefined, runCred: undefined }),
     }))
+    w.unmount()
+  })
+
+  it('调试条件(第三步第三片 · 画布):顶部那一条在、画布拿到同一份;点「运行」时它当「仅这次提交」的初值带进弹窗', async () => {
+    const w = mountProjectPage()
+    await flushPromises()
+    expect(w.find('[data-testid="composer-debug-bar"]').exists()).toBe(true)
+    ;(w.vm as unknown as { stepIdx: number }).stepIdx = 3      // 步骤编辑:画布在
+    await flushPromises()
+    const debug = w.findComponent({ name: 'CaseComposerCanvas' }).props('debug') as {
+      conditions: { execChoice: string; credentialSource: string }
+      setOverride: (key: string, service: string, identity: string) => void
+    } | null
+    expect(debug).not.toBeNull()
+    // 在画布里做了调试期的调整、选了一套执行配置
+    debug!.conditions.execChoice = '5'
+    debug!.setOverride('maker', 'fin-service', 'qa-temp')
+    const dlg = await openRunDialog(w)
+    expect(dlg.props('initialExecChoice')).toBe('5')
+    expect(dlg.props('initialParticipantOverrides')).toEqual([
+      { key: 'maker', service: 'fin-service', identity: 'qa-temp' }])
+    expect(dlg.props('initialCredentialSource')).toBe('personal')
     w.unmount()
   })
 
@@ -409,7 +439,8 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     const w = mountProjectPage()
     await flushPromises()
     const dlg = w.findComponent({ name: 'RunDialog' })
-    expect(dlg.props('initialCredentialSource')).toBeNull()
+    // 深链没带方案 = 不预选;初值继承画布顶部的调试条件(个人池,与缺省同义)
+    expect(dlg.props('initialCredentialSource')).toBe('personal')
     expect((dlg.find('[data-testid="credential-source"]').element as HTMLSelectElement).value)
       .toBe('personal')
     w.unmount()

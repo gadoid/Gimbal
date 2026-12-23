@@ -10,6 +10,10 @@
  * execConfigMode=project_default 明确压过固定。「这次用哪份配置」的规则在
  * 后端解析器一处(请求显式 > 方案固定 > 项目默认),这里只负责把选择器
  * 的值翻译成请求键、把回传的来源翻译成文字。
+ *
+ * 第三步第三片(Q05,台账 §3.152):请求可带 participantOverrides —— 请求级
+ * 的「参与者 → 身份条目」临时调整,预检入参与发起请求带同一份(指纹随之
+ * 变,改了调整结论重算)。
  */
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
@@ -84,6 +88,9 @@ export function buildPrecheckItem(args: {
     // 弹窗沿用同一份形状
     credentialSource: opts.credentialSource === 'project' ? 'project' : 'personal',
     ...selectedVersion(scheme),
+    // 请求级的临时调整(第三步第三片):与发起请求同一份,给了才带
+    ...(opts.participantOverrides?.length
+      ? { participantOverrides: opts.participantOverrides.map((o) => ({ ...o })) } : {}),
   }
 }
 

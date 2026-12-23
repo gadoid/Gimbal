@@ -229,7 +229,8 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
                    carry_removals, cred_project_id: int | None,
                    kind: str = "cases", ref: str | None = None,
                    definition: dict | None = None,
-                   project_id: int | None = None) -> dict:
+                   project_id: int | None = None,
+                   participant_overrides: list[dict] | None = None) -> dict:
     """库场景链的快照(纯装配;每一项都是派发时已经算好的那一份)。编排链
     的单元也是这一份(``kind="unit"``,另带 ``ref`` 单元 ref、``definition``
     派发时 compose 好的单元场景定义、``projectId`` 单元场景所属项目)。
@@ -241,6 +242,11 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
       的内容同出一版),重跑回放不回查配置行,这两项为空;
     * ``definition``(编排单元):派发时 compose 好的场景定义,内置凭证基座
       已清空(:func:`definition_for_snapshot`);
+    * ``participantOverrides``(有调整才带这个键):请求级的临时调整里生效
+      的那些 ``[{key, display, service, label, identity, originalIdentity}]``
+      (第三步第三片,Q05)—— 生效的条目已经并进 ``slotMap`` 与
+      ``participantMap``,这里是留档:这一次哪些位置是临时指的、原来指的是
+      谁。纯值,不含账户;
     * ``accounts``::func:`annotate_picked` 的产物,键 = 取用条目名;
     * ``row_bindings``:行级 ``@slot`` 覆盖,每对 (槽, 绑定名) 一条引用;
     * ``addresses``:被引用的服务键 → {url, source, alias}
@@ -262,6 +268,8 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
         "circled": sorted(circled or ()),
         "aliases": list(aliases),
         "participantMap": dict(participant_map or {}),
+        **({"participantOverrides": [dict(r) for r in participant_overrides]}
+           if participant_overrides else {}),
         "accounts": accounts,
         "rowBindings": [{"slot": slot, "entry": entry, **ref}
                         for slot, entry, ref in row_bindings],
@@ -371,7 +379,9 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
                        addresses: dict, definition: dict, ui_field_states,
                        carry_overrides, carry_removals, skip_carry: bool,
                        project_id: int | None, user_id: int,
-                       cred_project_id: int | None) -> dict:
+                       cred_project_id: int | None,
+                       participant_overrides: list[dict] | None = None,
+                       ) -> dict:
     """库场景链派发时的冻结点(每项事实在这里只算这一次):
 
     * 账户引用:预检硬门交回的取用结果 + 行级 ``@slot`` 取用,补读凭证
@@ -419,6 +429,7 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
         exec_projection=projection, exec_source=exec_source, bindings=bindings,
         slot_map=slot_map,
         circled=circled, aliases=aliases, participant_map=participant_map,
+        participant_overrides=participant_overrides,
         env_snapshot=env_choice.snapshot(),
         accounts=accounts,
         row_bindings=[(slot, entry, refs[entry])

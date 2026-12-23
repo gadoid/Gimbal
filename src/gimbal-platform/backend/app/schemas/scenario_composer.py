@@ -477,6 +477,23 @@ def require_scheme_version_pair(expected_revision: int | None,
         raise ValueError(SCHEME_PAIR_REQUIRED_MESSAGE)
 
 
+class ParticipantOverride(BaseModel):
+    """请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个
+    「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景
+    ``config.participants`` 里的键与声明服务(二者定位到标签
+    ``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与
+    生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在
+    ``execution_context.resolve_effective_context`` 一处,三个入口
+    (发起 / 预检 / 生效预览)同调。"""
+
+    model_config = ConfigDict(populate_by_name=True,
+                              str_strip_whitespace=True, extra="forbid")
+
+    key: str = Field(min_length=1, max_length=32)
+    service: str = Field(min_length=1, max_length=128)
+    identity: str = Field(min_length=1, max_length=128)
+
+
 class RunRequest(BaseModel):
     """一次执行的配方(recipe):数据集/认证等全是纯值。
 
@@ -541,6 +558,14 @@ class RunRequest(BaseModel):
     # suite 编排暂不支持 → 409)。令牌调用禁止携带(_INBOUND_FORBIDDEN)。
     credential_source: Literal["personal", "project"] | None = Field(
         default=None, alias="credentialSource")
+    # 请求级的临时调整(第三步第三片,Q05):[{key, service, identity}] ——
+    # 场景声明的某个「参与者 × 服务」这一次用哪个身份条目,随发起清除、
+    # 不改执行配置。并进参与者映射后与配置的映射走同一道门,派发时随
+    # 换算表冻结。缺省 None / 空 = 没有。JWT 手动发起专属:令牌携带 422
+    # inbound_field_not_allowed;编排图 / 临时调用携带 409
+    # participant_overrides_unsupported(入口统一给)。
+    participant_overrides: list[ParticipantOverride] | None = Field(
+        default=None, alias="participantOverrides")
     # 断言注入条目(spec v2 §5/§8):选中条目在 dispatch 时物化为注入族
     # (payload.assertion_registry → 基线 vars 覆写 + asserts patch),
     # 与数据集行并列生成 case;空 = 不注入。

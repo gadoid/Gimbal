@@ -125,7 +125,12 @@
         与「我的凭证」(个人中心)是两个池 —— 这里的登记不进任何人的个人池,个人凭证也不会出现在这里。
       </p>
     </header>
-    <ProjectCredentialsPanel :project="{ id: projectId }" :can-manage="canManageCredential" />
+    <ProjectCredentialsPanel
+      :project="{ id: projectId }"
+      :can-manage="canManageCredential"
+      :prefill="credPrefill"
+      @prefill-done="onPrefillDone"
+    />
   </section>
 
   <!-- ③ Carry / ④ 资源检查(旧「配置」页签的 Carry 部分与装配面;分区由
@@ -141,7 +146,7 @@
     :can-open-batch="canOpenBatch"
     :default-environment-id="defaultEnvironmentId"
     :data-testid="tab === 'carry' ? 'prj-carry-section' : 'prj-check-section'"
-    @go-credentials="switchTab('credentials')"
+    @go-credentials="onGoCredentials"
   />
 </template>
 
@@ -202,6 +207,24 @@ const tab = computed<TabKey>(() => {
 function switchTab(key: TabKey): void {
   void router.replace({ query: { ...route.query, tab: key }, hash: '' })
 }
+/** 资源检查区「登记凭证」带过来的预填(实例的系统与当前标签):项目凭证
+ *  面板挂载后按它打开登记表单(页面稿 P02:根据来源预填系统和环境)。 */
+const credPrefill = ref<{ system: string; envId: number } | null>(null)
+function onGoCredentials(target: { system: string; envId: number }): void {
+  credPrefill.value = target
+  switchTab('credentials')
+}
+/** 登记表单关了(保存或取消):回到来源的资源检查页签;面板随页签重新挂载,
+ *  新登记的账户出现在实例 × 凭证匹配里。 */
+function onPrefillDone(): void {
+  credPrefill.value = null
+  switchTab('check')
+}
+// 自己点别的页签离开(表单没走保存 / 取消):预填不留着,免得下次进这个页签
+// 凭空弹出登记表单
+watch(tab, (t) => {
+  if (t !== 'credentials') credPrefill.value = null
+})
 /** 写面各读表 C 的那一个键(与后端写门同键;归档起由投影冻结):
  *  项目执行配置 = exec_config.manage(私有 owner / normal admin);
  *  项目凭证的登记 = credential.manage(normal admin);

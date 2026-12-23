@@ -62,6 +62,7 @@ async def resolve_unit_contexts(
     位置判(派发前与校验 / 预览面的物化同一句;重放快照整图生效时不判)。"""
     from .exec_config import ExecConfigNotFound
     from .execution_context import (
+        ExecChoiceCache,
         ParticipantBindingStale,
         ParticipantLabelClash,
         resolve_effective_context,
@@ -69,12 +70,13 @@ async def resolve_unit_contexts(
     from .participants import unmapped_message
     from .service_aliases import BindingAliasInvalid
 
-    # 同一次派发里同一份执行配置只装载一次(第二十七轮评审 P1-01):逐单元
-    # 各读一遍的话,管理员恰好在两个单元之间改了配置,冻结出来的就是两个
-    # 版本拼起来的一套(制单人用旧映射、审核人用新映射)。解析入口按
-    # (执行主体, 目标项目, 行 id)记这一次读到的行;修订号与执行投影随
-    # 解析结果带出,冻结点不再二次读。
-    exec_cache: dict = {}
+    # 同一次派发里同一行执行配置只装载一次(第二十七轮评审 P1-01):逐单元各
+    # 读一遍的话,管理员恰好在两个单元之间改了配置,冻结出来的就是两个版本拼
+    # 起来的一套(制单人用旧映射、审核人用新映射)。缓存按行记、不按来源记
+    # (第二十八轮评审 P1-01):一个单元的方案固定了这一行、另一个单元跟随项目
+    # 默认,两个单元共用同一份内容与修订号,选择来源与显式语义各是各的。修订
+    # 号与执行投影随解析结果带出,冻结点不再二次读。
+    exec_cache = ExecChoiceCache()
     ctxs: list[EffectiveContext] = []
     for r in resolved:
         ref = r["unit"].get("ref")

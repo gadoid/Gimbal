@@ -124,6 +124,7 @@
             :state-control="stateControl"
             :overlay="overlay"
             :query-badges="queryBadges"
+            :query-hint="queryHint"
             @update:body="(v: any) => emit('update:body', v)"
             @strategy-jump="(i: number) => emit('strategyJump', i)"
             @field-extract="(f: IOFieldBinding) => emit('fieldExtract', f)"
@@ -238,6 +239,7 @@
               :state-control="stateControl"
               :overlay="overlay"
               :query-badges="queryBadges"
+              :query-hint="queryHint"
               @update:body="(v: any) => emit('update:body', v)"
               @strategy-jump="(i: number) => emit('strategyJump', i)"
               @field-extract="(f: IOFieldBinding) => emit('fieldExtract', f)"
@@ -431,9 +433,19 @@
           title="从被测系统查询候选值"
           @click.stop="emit('fieldQuery', item.f)"
         >查</button>
+        <!-- 取数旁「将用谁」(页面稿 P08;第三步第三片 · 画布):环境 · 账户,悬停说清
+             身份条目与来源;还不知道(未保存 / 预览里没有这一格)时不出字 -->
+        <span
+          v-if="item.f.value_source && domain !== 'response' && queryHint"
+          class="vs-hint"
+          :class="`hint-${queryHint.tone}`"
+          :title="queryHint.title"
+          data-testid="vs-query-hint"
+        >{{ queryHint.text }}</span>
         <span
           v-if="queryBadges?.[item.f.path]"
           class="vs-badge"
+          :class="{ changed: queryBadges[item.f.path].changed }"
           :title="vsBadgeTitle(item.f.path)"
         >view:{{ queryBadges[item.f.path].view }}</span>
       </label>
@@ -834,6 +846,7 @@
 import { computed, ref } from 'vue'
 import type { FieldState, IOFieldBinding } from '@/types/plate'
 import type { VarEntry } from '@/utils/var-registry'
+import type { QueryBadge, QueryHint } from '@/utils/composerDebug'
 import { getByPath, pruneByPath, setByPath } from '@/utils/jsonpath'
 import type {
   FieldArrayNode, FieldDictNode, FieldLeafNode, FieldObjectNode, FieldTreeNode,
@@ -901,7 +914,9 @@ const props = defineProps<{
   /** 动态取数源 view 徽标(2026-09-07 §7.5,Canvas 传入):path → 命中
    *  分组的 view 与取数时间 — 已查过的字段亮「view:xxx」来源徽标。
    *  徽标钉 view 不钉 group(拆组是渲染层视角)。复用处不传 → 零徽标。 */
-  queryBadges?: Record<string, { view: string; fetchedAt?: string }>
+  queryBadges?: Record<string, QueryBadge>
+  /** 取数旁「将用谁」的小字(环境 · 账户;Canvas 传入);没有调试条件时为 null */
+  queryHint?: QueryHint | null
   /** 递归内部标记(容器/行组嵌套渲染)— 外部调用方不传。 */
   nested?: boolean
 }>()
@@ -966,6 +981,10 @@ function vsBadgeTitle(path: string): string {
   const b = props.queryBadges?.[path]
   if (!b) return ''
   return `view:${b.view}` + (b.fetchedAt ? ` · fetched_at ${b.fetchedAt}` : '')
+    // 取数那一刻的条件(第三步第三片 · 画布):之后顶部换过调试条件,如实注明 ——
+    // 这一格的值是按原条件取的,不会自动重取
+    + (b.source ? ` · 取数时将用 ${b.source}` : '')
+    + (b.changed ? '(调试条件之后变过,这一格是按原条件取的)' : '')
 }
 function hasOverlay(item: RenderItem): boolean {
   const p = templatePathOf(item)
@@ -1559,6 +1578,13 @@ function formatJson(v: unknown): string {
   padding: 0.0625rem 0.375rem; border-radius: 0.1875rem;
   background: var(--proof-passed-bg); color: var(--proof-passed);
 }
+/* 取数旁「将用谁」:与查钮同一段,小字;取不到账户时点黄 */
+.vs-hint {
+  font-size: 0.625rem; padding: 0.0625rem 0.375rem; border-radius: 0.1875rem;
+  background: var(--proof-passed-bg); color: var(--proof-passed);
+}
+.vs-hint.hint-gap { background: var(--proof-warning-bg); color: var(--proof-warning); font-weight: 600; }
+.vs-badge.changed { background: var(--proof-warning-bg); color: var(--proof-warning); }
 /* 字段行 4 色左边框 */
 .field.sk-independent { border-left: 3px solid var(--color-border-secondary); }    /* literal 灰 */
 .field.sk-lookup { border-left: 3px solid var(--proof-blocked); }            /* static 紫 */

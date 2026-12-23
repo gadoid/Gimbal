@@ -341,3 +341,22 @@ async def test_exec_config_swap_is_frozen(
     assert ex.status == "done", (ex.status, ex.config_json)
     assert len(cases) == 1, len(cases)
     assert cases[0]["config"]["users"][SVC]["username"] == UAT_USER   # 换用生效
+
+
+# ── 冻结前核地址完整性(第二十八轮评审 P2-01)────────────────────────
+
+
+def test_frozen_address_check_names_only_the_missing():
+    """``adhoc_run.check_frozen_addresses``:被引用的服务里没有落到地址的才
+    点名;全有地址、没有引用都不抛;错误与校验链的 ``check_addresses`` 同码、
+    同文案、同明细。"""
+    from app.services import adhoc_run
+
+    one = {SVC: {"url": BASE_URL, "source": "alias", "alias": SVC}}
+    adhoc_run.check_frozen_addresses([SVC], one)          # 全有地址:不抛
+    adhoc_run.check_frozen_addresses([], {})               # 没有引用:不抛
+    with pytest.raises(adhoc_run.AdhocRejected) as e:
+        adhoc_run.check_frozen_addresses([SVC, "settle-service-uat"], one)
+    assert (e.value.code, e.value.status, e.value.extra) == (
+        "adhoc_service_unresolved", 422, {"services": ["settle-service-uat"]})
+    assert "settle-service-uat" in e.value.message and SVC not in e.value.message
