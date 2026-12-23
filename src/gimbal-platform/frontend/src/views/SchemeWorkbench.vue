@@ -1,5 +1,9 @@
 <script setup lang="ts">
-/** 方案工作台壳:左右分栏、取数编排、选中态;编辑区 = 数据区(Task 5)+ 后续任务区。
+/** 方案工作台壳:左右分栏、取数编排、选中态。
+ *  编辑区分四段(第三步第四片 P10,页面稿 P10;台账 §3.155):「数据与参数」
+ *  (数据区 Task 5 + 注入区 Task 6 + 运行参数)、「参与者与组合」(新模式的
+ *  参与者明细 + 旧模式的账户组合卡 / 待修复横幅)、「执行选项」(固定执行
+ *  配置 + 存量方案绑定)、「生效预览」(内嵌,入参与发起同源)。
  *  装配取数与派生(serviceRows / stepNames)收编在
  *  useRunAssembly(执行设计 §1.5)— 本页不再持有派生副本。 */
 import { computed, onMounted, ref, toRaw, watch } from 'vue'
@@ -13,20 +17,35 @@ import {
   deleteRunScheme, updateScenario, deleteDataSet, type SchemeV2,
   EMPTY_RUN_OPTIONS,
 } from '@/api/scenario-composer'
+import { getProjectContext, type ProjectContext } from '@/api/projects'
+import { listAccountCombos, type AccountComboRow } from '@/api/accountCombos'
+import { listEnvironments } from '@/api/environments'
 import { confirmAction, promptAction } from '@/utils/confirmAction'
 import type { AssertionEntry, AssertionRegistry } from '@/types/assertion-registry'
 import { isLegacyEntry } from '@/types/assertion-registry'
 import { genEntryId } from '@/utils/assertion-registry'
+import type { ScenarioParticipant } from '@/types/plate'
 import { useRunAssembly } from '@/composables/useRunAssembly'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
+import { useExecConfigNames } from '@/composables/useExecConfigNames'
 import { scenarioCaps } from '@/utils/rowActions'
+import { modulePath, moduleVisible } from '@/router/projectModules'
 import { composerRunSchemeUrl, composerUrl, scenarioAssertionsUrl } from '@/utils/links'
+import {
+  buildSchemePreviewBody, schemeCarryOver, schemeDuplicateBody, schemeSaveBody,
+  type CredentialSource,
+} from '@/utils/scheme-workbench'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
 import SchemeDataSection from '@/components/schemes/SchemeDataSection.vue'
 import SchemeInjectionSection from '@/components/schemes/SchemeInjectionSection.vue'
-import SchemeRunConfigSection from '@/components/schemes/SchemeRunConfigSection.vue'
+import SchemeRunParamsSection from '@/components/schemes/SchemeRunParamsSection.vue'
+import SchemeLegacyBindingsSection from '@/components/schemes/SchemeLegacyBindingsSection.vue'
 import SchemeExecConfigSection from '@/components/schemes/SchemeExecConfigSection.vue'
-import { useExecConfigNames } from '@/composables/useExecConfigNames'
+import SchemeParticipantsSection from '@/components/schemes/SchemeParticipantsSection.vue'
+import SchemeComboCard from '@/components/schemes/SchemeComboCard.vue'
+import SchemeRepairBanner from '@/components/schemes/SchemeRepairBanner.vue'
+import SchemeSaveAsDialog from '@/components/schemes/SchemeSaveAsDialog.vue'
+import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -115,19 +134,167 @@ const projectId = computed<number | null>(() => scenario.value?.projectId ?? nul
  *  场景详情没回之前不取(等知道是哪个项目再取一次) */
 const namesProjectId = computed<number | null | undefined>(() =>
   scenario.value ? (scenario.value.projectId ?? null) : undefined)
-const { nameOf: execConfigNameOf } = useExecConfigNames(namesProjectId)
+const { nameOf: execConfigNameOf, originOf: execConfigOriginOf } = useExecConfigNames(namesProjectId)
+
+// ── 参与者与组合(第三步第四片 P10,台账 §3.155)──────────────────────
+/** 场景声明的参与者(config.participants):装配体的 draft 是唯一来源 */
+const participantDecls = computed<ScenarioParticipant[]>(
+  () => scenarioDraft.value?.definition?.config?.participants ?? [])
+
+/** 凭证来源(与运行弹窗同一个选择):场景在项目里才可选;参与者区与生效
+ *  预览共用这一个值 —— 同一次解析不换池。 */
+const credentialSource = ref<CredentialSource>('personal')
+
+/** 选中方案的待修复态(组合依赖失效):看已保存的那一行 —— 修复命令作用在
+ *  它的修订上;待修复的方案不能运行(预检、派发都拒),也不发预览。 */
+const selectedBlocked = computed(() => selected.value?.repairStatus === 'blocked')
+
+/** 方案草稿里的账户组合引用:组合卡的选择经它写进 draft,随方案「保存」
+ *  整包 PUT 落库(没有单独的保存)。没变不写(同 draftExecConfigId)。 */
+const draftComboId = computed<number | null>({
+  get: () => draft.value?.accountComboId ?? null,
+  set: (v) => {
+    if (draft.value && (draft.value.accountComboId ?? null) !== v) draft.value.accountComboId = v
+  },
+})
+
+/** 项目上下文(能力位):账户组合那一块只在项目开了组合能力时出现。取不到
+ *  = 按没有组合能力处理(待修复的横幅照出,原因来自方案行本身)。 */
+const projectCtx = ref<ProjectContext | null>(null)
+let ctxSeq = 0
+watch(projectId, async (id) => {
+  const my = ++ctxSeq
+  projectCtx.value = null
+  if (id == null) return
+  try {
+    const ctx = await getProjectContext(id)
+    if (my === ctxSeq) projectCtx.value = ctx
+  } catch { /* 取不到能力位 → 不出组合区 */ }
+}, { immediate: true })
+const comboEnabled = computed(() =>
+  projectCtx.value != null && moduleVisible('account-combos', projectCtx.value.capabilities))
+
+/** 当前项目的组合清单:组合卡与待修复横幅共用一份;读失败报错,不显示成
+ *  「项目没有组合」;换项目重取,迟到的那次按序号丢弃。 */
+const combos = ref<AccountComboRow[]>([])
+const combosLoading = ref(false)
+const combosError = ref('')
+let combosSeq = 0
+async function loadCombos(): Promise<void> {
+  const my = ++combosSeq
+  const id = projectId.value
+  if (id == null || !comboEnabled.value) {
+    combos.value = []
+    combosLoading.value = false
+    combosError.value = ''
+    return
+  }
+  combosLoading.value = true
+  combosError.value = ''
+  try {
+    const rows = await listAccountCombos(id)
+    if (my === combosSeq) combos.value = rows
+  } catch (e) {
+    if (my === combosSeq) combosError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (my === combosSeq) combosLoading.value = false
+  }
+}
+watch([comboEnabled, projectId], () => { void loadCombos() }, { immediate: true })
+const comboNameOf = (id: number): string =>
+  combos.value.find((c) => c.id === id)?.name ?? `组合 #${id}`
+/** 「身份与映射来自哪一套」(参与者区解析出来的;页面稿 P10:未绑定组合时
+ *  显示真实来源)—— 组合卡未绑定时写它。换了方案先清空,解析到再回填。 */
+const identitySource = ref('')
+
+/** 「去维护执行配置」的去处:方案固定的那一行是本人的个人配置 → 个人配置
+ *  页;否则场景在项目里去项目的执行配置模块,没有项目(或模块不可见)去
+ *  个人配置页。走 router.push —— 离开保护照常拦未保存的修改。 */
+const execManageUrl = computed(() => {
+  const pinned = selected.value?.execConfigId ?? null
+  if (pinned != null && execConfigOriginOf(pinned) === 'personal') return '/profile/exec-configs'
+  if (projectId.value != null && projectCtx.value != null
+      && moduleVisible('exec-configs', projectCtx.value.capabilities)) {
+    return modulePath(projectId.value, 'exec-configs')
+  }
+  return '/profile/exec-configs'
+})
+const comboManageUrl = computed(() =>
+  projectId.value != null ? modulePath(projectId.value, 'account-combos') : '')
+
+/** 预览 / 修复被判方案版本不一致(409 scheme_revision_conflict):方案在别处
+ *  改过。草稿干净 → 直接重取方案表(参与者区与生效预览按新行重解析);草稿
+ *  有未保存的修改 → 不冲掉,记下,等保存(自带冲突处理)或放弃后再重取。 */
+const conflictPending = ref(false)
+async function onSchemeConflict(): Promise<void> {
+  if (dirty.value) {
+    conflictPending.value = true
+    toast.warning('方案已被他人修改 —— 当前有未保存的修改,请先保存或放弃,再刷新方案')
+    return
+  }
+  await refresh()
+  toast.error('方案已被他人修改,已刷新为最新内容')
+}
+watch(dirty, (d) => {
+  if (!d && conflictPending.value) {
+    conflictPending.value = false
+    void refresh()
+  }
+})
+
+/** 修复成功(回包 = 修复后的方案行):重取方案表 → 选中行换新 → 草稿重
+ *  快照,参与者区按新行重解析;生效预览展开,按新方案重新解析(页面稿:
+ *  修复后重新预检)。 */
+async function onRepaired(): Promise<void> {
+  toast.success('方案已修复')
+  await refresh()
+  previewOpen.value = true
+}
+
+// ── 另存为方案(页面稿 P10:明确列出将保存的字段)─────────────────────
+/** 弹窗开着 = saveAsTarget 非空(复制派生的源方案,取列表里已保存的那一行) */
+const saveAsTarget = ref<SchemeV2 | null>(null)
+const saveAsSaving = ref(false)
+const saveAsItems = computed(() => (saveAsTarget.value
+  ? schemeCarryOver({
+    scheme: saveAsTarget.value, execConfigNameOf, comboNameOf,
+  })
+  : []))
+
+// ── 生效预览(内嵌,默认收起;入参与发起同源)──────────────────────────
+const previewOpen = ref(false)
+/** 预览按**已保存**的方案解析(有未保存修改时标 stale,不悄悄当最新) */
+const previewBody = computed(() => (selected.value
+  ? buildSchemePreviewBody({
+    scenarioId,
+    scheme: selected.value,
+    credentialSource: projectId.value != null ? credentialSource.value : undefined,
+  })
+  : null))
+/** EffectivePreviewDialog 只在挂载与 open 变真时解析,不监听这些 prop ——
+ *  方案 / 修订 / 凭证来源变了就重挂。 */
+const previewKey = computed(() =>
+  `${selected.value?.schemeId ?? ''}:${selected.value?.revision ?? ''}:${credentialSource.value}`)
+/** 环境名:预览第一次展开时取一次(取不到 → 预览里按「环境 #id」点名) */
+const envNames = ref<Record<number, string>>({})
+let envLoaded = false
+watch(previewOpen, async (open) => {
+  if (!open || envLoaded) return
+  envLoaded = true
+  try {
+    envNames.value = Object.fromEntries((await listEnvironments()).map((e) => [e.id, e.name]))
+  } catch { /* 环境清单不可达 → 预览里按 id 点名 */ }
+})
 
 async function saveScheme() {
   if (!canEdit.value) return   // 只读态兜底
   if (!draft.value || saving.value) return
   saving.value = true
   try {
-    // omit(schemeId/isDefault) 用解构实现 — PUT 体不带主键与系统位
-    const { schemeId: _s, isDefault: _d, ...body } = draft.value
-    // 评审三轮 P2-10:整稿保存随读取时的 revision 显式 CAS —— 并发
-    // 保存不再是最后写入覆盖
-    const bodyWithCas = { ...body, expectedRevision: draft.value.revision }
-    await updateRunScheme(scenarioId, draft.value.schemeId, bodyWithCas)
+    // 体 = 写入体(不回传读面事实:主键、系统位、修复状态、修订号)+
+    // 读取时的修订(评审三轮 P2-10:并发保存不是最后写入覆盖)——
+    // utils/scheme-workbench.schemeSaveBody 单源
+    await updateRunScheme(scenarioId, draft.value.schemeId, schemeSaveBody(draft.value))
     await refresh()
     draft.value = selected.value ? structuredClone(toRaw(selected.value)) : null
     dirty.value = false
@@ -263,11 +430,8 @@ async function onRename(s: SchemeV2) {
     return
   }
   try {
-    const { schemeId: _s, isDefault: _d, ...body } = s
-    // 评审四轮 P2-6:重命名同样按读取时的 revision 显式 CAS
-    await updateRunScheme(scenarioId, s.schemeId,
-                          { ...body, name: trimmed,
-                            expectedRevision: s.revision })
+    // 重命名同样按读取时的修订显式 CAS(评审四轮 P2-6);名字之外载荷原样
+    await updateRunScheme(scenarioId, s.schemeId, { ...schemeSaveBody(s), name: trimmed })
     await refresh()
     toast.success('方案已重命名')
   } catch (e) {
@@ -281,19 +445,40 @@ async function onRename(s: SchemeV2) {
   }
 }
 
-/** 复制派生:深拷贝载荷 + 原名「 副本」→ create → 刷新并选中新副本。 */
-async function onDuplicate(s: SchemeV2) {
+/** 复制派生 → 「另存为方案」弹窗(可改名;列出副本会带过去的六样 —— 页面稿
+ *  P10:明确列出将保存的字段,排除个人秘密值与无法共享的临时账户)。只打开
+ *  弹窗,不发请求;确认在 onConfirmSaveAs。 */
+function onDuplicate(s: SchemeV2) {
   if (!canEdit.value) return   // 只读态兜底
+  saveAsTarget.value = s
+}
+
+/** 另存确认:深拷贝载荷 + 弹窗里的名字 → create → 刷新并选中新副本。脏态闸
+ *  放在这一步而不是打开弹窗时 —— 建成后 refresh 会让草稿重快照;一打开
+ *  就问、用户却取消了,等于白问一次「放弃修改」。 */
+async function onConfirmSaveAs(name: string) {
+  const s = saveAsTarget.value
+  if (!s || saveAsSaving.value) return
   if (!(await confirmDiscardForOps())) return
+  saveAsSaving.value = true
   try {
-    const { schemeId: _s, isDefault: _d, ...body } = structuredClone(toRaw(s))
-    const made = await createRunScheme(scenarioId, { ...body, name: `${s.name} 副本` })
+    const made = await createRunScheme(scenarioId, schemeDuplicateBody(structuredClone(toRaw(s)), name))
+    saveAsTarget.value = null
     await refresh()
     selectedId.value = made.schemeId
-    toast.success('已复制派生方案')
+    toast.success('已另存为方案')
   } catch (e) {
-    toast.error(`复制派生失败:${e instanceof Error ? e.message : String(e)}`)
+    // 弹窗保持打开、名字保留:失败不吞用户输入
+    toast.error(`另存为方案失败:${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    saveAsSaving.value = false
   }
+}
+
+/** 弹窗的开关同步到 saveAsTarget(关 = 清源方案;保存中不让关,免得请求
+ *  还在途、用户以为已经取消) */
+function onSaveAsOpenChange(open: boolean): void {
+  if (!open && !saveAsSaving.value) saveAsTarget.value = null
 }
 
 /** 删除:confirmAction 确认 → deleteRunScheme → 刷新;删中选中项回落置顶
@@ -307,8 +492,7 @@ async function onDelete(s: SchemeV2) {
   if (!ok) return
   try {
     await deleteRunScheme(scenarioId, s.schemeId)
-    await refresh()
-    if (selectedId.value === s.schemeId) selectedId.value = schemes.value[0]?.schemeId ?? null
+    await refresh()   // 删中选中项 → refresh 里回落置顶(default)
     toast.success('方案已删除')
   } catch (e) {
     if ((e as { status?: number })?.status === 405) toast.warning('默认方案不可删除')
@@ -336,6 +520,9 @@ async function refresh() {
     if (!selectedId.value && schemes.value.length)
       selectedId.value = (route.query.scheme as string)
         || schemes.value[0].schemeId  // default 置顶
+    // 选中项已不在表里(在别处被删 / 预览报 404 后重取)→ 回落置顶
+    else if (selectedId.value && !schemes.value.some((s) => s.schemeId === selectedId.value))
+      selectedId.value = schemes.value[0]?.schemeId ?? null
   } finally {
     loading.value = false
   }
@@ -415,6 +602,7 @@ async function onDeleteDataSet(datasetId: string) {
         :loading="loading"
         :readonly="!canEdit"
         :exec-config-name-of="execConfigNameOf"
+        :combo-name-of="comboNameOf"
         @select="onSelect"
         @create="onCreate"
         @rename="onRename"
@@ -422,10 +610,11 @@ async function onDeleteDataSet(datasetId: string) {
         @delete="onDelete"
       />
       <div class="wb-editor">
-        <template v-if="draft">
+        <template v-if="draft && selected">
           <header class="editor-head">
             <div class="editor-title">
               <h3>{{ draft.name }}</h3>
+              <span v-if="selectedBlocked" class="save-state is-blocked" data-testid="scheme-editor-blocked">待修复</span>
               <span v-if="canEdit" class="save-state" :class="dirty ? 'is-dirty' : 'is-clean'">
                 {{ dirty ? '未保存' : '已保存' }}
               </span>
@@ -438,57 +627,165 @@ async function onDeleteDataSet(datasetId: string) {
               <!-- 阶段③:RunDialog v2 深链 — ?runScheme= 选中方案 id,编排器
                    onMounted 打开弹窗并预选(读后 replace 清 query;链接拼法在
                    utils/links 的 composerRunSchemeUrl,与方案卡快捷运行转弹窗
-                   同一个)。dirty 禁用:跑的须与看见的一致;
-                   运行位独立于编辑位(只读成员可跑) -->
+                   同一个)。凭证来源随 runCred 带过去:参与者区与生效预览是按它
+                   解析的,弹窗起初也得是它 —— 不然预览的是项目账户、跑的是个人
+                   账户(评审整改,台账 §3.156);场景不在项目里没有第二选,拼出来的
+                   深链也就不带。
+                   dirty 禁用:跑的须与看见的一致;待修复禁用:发起会被预检拒
+                   (P10);运行位独立于编辑位(只读成员可跑) -->
               <Button v-if="canRun" data-testid="run-scheme"
-                :disabled="dirty" title="先保存再运行"
-                @click="router.push(composerRunSchemeUrl(scenarioId, draft.schemeId))">▶ 运行此方案</Button>
+                :disabled="dirty || selectedBlocked"
+                :title="selectedBlocked ? '方案待修复,先修复再运行' : '先保存再运行'"
+                @click="router.push(composerRunSchemeUrl(scenarioId, draft.schemeId,
+                  { credentialSource }))">▶ 运行此方案</Button>
             </div>
           </header>
-          <!-- 编辑区:只读态整体禁用(fieldset disabled 一刀切,各分区不再各自判权) -->
-          <fieldset class="wb-editor-body" :disabled="!canEdit">
-            <SchemeDataSection
-              v-if="!draft.isDefault"
-              v-model="draft.dataSetSelection"
-              :data-sets="dataSets"
+
+          <!-- 待修复横幅置顶:不能运行的方案先说清为什么、怎么修(修复命令
+               带已保存那一行的修订;草稿脏着时先保存或放弃 —— 修复后草稿会
+               按新行重快照) -->
+          <SchemeRepairBanner
+            v-if="selectedBlocked"
+            :scenario-id="scenarioId"
+            :scheme="selected"
+            :combos="combos"
+            :loading="combosLoading"
+            :load-error="combosError"
+            :can-manage="canEdit"
+            :disabled="!canEdit || dirty"
+            disabled-hint="有未保存的修改:先「保存」或「放弃」,再修复。"
+            @repaired="onRepaired"
+            @conflict="onSchemeConflict"
+            @retry="loadCombos"
+            @manage="router.push(comboManageUrl)"
+          />
+
+          <!-- ① 数据与参数:数据区 + 注入区(默认方案不可编辑)+ 运行参数。
+               只读态整体禁用(fieldset disabled 一刀切,各分区不再各自判权) -->
+          <section class="wb-group" data-testid="scheme-group-data">
+            <h4 class="group-title">数据与参数</h4>
+            <fieldset class="wb-editor-body" :disabled="!canEdit">
+              <SchemeDataSection
+                v-if="!draft.isDefault"
+                v-model="draft.dataSetSelection"
+                :data-sets="dataSets"
+                :scenario-id="scenarioId"
+                :config-vars="configVars"
+                :var-locks="varLocks"
+                :steps="steps"
+                @saved="reloadDataSets"
+                @delete="onDeleteDataSet"
+              />
+              <SchemeInjectionSection
+                v-if="!draft.isDefault"
+                v-model="draft.injectionEntryIds"
+                :entries="injectionEntries"
+                :dead-ids="injectionDeadIds"
+                :locked="registrySaving"
+                @quick-create="onQuickCreate"
+                @manage="onManageAssertions"
+              />
+              <p v-if="draft.isDefault" class="hint">默认方案不可编辑数据区(始终全量基线执行)。</p>
+              <!-- 运行参数(所有方案可见,default 亦然):截断步骤 + 次数 / 并发;
+                   变更经 update:* 直写 draft,深 watch 即脏 -->
+              <SchemeRunParamsSection
+                v-model:step-to="draftStepTo"
+                v-model:n-runs="draftNRuns"
+                v-model:parallel="draftParallel"
+                :step-count="stepCount"
+                :step-names="stepNames"
+              />
+            </fieldset>
+          </section>
+
+          <!-- ② 参与者与组合:按**已保存**的方案解析(只读视图,不进禁用容器
+               —— 只读可跑的成员也要能换凭证来源看结论);编辑不在这里,去处
+               是执行配置(页面稿:编辑跳转 P05)。组合卡是方案字段,进禁用容器 -->
+          <section class="wb-group" data-testid="scheme-group-participants">
+            <h4 class="group-title">参与者与组合</h4>
+            <SchemeParticipantsSection
+              v-model:credential-source="credentialSource"
               :scenario-id="scenarioId"
-              :config-vars="configVars"
-              :var-locks="varLocks"
-              :steps="steps"
-              @saved="reloadDataSets"
-              @delete="onDeleteDataSet"
-            />
-            <SchemeInjectionSection
-              v-if="!draft.isDefault"
-              v-model="draft.injectionEntryIds"
-              :entries="injectionEntries"
-              :dead-ids="injectionDeadIds"
-              :locked="registrySaving"
-              @quick-create="onQuickCreate"
-              @manage="onManageAssertions"
-            />
-            <p v-if="draft.isDefault" class="hint">默认方案不可编辑数据区(始终全量基线执行)。</p>
-            <!-- 执行配置区(第三步第二片 Q04):所有方案可见(default 亦然)—
-                 固定哪一套执行配置;变更直写 draft.execConfigId,深 watch 即脏 -->
-            <SchemeExecConfigSection
-              v-model="draftExecConfigId"
+              :scheme="selected"
+              :participant-decls="participantDecls"
               :project-id="projectId"
+              :stale="dirty"
+              :exec-config-name-of="execConfigNameOf"
+              :can-manage="canEdit || canRun"
+              :resolve-source="comboEnabled"
+              @manage="router.push(execManageUrl)"
+              @scheme-conflict="onSchemeConflict"
+              @source="identitySource = $event"
             />
-            <!-- 运行配置区:所有方案可见(default 亦然,spec §6)— 绑定/参数/
-                 预埋均为方案级字段;变更经 update:* 直写 draft,深 watch 即脏 -->
-            <SchemeRunConfigSection
-              v-if="draft"
-              v-model:service-bindings="draft.serviceBindings"
-              v-model:step-to="draftStepTo"
-              v-model:n-runs="draftNRuns"
-              v-model:parallel="draftParallel"
-              :service-rows="serviceRows"
-              :step-count="stepCount"
-              :step-names="stepNames"
-              :scenario-id="scenarioId"
-              :scheme-id="draft.isDefault ? undefined : draft.schemeId"
+            <fieldset v-if="comboEnabled && !selectedBlocked" class="wb-editor-body" :disabled="!canEdit">
+              <SchemeComboCard
+                v-model="draftComboId"
+                :scheme-bindings="draft.serviceBindings"
+                :combos="combos"
+                :loading="combosLoading"
+                :load-error="combosError"
+                :identity-source="identitySource"
+                :can-manage="canEdit"
+                :disabled="!canEdit"
+                @manage="router.push(comboManageUrl)"
+                @retry="loadCombos"
+              />
+            </fieldset>
+            <p v-else-if="!comboEnabled && draft.accountComboId != null && !selectedBlocked" class="hint"
+               data-testid="scheme-combo-unavailable">
+              这个方案引用了账户组合「{{ comboNameOf(draft.accountComboId) }}」,当前项目没有启用账户组合。
+            </p>
+          </section>
+
+          <!-- ③ 执行选项:固定哪一套执行配置(所有方案可见,default 亦然;
+               变更直写 draft.execConfigId,深 watch 即脏)+ 存量方案绑定 -->
+          <section class="wb-group" data-testid="scheme-group-exec">
+            <h4 class="group-title">执行选项</h4>
+            <fieldset class="wb-editor-body" :disabled="!canEdit">
+              <SchemeExecConfigSection
+                v-model="draftExecConfigId"
+                :project-id="projectId"
+                :disabled="!canEdit"
+              />
+              <SchemeLegacyBindingsSection
+                v-model:service-bindings="draft.serviceBindings"
+                :service-rows="serviceRows"
+                :exec-config-url="execManageUrl"
+              />
+            </fieldset>
+          </section>
+
+          <!-- ④ 生效预览:按已保存的方案 + 当前凭证来源解析(入参与发起同源,
+               utils/scheme-workbench.buildSchemePreviewBody);默认收起,展开才取。
+               待修复的方案后端先过修复闸 —— 不解析,横幅里修复 -->
+          <section class="wb-group" data-testid="scheme-group-preview">
+            <header class="group-head">
+              <h4 class="group-title">生效预览</h4>
+              <span class="group-hint">按这个方案发起时将生效的环境、服务地址、身份条目与 carry,逐值带来源。</span>
+              <span v-if="previewOpen && dirty" class="group-hint is-stale" data-testid="scheme-preview-stale">有未保存的修改,保存后更新</span>
+              <Button
+                v-if="!selectedBlocked"
+                size="sm" variant="outline" data-testid="scheme-preview-toggle"
+                @click="previewOpen = !previewOpen">{{ previewOpen ? '收起' : '解析' }}</Button>
+            </header>
+            <EffectivePreviewDialog
+              v-if="previewOpen && !selectedBlocked && previewBody"
+              :key="previewKey"
+              inline headless
+              :open="true"
+              :scenario-id="previewBody.scenarioId"
+              :scheme-id="previewBody.schemeId"
+              :service-bindings="previewBody.serviceBindings"
+              :credential-source="previewBody.credentialSource"
+              :expected-revision="previewBody.expectedRevision"
+              :expected-scheme-uid="previewBody.expectedSchemeUid"
+              :env-names="envNames"
+              @scheme-conflict="onSchemeConflict"
             />
-          </fieldset>
+            <p v-else-if="selectedBlocked" class="hint" data-testid="scheme-preview-blocked">
+              方案待修复:修复后可解析生效预览。
+            </p>
+          </section>
         </template>
         <div v-else class="wb-empty">
           <div class="wb-empty">
@@ -498,6 +795,15 @@ async function onDeleteDataSet(datasetId: string) {
         </div>
       </div>
     </div>
+    <!-- 另存为方案:弹窗(传送到 body);确认才建新方案 -->
+    <SchemeSaveAsDialog
+      :open="saveAsTarget != null"
+      :scheme="saveAsTarget"
+      :items="saveAsItems"
+      :saving="saveAsSaving"
+      @confirm="onConfirmSaveAs"
+      @update:open="onSaveAsOpenChange"
+    />
   </section>
 </template>
 
@@ -540,6 +846,18 @@ async function onDeleteDataSet(datasetId: string) {
 }
 .wb-readonly { margin: 0 0 0.75rem; }
 
+/* 四段分组(页面稿 P10:数据与参数 / 参与者与组合 / 执行选项 / 生效预览):
+   段题 = 小节标题(12px/600/muted,大写间距不用 —— 中文),段内 16px 节奏 */
+.wb-group { display: flex; flex-direction: column; gap: 0.625rem; min-width: 0; }
+.group-title {
+  margin: 0; font-size: 0.75rem; font-weight: 600; color: var(--color-text-secondary);
+  padding-left: 0.5rem; border-left: 2px solid var(--color-border-tertiary);
+}
+.group-head { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.group-head .group-title { padding-left: 0; border-left: none; }
+.group-hint { flex: 1; min-width: 0; font-size: 0.71875rem; color: var(--color-text-tertiary); }
+.group-hint.is-stale { flex: none; color: var(--sl-warn); }
+
 /* 编辑头:方案名 + 保存状态 + 操作(底边框分隔,AssertionRegistryEditor 详情头同款) */
 .editor-head {
   display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
@@ -557,6 +875,8 @@ async function onDeleteDataSet(datasetId: string) {
 }
 .save-state.is-dirty { color: var(--sl-warn); background: var(--proof-warning-bg); }
 .save-state.is-clean { color: var(--color-text-secondary); background: var(--soft-neutral-bg); }
+/* 待修复标识(编辑头):与左栏「待修复」同一个 warn tag */
+.save-state.is-blocked { color: var(--sl-warn); background: var(--proof-warning-bg); }
 .editor-ops { display: flex; gap: 0.5rem; flex: none; }
 
 .hint { margin: 0; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: var(--color-text-secondary); background: var(--surface-raised); border-radius: 0.375rem; }

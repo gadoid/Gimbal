@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { toast } from '@/utils/toast'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/api/scenario-composer'
@@ -27,7 +27,7 @@ vi.mock('@/utils/confirmAction', () => ({
   promptAction: vi.fn(async () => null),
 }))
 
-// 运行配置区别名下拉(M2a S6):SchemeRunConfigSection 自取注册表 —
+// 存量绑定区别名下拉(M2a S6):SchemeLegacyBindingsSection 自取注册表 —
 // svc-decl/svc-ref 各一个同基候选,服务键本身在册但不出现在自己的下拉里
 vi.mock('@/api/service-aliases', () => ({
   listAllAliases: vi.fn(async () => [
@@ -76,7 +76,8 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     vi.spyOn(api, 'listDataSets').mockResolvedValue([DS_0])
     push.mockClear()
   })
-  afterEach(() => vi.restoreAllMocks())
+  // 另存弹窗传送到 body:用例没走到 unmount 就失败时清掉,免得漏到后面的用例
+  afterEach(() => { vi.restoreAllMocks(); document.body.innerHTML = '' })
 
   async function mountWb() {
     const w = mount(SchemeWorkbench, { global: { plugins: [] } })
@@ -138,14 +139,20 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     expect(push).toHaveBeenCalledWith(`${composerUrl('sc-wb')}&runScheme=${encodeURIComponent('rs-002')}`)
   })
 
-  // ── 左栏:复制派生 ──────────────────────────────────────────────────
-  it('复制派生 → createRunScheme 带副本名(载荷深拷贝、无主键位)并选中新副本', async () => {
+  // ── 左栏:另存为方案(原「复制派生」;P10 起先过弹窗列字段)───────────
+  it('另存为方案:左栏操作只打开弹窗;确认 → createRunScheme 带弹窗里的名字(载荷深拷贝、无主键位)并选中新副本', async () => {
     vi.mocked(api.listRunSchemes)
       .mockResolvedValueOnce([SCHEME_DEFAULT, SCHEME_A])
       .mockResolvedValueOnce([SCHEME_DEFAULT, SCHEME_A, SCHEME_COPY])
     const spy = vi.spyOn(api, 'createRunScheme').mockResolvedValue(SCHEME_COPY)
     const w = await mountWb()
     await w.findComponent(SchemeListPanel).vm.$emit('duplicate', SCHEME_A)
+    await flushPromises()
+    expect(spy).not.toHaveBeenCalled()                       // 没确认不建
+    const confirm = new DOMWrapper(
+      document.querySelector('[data-testid="scheme-saveas-confirm"]') as HTMLElement)
+    expect((confirm.element as HTMLButtonElement).disabled).toBe(false)
+    await confirm.trigger('click')
     await flushPromises()
     expect(spy).toHaveBeenCalledWith('sc-wb', expect.objectContaining({ name: '冒烟 副本' }))
     const body = spy.mock.calls[0][1]
@@ -154,6 +161,7 @@ describe('SchemeWorkbench 左栏操作 + 运行配置区', () => {
     expect(body.dataSetSelection).toEqual([{ datasetId: 'ds-001', rowIndexes: [0] }])
     expect(body.options.n_runs).toBe(2)
     expect(w.find('.scheme-item.selected').text()).toContain('冒烟 副本')
+    w.unmount()
   })
 
   // ── 左栏:新建(终审 M-1:onCreate 与 rename/duplicate/delete 同款脏态闸)──

@@ -564,6 +564,11 @@ export interface SchemeV2 {
   /** UPC §20.3(评审三轮 P2-10):修复状态与乐观锁版本 —— 保存随
    *  expectedRevision 显式 CAS,并发保存不再最后写入覆盖 */
   repairStatus?: 'ready' | 'blocked' | null
+  /** §20.3 授权投影后的修复原因(只在读面带;blocked 时才有值):后端只给
+   *  两个投影码 —— combo_dependency_invalid(通用:不存在 / 无权 / 不可解析)
+   *  与 combo_cross_zone(仅当调用者可读目标组合)。只读事实,写回时剥掉
+   *  (utils/scheme-workbench.schemeWriteBody)。第三步第四片起工作台有修复入口 */
+  repairReason?: string | null
   revision?: number
   /** 不可复用的方案身份(库生成):删除重建 = 新身份,编号与修订都可能相同。
    *  执行器的版本核对带它(2026-12-17 第六份评审);旧后端的读面没有 */
@@ -621,6 +626,35 @@ export async function deleteRunScheme(
   scenarioId: string, schemeId: string,
 ): Promise<void> {
   await http.delete(`/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}`)
+}
+
+// ── §20.3 修复命令(blocked → ready 的仅有入口;第三步第四片 P10 起工作台
+//    有入口 —— 此前只有后端端点,项目配置的账户组合模块把 blocked 的方案
+//    指到这里)────────────────────────────────────────────────────────
+// 两个命令都带 expectedRevision(CAS:与库里的当前版本比,不一致 409
+// scheme_revision_conflict —— 先刷新方案再重试)。回包 = 方案读面
+// (repairStatus 已是 ready、revision 已 +1)。
+// 错误码:403 not_owner;404 run_scheme_not_found / account_combo_not_found
+// (不可读与不存在不可区分);409 scheme_not_blocked(ready 方案的绑定变更
+// 走普通保存)/ project_not_active;422 account_combo_scope_mismatch /
+// account_combo_capability_disabled / confirm_reason_required。
+
+export async function rebindSchemeCombo(
+  scenarioId: string, schemeId: string,
+  body: { comboId: number; expectedRevision: number },
+): Promise<SchemeV2> {
+  const { data } = await http.post<SchemeV2>(
+    `/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}/rebind-combo`, body)
+  return data
+}
+
+export async function confirmSchemeNoCombo(
+  scenarioId: string, schemeId: string,
+  body: { expectedRevision: number; reason: string },
+): Promise<SchemeV2> {
+  const { data } = await http.post<SchemeV2>(
+    `/scenarios/${enc(scenarioId)}/run-schemes/${enc(schemeId)}/confirm-no-combo`, body)
+  return data
 }
 
 // ── plate /convert 预校验 + 导出 ─────────────────────────────────

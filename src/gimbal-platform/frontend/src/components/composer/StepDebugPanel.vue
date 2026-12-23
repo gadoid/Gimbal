@@ -110,17 +110,22 @@ const overridden = computed(() => !!target.value
   && !!debug.overrideOf(target.value.key, target.value.service))
 const firstGap = computed(() => status.value.items.findIndex((i) => i.tone === 'gap'))
 
+/** 解析出来的缺口(预览里有这一项、且是缺口)。预览还没有 = 「还不知道」,不是缺口:
+ *  调试条件一变旧结论立刻作废(台账 §3.156),这个窗口每次改条件后都会有一小段 */
+const gap = computed(() => status.value.items.find((i) => i.tone === 'gap'))
+
 const accountText = computed(() => {
   const s = status.value
   if (s.account) return `${s.identity} · ${s.account.username}`
   if (s.identity) return `${s.identity} · 取不到账户`
-  const gap = s.items.find((i) => i.tone === 'gap')
-  return gap ? '未匹配' : '—'
+  return gap.value ? '未匹配' : '—'
 })
 const adjustText = computed(() => {
   if (!target.value) return ''
-  if (!status.value.identity) return '补齐'
-  return overridden.value ? '换一个' : '临时调整'
+  // 调试期临时过的:不管解析回来没有,都是「换一个」(手里有一条可以改、可以恢复);
+  // 没临时过的:解析出缺口才是「补齐」,其余(含「还不知道」)是「临时调整」
+  if (overridden.value) return '换一个'
+  return gap.value ? '补齐' : '临时调整'
 })
 
 const show = ref(false)

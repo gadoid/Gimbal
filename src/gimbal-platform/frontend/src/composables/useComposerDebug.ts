@@ -15,7 +15,9 @@
  *
  * 结论只认已保存的那一份(后端只认库中场景与方案行):有未保存的改动时标「待
  * 保存后更新」,不追着每次按键重取;保存成功后重取。读失败如实报错 + 重试,
- * 不显示成「没有缺项」。
+ * 不显示成「没有缺项」。条件(或结论所依据的已保存内容)一变,手里的结论立刻
+ * 作废 —— 清掉、在途的回来也不落地;防抖只管新请求什么时候发(评审整改,台账
+ * §3.156:此前防抖的 250ms 里旧结论还留在新条件旁边)。
  */
 import { computed, reactive, ref, watch } from 'vue'
 import type { ExecConfigRow } from '@/api/execConfigs'
@@ -177,12 +179,27 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   let seq = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  function clearResults(): void {
+  /** 手里的结论清掉(两份结论、两份错误);loading 不动 */
+  function clearConclusions(): void {
     preview.value = null
     previewError.value = null
     check.value = null
     checkError.value = null
+  }
+  function clearResults(): void {
+    clearConclusions()
     loading.value = false
+  }
+
+  /** 结论作废:在途的那一轮回来也不再落地,手里的结论清掉。条件、或结论所依据
+   *  的已保存内容一变就调,**不等防抖**(防抖只管新请求什么时候发)—— 这 250ms
+   *  里界面上的条件已经是新的,取数请求此刻已经按新条件在发,旧的账户与旧的
+   *  「检查通过」不能留在旁边(画一个可能错的不如不画)。loading 一并置起:
+   *  结论清掉而 loading 为假时,结论条会读成「检查通过」。 */
+  function invalidate(): void {
+    ++seq
+    clearConclusions()
+    loading.value = true
   }
 
   async function refresh(): Promise<void> {
@@ -192,6 +209,8 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     if (!sid || !body) { clearResults(); return }
     const my = ++seq
     const item = precheckItem(sid)
+    // 新一轮开始:旧结论不与新请求同屏(重试、宿主直接调也走这里)
+    clearConclusions()
     // 两份各自落地:预览被拒(409:调整不合法 / 标签混拼 …)时预检对同一份入参
     // 多半有话要说,不连坐。晚到的旧结论不盖掉新的
     loading.value = true
@@ -220,8 +239,10 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       settle()
     })
   }
-  /** 防抖:条件、保存后的内容变了都走这里;有未保存的改动不追 */
+  /** 防抖:条件、保存后的内容变了都走这里;有未保存的改动不追。先作废(不等),
+   *  新请求 250ms 后发 —— 防抖管的是发请求,不是旧结论的寿命 */
   function schedule(): void {
+    invalidate()
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => { timer = null; void refresh() }, 250)
   }

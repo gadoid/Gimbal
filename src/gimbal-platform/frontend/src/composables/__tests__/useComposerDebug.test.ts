@@ -235,6 +235,110 @@ describe('useComposerDebug · 条件 → 预览 / 预检 / 取数同一份入参
   })
 })
 
+describe('useComposerDebug · 条件变了,旧结论立刻作废(评审整改;台账 §3.156)', () => {
+  const step = { call: { service: SVC } } as never
+  const deferred = <T,>(): { promise: Promise<T>; resolve: (v: T) => void } => {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => { resolve = r })
+    return { promise, resolve }
+  }
+  const settle = async () => { await Promise.resolve(); await Promise.resolve() }
+
+  it('条件一变(不等防抖):手里的预览与预检清掉、loading 置起;新结论回来之前不再有「检查通过」', async () => {
+    const { debug } = mk()
+    await wait()
+    expect(debug.checkPassed.value).toBe(true)
+    expect(debug.queryHint(debug.stepStatus(step, 0, LABEL))?.text).toBe('SIT · maker01')
+    const nextPreview = deferred<EffectiveConfigPreview>()
+    const nextCheck = deferred<PrecheckResult[]>()
+    vi.mocked(previewEffectiveConfig).mockReturnValueOnce(nextPreview.promise)
+    vi.mocked(precheckRun).mockReturnValueOnce(nextCheck.promise)
+
+    debug.conditions.credentialSource = 'project'
+    await nextTick()                                              // 监听已跑;防抖还没到
+    expect(previewEffectiveConfig).toHaveBeenCalledTimes(1)         // 新请求还没发
+    expect(debug.preview.value).toBeNull()                         // 旧结论已经撤下
+    expect(debug.check.value).toBeNull()
+    expect(debug.loading.value).toBe(true)
+    expect(debug.checkPassed.value).toBe(false)
+    expect(debug.stepStatus(step, 0, LABEL).tone).toBe('muted')    // 逐步回到「还不知道」
+    expect(debug.queryHint(debug.stepStatus(step, 0, LABEL))).toBeNull()
+    expect(debug.queryParams.value).toMatchObject({ credentialSource: 'project' })   // 取数此刻已按新条件
+
+    await wait()                                                  // 防抖到了:新请求在途
+    expect(previewEffectiveConfig).toHaveBeenCalledTimes(2)
+    expect(debug.preview.value).toBeNull()                        // 在途:旧的也没有回来
+    expect(debug.check.value).toBeNull()
+    expect(debug.checkPassed.value).toBe(false)
+
+    const row = PREVIEW.participants![0]!
+    nextPreview.resolve({
+      ...PREVIEW,
+      participants: [{ ...row, account: { id: 12, username: 'proj01', envId: 1, isDefault: false } }],
+    })
+    nextCheck.resolve([PASS] as never)
+    await settle()
+    expect(debug.checkPassed.value).toBe(true)
+    expect(debug.queryHint(debug.stepStatus(step, 0, LABEL))?.text).toBe('SIT · proj01')
+  })
+
+  it('上一轮还在途时改条件:它回来也不落地(不等它撞上新条件)', async () => {
+    const oldPreview = deferred<EffectiveConfigPreview>()
+    const oldCheck = deferred<PrecheckResult[]>()
+    vi.mocked(previewEffectiveConfig).mockReturnValueOnce(oldPreview.promise)
+    vi.mocked(precheckRun).mockReturnValueOnce(oldCheck.promise)
+    const { debug } = mk()
+    await wait()                                                  // 第一轮已发、在途
+    debug.conditions.execChoice = '3'
+    await nextTick()
+    oldPreview.resolve(PREVIEW)
+    oldCheck.resolve([PASS] as never)
+    await settle()
+    expect(debug.preview.value).toBeNull()
+    expect(debug.check.value).toBeNull()
+    expect(debug.loading.value).toBe(true)                        // 等的是新那一轮
+  })
+
+  it('换了场景:上一个场景的结论立刻清掉(别的场景的账户不能留在屏上)', async () => {
+    const { state, debug } = mk()
+    await wait()
+    expect(debug.preview.value).not.toBeNull()
+    state.sid = 'sc-2'
+    await nextTick()
+    expect(debug.preview.value).toBeNull()
+    expect(debug.check.value).toBeNull()
+    expect(debug.loading.value).toBe(true)
+    await wait()
+    expect(vi.mocked(previewEffectiveConfig).mock.calls.at(-1)![0].scenarioId).toBe('sc-2')
+  })
+
+  it('保存成功(戳变):重取期间不显示旧结论', async () => {
+    const { state, debug } = mk()
+    await wait()
+    expect(debug.preview.value).not.toBeNull()
+    state.stamp = 2
+    await nextTick()
+    expect(debug.preview.value).toBeNull()
+    expect(debug.check.value).toBeNull()
+    expect(debug.loading.value).toBe(true)
+  })
+
+  it('直接调 refresh(重试 / 宿主):新一轮开始时旧结论先清掉,不与新请求同屏', async () => {
+    const { debug } = mk()
+    await wait()
+    expect(debug.preview.value).not.toBeNull()
+    const next = deferred<EffectiveConfigPreview>()
+    vi.mocked(previewEffectiveConfig).mockReturnValueOnce(next.promise)
+    void debug.refresh()                                          // 不等它
+    expect(debug.preview.value).toBeNull()
+    expect(debug.check.value).toBeNull()
+    expect(debug.loading.value).toBe(true)
+    next.resolve(PREVIEW)
+    await settle()
+    expect(debug.preview.value).not.toBeNull()
+  })
+})
+
 describe('useComposerDebug · 调试期的临时调整', () => {
   const over = (identity: string) => ({ key: 'maker', service: SVC, identity })
 

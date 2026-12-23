@@ -16,7 +16,7 @@
  *
  * authz M2a S6 后绑定语义 = 「服务键 → 别名」,凭证池(authOptions)派生
  * 随 URL/credential 绑定退役一并删除 — 别名候选/降级由 RunConfigPanel /
- * SchemeRunConfigSection 自取注册表判定,装配体不再取凭证池。
+ * SchemeLegacyBindingsSection 自取注册表判定,装配体不再取凭证池。
  *
  * 时序坑(从 RunPanelHost 搬进来的唯一一条):load() 里 dataSets / draft /
  * schemes 的赋值必须在**同一个同步 tick** 内落完,中间插一个 await 会让

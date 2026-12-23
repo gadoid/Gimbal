@@ -15,22 +15,30 @@ import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/a
 
 export function useExecConfigNames(projectId: Ref<number | null | undefined>) {
   const names = ref(new Map<number, string>())
+  /** 行 → 来自哪份清单(personal / project);工作台据此定「去维护执行配置」
+   *  的去处(方案固定的是本人的个人配置 → 个人配置页)。 */
+  const origins = ref(new Map<number, 'personal' | 'project'>())
   const loaded = ref(false)
   let seq = 0
 
   async function load(id: number | null | undefined): Promise<void> {
     const my = ++seq
     const next = new Map<number, string>()
-    const collect = (rows: ExecConfigRow[]): void => {
-      for (const c of rows) next.set(c.id, c.name)
+    const nextOrigins = new Map<number, 'personal' | 'project'>()
+    const collect = (rows: ExecConfigRow[], origin: 'personal' | 'project'): void => {
+      for (const c of rows) {
+        next.set(c.id, c.name)
+        if (!nextOrigins.has(c.id)) nextOrigins.set(c.id, origin)
+      }
     }
-    try { collect(await listExecConfigs()) } catch { /* 个人面不可达 → 按 id 点名 */ }
+    try { collect(await listExecConfigs(), 'personal') } catch { /* 个人面不可达 → 按 id 点名 */ }
     if (my !== seq) return
     if (id != null) {
-      try { collect(await listProjectExecConfigs(id)) } catch { /* 非成员 / 不可达 → 同上 */ }
+      try { collect(await listProjectExecConfigs(id), 'project') } catch { /* 非成员 / 不可达 → 同上 */ }
       if (my !== seq) return
     }
     names.value = next
+    origins.value = nextOrigins
     loaded.value = true
   }
 
@@ -38,5 +46,7 @@ export function useExecConfigNames(projectId: Ref<number | null | undefined>) {
 
   /** 行名;清单里没有的按 id 点名 */
   const nameOf = (id: number): string => names.value.get(id) ?? `配置 #${id}`
-  return { loaded, nameOf }
+  /** 行来自哪份清单;清单里没有的(别人固定的个人配置、还没取到)= null */
+  const originOf = (id: number): 'personal' | 'project' | null => origins.value.get(id) ?? null
+  return { loaded, nameOf, originOf }
 }

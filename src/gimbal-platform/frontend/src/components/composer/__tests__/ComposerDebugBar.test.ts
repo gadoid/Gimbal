@@ -190,6 +190,36 @@ describe('ComposerDebugBar · 改条件', () => {
     w.unmount()
   })
 
+  it('换了条件:旧的摘要与「检查通过」立刻撤下,写「检查中…」;新结论回来才恢复(新条件旁边不放旧结论)', async () => {
+    const { w } = await mountBar()
+    await wait()
+    expect(w.find('[data-testid="debug-summary"]').text()).toContain('个人池')
+    expect(w.find('[data-testid="debug-check"]').text()).toBe('检查通过')
+    let releasePreview!: (v: EffectiveConfigPreview) => void
+    let releaseCheck!: (v: PrecheckResult[]) => void
+    vi.mocked(previewEffectiveConfig).mockReturnValueOnce(
+      new Promise<EffectiveConfigPreview>((r) => { releasePreview = r }))
+    vi.mocked(precheckRun).mockReturnValueOnce(
+      new Promise<PrecheckResult[]>((r) => { releaseCheck = r }))
+
+    await w.find('[data-testid="debug-credential-source"]').setValue('project')
+    await flushPromises()                                         // 监听已跑;防抖还没到
+    expect(w.find('[data-testid="debug-summary"]').text()).toBe('检查中…')
+    const check = w.find('[data-testid="debug-check"]')
+    expect(check.text()).toBe('检查中…')
+    expect(check.classes()).not.toContain('ok')                   // 没有结论,不点绿
+    expect((w.find('[data-testid="debug-preview"]').element as HTMLButtonElement).disabled).toBe(true)
+    await wait()                                                  // 新请求已发、在途:还是「检查中…」
+    expect(w.find('[data-testid="debug-check"]').text()).toBe('检查中…')
+
+    releasePreview(PREVIEW)
+    releaseCheck([PASS] as never)
+    await flushPromises()
+    expect(w.find('[data-testid="debug-summary"]').text()).toContain('项目池')
+    expect(w.find('[data-testid="debug-check"]').text()).toBe('检查通过')
+    w.unmount()
+  })
+
   it('「生效明细」:交给宿主打开弹层(入参与这里的预览同一份)', async () => {
     const { w, onPreview } = await mountBar()
     await wait()

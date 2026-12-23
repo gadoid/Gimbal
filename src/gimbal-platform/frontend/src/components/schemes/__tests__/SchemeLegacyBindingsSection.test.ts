@@ -1,16 +1,18 @@
 /**
- * SchemeRunConfigSection — 运行配置区(authz M2a S6「别名瘦身」后口径)
+ * SchemeLegacyBindingsSection — 存量方案绑定区(authz M2a S6「别名瘦身」后
+ * 口径;P10 起自成一段 —— 原 SchemeRunConfigSection 的 ①,运行参数那一段
+ * 拆去 SchemeRunParamsSection)。
  *
  * 绑定语义 = 「服务键 → 用哪个别名」({svc:{alias}}),URL/凭证字段退役:
  * - 别名 select 只列与服务键同基的注册表别名(条目带在选项文案里)
  * - 选中 → update:serviceBindings 只落显式条目;清空 → 键移除
  * - binding-url 输入已退役,不再渲染
  * - 存量别名已删 → 行标红(binding-degraded-warn)+ disabled option 保值
- * - 运行参数钳位/总量预览/stepTo 原生 select 行为保持
+ * 行为与拆分前逐条相同;标题沿用「用户与服务」(预检结论行把人指到这个名字上)。
  */
 import { describe, it, expect, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import SchemeRunConfigSection from '../SchemeRunConfigSection.vue'
+import SchemeLegacyBindingsSection from '../SchemeLegacyBindingsSection.vue'
 import type { ServiceAliasRow } from '@/api/service-aliases'
 
 const listAllAliasesMock = vi.hoisted(() => vi.fn())
@@ -29,21 +31,15 @@ const BASE = {
     { service: 'svc-b', declaredUrl: null },
     { service: 'svc-bare', declaredUrl: null },
   ],
-  stepTo: null as number | null, nRuns: 1, parallel: 1,
-  stepCount: 3,
-  environments: [] as Array<{ id: number; name: string; is_default: boolean }>,
 }
 
-function mountSection(
-  props: Partial<typeof BASE> & { stepNames?: string[] } = {},
-) {
-  const w = mount(SchemeRunConfigSection, {
+function mountSection(props: Partial<typeof BASE> & { execConfigUrl?: string } = {}) {
+  return mount(SchemeLegacyBindingsSection, {
     props: { ...BASE, ...props }, global: { plugins: [] },
   })
-  return w
 }
 
-describe('SchemeRunConfigSection', () => {
+describe('SchemeLegacyBindingsSection', () => {
   it('选别名 → update:serviceBindings(仅显式绑定入对象)', async () => {
     listAllAliasesMock.mockResolvedValue([
       aliasRow('svc-a', 'svc-a'),
@@ -75,6 +71,15 @@ describe('SchemeRunConfigSection', () => {
     expect(w.find('[data-testid="param-env"]').exists()).toBe(false)
     expect(w.find('[data-testid="env-pointer-link"]').exists()).toBe(false)
     w.unmount()
+  })
+
+  it('空方案的指引卡:去处由宿主给(场景在项目里去项目的执行配置模块);不给 = 个人配置页', async () => {
+    listAllAliasesMock.mockResolvedValue([aliasRow('svc-a-uat', 'svc-a')])
+    const inProject = mountSection({ execConfigUrl: '/projects/7/exec-configs' })
+    await flushPromises()
+    expect(inProject.find('[data-testid="binding-pointer-link"]').attributes('href'))
+      .toBe('/projects/7/exec-configs')
+    inProject.unmount()
   })
 
   it('清空别名 → 移除该服务键', async () => {
@@ -117,21 +122,6 @@ describe('SchemeRunConfigSection', () => {
     expect(opts.some((t) => t.includes('other'))).toBe(false)   // 跨基不列
   })
 
-  it('运行参数钳位:nRuns/parallel 上限 64(Q4 对齐),总量预览 = nRuns×parallel 可见', async () => {
-    listAllAliasesMock.mockResolvedValue([])
-    const w = mountSection({ nRuns: 5, parallel: 4 })
-    await flushPromises()
-    expect(w.find('[data-testid="total-preview"]').text()).toContain('20')
-  })
-
-  it('总量超 200 → 红字提示超出上限(64 上限内即可触发:64×4=256)', async () => {
-    listAllAliasesMock.mockResolvedValue([])
-    const w = mountSection({ nRuns: 64, parallel: 4 })
-    await flushPromises()
-    expect(w.find('[data-testid="total-preview"]').text()).toContain('256')
-    expect(w.text()).toContain('超出单次执行总量上限 200')
-  })
-
   // ── I-2:选中的别名被删 → 绑定行警示(spec §9;M2a S6 注册表口径)─────
   it('存量别名已删:行标红警示 + select 以 disabled option 显示原别名', async () => {
     listAllAliasesMock.mockResolvedValue([aliasRow('svc-a', 'svc-a')])
@@ -158,31 +148,16 @@ describe('SchemeRunConfigSection', () => {
     expect(w.text()).not.toContain('别名已删')
   })
 
-  // ── stepTo 原生 select(替换 el-input-number:spinner 对空值发射 min(0)
-  //    会把「全量」静默写成「第1步后停止」;下拉里 0 只能显式选)──────────
-  it('stepTo=null → 选中「运行全部步骤」;选停步索引 → 发射数字', async () => {
-    listAllAliasesMock.mockResolvedValue([])
-    const w = mountSection()
+  // ── 拆分后的边界:这一段只有绑定 ───────────────────────────────────
+  it('只有绑定:标题沿用「用户与服务」;运行参数与生效预览不在这一段', async () => {
+    listAllAliasesMock.mockResolvedValue([aliasRow('svc-a', 'svc-a')])
+    const w = mountSection({ serviceBindings: { 'svc-a': { alias: 'svc-a' } } })
     await flushPromises()
-    const sel = w.find('[data-testid="param-stepto"]')
-    expect((sel.element as HTMLSelectElement).value).toBe('')   // null → 空串哨兵
-    await sel.setValue('2')
-    expect(w.emitted('update:stepTo')!.at(-1)![0]).toBe(2)
-    await sel.setValue('0')                                     // 0 合法(首步后停),显式选才可达
-    expect(w.emitted('update:stepTo')!.at(-1)![0]).toBe(0)
-    await sel.setValue('')
-    expect(w.emitted('update:stepTo')!.at(-1)![0]).toBe(null)  // 回到全量
-  })
-
-  it('stepTo 存量 0 → select 回显第1步后停止;选项带编排步骤名', async () => {
-    listAllAliasesMock.mockResolvedValue([])
-    const w = mountSection({ stepTo: 0, stepNames: ['下单', '支付', '发货'] })
-    await flushPromises()
-    const sel = w.find('[data-testid="param-stepto"]')
-    expect((sel.element as HTMLSelectElement).value).toBe('0')
-    const opts = sel.findAll('option')
-    expect(opts[0].text()).toContain('运行全部步骤')
-    expect(opts[1].text()).toContain('第 1 步后停止 · 下单')
-    expect(opts[3].text()).toContain('第 3 步后停止 · 发货')
+    expect(w.find('.zone-name').text()).toBe('用户与服务')
+    expect(w.find('[data-testid="param-stepto"]').exists()).toBe(false)
+    expect(w.find('[data-testid="param-nruns"]').exists()).toBe(false)
+    expect(w.find('[data-testid="total-preview"]').exists()).toBe(false)
+    expect(w.find('[data-testid="scheme-preview-open"]').exists()).toBe(false)
+    expect(w.find('[data-testid="preview-dialog"]').exists()).toBe(false)
   })
 })

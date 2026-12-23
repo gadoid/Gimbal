@@ -169,6 +169,7 @@ const loading = debug.loading
 /** 读失败(预览或预检)最先要给人看的那一条 */
 const error = computed(() => debug.previewError.value ?? debug.checkError.value)
 const checkTone = computed(() => {
+  if (loading.value && !debug.check.value) return 'muted'   // 检查中:没有结论,不点绿
   if (error.value) return 'bad'
   if (props.dirty) return 'muted'
   return debug.blockingCount.value ? 'bad' : 'ok'

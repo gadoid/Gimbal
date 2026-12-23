@@ -153,3 +153,50 @@ describe('EffectivePreviewDialog — 参与者', () => {
     w.unmount()
   })
 })
+
+describe('EffectivePreviewDialog — 内嵌形态(方案工作台的「生效预览」一段;第三步第四片 P10)', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('内嵌挂载时就带 open=true + 固定场景 → 挂载即解析(宿主靠 :key 重挂换方案)', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue(BASE)
+    const w = mount(EffectivePreviewDialog, {
+      props: { open: true, inline: true, scenarioId: 'sc-1', schemeId: 'rs-2' },
+    })
+    await flushPromises()
+    expect(previewEffectiveConfig).toHaveBeenCalledTimes(1)
+    expect(w.find('[data-testid="preview-services"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('内嵌且没有场景(选场景形态)→ 仍等用户选,不自己解析', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue(BASE)
+    const w = mount(EffectivePreviewDialog, {
+      props: { open: true, inline: true, scenarios: [{ id: 'sc-1', name: '一' }] },
+    })
+    await flushPromises()
+    expect(previewEffectiveConfig).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('内嵌:照常出标题行;headless:不出标题行(宿主的分区标题栏已有),内容与「重新解析」照常', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue(BASE)
+    const plain = mount(EffectivePreviewDialog, {
+      props: { open: true, inline: true, scenarioId: 'sc-1' },
+    })
+    await flushPromises()
+    expect(plain.find('.d-head').exists()).toBe(true)
+    plain.unmount()
+
+    const w = mount(EffectivePreviewDialog, {
+      props: { open: true, inline: true, headless: true, scenarioId: 'sc-1' },
+    })
+    await flushPromises()
+    expect(w.find('.d-head').exists()).toBe(false)
+    expect(w.find('[data-testid="preview-services"]').exists()).toBe(true)
+    expect(w.find('[data-testid="preview-rerun"]').exists()).toBe(true)
+    await w.find('[data-testid="preview-rerun"]').trigger('click')
+    await flushPromises()
+    expect(previewEffectiveConfig).toHaveBeenCalledTimes(3)   // 两个挂载各一次 + 重新解析
+    w.unmount()
+  })
+})

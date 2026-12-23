@@ -74,7 +74,7 @@ const choice = computed<ExecChoice>({
 </template>
 
 <style scoped>
-/* 分区卡片:对齐 SchemeRunConfigSection 的 .wb-section */
+/* 分区卡片:工作台各分区同一个 .wb-section 形制 */
 .wb-section {
   background: var(--c-surface); border: 1px solid var(--color-border-tertiary);
   border-radius: 0.5rem; padding: 0.75rem 1rem;

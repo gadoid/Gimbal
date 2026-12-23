@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import * as api from '@/api/scenario-composer'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
@@ -297,13 +297,18 @@ describe('SchemeWorkbench 固定执行配置(第三步第二片 Q04)', () => {
     expect(putBody()).toMatchObject({ name: '新名字', execConfigId: 2 })
   })
 
-  it('复制派生带着固定:create 体带原 execConfigId', async () => {
+  it('另存为方案带着固定:弹窗确认后 create 体带原 execConfigId(P10 起先过弹窗)', async () => {
     vi.spyOn(api, 'createRunScheme').mockResolvedValue({ ...PINNED, schemeId: 'rs-new' } as never)
     const w = await mountWb([SCHEME_DEFAULT, PINNED])
-    await (w.vm as unknown as { onDuplicate: (s: unknown) => Promise<void> }).onDuplicate({ ...PINNED })
+    await (w.vm as unknown as { onDuplicate: (s: unknown) => void }).onDuplicate({ ...PINNED })
+    await flushPromises()
+    expect(api.createRunScheme).not.toHaveBeenCalled()        // 没确认不建
+    await new DOMWrapper(
+      document.querySelector('[data-testid="scheme-saveas-confirm"]') as HTMLElement).trigger('click')
     await flushPromises()
     expect(api.createRunScheme).toHaveBeenCalledWith('sc-wb',
       expect.objectContaining({ name: '冒烟 副本', execConfigId: 2 }))
+    w.unmount()
   })
 
   it('固定了不能固定的行:后端 422 → 报错指回「执行配置」区,草稿保留', async () => {
@@ -328,10 +333,15 @@ describe('SchemeWorkbench 固定执行配置(第三步第二片 Q04)', () => {
     expect(items[1]!.get('[data-testid="scheme-item-pin"]').attributes('title')).toContain('「压测」')
   })
 
-  it('只读态(edit=false):固定控件随编辑区整体禁用', async () => {
+  it('只读态(edit=false):固定控件随「执行选项」整段禁用', async () => {
     const w = await mountWb([SCHEME_DEFAULT, SCHEME_A], { edit: false, run: true })
-    const fieldset = w.get('fieldset.wb-editor-body')
-    expect(fieldset.attributes('disabled')).toBeDefined()
-    expect(fieldset.find('[data-testid="scheme-exec-config"]').exists()).toBe(true)
+    // P10 起编辑区四个分组各一个禁用容器;固定控件在「执行选项」那一个里
+    const fieldsets = w.findAll('fieldset.wb-editor-body')
+    const execFieldset = fieldsets.find((f) => f.find('[data-testid="scheme-exec-config"]').exists())
+    expect(execFieldset).toBeTruthy()
+    expect(execFieldset!.attributes('disabled')).toBeDefined()
+    // 其余编辑分组同样禁用(一刀切不变)
+    for (const f of fieldsets) expect(f.attributes('disabled')).toBeDefined()
+    w.unmount()
   })
 })

@@ -60,7 +60,7 @@ describe('useRunAssembly — 取数与派生(执行设计 §1.5)', () => {
   it('UA-2 凭证池/authOptions 派生已随 M2a S6 绑定瘦身退役:装配体不再暴露', async () => {
     const { asm } = await mountedAssembly()
     // M2a S6 前这里派生「owner 凭证池 ∪ 场景内置 users」供绑定下拉;现在
-    // 绑定选注册表别名(RunConfigPanel/SchemeRunConfigSection 自取注册表),
+    // 绑定选注册表别名(RunConfigPanel/SchemeLegacyBindingsSection 自取注册表;P10 前名 SchemeRunConfigSection),
     // 装配体不再取凭证池、不再暴露 authOptions/authAliases
     expect('authOptions' in asm).toBe(false)
     expect('authAliases' in asm).toBe(false)

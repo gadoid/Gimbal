@@ -7,7 +7,9 @@
   <div v-if="open" :class="inline ? 'inline-host' : 'overlay'"
        @click.self="inline ? undefined : $emit('close')">
     <div class="dialog wide" :class="{ inline }" data-testid="preview-dialog">
-      <header class="d-head">
+      <!-- headless:宿主自己画标题栏(方案工作台的「生效预览」一段 —— 标题、
+           收起、「保存后更新」都在宿主那一行) -->
+      <header v-if="!headless" class="d-head">
         <h3>生效预览</h3>
         <button v-if="!inline" type="button" class="x" @click="$emit('close')">✕</button>
       </header>
@@ -105,7 +107,7 @@
                   <td>{{ p.display }}<span class="muted"> · {{ p.key }}</span></td>
                   <td>{{ p.service }}</td>
                   <td class="mono">{{ p.label }}</td>
-                  <td>{{ usedBy(p) || '—' }}</td>
+                  <td>{{ participantUsedBy(p) || '—' }}</td>
                   <td><span v-if="p.identity" class="mono">{{ p.identity }}</span>
                       <span v-else class="gap-mark">未匹配</span></td>
                   <td>
@@ -175,17 +177,21 @@
  * 标签链解析,§8.2 后不再有请求级 environmentId)。
  */
 import { computed, ref, watch } from 'vue'
-import { ApiError } from '@/api/http'
+// 错误形状取零依赖的 httpError(http.ts 转发导出同一个类):方案工作台把
+// 本组件内嵌在页面里,那里的宿主用例以裸对象 mock 掉 @/api/http
+import { ApiError } from '@/api/httpError'
 import {
   previewEffectiveConfig, carrySourceLabel, PREVIEW_SOURCE_LABELS,
-  type EffectiveConfigPreview, type ParticipantOverride, type PreviewParticipant,
+  type EffectiveConfigPreview, type ParticipantOverride,
 } from '@/api/runs'
-import { participantGapName } from '@/utils/participants'
+import { participantGapName, participantUsedBy } from '@/utils/participants'
 
 const props = defineProps<{
   open: boolean
   /** 内嵌模式(执行配置页「生效预览」页签):去遮罩/关闭钮,贴页展示 */
   inline?: boolean
+  /** 不出弹层自己的标题行(宿主的分区标题栏已经有了;只在内嵌时有意义) */
+  headless?: boolean
   /** 固定场景(run 面板形态);缺省 = pickable(项目配置页形态) */
   scenarioId?: string
   scenarios?: Array<{ id: string; name: string }>
@@ -244,15 +250,6 @@ const hasContent = computed(() => {
     || (c.participants?.length ?? 0) > 0)
 })
 
-/** 「用于」:步骤序号(与报错里的「第 N 步」同一个数)+ 前置 / 收尾 */
-function usedBy(p: PreviewParticipant): string {
-  const parts: string[] = []
-  if (p.steps?.length) parts.push(`第 ${p.steps.join('、')} 步`)
-  if (p.hooks?.includes('setup')) parts.push('前置')
-  if (p.hooks?.includes('teardown')) parts.push('收尾')
-  return parts.join('、')
-}
-
 /** 所选取的执行配置里没有映射的「参与者 × 服务」(identity 为 null) */
 const participantGaps = computed(() =>
   (cfg.value?.participants ?? []).filter((p) => !p.identity))
@@ -300,6 +297,9 @@ async function run(): Promise<void> {
   }
 }
 
+// immediate:内嵌形态挂载时就带着 open=true(方案工作台的「生效预览」分区,
+// 靠 :key 重挂来换方案)—— 不 immediate 的话这一次永远不解析。选场景形态
+// 没有 scenarioId,照旧等用户选。
 watch(() => props.open, (o) => {
   if (o) {
     // 固定场景 → 直接解析;选场景形态 → 等用户选
@@ -308,7 +308,7 @@ watch(() => props.open, (o) => {
     cfg.value = null
     error.value = ''
   }
-})
+}, { immediate: true })
 watch(() => props.scenarioId, (sid) => {
   if (props.open && sid) void run()
 })

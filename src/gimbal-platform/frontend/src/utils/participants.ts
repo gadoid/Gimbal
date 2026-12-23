@@ -12,6 +12,7 @@
  * 标签的服务对不上、数量上限),页面不替它放行,也不缓存它的结论。
  */
 import type { ScenarioParticipant } from '@/types/plate'
+import type { PreviewParticipant } from '@/api/runs'
 
 /** 与后端 participants.KEY_RE 同式:字母开头,字母 / 数字 / 下划线,≤ 32,不含连字符
  *  (标签 p-<键>-<服务> 的第一个连字符之后就是服务,键里不能有连字符) */
@@ -61,6 +62,19 @@ export function participantGapName(
   gap: { display: string; key: string; service: string },
 ): string {
   return `${gap.display}(${gap.key})× ${gap.service}`
+}
+
+/** 生效预览参与者行的「用于」:步骤序号(从 1 起,与报错里的「第 N 步」同一个
+ *  数)+ 前置 / 收尾;都没有 = 空串(调用方显示「—」)。生效预览弹层、运行
+ *  弹窗的参与者明细与方案工作台同一个写法(此前前两处各有一份本地函数) */
+export function participantUsedBy(
+  p: Pick<PreviewParticipant, 'steps' | 'hooks'>,
+): string {
+  const parts: string[] = []
+  if (p.steps?.length) parts.push(`第 ${p.steps.join('、')} 步`)
+  if (p.hooks?.includes('setup')) parts.push('前置')
+  if (p.hooks?.includes('teardown')) parts.push('收尾')
+  return parts.join('、')
 }
 
 export interface ParticipantForm { key: string; display: string; service: string }

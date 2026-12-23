@@ -512,6 +512,7 @@ import {
   selectedVersion,
   isRunnableResult, schemeSig, type ExecChoice,
 } from '@/utils/run-precheck'
+import { participantUsedBy } from '@/utils/participants'
 import {
   buildBlockingLines, contextErrorFixHref, contextErrorFixLabel, contextErrorText,
   contextErrorRestoresOverrides, execConfigErrorText, type PrecheckLineItem,
@@ -1042,14 +1043,6 @@ function restoreOverride(p: PreviewParticipant): void {
 function restoreAllOverrides(): void {
   participantOverrides.value = []
   adjustTarget.value = null
-}
-/** 「用于」:步骤序号(与报错里的「第 N 步」同一个数)+ 前置 / 收尾 */
-function participantUsedBy(p: PreviewParticipant): string {
-  const parts: string[] = []
-  if (p.steps?.length) parts.push(`第 ${p.steps.join('、')} 步`)
-  if (p.hooks?.includes('setup')) parts.push('前置')
-  if (p.hooks?.includes('teardown')) parts.push('收尾')
-  return parts.join('、')
 }
 
 // ── confirm(两路径,spec §7):溯源恒带 ────────────────────────

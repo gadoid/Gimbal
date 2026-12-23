@@ -154,9 +154,27 @@ describe('StepDebugPanel · 账户行', () => {
     expect(w.find('[data-testid="step-account-restore"]').exists()).toBe(false)
     debug.setOverride('maker', SVC, 'qa-temp')
     await flushPromises()
+    // 设了调试期的调整:旧结论立刻作废 —— 这一小段「还不知道」里账户行写「—」,
+    // 键是「换一个」(手里有一条可以改、可以恢复),不闪成「补齐」(台账 §3.156)
+    expect(w.find('[data-testid="step-account"]').text()).toBe('—')
     expect(w.find('[data-testid="step-account-adjust"]').text()).toBe('换一个')
     await w.find('[data-testid="step-account-restore"]').trigger('click')
     expect(debug.conditions.overrides).toEqual([])
+    w.unmount()
+  })
+
+  it('预览还没有回来(条件刚变):账户行写「—」、键写「临时调整」—— 「还不知道」不显示成缺口', async () => {
+    let release!: (v: EffectiveConfigPreview) => void
+    vi.mocked(previewEffectiveConfig).mockReturnValue(
+      new Promise<EffectiveConfigPreview>((r) => { release = r }))
+    const { w } = await mountPanel()                      // 首轮请求已发、在途
+    expect(w.find('[data-testid="step-account"]').text()).toBe('—')
+    expect(w.find('[data-testid="step-account-adjust"]').text()).toBe('临时调整')
+    expect(w.find('[data-testid="step-account-restore"]').exists()).toBe(false)
+    release(MAPPED)
+    await flushPromises()
+    expect(w.find('[data-testid="step-account"]').text()).toBe('qa-a · maker01')
+    expect(w.find('[data-testid="step-account-adjust"]').text()).toBe('临时调整')
     w.unmount()
   })
 

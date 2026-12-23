@@ -1,7 +1,9 @@
 <script setup lang="ts">
-/** 方案工作台左栏:列表(默认置顶)、选中、新建、重命名/复制/删除。
+/** 方案工作台左栏:列表(默认置顶)、选中、新建、重命名/另存为方案/删除。
  *  readonly(父场景能力位 edit=false):只看可选,不显新建与行操作。
- *  固定了执行配置的方案在概要行出「固定 · 某某」(名字由宿主给;Q04)。 */
+ *  固定了执行配置的方案在概要行出「固定 · 某某」(名字由宿主给;Q04)。
+ *  第三步第四片(P10):待修复的方案出「待修复」标识,引用了账户组合的
+ *  出「组合 · 某某」。 */
 import type { SchemeV2 } from '@/api/scenario-composer'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,6 +17,8 @@ defineProps<{
   readonly?: boolean
   /** 执行配置行 → 名字(「固定 · 某某」标识);不给 = 不出标识 */
   execConfigNameOf?: (id: number) => string
+  /** 账户组合行 → 名字(「组合 · 某某」标识);不给 = 不出标识 */
+  comboNameOf?: (id: number) => string
 }>()
 defineEmits<{
   select: [schemeId: string]
@@ -47,7 +51,8 @@ defineEmits<{
               <DropdownMenuTrigger class="more-btn" title="更多操作">⋯</DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem v-if="!s.isDefault" @click="$emit('rename', s)">重命名</DropdownMenuItem>
-                <DropdownMenuItem @click="$emit('duplicate', s)">复制派生</DropdownMenuItem>
+                <!-- 另存为方案(原「复制派生」;页面稿 P10):宿主开弹窗列字段 -->
+                <DropdownMenuItem @click="$emit('duplicate', s)">另存为方案…</DropdownMenuItem>
                 <DropdownMenuItem
                   v-if="!s.isDefault"
                   class="text-signal-failed focus:bg-signal-failed/10 focus:text-signal-failed"
@@ -59,12 +64,25 @@ defineEmits<{
         </div>
         <div class="scheme-meta">
           <span v-if="s.isDefault" class="tag-default">默认</span>
+          <!-- 待修复(组合依赖失效):不能运行 —— 标识置前,一眼看见 -->
+          <span
+            v-if="s.repairStatus === 'blocked'"
+            class="badge badge-blocked"
+            title="方案待修复(组合依赖失效):发起会被拒绝,选中后在编辑区修复"
+            data-testid="scheme-item-blocked"
+          >待修复</span>
           <span
             v-if="s.execConfigId != null && execConfigNameOf"
             class="badge badge-pin"
             :title="`固定了执行配置「${execConfigNameOf(s.execConfigId)}」:按这个方案运行都用这一套`"
             data-testid="scheme-item-pin"
           >固定 · {{ execConfigNameOf(s.execConfigId) }}</span>
+          <span
+            v-if="s.accountComboId != null && comboNameOf"
+            class="badge"
+            :title="`引用了账户组合「${comboNameOf(s.accountComboId)}」(旧模式:组合条目垫在方案自带的绑定之下)`"
+            data-testid="scheme-item-combo"
+          >组合 · {{ comboNameOf(s.accountComboId) }}</span>
           <span v-if="s.dataSetSelection.length" class="badge">{{ s.dataSetSelection.length }} 数据集</span>
           <span v-if="s.injectionEntryIds.length" class="badge">{{ s.injectionEntryIds.length }} 注入</span>
         </div>
@@ -135,6 +153,8 @@ defineEmits<{
   font-size: 0.625rem; font-weight: 600; padding: 0.0625rem 0.375rem; border-radius: 0.1875rem;
   color: var(--color-text-secondary); background: var(--soft-neutral-bg); white-space: nowrap;
 }
+/* 待修复标识:平台 warn tag(amber)—— 与编辑头的「待修复」同色 */
+.badge-blocked { color: var(--sl-warn); background: var(--proof-warning-bg); }
 
 /* 空态(三处统一形状:dashed 框 + muted 文案 + 引导按钮) */
 .empty-state {
