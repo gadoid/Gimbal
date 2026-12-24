@@ -116,8 +116,11 @@ async def resolve_query_context(
     (01-04 §5.2 推荐路径);本函数只受理已保存场景。
 
     ``scheme_id``(组合 v4 §7.1,方案感知):前端传当前生效方案;
-    缺省/跨场景/已删经 ``resolve_for_run`` 回落默认方案(与重跑、集成链
-    同款回落;新鲜发起的显式坏方案在路由层拦 422);未保存编辑态不参与
+    **显式指定就严格核对** —— 不存在 / 跨场景 404 ``run_scheme_not_found``,
+    不回落(第三十轮评审 P2-02:画布取数带着方案 id,画布加载后方案被
+    删,预览 / 预检 / 发起都明确失败,取数却回落默认方案、按另一套身份与
+    环境取候选值;四条链路的方案选择语义须一致)。未指定才走
+    ``resolve_for_run`` 回落(默认 → 首个 → None);未保存编辑态不参与
     —— 解析到的是库中方案行的上一次保存内容。blocked 方案先于一切
     身份/标签/地址解析拒绝(§20.3,与执行面同码 409);查询 L1/单飞键随
     (view, 凭证) 不串台(见 runner)。
@@ -170,10 +173,21 @@ async def resolve_query_context(
             f"步骤 #{step_index} 没有服务绑定(call.service 为空)")
 
     # ── §20.3 统一装配闸(UPC M3,查询面接入方案感知后适用)──────
-    # 方案解析与执行面同源(resolve_for_run 回落);blocked 先于任何
-    # 身份/标签/地址/凭证解析(该面虽不解密,下游 loader 会 —— 闸
-    # 在解析入口统一拒)。
-    scheme = await scheme_store.resolve_for_run(db, scenario_id, scheme_id)
+    # 方案解析与执行面同源:显式指定严格核对(404,不回落 —— 预览、预检、
+    # 新鲜发起同码 run_scheme_not_found;第三十轮评审 P2-02),未指定才
+    # resolve_for_run 回落默认;blocked 先于任何身份/标签/地址/凭证解析
+    # (该面虽不解密,下游 loader 会 —— 闸在解析入口统一拒)。
+    scheme = None
+    if scheme_id:
+        try:
+            scheme = await scheme_store.get_row(db, scenario_id, scheme_id)
+        except KeyError:
+            raise QueryContextError(
+                "run_scheme_not_found",
+                f"执行方案不存在或不属于该场景: {scheme_id}",
+                status=404) from None
+    else:
+        scheme = await scheme_store.resolve_for_run(db, scenario_id, None)
     if scheme is not None and scheme.repair_status == "blocked":
         raise QueryContextError(
             "scheme_repair_required",

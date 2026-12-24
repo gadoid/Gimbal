@@ -516,6 +516,57 @@ describe('SchemeWorkbench — 待修复方案', () => {
     w.unmount()
   })
 
+  it('两个方案都待修复:切换后横幅整件重挂 —— 为上一个挑的组合 / 展开的确认不串到下一个(评审 P1-01)', async () => {
+    const BLOCKED2: SchemeV2 = {
+      ...BLOCKED, schemeId: 'rs-003', schemeUid: 'u-3', name: '另一案',
+      revision: 5, serviceBindings: {},
+    }
+    const rebind = vi.spyOn(api, 'rebindSchemeCombo')
+      .mockResolvedValue({ ...BLOCKED2, repairStatus: 'ready', revision: 6 })
+    const w = await mountWb({ schemes: [DEFAULT, BLOCKED, BLOCKED2] })
+    // 在 rs-002 上:挑组合 #2、展开确认并写了理由 —— 都不提交
+    await w.find(tid('scheme-repair-pick')).setValue('2')
+    await w.find(tid('scheme-repair-confirm-toggle')).trigger('click')
+    await w.find(tid('scheme-repair-reason-input')).setValue('组合已迁走')
+    // 切到同样待修复的 rs-003:重挂后的横幅是一张白纸
+    await w.findAll(tid('scheme-item'))[2]!.trigger('click')
+    await settle()
+    expect((w.find(tid('scheme-repair-pick')).element as HTMLSelectElement).value).toBe('')
+    expect(w.find(tid('scheme-repair-confirm-box')).exists()).toBe(false)
+    expect(w.find(tid('scheme-repair-banner')).text()).toContain('修订 5')
+    // 修复动作落在 rs-003:带它自己的修订,不是 rs-002 那一份
+    await w.find(tid('scheme-repair-pick')).setValue('1')
+    await w.find(tid('scheme-repair-rebind')).trigger('click')
+    await settle()
+    expect(rebind).toHaveBeenCalledWith('sc-wb', 'rs-003', { comboId: 1, expectedRevision: 5 })
+    w.unmount()
+  })
+
+  it('修复请求在途切去别的方案:回包行 ≠ 当前选中 —— 不冒「已修复」、不展开预览,只静默重取(评审 P1-01)', async () => {
+    const ok = vi.spyOn(toast, 'success').mockReturnValue(undefined as never)
+    let resolveRebind: (v: SchemeV2) => void = () => {}
+    vi.spyOn(api, 'rebindSchemeCombo')
+      .mockImplementation(() => new Promise<SchemeV2>((res) => { resolveRebind = res }))
+    const BLOCKED2: SchemeV2 = {
+      ...BLOCKED, schemeId: 'rs-003', schemeUid: 'u-3', name: '另一案',
+      revision: 5, serviceBindings: {},
+    }
+    const w = await mountWb({ schemes: [DEFAULT, BLOCKED, BLOCKED2] })
+    await w.find(tid('scheme-repair-pick')).setValue('2')
+    await w.find(tid('scheme-repair-rebind')).trigger('click')
+    // rs-002 的修复请求还在途,切到 rs-003
+    await w.findAll(tid('scheme-item'))[2]!.trigger('click')
+    await settle()
+    resolveRebind(READY)   // rs-002 修好了
+    await settle()
+    // 方案表静默重取(rs-002 的新行要到位),但 rs-003 不冒领这次修复
+    expect(api.listRunSchemes).toHaveBeenCalledTimes(2)
+    expect(ok).not.toHaveBeenCalled()
+    expect(w.find(tid('preview-dialog')).exists()).toBe(false)
+    expect(w.find(tid('scheme-repair-banner')).exists()).toBe(true)   // rs-003 仍待修复
+    w.unmount()
+  })
+
   it('草稿脏着:横幅不给修复动作,说明先保存或放弃;放弃后恢复', async () => {
     const w = await mountWb({ schemes: [DEFAULT, BLOCKED] })
     await makeDirty(w)

@@ -3,7 +3,9 @@
  * 「待修复方案:显示失效依赖,允许重映射、修复后重新预检」;台账 §3.155)。
  * - 修复只有两条命令(都带读取时的修订):rebind-combo(换绑)/ confirm-no-combo
  *   (确认无组合,须给理由)
- * - 409 scheme_revision_conflict → 交给宿主重取;其它失败原地报错、不关横幅
+ * - 回包以 repairing 事件交宿主(载荷 = 回包 Promise,发出时必然还挂着 ——
+ *   已卸载实例的 emit 会被 Vue 吞掉,评审 P1-01;409 scheme_revision_conflict
+ *   宿主从 Promise 的拒绝里接,其它失败本件原地报错、不关横幅)
  * - 只读用户只看到说明;disabled(有写权但暂不给动作)说明原因
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -57,7 +59,7 @@ describe('SchemeRepairBanner', () => {
   })
 
   // ── 换绑 ───────────────────────────────────────────────────────────
-  it('换绑:挑组合 → rebindSchemeCombo 带读取时的修订 → emit repaired(回包)', async () => {
+  it('换绑:挑组合 → rebindSchemeCombo 带读取时的修订 → emit repairing(回包 Promise)', async () => {
     const spy = vi.spyOn(api, 'rebindSchemeCombo').mockResolvedValue(READY)
     const w = mountBanner()
     await flushPromises()
@@ -67,7 +69,10 @@ describe('SchemeRepairBanner', () => {
     await w.find(tid('scheme-repair-rebind')).trigger('click')
     await flushPromises()
     expect(spy).toHaveBeenCalledWith('sc-1', 'rs-009', { comboId: 2, expectedRevision: 6 })
-    expect(w.emitted('repaired')!.at(-1)![0]).toMatchObject({ repairStatus: 'ready', revision: 7 })
+    // 回包 Promise 交给宿主(发出时必然还挂着 —— 卸载后 emit 会被 Vue 吞掉)
+    await expect(w.emitted('repairing')!.at(-1)![0]).resolves.toMatchObject({
+      repairStatus: 'ready', revision: 7,
+    })
     w.unmount()
   })
 
@@ -84,7 +89,7 @@ describe('SchemeRepairBanner', () => {
   })
 
   // ── 确认无组合 ─────────────────────────────────────────────────────
-  it('确认无组合:展开 → 写理由 → confirmSchemeNoCombo(修订 + 去空白的理由)→ emit repaired', async () => {
+  it('确认无组合:展开 → 写理由 → confirmSchemeNoCombo(修订 + 去空白的理由)→ emit repairing', async () => {
     const spy = vi.spyOn(api, 'confirmSchemeNoCombo').mockResolvedValue(READY)
     const w = mountBanner()
     await flushPromises()
@@ -98,7 +103,7 @@ describe('SchemeRepairBanner', () => {
     expect(spy).toHaveBeenCalledWith('sc-1', 'rs-009', {
       expectedRevision: 6, reason: '组合已随项目迁走,改用执行配置',
     })
-    expect(w.emitted('repaired')).toHaveLength(1)
+    expect(w.emitted('repairing')).toHaveLength(1)
     w.unmount()
   })
 
@@ -117,7 +122,7 @@ describe('SchemeRepairBanner', () => {
   })
 
   // ── 失败 ───────────────────────────────────────────────────────────
-  it('409 scheme_revision_conflict → emit conflict,不 emit repaired', async () => {
+  it('409 scheme_revision_conflict → 不出本地错误(宿主从回包 Promise 的拒绝里接,重取方案表)', async () => {
     vi.spyOn(api, 'rebindSchemeCombo')
       .mockRejectedValue(new ApiError(409, 'scheme_revision_conflict', '方案版本不一致'))
     const w = mountBanner()
@@ -125,12 +130,13 @@ describe('SchemeRepairBanner', () => {
     await w.find(tid('scheme-repair-pick')).setValue('1')
     await w.find(tid('scheme-repair-rebind')).trigger('click')
     await flushPromises()
-    expect(w.emitted('conflict')).toHaveLength(1)
-    expect(w.emitted('repaired')).toBeUndefined()
+    expect(w.emitted('repairing')).toHaveLength(1)
+    await expect(w.emitted('repairing')![0]![0]).rejects.toMatchObject({ code: 'scheme_revision_conflict' })
+    expect(w.find(tid('scheme-repair-error')).exists()).toBe(false)   // 冲突的话由宿主说
     w.unmount()
   })
 
-  it('其它失败(组合不可用)→ 原地报错,横幅不关,不惊动宿主', async () => {
+  it('其它失败(组合不可用)→ 原地报错,横幅不关;宿主拿到回包 Promise 但对非冲突拒绝不动作', async () => {
     vi.spyOn(api, 'rebindSchemeCombo')
       .mockRejectedValue(new ApiError(409, 'account_combo_not_found', '账户组合不存在'))
     const w = mountBanner()
@@ -140,8 +146,8 @@ describe('SchemeRepairBanner', () => {
     await flushPromises()
     expect(w.find(tid('scheme-repair-error')).text()).toContain('账户组合不存在')
     expect(w.find(tid('scheme-repair-banner')).exists()).toBe(true)
-    expect(w.emitted('conflict')).toBeUndefined()
-    expect(w.emitted('repaired')).toBeUndefined()
+    expect(w.emitted('repairing')).toHaveLength(1)
+    await expect(w.emitted('repairing')![0]![0]).rejects.toMatchObject({ code: 'account_combo_not_found' })
     w.unmount()
   })
 
@@ -159,7 +165,7 @@ describe('SchemeRepairBanner', () => {
     expect(spy).toHaveBeenCalledTimes(1)
     release(READY)
     await flushPromises()
-    expect(w.emitted('repaired')).toHaveLength(1)
+    expect(w.emitted('repairing')).toHaveLength(1)
     w.unmount()
   })
 
@@ -236,7 +242,7 @@ describe('SchemeRepairBanner', () => {
     release(READY)
     await first
     await flushPromises()
-    expect(w.emitted('repaired')).toHaveLength(1)
+    expect(w.emitted('repairing')).toHaveLength(1)
     w.unmount()
   })
 

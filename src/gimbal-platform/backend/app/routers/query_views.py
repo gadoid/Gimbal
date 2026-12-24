@@ -127,7 +127,8 @@ async def get_rows(
     # 二选一;都不给 → query_context_required)
     scenario_id: Annotated[str | None, Query(alias="scenarioId")] = None,
     step_index: Annotated[int | None, Query(alias="stepIndex", ge=0)] = None,
-    # 组合 v4 §7.1(随 UPC M3):方案感知(当前生效方案;缺省回落默认)
+    # 组合 v4 §7.1(随 UPC M3):方案感知(当前生效方案;显式指定严格核对
+    # 不回落 —— 与预览 / 预检 / 发起同码 run_scheme_not_found;缺省回落默认)
     scheme_id: Annotated[str | None, Query(alias="schemeId")] = None,
     # §7.1 点 4:凭证池通道(personal 缺省;project 须项目成员资格,
     # 与执行面 credentialSource 同口径)

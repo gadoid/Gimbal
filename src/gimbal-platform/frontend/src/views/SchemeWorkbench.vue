@@ -9,7 +9,7 @@
 import { computed, onMounted, ref, toRaw, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
-import { httpStatusOf } from '@/api/httpError'
+import { ApiError, httpStatusOf } from '@/api/httpError'
 import { showError } from '@/utils/errorFallback'
 import { Button } from '@/components/ui/button'
 import {
@@ -242,13 +242,29 @@ watch(dirty, (d) => {
   }
 })
 
-/** 修复成功(回包 = 修复后的方案行):重取方案表 → 选中行换新 → 草稿重
- *  快照,参与者区按新行重解析;生效预览展开,按新方案重新解析(页面稿:
- *  修复后重新预检)。 */
-async function onRepaired(): Promise<void> {
-  toast.success('方案已修复')
+/** 修复请求的回包(第三十轮评审 P1-01):横幅在请求**发出时**就把回包
+ *  Promise 交上来 —— 回包时横幅可能已被换选重挂卸载(Vue 会吞掉已卸载
+ *  实例的 emit),事后的事件靠不住,回包处理收在宿主这一侧。
+ * 成功 → 重取方案表 → 选中行换新 → 草稿重快照,参与者区按新行重解析;
+ * 回包行仍是当前选中 → 再加「已修复」+ 展开生效预览(页面稿:修复后重新
+ * 预检)。请求期间切去了别的方案:回包行 ≠ 当前选中 —— 不冒「已修复」、
+ * 不展开预览(那是另一个方案的修复结果),只静默重取让新行到位。
+ * 409 scheme_revision_conflict → 与预览同一套重取话术;其余失败横幅原地
+ * 报错,这里不管。 */
+async function onRepairing(p: Promise<SchemeV2>): Promise<void> {
+  let updated: SchemeV2
+  try {
+    updated = await p
+  } catch (e) {
+    if (e instanceof ApiError && e.hasCode('scheme_revision_conflict')) {
+      await onSchemeConflict()
+    }
+    return
+  }
+  const stillOnIt = updated.schemeId === selected.value?.schemeId
+  if (stillOnIt) toast.success('方案已修复')
   await refresh()
-  previewOpen.value = true
+  if (stillOnIt) previewOpen.value = true
 }
 
 // ── 另存为方案(页面稿 P10:明确列出将保存的字段)─────────────────────
@@ -643,9 +659,14 @@ async function onDeleteDataSet(datasetId: string) {
 
           <!-- 待修复横幅置顶:不能运行的方案先说清为什么、怎么修(修复命令
                带已保存那一行的修订;草稿脏着时先保存或放弃 —— 修复后草稿会
-               按新行重快照) -->
+               按新行重快照)。key = 实体 + 修订:换选待修复方案时整件重挂,
+               picked / reason / confirmOpen 不跨方案串用(第三十轮评审
+               P1-01);修订变了(修复 / 保存)也重挂。回包走 repairing
+               (请求发出时的 Promise)—— 已卸载实例的 emit 到不了宿主,
+               回包处理收在宿主侧。 -->
           <SchemeRepairBanner
             v-if="selectedBlocked"
+            :key="`repair:${selected?.schemeUid ?? selected?.schemeId}:${selected?.revision ?? ''}`"
             :scenario-id="scenarioId"
             :scheme="selected"
             :combos="combos"
@@ -654,8 +675,7 @@ async function onDeleteDataSet(datasetId: string) {
             :can-manage="canEdit"
             :disabled="!canEdit || dirty"
             disabled-hint="有未保存的修改:先「保存」或「放弃」,再修复。"
-            @repaired="onRepaired"
-            @conflict="onSchemeConflict"
+            @repairing="onRepairing"
             @retry="loadCombos"
             @manage="router.push(comboManageUrl)"
           />

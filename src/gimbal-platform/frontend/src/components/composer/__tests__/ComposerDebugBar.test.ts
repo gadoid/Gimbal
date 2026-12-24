@@ -303,6 +303,21 @@ describe('ComposerDebugBar · 读失败与不再适用', () => {
     w.unmount()
   })
 
+  it('预检读失败:检查键写「检查失败」并点红 —— 不显示「检查通过」;重试拿到结果才恢复(评审 P2-01)', async () => {
+    vi.mocked(precheckRun).mockRejectedValueOnce(new Error('预检 offline'))
+    const { w } = await mountBar()
+    await wait()
+    const btn = w.find('[data-testid="debug-check"]')
+    expect(btn.text()).toBe('检查失败')
+    expect(btn.classes()).toContain('bad')
+    expect(w.find('[data-testid="debug-error"]').text()).toContain('预检 offline')
+    expect(w.find('[data-testid="debug-retry"]').exists()).toBe(true)
+    await w.find('[data-testid="debug-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="debug-check"]').text()).toBe('检查通过')
+    w.unmount()
+  })
+
   it('调试调整不再适用(预览 409 participant_override_invalid):给「恢复全部调试调整」', async () => {
     const { debug, w } = await mountBar()
     await wait()

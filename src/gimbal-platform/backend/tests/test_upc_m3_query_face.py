@@ -1,7 +1,8 @@
 """组合 v4 §7.1 查询链(随 UPC M3 执行装配接入)回归:
 
 * 方案感知:绑定基础 = schemeId 解析 + 组合垫底(查询视角 = 执行视角),
-  缺省/跨场景回落默认方案;未保存编辑态不参与(只认库中方案行);
+  显式指定严格核对(不存在/跨场景 404 run_scheme_not_found,不回落),
+  未指定才回落默认方案;未保存编辑态不参与(只认库中方案行);
 * §20.3 装配闸:blocked 方案先于身份/标签/地址解析 409;
 * 多身份不猜测:步骤多直接身份 → 422 query_identity_ambiguous
   (step_auth_refs 复用,含 call.user 直引);
@@ -127,6 +128,54 @@ async def test_query_context_blocked_scheme_rejected(client, monkeypatch):
         ctx = await qc.resolve_query_context(
             s, user=user, scenario_id=sid, step_index=0, scheme_id=qa_id)
         assert ctx.query_alias == ALIAS
+        await s.rollback()
+
+
+async def test_query_context_explicit_scheme_strict(client, monkeypatch):
+    """第三十轮评审 P2-02:显式 schemeId 不存在 / 跨场景 → 404
+    run_scheme_not_found,不回落默认方案(预览、预检、发起同码);
+    未指定照旧回落默认。"""
+    from app.services import query_context as qc
+
+    _install_plate(monkeypatch, _IDX)
+    h = await register_and_login(client, "q71s_own")
+    uid = await _uid(client, h)
+    _combo, sid, _ = await _seed_scenario_with_scheme(
+        client, h, uid, "s")
+    # 另一个场景的方案 id(跨场景:存在、但不属于这个场景)
+    other_sid = "sc-q71s2"
+    await _save_scenario(client, h, other_sid, [_call_step("svc")])
+    other_id = (await client.post(
+        f"/api/scenarios/{other_sid}/run-schemes", headers=h,
+        json={"name": "别家的方案", "isDefault": False,
+              "accountComboId": None, "dataSetSelection": [],
+              "injectionEntryIds": [], "serviceBindings": {}, "options": {
+                  "step_from": None, "step_to": None,
+                  "n_runs": 1, "parallel": 1, "subscribe": None}}
+    )).json()["schemeId"]
+
+    # 路由面:显式坏方案 → 404,不回落默认(回落会按默认方案的身份取数)
+    for bad in ("gone-42", other_id):
+        r = await client.get("/api/query-views/v1/rows",
+                             params={"scenarioId": sid, "stepIndex": 0,
+                                     "schemeId": bad},
+                             headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "run_scheme_not_found"
+
+    # 解析器面同码;未指定照旧回落默认方案
+    async with db_module.SessionLocal() as s:
+        user = type("U", (), {"id": uid})()
+        for bad in ("gone-42", other_id):
+            with pytest.raises(qc.QueryContextError) as ei:
+                await qc.resolve_query_context(
+                    s, user=user, scenario_id=sid, step_index=0,
+                    scheme_id=bad)
+            assert ei.value.code == "run_scheme_not_found"
+            assert ei.value.status == 404
+        ctx = await qc.resolve_query_context(
+            s, user=user, scenario_id=sid, step_index=0)
+        assert ctx.query_alias == "svc"
         await s.rollback()
 
 

@@ -168,17 +168,32 @@ const showLines = ref(false)
 const loading = debug.loading
 /** 读失败(预览或预检)最先要给人看的那一条 */
 const error = computed(() => debug.previewError.value ?? debug.checkError.value)
+/** 检查键的五态(第三十轮评审 P2-01:请求失败仍显示「检查通过」):
+ *  检查中 / 检查失败(预览或预检没读到结果 —— 错误条与「重试」就在旁边,
+ *  拿不到结论就不给结论)/ 未检查(没有方案,或有方案但结论还没来过)/
+ *  存在阻断 / 检查通过 —— 只有**拿到有效预检结果且零阻断**才显示通过。 */
+const checkState = computed<
+  'loading' | 'failed' | 'unchecked' | 'blocking' | 'pass'
+>(() => {
+  if (loading.value && !debug.check.value) return 'loading'
+  if (error.value) return 'failed'
+  if (!debug.scheme.value || !debug.check.value) return 'unchecked'
+  return debug.blockingCount.value ? 'blocking' : 'pass'
+})
 const checkTone = computed(() => {
-  if (loading.value && !debug.check.value) return 'muted'   // 检查中:没有结论,不点绿
-  if (error.value) return 'bad'
-  if (props.dirty) return 'muted'
-  return debug.blockingCount.value ? 'bad' : 'ok'
+  if (checkState.value === 'failed') return 'bad'
+  if (checkState.value === 'blocking') return 'bad'
+  if (checkState.value === 'pass') return props.dirty ? 'muted' : 'ok'
+  return 'muted'   // 检查中 / 未检查:没有结论,不点绿也不点红
 })
 const checkLabel = computed(() => {
-  if (loading.value && !debug.check.value) return '检查中…'
-  if (!debug.scheme.value) return '未预检(没有运行方案)'
-  const n = debug.blockingCount.value
-  return n ? `检查 ${n}` : '检查通过'
+  switch (checkState.value) {
+    case 'loading': return '检查中…'
+    case 'failed': return '检查失败'
+    case 'unchecked': return debug.scheme.value ? '未检查' : '未预检(没有运行方案)'
+    case 'blocking': return `检查 ${debug.blockingCount.value}`
+    default: return '检查通过'
+  }
 })
 
 /** 逐行:阻断行 + 上下文 / 配置两类错误(各有专门的话) */

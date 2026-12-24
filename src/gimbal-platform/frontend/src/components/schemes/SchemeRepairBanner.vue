@@ -7,9 +7,13 @@
  *  §20.3,普通保存改绑会被拒):
  *  - rebind-combo:换绑到合法的同项目组合;
  *  - confirm-no-combo:明确确认无组合语义,须给理由(审计留痕)。
- *  两个命令都带读取时的修订( CAS ):期间方案在别处改过 → 409
- *  scheme_revision_conflict,交给宿主重取方案表;其余失败原地报错、不关
- *  横幅。修复成功把新的方案行交给宿主(刷新 + 重新解析)。
+ *  两个命令都带读取时的修订( CAS )。回包处理全在宿主:请求**发出时**
+ *  就把回包 Promise 交给它(repairing 事件)—— 宿主按回包行归属决定
+ *  「已修复」全套还是只静默重取,409 scheme_revision_conflict 走宿主的
+ *  重取话术。为什么不在回包后再 emit:换选方案会按实体 + 修订重挂本件
+ *  (评审 P1-01),回包时本件多半已卸载,而 Vue 会吞掉已卸载实例的
+ *  emit —— 那样在途的修复结果就永远到不了宿主。其余失败原地报错、
+ *  不关横幅(本件还挂着才看得见;卸载了说明换选了,没有人等这条报错)。
  *  只读用户只看到说明 —— 修复要方案写权。组合清单由宿主取(与组合卡共用)。 */
 import { computed, ref } from 'vue'
 import type { AccountComboRow } from '@/api/accountCombos'
@@ -36,10 +40,11 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  /** 修复成功(回包 = 修复后的方案行,repairStatus 已是 ready) */
-  repaired: [scheme: SchemeV2]
-  /** 409 scheme_revision_conflict:方案在别处改过 —— 宿主重取方案表 */
-  conflict: []
+  /** 修复请求已发出(载荷 = 回包 Promise):宿主统一接回包 —— 成功重取
+   *  方案表(回包行仍是当前选中才「已修复」+ 展开预览),409
+   *  scheme_revision_conflict 重取方案表。发出时本件必然还挂着,事件
+   *  一定送到;回包时可能已被重挂卸载(见组件 docstring)。 */
+  repairing: [promise: Promise<SchemeV2>]
   /** 组合清单读失败后的重试 */
   retry: []
   /** 去项目配置的账户组合模块(P04) */
@@ -55,11 +60,10 @@ const error = ref('')
 /** 修复命令的体必须带修订(后端 ≥ 1);读面没带(旧后端)就修不了,如实说 */
 const revision = computed(() => props.scheme.revision ?? null)
 
-function fail(e: unknown): void {
-  if (e instanceof ApiError && e.hasCode('scheme_revision_conflict')) {
-    emit('conflict')
-    return
-  }
+/** 回包在本件这一侧只剩两件事:conflict 不出本地错误(宿主重取后本件
+ *  按新行重挂),其余失败原地报错。 */
+function failQuietly(e: unknown): void {
+  if (e instanceof ApiError && e.hasCode('scheme_revision_conflict')) return
   error.value = e instanceof Error ? e.message : String(e)
 }
 
@@ -73,13 +77,14 @@ async function rebind(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    const updated = await rebindSchemeCombo(props.scenarioId, props.scheme.schemeId, {
+    const p = rebindSchemeCombo(props.scenarioId, props.scheme.schemeId, {
       comboId, expectedRevision: revision.value,
     })
+    emit('repairing', p)
+    await p
     picked.value = ''
-    emit('repaired', updated)
   } catch (e) {
-    fail(e)
+    failQuietly(e)
   } finally {
     busy.value = false
   }
@@ -96,14 +101,15 @@ async function confirmNone(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    const updated = await confirmSchemeNoCombo(props.scenarioId, props.scheme.schemeId, {
+    const p = confirmSchemeNoCombo(props.scenarioId, props.scheme.schemeId, {
       expectedRevision: revision.value, reason: reason.value.trim(),
     })
+    emit('repairing', p)
+    await p
     reason.value = ''
     confirmOpen.value = false
-    emit('repaired', updated)
   } catch (e) {
-    fail(e)
+    failQuietly(e)
   } finally {
     busy.value = false
   }
