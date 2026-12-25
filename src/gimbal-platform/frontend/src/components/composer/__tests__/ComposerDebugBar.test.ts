@@ -18,7 +18,11 @@ import { useComposerDebug } from '@/composables/useComposerDebug'
 import type { EffectiveConfigPreview } from '@/api/runs'
 import type { PrecheckResult } from '@/api/scenario-composer'
 
-vi.mock('@/api/execConfigs', () => ({ listExecConfigs: vi.fn(), listProjectExecConfigs: vi.fn() }))
+vi.mock('@/api/execConfigs', () => ({
+  listExecConfigs: vi.fn(), listProjectExecConfigs: vi.fn(),
+  // 另存弹窗引的这两个:本文件只开弹窗不确认,给桩防缺出口
+  getExecConfig: vi.fn(), createExecConfig: vi.fn(),
+}))
 vi.mock('@/api/environments', () => ({ listEnvironments: vi.fn() }))
 vi.mock('@/api/scenario-composer', () => ({ listRunSchemes: vi.fn(), precheckRun: vi.fn() }))
 const candidatesMock = vi.hoisted(() => vi.fn())
@@ -262,6 +266,25 @@ describe('ComposerDebugBar · 检查与就地补齐', () => {
     await w.find('[data-testid="debug-overrides-restore-all"]').trigger('click')
     expect(debug.conditions.overrides).toEqual([])
     expect(w.find('[data-testid="debug-overrides"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('另存为执行配置(2026-12-25 小件):抽屉里选了条目点另存 → 配套弹窗带解析出来的那一套;调试期的调整不被写进场景', async () => {
+    vi.mocked(precheckRun).mockResolvedValue([GAP])
+    const { w } = await mountBar()
+    await wait()
+    await w.find('[data-testid="debug-check"]').trigger('click')
+    await w.find('[data-testid="debug-line-act-participants"]').trigger('click')
+    await flushPromises()
+    // 底 = 生效预览解析出来的那一套(#9 SIT 标准):抽屉出另存键
+    expect(q('[data-testid="pad-save-as"]')!.textContent).toContain('另存为执行配置')
+    ;(q('[data-testid="pad-pick-qa-temp"]') as HTMLElement).click()
+    await flushPromises()
+    ;(q('[data-testid="pad-save-as"]') as HTMLElement).click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('另存为个人执行配置')
+    expect(q('[data-testid="ecsa-item-base"]')!.textContent).toContain('SIT 标准')
+    expect(q('[data-testid="ecsa-item-overrides"]')!.textContent).toContain(`maker × ${SVC} → qa-temp`)
     w.unmount()
   })
 

@@ -691,6 +691,26 @@ function openFaceCreate(): void {
   faceRefUser.value = ''
   facesOpen.value = true
 }
+
+/** 深链预填登记表单(2026-12-25 小件):就地补齐抽屉的「去服务注册登记
+ *  条目」带 ?tab=faces&create=1[&display=..&refUser=..&envId=..] 过来 ——
+ *  服务模式 + 有维护权才生效;挂载即开登记表单,展示名预填参与者的显示名,
+ *  带 refUser 的(池里恰好一个账户)连账户引用与环境一起预填。键在页内
+ *  切换时按新 query 重放一次;create 参数只在这两处消费,tab 切换不重开。 */
+function applyCreatePrefill(): void {
+  if (String(route.query.create ?? '') !== '1') return
+  if (isAliasMode.value || !canManage.value) return
+  openFaceCreate()
+  const display = String(route.query.display ?? '').trim()
+  if (display) faceSlot.value = display
+  const refUser = String(route.query.refUser ?? '').trim()
+  if (refUser) {
+    faceRefMode.value = 'username'
+    faceRefUser.value = refUser
+    const envId = Number(route.query.envId)
+    if (Number.isInteger(envId) && envId > 0) faceEnv.value = envId
+  }
+}
 function faceEdit(a: ServiceAliasRow): void {
   facesOpen.value = false
   faceEditing.value = a.aliasName
@@ -812,10 +832,15 @@ onMounted(async () => {
   listInstances().then((rows) => { instances.value = rows })
     .catch(() => { instancesFailed.value = true })
   void loadServiceSides()
+  // loadServiceSides 的同步段先 resetFaces(含 cancelFace),预填放在它之后
+  applyCreatePrefill()
 })
 
 // 键变化(同页在 条目行详情 ↔ 服务模式 之间跳)→ 旁路面重置
-watch(key, () => { void loadServiceSides() })
+watch(key, () => {
+  void loadServiceSides()
+  applyCreatePrefill()
+})
 // query.tab 深链在同组件内变化也生效,且按当前键模式兜底(收尾 5a:
 // 此前仅在 mount 求值一次 —— 键切回服务模式后 activeTab 停在
 // credential,其内容 v-if=isAliasMode → 整屏空白无兜底)

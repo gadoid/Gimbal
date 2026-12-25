@@ -462,3 +462,54 @@ describe('useComposerDebug · 摘要与结论条', () => {
     expect(debug.isParticipantLabel('qa-a')).toBe(false)
   })
 })
+
+describe('useComposerDebug · 另存为执行配置的底与计划(2026-12-25 小件)', () => {
+  it('底 = 解析出来的那一套(生效预览的 execConfigId 最可靠):显式选了别的也认解析值,名字从清单里带出来', async () => {
+    const { debug } = mk()
+    await wait()
+    expect(debug.saveAsBase.value).toEqual({ id: 9, name: 'SIT 标准' })
+    // 显式选 #3(我的回归)但解析出来的是 #9:底认解析值 —— 显式与预览不一致的
+    // 小窗口里,预览已按新条件作废清空(invalidate),不会走到这一步;这里钉的是优先级
+    debug.conditions.execChoice = '3'
+    expect(debug.saveAsBase.value).toEqual({ id: 9, name: 'SIT 标准' })
+  })
+
+  it('预览没解析出配置时按选择链推:显式选的 > 方案固定 > 项目默认;都没有 = null(抽屉不出另存键)', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: undefined } as never)
+    // 方案固定了 #3:显式选的优先于固定,跟随时用固定的
+    vi.mocked(listRunSchemes).mockResolvedValue([scheme({ execConfigId: 3 })])
+    const { debug } = mk()
+    await wait()
+    debug.conditions.execChoice = '3'   // 显式选「我的回归」(个人配置 #3)
+    expect(debug.saveAsBase.value).toEqual({ id: 3, name: '我的回归' })
+    debug.conditions.execChoice = ''    // 跟随 → 方案固定的 #3
+    expect(debug.saveAsBase.value).toEqual({ id: 3, name: '我的回归' })
+    // 都没有(单独一个 composable:方案没固定、项目没有默认、也没显式选)→ null
+    vi.mocked(listProjectExecConfigs).mockResolvedValue([])
+    vi.mocked(listRunSchemes).mockResolvedValue([scheme()])
+    const { debug: d2 } = mk()
+    await wait()
+    expect(d2.saveAsBase.value).toBeNull()
+  })
+
+  it('saveAsPlan:抽屉这一格并进调整清单(其余照旧),底一并交给配套弹窗', async () => {
+    const { debug } = mk()
+    debug.setOverride('auditor', SVC, 'qa-aud')
+    await wait()
+    const plan = debug.saveAsPlan({ key: 'maker', service: SVC, identity: 'qa-new' })
+    expect(plan).toEqual({
+      baseId: 9, baseName: 'SIT 标准',
+      overrides: [
+        { key: 'auditor', service: SVC, identity: 'qa-aud' },
+        { key: 'maker', service: SVC, identity: 'qa-new' },
+      ],
+    })
+    // 底算不出时给 null,宿主不开弹窗
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: undefined } as never)
+    vi.mocked(listProjectExecConfigs).mockResolvedValue([])
+    const { state, debug: d2 } = mk()
+    state.stamp += 0
+    await wait()
+    expect(d2.saveAsPlan({ key: 'maker', service: SVC, identity: 'qa-new' })).toBeNull()
+  })
+})

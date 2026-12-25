@@ -15,7 +15,11 @@ import { useComposerDebug } from '@/composables/useComposerDebug'
 import type { EffectiveConfigPreview, PreviewParticipant } from '@/api/runs'
 import type { StepView } from '@/types/plate'
 
-vi.mock('@/api/execConfigs', () => ({ listExecConfigs: vi.fn(), listProjectExecConfigs: vi.fn() }))
+vi.mock('@/api/execConfigs', () => ({
+  listExecConfigs: vi.fn(), listProjectExecConfigs: vi.fn(),
+  // 另存弹窗引的这两个:本文件只开弹窗不确认,给桩防缺出口
+  getExecConfig: vi.fn(), createExecConfig: vi.fn(),
+}))
 vi.mock('@/api/environments', () => ({ listEnvironments: vi.fn() }))
 vi.mock('@/api/scenario-composer', () => ({ listRunSchemes: vi.fn(), precheckRun: vi.fn() }))
 const candidatesMock = vi.hoisted(() => vi.fn())
@@ -222,6 +226,26 @@ describe('StepDebugPanel · 检查此步', () => {
     await flushPromises()
     expect(debug.conditions.overrides).toEqual([{ key: 'maker', service: SVC, identity: 'qa-temp' }])
     expect(q('[data-testid="pad-sheet"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('另存为执行配置(2026-12-25 小件):底算得出时抽屉出键,点了开配套弹窗(调试期的调整不被写进场景)', async () => {
+    vi.mocked(previewEffectiveConfig).mockResolvedValue({
+      ...previewWith({ identity: null, source: null, account: null }),
+      execConfigId: 9, execConfigSource: 'project_default',
+    } as never)
+    vi.mocked(listProjectExecConfigs).mockResolvedValue([
+      { id: 9, name: 'SIT 标准', isDefault: true, revision: 1, systems: [] }] as never)
+    const { w } = await mountPanel()
+    await w.find('[data-testid="step-account-adjust"]').trigger('click')
+    await flushPromises()
+    expect(q('[data-testid="pad-save-as"]')).not.toBeNull()
+    ;(q('[data-testid="pad-pick-qa-temp"]') as HTMLElement).click()
+    await flushPromises()
+    ;(q('[data-testid="pad-save-as"]') as HTMLElement).click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('另存为个人执行配置')
+    expect(q('[data-testid="ecsa-item-base"]')!.textContent).toContain('SIT 标准')
     w.unmount()
   })
 

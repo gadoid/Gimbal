@@ -157,22 +157,74 @@ describe('ParticipantAdjustDrawer · 候选与「仅本次使用」', () => {
     expect(q('[data-testid="pad-cand"][data-alias="qa-maker"] [data-testid="pad-link-faces"]')).toBeNull()
   })
 
-  it('抽屉里给「去维护执行配置」的入口,没有「另存执行配置」(产品决定:不做另存)', async () => {
-    await mountDrawer()
+  it('另存为执行配置:宿主没传 canSaveAs 不出键(算不出当前生效的那套配置);传了才出,没挑条目先禁用,点了 emit saveAs(选中条目名)', async () => {
+    // 缺省(宿主算不出底):不出另存键 —— 「去维护执行配置」照给
+    const w0 = await mountDrawer()
     expect(q('[data-testid="pad-link-exec-configs"]')?.textContent).toContain('去维护执行配置')
-    expect(document.body.textContent).not.toContain('另存')
+    expect(q('[data-testid="pad-save-as"]')).toBeNull()
+    w0.unmount()
+
+    const w = await mountDrawer({ canSaveAs: true })
+    const btn = q('[data-testid="pad-save-as"]') as HTMLButtonElement
+    expect(btn.textContent).toContain('另存为执行配置')
+    expect(btn.disabled).toBe(true)                    // 没挑条目:另存的是「这一格也用它」的整份条件
+    ;(q('[data-testid="pad-pick-qa-maker"]') as HTMLInputElement).click()
+    await flushPromises()
+    expect(btn.disabled).toBe(false)
+    btn.click()
+    await flushPromises()
+    expect(w.emitted('saveAs')!.at(-1)).toEqual(['qa-maker'])
+    expect(w.emitted('apply')).toBeUndefined()         // 另存不是应用:这次执行的选择不被改变
+    w.unmount()
+
+    // 已临时过的那一格(current 里有条目):另存发的仍是**这次选中的**,不是现状
+    const w2 = await mountDrawer({
+      canSaveAs: true, current: { identity: 'qa-old', source: 'request_override' },
+    })
+    ;(q('[data-testid="pad-pick-qa-maker"]') as HTMLElement).click()
+    await flushPromises()
+    ;(q('[data-testid="pad-save-as"]') as HTMLElement).click()
+    await flushPromises()
+    expect(w2.emitted('saveAs')!.at(-1)).toEqual(['qa-maker'])
+    w2.unmount()
   })
 })
 
+/** 深链断言:路径 + 逐参数(比整串比对可读,URLSearchParams 的编码不用背) */
+function entryHrefParams(sel = '[data-testid="pad-link-register-entry"]'): URLSearchParams {
+  const href = q(sel)?.getAttribute('href') ?? ''
+  if (!href.startsWith('/')) throw new Error(`bad href: ${href}`)
+  return new URLSearchParams(href.slice(href.indexOf('?') + 1))
+}
+
 describe('ParticipantAdjustDrawer · 没有可用候选时指路', () => {
-  it('账户登记好了、还没有身份条目:指去服务注册登记条目,列出已有的账户', async () => {
+  it('账户登记好了、还没有身份条目:指去服务注册登记条目(深链带上下文:直落条目注册表、挂载即开表单、预填展示名),列出已有的账户', async () => {
     candidatesMock.mockResolvedValue(face({ candidates: [] }))
     await mountDrawer()
     expect(text('[data-testid="pad-guide-need-entry"]')).toContain('账户登记好了、还没有身份条目指向它')
     expect(text('[data-testid="pad-guide-need-entry"]')).toContain('maker01、maker02')
     expect(text('[data-testid="pad-no-candidates"]')).toContain('还没有登记身份条目')
-    expect(q('[data-testid="pad-link-register-entry"]')?.getAttribute('href')).toBe('/service-admin/pay-service')
+    const href = q('[data-testid="pad-link-register-entry"]')?.getAttribute('href') ?? ''
+    expect(href.startsWith('/service-admin/pay-service?')).toBe(true)
+    const u = entryHrefParams()
+    expect(u.get('tab')).toBe('faces')
+    expect(u.get('create')).toBe('1')
+    expect(u.get('display')).toBe('制单人')
+    // 池里有两个账户:一手不猜,ref 用户名 / 环境留给登记的人选
+    expect(u.get('refUser')).toBeNull()
+    expect(u.get('envId')).toBeNull()
     expect(q('[data-testid="pad-apply"]')).toBeNull()
+  })
+
+  it('深链的预填只带确定的那一个:池里恰好一个账户时,连 ref 用户名与环境一起带', async () => {
+    candidatesMock.mockResolvedValue(face({
+      candidates: [],
+      poolAccounts: [{ id: 11, username: 'maker01', envId: 1, isDefault: false }],
+    }))
+    await mountDrawer()
+    const u = entryHrefParams()
+    expect(u.get('refUser')).toBe('maker01')
+    expect(u.get('envId')).toBe('1')
   })
 
   it('没有维护权限:不给登记条目的链接,给可复制的问题摘要', async () => {
@@ -207,7 +259,10 @@ describe('ParticipantAdjustDrawer · 没有可用候选时指路', () => {
     await mountDrawer()
     expect(text('[data-testid="pad-guide-need-both"]')).toContain('也没有账户')
     expect(q('[data-testid="pad-link-register-credential"]')?.getAttribute('href')).toBe('/profile/credentials?q=pay')
-    expect(q('[data-testid="pad-link-register-entry"]')?.getAttribute('href')).toBe('/service-admin/pay-service')
+    const u2 = entryHrefParams()
+    expect(u2.get('tab')).toBe('faces')
+    expect(u2.get('create')).toBe('1')
+    expect(u2.get('refUser')).toBeNull()   // 池里没有账户:没有可预填的引用
     expect(q('[data-testid="pad-apply"]')).toBeNull()
   })
 

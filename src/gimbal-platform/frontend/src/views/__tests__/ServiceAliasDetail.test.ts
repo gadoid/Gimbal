@@ -156,6 +156,52 @@ describe('ServiceAliasDetail — 服务模式(身份条目子页)', () => {
     w.unmount()
   })
 
+  it('深链预填(2026-12-25 小件):?tab=faces&create=1 带 display/refUser/envId → 挂载即开登记表单,展示名 / ref 用户名 / 环境都预填', async () => {
+    setAuth(true)
+    const { w } = await mountAt(
+      '/service-admin/fin-service?tab=faces&create=1&display=%E5%88%B6%E5%8D%95%E4%BA%BA&refUser=maker01&envId=1')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(true)
+    expect((w.get('[data-testid="face-slot"]').element as HTMLInputElement).value).toBe('制单人')
+    expect((w.get('[data-testid="face-ref-mode"]').element as HTMLSelectElement).value).toBe('username')
+    expect((w.get('[data-testid="face-ref-username"]').element as HTMLInputElement).value).toBe('maker01')
+    expect((w.get('[data-testid="face-env"]').element as HTMLSelectElement).value).toBe('1')
+    // 后缀仍要登记的人起(条目名是主键,不猜)
+    expect((w.get('[data-testid="face-suffix"]').element as HTMLInputElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('深链只有 create=1 与 display(池里账户不唯一):只预填展示名,ref 走默认账户', async () => {
+    setAuth(true)
+    const { w } = await mountAt(
+      '/service-admin/fin-service?tab=faces&create=1&display=%E5%AE%A1%E6%A0%B8%E4%BA%BA')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(true)
+    expect((w.get('[data-testid="face-slot"]').element as HTMLInputElement).value).toBe('审核人')
+    expect((w.get('[data-testid="face-ref-mode"]').element as HTMLSelectElement).value).toBe('default')
+    expect(w.find('[data-testid="face-ref-username"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('深链 create=1 没有维护权:不开表单,内部状态也不预填(没权限的人在抽屉那边拿的是问题摘要)', async () => {
+    setAuth(false)
+    const { w } = await mountAt('/service-admin/fin-service?tab=faces&create=1&display=x')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(false)
+    const vm = w.vm as unknown as { facesOpen: boolean; faceSlot: string }
+    expect(vm.facesOpen).toBe(false)      // 模板的 canManage 与脚本的判权是两道闸,都核
+    expect(vm.faceSlot).toBe('')
+    w.unmount()
+  })
+
+  it('没有 create 参数:不自动开表单(普通深链只落 tab);create 不是 1 也不开', async () => {
+    setAuth(true)
+    const { w } = await mountAt('/service-admin/fin-service?tab=faces')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(false)
+    expect((w.vm as unknown as { facesOpen: boolean }).facesOpen).toBe(false)
+    w.unmount()
+    const { w: w0 } = await mountAt('/service-admin/fin-service?tab=faces&create=0')
+    expect(w0.find('[data-testid="faces-form"]').exists()).toBe(false)
+    w0.unmount()
+  })
+
   it('faces 行内搜索 → q 下推(300ms 防抖)', async () => {
     setAuth(false)
     const { w } = await mountAt('/service-admin/fin-service')

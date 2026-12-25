@@ -320,10 +320,15 @@
         :project-id="projectId"
         :current="adjustCurrent"
         :env-names="previewEnvNames"
+        :can-save-as="saveAsBase !== null"
         @update:open="(o) => { if (!o) adjustTarget = null }"
         @apply="onParticipantApply"
+        @save-as="onParticipantSaveAs"
         @restore="onParticipantRestore"
       />
+
+      <!-- 另存为个人执行配置(2026-12-25 小件):当前这套条件固化成个人配置 -->
+      <ExecConfigSaveAsDialog ref="saveAsDlg" />
     </section>
 
     <!-- 错误显示 -->
@@ -497,6 +502,7 @@ import { toast } from '@/utils/toast'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
 import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
+import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import {
   previewEffectiveConfig,
   type ParticipantOverride, type PreviewParticipant, type PreviewRequest,
@@ -1036,6 +1042,38 @@ function onParticipantRestore(): void {
   participantOverrides.value = withoutOverride(p)
   adjustTarget.value = null
 }
+
+// ── 另存为个人执行配置(2026-12-25 小件)────────────────────────────
+/** 当前生效的那套配置(另存的底):解析出来的最可靠(参与者预览 / 预检都
+ *  带着 execConfigId);都没跑过按选择链推 —— 显式选的(选择器或宿主 prop)
+ *  > 方案固定 > 项目默认,与后端 load_choice 同一条优先链。算不出 = null
+ *  (抽屉不出另存键)。 */
+const saveAsBase = computed<{ id: number; name: string } | null>(() => {
+  const explicit = props.execPicker
+    ? execChoiceToRequest(execChoice.value).execConfigId
+    : props.execConfigId
+  const id = precheckResult.value?.execConfigId
+    ?? previewExecConfigId.value
+    ?? explicit
+    ?? pinned.value?.id
+    ?? projectConfigs.value.find((c) => c.isDefault)?.id
+    ?? null
+  if (id == null) return null
+  return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
+})
+const saveAsDlg = ref<InstanceType<typeof ExecConfigSaveAsDialog> | null>(null)
+/** 抽屉点了另存:这一格并进临时调整清单(其余照旧),底与清单交给配套弹窗;
+ *  这次执行的选择不被改变 —— 新配置建好了也要自己切过去。 */
+function onParticipantSaveAs(identity: string): void {
+  const p = adjustTarget.value
+  const base = saveAsBase.value
+  if (!p || !base) return
+  saveAsDlg.value?.open({
+    baseId: base.id, baseName: base.name,
+    overrides: [
+      ...withoutOverride(p), { key: p.key, service: p.service, identity }],
+  })
+}
 function restoreOverride(p: PreviewParticipant): void {
   participantOverrides.value = withoutOverride(p)
   if (adjustTarget.value?.label === p.label) adjustTarget.value = null
@@ -1214,6 +1252,10 @@ const previewBody = computed<PreviewRequest | null>(() => {
   }
 })
 const participantRows = ref<PreviewParticipant[]>([])
+/** 参与者预览解析出来的执行配置 id(另存小件):参与者一节看得到就有 ——
+ *  预检没开 / 没跑时它是最可靠的「当前生效的那一套」(响应式:另存的底
+ *  随预览回来一起算得出) */
+const previewExecConfigId = ref<number | null>(null)
 const participantsLoading = ref(false)
 const participantsError = ref('')
 let participantsSeq = 0
@@ -1231,6 +1273,7 @@ async function loadParticipants(): Promise<void> {
     const cfg = await previewEffectiveConfig(body)
     if (my !== participantsSeq) return
     participantRows.value = cfg.participants ?? []
+    previewExecConfigId.value = cfg.execConfigId ?? null
   } catch (e) {
     if (my !== participantsSeq) return
     // 读失败:明细空着 + 报错,不显示成「没有参与者 / 没有缺口」

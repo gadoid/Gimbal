@@ -12,7 +12,8 @@
  * 标签的服务对不上、数量上限),页面不替它放行,也不缓存它的结论。
  */
 import type { ScenarioParticipant } from '@/types/plate'
-import type { PreviewParticipant } from '@/api/runs'
+import type { ParticipantOverride, PreviewParticipant } from '@/api/runs'
+import type { SystemSubConfig } from '@/api/execConfigs'
 
 /** 与后端 participants.KEY_RE 同式:字母开头,字母 / 数字 / 下划线,≤ 32,不含连字符
  *  (标签 p-<键>-<服务> 的第一个连字符之后就是服务,键里不能有连字符) */
@@ -154,4 +155,46 @@ export function withoutParticipant(
   key: string,
 ): ScenarioParticipant[] {
   return (list ?? []).filter((p) => p.key !== key)
+}
+
+// ── 另存为个人执行配置(第三步第三片的后续小件,2026-12-25;12-23 先定
+//    不做、25 日改做,仅个人面)────────────────────────────────────────
+
+/** 临时调整清单并入一格:同一「键 × 服务」只留最新一条,原有顺序稳定。 */
+export function withParticipantOverride(
+  list: ParticipantOverride[],
+  one: ParticipantOverride,
+): ParticipantOverride[] {
+  return [...list.filter((o) => !(o.key === one.key && o.service === one.service)), one]
+}
+
+/** 基础配置的 systems 深拷贝,把临时调整并进各服务的参与者映射 —— 这一格
+ *  从此由配置的映射给出,不再是请求级的一次性。服务没有子配置就补一行最小的
+ *  (只有 participants;bindings 空 = 不显式绑定,与手建配置同形)。基础配置的
+ *  原行与原数组都不动(逐层新对象,数组浅键也复制)。 */
+export function systemsWithParticipantOverrides(
+  systems: SystemSubConfig[],
+  overrides: ParticipantOverride[],
+): SystemSubConfig[] {
+  const out: SystemSubConfig[] = systems.map((s) => ({
+    ...s,
+    ...(s.aliases ? { aliases: [...s.aliases] } : {}),
+    bindings: { ...s.bindings },
+    carryOverrides: { ...s.carryOverrides },
+    ...(s.carryRemovals ? { carryRemovals: [...s.carryRemovals] } : {}),
+    // participants 恒给一个新对象:下面要往里写(空对象 ≡ 没有键)
+    participants: { ...(s.participants ?? {}) },
+  }))
+  for (const o of overrides) {
+    const row = out.find((s) => s.service === o.service)
+    if (row) {
+      row.participants = { ...(row.participants ?? {}), [o.key]: o.identity }
+    } else {
+      out.push({
+        service: o.service, bindings: {}, carryOverrides: {},
+        participants: { [o.key]: o.identity },
+      })
+    }
+  }
+  return out
 }

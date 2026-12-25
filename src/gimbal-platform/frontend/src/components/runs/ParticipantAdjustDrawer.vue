@@ -8,10 +8,13 @@
      没有可用条目时说清该去哪(账户登记好了还没有条目 → 服务注册登记条目;
      池里没有账户 → 登记凭证;条目可用但没配登录口 → 补实例)。
 
-     三项产品决定(2026-12-23):不做「另存执行配置」,只给「去维护执行配置」
-     的入口;不在这里「新建身份条目」,只说明去处 —— 有维护权限的指去服务注册,
-     没权限的给一份可复制的问题摘要;登记完回来点「重试」,新出现的条目标
-     「刚登记」并提示「已登记,尚未应用」。 -->
+     三项产品决定(2026-12-23 定,2026-12-25 调整其一):「另存执行配置」
+     **做**了 —— 宿主传 canSaveAs 才出键,emit saveAs(选中的条目名),拼装
+     与建配置在宿主与配套的 ExecConfigSaveAsDialog(仅个人面);不在这里
+     「新建身份条目」,只给带上下文的深链 —— 有维护权限的指去服务注册子页的
+     登记表单(挂载即开、预填展示名与账户引用,2026-12-25 小件),没权限的给
+     一份可复制的问题摘要;登记完回来点「重试」,新出现的条目标「刚登记」并
+     提示「已登记,尚未应用」。 -->
 <template>
   <Sheet :open="open" @update:open="emit('update:open', $event)">
     <SheetContent
@@ -172,6 +175,17 @@
           data-testid="pad-link-exec-configs"
           to="/profile/exec-configs"
         >去维护执行配置</router-link>
+        <!-- 另存为个人执行配置(2026-12-25 小件):宿主算得出当前生效的那套
+             配置才出键;没挑条目先禁用 —— 另存的是「这一格也用它」的整份条件 -->
+        <button
+          v-if="canSaveAs"
+          type="button"
+          class="pad-btn pad-btn-ghost"
+          data-testid="pad-save-as"
+          :disabled="!picked"
+          :title="picked ? '把当前生效的执行配置连同这次的调整,另存为一份个人配置' : '先选中一个身份条目,才能另存'"
+          @click="emit('saveAs', picked)"
+        >另存为执行配置</button>
         <span class="flex-1" />
         <button
           v-if="current?.source === 'request_override'"
@@ -241,6 +255,9 @@ const props = withDefaults(defineProps<{
    *  两个宿主同一套动作,话不一样 */
   applyLabel?: string
   applyHint?: string
+  /** 出「另存为执行配置」键(2026-12-25 小件):宿主算得出当前生效的那套
+   *  配置才传 true;拼装与建配置在宿主(配套 ExecConfigSaveAsDialog)。 */
+  canSaveAs?: boolean
 }>(), {
   scenarioName: '',
   projectId: null,
@@ -248,13 +265,17 @@ const props = withDefaults(defineProps<{
   envNames: () => ({}),
   applyLabel: '仅本次使用',
   applyHint: '「仅本次使用」只用于这一次提交:不改执行配置,发起或取消后清除。'
-    + '要长久地换,去维护执行配置里这一格的绑定。',
+    + '要长久地换,去维护执行配置里这一格的绑定,或「另存为执行配置」。',
+  canSaveAs: false,
 })
 
 const emit = defineEmits<{
   'update:open': [open: boolean]
   /** 「仅本次使用」:identity = 选中的身份条目名 */
   apply: [identity: string]
+  /** 「另存为执行配置」:identity = 选中的身份条目名(宿主并进当前调整
+   *  清单后另存;这次执行的选择不被改变) */
+  saveAs: [identity: string]
   /** 恢复:不用本次的临时调整,回到执行配置的映射 */
   restore: []
 }>()
@@ -320,9 +341,22 @@ function problemText(problem: CandidateProblem | null): string {
   return problem ? PROBLEM_TEXT[problem] : ''
 }
 
-const entryHref = computed(() =>
+const svcBase = computed(() =>
   `/service-admin/${encodeURIComponent(data.value?.baseService ?? props.participant?.service ?? '')}`)
-const facesHref = computed(() => `${entryHref.value}?tab=faces`)
+const facesHref = computed(() => `${svcBase.value}?tab=faces`)
+/** 「去服务注册登记条目」的深链(2026-12-25 小件):tab=faces 直落条目注册表,
+ *  create=1 挂载即开登记表单;带得走的上下文带上 —— 展示名预填参与者的显示
+ *  名,池里恰好一个账户就预填 ref 用户名与环境(多于一手不猜,留给登记的人)。 */
+const entryHref = computed(() => {
+  const q = new URLSearchParams({ tab: 'faces', create: '1' })
+  if (props.participant?.display) q.set('display', props.participant.display)
+  const acc = data.value?.poolAccounts.length === 1 ? data.value.poolAccounts[0] : null
+  if (acc) {
+    q.set('refUser', acc.username)
+    if (acc.envId != null) q.set('envId', String(acc.envId))
+  }
+  return `${svcBase.value}?${q.toString()}`
+})
 /** 登记凭证的去处:个人池 = 我的凭证(按系统预置搜索);项目池 = 项目凭证页签 */
 const credentialHref = computed(() => {
   if (props.credentialSource === 'project' && props.projectId != null) {

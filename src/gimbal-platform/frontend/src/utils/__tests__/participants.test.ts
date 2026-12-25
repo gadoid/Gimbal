@@ -8,8 +8,10 @@ import {
   participantAddError, withParticipantService, withoutParticipantService,
   withoutParticipant, PARTICIPANT_KEY_RE,
   PARTICIPANTS_MAX, PARTICIPANT_SERVICES_MAX,
+  withParticipantOverride, systemsWithParticipantOverrides,
 } from '@/utils/participants'
 import type { ScenarioParticipant } from '@/types/plate'
+import type { SystemSubConfig } from '@/api/execConfigs'
 
 const CREATOR: ScenarioParticipant = {
   key: 'creator', display: '制单人', services: { 'fin.order': 'p-creator-fin-order' },
@@ -150,5 +152,71 @@ describe('withParticipantService / withoutParticipantService —— 不改入参
     expect(withoutParticipant(LIST, 'creator')).toEqual([AUDITOR])
     expect(withoutParticipant(LIST, 'nobody')).toEqual(LIST)
     expect(withoutParticipant(undefined, 'x')).toEqual([])
+  })
+})
+
+describe('withParticipantOverride —— 临时调整清单并入一格(另存小件)', () => {
+  it('同一「键 × 服务」只留最新一条,原有顺序稳定;不动入参', () => {
+    const list = [
+      { key: 'maker', service: 'pay', identity: 'qa-a' },
+      { key: 'auditor', service: 'fin', identity: 'qa-b' },
+    ]
+    const out = withParticipantOverride(list, { key: 'maker', service: 'pay', identity: 'qa-c' })
+    expect(out).toEqual([
+      { key: 'auditor', service: 'fin', identity: 'qa-b' },
+      { key: 'maker', service: 'pay', identity: 'qa-c' },
+    ])
+    expect(list).toHaveLength(2)   // 入参不动
+  })
+
+  it('同一参与者的另一个服务是另一格,不互相覆盖', () => {
+    const out = withParticipantOverride(
+      [{ key: 'maker', service: 'pay', identity: 'qa-a' }],
+      { key: 'maker', service: 'fin', identity: 'qa-b' })
+    expect(out).toHaveLength(2)
+  })
+})
+
+describe('systemsWithParticipantOverrides —— 另存为执行配置的拼装', () => {
+  const BASE: SystemSubConfig[] = [
+    {
+      service: 'pay', bindings: { default: 'qa-pay' }, aliases: ['qa-pay'],
+      carryOverrides: { note: { value: 'x' } }, carryRemovals: ['a.b'],
+      participants: { maker: 'qa-a', boss: 'qa-boss' },
+    },
+    { service: 'fin', bindings: {}, carryOverrides: {} },
+  ]
+
+  it('调整并进对应服务的参与者映射;基础行与原数组都不动(逐层新对象)', () => {
+    const out = systemsWithParticipantOverrides(BASE, [
+      { key: 'maker', service: 'pay', identity: 'qa-new' },
+    ])
+    expect(out[0]!.participants).toEqual({ maker: 'qa-new', boss: 'qa-boss' })
+    expect(out[0]!.bindings).toEqual({ default: 'qa-pay' })       // 其余照抄
+    expect(out[0]!.aliases).toEqual(['qa-pay'])
+    expect(out[0]!.carryRemovals).toEqual(['a.b'])
+    expect(out[1]!.service).toBe('fin')
+    // 不共享引用:改副本不漏回基础
+    out[0]!.participants!.boss = 'CHANGED'
+    out[0]!.aliases!.push('leak')
+    expect(BASE[0]!.participants!.boss).toBe('qa-boss')
+    expect(BASE[0]!.aliases).toHaveLength(1)
+  })
+
+  it('基础配置里没有的服务补一行最小的(只有参与者;bindings 空 = 不显式绑定)', () => {
+    const out = systemsWithParticipantOverrides(BASE, [
+      { key: 'keeper', service: 'wms', identity: 'qa-wms' },
+    ])
+    expect(out).toHaveLength(3)
+    expect(out[2]).toEqual({
+      service: 'wms', bindings: {}, carryOverrides: {}, participants: { keeper: 'qa-wms' },
+    })
+  })
+
+  it('没有 participants 键的基础行也能写(空对象 ≡ 没有键)', () => {
+    const out = systemsWithParticipantOverrides(BASE, [
+      { key: 'auditor', service: 'fin', identity: 'qa-fin' },
+    ])
+    expect(out[1]!.participants).toEqual({ auditor: 'qa-fin' })
   })
 })

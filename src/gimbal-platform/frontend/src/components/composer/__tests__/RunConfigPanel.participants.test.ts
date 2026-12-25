@@ -101,6 +101,8 @@ function previewOf(body: PreviewRequest, opts: { checkerNoAccount?: boolean } = 
   return {
     env: null, services: {}, missingAuths: [], carry: {}, carryDefaults: {},
     auths: {}, participants: rows,
+    // 另存小件:生效预览带解析出来的那一套(与后端回包同形)
+    execConfigId: 5, execConfigSource: 'user',
   }
 }
 function keyOf(label: string): string {
@@ -240,6 +242,25 @@ describe('RunConfigPanel · 参与者一节', () => {
 
     await w.get('[data-testid="run-confirm"]').trigger('click')
     expect(confirmOpts(w).participantOverrides).toEqual(over)
+  })
+
+  it('另存为执行配置(2026-12-25 小件):抽屉里选了条目点「另存为执行配置」→ 配套弹窗带解析出来的那一套与这一格;这次执行不被改变', async () => {
+    mountPanel()
+    await flushPromises()
+    await click(`[data-testid="run-participant-fill-${MAKER}"]`)
+    // 底 = 生效预览解析出来的那一套(「我的 SIT」),抽屉出另存键
+    expect(document.body.querySelector('[data-testid="pad-save-as"]')!.textContent).toContain('另存为执行配置')
+    await click('[data-testid="pad-pick-qa-temp"]')
+    await click('[data-testid="pad-save-as"]')
+    await flushPromises()
+    // 配套弹窗:基础配置与这一格都列出来,名称预填;确认拼装后建为个人配置
+    expect(document.body.textContent).toContain('另存为个人执行配置')
+    expect(document.body.querySelector('[data-testid="ecsa-item-base"]')!.textContent).toContain('我的 SIT')
+    expect(document.body.querySelector('[data-testid="ecsa-item-overrides"]')!.textContent).toContain(`maker × ${SVC} → qa-temp`)
+    expect((document.body.querySelector('[data-testid="ecsa-name"]') as HTMLInputElement).value).toBe('我的 SIT · 另存')
+    // 另存不是应用:这次的临时调整仍为空、预览载荷不变
+    expect(document.body.querySelector('[data-testid="run-participant-adjust-count"]')).toBeNull()
+    expect(lastPreview().participantOverrides).toBeUndefined()
   })
 
   it('已匹配的行也能临时调整:写「原 <执行配置里的条目>」;同一格再换一个只留一条', async () => {
@@ -393,6 +414,7 @@ describe('RunConfigPanel · 参与者取数的去重与次序', () => {
     // 新的这次先到:按个人池的结论(制单人临时指过)只出现在旧的那份里
     d1.resolve({
       env: null, services: {}, missingAuths: [], carry: {}, carryDefaults: {}, auths: {},
+      execConfigId: 5, execConfigSource: 'user',
       participants: [{ key: 'maker', display: '旧结论', service: SVC, label: MAKER,
         identity: 'stale', source: 'exec_config', steps: [], hooks: [], account: null }],
     })

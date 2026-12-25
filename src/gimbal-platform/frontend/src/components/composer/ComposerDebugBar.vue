@@ -105,12 +105,17 @@
         :project-id="projectId"
         :current="target ? debug.currentOf(target.label) : null"
         :env-names="debug.envNames.value"
+        :can-save-as="debug.saveAsBase.value != null"
         apply-label="调试期间使用"
-        apply-hint="「调试期间使用」只在当前场景的编辑期间保留:不改执行配置、不写入场景,可随时恢复;点「运行」时带进运行弹窗,由你在那里确认。要长久地换,去维护执行配置里这一格的绑定。"
+        apply-hint="「调试期间使用」只在当前场景的编辑期间保留:不改执行配置、不写入场景,可随时恢复;点「运行」时带进运行弹窗,由你在那里确认。要长久地换,去维护执行配置里这一格的绑定,或「另存为执行配置」。"
         @update:open="(o) => { if (!o) target = null }"
         @apply="onApply"
+        @save-as="onSaveAs"
         @restore="onRestore"
       />
+
+      <!-- 另存为个人执行配置(2026-12-25 小件):底与调整清单出自调试条件 -->
+      <ExecConfigSaveAsDialog ref="saveAsDlg" />
     </template>
   </div>
 </template>
@@ -120,6 +125,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
 import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
+import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import type { ParticipantTarget } from '@/components/runs/ParticipantAdjustDrawer.vue'
 import type { ComposerDebug } from '@/composables/useComposerDebug'
 import type { ExecChoice } from '@/utils/run-precheck'
@@ -228,6 +234,16 @@ function onRestore(): void {
   if (!t) return
   debug.restoreOverride(t.key, t.service)
   target.value = null
+}
+
+/** 另存为个人执行配置(2026-12-25 小件):抽屉这一格并进调试期的调整清单;
+ *  底算不出(没有生效的那套配置)时抽屉本就不出键,这里只是兜底 */
+const saveAsDlg = ref<InstanceType<typeof ExecConfigSaveAsDialog> | null>(null)
+function onSaveAs(identity: string): void {
+  const t = target.value
+  if (!t) return
+  const plan = debug.saveAsPlan({ key: t.key, service: t.service, identity })
+  if (plan) saveAsDlg.value?.open(plan)
 }
 </script>
 

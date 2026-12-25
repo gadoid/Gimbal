@@ -41,7 +41,7 @@ import {
   debugConditionsKey, queryHintOf, stepDebugStatus,
 } from '@/utils/composerDebug'
 import type { QueryHint, StepDebugStatus } from '@/utils/composerDebug'
-import { labelOwners } from '@/utils/participants'
+import { labelOwners, withParticipantOverride } from '@/utils/participants'
 
 export interface ComposerDebugConditions {
   /** 执行配置选择器的值('' = 跟随:方案固定了用固定的,否则项目默认) */
@@ -339,6 +339,30 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     return !!label && labelOwners(deps.participants()).has(label)
   }
 
+  // ── 另存为个人执行配置(2026-12-25 小件)──────────────────────────
+  /** 当前生效的那套配置(抽屉「另存为执行配置」的底):解析出来的(生效预览
+   *  的 execConfigId,最可靠)> 显式选的 > 方案固定 > 项目默认 —— 与后端
+   *  load_choice 同一条优先链。算不出 = null(抽屉不出另存键)。 */
+  const saveAsBase = computed<{ id: number; name: string } | null>(() => {
+    const req = execChoiceToRequest(conditions.execChoice)
+    const id = preview.value?.execConfigId
+      ?? req.execConfigId
+      ?? scheme.value?.execConfigId
+      ?? projectConfigs.value.find((c) => c.isDefault)?.id
+      ?? null
+    if (id == null) return null
+    return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
+  })
+  /** 抽屉点了另存:抽屉这一格并进调整清单(其余照旧),底交给配套弹窗 */
+  function saveAsPlan(cell: ParticipantOverride): { baseId: number; baseName: string; overrides: ParticipantOverride[] } | null {
+    const base = saveAsBase.value
+    if (!base) return null
+    return {
+      baseId: base.id, baseName: base.name,
+      overrides: withParticipantOverride(conditions.overrides, cell),
+    }
+  }
+
   return {
     ready, poolAvailable, conditions, conditionsKey, queryParams, previewBody,
     personalConfigs, projectConfigs, envNames, scheme, pinned,
@@ -347,7 +371,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     execConfigErrorLine, blockingCount, checkPassed, summary,
     refresh, stepStatus, queryHint,
     overrideOf, setOverride, restoreOverride, restoreAllOverrides, currentOf,
-    isParticipantLabel,
+    isParticipantLabel, saveAsBase, saveAsPlan,
   }
 }
 
