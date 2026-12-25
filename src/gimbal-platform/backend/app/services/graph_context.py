@@ -62,13 +62,12 @@ async def resolve_unit_contexts(
     位置判(派发前与校验 / 预览面的物化同一句;重放快照整图生效时不判)。"""
     from .exec_config import ExecConfigNotFound
     from .execution_context import (
+        CONTEXT_ERRORS,
         ExecChoiceCache,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
+        context_error_of,
         resolve_effective_context,
     )
     from .participants import unmapped_message
-    from .service_aliases import BindingAliasInvalid
 
     # 同一次派发里同一行执行配置只装载一次(第二十七轮评审 P1-01):逐单元各
     # 读一遍的话,管理员恰好在两个单元之间改了配置,冻结出来的就是两个版本拼
@@ -88,24 +87,16 @@ async def resolve_unit_contexts(
                 scheme=r.get("scheme"),
                 request_bindings=unit_merged_bindings(graph_req, r["unit"]),
                 exec_cache=exec_cache)
-        except ExecConfigNotFound as e:
+        except CONTEXT_ERRORS as e:
+            # 码 / 话 / 明细只有一处(execution_context.context_error_of,
+            # 台账 §3.159);编排面在话前点出是哪个单元
+            shape = context_error_of(e)
+            msg = (f"单元 {ref} 执行配置不可用({shape.code}): {e}"
+                   if isinstance(e, ExecConfigNotFound)
+                   else f"{shape.code}: 单元 {ref}: {shape.message}")
             raise GraphDispatchError(
-                f"单元 {ref} 执行配置不可用(exec_config_not_found): {e}",
-                code="exec_config_not_found", unit=ref) from None
-        except BindingAliasInvalid as e:
-            raise GraphDispatchError(
-                f"{e.code}: 单元 {ref}: {e.message}", code=e.code, unit=ref,
-                extra={"service": e.service, "alias": e.alias}) from None
-        except ParticipantLabelClash as e:
-            raise GraphDispatchError(
-                f"participant_label_conflict: 单元 {ref}: {e}",
-                code="participant_label_conflict", unit=ref,
-                extra={"labels": e.labels}) from None
-        except ParticipantBindingStale as e:
-            raise GraphDispatchError(
-                f"participant_binding_stale: 单元 {ref}: {e}",
-                code="participant_binding_stale", unit=ref,
-                extra={"bindings": e.items}) from None
+                msg, code=shape.code, unit=ref,
+                **({"extra": shape.extra} if shape.extra else {})) from None
         # 步骤引用了参与者标签、所选取的配置行里没有映射:与派发同位
         # (上下文之后、凭证之前)报,不把缺口标签报成「条目未登记」
         if ctx.participant_gaps:

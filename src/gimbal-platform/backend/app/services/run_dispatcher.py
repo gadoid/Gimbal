@@ -1395,15 +1395,11 @@ async def _resolve_dispatch_context(
             or (exec_replay or None) is not None
             or (env_replay or None) is not None):
         return None
-    from .exec_config import ExecConfigNotFound
     from .execution_context import (
-        ComboMissing,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
-        ParticipantOverrideInvalid,
+        CONTEXT_ERRORS,
+        context_error_of,
         resolve_effective_context,
     )
-    from .service_aliases import BindingAliasInvalid
     # 项目令牌:执行配置解析的目标项目 = 令牌所属项目(与场景项目同区,
     # 区锁上游已保证);其余跟随场景所属项目
     _proj = (token.project_id
@@ -1425,30 +1421,14 @@ async def _resolve_dispatch_context(
             participant_overrides=(
                 [o.model_dump() for o in req.participant_overrides]
                 if getattr(req, "participant_overrides", None) else None))
-    except ExecConfigNotFound as e:
-        raise NotFound("exec_config_not_found", str(e)) from None
-    except BindingAliasInvalid as e:
-        raise Conflict(e.code, e.message,
-                       extra={"service": e.service, "alias": e.alias}) from None
-    except ComboMissing as e:
-        # 带 comboId:与预检一致,界面据它直接定位到要修的组合
-        raise Conflict("identity_combo_missing", str(e),
-                       extra={"comboId": e.combo_id}) from None
-    except ParticipantLabelClash as e:
-        # 声明的参与者标签与登记的身份条目同名(「后登记撞名」):预检
-        # contextError、生效预览 409 同码
-        raise Conflict("participant_label_conflict", str(e),
-                       extra={"labels": e.labels}) from None
-    except ParticipantBindingStale as e:
-        # 映射到的条目已不存在 / 已改挂到别的服务(第七份评审 P1-02):
-        # 预检 contextError、生效预览与令牌面 409 同码
-        raise Conflict("participant_binding_stale", str(e),
-                       extra={"bindings": e.items}) from None
-    except ParticipantOverrideInvalid as e:
-        # 请求级的临时调整不合法(第三步第三片):预检 contextError、生效
-        # 预览 409 同码,reason 与明细随带
-        raise Conflict("participant_override_invalid", str(e),
-                       extra={"reason": e.reason, **e.detail}) from None
+    except CONTEXT_ERRORS as e:
+        # 领域错误的码 / 状态 / 话 / 明细只有一处(execution_context.
+        # context_error_of,台账 §3.159):配置行用不了 404,其余 409 带明细
+        # (comboId / labels / bindings 与预检同形,界面据它定位)
+        shape = context_error_of(e)
+        if shape.status == 404:
+            raise NotFound(shape.code, shape.message) from None
+        raise Conflict(shape.code, shape.message, extra=shape.extra) from None
 
 
 async def _resolve_dispatch_exec_cfg(

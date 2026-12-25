@@ -214,10 +214,12 @@ async def test_dispatch_keeps_the_project_credential_rule(
 async def _run_with_broken_binding(client, pm, monkeypatch, tag: str, *,
                                    in_scope: tuple[str, ...],
                                    break_cfg=False, break_swap=False):
-    """订阅照常确认,派发时让配置行 / 换用表解析失败(任务体内按名导入与
-    按模块属性取,打在这里即可)。返回 (订阅行, 装载记录)。"""
+    """订阅照常确认,派发时让生效执行上下文解析失败(配置行用不了 /
+    换用目标失效;解析入口 integration_context.resolve_effective_context
+    按模块属性取,打在这里即可 —— 台账 §3.159 起派发、令牌页、保存闸
+    共用这一份)。返回 (订阅行, 装载记录)。"""
     from app.services import exec_config as _ec
-    from app.services import integration_dispatch as _idp
+    from app.services import integration_context as _ic
     from app.services.service_aliases import BindingAliasInvalid
 
     sc = await _token_swap_scene(client, pm, tag, in_scope=in_scope)
@@ -227,13 +229,13 @@ async def _run_with_broken_binding(client, pm, monkeypatch, tag: str, *,
         if break_cfg:
             async def _gone(*a, **kw):
                 raise _ec.ExecConfigNotFound(0)
-            m.setattr(_ec, "bindable_config", _gone)
+            m.setattr(_ic, "resolve_effective_context", _gone)
         if break_swap:
             async def _invalid(*a, **kw):
                 raise BindingAliasInvalid(
                     "binding_alias_invalid", "条目已不存在",
                     service=_A, alias=_B)
-            m.setattr(_idp, "resolve_subscription_swap_map", _invalid)
+            m.setattr(_ic, "resolve_effective_context", _invalid)
         await _manual_run(client, sc["h"], sc["tid"], monkeypatch)
     return await _inst(sc["tid"], sc["uid"]), loaded
 
@@ -400,8 +402,9 @@ async def test_token_page_defers_to_dispatch_when_the_bound_config_is_unavailabl
         client, plate_mock: PlateMock, monkeypatch):  # noqa: F811
     """绑定的配置行对持有人不再可用(丢了项目的执行面):同一条兜底 ——
     页面不抢报(派发段暂停 precheck_config)、按声明名比。这种状态造不
-    出来(被绑定的配置行删不掉),配置行解析打桩。"""
+    出来(被绑定的配置行删不掉),上下文解析打桩。"""
     from app.services import exec_config as _ec
+    from app.services import integration_context as _ic
 
     sc = await _token_swap_scene(client, plate_mock, "tsp7")
     await _subscribe(client, sc["h"], sc["tid"], sc["cfg"])
@@ -410,7 +413,7 @@ async def test_token_page_defers_to_dispatch_when_the_bound_config_is_unavailabl
         raise _ec.ExecConfigNotFound(0)
 
     with monkeypatch.context() as m:
-        m.setattr(_ec, "bindable_config", _gone)
+        m.setattr(_ic, "resolve_effective_context", _gone)
         page = await _token_page(client, sc, scope=(_A,))
     assert page["task"]["satisfied"] is True and page["task"]["missing"] == []
     assert page["counts"] == {"total": 1, "unsatisfied": 0}

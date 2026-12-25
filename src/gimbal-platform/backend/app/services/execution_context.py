@@ -91,13 +91,16 @@ from .service_aliases import (
 from .zone import can_use_project_credentials
 
 __all__ = [
+    "CONTEXT_ERRORS",
     "BindingAliasInvalid",
     "ComboMissing",
+    "ContextErrorShape",
     "EffectiveContext",
     "ExecChoiceCache",
     "ParticipantBindingStale",
     "ParticipantLabelClash",
     "ParticipantOverrideInvalid",
+    "context_error_of",
     "resolve_effective_context",
     "resolve_service_addresses",
     "resolve_service_addresses_by_declared",
@@ -156,6 +159,57 @@ class ParticipantOverrideInvalid(Exception):
         super().__init__(message)
         self.reason = reason
         self.detail = detail
+
+
+@dataclass(frozen=True)
+class ContextErrorShape:
+    """``resolve_effective_context`` 会抛的领域错误的**对外形状**:码、话、
+    HTTP 状态、随码带回的明细。映射只在这里写一遍(第三步最后一片「领域
+    错误映射收成一处」,台账 §3.159;此前在预检 / 生效预览 / 派发 / 令牌 /
+    取数 / 编排 / 临时调用七个面各手写一遍,同一个错误有七种写漂的可能)
+    —— 各面只留自己的信封(HTTPException / 预检 contextError / 派发
+    Conflict / 编排 GraphDispatchError / 集成暂停),不再各认各的码。"""
+
+    code: str
+    message: str
+    status: int
+    extra: dict
+
+
+#: 解析器会抛的六类领域错误(各面 ``except`` 这一个元组,再交
+#: :func:`context_error_of` 认形状;别的异常照旧各自处理)
+CONTEXT_ERRORS = (ExecConfigNotFound, BindingAliasInvalid, ComboMissing,
+                  ParticipantLabelClash, ParticipantBindingStale,
+                  ParticipantOverrideInvalid)
+
+
+def context_error_of(e: Exception) -> ContextErrorShape | None:
+    """六类领域错误 → 对外形状;不是这六类 → None。
+
+    状态码是各面一直以来的口径:配置行用不了 404(「没找到 / 无权」),
+    其余都是「这份配置 / 调整现在跑不了」的 409(请求形状的错在各面入
+    口处 422,不在这里)。明细键与此前逐面手写的相同(``comboId`` /
+    ``labels`` / ``bindings`` / ``service``+``alias`` / ``reason``+调整的
+    明细),界面据它们定位。"""
+    if isinstance(e, ExecConfigNotFound):
+        return ContextErrorShape("exec_config_not_found", str(e), 404, {})
+    if isinstance(e, BindingAliasInvalid):
+        return ContextErrorShape(
+            e.code, e.message, 409, {"service": e.service, "alias": e.alias})
+    if isinstance(e, ComboMissing):
+        return ContextErrorShape(
+            "identity_combo_missing", str(e), 409, {"comboId": e.combo_id})
+    if isinstance(e, ParticipantLabelClash):
+        return ContextErrorShape(
+            "participant_label_conflict", str(e), 409, {"labels": e.labels})
+    if isinstance(e, ParticipantBindingStale):
+        return ContextErrorShape(
+            "participant_binding_stale", str(e), 409, {"bindings": e.items})
+    if isinstance(e, ParticipantOverrideInvalid):
+        return ContextErrorShape(
+            "participant_override_invalid", str(e), 409,
+            {"reason": e.reason, **e.detail})
+    return None
 
 
 @dataclass(frozen=True)
@@ -402,6 +456,7 @@ async def resolve_effective_context(
     load_exec_config: bool = True,
     exec_cache: ExecChoiceCache | None = None,
     participant_overrides: list[dict] | None = None,
+    default_as_bound: bool = False,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -439,6 +494,11 @@ async def resolve_effective_context(
     :class:`ParticipantOverrideInvalid`(四道核见 :func:`_resolve_participants`)。
     只有 JWT 手动发起 / 预检 / 生效预览三个入口给 —— 令牌面与临时调用只带
     执行配置(Q06),编排图逐单元取各自执行配置的映射,入口处拒。
+    ``default_as_bound`` = 未显式选定时解析到的项目默认行按「显式」语义
+    (旧换用照常生效)—— 集成订阅用:订阅按同意指纹绑定了这一行的投影与
+    版本,与显式绑定是同一件事(0072 起的既有口径,台账 §3.159 接入时
+    保住);其余面 False(默认行不自动换用)。圈定与 carry 不看这个开关,
+    显式与默认行本来就都吃。
     """
     # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
     # load_choice 在未显式时取)
@@ -465,6 +525,10 @@ async def resolve_effective_context(
             raise
     if exec_cfg is not None and exec_source is None:
         exec_source = exec_source_of(exec_cfg)
+    if (exec_cfg is not None and not exec_cfg.explicit and chosen_id is None
+            and default_as_bound):
+        # 「由谁定」仍是项目默认(上面已定),只把换用语义按绑定行算
+        exec_cfg = dataclasses.replace(exec_cfg, explicit=True)
 
     # ② 绑定:只认请求,或用调用面铺的底;别名须存在且同基础服务
     bindings: dict[str, dict] = dict(

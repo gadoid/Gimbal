@@ -140,17 +140,12 @@ async def resolve_query_context(
     from ..services import scheme_store
     from ..services.exec_config import ExecConfigNotFound
     from ..services.execution_context import (
-        ComboMissing,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
-        ParticipantOverrideInvalid,
+        CONTEXT_ERRORS,
+        context_error_of,
         resolve_effective_context,
         scheme_pinned_exec_config,
     )
-    from ..services.service_aliases import (
-        BindingAliasInvalid,
-        base_urls_for,
-    )
+    from ..services.service_aliases import base_urls_for
 
     row = await get_row(db, scenario_id)
     if row is None or not await can_read_scenario_row(db, user, row):
@@ -234,29 +229,16 @@ async def resolve_query_context(
             exec_config_id=exec_config_id, exec_config_mode=exec_config_mode,
             credential_source=credential_source,
             participant_overrides=participant_overrides)
-    except ExecConfigNotFound as e:
+    except CONTEXT_ERRORS as e:
+        # 领域错误的码 / 状态 / 话只有一处(execution_context.context_error_of,
+        # 台账 §3.159);取数面不回明细,只改配置行用不了时的话(见上)
+        shape = context_error_of(e)
         raise QueryContextError(
-            "exec_config_not_found",
+            shape.code,
             _config_unusable_message(
-                asked if is_participant else None, chosen_by_default, e),
-            status=404) from e
-    except BindingAliasInvalid as e:
-        raise QueryContextError(e.code, e.message, status=409) from e
-    except ComboMissing as e:
-        raise QueryContextError(
-            "identity_combo_missing", str(e), status=409) from e
-    except ParticipantLabelClash as e:
-        # 声明的参与者标签同时是登记的身份条目名:不猜是哪一个
-        raise QueryContextError(
-            "participant_label_conflict", str(e), status=409) from e
-    except ParticipantBindingStale as e:
-        # 映射到的条目已不存在 / 已改挂别的服务:提示重新绑定,不自动换用
-        raise QueryContextError(
-            "participant_binding_stale", str(e), status=409) from e
-    except ParticipantOverrideInvalid as e:
-        # 请求级的临时调整不合法(四道核在解析器里):不静默丢掉
-        raise QueryContextError(
-            "participant_override_invalid", str(e), status=409) from e
+                asked if is_participant else None, chosen_by_default, e)
+            if isinstance(e, ExecConfigNotFound) else shape.message,
+            status=shape.status) from e
 
     # ── 声点名 → 实际取用的条目 ───────────────────────────────────
     if asked is None:

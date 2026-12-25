@@ -180,7 +180,6 @@ export const ERROR_CODES = {
   "participant_overrides_unsupported": true,
   "participant_service_mismatch": true,
   "participant_unmapped": true,
-  "participant_unsupported": true,
   "password_change_required": true,
   "password_too_short_for_masking": true,
   "path_body_conflict": true,

@@ -207,7 +207,11 @@ def test_projection_normalization():
     """投影规范化:systems 排序 + 组内键排序,组序无关即相等;
     description/tags 不入投影(改说明不得触发重确认);指纹组块带
     revision。"""
-    from app.services.exec_config import execution_projection, fingerprint_block
+    from app.services.exec_config import (
+        choice_fingerprint_block,
+        choice_of_row,
+        execution_projection,
+    )
 
     systems = [
         {"service": "s1", "aliases": ["b", "a"],
@@ -225,7 +229,8 @@ def test_projection_normalization():
     assert execution_projection(a) == execution_projection(b)
     assert "description" not in str(execution_projection(a))
     a.revision = 3
-    assert fingerprint_block(a)["revision"] == 3
+    assert choice_fingerprint_block(choice_of_row(a, explicit=True)) == {
+        "revision": 3, "projection": execution_projection(a)}
 
 
 async def test_load_choice_default_use_gate(client, fresh_db):
@@ -1381,10 +1386,12 @@ async def test_mixed_template_env_pauses_even_without_a_swap(
 
 async def test_guard_infra_failure_fails_the_round_without_pausing(
         client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
-    """跨环境判定里的环境解析遇到基础设施故障:本轮失败、订阅不暂停
-    (与模板环境查询故障同口径;不判成跨环境、也不吞)。"""
+    """环境解析遇到基础设施故障:本轮失败、订阅不暂停(不判成跨环境、
+    也不吞)。台账 §3.159 起派发段的环境解析有两处 —— 生效上下文解析器解
+    一次换算后最终身份的环境(跨环境判定复用它,不再解第二遍),模板环境
+    一次;这里让第一处放行、第二处故障。"""
     from app.models import Execution
-    from app.services import env_chain
+    from app.services import env_chain, execution_context
 
     u2, tid, _uid = await _swap_subscription(
         client, plate_mock, "swginf", accounts=("jira-svc-uat",))
@@ -1392,13 +1399,15 @@ async def test_guard_infra_failure_fails_the_round_without_pausing(
     calls = {"n": 0}
 
     async def _flaky(*a, **kw):
-        # 第 1 次 = 派发段的模板环境查询(放行);之后 = 跨环境判定
+        # 第 1 次 = 解析器解最终身份的环境(放行);之后 = 模板环境查询
         calls["n"] += 1
         if calls["n"] >= 2:
             raise RuntimeError("db down")
         return await _orig(*a, **kw)
 
     monkeypatch.setattr(env_chain, "resolve_execution_tag", _flaky)
+    # 解析器按模块属性持有这个名字(spy 要落在那里才命中)
+    monkeypatch.setattr(execution_context, "resolve_execution_tag", _flaky)
     r = await _manual_run(client, u2, tid, monkeypatch)
     sub = await _inst(tid, _uid)
     assert sub.state != "paused", (

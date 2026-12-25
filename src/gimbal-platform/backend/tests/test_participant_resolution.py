@@ -12,9 +12,9 @@
   未解析的参与者在范围层会被放行(未登记名不参与范围比对);
 * 重跑回放 ``execSlotMap`` 快照,不回查配置;
 * 声明的标签与登记的身份条目同名(「后登记撞名」)= 阻断,不猜是哪一个;
-* 场景集编排模式与集成链还没有接统一执行上下文:步骤引用了参与者的场景
-  显式拒绝 ``participant_unsupported``,留待第三步(见
-  test_participant_unsupported);场景集聚合模式已接(见 test_participant_entries)。
+* 各入口都已接进统一执行上下文(第三步,台账 §3.138、§3.159):场景集两种
+  模式与编排图入口见 test_participant_entries,集成链见
+  test_integration_participants;``participant_unsupported`` 这个码已退出。
 """
 from __future__ import annotations
 

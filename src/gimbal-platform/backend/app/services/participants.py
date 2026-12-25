@@ -594,20 +594,6 @@ async def candidates(
         "candidates": rows, "poolAccounts": pool}
 
 
-def has_participant_refs(definition: dict | None) -> bool:
-    """定义里有步骤(setup / teardown 的 params 也算)引用了声明的参与者
-    标签 —— 没有接统一执行上下文的入口(场景集、集成链)据此显式拒绝。"""
-    declared = resolve_labels(definition)
-    if not declared:
-        return False
-    from .auth_ref_scan import scan_auth_aliases
-    from .service_aliases import setup_teardown_nodes
-
-    defn = definition or {}
-    nodes = [*(defn.get("steps") or []), *setup_teardown_nodes(defn)]
-    return any(name in declared for name in scan_auth_aliases(nodes))
-
-
 def _check_steps(definition: dict, owners: dict[str, tuple[str, str, str]]) -> None:
     """步骤引用了某个声明的标签,这一步就必须跑在该标签对应的基础服务上
     (参与者解析出的身份条目与条目的 service 同基础服务,是写闸保证的;

@@ -608,37 +608,42 @@ async def test_rerun_replays_terminal_values(
     assert cfg2["execConfigId"] == cid
 
 
-# ── ⑧ 入口排除:集成/定时不吃执行配置(同指纹不变量)─────────────
+# ── ⑧ 集成链的执行配置只经订阅生效上下文解析 ──────────────────────
 
-async def test_integration_never_resolves_exec_config(
-        client, monkeypatch, plate_mock: PlateMock):
-    """集成链手动执行全过程中,执行配置解析入口(load_choice)不被触达
-    —— 「同一模板全订阅者同一指纹」不变量的结构性守卫。"""
-    from app.services import exec_config as _ec
+async def test_integration_resolves_exec_config_only_for_the_subscription(
+        client, monkeypatch, plate_mock: PlateMock,  # noqa: F811 — 夹具形参遮蔽夹具名(pytest 惯用)
+):
+    """集成链的执行配置只经订阅生效上下文解析(台账 §3.159;派发、摘要、
+    确认、恢复、收口重算、令牌范围共用 ``integration_context.
+    resolve_subscription_context``):解析入口以**订阅人**为执行主体、按
+    模板项目取默认行。执行人自己的个人默认行不进集成链 —— 模板不在项目
+    里、订阅未显式绑定时没有可吃的行,装载不带任何换用。
+
+    此前(0072 之前)这里是「集成链从不解析执行配置」的结构性守卫
+    (「同一模板全订阅者同一指纹」);0072 起集成链接了订阅绑定与模板
+    项目默认,守卫改成钉这条仍然成立的边界。"""
+    from app.services import execution_context as _exc
+
+    from tests.integration_3b import fake_executor_env, seed_executor_instance
 
     from .test_integration import STEPS_GET, _mk_scenario, _task_body
+    from .test_token_scope_subscription_swap import _capture_loaded
+    from .test_upc_m3_exec_config_binding import _manual_run
 
-    calls: list[int] = []
+    calls: list[tuple] = []
 
     async def _spy(db, user_id, project_id, config_id):
-        calls.append(user_id)
+        calls.append((user_id, project_id, config_id))
         return await _load_choice_orig(db, user_id, project_id, config_id)
 
-    _load_choice_orig = _ec.load_choice
-    monkeypatch.setattr(_ec, "load_choice", _spy)
-    # run_dispatcher 以 ``from .exec_config import ... load_choice`` 局部
-    # 导入 —— spy 落在模块属性上即可命中(dispatch_target 每次现取)
-    from app.services import plate_client as pc
-
-    from tests.integration_3b import (
-        drive_integration_job,
-        fake_executor_env,
-        seed_executor_instance,
-    )
+    _load_choice_orig = _exc.load_choice
+    # 解析器(execution_context.resolve_effective_context)按模块属性取
+    # load_choice —— spy 落在那里才命中
+    monkeypatch.setattr(_exc, "load_choice", _spy)
 
     h = await register_and_login(client, "ec_ig", "pw123456")
     sid = await _mk_scenario(client, h, "sc-ec-ig", STEPS_GET)
-    # 执行人持有默认执行配置(有值可吃也不吃)
+    # 执行人持有默认执行配置(有值可吃也不吃:那是库场景的个人默认行)
     uid = await _uid("ec_ig")
     await _mk_config(uid, "集成不吃", is_default=True,
                      bindings={_ALIAS: "merchant-b"})
@@ -646,20 +651,20 @@ async def test_integration_never_resolves_exec_config(
                           json=_task_body(sid, identityMode="personal"))
     assert r.status_code in (200, 201), r.text
     tid = r.json()["id"]
+    async with db_module.SessionLocal() as s:
+        tpl_project = (await s.execute(sa.text(
+            "SELECT project_id FROM integration_tasks WHERE id = :i"),
+            {"i": tid})).scalar_one()
+    calls.clear()
 
-    async def _fake_convert(scenario):
-        return {"consumer": "platform", "converted": dict(scenario)}
-    monkeypatch.setattr(pc, "convert", _fake_convert)
-
-    # UPC 3B:手动派发 202 受理 → 同步驱动任务体走完整链(fake 执行器
-    # 握手 200 + run.finished);集成链的配置装配只读订阅快照
-    # (bindable_config),不触 load_choice
     epoch = await seed_executor_instance()
     fake_executor_env(monkeypatch, epoch=epoch)
-    r = await client.post(f"/api/integration/tasks/{tid}/run", headers=h)
-    assert r.status_code == 202, r.text
-    await drive_integration_job()
-    assert calls == []    # 集成链从未触达执行配置解析
+    loaded = _capture_loaded(monkeypatch)
+    await _manual_run(client, h, tid, monkeypatch)
+    # 派发解析恰一次:执行主体 = 订阅人,按**模板所在项目**取默认行(这里是
+    # 注册人的默认私有空间,没有项目默认行),订阅未显式绑定
+    assert calls == [(uid, tpl_project, None)], calls
+    assert loaded == [], loaded          # 个人默认行里的换用没有进集成链
 
 
 # ── AC-49 设计样例(v2.10 §11.2 验收例,复核 P1-2 锁定)───────────────

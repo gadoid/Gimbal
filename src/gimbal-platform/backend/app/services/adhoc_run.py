@@ -317,16 +317,21 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
     同库场景的派发面)—— 保存时校验过,之后目标被重指 / 删掉的,不再
     装载。"""
     from .exec_config import ExecConfigNotFound, load_choice
+    from .execution_context import context_error_of
     from .service_aliases import BindingAliasInvalid, slot_lookup_overrides
 
+    # 领域错误的码 / 状态 / 话 / 明细只有一处(execution_context.
+    # context_error_of,台账 §3.159):配置行用不了 404,换用目标失效 409
+    # 带明细 —— 与库场景的派发面同一个答案
     config_id = getattr(req, "exec_config_id", None)
     if config_id is None:
         return {}
     try:
         cfg = await load_choice(db, user_id, None, config_id)
     except ExecConfigNotFound as e:
-        raise AdhocRejected("exec_config_not_found", str(e),
-                            status=404) from None
+        shape = context_error_of(e)
+        raise AdhocRejected(
+            shape.code, shape.message, status=shape.status) from None
     if cfg is None or not (cfg.explicit and cfg.bindings):
         return {}
     try:
@@ -334,9 +339,10 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
             db, [{"call": {"service": n}} for n in services], None,
             cfg.bindings)
     except BindingAliasInvalid as e:
+        shape = context_error_of(e)
         raise AdhocRejected(
-            e.code, e.message, status=409,
-            extra={"service": e.service, "alias": e.alias}) from None
+            shape.code, shape.message, status=shape.status,
+            extra=shape.extra) from None
 
 
 async def _latest_on_line(system: str, line: str) -> str | None:

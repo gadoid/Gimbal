@@ -295,9 +295,9 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
     之列,两次之间配置变出来的换用同样会被 409 拦下。"""
     from ..services.exec_config import ExecConfigNotFound
     from ..services.execution_context import (
+        CONTEXT_ERRORS,
         ComboMissing,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
+        context_error_of,
         resolve_effective_context,
     )
     from ..services.service_aliases import BindingAliasInvalid
@@ -316,18 +316,15 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
                 getattr(_tok, "project_id", None)
                 if getattr(_tok, "kind", None) == "project" else None),
             credential_source=getattr(body, "credential_source", None))
-    except ExecConfigNotFound:
+    except (ExecConfigNotFound, BindingAliasInvalid, ComboMissing):
+        # 这三类在这里降级成空表(派发段按自己的口径收口,这里不抢先报)——
+        # 降级集合照旧;下面两类是场景声明本身的毛病,409 带明细
         return {}
-    except (BindingAliasInvalid, ComboMissing):
-        return {}
-    except ParticipantLabelClash as e:
-        raise HTTPException(409, detail={
-            "code": "participant_label_conflict", "message": str(e),
-            "labels": e.labels}) from None
-    except ParticipantBindingStale as e:
-        raise HTTPException(409, detail={
-            "code": "participant_binding_stale", "message": str(e),
-            "bindings": e.items}) from None
+    except CONTEXT_ERRORS as e:
+        shape = context_error_of(e)
+        raise HTTPException(shape.status, detail={
+            "code": shape.code, "message": shape.message,
+            **shape.extra}) from None
     return dict(ctx.slot_map)
 
 
@@ -643,15 +640,11 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
     成状态码,先后 = 解析器的固定顺序,状态码与派发面相同(配置 404 →
     绑定 409 → 组合 409);标签混拼与凭证来源可用性带在上下文里,各面在
     自己的位置报。"""
-    from ..services.exec_config import ExecConfigNotFound
     from ..services.execution_context import (
-        ComboMissing,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
-        ParticipantOverrideInvalid,
+        CONTEXT_ERRORS,
+        context_error_of,
         resolve_effective_context,
     )
-    from ..services.service_aliases import BindingAliasInvalid
     try:
         return await resolve_effective_context(
             db, user_id=user.id, scenario_payload=scen.payload or {},
@@ -662,41 +655,15 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
             credential_source=cred_src,
             exec_choice_project_id=principal.project_id,
             participant_overrides=req_overrides)
-    except ExecConfigNotFound as e:
-        raise HTTPException(404, detail={
-            "code": "exec_config_not_found",
-            "message": str(e)}) from None
-    except BindingAliasInvalid as e:
-        # 与派发、预检同一个答案(Runner 拆分第一步 S5,台账 §3.124):409
-        # 同码同明细。此前预览 422、派发 409 —— 这些错误说的是「这份配置
-        # 现在跑不了」(条目被删 / 重指),不是请求的形状不对;请求形状的
-        # 错误(binding_invalid 等)在前面,照旧 422。
-        raise HTTPException(409, detail={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias}) from None
-    except ComboMissing as e:
-        # 与派发同码(此前预览在组合行缺失时静默按「无组合」继续);带
-        # comboId 与预检一致(Q04:界面据它直接定位到要修的组合)
-        raise HTTPException(409, detail={
-            "code": "identity_combo_missing", "message": str(e),
-            "comboId": e.combo_id}) from None
-    except ParticipantLabelClash as e:
-        # 声明的参与者标签与登记的身份条目同名:与派发同码
-        raise HTTPException(409, detail={
-            "code": "participant_label_conflict", "message": str(e),
-            "labels": e.labels}) from None
-    except ParticipantBindingStale as e:
-        # 映射到的条目已不存在 / 已改挂到别的服务:与派发同码
-        raise HTTPException(409, detail={
-            "code": "participant_binding_stale", "message": str(e),
-            "bindings": e.items}) from None
-    except ParticipantOverrideInvalid as e:
-        # 请求级的临时调整不合法(第三步第三片):与派发 409 同码,reason 与
-        # 明细随带 —— 说的也是「这份调整现在用不了」,不是请求的形状不对
-        # (形状不对在 _preview_participant_overrides 里 422)
-        raise HTTPException(409, detail={
-            "code": "participant_override_invalid", "message": str(e),
-            "reason": e.reason, **e.detail}) from None
+    except CONTEXT_ERRORS as e:
+        # 领域错误的码 / 状态 / 话 / 明细只有一处(execution_context.
+        # context_error_of,台账 §3.159):预览、预检、派发、编排、取数同一个
+        # 答案 —— 配置行用不了 404,其余是「这份配置 / 调整现在跑不了」的
+        # 409(请求形状的错在前面,照旧 422)
+        shape = context_error_of(e)
+        raise HTTPException(shape.status, detail={
+            "code": shape.code, "message": shape.message,
+            **shape.extra}) from None
 
 
 def _preview_participant_overrides(principal: Principal,

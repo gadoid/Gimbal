@@ -566,11 +566,11 @@ async def _create_task_core(body: TaskIn, principal: PrincipalIn,
     # 场景限定);§20.3 schedule 创建面(§11.5 将生效配方):显式绑定
     # 查该行,未绑定 = 默认方案 —— 写点即核对,不再等订阅/派发闸。
     await _require_scheme_ready(db, scen, body.schemeId or None)
-    await _require_no_participants(scen)
     if principal.is_token:
         # 令牌注册范围闸(§5.4:注册 422;按将生效的方案核对,未指定
         # → 运行期同源回落默认/首个)
-        await _require_token_scope(db, principal, scen, body.schemeId)
+        await _require_token_scope(
+            db, principal, scen, body.schemeId, config_project_id=body.projectId)
     tpl = IntegrationTask(
         name=body.name, owner_id=user.id,
         target_type="scenario",
@@ -636,8 +636,15 @@ async def _seed_first_subscription(
         if strict and shape.scheme is not None:
             from ..services import scheme_repair
             scheme_repair.require_ready(shape.scheme)
+        # 指纹的执行配置 / 参与者两个组块按派发同一个解析取(台账
+        # §3.159):播种出来的订阅与派发前重算同值,不会一出生就
+        # template_changed(解析不出领域错误时照既有口径:不播种 / 暂停)
+        sub_ctx = await _subscription_context(
+            db, tpl, scen, holder_id=holder_id, exec_config_id=None,
+            scheme=shape.scheme, bindings=shape.bindings)
         fp = await integration_runner.confirmation_fingerprint(
-            db, tpl, scen, shape)
+            db, tpl, scen, shape, exec_config=sub_ctx.block,
+            participants=sub_ctx.participants)
         from ..services.integration_runner import _now as _ir_now
         now = _ir_now()
         sub = IntegrationSubscription(
@@ -744,24 +751,10 @@ async def _scheme_row_for(
     return await scheme_store.resolve_for_run(db, scen.scenario_id, None)
 
 
-async def _require_no_participants(scen: ComposerScenario) -> None:
-    """集成链没有接统一执行上下文(映射来源第一步,2026-12-17;留待第三步):
-    步骤引用了参与者标签的场景在注册(建模板)与订阅确认两处显式拒绝
-    ``participant_unsupported`` —— 不拦会落到运行期「条目未登记 /
-    引用了未声明的标签」,暂停原因说不清该去哪改。"""
-    from ..services import participants
-    from ..services.scenario_store import definition_from_payload
-
-    if participants.has_participant_refs(definition_from_payload(scen.payload)):
-        raise _bad(
-            "participant_unsupported",
-            "场景的步骤引用了参与者:集成模板暂不支持,请换用直引身份条目的"
-            "场景(留待第三步接入统一执行上下文)", 422)
-
-
 async def _require_token_scope(
     db: AsyncSession, principal: Principal, scen: ComposerScenario,
     scheme_id: str | None, *, tpl: IntegrationTask | None = None,
+    config_project_id: int | None = None,
 ) -> None:
     """令牌注册/保存的范围闸(§5.4 状态码约定:注册与保存 422)。
 
@@ -774,25 +767,33 @@ async def _require_token_scope(
     令牌不比凭证集」的规则(``at_svc.registrant_scope_sets``,2026-12-19
     与复核 #6 同口径;此前只按声明名比,放行后派发按换用后的条目暂停)。
     方案变了订阅要重新确认,但绑定留在订阅行上、确认框预填的就是它 ——
-    「将生效」的身份里包含这份换用。注册面没有订阅,按将生效方案的声明
-    身份比(执行配置是订阅确认时才绑定的,这一刻无从折)。
+    「将生效」的身份里包含这份换用。注册面没有订阅,按模板项目**默认行**的换算表比(显式的执行
+    配置是订阅确认时才绑定的,这一刻无从折;没有默认行 = 没有映射,
+    参与者标签不参与比对)—— 创建面给属主播种的那条订阅就是按它
+    运行的(台账 §3.159)。
 
     方案绑定与派发同源(第十三份评审 P1-01,台账 §3.120):方案行经
     ``integration_runner._scheme_bindings_of`` 合并账户组合与方案绑定
     —— 此前读方案行的原始载荷,方案绑了账户组合时组合里的身份
     看不到(派发按它暂停 / 装载,这里却判在范围内)。"""
+    from ..services import integration_context as _ic
     from ..services import integration_runner
     from ..services.scenario_store import definition_from_payload
     scheme = await _scheme_row_for(db, scen, scheme_id)
     bindings = await integration_runner._scheme_bindings_of(db, scheme)
     definition = definition_from_payload(scen.payload)
     if tpl is None:
+        sub_ctx = await _ic.resolve_subscription_context(
+            db, scen, holder_id=principal.user.id, exec_config_id=None,
+            scheme=scheme, bindings=bindings,
+            config_project_id=config_project_id)
         used = await at_svc.used_sets_for_definition(
-            db, definition, bindings, project_id=scen.project_id)
+            db, definition, bindings, project_id=scen.project_id,
+            lookup=sub_ctx.slot_map)
     else:
         used = await at_svc.registrant_scope_sets(
             db, tpl, definition, bindings, project_id=scen.project_id,
-            tok=principal.token)
+            tok=principal.token, scen=scen, scheme=scheme)
     missing = await at_svc.check_scope(
         db, principal.token, principal.user.id, used)
     if missing:
@@ -945,7 +946,8 @@ async def patch_task(
                 ComposerScenario.scenario_id == tpl.scenario_id))).scalar()
             if scen_row is not None:
                 await _require_token_scope(
-                    db, principal, scen_row, body.schemeId or None, tpl=tpl)
+                    db, principal, scen_row, body.schemeId or None, tpl=tpl,
+                    config_project_id=tpl.project_id)
     if body.schemeId:
         # S0①(G-A):PATCH 同创建闸,方案必须属于模板场景;
         # §20.3 schedule 更新执行绑定面:blocked → 409。
@@ -1432,20 +1434,35 @@ class SubscriptionConfirmation(BaseModel):
     execConfigId: int | None = Field(default=None, ge=1)
 
 
-async def _resolve_binding(
-    db: AsyncSession, tpl: IntegrationTask, user: User, dto: dict,
-) -> tuple:
-    """0072:确认面的执行配置绑定解析(摘要/确认/派发同一实现
-    ``exec_config.bindable_config``)。返回 (row, block);无配置 =
-    (None, None)。解析失败 404 ``exec_config_not_found``(手动访问
-    返回 404,不降级)。"""
-    from ..services.exec_config import ExecConfigNotFound, bindable_config
-    try:
-        return await bindable_config(
-            db, user.id, tpl.project_id, dto.get("execConfigId"))
-    except ExecConfigNotFound as e:
-        raise _bad("exec_config_not_found",
-                   f"执行配置不可用或不属于你: {e}", 404) from None
+async def _subscription_context(
+    db: AsyncSession, tpl: IntegrationTask, scen, *, holder_id: int,
+    exec_config_id: int | None, scheme, bindings: dict,
+):
+    """确认面(摘要 / 确认提交 / 播种 / 恢复)的订阅生效执行上下文 ——
+    与派发同一解析(integration_context.resolve_subscription_context,
+    台账 §3.159):订阅显式 > 方案固定(Q04)> 模板项目默认;同意指纹的
+    执行配置与参与者两个组块从它取。解析器的领域错误带在结果里,由调用方
+    按各自的口径处理(摘要面照常渲染,确认提交面交
+    :func:`_reject_context`);基础设施故障向上抛,各面按 503 收口。"""
+    from ..services import integration_context as _ic
+
+    return await _ic.resolve_subscription_context(
+        db, scen, holder_id=holder_id, exec_config_id=exec_config_id,
+        scheme=scheme, bindings=bindings, config_project_id=tpl.project_id)
+
+
+def _reject_context(sub_ctx) -> None:
+    """订阅上下文解析出了领域错误 → 按订阅面的信封拒(码 / 状态 / 明细
+    只有一处:execution_context.context_error_of):配置行用不了 404
+    ``exec_config_not_found``(手动访问返回 404,不降级),其余是「这份
+    配置 / 方案现在跑不了」的 409 —— 不让用户确认出一份必然无法运行的
+    订阅(此前只有前一类在这里报,其余的要等派发段暂停)。"""
+    from ..services.execution_context import context_error_of
+
+    if sub_ctx.error is None:
+        return
+    shape = context_error_of(sub_ctx.error)
+    raise _bad(shape.code, shape.message, shape.status, **shape.extra)
 
 
 async def _apply_credential_default(
@@ -1465,32 +1482,34 @@ async def _apply_credential_default(
 
 async def _cross_env_swap_note(
     db: AsyncSession, scen, scheme_payload: dict,
-    bindings: dict, cfg_row, *, face: str = "confirm", template_env=None,
+    bindings: dict, slot_map: dict, participants: dict | None = None, *,
+    face: str = "confirm", template_env=None,
 ) -> str | None:
     """跨环境换用的不支持原因 —— 摘要、确认提交、恢复与派发同一判定
-    (``integration_dispatch.cross_env_swap_of``):订阅绑定的执行配置把
+    (``integration_dispatch.cross_env_swap_of``):订阅生效的执行配置把
     声明条目换到模板所在环境之外时不支持,摘要阶段就把原因给出来。
-    None = 没有跨环境换用。失效的换用(目标已删 / 重指)不在这里报:
-    派发段按 precheck_config 暂停并点名。环境解析的基础设施故障向上
-    抛,调用方按订阅面 503 收口。
+    ``slot_map`` = 订阅生效上下文的换算表(旧换用 ∪ 参与者映射);空表 =
+    没有换用,或上下文解析出了领域错误(失效的换用 / 映射不在这里报:
+    确认提交面由上下文那一步按码拒,派发段按 precheck_config 暂停并
+    点名)。环境解析的基础设施故障向上抛,调用方按订阅面 503 收口。
 
     ``template_env``:摘要与确认提交面把指纹输入里那一份模板环境传进来
-    (同一次请求里不解析第二遍);恢复面不传,在这里解析。"""
+    (同一次请求里不解析第二遍);恢复面不传,在这里解析(``participants``
+    = 同一份里的参与者组块,模板环境按映射后的条目计)。"""
     from ..services import integration_dispatch as _idp
     from ..services.scenario_store import definition_from_payload
-    from ..services.service_aliases import BindingAliasInvalid
 
-    definition = definition_from_payload(scen.payload)
-    try:
-        slot_map = await _idp.resolve_subscription_swap_map(
-            db, definition, bindings, cfg_row)
-    except BindingAliasInvalid:
-        return None
     if not slot_map:
         return None
+    definition = definition_from_payload(scen.payload)
     if template_env is None:
+        from ..services.service_aliases import exec_auth_aliases_of_definition
         template_env = await integration_runner._template_env(
-            db, scen, scheme_payload)
+            db, scen, scheme_payload, identity_names=(
+                [participants.get(a, a) for a in
+                 await exec_auth_aliases_of_definition(
+                     db, definition, scheme_payload.get("serviceBindings") or {})]
+                if participants else None))
     hit = await _idp.cross_env_swap_of(
         db, scen, definition, bindings, slot_map, template_env)
     return (None if hit is None
@@ -1500,21 +1519,20 @@ async def _cross_env_swap_note(
 async def _resume_cross_env_note(db: AsyncSession, tpl: IntegrationTask,
                                  scen, sub, user) -> str | None:
     """恢复前的跨环境换用校验:按订阅行自己的方案选择与执行配置绑定
-    装载(与派发同一解析)。绑定的执行配置已不可用 → 交给派发段收口
-    (返回 None);其余异常按订阅面 503。"""
-    from ..services.exec_config import ExecConfigNotFound, bindable_config
-    try:
-        cfg_row, _cfg_block = await bindable_config(
-            db, user.id, tpl.project_id, sub.exec_config_id)
-    except ExecConfigNotFound:
-        return None
+    装载(与派发同一解析,台账 §3.159)。上下文解析出了领域错误 →
+    交给派发段收口(返回 None);其余异常按订阅面 503。"""
     try:
         scheme = await integration_runner._scheme_of_subscription(
             db, scen, sub)
         scheme_payload, bindings, _row_dict, _ = \
             await integration_runner._exec_shape_of_scheme(db, scen, scheme)
+        sub_ctx = await _subscription_context(
+            db, tpl, scen, holder_id=sub.holder_id,
+            exec_config_id=sub.exec_config_id, scheme=scheme,
+            bindings=bindings)
         return await _cross_env_swap_note(
-            db, scen, scheme_payload, bindings, cfg_row, face="resume")
+            db, scen, scheme_payload, bindings, sub_ctx.slot_map,
+            sub_ctx.participants, face="resume")
     except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
         raise _bad("alias_unavailable",
                    f"服务地址解析失败,暂不能恢复: {e}", 503) from None
@@ -1524,8 +1542,9 @@ async def _summary_for(
     db: AsyncSession, tpl: IntegrationTask, user: User, dto: dict,
 ) -> dict:
     """摘要装载单一实现(GET summary 与 POST preview 共用):
-    cron/resultPolicy 校验 → 执行配置绑定解析(0072)→ 确认形态装载
-    → subscription_view(指纹含 exec_config 组块)→ 回显绑定与可选项。"""
+    cron/resultPolicy 校验 → 确认形态装载 → 订阅生效执行上下文(0072
+    执行配置绑定;方案固定)→ subscription_view(指纹含 exec_config 与
+    participants 组块)→ 回显绑定与可选项。"""
     try:
         parse_cron(dto.get("triggerCron") or "")
     except CronError as e:
@@ -1537,26 +1556,39 @@ async def _summary_for(
         if tpl.scenario_id else None
     if scen is None:
         raise _bad("scenario_not_found", "场景不存在", 404)
-    # 0072:绑定解析先于装载(预览与执行同一解析;失败即拒,不降级)
-    cfg_row, cfg_block = await _resolve_binding(db, tpl, user, dto)
+    from ..services.exec_config import ExecConfigNotFound
     from ..services.plate_client import PlateUnavailableError
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
+    except integration_runner.IntegrationRunError as e:
+        raise _bad(e.code, e.message,
+                   404 if e.code == "scenario_not_found" else 422) from None
+    try:
+        # 生效执行上下文(与确认提交、派发同一解析;台账 §3.159):方案
+        # 固定的执行配置在这里生效,指纹的执行配置 / 参与者两个组块从它取。
+        # 配置行用不了 404(预览与执行同一解析,不降级);其余领域错误
+        # 摘要照常渲染 —— 组块按「配置里写的」算得出,确认提交时再按码拒
+        sub_ctx = await _subscription_context(
+            db, tpl, scen, holder_id=user.id,
+            exec_config_id=dto.get("execConfigId"), scheme=shape.scheme,
+            bindings=shape.bindings)
+        if isinstance(sub_ctx.error, ExecConfigNotFound):
+            _reject_context(sub_ctx)
         out, inputs = await integration_runner.subscription_view(
-            db, tpl, scen, shape, exec_config=cfg_block)
+            db, tpl, scen, shape, exec_config=sub_ctx.block,
+            participants=sub_ctx.participants)
         # 跨环境换用:摘要阶段就给出不支持的原因(前端据此提示并禁用
         # 确认;与确认提交、恢复、派发同一判定)。模板环境取指纹输入里
         # 那一份 —— 同一次请求里不解析第二遍。
         out["crossEnvSwap"] = await _cross_env_swap_note(
-            db, scen, shape.scheme_payload, shape.bindings, cfg_row,
-            template_env=inputs.template_env)
-    except integration_runner.IntegrationRunError as e:
-        raise _bad(e.code, e.message,
-                   404 if e.code == "scenario_not_found" else 422) from None
+            db, scen, shape.scheme_payload, shape.bindings, sub_ctx.slot_map,
+            sub_ctx.participants, template_env=inputs.template_env)
     except PlateUnavailableError as e:
         raise _bad("plate_unavailable",
                    f"接口定义暂不可得,稍后再试: {e}", 502) from None
+    except HTTPException:
+        raise
     except Exception as e:  # noqa: BLE001 — 别名查询失败 → 503(订阅面口径)
         raise _bad("alias_unavailable",
                    f"服务地址解析失败,暂不能订阅: {e}", 503) from None
@@ -1564,10 +1596,11 @@ async def _summary_for(
     # 摘要);resolved = 本次解析到的行(None = 无配置层);
     # options = 可绑定清单(本人个人行 + 模板项目行)。
     out["confirmation"]["execConfigId"] = dto.get("execConfigId")
+    _cfg = sub_ctx.exec_cfg
     out["execConfig"] = (
-        {"id": cfg_row.id, "name": cfg_row.name,
-         "revision": int(cfg_row.revision or 0)}
-        if cfg_row is not None else None)
+        {"id": _cfg.config_id, "name": _cfg.name,
+         "revision": int(_cfg.revision or 0)}
+        if _cfg is not None else None)
     from ..services.exec_config import bindable_options
     out["execConfigOptions"] = await bindable_options(
         db, user.id, tpl.project_id)
@@ -1634,7 +1667,7 @@ async def _registrant_locked(db: AsyncSession, tpl: IntegrationTask,
 
 async def _subscribe_target(db: DbSession, tpl, user: CurrentUser):
     """订阅的目标面:可订阅闸、Suite 延期、公共模板拒订、场景存在、
-    同区闸(§11.5)、场景无参与者 —— 都在确认形态装载之前。"""
+    同区闸(§11.5)—— 都在确认形态装载之前。"""
     await _subscribable(db, tpl, user)
     # D13(1C):Suite 模板启用面统一延期(先于公共闸 —— 更具体的答复)
     _suite_gate(tpl)
@@ -1661,9 +1694,6 @@ async def _subscribe_target(db: DbSession, tpl, user: CurrentUser):
             "target_zone_mismatch",
             "模板与执行目标不在同一项目(§11.5):请将模板迁入目标项目"
             "或重建模板后再确认订阅", 409)
-    # 参与者(映射来源第一步):模板建好之后场景加了参与者 —— 确认面同样
-    # 拒绝(与注册面同码)
-    await _require_no_participants(scen)
     return scen
 
 
@@ -1672,7 +1702,7 @@ async def _subscribe_confirmation(db: DbSession, tpl, user: CurrentUser,
     """确认形态装载 + 指纹(摘要/确认/派发同一实现;0071:方案由确认
     DTO 解析并固化 UID,不再是模板建议绑定;0072:指纹含 exec_config
     组块 = 投影 + revision,绑定行内容变化即失配)。返回
-    (DTO, 绑定行, 确认形态, 指纹)。"""
+    (DTO, 订阅生效上下文, 确认形态, 指纹)。"""
     dto = await _apply_credential_default(
         db, tpl, body.confirmation.model_dump())
     try:
@@ -1681,37 +1711,14 @@ async def _subscribe_confirmation(db: DbSession, tpl, user: CurrentUser,
         raise _bad("cron_invalid", str(e)) from None
     if dto.get("resultPolicy") not in ("latest", "on_change"):
         raise _bad("result_policy_invalid", "resultPolicy ∈ latest | on_change")
-    # 0072:执行配置绑定解析(与摘要/派发同一实现;个人行归本人、
-    # 项目行归模板项目且当前有 use 面,默认行同样 fail-closed)——
-    # 失败即拒,不降级
-    cfg_row, cfg_block = await _resolve_binding(
-        db, tpl, user, body.confirmation.model_dump())
-    from ..services.plate_client import PlateUnavailableError
-    _cross_env = None
     try:
         shape = await integration_runner.resolve_confirmation_shape(
             db, tpl, scen, dto)
-        # 指纹输入装一次:指纹与下面的跨环境判定共用同一份模板环境
-        inputs = await integration_runner.confirmation_inputs(
-            db, tpl, scen, shape, exec_config=cfg_block)
-        fp = inputs.fingerprint()
-        # 跨环境换用:服务端校验(摘要已提示并禁用确认,这里是最终保护)
-        _cross_env = await _cross_env_swap_note(
-            db, scen, shape.scheme_payload, shape.bindings, cfg_row,
-            template_env=inputs.template_env)
     except integration_runner.IntegrationRunError as e:
         raise _bad(e.code, e.message, 422) from None
-    except PlateUnavailableError as e:
-        raise _bad("plate_unavailable",
-                   f"接口定义暂不可得,稍后再试: {e}", 502) from None
-    except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
-        raise _bad("alias_unavailable",
-                   f"服务地址解析失败,暂不能订阅: {e}", 503) from None
-    if _cross_env:
-        raise _bad("exec_config_cross_env", _cross_env, 409)
     # §20.3 schedule 启用/重新确认面:解析出的方案 blocked → 409 ——
     # 不把阻塞方案确认成可派发订阅(既有阻塞订阅由派发闸暂停,不自动
-    # 恢复)。
+    # 恢复)。排在执行配置之前:阻塞方案缺失的组合先按它报。
     if shape.scheme is not None:
         from ..services import scheme_repair
         try:
@@ -1721,7 +1728,36 @@ async def _subscribe_confirmation(db: DbSession, tpl, user: CurrentUser,
                 "scheme_repair_required",
                 "运行方案处于待修复状态(组合依赖受阻),请先在方案修复"
                 "入口完成修复(§20.3)", 409) from None
-    return dto, cfg_row, shape, fp
+    # 生效执行上下文(与摘要/派发同一解析;台账 §3.159):个人行归本人、
+    # 项目行归模板项目且当前有 use 面,默认行同样 fail-closed;方案固定
+    # 的执行配置在这里生效。领域错误按订阅面的信封拒(配置行用不了 404,
+    # 其余 409)—— 失败即拒,不降级
+    sub_ctx = await _subscription_context(
+        db, tpl, scen, holder_id=user.id,
+        exec_config_id=dto.get("execConfigId"), scheme=shape.scheme,
+        bindings=shape.bindings)
+    _reject_context(sub_ctx)
+    from ..services.plate_client import PlateUnavailableError
+    _cross_env = None
+    try:
+        # 指纹输入装一次:指纹与下面的跨环境判定共用同一份模板环境
+        inputs = await integration_runner.confirmation_inputs(
+            db, tpl, scen, shape, exec_config=sub_ctx.block,
+            participants=sub_ctx.participants)
+        fp = inputs.fingerprint()
+        # 跨环境换用:服务端校验(摘要已提示并禁用确认,这里是最终保护)
+        _cross_env = await _cross_env_swap_note(
+            db, scen, shape.scheme_payload, shape.bindings, sub_ctx.slot_map,
+            sub_ctx.participants, template_env=inputs.template_env)
+    except PlateUnavailableError as e:
+        raise _bad("plate_unavailable",
+                   f"接口定义暂不可得,稍后再试: {e}", 502) from None
+    except Exception as e:  # noqa: BLE001 — 订阅面失败口径:503
+        raise _bad("alias_unavailable",
+                   f"服务地址解析失败,暂不能订阅: {e}", 503) from None
+    if _cross_env:
+        raise _bad("exec_config_cross_env", _cross_env, 409)
+    return dto, sub_ctx, shape, fp
 
 
 async def _subscribe_consent_gates(db: DbSession, tpl, user: CurrentUser,
@@ -1755,7 +1791,7 @@ async def _subscribe_consent_gates(db: DbSession, tpl, user: CurrentUser,
                    "项目令牌注册的任务恒用项目凭证,不能切换为个人凭证", 409)
 
 
-def _consent_fields(shape, dto: dict, cfg_row, fp: str, now) -> dict:
+def _consent_fields(shape, dto: dict, cfg, fp: str, now) -> dict:
     """同意事实(整组四项)+ 调度字段 + 绑定(0072):确认成功即同一事务
     一次写入;绑定时固化「绑定点看到的版本」快照(exec_config_
     revision)—— 之后绑定行内容变化由指纹的组块失配暂停,快照不
@@ -1776,12 +1812,12 @@ def _consent_fields(shape, dto: dict, cfg_row, fp: str, now) -> dict:
         # 0072:显式绑定 = 行 + 当时版本;未显式 = None(派发按模板
         # 项目默认解析,默认漂移 C1→C2 由指纹组块收口 —— 解析到的默认
         # 行只进指纹,不落绑定列)
-        "exec_config_id": (cfg_row.id
-                           if cfg_row is not None
+        "exec_config_id": (cfg.config_id
+                           if cfg is not None
                            and dto.get("execConfigId") is not None
                            else None),
-        "exec_config_revision": (int(cfg_row.revision or 0)
-                                 if cfg_row is not None
+        "exec_config_revision": (int(cfg.revision or 0)
+                                 if cfg is not None
                                  and dto.get("execConfigId") is not None
                                  else 0),
         "consent_fingerprint": fp, "consented_at": now}
@@ -1898,12 +1934,12 @@ async def subscribe_task(
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     scen = await _subscribe_target(db, tpl, user)
-    dto, cfg_row, shape, fp = await _subscribe_confirmation(
+    dto, sub_ctx, shape, fp = await _subscribe_confirmation(
         db, tpl, user, scen, body)
     await _subscribe_consent_gates(db, tpl, user, dto, body, fp)
     from ..services.integration_runner import _now as _ir_now
     now = _ir_now()
-    fields = _consent_fields(shape, dto, cfg_row, fp, now)
+    fields = _consent_fields(shape, dto, sub_ctx.exec_cfg, fp, now)
     sub, was_reconfirm, rebound_cfg, prev_cfg_id = await _upsert_subscription(
         db, tpl, user, fields, now)
     await db.commit()

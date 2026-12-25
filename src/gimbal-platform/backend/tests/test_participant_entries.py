@@ -6,8 +6,8 @@
 (test_participant_unsupported)。第三步开场逐个接进来:参与者在哪解析、
 缺口 / 撞名 / 映射失效怎么报,与库场景的预检、发起同一条链。
 
-按入口收:已接进的入口在这里钉行为,还没接的留在
-test_participant_unsupported。当前已接:
+按入口收:已接进的入口在这里钉行为。集成链在第三步最后一片接进
+(台账 §3.159,见 test_integration_participants)。当前已接:
 
 * 场景集聚合模式 —— 成员经 ``dispatch_run`` 走库场景那条链;
 * 场景集编排模式与编排图入口 —— 逐单元的生效执行上下文
@@ -71,7 +71,7 @@ async def test_aggregate_member_with_a_gap_is_skipped_by_the_unified_context(
     """步骤引用了参与者、所选取的执行配置行里没有映射:校验面与库场景的
     预检同一条结论(默认方案不可跑,原因点名待匹配的标签);发起时该成员
     归 skipped、原因 participant_unmapped,不建执行。此前是一条笼统的
-    「场景集暂不支持」(participant_unsupported)。"""
+    「场景集暂不支持」(participant_unsupported,已退出契约)。"""
     h, _uid, sid, _scheme_id = await _pair(client, "pe_gap", "sc-pe-gap")
     suite_id = await _mk_suite(client, h, sid)
 

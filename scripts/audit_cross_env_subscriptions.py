@@ -42,10 +42,11 @@ from app.models.composer_scenario import ComposerScenario
 from app.models.environment import Environment
 from app.models.integration_subscription import IntegrationSubscription
 from app.models.integration_task import IntegrationTask
+from app.services import integration_context as _ic
 from app.services import integration_dispatch as _idp
 from app.services import integration_runner as _ir
 from app.services.env_chain import EnvMixed, resolve_execution_tag
-from app.services.exec_config import ExecConfigNotFound, bindable_config
+from app.services.exec_config import ExecConfigNotFound
 from app.services.scenario_store import definition_from_payload
 from app.services.service_aliases import BindingAliasInvalid, exec_auth_aliases_of_definition
 
@@ -91,29 +92,44 @@ async def collect(session) -> dict:
             if scen is None:
                 unresolved.append({**base, "reason": "scenario_missing"})
                 continue
-            cfg_row, _cfg_block = await bindable_config(
-                session, sub.holder_id, tpl.project_id, sub.exec_config_id)
-            if cfg_row is None:
-                continue                      # 没有绑定执行配置
-            bound += 1
-            base.update({"execConfigId": cfg_row.id,
-                         "execConfigName": cfg_row.name})
             scheme = await _ir._scheme_of_subscription(session, scen, sub)
-            # 与派发段同一对装载:按订阅自己记的方案选择取方案行,再折形态
+            # 与派发段同一份解析(台账 §3.159):按订阅自己记的方案选择取
+            # 方案行、折形态,再解生效执行上下文(显式 > 方案固定 > 默认行)
             scheme_payload, bindings, _row_dict, _ = await (
                 _ir._exec_shape_of_scheme(session, scen, scheme))
             definition = definition_from_payload(scen.payload)
-            try:
-                slot_map = await _idp.resolve_subscription_swap_map(
-                    session, definition, bindings, cfg_row)
-            except BindingAliasInvalid:
-                unresolved.append({**base, "reason": "stale_swap"})
+            sub_ctx = await _ic.resolve_subscription_context(
+                session, scen, holder_id=sub.holder_id,
+                exec_config_id=sub.exec_config_id, scheme=scheme,
+                bindings=bindings, config_project_id=tpl.project_id)
+            err = sub_ctx.error
+            if isinstance(err, ExecConfigNotFound):
+                unresolved.append({**base, "reason": "exec_config_unavailable",
+                                   "detail": str(err)})
                 continue
+            cfg = sub_ctx.exec_cfg
+            if cfg is None:
+                continue                      # 没有生效的执行配置
+            bound += 1
+            base.update({"execConfigId": cfg.config_id,
+                         "execConfigName": cfg.name})
+            if err is not None:
+                # 上下文解析不出(换用失效 / 组合缺失 / 参与者撞名、映射
+                # 失效):派发段会暂停 precheck_config,这里列不出来由
+                unresolved.append({**base, "reason": (
+                    "stale_swap" if isinstance(err, BindingAliasInvalid)
+                    else "context_unresolved"), "detail": str(err)})
+                continue
+            slot_map = sub_ctx.slot_map
             if not slot_map:
                 continue                      # 绑定了配置,但没有换用
             try:
                 template_env = await _ir._template_env(
-                    session, scen, scheme_payload)
+                    session, scen, scheme_payload, identity_names=(
+                        [sub_ctx.participants.get(a, a) for a in
+                         await exec_auth_aliases_of_definition(
+                             session, definition, bindings)]
+                        if sub_ctx.participants else None))
                 hit = await _idp.cross_env_swap_of(
                     session, scen, definition, bindings, slot_map,
                     template_env)

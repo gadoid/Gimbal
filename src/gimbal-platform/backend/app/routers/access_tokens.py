@@ -135,16 +135,16 @@ async def _task_missing(
     if scen is None:
         return None      # 场景缺失走 run 面报错,不是范围缺项
     sub = await at.registrant_subscription(db, tpl)
-    bindings = await _task_bindings(db, tpl, scen, sub)
+    scheme, bindings = await _task_bindings(db, tpl, scen, sub)
     used = await at.registrant_scope_sets(
         db, tpl, definition_from_payload(scen.payload), bindings,
-        project_id=scen.project_id, tok=tok, sub=sub)
+        project_id=scen.project_id, tok=tok, sub=sub, scen=scen, scheme=scheme)
     return await at.check_scope(db, tok, tok.principal_id, used,
                                 scope=(scope_aliases, scope_auths))
 
 
-async def _task_bindings(db: AsyncSession, tpl, scen, sub) -> dict:
-    """这个注册任务在运行期会用的方案绑定 —— 与派发同一取法
+async def _task_bindings(db: AsyncSession, tpl, scen, sub) -> tuple:
+    """这个注册任务在运行期会用的方案行与方案绑定 —— 与派发同一取法
     (第十三份评审 P1-01 / P1-02,台账 §3.120):
 
     * **先定方案**:有注册方自己的订阅,按订阅行的方案选择
@@ -164,7 +164,7 @@ async def _task_bindings(db: AsyncSession, tpl, scen, sub) -> dict:
     else:
         scheme = await scheme_store.resolve_for_run(
             db, scen.scenario_id, tpl.scheme_id)
-    return await integration_runner._scheme_bindings_of(db, scheme)
+    return scheme, await integration_runner._scheme_bindings_of(db, scheme)
 
 
 def _token_out(

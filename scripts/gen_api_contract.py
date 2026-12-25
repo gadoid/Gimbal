@@ -17,7 +17,14 @@
      code, ...)`` 的 code 在第二位);
   4. 透传 helper(``_bad`` 型:函数体 raise/return HTTPException 且
      detail.code 取自参数)的调用位点 —— 含 ``await assert_name_available
-     (code=NAME_TAKEN)`` 这类非 raise 位调用;``at.ERR_*`` 模块常量同解析。
+     (code=NAME_TAKEN)`` 这类非 raise 位调用;``at.ERR_*`` 模块常量同解析;
+  5. 领域错误形状变量(台账 §3.159):各面 ``except CONTEXT_ERRORS as e`` 后
+     ``shape = context_error_of(e)``,raise 位点的 ``shape.code`` /
+     ``shape.status`` / ``**shape.extra`` 按 ``execution_context.
+     context_error_of`` 的定义逐支展开 —— 码只写在那一份定义里,快照照样
+     列得出每一面的每一个码。哪几支到得了哪个位点按控制流收窄(绑定自哪个
+     except、更早的处理块接走了哪些、路径上成立的 ``shape.status ==``);
+     码取自异常自身的一支只登记 dynamic。
 
 子命令(仿 ``gen_m2.py``)::
 
@@ -261,6 +268,12 @@ def _discover_helpers(trees: dict[str, ast.Module]) -> dict[tuple[str, str], _He
     return helpers
 
 
+#: 领域错误形状函数的所在与名字(各面 ``shape = context_error_of(e)`` 后
+#: ``shape.code`` / ``shape.status`` 按它的定义展开)
+SHAPE_FUNC = "context_error_of"
+SHAPE_HOME = "app/services/execution_context.py"
+
+
 def _walk_scope(node: ast.AST):
     """作用域内节点迭代:不进嵌套函数/类/λ(各自独立成域)。"""
     for child in ast.iter_child_nodes(node):
@@ -336,6 +349,9 @@ class _LocalTable:
     def __init__(self, int_codes: dict[str, tuple[str, int]]):
         self._vals: dict[str, ast.expr | None] = {}
         self._int_codes = int_codes
+        #: ``shape = context_error_of(e)`` 的变量名 → 到得了那处赋值的异常类
+        #: (码 / 状态 / 明细按 context_error_of 的定义逐支展开)
+        self.shape_vars: dict[str, frozenset[str]] = {}
 
     def assign(self, name: str, value: ast.expr) -> None:
         self._vals[name] = value
@@ -379,6 +395,166 @@ def _scope_table(fn: ast.FunctionDef | ast.AsyncFunctionDef,
     return table
 
 
+def _is_shape_call(v: ast.expr) -> bool:
+    """``context_error_of(...)`` 调用(裸名或属名)。"""
+    return isinstance(v, ast.Call) and (
+        (isinstance(v.func, ast.Name) and v.func.id == SHAPE_FUNC)
+        or (isinstance(v.func, ast.Attribute) and v.func.attr == SHAPE_FUNC))
+
+
+@dataclass(frozen=True)
+class _ShapeBranch:
+    """``context_error_of`` 的一支:``isinstance(e, X)`` → ``ContextErrorShape
+    (码, 话, 状态, 明细)``。``code`` 为 None = 码取自异常自身(动态的一支,
+    只登记 dynamic 面)。"""
+
+    classes: tuple[str, ...]         # 这一支接的异常类名
+    code: str | None
+    status: int | None
+    extra: tuple[str, ...]           # 明细字典里的字面量键
+
+
+@dataclass(frozen=True)
+class _Flow:
+    """作用域内某一点的控制流事实 —— 形状变量「哪几支到得了这里」按它收窄
+    (:func:`_walk_flow`)。"""
+
+    #: 已被外层 / 同一 try 更早的 except 接走的异常类(到不了这里)
+    shadowed: frozenset[str] = frozenset()
+    #: 包住这一点的 except 处理块(外 → 内):(接住的类, 绑定名)
+    handlers: tuple[tuple[frozenset[str], str | None], ...] = ()
+    #: 路径上成立的 ``x.status == / != 404``:(变量名, 值, 是否相等)
+    status_tests: tuple[tuple[str, int, bool], ...] = ()
+
+
+def _discover_shape(trees: dict[str, ast.Module]
+                    ) -> tuple[list[_ShapeBranch], dict[str, tuple[str, ...]]]:
+    """``execution_context.context_error_of`` 的各支与同文件的异常组常量
+    (``CONTEXT_ERRORS = (A, B, …)``)。各面 ``shape.code`` 的 raise 位点按
+    这份清单逐码登记 —— 码不写在 raise 位点的字面量里,契约快照照样列得出
+    每一面的每一个码。"""
+    tree = trees.get(SHAPE_HOME)
+    assert tree is not None, f"找不到 {SHAPE_HOME}"
+    groups: dict[str, tuple[str, ...]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name) \
+                and isinstance(node.value, ast.Tuple) \
+                and all(isinstance(e, ast.Name) for e in node.value.elts):
+            groups[node.targets[0].id] = tuple(e.id for e in node.value.elts)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == SHAPE_FUNC:
+            return _shape_branches(node), groups
+    raise AssertionError(f"{SHAPE_HOME} 里找不到函数 {SHAPE_FUNC}")
+
+
+def _shape_branches(fn: ast.FunctionDef) -> list[_ShapeBranch]:
+    """``if isinstance(e, X): return ContextErrorShape(码, 话, 状态, 明细)``。"""
+    subject = fn.args.args[0].arg if fn.args.args else None
+    out: list[_ShapeBranch] = []
+    for node in ast.walk(fn):
+        if not (isinstance(node, ast.If) and isinstance(node.test, ast.Call)
+                and isinstance(node.test.func, ast.Name)
+                and node.test.func.id == "isinstance" and len(node.test.args) == 2
+                and isinstance(node.test.args[0], ast.Name)
+                and node.test.args[0].id == subject):
+            continue
+        caught = node.test.args[1]
+        classes = (tuple(e.id for e in caught.elts)
+                   if isinstance(caught, ast.Tuple)
+                   and all(isinstance(e, ast.Name) for e in caught.elts)
+                   else (caught.id,) if isinstance(caught, ast.Name) else ())
+        for stmt in node.body:
+            if not (isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call)
+                    and isinstance(stmt.value.func, ast.Name)
+                    and stmt.value.func.id == "ContextErrorShape"):
+                continue
+            args = stmt.value.args
+            code = args[0] if args else None
+            extra = args[3] if len(args) > 3 else None
+            out.append(_ShapeBranch(
+                classes,
+                code.value if isinstance(code, ast.Constant)
+                and isinstance(code.value, str) else None,
+                _status_literal(args[2]) if len(args) > 2 else None,
+                tuple(sorted(k.value for k in extra.keys
+                             if isinstance(k, ast.Constant)
+                             and isinstance(k.value, str)))
+                if isinstance(extra, ast.Dict) else ()))
+    return out
+
+
+def _terminates(body: list) -> bool:
+    """语句块必然不再往下走(末句 raise / return):其后的语句只在测试不
+    成立时到达。"""
+    return bool(body) and isinstance(body[-1], (ast.Raise, ast.Return))
+
+
+def _status_test(test: ast.expr) -> tuple[str, int, bool] | None:
+    """``x.status == 409`` / ``!=`` → (变量名, 值, 是否相等);其余不判。"""
+    if (isinstance(test, ast.Compare) and len(test.ops) == 1
+            and len(test.comparators) == 1
+            and isinstance(test.left, ast.Attribute)
+            and isinstance(test.left.value, ast.Name)
+            and test.left.attr == "status"
+            and isinstance(test.comparators[0], ast.Constant)
+            and isinstance(test.comparators[0].value, int)):
+        return (test.left.value.id, test.comparators[0].value,
+                isinstance(test.ops[0], ast.Eq))
+    return None
+
+
+def _with_test(flow: _Flow, t: tuple[str, int, bool], holds: bool) -> _Flow:
+    return _Flow(flow.shadowed, flow.handlers,
+                 flow.status_tests + ((t[0], t[1], t[2] == holds),))
+
+
+def _walk_flow(scope: ast.AST, caught):
+    """作用域内节点 + 该点的控制流事实(:class:`_Flow`)。嵌套函数 / 类 / λ
+    不进(各自独立成域,与 :func:`_walk_scope` 同口径)。
+
+    * except 块体内:同一 try 里更早的处理块接走的类到不了(``caught``);
+    * ``if x.status == N:`` 体内测试成立、else 内不成立;体必然抛出 /
+      返回时,其后的语句也只在测试不成立时到达。"""
+    def one(child: ast.AST, flow: _Flow):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef,
+                              ast.Lambda, ast.ClassDef)):
+            return
+        if isinstance(child, ast.Try):
+            for part in (child.body, child.orelse, child.finalbody):
+                yield from seq(part, flow)
+            taken: frozenset[str] = frozenset()
+            for h in child.handlers:
+                classes = caught(h.type)
+                yield from seq(h.body, _Flow(
+                    shadowed=flow.shadowed | taken,
+                    handlers=flow.handlers + ((classes, h.name),),
+                    status_tests=flow.status_tests))
+                taken |= classes
+            return
+        if isinstance(child, ast.If):
+            yield from walk(child.test, flow)
+            t = _status_test(child.test)
+            yield from seq(child.body, _with_test(flow, t, True) if t else flow)
+            yield from seq(child.orelse, _with_test(flow, t, False) if t else flow)
+            return
+        yield child, flow
+        yield from walk(child, flow)
+
+    def walk(node: ast.AST, flow: _Flow):
+        for child in ast.iter_child_nodes(node):
+            yield from one(child, flow)
+
+    def seq(stmts: list, flow: _Flow):
+        for stmt in stmts:
+            yield from one(stmt, flow)
+            t = _status_test(stmt.test) if isinstance(stmt, ast.If) else None
+            if t is not None and _terminates(stmt.body):
+                flow = _with_test(flow, t, False)
+
+    yield from seq(getattr(scope, "body", []), _Flow())
+
+
 def _resolve_value(v: ast.expr, table: _LocalTable, ctx: _FileCtx,
                    dyn) -> tuple[str, str | None] | None:
     """code 表达式 → (码, 常量名);不可静态解析则登记 dynamic 返回 None。"""
@@ -408,6 +584,7 @@ def build_error_codes() -> dict:
     coded_exc = _discover_coded_exceptions(trees)
     helpers = _discover_helpers(trees)
     module_consts = _module_constants(trees)
+    branches, groups = _discover_shape(trees)
     exc_names = set(coded_exc)
 
     all_sites: list[CodeSite] = []
@@ -432,6 +609,18 @@ def build_error_codes() -> dict:
             all_sites.append(CodeSite(code, _rel, getattr(node, "lineno", 0),
                                       status, name, shape))
 
+        def caught(t: ast.expr | None) -> frozenset[str]:
+            """except 子句接住的类(异常组常量 ``CONTEXT_ERRORS`` 按成员展开)。"""
+            if t is None:
+                return frozenset()
+            if isinstance(t, ast.Name):
+                return frozenset(groups.get(t.id, (t.id,)))
+            if isinstance(t, ast.Attribute):
+                return frozenset({t.attr})
+            if isinstance(t, ast.Tuple):
+                return frozenset().union(*(caught(e) for e in t.elts))
+            return frozenset()
+
         # 作用域:模块体 + 各函数域(helper 自身跳过 —— 其码值来自调用位点)
         scopes: list[tuple[ast.AST, _LocalTable]] = [(
             tree, _LocalTable(int_codes))]
@@ -441,7 +630,42 @@ def build_error_codes() -> dict:
                 scopes.append((fn, _scope_table(fn, int_codes)))
 
         for scope, table in scopes:
-            for node in _walk_scope(scope):
+            def resolve_codes(cv: ast.expr, fallback_status: int | None, flow: _Flow,
+                              spread_extra: bool = False,
+                              _table: _LocalTable = table, _ctx: _FileCtx = ctx,
+                              ) -> list[tuple[str, str | None, int | None, tuple[str, ...]]]:
+                """码实参 → [(码, 常量名, 状态, 明细键)]。
+
+                形状变量(``shape.code``)展开成**到得了这一位**的各支:字面量码
+                各带自己的状态(位点写了状态码的以位点为准)与明细键,码取自异常
+                自身的那一支登记 dynamic;其余走字面量 / 常量 / helper 参数的
+                解析。"""
+                live = _live_branches(cv, _table, branches, flow)
+                if live is None:
+                    got = _resolve_value(cv, _table, _ctx, dyn)
+                    return [(got[0], got[1], fallback_status, ())] if got else []
+                if any(b.code is None for b in live):
+                    dyn(cv)
+                return [(b.code, None, fallback_status if fallback_status is not None
+                         else b.status, b.extra if spread_extra else ())
+                        for b in live if b.code is not None]
+
+            for node, flow in _walk_flow(scope, caught):
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                        and isinstance(node.targets[0], ast.Name) \
+                        and _is_shape_call(node.value):
+                    # 领域错误的形状变量(台账 §3.159「收一处」):到得了这处
+                    # 赋值的异常类 = 绑定自 except 的那一块接住的类(绑定名对
+                    # 得上,由内向外第一处)去掉更早的处理块接走的
+                    classes = frozenset().union(*(b.classes for b in branches))
+                    arg = node.value.args[0] if node.value.args else None
+                    if isinstance(arg, ast.Name):
+                        for h_classes, bound in reversed(flow.handlers):
+                            if bound == arg.id:
+                                classes &= h_classes
+                                break
+                    table.shape_vars[node.targets[0].id] = classes - flow.shadowed
+                    continue
                 if not isinstance(node, ast.Call):
                     continue
                 fname = node.func.id if isinstance(node.func, ast.Name) else (
@@ -449,26 +673,29 @@ def build_error_codes() -> dict:
                 if fname is None:
                     continue
                 if fname == "HTTPException":
-                    _on_http_exception(node, table, ctx, dyn, record)
+                    _on_http_exception(node, table, flow, ctx, dyn, record,
+                                       resolve_codes)
                 elif fname in exc_names:
                     exc = coded_exc[fname]
                     cv = exc.arg(node, "code")
                     if cv is not None:
-                        resolved = _resolve_value(cv, table, ctx, dyn)
-                        if resolved:
-                            sv = exc.arg(node, "status") or exc.arg(node, "status_code")
-                            record(resolved[0], node, _status_literal(sv), resolved[1])
+                        sv = exc.arg(node, "status") or exc.arg(node, "status_code")
+                        for code, cname, st, _ in resolve_codes(
+                                cv, _status_literal(sv), flow):
+                            record(code, node, st, cname)
                 elif fname in local_helpers:
                     h = local_helpers[fname]
                     cv = h.arg(node, h.code_param)
                     if cv is not None:
                         status = None
                         if h.status_param:
-                            status = _status_literal(h.arg(node, h.status_param)) \
-                                or h.status_default
-                        resolved = _resolve_value(cv, table, ctx, dyn)
-                        if resolved:
-                            record(resolved[0], node, status, resolved[1])
+                            sv = h.arg(node, h.status_param)
+                            # 状态实参给了但不是字面量 = 未知,不是 helper 的
+                            # 缺省值(形状变量位点据此取各支自己的状态)
+                            status = (_status_literal(sv) if sv is not None
+                                      else h.status_default)
+                        for code, cname, st, _ in resolve_codes(cv, status, flow):
+                            record(code, node, st, cname)
 
     # 汇总:码 → statuses / sites / shapes / 常量名
     codes: dict[str, dict] = {}
@@ -497,6 +724,7 @@ def build_error_codes() -> dict:
             "coded_exception_classes": sorted(
                 f"{e.home}:{e.line} {n}" for n, e in coded_exc.items()),
             "helpers": sorted(f"{m}:{fn}" for (m, fn) in helpers),
+            "shape_func": f"{SHAPE_HOME}:{SHAPE_FUNC}",
             "int_codes_module": f"app/routers/{CODES_MODULE_STEM}.py",
             "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常"
                     "/helper 调用位点枚举,位点增删即契约变化;无码纯 "
@@ -507,12 +735,32 @@ def build_error_codes() -> dict:
     }
 
 
-def _on_http_exception(call: ast.Call, table: _LocalTable, ctx: _FileCtx,
-                       dyn, record) -> None:
+def _live_branches(cv: ast.expr, table: _LocalTable,
+                   branches: list[_ShapeBranch], flow: _Flow
+                   ) -> list[_ShapeBranch] | None:
+    """``shape.code`` → 到得了这一位的各支;不是形状变量返回 None。
+
+    收窄三处:赋值处接得住的类(符号表)、这一点没被更早的 except 接走、
+    路径上成立的 ``shape.status == / !=`` 比较(状态未知的支不删)。"""
+    if not (isinstance(cv, ast.Attribute) and isinstance(cv.value, ast.Name)
+            and cv.attr == "code" and cv.value.id in table.shape_vars):
+        return None
+    var = cv.value.id
+    classes = table.shape_vars[var] - flow.shadowed
+    tests = [t for t in flow.status_tests if t[0] == var]
+    return [b for b in branches
+            if set(b.classes) & classes
+            and all(b.status is None or (b.status == t[1]) == t[2]
+                    for t in tests)]
+
+
+def _on_http_exception(call: ast.Call, table: _LocalTable, flow: _Flow,
+                       ctx: _FileCtx, dyn, record, resolve_codes) -> None:
     """HTTPException 调用:dict detail 取 code 键;code_detail 展开整型码。
 
     无码(纯 message / dict 无 code 键)不入面;detail 为变量/造 dict 的
-    helper 调用时登记 dynamic。
+    helper 调用时登记 dynamic。detail 里的 ``**shape.extra`` 按各支的定义
+    把明细键补进键形(键形契约不因码收一处而变窄)。
     """
     status = _status_literal(_kwarg(call, "status_code")
                              or (call.args[0] if call.args else None))
@@ -522,18 +770,19 @@ def _on_http_exception(call: ast.Call, table: _LocalTable, ctx: _FileCtx,
         cv = _dict_get(detail, "code")
         if cv is None:
             return                          # 无码 detail:纯 message 面
-        shape = tuple(sorted(k.value for k in detail.keys
-                             if isinstance(k, ast.Constant)))
-        resolved = _resolve_value(cv, table, ctx, dyn)
-        if resolved:
-            record(resolved[0], call, status, resolved[1], shape)
+        shape = {k.value for k in detail.keys if isinstance(k, ast.Constant)}
+        spread = any(k is None and isinstance(v, ast.Attribute)
+                     and isinstance(v.value, ast.Name)
+                     and v.attr == "extra" and v.value.id in table.shape_vars
+                     for k, v in zip(detail.keys, detail.values))
+        for code, cname, st, extra in resolve_codes(cv, status, flow, spread):
+            record(code, call, st, cname, tuple(sorted(shape | set(extra))))
     elif isinstance(detail, ast.Call) and isinstance(detail.func, ast.Name) \
             and detail.func.id == "code_detail":
         arg = detail.args[0] if detail.args else _kwarg(detail, "code")
         if arg is not None:
-            resolved = _resolve_value(arg, table, ctx, dyn)
-            if resolved:
-                record(resolved[0], call, status, resolved[1], ("code", "msg"))
+            for code, cname, st, _ in resolve_codes(arg, status, flow):
+                record(code, call, st, cname, ("code", "msg"))
     elif isinstance(detail, ast.Call) and isinstance(detail.func, ast.Name) \
             and detail.func.id == "str":
         return                              # 字符串化 message:无码面

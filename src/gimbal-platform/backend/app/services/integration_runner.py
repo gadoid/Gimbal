@@ -607,6 +607,7 @@ def consent_fingerprint_of(
     target_identity: dict | None = None,
     confirmation: dict | None = None,
     exec_config: dict | None = None,
+    participants: dict | None = None,
 ) -> str:
     """订阅知情同意的内容指纹(小设计 §2.2.1;0071 起全链唯一哈希结构)。
 
@@ -636,6 +637,11 @@ def consent_fingerprint_of(
     值、也不触发既有订阅重新确认;改建议后**重新确认**才会把新值
     写进订阅行并推进指纹。cron 顶层键与 confirmation.triggerCron
     同值(保留顶层键 = 投影形状稳定,便于指纹对照排障)。
+
+    台账 §3.159 D3:**最终身份进指纹** —— ``participants`` 组块 = 被步骤
+    引用的参与者标签 → 映射后的身份条目(缺口留在标签本身),换映射 =
+    换身份 = 需重新确认。只在场景声明了参与者时带键(None 不写):不声明
+    参与者的存量订阅,投影逐字节不变、不被迫重新确认。
     """
     definition = definition_from_payload(scen_payload) or {}
     steps = []
@@ -677,6 +683,10 @@ def consent_fingerprint_of(
         # is_default 不推进版本,设默认不迫使重新确认;绑定行内容变化
         # 或未绑定时默认 C1→C2 改变投影 → 失配暂停重确认。
         "exec_config": exec_config,
+        # 参与者组块(台账 §3.159 D3):标签 → 最终身份;只在声明了参与者
+        # 时带键 —— 不声明的存量订阅投影不变
+        **({"participants": dict(participants)}
+           if participants is not None else {}),
         "dataset_row": row_dict,
         "cron": cron,
         "base_urls": dict(alias_urls or {}),
@@ -1026,29 +1036,33 @@ async def confirmation_inputs(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
     exec_config: dict | None = None,
+    participants: dict | None = None,
 ) -> ConsentInputs:
     """shape(装载行)→ 同意指纹的输入(确认提交面:指纹与跨环境判定
     共用同一份,模板环境只解析一次)。装袋只有一处
-    (:mod:`integration_context`)。``exec_config``(0072)= 绑定解析出的
-    指纹组块(:func:`exec_config.fingerprint_block`;无配置 = None)。
-    别名查询失败向上抛(确认面 503 口径)。"""
+    (:mod:`integration_context`)。``exec_config``(0072)= 订阅生效配置的
+    指纹组块(:attr:`integration_context.SubscriptionContext.block`;无
+    配置 = None);``participants`` = 同一份里的参与者组块。别名查询失败
+    向上抛(确认面 503 口径)。"""
     from . import integration_context as _ic
 
     return await _ic.consent_inputs_of_shape(
-        db, tpl, scen, shape, exec_config=exec_config)
+        db, tpl, scen, shape, exec_config=exec_config,
+        participants=participants)
 
 
 async def confirmation_fingerprint(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
     exec_config: dict | None = None,
+    participants: dict | None = None,
 ) -> str:
     """shape(装载行)→ 同意指纹(订阅摘要 / 重确认 / 派发前三个
     计算点同一算法;输入由 :func:`confirmation_inputs` 一处装齐)。
-    ``exec_config``(0072)= 绑定解析出的指纹组块
-    (:func:`exec_config.fingerprint_block`;无配置 = None)。别名
-    查询失败向上抛(确认面 503 口径)。"""
-    inputs = await confirmation_inputs(db, tpl, scen, shape, exec_config)
+    ``exec_config`` / ``participants`` 同 :func:`confirmation_inputs`。
+    别名查询失败向上抛(确认面 503 口径)。"""
+    inputs = await confirmation_inputs(
+        db, tpl, scen, shape, exec_config, participants)
     return inputs.fingerprint()
 
 
@@ -1086,8 +1100,12 @@ async def refresh_consent_fingerprint(
     确认值与内容都不变时的同值重封口径(测试/维护场景:模板行被
     移动等管理写之后,模拟「同会话重新确认」把闸面喂到指纹匹配,
     以验证**指纹之外**的独立闸,如 §11.5 派发前同区核对)。确认写面
-    的正规入口是 subscribe —— 本函数不改变确认语义,只按现值重算。
+    的正规入口是 subscribe —— 本函数不改变确认语义,只按现值重算:
+    执行配置与参与者两个组块按派发同一个解析取(台账 §3.159),重封
+    出来的指纹与派发前重算的同值。
     """
+    from . import integration_context as _ic
+
     scheme = await _scheme_of_subscription(db, scen, sub)
     scheme_payload, bindings, row_dict, _ = \
         await _exec_shape_of_scheme(db, scen, scheme)
@@ -1095,7 +1113,13 @@ async def refresh_consent_fingerprint(
         confirmation=confirmation_of_subscription(sub), scheme=scheme,
         scheme_payload=scheme_payload, bindings=bindings,
         row_dict=row_dict, dataset_name=None)
-    fp = await confirmation_fingerprint(db, tpl, scen, shape)
+    sub_ctx = await _ic.resolve_subscription_context(
+        db, scen, holder_id=sub.holder_id,
+        exec_config_id=sub.exec_config_id, scheme=scheme, bindings=bindings,
+        config_project_id=tpl.project_id)
+    fp = await confirmation_fingerprint(
+        db, tpl, scen, shape, exec_config=sub_ctx.block,
+        participants=sub_ctx.participants)
     sub.consent_fingerprint = fp
     sub.consented_at = _now()
     return fp
@@ -1105,6 +1129,7 @@ async def subscription_view(
     db, tpl: IntegrationTask, scen: ComposerScenario,
     shape: ConfirmationShape,
     exec_config: dict | None = None,
+    participants: dict | None = None,
 ) -> tuple[dict, ConsentInputs]:
     """订阅确认摘要(W0a③ + 0071):只暴露执行所需结构信息(步骤
     系统·方法·只读标记、凭证别名、服务地址、数据集名、cron),不含
@@ -1127,7 +1152,8 @@ async def subscription_view(
     地方(跨环境判定)直接拿它,不再解析第二遍。
     """
     aliases = await _auth_aliases_of(db, scen.payload, shape.bindings)
-    inputs = await confirmation_inputs(db, tpl, scen, shape, exec_config)
+    inputs = await confirmation_inputs(
+        db, tpl, scen, shape, exec_config, participants)
     fp = inputs.fingerprint()
     meta_plate = (((definition_from_payload(scen.payload) or {}).get("meta") or {})
                   .get("plate") or {})

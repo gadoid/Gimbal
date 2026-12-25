@@ -86,7 +86,8 @@ class ExecConfigChoice:
     participants: dict[str, dict[str, str]] = field(default_factory=dict)
     # 行的归属层(Q04 方案固定配置):personal = 个人行 / project = 项目行
     scope: str = "project"
-    # 行的修订号与执行投影(与订阅确认指纹同一个块,见 fingerprint_block)。
+    # 行的修订号与执行投影(与订阅确认指纹同一个块,见
+    # choice_fingerprint_block)。
     # 与上面的内容出自**同一次读行**:执行上下文快照记的就是装载时消费
     # 的那一版,不另查第二遍(第二十七轮评审 P1-01 —— 派发期间配置被改,
     # 二次读到的修订 / 投影与单元实际用的内容对不上)。None = 没有行
@@ -316,28 +317,15 @@ def execution_projection(row: ExecConfig) -> dict:
     return {"systems": systems}
 
 
-def fingerprint_block(row: ExecConfig) -> dict:
-    """指纹的执行配置组块(计划切片 2):投影 + **revision**;不含
-    configId/name/is_default —— 重绑到投影与版本均相同的行指纹不变
-    (只记审计),设默认不推进版本、订阅不被迫重新确认。"""
-    return {"revision": int(row.revision or 0),
-            "projection": execution_projection(row)}
-
-
-async def bindable_config(
-    db: AsyncSession, holder_id: int, project_id: int | None,
-    config_id: int | None,
-) -> tuple[ExecConfig | None, dict | None]:
-    """§11.5 订阅绑定的解析(确认面与派发面同一实现):规则同
-    :func:`resolve_config_row`(个人行归 holder 本人、项目行归模板
-    项目且当前有 use 面;未显式 → 项目默认,同样 fail-closed)。
-    返回 ``(row, fingerprint_block)``;row=None = 无配置(无默认行/无
-    项目语境)。失败 → :class:`ExecConfigNotFound`,调用方按面映射
-    (确认面 404,派发面暂停 precheck_config)。"""
-    row = await resolve_config_row(db, holder_id, project_id, config_id)
-    if row is None:
-        return None, None
-    return row, fingerprint_block(row)
+def choice_fingerprint_block(choice: ExecConfigChoice) -> dict:
+    """指纹的执行配置组块(计划切片 2):投影 + **revision**;不含 configId /
+    name / is_default —— 重绑到投影与版本均相同的行指纹不变(只记审计),
+    设默认不推进版本、订阅不被迫重新确认。入参是摊平后的选择:修订号与
+    投影随行带出(同一次读行),订阅确认摘要 / 确认提交 / 派发前 / 收口
+    重算四个面都从 ``integration_context.SubscriptionContext.block`` 取
+    这一块,不另读行。"""
+    return {"revision": int(choice.revision or 0),
+            "projection": choice.projection}
 
 
 class ExecConfigRevisionConflict(Exception):

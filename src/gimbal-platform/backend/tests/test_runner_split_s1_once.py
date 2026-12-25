@@ -291,7 +291,9 @@ async def test_consent_inputs_wiring(monkeypatch):
         (payload, sp, row_dict, conf["triggerCron"], sent["U"]),
         {"alias_creds": sent["C"], "slot_bindings": sent["S"],
          "scheme_identity": sent["I"], "target_identity": sent["T"],
-         "confirmation": conf, "exec_config": xblock})
+         "confirmation": conf, "exec_config": xblock,
+         # 参与者组块(台账 §3.159 D3):没给 = None,投影不带这个键
+         "participants": None})
 
     # 环境与地址由调用方传入(派发段在原位置解析):不再解析,原样落袋
     got.clear()
@@ -315,3 +317,18 @@ async def test_consent_inputs_wiring(monkeypatch):
     assert got["_slot_bindings_of"] == ((db, tpl, scen, sp, row_dict), {})
     assert got["_scheme_identity_of"] == ((db, scheme), {})
     assert inputs.confirmation is conf and inputs.exec_config is xblock
+
+    # 参与者组块原样落袋(声明了参与者的订阅才有):模板环境按映射后的
+    # 条目折(台账 §3.159 D4),指纹输入里带的是同一个组块
+    got.clear()
+    pblock = {"p-x-svc": "entry-b"}
+    inputs = await _ic.consent_inputs(
+        db, tpl, scen, scheme=scheme, scheme_payload=sp, bindings=bindings,
+        row_dict=row_dict, confirmation=conf, exec_config=xblock,
+        participants=pblock)
+    assert inputs.participants is pblock
+    env_kw = got["_template_env"][1]
+    assert "p-x-svc" not in env_kw["identity_names"]      # 声明里没有它
+    got.clear()
+    inputs.fingerprint()
+    assert got["consent_fingerprint_of"][1]["participants"] is pblock

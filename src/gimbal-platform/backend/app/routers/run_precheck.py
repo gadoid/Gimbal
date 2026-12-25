@@ -64,10 +64,10 @@ _INBOUND_CONTEXT_FIELDS = (
 # _precheck_one)与它共用那里的分类私有函数。下面两个名字原位别名保留:
 # 既有测试桩点(test_identity_circled_gate 等)从本模块取。
 from ..services.run_gate import (
+    AddressLookupFailed,
     _gate_classify_identities,
     _gate_unbound_services,
     _token_faces_of,
-    AddressLookupFailed,
 )
 from ..services.run_gate import PrecheckGateError as PrecheckGateError
 from ..services.run_gate import precheck_hard_gate as precheck_hard_gate
@@ -614,13 +614,10 @@ async def _resolve_context_for_precheck(
     会拒的,``early`` 里带同一个码,其余检查不进行。"""
     from ..schemas.scenario_composer import scrub_retired_bindings
     from ..services.execution_context import (
-        ComboMissing,
-        ParticipantBindingStale,
-        ParticipantLabelClash,
-        ParticipantOverrideInvalid,
+        CONTEXT_ERRORS,
+        context_error_of,
         resolve_effective_context,
     )
-    from ..services.service_aliases import BindingAliasInvalid
     request_bindings = (
         {k: b.model_dump(by_alias=True)
          for k, b in item.service_bindings.items()}
@@ -639,34 +636,16 @@ async def _resolve_context_for_precheck(
             participant_overrides=(
                 [o.model_dump() for o in item.participant_overrides]
                 if item.participant_overrides else None))
-    except ExecConfigNotFound as e:
-        return None, _unrunnable(item, exec_config_error={
-            "code": "exec_config_not_found", "message": str(e)})
-    except BindingAliasInvalid as e:
+    except CONTEXT_ERRORS as e:
+        # 码 / 话 / 明细只有一处(execution_context.context_error_of,台账
+        # §3.159);预检面自己只定「进哪个槽」:配置行用不了进 execConfigError
+        # (界面指去执行配置),其余进 contextError(2026-12-15 第二轮评审 P1-03)
+        shape = context_error_of(e)
+        if isinstance(e, ExecConfigNotFound):
+            return None, _unrunnable(item, exec_config_error={
+                "code": shape.code, "message": shape.message})
         return None, _unrunnable(item, context_error={
-            "code": e.code, "message": e.message,
-            "service": e.service, "alias": e.alias})
-    except ComboMissing as e:
-        return None, _unrunnable(item, context_error={
-            "code": "identity_combo_missing", "message": str(e),
-            "comboId": e.combo_id})
-    except ParticipantLabelClash as e:
-        # 声明的参与者标签与登记的身份条目同名:派发与生效预览 409 同码
-        return None, _unrunnable(item, context_error={
-            "code": "participant_label_conflict", "message": str(e),
-            "labels": e.labels})
-    except ParticipantBindingStale as e:
-        # 映射到的条目已不存在 / 已改挂到别的服务:派发、生效预览与令牌面
-        # 409 同码
-        return None, _unrunnable(item, context_error={
-            "code": "participant_binding_stale", "message": str(e),
-            "bindings": e.items})
-    except ParticipantOverrideInvalid as e:
-        # 请求级的临时调整不合法(第三步第三片):派发与生效预览 409 同码,
-        # reason 与明细随带(界面据它定位到是哪一项、哪一条)
-        return None, _unrunnable(item, context_error={
-            "code": "participant_override_invalid", "message": str(e),
-            "reason": e.reason, **e.detail})
+            "code": shape.code, "message": shape.message, **shape.extra})
     # 步骤引用了参与者标签、所选取的执行配置行里没有映射:派发在解析
     # 上下文之后、硬门之前 409 participant_unmapped,这里同位判未过
     # (缺口标签不再报成「条目未登记」)
