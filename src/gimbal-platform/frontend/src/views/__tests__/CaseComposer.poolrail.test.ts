@@ -113,6 +113,16 @@ describe('CaseComposer — 常量池 rail', () => {
     document.body.innerHTML = ''
   })
 
+  it('基本信息直接开始编排，跳到步骤并保留原来的逐步入口', async () => {
+    vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario([]))
+    const w = mountPage()
+    await flushPromises()
+    await w.get('[data-testid="composer-start"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.canvas-shell').exists()).toBe(true)
+    w.unmount()
+  })
+
   it('F9b: 连续「下一步」到步骤④ — rail 消失,panel 转挂 Canvas col-info', async () => {
     vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario([]))
     const w = mountPage()

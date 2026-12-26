@@ -129,6 +129,9 @@
       :project="{ id: projectId }"
       :can-manage="canManageCredential"
       :prefill="credPrefill"
+      :filter-system="typeof route.query.system === 'string' ? route.query.system : ''"
+      :filter-env="typeof route.query.env === 'string' ? route.query.env : ''"
+      @clear-filter="router.replace({ query: { ...route.query, system: undefined, env: undefined } })"
       @prefill-done="onPrefillDone"
     />
   </section>
@@ -205,7 +208,7 @@ const tab = computed<TabKey>(() => {
   return visibleTabs.value[0].key
 })
 function switchTab(key: TabKey): void {
-  void router.replace({ query: { ...route.query, tab: key }, hash: '' })
+  void router.replace({ query: { ...route.query, system: undefined, env: undefined, tab: key }, hash: '' })
 }
 /** 资源检查区「登记凭证」带过来的预填(实例的系统与当前标签):项目凭证
  *  面板挂载后按它打开登记表单(页面稿 P02:根据来源预填系统和环境)。 */

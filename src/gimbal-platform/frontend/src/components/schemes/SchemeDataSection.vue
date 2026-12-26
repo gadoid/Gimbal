@@ -14,7 +14,8 @@
  * 禁用,给一键移除。
  * 编辑保存保留既有 varUnlocks(PUT 整体替换语义;网格内可放开/收回)。
  */
-import { computed, ref } from 'vue'
+import { vLocateRow } from '@/utils/run-conflicts'
+import { computed, onMounted, ref } from 'vue'
 import type { DataSetRow, DataSetSummary } from '@/types/scenario-composer'
 import { createDataSet, updateDataSet, getDataSet } from '@/api/scenario-composer'
 import { deriveVarColumns, deadKeysOf, exportColumnOrder, type GridColumn } from '@/utils/dataset-grid'
@@ -31,6 +32,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 type Sel = { datasetId: string; rowIndexes?: number[] }
 
 const props = defineProps<{
+  locate?: { datasetId: string; row: number; edit: boolean } | null
   modelValue: Sel[]
   dataSets: DataSetSummary[]
   scenarioId: string
@@ -116,7 +118,19 @@ function openCreate() {
   dialogOpen.value = true
 }
 
-async function openEdit(d: DataSetSummary) {
+const focusRow = ref<number>()
+onMounted(() => {
+  const target = props.locate
+  if (!target) return
+  const data = props.dataSets.find(d => d.datasetId === target.datasetId)
+  if (!data || !isSelected(target.datasetId) || !rowsOf(data).includes(target.row)) {
+    toast.warning('方案中的冲突行已变化，请重新检查')
+    return
+  }
+  if (target.edit) void openEdit(data, target.row)
+})
+async function openEdit(d: DataSetSummary, row?: number) {
+  focusRow.value = row
   mode.value = 'edit'
   editingId.value = d.datasetId
   formName.value = d.name || d.datasetId
@@ -289,7 +303,9 @@ async function submit() {
         </label>
         <div v-if="isSelected(d.datasetId)" class="row-picks">
           <!-- rowsOf 已是 0 基索引数组,v-for 取数组值后直接用 r(原稿 i-1 会错位成 -1,0,1) -->
-          <label v-for="r in rowsOf(d)" :key="r" class="row-pick">
+          <label v-for="r in rowsOf(d)" :key="r" class="row-pick"
+            :class="{ 'is-target': locate?.datasetId === d.datasetId && locate.row === r }"
+            v-locate-row>
             <input type="checkbox" :checked="rowChecked(d.datasetId, r)"
               @change="toggleRow(d.datasetId, r, ($event.target as HTMLInputElement).checked)" />
             行{{ r }}
@@ -322,6 +338,7 @@ async function submit() {
           <div v-if="loadingExisting" class="slib-loading">载入中…</div>
           <DataSetGridEditor
             v-else
+            :focus-row="mode === 'edit' ? focusRow : undefined"
             v-model:rows="workingRows"
             v-model:var-unlocks="workingVarUnlocks"
             :scenario-id="scenarioId"
@@ -372,6 +389,7 @@ async function submit() {
 </template>
 
 <style scoped>
+.row-pick.is-target { outline: 2px solid var(--sl-accent); }
 .acct-badge { font-size: 0.7rem; padding: 0 0.375rem; border-radius: 62.4375rem; background: rgb(var(--proof-rgb-primary) / 8%); color: var(--proof-hover); border: 1px solid rgb(var(--proof-rgb-primary) / 25%); }
 /* 分区卡片:对齐平台卡片体系(CaseDataSetsList .card / 编辑器 .meta) */
 .wb-section {

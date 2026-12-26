@@ -3661,6 +3661,7 @@ describe('CaseComposerCanvas — description 取 plate(问题2)', () => {
       const added = updates.at(-1)?.[1]
       expect(added).toBeTruthy()
       expect(added!.description).toBe('创建订单')
+      expect(added!.call?.service).toBe('fin-service')
       w.unmount()
     } finally {
       vi.mocked(getFullEndpoint).mockImplementation(origImpl)

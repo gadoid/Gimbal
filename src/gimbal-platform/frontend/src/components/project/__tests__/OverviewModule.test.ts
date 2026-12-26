@@ -20,8 +20,14 @@ vi.mock('@/api/projects', () => ({
   listMyJoinRequests: vi.fn().mockResolvedValue([]),
   getProject: vi.fn().mockResolvedValue(
     { id: 5, name: '交易业务系统', kind: 'normal', description: '', memberCount: 0 }),
+  getInstanceCredentialMatches: vi.fn().mockResolvedValue({ instances: [
+    { system: 'fin', projectCredentials: [] }, { system: 'erp', projectCredentials: [{}] },
+  ] }),
   listMembers: vi.fn().mockResolvedValue([]),
   listProjectBindings: vi.fn().mockResolvedValue({ items: [] }),
+}))
+vi.mock('@/api/execConfigs', () => ({
+  listProjectExecConfigs: vi.fn().mockResolvedValue([{ name: '标准回归', isDefault: true }]),
 }))
 vi.mock('@/api/executions', () => ({ listExecutions: vi.fn() }))
 // 收藏 ☆ 走 useUserPreference(钉住的项目存服务端):接口不出测试
@@ -112,6 +118,20 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = null
   vi.useRealTimers()
+})
+
+it('执行准备按默认环境汇总项目池缺口，链接带上缺失的系统和环境', async () => {
+  const w = await mountModule()
+  await w.setProps({ context: { ...ctx(),
+    capabilities: { project_exec_config: true, project_credential_pool: true },
+    configuration: { defaultEnvironmentId: 3, defaultEnvironmentName: 'SIT' },
+  } })
+  await flushPromises()
+  const section = w.get('[data-testid="project-readiness"]')
+  expect(section.text()).toContain('标准回归')
+  expect(section.text()).toContain('最近检查')
+  expect(section.text()).toContain('1 个系统')
+  expect(section.get('a[href*="credentials"]').attributes('href')).toContain('system=fin&env=3')
 })
 
 describe('数据源与时间窗', () => {

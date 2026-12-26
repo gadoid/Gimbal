@@ -6728,6 +6728,17 @@
             ],
             "title": "Repairrevision"
           },
+          "resourceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resourceversion"
+          },
           "scenarioId": {
             "title": "Scenarioid",
             "type": "string"
@@ -9089,6 +9100,18 @@
               }
             ],
             "title": "Execconfigmode"
+          },
+          "expectedResourceVersion": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedresourceversion"
           },
           "expectedRevision": {
             "anyOf": [

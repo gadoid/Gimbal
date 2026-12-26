@@ -217,20 +217,28 @@
       <div class="c-card-head">
         <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="M2 8h20M8 2v20"/></svg>
         <div>
-          <h3>服务范围</h3>
-          <p class="c-head-desc">先选服务、再选实例(服务×环境);调用身份在下方「凭证与调用身份」映射</p>
+          <h3>服务与参与者</h3>
+          <p class="c-head-desc">步骤和前后置操作决定依赖。下方可补选实例，环境标签仅标记范围，实际匹配以调试条件为准。</p>
         </div>
       </div>
 
+      <ServiceRequirements :services="stepServiceKeys ?? []" :auth="stepAuthRefs ?? []"
+        :hooks="[setupList, teardownList]" :overview="overview" :debug="debug"
+        :participants="participantRows" @adjust="emit('adjust', $event)"
+        @pick="openPicker" />
+      <h4 class="scope-title">服务范围</h4>
       <div v-if="overviewFailed || resolutionFailed" class="svc-degraded" data-testid="cfg-svc-degraded">
         范围事实读取失败 —— 不代表未注册;
         <Button variant="link" size="sm" @click="reloadScopeFacts">重试</Button>
       </div>
-      <div v-if="resolution?.envMixed?.length" class="svc-degraded" data-testid="cfg-svc-env-mixed">
+      <p v-if="debug?.preview.value?.env?.environmentId != null && !debug.stale.value" class="svc-env-line">
+        调试环境 · {{ debug.envNames.value[debug.preview.value.env.environmentId] || '#' + debug.preview.value.env.environmentId }}
+      </p>
+      <div v-else-if="resolution?.envMixed?.length" class="svc-degraded" data-testid="cfg-svc-env-mixed">
         执行标签混拼:{{ resolution.envMixed.join('、') }} —— 派发会 409,请在步骤里统一身份条目的环境
       </div>
       <p v-else-if="resolution?.environment" class="svc-env-line">
-        执行环境:{{ resolution.environment.envName || `#${resolution.environment.envId}` }}
+        场景环境:{{ resolution.environment.envName || `#${resolution.environment.envId}` }}
         ({{ ENV_SOURCE_LABEL[resolution.environment.source] || resolution.environment.source }})
       </p>
 
@@ -253,11 +261,14 @@
               </template>
               <span v-else class="svc-warn">缺地址</span>
             </td>
-            <td>{{ row.identityCount }} 条</td>
+            <td>{{ row.identityCount }} 条
+              <small class="svc-env-line">{{ row.refs.every(isRequired) ? '步骤引用' : row.refs.some(isRequired) ? '含手动添加' : '手动添加' }}</small>
+            </td>
             <td class="svc-cell-x">
               <button type="button" class="svc-x"
                 :data-testid="`cfg-svc-rm-${row.key}`"
-                title="移出范围(注册表事实不变)"
+                :disabled="row.refs.every(isRequired)"
+                :title="row.refs.every(isRequired) ? '步骤仍在引用此实例' : '移出手动添加的实例，保留步骤引用'"
                 @click="removeScopeRefs(row.refs)">×</button>
             </td>
           </tr>
@@ -416,18 +427,20 @@
           <button class="c-kv-del" :data-testid="`cfg-svc-clear-${s.alias}`" @click="removeServiceAt(i)">×</button>
         </div>
       </div>
-    </div>
 
-    <!-- 凭证与调用身份(实例 → 调用身份 → 凭证池映射) -->
-    <UsersCard
-      v-model="local.users"
-      :auth-drafts="authDrafts"
-      :project-id="projectId"
-      :scoped-instances="scopedInstances"
-      @update:auth-drafts="emit('update:authDrafts', $event)"
-      @registry-changed="loadOverview"
-      @remove-instance="removeInstanceGroup"
-    />
+      <!-- 实例与身份映射沿用原有登记和只读权限 -->
+      <UsersCard
+        v-model="local.users"
+        :auth-drafts="authDrafts"
+        :project-id="projectId"
+        :scoped-instances="scopedInstances"
+        :locked="instanceRequired"
+        @update:auth-drafts="emit('update:authDrafts', $event)"
+        @registry-changed="loadOverview"
+        @remove-instance="removeInstanceGroup"
+      />
+
+    </div>
 
     <!-- 参与者(映射来源):场景里的业务角色。步骤在「执行人」里选参与者;「参与者 ×
          服务」的认证标签绑定到哪个身份条目在执行配置里定 —— 换人只改执行配置,
@@ -610,6 +623,10 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
+import ServiceRequirements from './ServiceRequirements.vue'
+import type { ComposerDebug } from '@/composables/useComposerDebug'
+import type { PreviewParticipant } from '@/api/runs'
+import { authRefsOf } from '@/utils/auth-refs'
 import UsersCard from './UsersCard.vue'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -637,6 +654,7 @@ const props = defineProps<{
   authDrafts?: AuthDraftView[]
   projectId?: number | null
   /** 步骤引用键(每步一条,含重复)—— 范围自动收敛的输入(父级 computed) */
+  debug?: ComposerDebug
   stepServiceKeys?: string[]
   /** 每一步声明的身份引用(模板 ∪ call.user;父级 computed)—— 只读:参与者
    *  卡数「有几个步骤引用了它」,移除前据此确认。配置步不改步骤。 */
@@ -647,6 +665,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   'update:modelValue': [ConfigView]
+  adjust: [PreviewParticipant]
   'runEntry': [id: string]
   'update:authDrafts': [AuthDraftView[]]
 }>()
@@ -920,9 +939,21 @@ function groupInScope(
 ): boolean {
   return envs.every((i) => isInScope(service, i.envId))
 }
+const requirementKeys = computed(() => new Set([
+  ...(props.stepServiceKeys ?? []), ...(props.stepAuthRefs ?? []).flat(),
+  ...authRefsOf([setupList.value, teardownList.value]),
+].filter(Boolean)))
+const requiredRefs = computed(() => [...requirementKeys.value]
+  .map(refOfStepKey).filter((r): r is ServiceScopeRef => !!r))
+function isRequired(ref: ServiceScopeRef): boolean {
+  return requiredRefs.value.some((r) => sameRef(r, ref))
+}
+function instanceRequired(inst: ScopedServiceInstanceView): boolean {
+  return inst.envIds.length > 0 && inst.envIds.every((envId) => isRequired({ service: inst.service, envId }))
+}
 function removeScopeRefs(refs: ServiceScopeRef[]): void {
   const drop = new Set(
-    refs.map((r) => `${r.service}:${r.envId ?? 'svc'}`))
+    refs.filter((r) => !isRequired(r)).map((r) => `${r.service}:${r.envId ?? 'svc'}`))
   local.service_scope = (local.service_scope ?? []).filter(
     (r) => !drop.has(`${r.service}:${r.envId ?? 'svc'}`))
 }
@@ -958,7 +989,7 @@ function convergeScope(): void {
   const stored = local.service_scope ?? []
   const merged = stored.filter((r) => r.envId != null)
   let changed = merged.length !== stored.length
-  for (const key of props.stepServiceKeys ?? []) {
+  for (const key of requirementKeys.value) {
     const ref = refOfStepKey(key)
     if (!ref) continue
     if (!merged.some((r) => sameRef(r, ref))) {
@@ -1393,7 +1424,11 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
 .c-page {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.vars-card, .svc-card, .users-card, .are-entry-card, .participants-card { grid-column: 1 / -1; }
+.svc-card { order: -1; }
+.scope-title { font-size: .875rem; font-weight: 600; margin: .75rem 0 .375rem; }
+.svc-x:disabled { opacity: .45; cursor: not-allowed; }
+.users-card { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--c-border); }
+.vars-card, .svc-card, .are-entry-card, .participants-card { grid-column: 1 / -1; }
 @media (max-width: 960px) {
   .c-page { grid-template-columns: 1fr; }
 }

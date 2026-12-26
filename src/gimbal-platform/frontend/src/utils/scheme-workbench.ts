@@ -20,7 +20,7 @@
 import type { PreviewRequest, EffectiveConfigPreview } from '@/api/runs'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import { explicitBindingOf } from '@/utils/run-bindings'
-import { selectedVersion } from '@/utils/run-precheck'
+import { execChoiceToRequest, selectedVersion } from '@/utils/run-precheck'
 
 export type CredentialSource = 'personal' | 'project'
 
@@ -92,6 +92,8 @@ export function buildSchemePreviewBody(args: {
   scenarioId: string | null | undefined
   scheme: SchemeV2
   credentialSource?: CredentialSource
+  execChoice?: string
+  participantOverrides?: PreviewRequest['participantOverrides']
 }): PreviewRequest | null {
   const { scenarioId, scheme } = args
   if (!scenarioId) return null
@@ -106,6 +108,8 @@ export function buildSchemePreviewBody(args: {
     schemeId: scheme.schemeId,
     serviceBindings,
     ...(args.credentialSource ? { credentialSource: args.credentialSource } : {}),
+    ...execChoiceToRequest(args.execChoice ?? ''),
+    ...(args.participantOverrides?.length ? { participantOverrides: args.participantOverrides } : {}),
     ...selectedVersion(scheme),
   }
 }

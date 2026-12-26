@@ -35,6 +35,9 @@ import {
   buildSchemePreviewBody, schemeCarryOver, schemeDuplicateBody, schemeSaveBody,
   type CredentialSource,
 } from '@/utils/scheme-workbench'
+import { stageRun } from '@/utils/run-once'
+import type { ParticipantOverride } from '@/api/runs'
+import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
 import SchemeDataSection from '@/components/schemes/SchemeDataSection.vue'
 import SchemeInjectionSection from '@/components/schemes/SchemeInjectionSection.vue'
@@ -134,7 +137,7 @@ const projectId = computed<number | null>(() => scenario.value?.projectId ?? nul
  *  场景详情没回之前不取(等知道是哪个项目再取一次) */
 const namesProjectId = computed<number | null | undefined>(() =>
   scenario.value ? (scenario.value.projectId ?? null) : undefined)
-const { nameOf: execConfigNameOf, originOf: execConfigOriginOf } = useExecConfigNames(namesProjectId)
+const { nameOf: execConfigNameOf, originOf: execConfigOriginOf, personal, project } = useExecConfigNames(namesProjectId)
 
 // ── 参与者与组合(第三步第四片 P10,台账 §3.155)──────────────────────
 /** 场景声明的参与者(config.participants):装配体的 draft 是唯一来源 */
@@ -144,6 +147,28 @@ const participantDecls = computed<ScenarioParticipant[]>(
 /** 凭证来源(与运行弹窗同一个选择):场景在项目里才可选;参与者区与生效
  *  预览共用这一个值 —— 同一次解析不换池。 */
 const credentialSource = ref<CredentialSource>('personal')
+const execChoice = ref('')
+const overrides = ref<ParticipantOverride[]>([])
+function resetTemporary() {
+  execChoice.value = ''
+  overrides.value = []
+}
+watch(() => [selected.value?.schemeId, selected.value?.schemeUid, selected.value?.revision] as const,
+  (next, prev) => { if (next.some((v, i) => v !== prev[i])) resetTemporary() })
+
+function runSelected() {
+  const scheme = selected.value
+  if (!scheme || dirty.value || selectedBlocked.value || !canRun.value) return
+  const schemeId = scheme.schemeId
+  let url = composerRunSchemeUrl(scenarioId, schemeId, { credentialSource: credentialSource.value })
+  if (execChoice.value || overrides.value.length) {
+    url += '&runOnce=' + stageRun({
+      scenarioId, schemeId, schemeUid: scheme.schemeUid, revision: scheme.revision,
+      execChoice: execChoice.value, overrides: overrides.value,
+    })
+  }
+  void router.push(url)
+}
 
 /** 选中方案的待修复态(组合依赖失效):看已保存的那一行 —— 修复命令作用在
  *  它的修订上;待修复的方案不能运行(预检、派发都拒),也不发预览。 */
@@ -211,7 +236,7 @@ const identitySource = ref('')
  *  页;否则场景在项目里去项目的执行配置模块,没有项目(或模块不可见)去
  *  个人配置页。走 router.push —— 离开保护照常拦未保存的修改。 */
 const execManageUrl = computed(() => {
-  const pinned = selected.value?.execConfigId ?? null
+  const pinned = execChoice.value ? Number(execChoice.value) : selected.value?.execConfigId ?? null
   if (pinned != null && execConfigOriginOf(pinned) === 'personal') return '/profile/exec-configs'
   if (projectId.value != null && projectCtx.value != null
       && moduleVisible('exec-configs', projectCtx.value.capabilities)) {
@@ -284,13 +309,14 @@ const previewBody = computed(() => (selected.value
   ? buildSchemePreviewBody({
     scenarioId,
     scheme: selected.value,
+    execChoice: execChoice.value, participantOverrides: overrides.value,
     credentialSource: projectId.value != null ? credentialSource.value : undefined,
   })
   : null))
 /** EffectivePreviewDialog 只在挂载与 open 变真时解析,不监听这些 prop ——
  *  方案 / 修订 / 凭证来源变了就重挂。 */
 const previewKey = computed(() =>
-  `${selected.value?.schemeId ?? ''}:${selected.value?.revision ?? ''}:${credentialSource.value}`)
+  JSON.stringify(previewBody.value))
 /** 环境名:预览第一次展开时取一次(取不到 → 预览里按「环境 #id」点名) */
 const envNames = ref<Record<number, string>>({})
 let envLoaded = false
@@ -652,8 +678,7 @@ async function onDeleteDataSet(datasetId: string) {
               <Button v-if="canRun" data-testid="run-scheme"
                 :disabled="dirty || selectedBlocked"
                 :title="selectedBlocked ? '方案待修复,先修复再运行' : '先保存再运行'"
-                @click="router.push(composerRunSchemeUrl(scenarioId, draft.schemeId,
-                  { credentialSource }))">▶ 运行此方案</Button>
+                @click="runSelected">▶ 运行此方案</Button>
             </div>
           </header>
 
@@ -689,6 +714,9 @@ async function onDeleteDataSet(datasetId: string) {
                 v-if="!draft.isDefault"
                 v-model="draft.dataSetSelection"
                 :data-sets="dataSets"
+                :locate="route.query.scheme === draft.schemeId && typeof route.query.dataset === 'string'
+                  && typeof route.query.row === 'string' && /^\d+$/.test(route.query.row)
+                  ? { datasetId: route.query.dataset, row: Number(route.query.row), edit: canEdit } : null"
                 :scenario-id="scenarioId"
                 :config-vars="configVars"
                 :var-locks="varLocks"
@@ -723,7 +751,21 @@ async function onDeleteDataSet(datasetId: string) {
                是执行配置(页面稿:编辑跳转 P05)。组合卡是方案字段,进禁用容器 -->
           <section class="wb-group" data-testid="scheme-group-participants">
             <h4 class="group-title">参与者与组合</h4>
+            <div v-if="canRun && !selectedBlocked" class="flex flex-wrap items-center gap-2 text-xs">
+              <label>本次执行配置
+                <ExecConfigPicker v-model="execChoice" :personal="personal" :project="project"
+                  :pinned="selected.execConfigId != null ? { id: selected.execConfigId, name: execConfigNameOf(selected.execConfigId) } : null"
+                  testid="scheme-temporary-config" />
+              </label>
+              <template v-if="execChoice || overrides.length">
+                <span>仅预览和本次运行使用，保存方案不会写入，切换或更新方案后清除。</span>
+                <button type="button" class="underline" data-testid="scheme-reset-temporary" @click="resetTemporary">全部恢复</button>
+              </template>
+            </div>
             <SchemeParticipantsSection
+              v-model:overrides="overrides"
+              :exec-choice="execChoice"
+              :can-adjust="canRun"
               v-model:credential-source="credentialSource"
               :scenario-id="scenarioId"
               :scheme="selected"
@@ -797,6 +839,9 @@ async function onDeleteDataSet(datasetId: string) {
               :scheme-id="previewBody.schemeId"
               :service-bindings="previewBody.serviceBindings"
               :credential-source="previewBody.credentialSource"
+              :exec-config-id="previewBody.execConfigId"
+              :exec-config-mode="previewBody.execConfigMode"
+              :participant-overrides="previewBody.participantOverrides"
               :expected-revision="previewBody.expectedRevision"
               :expected-scheme-uid="previewBody.expectedSchemeUid"
               :env-names="envNames"

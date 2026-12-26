@@ -451,11 +451,12 @@ async function selectEndpoint(ep: CatalogRow) {
   selectedFull.value = null
   detailLoading.value = true
   try {
-    selectedFull.value = await getFullEndpoint(ep.id)
+    const full = await getFullEndpoint(ep.id, props.plateRefOf?.(ep.system))
+    if (selectedId.value === ep.id) selectedFull.value = full
   } catch (e) {
     toast.error('加载接口详情失败: ' + (e as Error).message)
   } finally {
-    detailLoading.value = false
+    if (selectedId.value === ep.id) detailLoading.value = false
   }
 }
 
@@ -463,7 +464,9 @@ async function selectEndpoint(ep: CatalogRow) {
 const selected = computed(() => {
   if (!selectedId.value) return null
   if (selectedFull.value && selectedFull.value.id === selectedId.value) {
-    return selectedFull.value
+    // 保留目录行的服务键，画布与同修订详情核对，冲突再请用户选择。
+    const row = all.value.find(e => e.id === selectedId.value)
+    return { ...row, ...selectedFull.value, catalogService: row?.service }
   }
   return all.value.find(e => e.id === selectedId.value) || null
 })

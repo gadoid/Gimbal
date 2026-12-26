@@ -227,6 +227,7 @@ export const ERROR_CODES = {
   "row_index_out_of_range": true,
   "run_options_step_from_unsupported": true,
   "run_options_subscribe_unsupported": true,
+  "run_resources_changed": true,
   "run_scheme_default_protected": true,
   "run_scheme_exec_config_not_found": true,
   "run_scheme_exec_config_scope_mismatch": true,

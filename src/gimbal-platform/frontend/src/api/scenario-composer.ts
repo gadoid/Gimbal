@@ -407,6 +407,7 @@ export interface RunOverlay {
 
 /** 执行配方(recipe):Case 层解散后 RunRequest 即配方本身,直接挂 scenario */
 export interface RunRequest {
+  expectedResourceVersion?: string
   scenarioId: string
   /** 执行指令(M2 RunOptions 生成物形状,W19):stepTo/nRuns/parallel/
    *  debug 四个顶层平铺键退役,统一收进 runOptions(内层键 snake_case,
@@ -773,6 +774,7 @@ export interface PrecheckItem {
 
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
 export interface PrecheckResult {
+  resourceVersion?: string | null
   scenarioId: string
   schemeId: string
   /** false = 场景不可读/不存在(不泄露存在性);此时其余字段无意义 */

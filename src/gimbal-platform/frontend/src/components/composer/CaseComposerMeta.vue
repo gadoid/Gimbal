@@ -23,6 +23,7 @@
             <template v-else>scenarioId 由顶层 definition.scenarioId 管理 (新建时设定, 顶部 crumb 可见)</template>
           </p>
         </div>
+        <slot />
       </div>
       <div class="c-form">
         <div class="mf-item"><span class="mf-label">名称 *</span>

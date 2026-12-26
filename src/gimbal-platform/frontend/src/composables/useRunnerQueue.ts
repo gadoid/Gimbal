@@ -5,6 +5,7 @@
  * 三样都是视图侧的选择:整批共用的执行配置(换选择整队重跑预检)、入队时
  * 场景名的出处(选择器列表)、全部发起成功后的去向(跳批次页)。
  */
+import { conflictRows, type ConflictRow } from '@/utils/run-conflicts'
 import { computed, ref, toRaw, watch, type Ref } from 'vue'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -35,6 +36,7 @@ export interface QueueItem {
   name: string
   schemes: SchemeV2[]
   schemeId: string
+  conflicts?: ConflictRow[]
   precheck: PrecheckResult | null
   prechecking: boolean
   /** 预检请求序号(台账 §3.88 做法):换方案、换执行配置都会重跑预检,
@@ -185,6 +187,7 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     const body = precheckBodyOf(target, cfgId)
     const key = precheckKeyOf(target, body)
     if (target.precheckKey === key && (target.precheck || target.prechecking)) return Promise.resolve()
+    target.conflicts = []
     target.precheckKey = key
     target.precheck = null
     target.prechecking = true
@@ -290,6 +293,8 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     const payload = item.payload && isCustomized(item) ? item.payload : null
     if (payload) {
       const parts: string[] = []
+      const adjusted = payload.opts.participantOverrides?.length
+      if (adjusted) parts.push('临时调整 ' + adjusted + ' 项')
       parts.push(payload.selection.length ? `${payload.selection.length} 数据集` : '基线')
       if (payload.opts.nRuns && payload.opts.nRuns !== 1) parts.push(`${payload.opts.nRuns} 次`)
       if (payload.opts.parallel && payload.opts.parallel > 1) parts.push(`并发 ${payload.opts.parallel}`)
@@ -456,6 +461,7 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
   function isCustomized(item: QueueItem): boolean {
     if (item.credentialSource === 'project') return true
     if (!item.payload) return false
+    if (item.payload.opts.participantOverrides?.length) return true
     const scheme = item.schemes.find((s) => s.schemeId === item.schemeId)
     if (scheme && !scheme.isDefault) return false
     return valueKeyOf(item.payload.opts) !== valueKeyOf(schemeLevelOf(item).opts)
@@ -582,6 +588,8 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
           // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
           ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
           ...selectedVersion(item),
+          ...(item.precheck?.resourceVersion
+            ? { expectedResourceVersion: item.precheck.resourceVersion } : {}),
           batchId,
         }),
       }
@@ -609,6 +617,10 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
         // 不再可跑;同时重取一份方案挂到条上(确实不同才算)。重取不到也按
         // 「方案与入队时不同」说(键是「重新获取方案」);重取到的一份其实没变、
         // 重跑的预检也通过了,照一般失败报,不吞
+        if (e instanceof ApiError && e.code === 'participant_override_conflict') {
+          reactiveItemOf(entry.item).conflicts = conflictRows(e.detail)
+        }
+        if (e instanceof ApiError && e.code === 'run_resources_changed') await retryPrecheck(entry.item)
         if (isStaleSchemeRejection(e)) {
           await Promise.all([retryPrecheck(entry.item), refetchFreshSchemes(entry.item)])
           if (entry.item.freshSchemes || hasStalePrecheck(entry.item)) {

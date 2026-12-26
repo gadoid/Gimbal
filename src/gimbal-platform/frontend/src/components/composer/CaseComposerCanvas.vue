@@ -14,6 +14,15 @@
       @back="subView = null"
     />
 
+    <Dialog :open="!!pendingService" @update:open="(v) => { if (!v) pendingService = null }">
+      <DialogContent class="max-w-[28rem]">
+        <DialogHeader><DialogTitle>确认接口的基础服务</DialogTitle></DialogHeader>
+        <p>接口 {{ pendingService?.step.endpoint }} 的服务信息不唯一，请选择后再加入步骤。</p>
+        <Button v-for="svc in pendingService?.options" :key="svc" variant="outline"
+                data-testid="endpoint-service-choice" @click="confirmService(svc)">{{ svc }}</Button>
+      </DialogContent>
+    </Dialog>
+
     <!-- 注册表降级/截断横幅(FE-02;2c):读取失败 ≠ 无已登记条目 -->
     <div v-if="registryDegraded" class="registry-banner" data-testid="registry-degraded">
       ⚠ 身份条目注册表读取失败 ——「已登记」标记与 ⓘ 选择器不可用,不代表没有已登记条目。
@@ -198,7 +207,7 @@
                 data-testid="exec-select"
                 :disabled="!stepService(currentStep)"
               >
-                <option value="">{{ executorLiteral ? '自带凭证(请求头里手写的,不在这里管)' : '未指定(不带身份)' }}</option>
+                <option value="">{{ executorLiteral ? '自带凭证(请求头里手写的,不在这里管)' : allowsAnonymous ? '无需认证' : '未指定(不带身份)' }}</option>
                 <option v-if="executor.kind === 'conflict'" :value="EXEC_CONFLICT" data-testid="exec-opt-conflict">
                   两处身份对不上 —— 重新选择
                 </option>
@@ -2399,7 +2408,7 @@ const svcUrlHint = computed(() => {
 function onServiceRefChange(step: StepView, value: string) {
   if (value === '__create__') {
     emit('manageScope')
-    toast.info('在配置页的「服务范围 / 凭证与调用身份」新建实例或调用身份')
+    toast.info('在配置页的「服务与参与者」新建实例或调用身份')
     return
   }
   if (value === '__manage__') { emit('manageScope'); return }
@@ -2465,6 +2474,10 @@ const executorLiteral = computed(() => {
   return Object.entries(headers).some(([k, v]) => k.toLowerCase() === 'authorization'
     && String(v ?? '').trim() !== '' && wholeAuthName(v) === null)
 })
+// 只有接口契约明确允许且没有手写或额外身份引用时，才能声称无需认证。
+const allowsAnonymous = computed(() => currentFull.value?.binding?.auth === 'none'
+  && !executorLiteral.value && !executor.value.extras.length
+  && !registeredByName.value.has(stepService(currentStep.value)))
 const executorModel = computed({
   get: () => executor.value.kind === 'participant'
     ? `p:${executor.value.key}${executorRebind.value ? EXEC_REBIND : ''}`
@@ -2845,14 +2858,31 @@ function buildInitialStrategies(full: EndpointFullView | undefined): StrategyVie
  * = 规范目录名);任何 plate 拉取驱动的回写不得再触碰该字段 — 它是用户
  * 引用键(可为别名全串),step.endpoint 才是目录锚点(M3)。
  */
-async function onAddEndpoint(ep: any) {
-  if (!ep) return
+const pendingService = ref<{ step: StepView; name: string; options: string[] } | null>(null)
+function confirmService(service: string) {
+  const pending = pendingService.value
+  if (!pending || !pending.options.includes(service)) return
+  pendingService.value = null
+  appendEndpoint(pending.step, pending.name, service)
+}
+function appendEndpoint(step: StepView, name: string, service: string) {
+  stepCall(step)!.service = service
+  local.push(step)
+  orch.steps.push({ enabled: true, name })
+  activeStepIdx.value = local.length - 1
+  subView.value = null
+  void nextTick(() => execSelectEl.value?.focus())
+  toast.success('已加入步骤 ' + name + ' · ' + service)
+}
+
+async function onAddEndpoint(ep: Pick<EndpointFullView, 'id' | 'name'> & Partial<EndpointFullView> & { catalogService?: string }) {
+  if (!ep || adding.value) return
   adding.value = true
   try {
     // 拉 plate /api/endpoint/{id}/full 取字段契约 + 策略原料
     // (assertable 面 / success_criteria);失败仍以原始信息加入
     // (用户投诉过的"裸 JSON"兜底)。
-    const full = await ensureEndpointFull(ep.id)
+    const full = await ensureEndpointFull(ep.id, { ref: props.plateRefOf?.(ep.system || ep.id.split('.')[0]) })
     if (!full) toast.warning('拉取完整接口定义失败, 仍以原始信息加入')
     // 预填面:解析态 != carry 的浅层叶子(新步骤零增量 → 读共识默认);
     // 深层/数组子孙不落库(D7:深层默认只展示,防挡 carry 整包注入,
@@ -2866,7 +2896,7 @@ async function onAddEndpoint(ep: any) {
     // protocol/method/path/timeout/binding headers 等 binding 派生字段
     // 不落库(存储出现即 plate 重投影拒收),展示经投影查询(4.8),
     // 执行由 /convert 重投影(4.5)。
-    const pathTpl: string = ep.binding?.path || ep.path || ''
+    const pathTpl: string = full?.binding?.path || ep.binding?.path || ep.path || ''
     const pp: Record<string, string> = {}
     for (const m of pathTpl.matchAll(/\{([A-Za-z0-9_]+)\}/g)) {
       pp[m[1]] = pp[m[1]] ?? ''   // 占位符显式占位,编辑器即取即填
@@ -2878,7 +2908,7 @@ async function onAddEndpoint(ep: any) {
       endpoint: ep.id,
       call: {
         kind: 'call',
-        service: ep.service,
+        service: full?.service || ep.service || '',
         headers: {},
         ...(Object.keys(pp).length ? { path_params: pp } : {}),
       },
@@ -2888,12 +2918,15 @@ async function onAddEndpoint(ep: any) {
       },
       strategy,
     }
-    local.push(newStep)
-    // 同步 orchestration (保持 index 对齐)
-    orch.steps.push({ enabled: true, name: ep.name })
-    activeStepIdx.value = local.length - 1
-    subView.value = null  // 直接落盘, 关闭目录回到画布
-    toast.success(`已加入 step: ${ep.name} (${fields.length} 字段)`)
+    const options = [...new Set([full?.service, ep.service, ep.catalogService].filter((s): s is string => !!s))]
+    const inferred = options.length > 0
+    if (!inferred) options.push(...catalogNames.value)
+    if (!options.length) return toast.warning('接口没有基础服务，请先在服务注册中登记')
+    if (!inferred || options.length > 1) {
+      pendingService.value = { step: newStep, name: ep.name, options }
+      return
+    }
+    appendEndpoint(newStep, ep.name, options[0])
   } finally {
     adding.value = false
   }

@@ -33,6 +33,7 @@ from .test_adhoc_run import _personal, _wait_terminal
 from .test_precheck_dispatch_consistency import (
     SVC,
     _account,
+    _config,
     _default_scheme_id,
     _deploy,
     _env,
@@ -154,6 +155,62 @@ async def test_dispatch_rejects_stale_revision(
             serviceBindings={SVC: {"alias": "t24-a"}}, **extra))
         assert r.status_code == 201, r.text
         await _wait_terminal(r.json()["executionId"])
+
+
+async def test_resource_version_rejects_config_changed_after_precheck(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    from app.models.exec_config import ExecConfig
+
+    h, uid, sid, scheme_id, _env = await _t24_pair(client, "rv_cfg", "sc-rv-cfg")
+    cfg_id = await _config(uid, [{"service": SVC, "aliases": ["t24-a"]}])
+    item = {"scenarioId": sid, "schemeId": scheme_id, "execConfigId": cfg_id,
+            "serviceBindings": {SVC: {"alias": "t24-a"}}}
+    before = await _precheck_item(client, h, item)
+    assert before["schemeValid"], before
+    async with db_module.SessionLocal() as db:
+        cfg = await db.get(ExecConfig, cfg_id)
+        cfg.name = "changed"
+        await db.commit()
+    after = await _precheck_item(client, h, item)
+    assert before["resourceVersion"] != after["resourceVersion"]
+    await _capture_fanout(monkeypatch)
+    for version, status in ((before["resourceVersion"], 409),
+                            (after["resourceVersion"], 201)):
+        r = await client.post("/api/runs", headers=h, json=_run_payload(
+            **item, dataSetIds=[], expectedResourceVersion=version))
+        assert r.status_code == status, r.text
+        if status == 409:
+            assert r.json()["detail"]["code"] == "run_resources_changed"
+        else:
+            await _wait_terminal(r.json()["executionId"])
+
+
+async def test_resource_version_rejects_combo_rebinding(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    from .helpers import default_space_id
+    from .test_upc_m2_domain import _mk_scheme
+
+    h, uid, sid, _, _env = await _t24_pair(client, "rv_combo", "sc-rv-combo")
+    async with db_module.SessionLocal() as db:
+        space = await default_space_id(db, uid)
+    path = f"/api/projects/{space}/account-combos"
+    r = await client.post(path, headers=h, json={
+        "name": "测试组合", "entries": [{"service": SVC, "alias": "t24-a"}]})
+    assert r.status_code == 201, r.text
+    combo_id = r.json()["id"]
+    scheme = await _mk_scheme(client, h, sid, "组合方案", combo_id=combo_id)
+    item = {"scenarioId": sid, "schemeId": scheme}
+    before = await _precheck_item(client, h, item)
+    assert before["schemeValid"], before
+    r = await client.patch(f"{path}/{combo_id}", headers=h, json={
+        "entries": [{"service": SVC, "alias": "t24-b"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["schemes"][0]["comboId"] == combo_id
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        **item, dataSetIds=[], expectedResourceVersion=before["resourceVersion"]))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
 
 
 async def test_preview_rejects_stale_revision(

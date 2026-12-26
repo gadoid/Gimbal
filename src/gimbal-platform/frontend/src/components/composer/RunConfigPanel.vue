@@ -282,7 +282,11 @@
               <span v-else class="gap-mark">未匹配</span>
             </td>
             <td>
-              <span v-if="p.account">{{ p.account.username }}</span>
+              <template v-if="p.account">
+                {{ p.account.username }}
+                <AccountLoginCheck :account-id="p.account.id"
+                  :allowed="credentialSource === 'personal' || probeIds.has(p.account.id)" :pool="credentialSource" :project-id="projectId" />
+              </template>
               <span v-else class="muted">{{ p.identity ? '取不到账户' : '—' }}</span>
             </td>
             <td>
@@ -312,6 +316,7 @@
       <p v-else class="muted small rd-part-note" data-testid="run-participants-none">没有步骤引用场景声明的参与者。</p>
 
       <ParticipantAdjustDrawer
+        :new-tab="!footer"
         :open="adjustTarget !== null"
         :scenario-id="previewScenarioId"
         :scenario-name="scenario?.meta?.name"
@@ -339,6 +344,12 @@
       <div>
         <div class="err-title">运行失败</div>
         <div class="err-msg">{{ lastRunError }}</div>
+        <template v-if="selected && previewScenarioId">
+          <a v-for="(row, i) in conflicts" :key="i" class="rd-link block"
+             :href="conflictUrl(previewScenarioId, selected.schemeId, row)" target="_blank" rel="noopener">
+            定位到 {{ row.datasetId }} 行 {{ row.rowIndex }} · @slot.{{ row.slot }} ↗
+          </a>
+        </template>
         <!-- 第三步第三片(Q05 冲突规则):临时调整与数据行的账号列指到不同的
              身份 —— 后端的话里有两处来源与行位;页内给「恢复」,去掉这次调整
              (或去数据集里改那一行的账号列) -->
@@ -369,7 +380,7 @@
       <div class="rd-precheck-head">
         <span class="rd-precheck-title" :class="`is-${precheckState}`" data-testid="run-precheck-state">
           <template v-if="precheckState === 'checking'">检查中…</template>
-          <template v-else-if="precheckState === 'pass'">检查通过 — 发起会被放行</template>
+          <template v-else-if="precheckState === 'pass'">检查通过 · 结构完整，预检未实际验证登录</template>
           <template v-else-if="precheckState === 'blocked'">检查未过 — 发起会被拦</template>
           <template v-else>检查没完成 — 没有结论,不会发起</template>
         </span>
@@ -378,7 +389,7 @@
         </span>
         <button
           v-if="precheckState !== 'checking'" type="button" class="ghost-btn rd-recheck"
-          data-testid="run-precheck-retry" @click="runPrecheck(true)"
+          data-testid="run-precheck-retry" @click="runPrecheck(true); loadParticipants()"
         >重新检查</button>
         <button
           v-if="schemesStale" type="button" class="ghost-btn rd-recheck"
@@ -501,6 +512,8 @@ import { useRouter } from 'vue-router'
 import { toast } from '@/utils/toast'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
+import { listProjectCredentials } from '@/api/project_credentials'
+import AccountLoginCheck from '@/components/runs/AccountLoginCheck.vue'
 import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
 import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import {
@@ -525,6 +538,7 @@ import {
   type RunnerLineCtx,
 } from '@/views/runner/precheckLines'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
+import { conflictUrl } from '@/utils/run-conflicts'
 import { scenarioSchemesUrl } from '@/utils/links'
 import type { Scenario, DataSetSummary } from '@/types/scenario-composer'
 import type { AssertionEntry, LegacyAssertionEntry } from '@/types/assertion-registry'
@@ -543,6 +557,7 @@ const props = withDefaults(defineProps<{
   dataSets?: DataSetSummary[]
   running?: boolean
   lastRunId?: string | null
+  conflicts?: import('@/utils/run-conflicts').ConflictRow[]
   lastRunError?: string | null
   /** 运行方案(default 置顶由宿主保证) */
   schemes: SchemeV2[]
@@ -550,6 +565,7 @@ const props = withDefaults(defineProps<{
    *  队列条当前的方案,宿主换方案(卡片上的下拉)时 chip 跟随。
    *  null / 不在列表 = 默认方案 */
   initialSchemeId?: string | null
+  stagedScheme?: Pick<import('@/utils/run-once').RunOnce, 'schemeId' | 'schemeUid' | 'revision'> | null
   /** 绑定行 = 声明 ∪ 引用并集(D3);declaredUrl null = 未声明引用行 */
   serviceRows: ServiceRow[]
   /** 平台编排展示名(orchestration.steps[i].name,与 steps 同序) */
@@ -567,6 +583,7 @@ const props = withDefaults(defineProps<{
   /** 右栏内嵌:这条队列项已存的配置(宿主每次换选中条重新挂载本面板并
    *  传入)—— 凭证来源 / 绑定 / 参数 / 调试按键从它取初值,没有的键留在
    *  方案原值;null = 方案原值 */
+  refreshEpoch?: number
   initialOpts?: RunConfirmOpts | null
   /** 第三步第二片:面板里带执行配置选择器(弹层壳开;右栏内嵌不开 —— 整批
    *  共用的配置由执行器启动条持有,经 execConfigId prop 只透传给预览) */
@@ -628,7 +645,7 @@ const credentialSource = ref<'personal' | 'project'>(
  *  identity}],按「键 × 服务」一条;只存在本面板里,随发起或取消清除。声明
  *  排在预检与右栏内嵌的 watch 之前 —— 它们 immediate 的那次同步求值要读它 */
 const participantOverrides = ref<ParticipantOverride[]>(
-  [...(props.initialParticipantOverrides ?? [])])
+  [...(props.initialParticipantOverrides ?? props.initialOpts?.participantOverrides ?? [])])
 
 // ── 执行配置(第三步第二片):清单、方案固定、选择器 ──────────────────
 // 清单只在需要名字时取(选择器 / 结论条):个人面 + 场景所属项目的项目配置。
@@ -706,6 +723,7 @@ const emit = defineEmits<{
       /** 方案版本对(开了预检才带;与预检入参是同一个值) */
       expectedRevision?: number
       expectedSchemeUid?: string
+      expectedResourceVersion?: string
       /** 请求级的临时调整(第三步第三片):与预检、生效预览同一份 */
       participantOverrides?: ParticipantOverride[]
     },
@@ -737,10 +755,23 @@ const selected = computed<SchemeV2 | null>(() =>
   ?? props.schemes[0] ?? null)
 
 function selectScheme(id: string) { selectedId.value = id }
+watch(selectedId, (id, old) => {
+  if (old && id !== old && (!props.footer || props.stagedScheme)) {
+    participantOverrides.value = []
+    if (props.stagedScheme) execChoice.value = EXEC_CHOICE_FOLLOW
+  }
+}, { flush: 'sync' })
 
 // 深链预选(工作台「▶ 运行此方案」):initialSchemeId 在列表中 → 预选;
 // 选中项被删(宿主整表回填收缩)→ 回默认方案。
 watch(() => props.schemes, (list) => {
+  const staged = props.stagedScheme
+  if (list.length && staged && !list.some(s => s.schemeId === staged.schemeId
+    && s.schemeUid === staged.schemeUid && s.revision === staged.revision)) {
+    participantOverrides.value = []
+    execChoice.value = EXEC_CHOICE_FOLLOW
+    toast.warning('工作台方案已变化，已清除临时选择，请重新确认')
+  }
   if (selectedId.value && list.some((s) => s.schemeId === selectedId.value)) return
   const initial = list.find((s) => s.schemeId === props.initialSchemeId)
   selectedId.value = initial?.schemeId ?? list.find((s) => s.isDefault)?.schemeId ?? null
@@ -904,7 +935,7 @@ function onSaveAsScheme() {
 const router = useRouter()
 function goWorkbench(schemeId?: string) {
   if (!props.scenario) return
-  router.push(scenarioSchemesUrl(props.scenario.meta.scenarioId, schemeId))
+  go(scenarioSchemesUrl(props.scenario.meta.scenarioId, schemeId))
 }
 
 // ── 预检(第三步第二片;precheck 开)────────────────────────────────
@@ -957,9 +988,12 @@ async function runPrecheck(force = false): Promise<void> {
 /** 发起被后端判「方案对不上」的三码(与执行器同一组):面板手里的方案与库里
  *  的不一致。旧的「通过」就此作废 —— 按当前入参重跑预检,后端给出真实结论
  *  (版本冲突 / 方案已不在 / 待修复),结论条与「刷新方案」键跟着出来 */
-const SCHEME_MISMATCH_CODES = new Set(['scheme_revision_conflict', 'scheme_not_owned', 'scheme_repair_required'])
+const SCHEME_MISMATCH_CODES = new Set(['run_resources_changed', 'scheme_revision_conflict', 'scheme_not_owned', 'scheme_repair_required'])
 watch(() => props.lastRunErrorCode, (code) => {
-  if (code && SCHEME_MISMATCH_CODES.has(code)) void runPrecheck(true)
+  if (code && SCHEME_MISMATCH_CODES.has(code)) {
+    void runPrecheck(true)
+    void loadParticipants()
+  }
 })
 watch(precheckSig, () => { void runPrecheck() }, { immediate: true })
 
@@ -1007,8 +1041,11 @@ const lineCtx = computed<RunnerLineCtx>(() => ({
 const blockingLines = computed(() =>
   (lineItem.value ? buildBlockingLines(lineItem.value, lineCtx.value) : []))
 
-/** 结论行里的去处:页内跳转(与 goWorkbench 同做法) */
-function go(href: string) { void router.push(href) }
+/** 执行器的队列只在当前页保留，修复后切回本页重检。 */
+function go(href: string) {
+  if (props.footer) void router.push(href)
+  else window.open(href, '_blank', 'noopener')
+}
 
 // ── 参与者的临时调整(第三步第三片,Q05「仅本次使用」)───────────
 const adjustTarget = ref<PreviewParticipant | null>(null)
@@ -1192,6 +1229,9 @@ function onConfirm() {
   if (!s.isDefault && schemeInvalid(s)) return   // 失效禁跑(按钮也禁,双保险)
   if (runGated.value) return                        // 预检没过 / 没完成(按钮也禁)
   const p = currentPayload()
+  if (p && precheckResult.value?.resourceVersion) {
+    p.opts.expectedResourceVersion = precheckResult.value.resourceVersion
+  }
   if (p) emit('confirm', p.selection, p.opts)
 }
 
@@ -1230,7 +1270,7 @@ const previewEnvNames = computed<Record<number, string>>(() =>
   Object.fromEntries(envRows.value.map((e) => [e.id, e.name])))
 
 // ── 参与者(第三步第三片,Q05「仅本次使用」)────────────────────────
-/** 宿主传了声明才出这一节(执行器右栏不传:队列条不带临时调整) */
+/** 宿主传了声明才出这一节 */
 const showParticipants = computed(() => props.participantDecls.length > 0)
 /** 生效预览的入参(预览弹层与这里的参与者明细取数同一份):当前方案、会随
  *  发起下发的绑定、凭证来源、执行配置的选择、方案版本对、临时调整 */
@@ -1252,6 +1292,19 @@ const previewBody = computed<PreviewRequest | null>(() => {
   }
 })
 const participantRows = ref<PreviewParticipant[]>([])
+const probeIds = ref(new Set<number>())
+// 项目池拨测按凭证行能力位，一份清单供当前面板所有参与者共用。
+watch([credentialSource, () => props.projectId, () => participantRows.value.some(p => p.account)],
+  async ([pool, pid, hasAccounts], _, onCleanup) => {
+    probeIds.value = new Set()
+    if (!hasAccounts || pool !== 'project' || pid == null) return
+    let active = true
+    onCleanup(() => { active = false })
+    try {
+      const { items } = await listProjectCredentials(pid)
+      if (active) probeIds.value = new Set(items.filter(r => r.capabilities?.probe).map(r => r.id))
+    } catch { /* 无法确认拨测权限时隐藏入口 */ }
+  })
 /** 参与者预览解析出来的执行配置 id(另存小件):参与者一节看得到就有 ——
  *  预检没开 / 没跑时它是最可靠的「当前生效的那一套」(响应式:另存的底
  *  随预览回来一起算得出) */
@@ -1260,13 +1313,12 @@ const participantsLoading = ref(false)
 const participantsError = ref('')
 let participantsSeq = 0
 async function loadParticipants(): Promise<void> {
-  if (!showParticipants.value) {
-    participantRows.value = []
-    return
-  }
-  const body = previewBody.value
-  if (!body) return
   const my = ++participantsSeq
+  participantRows.value = []
+  previewExecConfigId.value = null
+  participantsLoading.value = false
+  const body = previewBody.value
+  if (!body || !showParticipants.value) return
   participantsLoading.value = true
   participantsError.value = ''
   try {
@@ -1285,7 +1337,9 @@ async function loadParticipants(): Promise<void> {
 }
 // 入参变了(方案 / 绑定 / 凭证来源 / 执行配置 / 版本 / 临时调整)就重取;排在
 // 全部声明之后 —— immediate 的 watch 同步求值,读得到下面声明的调整状态
-watch(() => JSON.stringify(previewBody.value), () => { void loadParticipants() }, { immediate: true })
+watch([() => JSON.stringify(previewBody.value), showParticipants, () => props.refreshEpoch], () => {
+  void loadParticipants()
+}, { immediate: true })
 </script>
 
 <style scoped>
@@ -1353,14 +1407,14 @@ watch(() => JSON.stringify(previewBody.value), () => { void loadParticipants() }
 }
 .rd-chip:hover { border-color: var(--sl-accent); color: var(--sl-ink); }
 .rd-chip.active {
-  border-color: var(--sl-ink); color: #fff; font-weight: 600;
+  border-color: var(--sl-ink); color: var(--c-surface); font-weight: 600;
   background: var(--sl-ink);
 }
 .rd-chip-tag {
   font-size: 0.625rem; font-weight: 600; padding: 0.0625rem 0.375rem;
   border-radius: 62.4375rem; background: var(--soft-accent-bg); color: var(--sl-accent);
 }
-.rd-chip.active .rd-chip-tag { background: rgba(255, 255, 255, .16); color: #fff; }
+.rd-chip.active .rd-chip-tag { background: transparent; color: inherit; }
 .rd-chip-warn { font-size: 0.6875rem; color: var(--sl-bad); }
 .rd-chip.active .rd-chip-warn { color: var(--proof-failed); }
 
@@ -1501,7 +1555,7 @@ watch(() => JSON.stringify(previewBody.value), () => { void loadParticipants() }
   padding: 0.5rem 0.875rem; font-size: 0.8125rem; color: var(--proof-muted);
   cursor: pointer; transition: all 0.15s;
 }
-.ghost-btn:hover { background: #F3F5F8; }
+.ghost-btn:hover { background: var(--sl-canvas); }
 
 .primary-btn {
   display: inline-flex; align-items: center; gap: 0.375rem;

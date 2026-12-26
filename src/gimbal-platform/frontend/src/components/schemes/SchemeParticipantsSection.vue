@@ -3,12 +3,10 @@
  *  新模式;台账 §3.155):按这个方案运行时会用的那套执行配置解析出的参与者
  *  明细 —— 参与者 / 服务 / 用于 / 身份条目 / 账户 / 来源。
  *
- *  纯展示组件:数据自取,编辑不在这里 —— 页面稿写的是「编辑跳转 P05」
- *  (去维护执行配置),就地补齐的抽屉在运行弹窗与画布,不在工作台。
+ *  维护仍跳执行配置，临时选择只用于预览和本次运行。
  *  - 取数 = 生效预览端点(POST /runs/preview),入参与发起同源
  *    (utils/scheme-workbench.buildSchemePreviewBody:方案自带的显式绑定、
- *    凭证来源、方案版本对;执行配置的两个键不带 —— 方案固定 > 项目默认由
- *    后端按方案定)。场景没声明参与者 → 不发请求,只出一行说明;宿主要
+ *    凭证来源、方案版本对、临时执行配置和参与者调整)。场景没声明参与者 → 不发请求,只出一行说明;宿主要
  *    「身份与映射来自哪一套」的结论时(resolveSource)没有声明也解析一次,
  *    结论经 source 事件交给宿主(组合卡未绑定时写明真实来源);
  *  - 按**已保存**的方案解析:宿主在有未保存修改时标 stale,不悄悄当最新;
@@ -21,6 +19,8 @@ import {
   previewEffectiveConfig,
   type EffectiveConfigPreview, type PreviewParticipant, type PreviewRequest,
 } from '@/api/runs'
+import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
+import type { ParticipantOverride } from '@/api/runs'
 import { ApiError } from '@/api/httpError'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import type { ScenarioParticipant } from '@/types/plate'
@@ -41,6 +41,8 @@ const props = withDefaults(defineProps<{
   execConfigNameOf: (id: number) => string
   /** 「去维护执行配置」的去处;null = 不出链接 */
   canManage?: boolean
+  canAdjust?: boolean
+  execChoice?: string
   disabled?: boolean
   /** 宿主要「身份与映射来自哪一套」的结论(未绑定组合时显示真实来源,页面稿
    *  P10)—— 场景没声明参与者时也为它解析一次;不给 = 没有声明就不发请求 */
@@ -49,6 +51,16 @@ const props = withDefaults(defineProps<{
   projectId: null, stale: false, canManage: true, disabled: false, resolveSource: false,
 })
 
+const overrides = defineModel<ParticipantOverride[]>('overrides', { default: () => [] })
+const target = ref<PreviewParticipant | null>(null)
+function apply(identity?: string) {
+  const p = target.value
+  if (!p) return
+  const rest = overrides.value.filter(o => o.key !== p.key || o.service !== p.service)
+  if (identity) rest.push({ key: p.key, service: p.service, identity })
+  overrides.value = rest
+  target.value = null
+}
 const cred = defineModel<CredentialSource>('credentialSource', { default: 'personal' })
 
 const emit = defineEmits<{
@@ -71,6 +83,7 @@ const active = computed(() =>
 const body = computed<PreviewRequest | null>(() => buildSchemePreviewBody({
   scenarioId: props.scenarioId,
   scheme: props.scheme,
+  execChoice: props.execChoice, participantOverrides: overrides.value,
   credentialSource: props.projectId != null ? cred.value : undefined,
 }))
 
@@ -82,6 +95,7 @@ const effective = ref<Pick<EffectiveConfigPreview, 'execConfigId' | 'execConfigS
 let seq = 0
 
 async function load(): Promise<void> {
+  target.value = null
   if (!active.value) {
     // 不解析:在途的那一次回来也不再落地,手里的结论清掉(loading 一并复位 ——
     // 下面 finally 里那一句靠序号相等才会走到)
@@ -135,7 +149,7 @@ watch(
 
 /** 身份与映射实际来自哪一套:固定了看方案,没固定看预览;还没解析到 = 空 */
 const sourceText = computed(() => execSourceText({
-  pinnedId: props.scheme.execConfigId ?? null,
+  pinnedId: props.execChoice ? null : props.scheme.execConfigId ?? null,
   effective: effective.value,
   nameOf: props.execConfigNameOf,
 }))
@@ -184,11 +198,11 @@ const gaps = computed(() => rows.value.filter((p) => !p.identity))
       <template v-else-if="rows.length">
       <p v-if="gaps.length" class="warn" data-testid="scheme-participant-gaps">
         <b>{{ gaps.length }} 个参与者还没有匹配身份条目:</b>{{ gaps.map(participantGapName).join('、') }}
-        —— 按这个方案运行会被拒绝,请到执行配置里为「参与者 × 服务」指定身份条目
+        —— 请补齐或到执行配置里为「参与者 × 服务」指定身份条目
       </p>
       <table class="tbl" data-testid="scheme-participant-table">
         <thead>
-          <tr><th>参与者</th><th>服务</th><th>用于</th><th>身份条目</th><th>账户</th><th>来源</th></tr>
+          <tr><th>参与者</th><th>服务</th><th>用于</th><th>身份条目</th><th>账户</th><th>来源</th><th v-if="canAdjust">本次运行</th></tr>
         </thead>
         <tbody>
           <tr v-for="p in rows" :key="p.label" class="part-row" :class="{ gap: !p.identity }"
@@ -209,6 +223,10 @@ const gaps = computed(() => rows.value.filter((p) => !p.identity))
               <span v-else-if="p.source === 'request_override'" class="src">本次临时</span>
               <span v-else class="muted">—</span>
             </td>
+            <td v-if="canAdjust">
+              <button type="button" class="link-btn" :data-testid="'scheme-adjust-' + p.label"
+                :disabled="disabled || stale" @click="target = p">{{ p.account ? '临时调整' : '补齐' }}</button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -220,6 +238,11 @@ const gaps = computed(() => rows.value.filter((p) => !p.identity))
       场景没有声明参与者。要让步骤按「执行人」取身份,在编排器的「配置」里声明参与者,
       再到执行配置里为「参与者 × 服务」指定身份条目。
     </p>
+    <ParticipantAdjustDrawer v-if="target && canAdjust && !stale" :open="true"
+      :scenario-id="scenarioId" :participant="target" :credential-source="cred" :project-id="projectId"
+      :current="{ identity: target.identity, source: target.source ?? null, originalIdentity: target.originalIdentity }"
+      apply-hint="仅用于当前方案的预览和本次运行。切换或更新方案后清除，不会写入方案或共享配置。"
+      @update:open="(open) => { if (!open) target = null }" @apply="apply" @restore="apply()" />
   </section>
 </template>
 

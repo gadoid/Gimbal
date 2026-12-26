@@ -14,6 +14,9 @@
       :can-run="canRun"
       :last-run="runs.lastRunOfScheme(scenarioId, sc.schemeId)"
       :pinned-name="sc.execConfigId != null ? execConfigNameOf(sc.execConfigId) : null"
+      :choose-pool="kind === 'normal'"
+      :source-label="defaultSource"
+      :last-check="checks[checkKey(sc)]"
       :running="runningKeys.has(runKey(sc))"
       @run="runScheme(sc)"
       @update="(_s, patch) => emit('update', sc, patch)"
@@ -84,7 +87,13 @@ const emit = defineEmits<{
 
 const runs = useScenarioRuns()
 /** 方案卡上「固定 · 某某」的名字(本人个人配置 + 本项目的项目配置;对不上按 id 点名) */
-const { nameOf: execConfigNameOf } = useExecConfigNames(computed(() => props.projectId))
+const { nameOf: execConfigNameOf, project: configs } = useExecConfigNames(computed(() => props.projectId))
+const defaultSource = computed(() => {
+  const name = configs.value.find(c => c.isDefault)?.name
+  return name ? '项目默认 · ' + name : '跟随项目默认'
+})
+const checks = ref<Record<string, string>>({})
+const checkKey = (s: SchemeV2) => JSON.stringify([props.scenarioId, s.schemeUid, s.schemeId, s.revision])
 const preview = computed(() => props.schemes.slice(0, PREVIEW_MAX))
 const overflow = computed(() =>
   props.schemes.length > PREVIEW_MAX ? props.schemes.length - PREVIEW_MAX : 0)
@@ -170,6 +179,9 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
   if (runningKeys.value.has(key)) return
   runningKeys.value = new Set(runningKeys.value).add(key)
   // stage:预检没应答(异常)也是「没完成」;发起段的异常才是执行失败
+  const checked = checkKey(scheme)
+  const pool = credentialSource === 'project' ? '项目凭证' : '个人凭证'
+  checks.value[checked] = pool + ' · 预检中…'
   let stage: 'precheck' | 'dispatch' = 'precheck'
   try {
     const request: RunRequest = {
@@ -185,10 +197,12 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
       },
     })])
     const verdict = verdictOf(p, credentialSource)
+    checks.value[checked] = pool + ' · ' + (verdict.runnable ? '预检通过' : handOffReason[verdict.why])
     if (!verdict.runnable) {
       handOffToRunDialog(scheme, credentialSource, verdict.why)
       return
     }
+    if (p?.resourceVersion) request.expectedResourceVersion = p.resourceVersion
     stage = 'dispatch'
     const res = await runScenario(request)
     toast.success(`已发起执行 ${res.runId}`)
@@ -196,7 +210,14 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
     await runs.load(props.scenarioId, true)
   } catch (e) {
     if (stage === 'precheck') {
+      checks.value[checked] = pool + ' · 预检没完成'
       handOffToRunDialog(scheme, credentialSource, 'incomplete')
+      return
+    }
+    if (e instanceof ApiError && e.code === 'run_resources_changed') {
+      checks.value[checked] = pool + ' · 资源已变化'
+      toast.info('执行配置或账户组合已变化，未直接发起，请重新确认')
+      void router.push(composerRunSchemeUrl(props.scenarioId, scheme.schemeId, { credentialSource }))
       return
     }
     if (e instanceof ApiError && e.code === 'scheme_revision_conflict') {

@@ -18,14 +18,24 @@ export function useExecConfigNames(projectId: Ref<number | null | undefined>) {
   /** 行 → 来自哪份清单(personal / project);工作台据此定「去维护执行配置」
    *  的去处(方案固定的是本人的个人配置 → 个人配置页)。 */
   const origins = ref(new Map<number, 'personal' | 'project'>())
+  const personal = ref<ExecConfigRow[]>([])
+  const project = ref<ExecConfigRow[]>([])
   const loaded = ref(false)
   let seq = 0
 
   async function load(id: number | null | undefined): Promise<void> {
     const my = ++seq
+    loaded.value = false
+    personal.value = []
+    project.value = []
+    names.value = new Map()
+    origins.value = new Map()
     const next = new Map<number, string>()
     const nextOrigins = new Map<number, 'personal' | 'project'>()
     const collect = (rows: ExecConfigRow[], origin: 'personal' | 'project'): void => {
+      if (my !== seq) return
+      if (origin === 'personal') personal.value = rows
+      else project.value = rows
       for (const c of rows) {
         next.set(c.id, c.name)
         if (!nextOrigins.has(c.id)) nextOrigins.set(c.id, origin)
@@ -48,5 +58,5 @@ export function useExecConfigNames(projectId: Ref<number | null | undefined>) {
   const nameOf = (id: number): string => names.value.get(id) ?? `配置 #${id}`
   /** 行来自哪份清单;清单里没有的(别人固定的个人配置、还没取到)= null */
   const originOf = (id: number): 'personal' | 'project' | null => origins.value.get(id) ?? null
-  return { loaded, nameOf, originOf }
+  return { loaded, nameOf, originOf, personal, project }
 }

@@ -14,7 +14,7 @@
   「×」把该实例移出服务范围(注册表事实不变)。
 -->
 <template>
-  <div class="c-card users-card">
+  <div class="users-card">
     <div class="c-card-head">
       <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
       <div>
@@ -135,7 +135,8 @@
             <td class="uc-cell-x">
               <button
                 type="button" class="uc-x" :data-testid="`uc-rm-${instKey(inst)}-${idx}`"
-                :title="rowsFor(inst).length <= 1
+                :disabled="rowsFor(inst).length <= 1 && locked?.(inst)"
+                :title="rowsFor(inst).length <= 1 && locked?.(inst) ? '步骤仍在引用此实例' : rowsFor(inst).length <= 1
                   ? '移出服务范围(注册表事实不变)'
                   : '删除这一行映射'"
                 @click="removeRow(inst, row)"
@@ -284,6 +285,7 @@ const props = defineProps<{
   /** 场景所属普通项目(凭证池双源;null = 仅本人池) */
   projectId?: number | null
   /** 服务范围里的实例视图(一个实例 = 同 groupId 的若干环境 tag) */
+  locked?: (inst: ScopedServiceInstanceView) => boolean
   scopedInstances?: ScopedServiceInstanceView[]
 }>()
 const emit = defineEmits<{

@@ -19,6 +19,7 @@ import * as api from '@/api/scenario-composer'
 import * as runs from '@/api/runs'
 import * as combosApi from '@/api/accountCombos'
 import * as projects from '@/api/projects'
+import { consumeRun } from '@/utils/run-once'
 import * as execConfigs from '@/api/execConfigs'
 import * as envs from '@/api/environments'
 import { ApiError } from '@/api/httpError'
@@ -727,6 +728,30 @@ describe('SchemeWorkbench — 「运行此方案」带上工作台里选的凭�
     void w.find(tid('run-scheme')).trigger('click')
     return push.mock.calls.at(-1)![0] as string
   }
+
+  it('临时改选和抽屉调整只进入预览与一次运行，不弄脏方案', async () => {
+    const w = await mountWb()
+    await w.get(tid('scheme-temporary-config')).setValue('5')
+    await settle()
+    expect(previewCalls().at(-1)?.execConfigId).toBe(5)
+    vi.spyOn(runs, 'getParticipantCandidates').mockResolvedValue({ candidates: [], poolAccounts: [] } as never)
+    await w.get(tid('scheme-adjust-auditor')).trigger('click')
+    w.getComponent({ name: 'ParticipantAdjustDrawer' }).vm.$emit('apply', 'a-test')
+    await settle()
+    const overrides = [{ key: 'auditor', service: 'svc-a', identity: 'a-test' }]
+    expect(previewCalls().at(-1)).toMatchObject({ execConfigId: 5, participantOverrides: overrides })
+    expect(saveDisabled(w)).toBe(true)
+    const link = runLink(w)
+    expect(link).not.toContain('a-test')
+    const token = new URL(link, 'http://localhost').searchParams.get('runOnce')
+    expect(consumeRun(token, 'sc-wb', 'rs-002')).toMatchObject({ execChoice: '5', overrides })
+    expect(consumeRun(token, 'sc-wb', 'rs-002')).toBeNull()
+    await w.get(tid('scheme-reset-temporary')).trigger('click')
+    await settle()
+    expect(previewCalls().at(-1)).not.toHaveProperty('participantOverrides')
+    expect(previewCalls().at(-1)).not.toHaveProperty('execConfigId')
+    w.unmount()
+  })
 
   it('选了项目凭证 → 深链带 runCred=project(弹窗起初就是项目凭证 —— 与参与者区、生效预览解析的那一份同一个池)', async () => {
     const w = await mountWb()

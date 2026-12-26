@@ -1354,6 +1354,7 @@ export interface PrecheckResult {
   repairCode?: unknown | null
   repairReason?: unknown | null
   repairRevision?: number | null
+  resourceVersion?: unknown | null
   scenarioId: unknown
   schemeFound?: boolean
   schemeId: unknown
@@ -1862,6 +1863,7 @@ export interface RunRequest {
   dataSetSelection?: Array<DataSetSelection>
   execConfigId?: number | null
   execConfigMode?: unknown | null
+  expectedResourceVersion?: unknown | null
   expectedRevision?: number | null
   expectedSchemeUid?: unknown | null
   graph?: GraphSpec | null

@@ -1036,6 +1036,14 @@ async def dispatch_target(
         scen_project_id=_scen_project_id, exec_replay=exec_replay,
         env_replay=env_replay)
 
+    # 对照预检时的执行配置和账户组合，不再读取另一份可能已经变化的资源。
+    expected_resources = getattr(req, "expected_resource_version", None)
+    if (_ctx is not None and expected_resources is not None
+            and expected_resources != _ctx.resource_version):
+        raise Conflict(
+            "run_resources_changed",
+            "执行配置或账户组合在预检后已变化，请重新检查并确认后再运行")
+
     # 范围比对与派发用同一份换算表(第七份评审 P1-03;第八份评审 P1-01
     # / P2-01):令牌面在路由层解析过一次做范围比对(checked_slot_map =
     # 旧换用 ∪ 生效的参与者映射),这里又读了一次配置 —— 两次之间配置

@@ -139,6 +139,7 @@
          标识、「检查此步」、取数旁「将用谁」与取数请求都按它;有未保存的改动时
          结论标「保存后更新」。编辑区之外 —— 只读态也看得见 -->
     <ComposerDebugBar
+      ref="debugBar"
       :debug="debug"
       :scenario-id="savedScenarioId"
       :scenario-name="meta.name"
@@ -177,7 +178,11 @@
               v-if="stepIdx === 0"
               key="meta"
               v-model="definition.meta"
-            />
+            >
+              <button v-if="editable" type="button" class="primary-btn ml-auto shrink-0"
+                data-testid="composer-start" :disabled="saving || !meta.name?.trim() || !meta.module?.trim()"
+                @click="onStepClick(3)">开始编排 →</button>
+            </CaseComposerMeta>
 
             <!-- ② Resource -->
             <CaseComposerResource
@@ -197,6 +202,8 @@
               :project-id="runProjectId"
               :assertion-entries="registry.entries"
               :dead-entry-ids="deadEntryIds"
+              :debug="debug"
+              @adjust="debugBar?.openAdjust($event)"
               :step-service-keys="stepServiceKeys"
               :step-auth-refs="stepAuthRefs"
               :save-state="saveState"
@@ -312,14 +319,16 @@
       :running="runDispatching"
       :last-run-id="lastRunId"
       :last-run-error="lastRunError"
+      :conflicts="conflicts"
       :last-run-error-code="lastRunErrorCode"
       :step-orchestration-names="stepNames"
       :schemes="runSchemes"
       :initial-scheme-id="initialSchemeId"
+      :staged-scheme="runOnce"
       :initial-credential-source="initialCredentialSource
         ?? (runProjectId != null ? debug.conditions.credentialSource : null)"
-      :initial-exec-choice="debug.conditions.execChoice"
-      :initial-participant-overrides="debug.conditions.overrides"
+      :initial-exec-choice="runOnce?.execChoice ?? debug.conditions.execChoice"
+      :initial-participant-overrides="runOnce?.overrides ?? debug.conditions.overrides"
       :service-rows="runServiceRows"
       :assertion-entries="registry.entries"
       :dead-entry-ids="deadEntryIds"
@@ -393,6 +402,8 @@ import { genEntryId, normalizeRegistry } from '@/utils/assertion-registry'
 import { useInjectableSurface } from '@/composables/useInjectableSurface'
 import { useRunAssembly, type RunConfirmOpts } from '@/composables/useRunAssembly'
 import type { FieldState, ScenarioView, StepView } from '@/types/plate'
+import { conflictRows, type ConflictRow } from '@/utils/run-conflicts'
+import { consumeRun, type RunOnce } from '@/utils/run-once'
 import { stepCall, stepEndpointId, stepService } from '@/types/plate'
 import type { ScenarioParticipant } from '@/types/plate'
 import { stepAuthRefs as stepAuthRefsOf } from '@/utils/auth-refs'
@@ -416,10 +427,11 @@ const focusJump = ref<{ stepIdx: number; strategyIdx: number } | null>(null)
 
 /** 步骤引用键(每步一条,含重复)—— 配置卡范围自动收敛的输入
  *  (三级收敛:scope ∪ 步骤键,挂载期并集下次保存落库)。 */
+const debugBar = ref<InstanceType<typeof ComposerDebugBar> | null>(null)
 const stepServiceKeys = computed(() =>
   (definition.value.steps ?? [])
     .map((s) => stepService(s))
-    .filter((k): k is string => !!k))
+    .map((key) => key ?? ''))
 /** 每一步声明的身份引用(请求里的 ${auth.<名字>} 模板 ∪ call.user)—— 配置步
  *  的参与者卡据此数「有几个步骤引用了它」,移除前确认(映射来源第二步第二片)。 */
 const stepAuthRefs = computed(() =>
@@ -655,10 +667,13 @@ const debugExec = computed(() => execChoiceToRequest(debug.conditions.execChoice
 /** 深链预选(方案工作台「▶ 运行此方案」,阶段③):?runScheme=rs-xxx 传入;
  *  ?runCred=project 一并预选项目凭证(第三步第二片:方案卡快捷运行转弹窗)。
  *  关窗即清 — 深链语义是一次性的,再次从「运行」入口打开不复活旧预选。 */
+const runOnce = ref<RunOnce | null>(null)
 const initialSchemeId = ref<string | null>(null)
 const initialCredentialSource = ref<'personal' | 'project' | null>(null)
 function closeRunDialog() {
   runDialogOpen.value = false
+  conflicts.value = []
+  runOnce.value = null
   initialSchemeId.value = null
   initialCredentialSource.value = null
 }
@@ -666,6 +681,7 @@ const runDispatching = ref(false)
 const lastRunId = ref<string | null>(null)
 const lastRunError = ref<string | null>(null)
 /** 最近一次发起被拒的错误码(弹窗据此在「方案对不上」时重算预检;台账 §3.141) */
+const conflicts = ref<ConflictRow[]>([])
 const lastRunErrorCode = ref<string | null>(null)
 
 const canRun = computed(() => !!scenario.value && steps.value.length > 0 && runAllowed.value)
@@ -950,9 +966,13 @@ onMounted(async () => {
   if ((typeof runSchemeQ === 'string' && !!runSchemeQ) || wantsRun) {
     runDialogOpen.value = true
     initialSchemeId.value = typeof runSchemeQ === 'string' && runSchemeQ ? runSchemeQ : null
+    if (route.query.runOnce) {
+      runOnce.value = consumeRun(route.query.runOnce, scenarioId.value ?? '', initialSchemeId.value ?? '')
+      if (!runOnce.value) toast.warning('临时调整已失效，请重新确认运行条件')
+    }
     initialCredentialSource.value = runSchemeQ && runCredQ === 'project' ? 'project' : null
     router.replace({
-      query: { ...route.query, runScheme: undefined, runCred: undefined, run: undefined } })
+      query: { ...route.query, runScheme: undefined, runOnce: undefined, runCred: undefined, run: undefined } })
   }
   // 目录名非阻塞拉取(fire-and-forget, 不 await):到达晚于下方首次
   // checkSystemMismatch → 由 watch 重算;失败静默降级。
@@ -1506,6 +1526,7 @@ async function onRunConfirm(
     return
   }
   runDispatching.value = true
+  conflicts.value = []
   lastRunError.value = null
   lastRunErrorCode.value = null
   try {
@@ -1538,6 +1559,7 @@ async function onRunConfirm(
     }, 800)
   } catch (e) {
     lastRunError.value = (e as Error).message
+    if (e instanceof ApiError && e.code === 'participant_override_conflict') conflicts.value = conflictRows(e.detail)
     lastRunErrorCode.value = e instanceof ApiError ? String(e.code) : null
     showError('运行', undefined, (e as Error).message)
     runDispatching.value = false

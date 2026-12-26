@@ -609,6 +609,9 @@ class RunRequest(BaseModel):
     # 一样 422(见 _expected_scheme_pair)。
     expected_scheme_uid: str | None = Field(
         default=None, alias="expectedSchemeUid", max_length=64)
+    # 预检解析的执行配置与账户组合版本。缺省兼容旧客户端。
+    expected_resource_version: str | None = Field(
+        default=None, alias="expectedResourceVersion", max_length=128)
     # 批次键(执行设计 §1.2/§6):前端队列逐条顺序发起时共用一个客户端
     # 生成的 batch_id,Execution.batch_id 落列、执行记录据此归并。可选 —
     # 单条发起(运行对话框/重跑)不传;纯归并键,不参与任何分发语义(每条

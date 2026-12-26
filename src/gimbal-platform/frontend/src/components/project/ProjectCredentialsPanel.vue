@@ -28,7 +28,7 @@
       项目共享的登录账户:手动执行可切换为项目凭证,项目集成默认用它;成员看不到明文。
     </p>
     <div
-      v-if="!loading && !loadError && rows.length" class="slib-toolbar pcp-filters"
+      v-if="!loading && !loadError && (rows.length || hasFilter)" class="slib-toolbar pcp-filters"
       data-testid="prj-cred-filters"
     >
       <input
@@ -228,6 +228,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 const props = defineProps<{
+  filterSystem?: string
+  filterEnv?: string
   project: { id: number }
   /** 资源检查区「登记凭证」带过来的预填(实例的系统与当前标签):挂载时
    *  按它打开登记表单;表单关了(保存或取消)发 prefill-done,由模块切回来源 */
@@ -237,7 +239,7 @@ const props = defineProps<{
    *  测试 / ⋯ 菜单读行能力位(授权体系切片 2c)。 */
   canManage?: boolean
 }>()
-const emit = defineEmits<{ 'prefill-done': [] }>()
+const emit = defineEmits<{ 'prefill-done': []; 'clear-filter': [] }>()
 
 /** token_type → 徽标配色档(与个人凭证页同族) */
 const ttClass: Record<string, string> = {
@@ -251,11 +253,15 @@ const TT_FILTERS = ['all', 'Bearer', 'Basic', 'Cookie', 'Authorization'] as cons
 const search = ref('')
 const systemFilter = ref('')
 const envFilter = ref('')
+watch(() => [props.filterSystem, props.filterEnv], ([system, env]) => {
+  systemFilter.value = system ?? ''
+  envFilter.value = env ?? ''
+}, { immediate: true })
 const typeFilter = ref<(typeof TT_FILTERS)[number]>('all')
 const hasFilter = computed(() => Boolean(
   search.value.trim() || systemFilter.value || envFilter.value || typeFilter.value !== 'all'))
 const systemOptions = computed<string[]>(() =>
-  [...new Set(rows.value.map((r) => r.system).filter(Boolean))].sort())
+  [...new Set([...rows.value.map((r) => r.system), systemFilter.value].filter(Boolean))].sort())
 /** 成员视图的 username 是空的(服务端掩码):搜索只按系统命中 */
 const filtered = computed<ProjectCredentialRow[]>(() => {
   const q = search.value.trim().toLowerCase()
@@ -266,6 +272,7 @@ const filtered = computed<ProjectCredentialRow[]>(() => {
     && (typeFilter.value === 'all' || c.token_type === typeFilter.value))
 })
 function clearFilters(): void {
+  if (props.filterSystem || props.filterEnv) emit('clear-filter')
   search.value = ''
   systemFilter.value = ''
   envFilter.value = ''
@@ -337,7 +344,7 @@ function openForm(values: CredentialFormValues): void {
 
 function openCreate(): void {
   editing.value = null
-  openForm(blankCredentialValues())
+  openForm(blankCredentialValues({ system: systemFilter.value, envId: envFilter.value }))
 }
 
 function openEdit(c: AuthSession): void {

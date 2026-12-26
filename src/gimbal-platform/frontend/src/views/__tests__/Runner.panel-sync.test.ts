@@ -17,10 +17,13 @@ import type { Ref } from 'vue'
 import { precheckRun, runScenario } from '@/api/scenario-composer'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import { useAuthStore } from '@/stores/auth'
-import { mountAndQueue, settled } from '@/test-utils/runner'
+import * as runs from '@/api/runs'
+import * as authSessions from '@/api/auth_sessions'
+import { mountAndQueue, settled, pc } from '@/test-utils/runner'
 
 /** 两份方案:默认(基线)与自建(带数据集与参数)。vi.mock 的工厂是提升的,
  *  工厂里用到的值要一起提升。 */
+const participants: Array<{ key: string; display: string; services: Record<string, string> }> = []
 const SCHEMES = vi.hoisted((): SchemeV2[] => [
   {
     schemeId: 'default', name: '默认', isDefault: true,
@@ -93,6 +96,7 @@ vi.mock('@/composables/useRunAssembly', async (importOriginal) => {
       })
       return {
         load, invalidate, loading, loadError, scenario, schemes,
+        draft: ref({ definition: { config: { participants: [...participants] } } }),
         dataSets: ref([]), registry: ref({ entries: [] }),
         serviceRows: ref([{ service: 'svc-a', declaredUrl: null }]),
         stepNames: ref(['登录', '下单']), surface: { deadIds: ref([]) },
@@ -112,7 +116,44 @@ describe('Runner × RunConfigPanel 联动:右栏的配置就是发起用的配�
     useAuthStore().projects = [
       { id: 7, name: '示例项目', kind: 'normal', role: 'member' },
     ] as never
+    participants.length = 0
     vi.clearAllMocks()
+  })
+
+  it('参与者调整进入预检与发起，返回窗口重新检查，不自动拨测', async () => {
+    participants.push({ key: 'maker', display: '制单人', services: { 'svc-a': 'maker' } })
+    const candidates = vi.spyOn(runs, 'getParticipantCandidates').mockResolvedValue({ candidates: [], poolAccounts: [] } as never)
+    const probe = vi.spyOn(authSessions, 'testConnection')
+      .mockResolvedValue({ ok: true, message: '', status_code: 200 })
+    const preview = vi.spyOn(runs, 'previewEffectiveConfig').mockResolvedValue({
+      participants: [{ key: 'maker', display: '制单人', service: 'svc-a', label: 'maker',
+        identity: 'qa', account: { id: 9, username: 'alice', envId: 2, isDefault: true } }],
+    } as never)
+    const w = await mountAndQueue('sc-1', () => pc({ resourceVersion: '4.1/-' }))
+    expect(probe).not.toHaveBeenCalled()
+    await w.get('.login-check button').trigger('click')
+    await settled()
+    expect(w.get('.login-check').text()).toContain('已验证登录')
+    await w.get('[data-testid="run-participant-adjust-maker"]').trigger('click')
+    const drawer = w.getComponent({ name: 'ParticipantAdjustDrawer' })
+    expect(drawer.props('newTab')).toBe(true)
+    drawer.vm.$emit('apply', 'bob')
+    await settled()
+    const overrides = [{ key: 'maker', service: 'svc-a', identity: 'bob' }]
+    expect(vi.mocked(precheckRun).mock.calls.at(-1)?.[0][0].participantOverrides).toEqual(overrides)
+    expect(preview.mock.calls.at(-1)?.[0].participantOverrides).toEqual(overrides)
+    const count = vi.mocked(precheckRun).mock.calls.length
+    window.dispatchEvent(new Event('focus'))
+    await settled()
+    expect(precheckRun).toHaveBeenCalledTimes(count + 1)
+    expect(probe).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="runner-launch"]').trigger('click')
+    await settled()
+    expect(lastRun()).toMatchObject({ participantOverrides: overrides, expectedResourceVersion: '4.1/-' })
+    w.unmount()
+    candidates.mockRestore()
+    probe.mockRestore()
+    preview.mockRestore()
   })
 
   it('右栏点自建方案 chip → 预检按这个方案重跑,发起也用它(不再发起默认方案)', async () => {

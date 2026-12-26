@@ -209,6 +209,7 @@ class PrecheckResult(BaseModel):
     # 场景所属项目的默认行)。界面据此显示「方案固定 · 某某」或
     # 「跟随项目默认 · 某某」;配置不可加载时两者皆空。
     exec_config_id: int | None = Field(default=None, alias="execConfigId")
+    resource_version: str | None = Field(default=None, alias="resourceVersion")
     exec_config_source: str | None = Field(default=None,
                                              alias="execConfigSource")
     # 生效上下文不可用(2026-12-15 第二轮评审 P1-03):临时绑定的别名失效
@@ -458,6 +459,7 @@ async def _precheck_one(
     result.exec_config_id = (ctx.exec_cfg.config_id
                              if ctx.exec_cfg is not None else None)
     result.exec_config_source = ctx.exec_config_source
+    result.resource_version = ctx.resource_version
     result.participant_overrides = list(ctx.participant_override_rows)
     bindings, slot_map, circled = ctx.bindings, ctx.slot_map, ctx.circled
 

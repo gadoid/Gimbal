@@ -187,7 +187,7 @@ def _view(db: AsyncSession, combo: AccountCombo, *,
         description=combo.description, isDefault=bool(combo.is_default),
         revision=combo.revision, entries=entries,
         referenceCount=(len(refs) if refs is not None else 0),
-        schemes=[AccountComboSchemeRef.model_validate(r)
+        schemes=[AccountComboSchemeRef.model_validate({**r, "comboId": combo.id})
                  for r in (refs or [])],
         capabilities=capabilities)
 

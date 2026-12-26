@@ -56,6 +56,19 @@ function mountSection(opts: {
 }
 
 describe('SchemeDataSection', () => {
+  it('冲突定位使用零基行号，打开对应数据集并标记该行', async () => {
+    vi.mocked(api.getDataSet).mockResolvedValueOnce({ ...DS[0], rows: [{}, {}, {}] } as never)
+    const w = mount(SchemeDataSection, { props: {
+      modelValue: [{ datasetId: 'ds-001', rowIndexes: [1] }], dataSets: DS, scenarioId: 'sc-x',
+      locate: { datasetId: 'ds-001', row: 1, edit: true }, configVars: null, varLocks: [], steps: [],
+    } })
+    await flushPromises()
+    expect(w.get('.row-pick.is-target').text()).toContain('行1')
+    expect(q('tr.is-target').text()).toContain('行1')
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+    w.unmount()
+  })
+
   it('勾选数据集 → update:modelValue 带上 datasetId 与默认全行', async () => {
     const w = mountSection()
     // @change 绑在 tile 内部 input 上 — 从 input 驱动(setValue 设 checked 并触发 change)

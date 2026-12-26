@@ -14,6 +14,7 @@
  *
  * 界面词汇 ↔ 字段:列 = 变量 · 基线 = config.vars 默认 · 空格 = 继承。
  */
+import { vLocateRow } from '@/utils/run-conflicts'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -32,6 +33,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 
 const props = defineProps<{
+  focusRow?: number
   scenarioId: string
   /** 场景 config.vars(变量即列的宇宙来源) */
   configVars: Record<string, unknown> | null
@@ -283,7 +285,8 @@ function onSlotCandidateChange(ev: Event) {
             </td>
           </tr>
           <!-- 数据行:三态 cell -->
-          <tr v-for="(row, i) in rows" :key="i">
+          <tr v-for="(row, i) in rows" :key="i" :class="{ 'is-target': i === focusRow }"
+              v-locate-row>
             <th class="dsg-gutter-2 dsg-rowhead">
               <span>行{{ i }}</span>
               <button type="button" class="dsg-del" :data-testid="`ds-del-row-${i}`"
@@ -326,6 +329,7 @@ function onSlotCandidateChange(ev: Event) {
 </template>
 
 <style scoped>
+tr.is-target { outline: 2px solid var(--sl-accent); outline-offset: -2px; }
 .dsg { display: flex; flex-direction: column; gap: 0.5rem; }
 .dsg-top, .dsg-foot { display: flex; align-items: center; gap: 0.5rem; }
 .dsg-stats { font-size: 0.6875rem; color: var(--color-text-secondary, var(--color-text-secondary)); }

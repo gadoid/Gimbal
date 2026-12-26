@@ -51,6 +51,28 @@
         <p v-else class="ov-hint" data-testid="prj-overview-desc-empty">(暂无介绍)</p>
       </section>
 
+      <section v-if="context.capabilities.project_exec_config" class="ov-section" data-testid="project-readiness">
+        <div class="ov-head">
+          <h2>执行准备</h2>
+          <button type="button" class="ov-link-btn" :disabled="checking" @click="checkResources">重新检查</button>
+        </div>
+        <div class="ov-filters">
+          <router-link class="ov-link" :to="modulePath(projectId, 'exec-configs')">
+            项目默认配置 · {{ defaultConfig }}
+          </router-link>
+          <span title="实际执行环境以场景解析为准">默认环境 · {{ context.configuration.defaultEnvironmentName || (envId == null ? '未设置' : '#' + envId) }}</span>
+          <span class="ov-hint">{{ checking ? '检查中…' : checkedAt ? '最近检查 ' + mediumDateTime(checkedAt) : '尚未检查' }}</span>
+        </div>
+        <p v-if="resourceMessage" class="ov-hint">{{ resourceMessage }}</p>
+        <div v-if="missingSystems.length" class="ov-filters">
+          <span>默认环境有 {{ missingSystems.length }} 个系统未登记项目账户</span>
+          <router-link v-for="system in missingSystems" :key="system" class="ov-link"
+            :to="{ path: modulePath(projectId, 'exec-configs'), query: { tab: 'credentials', system, env: String(envId) } }">
+            {{ system }} ↗
+          </router-link>
+        </div>
+      </section>
+
       <!-- ② 项目动态(§3.2:首版 = 执行结果时间线,只接现有接线) -->
       <section class="ov-section" data-testid="prj-overview-activity">
         <div class="ov-head"><h2>项目动态</h2></div>
@@ -198,7 +220,7 @@ import { avatarColor, avatarInitial } from '@/utils/avatarColor'
 import { mediumDateTime, shortTime } from '@/utils/datetime'
 import { showError } from '@/utils/errorFallback'
 import {
-  getProject, listMembers, listProjectBindings,
+  getInstanceCredentialMatches, getProject, listMembers, listProjectBindings,
   type ProjectBinding, type ProjectBindingCategory, type ProjectContext,
   type ProjectMember, type ProjectOut,
 } from '@/api/projects'
@@ -207,11 +229,49 @@ import {
   type ExecutionStatus,
 } from '@/api/executions'
 import { modulePath, moduleVisible } from '@/router/projectModules'
+import { listProjectExecConfigs } from '@/api/execConfigs'
 import ProjectEditDialog from '@/components/project/ProjectEditDialog.vue'
 
 const props = defineProps<{ context: ProjectContext }>()
 
 const projectId = computed(() => props.context.id)
+const envId = computed(() => props.context.configuration.defaultEnvironmentId)
+const defaultConfig = ref('')
+const missingSystems = ref<string[]>([])
+const checking = ref(false)
+const checkedAt = ref<Date>()
+const resourceMessage = ref('')
+let checkSeq = 0
+async function checkResources() {
+  const seq = ++checkSeq
+  const id = projectId.value
+  const env = envId.value
+  missingSystems.value = []
+  resourceMessage.value = ''
+  checkedAt.value = undefined
+  checking.value = false
+  if (!props.context.capabilities.project_exec_config) return
+  checking.value = true
+  defaultConfig.value = '读取中…'
+  const pool = props.context.capabilities.project_credential_pool && env != null
+  const [configs, matches] = await Promise.allSettled([
+    listProjectExecConfigs(id), pool ? getInstanceCredentialMatches(id, env) : null,
+  ])
+  if (seq !== checkSeq) return
+  checking.value = false
+  defaultConfig.value = configs.status === 'fulfilled'
+    ? configs.value.find(c => c.isDefault)?.name ?? '未设置' : '读取失败'
+  if (matches.status === 'rejected') {
+    resourceMessage.value = '项目账户检查失败，请重试'
+  } else if (matches.value) {
+    checkedAt.value = new Date()
+    const rows = matches.value.instances
+    missingSystems.value = rows.filter(r => !r.projectCredentials.length).map(r => r.system)
+    if (!missingSystems.value.length) resourceMessage.value = rows.length
+      ? '默认环境下的系统均已登记项目账户，实际取用以场景预检为准。' : '默认环境下还没有系统实例。'
+  }
+}
+watch([projectId, envId, () => props.context.capabilities], checkResources, { immediate: true })
 const canUpdate = computed(
   () => props.context.effectivePermissions['project.update'] === true)
 const isNormal = computed(() => props.context.kind === 'normal')

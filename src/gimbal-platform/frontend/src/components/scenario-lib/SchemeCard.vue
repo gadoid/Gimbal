@@ -19,6 +19,12 @@
         <span class="sc-time">{{ relTime(lastRun?.at) || '—' }}</span>
       </div>
     </div>
+    <div class="sc-config" data-testid="scheme-card-context">
+      <div v-if="scheme.repairStatus === 'blocked'" class="sc-blocked">待修复 · 请进入方案管理</div>
+      <div v-if="scheme.execConfigId == null">{{ sourceLabel || '跟随项目默认' }}</div>
+      <div v-if="bindingCount">存量方案绑定 · {{ bindingCount }} 项</div>
+      <div>{{ lastCheck || (choosePool ? '运行时选择凭证来源' : '个人凭证') }}</div>
+    </div>
     <div class="sc-foot">
       <!-- 非编辑态是真 <button>(可 Tab 聚焦、Enter 触发);编辑态换成 span
            包 input —— 输入框不能嵌在 button 里。 -->
@@ -90,6 +96,9 @@ const props = withDefaults(defineProps<{
   canRun?: boolean
   /** 方案固定的执行配置的名字(Q04;宿主给,null = 没固定)—— 卡上只出标识,
    *  固定本身在方案工作台改 */
+  lastCheck?: string
+  sourceLabel?: string
+  choosePool?: boolean
   pinnedName?: string | null
 }>(), { canEdit: true, canRun: true, pinnedName: null })
 const emit = defineEmits<{
@@ -98,6 +107,8 @@ const emit = defineEmits<{
   // patch 键是 UI 字段名(nRuns/parallel);宿主负责合入 scheme.options(W19)
 }>()
 
+const bindingCount = computed(() => Object.values(props.scheme.serviceBindings ?? {})
+  .filter(b => b?.alias?.trim()).length)
 const editing = ref<'nRuns' | 'parallel' | null>(null)
 const draft = ref('')
 /** 两个输入框同一时刻只渲染一个,共用一个模板 ref。 */
@@ -155,3 +166,8 @@ function commit() {
   emit('update', props.scheme, { [field]: n })
 }
 </script>
+
+<style scoped>
+.sc-config { font-size: .71875rem; line-height: 1.6; color: var(--proof-muted); overflow-wrap: anywhere; flex: 1; }
+.sc-blocked { color: var(--sl-bad); font-weight: 600; }
+</style>

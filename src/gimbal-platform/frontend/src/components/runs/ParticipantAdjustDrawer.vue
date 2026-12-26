@@ -173,6 +173,8 @@
         <router-link
           class="pad-btn pad-btn-ghost"
           data-testid="pad-link-exec-configs"
+          :target="newTab ? '_blank' : undefined"
+          rel="noopener"
           to="/profile/exec-configs"
         >去维护执行配置</router-link>
         <!-- 另存为个人执行配置(2026-12-25 小件):宿主算得出当前生效的那套
@@ -242,6 +244,7 @@ export interface ParticipantCurrent {
 
 const props = withDefaults(defineProps<{
   open: boolean
+  newTab?: boolean
   scenarioId: string
   scenarioName?: string
   participant: ParticipantTarget | null
@@ -366,7 +369,10 @@ const credentialHref = computed(() => {
   return `/profile/credentials${q ? `?q=${encodeURIComponent(q)}` : ''}`
 })
 
-function go(href: string): void { void router.push(href) }
+function go(href: string): void {
+  if (props.newTab) window.open(href, '_blank', 'noopener')
+  else void router.push(href)
+}
 
 async function load(): Promise<void> {
   const p = props.participant

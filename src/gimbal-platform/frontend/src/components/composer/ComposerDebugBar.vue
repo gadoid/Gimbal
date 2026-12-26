@@ -214,6 +214,7 @@ const blockingCount = debug.blockingCount
 
 // ── 就地补齐(抽屉与运行弹窗同一个共用件;选中的条目进调试期的调整)──────
 const target = ref<ParticipantTarget | null>(null)
+defineExpose({ openAdjust(p: ParticipantTarget) { target.value = p } })
 function openFirstGap(): void {
   const gap = debug.check.value?.participantGaps?.find((g) => !debug.overrideOf(g.key, g.service))
     ?? debug.check.value?.participantGaps?.[0]

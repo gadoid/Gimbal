@@ -257,6 +257,15 @@ class EffectiveContext:
     # personal / project = 请求显式选的个人 / 项目配置;project_default =
     # 场景所属项目的默认行。预检结果、生效预览与执行快照原样回传
     exec_config_source: str | None = None
+    combo_version: tuple[int, int] | None = None
+
+    @property
+    def resource_version(self) -> str:
+        """预检和派发从装配实际消费的行取版本。无配置也有版本，防新增默认行。"""
+        cfg = self.exec_cfg
+        config = f"{cfg.config_id}.{cfg.revision}" if cfg else "-"
+        combo = ".".join(map(str, self.combo_version)) if self.combo_version else "-"
+        return f"{config}/{combo}"
 
 
 def scheme_pinned_exec_config(scheme) -> int | None:
@@ -538,11 +547,13 @@ async def resolve_effective_context(
 
     # ③ 组合垫底(绑定唯一事实源 = 方案显式列 account_combo_id)
     combo_id = getattr(scheme, "account_combo_id", None)
+    combo_version = None
     if combo_id is not None:
         combo = await combo_base(db, combo_id)
         if combo.missing:
             raise ComboMissing(combo_id)
         bindings = pad_bindings(bindings, combo)
+        combo_version = (combo_id, combo.revision)
 
     # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用)与圈定。
     # 换用表只从 slot_lookup_overrides 出 —— 出表前复核换用目标的归属
@@ -607,7 +618,7 @@ async def resolve_effective_context(
         cred_project_id=cred_project_id,
         credential_source_invalid=source_invalid,
         participant_map=participant_map, participant_gaps=participant_gaps,
-        exec_config_source=exec_source,
+        exec_config_source=exec_source, combo_version=combo_version,
         participant_overrides={
             row["label"]: row["identity"] for row in participant_rows},
         participant_override_rows=participant_rows)

@@ -52,11 +52,13 @@ const props = withDefaults(defineProps<{
   dataSets?: DataSetSummary[]
   running?: boolean
   lastRunId?: string | null
+  conflicts?: import('@/utils/run-conflicts').ConflictRow[]
   lastRunError?: string | null
   /** 运行方案(阶段② CRUD wire;default 置顶由宿主保证) */
   schemes: SchemeV2[]
   /** 深链预选(工作台「▶ 运行此方案」);null/不在列表 = 默认方案 */
   initialSchemeId?: string | null
+  stagedScheme?: Pick<import('@/utils/run-once').RunOnce, 'schemeId' | 'schemeUid' | 'revision'> | null
   /** 绑定行 = 声明 ∪ 引用并集(D3);declaredUrl null = 未声明引用行 */
   serviceRows: { service: string; declaredUrl: string | null }[]
   /** 平台编排展示名(orchestration.steps[i].name,与 steps 同序) */
@@ -127,6 +129,7 @@ const emit = defineEmits<{
       execConfigMode?: 'project_default'
       expectedRevision?: number
       expectedSchemeUid?: string
+      expectedResourceVersion?: string
       /** 请求级的临时调整(第三步第三片,Q05):[{key, service, identity}],
        *  与预检、生效预览同一份;随发起或取消清除 */
       participantOverrides?: ParticipantOverride[]

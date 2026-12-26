@@ -198,6 +198,21 @@ function entryHrefParams(sel = '[data-testid="pad-link-register-entry"]'): URLSe
 }
 
 describe('ParticipantAdjustDrawer · 没有可用候选时指路', () => {
+  it('执行器中的修复链接另开标签页，保留原来的队列', async () => {
+    candidatesMock.mockResolvedValue(face({ candidates: [] }))
+    const w = await mountDrawer({ newTab: true })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      expect(q('[data-testid="pad-link-exec-configs"]')?.getAttribute('target')).toBe('_blank')
+      const link = q('[data-testid="pad-link-register-entry"]')!
+      link.click()
+      expect(open).toHaveBeenCalledWith(link.getAttribute('href'), '_blank', 'noopener')
+    } finally {
+      open.mockRestore()
+      w.unmount()
+    }
+  })
+
   it('账户登记好了、还没有身份条目:指去服务注册登记条目(深链带上下文:直落条目注册表、挂载即开表单、预填展示名),列出已有的账户', async () => {
     candidatesMock.mockResolvedValue(face({ candidates: [] }))
     await mountDrawer()
