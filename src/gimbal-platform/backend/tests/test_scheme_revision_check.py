@@ -213,6 +213,83 @@ async def test_resource_version_rejects_combo_rebinding(
     assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
 
 
+async def _executions_of(sid: str) -> int:
+    """这个场景名下的执行行数(并行跑用例时只数自己的)。"""
+    from app.models import Execution
+
+    async with db_module.SessionLocal() as db:
+        return (await db.scalar(sa.select(sa.func.count()).select_from(Execution)
+                                .where(Execution.scenario_id == sid))) or 0
+
+
+async def test_resource_version_unchanged_passes_and_rejection_starts_nothing(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """带 resourceVersion 发起不是「带了就被拒」(第三十一轮评审补的缺口用例):
+    重检拿到新的版本串、资源没再动 → 照常发起;被拒的那一次拒在副作用之前
+    —— 不派发、不建执行行。版本串点名组合:重绑后那一段换了。"""
+    from .helpers import default_space_id
+    from .test_upc_m2_domain import _mk_scheme
+
+    h, uid, sid, _, _env = await _t24_pair(client, "rv_combo_ok", "sc-rv-combo-ok")
+    async with db_module.SessionLocal() as db:
+        space = await default_space_id(db, uid)
+    path = f"/api/projects/{space}/account-combos"
+    r = await client.post(path, headers=h, json={
+        "name": "测试组合", "entries": [{"service": SVC, "alias": "t24-a"}]})
+    assert r.status_code == 201, r.text
+    combo_id = r.json()["id"]
+    scheme = await _mk_scheme(client, h, sid, "组合方案", combo_id=combo_id)
+    item = {"scenarioId": sid, "schemeId": scheme}
+    before = await _precheck_item(client, h, item)
+    assert before["schemeValid"], before
+    r = await client.patch(f"{path}/{combo_id}", headers=h, json={
+        "entries": [{"service": SVC, "alias": "t24-b"}]})
+    assert r.status_code == 200, r.text
+    after = await _precheck_item(client, h, item)
+    assert after["schemeValid"], after
+    assert before["resourceVersion"] != after["resourceVersion"]
+    assert (before["resourceVersion"].split("/")[1]
+            != after["resourceVersion"].split("/")[1])
+
+    cap = await _capture_fanout(monkeypatch)
+    n0 = await _executions_of(sid)
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        **item, dataSetIds=[], expectedResourceVersion=before["resourceVersion"]))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
+    assert cap == []                                   # 没走到派发
+    assert await _executions_of(sid) == n0             # 没建执行行
+
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        **item, dataSetIds=[], expectedResourceVersion=after["resourceVersion"]))
+    assert r.status_code == 201, r.text
+    await _wait_terminal(r.json()["executionId"])
+    assert await _executions_of(sid) == n0 + 1
+
+
+async def test_resource_version_rejects_config_named_only_at_dispatch(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """预检时没带执行配置(版本串两段都是 -:请求不点名配置,后端也不会替个人
+    套用默认行),发起时请求点名了一套 —— 生效的配置与预检不同,带旧的版本串
+    被拒:不是只有「换了一套」才算变。"""
+    h, uid, sid, scheme_id, _env = await _t24_pair(client, "rv_none", "sc-rv-none")
+    item = {"scenarioId": sid, "schemeId": scheme_id,
+            "serviceBindings": {SVC: {"alias": "t24-a"}}}
+    before = await _precheck_item(client, h, item)
+    assert before["schemeValid"], before
+    assert before["resourceVersion"] == "-/-", before
+
+    cfg_id = await _config(uid, [{"service": SVC, "aliases": ["t24-a"]}])
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        **item, dataSetIds=[], execConfigId=cfg_id, expectedResourceVersion="-/-"))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
+    # 按点名的那套重新预检 → 版本串跟着变,带着它发起照常
+    after = await _precheck_item(client, h, {**item, "execConfigId": cfg_id})
+    assert after["schemeValid"], after
+    assert after["resourceVersion"].startswith(f"{cfg_id}."), after
+
+
 async def test_preview_rejects_stale_revision(
     client, plate_mock: PlateMock,  # noqa: F811
 ):
@@ -281,6 +358,41 @@ async def test_token_face_honours_expected_revision(
     await _capture_fanout(monkeypatch)
     r = await client.post("/api/runs", headers=h, json=_run_payload(
         scenarioId=sid, dataSetIds=[], schemeId=scheme_id, **new))
+    assert r.status_code == 201, r.text
+    await _wait_terminal(r.json()["executionId"])
+
+
+async def test_token_face_honours_expected_resource_version(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """令牌调用带 resourceVersion 同样校验(第三十一轮评审补的缺口):预检时
+    没有执行配置(版本串 -/-),发起时请求点名了一套 —— 生效的配置与预检不
+    同,409 run_resources_changed;按新预检的版本串照常发起。"""
+    from .inbound_fixtures import mk_user
+
+    await mk_user("rv_tok_rv", role="admin")
+    await _seed_token_scenario("rv_tok_rv", "rvtokrv-a", "sc-rv-tokrv")
+    sid, scheme_id = "sc-rv-tokrv", await _default_scheme_id("sc-rv-tokrv")
+    h = await _personal(client, "rv_tok_rv", scope_aliases=("rvtokrv-a",),
+                        cred_usernames=("rv_tok_rv-a",))
+    item = {"scenarioId": sid, "schemeId": scheme_id}
+    before = await _precheck_item(client, h, item)
+    assert before["schemeValid"], before
+    assert before["resourceVersion"] == "-/-", before
+
+    uid = await _user_id("rv_tok_rv")
+    cfg_id = await _config(uid, [{"service": "rvtokrv-a", "aliases": ["rvtokrv-a"]}])
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        **item, dataSetIds=[], execConfigId=cfg_id, expectedResourceVersion="-/-"))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "run_resources_changed", r.text
+
+    after = await _precheck_item(client, h, {**item, "execConfigId": cfg_id})
+    assert after["schemeValid"], after
+    assert after["resourceVersion"].startswith(f"{cfg_id}."), after
+    await _capture_fanout(monkeypatch)
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        **item, dataSetIds=[], execConfigId=cfg_id,
+        expectedResourceVersion=after["resourceVersion"]))
     assert r.status_code == 201, r.text
     await _wait_terminal(r.json()["executionId"])
 

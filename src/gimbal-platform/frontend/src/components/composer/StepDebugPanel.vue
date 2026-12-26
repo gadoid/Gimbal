@@ -163,6 +163,7 @@ function onSaveAs(identity: string): void {
 }
 function onSavedAs(): void {
   drawerOpen.value = false   // 另存好了:抽屉收起,去顶部选择器切换是新的一步
+  void debug.reloadConfigs()   // 新配置要当场出现在选择器里
 }
 
 </script>

@@ -114,8 +114,9 @@
         @restore="onRestore"
       />
 
-      <!-- 另存为个人执行配置(2026-12-25 小件):底与调整清单出自调试条件 -->
-      <ExecConfigSaveAsDialog ref="saveAsDlg" />
+      <!-- 另存为个人执行配置(2026-12-25 小件):底与调整清单出自调试条件;
+           存好了重取配置清单,上面的选择器里当场选得到 -->
+      <ExecConfigSaveAsDialog ref="saveAsDlg" @saved="debug.reloadConfigs()" />
     </template>
   </div>
 </template>

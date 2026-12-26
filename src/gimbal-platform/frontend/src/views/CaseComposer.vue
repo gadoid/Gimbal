@@ -742,8 +742,10 @@ const progressPct = computed(() => {
 let suppressDirty = false
 let editsDuringSave = false
 // authDrafts 入脏链:身份草稿增删 = 未保存改动 —— 触发自动保存与
-// 离开拦截,防「配了凭证没保存」静默丢失。
-watch([definition, orchestration, authDrafts], () => {
+// 离开拦截,防「配了凭证没保存」静默丢失。uiFieldStates 同链:字段显示态
+// (必填显隐之类)也是未保存改动 —— 此前只改显示态不标脏、不进自动保存,
+// 导航即静默丢失(第三十一轮评审整改)。
+watch([definition, orchestration, authDrafts, uiFieldStates], () => {
   if (suppressDirty) return
   dirty.value = true
   if (saveState.value === 'saving') {

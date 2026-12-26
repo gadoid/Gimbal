@@ -95,6 +95,14 @@ const selected = computed(() =>
 const dirty = ref(false)
 const draft = ref<SchemeV2 | null>(null)
 const saving = ref(false)
+/** 修复请求在途(横幅把请求发出时的 Promise 交上来,见 onRepairing) */
+const repairing = ref(false)
+/** 编辑区的在途锁:保存 / 修复的请求没回来之前,草稿绑定的输入整体禁用。
+ *  回包后草稿按新行重快照(watch(selected) + saveScheme 收尾),在途期间
+ *  敲进去的值会被静默回滚、草稿还标成「已保存」(第三十一轮评审 P2)——
+ *  横幅只挡得住自己,此前编辑区其余字段照常可输入 */
+const editorLocked = computed(() => saving.value || repairing.value)
+const editorDisabled = computed(() => !canEdit.value || editorLocked.value)
 
 // 选中变化 → 草稿快照(structuredClone 断开引用;toRaw 拿原始对象再克隆)。
 // dirty watch 用 flush:'sync':快照赋值同步触发一次 dirty=true,
@@ -277,19 +285,24 @@ watch(dirty, (d) => {
  * 409 scheme_revision_conflict → 与预览同一套重取话术;其余失败横幅原地
  * 报错,这里不管。 */
 async function onRepairing(p: Promise<SchemeV2>): Promise<void> {
-  let updated: SchemeV2
+  repairing.value = true
   try {
-    updated = await p
-  } catch (e) {
-    if (e instanceof ApiError && e.hasCode('scheme_revision_conflict')) {
-      await onSchemeConflict()
+    let updated: SchemeV2
+    try {
+      updated = await p
+    } catch (e) {
+      if (e instanceof ApiError && e.hasCode('scheme_revision_conflict')) {
+        await onSchemeConflict()
+      }
+      return
     }
-    return
+    const stillOnIt = updated.schemeId === selected.value?.schemeId
+    if (stillOnIt) toast.success('方案已修复')
+    await refresh()
+    if (stillOnIt) previewOpen.value = true
+  } finally {
+    repairing.value = false
   }
-  const stillOnIt = updated.schemeId === selected.value?.schemeId
-  if (stillOnIt) toast.success('方案已修复')
-  await refresh()
-  if (stillOnIt) previewOpen.value = true
 }
 
 // ── 另存为方案(页面稿 P10:明确列出将保存的字段)─────────────────────
@@ -665,7 +678,7 @@ async function onDeleteDataSet(datasetId: string) {
               <Button v-if="canEdit" data-testid="save-scheme" size="sm"
                 :disabled="!dirty || saving" @click="saveScheme">{{ saving ? '保存中…' : '保存' }}</Button>
               <Button v-if="canEdit" data-testid="discard-scheme" size="sm" variant="outline"
-                :disabled="!dirty" @click="discardDraft">放弃</Button>
+                :disabled="!dirty || editorLocked" @click="discardDraft">放弃</Button>
               <!-- 阶段③:RunDialog v2 深链 — ?runScheme= 选中方案 id,编排器
                    onMounted 打开弹窗并预选(读后 replace 清 query;链接拼法在
                    utils/links 的 composerRunSchemeUrl,与方案卡快捷运行转弹窗
@@ -706,10 +719,11 @@ async function onDeleteDataSet(datasetId: string) {
           />
 
           <!-- ① 数据与参数:数据区 + 注入区(默认方案不可编辑)+ 运行参数。
-               只读态整体禁用(fieldset disabled 一刀切,各分区不再各自判权) -->
+               只读态整体禁用(fieldset disabled 一刀切,各分区不再各自判权);
+               保存 / 修复在途也禁用(editorDisabled:回包会按新行重快照) -->
           <section class="wb-group" data-testid="scheme-group-data">
             <h4 class="group-title">数据与参数</h4>
-            <fieldset class="wb-editor-body" :disabled="!canEdit">
+            <fieldset class="wb-editor-body" :disabled="editorDisabled">
               <SchemeDataSection
                 v-if="!draft.isDefault"
                 v-model="draft.dataSetSelection"
@@ -779,7 +793,7 @@ async function onDeleteDataSet(datasetId: string) {
               @scheme-conflict="onSchemeConflict"
               @source="identitySource = $event"
             />
-            <fieldset v-if="comboEnabled && !selectedBlocked" class="wb-editor-body" :disabled="!canEdit">
+            <fieldset v-if="comboEnabled && !selectedBlocked" class="wb-editor-body" :disabled="editorDisabled">
               <SchemeComboCard
                 v-model="draftComboId"
                 :scheme-bindings="draft.serviceBindings"
@@ -788,7 +802,7 @@ async function onDeleteDataSet(datasetId: string) {
                 :load-error="combosError"
                 :identity-source="identitySource"
                 :can-manage="canEdit"
-                :disabled="!canEdit"
+                :disabled="editorDisabled"
                 @manage="router.push(comboManageUrl)"
                 @retry="loadCombos"
               />
@@ -803,11 +817,11 @@ async function onDeleteDataSet(datasetId: string) {
                变更直写 draft.execConfigId,深 watch 即脏)+ 存量方案绑定 -->
           <section class="wb-group" data-testid="scheme-group-exec">
             <h4 class="group-title">执行选项</h4>
-            <fieldset class="wb-editor-body" :disabled="!canEdit">
+            <fieldset class="wb-editor-body" :disabled="editorDisabled">
               <SchemeExecConfigSection
                 v-model="draftExecConfigId"
                 :project-id="projectId"
-                :disabled="!canEdit"
+                :disabled="editorDisabled"
               />
               <SchemeLegacyBindingsSection
                 v-model:service-bindings="draft.serviceBindings"

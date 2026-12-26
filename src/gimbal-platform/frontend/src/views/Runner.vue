@@ -151,10 +151,11 @@
                      没完成 = 没有结论:预检服务没应答、部署地址查表失败
                      (checkError)—— 不是配置问题,重新预检即可。
                      未过与没完成的行都带「重新预检」:要修的多在别的页面
-                     (部署、账户、登录口、方案工作台),回到本窗口会自动重检 -->
+                     (部署、账户、登录口、方案工作台);这些去处都另开标签页,
+                     从那里回到本窗口会自动重检一次 -->
                 <div v-for="(row, idx) in item.conflicts" :key="idx" class="pc-fatal">
                   临时身份冲突
-                  <a class="pc-fix" target="_blank" rel="noopener" @click.stop
+                  <a class="pc-fix" target="_blank" rel="noopener" @click.stop="markRepairOut()"
                      :href="conflictUrl(item.scenarioId, item.schemeId, row)">
                     定位到 {{ row.datasetId }} 行 {{ row.rowIndex }} · @slot.{{ row.slot }} ↗
                   </a>
@@ -183,7 +184,7 @@
                       :data-testid="`precheck-shadowed-${i}`"
                     >
                       此场景依赖属主的内置凭证({{ item.precheck.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;
-                      <a class="pc-fix" target="_blank" rel="noopener" @click.stop href="/profile/credentials">去「我的凭证」补齐 ↗</a>
+                      <a class="pc-fix" target="_blank" rel="noopener" @click.stop="markRepairOut()" href="/profile/credentials">去「我的凭证」补齐 ↗</a>
                     </span>
                   </template>
                   <!-- ── 未过:发起会被拒,逐条说清是哪一处、去哪改 ── -->
@@ -194,9 +195,10 @@
                            组合,或方案版本对不上):派发在同一处以同一码拒绝。
                            要修的在右栏或方案工作台,不是「换一个方案」 -->
                       <span class="pc-fatal" data-testid="runner-context-error">{{ contextErrorText(item) }}</span>
+                      <!-- 也另开标签页(此前同页跳走,整队随组件卸载丢失) -->
                       <a
                         v-if="contextErrorFixHref(item)"
-                        class="pc-fix" @click.stop
+                        class="pc-fix" target="_blank" rel="noopener" @click.stop="markRepairOut()"
                         :href="contextErrorFixHref(item)!"
                       >{{ contextErrorFixLabel(item) }}</a>
                       <!-- 版本对不上(第五份评审):这一行说「刷新方案」,键在卡片
@@ -221,10 +223,10 @@
                         :key="line.key"
                         class="pc-fatal"
                         :data-testid="line.testid"
-                      >{{ line.text }}<a v-if="line.href" class="pc-fix" target="_blank" rel="noopener" @click.stop :href="line.href">{{ line.link ?? '去处理 ↗' }}</a></span>
+                      >{{ line.text }}<a v-if="line.href" class="pc-fix" target="_blank" rel="noopener" @click.stop="markRepairOut()" :href="line.href">{{ line.link ?? '去处理 ↗' }}</a></span>
                       <span v-if="blockingLines(item).length === 0" class="pc-fatal">
                         这个方案跑不了,换一个方案就能跑。
-                        <a class="pc-fix" target="_blank" rel="noopener" @click.stop :href="scenarioSchemesUrl(item.scenarioId)">去方案工作台修复 ↗</a>
+                        <a class="pc-fix" target="_blank" rel="noopener" @click.stop="markRepairOut()" :href="scenarioSchemesUrl(item.scenarioId)">去方案工作台修复 ↗</a>
                       </span>
                     </template>
                     <!-- 版本对不上的那一行靠「刷新方案」;其余未过的都能重检 -->
@@ -349,6 +351,7 @@
 
 <script setup lang="ts">
 import { conflictUrl } from '@/utils/run-conflicts'
+import { markRepairOut, takeRepairOut } from '@/utils/repair-out'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
@@ -520,10 +523,14 @@ function focusExecConfig(): void {
   document.getElementById('runner-exec-config')?.focus()
 }
 
-// 回到标签页只重做读取，绝不重放登录测试或派发。
+// 回到标签页只重做读取,绝不重放登录测试或派发。只在从修复入口另开过标签页
+// 之后才做(卡片上的去处、右栏结论行的去处、补齐抽屉里的登记链接都会打标
+// 记,取一次清一次):此前窗口一拿到焦点就整队重检 —— 点一下开发工具、从
+// 地址栏回来都算,发起被拒时的行级冲突定位链接也被一并清掉。
 const refreshEpoch = ref(0)
 function refreshOnReturn() {
   if (launching.value || document.hidden) return
+  if (!takeRepairOut()) return
   for (const item of queue.value) {
     if (!item.prechecking) void retryPrecheck(item)
   }

@@ -30,22 +30,26 @@ const groups = computed(() => {
   }
   interface Requirement {
     service: string; actor: string; source: string; uses: Set<string>
-    match: string; target?: PreviewParticipant
+    match: string; target?: PreviewParticipant; declared: boolean
   }
   const rows = new Map<string, Requirement>()
   function add(key: string, svc: string, use: string) {
     const decl = declarations.get(key)
     const service = decl?.service || owners.get(key) || owners.get(svc) || svc
     const target = preview.value?.participants?.find(p => p.label === key)
-    const auth = preview.value?.auths?.[key || svc]
+    // 这一行取身份用的条目名:写了执行人按它;没写的步骤按服务键解析,取的是
+    // 服务的默认条目(services[svc].alias)—— 此前拿服务名去 auths 里找,找不到
+    // 就只剩地址
+    const ref = key || preview.value?.services?.[svc]?.alias || svc
+    const auth = preview.value?.auths?.[ref]
     const id = JSON.stringify([service, key])
     if (!rows.has(id)) rows.set(id, {
       service, target, uses: new Set(), actor: decl?.name || key || '未指定执行人',
-      source: decl ? '参与者' : key ? '已有显式引用' : '步骤推导',
+      source: decl ? '参与者' : key ? '已有显式引用' : '步骤推导', declared: !!decl,
       match: !preview.value ? '—' : decl
         ? target?.identity ? [target.identity, target.account?.username || '取不到账户',
           target.source === 'request_override' ? '调试调整' : '执行配置'].join(' · ') : '未匹配'
-        : auth?.username || (preview.value.missingAuths?.includes(key) ? '取不到账户'
+        : auth?.username || (preview.value.missingAuths?.includes(ref) ? '取不到账户'
           : preview.value.services?.[svc]?.url || '—'),
     })
     rows.get(id)!.uses.add(use)
@@ -86,6 +90,10 @@ const groups = computed(() => {
         <button v-if="r.target" type="button" @click="$emit('adjust', r.target)">
           {{ r.target.account ? '临时调整' : '补齐' }}
         </button>
+        <!-- 参与者那一行按声明认,不靠预览结论:有未保存的改动时结论收起,
+             这一行仍是参与者行 —— 给禁用的「保存后更新」,不是「选择实例」
+             (那是给没写执行人的步骤挑实例用的) -->
+        <button v-else-if="r.declared" type="button" disabled title="保存场景后更新匹配结果">保存后更新</button>
         <button v-else type="button" @click="$emit('pick')">选择实例</button>
       </div>
     </div>

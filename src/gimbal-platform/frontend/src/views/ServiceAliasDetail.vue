@@ -822,7 +822,14 @@ onMounted(async () => {
     loading.value = false
   }
   // 概览旁路数据(失败置降级标记,FE-02:不再伪装成「未登记/缺」)
-  listEnvironments().then((rows) => { envs.value = rows })
+  listEnvironments().then((rows) => {
+    envs.value = rows
+    // 深链预填挂载即开登记表单,环境清单这会儿才回来:表单里空着的环境补上
+    // 平台默认(没有默认取第一个;保存钮本就守门,此前只能等登记的人自己选)
+    if (facesOpen.value && !faceEditing.value && faceEnv.value == null) {
+      faceEnv.value = rows.find((e) => e.is_default)?.id ?? rows[0]?.id ?? null
+    }
+  })
     .catch(() => { envsFailed.value = true })
   listDeployments().then((rows) => { deploys.value = rows })
     .catch(() => { deploysFailed.value = true })
@@ -836,8 +843,10 @@ onMounted(async () => {
   applyCreatePrefill()
 })
 
-// 键变化(同页在 条目行详情 ↔ 服务模式 之间跳)→ 旁路面重置
-watch(key, () => {
+// 键变化(同页在 条目行详情 ↔ 服务模式 之间跳)→ 旁路面重置;create=1
+// 晚到(页已在这个服务上,深链只改了 query)也按新参数重放一次 —— 此前
+// 只看键,同页收到的 create=1 永远没人消费(第三十一轮评审整改)
+watch([key, () => route.query.create], () => {
   void loadServiceSides()
   applyCreatePrefill()
 })

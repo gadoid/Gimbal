@@ -143,9 +143,32 @@ describe('Runner × RunConfigPanel 联动:右栏的配置就是发起用的配�
     expect(vi.mocked(precheckRun).mock.calls.at(-1)?.[0][0].participantOverrides).toEqual(overrides)
     expect(preview.mock.calls.at(-1)?.[0].participantOverrides).toEqual(overrides)
     const count = vi.mocked(precheckRun).mock.calls.length
+    // 没点过修复入口,只是切回窗口(点开开发工具又回来):不重检(第三十一轮
+    // 评审整改 —— 此前窗口一拿到焦点就整队重检)
+    window.dispatchEvent(new Event('focus'))
+    await settled()
+    expect(precheckRun).toHaveBeenCalledTimes(count)
+    // 抽屉里的登记链接另开标签页(执行器队列只在当前页保留):从那里切回来重检。
+    // 上一步「仅本次使用」已经把抽屉收起,重新打开它
+    await w.get('[data-testid="run-participant-adjust-maker"]').trigger('click')
+    // 抽屉内容传送到 body
+    const register = document.body.querySelector('[data-testid="pad-link-register-credential"]') as HTMLElement | null
+    expect(register, 'sanity: 抽屉里出了「去登记凭证」').not.toBeNull()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    let opened: string[] = []
+    try {
+      register!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      await settled()
+      opened = open.mock.calls.map((c) => String(c[0]))
+    } finally {
+      open.mockRestore()
+    }
+    expect(opened).toEqual(['/profile/credentials'])   // 另开标签页,本页不动
     window.dispatchEvent(new Event('focus'))
     await settled()
     expect(precheckRun).toHaveBeenCalledTimes(count + 1)
+    // 重检只重做读取:登录验证的结论留着,不重放拨测
+    expect(w.get('.login-check').text()).toContain('已验证登录')
     expect(probe).toHaveBeenCalledTimes(1)
     await w.get('[data-testid="runner-launch"]').trigger('click')
     await settled()

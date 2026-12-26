@@ -126,6 +126,18 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   }
   watch(() => [deps.scenarioId(), deps.projectId()], () => { void loadLists() }, { immediate: true })
 
+  /** 只重取两份配置清单(方案表与结论不动):抽屉里「另存为执行配置」成功
+   *  之后调用 —— 新配置当场出现在顶部的选择器里,不必换一次场景才看得到 */
+  function reloadConfigs(): void {
+    const pid = deps.projectId()
+    listExecConfigs().then((r) => { personalConfigs.value = r }).catch(() => { /* 同上 */ })
+    if (pid != null) {
+      listProjectExecConfigs(pid)
+        .then((r) => { if (deps.projectId() === pid) projectConfigs.value = r })
+        .catch(() => { /* 同上 */ })
+    }
+  }
+
   // ── 条件 → 请求 ───────────────────────────────────────────────
   const conditionsKey = computed(() => debugConditionsKey(conditions))
   /** 取数请求带的那一组(与预览、预检同一份) */
@@ -225,6 +237,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       if (my !== seq) return
       preview.value = null
       previewError.value = toError(e)
+      refetchSchemesIfGone(e)
       settle()
     })
     ;(item ? precheckRun([item]) : Promise.resolve(null)).then((rows) => {
@@ -236,8 +249,23 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       if (my !== seq) return
       check.value = null
       checkError.value = toError(e)
+      refetchSchemesIfGone(e)
       settle()
     })
+  }
+
+  /** 方案被删(404 run_scheme_not_found):手里的方案表旧了 —— 重取一份,
+   *  解析回落到剩下的方案,不留在「每轮都 404」里;同一场景只重取一次,别把
+   *  一次删除转成取数循环(第三十一轮评审整改)。预览与预检都可能先撞到。 */
+  let schemesRefetchedFor = ''
+  function refetchSchemesIfGone(e: unknown): void {
+    if (!(e instanceof ApiError) || e.code !== 'run_scheme_not_found') return
+    const sid = deps.scenarioId()
+    if (!sid || schemesRefetchedFor === sid) return
+    schemesRefetchedFor = sid
+    listRunSchemes(sid)
+      .then((rows) => { if (deps.scenarioId() === sid) schemes.value = rows })
+      .catch(() => { /* 取不到:结论里已有 404 的话,不另报 */ })
   }
   /** 防抖:条件、保存后的内容变了都走这里;有未保存的改动不追。先作废(不等),
    *  新请求 250ms 后发 —— 防抖管的是发请求,不是旧结论的寿命 */
@@ -354,12 +382,15 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
   })
   /** 抽屉点了另存:抽屉这一格并进调整清单(其余照旧),底交给配套弹窗 */
-  function saveAsPlan(cell: ParticipantOverride): { baseId: number; baseName: string; overrides: ParticipantOverride[] } | null {
+  function saveAsPlan(cell: ParticipantOverride): { baseId: number; baseName: string; overrides: ParticipantOverride[]; projectId: number | null } | null {
     const base = saveAsBase.value
     if (!base) return null
     return {
       baseId: base.id, baseName: base.name,
       overrides: withParticipantOverride(conditions.overrides, cell),
+      // 底可能是项目配置(跟随项目默认 / 显式选了项目配置 / 方案固定):弹窗按
+      // 场景所属项目走项目入口读
+      projectId: deps.projectId(),
     }
   }
 
@@ -369,7 +400,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     stale, projectId: computed(() => deps.projectId()),
     preview, previewError, loading, check, checkError, checkLines, contextErrorLine,
     execConfigErrorLine, blockingCount, checkPassed, summary,
-    refresh, stepStatus, queryHint,
+    refresh, stepStatus, queryHint, reloadConfigs,
     overrideOf, setOverride, restoreOverride, restoreAllOverrides, currentOf,
     isParticipantLabel, saveAsBase, saveAsPlan,
   }

@@ -133,6 +133,31 @@ describe('CaseComposer — 防抖自动保存', () => {
     w.unmount()
   })
 
+  it('只改字段显示态:也标脏并自动保存,PUT 带 ui.fieldStates(第三十一轮评审整改)', async () => {
+    vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario(false))
+    const update = vi.fn().mockResolvedValue(saved(sampleScenario(true)))
+    vi.spyOn(api, 'updateScenario').mockImplementation(update)
+    const w = await mountPage()
+    expect(update).not.toHaveBeenCalled()
+
+    // 画布在第 4 步(?step= 1 起):先切过去;干净态切步不触发保存
+    await router.push('/composer/sc-demo?step=4')
+    await flushPromises()
+    // 画布把某一格的显示态增量交上来(v-model:field-states)—— 之前这种编辑
+    // 不标脏、不进自动保存,导航即静默丢失
+    w.findComponent({ name: 'CaseComposerCanvas' })
+      .vm.$emit('update:fieldStates', { '0': { 'x-amount': { required: true } } } as never)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS)
+    await flushPromises()
+    expect(update).toHaveBeenCalledTimes(1)
+    const draft = update.mock.calls[0][1] as unknown as {
+      ui: { fieldStates: Record<string, Record<string, { required: boolean }>> }
+    }
+    expect(draft.ui.fieldStates).toEqual({ '0': { 'x-amount': { required: true } } })
+    w.unmount()
+  })
+
   it('加载完成不触发自动保存(loadScenario 赋值不是编辑)', async () => {
     vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario(false))
     const update = vi.fn().mockResolvedValue(saved(sampleScenario(true)))

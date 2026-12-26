@@ -11,7 +11,12 @@
      「刷新方案」的默认提示同一精神:自动跟随会静默盖掉已做好的选择)。
 
      命令式接口:宿主模板里挂一份,经 ref 调 open({ baseId, baseName,
-     overrides });回包经 saved 事件交给宿主(需要时刷新配置清单)。 -->
+     overrides, projectId?, baseScope? });回包经 saved 事件交给宿主(需要时
+     刷新配置清单)。
+
+     底可能是项目配置(跟随项目默认 / 显式选了项目配置 / 方案固定):项目行在
+     个人入口按不存在处理,弹窗按 baseScope、或个人入口 404 且场景属某个项目
+     时走项目入口读 —— 另存出来的仍是一份个人配置。 -->
 <template>
   <Dialog :open="open" @update:open="onOpenChange">
     <DialogContent class="max-w-[30rem]">
@@ -62,7 +67,10 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { createExecConfig, getExecConfig, type ExecConfigRow } from '@/api/execConfigs'
+import { ApiError } from '@/api/httpError'
+import {
+  createExecConfig, getExecConfig, getProjectExecConfig, type ExecConfigRow,
+} from '@/api/execConfigs'
 import type { ParticipantOverride } from '@/api/runs'
 import { systemsWithParticipantOverrides } from '@/utils/participants'
 import { toast } from '@/utils/toast'
@@ -73,6 +81,10 @@ export interface SaveAsPlan {
   baseId: number
   baseName: string
   overrides: ParticipantOverride[]
+  /** 场景所属的普通项目(没有 = null / 不传):底是项目行时走它的入口读 */
+  projectId?: number | null
+  /** 宿主已经知道底是项目配置时传 'project';不知道就不传,先按个人读 */
+  baseScope?: 'project'
 }
 
 const emit = defineEmits<{
@@ -85,6 +97,10 @@ const busy = ref(false)
 const error = ref('')
 const name = ref('')
 const plan = ref<SaveAsPlan | null>(null)
+/** 计划代数:关闭或换成另一份计划就推进。在途的那次另存读完底发现换了计划,
+ *  就不再按旧的底去建 —— 此前关了抽屉再对另一格点另存,晚到的底会建出一份
+ *  混了两格调整的配置 */
+let planSeq = 0
 
 const overridesText = computed(() => {
   const os = plan.value?.overrides ?? []
@@ -95,6 +111,7 @@ const overridesText = computed(() => {
 
 /** 宿主命令式开:错误自清、名称给一个可改的起点(基础名 · 另存) */
 function openWith(p: SaveAsPlan): void {
+  planSeq += 1
   plan.value = p
   name.value = `${p.baseName} · 另存`
   error.value = ''
@@ -104,26 +121,47 @@ function openWith(p: SaveAsPlan): void {
 defineExpose({ open: openWith })
 
 function onOpenChange(o: boolean): void {
+  if (!o) planSeq += 1   // 关了:在途的那次另存作废
   open.value = o
-  if (!o) { busy.value = false }   // 关闭不打断在途请求,回包只收尾态
+  if (!o) { busy.value = false }
+}
+
+/** 基础内容现取一份(页面清单可能是早先读的旧版;另存以当下为准)。底是项目
+ *  行时个人入口 404 —— 场景属某个项目就走项目入口再读一次 */
+async function loadBase(p: SaveAsPlan): Promise<ExecConfigRow> {
+  if (p.baseScope === 'project' && p.projectId != null) {
+    return getProjectExecConfig(p.projectId, p.baseId)
+  }
+  try {
+    return await getExecConfig(p.baseId)
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404 && p.projectId != null) {
+      return getProjectExecConfig(p.projectId, p.baseId)
+    }
+    throw e
+  }
 }
 
 async function submit(): Promise<void> {
   const p = plan.value
   if (!p || busy.value || !name.value.trim()) return
+  const my = planSeq
   busy.value = true
   error.value = ''
   try {
-    // 基础内容现取一份(页面清单可能是早先读的旧版;另存以当下为准)
-    const base = await getExecConfig(p.baseId)
+    const base = await loadBase(p)
+    if (my !== planSeq) return   // 换了计划:不按旧的底建
     const made = await createExecConfig({
       name: name.value.trim(),
       systems: systemsWithParticipantOverrides(base.systems, p.overrides),
     })
-    open.value = false
+    // 建配置的请求已经发出去:期间关了弹窗也不吞结果,照常告知、交给宿主,
+    // 只是不去关一个可能已经装着新计划的弹窗
+    if (my === planSeq) open.value = false
     toast.success(`已另存为个人执行配置「${made.name}」`)
     emit('saved', made)
   } catch (e) {
+    if (my !== planSeq) return   // 旧计划的错不写进新计划的弹窗
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false

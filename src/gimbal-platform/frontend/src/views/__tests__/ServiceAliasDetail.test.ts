@@ -202,6 +202,32 @@ describe('ServiceAliasDetail — 服务模式(身份条目子页)', () => {
     w0.unmount()
   })
 
+  it('同页收到的 create=1 也消费:页已在这个服务上、深链只改 query,也开表单预填(第三十一轮评审整改)', async () => {
+    setAuth(true)
+    const { w, router } = await mountAt('/service-admin/fin-service?tab=faces')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(false)
+    await router.push('/service-admin/fin-service?tab=faces&create=1&display=%E5%88%B6%E5%8D%95%E4%BA%BA')
+    await flushPromises()
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(true)
+    expect((w.get('[data-testid="face-slot"]').element as HTMLInputElement).value).toBe('制单人')
+    w.unmount()
+  })
+
+  it('登记表单先于环境清单打开:环境空着 → 清单回来补平台默认(第三十一轮评审整改)', async () => {
+    setAuth(true)
+    let resolveEnvs!: (v: typeof ENVS) => void
+    vi.spyOn(envApi, 'listEnvironments').mockImplementation(
+      () => new Promise<typeof ENVS>((res) => { resolveEnvs = res }))
+    const { w } = await mountAt(
+      '/service-admin/fin-service?tab=faces&create=1&display=%E5%AE%A1%E6%A0%B8%E4%BA%BA')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(true)
+    expect((w.get('[data-testid="face-env"]').element as HTMLSelectElement).value).toBe('')
+    resolveEnvs(ENVS)
+    await flushPromises()
+    expect((w.get('[data-testid="face-env"]').element as HTMLSelectElement).value).toBe('1')
+    w.unmount()
+  })
+
   it('faces 行内搜索 → q 下推(300ms 防抖)', async () => {
     setAuth(false)
     const { w } = await mountAt('/service-admin/fin-service')

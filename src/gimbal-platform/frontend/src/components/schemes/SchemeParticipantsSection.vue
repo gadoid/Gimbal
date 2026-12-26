@@ -93,9 +93,12 @@ const error = ref('')
 /** 生效预览回传的「这次生效的是哪一行、由谁定」(没固定时来源文字看它) */
 const effective = ref<Pick<EffectiveConfigPreview, 'execConfigId' | 'execConfigSource'> | null>(null)
 let seq = 0
+// 换了方案:抽屉针对的是上一个方案的那一格,收起。只换条件(凭证来源 / 临时
+// 执行配置)不收 —— 此前入参一变就先把它卸了:抽屉里切不了项目凭证,切了
+// 执行配置它也悄悄没了,候选按新条件重取本来是它自己会做的事
+watch(() => props.scheme.schemeId, () => { target.value = null })
 
 async function load(): Promise<void> {
-  target.value = null
   if (!active.value) {
     // 不解析:在途的那一次回来也不再落地,手里的结论清掉(loading 一并复位 ——
     // 下面 finally 里那一句靠序号相等才会走到)
@@ -104,6 +107,7 @@ async function load(): Promise<void> {
     rows.value = []
     effective.value = null
     error.value = ''
+    target.value = null   // 明细都不解析了,抽屉针对的那一格也不在
     return
   }
   const req = body.value
@@ -119,6 +123,13 @@ async function load(): Promise<void> {
     effective.value = {
       execConfigId: cfg.execConfigId ?? null,
       execConfigSource: cfg.execConfigSource ?? null,
+    }
+    // 抽屉开着:指到新结论里的同一格(换了临时执行配置,这一格的身份可能
+    // 跟着变,「现在的身份」要跟着对);新结论里没有这一格了才收起
+    const open = target.value
+    if (open) {
+      target.value = rows.value.find((p) => p.label === open.label && p.key === open.key
+        && p.service === open.service) ?? null
     }
   } catch (e) {
     if (my !== seq) return

@@ -398,8 +398,17 @@ describe('RunConfigPanel · 未过的去处', () => {
     expect(stateText(w)).toContain('检查未过')
     const line = w.get('[data-testid="run-context-error"]')
     expect(line.text()).toContain('账户组合已不存在')
-    await line.get('a').trigger('click')
-    expect(push).toHaveBeenCalledWith(scenarioSchemesUrl('sc-1'))
+    // 去处另开标签页(第三十一轮评审整改):运行弹窗带着一次性交接与临时调整,
+    // 同页跳走就随组件卸载丢了 —— 此前弹窗宿主里 router.push
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      await line.get('a').trigger('click')
+      // 断言放在还原之前:mockRestore 会连同记录一起清掉
+      expect(open).toHaveBeenCalledWith(scenarioSchemesUrl('sc-1'), '_blank', 'noopener')
+      expect(push).not.toHaveBeenCalled()
+    } finally {
+      open.mockRestore()
+    }
     expect(confirmBtn(w).attributes('disabled')).toBeDefined()
     confirmBtn(w).element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(w.emitted('confirm')).toBeUndefined()

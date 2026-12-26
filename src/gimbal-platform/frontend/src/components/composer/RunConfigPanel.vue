@@ -285,7 +285,9 @@
               <template v-if="p.account">
                 {{ p.account.username }}
                 <AccountLoginCheck :account-id="p.account.id"
-                  :allowed="credentialSource === 'personal' || probeIds.has(p.account.id)" :pool="credentialSource" :project-id="projectId" />
+                  :allowed="credentialSource === 'personal' || probeIds.has(p.account.id)" :pool="credentialSource" :project-id="projectId"
+                  :saved="loginChecks.get(`${credentialSource}:${p.account.id}`)"
+                  @update:status="loginChecks.set(`${credentialSource}:${p.account.id}`, $event)" />
               </template>
               <span v-else class="muted">{{ p.identity ? '取不到账户' : '—' }}</span>
             </td>
@@ -316,7 +318,7 @@
       <p v-else class="muted small rd-part-note" data-testid="run-participants-none">没有步骤引用场景声明的参与者。</p>
 
       <ParticipantAdjustDrawer
-        :new-tab="!footer"
+        new-tab
         :open="adjustTarget !== null"
         :scenario-id="previewScenarioId"
         :scenario-name="scenario?.meta?.name"
@@ -332,8 +334,9 @@
         @restore="onParticipantRestore"
       />
 
-      <!-- 另存为个人执行配置(2026-12-25 小件):当前这套条件固化成个人配置 -->
-      <ExecConfigSaveAsDialog ref="saveAsDlg" />
+      <!-- 另存为个人执行配置(2026-12-25 小件):当前这套条件固化成个人配置;
+           存好了重取个人清单,顶部选择器里当场选得到 -->
+      <ExecConfigSaveAsDialog ref="saveAsDlg" @saved="onSavedAs" />
     </section>
 
     <!-- 错误显示 -->
@@ -344,9 +347,11 @@
       <div>
         <div class="err-title">运行失败</div>
         <div class="err-msg">{{ lastRunError }}</div>
-        <template v-if="selected && previewScenarioId">
+        <!-- 行级冲突属于发起被拒那一刻的方案:之后换了方案 chip,链接仍指向
+             那个方案的数据行(此前跟着当前所选走,换过方案就指到别的方案) -->
+        <template v-if="conflictSchemeId && previewScenarioId">
           <a v-for="(row, i) in conflicts" :key="i" class="rd-link block"
-             :href="conflictUrl(previewScenarioId, selected.schemeId, row)" target="_blank" rel="noopener">
+             :href="conflictUrl(previewScenarioId, conflictSchemeId, row)" target="_blank" rel="noopener">
             定位到 {{ row.datasetId }} 行 {{ row.rowIndex }} · @slot.{{ row.slot }} ↗
           </a>
         </template>
@@ -433,7 +438,7 @@
       <p
         v-if="precheckResult?.builtinAuthShadowed?.length" class="rd-precheck-line is-warn"
         data-testid="run-precheck-shadowed"
-      >此场景依赖属主的内置凭证({{ precheckResult.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;<a class="rd-link" href="/profile/credentials">去「我的凭证」补齐 ↗</a></p>
+      >此场景依赖属主的内置凭证({{ precheckResult.builtinAuthShadowed.join('、') }}),你的凭证里没有同名别名 — 执行会在认证阶段失败;<a class="rd-link" href="/profile/credentials" target="_blank" rel="noopener" @click="markRepairOut()">去「我的凭证」补齐 ↗</a></p>
       <p
         v-for="(w, wi) in precheckResult?.envWarnings ?? []" :key="wi"
         class="rd-precheck-line is-warn"
@@ -507,8 +512,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { toast } from '@/utils/toast'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import ExecConfigPicker from '@/components/runs/ExecConfigPicker.vue'
@@ -529,7 +533,7 @@ import { EMPTY_RUN_OPTIONS, precheckRun } from '@/api/scenario-composer'
 import {
   EXEC_CHOICE_FOLLOW, buildPrecheckItem, effectiveConfigLabel, execChoiceToRequest,
   selectedVersion,
-  isRunnableResult, schemeSig, type ExecChoice,
+  isRunnableResult, schemeSig, type ExecChoice, type ExecConfigSource,
 } from '@/utils/run-precheck'
 import { participantUsedBy } from '@/utils/participants'
 import {
@@ -539,6 +543,7 @@ import {
 } from '@/views/runner/precheckLines'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
 import { conflictUrl } from '@/utils/run-conflicts'
+import { markRepairOut } from '@/utils/repair-out'
 import { scenarioSchemesUrl } from '@/utils/links'
 import type { Scenario, DataSetSummary } from '@/types/scenario-composer'
 import type { AssertionEntry, LegacyAssertionEntry } from '@/types/assertion-registry'
@@ -932,7 +937,6 @@ function onSaveAsScheme() {
 }
 
 // ── 工作台跳转(基线提示/失效横幅)──────────────────────────────
-const router = useRouter()
 function goWorkbench(schemeId?: string) {
   if (!props.scenario) return
   go(scenarioSchemesUrl(props.scenario.meta.scenarioId, schemeId))
@@ -989,7 +993,12 @@ async function runPrecheck(force = false): Promise<void> {
  *  的不一致。旧的「通过」就此作废 —— 按当前入参重跑预检,后端给出真实结论
  *  (版本冲突 / 方案已不在 / 待修复),结论条与「刷新方案」键跟着出来 */
 const SCHEME_MISMATCH_CODES = new Set(['run_resources_changed', 'scheme_revision_conflict', 'scheme_not_owned', 'scheme_repair_required'])
+/** 行级冲突(participant_override_conflict)属于发起被拒那一刻所选的方案:
+ *  定位链接按它拼,之后换了方案 chip 不改指到别的方案 */
+const conflictSchemeId = ref<string | null>(null)
 watch(() => props.lastRunErrorCode, (code) => {
+  conflictSchemeId.value = code === 'participant_override_conflict'
+    ? selected.value?.schemeId ?? null : null
   if (code && SCHEME_MISMATCH_CODES.has(code)) {
     void runPrecheck(true)
     void loadParticipants()
@@ -1041,10 +1050,12 @@ const lineCtx = computed<RunnerLineCtx>(() => ({
 const blockingLines = computed(() =>
   (lineItem.value ? buildBlockingLines(lineItem.value, lineCtx.value) : []))
 
-/** 执行器的队列只在当前页保留，修复后切回本页重检。 */
+/** 结论行里的去处一律另开标签页:运行弹窗、它带着的一次性交接与临时调整、
+ *  执行器的整队都只在当前页保留,同页跳走就随组件卸载丢了。执行器据此在
+ *  切回本页时重检一次。 */
 function go(href: string) {
-  if (props.footer) void router.push(href)
-  else window.open(href, '_blank', 'noopener')
+  markRepairOut()
+  window.open(href, '_blank', 'noopener')
 }
 
 // ── 参与者的临时调整(第三步第三片,Q05「仅本次使用」)───────────
@@ -1085,7 +1096,7 @@ function onParticipantRestore(): void {
  *  带着 execConfigId);都没跑过按选择链推 —— 显式选的(选择器或宿主 prop)
  *  > 方案固定 > 项目默认,与后端 load_choice 同一条优先链。算不出 = null
  *  (抽屉不出另存键)。 */
-const saveAsBase = computed<{ id: number; name: string } | null>(() => {
+const saveAsBase = computed<{ id: number; name: string; projectScope: boolean } | null>(() => {
   const explicit = props.execPicker
     ? execChoiceToRequest(execChoice.value).execConfigId
     : props.execConfigId
@@ -1096,7 +1107,12 @@ const saveAsBase = computed<{ id: number; name: string } | null>(() => {
     ?? projectConfigs.value.find((c) => c.isDefault)?.id
     ?? null
   if (id == null) return null
-  return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
+  // 解析结论说了是项目配置 / 项目默认:底是项目行(个人入口读不到,走项目入口)
+  const source = precheckResult.value?.execConfigSource ?? previewExecConfigSource.value
+  return {
+    id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}`,
+    projectScope: source === 'project' || source === 'project_default',
+  }
 })
 const saveAsDlg = ref<InstanceType<typeof ExecConfigSaveAsDialog> | null>(null)
 /** 抽屉点了另存:这一格并进临时调整清单(其余照旧),底与清单交给配套弹窗;
@@ -1107,9 +1123,20 @@ function onParticipantSaveAs(identity: string): void {
   if (!p || !base) return
   saveAsDlg.value?.open({
     baseId: base.id, baseName: base.name,
+    // 底可能是项目配置(跟随项目默认 / 显式选了项目配置 / 方案固定):项目行在
+    // 个人入口按不存在处理,弹窗按范围与场景所属项目走项目入口读
+    projectId: props.projectId ?? null,
+    baseScope: base.projectScope ? 'project' : undefined,
     overrides: [
       ...withoutOverride(p), { key: p.key, service: p.service, identity }],
   })
+}
+/** 另存成功:新配置是个人配置,重取个人清单 —— 顶部选择器里当场选得到
+ *  (此前要关掉重开面板才出现) */
+function onSavedAs(): void {
+  listExecConfigs()
+    .then((rows) => { personalConfigs.value = rows })
+    .catch(() => { /* 读不到清单不阻塞:下次打开面板再取 */ })
 }
 function restoreOverride(p: PreviewParticipant): void {
   participantOverrides.value = withoutOverride(p)
@@ -1293,11 +1320,17 @@ const previewBody = computed<PreviewRequest | null>(() => {
 })
 const participantRows = ref<PreviewParticipant[]>([])
 const probeIds = ref(new Set<number>())
-// 项目池拨测按凭证行能力位，一份清单供当前面板所有参与者共用。
+// 项目池拨测按凭证行能力位，一份清单供当前面板所有参与者共用。按「凭证来源 ×
+// 项目」取一次就留着:参与者明细每次重取都先清空(旧结论立刻作废),此前清单
+// 跟着「有没有账户」落再起 —— 每改一次入参(换执行配置、调一格身份)就把项目
+// 凭证重拉一遍,按钮也跟着闪回「未实际验证登录」
+let probeKey = ''
 watch([credentialSource, () => props.projectId, () => participantRows.value.some(p => p.account)],
   async ([pool, pid, hasAccounts], _, onCleanup) => {
-    probeIds.value = new Set()
+    const key = `${pool}:${pid ?? ''}`
+    if (key !== probeKey) { probeKey = key; probeIds.value = new Set() }
     if (!hasAccounts || pool !== 'project' || pid == null) return
+    if (probeIds.value.size) return
     let active = true
     onCleanup(() => { active = false })
     try {
@@ -1305,10 +1338,15 @@ watch([credentialSource, () => props.projectId, () => participantRows.value.some
       if (active) probeIds.value = new Set(items.filter(r => r.capabilities?.probe).map(r => r.id))
     } catch { /* 无法确认拨测权限时隐藏入口 */ }
   })
-/** 参与者预览解析出来的执行配置 id(另存小件):参与者一节看得到就有 ——
+/** 「验证登录」做过的结论,按「凭证来源 × 账户」记在面板里:参与者明细每次
+ *  重取都整表重建(旧结论作废),行里的验证组件跟着重挂 —— 账户没换,验证
+ *  过的结论不该跟着丢;换了来源或账户,键不同,自然从「未实际验证」开始 */
+const loginChecks = reactive(new Map<string, string>())
+/** 参与者预览解析出来的执行配置 id 与来源(另存小件):参与者一节看得到就有 ——
  *  预检没开 / 没跑时它是最可靠的「当前生效的那一套」(响应式:另存的底
  *  随预览回来一起算得出) */
 const previewExecConfigId = ref<number | null>(null)
+const previewExecConfigSource = ref<ExecConfigSource | null>(null)
 const participantsLoading = ref(false)
 const participantsError = ref('')
 let participantsSeq = 0
@@ -1316,6 +1354,7 @@ async function loadParticipants(): Promise<void> {
   const my = ++participantsSeq
   participantRows.value = []
   previewExecConfigId.value = null
+  previewExecConfigSource.value = null
   participantsLoading.value = false
   const body = previewBody.value
   if (!body || !showParticipants.value) return
@@ -1326,6 +1365,7 @@ async function loadParticipants(): Promise<void> {
     if (my !== participantsSeq) return
     participantRows.value = cfg.participants ?? []
     previewExecConfigId.value = cfg.execConfigId ?? null
+    previewExecConfigSource.value = cfg.execConfigSource ?? null
   } catch (e) {
     if (my !== participantsSeq) return
     // 读失败:明细空着 + 报错,不显示成「没有参与者 / 没有缺口」

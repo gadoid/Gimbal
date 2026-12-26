@@ -176,6 +176,7 @@
           :target="newTab ? '_blank' : undefined"
           rel="noopener"
           to="/profile/exec-configs"
+          @click="newTab && markRepairOut()"
         >去维护执行配置</router-link>
         <!-- 另存为个人执行配置(2026-12-25 小件):宿主算得出当前生效的那套
              配置才出键;没挑条目先禁用 —— 另存的是「这一格也用它」的整份条件 -->
@@ -224,6 +225,7 @@ import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
 import { projectCredentialsUrl } from '@/utils/links'
+import { markRepairOut } from '@/utils/repair-out'
 
 /** 抽屉针对的那一格(生效预览参与者行的身份部分) */
 export interface ParticipantTarget {
@@ -244,6 +246,8 @@ export interface ParticipantCurrent {
 
 const props = withDefaults(defineProps<{
   open: boolean
+  /** 去登记 / 维护的链接另开标签页(默认):登记完回来点「重试」,抽屉、
+   *  临时调整、运行弹窗与执行器队列都还在 —— 同页跳走这些随组件卸载丢失 */
   newTab?: boolean
   scenarioId: string
   scenarioName?: string
@@ -262,6 +266,7 @@ const props = withDefaults(defineProps<{
    *  配置才传 true;拼装与建配置在宿主(配套 ExecConfigSaveAsDialog)。 */
   canSaveAs?: boolean
 }>(), {
+  newTab: true,
   scenarioName: '',
   projectId: null,
   current: null,
@@ -370,8 +375,12 @@ const credentialHref = computed(() => {
 })
 
 function go(href: string): void {
-  if (props.newTab) window.open(href, '_blank', 'noopener')
-  else void router.push(href)
+  if (props.newTab) {
+    markRepairOut()
+    window.open(href, '_blank', 'noopener')
+  } else {
+    void router.push(href)
+  }
 }
 
 async function load(): Promise<void> {
@@ -398,6 +407,10 @@ async function load(): Promise<void> {
   }
 }
 
+// 「刚登记」的基线(firstUsable)属于「场景 × 参与者格 × 凭证来源 × 项目」:
+// 抽屉关了再开(同一格)不清 —— 重试时新出来的照标「刚登记」;此前随开合
+// 一并清了,去登记回来关掉抽屉、再打开,新条目就不再标(第三十一轮评审整改)
+let baselineKey = ''
 watch(
   () => [props.open, props.scenarioId, props.participant?.label,
     props.credentialSource, props.projectId],
@@ -406,7 +419,9 @@ watch(
     data.value = null
     error.value = ''
     picked.value = ''
-    firstUsable = null
+    const k = [props.scenarioId, props.participant?.label,
+      props.credentialSource, props.projectId ?? ''].join(':')
+    if (k !== baselineKey) { baselineKey = k; firstUsable = null }
     void load()
   },
   { immediate: true },

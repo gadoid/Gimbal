@@ -154,6 +154,33 @@ describe('EffectivePreviewDialog — 参与者', () => {
   })
 })
 
+describe('EffectivePreviewDialog — 晚到的旧结论不盖新的(第三十一轮评审整改)', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('换场景后,前一个慢请求的回包不再落地;错误面也不落', async () => {
+    let resolveA!: (v: EffectiveConfigPreview) => void
+    vi.mocked(previewEffectiveConfig)
+      .mockImplementationOnce(() => new Promise<EffectiveConfigPreview>((res) => { resolveA = res }))
+      .mockImplementationOnce(async () =>
+        ({ ...BASE, env: { environmentId: 2, environmentSource: 'default' } }))
+    const w = mount(EffectivePreviewDialog, {
+      props: { open: false, scenarios: [{ id: 'sc-a', name: 'A' }, { id: 'sc-b', name: 'B' }],
+        envNames: { 1: 'SIT', 2: 'UAT' } },
+    })
+    await w.setProps({ open: true })            // 选场景形态:等用户选
+    await w.get('[data-testid="preview-scenario"]').setValue('sc-a')   // 慢的在途
+    await w.get('[data-testid="preview-scenario"]').setValue('sc-b')   // 快的先回
+    await flushPromises()
+    expect(w.get('[data-testid="preview-env"]').text()).toContain('UAT')
+    resolveA({ ...BASE, env: { environmentId: 1, environmentSource: 'default' } })
+    await flushPromises()
+    // 慢的那份是 A 的结论:不盖掉 B 的,也不落成错误面
+    expect(w.get('[data-testid="preview-env"]').text()).toContain('UAT')
+    expect(w.find('[data-testid="preview-error"]').exists()).toBe(false)
+    w.unmount()
+  })
+})
+
 describe('EffectivePreviewDialog — 内嵌形态(方案工作台的「生效预览」一段;第三步第四片 P10)', () => {
   beforeEach(() => { vi.clearAllMocks() })
 

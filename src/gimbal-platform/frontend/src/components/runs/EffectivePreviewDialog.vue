@@ -273,10 +273,13 @@ function fmt(v: unknown): string {
 async function run(): Promise<void> {
   const sid = props.scenarioId ?? pickedId.value
   if (!sid) return
+  // 序号:晚到的旧结论不盖新的(第三十一轮评审整改)—— 选场景形态换了一
+  // 个、或用户又点了「重新解析」,慢的那次回来只剩错误面可落
+  const my = ++runSeq
   loading.value = true
   error.value = ''
   try {
-    cfg.value = await previewEffectiveConfig({
+    const res = await previewEffectiveConfig({
       scenarioId: sid,
       schemeId: props.schemeId,
       serviceBindings: props.serviceBindings,
@@ -288,14 +291,19 @@ async function run(): Promise<void> {
       ...(props.participantOverrides?.length
         ? { participantOverrides: props.participantOverrides.map((o) => ({ ...o })) } : {}),
     })
+    if (my !== runSeq) return
+    cfg.value = res
   } catch (e) {
+    if (my !== runSeq) return
     cfg.value = null
     error.value = String((e as Error)?.message ?? e)
     if (e instanceof ApiError && e.code === 'scheme_revision_conflict') emit('schemeConflict')
   } finally {
-    loading.value = false
+    if (my === runSeq) loading.value = false
   }
 }
+
+let runSeq = 0
 
 // immediate:内嵌形态挂载时就带着 open=true(方案工作台的「生效预览」分区,
 // 靠 :key 重挂来换方案)—— 不 immediate 的话这一次永远不解析。选场景形态

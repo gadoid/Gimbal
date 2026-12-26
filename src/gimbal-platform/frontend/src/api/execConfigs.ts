@@ -140,6 +140,16 @@ export function listProjectExecConfigs(
     .then(({ data }) => data)
 }
 
+/** 读一份项目变体的当前内容(读 = 项目成员)。项目行在全局入口
+ *  `/exec-configs/{id}` 按不存在处理(404)——「另存为个人配置」的底可能是
+ *  项目的(跟随项目默认 / 显式选了项目配置 / 方案固定),要走这里读。 */
+export function getProjectExecConfig(
+  projectId: number, configId: number,
+): Promise<ExecConfigRow> {
+  return http.get<ExecConfigRow>(`/projects/${projectId}/exec-configs/${configId}`)
+    .then(({ data }) => data)
+}
+
 export function createProjectExecConfig(
   projectId: number,
   body: { name: string; description?: string; tags?: string[]; isDefault?: boolean },

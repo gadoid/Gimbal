@@ -492,6 +492,22 @@ describe('useComposerDebug · 另存为执行配置的底与计划(2026-12-25 �
     expect(d2.saveAsBase.value).toBeNull()
   })
 
+  it('方案被删(404 run_scheme_not_found):重取一次方案表;再失败不重取(第三十一轮评审整改)', async () => {
+    const { debug } = mk()
+    await wait()
+    const callsBefore = vi.mocked(listRunSchemes).mock.calls.length
+    const gone = new ApiError(404, 'run_scheme_not_found', '方案已不存在')
+    vi.mocked(previewEffectiveConfig).mockRejectedValue(gone)
+    vi.mocked(precheckRun).mockRejectedValue(gone)
+    void debug.refresh()
+    await wait()
+    // 预览与预检都撞到 404:方案表只重取一次
+    expect(vi.mocked(listRunSchemes).mock.calls.length).toBe(callsBefore + 1)
+    void debug.refresh()
+    await wait()
+    expect(vi.mocked(listRunSchemes).mock.calls.length).toBe(callsBefore + 1)
+  })
+
   it('saveAsPlan:抽屉这一格并进调整清单(其余照旧),底一并交给配套弹窗', async () => {
     const { debug } = mk()
     debug.setOverride('auditor', SVC, 'qa-aud')
@@ -503,6 +519,8 @@ describe('useComposerDebug · 另存为执行配置的底与计划(2026-12-25 �
         { key: 'auditor', service: SVC, identity: 'qa-aud' },
         { key: 'maker', service: SVC, identity: 'qa-new' },
       ],
+      // 场景所属项目一并交给弹窗:底可能是项目行,要走项目入口读(第三十一轮评审整改)
+      projectId: 7,
     })
     // 底算不出时给 null,宿主不开弹窗
     vi.mocked(previewEffectiveConfig).mockResolvedValue({ ...PREVIEW, execConfigId: undefined } as never)

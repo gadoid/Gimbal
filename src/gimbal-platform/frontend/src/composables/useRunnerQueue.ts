@@ -37,6 +37,9 @@ export interface QueueItem {
   schemes: SchemeV2[]
   schemeId: string
   conflicts?: ConflictRow[]
+  /** 上面那份行级冲突所属的生效上下文(= 发起被拒那一刻的预检指纹)。上下文
+   *  换了(换方案、改绑定、改凭证来源)才作废;同一上下文的强制重检不动它 */
+  conflictKey?: string
   precheck: PrecheckResult | null
   prechecking: boolean
   /** 预检请求序号(台账 §3.88 做法):换方案、换执行配置都会重跑预检,
@@ -187,7 +190,9 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     const body = precheckBodyOf(target, cfgId)
     const key = precheckKeyOf(target, body)
     if (target.precheckKey === key && (target.precheck || target.prechecking)) return Promise.resolve()
-    target.conflicts = []
+    // 行级冲突的定位链接只在生效上下文换了时作废:重检不扫数据行,「重新预检」
+    // 「切回重检」「发起被拒后的重算」都不会让冲突换地方,此前一并把链接清了
+    if (target.conflictKey !== key) target.conflicts = []
     target.precheckKey = key
     target.precheck = null
     target.prechecking = true
@@ -598,6 +603,9 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     const failures: string[] = []
     // 方案与入队时不同、被后端拒绝的条:留在队列(卡片出提示),不计入失败
     const staleItems = new Set<QueueItem>()
+    // 执行配置或账户组合在预检后改了、后端拒在副作用之前的条:留在队列,
+    // 已按最新内容重跑预检,不计入失败
+    const resynced = new Set<QueueItem>()
     // 只移除**已成功发起**的队列项 —— 此前
     // clearQueue() 无条件清空,发起失败(409 硬门等)的条也被清走,与
     // 「留在队列等修复」的注释/文案矛盾。按对象身份认条,不按
@@ -618,9 +626,18 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
         // 「方案与入队时不同」说(键是「重新获取方案」);重取到的一份其实没变、
         // 重跑的预检也通过了,照一般失败报,不吞
         if (e instanceof ApiError && e.code === 'participant_override_conflict') {
-          reactiveItemOf(entry.item).conflicts = conflictRows(e.detail)
+          const hit = reactiveItemOf(entry.item)
+          hit.conflicts = conflictRows(e.detail)
+          hit.conflictKey = entry.item.precheckKey
         }
-        if (e instanceof ApiError && e.code === 'run_resources_changed') await retryPrecheck(entry.item)
+        // 执行配置或账户组合在预检后改了:后端在产生任何副作用之前拒了,不是
+        // 配置问题 —— 按最新内容重跑预检,条留在队列等用户看过结论再启动,
+        // 不说成「预检未过」也不计进失败
+        if (e instanceof ApiError && e.code === 'run_resources_changed') {
+          await retryPrecheck(entry.item)
+          resynced.add(entry.item)
+          continue
+        }
         if (isStaleSchemeRejection(e)) {
           await Promise.all([retryPrecheck(entry.item), refetchFreshSchemes(entry.item)])
           if (entry.item.freshSchemes || hasStalePrecheck(entry.item)) {
@@ -641,12 +658,13 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     const incomplete = left.filter((q) => !q.prechecking && q.precheck?.checkError).length
     const checking = left.filter((q) => q.prechecking).length
     const blocked = left.length - unchecked - incomplete - checking
-    const okCount = plan.length - failures.length - staleItems.size
+    const okCount = plan.length - failures.length - staleItems.size - resynced.size
     const parts: string[] = []
-    if (failures.length || staleItems.size) {
+    if (failures.length || staleItems.size || resynced.size) {
       const detail: string[] = []
       if (failures.length) detail.push(`${failures.length} 条失败:${failures.join('；')}`)
       if (staleItems.size) detail.push(`${staleItems.size} 条未发起(方案与入队时不同)`)
+      if (resynced.size) detail.push(`${resynced.size} 条未发起(执行配置或账户组合有变化)`)
       parts.push(`${okCount}/${plan.length} 条已发起,${detail.join(',')}`)
     } else {
       parts.push(`已发起 ${plan.length} 条(批次 ${batchId})`)
@@ -656,6 +674,9 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
       if ([...staleItems].some((q) => q.freshSchemes === null)) {
         parts.push('没取到最新方案的那几条,键是「重新获取方案」:点它重新取,取到后再点「刷新方案」')
       }
+    }
+    if (resynced.size) {
+      parts.push(`${resynced.size} 条的执行配置或账户组合在预检后有变化,未发起:已按最新内容重新检查,看过卡片上的结论后再启动`)
     }
     if (unchecked) parts.push(`${unchecked} 条还没预检(预检服务没应答),已留在队列 —— 点卡片上的「重新预检」`)
     if (incomplete) parts.push(`${incomplete} 条预检没完成,已留在队列 —— 点卡片上的「重新预检」`)

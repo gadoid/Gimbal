@@ -17,7 +17,12 @@
     <Dialog :open="!!pendingService" @update:open="(v) => { if (!v) pendingService = null }">
       <DialogContent class="max-w-[28rem]">
         <DialogHeader><DialogTitle>确认接口的基础服务</DialogTitle></DialogHeader>
-        <p>接口 {{ pendingService?.step.endpoint }} 的服务信息不唯一，请选择后再加入步骤。</p>
+        <!-- 两种来由话不一样:推不出来(定义里没带、目录行也没标)不是「不唯一」 -->
+        <p v-if="pendingService?.reason === 'unknown'" data-testid="endpoint-service-unknown">
+          没能确定接口 {{ pendingService.step.endpoint }} 的基础服务(接口定义里没带、目录行也没标)。
+          请在下面选一个已登记的服务;它还没登记的话,先去服务注册登记,再回来加入步骤。
+        </p>
+        <p v-else>接口 {{ pendingService?.step.endpoint }} 的服务信息不唯一(定义与目录标注不一致)，请选择后再加入步骤。</p>
         <Button v-for="svc in pendingService?.options" :key="svc" variant="outline"
                 data-testid="endpoint-service-choice" @click="confirmService(svc)">{{ svc }}</Button>
       </DialogContent>
@@ -2475,8 +2480,11 @@ const executorLiteral = computed(() => {
     && String(v ?? '').trim() !== '' && wholeAuthName(v) === null)
 })
 // 只有接口契约明确允许且没有手写或额外身份引用时，才能声称无需认证。
+// 注册表读取失败时「这一格的服务没登记」无从判断(登记名为空集)—— 不说
+// 「无需认证」,按「未指定」显示,横幅另有兜底。
 const allowsAnonymous = computed(() => currentFull.value?.binding?.auth === 'none'
   && !executorLiteral.value && !executor.value.extras.length
+  && !registryDegraded.value
   && !registeredByName.value.has(stepService(currentStep.value)))
 const executorModel = computed({
   get: () => executor.value.kind === 'participant'
@@ -2858,7 +2866,9 @@ function buildInitialStrategies(full: EndpointFullView | undefined): StrategyVie
  * = 规范目录名);任何 plate 拉取驱动的回写不得再触碰该字段 — 它是用户
  * 引用键(可为别名全串),step.endpoint 才是目录锚点(M3)。
  */
-const pendingService = ref<{ step: StepView; name: string; options: string[] } | null>(null)
+const pendingService = ref<{
+  step: StepView; name: string; options: string[]; reason: 'ambiguous' | 'unknown'
+} | null>(null)
 function confirmService(service: string) {
   const pending = pendingService.value
   if (!pending || !pending.options.includes(service)) return
@@ -2921,9 +2931,20 @@ async function onAddEndpoint(ep: Pick<EndpointFullView, 'id' | 'name'> & Partial
     const options = [...new Set([full?.service, ep.service, ep.catalogService].filter((s): s is string => !!s))]
     const inferred = options.length > 0
     if (!inferred) options.push(...catalogNames.value)
-    if (!options.length) return toast.warning('接口没有基础服务，请先在服务注册中登记')
-    if (!inferred || options.length > 1) {
-      pendingService.value = { step: newStep, name: ep.name, options }
+    if (!options.length) {
+      // 一个候选都没有:目录读取失败过的话,问题多半在目录(横幅上有「重试」),
+      // 不是「接口没登记」—— 话要说对
+      if (registryDegraded.value) {
+        return toast.warning('没能确定接口的基础服务,服务目录又读取失败 —— 请先点横幅上的「重试」重新读取,再加进来')
+      }
+      return toast.warning('接口没有基础服务，请先在服务注册中登记')
+    }
+    if (!inferred) {
+      pendingService.value = { step: newStep, name: ep.name, options, reason: 'unknown' }
+      return
+    }
+    if (options.length > 1) {
+      pendingService.value = { step: newStep, name: ep.name, options, reason: 'ambiguous' }
       return
     }
     appendEndpoint(newStep, ep.name, options[0])

@@ -342,6 +342,23 @@ describe('ParticipantAdjustDrawer · 重试与读取失败', () => {
     expect(q('[data-testid="pad-tag-fresh"]')).toBeNull()
   })
 
+  it('关掉抽屉再打开(同一格):基线还在,新出来的条目仍标「刚登记」(第三十一轮评审整改)', async () => {
+    candidatesMock.mockResolvedValue(face({ candidates: [] }))
+    const w = await mountDrawer()
+    expect(q('[data-testid="pad-tag-fresh"]')).toBeNull()
+    // 去登记、关掉抽屉;回来再打开 —— 第一次看到的是空的那份,基线不清
+    await w.setProps({ open: false })
+    candidatesMock.mockResolvedValue(face({ candidates: [
+      { aliasName: 'qa-new', display: null, envId: 1, baseService: 'pay-service', refMode: 'username',
+        account: { id: 13, username: 'maker03', envId: 1, isDefault: false }, problem: null, loginUrl: 'http://l' },
+    ] }))
+    await w.setProps({ open: true })
+    await flushPromises()
+    expect(text('[data-testid="pad-tag-fresh"]')).toBe('刚登记')
+    expect(text('[data-testid="pad-note-registered"]')).toContain('qa-new')
+    w.unmount()
+  })
+
   it('读取失败:报错 + 重试,不显示成「没有候选」、也不出指路', async () => {
     candidatesMock.mockRejectedValueOnce(new Error('boom'))
     await mountDrawer()

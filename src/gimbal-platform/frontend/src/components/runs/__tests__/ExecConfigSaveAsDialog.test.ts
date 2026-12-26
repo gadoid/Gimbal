@@ -12,12 +12,17 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import type { ExecConfigRow, SystemSubConfig } from '@/api/execConfigs'
+import { ApiError } from '@/api/httpError'
 
 const getMock = vi.hoisted(() => vi.fn())
+const getProjectMock = vi.hoisted(() => vi.fn())
 const createMock = vi.hoisted(() => vi.fn())
 vi.mock('@/api/execConfigs', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/api/execConfigs')>()
-  return { ...real, getExecConfig: getMock, createExecConfig: createMock }
+  return {
+    ...real, getExecConfig: getMock, createExecConfig: createMock,
+    getProjectExecConfig: getProjectMock,
+  }
 })
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('@/utils/toast', () => ({
@@ -40,7 +45,11 @@ const BASE: ExecConfigRow = {
   systems: BASE_SYSTEMS, scope: 'project',
 }
 
-type Open = (p: { baseId: number; baseName: string; overrides: Array<{ key: string; service: string; identity: string }> }) => void
+type Open = (p: {
+  baseId: number; baseName: string
+  overrides: Array<{ key: string; service: string; identity: string }>
+  projectId?: number | null; baseScope?: 'project'
+}) => void
 async function openDialog(plan: Parameters<Open>[0]): Promise<VueWrapper> {
   const w = mount(ExecConfigSaveAsDialog, { attachTo: document.body, global: { plugins: [] } })
   ;(w.vm as unknown as { open: Open }).open(plan)
@@ -137,6 +146,104 @@ describe('ExecConfigSaveAsDialog · 另存为个人执行配置', () => {
     await flushPromises()
     expect(q('ecsa-error')?.textContent).toContain('网关超时')
     expect(createMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+describe('ExecConfigSaveAsDialog · 底是项目配置(第三十一轮评审整改)', () => {
+  // 项目行在个人入口 GET /exec-configs/{id} 按不存在处理(404)—— 跟随项目默认 /
+  // 显式选了项目配置 / 方案固定的底都是项目行,此前这条另存永远失败
+  const notFound = () => new ApiError(
+    404, 'not_found', 'exec config not found(项目执行配置走 /projects/{id}/exec-configs)')
+
+  beforeEach(() => { getProjectMock.mockReset() })
+
+  it('宿主说了底是项目配置:直接走项目入口读,不去个人入口撞 404', async () => {
+    getProjectMock.mockResolvedValue(BASE)
+    createMock.mockResolvedValue({ ...BASE, id: 31, name: '项目默认 · 另存', isDefault: false, scope: 'user' })
+    const w = await openDialog({ baseId: 9, baseName: '项目默认', overrides: [], projectId: 7, baseScope: 'project' })
+    confirmBtn().click()
+    await flushPromises()
+    expect(getProjectMock).toHaveBeenCalledWith(7, 9)
+    expect(getMock).not.toHaveBeenCalled()
+    // 底的内容照旧并入:没有调整 = 原样复制基础配置(服务缺参与者映射补空对象)
+    expect(createMock.mock.calls[0]![0].systems).toEqual([
+      { service: 'pay', bindings: { default: 'qa-pay' }, carryOverrides: {}, participants: { maker: 'qa-a', boss: 'qa-boss' } },
+      { service: 'fin', bindings: {}, carryOverrides: {}, participants: {} },
+    ])
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(w.emitted('saved')).toBeTruthy()
+    w.unmount()
+  })
+
+  it('范围事先不知道(方案固定)、个人入口 404、场景属某项目:改走项目入口读,另存照成', async () => {
+    getMock.mockRejectedValue(notFound())
+    getProjectMock.mockResolvedValue(BASE)
+    createMock.mockResolvedValue({ ...BASE, id: 31, name: '固定那套 · 另存', isDefault: false, scope: 'user' })
+    const w = await openDialog({
+      baseId: 9, baseName: '固定那套', overrides: [{ key: 'maker', service: 'pay', identity: 'qa-new' }], projectId: 7,
+    })
+    confirmBtn().click()
+    await flushPromises()
+    expect(getProjectMock).toHaveBeenCalledWith(7, 9)
+    expect(createMock.mock.calls[0]![0].systems[0]).toMatchObject({ participants: { maker: 'qa-new', boss: 'qa-boss' } })
+    expect(q('ecsa-error')).toBeNull()
+    expect(w.emitted('saved')!.at(-1)![0]).toMatchObject({ id: 31 })
+    w.unmount()
+  })
+
+  it('个人入口的 404 是别的原因(不是 404 的失败照原样报;场景不在项目里也不去项目入口碰运气)', async () => {
+    getMock.mockRejectedValue(new Error('网关超时'))
+    const w = await openDialog({ baseId: 9, baseName: '固定那套', overrides: [], projectId: 7 })
+    confirmBtn().click()
+    await flushPromises()
+    expect(q('ecsa-error')?.textContent).toContain('网关超时')
+    expect(getProjectMock).not.toHaveBeenCalled()
+    w.unmount()
+
+    document.body.innerHTML = ''
+    getMock.mockRejectedValue(notFound())
+    const w2 = await openDialog({ baseId: 9, baseName: '我的那套', overrides: [], projectId: null })
+    confirmBtn().click()
+    await flushPromises()
+    expect(q('ecsa-error')?.textContent).toContain('exec config not found')
+    expect(getProjectMock).not.toHaveBeenCalled()
+    expect(createMock).not.toHaveBeenCalled()
+    w2.unmount()
+  })
+
+  it('读底在途时换了计划(关了又对另一格点另存):晚到的底不按旧计划建配置', async () => {
+    let resolveBase!: (v: ExecConfigRow) => void
+    getMock.mockImplementationOnce(() => new Promise<ExecConfigRow>((res) => { resolveBase = res }))
+    const w = await openDialog({
+      baseId: 9, baseName: 'SIT 标准', overrides: [{ key: 'maker', service: 'pay', identity: 'qa-old' }],
+    })
+    confirmBtn().click()            // 读底在途
+    expect(getMock).toHaveBeenCalledTimes(1)
+    ;(w.vm as unknown as { open: Open }).open({
+      baseId: 9, baseName: 'SIT 标准', overrides: [{ key: 'boss', service: 'pay', identity: 'qa-x' }],
+    })
+    resolveBase(BASE)               // 旧计划的底这时候才到
+    await flushPromises()
+    expect(createMock).not.toHaveBeenCalled()   // 不按旧计划的底去建
+    expect(toastMock.success).not.toHaveBeenCalled()
+    expect(w.emitted('saved')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('建配置的请求已经发出后才关弹窗:结果不吞(照常 toast + saved),只是不去关它', async () => {
+    const made: ExecConfigRow = { ...BASE, id: 31, name: 'SIT 标准 · 另存', isDefault: false, scope: 'user' }
+    let resolveCreate!: (v: ExecConfigRow) => void
+    createMock.mockImplementationOnce(() => new Promise<ExecConfigRow>((res) => { resolveCreate = res }))
+    const w = await openDialog({ baseId: 9, baseName: 'SIT 标准', overrides: [] })
+    confirmBtn().click()
+    await flushPromises()           // 底已读到,建配置在途
+    w.findComponent({ name: 'Dialog' }).vm.$emit('update:open', false)
+    await flushPromises()
+    resolveCreate(made)
+    await flushPromises()
+    expect(toastMock.success).toHaveBeenCalledWith('已另存为个人执行配置「SIT 标准 · 另存」')
+    expect(w.emitted('saved')!.at(-1)![0]).toMatchObject({ id: 31 })
     w.unmount()
   })
 })

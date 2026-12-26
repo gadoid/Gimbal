@@ -269,6 +269,12 @@ async function checkResources() {
     missingSystems.value = rows.filter(r => !r.projectCredentials.length).map(r => r.system)
     if (!missingSystems.value.length) resourceMessage.value = rows.length
       ? '默认环境下的系统均已登记项目账户，实际取用以场景预检为准。' : '默认环境下还没有系统实例。'
+  } else {
+    // 没查要说清为什么没查:此前状态行从「检查中…」倒回「尚未检查」、配置名
+    // 却更新了,分不清「没检查」和「检查过了没事」,「重新检查」看着像没反应
+    resourceMessage.value = props.context.capabilities.project_credential_pool
+      ? '项目还没设默认环境，不检查项目账户；在「设置」里设了默认环境后再检查。'
+      : '项目未启用项目凭证池，不检查项目账户；执行时用各自的个人凭证。'
   }
 }
 watch([projectId, envId, () => props.context.capabilities], checkResources, { immediate: true })
