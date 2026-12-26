@@ -129,7 +129,7 @@ cp -n src/gimbal-platform/backend/.env.example src/gimbal-platform/backend/.env
 - `JWT_SECRET`：持久化会话密钥；
 - `FERNET_KEY`：持久化凭证加密密钥；
 - `DATABASE_URL`：`postgresql+asyncpg://...`；
-- `PLATE_BASE_URL=http://127.0.0.1:8890`：与下方 Plate 启动端口一致。
+- `PLATE_BASE_URL=http://127.0.0.1:18890`：与下方 Plate 启动端口一致。
 
 密钥生成示例：
 
@@ -141,8 +141,8 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 分别在不同终端启动服务：
 
 ```bash
-# 终端 1：Plate（端口 8890 与前端 /plate 代理保持一致）
-python src/gimbal-plate/run_plate.py --port 8890
+# 终端 1：Plate（端口 18890 与前端 /plate 代理保持一致）
+python src/gimbal-plate/run_plate.py --port 18890
 ```
 
 ```bash
@@ -160,7 +160,7 @@ npm run dev
 
 - 平台前端：<http://localhost:5173>
 - 后端 OpenAPI：<http://127.0.0.1:8000/docs>
-- Plate：<http://127.0.0.1:8890>
+- Plate：<http://127.0.0.1:18890>
 
 空库首次启动会走 baseline fresh 并 stamp head；已有版本库若落后于 head，后端会拒绝启动。升级前必须备份，并在维护窗口手动执行 Alembic。完整约束见 [PG 运维 Runbook](src/gimbal-platform/docs/runbook-pg.md)。
 

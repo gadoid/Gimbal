@@ -14,7 +14,10 @@ $env:PLATE_ARTIFACTS_PATH = 'D:\Gimbal\plate-artifacts'
 
 # plate 端口(2026-11-10):8765 落进 Hyper-V 动态排除段 8690-8789(bind
 # 10013),钉 8890(排除段外);后端 .env 的 PLATE_BASE_URL 同步指这里。
-$env:PLATE_PORT = '8890'
+# 2026-12-17:排除段每次开机重排,8890 落进当次的 8873-8972(同样 10013)。
+# 本机动态端口段是 1024-15000,段内没有一直安全的端口,改钉段外的 18890;
+# 前端 vite.config.ts 的 /plate 代理目标同步指这里。
+$env:PLATE_PORT = '18890'
 
 Start-Process -FilePath $py -ArgumentList 'run_plate.py' `
   -WorkingDirectory 'D:\Gimbal\Gimbal\src\gimbal-plate' -WindowStyle Hidden `
