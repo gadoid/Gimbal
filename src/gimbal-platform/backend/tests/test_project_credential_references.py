@@ -93,12 +93,21 @@ class TestReferencesEndpoint:
         r = await client.get(f"{t['base']}/{t['u1']}/references", headers=t["h_admin"])
         assert r.status_code == 200, r.text
         out = r.json()
-        assert out["identityRefs"] == [
-            {"aliasName": "qa1", "baseService": "fin-svc", "envId": await _env_id(),
-             "refMode": "default", "refUsername": None},
-            {"aliasName": "s8-alias", "baseService": "fin-svc",
-             "envId": await _env_id(), "refMode": "default", "refUsername": None},
-        ]
+        env = await _env_id()
+        by_alias = {e["aliasName"]: e for e in out["identityRefs"]}
+        assert set(by_alias) == {"qa1", "s8-alias"}
+        for e in by_alias.values():
+            assert (e["baseService"] == "fin-svc" and e["envId"] == env
+                    and e["refMode"] == "default" and e["refUsername"] is None)
+        # P02 批量换绑(v0.43):条目行带自己的场景影响 —— qa1 两条可见
+        # (模板 + 快照),s8-alias 零引用;聚合口径不变
+        qa_vis = {v["scenarioId"]: v["kinds"]
+                  for v in by_alias["qa1"]["scenarioRefs"]["visible"]}
+        assert qa_vis == {"sc-ref-snap": ["snapshot"],
+                          "sc-ref-tpl": ["template"]}
+        assert by_alias["qa1"]["scenarioRefs"]["hidden_count"] == 0
+        assert by_alias["s8-alias"]["scenarioRefs"] == {
+            "visible": [], "hidden_count": 0}
         vis = out["scenarioRefs"]["visible"]
         assert [(v["scenarioId"], v["kinds"]) for v in vis] == [
             ("sc-ref-snap", ["snapshot"]), ("sc-ref-tpl", ["template"])]

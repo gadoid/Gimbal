@@ -221,3 +221,21 @@ describe('执行配置 / 账户组合', () => {
     expect(adapt({ edit: true }, NO_DEFAULT)).toEqual({ edit: true, setDefault: false, delete: false })
   })
 })
+
+describe('credentialRowActions · canRebind(P02 批量换绑;自评审整改补钉)', () => {
+  const CAPS = { edit: true, delete: true, setDefault: false, probe: false }
+
+  it('canRebind 为真:出「换成另一个账户…」,排在编辑之后、删除之前', () => {
+    const { menu } = credentialRowActions(CAPS, { isDefault: true, canRebind: true })
+    expect(menu.map((m) => m.key)).toEqual(['edit', 'rebind', 'delete'])
+    expect(menu.find((m) => m.key === 'rebind')!.label).toBe('换成另一个账户…')
+    expect(menu.find((m) => m.key === 'rebind')!.danger).toBeUndefined()
+  })
+
+  it('缺省 / 为假:不出 —— 改的是全局身份条目,只看能力,不看池内权限位', () => {
+    expect(credentialRowActions(CAPS, { isDefault: true }).menu.map((m) => m.key))
+      .toEqual(['edit', 'delete'])
+    expect(credentialRowActions(CAPS, { isDefault: true, canRebind: false })
+      .menu.map((m) => m.key)).toEqual(['edit', 'delete'])
+  })
+})

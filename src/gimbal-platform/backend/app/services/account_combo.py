@@ -85,6 +85,13 @@ async def combo_base(db: AsyncSession, combo_id: int | None) -> ComboBase:
     combo = await db.get(AccountCombo, combo_id)
     if combo is None:
         return ComboBase(combo_id, "", 0, missing=True)
+    return combo_base_of(combo)
+
+
+def combo_base_of(combo: AccountCombo) -> ComboBase:
+    """\u5df2\u53d6\u5230\u7684\u7ec4\u5408\u884c \u2192 \u8bfb\u53d6\u9762\u6295\u5f71
+    (\u4e0e combo_base \u540c\u4e00\u53e3\u5f84;\u4e00\u6b21\u53d6\u9f50\u591a\u4efd\u7ec4\u5408\u7684\u6279\u91cf\u8bfb\u9762\u7528,
+    \u514d\u5f97\u9010\u4efd\u518d\u67e5\u4e00\u904d)。"""
     return ComboBase(combo.id, combo.name, combo.revision or 1,
                      _entries_map(combo))
 
@@ -106,12 +113,20 @@ async def scheme_bindings_with_combo(
     """方案生效身份绑定 = {**组合条目, **方案 serviceBindings}
     (逐服务 {alias} 形状,与 ServiceBinding wire 同形)。绑定唯一事实
     源是显式列,M3 各装配面经此取基础。"""
+    combo = await combo_base(db, scheme.account_combo_id)
+    return effective_scheme_bindings(scheme.payload, combo)
+
+
+def effective_scheme_bindings(payload: dict | None, combo: ComboBase | None) -> dict:
+    """\u65b9\u6848\u751f\u6548\u8eab\u4efd\u7ed1\u5b9a = {**\u7ec4\u5408\u6761\u76ee, **\u65b9\u6848 serviceBindings}
+    (\u9010\u670d\u52a1 {alias} \u5f62\u72b6;\u9762\u5185\u65e2\u6709\u952e\u80dc\u51fa,\u7ec4\u5408\u57ab\u5e95)。
+    \u65b9\u6848\u81ea\u5df1\u7684\u5217\u4e0e\u7ec4\u5408\u7684\u5408\u5e76\u53ea\u6709\u8fd9\u4e00\u5904\u5904\u65b9 —— \u9010\u65b9\u6848\u53d6\u7684
+    scheme_bindings_with_combo \u4e0e\u5df2\u6279\u91cf\u62ff\u5230\u7ec4\u5408\u7684\u8bfb\u9762(\u8d26\u6237\u53cd\u67e5)
+    \u90fd\u7ecf\u6b64;\u6ca1\u6709\u7ec4\u5408(None)= \u53ea\u6709\u65b9\u6848\u81ea\u5df1\u7684\u7ed1\u5b9a。"""
     from ..schemas.scenario_composer import scrub_retired_bindings
 
-    combo = await combo_base(db, scheme.account_combo_id)
-    payload = scheme.payload or {}
-    return pad_bindings(
-        scrub_retired_bindings(payload.get("serviceBindings")), combo)
+    scrubbed = scrub_retired_bindings((payload or {}).get("serviceBindings"))
+    return pad_bindings(scrubbed, combo) if combo is not None else scrubbed
 
 
 # ── 校验(保存面全量;§3.2 职责分层)──────────────────────────────

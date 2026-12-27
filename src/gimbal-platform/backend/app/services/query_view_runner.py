@@ -72,7 +72,8 @@ _cred_dead: set[tuple[int, str]] = set()   # 401 拉黑:同 key 后续直接降�
 # 同参航班已完成"的并发等待者复用结果(到达晚于完成 = 顺序调用,须重打 SUT);
 # 与 L1 不同,这不是 TTL 缓存 —— 条目只能被重叠航班命中,窗口外必死。
 FLIGHT_SHARE_WINDOW = 60.0
-_param_flights: dict[str, tuple[float, "RowsResult"]] = {}
+_param_flights: dict[
+    str, tuple[float, RowsResult, tuple[int, ...]]] = {}
 
 
 def reset_state_for_tests() -> None:
@@ -82,14 +83,23 @@ def reset_state_for_tests() -> None:
     _cred_sessions.clear()
     _cred_dead.clear()
     _param_flights.clear()
+    _cred_epochs.clear()
+    # 锁对象一旦被争用就绑在那个事件循环上;用例各在各的循环里跑,跨用例
+    # 留在锁表里的锁再被争用即「bound to a different event loop」
+    _view_locks.clear()
+    _cred_locks.clear()
 
 
-def _remember_flight(lock_key: str, result: "RowsResult") -> None:
-    """登记刚完成的参数面航班;顺手清窗口外死条目(lock_key 含用户参数,防无界)。"""
+def _remember_flight(lock_key: str, result: RowsResult,
+                     version: tuple[int, ...]) -> None:
+    """登记刚完成的参数面航班,带上它取数时的凭证版本(等锁的同参查询只在
+    版本相同时复用 —— 换绑前后不是同一口径);顺手清窗口外死条目(lock_key
+    含用户参数,防无界)。"""
     now = time.monotonic()
-    for k in [k for k, (t, _) in _param_flights.items() if now - t > FLIGHT_SHARE_WINDOW]:
+    for k in [k for k, (t, _, _v) in _param_flights.items()
+              if now - t > FLIGHT_SHARE_WINDOW]:
         _param_flights.pop(k, None)
-    _param_flights[lock_key] = (now, result)
+    _param_flights[lock_key] = (now, result, version)
 
 
 async def _view_lock(name: str) -> asyncio.Lock:
@@ -177,18 +187,72 @@ def _token_value(session: Any) -> "str | None":
     return value if isinstance(value, str) and value else None
 
 
-def _kill_credential(session: Any, cred_key: "tuple[int, str] | None") -> None:
+def _kill_credential(session: Any, cred_key: tuple | None,
+                     version: tuple[int, ...] | None = None) -> bool:
     """401 拉黑:清 token + 入 dead-set(§6.2 绝不自动重登录)。
 
     复活唯一路径 = drop_credential(认证页重存/删除凭证钩子,§7.5);
     清理失败不遮蔽 401 降级 —— 拉黑才是硬动作。
+    ``version`` = 这次请求开始时的凭证版本(见 ``_cred_version``):在途期间
+    **这个凭证**发生过事件就不拉黑 —— 这个 401 是旧口径的结论,替新口径拉黑
+    会把好账户判死;返回 False,调用方改报「凭证已变」。别的条目 / 别的池
+    的事件不在版本里,照常拉黑(第二轮评审第五节)。
     """
+    if _credential_changed(cred_key, version):
+        return False
     if session is not None and cred_key is not None:
         try:
             session.clear_token()
         except Exception as e:  # noqa: BLE001 — 清理失败不遮蔽 401 降级
             logger.warning("query_view: 401 拉黑 clear_token 失败,已入 dead-set:{}", e)
         _cred_dead.add(cred_key)
+    return True
+
+
+#: 凭证版本(2026-12-26 第二轮评审):按作用域记账的计数器,按需建立 ——
+#:   ("alias", 条目名)         <- drop_credential_alias(条目改指:全局资源)
+#:   ("cred", 请求人, 条目名)  <- drop_credential(个人凭证重存 / 删除)
+#:   ("pool", 项目 id)         <- drop_project_pool(项目池写面:整池)
+#:   ("key", 请求人, 条目名, 池) <- drop_credential_key(设默认账户:单个键)
+#: 一次查询的凭证版本 = 它的凭证键在这四个作用域上的计数快照(见
+#: _cred_version)。fetch_rows 在开始时记下快照,之后的回填(登录态 / 行集 /
+#: 在飞结果)、stale 回退、401 拉黑都只在版本没变时做 —— 钩子清的是「已经
+#: 缓存的」,拦不住「正在装载 / 在途、回来才写回」的那一路:换绑之后旧账户
+#: 的在途装载会把登录态重新写回缓存,下一次查询照旧用旧账号(评审 P1-03)。
+#: 第一轮是一个全局纪元:任何条目的换绑都会让别的账户放弃回填,连 401 拉黑
+#: 也被压掉(死 token 留在缓存里)。现在各钩子只推自己那一个作用域,与它们
+#: 清缓存的范围一一对应。只在事件循环线程上读写,不加锁。
+_cred_epochs: dict[tuple, int] = {}
+
+
+def _bump_epoch(scope: tuple) -> None:
+    """凭证事件:推进这一个作用域的版本(四个失效钩子的第一件事)。"""
+    _cred_epochs[scope] = _cred_epochs.get(scope, 0) + 1
+
+
+def _cred_version(cred_key: tuple | None) -> tuple[int, ...]:
+    """凭证键的版本快照(四个作用域各占一位);auth=none 视图没有凭证键,
+    恒为全 0。"""
+    if cred_key is None:
+        return (0, 0, 0, 0)
+    owner, alias, pool = cred_key
+    return (_cred_epochs.get(("alias", alias), 0),
+            _cred_epochs.get(("cred", owner, alias), 0),
+            _cred_epochs.get(("pool", pool), 0) if pool is not None else 0,
+            _cred_epochs.get(("key", owner, alias, pool), 0))
+
+
+def _credential_changed(cred_key: tuple | None,
+                        version: tuple[int, ...] | None) -> bool:
+    """请求开始之后,这个凭证键的口径变过没有。"""
+    return version is not None and version != _cred_version(cred_key)
+
+
+def _credential_changed_error(cred_key: tuple | None) -> QueryViewError:
+    return QueryViewError(
+        "query_credential_changed",
+        f"查询凭证 {(cred_key[1] if cred_key else None)!r} 的口径已变更"
+        "(换绑 / 重存 / 删除),本次查询作废 —— 重新发起即可", status=409)
 
 
 def drop_credential(owner_id: int, alias: str) -> None:
@@ -198,6 +262,7 @@ def drop_credential(owner_id: int, alias: str) -> None:
     的行集可见性已作废(他凭证缓存不误伤,§5.1)。
     §7.1 点 4:键带池维度后,个人凭证事件须清**该 (owner, alias) 的
     全部池变体**(项目池解析同条目,重存同样作废旧行集)。"""
+    _bump_epoch(("cred", owner_id, alias))
     for k in [k for k in _cred_sessions
               if isinstance(k, tuple) and len(k) == 3
               and k[:2] == (owner_id, alias)]:
@@ -219,6 +284,7 @@ def drop_project_pool(project_id: int) -> None:
     请求人,不再是场景属主)在凭证写面拿不到 —— 按**池维度**整池清
     (凭证变更频率低,粗粒度换正确):清 会话 + 401 拉黑 + L1 行集
     (cred 分量末位 = pool)。"""
+    _bump_epoch(("pool", project_id))
     for k in [k for k in _cred_sessions
               if isinstance(k, tuple) and len(k) == 3 and k[2] == project_id]:
         _cred_sessions.pop(k, None)
@@ -230,6 +296,38 @@ def drop_project_pool(project_id: int) -> None:
                       and ck[2][2] == project_id)
 
 
+def drop_credential_alias(alias: str) -> None:
+    """身份条目引用变更的缓存失效钩子(service-aliases 路由调用:单条 PATCH
+    改 ref、批量换绑、删除条目):条目是**全局资源**,改指别的账户之后,
+    所有请求人名下按该条目名缓存的登录态与行集都作废 —— 换账户之后查询
+    不能继续用旧账号跑到过期为止。键的请求人维度在这里拿不全,按条目名
+    整清(与 drop_project_pool 同一个粗粒度换正确的取舍)。"""
+    _bump_epoch(("alias", alias))
+    for k in [k for k in _cred_sessions
+              if isinstance(k, tuple) and len(k) == 3 and k[1] == alias]:
+        _cred_sessions.pop(k, None)
+    for k in [k for k in _cred_dead
+              if isinstance(k, tuple) and len(k) == 3 and k[1] == alias]:
+        _cred_dead.discard(k)
+    _cache.drop_where(lambda ck: isinstance(ck, tuple) and len(ck) == 3
+                      and isinstance(ck[2], tuple) and len(ck[2]) >= 2
+                      and ck[2][1] == alias)
+
+
+def drop_credential_key(owner_id: int, alias: str, pool: int | None) -> None:
+    """单个凭证键的失效钩子(auth_sessions 设默认账户调用;2026-12-26 第三轮
+    评审 P1-03):换的是「这个请求人、这个条目、在这个池里取到哪一行」——
+    只有这一个键的口径变了,别的请求人 / 别的池 / 别的条目一个都不碰(比
+    drop_credential 再窄一档:那个按 (请求人, 条目) 清全部池变体)。清会话、
+    401 名单、L1 行集,并推进键这一档的版本。"""
+    key = (owner_id, alias, pool)
+    _bump_epoch(("key",) + key)
+    _cred_sessions.pop(key, None)
+    _cred_dead.discard(key)
+    _cache.drop_where(lambda ck: isinstance(ck, tuple) and len(ck) == 3
+                      and isinstance(ck[2], tuple) and ck[2] == key)
+
+
 def _bump_breaker(name: str) -> None:
     br = _view_breaker.get(name) or {"fails": 0, "open_until": 0.0}
     br["fails"] += 1
@@ -239,10 +337,11 @@ def _bump_breaker(name: str) -> None:
 
 
 async def _resolve_auth_header(
-    view: dict, owner_id: int, query_alias: "str | None",
-    load_credential: "Callable[[int, str], AuthSession | None | Awaitable[AuthSession | None]] | None",
-    cred_project_id: "int | None" = None,
-) -> "tuple[str | None, AuthSession | None, tuple | None]":
+    view: dict, owner_id: int, query_alias: str | None,
+    load_credential: Callable[[int, str], AuthSession | None | Awaitable[AuthSession | None]] | None,
+    cred_project_id: int | None = None,
+    version: tuple[int, ...] | None = None,
+) -> tuple[str | None, AuthSession | None, tuple | None]:
     """凭证闸(L3):串行化凭证解析与登录(防并发自踢);查询不在闸内 ——
     §6.2 单 session SUT 允许并发 HTTP。锁序(§5.2)view 锁外层 → 此闸内层。
 
@@ -253,7 +352,10 @@ async def _resolve_auth_header(
 
     ``cred_project_id``(组合 v4 §7.1 点 4,随 UPC M3):会话/拉黑键的
     池维度 —— 同 (owner, alias) 个人池与项目池可能解析到不同账户,
-    会话隔离;装载闭包在调用方已携带同池(_loader 通道)。"""
+    会话隔离;装载闭包在调用方已携带同池(_loader 通道)。
+    ``version`` = 调用方开始时的凭证版本:装载之后、登录之前、登录之后各
+    核一次 —— 期间这个凭证变过口径就不往下走(登录是异步等待,等它结束
+    手里的 token 可能已是旧账户的,而下游查询还没发出,来得及拦)。"""
     if view.get("auth") == "none":
         return None, None, None
     if query_alias is None:
@@ -271,6 +373,10 @@ async def _resolve_auth_header(
             "query_credential_required", "查询凭证加载器未接线", status=422)
     lock = _cred_locks.setdefault(cred_key, asyncio.Lock())
     async with lock:
+        # 同 fetch_rows:拿到凭证锁先核版本 —— 下面「缓存里已有会话」那条路
+        # 不装载、不登录,此前一路不核(2026-12-26 第三轮评审 P1-01)
+        if _credential_changed(cred_key, version):
+            raise _credential_changed_error(cred_key)
         if cred_key in _cred_dead:   # 等锁期间被并发 401 拉黑
             raise QueryViewError(
                 "sut_auth_expired",
@@ -289,15 +395,31 @@ async def _resolve_auth_header(
                     "query_credential_required",
                     f"未找到查询凭证 {query_alias!r}(owner={owner_id})",
                     status=422)
+            # 在途装载期间这个凭证发生过事件(换绑 / 重存 / 删除):这个会话是
+            # 按旧口径取的 —— 不写回缓存,也不拿它去登录(单会话 SUT 会把新
+            # 账户踢掉);这一次查询作废,重新发起即按新口径取
+            if _credential_changed(cred_key, version):
+                raise _credential_changed_error(cred_key)
             _cred_sessions[cred_key] = session
         header = _token_value(session)
         if header is None:
+            # 登录前再核一次版本:命中缓存之后、登录之前变过口径的,手里这个
+            # 会话同样是旧口径的
+            if _credential_changed(cred_key, version):
+                raise _credential_changed_error(cred_key)
             try:  # 冷启动:登录一次(§6.2);不重试(§4.2)
                 await asyncio.to_thread(_AUTHENTICATE, session, "query")
             except AuthError as e:
+                if _credential_changed(cred_key, version):
+                    raise _credential_changed_error(cred_key) from e
                 raise QueryViewError(
                     "sut_auth_expired",
                     f"查询凭证 {query_alias!r} 登录失败: {e}") from e
+            # 登录是异步等待:期间这个凭证换过口径的话,手里的 token 是旧账户
+            # 的 —— 下游业务查询还没发出,来得及拦(第二轮评审 P1-02)。会话
+            # 缓存已由钩子清掉,这里不再写回
+            if _credential_changed(cred_key, version):
+                raise _credential_changed_error(cred_key)
             header = _token_value(session)
             if header is None:
                 raise QueryViewError(
@@ -307,14 +429,17 @@ async def _resolve_auth_header(
 
 
 async def _query_sut(
-    view: dict, service_url: str, auth_header: "str | None",
-    session: Any, cred_key: "tuple[int, str] | None",
-    click_params: "dict[str, Any] | None" = None,
-) -> "tuple[list[dict], bool]":
+    view: dict, service_url: str, auth_header: str | None,
+    session: Any, cred_key: tuple | None,
+    click_params: dict[str, Any] | None = None,
+    version: tuple[int, ...] | None = None,
+) -> tuple[list[dict], bool]:
     """请求组装 + SUT 查询 + 提取投影(spec §4)。
 
     httpx.request 必须是模块属性访问式调用(测试 monkeypatch 面)。
     401 → 清 token + 拉黑 key(§6.2 绝不自动重登录);错误上抛,永不写缓存。
+    ``version`` = 这次请求开始时的凭证版本:401 回来时这个凭证已经换过口径
+    的,不拉黑、改报「凭证已变」(旧口径的结论不替新口径判死)。
     """
     method = view.get("method") or "GET"
     url = f"{service_url}{view.get('path', '')}"
@@ -339,7 +464,8 @@ async def _query_sut(
     except httpx.HTTPError as e:
         raise QueryViewError("sut_unreachable", f"SUT 不可达: {e}") from e
     if resp.status_code == 401:
-        _kill_credential(session, cred_key)
+        if not _kill_credential(session, cred_key, version):
+            raise _credential_changed_error(cred_key)
         raise QueryViewError(
             "sut_auth_expired", f"SUT 401:{view.get('endpoint_id')} 凭证已失效")
     if resp.status_code >= 400:
@@ -361,7 +487,8 @@ async def _query_sut(
         bc = payload["code"]
         if bc not in (200, "200"):
             if bc in (401, "401", 407, "407"):
-                _kill_credential(session, cred_key)
+                if not _kill_credential(session, cred_key, version):
+                    raise _credential_changed_error(cred_key)
                 raise QueryViewError(
                     "sut_auth_expired",
                     f"SUT 业务码 {bc}:{view.get('endpoint_id')} 凭证已失效")
@@ -375,14 +502,16 @@ async def _query_sut(
 
 async def fetch_rows(
     name: str, *, refresh: bool, service_url: str, owner_id: int,
-    query_alias: "str | None",
-    load_credential: "Callable[[int, str], AuthSession | None | Awaitable[AuthSession | None]] | None",
-    click_params: "dict[str, Any] | None" = None,
-    service: "str | None" = None,
-    ref: "str | None" = None,
-    cred_project_id: "int | None" = None,
+    query_alias: str | None,
+    load_credential: Callable[[int, str], AuthSession | None | Awaitable[AuthSession | None]] | None,
+    click_params: dict[str, Any] | None = None,
+    service: str | None = None,
+    ref: str | None = None,
+    cred_project_id: int | None = None,
 ) -> RowsResult:
-    """取一行集:L1 缓存 → 熔断 → 单飞锁 → 凭证闸 → SUT 查询 → 缓存回填。"""
+    """取一行集:L1 缓存 → 熔断 → 单飞锁 → 凭证闸 → SUT 查询 → 缓存回填
+    (回填 / 在飞登记 / 拉黑 / stale 回退只在这个凭证的版本没变时做,见
+    ``_cred_version``)。"""
     index = await fetch_query_view_index()
     view = next((v for v in index if v.get("name") == name), None)
     if view is None:
@@ -420,12 +549,15 @@ async def fetch_rows(
     # auth=none 视图无凭证分量(可见性与凭证无关,全局共享,§5.1)。
     # §7.1 点 4(随 UPC M3):凭证分量带池维度 (owner, alias, pool)
     # —— 个人池/项目池同 (owner, alias) 可解析到不同账户,缓存不串。
-    cred_id: "tuple | None" = (
+    cred_id: tuple | None = (
         (owner_id, query_alias, cred_project_id)
         if view.get("auth") != "none" and query_alias is not None else None)
     # M2/4.7(D-9):取数属编排期行为,按场景生效修订 —— 修订不可变,
     # 进缓存键;缺省 working(与旧键同形,存量调用零变化)。
     cache_key = (name, ref, cred_id) if ref else (name, None, cred_id)
+    # 凭证版本快照:此后只在这个凭证的版本没变时回填(在途期间它发生过
+    # 凭证事件的,按旧口径取到的一切都不留;别的凭证的事件不牵连)
+    version = _cred_version(cred_id)
     stale_entry, fresh = None, False
     if not bypass_cache:              # §13.3 参数随表单变,按 view 键必破 → 不进键就不缓存
         stale_entry, fresh = _cache.lookup(cache_key)
@@ -440,7 +572,7 @@ async def fetch_rows(
     br = _view_breaker.get(name)
     if br and br["fails"] >= VIEW_BREAKER_THRESHOLD and \
             time.monotonic() < br["open_until"]:
-        if stale_entry is not None:
+        if stale_entry is not None and version == _cred_version(cred_id):
             rows_c, trunc_c = stale_entry.payload
             return RowsResult(name, rows_c, trunc_c,
                               stale_entry.fetched_wall, cached=False, stale=True)
@@ -452,10 +584,21 @@ async def fetch_rows(
         lock_key = f"{lock_key}::{json.dumps(click_params, sort_keys=True, ensure_ascii=False)}"
     lock = await _view_lock(lock_key)
     async with lock:                       # L2 同视图同凭证单飞
+        # 拿到视图锁第一件事:等锁期间这个凭证的口径变过,本次查询作废,重新
+        # 发起即按新口径取。此前只在装载 / 登录两条路上核版本,拿到锁之后
+        # 走「缓存里已有登录态」那条路一处都不核:换绑后发起的查询把新账户
+        # 的登录态放进了缓存,换绑前排在后面的请求拿到锁就直接按它取数
+        # (2026-12-26 第三轮评审 P1-01)
+        if _credential_changed(cred_id, version):
+            raise _credential_changed_error(cred_id)
         if bypass_cache:
-            # §13.3 在飞共享:等锁期间同参航班已完成且完成晚于本侧到达 → 复用结果
+            # §13.3 在飞共享:等锁期间同参航班已完成且完成晚于本侧到达 → 复用
+            # 结果。航班带它取数时的凭证版本:版本相同才复用 —— 换绑前后的
+            # 同参查询不是同一口径(第二轮评审 P1-01:此前旧账户的在途结果
+            # 直接交给新账户)
             flight = _param_flights.get(lock_key)
-            if flight is not None and not refresh and flight[0] >= arrived:
+            if (flight is not None and not refresh and flight[0] >= arrived
+                    and flight[2] == version):
                 return flight[1]
         elif not refresh:                  # 双检:等锁期间别人已填
             e2, f2 = _cache.lookup(cache_key)
@@ -466,20 +609,24 @@ async def fetch_rows(
         try:
             header, session, cred_key = await _resolve_auth_header(
                 view, owner_id, query_alias, load_credential,
-                cred_project_id=cred_project_id)
+                cred_project_id=cred_project_id, version=version)
             rows, truncated = await _query_sut(view, service_url, header,
                                                session, cred_key,
-                                               click_params=click_params)
+                                               click_params=click_params,
+                                               version=version)
             wall = _now_iso()
-            if not bypass_cache:      # §13.3 参数面不回填 L1(参数随表单变,键必破)
-                # 投影后行 + 截断标记同载荷入缓存(§5.1/§5.3;truncated 是
-                # 行集自有语义,known-issue truncated-dead-field 收口)
+            current = version == _cred_version(cred_id)
+            # §13.3 参数面不回填 L1(参数随表单变,键必破)。投影后行 + 截断
+            # 标记同载荷入缓存(§5.1/§5.3;truncated 是行集自有语义,
+            # known-issue truncated-dead-field 收口)。版本变了 = 在途期间这个
+            # 凭证发生过事件,这份行集是旧口径的,不回填
+            if not bypass_cache and current:
                 _cache.put(cache_key, (rows, truncated), wall)
             _view_breaker.pop(name, None)  # 成功清零
             result = RowsResult(name, rows, truncated, wall,
                                 cached=False, stale=False)
-            if bypass_cache:
-                _remember_flight(lock_key, result)
+            if bypass_cache and current:
+                _remember_flight(lock_key, result, version)
             return result
         except QueryViewError as e:
             # 仅 SUT 域失败(502 类)计入熔断;422 配置错是确定性错误,
@@ -487,7 +634,8 @@ async def fetch_rows(
             # 错误地翻译成 circuit_open)
             if e.status >= 500:
                 _bump_breaker(name)
-            if stale_entry is not None:    # stale-while-error(§5.1)
+            # stale-while-error(§5.1);凭证事件之后缓存里的旧行集已作废,不回退
+            if stale_entry is not None and version == _cred_version(cred_id):
                 rows_c, trunc_c = stale_entry.payload
                 return RowsResult(name, rows_c, trunc_c,
                                   stale_entry.fetched_wall,

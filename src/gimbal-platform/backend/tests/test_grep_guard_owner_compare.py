@@ -253,6 +253,12 @@ _ALLOWLIST: dict[str, int] = {
     'core/deps.py:if ex is None or ex.owner_id != user.id:': 1,
     'routers/users.py:sa_update(Environment).where(Environment.owner_id == user_id)': 1,
     'routers/run_precheck.py:or executor_id == scen_row.owner_id):': 1,
+    # 第三轮评审 P1-02(2026-12-26):批量换绑的目标账户声明校验 —— 声明
+    # toSource=personal 的账户须在发起人自己的个人池里(与 run_prepare 的
+    # _pool_clause 同一对池坐标:个人池 = 发起人)。它定的是「在哪个池里
+    # 重演逐条取用」,不是权限闸:换绑面本就是 ops.write 的全局资源写,
+    # 目标是哪个账户、在谁的池里都不放宽也不收窄这个能力
+    'services/service_aliases.py:if acc.project_id is not None or acc.owner_id != owner_id:': 1,
 }
 
 

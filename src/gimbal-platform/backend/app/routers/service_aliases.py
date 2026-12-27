@@ -96,6 +96,31 @@ class AliasPatch(BaseModel):
     display: str | None = Field(default=None, max_length=128)
 
 
+class AliasRebindIn(BaseModel):
+    """P02 批量换绑(v0.43 定稿):发起账户(同系统,``fromUsername``)的
+    一批「指定用户名引用」条目整批改指 ``toUsername`` —— 事务整批成功
+    或失败;跟随默认的条目不参与,不在 aliases 里。「原绑定未变」的旧值
+    只有 fromUsername 一个(不另收逐条期望值 —— 那与它语义重复)。"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    system: str = Field(min_length=1, max_length=128)
+    from_username: str = Field(alias="fromUsername",
+                               min_length=1, max_length=128)
+    to_username: str = Field(alias="toUsername",
+                             min_length=1, max_length=128)
+    aliases: list[Annotated[str, Field(min_length=1, max_length=128)]] = (
+        Field(min_length=1, max_length=100))
+    # 目标账户与所属池(2026-12-26 第三轮评审 P1-02):换绑只写用户名,各条目
+    # 换绑后在池里真正取到哪一行由取用规则定(同标签唯一 → 池内同名唯一);
+    # 前端逐条预演用的是打开弹窗那一刻的池,提交前池变了预演就不作数 ——
+    # 服务端按这份声明在同一事务里重演逐条取用,取到的不是所选账户的整批
+    # 拒绝(409 rebind_target_drift);账户与声明对不上 422
+    to_account_id: int = Field(alias="toAccountId", ge=1)
+    to_source: Literal["personal", "project"] = Field(alias="toSource")
+    to_project_id: int | None = Field(default=None, alias="toProjectId", ge=1)
+
+
 @router.get("", response_model=AliasListOut)
 async def list_aliases(
     user: CurrentUser, db: DbSession,
@@ -204,6 +229,22 @@ async def patch_alias(
 ) -> AliasOut:
     """改身份条目(Admin+):ref/display 可改;``base_service`` 仅 external
     可重指(悬空条目唯一修正路径);``kind`` 由主档承载,转型在主档侧。"""
+    from ..services import audit as audit_svc
+    from ..services import query_view_runner
+
+    # 改了取用口径:所有请求人名下按该条目名缓存的查询视图登录态作废 ——
+    # 改 ref,或重指基础服务(external 条目:所属系统随之而变,取用账户换了
+    # 一个口径;2026-12-26 评审 P1-03 附)。只改展示名不动缓存(与取用无关)。
+    # 时机交给 patch_alias:提交前后各同步一次,都先于行 refresh 与审计(与
+    # 批量换绑同一口径 —— 此前是提交 → refresh → 这里才清,隔一个 await,
+    # 那一拍里旧登录态还在缓存里)
+    def flush_query_cache(names: list[str]) -> None:
+        for alias in names:
+            query_view_runner.drop_credential_alias(alias)
+
+    touches_resolution = (body.ref_mode is not None
+                          or body.ref_username is not None
+                          or body.base_service is not None)
     try:
         patched = await service_aliases.patch_alias(
             db, alias_name,
@@ -211,13 +252,12 @@ async def patch_alias(
             kind=body.kind,
             ref_mode=body.ref_mode,
             ref_username=body.ref_username,
-            display=body.display)
+            display=body.display,
+            flush_caches=flush_query_cache if touches_resolution else None)
     except KeyError as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-    from ..services import audit as audit_svc
-
     await audit_svc.record(
         db, actor_id=user.id,
         actor_name=user.display_name or user.username,
@@ -225,6 +265,58 @@ async def patch_alias(
         resource_id=alias_name, detail={"fn": "patch"},
     )
     return AliasOut.model_validate(patched)
+
+
+@router.post("/rebind", response_model=list[AliasOut])
+async def rebind_aliases(
+    user: MemberUser, body: AliasRebindIn, db: DbSession,
+) -> list[AliasOut]:
+    """批量换绑(Admin+;P02,v0.43 定稿):发起账户的一批「指定用户名
+    引用」条目整批改指目标账户 —— 事务整批成功或失败,不做部分成功。
+    每条当前须仍引用发起账户,已改走或口径不符即 409 整批拒绝
+    (``rebind_ref_changed`` / ``rebind_system_mismatch`` /
+    ``rebind_default_not_supported``;查无 404),前端刷新重取。逐条 PATCH
+    的「前几条成功后几条失败」在这里不存在。"""
+    from ..services import query_view_runner
+    from ..services.service_aliases import RebindConflict
+
+    def flush_query_cache(names: list[str]) -> None:
+        # 换账户之后查询不能继续用旧账号跑到过期为止:按条目名整清 —— 整批、
+        # 同步,时机由 rebind_batch 定(提交前后各一次,见其 docstring)
+        for alias in names:
+            query_view_runner.drop_credential_alias(alias)
+
+    try:
+        rebound = await service_aliases.rebind_batch(
+            db, system=body.system, from_username=body.from_username,
+            to_username=body.to_username, aliases=body.aliases,
+            to_account_id=body.to_account_id, to_source=body.to_source,
+            to_project_id=body.to_project_id, owner_id=user.id,
+            flush_caches=flush_query_cache)
+    except RebindConflict as e:
+        # 查无条目 = 404(与其余条目面同判);口径/漂移 = 409,带当前值
+        # 供前端点名展示并引导刷新
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND if e.code == "alias_not_found"
+            else status.HTTP_409_CONFLICT,
+            detail={"code": e.code, "message": e.message,
+                    **e.current}) from e
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            str(e)) from e
+    from ..services import audit as audit_svc
+
+    for alias in body.aliases:
+        await audit_svc.record(
+            db, actor_id=user.id,
+            actor_name=user.display_name or user.username,
+            action="alias.write", resource_type="alias",
+            resource_id=alias,
+            detail={"fn": "rebind", "system": body.system,
+                    "from": body.from_username, "to": body.to_username,
+                    "toAccountId": body.to_account_id},
+        )
+    return [AliasOut.model_validate(r) for r in rebound]
 
 
 @router.delete("/{alias_name}", status_code=204)
@@ -235,7 +327,9 @@ async def delete_alias(
     前端删除确认时按引用计数提示(auth_references.cached_scenario_refs)。"""
     await service_aliases.delete_alias(db, alias_name)
     from ..services import audit as audit_svc
+    from ..services import query_view_runner
 
+    query_view_runner.drop_credential_alias(alias_name)
     await audit_svc.record(
         db, actor_id=user.id,
         actor_name=user.display_name or user.username,

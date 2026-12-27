@@ -41,6 +41,7 @@ from ..schemas.auth_session import (
 )
 from ..services import auth_probe, auth_references, query_view_runner
 from ..services.account_integrity import account_integrity_conflict
+from ..services.account_pool_lock import lock_resolution_pools
 from ._password_gate import require_maskable_password
 
 router = APIRouter(prefix="/auths", tags=["auths"])
@@ -234,9 +235,13 @@ async def list_auths(
         (
             await session.execute(
                 # 个人池行排前(同系统内);project_id NULL=个人池
+                # 唯一 id 兜底(2026-12-26 第三轮评审 P2-03):同系统同用户名、
+                # 只差环境标签的账户前三个排序键全相等 —— 分页边界上同一行
+                # 可能出现在两页、另一行两页都没有
                 base.order_by(AuthAccount.system.asc(),
                               AuthAccount.project_id.is_(None).desc(),
-                              AuthAccount.username.asc())
+                              AuthAccount.username.asc(),
+                              AuthAccount.id.asc())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
@@ -279,6 +284,26 @@ async def create_auth(
     # 账户实体键四元组唯一(DB NULLS NOT DISTINCT 兜并发)
     # 0073:凭证行 INSERT 统一经 credential_store(版本恒从 0 起)
     from ..services import credential_store
+    # 未显式置默认时:该 system 首个账户即默认(§8.3 按 system;部分唯一索引钉死)
+    is_default = payload.is_default or (await session.execute(
+        select(AuthAccount.id).where(
+            AuthAccount.owner_id == user.id,
+            AuthAccount.system == payload.system,
+            AuthAccount.is_default.is_(True)))).scalar_one_or_none() is None
+    # 取用面的共享锁:与批量换绑的重演互斥到提交(services/account_pool_lock)
+    await lock_resolution_pools(
+        session, ((user.id, None), payload.system), shared=True)
+    # 受影响条目的清单在取到锁**之后**查(2026-12-26 第五轮评审 P3-01):排在
+    # 换绑后面等锁的时候,换绑可能把一批条目改指到这个用户名 —— 等锁之前
+    # 查的清单到提交时已经过期,那些条目的缓存就漏清了
+    # 新建账户也是取用面的变化(2026-12-26 第四轮评审 P1-02):指定用户名引用这个
+    # 用户名的条目 —— 标签下原本没有同名账户的,现在换成它;同名账户多了一个的,
+    # 取用可能变歧义 —— 以及(新账户即默认时)跟随默认的条目。它们在请求人名下
+    # 缓存的登录态 / 401 名单 / 行集作废、凭证版本推进,提交前后各一次(时机
+    # 口径同修改 / 设默认)。此前创建这一路什么都不清
+    idents = await auth_references.identities_resolving_to(
+        session, system=payload.system, username=payload.username,
+        is_default=bool(is_default))
     a = credential_store.new_account(
         owner_id=user.id,
         system=payload.system,
@@ -288,16 +313,11 @@ async def create_auth(
         token_type=payload.token_type,
         expires_in=payload.expires_in,
         account_fields=payload.account_fields,
-        # 未显式置默认时:该 system 首个账户即默认(§8.3 按 system;
-        # 部分唯一索引钉死)
-        is_default=payload.is_default or (await session.execute(
-            select(AuthAccount.id).where(
-                AuthAccount.owner_id == user.id,
-                AuthAccount.system == payload.system,
-                AuthAccount.is_default.is_(True)))).scalar_one_or_none() is None,
+        is_default=is_default,
     )
     session.add(a)
     try:
+        _drop_credential_cache(user.id, a, idents)   # 提交前先清一次
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
@@ -310,6 +330,7 @@ async def create_auth(
                 f"account '{payload.username}' already exists for "
                 f"system '{payload.system}' in this environment"),
         ) from e
+    _drop_credential_cache(user.id, a, idents)
     await session.refresh(a)
     await _revive(user.id)
     return _to_out(a)
@@ -325,9 +346,22 @@ async def set_default_account(
     system 唯一);同 system 旧默认原子清除。"""
     a = await _get_owned(session, auth_id, user.id)
     # 0073:设默认经 credential_store(is_default 不推进版本)
+    # 跟随默认的条目名在改动之前查:查询会触发 autoflush,别让待提交的
+    # UPDATE 提前落地
+    followers = await auth_references.default_followers(session, a.system)
     from ..services import credential_store
     await credential_store.set_default(session, a)
+    # 默认账户一换,该系统里跟随默认的条目取用行就换了人:请求人名下这些
+    # 条目缓存的登录态 / 401 名单 / 行集同步作废、凭证版本推进,提交前后各
+    # 同步一次(时机口径同批量换绑)。此前设默认什么都不清 —— 强制刷新的
+    # 查询照旧用旧默认账户的登录态(2026-12-26 第三轮评审 P1-03)
+    def flush_followers() -> None:
+        for alias in followers:
+            query_view_runner.drop_credential_key(user.id, alias, None)
+
+    flush_followers()
     await session.commit()
+    flush_followers()
     await session.refresh(a)
     return _to_out(a)
 
@@ -382,23 +416,48 @@ async def patch_auth(
     # TOK-08a:改密同款闸(None = 不改密,闸内放行)
     require_maskable_password(payload.password)
     old = (a.system, a.env_id, a.is_default)
+    # 校验与查询一律先于改动(2026-12-26 第四轮评审 P2-06):改动之后发出的任何
+    # 查询都会触发 autoflush,待提交的 UPDATE 提前在 try 之外落地 —— 同时提交
+    # system 与 envId 时,环境存在性查询就让「迁到已有默认的系统」这一笔撞默认位
+    # 唯一约束成了 500(本该由提交处的 try 映射成 409)
+    if "env_id" in payload.model_fields_set and payload.env_id is not None:
+        from ..models.environment import Environment
+        if await session.get(Environment, payload.env_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "environment_not_found",
+                        "message": f"environment not found: "
+                                   f"{payload.env_id}"})
+    new_system = payload.system if "system" in payload.model_fields_set else a.system
+    new_default = bool(a.is_default) or bool(payload.is_default)
+    # 取用面的共享锁:改所属系统就是换一个取用面,新旧各一面;与批量换绑的
+    # 重演互斥到提交(services/account_pool_lock)
+    await lock_resolution_pools(
+        session, ((user.id, None), old[0]), ((user.id, None), new_system),
+        shared=True)
+    # 取用这个账户的条目按改后的坐标算;改了系统 / 默认位的,旧坐标名下的也
+    # 算上 —— 旧系统里指定用户名引用它的、它当默认时跟随默认的条目,取用行
+    # 同样换了人(与设默认同类,2026-12-26 第三轮评审 P1-03)。清单在取到锁
+    # **之后**查(2026-12-26 第五轮评审 P3-01):等锁期间换绑可能改了一批条目
+    # 的指向,等锁之前查的清单到提交时已经过期
+    idents = await auth_references.identities_resolving_to(
+        session, system=new_system, username=a.username, is_default=new_default)
+    if new_system != old[0] or new_default != bool(old[2]):
+        idents += await auth_references.identities_resolving_to(
+            session, system=old[0], username=a.username,
+            is_default=bool(old[2]))
+    # —— 以下才是改动;从这里到提交之间不发任何语句(每一条都会触发 autoflush,
+    # 把改到一半的行提前写出去)。设默认的清位是一条 UPDATE:放在改动之前、按
+    # **改后**的系统清(2026-12-26 第五轮评审 P2-02)
+    if payload.is_default:
+        from ..services import credential_store
+        await credential_store.set_default(session, a, system=new_system)
     if "system" in payload.model_fields_set:
         a.system = payload.system
     if "env_id" in payload.model_fields_set:
-        if payload.env_id is not None:
-            from ..models.environment import Environment
-            if await session.get(Environment, payload.env_id) is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail={"code": "environment_not_found",
-                            "message": f"environment not found: "
-                                       f"{payload.env_id}"})
         a.env_id = payload.env_id  # type: ignore[assignment]
     if payload.account_fields is not None:
         a.account_fields = payload.account_fields
-    if payload.is_default:
-        from ..services import credential_store
-        await credential_store.set_default(session, a)
     if payload.password is not None:
         # 一处改密处处生效(决策 5):ref 该账户的全部条目下次执行生效
         a.password_enc = fernet_encrypt(payload.password)
@@ -410,6 +469,8 @@ async def patch_auth(
     # 统一经 credential_store,3B 的按版本装载/复验才成立)
     from ..services import credential_store
     credential_store.stage_update(a)
+    # 提交前后各清一次,都先于行 refresh(时机见 set_default_account)
+    _drop_credential_cache(user.id, a, idents)
     try:
         await session.commit()
     except IntegrityError as e:
@@ -421,12 +482,9 @@ async def patch_auth(
             status_code=status.HTTP_409_CONFLICT,
             detail=_msg or "更新冲突:同系统同环境已存在同名账户",
         ) from e
+    _drop_credential_cache(user.id, a, idents)
     await session.refresh(a)
-    _drop_credential_cache(
-        user.id, a,
-        await auth_references.identities_for_account(session, a))
     await _revive(user.id)
-    _ = old
     return _to_out(a)
 
 
@@ -470,6 +528,10 @@ async def delete_auth(
                 "ownScenarioIds": blocking,
             },
         )
+    # 取用面的共享锁:删掉的是一个候选,与批量换绑的重演互斥到提交;受影响条目的
+    # 清单在取到锁之后查(等锁期间换绑可能改了条目的指向,2026-12-26 第五轮
+    # 评审 P3-01)
+    await lock_resolution_pools(session, ((user.id, None), a.system), shared=True)
     idents = await auth_references.identities_for_account(session, a)
     await session.delete(a)
     await session.commit()

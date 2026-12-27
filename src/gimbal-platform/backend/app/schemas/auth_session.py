@@ -50,21 +50,6 @@ class AuthListOut(PageOut[AuthAccountOut]):
         default_factory=dict, alias="tokenTypeCounts")
 
 
-class IdentityRefItem(BaseModel):
-    """反查面板 · 引用该账户的身份条目行。"""
-
-    # populate_by_name:references() 服务层产 snake 键,校验按字段名收,
-    # 序列化仍走 camel 别名(P1 缺陷修复:缺此项时 model_validate 只认
-    # 别名 → 整包被当未知键丢弃,反查面板恒空)
-    model_config = ConfigDict(populate_by_name=True)
-
-    alias_name: str = Field(alias="aliasName")
-    base_service: str = Field(alias="baseService")
-    env_id: int = Field(alias="envId")
-    ref_mode: str = Field(default="default", alias="refMode")
-    ref_username: str | None = Field(default=None, alias="refUsername")
-
-
 class ScenarioRefItem(BaseModel):
     """反查面板 · 单条场景引用:kinds ⊆ {template, snapshot}。
 
@@ -86,6 +71,25 @@ class ScenarioRefsOut(BaseModel):
 
     visible: list[ScenarioRefItem] = Field(default_factory=list)
     hidden_count: int = 0
+
+
+class IdentityRefItem(BaseModel):
+    """反查面板 · 引用该账户的身份条目行。"""
+
+    # populate_by_name:references() 服务层产 snake 键,校验按字段名收,
+    # 序列化仍走 camel 别名(P1 缺陷修复:缺此项时 model_validate 只认
+    # 别名 → 整包被当未知键丢弃,反查面板恒空)
+    model_config = ConfigDict(populate_by_name=True)
+
+    alias_name: str = Field(alias="aliasName")
+    base_service: str = Field(alias="baseService")
+    env_id: int = Field(alias="envId")
+    ref_mode: str = Field(default="default", alias="refMode")
+    ref_username: str | None = Field(default=None, alias="refUsername")
+    # P02 批量换绑(v0.43):该条目自己的场景影响(可见名 + 不可见计数),
+    # 换账户弹窗逐条展示用;既有侧板不消费(聚合仍看顶层 scenarioRefs)
+    scenario_refs: ScenarioRefsOut = Field(default_factory=ScenarioRefsOut,
+                                           alias="scenarioRefs")
 
 
 class AuthReferencesOut(BaseModel):

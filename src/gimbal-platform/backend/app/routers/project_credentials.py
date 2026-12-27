@@ -72,6 +72,7 @@ from ..schemas.auth_session import (
 )
 from ..services import auth_probe, auth_references
 from ..services.account_integrity import account_integrity_conflict
+from ..services.account_pool_lock import lock_resolution_pools
 
 # r6 小项闸已上提单源(TOK-08a:个人池对齐同款),本地名保留免改调用点
 from ._password_gate import require_maskable_password as _require_maskable_password
@@ -213,6 +214,23 @@ async def _after_write(db: AsyncSession, user, proj: Project, op: str,
             "project credentials: revive hook failed")
 
 
+async def _commit_flushing_pool(db: AsyncSession, proj: Project) -> None:
+    """提交,并在**提交前、提交后各同步清一次**项目池的查询面缓存(登录态 /
+    401 名单 / 行集,连带凭证版本)—— 两次都先于本协程之后的任何 await(行
+    refresh、审计)。
+
+    此前是 提交 → refresh → _after_write 才清:refresh 等待期间发起的查询,
+    库里默认账户已经是新的那一行,用的还是旧账户的登录态(2026-12-26 第四轮
+    评审 P2-01)。两拍的缘由同 services.service_aliases._commit_with_cache_flush:
+    提交前那一拍堵「库上已提交、协程还没恢复」之间发起的查询,提交后那一拍
+    作废两拍之间装载到的旧值、连同它在途的。"""
+    from ..services import query_view_runner as _qvr
+
+    _qvr.drop_project_pool(proj.id)
+    await db.commit()
+    _qvr.drop_project_pool(proj.id)
+
+
 def _member_view(out: ProjectCredentialOut) -> ProjectCredentialOut:
     """成员视图:不给账号(用户名)与账号扩展字段;密码本就恒掩码。
 
@@ -287,9 +305,11 @@ async def create_project_credential(
                 AuthAccount.system == payload.system,
                 AuthAccount.is_default.is_(True)))).scalar_one_or_none() is None,
     )
+    # 取用面的共享锁:与批量换绑的重演互斥到提交(services/account_pool_lock)
+    await lock_resolution_pools(db, ((None, proj.id), payload.system), shared=True)
     db.add(a)
     try:
-        await db.commit()
+        await _commit_flushing_pool(db, proj)
     except IntegrityError as e:
         await db.rollback()
         # 按约束名分派(blanket 把默认位冲突误报
@@ -307,11 +327,15 @@ async def create_project_credential(
     return await _out(db, user, a)
 
 
-async def _set_default(db: AsyncSession, a: AuthAccount) -> None:
+async def _set_default(
+    db: AsyncSession, a: AuthAccount, *, system: str | None = None,
+) -> None:
     # 0073:设默认经 credential_store(个人池/项目池共用车辙;is_default
     # 不推进版本)
     from ..services import credential_store
-    await credential_store.set_default(db, a)
+    # system = 清位的系统(改所属系统的写面传改后的,并在改动账户行之前调 ——
+    # 见 credential_store.set_default;2026-12-26 第五轮评审 P2-02)
+    await credential_store.set_default(db, a, system=system)
 
 
 @router.post("/{cid}/default", response_model=ProjectCredentialOut)
@@ -323,7 +347,7 @@ async def set_default_project_credential(
     a = await _get_cred(db, proj.id, cid)
     default_from = await _current_default_id(db, a)   # 审计前值:原默认凭证
     await _set_default(db, a)
-    await db.commit()
+    await _commit_flushing_pool(db, proj)
     await db.refresh(a)
     await _after_write(db, user, proj, "default", a,
                        extra={"default_from": default_from})
@@ -345,22 +369,33 @@ async def patch_project_credential(
     touched = sorted(payload.model_fields_set)
     columns = [col for col in _BEFORE_COLUMNS if col in payload.model_fields_set]
     before = {col: getattr(a, col) for col in columns}
+    # 校验与查询一律先于改动(2026-12-26 第四轮评审 P2-06,个人池 PATCH 同款):
+    # 改动之后发出的查询会触发 autoflush,待提交的 UPDATE 提前在 try 之外落地
+    if "env_id" in payload.model_fields_set and payload.env_id is not None \
+            and await db.get(Environment, payload.env_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "environment_not_found",
+                    "message": f"environment not found: {payload.env_id}"})
     default_from = (await _current_default_id(db, a)
                     if payload.is_default else None)
+    # 取用面的共享锁:改所属系统就是换一个取用面,新旧各一面;与批量换绑的
+    # 重演互斥到提交(services/account_pool_lock)
+    new_system = (payload.system if "system" in payload.model_fields_set
+                  else a.system)
+    await lock_resolution_pools(db, ((None, proj.id), a.system),
+                                ((None, proj.id), new_system), shared=True)
+    # —— 以下才是改动;从这里到提交之间不发任何语句(每一条都会触发 autoflush,
+    # 把改到一半的行提前写出去)。设默认的清位是一条 UPDATE:放在改动之前、按
+    # **改后**的系统清(2026-12-26 第五轮评审 P2-02)
+    if payload.is_default:
+        await _set_default(db, a, system=new_system)
     if "system" in payload.model_fields_set:
         a.system = payload.system
     if "env_id" in payload.model_fields_set:
-        if payload.env_id is not None and \
-                await db.get(Environment, payload.env_id) is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "environment_not_found",
-                        "message": f"environment not found: {payload.env_id}"})
         a.env_id = payload.env_id  # type: ignore[assignment]
     if payload.account_fields is not None:
         a.account_fields = payload.account_fields
-    if payload.is_default:
-        await _set_default(db, a)
     if payload.password is not None:
         a.password_enc = fernet_encrypt(payload.password)
     if payload.token_type is not None:
@@ -371,7 +406,7 @@ async def patch_project_credential(
     from ..services import credential_store
     credential_store.stage_update(a)
     try:
-        await db.commit()
+        await _commit_flushing_pool(db, proj)
     except IntegrityError as e:
         await db.rollback()
         # 按约束名分派(改默认位撞 uq_account_
@@ -400,8 +435,10 @@ async def delete_project_credential(
     a = await _get_cred(db, proj.id, cid)
     snapshot = SimpleNamespace(
         id=a.id, system=a.system, username=a.username)
+    # 取用面的共享锁:删掉的是一个候选,与批量换绑的重演互斥到提交
+    await lock_resolution_pools(db, ((None, proj.id), a.system), shared=True)
     await db.delete(a)
-    await db.commit()
+    await _commit_flushing_pool(db, proj)
     await _after_write(db, user, proj, "delete", snapshot)
 
 

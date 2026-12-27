@@ -255,6 +255,12 @@
                           class="sl-menu-item" data-testid="auth-set-default"
                           @click="makeDefault(u.row)"
                         >设为默认</DropdownMenuItem>
+                        <!-- P02 批量换绑(v0.43):只有 ops.write 能改全局身份条目 -->
+                        <DropdownMenuItem
+                          v-if="canManage"
+                          class="sl-menu-item" data-testid="auth-rebind"
+                          @click="openRebind(u.row)"
+                        >换成另一个账户…</DropdownMenuItem>
                         <DropdownMenuItem
                           class="sl-menu-item danger"
                           data-testid="auth-del"
@@ -418,6 +424,19 @@
         </div>
       </template>
     </CredentialRefsSheet>
+    <!-- ── P02 批量换绑(v0.43 ①):默认不勾选、三类引用区分、逐条旧→新与
+         影响范围、二次确认、事务整批(后端 POST /service-aliases/rebind)── -->
+    <RebindAccountDialog
+      :open="rebindTarget !== null"
+      :source="rebindTarget"
+      :accounts="rebindAccounts"
+      :accounts-failed="rebindAccountsFailed"
+      :load-refs="rebindLoadRefs"
+      :pool="rebindPool"
+      :reload-accounts="reloadRebindAccounts"
+      @update:open="v => { if (!v) closeRebind() }"
+      @rebound="onRebound"
+    />
   </section>
 </template>
 
@@ -429,7 +448,7 @@ import { showError } from '@/utils/errorFallback'
 import { useAuthSessionsStore } from '@/stores/auth_sessions'
 import { useAuthStore } from '@/stores/auth'
 import {
-  getReferences, list as apiList, setDefault as apiSetDefault,
+  getReferences, list as apiList, listAll, setDefault as apiSetDefault,
   type AuthReferences, type AuthSession, type TestResult,
 } from '@/api/auth_sessions'
 import { listEnvironments } from '@/api/environments'
@@ -446,6 +465,10 @@ import { Pagination } from '@/components/ui/pagination'
 import { useClientPager } from '@/composables/useClientPager'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import CredentialRefsSheet from '@/components/credential/CredentialRefsSheet.vue'
+import RebindAccountDialog from '@/components/credential/RebindAccountDialog.vue'
+import type {
+  RebindPool, RebindSource, RebindTarget,
+} from '@/components/credential/RebindAccountDialog.vue'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -855,21 +878,20 @@ async function runModalTest(): Promise<void> {
   }
 }
 
-// ── 测试结果本机记忆(状态优先:列表回答"哪些还能用")─────────────
-const TEST_MEM_KEY = 'auths.test-memory:v1'
-const testMemory = ref<Record<number, { ok: boolean; at: number }>>({})
+// ── 测试结果本机记忆(状态优先:列表回答"哪些还能用";P02 附带小件起
+//    抽到 utils/credentialTestMemory 与项目凭证面板同用一份)────────
+import {
+  loadTestMemory as loadMem, rememberTest as rememberMem,
+  type TestMemoryEntry,
+} from '@/utils/credentialTestMemory'
+const testMemory = ref<Record<number, TestMemoryEntry>>({})
 
 function loadTestMemory(): void {
-  try {
-    const raw = localStorage.getItem(TEST_MEM_KEY)
-    if (raw) testMemory.value = JSON.parse(raw) as typeof testMemory.value
-  } catch { testMemory.value = {} }
+  testMemory.value = loadMem()
 }
 
 function rememberTest(id: number, ok: boolean): void {
-  testMemory.value = { ...testMemory.value, [id]: { ok, at: Date.now() } }
-  try { localStorage.setItem(TEST_MEM_KEY, JSON.stringify(testMemory.value)) }
-  catch { /* 隐私模式等写入失败 — 内存态仍生效 */ }
+  testMemory.value = rememberMem(testMemory.value, id, ok)
 }
 
 // ── delete(红色确认;2026-12-09 起不再要求输入账户名)────────────
@@ -924,6 +946,69 @@ async function loadRefs() {
   } finally {
     refsLoading.value = false
   }
+}
+
+// ── P02 批量换绑(v0.43 ①;凭证行「换成另一个账户」)────────────────
+const rebindTarget = ref<RebindSource | null>(null)
+const rebindAccounts = ref<RebindTarget[]>([])
+/** 候选账户读取失败:弹窗按失败说明、不能提交 —— 空清单不是「没有其他
+ *  账户」,半份清单的预演会把多候选误判成唯一(第二轮评审 P2-05) */
+const rebindAccountsFailed = ref(false)
+/** 打开代次:快速关掉 A 再打开 B 时,A 晚到的候选列表不得覆盖 B 的
+ *  (2026-12-26 评审 P2-07) */
+let rebindSeq = 0
+
+function closeRebind(): void {
+  rebindSeq += 1
+  rebindTarget.value = null
+}
+
+/** 打开即取个人池全量筛同系统(列表可能正被搜索/筛选收窄,不做数据源)。 */
+async function openRebind(row: AuthSession) {
+  const my = ++rebindSeq
+  rebindTarget.value = { id: row.id, system: row.system, envId: row.envId,
+                         username: row.username, isDefault: !!row.isDefault }
+  rebindAccounts.value = []
+  rebindAccountsFailed.value = false
+  await loadRebindAccounts(my, row.system)
+}
+
+/** 取候选账户(个人池全量,按页取尽 —— 预演要的是完整的池)。打开时取一次;
+ *  服务端报「账户池变了」时弹窗经 reloadAccounts 再取一次:不清旧清单,新的
+ *  到了整体替换(2026-12-26 第三轮评审 P1-02)。 */
+async function loadRebindAccounts(my: number, system: string): Promise<void> {
+  try {
+    const all = await listAll()
+    if (my !== rebindSeq) return   // 关了又开了别的账户:晚到的候选不覆盖
+    rebindAccounts.value = all
+      .filter(a => a.system === system)
+      .map(a => ({ id: a.id, envId: a.envId, username: a.username,
+                   isDefault: !!a.isDefault }))
+    rebindAccountsFailed.value = false
+  } catch {
+    // 取候选失败不拦弹窗,但弹窗照实说「读取失败」、不能提交 —— 重开一次即可。
+    // 清单一并清掉:半旧的清单配「读取失败」会让人以为还能选
+    if (my === rebindSeq) {
+      rebindAccounts.value = []
+      rebindAccountsFailed.value = true
+    }
+  }
+}
+
+/** 所选账户所在的池:个人凭证页 = 发起人自己的个人池(提交时一并声明) */
+const rebindPool: RebindPool = { source: 'personal' }
+const reloadRebindAccounts = (): Promise<void> =>
+  loadRebindAccounts(rebindSeq, rebindTarget.value?.system ?? '')
+
+const rebindLoadRefs = computed(() => {
+  const t = rebindTarget.value
+  return t ? () => getReferences(t.id) : null
+})
+
+/** 换绑成功只重取列表;关弹窗由弹窗自己发 update:open=false —— 它带
+ *  打开代次:A 的提交在途时关掉又开了 B,A 回来不关 B(评审 P2-07)。 */
+async function onRebound() {
+  await reloadList()
 }
 
 function openDelete(row: AuthSession) {

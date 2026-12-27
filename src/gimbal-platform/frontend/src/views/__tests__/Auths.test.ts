@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import Auths from '@/views/Auths.vue'
+import RebindAccountDialog from '@/components/credential/RebindAccountDialog.vue'
 import * as api from '@/api/auth_sessions'
 import * as envApi from '@/api/environments'
 import * as servicesApi from '@/api/services'
@@ -607,6 +608,79 @@ describe('Auths — 表单渐进披露', () => {
     await clickInlineEdit(w)
     expect((q('[data-testid="f-advanced-body"]').element as HTMLElement).style.display)
       .toBe('')
+    w.unmount()
+  })
+})
+
+describe('Auths — 「换成另一个账户」入口(P02 批量换绑;自评审整改补钉)', () => {
+  function grant(opsWrite: boolean): void {
+    useAuthStore().capabilities = opsWrite ? ['ops.write'] : []
+  }
+
+  it('没有 ops.write:⋯ 菜单里不出这一项', async () => {
+    grant(false)
+    const w = mountPage()
+    await flushPromises()
+    await openRowMenu(w)
+    expect(document.body.querySelector('[data-testid="auth-rebind"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('有 ops.write:菜单出这一项;点了打开换绑弹窗,候选取个人池全量筛同系统', async () => {
+    grant(true)
+    const listAll = vi.spyOn(api, 'listAll').mockResolvedValue([
+      sample, { ...sample, id: 2, username: 'u2' },
+      { ...sample, id: 3, username: 'other', system: 'crm' },
+    ])
+    const w = mountPage()
+    await flushPromises()
+    await openRowMenu(w)
+    await clickMenuItem('auth-rebind')
+    const sheet = document.body.querySelector('[data-testid="rebind-sheet"]')
+    expect(sheet).not.toBeNull()
+    expect(sheet!.textContent).toContain('u(系统 pay)')
+    expect(listAll).toHaveBeenCalledTimes(1)
+    // 同系统另一个账户可选;别的系统不进来
+    const options = Array.from(
+      sheet!.querySelectorAll('[data-testid="rebind-target"] option'))
+      .map((o) => o.textContent ?? '').join('|')
+    expect(options).toContain('u2')
+    expect(options).not.toContain('other')
+    w.unmount()
+  })
+
+
+  it('候选账户读取失败:弹窗说的是读取失败、不能提交(不拿空清单当「没有其他账户」)', async () => {
+    grant(true)
+    vi.spyOn(api, 'listAll').mockRejectedValue(new Error('boom'))
+    const w = mountPage()
+    await flushPromises()
+    await openRowMenu(w)
+    await clickMenuItem('auth-rebind')
+    const sheet = document.body.querySelector('[data-testid="rebind-sheet"]')
+    expect(sheet).not.toBeNull()
+    const options = Array.from(
+      sheet!.querySelectorAll('[data-testid="rebind-target"] option'),
+    ).map((o) => o.textContent ?? '').join('|')
+    expect(options).toContain('读取失败')
+    expect(options).not.toContain('没有其他账户')
+    w.unmount()
+  })
+
+  it('给弹窗的所属池声明 = 个人池;候选重取回调再走一次个人池全量(2026-12-26 第三轮评审 P1-02)', async () => {
+    grant(true)
+    const listAll = vi.spyOn(api, 'listAll').mockResolvedValue([
+      sample, { ...sample, id: 2, username: 'u2' },
+    ])
+    const w = mountPage()
+    await flushPromises()
+    await openRowMenu(w)
+    await clickMenuItem('auth-rebind')
+    const dialog = w.findComponent(RebindAccountDialog)
+    expect(dialog.props('pool')).toEqual({ source: 'personal' })
+    const before = listAll.mock.calls.length
+    await dialog.props('reloadAccounts')?.()
+    expect(listAll.mock.calls.length).toBe(before + 1)
     w.unmount()
   })
 })

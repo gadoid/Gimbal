@@ -224,3 +224,59 @@ describe('资源检查区「登记凭证」的预填与返回', () => {
     w.unmount()
   })
 })
+
+describe('ProjectCredentialsPanel — 最近拨测列与状态筛选(P02 附带小件,v0.43 ①)', () => {
+  const MEM_KEY = 'auths.test-memory:v1'
+
+  beforeEach(() => {
+    localStorage.removeItem(MEM_KEY)
+  })
+
+  it('列徽标读本机记忆(与「我的凭证」同一份):测过显结论,未测显「未测」', async () => {
+    localStorage.setItem(MEM_KEY, JSON.stringify(
+      { 1: { ok: true, at: 1700000000000 }, 2: { ok: false, at: 1700000000000 } }))
+    const w = await mountPanel()
+    expect(q('[data-testid="prj-cred-probe-1"]')!.text()).toContain('测通')
+    expect(q('[data-testid="prj-cred-probe-2"]')!.text()).toContain('测败')
+    expect(q('[data-testid="prj-cred-probe-3"]')!.text()).toBe('未测')
+    w.unmount()
+  })
+
+  it('状态筛选:测通 / 未测 / 测败各只出对应行;清除回到全部', async () => {
+    localStorage.setItem(MEM_KEY, JSON.stringify(
+      { 1: { ok: true, at: 1700000000000 } }))
+    const w = await mountPanel()
+    const sel = q('[data-testid="prj-cred-filter-probe"]')!.element as HTMLSelectElement
+    sel.value = 'ok'
+    sel.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(shown(w)).toEqual(['1'])
+    sel.value = 'untested'
+    sel.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(shown(w)).toEqual(['2', '3'])
+    sel.value = 'fail'
+    sel.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(shown(w)).toEqual([])
+    // 空结果页的「清除筛选」把状态也清掉
+    await q('[data-testid="prj-cred-nomatch-clear"]')!.trigger('click')
+    await flushPromises()
+    expect(shown(w)).toEqual(['1', '2', '3'])
+    w.unmount()
+  })
+
+  it('行内「测试」回包后落本机记忆:徽标立即更新,个人页同读一份', async () => {
+    vi.spyOn(credApi, 'testProjectCredential')
+      .mockResolvedValue({ ok: true, message: '登录成功' } as never)
+    const w = await mountPanel()
+    expect(q('[data-testid="prj-cred-probe-1"]')!.text()).toBe('未测')
+    await q('[data-testid="prj-cred-test-1"]')!.trigger('click')
+    await flushPromises()
+    expect(q('[data-testid="prj-cred-probe-1"]')!.text()).toContain('测通')
+    const mem = JSON.parse(localStorage.getItem(MEM_KEY) ?? '{}') as
+      Record<string, { ok: boolean }>
+    expect(mem['1'].ok).toBe(true)
+    w.unmount()
+  })
+})

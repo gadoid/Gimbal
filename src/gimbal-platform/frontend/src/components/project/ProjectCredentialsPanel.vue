@@ -44,6 +44,13 @@
         <option value="">全部环境</option>
         <option v-for="e in envs" :key="e.id" :value="String(e.id)">{{ e.name }}</option>
       </select>
+      <!-- P02 附带小件(页面稿 v0.43 ①):拨测记忆本机列对齐个人页 → 状态可筛 -->
+      <select v-model="probeFilter" class="slib-search pcp-select" aria-label="按拨测状态筛选" data-testid="prj-cred-filter-probe">
+        <option value="all">拨测:全部</option>
+        <option value="ok">测通</option>
+        <option value="fail">测败</option>
+        <option value="untested">未测</option>
+      </select>
       <span class="svc-stats tight">
         <button
           v-for="t in TT_FILTERS" :key="t" type="button" class="svc-chip"
@@ -76,6 +83,7 @@
             <th>系统 / 环境</th>
             <th v-if="canManage" style="width:7rem">登录地址</th>
             <th style="width:8.75rem">引用</th>
+            <th style="width:7.5rem">最近拨测</th>
             <th style="width:8.75rem" />
           </tr>
         </thead>
@@ -115,6 +123,17 @@
                 >{{ c.scenarioRefCount }} 场景</button>
                 <span v-if="!c.identityRefCount && !c.scenarioRefCount" class="muted unref">未被引用</span>
               </div>
+            </td>
+            <td>
+              <!-- 最近拨测(本机记忆,与「我的凭证」同一份:个人页测过、这里
+                   同 id 的行带同一结论;不是事实源,刷新页仍在、换浏览器即无) -->
+              <span
+                v-if="testMemory[c.id]" class="svc-flag mem-flag"
+                :class="testMemory[c.id].ok ? 'green' : 'red'"
+                :data-testid="`prj-cred-probe-${c.id}`"
+                :title="`上次测试:${testMemory[c.id].ok ? '成功' : '失败'} · ${shortDateTime(new Date(testMemory[c.id].at))}(本机记录)`"
+              >{{ testMemory[c.id].ok ? '✓ 测通' : '✗ 测败' }}</span>
+              <span v-else class="muted" :data-testid="`prj-cred-probe-${c.id}`">未测</span>
             </td>
             <td>
               <!-- 行内动作读行上的能力位(缺位即只读);已是默认的那行不出「设为默认」 -->
@@ -192,6 +211,18 @@
       :env-name="envName"
       @update:open="refsOpen = $event"
     />
+    <!-- P02 批量换绑(v0.43 ①):凭证行「换成另一个账户」,弹窗共用件 -->
+    <RebindAccountDialog
+      :open="rebindTarget !== null"
+      :source="rebindTarget"
+      :accounts="rebindAccounts"
+      :accounts-failed="rebindAccountsFailed"
+      :load-refs="rebindLoadRefs"
+      :pool="rebindPool"
+      :reload-accounts="reloadRebindAccounts"
+      @update:open="v => { if (!v) closeRebind() }"
+      @rebound="onRebound"
+    />
   </div>
 </template>
 
@@ -219,8 +250,18 @@ import { listServices } from '@/api/services'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import { confirmAction } from '@/utils/confirmAction'
+import { shortDateTime } from '@/utils/datetime'
+import {
+  loadTestMemory as loadMem, rememberTest as rememberMem,
+  type TestMemoryEntry,
+} from '@/utils/credentialTestMemory'
 import CredentialForm from '@/components/credential/CredentialForm.vue'
 import CredentialRefsSheet from '@/components/credential/CredentialRefsSheet.vue'
+import RebindAccountDialog from '@/components/credential/RebindAccountDialog.vue'
+import type {
+  RebindPool, RebindSource, RebindTarget,
+} from '@/components/credential/RebindAccountDialog.vue'
+import { useAuthStore } from '@/stores/auth'
 import CredentialTestDialog from '@/components/credential/CredentialTestDialog.vue'
 import { blankCredentialValues, type CredentialFormValues } from '@/components/credential/credentialForm'
 import { Button } from '@/components/ui/button'
@@ -248,6 +289,10 @@ const ttClass: Record<string, string> = {
 
 const rows = ref<ProjectCredentialRow[]>([])
 
+// ── 最近拨测列(P02 附带小件):与「我的凭证」同一份本机记忆;声明在
+//    用它的 filtered 之前 ──────────────────────────────────────────
+const testMemory = ref<Record<number, TestMemoryEntry>>(loadMem())
+
 // ── 筛选(客户端过滤;项目池接口一次给全量,没有分页参数)──────────────
 const TT_FILTERS = ['all', 'Bearer', 'Basic', 'Cookie', 'Authorization'] as const
 const search = ref('')
@@ -258,8 +303,11 @@ watch(() => [props.filterSystem, props.filterEnv], ([system, env]) => {
   envFilter.value = env ?? ''
 }, { immediate: true })
 const typeFilter = ref<(typeof TT_FILTERS)[number]>('all')
+// 拨测状态筛选(P02 附带小件,页面稿 v0.43 ①):口径 = 本机记忆列
+const probeFilter = ref<'all' | 'ok' | 'fail' | 'untested'>('all')
 const hasFilter = computed(() => Boolean(
-  search.value.trim() || systemFilter.value || envFilter.value || typeFilter.value !== 'all'))
+  search.value.trim() || systemFilter.value || envFilter.value
+  || typeFilter.value !== 'all' || probeFilter.value !== 'all'))
 const systemOptions = computed<string[]>(() =>
   [...new Set([...rows.value.map((r) => r.system), systemFilter.value].filter(Boolean))].sort())
 /** 成员视图的 username 是空的(服务端掩码):搜索只按系统命中 */
@@ -269,7 +317,10 @@ const filtered = computed<ProjectCredentialRow[]>(() => {
     (!q || c.username.toLowerCase().includes(q) || c.system.toLowerCase().includes(q))
     && (!systemFilter.value || c.system === systemFilter.value)
     && (!envFilter.value || String(c.envId) === envFilter.value)
-    && (typeFilter.value === 'all' || c.token_type === typeFilter.value))
+    && (typeFilter.value === 'all' || c.token_type === typeFilter.value)
+    && (probeFilter.value === 'all'
+        || (probeFilter.value === 'untested' ? !testMemory.value[c.id]
+            : testMemory.value[c.id]?.ok === (probeFilter.value === 'ok'))))
 })
 function clearFilters(): void {
   if (props.filterSystem || props.filterEnv) emit('clear-filter')
@@ -277,19 +328,104 @@ function clearFilters(): void {
   systemFilter.value = ''
   envFilter.value = ''
   typeFilter.value = 'all'
+  probeFilter.value = 'all'
 }
+
 
 /** 行内动作只读行上的能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
 function acts(c: ProjectCredentialRow) {
-  return credentialRowActions(c.capabilities, { isDefault: !!c.isDefault })
+  return credentialRowActions(c.capabilities, {
+    isDefault: !!c.isDefault,
+    // 换绑同时要看:平台能力 ops.write + 本面板的管理视图 —— 成员视图的
+    // 行用户名是掩码,不能当发起账户(自评审整改,台账 §3.169)
+    canRebind: canRebind.value && props.canManage === true })
 }
 const MENU_TESTID: Record<CredentialMenuItem['key'], string> = {
   setDefault: 'prj-cred-def', edit: 'prj-cred-edit', delete: 'prj-cred-del',
+  rebind: 'prj-cred-rebind',
 }
 function onMenu(key: CredentialMenuItem['key'], c: ProjectCredentialRow): void {
   if (key === 'setDefault') void setDefault(c)
   else if (key === 'edit') openEdit(c)
+  else if (key === 'rebind') void openRebind(c)
   else void remove(c)
+}
+
+// ── P02 批量换绑(v0.43 ①):改的是全局身份条目,只看 ops.write 能力 ──
+let authStore: ReturnType<typeof useAuthStore> | null = null
+const canRebind = computed(() => {
+  // 惰性取 store:无活动 Pinia 的宿主(单测桩)按无能力处理 ——
+  // 生产环境 Pinia 恒在,能力判定不受影响
+  try {
+    return (authStore ??= useAuthStore()).can('ops.write')
+  } catch {
+    return false
+  }
+})
+const rebindTarget = ref<RebindSource | null>(null)
+const rebindAccounts = ref<RebindTarget[]>([])
+/** 候选账户读取失败:弹窗按失败说明、不能提交 —— 空清单不是「没有其他
+ *  账户」,半份清单的预演会把多候选误判成唯一(第二轮评审 P2-05) */
+const rebindAccountsFailed = ref(false)
+/** 打开代次:快速关掉 A 再打开 B 时,A 晚到的候选列表不得覆盖 B 的
+ *  (2026-12-26 评审 P2-07) */
+let rebindSeq = 0
+
+function closeRebind(): void {
+  rebindSeq += 1
+  rebindTarget.value = null
+}
+
+/** 打开即重取项目池筛同系统:成员视图的行用户名是掩码,不能当候选。 */
+async function openRebind(c: ProjectCredentialRow) {
+  const my = ++rebindSeq
+  rebindTarget.value = { id: c.id, system: c.system, envId: c.envId,
+                          username: c.username, isDefault: !!c.isDefault }
+  rebindAccounts.value = []
+  rebindAccountsFailed.value = false
+  await loadRebindAccounts(my, c.system)
+}
+
+/** 取候选账户(项目池整取 —— 预演要的是完整的池)。打开时取一次;服务端报
+ *  「账户池变了」时弹窗经 reloadAccounts 再取一次:不清旧清单,新的到了整体
+ *  替换(2026-12-26 第三轮评审 P1-02)。 */
+async function loadRebindAccounts(my: number, system: string): Promise<void> {
+  try {
+    const list = await listProjectCredentials(props.project.id)
+    if (my !== rebindSeq) return   // 关了又开了别的账户:晚到的候选不覆盖
+    rebindAccounts.value = list.items
+      .filter(a => a.system === system)
+      .map(a => ({ id: a.id, envId: a.envId, username: a.username,
+                   isDefault: !!a.isDefault }))
+    rebindAccountsFailed.value = false
+  } catch {
+    // 取候选失败不拦弹窗,但弹窗照实说「读取失败」、不能提交 —— 重开一次即可。
+    // 清单一并清掉:半旧的清单配「读取失败」会让人以为还能选
+    if (my === rebindSeq) {
+      rebindAccounts.value = []
+      rebindAccountsFailed.value = true
+    }
+  }
+}
+
+/** 所选账户所在的池 = 本项目的凭证池(提交时一并声明) */
+const rebindPool = computed<RebindPool>(() => ({
+  source: 'project', projectId: props.project.id,
+}))
+const reloadRebindAccounts = (): Promise<void> =>
+  loadRebindAccounts(rebindSeq, rebindTarget.value?.system ?? '')
+
+const rebindLoadRefs = computed(() => {
+  const t = rebindTarget.value
+  const pid = props.project.id
+  return t ? () => getProjectCredentialReferences(pid, t.id) : null
+})
+
+/** 换绑成功只重取列表(引用计数随 ref 变化);关弹窗由弹窗自己发
+ *  update:open=false —— 它带打开代次:A 的提交在途时关掉又开了 B,A 回来
+ *  不关 B(2026-12-26 评审 P2-07)。 */
+async function onRebound() {
+  await load()
 }
 const loading = ref(true)
 /** 列表读取失败(FE-02):失败 ≠ 没有账户 —— 空态「尚未登记」只给真读到的空
@@ -440,9 +576,12 @@ async function runTest(c: AuthSession): Promise<void> {
     const r = await testProjectCredential(props.project.id, c.id)
     testResult.value = { ok: r.ok, status_code: null, message: r.message }
     testPhase.value = r.ok ? 'success' : 'fail'
+    // 结果落本机记忆(与「我的凭证」同一份,行内徽标与状态筛选同源)
+    testMemory.value = rememberMem(testMemory.value, c.id, r.ok)
   } catch (e) {
     testResult.value = { ok: false, status_code: null, message: (e as Error).message || '请求失败' }
     testPhase.value = 'fail'
+    testMemory.value = rememberMem(testMemory.value, c.id, false)
   }
 }
 function test(c: AuthSession): void {
@@ -569,6 +708,8 @@ onMounted(async () => {
 .tgt-ctx { font-size: 0.6875rem; }
 .cell-refs { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
 .unref { font-size: 0.6875rem; }
+/* 拨测徽标:与「我的凭证」同款(那份是 Auths.vue 的 scoped 样式,这里要自带) */
+.mem-flag { font-size: 0.6875rem; white-space: nowrap; }
 .cell-acts { display: flex; align-items: center; justify-content: flex-end; gap: 0.375rem; }
 .muted { color: var(--sl-ink-3); }
 .mono { font-family: var(--font-mono, monospace); }

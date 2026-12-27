@@ -15,6 +15,8 @@ from sqlalchemy import select
 
 from app.core import db as db_module
 from app.models import AuthAccount, Environment
+from app.models.service import Service
+from app.models.service_identity import ServiceIdentity
 
 from .conftest import seed_identity_fixture
 from .helpers import register_and_login, role_headers
@@ -301,11 +303,13 @@ async def test_patch_and_delete_drop_runner_credential(
     r = await client.patch(f"/api/auths/{aid}", headers=auth,
                            json={"password": "new-pw-9"})
     assert r.status_code == 200
-    assert calls == [(uid, "qa1")]
+    # 提交前后各同步清一次(此前是提交 → refresh → 查条目 → 才清,中间隔着
+    # 两个 await:库里已是新口令、缓存里还是旧登录态)
+    assert calls == [(uid, "qa1"), (uid, "qa1")]
 
     r = await client.delete(f"/api/auths/{aid}", headers=auth)
     assert r.status_code == 204
-    assert calls == [(uid, "qa1"), (uid, "qa1")]
+    assert calls == [(uid, "qa1")] * 3
 
 
 # ── /test endpoint(拨测 = 实例 login_url + 账户凭据)────────────
@@ -670,3 +674,276 @@ async def test_list_env_id_filter(client) -> None:
                              params={"env_id": env2})).json()
     assert body["total"] == 1
     assert body["items"][0]["username"] == "u2"
+
+
+async def test_set_default_drops_default_followers_cache(client) -> None:
+    """设默认账户(2026-12-26 第三轮评审 P1-03):跟随默认(ref_mode=default)
+    的条目取用行换了 —— 该用户名下、该系统里跟随默认的条目,查询视图缓存的
+    登录态 / 401 名单 / 行集要清,凭证版本要推进(此前设默认什么都不清:
+    强制刷新查询照旧用旧默认账户)。指定用户名的条目不动。"""
+    from app.services import query_view_runner as run
+
+    run.reset_state_for_tests()
+    try:
+        auth = await register_and_login(client)
+        uid = (await client.get(
+            "/api/auth/me", headers=auth)).json()["user"]["id"]
+        async with db_module.SessionLocal() as db:
+            await seed_identity_fixture(
+                db, alias="u-fixed", username="alice", password="p",
+                service="fin-service", owner_id=uid)
+            new_default = await seed_identity_fixture(
+                db, alias="d-follow", username="bob", password="p",
+                service="fin-service", owner_id=uid, ref_mode="default",
+                is_default=False)
+        follow, fixed = (uid, "d-follow", None), (uid, "u-fixed", None)
+
+        class _S:
+            token = "tok"
+
+        run._cred_sessions[follow] = _S()
+        run._cred_sessions[fixed] = _S()
+        run._cred_dead.add(follow)
+        rows_key = ("v", None, follow)
+        run._cache.put(rows_key, ([{"a": 1}], False), run._now_iso())
+        stale = run._cred_version(follow)
+
+        r = await client.post(f"/api/auths/{new_default}/default", headers=auth)
+        assert r.status_code == 200, r.text
+        assert follow not in run._cred_sessions, "跟随默认的条目:登录态作废"
+        assert follow not in run._cred_dead
+        assert run._cred_version(follow) != stale, "凭证版本推进:在途的也作废"
+        assert run._cache.lookup(rows_key)[1] is False, "行集作废"
+        assert fixed in run._cred_sessions, "指定用户名的条目不受影响"
+    finally:
+        run.reset_state_for_tests()
+
+
+async def test_patch_system_change_drops_old_coordinates_cache(client) -> None:
+    """PATCH 改账户所属系统(与设默认同类,顺带):旧系统里引用它的条目
+    —— 指定用户名的、它当默认时跟随默认的 —— 取用行换了人,旧坐标名下的
+    缓存也要清(此前只按改后的坐标算条目,旧坐标的一个都没清)。"""
+    from app.services import query_view_runner as run
+
+    run.reset_state_for_tests()
+    try:
+        auth = await register_and_login(client)
+        uid = (await client.get(
+            "/api/auth/me", headers=auth)).json()["user"]["id"]
+        async with db_module.SessionLocal() as db:
+            aid = await seed_identity_fixture(
+                db, alias="u-fixed", username="alice", password="p",
+                service="fin-service", owner_id=uid)
+            await seed_identity_fixture(
+                db, alias="d-follow", username="bob", password="p",
+                service="fin-service", owner_id=uid, ref_mode="default",
+                is_default=False)
+        follow, fixed = (uid, "d-follow", None), (uid, "u-fixed", None)
+
+        class _S:
+            token = "tok"
+
+        run._cred_sessions[follow] = _S()
+        run._cred_sessions[fixed] = _S()
+
+        r = await client.patch(f"/api/auths/{aid}", headers=auth,
+                               json={"system": "svc-moved"})
+        assert r.status_code == 200, r.text
+        assert follow not in run._cred_sessions, "旧坐标:跟随默认的条目作废"
+        assert fixed not in run._cred_sessions, "旧坐标:指定用户名的条目作废"
+    finally:
+        run.reset_state_for_tests()
+
+
+async def test_list_paging_is_stable_across_ties(client) -> None:
+    """列表排序带唯一兜底列(2026-12-26 第三轮评审 P2-03):同系统同用户名、
+    只差环境标签的账户,前几个排序键全相等 —— 分页边界上同一行可能出现在
+    两页、另一行两页都没有。按几种页长逐页取,不重不漏。"""
+    auth = await register_and_login(client)
+    ids: set[int] = set()
+    async with db_module.SessionLocal() as db:      # 标签环境:非默认(默认唯一)
+        for i in range(6):
+            db.add(Environment(name=f"tie-{i}", is_default=False))
+        await db.commit()
+    async with db_module.SessionLocal() as db:
+        envs = dict((await db.execute(
+            select(Environment.name, Environment.id).where(
+                Environment.name.like("tie-%")))).all())
+    for i in range(6):
+        env = envs[f"tie-{i}"]
+        r = await client.post(
+            "/api/auths", headers=auth,
+            json={"system": "tie-svc", "envId": env, "username": "same",
+                  "password": "s3cret", "token_type": "Bearer",
+                  "expires_in": 3600})
+        assert r.status_code == 201, r.text
+        ids.add(r.json()["id"])
+    for size in (1, 2, 3, 4, 5):
+        seen: list[int] = []
+        page = 1
+        while True:
+            body = (await client.get(
+                "/api/auths", headers=auth,
+                params={"page": page, "page_size": size})).json()
+            seen += [a["id"] for a in body["items"]]
+            if page * size >= body["total"]:
+                break
+            page += 1
+        assert len(seen) == len(set(seen)) == len(ids), (size, seen)
+        assert set(seen) == ids, (size, seen)
+
+
+async def _seed_tag_env(name: str) -> int:
+    """非默认环境(默认环境唯一;当账户 / 条目的标签用)。"""
+    async with db_module.SessionLocal() as db:
+        env = (await db.execute(
+            select(Environment.id).where(Environment.name == name))
+        ).scalar_one_or_none()
+        if env is None:
+            db.add(Environment(name=name, is_default=False))
+            await db.commit()
+            env = (await db.execute(
+                select(Environment.id).where(Environment.name == name))
+            ).scalar_one()
+        return env
+
+
+async def test_create_account_drops_affected_identity_cache(client) -> None:
+    """新建账户也是取用面的变化(2026-12-26 第四轮评审 P1-02):设默认 / 修改 /
+    删除都失效缓存,创建此前漏了 —— 条目标签下原本没有同名账户(跨标签取到旧
+    账户),新增同标签的同名账户后取用换人;强制刷新的查询却照旧用旧登录态。
+    新建后:指定用户名引用它的条目、(新账户成为默认时)跟随默认的条目,缓存
+    作废、凭证版本推进;不相干的条目不动。"""
+    from app.services import query_view_runner as run
+
+    run.reset_state_for_tests()
+    try:
+        auth = await register_and_login(client)
+        uid = (await client.get(
+            "/api/auth/me", headers=auth)).json()["user"]["id"]
+        env = await _seed_env("测试")
+        tag = await _seed_tag_env("create-tag")
+        async with db_module.SessionLocal() as db:
+            # 旧账户 alice 在「测试」;条目 u-fixed 挂在另一个标签上(跨标签唯一)
+            await seed_identity_fixture(
+                db, alias="u-src", username="alice", password="p",
+                service="fin-service", owner_id=uid)
+            # 跟随默认的条目所在系统还没有账户(取不到)
+            db.add(Service(name="fin-nodefault", system="fin-nodefault"))
+            db.add(ServiceIdentity(
+                alias_name="d-follow", base_service="fin-nodefault", env_id=env,
+                ref_mode="default", ref_username=""))
+            db.add(ServiceIdentity(
+                alias_name="u-fixed", base_service="fin-service", env_id=tag,
+                ref_mode="username", ref_username="alice"))
+            await db.commit()
+        async with db_module.SessionLocal() as db:
+            await seed_identity_fixture(
+                db, alias="u-other", username="carol", password="p",
+                service="fin-other", owner_id=uid)
+        fixed = (uid, "u-fixed", None)
+        follow = (uid, "d-follow", None)
+        other = (uid, "u-other", None)
+
+        class _S:
+            token = "tok"
+
+        for key in (fixed, follow, other):
+            run._cred_sessions[key] = _S()
+            run._cred_dead.add(key)
+        run._cache.put(("v", None, fixed), ([{"a": 1}], False), run._now_iso())
+        before = {key: run._cred_version(key) for key in (fixed, follow, other)}
+
+        # ① 条目标签下新增同名账户:u-fixed 从「跨标签取到 alice@测试」变成取到它
+        r = await client.post("/api/auths", headers=auth, json={
+            "system": "fin-service", "envId": tag, "username": "alice",
+            "password": "pw123456"})
+        assert r.status_code == 201, r.text
+        assert fixed not in run._cred_sessions and fixed not in run._cred_dead, \
+            "指定用户名引用它的条目:登录态作废"
+        assert run._cred_version(fixed) != before[fixed], "凭证版本推进:在途的也作废"
+        assert run._cache.lookup(("v", None, fixed))[1] is False, "行集作废"
+        assert other in run._cred_sessions and run._cred_version(other) == before[other], \
+            "不相干的条目不动"
+
+        # ② 系统里的第一个账户即默认:跟随默认的条目从「取不到」变成取到它
+        r = await client.post("/api/auths", headers=auth, json={
+            "system": "fin-nodefault", "envId": tag, "username": "newbie",
+            "password": "pw123456"})
+        assert r.status_code == 201, r.text
+        assert follow not in run._cred_sessions and follow not in run._cred_dead, \
+            "跟随默认的条目:登录态作废"
+        assert run._cred_version(follow) != before[follow]
+    finally:
+        run.reset_state_for_tests()
+
+
+async def test_patch_system_and_env_together_keeps_write_inside_try(client) -> None:
+    """同时提交 system 与 envId(2026-12-26 第四轮评审 P2-06):环境存在性查询不得
+    让待提交的 UPDATE 提前落地 —— autoflush 在 try 之外撞默认位唯一约束就成了
+    500。校验放在一切改动之前;这笔迁到已有默认的系统,该是 409。"""
+    auth = await register_and_login(client)
+    env = await _seed_env("测试")
+    tag = await _seed_tag_env("patch-tag")
+    r = await client.post("/api/auths", headers=auth, json={
+        "system": "svc-a", "envId": env, "username": "u1", "password": "pw123456"})
+    assert r.status_code == 201, r.text               # svc-a 的默认
+    r = await client.post("/api/auths", headers=auth, json={
+        "system": "svc-b", "envId": env, "username": "u2", "password": "pw123456"})
+    assert r.status_code == 201, r.text               # svc-b 的默认
+    r = await client.patch(f"/api/auths/{r.json()['id']}", headers=auth,
+                           json={"system": "svc-a", "envId": tag})
+    assert r.status_code == 409, r.text
+
+
+async def _cred_version_of(account_id: int) -> int:
+    async with db_module.SessionLocal() as db:
+        return (await db.execute(
+            select(AuthAccount.credential_version).where(
+                AuthAccount.id == account_id))).scalar_one()
+
+
+async def test_patch_system_env_and_default_displaces_old_default(client) -> None:
+    """改所属系统的同时设默认(2026-12-26 第五轮评审 P2-02):清位
+    (credential_store.set_default 里的一条 UPDATE)此前排在改动之后 —— 它触发
+    autoflush,把「换了系统、还带着默认位」的账户提前写成一行,撞上目标系统现任
+    默认的唯一约束成了 500。现在清位按**目标系统**在改动之前做,整笔改动在提交
+    时一次写成:迁过去并接任默认,原默认让位。"""
+    auth = await register_and_login(client)
+    env = await _seed_env("测试")
+    tag = await _seed_tag_env("patch-tag")
+    a = (await client.post("/api/auths", headers=auth, json={
+        "system": "svc-a", "envId": env, "username": "u1",
+        "password": "pw123456"})).json()
+    b = (await client.post("/api/auths", headers=auth, json={
+        "system": "svc-b", "envId": env, "username": "u2",
+        "password": "pw123456"})).json()
+    assert a["isDefault"] and b["isDefault"]
+    r = await client.patch(f"/api/auths/{b['id']}", headers=auth,
+                           json={"system": "svc-a", "envId": tag,
+                                 "isDefault": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["system"] == "svc-a" and r.json()["isDefault"] is True
+    items = {i["id"]: i for i in (
+        await client.get("/api/auths", headers=auth)).json()["items"]}
+    assert items[a["id"]]["isDefault"] is False, "目标系统的原默认让位"
+    assert items[b["id"]]["isDefault"] is True
+
+
+async def test_patch_system_env_and_default_advances_version(client) -> None:
+    """同一组合的另一半:清位那条 UPDATE 触发的提前写库发生在版本递增之前 ——
+    实体坐标改了,凭证版本却不动。现在改动与版本递增是同一次写。"""
+    auth = await register_and_login(client)
+    env = await _seed_env("测试")
+    await client.post("/api/auths", headers=auth, json={
+        "system": "svc-a", "envId": env, "username": "u1", "password": "pw123456"})
+    await client.post("/api/auths", headers=auth, json={
+        "system": "svc-b", "envId": env, "username": "u2", "password": "pw123456"})
+    u3 = (await client.post("/api/auths", headers=auth, json={
+        "system": "svc-b", "envId": env, "username": "u3",
+        "password": "pw123456"})).json()
+    assert u3["isDefault"] is False
+    r = await client.patch(f"/api/auths/{u3['id']}", headers=auth,
+                           json={"system": "svc-a", "isDefault": True})
+    assert r.status_code == 200, r.text
+    assert await _cred_version_of(u3["id"]) == 1, "系统变了:版本递增"

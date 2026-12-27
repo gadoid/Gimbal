@@ -42,9 +42,16 @@ export interface IdentityRefItem {
   envId: number
   refMode: string
   refUsername: string | null
+  /** P02 批量换绑(v0.43):该条目自己的场景影响(可见名 + 不可见计数;
+   *  同一道可见性裁决的条目名细分版,弹窗逐条展示用;旧宿主不消费。
+   *  契约恒带,类型上可选 —— 旧回包/测试夹具不带也不报错) */
+  scenarioRefs?: { visible: ScenarioRefItem[]; hidden_count: number }
 }
 
-/** kinds ⊆ {template, snapshot}(snake 契约对齐后端 auth schema)。 */
+/** kinds ⊆ {template, snapshot, scheme, config, service}(snake 契约对齐后端 auth
+ *  schema)。scheme = 方案绑定选了这个条目;config = 执行配置的换用 / 参与者
+ *  映射指到它;service = 步骤的服务键自己就是这个条目、没被绑定换名
+ *  (2026-12-26 起;计数与删除拦截仍只认 template)。 */
 export interface ScenarioRefItem {
   scenarioId: string
   name: string
@@ -110,9 +117,35 @@ export function list(params?: {
     .then((r) => r.data)
 }
 
-/** 全量便利(小池消费方):单页 200 取回 items —— 凭证池量级远小于上限。 */
-export function listAll() {
-  return list({ page: 1, page_size: 200 }).then((p) => p.items)
+/** 全量便利:按页取到 total 为止(单页上限 200)。此前只取第一页 —— 账户多于
+ *  200 个时后半截静默丢失:换绑弹窗拿它当预演池,跨环境同名账户落在下一页
+ *  就会被误判成唯一候选(2026-12-26 第二轮评审 P2-05)。任何一页失败整体
+ *  失败,不交出半份清单。 */
+export async function listAll(): Promise<AuthSession[]> {
+  const PAGE = 200
+  const out: AuthSession[] = []
+  let total: number | null = null
+  for (let page = 1; page <= 500; page += 1) {
+    const p = await list({ page, page_size: PAGE })
+    out.push(...p.items)
+    const n = Number(p.total)
+    if (Number.isFinite(n)) total = n
+    // 最后一页装不满就到头了;total 不是有限数(旧回包)时也只认装没装满
+    if (p.items.length < PAGE) break
+    if (!Number.isFinite(n) || out.length >= n) break
+  }
+  // 清单完整性(2026-12-26 第三轮评审 P2-03):排序没有唯一兜底列时,分页边界
+  // 上同一行会出现在两页、另一行两页都没有(库里实见)—— 带重复或缺行的清单
+  // 当预演池会把多候选误判成唯一。有重复、或与声明的 total 对不上,整体失败
+  // (调用面按「读取失败」处理,不拿残缺清单往下走)
+  const ids = new Set(out.map((a) => a.id))
+  if (ids.size !== out.length) {
+    throw new Error(`账户清单不完整:分页间有重复(${out.length} 行、${ids.size} 个账户)`)
+  }
+  if (total !== null && ids.size !== total) {
+    throw new Error(`账户清单不完整:应到 ${total} 个,取到 ${ids.size} 个`)
+  }
+  return out
 }
 
 export function create(payload: AuthSessionCreateIn) {

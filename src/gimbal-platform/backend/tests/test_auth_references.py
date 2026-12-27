@@ -10,7 +10,9 @@
   剩余 = hidden_count(只给数不泄露标题);
 * DELETE 409 仅本人场景的 template;他人场景(即使 public
   我能跑)与快照不阻断 — 名字引用按执行者池解析;
-* 存量方案 serviceBindings.authAlias 不在扫描面(S6 沿革)。
+* 方案绑定 / 执行配置(换用、参与者映射)指到条目名的场景也算引用
+  (kind = scheme / config;2026-12-26 评审 P2-01)—— 计数与删除拦截
+  仍只认 template;已退役的 serviceBindings.authAlias 不读。
 """
 from __future__ import annotations
 
@@ -144,10 +146,20 @@ async def test_references_kinds_and_visibility(client):
     assert r.status_code == 200, r.text
     body = r.json()
     # identity_refs:ref 该账户的身份条目(ref=username 精确命中)
-    assert body["identityRefs"] == [
-        {"aliasName": ALIAS, "baseService": "fin-service",
-         "envId": body["identityRefs"][0]["envId"],
-         "refMode": "username", "refUsername": ACCOUNT_USER}]
+    assert len(body["identityRefs"]) == 1
+    entry = body["identityRefs"][0]
+    assert (entry["aliasName"] == ALIAS
+            and entry["baseService"] == "fin-service"
+            and entry["refMode"] == "username"
+            and entry["refUsername"] == ACCOUNT_USER)
+    # P02 批量换绑(v0.43):条目行带自己的场景影响(同一道可见性,
+    # 聚合的条目名细分版 —— 换账户弹窗逐条展示可见范围与不可见计数)
+    entry_vis = {v["scenarioId"]: v["kinds"]
+                 for v in entry["scenarioRefs"]["visible"]}
+    assert entry_vis == {"sc-own-tpl": ["template"],
+                         "sc-own-snap": ["snapshot"],
+                         "sc-other-pub": ["template"]}
+    assert entry["scenarioRefs"]["hidden_count"] == 1
     visible = {v["scenarioId"]: v["kinds"]
                for v in body["scenarioRefs"]["visible"]}
     # member:本人 2 + 他人 public 1 可见;他人 private → hidden;
@@ -304,3 +316,161 @@ async def test_alias_write_response_does_not_carry_count(client):
                            json={"display": "QA 一号"})
     assert r.status_code == 200, r.text
     assert r.json()["scenarioRefCount"] is None
+
+
+async def _visible_kinds(client, headers) -> dict[str, list[str]]:
+    """账户反查回包里 场景 id → kinds(取用面用例的公共读法)。"""
+    aid = await _own_account_id(client, headers)
+    body = (await client.get(f"/api/auths/{aid}/references",
+                             headers=headers)).json()
+    return {v["scenarioId"]: v["kinds"]
+            for v in body["scenarioRefs"]["visible"]}
+
+
+async def test_references_cover_scheme_binding_and_exec_config(client):
+    """模板里没写这个条目名、执行时同样取到它的两处(2026-12-26 评审 P2-01):
+    方案绑定选的条目(kind=scheme)、执行配置指到它的条目(kind=config)——
+    项目默认行按作用域报本项目全部场景,其余配置只在被方案固定时报(显式
+    选用发生在运行时,静态扫不到)。此前只扫模板与快照:场景经参与者映射
+    用这个条目、实际预检通过,反查却是零引用,换账户弹窗的影响范围漏报。
+    计数与删除拦截的口径不变(仍只认 template)。"""
+    from app.models.exec_config import ExecConfig
+
+    from tests.helpers import scenario_project_id
+
+    own, _admin = await _setup(client)
+    aid = await _own_account_id(client, own)
+    own_id = await _uid("own_user")
+    async with db_module.SessionLocal() as s:
+        for sid in ("sc-own-sch2", "sc-own-cfg"):
+            await scenario_store.create(
+                s, ScenarioDraft.model_validate(make_draft(
+                    sid, steps=[_tpl_step("fin.order.get", "static")],
+                    name=sid)),
+                owner="own_user", owner_id=own_id)
+        pid = await scenario_project_id(s, "sc-own-sch2")
+        # 方案绑定选了 qa1(现行形状 alias;已退役的 authAlias 不读)
+        s.add(ComposerRunScheme(
+            scheme_id="rs-own-2", scenario_id="sc-own-sch2", name="方案二",
+            project_id=pid, is_default=False,
+            payload={"serviceBindings": {"fin-service": {"alias": ALIAS}}}))
+        # 两套个人配置都指到 qa1:一套被方案固定(报得出),一套没有(显式选用
+        # 发生在运行时,静态扫不到)
+        pinned_cfg = ExecConfig(
+            principal_id=own_id, name="被固定", is_default=False,
+            payload={"systems": [{"service": "fin-service",
+                                  "participants": {"maker": ALIAS}}]})
+        s.add(pinned_cfg)
+        s.add(ExecConfig(
+            principal_id=own_id, name="没固定", is_default=False,
+            payload={"systems": [{"service": "fin-service",
+                                  "bindings": {"t24-a": ALIAS}}]}))
+        await s.flush()
+        s.add(ComposerRunScheme(
+            scheme_id="rs-own-3", scenario_id="sc-own-cfg", name="方案二",
+            project_id=pid, is_default=False, exec_config_id=pinned_cfg.id,
+            payload={}))
+        await s.commit()
+
+    async def kinds_of() -> dict[str, list[str]]:
+        body = (await client.get(
+            f"/api/auths/{aid}/references", headers=own)).json()
+        return {v["scenarioId"]: v["kinds"]
+                for v in body["scenarioRefs"]["visible"]}
+
+    kinds = await kinds_of()
+    assert kinds["sc-own-sch2"] == ["scheme"]
+    assert kinds["sc-own-cfg"] == ["config"]
+    # 原有三类不变;没被方案固定的那套个人配置静态扫不到(不算引用)
+    assert kinds["sc-own-tpl"] == ["template"]
+    assert kinds["sc-own-snap"] == ["snapshot"]
+    assert "sc-own-sch" not in kinds          # 退役形状 authAlias 不读
+    assert "sc-clean" not in kinds
+
+    # 项目默认行:隐式生效 —— 作用域内(本空间)的场景全部报,哪怕模板里没写
+    async with db_module.SessionLocal() as s:
+        s.add(ExecConfig(
+            project_id=pid, name="常设", is_default=True,
+            payload={"systems": [{"service": "fin-service",
+                                  "bindings": {"t24-a": ALIAS}}]}))
+        await s.commit()
+    kinds = await kinds_of()
+    assert kinds["sc-clean"] == ["config"]
+    assert kinds["sc-own-tpl"] == ["config", "template"]
+    # 列表页计数与删除拦截仍只认模板引用
+    items = (await client.get("/api/auths", headers=own)).json()["items"]
+    assert next(a for a in items if a["id"] == aid)["scenarioRefCount"] == 3
+
+
+async def test_references_cover_scheme_account_combo(client):
+    """方案固定的账户组合也是取用面(2026-12-26 第二轮评审 P2-01):条目没写进
+    模板、也没写进方案的 serviceBindings,只在方案固定的组合里 —— 此前反查
+    是零引用,实际预检通过、条目改指后预检即失败。合并口径与执行链同一套:
+    方案 serviceBindings 的既有键胜出,组合垫底。"""
+    from app.models.account_combo import AccountCombo
+
+    from tests.helpers import scenario_project_id
+
+    own, _admin = await _setup(client)
+    own_id = await _uid("own_user")
+    async with db_module.SessionLocal() as s:
+        for sid in ("sc-own-combo", "sc-own-over"):
+            await scenario_store.create(
+                s, ScenarioDraft.model_validate(make_draft(
+                    sid, steps=[_tpl_step("fin.order.get", "static")],
+                    name=sid)),
+                owner="own_user", owner_id=own_id)
+        pid = await scenario_project_id(s, "sc-own-combo")
+        combo = AccountCombo(project_id=pid, name="组合一", payload={
+            "entries": [{"service": "fin-service", "alias": ALIAS}]})
+        s.add(combo)
+        await s.flush()
+        s.add(ComposerRunScheme(
+            scheme_id="rs-own-c4", scenario_id="sc-own-combo", name="方案二",
+            project_id=pid, is_default=False, account_combo_id=combo.id,
+            payload={}))
+        # 同服务方案自己有绑定:既有键胜出 —— 组合里的这一条不生效,不报
+        s.add(ComposerRunScheme(
+            scheme_id="rs-own-c5", scenario_id="sc-own-over", name="方案二",
+            project_id=pid, is_default=False, account_combo_id=combo.id,
+            payload={"serviceBindings": {"fin-service": {"alias": "qa9"}}}))
+        await s.commit()
+
+    kinds = await _visible_kinds(client, own)
+    assert kinds["sc-own-combo"] == ["scheme"]
+    assert "sc-own-over" not in kinds
+
+
+async def test_references_cover_service_key_default_hit(client):
+    """步骤按服务键直接取用同名身份条目(2026-12-26 第三轮评审 P2-01):模板
+    里没有任何 ${auth.*},运行时却会注入这个条目(exec_auth_aliases = 模板
+    扫描 ∪ 步骤服务键的默认命中)—— 此前反查是零引用,条目改指到不存在的
+    账户后预检即失败。kind 记 service;列表计数与删除拦截仍只认模板。"""
+    from app.models.environment import Environment
+
+    own, _admin = await _setup(client)
+    own_id = await _uid("own_user")
+    async with db_module.SessionLocal() as s:
+        env = (await s.execute(sa.select(Environment.id).where(
+            Environment.name == "测试"))).scalar_one()
+        # 与服务键同名的身份条目,ref 指到本人账户
+        s.add(ServiceIdentity(
+            alias_name="fin.order", base_service="fin-service", env_id=env,
+            ref_mode="username", ref_username=ACCOUNT_USER))
+        await s.flush()
+        step = {"call": {"service": "fin.order",
+                         "view_hints": {"endpoint_id": "fin.order.get"},
+                         "headers": {"Authorization": "static"}},
+                "request": {"body": {}}}
+        await scenario_store.create(
+            s, ScenarioDraft.model_validate(make_draft(
+                "sc-own-direct", steps=[step], name="sc-own-direct")),
+            owner="own_user", owner_id=own_id)
+        await s.commit()
+
+    kinds = await _visible_kinds(client, own)
+    assert kinds["sc-own-direct"] == ["service"]
+    aid = await _own_account_id(client, own)
+    items = (await client.get("/api/auths", headers=own)).json()["items"]
+    assert next(a for a in items if a["id"] == aid)["scenarioRefCount"] == 3, \
+        "计数口径不变:只认模板引用"

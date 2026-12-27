@@ -20,11 +20,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from loguru import logger
 
+from ..models.auth_account import AuthAccount
 from ..models.service import Service
 from ..models.service_identity import ServiceIdentity
 from . import service_names
+from .account_pool_lock import lock_resolution_pools
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .env_chain import EnvChoice
 
 
@@ -266,11 +270,15 @@ async def patch_alias(
     ref_mode: str | None = None,
     ref_username: str | None = None,
     display: str | None = None,
+    flush_caches: Callable[[list[str]], None] | None = None,
 ) -> dict:
     """条目 patch:``ref_mode``/``ref_username``/``display`` 可改;
     ``base_service`` 仅 external 可改(重指主档第三方服务);``kind``
     由主档承载(条目不再可改 —— 转型走主档对账)。旧 ``slot`` 入参已
     随请求层清扫退役(输出面 ``slot`` = 条目名是 §2 键域契约,保留)。
+    ``flush_caches``:改了取用口径时路由给的缓存失效回调(按条目名清查询
+    视图的登录态与行集)—— 提交前后各同步一次,时机见
+    ``_commit_with_cache_flush``(与批量换绑同一口径);只改展示名不传。
     """
     # alias_name 是业务键非主键(P1-7 收尾同款误用漏网:PK 是 int id,
     # db.get(str) 在 asyncpg 下直接 DataError → PATCH 端点必 500)
@@ -312,7 +320,7 @@ async def patch_alias(
     if row.ref_mode == "username" and not (row.ref_username or "").strip():
         raise ValueError(
             "ref_username_required: refMode=username 必须填写引用用户名")
-    await db.commit()
+    await _commit_with_cache_flush(db, flush_caches, [alias_name])
     await db.refresh(row)
     return identity_out(row, kind=svc_kind)
 
@@ -321,6 +329,197 @@ async def delete_alias(db: AsyncSession, alias_name: str) -> None:
     await db.execute(sa_delete(ServiceIdentity).where(
         ServiceIdentity.alias_name == alias_name))
     await db.commit()
+
+
+async def _commit_with_cache_flush(
+    db: AsyncSession, flush: Callable[[list[str]], None] | None,
+    names: list[str],
+) -> None:
+    """提交,并在**提交前、提交后各同步调一次** ``flush(names)`` —— 两次都先于
+    本协程之后的任何 await(行 refresh、审计)。
+
+    为什么是两拍:「库上已提交」到「本协程恢复」之间有别的事件循环轮次,
+    届时库里已是新口径、缓存里还是旧账户;提交前那一拍让这期间发起的查询
+    不沿用缓存里的旧登录态,提交后那一拍把两拍之间装载到的旧值、连同它在途
+    的一并作废(查询视图按凭证版本核对,见 query_view_runner._cred_version)。
+    此前是提交 → 逐行 refresh → 路由逐条清缓存、逐条 await 审计:记第一条
+    审计时第二条早已换绑完,旧登录态却还在缓存里(2026-12-26 第二轮评审
+    P2-02;单条 PATCH 的同类窗口同批修)。
+    """
+    if flush is not None:
+        flush(names)
+    await db.commit()
+    if flush is not None:
+        flush(names)
+
+
+class RebindConflict(Exception):
+    """批量改绑(P02)的并发/口径冲突:条目查无、ref_mode=default 不
+    参与、条目系统与发起账户不一致、条目已不再引用发起账户、或换绑后逐条取用不是所选账户(rebind_target_drift)。
+    整批原子 —— 抛出即一条都没改。"""
+
+    def __init__(self, alias_name: str, *, code: str, message: str,
+                 current: dict | None = None) -> None:
+        self.alias_name = alias_name
+        self.code = code
+        self.message = message
+        self.current = current or {}
+        super().__init__(message)
+
+
+async def _rebind_target_pool(
+    db: AsyncSession, *, system: str, to_username: str, to_account_id: int,
+    to_source: str, to_project_id: int | None, owner_id: int,
+) -> tuple[int | None, int | None]:
+    """换绑目标的声明校验 → 取用池坐标 ``(请求人, 项目 id)``(与
+    run_prepare._pool_clause 同一对参数)。
+
+    声明要对得上:账户存在、就是 ``system`` 下用户名为 ``to_username`` 的那一
+    行、在声明的池里(个人池 = 发起人自己的;项目池 = ``to_project_id``)——
+    否则 ``ValueError``(调用面映射 422 ``rebind_target_mismatch``)。
+    """
+    def mismatch(why: str) -> ValueError:
+        return ValueError(f"rebind_target_mismatch: {why}")
+
+    acc = await db.get(AuthAccount, to_account_id)
+    if acc is None or acc.system != system or acc.username != to_username:
+        raise mismatch(
+            f"账户 #{to_account_id} 不是系统 {system!r} 下用户名为 "
+            f"{to_username!r} 的账户")
+    if to_source == "personal":
+        if acc.project_id is not None or acc.owner_id != owner_id:
+            raise mismatch(f"账户 #{to_account_id} 不在你的个人池里")
+        if to_project_id is not None:
+            raise mismatch("个人池的账户不带 toProjectId")
+        return owner_id, None
+    if to_source == "project":
+        if to_project_id is None or acc.project_id != to_project_id:
+            raise mismatch(
+                f"账户 #{to_account_id} 不在项目 #{to_project_id} 的凭证池里"
+                "(toSource=project 须带该账户所在的 toProjectId)")
+        return None, to_project_id
+    raise mismatch(f"未知的取用池 {to_source!r}(personal / project)")
+
+
+async def rebind_batch(
+    db: AsyncSession, *, system: str, from_username: str,
+    to_username: str, aliases: list[str],
+    to_account_id: int, to_source: str, owner_id: int,
+    to_project_id: int | None = None,
+    flush_caches: Callable[[list[str]], None] | None = None,
+) -> list[dict]:
+    """P02 批量换绑(v0.43 定稿):把一批「指定用户名引用 ``from_username``
+    的条目整批改指 ``to_username`` —— 事务保证整批成功或失败,不做
+    「前几条成功、后几条失败」的部分成功。
+
+    * 口径:只改 ``ref_username``;ref_mode=default 的条目**不参与**
+      (跟随语义不因换账户被改成指定用户名 —— 想换跟随取用请去设
+      默认账户);
+    * 「原绑定未变」= 每条**当前仍引用** ``from_username``(旧值只有这一个,
+      不另收逐条期望值),已改走即拒(409,前端刷新重取);条目所属系统
+      (派生口径 base_service → services.system)与发起账户不一致同样拒
+      —— 弹窗数据过期,防跨系统误改;
+    * 并发:读取即加行锁(``FOR UPDATE``,持有到提交),并发的写入方拿到锁
+      后读到的是对方提交后的值 —— 校验与写入之间没有可被插队的窗口,
+      不会覆盖别人的改动;
+    * ``from_username == to_username`` 直接拒(无操作语义);
+    * ``flush_caches``:缓存失效回调(路由给 —— 按条目名清查询视图的登录态
+      与行集),**整批**、提交前后各同步一次,都先于行 refresh 与审计(缘由
+      见 ``_commit_with_cache_flush``;2026-12-26 第二轮评审 P2-02)。
+    * ``to_account_id`` / ``to_source`` / ``to_project_id`` / ``owner_id``:
+      目标账户与所属池的声明(2026-12-26 第三轮评审 P1-02)。换绑只写
+      用户名,各条目换绑后在池里真正取到哪一行由取用规则定(同标签唯一
+      → 池内同名唯一);前端逐条预演用的是打开弹窗那一刻的池,提交前
+      池变了预演就不作数 —— 这里在同一事务里按声明重演逐条取用,取到
+      的不是所选账户的整批拒绝(``rebind_target_drift``,409);账户与
+      声明对不上 422(``rebind_target_mismatch``);
+    * 重演与提交之间的并发:重演前取「账户池 × 系统」取用面的独占锁,握到
+      提交(``account_pool_lock``)—— 账户的新建 / 删除 / 改系统取同一把锁的
+      共享模式,不会插在重演与提交之间(2026-12-26 第四轮评审 P1-01);
+    """
+    if from_username == to_username:
+        raise ValueError("rebind_same_username: 目标账户与当前账户相同,"
+                          "没有要换的绑定")
+    if not to_username.strip():
+        # 与创建 / 单条 PATCH 的非空约束同一条(ref_username_required):请求层
+        # 只校验 min_length,纯空白此前能入库 —— 前端按空白裁剪后是空、
+        # 后端按原样比,解析分叉(2026-12-26 评审 P2-03)
+        raise ValueError("ref_username_required: 目标账户的用户名不能是空白")
+    names = list(dict.fromkeys(aliases))
+    pool = await _rebind_target_pool(
+        db, system=system, to_username=to_username,
+        to_account_id=to_account_id, to_source=to_source,
+        to_project_id=to_project_id, owner_id=owner_id)
+    # 取用面的独占锁(2026-12-26 第四轮评审 P1-01):从重演前握到提交 —— 这个
+    # 「账户池 × 系统」上的候选集到提交为止不会再变(账户的新建 / 删除 / 改系统
+    # 取同一把锁的共享模式,会等着;见 account_pool_lock)。行锁只锁得住身份
+    # 条目,锁不住往候选集里插新账户
+    await lock_resolution_pools(db, (pool, system))
+    rows = (await db.execute(
+        select(ServiceIdentity).where(
+            ServiceIdentity.alias_name.in_(names))
+        .order_by(ServiceIdentity.id)        # 固定加锁顺序,避免两批交叉死锁
+        .with_for_update())).scalars().all()
+    by_name = {r.alias_name: r for r in rows}
+    base_services = {r.base_service for r in rows}
+    system_of = dict((await db.execute(
+        select(Service.name, Service.system).where(
+            Service.name.in_(base_services)))).all()) if base_services else {}
+    kinds_of = await _kinds_of(db, base_services)
+    # 先全量校验(任何一条不合法,第一条也不落),再整批改、一次提交
+    for name in names:
+        row = by_name.get(name)
+        if row is None:
+            raise RebindConflict(name, code="alias_not_found",
+                                 message=f"alias_not_found: {name}")
+        current = {"aliasName": name, "refMode": row.ref_mode,
+                   "refUsername": row.ref_username or None}
+        if row.ref_mode != "username":
+            raise RebindConflict(
+                name, code="rebind_default_not_supported",
+                message=f"rebind_default_not_supported: {name} 是跟随默认"
+                        "引用,不因换账户被改成指定用户名 —— 想换跟随取用"
+                        "请去设默认账户",
+                current=current)
+        if system_of.get(row.base_service) != system:
+            raise RebindConflict(
+                name, code="rebind_system_mismatch",
+                message=f"rebind_system_mismatch: {name} 所属系统"
+                        f"({system_of.get(row.base_service)!r})与发起账户"
+                        f"({system!r})不一致,请刷新后重试",
+                current=current)
+        if (row.ref_username or "") != from_username:
+            raise RebindConflict(
+                name, code="rebind_ref_changed",
+                message=f"rebind_ref_changed: {name} 的引用用户名已变化"
+                        f"(现为 {(row.ref_username or '')!r}),请刷新后重试",
+                current=current)
+    for name in names:
+        by_name[name].ref_username = to_username
+    # 服务端重演逐条取用(同一事务,读得到上面刚改的引用;抛出即整批回滚)
+    from .run_prepare import pick_bindings
+
+    await db.flush()
+    pool_owner, pool_project = pool
+    got = {p.slot: p.account_id for p in await pick_bindings(
+        db, pool_owner, names, cred_project_id=pool_project)}
+    for name in names:
+        if got.get(name) != to_account_id:
+            why = ("取不到或有歧义" if got.get(name) is None
+                   else "取到了同名的另一个账户")
+            raise RebindConflict(
+                name, code="rebind_target_drift",
+                message=f"rebind_target_drift: {name} 换绑后{why},不是所选"
+                        "账户 —— 账户池变了,请刷新后重试",
+                current={"aliasName": name, "refMode": "username",
+                         "refUsername": to_username})
+    await _commit_with_cache_flush(db, flush_caches, names)
+    for row in by_name.values():
+        await db.refresh(row)
+    # 回包的 kind 取条目所属主档(与单条 PATCH 同口径;主档缺行按 plate)
+    return [identity_out(by_name[n],
+                         kind=kinds_of.get(by_name[n].base_service, "plate"))
+            for n in names]
 
 
 def effective_alias(svc: str, bindings: dict | None) -> str:

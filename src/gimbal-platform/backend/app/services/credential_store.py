@@ -43,8 +43,16 @@ def new_account(**column_values: Any) -> AuthAccount:
     return AuthAccount(**column_values)
 
 
-async def set_default(db: AsyncSession, account: AuthAccount) -> None:
-    """置为同池同 system 的默认账户(旧默认原子清除;不推进版本)。"""
+async def set_default(
+    db: AsyncSession, account: AuthAccount, *, system: str | None = None,
+) -> None:
+    """置为同池同 system 的默认账户(旧默认原子清除;不推进版本)。
+
+    ``system`` = 清位的系统,缺省取账户当前的。**改所属系统的写面须传改后的
+    系统,并在改动账户行之前调**(2026-12-26 第五轮评审 P2-02):清位是一条
+    UPDATE,排在改动之后发会触发 autoflush,把待提交的改动提前写出去 —— 账户
+    还带着默认位迁到已有默认的系统时撞唯一约束成了 500;不撞的时候提前写出的
+    那一版不带版本递增(实体坐标改了、凭证版本不动)。"""
     pool = (
         AuthAccount.owner_id == account.owner_id
         if account.project_id is None
@@ -53,7 +61,7 @@ async def set_default(db: AsyncSession, account: AuthAccount) -> None:
     await db.execute(
         update(AuthAccount).where(
             pool,
-            AuthAccount.system == account.system,
+            AuthAccount.system == (account.system if system is None else system),
             AuthAccount.id != account.id,
             AuthAccount.is_default.is_(True),
         ).values(is_default=False))

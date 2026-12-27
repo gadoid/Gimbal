@@ -443,10 +443,14 @@ class TestAliasAndVersion:
         # actor = 个人令牌属主(「使用了谁的凭证」)
         uid = await _user_id("ad_user")
         async with db_module.SessionLocal() as s:
+            # 按写入先后取(下面按下标断言先后):不带 ORDER BY 时行序没有
+            # 保证,并行跑全量时出现过两行倒序
             audits = (await s.execute(sa.select(AuditLog).where(
-                AuditLog.action == "inbound.run"))).scalars().all()
+                AuditLog.action == "inbound.run").order_by(
+                    AuditLog.id))).scalars().all()
             acts = (await s.execute(sa.select(ActivityEvent).where(
-                ActivityEvent.resource_type == "inbound"))).scalars().all()
+                ActivityEvent.resource_type == "inbound").order_by(
+                    ActivityEvent.id))).scalars().all()
         assert len(audits) == 2 and len(acts) == 2
         for row in (*audits, *acts):
             d = row.detail

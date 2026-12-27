@@ -1,5 +1,7 @@
 """query_view_runner:组装/提取/投影/漂移空分形 + 缓存/单飞/凭证/熔断(spec §4/§5/§6)。"""
 import asyncio
+import json
+import threading
 
 import httpx
 import pytest
@@ -585,3 +587,376 @@ async def test_carried_params_on_non_param_face_view_bypass_l1(monkeypatch):
         owner_id=1, query_alias=None, load_credential=None)
     assert len(calls) == 2                       # 无参调用未吃到携参结果 = L1 未被污染
     assert res2.cached is False
+
+
+class TestCredentialEventDuringFlight:
+    """凭证事件纪元(2026-12-26 评审 P1-03):换绑 / 重存 / 删除发生在一次查询
+    **在途期间** —— 按旧口径取到的登录态、行集、stale 回退、401 结论都不得
+    写回缓存。失效钩子只清「已经缓存的」,此前拦不住「正在装载、装载完才写回」
+    的那一路:旧账户的登录态会在换绑之后重新进缓存,下一次查询照旧用它。"""
+
+    KEY = (1, "qa", None)
+
+    @pytest.fixture(autouse=True)
+    def _no_real_login(self, monkeypatch):
+        """假会话都带 token;真走到登录说明用例布景错了 —— 立刻判失败,
+        不出网(第一版用例没带 token,卡在真实登录上)。"""
+        def boom(session, why):
+            pytest.fail("不应走到登录:假会话应当带 token")
+        monkeypatch.setattr(r, "_AUTHENTICATE", boom)
+
+    @staticmethod
+    def _tok(token="tok"):
+        s = _FakeSession()
+        s.token = token
+        return s
+
+    async def _run(self, monkeypatch, *, load, request, refresh=False,
+                   params=None):
+        monkeypatch.setattr(httpx, "request", request)
+        return await asyncio.wait_for(r.fetch_rows(
+            "v2", refresh=refresh, service_url="http://sut", owner_id=1,
+            query_alias="qa", load_credential=load,
+            click_params=params), timeout=5)
+
+    async def _reach(self, task, started):
+        """让任务跑到在途点(装载器 / 请求被调到);到不了就报错,不死等。"""
+        for _ in range(1000):
+            if started:
+                return
+            await asyncio.sleep(0)
+        pytest.fail("请求没有到达在途点: "
+                    + (repr(task.exception()) if task.done() else "仍在跑"))
+
+    async def test_rebind_during_credential_load_does_not_repopulate_session(
+            self, index, monkeypatch):
+        """装载器在途时换绑:旧账户的会话不写回缓存、也不拿去登录(单会话
+        SUT 会把新账户踢掉)—— 这一次查询作废,重新发起即按新口径取。"""
+        started, gate = [], asyncio.Event()
+
+        async def load(o, a):
+            started.append((o, a))
+            await gate.wait()
+            return self._tok("tok-old")
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=load,
+            request=lambda m, u, **kw: httpx.Response(
+                200, json={"rows": [{"code": "c1"}]})))
+        await self._reach(task, started)
+        r.drop_credential_alias("qa")          # 批量换绑提交:失效钩子
+        gate.set()
+        with pytest.raises(r.QueryViewError) as ei:
+            await asyncio.wait_for(task, timeout=5)
+        assert ei.value.code == "query_credential_changed"
+        assert self.KEY not in r._cred_sessions, "旧账户的登录态不得写回缓存"
+        assert self.KEY not in r._cred_dead
+
+    async def test_rebind_during_request_does_not_cache_rows(
+            self, index, monkeypatch):
+        """SUT 请求在途时换绑:回来的行集是旧账户的,不进 L1;下一次查询
+        重新取(不是 cached)。"""
+        started, gate = [], asyncio.Event()
+        calls = []
+
+        async def request(m, u, **kw):
+            calls.append(u)
+            if len(calls) == 1:
+                started.append(1)
+                await gate.wait()
+            return httpx.Response(200, json={"rows": [{"code": "c1"}]})
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=lambda o, a: self._tok(), request=request))
+        await self._reach(task, started)
+        r.drop_credential_alias("qa")
+        gate.set()
+        assert (await asyncio.wait_for(task, timeout=5)).rows == [{"code": "c1"}]
+        again = await self._run(monkeypatch, load=lambda o, a: self._tok(),
+                                request=request)
+        assert again.cached is False, "旧账户的行集不得回填 L1"
+        assert len(calls) == 2, "下一次查询要重新取"
+
+    async def test_stale_rows_of_old_account_not_served_after_rebind(
+            self, index, monkeypatch):
+        """先按旧账户查成功(进 L1);带 refresh 重查的请求在途时换绑、随后
+        失败 —— 不得把旧账户的 stale 行集当结果交出去。"""
+        def ok(m, u, **kw):
+            return httpx.Response(200, json={"rows": [{"code": "old"}]})
+        first = await self._run(monkeypatch, load=lambda o, a: self._tok(),
+                                request=ok)
+        assert first.rows == [{"code": "old"}]
+
+        started, gate = [], asyncio.Event()
+
+        async def failing(m, u, **kw):
+            started.append(1)
+            await gate.wait()
+            return httpx.Response(500, text="boom")
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=lambda o, a: self._tok(), request=failing,
+            refresh=True))
+        await self._reach(task, started)
+        r.drop_credential_alias("qa")
+        gate.set()
+        with pytest.raises(r.QueryViewError):
+            await asyncio.wait_for(task, timeout=5)
+
+    async def test_401_of_old_account_does_not_blacklist_after_rebind(
+            self, index, monkeypatch):
+        """旧账户的请求在途时换了账户,旧请求回来是 401 —— 不替新口径拉黑
+        (否则新账户的查询一上来就被判「已失效」);新账户照常可用。"""
+        started, gate = [], asyncio.Event()
+
+        async def request(m, u, **kw):
+            started.append(1)
+            await gate.wait()
+            return httpx.Response(401, text="expired")
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=lambda o, a: self._tok(), request=request))
+        await self._reach(task, started)
+        r.drop_credential_alias("qa")
+        gate.set()
+        with pytest.raises(r.QueryViewError):
+            await asyncio.wait_for(task, timeout=5)
+        assert self.KEY not in r._cred_dead, "旧口径的 401 不得拉黑新口径"
+
+    async def test_rebind_landing_between_flight_release_and_waiter_resume(
+            self, index, monkeypatch):
+        """在飞共享的读取侧也核版本(P1-01 的另一半):同参的新请求排在旧航班
+        后面等锁;旧航班完成、登记进在飞表并放锁 —— 换绑恰好落在这之后、新
+        请求恢复之前。这时在飞表里躺着一条版本已旧的结果:不得复用,也不按
+        旧 token 再打;按「凭证已变」作废。"""
+        started, gate, calls = [], asyncio.Event(), []
+
+        async def request(m, u, **kw):
+            tok = (kw.get("headers") or {}).get("Authorization")
+            calls.append(tok)
+            if tok == "tok-old":
+                started.append(1)
+                await gate.wait()
+            return httpx.Response(200, json={"rows": [{"code": tok}]})
+        monkeypatch.setattr(httpx, "request", request)
+        params = {"x": "1"}
+        lock_key = (f"v2::{(1, 'qa', None)!r}::"
+                    + json.dumps(params, sort_keys=True, ensure_ascii=False))
+
+        class GapLock(asyncio.Lock):
+            """放锁之后立刻跑别的任务 —— 模拟「换绑恰好落在这个缝里」"""
+
+            def release(self):
+                super().release()
+                r.drop_credential_alias("qa")
+
+        r._view_locks[lock_key] = GapLock()
+        try:
+            async def run():
+                return await asyncio.wait_for(r.fetch_rows(
+                    "v2", refresh=False, service_url="http://sut", owner_id=1,
+                    query_alias="qa",
+                    load_credential=lambda o, a: self._tok("tok-old"),
+                    click_params=params), timeout=5)
+
+            old = asyncio.create_task(run())
+            await self._reach(old, started)
+            new = asyncio.create_task(run())
+            for _ in range(100):
+                await asyncio.sleep(0)             # 让它排到锁上
+            gate.set()
+            first = await asyncio.wait_for(old, timeout=5)
+            assert first.rows == [{"code": "tok-old"}]
+            assert lock_key in r._param_flights, \
+                "旧航班完成时版本还没变:照常登记"
+            with pytest.raises(r.QueryViewError) as ei:
+                await asyncio.wait_for(new, timeout=5)
+            assert ei.value.code == "query_credential_changed"
+            assert calls == ["tok-old"], "不得拿旧版本的在飞结果,也不按旧 token 再打"
+        finally:
+            r._view_locks.pop(lock_key, None)
+
+    async def test_param_flight_of_old_account_not_shared_after_rebind(
+            self, index, monkeypatch):
+        """参数面在飞共享(§13.3)带凭证版本(第二轮评审 P1-01):旧账户的同参
+        航班在换绑之后才完成 —— 结果不得登记进在飞表,新账户的同参查询也
+        不得复用它(此前直接拿到旧账户的数据,下游只打了一次)。"""
+        started, gate, calls = [], asyncio.Event(), []
+
+        async def request(m, u, **kw):
+            tok = (kw.get("headers") or {}).get("Authorization")
+            calls.append(tok)
+            if tok == "tok-old":
+                started.append(1)
+                await gate.wait()
+            return httpx.Response(200, json={"rows": [
+                {"code": "old" if tok == "tok-old" else "new"}]})
+        monkeypatch.setattr(httpx, "request", request)
+
+        async def run(tok):
+            return await asyncio.wait_for(r.fetch_rows(
+                "v2", refresh=False, service_url="http://sut", owner_id=1,
+                query_alias="qa", load_credential=lambda o, a: self._tok(tok),
+                click_params={"x": "1"}), timeout=5)
+
+        old = asyncio.create_task(run("tok-old"))
+        await self._reach(old, started)
+        r.drop_credential_alias("qa")              # 换绑提交:失效钩子
+        new = asyncio.create_task(run("tok-new"))  # 同参查询:等旧航班放锁
+        for _ in range(100):
+            await asyncio.sleep(0)                 # 让它排到锁上
+        gate.set()
+        new_rows = await asyncio.wait_for(new, timeout=5)
+        assert new_rows.rows == [{"code": "new"}], \
+            "新账户不得复用旧账户的在飞结果"
+        old_rows = await asyncio.wait_for(old, timeout=5)
+        assert old_rows.rows == [{"code": "old"}]
+        assert calls == ["tok-old", "tok-new"], "新账户自己再打一次 SUT"
+
+    async def test_rebind_during_login_aborts_before_downstream(
+            self, index, monkeypatch):
+        """登录在途时换绑(第二轮评审 P1-02):登录是异步等待,等它结束手里
+        是旧账户的 token —— 这时下游业务查询还没发出,来得及拦:返回
+        query_credential_changed,不打 SUT,登录态也不留。"""
+        login_started, release, calls = [], threading.Event(), []
+
+        def auth(session, why):
+            login_started.append(1)
+            release.wait(5)
+            session.apply_token("tok-old", 3600)
+        monkeypatch.setattr(r, "_AUTHENTICATE", auth)
+
+        async def request(m, u, **kw):
+            calls.append(u)
+            return httpx.Response(200, json={"rows": [{"code": "c"}]})
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=lambda o, a: _FakeSession(), request=request))
+        for _ in range(500):                   # 登录跑在线程里:等它真的开始
+            if login_started:
+                break
+            await asyncio.sleep(0.01)
+        assert login_started, "登录没有开始"
+        r.drop_credential_alias("qa")          # 换绑提交:失效钩子
+        release.set()
+        with pytest.raises(r.QueryViewError) as ei:
+            await asyncio.wait_for(task, timeout=5)
+        assert ei.value.code == "query_credential_changed"
+        assert calls == [], "凭证已变:下游查询不得再按旧 token 发出"
+        assert self.KEY not in r._cred_sessions, "旧账户的登录态不得留下"
+
+    async def test_unrelated_credential_event_keeps_401_blacklist(
+            self, index, monkeypatch):
+        """凭证版本分作用域(第二轮评审第五节):别的条目换绑,不得让这个
+        账户的在途 401 结论作废 —— 死 token 照常清、照常拉黑(第一轮的全局
+        纪元会压掉它:失效 token 留在缓存里,黑名单也没建)。"""
+        started, gate = [], asyncio.Event()
+
+        async def request(m, u, **kw):
+            started.append(1)
+            await gate.wait()
+            return httpx.Response(401, text="expired")
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=lambda o, a: self._tok("tok-a"),
+            request=request))
+        await self._reach(task, started)
+        r.drop_credential_alias("other")       # 无关条目的换绑
+        gate.set()
+        with pytest.raises(r.QueryViewError) as ei:
+            await asyncio.wait_for(task, timeout=5)
+        assert ei.value.code == "sut_auth_expired"
+        assert self.KEY in r._cred_dead, "本账户的 401 照常拉黑"
+        assert r._cred_sessions[self.KEY].token is None, "死 token 照常清"
+
+    async def test_unrelated_credential_event_keeps_rows_cacheable(
+            self, index, monkeypatch):
+        """同上:无关的凭证事件之后,本账户取到的行集照常进 L1(不白取一次)。"""
+        started, gate = [], asyncio.Event()
+
+        async def request(m, u, **kw):
+            if not started:
+                started.append(1)
+                await gate.wait()
+            return httpx.Response(200, json={"rows": [{"code": "c"}]})
+        task = asyncio.create_task(self._run(
+            monkeypatch, load=lambda o, a: self._tok(), request=request))
+        await self._reach(task, started)
+        r.drop_credential_alias("other")
+        gate.set()
+        first = await asyncio.wait_for(task, timeout=5)
+        assert first.rows == [{"code": "c"}] and not first.cached
+        again = await self._run(monkeypatch, load=lambda o, a: self._tok(),
+                                request=request)
+        assert again.cached is True
+
+    def test_version_scopes(self):
+        """四个钩子各推各的作用域:条目名 / (请求人, 条目) 的全部池变体 / 池 / 单个凭证键。"""
+        ka, kb = (1, "qa", None), (1, "qb", None)
+        kc, kd, ke = (2, "qa", None), (1, "qa", 5), (1, "qb", 5)
+        keys = (ka, kb, kc, kd, ke)
+        base = {k: r._cred_version(k) for k in keys}
+
+        def moved() -> set:
+            return {k for k in keys if r._cred_version(k) != base[k]}
+
+        r.drop_credential(1, "qa")       # 个人凭证重存 / 删除:(人, 条目) 全部池
+        assert moved() == {ka, kd}
+        base.update({k: r._cred_version(k) for k in keys})
+        r.drop_project_pool(5)          # 项目池写面:整池
+        assert moved() == {kd, ke}
+        base.update({k: r._cred_version(k) for k in keys})
+        r.drop_credential_alias("qa")   # 条目改指:全局,不分请求人与池
+        assert moved() == {ka, kc, kd}
+        base.update({k: r._cred_version(k) for k in keys})
+        r.drop_credential_key(1, "qa", None)   # 设默认账户:只动这一个凭证键
+        assert moved() == {ka}
+
+    async def test_waiter_queued_before_rebind_is_voided_not_run_on_new_account(
+            self, index, monkeypatch):
+        """取到锁先核版本(第三轮评审 P1-01):B 在换绑前排在 A 后面等视图锁;
+        换绑后 C(不同参数)先用到新账户、把它的登录态放进了缓存;A 放锁后 B
+        拿到锁 —— 此前直接拿缓存里新账户的 token 把查询发出去(成功就把新
+        账户的数据交给换绑前发起的请求;401 又被算成「凭证已变」不拉黑,
+        死 token 留在缓存里)。"""
+        started, gate, calls = [], asyncio.Event(), []
+
+        async def request(m, u, **kw):
+            tok = (kw.get("headers") or {}).get("Authorization")
+            calls.append(tok)
+            if tok == "tok-old":
+                started.append(1)
+                await gate.wait()
+            return httpx.Response(200, json={"rows": [{"code": tok}]})
+        monkeypatch.setattr(httpx, "request", request)
+
+        async def run(tok, params):
+            return await asyncio.wait_for(r.fetch_rows(
+                "v2", refresh=False, service_url="http://sut", owner_id=1,
+                query_alias="qa", load_credential=lambda o, a: self._tok(tok),
+                click_params=params), timeout=5)
+
+        a = asyncio.create_task(run("tok-old", {"x": "1"}))
+        await self._reach(a, started)
+        b = asyncio.create_task(run("tok-old", {"x": "1"}))   # 同参:排在 A 后
+        for _ in range(100):
+            await asyncio.sleep(0)
+        r.drop_credential_alias("qa")                         # 换绑提交
+        c = await run("tok-new", {"x": "2"})                  # 不同参数:另一把锁
+        assert c.rows == [{"code": "tok-new"}]
+        assert r._cred_sessions[self.KEY].token == "tok-new"
+        gate.set()
+        assert (await asyncio.wait_for(a, timeout=5)).rows == \
+            [{"code": "tok-old"}]
+        with pytest.raises(r.QueryViewError) as ei:
+            await asyncio.wait_for(b, timeout=5)
+        assert ei.value.code == "query_credential_changed"
+        assert calls == ["tok-old", "tok-new"], "B 不得拿新账户的 token 再发"
+
+    async def test_credential_gate_checks_version_before_cached_token(
+            self, index):
+        """凭证闸拿到锁先核版本,命中「已有 token 的缓存会话」那条路也一样
+        (不装载、不登录、不交出 header)。"""
+        def never(o, a):
+            pytest.fail("版本已变:不该走到装载")
+        stale = r._cred_version(self.KEY)
+        r.drop_credential_alias("qa")                         # 换绑
+        r._cred_sessions[self.KEY] = self._tok("tok-new")     # 换绑后的查询填回
+        with pytest.raises(r.QueryViewError) as ei:
+            await r._resolve_auth_header(
+                IDX[1], 1, "qa", never, version=stale)
+        assert ei.value.code == "query_credential_changed"

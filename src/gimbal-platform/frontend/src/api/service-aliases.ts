@@ -107,6 +107,36 @@ export function deleteAlias(aliasName: string): Promise<void> {
     .then(() => undefined)
 }
 
+/** 批量换绑一次的条数上限 —— 与后端同一上限(AliasRebindIn.aliases 的
+ *  max_length=100)。弹窗据此限制可勾选的条数:此前前端能提交 101 条、
+ *  后端最多收 100(2026-12-26 第三轮评审 P3-01)。 */
+export const REBIND_MAX_ALIASES = 100
+
+/** P02 批量换绑(v0.43 定稿):发起账户(fromUsername,同 system)的一批
+ *  「指定用户名引用」条目整批改指 toUsername —— 事务整批成功或失败,
+ *  无部分成功。「原绑定未变」= 每条当前仍引用 fromUsername(旧值只有这
+ *  一个,不另收逐条期望值;服务端读取即加行锁,并发写入不会互相覆盖):
+ *  已改走 / 条目系统与发起账户不符 / 跟随默认的条目混进清单 → 409
+ *  (detail 带当前值,刷新重取);from === to → 422。跟随默认的条目不参与
+ *  (保持跟随语义,想换跟随取用请去设默认账户)。 */
+export function rebindAliases(input: {
+  system: string
+  fromUsername: string
+  toUsername: string
+  aliases: string[]
+  /** 目标账户与所属池(2026-12-26 第三轮评审 P1-02):换绑只写用户名,条目换绑
+   *  后在池里真正取到哪一行由取用规则定;弹窗的逐条预演用的是打开那一刻的池
+   *  —— 服务端按这份声明在同一事务里重演逐条取用,取到的不是这个账户的整批
+   *  拒绝(409 rebind_target_drift);账户与声明对不上 422 */
+  toAccountId: number
+  toSource: 'personal' | 'project'
+  /** 个人池带 null */
+  toProjectId: number | null
+}): Promise<ServiceAliasRow[]> {
+  return http.post<ServiceAliasRow[]>('/service-aliases/rebind', input)
+    .then(({ data }) => data)
+}
+
 /** W11 三态分类读面:服务键集 → plate(受管)/external(第三方)/
  *  unknown(未登记,保存告警口径)。编排器徽标与保存告警的数据源。 */
 export interface ServiceKinds {

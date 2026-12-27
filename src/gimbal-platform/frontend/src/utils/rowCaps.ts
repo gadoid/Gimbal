@@ -63,7 +63,7 @@ export function tokenRowActions(
 // ── 项目凭证 ──────────────────────────────────────────────────────────
 
 export interface CredentialMenuItem {
-  key: 'setDefault' | 'edit' | 'delete'
+  key: 'setDefault' | 'edit' | 'delete' | 'rebind'
   label: string
   /** 危险区红字 */
   danger?: boolean
@@ -76,16 +76,19 @@ export interface CredentialRowActions {
   menu: CredentialMenuItem[]
 }
 
-/** `opts.isDefault`:已是默认的那一行不出「设为默认」(资源态,不是授权)。 */
+/** `opts.isDefault`:已是默认的那一行不出「设为默认」(资源态,不是授权)。
+ *  `opts.canRebind`(P02 批量换绑,v0.43):ops.write 持有者才出「换成另一
+ *  个账户」 —— 改的是全局身份条目,不是池内权限位,这里只看能力。 */
 export function credentialRowActions(
   c: Partial<ProjectCredentialCapabilities> | null | undefined,
-  opts: { isDefault: boolean },
+  opts: { isDefault: boolean; canRebind?: boolean },
 ): CredentialRowActions {
   return {
     probe: yes(c, 'probe'),
     menu: compact([
       yes(c, 'setDefault') && !opts.isDefault && { key: 'setDefault', label: '设为默认' },
       yes(c, 'edit') && { key: 'edit', label: '编辑' },
+      opts.canRebind && { key: 'rebind', label: '换成另一个账户…' },
       yes(c, 'delete') && { key: 'delete', label: '删除', danger: true },
     ]),
   }
