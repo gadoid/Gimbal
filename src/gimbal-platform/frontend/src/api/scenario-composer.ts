@@ -748,6 +748,9 @@ export async function validateEndpointFieldStates(
 /** 「这条用例 × 这个方案」预检入参 */
 export interface PrecheckItem {
   scenarioId: string
+  /** 方案编号;保留值两个:``"raw"`` = 零方案的裸配方;``"default"``(P06 检查
+   *  矩阵,2026-12-26)= 该场景的默认方案,回包的 schemeId 换成真实编号
+   *  (常量在 utils/run-precheck 的 DEFAULT_SCHEME_ID) */
   schemeId: string
   /** §8.5:按该执行配置口径预检(换用 slot_map 折进有效身份集合,
    *  与派发同一折叠);缺省 = 项目默认行(同派发) */
@@ -813,6 +816,15 @@ export interface PrecheckResult {
   envUnspecified?: boolean
   /** §8.5:多身份标签不一致(混拼)—— 派发侧 409 env_mixed */
   envMixed?: boolean
+  /** 冲突定位(P06 第一片):混拓名单的逐条坐标 —— envMixed=true 时非空。
+   *  system/envName 为 null = 服务主档/环境表查无该行(条目另有 missing
+   *  分类,不在这里连坐);界面显示回退 标签#envId */
+  envConflicts?: {
+    alias: string
+    system: string | null
+    envId: number
+    envName: string | null
+  }[]
   /** §8.5:本次标签快照 {environmentId, environmentSource}(链空 = null) */
   envContext?: { environmentId: number; environmentSource: string } | null
   /** §8.5:跨标签凭证提示(账户标签 ≠ 执行标签 —— 凭证解耦,不拦截) */
@@ -824,7 +836,8 @@ export interface PrecheckResult {
   /** Q04:这次生效的是哪一行(id;显式或项目默认行;null = 无配置)与由谁定
    *  —— scheme = 方案固定 / personal、project = 请求显式选的个人 / 项目
    *  配置 / project_default = 场景所属项目的默认行;null = 无配置。配置不可
-   *  加载时两者皆空(原因在 execConfigError) */
+   *  加载时两者皆空(原因在 execConfigError);参与者缺口 / 绑定失效是在配置
+   *  解析之后才定论的,照常带上(修复入口靠它指到那一行的编辑器) */
   execConfigId?: number | null
   execConfigSource?: 'scheme' | 'personal' | 'project' | 'project_default' | null
   /** 生效上下文不可用(2026-12-15 第二轮评审 P1-03,码同派发面):临时绑定

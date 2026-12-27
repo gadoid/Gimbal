@@ -36,7 +36,8 @@ from ..models.project import Project
 
 def env_mixed_message(entries: dict[str, int]) -> str:
     """标签混拼的提示文案:条目名按名排序(报错稳定)。异常与只带上下文
-    的面(预检警告、派发 / 生效预览 409)用同一句。"""
+    的面(派发 / 生效预览 409)用同一句;预检面给逐条坐标(envConflicts),
+    不再重复这句。"""
     pairs = "、".join(
         f"{alias}(标签#{env_id})" for alias, env_id in sorted(entries.items()))
     return (f"env_mixed: 有效身份的部署标签不一致:{pairs} —— "

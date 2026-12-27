@@ -9,8 +9,11 @@
 from __future__ import annotations
 
 from app.core import db as db_module
+from app.models import ComposerRunScheme
+from app.routers.run_precheck import DEFAULT_SCHEME_ID
 from app.schemas.scenario_composer import ScenarioDraft
 from app.services import scenario_store
+from sqlalchemy import delete, func, select
 
 from ._fanout_stub import _capture_fanout
 from .helpers import make_draft as _draft
@@ -138,6 +141,51 @@ async def test_env_mixed_blocks(
     assert await _dispatch_code(client, h, sid, scheme_id, BIND_AB) == (409, "env_mixed")
 
 
+async def test_env_mixed_locates_conflicts(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """混拼结论从一句文案升级为逐条坐标(P06 冲突定位,页面稿 v0.43):
+    ``envConflicts = [{alias, system, envId, envName}]`` —— 系统按取用
+    同口径派生(base_service → services.system),界面据此逐条指到条目
+    与标签。envWarnings 不再重复整句(env_mixed 的文字仍在派发 409
+    detail 里);跨标签提示照旧。"""
+    tag_b = await _env("env-pb-mixed-c")
+    h, _uid, tag = await _pair(client, "pb_loc", "sc-pb-loc", env_b=tag_b)
+    sid, scheme_id = "sc-pb-loc", await _scheme_of(client, h, "sc-pb-loc")
+
+    out = await _precheck_item(client, h, _item(sid, scheme_id, BIND_AB))
+    assert out["envConflicts"] == [
+        {"alias": "t24-a", "system": SVC, "envId": tag, "envName": "env-pb_loc"},
+        {"alias": "t24-b", "system": SVC, "envId": tag_b, "envName": "env-pb-mixed-c"},
+    ], out
+    assert not any("env_mixed" in w for w in out["envWarnings"]), out
+
+
+async def test_env_mixed_conflict_rows_tolerate_missing_service_master(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """混拼名单里有主档已缺的条目(悬空服务):坐标照给、系统记 null ——
+    不因一行查不到系统把整份定位弄丢;前端按「只有条目名」显示。"""
+    import sqlalchemy as sa
+    from app.models.service_identity import ServiceIdentity
+
+    tag_b = await _env("env-pb-mixed-d")
+    h, _uid, _tag = await _pair(client, "pb_ghost", "sc-pb-ghost", env_b=tag_b)
+    sid, scheme_id = "sc-pb-ghost", await _scheme_of(client, h, "sc-pb-ghost")
+    async with db_module.SessionLocal() as s:
+        await s.execute(sa.update(ServiceIdentity).where(
+            ServiceIdentity.alias_name == "t24-b"
+        ).values(base_service="ghost-svc"))
+        await s.commit()
+
+    out = await _precheck_item(client, h, _item(sid, scheme_id, BIND_AB))
+    assert out["envMixed"] is True, out
+    by_alias = {c["alias"]: c for c in out["envConflicts"]}
+    assert by_alias["t24-b"]["system"] is None, out
+    assert by_alias["t24-b"]["envName"] == "env-pb-mixed-d", out
+    assert by_alias["t24-a"]["system"] == SVC, out
+
+
 async def test_login_missing_blocks(
     client, plate_mock: PlateMock,  # noqa: F811
 ):
@@ -182,3 +230,50 @@ async def test_blocked_item_still_dispatches_after_fix(
         serviceBindings=BIND_A))
     assert r.status_code == 201, r.text
     await _wait_terminal(r.json()["executionId"])
+
+
+async def test_default_scheme_sentinel_resolves_and_echoes(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """P06 检查矩阵(页面稿 v0.43):``schemeId="default"`` = 该场景的默认方案
+    —— 调用方(项目页的场景 × 凭证池矩阵)不必逐场景先取一遍方案表。结论与
+    显式带默认方案编号的那一条逐字段相同,回包的 ``schemeId`` 是真实编号
+    (矩阵按它回显「默认方案 rs-NNN」)。"""
+    h, _uid, _tag = await _pair(client, "pb_dflt", "sc-pb-dflt")
+    sid = "sc-pb-dflt"
+    real = await _scheme_of(client, h, sid)
+    assert real != DEFAULT_SCHEME_ID
+
+    by_sentinel = await _precheck_item(client, h, _item(sid, DEFAULT_SCHEME_ID))
+    by_id = await _precheck_item(client, h, _item(sid, real))
+
+    assert by_sentinel["schemeId"] == real
+    assert by_sentinel["schemeValid"] is True, by_sentinel
+    assert by_sentinel == by_id
+
+
+async def test_default_scheme_sentinel_without_default_is_scheme_problem(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """场景没有默认方案:保留值这一条按「方案不存在」定论(``schemeFound=false``,
+    不可跑 —— 归「方案问题」);预检不写库,不替调用方物化默认方案(那是
+    GET run-schemes 的读时自愈,预检面没有副作用)。默认方案在场景创建时
+    物化、且受删除保护,正常路径走不到这里 —— 存量 / 导入的边界数据才会
+    没有,测试里直接删行构造。"""
+    h, _uid, _tag = await _pair(client, "pb_dflt0", "sc-pb-dflt0")
+    sid = "sc-pb-dflt0"
+    async with db_module.SessionLocal() as s:
+        await s.execute(delete(ComposerRunScheme).where(
+            ComposerRunScheme.scenario_id == sid))
+        await s.commit()
+
+    out = await _precheck_item(client, h, _item(sid, DEFAULT_SCHEME_ID))
+
+    assert out["found"] is True
+    assert out["schemeFound"] is False
+    assert out["schemeValid"] is False
+    async with db_module.SessionLocal() as s:
+        n = (await s.execute(
+            select(func.count()).select_from(ComposerRunScheme).where(
+                ComposerRunScheme.scenario_id == sid))).scalar_one()
+    assert int(n) == 0

@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
 from ..core.deps import principal_or_user
-from ..models import ComposerDataSet
+from ..models import ComposerDataSet, ComposerRunScheme
 from ..models.composer_scenario import ComposerScenario
 from ..schemas.scenario_composer import (
     ParticipantOverride,
@@ -48,6 +48,13 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 
 _MAX_BATCH = 20
+
+#: 检查矩阵(P06,页面稿 v0.43)用的保留值:``schemeId="default"`` = 该场景的
+#: 默认方案 —— 调用方(项目页的场景 × 凭证池矩阵)不必逐场景先取方案表。
+#: 真实方案编号是 rs-NNN(scheme_store._next_scheme_id),不会与之相撞;与
+#: ``"raw"`` 一样是保留字,不是方案。预检不写库:场景还没有默认方案时按
+#: 「方案不存在」定论(物化默认方案是 GET run-schemes 的读时自愈)。
+DEFAULT_SCHEME_ID = "default"
 
 #: 令牌面不得携带的预检入参(与派发面 runs._INBOUND_FORBIDDEN_FIELDS 的
 #: 对应三项同义):属性名 → 对外字段名。第三项(请求级的临时调整,第三步
@@ -79,7 +86,11 @@ class PrecheckItem(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     scenario_id: str = Field(alias="scenarioId", min_length=3, max_length=128)
-    scheme_id: str = Field(alias="schemeId", min_length=1, max_length=128)
+    scheme_id: str = Field(
+        alias="schemeId", min_length=1, max_length=128,
+        description="要检的方案编号;保留字:raw = 零方案的裸配方;"
+                    "default = 该场景的默认方案(回包 schemeId 换成真实编号;"
+                    "没有默认方案 = schemeFound false)")
     # §8.5:按该执行配置的口径预检(换用 slot_map 折进有效身份集合,
     # 与派发同一折叠);缺省 None = 项目默认行(同派发)。不可加载 =
     # 该条不可跑(``execConfigError``,码同派发面 404)。
@@ -172,6 +183,11 @@ class PrecheckResult(BaseModel):
     # 401 自然暴露)
     env_context: "dict | None" = Field(default=None, alias="envContext")
     env_mixed: bool = Field(default=False, alias="envMixed")
+    # 冲突定位(P06 第一片,页面稿 v0.43):混拓名单从一句文案升级为逐条
+    # 坐标 ``[{alias, system, envId, envName}]`` —— envMixed=true 时非空,
+    # 系统按取用同口径派生(base_service → services.system);文字结论仍在
+    # 派发 409 detail。envWarnings 回归纯跨标签提示,不再重复混拼整句
+    env_conflicts: list[dict] = Field(default_factory=list, alias="envConflicts")
     env_warnings: list[str] = Field(default_factory=list, alias="envWarnings")
     # §7.1 范围外目标(直连地址/内置认证/白名单外策略,只记录不拦截)
     out_of_scope_targets: list[dict] = Field(
@@ -257,7 +273,8 @@ async def precheck_run(
     加载 = 该条不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定
     随配置生效 —— 省略配置 ID 时方案固定了用固定的,没有固定与派发一样落到
     项目默认行(``execConfigId`` / ``execConfigSource`` 回传生效的是哪一行)。``schemeId="raw"`` 是零方案
-    的裸配方,与执行同款不做方案/数据集判定,其余检查照常。
+    的裸配方,与执行同款不做方案/数据集判定,其余检查照常。``schemeId="default"``
+    (P06 检查矩阵)= 该场景的默认方案,调用方不必逐场景先取方案表。
 
     webhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做
     预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)
@@ -484,13 +501,12 @@ async def _precheck_one(
     # ── 环境:标签 = 有效身份标签 > 项目默认 > 平台默认,上下文里已经
     # 解析过一次。混拼 = 阻断(与派发硬门 409 env_mixed 同判):地址无从
     # 选、凭证池也定不下来,后面的检查没有意义,直接返回并优先提示环境
-    # 冲突。
+    # 冲突 —— 逐条坐标在 envConflicts(文案在派发 409 detail,不重复)。
     auth_aliases, folded = ctx.auth_aliases, ctx.folded
-    from ..services.env_chain import env_mixed_message
     env, env_mixed = ctx.env, ctx.env is None
     if env_mixed:
         result.env_mixed = True
-        result.env_warnings.append(env_mixed_message(ctx.env_mixed))
+        result.env_conflicts = await _env_conflict_rows(db, ctx.env_mixed)
         result.scheme_valid = False
         return result
     if env is not None and env.env_id is not None:
@@ -554,13 +570,29 @@ async def _load_scheme_for_precheck(
     返回 ``(scheme, payload, early)``:``early`` 非空表示这一条已经定论
     (方案不存在 / 待修复 / 版本对不上),调用方原样返回它。raw 保留字:
     ``scheme`` 为空,``payload`` 是零方案的裸配方(派发同款)—— 不取方案
-    与组合绑定,无数据集与注入条目;身份 / 凭证 / 标签 / 圈定的检查照常。"""
+    与组合绑定,无数据集与注入条目;身份 / 凭证 / 标签 / 圈定的检查照常。
+    default 保留字(P06 检查矩阵):取该场景的默认方案,回包的 ``schemeId``
+    换成真实编号;没有默认方案与「方案不存在」同一定论,不物化。"""
     if item.scheme_id == RAW_SCHEME_ID:
         scheme_store.check_scheme_version(
             None, item.expected_revision, item.expected_scheme_uid)
         return None, scheme_store.normalized(None), None
     scheme = None
     try:
+        if item.scheme_id == DEFAULT_SCHEME_ID:
+            # 一场景一默认(ensure_default_scheme 的不变量);limit(1) 只是
+            # 对存量脏数据不求全表唯一
+            real_id = (await db.execute(
+                select(ComposerRunScheme.scheme_id).where(
+                    ComposerRunScheme.scenario_id == scen.scenario_id,
+                    ComposerRunScheme.is_default.is_(True)).limit(1)
+            )).scalars().first()
+            if real_id is None:
+                result.scheme_found = False
+                result.scheme_valid = False
+                return None, {}, result
+            result.scheme_id = real_id
+            item.scheme_id = real_id
         scheme = await scheme_store.get_row(
             db, scen.scenario_id, item.scheme_id)
     except KeyError:
@@ -624,6 +656,11 @@ async def _resolve_context_for_precheck(
         {k: b.model_dump(by_alias=True)
          for k, b in item.service_bindings.items()}
         if item.service_bindings is not None else None)
+    # 生效配置是哪一行、由谁定:解析器一取到配置就交回 —— 后面的步骤抛
+    # 领域错误(绑定失效 / 参与者撞名 / 组合缺失…)时这里仍知道该指去哪一行
+    # (2026-12-26 评审 P2-04:早退的结论此前两者皆空,检查矩阵的修复入口
+    # 打不到项目配置那一行)
+    chosen: list[tuple[int | None, str | None]] = []
     try:
         ctx = await resolve_effective_context(
             db, user_id=user_id, scenario_payload=scen.payload or {},
@@ -637,7 +674,8 @@ async def _resolve_context_for_precheck(
             credential_source=item.credential_source,
             participant_overrides=(
                 [o.model_dump() for o in item.participant_overrides]
-                if item.participant_overrides else None))
+                if item.participant_overrides else None),
+            exec_choice_sink=chosen)
     except CONTEXT_ERRORS as e:
         # 码 / 话 / 明细只有一处(execution_context.context_error_of,台账
         # §3.159);预检面自己只定「进哪个槽」:配置行用不了进 execConfigError
@@ -646,13 +684,20 @@ async def _resolve_context_for_precheck(
         if isinstance(e, ExecConfigNotFound):
             return None, _unrunnable(item, exec_config_error={
                 "code": shape.code, "message": shape.message})
+        # 配置行本身取到了才有的错:坐标照带(配置行用不了的那种上面已分走)
+        cid, src = chosen[-1] if chosen else (None, None)
         return None, _unrunnable(item, context_error={
-            "code": shape.code, "message": shape.message, **shape.extra})
+            "code": shape.code, "message": shape.message, **shape.extra},
+            exec_config_id=cid, exec_config_source=src)
     # 步骤引用了参与者标签、所选取的执行配置行里没有映射:派发在解析
     # 上下文之后、硬门之前 409 participant_unmapped,这里同位判未过
     # (缺口标签不再报成「条目未登记」)
     if ctx.participant_gaps:
-        return None, _unrunnable(item, participant_gaps=list(ctx.participant_gaps))
+        return None, _unrunnable(
+            item, participant_gaps=list(ctx.participant_gaps),
+            exec_config_id=(ctx.exec_cfg.config_id
+                            if ctx.exec_cfg is not None else None),
+            exec_config_source=ctx.exec_config_source)
     return ctx, None
 
 
@@ -711,6 +756,31 @@ def _apply_login_signals(result: PrecheckResult, *, chosen: dict | None,
             f" #{env.env_id} 不同(凭证解耦,不拦截;执行期 401 自然暴露)"
             for w in chosen["cross_tag"]
             if w["accountEnvId"] != env.env_id)
+
+
+async def _env_conflict_rows(db: AsyncSession, entries: dict[str, int]) -> list[dict]:
+    """混拓名单 → 逐条坐标 ``[{alias, system, envId, envName}]``
+    (P06 冲突定位;条目名按名排序,报错稳定)。系统按取用同口径派生
+    (base_service → services.system,run_prepare._resolve_identities
+    同链):主档缺行 = None —— 悬空服务另有 identity_missing 分类,不在
+    这里连坐;标签名查环境表,删行 = None(界面回退显 标签#id)。"""
+    from ..models.environment import Environment
+    from ..models.service import Service
+    from ..models.service_identity import ServiceIdentity
+
+    idents = dict((await db.execute(
+        select(ServiceIdentity.alias_name, ServiceIdentity.base_service).where(
+            ServiceIdentity.alias_name.in_(entries)))).all())
+    system_of = dict((await db.execute(
+        select(Service.name, Service.system).where(
+            Service.name.in_(set(idents.values()))))).all()) if idents else {}
+    env_names = dict((await db.execute(
+        select(Environment.id, Environment.name).where(
+            Environment.id.in_(set(entries.values()))))).all())
+    return [{"alias": alias,
+             "system": system_of.get(idents.get(alias)),
+             "envId": env_id, "envName": env_names.get(env_id)}
+            for alias, env_id in sorted(entries.items())]
 
 
 async def _apply_token_scope(

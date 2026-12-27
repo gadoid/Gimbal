@@ -9,9 +9,9 @@
  */
 import { describe, it, expect } from 'vitest'
 import {
-  EXEC_CHOICE_FOLLOW, EXEC_CHOICE_PROJECT_DEFAULT, buildPrecheckItem,
+  DEFAULT_SCHEME_ID, EXEC_CHOICE_FOLLOW, EXEC_CHOICE_PROJECT_DEFAULT, buildPrecheckItem,
   effectiveConfigLabel, execChoiceToRequest, hasGateSignals, isRunnableResult,
-  schemeSig, selectedVersion,
+  matrixState, schemeSig, selectedVersion,
 } from '@/utils/run-precheck'
 import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 
@@ -195,5 +195,72 @@ describe('effectiveConfigLabel · 这次生效的是哪一份、由谁定', () =
     expect(effectiveConfigLabel(null, null, rows)).toBe('不带执行配置')
     expect(effectiveConfigLabel(undefined, undefined, rows)).toBe('不带执行配置')
     expect(effectiveConfigLabel('scheme', 77, rows)).toBe('方案固定 · 配置 #77')
+  })
+})
+
+describe('matrixState · 检查矩阵四态(页面稿 P06,v0.43 定稿;台账 §3.171)', () => {
+  it('保留值与后端 run_precheck.DEFAULT_SCHEME_ID 是同一个字符串', () => {
+    expect(DEFAULT_SCHEME_ID).toBe('default')
+  })
+
+  it('就绪 = 发起会被放行(与运行弹窗同一个判定 isRunnableResult);缺槽按所选池判', () => {
+    expect(matrixState(result(), 'personal')).toBe('ready')
+    // 后端按请求里的凭证来源定 schemeValid:每一格的结论来自带那一列凭证来源的
+    // 请求。这一条按旧后端的软口径造(schemeValid 仍为 true,信号在行上)
+    const r = result({ missingAuths: ['a'], projectMissingAuths: [] })
+    expect(matrixState(r, 'personal')).toBe('resource')
+    expect(matrixState(r, 'project')).toBe('ready')
+    // 结论不是按这一列的凭证来源要来的(schemeValid 已为 false、这一列却没有
+    // 信号):不显示就绪,落「未完成检查」
+    expect(matrixState({ ...r, schemeValid: false }, 'project')).toBe('incomplete')
+  })
+
+  it('资源缺失:缺账户 / 账户歧义 / 缺登录口 / 缺部署地址 / 环境冲突 / 标签不可解析', () => {
+    const blocked = (over: Partial<PrecheckResult>) =>
+      matrixState(result({ schemeValid: false, ...over }), 'personal')
+    expect(blocked({ missingAuths: ['a'] })).toBe('resource')
+    expect(blocked({ ambiguousAuths: ['a'] })).toBe('resource')
+    expect(blocked({ loginMissing: [{ alias: 'a', system: 's', envId: 1 }] })).toBe('resource')
+    expect(blocked({ unboundServices: ['fin'] })).toBe('resource')
+    expect(blocked({ envMixed: true })).toBe('resource')
+    expect(blocked({ envUnspecified: true })).toBe('resource')
+    // 旧后端的软口径(schemeValid 仍为 true):同一条结论不显示成就绪
+    expect(matrixState(result({ unboundServices: ['fin'] }), 'personal')).toBe('resource')
+  })
+
+  it('方案问题:方案不存在 / 待修复 / 数据集失效 / 注入悬空 / 参与者未映射 / 未圈定 / 配置或上下文不可用', () => {
+    const blocked = (over: Partial<PrecheckResult>) =>
+      matrixState(result({ schemeValid: false, ...over }), 'personal')
+    expect(blocked({ schemeFound: false })).toBe('scheme')
+    expect(blocked({ repairBlocked: true })).toBe('scheme')
+    expect(blocked({ deadDatasetIds: ['ds-1'] })).toBe('scheme')
+    expect(blocked({ danglingEntryIds: ['e1'] })).toBe('scheme')
+    expect(blocked({ participantGaps: [{ key: 'k', display: '制单人', service: 's', label: '制单人' }] })).toBe('scheme')
+    expect(blocked({ notCircled: ['a'] })).toBe('scheme')
+    expect(blocked({ execConfigError: { code: 'exec_config_not_found', message: 'x' } })).toBe('scheme')
+    expect(blocked({ contextError: { code: 'binding_alias_unknown', message: 'x' } })).toBe('scheme')
+    expect(blocked({ contextError: { code: 'participant_binding_stale', message: 'x' } })).toBe('scheme')
+  })
+
+  it('未完成检查:没有结论 / 查表失败 / 场景不可读(无权检查)/ 所选凭证池不适用', () => {
+    expect(matrixState(null, 'personal')).toBe('incomplete')
+    expect(matrixState(undefined, 'personal')).toBe('incomplete')
+    expect(matrixState(result({ checkError: { code: 'address_lookup_failed', message: 'x' } }), 'personal'))
+      .toBe('incomplete')
+    expect(matrixState(result({ found: false }), 'personal')).toBe('incomplete')
+    expect(matrixState(
+      result({ schemeValid: false, contextError: { code: 'credential_source_invalid', message: 'x' } }),
+      'project')).toBe('incomplete')
+  })
+
+  it('两类同时有时方案问题在前(方案坏了先修方案);认不出的阻断信号落「未完成检查」,不显示就绪', () => {
+    expect(matrixState(
+      result({ schemeValid: false, deadDatasetIds: ['ds-1'], missingAuths: ['a'] }), 'personal'))
+      .toBe('scheme')
+    // 没完成优先于一切(没有结论就谈不上是哪一类问题)
+    expect(matrixState(
+      result({ schemeValid: false, deadDatasetIds: ['ds-1'], checkError: { code: 'x', message: 'y' } }),
+      'personal')).toBe('incomplete')
+    expect(matrixState(result({ schemeValid: false }), 'personal')).toBe('incomplete')
   })
 })

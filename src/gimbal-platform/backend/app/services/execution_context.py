@@ -466,6 +466,7 @@ async def resolve_effective_context(
     exec_cache: ExecChoiceCache | None = None,
     participant_overrides: list[dict] | None = None,
     default_as_bound: bool = False,
+    exec_choice_sink: list | None = None,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -508,6 +509,9 @@ async def resolve_effective_context(
     版本,与显式绑定是同一件事(0072 起的既有口径,台账 §3.159 接入时
     保住);其余面 False(默认行不自动换用)。圈定与 carry 不看这个开关,
     显式与默认行本来就都吃。
+    ``exec_choice_sink`` = 调用面给的列表:取到执行配置后把
+    ``(配置行 id, 由谁定)`` 追加进去 —— 后面的步骤抛领域错误时调用面仍
+    知道该指去哪一行(预检的早退结论据此回传坐标;其余面不传)。
     """
     # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
     # load_choice 在未显式时取)
@@ -538,6 +542,9 @@ async def resolve_effective_context(
             and default_as_bound):
         # 「由谁定」仍是项目默认(上面已定),只把换用语义按绑定行算
         exec_cfg = dataclasses.replace(exec_cfg, explicit=True)
+    if exec_choice_sink is not None:
+        exec_choice_sink.append(
+            (exec_cfg.config_id if exec_cfg is not None else None, exec_source))
 
     # ② 绑定:只认请求,或用调用面铺的底;别名须存在且同基础服务
     bindings: dict[str, dict] = dict(

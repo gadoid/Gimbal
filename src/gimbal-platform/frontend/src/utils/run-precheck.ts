@@ -14,6 +14,10 @@
  * 第三步第三片(Q05,台账 §3.152):请求可带 participantOverrides —— 请求级
  * 的「参与者 → 身份条目」临时调整,预检入参与发起请求带同一份(指纹随之
  * 变,改了调整结论重算)。
+ *
+ * P06 检查矩阵(页面稿 v0.43,台账 §3.171):schemeId 的保留值 default +
+ * 一格结论的四态归类(matrixState)。数据源仍是批量预检本身,这里不另立
+ * 判据 —— 过不过以回包的 schemeValid 为准。
  */
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
@@ -116,6 +120,41 @@ export function isRunnableResult(
   p: PrecheckResult | null | undefined, source: 'personal' | 'project',
 ): boolean {
   return !!p && p.schemeValid && !hasGateSignals(p, source)
+}
+
+/** 批量预检里 schemeId 的保留值(与后端 run_precheck.DEFAULT_SCHEME_ID 是同一个
+ *  字符串;真实方案编号是 rs-NNN,不会相撞):= 该场景的默认方案,回包的
+ *  schemeId 换成真实编号。检查矩阵用它,不必逐场景先取方案表。 */
+export const DEFAULT_SCHEME_ID = 'default'
+
+/** 检查矩阵的四态(页面稿 P06,v0.43 定稿)。 */
+export type MatrixState = 'ready' | 'resource' | 'scheme' | 'incomplete'
+
+/** 方案自身的问题:方案失效 / 待修复 / 引用失效(数据集、注入条目)/ 参与者
+ *  未映射 / 身份未圈定 / 生效配置或上下文不可用。配的是后端
+ *  run_precheck.blocking_reasons 里「生效配置 / 上下文 → 方案引用」那一段 */
+function hasSchemeProblem(p: PrecheckResult): boolean {
+  return !p.schemeFound || !!p.repairBlocked
+    || p.deadDatasetIds.length > 0 || p.danglingEntryIds.length > 0
+    || (p.participantGaps?.length ?? 0) > 0 || (p.notCircled?.length ?? 0) > 0
+    || !!p.execConfigError || !!p.contextError
+}
+
+/** 一格的结论归哪一态。就绪 = 发起会被放行(与运行弹窗同一个判定
+ *  isRunnableResult;结构预检,不代表实际登录验证成功)。其余三类按信号归:
+ *  没完成(没有结论 / 场景不可读 = 无权检查 / 所选凭证池对这位执行人不适用)
+ *  优先于一切;方案问题先于资源缺失(方案坏了先修方案);认不出的阻断信号
+ *  一律落「未完成检查」—— 后端加了新的阻断原因时这里最坏是归错类,不会把
+ *  被拦的显示成就绪。 */
+export function matrixState(
+  p: PrecheckResult | null | undefined, source: 'personal' | 'project',
+): MatrixState {
+  if (!p || p.checkError || !p.found) return 'incomplete'
+  if (p.contextError?.code === 'credential_source_invalid') return 'incomplete'
+  if (isRunnableResult(p, source)) return 'ready'
+  if (hasSchemeProblem(p)) return 'scheme'
+  if (hasGateSignals(p, source)) return 'resource'
+  return 'incomplete'
 }
 
 export type ExecConfigSource = NonNullable<PrecheckResult['execConfigSource']>

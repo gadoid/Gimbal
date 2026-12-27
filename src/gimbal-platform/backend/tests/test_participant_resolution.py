@@ -960,3 +960,35 @@ async def test_query_face_reports_an_unusable_default_config(
                          params={"scenarioId": sid, "stepIndex": 0}, headers=h)
     assert r.status_code == 404, r.text
     assert r.json()["detail"]["code"] == "exec_config_not_found"
+
+
+async def test_early_returns_keep_the_resolved_config_coordinates(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """预检早退的结论也带「生效的是哪一行、由谁定」(2026-12-26 评审 P2-04):
+    参与者缺口与绑定失效都在执行配置解析**之后**才定论 —— 此前早退发生在
+    给 execConfigId / execConfigSource 赋值之前,两者皆空,P06 检查矩阵的
+    修复入口只能退回个人配置页(打不到项目配置那一行的编辑器)。"""
+    h, _uid, sid, scheme_id = await _pair(
+        client, "pr_coord", "sc-pr-coord", extra=(OTHER,))
+    pid = await _scenario_project_id(sid)
+    by_default = {"scenarioId": sid, "schemeId": scheme_id}
+
+    # 项目默认行、没映射:缺口
+    cfg_id = await _project_default(pid)
+    out = await _precheck_item(client, h, by_default)
+    assert out["participantGaps"] == GAP, out
+    assert (out["execConfigId"], out["execConfigSource"]) == (cfg_id, "project_default")
+
+    # 项目默认行有映射、目标条目被重指:绑定失效(上下文不可用)
+    await _set_project_default_mapping(pid, {"maker": OTHER})
+    await _repoint(OTHER, "t24-elsewhere")
+    out = await _precheck_item(client, h, by_default)
+    assert out["contextError"]["code"] == "participant_binding_stale", out
+    assert (out["execConfigId"], out["execConfigSource"]) == (cfg_id, "project_default")
+
+    # 显式选定的个人行:来源 personal
+    own = await _mk_config(client, h)                 # 有配置、没映射
+    out = await _precheck_item(client, h, {**by_default, "execConfigId": own})
+    assert out["participantGaps"] == GAP, out
+    assert (out["execConfigId"], out["execConfigSource"]) == (own, "personal")

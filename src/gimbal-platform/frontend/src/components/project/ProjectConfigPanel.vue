@@ -4,8 +4,9 @@
      写面 PATCH /projects/{id}/settings 由 SettingsModule 消费)。
      多用户执行改造第一批(台账 §3.99;页面稿 P06):原「项目配置中心」的
      左栏锚点导航撤下,分区按职责归入模块页签,由 section 决定渲染哪一组 ——
-     carry = 默认值(只读)+ carry 同步;check = 实例×凭证匹配 + 身份条目
-     装载 + 生效预览。项目凭证自成页签,由 ExecConfigsModule 直接挂
+     carry = 默认值(只读)+ carry 同步;check = 检查矩阵(场景 × 凭证池,
+     页面稿 P06)+ 实例×凭证匹配 + 身份条目装载 + 生效预览。项目凭证自成
+     页签,由 ExecConfigsModule 直接挂
      ProjectCredentialsPanel(实例区的「登记」经 go-credentials 切过去)。
      分区 id(prj-cfg-*)保留作锚点。
      配置页逻辑(用户决策):一条配置 = 默认环境标签;标签圈定注册簿
@@ -22,6 +23,19 @@
 <template>
   <div class="panel" data-testid="prj-config-panel">
     <div class="cfg-body">
+
+      <!-- ⓪ 检查矩阵(页面稿 P06,v0.43 定稿;台账 §3.171):场景 × 凭证池,每格
+           四态,数据源 = 统一批量预检。放在最前 —— 它是这一页的总览,下面三节
+           是逐项细看(实例匹配 / 成员装载 / 单场景生效预览)。列由项目种类
+           定:私有空间没有项目池,只有「个人凭证」一列 -->
+      <ProjectCheckMatrix
+        v-if="section === 'check' && !isPublic"
+        :project-id="projectId"
+        :scenarios="scenOptions"
+        :pools="matrixPools"
+        :scenarios-loading="!scenLoaded"
+        :scenarios-failed="scenError"
+      />
 
       <!-- ① 服务实例 × 凭证匹配(调整:一条配置圈定实例,
            凭证按 (system, env) 匹配;数据 = 注册簿实例 + 部署地址 +
@@ -136,9 +150,6 @@
         <p v-if="scenError" class="hint" data-testid="prj-config-scen-err">
           场景候选读取失败 —— 不代表项目没有场景,可到场景列表页直接发起预览。
         </p>
-        <p v-else-if="scenCapped" class="hint">
-          场景超过 {{ scenOptions.length }} 条,下拉仅列前 {{ scenOptions.length }} 条 —— 用场景名精确定位或在场景列表发起预览。
-        </p>
       </section>
 
       <!-- ⑥ carry 同步(项目层 vs plate;手写退场后项目层值的唯一写入口)。
@@ -185,7 +196,7 @@
  * 实例×凭证匹配与漂移各自组件内取数。写面守门由父级按表 C 传入:
  * canManageCredential(credential.manage)/ canOpenBatch(carry.batch.manage)。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getSlotStatus, type SlotStatusRow } from '@/api/projects'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { entryDisplay, getDefaults, type ScopeTarget } from '@/api/carry'
@@ -193,13 +204,14 @@ import { listProjectScenarios } from '@/api/scenario-composer'
 import { showError } from '@/utils/errorFallback'
 import CarryDriftPanel from '@/components/carry/CarryDriftPanel.vue'
 import InstanceCredentialMatchPanel from '@/components/project/InstanceCredentialMatchPanel.vue'
+import ProjectCheckMatrix from '@/components/project/ProjectCheckMatrix.vue'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 
 const props = defineProps<{
   projectId: number
   kind: string
   /** 本页签渲染哪一组分区:carry = 默认值(只读)+ carry 同步;
-   *  check = 实例×凭证匹配 + 身份条目装载 + 生效预览 */
+   *  check = 检查矩阵 + 实例×凭证匹配 + 身份条目装载 + 生效预览 */
   section: 'carry' | 'check'
   /** 项目凭证的登记与维护(表 C credential.manage) */
   canManageCredential: boolean
@@ -265,31 +277,54 @@ const slotsError = ref(false)
 
 // ── ⑤ 生效预览 ───────────────────────────────────────────────────
 const scenOptions = ref<Array<{ id: string; name: string }>>([])
-/** 翻页上限外还有场景(>1000)时提示 —— 下拉是选择面不是台账,截断可接受 */
-const scenCapped = ref(false)
+/** 场景候选取到了没有(成功或失败都算取到)—— 矩阵在取到之前不说「还没有场景」 */
+const scenLoaded = ref(false)
 /** 场景候选读取失败(FE-02):失败=空下拉不说「无场景」 */
 const scenError = ref(false)
 const previewScenario = ref('')
 const previewOpen = ref(false)
+/** 检查矩阵查哪几列:只有普通项目有项目凭证池(能力矩阵
+ *  project_credential_pool;私有空间按属主个人池解析、公共项目没有这页) */
+const matrixPools = computed<Array<'personal' | 'project'>>(
+  () => (props.kind === 'private' ? ['personal'] : ['personal', 'project']))
 
 /** 预览场景候选:翻页取全(收尾 5b —— 此前只拉首页 100 条,场景多于
- *  100 的项目后排场景在下拉里选不到);上限 10 页,超出提示。 */
+ *  100 的项目后排场景在下拉里选不到)。不设页数上限:这份清单也是检查矩阵
+ *  的行集 —— 矩阵是台账不是下拉,只覆盖前 1000 条会让统计失真
+ *  (2026-12-26 评审 P3-02;场景多时矩阵不自动查,见 ProjectCheckMatrix)。
+ *  翻页带代次:换项目 / 卸载即作废 —— 上一项目的翻页不再往下发,晚到的页
+ *  也不写进来(2026-12-26 第二轮评审 P3-01)。 */
+let scenSeq = 0
+onBeforeUnmount(() => { scenSeq += 1 })
+
 async function loadScenOptions(pid: number): Promise<void> {
+  const my = ++scenSeq
+  scenLoaded.value = false
   const out: Array<{ id: string; name: string }> = []
   let total = Infinity
   let page = 1
-  while (out.length < total && page <= 10) {
-    const env = await listProjectScenarios(pid, { page, page_size: 100 })
-    total = env.total
-    if (!env.items.length) break
-    out.push(...env.items.map((s) => ({
-      id: s.meta.scenarioId,
-      name: s.meta.name || s.meta.scenarioId,
-    })))
-    page += 1
+  try {
+    while (out.length < total) {
+      if (my !== scenSeq) return
+      const env = await listProjectScenarios(pid, { page, page_size: 100 })
+      if (my !== scenSeq) return
+      total = env.total
+      if (!env.items.length) break
+      out.push(...env.items.map((s) => ({
+        id: s.meta.scenarioId,
+        name: s.meta.name || s.meta.scenarioId,
+      })))
+      page += 1
+    }
+    if (my === scenSeq) scenOptions.value = out
+  } catch {
+    // 过代的那一次什么都不碰:新一轮的失败与清单由它自己收
+    if (my !== scenSeq) return
+    scenOptions.value = []
+    scenError.value = true
+  } finally {
+    if (my === scenSeq) scenLoaded.value = true
   }
-  scenOptions.value = out
-  scenCapped.value = total > out.length
 }
 
 async function loadAll(): Promise<void> {
@@ -306,11 +341,7 @@ async function loadAll(): Promise<void> {
       getSlotStatus(props.projectId)
         .then((r) => { slots.value = r.slots })
         .catch(() => { slots.value = []; slotsError.value = true }),
-      loadScenOptions(props.projectId).catch(() => {
-        scenOptions.value = []
-        scenCapped.value = false
-        scenError.value = true
-      }),
+      loadScenOptions(props.projectId),
     )
   }
   try {

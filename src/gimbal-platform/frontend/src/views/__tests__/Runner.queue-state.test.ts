@@ -609,6 +609,21 @@ describe('Runner 预检入参与发起同源(2026-12-15 第二轮评审 P1-03)',
     w.unmount()
   })
 
+  it('混拼带逐条坐标:行内点名 条目(系统) → 标签,环境名缺时回退 标签#id(P06 冲突定位)', async () => {
+    const w = await mountAndQueue('sc-1', () => pc('default', {
+      schemeValid: false, envMixed: true, missingAuths: [],
+      envConflicts: [
+        { alias: 't24-a', system: 'b0-svc', envId: 1, envName: 'SIT' },
+        { alias: 't24-b', system: 'b0-svc', envId: 2, envName: null },
+      ],
+    }))
+    const mixed = w.get('[data-testid="precheck-0"]').get('[data-testid="runner-env-mixed"]')
+    expect(mixed.text()).toContain('t24-a(b0-svc) → SIT')
+    expect(mixed.text()).toContain('t24-b(b0-svc) → 标签#2')
+    expect(mixed.get('a.pc-fix').attributes('href')).toBe('/service-admin')
+    w.unmount()
+  })
+
   it('方案待修复:未过,去处是方案工作台的修复入口', async () => {
     const w = await mountAndQueue('sc-1', () => pc('default', {
       schemeValid: false, repairBlocked: true, repairReason: '绑定的账户组合已不存在',

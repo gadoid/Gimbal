@@ -94,6 +94,12 @@ beforeEach(() => {
       password_masked: '<REDACTED>', isDefault: true, loginUrl: 'http://a',
     }],
   } as never)
+  // 检查矩阵(页面稿 P06):批量预检按请求逐条回「就绪」,这里不关心格子的
+  // 结论(格子的四态与展开由 ProjectCheckMatrix.test.ts 钉),只求不发真请求
+  vi.spyOn(scenApi, 'precheckRun').mockImplementation(async (items) => items.map((it) => ({
+    scenarioId: it.scenarioId, schemeId: 'rs-001', found: true, schemeFound: true,
+    schemeValid: true, deadDatasetIds: [], danglingEntryIds: [], unboundServices: [],
+  })))
 })
 
 afterEach(() => { document.body.innerHTML = '' })
@@ -140,12 +146,47 @@ describe('ProjectConfigPanel — 普通项目', () => {
     check.unmount()
     vi.mocked(projectsApi.getSlotStatus).mockClear()
     vi.mocked(scenApi.listProjectScenarios).mockClear()
+    vi.mocked(scenApi.precheckRun).mockClear()
     const carry = mountPanel(panelProps(3, 'normal', true, 7, 'carry'))
     await flushPromises()
     expect(carryApi.getDefaults).toHaveBeenCalledTimes(1)
     expect(projectsApi.getSlotStatus).not.toHaveBeenCalled()
     expect(scenApi.listProjectScenarios).not.toHaveBeenCalled()
+    expect(scenApi.precheckRun).not.toHaveBeenCalled()
     carry.unmount()
+  })
+
+  it('检查矩阵在资源检查页签最前:普通项目两列(个人 / 项目),场景取到后各查一列', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.get('[data-testid="prj-config-panel"] .cfg-body > *').attributes('id'))
+      .toBe('prj-cfg-matrix')
+    expect(w.find('[data-testid="prj-matrix-cell-sc-1-personal"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-matrix-cell-sc-1-project"]').exists()).toBe(true)
+    const calls = vi.mocked(scenApi.precheckRun).mock.calls.map((c) => c[0])
+    expect(calls).toEqual([
+      [{ scenarioId: 'sc-1', schemeId: 'default', credentialSource: 'personal' }],
+      [{ scenarioId: 'sc-1', schemeId: 'default', credentialSource: 'project' }],
+    ])
+    w.unmount()
+  })
+
+  it('私有空间没有项目凭证池:检查矩阵只有「个人凭证」一列,只查这一列', async () => {
+    const w = mountPanel({ ...panelProps(3, 'private'), kind: 'private' })
+    await flushPromises()
+    expect(w.find('[data-testid="prj-matrix-cell-sc-1-personal"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-matrix-cell-sc-1-project"]').exists()).toBe(false)
+    expect(scenApi.precheckRun).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(scenApi.precheckRun).mock.calls[0][0][0].credentialSource).toBe('personal')
+    w.unmount()
+  })
+
+  it('公共项目没有资源检查页签的内容:不出检查矩阵,也不查', async () => {
+    const w = mountPanel({ ...panelProps(3, 'public'), kind: 'public' })
+    await flushPromises()
+    expect(w.find('[data-testid="prj-matrix"]').exists()).toBe(false)
+    expect(scenApi.precheckRun).not.toHaveBeenCalled()
+    w.unmount()
   })
 
   it('资源检查页签:实例区的「登记」发 go-credentials(由模块切到项目凭证页签)', async () => {
@@ -397,11 +438,93 @@ describe('ProjectConfigPanel — FE-02 读面降级', () => {
     w.unmount()
   })
 
-  it('场景候选读取失败 → 指引去场景列表,不误报无场景', async () => {
+  it('场景候选读取失败 → 指引去场景列表,不误报无场景;检查矩阵同样不查、不说没场景', async () => {
     vi.spyOn(scenApi, 'listProjectScenarios').mockRejectedValue(new Error('down'))
     const w = mountPanel()
     await flushPromises()
     expect(w.get('[data-testid="prj-config-scen-err"]').text()).toContain('场景候选读取失败')
+    expect(w.get('[data-testid="prj-matrix-scen-err"]').text()).toContain('不代表项目没有场景')
+    expect(w.find('[data-testid="prj-matrix-empty"]').exists()).toBe(false)
+    expect(scenApi.precheckRun).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})
+
+describe('ProjectConfigPanel — 场景候选翻页取全(评审整改 P3-02;台账 §3.172)', () => {
+  it('超过 10 页也接着取:矩阵是台账不是下拉,覆盖全部场景;场景多时不自动查并说明请求数', async () => {
+    const total = 1050
+    vi.spyOn(scenApi, 'listProjectScenarios').mockImplementation(async (_pid, params) => {
+      const n = params?.page ?? 1
+      const start = (n - 1) * 100
+      const count = Math.min(100, total - start)
+      return {
+        items: Array.from({ length: count }, (_, i) => ({
+          meta: { scenarioId: `sc-${start + i + 1}`, name: `场景${start + i + 1}`,
+            system: [], module: '' },
+        })),
+        total, page: n, page_size: 100,
+      } as never
+    })
+    const w = mountPanel()
+    await flushPromises()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledTimes(11)
+    const idle = w.get('[data-testid="prj-matrix-idle"]').text()
+    expect(idle).toContain('1050 个')
+    expect(idle).toContain('106 个请求')
+    expect(scenApi.precheckRun).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+
+  /** 第 2 页(第一次)停在半路,由用例放行;项目 3 共 350 个场景,项目 4 共 150 个 */
+  function pagingMock() {
+    const held: { release: (() => void) | null } = { release: null }
+    const gate = new Promise<void>((resolve) => { held.release = resolve })
+    let heldOnce = false
+    vi.spyOn(scenApi, 'listProjectScenarios').mockImplementation(async (pid, params) => {
+      const n = params?.page ?? 1
+      const total = pid === 3 ? 350 : 150
+      if (n === 2 && !heldOnce) {
+        heldOnce = true
+        await gate
+      }
+      const start = (n - 1) * 100
+      const count = Math.min(100, total - start)
+      return {
+        items: Array.from({ length: count }, (_, i) => ({
+          meta: { scenarioId: `p${pid}-sc-${start + i + 1}`, name: `场景${start + i + 1}`,
+            system: [], module: '' },
+        })),
+        total, page: n, page_size: 100,
+      } as never
+    })
+    return held
+  }
+
+  it('卸载后场景候选不再翻页', async () => {
+    const held = pagingMock()
+    const w = mountPanel()
+    await flushPromises()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledTimes(2)   // 第 2 页在途
+    w.unmount()
+    held.release?.()
+    await flushPromises()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledTimes(2)   // 没有第 3 页
+  })
+
+  it('换项目后上一项目的翻页作废:不再往下发,晚到的页也不写进来', async () => {
+    const held = pagingMock()
+    const w = mountPanel()
+    await flushPromises()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledTimes(2)   // 项目 3:第 2 页在途
+    await w.setProps({ projectId: 4 })
+    await flushPromises()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledTimes(4)   // 项目 4 取全 2 页(150 个)
+    held.release?.()                                              // 项目 3 的第 2 页此刻才回来
+    await flushPromises()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledTimes(4)   // 项目 3 不再翻第 3 页
+    const idle = w.get('[data-testid="prj-matrix-idle"]').text()
+    expect(idle).toContain('150 个')                              // 清单是项目 4 的
     w.unmount()
   })
 })

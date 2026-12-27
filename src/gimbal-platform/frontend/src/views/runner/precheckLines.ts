@@ -291,9 +291,14 @@ export function buildBlockingLines(item: PrecheckLineItem, ctx: RunnerLineCtx): 
   }
   if (p.participantGaps?.length) out.push(participantGapLine(item, p, rejected, ctx))
   if (p.envMixed) {
+    // 冲突定位(P06 第一片):带坐标就逐条点名 条目(系统) → 标签;
+    // 环境名查无(envName=null)回退 标签#id —— 一行说清谁和谁不一致
+    const detail = (p.envConflicts ?? []).map((c) =>
+      `${c.alias}${c.system ? `(${c.system})` : ''} → ${c.envName ?? `标签#${c.envId}`}`,
+    ).join('、')
     out.push({
       key: 'env-mixed', testid: 'runner-env-mixed',
-      text: '身份条目的环境标签不一致(混拼)— 发起会被拦(409);',
+      text: `身份条目的环境标签不一致(混拼)${detail ? `:${detail}` : ''} — 发起会被拦(409);`,
       href: '/service-admin', link: '去「服务注册」统一条目标签 ↗',
     })
   }
@@ -304,4 +309,77 @@ export function buildBlockingLines(item: PrecheckLineItem, ctx: RunnerLineCtx): 
     })
   }
   return out
+}
+
+/** 生效的是本项目的执行配置行(项目默认 / 显式的项目配置)时,参与者有关的
+ *  去处改成直达那一行的编辑器 —— 共用编辑器的项目变体(P05 切片二),项目
+ *  管理员在那里就能补「参与者 × 服务」的映射。其余来源(方案固定 / 个人
+ *  配置 / 没有行)与不在项目里的场合返回 null,调用方保持原来的去处。 */
+export function projectExecConfigHref(
+  item: PrecheckLineItem, projectId: number | null,
+): string | null {
+  const p = item.precheck
+  const id = p?.execConfigId
+  if (projectId == null || id == null) return null
+  const src = p?.execConfigSource
+  if (src !== 'project_default' && src !== 'project') return null
+  return `/profile/exec-configs?projectId=${projectId}&configId=${id}`
+}
+
+/** 一条结论的全部原因,逐行(检查矩阵的格子展开用,P06;台账 §3.171)。与
+ *  执行器卡片、运行弹窗同文同去处:没完成 / 上下文 / 配置三类各有专门的一行
+ *  (Runner.vue 里是模板里的三分支,这里收成一份),其余与 buildBlockingLines
+ *  逐行相同。矩阵没有页内动作(就地补齐参与者 / 选执行配置):配置不可用的
+ *  去处是执行配置页,参与者有关的两处在生效配置属于本项目时直达那一行
+ *  (projectExecConfigHref)。未过却一行都列不出时给执行器那句兜底,不留
+ *  空白的格子。 */
+export function precheckReasonLines(item: PrecheckLineItem, ctx: RunnerLineCtx): BlockLine[] {
+  const p = item.precheck
+  if (!p) return [{ key: 'no-result', text: '还没有结论 —— 重新检查。' }]
+  if (p.checkError) {
+    return [{
+      key: 'check-error', testid: 'reason-check-error',
+      text: `预检没完成:${p.checkError.message ?? '部署地址查询失败'} —— 没有结论;不是配置问题,稍后重新检查`,
+    }]
+  }
+  if (!p.found) {
+    return [{
+      key: 'found', testid: 'reason-not-found',
+      text: '场景不可读或已不存在 —— 你没有权限检查这个场景(或它已被移走)。',
+    }]
+  }
+  const projectCfg = projectExecConfigHref(item, ctx.runProjectId())
+  const goProjectCfg = '去项目的这套配置里绑定 ↗'
+  if (p.contextError) {
+    // 矩阵里没有「凭证来源」选择器:这一格按「没完成」说,不给「改回个人凭证」
+    if (p.contextError.code === 'credential_source_invalid') {
+      return [{
+        key: 'credential-source', testid: 'reason-credential-source',
+        text: `项目凭证对这位执行人不适用:${p.contextError.message ?? '执行人不是场景所属普通项目的成员'} —— 这一格没有结论`,
+      }]
+    }
+    const stale = p.contextError.code === 'participant_binding_stale'
+    return [{
+      key: 'context', testid: 'reason-context-error',
+      text: contextErrorText(item),
+      href: stale && projectCfg ? projectCfg : contextErrorFixHref(item),
+      link: stale && projectCfg ? goProjectCfg : contextErrorFixLabel(item),
+    }]
+  }
+  if (p.execConfigError) {
+    return [{
+      key: 'exec-config', testid: 'reason-exec-config-error',
+      text: execConfigErrorText(item), href: '/profile/exec-configs', link: '去执行配置 ↗',
+    }]
+  }
+  const lines = buildBlockingLines(item, ctx)
+  if (!lines.length) {
+    return [{
+      key: 'fallback', text: '这个方案跑不了,换一个方案就能跑。',
+      href: scenarioSchemesUrl(item.scenarioId), link: '去方案工作台修复 ↗',
+    }]
+  }
+  return lines.map((line) => line.key === 'participants' && projectCfg
+    ? { ...line, href: projectCfg, link: goProjectCfg }
+    : line)
 }
