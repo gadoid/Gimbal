@@ -1284,7 +1284,8 @@ async def dispatch_target(
             skipped_while_degraded=skipped_while_degraded,
             params_mode=_params_mode, skip_carry=_skip_carry,
             chain=chain, trace=trace,
-            participant_overrides=_over_rows),
+            participant_overrides=_over_rows,
+            exec_combo_refs=_combo_refs_of(_exec_cfg)),
         context_snapshot=_context)
 
     # 执行配方入队,worker 认领驱动(spawn 进程内 fanout 不是执行路径)。
@@ -2092,6 +2093,15 @@ async def _persist_dispatch_execution(
         raise _dup_client_ref_conflict(_dup_id) from None
 
 
+def _combo_refs_of(exec_cfg) -> list[dict]:
+    """生效配置条目引用的参与者组合 ``[{service, comboId, revision}]``
+    (:func:`execution_snapshot.combo_refs_snapshot`;没有装载配置行 / 没有
+    引用 = 空表,配方不带键)。"""
+    from . import execution_snapshot as _es
+
+    return _es.combo_refs_snapshot(exec_cfg)
+
+
 def _dispatch_config_json(
     *, run_id: str, req: RunRequest, target: RunTarget,
     scenario_payload: dict, auth_aliases: list,
@@ -2101,6 +2111,7 @@ def _dispatch_config_json(
     env_warnings, skipped_while_degraded, params_mode: bool,
     skip_carry: bool, chain: str, trace: dict | None,
     participant_overrides: list[dict] | None = None,
+    exec_combo_refs: list[dict] | None = None,
 ) -> dict:
     """config_json 台账配方(纯装配):dispatch 校验后的终值快照逐键
     落档 —— 重跑(rerun)按此回放,worker 不回查请求上下文。
@@ -2112,6 +2123,10 @@ def _dispatch_config_json(
         "dataSetSelection": [
             s.model_dump(by_alias=True) for s in req.data_set_selection
         ],
+        # 生效配置条目引用的参与者组合与那一版(第四步第一片;有引用才带)——
+        # 纯留档:重跑按下面的 execSlotMap 回放最终身份,不回查组合
+        **({"execComboRefs": [dict(r) for r in exec_combo_refs]}
+           if exec_combo_refs else {}),
         # 执行环境键已随 D2 退役(不再写入);历史行旧键由前端
         # RECIPE_LABELS 标签保留可读。
         # 实际注入清单(扫描 ∪ 绑定)— 读侧据此展示认证列。缺 alias

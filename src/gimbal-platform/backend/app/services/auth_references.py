@@ -139,7 +139,7 @@ async def _add_resolution_refs(
       垫底进来的条目 —— 合并口径与执行链同一处(既有键胜出、组合垫底,
       account_combo.effective_scheme_bindings);
     * 执行配置:``systems[*].bindings`` 的值(换用目标)与 ``participants``
-      的值(参与者映射)。作用域 —— 项目默认行 = 本项目全部场景(未显式
+      的值(参与者映射;引用模式的条目取「组合的映射 ∪ 有效覆盖」)。作用域 —— 项目默认行 = 本项目全部场景(未显式
       改选的运行都用它);其余配置(个人 / 非默认项目行)= 方案固定它的
       场景。显式选用发生在运行时,静态扫不到 —— 换账户弹窗的全局提示
       (「所有引用这些条目的执行都会改用目标账户」)兜这一段。
@@ -203,6 +203,26 @@ async def _add_resolution_refs(
     configs = (await db.execute(select(
         ExecConfig.id, ExecConfig.is_default, ExecConfig.project_id,
         ExecConfig.payload))).all()
+    # 引用模式的条目(第四步第一片):生效映射 = 组合在该服务上的参与者映射
+    # ∪ 有效覆盖(孤立差异不并)—— 经组合间接用到的条目同样记 ``config``。
+    # 组合一次取齐;已删 / 不再是参与者组合的按未引用处理(执行时另有
+    # exec_config_combo_unusable 拦)
+    from .account_combo import (
+        KIND_PARTICIPANT,
+        kind_of,
+        load_participant_combos,
+        resolve_reference,
+    )
+
+    def _is_ref(system: dict) -> bool:
+        return (system.get("mode") == "reference"
+                and isinstance(system.get("comboRef"), int))
+
+    ref_combos = await load_participant_combos(db, [
+        system["comboRef"]
+        for _cid, _d, _p, payload in configs
+        for system in (payload or {}).get("systems") or []
+        if isinstance(system, dict) and _is_ref(system)])
     for cid, is_default, project_id, payload in configs:
         used: set[str] = set()
         for system in (payload or {}).get("systems") or []:
@@ -212,6 +232,12 @@ async def _add_resolution_refs(
                 mapping = system.get(key)
                 if isinstance(mapping, dict):
                     used.update(str(v) for v in mapping.values() if v)
+            if _is_ref(system):
+                combo = ref_combos.get(system["comboRef"])
+                if combo is not None and kind_of(combo) == KIND_PARTICIPANT:
+                    used.update(resolve_reference(
+                        combo, str(system.get("service") or ""),
+                        system.get("overrides")).merged.values())
         if not used:
             continue
         targets = set(pinned.get(cid, ()))

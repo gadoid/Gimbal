@@ -485,11 +485,37 @@ def stale_message(items: list[dict]) -> str:
             + "、".join(_one(i) for i in items))
 
 
+def _gap_who(g: dict) -> str:
+    return f"参与者 {g['key']}({g['display']})在服务 {g['service']} 上"
+
+
 def unmapped_message(gaps: list[dict]) -> str:
-    who = "、".join(
-        f"参与者 {g['key']}({g['display']})在服务 {g['service']} 上" for g in gaps)
-    return ("以下参与者在所选取的执行配置里还没有匹配身份条目,请到执行配置"
-            "里为「参与者 × 服务」指定条目: " + who)
+    """「参与者未匹配」的人读提示。没有带 ``reason`` 的缺口(映射来源第一步
+    起的形状)与此前一字不差;带 ``reason = override_orphaned`` 的(第四步第一
+    片:执行配置条目引用的参与者组合里已经没有这个参与者,配置里对它的覆盖
+    还在)另起一句 —— 这一格不是没绑,「到执行配置里指定条目」对它不成立
+    (引用条目在执行配置页只读),处置是删掉这条差异或让组合加回参与者。
+    派发 409、取数、编排三面同出这一句;预检行与生效预览的行上另带 reason。"""
+    orphan = [g for g in gaps if g.get("reason")]
+    plain = [g for g in gaps if not g.get("reason")]
+    parts = []
+    # 没有带 reason 的缺口(含空表):整句与此前一字不差
+    if not orphan:
+        return ("以下参与者在所选取的执行配置里还没有匹配身份条目,请到执行配置"
+                "里为「参与者 × 服务」指定条目: "
+                + "、".join(_gap_who(g) for g in gaps))
+    if plain:
+        parts.append(
+            "以下参与者在所选取的执行配置里还没有匹配身份条目,请到执行配置"
+            "里为「参与者 × 服务」指定条目: "
+            + "、".join(_gap_who(g) for g in plain))
+    if orphan:
+        parts.append(
+            "以下参与者已不在执行配置条目所引用的参与者组合里,而配置里对"
+            "它们的覆盖还在 —— 覆盖不顶上,这一格按未匹配处理;请到执行配置里"
+            "删掉对它的覆盖,或让组合加回这个参与者: "
+            + "、".join(_gap_who(g) + "(覆盖已失效)" for g in orphan))
+    return ";".join(parts)
 
 
 def clash_message(labels: list[str]) -> str:

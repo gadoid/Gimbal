@@ -104,6 +104,37 @@ class ExecConfig(Base):
         UtcDateTime, server_default=func.now(), onupdate=func.now())
 
 
+class ExecConfigComboRef(Base):
+    """执行配置条目 → 参与者组合的引用(第四步第一片;迁移 0083)。
+
+    ``exec_configs.payload.systems[*]`` 里引用模式的条目(``mode = reference``)
+    存 ``comboRef``;本表是同一次写入派生出来的**显式列**—— 引用统计与删除
+    闸只查这里,不扫 payload(与运行方案引用组合的 §20.2 同一原则)。一条
+    配置的引用整份替换(创建 / PATCH / 复制都在同一事务里重写)。
+
+    * 配置行外键 CASCADE:删配置,引用随之消失;
+    * 组合外键 NO ACTION:被引用的组合删不掉 —— 删除面先查、报 409
+      ``account_combo_in_use``,库层兜底。同区校验(项目行只引用本项目的组合)
+      在应用层:执行配置是个人 / 项目共用单表,个人行没有项目 ID,套不上
+      复合外键(本片个人行不开放引用)。
+    """
+
+    __tablename__ = "exec_config_combo_refs"
+    __table_args__ = (
+        # 删除闸与「被几套配置引用」计数的反查
+        Index("ix_exec_config_combo_refs_combo", "combo_id"),
+    )
+
+    exec_config_id: Mapped[int] = mapped_column(
+        ForeignKey("exec_configs.id", name="fk_exec_config_combo_refs_config",
+                   ondelete="CASCADE"), primary_key=True)
+    # 引用模式的那个条目的目录服务名(一条配置里每个服务至多一处引用)
+    service: Mapped[str] = mapped_column(String(128), primary_key=True)
+    combo_id: Mapped[int] = mapped_column(
+        ForeignKey("account_combos.id", name="fk_exec_config_combo_refs_combo",
+                   ondelete="NO ACTION"))
+
+
 #: revision 内容列登记(计划切片 2):只有这两列变化推进版本。
 EXEC_CONFIG_CONTENT_COLUMNS: tuple[str, ...] = ("name", "payload")
 

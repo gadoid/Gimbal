@@ -1,9 +1,10 @@
-"""守卫:``resolve_effective_context`` 会抛的六类领域错误,六个面(预检 /
+"""守卫:``resolve_effective_context`` 会抛的七类领域错误,六个面(预检 /
 令牌 / 生效预览 / 派发 / 取数 / 编排)都要接住,对外形状(码 / 状态 / 话 /
 明细)只出自 ``execution_context.context_error_of`` 一处(第三步最后一片
 「领域错误映射收一处」,台账 §3.159)—— 解析器新加一类错误时,哪一面漏接
 就是那一面 500;哪一面自己再写一遍码 / 状态,就是写漂的开始(此前七个面
-各手写一遍,编排面与令牌面就各漏接了一类)。
+各手写一遍,编排面与令牌面就各漏接了一类)。第七类(执行配置引用的参与者
+组合用不了)随第四步第一片加入(台账 §3.177),令牌面按配置装载类降级。
 
 * 静态:按源码扫各面的 except(异常组 ``CONTEXT_ERRORS`` 按成员展开,不起
   运行时桩),并查各面不再手写这六个码;
@@ -49,19 +50,21 @@ FACES: dict[str, tuple[str, str]] = {
         ("app/services/graph_context.py", "resolve_unit_contexts"),
 }
 
-#: 解析器会抛的六类:配置不可加载、绑定别名失效、组合缺失、参与者撞名、
-#: 参与者绑定失效、请求级临时调整不合法。新加一类时这里与六个面一起改
-#: (``CONTEXT_ERRORS`` 少一类、哪一面漏接,本文件即红)。
+#: 解析器会抛的七类:配置不可加载、绑定别名失效、组合缺失、参与者撞名、
+#: 参与者绑定失效、请求级临时调整不合法、配置引用的参与者组合用不了。
+#: 新加一类时这里与六个面一起改(``CONTEXT_ERRORS`` 少一类、哪一面漏接,
+#: 本文件即红)。
 EXPECTED = {"ExecConfigNotFound", "BindingAliasInvalid", "ComboMissing",
             "ParticipantLabelClash", "ParticipantBindingStale",
-            "ParticipantOverrideInvalid"}
+            "ParticipantOverrideInvalid", "ExecConfigComboUnusable"}
 
-#: 令牌面不抢先报、降级成空表的三类(派发段按自己的口径收口)
-TOKEN_DEGRADED = ("ExecConfigNotFound", "BindingAliasInvalid", "ComboMissing")
+#: 令牌面不抢先报、降级成空表的四类(配置装载面的错,派发段按自己的口径收口)
+TOKEN_DEGRADED = ("ExecConfigNotFound", "BindingAliasInvalid", "ComboMissing",
+                  "ExecConfigComboUnusable")
 
 
 def samples() -> dict[str, Exception]:
-    """六类各一个样本(按类名索引)。"""
+    """七类各一个样本(按类名索引)。"""
     return {
         "ExecConfigNotFound": ec.ExecConfigNotFound(77),
         "BindingAliasInvalid": ec.BindingAliasInvalid(
@@ -74,6 +77,8 @@ def samples() -> dict[str, Exception]:
             "target": "a1", "now": None}]),
         "ParticipantOverrideInvalid": ec.ParticipantOverrideInvalid(
             "undeclared", "调的不是场景声明的参与者 × 服务", label="p-x-svc"),
+        "ExecConfigComboUnusable": ec.ExecConfigComboUnusable(
+            77, "svc", 9, "missing", "配置名"),
     }
 
 
@@ -112,8 +117,8 @@ def test_every_face_handles_every_context_error():
 
 
 def test_shape_function_covers_exactly_the_six():
-    """六类各给出码与状态(配置 404,其余 409);绑定失效的码取自异常
-    自身;六类之外不认;明细键与此前逐面手写的相同。"""
+    """七类各给出码与状态(配置 404,其余 409);绑定失效的码取自异常
+    自身;七类之外不认;明细键与此前逐面手写的相同。"""
     codes = set()
     for name, e in samples().items():
         shape = context_error_of(e)
@@ -124,7 +129,8 @@ def test_shape_function_covers_exactly_the_six():
     assert context_error_of(ValueError("不是领域错误")) is None
     assert codes == {"exec_config_not_found", "binding_code_from_exception",
                      "identity_combo_missing", "participant_label_conflict",
-                     "participant_binding_stale", "participant_override_invalid"}
+                     "participant_binding_stale", "participant_override_invalid",
+                     "exec_config_combo_unusable"}
     # 明细键:界面据它们定位到要修的那一条
     assert context_error_of(samples()["ComboMissing"]).extra == {"comboId": 9}
     assert context_error_of(samples()["ParticipantLabelClash"]).extra == {
@@ -133,6 +139,8 @@ def test_shape_function_covers_exactly_the_six():
         "service": "svc", "alias": "a1"}
     assert context_error_of(samples()["ParticipantOverrideInvalid"]).extra == {
         "reason": "undeclared", "label": "p-x-svc"}
+    assert context_error_of(samples()["ExecConfigComboUnusable"]).extra == {
+        "service": "svc", "comboId": 9, "reason": "missing"}
 
 
 def _shape_calls(fn) -> list[ast.Call]:
@@ -222,8 +230,8 @@ async def test_preview_face_envelope_is_the_shape(monkeypatch):
 
 
 async def test_token_face_degrades_three_and_raises_the_rest(monkeypatch):
-    """三类降级成空表(不抢在范围闸之前报,派发段收口);三类参与者错误
-    409 同码带明细。"""
+    """四类配置装载面的错降级成空表(不抢在范围闸之前报,派发段收口);三类
+    参与者错误 409 同码带明细。"""
     for name, exc in samples().items():
         if name in TOKEN_DEGRADED:
             assert await _token_face(monkeypatch, exc) == {}, name

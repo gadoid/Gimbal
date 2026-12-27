@@ -22,6 +22,14 @@
 
 引用中的组合不可直接删除(§5.1;删除保护在服务层 409
 ``account_combo_in_use``,引用统计直接查方案显式列,不扫 payload)。
+
+**两代组合同表**(第四步第一片,2026-12-27;台账 §3.177):``kind`` 区分 ——
+
+* ``service_alias``(原有组合):上面的形状,一条一服务,只挂运行方案外键;
+* ``participant``(参与者组合):一个系统、每个基础服务一条
+  ``payload.entries[i].participants = {参与者键: 身份条目名}``,只给执行配置
+  条目引用(`systems[].comboRef`),**不可**绑到运行方案、不参与「默认组合」
+  预选。存量行升级后一律原有组合;两代并存,列表靠 ``kind`` 分清。
 """
 from __future__ import annotations
 
@@ -30,6 +38,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     ForeignKey,
     Index,
     Integer,
@@ -44,6 +53,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..core.db import Base
 from ._types import JsonVar, UtcDateTime
 
+#: 原有组合(服务 → 身份条目,一条一服务;运行方案可绑)
+KIND_SERVICE_ALIAS = "service_alias"
+#: 参与者组合(每个基础服务一条参与者映射;只给执行配置条目引用)
+KIND_PARTICIPANT = "participant"
+#: ``kind`` 的合法取值(迁移 0083 的 CHECK 与此同源)
+COMBO_KINDS = (KIND_SERVICE_ALIAS, KIND_PARTICIPANT)
+
 
 class AccountCombo(Base):
     __tablename__ = "account_combos"
@@ -56,7 +72,13 @@ class AccountCombo(Base):
         # 每项目至多一个默认组合(「推荐默认」:预选不自动写)
         Index("uq_account_combos_default", "project_id", unique=True,
               postgresql_where=text("is_default")),
+        CheckConstraint(
+            "kind IN ('service_alias', 'participant')",
+            name="ck_account_combos_kind"),
     )
+
+    KIND_SERVICE_ALIAS = KIND_SERVICE_ALIAS
+    KIND_PARTICIPANT = KIND_PARTICIPANT
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # 真实容器归属(§5:NOT NULL FK;不加 ON DELETE —— 项目删除先过
@@ -72,6 +94,10 @@ class AccountCombo(Base):
     # 组合自身新增码只留形状/重复类(account_combo_entry_invalid)。
     payload: Mapped[dict[str, Any]] = mapped_column(
         JsonVar, nullable=False, default=dict)
+    # 两代组合(0083):service_alias / participant;存量行一律原有组合
+    kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=KIND_SERVICE_ALIAS,
+        server_default=text(f"'{KIND_SERVICE_ALIAS}'"))
     # 仅条目变化 +1;溯源用(执行快照与订阅指纹记录 id+name+revision)
     revision: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, server_default=text("1"))

@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.db_errors import constraint_name
 from ..core.timeutil import ensure_aware
 from ..models.composer_data_set import ComposerDataSet
 from ..models.composer_run_scheme import ComposerRunScheme
@@ -179,12 +180,11 @@ def _integrity_conflict_code(e: IntegrityError) -> str:
     不止场景 PK 一个来源 —— 条目名唯一(service_identities)按
     约束名分派回 auth_draft 家族码(路由侧既有 409 映射,「同名直接
     引用」语义一致),其余保守回落 scenario_id_exists(旧行为;FK
-    竞态等罕见面宁 409 不 500)。
+    竞态等罕见面宁 409 不 500)。约束名经 ``core.db_errors.constraint_name``
+    取(台账 §3.178):这套驱动下此前恒取到空串,条目名竞态一律落回
+    「场景 ID 已存在」。
     """
-    orig = getattr(e, "orig", None)
-    name = str(getattr(orig, "constraint_name", "")
-               or getattr(getattr(orig, "diag", None),
-                          "constraint_name", "") or "")
+    name = constraint_name(e)
     if "service_identities" in name or "alias_name" in name:
         return "auth_draft_alias_taken"
     return "scenario_id_exists"

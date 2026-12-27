@@ -307,5 +307,6 @@ async def freeze_graph(
             env_snapshot=(ctx.env.snapshot() if ctx.env is not None else {}),
             accounts=accounts, row_bindings=[], addresses=addresses,
             carry_ctx=carry_ctx, carry_overrides=overrides,
-            carry_removals=removals, cred_project_id=cred_project_id))
+            carry_removals=removals, cred_project_id=cred_project_id,
+            exec_combo_refs=_es.combo_refs_snapshot(ctx.exec_cfg)))
     return _es.graph_snapshot(units)

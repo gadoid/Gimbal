@@ -38,6 +38,13 @@
 预览只展示);声明的标签与登记条目同名直接抛 ``ParticipantLabelClash``
 —— 那个名字无从判断是哪一个,下游任何一种猜法都可能跑成别人的身份。
 
+引用组合(第四步第一片,台账 §3.177):配置条目可以引用参与者组合、只存
+差异,``load_choice`` 装载时已展开成 ``participants`` —— 这里不吃「引用」
+这个概念,解析链一行不动。本模块只补两处:缺口行上点名孤立差异
+(``reason: override_orphaned``)与 ``resourceVersion`` 追加组合修订;组合
+用不了由装载面抛 ``ExecConfigComboUnusable``,映射同在
+:func:`context_error_of`。
+
 请求级的临时调整(第三步第三片,台账 §3.152;Q05):一次发起把某个
 「参与者 × 服务」临时指到另一个身份条目(``participant_overrides``),
 在 ④b 并进参与者映射 —— 之后没有分叉:取用、圈定、令牌范围比的都是并
@@ -79,7 +86,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import participants
 from .account_combo import combo_base, pad_bindings
 from .env_chain import EnvChoice, EnvMixed, resolve_execution_tag
-from .exec_config import ExecConfigChoice, ExecConfigNotFound, load_choice
+from .exec_config import (
+    ExecConfigChoice,
+    ExecConfigComboUnusable,
+    ExecConfigNotFound,
+    load_choice,
+)
 from .scenario_store import definition_from_payload, steps_from_payload
 from .service_aliases import (
     BindingAliasInvalid,
@@ -97,6 +109,7 @@ __all__ = [
     "ContextErrorShape",
     "EffectiveContext",
     "ExecChoiceCache",
+    "ExecConfigComboUnusable",
     "ParticipantBindingStale",
     "ParticipantLabelClash",
     "ParticipantOverrideInvalid",
@@ -176,15 +189,15 @@ class ContextErrorShape:
     extra: dict
 
 
-#: 解析器会抛的六类领域错误(各面 ``except`` 这一个元组,再交
+#: 解析器会抛的七类领域错误(各面 ``except`` 这一个元组,再交
 #: :func:`context_error_of` 认形状;别的异常照旧各自处理)
 CONTEXT_ERRORS = (ExecConfigNotFound, BindingAliasInvalid, ComboMissing,
                   ParticipantLabelClash, ParticipantBindingStale,
-                  ParticipantOverrideInvalid)
+                  ParticipantOverrideInvalid, ExecConfigComboUnusable)
 
 
 def context_error_of(e: Exception) -> ContextErrorShape | None:
-    """六类领域错误 → 对外形状;不是这六类 → None。
+    """七类领域错误 → 对外形状;不是这七类 → None。
 
     状态码是各面一直以来的口径:配置行用不了 404(「没找到 / 无权」),
     其余都是「这份配置 / 调整现在跑不了」的 409(请求形状的错在各面入
@@ -199,6 +212,13 @@ def context_error_of(e: Exception) -> ContextErrorShape | None:
     if isinstance(e, ComboMissing):
         return ContextErrorShape(
             "identity_combo_missing", str(e), 409, {"comboId": e.combo_id})
+    if isinstance(e, ExecConfigComboUnusable):
+        # 引用的参与者组合用不了(第四步第一片):坐标三件 —— 哪个服务的
+        # 条目、引用的哪份组合、为什么(missing / kind)
+        return ContextErrorShape(
+            "exec_config_combo_unusable", str(e), 409,
+            {"service": e.service, "comboId": e.combo_id,
+             "reason": e.reason})
     if isinstance(e, ParticipantLabelClash):
         return ContextErrorShape(
             "participant_label_conflict", str(e), 409, {"labels": e.labels})
@@ -241,7 +261,8 @@ class EffectiveContext:
     # 参与者(映射来源第一步):**生效**映射 —— 被步骤引用的声明标签 →
     # 映射到的条目(已并进 slot_map;第八份评审 P2-01:配置行里整份映射
     # 不在这里,没人引用的标签不算生效映射)与缺口(步骤引用了却没有
-    # 映射的标签,契约形状 [{key, display, service, label}])
+    # 映射的标签,契约形状 [{key, display, service, label}];孤立差异造成的
+    # 那一格另带 reason: override_orphaned)
     participant_map: dict[str, str] = field(default_factory=dict)
     participant_gaps: list[dict] = field(default_factory=list)
     # 请求级的临时调整(第三步第三片,Q05):**生效**的那些 —— 标签 →
@@ -258,14 +279,20 @@ class EffectiveContext:
     # 场景所属项目的默认行。预检结果、生效预览与执行快照原样回传
     exec_config_source: str | None = None
     combo_version: tuple[int, int] | None = None
+    # 生效配置条目引用到的参与者组合 (id, revision)(第四步第一片;按 id
+    # 排序去重):进 resourceVersion —— 预检到发起之间组合变过,按现有机制
+    # 409 run_resources_changed 重新确认;历史执行靠快照
+    exec_combo_versions: tuple[tuple[int, int], ...] = ()
 
     @property
     def resource_version(self) -> str:
-        """预检和派发从装配实际消费的行取版本。无配置也有版本，防新增默认行。"""
+        """预检和派发从装配实际消费的行取版本。无配置也有版本，防新增默认行。
+        配置引用了参与者组合的在末尾逐份追加 ``+c{id}.{revision}``。"""
         cfg = self.exec_cfg
         config = f"{cfg.config_id}.{cfg.revision}" if cfg else "-"
         combo = ".".join(map(str, self.combo_version)) if self.combo_version else "-"
-        return f"{config}/{combo}"
+        refs = "".join(f"+c{i}.{r}" for i, r in self.exec_combo_versions)
+        return f"{config}/{combo}{refs}"
 
 
 def scheme_pinned_exec_config(scheme) -> int | None:
@@ -380,7 +407,30 @@ async def _resolve_participants(
          "service": declared[label][2], "label": label,
          "identity": over[label], "originalIdentity": originals[label]}
         for label in sorted(over)]
-    return effective, participants.gaps_for(declared, referenced, mapping), rows
+    gaps = participants.gaps_for(declared, referenced, mapping)
+    # 孤立差异点名(第四步第一片):缺口的这一格,配置里恰好有一份因组合删掉
+    # 该参与者而失效的覆盖 —— ``reason`` 标出来(界面据此指去组合或改配置)。
+    # 临时调整顶上的那一格不在缺口里,不用管。位置按「参与者键 × 基础服务」
+    # 对:场景声明的服务键可以是别名式的(别名 = 登记条目,基础服务才是配置
+    # 条目的服务),缺口行的服务键折到基础服务再比(评审一轮)
+    orphans = _orphan_positions(exec_cfg)
+    for g in gaps:
+        if (g["key"], bases.get(g["service"], g["service"])) in orphans:
+            g["reason"] = "override_orphaned"
+    return effective, gaps, rows
+
+
+def _orphan_positions(
+    exec_cfg: ExecConfigChoice | None,
+) -> set[tuple[str, str]]:
+    """生效配置里孤立差异的位置 ``(参与者键, 基础服务)``(``combo_refs`` 里
+    每个服务各自的那几个键;没有引用 = 空集)。调用方把缺口行的声明服务键
+    折到基础服务再来比(配置条目的服务键本来就是基础服务)。"""
+    if exec_cfg is None:
+        return set()
+    return {(key, service)
+            for service, info in exec_cfg.combo_refs.items()
+            for key in info.orphans}
 
 
 class ExecChoiceCache:
@@ -626,6 +676,8 @@ async def resolve_effective_context(
         credential_source_invalid=source_invalid,
         participant_map=participant_map, participant_gaps=participant_gaps,
         exec_config_source=exec_source, combo_version=combo_version,
+        exec_combo_versions=(exec_cfg.combo_versions
+                             if exec_cfg is not None else ()),
         participant_overrides={
             row["label"]: row["identity"] for row in participant_rows},
         participant_override_rows=participant_rows)

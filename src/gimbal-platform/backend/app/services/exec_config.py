@@ -31,11 +31,21 @@
 所属项目为目标项目(显式 = 本人个人行或当前项目行,缺省 = 项目默认);
 项目 Token 只能显式选当前项目的配置(受其 scope 与边界约束),缺省
 取项目默认;graph 显式携带由调用方 409 ``exec_config_unsupported``,
-各单元按单元场景所属项目取项目默认;临时调用无项目,只能显式选
-发起主体本人的个人配置,没有默认层。
+  各单元按单元场景所属项目取项目默认;临时调用无项目,只能显式选
+  发起主体本人的个人配置,没有默认层。
+
+引用模式(第四步第一片,2026-12-27;台账 §3.177):项目配置的服务条目可以
+不直接写参与者映射,而是引用一份**参与者组合**(``systems[].mode =
+"reference"`` + ``comboRef`` + ``overrides``,解析稿 §1.1)。装载时展开一次
+(:func:`expand_combo_refs`)—— 下游(解析链 ``_resolve_participants``、令牌
+范围、预览)拿到的 ``participants`` 已经是「组合的映射 ∪ 有效覆盖」,不改。
+引用跟随**最新修订**:修订号随选择带出(``combo_refs``),进 ``resourceVersion``
+与订阅指纹。
 """
 from __future__ import annotations
 
+import dataclasses
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,6 +63,46 @@ class ExecConfigNotFound(LookupError):
     def __init__(self, config_id: int, message: str | None = None) -> None:
         super().__init__(message or f"exec config not found: {config_id}")
         self.config_id = config_id
+
+
+class ExecConfigComboUnusable(Exception):
+    """执行配置条目引用的参与者组合用不了(第四步第一片):已不存在
+    (``missing``)、不属于配置所在的项目(``scope`` —— 写面闸只管保存那一刻,
+    行的内容被别的路径带到别的项目之后,装载不去解析别项目的组合),或不再是
+    参与者组合(``kind`` —— 库里直接改的)。**不降级**成直接配置 —— 那会
+    静默少掉这一格的身份;留着孤立覆盖顶上更不行。预检 ``contextError`` /
+    派发与生效预览 409 ``exec_config_combo_unusable``,带 ``service`` /
+    ``comboId`` / ``reason``。"""
+
+    def __init__(self, config_id: int, service: str, combo_id: int,
+                 reason: str, config_name: str = "") -> None:
+        what = ("已不存在" if reason == "missing"
+                else "不属于这套配置所在的项目" if reason == "scope"
+                else "已不是参与者组合")
+        super().__init__(
+            f"执行配置「{config_name}」(#{config_id})在服务 {service} 上引用的"
+            f"参与者组合 #{combo_id} {what}:请把该条目改回直接配置,"
+            f"或改引用其他参与者组合")
+        self.config_id = config_id
+        self.service = service
+        self.combo_id = combo_id
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class ComboRefInfo:
+    """引用条目展开后的样子(``ExecConfigChoice.combo_refs``:服务 → 本对象):
+    引用的是哪份组合、哪一版(``combo_id`` / ``name`` / ``revision``),组合在
+    该服务上的参与者映射(``inherited``),并进去的覆盖(``overrides``),与
+    **孤立差异**(``orphans``:组合里已经没有这个参与者,配置里对它的覆盖
+    还在 —— 不并进生效映射,那一格按缺口报 ``override_orphaned``)。"""
+
+    combo_id: int
+    name: str
+    revision: int
+    inherited: dict[str, str]
+    overrides: dict[str, str]
+    orphans: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -98,6 +148,22 @@ class ExecConfigChoice:
     # 用它核对「这一行确实属于当前项目」—— 显式选到别的项目的行照旧拒,
     # 不因为行内容已经在缓存里就放过去。
     project_id: int | None = None
+    # 引用模式的条目(第四步第一片):目录服务名 → (组合 id, 覆盖)。
+    # ``choice_of_row`` 的机械投影(行里写了什么);生效映射由
+    # :func:`expand_combo_refs` 在装载时展开进 ``participants``
+    references: dict[str, tuple[int, dict[str, str]]] = field(
+        default_factory=dict)
+    # 展开结果(目录服务名 → ComboRefInfo):只有经 :func:`load_choice` 装载的
+    # 选择才有;修订号随这一份带出,``resourceVersion`` 与订阅指纹据此跟随
+    # 组合的最新修订
+    combo_refs: dict[str, ComboRefInfo] = field(default_factory=dict)
+
+    @property
+    def combo_versions(self) -> tuple[tuple[int, int], ...]:
+        """引用到的组合 ``(id, revision)``,按 id 排序去重(两份条目可以引用
+        同一份组合)—— ``resourceVersion`` 与指纹块 ``combos`` 同出这一份。"""
+        return tuple(sorted(
+            {(i.combo_id, int(i.revision)) for i in self.combo_refs.values()}))
 
 
 EMPTY_CHOICE = ExecConfigChoice(
@@ -188,15 +254,33 @@ def _flatten(systems: Any) -> tuple[dict[str, str],
     return bindings, carries, removals, frozenset(circled), participants
 
 
+def _references_of(
+    systems: Any,
+) -> dict[str, tuple[int, dict[str, str]]]:
+    """payload systems 里引用模式的条目 → {服务: (组合 id, 覆盖)}(机械投影:
+    ``mode = reference`` 且带整数 ``comboRef`` 才算;覆盖的值须是非空串)。"""
+    out: dict[str, tuple[int, dict[str, str]]] = {}
+    for s in systems or []:
+        if not (isinstance(s, dict) and s.get("mode") == "reference"
+                and isinstance(s.get("comboRef"), int)):
+            continue
+        overrides = {
+            str(k): str(v) for k, v in (s.get("overrides") or {}).items()
+            if isinstance(k, str) and k and isinstance(v, str) and v}
+        out[str(s.get("service") or "")] = (s["comboRef"], overrides)
+    return out
+
+
 def choice_of_row(row: ExecConfig, *, explicit: bool) -> ExecConfigChoice:
-    bindings, carries, removals, circled, participants = _flatten(
-        (row.payload or {}).get("systems"))
+    systems = (row.payload or {}).get("systems")
+    bindings, carries, removals, circled, participants = _flatten(systems)
     # getattr:造出来的行(SimpleNamespace)可能没有修订号列
     _rev = getattr(row, "revision", None)
     return ExecConfigChoice(
         config_id=row.id, name=row.name, is_default=row.is_default,
         explicit=explicit, bindings=bindings, carry_overrides=carries,
         carry_removals=removals, circled=circled, participants=participants,
+        references=_references_of(systems),
         # getattr:测试与部分调用面用 SimpleNamespace 造行,没有归属列时按项目行
         scope=("personal" if getattr(row, "principal_id", None) is not None
                else "project"),
@@ -274,11 +358,78 @@ async def load_choice(
     """§11.2 单选解析(执行与预览同源):显式 → 本人个人行或当前项目
     行(归属错误/不存在/无 use 权限 → :class:`ExecConfigNotFound`,
     调用方 404,不降级);未显式 → 项目默认行(explicit=False);
-    无项目默认行 / 无项目语境 → None(零配置,显式传参才吃)。"""
+    无项目默认行 / 无项目语境 → None(零配置,显式传参才吃)。
+    行里带引用模式的条目时接着展开(:func:`expand_combo_refs`;组合用不了
+    抛 :class:`ExecConfigComboUnusable`,不降级)。"""
     row = await resolve_config_row(db, user_id, project_id, config_id)
     if row is None:
         return None
-    return choice_of_row(row, explicit=config_id is not None)
+    choice = choice_of_row(row, explicit=config_id is not None)
+    if not choice.references:
+        return choice
+    return await expand_combo_refs(db, choice)
+
+
+async def expand_combo_refs(
+    db: AsyncSession, choice: ExecConfigChoice,
+) -> ExecConfigChoice:
+    """引用条目展开(装载时做一次;派发内的装载缓存缓存的就是展开后的
+    内容 —— 一次派发里每份组合只读这一遍,逐单元各读的话管理员恰好在两个
+    单元之间改了组合,拼出来的就是两版)。
+
+    * 生效映射 = 组合在该服务上的参与者映射 ∪ 有效覆盖
+      (:func:`account_combo.resolve_reference`),并进 ``participants``;孤立
+      差异**不并**:那一格没有映射 → 解析链按缺口报,``reason`` 点名
+      ``override_orphaned``(失败关闭:不拿覆盖值顶上)。
+    * 圈定:配置已经圈了身份(``circled`` 非空 = 白名单生效)时,继承与覆盖到
+      的条目视同圈定 —— 引用条目没法把继承来的条目逐个写进 ``aliases``,
+      不并入的话白名单一生效它们全被 ``identity_not_circled`` 拦住;没圈过
+      (空集)**不**因为引用而打开白名单(与等价的直接配置同一行为)。
+    * 组合已不存在 / 不属于配置所在的项目 / 不再是参与者组合 →
+      :class:`ExecConfigComboUnusable`(读面同样核「同项目」:写面闸只管保存
+      那一刻,行被别的路径挪了项目之后,装载不得去解析别项目的组合 —— 那是
+      越区的身份映射)。
+    """
+    from ..models.account_combo import KIND_PARTICIPANT
+    from .account_combo import (
+        kind_of,
+        load_participant_combos,
+        resolve_reference,
+    )
+
+    combos = await load_participant_combos(
+        db, [combo_id for combo_id, _o in choice.references.values()])
+    participants = dict(choice.participants)
+    infos: dict[str, ComboRefInfo] = {}
+    # 白名单生效与否看行自己圈的集(引用并入之前的那一份)
+    circled = set(choice.circled)
+    for service, (combo_id, overrides) in sorted(choice.references.items()):
+        combo = combos.get(combo_id)
+        if combo is None:
+            raise ExecConfigComboUnusable(
+                choice.config_id, service, combo_id, "missing", choice.name)
+        if combo.project_id != choice.project_id:
+            raise ExecConfigComboUnusable(
+                choice.config_id, service, combo_id, "scope", choice.name)
+        if kind_of(combo) != KIND_PARTICIPANT:
+            raise ExecConfigComboUnusable(
+                choice.config_id, service, combo_id, "kind", choice.name)
+        resolved = resolve_reference(combo, service, overrides)
+        merged = resolved.merged
+        if merged:
+            participants[service] = merged
+        else:
+            participants.pop(service, None)
+        if circled:
+            circled.update(merged.values())
+        infos[service] = ComboRefInfo(
+            combo_id=combo.id, name=combo.name,
+            revision=int(combo.revision or 1),
+            inherited=resolved.inherited, overrides=resolved.overrides,
+            orphans=resolved.orphans)
+    return dataclasses.replace(
+        choice, participants=participants, circled=frozenset(circled),
+        combo_refs=infos)
 
 
 def execution_projection(row: ExecConfig) -> dict:
@@ -314,6 +465,15 @@ def execution_projection(row: ExecConfig) -> dict:
             if isinstance(k, str) and k and isinstance(v, str) and v}
         if _pm:
             systems[-1]["participants"] = dict(sorted(_pm.items()))
+        # 引用模式的条目(第四步第一片):mode / comboRef / overrides 进投影 ——
+        # 同样只在引用时带键,存量配置的投影逐字节不变。组合那一版不在这里:
+        # 指纹块另带 combos(:func:`choice_fingerprint_block`)
+        if s.get("mode") == "reference" and isinstance(s.get("comboRef"), int):
+            systems[-1]["mode"] = "reference"
+            systems[-1]["comboRef"] = s["comboRef"]
+            systems[-1]["overrides"] = dict(sorted(
+                (str(k), str(v)) for k, v in (s.get("overrides") or {}).items()
+                if isinstance(k, str) and k and isinstance(v, str) and v))
     return {"systems": systems}
 
 
@@ -323,9 +483,17 @@ def choice_fingerprint_block(choice: ExecConfigChoice) -> dict:
     设默认不推进版本、订阅不被迫重新确认。入参是摊平后的选择:修订号与
     投影随行带出(同一次读行),订阅确认摘要 / 确认提交 / 派发前 / 收口
     重算四个面都从 ``integration_context.SubscriptionContext.block`` 取
-    这一块,不另读行。"""
-    return {"revision": int(choice.revision or 0),
-            "projection": choice.projection}
+    这一块,不另读行。
+
+    引用了参与者组合的选择另带 ``combos: [{id, revision}]``(第四步第一片):
+    组合改了、配置没动,订阅也要重新确认。没有引用**不带这个键** ——
+    存量订阅的指纹逐字节不变。"""
+    block: dict = {"revision": int(choice.revision or 0),
+                   "projection": choice.projection}
+    if choice.combo_versions:
+        block["combos"] = [{"id": cid, "revision": rev}
+                           for cid, rev in choice.combo_versions]
+    return block
 
 
 class ExecConfigRevisionConflict(Exception):
@@ -343,13 +511,19 @@ class ExecConfigRevisionConflict(Exception):
 
 async def update_content_with_cas(
     db: AsyncSession, config_id: int, *, expected_revision: int,
-    values: dict,
+    values: dict, before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> ExecConfig:
     """ExecConfig 内容写面的**统一服务**(计划切片 2):payload、
     name 等写点全部经此 —— 同一 UPDATE 按 ``expected_revision`` 匹配
     (过期 → :class:`ExecConfigRevisionConflict`),revision 由触发器
     推进、UPDATE 语句不自行写;RETURNING 取回新版本。名冲突
-    (IntegrityError)回滚后向上抛,调用方映射 409。"""
+    (IntegrityError)回滚后向上抛,调用方映射 409。
+
+    ``before_commit`` = 与这次内容**同一事务**落库的收尾(第四步第一片:
+    PATCH 带引用模式的条目时重写关联表 ``exec_config_combo_refs``):排在
+    CAS 匹配、取回这一版之后,提交之前 —— 内容与引用要么都在、要么都不在
+    (IntegrityError 与既有的路相同:回滚后向上抛;别的异常随请求结束时的
+    会话收口回滚)。None = 没有。"""
     from sqlalchemy import update as _update
 
     stmt = (_update(ExecConfig)
@@ -374,6 +548,8 @@ async def update_content_with_cas(
         row = (await db.execute(
             select(ExecConfig).where(ExecConfig.id == config_id)
             .execution_options(populate_existing=True))).scalar_one()
+        if before_commit is not None:
+            await before_commit()
         await db.commit()
     except ExecConfigRevisionConflict:
         raise

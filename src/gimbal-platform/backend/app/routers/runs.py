@@ -288,12 +288,13 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
     比对的与派发装载的是同一份解析;返回的表由派发段核对(第七份评审
     P1-03),两次不一致 → 409 exec_config_changed。
 
-    解析里的领域错误:撞名 / 绑定失效 → 409 同码,在范围闸之前报;执行
-    配置不可加载、绑定别名失效、组合缺失 → **不抢在范围闸之前报**,
-    当作空表(没有可比对的身份)继续 —— 派发段会以同一个错误拒
-    (404 exec_config_not_found / 409 同码),装载不会发生;空表也在核对
-    之列,两次之间配置变出来的换用同样会被 409 拦下。"""
-    from ..services.exec_config import ExecConfigNotFound
+    解析里的领域错误:撞名 / 绑定失效 / 临时调整不合法 → 409 同码,在范围闸
+    之前报;执行配置不可加载、绑定别名失效、组合缺失、配置引用的参与者组合
+    用不了(第四步第一片)→ **不抢在范围闸之前报**,当作空表(没有可比对的
+    身份)继续 —— 派发段会以同一个错误拒(404 exec_config_not_found / 409
+    同码),装载不会发生;空表也在核对之列,两次之间配置变出来的换用
+    同样会被 409 拦下。"""
+    from ..services.exec_config import ExecConfigComboUnusable, ExecConfigNotFound
     from ..services.execution_context import (
         CONTEXT_ERRORS,
         ComboMissing,
@@ -316,9 +317,10 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
                 getattr(_tok, "project_id", None)
                 if getattr(_tok, "kind", None) == "project" else None),
             credential_source=getattr(body, "credential_source", None))
-    except (ExecConfigNotFound, BindingAliasInvalid, ComboMissing):
-        # 这三类在这里降级成空表(派发段按自己的口径收口,这里不抢先报)——
-        # 降级集合照旧;下面两类是场景声明本身的毛病,409 带明细
+    except (ExecConfigNotFound, BindingAliasInvalid, ComboMissing,
+            ExecConfigComboUnusable):
+        # 这四类在这里降级成空表(派发段按自己的口径收口,这里不抢先报)——
+        # 都是配置装载面的错;下面几类是场景声明 / 请求本身的毛病,409 带明细
         return {}
     except CONTEXT_ERRORS as e:
         shape = context_error_of(e)
@@ -780,12 +782,16 @@ async def _preview_response(db: DbSession, *, user, scen, ctx,
     # 谁定(source:exec_config = 生效执行配置行的映射 / request_override =
     # 本次请求的临时调整;缺口为 null)、调整前执行配置里的原条目
     # (originalIdentity,只有调整过的行带;null = 原来是缺口)、这一格实际
-    # 取到的账户(account;取不到为 null —— 缺口或所选池里没有)。
+    # 取到的账户(account;取不到为 null —— 缺口或所选池里没有)。第四步
+    # 第一片:孤立差异造成的缺口行另带 reason(override_orphaned;预检的
+    # participantGaps 同款),没有这个原因的行不带这个键。
     _defn = definition_from_payload(scen.payload or {})
     _declared = participants_svc.resolve_labels(_defn)
     _locations = participants_svc.ref_locations(_defn)
     _originals = {row["label"]: row["originalIdentity"]
                   for row in ctx.participant_override_rows}
+    _gap_reason = {g["label"]: g["reason"] for g in ctx.participant_gaps
+                   if g.get("reason")}
     _refs = set(ctx.auth_aliases)
     _participants = []
     for label, (key, display, service) in sorted(_declared.items()):
@@ -808,6 +814,8 @@ async def _preview_response(db: DbSession, *, user, scen, ctx,
                         if _auth.get("bindingId") in _names else None)}
         if label in _originals:
             _row["originalIdentity"] = _originals[label]
+        if label in _gap_reason:
+            _row["reason"] = _gap_reason[label]
         _participants.append(_row)
     if _participants:
         out["participants"] = _participants

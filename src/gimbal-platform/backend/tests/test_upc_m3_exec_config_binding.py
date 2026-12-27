@@ -352,6 +352,94 @@ async def test_binding_lifecycle_pause_and_reconfirm(
     assert (await _inst(tid, uid2)).state == "idle"
 
 
+async def test_bound_config_follows_the_combo_and_refuses_an_unusable_combo(
+        client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
+    """绑定的**项目**配置引用参与者组合(第四步第一片,台账 §3.177):订阅指纹
+    带组合的版本 —— 组合改了、配置没动,派发暂停 template_changed,重确认后
+    恢复;组合不再是参与者组合(库里直接改的),派发同样暂停,重确认 409
+    ``exec_config_combo_unusable``(订阅上下文里那一次二次装载不给它从处理器
+    里抛出去)。"""
+    from tests.conftest import seed_identity_fixture
+
+    plate_mock.fulls.update(FULLS)
+    owner = await register_and_login(client, "ec_c1", "pw123456")
+    u2 = await register_and_login(client, "ec_c2", "pw123456")
+    tid = await _mk_normal_tid(client, owner, "sc-ecc", {"jira": "1.0#1"},
+                               owner="ec_c1", member="ec_c2")
+    pid = await _normal_pid("np-sc-ecc")
+    uid1 = await _user_id("ec_c1")
+    uid2 = await _user_id("ec_c2")
+    # 参与者组合(jira-svc 上一个登记条目)+ 引用它的项目配置
+    async with db_module.SessionLocal() as s:
+        await seed_identity_fixture(
+            s, alias="ecc-ref", username="ecc-ref", password="pw123456",
+            service="jira-svc", owner_id=uid1, is_default=True)
+    combo = (await client.post(f"/api/projects/{pid}/account-combos",
+                               headers=owner, json={
+        "name": "标准组", "kind": "participant",
+        "entries": [{"service": "jira-svc",
+                     "participants": {"maker": "ecc-ref"}}]})).json()
+    cfg = (await client.post(f"/api/projects/{pid}/exec-configs",
+                             headers=owner, json={
+        "name": "引用组合",
+        "systems": [{"service": "jira-svc", "mode": "reference",
+                     "comboRef": combo["id"]}]})).json()
+    r, p = await _subscribe_with(client, u2, tid, cfg["id"])
+    assert r.status_code == 200, r.text
+    # 引用组合的配置照常派发
+    await _manual_run(client, u2, tid, monkeypatch)
+    assert (await _inst(tid, uid2)).state == "idle"
+
+    # 组合改了修订(配置没动):未重确认先派发 → 暂停 template_changed
+    r = await client.patch(
+        f"/api/projects/{pid}/account-combos/{combo['id']}", headers=owner,
+        json={"entries": [{"service": "jira-svc", "participants": {
+            "maker": "ecc-ref", "auditor": "ecc-ref"}}]})
+    assert r.status_code == 200 and r.json()["revision"] == 2, r.text
+    assert (await client.get(
+        f"/api/projects/{pid}/exec-configs/{cfg['id']}", headers=owner
+    )).json()["revision"] == cfg["revision"], "配置自己没动"
+    await _manual_run(client, u2, tid, monkeypatch)
+    sub = await _inst(tid, uid2)
+    assert (sub.state, sub.paused_reason) == ("paused", "template_changed")
+
+    # 重确认:指纹已经变了(组合版本在指纹里),确认后恢复
+    s2 = (await client.get(
+        f"/api/integration/tasks/{tid}/subscription-summary",
+        headers=u2)).json()
+    assert s2["fingerprint"] != p["fingerprint"]
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe",
+        headers=u2, json={"confirmation": s2["confirmation"],
+                          "expectedFingerprint": s2["fingerprint"]})
+    assert r.status_code == 200, r.text
+    await _manual_run(client, u2, tid, monkeypatch)
+    assert (await _inst(tid, uid2)).state == "idle"
+
+    # 组合不再是参与者组合:派发暂停;重确认被拒,同码带坐标
+    async with db_module.SessionLocal() as db:
+        await db.execute(text(
+            "UPDATE account_combos SET kind = 'service_alias' WHERE id = :c"),
+            {"c": combo["id"]})
+        await db.commit()
+    await _manual_run(client, u2, tid, monkeypatch)
+    assert (await _inst(tid, uid2)).state == "paused"
+    # 摘要与预览照常渲染(与其余上下文错误同口径:确认提交时再按码拒);
+    # 拒在确认提交面 —— 先于指纹比对
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscription/preview",
+        headers=u2, json=s2["confirmation"])
+    assert r.status_code == 200, r.text
+    r = await client.post(
+        f"/api/integration/tasks/{tid}/subscribe",
+        headers=u2, json={"confirmation": s2["confirmation"],
+                          "expectedFingerprint": s2["fingerprint"]})
+    assert r.status_code == 409, r.text
+    det = r.json()["detail"]
+    assert det["code"] == "exec_config_combo_unusable", r.text
+    assert det["service"] == "jira-svc" and det["comboId"] == combo["id"]
+
+
 async def test_default_drift_rebind_audit_delete_guard(
         client, plate_mock, monkeypatch):  # noqa: F811 — 夹具参数遮蔽(consent_fixes 同款)
     """未绑定默认漂移暂停 / 重绑审计 / 删除闸 / 设默认不迫重确认。"""

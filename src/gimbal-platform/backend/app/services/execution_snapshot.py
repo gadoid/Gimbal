@@ -218,6 +218,18 @@ def effective_config_id(exec_cfg, fallback: int | None = None) -> int | None:
     return (getattr(exec_cfg, "config_id", None) or None) or (fallback or None)
 
 
+def combo_refs_snapshot(exec_cfg) -> list[dict]:
+    """生效配置条目引用到的参与者组合 ``[{service, comboId, revision}]``
+    (按服务排序;没有引用 = 空表,快照与配方都不带这个键)。与修订号 / 投影
+    同出装载时那一次读行(``ExecConfigChoice.combo_refs``)—— 重跑回放不
+    回查组合,追溯说明的是「当时按哪一版解析的」。"""
+    infos = getattr(exec_cfg, "combo_refs", None) or {}
+    return [
+        {"service": service, "comboId": info.combo_id,
+         "revision": int(info.revision)}
+        for service, info in sorted(infos.items())]
+
+
 def cases_snapshot(*, scheme, exec_config_id: int | None,
                    exec_revision: int | None, exec_projection: dict | None,
                    exec_source: str | None,
@@ -230,7 +242,8 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
                    kind: str = "cases", ref: str | None = None,
                    definition: dict | None = None,
                    project_id: int | None = None,
-                   participant_overrides: list[dict] | None = None) -> dict:
+                   participant_overrides: list[dict] | None = None,
+                   exec_combo_refs: list[dict] | None = None) -> dict:
     """库场景链的快照(纯装配;每一项都是派发时已经算好的那一份)。编排链
     的单元也是这一份(``kind="unit"``,另带 ``ref`` 单元 ref、``definition``
     派发时 compose 好的单元场景定义、``projectId`` 单元场景所属项目)。
@@ -240,6 +253,9 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
       重跑回放 = 首发快照里的 id);``exec_revision`` / ``exec_projection``:
       行的修订号与执行投影 —— 装载时那一次读行带出来的(与单元实际消费
       的内容同出一版),重跑回放不回查配置行,这两项为空;
+    * ``exec_combo_refs``(有引用才带 ``execConfig.comboRefs`` 这个键):配置
+      条目引用的参与者组合与当时的那一版(:func:`combo_refs_snapshot`;重跑
+      按 ``slotMap`` 回放最终身份,这里只留档);
     * ``definition``(编排单元):派发时 compose 好的场景定义,内置凭证基座
       已清空(:func:`definition_for_snapshot`);
     * ``participantOverrides``(有调整才带这个键):请求级的临时调整里生效
@@ -261,6 +277,9 @@ def cases_snapshot(*, scheme, exec_config_id: int | None,
             "source": exec_source,
             "revision": exec_revision,
             "projection": exec_projection,
+            # 引用的参与者组合与当时那一版(有引用才带;存量快照形状不变)
+            **({"comboRefs": [dict(r) for r in exec_combo_refs]}
+               if exec_combo_refs else {}),
         },
         "env": env_snapshot,
         "bindings": bindings,
@@ -391,7 +410,8 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
     * 执行配置行:生效的是哪一行(显式 / 方案固定 / 项目默认)就记哪一行;
       修订号与执行投影是装载时那一次读行带出来的(``ExecConfigChoice``),
       与消费的内容同出一版,这里不二次读(第二十七轮评审 P1-01);重跑回放
-      不回查配置行、只记首发快照里的 id(§7:配置后改不影响历史执行)。
+      不回查配置行、只记首发快照里的 id(§7:配置后改不影响历史执行);
+      条目引用的参与者组合与那一版随行带出(``execConfig.comboRefs``)。
     """
     from loguru import logger
 
@@ -436,7 +456,8 @@ async def freeze_cases(db: AsyncSession, *, scheme, exec_cfg,
                       for slot, entry in row_picked if entry in refs],
         addresses=addresses, carry_ctx=carry_ctx,
         carry_overrides=carry_overrides, carry_removals=carry_removals,
-        cred_project_id=cred_project_id)
+        cred_project_id=cred_project_id,
+        exec_combo_refs=combo_refs_snapshot(exec_cfg))
 
 
 # ── 编排链(一个单元一份)────────────────────────────────────────────

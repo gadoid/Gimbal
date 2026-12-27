@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_db
+from ..core.db_errors import constraint_name
 from ..core.deps import CurrentUser, MemberUser
 from ..models import Service, SystemEnvInstance
 from ..models.deployment import Deployment
@@ -355,12 +356,10 @@ def _instance_integrity_conflict(e: Exception) -> tuple[str, str]:
     唯一 / 系统实例行唯一,一律映射「身份撞名」会把 deployment 竞态
     误报成调用身份名已登记。别名唯一 → service_instance_identity_taken;
     其余保守回落 service_instance_conflict(409 不 500,消息带约束名
-    便于诊断)。
+    便于诊断)。约束名经 ``core.db_errors.constraint_name`` 取(台账 §3.178)——
+    这套驱动下此前恒取到空串,「消息带约束名」从没带出来过。
     """
-    orig = getattr(e, "orig", None)
-    name = str(getattr(orig, "constraint_name", "")
-               or getattr(getattr(orig, "diag", None),
-                          "constraint_name", "") or "")
+    name = constraint_name(e)
     if "service_identities" in name or "alias_name" in name:
         return ("service_instance_identity_taken",
                 "并发冲突:调用身份名刚被他处登记")

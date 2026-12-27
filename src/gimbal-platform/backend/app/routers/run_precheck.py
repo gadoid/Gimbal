@@ -246,9 +246,11 @@ class PrecheckResult(BaseModel):
     login_missing: list[dict] = Field(default_factory=list, alias="loginMissing")
     # 参与者待匹配(映射来源第一步,2026-12-17):步骤引用了场景声明的
     # 参与者标签,而所选取的执行配置行里没有它的映射 ——
-    # ``[{key, display, service, label}]``。非空即该条不可跑,其余检查
-    # 不进行(派发在同一处、硬门之前 409 participant_unmapped);缺口
-    # 标签不再报成「条目未登记」。
+    # ``[{key, display, service, label[, reason]}]``。非空即该条不可跑,其余
+    # 检查不进行(派发在同一处、硬门之前 409 participant_unmapped);缺口
+    # 标签不再报成「条目未登记」。``reason = override_orphaned``:配置条目
+    # 引用参与者组合,组合里已删掉这个参与者而配置里对它的覆盖还在
+    # (第四步第一片)—— 指去组合或改配置。
     participant_gaps: list[dict] = Field(
         default_factory=list, alias="participantGaps")
     # 请求级的临时调整里生效的那些(第三步第三片,Q05):
@@ -385,9 +387,20 @@ def blocking_reasons(result: PrecheckResult, *,
     if result.env_mixed:
         out.append(("env_mixed", "身份标签混拼(先统一标签)"))
     if result.participant_gaps:
+        gaps = result.participant_gaps
+        # 孤立差异(第四步第一片):这一格的处置不是「指定条目」—— 配置里对
+        # 它的覆盖已失效,删掉覆盖或让组合加回参与者;其余缺口照旧那一句
+        orphan = [g.get("label") for g in gaps if g.get("reason")]
+        if not orphan:
+            hint = "(到执行配置里为「参与者 × 服务」指定条目)"
+        else:
+            hint = ("(" + str(orphan) + " 是配置里对它的覆盖已失效 —— 引用的"
+                    "参与者组合里已没有该参与者:删掉对它的覆盖,或让组合加回"
+                    "这个参与者"
+                    + (";其余到执行配置里为「参与者 × 服务」指定条目"
+                       if len(orphan) < len(gaps) else "") + ")")
         out.append(("participant_unmapped", "参与者待匹配 "
-                    + str([g.get("label") for g in result.participant_gaps])
-                    + "(到执行配置里为「参与者 × 服务」指定条目)"))
+                    + str([g.get("label") for g in gaps]) + hint))
     if result.not_circled:
         out.append(("identity_not_circled", f"未圈定身份 {result.not_circled}"))
     if result.dead_dataset_ids:

@@ -99,6 +99,15 @@ async def dispose_private_assets(db: AsyncSession, project_ids: list[int]) -> No
         SuiteMember.project_id.in_(project_ids)))
     await db.execute(sa_delete(Suite).where(
         Suite.project_id.in_(project_ids)))
+    # 第四步第一片:执行配置条目对参与者组合的引用
+    # (exec_config_combo_refs,fk_exec_config_combo_refs_combo NO ACTION)
+    # 先于组合收口 —— 配置行本身在后面才删,不先清关联行这里就撞外键、
+    # 整笔处置回滚(引用闸只许引用本项目的组合,范围不会越出这几个空间)
+    from ..models.exec_config import ExecConfigComboRef
+
+    await db.execute(sa_delete(ExecConfigComboRef).where(
+        ExecConfigComboRef.combo_id.in_(sa_select(AccountCombo.id).where(
+            AccountCombo.project_id.in_(project_ids)))))
     await db.execute(sa_delete(AccountCombo).where(
         AccountCombo.project_id.in_(project_ids)))
     await db.execute(sa_delete(ReportDefinitionRow).where(

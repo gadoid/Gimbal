@@ -511,6 +511,8 @@ _CONTEXT_FIX_TAILS = {
     "participant_label_conflict": "请改名其一(场景里的参与者 / 身份条目)后恢复",
     "participant_binding_stale": "请到执行配置里重新绑定后恢复",
     "participant_override_invalid": "请到执行配置里调整后恢复",
+    "exec_config_combo_unusable":
+        "请把执行配置里引用该组合的条目改回直接配置或改引用其他组合后恢复",
 }
 
 

@@ -191,6 +191,12 @@ def _relax_project_zone(eng) -> None:
         conn.exec_driver_sql(
             "ALTER TABLE composer_run_schemes "
             "DROP CONSTRAINT IF EXISTS fk_scheme_exec_config")
+        # 0083:执行配置条目 → 参与者组合的关联表(对 exec_configs 与
+        # account_combos 各有一条外键)是 create_all 预建的「未来表」,同样挡
+        # 链上 0053 / 0067 downgrade 的 drop_table;时代造形先整表摘除(升到
+        # head 时 0083 按存在性守卫真实建回)
+        conn.exec_driver_sql(
+            "DROP TABLE IF EXISTS exec_config_combo_refs CASCADE")
 
 
 def _strip_upc_shapes(eng) -> None:
@@ -223,6 +229,11 @@ def _strip_upc_shapes(eng) -> None:
         for c in ("project_uid", "owner_id", "is_default", "status"):
             conn.exec_driver_sql(
                 f"ALTER TABLE projects DROP COLUMN IF EXISTS {c} CASCADE")
+        # 0083:执行配置条目 → 参与者组合的关联表先整表摘除(对 exec_configs
+        # 与 account_combos 各有外键,不摘则下面两表的 CASCADE 只带掉外键、
+        # 留下一张空壳,升到 head 时 0083 的建表分支被守卫空转)
+        conn.exec_driver_sql(
+            "DROP TABLE IF EXISTS exec_config_combo_refs CASCADE")
         for t in ("scenario_asset_imports", "scheme_repair_diagnosis",
                   "scheme_repair_events", "account_combos"):
             conn.exec_driver_sql(f"DROP TABLE IF EXISTS {t} CASCADE")
@@ -235,6 +246,11 @@ def _strip_exec_config_owner_shape(conn) -> None:
     """exec_configs 摘除 0070 新形状、放回 (scope, scope_id) 时代形态:
     新列(连带 FK/部分唯一索引 CASCADE)与新 CHECK 先摘,再补旧两列、
     旧复合唯一约束与旧默认部分唯一索引。仅测试造形用。"""
+    # 0083 的关联表 exec_config_combo_refs 是「未来表」:FK 挂在 exec_configs.id
+    # 上(下面的 DROP COLUMN CASCADE 带不掉它),不摘则 0069/0070 链腿继续往
+    # 下降时 0053 downgrade 的 drop_table(exec_configs) 被它挡住
+    conn.exec_driver_sql(
+        "DROP TABLE IF EXISTS exec_config_combo_refs CASCADE")
     conn.exec_driver_sql(
         "ALTER TABLE exec_configs "
         "DROP CONSTRAINT IF EXISTS ck_exec_configs_owner_shape")
@@ -289,6 +305,10 @@ def _create_retired_tables(eng) -> None:
         # 摘除(CASCADE 只带掉 FK);升回 0071 时守卫式建表重建。
         conn.exec_driver_sql(
             "DROP TABLE IF EXISTS integration_subscriptions CASCADE")
+        # 0083:同款「未来表」exec_config_combo_refs(对 exec_configs /
+        # account_combos 各有外键)一并摘除;升回 0083 时守卫式建表重建
+        conn.exec_driver_sql(
+            "DROP TABLE IF EXISTS exec_config_combo_refs CASCADE")
         conn.exec_driver_sql(
             "CREATE TABLE IF NOT EXISTS service_aliases ("
             " alias_name VARCHAR(128) PRIMARY KEY,"
@@ -1035,10 +1055,11 @@ def _to_0039_shape(eng) -> None:
         conn.exec_driver_sql("DROP TABLE project_members")
         # S7.2:project_promotions FK 挡 DROP projects —— 先卸(重塑
         # 0039 形态,该表本不存在);UPC M2 表同理先卸;0070 起
-        # exec_configs.project_id FK 同样挡 DROP —— 一并先卸
+        # exec_configs.project_id FK 同样挡 DROP —— 一并先卸;0083 的关联表
+        # exec_config_combo_refs 先于它引用的两表整表卸(CASCADE 只带掉外键)
         for t in ("project_promotions", "scenario_asset_imports",
                   "scheme_repair_diagnosis", "scheme_repair_events",
-                  "account_combos", "exec_configs"):
+                  "exec_config_combo_refs", "account_combos", "exec_configs"):
             conn.exec_driver_sql(f"DROP TABLE IF EXISTS {t} CASCADE")
         # 0075 起 access_tokens.project_id FK 挂 projects —— 0039 时代
         # 无此 FK,CASCADE 摘除(令牌侧残留无 FK 的 project_id 列,该时代

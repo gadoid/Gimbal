@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -32,9 +32,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..authz.gates import require_project, require_project_write
 from ..core.db import get_db
+from ..core.db_errors import constraint_name
 from ..core.deps import CurrentUser
 from ..models import ExecConfig
 from ..schemas.carry import CarryEntry
+
+# 引用模式的写面闸与关联表(第四步第一片)—— 模块级取:闸的异常类型在
+# 422 映射函数的签名上
+from ..services.account_combo import (
+    ComboReferenceInvalid,
+    sync_combo_refs,
+    validate_combo_references,
+)
 
 router = APIRouter(prefix="/exec-configs", tags=["exec-configs"])
 
@@ -116,6 +125,27 @@ class SystemSubConfig(BaseModel):
         default_factory=dict, max_length=64, exclude_if=lambda v: not v,
         description="{参与者键: 身份条目名} —— 步骤按「参与者 × 基础服务」"
                     "引用的标签解析到的条目;基础服务 = 本条的 service")
+    # 引用模式(第四步第一片,2026-12-27;解析稿 §1.1):条目不直接维护参与者
+    # 映射,而是引用一份**参与者组合**(account_combos.kind = participant)、
+    # 只存差异 overrides。三个键只在引用时进存储与回包(mode 缺省 direct、
+    # comboRef 缺省 None、overrides 为空 → 都不带键)—— 存量条目形状逐字节
+    # 不变。生效映射 = 组合在该服务上的参与者映射 ∪ 有效覆盖,装载时展开
+    # (services/exec_config.expand_combo_refs);引用与直接配置互斥(同一条
+    # 不得再写 participants)。写面闸见
+    # services.account_combo.validate_combo_references:只有**项目行**能引用
+    # **本项目**的参与者组合。界面入口在第二片开放,本片后端先立契约。
+    mode: Literal["direct", "reference"] = Field(
+        default="direct", exclude_if=lambda v: v == "direct",
+        description="direct = 直接配置(缺省,不带键);reference = 引用参与者"
+                    "组合 comboRef,与组合的差异写 overrides")
+    comboRef: int | None = Field(
+        default=None, ge=1, exclude_if=lambda v: v is None,
+        description="引用的参与者组合 id(仅 mode = reference;只许项目配置"
+                    "引用本项目的参与者组合,否则 422)")
+    overrides: dict[str, str] = Field(
+        default_factory=dict, max_length=64, exclude_if=lambda v: not v,
+        description="引用模式下与组合的差异 {参与者键: 身份条目名};键须是组合"
+                    "在该服务上声明的参与者(422 exec_config_override_orphaned)")
 
     @field_validator("carryRemovals")
     @classmethod
@@ -320,19 +350,28 @@ def _name_conflict(name: str) -> HTTPException:
 
 
 def _integrity_conflict(e: IntegrityError, name: str) -> HTTPException:
-    """按约束名分派(account_integrity_conflict 同款):默认位部分唯一
-    索引(uq_exec_configs_{principal,project}_default)的**并发竞争**
-    与真撞名分开报 —— 调用方可区分「重试」与「改名」。"""
-    orig = getattr(e, "orig", None)
-    cname = str(getattr(orig, "constraint_name", "")
-                or getattr(getattr(orig, "diag", None),
-                           "constraint_name", "") or "")
+    """按约束名分派(account_integrity_conflict 同款;约束名经
+    ``core.db_errors.constraint_name`` 取 —— 这套驱动下适配层异常不带名字,
+    仓库里几处同款写法此前都走兜底,台账 §3.178):默认位部分唯一索引
+    (uq_exec_configs_{principal,project}_default)的**并发竞争**与真撞名
+    分开报 —— 调用方可区分「重试」与「改名」。组合外键
+    (fk_exec_config_combo_refs_combo NO ACTION)= 引用的参与者组合不在了:
+    只有复制会撞(不经引用闸、照源配置成行;创建与 PATCH 过闸时对组合行
+    持 KEY SHARE 到提交)—— 报「组合不存在」(与写闸同一个码),不误报
+    成重名(评审一轮)。"""
+    cname = constraint_name(e)
     if ("uq_exec_configs_principal_default" in cname
             or "uq_exec_configs_project_default" in cname):
         return HTTPException(
             status.HTTP_409_CONFLICT,
             detail={"code": "exec_config_default_conflict",
                     "message": "并发切换默认执行配置冲突,请重试"})
+    if "fk_exec_config_combo_refs_combo" in cname:
+        return HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "exec_config_combo_not_found",
+                    "message": "引用的参与者组合已不存在(源配置里还留着对它的"
+                               "引用),请先修好引用它的配置再试"})
     return _name_conflict(name)
 
 
@@ -433,11 +472,25 @@ def _binding_invalid(code: str, message: str, *, service: str,
         "service": service, "alias": alias})
 
 
-async def _validate_systems(db: DbSession, systems: list) -> None:
+def _has_refs(systems: list | None) -> bool:
+    """``systems`` 里有没有引用模式的条目(模型与落库的 dict 都认)。没有 =
+    关联表一条语句都不多发 —— 存量配置的写路径不变。"""
+    def _mode(s) -> str:
+        raw = s.get("mode") if isinstance(s, dict) else getattr(s, "mode", None)
+        return str(raw or "direct")
+
+    return any(_mode(s) == "reference" for s in systems or [])
+
+
+async def _validate_systems(
+    db: AsyncSession, systems: list, *, project_id: int | None = None,
+) -> None:
     """创建与 PATCH 的 ``systems`` 写面闸,先后固定:分组键的两道闸(服务名
     不带空白、同一服务只有一条子配置)排在最前,然后换用目标(须已登记且
     同基础服务),然后参与者绑定(键的字符集、条目须已登记且与本条
-    service 同基础服务)。不通过 → 422。"""
+    service 同基础服务),最后引用模式(条目一致、只许项目行引用本项目的
+    参与者组合、覆盖不是孤立差异;``project_id`` = 行所属项目,个人行
+    None)。不通过 → 422。"""
     from ..services.service_aliases import (
         BindingAliasInvalid,
         validate_participant_bindings,
@@ -452,15 +505,34 @@ async def _validate_systems(db: DbSession, systems: list) -> None:
     except BindingAliasInvalid as e:
         raise _binding_invalid(
             e.code, e.message, service=e.service, alias=e.alias) from e
+    try:
+        await validate_combo_references(db, systems, project_id=project_id)
+    except ComboReferenceInvalid as e:
+        raise _combo_reference_invalid(e) from e
+
+
+def _combo_reference_invalid(e: ComboReferenceInvalid) -> HTTPException:
+    """引用模式写面闸的 422:码、话、出错的条目随带;组合 id、孤立 / 失效的
+    参与者键、失效的条目名有才带(与 :func:`_binding_invalid` 同款:按调用
+    位点登记,不收成一处)。"""
+    detail: dict = {"code": e.code, "message": e.message,
+                    "service": e.service}
+    if e.combo_id is not None:
+        detail["comboId"] = e.combo_id
+    if e.participants:
+        detail["participants"] = e.participants
+    if e.alias is not None:
+        detail["alias"] = e.alias
+    return HTTPException(status_code=422, detail=detail)
 
 
 async def create_exec_config_core(
-    body: ExecConfigCreate, user: CurrentUser, db: DbSession, *,
+    body: ExecConfigCreate, user: CurrentUser, db: AsyncSession, *,
     principal_id: int | None, project_id: int | None,
 ) -> ExecConfigView:
     """创建核心(个人面 + 项目薄路由共用同一实现;归属由调用方显式
     传入 —— 路径 = 唯一归属)。"""
-    await _validate_systems(db, body.systems)
+    await _validate_systems(db, body.systems, project_id=project_id)
     if body.isDefault:
         await _clear_default(db, principal_id, project_id)
     row = ExecConfig(
@@ -474,6 +546,11 @@ async def create_exec_config_core(
     )
     db.add(row)
     try:
+        if _has_refs(body.systems):
+            # 先 flush 拿到行 id:引用关系(关联表)与内容同一事务落库 ——
+            # 提交时要么都在,要么都不在
+            await db.flush()
+            await sync_combo_refs(db, row.id, row.payload["systems"])
         await db.commit()
     except IntegrityError as e:
         await db.rollback()
@@ -534,7 +611,7 @@ async def patch_exec_config_core(
     _revision_before = int(row.revision or 0)
     # TOK-07 写面闸:systems 显式给定才校验(合并式 PATCH,None=保持旧值)
     if body.systems is not None:
-        await _validate_systems(db, body.systems)
+        await _validate_systems(db, body.systems, project_id=row.project_id)
     # payload 合并式更新(v7):只传 systems 的旧客户端不得抹掉说明/标签;
     # description/tags 显式给值(含 ""/[])则覆盖,None = 保持。
     payload = dict(row.payload or {})
@@ -554,11 +631,22 @@ async def patch_exec_config_core(
         # 无内容变化:零 UPDATE、版本不动(触发器按内容列判变,空写
         # 也不该产生「同值 +1」的假版本)
         return await _view_for(db, user, row)
+
+    # 引用关系随 systems 整份替换(第四步第一片):新内容带引用、或旧行
+    # 里有引用(转回直接配置 / 改引用别的组合)才动关联表 —— 与内容 UPDATE
+    # 同一事务,在提交之前写(写面闸读组合行的 FOR KEY SHARE 也持有到这次
+    # 提交);存量行存量写法一条语句都不多发
+    sync_refs = body.systems is not None and (
+        _has_refs(body.systems) or _has_refs((row.payload or {}).get("systems")))
+
+    async def _sync_refs() -> None:
+        await sync_combo_refs(db, config_id, payload["systems"])
+
     from ..services.exec_config import ExecConfigRevisionConflict, update_content_with_cas
     try:
         row = await update_content_with_cas(
             db, config_id, expected_revision=body.expectedRevision,
-            values=values)
+            values=values, before_commit=_sync_refs if sync_refs else None)
     except ExecConfigRevisionConflict as e:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -641,7 +729,8 @@ async def copy_exec_config_core(
 
     载荷深拷贝、不经另两道写闸(换用 / 参与者条目的失效在运行期有复核);
     只拦分组键的两道闸(服务名带空白、重复)—— 存量行里的坏形状不该被
-    原样再复制一份,消息指向要改的源配置。"""
+    原样再复制一份,消息指向要改的源配置。引用模式的条目照源配置成行
+    (不经引用闸:源行保存时过了闸,之后组合的变动由读面接住)。"""
     src = await _access_write(db, config_id, user,
                                allow_project=allow_project)
     from ..services.service_aliases import BindingAliasInvalid, validate_systems_shape
@@ -659,6 +748,9 @@ async def copy_exec_config_core(
     )
     db.add(row)
     try:
+        if _has_refs((src.payload or {}).get("systems")):
+            await db.flush()
+            await sync_combo_refs(db, row.id, row.payload.get("systems"))
         await db.commit()
     except IntegrityError as e:
         await db.rollback()

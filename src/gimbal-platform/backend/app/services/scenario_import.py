@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..core.config import settings
+from ..core.db_errors import constraint_name
 
 from ..models.composer_scenario import ComposerScenario
 from ..models.service_identity import ServiceIdentity
@@ -65,6 +66,20 @@ class ImportRejected(Exception):
         super().__init__(message)
         self.code, self.http, self.message = code, http, message
         self.capability = capability
+
+
+def _integrity_rejected(e: IntegrityError, alias: str) -> ImportRejected:
+    """建条目那一步撞上的 ``IntegrityError``(预检后到落库前的建名竞态)→
+    可映射的导入错误。本事务还写 carry 值表:撞的是 carry 五键唯一就报
+    ``carry_binding_conflict``,不然 blanket 成「别名被占用」会把人引去改
+    条目名。约束名经 ``core.db_errors.constraint_name`` 取(台账 §3.178):
+    这套驱动下此前恒取到空串,carry 那一支从没走到过。"""
+    if "carry_svc_path" in constraint_name(e):
+        return ImportRejected(
+            "carry_binding_conflict", 409,
+            "carry 值表并发冲突(他人刚写同键),请重试导入")
+    return ImportRejected("alias_name_taken", 409,
+                          f"别名 {alias!r} 已被占用(重预检)")
 
 
 # ── 体积门 + 解析(方案 §1/§3.2-1:原始 Request,解析前拒绝)────────
@@ -884,17 +899,7 @@ async def land(
         # —— blanket 把绑定并发冲突误报成「别名被占用」);回滚保证
         # 部分写入的别名/carry 不残留
         await db.rollback()
-        _orig = getattr(e, "orig", None)
-        _cname = str(getattr(_orig, "constraint_name", "")
-                     or getattr(getattr(_orig, "diag", None),
-                                "constraint_name", "") or "")
-        if "carry_svc_path" in _cname:
-            raise ImportRejected(
-                "carry_binding_conflict", 409,
-                "carry 值表并发冲突(他人刚写同键),请重试导入") from e
-        raise ImportRejected(
-            "alias_name_taken", 409,
-            f"别名 {eff_key.get(key, '')!r} 已被占用(重预检)") from e
+        raise _integrity_rejected(e, eff_key.get(key, '')) from e
 
     # ── 决策 1 引用即登记(阶段 0):改写后的最终形态上做声明侧存在闸
     # (identity-registry §2;REGISTRY_ONLY_IDENTITIES 三态)。后于映射

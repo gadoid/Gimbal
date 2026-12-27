@@ -39,6 +39,7 @@ from . import integration_runner as _ir
 from .env_chain import EnvChoice
 from .exec_config import (
     ExecConfigChoice,
+    ExecConfigComboUnusable,
     ExecConfigNotFound,
     choice_fingerprint_block,
     load_choice,
@@ -232,13 +233,19 @@ async def resolve_subscription_context(
     except CONTEXT_ERRORS as e:
         exec_cfg = None
         if not isinstance(e, ExecConfigNotFound) and holder_id is not None:
-            # 配置行本身装载得出(错误出在后面几步):指纹组块照常给
-            exec_cfg = await load_choice(
-                db, holder_id,
-                config_project_id if config_project_id is not None
-                else scen.project_id,
-                exec_config_id if exec_config_id is not None
-                else scheme_pinned_exec_config(scheme))
+            # 配置行本身装载得出(错误出在后面几步):指纹组块照常给。
+            # 引用的参与者组合用不了(ExecConfigComboUnusable)的行装载必再
+            # 抛同一个错 —— 那就给不出组块(同意闸按指纹变了收口:重新确认
+            # 时确认面报这个码并带坐标),不让它从处理器里二次抛出去
+            try:
+                exec_cfg = await load_choice(
+                    db, holder_id,
+                    config_project_id if config_project_id is not None
+                    else scen.project_id,
+                    exec_config_id if exec_config_id is not None
+                    else scheme_pinned_exec_config(scheme))
+            except ExecConfigComboUnusable:
+                exec_cfg = None
         return SubscriptionContext(
             error=e, exec_cfg=exec_cfg,
             participants=await _participants_block(

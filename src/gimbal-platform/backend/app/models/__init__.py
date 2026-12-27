@@ -49,7 +49,8 @@ from .scheme_repair import SchemeRepairEvent, SchemeRepairDiagnosis
 # §14.2 场景资产包恢复幂等台账(UPC M2 最小闭环)
 from .scenario_asset_import import ScenarioAssetImport
 # 执行配置(执行配置分层①:场景外部支撑的跨场景载体,scope user|project)
-from .exec_config import ExecConfig
+# + 执行配置条目 → 参与者组合的引用(第四步第一片,0083)
+from .exec_config import ExecConfig, ExecConfigComboRef
 # 服务注册重构(2026-11-16,docs/service-registry-redesign.md §1):
 # 主档(注册簿)/环境×系统实例/身份条目(别名迁居,env 显式化)/账户实体化
 from .service import Service
@@ -94,6 +95,7 @@ __all__ = [
     "ProjectMember",
     "Deployment",
     "ExecConfig",
+    "ExecConfigComboRef",
     "Service",
     "SystemEnvInstance",
     "ServiceIdentity",
