@@ -261,6 +261,19 @@ describe('AccountCombo 族(CRUD / 探测 / 诊断)', () => {
     expect(contractErrors('AccountComboView', bad).join(' ')).toMatch(/entries/)
   })
 
+  it('参与者组合的条目(带 participants、不带 alias)过校验 —— 两样至少带一样(第四步第一片)', () => {
+    // 条目放开 alias 可选之后,「都不带」靠契约 schema 的 anyOf(各自 required)拒;
+    // 服务层同归域码 422 account_combo_entry_invalid
+    const participantEntry = {
+      ...comboViewFixture,
+      kind: 'participant', configReferenceCount: 0, configs: [], schemes: [],
+      entries: [{ service: 'fin', participants: { maker: 'fin-qa1' } }],
+    }
+    expect(contractErrors('AccountComboView', participantEntry)).toEqual([])
+    const neither = { ...comboViewFixture, entries: [{ service: 'fin' }, { service: 'crm', alias: 'c1' }] }
+    expect(contractErrors('AccountComboView', neither).join(' ')).toMatch(/entries\/0/)
+  })
+
   it('ProbeContextOut(切片 7 草稿探测)过校验', () => {
     expect(contractErrors('ProbeContextOut', probeOutFixture)).toEqual([])
   })

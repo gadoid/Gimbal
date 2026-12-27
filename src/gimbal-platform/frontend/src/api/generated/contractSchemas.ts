@@ -32,6 +32,33 @@ export const CONTRACT_SCHEMA_DOC =
         "title": "AccountComboCapabilities",
         "type": "object"
       },
+      "AccountComboConfigRef": {
+        "description": "引用这份(参与者)组合的执行配置:哪一套、它的哪些服务条目。",
+        "properties": {
+          "configId": {
+            "title": "Configid",
+            "type": "integer"
+          },
+          "configName": {
+            "title": "Configname",
+            "type": "string"
+          },
+          "services": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Services",
+            "type": "array"
+          }
+        },
+        "required": [
+          "configId",
+          "configName",
+          "services"
+        ],
+        "title": "AccountComboConfigRef",
+        "type": "object"
+      },
       "AccountComboCreate": {
         "properties": {
           "description": {
@@ -52,6 +79,11 @@ export const CONTRACT_SCHEMA_DOC =
             "default": false,
             "title": "Isdefault",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "service_alias",
+            "title": "Kind",
+            "type": "string"
           },
           "name": {
             "maxLength": 64,
@@ -100,7 +132,7 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "AccountComboUpdate": {
-        "description": "整体替换式 PATCH。None = 不改;entries 显式给值(含 [])则整体\n替换 —— 替换后逐条过保存面校验,条目有实质变化 revision +1。",
+        "description": "整体替换式 PATCH。None = 不改;entries 显式给值(含 [])则整体\n替换 —— 替换后逐条过保存面校验,条目有实质变化 revision +1。代次\n(``kind``)创建时定下,不可改:条目按行自己的代次校验。",
         "properties": {
           "description": {
             "anyOf": [
@@ -158,6 +190,18 @@ export const CONTRACT_SCHEMA_DOC =
               }
             ]
           },
+          "configReferenceCount": {
+            "default": 0,
+            "title": "Configreferencecount",
+            "type": "integer"
+          },
+          "configs": {
+            "items": {
+              "$ref": "#/$defs/AccountComboConfigRef"
+            },
+            "title": "Configs",
+            "type": "array"
+          },
           "description": {
             "default": "",
             "title": "Description",
@@ -177,6 +221,11 @@ export const CONTRACT_SCHEMA_DOC =
           "isDefault": {
             "title": "Isdefault",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "service_alias",
+            "title": "Kind",
+            "type": "string"
           },
           "name": {
             "title": "Name",
@@ -201,6 +250,17 @@ export const CONTRACT_SCHEMA_DOC =
             },
             "title": "Schemes",
             "type": "array"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
           }
         },
         "required": [
@@ -215,11 +275,44 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "ComboEntry": {
-        "description": "组合条目:服务键 → 身份条目名(一条一服务)。\n\n字段形状不做 pydantic 级收窄 —— 空串/形状违例由服务层统一给出\n``account_combo_entry_invalid``(422 detail 归一为域码,而非\npydantic 校验清单)。",
+        "anyOf": [
+          {
+            "required": [
+              "alias"
+            ]
+          },
+          {
+            "required": [
+              "participants"
+            ]
+          }
+        ],
+        "description": "组合条目。原有组合:``{service, alias}``(一条一服务);参与者组合:\n``{service, participants}``(参与者键 → 身份条目名)。``alias`` 与\n``participants`` 按代次二选一 —— 哪一种由行的 ``kind`` 定,不在这里收窄:\n空串/形状违例由服务层统一给出 422(域码归一,而非 pydantic 校验清单)。\n「两样至少带一样」只写进契约 schema(``anyOf`` 各自 required),运行时不另\n校验 —— 加了就是通用 422 清单,不再是域码;前端的契约校验器据此拒绝\n两样都不带的条目。",
         "properties": {
           "alias": {
-            "title": "Alias",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "participants": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participants"
           },
           "service": {
             "title": "Service",
@@ -227,8 +320,7 @@ export const CONTRACT_SCHEMA_DOC =
           }
         },
         "required": [
-          "service",
-          "alias"
+          "service"
         ],
         "title": "ComboEntry",
         "type": "object"
@@ -270,6 +362,17 @@ export const CONTRACT_SCHEMA_DOC =
             "default": false,
             "title": "Ok",
             "type": "boolean"
+          },
+          "participantKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantkey"
           },
           "projectAccountsAvailable": {
             "default": false,
@@ -413,7 +516,7 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "ProbeContextIn": {
-        "description": "探测上下文入参(草稿探测,不落库):``name`` 缺省跳过候选探测;\nentries 至多 64(与组合条目上限同)。",
+        "description": "探测上下文入参(草稿探测,不落库):``name`` 缺省跳过候选探测;\nentries 至多 64(与组合条目上限同)。``kind`` = 草稿的代次:同名候选\n得是同代次、签名一致才算可复用(缺省原有组合;未知的 422)。",
         "properties": {
           "entries": {
             "items": {
@@ -422,6 +525,11 @@ export const CONTRACT_SCHEMA_DOC =
             "maxItems": 64,
             "title": "Entries",
             "type": "array"
+          },
+          "kind": {
+            "default": "service_alias",
+            "title": "Kind",
+            "type": "string"
           },
           "name": {
             "anyOf": [
@@ -482,10 +590,32 @@ export const CONTRACT_SCHEMA_DOC =
         "type": "object"
       },
       "ProbeEntry": {
+        "description": "探测草稿的一条条目(与 :class:`ComboEntry` 同形:原有组合带 alias,\n参与者组合带 participants)。",
         "properties": {
           "alias": {
-            "title": "Alias",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "participants": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participants"
           },
           "service": {
             "title": "Service",
@@ -493,8 +623,7 @@ export const CONTRACT_SCHEMA_DOC =
           }
         },
         "required": [
-          "service",
-          "alias"
+          "service"
         ],
         "title": "ProbeEntry",
         "type": "object"
@@ -897,6 +1026,38 @@ export const CONTRACT_SCHEMA_DOC =
             "maxItems": 64,
             "title": "Carryremovals",
             "type": "array"
+          },
+          "comboRef": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "引用的参与者组合 id(仅 mode = reference;只许项目配置引用本项目的参与者组合,否则 422)",
+            "title": "Comboref"
+          },
+          "mode": {
+            "default": "direct",
+            "description": "direct = 直接配置(缺省,不带键);reference = 引用参与者组合 comboRef,与组合的差异写 overrides",
+            "enum": [
+              "direct",
+              "reference"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "引用模式下与组合的差异 {参与者键: 身份条目名};键须是组合在该服务上声明的参与者(422 exec_config_override_orphaned)",
+            "maxProperties": 64,
+            "title": "Overrides",
+            "type": "object"
           },
           "participants": {
             "additionalProperties": {

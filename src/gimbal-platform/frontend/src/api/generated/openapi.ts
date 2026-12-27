@@ -12,10 +12,18 @@ export interface AccountComboCapabilities {
   setDefault: boolean
 }
 
+// 引用这份(参与者)组合的执行配置:哪一套、它的哪些服务条目。
+export interface AccountComboConfigRef {
+  configId: number
+  configName: unknown
+  services: Array<unknown>
+}
+
 export interface AccountComboCreate {
   description?: unknown
   entries?: Array<ComboEntry>
   isDefault?: boolean
+  kind?: unknown
   name: unknown
 }
 
@@ -28,7 +36,8 @@ export interface AccountComboSchemeRef {
 }
 
 // 整体替换式 PATCH。None = 不改;entries 显式给值(含 [])则整体
-// 替换 —— 替换后逐条过保存面校验,条目有实质变化 revision +1。
+// 替换 —— 替换后逐条过保存面校验,条目有实质变化 revision +1。代次
+// (``kind``)创建时定下,不可改:条目按行自己的代次校验。
 export interface AccountComboUpdate {
   description?: unknown | null
   entries?: Array<ComboEntry> | null
@@ -37,15 +46,19 @@ export interface AccountComboUpdate {
 
 export interface AccountComboView {
   capabilities?: AccountComboCapabilities | null
+  configReferenceCount?: number
+  configs?: Array<AccountComboConfigRef>
   description?: unknown
   entries: Array<ComboEntry>
   id: number
   isDefault: boolean
+  kind?: unknown
   name: unknown
   projectId: number
   referenceCount?: number
   revision: number
   schemes?: Array<AccountComboSchemeRef>
+  system?: unknown | null
 }
 
 export interface ActivityEvent {
@@ -489,13 +502,15 @@ export interface CheckSelector {
   tags?: Array<unknown>
 }
 
-// 组合条目:服务键 → 身份条目名(一条一服务)。
-// 
-// 字段形状不做 pydantic 级收窄 —— 空串/形状违例由服务层统一给出
-// ``account_combo_entry_invalid``(422 detail 归一为域码,而非
-// pydantic 校验清单)。
+// 组合条目。原有组合:``{service, alias}``(一条一服务);参与者组合:
+// ``{service, participants}``(参与者键 → 身份条目名)。``alias`` 与
+// ``participants`` 按代次二选一 —— 哪一种由行的 ``kind`` 定,不在这里收窄:
+// 空串/形状违例由服务层统一给出 422(域码归一,而非 pydantic 校验清单)。
+// 「两样至少带一样」只写进契约 schema(``anyOf`` 各自 required),运行时不另
+// 校验 —— 加了就是通用 422 清单,不再是域码;前端的契约校验器据此拒绝
 export interface ComboEntry {
-  alias: unknown
+  alias?: unknown | null
+  participants?: Record<string, unknown> | null
   service: unknown
 }
 
@@ -506,6 +521,7 @@ export interface ComboEntryDiagnosis {
   instanceCount?: number
   myAccountsLoaded?: boolean
   ok?: boolean
+  participantKey?: unknown | null
   projectAccountsAvailable?: boolean
   service?: unknown | null
   system?: unknown | null
@@ -1439,9 +1455,11 @@ export interface PreviewPlateResponse {
 }
 
 // 探测上下文入参(草稿探测,不落库):``name`` 缺省跳过候选探测;
-// entries 至多 64(与组合条目上限同)。
+// entries 至多 64(与组合条目上限同)。``kind`` = 草稿的代次:同名候选
+// 得是同代次、签名一致才算可复用(缺省原有组合;未知的 422)。
 export interface ProbeContextIn {
   entries?: Array<ProbeEntry>
+  kind?: unknown
   name?: unknown | null
 }
 
@@ -1453,8 +1471,11 @@ export interface ProbeContextOut {
   projectId: number
 }
 
+// 探测草稿的一条条目(与 :class:`ComboEntry` 同形:原有组合带 alias,
+// 参与者组合带 participants)。
 export interface ProbeEntry {
-  alias: unknown
+  alias?: unknown | null
+  participants?: Record<string, unknown> | null
   service: unknown
 }
 
@@ -2418,6 +2439,9 @@ export interface SystemSubConfig {
   bindings?: Record<string, unknown>
   carryOverrides?: Record<string, _CarryEntryValue | _CarryEntryRemoved | unknown | null>
   carryRemovals?: Array<unknown>
+  comboRef?: number | null
+  mode?: "direct" | "reference"
+  overrides?: Record<string, unknown>
   participants?: Record<string, unknown>
   service: unknown
 }
