@@ -459,6 +459,7 @@ describe('Executions.vue — 配方字段审计(中文标签 + 白名单)', () =
     ingest_stats: { logs_dropped_overflow: 0 },
     outputs: { order_id: '1' },        // 回调产物(报告提取值承接)→ 不上屏
     resolvedServices: { svc: {} },     // webhook 审计块 → 不上屏
+    execComboRefs: [{ service: 'svc', comboId: 7, revision: 1 }],   // 引用组合留档(第四步第一片)→ 不上屏
     futureKey: '未来新增未接标签的键',   // 白名单兜底:不上屏
   }
 
@@ -494,6 +495,7 @@ describe('Executions.vue — 配方字段审计(中文标签 + 白名单)', () =
     expect(dtTexts).not.toContain('outputs')
     expect(dtTexts).not.toContain('injectionEntryIds')
     expect(dtTexts).not.toContain('resolvedServices')
+    expect(dtTexts).not.toContain('execComboRefs')
     expect(dtTexts).not.toContain('futureKey')
     // 有值快照键正常渲染
     expect(dtTexts).toContain('批次')

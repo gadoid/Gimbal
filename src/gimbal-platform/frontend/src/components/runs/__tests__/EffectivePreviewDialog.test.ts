@@ -97,6 +97,37 @@ describe('EffectivePreviewDialog — 参与者', () => {
     w.unmount()
   })
 
+  it('孤立差异造成的缺口(第四步第一片):点明是配置里对它的覆盖失效了,处置是删掉覆盖或让组合加回参与者;行上标出来', async () => {
+    const w = await mountDialog({
+      ...BASE,
+      participants: [
+        { key: 'creator', display: '制单人', service: 'fin.order',
+          label: 'p-creator-fin-order', identity: 'merchant-b' },
+        { key: 'auditor', display: '审核人', service: 'fin.order',
+          label: 'p-auditor-fin-order', identity: null, reason: 'override_orphaned' },
+      ],
+    })
+    const warn = w.get('[data-testid="preview-participant-gaps"]')
+    expect(warn.text()).toContain('审核人(auditor)× fin.order 上配置里对它的覆盖已失效')
+    expect(warn.text()).toContain('删掉对它的覆盖,或让组合加回这个参与者')
+    // 不再只把人指去「指定身份条目」(引用条目在执行配置页只读,这一格改不了那里)
+    expect(warn.text()).not.toContain('请到执行配置里为「参与者 × 服务」指定身份条目')
+    const gap = w.get('[data-testid="preview-participant-p-auditor-fin-order"]')
+    expect(gap.text()).toContain('覆盖已失效')
+    // 不是孤立差异的缺口:文字与此前一字不差
+    const plain = await mountDialog({
+      ...BASE,
+      participants: [
+        { key: 'auditor', display: '审核人', service: 'fin.order',
+          label: 'p-auditor-fin-order', identity: null },
+      ],
+    })
+    expect(plain.get('[data-testid="preview-participant-gaps"]').text())
+      .toContain('请到执行配置里为「参与者 × 服务」指定身份条目')
+    plain.unmount()
+    w.unmount()
+  })
+
   it('第三步第三片:行上带 用于 / 账户 / 来源;运行弹窗带了临时调整 → 预览按它解析,行上标「本次临时 · 原条目」', async () => {
     const over = [{ key: 'creator', service: 'fin.order', identity: 'merchant-c' }]
     const w = mount(EffectivePreviewDialog, {

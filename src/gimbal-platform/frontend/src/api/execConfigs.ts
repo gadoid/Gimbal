@@ -29,6 +29,17 @@ export interface SystemSubConfig {
    *  的 service。执行配置页自第二步第二片起在节点内编辑(装载进行编辑态、
    *  保存时提交;空则省键 —— 后端对空值不存不回)。 */
   participants?: Record<string, string>
+  /** 引用模式(第四步第一片,2026-12-27):条目不直接写 participants,而是
+   *  引用一份参与者组合(项目资源 accountCombos.kind = 'participant')、只存
+   *  差异 overrides。生效映射 = 组合在该服务上的映射 ∪ overrides,后端装载
+   *  时展开。三个键只在引用时下发(直接配置不带;空 overrides 不带键);只许
+   *  项目配置引用本项目的参与者组合(422 exec_config_reference_scope)。
+   *  执行配置页自第三片(台账 §3.180)起可创建与编辑 —— 切换 / 覆盖 / 解除
+   *  引用,判定在 utils/exec-config-reference.ts;另存为个人配置时引用条目
+   *  展开成直接配置。 */
+  mode?: 'reference'
+  comboRef?: number
+  overrides?: Record<string, string>
 }
 
 /** carryOverrides 条目 union(与 schemas/carry.CarryEntry 同形)。 */

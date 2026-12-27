@@ -12,15 +12,15 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import * as api from '@/api/scenario-composer'
 import { ApiError } from '@/api/httpError'
-import type { AccountComboRow } from '@/api/accountCombos'
+import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import SchemeRepairBanner from '../SchemeRepairBanner.vue'
 
 const tid = (id: string) => `[data-testid="${id}"]`
-const combo = (id: number, name: string, isDefault = false): AccountComboRow => ({
+const combo = (id: number, name: string, isDefault = false): ServiceAliasComboRow => ({
   id, projectId: 7, name, description: '', isDefault, revision: 1,
   entries: [{ service: 'svc-a', alias: 'x' }], referenceCount: 1,
-}) as AccountComboRow
+}) as ServiceAliasComboRow
 const COMBOS = [combo(1, '全员 UAT', true), combo(2, '只读')]
 
 const BLOCKED: SchemeV2 = {

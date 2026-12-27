@@ -16,23 +16,47 @@
        ⑤删除(被引用 409 account_combo_in_use + 引用方案清单,禁级联解绑)
      · 重试语义(验收钉):保存流恒先探测 —— 同名候选按 service 排序
        比较 {service, alias} 对,完全一致才复用组合进入绑定步;相同
-       名称但条目不同不得误复用(项目内名称唯一,后端 409 兜底)。 -->
+       名称但条目不同不得误复用(项目内名称唯一,后端 409 兜底)。
+
+     两代分清(第四步第二片,2026-12-27;台账 §3.179):组合表里两代并存 ——
+     原有组合(service_alias,服务 → 身份条目,运行方案绑定;本模块的
+     编辑器按它工作)与参与者组合(participant,一个系统内「服务 → 参与者
+     → 身份条目」,只给项目执行配置的服务条目引用;界面在
+     ParticipantCombosPanel)。顶部代次切换各带份数;落点规则:有参与者
+     组合落参与者组合,只有原有组合落原有组合(老用户打开还是原样),都没有
+     落参与者组合(新建入口在那一侧)。原有组合那一段的行为不变。 -->
 <template>
   <section class="acb-section list-frame__fill" data-testid="prj-acb-section">
     <header class="acb-head">
       <h2>账户组合</h2>
       <p class="hint">
-        项目内共享的「服务 → 身份条目」映射,归属当前项目;运行方案经
-        accountComboId 绑定,组合改动传播到所有引用它的方案(默认项仅作
-        新方案预选提示)。
+        项目内共享的身份映射,归属当前项目,分两代:原有组合 =「服务 → 身份
+        条目」,运行方案经 accountComboId 绑定(默认项仅作新方案预选提示);
+        参与者组合 = 一个系统内「服务 → 参与者 → 身份条目」,给项目执行配置的
+        服务条目引用。两代并存期间列表一直分清,旧组合不自动转换。
       </p>
     </header>
 
-    <div v-if="loading" class="hint list-frame__state">加载中…</div>
+    <div v-if="loading && gen === 'legacy'" class="hint list-frame__state">加载中…</div>
     <p v-else-if="listError" class="hint list-frame__state" data-testid="prj-acb-err">
       账户组合读取失败 —— 不代表项目没有组合,刷新重试。
     </p>
     <template v-else>
+      <!-- 代次切换:两边各带份数;切换是纯端上状态(两代一起取过了) -->
+      <div class="acb-gen" role="tablist" aria-label="组合代次">
+        <button type="button" class="acb-gen-btn" role="tab"
+                :class="{ 'is-on': gen === 'legacy' }" :aria-selected="gen === 'legacy'"
+                data-testid="prj-acb-gen-legacy" @click="pickGen('legacy')">
+          原有组合 <span class="acb-gen-n">{{ rows.length }}</span>
+        </button>
+        <button type="button" class="acb-gen-btn" role="tab"
+                :class="{ 'is-on': gen === 'participant' }" :aria-selected="gen === 'participant'"
+                data-testid="prj-acb-gen-participant" @click="pickGen('participant')">
+          参与者组合 <span class="acb-gen-n">{{ participantRows.length }}</span>
+        </button>
+      </div>
+
+      <template v-if="gen === 'legacy'">
       <div v-if="canCreate" class="acb-actions">
         <button type="button" class="act-btn primary" data-testid="prj-acb-new"
                 @click="openCreate">新建组合</button>
@@ -116,9 +140,20 @@
           show-jump
         />
       </div>
+      </template>
+
+      <!-- 参与者组合那一代(第四步第二片):列表与编辑器在面板里;写动作完成后
+           经 changed 请本模块重取两代 -->
+      <ParticipantCombosPanel
+        v-else
+        :context="context"
+        :rows="participantRows"
+        :loading="loading"
+        @changed="reload"
+      />
     </template>
 
-    <!-- ══ 新建 / 编辑 / 绑定 对话框(单容器三态)═════════════════ -->
+    <!-- ══ 新建 / 编辑 / 绑定 对话框(单容器三态;原有组合)═════════ -->
     <div v-if="dialog" class="acb-mask" @click.self="closeDialog">
       <div class="acb-dialog" data-testid="prj-acb-dialog">
         <h3>{{ dialog === 'create' ? '新建账户组合' : dialog === 'edit' ? `编辑:${editTarget?.name}` : `绑定方案:${bindTarget?.name}` }}</h3>
@@ -313,7 +348,8 @@ import {
   createAccountCombo, deleteAccountCombo, getComboDiagnosis,
   listAccountCombos, probeComboContext, setDefaultAccountCombo,
   updateAccountCombo,
-  type AccountComboEntry, type AccountComboRow, type ComboProbeContext,
+  type AccountComboEntry, type ParticipantComboRow, type ServiceAliasComboRow,
+  type ComboProbeContext,
 } from '@/api/accountCombos'
 import { listAllAliases } from '@/api/service-aliases'
 import { listServices } from '@/api/services'
@@ -328,9 +364,11 @@ import { ListBody } from '@/components/ui/list'
 import { Pagination } from '@/components/ui/pagination'
 import { confirmAction } from '@/utils/confirmAction'
 import { accountComboRowActions } from '@/utils/rowCaps'
+import { landingGeneration } from '@/utils/participant-combos'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
 import type { ProjectContext } from '@/api/projects'
+import ParticipantCombosPanel from './ParticipantCombosPanel.vue'
 
 const props = defineProps<{ context: ProjectContext }>()
 
@@ -345,16 +383,32 @@ const canWrite = computed(() =>
   props.context.effectivePermissions['content.write'] === true)
 
 /** 行上的动作只读行能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
-function rowActs(r: AccountComboRow) {
+function rowActs(r: ServiceAliasComboRow) {
   return accountComboRowActions(r.capabilities, { isDefault: r.isDefault })
 }
 /** 项目池信号仅 normal 项目(§7:私有凭证池关闭;后端同样只算 normal)。 */
 const isNormal = computed(() => props.context.kind === 'normal')
 
 const store = useProjectStore()
-const rows = ref<AccountComboRow[]>([])
+/** 原有组合(service_alias)—— 本模块列表与编辑器的那一代 */
+const rows = ref<ServiceAliasComboRow[]>([])
+/** 参与者组合(participant)—— 交给 ParticipantCombosPanel(第四步第二片) */
+const participantRows = ref<ParticipantComboRow[]>([])
 /** 列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
 const { page, pageSize, paged } = useClientPager(() => rows.value, 20, 'prj-account-combos')
+
+// ── 两代分清:代次切换与落点 ──────────────────────────────────────
+type Gen = 'participant' | 'legacy'
+const gen = ref<Gen>('participant')
+/** 装载中用户点过切换:落点规则不再覆盖用户的选择 */
+let genTouched = false
+let landed = false
+
+function pickGen(g: Gen): void {
+  genTouched = true
+  gen.value = g
+}
+
 const loading = ref(true)
 /** 读失败(FE-02:失败≠空态);404 not_found(project 寻址)上报
  *  reportFailure → 项目级失效进错误态,其余局部提示。 */
@@ -365,7 +419,23 @@ async function reload(): Promise<void> {
   loading.value = true
   listError.value = false
   try {
-    rows.value = await listAccountCombos(projectId.value)
+    // 两代一起取(不带 kind = 全部),端上按 kind 分开 —— 份数、落点、
+    // 两张列表都靠这一次;存量行不带 kind 按原有组合
+    const all = await listAccountCombos(projectId.value)
+    const legacy: ServiceAliasComboRow[] = []
+    const participant: ParticipantComboRow[] = []
+    for (const r of all) {
+      if (r.kind === 'participant') participant.push(r as ParticipantComboRow)
+      else legacy.push(r as ServiceAliasComboRow)
+    }
+    rows.value = legacy
+    participantRows.value = participant
+    if (!landed) {
+      landed = true
+      if (!genTouched) {
+        gen.value = landingGeneration(participant.length > 0, legacy.length > 0)
+      }
+    }
   } catch (e) {
     store.reportFailure(projectId.value, e, 'project')
     if (store.entryOf(projectId.value)?.state !== 'error') listError.value = true
@@ -397,8 +467,8 @@ function degradedAlias(e: AccountComboEntry): boolean {
 // ── 新建 / 编辑 / 绑定对话框(单容器三态)────────────────────────
 type DialogMode = 'create' | 'edit' | 'bind'
 const dialog = ref<DialogMode | null>(null)
-const editTarget = ref<AccountComboRow | null>(null)
-const bindTarget = ref<AccountComboRow | null>(null)
+const editTarget = ref<ServiceAliasComboRow | null>(null)
+const bindTarget = ref<ServiceAliasComboRow | null>(null)
 
 const form = ref<{
   name: string; description: string
@@ -457,7 +527,7 @@ function openCreate(): void {
   void loadBindSources()
 }
 
-function openEdit(r: AccountComboRow): void {
+function openEdit(r: ServiceAliasComboRow): void {
   editTarget.value = r
   bindTarget.value = null
   form.value = {
@@ -468,7 +538,7 @@ function openEdit(r: AccountComboRow): void {
   dialog.value = 'edit'
 }
 
-function openBind(r: AccountComboRow): void {
+function openBind(r: ServiceAliasComboRow): void {
   bindTarget.value = r
   editTarget.value = null
   resetDialogState()
@@ -593,7 +663,8 @@ async function saveCreate(): Promise<void> {
       createdCombo.value = { id: ctx.matchingComboId, name, reused: true }
     } else {
       saving.value = true
-      let row: AccountComboRow
+      // 创建回包是两代通用的行;这里只取 id 与名称(本模块只建原有组合)
+      let row: { id: number; name: string }
       try {
         row = await createAccountCombo(projectId.value, {
           name, description: form.value.description, entries,
@@ -742,7 +813,7 @@ interface InUseSchemeRef {
 }
 const deleteConflict = ref<{ name: string; schemes: InUseSchemeRef[] } | null>(null)
 
-async function setDefaultRow(r: AccountComboRow): Promise<void> {
+async function setDefaultRow(r: ServiceAliasComboRow): Promise<void> {
   busy.value = true
   try {
     await setDefaultAccountCombo(projectId.value, r.id)
@@ -755,7 +826,7 @@ async function setDefaultRow(r: AccountComboRow): Promise<void> {
   }
 }
 
-async function removeRow(r: AccountComboRow): Promise<void> {
+async function removeRow(r: ServiceAliasComboRow): Promise<void> {
   const ok = await confirmAction(
     `删除账户组合「${r.name}」?引用它的方案将失去组合映射(执行按层序回退)。`,
     '删除账户组合',
@@ -781,11 +852,11 @@ async function removeRow(r: AccountComboRow): Promise<void> {
 }
 
 // ── 诊断对话框(既有组合;GET /{id}/diagnosis 只读,零明文)────────
-const diagRow = ref<AccountComboRow | null>(null)
+const diagRow = ref<ServiceAliasComboRow | null>(null)
 const diag = ref<ComboProbeContext | null>(null)
 const diagLoading = ref(false)
 
-async function openDiag(r: AccountComboRow): Promise<void> {
+async function openDiag(r: ServiceAliasComboRow): Promise<void> {
   diagRow.value = r
   diag.value = null
   diagLoading.value = true
@@ -831,6 +902,24 @@ onMounted(() => {
 .muted { color: var(--sl-ink-3); }
 .mono { font-family: var(--font-mono, monospace); }
 .acb-actions { display: flex; gap: 0.5rem; }
+/* 代次切换(两代分清):页签式,各带份数 */
+.acb-gen { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--sl-line); }
+.acb-gen-btn {
+  padding: 0.3125rem 0.75rem; margin-bottom: -1px;
+  font-size: 0.8125rem; color: var(--sl-ink-3);
+  background: none; border: none; border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.acb-gen-btn:hover { color: var(--sl-ink); }
+.acb-gen-btn.is-on {
+  color: var(--sl-accent); border-bottom-color: var(--sl-accent); font-weight: 600;
+}
+.acb-gen-n {
+  font-size: 0.6875rem; padding: 0 0.375rem; margin-left: 0.125rem;
+  border-radius: 62.4375rem;
+  background: var(--soft-neutral-bg); color: var(--sl-ink-3);
+}
+.acb-gen-btn.is-on .acb-gen-n { background: var(--sl-accent-soft); color: var(--sl-accent); }
 .acb-desc {
   font-size: 0.71875rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

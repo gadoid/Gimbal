@@ -25,7 +25,7 @@ import { ApiError } from '@/api/httpError'
 import { useProjectStore } from '@/stores/project'
 import type { ProjectContext } from '@/api/projects'
 import type {
-  AccountComboRow, ComboProbeContext,
+  ServiceAliasComboRow, ComboProbeContext, ParticipantComboRow,
 } from '@/api/accountCombos'
 import type { SchemeV2 } from '@/api/scenario-composer'
 
@@ -79,10 +79,10 @@ function ctxOf(overrides: Partial<ProjectContext> = {}): ProjectContext {
 
 /** 行夹具默认带满能力位(夹具项目是可写角色:后端下发的三位都为真;授权体系
  *  切片 2b ④)。 */
-function rowOf(id: number, over: Partial<AccountComboRow> = {}): AccountComboRow {
+function rowOf(id: number, over: Partial<ServiceAliasComboRow> = {}): ServiceAliasComboRow {
   return {
     id, projectId: 7, name: `组合${id}`, description: '', isDefault: false,
-    revision: 1,
+    revision: 1, kind: 'service_alias',
     entries: [{ service: 'fin', alias: 'fin-qa1' }],
     referenceCount: 0,
     capabilities: { edit: true, delete: true, setDefault: true },
@@ -123,8 +123,41 @@ async function fillAndPickBind(w: ReturnType<typeof mount>): Promise<void> {
   await w.find('[data-testid="prj-acb-bind-scheme"]').setValue('sk-1')
 }
 
-function mountModule(context = ctxOf()) {
-  return mount(AccountCombosModule, { props: { context } })
+/** 参与者组合面板的桩:只透出收到的行与 loading、能发 changed(原有组合段
+ *  的用例不看面板内部;面板自己的用例在 ParticipantCombosPanel.test.ts)。 */
+const PCB_STUB = {
+  name: 'PcbStub',
+  props: ['context', 'rows', 'loading'],
+  emits: ['changed'],
+  template: '<div data-testid="pcb-stub" :data-rows="(rows || []).map((r) => r.id).join(\',\')" :data-loading="loading ? \'1\' : \'0\'"></div>',
+}
+
+/** 装载后看原有组合那一段:两代分清后落点规则是「两边都没有 → 落参与者
+ *  组合」,下面的用例看的是原有那一段 —— 装载后切到「原有组合」(已在那
+ *  一侧就不动)。断言一字不改。 */
+async function mountModule(context = ctxOf()) {
+  const w = mount(AccountCombosModule, {
+    props: { context },
+    global: { stubs: { ParticipantCombosPanel: PCB_STUB } },
+  })
+  await flushPromises()
+  const gen = w.find('[data-testid="prj-acb-gen-legacy"]')
+  if (gen.exists() && gen.attributes('aria-selected') !== 'true') {
+    await gen.trigger('click')
+    await flushPromises()
+  }
+  return w
+}
+
+function participantRowOf(id: number, over: Partial<ParticipantComboRow> = {}): ParticipantComboRow {
+  return {
+    id, projectId: 7, name: `参与者组合${id}`, description: '', isDefault: false,
+    revision: 1, kind: 'participant', system: 'Fin',
+    entries: [{ service: 'fin', participants: { maker: 'fin-qa1' } }],
+    referenceCount: 0, configReferenceCount: 0,
+    capabilities: { edit: true, delete: true, setDefault: false },
+    ...over,
+  }
 }
 
 describe('账户组合模块(切片 13)', () => {
@@ -155,7 +188,7 @@ describe('账户组合模块(切片 13)', () => {
     vi.mocked(composerApi.updateRunScheme).mockRejectedValue(
       new ApiError(409, 'scheme_revision_conflict', '方案已发生变化'))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-new"]').trigger('click')
     await fillAndPickBind(w)
@@ -199,7 +232,7 @@ describe('账户组合模块(切片 13)', () => {
         nameExists: true, exactMatch: true, matchingComboId: 12,
       }))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-new"]').trigger('click')
     await fillAndPickBind(w)
@@ -231,7 +264,7 @@ describe('账户组合模块(切片 13)', () => {
       nameExists: true, exactMatch: false, matchingComboId: null,
     }))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-new"]').trigger('click')
     await fillAndPickBind(w)
@@ -256,7 +289,7 @@ describe('账户组合模块(切片 13)', () => {
                   ok: false }],
     }))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-new"]').trigger('click')
     await w.find('[data-testid="prj-acb-name"]').setValue('测试组合')
@@ -281,7 +314,7 @@ describe('账户组合模块(切片 13)', () => {
       { schemes: [{ schemeId: 'sk-9', schemeName: '生产方案',
                     scenarioId: 'sc-9', scenarioName: '场景九' }] }))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(true)
     await w.find('[data-testid="prj-acb-del-12"]').trigger('click')
@@ -307,7 +340,7 @@ describe('账户组合模块(切片 13)', () => {
       rowOf(13, { capabilities: { edit: false, delete: false, setDefault: false } }),
     ])
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     for (const id of [12, 13]) {
       expect(w.find(`[data-testid="prj-acb-bind-${id}"]`).exists()).toBe(true)
@@ -326,7 +359,7 @@ describe('账户组合模块(切片 13)', () => {
       schemeOf('sk-2', { name: '待修复方案', repairStatus: 'blocked' }),
     ])
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
     await flushPromises()
@@ -359,7 +392,7 @@ describe('账户组合模块(切片 13)', () => {
     vi.mocked(api.listAccountCombos).mockRejectedValue(
       new ApiError(404, 'not_found', 'project not found: 7'))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     // 项目级失效判定源(切片 10):project 寻址读 404 not_found →
     // invalidateProject;错误面归 ProjectLayout 的 ready 门,模块局部
@@ -381,7 +414,7 @@ describe('账户组合模块(切片 13)', () => {
       entries: [{ ...okDiag, myAccountsLoaded: true }],
     })
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-default-12"]').trigger('click')
     await flushPromises()
@@ -406,7 +439,7 @@ describe('账户组合模块(切片 13)', () => {
     vi.mocked(api.updateAccountCombo).mockRejectedValue(new ApiError(
       409, 'account_combo_name_exists', '组合名称项目内唯一'))
 
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-edit-12"]').trigger('click')
     await w.find('[data-testid="prj-acb-name"]').setValue('新名')
@@ -444,7 +477,7 @@ describe('账户组合 — 绑定候选失败态(§3.88 同款②)', () => {
   })
 
   async function openBind() {
-    const w = mountModule()
+    const w = await mountModule()
     await flushPromises()
     await w.find('[data-testid="prj-acb-bind-12"]').trigger('click')
     await flushPromises()
@@ -518,6 +551,135 @@ describe('账户组合 — 绑定候选失败态(§3.88 同款②)', () => {
     await flushPromises()
     expect(w.findAll('[data-testid="prj-acb-bind-scheme"] option').map((o) => o.text()))
       .toEqual(['— 选择运行方案 —', '方案sk-b(默认)'])
+    w.unmount()
+  })
+})
+/** ── 两代分清(第四步第二片;台账 §3.179)────────────────────────────
+ *  组合表里两代并存:原有组合(本模块的列表与编辑器)与参与者组合
+ *  (ParticipantCombosPanel)。代次切换各带份数;落点规则:有参与者组合落
+ *  参与者组合,只有原有组合落原有组合,都没有落参与者组合。两代一次取
+ *  (不带 kind),端上按 kind 分开。 */
+describe('账户组合模块 — 两代分清(第四步第二片)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(api.probeComboContext).mockResolvedValue(probeOf({}))
+  })
+
+  function mountRaw() {
+    return mount(AccountCombosModule, {
+      props: { context: ctxOf() },
+      global: { stubs: { ParticipantCombosPanel: PCB_STUB } },
+    })
+  }
+
+  /** 两层组件各自 onMounted 取候选,多冲几轮微任务 */
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 4; i++) await flushPromises()
+  }
+
+  it('两代都取(不带 kind),端上按 kind 分开:份数各带;两边都有 → 落参与者组合', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([
+      rowOf(12), participantRowOf(3), rowOf(14), participantRowOf(5),
+    ])
+    const w = mountRaw()
+    await flushPromises()
+    expect(vi.mocked(api.listAccountCombos).mock.lastCall).toEqual([7])
+    expect(w.find('[data-testid="prj-acb-gen-legacy"]').text()).toBe('原有组合 2')
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').text()).toBe('参与者组合 2')
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').attributes('aria-selected')).toBe('true')
+    // 面板收到的只有参与者那两份;loading 已落
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-rows')).toBe('3,5')
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-loading')).toBe('0')
+    expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('只有原有组合:落原有组合(老用户打开还是原样),原有段的列表照旧', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12), rowOf(14)])
+    const w = mountRaw()
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-gen-legacy"]').attributes('aria-selected')).toBe('true')
+    expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-acb-14"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-acb-new"]').exists()).toBe(true)
+    expect(w.find('[data-testid="pcb-stub"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('都没有:落参与者组合(新建入口在那一侧);两边份数都是 0', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([])
+    const w = mountRaw()
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-gen-legacy"]').text()).toBe('原有组合 0')
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').text()).toBe('参与者组合 0')
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').attributes('aria-selected')).toBe('true')
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-rows')).toBe('')
+    w.unmount()
+  })
+
+  it('代次切换是端上状态(不重取);切到原有组合渲染原列表,切回渲染面板', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([rowOf(12), participantRowOf(3)])
+    const w = mountRaw()
+    await flushPromises()
+    await w.find('[data-testid="prj-acb-gen-legacy"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(true)
+    expect(w.find('[data-testid="pcb-stub"]').exists()).toBe(false)
+    await w.find('[data-testid="prj-acb-gen-participant"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(false)
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-rows')).toBe('3')
+    expect(api.listAccountCombos).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('面板的 changed → 重取两代;装载期间面板收到 loading,份数保持', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([participantRowOf(3)])
+    const w = mountRaw()
+    await settle()
+    expect(api.listAccountCombos).toHaveBeenCalledTimes(1)
+    // 下一次取数挂起:loading = true 传给面板,已取到的份数不清空
+    let resolve!: (v: unknown[]) => void
+    vi.mocked(api.listAccountCombos).mockReturnValueOnce(new Promise((r) => { resolve = r }) as never)
+    w.findComponent({ name: 'PcbStub' }).vm.$emit('changed')
+    await flushPromises()
+    expect(api.listAccountCombos).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-loading')).toBe('1')
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').text()).toBe('参与者组合 1')
+    resolve([participantRowOf(3), participantRowOf(4)])
+    await flushPromises()
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-loading')).toBe('0')
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').text()).toBe('参与者组合 2')
+    w.unmount()
+  })
+
+  it('渲染的是真面板(不是桩):参与者组合那一代的列表与新建入口在场', async () => {
+    vi.mocked(api.listAccountCombos).mockResolvedValue([participantRowOf(3)])
+    const w = mount(AccountCombosModule, { props: { context: ctxOf() } })
+    await settle()
+    expect(w.find('[data-testid="prj-pcb-section"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-pcb-3"]').text()).toContain('参与者组合3')
+    expect(w.find('[data-testid="prj-pcb-new"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-acb-new"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('装载中用户先点了「原有组合」:落点规则不覆盖用户的选择', async () => {
+    let resolve!: (v: unknown[]) => void
+    vi.mocked(api.listAccountCombos).mockReturnValueOnce(new Promise((r) => { resolve = r }) as never)
+    const w = mountRaw()
+    // 首次装载中:默认在参与者组合一侧(显示 loading),切换可见
+    expect(w.find('[data-testid="prj-acb-gen-participant"]').attributes('aria-selected')).toBe('true')
+    expect(w.find('[data-testid="pcb-stub"]').attributes('data-loading')).toBe('1')
+    await w.find('[data-testid="prj-acb-gen-legacy"]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('加载中…')
+    expect(w.find('[data-testid="prj-acb-gen-legacy"]').exists()).toBe(false)
+    resolve([rowOf(12), participantRowOf(3)])
+    await flushPromises()
+    expect(w.find('[data-testid="prj-acb-gen-legacy"]').attributes('aria-selected')).toBe('true')
+    expect(w.find('[data-testid="prj-acb-12"]').exists()).toBe(true)
     w.unmount()
   })
 })

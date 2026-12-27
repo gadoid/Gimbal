@@ -473,8 +473,12 @@ describe('Private(§7 逐位:全部开,凭证池/令牌/成员管理关)', () =>
     await flushPromises()
     expect(tid('prj-scen-run-sc-1')).toBeTruthy()
 
-    // 组合入口 + 写面
+    // 组合入口 + 写面(两代分清后:两边都没有 → 落参与者组合,新建入口在那一侧;
+    // 原有组合那一代切过去看)
     await router.push('/projects/5/account-combos')
+    await flushPromises()
+    expect(tid('prj-pcb-new')).toBeTruthy()
+    await tid('prj-acb-gen-legacy')!.click()
     await flushPromises()
     expect(tid('prj-acb-new')).toBeTruthy()
 
@@ -629,6 +633,9 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
   it('member:写面在(组合/场景新建),ExecConfig 只读(门控①);access 的成员页签可读但无管理动作、无令牌页签;设置环境只读', async () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'normal', 'member'))
     await mountAt('/projects/7/account-combos')
+    expect(tid('prj-pcb-new')).toBeTruthy() // content.create(落参与者组合,新建入口在那一侧)
+    await tid('prj-acb-gen-legacy')!.click()
+    await flushPromises()
     expect(tid('prj-acb-new')).toBeTruthy() // content.create
     await router.push('/projects/7/exec-configs')
     await flushPromises()
@@ -677,6 +684,9 @@ describe('Normal(§7 逐位:全开;开 ≠ 授权 —— 页签按权限收)', (
     expect(tid('prj-task-run-42')).toBeTruthy()
 
     await router.push('/projects/7/account-combos')
+    await flushPromises()
+    expect(tid('prj-pcb-new')).toBeNull() // 两代的新建都读 content.create
+    await tid('prj-acb-gen-legacy')!.click()
     await flushPromises()
     expect(tid('prj-acb-new')).toBeNull()
 
@@ -737,6 +747,9 @@ describe('归档只读(admin;capabilities 位不变,写域 + 执行入口收起)
     await flushPromises()
     expect(tid('prj-suite-new')).toBeNull()
     await router.push('/projects/8/account-combos')
+    await flushPromises()
+    expect(tid('prj-pcb-new')).toBeNull() // 两代的新建都收起
+    await tid('prj-acb-gen-legacy')!.click()
     await flushPromises()
     expect(tid('prj-acb-new')).toBeNull()
     await router.push('/projects/8/exec-configs')

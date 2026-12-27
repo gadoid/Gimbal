@@ -18,7 +18,7 @@ import * as projects from '@/api/projects'
 import * as execConfigs from '@/api/execConfigs'
 import * as envs from '@/api/environments'
 import type { SchemeV2 } from '@/api/scenario-composer'
-import type { AccountComboRow } from '@/api/accountCombos'
+import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import type { ScenarioParticipant } from '@/types/plate'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
 
@@ -76,8 +76,8 @@ const CFG = {
     steps: [1], source: 'exec_config', account: null,
   }],
 }
-const combo = (id: number, name: string, isDefault = false): AccountComboRow => ({
-  id, projectId: 7, name, description: '', isDefault, revision: 2,
+const combo = (id: number, name: string, isDefault = false): ServiceAliasComboRow => ({
+  id, projectId: 7, name, description: '', isDefault, revision: 2, kind: 'service_alias',
   entries: [{ service: 'svc-a', alias: 'auditor' }], referenceCount: 1,
 })
 const COMBOS = [combo(1, '全员 UAT', true), combo(2, '只读')]

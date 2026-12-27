@@ -12,7 +12,7 @@
  *    那条胜出 —— 逐条点出来(utils/scheme-workbench.comboShadowedServices);
  *  - 待修复(blocked)的方案不走这里:普通保存改绑会被后端拒,横幅另出。 */
 import { computed, ref } from 'vue'
-import type { AccountComboRow } from '@/api/accountCombos'
+import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import type { ServiceBinding } from '@/api/scenario-composer'
 import { comboShadowedServices, recommendedCombo } from '@/utils/scheme-workbench'
 
@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<{
   /** 方案自带的显式绑定(遮蔽提示的输入) */
   schemeBindings: Record<string, ServiceBinding>
   /** 当前项目的组合清单(宿主取;待修复横幅共用) */
-  combos: AccountComboRow[]
+  combos: ServiceAliasComboRow[]
   loading?: boolean
   /** 清单读失败(非空):不显示成「项目没有组合」 */
   loadError?: string
@@ -46,7 +46,7 @@ const emit = defineEmits<{
 /** 下拉里挑的那个(字符串;'' = 没挑)。挑了不生效,点「应用」才写进草稿 */
 const picked = ref('')
 
-const current = computed<AccountComboRow | null>(
+const current = computed<ServiceAliasComboRow | null>(
   () => props.combos.find((c) => c.id === props.modelValue) ?? null)
 /** 绑着一个不在清单里的组合:已不存在,或当前无权查看 —— 读面分不出来,话里不说死。
  *  (读取中 / 读失败两种状态在模板里排在它前面,这里不重复判) */

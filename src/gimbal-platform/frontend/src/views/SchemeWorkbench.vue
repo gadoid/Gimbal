@@ -18,7 +18,7 @@ import {
   EMPTY_RUN_OPTIONS,
 } from '@/api/scenario-composer'
 import { getProjectContext, type ProjectContext } from '@/api/projects'
-import { listAccountCombos, type AccountComboRow } from '@/api/accountCombos'
+import { listAccountCombos, type ServiceAliasComboRow } from '@/api/accountCombos'
 import { listEnvironments } from '@/api/environments'
 import { confirmAction, promptAction } from '@/utils/confirmAction'
 import type { AssertionEntry, AssertionRegistry } from '@/types/assertion-registry'
@@ -209,7 +209,7 @@ const comboEnabled = computed(() =>
 
 /** 当前项目的组合清单:组合卡与待修复横幅共用一份;读失败报错,不显示成
  *  「项目没有组合」;换项目重取,迟到的那次按序号丢弃。 */
-const combos = ref<AccountComboRow[]>([])
+const combos = ref<ServiceAliasComboRow[]>([])
 const combosLoading = ref(false)
 const combosError = ref('')
 let combosSeq = 0
@@ -225,7 +225,9 @@ async function loadCombos(): Promise<void> {
   combosLoading.value = true
   combosError.value = ''
   try {
-    const rows = await listAccountCombos(id)
+    // 方案只能绑原有组合(参与者组合后端 422 account_combo_kind_mismatch,
+    // 第四步第一片)—— 选择器从一开始就不列它
+    const rows = await listAccountCombos(id, 'service_alias')
     if (my === combosSeq) combos.value = rows
   } catch (e) {
     if (my === combosSeq) combosError.value = e instanceof Error ? e.message : String(e)

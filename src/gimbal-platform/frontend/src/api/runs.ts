@@ -219,6 +219,10 @@ export interface PreviewParticipant {
   originalIdentity?: string | null
   /** 实际取到的账户;取不到为 null。旧后端不带这个键 */
   account?: PreviewParticipantAccount | null
+  /** 缺口的原因(第四步第一片;与预检 participantGaps 同款):`override_orphaned`
+   *  = 执行配置条目引用的参与者组合里已经没有这个参与者,配置里对它的覆盖
+   *  还在。只有这一种原因的缺口行带;旧后端恒不带 */
+  reason?: 'override_orphaned'
 }
 
 export function previewEffectiveConfig(

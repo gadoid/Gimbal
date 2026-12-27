@@ -372,11 +372,13 @@ const RECIPE_SKIP_EMPTY = new Set([
   'environmentWarnings', 'entriesSkippedWhileDegraded',
 ])
 // 系统键 + 机器面键(审计注释②);token/outOfScope 的用户可见面在
-// 「入站来源」行与「含范围外目标」旗标,不在 dl 重复
+// 「入站来源」行与「含范围外目标」旗标,不在 dl 重复。execComboRefs =
+// 执行配置引用的参与者组合与修订的留档(第四步第一片;重跑按 execSlotMap
+// 回放,不回查组合)—— 与 execSlotMap 同属回放快照,不上屏
 const RECIPE_HIDDEN_KEYS = new Set([
   'stepTo', 'reconciled', 'counterDrift', 'dispatcherError', 'authFailFast',
   'injectionEntryIds', 'chain', 'ingest_stats', 'outputs',
-  'execSlotMap', 'execCarryOverrides', 'execConfigId',
+  'execSlotMap', 'execCarryOverrides', 'execConfigId', 'execComboRefs',
   'credentialSource', 'credentialProjectId',
   'resolvedServices', 'builtinAuths', 'token', 'outOfScope',
 ])

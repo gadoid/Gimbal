@@ -219,4 +219,26 @@ describe('systemsWithParticipantOverrides —— 另存为执行配置的拼装'
     ])
     expect(out[1]!.participants).toEqual({ auditor: 'qa-fin' })
   })
+
+  it('引用组合的条目(第四步第一片):调整写进与组合的差异 overrides,不往条目上挂直接映射', () => {
+    // 引用与直接配置在同一条目上互斥(后端 422 exec_config_reference_conflict):
+    // 「仅本次使用」的调整要长久,落在这一格的差异上 —— 恢复继承 = 删掉这条差异
+    const REF: SystemSubConfig[] = [{
+      service: 'erp', bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7, overrides: { finance: 'erp-f1' },
+    }]
+    const out = systemsWithParticipantOverrides(REF, [
+      { key: 'maker', service: 'erp', identity: 'erp-m2' },
+    ])
+    expect(out[0]).toEqual({
+      service: 'erp', bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7,
+      overrides: { finance: 'erp-f1', maker: 'erp-m2' },
+    })
+    expect(out[0]).not.toHaveProperty('participants')
+    // 没有调整落在这一格:条目原样(不凭空多出一个空的 participants)
+    const kept = systemsWithParticipantOverrides(REF, [])
+    expect(kept[0]).toEqual(REF[0])
+    expect(kept[0]).not.toBe(REF[0])
+  })
 })

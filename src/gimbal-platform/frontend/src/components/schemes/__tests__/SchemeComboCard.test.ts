@@ -9,15 +9,15 @@
  */
 import { describe, it, expect } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { AccountComboRow } from '@/api/accountCombos'
+import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import SchemeComboCard from '../SchemeComboCard.vue'
 
 const tid = (id: string) => `[data-testid="${id}"]`
 const combo = (
   id: number, name: string, entries: Array<{ service: string; alias: string }>, isDefault = false,
-): AccountComboRow => ({
+): ServiceAliasComboRow => ({
   id, projectId: 7, name, description: '', isDefault, revision: 2, entries, referenceCount: 1,
-}) as AccountComboRow
+}) as ServiceAliasComboRow
 
 const DEFAULT_COMBO = combo(1, '全员 UAT', [{ service: 'svc-a', alias: 'ua' }, { service: 'svc-b', alias: 'ub' }], true)
 const OTHER = combo(2, '只读', [{ service: 'svc-a', alias: 'ro' }])

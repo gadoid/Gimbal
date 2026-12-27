@@ -911,6 +911,10 @@ export interface ParticipantGap {
   display: string
   service: string
   label: string
+  /** 这一格为什么没匹配上(第四步第一片):`override_orphaned` = 执行配置条目
+   *  引用的参与者组合里已经没有这个参与者,配置里对它的覆盖还在(覆盖不顶上,
+   *  按未匹配处理)。没有原因的缺口不带这个键;旧后端恒不带 */
+  reason?: 'override_orphaned'
 }
 
 /** 批量预检:队列 N 条一次发回判定面(失效判定的服务端唯一实现,§1.6) */

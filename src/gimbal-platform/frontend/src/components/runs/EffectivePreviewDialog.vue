@@ -91,12 +91,13 @@
                解析到的身份条目;null = 缺口(执行会被拒 participant_unmapped)——
                置顶点名,去处是执行配置。第三步第三片:行上另带用于哪几步、实际
                账户与来源(执行配置 / 本次临时调整 + 原条目);运行弹窗带了临时
-               调整时预览按它解析 -->
+               调整时预览按它解析。第四步第一片:孤立差异造成的缺口(行上带
+               reason)点明是覆盖失效了,处置是删掉覆盖或让组合加回参与者 -->
           <section v-if="cfg.participants?.length">
             <h4>参与者</h4>
             <p v-if="participantGaps.length" class="warn" data-testid="preview-participant-gaps">
               <b>{{ participantGaps.length }} 个参与者还没有匹配身份条目:</b>{{ participantGaps.map(participantGapName).join('、') }}
-              —— 执行会被拒绝,请到执行配置里为「参与者 × 服务」指定身份条目
+              —— 执行会被拒绝<template v-if="!gapsAllOrphans">,请到执行配置里为「参与者 × 服务」指定身份条目</template><template v-if="orphanNote">;{{ orphanNote }}</template>
             </p>
             <table class="tbl" data-testid="preview-participants">
               <thead><tr><th>参与者</th><th>服务</th><th>认证标签</th><th>用于</th><th style="width:9rem">身份条目</th><th>账户</th><th style="width:9rem">来源</th></tr></thead>
@@ -109,7 +110,7 @@
                   <td class="mono">{{ p.label }}</td>
                   <td>{{ participantUsedBy(p) || '—' }}</td>
                   <td><span v-if="p.identity" class="mono">{{ p.identity }}</span>
-                      <span v-else class="gap-mark">未匹配</span></td>
+                      <span v-else class="gap-mark" :title="isOrphanGap(p) ? '配置里对它的覆盖已失效:引用的参与者组合里已经没有这个参与者' : undefined">{{ isOrphanGap(p) ? '未匹配(覆盖已失效)' : '未匹配' }}</span></td>
                   <td>
                     <span v-if="p.account">{{ p.account.username }}</span>
                     <span v-else class="muted">{{ p.identity ? '取不到账户' : '—' }}</span>
@@ -184,7 +185,9 @@ import {
   previewEffectiveConfig, carrySourceLabel, PREVIEW_SOURCE_LABELS,
   type EffectiveConfigPreview, type ParticipantOverride,
 } from '@/api/runs'
-import { participantGapName, participantUsedBy } from '@/utils/participants'
+import {
+  isOrphanGap, orphanGapNote, participantGapName, participantUsedBy,
+} from '@/utils/participants'
 
 const props = defineProps<{
   open: boolean
@@ -253,6 +256,18 @@ const hasContent = computed(() => {
 /** 所选取的执行配置里没有映射的「参与者 × 服务」(identity 为 null) */
 const participantGaps = computed(() =>
   (cfg.value?.participants ?? []).filter((p) => !p.identity))
+
+/** 缺口里因孤立差异造成的(第四步第一片,行上带 reason):这一格不是没绑 ——
+ *  执行配置条目引用的参与者组合里已经没有这个参与者,配置里对它的覆盖还在。
+ *  缺口全是这种时不再说「请到执行配置里指定身份条目」(引用条目在那页只读),
+ *  改说怎么办;混着时接在后面 */
+const orphanNote = computed(() => {
+  const orphans = participantGaps.value.filter(isOrphanGap)
+  return orphans.length
+    ? orphanGapNote(orphans.map(participantGapName).join('、')) : ''
+})
+const gapsAllOrphans = computed(() => participantGaps.value.length > 0 && !!orphanNote.value
+  && participantGaps.value.every(isOrphanGap))
 
 function envName(id: number | null): string {
   if (id == null) return '—'

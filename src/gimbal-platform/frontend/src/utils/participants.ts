@@ -65,6 +65,24 @@ export function participantGapName(
   return `${gap.display}(${gap.key})× ${gap.service}`
 }
 
+/** 缺口行上带的原因(第四步第一片,2026-12-27;预检 participantGaps 与生效
+ *  预览的参与者行同款):`override_orphaned` = 执行配置条目引用的参与者组合
+ *  里已经没有这个参与者,而配置里对它的覆盖还在 —— 这一格不拿覆盖值顶上,
+ *  按未匹配处理。没有这个原因的缺口不带这个键(旧后端恒不带)。 */
+export type ParticipantGapReason = 'override_orphaned'
+
+export function isOrphanGap(gap: { reason?: string | null }): boolean {
+  return gap.reason === 'override_orphaned'
+}
+
+/** 孤立差异那句的正文(执行器的预检行与生效预览弹层同出这一份):点名
+ *  「哪几格」由调用方拼,这里说清为什么、怎么办 —— 这一格不是没绑,
+ *  「去执行配置里指定条目」对它不成立(引用条目在执行配置页只读) */
+export function orphanGapNote(who: string): string {
+  return `${who} 上配置里对它的覆盖已失效(引用的参与者组合里已经没有这个参与者)`
+    + ':删掉对它的覆盖,或让组合加回这个参与者'
+}
+
 /** 生效预览参与者行的「用于」:步骤序号(从 1 起,与报错里的「第 N 步」同一个
  *  数)+ 前置 / 收尾;都没有 = 空串(调用方显示「—」)。生效预览弹层、运行
  *  弹窗的参与者明细与方案工作台同一个写法(此前前两处各有一份本地函数) */
@@ -168,32 +186,53 @@ export function withParticipantOverride(
   return [...list.filter((o) => !(o.key === one.key && o.service === one.service)), one]
 }
 
-/** 基础配置的 systems 深拷贝,把临时调整并进各服务的参与者映射 —— 这一格
- *  从此由配置的映射给出,不再是请求级的一次性。服务没有子配置就补一行最小的
- *  (只有 participants;bindings 空 = 不显式绑定,与手建配置同形)。基础配置的
- *  原行与原数组都不动(逐层新对象,数组浅键也复制)。 */
-export function systemsWithParticipantOverrides(
-  systems: SystemSubConfig[],
-  overrides: ParticipantOverride[],
-): SystemSubConfig[] {
-  const out: SystemSubConfig[] = systems.map((s) => ({
+/** 引用模式的服务条目(第四步第一片):不直接写 participants,引用一份参与者
+ *  组合、只存与组合的差异 overrides(生效映射 = 组合在该服务上的映射 ∪
+ *  overrides,后端装载时展开)。直接配置不带 mode 键。 */
+export function isReferenceEntry(s: Pick<SystemSubConfig, 'mode'>): boolean {
+  return s.mode === 'reference'
+}
+
+function copySystemEntry(s: SystemSubConfig): SystemSubConfig {
+  return {
     ...s,
     ...(s.aliases ? { aliases: [...s.aliases] } : {}),
     bindings: { ...s.bindings },
     carryOverrides: { ...s.carryOverrides },
     ...(s.carryRemovals ? { carryRemovals: [...s.carryRemovals] } : {}),
-    // participants 恒给一个新对象:下面要往里写(空对象 ≡ 没有键)
-    participants: { ...(s.participants ?? {}) },
-  }))
+    ...(isReferenceEntry(s)
+      // 引用条目不挂 participants(与直接映射在同一条件目上互斥);要写的是
+      // overrides —— 有才复制,没有不凭空造一个空对象
+      ? (s.overrides ? { overrides: { ...s.overrides } } : {})
+      // 直接条目:participants 恒给一个新对象,下面要往里写(空对象 ≡ 没有键)
+      : { participants: { ...(s.participants ?? {}) } }),
+  }
+}
+
+/** 基础配置的 systems 深拷贝,把临时调整并进各服务的参与者映射 —— 这一格
+ *  从此由配置的映射给出,不再是请求级的一次性。服务没有子配置就补一行最小的
+ *  (只有 participants;bindings 空 = 不显式绑定,与手建配置同形)。基础配置的
+ *  原行与原数组都不动(逐层新对象,数组浅键也复制)。
+ *
+ *  引用条目(第四步第一片)上,调整落进与组合的差异 overrides:引用与直接
+ *  映射在同一条件目上互斥(后端 422 exec_config_reference_conflict),往
+ *  participants 写等于建出一份必然被拒的配置;恢复继承 = 删掉这条差异。 */
+export function systemsWithParticipantOverrides(
+  systems: SystemSubConfig[],
+  overrides: ParticipantOverride[],
+): SystemSubConfig[] {
+  const out: SystemSubConfig[] = systems.map(copySystemEntry)
   for (const o of overrides) {
     const row = out.find((s) => s.service === o.service)
-    if (row) {
-      row.participants = { ...(row.participants ?? {}), [o.key]: o.identity }
-    } else {
+    if (!row) {
       out.push({
         service: o.service, bindings: {}, carryOverrides: {},
         participants: { [o.key]: o.identity },
       })
+    } else if (isReferenceEntry(row)) {
+      row.overrides = { ...(row.overrides ?? {}), [o.key]: o.identity }
+    } else {
+      row.participants = { ...(row.participants ?? {}), [o.key]: o.identity }
     }
   }
   return out

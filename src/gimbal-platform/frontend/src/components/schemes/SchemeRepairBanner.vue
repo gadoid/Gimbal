@@ -16,7 +16,7 @@
  *  不关横幅(本件还挂着才看得见;卸载了说明换选了,没有人等这条报错)。
  *  只读用户只看到说明 —— 修复要方案写权。组合清单由宿主取(与组合卡共用)。 */
 import { computed, ref } from 'vue'
-import type { AccountComboRow } from '@/api/accountCombos'
+import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import {
   confirmSchemeNoCombo, rebindSchemeCombo, type SchemeV2,
 } from '@/api/scenario-composer'
@@ -27,7 +27,7 @@ const props = withDefaults(defineProps<{
   scenarioId: string
   /** 待修复(blocked)的方案:已保存的那一行 */
   scheme: SchemeV2
-  combos: AccountComboRow[]
+  combos: ServiceAliasComboRow[]
   loading?: boolean
   loadError?: string
   canManage?: boolean
