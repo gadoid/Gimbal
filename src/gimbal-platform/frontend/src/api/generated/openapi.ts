@@ -116,6 +116,20 @@ export interface AliasPatch {
   refUsername?: unknown | null
 }
 
+// P02 批量换绑(v0.43 定稿):发起账户(同系统,``fromUsername``)的
+// 一批「指定用户名引用」条目整批改指 ``toUsername`` —— 事务整批成功
+// 或失败;跟随默认的条目不参与,不在 aliases 里。「原绑定未变」的旧值
+// 只有 fromUsername 一个(不另收逐条期望值 —— 那与它语义重复)。
+export interface AliasRebindIn {
+  aliases: Array<unknown>
+  fromUsername: unknown
+  system: unknown
+  toAccountId: number
+  toProjectId?: number | null
+  toSource: "personal" | "project"
+  toUsername: unknown
+}
+
 export interface AnalyzeIn {
   kind: "scenario" | "suite"
   sourceId: unknown
@@ -991,6 +1005,7 @@ export interface IdentityRefItem {
   envId: number
   refMode?: unknown
   refUsername?: unknown | null
+  scenarioRefs?: ScenarioRefsOut
 }
 
 // 批量导入目录服务(空 = 全部未登记)。
@@ -1334,6 +1349,7 @@ export interface PrecheckResult {
   contextError?: Record<string, unknown> | null
   danglingEntryIds?: Array<unknown>
   deadDatasetIds?: Array<unknown>
+  envConflicts?: Array<Record<string, unknown>>
   envContext?: Record<string, unknown> | null
   envMixed?: boolean
   envUnspecified?: boolean

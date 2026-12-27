@@ -726,6 +726,76 @@
         "title": "AliasPatch",
         "type": "object"
       },
+      "AliasRebindIn": {
+        "additionalProperties": false,
+        "description": "P02 批量换绑(v0.43 定稿):发起账户(同系统,``fromUsername``)的\n一批「指定用户名引用」条目整批改指 ``toUsername`` —— 事务整批成功\n或失败;跟随默认的条目不参与,不在 aliases 里。「原绑定未变」的旧值\n只有 fromUsername 一个(不另收逐条期望值 —— 那与它语义重复)。",
+        "properties": {
+          "aliases": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Aliases",
+            "type": "array"
+          },
+          "fromUsername": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Fromusername",
+            "type": "string"
+          },
+          "system": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "System",
+            "type": "string"
+          },
+          "toAccountId": {
+            "minimum": 1.0,
+            "title": "Toaccountid",
+            "type": "integer"
+          },
+          "toProjectId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Toprojectid"
+          },
+          "toSource": {
+            "enum": [
+              "personal",
+              "project"
+            ],
+            "title": "Tosource",
+            "type": "string"
+          },
+          "toUsername": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Tousername",
+            "type": "string"
+          }
+        },
+        "required": [
+          "system",
+          "fromUsername",
+          "toUsername",
+          "aliases",
+          "toAccountId",
+          "toSource"
+        ],
+        "title": "AliasRebindIn",
+        "type": "object"
+      },
       "AnalyzeIn": {
         "properties": {
           "kind": {
@@ -4950,6 +5020,9 @@
               }
             ],
             "title": "Refusername"
+          },
+          "scenarioRefs": {
+            "$ref": "#/components/schemas/ScenarioRefsOut"
           }
         },
         "required": [
@@ -6466,6 +6539,7 @@
             "type": "string"
           },
           "schemeId": {
+            "description": "要检的方案编号;保留字:raw = 零方案的裸配方;default = 该场景的默认方案(回包 schemeId 换成真实编号;没有默认方案 = schemeFound false)",
             "maxLength": 128,
             "minLength": 1,
             "title": "Schemeid",
@@ -6546,6 +6620,14 @@
               "type": "string"
             },
             "title": "Deaddatasetids",
+            "type": "array"
+          },
+          "envConflicts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Envconflicts",
             "type": "array"
           },
           "envContext": {
@@ -26763,7 +26845,7 @@
     },
     "/api/run/precheck": {
       "post": {
-        "description": "批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。\n\n每条按派发同序解析生效执行配置(请求显式 > 方案固定 > 项目默认;不可\n加载 = 该条不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定\n随配置生效 —— 省略配置 ID 时方案固定了用固定的,没有固定与派发一样落到\n项目默认行(``execConfigId`` / ``execConfigSource`` 回传生效的是哪一行)。``schemeId=\"raw\"`` 是零方案\n的裸配方,与执行同款不做方案/数据集判定,其余检查照常。\n\nwebhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做\n预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)\n不传即自动以当前令牌预检。JWT 只能预检自己可管理的令牌\n(``can_manage``;user 角色仅限自己的个人令牌)。",
+        "description": "批量预检:队列 N 条一次发回判定面,逐条独立结论(一条 404 不连坐)。\n\n每条按派发同序解析生效执行配置(请求显式 > 方案固定 > 项目默认;不可\n加载 = 该条不可跑,``execConfigError`` 带派发面同一错误码),换用与圈定\n随配置生效 —— 省略配置 ID 时方案固定了用固定的,没有固定与派发一样落到\n项目默认行(``execConfigId`` / ``execConfigSource`` 回传生效的是哪一行)。``schemeId=\"raw\"`` 是零方案\n的裸配方,与执行同款不做方案/数据集判定,其余检查照常。``schemeId=\"default\"``\n(P06 检查矩阵)= 该场景的默认方案,调用方不必逐场景先取方案表。\n\nwebhook v4 §5.3:``tokenId`` 查询参数把每条方案按**该令牌的范围**做\n预检(缺项 + 范围外目标);令牌路径(``Authorization: Bearer gtk_``)\n不传即自动以当前令牌预检。JWT 只能预检自己可管理的令牌\n(``can_manage``;user 角色仅限自己的个人令牌)。",
         "operationId": "precheck_run_api_run_precheck_post",
         "parameters": [
           {
@@ -28913,6 +28995,57 @@
           }
         ],
         "summary": "Classify",
+        "tags": [
+          "service-aliases"
+        ]
+      }
+    },
+    "/api/service-aliases/rebind": {
+      "post": {
+        "description": "批量换绑(Admin+;P02,v0.43 定稿):发起账户的一批「指定用户名\n引用」条目整批改指目标账户 —— 事务整批成功或失败,不做部分成功。\n每条当前须仍引用发起账户,已改走或口径不符即 409 整批拒绝\n(``rebind_ref_changed`` / ``rebind_system_mismatch`` /\n``rebind_default_not_supported``;查无 404),前端刷新重取。逐条 PATCH\n的「前几条成功后几条失败」在这里不存在。",
+        "operationId": "rebind_aliases_api_service_aliases_rebind_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasRebindIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AliasOut"
+                  },
+                  "title": "Response Rebind Aliases Api Service Aliases Rebind Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Rebind Aliases",
         "tags": [
           "service-aliases"
         ]
