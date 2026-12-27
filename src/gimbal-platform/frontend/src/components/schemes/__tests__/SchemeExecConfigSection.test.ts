@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import SchemeExecConfigSection from '@/components/schemes/SchemeExecConfigSection.vue'
 import * as execConfigs from '@/api/execConfigs'
+import * as projectsApi from '@/api/projects'
 import type { ExecConfigRow } from '@/api/execConfigs'
 
 const row = (id: number, name: string, isDefault = false): ExecConfigRow =>
@@ -17,7 +18,10 @@ const row = (id: number, name: string, isDefault = false): ExecConfigRow =>
 const PERSONAL = [row(5, '我的 SIT', true), row(6, '我的 UAT')]
 const PROJECT = [row(1, '常设', true), row(2, '压测')]
 
-function mountSection(props: { modelValue?: number | null; projectId?: number | null; disabled?: boolean } = {}) {
+function mountSection(props: {
+  modelValue?: number | null; projectId?: number | null
+  shared?: boolean; disabled?: boolean
+} = {}) {
   return mount(SchemeExecConfigSection, {
     props: { modelValue: null, ...props },
   })
@@ -98,5 +102,57 @@ describe('SchemeExecConfigSection · 写回方案的值', () => {
     const w = mountSection({ modelValue: null, disabled: true })
     await flushPromises()
     expect(select(w).attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('SchemeExecConfigSection · 共享方案固定个人配置的提示(Q05 v0.43 ⑤,P05 切片一)', () => {
+  it('方案属项目且固定的是个人行:提示「其他执行人可能无法使用」并给出项目档路径', async () => {
+    const w = mountSection({ modelValue: 5, projectId: 7, shared: true })   // 5 = PERSONAL 的「我的 SIT」
+    await flushPromises()
+    const warn = w.find('[data-testid="scheme-pin-personal-warn"]')
+    expect(warn.exists()).toBe(true)
+    // 与后端行为一致(评审整改 P2-05):固定的个人配置对别的执行人按不存在
+    // 处理 —— 预检与派发都拒(exec_config_not_found),不是「各自落到自己的默认」
+    expect(warn.text()).toContain('会被拒绝')
+    expect(warn.text()).toContain('另存为项目配置')
+    expect(warn.text()).not.toContain('落到自己的默认')
+    w.unmount()
+  })
+
+  it('固定的是项目行 / 没有项目 / 不固定:都不提示', async () => {
+    const a = mountSection({ modelValue: 1, projectId: 7, shared: true })   // 1 = PROJECT 的行
+    await flushPromises()
+    expect(a.find('[data-testid="scheme-pin-personal-warn"]').exists()).toBe(false)
+    a.unmount()
+
+    const b = mountSection({ modelValue: 5, projectId: null }) // 没有项目:只有自己用
+    await flushPromises()
+    expect(b.find('[data-testid="scheme-pin-personal-warn"]').exists()).toBe(false)
+    b.unmount()
+
+    const c = mountSection({ modelValue: null, projectId: 7 }) // 不固定
+    await flushPromises()
+    expect(c.find('[data-testid="scheme-pin-personal-warn"]').exists()).toBe(false)
+    c.unmount()
+  })
+})
+
+describe('SchemeExecConfigSection · 「共享」由宿主按项目种类传入(自评审整改,台账 §3.169)', () => {
+  it('不共享(私有空间 —— 个人场景的缺省归属):固定个人配置是常态,不提示', async () => {
+    const w = mountSection({ modelValue: 5, projectId: 7, shared: false })
+    await flushPromises()
+    expect(w.find('[data-testid="scheme-pin-personal-warn"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('宿主还没传(shared 缺省):不提示;也不自己发请求取项目种类', async () => {
+    const getCtx = vi.spyOn(projectsApi, 'getProjectContext')
+    const w = mountSection({ modelValue: 5, projectId: 7 })
+    await flushPromises()
+    expect(w.find('[data-testid="scheme-pin-personal-warn"]').exists()).toBe(false)
+    // 种类由宿主的工作台上下文传下来(它已取过一次);这里再取会重复请求,
+    // 还会吃掉「上下文晚回来」那类一次性桩
+    expect(getCtx).not.toHaveBeenCalled()
+    w.unmount()
   })
 })

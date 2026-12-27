@@ -1131,9 +1131,15 @@ function onParticipantSaveAs(identity: string): void {
       ...withoutOverride(p), { key: p.key, service: p.service, identity }],
   })
 }
-/** 另存成功:新配置是个人配置,重取个人清单 —— 顶部选择器里当场选得到
- *  (此前要关掉重开面板才出现) */
-function onSavedAs(): void {
+/** 另存成功:按回包行的 scope 重取对应清单 —— 选择器里当场选得到
+ *  (此前要关掉重开面板才出现;项目档另存后项目清单也要跟上,P05 切片一) */
+function onSavedAs(row?: ExecConfigRow): void {
+  if (row?.scope === 'project' && props.projectId != null) {
+    listProjectExecConfigs(props.projectId)
+      .then((rows) => { projectConfigs.value = rows })
+      .catch(() => { /* 读不到清单不阻塞:下次打开面板再取 */ })
+    return
+  }
   listExecConfigs()
     .then((rows) => { personalConfigs.value = rows })
     .catch(() => { /* 读不到清单不阻塞:下次打开面板再取 */ })

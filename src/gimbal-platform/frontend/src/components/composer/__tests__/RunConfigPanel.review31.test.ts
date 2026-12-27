@@ -27,6 +27,7 @@ import type { ScenarioParticipant } from '@/types/plate'
 import { ApiError } from '@/api/httpError'
 import { toast } from '@/utils/toast'
 import { enableAutoUnmount } from '@vue/test-utils'
+import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 
 const mocks = vi.hoisted(() => ({
   listAllAliases: vi.fn(), precheckRun: vi.fn(),
@@ -290,6 +291,20 @@ describe('RunConfigPanel · 另存为执行配置:底是项目配置(第三十�
     expect(mocks.createExecConfig).toHaveBeenCalledTimes(1)
     expect(mocks.listExecConfigs).toHaveBeenCalledTimes(2)
     expect(q<HTMLSelectElement>('[data-testid="run-exec-config"]')?.textContent).toContain('我的 SIT · 另存')
+  })
+
+  it('另存成功的是项目行(P05 切片一):重取项目清单,个人清单不动', async () => {
+    const { w } = mountPanel()
+    await flushPromises()
+    const personalCalls = mocks.listExecConfigs.mock.calls.length
+    const projectCalls = mocks.listProjectExecConfigs.mock.calls.length
+    expect(projectCalls, 'sanity: 场景属项目 7,项目清单取过').toBeGreaterThan(0)
+    w.findComponent(ExecConfigSaveAsDialog).vm.$emit(
+      'saved', { ...MADE, id: 98, scope: 'project' })
+    await flushPromises()
+    expect(mocks.listProjectExecConfigs.mock.calls.length).toBe(projectCalls + 1)
+    expect(mocks.listExecConfigs.mock.calls.length).toBe(personalCalls)
+    w.unmount()
   })
 })
 

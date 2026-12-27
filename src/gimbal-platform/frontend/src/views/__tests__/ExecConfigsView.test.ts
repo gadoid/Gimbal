@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import ExecConfigsView from '@/views/ExecConfigsView.vue'
 import { _resetAliasCacheForTest } from '@/utils/alias-cache'
 import * as ecApi from '@/api/execConfigs'
@@ -25,6 +25,8 @@ import * as aliasApi from '@/api/service-aliases'
 import type { ServiceAliasRow, AliasPage } from '@/api/service-aliases'
 import * as authApi from '@/api/auth_sessions'
 import * as scenApi from '@/api/scenario-composer'
+import * as credApi from '@/api/project_credentials'
+import * as projectsApi from '@/api/projects'
 import { toast } from '@/utils/toast'
 import { confirmAction } from '@/utils/confirmAction'
 
@@ -44,6 +46,13 @@ vi.mock('@/api/execConfigs', () => ({
   copyExecConfig: vi.fn(),
   deleteExecConfig: vi.fn(),
   execConfigDrift: vi.fn(),
+  // 项目变体(共用编辑器,P05 切片二)
+  listProjectExecConfigs: vi.fn(),
+  createProjectExecConfig: vi.fn(),
+  updateProjectExecConfig: vi.fn(),
+  setDefaultProjectExecConfig: vi.fn(),
+  copyProjectExecConfig: vi.fn(),
+  deleteProjectExecConfig: vi.fn(),
 }))
 vi.mock('@/api/environments', () => ({
   listEnvironments: vi.fn(),
@@ -67,7 +76,14 @@ vi.mock('@/api/service-aliases', () => ({
 }))
 vi.mock('@/api/scenario-composer', () => ({
   listScenarioOptions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  listProjectScenarios: vi.fn(),
 }))
+// 项目变体的凭证池与能力位来源(共用编辑器,P05 切片二)
+vi.mock('@/api/project_credentials', () => ({
+  listProjectCredentials: vi.fn(),
+  testProjectCredential: vi.fn(),
+}))
+vi.mock('@/api/projects', () => ({ getProjectContext: vi.fn() }))
 vi.mock('@/components/runs/EffectivePreviewDialog.vue', () => ({
   default: { name: 'EffectivePreviewDialog', props: ['open', 'inline', 'scenarios',
     'execConfigId', 'envNames'], template: '<div data-testid="ec-preview-dialog" v-if="open"/>' },
@@ -151,7 +167,7 @@ function setup(list: ExecConfigRow[] = [ROW]) {
     { ok: true, status_code: 200, message: '连通成功' })
 }
 
-async function mountPage() {
+async function mountPage(props: Record<string, unknown> = {}) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -160,9 +176,14 @@ async function mountPage() {
       { path: '/service-admin', component: { template: '<div/>' } },
       { path: '/service-admin/:alias', component: { template: '<div/>' } },
       { path: '/profile/credentials', component: { template: '<div/>' } },
+      // 项目变体横幅上「回到项目的执行配置」的落点
+      { path: '/projects/:projectId/exec-configs', component: { template: '<div/>' } },
     ],
   })
-  const w = mount(ExecConfigsView, { global: { plugins: [createPinia(), router] } })
+  const w = mount(ExecConfigsView, {
+    props,
+    global: { plugins: [createPinia(), router] },
+  })
   await flushPromises()
   return w
 }
@@ -2184,6 +2205,619 @@ describe('第二步第二片:参与者绑定(场景「参与者 × 服务」→ 
     await flushPromises()
     expect(w.get('[data-testid="ec-err"]').text()).toContain('属于基础服务 fin-service')
     expect((w.get('[data-testid="ec-part-key-0-0"]').element as HTMLInputElement).value).toBe('buyer')
+    w.unmount()
+  })
+})
+
+describe('ExecConfigsView — 共用编辑器的项目变体(页面稿 P05,第四步;台账 §3.170)', () => {
+  // 项目行带能力位(授权体系切片 2b):21 全开、22 全关。条目按现在的写法
+  // 圈定(aliases 在行上)、不带换用 —— 这样只改说明的保存不提交 systems,
+  // 与个人面同一条规则
+  const PSYS: SystemSubConfig[] = [{
+    service: 'fin-service',
+    // 声明条目 fin-service.merchant-b(ref username merchant-b × UAT)
+    aliases: ['fin-service.merchant-b'], bindings: {},
+    carryOverrides: { 'merchant.grade': 'B' },
+  }]
+  const PROW: ExecConfigRow = {
+    ...ROW, id: 21, name: '项目常设', isDefault: false, scope: 'project',
+    systems: PSYS, capabilities: { edit: true, delete: true, setDefault: true },
+  }
+  const PROW_RO: ExecConfigRow = {
+    ...ROW, id: 22, name: '只读行', isDefault: false, scope: 'project',
+    systems: PSYS, capabilities: { edit: false, delete: false, setDefault: false },
+  }
+  /** 项目上下文:exec_config.manage(写面)与 credential.manage(项目池的账户名
+   *  可见 = 装载可判定)各读各的键;kind 缺省普通项目 */
+  const ctxOf = (manage: boolean, credManage = manage, kind = 'normal') => ({
+    id: 7, kind,
+    effectivePermissions: { 'exec_config.manage': manage, 'credential.manage': credManage },
+  })
+  /** 项目池的一行:fin-service × UAT 的 merchant-b —— 声明条目的 ref 命中 */
+  const POOL_ROW = {
+    id: 5, system: 'fin-service', envId: 2, username: 'merchant-b',
+    token_type: 'Bearer', expires_in: 7200, created_at: '', updated_at: '',
+    password_masked: 'x',
+  }
+  /** 缺账户的补录去处:项目页「执行配置」模块里的项目凭证页签(坐标预筛同款) */
+  const POOL_HREF = '/projects/7/exec-configs?tab=credentials&system=fin-service&env=2'
+
+  beforeEach(() => {
+    setup([PROW, PROW_RO])
+    vi.mocked(projectsApi.getProjectContext).mockReset()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(true) as never)
+    ec.listProjectExecConfigs.mockReset().mockResolvedValue([PROW, PROW_RO])
+    ec.updateProjectExecConfig.mockReset()
+    vi.mocked(credApi.listProjectCredentials).mockReset()
+      .mockResolvedValue({ items: [] } as never)
+    vi.mocked(credApi.testProjectCredential).mockReset()
+      .mockResolvedValue({ ok: true, status_code: 200, message: '通' })
+    vi.mocked(scenApi.listProjectScenarios).mockReset().mockResolvedValue({
+      total: 1,
+      items: [{ meta: { scenarioId: 'sc-p1', name: '项目场景一' } }],
+    } as never)
+  })
+
+  it('接口来源:清单读项目入口、不碰个人入口;configId 选中带过来的那一行;页头写明项目归属', async () => {
+    const w = await mountPage({ projectId: 7, configId: 22 })
+    expect(ec.listProjectExecConfigs).toHaveBeenCalledTimes(1)
+    expect(ec.listProjectExecConfigs).toHaveBeenCalledWith(7)
+    expect(ec.listExecConfigs).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-meta-name"]').text()).toBe('只读行')
+    expect(w.get('[data-testid="ec-project-scope"]').text())
+      .toContain('修改对所有成员同时生效')
+    expect(w.find('[data-testid="ec-readonly"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('凭证池:账户清单走项目池(不碰个人池),条目按项目池解析;预览场景只列本项目的', async () => {
+    vi.mocked(credApi.listProjectCredentials).mockResolvedValue({ items: [POOL_ROW] } as never)
+    const w = await mountPage({ projectId: 7 })
+    expect(credApi.listProjectCredentials).toHaveBeenCalledTimes(1)
+    expect(credApi.listProjectCredentials).toHaveBeenCalledWith(7)
+    expect(authApi.listAll).not.toHaveBeenCalled()
+    expect(scenApi.listProjectScenarios).toHaveBeenCalledWith(7, expect.objectContaining({ page: 1 }))
+    expect(scenApi.listScenarioOptions).not.toHaveBeenCalled()
+    // 取用条目 fin-service.merchant-b(ref username merchant-b)在项目池命中 → 已装载;
+    // 列头写明是项目池
+    await enterEdit(w)
+    expect(w.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
+      .toContain('已装载')
+    expect(w.get('[data-testid="ec-idents-0"]').text()).toContain('项目池')
+    expect(w.get('[data-testid="ec-idents-0"]').text()).not.toContain('个人池')
+    w.unmount()
+  })
+
+  it('缺账户的补录去处:本项目的凭证页签(与概览页「登记凭证」同一个深链形状)', async () => {
+    const w = await mountPage({ projectId: 7 })
+    await enterEdit(w)
+    expect(w.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
+      .toContain('缺账户')
+    expect(w.get('[data-testid="ec-ident-auth-fin-service.merchant-b"]')
+      .attributes('href')).toBe(POOL_HREF)
+    // 装载面板:同一条深链;列头同样是项目池
+    await openTab(w, 'readiness')
+    expect(w.get('[data-testid="ec-slot-miss-fin-service.merchant-b"]').text())
+      .toContain('缺账户')
+    expect(w.get('[data-testid="ec-goto-auth-fin-service.merchant-b"]')
+      .attributes('href')).toBe(POOL_HREF)
+    expect(w.get('[data-testid="ec-hub-bindings"]').text()).toContain('项目池')
+    w.unmount()
+  })
+
+  it('账户名不可见(成员视图 / 无 credential.manage):装载列写「不判定」—— 不报缺账户、不出补录链接', async () => {
+    // 没有管理权的成员:项目池行 username 是掩码(空串),写面整体只读 —— 节点
+    // 编辑进不去(评审整改 P2-06;此前这一半靠 jsdom 不拦禁用 fieldset 里的
+    // 点击才进得了编辑态,真实浏览器进不去);装载面板照常可读
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(false) as never)
+    vi.mocked(credApi.listProjectCredentials).mockResolvedValue({
+      items: [{ ...POOL_ROW, username: '' }],
+    } as never)
+    const w = await mountPage({ projectId: 7 })
+    expect(w.find('[data-testid="ec-readonly"]').exists()).toBe(true)
+    expect(w.get('[data-testid="ec-node-edit-0"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="ec-ident-0-fin-service.merchant-b"]').exists()).toBe(false)
+    await openTab(w, 'readiness')
+    expect(w.get('[data-testid="ec-slot-row-fin-service.merchant-b"]').text())
+      .toContain('不判定')
+    expect(w.find('[data-testid="ec-slot-miss-fin-service.merchant-b"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-goto-auth-fin-service.merchant-b"]').exists()).toBe(false)
+    w.unmount()
+    // 两个键各读各的:能改执行配置、但看不到账户名 —— 编辑态的装载列同样不判定
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(true, false) as never)
+    const w2 = await mountPage({ projectId: 7 })
+    expect(w2.find('[data-testid="ec-readonly"]').exists()).toBe(false)
+    await enterEdit(w2)
+    expect(w2.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
+      .toContain('不判定')
+    expect(w2.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
+      .not.toContain('缺账户')
+    expect(w2.find('[data-testid="ec-ident-auth-fin-service.merchant-b"]').exists()).toBe(false)
+    w2.unmount()
+  })
+
+  it('保存走项目入口的改:PATCH /projects/7/exec-configs/21,带 expectedRevision', async () => {
+    ec.updateProjectExecConfig.mockResolvedValue({ ...PROW, revision: 1, description: '新说明' })
+    const w = await mountPage({ projectId: 7 })
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('新说明')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledWith(7, 21, {
+      expectedRevision: 0, name: '项目常设', description: '新说明', tags: [],
+    })
+    expect(ec.updateExecConfig).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('配置已保存')
+    w.unmount()
+  })
+
+  it('没有 exec_config.manage:只读 —— 写入口全收、编辑页签整体置灰;页签导航与查看照常', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(false) as never)
+    const w = await mountPage({ projectId: 7 })
+    expect(w.get('[data-testid="ec-readonly"]').text()).toContain('只读')
+    expect(w.find('[data-testid="ec-new"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-meta-edit"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-set-default"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-copy"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-del"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-save"]').exists()).toBe(false)
+    expect(w.get('[data-testid="ec-edit-gate"]').attributes('disabled')).toBeDefined()
+    // 查看不受影响:页签照常可切、左栏照常可选
+    await w.get('[data-testid="ec-tab-readiness"]').trigger('click')
+    expect(w.find('[data-testid="ec-hub"]').exists()).toBe(true)
+    await w.get('[data-testid="ec-list-row-22"]').trigger('click')
+    expect(w.get('[data-testid="ec-meta-name"]').text()).toBe('只读行')
+    w.unmount()
+  })
+
+  it('行能力位:行上关掉的能力不出对应入口(管理权有,但这一行只读)', async () => {
+    const w = await mountPage({ projectId: 7, configId: 22 })
+    expect(w.find('[data-testid="ec-meta-edit"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-set-default"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-del"]').exists()).toBe(false)
+    // 换到全开的那一行:三个入口都在
+    await w.get('[data-testid="ec-list-row-21"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="ec-meta-edit"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ec-set-default"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ec-del"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('项目里还没有配置:空态指路「新建」与运行时的「另存为项目配置」', async () => {
+    ec.listProjectExecConfigs.mockResolvedValue([])
+    const w = await mountPage({ projectId: 7 })
+    expect(w.get('[data-testid="ec-empty"]').text()).toContain('另存为项目配置')
+    w.unmount()
+  })
+
+  it('私有空间没有项目凭证池:凭证池按属主个人池走(清单 / 解析 / 列头 / 补录深链同个人面);接口来源与写面仍走项目路径', async () => {
+    // 私有空间不落成员行 —— 后端 can_use_project_credentials 为假,执行按属主
+    // 个人池解析;credential.manage 在这里不是判定的依据
+    vi.mocked(projectsApi.getProjectContext)
+      .mockResolvedValue(ctxOf(true, false, 'private') as never)
+    // 属主个人池里有命中的账户 → 已装载;列头是个人池;项目池入口不碰
+    vi.mocked(authApi.listAll).mockResolvedValue([POOL_ROW] as never)
+    const w = await mountPage({ projectId: 7 })
+    expect(credApi.listProjectCredentials).not.toHaveBeenCalled()
+    expect(authApi.listAll).toHaveBeenCalled()
+    expect(ec.listProjectExecConfigs).toHaveBeenCalledWith(7)
+    expect(w.find('[data-testid="ec-readonly"]').exists()).toBe(false)
+    await enterEdit(w)
+    expect(w.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
+      .toContain('已装载')
+    expect(w.get('[data-testid="ec-idents-0"]').text()).toContain('个人池')
+    w.unmount()
+    // 个人池里没有 → 缺账户,补录去个人中心(与个人面同一条深链)
+    vi.mocked(authApi.listAll).mockResolvedValue([] as never)
+    const w2 = await mountPage({ projectId: 7 })
+    await enterEdit(w2)
+    expect(w2.get('[data-testid="ec-ident-0-fin-service.merchant-b"]').text())
+      .toContain('缺账户')
+    expect(w2.get('[data-testid="ec-ident-auth-fin-service.merchant-b"]')
+      .attributes('href')).toBe('/profile/credentials?system=fin-service&envId=2')
+    w2.unmount()
+  })
+
+  it('两个横幅都带「回到项目的执行配置」—— 深度编辑有来有回', async () => {
+    const w = await mountPage({ projectId: 7 })
+    expect(w.get('[data-testid="ec-project-scope"]').text()).toContain('项目执行配置')
+    expect(w.get('[data-testid="ec-back-project"]').attributes('href'))
+      .toBe('/projects/7/exec-configs')
+    w.unmount()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(false) as never)
+    const w2 = await mountPage({ projectId: 7 })
+    expect(w2.get('[data-testid="ec-readonly"]').text()).toContain('只读')
+    expect(w2.get('[data-testid="ec-back-project"]').attributes('href'))
+      .toBe('/projects/7/exec-configs')
+    w2.unmount()
+  })
+})
+
+describe('ExecConfigsView — 归属切换、在途请求与写面门(评审整改 P1-02 / P2-06 / P3-01;台账 §3.172)', () => {
+  const PSYS: SystemSubConfig[] = [{
+    service: 'fin-service', aliases: ['fin-service.merchant-b'], bindings: {},
+    carryOverrides: {},
+  }]
+  const PROW: ExecConfigRow = {
+    ...ROW, id: 21, name: '项目常设', isDefault: true, scope: 'project', systems: PSYS,
+    capabilities: { edit: true, delete: true, setDefault: true },
+  }
+  const PROW_RO: ExecConfigRow = {
+    ...PROW, id: 22, name: '只读行', isDefault: false,
+    capabilities: { edit: false, delete: false, setDefault: false },
+  }
+  const ctxOf = (manage: boolean) => ({
+    id: 7, kind: 'normal', effectivePermissions: { 'exec_config.manage': manage },
+  })
+
+  beforeEach(() => {
+    setup([ROW])
+    vi.mocked(projectsApi.getProjectContext).mockReset()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(true) as never)
+    ec.listProjectExecConfigs.mockReset().mockResolvedValue([])
+    vi.mocked(credApi.listProjectCredentials).mockReset().mockResolvedValue({ items: [] } as never)
+    vi.mocked(scenApi.listProjectScenarios).mockReset().mockResolvedValue({ total: 0, items: [] } as never)
+  })
+
+  it('归属切换:个人页没保存的草稿不跨归属进项目编辑器;项目清单为空也不留上一份', async () => {
+    const w = await mountPage()                        // 个人面
+    await w.get('[data-testid="ec-new"]').trigger('click')
+    await w.get('[data-testid="ec-name"]').setValue('个人草稿')
+    // 同一路由记录下换地址(侧栏 / 前进后退 / 地址栏):组件实例被复用
+    await w.setProps({ projectId: 7, configId: null })
+    await flushPromises()
+    expect(ec.listProjectExecConfigs).toHaveBeenCalledWith(7)
+    expect(w.find('[data-testid="ec-form-create"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('个人草稿')
+    expect(w.get('[data-testid="ec-empty"]').text()).toContain('另存为项目配置')
+    w.unmount()
+  })
+
+  it('换归属前先确认:拒绝就留在原地、草稿不动(路由守卫拦在提交之前);同意才换', async () => {
+    const qid = (v: unknown) => {
+      const n = typeof v === 'string' ? Number(v) : NaN
+      return Number.isInteger(n) && n > 0 ? n : null
+    }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{
+        path: '/profile/exec-configs', component: ExecConfigsView,
+        props: (route: { query: Record<string, unknown> }) => ({
+          projectId: qid(route.query.projectId), configId: qid(route.query.configId) }),
+      }],
+    })
+    await router.push('/profile/exec-configs')
+    await router.isReady()
+    const w = mount(
+      { template: '<RouterView />' , components: { RouterView } },
+      { global: { plugins: [createPinia(), router] } })
+    await flushPromises()
+    await w.get('[data-testid="ec-new"]').trigger('click')
+    await w.get('[data-testid="ec-name"]').setValue('舍不得的草稿')
+
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    await router.push('/profile/exec-configs?projectId=7')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/profile/exec-configs')
+    expect((w.get('[data-testid="ec-name"]').element as HTMLInputElement).value)
+      .toBe('舍不得的草稿')
+    expect(ec.listProjectExecConfigs).not.toHaveBeenCalled()
+
+    vi.mocked(confirmAction).mockResolvedValueOnce(true)
+    ec.listProjectExecConfigs.mockResolvedValue([PROW, PROW_RO])
+    await router.push('/profile/exec-configs?projectId=7')
+    await flushPromises()
+    expect(w.find('[data-testid="ec-form-create"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-list-row-21"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('在途的旧清单不盖新的:个人清单晚回,项目页的行还是项目的', async () => {
+    let release: (r: ExecConfigRow[]) => void = () => {}
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((resolve) => {
+      release = resolve
+    }))
+    const w = await mountPage()                       // 个人清单在途
+    ec.listProjectExecConfigs.mockResolvedValue([PROW, PROW_RO])
+    await w.setProps({ projectId: 7 })
+    await flushPromises()
+    expect(w.find('[data-testid="ec-list-row-21"]').exists()).toBe(true)
+    release([ROW])
+    await flushPromises()
+    expect(w.find('[data-testid="ec-list-row-7"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-list-row-21"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('行上 edit=false:整个写面收起(节点编辑 / 移除 / 追加 / 保存都不可用),只读查看照常', async () => {
+    ec.listProjectExecConfigs.mockResolvedValue([PROW, PROW_RO])
+    const w = await mountPage({ projectId: 7, configId: 22 })
+    expect(w.find('[data-testid="ec-save"]').exists()).toBe(false)
+    expect(w.get('[data-testid="ec-edit-gate"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-testid="ec-node-edit-0"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-testid="ec-sys-rm-0"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-testid="ec-node-add-card"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="ec-node-view-0"]').exists()).toBe(true)
+    // 换到可编辑的那一行:写面回来
+    await w.get('[data-testid="ec-list-row-21"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="ec-save"]').exists()).toBe(true)
+    expect(w.get('[data-testid="ec-node-edit-0"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('项目行没带能力位(旧后端回包):按只读处理,不默认放行', async () => {
+    const noCaps: ExecConfigRow = { ...PROW, capabilities: undefined }
+    ec.listProjectExecConfigs.mockResolvedValue([noCaps])
+    const w = await mountPage({ projectId: 7 })
+    expect(w.find('[data-testid="ec-save"]').exists()).toBe(false)
+    expect(w.get('[data-testid="ec-node-edit-0"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('写操作后的重取清单晚到:期间换了归属就不再选中、不动表单(复制这一路的实例)', async () => {
+    ec.copyExecConfig.mockResolvedValue({ ...ROW, id: 70, name: '副本', isDefault: false })
+    const w = await mountPage()                              // 个人面
+    await w.get('[data-testid="ec-copy"]').trigger('click')
+    await w.get('[data-testid="ec-copy-name"]').setValue('副本')
+    let release: (r: ExecConfigRow[]) => void = () => {}
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((resolve) => {
+      release = resolve
+    }))
+    await w.get('[data-testid="ec-copy-ok"]').trigger('click')
+    await flushPromises()
+    expect(ec.copyExecConfig).toHaveBeenCalledTimes(1)     // 复制已成功,清单重取在途
+    // 期间切到项目面,开始写一份新的项目草稿
+    ec.listProjectExecConfigs.mockResolvedValue([PROW, PROW_RO])
+    await w.setProps({ projectId: 7 })
+    await flushPromises()
+    await w.get('[data-testid="ec-new"]').trigger('click')
+    await w.get('[data-testid="ec-name"]').setValue('项目草稿')
+    release([ROW, { ...ROW, id: 70, name: '副本' }])      // 个人清单此刻才回来
+    await flushPromises()
+    expect(w.find('[data-testid="ec-form-create"]').exists()).toBe(true)
+    expect((w.get('[data-testid="ec-name"]').element as HTMLInputElement).value)
+      .toBe('项目草稿')
+    w.unmount()
+  })
+
+  it('切回个人面而个人清单读取失败:左栏不留上一归属的项目配置,错误照实显示', async () => {
+    ec.listProjectExecConfigs.mockResolvedValue([PROW, PROW_RO])
+    const w = await mountPage({ projectId: 7 })
+    expect(w.find('[data-testid="ec-list-row-21"]').exists()).toBe(true)
+    ec.listExecConfigs.mockRejectedValueOnce(new Error('个人清单读取失败'))
+    await w.setProps({ projectId: null })
+    await flushPromises()
+    expect(w.find('[data-testid="ec-list-row-21"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-list-row-22"]').exists()).toBe(false)
+    expect(w.text()).toContain('个人清单读取失败')
+    w.unmount()
+  })
+
+  it('就绪度页的装载说明写对池:个人面说个人池,项目变体说项目池', async () => {
+    const p = await mountPage()
+    await openTab(p, 'readiness')
+    expect(p.get('[data-testid="ec-hub-slots"]').text()).toContain('取个人池账户')
+    expect(p.get('[data-testid="ec-hub-slots"]').text()).not.toContain('取项目池账户')
+    p.unmount()
+    ec.listProjectExecConfigs.mockResolvedValue([PROW, PROW_RO])
+    const j = await mountPage({ projectId: 7 })
+    await openTab(j, 'readiness')
+    expect(j.get('[data-testid="ec-hub-slots"]').text()).toContain('取项目池账户')
+    expect(j.get('[data-testid="ec-hub-slots"]').text()).not.toContain('取个人池账户')
+    j.unmount()
+  })
+})
+
+describe('ExecConfigsView — 同一归属内的选择与编辑保护(2026-12-26 第三轮评审 P2-02;台账 §3.174)', () => {
+  // 归属代次(bootSeq)管的是「换了个人 / 项目」;同一归属内,写操作在飞时用户
+  // 换选中、改草稿,回来的收尾回填此前照旧执行 —— 复制 44 后切到 45 并编辑,
+  // 清单回来自动跳到副本 46,45 的草稿丢失。
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    _resetAliasCacheForTest()
+    setup()
+  })
+
+  const OTHER: ExecConfigRow = {
+    id: 9, name: '跨境链路@PRE', isDefault: false, revision: 3, description: '原说明',
+    systems: [{ service: 'crm', bindings: { 'crm.admin': 'admin' }, carryOverrides: {} }],
+  }
+  const descOf = (w: Awaited<ReturnType<typeof mountPage>>) =>
+    (w.get('[data-testid="ec-desc"]').element as HTMLInputElement).value
+
+  it('复制在飞时切到另一份并编辑:清单回来后不跳到副本,停在改的那一份、草稿不丢', async () => {
+    const COPY = { id: 10, name: '副本', isDefault: false, revision: 0, systems: ROW.systems }
+    ec.listExecConfigs.mockResolvedValue([ROW, OTHER])
+    ec.copyExecConfig.mockResolvedValue(COPY)
+    const w = await mountPage()                         // 选中默认的 7
+    await w.get('[data-testid="ec-copy"]').trigger('click')
+    await w.get('[data-testid="ec-copy-name"]').setValue('副本')
+    let release!: (r: ExecConfigRow[]) => void
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((r) => { release = r }))
+    await w.get('[data-testid="ec-copy-ok"]').trigger('click')
+    await flushPromises()
+    expect(ec.copyExecConfig).toHaveBeenCalledTimes(1)   // 复制已成功,清单重取在途
+    await w.get('[data-testid="ec-list-row-9"]').trigger('click')
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('在飞时改的草稿')
+    release([ROW, OTHER, COPY])                          // 清单此刻才回来
+    await flushPromises()
+    expect(w.get('[data-testid="ec-list-row-9"]').classes()).toContain('on')
+    expect(w.get('[data-testid="ec-list-row-10"]').classes()).not.toContain('on')
+    expect(w.find('[data-testid="ec-list-row-10"]').exists()).toBe(true)   // 副本在左栏
+    expect(descOf(w)).toBe('在飞时改的草稿')
+    w.unmount()
+  })
+
+  it('保存在飞时接着改草稿:成功后不整表单回填(新改动留着、头卡还在编辑态);再保存按刚落库的版本', async () => {
+    const META: ExecConfigRow = {
+      id: 21, name: '元信息套', isDefault: true, revision: 0, description: 'd', tags: [],
+      systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
+    }
+    setup([META])
+    ec.updateExecConfig.mockResolvedValue({ ...META, revision: 1 })
+    const w = await mountPage()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('第一笔')
+    let release!: (r: ExecConfigRow[]) => void
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((r) => { release = r }))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="ec-desc"]').setValue('第一笔 + 在飞时改的第二笔')
+    release([{ ...META, revision: 1 }])                  // 保存后的清单此刻才回来
+    await flushPromises()
+    expect(descOf(w)).toBe('第一笔 + 在飞时改的第二笔')
+    // 接着保存:草稿基线已对到刚落库的 v1 —— 不撞自己刚写进去的那一版
+    ec.listExecConfigs.mockResolvedValue([{ ...META, revision: 2 }])
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenLastCalledWith(21, expect.objectContaining({
+      expectedRevision: 1, description: '第一笔 + 在飞时改的第二笔',
+    }))
+    w.unmount()
+  })
+
+  it('对照:在飞时什么都没动,照旧收尾(复制完成选中副本)', async () => {
+    const COPY = { id: 10, name: '副本', isDefault: false, revision: 0, systems: ROW.systems }
+    ec.copyExecConfig.mockResolvedValue(COPY)
+    const w = await mountPage()
+    ec.listExecConfigs.mockResolvedValue([ROW, COPY])
+    await w.get('[data-testid="ec-copy"]').trigger('click')
+    await w.get('[data-testid="ec-copy-name"]').setValue('副本')
+    await w.get('[data-testid="ec-copy-ok"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="ec-list-row-10"]').classes()).toContain('on')
+    w.unmount()
+  })
+
+  it('保存成功后别的会话紧接着又存了一版:保存基线取回包的版本(这次 UPDATE 产生的那一版),不从重取的清单里拿 —— 清单里版本更新时保留草稿、提示并发冲突;再保存照旧按自己的版本提交', async () => {
+    const META: ExecConfigRow = {
+      id: 21, name: '元信息套', isDefault: true, revision: 0, description: 'd', tags: [],
+      systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
+    }
+    setup([META])
+    ec.updateExecConfig.mockResolvedValue({ ...META, revision: 1, description: '第一笔' })
+    const w = await mountPage()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('第一笔')
+    let release!: (r: ExecConfigRow[]) => void
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((r) => { release = r }))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="ec-desc"]').setValue('第一笔 + 在飞时改的第二笔')
+    release([{ ...META, revision: 2, description: '别的会话的改动' }])   // B 在 A 的 v1 之后又存了 v2
+    await flushPromises()
+    expect(descOf(w)).toBe('第一笔 + 在飞时改的第二笔')
+    const err = w.get('[data-testid="ec-err"]').text()
+    expect(err).toContain('v2')
+    expect(err).toContain('草稿已保留')
+    ec.listExecConfigs.mockResolvedValue([{ ...META, revision: 2 }])
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    // 按 v1(自己见过的最后一版)提交 —— 后端的版本冲突拦住,不会带着 v2 越过 B 的修改
+    expect(ec.updateExecConfig).toHaveBeenLastCalledWith(21, expect.objectContaining({
+      expectedRevision: 1 }))
+    w.unmount()
+  })
+
+  it('新建在飞时接着编辑:成功后绑定到新建的那一行(切到编辑模式、记下它的版本),后续输入留着 —— 再保存是改这一行,不会再建一份', async () => {
+    const CREATED = { id: 31, name: '新套', isDefault: false, revision: 0, systems: [] }
+    ec.createExecConfig.mockResolvedValue(CREATED)
+    const w = await mountPage()
+    await w.get('[data-testid="ec-new"]').trigger('click')
+    await w.get('[data-testid="ec-name"]').setValue('新套')
+    let release!: (r: ExecConfigRow[]) => void
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((r) => { release = r }))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.createExecConfig).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="ec-desc"]').setValue('在飞时接着填的说明')
+    release([ROW, CREATED])                               // 清单此刻才回来
+    await flushPromises()
+    expect(w.get('[data-testid="ec-list-row-31"]').classes()).toContain('on')
+    expect(w.find('[data-testid="ec-form-create"]').exists()).toBe(false)
+    expect((w.get('[data-testid="ec-name"]').element as HTMLInputElement).value).toBe('新套')
+    expect(descOf(w)).toBe('在飞时接着填的说明')
+    ec.listExecConfigs.mockResolvedValue([ROW, { ...CREATED, revision: 1 }])
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.createExecConfig).toHaveBeenCalledTimes(1)      // 没有再建
+    expect(ec.updateExecConfig).toHaveBeenLastCalledWith(31, expect.objectContaining({
+      expectedRevision: 0, description: '在飞时接着填的说明',
+    }))
+    w.unmount()
+  })
+
+  it('对照:新建在飞时又点了一次「新建」(表单已重置成另一份空草稿)—— 回来不把这份绑到刚建的那一行', async () => {
+    const CREATED = { id: 31, name: '新套', isDefault: false, revision: 0, systems: [] }
+    ec.createExecConfig.mockResolvedValue(CREATED)
+    const w = await mountPage()
+    await w.get('[data-testid="ec-new"]').trigger('click')
+    await w.get('[data-testid="ec-name"]').setValue('新套')
+    let release!: (r: ExecConfigRow[]) => void
+    ec.listExecConfigs.mockReturnValueOnce(new Promise<ExecConfigRow[]>((r) => { release = r }))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="ec-new"]').trigger('click')   // 放弃并新建:表单回空
+    expect((w.get('[data-testid="ec-name"]').element as HTMLInputElement).value).toBe('')
+    release([ROW, CREATED])
+    await flushPromises()
+    expect(w.find('[data-testid="ec-form-create"]').exists()).toBe(true)
+    expect((w.get('[data-testid="ec-name"]').element as HTMLInputElement).value).toBe('')
+    expect(w.get('[data-testid="ec-list-row-31"]').classes()).not.toContain('on')
+    w.unmount()
+  })
+
+  it('新建成功但清单重取失败:编辑器不得退回新建态 —— 先认下新建的那一行(之后保存是改这一行),清单重取只报错', async () => {
+    const CREATED = { id: 31, name: '新套', isDefault: false, revision: 0, systems: [] }
+    ec.createExecConfig.mockResolvedValue(CREATED)
+    const w = await mountPage()
+    await w.get('[data-testid="ec-new"]').trigger('click')
+    await w.get('[data-testid="ec-name"]').setValue('新套')
+    ec.listExecConfigs.mockRejectedValueOnce(new Error('网络异常'))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.createExecConfig).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledWith('配置已创建')
+    expect(w.find('[data-testid="ec-form-create"]').exists()).toBe(false)
+    // 建成的行已在本地清单里(清单没取回来):左栏有它、编辑器认得选中的是这一行
+    expect(w.find('[data-testid="ec-list-row-31"]').exists()).toBe(true)
+    expect(w.get('[data-testid="ec-list-row-31"]').classes()).toContain('on')
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('网络异常')
+    // 再保存:改这一行,不再建一份
+    ec.listExecConfigs.mockResolvedValue([ROW, CREATED])
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.createExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateExecConfig).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('保存成功但清单重取失败:版本基线照样对到这次存进去的那一版 —— 再保存不撞自己刚写的那一版', async () => {
+    const META: ExecConfigRow = {
+      id: 21, name: '元信息套', isDefault: true, revision: 0, description: 'd', tags: [],
+      systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }],
+    }
+    setup([META])
+    ec.updateExecConfig.mockResolvedValue({ ...META, revision: 1 })
+    const w = await mountPage()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('第一笔')
+    ec.listExecConfigs.mockRejectedValueOnce(new Error('网络异常'))
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('网络异常')
+    expect(descOf(w)).toBe('第一笔')                       // 草稿不丢
+    ec.listExecConfigs.mockResolvedValue([{ ...META, revision: 1 }])
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateExecConfig).toHaveBeenLastCalledWith(21, expect.objectContaining({
+      expectedRevision: 1 }))
     w.unmount()
   })
 })

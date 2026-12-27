@@ -10,8 +10,9 @@
         全局 `?projectId=` 参数随切片 12 退役)。集合读取失败按
         reportFailure(scope='project')上报 —— 404 not_found 即项目级
         失效进错误态,其余(403 能力门/操作级)局部提示不清项目。
-        深度编辑器(systems/carryOverrides 逐项编辑)对标个人面
-        /exec-configs,本片交付列表面 + 骨架,承接登记见台账 §3.45。
+        深度编辑器(systems/carryOverrides 逐项编辑)不另做一份:行上的
+        「深度编辑」进个人配置页那个编辑器的项目变体(P05 切片二,2026-12-26;
+        /profile/exec-configs?projectId=&configId=,带过去落在那一行)。
      ② 项目 Carry 与装配面(区块门 = project_carry):旧「配置」页签的
         Carry 部分 —— ProjectConfigPanel 收编(旧页签的默认环境部分
         拆去 settings 模块,面板内已移除该节)。
@@ -78,7 +79,7 @@
             <th style="width:7.5rem">默认</th>
             <th style="width:8rem">版本</th>
             <th style="width:11rem">系统 / carry 覆盖</th>
-            <th style="width:9rem" class="c-center">操作</th>
+            <th style="width:14.5rem" class="c-center">操作</th>
           </tr></thead>
           <tbody>
             <tr v-for="r in xcRows" :key="r.id" class="slib-row"
@@ -93,6 +94,11 @@
                 {{ r.systems.length }} 个系统 · {{ carryOverrideCount(r) }} 项覆盖
               </td>
               <td class="c-center" @click.stop>
+                <!-- 深度编辑 = 读面入口(项目成员都有):进共用编辑器的项目变体,
+                     能不能改由那一页按 exec_config.manage 与行能力位决定 -->
+                <button type="button" class="act-btn" :data-testid="`prj-xc-edit-${r.id}`"
+                        title="打开这一套配置的完整编辑器(在哪 / 以谁 / carry 覆盖 / 参与者映射)"
+                        @click="openDeepEdit(r)">深度编辑</button>
                 <!-- 行上的设默认 / 删除读行能力位(授权体系切片 2c,缺位即只读);
                      新建没有行,读项目级的那一个键 -->
                 <button v-if="rowActs(r).setDefault" type="button" class="act-btn"
@@ -107,7 +113,7 @@
         </table>
       </div>
       <p v-else class="hint xc-state" data-testid="prj-xc-empty">
-        项目还没有执行配置 —— 项目管理员可新建,或在个人执行配置页复制为项目变体。
+        {{ emptyHint }}
       </p>
     </template>
   </section>
@@ -241,6 +247,11 @@ const canOpenBatch = computed(() =>
   props.context.effectivePermissions['carry.batch.manage'] === true)
 const defaultEnvironmentId = computed(() =>
   props.context.configuration.defaultEnvironmentId)
+/** 空态指路:运行面板的「另存为项目配置」只对协作 / 公共项目开(另存弹窗
+ *  按项目种类判,私有空间不出项目档)—— 私有空间只留「在此新建」 */
+const emptyHint = computed(() => props.context.kind === 'private'
+  ? '这个空间还没有执行配置 —— 在此新建。'
+  : '项目还没有执行配置 —— 项目管理员可在此新建,或在运行场景时把当前配置「另存为项目配置」。')
 
 // ── ① 项目 ExecConfig(列表 / 新建 / 置默认 / 删除)─────────────────
 const store = useProjectStore()
@@ -271,6 +282,15 @@ function carryOverrideCount(r: ExecConfigRow): number {
 /** 行上的动作只读行能力位(适配在 utils/rowCaps.ts):缺位一律只读。 */
 function rowActs(r: ExecConfigRow) {
   return execConfigRowActions(r.capabilities, { isDefault: r.isDefault })
+}
+
+/** 深度编辑:进共用编辑器的项目变体(个人配置页同一份代码,带 projectId /
+ *  configId 落到那一行)。push 不 replace —— 浏览器后退回到本模块的页签。 */
+function openDeepEdit(r: ExecConfigRow): void {
+  void router.push({
+    path: '/profile/exec-configs',
+    query: { projectId: String(projectId.value), configId: String(r.id) },
+  })
 }
 
 const xcName = ref('')

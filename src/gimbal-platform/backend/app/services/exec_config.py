@@ -365,17 +365,22 @@ async def update_content_with_cas(
                 select(ExecConfig.revision).where(
                     ExecConfig.id == config_id))).scalar_one_or_none()
             raise ExecConfigRevisionConflict(config_id, int(current or 0))
+        # 取回这一版 —— 在提交**之前**读:同一事务里读到的就是这次 UPDATE 写出的
+        # 那一版(行锁握到提交,别的会话按旧版本的 CAS 要等这一笔落定)。提交之后
+        # 再读,回包可能已是别的会话紧接着提交的下一版:调用方拿回包的版本当
+        # 草稿基线,就越过了自己没见过的那次修改(2026-12-26 第四轮评审 P1-03)。
+        # expire_on_commit=False → 显式 populate 才是当前值;身份映射里的旧实例
+        # 不带新版本
+        row = (await db.execute(
+            select(ExecConfig).where(ExecConfig.id == config_id)
+            .execution_options(populate_existing=True))).scalar_one()
         await db.commit()
     except ExecConfigRevisionConflict:
         raise
     except IntegrityError:
         await db.rollback()
         raise
-    # 写后 refresh 取回(expire_on_commit=False → 显式 populate 才是
-    # 当前值;身份映射里的旧实例不带新版本)
-    return (await db.execute(
-        select(ExecConfig).where(ExecConfig.id == config_id)
-        .execution_options(populate_existing=True))).scalar_one()
+    return row
 
 
 async def bound_subscription_count(db: AsyncSession, config_id: int) -> int:

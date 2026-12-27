@@ -79,7 +79,10 @@ async function mountModule(
 ) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/projects/:projectId/:module', component: { template: '<div/>' } }],
+    routes: [
+      { path: '/projects/:projectId/:module', component: { template: '<div/>' } },
+      { path: '/profile/exec-configs', component: { template: '<div/>' } },
+    ],
   })
   await router.push({
     path: '/projects/7/exec-configs',
@@ -368,6 +371,47 @@ describe('ExecConfigsModule — 页签与项目凭证直达(多用户执行改�
     await w.find('[data-testid="prj-xc-tab-credentials"]').trigger('click')
     await flushPromises()
     expect(w.findComponent(ProjectCredentialsPanel).props('prefill')).toBeNull()
+    w.unmount()
+  })
+})
+
+describe('ExecConfigsModule — 「深度编辑」入口(P05 切片二,共用编辑器;台账 §3.170)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([
+      rowOf(1, { isDefault: true }), rowOf(2),
+    ])
+  })
+
+  it('每行都有「深度编辑」(读 = 项目成员,不限入口);点了进共用编辑器的项目变体', async () => {
+    const w = await mountModule(DEVELOPER)
+    expect(w.find('[data-testid="prj-xc-edit-1"]').exists()).toBe(true)
+    expect(w.find('[data-testid="prj-xc-edit-2"]').exists()).toBe(true)
+    await w.find('[data-testid="prj-xc-edit-2"]').trigger('click')
+    await flushPromises()
+    expect(lastRouter.currentRoute.value.fullPath)
+      .toBe('/profile/exec-configs?projectId=7&configId=2')
+    w.unmount()
+  })
+
+  it('空态提示指向真实存在的路径(运行弹窗「另存为项目配置」),不再说个人页可复制为项目变体', async () => {
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([])
+    const w = await mountModule(ADMIN)
+    const hint = w.find('[data-testid="prj-xc-empty"]').text()
+    expect(hint).toContain('另存为项目配置')
+    expect(hint).not.toContain('复制为项目变体')
+    w.unmount()
+  })
+
+  it('私有空间的空态不提「另存为项目配置」(另存弹窗的项目档只对协作 / 公共项目开)', async () => {
+    vi.mocked(api.listProjectExecConfigs).mockResolvedValue([])
+    const w = await mountModule(ctxOf(ADMIN.effectivePermissions, {
+      kind: 'private', isDefault: true,
+    }))
+    const hint = w.find('[data-testid="prj-xc-empty"]').text()
+    expect(hint).toContain('新建')
+    expect(hint).not.toContain('另存为项目配置')
     w.unmount()
   })
 })

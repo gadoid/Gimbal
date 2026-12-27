@@ -121,6 +121,8 @@ type Opts = {
   /** 项目没开「执行配置」模块(去维护执行配置就退到个人配置页) */
   execCap?: boolean
   ctxFails?: boolean
+  /** 场景所属项目的种类(缺省 = PROJECT_CTX 的);私有空间传 'private' */
+  kind?: string
   /** 第一次预览请求抛这个错(之后照常) */
   previewFails?: ApiError
   /** 组合清单读失败 */
@@ -154,6 +156,7 @@ async function mountWb(o: Opts = {}) {
   else if (o.ctxLater) ctx.mockImplementation(o.ctxLater as never)
   else ctx.mockResolvedValue({
     ...PROJECT_CTX,
+    ...(o.kind ? { kind: o.kind } : {}),
     capabilities: { account_combo: o.comboCap ?? true, project_exec_config: o.execCap ?? true },
   } as never)
   const listCombos = vi.spyOn(combosApi, 'listAccountCombos')
@@ -865,6 +868,24 @@ describe('SchemeWorkbench — 保存体与生效预览', () => {
     await settle()
     expect(vi.mocked(api.listRunSchemes).mock.calls.length).toBe(before + 1)
     expect(err).toHaveBeenCalledWith('方案已被他人修改,已刷新为最新内容')
+    w.unmount()
+  })
+})
+
+describe('SchemeWorkbench — 固定个人配置的「共享」提示按项目种类判(自评审整改,台账 §3.169)', () => {
+  const PIN_PERSONAL = { schemes: [DEFAULT, { ...A, execConfigId: 5 }] }   // 5 = 本人的个人配置
+
+  it('协作项目:方案固定了本人的个人配置 → 提示其他执行人可能无法使用', async () => {
+    const w = await mountWb({ ...PIN_PERSONAL })
+    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(true)
+    expect(w.find(tid('scheme-pin-personal-warn')).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('私有空间(个人场景的缺省归属):同样固定个人配置,不提示', async () => {
+    const w = await mountWb({ ...PIN_PERSONAL, kind: 'private' })
+    expect(w.find(tid('scheme-exec-config-section')).exists()).toBe(true)
+    expect(w.find(tid('scheme-pin-personal-warn')).exists()).toBe(false)
     w.unmount()
   })
 })

@@ -17,13 +17,19 @@ import { ApiError } from '@/api/httpError'
 const getMock = vi.hoisted(() => vi.fn())
 const getProjectMock = vi.hoisted(() => vi.fn())
 const createMock = vi.hoisted(() => vi.fn())
+const createProjectMock = vi.hoisted(() => vi.fn())
+// 缺省按「无项目权限」处理:不设实现的既有用例(底是项目配置那组)也稳
+const getProjectContextMock = vi.hoisted(() =>
+  vi.fn(async () => ({ id: 0, effectivePermissions: {} })))
 vi.mock('@/api/execConfigs', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/api/execConfigs')>()
   return {
     ...real, getExecConfig: getMock, createExecConfig: createMock,
     getProjectExecConfig: getProjectMock,
+    createProjectExecConfig: createProjectMock,
   }
 })
+vi.mock('@/api/projects', () => ({ getProjectContext: getProjectContextMock }))
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: toastMock.success, error: toastMock.error, info: vi.fn(), warning: vi.fn() },
@@ -244,6 +250,207 @@ describe('ExecConfigSaveAsDialog · 底是项目配置(第三十一轮评审整�
     await flushPromises()
     expect(toastMock.success).toHaveBeenCalledWith('已另存为个人执行配置「SIT 标准 · 另存」')
     expect(w.emitted('saved')!.at(-1)![0]).toMatchObject({ id: 31 })
+    w.unmount()
+  })
+})
+
+describe('ExecConfigSaveAsDialog · 项目档(Q05 共享路径,P05 切片一)', () => {
+  const CTX = (manage: boolean, kind = 'normal') => ({
+    id: 5, kind, effectivePermissions: { 'exec_config.manage': manage },
+  })
+
+  beforeEach(() => {
+    getProjectContextMock.mockReset()
+    createProjectMock.mockReset()
+  })
+
+  it('场景属项目且无管理权:项目档禁用并说明,提交仍走个人面', async () => {
+    getProjectContextMock.mockResolvedValue(CTX(false))
+    const w = await openDialog({
+      baseId: 9, baseName: 'SIT 标准', overrides: [], projectId: 5,
+    })
+    await flushPromises()
+    const proj = q('ecsa-scope-project') as HTMLInputElement
+    expect(proj.matches(':disabled')).toBe(true)
+    expect(bodyText()).toContain('没有这个项目的执行配置管理权')
+    createMock.mockResolvedValue(BASE)
+    nameInput().value = '新配置'
+    nameInput().dispatchEvent(new Event('input'))
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createProjectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('有管理权:选项目档 → 走项目入口建配置,调整并进 systems,toast 与回执带项目口径', async () => {
+    getProjectContextMock.mockResolvedValue(CTX(true))
+    createProjectMock.mockResolvedValue({ ...BASE, id: 20, scope: 'project' })
+    const w = await openDialog({
+      baseId: 9, baseName: 'SIT 标准',
+      overrides: [{ key: 'maker', service: 'pay', identity: 'qa-new' }],
+      projectId: 5,
+    })
+    await flushPromises()
+    ;(q('ecsa-scope-project') as HTMLInputElement).click()
+    await flushPromises()
+    // 共享范围告知:基础配置的全部内容(含 carry 覆盖值)进项目共享行
+    expect(q('ecsa-note')!.textContent).toContain('项目成员可读')
+    expect(q('ecsa-note')!.textContent).toContain('carry 覆盖值')
+    nameInput().value = '共享配置'
+    nameInput().dispatchEvent(new Event('input'))
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(createProjectMock).toHaveBeenCalledTimes(1)
+    const [pid, body] = createProjectMock.mock.calls[0] as [
+      number, { name: string; systems: SystemSubConfig[] },
+    ]
+    expect(pid).toBe(5)
+    expect(body.name).toBe('共享配置')
+    // 调整并进参与者映射(与个人档同一拼装)
+    expect(body.systems[0].participants?.maker).toBe('qa-new')
+    expect(toastMock.success).toHaveBeenCalledWith(
+      expect.stringContaining('已另存为项目执行配置'))
+    w.unmount()
+  })
+
+  it('无项目场景:不出档次选择,行为与此前一致(仅个人面)', async () => {
+    const w = await openDialog({ baseId: 9, baseName: 'SIT 标准', overrides: [] })
+    expect(q('ecsa-scopes')).toBeNull()
+    w.unmount()
+  })
+})
+
+describe('ExecConfigSaveAsDialog · 「共享」按项目种类判(自评审整改,台账 §3.169)', () => {
+  const ctxOf = (manage: boolean, kind: string) => ({
+    id: 5, kind, effectivePermissions: { 'exec_config.manage': manage },
+  })
+
+  beforeEach(() => {
+    getProjectContextMock.mockReset()
+    createProjectMock.mockReset()
+  })
+
+  it('私有空间(个人场景的缺省归属)即使有管理权:不出项目档,提交走个人面', async () => {
+    getProjectContextMock.mockResolvedValue(ctxOf(true, 'private'))
+    createMock.mockResolvedValue({ ...BASE, id: 30, scope: 'user' })
+    const w = await openDialog({
+      baseId: 9, baseName: 'SIT 标准', overrides: [], projectId: 5,
+    })
+    await flushPromises()
+    expect(q('ecsa-scopes')).toBeNull()
+    expect(bodyText()).toContain('另存为个人执行配置')
+    nameInput().value = '我的配置'
+    nameInput().dispatchEvent(new Event('input'))
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createProjectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('项目种类读不到:按不共享处理 —— 不出项目档,只有个人面', async () => {
+    getProjectContextMock.mockRejectedValue(new Error('403'))
+    const w = await openDialog({
+      baseId: 9, baseName: 'SIT 标准', overrides: [], projectId: 5,
+    })
+    await flushPromises()
+    expect(q('ecsa-scopes')).toBeNull()
+    expect(bodyText()).toContain('另存为个人执行配置')
+    w.unmount()
+  })
+})
+
+describe('ExecConfigSaveAsDialog · 提交时冻结计划(评审整改 P1-01,台账 §3.172)', () => {
+  /** 让「读基础配置」停在半路,由用例决定何时回来 */
+  function holdBase(): (r?: ExecConfigRow) => void {
+    let release: (r: ExecConfigRow) => void = () => {}
+    getMock.mockReturnValueOnce(new Promise<ExecConfigRow>((resolve) => { release = resolve }))
+    return (r: ExecConfigRow = BASE) => { release(r) }
+  }
+  const SHARED = { id: 7, kind: 'normal', effectivePermissions: { 'exec_config.manage': true } }
+
+  it('读取基础配置期间点取消:不再发创建请求(取消同样让在途的另存作废)', async () => {
+    const w = await openDialog({ baseId: 9, baseName: 'SIT 标准', overrides: [], projectId: 7 })
+    const release = holdBase()
+    confirmBtn().click()
+    await flushPromises()
+    expect(getMock).toHaveBeenCalledTimes(1)
+    ;(q('ecsa-cancel') as HTMLButtonElement).click()
+    await flushPromises()
+    release()
+    await flushPromises()
+    expect(createMock).not.toHaveBeenCalled()
+    expect(createProjectMock).not.toHaveBeenCalled()
+    expect(toastMock.success).not.toHaveBeenCalled()
+    expect(q('ecsa-confirm')).toBeNull()        // 弹窗已关
+    w.unmount()
+  })
+
+  it('读取期间把归属切到项目:仍按点「另存」那一刻的归属与名称建(个人)—— 个人的内容不进项目共享行', async () => {
+    getProjectContextMock.mockResolvedValueOnce(SHARED as never)
+    createMock.mockResolvedValue({ ...BASE, id: 31, isDefault: false, scope: 'user' })
+    const w = await openDialog({ baseId: 9, baseName: 'SIT 标准', overrides: [], projectId: 7 })
+    const release = holdBase()
+    nameInput().value = '提交时的名字'
+    nameInput().dispatchEvent(new Event('input'))
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    // 在途:换归属、改名
+    ;(q('ecsa-scope-project') as HTMLInputElement).click()
+    nameInput().value = '后来的名字'
+    nameInput().dispatchEvent(new Event('input'))
+    await flushPromises()
+    release()
+    await flushPromises()
+    expect(createProjectMock).not.toHaveBeenCalled()
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createMock.mock.calls[0]![0].name).toBe('提交时的名字')
+    w.unmount()
+  })
+
+  it('提交期间归属与名称的控件禁用;读完后恢复', async () => {
+    getProjectContextMock.mockResolvedValueOnce(SHARED as never)
+    createMock.mockResolvedValue({ ...BASE, id: 31, isDefault: false, scope: 'user' })
+    const w = await openDialog({ baseId: 9, baseName: 'SIT 标准', overrides: [], projectId: 7 })
+    const release = holdBase()
+    expect((q('ecsa-scope-project') as HTMLInputElement).disabled).toBe(false)
+    confirmBtn().click()
+    await flushPromises()
+    expect((q('ecsa-scope-project') as HTMLInputElement).disabled).toBe(true)
+    expect((q('ecsa-scope-personal') as HTMLInputElement).disabled).toBe(true)
+    expect(nameInput().disabled).toBe(true)
+    release()
+    await flushPromises()
+    expect(q('ecsa-confirm')).toBeNull()        // 成功后弹窗关闭
+    w.unmount()
+  })
+
+
+  it('旧另存的 finally 不解除新另存的提交锁(评审整改 P3-02,台账 §3.173)', async () => {
+    createMock.mockResolvedValue({ ...BASE, id: 31, isDefault: false, scope: 'user' })
+    const plan = { baseId: 9, baseName: 'SIT 标准', overrides: [] }
+    const w = await openDialog(plan)
+    const release = holdBase()                    // 第一次:读底停在半路
+    confirmBtn().click()
+    await flushPromises()
+    ;(q('ecsa-cancel') as HTMLButtonElement).click()   // 取消
+    await flushPromises()
+    holdBase()                                    // 第二次的读底也由用例放行
+    ;(w.vm as unknown as { open: Open }).open(plan)
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(confirmBtn().disabled).toBe(true)      // 第二次在途
+    expect(confirmBtn().textContent).toContain('保存中')
+    release()                                     // 第一次的读底此刻才回来
+    await flushPromises()
+    expect(confirmBtn().disabled).toBe(true)      // 第二次还在途:锁不能被解开
+    expect(confirmBtn().textContent).toContain('保存中')
     w.unmount()
   })
 })

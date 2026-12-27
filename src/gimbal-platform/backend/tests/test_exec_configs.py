@@ -472,3 +472,42 @@ async def test_exec_config_archived_space_write_frozen(client, fresh_db):
     # 读面不冻结
     r = await client.get(f"/api/projects/{space}/exec-configs", headers=h)
     assert r.status_code == 200, r.text
+
+
+async def test_update_response_is_the_version_this_update_produced(
+    client, monkeypatch,
+):
+    """回包 = 这次 UPDATE 产生的那一版(2026-12-26 第四轮评审 P1-03 的后端一半):
+    提交之后别的会话紧接着又存了一版 —— 回包不得变成别人的下一版。前端拿回包
+    的版本当草稿基线,取到 v2 就越过了自己没见过的那次修改。"""
+    from app.core import db as db_module
+    from app.services.exec_config import update_content_with_cas
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    h = await register_and_login(client, "cfg_rev", "pw123456")
+    r = await client.post("/api/exec-configs", headers=h, json={
+        "name": "A 的草稿", "systems": []})
+    assert r.status_code == 201, r.text
+    cid, rev = r.json()["id"], r.json()["revision"]
+    orig_commit = AsyncSession.commit
+    armed, fired = [False], [0]
+
+    async def spy_commit(self):
+        await orig_commit(self)
+        if armed[0] and fired[0] == 0:
+            fired[0] += 1       # 这笔保存刚提交:别的会话按 v+1 紧接着再存一版
+            async with db_module.SessionLocal() as s2:
+                await update_content_with_cas(
+                    s2, cid, expected_revision=rev + 1, values={"name": "B 的改动"})
+
+    monkeypatch.setattr(AsyncSession, "commit", spy_commit)
+    armed[0] = True
+    try:
+        r = await client.patch(f"/api/exec-configs/{cid}", headers=h, json={
+            "name": "A 的修改", "expectedRevision": rev})
+    finally:
+        armed[0] = False
+    assert r.status_code == 200, r.text
+    assert fired[0] == 1, "别的会话的那一版确实插在提交之后"
+    assert r.json()["name"] == "A 的修改"
+    assert r.json()["revision"] == rev + 1, "回包是这次 UPDATE 产生的那一版"

@@ -254,7 +254,7 @@ describe('RunConfigPanel · 参与者一节', () => {
     await click('[data-testid="pad-save-as"]')
     await flushPromises()
     // 配套弹窗:基础配置与这一格都列出来,名称预填;确认拼装后建为个人配置
-    expect(document.body.textContent).toContain('另存为个人执行配置')
+    expect(document.body.textContent).toMatch(/另存为(个人)?执行配置/)   // 标题随项目种类在两种之间切(自评审整改)
     expect(document.body.querySelector('[data-testid="ecsa-item-base"]')!.textContent).toContain('我的 SIT')
     expect(document.body.querySelector('[data-testid="ecsa-item-overrides"]')!.textContent).toContain(`maker × ${SVC} → qa-temp`)
     expect((document.body.querySelector('[data-testid="ecsa-name"]') as HTMLInputElement).value).toBe('我的 SIT · 另存')

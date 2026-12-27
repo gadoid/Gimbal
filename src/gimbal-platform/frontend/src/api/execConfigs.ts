@@ -127,9 +127,11 @@ export function deleteExecConfig(id: number): Promise<void> {
   return http.delete(`/exec-configs/${id}`).then(() => undefined)
 }
 
-// ── 项目变体(切片 7 项目路径;M4 切片 11 exec-configs 模块消费)────
-// 路径项目 = 唯一归属:scope 由路径钉死,请求体必须带 scope:'project'
-// (后端 409 校验),projectId 不传(与路径不一致即 409)。
+// ── 项目变体(切片 7 项目路径;M4 切片 11 exec-configs 模块消费;P05 共用
+// 编辑器 2026-12-26 起整套齐)────────────────────────────────────────
+// 路径项目 = 唯一归属:请求体**不得**带 scope / projectId —— 切片 12 起
+// 后端对这两个键一律 422 指路(旧注释写「必须带 scope:'project'」是错的,
+// 照它写的 createProjectExecConfig 真实环境必 422,见该函数的说明)。
 // 读 = 项目成员,写 = 项目管理员;被替代的全局 `?projectId=` 参数随
 // 切片 12 调用方迁移退役 —— 新代码一律走项目路径。
 
@@ -150,12 +152,16 @@ export function getProjectExecConfig(
     .then(({ data }) => data)
 }
 
+/** 新建项目执行配置(路径 = 唯一归属;写门 = 表 C exec_config.manage)。
+ *  请求体与个人面同一个 schema(ExecConfigCreate)—— 不得带
+ *  scope/projectId:后端一律 422 指路(切片 12)。此前这里多塞了
+ *  ``scope:'project'``,真实环境新建必 422(测试 mock 了 API 没暴露),
+ *  P05 切片一(2026-12-26)修正;并补上 systems 入参(另存并调整用)。 */
 export function createProjectExecConfig(
   projectId: number,
-  body: { name: string; description?: string; tags?: string[]; isDefault?: boolean },
+  body: ExecConfigCreateInput,
 ): Promise<ExecConfigRow> {
-  return http.post<ExecConfigRow>(`/projects/${projectId}/exec-configs`,
-    { ...body, scope: 'project' })
+  return http.post<ExecConfigRow>(`/projects/${projectId}/exec-configs`, body)
     .then(({ data }) => data)
 }
 
@@ -164,6 +170,26 @@ export function deleteProjectExecConfig(
 ): Promise<void> {
   return http.delete(`/projects/${projectId}/exec-configs/${configId}`)
     .then(() => undefined)
+}
+
+/** 改一份项目变体(P05 共用编辑器):CAS 与个人面同一个请求体
+ *  (``expectedRevision`` 必填,按打开草稿时的版本保存;过期 409
+ *  ``exec_config_revision_conflict``)。写门 = 表 C exec_config.manage。 */
+export function updateProjectExecConfig(
+  projectId: number, configId: number, body: ExecConfigUpdateInput,
+): Promise<ExecConfigRow> {
+  return http.patch<ExecConfigRow>(
+    `/projects/${projectId}/exec-configs/${configId}`, body)
+    .then(({ data }) => data)
+}
+
+/** 项目内复制为命名变体(P05 共用编辑器):副本恒非默认、同 scope。 */
+export function copyProjectExecConfig(
+  projectId: number, configId: number, name: string,
+): Promise<ExecConfigRow> {
+  return http.post<ExecConfigRow>(
+    `/projects/${projectId}/exec-configs/${configId}/copy`, { name })
+    .then(({ data }) => data)
 }
 
 export function setDefaultProjectExecConfig(

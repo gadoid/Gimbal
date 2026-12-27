@@ -56,10 +56,22 @@
   <section class="slib" data-testid="exec-configs">
     <PageHead
       icon="sliders"
-      title="配置"
+      :title="isProject ? '项目执行配置' : '配置'"
       :count="loading ? '' : `${rows.length} 套配置`"
       :subtitle="pageHelp"
     />
+    <!-- 共用编辑器 · 项目变体(页面稿 P05,第四步):没有 exec_config.manage → 只读;
+         有管理权 → 写明改的是项目共享的那一套 -->
+    <p v-if="!canWrite" class="ec-readonly" data-testid="ec-readonly">
+      只读:你没有这个项目的执行配置管理权 —— 可以查看配置、就绪度与生效预览,改动请让项目管理员来做。
+      <router-link v-if="isProject" :to="modulePath(pid, 'exec-configs')"
+                   class="svc-link ec-back" data-testid="ec-back-project">回到项目的执行配置 ↗</router-link>
+    </p>
+    <p v-else-if="isProject" class="ec-readonly" data-testid="ec-project-scope">
+      {{ scopeNote }}
+      <router-link :to="modulePath(pid, 'exec-configs')"
+                   class="svc-link ec-back" data-testid="ec-back-project">回到项目的执行配置 ↗</router-link>
+    </p>
 
     <div v-if="loading" class="slib-loading">加载中…</div>
 
@@ -93,13 +105,13 @@
               {{ rows.length ? '没有匹配的配置' : '暂无执行配置' }}
             </p>
           </div>
-          <button type="button" class="rail-new" data-testid="ec-new"
+          <button v-if="canWrite" type="button" class="rail-new" data-testid="ec-new"
                   @click="openCreate">+ 新建配置</button>
         </aside>
 
         <!-- ═══ 右工作台:套件头卡 + 节点卡 + 追加节点 + 枢纽 + sticky 底栏 ═══ -->
-        <div v-if="!rows.length && !formOpen" class="slib-empty">
-          <p>暂无执行配置 —— 新建一套默认配置(或从凭证管理/服务注册开始)</p>
+        <div v-if="!rows.length && !formOpen" class="slib-empty" data-testid="ec-empty">
+          <p>{{ emptyHint }}</p>
         </div>
 
         <div v-else-if="formOpen" class="work" :data-testid="`ec-form-${mode}`">
@@ -111,9 +123,9 @@
               <span class="svc-panel-title">{{ mode === 'create' ? '新建配置' : '配置信息' }}</span>
               <span class="svc-panel-right">
                 <template v-if="mode === 'edit' && selected">
-                  <Button v-if="!headEditing" variant="outline" size="sm"
+                  <Button v-if="!headEditing && canEditRow" variant="outline" size="sm"
                           data-testid="ec-meta-edit" @click="metaEditing = true">编辑</Button>
-                  <Button v-else variant="outline" size="sm"
+                  <Button v-else-if="headEditing" variant="outline" size="sm"
                           data-testid="ec-meta-done" @click="metaEditing = false">完成</Button>
                 </template>
               </span>
@@ -164,34 +176,41 @@
                  替代原底部 sticky 条 —— 保存作用于整张配置,不再分两处) -->
             <div class="head-acts">
               <template v-if="mode === 'edit' && selected && !headEditing">
-                <Button v-if="!selected.isDefault" variant="outline" size="sm"
+                <Button v-if="canSetDefault" variant="outline" size="sm"
                         data-testid="ec-set-default" @click="makeDefault">设为默认</Button>
-                <template v-if="!copyArmed">
-                  <Button variant="outline" size="sm" data-testid="ec-copy"
-                          @click="copyArmed = true">复制为新配置</Button>
+                <!-- 复制 / 删除:项目变体还要过行能力位(缺位即只读);个人行恒可写 -->
+                <template v-if="canWrite">
+                  <template v-if="!copyArmed">
+                    <Button variant="outline" size="sm" data-testid="ec-copy"
+                            @click="copyArmed = true">复制为新配置</Button>
+                  </template>
+                  <template v-else>
+                    <Input v-model="copyName" class="w-[11.25rem]" placeholder="新配置名"
+                           data-testid="ec-copy-name" />
+                    <Button size="sm" data-testid="ec-copy-ok" @click="doCopy">复制</Button>
+                    <Button variant="outline" size="sm" @click="copyArmed = false">取消</Button>
+                  </template>
                 </template>
-                <template v-else>
-                  <Input v-model="copyName" class="w-[11.25rem]" placeholder="新配置名"
-                         data-testid="ec-copy-name" />
-                  <Button size="sm" data-testid="ec-copy-ok" @click="doCopy">复制</Button>
-                  <Button variant="outline" size="sm" @click="copyArmed = false">取消</Button>
-                </template>
-                <template v-if="!delArmed">
-                  <Button variant="outline" size="sm" class="text-signal-failed"
-                          data-testid="ec-del" @click="delArmed = true">删除</Button>
-                </template>
-                <template v-else>
-                  <span class="svc-flag red">确认删除该配置?</span>
-                  <Button variant="destructive" size="sm" data-testid="ec-del-ok"
-                          @click="del">确认删除</Button>
-                  <Button variant="outline" size="sm" @click="delArmed = false">取消</Button>
+                <template v-if="canDeleteRow">
+                  <template v-if="!delArmed">
+                    <Button variant="outline" size="sm" class="text-signal-failed"
+                            data-testid="ec-del" @click="delArmed = true">删除</Button>
+                  </template>
+                  <template v-else>
+                    <span class="svc-flag red">确认删除该配置?</span>
+                    <Button variant="destructive" size="sm" data-testid="ec-del-ok"
+                            @click="del">确认删除</Button>
+                    <Button variant="outline" size="sm" @click="delArmed = false">取消</Button>
+                  </template>
                 </template>
               </template>
               <span class="head-acts-fill" />
-              <Button variant="outline" size="sm" data-testid="ec-cancel"
-                      :disabled="saving" @click="cancel">取消</Button>
-              <Button size="sm" data-testid="ec-save" :disabled="saving"
-                      @click="save">{{ saving ? '保存中…' : '保存' }}</Button>
+              <template v-if="canEditRow">
+                <Button variant="outline" size="sm" data-testid="ec-cancel"
+                        :disabled="saving" @click="cancel">取消</Button>
+                <Button size="sm" data-testid="ec-save" :disabled="saving"
+                        @click="save">{{ saving ? '保存中…' : '保存' }}</Button>
+              </template>
             </div>
           </div>
 
@@ -215,7 +234,8 @@
           </nav>
 
           <!-- ── 页签:编辑配置(写面;机制说明统一收进页头问号帮助)── -->
-          <template v-if="activeTab === 'edit'">
+          <fieldset v-if="activeTab === 'edit'" class="ec-gate" :disabled="!canEditRow"
+                    data-testid="ec-edit-gate">
           <!-- ═══ 节点卡 × N(v6):只读/编辑两态 —— 默认只读(已选身份紧凑
                列表,无控件),点「编辑」进入写面;编辑中左侧色条高亮。
                收起态 = 摘要行。 -->
@@ -294,7 +314,7 @@
               <!-- 节点操作:只读/编辑切换 + 收起/展开 + 移除 -->
               <div class="node-opers">
                 <button v-if="s.service" type="button" class="svc-btn"
-                        :class="{ primary: !isEditing(i) }"
+                        :class="{ primary: !isEditing(i) }" :disabled="!canEditRow"
                         :data-testid="`ec-node-edit-${i}`" @click="toggleEdit(i)">
                   {{ isEditing(i) ? '完成' : '编辑' }}
                 </button>
@@ -302,7 +322,7 @@
                         :data-testid="`ec-node-toggle-${i}`" @click="toggleNode(i)">
                   {{ isExpanded(i) ? '收起' : '展开' }}
                 </button>
-                <button type="button" class="svc-link danger"
+                <button type="button" class="svc-link danger" :disabled="!canEditRow"
                         :data-testid="`ec-sys-rm-${i}`"
                         @click="removeNode(i)">移除</button>
               </div>
@@ -337,6 +357,7 @@
                         <td>
                           <span v-if="r.loaded" class="svc-flag green">已装载</span>
                           <span v-else-if="!r.use" class="svc-flag red">{{ r.useFailed ? '✕ 读取失败' : '✕ 未登记' }}</span>
+                          <span v-else-if="r.undetermined" class="svc-flag ink" :title="UNDETERMINED_TITLE">不判定</span>
                           <span v-else class="svc-flag red">{{ r.loadedFailed ? '账户读取失败' : '缺账户' }}</span>
                         </td>
                       </tr>
@@ -395,7 +416,7 @@
                            :data-testid="`ec-idents-${i}`">
                       <thead>
                         <tr><th>调用身份</th><th>取用条目</th><th>装载坐标</th>
-                            <th style="width:9.375rem">个人池</th>
+                            <th style="width:9.375rem">{{ poolLabel }}</th>
                             <th style="width:15rem">换用为</th>
                             <th style="width:4.375rem">操作</th></tr>
                       </thead>
@@ -411,6 +432,9 @@
                           <td>
                             <span v-if="r.loaded" class="svc-flag green">已装载</span>
                             <span v-else-if="!r.use" class="svc-flag red">{{ r.useFailed ? '✕ 读取失败' : '✕ 未登记' }}</span>
+                            <!-- 项目变体 · 账户名不可见(成员视图的池行 username 是
+                                 掩码):解析不了就不判 —— 不报缺账户、不出补录链接 -->
+                            <span v-else-if="r.undetermined" class="svc-flag ink" :title="UNDETERMINED_TITLE">不判定</span>
                             <template v-else>
                               <span class="svc-flag red">{{ r.loadedFailed ? '账户读取失败' : '缺账户' }}</span>
                               <a v-if="!r.loadedFailed" class="svc-link" :href="authHrefOf(r.use)"
@@ -549,11 +573,12 @@
           </div>
 
           <!-- 追加节点:虚线大卡(原型 Add System Matrix) -->
-          <button type="button" class="node-add" data-testid="ec-node-add-card" @click="addNode">
+          <button type="button" class="node-add" data-testid="ec-node-add-card"
+                  :disabled="!canEditRow" @click="addNode">
             <span class="node-add-title">+ 追加被测服务节点</span>
             <span class="node-add-sub">从服务主档选择,如 fin-service、pay-core…</span>
           </button>
-          </template>
+          </fieldset>
 
           <!-- ── 页签:关联与就绪度(诊断面 + Ping All)── -->
           <div v-if="activeTab === 'readiness' && selected" class="hub" data-testid="ec-hub">
@@ -640,7 +665,7 @@
             <div class="svc-panel" data-testid="ec-hub-slots">
               <div class="svc-panel-head">
                 <span class="svc-panel-title">身份条目装载就绪</span>
-                <span class="svc-panel-desc">按当前编辑态(保存后生效):圈定身份的取用条目(换用后)按 ref 取个人池账户;缺失点直达凭证管理</span>
+                <span class="svc-panel-desc">{{ hubSlotsDesc }}</span>
               </div>
               <p v-if="!hasBindings" class="hub-note">
                 未圈定调用身份 —— 在「编辑配置」页签的节点内搜索加入本配置采用的身份条目。
@@ -648,7 +673,7 @@
               <table v-else class="slib-table" data-testid="ec-hub-bindings">
                 <thead>
                   <tr><th>所选条目</th><th>取用条目</th><th>装载坐标</th>
-                      <th style="width:9.375rem">个人池</th><th style="width:13.125rem">操作</th></tr>
+                      <th style="width:9.375rem">{{ poolLabel }}</th><th style="width:13.125rem">操作</th></tr>
                 </thead>
                 <tbody>
                   <template v-for="s in sysRows" :key="`slot-${s.service}`">
@@ -666,6 +691,7 @@
                           <span v-if="r.loaded" class="svc-flag green">已装载</span>
                           <span v-else-if="!r.use" class="svc-flag red"
                                 :title="r.useFailed ? '条目面读取失败 — 无法判定是否登记' : '取用条目不在注册表 — 取不到 ref 坐标'">{{ r.useFailed ? '✕ 读取失败' : '✕ 未登记' }}</span>
+                          <span v-else-if="r.undetermined" class="svc-flag ink" :title="UNDETERMINED_TITLE">不判定</span>
                           <span v-else class="svc-flag red" :data-testid="`ec-slot-miss-${r.useName}`">{{ r.loadedFailed ? '账户读取失败' : '缺账户' }}</span>
                         <!-- Ping All 拨测结果(仅测过的行渲染) -->
                         <span v-if="slotProbe[r.useName]" class="svc-flag"
@@ -676,18 +702,19 @@
                       </td>
                       <td>
                         <!-- 取用条目未登记 → 该服务子页的身份条目注册表(登记
-                             的家);缺个人池账户 → 凭证管理按取用条目 (system,
-                             env) 预填直达 -->
+                             的家);缺池账户 → 凭证管理按取用条目 (system,
+                             env) 预填直达(项目变体 = 本项目的凭证页签);
+                             账户名不可见 → 不判定,没有可信的补录目标 -->
                         <router-link
                           v-if="!r.use"
                           :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces`"
                           class="svc-link warn-link"
                           :data-testid="`ec-goto-faces-${r.alias}`"
                           >去登记 ↗</router-link>
-                        <a v-else-if="!r.loaded" class="svc-link"
+                        <a v-else-if="!r.loaded && !r.undetermined" class="svc-link"
                            :data-testid="`ec-goto-auth-${r.useName}`"
-                           :href="authHrefOf(r.use)">去凭证管理补 ↗</a>
-                        <span v-else class="svc-panel-desc">按条目 ref 解析</span>
+                           :href="authHrefOf(r.use)">{{ poolLinkLabel }}</a>
+                        <span v-else class="svc-panel-desc">{{ r.undetermined ? '成员视图不判定' : '按条目 ref 解析' }}</span>
                       </td>
                     </tr>
                   </template>
@@ -737,8 +764,9 @@
  * listInstances 并集矩阵)/个人池账户(listAll,补 id 供拨测)/条目
  * 注册表定向检索(listAliases)/主档(listServices,说明直读)/场景
  * options。 */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
+import { matchedRouteKey, onBeforeRouteUpdate } from 'vue-router'
 import TagInput from '@/components/TagInput.vue'
 import TagPill from '@/components/TagPill.vue'
 import { Button } from '@/components/ui/button'
@@ -753,14 +781,19 @@ import { PARTICIPANT_KEY_RE } from '@/utils/participants'
 import {
   listExecConfigs, createExecConfig, updateExecConfig,
   setDefaultExecConfig, copyExecConfig, deleteExecConfig,
+  listProjectExecConfigs, createProjectExecConfig, updateProjectExecConfig,
+  setDefaultProjectExecConfig, copyProjectExecConfig, deleteProjectExecConfig,
   type ExecConfigRow, type SystemSubConfig,
  type CarryOverrideEntry } from '@/api/execConfigs'
 import { listEnvironments, type EnvironmentRow } from '@/api/environments'
 import { listDeployments, pingDeployment, type Deployment, type PingResult } from '@/api/deployments'
 import { listAll as listAllAuths, testConnection, type TestResult } from '@/api/auth_sessions'
+import { listProjectCredentials, testProjectCredential } from '@/api/project_credentials'
 import { listAliases, type ServiceAliasRow } from '@/api/service-aliases'
 import { listServices, listInstances, type ServiceRow, type InstanceRow } from '@/api/services'
-import { listScenarioOptions } from '@/api/scenario-composer'
+import { listProjectScenarios, listScenarioOptions } from '@/api/scenario-composer'
+import { getProjectContext } from '@/api/projects'
+import { modulePath } from '@/router/projectModules'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -815,7 +848,7 @@ interface PartRow { key: string; target: string }
 /** 页面功能说明(v8):原机制横幅/底栏提示/头卡说明统一收进页头问号。
  *  QTip 弹层支持 \n\n 分段(max-w 26.25rem)。 */
 // 切片 12 显式归属(聚合入口,冻结设计 §10):本页 = 个人配置面
-const pageHelp = `归属:个人(我的执行配置)。执行配置 = 场景外部支撑的跨场景载体(左侧选套件,右侧编排)。
+const PAGE_HELP_PERSONAL = `归属:个人(我的执行配置)。执行配置 = 场景外部支撑的跨场景载体(左侧选套件,右侧编排)。
 
 ① 配置 = 圈定调用身份:每个服务节点内搜索并选择本配置采用的调用身份(圈定集);行上「换用为」把场景声明的条目换成取用条目(即绑定)。装载就绪、全链路检测与凭证补录引导都按圈定集走 —— 不圈定 = 本配置不用;存量配置未圈定时按绑定声明键推导展示。
 
@@ -829,8 +862,114 @@ const pageHelp = `归属:个人(我的执行配置)。执行配置 = 场景外�
 
 ⑥ 参与者绑定:场景「配置 → 参与者」里声明的业务角色(制单人、审核人…),步骤的「执行人」选它之后,运行时按「参与者 × 服务」解析到这里的身份条目。每个服务节点内填「参与者键 → 本服务的身份条目」;同一场景换人只改这里,场景不动。项目默认配置里的绑定同样生效(没有显式选配置时用它)。`
 
+/** 页面功能说明:个人 / 项目两种归属共用同一份机制说明,项目变体只换首句
+ *  (私有空间再换一句:没有「其他成员」,凭证池是属主自己的) */
+const pageHelp = computed(() => {
+  if (!isProject.value) return PAGE_HELP_PERSONAL
+  const head = projectKind.value === 'private'
+    ? '归属:私有空间(本空间的执行配置,与个人页共用同一个编辑器)。在本空间的场景里执行时可用;凭证池 = 你的个人凭证。'
+    : '归属:项目(项目执行配置,与个人页共用同一个编辑器)。项目成员执行本项目的场景时可用,修改对所有成员同时生效;凭证池 = 项目凭证。'
+  return PAGE_HELP_PERSONAL.replace('归属:个人(我的执行配置)。', head)
+})
+/** 页头横幅:改的是哪一套(项目变体才有) */
+const scopeNote = computed(() => projectKind.value === 'private'
+  ? '私有空间的执行配置:在本空间的场景里执行时可用;凭证按你的个人池解析。'
+  : '项目执行配置:项目成员执行本项目的场景时可用,修改对所有成员同时生效。')
+
+// ── 共用编辑器 · 变体(页面稿 P05,第四步;2026-12-26)──────────────────
+// 个人配置页与项目执行配置的深度编辑是同一份代码,按变体参数化的点:
+// ① 接口来源(cfgApi)② 凭证池(个人池 = 个人页与私有空间,项目池 = 普通
+// 项目;账户名不可见时不判定)③ 能力位(canWrite + 行能力位)④ 深链(补录去处)
+// ⑤ 文案(页头 / 空态指路)⑥ 归属切换(同一路由记录下实例被复用:先过未保存
+// 确认,再整体重置,按归属代次丢弃在途的旧请求)。编辑逻辑本身一份不改 —— 写面之外的键保真 /
+// 换服务整条替换 / 保存前兜底 / 清空 ≠ 删除 / 移除同一份判断(v0.16～v0.20)
+// 因复用同一份逻辑而自然守住。
+const props = withDefaults(defineProps<{
+  /** 项目变体:项目页「执行配置」模块的「深度编辑」带 projectId 过来;
+   *  缺省 = 个人配置页 */
+  projectId?: number | null
+  /** 打开即选中的配置行(模块按行带过来;不在清单里 = 回落首行) */
+  configId?: number | null
+}>(), { projectId: null, configId: null })
+const isProject = computed(() => props.projectId != null)
+const pid = computed(() => props.projectId ?? 0)
+
+/** ① 接口来源:项目变体全走 /projects/{id}/exec-configs(读 = 项目成员,
+ *  写 = 项目管理员);个人面照旧 /exec-configs。 */
+const cfgApi = computed(() => isProject.value
+  ? {
+      list: () => listProjectExecConfigs(pid.value),
+      create: (input: Parameters<typeof createExecConfig>[0]) =>
+        createProjectExecConfig(pid.value, input),
+      update: (id: number, input: Parameters<typeof updateExecConfig>[1]) =>
+        updateProjectExecConfig(pid.value, id, input),
+      setDefault: (id: number) => setDefaultProjectExecConfig(pid.value, id),
+      copy: (id: number, name: string) => copyProjectExecConfig(pid.value, id, name),
+      remove: (id: number) => deleteProjectExecConfig(pid.value, id),
+    }
+  : {
+      list: listExecConfigs, create: createExecConfig, update: updateExecConfig,
+      setDefault: setDefaultExecConfig, copy: copyExecConfig, remove: deleteExecConfig,
+    })
+
+/** ③ 能力位:个人面恒可写;项目变体读表 C 的 exec_config.manage(与后端写门
+ *  同一个键)。项目变体在 context 回来之前按只读渲染 —— 宁可晚一步出写面,
+ *  不先出再收。 */
+const canWrite = ref(props.projectId == null)
+/** 项目变体的项目种类(context 回来后才有值)。私有空间没有项目凭证池(能力
+ *  矩阵 project_credential_pool 仅普通项目开启;后端 can_use_project_credentials
+ *  对私有空间为假,执行按属主个人池解析)—— 它的凭证池 / 补录深链 / 列头
+ *  文案按个人面走,接口来源与能力位仍走项目路径。 */
+const projectKind = ref<string | null>(null)
+/** 凭证池按个人面走:个人配置页,或私有空间的项目变体 */
+const personalPool = computed(() => !isProject.value || projectKind.value === 'private')
+/** ② 凭证池的装载判不判得了:个人池恒可(本人的池带用户名);项目池读表 C 的
+ *  credential.manage —— 成员视图的项目凭证行 username 是掩码(空串),拿它
+ *  解析 ref 会把每一行都报成「缺账户」。不可判定时装载列写「不判定」、不出
+ *  补录链接、不计入缺装载(slotRowsOf 的 undetermined)。context 回来之前同按
+ *  不可判定渲染。 */
+const poolResolvable = ref(props.projectId == null)
+async function loadWritePerm(): Promise<void> {
+  const id = props.projectId
+  if (id == null) return
+  const my = bootSeq
+  try {
+    const ctx = await getProjectContext(id)
+    if (my !== bootSeq) return      // 期间换了归属:这一份不是当前这一页的
+    canWrite.value = ctx.effectivePermissions['exec_config.manage'] === true
+    projectKind.value = ctx.kind
+    poolResolvable.value = ctx.kind === 'private'
+      || ctx.effectivePermissions['credential.manage'] === true
+  } catch {
+    if (my !== bootSeq) return
+    canWrite.value = false
+    poolResolvable.value = false
+  }
+}
+/** 行能力位:项目行带 capabilities(授权体系切片 2b)。新建没有行,只看项目级
+ *  的那一个键;个人行没有能力位键,恒可写;项目行缺位(旧后端回包)按只读,
+ *  不默认放行 —— 后端写门仍是真拦截(2026-12-26 评审 P2-06) */
+function rowCap(key: 'edit' | 'delete' | 'setDefault'): boolean {
+  if (!canWrite.value) return false
+  const row = selected.value
+  if (!row) return true
+  const caps = row.capabilities
+  return caps ? caps[key] === true : !isProject.value
+}
+/** 当前行可编辑 = 项目级管理权 ∧ 行能力位 edit —— 管**整个**写面(节点编辑 /
+ *  移除 / 追加 / 保存),不只元信息那一个按钮(评审整改 P2-06:此前 edit=false
+ *  只藏了「编辑」头卡,节点与保存仍按项目级的键放行) */
+const canEditRow = computed(() => rowCap('edit'))
+const canSetDefault = computed(() =>
+  selected.value != null && !selected.value.isDefault && rowCap('setDefault'))
+const canDeleteRow = computed(() => rowCap('delete'))
+
 const auth = useAuthStore()
 const loading = ref(true)
+/** 归属代次:bootstrap 每跑一次推进;在途的读写回来发现代次变了,一律不碰
+ *  编辑器状态 —— 个人清单的晚回包不能盖掉项目清单,个人页的在途保存不能
+ *  改写项目页的选中行(2026-12-26 评审 P1-02) */
+let bootSeq = 0
 const rows = ref<ExecConfigRow[]>([])
 const envs = ref<EnvironmentRow[]>([])
 const selectedId = ref<number | null>(null)
@@ -873,23 +1012,49 @@ const filteredRows = computed(() => {
   })
 })
 /** 头卡元信息(§8.10 表单态勾选集口径):换用 = 取用≠声明;缺装载 =
- *  取用条目未登记或个人池无账户 */
+ *  取用条目未登记或凭证池无账户(账户名不可见的「不判定」行不计) */
 const totalSwaps = computed(() =>
   sysRows.value.reduce((n, s) =>
     n + slotRowsOf(s).filter((r) => r.useName !== r.alias).length, 0))
 const missLoads = computed(() =>
   sysRows.value.reduce((n, s) =>
-    n + slotRowsOf(s).filter((r) => !r.loaded).length, 0))
+    n + slotRowsOf(s).filter(isMissing).length, 0))
 
 // ── ③ 枢纽数据(读面拼装;失败降级为空,不阻塞编辑面)────────────
 const deps = ref<Deployment[]>([])
 /** 实例行(登录口就绪度 + 表单实例过滤;loginUrl 归 (system, env) 实例) */
 const instRows = ref<InstanceRow[]>([])
-/** 个人池账户(C3a 装载就绪链 + 表单身份表行内解析 + Ping All 拨测目标;
+/** 凭证池账户(C3a 装载就绪链 + 表单身份表行内解析 + Ping All 拨测目标;
  *  账户化形状补 id —— testConnection 需要) */
 const authRows = ref<Array<{ id: number; system: string | null; envId: number | null;
                             username?: string; isDefault?: boolean | null }>>([])
 const scenOptions = ref<Array<{ id: string; name: string }>>([])
+/** ② 凭证池:个人面与私有空间 = 本人个人池;普通项目的变体 = 项目池(解析与
+ *  拨测走项目入口,后端按能力位放行)。装载就绪判定、表单身份表行内解析、
+ *  Ping All 的拨测目标都读这一份;文案随池走,账户名不可见时不判定(见
+ *  poolResolvable)。 */
+const poolLabel = computed(() => personalPool.value ? '个人池' : '项目池')
+const poolLinkLabel = computed(() => personalPool.value ? '去凭证管理补 ↗' : '去项目凭证补 ↗')
+// 个人池 = 个人页与私有空间;项目池 = 普通项目(评审整改 P3-01:两个分支曾写反)
+const hubSlotsDesc = computed(() => personalPool.value
+  ? '按当前编辑态(保存后生效):圈定身份的取用条目(换用后)按 ref 取个人池账户;缺失点直达凭证管理'
+  : '按当前编辑态(保存后生效):圈定身份的取用条目(换用后)按 ref 取项目池账户;缺失点直达本项目的「项目凭证」页签')
+const UNDETERMINED_TITLE = '成员视图不显示项目账户名 —— 装载与否这里不判定,项目管理员可见'
+/** 空态指路:项目变体多一条真实存在的来路(运行面板的「另存为项目配置」) */
+const emptyHint = computed(() => isProject.value
+  ? '项目还没有执行配置 —— 项目管理员可在此新建,或在运行场景时把当前配置「另存为项目配置」。'
+  : '暂无执行配置 —— 新建一套默认配置(或从凭证管理/服务注册开始)')
+function loadAuthRows(): Promise<typeof authRows.value> {
+  if (!personalPool.value) {
+    return listProjectCredentials(pid.value).then((r) => r.items)
+  }
+  return listAllAuths()
+}
+function probeAccount(id: number): Promise<TestResult> {
+  return personalPool.value
+    ? testConnection(id)
+    : testProjectCredential(pid.value, id)
+}
 /** 翻页上限外还有场景(>1000)时提示 —— 下拉是选择面不是台账,截断可接受 */
 const scenCapped = ref(false)
 /** 主档(服务选项 + 装载坐标 baseService → system + 说明) */
@@ -978,7 +1143,7 @@ function nodeSummary(s: SysRow): { entries: number; swaps: number; missing: numb
   return {
     entries: rows.length,
     swaps: rows.filter((r) => r.useName !== r.alias).length,
-    missing: rows.filter((r) => !r.loaded).length,
+    missing: rows.filter(isMissing).length,
   }
 }
 /** 节点注册表加载态:loading = 占位;empty = 该服务未登记条目(不能报
@@ -1044,7 +1209,7 @@ const readinessIssues = computed(() => {
     if (!s.service) continue
     for (const r of matrixOf(s.service).rows) if (!r.baseUrl) n += 1
     if (aliasLoad.value[s.service] === 'done') {
-      n += slotRowsOf(s).filter((r) => !r.loaded).length
+      n += slotRowsOf(s).filter(isMissing).length
     }
   }
   return n
@@ -1098,19 +1263,29 @@ interface SlotRow {
   useFailed: boolean
   /** 账户面读取失败时 loaded=false 不代表缺账户(FE-02) */
   loadedFailed: boolean
+  /** 项目变体 · 账户名不可见(成员视图的池行 username 是掩码):取用条目
+   *  登记了,但装载与否这里判不了 —— 不算缺装载、不出补录链接 */
+  undetermined: boolean
+}
+/** 「缺装载」的口径(头卡计数 / 节点摘要 / 就绪度角标共用):「不判定」的行不算 */
+function isMissing(r: SlotRow): boolean {
+  return !r.loaded && !r.undetermined
 }
 function slotRowsOf(s: SysRow): SlotRow[] {
+  const blind = !personalPool.value && !poolResolvable.value
   return chosenAliases(s).map((alias) => {
     const useName = swapOf(s, alias) || alias
     const use = entriesOf(s).find((a) => a.aliasName === useName)
       ?? faceMeta.value[useName] ?? null
     const useFailed = !use && (faceError.value[useName] === true
       || aliasLoad.value[s.service] === 'error')
+    const hit = use && !blind ? accountRowOf(use) : null
     return {
       alias, useName, use,
-      loaded: !!use && accountRowOf(use) != null,
+      loaded: hit != null,
       useFailed,
-      loadedFailed: !!use && accountRowOf(use) == null && authFailed.value,
+      loadedFailed: !!use && !blind && hit == null && authFailed.value,
+      undetermined: !!use && blind,
     }
   })
 }
@@ -1177,8 +1352,17 @@ function accountRowOf(a: ServiceAliasRow):
   if (!sys) return null
   return pickAccountLikeBackend(authRows.value, sys, a) ?? null
 }
-/** 缺账户 → /auths 预填直达(坐标 = 条目装载的 (system, envId)) */
+/** 缺账户 → 凭证页预填直达(坐标 = 条目装载的 (system, envId))。个人面去
+ *  /profile/credentials;普通项目的变体去项目页「执行配置」模块里的项目凭证页签
+ *  (与概览页「登记凭证」同一个深链形状)。 */
 function authHrefOf(a: ServiceAliasRow): string {
+  if (!personalPool.value) {
+    const pq = new URLSearchParams({ tab: 'credentials' })
+    const psys = systemOfBase(a.baseService)
+    if (psys) pq.set('system', psys)
+    if (a.envId != null) pq.set('env', String(a.envId))
+    return `${modulePath(pid.value, 'exec-configs')}?${pq.toString()}`
+  }
   const q = new URLSearchParams()
   const sys = systemOfBase(a.baseService)
   if (sys) q.set('system', sys)
@@ -1287,7 +1471,8 @@ async function pingAll(): Promise<void> {
   const probeTargets: Array<{ slot: string; id: number }> = []
   for (const s of sysRows.value) {
     for (const r of slotRowsOf(s)) {
-      if (!r.use) continue
+      // 「不判定」的行没有可信的账户可拨(成员视图的池行 username 是掩码)
+      if (!r.use || r.undetermined) continue
       const acc = accountRowOf(r.use)
       if (acc) probeTargets.push({ slot: r.useName, id: acc.id })
     }
@@ -1329,7 +1514,7 @@ async function pingAll(): Promise<void> {
     if (stale()) break
     total += 1
     try {
-      const r = await testConnection(p.id)
+      const r = await probeAccount(p.id)
       if (!stale()) {
         slotProbe.value = { ...slotProbe.value, [p.slot]: r }
       }
@@ -1473,6 +1658,39 @@ function selectConfig(id: number): void {
   }
 }
 
+/** 交互签名(2026-12-26 第三轮评审 P2-02):写操作(保存 / 设默认 / 复制 / 删除)
+ *  的收尾要回填表单、改选中、恢复页签 —— 只该落在发起它的那一面上。请求在飞
+ *  时用户换了选中、去了新建、切了页签、又改了草稿、动了编辑态,回来照旧收尾
+ *  就会把这些盖掉(复制 44 后切到 45 并编辑,清单回来自动跳到副本 46,45 的
+ *  草稿丢失)。归属代次(bootSeq)管的是「换了个人 / 项目」;同一归属内的这一段
+ *  由它管:发起时记一份,收尾时比对。 */
+function interactSignature(): string {
+  return JSON.stringify([
+    mode.value, selectedId.value, activeTab.value, snapshotOf(),
+    metaEditing.value,
+    Object.entries(editing.value).filter(([, on]) => on).map(([k]) => k),
+    expanded.value,
+  ])
+}
+
+/** 发起之后用户动过这一面(签名变了)。 */
+function interactedSince(sig: string): boolean {
+  return interactSignature() !== sig
+}
+
+/** 新建成功时用户还在那份草稿上接着填:绑定到刚建的那一行 —— 选中它、切到编辑
+ *  模式、记下它的版本;干净基线 = 这次建进去的内容(之后没再改就不算有未保存
+ *  改动)。表单不回填,在飞时填的内容留着(2026-12-26 第四轮评审 P2-04:此前
+ *  留在新建态,再点保存又建一份)。 */
+function bindCreated(created: ExecConfigRow, draftSaved: string): void {
+  selectedId.value = created.id
+  mode.value = 'edit'
+  delArmed.value = false
+  copyArmed.value = false
+  draftRevision.value = created.revision ?? 0
+  snapshot.value = draftSaved
+}
+
 /** 左栏点选:有未保存改动 → 先确认(取消则不动) */
 async function pick(id: number): Promise<void> {
   if (id === selectedId.value) return
@@ -1488,6 +1706,9 @@ async function pick(id: number): Promise<void> {
 /** 新建前选中的配置 id(取消时回选;openCreate 会置空 selectedId,
  *  cancel 的「回到该配置」分支此前因此恒不可达 → 落空白工作台) */
 let createReturnId: number | null = null
+/** 新建代次:openCreate 每进一代。新建请求在飞时用户又点了「新建」(表单已重置成
+ *  另一份空草稿)的话,回来不能把这一份绑到刚建的那一行上 */
+let createSeq = 0
 
 async function openCreate(): Promise<void> {
   if (formOpen.value && isDirty()) {
@@ -1497,6 +1718,7 @@ async function openCreate(): Promise<void> {
     if (!ok) return
   }
   createReturnId = selectedId.value
+  createSeq += 1
   mode.value = 'create'
   selectedId.value = null
   activeTab.value = 'edit'
@@ -1823,8 +2045,39 @@ function decodeCarryText(v: unknown): string {
   return String(v)
 }
 
-async function reload(): Promise<void> {
-  rows.value = await listExecConfigs()
+/** 写操作成功之后重取清单 —— **独立的同步**:取失败只报错、返回 false,不影响
+ *  已经落库的结果。调用方先把身份 / 版本基线落定(建成的配置、这次存进去的那一
+ *  版),再调它 —— 清单取不回来时编辑器不能退回写之前的状态(2026-12-26 第五轮
+ *  评审 P2-01:新建成功、清单取失败,编辑器留在新建态,再点保存又建一份;保存
+ *  成功而清单取失败,版本基线不更新,再保存撞自己刚写的那一版)。 */
+async function reloadAfterWrite(my: number): Promise<boolean> {
+  try {
+    return await reload()
+  } catch (e) {
+    if (my === bootSeq) error.value = msg(e)
+    return false
+  }
+}
+
+/** 重取的清单里这一行的版本已经越过手里的基线:别的会话在这次保存之后又提交
+ *  了 —— 保留草稿、如实提示;下次保存按手里的版本提交,由后端的版本冲突(409)
+ *  拦住,不静默盖掉对方的修改。 */
+function noteConcurrentSave(id: number): void {
+  const now = rows.value.find((r) => r.id === id)?.revision ?? 0
+  if (now > draftRevision.value) {
+    error.value = `该配置已被其他会话修改(当前版本 v${now}),`
+      + '你的草稿已保留 —— 请核对差异后刷新再保存'
+  }
+}
+
+/** 重取清单。归属代次变了(这一页已经不是发起那次写操作的归属)就不写 ——
+ *  返回 false,调用方据此不再走后面的选中与提示。 */
+async function reload(): Promise<boolean> {
+  const my = bootSeq
+  const list = await cfgApi.value.list()
+  if (my !== bootSeq) return false
+  rows.value = list
+  return true
 }
 
 /** 保存在飞守卫 —— create 双击发双 POST(后端
@@ -1833,6 +2086,8 @@ const saving = ref(false)
 
 async function save(): Promise<void> {
   if (saving.value) return
+  const my = bootSeq
+  const api = cfgApi.value      // 接口来源取点击这一刻的归属(中间可能有确认框的 await)
   error.value = ''
   const name = form.value.name.trim()
   if (!name) { error.value = '配置名不能为空'; return }
@@ -1876,25 +2131,71 @@ async function save(): Promise<void> {
   // 就绪度/预览页签保存时不应被跳走;保存后恢复原页签(切配置/新建的
   // 复位语义不变)。
   const tabBefore = activeTab.value
+  // 收尾回填的守卫基线(第三轮评审 P2-02):换服务兜底之后、请求发出之前这一面
+  const sig = interactSignature()
+  const draftSaved = snapshotOf()
+  const seqCreate = createSeq
   try {
     if (mode.value === 'create') {
-      const created = await createExecConfig({ ...meta, systems })
-      await reload()
-      selectConfig(created.id)
+      const created = await api.create({ ...meta, systems })
       toast.success('配置已创建')
+      if (my !== bootSeq) return   // 请求已成功;这一页期间换了归属,不再动它
+      // 建成的行先落进本地清单(不等重取):清单取失败时左栏有它、编辑器也认得
+      // 这一行的身份 —— 选中了清单里没有的行,表单会整个收起
+      if (!rows.value.some((r) => r.id === created.id)) {
+        rows.value = [...rows.value, created]
+      }
+      // 认下这一行的身份 —— 不等清单重取(2026-12-26 第五轮评审 P2-01):
+      // 还停在新建的这份草稿上就绑定到它(在飞时填的内容留着;第四轮评审
+      // P2-04),清单取失败编辑器也不会留在新建态。表单重置过(又点了新建)的不绑
+      const interactedInFlight = interactedSince(sig)   // 请求在飞时动过(绑定之前比)
+      const sameDraft = mode.value === 'create' && seqCreate === createSeq
+      if (sameDraft) bindCreated(created, draftSaved)
+      // 重取在途这一段的基线:绑定改了选中与模式,绑过的话从绑定之后这一面比
+      const sigAfter = sameDraft ? interactSignature() : sig
+      if (!(await reloadAfterWrite(my))) return
+      if (interactedInFlight || interactedSince(sigAfter)) {
+        // 在飞时接着编辑了 / 重取在途时动了这一面:不整表单回填(回填会把在飞
+        // 时改的丢掉、跳回编辑页签),只在别的会话紧接着又存了一版时提示并发
+        if (sameDraft) noteConcurrentSave(created.id)
+        return
+      }
+      selectConfig(created.id)     // 在飞时什么都没动:照常收尾(回填、编辑态复位)
     } else if (selectedId.value != null) {
       // 0072(验收 8):按打开草稿时的版本 CAS;内容变化由后端触发器
-      // 推进 revision,selectConfig 回填即取到新版本
-      await updateExecConfig(selectedId.value, {
+      // 推进 revision,回填即取到新版本
+      const id = selectedId.value
+      const saved = await api.update(id, {
         ...meta, expectedRevision: draftRevision.value,
         ...(rowsEdited ? { systems } : {}),
       })
-      await reload()
-      selectConfig(selectedId.value)
       toast.success('配置已保存')
+      if (my !== bootSeq) return
+      // 基线先落(不等清单重取)。基线 = 这次 UPDATE 实际产生的那一版(回包的
+      // revision),不从重取的清单里拿:清单里可能已经是别的会话紧接着提交的
+      // 下一版 —— 拿它当基线,下一次保存就带着 v2 去写,越过了自己没见过的那次
+      // 修改(2026-12-26 第四轮评审 P1-03)。干净基线 = 这次存进去的内容 ——
+      // 之后没再改就不算有未保存改动,改了才算。还停在这份配置上才落;重取在途
+      // 时离开又回来的,基线已被回填冲掉,回来再落一次
+      const settle = (): boolean => {
+        if (mode.value !== 'edit' || selectedId.value !== id) return false
+        draftRevision.value = saved.revision ?? draftRevision.value
+        snapshot.value = draftSaved
+        return true
+      }
+      settle()
+      if (!(await reloadAfterWrite(my))) return
+      if (interactedSince(sig)) {
+        // 在飞时用户切了页签 / 又改了草稿 / 动了编辑态:不整表单回填 —— 回填
+        // 会把在飞时改的丢掉、跳回编辑页签;只在别的会话紧接着又存了一版时提示
+        if (settle()) noteConcurrentSave(id)
+        return
+      }
+      selectConfig(id)
     }
     activeTab.value = tabBefore
   } catch (e) {
+    if (my !== bootSeq) return     // 旧归属的错不写进这一页
     // 0072(验收 8):409 版本冲突 —— 第二编辑会话保留未保存草稿,
     // 提示服务端当前版本供比对(不自动覆盖、不丢表单态)
     if (e instanceof ApiError
@@ -1913,13 +2214,23 @@ async function makeDefault(): Promise<void> {
   // 收尾 selectConfig 会整表单回填 —— 有未保存改动先确认(v4.1 脏检查
   // 漏网:设默认看似只动默认位,实则丢弃编辑态)
   if (!(await confirmDiscard('设为默认'))) return
+  const my = bootSeq
+  const api = cfgApi.value
+  const id = selectedId.value
   error.value = ''
+  const sig = interactSignature()
   try {
-    await setDefaultExecConfig(selectedId.value)
-    await reload()
-    selectConfig(selectedId.value)
+    await api.setDefault(id)
     toast.success('已设为默认配置')
-  } catch (e) { error.value = msg(e) }
+    if (my !== bootSeq) return
+    if (!(await reload())) return   // 期间换了归属:不选中、不动这一页
+    // 在飞时动了这一面:默认位已在左栏,不跳回去
+    if (interactedSince(sig)) return
+    selectConfig(id)
+  } catch (e) {
+    if (my !== bootSeq) return
+    error.value = msg(e)
+  }
 }
 
 async function doCopy(): Promise<void> {
@@ -1929,82 +2240,205 @@ async function doCopy(): Promise<void> {
   error.value = ''
   const name = copyName.value.trim()
   if (!name) { error.value = '新配置名不能为空'; return }
+  const my = bootSeq
+  const api = cfgApi.value
+  const id = selectedId.value
+  const sig = interactSignature()
   try {
-    const dup = await copyExecConfig(selectedId.value, name)
+    const dup = await api.copy(id, name)
+    toast.success(`已复制为「${name}」`)
+    if (my !== bootSeq) return
     copyArmed.value = false
     copyName.value = ''
-    await reload()
+    if (!(await reload())) return   // 期间换了归属:不选中、不动这一页
+    // 在飞时用户切到了别的配置 / 去了新建 / 又改了草稿:副本已在左栏,不跳过去
+    // (第三轮评审 P2-02:此前照旧选中副本,改到一半的草稿被整表单回填盖掉)
+    if (interactedSince(sig)) return
     selectConfig(dup.id)
-    toast.success(`已复制为「${name}」`)
-  } catch (e) { error.value = msg(e) }
+  } catch (e) {
+    if (my !== bootSeq) return
+    error.value = msg(e)
+  }
 }
 
 async function del(): Promise<void> {
   if (!selectedId.value) return
+  const my = bootSeq
+  const api = cfgApi.value
+  const id = selectedId.value
   error.value = ''
+  const sig = interactSignature()
   try {
-    await deleteExecConfig(selectedId.value)
+    await api.remove(id)
+    toast.success('配置已删除')
+    if (my !== bootSeq) return
     delArmed.value = false
-    await reload()
+    if (!(await reload())) return   // 期间换了归属:不选中、不动这一页
+    // 在飞时用户已经去了别的配置 / 去了新建:留在那儿。还停在被删的这一份上
+    // (哪怕在飞时改过草稿)才落到第一行 / 空态 —— 这一份已经不在了
+    const elsewhere = mode.value === 'create'
+      || (selectedId.value !== id && selected.value !== null)
+    if (interactedSince(sig) && elsewhere) return
     const first = rows.value[0]
     if (first) selectConfig(first.id)
-    else { selectedId.value = null; mode.value = 'edit'; snapshot.value = '' }
-    toast.success('配置已删除')
-  } catch (e) { error.value = msg(e) }
+    else resetWorkbench()
+  } catch (e) {
+    if (my !== bootSeq) return
+    error.value = msg(e)
+  }
 }
 
 /** 预览场景候选:翻页取全(收尾批在 ProjectConfigPanel 修过同一问题,
  *  此前本页只拉单页 50 条,'mine' 场景多于 50 时后排场景选不到);
  *  上限 10 页,超出提示。 */
 async function loadScenOptions(): Promise<void> {
+  const my = bootSeq
   const out: Array<{ id: string; name: string }> = []
   let total = Infinity
   let page = 1
   while (out.length < total && page <= 10) {
-    const envelope = await listScenarioOptions(
-      { page, page_size: 100, scope: 'mine' })
-    total = envelope.total
-    if (!envelope.items.length) break
-    out.push(...envelope.items.map((i) => ({
-      id: i.scenarioId, name: i.name || i.scenarioId })))
+    // 项目变体:只列本项目的场景(项目配置只在本项目的场景上生效)
+    let batch: Array<{ id: string; name: string }>
+    if (isProject.value) {
+      const env = await listProjectScenarios(pid.value, { page, page_size: 100 })
+      total = env.total
+      batch = env.items.map((s) => ({
+        id: s.meta.scenarioId, name: s.meta.name || s.meta.scenarioId }))
+    } else {
+      const envelope = await listScenarioOptions(
+        { page, page_size: 100, scope: 'mine' })
+      total = envelope.total
+      batch = envelope.items.map((i) => ({
+        id: i.scenarioId, name: i.name || i.scenarioId }))
+    }
+    if (!batch.length) break
+    out.push(...batch)
     page += 1
   }
+  if (my !== bootSeq) return      // 期间换了归属:这份候选不属于当前这一页
   scenOptions.value = out
   scenCapped.value = total > out.length
 }
 
-onMounted(async () => {
+/** 工作台整体回到空态(归属切换 / 清单为空时):上一份的草稿、选中、页签与
+ *  检测结果都不留 —— 个人页没保存的草稿不能跨归属出现在项目编辑器里,那时
+ *  保存接口已经是项目的(2026-12-26 评审 P1-02:此前只在清单非空时才回填,
+ *  清单为空就原样留着上一份的 mode / form / sysRows;清单本身也清 ——
+ *  切了归属而新清单读取失败时,左栏不得留着上一归属的行) */
+function resetWorkbench(): void {
+  // 清单也清:归属换了就是另一份清单;重取失败时左栏不得留着上一归属
+  // 的行(2026-12-26 第二轮评审 P2-04)
+  rows.value = []
+  mode.value = 'edit'
+  selectedId.value = null
+  form.value = { name: '', description: '', tags: [] }
+  metaEditing.value = false
+  sysRows.value = []
+  error.value = ''
+  delArmed.value = false
+  copyArmed.value = false
+  copyName.value = ''
+  expanded.value = {}
+  editing.value = {}
+  activeTab.value = 'edit'
+  listQuery.value = ''
+  depPing.value = {}
+  slotProbe.value = {}
+  pingAllResult.value = ''
+  draftRevision.value = 0
+  createReturnId = null
+  markClean()
+}
+
+async function bootstrap(): Promise<void> {
+  const my = ++bootSeq
+  canWrite.value = !isProject.value
+  projectKind.value = null
+  poolResolvable.value = !isProject.value
+  // 归属换了:凭证池与场景候选跟着换,上一份的先清(晚回的旧请求由代次拦)
+  authRows.value = []
+  authFailed.value = false
+  scenOptions.value = []
+  scenOptionsFailed.value = false
   try {
     const [cfgs, envRows] = await Promise.all([
-      listExecConfigs(), listEnvironments(),
+      cfgApi.value.list(), listEnvironments(),
     ])
+    if (my !== bootSeq) return      // 期间又换了归属:这一轮作废,loading 由最新那轮收
     rows.value = cfgs
     envs.value = envRows
-    if (cfgs.length) selectConfig(cfgs[0].id)
+    const want = props.configId != null
+      ? cfgs.find((c) => c.id === props.configId) : undefined
+    // 清单为空也整体回空态:不留上一份 / 上一次新建的草稿
+    if (cfgs.length) selectConfig(want ? want.id : cfgs[0].id)
+    else resetWorkbench()
+    // 项目变体:写面能力随首屏一起回来
+    if (isProject.value) await loadWritePerm()
   } catch (e) {
-    error.value = msg(e)
+    if (my === bootSeq) error.value = msg(e)
   } finally {
-    loading.value = false
+    if (my === bootSeq) loading.value = false
   }
-  // 旁路数据(一次性;失败置降级标记,FE-02 不再静默伪装空态):个人池账户
+  // 旁路数据(一次性;失败置降级标记,FE-02 不再静默伪装空数据):凭证池账户
   // (装载判定/表单解析列/Ping All 拨测目标)、主档(服务选项 + 装载坐标 +
   // 说明;拉不到 → 服务列降级手输、坐标显 ?)、实例行(表单实例过滤 +
-  // 枢纽①登录口列)、场景 options(预览下拉)
-  // FE-08f:去掉 `as never` 硬转 —— AuthSession 形状与 authRows 声明
-  // 结构兼容(system/envId/username/isDefault 均为宽化方向)。
-  listAllAuths().then((r) => { authRows.value = r })
-    .catch(() => { authFailed.value = true })
+  // 枢纽①登录口列)、场景 options(预览下拉)。与归属有关的两样(池账户 /
+  // 场景候选)回来时核代次
+  loadAuthRows()
+    .then((list) => { if (my === bootSeq) authRows.value = list })
+    .catch(() => { if (my === bootSeq) authFailed.value = true })
   listServices()
     .then((out) => { svcRows.value = out.services })
     .catch(() => { svcRows.value = []; svcRowsFailed.value = true })
   listInstances()
     .then((r) => { instRows.value = r })
     .catch(() => { instRows.value = []; instRowsFailed.value = true })
-  loadScenOptions().catch(() => { scenOptionsFailed.value = true })
+  loadScenOptions().catch(() => { if (my === bootSeq) scenOptionsFailed.value = true })
+}
+
+onMounted(() => { void bootstrap() })
+// 同一路由记录下从项目变体切回个人面(或反过来)时组件实例被复用:归属变了
+// 就整体重置后重取 —— 上一份的草稿不跨归属留下(未保存确认在路由守卫里做过)
+watch(() => props.projectId, () => {
+  resetWorkbench()
+  loading.value = true
+  void bootstrap()
 })
+// 同一归属里换了要打开的那一行(地址栏 / 前进后退带另一个 configId):直接选它
+// (守卫里已经确认过放弃草稿,这里不再问第二遍)
+watch(() => props.configId, (id) => {
+  const c = id == null ? undefined : rows.value.find((r) => r.id === id)
+  if (c) selectConfig(c.id)
+})
+// 换地址之前先过未保存确认(同一路由记录下:个人面 ↔ 项目变体带不带
+// projectId):拒绝就留在原地、草稿不动 —— 确认拦在提交之前,比换了再退回干净。
+// 直接挂载(不在 RouterView 里)时没有活动路由记录,不注册
+if (inject(matchedRouteKey, null) !== null) {
+  onBeforeRouteUpdate(async (to) => {
+    const qid = (v: unknown) => {
+      const n = typeof v === 'string' ? Number(v) : NaN
+      return Number.isInteger(n) && n > 0 ? n : null
+    }
+    if (qid(to.query.projectId) !== props.projectId) return confirmDiscard('切换归属')
+    if (qid(to.query.configId) !== props.configId) return confirmDiscard('切换配置')
+    return true
+  })
+}
 </script>
 
 <style scoped>
+/* 共用编辑器 · 项目变体:编辑页签的置灰门(自身也是纵向 flex,与 .work 同一
+   个 gap —— 节点卡之间的间距不因多包一层而变)与归属 / 只读提示 */
+.ec-gate {
+  display: flex; flex-direction: column; gap: 0.875rem; min-width: 0;
+  border: 0; padding: 0; margin: 0;
+}
+.ec-readonly {
+  margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem;
+  font-size: 0.75rem; line-height: 1.6; color: var(--proof-warn, #8a6116);
+  background: rgb(245 158 11 / 10%); border: 1px solid rgb(245 158 11 / 40%);
+}
+.ec-back { margin-left: 0.75rem; white-space: nowrap; }
 /* ── 左栏套件列表(.svc-rail 内的行集;选中态与 .svc-tree-row.on 同读法)──
    内部分滚:标题/搜索固定,行集滚动,新建按钮贴底常驻。
    栏宽 20rem(原型 w-80 口径,24→320px):配置名/副行更从容;

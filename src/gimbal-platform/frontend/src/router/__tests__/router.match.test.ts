@@ -82,3 +82,36 @@ describe('router — 已退役的旧列表路由不再注册', () => {
     expect(router.resolve('/scenarios/follows').matched.at(-1)?.path).toBe('/scenarios/follows')
   })
 })
+
+type PropsFn = (route: { query: Record<string, unknown> }) => Record<string, unknown>
+
+describe('router — 共用编辑器的项目变体(页面稿 P05 第四步;台账 §3.170)', () => {
+  /** /profile/exec-configs 这条记录上的 props 函数(query → 页面 props) */
+  const propsFn = (): PropsFn => {
+    const rec = router.resolve('/profile/exec-configs').matched.at(-1)
+    expect(rec?.path).toBe('/profile/exec-configs')
+    // 命中的记录上 props 按「命名视图」归一(default 视图下);老形状是函数本身
+    const p = rec?.props as unknown as PropsFn | Record<string, PropsFn>
+    return typeof p === 'function' ? p : p.default
+  }
+
+  it('?projectId=&configId= 是正整数 → 带过去(项目页「深度编辑」打开即落到那一行)', () => {
+    const r = router.resolve('/profile/exec-configs?projectId=7&configId=2')
+    expect(propsFn()(r)).toEqual({ projectId: 7, configId: 2 })
+  })
+
+  it('非正整数(缺省 / 0 / 负数 / 小数 / 非数字 / 重复参数)一律读作没带 → 个人配置面', () => {
+    const fn = propsFn()
+    expect(fn(router.resolve('/profile/exec-configs'))).toEqual({ projectId: null, configId: null })
+    for (const bad of ['0', '-3', '2.5', 'abc', '']) {
+      expect(fn(router.resolve(`/profile/exec-configs?projectId=${bad}&configId=${bad}`)))
+        .toEqual({ projectId: null, configId: null })
+    }
+    // 只带 projectId(没带 configId):项目变体,回落首行
+    expect(fn(router.resolve('/profile/exec-configs?projectId=7')))
+      .toEqual({ projectId: 7, configId: null })
+    // 重复参数是数组:同样读作没带,不取第一个
+    expect(fn(router.resolve('/profile/exec-configs?projectId=7&projectId=8&configId=2')))
+      .toEqual({ projectId: null, configId: 2 })
+  })
+})

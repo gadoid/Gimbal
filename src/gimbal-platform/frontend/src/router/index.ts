@@ -14,6 +14,12 @@ import { isModuleKey, legacyTabTarget } from '@/router/projectModules'
 const dataSetsFallback = (to: { params: Record<string, string | string[]> }) =>
   `/scenarios/${encodeURIComponent(String(to.params.scenarioId))}/schemes`
 
+/** 路由 query 里的正整数:非正整数(缺省 / 数组 / 非数字 / ≤0)一律读作没带 */
+const posInt = (v: unknown): number | null => {
+  const n = typeof v === 'string' ? Number(v) : NaN
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
 export const routes = [
   // 登录后默认落地 = 用户工作台 /home(原为 /scenarios)
   { path: '/', redirect: '/home' },
@@ -152,7 +158,17 @@ export const routes = [
       // Main.html:账号(昵称/改密)+ 通知
       { path: 'account', component: () => import('@/views/ProfileAccount.vue') },
       { path: 'credentials', component: () => import('@/views/Auths.vue') },
-      { path: 'exec-configs', component: () => import('@/views/ExecConfigsView.vue') },
+      // 执行配置页 = 共用编辑器(页面稿 P05,第四步):缺省个人配置面;
+      // 带 ?projectId= 即项目变体(项目页「执行配置」模块的「深度编辑」带过来,
+      // configId = 打开即选中的那一行)。非正整数一律读作没带。
+      {
+        path: 'exec-configs',
+        component: () => import('@/views/ExecConfigsView.vue'),
+        props: (route: { query: Record<string, unknown> }) => ({
+          projectId: posInt(route.query.projectId),
+          configId: posInt(route.query.configId),
+        }),
+      },
       // Tokens.html:访问令牌(个人视角)
       { path: 'tokens', component: () => import('@/views/ProfileTokens.vue') },
       // CardSettings.html:工作台身份卡

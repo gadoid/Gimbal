@@ -244,7 +244,7 @@ describe('StepDebugPanel · 检查此步', () => {
     await flushPromises()
     ;(q('[data-testid="pad-save-as"]') as HTMLElement).click()
     await flushPromises()
-    expect(document.body.textContent).toContain('另存为个人执行配置')
+    expect(document.body.textContent).toMatch(/另存为(个人)?执行配置/)   // 标题随项目种类在两种之间切(自评审整改)
     expect(q('[data-testid="ecsa-item-base"]')!.textContent).toContain('SIT 标准')
     w.unmount()
   })

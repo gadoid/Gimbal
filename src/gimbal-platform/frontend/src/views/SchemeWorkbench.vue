@@ -821,6 +821,7 @@ async function onDeleteDataSet(datasetId: string) {
               <SchemeExecConfigSection
                 v-model="draftExecConfigId"
                 :project-id="projectId"
+                :shared="projectCtx != null && projectCtx.kind !== 'private'"
                 :disabled="editorDisabled"
               />
               <SchemeLegacyBindingsSection
