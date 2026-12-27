@@ -20,6 +20,15 @@ const posInt = (v: unknown): number | null => {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 
+/** 共用编辑器的四个页签名(与 ExecConfigsView 的 WorkTab 同一份;页面稿 P05) */
+const EXEC_CONFIG_TABS = ['edit', 'matrix', 'readiness', 'preview'] as const
+type ExecConfigTab = (typeof EXEC_CONFIG_TABS)[number]
+
+/** 路由 query 里的页签名:只认上面四个;缺省 / 数组 / 其余一律读作没带
+ *  (P04 影响块的「矩阵预览 ↗」带 tab=matrix —— 第四步收尾) */
+const execConfigTab = (v: unknown): ExecConfigTab | null =>
+  typeof v === 'string' && (EXEC_CONFIG_TABS as readonly string[]).includes(v) ? v as ExecConfigTab : null
+
 export const routes = [
   // 登录后默认落地 = 用户工作台 /home(原为 /scenarios)
   { path: '/', redirect: '/home' },
@@ -161,12 +170,14 @@ export const routes = [
       // 执行配置页 = 共用编辑器(页面稿 P05,第四步):缺省个人配置面;
       // 带 ?projectId= 即项目变体(项目页「执行配置」模块的「深度编辑」带过来,
       // configId = 打开即选中的那一行)。非正整数一律读作没带。
+      // tab = 打开即落到的页签(P04 影响块的「矩阵预览 ↗」);只认四个页签名。
       {
         path: 'exec-configs',
         component: () => import('@/views/ExecConfigsView.vue'),
         props: (route: { query: Record<string, unknown> }) => ({
           projectId: posInt(route.query.projectId),
           configId: posInt(route.query.configId),
+          tab: execConfigTab(route.query.tab),
         }),
       },
       // Tokens.html:访问令牌(个人视角)

@@ -51,7 +51,13 @@
      补登录口列;Ping All 结果就地渲染)+ 深链服务注册;绑定条目→个人池
      装载就绪(registry C3a 新链:换用条目 → ref → (system, env) 账户)
      + 缺账户深链 /auths 按 (system, envId) 预填直达;服务→逐服务子页深链;
-     生效预览 pickable。 -->
+     生效预览 pickable。
+     引用参与者组合(第四步第三片,2026-12-27;台账 §3.180):服务条目的参与者
+     映射来源二选一 —— 直接配置(行编辑原样)/ 引用项目里的参与者组合(继承
+     只读、覆盖、恢复继承、切换前对比、解除引用、提取为组合;写面在
+     components/exec-configs/,判定在 utils/exec-config-reference.ts)。引用的
+     三个键(mode / comboRef / overrides)是行上的一等状态(ref),不再是只能
+     原样回写的 extra。个人配置不能引用。 -->
 <template>
   <section class="slib" data-testid="exec-configs">
     <PageHead
@@ -217,13 +223,17 @@
           <!-- 头卡两态判定:create 恒编辑;edit 由 metaEditing 控制 -->
           <!-- (计算属性 headEditing 在 script 中定义) -->
 
-          <!-- ═══ 页签:编辑配置 / 关联与就绪度 / 生效预览 ═══
-               三类任务:配置(写)/ 就绪度(诊断)/ 预览(验证)。服务清单已
-               并入节点卡(头摘要 + 只读态已选列表),不再单列页签。 -->
+          <!-- ═══ 页签:编辑配置 / 矩阵预览 / 关联与就绪度 / 生效预览 ═══
+               三类任务:配置(写)/ 矩阵(同一份配置的另一个看法,第四步第四片)/
+               就绪度(诊断)/ 预览(验证)。服务清单已并入节点卡(头摘要 + 只读态
+               已选列表),不再单列页签。 -->
           <nav v-if="mode === 'edit' && selected" class="tabs" data-testid="ec-tabs">
             <button type="button" class="tab" :class="{ on: activeTab === 'edit' }"
                     data-testid="ec-tab-edit" @click="activeTab = 'edit'">
               编辑配置<span class="cnt">{{ sysRows.length }}</span></button>
+            <button type="button" class="tab" :class="{ on: activeTab === 'matrix' }"
+                    data-testid="ec-tab-matrix" @click="activeTab = 'matrix'">
+              矩阵预览</button>
             <button type="button" class="tab" :class="{ on: activeTab === 'readiness' }"
                     data-testid="ec-tab-readiness" @click="activeTab = 'readiness'">
               关联与就绪度<span v-if="readinessIssues" class="cnt alert"
@@ -232,6 +242,12 @@
                     data-testid="ec-tab-preview" @click="activeTab = 'preview'">
               生效预览</button>
           </nav>
+
+          <!-- 从矩阵的「补齐」回来(第四步第四片):要补的那一位参与者、哪一条服务 -->
+          <p v-if="fixHint && activeTab === 'edit'" class="hub-note ec-fix-hint" data-testid="ec-fix-hint">
+            {{ fixHint }}
+            <button type="button" class="svc-link" data-testid="ec-fix-hint-close" @click="fixHint = ''">知道了</button>
+          </p>
 
           <!-- ── 页签:编辑配置(写面;机制说明统一收进页头问号帮助)── -->
           <fieldset v-if="activeTab === 'edit'" class="ec-gate" :disabled="!canEditRow"
@@ -261,6 +277,10 @@
                          :data-testid="`ec-sys-${i}`" @change="onServiceChange(s)" />
                 <span v-if="s.service && sysTag(s.service)"
                         class="svc-flag violet mono">{{ sysTag(s.service) }}</span>
+                <!-- 引用参与者组合的条目(第四步第三片):徽标点名引用的是哪一份 -->
+                <span v-if="isRefEntry(s) && s.ref.comboId > 0" class="svc-flag blue"
+                        :data-testid="`ec-node-ref-${i}`"
+                        :title="refBadgeTitle(s)">引用「{{ comboNameOf(s.ref.comboId) }}」</span>
                 <!-- v8·1:节点状态徽章组统一贴服务选框(未圈选/加载中/未登记/
                      条目·换用·装载同一展示位,不再居右侧) -->
                 <span v-if="s.service" class="node-status">
@@ -311,10 +331,13 @@
                   </template>
                 </p>
               </div>
-              <!-- 节点操作:只读/编辑切换 + 收起/展开 + 移除 -->
+              <!-- 节点操作:只读/编辑切换 + 收起/展开 + 移除。引用参与者组合的条目
+                   同样进编辑态:圈定 / 换用 / carry 照常改,参与者映射那一段换成
+                   引用块(继承只读、覆盖、切换前对比、解除引用;第四步第三片) -->
               <div class="node-opers">
                 <button v-if="s.service" type="button" class="svc-btn"
-                        :class="{ primary: !isEditing(i) }" :disabled="!canEditRow"
+                        :class="{ primary: !isEditing(i) }"
+                        :disabled="!canEditRow"
                         :data-testid="`ec-node-edit-${i}`" @click="toggleEdit(i)">
                   {{ isEditing(i) ? '完成' : '编辑' }}
                 </button>
@@ -337,7 +360,11 @@
               <template v-else>
                 <!-- ── 只读态:已选调用身份紧凑列表(零控件)── -->
                 <div v-if="!isEditing(i)" class="node-view" :data-testid="`ec-node-view-${i}`">
-                  <p v-if="!slotRowsOf(s).length" class="hub-note">
+                  <p v-if="isRefEntry(s)" class="hub-note part-view"
+                     :data-testid="`ec-node-ref-view-${i}`">
+                    参与者映射引用{{ refDescOf(s) }} —— 点上方「编辑」加覆盖或解除引用
+                  </p>
+                  <p v-else-if="!slotRowsOf(s).length" class="hub-note">
                     未圈选调用身份 —— 点上方「编辑」从注册表选择。
                   </p>
                   <table v-else class="slib-table">
@@ -468,36 +495,50 @@
                     </p>
                   </template>
 
-              <!-- 参与者绑定(映射来源第二步第二片):场景「配置 → 参与者」里的键,在这里
+              <!-- 参与者映射(映射来源第二步第二片):场景「配置 → 参与者」里的键,在这里
                    落到本服务的身份条目 —— 换人只改执行配置,场景不动。条目限本服务
-                   已登记的(后端写闸同口径);保存前的本地校验在 save() -->
-              <div class="carry-sys part-bind" :data-testid="`ec-parts-${i}`">
-                <p class="carry-head">
-                  <b>参与者绑定</b>
-                  <span class="svc-panel-desc">参与者键(场景「配置 → 参与者」里的键)→ 本服务的身份条目;运行时按「参与者 × 服务」解析到它</span>
-                  <button type="button" class="svc-link part-add" :data-testid="`ec-part-add-${i}`"
-                          @click="addPartRow(s)">+ 添加绑定</button>
-                </p>
-                <div v-for="(r, j) in s.prows" :key="`pt${j}`" class="line-row"
-                     :data-testid="`ec-part-${i}-${j}`">
-                  <Input v-model="r.key" class="flex-1" placeholder="参与者键(如 creator)"
-                         :data-testid="`ec-part-key-${i}-${j}`" />
-                  <span class="lb">→</span>
-                  <select class="field-select w-full" v-model="r.target"
-                          :data-testid="`ec-part-target-${i}-${j}`">
-                    <option value="">{{ entriesOf(s).length ? '选择身份条目' : '该服务还没有登记的身份条目' }}</option>
-                    <optgroup v-for="g in swapGroups(s, '')" :key="g.env" :label="g.env">
-                      <option v-for="a in g.items" :key="a.aliasName" :value="a.aliasName"
-                              :title="aliasTitle(a)">{{ a.aliasName }}</option>
-                    </optgroup>
-                    <optgroup v-if="r.target && !partTargetKnown(s, r.target)" label="存量(不在该服务条目表)">
-                      <option :value="r.target">{{ r.target }}</option>
-                    </optgroup>
-                  </select>
-                  <button type="button" class="svc-link danger" :data-testid="`ec-part-rm-${i}-${j}`"
-                          @click="s.prows.splice(j, 1)">移除</button>
-                </div>
-              </div>
+                   已登记的(后端写闸同口径);保存前的本地校验在 save()。
+                   第四步第三片:来源二选一(直接配置 / 引用参与者组合)的写面在
+                   ParticipantsSourceBlock;直接配置的行编辑原样放在 #direct 插槽 -->
+              <ParticipantsSourceBlock
+                :node="i" :project-id="isProject ? pid : null" :service="s.service"
+                :is-reference="s.ref.on" :combo-id="s.ref.comboId" v-model:overrides="s.ref.overrides"
+                :direct-rows="s.prows" :combos="combos" :combos-state="combosState"
+                :target-groups="swapGroups(s, '')" :target-known="partTargetKnownOf(s)"
+                :can-reference="isProject" :can-extract="canExtract(s)"
+                :combo-rev-note="comboRevNoteOf(s)" :pending-note="pendingNoteOf(s)"
+                @pick-mode="(m) => onPickMode(s, m)"
+                @to-reference="(p) => applyReference(s, p)"
+                @to-direct="(rows) => detachReference(s, rows)"
+                @refresh-combos="loadCombos"
+                @extract="openExtract(s)"
+              >
+                <template #direct>
+                  <div class="carry-head">
+                    <button type="button" class="svc-link part-add" :data-testid="`ec-part-add-${i}`"
+                            @click="addPartRow(s)">+ 添加绑定</button>
+                  </div>
+                  <div v-for="(r, j) in s.prows" :key="`pt${j}`" class="line-row"
+                       :data-testid="`ec-part-${i}-${j}`">
+                    <Input v-model="r.key" class="flex-1" placeholder="参与者键(如 creator)"
+                           :data-testid="`ec-part-key-${i}-${j}`" />
+                    <span class="lb">→</span>
+                    <select class="field-select w-full" v-model="r.target"
+                            :data-testid="`ec-part-target-${i}-${j}`">
+                      <option value="">{{ entriesOf(s).length ? '选择身份条目' : '该服务还没有登记的身份条目' }}</option>
+                      <optgroup v-for="g in swapGroups(s, '')" :key="g.env" :label="g.env">
+                        <option v-for="a in g.items" :key="a.aliasName" :value="a.aliasName"
+                                :title="aliasTitle(a)">{{ a.aliasName }}</option>
+                      </optgroup>
+                      <optgroup v-if="r.target && !partTargetKnown(s, r.target)" label="存量(不在该服务条目表)">
+                        <option :value="r.target">{{ r.target }}</option>
+                      </optgroup>
+                    </select>
+                    <button type="button" class="svc-link danger" :data-testid="`ec-part-rm-${i}-${j}`"
+                            @click="s.prows.splice(j, 1)">移除</button>
+                  </div>
+                </template>
+              </ParticipantsSourceBlock>
 
               <!-- ③·5 存量绑定:声明条目 ∉ 该服务注册表(未登记/跨服务)——
                    注册簿制下不再手输新增,仅保留存量可改可删 -->
@@ -551,7 +592,7 @@
                 <template v-else-if="nodeLoadState(s) === 'empty'">
                   <span>未登记条目</span>
                 </template>
-                <template v-else-if="nodeSummary(s).entries || partCountOf(s)">
+                <template v-else-if="nodeSummary(s).entries || partCountOf(s) || (s.ref.on && s.ref.comboId > 0)">
                   <span v-if="nodeSummary(s).entries">{{ nodeSummary(s).entries }} 个身份条目</span>
                   <template v-if="nodeSummary(s).entries">
                     <span class="fold-sep">|</span>
@@ -563,6 +604,10 @@
                   <template v-if="partCountOf(s)">
                     <span v-if="nodeSummary(s).entries" class="fold-sep">|</span>
                     <span>{{ partCountOf(s) }} 个参与者绑定</span>
+                  </template>
+                  <template v-if="s.ref.on && s.ref.comboId > 0">
+                    <span v-if="nodeSummary(s).entries || partCountOf(s)" class="fold-sep">|</span>
+                    <span :data-testid="`ec-node-ref-fold-${i}`">引用「{{ comboNameOf(s.ref.comboId) }}」</span>
                   </template>
                 </template>
               </template>
@@ -579,6 +624,31 @@
             <span class="node-add-sub">从服务主档选择,如 fin-service、pay-core…</span>
           </button>
           </fieldset>
+
+          <!-- 提取为组合(第四步第三片):把这一条直接配好的参与者映射建成项目内
+               共享的参与者组合;建好后可把本服务改为引用它 -->
+          <ExtractComboDialog
+            v-if="isProject"
+            :open="extractOpen"
+            :project-id="pid"
+            :service="extractFor?.service ?? ''"
+            :participants="extractFor ? partMapOf(extractFor) : {}"
+            :config-name="form.name"
+            @done="onExtractDone"
+            @close="extractOpen = false"
+          />
+
+          <!-- ── 页签:矩阵预览(第四步第四片)—— 参与者 × 系统看这一份配置;映射层取
+               当前草稿,场景层验已保存的内容;点格子 / 补齐回上面的编辑页签(onMatrixOpen) ── -->
+          <ExecConfigMatrix
+            v-if="activeTab === 'matrix' && selected"
+            v-model:scenario-id="matrixScenario"
+            :source="matrixSource" :system-of="systemOfBase" :catalog-names="catalogNames"
+            :scenarios="scenOptions" :scenarios-capped="scenCapped"
+            :exec-config-id="selected.id" :dirty="draftDirty" :env-names="envNames"
+            :combo-stamp="matrixComboStamp" :can-edit="canEditRow"
+            @open="onMatrixOpen" @to-edit="activeTab = 'edit'"
+          />
 
           <!-- ── 页签:关联与就绪度(诊断面 + Ping All)── -->
           <div v-if="activeTab === 'readiness' && selected" class="hub" data-testid="ec-hub">
@@ -764,13 +834,16 @@
  * listInstances 并集矩阵)/个人池账户(listAll,补 id 供拨测)/条目
  * 注册表定向检索(listAliases)/主档(listServices,说明直读)/场景
  * options。 */
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PageHead from '@/components/scenario-lib/PageHead.vue'
 import { matchedRouteKey, onBeforeRouteUpdate } from 'vue-router'
 import TagInput from '@/components/TagInput.vue'
 import TagPill from '@/components/TagPill.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import ParticipantsSourceBlock from '@/components/exec-configs/ParticipantsSourceBlock.vue'
+import ExtractComboDialog from '@/components/exec-configs/ExtractComboDialog.vue'
+import ExecConfigMatrix from '@/components/exec-configs/ExecConfigMatrix.vue'
 import { toast } from '@/utils/toast'
 import { ApiError } from '@/api/httpError'
 import { confirmAction } from '@/utils/confirmAction'
@@ -778,6 +851,13 @@ import { useAliasCache } from '@/utils/alias-cache'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
 import { serviceKey } from '@/utils/serviceKey'
 import { PARTICIPANT_KEY_RE } from '@/utils/participants'
+import {
+  inheritedOf, referenceEntryError, referenceKeys, type CombosState,
+} from '@/utils/exec-config-reference'
+import { matrixSourceOf } from '@/utils/exec-config-matrix'
+import {
+  listAccountCombos, type AccountComboRow, type ParticipantComboRow,
+} from '@/api/accountCombos'
 import {
   listExecConfigs, createExecConfig, updateExecConfig,
   setDefaultExecConfig, copyExecConfig, deleteExecConfig,
@@ -821,7 +901,8 @@ interface SysRow {
   carries: CarryRow[]
   /** 装载时条目里本页不编辑的键(carryRemovals 等):保存时原样回写 —— 后端对
    *  systems 是整体替换,装载后不回写就等于清空(第七份评审 P1-01)。新行没有。
-   *  participants 原先也在这里,第二步第二片起进 prows 在本页编辑。 */
+   *  participants 自第二步第二片起进 prows、mode / comboRef / overrides 自第四步
+   *  第三片起进 ref,都在本页编辑。 */
   extra: Record<string, unknown>
   /** 这一行上的内容(圈定、换用、carry、extra)是按哪个服务写的:装载时 =
    *  条目的服务,新行 = ''。换服务 = 整条替换(第八份评审 P1-02):行上有
@@ -841,9 +922,61 @@ interface SysRow {
    *  基础服务 = 本条的 service。此前这个键放在 extra 里只能原样回写,场景
    *  声明了参与者也没处绑。 */
   prows: PartRow[]
+  /** 引用参与者组合(第四步第三片):on = 来源选了「引用」;comboId = 引用的
+   *  组合(0 = 还没选);overrides = 与组合的差异行 {参与者键 → 身份条目}。
+   *  mode / comboRef / overrides 三个键原先放在 extra 里只能原样回写、条目
+   *  进不了编辑态;现在是行上的一等状态,写面在 ParticipantsSourceBlock。 */
+  ref: { on: boolean; comboId: number; overrides: PartRow[] }
 }
 
 interface PartRow { key: string; target: string }
+
+/** 引用条目的写面(第四步第三片,2026-12-27):继承的映射 = 组合在本条服务上
+ *  的参与者映射,与组合的差异写进 overrides;圈定 / 换用 / carry 照常编辑
+ *  (后端允许引用条目带这三样)。判定逻辑在 utils/exec-config-reference.ts。 */
+function isRefEntry(s: SysRow): boolean {
+  return s.ref.on
+}
+/** 引用的组合(清单里找得到的那一份;找不到 = 已删 / 别的项目 / 清单没取到) */
+function refComboOf(s: SysRow): ParticipantComboRow | undefined {
+  return combos.value.find((c) => c.id === s.ref.comboId)
+}
+function comboNameOf(id: number): string {
+  return combos.value.find((c) => c.id === id)?.name ?? `#${id}`
+}
+/** 引用条目与组合的差异 → {键: 条目名}(两栏都填的;空行不算) */
+function overrideMapOf(s: SysRow): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const r of s.ref.overrides) {
+    const key = r.key.trim()
+    const target = r.target.trim()
+    if (key && target) out[key] = target
+  }
+  return out
+}
+/** 徽标 / 只读说明用的 tooltip:组合的坐标 */
+function refBadgeTitle(s: SysRow): string {
+  const c = refComboOf(s)
+  return c ? `参与者组合 #${c.id} · r${c.revision}` : `参与者组合 #${s.ref.comboId}`
+}
+/** 只读态的一句:引用的是哪一份、继承几个、本配置覆盖了哪些 */
+function refDescOf(s: SysRow): string {
+  const c = refComboOf(s)
+  if (!c) {
+    return `参与者组合 #${s.ref.comboId}(` + (combosState.value === 'ready'
+      ? '不可用:已删除或不是本项目的组合)' : '组合清单未取到)')
+  }
+  const inherited = inheritedOf(c, s.service)
+  if (inherited === null) {
+    return `组合「${c.name}」(已没有服务 ${s.service} 的参与者映射 —— 这一条运行时全部落缺口)`
+  }
+  const ov = overrideMapOf(s)
+  const diffs = Object.keys(ov).filter((k) => k in inherited)
+  return `组合「${c.name}」(继承 ${Object.keys(inherited).length} 个参与者`
+    + (diffs.length
+      ? `;本配置覆盖:${diffs.map((k) => `${k} → ${ov[k]}`).join('、')})`
+      : ')')
+}
 
 /** 页面功能说明(v8):原机制横幅/底栏提示/头卡说明统一收进页头问号。
  *  QTip 弹层支持 \n\n 分段(max-w 26.25rem)。 */
@@ -856,11 +989,15 @@ const PAGE_HELP_PERSONAL = `归属:个人(我的执行配置)。执行配置 = �
 
 ③ 配置不固化环境:执行时环境随换用身份走(§8.2)。
 
-④ 页签:编辑配置(写面)/ 关联与就绪度(地址矩阵 + 装载就绪 + 全链路检测)/ 生效预览(选场景 → 逐值带来源,与执行同源)。
+④ 页签:编辑配置(写面)/ 矩阵预览(按「参与者 × 系统」看这一份配置,同一份草稿的另一个看法)/ 关联与就绪度(地址矩阵 + 装载就绪 + 全链路检测)/ 生效预览(选场景 → 逐值带来源,与执行同源)。
 
 ⑤ 保存:「配置信息」卡动作行的「保存」为全量保存(名称/说明/标签/节点配置);切换/设默认/复制前有未保存改动会先确认。全链路检测(Ping All)= 全部服务部署行地址 ping + 圈定身份取用条目解析账户的登录拨测(逐条最长约 30s,可能较慢)。
 
-⑥ 参与者绑定:场景「配置 → 参与者」里声明的业务角色(制单人、审核人…),步骤的「执行人」选它之后,运行时按「参与者 × 服务」解析到这里的身份条目。每个服务节点内填「参与者键 → 本服务的身份条目」;同一场景换人只改这里,场景不动。项目默认配置里的绑定同样生效(没有显式选配置时用它)。`
+⑥ 参与者绑定:场景「配置 → 参与者」里声明的业务角色(制单人、审核人…),步骤的「执行人」选它之后,运行时按「参与者 × 服务」解析到这里的身份条目。每个服务节点内填「参与者键 → 本服务的身份条目」;同一场景换人只改这里,场景不动。项目默认配置里的绑定同样生效(没有显式选配置时用它)。
+
+⑦ 引用参与者组合(项目配置):服务节点里「参与者映射来源」可以选「引用参与者组合」—— 继承项目里一份共享的映射,只在本配置里对个别参与者加覆盖;组合改了,引用它的配置都跟随新修订(已覆盖的格不变)。切换前先对比会失去和新增的映射;直接配好的映射可以「提取为组合」。个人配置不能引用(组合归属于项目)。
+
+⑧ 矩阵预览:列 = 系统、行 = 参与者,格内一行一个基础服务,标 直接 / 继承 / 覆盖;它只是这份配置的视图,不另存 —— 点格子回到「编辑配置」里那一条服务。「待匹配」与「无需使用」要选了「验证场景」才判:验证走生效预览(与执行同一道解析),验的是已保存的内容,有未保存改动时保存后自动重验;缺口旁的「补齐」直接带你到要改的那一条。`
 
 /** 页面功能说明:个人 / 项目两种归属共用同一份机制说明,项目变体只换首句
  *  (私有空间再换一句:没有「其他成员」,凭证池是属主自己的) */
@@ -890,7 +1027,10 @@ const props = withDefaults(defineProps<{
   projectId?: number | null
   /** 打开即选中的配置行(模块按行带过来;不在清单里 = 回落首行) */
   configId?: number | null
-}>(), { projectId: null, configId: null })
+  /** 打开即落到的页签(P04 影响块的「矩阵预览 ↗」带 tab=matrix;第四步收尾)。
+   *  只管「打开时落到哪」「地址栏换行时落到哪」—— 左栏点选、保存收尾照旧回编辑页签 */
+  tab?: WorkTab | null
+}>(), { projectId: null, configId: null, tab: null })
 const isProject = computed(() => props.projectId != null)
 const pid = computed(() => props.projectId ?? 0)
 
@@ -971,6 +1111,15 @@ const loading = ref(true)
  *  改写项目页的选中行(2026-12-26 评审 P1-02) */
 let bootSeq = 0
 const rows = ref<ExecConfigRow[]>([])
+/** 本项目的参与者组合(项目变体;第四步第三片)—— 引用条目的候选、继承映射、
+ *  可用性都看它。个人面不取(个人配置不能引用),恒 ready + 空表。 */
+const combos = ref<ParticipantComboRow[]>([])
+const combosState = ref<CombosState>(isProject.value ? 'loading' : 'ready')
+/** 提取为组合后尚未关联的:comboId → 名称(这一份草稿里建的;保存成功或
+ *  表单回填后清掉) */
+const pendingRef = ref<Record<number, string>>({})
+/** 这份表单装载时各组合的修订:之后清单重取,修订越过它的在条目上提示 */
+const comboRevSeen = ref<Record<number, number>>({})
 const envs = ref<EnvironmentRow[]>([])
 const selectedId = ref<number | null>(null)
 const mode = ref<'edit' | 'create'>('edit')
@@ -989,7 +1138,7 @@ const listQuery = ref('')
 const expanded = ref<Record<number, boolean>>({})
 /** 工作台页签(v4.2):编辑(写)/ 服务列表(读)/ 就绪度(诊断)/ 预览(验证)
  *  —— 四类任务体验不同,平铺会让焦点互相稀释;新建模式隐页签(恒编辑)。 */
-type WorkTab = 'edit' | 'readiness' | 'preview'
+type WorkTab = 'edit' | 'matrix' | 'readiness' | 'preview'
 const activeTab = ref<WorkTab>('edit')
 /** 未保存改动快照(fillForm/selectConfig 时落;切换/新建前比对) */
 const snapshot = ref('')
@@ -1224,7 +1373,8 @@ function toggleNode(i: number): void {
 function addNode(): void {
   sysRows.value.push({ service: '', aliases: [], instanceFilter: '',
                        pickQuery: '', binds: [], carries: [], prows: [],
-                       extra: {}, svcOf: '', storedName: '', nameFix: false })
+                       extra: {}, svcOf: '', storedName: '', nameFix: false,
+                       ref: { on: false, comboId: 0, overrides: [] } })
   const i = sysRows.value.length - 1
   expanded.value = { ...expanded.value, [i]: true }
   editing.value = { ...editing.value, [i]: true }
@@ -1590,11 +1740,18 @@ function fillForm(c: ExecConfigRow): void {
   }
   draftRevision.value = c.revision ?? 0
   metaEditing.value = false
+  // 回填 = 以库里的为准:草稿里建的「尚未关联」组合已关联(或已随草稿丢弃);
+  // 各组合的修订从这一刻记起,之后重取清单变了才提示
+  pendingRef.value = {}
+  comboRevSeen.value = Object.fromEntries(combos.value.map((x) => [x.id, x.revision]))
   sysRows.value = (c.systems ?? []).map((s) => {
     // 本页不编辑的键原样留下(carryRemovals 等),保存时原样回写。participants
-    // 自第二步第二片起在本页编辑,从 extra 里拿出来进 prows
-    const { service, aliases, bindings, carryOverrides, participants, ...extra }
-      = s as SystemSubConfig & Record<string, unknown>
+    // 自第二步第二片起在本页编辑,从 extra 里拿出来进 prows;mode / comboRef /
+    // overrides 自第四步第三片起是行上的引用状态(进 ref)。
+    const {
+      service, aliases, bindings, carryOverrides, participants,
+      mode, comboRef, overrides, ...extra
+    } = s as SystemSubConfig & Record<string, unknown>
     // 存量服务名可能带首尾不该有的字符(空白 / BOM / 控制字符):按去掉之后
     // 的名字装载 —— 节点据它命中主档、取条目、比「是不是换了服务」;原样
     // 留在 storedName(节点上提示,保存时见 save())。此前原样装载、保存
@@ -1628,6 +1785,15 @@ function fillForm(c: ExecConfigRow): void {
       prows: Object.entries(participants ?? {}).map(([key, target]) => ({
         key, target: String(target ?? ''),
       })),
+      // 引用条目:三个键进 ref(形状不对的存量按「选了引用、还没选组合」处理,
+      // 保存时页面会点名);直接条目不带这三个键
+      ref: {
+        on: mode === 'reference',
+        comboId: typeof comboRef === 'number' ? comboRef : 0,
+        overrides: Object.entries(overrides ?? {}).map(([key, target]) => ({
+          key, target: String(target ?? ''),
+        })),
+      },
       svcOf: name,
       storedName: rawName,
       nameFix: false,
@@ -1820,9 +1986,13 @@ function payloadOf(): SystemSubConfig[] {
           .map(({ field, c }) => [field, (isUnionEntry(c.raw) ? c.raw
             : c.isNull ? null : c.value) as CarryOverrideEntry | string | null]),
       ),
-      // 参与者绑定 {参与者键: 身份条目名}:两栏都填的行;空则省键(后端对空值
-      // 不存不回,存量行的形状不变)。没填完整的行由 save() 先在页面上拦
-      ...(Object.keys(partMapOf(s)).length ? { participants: partMapOf(s) } : {}),
+      // 参与者映射:引用条目 = 三个键(mode / comboRef / 非空的 overrides),不带
+      // participants(后端:引用与直接映射互斥);直接条目 = {参与者键: 身份条目名}
+      // (两栏都填的行;空则省键,后端对空值不存不回,存量行的形状不变)。没填
+      // 完整的直接行由 save() 先在页面上拦
+      ...(s.ref.on
+        ? referenceKeys(s.ref.comboId, overrideMapOf(s))
+        : (Object.keys(partMapOf(s)).length ? { participants: partMapOf(s) } : {})),
       // 本页不编辑的键原样回写(carryRemovals …)。能走到这里的行,save() 已先经
       // reconcileServiceRows 保证「服务名 = 这一行内容所属的服务」(不一致的行
       // 在确认后整行清空、或取消中止保存)—— extra 按当前服务原样回写即可
@@ -1858,6 +2028,10 @@ function partPairsOf(s: SysRow): Array<{ key: string; target: string }> {
 function partTargetKnown(s: SysRow, target: string): boolean {
   return entriesOf(s).some((a) => a.aliasName === target)
 }
+/** 给引用块用的同一判定(它只拿到目标名) */
+function partTargetKnownOf(s: SysRow): (target: string) => boolean {
+  return (target) => partTargetKnown(s, target)
+}
 
 function addPartRow(s: SysRow): void {
   s.prows.push({ key: '', target: '' })
@@ -1868,6 +2042,9 @@ function addPartRow(s: SysRow): void {
  *  两栏都没填的空行不算。 */
 function participantRowsError(): string {
   for (const [i, s] of sysRows.value.entries()) {
+    // 选了「引用」的条目:直接行不显示、也不随这一笔提交(中间态先留着的,退回
+    // 直接配置时再查;引用条目自己由 referenceRowsError 把关)—— 自评审整改,台账 §3.182
+    if (s.ref.on) continue
     const keys: string[] = []
     for (const r of s.prows) {
       const key = r.key.trim()
@@ -1887,6 +2064,208 @@ function participantRowsError(): string {
     }
   }
   return ''
+}
+
+/** 引用条目的本地校验(后端写闸同一规则的子集,判定在
+ *  utils/exec-config-reference.ts):选了组合、组合在、组合含本服务、覆盖不是
+ *  孤立的。只在要提交 systems 时查 —— 条目没动的保存不经手它们;清单没取到
+ *  时不拦(后端是闸)。 */
+function referenceRowsError(): string {
+  for (const [i, s] of sysRows.value.entries()) {
+    if (!s.ref.on) continue
+    const err = referenceEntryError(
+      { service: serviceKey(s.service), comboRef: s.ref.comboId, overrides: overrideMapOf(s) },
+      combos.value, combosState.value, i + 1)
+    if (err) return err
+  }
+  return ''
+}
+
+// ── 引用参与者组合:来源切换 / 切换 / 解除(写面在 ParticipantsSourceBlock)──
+/** 来源二选一:reference = 选了引用、还没选组合(条目上原有的直接映射先留着,
+ *  选了组合、过了对比才决定去留);direct = 还没选组合就退回,直接映射原样 */
+function onPickMode(s: SysRow, m: 'direct' | 'reference'): void {
+  s.ref.on = m === 'reference'
+}
+/** 切换为引用(直接 → 引用 / 换组合):条目上原有的直接映射按对比结果处理完
+ *  (相同的继承、冲突的成了覆盖、仅本配置的经确认丢弃),这里不再留 */
+function applyReference(s: SysRow, p: { comboId: number; overrides: PartRow[] }): void {
+  s.ref.on = true
+  s.ref.comboId = p.comboId
+  s.ref.overrides = p.overrides.map((r) => ({ ...r }))
+  s.prows = []
+}
+/** 解除引用:rows = 转为直接配置的内容(当前生效映射);null = 清空重配 */
+function detachReference(s: SysRow, rows: PartRow[] | null): void {
+  s.ref.on = false
+  s.ref.comboId = 0
+  s.ref.overrides = []
+  s.prows = rows ? rows.map((r) => ({ ...r })) : []
+}
+/** 条目上挂的横幅:这一份草稿里提取出来、还没随保存关联上的组合 */
+function pendingNoteOf(s: SysRow): string {
+  const name = pendingRef.value[s.ref.comboId]
+  return name && s.ref.on ? `组合「${name}」已创建,尚未关联 —— 保存本配置后生效` : ''
+}
+/** 去组合页改了共享组合、回来重取清单:修订越过表单装载时的那一个就提示 */
+function comboRevNoteOf(s: SysRow): string {
+  const c = refComboOf(s)
+  const seen = comboRevSeen.value[s.ref.comboId]
+  if (!c || seen === undefined || c.revision <= seen) return ''
+  return `组合「${c.name}」已更新(r${seen} → r${c.revision}):继承的映射按新修订显示,本配置的覆盖不变`
+}
+
+// ── 参与者组合清单(项目变体)──────────────────────────────────────
+/** 取本项目的参与者组合。首取没有清单 → loading;之后的重取(刷新 / 窗口回到
+ *  可见 / 提取之后)保留手上的清单不动,取失败才换成 error —— 不让继承行闪没。 */
+async function loadCombos(): Promise<void> {
+  if (!isProject.value) {
+    combos.value = []
+    combosState.value = 'ready'
+    return
+  }
+  const my = bootSeq
+  const id = pid.value
+  if (combosState.value !== 'ready') combosState.value = 'loading'
+  try {
+    const list = await listAccountCombos(id, 'participant')
+    if (my !== bootSeq) return
+    combos.value = list
+    combosState.value = 'ready'
+    // 新出现的组合(表单装载时还没有它):修订从现在记起
+    const fresh = list.filter((c) => comboRevSeen.value[c.id] === undefined)
+    if (fresh.length) {
+      comboRevSeen.value = {
+        ...comboRevSeen.value,
+        ...Object.fromEntries(fresh.map((c) => [String(c.id), c.revision])),
+      }
+    }
+  } catch {
+    if (my === bootSeq) combosState.value = 'error'
+  }
+}
+/** 「修改共享资源:去 P04,返回后检查修订」—— 窗口重新可见时重取组合清单 */
+function onVisibility(): void {
+  if (document.visibilityState === 'visible' && isProject.value) void loadCombos()
+}
+
+// ── 提取为组合(对话框 ExtractComboDialog;提交的纪律与组合管理页同一份)──
+const extractFor = ref<SysRow | null>(null)
+const extractOpen = ref(false)
+/** 直接配置的条目有完整绑定(两栏都填的行 ≥1)、且在项目变体里(组合是项目资源)
+ *  才给 —— 只填了一栏的行不算:它能提取的内容是空的,入口出来只会建出一份空映射 */
+function canExtract(s: SysRow): boolean {
+  return isProject.value && Object.keys(partMapOf(s)).length > 0
+}
+function openExtract(s: SysRow): void {
+  extractFor.value = s
+  extractOpen.value = true
+}
+/** 提取的结果:建了(或复用了)组合。用户选了改为引用 → 这一条切过去、草稿
+ *  置脏、挂「已创建,尚未关联」横幅 —— 保存本配置后才关联,保存失败横幅留着
+ *  (重试保存,或解除引用 → 转为直接配置即恢复原映射:组合就是按原映射建的)。 */
+async function onExtractDone(r: {
+  comboId: number; comboName: string; reused: boolean; switchToRef: boolean
+  row?: AccountComboRow
+}): Promise<void> {
+  extractOpen.value = false
+  const s = extractFor.value
+  extractFor.value = null
+  const my = bootSeq
+  const row = r.row
+  // 先把清单对齐(新建的 / 复用的那一份都要进候选),再把建成的行并进去兜底 ——
+  // 重取回来的是旧快照时(竞态)引用块也认得它。顺序不能反:重取会盖掉先并进去的
+  await loadCombos()
+  if (my !== bootSeq) return
+  if (row && !combos.value.some((c) => c.id === row.id)) {
+    combos.value = [...combos.value, row as ParticipantComboRow]
+  }
+  toast.success(r.reused ? `已复用参与者组合「${r.comboName}」` : `已创建参与者组合「${r.comboName}」`)
+  if (!r.switchToRef) return
+  // 保存正在途:等它落地再切 —— 它的收尾会重装表单,先切上去的被回填抹掉(自评审
+  // 整改;台账 §3.182)
+  if (saving.value) {
+    await new Promise<void>((res) => {
+      const stop = watch(saving, (v) => { if (!v) { stop(); res() } })
+    })
+    if (my !== bootSeq) return
+  }
+  // 期间这一行被移除了(或换了配置):组合建了就建了,不再往别的行上挂。按服务
+  // 重新定位 —— 保存在途时表单重装过,手上那个行对象已经不是表单里的
+  const target = sysRows.value.find((x) => x === s || (s != null && x.service === s.service))
+  if (!s || !target) {
+    toast.info(`这一条服务已经不在表单里,没改成引用;组合「${r.comboName}」已建好,引用时选它`)
+    return
+  }
+  pendingRef.value = { ...pendingRef.value, [r.comboId]: r.comboName }
+  target.ref.on = true
+  target.ref.comboId = r.comboId
+  target.ref.overrides = []
+  target.prows = []
+}
+
+// ── 矩阵预览(第四步第四片;台账 §3.181):参与者 × 系统看这一份配置 ───
+/** 引用到的组合的修订签名(编号@修订,按编号排):组合在别处改过 —— 窗口回到可见
+ *  / 手动刷新重取的清单带新修订 —— 矩阵的场景层要重验(映射层本来就是活的;
+ *  自评审整改,台账 §3.182) */
+const matrixComboStamp = computed(() => sysRows.value
+  .filter((x) => x.ref.on && x.ref.comboId > 0)
+  .map((x) => `${x.ref.comboId}@${combos.value.find((c) => c.id === x.ref.comboId)?.revision ?? '?'}`)
+  .sort().join(','))
+/** 映射层 = 当前草稿(含未保存改动):按 sysRows 现算,矩阵即时跟着变 */
+const matrixSource = computed(() => matrixSourceOf(
+  sysRows.value.map((s) => ({
+    service: serviceKey(s.service),
+    direct: partMapOf(s),
+    ref: { on: s.ref.on, comboId: s.ref.comboId, overrides: overrideMapOf(s) },
+  })),
+  combos.value, combosState.value))
+/** 主档的服务名:验证场景里别名式的服务键折回基础服务用 */
+const catalogNames = computed(() => new Set(svcRows.value.map((s) => s.name)))
+/** 草稿有未保存改动(给矩阵:场景层验的是已保存的内容,保存后自动重验) */
+const draftDirty = computed(() => snapshot.value !== snapshotOf())
+/** 矩阵预览选中的验证场景:去编辑器补齐、保存之后回来不用重选;换了一份配置才清 */
+const matrixScenario = ref('')
+watch(selectedId, (id, was) => { if (id !== was) matrixScenario.value = '' })
+/** 从矩阵回到编辑器时留的一句(要补的那一位参与者、哪一条服务) */
+const fixHint = ref('')
+
+/** 矩阵的「点格子 / 补齐 / 缺项」:回编辑配置里那一条服务。节点不在就追加并选中
+ *  该服务(走与手选同一条 change 路径);补齐再把参与者键预填进一条直接绑定行。
+ *  引用条目不预填(覆盖只能针对组合里声明的参与者),留一句提示。 */
+async function onMatrixOpen(t: { service: string; key?: string; fix?: boolean }): Promise<void> {
+  activeTab.value = 'edit'
+  fixHint.value = ''
+  let i = sysRows.value.findIndex((s) => serviceKey(s.service) === t.service)
+  if (i < 0 && !canEditRow.value) return      // 没有管理权:追加不了节点
+  if (i < 0) {
+    addNode()
+    const added = sysRows.value[sysRows.value.length - 1]
+    if (!added) return
+    added.service = t.service
+    await onServiceChange(added)
+    i = sysRows.value.length - 1
+  }
+  const row = sysRows.value[i]
+  if (!row) return
+  expanded.value = { ...expanded.value, [i]: true }
+  if (canEditRow.value && !isEditing(i)) toggleEdit(i)
+  if (t.fix && t.key && canEditRow.value) {
+    if (row.ref.on) {
+      fixHint.value = `验证场景用到了参与者「${t.key}」(服务 ${t.service}),这一格还没匹配 —— 这一条引用着参与者组合:`
+        + '在引用块里给它加覆盖;组合里没有这位参与者时,让组合加回、换一份组合,或解除引用后直接配置'
+    } else {
+      // 这位参与者还没有行 → 预填一条;已经有了(上一次补齐预填的 / 草稿里刚配的)不重复加
+      const existing = row.prows.find((r) => r.key.trim() === t.key)
+      if (!existing) row.prows.push({ key: t.key, target: '' })
+      fixHint.value = existing?.target
+        ? `参与者「${t.key}」在服务 ${t.service} 上草稿里已经配了 —— 保存之后生效`
+        : `参与者「${t.key}」在服务 ${t.service} 上还没匹配 —— 已经预填了参与者键,选一个身份条目`
+    }
+  }
+  await nextTick()
+  document.querySelector(`[data-testid="ec-node-${i}"]`)
+    ?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
 }
 
 // ── 换服务 = 整条服务配置替换(第八份评审 P1-02)─────────────────
@@ -1909,6 +2288,11 @@ function rowContentSummary(s: SysRow): string[] {
   if (binds) out.push(`换用 ${binds} 条`)
   if (s.carries.length) out.push(`carry 覆盖 ${s.carries.length} 条`)
   if (partCountOf(s)) out.push(`参与者绑定 ${partCountOf(s)} 条`)
+  if (s.ref.on) {
+    if (s.ref.comboId > 0) out.push(`引用参与者组合「${comboNameOf(s.ref.comboId)}」`)
+    const n = Object.keys(overrideMapOf(s)).length
+    if (n) out.push(`与组合的差异 ${n} 条`)
+  }
   const extraKeys = Object.keys(s.extra).filter((k) => hasContent(s.extra[k]))
   if (extraKeys.length) {
     out.push(`本页不能编辑的键 ${extraKeys.length} 个(${extraKeys.join('、')})`)
@@ -1929,6 +2313,7 @@ function clearRowContent(s: SysRow): void {
   s.carries = []
   s.prows = []
   s.extra = {}
+  s.ref = { on: false, comboId: 0, overrides: [] }
   s.pickQuery = ''
 }
 
@@ -2116,6 +2501,12 @@ async function save(): Promise<void> {
     error.value = '子配置里服务名重复'
     return
   }
+  // 引用条目的本地校验(选没选组合 / 组合在不在 / 覆盖是不是孤立的):只在要提交
+  // systems 时查 —— 条目没动的保存不经手它们(与上面同一条规则)
+  if (rowsEdited) {
+    const refErr = referenceRowsError()
+    if (refErr) { error.value = refErr; return }
+  }
   const meta = {
     name,
     // v7 配置级元信息(卡片级保存与底栏保存同一路径:全量写入)
@@ -2140,6 +2531,8 @@ async function save(): Promise<void> {
       const created = await api.create({ ...meta, systems })
       toast.success('配置已创建')
       if (my !== bootSeq) return   // 请求已成功;这一页期间换了归属,不再动它
+      // 提取出来、随这一笔关联上的组合:「尚未关联」横幅撤掉
+      pendingRef.value = {}
       // 建成的行先落进本地清单(不等重取):清单取失败时左栏有它、编辑器也认得
       // 这一行的身份 —— 选中了清单里没有的行,表单会整个收起
       if (!rows.value.some((r) => r.id === created.id)) {
@@ -2171,6 +2564,9 @@ async function save(): Promise<void> {
       })
       toast.success('配置已保存')
       if (my !== bootSeq) return
+      // 提取出来、随这一笔关联上的组合:「尚未关联」横幅撤掉(回填也会清,这里
+      // 先落 —— 在飞时动过就不回填了)
+      pendingRef.value = {}
       // 基线先落(不等清单重取)。基线 = 这次 UPDATE 实际产生的那一版(回包的
       // revision),不从重取的清单里拿:清单里可能已经是别的会话紧接着提交的
       // 下一版 —— 拿它当基线,下一次保存就带着 v2 去写,越过了自己没见过的那次
@@ -2347,6 +2743,8 @@ function resetWorkbench(): void {
   pingAllResult.value = ''
   draftRevision.value = 0
   createReturnId = null
+  pendingRef.value = {}
+  comboRevSeen.value = {}
   markClean()
 }
 
@@ -2370,8 +2768,10 @@ async function bootstrap(): Promise<void> {
     const want = props.configId != null
       ? cfgs.find((c) => c.id === props.configId) : undefined
     // 清单为空也整体回空态:不留上一份 / 上一次新建的草稿
-    if (cfgs.length) selectConfig(want ? want.id : cfgs[0].id)
-    else resetWorkbench()
+    if (cfgs.length) {
+      selectConfig(want ? want.id : cfgs[0].id)
+      applyLinkTab()
+    } else resetWorkbench()
     // 项目变体:写面能力随首屏一起回来
     if (isProject.value) await loadWritePerm()
   } catch (e) {
@@ -2394,9 +2794,16 @@ async function bootstrap(): Promise<void> {
     .then((r) => { instRows.value = r })
     .catch(() => { instRows.value = []; instRowsFailed.value = true })
   loadScenOptions().catch(() => { if (my === bootSeq) scenOptionsFailed.value = true })
+  // 参与者组合清单(项目变体):引用条目的候选 / 继承映射 / 可用性看它;
+  // 与归属有关,回来时核代次。个人面不取
+  void loadCombos()
 }
 
-onMounted(() => { void bootstrap() })
+onMounted(() => {
+  void bootstrap()
+  document.addEventListener('visibilitychange', onVisibility)
+})
+onBeforeUnmount(() => { document.removeEventListener('visibilitychange', onVisibility) })
 // 同一路由记录下从项目变体切回个人面(或反过来)时组件实例被复用:归属变了
 // 就整体重置后重取 —— 上一份的草稿不跨归属留下(未保存确认在路由守卫里做过)
 watch(() => props.projectId, () => {
@@ -2408,7 +2815,21 @@ watch(() => props.projectId, () => {
 // (守卫里已经确认过放弃草稿,这里不再问第二遍)
 watch(() => props.configId, (id) => {
   const c = id == null ? undefined : rows.value.find((r) => r.id === id)
-  if (c) selectConfig(c.id)
+  if (c) {
+    selectConfig(c.id)
+    applyLinkTab()
+  }
+})
+
+/** 链接带来的页签:选中那一行之后落过去(selectConfig 自己回编辑页签;没有 = 不动) */
+function applyLinkTab(): void {
+  if (props.tab) activeTab.value = props.tab
+}
+// 地址栏 / 前进后退只换了页签(同一行):也落过去 —— 本页不改自己的地址,页签 prop 变了
+// 一定是外面带着意图来的。停在新建(没有选中的行)时不落:矩阵 / 就绪度 / 预览
+// 三个页签都要有选中的行才渲染,落过去主区就是一片空白(自评审整改;台账 §3.182)
+watch(() => props.tab, (t) => {
+  if (t && mode.value === 'edit' && selected.value) activeTab.value = t
 })
 // 换地址之前先过未保存确认(同一路由记录下:个人面 ↔ 项目变体带不带
 // projectId):拒绝就留在原地、草稿不动 —— 确认拦在提交之前,比换了再退回干净。

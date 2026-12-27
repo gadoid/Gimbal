@@ -65,6 +65,22 @@ describe('参与者缺口那一行', () => {
     expect(line.href).toBe('/scenarios/sc-1/schemes?scheme=rs-def')
     expect(line.link).toBe('去方案工作台改固定 ↗')
   })
+
+  it('孤立差异造成的缺口(第四步第一片):点明是配置里的覆盖失效了,长久之计是删掉这条差异或让组合加回参与者', () => {
+    const orphan = [{ ...GAP[0]!, reason: 'override_orphaned' as const }]
+    const line = buildBlockingLines(item(base({ participantGaps: orphan })), ctx(true))
+      .find((l) => l.key === 'participants')!
+    expect(line.action).toBe('fill-participants')          // 仅本次补齐照旧可用
+    expect(line.text).toContain('制单人(maker)× pay-service 上配置里对它的覆盖已失效')
+    expect(line.text).toContain('删掉对它的覆盖,或让组合加回这个参与者')
+    // 不能就地补齐的那一面同样点明
+    const plain = buildBlockingLines(item(base({ participantGaps: orphan })), ctx(false))
+      .find((l) => l.key === 'participants')!
+    expect(plain.text).toContain('配置里对它的覆盖已失效')
+    // 没有这个原因的缺口:文字一字不差
+    expect(gapLine(ctx(true)).text).not.toContain('覆盖已失效')
+    expect(gapLine(ctx(false)).text).not.toContain('覆盖已失效')
+  })
 })
 
 describe('临时调整不合法', () => {
@@ -92,5 +108,29 @@ describe('临时调整不合法', () => {
     // 其余码的去处不受影响
     expect(contextErrorFixHref(item(base({ contextError: { code: 'participant_binding_stale' } })))).toBe('/profile/exec-configs')
     expect(contextErrorFixLabel(item(base({ contextError: { code: 'participant_binding_stale' } })))).toBe('去执行配置里重新绑定 ↗')
+  })
+})
+
+describe('引用的参与者组合用不了(第四步第一片;自评审整改,台账 §3.182)', () => {
+  const unusable = (message?: string) => item(base({
+    contextError: {
+      code: 'exec_config_combo_unusable', service: SVC, comboId: 9, message,
+    } as PrecheckResult['contextError'],
+  }))
+
+  it('文字:后端的话已点名哪套配置、哪个服务、哪份组合、怎么办 —— 原样带出,不接「检查绑定与凭证来源」', () => {
+    const msg = '执行配置「北京回归」(#21)在服务 pay-service 上引用的参与者组合 #9 已不存在:请把该条目改回直接配置,或改引用其他参与者组合'
+    expect(contextErrorText(unusable(msg))).toBe(msg + ' — 发起会被同样拒绝')
+    expect(contextErrorText(unusable(msg))).not.toContain('检查绑定与凭证来源')
+    // 后端没给话:兜底一句,同样不说「检查绑定与凭证来源」
+    expect(contextErrorText(unusable())).toBe('执行配置引用的参与者组合用不了 — 发起会被同样拒绝')
+  })
+
+  it('去处:执行配置页;页内「恢复临时调整」不认这个码;其余码的去处不受影响', () => {
+    expect(contextErrorFixHref(unusable())).toBe('/profile/exec-configs')
+    expect(contextErrorFixLabel(unusable())).toBe('去执行配置里改这一条 ↗')
+    expect(contextErrorRestoresOverrides(unusable())).toBe(false)
+    expect(contextErrorFixLabel(item(base({ contextError: { code: 'participant_binding_stale' } }))))
+      .toBe('去执行配置里重新绑定 ↗')
   })
 })

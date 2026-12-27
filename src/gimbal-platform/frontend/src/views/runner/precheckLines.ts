@@ -10,7 +10,7 @@ import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
 import type { DataSetSelection } from '@/api/scenario-composer'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
-import { participantGapName } from '@/utils/participants'
+import { isOrphanGap, orphanGapNote, participantGapName } from '@/utils/participants'
 import { projectCredentialsUrl, scenarioSchemesUrl } from '@/utils/links'
 
 /** 文字与去处需要的那几样(执行器的队列条满足它;编排页的运行弹窗按面板
@@ -86,12 +86,21 @@ export function execConfigErrorText(item: PrecheckLineItem): string {
  *  方案固定的:去工作台改固定,或显式选一套绑好了的;没选 = 项目默认配置在
  *  生效(个人默认不参与后端解析):显式选一套绑好了的,或新建一套并绑定。
  *  生效的那一行优先取预检回传的 execConfigId(后端按方案固定解析后的结果;
- *  旧后端没有这个键,退回入参里的那一行)。 */
+ *  旧后端没有这个键,退回入参里的那一行)。
+ *  孤立差异(第四步第一片):缺口行带 reason = override_orphaned 的,那一格不是
+ *  没绑 —— 执行配置条目引用的参与者组合里已经没有这个参与者,配置里对它的
+ *  覆盖还在。「去执行配置里为「参与者 × 服务」指定条目」对它不成立(引用条目
+ *  在执行配置页只读),改说怎么办;缺口全是这种时整句换成它,混着时接在
+ *  后面;没有这种原因的缺口,文字与此前一字不差。 */
 function participantGapLine(
   item: PrecheckLineItem, p: PrecheckResult, rejected: string, ctx: RunnerLineCtx,
 ): BlockLine {
   const gaps = p.participantGaps ?? []
   const who = gaps.map(participantGapName).join('、')
+  const orphans = gaps.filter(isOrphanGap)
+  const allOrphans = gaps.length > 0 && orphans.length === gaps.length
+  const note = orphans.length
+    ? orphanGapNote(orphans.map(participantGapName).join('、')) : ''
   const effectiveId = p.execConfigId != null ? p.execConfigId
     : (item.precheckCfgId ? Number(item.precheckCfgId) : null)
   const mine = effectiveId != null
@@ -104,23 +113,34 @@ function participantGapLine(
   const goLabel = byScheme ? '去方案工作台改固定 ↗'
     : (mine ? '去这套配置里绑定 ↗' : '去我的执行配置 ↗')
   if (ctx.canAdjustParticipants?.()) {
+    const adjust = ctx.adjustMode === 'debug'
+      ? '就地补齐(调试期间使用,不改执行配置、不写入场景)'
+      : '在「参与者」里就地补齐(仅本次使用,不改执行配置)'
+    const longTerm = '或去执行配置里为「参与者 × 服务」指定条目'
     return {
       key: 'participants', testid: 'runner-participant-gaps',
-      text: `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected}`
-      + (ctx.adjustMode === 'debug'
-        ? ' —— 就地补齐(调试期间使用,不改执行配置、不写入场景),或去执行配置里为「参与者 × 服务」指定条目'
-        : ' —— 在「参与者」里就地补齐(仅本次使用,不改执行配置),或去执行配置里为「参与者 × 服务」指定条目'),
+      text: allOrphans
+        ? `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected} —— ${adjust};${note}`
+        : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected} —— ${adjust},${longTerm}`
+          + (note ? `;${note}` : ''),
       href: where, link: goLabel, action: 'fill-participants',
     }
   }
+  const head = mine && byScheme
+    ? `${gaps.length} 个参与者在方案固定的执行配置「${mine}」里还没有匹配身份条目:${who}${rejected}`
+    : mine
+      ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected}`
+      : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected}`
+  const tail = mine && byScheme
+    ? '去方案工作台改固定(或取消固定),或显式选一套绑好了的执行配置'
+    : mine
+      ? '在这套配置里为「参与者 × 服务」指定条目'
+      : '没显式选配置时用的是项目默认配置 —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)'
   return {
     key: 'participants', testid: 'runner-participant-gaps',
-    text: mine && byScheme
-      ? `${gaps.length} 个参与者在方案固定的执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};去方案工作台改固定(或取消固定),或显式选一套绑好了的执行配置`
-      : mine
-        ? `${gaps.length} 个参与者在执行配置「${mine}」里还没有匹配身份条目:${who}${rejected};在这套配置里为「参与者 × 服务」指定条目`
-        : `${gaps.length} 个参与者还没有匹配身份条目:${who}${rejected};没显式选配置时用的是项目默认配置`
-          + ' —— 显式选一套绑好了的执行配置,或新建一套并绑定(项目默认配置要项目管理员改)',
+    text: allOrphans
+      ? `${head};${note}`
+      : `${head};${tail}${note ? `;${note}` : ''}`,
     href: where, link: goLabel,
   }
 }
@@ -168,6 +188,12 @@ export function contextErrorText(item: PrecheckLineItem): string {
     return `${what[err.reason ?? ''] ?? '临时调整不合法'}:${err.message ?? ''}${rejected}`
       + ';换一个身份条目,或恢复为执行配置的映射'
   }
+  if (err.code === 'exec_config_combo_unusable') {
+    // 执行配置条目引用的参与者组合用不了(第四步第一片):后端的话点名了哪套
+    // 配置、哪个服务、哪份组合、为什么、怎么办;这里只补「发起会被同样拒绝」
+    // —— 这不是绑定 / 凭证来源的事,不接那句尾巴。去处见 contextErrorFixHref
+    return `${err.message ?? '执行配置引用的参与者组合用不了'}${rejected}`
+  }
   if (err.code === 'scheme_revision_conflict') {
     // 面板手里的方案是打开时的那一份(执行器 = 入队时的快照,弹窗 = 开窗时
     // 取的表):两处都有「刷新方案」键,文字不点「入队」
@@ -182,15 +208,17 @@ export function contextErrorText(item: PrecheckLineItem): string {
 }
 
 /** 上下文不可用时那条链接的落点与文字(运行面板里能改的不给):组合缺失 → 该
- *  场景的方案工作台;方案自带的绑定失效 → 直达这个方案;参与者绑定失效 →
- *  执行配置(个人配置页;项目默认配置的绑定要项目管理员改,那里进不去,
- *  实际的做法是显式选 / 新建一套自己的配置);临时调整不合法 → 页内「恢复」
- *  (contextErrorRestoresOverrides) */
+ *  场景的方案工作台;方案自带的绑定失效 → 直达这个方案;参与者绑定失效 /
+ *  条目引用的参与者组合用不了 → 执行配置(个人配置页;项目默认配置的绑定要
+ *  项目管理员改,那里进不去,实际的做法是显式选 / 新建一套自己的配置);临时
+ *  调整不合法 → 页内「恢复」(contextErrorRestoresOverrides) */
 export function contextErrorFixHref(item: PrecheckLineItem): string | null {
   const err = item.precheck?.contextError
   if (!err) return null
   if (err.code === 'identity_combo_missing') return scenarioSchemesUrl(item.scenarioId)
-  if (err.code === 'participant_binding_stale') return '/profile/exec-configs'
+  if (err.code === 'participant_binding_stale' || err.code === 'exec_config_combo_unusable') {
+    return '/profile/exec-configs'
+  }
   // 临时调整不合法:页内动作(恢复),不给外链
   if (err.code === 'participant_override_invalid') return null
   const binding = err.code === 'binding_alias_unknown' || err.code === 'binding_alias_mismatch'
@@ -201,6 +229,7 @@ export function contextErrorFixLabel(item: PrecheckLineItem): string {
   const code = item.precheck?.contextError?.code
   if (code === 'identity_combo_missing') return '去方案工作台重新绑定组合 ↗'
   if (code === 'participant_binding_stale') return '去执行配置里重新绑定 ↗'
+  if (code === 'exec_config_combo_unusable') return '去执行配置里改这一条 ↗'
   return '去方案工作台改方案的绑定 ↗'
 }
 
@@ -358,12 +387,16 @@ export function precheckReasonLines(item: PrecheckLineItem, ctx: RunnerLineCtx):
         text: `项目凭证对这位执行人不适用:${p.contextError.message ?? '执行人不是场景所属普通项目的成员'} —— 这一格没有结论`,
       }]
     }
+    // 绑定失效 / 条目引用的参与者组合用不了:要改的都是执行配置里这一行 ——
+    // 生效配置属于本项目时直达那一行
     const stale = p.contextError.code === 'participant_binding_stale'
+    const comboBad = p.contextError.code === 'exec_config_combo_unusable'
     return [{
       key: 'context', testid: 'reason-context-error',
       text: contextErrorText(item),
-      href: stale && projectCfg ? projectCfg : contextErrorFixHref(item),
-      link: stale && projectCfg ? goProjectCfg : contextErrorFixLabel(item),
+      href: (stale || comboBad) && projectCfg ? projectCfg : contextErrorFixHref(item),
+      link: (stale || comboBad) && projectCfg
+        ? (comboBad ? '去这套配置里改这一条 ↗' : goProjectCfg) : contextErrorFixLabel(item),
     }]
   }
   if (p.execConfigError) {

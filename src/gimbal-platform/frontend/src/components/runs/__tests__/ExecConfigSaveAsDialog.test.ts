@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
+import type { ParticipantComboRow } from '@/api/accountCombos'
 import type { ExecConfigRow, SystemSubConfig } from '@/api/execConfigs'
 import { ApiError } from '@/api/httpError'
 
@@ -30,6 +31,12 @@ vi.mock('@/api/execConfigs', async (importOriginal) => {
   }
 })
 vi.mock('@/api/projects', () => ({ getProjectContext: getProjectContextMock }))
+// 底本含引用条目、另存为个人配置时要取一次项目的参与者组合清单(展开用)
+const listCombosMock = vi.hoisted(() => vi.fn())
+vi.mock('@/api/accountCombos', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/accountCombos')>()),
+  listAccountCombos: listCombosMock,
+}))
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('@/utils/toast', () => ({
   toast: { success: toastMock.success, error: toastMock.error, info: vi.fn(), warning: vi.fn() },
@@ -451,6 +458,202 @@ describe('ExecConfigSaveAsDialog · 提交时冻结计划(评审整改 P1-01,台
     await flushPromises()
     expect(confirmBtn().disabled).toBe(true)      // 第二次还在途:锁不能被解开
     expect(confirmBtn().textContent).toContain('保存中')
+    w.unmount()
+  })
+})
+
+describe('ExecConfigSaveAsDialog · 底本含引用条目(第四步第三片,台账 §3.180)', () => {
+  // 服务条目可以跟随一份项目内的参与者组合(mode: reference,第四步第一片)。
+  // 个人配置不能引用(组合归属于项目)—— 原样另存为个人配置会被后端 422
+  // exec_config_reference_scope 拒,没有管理权的成员自救不了:另存 = 冻结一份
+  // 独立副本,引用条目展开成直接配置;另存为项目配置照旧跟随组合
+  const COMBO: ParticipantComboRow = {
+    id: 7, projectId: 7, name: '标准组', description: '', isDefault: false, revision: 3,
+    referenceCount: 1, kind: 'participant', system: 'erp',
+    entries: [{ service: 'fin-service', participants: { maker: 'merchant-b', auditor: 'merchant-sit' } }],
+  }
+  /** 项目行:fin-service 跟随组合 #7(覆盖 maker;ghost 是已失效的覆盖 —— 组合里
+   *  没有这个参与者,生效映射里不该有它)、order 直接配置 */
+  const REF_BASE: ExecConfigRow = {
+    ...BASE, systems: [
+      {
+        service: 'fin-service', bindings: { default: 'qa-fin' }, carryOverrides: { keep: 'x' },
+        mode: 'reference', comboRef: 7, overrides: { maker: 'merchant-bj', ghost: 'x' },
+      },
+      { service: 'order', bindings: {}, carryOverrides: {}, participants: { clerk: 'admin' } },
+    ],
+  }
+  const CTX_MANAGE = { id: 7, kind: 'normal', effectivePermissions: { 'exec_config.manage': true } }
+  const PLAN = {
+    baseId: 9, baseName: '引用组合的配置', projectId: 7, baseScope: 'project' as const,
+    overrides: [
+      { key: 'auditor', service: 'fin-service', identity: 'merchant-sh' },
+      { key: 'clerk', service: 'order', identity: 'ops' },
+    ],
+  }
+
+  beforeEach(() => {
+    getProjectMock.mockReset().mockResolvedValue(REF_BASE)
+    getProjectContextMock.mockReset()
+    listCombosMock.mockReset().mockResolvedValue([COMBO])
+  })
+
+  it('另存为个人配置:引用条目展开成直接配置(当前生效映射 = 组合映射 ∪ 有效覆盖),三个键去掉;其余键、直接条目与这次的调整照旧', async () => {
+    createMock.mockResolvedValue({ ...BASE, id: 31, isDefault: false, scope: 'user' })
+    const w = await openDialog(PLAN)
+    confirmBtn().click()
+    await flushPromises()
+    expect(listCombosMock).toHaveBeenCalledTimes(1)
+    expect(listCombosMock).toHaveBeenCalledWith(7, 'participant')
+    expect(createMock.mock.calls[0]![0].systems).toStrictEqual([
+      {
+        service: 'fin-service', bindings: { default: 'qa-fin' }, carryOverrides: { keep: 'x' },
+        // maker = 本配置的覆盖、auditor = 这次抽屉里的调整(先并进 overrides 再展开);
+        // 已失效的覆盖 ghost 不在生效映射里
+        participants: { maker: 'merchant-bj', auditor: 'merchant-sh' },
+      },
+      { service: 'order', bindings: {}, carryOverrides: {}, participants: { clerk: 'ops' } },
+    ])
+    expect(q('ecsa-error')).toBeNull()
+    expect(w.emitted('saved')!.at(-1)![0]).toMatchObject({ id: 31 })
+    w.unmount()
+  })
+
+  it('另存为个人配置:这次的调整里有组合没声明的参与者 → 留得住(直接配置);底本里已失效的覆盖照旧不并(自评审整改)', async () => {
+    createMock.mockResolvedValue({ ...BASE, id: 31, isDefault: false, scope: 'user' })
+    const w = await openDialog({ ...PLAN, overrides: [
+      ...PLAN.overrides, { key: 'temp', service: 'fin-service', identity: 'qa-temp' },
+    ] })
+    confirmBtn().click()
+    await flushPromises()
+    expect(createMock.mock.calls[0]![0].systems).toStrictEqual([
+      { service: 'fin-service', bindings: { default: 'qa-fin' }, carryOverrides: { keep: 'x' },
+        participants: { maker: 'merchant-bj', auditor: 'merchant-sh', temp: 'qa-temp' } },
+      { service: 'order', bindings: {}, carryOverrides: {}, participants: { clerk: 'ops' } },
+    ])
+    expect(q('ecsa-error')).toBeNull()
+    w.unmount()
+  })
+
+  it('底本没有引用条目:不取组合清单(与此前一致)', async () => {
+    getProjectMock.mockResolvedValue(BASE)
+    createMock.mockResolvedValue({ ...BASE, id: 31, isDefault: false, scope: 'user' })
+    const w = await openDialog({ ...PLAN, overrides: [] })
+    confirmBtn().click()
+    await flushPromises()
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(listCombosMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('组合不可用(清单里已经没有它):点名哪一条、哪个组合(名字无从得知,给编号),不建、弹窗不关;没有项目档可选时不指过去', async () => {
+    listCombosMock.mockResolvedValue([])
+    const w = await openDialog(PLAN)
+    confirmBtn().click()
+    await flushPromises()
+    expect(q('ecsa-error')?.textContent).toContain('服务 fin-service 引用的参与者组合「#7」不可用')
+    expect(q('ecsa-error')?.textContent).toContain('解除这一条的引用')
+    expect(q('ecsa-error')?.textContent).not.toContain('项目配置」')
+    expect(createMock).not.toHaveBeenCalled()
+    expect(toastMock.success).not.toHaveBeenCalled()
+    expect(q('ecsa-confirm')).not.toBeNull()
+    w.unmount()
+  })
+
+  it('组合还在、但已经没有这个服务的映射:同样拦下', async () => {
+    listCombosMock.mockResolvedValue([{ ...COMBO, entries: [{ service: 'crm', participants: { ops: 'admin' } }] }])
+    const w = await openDialog(PLAN)
+    confirmBtn().click()
+    await flushPromises()
+    expect(q('ecsa-error')?.textContent).toContain('服务 fin-service 引用的参与者组合「标准组」不可用')
+    expect(createMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('有管理权、项目档可选:拦下的话里指路「改选项目配置」', async () => {
+    getProjectContextMock.mockResolvedValue(CTX_MANAGE)
+    listCombosMock.mockResolvedValue([])
+    const w = await openDialog(PLAN)
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(q('ecsa-error')?.textContent).toContain('或改选「项目配置」')
+    expect(createProjectMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('组合清单读不到:如实报错,不建半套', async () => {
+    listCombosMock.mockRejectedValue(new Error('网关超时'))
+    const w = await openDialog(PLAN)
+    confirmBtn().click()
+    await flushPromises()
+    expect(q('ecsa-error')?.textContent).toContain('读取项目的参与者组合失败')
+    expect(q('ecsa-error')?.textContent).toContain('网关超时')
+    expect(createMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('取组合清单在途时取消:晚到的清单不拿来建配置', async () => {
+    let release!: (v: ParticipantComboRow[]) => void
+    listCombosMock.mockReturnValueOnce(new Promise<ParticipantComboRow[]>((res) => { release = res }))
+    const w = await openDialog(PLAN)
+    confirmBtn().click()
+    await flushPromises()
+    expect(listCombosMock).toHaveBeenCalledTimes(1)
+    ;(q('ecsa-cancel') as HTMLButtonElement).click()
+    await flushPromises()
+    release([COMBO])
+    await flushPromises()
+    expect(createMock).not.toHaveBeenCalled()
+    expect(toastMock.success).not.toHaveBeenCalled()
+    expect(w.emitted('saved')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('另存为项目配置:不取组合清单,引用条目原样跟随组合(这次的调整并进它的 overrides)', async () => {
+    getProjectContextMock.mockResolvedValue(CTX_MANAGE)
+    createProjectMock.mockResolvedValue({ ...REF_BASE, id: 20, scope: 'project' })
+    const w = await openDialog(PLAN)
+    await flushPromises()
+    ;(q('ecsa-scope-project') as HTMLInputElement).click()
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(createProjectMock).toHaveBeenCalledTimes(1)
+    expect(listCombosMock).not.toHaveBeenCalled()
+    expect(createMock).not.toHaveBeenCalled()
+    expect(createProjectMock.mock.calls[0]![1].systems).toStrictEqual([
+      {
+        service: 'fin-service', bindings: { default: 'qa-fin' }, carryOverrides: { keep: 'x' },
+        mode: 'reference', comboRef: 7,
+        overrides: { maker: 'merchant-bj', ghost: 'x', auditor: 'merchant-sh' },
+      },
+      { service: 'order', bindings: {}, carryOverrides: {}, participants: { clerk: 'ops' } },
+    ])
+    w.unmount()
+  })
+
+  it('另存为项目配置:调整里有组合没声明的参与者 → 后端 422(exec_config_override_orphaned)的话后面补上去处(自评审整改)', async () => {
+    getProjectContextMock.mockResolvedValue(CTX_MANAGE)
+    createProjectMock.mockRejectedValue(new ApiError(
+      422, 'exec_config_override_orphaned',
+      '组合「标准组」在 fin-service 上没有参与者 temp;覆盖只能针对组合里声明的参与者', {}))
+    const w = await openDialog({
+      ...PLAN, overrides: [{ key: 'temp', service: 'fin-service', identity: 'qa-temp' }],
+    })
+    await flushPromises()
+    ;(q('ecsa-scope-project') as HTMLInputElement).click()
+    await flushPromises()
+    confirmBtn().click()
+    await flushPromises()
+    expect(createProjectMock).toHaveBeenCalledTimes(1)
+    const err = q('ecsa-error')?.textContent ?? ''
+    expect(err).toContain('覆盖只能针对组合里声明的参与者')       // 后端的话原样带出
+    expect(err).toContain('这次另存要并入的临时调整')              // 后面补:是这次调整里有留不住的
+    expect(err).toContain('改选「个人配置」')
+    expect(err).toContain('让组合加上这些参与者')
+    expect(q('ecsa-confirm')).not.toBeNull()                       // 弹窗不关:换个档次再交
+    expect(toastMock.success).not.toHaveBeenCalled()
     w.unmount()
   })
 })

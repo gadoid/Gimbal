@@ -21,7 +21,13 @@
 
      底可能是项目配置(跟随项目默认 / 显式选了项目配置 / 方案固定):项目行在
      个人入口按不存在处理,弹窗按 baseScope、或个人入口 404 且场景属某个项目
-     时走项目入口读。 -->
+     时走项目入口读。
+
+     底本含引用条目(服务条目 mode: reference,跟随一份项目内的参与者组合
+     —— 第四步第一片定的契约、第三片开的编辑入口):另存为**个人**配置时展开
+     成直接配置 —— 个人配置不能引用(组合归属于项目),另存 = 冻结一份独立
+     副本,内容取当前生效映射;组合不可用的算不出映射,拦下指路。另存为
+     **项目**配置照旧跟随组合(这次的调整并进它的 overrides)。 -->
 <template>
   <Dialog :open="open" @update:open="onOpenChange">
     <DialogContent class="max-w-[30rem]">
@@ -98,13 +104,15 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ApiError } from '@/api/httpError'
+import { listAccountCombos, type ParticipantComboRow } from '@/api/accountCombos'
 import {
   createExecConfig, createProjectExecConfig, getExecConfig, getProjectExecConfig,
-  type ExecConfigRow,
+  type ExecConfigRow, type SystemSubConfig,
 } from '@/api/execConfigs'
 import { getProjectContext } from '@/api/projects'
 import type { ParticipantOverride } from '@/api/runs'
 import { systemsWithParticipantOverrides } from '@/utils/participants'
+import { expandReferenceEntries } from '@/utils/exec-config-reference'
 import { toast } from '@/utils/toast'
 
 /** 宿主交给弹窗的另存计划:基础配置 id(解析出来的那一套)+ 展示名 + 要
@@ -207,6 +215,46 @@ async function loadBase(p: SaveAsPlan): Promise<ExecConfigRow> {
   }
 }
 
+/** 这次的临时调整按服务归并(展开引用条目时:组合里没声明的参与者也留得住) */
+function adjustByService(overrides: ParticipantOverride[]): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {}
+  for (const o of overrides) {
+    (out[o.service] ??= {})[o.key] = o.identity
+  }
+  return out
+}
+
+/** 个人档的 systems:引用条目展开成直接配置。组合清单取一次(项目行才会
+ *  有引用条目,所以 projectId 在);清单读不到、或组合不可用 → 抛给弹窗报错,
+ *  不建半套 */
+async function expandForPersonal(
+  systems: SystemSubConfig[], projectId: number | null,
+  adjust: Record<string, Record<string, string>>,
+) {
+  let combos: ParticipantComboRow[] = []
+  if (projectId != null) {
+    try {
+      combos = await listAccountCombos(projectId, 'participant')
+    } catch (e) {
+      throw new Error(`读取项目的参与者组合失败,没法把引用条目展开成直接配置(${
+        e instanceof Error ? e.message : String(e)})`)
+    }
+  }
+  const expanded = expandReferenceEntries(systems, combos, adjust)
+  if (expanded.unusable.length) {
+    // 项目档可选时才提它:没有那一档的场景,指过去只是空话
+    const toProject = sharedProject.value && canSaveProject.value
+      ? ';或改选「项目配置」(项目配置可以照旧引用组合)'
+      : ''
+    throw new Error(expanded.unusable
+      .map((u) => `服务 ${u.service} 引用的参与者组合「${u.comboName}」不可用`
+        + '(已删除,或已没有这个服务的参与者映射),算不出生效映射')
+      .join(';')
+      + ` —— 要另存为个人配置,请先到项目执行配置里解除这一条的引用(转为直接配置)${toProject}`)
+  }
+  return expanded.systems
+}
+
 async function submit(): Promise<void> {
   const p = plan.value
   if (!p || busy.value) return
@@ -226,7 +274,17 @@ async function submit(): Promise<void> {
   try {
     const base = await loadBase(p)
     if (my !== planSeq) return   // 换了计划 / 取消了:不按旧的底建
-    const systems = systemsWithParticipantOverrides(base.systems, overrides)
+    let systems = systemsWithParticipantOverrides(base.systems, overrides)
+    if (!asProject && systems.some((s) => s.mode === 'reference')) {
+      // 另存为个人配置:个人配置不能引用参与者组合(组合归属于项目),原样
+      // 提交会被后端 422 exec_config_reference_scope 拒 —— 没有管理权的成员
+      // 就此自救不了。另存 = 冻结一份独立副本:引用条目展开成直接配置(当前
+      // 生效映射);组合不可用的算不出生效映射,拦下指路。另存为项目配置
+      // 照旧跟随组合(调整并进 overrides,上面已并好)
+      // 组合里没声明的参与者(这一格运行时靠调整补上):个人配置留得住
+      systems = await expandForPersonal(systems, projectId, adjustByService(overrides))
+      if (my !== planSeq) return   // 取组合清单期间换了计划 / 取消了
+    }
     const made = asProject
       ? await createProjectExecConfig(projectId!, { name: want, systems })
       : await createExecConfig({ name: want, systems })
@@ -240,6 +298,13 @@ async function submit(): Promise<void> {
   } catch (e) {
     if (my !== planSeq) return   // 旧计划的错不写进新计划的弹窗
     error.value = e instanceof Error ? e.message : String(e)
+    // 另存为项目配置:调整里有组合没声明的参与者 → 引用条目留不住(后端 422
+    // exec_config_override_orphaned)。后端的话说了「覆盖只能针对组合里声明的
+    // 参与者」,去处在这里补(自评审整改;台账 §3.182)
+    if (asProject && e instanceof ApiError && e.code === 'exec_config_override_orphaned') {
+      error.value += ' —— 这次另存要并入的临时调整里有组合没声明的参与者,项目配置的引用条目留不住:'
+        + '改选「个人配置」(直接配置,留得住),或先让组合加上这些参与者再另存'
+    }
   } finally {
     // 只解锁自己这一次:取消后重开的另一次可能正在途,旧请求的 finally 不得
     // 把它的锁解开(2026-12-26 第二轮评审 P3-02)。过代的这一次在关闭 / 重开

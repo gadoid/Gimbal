@@ -136,4 +136,22 @@ describe('projectExecConfigHref · 去处直达项目配置那一行', () => {
     const kept = precheckReasonLines(mine, ctx).find((l) => l.key === 'participants')!
     expect(kept.href).toBe('/profile/exec-configs')
   })
+
+  it('引用的参与者组合用不了(上下文不可用)同理:生效的是项目配置 → 直达那一行;否则执行配置页', () => {
+    const bad = item(base({
+      execConfigId: 21, execConfigSource: 'project_default',
+      contextError: { code: 'exec_config_combo_unusable', message: 'x' } }))
+    const line = precheckReasonLines(bad, ctx)[0]
+    expect(line.key).toBe('context')
+    expect(line.text).toBe('x — 发起会被同样拒绝')
+    expect(line.href).toBe('/profile/exec-configs?projectId=7&configId=21')
+    expect(line.link).toBe('去这套配置里改这一条 ↗')
+
+    const mine = item(base({
+      execConfigId: 3, execConfigSource: 'personal',
+      contextError: { code: 'exec_config_combo_unusable', message: 'x' } }))
+    expect(precheckReasonLines(mine, ctx)[0]).toMatchObject({
+      href: '/profile/exec-configs', link: '去执行配置里改这一条 ↗',
+    })
+  })
 })

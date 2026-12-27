@@ -27,6 +27,9 @@ import * as authApi from '@/api/auth_sessions'
 import * as scenApi from '@/api/scenario-composer'
 import * as credApi from '@/api/project_credentials'
 import * as projectsApi from '@/api/projects'
+import * as combosApi from '@/api/accountCombos'
+import type { ParticipantComboRow } from '@/api/accountCombos'
+import type { EffectiveConfigPreview, PreviewParticipant } from '@/api/runs'
 import { toast } from '@/utils/toast'
 import { confirmAction } from '@/utils/confirmAction'
 
@@ -84,14 +87,28 @@ vi.mock('@/api/project_credentials', () => ({
   testProjectCredential: vi.fn(),
 }))
 vi.mock('@/api/projects', () => ({ getProjectContext: vi.fn() }))
+// 参与者组合(第四步第三片:引用参与者组合 / 提取为组合);个人面不取
+vi.mock('@/api/accountCombos', () => ({
+  listAccountCombos: vi.fn().mockResolvedValue([]),
+  probeComboContext: vi.fn(),
+  createAccountCombo: vi.fn(),
+  getAccountCombo: vi.fn(),
+}))
 vi.mock('@/components/runs/EffectivePreviewDialog.vue', () => ({
   default: { name: 'EffectivePreviewDialog', props: ['open', 'inline', 'scenarios',
     'execConfigId', 'envNames'], template: '<div data-testid="ec-preview-dialog" v-if="open"/>' },
+}))
+// 矩阵预览的「验证场景」走生效预览(第四步第四片);其余导出照旧
+const previewMock = vi.hoisted(() => vi.fn())
+vi.mock('@/api/runs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/runs')>()),
+  previewEffectiveConfig: previewMock,
 }))
 
 const ec = vi.mocked(ecApi)
 const envs = vi.mocked(envApi)
 const deps = vi.mocked(depApi)
+const combos = vi.mocked(combosApi)
 
 // ── 注册簿布景 ────────────────────────────────────────────────────
 // 主档两条服务;条目 fin-service × 3(UAT 2 + SIT 1,供跨环境换用/实例
@@ -1302,6 +1319,1004 @@ describe('第七份评审 P1-01:本页不编辑的键保真(participants / carry
     expect(ec.updateExecConfig).toHaveBeenCalledWith(31, {
       expectedRevision: 0, name: '接口建的配置', description: '新说明', tags: [],
     })
+    w.unmount()
+  })
+})
+
+describe('第四步第三片:引用参与者组合的服务条目(编辑器写面;台账 §3.180)', () => {
+  // 项目配置的服务条目可以引用本项目的参与者组合:mode = reference + comboRef +
+  // 与组合的差异 overrides,不带 participants。写面在 ParticipantsSourceBlock
+  // (自己的用例在 components/exec-configs/__tests__);这里钉视图这一层:装载 →
+  // 行态 → 请求体、保存前的本地校验、徽标与只读说明、清单装载与重取、提取
+  // 之后的「尚未关联」横幅。第一片时这一段是只读的最小守卫。
+  const COMBO: ParticipantComboRow = {
+    id: 7, projectId: 7, name: '标准组', description: '', isDefault: false, revision: 3,
+    kind: 'participant', system: 'fin-service',
+    entries: [{ service: 'fin-service', participants: { maker: 'merchant-b', auditor: 'merchant-sit' } }],
+    referenceCount: 0, configReferenceCount: 1,
+  }
+  const REF: ExecConfigRow = {
+    id: 51, name: '引用组合的配置', isDefault: false, revision: 3,
+    description: '原说明', tags: [], scope: 'project',
+    systems: [{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7, overrides: { maker: 'merchant-b' },
+    }, {
+      service: 'crm', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { clerk: 'admin' },
+    }],
+    capabilities: { edit: true, delete: true, setDefault: true },
+  }
+  /** 直接配置的条目(提取 / 切换对比用):maker 与组合相同、clerk 仅本配置 */
+  const DIRECT: ExecConfigRow = {
+    ...REF, id: 52, name: '北京回归',
+    systems: [{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { maker: 'merchant-b', clerk: 'merchant-sit' },
+    }],
+  }
+  const EXTRACTED: ParticipantComboRow = {
+    ...COMBO, id: 9, name: '北京回归 · fin-service', revision: 1,
+    entries: [{ service: 'fin-service', participants: { maker: 'merchant-b', clerk: 'merchant-sit' } }],
+  }
+  const PCTX = {
+    id: 7, kind: 'normal',
+    effectivePermissions: { 'exec_config.manage': true, 'credential.manage': true },
+  }
+  const okCtx = {
+    projectId: 7, nameExists: false, exactMatch: false, matchingComboId: null,
+    entries: [{ service: 'fin-service', alias: 'merchant-b', participantKey: 'maker',
+                aliasRegistered: true, baseMatch: true, system: 'fin-service', instanceCount: 1,
+                myAccountsLoaded: false, projectAccountsAvailable: true, ok: true }],
+  }
+  const mountRef = () => mountPage({ projectId: 7 })
+  const bodyOf = () => ec.updateProjectExecConfig.mock.calls[0]?.[2]
+  const tid = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null
+
+  function setupProject(list: ExecConfigRow[], combosList: ParticipantComboRow[] = [COMBO]) {
+    setup(list)
+    ec.listProjectExecConfigs.mockReset().mockResolvedValue(list)
+    ec.updateProjectExecConfig.mockReset()
+    vi.mocked(projectsApi.getProjectContext).mockReset().mockResolvedValue(PCTX as never)
+    vi.mocked(credApi.listProjectCredentials).mockReset().mockResolvedValue({ items: [] } as never)
+    vi.mocked(scenApi.listProjectScenarios).mockReset().mockResolvedValue({ total: 0, items: [] } as never)
+    combos.listAccountCombos.mockReset().mockResolvedValue(combosList)
+    combos.probeComboContext.mockReset().mockResolvedValue(okCtx)
+    combos.createAccountCombo.mockReset()
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    // 本组有用例把确认改成「取消」:clearAllMocks 不还原实现,这里落回缺省(确认)
+    vi.mocked(confirmAction).mockReset().mockResolvedValue(true)
+    _resetAliasCacheForTest()
+    document.body.innerHTML = ''
+    setupProject([REF])
+    ec.updateProjectExecConfig.mockResolvedValue({ ...REF, revision: 4 })
+  })
+
+  it('徽标带组合名;只读说明点出继承与覆盖;「编辑」可点 —— 进得了编辑态,参与者那一段是引用块', async () => {
+    const w = await mountRef()
+    expect(combos.listAccountCombos).toHaveBeenCalledWith(7, 'participant')
+    expect(w.get('[data-testid="ec-node-ref-0"]').text()).toBe('引用「标准组」')
+    const view = w.get('[data-testid="ec-node-ref-view-0"]').text()
+    expect(view).toContain('组合「标准组」')
+    expect(view).toContain('继承 2 个参与者')
+    expect(view).toContain('本配置覆盖:maker → merchant-b')
+    // 引用条目不落「未圈选调用身份」那句;直接配置的条目照旧
+    expect(view).not.toContain('未圈选调用身份')
+    expect(w.get('[data-testid="ec-node-view-1"]').text()).toContain('未圈选调用身份')
+    expect(w.find('[data-testid="ec-node-ref-1"]').exists()).toBe(false)
+
+    const edit = w.get('[data-testid="ec-node-edit-0"]')
+    expect(edit.attributes('disabled')).toBeUndefined()
+    await edit.trigger('click')
+    await flushPromises()
+    // 圈定 / 换用那一段照常在;参与者那一段 = 来源二选一 + 引用块(继承行只读)
+    expect(w.find('[data-testid="ec-pick-0"]').exists()).toBe(true)
+    expect(w.get('[data-testid="ec-src-reference"]').attributes('aria-pressed')).toBe('true')
+    expect(w.get('[data-testid="ec-ref-item-auditor"]').text()).toContain('merchant-sit')
+    expect(w.get('[data-testid="ec-ref-item-maker"]').text()).toContain('本配置覆盖')
+    expect(w.find('[data-testid="ec-part-add-0"]').exists()).toBe(false)
+    expect(w.get('[data-testid="ec-ref-open-combos"]').text()).toContain('编辑共享组合')
+
+    // 收起摘要也点名
+    await w.get('[data-testid="ec-node-toggle-0"]').trigger('click')
+    expect(w.get('[data-testid="ec-node-ref-fold-0"]').text()).toContain('引用「标准组」')
+    w.unmount()
+  })
+
+  it('只改说明 → 不提交 systems(引用键不经本页回写)', async () => {
+    const w = await mountRef()
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('新说明')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledTimes(1)
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledWith(7, 51, {
+      expectedRevision: 3, name: '引用组合的配置', description: '新说明', tags: [],
+    })
+    w.unmount()
+  })
+
+  it('动了别的条目 → 引用条目的三个键原样回写、不带 participants', async () => {
+    const w = await mountRef()
+    await enterEdit(w, 1)
+    await pickAlias(w, 1, 'crm.admin')            // 第二个条目变了
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    const body = bodyOf()
+    expect(body?.systems).toHaveLength(2)
+    expect(body?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7, overrides: { maker: 'merchant-b' },
+    })
+    expect(body?.systems?.[1]).toEqual(expect.objectContaining({ participants: { clerk: 'admin' } }))
+    w.unmount()
+  })
+
+  it('覆盖 → 写进 overrides;恢复继承 → 删掉这条差异', async () => {
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-ref-override-auditor"]').trigger('click')
+    await w.get('[data-testid="ec-ref-target-auditor"]').setValue('merchant-b')
+    await w.get('[data-testid="ec-ref-restore-maker"]').trigger('click')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf()?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7, overrides: { auditor: 'merchant-b' },
+    })
+    w.unmount()
+  })
+
+  it('直接 → 引用:先出对比(相同 / 仅本配置 / 仅组合),确认才切;取消不变、可退回直接配置', async () => {
+    setupProject([DIRECT])
+    ec.updateProjectExecConfig.mockResolvedValue({ ...DIRECT, revision: 4 })
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-src-direct"]').attributes('aria-pressed')).toBe('true')
+    await w.get('[data-testid="ec-src-reference"]').trigger('click')
+    // 选了引用、还没选组合:直接映射先留着(行不显示,块顶说明去留规则)
+    expect(w.find('[data-testid="ec-part-0-0"]').exists()).toBe(false)
+    expect(w.get('[data-testid="ec-ref-kept-note"]').text()).toContain('2 条直接映射先留着')
+    await w.get('[data-testid="ec-ref-combo"]').setValue(7)
+    expect(w.get('[data-testid="ec-ref-compare"]').text()).toContain('相同(继承)')
+    expect(w.get('[data-testid="ec-ref-cmp-clerk"]').text()).toContain('仅本配置')
+    expect(w.get('[data-testid="ec-ref-cmp-auditor"]').text()).toContain('仅组合')
+    expect(w.get('[data-testid="ec-ref-compare-lost"]').text()).toContain('clerk')
+    await w.get('[data-testid="ec-ref-switch-cancel"]').trigger('click')
+    expect(w.find('[data-testid="ec-ref-compare"]').exists()).toBe(false)
+    await w.get('[data-testid="ec-src-direct"]').trigger('click')      // 退回:映射原样
+    expect(w.find('[data-testid="ec-part-0-1"]').exists()).toBe(true)
+
+    // 再来一次,确认切换:相同的不写覆盖 → 不带 overrides 键、不带 participants
+    await w.get('[data-testid="ec-src-reference"]').trigger('click')
+    await w.get('[data-testid="ec-ref-combo"]').setValue(7)
+    await w.get('[data-testid="ec-ref-switch"]').trigger('click')
+    expect(w.find('[data-testid="ec-ref-compare"]').exists()).toBe(false)
+    // 切过去之后这一条就是引用条目:原有的直接映射不再留痕(收起摘要只说引用)
+    await w.get('[data-testid="ec-node-edit-0"]').trigger('click')
+    await w.get('[data-testid="ec-node-toggle-0"]').trigger('click')
+    const fold = w.get('[data-testid="ec-node-collapsed-0"]').text()
+    expect(fold).toContain('引用「标准组」')
+    expect(fold).not.toContain('参与者绑定')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf()?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7,
+    })
+    w.unmount()
+  })
+
+  it('选了「引用」但还没选组合 → 提交时拦下点名', async () => {
+    setupProject([DIRECT])
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-src-reference"]').trigger('click')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text())
+      .toBe('第 1 个服务条目选了「引用参与者组合」,但还没选组合')
+    w.unmount()
+  })
+
+  it('选了「引用」之后留着没显示的直接行不拦保存(它们不随这一笔提交);退回直接配置时照旧查(自评审整改)', async () => {
+    setupProject([DIRECT])
+    ec.updateProjectExecConfig.mockResolvedValue({ ...DIRECT, revision: 4 })
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-part-add-0"]').trigger('click')      // 加一行只填了键
+    await w.get('[data-testid="ec-part-key-0-2"]').setValue('auditor')
+    await w.get('[data-testid="ec-src-reference"]').trigger('click')   // 改走引用:直接行不显示了
+    expect(w.find('[data-testid="ec-part-0-2"]').exists()).toBe(false)
+    await w.get('[data-testid="ec-save"]').trigger('click')            // 没选组合:拦的是「选组合」,不是那一行
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text()).toBe('第 1 个服务条目选了「引用参与者组合」,但还没选组合')
+    await w.get('[data-testid="ec-src-direct"]').trigger('click')      // 退回直接配置:那一行回来了,照旧查
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('没填完整的参与者绑定')
+    await w.get('[data-testid="ec-src-reference"]').trigger('click')
+    await w.get('[data-testid="ec-ref-combo"]').setValue(7)
+    await w.get('[data-testid="ec-ref-switch"]').trigger('click')      // 对比确认切换:原有的直接映射按对比处理完
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledTimes(1)
+    expect(bodyOf()?.systems?.[0]).toMatchObject({ mode: 'reference', comboRef: 7 })
+    w.unmount()
+  })
+
+  it('切换对比里的冲突留作本配置的覆盖(生效映射不变)', async () => {
+    setupProject([{ ...DIRECT, systems: [{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { maker: 'merchant-sit' },
+    }] }])
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-src-reference"]').trigger('click')
+    await w.get('[data-testid="ec-ref-combo"]').setValue(7)
+    expect(w.get('[data-testid="ec-ref-cmp-maker"]').text()).toContain('冲突')
+    await w.get('[data-testid="ec-ref-switch"]').trigger('click')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf()?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7, overrides: { maker: 'merchant-sit' },
+    })
+    w.unmount()
+  })
+
+  it('解除引用:转为直接配置 = 当前生效映射(三个键去掉);或清空重配', async () => {
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-ref-detach"]').trigger('click')
+    expect(w.get('[data-testid="ec-ref-detach-box"]').text()).toContain('继承 2 个参与者,本配置覆盖 1 个')
+    await w.get('[data-testid="ec-ref-detach-ok"]').trigger('click')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    const row = bodyOf()?.systems?.[0]
+    expect(row).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { maker: 'merchant-b', auditor: 'merchant-sit' },
+    })
+    expect(row && 'mode' in row).toBe(false)
+    w.unmount()
+
+    const c = await mountRef()
+    await enterEdit(c, 0)
+    await c.get('[data-testid="ec-ref-detach"]').trigger('click')
+    await c.get('[data-testid="ec-ref-detach-clear"]').setValue(true)
+    await c.get('[data-testid="ec-ref-detach-ok"]').trigger('click')
+    await c.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig.mock.calls.at(-1)?.[2]?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+    })
+    c.unmount()
+  })
+
+  it('移除引用条目:确认里点名引用的是哪一份(与圈定 / 换用同一份判断)', async () => {
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    const w = await mountRef()
+    await w.get('[data-testid="ec-sys-rm-0"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenLastCalledWith(
+      expect.stringContaining('引用参与者组合「标准组」'), expect.stringContaining('移除'), expect.anything())
+    expect(w.find('[data-testid="ec-node-0"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('孤立的覆盖(组合里已经没有这个参与者)→ 页面点名、拦保存、不调接口;删掉后可存', async () => {
+    // 组合改过:没有了 maker,本配置对它的覆盖成了孤立差异
+    setupProject([REF], [{ ...COMBO, entries: [{ service: 'fin-service', participants: { auditor: 'merchant-sit' } }] }])
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-ref-item-maker"]').text()).toContain('覆盖已失效')
+    await enterEdit(w, 1)
+    await pickAlias(w, 1, 'crm.admin')          // 动了别的条目 → 要提交 systems
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text())
+      .toBe('第 1 个服务条目对参与者「maker」的覆盖已失效:组合「标准组」在服务 fin-service 上已经没有这些参与者 —— 删掉这些覆盖,或让组合加回')
+    await w.get('[data-testid="ec-ref-drop-maker"]').trigger('click')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledTimes(1)
+    expect(bodyOf()?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7,
+    })
+    w.unmount()
+  })
+
+  it('引用的组合不在清单里(已删 / 别的项目)→ 标不可用、只能清空重配;提交 systems 时拦下点名', async () => {
+    setupProject([REF], [])
+    const w = await mountRef()
+    expect(w.get('[data-testid="ec-node-ref-view-0"]').text()).toContain('不可用')
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-ref-missing"]').text()).toContain('#7 不存在')
+    await w.get('[data-testid="ec-ref-detach"]').trigger('click')
+    expect(w.get('[data-testid="ec-ref-detach-keep"]').attributes('disabled')).toBeDefined()
+    await w.get('[data-testid="ec-ref-detach-cancel"]').trigger('click')
+    await enterEdit(w, 1)
+    await pickAlias(w, 1, 'crm.admin')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text())
+      .toBe('第 1 个服务条目引用的参与者组合 #7 不存在,或不是本项目的组合 —— 改选其他组合,或解除引用')
+    w.unmount()
+  })
+
+  it('组合没有本服务的映射 → 提交时拦下(这一条运行时会全部落缺口)', async () => {
+    setupProject([REF], [{ ...COMBO, entries: [{ service: 'crm', participants: { ops: 'admin' } }] }])
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-ref-no-service"]').text()).toContain('全部落缺口')
+    expect(w.find('[data-testid="ec-ref-override-auditor"]').exists()).toBe(false)   // 继承表不出(没有可继承的)
+    await enterEdit(w, 1)
+    await pickAlias(w, 1, 'crm.admin')                                        // 动了别的条目 → 要提交 systems
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('没有服务 fin-service 的参与者映射')
+    w.unmount()
+  })
+
+  it('清单没取到时页面不判:后端写闸的话原样上屏、草稿保留', async () => {
+    combos.listAccountCombos.mockRejectedValue(new Error('网络不通'))
+    ec.updateProjectExecConfig.mockRejectedValue(new ApiError(
+      422, 'exec_config_override_orphaned',
+      '组合「标准组」在 fin-service 上没有参与者 maker;覆盖只能针对组合里声明的参与者',
+      { service: 'fin-service', comboId: 7, participants: ['maker'] }))
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-ref-combos-err"]').text()).toContain('读取失败')
+    await enterEdit(w, 1)
+    await pickAlias(w, 1, 'crm.admin')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledTimes(1)      // 页面没拦(清单没取到)
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('覆盖只能针对组合里声明的参与者')
+    expect(w.get('[data-testid="ec-node-ref-0"]').text()).toBe('引用「#7」')   // 草稿还在
+    w.unmount()
+  })
+
+  it('清单读取失败:引用块里错误行 + 重试;只改说明的保存不经手它', async () => {
+    combos.listAccountCombos.mockRejectedValueOnce(new Error('网络不通'))
+    const w = await mountRef()
+    expect(w.get('[data-testid="ec-node-ref-view-0"]').text()).toContain('组合清单未取到')
+    await enterEdit(w, 0)
+    expect(w.find('[data-testid="ec-ref-combos-err"]').exists()).toBe(true)
+    await w.get('[data-testid="ec-ref-combos-retry"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="ec-ref-combos-err"]').exists()).toBe(false)
+    expect(w.get('[data-testid="ec-ref-item-maker"]').text()).toContain('merchant-b')
+    await enterMetaEdit(w)
+    await w.get('[data-testid="ec-desc"]').setValue('新说明')
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig)
+      .toHaveBeenCalledWith(7, 51, expect.objectContaining({ description: '新说明' }))
+    w.unmount()
+  })
+
+  it('「提取为组合」只在条目有完整绑定、且在项目里才给:没有绑定 / 只填了一栏的不出', async () => {
+    setupProject([{ ...DIRECT, systems: [{ service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {} }] }])
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    expect(w.find('[data-testid="ec-extract"]').exists()).toBe(false)
+    await w.get('[data-testid="ec-part-add-0"]').trigger('click')
+    await w.get('[data-testid="ec-part-key-0-0"]').setValue('maker')
+    expect(w.find('[data-testid="ec-extract"]').exists()).toBe(false)      // 只填了键:不算
+    const options = w.get('[data-testid="ec-part-target-0-0"]').findAll('option')
+      .map((o) => (o.element as HTMLOptionElement).value).filter(Boolean)
+    await w.get('[data-testid="ec-part-target-0-0"]').setValue(options[0]!)
+    expect(w.find('[data-testid="ec-extract"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('去组合页改了共享组合、回来重取:修订变了的点名,继承行按新修订显示、本配置的覆盖不变', async () => {
+    // 另一套也引用这份组合:换过去时修订起点从装载这一刻记起,不出「已更新」的提示
+    const OTHER: ExecConfigRow = { ...REF, id: 53, name: '后来打开的' }
+    setupProject([REF, OTHER])
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    expect(w.find('[data-testid="ec-ref-rev-note"]').exists()).toBe(false)
+    combos.listAccountCombos.mockResolvedValue([{
+      ...COMBO, revision: 4,
+      entries: [{ service: 'fin-service', participants: { maker: 'merchant-b2', auditor: 'merchant-sit' } }],
+    }])
+    await w.get('[data-testid="ec-ref-refresh"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="ec-ref-rev-note"]').text()).toContain('r3 → r4')
+    const maker = w.get('[data-testid="ec-ref-item-maker"]').text()
+    expect(maker).toContain('merchant-b2')     // 组合里的值(新修订)
+    expect(maker).toContain('本配置覆盖')      // 本配置的覆盖不变
+
+    await w.get('[data-testid="ec-list-row-53"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="ec-meta-name"]').text()).toContain('后来打开的')
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-ref-item-maker"]').text()).toContain('merchant-b2')
+    expect(w.find('[data-testid="ec-ref-rev-note"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('窗口重新可见时重取组合清单(修改共享资源返回后检查修订)', async () => {
+    const w = await mountRef()
+    const before = combos.listAccountCombos.mock.calls.length
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(combos.listAccountCombos.mock.calls.length).toBe(before + 1)
+    w.unmount()
+  })
+
+  it('个人配置不能引用:那一档禁用并说明;不取组合清单、不给提取', async () => {
+    setup([ROW])                               // 个人面
+    const w = await mountPage()
+    expect(combos.listAccountCombos).not.toHaveBeenCalled()
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-src-reference"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-testid="ec-src-note"]').text()).toContain('个人配置不能引用参与者组合')
+    expect(w.find('[data-testid="ec-extract"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('提取为组合:探测 → 创建 → 本服务改为引用(不自动保存);保存后才关联、横幅撤掉', async () => {
+    setupProject([DIRECT], [])
+    // 保存后的回包与重取到的清单:这一条已是引用条目(与真实回包同形)
+    const SAVED: ExecConfigRow = {
+      ...DIRECT, revision: 4,
+      systems: [{
+        service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+        mode: 'reference', comboRef: 9,
+      }],
+    }
+    ec.updateProjectExecConfig.mockResolvedValue(SAVED)
+    ec.listProjectExecConfigs.mockResolvedValueOnce([DIRECT]).mockResolvedValue([SAVED])
+    combos.createAccountCombo.mockResolvedValue(EXTRACTED)
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-extract"]').trigger('click')
+    await flushPromises()
+    expect(tid('exc-service')?.textContent).toContain('fin-service')
+    expect(tid('exc-mapping')?.textContent).toContain('clerk → merchant-sit')
+    expect((tid('exc-name') as HTMLInputElement | null)?.value).toBe('北京回归 · fin-service')
+    tid('exc-confirm')?.click()
+    await flushPromises()
+    const entries = [{ service: 'fin-service', participants: { maker: 'merchant-b', clerk: 'merchant-sit' } }]
+    expect(combos.probeComboContext).toHaveBeenCalledWith(7, {
+      name: '北京回归 · fin-service', kind: 'participant', entries,
+    })
+    expect(combos.createAccountCombo).toHaveBeenCalledWith(7, {
+      name: '北京回归 · fin-service', description: '', kind: 'participant', entries,
+    })
+    // 条目切过去了(建成的行当场并进清单:引用块认得它);不自动保存
+    expect(w.get('[data-testid="ec-node-ref-0"]').text()).toBe('引用「北京回归 · fin-service」')
+    expect(w.get('[data-testid="ec-ref-item-clerk"]').text()).toContain('merchant-sit')
+    expect(w.get('[data-testid="ec-ref-pending"]').text()).toContain('尚未关联')
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(bodyOf()?.systems?.[0]).toEqual({
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 9,
+    })
+    // 保存成功 → 回填、横幅撤掉(再进编辑态也不在 —— 引用块只在编辑态渲染,
+    // 收起时看不见不算数)
+    expect(w.find('[data-testid="ec-ref-pending"]').exists()).toBe(false)
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-ref-item-clerk"]').text()).toContain('merchant-sit')
+    expect(w.find('[data-testid="ec-ref-pending"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('提取时保存正在途:等保存落地(收尾重装表单)之后再把这一条切过去,不丢用户的选择(自评审整改)', async () => {
+    setupProject([DIRECT], [])
+    let release!: (v: ExecConfigRow) => void
+    ec.updateProjectExecConfig.mockImplementationOnce(
+      () => new Promise<ExecConfigRow>((res) => { release = res }))
+    combos.createAccountCombo.mockResolvedValue(EXTRACTED)
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-save"]').trigger('click')            // 保存:PATCH 在途
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledTimes(1)
+    await w.get('[data-testid="ec-extract"]').trigger('click')         // 在途时打开提取,提交(勾着「改为引用」)
+    await flushPromises()
+    tid('exc-confirm')?.click()
+    await flushPromises()
+    expect(combos.createAccountCombo).toHaveBeenCalledTimes(1)
+    release({ ...DIRECT, revision: 4 })                               // 保存落地:回填重装了表单
+    await flushPromises()
+    await enterEdit(w, 0)
+    expect(w.get('[data-testid="ec-node-ref-0"]').text()).toBe('引用「北京回归 · fin-service」')
+    expect(w.get('[data-testid="ec-ref-item-clerk"]').text()).toContain('merchant-sit')
+    expect(w.get('[data-testid="ec-ref-pending"]').text()).toContain('尚未关联')
+    w.unmount()
+  })
+
+  it('提取后保存失败:横幅留着(重试保存即关联);不勾「改为引用」只建组合', async () => {
+    setupProject([DIRECT], [])
+    ec.updateProjectExecConfig.mockRejectedValue(new ApiError(409, 'exec_config_revision_conflict', '冲突', { revision: 9 }))
+    combos.createAccountCombo.mockResolvedValue(EXTRACTED)
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-extract"]').trigger('click')
+    await flushPromises()
+    tid('exc-confirm')?.click()
+    await flushPromises()
+    await w.get('[data-testid="ec-save"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="ec-err"]').text()).toContain('其他会话修改')
+    expect(w.get('[data-testid="ec-ref-pending"]').text()).toContain('尚未关联')
+    w.unmount()
+
+    combos.createAccountCombo.mockClear()
+    const c = await mountRef()
+    await enterEdit(c, 0)
+    await c.get('[data-testid="ec-extract"]').trigger('click')
+    await flushPromises()
+    ;(tid('exc-switch') as HTMLInputElement | null)?.click()      // 不改为引用
+    tid('exc-confirm')?.click()
+    await flushPromises()
+    expect(combos.createAccountCombo).toHaveBeenCalledTimes(1)
+    expect(c.find('[data-testid="ec-node-ref-0"]').exists()).toBe(false)
+    expect(c.find('[data-testid="ec-part-0-0"]').exists()).toBe(true)
+    c.unmount()
+  })
+
+  it('提取:同名同内容 → 复用那一份(不建);清单重取后引用块认得它', async () => {
+    setupProject([DIRECT], [])
+    combos.probeComboContext.mockResolvedValue({ ...okCtx, nameExists: true, exactMatch: true, matchingComboId: 7 })
+    combos.listAccountCombos.mockReset()
+      .mockResolvedValueOnce([])                                     // 首取:没有
+      .mockResolvedValue([{ ...COMBO, entries: EXTRACTED.entries }])  // 提取后重取:有那一份
+    const w = await mountRef()
+    await enterEdit(w, 0)
+    await w.get('[data-testid="ec-extract"]').trigger('click')
+    await flushPromises()
+    tid('exc-confirm')?.click()
+    await flushPromises()
+    expect(combos.createAccountCombo).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="ec-node-ref-0"]').text()).toBe('引用「标准组」')
+    expect(w.get('[data-testid="ec-ref-pending"]').text()).toContain('尚未关联')
+    w.unmount()
+  })
+})
+
+describe('第四步第四片:矩阵预览(编辑器页签;台账 §3.181)', () => {
+  // 页面稿 P05 操作表「切换矩阵」:按「参与者 × 系统」看一份配置,格内一行一个基础服务;
+  // 它是配置的视图(映射层 = 当前草稿),点格子 / 补齐回编辑器。组件自己的用例在
+  // components/exec-configs/__tests__;这里钉视图这一层:页签、草稿即时、回编辑器与
+  // 补齐的三条路(服务在 / 不在 / 引用条目)、脏草稿与保存后重验、没有管理权、T05。
+  /** 主档:三个系统各一个基础服务(列 = 系统,与服务名不同,才看得出是按系统聚的) */
+  const MX_CATALOG: ServiceList = {
+    services: [
+      { name: 'fin-service', system: 'ERP', kind: 'plate', abbr: '', description: '',
+        inCatalog: true, createdAt: '', updatedAt: '' },
+      { name: 'crm', system: 'CRM', kind: 'plate', abbr: '', description: '',
+        inCatalog: true, createdAt: '', updatedAt: '' },
+      { name: 'wms', system: 'WMS', kind: 'plate', abbr: '', description: '',
+        inCatalog: true, createdAt: '', updatedAt: '' },
+    ],
+    unregistered: [], plateReachable: true,
+  }
+  const alias = (base: string, name: string): ServiceAliasRow => ({
+    aliasName: name, baseService: base, kind: 'plate', slot: name, envId: 1,
+    refMode: 'default', refUsername: null, display: '', createdAt: '', updatedAt: '',
+  })
+  const MX_ALIASES = [
+    alias('fin-service', 'merchant-b'), alias('fin-service', 'merchant-bj'),
+    alias('fin-service', 'merchant-c'), alias('fin-service', 'merchant-sit'),
+    alias('crm', 'admin'), alias('wms', 'keeper-a'),
+  ]
+  const COMBO: ParticipantComboRow = {
+    id: 7, projectId: 7, name: '标准组', description: '', isDefault: false, revision: 3,
+    kind: 'participant', system: 'ERP',
+    entries: [{ service: 'fin-service', participants: { maker: 'merchant-b', seller2: 'merchant-c', auditor: 'merchant-sit' } }],
+    referenceCount: 0, configReferenceCount: 1,
+  }
+  /** 两位销售员:maker(制单人)与 seller2(另一位销售员)—— 同角色、不同的参与者 */
+  const CFG: ExecConfigRow = {
+    id: 51, name: '订单回归', isDefault: false, revision: 3,
+    description: '原说明', tags: [], scope: 'project',
+    systems: [{
+      service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+      mode: 'reference', comboRef: 7, overrides: { maker: 'merchant-bj' },
+    }, {
+      service: 'crm', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { clerk: 'admin' },
+    }],
+    capabilities: { edit: true, delete: true, setDefault: true },
+  }
+  const PCTX = {
+    id: 7, kind: 'normal',
+    effectivePermissions: { 'exec_config.manage': true, 'credential.manage': true },
+  }
+  const mountRef = () => mountPage({ projectId: 7 })
+  const get = (w: Awaited<ReturnType<typeof mountPage>>, id: string) =>
+    w.get(`[data-testid="${id}"]`)
+  const val = (w: Awaited<ReturnType<typeof mountPage>>, id: string) =>
+    (get(w, id).element as HTMLInputElement).value
+  const pRow = (key: string, display: string, service: string, identity: string | null,
+                steps: number[], account?: string): PreviewParticipant => ({
+    key, display, service, label: `p-${key}-${service}`, identity, steps, hooks: [],
+    source: identity ? 'exec_config' : null,
+    account: account ? { id: 1, username: account, envId: 1, isDefault: true } : null,
+  })
+  const okPreview = (participants: PreviewParticipant[]): EffectiveConfigPreview => ({
+    env: { environmentId: 1, environmentSource: 'identities' },
+    services: {}, auths: {}, missingAuths: [], carry: {}, carryDefaults: {},
+    execConfigId: 51, execConfigSource: 'project', participants,
+  })
+
+  function setupMx(list: ExecConfigRow[] = [CFG], combosList: ParticipantComboRow[] = [COMBO]) {
+    setup(list)
+    ec.listProjectExecConfigs.mockReset().mockResolvedValue(list)
+    ec.updateProjectExecConfig.mockReset()
+    vi.mocked(projectsApi.getProjectContext).mockReset().mockResolvedValue(PCTX as never)
+    vi.mocked(credApi.listProjectCredentials).mockReset().mockResolvedValue({ items: [] } as never)
+    vi.mocked(scenApi.listProjectScenarios).mockReset()
+      .mockResolvedValue({ total: 1, items: [{ meta: { scenarioId: 'sc-p1', name: '订单全流程' } }] } as never)
+    combos.listAccountCombos.mockReset().mockResolvedValue(combosList)
+    vi.mocked(svcApi.listServices).mockResolvedValue(MX_CATALOG)
+    vi.mocked(aliasApi.listAliases).mockImplementation((params) => {
+      let items = MX_ALIASES
+      if (params?.base) items = items.filter((a) => a.baseService === params.base)
+      return Promise.resolve({ items, total: items.length, page: 1, pageSize: 200 })
+    })
+    previewMock.mockReset()
+  }
+  const bodyOf = () => ec.updateProjectExecConfig.mock.calls[0]?.[2]
+
+  beforeEach(() => {
+    vi.mocked(confirmAction).mockReset().mockResolvedValue(true)
+    setupMx()
+    ec.updateProjectExecConfig.mockResolvedValue({ ...CFG, revision: 4 })
+  })
+
+  it('页签「矩阵预览」排在「编辑配置」之后;进去是表 —— 列 = 系统、行 = 参与者,直接 / 继承 / 覆盖(引用条目按组合展开)', async () => {
+    const w = await mountRef()
+    expect(w.findAll('[data-testid="ec-tabs"] .tab').map((t) => t.attributes('data-testid')).slice(0, 2))
+      .toEqual(['ec-tab-edit', 'ec-tab-matrix'])
+    expect(w.find('[data-testid="ec-matrix"]').exists()).toBe(false)     // 没进去不渲染
+    await openTab(w, 'matrix')
+    expect(w.find('[data-testid="ec-mx-table"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ec-mx-col-ERP"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ec-mx-col-CRM"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ec-mx-col-WMS"]').exists()).toBe(false)  // 配置里没有 WMS
+    expect(w.findAll('[data-testid^="ec-mx-row-"]').map((r) => r.attributes('data-testid')))
+      .toEqual(['ec-mx-row-maker', 'ec-mx-row-seller2', 'ec-mx-row-auditor', 'ec-mx-row-clerk'])
+    expect(get(w, 'ec-mx-line-maker-fin-service-overridden').text()).toContain('merchant-bj')
+    expect(get(w, 'ec-mx-line-seller2-fin-service-inherited').text()).toContain('merchant-c')
+    expect(get(w, 'ec-mx-line-clerk-crm-direct').text()).toContain('admin')
+    expect(get(w, 'ec-mx-scenario').text()).toContain('订单全流程')
+    expect(previewMock).not.toHaveBeenCalled()                           // 没选场景不验
+    w.unmount()
+  })
+
+  it('草稿改了矩阵即时跟着变(不保存):在编辑页签加一条绑定,回矩阵就看到', async () => {
+    const w = await mountRef()
+    await enterEdit(w, 1)                     // crm 这一条
+    await get(w, 'ec-part-add-1').trigger('click')
+    await get(w, 'ec-part-key-1-1').setValue('boss')
+    await get(w, 'ec-part-target-1-1').setValue('admin')
+    await openTab(w, 'matrix')
+    expect(get(w, 'ec-mx-row-boss').text()).toContain('boss')
+    expect(get(w, 'ec-mx-line-boss-crm-direct').text()).toContain('admin')
+    expect(w.find('[data-testid="ec-mx-dirty"]').exists()).toBe(false)   // 没选验证场景,不说那句
+    expect(ec.updateProjectExecConfig).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('点映射行 = 回编辑页签那一条:收着的也展开,并进编辑态', async () => {
+    const w = await mountRef()
+    await get(w, 'ec-node-toggle-0').trigger('click')                      // 先把那一条收起
+    expect(w.find('[data-testid="ec-node-collapsed-0"]').exists()).toBe(true)
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-open-maker-fin-service').trigger('click')
+    await flushPromises()
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')
+    expect(w.find('[data-testid="ec-matrix"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-node-collapsed-0"]').exists()).toBe(false)   // 展开了
+    expect(get(w, 'ec-ref-item-maker').text()).toContain('merchant-b')     // 引用块开着
+    expect(w.find('[data-testid="ec-fix-hint"]').exists()).toBe(false)     // 只是去看,不留话
+    w.unmount()
+  })
+
+  it('补齐(服务在配置里):回编辑页签、那一条进编辑态、参与者键预填进一条新行、顶部留一句;选了条目保存就带上', async () => {
+    // 办事员那一行的服务键是别名式的(crm-admin):折回基础服务 crm,不另起一列
+    previewMock.mockResolvedValue(okPreview([
+      pRow('clerk', '办事员', 'crm-admin', 'admin', [1], 'u_clerk'),
+      pRow('boss', '主管', 'crm', null, [2]),
+    ]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(previewMock).toHaveBeenCalledWith({ scenarioId: 'sc-p1', execConfigId: 51 })
+    expect(get(w, 'ec-mx-count').text()).toBe('使用 2 项,共 4 项')
+    expect(w.find('[data-testid="ec-mx-col-crm-admin"]').exists()).toBe(false)
+    expect(get(w, 'ec-mx-cell-clerk-CRM').text()).toContain('账户 u_clerk')
+    await get(w, 'ec-mx-gapfix-boss-crm').trigger('click')
+    await flushPromises()
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')
+    expect(val(w, 'ec-part-key-1-1')).toBe('boss')                        // 预填了键
+    expect(get(w, 'ec-fix-hint').text()).toContain('参与者「boss」在服务 crm 上还没匹配')
+    expect(get(w, 'ec-fix-hint').text()).toContain('选一个身份条目')
+    // 回矩阵:选中的场景还在、自动重验;再点一次「补齐」不重复预填,话照留
+    await openTab(w, 'matrix')
+    expect(val(w, 'ec-mx-scenario')).toBe('sc-p1')
+    expect(get(w, 'ec-mx-gap-boss-crm').text()).toContain('主管')
+    await get(w, 'ec-mx-gapfix-boss-crm').trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-testid^="ec-part-key-1-"]')).toHaveLength(2)
+    expect(get(w, 'ec-fix-hint').text()).toContain('已经预填了参与者键')
+    await get(w, 'ec-part-target-1-1').setValue('admin')
+    // 选了条目还没保存:缺口还在(验证按已保存的内容),再点「补齐」改口说草稿里已经配了
+    await openTab(w, 'matrix')
+    expect(get(w, 'ec-mx-cell-boss-CRM').text()).toContain('草稿里已配,保存后生效')
+    await get(w, 'ec-mx-gapfix-boss-crm').trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-testid^="ec-part-key-1-"]')).toHaveLength(2)
+    expect(get(w, 'ec-fix-hint').text()).toContain('草稿里已经配了')
+    // 只是去看看另一格:上面留的那句话收掉
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-open-clerk-crm').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="ec-fix-hint"]').exists()).toBe(false)
+    expect(val(w, 'ec-part-target-1-1')).toBe('admin')                    // 填过的还在
+    await get(w, 'ec-save').trigger('click')
+    await flushPromises()
+    expect(bodyOf()?.systems?.[1]).toEqual({
+      service: 'crm', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { clerk: 'admin', boss: 'admin' },
+    })
+    w.unmount()
+  })
+
+  it('补齐(服务不在配置里):追加一个节点并选中该服务,再预填参与者键;保存后多了这一条', async () => {
+    previewMock.mockResolvedValue(okPreview([pRow('keeper', '仓管员', 'wms', null, [3])]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(get(w, 'ec-mx-col-WMS').text()).toContain('场景用到')           // 场景把系统带进来
+    await get(w, 'ec-mx-gapfix-keeper-wms').trigger('click')
+    await flushPromises()
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')
+    expect(w.findAll('[data-testid^="ec-node-edit-"]')).toHaveLength(3)   // 多了一个节点
+    expect(val(w, 'ec-sys-2')).toBe('wms')                                // 服务选上了
+    expect(val(w, 'ec-part-key-2-0')).toBe('keeper')
+    await get(w, 'ec-part-target-2-0').setValue('keeper-a')
+    await get(w, 'ec-save').trigger('click')
+    await flushPromises()
+    expect(bodyOf()?.systems?.[2]).toEqual({
+      service: 'wms', aliases: [], bindings: {}, carryOverrides: {},
+      participants: { keeper: 'keeper-a' },
+    })
+    w.unmount()
+  })
+
+  it('补齐落在引用条目上:不预填(覆盖只能针对组合里声明的参与者),留一句怎么办', async () => {
+    setupMx([{
+      ...CFG,
+      systems: [{
+        service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+        mode: 'reference', comboRef: 7,
+        overrides: { maker: 'merchant-bj', boss2: 'merchant-b' },
+      }],
+    }])
+    previewMock.mockResolvedValue(okPreview([
+      pRow('boss2', '主管', 'fin-service', null, [4]),
+    ]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    await get(w, 'ec-mx-fix-boss2-fin-service').trigger('click')
+    await flushPromises()
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')
+    expect(w.find('[data-testid="ec-ref-item-boss2"]').exists()).toBe(true)   // 引用块开着
+    expect(w.find('[data-testid="ec-part-add-0"]').exists()).toBe(false)     // 没有直接行可预填
+    expect(get(w, 'ec-fix-hint').text()).toContain('引用')
+    expect(get(w, 'ec-fix-hint').text()).toContain('boss2')
+    await get(w, 'ec-fix-hint-close').trigger('click')
+    expect(w.find('[data-testid="ec-fix-hint"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('草稿脏了矩阵顶部说清(验证按已保存的内容);保存之后自动重新验证', async () => {
+    previewMock.mockResolvedValue(okPreview([pRow('clerk', '办事员', 'crm', 'admin', [1])]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(get(w, 'ec-mx-count').text()).toBe('使用 1 项,共 4 项')
+    expect(w.find('[data-testid="ec-mx-dirty"]').exists()).toBe(false)
+    await enterMetaEdit(w)                   // 改说明 = 草稿脏了(与映射无关,也算)
+    await get(w, 'ec-desc').setValue('新说明')
+    expect(get(w, 'ec-mx-dirty').text()).toContain('已保存')
+    await get(w, 'ec-save').trigger('click')
+    await flushPromises()
+    expect(ec.updateProjectExecConfig).toHaveBeenCalledTimes(1)
+    expect(previewMock).toHaveBeenCalledTimes(2)                            // 保存后自动重验
+    expect(w.find('[data-testid="ec-mx-dirty"]').exists()).toBe(false)
+    expect(get(w, 'ec-mx-count').text()).toBe('使用 1 项,共 4 项')
+    w.unmount()
+  })
+
+  it('没有管理权:矩阵照看、缺口照样点名,但不给「补齐」;点不在配置里的格子不追加节点', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue({
+      id: 7, kind: 'normal',
+      effectivePermissions: { 'exec_config.manage': false, 'credential.manage': false },
+    } as never)
+    previewMock.mockResolvedValue(okPreview([pRow('keeper', '仓管员', 'wms', null, [3])]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    expect(get(w, 'ec-mx-table').text()).toContain('merchant-bj')          // 照看
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(get(w, 'ec-mx-gap-keeper-wms').text()).toContain('仓管员')       // 照样点名
+    expect(w.find('[data-testid="ec-mx-gapfix-keeper-wms"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ec-mx-fix-keeper-wms"]').exists()).toBe(false)
+    // 点配置里已有的服务:回编辑页签看那一条(只读态,不进编辑);节点没多
+    await get(w, 'ec-mx-open-maker-fin-service').trigger('click')
+    await flushPromises()
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')
+    expect(w.find('[data-testid="ec-node-ref-view-0"]').exists()).toBe(true)
+    expect(w.findAll('[data-testid^="ec-node-edit-"]')).toHaveLength(2)
+    w.unmount()
+  })
+
+  it('T05:两位销售员(同角色、不同参与者)各占一行、各是各的条目与账户;改其中一位,另一位不动', async () => {
+    previewMock.mockResolvedValue(okPreview([
+      pRow('maker', '制单人', 'fin-service', 'merchant-b', [2], 'u_b'),
+      pRow('seller2', '另一位销售员', 'fin-service', 'merchant-c', [3], 'u_c'),
+    ]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    // 各是各的:制单人是本配置的覆盖,另一位销售员继承
+    expect(w.find('[data-testid="ec-mx-row-maker"]').exists()).toBe(true)
+    expect(w.find('[data-testid="ec-mx-row-seller2"]').exists()).toBe(true)
+    expect(get(w, 'ec-mx-line-maker-fin-service-overridden').text()).toContain('merchant-bj')
+    expect(get(w, 'ec-mx-line-seller2-fin-service-inherited').text()).toContain('merchant-c')
+    // 在编辑器里改制单人(撤掉覆盖 = 恢复继承)
+    await openTab(w, 'edit')
+    await enterEdit(w, 0)
+    await get(w, 'ec-ref-restore-maker').trigger('click')
+    await openTab(w, 'matrix')
+    expect(w.find('[data-testid="ec-mx-line-maker-fin-service-overridden"]').exists()).toBe(false)
+    expect(get(w, 'ec-mx-line-maker-fin-service-inherited').text()).toContain('merchant-b')
+    expect(get(w, 'ec-mx-line-seller2-fin-service-inherited').text()).toContain('merchant-c')   // 没动
+    // 验证场景:两位各自解析到各自的条目与账户
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(get(w, 'ec-mx-part-maker-fin-service').text()).toContain('账户 u_b')
+    expect(get(w, 'ec-mx-part-seller2-fin-service').text()).toContain('账户 u_c')
+    expect(get(w, 'ec-mx-count').text()).toBe('使用 2 项,共 4 项')
+    expect(get(w, 'ec-mx-gaps-ok').text()).toContain('2 项都有匹配')
+    w.unmount()
+  })
+
+  it('换了一份配置:上一份选的验证场景不带过去', async () => {
+    setupMx([CFG, { ...CFG, id: 52, name: '另一份' }])
+    previewMock.mockResolvedValue(okPreview([pRow('clerk', '办事员', 'crm', 'admin', [1])]))
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(get(w, 'ec-mx-count').text()).toBe('使用 1 项,共 4 项')
+    await get(w, 'ec-list-row-52').trigger('click')
+    await flushPromises()
+    await openTab(w, 'matrix')
+    expect(val(w, 'ec-mx-scenario')).toBe('')
+    expect(w.find('[data-testid="ec-mx-count"]').exists()).toBe(false)
+    expect(get(w, 'ec-mx-pickme').text()).toContain('选一个验证场景')
+    expect(previewMock).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('配置里没有服务条目:矩阵是空态,指回「编辑配置」', async () => {
+    setupMx([{ ...CFG, systems: [] }])
+    const w = await mountRef()
+    await openTab(w, 'matrix')
+    expect(get(w, 'ec-mx-empty').text()).toContain('还没有服务条目')
+    await get(w, 'ec-mx-to-edit').trigger('click')
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')
+    w.unmount()
+  })
+
+  it('个人页也有矩阵预览(没有可选的验证场景时下拉禁用并说明)', async () => {
+    // 个人配置不能引用组合:这里用直接配置的条目
+    setup([{
+      ...CFG, scope: 'user', capabilities: undefined,
+      systems: [
+        { service: 'fin-service', aliases: [], bindings: {}, carryOverrides: {},
+          participants: { maker: 'merchant-b' } },
+        { service: 'crm', aliases: [], bindings: {}, carryOverrides: {},
+          participants: { clerk: 'admin' } },
+      ],
+    }])
+    const w = await mountPage()
+    await openTab(w, 'matrix')
+    expect(get(w, 'ec-mx-table').text()).toContain('merchant-b')
+    expect((get(w, 'ec-mx-scenario').element as HTMLSelectElement).disabled).toBe(true)
+    expect(get(w, 'ec-mx-scenario').text()).toContain('没有可选的验证场景')
+    w.unmount()
+  })
+
+  // ── 链接带页签(第四步收尾;台账 §3.182):P04 影响块的「矩阵预览 ↗」直达这一页签 ──
+  it('链接带 tab=matrix:打开即落到矩阵预览页签;没带照旧落编辑页签', async () => {
+    const w = await mountPage({ projectId: 7, configId: 51, tab: 'matrix' })
+    expect(get(w, 'ec-tab-matrix').classes()).toContain('on')
+    expect(get(w, 'ec-tab-edit').classes()).not.toContain('on')
+    expect(w.find('[data-testid="ec-matrix"]').exists()).toBe(true)
+    w.unmount()
+    w.unmount()
+    const e = await mountPage({ projectId: 7, configId: 51 })
+    expect(get(e, 'ec-tab-edit').classes()).toContain('on')
+    expect(e.find('[data-testid="ec-matrix"]').exists()).toBe(false)
+    e.unmount()
+  })
+
+  it('链接的页签只管「打开时落到哪」:之后在左栏点别的配置照旧回编辑页签;地址栏换页签 / 换行才再落过去', async () => {
+    setupMx([CFG, { ...CFG, id: 52, name: '另一份' }, { ...CFG, id: 53, name: '第三份' }])
+    const w = await mountPage({ projectId: 7, configId: 51, tab: 'matrix' })
+    expect(get(w, 'ec-tab-matrix').classes()).toContain('on')
+    await w.setProps({ configId: 52, tab: 'readiness' })             // 地址栏换成另一行并带页签
+    await flushPromises()
+    expect(get(w, 'ec-list-row-52').classes()).toContain('on')       // 选它
+    expect(get(w, 'ec-tab-readiness').classes()).toContain('on')     // 并落过去
+    await get(w, 'ec-list-row-51').trigger('click')                  // 左栏点另一份(地址不变)
+    await flushPromises()
+    expect(get(w, 'ec-list-row-51').classes()).toContain('on')
+    expect(get(w, 'ec-tab-edit').classes()).toContain('on')          // 照旧回编辑页签,不被链接的页签带走
+    await w.setProps({ tab: 'matrix' })                              // 地址栏只换页签
+    await flushPromises()
+    expect(get(w, 'ec-tab-matrix').classes()).toContain('on')        // 落到当前选中的这一行的那个页签
+    await w.setProps({ configId: 53 })                               // 换行、页签不变:新的一行也落到那个页签
+    await flushPromises()
+    expect(get(w, 'ec-list-row-53').classes()).toContain('on')
+    expect(get(w, 'ec-tab-matrix').classes()).toContain('on')
+    w.unmount()
+  }),
+
+  it('停在新建(没有选中的行)时地址栏换页签:不落过去 —— 那几个页签要有选中的行才渲染(自评审整改)', async () => {
+    setupMx([CFG, { ...CFG, id: 52, name: '另一份' }])
+    const w = await mountPage({ projectId: 7, configId: 51, tab: 'matrix' })
+    expect(get(w, 'ec-tab-matrix').classes()).toContain('on')
+    await get(w, 'ec-new').trigger('click')                            // 新建:回到编辑页签的空草稿(新建态没有页签条)
+    await flushPromises()
+    expect(w.find('[data-testid="ec-edit-gate"]').exists()).toBe(true)
+    expect((get(w, 'ec-name').element as HTMLInputElement).value).toBe('')
+    await w.setProps({ tab: 'readiness' })                             // 地址栏 / 前进后退只换了页签,configId 没变
+    await flushPromises()
+    expect(w.find('[data-testid="ec-edit-gate"]').exists()).toBe(true)   // 还停在新建的编辑面上,主区不空
+    expect((get(w, 'ec-name').element as HTMLInputElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('引用的组合在别处改了(窗口回到可见、清单带新修订):矩阵里选中的场景自动重验(自评审整改)', async () => {
+    previewMock.mockResolvedValue(okPreview([]))
+    const w = await mountPage({ projectId: 7, configId: 51, tab: 'matrix' })
+    await get(w, 'ec-mx-scenario').setValue('sc-p1')
+    await flushPromises()
+    expect(previewMock).toHaveBeenCalledTimes(1)
+    combos.listAccountCombos.mockResolvedValue([{ ...COMBO, revision: 4 }])
+    document.dispatchEvent(new Event('visibilitychange'))           // 去别处改了组合回来
+    await flushPromises()
+    expect(previewMock).toHaveBeenCalledTimes(2)
+    expect(previewMock.mock.calls.at(-1)).toEqual([{ scenarioId: 'sc-p1', execConfigId: 51 }])
     w.unmount()
   })
 })

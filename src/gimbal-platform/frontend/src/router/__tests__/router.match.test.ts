@@ -97,21 +97,46 @@ describe('router — 共用编辑器的项目变体(页面稿 P05 第四步;台�
 
   it('?projectId=&configId= 是正整数 → 带过去(项目页「深度编辑」打开即落到那一行)', () => {
     const r = router.resolve('/profile/exec-configs?projectId=7&configId=2')
-    expect(propsFn()(r)).toEqual({ projectId: 7, configId: 2 })
+    expect(propsFn()(r)).toEqual({ projectId: 7, configId: 2, tab: null })
   })
 
   it('非正整数(缺省 / 0 / 负数 / 小数 / 非数字 / 重复参数)一律读作没带 → 个人配置面', () => {
     const fn = propsFn()
-    expect(fn(router.resolve('/profile/exec-configs'))).toEqual({ projectId: null, configId: null })
+    expect(fn(router.resolve('/profile/exec-configs'))).toEqual({ projectId: null, configId: null, tab: null })
     for (const bad of ['0', '-3', '2.5', 'abc', '']) {
       expect(fn(router.resolve(`/profile/exec-configs?projectId=${bad}&configId=${bad}`)))
-        .toEqual({ projectId: null, configId: null })
+        .toEqual({ projectId: null, configId: null, tab: null })
     }
     // 只带 projectId(没带 configId):项目变体,回落首行
     expect(fn(router.resolve('/profile/exec-configs?projectId=7')))
-      .toEqual({ projectId: 7, configId: null })
+      .toEqual({ projectId: 7, configId: null, tab: null })
     // 重复参数是数组:同样读作没带,不取第一个
     expect(fn(router.resolve('/profile/exec-configs?projectId=7&projectId=8&configId=2')))
-      .toEqual({ projectId: null, configId: 2 })
+      .toEqual({ projectId: null, configId: 2, tab: null })
+  })
+})
+
+describe('router — 共用编辑器的 ?tab=(第四步收尾;台账 §3.182)', () => {
+  const propsFn = (): PropsFn => {
+    const rec = router.resolve('/profile/exec-configs').matched.at(-1)
+    const p = rec?.props as unknown as PropsFn | Record<string, PropsFn>
+    return typeof p === 'function' ? p : p.default
+  }
+
+  it('?tab= 只认四个页签名 → 带过去(P04 影响块的「矩阵预览 ↗」带 tab=matrix)', () => {
+    for (const ok of ['edit', 'matrix', 'readiness', 'preview']) {
+      expect(propsFn()(router.resolve(`/profile/exec-configs?projectId=7&configId=2&tab=${ok}`)))
+        .toEqual({ projectId: 7, configId: 2, tab: ok })
+    }
+  })
+
+  it('缺省 / 不在四个里的 / 大小写不同的 / 重复参数(数组)一律读作没带 → null', () => {
+    const fn = propsFn()
+    expect(fn(router.resolve('/profile/exec-configs?projectId=7')).tab).toBeNull()
+    for (const bad of ['bogus', 'Matrix', 'matrix2', '']) {
+      expect(fn(router.resolve(`/profile/exec-configs?projectId=7&tab=${bad}`)).tab).toBeNull()
+    }
+    // 重复参数是数组:同样读作没带,不取第一个
+    expect(fn(router.resolve('/profile/exec-configs?projectId=7&tab=edit&tab=matrix')).tab).toBeNull()
   })
 })
