@@ -54,6 +54,9 @@ ERR_TOKEN_EXPIRED = "token_expired"                # 401
 ERR_TOKEN_INVALIDATED = "token_invalidated"        # 401
 ERR_RESOURCE_NOT_ALLOWED = "resource_not_allowed"  # 403 / 422
 ERR_ADHOC_PERSONAL_ONLY = "adhoc_personal_token_only"  # 403
+#: 第五步 5-1(Q07):这枚令牌没有被授予临时调用(项目令牌缺省不授予;
+#: ``access_tokens.allow_adhoc``)—— 403。JWT 面照旧 ``adhoc_personal_token_only``
+ERR_ADHOC_NOT_GRANTED = "adhoc_not_granted"        # 403
 ERR_REGENERATE_REQUIRED = "regenerate_required"    # 409
 ERR_TOKEN_LIMIT_REACHED = "token_limit_reached"    # 409
 ERR_TOKEN_REVOKED = "token_revoked"                # 409

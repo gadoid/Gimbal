@@ -57,12 +57,13 @@ _MAX_BATCH = 20
 DEFAULT_SCHEME_ID = "default"
 
 #: 令牌面不得携带的预检入参(与派发面 runs._INBOUND_FORBIDDEN_FIELDS 的
-#: 对应三项同义):属性名 → 对外字段名。第三项(请求级的临时调整,第三步
-#: 第三片)给了就拒 —— 包括空列表,与前两项「给了就只认它」同一个判法
+#: 对应项同义):属性名 → 对外字段名。「给了就只认它」的两项 —— 临时绑定、
+#: 凭证来源由服务端按方案 / 令牌定。请求级的临时调整(participantOverrides)
+#: 自第五步 5-1(Q06,2026-12-28)起对令牌面开放:与发起、预览同一份解析,
+#: 结论就是令牌发起会得到的那个;令牌范围按调整后的最终身份比。
 _INBOUND_CONTEXT_FIELDS = (
     ("service_bindings", "serviceBindings"),
     ("credential_source", "credentialSource"),
-    ("participant_overrides", "participantOverrides"),
 )
 
 # ── 预检硬门(redesign §8.5)────────────────────────
@@ -112,7 +113,8 @@ class PrecheckItem(BaseModel):
         default=None, alias="credentialSource")
     # 请求级的临时调整(第三步第三片,Q05):与发起请求同一个字段、同一次
     # 解析 —— 预检认了它,结论才是带着这份调整发起会得到的那一个。缺省
-    # None = 没有。令牌面不得携带(与派发同码 422 拒收)。
+    # None = 没有。令牌面同款(第五步 5-1,Q06):令牌范围预检按调整后的
+    # 最终身份比。
     participant_overrides: list[ParticipantOverride] | None = Field(
         default=None, alias="participantOverrides")
     # 方案版本校验(2026-12-16 第五份评审):调用方看到的方案 revision。
@@ -292,9 +294,10 @@ async def precheck_run(
         if token is None or not at_svc.can_manage(user, token):
             token = None      # 不可管理 = 当作没传(不带范围预检,不 404 连坐;
                               # §5.3:JWT 只能预检自己可管理的令牌)
-    # 令牌面拒收入站的生效上下文(与派发面 _reject_inbound_recipe 同码):
+    # 令牌面拒收临时的绑定与凭证来源(与派发面 _reject_inbound_recipe 同码):
     # 令牌执行时绑定由服务端按方案读取、凭证恒走令牌范围,预检若认了
-    # 请求里的临时绑定 / 凭证来源,结论就不是令牌发起会得到的那一个。
+    # 请求里的这两样,结论就不是令牌发起会得到的那一个。请求级的临时调整
+    # 不在其中(第五步 5-1,Q06):发起面同样认它。
     if token is not None:
         for item in items:
             offenders = [label for attr, label in _INBOUND_CONTEXT_FIELDS
@@ -481,7 +484,7 @@ async def _precheck_one(
 
     ctx, early = await _resolve_context_for_precheck(
         db, scen, item, scheme=scheme, payload=payload, user_id=user_id,
-        resolve_exec_cfg=resolve_exec_cfg)
+        resolve_exec_cfg=resolve_exec_cfg, token=token)
     if early is not None:
         return early
     # Q04:生效配置回传(哪一行、由谁定)—— 早退的结论(配置不可加载等)
@@ -647,7 +650,7 @@ async def _load_scheme_for_precheck(
 async def _resolve_context_for_precheck(
     db: AsyncSession, scen: ComposerScenario, item: PrecheckItem, *,
     scheme: Any | None, payload: dict[str, Any], user_id: int | None,
-    resolve_exec_cfg: bool,
+    resolve_exec_cfg: bool, token: Any | None = None,
 ) -> tuple[Any | None, PrecheckResult | None]:
     """生效执行上下文(execution_context 单源):绑定 / 换用 / 圈定 / 标签 /
     凭证池与派发、生效预览取的是同一份,「先方案与组合绑定、再取配置、
@@ -658,7 +661,12 @@ async def _resolve_context_for_precheck(
     返回 ``(ctx, early)``。配置不可加载按「配置」报(execConfigError),
     不按「无配置」口径继续 —— 否则对派发必拒的条目给出可跑结论;别名
     失效 / 组合缺失 / 参与者撞名、绑定失效、缺口、临时调整不合法都是派发
-    会拒的,``early`` 里带同一个码,其余检查不进行。"""
+    会拒的,``early`` 里带同一个码,其余检查不进行。
+
+    ``token`` = 这一条按哪枚令牌的范围预检(令牌路径 = 当前令牌;JWT 带
+    ``?tokenId`` = 那一枚;None = 不按令牌):是项目令牌时执行配置按派发
+    面同一口径解析 —— 目标项目 = 令牌所属项目、只认项目行(负责人本人的
+    个人行同样 ``execConfigError``),结论才是这枚令牌发起会得到的那一个。"""
     from ..schemas.scenario_composer import scrub_retired_bindings
     from ..services.execution_context import (
         CONTEXT_ERRORS,
@@ -688,7 +696,13 @@ async def _resolve_context_for_precheck(
             participant_overrides=(
                 [o.model_dump() for o in item.participant_overrides]
                 if item.participant_overrides else None),
-            exec_choice_sink=chosen)
+            exec_choice_sink=chosen,
+            exec_choice_project_id=(
+                token.project_id
+                if token is not None and getattr(token, "kind", None) == "project"
+                else None),
+            project_token=(token is not None
+                           and getattr(token, "kind", None) == "project"))
     except CONTEXT_ERRORS as e:
         # 码 / 话 / 明细只有一处(execution_context.context_error_of,台账
         # §3.159);预检面自己只定「进哪个槽」:配置行用不了进 execConfigError

@@ -122,8 +122,12 @@ async def mk_token(
     days: int = 30, revoked=False, invalidated=False,
     invalidate_reason: str = "password", scope_aliases=(), scope_auths=(),
     callback_url: str | None = None, callback_secret: str | None = None,
+    allow_adhoc: bool | None = None,
 ) -> "tuple[int, str]":
-    """直插一张令牌 + 范围行,返回 (id, 明文)。"""
+    """直插一张令牌 + 范围行,返回 (id, 明文)。
+
+    ``allow_adhoc`` 缺省与签发面同口径(第五步 5-1 Q07):个人令牌 True
+    (签发即授予临时调用)、项目令牌 False(须显式授予)。"""
     plaintext = at_svc.generate_plaintext()
     now = datetime.now(UTC)
     if principal_id is None:
@@ -140,7 +144,9 @@ async def mk_token(
             callback_url=callback_url,
             callback_secret=(
                 at_svc.encrypt_secret(callback_secret)
-                if callback_secret else None))
+                if callback_secret else None),
+            allow_adhoc=(kind == at_svc.PERSONAL_KIND
+                         if allow_adhoc is None else allow_adhoc))
         s.add(tok)
         await s.flush()
         for alias in scope_aliases:

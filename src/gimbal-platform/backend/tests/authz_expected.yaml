@@ -188,6 +188,7 @@ row_rules:
     rescope:      {bound: token.manage,         row: [fact, unrevoked]}
     setCallback:  {bound: token.manage,         row: [fact, unrevoked]}
     rotateSecret: {bound: token.manage,         row: [fact, unrevoked]}
+    setAdhoc:     {bound: token.manage,         row: [fact, unrevoked]}
     rebind:       {bound: token.manage,         row: [fact, unrevoked]}
     revoke:       {bound: token.revoke,         row: [fact, unrevoked]}
     accept:       {bound: token.hold,           row: [and, [fact, pending_holder_self], [fact, unrevoked]]}

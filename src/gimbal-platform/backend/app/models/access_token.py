@@ -32,8 +32,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger, CheckConstraint, ForeignKey, Index, Integer, String, Text,
-    func,
+    BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String,
+    Text, false, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -76,6 +76,13 @@ class AccessToken(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     kind: Mapped[str] = mapped_column(String(16), default="personal")
     name: Mapped[str] = mapped_column(String(64), default="")
+    # 第五步 5-1(Q07,2026-12-28 用户评审定):可否发起临时调用(Adhoc)。
+    # 迁移 0084 把存量个人令牌回填 true —— 临时调用自引入起只对个人令牌
+    # 开放,行为不变;项目令牌缺省 false,存量项目令牌不因此新增权限,
+    # 要显式授予(创建时勾选或事后开关,写审计)。闸在
+    # routers/runs._post_adhoc_run;项目令牌发起时恒用所属项目的凭证池
+    allow_adhoc: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false())
     # sha256(完整明文) —— 唯一;明文只在创建/重新生成响应里出现一次
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     # 'ab12…9f3c' 展示片段(随机部分前 4 + … + 后 4)

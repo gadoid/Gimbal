@@ -75,10 +75,12 @@ _INBOUND_FORBIDDEN_FIELDS = (
     # 选本人个人行或当前项目行,项目 Token 只能显式选令牌所属项目的
     # 行(派发面 _resolve_dispatch_exec_cfg fail-closed 校验);故
     # execConfigId 不再列入令牌禁带清单。
-    # 第三步第三片(Q05 / Q06):请求级的临时调整只对 JWT 手动发起开放 ——
-    # 令牌面只带执行配置;预检若认了请求里的调整,结论就不是令牌发起会
-    # 得到的那一个(run_precheck._INBOUND_CONTEXT_FIELDS 同一项)。
-    ("participant_overrides", "participantOverrides"),
+    # 第五步 5-1(Q06,2026-12-28 用户评审定):请求级的临时调整
+    # (participantOverrides)同样对令牌面开放 —— 标准 / RAW / 预检 / 预览
+    # 四处与 JWT 手动发起同一条解析、同一道门:并进参与者映射之后取用、
+    # 圈定、令牌范围比的都是调整后的最终身份(_token_slot_map 把它带进
+    # 换算表;范围外照 403 + inbound.denied 审计);随发起清除、不落配置。
+    # 编排图 / 临时调用携带仍是 409 participant_overrides_unsupported。
 )
 # runOptions 只开放 stepTo(截断执行,无地址/凭证语义);其余键任何
 # 非缺省值都拒 —— 尤其 nRuns/parallel(资源面)与 debug(强制 server 链)。
@@ -316,7 +318,15 @@ async def _token_slot_map(db, user_id: int, scen, body, principal, *,
             exec_choice_project_id=(
                 getattr(_tok, "project_id", None)
                 if getattr(_tok, "kind", None) == "project" else None),
-            credential_source=getattr(body, "credential_source", None))
+            # 项目令牌的配置只认项目行(第五步 5-1 收紧):负责人本人的个人行
+            # 同样装不到 —— 在这里降级成空表,派发段以 404 拒
+            project_token=getattr(_tok, "kind", None) == "project",
+            credential_source=getattr(body, "credential_source", None),
+            # 请求级的临时调整(第五步 5-1,Q06):令牌面与 JWT 面同一份解析 ——
+            # 调整并进映射之后再折,范围比对的是调整后的最终身份
+            participant_overrides=(
+                [o.model_dump() for o in body.participant_overrides]
+                if getattr(body, "participant_overrides", None) else None))
     except (ExecConfigNotFound, BindingAliasInvalid, ComboMissing,
             ExecConfigComboUnusable):
         # 这四类在这里降级成空表(派发段按自己的口径收口,这里不抢先报)——
@@ -382,15 +392,28 @@ async def _post_adhoc_run(
     prepare_adhoc` → :func:`run_dispatcher.dispatch_target`(source_type='ad_hoc',
     占位 id)。全部校验在建执行行之前,不通过即 4xx。
 
-    v4:临时调用仅**个人令牌**(§3.1 ④ / D20);平台令牌与 JWT 均 403
-    ``adhoc_personal_token_only``。"""
+    发起身份:v4 §3.1 ④ / D20 只对**个人令牌**;第五步 5-1(Q07,2026-12-28
+    用户评审定)起闸改按 ``access_tokens.allow_adhoc`` —— 个人令牌签发即
+    授予(存量由迁移 0084 回填,行为不变),**项目令牌缺省不授予**,须项目
+    管理员显式开启;未授予 403 ``adhoc_not_granted``。JWT 仍 403
+    ``adhoc_personal_token_only``。
+
+    项目令牌发起:恒用所属项目的凭证池(服务端写点,与库场景同款)、执行
+    配置只认该项目的行、执行属主 = 负责人;执行记录**不归属项目**(临时调用
+    没有场景,与个人令牌同形)。"""
     from ..services import adhoc_run, plate_client, run_prepare
 
-    if not principal.is_token or principal.token.kind != at.PERSONAL_KIND:
+    if not principal.is_token:
         raise HTTPException(
             status_code=403,
             detail={"code": at.ERR_ADHOC_PERSONAL_ONLY,
                     "message": "临时调用只对个人访问令牌开放"})
+    if not principal.token.allow_adhoc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": at.ERR_ADHOC_NOT_GRANTED,
+                    "message": "该令牌未获授予临时调用(项目令牌须由项目管理员"
+                               "在令牌管理里开启)"})
     # §三:除 steps / release / clientRef / callbackPath 外的配方字段一律拒
     offenders = adhoc_run.recipe_fields_present(body)
     if offenders:
@@ -402,10 +425,17 @@ async def _post_adhoc_run(
                            "方案/runOptions 语义): " + "、".join(offenders),
                 "fields": offenders,
             })
+    # 项目令牌恒用所属项目的凭证池(M3;credentialSource 已被 M1 配方禁令
+    # 拒 → 这里是服务端唯一写点)。身份与账户只在项目池解析、执行配置只认
+    # 该项目的行(adhoc_run.prepare_adhoc 带项目参数)
+    _adhoc_pid = principal.project_id
+    if _adhoc_pid is not None:
+        body.credential_source = "project"
     run_id = run_dispatcher.new_run_id()   # 占位 id 先于派发用到
     try:
         payload, _slot_map = await adhoc_run.prepare_adhoc(
-            db, body, run_id=run_id, user_id=principal.user.id)
+            db, body, run_id=run_id, user_id=principal.user.id,
+            project_id=_adhoc_pid)
     except adhoc_run.AdhocRejected as e:
         raise HTTPException(
             status_code=e.status,
@@ -656,6 +686,9 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
             exec_config_id=req_exec, exec_config_mode=exec_mode,
             credential_source=cred_src,
             exec_choice_project_id=principal.project_id,
+            # 项目令牌的配置只认项目行(第五步 5-1 收紧):预览 / 预检与派发
+            # 同一个答案(配置行用不了 404)
+            project_token=principal.project_id is not None,
             participant_overrides=req_overrides)
     except CONTEXT_ERRORS as e:
         # 领域错误的码 / 状态 / 话 / 明细只有一处(execution_context.
@@ -671,20 +704,14 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
 def _preview_participant_overrides(principal: Principal,
                                    body: dict) -> list[dict] | None:
     """预览 body 里的 ``participantOverrides`` → 解析入口要的那一份
-    (``[{key, service, identity}]``;None = 没带)。令牌面带了 422
-    ``inbound_field_not_allowed``(与派发、预检同一道禁令 —— 预检若不认,
-    「先预览再发起」两步看到的就不是同一份);形状不对 422
-    ``participant_override_invalid``(手写 dict 入口,与 serviceBindings
-    同款 fail-fast,不留到解析里 AttributeError)。"""
+    (``[{key, service, identity}]``;None = 没带)。令牌面与 JWT 面同款
+    (第五步 5-1,Q06):预览、预检、发起认同一份调整,「先预览再发起」
+    两步看到的才是同一份;形状不对 422 ``participant_override_invalid``
+    (手写 dict 入口,与 serviceBindings 同款 fail-fast,不留到解析里
+    AttributeError)。"""
     raw = body.get("participantOverrides")
     if raw is None:
         return None
-    if principal.is_token:
-        raise HTTPException(422, detail={
-            "code": "inbound_field_not_allowed",
-            "message": "令牌调用不能携带执行配方,以下字段由服务端按"
-                       "运行方案读取: participantOverrides",
-            "fields": ["participantOverrides"]})
     if not isinstance(raw, list):
         raise HTTPException(422, detail={
             "code": "participant_override_invalid",
@@ -891,7 +918,7 @@ async def preview_effective_config(
     绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。
     ``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整
     ``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;
-    令牌面不得携带(422),不合法 409 ``participant_override_invalid``。
+    令牌面同款(第五步 5-1,Q06),不合法 409 ``participant_override_invalid``。
     解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、
     预检同码同明细。
     执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。

@@ -11,6 +11,10 @@ plate 定义、别名表、环境版本线补。校验全部在派发前完成(�
 
 干跑 convert 的结果不缓存进执行:执行期按正常链路再 convert 一次,
 「派发前校验」与「执行」走同一代码路径,不分叉。
+
+发起身份(第五步 5-1,Q07):个人令牌照旧;**项目令牌**经显式授予
+(``access_tokens.allow_adhoc``)也可发起 —— ``prepare_adhoc`` 带
+``project_id``,身份条目与账户只在项目池取用、执行配置只认该项目的行。
 """
 from __future__ import annotations
 
@@ -303,11 +307,14 @@ def check_frozen_addresses(services: list[str], resolved: dict) -> None:
 
 
 async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
-                         services: list[str]) -> dict[str, str]:
+                         services: list[str], *,
+                         project_id: int | None = None) -> dict[str, str]:
     """执行配置绑定的取用换条目映射({声明条目: 换用条目})。
 
-    临时调用无项目:显式只能选发起主体本人的个人行(派发段
-    ``_resolve_dispatch_exec_cfg`` 同口径);解析失败 404
+    个人令牌(临时调用无项目):显式只能选发起主体本人的个人行(派发段
+    ``_resolve_dispatch_exec_cfg`` 同口径);**项目令牌**(``project_id``
+    = 令牌所属项目,第五步 5-1 Q07):显式只认该项目的项目行 —— 负责人
+    自己的个人行同样 404(执行配置钉本项目,不回落个人行)。解析失败 404
     ``exec_config_not_found``,码与状态同派发面。步骤的 ``call.service``
     即条目名(``build_adhoc_payload`` 同形),换用表按它查。
 
@@ -327,7 +334,11 @@ async def _exec_slot_map(db: AsyncSession, req: Any, user_id: int,
     if config_id is None:
         return {}
     try:
-        cfg = await load_choice(db, user_id, None, config_id)
+        cfg = await load_choice(db, user_id, project_id, config_id)
+        if cfg is not None and project_id is not None \
+                and cfg.scope != "project":
+            # 负责人本人的个人行:行解析对「本人」放行,项目令牌这里收紧
+            raise ExecConfigNotFound(config_id)
     except ExecConfigNotFound as e:
         shape = context_error_of(e)
         raise AdhocRejected(
@@ -441,7 +452,8 @@ def display_name(steps: list[dict]) -> str:
 
 
 async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
-                        user_id: int) -> tuple[dict, dict[str, str]]:
+                        user_id: int,
+                        project_id: int | None = None) -> tuple[dict, dict[str, str]]:
     """§四 2–6 + §五:返回 (构造好、已干跑 convert 通过的容器 payload,
     执行配置换用表 ``{声明条目: 换用条目}``)。
 
@@ -449,7 +461,18 @@ async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
     配置不在 404、换用目标失效 409)或 ``plate_client.PlateUnavailableError``
     (路由 503)。换用表一并返回(2026-12-17 第八份评审):路由层的令牌
     范围比对与派发核对用的就是校验链这一份,不再各读一次配置。
-    """
+
+    ``project_id``(第五步 5-1,Q07):**项目令牌**发起时 = 令牌所属项目 ——
+    身份条目与账户**只在项目池**取用,不回落负责人的个人池(T14);执行
+    配置只认该项目的行(``_exec_slot_map``)。个人令牌不传(无项目归属)。
+    负责人已不是该项目成员 → 409 ``credential_source_invalid``(与库场景
+    派发面的凭证来源门同码)。"""
+    if project_id is not None:
+        from .zone import can_use_project_credentials
+        if not await can_use_project_credentials(db, user_id, project_id):
+            raise AdhocRejected(
+                "credential_source_invalid",
+                "项目凭证只能用于你所在普通项目的场景", status=409)
     steps = req.steps
     check_structure(steps, req.release)
     steps = [dict(st) for st in steps]
@@ -463,26 +486,30 @@ async def prepare_adhoc(db: AsyncSession, req: Any, *, run_id: str,
     # 执行配置换用先于地址 / 版本 / 取用三项校验:换用后的条目才是实际
     # 取用的身份(派发段 _resolve_slot_and_circled 同一折叠)。按声明条目
     # 判,版本线会随声明条目的标签算,地址与账户也不按最终身份校验。
-    slot_map = await _exec_slot_map(db, req, user_id, services)
+    slot_map = await _exec_slot_map(db, req, user_id, services,
+                                    project_id=project_id)
     effective = [slot_map.get(n, n) for n in rows]
     # §8.2:标签 = 身份标签 > 平台默认(条目名;无项目归属)。地址落点与
     # 版本线用同一份环境(S3:此前各解析一次)
     env = await resolve_tag_env(db, effective)
     await check_addresses(db, services, env)
     meta_plate = await resolve_versions(db, steps, req.release, env=env)
-    # 身份条目须在本人个人池可取用(adhoc 无
-    # 项目归属)—— 此前缺账户静默漏到引擎层匿名调用;与场景派发
-    # identity_missing 硬门同口径(422 是 adhoc 的拒发通道)。排在
+    # 身份条目须在本次的凭证池可取用(个人令牌 = 本人个人池;项目令牌 =
+    # 项目池,两池互斥不混取)—— 此前缺账户静默漏到引擎层匿名调用;与场景
+    # 派发 identity_missing 硬门同口径(422 是 adhoc 的拒发通道)。排在
     # 结构/地址/版本校验之后(未种条目的存量用例先吃 adhoc_* 422)。
     # missing/ambiguous 分类报 —— 差集统一报
     # 「未登记」会把 account_ambiguous 误标,排障指向错误修复面。
+    _pool = ("项目凭证池未登记,请项目管理员在项目配置页登记"
+             if project_id is not None
+             else "你的个人凭证池未登记,请先在「凭证管理」登记")
     _picked, _missing_ids, _ambig_ids = await pick_bindings_full(
-        db, user_id, effective)
+        db, user_id, effective, cred_project_id=project_id)
     if _missing_ids:
         raise AdhocRejected(
             "identity_missing",
-            "以下身份条目在你的个人凭证池未登记,请先在「凭证管理」"
-            "登记后再发起临时调用:" + "、".join(_missing_ids),
+            "以下身份条目在" + _pool + "后再发起临时调用:"
+            + "、".join(_missing_ids),
             extra={"aliases": _missing_ids})
     if _ambig_ids:
         raise AdhocRejected(

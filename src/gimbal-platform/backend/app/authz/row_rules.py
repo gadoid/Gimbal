@@ -213,12 +213,14 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
     # (已吊销的行上这些动作都没有对象);「待接任本人」是行级管辖的资格本身。
     # 接任的上界必须是 token.hold(现任项目管理员),不能写成「待确认负责人
     # 本人」—— 后者是行事实,没有这一层上界,被邀请后遭降级的人也能接任。
+    # setAdhoc(第五步 5-1):临时调用授予开关,签发类同档。
     "project_token": {
         "renew":        RowRule("token.manage", fact("unrevoked")),
         "regenerate":   RowRule("token.manage", fact("unrevoked")),
         "rescope":      RowRule("token.manage", fact("unrevoked")),
         "setCallback":  RowRule("token.manage", fact("unrevoked")),
         "rotateSecret": RowRule("token.manage", fact("unrevoked")),
+        "setAdhoc":     RowRule("token.manage", fact("unrevoked")),
         "rebind":       RowRule("token.manage", fact("unrevoked")),
         "revoke":       RowRule("token.revoke", fact("unrevoked")),
         "accept":       RowRule("token.hold",

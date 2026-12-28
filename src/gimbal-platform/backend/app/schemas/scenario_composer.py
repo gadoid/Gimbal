@@ -542,8 +542,9 @@ class RunRequest(BaseModel):
     # 执行配置分层②(设计方案 §5):显式选定执行配置 —— 条目绑定换池
     # 取用、carry 覆盖区规则生效(项目区「默认不吃、显式吃」,决策 9)。
     # 缺省 None = 默认链(默认配置只吃私有区 carry;绑定不吃)。
-    # 令牌/编排/临时调用携带 → 409(不吃执行配置,同指纹不变量);
-    # 不属本人 → 404。
+    # 0072 起令牌与临时调用可携带(令牌只能显式选本人个人行或所属项目的
+    # 行;临时调用只能选发起主体本人的个人行);编排图携带 → 409
+    # exec_config_unsupported(单元自治);不属本人 → 404。
     exec_config_id: int | None = Field(default=None, ge=1,
                                        alias="execConfigId")
     # Q04(2026-12-22):执行配置的选取方式。"project_default" = 明确跟随
@@ -561,8 +562,9 @@ class RunRequest(BaseModel):
     # 请求级的临时调整(第三步第三片,Q05):[{key, service, identity}] ——
     # 场景声明的某个「参与者 × 服务」这一次用哪个身份条目,随发起清除、
     # 不改执行配置。并进参与者映射后与配置的映射走同一道门,派发时随
-    # 换算表冻结。缺省 None / 空 = 没有。JWT 手动发起专属:令牌携带 422
-    # inbound_field_not_allowed;编排图 / 临时调用携带 409
+    # 换算表冻结。缺省 None / 空 = 没有。JWT 手动发起与令牌面(标准 / RAW,
+    # 预检 / 预览 / 发起)同一条解析(第五步 5-1,Q06:令牌范围按调整后的
+    # 最终身份比);编排图 / 临时调用携带 409
     # participant_overrides_unsupported(入口统一给)。
     participant_overrides: list[ParticipantOverride] | None = Field(
         default=None, alias="participantOverrides")

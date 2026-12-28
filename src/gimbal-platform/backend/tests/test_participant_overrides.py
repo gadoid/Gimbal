@@ -14,14 +14,16 @@
   ``participant_override_conflict``,带两处来源与行位;按条目比,不按账户;
   旧模式(配置映射 + 行级覆盖)行为不变;
 * 执行上下文快照与 ``config_json`` 留档;重跑按首发换算表回放最终身份;
-* 令牌面禁带(Q06);编排图 / 临时调用携带即拒;
+* 令牌面(第五步 5-1,Q06,2026-12-28 定):标准 / RAW 的发起、预检、预览都
+  可带,与 JWT 面同一条解析,令牌范围按调整后的最终身份比;候选读面仍
+  是 JWT 专属;编排图 / 临时调用携带即拒;
 * 候选读面 ``GET /runs/participant-candidates``。
 """
 from __future__ import annotations
 
 import sqlalchemy as sa
 from app.core import db as db_module
-from app.models import AuthAccount, Environment, ServiceIdentity
+from app.models import AuditLog, AuthAccount, Environment, ServiceIdentity
 from app.routers.run_precheck import PrecheckResult, blocking_reasons
 from app.services import participants
 
@@ -37,6 +39,7 @@ from tests.test_participant_resolution import (
     LABEL,
     OTHER,
     _cfg_row,
+    _dispatch_error,
     _draft,
     _mk_config,
     _no_execution,
@@ -576,41 +579,196 @@ async def test_preview_rejects_malformed_overrides(
     assert r.status_code == 422, r.text
 
 
-# ── 令牌面与不支持的入口 ────────────────────────────────────────
+# ── 令牌面(第五步 5-1,Q06)与不支持的入口 ────────────────────────
 
 
-async def test_token_face_refuses_overrides(
-    client, plate_mock: PlateMock,  # noqa: F811
+_TOK_MAKER = "maker-entry"      # _token_fixture 的场景在 maker-entry 上声明 maker
+_TOK_OTHER = "other-entry"      # 同环境另一个条目:不在缺省令牌范围里
+
+
+def _tok_over(identity: str) -> list[dict]:
+    return [{"key": "maker", "service": _TOK_MAKER, "identity": identity}]
+
+
+async def test_token_face_accepts_overrides_on_all_three_faces(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
 ):
-    """令牌面只带执行配置(Q06):发起 / 预检 / 预检三处带了 participantOverrides
-    一律 422 inbound_field_not_allowed;候选读面是 JWT 专属(401)。"""
+    """Q06(2026-12-28 定):令牌面的标准调用可带 participantOverrides,发起 /
+    预检 / 预览与 JWT 面同一条解析 —— 令牌面没有映射(缺口)时本次临时指到
+    maker-entry:预检通过并回带调整明细、预览的参与者行是它、发起 201 且
+    引擎按它取用、换算表 / 快照 / config_json 记的都是它。候选读面仍是
+    JWT 专属(401)—— 令牌调用方自己报条目名。"""
+    plate_mock.behaviour = "echo"
     h, sid, scheme_id, _pid = await _token_fixture(client, "po_tok")
-    over = [{"key": "maker", "service": "maker-entry",
-             "identity": "maker-entry"}]
-    r = await client.post("/api/runs", headers=h, json=_run_payload(
-        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
-        participantOverrides=over))
-    assert r.status_code == 422, r.text
-    det = r.json()["detail"]
-    assert det["code"] == "inbound_field_not_allowed"
-    assert det["fields"] == ["participantOverrides"]
+    label = participants.label_for("maker", _TOK_MAKER)
+    over = _tok_over(_TOK_MAKER)
 
-    r = await client.post("/api/run/precheck", headers=h, json=[{
+    # 不带调整:缺口(令牌面没有映射)→ 预检未过、发起 409(旧行为不变)
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id})
+    assert out["schemeValid"] is False and out["participantGaps"], out
+
+    out = await _precheck_item(client, h, {
         "scenarioId": sid, "schemeId": scheme_id,
-        "participantOverrides": over}])
-    assert r.status_code == 422, r.text
-    assert r.json()["detail"]["fields"] == ["participantOverrides"]
+        "participantOverrides": over})
+    assert out["schemeValid"] is True, out
+    row = out["participantOverrides"][0]
+    assert (row["key"], row["service"], row["label"], row["identity"],
+            row["originalIdentity"]) == ("maker", _TOK_MAKER, label,
+                                         _TOK_MAKER, None)
 
     r = await client.post("/api/runs/preview", headers=h, json={
         "scenarioId": sid, "schemeId": scheme_id,
         "participantOverrides": over})
-    assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == "inbound_field_not_allowed"
+    assert r.status_code == 200, r.text
+    assert r.json()["participants"][0]["identity"] == _TOK_MAKER
 
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
+        participantOverrides=over))
+    assert r.status_code == 201, r.text
+    ex_id = r.json()["executionId"]
+    await _wait(lambda: len(cases) >= 1)
+    assert cases[0]["config"]["users"][label]["username"] == "po_tok-maker-entry"
+    await _wait_terminal(ex_id)
+    cfg = await _last_cfg()
+    assert cfg["execSlotMap"] == {label: _TOK_MAKER}
+    assert cfg["participantOverrides"][0]["identity"] == _TOK_MAKER
+    assert cfg["token"]["id"] is not None          # 令牌发起的追溯块照写
+    assert "credentialSource" not in cfg           # 个人池:键缺席(旧形状不变)
+    _job, snap = await _frozen(ex_id)
+    assert snap["slotMap"] == {label: _TOK_MAKER}
+
+    # 令牌调用方自己报条目名:候选读面不向令牌开放
     r = await client.get("/api/runs/participant-candidates", headers=h,
                          params={"scenarioId": sid, "key": "maker",
-                                 "service": "maker-entry"})
+                                 "service": _TOK_MAKER})
     assert r.status_code == 401, r.text
+
+
+async def test_token_face_scope_compares_the_overridden_identity(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """范围比对的是调整后的最终身份:本次临时指到 other-entry(条目与账户都
+    在,只是不在这枚令牌的范围里)→ 预检 scopeMissing 点名 other-entry、
+    schemeValid=False;发起 403 带 missing、写 inbound.denied 审计、不建执行。
+    不带调整仍是缺口 409(对照)。"""
+    h, sid, scheme_id, _pid = await _token_fixture(client, "po_tokscope")
+
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id,
+        "participantOverrides": _tok_over(_TOK_OTHER)})
+    assert out["schemeValid"] is False, out
+    assert out["scopeMissing"] == [{"kind": "auth", "name": _TOK_OTHER,
+                                    "deleted": False}]
+    assert out["participantGaps"] == []      # 缺口被调整补上了,拦的是范围
+
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
+        participantOverrides=_tok_over(_TOK_OTHER)))
+    assert r.status_code == 403, r.text
+    det = r.json()["detail"]
+    assert det["code"] == "resource_not_allowed"
+    assert det["missing"] == [{"kind": "auth", "name": _TOK_OTHER,
+                               "deleted": False}]
+    async with db_module.SessionLocal() as s:
+        denied = (await s.execute(sa.select(AuditLog).where(
+            AuditLog.action == "inbound.denied"))).scalars().all()
+    assert denied, "范围拒绝要写 inbound.denied 审计"
+    await _no_execution(sid)
+
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[]))
+    assert (status, det["code"]) == (409, "participant_unmapped")
+
+
+async def test_token_face_rejects_invalid_overrides(
+    client, plate_mock: PlateMock,  # noqa: F811
+):
+    """调整本身的四道核与 JWT 面同码:不是声明的「参与者 × 服务」→ 预检
+    contextError、发起 409 participant_override_invalid;形状不对 422
+    (pydantic)。都不建执行。"""
+    h, sid, scheme_id, _pid = await _token_fixture(client, "po_tokbad")
+
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id,
+        "participantOverrides": [
+            {"key": "ghost", "service": _TOK_MAKER, "identity": _TOK_MAKER}]})
+    assert out["schemeValid"] is False, out
+    assert out["contextError"]["code"] == "participant_override_invalid"
+
+    status, det = await _dispatch_error(client, h, _run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
+        participantOverrides=[
+            {"key": "ghost", "service": _TOK_MAKER, "identity": _TOK_MAKER}]))
+    assert (status, det["code"]) == (409, "participant_override_invalid")
+
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
+        participantOverrides=[{"key": "maker"}]))
+    assert r.status_code == 422, r.text
+    await _no_execution(sid)
+
+
+async def test_token_face_raw_accepts_overrides(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """RAW(``schemeId:"raw"``,零方案裸配方)同样可带调整:预检通过、发起 201,
+    换算表记的是调整后的条目;方案仍是零(不带方案组合、carry 关闭的既有
+    语义不变)。"""
+    plate_mock.behaviour = "echo"
+    h, sid, _scheme_id, _pid = await _token_fixture(client, "po_tokraw")
+    label = participants.label_for("maker", _TOK_MAKER)
+
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": "raw",
+        "participantOverrides": _tok_over(_TOK_MAKER)})
+    assert out["schemeValid"] is True, out
+
+    cases: list[dict] = []
+    _patch_launch_capture(monkeypatch, cases)
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId="raw", dataSetIds=[],
+        participantOverrides=_tok_over(_TOK_MAKER)))
+    assert r.status_code == 201, r.text
+    await _wait(lambda: len(cases) >= 1)
+    assert cases[0]["config"]["users"][label]["username"] == "po_tokraw-maker-entry"
+    await _wait_terminal(r.json()["executionId"])
+    cfg = await _last_cfg()
+    assert cfg["execSlotMap"] == {label: _TOK_MAKER}
+    assert cfg["schemeId"] == "raw"
+
+
+async def test_token_face_expected_resource_version_pairs_with_precheck(
+    client, plate_mock: PlateMock, monkeypatch,  # noqa: F811
+):
+    """版本核对与页面路径同一对字段(令牌面本就不在禁带清单里,这里钉住):
+    预检回的 resourceVersion 随发起带回 → 201;带一个对不上的 → 409
+    run_resources_changed,不建执行。"""
+    plate_mock.behaviour = "echo"
+    h, sid, scheme_id, _pid = await _token_fixture(client, "po_tokver")
+    over = _tok_over(_TOK_MAKER)
+    out = await _precheck_item(client, h, {
+        "scenarioId": sid, "schemeId": scheme_id,
+        "participantOverrides": over})
+    assert out["schemeValid"] is True, out
+    assert out["resourceVersion"], out
+
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
+        participantOverrides=over, expectedResourceVersion="stale-version"))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "run_resources_changed"
+    await _no_execution(sid)
+
+    await _capture_fanout(monkeypatch)
+    r = await client.post("/api/runs", headers=h, json=_run_payload(
+        scenarioId=sid, schemeId=scheme_id, dataSetIds=[],
+        participantOverrides=over,
+        expectedResourceVersion=out["resourceVersion"]))
+    assert r.status_code == 201, r.text
 
 
 async def test_graph_and_adhoc_refuse_overrides(

@@ -39,13 +39,13 @@ from tests.helpers import mk_normal_project, role_headers
 
 _A, _M = ProjectMember.ROLE_ADMIN, ProjectMember.ROLE_MEMBER
 _MANAGE = ("renew", "regenerate", "rescope", "setCallback", "rotateSecret",
-            "rebind")
+            "setAdhoc", "rebind")
 _EVERY = (*_MANAGE, "revoke", "accept", "decline")
 
 
 def _bits(manage: bool = False, *, revoke: bool = False, accept: bool = False,
           decline: bool = False) -> dict[str, bool]:
-    """九个位的期望值:六个签发类同真同假,吊销 / 接任 / 拒绝各算各的。"""
+    """十个位的期望值:七个签发类同真同假,吊销 / 接任 / 拒绝各算各的。"""
     return {**dict.fromkeys(_MANAGE, manage), "revoke": revoke,
             "accept": accept, "decline": decline}
 
@@ -123,8 +123,9 @@ async def test_a_live_token_shows_its_manage_bits_and_the_endpoints_agree(client
         "rescope": ("put", "scope", {"aliases": [], "authIds": []}),
         "setCallback": ("put", "callback", {"url": None}),
         "rotateSecret": ("post", "callback-secret/rotate", None),
+        "setAdhoc": ("put", "adhoc", {"allowed": True}),
     }
-    # 位为真 → 放行;五个动作做完位不变(都没有吊销它)
+    # 位为真 → 放行;六个动作做完位不变(都没有吊销它)
     for method, path, body in calls.values():
         r = await getattr(client, method)(f"{base}/{path}", headers=pad,
                                            json=body)
@@ -319,6 +320,7 @@ async def test_a_member_who_is_not_an_admin_sees_nothing_to_do(client):
         ("put", f"{base}/{tid}/scope", {"aliases": [], "authIds": []}),
         ("put", f"{base}/{tid}/callback", {"url": None}),
         ("post", f"{base}/{tid}/callback-secret/rotate", None),
+        ("put", f"{base}/{tid}/adhoc", {"allowed": True}),
         ("put", f"{base}/{tid}/holder", {"userId": 1}),
         ("delete", f"{base}/{tid}", None),
     )
@@ -352,6 +354,7 @@ _ENDPOINTS = {
     "put_project_token_scope": "rescope",
     "put_project_token_callback": "setCallback",
     "rotate_project_token_secret": "rotateSecret",
+    "put_project_token_adhoc": "setAdhoc",
     "rebind_holder": "rebind",
     "revoke_project_token": "revoke",
     "accept_holder": "accept",

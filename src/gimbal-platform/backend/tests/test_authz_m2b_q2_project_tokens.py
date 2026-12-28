@@ -454,3 +454,75 @@ class TestIntegrationRegistration:
         assert inst.holder_id == uid_b
         assert inst.credential_source == "project"
         assert inst.state == "idle"
+
+
+class TestExecConfigScope:
+    """第五步 5-1 收紧(2026-12-28 用户定):库场景面上项目令牌的执行配置
+    **只认令牌所属项目的行** —— 此前行解析对「负责人本人的个人行」放行,
+    负责人的个人配置(换用 / 圈定 / carry)会作用到项目池的执行上。"""
+
+    async def test_project_token_cannot_use_the_holders_personal_row(
+            self, client, plate_mock: PlateMock, monkeypatch):  # noqa: F811
+        from app.models import ComposerRunScheme, ExecConfig
+
+        plate_mock.behaviour = "echo"
+        h_a = await register_and_login(client, "q2_cfg", "pw123456")
+        pid = await _mk_project("q2-cfg", members={"q2_cfg": "admin"})
+        sid = "sc-q2cfg"
+        await _seed_project_scenario(client, h_a, pid, sid=sid)
+        cid = await _mk_project_credential(pid)
+        tid, plain = await _issue(client, h_a, pid, auth_ids=[cid])
+        hb = _bearer(plain)
+        uid = await _uid("q2_cfg")
+        mine = ExecConfig(principal_id=uid, name="我的", payload={"systems": []})
+        ours = ExecConfig(project_id=pid, name="本项目", payload={"systems": []})
+        async with db_module.SessionLocal() as db:
+            db.add_all([mine, ours])
+            await db.commit()
+            scheme_id = (await db.execute(sa.select(ComposerRunScheme.scheme_id).where(
+                ComposerRunScheme.scenario_id == sid,
+                ComposerRunScheme.is_default.is_(True)))).scalar_one()
+        cases: list[dict] = []
+        _patch_launch_capture(monkeypatch, cases)
+
+        # 显式选负责人本人的个人行:发起 404,预览同锁(与派发同一个答案)
+        body = {"scenarioId": sid, "execConfigId": mine.id}
+        r = await client.post("/api/runs", headers=hb, json=body)
+        assert (r.status_code, r.json()["detail"]["code"]) \
+            == (404, "exec_config_not_found"), r.text
+        r = await client.post("/api/runs/preview", headers=hb, json=body)
+        assert (r.status_code, r.json()["detail"]["code"]) \
+            == (404, "exec_config_not_found"), r.text
+        # 预检:令牌路径、JWT 按这枚令牌的范围(?tokenId)都报配置不可用 ——
+        # 结论才是这枚令牌发起会得到的那一个
+        item = {"scenarioId": sid, "schemeId": scheme_id, "execConfigId": mine.id}
+        r = await client.post("/api/run/precheck", headers=hb, json=[item])
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["execConfigError"]["code"] == "exec_config_not_found"
+        r = await client.post(f"/api/run/precheck?tokenId={tid}", headers=h_a,
+                              json=[item])
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["execConfigError"]["code"] == "exec_config_not_found"
+        # JWT 本人(不按令牌)照旧可用自己的个人行 —— JWT 面不变
+        r = await client.post("/api/run/precheck", headers=h_a, json=[item])
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["execConfigError"] is None
+        assert r.json()[0]["execConfigId"] == mine.id
+
+        # 本项目的行:照旧放行
+        r = await client.post("/api/runs", headers=hb,
+                              json={"scenarioId": sid, "execConfigId": ours.id})
+        assert r.status_code == 201, r.text
+
+        # 方案固定了负责人本人的个人行:项目令牌发起同样 404(固定失效不回落,
+        # 话指向方案)
+        async with db_module.SessionLocal() as db:
+            await db.execute(sa.update(ComposerRunScheme).where(
+                ComposerRunScheme.scenario_id == sid,
+                ComposerRunScheme.scheme_id == scheme_id)
+                .values(exec_config_id=mine.id))
+            await db.commit()
+        r = await client.post("/api/runs", headers=hb, json={"scenarioId": sid})
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "exec_config_not_found"
+        assert "方案固定" in r.json()["detail"]["message"]

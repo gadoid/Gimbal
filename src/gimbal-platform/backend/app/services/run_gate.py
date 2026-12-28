@@ -190,10 +190,28 @@ def _raise_account_errors(cls: dict, *, cred_project_id: int | None) -> None:
             {"aliases": cls["account_ambiguous"]})
 
 
+def _raise_not_circled(folded, circled) -> None:
+    """圈定即承诺(决策 1 §4,阶段 1):``circled`` = 生效执行配置行的圈定集
+    (非空才生效;None/空 = 未圈定,存量兼容跳过)。比对集 = 换用后取用集
+    (``folded``,含 slot 换用目标);差集非空 → 硬拦。全量硬门与临时调用的
+    取用门共用这一段。行级 @slot 绑定在派发侧同一码拦截
+    (门不见行引用)。"""
+    if not circled:
+        return
+    outside = sorted(set(folded) - set(circled))
+    if outside:
+        raise PrecheckGateError(
+            GATE_IDENTITY_NOT_CIRCLED,
+            "以下身份条目不在本次生效执行配置的圈定集内,请到执行配置"
+            "页「纳入」后重跑: " + "、".join(outside),
+            {"aliases": outside})
+
+
 async def precheck_pick_gate(
     db: AsyncSession, *, auth_aliases: list[str], user_id: int,
     slot_map: dict[str, str] | None = None,
     cred_project_id: int | None = None,
+    circled: "frozenset[str] | set[str] | list[str] | None" = None,
 ) -> dict:
     """取用门(临时调用的派发段用):只做身份 / 账户这一段,并交回**这一刻**的
     取用结果(``picked``,派发段冻结进执行上下文快照)。
@@ -202,15 +220,24 @@ async def precheck_pick_gate(
     取用),不走全量硬门;它的执行上下文同样在派发时冻结,而冻结要的是派发
     这一刻的取用 —— 校验链那一次在路由层、结果没有带回,两次之间账户可以
     变。这里按硬门同一套分类再取用一次:取用结果交给派发段;条目 / 账户在这个
-    窗口里解不到,按硬门同码拒(不带缺一份的取用结果出门)。登录口、圈定、
-    地址、标签这些只有全量硬门才判的项这里不判 —— 临时调用的拒发口径不变。
+    窗口里解不到,按硬门同码拒(不带缺一份的取用结果出门)。登录口、地址、
+    标签这些只有全量硬门才判的项这里不判。
+
+    ``circled`` = 这次生效执行配置行的圈定集(非空才生效),与硬门 ②b 同一道
+    差集、同码同明细(:func:`_raise_not_circled`)。第五步 5-1 起临时调用也判
+    (2026-12-28 用户定收紧):此前只记不判 —— 个人令牌显式选了带圈定集的
+    个人行、步骤用了圈外条目,快照里写着圈定、装载的却是圈外条目;项目令牌
+    按令牌所属项目的行(显式行 / 项目默认行)。
     """
+    from . import service_aliases as _sa
+
     cls = await _gate_classify_identities(
         db, auth_aliases=auth_aliases, user_id=user_id,
         cred_project_id=cred_project_id, slot_map=slot_map,
         login_required=())      # 登录口不在这一道判
     _raise_identity_missing(cls)
     _raise_account_errors(cls, cred_project_id=cred_project_id)
+    _raise_not_circled(_sa.fold_slot_names(auth_aliases, slot_map), circled)
     return {"authAliases": auth_aliases, "picked": cls["picked"]}
 
 
@@ -292,14 +319,7 @@ async def precheck_hard_gate(
     # 换用后取用集(folded,含 slot 换用目标);差集非空 → 硬拦。重跑按
     # 首发快照照查(调用方传入),单一规则不豁免;行级 @slot 绑定在派发
     # 侧同一码拦截(precheck_hard_gate 不见行引用)。
-    if circled:
-        _outside = sorted(set(folded) - set(circled))
-        if _outside:
-            raise PrecheckGateError(
-                GATE_IDENTITY_NOT_CIRCLED,
-                "以下身份条目不在本次生效执行配置的圈定集内,请到执行配置"
-                "页「纳入」后重跑: " + "、".join(_outside),
-                {"aliases": _outside})
+    _raise_not_circled(folded, circled)
     # ③ 地址
     unbound = await _gate_unbound_services(
         db, definition=definition, env=env)

@@ -684,6 +684,54 @@ async def test_adhoc_personal_config_only(client, plate_mock, adhoc_ready,  # no
     assert r.json()["detail"]["code"] == "exec_config_not_found"
 
 
+async def test_adhoc_circled_is_enforced_for_personal_tokens(
+    client, plate_mock, adhoc_ready, monkeypatch,  # noqa: F811
+):
+    """第五步 5-1 收紧(2026-12-28 用户定):个人令牌显式选了自己的个人行,
+    行的圈定集不含被调条目 → 409 identity_not_circled(与硬门同码同明细;
+    此前取用门只记不判 —— 快照写着圈定、装载的却是圈外条目);纳入后放行,
+    快照记圈定。"""
+    from .test_access_tokens import _user_id as _adhoc_uid
+    from .test_adhoc_run import SERVICE, SVC, _body, _patch_launch, _wait_terminal
+    from .test_execution_context_snapshot import _frozen
+
+    uid = await _adhoc_uid("ec_ad_u")
+    row = ExecConfig(principal_id=uid, name="圈定",
+                     payload={"systems": [{"service": SERVICE,
+                                           "aliases": ["ec-other"],
+                                           "bindings": {}}]})
+    async with db_module.SessionLocal() as db:
+        db.add(row)
+        await db.commit()
+    r = await client.post("/api/runs", headers=adhoc_ready,
+                          json={**_body(), "execConfigId": row.id})
+    assert r.status_code == 409, r.text
+    det = r.json()["detail"]
+    assert (det["code"], det["aliases"]) == ("identity_not_circled", [SVC])
+    assert await _adhoc_executions_count() == 0
+
+    async with db_module.SessionLocal() as db:
+        cfg = await db.get(ExecConfig, row.id)
+        cfg.payload = {"systems": [{"service": SERVICE,
+                                    "aliases": [SVC], "bindings": {}}]}
+        await db.commit()
+    _patch_launch(monkeypatch, [])
+    r = await client.post("/api/runs", headers=adhoc_ready,
+                          json={**_body(), "execConfigId": row.id})
+    assert r.status_code == 201, r.text
+    _, ctx = await _frozen(r.json()["executionId"])
+    assert ctx["circled"] == [SVC]
+    ex = await _wait_terminal(r.json()["executionId"])
+    assert ex.status == "done", str(ex.config_json)[:300]
+
+
+async def _adhoc_executions_count() -> int:
+    from app.models import Execution
+    async with db_module.SessionLocal() as db:
+        return len((await db.execute(_sel(Execution.id).where(
+            Execution.source_type == "ad_hoc"))).scalars().all())
+
+
 # ── 升级腿:0071 → 0072 ──────────────────────────────────────────
 
 

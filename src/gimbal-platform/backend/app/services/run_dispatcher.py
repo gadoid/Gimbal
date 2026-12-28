@@ -1183,7 +1183,7 @@ async def dispatch_target(
         db, exec_cfg=_exec_cfg, exec_replay=exec_replay)
     # S8 凭证池裁决(个人池 / 项目池;graph 全单元同项目)→ _resolve_cred_project
     cred_project_id = await _resolve_cred_project(
-        db, req, user_id, _scen_project_id, ctx=_ctx)
+        db, req, user_id, _scen_project_id, ctx=_ctx, token=token)
     if _scen_owner_id is not None and user_id != _scen_owner_id:
         scenario_payload, fanout_datasets = _strip_cross_owner_payload(
             scenario_payload, fanout_datasets)
@@ -1424,9 +1424,13 @@ async def _resolve_dispatch_context(
             exec_config_id=getattr(req, "exec_config_id", None),
             exec_config_mode=getattr(req, "exec_config_mode", None),
             exec_choice_project_id=_proj,
+            # 项目令牌的配置只认项目行(第五步 5-1 收紧):负责人本人的个人行
+            # 404,与临时调用面(adhoc_run / _resolve_dispatch_exec_cfg)同一规则
+            project_token=_proj is not None,
             credential_source=getattr(req, "credential_source", None),
-            # 请求级的临时调整(第三步第三片):入口处已拒令牌 / 编排图 /
-            # 临时调用,走到这里的只有 JWT 手动发起的库场景
+            # 请求级的临时调整(第三步第三片):入口处已拒编排图 / 临时调用,
+            # 走到这里的只有库场景的新鲜发起(JWT 手动,与第五步 5-1 起带
+            # 调整的令牌面 —— 范围比对在路由层用同一份调整解析过)
             participant_overrides=(
                 [o.model_dump() for o in req.participant_overrides]
                 if getattr(req, "participant_overrides", None) else None))
@@ -1458,8 +1462,13 @@ async def _resolve_dispatch_exec_cfg(
       与边界约束;区锁已保证场景 ∈ 该项目);
     * graph:显式携带 409 ``exec_config_unsupported``(单元自治),各
       单元按单元场景所属项目取项目默认(materialize_graph 内解析);
-    * adhoc(临时调用):无项目 —— 只能显式选发起主体本人的个人行,
-      没有默认层(项目行/默认解析对 adhoc 恒 None)。
+    * adhoc(临时调用),个人令牌:无项目 —— 只能显式选发起主体本人的个人行,
+      没有默认层(项目行/默认解析对它恒 None);
+    * adhoc,项目令牌(第五步 5-1 Q07):配置只认**令牌所属项目**的行 ——
+      显式 > 项目默认 > None,与库场景同一口径(load_choice 单源;项目
+      默认行同样过 use 面,fail-closed);负责人本人的个人行同样 404
+      (库场景面自 5-1 收紧起同一条规则,在 resolve_effective_context 判)。
+      项目默认行不自动换用,但它的圈定集与 carry 照吃(圈定在取用门判)。
 
     解析失败(不存在/归属错误/无 use 权限)一律拒:手动 404,令牌与
     编排调用按 ``exec_config_not_found`` 失败,不降级。
@@ -1485,22 +1494,32 @@ async def _resolve_dispatch_exec_cfg(
         # 场景所属项目),顶层无单选
         return None, None
     from .exec_config import ExecConfigNotFound, load_choice
+    _tok_pid = (token.project_id
+                if token is not None and getattr(token, "kind", None) == "project"
+                else None)
     if target.source_type == "ad_hoc":
-        # 临时调用无项目:显式只能选发起主体本人的个人行(load_choice
-        # 对 project_id=None 的项目行显式选择即拒);没有默认层
-        if _req_exec_id is None:
+        # 临时调用:个人令牌无项目(显式只能选发起主体本人的个人行,
+        # load_choice 对 project_id=None 的项目行显式选择即拒),没有默认层;
+        # 项目令牌按令牌所属项目解析(显式行 > 项目默认行)
+        if _req_exec_id is None and _tok_pid is None:
             return None, None
         try:
-            return _req_exec_id, await load_choice(
-                db, user_id, None, _req_exec_id)
+            _adhoc_cfg = await load_choice(
+                db, user_id, _tok_pid, _req_exec_id)
         except ExecConfigNotFound as e:
             raise NotFound("exec_config_not_found", str(e)) from None
+        if _adhoc_cfg is not None and _tok_pid is not None \
+                and _adhoc_cfg.scope != "project":
+            # 行解析对「本人个人行」放行;项目令牌的配置钉本项目,这里收紧
+            # (与路由层 adhoc_run._exec_slot_map 同一道)
+            raise NotFound(
+                "exec_config_not_found",
+                f"exec config not found: {_req_exec_id}") from None
+        return _req_exec_id, _adhoc_cfg
     # scenario(JWT / 个人 Token / 项目 Token):目标项目 = 场景所属
     # 项目;项目 Token 显式只认令牌所属项目(与场景项目同区,区锁上游
     # 已保证,此处钉死口径)
-    _proj = scen_project_id
-    if token is not None and getattr(token, "kind", None) == "project":
-        _proj = token.project_id
+    _proj = _tok_pid if _tok_pid is not None else scen_project_id
     try:
         return _req_exec_id, await load_choice(
             db, user_id, _proj, _req_exec_id)
@@ -1679,10 +1698,13 @@ async def _resolve_cred_project(db: AsyncSession, req: RunRequest,
                                 user_id: int,
                                 scen_project_id: int | None,
                                 ctx: EffectiveContext | None = None,
+                                token: object | None = None,
                                 ) -> int | None:
     """S8 凭证来源:缺省 / 'personal' = 执行人个人池;'project' = 场景所属
     普通项目的项目凭证池(执行人须是项目成员)。编排(graph):全部单元
     须同属一个普通项目 —— 凭证池只有一个,不跨项目混取。
+    临时调用 + 项目令牌(第五步 5-1 Q07):没有场景项目,凭证池 = 令牌所属
+    项目(路由层已把 credential_source 写成 'project')。
     ``ctx`` 在场:裁决已在上下文里,这里只负责在原有位置报不可用。
     """
     if ctx is not None:
@@ -1709,6 +1731,9 @@ async def _resolve_cred_project(db: AsyncSession, req: RunRequest,
                 "credential_source_invalid",
                 "项目凭证要求编排的全部单元同属一个普通项目")
         _cred_pid = next(iter(_unit_pids))
+    elif _cred_pid is None and token is not None \
+            and getattr(token, "kind", None) == "project":
+        _cred_pid = token.project_id
     if not await can_use_project_credentials(db, user_id, _cred_pid):
         raise Conflict(
             "credential_source_invalid",
@@ -1858,7 +1883,10 @@ async def _dispatch_precheck_gate(
 
     临时调用走**取用门**(``run_gate.precheck_pick_gate``,片 C):它有专属
     校验链(地址 / 版本 / 取用在路由层先核),全量硬门才判的项不判;但它的
-    执行上下文同样在派发时冻结,冻结要的是派发这一刻的取用结果。
+    执行上下文同样在派发时冻结,冻结要的是派发这一刻的取用结果。圈定集
+    一并交给取用门判(第五步 5-1 收紧,2026-12-28 用户定):显式行的圈定
+    对个人令牌、项目行(显式 / 默认)对项目令牌,同一道差集、同码同明细 ——
+    此前只记不判,快照里写着圈定、装载的却是圈外条目。
 
     返回门的分类明细(``picked`` = 这一次的取用结果,执行上下文快照
     的账户引用从这里来);编排图不走门,返回空字典(逐单元的取用在全图
@@ -1871,7 +1899,8 @@ async def _dispatch_precheck_gate(
         if target.source_type == "ad_hoc":
             return await precheck_pick_gate(
                 db, auth_aliases=auth_aliases, user_id=user_id,
-                slot_map=slot_map or None, cred_project_id=cred_project_id)
+                slot_map=slot_map or None, cred_project_id=cred_project_id,
+                circled=circled or None)
         return await precheck_hard_gate(
             db, project_id=project_id,
             definition=definition_from_payload(scenario_payload),

@@ -240,6 +240,9 @@ class ProjectTokenCreateIn(BaseModel):
     scope: pt.ScopeIn = Field(default_factory=pt.ScopeIn)
     # 问责主体 = 负责人(缺省 = 发起人;须是本项目的项目管理员)
     principalId: int | None = Field(default=None, ge=1)
+    # 第五步 5-1(Q07):可否发起临时调用(POST /api/runs 带 steps)。
+    # 缺省不授予 —— 存量项目令牌不因此新增权限;签发后可在详情开关
+    allowAdhoc: bool = False
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -280,7 +283,8 @@ async def create_project_token(
         token_hash=at.sha256_hex(plaintext),
         token_hint=at.token_hint_of(plaintext),
         expires_at=at.expire_at(body.ttlDays),
-        callback_url=body.callbackUrl or None, created_by=user.id)
+        callback_url=body.callbackUrl or None,
+        allow_adhoc=body.allowAdhoc, created_by=user.id)
     if body.callbackUrl:
         secret_plain = at.generate_callback_secret()
         tok.callback_secret = at.encrypt_secret(secret_plain)
@@ -296,12 +300,18 @@ async def create_project_token(
         detail={"userId": principal_id, "kind": tok.kind,
                 "project_id": proj.id,
                 "principal_id": principal_id, "ttl_days": body.ttlDays,
+                "allow_adhoc": body.allowAdhoc,
                 "scope": {"aliases": body.scope.aliases,
                           "auth_ids": body.scope.authIds},
                 "callback_set": bool(body.callbackUrl)})
     await _project_audit(db, user, proj, "create", tok,
-                         principalId=principal_id)
+                         principalId=principal_id,
+                         allowAdhoc=body.allowAdhoc)
     return {"id": tok.id, "token": plaintext, "callbackSecret": secret_plain}
+
+
+class ProjectTokenAdhocIn(BaseModel):
+    allowed: bool
 
 
 # ── 详情 / 生命周期(复用个人令牌核心)─────────────────────────────
@@ -381,6 +391,30 @@ async def rotate_project_token_secret(
     out = await pt.rotate_secret_core(db, user, tok)
     await _project_audit(db, user, proj, "rotate_secret", tok)
     return out
+
+
+@router.put("/{tid}/adhoc")
+async def put_project_token_adhoc(
+    body: ProjectTokenAdhocIn, user: CurrentUser, db: DbSession,
+    project_id: int, tid: TokenId,
+) -> dict:
+    """临时调用授予开关(第五步 5-1 · Q07):项目令牌缺省不可发起临时调用
+    (``POST /api/runs`` 带 ``steps``),项目管理员在这里显式开启 / 关闭。
+    签发类写面(扩张归 ``token.manage``;已吊销 = 终态只读 409)。值没变
+    时幂等返回,不写审计。发起时的池语义:身份与账户只在项目池、执行配置
+    只认本项目的行、执行属主 = 负责人(``runs._post_adhoc_run``)。"""
+    proj = await _manage_gate_write(db, user, project_id, "token.manage")
+    tok = await _get_ptoken(db, proj, tid)
+    try:
+        at.ensure_active_for_write(tok)
+    except at.TokenAuthError as e:
+        raise _bad(e.code, e.message, e.status_code)
+    if tok.allow_adhoc != body.allowed:
+        tok.allow_adhoc = body.allowed
+        await db.commit()
+        await _project_audit(db, user, proj, "adhoc", tok,
+                             allowed=body.allowed)
+    return {"id": tok.id, "allowAdhoc": bool(tok.allow_adhoc)}
 
 
 @router.delete("/{tid}")

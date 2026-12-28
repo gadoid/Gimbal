@@ -186,6 +186,9 @@ def _token_out(
         "createdAt": _iso(tok.created_at),
         "callbackUrl": tok.callback_url,
         "callbackSecretSet": bool(tok.callback_secret),
+        # 第五步 5-1(Q07):可否发起临时调用。个人令牌签发即授予(存量由迁移
+        # 0084 回填);项目令牌缺省不授予,由项目管理员显式开启
+        "allowAdhoc": bool(tok.allow_adhoc),
         # 派生提示(§5.1):已设回调但密钥解不开(FERNET_KEY 轮换)
         "signingKeyUsable": (False if tok.callback_url and not tok.callback_secret
                              else at.secret_usable(tok)) if tok.callback_url
@@ -375,6 +378,9 @@ async def create_token(
         token_hint=at.token_hint_of(plaintext),
         expires_at=at.expire_at(body.ttlDays),
         callback_url=body.callbackUrl or None,
+        # 个人令牌签发即授予临时调用(自引入起如此;第五步 5-1 起闸按
+        # allow_adhoc 判,存量由迁移 0084 回填)
+        allow_adhoc=True,
         created_by=user.id)
     if body.callbackUrl:
         # 首开即发密钥(照搬 v3 口径):设置地址即生成签名密钥,明文随
@@ -392,6 +398,7 @@ async def create_token(
         resource_id=str(tok.id), resource_name=tok.name,
         detail={"userId": tok.principal_id, "kind": tok.kind,
                 "ttl_days": body.ttlDays,
+                "allow_adhoc": True,
                 "scope": {"aliases": body.scope.aliases,
                           "auth_ids": body.scope.authIds},
                 "callback_set": bool(body.callbackUrl)})

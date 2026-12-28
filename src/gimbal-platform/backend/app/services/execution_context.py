@@ -517,6 +517,7 @@ async def resolve_effective_context(
     participant_overrides: list[dict] | None = None,
     default_as_bound: bool = False,
     exec_choice_sink: list | None = None,
+    project_token: bool = False,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -552,8 +553,9 @@ async def resolve_effective_context(
     ``participant_overrides`` = 请求级的临时调整 ``[{key, service, identity}]``
     (第三步第三片,Q05;None = 没有):在 ④b 并进参与者映射,不合法抛
     :class:`ParticipantOverrideInvalid`(四道核见 :func:`_resolve_participants`)。
-    只有 JWT 手动发起 / 预检 / 生效预览三个入口给 —— 令牌面与临时调用只带
-    执行配置(Q06),编排图逐单元取各自执行配置的映射,入口处拒。
+    JWT 手动发起 / 预检 / 生效预览与**令牌面**(标准 / RAW;第五步 5-1 Q06
+    起,此前令牌面禁带)给;临时调用与编排图入口处拒,编排图逐单元取各自
+    执行配置的映射。
     ``default_as_bound`` = 未显式选定时解析到的项目默认行按「显式」语义
     (旧换用照常生效)—— 集成订阅用:订阅按同意指纹绑定了这一行的投影与
     版本,与显式绑定是同一件事(0072 起的既有口径,台账 §3.159 接入时
@@ -562,6 +564,14 @@ async def resolve_effective_context(
     ``exec_choice_sink`` = 调用面给的列表:取到执行配置后把
     ``(配置行 id, 由谁定)`` 追加进去 —— 后面的步骤抛领域错误时调用面仍
     知道该指去哪一行(预检的早退结论据此回传坐标;其余面不传)。
+    ``project_token`` = 调用方是**项目令牌**(第五步 5-1 收紧,2026-12-28
+    用户定):执行配置**只认项目行** —— 显式选的、方案固定的、未显式时取的
+    默认行,装载出来是个人行(负责人本人的个人行:行解析对「本人」放行)
+    同样抛 ``ExecConfigNotFound``,不降级(方案固定的那一个带固定失效的
+    话)。与 ``exec_choice_project_id`` 分开给:集成链也传那个参数(订阅可以
+    绑订阅者的个人配置,口径不同),不能按它一刀切。库场景面的三个调用处
+    (令牌槽位 / 预览与预检 / 派发)都给;临时调用在 ``adhoc_run`` 与派发段
+    各自收紧(同一规则)。
     """
     # ① 执行配置:请求显式 > 方案固定 > 项目默认(项目默认行由
     # load_choice 在未显式时取)
@@ -586,6 +596,13 @@ async def resolve_effective_context(
                 raise ExecConfigNotFound(
                     e.config_id, SCHEME_PIN_UNUSABLE) from None
             raise
+        if exec_cfg is not None and project_token \
+                and exec_cfg.scope != "project":
+            # 项目令牌的配置钉本项目:行解析对「本人个人行」放行,这里收紧
+            # (显式 / 方案固定 / 默认行同一道;不降级)
+            raise ExecConfigNotFound(
+                exec_cfg.config_id,
+                SCHEME_PIN_UNUSABLE if exec_source == "scheme" else None)
     if exec_cfg is not None and exec_source is None:
         exec_source = exec_source_of(exec_cfg)
     if (exec_cfg is not None and not exec_cfg.explicit and chosen_id is None
