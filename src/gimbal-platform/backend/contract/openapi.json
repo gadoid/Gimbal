@@ -21254,6 +21254,56 @@
         ]
       }
     },
+    "/api/integration/tasks/{task_id}/subscription/compare": {
+      "get": {
+        "description": "「已确认版本 vs 当前有效条件 vs 最近执行」的分块比对(页面稿 P14;\n迁移 0085)。\n\n看的是**本人**在这模板上的订阅:确认记录(``consent_blocks`` = 分块\n摘要 + 身份小抄)对当前条件重算的投影逐块给 same / changed / unrecorded\n/ unresolved,附当前指纹与订阅行上的是否一致(``matches`` —— 与派发\n同意闸同一个判定)、负责人一行与最近一条执行派发时冻结的版本。当前\n条件与收口信号的重确认复核同源装袋(:func:`integration_dispatch.\n_current_consent_inputs`):算不出来时 ``current.resolvable`` 为假、全部\n组块 unresolved,**不把「算不出」说成「内容变了」**。只读 —— 不回填、\n不改订阅行;没有订阅 = ``subscribed`` 假、组块空表。",
+        "operationId": "subscription_compare_api_integration_tasks__task_id__subscription_compare_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Subscription Compare Api Integration Tasks  Task Id  Subscription Compare Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Subscription Compare",
+        "tags": [
+          "integration"
+        ]
+      }
+    },
     "/api/integration/tasks/{task_id}/subscription/pause": {
       "post": {
         "description": "W0b⑥(G-D):订阅者自暂停 —— paused/manual(凭证复活钩子不覆盖\nmanual,只有本人 resume 可恢复)。幂等;调度面只认 idle,暂停即\n不再被认领。W4:owner 自有订阅同走此口。",
