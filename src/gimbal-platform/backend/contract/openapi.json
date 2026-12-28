@@ -2507,6 +2507,239 @@
         "title": "ChangePasswordIn",
         "type": "object"
       },
+      "CheckCallBlocking": {
+        "description": "不可跑的一条原因:码 = 派发面会拒的那个码,话与预检行同一句。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "CheckCallBlocking",
+        "type": "object"
+      },
+      "CheckCallField": {
+        "description": "一个当前受支持的请求字段:名、类型、是否必带、一句说明。",
+        "properties": {
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "CheckCallField",
+        "type": "object"
+      },
+      "CheckCallIn": {
+        "additionalProperties": false,
+        "properties": {
+          "execConfigId": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigid"
+          },
+          "execConfigMode": {
+            "anyOf": [
+              {
+                "const": "project_default",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigmode"
+          },
+          "kind": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "raw",
+              "adhoc"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "participantOverrides": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ParticipantOverride"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantoverrides"
+          },
+          "scenarioId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenarioid"
+          },
+          "schemeId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schemeid"
+          },
+          "stepTo": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepto"
+          }
+        },
+        "title": "CheckCallIn",
+        "type": "object"
+      },
+      "CheckCallOut": {
+        "properties": {
+          "allowAdhoc": {
+            "title": "Allowadhoc",
+            "type": "boolean"
+          },
+          "blocking": {
+            "items": {
+              "$ref": "#/components/schemas/CheckCallBlocking"
+            },
+            "title": "Blocking",
+            "type": "array"
+          },
+          "example": {
+            "additionalProperties": true,
+            "title": "Example",
+            "type": "object"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CheckCallField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "standard",
+              "raw",
+              "adhoc"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "precheck": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precheck"
+          },
+          "runnable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runnable"
+          },
+          "scopeMissing": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Scopemissing",
+            "type": "array"
+          },
+          "tokenKind": {
+            "title": "Tokenkind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "tokenKind",
+          "allowAdhoc",
+          "fields",
+          "example",
+          "notes"
+        ],
+        "title": "CheckCallOut",
+        "type": "object"
+      },
       "CheckDecl": {
         "additionalProperties": false,
         "properties": {
@@ -13610,6 +13843,64 @@
           }
         ],
         "summary": "Rotate Callback Secret",
+        "tags": [
+          "access-tokens"
+        ]
+      }
+    },
+    "/api/access-tokens/{token_id}/check-call": {
+      "post": {
+        "description": "令牌「检查调用」(页面稿 P13;第五步 5-2):只读 —— 该种类当前受支持的\n请求字段、脱敏示例、按这枚令牌范围的预检结论(可跑与否 / 原因 / 缺失\n范围)。不执行、不登录预检、不新增对象;门同详情。核心与项目令牌同处\n(:func:`services.check_call.check_call`)。",
+        "operationId": "check_call_token_api_access_tokens__token_id__check_call_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckCallIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckCallOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Check Call Token",
         "tags": [
           "access-tokens"
         ]
@@ -26266,6 +26557,74 @@
           }
         ],
         "summary": "Rotate Project Token Secret",
+        "tags": [
+          "project-tokens"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/tokens/{tid}/check-call": {
+      "post": {
+        "description": "项目令牌「检查调用」(页面稿 P13;第五步 5-2):只读,门同读面\n(``token.read``)。标准 / RAW 按令牌所属项目的凭证池与执行配置口径预检;\n临时调用只在这枚令牌被授予时给(未授予 403 ``adhoc_not_granted``)。",
+        "operationId": "check_call_project_token_api_projects__project_id__tokens__tid__check_call_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tid",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Tid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckCallIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckCallOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Check Call Project Token",
         "tags": [
           "project-tokens"
         ]

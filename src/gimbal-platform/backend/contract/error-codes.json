@@ -367,7 +367,8 @@
         ]
       ],
       "sites": [
-        "app/routers/runs.py:412"
+        "app/routers/runs.py:412",
+        "app/services/check_call.py:219"
       ],
       "statuses": [
         403
@@ -739,9 +740,9 @@
     },
     "callback_host_not_allowed": {
       "sites": [
-        "app/routers/access_tokens.py:350",
-        "app/routers/access_tokens.py:683",
-        "app/routers/project_tokens.py:262"
+        "app/routers/access_tokens.py:352",
+        "app/routers/access_tokens.py:698",
+        "app/routers/project_tokens.py:264"
       ],
       "statuses": [
         422
@@ -779,7 +780,7 @@
         "app/authz/gates.py:193",
         "app/core/deps.py:141",
         "app/core/deps.py:173",
-        "app/routers/access_tokens.py:234",
+        "app/routers/access_tokens.py:236",
         "app/routers/projects.py:339",
         "app/services/scenario_import.py:662"
       ],
@@ -1593,9 +1594,9 @@
     },
     "holder_not_project_admin": {
       "sites": [
-        "app/routers/project_tokens.py:256",
-        "app/routers/project_tokens.py:468",
-        "app/routers/project_tokens.py:507"
+        "app/routers/project_tokens.py:258",
+        "app/routers/project_tokens.py:483",
+        "app/routers/project_tokens.py:522"
       ],
       "statuses": [
         409,
@@ -1790,9 +1791,9 @@
     },
     "kind_invalid": {
       "sites": [
-        "app/routers/access_tokens.py:260",
-        "app/routers/access_tokens.py:302",
-        "app/routers/access_tokens.py:343",
+        "app/routers/access_tokens.py:262",
+        "app/routers/access_tokens.py:304",
+        "app/routers/access_tokens.py:345",
         "app/services/project_promotion.py:110"
       ],
       "statuses": [
@@ -2092,8 +2093,8 @@
         "app/routers/project_scoped.py:243",
         "app/routers/project_scoped.py:323",
         "app/routers/project_scoped.py:640",
-        "app/routers/project_tokens.py:82",
-        "app/routers/project_tokens.py:97",
+        "app/routers/project_tokens.py:84",
+        "app/routers/project_tokens.py:99",
         "app/routers/projects.py:1457",
         "app/routers/projects.py:1529",
         "app/routers/projects.py:1584",
@@ -2870,8 +2871,8 @@
     },
     "public_project_no_tokens": {
       "sites": [
-        "app/routers/project_tokens.py:84",
-        "app/routers/project_tokens.py:94"
+        "app/routers/project_tokens.py:86",
+        "app/routers/project_tokens.py:96"
       ],
       "statuses": [
         409
@@ -2996,7 +2997,7 @@
     },
     "regenerate_required": {
       "sites": [
-        "app/routers/access_tokens.py:563"
+        "app/routers/access_tokens.py:578"
       ],
       "statuses": [
         409
@@ -3374,7 +3375,7 @@
     },
     "scope_alias_unknown": {
       "sites": [
-        "app/routers/access_tokens.py:421"
+        "app/routers/access_tokens.py:423"
       ],
       "statuses": [
         422
@@ -3382,7 +3383,7 @@
     },
     "scope_auth_unknown": {
       "sites": [
-        "app/routers/access_tokens.py:428"
+        "app/routers/access_tokens.py:430"
       ],
       "statuses": [
         422
@@ -3915,8 +3916,8 @@
     },
     "token_limit_reached": {
       "sites": [
-        "app/routers/access_tokens.py:369",
-        "app/routers/project_tokens.py:275"
+        "app/routers/access_tokens.py:371",
+        "app/routers/project_tokens.py:277"
       ],
       "statuses": [
         409
@@ -3932,12 +3933,12 @@
     },
     "token_not_found": {
       "sites": [
-        "app/routers/access_tokens.py:56",
-        "app/routers/access_tokens.py:68",
-        "app/routers/access_tokens.py:78",
-        "app/routers/access_tokens.py:741",
-        "app/routers/project_tokens.py:127",
-        "app/routers/project_tokens.py:550"
+        "app/routers/access_tokens.py:58",
+        "app/routers/access_tokens.py:70",
+        "app/routers/access_tokens.py:80",
+        "app/routers/access_tokens.py:756",
+        "app/routers/project_tokens.py:129",
+        "app/routers/project_tokens.py:565"
       ],
       "statuses": [
         404
@@ -3961,10 +3962,10 @@
     },
     "token_revoked": {
       "sites": [
-        "app/routers/access_tokens.py:745",
-        "app/routers/project_tokens.py:431",
-        "app/routers/project_tokens.py:505",
-        "app/routers/project_tokens.py:567",
+        "app/routers/access_tokens.py:760",
+        "app/routers/project_tokens.py:446",
+        "app/routers/project_tokens.py:520",
+        "app/routers/project_tokens.py:582",
         "app/services/access_token.py:825"
       ],
       "statuses": [
@@ -4164,11 +4165,11 @@
     "app/core/deps.py:121": "e.code",
     "app/routers/_error_mapping.py:28": "str(msg).split(': ', 1)[-1]",
     "app/routers/_error_mapping.py:51": "msg",
-    "app/routers/access_tokens.py:561": "e.code",
-    "app/routers/access_tokens.py:591": "e.code",
-    "app/routers/access_tokens.py:625": "e.code",
-    "app/routers/access_tokens.py:677": "e.code",
-    "app/routers/access_tokens.py:717": "e.code",
+    "app/routers/access_tokens.py:576": "e.code",
+    "app/routers/access_tokens.py:606": "e.code",
+    "app/routers/access_tokens.py:640": "e.code",
+    "app/routers/access_tokens.py:692": "e.code",
+    "app/routers/access_tokens.py:732": "e.code",
     "app/routers/account_combos.py:346": "e.code",
     "app/routers/account_combos.py:96": "e.code",
     "app/routers/asset_packages.py:32": "e.code",
@@ -4191,7 +4192,7 @@
     "app/routers/project_credentials.py:320": "_code",
     "app/routers/project_credentials.py:417": "_code if _msg else 'update_conflict'",
     "app/routers/project_scoped.py:92": "e.code",
-    "app/routers/project_tokens.py:411": "e.code",
+    "app/routers/project_tokens.py:426": "e.code",
     "app/routers/query_views.py:180": "e.code",
     "app/routers/query_views.py:237": "e.code",
     "app/routers/run_schemes.py:285": "e.code",
@@ -4281,7 +4282,7 @@
     ],
     "int_codes_module": "app/routers/_codes.py",
     "note": "动态(非字面量)code 位点在 dynamic 面:取值由对应异常/helper 调用位点枚举,位点增删即契约变化;无码纯 message detail 不入面",
-    "scanned_files": 230,
+    "scanned_files": 232,
     "shape_func": "app/services/execution_context.py:context_error_of"
   }
 }

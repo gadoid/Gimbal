@@ -491,6 +491,44 @@ export interface ChangePasswordIn {
   old_password: unknown
 }
 
+// 不可跑的一条原因:码 = 派发面会拒的那个码,话与预检行同一句。
+export interface CheckCallBlocking {
+  code: unknown
+  message: unknown
+}
+
+// 一个当前受支持的请求字段:名、类型、是否必带、一句说明。
+export interface CheckCallField {
+  description?: unknown
+  name: unknown
+  required?: boolean
+  type: unknown
+}
+
+export interface CheckCallIn {
+  execConfigId?: number | null
+  execConfigMode?: unknown | null
+  kind?: "standard" | "raw" | "adhoc"
+  participantOverrides?: Array<ParticipantOverride> | null
+  scenarioId?: unknown | null
+  schemeId?: unknown | null
+  stepTo?: number | null
+}
+
+export interface CheckCallOut {
+  allowAdhoc: boolean
+  blocking?: Array<CheckCallBlocking>
+  example: Record<string, unknown>
+  fields: Array<CheckCallField>
+  kind: "standard" | "raw" | "adhoc"
+  notes: Array<unknown>
+  path: unknown
+  precheck?: Record<string, unknown> | null
+  runnable?: boolean | null
+  scopeMissing?: Array<Record<string, unknown>>
+  tokenKind: unknown
+}
+
 export interface CheckDecl {
   on?: CheckSelector
   strategy: Record<string, unknown>
