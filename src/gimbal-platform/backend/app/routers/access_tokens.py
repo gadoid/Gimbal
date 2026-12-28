@@ -26,9 +26,11 @@ from ..models.integration_task import IntegrationTask
 from ..models.permission import AuditLog
 from ..models.service_identity import ServiceIdentity
 from ..models.user import User
+from ..schemas.check_call import CheckCallIn, CheckCallOut
 from ..services import access_token as at
 from ._ownership import has_capability
 from ..services import audit as audit_svc
+from ..services.check_call import check_call
 from ..services.cron_expr import describe_cron
 
 router = APIRouter(prefix="/access-tokens", tags=["access-tokens"])
@@ -449,6 +451,19 @@ async def get_token(token_id: int, user: CurrentUser, db: DbSession) -> dict:
     tok = await _get_token(db, token_id)
     _require_view(user, tok)
     return await token_detail(db, tok)
+
+
+@router.post("/{token_id}/check-call", response_model=CheckCallOut)
+async def check_call_token(
+    token_id: int, body: CheckCallIn, user: CurrentUser, db: DbSession,
+) -> CheckCallOut:
+    """令牌「检查调用」(页面稿 P13;第五步 5-2):只读 —— 该种类当前受支持的
+    请求字段、脱敏示例、按这枚令牌范围的预检结论(可跑与否 / 原因 / 缺失
+    范围)。不执行、不登录预检、不新增对象;门同详情。核心与项目令牌同处
+    (:func:`services.check_call.check_call`)。"""
+    tok = await _get_token(db, token_id)
+    _require_view(user, tok)
+    return await check_call(db, tok, body, user=user)
 
 
 async def token_detail(db: AsyncSession, tok: AccessToken) -> dict:

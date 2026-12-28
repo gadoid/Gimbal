@@ -664,9 +664,14 @@ async def _resolve_context_for_precheck(
     会拒的,``early`` 里带同一个码,其余检查不进行。
 
     ``token`` = 这一条按哪枚令牌的范围预检(令牌路径 = 当前令牌;JWT 带
-    ``?tokenId`` = 那一枚;None = 不按令牌):是项目令牌时执行配置按派发
-    面同一口径解析 —— 目标项目 = 令牌所属项目、只认项目行(负责人本人的
-    个人行同样 ``execConfigError``),结论才是这枚令牌发起会得到的那一个。"""
+    ``?tokenId`` = 那一枚;None = 不按令牌):是项目令牌时按派发面同一口径
+    解析 —— 目标项目 = 令牌所属项目、只认项目行(负责人本人的个人行同样
+    ``execConfigError``);场景在令牌所属项目里时**凭证池 = 该项目**(派发面
+    把凭证来源写成 project;此前预检按请求的空值走了负责人的个人池,报
+    「凭证池缺」而派发能跑,第五步 5-2 修),结论才是这枚令牌发起会得到的那
+    一个。项目外的场景(JWT 按 ``?tokenId`` 预检不受区锁,M2b Q2)派发根本
+    到不了解析这一步,这里不强行换池 —— 照请求的值(JWT 本人的个人池),
+    只做令牌范围的比对。"""
     from ..schemas.scenario_composer import scrub_retired_bindings
     from ..services.execution_context import (
         CONTEXT_ERRORS,
@@ -682,6 +687,9 @@ async def _resolve_context_for_precheck(
     # (2026-12-26 评审 P2-04:早退的结论此前两者皆空,检查矩阵的修复入口
     # 打不到项目配置那一行)
     chosen: list[tuple[int | None, str | None]] = []
+    _ptok = token is not None and getattr(token, "kind", None) == "project"
+    _ptok_in_project = (_ptok and scen.project_id is not None
+                        and scen.project_id == token.project_id)
     try:
         ctx = await resolve_effective_context(
             db, user_id=user_id, scenario_payload=scen.payload or {},
@@ -692,17 +700,14 @@ async def _resolve_context_for_precheck(
             exec_config_id=item.exec_config_id,
             exec_config_mode=item.exec_config_mode,
             load_exec_config=resolve_exec_cfg,
-            credential_source=item.credential_source,
+            credential_source=("project" if _ptok_in_project
+                               else item.credential_source),
             participant_overrides=(
                 [o.model_dump() for o in item.participant_overrides]
                 if item.participant_overrides else None),
             exec_choice_sink=chosen,
-            exec_choice_project_id=(
-                token.project_id
-                if token is not None and getattr(token, "kind", None) == "project"
-                else None),
-            project_token=(token is not None
-                           and getattr(token, "kind", None) == "project"))
+            exec_choice_project_id=(token.project_id if _ptok else None),
+            project_token=_ptok)
     except CONTEXT_ERRORS as e:
         # 码 / 话 / 明细只有一处(execution_context.context_error_of,台账
         # §3.159);预检面自己只定「进哪个槽」:配置行用不了进 execConfigError

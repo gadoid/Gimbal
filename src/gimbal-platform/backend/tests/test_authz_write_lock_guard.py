@@ -405,6 +405,7 @@ READ_LIKE: dict[tuple[str, str], str] = {
     ("project_credentials", "test_project_credential"): "拨测:用项目凭据探实例登录口,不落库",
     ("project_promotions", "analyze"): "析出分析:发起加入前的预览,不落库",
     ("project_scoped", "import_project_scenario_precheck"): "导入预检:纯读",
+    ("project_tokens", "check_call_project_token"): "令牌「检查调用」:按令牌范围预检 + 示例,纯读",
 }
 
 

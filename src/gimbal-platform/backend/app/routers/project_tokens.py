@@ -58,8 +58,10 @@ from ..models.auth_account import AuthAccount
 from ..models.project import Project, ProjectMember
 from ..models.service_identity import ServiceIdentity
 from ..models.user import User
+from ..schemas.check_call import CheckCallIn, CheckCallOut
 from ..services import access_token as at
 from ..services import audit as audit_svc
+from ..services.check_call import check_call
 from . import access_tokens as pt
 from .projects import _audit
 
@@ -332,6 +334,19 @@ async def get_project_token(
     caps = await row_caps.for_row(db, user, "project_token", tok)
     return {**out, **await _holder_fields(db, tok, labels),
             "capabilities": caps.capabilities}
+
+
+@router.post("/{tid}/check-call", response_model=CheckCallOut)
+async def check_call_project_token(
+    body: CheckCallIn, user: CurrentUser, db: DbSession,
+    project_id: int, tid: TokenId,
+) -> CheckCallOut:
+    """项目令牌「检查调用」(页面稿 P13;第五步 5-2):只读,门同读面
+    (``token.read``)。标准 / RAW 按令牌所属项目的凭证池与执行配置口径预检;
+    临时调用只在这枚令牌被授予时给(未授予 403 ``adhoc_not_granted``)。"""
+    proj = await _manage_gate(db, user, project_id, "token.read")
+    tok = await _get_ptoken(db, proj, tid)
+    return await check_call(db, tok, body, user=user)
 
 
 @router.post("/{tid}/renew")
