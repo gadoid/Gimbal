@@ -93,6 +93,26 @@ class ConsentInputs:
             confirmation=self.confirmation, exec_config=self.exec_config,
             participants=self.participants)
 
+    def projection(self) -> dict:
+        """指纹的投影本体(顶层键 = 组块);与 :meth:`fingerprint` 同一装袋、
+        同一个投影函数,两处不可能给出不同的输入。"""
+        return _ir.consent_projection(
+            self.scen_payload, self.scheme_payload, self.row_dict,
+            self.confirmation["triggerCron"], self.alias_urls,
+            alias_creds=self.alias_creds, slot_bindings=self.slot_bindings,
+            scheme_identity=self.scheme_identity,
+            target_identity=self.target_identity,
+            confirmation=self.confirmation, exec_config=self.exec_config,
+            participants=self.participants)
+
+    def consent_record(self, exec_cfg=None) -> dict:
+        """确认记录(页面稿 P14;迁移 0085 的 ``consent_blocks`` 列):每个组块
+        一枚 sha256 + 身份类组块的可读小抄。``exec_cfg`` = 生效选择(执行配置
+        的行 id / 名 / 修订从这里取,指纹组块本身不含)。"""
+        projection = self.projection()
+        return {"v": 1, "blocks": _ir.consent_blocks(projection),
+                "summary": _ir.consent_summary(projection, exec_cfg=exec_cfg)}
+
 
 async def consent_inputs(
     db, tpl, scen, *, scheme, scheme_payload: dict, bindings: dict,

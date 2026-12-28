@@ -643,6 +643,26 @@ def consent_fingerprint_of(
     换身份 = 需重新确认。只在场景声明了参与者时带键(None 不写):不声明
     参与者的存量订阅,投影逐字节不变、不被迫重新确认。
     """
+    return hashlib.sha256(_canonical_json(consent_projection(
+        scen_payload, scheme_payload, row_dict, cron, alias_urls,
+        alias_creds=alias_creds, slot_bindings=slot_bindings,
+        scheme_identity=scheme_identity, target_identity=target_identity,
+        confirmation=confirmation, exec_config=exec_config,
+        participants=participants)).encode("utf-8")).hexdigest()
+
+
+def consent_projection(
+    scen_payload: dict, scheme_payload: dict, row_dict: dict,
+    cron: str, alias_urls: dict, *, alias_creds: dict | None = None,
+    slot_bindings: dict | None = None,
+    scheme_identity: dict | None = None,
+    target_identity: dict | None = None,
+    confirmation: dict | None = None,
+    exec_config: dict | None = None,
+    participants: dict | None = None,
+) -> dict:
+    """:func:`consent_fingerprint_of` 的投影本体(顶层键 = 组块,页面稿 P14
+    的「已确认版本 vs 当前有效条件」按组块比对;入参与指纹函数逐一相同)。"""
     definition = definition_from_payload(scen_payload) or {}
     steps = []
     for st in (definition.get("steps") or []):
@@ -696,8 +716,118 @@ def consent_fingerprint_of(
         # 者应知情;模板属主池口径,同模板同指纹不变量保持)
         "slot_bindings": dict(slot_bindings or {}),
     }
-    return hashlib.sha256(
-        _canonical_json(projection).encode("utf-8")).hexdigest()
+    return projection
+
+
+#: 组块的人读名(页面稿 P14;比对回包按这个顺序给,前端不另抄一份)
+CONSENT_BLOCK_LABELS: tuple[tuple[str, str], ...] = (
+    ("scenario", "场景内容"), ("scheme", "方案内容"),
+    ("scheme_identity", "方案身份"), ("target", "目标与模板版本"),
+    ("confirmation", "确认输入"), ("exec_config", "执行配置"),
+    ("participants", "参与者映射"), ("dataset_row", "数据集首行"),
+    ("cron", "触发周期"), ("base_urls", "服务地址"),
+    ("alias_creds", "默认凭证命中"), ("slot_bindings", "行级绑定"),
+)
+
+#: 只记摘要、不落值的组块(数据集首行是业务值;默认命中与行级绑定是取用
+#: 绑定 id)—— 用户 2026-12-29 定(台账 §3.188)
+CONSENT_DIGEST_ONLY: frozenset[str] = frozenset({
+    "dataset_row", "alias_creds", "slot_bindings"})
+
+
+def consent_blocks(projection: dict) -> dict[str, str]:
+    """投影 → 每个组块一枚 sha256(canonical JSON;顶层键即组块名)。"""
+    return {key: hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+            for key, value in projection.items()}
+
+
+def _jsonable(value):
+    """小抄进 JSONB 列前的规整:方案 uid / 项目 uid 这类 ``Uuid`` 列读出来是
+    ``uuid.UUID``,不是 JSON 原生值 —— 转成字符串(与 :func:`_canonical_json`
+    的 ``default=str`` 同一口径,指纹侧不受影响),嵌套按层走。"""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return str(value)
+
+
+def consent_summary(projection: dict, *, exec_cfg=None) -> dict:
+    """投影 → 身份类组块的可读小抄(页面稿 P14;与分块摘要一起落在订阅行,
+    详情页据此把「变了」说成「哪里变了」)。``CONSENT_DIGEST_ONLY`` 的三块
+    不在这里。``exec_config`` 的可读部分(行 id / 名 / 修订)取自生效选择
+    —— 指纹组块本身按设计不含它们。值一律经 :func:`_jsonable` 规整。"""
+    out = {key: _jsonable(projection[key]) for key in (
+        "scheme", "scheme_identity", "target", "confirmation", "cron",
+        "base_urls") if key in projection}
+    scen = projection.get("scenario") or {}
+    out["scenario"] = _jsonable(
+        {"steps": len(scen.get("steps") or []),
+         "plate": dict(scen.get("plate") or {})})
+    out["exec_config"] = (
+        _jsonable({"id": getattr(exec_cfg, "config_id", None),
+                   "name": getattr(exec_cfg, "name", None),
+                   "revision": int(getattr(exec_cfg, "revision", 0) or 0)})
+        if exec_cfg is not None else None)
+    if "participants" in projection:
+        out["participants"] = _jsonable(projection["participants"])
+    return out
+
+
+#: 比对结论(页面稿 P14):same 一致 / changed 变了 / unrecorded 旧订阅没有
+#: 分块记录(0085 之前确认的,下次确认才落)/ unresolved 当前条件算不出来
+CONSENT_COMPARE_SAME = "same"
+CONSENT_COMPARE_CHANGED = "changed"
+CONSENT_COMPARE_UNRECORDED = "unrecorded"
+CONSENT_COMPARE_UNRESOLVED = "unresolved"
+
+
+def consent_compare(record: dict | None, current: dict | None,
+                    current_summary: dict | None = None) -> list[dict]:
+    """「已确认版本 vs 当前有效条件」的逐块比对(纯函数)。
+
+    ``record`` = 订阅行上的确认记录(:meth:`ConsentInputs.consent_record`;None = 未记录),
+    ``current`` = 当前条件算出的投影(None = 算不出来),``current_summary`` =
+    当前条件的身份小抄。按 :data:`CONSENT_BLOCK_LABELS` 的顺序给,认得的之外
+    的键(以后新增的组块)排在后面、按原键名当标签。只记摘要的三块
+    (:data:`CONSENT_DIGEST_ONLY`)两侧的可读值都是 None。"""
+
+    def readable(side_summary: dict | None, key: str) -> dict | None:
+        if key in CONSENT_DIGEST_ONLY or not side_summary:
+            return None
+        return side_summary.get(key)
+
+    confirmed_blocks = dict((record or {}).get("blocks") or {})
+    confirmed_summary = (record or {}).get("summary") or {}
+    current_blocks = consent_blocks(current) if current is not None else {}
+    if record is None:
+        # 未记录:按全部组块给一遍「未记录」,界面才有行可画
+        keys = [k for k, _ in CONSENT_BLOCK_LABELS]
+    else:
+        keys = [k for k, _ in CONSENT_BLOCK_LABELS
+                if k in confirmed_blocks or k in current_blocks]
+    keys += sorted((set(confirmed_blocks) | set(current_blocks))
+                   - {k for k, _ in CONSENT_BLOCK_LABELS})
+    labels = dict(CONSENT_BLOCK_LABELS)
+    out: list[dict] = []
+    for key in keys:
+        if record is None:
+            state = CONSENT_COMPARE_UNRECORDED
+        elif current is None:
+            state = CONSENT_COMPARE_UNRESOLVED
+        elif key not in confirmed_blocks or key not in current_blocks:
+            state = CONSENT_COMPARE_CHANGED
+        else:
+            state = (CONSENT_COMPARE_SAME if confirmed_blocks[key] == current_blocks[key]
+                     else CONSENT_COMPARE_CHANGED)
+        out.append({
+            "key": key, "label": labels.get(key, key), "state": state,
+            "confirmed": (None if record is None
+                          else readable(confirmed_summary, key)),
+            "current": readable(current_summary, key)})
+    return out
 
 
 async def _scheme_identity_of(
@@ -1117,11 +1247,14 @@ async def refresh_consent_fingerprint(
         db, scen, holder_id=sub.holder_id,
         exec_config_id=sub.exec_config_id, scheme=scheme, bindings=bindings,
         config_project_id=tpl.project_id)
-    fp = await confirmation_fingerprint(
+    inputs = await confirmation_inputs(
         db, tpl, scen, shape, exec_config=sub_ctx.block,
         participants=sub_ctx.participants)
+    fp = inputs.fingerprint()
     sub.consent_fingerprint = fp
     sub.consented_at = _now()
+    # 确认记录与指纹同一份输入(页面稿 P14;0085)
+    sub.consent_blocks = inputs.consent_record(sub_ctx.exec_cfg)
     return fp
 
 
@@ -1501,6 +1634,10 @@ async def rebind_token_templates(
                 await db.delete(reg)
         elif reg is not None:
             reg.holder_id = new_holder
+            # 负责人变化留痕(页面稿 P14;0085):这条订阅换了持有人 —— 详情页
+            # 据此说明「换绑后订阅跟着谁走」
+            reg.holder_prev_id = old_holder
+            reg.holder_moved_at = _now()
         tpl.owner_id = new_holder
         tpl.updated_by = new_holder
     await db.flush()

@@ -1855,15 +1855,22 @@ async def _consume_closeout_signals(db, sub, tpl, *,
     return failure_pause
 
 
-async def _reconfirm_fingerprint_now(db, sub, tpl) -> str | None:
-    """按当前内容重算同意指纹(与派发相同的函数;装载失败返回 None)。"""
+async def _current_consent_inputs(db, sub, tpl) -> tuple[
+        _ic.ConsentInputs | None, _ic.SubscriptionContext | None, str | None]:
+    """按当前条件装出同意指纹的输入(与派发前重算同一套装载:场景 →
+    方案 → 执行形态 → 订阅上下文 → 指纹输入)。成功 → ``(inputs, sub_ctx,
+    None)``;场景缺失 / 装载或环境解析失败 → ``(None, None, 原因码)``,不抛
+    (日志带细节)。收口信号的重确认复核与详情页的分块比对读面
+    (``routers/integration.subscription_compare``)同源 —— 两处不会对
+    「当前条件」给出不同的答案。``sub_ctx`` 给需要生效选择的面(执行配置
+    的行 id / 名 / 修订只在它上面)。"""
     try:
         from ..models.composer_scenario import ComposerScenario
         scen = (await db.execute(select(ComposerScenario).where(
             ComposerScenario.scenario_id == tpl.scenario_id))).scalar() \
             if tpl.scenario_id else None
         if scen is None:
-            return None
+            return None, None, "scenario_missing"
         scheme = await _ir._scheme_of_subscription(db, scen, sub)
         scheme_payload, bindings, row_dict, _ = await _ir._exec_shape_of_scheme(
             db, scen, scheme)
@@ -1875,18 +1882,24 @@ async def _reconfirm_fingerprint_now(db, sub, tpl) -> str | None:
         _cfg_block = sub_ctx.block
         # 模板环境解析失败不再降级成「无环境」去硬算指纹(第十二份评审
         # P2-01 的同款:降级后的地址与确认时不同,会被说成「又变了」)——
-        # 按失败口径交给外层返回 None。这条路径本身是 fail-closed(重算
-        # 不出来就不恢复),但不再把「算不出」说成「内容变了」。装袋与
-        # 派发前同一处(integration_context):查询异常从这里向上抛。
+        # 按失败口径交给外层。这条路径本身是 fail-closed(重算不出来就不
+        # 恢复),但不再把「算不出」说成「内容变了」。装袋与派发前同一处
+        # (integration_context):查询异常从这里向上抛、被下面的 except 接住。
         inputs = await _ic.consent_inputs(
             db, tpl, scen, scheme=scheme, scheme_payload=scheme_payload,
             bindings=bindings, row_dict=row_dict,
             confirmation=_ir.confirmation_of_subscription(sub),
             exec_config=_cfg_block, participants=sub_ctx.participants)
-        return inputs.fingerprint()
+        return inputs, sub_ctx, None
     except Exception as e:  # noqa: BLE001
         logger.warning("integration_dispatch: 重确认指纹重算失败: %s", e)
-        return None
+        return None, None, "resolve_failed"
+
+
+async def _reconfirm_fingerprint_now(db, sub, tpl) -> str | None:
+    """按当前内容重算同意指纹(与派发相同的函数;装载失败返回 None)。"""
+    inputs, _sub_ctx, _reason = await _current_consent_inputs(db, sub, tpl)
+    return inputs.fingerprint() if inputs is not None else None
 
 
 async def finalize_execution(

@@ -642,9 +642,10 @@ async def _seed_first_subscription(
         sub_ctx = await _subscription_context(
             db, tpl, scen, holder_id=holder_id, exec_config_id=None,
             scheme=shape.scheme, bindings=shape.bindings)
-        fp = await integration_runner.confirmation_fingerprint(
+        inputs = await integration_runner.confirmation_inputs(
             db, tpl, scen, shape, exec_config=sub_ctx.block,
             participants=sub_ctx.participants)
+        fp = inputs.fingerprint()
         from ..services.integration_runner import _now as _ir_now
         now = _ir_now()
         sub = IntegrationSubscription(
@@ -659,6 +660,8 @@ async def _seed_first_subscription(
             scheme_id=shape.confirmation["schemeId"],
             scheme_uid=shape.confirmation["schemeUid"],
             consent_fingerprint=fp, consented_at=now,
+            # 播种出来的订阅同样落确认记录(与指纹同一份输入)
+            consent_blocks=inputs.consent_record(sub_ctx.exec_cfg),
             state="idle", enabled=True, next_run_at=now)
         db.add(sub)
         await db.commit()
@@ -1646,6 +1649,90 @@ async def subscription_preview(
     return await _summary_for(db, tpl, user, dto)
 
 
+async def _holder_line(db: AsyncSession, sub: IntegrationSubscription) -> dict:
+    """负责人一行(页面稿 P14):当前持有人 + 0085 的换绑留痕(项目令牌换绑
+    前的持有人与时刻;没有换绑过 = None)。前任按 id 软引用(列无外键),
+    人不在了名字给 None。"""
+    ids = {sub.holder_id, sub.holder_prev_id} - {None}
+    names: dict[int, str] = {}
+    if ids:
+        names = {u.id: (u.display_name or u.username) for u in (await db.execute(
+            select(User).where(User.id.in_(ids)))).scalars()}
+    return {"id": sub.holder_id, "name": names.get(sub.holder_id),
+            "prevId": sub.holder_prev_id,
+            "prevName": names.get(sub.holder_prev_id),
+            "movedAt": sub.holder_moved_at}
+
+
+async def _latest_execution_line(db: AsyncSession, sub: IntegrationSubscription) -> dict | None:
+    """本订阅最近一条执行(派发时冻结的模板 / 配置版本,0073):三栏比较的
+    「最近执行」一栏 —— 已确认的版本 / 当前条件 / 上次真跑的版本摆在一起;
+    没有执行过 = None。"""
+    from ..models.execution import SOURCE_INTEGRATION, Execution
+
+    ex = (await db.execute(
+        select(Execution).where(
+            Execution.subscription_id == sub.id,
+            Execution.source_type == SOURCE_INTEGRATION)
+        .order_by(Execution.id.desc()).limit(1))).scalar_one_or_none()
+    if ex is None:
+        return None
+    return {"id": ex.id, "status": ex.status, "startedAt": ex.started_at,
+            "finishedAt": ex.finished_at,
+            "templateRevision": ex.template_revision,
+            "execConfigId": ex.exec_config_id,
+            "execConfigRevision": ex.exec_config_revision}
+
+
+@router.get("/tasks/{task_id}/subscription/compare")
+async def subscription_compare(
+    task_id: int, user: CurrentUser, db: DbSession,
+) -> dict:
+    """「已确认版本 vs 当前有效条件 vs 最近执行」的分块比对(页面稿 P14;
+    迁移 0085)。
+
+    看的是**本人**在这模板上的订阅:确认记录(``consent_blocks`` = 分块
+    摘要 + 身份小抄)对当前条件重算的投影逐块给 same / changed / unrecorded
+    / unresolved,附当前指纹与订阅行上的是否一致(``matches`` —— 与派发
+    同意闸同一个判定)、负责人一行与最近一条执行派发时冻结的版本。当前
+    条件与收口信号的重确认复核同源装袋(:func:`integration_dispatch.
+    _current_consent_inputs`):算不出来时 ``current.resolvable`` 为假、全部
+    组块 unresolved,**不把「算不出」说成「内容变了」**。只读 —— 不回填、
+    不改订阅行;没有订阅 = ``subscribed`` 假、组块空表。"""
+    tpl = await db.get(IntegrationTask, task_id)
+    if tpl is None:
+        raise _bad("not_found", "功能不存在", 404)
+    await _subscribable(db, tpl, user)
+    _suite_gate(tpl)
+    sub = await integration_runner.get_subscription(db, tpl.id, user.id)
+    if sub is None:
+        return {"subscribed": False, "recorded": False, "matches": False,
+                "current": None, "consentedAt": None, "holder": None,
+                "latestExecution": None, "blocks": []}
+    from ..services import integration_dispatch as _idp
+    inputs, sub_ctx, reason = await _idp._current_consent_inputs(db, sub, tpl)
+    projection = inputs.projection() if inputs is not None else None
+    fp_now = inputs.fingerprint() if inputs is not None else None
+    blocks = integration_runner.consent_compare(
+        sub.consent_blocks, projection,
+        integration_runner.consent_summary(
+            projection,
+            exec_cfg=sub_ctx.exec_cfg if sub_ctx is not None else None)
+        if projection is not None else None)
+    return {
+        "subscribed": True,
+        "recorded": sub.consent_blocks is not None,
+        "matches": fp_now is not None
+        and fp_now == (sub.consent_fingerprint or ""),
+        "current": {"resolvable": inputs is not None, "fingerprint": fp_now,
+                    "reason": reason},
+        "consentedAt": sub.consented_at,
+        "holder": await _holder_line(db, sub),
+        "latestExecution": await _latest_execution_line(db, sub),
+        "blocks": blocks,
+    }
+
+
 class SubscribeIn(BaseModel):
     """确认提交(0071):单次提交确认 DTO 与 ``expectedFingerprint``
     —— 服务端按 DTO 重算指纹,失配 409(摘要之后内容又变,不得沿用
@@ -1745,6 +1832,8 @@ async def _subscribe_confirmation(db: DbSession, tpl, user: CurrentUser,
             db, tpl, scen, shape, exec_config=sub_ctx.block,
             participants=sub_ctx.participants)
         fp = inputs.fingerprint()
+        # 确认记录(页面稿 P14):分块摘要 + 身份小抄,与指纹同一份输入
+        record = inputs.consent_record(sub_ctx.exec_cfg)
         # 跨环境换用:服务端校验(摘要已提示并禁用确认,这里是最终保护)
         _cross_env = await _cross_env_swap_note(
             db, scen, shape.scheme_payload, shape.bindings, sub_ctx.slot_map,
@@ -1757,7 +1846,7 @@ async def _subscribe_confirmation(db: DbSession, tpl, user: CurrentUser,
                    f"服务地址解析失败,暂不能订阅: {e}", 503) from None
     if _cross_env:
         raise _bad("exec_config_cross_env", _cross_env, 409)
-    return dto, sub_ctx, shape, fp
+    return dto, sub_ctx, shape, fp, record
 
 
 async def _subscribe_consent_gates(db: DbSession, tpl, user: CurrentUser,
@@ -1791,11 +1880,12 @@ async def _subscribe_consent_gates(db: DbSession, tpl, user: CurrentUser,
                    "项目令牌注册的任务恒用项目凭证,不能切换为个人凭证", 409)
 
 
-def _consent_fields(shape, dto: dict, cfg, fp: str, now) -> dict:
-    """同意事实(整组四项)+ 调度字段 + 绑定(0072):确认成功即同一事务
-    一次写入;绑定时固化「绑定点看到的版本」快照(exec_config_
-    revision)—— 之后绑定行内容变化由指纹的组块失配暂停,快照不
-    随行漂移(验收 9:旧快照保持原值,重确认才落新值)。"""
+def _consent_fields(shape, dto: dict, cfg, fp: str, now, record: dict) -> dict:
+    """同意事实(整组四项)+ 调度字段 + 绑定(0072)+ 确认记录(0085):确认
+    成功即同一事务一次写入;绑定时固化「绑定点看到的版本」快照(exec_
+    config_revision)—— 之后绑定行内容变化由指纹的组块失配暂停,快照不
+    随行漂移(验收 9:旧快照保持原值,重确认才落新值)。``record`` = 分块
+    摘要 + 身份小抄(:meth:`ConsentInputs.consent_record`,与 ``fp`` 同一份输入)。"""
     # 凭证来源按 **DTO 形态**判定(personal|project;投影内部已归一
     # 为存储语义 personal→NULL,不能拿投影值比对 —— 锁定腿会漏)
     cred_dto = (dto.get("credentialSource") or "personal")
@@ -1820,7 +1910,8 @@ def _consent_fields(shape, dto: dict, cfg, fp: str, now) -> dict:
                                  if cfg is not None
                                  and dto.get("execConfigId") is not None
                                  else 0),
-        "consent_fingerprint": fp, "consented_at": now}
+        "consent_fingerprint": fp, "consented_at": now,
+        "consent_blocks": record}
 
 
 async def _upsert_subscription(db: DbSession, tpl, user: CurrentUser,
@@ -1934,12 +2025,12 @@ async def subscribe_task(
     if tpl is None:
         raise _bad("not_found", "功能不存在", 404)
     scen = await _subscribe_target(db, tpl, user)
-    dto, sub_ctx, shape, fp = await _subscribe_confirmation(
+    dto, sub_ctx, shape, fp, record = await _subscribe_confirmation(
         db, tpl, user, scen, body)
     await _subscribe_consent_gates(db, tpl, user, dto, body, fp)
     from ..services.integration_runner import _now as _ir_now
     now = _ir_now()
-    fields = _consent_fields(shape, dto, sub_ctx.exec_cfg, fp, now)
+    fields = _consent_fields(shape, dto, sub_ctx.exec_cfg, fp, now, record)
     sub, was_reconfirm, rebound_cfg, prev_cfg_id = await _upsert_subscription(
         db, tpl, user, fields, now)
     await db.commit()

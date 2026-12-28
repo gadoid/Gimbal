@@ -111,6 +111,19 @@ class IntegrationSubscription(Base):
     consent_fingerprint: Mapped[str] = mapped_column(String(64), default="")
     consented_at: Mapped[datetime | None] = mapped_column(
         UtcDateTime, nullable=True)
+    # ── 确认记录(页面稿 P14;迁移 0085):分块摘要 + 身份小抄 ──────────
+    # 指纹是一个整份的 sha256,拆不出「当时确认的是哪几项」;这里按组块各
+    # 记一枚 sha256,另存身份类组块的可读小抄(integration_context.
+    # ConsentInputs.record)—— 详情页据此逐块比对「已确认版本 vs 当前有效
+    # 条件」。存量订阅为 NULL = 未记录,下次确认才落(旧记录不拿现值补)。
+    consent_blocks: Mapped[dict | None] = mapped_column(JsonVar, nullable=True)
+    # ── 负责人变化(页面稿 P14;迁移 0085):项目令牌换绑负责人时,注册方
+    # 订阅随模板迁到新负责人(integration_runner.rebind_token_templates)——
+    # 记下换绑前的负责人与时刻;没有换绑过 = NULL。原负责人 id 不设外键
+    # (注销后仍要点名「已注销」)。
+    holder_prev_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    holder_moved_at: Mapped[datetime | None] = mapped_column(
+        UtcDateTime, nullable=True)
 
     # ── 调度状态(与拆表前实例层同列同语义)─────────────────────────
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
