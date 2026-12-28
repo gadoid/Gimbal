@@ -8231,6 +8231,19 @@
         "title": "ProjectSettingsPatchIn",
         "type": "object"
       },
+      "ProjectTokenAdhocIn": {
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "ProjectTokenAdhocIn",
+        "type": "object"
+      },
       "ProjectTokenBrief": {
         "properties": {
           "createdAt": {
@@ -8300,6 +8313,11 @@
       },
       "ProjectTokenCreateIn": {
         "properties": {
+          "allowAdhoc": {
+            "default": false,
+            "title": "Allowadhoc",
+            "type": "boolean"
+          },
           "callbackUrl": {
             "anyOf": [
               {
@@ -26055,6 +26073,76 @@
         ]
       }
     },
+    "/api/projects/{project_id}/tokens/{tid}/adhoc": {
+      "put": {
+        "description": "临时调用授予开关(第五步 5-1 · Q07):项目令牌缺省不可发起临时调用\n(``POST /api/runs`` 带 ``steps``),项目管理员在这里显式开启 / 关闭。\n签发类写面(扩张归 ``token.manage``;已吊销 = 终态只读 409)。值没变\n时幂等返回,不写审计。发起时的池语义:身份与账户只在项目池、执行配置\n只认本项目的行、执行属主 = 负责人(``runs._post_adhoc_run``)。",
+        "operationId": "put_project_token_adhoc_api_projects__project_id__tokens__tid__adhoc_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tid",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Tid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectTokenAdhocIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Project Token Adhoc Api Projects  Project Id  Tokens  Tid  Adhoc Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Put Project Token Adhoc",
+        "tags": [
+          "project-tokens"
+        ]
+      }
+    },
     "/api/projects/{project_id}/tokens/{tid}/callback": {
       "put": {
         "operationId": "put_project_token_callback_api_projects__project_id__tokens__tid__callback_put",
@@ -27227,7 +27315,7 @@
     },
     "/api/runs/preview": {
       "post": {
-        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整\n``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;\n令牌面不得携带(422),不合法 409 ``participant_override_invalid``。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
+        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整\n``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;\n令牌面同款(第五步 5-1,Q06),不合法 409 ``participant_override_invalid``。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
         "operationId": "preview_effective_config_api_runs_preview_post",
         "requestBody": {
           "content": {

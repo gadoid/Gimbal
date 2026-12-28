@@ -20,6 +20,7 @@ export const ERROR_CODES = {
   "address_missing": true,
   "adhoc_field_not_allowed": true,
   "adhoc_invalid": true,
+  "adhoc_not_granted": true,
   "adhoc_personal_token_only": true,
   "adhoc_service_mismatch": true,
   "adhoc_service_unresolved": true,

@@ -1673,6 +1673,10 @@ export interface ProjectSettingsPatchIn {
   joinMode?: "apply" | "direct" | null
 }
 
+export interface ProjectTokenAdhocIn {
+  allowed: boolean
+}
+
 export interface ProjectTokenBrief {
   createdAt: unknown
   expiresAt: unknown
@@ -1687,6 +1691,7 @@ export interface ProjectTokenBrief {
 }
 
 export interface ProjectTokenCreateIn {
+  allowAdhoc?: boolean
   callbackUrl?: unknown | null
   name: unknown
   principalId?: number | null
