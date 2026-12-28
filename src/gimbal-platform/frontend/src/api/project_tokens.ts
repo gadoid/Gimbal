@@ -31,9 +31,10 @@ export interface ProjectTokenHolder {
 /** 项目令牌的位名(与后端登记逐一对应,授权体系切片 2b ②;适配在
  *  utils/rowCaps.ts)。setCallback / rotateSecret 的入口在行上的 ⋯ 菜单
  *  (与个人令牌同一套做法:设置回调时若还没有签名密钥会自动生成,密钥明文
- *  只在响应里出现一次)。 */
+ *  只在响应里出现一次)。setAdhoc(第五步 5-1 · Q07)= 临时调用授予开关,
+ *  与签发类同档(token.manage ∧ 未吊销)。 */
 export const PROJECT_TOKEN_BITS = [
-  'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret',
+  'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret', 'setAdhoc',
   'rebind', 'revoke', 'accept', 'decline',
 ] as const
 export type ProjectTokenCapabilities = Record<(typeof PROJECT_TOKEN_BITS)[number], boolean>
@@ -79,8 +80,20 @@ export function createProjectToken(pid: number, body: {
   callbackUrl?: string | null
   scope: ScopePayload
   principalId?: number | null
+  /** 签发时即授予临时调用(缺省不授予;第五步 5-1 · Q07) */
+  allowAdhoc?: boolean
 }): Promise<TokenCreatedOut> {
   return http.post<TokenCreatedOut>(base(pid), body).then((r) => r.data)
+}
+
+/** 临时调用授予开关(第五步 5-1 · Q07):项目令牌缺省不可发起临时调用
+ *  (POST /runs 带 steps),项目管理员在这里开 / 关;已吊销 409 `token_revoked`,
+ *  值没变时幂等、不写审计。发起时身份与账户只在项目凭证池取用、执行配置
+ *  只认本项目的行、执行属主 = 负责人。 */
+export function putProjectTokenAdhoc(
+  pid: number, id: number, allowed: boolean,
+): Promise<{ id: number; allowAdhoc: boolean }> {
+  return http.put(`${base(pid)}/${id}/adhoc`, { allowed }).then((r) => r.data)
 }
 
 export function getProjectToken(pid: number, id: number): Promise<ProjectTokenDetail> {

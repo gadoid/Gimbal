@@ -25,7 +25,7 @@ function yes<C, K extends keyof C>(c: Partial<C> | null | undefined, key: K): bo
 // ── 项目令牌 ──────────────────────────────────────────────────────────
 
 export interface TokenMenuItem {
-  key: 'rescope' | 'setCallback' | 'rotateSecret' | 'rebind' | 'regenerate' | 'revoke'
+  key: 'rescope' | 'setCallback' | 'rotateSecret' | 'setAdhoc' | 'rebind' | 'regenerate' | 'revoke'
   label: string
   /** 危险区红字 */
   danger?: boolean
@@ -44,6 +44,7 @@ export interface TokenRowActions {
 
 export function tokenRowActions(
   c: Partial<ProjectTokenCapabilities> | null | undefined,
+  row?: { allowAdhoc?: boolean } | null,
 ): TokenRowActions {
   return {
     accept: yes(c, 'accept'),
@@ -53,6 +54,11 @@ export function tokenRowActions(
       yes(c, 'rescope') && { key: 'rescope', label: '编辑范围' },
       yes(c, 'setCallback') && { key: 'setCallback', label: '回调设置…' },
       yes(c, 'rotateSecret') && { key: 'rotateSecret', label: '轮换签名密钥' },
+      // 临时调用授予开关(第五步 5-1 · Q07):菜单项写的是按下去会发生的事 ——
+      // 没授予 → 允许;已授予 → 关闭。缺键(旧后端)= 按未授予
+      yes(c, 'setAdhoc') && {
+        key: 'setAdhoc', label: row?.allowAdhoc === true ? '关闭临时调用…' : '允许临时调用…',
+      },
       yes(c, 'rebind') && { key: 'rebind', label: '换绑负责人' },
       yes(c, 'regenerate') && { key: 'regenerate', label: '重新生成' },
       yes(c, 'revoke') && { key: 'revoke', label: '吊销', danger: true },

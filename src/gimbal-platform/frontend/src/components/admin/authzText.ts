@@ -203,7 +203,7 @@ export const ROW_FEATURE_LABEL: Record<string, string> = {
   unbind: '解绑令牌', subscribe: '订阅', fork: '复制引用',
   platformize: '设为平台模板', pause: '暂停', unsubscribe: '退订', resume: '启动',
   renew: '续期', regenerate: '重新生成', rescope: '改范围', setCallback: '设回调地址',
-  rotateSecret: '轮换签名密钥', rebind: '换绑负责人', revoke: '吊销',
+  rotateSecret: '轮换签名密钥', setAdhoc: '临时调用授权', rebind: '换绑负责人', revoke: '吊销',
   accept: '确认接任', decline: '辞任',
   approve: '批准', reject: '驳回', withdraw: '撤回',
   setDefault: '设为默认', probe: '拨测',

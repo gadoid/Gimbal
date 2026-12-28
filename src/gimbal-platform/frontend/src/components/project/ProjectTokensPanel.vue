@@ -7,7 +7,9 @@
      归属明细,到期 ≤14 天亮临期);接任待办升为行内 banner;管理操作
      收敛为「续期」+ ⋯ 菜单(编辑范围 / 回调设置 / 轮换签名密钥 / 换绑 /
      重新生成 / 吊销,都读行上的能力位);三个自绘 modal → ui/Dialog;
-     重新生成走 confirmAction,吊销走列出受影响任务的确认弹窗(原生 confirm 退役)。 -->
+     重新生成走 confirmAction,吊销走列出受影响任务的确认弹窗(原生 confirm 退役)。
+     临时调用授予(第五步 5-1 · Q07):签发时可勾选(缺省不勾)、行上 ⋯ 菜单
+     「允许 / 关闭临时调用…」读 setAdhoc 位,确认后才提交;次行标出当前状态。 -->
 <template>
   <div class="ptp list-frame__fill" data-testid="project-tokens">
     <div class="head">
@@ -62,6 +64,8 @@
           <span>注册任务 {{ t.taskCounts.total }}</span>
           <span class="dot">·</span>
           <span :title="t.callbackUrl ?? ''">回调 {{ t.callbackUrl ? '已设置' : '未设置' }}</span>
+          <span class="dot">·</span>
+          <span data-testid="prj-tok-adhoc-state">临时调用 {{ t.allowAdhoc === true ? '已允许' : '未允许' }}</span>
           <span class="dot">·</span>
           <span :class="{ 'warn-text': expiringSoon(t) }">到期 {{ fmt(t.expiresAt) }}</span>
           <span class="dot">·</span>
@@ -125,6 +129,12 @@
             <label class="field">
               <span class="field-label">回调地址(可空)</span>
               <input v-model="form.callbackUrl" class="field-input" :placeholder="PH_URL" data-testid="prj-tok-callback" />
+            </label>
+            <!-- 第五步 5-1 · Q07:缺省不授予(存量项目令牌不因此新增权限);发起时
+                 身份与账户只在项目凭证池取用、执行配置只认本项目的行 -->
+            <label class="ck" data-testid="prj-tok-adhoc-label">
+              <input v-model="form.allowAdhoc" type="checkbox" data-testid="prj-tok-adhoc" />
+              允许发起临时调用(POST /api/runs 带 steps;身份与账户只在项目凭证池取用)
             </label>
           </template>
           <fieldset class="scope">
@@ -275,6 +285,7 @@ import {
   getProjectScopeCandidates, getProjectToken, listProjectTokens, putProjectTokenScope,
   putProjectTokenCallback, rebindProjectTokenHolder, regenerateProjectToken,
   renewProjectToken, revokeProjectToken, rotateProjectTokenSecret,
+  putProjectTokenAdhoc,
   type ProjectScopeCandidates, type ProjectTokenItem,
 } from '@/api/project_tokens'
 import { listMembers, type ProjectMember } from '@/api/projects'
@@ -309,11 +320,13 @@ const rows = ref<ProjectTokenItem[]>([])
 // ── 行内动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts)──
 /** 项目级的 canManage 只决定出不出「签发令牌」;行上的续期 / ⋯ 菜单 / 接任
  *  待办各读各的位,缺位一律只读。 */
+/** 「临时调用」菜单项按行上现状写「允许」或「关闭」—— 行数据一并交给适配 */
 function acts(t: ProjectTokenItem) {
-  return tokenRowActions(t.capabilities)
+  return tokenRowActions(t.capabilities, t)
 }
 const MENU_TESTID: Record<TokenMenuItem['key'], string> = {
   rescope: 'prj-tok-scope', setCallback: 'prj-tok-callback', rotateSecret: 'prj-tok-rotate',
+  setAdhoc: 'prj-tok-adhoc',
   rebind: 'prj-tok-holder',
   regenerate: 'prj-tok-regen', revoke: 'prj-tok-revoke',
 }
@@ -323,6 +336,7 @@ function onMenu(key: TokenMenuItem['key'], t: ProjectTokenItem): void {
   else if (key === 'regenerate') void regenerate(t)
   else if (key === 'setCallback') void openCallback(t)
   else if (key === 'rotateSecret') void rotateSecret(t)
+  else if (key === 'setAdhoc') void toggleAdhoc(t)
   else void askRevoke(t)
 }
 /** 令牌列表客户端分页(一次拉全,切片在端上);每页行数走用户偏好。 */
@@ -337,7 +351,7 @@ const cand = ref<ProjectScopeCandidates>({ aliases: [], auths: [] })
 
 const formMode = ref<'create' | 'scope' | null>(null)
 const editing = ref<ProjectTokenItem | null>(null)
-const form = ref({ name: '', ttlDays: 90, principalId: 0, callbackUrl: '' })
+const form = ref({ name: '', ttlDays: 90, principalId: 0, callbackUrl: '', allowAdhoc: false })
 // vue-tsc 3(language-core #6322):静态属性值含 // 破坏 codegen → 常量绑定
 const PH_URL = 'https://…'
 const selAliases = ref(new Set<string>())
@@ -422,6 +436,27 @@ async function rotateSecret(t: ProjectTokenItem): Promise<void> {
   }
 }
 
+/** 临时调用授予开关(第五步 5-1 · Q07):扩张(允许)与收缩(关闭)都先确认 ——
+ *  允许是给外部系统开一条新的发起路径,要说清池语义;已吊销的令牌后端 409。 */
+async function toggleAdhoc(t: ProjectTokenItem): Promise<void> {
+  const next = t.allowAdhoc !== true
+  const ok = await confirmAction(
+    next
+      ? `允许「${t.name}」发起临时调用?它将以负责人身份、只用项目凭证池发起;执行配置只认本项目的行,执行记录不归属项目。`
+      : `关闭「${t.name}」的临时调用?正在用它的外部系统会收到 403 adhoc_not_granted。`,
+    next ? '允许临时调用' : '关闭临时调用',
+    { danger: !next, confirmButtonText: next ? '允许' : '关闭' },
+  )
+  if (!ok) return
+  try {
+    await putProjectTokenAdhoc(props.projectId, t.id, next)
+    toast.success(`「${t.name}」${next ? '已允许' : '已关闭'}临时调用`)
+    await load()
+  } catch (e) {
+    showError(next ? '允许临时调用' : '关闭临时调用', e)
+  }
+}
+
 function fmt(iso: string | null): string {
   return iso ? iso.slice(0, 16).replace('T', ' ') : '—'
 }
@@ -468,7 +503,7 @@ async function openCreate(): Promise<void> {
     return
   }
   form.value = {
-    name: '', ttlDays: 90, callbackUrl: '',
+    name: '', ttlDays: 90, callbackUrl: '', allowAdhoc: false,
     principalId: admins.value.some((a) => a.userId === myId.value)
       ? (myId.value as number) : (admins.value[0]?.userId ?? 0),
   }
@@ -503,6 +538,7 @@ async function saveForm(): Promise<void> {
         name: form.value.name.trim(), ttlDays: form.value.ttlDays,
         callbackUrl: form.value.callbackUrl.trim() || null,
         principalId: form.value.principalId || null, scope,
+        allowAdhoc: form.value.allowAdhoc,
       })
       secret.value = { title: '项目令牌已签发', token: out.token, callbackSecret: out.callbackSecret }
     } else if (editing.value) {

@@ -33,7 +33,7 @@ vi.mock('@/utils/toast', () => ({
  *  接任待办不在(请求者不是待接任人)。 */
 const MANAGE = {
   renew: true, regenerate: true, rescope: true, setCallback: true, rotateSecret: true,
-  rebind: true, revoke: true, accept: false, decline: false,
+  setAdhoc: true, rebind: true, revoke: true, accept: false, decline: false,
 }
 
 const TOKEN = {
@@ -163,7 +163,8 @@ describe('Q2 令牌行内动作读行能力位(授权体系切片 2c)', () => {
   it('已吊销的令牌(位全假):项目级 canManage 仍为真,行上什么动作都没有', async () => {
     const w = await mountWith({
       renew: false, regenerate: false, rescope: false, setCallback: false,
-      rotateSecret: false, rebind: false, revoke: false, accept: false, decline: false,
+      rotateSecret: false, setAdhoc: false, rebind: false, revoke: false,
+      accept: false, decline: false,
     })
     expect(w.find('[data-testid="prj-tok-add"]').exists()).toBe(true)   // 签发读项目级的键
     expect(w.find('[data-testid="prj-tok-renew-11"]').exists()).toBe(false)
@@ -182,16 +183,90 @@ describe('Q2 令牌行内动作读行能力位(授权体系切片 2c)', () => {
     w.unmount()
   })
 
-  it('⋯ 菜单的固定顺序:编辑范围 / 回调设置… / 轮换签名密钥 / 换绑负责人 / 重新生成 / 吊销', async () => {
+  it('⋯ 菜单的固定顺序:编辑范围 / 回调设置… / 轮换签名密钥 / 允许临时调用… / 换绑负责人 / 重新生成 / 吊销', async () => {
     const w = await mountWith(MANAGE)
     await w.find('[data-testid="prj-tok-more-11"]').trigger('click')
     await flushPromises()
     const order = [
-      'scope', 'callback', 'rotate', 'holder', 'regen', 'revoke',
+      'scope', 'callback', 'rotate', 'adhoc', 'holder', 'regen', 'revoke',
     ].map((k) => q(`[data-testid="prj-tok-${k}-11"]`).text())
     expect(order).toEqual([
-      '编辑范围', '回调设置…', '轮换签名密钥', '换绑负责人', '重新生成', '吊销',
+      '编辑范围', '回调设置…', '轮换签名密钥', '允许临时调用…', '换绑负责人', '重新生成', '吊销',
     ])
+    w.unmount()
+  })
+
+  it('临时调用授予(第五步 5-1 · Q07):次行标状态;菜单项按现状写允许 / 关闭,确认后才提交', async () => {
+    const put = vi.spyOn(tokApi, 'putProjectTokenAdhoc')
+      .mockResolvedValue({ id: 11, allowAdhoc: true })
+    const confirm = vi.spyOn(confirmUtil, 'confirmAction').mockResolvedValue(true)
+    const w = await mountWith(MANAGE)                 // 夹具未授予
+    expect(w.find('[data-testid="prj-tok-adhoc-state"]').text()).toBe('临时调用 未允许')
+    await w.find('[data-testid="prj-tok-more-11"]').trigger('click')
+    await flushPromises()
+    expect(q('[data-testid="prj-tok-adhoc-11"]').text()).toBe('允许临时调用…')
+    await q('[data-testid="prj-tok-adhoc-11"]').trigger('click')
+    await flushPromises()
+    expect(put).toHaveBeenCalledWith(3, 11, true)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(String(confirm.mock.calls[0][0])).toContain('只用项目凭证池')
+    w.unmount()
+
+    // 已授予的令牌:状态与菜单项反过来;取消确认不提交
+    vi.spyOn(tokApi, 'listProjectTokens').mockResolvedValue({
+      items: [{ ...TOKEN, allowAdhoc: true, capabilities: MANAGE }], quota: { used: 1, limit: 5 },
+    } as never)
+    const w2 = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true }, attachTo: document.body,
+    })
+    await flushPromises()
+    expect(w2.find('[data-testid="prj-tok-adhoc-state"]').text()).toBe('临时调用 已允许')
+    await w2.find('[data-testid="prj-tok-more-11"]').trigger('click')
+    await flushPromises()
+    expect(q('[data-testid="prj-tok-adhoc-11"]').text()).toBe('关闭临时调用…')
+    confirm.mockResolvedValue(false)
+    await q('[data-testid="prj-tok-adhoc-11"]').trigger('click')
+    await flushPromises()
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(String(confirm.mock.calls[1][0])).toContain('adhoc_not_granted')
+    w2.unmount()
+  })
+
+  it('临时调用授予:位为假(已吊销 / 非管理员)就不出菜单项,行上写着已允许也不给入口', async () => {
+    vi.spyOn(tokApi, 'listProjectTokens').mockResolvedValue({
+      items: [{ ...TOKEN, allowAdhoc: true, capabilities: { ...MANAGE, setAdhoc: false } }],
+      quota: { used: 1, limit: 5 },
+    } as never)
+    const w = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true }, attachTo: document.body,
+    })
+    await flushPromises()
+    await w.find('[data-testid="prj-tok-more-11"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="prj-tok-adhoc-11"]')).toBeNull()
+    w.unmount()
+  })
+
+  it('签发时的「允许发起临时调用」缺省不勾;勾上随签发请求提交', async () => {
+    login(1)
+    const create = vi.spyOn(tokApi, 'createProjectToken')
+      .mockResolvedValue({ id: 12, token: 'gtk_xyz', callbackSecret: null })
+    const w = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true },
+      attachTo: document.body,
+      global: { stubs: { TokenSecretDialog: true } },
+    })
+    await flushPromises()
+    await w.find('[data-testid="prj-tok-add"]').trigger('click')
+    await flushPromises()
+    expect((q('[data-testid="prj-tok-adhoc"]').element as HTMLInputElement).checked).toBe(false)
+    await q('[data-testid="prj-tok-name"]').setValue('deploy')
+    await q('[data-testid="prj-tok-adhoc"]').setValue(true)
+    await q('[data-testid="prj-tok-save"]').trigger('click')
+    await flushPromises()
+    expect(create).toHaveBeenCalledWith(3, expect.objectContaining({
+      name: 'deploy', allowAdhoc: true,
+    }))
     w.unmount()
   })
 

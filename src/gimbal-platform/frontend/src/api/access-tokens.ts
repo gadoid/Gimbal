@@ -27,6 +27,9 @@ export interface AccessTokenListItem {
   callbackSecretSet: boolean
   /** 派生提示:已设回调但密钥不可用(FERNET_KEY 轮换)→ 请轮换 */
   signingKeyUsable: boolean | null
+  /** 可否发起临时调用(第五步 5-1 · Q07):个人令牌签发即授予;项目令牌缺省
+   *  不授予,项目管理员显式开启。旧后端 / 旧缓存没有这个键 = 未知,按未授予展示 */
+  allowAdhoc?: boolean
   scopeCounts: { aliases: number; auths: number }
   taskCounts: { total: number; unsatisfied: number }
   /** admin `all=1` 视图附带(0075:问责主体 = 属主本人) */

@@ -23,7 +23,7 @@ import { PROMOTION_BITS } from '@/api/project-promotions'
 /** 后端 row_rules 段里这几类的位名(人工抄录,顺序同快照) */
 const BACKEND_BITS: Record<string, readonly string[]> = {
   project_token: [
-    'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret',
+    'renew', 'regenerate', 'rescope', 'setCallback', 'rotateSecret', 'setAdhoc',
     'rebind', 'revoke', 'accept', 'decline',
   ],
   promotion: ['approve', 'reject', 'withdraw'],
@@ -135,6 +135,23 @@ describe('项目令牌', () => {
       [{ key: 'setCallback', label: '回调设置…' }])
     expect(tokenRowActions({ rotateSecret: true }).menu).toEqual(
       [{ key: 'rotateSecret', label: '轮换签名密钥' }])
+  })
+
+  it('临时调用授权(第五步 5-1 · Q07)读自己的位,排在轮换之后、换绑之前;菜单项按行上现状写「允许」或「关闭」', () => {
+    expect(tokenRowActions({
+      rotateSecret: true, setAdhoc: true, rebind: true,
+    }, { allowAdhoc: false }).menu).toEqual([
+      { key: 'rotateSecret', label: '轮换签名密钥' },
+      { key: 'setAdhoc', label: '允许临时调用…' },
+      { key: 'rebind', label: '换绑负责人' },
+    ])
+    // 已授予 → 关闭;缺键(旧后端 / 旧缓存)= 按未授予
+    expect(tokenRowActions({ setAdhoc: true }, { allowAdhoc: true }).menu).toEqual([
+      { key: 'setAdhoc', label: '关闭临时调用…' }])
+    expect(tokenRowActions({ setAdhoc: true }).menu).toEqual([
+      { key: 'setAdhoc', label: '允许临时调用…' }])
+    // 位为假:行上写着已授予也不给入口(已吊销 / 非管理员)
+    expect(tokenRowActions({ setAdhoc: false }, { allowAdhoc: true }).menu).toEqual([])
   })
 
   it('接任待办的两个动作各读各的位:被降级的接任人确认不了、仍可拒绝', () => {
