@@ -489,6 +489,11 @@ export interface GraphUnitSpec {
   /** 与后端 GraphUnitSpec.serviceBindings 同形(dict[str, ServiceBinding],
    *  字符串别名后端 422 —— 与 RunRequest 顶层同一契约) */
   serviceBindings?: Record<string, ServiceBinding>
+  /** 逐单元的请求级临时调整(第五步 5-3,Q08):这一个单元里「参与者 × 服务」
+   *  这一次用哪个身份条目,形状与 RunRequest 顶层的那一份相同;units / before /
+   *  after 各自带各自的。并进该单元生效执行配置的参与者映射之后取用、账户
+   *  都按最终身份;非法 409 participant_override_invalid 并带 unit。 */
+  participantOverrides?: ParticipantOverride[] | null
 }
 
 export interface GateSpec {

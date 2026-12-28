@@ -149,7 +149,7 @@
       :suite-id="preflightId"
       :running="running"
       :project-id="projectId"
-      @run="onPreflightRun"
+      @run="onPreflightRunWith"
       @locate="preflightOpen = false"
     />
     <ShareDialog v-model:open="shareOpen" :resource="shareTarget" />
@@ -217,6 +217,7 @@ import ImportFromSpaceDialog from '@/components/project/ImportFromSpaceDialog.vu
 import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceDialog.vue'
 import type { ProjectContext } from '@/api/projects'
+import type { ParticipantOverride } from '@/api/runs'
 
 
 const props = defineProps<{ context: ProjectContext }>()
@@ -301,6 +302,14 @@ const {
   copyOpen, copyTarget, openCopy, copyTo, transferOpen, transferTarget,
   openPreflight, onPreflightRun, onMenuSelect: runAction, removeOne, removeErr,
 } = useSuiteActions({ onMutated: () => void reload() })
+
+/** 运行预检交回的凭证来源与逐单元临时调整 → 发起(第五步 5-4;空表不带键) */
+function onPreflightRunWith(
+  credentialSource: 'personal' | 'project',
+  participantOverrides: Record<string, ParticipantOverride[]>,
+): void {
+  void onPreflightRun(credentialSource, { participantOverrides })
+}
 
 // ── 批量删除(确认一次、逐条删;能否删只看行能力位 delete)────────────
 const { busy: batchDeleting, run: batchDelete } = useBatchDelete({

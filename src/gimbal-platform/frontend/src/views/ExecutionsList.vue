@@ -79,6 +79,12 @@
         <option value="">全部状态</option>
         <option v-for="(label, key) in STATUS_OPTIONS" :key="key" :value="key">{{ label }}</option>
       </select>
+      <!-- 执行来源筛(页面稿 P15):四个 source_type 各筛各的;项目令牌的临时调用
+           不归属项目,没有项目键的行照样命中 -->
+      <select v-model="filterSource" class="filter-select" data-testid="exec-filter-source">
+        <option value="">全部来源</option>
+        <option v-for="(label, key) in SOURCE_OPTIONS" :key="key" :value="key">{{ label }}</option>
+      </select>
       <select v-model="filterWindow" class="filter-select" data-testid="exec-filter-window">
         <option value="">全部时间</option>
         <option value="1">近 24 小时</option>
@@ -142,9 +148,11 @@
                     >{{ row.scenario_display_name || row.scenario_id }}</router-link>
                     <template v-else>{{ row.scenario_display_name || row.scenario_id }}</template>
                   </template>
-                  <template v-else>{{
-                    row.scenario_display_name || row.scenario_id
-                  }}<template v-if="row.scenario_deleted">(已删)</template></template>
+                  <template v-else>
+                    <span v-if="sourceTag(row)" class="suite-tag" :data-testid="`exec-source-${row.id}`"
+                      :title="SOURCE_TITLES[row.source_type ?? '']">{{ sourceTag(row) }}</span>
+                    {{ row.scenario_display_name || row.scenario_id }}<template v-if="row.scenario_deleted">(已删)</template>
+                  </template>
                 </span>
                 <!-- 场景 id 只在挂真实场景的形态显示:非场景形态的
                      scenario_id 是占位 id(评审 §3.2 前端收口,与后端
@@ -250,13 +258,13 @@
                       @click="router.push(`/suites/${row.suite_id}`)"
                     >重新运行 Suite</Button>
                     <!-- 重跑按钮读行能力位 rerun(授权体系切片 1g-③:资格由后端
-                         按当前主体求值,不再按来源自判);在飞的单不出按钮。 -->
+                         按当前主体求值,不再按来源自判);在飞的单不出按钮。
+                         点击先开「重跑前说明」(页面稿 P15),确认后才发起。 -->
                     <Button
                       v-else-if="row.capabilities?.rerun && row.status !== 'queued' && row.status !== 'running'"
                       variant="outline" size="sm" class="h-7" :data-testid="`exec-rerun-${row.id}`"
-                      :disabled="rerunningId === row.id"
                       @click="rerun(row)"
-                    >{{ rerunningId === row.id ? '重跑中…' : isIntegrationRun(row) ? '按订阅重跑' : '同配置重跑' }}</Button>
+                    >{{ isIntegrationRun(row) ? '按订阅重跑' : '同配置重跑' }}</Button>
                     <!-- 「用这次执行做来源分析」的置灰占位 2026-12-09 去掉(梳理稿
                          删除 4):功能没有实现,入口一直是灰的。字段来源分析(事实模式)
                          落地时在这里加回。 -->
@@ -280,6 +288,16 @@
       <Button variant="outline" size="sm" class="mt-2" @click="router.push(runnerUrl())">去执行器</Button>
     </div>
 
+    <!-- 重跑前说明(页面稿 P15):确认后才发起 -->
+    <RerunPreviewDialog
+      :open="previewTarget !== null"
+      :execution-id="previewTarget?.id ?? null"
+      :title="previewTarget?.title ?? ''"
+      @close="previewTarget = null"
+      @done="onRerunDone"
+      @failed="onRerunFailed"
+    />
+
     <!-- 原固定 limit 200 截断 → 服务端真分页;底栏恒在(空态也占位) -->
     <template #footer>
       <Pagination
@@ -302,7 +320,7 @@ import QTip from '@/components/scenario-lib/QTip.vue'
 import { toast } from '@/utils/toast'
 import { useExecutionsStore } from '@/stores/executions'
 import {
-  cancelExecution, getExecutionsSummary, listExecutions, rerunExecution,
+  cancelExecution, getExecutionsSummary, listExecutions,
   remove, type ExecutionsSummary, type ExecutionStatus,
   getBatchSummary,
 } from '@/api/executions'
@@ -316,6 +334,7 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Pagination } from '@/components/ui/pagination'
+import RerunPreviewDialog from '@/components/executions/RerunPreviewDialog.vue'
 import { usePagerSize } from '@/composables/usePagerSize'
 import type { BatchSummary, ExecutionListItem } from '@/api/executions'
 
@@ -393,6 +412,20 @@ const query = ref('')
 const filterStatus = ref(
   typeof route.query.status === 'string' && Object.hasOwn(STATUS_OPTIONS, route.query.status)
     ? route.query.status : '')
+/** 执行来源筛(页面稿 P15):四个 source_type;?sourceType= 深链到达即预置。
+ *  值集与后端 EXECUTION_SOURCE_TYPES 同一组(非法值后端 422,这里先不认)。 */
+const SOURCE_OPTIONS: Record<string, string> = {
+  scenario: '场景', suite: 'Suite 运行',
+  integration_subscription: '集成订阅', ad_hoc: '临时调用',
+}
+/** 行上标记的悬停说明 */
+const SOURCE_TITLES: Record<string, string> = {
+  integration_subscription: '集成任务按订阅调度发起(3B);重跑按订阅当前确认值',
+  ad_hoc: '入站临时调用:不挂场景、不归属项目,不支持重跑',
+}
+const filterSource = ref(
+  typeof route.query.sourceType === 'string' && Object.hasOwn(SOURCE_OPTIONS, route.query.sourceType)
+    ? route.query.sourceType : '')
 const filterWindow = ref('')
 /** 批次归并视图:执行器队列发起后 ?batch_id= 深链到达;chip 可清除。 */
 const filterBatch = ref(typeof route.query.batch_id === 'string' ? route.query.batch_id : '')
@@ -405,6 +438,7 @@ const filterProjectId = ref<number | null>(
 
 const appliedQ = ref(query.value)
 const appliedStatus = ref(filterStatus.value)
+const appliedSource = ref(filterSource.value)
 const appliedWindow = ref(filterWindow.value)
 const appliedBatch = ref(filterBatch.value)
 
@@ -428,6 +462,7 @@ const failedTotal = ref(0)
 function applyFilters(): void {
   appliedQ.value = query.value
   appliedStatus.value = filterStatus.value
+  appliedSource.value = filterSource.value
   appliedWindow.value = filterWindow.value
   appliedBatch.value = filterBatch.value
   if (page.value !== 1) page.value = 1 // watch 拉取
@@ -444,6 +479,7 @@ async function fetchFiltered(): Promise<void> {
   }
   if (appliedQ.value.trim()) params.q = appliedQ.value.trim()
   if (appliedStatus.value) params.status = appliedStatus.value as ExecutionStatus
+  if (appliedSource.value) params.sourceType = appliedSource.value
   if (appliedBatch.value) params.batchId = appliedBatch.value
   if (filterProjectId.value != null) params.projectId = filterProjectId.value
   if (appliedWindow.value) {
@@ -549,8 +585,6 @@ function durationOf(row: ExecutionListItem): string {
 /** 展开行(§3.3):行点击切换;收起只藏视图,重开即时可见。 */
 const expanded = ref<Set<number>>(new Set())
 
-const rerunningId = ref<number | null>(null)
-
 /** Suite 层重构:编排执行(成员场景历史不含它,重跑转去运行 Suite)。
  * N3 拆判定(评审 §3.2):Suite 链接/标签是 Suite 专属展示语义,直接
  * 比较 source_type === 'suite'(与 SuiteRunsTab 同理由)。重跑入口读行能力位
@@ -565,27 +599,46 @@ function isIntegrationRun(row: ExecutionListItem): boolean {
   return row.source_type === 'integration_subscription'
 }
 
-async function rerun(row: ExecutionListItem) {
-  rerunningId.value = row.id
-  try {
-    const resp = await rerunExecution(row.id)
-    toast.success(resp.runId
-      ? `重跑已发起: ${resp.runId} — 新执行 #${resp.executionId}`
-      : `已按订阅当前确认值发起:新执行 #${resp.executionId}`)
-    await fetchFiltered().catch(() => undefined)
-    router.push(executionUrl(resp.executionId))
-  } catch (e) {
-    const err = e as { status?: number; detail?: { message?: unknown } }
-    if (err.status === 404) {
-      showError('重跑', undefined, '场景或数据集已被删除,原配方无法重建')
-    } else if (err.status === 409 && !isIntegrationRun(row)) {
-      showError('重跑', undefined, '配方超出平台总量闸(单次最多 200 次运行)')
-    } else {
-      // 集成来源的 409 是认领冲突(订阅在飞 / 并发),服务端 message 有说明,原样透出
-      showError('重跑', e)
-    }
-  } finally {
-    rerunningId.value = null
+/** 场景格上的来源标记:集成订阅 / 临时调用(Suite 有自己的标签;场景来源不标) */
+function sourceTag(row: ExecutionListItem): string {
+  const t = row.source_type ?? 'scenario'
+  return t === 'integration_subscription' || t === 'ad_hoc' ? (SOURCE_OPTIONS[t] ?? '') : ''
+}
+
+// ── 重跑:先开「重跑前说明」(页面稿 P15),确认后发起 ──────────────
+const previewTarget = ref<{ id: number; title: string; isIntegration: boolean } | null>(null)
+
+function rerun(row: ExecutionListItem) {
+  previewTarget.value = {
+    id: row.id,
+    title: row.scenario_display_name || row.scenario_id || `执行 #${row.id}`,
+    isIntegration: isIntegrationRun(row),
+  }
+}
+
+async function onRerunDone(resp: { runId?: string; executionId: number }) {
+  const integration = previewTarget.value?.isIntegration ?? false
+  previewTarget.value = null
+  toast.success(resp.runId
+    ? `重跑已发起: ${resp.runId} — 新执行 #${resp.executionId}`
+    : integration
+      ? `已按订阅当前确认值发起:新执行 #${resp.executionId}`
+      : `重跑已发起:新执行 #${resp.executionId}`)
+  await fetchFiltered().catch(() => undefined)
+  router.push(executionUrl(resp.executionId))
+}
+
+function onRerunFailed(e: unknown) {
+  const integration = previewTarget.value?.isIntegration ?? false
+  previewTarget.value = null
+  const err = e as { status?: number; detail?: { message?: unknown } }
+  if (err.status === 404) {
+    showError('重跑', undefined, '场景或数据集已被删除,原配方无法重建')
+  } else if (err.status === 409 && !integration) {
+    showError('重跑', undefined, '配方超出平台总量闸(单次最多 200 次运行)')
+  } else {
+    // 集成来源的 409 是认领冲突(订阅在飞 / 并发),服务端 message 有说明,原样透出
+    showError('重跑', e)
   }
 }
 

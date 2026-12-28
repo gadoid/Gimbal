@@ -124,7 +124,7 @@ export interface Execution {
     ingest_stats?: Record<string, unknown>
     outputs?: Record<string, unknown>
     execSlotMap?: Record<string, unknown>
-    execCarryOverrides?: Record<string, unknown>
+    execCarryOverrides?: Record<string, unknown> | null
     execConfigId?: number
     credentialSource?: string
     credentialProjectId?: number
@@ -132,6 +132,21 @@ export interface Execution {
     builtinAuths?: Array<unknown>
     token?: Record<string, unknown>
     outOfScope?: Record<string, unknown>
+    // ── 「当时如何执行」解除隐藏(页面稿 P15;第五步 5-5):生效配置由谁定
+    //    (Q04:scheme / personal / project / project_default;没有上下文的路径
+    //    不带键)、carry 删除与圈定集的终值、请求级临时调整(纯留档,已并进
+    //    换用表)、执行配置引用的参与者组合、入站参数与它的两个伴随键。
+    execConfigSource?: 'scheme' | 'personal' | 'project' | 'project_default' | null
+    execCarryRemovals?: Record<string, unknown> | null
+    execCircledAliases?: string[]
+    execComboRefs?: Array<{ service: string; comboId: number; revision: number }>
+    participantOverrides?: Array<{
+      key: string; display: string; service: string; label: string
+      identity: string; originalIdentity: string | null
+    }>
+    inboundParams?: Record<string, unknown>
+    carryPolicy?: string
+    paramsStrict?: boolean
   }
   /** 版本信息(W21,原「修订台账」):执行时生效版本 {系统: "<line>#<n>"};null = 未钉/预览执行 */
   plate_pins?: Record<string, string> | null
@@ -351,6 +366,9 @@ export function listExecutions(params?: {
   /** 项目过滤:项目详情头卡深链;JWT 面消费,
    *  令牌路径后端忽略。 */
   projectId?: number
+  /** 执行来源筛(页面稿 P15):scenario / suite / integration_subscription /
+   *  ad_hoc;非法值后端 422 bad_source_filter。 */
+  sourceType?: string
 }) {
   // 后端 Query 形参是 snake_case — 出参侧保持 snake_case(既有约定)。
   return http
@@ -368,6 +386,7 @@ export function listExecutions(params?: {
         created_to: params?.createdTo,
         token_id: params?.tokenId,
         projectId: params?.projectId,
+        sourceType: params?.sourceType,
       },
     })
     .then((r) => r.data)
@@ -408,6 +427,80 @@ export function rerunExecution(id: number): Promise<{ runId?: string; executionI
   return http
     .post<{ runId?: string; executionId: number }>(`/executions/${id}/rerun`)
     .then((r) => r.data)
+}
+
+/** 重跑前说明的一行(页面稿 P15;第五步 5-5)。recorded 假 = 快照里没有这个
+ *  键(旧行),界面写「未记录」,不拿现值补历史。 */
+export interface RerunPreviewLine {
+  key: string
+  label: string
+  value: string
+  recorded: boolean
+}
+
+/** 重跑前说明:mode = replay(按配方回放)/ integration(按订阅当前确认值)/
+ *  unsupported(Suite 编排与临时调用:只给指路,suiteId / link 指向要重新
+ *  运行的 Suite)。文案由后端 run_replay.describe_replay 一处给出,与真正
+ *  回放的 replay_of 同一份分叉;不判资格(发起那一刻才判)。 */
+export interface RerunPreview {
+  mode: 'replay' | 'integration' | 'unsupported' | string
+  replayed: RerunPreviewLine[]
+  resolved: RerunPreviewLine[]
+  dropped: RerunPreviewLine[]
+  note: string | null
+  suiteId: number | null
+  link: string | null
+}
+
+export function getRerunPreview(id: number): Promise<RerunPreview> {
+  return http.get<RerunPreview>(`/executions/${id}/rerun-preview`).then((r) => r.data)
+}
+
+/** 执行上下文快照读面的一条账户引用:账号名只给发起人本人(masked = 对这位
+ *  读者隐去;exists 假 = 账户行已删);系统 / 环境取快照里的引用。 */
+export interface ContextAccount {
+  entry: string
+  username: string | null
+  masked: boolean
+  exists: boolean
+  system: string | null
+  envId: number | null
+  envLabel: string | null
+  isDefault: boolean
+  loginUrl: string | null
+}
+
+export interface ContextRowBinding {
+  slot: string
+  entry: string
+  username: string | null
+  masked: boolean
+  exists: boolean
+  system: string | null
+  envId: number | null
+  envLabel: string | null
+}
+
+/** 派发时冻结的执行上下文的脱敏投影(页面稿 P15)。recorded 假 = 这条执行
+ *  没有快照(旧行);shape = none / cases / unit / integration / unknown。 */
+export interface ExecutionContext {
+  recorded: boolean
+  shape: string
+  execConfig: { id: number | null; source: string | null; revision: number | null } | null
+  env: Record<string, unknown> | null
+  slotMap: Record<string, string>
+  circled: string[]
+  participantOverrides: Array<Record<string, unknown>>
+  accounts: ContextAccount[]
+  addresses: Array<{ service: string; url: string | null; source: string | null; alias: string | null }>
+  rowBindings: ContextRowBinding[]
+  carrySteps: Array<{ step: number; fields: Record<string, string> }>
+  carryRules: { overrides?: Record<string, unknown>; removals?: Record<string, unknown> }
+  credProjectId: number | null
+}
+
+export function getExecutionContext(id: number): Promise<ExecutionContext> {
+  return http.get<ExecutionContext>(`/executions/${id}/context`).then((r) => r.data)
 }
 
 export function get(id: number) {

@@ -50,7 +50,8 @@ describe('S8 收口 · suite 预检凭证来源', () => {
     await flushPromises()
     expect(suitesApi.validateSuite).toHaveBeenCalledWith(7, 'project')
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['project'])
+    // 事件自 5-4 起带第二个参数:这次的逐单元临时调整(没做 = 空表)
+    expect(w.emitted('run')?.[0]).toEqual(['project', {}])
     w.unmount()
   })
 
@@ -59,7 +60,7 @@ describe('S8 收口 · suite 预检凭证来源', () => {
     expect(document.body.querySelector('[data-testid="pf-cred-source"]')).toBeNull()
     expect(suitesApi.validateSuite).toHaveBeenCalledWith(7)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
-    expect(w.emitted('run')?.[0]).toEqual(['personal'])
+    expect(w.emitted('run')?.[0]).toEqual(['personal', {}])
     w.unmount()
   })
 })

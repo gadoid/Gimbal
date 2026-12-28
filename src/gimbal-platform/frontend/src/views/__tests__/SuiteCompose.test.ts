@@ -21,6 +21,7 @@ class ResizeObserverStub {
 ;(globalThis as Record<string, unknown>).ResizeObserver ??= ResizeObserverStub
 
 import SuiteCompose from '@/views/SuiteCompose.vue'
+import SuiteRunPreflight from '@/components/suites/SuiteRunPreflight.vue'
 import * as suitesApi from '@/api/suites'
 import * as composerApi from '@/api/scenario-composer'
 
@@ -353,6 +354,22 @@ describe('SuiteCompose — 完成编排与非属主(13)', () => {
       w.unmount()
       vi.restoreAllMocks()
     }
+  })
+
+  it('预检交回逐单元的临时调整:随发起带上同一个键(第五步 5-4)', async () => {
+    vi.mocked(suitesApi.getSuite).mockResolvedValue(detailOf())
+    vi.mocked(suitesApi.runSuite).mockResolvedValue(
+      { executionId: 5, batchId: 'suite-5-x', mode: 'chain', units: 2, estimatedRuns: 2 } as never)
+    const { w, router } = await mountCompose('/suites/5/compose')
+    const push = vi.spyOn(router, 'push')
+    // 界面一侧的补齐 / 临时调整在 SuiteRunPreflight.units 用例里;这里只验交接
+    const ov = { 'sc-a': [{ key: 'maker', service: 'svc', identity: 't1' }] }
+    w.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', ov)
+    await flushPromises()
+    expect(suitesApi.runSuite)
+      .toHaveBeenCalledWith(5, { credentialSource: 'personal', participantOverrides: ov })
+    expect(push).toHaveBeenCalledWith('/executions/5')
+    w.unmount()
   })
 
   it('已有 Suite 按 mode 回归合成画布连线:chain → 状态条直接识别为串联', async () => {

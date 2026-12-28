@@ -109,6 +109,18 @@
                   </select>
                   <span class="scheme-meta">{{ schemeMeta(item) }}</span>
                 </div>
+                <!-- 队列条上的一行事实(页面稿 P12;第五步 5-4):这条实际生效的
+                     执行配置、凭证池与阻断它发起的问题数 —— 都是预检结论里已有的,
+                     不另发请求。整批共用的执行配置下拉留在启动条,这里回显这一条
+                     实际生效的那一行(方案固定 / 显式选定 / 跟随项目默认各按各的);
+                     没有结论的两样写「—」,配置不可用如实写「不可用」。
+                     原因逐条仍在下面的预检行里,这里只给数 -->
+                <div class="queue-meta" :data-testid="`queue-meta-${i}`">
+                  <span class="queue-meta-kv" data-testid="queue-meta-config" :title="`这一条实际生效的执行配置:${rowMetas[i]?.config}`">生效配置 {{ rowMetas[i]?.config }}</span>
+                  <span class="queue-meta-kv" data-testid="queue-meta-pool">凭证池 {{ rowMetas[i]?.pool }}</span>
+                  <span class="queue-meta-kv" :class="{ 'is-bad': (rowMetas[i]?.problems ?? 0) > 0 }"
+                    data-testid="queue-meta-problems">问题 {{ rowMetas[i]?.problems == null ? '—' : `${rowMetas[i].problems} 项` }}</span>
+                </div>
                 <!-- 方案在别处改过(台账 §3.103 ①):队列条以入队时的方案为准
                      (右栏读的也是它,看到的 = 会发出的);装配体重取到的一份
                      与快照不同就在这里提示,由用户决定要不要刷新 —— 不自动
@@ -370,7 +382,7 @@ import { useRunAssembly } from '@/composables/useRunAssembly'
 import { useRunnerQueue, type QueueItem } from '@/composables/useRunnerQueue'
 import {
   buildBlockingLines, contextErrorText, contextErrorFixHref,
-  contextErrorFixLabel, execConfigErrorText, type RunnerLineCtx,
+  contextErrorFixLabel, execConfigErrorText, queueRowMeta, type RunnerLineCtx,
 } from './runner/precheckLines'
 import { composerUrl, executionsBatchUrl, scenarioSchemesUrl } from '@/utils/links'
 
@@ -518,6 +530,10 @@ const lineCtx: RunnerLineCtx = {
 }
 const blockingLines = (item: QueueItem) => buildBlockingLines(item, lineCtx)
 
+/** 队列条上的一行事实(生效配置 / 凭证池 / 问题数,页面稿 P12):逐条按它的
+ *  预检结论算,与预检行同一份出处 */
+const rowMetas = computed(() => queue.value.map((item) => queueRowMeta(item, lineCtx)))
+
 /** 修复入口在启动条的下拉,不跳页:把焦点交过去 */
 function focusExecConfig(): void {
   document.getElementById('runner-exec-config')?.focus()
@@ -662,6 +678,13 @@ onMounted(() => {
   border: 1px solid var(--sl-line); border-radius: 0.375rem; background: var(--c-surface);
 }
 .scheme-meta { font-size: 0.6875rem; color: var(--proof-muted); }
+/* 队列条上的一行事实(生效配置 / 凭证池 / 问题数):与方案行同一档小字 */
+.queue-meta {
+  display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+  font-size: 0.6875rem; color: var(--proof-muted);
+}
+.queue-meta-kv { white-space: nowrap; }
+.queue-meta-kv.is-bad { color: var(--sl-bad); font-weight: 600; }
 .precheck-line { font-size: 0.71875rem; line-height: 1.7; }
 .pc-ok { color: var(--sl-ok); font-weight: 600; }
 .pc-warn { color: var(--sl-warn); }

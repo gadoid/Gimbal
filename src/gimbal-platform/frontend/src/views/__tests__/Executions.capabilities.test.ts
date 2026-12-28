@@ -18,7 +18,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import Executions from '@/views/Executions.vue'
 import ExecutionsList from '@/views/ExecutionsList.vue'
 import {
-  cancelExecution, getExecutionsSummary, listExecutions, rerunExecution,
+  cancelExecution, getExecutionsSummary, getRerunPreview, listExecutions, rerunExecution,
 } from '@/api/executions'
 import { useExecutionsStore } from '@/stores/executions'
 import { removeExecution } from '@/utils/removeExecution'
@@ -31,6 +31,9 @@ vi.mock('@/api/executions', async (importOriginal) => {
     ...orig,
     cancelExecution: vi.fn().mockResolvedValue({}),
     rerunExecution: vi.fn().mockResolvedValue({ runId: 'run-9', executionId: 99 }),
+    getRerunPreview: vi.fn().mockResolvedValue({
+      mode: 'replay', note: null, suiteId: null, link: null,
+      replayed: [], resolved: [], dropped: [] }),
     listExecutions: vi.fn().mockResolvedValue({
       items: [], total: 0, page: 1, pageSize: 10, failedTotal: 0 }),
     getExecutionsSummary: vi.fn().mockResolvedValue({
@@ -154,10 +157,20 @@ describe('ExecutionsList — 重跑按钮读能力位 rerun', () => {
     w.unmount()
   })
 
-  it('点「同配置重跑」→ rerunExecution → 跳到新执行', async () => {
+  it('点「同配置重跑」先开重跑前说明,确认后 → rerunExecution → 跳到新执行', async () => {
+    vi.mocked(getRerunPreview).mockResolvedValue({
+      mode: 'replay', note: null, suiteId: null, link: null,
+      replayed: [{ key: 'scheme', label: '执行方案', value: '回归 · s7', recorded: true }],
+      resolved: [], dropped: [],
+    })
     const { w, router } = await mountList([rowOf(1, { capabilities: caps({ rerun: true }) })])
     await expand(w, 1)
     await w.find('[data-testid="exec-rerun-1"]').trigger('click')
+    await flushPromises()
+    // 页面稿 P15:重跑前先看会沿用 / 会重新解析的内容,不在点击那一刻发起
+    expect(getRerunPreview).toHaveBeenCalledWith(1)
+    expect(rerunExecution).not.toHaveBeenCalled()
+    document.querySelector<HTMLElement>('[data-testid="rerun-preview-confirm"]')!.click()
     await flushPromises()
     expect(rerunExecution).toHaveBeenCalledWith(1)
     expect(toast.success).toHaveBeenCalledWith('重跑已发起: run-9 — 新执行 #99')
@@ -167,6 +180,10 @@ describe('ExecutionsList — 重跑按钮读能力位 rerun', () => {
 
   it('集成来源:位为真出「按订阅重跑」,文案说明按订阅当前确认值;202 没有 runId', async () => {
     vi.mocked(rerunExecution).mockResolvedValue({ executionId: 88 } as never)
+    vi.mocked(getRerunPreview).mockResolvedValue({
+      mode: 'integration', note: '按订阅当前确认值', suiteId: null, link: null,
+      replayed: [], resolved: [], dropped: [],
+    })
     const { w, router } = await mountList([rowOf(1, {
       source_type: 'integration_subscription', scenario_id: null,
       capabilities: caps({ rerun: true }),
@@ -176,6 +193,8 @@ describe('ExecutionsList — 重跑按钮读能力位 rerun', () => {
     expect(w.find('[data-testid="exec-expand-1"]').text()).toContain(
       '集成任务的重跑等同手动触发')
     await w.find('[data-testid="exec-rerun-1"]').trigger('click')
+    await flushPromises()
+    document.querySelector<HTMLElement>('[data-testid="rerun-preview-confirm"]')!.click()
     await flushPromises()
     expect(toast.success).toHaveBeenCalledWith('已按订阅当前确认值发起:新执行 #88')
     expect(router.currentRoute.value.fullPath).toBe('/executions/88')

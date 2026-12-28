@@ -10,6 +10,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SuiteManage from '@/views/SuiteManage.vue'
+import SuiteRunPreflight from '@/components/suites/SuiteRunPreflight.vue'
 import * as suitesApi from '@/api/suites'
 import * as confirmModule from '@/utils/confirmAction'
 import type { SuiteCapabilities } from '@/api/suites'
@@ -194,6 +195,24 @@ describe('SuiteManage — 离开保护(DP-07 useLeaveGuard)', () => {
     await flushPromises()
     expect(confirmModule.confirmAction).toHaveBeenCalledWith(...GUARD_ARGS)
     expect(router.currentRoute.value.path).toBe('/suites/9')
+    host.unmount()
+  })
+
+  it('预检交回逐单元的临时调整:随发起带上同一个键(第五步 5-4)', async () => {
+    const { host, router } = await mountGuarded()
+    vi.mocked(suitesApi.runSuite).mockResolvedValue(
+      { executionId: 5, batchId: 'suite-9-x', mode: 'chain', units: 2, estimatedRuns: 2 } as never)
+    const push = vi.spyOn(router, 'push')
+    // 先过预检(弹窗打开,发起才知道是哪个场景集);界面一侧的补齐 / 临时调整
+    // 在 SuiteRunPreflight.units 用例里,这里只验交接
+    await host.find('[data-testid="suite-manage-run"]').trigger('click')
+    await flushPromises()
+    const ov = { 'sc-a': [{ key: 'maker', service: 'svc', identity: 't1' }] }
+    host.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', ov)
+    await flushPromises()
+    expect(suitesApi.runSuite)
+      .toHaveBeenCalledWith(9, { credentialSource: 'personal', participantOverrides: ov })
+    expect(push).toHaveBeenCalledWith('/executions/5')
     host.unmount()
   })
 })

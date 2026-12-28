@@ -11,6 +11,7 @@ import {
   deleteSuite, deleteSuitePublish, forkPublicSuite, patchSuite, postSuitePublish,
   runSuite, suiteErrDetail,
 } from '@/api/suites'
+import type { ParticipantOverride } from '@/api/runs'
 import { executionsBatchUrl } from '@/utils/links'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -45,15 +46,20 @@ export function useSuiteActions(opts: {
       beforeRun?: () => Promise<void>
       /** 试跑控制(only = 选中段;toNode = 串联只跑到某一步) */
       control?: { only?: string[]; toNode?: string }
+      /** 运行预检里做的逐单元临时调整(第五步 5-4):键 = 单元 ref(聚合按
+       *  成员 scenarioId),与校验同一份;空表不带键 */
+      participantOverrides?: Record<string, ParticipantOverride[]>
     } = {},
   ): Promise<void> {
     if (!preflightId.value || running.value) return
     running.value = true
     try {
       if (hooks.beforeRun) await hooks.beforeRun()
+      const overrides = hooks.participantOverrides
       const r = await runSuite(preflightId.value, {
         ...hooks.control,
         ...(credentialSource ? { credentialSource } : {}),
+        ...(overrides && Object.keys(overrides).length ? { participantOverrides: overrides } : {}),
       })
       preflightOpen.value = false
       if ('started' in r) {

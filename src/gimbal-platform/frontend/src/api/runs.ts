@@ -17,7 +17,9 @@ import http from './http'
 /** 请求级的临时调整(仅本次使用):场景声明的一个「参与者 × 服务」这一次
  *  用哪个身份条目。key / service 定位到标签 p-<键>-<服务>;identity = 登记
  *  的身份条目名。并进执行配置的参与者映射后走同一道门,随发起清除、不改
- *  执行配置;编排图 / 临时调用 / 令牌面不可携带(后端 409 / 422) */
+ *  执行配置。挂在哪一层由入口定:单场景(含令牌面)在请求顶层;编排图与场景集
+ *  逐单元给(GraphUnitSpec / 场景集请求体按单元键的那一份,第五步 5-3);
+ *  顶层与 graph 同发、临时调用携带 → 后端 409 */
 export interface ParticipantOverride {
   key: string
   service: string

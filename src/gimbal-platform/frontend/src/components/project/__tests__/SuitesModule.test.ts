@@ -8,6 +8,7 @@ import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SuitesModule from '@/components/project/modules/SuitesModule.vue'
+import SuiteRunPreflight from '@/components/suites/SuiteRunPreflight.vue'
 import * as suitesApi from '@/api/suites'
 import { confirmAction } from '@/utils/confirmAction'
 import { toast } from '@/utils/toast'
@@ -361,6 +362,30 @@ describe('SuitesModule — 动作', () => {
     await flushPromises()
     expect(suitesApi.runSuite).toHaveBeenCalledWith(9, { credentialSource: 'project' })
     expect(push).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('预检交回逐单元的临时调整:随发起带上同一个键(第五步 5-4);空表不带键', async () => {
+    vi.mocked(suitesApi.validateSuite).mockResolvedValue({
+      ok: true, mode: 'compose', unitCount: 2, estimatedRuns: 2,
+      runCap: 1000, gates: 0, degraded: false, inFlight: null, items: [],
+    })
+    vi.mocked(suitesApi.runSuite).mockResolvedValue(
+      { executionId: 5, batchId: 'suite-9-x', mode: 'compose', units: 2, estimatedRuns: 2 } as never)
+    const { w } = await mountModule([suiteItem()])
+    await w.find('[data-testid="prj-suite-run-9"]').trigger('click')
+    await flushPromises()
+    // 界面一侧的补齐 / 临时调整在 SuiteRunPreflight.units 用例里;这里只验交接:
+    // 弹窗的 run 事件带什么,发起请求就带什么
+    const ov = { a: [{ key: 'maker', service: 'svc', identity: 't1' }] }
+    w.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', ov)
+    await flushPromises()
+    expect(suitesApi.runSuite)
+      .toHaveBeenCalledWith(9, { credentialSource: 'personal', participantOverrides: ov })
+    vi.mocked(suitesApi.runSuite).mockClear()
+    w.findComponent(SuiteRunPreflight).vm.$emit('run', 'personal', {})
+    await flushPromises()
+    expect(suitesApi.runSuite).toHaveBeenCalledWith(9, { credentialSource: 'personal' })
     w.unmount()
   })
 

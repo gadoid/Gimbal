@@ -63,6 +63,14 @@
           data-testid="exec-delete"
           @click="removeExec"
         >删除</Button>
+        <!-- 重跑(页面稿 P15):资格读能力位 rerun、状态已收口、挂真实场景
+             (Suite / 临时调用不支持);点击先开「重跑前说明」,确认后才发起 -->
+        <Button
+          v-if="canRerun"
+          variant="link" size="sm" class="h-7 px-2"
+          data-testid="exec-rerun"
+          @click="rerunOpen = true"
+        >{{ isIntegration ? '按订阅重跑' : '重跑' }}</Button>
       </div>
     </template>
 
@@ -176,6 +184,14 @@
         </p>
       </template>
 
+      <!-- 当时如何执行(页面稿 P15):此前被 RECIPE_HIDDEN_KEYS 藏起来的几项
+           (生效配置 / 凭证池 / 换用表 / carry 覆盖与删除 / 圈定 / 临时调整),
+           另成一块;执行信息那张清单不动(机器面键仍不进)。 -->
+      <ExecutionHowItRan :config="execStore.detail.config" :exec-rows="execRows" />
+      <!-- 执行上下文快照:派发时冻结的账户 / 地址 / 行级覆盖 / 按步骤 carry
+           (脱敏读面;旧行写「未记录」,不拿现值补历史) -->
+      <ExecutionContextSnapshot :execution-id="executionId" />
+
       <h3 class="recipe-title">执行信息</h3>
       <dl class="recipe">
         <!-- 入站来源(webhook v4 §7.1):经哪张令牌、以谁的身份;JWT 发起的执行不显示 -->
@@ -194,6 +210,16 @@
 
       </TabsContent>
     </Tabs>
+
+    <!-- 重跑前说明(页面稿 P15):确认后才发起 -->
+    <RerunPreviewDialog
+      :open="rerunOpen"
+      :execution-id="execStore.detail.id"
+      :title="`执行 #${execStore.detail.id}`"
+      @close="rerunOpen = false"
+      @done="onRerunDone"
+      @failed="onRerunFailed"
+    />
   </HubDetailPage>
 
   <section v-else-if="execStore.pollError" class="state error-state">
@@ -217,7 +243,9 @@ import HubDetailPage from '@/layouts/HubDetailPage.vue'
 import PageBack from '@/components/chrome/PageBack.vue'
 import { toast } from '@/utils/toast'
 import { executionStatusText, isTerminalExecutionStatus } from '@/utils/executionStatus'
+import { isScenarioBacked } from '@/utils/executionKind'
 import { cancelExecution, getScenarioSnapshot } from '@/api/executions'
+import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
 import { removeExecution } from '@/utils/removeExecution'
 import { showError } from '@/utils/errorFallback'
 import { useExecutionsStore } from '@/stores/executions'
@@ -230,6 +258,9 @@ import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import ExecutionLogsPanel from '@/components/executions/ExecutionLogsPanel.vue'
 import ExecutionReportPanel from '@/components/executions/ExecutionReportPanel.vue'
+import ExecutionHowItRan from '@/components/executions/ExecutionHowItRan.vue'
+import ExecutionContextSnapshot from '@/components/executions/ExecutionContextSnapshot.vue'
+import RerunPreviewDialog from '@/components/executions/RerunPreviewDialog.vue'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 const route = useRoute()
@@ -237,6 +268,50 @@ const router = useRouter()
 const execStore = useExecutionsStore()
 
 const executionId = computed(() => Number(route.params.id))
+
+// ── 重跑(页面稿 P15):资格 = 能力位 rerun ∧ 已收口 ∧ 挂真实场景 ──────
+const isIntegration = computed(() => execStore.detail?.source_type === 'integration_subscription')
+const canRerun = computed(() =>
+  !!execStore.detail?.capabilities?.rerun
+  && isTerminalExecutionStatus(execStore.detail.status)
+  && isScenarioBacked(execStore.detail.source_type))
+const rerunOpen = ref(false)
+
+async function onRerunDone(resp: { runId?: string; executionId: number }): Promise<void> {
+  rerunOpen.value = false
+  toast.success(resp.runId
+    ? `重跑已发起: ${resp.runId} — 新执行 #${resp.executionId}`
+    : isIntegration.value
+      ? `已按订阅当前确认值发起:新执行 #${resp.executionId}`
+      : `重跑已发起:新执行 #${resp.executionId}`)
+  router.push(`/executions/${resp.executionId}`)
+}
+
+function onRerunFailed(e: unknown): void {
+  rerunOpen.value = false
+  const err = e as { status?: number }
+  if (err.status === 404) {
+    showError('重跑', undefined, '场景或数据集已被删除,原配方无法重建')
+  } else if (err.status === 409 && !isIntegration.value) {
+    showError('重跑', undefined, '配方超出平台总量闸(单次最多 200 次运行)或场景所在项目不可用')
+  } else {
+    showError('重跑', e)
+  }
+}
+
+// ── 「当时如何执行」的配置现名:个人配置 + 用了项目凭证池时该项目的配置
+//    (只为把 id 换成好认的名字;读不到就按 id 点名,不阻塞)──────────
+const execRows = ref<ExecConfigRow[]>([])
+watch(() => [executionId.value, execStore.detail?.config?.credentialProjectId] as const,
+  async ([, pid]) => {
+    const [personal, project] = await Promise.all([
+      listExecConfigs().catch(() => [] as ExecConfigRow[]),
+      typeof pid === 'number'
+        ? listProjectExecConfigs(pid).catch(() => [] as ExecConfigRow[])
+        : Promise.resolve([] as ExecConfigRow[]),
+    ])
+    execRows.value = [...project, ...personal]
+  }, { immediate: true })
 
 const statusText = computed(() => {
   const s = execStore.detail?.status

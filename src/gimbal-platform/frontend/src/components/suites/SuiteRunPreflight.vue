@@ -3,19 +3,29 @@
      POST /suites/{id}/validate 的权威判定(执行器编译:环 / 输入无上游
      供给 / 同名歧义;逐成员 _precheck_one;认证别名按发起人;在途)。
      在途批次或运行 → 按钮变「查看」;超上限 → 禁用;带 units+action
-     的警告可直达对应成员改选 / 改名。 -->
+     的警告可直达对应成员改选 / 改名。
+
+     逐单元的生效明细与临时调整(页面稿 P12;第五步 5-4,后端 5-3 台账
+     §3.185):编排模式的校验回包带 units —— 按前置 / 成员 / 后置逐单元列出
+     环境、身份与缺项(SuiteUnitContexts);每一格可就地补齐 / 临时调整
+     (仅这次运行,不落配置)。调整存在这个弹窗里:改了就按新的一份重新
+     校验(校验与发起认同一份,结论才是带着它发起会得到的那个),发起事件
+     把它交给宿主;关掉即清。聚合模式没有图,回包的 units 为空,不出这一节。 -->
 <template>
   <Dialog :open="open" @update:open="$emit('update:open', $event)">
-    <DialogContent class="pf-dialog" data-testid="suite-preflight">
+    <DialogContent class="pf-dialog" :class="{ 'has-units': units.length > 0 }" data-testid="suite-preflight">
       <DialogHeader>
         <DialogTitle>运行预检</DialogTitle>
       </DialogHeader>
 
-      <div v-if="loading" class="pf-loading">检查中…</div>
+      <div v-if="loading && !out" class="pf-loading">检查中…</div>
       <template v-else-if="out">
         <p class="pf-summary" data-testid="suite-preflight-summary">
           {{ out.unitCount }} 个单元 · 预计 {{ out.estimatedRuns }} runs(上限 {{ out.runCap }})· 判定门 {{ out.gates }} 条
         </p>
+        <!-- 重新校验期间上一份明细还在(改了一格临时调整 / 换了凭证来源):
+             这里说一声,结论以回来后的那一份为准,发起键此时不可点 -->
+        <p v-if="loading" class="pf-rechecking" data-testid="suite-preflight-rechecking">重新检查中…</p>
         <p v-if="out.degraded" class="pf-degraded">
           执行器编译链路不可用,已降级为本地结构检查 —— 未校验变量
         </p>
@@ -49,8 +59,21 @@
             >{{ it.action === 'map' ? '去改名' : '去改选' }}</button>
           </li>
         </ul>
+
+        <!-- 逐单元明细 + 就地补齐 / 临时调整(编排模式才有;聚合模式 units 为空) -->
+        <SuiteUnitContexts
+          v-if="units.length"
+          :units="units"
+          :exec-rows="execRows"
+          :env-names="envNames"
+          :credential-source="credentialSource"
+          :project-id="projectId"
+          @apply="onUnitApply"
+          @restore="onUnitRestore"
+          @restore-all="onUnitRestoreAll"
+        />
       </template>
-      <div v-else-if="failed" class="pf-loading">
+      <div v-else-if="failed" class="pf-loading" data-testid="suite-preflight-failed">
         预检服务不可用 —— 可直接发起(运行侧仍有同口径校验)
       </div>
 
@@ -58,16 +81,18 @@
         <button type="button" class="btn-ghost" @click="$emit('update:open', false)">取消</button>
         <button
           v-if="inFlightBatch"
-          type="button" class="btn-primary"
+          type="button"
+          class="btn-primary"
           data-testid="suite-preflight-view"
           @click="viewInFlight"
         >查看</button>
         <button
           v-else
-          type="button" class="btn-primary"
+          type="button"
+          class="btn-primary"
           data-testid="suite-preflight-run"
           :disabled="!canRun || running"
-          @click="emit('run', credentialSource)"
+          @click="emit('run', credentialSource, overrides)"
         >{{ running ? '发起中…' : '开始运行' }}</button>
       </DialogFooter>
     </DialogContent>
@@ -80,7 +105,14 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { validateSuite, type ValidateOut } from '@/api/suites'
+import { ApiError } from '@/api/http'
+import type { ParticipantOverride } from '@/api/runs'
+import { listExecConfigs, listProjectExecConfigs, type ExecConfigRow } from '@/api/execConfigs'
+import { listEnvironments } from '@/api/environments'
+import type { ParticipantTarget } from '@/components/runs/ParticipantAdjustDrawer.vue'
+import { toast } from '@/utils/toast'
 import QTip from '@/components/scenario-lib/QTip.vue'
+import SuiteUnitContexts from './SuiteUnitContexts.vue'
 
 const props = defineProps<{
   open: boolean
@@ -94,7 +126,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:open', v: boolean): void
-  (e: 'run', credentialSource: 'personal' | 'project'): void
+  /** 开始运行:凭证来源 + 这次的逐单元临时调整(键 = 单元 ref;没有 = 空表) */
+  (e: 'run', credentialSource: 'personal' | 'project',
+    participantOverrides: Record<string, ParticipantOverride[]>): void
   (e: 'locate', scenarioId: string): void
 }>()
 
@@ -106,24 +140,101 @@ const loading = ref(false)
 const failed = ref(false)
 const out = ref<ValidateOut | null>(null)
 
+/** 逐单元的生效明细(编排模式才有;聚合模式 / 旧后端缺键 = 空) */
+const units = computed(() => out.value?.units ?? [])
+
 const inFlightBatch = computed(() => out.value?.inFlight?.batchId ?? null)
-/** 服务端结论 ok 才放行;预检服务本身不可用时不拦(运行侧仍有同口径校验)。 */
+/** 服务端结论 ok 才放行;预检服务本身不可用时不拦(运行侧仍有同口径校验)。
+ *  重新校验期间(手里是上一份结论)不放行。 */
 const canRun = computed(() =>
-  out.value ? out.value.ok && !inFlightBatch.value : failed.value)
+  out.value
+    ? !loading.value && out.value.ok && !inFlightBatch.value
+    : failed.value)
+
+// ── 逐单元的临时调整(第五步 5-4;后端 5-3)─────────────────────
+/** {单元 ref: [{key, service, identity}]}。只存在这次预检里:关掉即清、不落
+ *  配置(「仅这次运行」);校验与发起认同一份 */
+const overrides = ref<Record<string, ParticipantOverride[]>>({})
+
+function withoutOverride(ref: string, p: ParticipantTarget): ParticipantOverride[] {
+  return (overrides.value[ref] ?? []).filter((o) => !(o.key === p.key && o.service === p.service))
+}
+function onUnitApply(ref: string, p: ParticipantTarget, identity: string): void {
+  overrides.value = {
+    ...overrides.value,
+    [ref]: [...withoutOverride(ref, p), { key: p.key, service: p.service, identity }],
+  }
+  void check()
+}
+function onUnitRestore(ref: string, p: ParticipantTarget): void {
+  const rest = withoutOverride(ref, p)
+  const next = { ...overrides.value }
+  if (rest.length) next[ref] = rest
+  else delete next[ref]
+  overrides.value = next
+  void check()
+}
+function onUnitRestoreAll(): void {
+  overrides.value = {}
+  void check()
+}
+
+// ── 名字映射(只为了把 id 写成名字;读不到就按 id 点名,不阻塞)────────
+const execRows = ref<ExecConfigRow[]>([])
+const envNames = ref<Record<number, string>>({})
+/** 取过一次的所属项目:同一个项目的场景集再开不重取(宿主复用这一个弹窗),
+ *  换了项目就重取 —— 项目配置清单是按项目取的 */
+let namesLoadedFor: number | null | undefined
+async function loadNames(): Promise<void> {
+  const pid = props.projectId ?? null
+  if (namesLoadedFor === pid) return
+  namesLoadedFor = pid
+  const [personal, project, envs] = await Promise.all([
+    listExecConfigs().catch(() => [] as ExecConfigRow[]),
+    pid != null
+      ? listProjectExecConfigs(pid).catch(() => [] as ExecConfigRow[])
+      : Promise.resolve([] as ExecConfigRow[]),
+    listEnvironments().catch(() => []),
+  ])
+  execRows.value = [...project, ...personal]
+  envNames.value = Object.fromEntries(envs.map((e) => [e.id, e.name]))
+}
+
+/** 预检请求序号:改一格调整 / 换凭证来源都会重跑,晚到的旧结论不得盖掉新的 */
+let seq = 0
 
 async function check(): Promise<void> {
+  const my = ++seq
   loading.value = true
   failed.value = false
-  out.value = null
+  // 只在明确选了项目凭证时才带参(默认 = 个人,与后端缺省同义);
+  // 有调整才带请求体(没有 = 与此前逐字节相同的请求)
+  const pool = props.projectId != null && credentialSource.value === 'project'
+    ? 'project' : undefined
+  const ov = overrides.value
+  const withOv = Object.keys(ov).length > 0
   try {
-    // 只在明确选了项目凭证时才带参(默认 = 个人,与后端缺省同义)
-    out.value = props.projectId != null && credentialSource.value === 'project'
-      ? await validateSuite(props.suiteId, 'project')
-      : await validateSuite(props.suiteId)
-  } catch {
+    const res = withOv
+      ? await validateSuite(props.suiteId, pool, ov)
+      : pool
+        ? await validateSuite(props.suiteId, pool)
+        : await validateSuite(props.suiteId)
+    if (my !== seq) return
+    out.value = res
+    // 明细里要把配置与环境的 id 写成名字:回包带逐单元明细才取(聚合模式不多发请求)
+    if (res.units?.length) void loadNames()
+  } catch (e) {
+    if (my !== seq) return
+    if (withOv && e instanceof ApiError && e.status === 422
+      && e.code === 'participant_override_invalid') {
+      // 调整指向的单元已不属于这个场景集(别处改过):调整留不住,清掉重校验一次
+      overrides.value = {}
+      toast.info('场景集的单元变了,刚才的临时调整已清掉,已重新检查')
+      return check()
+    }
     failed.value = true
   } finally {
-    loading.value = false
+    if (my === seq) loading.value = false
   }
 }
 
@@ -132,12 +243,19 @@ function viewInFlight(): void {
   if (b) window.location.assign(`/executions?batch_id=${encodeURIComponent(b)}`)
 }
 
-watch(() => props.open, (v) => { if (v) void check() })
+// 打开即校验;关掉时临时调整随之清掉(仅这次运行)
+watch(() => props.open, (v) => {
+  if (v) void check()
+  else overrides.value = {}
+})
 </script>
 
 <style scoped>
 .pf-dialog { display: flex; flex-direction: column; gap: 0.75rem; max-width: 33.75rem; }
+/* 带逐单元明细(参与者表七列)时放宽 */
+.pf-dialog.has-units { max-width: min(60rem, calc(100vw - 2rem)); width: min(60rem, calc(100vw - 2rem)); }
 .pf-loading { padding: 1.125rem 0; text-align: center; color: var(--proof-muted); font-size: 0.8125rem; }
+.pf-rechecking { margin: 0; font-size: 0.75rem; color: var(--proof-muted); }
 .pf-cred { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
 .pf-cred select { border: 1px solid var(--border, var(--color-border-secondary)); border-radius: 0.375rem; padding: 0.25rem 0.5rem; font-size: 0.75rem; }
 .pf-cred-label { font-size: 0.75rem; color: var(--color-text-strong); }

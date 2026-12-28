@@ -286,6 +286,7 @@ import {
 import { useSuiteSchemes } from '@/composables/useSuiteSchemes'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import type { SchemeV2 } from '@/api/scenario-composer'
+import type { ParticipantOverride } from '@/api/runs'
 import ScenarioDrawer from '@/components/suites/ScenarioDrawer.vue'
 import PageBack from '@/components/chrome/PageBack.vue'
 import SlibIcon from '@/components/scenario-lib/SlibIcon.vue'
@@ -1094,12 +1095,17 @@ async function saveFinish(): Promise<void> {
 
 // ── 预检 → 运行(复用 30;结果同管理页导航)─────────────────────
 async function onPreflightRun(
-    credentialSource: 'personal' | 'project' = 'personal',
+  credentialSource: 'personal' | 'project' = 'personal',
+  participantOverrides: Record<string, ParticipantOverride[]> = {},
 ): Promise<void> {
   const id = suiteId.value
   if (!id) return
   try {
-    const r = await runSuite(id, { credentialSource })
+    // 预检里的逐单元临时调整随发起(第五步 5-4);空表不带键
+    const r = await runSuite(id, {
+      credentialSource,
+      ...(Object.keys(participantOverrides).length ? { participantOverrides } : {}),
+    })
     preflightOpen.value = false
     if ('executionId' in r) {
       toast.success(`编排执行已发起(#${r.executionId},${r.units} 个单元)`)

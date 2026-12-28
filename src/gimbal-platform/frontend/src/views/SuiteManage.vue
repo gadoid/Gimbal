@@ -205,6 +205,7 @@ import {
 } from '@/api/suites'
 import { ApiError } from '@/api/http'
 import { privateSpaceModuleUrl } from '@/api/projects'
+import type { ParticipantOverride } from '@/api/runs'
 import { toast } from '@/utils/toast'
 import { promptAction, confirmAction } from '@/utils/confirmAction'
 import { modeMeta } from '@/utils/suiteStructure'
@@ -496,10 +497,15 @@ function openPreflight(): void {
   preflightOpen.value = true
 }
 
-function onRun(credentialSource: 'personal' | 'project'): void {
+/** 运行预检交回的凭证来源与逐单元临时调整(第五步 5-4)→ 发起 */
+function onRun(
+  credentialSource: 'personal' | 'project',
+  participantOverrides: Record<string, ParticipantOverride[]> = {},
+): void {
   void onPreflightRun(credentialSource, {
     beforeRun: async () => { if (saveState.value === 'dirty') await save() },
     control: mode.value === 'chain' && stepTo.value ? { toNode: stepTo.value } : {},
+    participantOverrides,
   })
 }
 

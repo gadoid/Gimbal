@@ -772,9 +772,10 @@ describe('Executions.vue — 版本信息 (W21)', () => {
     expect(table.text()).toContain('1.0#1')
     expect(table.text()).toContain('一致')
     expect(table.text()).not.toContain('不一致')
-    // m2 构建身份短显(12 位;在台账表下方的说明行,不在表内)
+    // m2 构建身份短显(12 位;在台账表下方的说明行,不在表内)。只看这一行 ——
+    // 页面稿 P15 起「当时如何执行」对旧记录写「未记录」,整页不含这四个字不再成立
     expect(w.text()).toContain('8bbb8d85ccce')
-    expect(w.text()).not.toContain('未记录')
+    expect(w.find('.rows-hint').text()).not.toContain('未记录')
   })
 
   it('不一致:重跑将使用不同修订 → 提示不可对比', async () => {

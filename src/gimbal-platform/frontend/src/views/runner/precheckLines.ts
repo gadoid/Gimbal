@@ -5,6 +5,8 @@
  * 输入是队列条(或弹窗按面板状态现拼的同形输入)与预检结论,外加三个视图
  * 侧的出处(经 ctx 传入):这条是不是选中条、选中条的场景属哪个普通项目、
  * 执行配置行名单。次序与后端排查的先后一致(见 buildBlockingLines 的注释)。
+ * 队列条上的一行事实(生效配置 / 凭证池 / 问题数,页面稿 P12)也在这里
+ * (queueRowMeta),同样只读预检结论。
  */
 import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
@@ -12,6 +14,7 @@ import type { DataSetSelection } from '@/api/scenario-composer'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
 import { isOrphanGap, orphanGapNote, participantGapName } from '@/utils/participants'
 import { projectCredentialsUrl, scenarioSchemesUrl } from '@/utils/links'
+import { effectiveConfigLabel, isRunnableResult } from '@/utils/run-precheck'
 
 /** 文字与去处需要的那几样(执行器的队列条满足它;编排页的运行弹窗按面板
  *  状态现拼一个 —— 第三步第二片,同一个结论条两处同文)。payload 非空 =
@@ -415,4 +418,46 @@ export function precheckReasonLines(item: PrecheckLineItem, ctx: RunnerLineCtx):
   return lines.map((line) => line.key === 'participants' && projectCfg
     ? { ...line, href: projectCfg, link: goProjectCfg }
     : line)
+}
+
+/** 队列条上的一行事实(页面稿 P12;第五步 5-4):生效配置、实际凭证池、问题数 */
+export interface QueueRowMeta {
+  /** 这条实际生效的那一行、由谁定(effectiveConfigLabel 的写法);
+   *  '—' = 还没有结论;'不可用' = 配置加载不了(execConfigError) */
+  config: string
+  /** 这次的凭证来源(执行级的选择,在右栏改) */
+  pool: '个人' | '项目'
+  /** 阻断这条发起的原因行数,能跑 = 0;null = 没有结论 */
+  problems: number | null
+}
+
+/** 队列条上的一行事实(页面稿 P12「队列每行显示生效配置、实际池和问题数」)。
+ *  数据都是这条的批量预检结果里已有的,不另发请求 —— 整批共用的执行配置下拉
+ *  留在启动条,每行回显这一条实际生效的那一行:后端回传的「哪一行、由谁定」
+ *  (方案固定 / 我的 / 项目 / 跟随项目默认),行名在两份清单里找。
+ *  问题数 = 阻断这条发起的原因行数(与检查矩阵的 precheckReasonLines 同一份),
+ *  能跑 = 0;没有结论(预检中 / 没应答 / 没完成 / 场景不可读)不是「问题」:
+ *  没有结论的两样都写「—」;场景不可读时其余字段无意义,配置也写「—」。
+ *  配置不可用时后端不带行与来源 —— 如实写「不可用」,不落成「不带执行配置」。 */
+export function queueRowMeta(
+  item: PrecheckLineItem & { prechecking: boolean }, ctx: RunnerLineCtx,
+): QueueRowMeta {
+  const p = item.precheck
+  // 没有结论:预检中 / 没应答;没完成(checkError)= 有回包但没有结论
+  const noResult = item.prechecking || !p || !!p.checkError
+  // 场景不可读:其余字段无意义(后端的约定)
+  const notFound = !!p && !p.found
+  let config = '—'
+  if (p && !noResult && !notFound) {
+    config = p.execConfigError
+      ? '不可用'
+      : effectiveConfigLabel(p.execConfigSource, p.execConfigId, ctx.execConfigs())
+  }
+  return {
+    config,
+    pool: item.credentialSource === 'project' ? '项目' : '个人',
+    problems: noResult
+      ? null
+      : isRunnableResult(p, item.credentialSource) ? 0 : precheckReasonLines(item, ctx).length,
+  }
 }

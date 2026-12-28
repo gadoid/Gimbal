@@ -4,6 +4,7 @@
  * 单元 / 公共复制 / 最近运行摘要)。
  */
 import http, { ApiError } from '@/api/http'
+import type { ParticipantOverride } from '@/api/runs'
 
 export type SuiteMode = 'aggregate' | 'chain' | 'fanout' | 'compose'
 export type MemberRole = 'main' | 'before' | 'after'
@@ -164,6 +165,50 @@ export interface SuiteRunItem {
   } | null
 }
 
+/** 校验回包里逐单元的生效明细(第五步 5-3;编排模式才有,聚合模式恒为空):
+ *  页面稿 P12「按前置、成员、后置逐单元列出环境、身份和缺项」的数据源。
+ *  纯展示、没有任何明文凭证(账户只给 id / 账号 / 环境 / 是否默认)。 */
+export interface SuiteUnitParticipant {
+  key: string
+  display: string
+  service: string
+  label: string
+  /** 解析到的身份条目;缺口为 null */
+  identity: string | null
+  /** 哪几步用到这一格 */
+  steps: number[]
+  /** exec_config = 生效执行配置行的映射 / request_override = 本次请求的临时调整;
+   *  缺口为 null */
+  source: 'exec_config' | 'request_override' | null
+  /** 只有调整过的行带:调整前执行配置里的原条目(null = 原来是缺口) */
+  originalIdentity?: string | null
+  /** 孤立差异造成的缺口带 override_orphaned */
+  reason?: string
+  account: { id: number; username: string; envId: number | null; isDefault: boolean | null } | null
+}
+
+export interface SuiteUnitContext {
+  ref: string
+  scenarioId: string
+  name: string
+  /** 前置 / 主体 / 后置 */
+  role: 'before' | 'main' | 'after'
+  /** 执行标签 {environmentId, environmentSource};没有 ③ 层为空对象、混拼为 null */
+  env: { environmentId: number; environmentSource: string | null } | Record<string, never> | null
+  credentialSource: 'personal' | 'project'
+  execConfigId: number | null
+  execConfigSource: 'scheme' | 'personal' | 'project' | 'project_default' | null
+  /** 该单元生效配置的圈定集(临时调整不得越过它) */
+  circled: string[]
+  participants: SuiteUnitParticipant[]
+  /** 参与者缺口 [{key, display, service, label, reason?}] */
+  gaps: Array<{ key: string; display: string; service: string; label: string; reason?: string }>
+  /** 这一单元没取到账户的声明名(校验走到取用那一步才有) */
+  missingAuths: string[]
+  /** 这一单元的领域结论(码与派发面相同,带定位明细);没有 = null */
+  error: { code: string; message: string; [key: string]: unknown } | null
+}
+
 /** 预检条目(第 3 步 /suites/{id}/validate)。 */
 export interface ValidateItem {
   level: 'error' | 'warn' | 'ok'
@@ -185,6 +230,9 @@ export interface ValidateOut {
   degraded: boolean
   inFlight: { batchId: string } | null
   items: ValidateItem[]
+  /** 逐单元的生效明细(第五步 5-3):校验与发起认同一份调整时回传;旧后端
+   *  / 旧缓存缺键 = 没有明细,读的一方按空处理。 */
+  units?: SuiteUnitContext[]
 }
 
 export interface SuiteLookupItem {
@@ -280,12 +328,23 @@ export async function addSuiteMembers(
   return data
 }
 
+/** 运行控制的请求体(与后端 _SuiteRunIn 同形)。 */
+export interface SuiteRunControl {
+  /** 试跑选中段(单元 ref;所选单元 + 其上游) */
+  only?: string[]
+  /** 串联只跑到某一步 */
+  toNode?: string
+  credentialSource?: 'personal' | 'project'
+  /** 逐单元的请求级临时调整(第五步 5-3,Q08):键的约定与 only 相同 ——
+   *  编排模式按单元 ref(before / main / after 都认)、聚合模式按 main 成员的
+   *  scenarioId。与发起、校验同一份解析;不认识的键 422 点名。 */
+  participantOverrides?: Record<string, ParticipantOverride[]> | null
+}
+
 /** 运行(模式分流):聚合 → SuiteRunResult(批次);编排 → SuiteOrchRunResult。
  *  control:only = 试跑选中段(单元 ref);toNode = 串联只跑到某一步。 */
 export async function runSuite(
-  suiteId: number, control?: {
-    only?: string[]; toNode?: string; credentialSource?: 'personal' | 'project'
-  },
+  suiteId: number, control?: SuiteRunControl,
 ): Promise<SuiteRunResult | SuiteOrchRunResult> {
   const { data } = await http.post<SuiteRunResult | SuiteOrchRunResult>(
     `/suites/${suiteId}/run`, control ?? {})
@@ -299,7 +358,8 @@ export async function listSuiteRuns(suiteId: number): Promise<SuiteRunItem[]> {
   return data.items
 }
 
-/** 只重跑某次编排执行里失败的单元(control.only 指向失败单元)。 */
+/** 只重跑某次编排执行里失败的单元(control.only 指向失败单元)。首发时带过的
+ *  逐单元临时调整随重跑回放(第五步 5-3),这里不带请求体。 */
 export async function rerunFailedUnits(
   suiteId: number, executionId: number,
 ): Promise<SuiteOrchRunResult> {
@@ -309,12 +369,16 @@ export async function rerunFailedUnits(
 }
 
 /** 不入队的预检(第 3 步):服务端权威结论(执行器编译 + 逐成员
- * _precheck_one + 认证别名 + 在途)。 */
+ * _precheck_one + 认证别名 + 在途)。``participantOverrides`` 与发起是同一个
+ *  字段(第五步 5-3):校验认了它,结论才是带着这份调整发起会得到的那个;
+ *  编排模式的回包带逐单元的生效明细(``units``)。 */
 export async function validateSuite(
   suiteId: number, credentialSource?: 'personal' | 'project',
+  participantOverrides?: Record<string, ParticipantOverride[]>,
 ): Promise<ValidateOut> {
   const { data } = await http.post<ValidateOut>(
-    `/suites/${suiteId}/validate`, null,
+    `/suites/${suiteId}/validate`,
+    participantOverrides ? { participantOverrides } : null,
     { params: credentialSource ? { credentialSource } : {} })
   return data
 }

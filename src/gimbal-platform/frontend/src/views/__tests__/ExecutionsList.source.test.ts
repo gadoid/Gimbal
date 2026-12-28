@@ -1,0 +1,121 @@
+/**
+ * ExecutionsList — 执行来源筛(页面稿 P15;第五步 5-5)。
+ *
+ * 列表此前只有状态 / 时间窗 / 批次三个筛选,来源(场景 / Suite 运行 / 集成订阅 /
+ * 临时调用)只能靠眼睛。钉住:①下拉的四个值;②选了点「查询」才下推 sourceType
+ * (草稿与已应用分离);③?sourceType= 深链到达即预置并随首查生效,认不出的值
+ * 忽略;④场景格上给集成订阅 / 临时调用打标记,场景与 Suite 不重复打。
+ * 建件与 mock 结构抄 ExecutionsList.expand.test.ts。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import ExecutionsList from '@/views/ExecutionsList.vue'
+import { listExecutions } from '@/api/executions'
+import type { ExecutionListItem } from '@/api/executions'
+
+vi.mock('@/api/executions', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/api/executions')>()
+  return {
+    ...orig,
+    listExecutions: vi.fn().mockResolvedValue({
+      items: [], total: 0, page: 1, pageSize: 10, failedTotal: 0 }),
+    getExecutionsSummary: vi.fn().mockResolvedValue({
+      windowDays: 7, totalExecutions: 0, totalRuns: 0, passedRuns: 0,
+      failedRuns: 0, passRate: null, avgDurationSec: null,
+      repeatFailureScenarios: 0, activeExecutions: 0, todayExecutions: 0,
+    }),
+    getBatchSummary: vi.fn().mockRejectedValue(new Error('no batch')),
+    getRerunPreview: vi.fn().mockResolvedValue({
+      mode: 'unsupported', replayed: [], resolved: [], dropped: [],
+      note: null, suiteId: null, link: null }),
+  }
+})
+vi.mock('@/utils/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}))
+
+function rowOf(id: number, over: Partial<ExecutionListItem> = {}): ExecutionListItem {
+  return {
+    id, scenario_id: `sc_${id}`, status: 'done', passed: 1, failed: 0, total_runs: 1,
+    started_at: null, finished_at: null, has_scenario_snapshot: false, batch_id: null,
+    consecutive_failures: 0, source_type: 'scenario', suite_id: null,
+    configSummary: {}, capabilities: { cancel: false, delete: false, rerun: false },
+    ...over,
+  }
+}
+
+async function mountList(rows: ExecutionListItem[], path = '/executions') {
+  vi.mocked(listExecutions).mockResolvedValue({
+    items: rows, total: rows.length, page: 1, pageSize: 10, failedTotal: 0 })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/executions', component: { template: '<div/>' } }],
+  })
+  router.push(path)
+  await router.isReady()
+  const w = mount(ExecutionsList, { global: { plugins: [router] } })
+  await flushPromises()
+  return w
+}
+
+function lastParams() {
+  const calls = vi.mocked(listExecutions).mock.calls
+  return calls[calls.length - 1]?.[0] ?? {}
+}
+
+describe('ExecutionsList — 执行来源筛', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('下拉给四个来源;不选不下推', async () => {
+    const w = await mountList([])
+    const options = w.findAll('[data-testid="exec-filter-source"] option').map((o) => o.text())
+    expect(options).toEqual(['全部来源', '场景', 'Suite 运行', '集成订阅', '临时调用'])
+    expect(lastParams().sourceType).toBeUndefined()
+    w.unmount()
+  })
+
+  it('选了点「查询」才下推 sourceType;改回全部就不再带', async () => {
+    const w = await mountList([])
+    await w.get('[data-testid="exec-filter-source"]').setValue('integration_subscription')
+    // 草稿态:还没点查询,不发请求
+    expect(lastParams().sourceType).toBeUndefined()
+    await w.get('[data-testid="exec-apply"]').trigger('click')
+    await flushPromises()
+    expect(lastParams().sourceType).toBe('integration_subscription')
+    await w.get('[data-testid="exec-filter-source"]').setValue('')
+    await w.get('[data-testid="exec-apply"]').trigger('click')
+    await flushPromises()
+    expect(lastParams().sourceType).toBeUndefined()
+    w.unmount()
+  })
+
+  it('?sourceType= 深链到达即预置并随首查生效;认不出的值忽略', async () => {
+    const w = await mountList([], '/executions?sourceType=ad_hoc')
+    expect((w.get('[data-testid="exec-filter-source"]').element as HTMLSelectElement).value).toBe('ad_hoc')
+    expect(lastParams().sourceType).toBe('ad_hoc')
+    w.unmount()
+    const w2 = await mountList([], '/executions?sourceType=weird')
+    expect((w2.get('[data-testid="exec-filter-source"]').element as HTMLSelectElement).value).toBe('')
+    expect(lastParams().sourceType).toBeUndefined()
+    w2.unmount()
+  })
+
+  it('场景格上给集成订阅 / 临时调用打标记;场景与 Suite 不打', async () => {
+    const w = await mountList([
+      rowOf(1),
+      rowOf(2, { source_type: 'suite', suite_id: 3, scenario_id: null }),
+      rowOf(3, { source_type: 'integration_subscription' }),
+      rowOf(4, { source_type: 'ad_hoc', scenario_id: null, scenario_display_name: '临时调用 · x · y' }),
+    ])
+    expect(w.find('[data-testid="exec-source-1"]').exists()).toBe(false)
+    expect(w.find('[data-testid="exec-source-2"]').exists()).toBe(false)
+    expect(w.get('[data-testid="exec-source-3"]').text()).toBe('集成订阅')
+    expect(w.get('[data-testid="exec-source-4"]').text()).toBe('临时调用')
+    w.unmount()
+  })
+})
