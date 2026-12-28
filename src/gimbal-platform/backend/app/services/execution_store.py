@@ -89,6 +89,15 @@ async def snapshot_of(db: AsyncSession, execution_id: int) -> dict | None:
     return row.source_snapshot if row is not None else None
 
 
+async def context_snapshot_of(db: AsyncSession, execution_id: int) -> dict | None:
+    """执行上下文快照本体(派发时冻结的那一份;唯一消费方:
+    GET /executions/{id}/context,页面稿 P15)。只取这一列,不连带场景快照。"""
+    return (await db.execute(
+        select(ExecutionSnapshot.execution_context_snapshot).where(
+            ExecutionSnapshot.execution_id == execution_id)
+    )).scalar_one_or_none()
+
+
 async def snapshot_ids(db: AsyncSession, execution_ids: list[int]) -> set[int]:
     """批量存在性(列表端点一次 in 查询,替代逐行读大 JSON 列)。"""
     if not execution_ids:

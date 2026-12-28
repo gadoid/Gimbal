@@ -80,7 +80,9 @@ _INBOUND_FORBIDDEN_FIELDS = (
     # 四处与 JWT 手动发起同一条解析、同一道门:并进参与者映射之后取用、
     # 圈定、令牌范围比的都是调整后的最终身份(_token_slot_map 把它带进
     # 换算表;范围外照 403 + inbound.denied 审计);随发起清除、不落配置。
-    # 编排图 / 临时调用携带仍是 409 participant_overrides_unsupported。
+    # 编排图与 graph 同发的顶层调整仍是 409 participant_overrides_unsupported
+    # —— 编排的调整逐单元给(GraphUnitSpec.participantOverrides,5-3 Q08);
+    # 临时调用携带同样 409。
 )
 # runOptions 只开放 stepTo(截断执行,无地址/凭证语义);其余键任何
 # 非缺省值都拒 —— 尤其 nRuns/parallel(资源面)与 debug(强制 server 链)。
@@ -965,10 +967,11 @@ def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
         # M1:先拒「携带配方」(不依赖场景/方案,尽早失败;graph 一并拒,
         # D20:令牌请求带 graph 一律 422)
         _reject_inbound_recipe(body)
-    # 请求级的临时调整(第三步第三片):只有库场景的单场景路径解析它 ——
-    # 临时调用没有场景声明的参与者,编排图逐单元取各自执行配置的映射
-    # (与 graph 显式携带执行配置 409 exec_config_unsupported 同一个先例:
-    # 静默丢弃会制造「看似生效」的假象)
+    # 请求级的临时调整(第三步第三片):单场景路径在顶层解析它;临时调用
+    # 没有场景声明的参与者;编排图的调整**逐单元**给(第五步 5-3,Q08:
+    # graph.units / before / after 各自的 participantOverrides),顶层这一份
+    # 说不出是哪个单元的 —— 两种情况都在这里拒(与 graph 显式携带执行配置
+    # 409 exec_config_unsupported 同一个先例:静默丢弃会制造「看似生效」的假象)
     if body.participant_overrides:
         if body.steps is not None:
             raise HTTPException(
@@ -983,8 +986,9 @@ def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
                 status_code=status.HTTP_409_CONFLICT,
                 detail={
                     "code": "participant_overrides_unsupported",
-                    "message": "编排(graph)的参与者按单元取各自执行配置的映射,"
-                               "不支持请求级的临时调整(participantOverrides)",
+                    "message": "编排(graph)的临时调整按单元给(graph 的 units / "
+                               "before / after 里每个单元各自的 participantOverrides),"
+                               "顶层带的 participantOverrides 说不出是哪个单元的,不接受",
                 })
     # P3 临时调用:scenarioId 与 steps 二选一
     if (body.scenario_id is None) == (body.steps is None):

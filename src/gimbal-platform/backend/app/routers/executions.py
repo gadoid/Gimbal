@@ -37,6 +37,10 @@ from ..core.deps import (
 from ..core.timeutil import ensure_aware, utcnow
 from ..models import Execution
 from ..models.execution import (
+    SOURCE_ADHOC,
+    SOURCE_INTEGRATION,
+    SOURCE_SCENARIO,
+    SOURCE_SUITE,
     STATUS_CANCELED,
     STATUS_DONE,
     STATUS_FAILED,
@@ -47,10 +51,13 @@ from ..models.execution import (
 from ..schemas._debug_command import DebugCommand
 from ..schemas.execution import (
     ExecutionCapabilities,
+    ExecutionContextOut,
     ExecutionListOut,
     ExecutionOut,
     ExecutionRowsOut,
     ExecutionSummaryOut,
+    ReplayLineOut,
+    RerunPreviewOut,
 )
 from ..schemas.scenario_composer import RunRequest, RunResponse
 from ..services import (
@@ -84,6 +91,11 @@ PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 
 _KNOWN_STATUSES = frozenset({
     STATUS_QUEUED, STATUS_RUNNING, STATUS_DONE, STATUS_FAILED, STATUS_CANCELED,
+})
+# 执行来源筛的合法取值(与库级约束 ck_execution_source 同一组;新增来源
+# 时那里、NON_SCENARIO_KINDS 与这里一并改)
+EXECUTION_SOURCE_TYPES = frozenset({
+    SOURCE_SCENARIO, SOURCE_SUITE, SOURCE_INTEGRATION, SOURCE_ADHOC,
 })
 
 
@@ -259,6 +271,8 @@ async def list_executions(
     client_ref: Annotated[str | None, Query(alias="clientRef",
                                             max_length=128)] = None,
     project_id: Annotated[int | None, Query(alias="projectId", ge=1)] = None,
+    source_type: Annotated[str | None, Query(alias="sourceType",
+                                             max_length=32)] = None,
 ) -> ExecutionListOut:
     """分页列表(默认 200,防无界全量)。与前端现状兼容。
 
@@ -283,6 +297,10 @@ async def list_executions(
     visible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权
     (ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,
     撤权/死项目/悬空双键行从列表与计数排除)。
+
+    ``sourceType``(页面稿 P15):执行来源筛 —— 四个 ``source_type`` 各筛
+    各的,叠加在可见性与其它筛选之上(临时调用不归属项目,没有项目键的行
+    照样命中);非法值 422 ``bad_source_filter``,与 ``bad_status_filter`` 同形。
     """
     from ..services.execution_access import visible_executions_clause
 
@@ -317,6 +335,16 @@ async def list_executions(
         and token_id is None)
     if project_scoped:
         base = base.where(Execution.project_id_snapshot == project_id)
+    if source_type:
+        if source_type not in EXECUTION_SOURCE_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "bad_source_filter",
+                    "message": f"sourceType ∈ {sorted(EXECUTION_SOURCE_TYPES)}",
+                },
+            )
+        base = base.where(Execution.source_type == source_type)
     if q:
         # G1 扩口径:快照名/活名都可命中(改名后旧名仍可搜到历史执行);
         # 活名子查询套可见性谓词(吃 trgm),与展示投影同口径。
@@ -468,6 +496,61 @@ async def get_execution(
         logger.warning("executions: current_plate 台账读失败,降级为空:{}", e)
         out.current_plate = None
     return out
+
+
+# ── 当时如何执行:重跑前说明 / 执行上下文快照(页面稿 P15;第五步 5-5)──
+@router.get("/{execution_id}/rerun-preview", response_model=RerunPreviewOut)
+async def rerun_preview(
+    ex: ReadableExecution, user: CurrentUser, session: DbSession
+) -> RerunPreviewOut:
+    """重跑前说明(只读;需求稿「运行后诊断」第 7 条、T20):会沿用什么 /
+    会重新解析什么 / 不带什么。普通重跑按可回放字段解释,集成重跑按当前
+    已确认订阅解释 —— 文案由 :func:`run_replay.describe_replay` 一处给出,
+    与 ``POST /{id}/rerun`` 真正回放的 :func:`run_replay.replay_of` 同一份
+    分叉。这里不判资格也不查现库:能不能重跑仍以发起那一刻的检查为准
+    (行能力位 ``capabilities.rerun`` 与 POST 的 403/409)。"""
+    d = run_replay.describe_replay(ex.config_json, ex.source_type,
+                                   suite_id=ex.suite_id,
+                                   client_ref=ex.client_ref)
+    return RerunPreviewOut(
+        mode=d.mode, note=d.note, suiteId=d.suite_id, link=d.link,
+        replayed=[ReplayLineOut(**vars(x)) for x in d.replayed],
+        resolved=[ReplayLineOut(**vars(x)) for x in d.resolved],
+        dropped=[ReplayLineOut(**vars(x)) for x in d.dropped],
+    )
+
+
+@router.get("/{execution_id}/context", response_model=ExecutionContextOut)
+async def get_execution_context(
+    ex: ReadableExecution, user: CurrentUser, session: DbSession
+) -> ExecutionContextOut:
+    """执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、
+    行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人
+    本人(别人看是 ``masked``),不出账户 id 与凭证版本;旧行没有快照 =
+    ``recorded`` 假,不拿现值补历史。"""
+    from ..models.auth_account import AuthAccount
+    from ..models.environment import Environment
+    from ..services import execution_context_read as ecr
+    from ._ownership import is_row_owner
+
+    data = await execution_store.context_snapshot_of(session, ex.id)
+    acc_ids = ecr.referenced_account_ids(data)
+    env_ids = ecr.referenced_env_ids(data)
+    account_rows: dict[int, dict] = {}
+    env_names: dict[int, str] = {}
+    if acc_ids:
+        account_rows = {int(aid): {"username": name} for aid, name in (
+            await session.execute(select(AuthAccount.id, AuthAccount.username)
+                                  .where(AuthAccount.id.in_(acc_ids)))).all()}
+    if env_ids:
+        env_names = {int(eid): name for eid, name in (
+            await session.execute(select(Environment.id, Environment.name)
+                                  .where(Environment.id.in_(env_ids)))).all()}
+    # 账号名只给发起人本人:属主判定走 _ownership.is_row_owner 这一口(grep 守卫)
+    out = ecr.project_context(
+        data, mask_usernames=not is_row_owner(user, ex),
+        account_rows=account_rows, env_names=env_names)
+    return ExecutionContextOut(**out)
 
 
 # ── 执行报告 ────────────────────────────────────────────────────

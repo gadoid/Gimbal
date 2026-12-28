@@ -230,3 +230,109 @@ class ExecutionRowsOut(BaseModel):
     total: int = 0
     page: int = 1
     page_size: int = Field(default=200, alias="pageSize")
+
+
+# ── 重跑前说明(页面稿 P15;第五步 5-5)──────────────────────────
+
+class ReplayLineOut(BaseModel):
+    """说明里的一行:``recorded`` 假 = 快照里没有这个键(旧行),前端写
+    「未记录」,不拿现值补历史。"""
+
+    key: str
+    label: str
+    value: str
+    recorded: bool = True
+
+
+class RerunPreviewOut(BaseModel):
+    """``GET /executions/{id}/rerun-preview``:会沿用 / 会重新解析 / 不带过去。
+    ``mode`` = replay(按配方回放)/ integration(按订阅当前确认值)/
+    unsupported(Suite 编排与临时调用:只给指路,``suiteId`` / ``link`` 指向
+    要重新运行的 Suite)。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    mode: str
+    replayed: list[ReplayLineOut] = Field(default_factory=list)
+    resolved: list[ReplayLineOut] = Field(default_factory=list)
+    dropped: list[ReplayLineOut] = Field(default_factory=list)
+    note: str | None = None
+    suite_id: int | None = Field(default=None, alias="suiteId")
+    link: str | None = None
+
+
+# ── 执行上下文快照的脱敏读面(页面稿 P15;第五步 5-5)────────────
+
+class ContextAccountOut(BaseModel):
+    """一条账户引用的读面:条目名 + 账号名(``masked`` = 账号名对这位读者
+    隐去;``exists`` 假 = 账户行已删)。系统 / 环境取自快照里的引用,不拿
+    账户行的现值补;``envLabel`` 是环境现名(只为好认)。不出 account_id /
+    credential_version / 口令。"""
+
+    entry: str
+    username: str | None = None
+    masked: bool = False
+    exists: bool = True
+    system: str | None = None
+    env_id: int | None = Field(default=None, alias="envId")
+    env_label: str | None = Field(default=None, alias="envLabel")
+    is_default: bool = Field(default=False, alias="isDefault")
+    login_url: str | None = Field(default=None, alias="loginUrl")
+
+
+class ContextAddressOut(BaseModel):
+    service: str
+    url: str | None = None
+    source: str | None = None
+    alias: str | None = None
+
+
+class ContextRowBindingOut(BaseModel):
+    """行级 ``@slot`` 覆盖:槽 → 条目 → 账户(按数据行注入的那一份)。"""
+
+    slot: str
+    entry: str
+    username: str | None = None
+    masked: bool = False
+    exists: bool = True
+    system: str | None = None
+    env_id: int | None = Field(default=None, alias="envId")
+    env_label: str | None = Field(default=None, alias="envLabel")
+
+
+class ContextCarryStepOut(BaseModel):
+    """按步骤的 carry 面:第几步(0-based)→ 可 carry 的字段与契约类型。"""
+
+    step: int
+    fields: dict[str, str] = Field(default_factory=dict)
+
+
+class ContextExecConfigOut(BaseModel):
+    id: int | None = None
+    source: str | None = None
+    revision: int | None = None
+
+
+class ExecutionContextOut(BaseModel):
+    """``GET /executions/{id}/context``:派发时冻结的执行上下文的脱敏投影。
+    ``recorded`` 假 = 这条执行没有快照(旧行);``shape`` = none / cases /
+    unit / integration / unknown。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    recorded: bool
+    shape: str
+    exec_config: ContextExecConfigOut | None = Field(default=None, alias="execConfig")
+    env: dict | None = None
+    slot_map: dict[str, str] = Field(default_factory=dict, alias="slotMap")
+    circled: list[str] = Field(default_factory=list)
+    participant_overrides: list[dict] = Field(
+        default_factory=list, alias="participantOverrides")
+    accounts: list[ContextAccountOut] = Field(default_factory=list)
+    addresses: list[ContextAddressOut] = Field(default_factory=list)
+    row_bindings: list[ContextRowBindingOut] = Field(
+        default_factory=list, alias="rowBindings")
+    carry_steps: list[ContextCarryStepOut] = Field(
+        default_factory=list, alias="carrySteps")
+    carry_rules: dict = Field(default_factory=dict, alias="carryRules")
+    cred_project_id: int | None = Field(default=None, alias="credProjectId")

@@ -27,11 +27,17 @@
 
 派发段怎么用这两份回放输入(``exec_replay`` / ``env_replay`` 的分叉:
 ``run_dispatcher`` 里「有快照用快照、没有按新链解析」)不在这一步,没有动。
+
+重跑前说明(页面稿 P15;第五步 5-5)::func:`describe_replay` 把「会沿用
+什么 / 会重新解析什么 / 不带什么」按人话列出来 —— 读的是同一个
+:func:`replay_of`,回放规则改了说明自动跟着变,不在前端另抄一遍。旧行缺键
+的项 ``recorded`` 为假,前端写「未记录」,不拿现值补历史。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from ..models.execution import is_scenario_backed
 from ..schemas.scenario_composer import scrub_retired_bindings
 
 
@@ -88,3 +94,208 @@ def replay_of(config_json: dict | None) -> ReplayInputs:
                   if cfg.get("environmentId") is not None else None)
     return ReplayInputs(request=request, exec_replay=exec_replay,
                         env_replay=env_replay)
+
+
+# ── 重跑前说明 ───────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class ReplayLine:
+    """说明里的一行。``recorded`` 假 = 快照里没有这个键(旧行),前端写
+    「未记录」;``value`` 是给人读的脱敏值(配方里本就没有凭证明文)。"""
+
+    key: str
+    label: str
+    value: str
+    recorded: bool = True
+
+
+@dataclass(frozen=True)
+class ReplayDescription:
+    """``GET /executions/{id}/rerun-preview`` 的正文(纯值)。
+
+    ``mode``:``replay`` = 普通重跑(按配方回放)/ ``integration`` = 集成重跑
+    (按订阅当前确认值)/ ``unsupported`` = Suite 编排与临时调用(只给指路)。
+    ``replayed`` 会沿用、``resolved`` 会重新解析、``dropped`` 不带过去。
+    """
+
+    mode: str
+    replayed: list[ReplayLine] = field(default_factory=list)
+    resolved: list[ReplayLine] = field(default_factory=list)
+    dropped: list[ReplayLine] = field(default_factory=list)
+    note: str | None = None
+    suite_id: int | None = None
+    link: str | None = None
+
+
+def _line(key: str, label: str, value: str, recorded: bool = True,
+          *, unrecorded_text: str = "未记录") -> ReplayLine:
+    return ReplayLine(key, label, value if recorded else unrecorded_text,
+                      recorded)
+
+
+def _binding_pairs(bindings: dict) -> str:
+    """服务键 → 别名(S6 形态 ``{svc: {alias}}``;历史行 ``{authAlias, url}``
+    退役形态也认);空 = 无。"""
+    pairs = []
+    for svc, b in (bindings or {}).items():
+        alias = ((b.get("alias") or b.get("authAlias"))
+                 if isinstance(b, dict) else b)
+        pairs.append(f"{svc} → {alias}")
+    return "；".join(pairs) if pairs else "无"
+
+
+def _run_options_text(ro: dict | None) -> str:
+    ro = ro or {}
+    parts = []
+    n = ro.get("n_runs")
+    if n:
+        parts.append(f"每行 {n} 次")
+    p = ro.get("parallel")
+    if p:
+        parts.append(f"并发 {p}")
+    st = ro.get("step_to")
+    if st is not None:
+        parts.append(f"停于第 {int(st) + 1} 步")
+    return " · ".join(parts) if parts else "默认"
+
+
+#: 会重新解析的六样(普通重跑恒在;顺序即界面顺序)
+_RESOLVED_ALWAYS: tuple[tuple[str, str, str], ...] = (
+    ("scenarioContent", "场景内容",
+     "当前版本 —— 重跑读现库的场景,不读执行时的场景快照"),
+    ("plateVersions", "系统与 Plate 版本", "当前修订(对比见详情的版本信息)"),
+    ("accounts", "账户与凭证",
+     "按身份条目现取:条目已删的会少注入,口令与令牌用当前值"),
+    ("addresses", "服务地址", "按当前部署与环境实例取值"),
+    ("carryContext", "carry 上下文",
+     "按当前 Carry 资源重新构建(配置层的覆盖与删除按沿用的终值)"),
+    ("datasetRows", "数据集行", "按当前数据集内容重读;数据集已删则不发起"),
+)
+
+
+def describe_replay(config_json: dict | None, source_type: str | None, *,
+                    suite_id: int | None = None,
+                    client_ref: str | None = None) -> ReplayDescription:
+    """重跑前说明(纯函数,不连库;与 :func:`replay_of` 同一份分叉)。
+
+    分流与 ``routers/executions.rerun_execution`` 同判:集成 → 按订阅当前
+    确认值;不挂真实场景的来源(Suite / 临时调用)→ 只给指路;其余 → 按
+    配方回放。回放项里哪些键快照里有、哪些没有(旧行),以 ``"键" in cfg``
+    为准 —— 与 ``replay_of`` 的「有键用快照、缺键回落」同一口径。
+    """
+    if source_type == "integration_subscription":
+        return ReplayDescription(
+            mode="integration",
+            resolved=[
+                ReplayLine("subscriptionConsent", "订阅确认值",
+                           "按持有人对同一模板的当前确认值(指纹照常比较),"
+                           "不沿用原执行冻结的配置与同意"),
+                ReplayLine("configBinding", "配置绑定",
+                           "按订阅当前绑定的那一行;改绑之后重跑旧执行用的是新绑定"),
+                ReplayLine("scenarioContent", "场景内容", "当前版本"),
+                ReplayLine("accounts", "账户与服务地址", "按当前条目与部署取值"),
+            ],
+            note="集成任务的重跑等同手动触发:按订阅当前确认值与当前配置绑定"
+                 "重新发起,不回放原执行冻结的配置。")
+    if not is_scenario_backed(source_type):
+        if source_type == "suite":
+            return ReplayDescription(
+                mode="unsupported", suite_id=suite_id,
+                link=f"/suites/{suite_id}" if suite_id is not None else None,
+                note="Suite 编排执行不能按配方重放,请重新运行该 Suite"
+                     "(过预检)。")
+        return ReplayDescription(
+            mode="unsupported",
+            note="该执行形态不支持按配方重放。")
+    cfg = config_json or {}
+    replay = replay_of(cfg)
+    params_mode = "params" in replay.request
+    bindings = replay.request["serviceBindings"]
+    replayed: list[ReplayLine] = [
+        _line("dataSets", "数据集",
+              "按入站参数(虚行),不用数据集" if params_mode
+              else ("、".join(cfg.get("dataSetIds") or []) or "无"),
+              "dataSetIds" in cfg),
+        _line("dataSetSelection", "数据集选择",
+              "不用" if params_mode
+              else (f"{len(cfg.get('dataSetSelection') or [])} 行"
+                    if cfg.get("dataSetSelection") else "全部行"),
+              "dataSetSelection" in cfg),
+        _line("serviceBindings", "服务绑定", _binding_pairs(bindings),
+              "serviceBindings" in cfg),
+        _line("injectionEntries", "注入条目",
+              f"{len(replay.request['injectionEntryIds'])} 个",
+              "injectionEntryIds" in cfg),
+    ]
+    if params_mode:
+        replayed.append(_line(
+            "inboundParams", "入站参数",
+            "、".join(sorted((cfg.get("inboundParams") or {}).keys())),
+            "inboundParams" in cfg))
+    flat_options = any(k in cfg for k in ("stepTo", "nRuns", "parallel"))
+    replayed.append(_line("runOptions", "运行选项",
+                          _run_options_text(replay.request["runOptions"]),
+                          "runOptions" in cfg or flat_options))
+    sid = cfg.get("schemeId")
+    replayed.append(_line(
+        "scheme", "执行方案",
+        "无方案" if sid is None else " · ".join(
+            x for x in (cfg.get("schemeName"), sid) if x),
+        "schemeId" in cfg))
+    pool_pid = cfg.get("credentialProjectId")
+    replayed.append(_line(
+        "credentialSource", "凭证来源",
+        "项目凭证池(项目 #{})".format(
+            pool_pid if pool_pid is not None else "未记录")
+        if cfg.get("credentialSource") == "project" else "个人凭证池",
+        "credentialSource" in cfg))
+    resolved: list[ReplayLine] = []
+    if replay.exec_replay is not None:
+        er = replay.exec_replay
+        cid = er.get("execConfigId")
+        base = f"配置 #{cid}" if cid is not None else "默认链的终值(没有配置行)"
+        counts = [f"换用 {len(er.get('slotMap') or {})} 项",
+                  f"carry 覆盖 {_count_keys(er.get('carryOverrides'))} 项",
+                  f"删除 {_count_keys(er.get('carryRemovals'))} 项",
+                  f"圈定 {len(er.get('circledAliases') or [])} 项"]
+        replayed.append(_line("execConfig", "执行配置终值",
+                              base + " · " + " · ".join(counts)))
+    else:
+        resolved.append(ReplayLine(
+            "execConfig", "执行配置",
+            "这条执行未记录配置终值,按当前默认链重新解析", False))
+    if replay.env_replay is not None:
+        env = replay.env_replay
+        src = env.get("environmentSource")
+        replayed.append(_line(
+            "environment", "执行环境",
+            f"环境 #{env.get('environmentId')}"
+            + (f" · {src}" if src else "")))
+    else:
+        resolved.append(ReplayLine(
+            "environment", "执行环境",
+            "这条执行未记录环境,按当前环境链重新解析", False))
+    resolved.extend(ReplayLine(k, label, text) for k, label, text
+                    in _RESOLVED_ALWAYS)
+    dropped = [
+        _line("batchId", "批次键", cfg.get("batchId") or "无批次",
+              bool(cfg.get("batchId"))),
+        _line("clientRef", "调用方对账键", client_ref or "无",
+              bool(client_ref)),
+        _line("judgeDegraded", "判定降级标记", "是" if cfg.get("judgeDegraded") else "否",
+              bool(cfg.get("judgeDegraded"))),
+        _line("participantOverrides", "请求级临时调整",
+              f"{len(cfg.get('participantOverrides') or [])} 项(已并进换用表)",
+              bool(cfg.get("participantOverrides"))),
+    ]
+    return ReplayDescription(mode="replay", replayed=replayed,
+                             resolved=resolved, dropped=dropped)
+
+
+def _count_keys(obj) -> int:
+    """carry 覆盖 / 删除的项数:两层的按内层字段数计,其余按键数。"""
+    if not isinstance(obj, dict):
+        return 0
+    if all(isinstance(v, dict) for v in obj.values()) and obj:
+        return sum(len(v) for v in obj.values())
+    return len(obj)

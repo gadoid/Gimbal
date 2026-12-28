@@ -390,6 +390,28 @@ class ExportOverlay(BaseModel):
                                                         alias="serviceBindings")
 
 
+class ParticipantOverride(BaseModel):
+    """请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个
+    「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景
+    ``config.participants`` 里的键与声明服务(二者定位到标签
+    ``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与
+    生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在
+    ``execution_context.resolve_effective_context`` 一处,三个入口
+    (发起 / 预检 / 生效预览)同调。
+
+    挂在哪一层由入口定(第五步 5-3,Q08):单场景的请求顶层
+    (``RunRequest.participantOverrides``);编排图与场景集**逐单元**给
+    (``GraphUnitSpec.participantOverrides`` / 场景集发起与校验请求体里按
+    单元键的那一份)—— 顶层的那一份与 graph 同发照旧 409。"""
+
+    model_config = ConfigDict(populate_by_name=True,
+                              str_strip_whitespace=True, extra="forbid")
+
+    key: str = Field(min_length=1, max_length=32)
+    service: str = Field(min_length=1, max_length=128)
+    identity: str = Field(min_length=1, max_length=128)
+
+
 class GraphControlSpec(BaseModel):
     """编排裁剪控制(重构方案):only = 试跑选中段(所选单元 + 传递
     上游,make 语义);toNode = 串联只跑到某一步。fromNode 刻意不收 ——
@@ -430,6 +452,14 @@ class GraphUnitSpec(BaseModel):
         "{datasetId, rowIndex}(0-based,与编辑器一致;缺省=裸基线)"))
     # 连线改名(上游输出名 → 本地输入名),对应执行器 UnitDecl.map
     map: dict[str, str] = Field(default_factory=dict)
+    # 逐单元的请求级临时调整(第五步 5-3,Q08 2026-12-28 用户评审定):这一个
+    # 单元里「参与者 × 服务」这一次用哪个身份条目,形状与单场景请求顶层的
+    # 那一份相同;units / before / after 的单元各自带各自的。并进该单元生效
+    # 执行配置的参与者映射之后取用、账户都按最终身份(与库场景同一条解析,
+    # graph_context.resolve_unit_contexts);四道核同码
+    # participant_override_invalid 并带 unit。缺省 None / 空 = 没有。
+    participant_overrides: list[ParticipantOverride] | None = Field(
+        default=None, alias="participantOverrides")
 
 
 class GraphSpec(BaseModel):
@@ -475,23 +505,6 @@ def require_scheme_version_pair(expected_revision: int | None,
     """只带一样 → ``ValueError``;入参模型的原样转成 422。"""
     if scheme_version_pair_missing(expected_revision, expected_scheme_uid):
         raise ValueError(SCHEME_PAIR_REQUIRED_MESSAGE)
-
-
-class ParticipantOverride(BaseModel):
-    """请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个
-    「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景
-    ``config.participants`` 里的键与声明服务(二者定位到标签
-    ``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与
-    生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在
-    ``execution_context.resolve_effective_context`` 一处,三个入口
-    (发起 / 预检 / 生效预览)同调。"""
-
-    model_config = ConfigDict(populate_by_name=True,
-                              str_strip_whitespace=True, extra="forbid")
-
-    key: str = Field(min_length=1, max_length=32)
-    service: str = Field(min_length=1, max_length=128)
-    identity: str = Field(min_length=1, max_length=128)
 
 
 class RunRequest(BaseModel):
@@ -564,8 +577,9 @@ class RunRequest(BaseModel):
     # 不改执行配置。并进参与者映射后与配置的映射走同一道门,派发时随
     # 换算表冻结。缺省 None / 空 = 没有。JWT 手动发起与令牌面(标准 / RAW,
     # 预检 / 预览 / 发起)同一条解析(第五步 5-1,Q06:令牌范围按调整后的
-    # 最终身份比);编排图 / 临时调用携带 409
-    # participant_overrides_unsupported(入口统一给)。
+    # 最终身份比);临时调用携带 409 participant_overrides_unsupported(入口
+    # 统一给);编排图与 graph 同发同样 409 —— 编排的调整逐单元给
+    # (GraphUnitSpec.participantOverrides,第五步 5-3,Q08)。
     participant_overrides: list[ParticipantOverride] | None = Field(
         default=None, alias="participantOverrides")
     # 断言注入条目(spec v2 §5/§8):选中条目在 dispatch 时物化为注入族

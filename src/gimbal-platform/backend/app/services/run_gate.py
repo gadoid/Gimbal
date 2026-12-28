@@ -190,6 +190,12 @@ def _raise_account_errors(cls: dict, *, cred_project_id: int | None) -> None:
             {"aliases": cls["account_ambiguous"]})
 
 
+def not_circled_message(outside: list[str]) -> str:
+    """圈定差集的话(硬门 ②b、临时调用的取用门与编排单元的调整共用一句)。"""
+    return ("以下身份条目不在本次生效执行配置的圈定集内,请到执行配置"
+            "页「纳入」后重跑: " + "、".join(sorted(outside)))
+
+
 def _raise_not_circled(folded, circled) -> None:
     """圈定即承诺(决策 1 §4,阶段 1):``circled`` = 生效执行配置行的圈定集
     (非空才生效;None/空 = 未圈定,存量兼容跳过)。比对集 = 换用后取用集
@@ -202,8 +208,7 @@ def _raise_not_circled(folded, circled) -> None:
     if outside:
         raise PrecheckGateError(
             GATE_IDENTITY_NOT_CIRCLED,
-            "以下身份条目不在本次生效执行配置的圈定集内,请到执行配置"
-            "页「纳入」后重跑: " + "、".join(outside),
+            not_circled_message(outside),
             {"aliases": outside})
 
 

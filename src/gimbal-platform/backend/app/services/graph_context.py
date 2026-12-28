@@ -11,6 +11,11 @@
 
 按请求解析这一面(``resolve_unit_contexts`` / ``unit_own_auths``)只留给校验 /
 预览面:Worker 没有快照就明确失败,不再按请求物化。
+
+逐单元的请求级临时调整(第五步 5-3,Q08;台账 §3.185):单元自带的
+``participantOverrides`` 在 :func:`resolve_unit_contexts` 交给同一次解析,派发前
+判定、校验 / 预览面的物化与冻结共用那一份;被调整到的身份不得越过该单元的
+圈定集。:func:`describe_units` 把逐单元的生效明细列给校验面。
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ __all__ = [
     "GraphDispatchError",
     "auth_aliases_ambiguous_message",
     "auth_aliases_missing_message",
+    "describe_units",
     "env_mixed_error",
     "freeze_graph",
     "merge_unit_auths",
@@ -45,7 +51,8 @@ __all__ = [
 
 async def resolve_unit_contexts(
     db: AsyncSession, graph_req: dict, resolved: list[dict], owner_id: int,
-) -> list[EffectiveContext]:
+    *, per_unit_errors: dict[str, GraphDispatchError] | None = None,
+) -> list[EffectiveContext | None]:
     """逐单元的生效执行上下文(第三步开场:编排的单元与库场景走同一条
     解析链,execution_context 单源)—— 绑定校验、注入清单、参与者来源、
     标签在这里各解析一次;派发前判定(pre_dispatch_check)与校验 / 预览面的
@@ -59,7 +66,22 @@ async def resolve_unit_contexts(
     绑定别名失效、参与者缺口 / 撞名 / 映射失效。参与者此前在这些入口上被
     整体拒绝(``participant_unsupported``),现在与库场景同一份结论。标签混拼
     不抛,带在上下文里(``env`` 为 None、``env_mixed``),由调用面按各自的
-    位置判(派发前与校验 / 预览面的物化同一句;重放快照整图生效时不判)。"""
+    位置判(派发前与校验 / 预览面的物化同一句;重放快照整图生效时不判)。
+
+    逐单元的请求级临时调整(第五步 5-3,Q08;台账 §3.185):单元自带的
+    ``participantOverrides`` 交给同一次解析 —— 并进该单元生效配置的参与者
+    映射之后,取用、账户都按最终身份;四道核同码
+    ``participant_override_invalid`` 并带单元。被调整到的身份须在该单元生效
+    配置的圈定集内(需求稿 §5.2 第 3 条:临时输入不得越过身份圈定),否则
+    ``identity_not_circled``(与硬门同码同明细);单元原有映射的圈定闸维持
+    现状(编排链本就不设闸)。
+
+    ``per_unit_errors``:给了就**逐单元收集**,不在第一条抛 —— 校验面要列出
+    每个单元的结论(:func:`describe_units`);键 = 单元 ref,值 = 那个单元
+    第一条领域结论,次序 = 解析的固定顺序(圈外先于缺口)。缺口与圈外这两条
+    抛出时上下文已经解出来,对应位置仍带回上下文(明细照列);解析本身抛的
+    (配置不可用 / 调整非法 / 别名失效 …)那一格为 None。None = 派发面与
+    校验面的物化,第一条就抛。"""
     from .exec_config import ExecConfigNotFound
     from .execution_context import (
         CONTEXT_ERRORS,
@@ -68,6 +90,7 @@ async def resolve_unit_contexts(
         resolve_effective_context,
     )
     from .participants import unmapped_message
+    from .run_gate import not_circled_message
 
     # 同一次派发里同一行执行配置只装载一次(第二十七轮评审 P1-01):逐单元各
     # 读一遍的话,管理员恰好在两个单元之间改了配置,冻结出来的就是两个版本拼
@@ -76,9 +99,11 @@ async def resolve_unit_contexts(
     # 默认,两个单元共用同一份内容与修订号,选择来源与显式语义各是各的。修订
     # 号与执行投影随解析结果带出,冻结点不再二次读。
     exec_cache = ExecChoiceCache()
-    ctxs: list[EffectiveContext] = []
+    ctxs: list[EffectiveContext | None] = []
     for r in resolved:
         ref = r["unit"].get("ref")
+        ctx: EffectiveContext | None = None
+        error: GraphDispatchError | None = None
         try:
             ctx = await resolve_effective_context(
                 db, user_id=owner_id,
@@ -86,7 +111,8 @@ async def resolve_unit_contexts(
                 project_id=r["scenario_row"].project_id,
                 scheme=r.get("scheme"),
                 request_bindings=unit_merged_bindings(graph_req, r["unit"]),
-                exec_cache=exec_cache)
+                exec_cache=exec_cache,
+                participant_overrides=r["unit"].get("participantOverrides"))
         except CONTEXT_ERRORS as e:
             # 码 / 话 / 明细只有一处(execution_context.context_error_of,
             # 台账 §3.159);编排面在话前点出是哪个单元
@@ -94,17 +120,34 @@ async def resolve_unit_contexts(
             msg = (f"单元 {ref} 执行配置不可用({shape.code}): {e}"
                    if isinstance(e, ExecConfigNotFound)
                    else f"{shape.code}: 单元 {ref}: {shape.message}")
-            raise GraphDispatchError(
+            error = GraphDispatchError(
                 msg, code=shape.code, unit=ref,
-                **({"extra": shape.extra} if shape.extra else {})) from None
-        # 步骤引用了参与者标签、所选取的配置行里没有映射:与派发同位
-        # (上下文之后、凭证之前)报,不把缺口标签报成「条目未登记」
-        if ctx.participant_gaps:
-            raise GraphDispatchError(
-                f"participant_unmapped: 单元 {ref}: "
-                f"{unmapped_message(ctx.participant_gaps)}",
-                code="participant_unmapped", unit=ref,
-                extra={"participants": list(ctx.participant_gaps)})
+                **({"extra": shape.extra} if shape.extra else {}))
+        else:
+            # 临时调整指到圈外的条目:只判被调整到的那些(映射到圈外的
+            # 照旧不设闸 —— 编排链的既有边界,随圈定专项另议)
+            if ctx.circled and ctx.participant_overrides:
+                outside = sorted(set(ctx.participant_overrides.values())
+                                 - set(ctx.circled))
+                if outside:
+                    error = GraphDispatchError(
+                        f"单元 {ref} {not_circled_message(outside)}",
+                        code="identity_not_circled", unit=ref,
+                        extra={"aliases": outside})
+            # 步骤引用了参与者标签、所选取的配置行里没有映射:与派发同位
+            # (上下文之后、凭证之前)报,不把缺口标签报成「条目未登记」
+            if error is None and ctx.participant_gaps:
+                error = GraphDispatchError(
+                    f"participant_unmapped: 单元 {ref}: "
+                    f"{unmapped_message(ctx.participant_gaps)}",
+                    code="participant_unmapped", unit=ref,
+                    extra={"participants": list(ctx.participant_gaps)})
+        if error is not None:
+            if per_unit_errors is None:
+                raise error from None
+            per_unit_errors[ref] = error
+            if error.code not in ("identity_not_circled", "participant_unmapped"):
+                ctx = None          # 解析本身抛的:这一格没有可列的上下文
         ctxs.append(ctx)
     return ctxs
 
@@ -171,6 +214,125 @@ def env_mixed_error(ref: str, ctx: EffectiveContext) -> GraphDispatchError:
     return GraphDispatchError(
         f"单元 {ref} {env_mixed_message(ctx.env_mixed)}",
         code="env_mixed", unit=ref, extra={"identities": dict(ctx.env_mixed)})
+
+
+async def describe_units(
+    db: AsyncSession, graph_req: dict, resolved: list[dict], ctxs: list, *,
+    user_id: int, cred_project_id: int | None = None,
+    unit_errors: dict[str, GraphDispatchError] | None = None,
+    own_auths: list[list] | None = None,
+    names: dict[str, str] | None = None,
+) -> list[dict]:
+    """逐单元的生效明细(校验 / 预览面用;页面稿 P12「按前置、成员、后置
+    逐单元列出环境、身份和缺项」,第五步 5-3):每单元一行 —— 角色(前置 /
+    主体 / 后置)、执行标签、凭证池、生效配置由谁定与圈定集、步骤引用到的
+    参与者逐个(身份 / 由谁定 / 实际账户,与单场景生效预览的参与者行同形)、
+    参与者缺口、没取到账户的声明名,以及这一单元的领域结论(没有 = null)。
+
+    纯展示、不抛:结论取 :func:`resolve_unit_contexts` 收集来的那一份
+    (``unit_errors``),这里不另判;单元内环境混拼只写进 ``error``。账户只给
+    id / 账号 / 环境 / 是否默认,没有任何明文凭证。``own_auths`` =
+    :func:`unit_own_auths` 的产物,给了才判 ``missingAuths``(与校验面的
+    ``auth_alias_unresolved`` 条目同一份);``names`` = scenarioId → 场景名
+    (没有就回 scenarioId)。"""
+    from sqlalchemy import select
+
+    from ..models import AuthAccount
+    from . import participants as participants_svc
+    from . import run_prepare
+    from .exec_config import carry_overrides_for, carry_removals_for
+
+    role_by_ref: dict[str, str] = {}
+    for role, section in (("before", "before"), ("main", "units"),
+                          ("after", "after")):
+        for u in graph_req.get(section) or []:
+            role_by_ref.setdefault(u.get("ref"), role)
+    errors = unit_errors or {}
+    rows: list[dict] = []
+    accounts: list[tuple[dict, dict]] = []      # (参与者行, 条目装载行)
+    for i, (r, ctx) in enumerate(zip(resolved, ctxs)):
+        unit = r["unit"]
+        ref, sid = unit.get("ref"), unit.get("scenarioId")
+        err = errors.get(ref)
+        row: dict = {
+            "ref": ref, "scenarioId": sid,
+            "name": (names or {}).get(sid) or sid,
+            "role": role_by_ref.get(ref, "main"),
+            "env": None,
+            "credentialSource": ("project" if cred_project_id is not None
+                                 else "personal"),
+            "execConfigId": None, "execConfigSource": None, "circled": [],
+            "participants": [], "gaps": [], "missingAuths": [],
+            "error": ({"code": err.code or "materialize_failed",
+                       "message": str(err), **err.extra}
+                      if err is not None else None),
+        }
+        rows.append(row)
+        if ctx is None:
+            continue                            # 解析本身抛的:只有结论
+        row["env"] = ctx.env.snapshot() if ctx.env is not None else None
+        row["execConfigId"] = (ctx.exec_cfg.config_id
+                               if ctx.exec_cfg is not None else None)
+        row["execConfigSource"] = ctx.exec_config_source
+        row["circled"] = sorted(ctx.circled)
+        row["gaps"] = [dict(g) for g in ctx.participant_gaps]
+        if err is None and ctx.env is None and ctx.env_mixed:
+            mixed = env_mixed_error(ref, ctx)
+            row["error"] = {"code": mixed.code, "message": str(mixed),
+                            **mixed.extra}
+        if own_auths is not None and i < len(own_auths):
+            got = {a.alias for a in own_auths[i]}
+            row["missingAuths"] = sorted(
+                a for a in ctx.auth_aliases if a not in got)
+        definition = r["composed"]
+        declared = participants_svc.resolve_labels(definition)
+        if not declared:
+            continue                            # 没有参与者声明的单元不带行
+        # 条目装载行带上账号:与单场景生效预览同一个装配器(预览与执行同源)
+        cfg = await run_prepare.resolve_effective_config(
+            db, definition, bindings=ctx.bindings, user_id=user_id,
+            project_id=r["scenario_row"].project_id, environment=ctx.env,
+            cred_project_id=cred_project_id, slot_map=ctx.slot_map or None,
+            exec_carry_overrides=carry_overrides_for(ctx.exec_cfg),
+            exec_carry_removals=carry_removals_for(ctx.exec_cfg))
+        locations = participants_svc.ref_locations(definition)
+        originals = {o["label"]: o["originalIdentity"]
+                     for o in ctx.participant_override_rows}
+        gap_reason = {g["label"]: g["reason"] for g in ctx.participant_gaps
+                      if g.get("reason")}
+        for label, (key, display, service) in sorted(declared.items()):
+            if label not in ctx.auth_aliases:
+                continue                        # 声明了、没有步骤引用:不列
+            identity = ctx.participant_map.get(label)
+            auth = cfg.auths.get(label) or {}
+            item: dict = {
+                "key": key, "display": display, "service": service,
+                "label": label, "identity": identity,
+                "steps": list(locations.get(label, {}).get("steps", [])),
+                "source": (None if identity is None else
+                           "request_override" if label in originals
+                           else "exec_config"),
+                "account": None,
+            }
+            if label in originals:
+                item["originalIdentity"] = originals[label]
+            if label in gap_reason:
+                item["reason"] = gap_reason[label]
+            if auth.get("bindingId"):
+                accounts.append((item, auth))
+            row["participants"].append(item)
+    # 账号只取账号这一列:口令与账号扩展字段不出读面
+    ids = sorted({a["bindingId"] for _item, a in accounts})
+    if ids:
+        usernames = {rid: name for rid, name in (await db.execute(
+            select(AuthAccount.id, AuthAccount.username).where(
+                AuthAccount.id.in_(ids)))).all()}
+        for item, a in accounts:
+            if a["bindingId"] in usernames:
+                item["account"] = {
+                    "id": a["bindingId"], "username": usernames[a["bindingId"]],
+                    "envId": a.get("envId"), "isDefault": a.get("isDefault")}
+    return rows
 
 
 async def pre_dispatch_check(
@@ -304,6 +466,9 @@ async def freeze_graph(
             bindings=bindings, slot_map=ctx.slot_map, circled=ctx.circled,
             aliases=list(ctx.auth_aliases),
             participant_map=ctx.participant_map,
+            # 请求级的临时调整里生效的那些(第五步 5-3):条目已并进上面两份
+            # 映射,这里留档 —— 哪些位置是临时指的、原来指的是谁
+            participant_overrides=list(ctx.participant_override_rows),
             env_snapshot=(ctx.env.snapshot() if ctx.env is not None else {}),
             accounts=accounts, row_bindings=[], addresses=addresses,
             carry_ctx=carry_ctx, carry_overrides=overrides,
