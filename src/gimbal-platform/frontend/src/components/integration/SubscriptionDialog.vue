@@ -1,11 +1,28 @@
 <!-- SubscriptionDialog.vue — 订阅知情确认弹窗(个人侧方案 §2 W0a③/W2)。
      打开即取 subscription-summary:将以我的凭证执行的步骤(非只读
      高亮)、所需凭证别名、服务地址、数据集归属、周期;确认后才调用
-     subscribe(重新确认 = 同一入口,后端刷新指纹并恢复调度)。 -->
+     subscribe(重新确认 = 同一入口,后端刷新指纹并恢复调度)。
+     页面稿 P14(迁移 0085):重新确认时并行取订阅比对,顶部先列
+     「与你上次确认相比变了哪几项」;首订 / 读不到不画。 -->
 <template>
   <div v-if="open" class="sub-mask" data-testid="sub-dialog" @click.self="$emit('close')">
     <div role="dialog" aria-labelledby="sub-title" class="sub-dialog">
       <h2 id="sub-title">订阅确认 — 以你的凭证执行</h2>
+
+      <!-- 页面稿 P14:重新确认时先说清「与你上次确认相比变了哪几项」
+           (订阅比对读面,与摘要并行取;首订 / 读不到不画,不影响确认) -->
+      <div v-if="changedLines.length" class="sub-changed" data-testid="sub-changed">
+        <p class="sub-changed-title">与你上次确认相比,有 {{ changedLines.length }} 项变了:</p>
+        <ul class="sub-changed-list">
+          <li v-for="l in changedLines" :key="l">{{ l }}</li>
+        </ul>
+      </div>
+      <p v-else-if="compareUnresolved" class="sub-hint" data-testid="sub-unresolved">
+        当前条件算不出来(场景缺失或装载故障),请核对下面的摘要后确认。
+      </p>
+      <p v-else-if="compareLegacy" class="sub-hint" data-testid="sub-unrecorded">
+        这条订阅是旧版本确认的,没有分项记录;本次确认后会逐项记录。
+      </p>
 
       <div v-if="loading" class="sub-hint">加载执行内容摘要…</div>
       <template v-else-if="summary">
@@ -94,12 +111,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  fetchSubscriptionSummary, previewSubscriptionConfirmation,
+  fetchSubscriptionCompare, fetchSubscriptionSummary,
+  previewSubscriptionConfirmation,
   subscribeIntegrationTask, integrationErr, integrationErrCode,
-  type SubscriptionConfirmation, type SubscriptionSummary,
+  type SubscriptionConfirmation, type SubscriptionCompare,
+  type SubscriptionSummary,
 } from '@/api/integration'
+import { consentChangeLine } from '@/utils/consentBlocks'
 import { toast } from '@/utils/toast'
 
 const props = defineProps<{
@@ -111,6 +131,18 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
 
 const summary = ref<SubscriptionSummary | null>(null)
+/** 页面稿 P14:本人在这模板上的订阅比对(已订阅才有内容;读不到 = null) */
+const compare = ref<SubscriptionCompare | null>(null)
+const changedLines = computed(() => (compare.value?.subscribed
+  ? (compare.value.blocks ?? [])
+    .filter((b) => b.state === 'changed')
+    .map((b) => consentChangeLine(b, b.key))
+  : []))
+const compareUnresolved = computed(() =>
+  !!compare.value?.subscribed && compare.value.current != null
+  && !compare.value.current.resolvable)
+const compareLegacy = computed(() =>
+  !!compare.value?.subscribed && !compare.value.recorded && compare.value.matches)
 /** S8:凭证来源(随摘要回显的确认值初始化;重新订阅可切换) */
 const credSource = ref<'personal' | 'project'>('project')
 /** 0072:执行配置绑定(随摘要回显初始化;null = 未显式走项目默认) */
@@ -144,8 +176,19 @@ async function loadSummary(): Promise<void> {
   }
 }
 
+/** 订阅比对与摘要并行取、互不牵连:读不到就不画清单,确认照常(增强)。 */
+async function loadCompare(): Promise<void> {
+  compare.value = null
+  try {
+    compare.value = await fetchSubscriptionCompare(props.taskId)
+  } catch { /* 比对读面不可达 → 不画「变了哪几项」 */ }
+}
+
 watch(() => props.open, (v) => {
-  if (v && props.taskId) loadSummary()
+  if (v && props.taskId) {
+    loadSummary()
+    void loadCompare()
+  }
 })
 
 async function confirm(): Promise<void> {
@@ -211,6 +254,16 @@ async function confirm(): Promise<void> {
 .sub-dialog h3 { margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--proof-text); }
 .sub-hint { margin: 0; font-size: 0.75rem; color: var(--proof-muted); line-height: 1.7; }
 .sub-err { margin: 0; font-size: 0.78125rem; color: var(--sl-bad); }
+/* 页面稿 P14:重新确认时的「变了哪几项」清单(琥珀,与详情页暂停横幅同色系) */
+.sub-changed {
+  margin: 0; padding: 0.5rem 0.75rem; border-radius: 0.5rem;
+  background: var(--proof-warning-bg); border: 1px solid rgb(var(--proof-rgb-warning) / 0.4);
+}
+.sub-changed-title { margin: 0; font-size: 0.78125rem; font-weight: 600; color: var(--sl-warn); }
+.sub-changed-list {
+  margin: 0.25rem 0 0; padding-left: 1.1rem; font-size: 0.75rem;
+  color: var(--proof-text); line-height: 1.7;
+}
 .sub-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
 .sub-table th, .sub-table td {
   text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--proof-border);

@@ -1,9 +1,10 @@
 <!-- IntegrationDetail.vue — 集成详情(webhook v4 §8;原型
      IntegrationDetail × 9 变体)。面包屑 + 标题(模式/状态 pill) +
      按暂停原因分型的横幅(文案/配色/动作逐变体对齐原型) + 身份与令牌
-     (dl + 解绑行) + 最近运行(实例快照:定时运行不落执行记录,不能
-     按场景查)。令牌状态/回调/缺项从令牌详情(getAccessToken)取,只有管得
-     了模板的人去取(读行上的「只解绑」那个位)。操作入口与列表页读同一份
+     (dl + 解绑行) + 订阅比对(页面稿 P14:已确认版本 / 当前有效条件 / 最近
+     执行分栏,负责人一行与「去重新确认」) + 最近运行(实例快照:定时运行不落
+     执行记录,不能按场景查)。令牌状态/回调/缺项从令牌详情(getAccessToken)取,
+     只有管得了模板的人去取(读行上的「只解绑」那个位)。操作入口与列表页读同一份
      行能力位(授权体系切片 2c;适配在 utils/rowCaps.ts):外显的执行 / 暂停 /
      解绑 / 删除照旧,⋯ 里是模板管理面的四个动作(编辑 / 复制 / 转为平台模板 /
      转移维护者)与题头没外显的订阅 / 退订,与行菜单同一份登记(utils/rowActions);
@@ -134,6 +135,46 @@
         </div>
       </section>
 
+      <!-- 订阅比对(页面稿 P14;迁移 0085):本人订阅的「已确认版本 / 当前有效
+           条件 / 最近执行」分栏比较 —— 只对已订阅的模板取比对;读不到不画,
+           其余照常。暂停原因在题头横幅;恢复入口 = 「去重新确认」(同一个订阅
+           弹窗,顶部先列变了哪几项)。 -->
+      <section v-if="compare?.subscribed" class="idtl-card" data-testid="idtl-compare">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="m-0 text-[0.875rem] leading-5 font-semibold">订阅比对</h2>
+          <button
+            v-if="!compare.matches || !compare.recorded" type="button" class="idtl-btn primary"
+            data-testid="idtl-reconfirm" @click="subOpen = true"
+          >去重新确认</button>
+        </div>
+        <p class="idtl-cmp-head" data-testid="idtl-compare-headline">{{ compareHeadline }}</p>
+        <p v-if="compare.consentedAt" class="idtl-cmp-line" data-testid="idtl-compare-consented">
+          上次确认:{{ fmtTime(compare.consentedAt) }}
+        </p>
+        <p v-if="holderLine" class="idtl-cmp-line" data-testid="idtl-compare-holder">{{ holderLine }}</p>
+        <p v-if="compare.latestExecution" class="idtl-cmp-line" data-testid="idtl-compare-latest">
+          最近执行:<RouterLink class="idtl-link" :to="`/executions/${compare.latestExecution.id}`">#{{ compare.latestExecution.id }}</RouterLink>
+          · {{ executionStatusText(compare.latestExecution.status) }}<template v-if="compare.latestExecution.templateRevision != null"> · 模板 v{{ compare.latestExecution.templateRevision }}</template><template v-if="compare.latestExecution.execConfigRevision != null"> · 配置 v{{ compare.latestExecution.execConfigRevision }}</template><template v-if="compare.latestExecution.startedAt"> · {{ fmtTime(compare.latestExecution.startedAt) }}</template>
+        </p>
+        <table class="idtl-cmp">
+          <thead>
+            <tr><th>项目</th><th>已确认版本</th><th>当前有效条件</th><th>状态</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="b in compare.blocks" :key="b.key" :data-key="b.key">
+              <td>{{ b.label }}</td>
+              <td>{{ describeConsentBlock(b.key, b.confirmed) }}</td>
+              <td>{{ describeConsentBlock(b.key, b.current) }}</td>
+              <td>
+                <span class="idtl-pill" :class="CONSENT_STATE_TEXT[b.state]?.cls" data-testid="idtl-compare-state">
+                  {{ CONSENT_STATE_TEXT[b.state]?.text ?? b.state }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
       <!-- 最近运行(实例快照):执行历史接口只记当前用户的手动执行,
            定时运行不落执行记录,平台任务按场景查永远为空 —— 短期投影
            实例自身;真正的任务运行历史需后端新增记录(单独评估)。 -->
@@ -218,7 +259,8 @@ import TransferMaintenanceDialog from '@/components/project/TransferMaintenanceD
 import {
   getProjectIntegrationTask, runIntegrationTask,
   pauseMySubscription, resumeMySubscription, integrationErr,
-  RUN_BADGE_TEXT, type IntegrationTaskItem,
+  fetchSubscriptionCompare, RUN_BADGE_TEXT,
+  type IntegrationTaskItem, type SubscriptionCompare,
 } from '@/api/integration'
 import { getAccessToken } from '@/api/access-tokens'
 import { getProjectToken } from '@/api/project_tokens'
@@ -228,6 +270,8 @@ import { useIntegrationTaskActions } from '@/composables/useIntegrationTaskActio
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { shortDateTime } from '@/utils/datetime'
+import { executionStatusText } from '@/utils/executionStatus'
+import { CONSENT_STATE_TEXT, consentHeadline, describeConsentBlock } from '@/utils/consentBlocks'
 import { integrationTaskActions } from '@/utils/rowCaps'
 import { integrationTaskRowActions, withoutExternal } from '@/utils/rowActions'
 
@@ -236,6 +280,8 @@ const router = useRouter()
 useAuthStore()
 
 const task = ref<IntegrationTaskItem | null>(null)
+/** 页面稿 P14:本人订阅的比对(已订阅才取;读不到 = null,卡片不画) */
+const compare = ref<SubscriptionCompare | null>(null)
 const projectContext = ref<ProjectContext | null>(null)
 const projectContextErr = ref('')
 const tokenDetail = ref<Awaited<ReturnType<typeof getAccessToken>> | null>(null)
@@ -261,6 +307,7 @@ async function reload(): Promise<void> {
   projectContext.value = null
   task.value = null
   tokenDetail.value = null
+  compare.value = null
   if (ctxProjectId.value == null) {
     loadErr.value = '缺少项目上下文(?projectId=)—— 请从集成列表或项目模块重新进入'
     return
@@ -277,6 +324,12 @@ async function reload(): Promise<void> {
           ? (await getProjectToken(loaded.projectId, loaded.tokenId)) as unknown as typeof tokenDetail.value
           : await getAccessToken(loaded.tokenId)
       } catch { /* 令牌详情不可达 → 不展示状态/回调 */ }
+    }
+    // 页面稿 P14:已订阅才取比对;读不到不画卡片(增强,不报错)
+    if (loaded.subscribed) {
+      try {
+        compare.value = await fetchSubscriptionCompare(loaded.id)
+      } catch { /* 比对读面不可达 → 不展示「订阅比对」 */ }
     }
   } catch (e) {
     loadErr.value = integrationErr(e)
@@ -646,6 +699,17 @@ const lastRunPill = computed<{ text: string; cls: string } | null>(() => {
   if (i.runStatus === 'ok') return { text: '运行正常', cls: 'ip-ok' }
   return { text: RUN_BADGE_TEXT[i.runStatus] || '执行失败', cls: 'ip-bad' }
 })
+
+// ── 订阅比对(页面稿 P14):结论一句话 + 负责人一行 ───────────────────
+const compareHeadline = computed(() =>
+  compare.value ? consentHeadline(compare.value) : '')
+/** 项目令牌换绑把这条(注册方)订阅迁到了现负责人名下 —— 0085 留痕说成一句 */
+const holderLine = computed(() => {
+  const h = compare.value?.holder
+  if (!h || h.prevId == null) return ''
+  const from = h.prevName ?? `#${h.prevId}`
+  return `负责人:${h.name ?? `#${h.id}`} —— ${h.movedAt ? `${fmtTime(h.movedAt)} ` : ''}随项目令牌换绑从 ${from} 迁到现负责人名下`
+})
 </script>
 
 <style scoped>
@@ -696,6 +760,18 @@ const lastRunPill = computed<{ text: string; cls: string } | null>(() => {
 }
 .idtl-dl dt { color: var(--proof-muted); }
 .idtl-dl dd { margin: 0; }
+
+/* 订阅比对(页面稿 P14):结论一句、负责人 / 最近执行各一行、逐块三栏 */
+.idtl-cmp-head { margin: 0; font-size: 0.8125rem; font-weight: 600; }
+.idtl-cmp-line { margin: 0; font-size: 0.75rem; color: var(--proof-muted); }
+.idtl-cmp { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+.idtl-cmp th, .idtl-cmp td {
+  text-align: left; padding: 0.375rem 0.5rem; vertical-align: top;
+  border-bottom: 1px solid var(--sl-line);
+}
+.idtl-cmp th { color: var(--proof-muted); font-weight: 500; }
+.idtl-cmp td:nth-child(2) { color: var(--proof-muted); }
+.idtl-cmp td:nth-child(3) { color: var(--proof-text); }
 
 /* 按钮(原型 30px/6px;行内 12px) */
 .idtl-btn {

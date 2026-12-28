@@ -363,6 +363,63 @@ export async function fetchSubscriptionSummary(
   return data
 }
 
+/** 页面稿 P14(迁移 0085):比对结论 —— 一致 / 变了 / 未记录(0085 之前
+ *  确认的旧订阅,下次确认才落分块记录)/ 算不出(当前条件装载失败) */
+export type ConsentBlockState = 'same' | 'changed' | 'unrecorded' | 'unresolved'
+
+/** 一个组块某一侧的可读值:身份类组块是对象,触发周期是字符串;只记摘要的
+ *  三块(数据集首行 / 默认凭证命中 / 行级绑定)与没有的那一侧是 null */
+export type ConsentReadValue = Record<string, unknown> | string | null
+
+export interface ConsentCompareBlock {
+  key: string
+  /** 组块的人读名(后端给,前端不另抄一份) */
+  label: string
+  state: ConsentBlockState
+  confirmed: ConsentReadValue
+  current: ConsentReadValue
+}
+
+/** 「已确认版本 vs 当前有效条件 vs 最近执行」(GET subscription/compare)。
+ *  看的是本人在该模板上的订阅;``subscribed`` 假 = 没有订阅,其余空。 */
+export interface SubscriptionCompare {
+  subscribed: boolean
+  /** 订阅行上有分块记录(0085 之后确认过);false = 旧订阅 */
+  recorded: boolean
+  /** 当前指纹与订阅行上的一致(与派发前同意闸同一个判定) */
+  matches: boolean
+  /** null = 没有订阅;resolvable 假 = 当前条件算不出来,reason 说原因 */
+  current: { resolvable: boolean; fingerprint: string | null; reason: string | null } | null
+  consentedAt: string | null
+  /** 负责人一行:当前持有人 + 项目令牌换绑前的持有人与时刻(没有换绑过 = null) */
+  holder: {
+    id: number
+    name: string | null
+    prevId: number | null
+    prevName: string | null
+    movedAt: string | null
+  } | null
+  /** 本订阅最近一条执行(派发时冻结的模板 / 配置版本);没有执行过 = null */
+  latestExecution: {
+    id: number
+    status: string
+    startedAt: string | null
+    finishedAt: string | null
+    templateRevision: number | null
+    execConfigId: number | null
+    execConfigRevision: number | null
+  } | null
+  blocks: ConsentCompareBlock[]
+}
+
+export async function fetchSubscriptionCompare(
+  id: number,
+): Promise<SubscriptionCompare> {
+  const { data } = await http.get<SubscriptionCompare>(
+    `/integration/tasks/${id}/subscription/compare`)
+  return data
+}
+
 /** 0071:编辑后带 DTO 重取摘要(POST preview)—— 摘要、确认与派发
  * 指纹同一实现;提交时回带该次 fingerprint。 */
 export async function previewSubscriptionConfirmation(

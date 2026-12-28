@@ -25,6 +25,7 @@ vi.mock('@/api/integration', async (importOriginal) => {
     resumeMySubscription: vi.fn(),
     unsubscribeIntegrationTask: vi.fn(),
     forkIntegrationTask: vi.fn(),
+    fetchSubscriptionCompare: vi.fn(),
   }
 })
 vi.mock('@/api/projects', () => ({
@@ -572,5 +573,152 @@ describe('IntegrationDetail — 题头 ⋯ 与行菜单同一份登记', () => {
     w = (await mountPage()).w
     expect(w.find('[data-testid="idtl-more"]').exists()).toBe(false)
     w.unmount()
+  })
+})
+
+/** 页面稿 P14(第五步 5-6;迁移 0085):「订阅比对」卡片 —— 已确认版本 / 当前
+ *  有效条件 / 最近执行分栏比较,负责人一行与「去重新确认」入口。 */
+const SCEN_OLD = { steps: 3, plate: { jira: '1.0#1' } }
+const SCEN_NEW = { steps: 3, plate: { jira: '1.0#2' } }
+
+function compareWith(over: Partial<api.SubscriptionCompare> = {}): api.SubscriptionCompare {
+  return {
+    subscribed: true, recorded: true, matches: true,
+    current: { resolvable: true, fingerprint: 'fp-1', reason: null },
+    consentedAt: '2026-12-29T01:14:00Z',
+    holder: { id: 1, name: 't', prevId: null, prevName: null, movedAt: null },
+    latestExecution: null,
+    blocks: [
+      { key: 'scenario', label: '场景内容', state: 'same', confirmed: SCEN_OLD, current: SCEN_OLD },
+      { key: 'cron', label: '触发周期', state: 'same', confirmed: '0 * * * *', current: '0 * * * *' },
+      { key: 'dataset_row', label: '数据集首行', state: 'same', confirmed: null, current: null },
+    ],
+    ...over,
+  }
+}
+
+const NOT_SUBSCRIBED = compareWith({
+  subscribed: false, recorded: false, matches: false, current: null,
+  consentedAt: null, holder: null, blocks: [],
+})
+
+describe('IntegrationDetail — 订阅比对(页面稿 P14)', () => {
+  // 与上一组的 beforeEach 同一套缺省(那边的钩子只管它自己的 describe)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf())
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask())
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(NOT_SUBSCRIBED)
+  })
+
+  it('已订阅:按任务取比对,逐块三栏;一致时没有「去重新确认」', async () => {
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(compareWith())
+    const { w } = await mountPage()
+    expect(api.fetchSubscriptionCompare).toHaveBeenCalledWith(20)
+    const card = w.find('[data-testid="idtl-compare"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('当前条件与你确认的一致')
+    expect(card.text()).toContain('jira 1.0#1 · 3 步')
+    expect(card.text()).toContain('0 * * * *')
+    // 只记摘要的三块不猜值
+    expect(card.text()).toContain('只记摘要')
+    expect(card.findAll('[data-testid="idtl-compare-state"]').map((e) => e.text()))
+      .toEqual(['一致', '一致', '一致'])
+    // 没有换绑过:不出负责人一行
+    expect(w.find('[data-testid="idtl-compare-holder"]').exists()).toBe(false)
+    expect(w.find('[data-testid="idtl-reconfirm"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('变了:那一块两侧并列、状态「变了」,最近执行一条,「去重新确认」打开订阅弹窗', async () => {
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(compareWith({
+      matches: false,
+      latestExecution: {
+        id: 12, status: 'done', startedAt: '2026-12-29T01:10:00Z',
+        finishedAt: '2026-12-29T01:10:05Z', templateRevision: 2,
+        execConfigId: null, execConfigRevision: null,
+      },
+      blocks: [
+        { key: 'scenario', label: '场景内容', state: 'changed', confirmed: SCEN_OLD, current: SCEN_NEW },
+        { key: 'cron', label: '触发周期', state: 'same', confirmed: '0 * * * *', current: '0 * * * *' },
+      ],
+    }))
+    const { w } = await mountPage()
+    const card = w.find('[data-testid="idtl-compare"]')
+    expect(card.text()).toContain('与上次确认相比有 1 项变了')
+    expect(card.text()).toContain('jira 1.0#1 · 3 步')
+    expect(card.text()).toContain('jira 1.0#2 · 3 步')
+    expect(card.findAll('[data-testid="idtl-compare-state"]').map((e) => e.text()))
+      .toEqual(['变了', '一致'])
+    // 最近执行:带执行详情链接的短句(派发时冻结的模板版本)
+    const latest = w.find('[data-testid="idtl-compare-latest"]')
+    expect(latest.text()).toContain('#12')
+    expect(latest.text()).toContain('完成')
+    expect(latest.text()).toContain('模板 v2')
+    expect(latest.find('a').attributes('href')).toBe('/executions/12')
+    await w.find('[data-testid="idtl-reconfirm"]').trigger('click')
+    await flushPromises()
+    const stub = w.find('[data-testid="sub-stub"]')
+    expect(stub.exists()).toBe(true)
+    expect(stub.attributes('data-tid')).toBe('20')
+    w.unmount()
+  })
+
+  it('负责人变化:换绑留痕说成一句(谁、何时、从谁那迁来)', async () => {
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(compareWith({
+      holder: { id: 1, name: 'cmp_new5', prevId: 5, prevName: 'cmp_o5', movedAt: '2026-12-29T01:20:00Z' },
+    }))
+    const { w } = await mountPage()
+    const line = w.find('[data-testid="idtl-compare-holder"]')
+    expect(line.text()).toContain('cmp_new5')
+    expect(line.text()).toContain('cmp_o5')
+    expect(line.text()).toContain('换绑')
+    w.unmount()
+  })
+
+  it('算不出:结论说算不出、状态「算不出」,不把「算不出」说成「变了」;入口照给', async () => {
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(compareWith({
+      matches: false,
+      current: { resolvable: false, fingerprint: null, reason: 'scenario_missing' },
+      blocks: [{ key: 'scenario', label: '场景内容', state: 'unresolved', confirmed: SCEN_OLD, current: null }],
+    }))
+    const { w } = await mountPage()
+    const card = w.find('[data-testid="idtl-compare"]')
+    expect(card.text()).toContain('当前条件算不出来')
+    expect(card.text()).not.toContain('项变了')
+    // 已确认那一侧照给
+    expect(card.text()).toContain('jira 1.0#1 · 3 步')
+    expect(card.find('[data-testid="idtl-compare-state"]').text()).toBe('算不出')
+    expect(w.find('[data-testid="idtl-reconfirm"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('旧订阅未记录:全部「未记录」+ 一句说明,入口照给(重新确认一次会逐项记录)', async () => {
+    vi.mocked(api.fetchSubscriptionCompare).mockResolvedValue(compareWith({
+      recorded: false,
+      blocks: [{ key: 'cron', label: '触发周期', state: 'unrecorded', confirmed: null, current: '0 * * * *' }],
+    }))
+    const { w } = await mountPage()
+    const card = w.find('[data-testid="idtl-compare"]')
+    expect(card.text()).toContain('旧版本确认')
+    expect(card.find('[data-testid="idtl-compare-state"]').text()).toBe('未记录')
+    expect(w.find('[data-testid="idtl-reconfirm"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('未订阅:不取比对、不画卡片;比对读不到:不画卡片、其余照常', async () => {
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask({ subscribed: false }))
+    let r = await mountPage()
+    expect(api.fetchSubscriptionCompare).not.toHaveBeenCalled()
+    expect(r.w.find('[data-testid="idtl-compare"]').exists()).toBe(false)
+    r.w.unmount()
+
+    vi.mocked(api.getProjectIntegrationTask).mockResolvedValue(mkTask())
+    vi.mocked(api.fetchSubscriptionCompare).mockRejectedValue(new Error('503'))
+    r = await mountPage()
+    expect(r.w.find('[data-testid="idtl-compare"]').exists()).toBe(false)
+    expect(r.w.text()).toContain('物流轨迹同步')
+    expect(r.w.find('[data-testid="idtl-run"]').exists()).toBe(true)
+    r.w.unmount()
   })
 })
