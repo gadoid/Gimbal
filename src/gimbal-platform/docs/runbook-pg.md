@@ -105,6 +105,75 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-28 09:2x — 拉取 `6b443a13` 原地升级(0082→0083)+ 换包 + Plate 重启(Plate 源码零变化;后端全量在部署前跑的)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉最新代码重新部署平台前后端 和 Plate服务」。部署树 `/root/gimbal` 工作树干净、
+  本地头 `bc539971`(12-25 在本机提交的文档一笔;其下 §3.158 / §3.159 两笔功能提交在本机从未部署),`git pull --ff-only` 快进
+  **13 笔、190 个文件**(新增 46、改 144、删 0;09:06)到远端头 `6b443a13`,本地无独有提交。线上后端是 12-24 10:05 从 `80ae4581`
+  起的进程(pid 2952651),所以这一轮带上线的范围是 `80ae4581..6b443a13` 共 **17 笔** —— §3.158 / §3.159(12-25 本机提交、未部署的
+  两片:抽屉另存与深链预填、集成链接入统一执行上下文)、§3.161～§3.164(第三步界面收尾、评审整改与五条待决项定稿)、
+  §3.165～§3.176(P06 冲突定位与检查矩阵、P02 批量换绑、P05 项目配置编辑与另存)、§3.177～§3.182(第四步四片与收尾),其余是
+  契约生成物、`824ec15f`(Plate 端口钉 18890,只动 README / vite 开发代理 / ps1 与本文件,不涉及 :8188 的 nginx 代理)与文档。
+  **带迁移 0083**(`account_combos.kind` varchar(16) NOT NULL、server_default `'service_alias'`,CHECK `ck_account_combos_kind`;
+  新表 `exec_config_combo_refs` 主键 配置 + 服务,FK → `exec_configs` ON DELETE CASCADE、FK → `account_combos` ON DELETE
+  NO ACTION;索引 `ix_exec_config_combo_refs_combo`;降级对称),部署前 live `alembic current` = `0082_run_scheme_exec_config`、
+  代码 head = `0083_exec_config_combo_refs`,按本节三步走。**无依赖变更**:requirements / pyproject / package.json / package-lock
+  在范围内未动,没有装包。**Plate**:范围内 `src/gimbal_plate`、`src/gimbal-plate`、`src/gimbal` 与 `systems/`、`types/`、`plugins/`
+  零变化,`plate/artifacts` 远端头 = 检出 = `105b782b`;按用户指示重启对齐(12-15 12:3x 轮起的 pid 3987908 → pid 3106114)。
+  部署前只读核对(连接级 `default_transaction_read_only = on`,写入试探被 PG 拒绝之后才查):`execution_jobs` 2 行全 `done`
+  (排队 / 在途 0;停服前末次又核一遍)、执行记录 2 行全 `failed`、集成订阅 0 行、public 55 表、`account_combos` 0 行(尚无
+  `kind` 列、无 CHECK)、`exec_configs` 3 行、`composer_run_schemes` 78 行(固定 0)、项目 25、测试池 schema 残留 0;两个只读
+  审计脚本各跑一遍 —— `audit_cross_env_subscriptions`:订阅 0、跨环境 0;`audit_stale_exec_config_bindings`:执行配置 3 行,
+  失效绑定 / 参与者失效 / 服务名重复 / 服务名带空白均 0(迁移之后用新代码再跑一遍,同数)。**部署前门槛**(全部在拉取后的
+  干净树 `6b443a13` 上、部署之前跑):后端契约三道全绿(`gen_api_contract.py check`、`gen_frontend_contract.py --check`、
+  `check_api_doc.py`)+ ruff 基线门 **2807 持平**(ruff 0.17.0,525 个文件);前端 vue-tsc 0 / eslint 0 / vitest 全量 **296 文件
+  3657 通过 + 1 跳过**(329 秒,`--maxWorkers=2`,node v22.23.3;与台账 §3.182 入库段的数字逐数相同);后端全量一遍 ——
+  一次性库 `gimbal_deploy_20261228`(经 `postgres` OS 用户建、属主 gimbal;建 → 跑 → 删,不碰共享库;`DATABASE_URL` 与
+  `TEST_DATABASE_URL` 都显式指到一次性库,起跑前用 `Settings()` 自证解析出的库名),`-n auto`(16 worker)**4713 通过 / 2 跳过 /
+  0 败**(324 秒)+ `test_migrations.py` 串行 **25 通过**(43 秒),合计 **4738 通过 / 2 跳过** —— 比台账 §3.178 的 4737 / 3 多过一条、
+  少跳一条,是这台机器上 Plate 可达的 `test_scenario_import_roundtrip_local` 回环用例;两条跳过是 `test_run_injectable_wire.py`
+  模块级「需要真 gimbal CLI」。跑后核对共享库测试 schema 0、一次性库已不在。**预演 dump**(服务未停):548,617 字节,`pg_restore --list`
+  55 TABLE DATA 与 live 55 表按名对账无缺,对账脚本验过之后把预演文件删了。后端按三步走:`systemctl stop gimbal-platform`
+  (09:24:19,优雅停机 drained 3 in-flight dispatcher(s),09:24:20 停妥)→ 备份 `backups/gimbal_pre_0083_20261228-092419.dump`
+  (548,617 字节,权限 600,sha256 `d58eb506…`;对账同上无缺)→ `alembic upgrade head` 一步 0082→0083(09:24:30)。终态核对
+  (只读 SQL,15 项全对):`alembic_version` = `0083_exec_config_combo_refs`;`account_combos.kind` varchar(16) NOT NULL、默认
+  `'service_alias'`;CHECK `kind IN ('service_alias','participant')`;新表三列 `exec_config_id` integer / `service` varchar(128) /
+  `combo_id` integer 均 NOT NULL;主键 (exec_config_id, service);两把外键的删除规则 CASCADE / NO ACTION;索引 btree(combo_id);
+  public 55 → 56 表;`account_combos` 列 10 → 11;行数前后一致(`account_combos` 0、`exec_configs` 3、`composer_run_schemes` 78、
+  项目 25、`execution_jobs` 2、执行记录 2),引用表 0 行。起服 `systemctl start gimbal-platform`(09:24:54)→ 09:24:57
+  `Application startup complete`(pid 3104489);**中断约 37 秒**(停服到起服完成)。**比预想多了约 20 秒,原因如实记**:
+  停服窗口是脚本一气跑的,迁移成功之后脚本把「`grep -v '^INFO'` 过滤后没有剩下任何行」的返回码 1 经 pipefail 当成了失败而
+  停住;人看日志确认迁移已成后接着跑终态核对,核对脚本又把 PG 对默认 `NO ACTION` 不打印 `ON DELETE` 子句误判成一项不符。
+  两处都是本轮自写脚本(仓库外 `/root/gimbal-deploy-tools/`)的错,迁移与库本身没有任何问题;两处已改(`PIPESTATUS[0]` 判
+  alembic 自己的退出码;NO ACTION 认「没有 ON DELETE 子句」),按正常路径停服到起服约 17 秒。窗口里 nginx access.log 的
+  非 2xx 共 7 条,全是本轮自己的探活(来源 127.0.0.1:1 条 502 是停机期间探 health,2 条 404 是探旧入口,4 条 401 是未登录
+  探活),没有任何用户请求撞上中断;nginx error.log 3 行同理(1 行 `connect() failed` 是停机期间的那次探活,2 行旧入口
+  `open() failed`);后端启动日志与窗口内 0 ERROR / 0 WARNING。`/api/health` 直连与经 :8188 均 200;未登录的 `/api/auth/me`、
+  `/api/admin/authz/reference` 经 :8188 均 401;live `/openapi.json`(直连 18000)**249 路径 / 319 个方法 / 294 个 schema**,完整
+  JSON 与契约快照逐项相等(重启前的旧进程是 248 / 318 / 292,差的是 P02 批量换绑的 `POST /api/service-aliases/rebind` 与
+  `AccountComboConfigRef` / `AliasRebindIn` 两个 schema;新端点未登录 401 在位)。前端:vite build 28.03 秒(v6.4.6)→ 输出到
+  仓库外的临时目录,新包先拷到 `/opt/gimbal-platform/frontend/dist.new-20261228-091637`、**359 个文件** sha256 与构建产物
+  全同后 09:25:23 换入(两次改名相隔 6 毫秒),入口 `index-gR42A7y5.js`(上轮 `index-CVZoYkr0.js`);构建产物里的两个设计稿页
+  (`redesign-demo.html` / `workbench-card-demo.html`)照 12-16 起的做法原样带着;:8188 入口 HTML 与 dist 逐字节一致
+  (`Cache-Control: no-cache`)、**全部 359 个文件**经 :8188 取回的 sha256 与包内相同、旧入口取回 404、新入口 200 且带长缓存
+  (`max-age=2592000` + `public, immutable`;nginx 发的是两条 `Cache-Control`,读的时候要并起来)、`/login` `/home`
+  `/admin/authz` `/projects/7/exec-configs` `/runner` 回落 SPA 壳 200、经主机地址 `192.168.22.106:8188` 首页与 `/api/health`
+  均 200。**浏览器冒烟(只到登录页)**:主机上 Playwright 的 Chromium(Chrome for Testing 156.0.8078.4,无头,1280×720;驱动用
+  `gimbal-tmp/shots` 里的 playwright-core —— ZCode 的浏览器技能要的 node_repl 工具本会话没有)加载 `/login`,2.1 秒出登录卡
+  (用户名 / 密码 / 登录 / 立即注册),DOM 里挂的是新入口脚本,控制台 0 条、失败请求 0、HTTP ≥ 400 的 0,截图看过;从 `/`
+  进来被未登录闸门带到 `/login?redirect=/home`,同样干净。没有登录(没有测试账号,不往共享库建数据),登录后的页面没有实测 ——
+  本轮界面改动是历轮最多的一批(P02 / P04 / P05 / P06),只有 vitest 与 vue-tsc 的覆盖;T01～T11 真实浏览器走查仍未做。
+  Plate:`systemctl restart gimbal-plate`(09:25:33)→ 09:25:34 `Application startup complete`(pid 3106114),`/healthz` 200
+  (`m2_pool` pooled `105b782b`、集成定义 jira `fcb98733`,均与重启前同;`git_head` 实时读仓库 = `6b443a13`),`/plate/healthz`
+  经 :8188 200;后端到 Plate 的调用链:一次性进程里用后端自己的 `plate_client` 只读核对 —— `settings.PLATE_BASE_URL =
+  http://127.0.0.1:8765`,`catalog_service_rows` 3 行(fin / jira / platform),`plate_endpoints_light` 176 条,与上几轮同。
+  旧包留 `/opt/gimbal-platform/frontend/dist.bak-20261228-092523`(整目录改名,备份就是换包前的线上包,355 个文件;换包前记下
+  线上包清单,换包后核对备份逐文件一致)。回滚:只回前端 → 恢复 `dist.bak-20261228-092523`;要回后端 → 回到 `80ae4581` 重启,
+  **并把前端一起回到旧包**(新前端依赖本轮后端:批量换绑、组合引用等新面);库可以不降(旧代码不读 `kind`、不读新表,
+  `account_combos` 现在是空表;迁移文件头注也写明回退代码不降库照常成立);要降库用 `alembic downgrade 0082_run_scheme_exec_config`
+  (降级对称)或 dump 重放(§5)。已开着页面的人刷新一次即拿到新包。备份目录现在六份(20261216-0923、20261221-0924、
+  20261222-0916、20261222-143748、20261224-100749、20261228-092523),按「保留最近两份」最旧的四份可以删,本轮没有删、等指示。
+  本记录留在工作树、未提交(用户这一轮只指示了拉取与部署)。
+
 - **2026-12-25 21:1x — 拉取 `bc539971` 本机三服务起服(无迁移、不动库、无 dump;Plate 端口沿用 18890;本机 Windows 开发机部署轮,
   非 :8188 部署契约)**
   (Windows 开发机会话,用户指示「拉取最新代码 部署 前后端 和Plate服务」。目标即本机三服务,共享开发机 :8188 未动、部署树仍停在
