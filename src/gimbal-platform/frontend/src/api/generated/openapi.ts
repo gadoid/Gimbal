@@ -612,6 +612,53 @@ export interface ConstantListOut {
   total?: number
 }
 
+// 一条账户引用的读面:条目名 + 账号名(``masked`` = 账号名对这位读者
+// 隐去;``exists`` 假 = 账户行已删)。系统 / 环境取自快照里的引用,不拿
+// 账户行的现值补;``envLabel`` 是环境现名(只为好认)。不出 account_id /
+// credential_version / 口令。
+export interface ContextAccountOut {
+  entry: unknown
+  envId?: number | null
+  envLabel?: unknown | null
+  exists?: boolean
+  isDefault?: boolean
+  loginUrl?: unknown | null
+  masked?: boolean
+  system?: unknown | null
+  username?: unknown | null
+}
+
+export interface ContextAddressOut {
+  alias?: unknown | null
+  service: unknown
+  source?: unknown | null
+  url?: unknown | null
+}
+
+// 按步骤的 carry 面:第几步(0-based)→ 可 carry 的字段与契约类型。
+export interface ContextCarryStepOut {
+  fields?: Record<string, unknown>
+  step: number
+}
+
+export interface ContextExecConfigOut {
+  id?: number | null
+  revision?: number | null
+  source?: unknown | null
+}
+
+// 行级 ``@slot`` 覆盖:槽 → 条目 → 账户(按数据行注入的那一份)。
+export interface ContextRowBindingOut {
+  entry: unknown
+  envId?: number | null
+  envLabel?: unknown | null
+  exists?: boolean
+  masked?: boolean
+  slot: unknown
+  system?: unknown | null
+  username?: unknown | null
+}
+
 export interface CreateIn {
   kind: "scenario" | "suite"
   sourceId: unknown
@@ -790,6 +837,25 @@ export interface ExecutionCapabilities {
   cancel?: boolean
   delete?: boolean
   rerun?: boolean
+}
+
+// ``GET /executions/{id}/context``:派发时冻结的执行上下文的脱敏投影。
+// ``recorded`` 假 = 这条执行没有快照(旧行);``shape`` = none / cases /
+// unit / integration / unknown。
+export interface ExecutionContextOut {
+  accounts?: Array<ContextAccountOut>
+  addresses?: Array<ContextAddressOut>
+  carryRules?: Record<string, unknown>
+  carrySteps?: Array<ContextCarryStepOut>
+  circled?: Array<unknown>
+  credProjectId?: number | null
+  env?: Record<string, unknown> | null
+  execConfig?: ContextExecConfigOut | null
+  participantOverrides?: Array<Record<string, unknown>>
+  recorded: boolean
+  rowBindings?: Array<ContextRowBindingOut>
+  shape: unknown
+  slotMap?: Record<string, unknown>
 }
 
 // 列表行形态(M1 响应投影,PG迁移方案 §2.2 债 4 补刀):去 ``config``
@@ -975,6 +1041,7 @@ export interface GraphUnitSpec {
   map?: Record<string, unknown>
   nRuns?: number
   needs?: Array<unknown>
+  participantOverrides?: Array<ParticipantOverride> | null
   ref: unknown
   repeat?: number
   row?: Record<string, unknown> | null
@@ -1888,6 +1955,29 @@ export interface RegisterIn {
   username: unknown
 }
 
+// 说明里的一行:``recorded`` 假 = 快照里没有这个键(旧行),前端写
+// 「未记录」,不拿现值补历史。
+export interface ReplayLineOut {
+  key: unknown
+  label: unknown
+  recorded?: boolean
+  value: unknown
+}
+
+// ``GET /executions/{id}/rerun-preview``:会沿用 / 会重新解析 / 不带过去。
+// ``mode`` = replay(按配方回放)/ integration(按订阅当前确认值)/
+// unsupported(Suite 编排与临时调用:只给指路,``suiteId`` / ``link`` 指向
+// 要重新运行的 Suite)。
+export interface RerunPreviewOut {
+  dropped?: Array<ReplayLineOut>
+  link?: unknown | null
+  mode: unknown
+  note?: unknown | null
+  replayed?: Array<ReplayLineOut>
+  resolved?: Array<ReplayLineOut>
+  suiteId?: number | null
+}
+
 // B1 路径推断入参 — 透传 plate resolve-paths action 的 body。
 export interface ResolvePathsRequest {
   path_prefix?: unknown | null
@@ -2704,7 +2794,16 @@ export interface _CarryEntryValue {
 export interface _SuiteRunIn {
   credentialSource?: "personal" | "project" | null
   only?: Array<unknown>
+  participantOverrides?: Record<string, Array<ParticipantOverride>> | null
   toNode?: unknown | null
+}
+
+// 校验的请求体(此前只收查询参数 ``credentialSource``,没有请求体;第五步
+// 5-3 起多一个可选的请求体,不带照旧):``participantOverrides`` 与发起是
+// 同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会
+// 得到的那个;回包的 ``units`` 列出逐单元的生效明细。
+export interface _SuiteValidateIn {
+  participantOverrides?: Record<string, Array<ParticipantOverride>> | null
 }
 
 export interface app__routers__project_join_requests__ApproveIn {

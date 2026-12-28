@@ -3142,6 +3142,269 @@
         "title": "ConstantListOut",
         "type": "object"
       },
+      "ContextAccountOut": {
+        "description": "一条账户引用的读面:条目名 + 账号名(``masked`` = 账号名对这位读者\n隐去;``exists`` 假 = 账户行已删)。系统 / 环境取自快照里的引用,不拿\n账户行的现值补;``envLabel`` 是环境现名(只为好认)。不出 account_id /\ncredential_version / 口令。",
+        "properties": {
+          "entry": {
+            "title": "Entry",
+            "type": "string"
+          },
+          "envId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Envid"
+          },
+          "envLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Envlabel"
+          },
+          "exists": {
+            "default": true,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "isDefault": {
+            "default": false,
+            "title": "Isdefault",
+            "type": "boolean"
+          },
+          "loginUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loginurl"
+          },
+          "masked": {
+            "default": false,
+            "title": "Masked",
+            "type": "boolean"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "title": "ContextAccountOut",
+        "type": "object"
+      },
+      "ContextAddressOut": {
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "title": "ContextAddressOut",
+        "type": "object"
+      },
+      "ContextCarryStepOut": {
+        "description": "按步骤的 carry 面:第几步(0-based)→ 可 carry 的字段与契约类型。",
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "ContextCarryStepOut",
+        "type": "object"
+      },
+      "ContextExecConfigOut": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "title": "ContextExecConfigOut",
+        "type": "object"
+      },
+      "ContextRowBindingOut": {
+        "description": "行级 ``@slot`` 覆盖:槽 → 条目 → 账户(按数据行注入的那一份)。",
+        "properties": {
+          "entry": {
+            "title": "Entry",
+            "type": "string"
+          },
+          "envId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Envid"
+          },
+          "envLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Envlabel"
+          },
+          "exists": {
+            "default": true,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "masked": {
+            "default": false,
+            "title": "Masked",
+            "type": "boolean"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "slot",
+          "entry"
+        ],
+        "title": "ContextRowBindingOut",
+        "type": "object"
+      },
       "CreateIn": {
         "properties": {
           "kind": {
@@ -4005,6 +4268,113 @@
           }
         },
         "title": "ExecutionCapabilities",
+        "type": "object"
+      },
+      "ExecutionContextOut": {
+        "description": "``GET /executions/{id}/context``:派发时冻结的执行上下文的脱敏投影。\n``recorded`` 假 = 这条执行没有快照(旧行);``shape`` = none / cases /\nunit / integration / unknown。",
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/ContextAccountOut"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "addresses": {
+            "items": {
+              "$ref": "#/components/schemas/ContextAddressOut"
+            },
+            "title": "Addresses",
+            "type": "array"
+          },
+          "carryRules": {
+            "additionalProperties": true,
+            "title": "Carryrules",
+            "type": "object"
+          },
+          "carrySteps": {
+            "items": {
+              "$ref": "#/components/schemas/ContextCarryStepOut"
+            },
+            "title": "Carrysteps",
+            "type": "array"
+          },
+          "circled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Circled",
+            "type": "array"
+          },
+          "credProjectId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credprojectid"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Env"
+          },
+          "execConfig": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextExecConfigOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participantOverrides": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Participantoverrides",
+            "type": "array"
+          },
+          "recorded": {
+            "title": "Recorded",
+            "type": "boolean"
+          },
+          "rowBindings": {
+            "items": {
+              "$ref": "#/components/schemas/ContextRowBindingOut"
+            },
+            "title": "Rowbindings",
+            "type": "array"
+          },
+          "shape": {
+            "title": "Shape",
+            "type": "string"
+          },
+          "slotMap": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Slotmap",
+            "type": "object"
+          }
+        },
+        "required": [
+          "recorded",
+          "shape"
+        ],
+        "title": "ExecutionContextOut",
         "type": "object"
       },
       "ExecutionListItemOut": {
@@ -4977,6 +5347,20 @@
             },
             "title": "Needs",
             "type": "array"
+          },
+          "participantOverrides": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ParticipantOverride"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantoverrides"
           },
           "ref": {
             "maxLength": 128,
@@ -6630,7 +7014,7 @@
       },
       "ParticipantOverride": {
         "additionalProperties": false,
-        "description": "请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个\n「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景\n``config.participants`` 里的键与声明服务(二者定位到标签\n``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与\n生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在\n``execution_context.resolve_effective_context`` 一处,三个入口\n(发起 / 预检 / 生效预览)同调。",
+        "description": "请求级的临时调整(第三步第三片,Q05「仅本次使用」):场景声明的一个\n「参与者 × 服务」这一次用哪个身份条目。``key`` / ``service`` = 场景\n``config.participants`` 里的键与声明服务(二者定位到标签\n``p-<键>-<服务>``);``identity`` = 登记的身份条目名(``aliasName``,与\n生效预览参与者行的 ``identity`` 同一个名字)。解析与校验只在\n``execution_context.resolve_effective_context`` 一处,三个入口\n(发起 / 预检 / 生效预览)同调。\n\n挂在哪一层由入口定(第五步 5-3,Q08):单场景的请求顶层\n(``RunRequest.participantOverrides``);编排图与场景集**逐单元**给\n(``GraphUnitSpec.participantOverrides`` / 场景集发起与校验请求体里按\n单元键的那一份)—— 顶层的那一份与 graph 同发照旧 409。",
         "properties": {
           "identity": {
             "maxLength": 128,
@@ -9279,6 +9663,103 @@
           "password"
         ],
         "title": "RegisterIn",
+        "type": "object"
+      },
+      "ReplayLineOut": {
+        "description": "说明里的一行:``recorded`` 假 = 快照里没有这个键(旧行),前端写\n「未记录」,不拿现值补历史。",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "recorded": {
+            "default": true,
+            "title": "Recorded",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "value"
+        ],
+        "title": "ReplayLineOut",
+        "type": "object"
+      },
+      "RerunPreviewOut": {
+        "description": "``GET /executions/{id}/rerun-preview``:会沿用 / 会重新解析 / 不带过去。\n``mode`` = replay(按配方回放)/ integration(按订阅当前确认值)/\nunsupported(Suite 编排与临时调用:只给指路,``suiteId`` / ``link`` 指向\n要重新运行的 Suite)。",
+        "properties": {
+          "dropped": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayLineOut"
+            },
+            "title": "Dropped",
+            "type": "array"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "replayed": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayLineOut"
+            },
+            "title": "Replayed",
+            "type": "array"
+          },
+          "resolved": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayLineOut"
+            },
+            "title": "Resolved",
+            "type": "array"
+          },
+          "suiteId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suiteid"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "RerunPreviewOut",
         "type": "object"
       },
       "ResolvePathsRequest": {
@@ -13330,6 +13811,23 @@
             "title": "Only",
             "type": "array"
           },
+          "participantOverrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/ParticipantOverride"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantoverrides"
+          },
           "toNode": {
             "anyOf": [
               {
@@ -13345,6 +13843,31 @@
           }
         },
         "title": "_SuiteRunIn",
+        "type": "object"
+      },
+      "_SuiteValidateIn": {
+        "additionalProperties": false,
+        "description": "校验的请求体(此前只收查询参数 ``credentialSource``,没有请求体;第五步\n5-3 起多一个可选的请求体,不带照旧):``participantOverrides`` 与发起是\n同一个字段、同一份键的约定 —— 校验认了它,结论才是带着这份调整发起会\n得到的那个;回包的 ``units`` 列出逐单元的生效明细。",
+        "properties": {
+          "participantOverrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/ParticipantOverride"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participantoverrides"
+          }
+        },
+        "title": "_SuiteValidateIn",
         "type": "object"
       },
       "app__routers__project_join_requests__ApproveIn": {
@@ -18341,7 +18864,7 @@
     },
     "/api/executions": {
       "get": {
-        "description": "分页列表(默认 200,防无界全量)。与前端现状兼容。\n\nM1(§4.1):``page``/``page_size`` 是 Page 信封的正参(limit/offset\n保留为旧调用兼容;两者并传时 page 优先),信封补齐 page/pageSize。\n列表行形态去 ``config``(凭证引用面不随行下发,详情页保留),\n只带窄投影 ``configSummary``。\n\n``scenario_id`` 叠加在 owner 过滤之上(前端「上次运行」数据源)。\n执行设计 §3.4 增补:``status`` / 发起时间范围(锚 ``created_at``,\nqueued 单 started_at 可空不作锚)/ ``batch_id``(队列归并视图)筛选。\nM4(§6.3):``q`` 下推(scenario_name ILIKE / id 前缀)——列表页\n检索框不再拉全量在客户端过滤。\n\n令牌(webhook v4 §2.2):过滤面从「owner 本人」换成「token_id\n等于当前令牌」—— 只看本令牌发起的执行;JWT 调用行为不变。\n\n``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;\n平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。\n\n3C(§13.2/D12):基础谓词换 :func:`execution_access.\nvisible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权\n(ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,\n撤权/死项目/悬空双键行从列表与计数排除)。",
+        "description": "分页列表(默认 200,防无界全量)。与前端现状兼容。\n\nM1(§4.1):``page``/``page_size`` 是 Page 信封的正参(limit/offset\n保留为旧调用兼容;两者并传时 page 优先),信封补齐 page/pageSize。\n列表行形态去 ``config``(凭证引用面不随行下发,详情页保留),\n只带窄投影 ``configSummary``。\n\n``scenario_id`` 叠加在 owner 过滤之上(前端「上次运行」数据源)。\n执行设计 §3.4 增补:``status`` / 发起时间范围(锚 ``created_at``,\nqueued 单 started_at 可空不作锚)/ ``batch_id``(队列归并视图)筛选。\nM4(§6.3):``q`` 下推(scenario_name ILIKE / id 前缀)——列表页\n检索框不再拉全量在客户端过滤。\n\n令牌(webhook v4 §2.2):过滤面从「owner 本人」换成「token_id\n等于当前令牌」—— 只看本令牌发起的执行;JWT 调用行为不变。\n\n``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;\n平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。\n\n3C(§13.2/D12):基础谓词换 :func:`execution_access.\nvisible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权\n(ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,\n撤权/死项目/悬空双键行从列表与计数排除)。\n\n``sourceType``(页面稿 P15):执行来源筛 —— 四个 ``source_type`` 各筛\n各的,叠加在可见性与其它筛选之上(临时调用不归属项目,没有项目键的行\n照样命中);非法值 422 ``bad_source_filter``,与 ``bad_status_filter`` 同形。",
         "operationId": "list_executions_api_executions_get",
         "parameters": [
           {
@@ -18553,6 +19076,23 @@
                 }
               ],
               "title": "Projectid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sourceType",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sourcetype"
             }
           }
         ],
@@ -18895,6 +19435,55 @@
           }
         ],
         "summary": "Get Case Artifact",
+        "tags": [
+          "executions"
+        ]
+      }
+    },
+    "/api/executions/{execution_id}/context": {
+      "get": {
+        "description": "执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、\n行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人\n本人(别人看是 ``masked``),不出账户 id 与凭证版本;旧行没有快照 =\n``recorded`` 假,不拿现值补历史。",
+        "operationId": "get_execution_context_api_executions__execution_id__context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Execution Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionContextOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Get Execution Context",
         "tags": [
           "executions"
         ]
@@ -19812,6 +20401,55 @@
           }
         ],
         "summary": "Rerun Execution",
+        "tags": [
+          "executions"
+        ]
+      }
+    },
+    "/api/executions/{execution_id}/rerun-preview": {
+      "get": {
+        "description": "重跑前说明(只读;需求稿「运行后诊断」第 7 条、T20):会沿用什么 /\n会重新解析什么 / 不带什么。普通重跑按可回放字段解释,集成重跑按当前\n已确认订阅解释 —— 文案由 :func:`run_replay.describe_replay` 一处给出,\n与 ``POST /{id}/rerun`` 真正回放的 :func:`run_replay.replay_of` 同一份\n分叉。这里不判资格也不查现库:能不能重跑仍以发起那一刻的检查为准\n(行能力位 ``capabilities.rerun`` 与 POST 的 403/409)。",
+        "operationId": "rerun_preview_api_executions__execution_id__rerun_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Execution Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerunPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Rerun Preview",
         "tags": [
           "executions"
         ]
@@ -31435,7 +32073,7 @@
     },
     "/api/suites/{suite_id}/runs/{execution_id}/rerun-failed": {
       "post": {
-        "description": "只重跑某次编排执行里失败的单元:以失败单元为 ``control.only``\n重新运行**当前** Suite(上游随之重跑;Suite 此后的编排变更随本次\n生效)。只能对自己发起的执行操作(不变量 2,属主 / admin 同口径)。",
+        "description": "只重跑某次编排执行里失败的单元:以失败单元为 ``control.only``\n重新运行**当前** Suite(上游随之重跑;Suite 此后的编排变更随本次\n生效)。只能对自己发起的执行操作(不变量 2,属主 / admin 同口径)。\n\n首发时带过的逐单元临时调整随本次回放(第五步 5-3):取自那次执行的\n``config_json.graphSpec`` —— 重跑的还是「那一次」的单元,不悄悄换回\n配置里的映射;Suite 此后改过、已不在的单元跳过(它们不会再跑)。",
         "operationId": "rerun_failed_units_api_suites__suite_id__runs__execution_id__rerun_failed_post",
         "parameters": [
           {
@@ -31554,7 +32192,7 @@
     },
     "/api/suites/{suite_id}/validate": {
       "post": {
-        "description": "不入队的预检(重构方案第 3 步):闸与运行相同(_require_run_async)。\n\n聚合:逐成员可运行性(复用 ``run_precheck._precheck_one``,失效判定\n服务端唯一实现)+ 默认方案 runs 总量;编排:物化 + 执行器编译,报\n环 / needs / 输入无上游供给 / 同名歧义(定位到单元),认证别名按\n**发起人**名下解析(解不到 → 警告,P2 §13.3-5 已定行为),多行方案\n只跑一行的提示。执行器编译链路(plate convert / gimbal import)\n不可用时降级为本地结构检查,并标 ``degraded``(状态条「未校验变量」)。",
+        "description": "不入队的预检(重构方案第 3 步):闸与运行相同(_require_run_async)。\n\n聚合:逐成员可运行性(复用 ``run_precheck._precheck_one``,失效判定\n服务端唯一实现)+ 默认方案 runs 总量;编排:物化 + 执行器编译,报\n环 / needs / 输入无上游供给 / 同名歧义(定位到单元),认证别名按\n**发起人**名下解析(解不到 → 警告,P2 §13.3-5 已定行为),多行方案\n只跑一行的提示。执行器编译链路(plate convert / gimbal import)\n不可用时降级为本地结构检查,并标 ``degraded``(状态条「未校验变量」)。\n\n请求级的临时调整(第五步 5-3,Q08):请求体的 ``participantOverrides``\n与发起同一个字段 —— 聚合成员随预检项下发、编排单元并进 graph_spec,\n校验与发起同一份解析、同一道门;回包多一个 ``units``(编排模式逐单元\n的环境、参与者身份与账户、缺项与结论;聚合模式没有图,恒为空)。",
         "operationId": "validate_suite_api_suites__suite_id__validate_post",
         "parameters": [
           {
@@ -31584,6 +32222,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_SuiteValidateIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

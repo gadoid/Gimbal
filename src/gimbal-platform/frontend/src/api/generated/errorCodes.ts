@@ -48,6 +48,7 @@ export const ERROR_CODES = {
   "bad_old_password": true,
   "bad_params": true,
   "bad_pref_value": true,
+  "bad_source_filter": true,
   "bad_status_filter": true,
   "bad_visit_kind": true,
   "batch_not_found": true,
