@@ -5,7 +5,10 @@
      变体退役,kind 恒 personal。
      列表/创建(范围 chip 全选)/展开详情(范围·任务预检·最近调用)/
      续期·重新生成·吊销(确认对话框列受影响任务)/admin 强制失效(带
-     处置说明,r10.4)。 -->
+     处置说明,r10.4)。
+     「检查调用」(第五步 5-2;页面稿 P13):行上的入口挂共用件 CheckCallDialog;
+     深链 /profile/tokens?checkCall=<id|pick>&scenarioId=&schemeId=(方案工作台反向
+     进入)—— 给了 id 直接打开那一枚,否则横幅里选一枚令牌。 -->
 <template>
   <section id="tokens" class="flex flex-col gap-4" data-testid="tokens-section">
     <!-- 分区头(说明收进问号悬浮) -->
@@ -24,6 +27,30 @@
           {{ creating ? '收起' : '创建访问令牌' }}
         </Button>
       </template>
+    </div>
+
+    <!-- 深链进入「检查调用」:带了场景与方案、没带(或找不到)令牌 → 这里选一枚 -->
+    <div
+      v-if="checkCallPick" class="flex flex-wrap items-center gap-2 rounded-md border border-signal-line bg-signal-soft px-3 py-2 text-[0.8125rem]"
+      data-testid="check-call-pick"
+    >
+      <span>
+        检查调用:从方案工作台带来
+        <code class="mono">{{ checkCallPick.scenarioId ?? '—' }}</code>
+        <template v-if="checkCallPick.schemeId"> / <code class="mono">{{ checkCallPick.schemeId }}</code></template>
+        —— 选一枚令牌:
+      </span>
+      <select
+        v-model.number="pickTokenId" class="rounded-md border border-signal-line bg-signal-canvas px-2 py-1 text-[0.8125rem]"
+        data-testid="check-call-pick-token"
+      >
+        <option :value="0">选一枚令牌…</option>
+        <option v-for="t in items" :key="t.id" :value="t.id">{{ t.name }} · gtk_{{ t.tokenHint }}</option>
+      </select>
+      <span
+        v-if="!items.length" class="text-caption text-signal-ink/60" data-testid="check-call-pick-empty"
+      >还没有令牌 —— 先在下面签发一枚</span>
+      <button class="text-signal-ink/60 hover:underline" data-testid="check-call-pick-cancel" @click="checkCallPick = null">取消</button>
     </div>
 
     <!-- admin 状态筛选(属主由子页钉死,kind 恒 personal) -->
@@ -157,6 +184,11 @@
               <td class="whitespace-nowrap px-3 py-3 text-signal-ink/60">{{ relTime(t.lastUsedAt) }}</td>
               <td class="whitespace-nowrap px-3 py-3" :class="taskClass(t)">{{ taskSummary(t) }}</td>
               <td class="whitespace-nowrap px-4 py-3 text-right" @click.stop>
+                <button
+                  type="button" class="row-btn" data-testid="token-check-call"
+                  :title="t.status === 'active' ? '按这枚令牌的范围预检,给出可用参数与脱敏示例' : '令牌不在有效态:结论恒为不可跑'"
+                  @click="openCheckCall(t)"
+                >检查调用</button>
                 <template v-if="t.status !== 'revoked'">
                   <button
                     v-if="t.status !== 'invalidated'" type="button" class="row-btn"
@@ -365,6 +397,14 @@
       @close="secretOut = null"
     />
 
+    <!-- 检查调用(第五步 5-2;共用件:项目令牌面板也挂它) -->
+    <CheckCallDialog
+      :open="checkCall !== null"
+      :token="checkCall?.token ?? null"
+      :initial="checkCall?.initial ?? null"
+      @close="checkCall = null"
+    />
+
     <ScopeEditDialog
       :open="scopeEditing !== null"
       :token="scopeEditing"
@@ -402,6 +442,8 @@ import { toast } from '@/utils/toast'
 import { confirmAction } from '@/utils/confirmAction'
 import TokenSecretDialog from '@/components/profile/TokenSecretDialog.vue'
 import ScopeEditDialog from '@/components/profile/ScopeEditDialog.vue'
+import CheckCallDialog from '@/components/profile/CheckCallDialog.vue'
+import type { CheckCallTarget } from '@/utils/checkCall'
 
 const props = withDefaults(defineProps<{
   /** personal = 个人设置;admin = 用户管理 → 该用户的访问令牌子页
@@ -411,6 +453,14 @@ const props = withDefaults(defineProps<{
   ownerId?: number
   /** admin 变体:属主展示名(标题) */
   ownerName?: string
+  /** 深链进入「检查调用」(/profile/tokens?checkCall=…):给了 tokenId 就直接
+   *  打开那一枚;否则(pick,或那一枚不在列表里)出横幅选一枚令牌 */
+  checkCallInitial?: {
+    tokenId?: number | null
+    scenarioId?: string | null
+    schemeId?: string | null
+    kind?: 'standard' | 'raw' | 'adhoc' | null
+  } | null
 }>(), { variant: 'personal' })
 
 const mode = computed(() => props.variant)
@@ -426,6 +476,35 @@ const items = ref<AccessTokenListItem[]>([])
 const quota = ref({ used: 0, limit: 5 })
 const details = ref<Map<number, AccessTokenDetail>>(new Map())
 const expanded = ref<number | null>(null)
+
+// ── 检查调用(第五步 5-2)───────────────────────────────────────
+type CheckCallInitial = NonNullable<typeof props.checkCallInitial>
+const checkCall = ref<{ token: CheckCallTarget; initial: CheckCallInitial | null } | null>(null)
+const checkCallPick = ref<CheckCallInitial | null>(null)
+const pickTokenId = ref(0)
+
+function openCheckCall(t: AccessTokenListItem, initial: CheckCallInitial | null = null): void {
+  checkCall.value = {
+    token: { id: t.id, name: t.name, kind: 'personal', allowAdhoc: t.allowAdhoc !== false },
+    initial,
+  }
+}
+
+/** 列表到了之后处理深链:那一枚在 → 直接打开;不在 / 没给 → 横幅里选 */
+function resolveCheckCallLink(): void {
+  const init = props.checkCallInitial
+  if (!init || mode.value === 'admin') return
+  const target = init.tokenId != null ? items.value.find((t) => t.id === init.tokenId) : undefined
+  if (target) openCheckCall(target, init)
+  else checkCallPick.value = init
+}
+watch(pickTokenId, (id) => {
+  const t = id ? items.value.find((it) => it.id === id) : undefined
+  if (!t) return
+  openCheckCall(t, checkCallPick.value)
+  pickTokenId.value = 0
+  checkCallPick.value = null
+})
 
 /** 区块说明(问号悬浮):个人 = 授权面 */
 const sectionTip = computed(() =>
@@ -813,7 +892,10 @@ function relTime(iso: string | null) {
   return dateShort(iso)
 }
 
-onMounted(() => void reload())
+onMounted(async () => {
+  await reload()
+  resolveCheckCallLink()
+})
 </script>
 
 <style scoped>

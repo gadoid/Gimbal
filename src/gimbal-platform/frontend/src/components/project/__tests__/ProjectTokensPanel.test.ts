@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h, type PropType } from 'vue'
 import ProjectTokensPanel from '@/components/project/ProjectTokensPanel.vue'
 import ProjectMembersPanel from '@/components/project/ProjectMembersPanel.vue'
 import * as tokApi from '@/api/project_tokens'
@@ -602,6 +603,69 @@ describe('Q2 项目令牌 · 吊销列出受影响的集成任务', () => {
     expect(taskNames()).toEqual(['乙的任务'])
     expect(q('[data-testid="prj-tok-revoke-dialog"]').text()).toContain('吊销「ops」')
     w.unmount()
+  })
+})
+
+/** 检查调用弹窗(CheckCallDialog,第五步 5-2)的桩:只看它被以什么目标打开 */
+const CheckCallStub = defineComponent({
+  name: 'CheckCallDialog',
+  props: {
+    open: Boolean,
+    token: Object,
+    initial: { type: [Object, null] as PropType<Record<string, unknown> | null>, default: null },
+  },
+  emits: ['close'],
+  setup: (p, { emit }) => () => (p.open
+    ? h('div', {
+      'data-testid': 'check-call-stub', 'data-target': JSON.stringify(p.token),
+    }, [h('button', { 'data-testid': 'stub-close', onClick: () => emit('close') }, '关')])
+    : null),
+})
+
+describe('Q2 项目令牌 · 「检查调用」(第五步 5-2;页面稿 P13)', () => {
+  async function mountPanel(row: Record<string, unknown>) {
+    vi.spyOn(tokApi, 'listProjectTokens').mockResolvedValue({
+      items: [{ ...TOKEN, ...row }], quota: { used: 1, limit: 5 },
+    } as never)
+    const w = mount(ProjectTokensPanel, {
+      props: { projectId: 3, canManage: true },
+      attachTo: document.body,
+      global: { stubs: { CheckCallDialog: CheckCallStub } },
+    })
+    await flushPromises()
+    return w
+  }
+  const target = (w: ReturnType<typeof mount>) => (
+    JSON.parse(w.get('[data-testid="check-call-stub"]').attributes('data-target') ?? 'null'))
+
+  it('读面不读行能力位:位全假的行(已吊销 / 非管理员)也有;目标是项目令牌(所属项目 + 未授予临时调用)', async () => {
+    const w = await mountPanel({
+      status: 'revoked',
+      capabilities: {
+        renew: false, regenerate: false, rescope: false, setCallback: false,
+        rotateSecret: false, setAdhoc: false, rebind: false, revoke: false,
+        accept: false, decline: false,
+      },
+    })
+    expect(w.find('[data-testid="prj-tok-renew-11"]').exists()).toBe(false)
+    expect(w.find('[data-testid="check-call-stub"]').exists()).toBe(false)
+    await w.get('[data-testid="prj-tok-check-11"]').trigger('click')
+    expect(target(w)).toEqual({ id: 11, name: 'ci', kind: 'project', projectId: 3, allowAdhoc: false })
+    await w.get('[data-testid="stub-close"]').trigger('click')
+    expect(w.find('[data-testid="check-call-stub"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('行上写着已允许(allowAdhoc=true):弹窗目标按已授予;缺键(旧后端)按未授予', async () => {
+    const w = await mountPanel({ allowAdhoc: true })
+    await w.get('[data-testid="prj-tok-check-11"]').trigger('click')
+    expect(target(w).allowAdhoc).toBe(true)
+    w.unmount()
+    document.body.innerHTML = ''
+    const w2 = await mountPanel({})
+    await w2.get('[data-testid="prj-tok-check-11"]').trigger('click')
+    expect(target(w2).allowAdhoc).toBe(false)
+    w2.unmount()
   })
 })
 

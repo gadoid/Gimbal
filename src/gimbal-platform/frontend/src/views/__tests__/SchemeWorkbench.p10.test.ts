@@ -890,3 +890,17 @@ describe('SchemeWorkbench — 固定个人配置的「共享」提示按项目�
     w.unmount()
   })
 })
+
+describe('SchemeWorkbench — 「用令牌检查调用」反向进入(第五步 5-2;页面稿 P13)', () => {
+  it('带上场景与当前选中的方案去个人令牌页(checkCall=pick:到那边选一枚令牌)', async () => {
+    const w = await mountWb()
+    await w.get(tid('scheme-check-call')).trigger('click')
+    const link = push.mock.calls.at(-1)![0] as string
+    const u = new URL(link, 'http://localhost')
+    expect(u.pathname).toBe('/profile/tokens')
+    expect(Object.fromEntries(u.searchParams)).toEqual({
+      checkCall: 'pick', scenarioId: 'sc-wb', schemeId: 'rs-002',
+    })
+    w.unmount()
+  })
+})

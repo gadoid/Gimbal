@@ -30,7 +30,9 @@ import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { useExecConfigNames } from '@/composables/useExecConfigNames'
 import { scenarioCaps } from '@/utils/rowActions'
 import { modulePath, moduleVisible } from '@/router/projectModules'
-import { composerRunSchemeUrl, composerUrl, scenarioAssertionsUrl } from '@/utils/links'
+import {
+  composerRunSchemeUrl, composerUrl, scenarioAssertionsUrl, tokenCheckCallUrl,
+} from '@/utils/links'
 import {
   buildSchemePreviewBody, schemeCarryOver, schemeDuplicateBody, schemeSaveBody,
   type CredentialSource,
@@ -646,6 +648,13 @@ async function onDeleteDataSet(datasetId: string) {
         <p>场景 <code class="sid">{{ scenarioId }}</code></p>
       </div>
       <div class="header-actions">
+        <!-- 第五步 5-2(页面稿 P13):从方案页反向进入令牌「检查调用」—— 带上场景
+             与当前选中的方案,到个人令牌页选一枚令牌(那边按它的范围预检) -->
+        <Button
+          variant="outline" size="sm" data-testid="scheme-check-call"
+          title="到个人令牌页选一枚令牌,按它的范围预检这个场景的这个方案"
+          @click="router.push(tokenCheckCallUrl({ scenarioId, schemeId: selectedId ?? undefined }))"
+        >用令牌检查调用</Button>
         <Button variant="outline" size="sm" @click="router.push(composerUrl(scenarioId))">编排器</Button>
       </div>
     </header>

@@ -61,6 +61,23 @@ export function scenarioSchemesUrl(scenarioId: string, schemeId?: string): strin
   return schemeId ? `${base}?scheme=${encodeURIComponent(schemeId)}` : base
 }
 
+/** 个人令牌页,进入「检查调用」(第五步 5-2;页面稿 P13)。方案工作台反向
+ *  进入时带场景与方案、不带令牌(`pick`:到那边在横幅里选一枚令牌);给了
+ *  tokenId 就直接打开那一枚的弹窗。`kind` 给了就预选种类。 */
+export function tokenCheckCallUrl(opts: {
+  tokenId?: number | string
+  scenarioId?: string
+  schemeId?: string
+  kind?: 'standard' | 'raw' | 'adhoc'
+} = {}): string {
+  const q = new URLSearchParams()
+  q.set('checkCall', opts.tokenId != null ? String(opts.tokenId) : 'pick')
+  if (opts.scenarioId) q.set('scenarioId', opts.scenarioId)
+  if (opts.schemeId) q.set('schemeId', opts.schemeId)
+  if (opts.kind) q.set('kind', opts.kind)
+  return `/profile/tokens?${q.toString()}`
+}
+
 /** 项目凭证页签(多用户执行改造第一批:直达 ?tab=credentials) */
 export function projectCredentialsUrl(projectId: number | string): string {
   return `/projects/${encodeURIComponent(String(projectId))}/exec-configs?tab=credentials`

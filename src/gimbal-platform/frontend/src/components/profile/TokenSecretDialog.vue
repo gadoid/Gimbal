@@ -55,6 +55,7 @@
 import { computed, ref, watch } from 'vue'
 import { ExclamationTriangleIcon } from '@radix-icons/vue'
 import { Button } from '@/components/ui/button'
+import { buildCurl, checkCallHost, placeholderExample, TOKEN_PLACEHOLDER } from '@/utils/checkCall'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
   DialogTitle,
@@ -79,9 +80,9 @@ const secretKeys = computed(() =>
   [props.token, props.callbackSecret].filter(Boolean))
 
 const sampleCurl = computed(() =>
-  `curl -X POST https://<gimbal-host>/api/runs \\
-  -H "Authorization: Bearer ${props.token ?? 'gtk_••••••••'}" \\
-  -d '{"scenarioId": "sc-…", "schemeId": "…"}'`)
+  // 与「检查调用」弹窗同一个生成器(utils/checkCall.ts):主机按当前站点,
+  // 请求体是标准调用的占位形状;逐场景 / 逐方案的真值示例到令牌详情「检查调用」里看
+  buildCurl(checkCallHost(), placeholderExample('standard'), props.token ?? TOKEN_PLACEHOLDER))
 
 async function copy(text: string, okMsg: string) {
   try {

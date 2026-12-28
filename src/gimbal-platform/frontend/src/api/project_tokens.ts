@@ -11,8 +11,8 @@
  */
 import http from './http'
 import type {
-  AccessTokenDetail, AccessTokenListItem, ScopePayload, TokenCreatedOut,
-  UnsatisfiedTask,
+  AccessTokenDetail, AccessTokenListItem, CheckCallIn, CheckCallOut, ScopePayload,
+  TokenCreatedOut, UnsatisfiedTask,
 } from './access-tokens'
 
 export interface ProjectTokenHolder {
@@ -94,6 +94,15 @@ export function putProjectTokenAdhoc(
   pid: number, id: number, allowed: boolean,
 ): Promise<{ id: number; allowAdhoc: boolean }> {
   return http.put(`${base(pid)}/${id}/adhoc`, { allowed }).then((r) => r.data)
+}
+
+/** 项目令牌「检查调用」(第五步 5-2):与个人令牌同一个后端核心;门同读面
+ *  (token.read)。标准 / RAW 按令牌所属项目的凭证池与执行配置口径预检;
+ *  临时调用只在这枚令牌被授予时给(未授予 403 adhoc_not_granted)。 */
+export function checkCallProjectToken(
+  pid: number, id: number, body: CheckCallIn,
+): Promise<CheckCallOut> {
+  return http.post<CheckCallOut>(`${base(pid)}/${id}/check-call`, body).then((r) => r.data)
 }
 
 export function getProjectToken(pid: number, id: number): Promise<ProjectTokenDetail> {

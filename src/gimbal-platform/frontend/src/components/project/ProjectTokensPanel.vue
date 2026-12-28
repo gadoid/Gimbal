@@ -72,8 +72,12 @@
           <span>最近调用 {{ fmt(t.lastUsedAt) }}</span>
         </div>
 
-        <!-- 操作:高频「续期」平铺,其余收 ⋯ —— 都读行上的能力位(缺位即只读) -->
-        <div class="row-actions" v-if="acts(t).renew || acts(t).menu.length">
+        <!-- 操作:「检查调用」是读面(看得到面板就能查),不读能力位;高频「续期」
+             平铺,其余收 ⋯ —— 都读行上的能力位(缺位即只读) -->
+        <div class="row-actions">
+          <button type="button" class="act-btn" :data-testid="`prj-tok-check-${t.id}`"
+                  :title="t.status === 'active' ? '按这枚令牌的范围预检,给出可用参数与脱敏示例' : '令牌不在有效态:结论恒为不可跑'"
+                  @click="openCheckCall(t)">检查调用</button>
           <span class="flex-1" />
           <button v-if="acts(t).renew" type="button" class="act-btn" :data-testid="`prj-tok-renew-${t.id}`" @click="renew(t)">续期 90 天</button>
           <DropdownMenu v-if="acts(t).menu.length">
@@ -162,6 +166,14 @@
         </form>
       </DialogContent>
     </Dialog>
+
+    <!-- 检查调用(第五步 5-2;与个人令牌同一个共用件) -->
+    <CheckCallDialog
+      :open="checkCall !== null"
+      :token="checkCall?.token ?? null"
+      :initial="checkCall?.initial ?? null"
+      @close="checkCall = null"
+    />
 
     <!-- 换绑负责人 -->
     <Dialog :open="holderOf !== null" @update:open="holderOf = $event ? holderOf : null">
@@ -290,6 +302,8 @@ import {
 } from '@/api/project_tokens'
 import { listMembers, type ProjectMember } from '@/api/projects'
 import TokenSecretDialog from '@/components/profile/TokenSecretDialog.vue'
+import CheckCallDialog from '@/components/profile/CheckCallDialog.vue'
+import type { CheckCallTarget } from '@/utils/checkCall'
 import { useAuthStore } from '@/stores/auth'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
@@ -316,6 +330,17 @@ const STATUS_TONE: Record<string, string> = {
 const auth = useAuthStore()
 const myId = computed(() => auth.currentUser?.id ?? null)
 const rows = ref<ProjectTokenItem[]>([])
+
+// ── 检查调用(第五步 5-2;页面稿 P13):只读,门同读面 ──────────────
+const checkCall = ref<{ token: CheckCallTarget; initial: null } | null>(null)
+function openCheckCall(t: ProjectTokenItem): void {
+  checkCall.value = {
+    token: { id: t.id, name: t.name, kind: 'project', projectId: props.projectId,
+             // 缺键(旧后端)= 按未授予:临时调用那一格不出
+             allowAdhoc: t.allowAdhoc === true },
+    initial: null,
+  }
+}
 
 // ── 行内动作只读行上的能力位(授权体系切片 2c;适配在 utils/rowCaps.ts)──
 /** 项目级的 canManage 只决定出不出「签发令牌」;行上的续期 / ⋯ 菜单 / 接任

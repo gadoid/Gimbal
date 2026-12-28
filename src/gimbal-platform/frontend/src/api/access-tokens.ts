@@ -148,6 +148,56 @@ export function createAccessToken(body: {
   return http.post<TokenCreatedOut>('/access-tokens', body).then((r) => r.data)
 }
 
+/** 检查调用(页面稿 P13;第五步 5-2):三种调用种类 */
+export type CheckCallKind = 'standard' | 'raw' | 'adhoc'
+
+/** 检查调用的入参 = 一次临时选择(不落任何对象);字段名与 POST /api/runs 同名 */
+export interface CheckCallIn {
+  kind: CheckCallKind
+  /** 标准 / RAW 的场景;缺省 = 只给字段清单与占位示例,不做预检 */
+  scenarioId?: string | null
+  /** 标准:方案编号,缺省 = 默认方案;RAW 忽略(恒 "raw") */
+  schemeId?: string | null
+  execConfigId?: number | null
+  execConfigMode?: 'project_default' | null
+  participantOverrides?: { key: string; service: string; identity: string }[] | null
+  stepTo?: number | null
+}
+
+export interface CheckCallField {
+  name: string
+  type: string
+  required?: boolean
+  description: string
+}
+
+export interface CheckCallOut {
+  kind: CheckCallKind
+  /** 发到哪:三种都是 POST /api/runs(主机由界面按当前站点补) */
+  path: string
+  tokenKind: string
+  /** 这枚令牌可否发起临时调用(项目令牌须显式授予) */
+  allowAdhoc: boolean
+  /** 该种类当前受支持的请求字段(白名单) */
+  fields: CheckCallField[]
+  /** 脱敏示例的请求体:所选即所是,其余占位;没有凭证、没有令牌明文 */
+  example: Record<string, unknown>
+  notes: string[]
+  /** 选了场景时按这枚令牌范围的预检结论(与 POST /api/run/precheck 单条同形) */
+  precheck: Record<string, unknown> | null
+  /** 可跑 / 不可跑;没选场景与临时调用 = null */
+  runnable: boolean | null
+  /** 不可跑的原因(码 = 派发面会拒的那个码) */
+  blocking: { code: string; message: string }[]
+  /** 令牌范围缺项 */
+  scopeMissing: { kind: string; name: string; deleted: boolean }[]
+}
+
+/** 个人令牌「检查调用」:只读;门同详情;未授予临时调用的令牌要 adhoc → 403 */
+export function checkCallToken(id: number, body: CheckCallIn): Promise<CheckCallOut> {
+  return http.post<CheckCallOut>(`/access-tokens/${id}/check-call`, body).then((r) => r.data)
+}
+
 export function getAccessToken(id: number): Promise<AccessTokenDetail> {
   return http.get<AccessTokenDetail>(`/access-tokens/${id}`).then((r) => r.data)
 }
