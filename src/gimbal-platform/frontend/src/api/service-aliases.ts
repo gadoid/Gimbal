@@ -29,8 +29,9 @@ export interface ServiceAliasRow {
   display: string
   createdAt: string | null
   updatedAt: string | null
-  /** 模板引用该条目名的场景数(列表随行下发;与账户列表的 scenarioRefCount 同一
-   *  口径 —— 模板才算,快照不进计数,不看可见性;null = 非列表回包,没算) */
+  /** 会取到这个条目名的场景数(列表随行下发;与账户列表的 scenarioRefCount 同一
+   *  口径 —— 模板 / 方案绑定 / 执行配置 / 服务键都算,快照不进,不看可见性;与
+   *  点开的反查侧板同一次扫描;null = 非列表回包,没算) */
   scenarioRefCount?: number | null
 }
 
@@ -72,6 +73,23 @@ export function listAllAliases(base?: string): Promise<ServiceAliasRow[]> {
   return listAliases({ base, page: 1, page_size: 200 }).then((p) => p.items)
 }
 
+/** 写成功后的回刷钩子。条目缓存(utils/alias-cache)是模块级单源,写路径却
+ *  分散在四个面(服务管理抽屉 / 条目子页 / 凭证两页的批量换绑 / 编排页建条目)
+ *  —— 此前只有服务管理自己那份写后重拉,换绑完回到服务管理页、执行配置页
+ *  看到的还是旧账户(2026-12-29 外部评审「换绑后旧账户缓存」)。放在 api 层:
+ *  每个写成功都通知,新增的写路径不会再漏。api 不反向依赖 utils —— 由缓存在
+ *  模块加载时登记。 */
+let mutatedListener: (() => void) | null = null
+export function onAliasMutated(listener: () => void): void {
+  mutatedListener = listener
+}
+function afterWrite<T>(p: Promise<T>): Promise<T> {
+  return p.then((r) => {
+    mutatedListener?.()
+    return r
+  })
+}
+
 export function createAlias(input: {
   aliasName: string
   /** 接入:缺省 plate(目录派生强约束);external 跳过目录校验 */
@@ -85,8 +103,8 @@ export function createAlias(input: {
   refUsername?: string
   display?: string
 }): Promise<ServiceAliasRow> {
-  return http.post<ServiceAliasRow>('/service-aliases', input)
-    .then(({ data }) => data)
+  return afterWrite(http.post<ServiceAliasRow>('/service-aliases', input)
+    .then(({ data }) => data))
 }
 
 /** aliasName/baseService/envId 是条目实体键 —— 不可改;可改 ref 与展示名。 */
@@ -96,15 +114,15 @@ export function patchAlias(
            refUsername?: string | null;
            display?: string | null },
 ): Promise<ServiceAliasRow> {
-  return http
+  return afterWrite(http
     .patch<ServiceAliasRow>(`/service-aliases/${encodeURIComponent(aliasName)}`, input)
-    .then(({ data }) => data)
+    .then(({ data }) => data))
 }
 
 export function deleteAlias(aliasName: string): Promise<void> {
-  return http
+  return afterWrite(http
     .delete(`/service-aliases/${encodeURIComponent(aliasName)}`)
-    .then(() => undefined)
+    .then(() => undefined))
 }
 
 /** 批量换绑一次的条数上限 —— 与后端同一上限(AliasRebindIn.aliases 的
@@ -133,8 +151,8 @@ export function rebindAliases(input: {
   /** 个人池带 null */
   toProjectId: number | null
 }): Promise<ServiceAliasRow[]> {
-  return http.post<ServiceAliasRow[]>('/service-aliases/rebind', input)
-    .then(({ data }) => data)
+  return afterWrite(http.post<ServiceAliasRow[]>('/service-aliases/rebind', input)
+    .then(({ data }) => data))
 }
 
 /** W11 三态分类读面:服务键集 → plate(受管)/external(第三方)/

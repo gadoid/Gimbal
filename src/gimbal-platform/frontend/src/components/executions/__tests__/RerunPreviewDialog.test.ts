@@ -135,6 +135,27 @@ describe('RerunPreviewDialog — 普通重跑', () => {
     w.unmount()
   })
 
+  it('连点只发一次:发起在途时再点不重复提交,键禁用;回来后恢复', async () => {
+    vi.mocked(getRerunPreview).mockResolvedValue(REPLAY)
+    let release: (v: { runId: string; executionId: number }) => void = () => {}
+    vi.mocked(rerunExecution).mockImplementationOnce(
+      () => new Promise((resolve) => { release = resolve }))
+    const { w } = await mountDialog()
+    const btn = q('rerun-preview-confirm') as HTMLButtonElement
+    btn.click()
+    await flushPromises()
+    btn.click()          // 在途:再点两次
+    btn.click()
+    expect(rerunExecution).toHaveBeenCalledTimes(1)
+    expect(btn.disabled).toBe(true)
+    expect(btn.textContent?.trim()).toBe('重跑中…')
+    release({ runId: 'r-1', executionId: 99 })
+    await flushPromises()
+    expect(w.emitted('done')).toHaveLength(1)
+    expect(btn.disabled).toBe(false)
+    w.unmount()
+  })
+
   it('发起失败 → failed(原样交给宿主解释错误码)', async () => {
     vi.mocked(getRerunPreview).mockResolvedValue(REPLAY)
     vi.mocked(rerunExecution).mockRejectedValue(new Error('409'))

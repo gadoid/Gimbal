@@ -627,6 +627,10 @@ import ServiceRequirements from './ServiceRequirements.vue'
 import type { ComposerDebug } from '@/composables/useComposerDebug'
 import type { PreviewParticipant } from '@/api/runs'
 import { authRefsOf } from '@/utils/auth-refs'
+import { confirmAction } from '@/utils/confirmAction'
+import {
+  sharedLoginNeedsConfirm, sharedLoginConfirmMessage, SHARED_LOGIN_CONFIRM_TITLE,
+} from '@/utils/sharedLogin'
 import UsersCard from './UsersCard.vue'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -1109,6 +1113,38 @@ function errMsg(e: unknown): string {
     ?? '操作失败'
 }
 
+/** 「创建实例」写登录口前的确认(评审 R2:所有写入面同一个口径)。这个端点是
+ *  upsert —— 该系统在这个标签上已有实例(别的服务先建过、或同组多枚标签)时,
+ *  填的登录口会一并改掉同系统的别的服务与同组的别的标签;那一格还没有实例时是
+ *  新建自己的组,不影响谁,不问。标签模式下按标签名对到既有环境才算;全新的
+ *  标签不问。 */
+async function confirmSharedLoginForCreate(
+  loginUrl: string, envId: number | null,
+): Promise<boolean> {
+  const at = envId
+    ?? envs.value.find((e) => e.name === createForm.envTag.trim())?.id
+    ?? null
+  if (at == null) return true
+  const all = overview.value?.services ?? []
+  const svc = all.find((s) => s.name === createForm.service)
+  if (!svc) return true
+  const siblings = all.filter((s) => s.system === svc.system)
+  const row = siblings.flatMap((s) => s.instances).find((i) => i.envId === at)
+  if (!row) return true
+  const scope = {
+    system: svc.system,
+    tags: row.tags.length ? row.tags : [row.envName || `#${at}`],
+    services: siblings.map((s) => s.name),
+    currentLoginUrl: row.loginUrl,
+  }
+  if (!sharedLoginNeedsConfirm(scope, loginUrl)) return true
+  return confirmAction(
+    sharedLoginConfirmMessage(scope, row.envName || `#${at}`),
+    SHARED_LOGIN_CONFIRM_TITLE,
+    { confirmButtonText: '保存' },
+  )
+}
+
 async function submitCreate(): Promise<void> {
   createError.value = ''
   if (!createForm.service) {
@@ -1140,6 +1176,9 @@ async function submitCreate(): Promise<void> {
     ...(createForm.note.trim() ? { note: createForm.note.trim() } : {}),
     ...(aliasName
       ? { identity: { aliasName, refMode: 'default' as const } } : {}),
+  }
+  if (payload.loginUrl && !(await confirmSharedLoginForCreate(payload.loginUrl, envId))) {
+    return
   }
   createSaving.value = true
   try {

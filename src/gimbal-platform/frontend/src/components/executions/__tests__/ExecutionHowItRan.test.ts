@@ -112,4 +112,41 @@ describe('ExecutionContextSnapshot — 读面', () => {
     expect(w.get('[data-testid="exec-context-carry-rules"]').text()).not.toContain('删除')
     w.unmount()
   })
+
+  it('场景集编排执行(shape=graph):点名按单元冻结、不逐单元展开;不说成「认不出」', async () => {
+    vi.mocked(getExecutionContext).mockResolvedValue({
+      ...CTX, shape: 'graph', execConfig: null, env: null, slotMap: {}, circled: [],
+      participantOverrides: [], accounts: [], addresses: [], rowBindings: [],
+      carrySteps: [], carryRules: {}, credProjectId: null,
+    })
+    const w = mount(ExecutionContextSnapshot, { props: { executionId: 7 } })
+    await flushPromises()
+    expect(w.get('[data-testid="exec-context-graph"]').text()).toContain('按单元冻结')
+    expect(w.find('[data-testid="exec-context-unknown"]').exists()).toBe(false)
+    expect(w.find('[data-testid="exec-context-empty"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('换一条执行:上一条晚到的回包不落', async () => {
+    const late = deferred<ExecutionContext>()
+    const none: ExecutionContext = { ...CTX, recorded: false, shape: 'none', accounts: [] }
+    vi.mocked(getExecutionContext)
+      .mockReturnValueOnce(late.promise)      // 执行 7:在途
+      .mockResolvedValue(none)                // 执行 8:没有快照
+    const w = mount(ExecutionContextSnapshot, { props: { executionId: 7 } })
+    await w.setProps({ executionId: 8 })
+    await flushPromises()
+    expect(w.get('[data-testid="exec-context-empty"]').text()).toContain('未记录')
+    late.resolve(CTX)
+    await flushPromises()
+    expect(w.find('[data-testid="exec-context-account-maker-zhang"]').exists()).toBe(false)
+    expect(w.get('[data-testid="exec-context-empty"]').text()).toContain('未记录')
+    w.unmount()
+  })
 })
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((res) => { resolve = res })
+  return { promise, resolve }
+}

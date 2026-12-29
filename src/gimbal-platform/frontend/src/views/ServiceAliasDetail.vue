@@ -154,7 +154,7 @@
                       <button
                         v-if="row!.scenarioRefCount" type="button" class="svc-chip refs-chip"
                         data-testid="alias-refs-open"
-                        :title="`${row!.scenarioRefCount} 个场景的模板引用了这个条目 — 点击查看`"
+                        :title="`${row!.scenarioRefCount} 个场景会取到这个条目(模板 / 方案绑定 / 执行配置 / 服务键)— 点击查看`"
                         @click="openRefs(row!)"
                       >{{ row!.scenarioRefCount }} 场景</button>
                       <span v-else-if="row!.scenarioRefCount === 0">未被引用</span>
@@ -318,7 +318,7 @@
                     <button
                       v-if="a.scenarioRefCount" type="button" class="svc-chip refs-chip"
                       :data-testid="`face-refs-${a.aliasName}`"
-                      :title="`${a.scenarioRefCount} 个场景的模板引用了这个条目 — 点击查看`"
+                      :title="`${a.scenarioRefCount} 个场景会取到这个条目(模板 / 方案绑定 / 执行配置 / 服务键)— 点击查看`"
                       @click="openRefs(a)"
                     >{{ a.scenarioRefCount }} 场景</button>
                     <span v-else-if="a.scenarioRefCount === 0" class="muted">未被引用</span>
@@ -574,14 +574,31 @@ function tabFromQuery(): string {
   return 'overview'
 }
 
-/** credential tab 只在条目模式有内容(v-if=isAliasMode)—— 键切到
- *  服务模式(浏览器返回等)时停在 credential 会整屏空白 */
+/** 当前键模式下摆得出来的 tab:credential 只在条目模式、faces 只在服务模式
+ *  (两块内容各按模式 v-if —— 停在摆不出来的那个上就是整屏空白) */
 function tabValidForMode(t: string): boolean {
-  return t !== 'credential' || isAliasMode.value
+  if (t === 'credential') return isAliasMode.value
+  if (t === 'faces') return !isAliasMode.value
+  return true
 }
 
 const activeTab = ref(tabFromQuery())
-if (!tabValidForMode(activeTab.value)) activeTab.value = 'overview'
+// 键是条目还是服务,是数据回来后才知道的(row 为空时先按服务模式算)——
+// 模式每定一次都按它重算一次(2026-12-29 外部评审两条深链):
+//  · 数据回来前被守卫压回概览、而 query 点名的那个此刻摆得出来 → 回到
+//    query 点名的那个(此前 ?tab=credential 每次都落回概览);
+//  · 停在摆不出来的 tab(?tab=faces 落到带同名默认条目的键上)→ 回落概览;
+//  · 没带 query 时所在的 tab 摆得出来 → 不动
+watch(isAliasMode, () => {
+  const want = tabFromQuery()
+  // query 点名了 tab:模式定了就按它落(数据回来前可能摆不出来才没落)
+  if (route.query.tab && tabValidForMode(want)) {
+    activeTab.value = want
+    return
+  }
+  // 没点名、或点名的这个此刻仍摆不出来:所在的 tab 摆得出来就不动,否则回落
+  if (!tabValidForMode(activeTab.value)) activeTab.value = 'overview'
+}, { immediate: true })
 
 // ── 服务说明(主档 description;子页是说明的自然编辑位)──────────
 const svcDesc = ref('')

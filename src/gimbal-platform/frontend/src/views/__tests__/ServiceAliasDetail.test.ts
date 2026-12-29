@@ -513,3 +513,62 @@ describe('ServiceAliasDetail — 场景引用', () => {
     w.unmount()
   })
 })
+
+// ── 深链落点(2026-12-29 外部评审两条深链)──────────────────────────
+// 键是条目还是服务,是 listAllAliases 回来后才知道的(row 为空时先按服务
+// 模式算)。此前模式守卫只在挂载时求值一次、也不随数据回来重算:
+//   · ?tab=credential 每次都被压回概览(凭证页反查侧板的条目链接就是它);
+//   · ?tab=faces 落到带同名默认条目的服务上,身份条目 tab 在条目模式摆
+//     不出来,activeTab 却停在 faces → 整屏空白。
+describe('ServiceAliasDetail — 深链落点', () => {
+  it('?tab=credential 落在「账户装载」(数据回来后按 query 点名的那个落)', async () => {
+    setAuth(false)
+    const { w } = await mountAt('/service-admin/fin-service-uat?tab=credential')
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('credential')
+    expect(w.find('[data-testid="cred-ref-line"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('?tab=faces 落到带同名默认条目的键上:条目模式摆不出身份条目 tab → 回落概览,不空白', async () => {
+    setAuth(false)
+    vi.spyOn(aliasApi, 'listAllAliases').mockResolvedValue([...ALIAS_ROWS, FACES[0]])
+    const { w } = await mountAt('/service-admin/fin-service?tab=faces')
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('overview')
+    expect(w.find('[data-testid="faces-table"]').exists()).toBe(false)
+    // 概览有内容:条目模式的「条目信息」在屏上
+    expect(w.text()).toContain('条目信息')
+    expect(w.text()).toContain('场景引用')
+    w.unmount()
+  })
+
+  it('带了 query 的键在条目 ↔ 服务之间切换照旧兜底(点名的 tab 摆不出来 → 概览)', async () => {
+    setAuth(false)
+    const { w, router } = await mountAt('/service-admin/fin-service-uat?tab=credential')
+    // 条目(credential 可摆)→ 服务键(query 仍是 credential:摆不出来 → 概览)
+    await router.push('/service-admin/fin-service?tab=credential')
+    await flushPromises()
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('overview')
+    // 服务键(faces 可摆)→ 条目键(query 是 faces:摆不出来 → 概览)
+    await router.push('/service-admin/fin-service?tab=faces')
+    await flushPromises()
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('faces')
+    await router.push('/service-admin/fin-service-uat?tab=faces')
+    await flushPromises()
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('overview')
+    w.unmount()
+  })
+
+  it('没带 query:数据回来不改用户已经点开的 tab', async () => {
+    setAuth(true)
+    let release!: (rows: aliasApi.ServiceAliasRow[]) => void
+    vi.spyOn(aliasApi, 'listAllAliases').mockReturnValue(
+      new Promise<aliasApi.ServiceAliasRow[]>((res) => { release = res }))
+    const { w, router } = await mountAt('/service-admin/fin-service-uat')
+    pokeTab(w, 'fields')          // 数据没回来时用户已点开「字段默认值」
+    release([...ALIAS_ROWS, FACES[0]])   // 回来才知道这个键是条目
+    await flushPromises()
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('fields')
+    void router
+    w.unmount()
+  })
+})

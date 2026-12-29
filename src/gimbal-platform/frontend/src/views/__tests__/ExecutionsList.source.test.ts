@@ -32,6 +32,10 @@ vi.mock('@/api/executions', async (importOriginal) => {
       note: null, suiteId: null, link: null }),
   }
 })
+vi.mock('@/api/projects', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/api/projects')>()
+  return { ...orig, getProject: vi.fn().mockResolvedValue({ id: 5, name: '物流项目' }) }
+})
 vi.mock('@/utils/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
@@ -117,5 +121,30 @@ describe('ExecutionsList — 执行来源筛', () => {
     expect(w.get('[data-testid="exec-source-3"]').text()).toBe('集成订阅')
     expect(w.get('[data-testid="exec-source-4"]').text()).toBe('临时调用')
     w.unmount()
+  })
+})
+
+describe('ExecutionsList — 项目范围 × 临时调用', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('项目范围内按「临时调用」筛必为空(临时调用不归属项目):给出提示;别的来源与全局范围不给', async () => {
+    const w = await mountList([], '/executions?projectId=5&sourceType=ad_hoc')
+    expect(lastParams()).toMatchObject({ projectId: 5, sourceType: 'ad_hoc' })
+    const hint = w.find('[data-testid="exec-source-scope-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('不归属项目')
+    expect(hint.text()).toContain('物流项目')
+    w.unmount()
+
+    const r1 = await mountList([], '/executions?projectId=5&sourceType=scenario')
+    expect(r1.find('[data-testid="exec-source-scope-hint"]').exists()).toBe(false)
+    r1.unmount()
+
+    const r2 = await mountList([], '/executions?sourceType=ad_hoc')
+    expect(r2.find('[data-testid="exec-source-scope-hint"]').exists()).toBe(false)
+    r2.unmount()
   })
 })

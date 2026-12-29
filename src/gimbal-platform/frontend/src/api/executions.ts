@@ -482,7 +482,8 @@ export interface ContextRowBinding {
 }
 
 /** 派发时冻结的执行上下文的脱敏投影(页面稿 P15)。recorded 假 = 这条执行
- *  没有快照(旧行);shape = none / cases / unit / integration / unknown。 */
+ *  没有快照(旧行);shape = none / cases / unit / integration / unknown /
+ *  graph(场景集编排:按单元冻结,这一面只给空表、不逐单元展开)。 */
 export interface ExecutionContext {
   recorded: boolean
   shape: string

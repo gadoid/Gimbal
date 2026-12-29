@@ -146,4 +146,98 @@ describe('重新确认时顶部列出「变了哪几项」', () => {
     expect(w.find('[data-testid="sub-steps"]').exists()).toBe(true)
     expect(w.find('[data-testid="sub-confirm"]').attributes('disabled')).toBeUndefined()
   })
+
+  it('换一个任务再开:上一个任务晚到的比对与摘要不落进这个任务的确认面', async () => {
+    // 同一个弹窗实例会服务多个任务(宿主换 taskId 不重挂载):任务 9 的两个
+    // 请求在途时关掉、换任务 10 再开 —— 9 的回包此后才到
+    const cmpA = deferred<typeof CHANGED>()
+    const sumA = deferred<ReturnType<typeof summary>>()
+    vi.spyOn(integrationApi, 'fetchSubscriptionCompare')
+      .mockReturnValueOnce(cmpA.promise as never)
+      .mockResolvedValue(SAME as never)
+    vi.spyOn(integrationApi, 'fetchSubscriptionSummary')
+      .mockReturnValueOnce(sumA.promise as never)
+      .mockResolvedValue({ ...summary(), fingerprint: 'fp-B' } as never)
+    const subscribe = vi.spyOn(integrationApi, 'subscribeIntegrationTask')
+      .mockResolvedValue(undefined as never)
+    const w = mount(SubscriptionDialog, {
+      props: { open: false, taskId: 9, projectCredentialsAvailable: true },
+    })
+    await w.setProps({ open: true })
+    await w.setProps({ open: false })
+    await w.setProps({ taskId: 10 })
+    await w.setProps({ open: true })
+    await flushPromises()
+    cmpA.resolve(CHANGED)
+    sumA.resolve(summary())
+    await flushPromises()
+    // 不是 A 的「有 2 项变了」;确认带的是任务 10 的指纹
+    expect(w.find('[data-testid="sub-changed"]').exists()).toBe(false)
+    expect(w.find('[data-testid="sub-steps"]').exists()).toBe(true)
+    await w.find('[data-testid="sub-confirm"]').trigger('click')
+    await flushPromises()
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    expect(subscribe.mock.calls[0][0]).toBe(10)
+    expect(subscribe.mock.calls[0][2]).toBe('fp-B')
+    w.unmount()
+  })
 })
+
+describe('确认撞 409 consent_stale(2026-12-29 评审 P2)', () => {
+  const stale = () => Object.assign(new Error('stale'), {
+    response: { data: { detail: { code: 'consent_stale' } } },
+  }) as never
+
+  it('摘要与比对同步重取:旧的「变了哪几项」不残留;重新核对后确认成功', async () => {
+    vi.spyOn(integrationApi, 'fetchSubscriptionCompare')
+      .mockResolvedValueOnce(CHANGED as never)     // 打开:变了 2 项
+      .mockResolvedValueOnce(SAME as never)        // stale 后重取:一致
+    const subscribe = vi.spyOn(integrationApi, 'subscribeIntegrationTask')
+      .mockRejectedValueOnce(stale())
+      .mockResolvedValue(undefined as never)
+    const w = await mountOpen()
+    expect(w.find('[data-testid="sub-changed"]').exists()).toBe(true)
+    await w.find('[data-testid="sub-confirm"]').trigger('click')
+    await flushPromises()
+    expect(integrationApi.fetchSubscriptionSummary).toHaveBeenCalledTimes(2)
+    expect(integrationApi.fetchSubscriptionCompare).toHaveBeenCalledTimes(2)
+    expect(w.find('[data-testid="sub-changed"]').exists()).toBe(false)     // 旧差异不残留
+    expect(w.find('[data-testid="sub-err"]').text()).toContain('模板内容已变更')
+    await w.find('[data-testid="sub-confirm"]').trigger('click')
+    await flushPromises()
+    expect(subscribe).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+
+  it('重取时比对读不到:明说「没有列差异不等于没变」,不只刷新摘要了事', async () => {
+    vi.spyOn(integrationApi, 'fetchSubscriptionCompare')
+      .mockResolvedValueOnce(CHANGED as never)
+      .mockRejectedValue(new Error('503'))
+    vi.spyOn(integrationApi, 'subscribeIntegrationTask')
+      .mockRejectedValueOnce(stale())
+      .mockResolvedValue(undefined as never)
+    const w = await mountOpen()
+    await w.find('[data-testid="sub-confirm"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="sub-changed"]').exists()).toBe(false)
+    expect(w.find('[data-testid="sub-compare-unavailable"]').text()).toContain('不等于没变')
+    expect(w.find('[data-testid="sub-err"]').text()).toContain('比对读不到')
+    w.unmount()
+  })
+
+  it('打开时比对就读不到:同样说一声;摘要与确认照常、不出错误条', async () => {
+    vi.spyOn(integrationApi, 'fetchSubscriptionCompare').mockRejectedValue(new Error('503'))
+    const w = await mountOpen()
+    expect(w.find('[data-testid="sub-compare-unavailable"]').text()).toContain('不等于没变')
+    expect(w.find('[data-testid="sub-err"]').exists()).toBe(false)
+    expect(w.find('[data-testid="sub-steps"]').exists()).toBe(true)
+    expect(w.find('[data-testid="sub-confirm"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((res) => { resolve = res })
+  return { promise, resolve }
+}

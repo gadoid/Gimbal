@@ -76,6 +76,7 @@ vi.mock('@/api/services', () => ({
 // 身份条目注册表:按 {base}(写面身份表)/ {q}(枢纽定向检索)分派
 vi.mock('@/api/service-aliases', () => ({
   listAliases: vi.fn(),
+  onAliasMutated: vi.fn(),
 }))
 vi.mock('@/api/scenario-composer', () => ({
   listScenarioOptions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -1227,6 +1228,27 @@ describe('FE-02 失败≠空态(旁路/条目面降级)', () => {
     expect(banner).toContain('实例(登录口)')
     expect(banner).toContain('场景(预览下拉)')
     w.unmount()
+  })
+
+  it('缺槽统计:账户面读取失败的行不算「缺装载」,另计一笔「读取失败」(2026-12-29 外部评审)', async () => {
+    vi.mocked(authApi.listAll).mockRejectedValue(new Error('auth down'))
+    const w = await mountPage()
+    // 头卡:缺装载 0、读取失败 1 —— 此前读不到的行都算缺,一次读取失败多报几条缺
+    const meta = w.get('[data-testid="ec-head-meta"]').text()
+    expect(meta).toContain('0 条缺装载')
+    expect(w.get('[data-testid="ec-head-read-failed"]').text()).toContain('1 条读取失败')
+    // 节点摘要:没装载的行是「读取失败」,不是「缺装载」;也不写「装载齐」
+    const titleRow = w.get('[data-testid="ec-node-0"] .node-title-row')
+    expect(titleRow.text()).toContain('读取失败')
+    expect(titleRow.text()).not.toContain('缺装载')
+    expect(titleRow.text()).not.toContain('装载齐')
+    w.unmount()
+    // 账户面正常:没有读取失败那一笔,缺装载照旧数
+    vi.mocked(authApi.listAll).mockResolvedValue([])
+    const w2 = await mountPage()
+    expect(w2.find('[data-testid="ec-head-read-failed"]').exists()).toBe(false)
+    expect(w2.get('[data-testid="ec-head-meta"]').text()).toContain('1 条缺装载')
+    w2.unmount()
   })
 
   it('条目面失败 → 节点徽章显「条目读取失败」,不误报「未登记条目」', async () => {

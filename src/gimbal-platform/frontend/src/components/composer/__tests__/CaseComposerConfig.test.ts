@@ -24,6 +24,7 @@ import {
 import { listEnvironments } from '@/api/environments'
 import { list as listAuths } from '@/api/auth_sessions'
 import { useAuthStore } from '@/stores/auth'
+import { confirmAction } from '@/utils/confirmAction'
 import UsersCard from '@/components/composer/UsersCard.vue'
 import type { ConfigView } from '@/types/plate'
 
@@ -42,6 +43,7 @@ vi.mock('@/api/auth_sessions', () => ({
   list: vi.fn(),
   create: vi.fn(),
 }))
+vi.mock('@/utils/confirmAction', () => ({ confirmAction: vi.fn(), promptAction: vi.fn() }))
 vi.mock('@/api/service-aliases', () => ({
   createAlias: vi.fn(),
   patchAlias: vi.fn(),
@@ -409,6 +411,82 @@ describe('CaseComposerConfig — 服务范围(实例层)', () => {
     expect(config.value.service_scope)
       .toContainEqual({ service: 'fin-service', envId: 2 })
     w.unmount()
+  })
+
+  it('创建实例填了登录口、且该系统在这个标签上已有实例(别的服务先建过)→ 先确认并列全受影响的标签与服务;取消不写', async () => {
+    setCapabilities(['ops.write'])
+    // fin 系统两个服务:fin-service 在测试上已有实例(登录口 https://login)
+    vi.mocked(listServiceInstanceOverview).mockResolvedValue({
+      services: [
+        ...(overviewFixture().services as any[]).filter((s) => s.name === 'fin-service'),
+        { name: 'fin-report-service', system: 'fin', kind: 'plate', instances: [] },
+      ],
+    } as any)
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(false)
+    const { w } = mountScope(makeConfig(), [], true, document.body)
+    await flush()
+    await w.find('[data-testid="cfg-svc-create"]').trigger('click')
+    await flush()
+    const q = (sel: string) => document.querySelector(sel) as HTMLElement | null
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-service"]')!).setValue('fin-report-service')
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-baseurl"]')!).setValue('https://qa')
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-login"]')!).setValue('https://login2')
+    q('[data-testid="cfg-svc-create-submit"]')!.click()
+    await flush()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const [message, title] = confirm.mock.calls[0] as unknown as [string, string]
+    expect(title).toBe('修改共享登录入口')
+    expect(message).toContain('「fin × 测试」')
+    expect(message).toContain('同系统的 2 个服务(fin-service、fin-report-service)')
+    expect(putServiceInstance).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('创建实例的登录口与那一格现有的相同、或那一格还没有实例(新建自己的组)→ 不问', async () => {
+    setCapabilities(['ops.write'])
+    vi.mocked(listServiceInstanceOverview).mockResolvedValue({
+      services: [
+        ...(overviewFixture().services as any[]).filter((s) => s.name === 'fin-service'),
+        { name: 'fin-report-service', system: 'fin', kind: 'plate', instances: [] },
+      ],
+    } as any)
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(false)
+    // ① 同系统别的服务在测试上已有实例,登录口填成一样的 → 不问,照常提交
+    let r = mountScope(makeConfig(), [], true, document.body)
+    await flush()
+    await r.w.find('[data-testid="cfg-svc-create"]').trigger('click')
+    await flush()
+    let q = (sel: string) => document.querySelector(sel) as HTMLElement | null
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-service"]')!).setValue('fin-report-service')
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-baseurl"]')!).setValue('https://qa')
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-login"]')!).setValue('https://login')
+    q('[data-testid="cfg-svc-create-submit"]')!.click()
+    await flush()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(putServiceInstance).toHaveBeenCalledTimes(1)
+    r.w.unmount()
+    vi.mocked(putServiceInstance).mockClear()
+    // ② 新标签(还没有环境)→ 那一格没有实例,不问
+    vi.mocked(listEnvironments).mockResolvedValue([
+      { id: 1, name: '测试', description: '', lines: {}, owner_id: null, is_default: true },
+      { id: 2, name: 'qa', description: '', lines: {}, owner_id: null, is_default: false },
+    ] as any)
+    r = mountScope(makeConfig(), [], true, document.body)
+    await flush()
+    await r.w.find('[data-testid="cfg-svc-create"]').trigger('click')
+    await flush()
+    q = (sel: string) => document.querySelector(sel) as HTMLElement | null
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-service"]')!).setValue('fin-report-service')
+    // 环境选「qa」:fin 系统在 qa 上没有实例
+    const envSel = q('[data-testid="cfg-svc-create-env"]') as HTMLSelectElement | null
+    if (envSel) await new DOMWrapper(envSel).setValue('2')
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-baseurl"]')!).setValue('https://qa')
+    await new DOMWrapper(q('[data-testid="cfg-svc-create-login"]')!).setValue('https://login2')
+    q('[data-testid="cfg-svc-create-submit"]')!.click()
+    await flush()
+    expect(putServiceInstance).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
+    r.w.unmount()
   })
 
   it('非 Admin 不显示创建实例入口', async () => {

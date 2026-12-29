@@ -176,7 +176,7 @@
 
             <!-- 元信息行(§8.10 表单态圈定集口径:N 服务 · M 换用 · K 缺装载) -->
             <p v-if="mode === 'edit' && selected" class="head-meta" data-testid="ec-head-meta">
-              {{ formServices.length }} 个服务节点 · {{ totalSwaps }} 条换用 · {{ missLoads }} 条缺装载 · 草稿基线 v{{ draftRevision }}
+              {{ formServices.length }} 个服务节点 · {{ totalSwaps }} 条换用 · {{ missLoads }} 条缺装载<span v-if="readFailedLoads" data-testid="ec-head-read-failed"> · {{ readFailedLoads }} 条读取失败</span> · 草稿基线 v{{ draftRevision }}
             </p>
             <!-- 动作行(v8.2 归位):配置级动作(只读态)+ 取消/保存(常驻;
                  替代原底部 sticky 条 —— 保存作用于整张配置,不再分两处) -->
@@ -300,8 +300,9 @@
                   <template v-else>
                     <span class="svc-flag ink">{{ nodeSummary(s).entries }} 条目</span>
                     <span class="svc-flag blue">{{ nodeSummary(s).swaps }} 换用</span>
-                    <span class="svc-flag" :class="nodeSummary(s).missing ? 'amber' : 'green'">
-                      {{ nodeSummary(s).missing ? `${nodeSummary(s).missing} 缺装载` : '装载齐' }}
+                    <span class="svc-flag" :class="nodeSummary(s).missing || nodeSummary(s).readFailed ? 'amber' : 'green'">
+                      {{ nodeSummary(s).missing ? `${nodeSummary(s).missing} 缺装载`
+                        : nodeSummary(s).readFailed ? `${nodeSummary(s).readFailed} 读取失败` : '装载齐' }}
                     </span>
                   </template>
                 </span>
@@ -599,7 +600,8 @@
                     <span>{{ nodeSummary(s).swaps }} 条换用</span>
                     <span class="fold-sep">|</span>
                     <span :class="nodeSummary(s).missing ? 'miss' : ''">
-                      {{ nodeSummary(s).missing ? `${nodeSummary(s).missing} 条缺装载` : '装载齐' }}</span>
+                      {{ nodeSummary(s).missing ? `${nodeSummary(s).missing} 条缺装载`
+                        : nodeSummary(s).readFailed ? `${nodeSummary(s).readFailed} 条读取失败` : '装载齐' }}</span>
                   </template>
                   <template v-if="partCountOf(s)">
                     <span v-if="nodeSummary(s).entries" class="fold-sep">|</span>
@@ -1161,13 +1163,17 @@ const filteredRows = computed(() => {
   })
 })
 /** 头卡元信息(§8.10 表单态勾选集口径):换用 = 取用≠声明;缺装载 =
- *  取用条目未登记或凭证池无账户(账户名不可见的「不判定」行不计) */
+ *  取用条目未登记或凭证池无账户(账户名不可见的「不判定」行不计;读取失败的
+ *  行另计一笔,不混进缺装载) */
 const totalSwaps = computed(() =>
   sysRows.value.reduce((n, s) =>
     n + slotRowsOf(s).filter((r) => r.useName !== r.alias).length, 0))
 const missLoads = computed(() =>
   sysRows.value.reduce((n, s) =>
     n + slotRowsOf(s).filter(isMissing).length, 0))
+const readFailedLoads = computed(() =>
+  sysRows.value.reduce((n, s) =>
+    n + slotRowsOf(s).filter(isReadFailed).length, 0))
 
 // ── ③ 枢纽数据(读面拼装;失败降级为空,不阻塞编辑面)────────────
 const deps = ref<Deployment[]>([])
@@ -1287,12 +1293,13 @@ function rowSummary(c: ExecConfigRow): string {
 }
 /** 节点摘要(§8.10 勾选集口径):条目 = 圈定数,换用 = 圈定行上有 bind,
  *  缺装载 = 取用条目未登记或个人池无账户 */
-function nodeSummary(s: SysRow): { entries: number; swaps: number; missing: number } {
+function nodeSummary(s: SysRow): { entries: number; swaps: number; missing: number; readFailed: number } {
   const rows = slotRowsOf(s)
   return {
     entries: rows.length,
     swaps: rows.filter((r) => r.useName !== r.alias).length,
     missing: rows.filter(isMissing).length,
+    readFailed: rows.filter(isReadFailed).length,
   }
 }
 /** 节点注册表加载态:loading = 占位;empty = 该服务未登记条目(不能报
@@ -1417,9 +1424,16 @@ interface SlotRow {
    *  登记了,但装载与否这里判不了 —— 不算缺装载、不出补录链接 */
   undetermined: boolean
 }
-/** 「缺装载」的口径(头卡计数 / 节点摘要 / 就绪度角标共用):「不判定」的行不算 */
+/** 「缺装载」的口径(头卡计数 / 节点摘要 / 就绪度角标共用):「不判定」的行不算,
+ *  读取失败的行(条目面 / 账户面,FE-02)也不算 —— 读不到不等于没有,它们另计
+ *  「读取失败」(2026-12-29 外部评审「缺槽统计」:此前算进缺装载,一次读取失败
+ *  就多报几条缺、节点角标跟着变黄) */
 function isMissing(r: SlotRow): boolean {
-  return !r.loaded && !r.undetermined
+  return !r.loaded && !r.undetermined && !r.useFailed && !r.loadedFailed
+}
+/** 「读取失败」的行(与 isMissing 互斥;合起来是没装载的全部) */
+function isReadFailed(r: SlotRow): boolean {
+  return !r.loaded && !r.undetermined && (r.useFailed || r.loadedFailed)
 }
 function slotRowsOf(s: SysRow): SlotRow[] {
   const blind = !personalPool.value && !poolResolvable.value
@@ -1497,7 +1511,7 @@ function identCoord(a: ServiceAliasRow): string {
  *  后端 pick_bindings/_pick_one;§8.3 引用不校验标签,默认账户跨标签
  *  共用正常)—— slotRowsOf(装载判定)/ Ping All 拨测目标共用。 */
 function accountRowOf(a: ServiceAliasRow):
-    { id: number; username?: string } | null {
+    { id: number; username?: string; envId: number | null } | null {
   const sys = systemOfBase(a.baseService)
   if (!sys) return null
   return pickAccountLikeBackend(authRows.value, sys, a) ?? null
@@ -1619,12 +1633,18 @@ async function pingAll(): Promise<void> {
     .filter((s) => !!s.service)
     .flatMap((s) => deps.value.filter((d) => d.baseService === s.service))
   const probeTargets: Array<{ slot: string; id: number }> = []
+  // 跨标签装载的账户(条目登记在别的标签):拨测打的是账户所在标签那一格的
+  // 登录口(2026-12-29 外部评审「跨标签拨测提示」)—— 数出来在结果里写明
+  let crossTag = 0
   for (const s of sysRows.value) {
     for (const r of slotRowsOf(s)) {
       // 「不判定」的行没有可信的账户可拨(成员视图的池行 username 是掩码)
       if (!r.use || r.undetermined) continue
       const acc = accountRowOf(r.use)
-      if (acc) probeTargets.push({ slot: r.useName, id: acc.id })
+      if (acc) {
+        probeTargets.push({ slot: r.useName, id: acc.id })
+        if (r.use.envId != null && acc.envId !== r.use.envId) crossTag += 1
+      }
     }
   }
   if (!pingTargets.length && !probeTargets.length) {
@@ -1681,6 +1701,7 @@ async function pingAll(): Promise<void> {
   pingAllRunning.value = false
   if (stale()) return
   pingAllResult.value = `${ok}/${total} 正常`
+    + (crossTag ? ` · ${crossTag} 个账户不在条目所在标签(按账户所在标签的登录口拨测)` : '')
   pingAllOk.value = ok === total
   if (pingAllOk.value) toast.success(`全部 ${total} 项连通正常`)
   else toast.warning(`${total - ok} 项检测失败`)

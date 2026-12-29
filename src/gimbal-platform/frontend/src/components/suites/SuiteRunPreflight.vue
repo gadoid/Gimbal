@@ -23,6 +23,14 @@
         <p class="pf-summary" data-testid="suite-preflight-summary">
           {{ out.unitCount }} 个单元 · 预计 {{ out.estimatedRuns }} runs(上限 {{ out.runCap }})· 判定门 {{ out.gates }} 条
         </p>
+        <!-- 重新检查没有回来(预检服务不可用):上一份结论与明细还在,但它说的是
+             改动之前的那一份 —— 标明原因、给重试键,且不按它放行;再检查通过才恢复 -->
+        <p v-if="failed" class="pf-degraded" data-testid="suite-preflight-stale">
+          重新检查没有完成{{ failReason ? `:${failReason}` : '' }} ——
+          下面是改动之前的那一份结论,不代表带着当前调整发起会得到的;
+          <button type="button" class="pf-go" data-testid="suite-preflight-retry" @click="retryCheck">重试</button>
+          通过后再发起(改一格、换凭证来源或关掉重开也会重新检查)
+        </p>
         <!-- 重新校验期间上一份明细还在(改了一格临时调整 / 换了凭证来源):
              这里说一声,结论以回来后的那一份为准,发起键此时不可点 -->
         <p v-if="loading" class="pf-rechecking" data-testid="suite-preflight-rechecking">重新检查中…</p>
@@ -74,7 +82,8 @@
         />
       </template>
       <div v-else-if="failed" class="pf-loading" data-testid="suite-preflight-failed">
-        预检服务不可用 —— 可直接发起(运行侧仍有同口径校验)
+        预检服务不可用{{ failReason ? `:${failReason}` : '' }} —— 可直接发起(运行侧仍有同口径校验)
+        <button type="button" class="pf-go" data-testid="suite-preflight-retry" @click="retryCheck">重试</button>
       </div>
 
       <DialogFooter>
@@ -138,23 +147,39 @@ watch(credentialSource, () => { if (props.open) void check() })
 
 const loading = ref(false)
 const failed = ref(false)
+/** 最近一次没查成的原因(ApiError 的话 / 其它错误的消息);没有 = '' */
+const failReason = ref('')
 const out = ref<ValidateOut | null>(null)
 
 /** 逐单元的生效明细(编排模式才有;聚合模式 / 旧后端缺键 = 空) */
 const units = computed(() => out.value?.units ?? [])
 
 const inFlightBatch = computed(() => out.value?.inFlight?.batchId ?? null)
-/** 服务端结论 ok 才放行;预检服务本身不可用时不拦(运行侧仍有同口径校验)。
- *  重新校验期间(手里是上一份结论)不放行。 */
-const canRun = computed(() =>
-  out.value
-    ? !loading.value && out.value.ok && !inFlightBatch.value
-    : failed.value)
 
 // ── 逐单元的临时调整(第五步 5-4;后端 5-3)─────────────────────
 /** {单元 ref: [{key, service, identity}]}。只存在这次预检里:关掉即清、不落
  *  配置(「仅这次运行」);校验与发起认同一份 */
 const overrides = ref<Record<string, ParticipantOverride[]>>({})
+
+/** 这次预检的输入指纹 = 凭证池 + 逐单元调整(与请求体同一个算法)。屏上那份
+ *  结论是按哪一份输入算出来的,记在 ``passedKey``;只有它与**此刻**的输入相同,
+ *  发起才放行 —— 「临时调整或凭证池一变,上次结论即作废;仅当最近一次通过的
+ *  输入和提交内容一致时允许发起」(2026-12-29 外部评审 P1)。 */
+function inputKey(): string {
+  const pool = props.projectId != null && credentialSource.value === 'project'
+    ? 'project' : ''
+  return JSON.stringify([pool, overrides.value])
+}
+const passedKey = ref('')
+/** 服务端结论 ok 才放行,且输入没变;预检服务本身不可用时不拦(运行侧仍有同
+ *  口径校验)—— 只对「手里没有结论」的首次加载成立。重新校验期间(手里是上
+ *  一份结论)、重新校验没有回来(手里是改动之前的那一份)、输入变了而结论还
+ *  是旧输入的,都不放行。 */
+const canRun = computed(() =>
+  out.value
+    ? !loading.value && !failed.value && out.value.ok && !inFlightBatch.value
+      && passedKey.value === inputKey()
+    : failed.value)
 
 function withoutOverride(ref: string, p: ParticipantTarget): ParticipantOverride[] {
   return (overrides.value[ref] ?? []).filter((o) => !(o.key === p.key && o.service === p.service))
@@ -207,12 +232,14 @@ async function check(): Promise<void> {
   const my = ++seq
   loading.value = true
   failed.value = false
+  failReason.value = ''
   // 只在明确选了项目凭证时才带参(默认 = 个人,与后端缺省同义);
   // 有调整才带请求体(没有 = 与此前逐字节相同的请求)
   const pool = props.projectId != null && credentialSource.value === 'project'
     ? 'project' : undefined
   const ov = overrides.value
   const withOv = Object.keys(ov).length > 0
+  const key = JSON.stringify([pool ? 'project' : '', ov])
   try {
     const res = withOv
       ? await validateSuite(props.suiteId, pool, ov)
@@ -221,6 +248,7 @@ async function check(): Promise<void> {
         : await validateSuite(props.suiteId)
     if (my !== seq) return
     out.value = res
+    passedKey.value = key
     // 明细里要把配置与环境的 id 写成名字:回包带逐单元明细才取(聚合模式不多发请求)
     if (res.units?.length) void loadNames()
   } catch (e) {
@@ -233,9 +261,15 @@ async function check(): Promise<void> {
       return check()
     }
     failed.value = true
+    failReason.value = e instanceof Error ? e.message : String(e)
   } finally {
     if (my === seq) loading.value = false
   }
+}
+
+/** 失败横幅上的「重试」:按此刻的输入(凭证池 + 调整)再查一次 */
+function retryCheck(): void {
+  void check()
 }
 
 function viewInFlight(): void {
@@ -243,10 +277,21 @@ function viewInFlight(): void {
   if (b) window.location.assign(`/executions?batch_id=${encodeURIComponent(b)}`)
 }
 
-// 打开即校验;关掉时临时调整随之清掉(仅这次运行)
+// 打开即校验;关掉时临时调整随之清掉(仅这次运行),结论也清掉 —— 宿主复用
+// 这一个弹窗(场景集列表整页共用),换一个场景集再开不能显示上一个场景集的
+// 结论;在途的回包作废(序号前进)
 watch(() => props.open, (v) => {
-  if (v) void check()
-  else overrides.value = {}
+  if (v) {
+    void check()
+    return
+  }
+  overrides.value = {}
+  out.value = null
+  failed.value = false
+  failReason.value = ''
+  passedKey.value = ''
+  loading.value = false
+  seq += 1
 })
 </script>
 

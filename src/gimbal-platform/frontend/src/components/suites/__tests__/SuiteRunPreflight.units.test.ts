@@ -6,7 +6,8 @@
  * - 缺口可就地补齐、已匹配的可临时调整(复用运行弹窗的抽屉):改了就按新的
  *   一份重新校验 —— 结论才是带着它发起会得到的那个;发起事件带同一份;
  * - 调整只存在这次预检里:关掉即清;晚到的旧回包不落;单元键不认识(422)
- *   清掉调整重校验一次;
+ *   清掉调整重校验一次;重新校验失败不拿上一份结论顶替(标明是改动之前的
+ *   那一份,发起键不可点);宿主换场景集再开不显示上一个场景集的结论;
  * - 聚合模式没有逐单元明细(units 为空 / 旧后端缺键):不出这一节。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -365,17 +366,17 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
   })
 
   it('晚到的旧回包不落:连改两次,屏上是后一次的结论', async () => {
-      await mountDlg()
-      // 第一次改动(审核人补齐):回包慢,带的是那一次的结论(只有审核人调整了)
-      vi.mocked(suitesApi.validateSuite).mockImplementationOnce(async () => {
-        await new Promise((r) => setTimeout(r, 30))
-        return outWith(OVER_CHECKER)
-      })
-      await fillChecker()
-      // 第二次改动(制单人也换一个)在它回来之前就做了:回包立即到,两处都调整了
-      await adjust('adjust-a-p-maker-b0-svc', 't24-b')
-      await new Promise((r) => setTimeout(r, 60))
-      await flushPromises()
+    // 回包由用例放行(不用真实计时器:那一版对时序敏感,整文件跑时偶发红 —— 台账 §3.188 ⑥)
+    await mountDlg()
+    // 第一次改动(审核人补齐):回包悬着,带的是那一次的结论(只有审核人调整了)
+    let release: (v: ValidateOut) => void = () => {}
+    vi.mocked(suitesApi.validateSuite).mockImplementationOnce(
+      () => new Promise((resolve) => { release = resolve }))
+    await fillChecker()
+    // 第二次改动(制单人也换一个)在它回来之前就做了:回包立即到,两处都调整了
+    await adjust('adjust-a-p-maker-b0-svc', 't24-b')
+    release(outWith(OVER_CHECKER))       // 第一次的回包这时才到 —— 晚到,不落
+    await flushPromises()
       expect(text('[data-testid="suite-unit-row-a-p-maker-b0-svc"]')).toContain('本次临时')
       expect(text('[data-testid="suite-unit-row-a-p-checker-b0-svc"]')).toContain('本次临时')
       expect(text('[data-testid="suite-unit-adjust-count"]')).toContain('临时调整 2 项')
@@ -405,5 +406,103 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(has('[data-testid="suite-unit-contexts"]')).toBe(false)
     await q('[data-testid="suite-preflight-run"]').trigger('click')
     expect(w.emitted('run')?.[0]).toEqual(['personal', {}])
+  })
+
+  it('重新校验失败:不拿上一份结论顶替 —— 明细留着并标明是改动前的那一份,发起键不可点;再检查通过才恢复', async () => {
+    const w = await mountDlg()
+    await fillChecker()                        // 上一份结论 = 可运行,发起键能点
+    const run = () => (q('[data-testid="suite-preflight-run"]').element as HTMLButtonElement).disabled
+    expect(run()).toBe(false)
+    vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(new Error('500'))
+    await adjust('adjust-a-p-maker-b0-svc', 't24-b')      // 改了一格,这次检查没回来
+    // 屏上不再把上一份当成当前结论:有横幅、发起键不可点;明细与调整都还在
+    expect(has('[data-testid="suite-preflight-stale"]')).toBe(true)
+    expect(text('[data-testid="suite-preflight-stale"]')).toContain('改动之前')
+    expect(has('[data-testid="suite-preflight-failed"]')).toBe(false)
+    expect(has('[data-testid="suite-unit-contexts"]')).toBe(true)
+    expect(has('[data-testid="suite-preflight-summary"]')).toBe(true)
+    expect(run()).toBe(true)
+    // 「可直接发起」那句失败口径不适用于这种情形(手里有一份过时结论)
+    expect(has('[data-testid="suite-preflight-failed"]')).toBe(false)
+    // 再改一格 → 按新的一份重新检查通过 → 横幅退、发起键恢复
+    await adjust('adjust-a-p-maker-b0-svc', 't24-b')
+    expect(has('[data-testid="suite-preflight-stale"]')).toBe(false)
+    expect(run()).toBe(false)
+    w.unmount()
+  })
+
+  it('重校验失败(评审的复现):屏上显示的是 t24-a、发起事件却带 t24-b —— 现在写明原因并给重试键,通过后才可发起,发起带的就是通过的那一份', async () => {
+    const w = await mountDlg()
+    await fillChecker()                                   // 上一份结论 = 可运行
+    const run = () => (q('[data-testid="suite-preflight-run"]').element as HTMLButtonElement).disabled
+    expect(run()).toBe(false)
+    // 把制单人从 t24-a 改成 t24-b:这次校验的服务不可用
+    vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(
+      new ApiError(503, 'service_unavailable', '预检服务暂不可用'))
+    await adjust('adjust-a-p-maker-b0-svc', 't24-b')
+    expect(run()).toBe(true)                              // 不可点:不会带着没通过的那一份出发
+    expect(text('[data-testid="suite-preflight-stale"]')).toContain('预检服务暂不可用')
+    expect(has('[data-testid="suite-preflight-retry"]')).toBe(true)
+    // 重试:按当前输入(两处调整)再查一次;通过 → 横幅退、发起键恢复
+    await click('suite-preflight-retry')
+    const both = { a: [...OVER_CHECKER.a, ...OVER_MAKER.a] }
+    expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, both)
+    expect(has('[data-testid="suite-preflight-stale"]')).toBe(false)
+    expect(run()).toBe(false)
+    await q('[data-testid="suite-preflight-run"]').trigger('click')
+    expect(w.emitted('run')?.[0]).toEqual(['personal', both])
+    w.unmount()
+  })
+
+  it('首次加载就失败:写明原因并给重试键(「可直接发起」的口径不变)', async () => {
+    vi.mocked(suitesApi.validateSuite).mockRejectedValueOnce(
+      new ApiError(503, 'service_unavailable', '预检服务暂不可用'))
+    const w = await mountDlg()
+    expect(text('[data-testid="suite-preflight-failed"]')).toContain('预检服务暂不可用')
+    expect(text('[data-testid="suite-preflight-failed"]')).toContain('可直接发起')
+    await click('suite-preflight-retry')
+    expect(has('[data-testid="suite-preflight-failed"]')).toBe(false)
+    expect(has('[data-testid="suite-preflight-summary"]')).toBe(true)
+    w.unmount()
+  })
+
+  it('换一个场景集再开(宿主复用同一个弹窗):不显示上一个场景集的结论;关掉时在途的回包也不落', async () => {
+    const out8: ValidateOut = { ...outWith(), unitCount: 9 }
+    const w = await mountDlg()                 // 场景集 7:结论已到
+    expect(text('[data-testid="suite-preflight-summary"]')).toContain('3 个单元')
+    await w.setProps({ open: false })
+    await w.setProps({ suiteId: 8 })
+    let release: (v: ValidateOut) => void = () => {}
+    vi.mocked(suitesApi.validateSuite).mockImplementationOnce(
+      () => new Promise((resolve) => { release = resolve }))
+    await w.setProps({ open: true })
+    await flushPromises()
+    // 8 的结论还没回来:是「检查中…」,不是 7 的摘要与单元行(那些行还带可点的调整键)
+    expect(has('[data-testid="suite-preflight-summary"]')).toBe(false)
+    expect(has('[data-testid="suite-unit-contexts"]')).toBe(false)
+    expect(document.body.textContent).toContain('检查中…')
+    release(out8)
+    await flushPromises()
+    expect(text('[data-testid="suite-preflight-summary"]')).toContain('9 个单元')
+
+    // 8 的结论在途时关掉,回包此后才到(弹窗关着):换到 9 再开,不能显示 8 的
+    await w.setProps({ open: false })
+    vi.mocked(suitesApi.validateSuite).mockImplementationOnce(async () => {
+      await new Promise((r) => setTimeout(r, 30))
+      return out8
+    })
+    await w.setProps({ open: true })
+    await w.setProps({ open: false })
+    await new Promise((r) => setTimeout(r, 60))
+    await flushPromises()
+    await w.setProps({ suiteId: 9 })
+    vi.mocked(suitesApi.validateSuite).mockImplementationOnce(
+      () => new Promise(() => {}))             // 9 的结论悬着
+    await w.setProps({ open: true })
+    await flushPromises()
+    expect(has('[data-testid="suite-preflight-summary"]')).toBe(false)
+    expect(has('[data-testid="suite-unit-contexts"]')).toBe(false)
+    expect(document.body.textContent).toContain('检查中…')
+    w.unmount()
   })
 })

@@ -94,9 +94,9 @@ const KIND_LABELS: Record<string, string> = {
 }
 const KIND_TITLES: Record<string, string> = {
   template: 'steps 里的 ${auth.<条目名>.*} 模板 — 下次运行会用到',
-  snapshot: 'config.users 的同名快照副本 — 自足,不随账户池轮换',
+  snapshot: 'config.users 的同名快照副本 — 自足,不随账户池轮换;不进列表的引用计数',
   scheme: '方案的绑定选了这个条目 — 按这个方案跑会用到',
-  service: '步骤的服务键自己就是这个条目、没被绑定换名 — 运行时按服务键取用它;列表的引用计数与删除拦截不计这一种',
+  service: '步骤的服务键自己就是这个条目、没被绑定换名 — 运行时按服务键取用它;列表的引用计数算它,删除拦截不算(只看模板引用)',
   config: '执行配置的换用 / 参与者映射指到这个条目 — 项目默认行对未显式改选的运行生效;其余配置只在被方案固定时列得出(运行时显式选用的扫不到)',
 }
 

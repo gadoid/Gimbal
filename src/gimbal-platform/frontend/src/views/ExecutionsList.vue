@@ -79,8 +79,8 @@
         <option value="">全部状态</option>
         <option v-for="(label, key) in STATUS_OPTIONS" :key="key" :value="key">{{ label }}</option>
       </select>
-      <!-- 执行来源筛(页面稿 P15):四个 source_type 各筛各的;项目令牌的临时调用
-           不归属项目,没有项目键的行照样命中 -->
+      <!-- 执行来源筛(页面稿 P15):四个 source_type 各筛各的;临时调用不归属项目
+           (没有项目键):全局范围下照样命中,项目范围下与它叠加必为空(见下方提示) -->
       <select v-model="filterSource" class="filter-select" data-testid="exec-filter-source">
         <option value="">全部来源</option>
         <option v-for="(label, key) in SOURCE_OPTIONS" :key="key" :value="key">{{ label }}</option>
@@ -111,6 +111,14 @@
             :class="['batch-count', `status-${st}`]">{{ executionStatusText(String(st)) }} {{ n }}</span>
       <span class="batch-span">{{ batchSpanText }}</span>
     </div>
+
+    <!-- 项目范围 × 临时调用:必为空的组合(临时调用不归属项目,没有项目键的行
+         不进任何项目范围)—— 说一声,不让人对着空列表猜 -->
+    <p
+      v-if="filterProjectId != null && appliedSource === 'ad_hoc'"
+      class="batch-banner w-full"
+      data-testid="exec-source-scope-hint"
+    >「临时调用」不归属项目:当前数据范围是「{{ projectScopeName }}」,按「临时调用」筛不出记录 —— 回全局范围(侧栏「执行记录」)再按来源筛。</p>
     </template>
 
     <div v-if="store.loading && store.list.length === 0" class="loading-state list-frame__state">加载中…</div>

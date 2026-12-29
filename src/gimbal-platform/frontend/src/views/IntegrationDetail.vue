@@ -301,7 +301,12 @@ const projectIntegrationsPath = computed(() =>
 const projectName = computed(() =>
   projectContext.value?.name ?? (ctxProjectId.value == null ? '' : `项目 #${ctxProjectId.value}`))
 
+/** 重读带序号:路由换任务是同实例的参数变更(SPA 不重挂载),上一个任务
+ *  晚到的详情 / 令牌详情 / 订阅比对 / 项目上下文都不落进当前任务的页面。 */
+let reloadSeq = 0
+
 async function reload(): Promise<void> {
+  const my = ++reloadSeq
   loadErr.value = ''
   projectContextErr.value = ''
   projectContext.value = null
@@ -315,23 +320,27 @@ async function reload(): Promise<void> {
   const projectId = ctxProjectId.value
   try {
     const loaded = await getProjectIntegrationTask(projectId, route.params.taskId as string)
+    if (my !== reloadSeq) return
     task.value = loaded
     // 注册令牌的详情只有管得了模板的人取得到(读行上的「只解绑」那个位)
     if (loaded.tokenId && integrationTaskActions(loaded.capabilities).tokenDetail) {
       try {
         // M2b Q2:项目令牌详情走项目管理面(个人令牌面对项目令牌 404)
-        tokenDetail.value = isProjectToken.value && loaded.projectId
+        const detail = isProjectToken.value && loaded.projectId
           ? (await getProjectToken(loaded.projectId, loaded.tokenId)) as unknown as typeof tokenDetail.value
           : await getAccessToken(loaded.tokenId)
+        if (my === reloadSeq) tokenDetail.value = detail
       } catch { /* 令牌详情不可达 → 不展示状态/回调 */ }
     }
     // 页面稿 P14:已订阅才取比对;读不到不画卡片(增强,不报错)
     if (loaded.subscribed) {
       try {
-        compare.value = await fetchSubscriptionCompare(loaded.id)
+        const got = await fetchSubscriptionCompare(loaded.id)
+        if (my === reloadSeq) compare.value = got
       } catch { /* 比对读面不可达 → 不展示「订阅比对」 */ }
     }
   } catch (e) {
+    if (my !== reloadSeq) return
     loadErr.value = integrationErr(e)
     toast.error(loadErr.value)
     return
@@ -339,10 +348,12 @@ async function reload(): Promise<void> {
 
   // context 是操作门:读取失败时不猜权限,只保留任务只读内容。
   try {
-    projectContext.value = await getProjectContext(projectId)
+    const ctx = await getProjectContext(projectId)
+    if (my === reloadSeq) projectContext.value = ctx
   } catch (e) {
-    projectContextErr.value = integrationErr(e)
+    if (my === reloadSeq) projectContextErr.value = integrationErr(e)
   }
+  if (my !== reloadSeq) return
 
   // 旧链接加载成功后规范化到项目路由;项目路由本身不跳转。
   if (!route.params.projectId && projectId > 0) {

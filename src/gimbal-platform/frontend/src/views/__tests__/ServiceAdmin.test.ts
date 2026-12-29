@@ -39,6 +39,7 @@ vi.mock('@/api/service-aliases', () => ({
   patchAlias: vi.fn(),
   deleteAlias: vi.fn(),
   getAliasReferences: vi.fn(),
+  onAliasMutated: vi.fn(),
 }))
 vi.mock('@/api/auth_sessions', () => ({
   listAll: vi.fn(),
@@ -929,6 +930,223 @@ describe('ServiceAdmin — 共享登录入口的保存前确认', () => {
   })
 })
 
+// ── 保存途中切换抽屉 / 标签搬移 / 单事务 / 共享范围(2026-12-29 外部评审 R1 / R7 / R10 / R2)────
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+/** 同组两枚标签(测试 / 预发)的 fin 实例:每个标签一行,配置共享 */
+const FIN_TWO_TAGS: InstanceRow[] = [
+  { system: 'fin', envId: 1, envName: '测试', groupId: 'g-fin-12',
+    tags: ['测试', '预发'], loginUrl: 'http://fin/auth', line: '1.0', note: '联调用', updatedAt: null },
+  { system: 'fin', envId: 2, envName: '预发', groupId: 'g-fin-12',
+    tags: ['测试', '预发'], loginUrl: 'http://fin/auth', line: '1.0', note: '联调用', updatedAt: null },
+]
+describe('ServiceAdmin — 保存途中切换抽屉(R1)', () => {
+  it('地址请求在途时切到别的抽屉:登录配置按点保存那一刻的对象与字段写,不读新抽屉的空字段;回包不改新抽屉', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="cfg-url-edit"]').trigger('click')
+    await w.get('[data-testid="mx-url-fin-service-1"]').setValue('http://fin-dev-2')
+    const jointReq = deferred<unknown>()
+    const joint = vi.spyOn(svcApi, 'putServiceInstance')
+      .mockImplementation(() => jointReq.promise as never)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const upd = vi.spyOn(depApi, 'updateDeployment')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    // 点保存那一刻就定了要写什么:一个请求(地址 + 实例配置),带着 fin 原来的登录配置
+    expect(joint).toHaveBeenCalledTimes(1)
+    expect(joint).toHaveBeenCalledWith('fin-service', {
+      envId: 1, baseUrl: 'http://fin-dev-2', loginUrl: 'http://fin/auth', line: '1.0', note: '联调用',
+    })
+    // 在途:切到 wms 的抽屉(登录口为空)
+    await openDrawer(w, 'wms-service', 1)
+    expect((w.get('[data-testid="inst-form-url"]').element as HTMLInputElement).value).toBe('')
+    jointReq.resolve({} as never)
+    await flushPromises()
+    // 回包之后没有再读新抽屉的表单去写旧坐标
+    expect(put).not.toHaveBeenCalled()
+    expect(upd).not.toHaveBeenCalled()
+    expect(joint).toHaveBeenCalledTimes(1)
+    // 新抽屉仍是 wms 的,表单没被回包动过
+    expect(w.get('[data-testid="cfg-drawer"]').text()).toContain('wms-service')
+    expect((w.get('[data-testid="inst-form-url"]').element as HTMLInputElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('「保存实例配置」在途时切抽屉:错误不落到新抽屉上', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const put = deferred<InstanceRow>()
+    vi.spyOn(svcApi, 'putInstance').mockImplementation(() => put.promise)
+    await w.get('[data-testid="inst-form-save"]').trigger('click')
+    await flushPromises()
+    await openDrawer(w, 'wms-service', 1)
+    put.reject(new Error('fin 的保存失败'))
+    await flushPromises()
+    expect(w.get('[data-testid="cfg-drawer"]').text()).not.toContain('fin 的保存失败')
+    w.unmount()
+  })
+})
+
+describe('ServiceAdmin — 标签搬移后重建地址表单(R7)', () => {
+  it('编辑测试环境地址后移除测试标签(组内还有预发):地址是预发自己的,旧草稿不写进预发', async () => {
+    setupBase({
+      instances: FIN_TWO_TAGS,
+      deps: [
+        { id: 11, baseService: 'fin-service', envId: 1, baseUrl: 'http://fin-dev' },
+        { id: 12, baseService: 'fin-service', envId: 2, baseUrl: 'http://fin-pre' },
+      ],
+    })
+    const moved = { ...FIN_TWO_TAGS[1], tags: ['预发'] }
+    vi.spyOn(svcApi, 'putInstanceTags').mockResolvedValue(moved)
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="cfg-url-edit"]').trigger('click')
+    await w.get('[data-testid="mx-url-fin-service-1"]').setValue('http://fin-dev-edited')
+    // 移除「测试」标签 → 抽屉跟到预发
+    await w.get('[data-testid="cfg-tag-box"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="cfg-tag-opt-测试"]').trigger('change')
+    await flushPromises()
+    expect(svcApi.putInstanceTags).toHaveBeenCalledWith('fin', 1, ['预发'])
+    const drawerText = w.get('[data-testid="cfg-drawer"]').text()
+    expect(drawerText).toContain('http://fin-pre')
+    expect(drawerText).not.toContain('http://fin-dev-edited')
+    // 不再是编辑态:预发这一格没有地址输入框
+    expect(w.find('[data-testid="mx-url-fin-service-2"]').exists()).toBe(false)
+    // 保存配置变更:预发的地址不动,实例配置写到新坐标
+    const upd = vi.spyOn(depApi, 'updateDeployment')
+    const joint = vi.spyOn(svcApi, 'putServiceInstance')
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(moved)
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(upd).not.toHaveBeenCalled()
+    expect(joint).not.toHaveBeenCalled()
+    expect(put).toHaveBeenCalledWith('fin', 2, { loginUrl: 'http://fin/auth', line: '1.0', note: '联调用' })
+    w.unmount()
+  })
+
+  it('改标签的请求在途时切到别的抽屉:回包不把抽屉拽回去', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const tags = deferred<InstanceRow>()
+    vi.spyOn(svcApi, 'putInstanceTags').mockImplementation(() => tags.promise)
+    await w.get('[data-testid="cfg-tag-box"]').trigger('click')
+    await flushPromises()
+    await w.get('[data-testid="cfg-tag-opt-预发"]').trigger('change')
+    await flushPromises()
+    await openDrawer(w, 'wms-service', 1)
+    tags.resolve({ ...INSTANCES[0], envId: 2, envName: '预发', tags: ['预发'] })
+    await flushPromises()
+    expect(w.get('[data-testid="cfg-drawer"]').text()).toContain('wms-service')
+    w.unmount()
+  })
+})
+
+describe('ServiceAdmin — 地址 + 登录口一笔事务(R10)', () => {
+  it('一起改 → 走联合写入接口(一个请求);登录口非法被拒时地址也没有单独发出去', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="cfg-url-edit"]').trigger('click')
+    await w.get('[data-testid="mx-url-fin-service-1"]').setValue('http://fin-dev-2')
+    await w.get('[data-testid="inst-form-url"]').setValue('ftp://bad')
+    vi.mocked(confirmAction).mockResolvedValue(true)      // 同系统两个服务:确认放行
+    const joint = vi.spyOn(svcApi, 'putServiceInstance').mockRejectedValue(Object.assign(
+      new Error('登录口地址必须以 http:// 或 https:// 开头'), { status: 422, code: 'login_url_invalid' }))
+    const upd = vi.spyOn(depApi, 'updateDeployment').mockResolvedValue(undefined as never)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(joint).toHaveBeenCalledTimes(1)
+    expect(joint).toHaveBeenCalledWith('fin-service', {
+      envId: 1, baseUrl: 'http://fin-dev-2', loginUrl: 'ftp://bad', line: '1.0', note: '联调用',
+    })
+    expect(upd).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="cfg-err"]').text()).toContain('登录口地址')
+    expect(toast.success).not.toHaveBeenCalledWith('配置已保存')
+    w.unmount()
+  })
+
+  it('只改地址(登录口原样带过去)→ 同样一笔', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    // 地址编辑 + 保存:登录口原样带过去(同一笔事务里不改它)
+    await w.get('[data-testid="cfg-url-edit"]').trigger('click')
+    await w.get('[data-testid="mx-url-fin-service-1"]').setValue('http://fin-dev-2')
+    const joint = vi.spyOn(svcApi, 'putServiceInstance').mockResolvedValue({} as never)
+    const upd = vi.spyOn(depApi, 'updateDeployment')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(joint).toHaveBeenCalledWith('fin-service', {
+      envId: 1, baseUrl: 'http://fin-dev-2', loginUrl: 'http://fin/auth', line: '1.0', note: '联调用',
+    })
+    expect(upd).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('配置已保存')
+    w.unmount()
+  })
+
+  it('地址没改(只看模式)→ 仍走实例端点,不动地址', async () => {
+    const w2 = await mountPage()
+    await openDrawer(w2, 'fin-service', 1)
+    const joint2 = vi.spyOn(svcApi, 'putServiceInstance').mockResolvedValue({} as never)
+    const put2 = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    await w2.get('[data-testid="inst-form-line"]').setValue('2.0')
+    await w2.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(joint2).not.toHaveBeenCalled()
+    expect(put2).toHaveBeenCalledWith('fin', 1, expect.objectContaining({ line: '2.0' }))
+    w2.unmount()
+  })
+})
+
+describe('ServiceAdmin — 共享范围:同组多标签也要问(R2)', () => {
+  it('系统只有一个服务、但实例组有两枚标签(测试 / 预发):改登录口先确认,文案列全标签;取消不写', async () => {
+    setupBase({
+      instances: FIN_TWO_TAGS.map((r) => ({ ...r, system: 'wms', groupId: 'g-wms', loginUrl: 'http://wms/auth' })),
+    })
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(false)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(INSTANCES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'wms-service', 1)
+    await w.get('[data-testid="inst-form-url"]').setValue('http://wms/auth2')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    const [message, title] = confirm.mock.calls[0] as unknown as [string, string]
+    expect(title).toBe('修改共享登录入口')
+    expect(message).toContain('wms × 测试')
+    expect(message).toContain('2 个标签')
+    expect(message).toContain('测试')
+    expect(message).toContain('预发')
+    expect(put).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalledWith('配置已保存')
+    w.unmount()
+  })
+
+  it('两层都共享(同组两枚标签 + 同系统两个服务):标签与服务都列全;确认后才写', async () => {
+    setupBase({ instances: FIN_TWO_TAGS })
+    const confirm = vi.mocked(confirmAction).mockResolvedValue(true)
+    const put = vi.spyOn(svcApi, 'putInstance').mockResolvedValue(FIN_TWO_TAGS[0])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="inst-form-url"]').setValue('http://fin/auth2')
+    await w.get('[data-testid="cfg-save"]').trigger('click')
+    await flushPromises()
+    const [message] = confirm.mock.calls[0] as unknown as [string, string]
+    expect(message).toContain('2 个标签')
+    expect(message).toContain('测试 / 预发')
+    expect(message).toContain('2 个服务')
+    expect(message).toContain('fin-service、fin-report-service')
+    expect(put).toHaveBeenCalledWith('fin', 1, expect.objectContaining({ loginUrl: 'http://fin/auth2' }))
+    w.unmount()
+  })
+})
+
 // ── 调用身份卡的场景引用(页面稿 P03「引用数 / 可见依赖」;台账 §3.151)────
 describe('ServiceAdmin — 调用身份卡的场景引用', () => {
   /** 条目列表带计数:计数 > 0 / = 0 / 没算(null)三种形态各一个条目 */
@@ -1004,6 +1222,63 @@ describe('ServiceAdmin — 调用身份卡的场景引用', () => {
     const sheet = bodyText('[data-testid="refs-sheet"]')
     expect(sheet).not.toContain('无身份条目装载')
     expect(sheet).not.toContain('无可见场景引用')
+    w.unmount()
+  })
+})
+
+describe('「刷新」连条目一起重拉(2026-12-29 外部评审「换绑后旧账户缓存」)', () => {
+  it('条目缓存是模块级单源:别处改过的条目,手点刷新要重拉(此前 done 短路、一直是旧的)', async () => {
+    const w = await mountPage()
+    const perBase = () => vi.mocked(aliasApi.listAliases).mock.calls
+      .filter((c) => c[0]?.base).length
+    const before = perBase()
+    expect(before).toBeGreaterThan(0)
+    await w.get('[data-testid="sync-refresh"]').trigger('click')
+    await flushPromises()
+    // 同一批服务各再取一次(不带 base 的那几次是卡头的条目总数,不在此列)
+    expect(perBase()).toBe(before * 2)
+    w.unmount()
+  })
+})
+
+describe('跨标签装载的拨测提示(2026-12-29 外部评审「跨标签拨测提示」)', () => {
+  const PROBE_OK = { ok: true, status_code: 200, message: 'ok' } as never
+
+  it('条目登记在「测试」、账户只在「预发」:装载坐标写账户所在的标签;拨测行文与全槽位汇总点明打的是那一格', async () => {
+    vi.mocked(authApi.listAll).mockResolvedValue([{ ...ACCOUNTS[0], envId: 2 }])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const card = w.get('[data-testid="face-card-fin-service.merchant-b"]')
+    expect(card.text()).toContain('fin × 预发')
+    expect(card.get('[data-testid="face-cross-tag-fin-service.merchant-b"]').text())
+      .toContain('跨标签 · 账户在「预发」')
+    // 登录口一栏的提示说清拨测用的是哪一格
+    expect(w.get('[data-testid="cfg-drawer"]').text()).toContain('账户所在标签')
+    vi.spyOn(authApi, 'testConnection').mockResolvedValue(PROBE_OK)
+    await w.get('[data-testid="face-probe-fin-service.merchant-b"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="face-probe-result-fin-service.merchant-b"]').text())
+      .toContain('账户在「预发」,拨测用的是那一格的登录口')
+    await w.get('[data-testid="cfg-test-all"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="cfg-test-all-result"]').text())
+      .toContain('1/1 正常 · 1 个账户在别的标签')
+    w.unmount()
+  })
+
+  it('同标签装载:坐标照旧、不出跨标签标记,全槽位汇总不加那一句', async () => {
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const card = w.get('[data-testid="face-card-fin-service.merchant-b"]')
+    expect(card.text()).toContain('fin × 测试')
+    expect(card.find('[data-testid="face-cross-tag-fin-service.merchant-b"]').exists()).toBe(false)
+    vi.spyOn(authApi, 'testConnection').mockResolvedValue(PROBE_OK)
+    await w.get('[data-testid="face-probe-fin-service.merchant-b"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="face-probe-cross-tag-fin-service.merchant-b"]').exists()).toBe(false)
+    await w.get('[data-testid="cfg-test-all"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="cfg-test-all-result"]').text()).toBe('1/1 正常')
     w.unmount()
   })
 })

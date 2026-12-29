@@ -730,7 +730,8 @@
               <span class="field-label">登录地址(login URL)</span>
               <input v-model="instForm.loginUrl" class="field-input mono"
                 data-testid="inst-form-url" :placeholder="PH_LOGIN_URL" />
-              <span class="field-hint">拨测把账户凭据发往该地址;缺席时拨测明确报错</span>
+              <span class="field-hint">拨测把账户凭据发往该地址 —— 用的是<b>账户所在标签</b>那一格
+                的登录口(条目可以跨标签装载账户,坐标看条目卡);那一格没配登录口时拨测明确报错</span>
             </label>
             <label class="field" style="width:12rem">
               <span class="field-label">版本线</span>
@@ -869,7 +870,13 @@
               </div>
               <div>
                 <span class="k">装载坐标</span>
-                <span class="v mono">{{ drawer.svc.system }} × {{ drawerEnvName }}</span>
+                <span class="v mono">
+                  {{ drawer.svc.system }} × {{ accountEnvNameOf(drawer.svc, a) || drawerEnvName }}
+                  <span v-if="crossTagOf(drawer.svc, a)" class="chip weak"
+                        :data-testid="`face-cross-tag-${a.aliasName}`"
+                        :title="`条目登记在「${drawerEnvName}」,装载的账户在「${crossTagOf(drawer.svc, a)}」—— 拨测打的是账户所在那一格的登录口`"
+                  >跨标签 · 账户在「{{ crossTagOf(drawer.svc, a) }}」</span>
+                </span>
               </div>
               <div>
                 <span class="k">条目展示名</span>
@@ -883,7 +890,7 @@
                   <button
                     v-if="a.scenarioRefCount" type="button" class="chip refs-chip"
                     :data-testid="`face-refs-${a.aliasName}`"
-                    :title="`${a.scenarioRefCount} 个场景的模板引用了这个条目 — 点击查看`"
+                    :title="`${a.scenarioRefCount} 个场景会取到这个条目(模板 / 方案绑定 / 执行配置 / 服务键)— 点击查看`"
                     @click="openAliasRefs(a)"
                   >{{ a.scenarioRefCount }} 场景</button>
                   <span v-else-if="a.scenarioRefCount === 0" class="alias-refs-none">未被引用</span>
@@ -900,6 +907,9 @@
                :class="probeState[a.aliasName]!.result!.ok ? 'ok' : 'bad'"
                :data-testid="`face-probe-result-${a.aliasName}`">
               {{ probeState[a.aliasName]!.result!.message }}
+              <span v-if="crossTagOf(drawer.svc, a)" data-testid="`face-probe-cross-tag-${a.aliasName}`">
+                —— 账户在「{{ crossTagOf(drawer.svc, a) }}」,拨测用的是那一格的登录口
+              </span>
             </p>
           </div>
         </section>
@@ -968,7 +978,8 @@ import {
 } from '@/api/environments'
 import {
   listServices, createService, patchService, deleteService,
-  listInstances, putInstance, putInstanceTags, deleteInstance, importCatalog,
+  listInstances, putInstance, putServiceInstance, putInstanceTags, deleteInstance,
+  importCatalog,
   type ServiceRow, type InstanceRow,
 } from '@/api/services'
 import {
@@ -981,6 +992,9 @@ import {
   type AuthReferences, type AuthSession, type TestResult,
 } from '@/api/auth_sessions'
 import { confirmAction } from '@/utils/confirmAction'
+import {
+  sharedLoginNeedsConfirm, sharedLoginConfirmMessage, SHARED_LOGIN_CONFIRM_TITLE,
+} from '@/utils/sharedLogin'
 import { useAliasCache } from '@/utils/alias-cache'
 import { pickAccountLikeBackend } from '@/utils/identityResolve'
 import { toast } from '@/utils/toast'
@@ -1055,8 +1069,9 @@ async function refreshAll(manual = false): Promise<void> {
     instances.value = insts
     await Promise.all([refreshAccounts(), refreshAliasTotal()])
     lastRefreshAt.value = new Date()
-    // 当前页卡片的条目计数(卡头/展开/抽屉共用缓存)
-    void prefetchPageAliases()
+    // 当前页卡片的条目计数(卡头/展开/抽屉共用缓存);手点「刷新」时连条目一起
+    // 重拉 —— 别处(换绑弹窗 / 条目子页 / 他人)改过的条目,不重拉就一直是旧的
+    void prefetchPageAliases(manual)
   } catch (e) {
     error.value = msg(e)
   } finally {
@@ -1107,6 +1122,22 @@ function envAliases(svc: ServiceRow, envId: number): ServiceAliasRow[] {
 function accountOf(svc: ServiceRow, a: ServiceAliasRow): AuthSession | undefined {
   return pickAccountLikeBackend(accounts.value, svc.system, a)
 }
+/** 条目装载到的账户在哪个标签(没装载 = '')。 */
+function accountEnvNameOf(svc: ServiceRow, a: ServiceAliasRow): string {
+  const acc = accountOf(svc, a)
+  return acc ? envNameOf(acc.envId) : ''
+}
+/** 跨标签装载(2026-12-29 外部评审「跨标签拨测提示」):条目登记在这个标签
+ *  下,装载到的账户却在别的标签(§8.3 引用不校验标签、默认账户跨标签共用)。
+ *  拨测打的是**账户所在标签**那一格的登录口(POST /auths/{id}/test 按账户
+ *  自己的 (system, env_id) 取),不是条目所在的这一格 —— 卡上写明坐标,免得
+ *  照着条目的标签去配登录口、配了也不生效。返回账户所在标签名;同标签 /
+ *  未装载 = '' */
+function crossTagOf(svc: ServiceRow, a: ServiceAliasRow): string {
+  const at = accountEnvNameOf(svc, a)
+  const own = a.envId == null ? '' : envNameOf(a.envId)
+  return at && own && at !== own ? at : ''
+}
 /** 「设为默认」只在条目已装载、且默认位仍是它时隐藏。 */
 function hasNonDefaultAccount(svc: ServiceRow, a: ServiceAliasRow): boolean {
   const acc = accountOf(svc, a)
@@ -1131,9 +1162,9 @@ function slotRefSummary(svc: ServiceRow, envId: number): string {
   return `${list.length} 条目 · ${names.slice(0, 2).join(' / ')}${names.length > 2 ? ' …' : ''}`
 }
 
-async function prefetchPageAliases(): Promise<void> {
+async function prefetchPageAliases(force = false): Promise<void> {
   const names = pagedServices.value.map((s) => s.name)
-  await Promise.all(names.map((n) => ensureAliases(n)
+  await Promise.all(names.map((n) => ensureAliases(n, force)
     .catch(() => { /* 单服务失败不连坐 */ })))
 }
 
@@ -1647,22 +1678,39 @@ const instSaving = ref(false)
 const instFormError = ref('')
 const instForm = ref({ system: '', envId: 0, loginUrl: '', line: '', note: '' })
 
-async function openDrawer(svc: ServiceRow, envId: number): Promise<void> {
-  drawer.value = { svc, envId }
-  drawerError.value = ''
+/** 抽屉落到某个「(服务, 标签)」格上时,把属于这一格的表单按坐标重建 —— 地址
+ *  草稿 / 模式、拨测结果、实例表单都是**这一格**的,不能跟着坐标走(评审 R7:
+ *  编辑测试环境地址后移除测试标签,抽屉跟到预发,旧的地址草稿却留着 ——
+ *  一保存就写给预发部署)。开抽屉与改标签搬移都走这里。``row`` = 这一格的
+ *  实例行(搬移时用回包里的那一行:新标签可能还不在本地清单里,不能回读)。 */
+function rebaseDrawerForms(svc: ServiceRow, envId: number, row?: InstanceRow): void {
   const dep = depOf(svc.name, envId)
   urlMode.value = dep ? 'view' : 'new'
   urlDraft.value = dep?.baseUrl ?? ''
-  const row = instOf(svc.system, envId)
+  const inst = row ?? instOf(svc.system, envId)
   instForm.value = {
     system: svc.system, envId,
-    loginUrl: row?.loginUrl ?? '', line: row?.line ?? '',
-    note: row?.note ?? '',
+    loginUrl: inst?.loginUrl ?? '', line: inst?.line ?? '',
+    note: inst?.note ?? '',
   }
   instFormError.value = ''
   pingResult.value = null
   probeState.value = {}
   testAllResult.value = ''
+}
+
+/** 抽屉的写操作都是「发请求 → 等回包 → 改抽屉上的状态」:等待期间用户可以
+ *  切到别的抽屉(评审 R1)。回包只许改它出发时那一格 —— 这里按「还是不是
+ *  同一个服务、同一个标签」判;要写的数据也在出发时就固定下来,不回读表单。 */
+function drawerStillAt(svc: ServiceRow, envId: number): boolean {
+  const d = drawer.value
+  return !!d && d.svc.name === svc.name && d.envId === envId
+}
+
+async function openDrawer(svc: ServiceRow, envId: number): Promise<void> {
+  drawer.value = { svc, envId }
+  drawerError.value = ''
+  rebaseDrawerForms(svc, envId)
   instDelArmed.value = false
   aliasForm.value = {
     open: false, editing: null, aliasName: '', refMode: 'default',
@@ -1692,33 +1740,37 @@ async function saveDrawerTags(tags: string[]): Promise<void> {
   const d = drawer.value
   const next = tags.map((t) => t.trim()).filter(Boolean)
   if (!d || !next.length) return
+  const svc = d.svc
+  const envId = d.envId
   drawerError.value = ''
   try {
-    const moved = await putInstanceTags(d.svc.system, d.envId, next)
-    // 当前标签可能被移除 → 抽屉跟到组内代表行;实例表单坐标同拍跟移
-    // 并按新行重定基线(复核:instForm 若仍持旧 envId,
-    // 后续「保存实例配置」会在旧标签上 upsert 重建刚删的行,静默撤销
-    // 搬移;旧坐标的未存草稿也不得写进新坐标)。
-    drawer.value = { svc: d.svc, envId: moved.envId }
-    instForm.value = {
-      system: d.svc.system, envId: moved.envId,
-      loginUrl: moved.loginUrl ?? '', line: moved.line ?? '',
-      note: moved.note ?? '',
-    }
+    const moved = await putInstanceTags(svc.system, envId, next)
+    // 请求在途时用户可能已切到别的抽屉:回包不把抽屉拽回去(评审 R1)
+    if (!drawerStillAt(svc, envId)) return
+    // 当前标签可能被移除 → 抽屉跟到组内代表行;这一格的表单全部按新坐标重建
+    // (评审 R7:地址草稿 / 模式是旧标签那一格的,不能跟着坐标走 —— 否则一保存
+    // 就把测试的地址写给预发;实例表单同理:instForm 若仍持旧 envId,后续
+    // 「保存实例配置」会在旧标签上 upsert 重建刚删的行,静默撤销搬移)。
+    drawer.value = { svc, envId: moved.envId }
+    rebaseDrawerForms(svc, moved.envId, moved)
     await refreshAll()
     toast.success(`实例标签已更新:${moved.tags.join(' / ')}`)
   } catch (e) {
-    drawerError.value = msg(e)
+    if (drawerStillAt(svc, envId)) drawerError.value = msg(e)
   }
 }
 
 async function removeInstance(): Promise<void> {
   const d = drawer.value
   if (!d) return
+  const svc = d.svc
+  const envId = d.envId
   instDeleting.value = true
   drawerError.value = ''
   try {
-    await deleteInstance(d.svc.system, d.envId)
+    await deleteInstance(svc.system, envId)
+    // 等待期间切了抽屉:下面几步动的都是「抽屉上那一格」,不动新抽屉
+    if (!drawerStillAt(svc, envId)) return
     instDelArmed.value = false
     instForm.value = { ...instForm.value, loginUrl: '', line: '', note: '' }
     await refreshAll()
@@ -1727,7 +1779,7 @@ async function removeInstance(): Promise<void> {
     // 陈旧坐标,任一保存钮(upsert 语义)都会静默重建刚删的行。
     drawer.value = null
   } catch (e) {
-    drawerError.value = msg(e)
+    if (drawerStillAt(svc, envId)) drawerError.value = msg(e)
   } finally {
     instDeleting.value = false
   }
@@ -1742,15 +1794,19 @@ async function saveUrl(): Promise<void> {
   const d = drawer.value
   if (!d) return
   const dep = depOf(d.svc.name, d.envId)
-  if (!dep || !urlDraft.value.trim()) return
+  const url = urlDraft.value.trim()
+  if (!dep || !url) return
   drawerError.value = ''
   try {
-    await updateDeployment(dep.id, urlDraft.value.trim())
+    await updateDeployment(dep.id, url)
     await refreshAll()
+    if (!drawerStillAt(d.svc, d.envId)) return
     urlMode.value = 'view'
     pingResult.value = null
     toast.success('地址已更新')
-  } catch (e) { drawerError.value = msg(e) }
+  } catch (e) {
+    if (drawerStillAt(d.svc, d.envId)) drawerError.value = msg(e)
+  }
 }
 async function delUrl(): Promise<void> {
   const d = drawer.value
@@ -1761,24 +1817,31 @@ async function delUrl(): Promise<void> {
   try {
     await deleteDeployment(dep.id)
     await refreshAll()
+    if (!drawerStillAt(d.svc, d.envId)) return
     urlMode.value = 'new'
     urlDraft.value = ''
     pingResult.value = null
     toast.success('地址已删除')
-  } catch (e) { drawerError.value = msg(e) }
+  } catch (e) {
+    if (drawerStillAt(d.svc, d.envId)) drawerError.value = msg(e)
+  }
 }
 async function registerUrl(): Promise<void> {
   const d = drawer.value
-  if (!d || !urlDraft.value.trim()) return
+  const url = urlDraft.value.trim()
+  if (!d || !url) return
   drawerError.value = ''
   try {
     await createDeployment({
-      baseService: d.svc.name, envId: d.envId, baseUrl: urlDraft.value.trim(),
+      baseService: d.svc.name, envId: d.envId, baseUrl: url,
     })
     await refreshAll()
+    if (!drawerStillAt(d.svc, d.envId)) return
     urlMode.value = 'view'
     toast.success('地址已登记')
-  } catch (e) { drawerError.value = msg(e) }
+  } catch (e) {
+    if (drawerStillAt(d.svc, d.envId)) drawerError.value = msg(e)
+  }
 }
 
 async function pingEndpoint(): Promise<void> {
@@ -1799,28 +1862,37 @@ async function pingEndpoint(): Promise<void> {
 }
 
 /** 共享登录入口保存前的确认(页面稿 P03「若操作要修改共享登录入口,先显示影响
- *  范围」;维护动线收尾片 2,台账 §3.151):登录口是 (系统, 环境) 的部署事实,同系统
- *  的服务在本环境共用一份 —— 改它之前把一并生效的服务列出来。只在登录口真的改了、
- *  且同系统还有别的服务时问:原样保存、只改版本线 / 备注 / API 地址的不问;系统只有
- *  一个服务时这份事实没别人共用,也不问。两条保存路径(「保存实例配置」与底部的
- *  「保存配置变更」)都先过这里,取消则什么都不写。 */
-async function confirmSharedLoginChange(): Promise<boolean> {
-  const f = instForm.value
-  const before = (instOf(f.system, f.envId)?.loginUrl ?? '').trim()
-  if (f.loginUrl.trim() === before) return true
-  const names = siblingNames(f.system)
-  if (!names.some((n) => n !== drawer.value?.svc.name)) return true
+ *  范围」;维护动线收尾片 2,台账 §3.151;评审 R2 补全范围):登录口是「系统 ×
+ *  标签组」的部署事实 —— 后端写它时同系统的别的服务、**同组的别的标签**一并改
+ *  (services._sync_instance_fields)。只在登录口真的改了、且至少一层有别人时问;
+ *  原样保存、只改版本线 / 备注 / API 地址的不问。判定与文案在 utils/sharedLogin
+ *  (编排页的「创建实例」同一个口径)。两条保存路径(「保存实例配置」与「保存配置
+ *  变更」)都先过这里,取消则什么都不写。入参是点保存那一刻的快照,不回读表单。 */
+async function confirmSharedLoginChange(
+  svc: ServiceRow, envId: number, loginUrl: string,
+): Promise<boolean> {
+  const row = instOf(svc.system, envId)
+  const scope = {
+    system: svc.system,
+    tags: row?.tags ?? [envNameOf(envId)],
+    services: siblingNames(svc.system),
+    currentLoginUrl: row?.loginUrl ?? '',
+  }
+  if (!sharedLoginNeedsConfirm(scope, loginUrl)) return true
   return confirmAction(
-    `登录口由「${f.system} × ${envNameOf(f.envId)}」的服务共享,保存后同系统的 ${names.length} 个服务一并改用新地址:${names.join('、')}。已托管的凭据此后拨测打到新地址;登录地址变了,存量口令可能需要在凭证里重录。`,
-    '修改共享登录入口',
+    sharedLoginConfirmMessage(scope, envNameOf(envId)),
+    SHARED_LOGIN_CONFIRM_TITLE,
     { confirmButtonText: '保存' },
   )
 }
 
 async function saveInstance(): Promise<void> {
   instFormError.value = ''
-  const f = instForm.value
-  if (!(await confirmSharedLoginChange())) return
+  const d = drawer.value
+  if (!d) return
+  // 点保存那一刻的坐标与字段(评审 R1:确认框与请求期间用户可以切抽屉)
+  const f = { ...instForm.value }
+  if (!(await confirmSharedLoginChange(d.svc, d.envId, f.loginUrl.trim()))) return
   instSaving.value = true
   try {
     await putInstance(f.system, f.envId, {
@@ -1829,38 +1901,46 @@ async function saveInstance(): Promise<void> {
     await refreshAll()
     toast.success('实例配置已保存')
   } catch (e) {
-    instFormError.value = msg(e)
+    if (drawerStillAt(d.svc, d.envId)) instFormError.value = msg(e)
   } finally {
     instSaving.value = false
   }
 }
 
-/** 抽屉保存:地址(编辑/登记态)+ 实例配置(含 note)合并落库。 */
+/** 抽屉保存:地址(编辑/登记态)+ 实例配置(含 note)合并落库。
+ *
+ *  点保存那一刻把坐标与两份字段都固定下来(评审 R1):此前地址请求回来之后才
+ *  读 instForm —— 等待期间切到别的抽屉,读到的是新抽屉的空字段,写回原系统的
+ *  登录配置就被清空。地址与登录口一起改时走**一个**请求(联合写入接口,后端单
+ *  事务;评审 R10):此前拆成两个请求,地址先落、登录口再 422,回读就是「地址已
+ *  生效、登录口还是旧的」。回包只改它出发时那一格(评审 R1)。 */
 async function saveDrawerConfig(): Promise<void> {
   const d = drawer.value
   if (!d) return
-  if (!(await confirmSharedLoginChange())) return
+  const svc = d.svc
+  const envId = d.envId
+  const form = {
+    loginUrl: instForm.value.loginUrl.trim(),
+    line: instForm.value.line.trim(),
+    note: instForm.value.note.trim(),
+  }
+  const address = urlDraft.value.trim()
+  const writeAddress = address !== '' && urlMode.value !== 'view'
+  if (!(await confirmSharedLoginChange(svc, envId, form.loginUrl))) return
   savingDrawer.value = true
   drawerError.value = ''
   try {
-    if (urlDraft.value.trim() && urlMode.value !== 'view') {
-      const dep = depOf(d.svc.name, d.envId)
-      if (dep) await updateDeployment(dep.id, urlDraft.value.trim())
-      else await createDeployment({
-        baseService: d.svc.name, envId: d.envId,
-        baseUrl: urlDraft.value.trim(),
-      })
+    if (writeAddress) {
+      await putServiceInstance(svc.name, { envId, baseUrl: address, ...form })
+    } else {
+      await putInstance(svc.system, envId, form)
     }
-    await putInstance(d.svc.system, d.envId, {
-      loginUrl: instForm.value.loginUrl.trim(),
-      line: instForm.value.line.trim(),
-      note: instForm.value.note.trim(),
-    })
     await refreshAll()
-    urlMode.value = depOf(d.svc.name, d.envId) ? 'view' : 'new'
+    if (!drawerStillAt(svc, envId)) return
+    urlMode.value = depOf(svc.name, envId) ? 'view' : 'new'
     toast.success('配置已保存')
   } catch (e) {
-    drawerError.value = msg(e)
+    if (drawerStillAt(svc, envId)) drawerError.value = msg(e)
   } finally {
     savingDrawer.value = false
   }
@@ -2040,7 +2120,10 @@ async function testAllSlots(): Promise<void> {
     try { if ((await testConnection(acc.id)).ok) ok += 1 } catch { /* 失败计入 */ }
   }
   testAllRunning.value = false
+  // 跨标签装载的账户拨的是别的标签那一格:数出来写明(与逐条卡上的坐标同一口径)
+  const cross = list.filter((acc) => envNameOf(acc.envId) !== drawerEnvName.value).length
   testAllResult.value = `${ok}/${list.length} 正常`
+    + (cross ? ` · ${cross} 个账户在别的标签(按账户所在标签的登录口拨测)` : '')
   testAllOk.value = ok === list.length
   if (testAllOk.value) toast.success(`全部 ${list.length} 个槽位鉴权正常`)
   else toast.warning(`${list.length - ok} 个槽位鉴权失败`)

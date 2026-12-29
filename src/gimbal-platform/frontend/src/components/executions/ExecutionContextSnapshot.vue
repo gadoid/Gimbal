@@ -18,6 +18,9 @@
       <p v-if="ctx.shape === 'unknown'" class="ctx-dim" data-testid="exec-context-unknown">
         快照形状认不出,只给空表。
       </p>
+      <p v-else-if="ctx.shape === 'graph'" class="ctx-dim" data-testid="exec-context-graph">
+        场景集编排执行:快照按单元冻结(每个单元一份),这里不逐单元展开,只给空表。
+      </p>
       <dl class="ctx-facts">
         <template v-if="ctx.execConfig">
           <dt>生效配置</dt>

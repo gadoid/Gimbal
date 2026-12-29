@@ -23,6 +23,10 @@
       <p v-else-if="compareLegacy" class="sub-hint" data-testid="sub-unrecorded">
         这条订阅是旧版本确认的,没有分项记录;本次确认后会逐项记录。
       </p>
+      <!-- 比对读面读不到(评审 P2):增强面,不阻塞确认 —— 但要说一声,没列差异不等于没变 -->
+      <p v-if="compareUnavailable" class="sub-hint" data-testid="sub-compare-unavailable">
+        订阅比对读不到 —— 这次没有列「与你上次确认相比变了哪几项」,不等于没变:请逐项核对下面的摘要再确认。
+      </p>
 
       <div v-if="loading" class="sub-hint">加载执行内容摘要…</div>
       <template v-else-if="summary">
@@ -155,39 +159,68 @@ const errText = ref('')
  *  (只改凭证来源不动配置时不清:原因与凭证来源无关)。 */
 const crossEnvNote = ref<string | null>(null)
 
+/** 摘要与比对各带序号:同一个弹窗实例会服务多个任务(宿主换 taskId 不重
+ *  挂载),关掉再开 / 换任务之后,上一个任务晚到的回包不落 —— 不把 A 的摘要
+ *  或「变了哪几项」画进 B 的确认面(确认本身另有服务端 expectedFingerprint
+ *  兜底,这里管的是核对面上看到的是不是当前任务的)。 */
+let summarySeq = 0
+let compareSeq = 0
+
 async function loadSummary(): Promise<void> {
+  const my = ++summarySeq
+  const taskId = props.taskId
   summary.value = null
   errText.value = ''
   crossEnvNote.value = null
   loading.value = true
   try {
-    summary.value = await fetchSubscriptionSummary(props.taskId)
+    const got = await fetchSubscriptionSummary(taskId)
+    if (my !== summarySeq) return
+    summary.value = got
     // 0071:回显是 DTO 形态(personal|project)—— 编辑前与回显一致
-    const echoed = summary.value.confirmation.credentialSource
+    const echoed = got.confirmation.credentialSource
     credSource.value = echoed === 'project' ? 'project' : 'personal'
     // 0072:绑定回显(未显式 = null)
-    execConfigId.value =
-      summary.value.confirmation.execConfigId ?? null
-    crossEnvNote.value = summary.value.crossEnvSwap ?? null
+    execConfigId.value = got.confirmation.execConfigId ?? null
+    crossEnvNote.value = got.crossEnvSwap ?? null
   } catch (e) {
+    if (my !== summarySeq) return
     errText.value = integrationErr(e)
   } finally {
-    loading.value = false
+    if (my === summarySeq) loading.value = false
   }
 }
 
-/** 订阅比对与摘要并行取、互不牵连:读不到就不画清单,确认照常(增强)。 */
-async function loadCompare(): Promise<void> {
+/** 比对这次没取到 = 真(读面不可达 / 403 / 5xx):不画清单,但明说一声 ——
+ *  没列差异不等于没变(评审 P2)。 */
+const compareUnavailable = ref(false)
+
+/** 订阅比对与摘要并行取、互不牵连:读不到就不画清单,确认照常(增强)。
+ *  回「这一次有没有取到」(撞 409 重取时据此换提示)。 */
+async function loadCompare(): Promise<boolean> {
+  const my = ++compareSeq
+  const taskId = props.taskId
   compare.value = null
+  compareUnavailable.value = false
   try {
-    compare.value = await fetchSubscriptionCompare(props.taskId)
-  } catch { /* 比对读面不可达 → 不画「变了哪几项」 */ }
+    const got = await fetchSubscriptionCompare(taskId)
+    if (my !== compareSeq) return false
+    compare.value = got
+    return true
+  } catch {
+    if (my === compareSeq) compareUnavailable.value = true
+    return false
+  }
 }
 
 watch(() => props.open, (v) => {
   if (v && props.taskId) {
-    loadSummary()
+    void loadSummary()
     void loadCompare()
+  } else {
+    // 关掉:在途的回包不再落(重开时重新取)
+    summarySeq += 1
+    compareSeq += 1
   }
 })
 
@@ -227,8 +260,12 @@ async function confirm(): Promise<void> {
     emit('close')
   } catch (e) {
     if (integrationErrCode(e) === 'consent_stale') {
-      await loadSummary()   // loadSummary 会清 errText,提示放它之后
-      errText.value = '模板内容已变更,已刷新摘要 — 请重新核对后确认'
+      // 摘要与**比对**同步重取(评审 P2):顶部的「变了哪几项」是按上一份输入
+      // 算的,只刷新摘要它就留着旧的。loadSummary 会清 errText,提示放它之后
+      const compared = (await Promise.all([loadSummary(), loadCompare()]))[1]
+      errText.value = compared
+        ? '模板内容已变更,已刷新摘要 — 请重新核对后确认'
+        : '模板内容已变更,已刷新摘要 — 比对读不到,上面没有列差异不等于没变,请逐项核对后确认'
     } else {
       errText.value = integrationErr(e)
     }

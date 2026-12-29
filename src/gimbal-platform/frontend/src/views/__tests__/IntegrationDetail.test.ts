@@ -721,4 +721,36 @@ describe('IntegrationDetail — 订阅比对(页面稿 P14)', () => {
     expect(r.w.find('[data-testid="idtl-run"]').exists()).toBe(true)
     r.w.unmount()
   })
+
+  it('路由换任务(同一实例):上一个任务晚到的详情与比对不落进当前任务', async () => {
+    // 比对挂在详情读取上(并行腿):任务 20 的比对在途时路由换到 21 ——
+    // 20 的回包此后才到,不能画进 21 的页面
+    const cmp20 = deferred<api.SubscriptionCompare>()
+    vi.mocked(api.getProjectIntegrationTask)
+      .mockResolvedValueOnce(mkTask())
+      .mockResolvedValue(mkTask({ id: 21, name: '库存对账' }))
+    vi.mocked(api.fetchSubscriptionCompare)
+      .mockReturnValueOnce(cmp20.promise)
+      .mockResolvedValue(compareWith())
+    const { w, router } = await mountPage()
+    await router.push('/projects/3/integrations/21')
+    await flushPromises()
+    cmp20.resolve(compareWith({
+      matches: false,
+      blocks: [{ key: 'scenario', label: '场景内容', state: 'changed',
+                 confirmed: SCEN_OLD, current: SCEN_NEW }],
+    }))
+    await flushPromises()
+    const card = w.find('[data-testid="idtl-compare"]')
+    expect(card.text()).toContain('当前条件与你确认的一致')
+    expect(card.text()).not.toContain('项变了')
+    expect(w.text()).toContain('库存对账')
+    w.unmount()
+  })
 })
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((res) => { resolve = res })
+  return { promise, resolve }
+}
