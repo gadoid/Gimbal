@@ -18864,7 +18864,7 @@
     },
     "/api/executions": {
       "get": {
-        "description": "分页列表(默认 200,防无界全量)。与前端现状兼容。\n\nM1(§4.1):``page``/``page_size`` 是 Page 信封的正参(limit/offset\n保留为旧调用兼容;两者并传时 page 优先),信封补齐 page/pageSize。\n列表行形态去 ``config``(凭证引用面不随行下发,详情页保留),\n只带窄投影 ``configSummary``。\n\n``scenario_id`` 叠加在 owner 过滤之上(前端「上次运行」数据源)。\n执行设计 §3.4 增补:``status`` / 发起时间范围(锚 ``created_at``,\nqueued 单 started_at 可空不作锚)/ ``batch_id``(队列归并视图)筛选。\nM4(§6.3):``q`` 下推(scenario_name ILIKE / id 前缀)——列表页\n检索框不再拉全量在客户端过滤。\n\n令牌(webhook v4 §2.2):过滤面从「owner 本人」换成「token_id\n等于当前令牌」—— 只看本令牌发起的执行;JWT 调用行为不变。\n\n``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;\n平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。\n\n3C(§13.2/D12):基础谓词换 :func:`execution_access.\nvisible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权\n(ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,\n撤权/死项目/悬空双键行从列表与计数排除)。\n\n``sourceType``(页面稿 P15):执行来源筛 —— 四个 ``source_type`` 各筛\n各的,叠加在可见性与其它筛选之上(临时调用不归属项目,没有项目键的行\n照样命中);非法值 422 ``bad_source_filter``,与 ``bad_status_filter`` 同形。",
+        "description": "分页列表(默认 200,防无界全量)。与前端现状兼容。\n\nM1(§4.1):``page``/``page_size`` 是 Page 信封的正参(limit/offset\n保留为旧调用兼容;两者并传时 page 优先),信封补齐 page/pageSize。\n列表行形态去 ``config``(凭证引用面不随行下发,详情页保留),\n只带窄投影 ``configSummary``。\n\n``scenario_id`` 叠加在 owner 过滤之上(前端「上次运行」数据源)。\n执行设计 §3.4 增补:``status`` / 发起时间范围(锚 ``created_at``,\nqueued 单 started_at 可空不作锚)/ ``batch_id``(队列归并视图)筛选。\nM4(§6.3):``q`` 下推(scenario_name ILIKE / id 前缀)——列表页\n检索框不再拉全量在客户端过滤。\n\n令牌(webhook v4 §2.2):过滤面从「owner 本人」换成「token_id\n等于当前令牌」—— 只看本令牌发起的执行;JWT 调用行为不变。\n\n``tokenId``(JWT 面,§2.2):令牌属主按令牌列出经它发起的执行;\n平台令牌 member+ 可查;无权 404。令牌路径忽略该参数(恒按本令牌)。\n\n3C(§13.2/D12):基础谓词换 :func:`execution_access.\nvisible_executions_clause` —— 双键 + 生命周期门 + 当前主体读权\n(ad_hoc 以 principal_id_snapshot 定位;原执行人 owner 旁路退役,\n撤权/死项目/悬空双键行从列表与计数排除)。\n\n``sourceType``(页面稿 P15):执行来源筛 —— 四个 ``source_type`` 各筛\n各的,叠加在可见性与其它筛选之上(临时调用不归属项目:不带 ``projectId``\n时没有项目键的行照样命中,带 ``projectId`` 时与它叠加必为空 —— 列表页对\n这个组合有提示);非法值 422 ``bad_source_filter``,与 ``bad_status_filter``\n同形。",
         "operationId": "list_executions_api_executions_get",
         "parameters": [
           {
@@ -19442,7 +19442,7 @@
     },
     "/api/executions/{execution_id}/context": {
       "get": {
-        "description": "执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、\n行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人\n本人(别人看是 ``masked``),不出账户 id 与凭证版本;旧行没有快照 =\n``recorded`` 假,不拿现值补历史。",
+        "description": "执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、\n行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人\n本人(执行记录的属主;别人看是 ``masked``),不出账户 id 与凭证版本;旧行\n没有快照 = ``recorded`` 假,不拿现值补历史。Suite 编排执行的快照按单元\n冻结,这里只点名 ``shape=graph``、不逐单元展开。集成执行建行时不记属主,\n这类行对谁都是 ``masked``(订阅持有人本人也是)。",
         "operationId": "get_execution_context_api_executions__execution_id__context_get",
         "parameters": [
           {
@@ -30462,7 +30462,7 @@
     },
     "/api/service-aliases/{alias_name}/references": {
       "get": {
-        "description": "条目的被引用反查(页面稿 P03「列出可见依赖」):模板 / 快照里引用了这个\n条目名的场景,场景名按查看权限过滤、读不到的只计数;``identity_refs`` 就是这个\n条目自己。与账户的反查(``GET /auths/{id}/references``)同一个回包形状、同一段\n可见性判定。读全员(与条目列表同一道门)。",
+        "description": "条目的被引用反查(页面稿 P03「列出可见依赖」):引用了这个条目名的场景\n(模板 / 快照 / 方案绑定 / 执行配置 / 服务键,各标 kind),场景名按查看权限过滤、读不到的只计数;``identity_refs`` 就是这个\n条目自己。与账户的反查(``GET /auths/{id}/references``)同一个回包形状、同一段\n可见性判定。读全员(与条目列表同一道门)。",
         "operationId": "get_alias_references_api_service_aliases__alias_name__references_get",
         "parameters": [
           {
