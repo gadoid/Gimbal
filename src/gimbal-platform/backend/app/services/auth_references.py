@@ -9,9 +9,10 @@
 * ``snapshot`` — ``definition.config.users`` 的同名键(快照自足,非
   运行依赖 — 卫生信号:哪些场景揣着旧密码副本)。
 
-删除拦截口径(沿用 §1.4.3/§1.5 拍板):**硬 409 只对本人场景的
-template 引用**(它们会在下次运行时真正失效);快照与他人场景只在
-面板提示。可见性:计数照给,场景名按 ``can_read_scenario`` 过滤,
+列表计数口径:场景会取到这个条目的全部取用面(模板 / 方案绑定 / 执行
+配置 / 服务键;2026-12-29 起,与面板同一次扫描、同一个答案),快照不进。
+删除拦截口径(沿用 §1.4.3/§1.5 拍板,不随计数放宽):**硬 409 只对本人
+场景的 template 引用**;其余取用面、快照与他人场景只在面板提示。可见性:计数照给,场景名按 ``can_read_scenario`` 过滤,
 剩余计为 hidden。实时扫 O(场景数 × payload):内部平台量级可接受,
 面板点开才算;扛不住的那天扩写路径,不另起表。
 """
@@ -43,9 +44,15 @@ KIND_CONFIG = "config"
 #           P2-01)。
 KIND_SERVICE = "service"
 
-# 面板列表行的「N 场景」计数口径:模板引用(真依赖),快照不进计数、
-# 只在面板里按 kind 展示。
-COUNTED_KINDS = frozenset({KIND_TEMPLATE})
+# 列表行的「N 场景」计数口径(2026-12-29 外部评审「引用计数」):与点开的
+# 侧板同一个「场景会取到这个条目」—— 模板 / 方案绑定 / 执行配置 / 服务键
+# 四类运行依赖都算;只有快照不进(卫生信号,不是依赖;侧板里照旧按 kind 列)。
+# 此前只数模板:条目被方案绑定取用,列表却写「未被引用」,与同页的侧板矛盾。
+COUNTED_KINDS = frozenset({
+    KIND_TEMPLATE, KIND_SCHEME, KIND_CONFIG, KIND_SERVICE})
+# 删除拦截另有一道更窄的口径:只看本人场景的模板引用(§1.4.3 / §1.5 拍板,
+# 不随计数放宽 —— 那是「删了谁会当场失效」的另一个问题)。
+BLOCKING_KINDS = frozenset({KIND_TEMPLATE})
 
 
 @dataclass
@@ -67,8 +74,8 @@ async def _scan_scenario_refs(db: AsyncSession) -> dict[str, list[ScenarioRef]]:
     # 模板之外另有三处会取到一个条目 —— 方案绑定、执行配置的换用 / 参与者
     # 映射(2026-12-26 评审 P2-01:此前只扫模板与快照,场景经参与者映射用
     # 这个条目、预检通过,反查却是零引用,换账户弹窗的影响范围漏报)——
-    # 由 _add_resolution_refs 并进同一次结果。计数(COUNTED_KINDS)与删除
-    # 拦截的口径不变,仍只认模板引用。
+    # 由 _add_resolution_refs 并进同一次结果。列表计数(COUNTED_KINDS)与
+    # 侧板同口径(2026-12-29 起);删除拦截仍只认模板引用(BLOCKING_KINDS)。
     scenarios = (await db.execute(select(ComposerScenario))).scalars().all()
 
     by_alias: dict[str, list[ScenarioRef]] = {}
@@ -412,7 +419,7 @@ async def blocking_refs(
     for ident in idents:
         blocking.update(
             r.scenario_id for r in by_alias.get(ident.alias_name, [])
-            if r.owner_id == user.id and (r.kinds & COUNTED_KINDS))
+            if r.owner_id == user.id and (r.kinds & BLOCKING_KINDS))
     return sorted(blocking)
 
 
@@ -440,13 +447,23 @@ _counts_cache: dict = {"fingerprint": None, "value": None}
 
 
 async def _counts_fingerprint(db: AsyncSession) -> tuple:
-    scen = (await db.execute(select(
-        func.count(), func.max(ComposerScenario.updated_at)
-    ).select_from(ComposerScenario))).one()
-    idents = (await db.execute(select(
-        func.count(), func.max(ServiceIdentity.updated_at)
-    ).select_from(ServiceIdentity))).one()
-    return (scen, idents)
+    """计数依赖的每一张表的(行数, 最近更新时刻),一次查询取齐。
+
+    ``_scan_scenario_refs`` 读到的表都要在这里 —— 少一张,改那张表时缓存就
+    不失效(2026-12-29 外部评审:此前只有场景与条目两张,方案绑定 / 执行配置 /
+    账户组合改了不重扫;计数只数模板时恰好无感,口径放宽后立刻陈旧)。
+    """
+    from ..models.account_combo import AccountCombo
+    from ..models.composer_run_scheme import ComposerRunScheme
+    from ..models.exec_config import ExecConfig
+
+    cols = []
+    for model in (ComposerScenario, ServiceIdentity, ComposerRunScheme,
+                  ExecConfig, AccountCombo):
+        cols.append(select(func.count()).select_from(model).scalar_subquery())
+        cols.append(select(func.max(model.updated_at)).select_from(
+            model).scalar_subquery())
+    return (await db.execute(select(*cols))).one()
 
 
 def reset_counts_cache_for_tests() -> None:
@@ -455,8 +472,8 @@ def reset_counts_cache_for_tests() -> None:
 
 
 async def cached_scenario_refs(db: AsyncSession) -> dict[str, int]:
-    """条目名 → 场景引用数(指纹缓存;账户计数经 account_ref_counts
-    组合,供轻量消费方)。"""
+    """条目名 → 场景引用数(指纹缓存;口径 = COUNTED_KINDS,与侧板同一份扫描)。
+    账户列表的计数走 account_ref_counts 实时扫,不经这里。"""
     fp = await _counts_fingerprint(db)
     if _counts_cache["value"] is not None and _counts_cache["fingerprint"] == fp:
         return _counts_cache["value"]

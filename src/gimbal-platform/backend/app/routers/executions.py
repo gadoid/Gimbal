@@ -299,8 +299,10 @@ async def list_executions(
     撤权/死项目/悬空双键行从列表与计数排除)。
 
     ``sourceType``(页面稿 P15):执行来源筛 —— 四个 ``source_type`` 各筛
-    各的,叠加在可见性与其它筛选之上(临时调用不归属项目,没有项目键的行
-    照样命中);非法值 422 ``bad_source_filter``,与 ``bad_status_filter`` 同形。
+    各的,叠加在可见性与其它筛选之上(临时调用不归属项目:不带 ``projectId``
+    时没有项目键的行照样命中,带 ``projectId`` 时与它叠加必为空 —— 列表页对
+    这个组合有提示);非法值 422 ``bad_source_filter``,与 ``bad_status_filter``
+    同形。
     """
     from ..services.execution_access import visible_executions_clause
 
@@ -526,8 +528,10 @@ async def get_execution_context(
 ) -> ExecutionContextOut:
     """执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、
     行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人
-    本人(别人看是 ``masked``),不出账户 id 与凭证版本;旧行没有快照 =
-    ``recorded`` 假,不拿现值补历史。"""
+    本人(执行记录的属主;别人看是 ``masked``),不出账户 id 与凭证版本;旧行
+    没有快照 = ``recorded`` 假,不拿现值补历史。Suite 编排执行的快照按单元
+    冻结,这里只点名 ``shape=graph``、不逐单元展开。集成执行建行时不记属主,
+    这类行对谁都是 ``masked``(订阅持有人本人也是)。"""
     from ..models.auth_account import AuthAccount
     from ..models.environment import Environment
     from ..services import execution_context_read as ecr

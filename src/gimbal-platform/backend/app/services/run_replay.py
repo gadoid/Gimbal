@@ -243,12 +243,14 @@ def describe_replay(config_json: dict | None, source_type: str | None, *,
             x for x in (cfg.get("schemeName"), sid) if x),
         "schemeId" in cfg))
     pool_pid = cfg.get("credentialProjectId")
+    # 写入方约定:项目池才写 credentialSource 键(``_dispatch_config_json``),个人池
+    # 从没有这个键 —— 缺键 = 个人池,是记了的(回放按同一份 config_json 也确实走
+    # 个人池),不能按「键在不在」判成「未记录」(与详情页「当时如何执行」同口径)
     replayed.append(_line(
         "credentialSource", "凭证来源",
         "项目凭证池(项目 #{})".format(
             pool_pid if pool_pid is not None else "未记录")
-        if cfg.get("credentialSource") == "project" else "个人凭证池",
-        "credentialSource" in cfg))
+        if cfg.get("credentialSource") == "project" else "个人凭证池"))
     resolved: list[ReplayLine] = []
     if replay.exec_replay is not None:
         er = replay.exec_replay
@@ -277,6 +279,8 @@ def describe_replay(config_json: dict | None, source_type: str | None, *,
             "这条执行未记录环境,按当前环境链重新解析", False))
     resolved.extend(ReplayLine(k, label, text) for k, label, text
                     in _RESOLVED_ALWAYS)
+    # 「不带过去」这一组:recorded 在这里当「有值才列」用(前端只列记了的)——
+    # 没有批次 / 没有对账键 / 没降级 / 没带调整的那些,是不带过去的空项,不列
     dropped = [
         _line("batchId", "批次键", cfg.get("batchId") or "无批次",
               bool(cfg.get("batchId"))),

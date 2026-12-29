@@ -54,7 +54,7 @@ _TOKEN_FIELD_DOCS: dict[str, tuple[str, str]] = {
         "[{key, service, identity}]",
         ("请求级的临时调整:这一次把哪位参与者换到哪个身份条目;仅本次,"
          "不落配置;令牌范围按调整后的最终身份比")),
-    "runOptions.stepTo": (
+    "runOptions.step_to": (
         "integer", "截断执行到第几步(0 起);runOptions 其余键对令牌不开放"),
     "expectedRevision": (
         "integer",
@@ -71,9 +71,11 @@ _TOKEN_FIELD_DOCS: dict[str, tuple[str, str]] = {
     "batchId": ("string", "批次归并键(纯归并,不参与分发)"),
     "reportDefinitionId": ("integer", "报告定义 id;缺省 = 默认报告"),
 }
-#: runOptions 在模型里是一个键;对令牌只开放其中的 stepTo,清单里按内层键列
+#: runOptions 在模型里是一个键;对令牌只开放其中的 step_to,清单里按内层键列
+#: (内层键是模型上的名字 —— snake_case、无别名;清单与发起体同一个拼法,
+#: 调用方照着拼不会被 422 拒,用例拿 RunOptions 对账)
 _RUN_OPTIONS_WIRE = "runOptions"
-_RUN_OPTIONS_OPEN = ("runOptions.stepTo",)
+_RUN_OPTIONS_OPEN = ("runOptions.step_to",)
 
 #: 临时调用当前受支持的请求字段(显式声明;用例钉住它们都不在拒收清单里)
 _ADHOC_FIELDS: tuple[str, ...] = ("steps", "release", "execConfigId",
@@ -96,11 +98,13 @@ _ADHOC_FIELD_DOCS: dict[str, tuple[str, str]] = {
 #: 服务端写真的键(令牌面按方案写真值,调用方带了也被盖掉)
 _SERVER_WRITTEN = frozenset({"schemeName"})
 #: 令牌不在有效态:预检不看令牌状态(它判的是场景与范围),调用却会先在认证
-#: 处吃 401 —— 结论恒为不可跑,原因的码就是那个 401 的码
+#: 处吃 401 —— 结论恒为不可跑,原因的码就是那个 401 的码(与
+#: ``access_token.authenticate`` 同一个:吊销与不存在同为 ``token_invalid``,
+#: 防探测;``token_revoked`` 是写面 409 的码,真实调用吃不到)
 _INACTIVE: dict[str, tuple[str, str]] = {
     "expired": ("token_expired", "已到期"),
     "invalidated": ("token_invalidated", "已失效"),
-    "revoked": ("token_revoked", "已吊销"),
+    "revoked": ("token_invalid", "已吊销"),
 }
 
 
@@ -157,8 +161,15 @@ def example_body(kind: str, body: CheckCallIn) -> dict:
             ex["execConfigId"] = body.execConfigId
         return ex
     ex = {"scenarioId": body.scenarioId or "<scenarioId>"}
-    ex["schemeId"] = ("raw" if kind == "raw"
-                      else (body.schemeId or "<schemeId>"))
+    if kind == "raw":
+        ex["schemeId"] = "raw"
+    elif body.schemeId:
+        ex["schemeId"] = body.schemeId
+    elif not body.scenarioId:
+        # 没选场景:整份都是占位模板,方案也留占位
+        ex["schemeId"] = "<schemeId>"
+    # 已选场景、用默认方案:**不带** schemeId —— 与发起体同一个拼法(缺省字段 =
+    # 默认方案);带了字面量占位符提交会被 422 scheme_not_owned 拒(评审 P2)
     if body.execConfigId is not None:
         ex["execConfigId"] = body.execConfigId
     if body.execConfigMode is not None:
@@ -208,19 +219,15 @@ async def check_call(db: AsyncSession, tok: AccessToken, body: CheckCallIn,
     ``user`` = 发起检查的调用方(读权限由路由把门;这里只在令牌的问责主体
     查不到时兜底)—— 预检按令牌的问责主体做:池、可见性都是**这枚令牌发起
     时**的那一个,不是查它的人。
-    临时调用未授予 → 403 ``adhoc_not_granted``(与发起面同码同话,由
-    :class:`HTTPException` 抛出;这里只认位,不认令牌种类)。"""
+    闸序同真实调用:令牌不在有效态 → 结论恒为不可跑(码 = 认证处那个 401,
+    对任何种类都在最前);此后临时调用未授予才 → 403 ``adhoc_not_granted``
+    (与发起面同码同话,由 :class:`HTTPException` 抛出;这里只认位,不认
+    令牌种类)。"""
     from fastapi import HTTPException
 
     from . import access_token as at
 
     kind = body.kind
-    if kind == "adhoc" and not tok.allow_adhoc:
-        raise HTTPException(
-            status_code=403,
-            detail={"code": at.ERR_ADHOC_NOT_GRANTED,
-                    "message": "该令牌未获授予临时调用(项目令牌须由项目管理员"
-                               "在令牌管理里开启)"})
     project_token = at.is_project_token(tok)
     out = CheckCallOut(
         kind=kind, path=RUN_PATH, tokenKind=tok.kind,
@@ -234,9 +241,18 @@ async def check_call(db: AsyncSession, tok: AccessToken, body: CheckCallIn,
             code=code, message=f"令牌{label}:调用会先在认证处得到 401 {code}"))
         out.runnable = False
         return out
+    # 有效态才轮到授予位:真实调用的闸序是 认证 401 → 入口形状 → allow_adhoc 403
+    if kind == "adhoc" and not tok.allow_adhoc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": at.ERR_ADHOC_NOT_GRANTED,
+                    "message": "该令牌未获授予临时调用(项目令牌须由项目管理员"
+                               "在令牌管理里开启)"})
     if kind == "adhoc" or body.scenarioId is None:
         return out
     from ..routers.run_precheck import PrecheckItem, blocking_reasons, precheck_run
+    from ..services.scenario_store import get_row as _scenario_row
+    from ..services.scenario_store import steps_from_payload
 
     item = PrecheckItem(
         scenarioId=body.scenarioId,
@@ -260,7 +276,29 @@ async def check_call(db: AsyncSession, tok: AccessToken, body: CheckCallIn,
         return out
     reasons = blocking_reasons(result, project_pool=project_token)
     out.precheck = result.model_dump(by_alias=True)
-    out.runnable = result.scheme_valid and not reasons
-    out.blocking = [CheckCallBlocking(code=code, message=msg) for code, msg in reasons]
+    # 截断步数的范围校验与派发共用一个判定(``run_dispatcher.step_to_problem``):
+    # 派发在装配闸之前就查它,这里同样排在原因的最前(评审 P2:此前 stepTo=999
+    # 检查通过,同一份提交被 409 step_to_out_of_range 拒)
+    step_to_blocking = None
+    if body.stepTo is not None:
+        scen = await _scenario_row(db, body.scenarioId)
+        step_to_blocking = _step_to_blocking(
+            body.stepTo, len(steps_from_payload(scen.payload)) if scen else 0)
+    out.runnable = result.scheme_valid and not reasons and step_to_blocking is None
+    out.blocking = ([step_to_blocking] if step_to_blocking else []) + [
+        CheckCallBlocking(code=code, message=msg) for code, msg in reasons]
     out.scopeMissing = list(result.scope_missing or [])
     return out
+
+
+def _step_to_blocking(step_to: int, step_count: int) -> CheckCallBlocking | None:
+    """截断步数越界 / 场景没有步骤 → 一条原因(码同派发面);合法 → None。"""
+    from .run_dispatcher import step_to_problem
+    problem = step_to_problem(step_to, step_count)
+    if problem is None:
+        return None
+    code = problem[0]
+    message = ("场景没有步骤,不能带截断步数(runOptions.step_to)" if code == "no_steps"
+               else f"截断步数越界:step_to={step_to},场景共 {step_count} 步"
+                    f"(可填 0..{step_count - 1})")
+    return CheckCallBlocking(code=code, message=message)

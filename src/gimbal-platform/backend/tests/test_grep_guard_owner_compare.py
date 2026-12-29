@@ -188,7 +188,7 @@ _ALLOWLIST: dict[str, int] = {
     'services/adaptation_service.py:(refs_own if su.owner_id == owner_id': 1,
     'services/adaptation_service.py:ComposerScenario.owner_id == owner_id': 1,
     'services/adaptation_service.py:stmt = stmt.where(ComposerScenario.owner_id == user_id)': 1,
-    'services/auth_references.py:if r.owner_id == user.id and (r.kinds & COUNTED_KINDS))': 1,
+    'services/auth_references.py:if r.owner_id == user.id and (r.kinds & BLOCKING_KINDS))': 1,
     # A 级批次(2026-11-18):streaks 泛化 owner/project 二选一,原
     # .where(Execution.owner_id == owner_id) 行形收进 scope
     'services/execution_store.py:scope = (Execution.owner_id == owner_id if owner_id is not None': 1,

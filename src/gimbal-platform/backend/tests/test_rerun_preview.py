@@ -97,6 +97,23 @@ def test_describe_replay_old_row_says_unrecorded_and_resolves_config() -> None:
     assert dropped_all_recorded_false(d.dropped)
 
 
+def test_describe_replay_personal_pool_row_is_recorded() -> None:
+    """个人凭证池的行没有 ``credentialSource`` 键(写入方约定:项目池才写键,
+    ``run_dispatcher._dispatch_config_json``)—— 回放确定性地走个人池
+    (``replay_of`` 给 None,派发段按个人池),说明里要写「个人凭证池」且
+    ``recorded`` 真;此前按「键在不在」判成「未记录」,与详情页「当时如何执行」
+    的「个人凭证池」打架(第五步收尾,台账 §3.189)。"""
+    cfg = {k: v for k, v in _FULL.items()
+           if k not in ("credentialSource", "credentialProjectId")}
+    assert "credentialSource" not in cfg
+    d = run_replay.describe_replay(cfg, "scenario")
+    carried = {x.key: x for x in d.replayed}
+    assert carried["credentialSource"].value == "个人凭证池"
+    assert carried["credentialSource"].recorded is True
+    # 真正的回放确实按个人池:与说明同一份 config_json
+    assert run_replay.replay_of(cfg).request.get("credentialSource") != "project"
+
+
 def dropped_all_recorded_false(lines) -> bool:
     return not any(x.recorded for x in lines)
 

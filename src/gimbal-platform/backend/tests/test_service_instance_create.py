@@ -182,6 +182,31 @@ async def test_rejects_bad_login_url_scheme_both_endpoints(client: AsyncClient):
     assert r.json()["loginUrl"] == ""
 
 
+@pytest.mark.asyncio
+async def test_bad_login_url_leaves_the_address_untouched(client: AsyncClient):
+    """地址 + 登录口一起改、登录口非法 → 422,地址与登录口都还是旧的(单事务)。
+    服务管理抽屉的「保存配置变更」走这个端点正是为了这个(2026-12-29 外部评审
+    R10:拆成两个请求时地址先落、登录口再 422,回读是「地址已生效、登录口还是
+    旧的」)。"""
+    env = await _seed()
+    h = await role_headers(client, "svc-atomic", role="admin")
+    r = await client.put("/api/services/fin/instances", headers=h, json={
+        "envId": env, "baseUrl": "https://old.example", "loginUrl": "https://login.old"})
+    assert r.status_code == 200, r.text
+    r = await client.put("/api/services/fin/instances", headers=h, json={
+        "envId": env, "baseUrl": "https://new.example", "loginUrl": "ftp://bad"})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "login_url_invalid"
+    async with db_module.SessionLocal() as s:
+        dep = (await s.execute(sa.select(Deployment).where(
+            Deployment.base_service == "fin", Deployment.env_id == env))).scalar_one()
+        inst = (await s.execute(sa.select(SystemEnvInstance).where(
+            SystemEnvInstance.system == "fin",
+            SystemEnvInstance.env_id == env))).scalar_one()
+        assert dep.base_url == "https://old.example"
+        assert inst.login_url == "https://login.old"
+
+
 def test_integrity_conflict_dispatch_by_constraint_name():
     """提交点完整性冲突按约束名分派(同 scenario_store 教训):
     身份别名唯一 → identity_taken;deployment 等其余约束 → 保守回落

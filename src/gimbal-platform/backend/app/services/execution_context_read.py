@@ -129,6 +129,11 @@ def project_context(data, *, mask_usernames: bool, account_rows: dict,
             "rowBindings": [], "carrySteps": [], "carryRules": {},
             "credProjectId": data.get("credProjectId"),
         }
+    if (data.get("v") == SNAPSHOT_VERSION and data.get("kind") == "graph"
+            and isinstance(data.get("units"), list)):
+        # Suite 编排执行:快照是按单元冻结的外壳(每个单元一份 cases 形),这一面
+        # 不逐单元展开 —— 点名 shape=graph,不说成「认不出」
+        return _empty(True, "graph")
     return _empty(True, "unknown")
 
 

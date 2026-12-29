@@ -48,8 +48,9 @@ class AliasOut(BaseModel):
     display: str = Field(default="", alias="display")
     created_at: str | None = Field(default=None, alias="createdAt")
     updated_at: str | None = Field(default=None, alias="updatedAt")
-    # 模板引用该条目名的场景数(列表随行给;与账户列表的 scenarioRefCount 同一
-    # 口径 —— 模板才算,快照不进计数,不看可见性;非列表的回包不填)
+    # 会取到这个条目名的场景数(列表随行给;与账户列表的 scenarioRefCount 同一
+    # 口径 —— 模板 / 方案绑定 / 执行配置 / 服务键都算,快照不进,不看可见性;
+    # 与点开的反查侧板同一次扫描;非列表的回包不填)
     scenario_ref_count: int | None = Field(default=None, alias="scenarioRefCount")
 
 
@@ -136,7 +137,7 @@ async def list_aliases(
     items, total = await service_aliases.list_aliases(
         db, base=base, q=q, alias=alias, page=page, page_size=page_size)
     # 场景引用数(维护动线收尾片 2,页面稿 P03「调用身份…引用数」):指纹缓存,
-    # 场景与条目没动过就不重扫
+    # 场景 / 条目 / 方案 / 执行配置 / 组合都没动过就不重扫
     counts = await auth_references.cached_scenario_refs(db)
     for it in items:
         it["scenarioRefCount"] = counts.get(it["aliasName"], 0)
@@ -150,8 +151,8 @@ async def list_aliases(
 async def get_alias_references(
     alias_name: str, user: CurrentUser, db: DbSession,
 ) -> AuthReferencesOut:
-    """条目的被引用反查(页面稿 P03「列出可见依赖」):模板 / 快照里引用了这个
-    条目名的场景,场景名按查看权限过滤、读不到的只计数;``identity_refs`` 就是这个
+    """条目的被引用反查(页面稿 P03「列出可见依赖」):引用了这个条目名的场景
+    (模板 / 快照 / 方案绑定 / 执行配置 / 服务键,各标 kind),场景名按查看权限过滤、读不到的只计数;``identity_refs`` 就是这个
     条目自己。与账户的反查(``GET /auths/{id}/references``)同一个回包形状、同一段
     可见性判定。读全员(与条目列表同一道门)。"""
     ident = (await db.execute(

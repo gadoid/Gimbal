@@ -360,6 +360,56 @@ async def test_aggregate_members_take_overrides_keyed_by_scenario(
         "label": LABEL, "identity": OTHER, "originalIdentity": None}]
 
 
+@pytest.mark.parametrize("face", ["run", "validate"])
+async def test_an_ambiguous_unit_key_is_refused_not_guessed(
+    client, plate_mock: PlateMock, face: str,  # noqa: F811
+):
+    """成员 B 的显式 ref 撞上成员 A 的 scenarioId(A 不设 ref,缺省 ref 就是
+    scenarioId;写入闸只比显式 ref —— 存量口径,存得进来)。按这个键给的调整
+    对上两个单元:422 点名,不按「后写覆盖」静默并进其中一个。"""
+    h, _uid, sid_a, _scheme_id = await _pair(
+        client, "upo_amb", "sc-upo-amb-a", extra=(OTHER,))
+    r = await client.post("/api/scenarios", headers=h, json=_draft("sc-upo-amb-b"))
+    assert r.status_code in (200, 201), r.text
+    sid_b = "sc-upo-amb-b"
+    r = await client.post("/api/suites", headers=h,
+                          json={"name": "撞名", "description": ""})
+    suite_id = r.json()["suiteId"]
+    r = await client.put(f"/api/suites/{suite_id}/composition", headers=h, json={
+        "rev": 0, "mode": "chain",
+        "members": [{"scenarioId": sid_a}, {"scenarioId": sid_b}],
+        "modeConfig": {"units": {sid_b: {"ref": sid_a}}}})
+    assert r.status_code == 200, r.text          # 写入闸只比显式 ref(存量口径)
+    r = await client.post(f"/api/suites/{suite_id}/{face}", headers=h,
+                          json={"participantOverrides": {sid_a: [_over(OTHER)]}})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "participant_override_invalid", detail
+    assert detail["units"] == [sid_a], detail
+    assert "多个单元" in detail["message"], detail
+    async with db_module.SessionLocal() as s:
+        assert (await s.execute(
+            sa.select(Execution.id).where(Execution.suite_id == suite_id))
+        ).scalar_one_or_none() is None
+
+
+def test_launch_overrides_replay_is_all_or_nothing():
+    """留档形状不对 → 整份按空表(与自述一致),不回放一半:单元 a 合法、
+    单元 b 的条目多带一个键(模型 extra=forbid)→ 空表;全部合法才回放。"""
+    from app.routers.suites import _launch_overrides
+
+    def _ex(units: list[dict]) -> Execution:
+        return Execution(config_json={"graphSpec": {"units": units}})
+
+    bad = dict(_over(OTHER), junk=1)
+    assert _launch_overrides(_ex([{"ref": "a", "participantOverrides": [_over(OTHER)]},
+                                  {"ref": "b", "participantOverrides": [bad]}])) == {}
+    ok = _launch_overrides(_ex([{"ref": "a", "participantOverrides": [_over(OTHER)]},
+                                {"ref": "b", "participantOverrides": [_over(OTHER)]}]))
+    assert {k: [o.model_dump() for o in v] for k, v in ok.items()} == {
+        "a": [_over(OTHER)], "b": [_over(OTHER)]}
+
+
 async def test_validate_lists_each_units_context(
     client, plate_mock: PlateMock,  # noqa: F811
 ):

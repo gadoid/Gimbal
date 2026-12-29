@@ -1338,17 +1338,31 @@ def _reject_unsupported_run_options(req: RunRequest) -> None:
         )
 
 
+def step_to_problem(step_to: int | None, step_count: int) -> tuple[str, str] | None:
+    """截断步数的范围校验 —— 派发与令牌「检查调用」共用一个判定(2026-12-29
+    评审 P2:两处各写一套时,检查放行的提交会被派发 409)。
+
+    合法 → None;场景没有步骤 → ``no_steps``;越界 → ``step_to_out_of_range``
+    (可填 0..step_count-1)。回 ``(码, 派发面的原话)``。"""
+    if step_to is None:
+        return None
+    if step_count == 0:
+        return ("no_steps", "scenario has no steps; step_to cannot be set")
+    if step_to >= step_count:
+        return ("step_to_out_of_range",
+                f"step_to={step_to} out of range (0..{step_count - 1})")
+    return None
+
+
 def _validate_step_to(req: RunRequest, steps: list) -> None:
     """step_to 校验(同 V1 executions:与场景 steps 数比对,越界 409)。"""
-    if req.step_to is None:
+    problem = step_to_problem(req.step_to, len(steps))
+    if problem is None:
         return
-    if not steps:
-        raise NotFound("no_steps", "scenario has no steps; step_to cannot be set")
-    if req.step_to >= len(steps):
-        raise Conflict(
-            "step_to_out_of_range",
-            f"step_to={req.step_to} out of range (0..{len(steps) - 1})",
-        )
+    code, message = problem
+    if code == "no_steps":
+        raise NotFound(code, message)
+    raise Conflict(code, message)
 
 
 def _validate_debug_request(req: RunRequest, *, total_runs: int) -> None:

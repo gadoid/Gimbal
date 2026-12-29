@@ -5,14 +5,16 @@
 
 * **字段白名单取自模型与闸的清单**:标准调用(含 RAW)= RunRequest 的对外
   字段 − 令牌面禁带 − 临时调用专属 − 服务端写真的键,runOptions 只列
-  stepTo;临时调用 = steps / release / execConfigId / clientRef / callbackPath,
-  都不在拒收清单里;每个字段都有说明(模型加字段、闸改清单,用例跟着红);
+  step_to;临时调用 = steps / release / execConfigId / clientRef / callbackPath,
+  都不在拒收清单里;每个字段都有说明(模型加字段、闸改清单,用例跟着红);照
+  清单拼的请求体模型要收;
 * **脱敏示例**:选了场景 / 方案 / 执行配置的是真值,没选的是占位符;RAW 写
   "raw" 并说明无方案 / 无组合 / Carry 关闭;Adhoc 的步骤是占位模板;示例里
   没有凭证、没有令牌明文;
 * **缺失范围**:选了场景时按这枚令牌的范围预检 —— 可跑 / 不可跑、原因的码
   同派发面、``scopeMissing`` 与 ``POST /api/run/precheck`` 同形;没选场景
-  与临时调用没有预检(``runnable=None``);
+  与临时调用没有预检(``runnable=None``);令牌不在有效态时结论恒为不可跑,
+  码 = 认证处真实给的那个,先于授予位的 403;
 * **项目令牌**:临时调用只在这枚令牌被授予时给(未授予 403
   ``adhoc_not_granted``);标准调用按**项目凭证池**预检(此前预检面按负责人
   个人池判,报「凭证池缺」而派发能跑 —— 本片修);区锁内的场景按「不存在」报;
@@ -90,7 +92,7 @@ def test_standard_whitelist_is_derived_from_model_and_gate():
     assert {g for g in got if not g.startswith("runOptions.")} <= model
     assert not (set(got) & forbidden)
     assert not ({"steps", "release", "schemeName"} & set(got))
-    assert "runOptions.stepTo" in got and "runOptions" not in got
+    assert "runOptions.step_to" in got and "runOptions" not in got
     # batchId / reportDefinitionId 只对临时调用拒收,标准调用照常可带
     assert {"batchId", "reportDefinitionId"} <= set(got)
     assert [f.name for f in fields_for("standard") if f.required] == ["scenarioId"]
@@ -98,6 +100,22 @@ def test_standard_whitelist_is_derived_from_model_and_gate():
     # 不在白名单里的模型字段,每一项都有去处(不在清单里的新字段会在这里红)
     assert model - {g for g in got if not g.startswith("runOptions.")} \
         == forbidden | {"steps", "release", "schemeName", "runOptions"}
+
+
+def test_a_request_built_from_the_whitelist_is_accepted_by_the_model():
+    """照清单拼的请求体,模型要收:``runOptions.`` 后面列的内层键在 RunOptions
+    上真实存在(内层键 snake_case、extra=forbid —— 此前清单写成 ``stepTo``,
+    调用方照着拼会被 422 拒,而清单正说「其余键不开放」)。"""
+    from app.schemas._m2 import RunOptions
+
+    inner = [g.split(".", 1)[1] for g in token_face_fields()
+             if g.startswith("runOptions.")]
+    assert inner, "runOptions 应展开成对令牌开放的内层键"
+    declared = {(f.alias or n) for n, f in RunOptions.model_fields.items()}
+    assert set(inner) <= declared, f"清单里的内层键不在模型上: {set(inner) - declared}"
+    req = RunRequest.model_validate(
+        {"scenarioId": "sc-x", "runOptions": {k: 2 for k in inner}})
+    assert req.run_options.model_dump().get(inner[0]) == 2
 
 
 def test_adhoc_whitelist_is_declared_and_never_refused():
@@ -149,7 +167,7 @@ class TestPersonalToken:
         self, client, personal,
     ):
         body = {"kind": "standard", "scenarioId": personal["sid"],
-                "schemeId": personal["scheme_id"], "execConfigId": 7, "stepTo": 2,
+                "schemeId": personal["scheme_id"], "execConfigId": 7, "stepTo": 0,
                 # 场景声明的参与者要有映射才可跑:本次临时指到范围内的 maker-entry
                 "participantOverrides": _over(_TOK_MAKER)}
         r = await _check(client, personal["h"], personal["tid"], body)
@@ -157,7 +175,7 @@ class TestPersonalToken:
         out = r.json()
         assert out["example"] == {
             "scenarioId": personal["sid"], "schemeId": personal["scheme_id"],
-            "execConfigId": 7, "runOptions": {"step_to": 2},
+            "execConfigId": 7, "runOptions": {"step_to": 0},
             "participantOverrides": _over(_TOK_MAKER)}
         # 配置 7 不存在:示例照样带(所选即所是),预检报配置不可用、码同派发面
         assert out["runnable"] is False, out
@@ -226,8 +244,10 @@ class TestPersonalToken:
             assert r.status_code == 200, r.text
             out = r.json()
             assert out["runnable"] is False
-            assert [(b["code"], "401 token_revoked" in b["message"])
-                    for b in out["blocking"]] == [("token_revoked", True)]
+            # 吊销与不存在同为 401 token_invalid(认证处防探测);token_revoked 是
+            # 写面 409 的码,真实调用吃不到
+            assert [(b["code"], b["message"]) for b in out["blocking"]] == [(
+                "token_invalid", "令牌已吊销:调用会先在认证处得到 401 token_invalid")]
 
     async def test_it_is_read_only_and_gated_like_the_detail(
         self, client, personal,
@@ -263,7 +283,7 @@ async def project(client, plate_mock: PlateMock) -> dict:  # noqa: F811
     cid = await _mk_project_credential(pid)
     tid, plain = await _issue(client, h, pid, auth_ids=[cid])
     return {"h": h, "pid": pid, "sid": "sc-ccpt", "tid": tid,
-            "hb": _bearer(plain)}
+            "hb": _bearer(plain), "plain": plain}
 
 
 class TestProjectToken:
@@ -282,6 +302,29 @@ class TestProjectToken:
         assert out["allowAdhoc"] is True and out["tokenKind"] == "project"
         assert any("只在令牌所属项目的凭证池" in n for n in out["notes"])
 
+    async def test_revoked_reports_what_authenticate_really_gives(
+            self, client, project):
+        """已吊销 + 未授予的项目令牌查临时调用:结论恒为不可跑,码 = 认证处
+        真实给的那个(这里对 ``authenticate`` 对账,不写字面量),且**先于**
+        授予位的 403 —— 真实调用的闸序是 认证 401 在前,未授予的 403 轮不到。"""
+        from datetime import UTC, datetime
+        async with db_module.SessionLocal() as s:
+            tok = await s.get(AccessToken, project["tid"])
+            tok.revoked_at = datetime.now(UTC)
+            await s.commit()
+            with pytest.raises(at.TokenAuthError) as ei:
+                await at.authenticate(s, project["plain"])
+        assert (ei.value.status_code, ei.value.code) == (401, "token_invalid")
+        for body in ({"kind": "adhoc"},
+                     {"kind": "standard", "scenarioId": project["sid"]}):
+            r = await _check(client, project["h"], project["tid"], body,
+                             pid=project["pid"])
+            assert r.status_code == 200, r.text   # 不是 403 adhoc_not_granted
+            out = r.json()
+            assert out["runnable"] is False and out["precheck"] is None
+            assert [b["code"] for b in out["blocking"]] == [ei.value.code]
+            assert "已吊销" in out["blocking"][0]["message"]
+
     async def test_standard_prechecks_against_the_project_pool(
         self, client, project,
     ):
@@ -292,8 +335,8 @@ class TestProjectToken:
                          pid=project["pid"])
         assert r.status_code == 200, r.text
         out = r.json()
-        assert out["example"] == {"scenarioId": project["sid"],
-                                  "schemeId": "<schemeId>"}
+        # 已选场景、方案留默认:示例不带 schemeId(缺省字段 = 默认方案)
+        assert out["example"] == {"scenarioId": project["sid"]}
         assert out["runnable"] is True, out
         assert out["blocking"] == []
         assert out["precheck"]["projectMissingAuths"] == []   # 判的是项目池
@@ -303,6 +346,62 @@ class TestProjectToken:
                                      "schemeId": "default"}])
         assert r.status_code == 200, r.text
         assert r.json()[0]["schemeValid"] is True, r.json()[0]
+
+    async def test_example_with_the_default_scheme_submits_as_is(
+            self, client, project,
+    ):
+        """已选场景、方案留默认:示例**不带** schemeId(与发起体同一个拼法 ——
+        缺省字段 = 默认方案);把示例原样提交不再被 422 ``scheme_not_owned`` 拒
+        (评审 P2:此前示例带字面量占位符 ``<schemeId>``)。没选场景时仍给占位模板。"""
+        r = await _check(client, project["h"], project["tid"],
+                         {"kind": "standard", "scenarioId": project["sid"]},
+                         pid=project["pid"])
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["example"] == {"scenarioId": project["sid"]}, out["example"]
+        r = await client.post("/api/runs", headers=project["hb"], json=out["example"])
+        assert r.status_code in (200, 201), r.text
+        # 显式选了方案照旧带真值
+        r = await _check(client, project["h"], project["tid"],
+                         {"kind": "standard", "scenarioId": project["sid"],
+                          "schemeId": "rs-x"}, pid=project["pid"])
+        assert r.json()["example"]["schemeId"] == "rs-x"
+
+    async def test_step_to_out_of_range_is_blocked_with_the_dispatch_code(
+            self, client, project,
+    ):
+        """截断步数与派发共用一把尺(评审 P2:此前 stepTo=999 检查通过,同一份提交
+        被派发 409):越界一步 → 不可跑,码 = 派发 409 的那个;最后一步 → 放行;
+        RAW 同尺。"""
+        from app.services.scenario_store import get_row, steps_from_payload
+        async with db_module.SessionLocal() as s:
+            scen = await get_row(s, project["sid"])
+            count = len(steps_from_payload(scen.payload))
+        assert count >= 1
+        last, over = count - 1, count
+        r = await _check(client, project["h"], project["tid"],
+                         {"kind": "standard", "scenarioId": project["sid"],
+                          "stepTo": over}, pid=project["pid"])
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["runnable"] is False
+        assert [b["code"] for b in out["blocking"]] == ["step_to_out_of_range"], out
+        assert f"0..{last}" in out["blocking"][0]["message"]
+        # 同一份输入真发给派发面:同一个码
+        r = await client.post("/api/runs", headers=project["hb"], json={
+            "scenarioId": project["sid"], "runOptions": {"step_to": over}})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "step_to_out_of_range", r.text
+        # 最后一步:不因它拦
+        r = await _check(client, project["h"], project["tid"],
+                         {"kind": "standard", "scenarioId": project["sid"],
+                          "stepTo": last}, pid=project["pid"])
+        out = r.json()
+        assert out["runnable"] is True and out["blocking"] == [], out
+        r = await _check(client, project["h"], project["tid"],
+                         {"kind": "raw", "scenarioId": project["sid"],
+                          "stepTo": over}, pid=project["pid"])
+        assert [b["code"] for b in r.json()["blocking"]] == ["step_to_out_of_range"]
 
     async def test_zone_lock_reports_not_found(self, client, project):
         other = await _mk_project("cc-other", members={"cc_pt": "admin"})

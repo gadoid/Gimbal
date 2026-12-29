@@ -261,6 +261,56 @@ async def test_context_unknown_shape(client: AsyncClient) -> None:
     assert body["accounts"] == [] and body["slotMap"] == {}
 
 
+async def test_context_graph_shape_is_named(client: AsyncClient) -> None:
+    """Suite 编排执行:快照是按单元冻结的外壳(``kind=graph``、``units`` 列表,每个
+    单元一份 cases 形)—— 不是「认不出」。读面点名 shape=graph(这一面不逐单元
+    展开,各表为空),前端据实说,不出「快照形状认不出」(第五步收尾,台账 §3.189)。"""
+    w = await _world(client)
+    ex_id = await _seed(w, es.graph_snapshot([_cases(w)]))
+    r = await client.get(f"/api/executions/{ex_id}/context", headers=w["owner"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["recorded"] is True and body["shape"] == "graph"
+    assert body["accounts"] == [] and body["slotMap"] == {}
+    assert body["addresses"] == [] and body["carrySteps"] == []
+
+
+async def test_context_integration_rows_have_no_owner_so_even_holder_is_masked(
+    client: AsyncClient,
+) -> None:
+    """与生产同形的集成执行行:``integration_dispatch`` 建行时不写 ``owner_id``
+    (订阅持有人记在 ``principal_id_snapshot``)—— 「账号名只给发起人本人」在这类
+    行上对谁都不成立:持有人本人读到的也是 ``masked``。方向是过度脱敏(不出
+    账号名);要不要把持有人视同发起人,是待定的口径(台账 §3.189),这里先把现状
+    钉住 —— 上面那条集成用例的种子带 ``owner_id``,与生产不同形。"""
+    w = await _world(client)
+    li = await _account(w["owner_id"], w["env"], "li.ctx")
+    dto = {"confirmation": "c",
+           "accounts": [{"alias": "maker", "account_id": li,
+                         "credential_version": 1, "url": None,
+                         "token_type": None, "expires_in": None}],
+           "slotOverrides": {}, "aliasUrls": {}, "credProjectId": None}
+    async with db_module.SessionLocal() as s:
+        ex = await seed_execution(
+            s, project_id=w["pid"], owner_id=None, status="done",
+            source_type="integration_subscription", source_id="7",
+            principal_id_snapshot=w["owner_id"])
+        s.add(ex)
+        await s.flush()
+        s.add(ExecutionSnapshot(execution_id=ex.id, source_snapshot={},
+                                execution_context_snapshot=dto))
+        await s.commit()
+        ex_id = ex.id
+    r = await client.get(f"/api/executions/{ex_id}/context", headers=w["owner"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["shape"] == "integration"
+    assert body["accounts"] == [{"entry": "maker", "username": None,
+                                 "masked": True, "exists": True,
+                                 "system": None, "envId": None, "envLabel": None,
+                                 "isDefault": False, "loginUrl": None}]
+
+
 # ── 纯函数:按步骤排序 ────────────────────────────────────────────
 def test_carry_steps_sorted_numerically() -> None:
     """``carry.step_fields`` 的下标经 JSON 往返是字符串,字典序会把 10 排在 2 前

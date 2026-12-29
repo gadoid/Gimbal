@@ -1273,15 +1273,35 @@ def _merge_unit_overrides(
 
     ``strict``:有不属于本场景集的键 → 422 点名(发起与校验 —— 静默丢弃会
     制造「看似生效」的假象);False = 跳过(重跑失败单元回放首发时的调整:
-    Suite 此后改过,已不在的单元本身不会再跑)。"""
+    Suite 此后改过,已不在的单元本身不会再跑)。
+    一个键对上多个单元(有成员的显式 ref 撞上另一个没设 ref 的成员的
+    scenarioId —— 缺省 ref 就是 scenarioId;写入闸只比显式 ref,存量口径)
+    同样说不出是哪个单元的:strict 时 422 点名,不按「后写覆盖」静默并进
+    其中一个;回放时跳过这个键。"""
     if not overrides:
         return
-    by_ref = {u.get("ref"): u for u in (
-        *graph_spec.get("before", []), *graph_spec["units"],
-        *graph_spec.get("after", []))}
+    by_ref: dict[str, dict] = {}
+    dupes: set[str] = set()
+    for u in (*graph_spec.get("before", []), *graph_spec["units"],
+              *graph_spec.get("after", [])):
+        ref = u.get("ref")
+        if ref in by_ref:
+            dupes.add(ref)
+        else:
+            by_ref[ref] = u
     unknown = [k for k in overrides if k not in by_ref]
     if unknown and strict:
         raise _bad_override_keys(unknown)
+    ambiguous = sorted(k for k in dupes if overrides.get(k))
+    if ambiguous:
+        if strict:
+            raise HTTPException(status_code=422, detail={
+                "code": "participant_override_invalid",
+                "message": "participantOverrides 的单元键对上多个单元(有成员"
+                           "的单元别名与另一个成员的场景编号相同): "
+                           + "、".join(ambiguous),
+                "units": ambiguous})
+        overrides = {k: v for k, v in overrides.items() if k not in dupes}
     for ref, items in overrides.items():
         unit = by_ref.get(ref)
         if unit is not None and items:
@@ -2155,7 +2175,8 @@ async def rerun_failed_units(
 def _launch_overrides(ex: Execution) -> dict[str, list[ParticipantOverride]]:
     """那次编排执行留档的逐单元临时调整(``config_json.graphSpec`` 的单元
     上;第五步 5-3 起才有)→ 请求体的那一份形状(键 = 单元 ref)。没有带过
-    = 空表;留档形状不对(旧执行 / 非编排)按空表。"""
+    = 空表;留档里有任何一条形状不对 → 整份按空表(不回放一半:带一半
+    调整出发的「那一次」不是任何一次)。"""
     spec = (ex.config_json or {}).get("graphSpec") or {}
     out: dict[str, list[ParticipantOverride]] = {}
     for u in (*spec.get("before", []), *spec.get("units", []),
@@ -2166,7 +2187,7 @@ def _launch_overrides(ex: Execution) -> dict[str, list[ParticipantOverride]]:
             try:
                 items.append(ParticipantOverride.model_validate(o))
             except ValueError:
-                return out                  # 留档形状不对:不带,照常重跑
+                return {}                 # 留档形状不对:整份不带,照常重跑
         if items:
             out[u.get("ref")] = items
     return out
