@@ -105,6 +105,74 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-29 20:0x — 拉取 `41269b61` 本机三服务起服 + 原地升级(0084→0085,一步)+ Plate 重启(Plate 源码零变化;后端全量在部署前跑的;
+  Plate 端口沿用 18890;本机 Windows 开发机部署轮,非 :8188 部署契约)**
+  (Windows 开发机会话,用户指示「拉取最新实现 部署平台前后端 和Plate服务」。目标即本机三服务,共享开发机 :8188 按上面 09:1x 那轮停在
+  `3f40aa46`、库在 0085,本轮未动。**带一步迁移**:本机上一轮是 12-28 21:5x 的 `ff2eaf61`,live 库一直在 `0084_access_token_allow_adhoc` ——
+  上面 :8188 那轮升的 0085 本机没升过;代码 head = `0085_integration_consent_blocks`,按本节三步走。拉取:`git fetch` 照旧走 HTTPS 经本机代理
+  (`127.0.0.1:10808`)直拉分支 —— 显式引用规格 `refs/heads/feat/multi-system-batch0:refs/remotes/origin/feat/multi-system-batch0`(不带 `+`,
+  只能快进),远端配置没有动;`3f40aa46 → 41269b61` 快进 **12 笔、55 个文件**(新增 5、改 50、删 0),本地无独有提交、工作树干净(没有 stash)。
+  本轮带上线的范围 = §3.189 / §3.190(第五步收尾与外部评审整改:后端 `fcd87415`、前端 `e444c0c7`)、§3.191(两条口径裁决的落地 —— 删除拦截与
+  条目引用计数同口径、集成持有人看自身执行的账号名,`d8f13777`),其余是契约生成物(`78bdd695`、`b46593c0`:openapi 325 个端点不变,只改
+  描述)与文档(收敛稿与改造计划 v1.2 等)。**范围内零迁移**(两个功能提交都标「零迁移」,`alembic/versions` 无改动)。**无依赖变更**;
+  `src/gimbal_plate`、`src/gimbal-plate`、`src/gimbal` 与 `systems/`、`types/`、`plugins/` 在范围内零改动;`plate/artifacts` 远端头
+  `105b782b`(`git ls-remote`)与本地检出一致。起库:开工时三服务与 Docker Desktop 均处停止态、三个服务端口都没有监听(上一轮的服务日志
+  mtime 停在 12-29 01:56 / 02:00,六个日志先备份到仓库外 `D:\Gimbal\gimbal-tmp\deploy-20261229\prev-run-logs`);Docker Desktop 19:4x 拉起,
+  `gimbal-pg` `Exited (255)` 手动 `docker start`(19:50:11,宿主 15432),`pg_isready` 26 秒通过。**端口**:8000 / 18890 / 15432 都在排除段外,
+  5173 是单口管理排除(vite 照常监听,与前几轮同)。**部署前只读核对**(会话级 `default_transaction_read_only = on`,写入试探被 PG 以 25006
+  拒绝之后才查):live `alembic_version` = `0084_access_token_allow_adhoc`;public 55 表,逐表行数与 12-28 22:19 冒烟后的快照完全相同;
+  执行记录 2 行全 `done`(在途 0);`execution_jobs` 2 行全 `done`(排队 / 运行中 0);`integration_subscriptions` 0 行、37 列、尚无 0085 的三列
+  (0085 在本机影响 0 行);`access_tokens` 0 行、`exec_configs` 1 行、`composer_run_schemes` 80 行、项目 23;非 public schema 0。**部署前门槛**
+  (全部在拉取后的干净树 `41269b61` 上、部署之前跑):后端契约三道全绿(`gen_api_contract.py check`、`gen_frontend_contract.py --check`、
+  `check_api_doc.py`;快照 325 个端点)+ ruff 基线门 **2807 持平**(ruff 0.17.0,525 个文件)+ 迁移漂移门(`check_migration_drift.py`:0079 快照 →
+  head 0085 走增量路径,临时库建 → 升 → 比对 → 删;本机无 psql,垫片把 `-f` 快照经 stdin 喂给容器内 psql)**差异 0 项、白名单 0 项、拦截 0 项**;
+  前端 vue-tsc 0 / eslint 0 / vitest 全量 **313 文件 3830 通过 / 1 跳过**(61 秒,node v22.16.0,与 §3.191 入库段的数字逐数相同);后端全量 ——
+  一次性库 `gimbal_dep_20261229`(建 → 跑 → 删,不碰开发库;`DATABASE_URL` 与 `TEST_DATABASE_URL` 都显式指到一次性库,起跑前用 `Settings()`
+  自证解析出的库名):`test_migrations.py` 串行(`-n0`)**25 通过**(30.7 秒)+ 其余并行 `-n auto` **4800 通过 / 3 跳过 / 0 败**(282.3 秒;前端
+  门槛排在它后面跑,没有两套并行)。3 条跳过带 `-rs` 核实:两条是 `test_run_injectable_wire.py` 模块级「需要真 gimbal CLI」,一条是
+  `test_scenario_import_roundtrip_local.py`「真实 plate 不可达」(门槛时 Plate 还没起);Plate 起来后用一次性库单独补跑 **1 通过**(2.9 秒),
+  并行段合计 **4801 通过 / 2 跳过**,同样与 §3.191 的基线逐数相同。全量前后 live 库 55 张表逐表相同、一次性库已删、漂移门的临时库也已删
+  (库里只剩 `gimbal` / `gimbal_test` / `postgres`)。**备份**:`pg_dump -Fc` → backend 目录 `app-pg-20261229-200228-pre0085.dump`
+  (338,921 字节,容器内外 sha256 一致 `b64445c6…`;`pg_restore --list` **55 TABLE DATA 与 live 55 表按名对账无缺**)。后端本来就停着(三步的
+  第一步已成立),升级前末次再核排队 / 在途 = 0、无其他连接;`alembic current` = `0084`、`heads` = `0085`、`Settings()` 解析到 `gimbal` 之后才升:
+  `alembic upgrade head` 一步 0084 → 0085(20:03:03 → 20:03:04;按 alembic 自己的退出码判,0)。终态核对(只读 SQL,12 项全对):
+  `alembic_version` = `0085_integration_consent_blocks`;public 仍 55 表;`integration_subscriptions` 37 → 40 列,三列追加在 `exec_config_revision`
+  之后 —— `consent_blocks` jsonb / `holder_prev_id` integer / `holder_moved_at` timestamptz,都可空、无默认;行数 0、回填痕迹 0;该表的约束 4 /
+  索引 4 / 触发器 0 迁移前后逐行相同;`access_tokens.allow_adhoc` 仍在;逐表行数与升级前相比只差版本号一处。起服:20:03:49 用
+  `restart-services.ps1`(`-ExecutionPolicy Bypass`,输出重定向到文件)起服,8 秒后三个端口 LISTENING(Plate pid 26252 / 后端 10544 / vite 21740;
+  20:07 复核仍是这三个 pid)。冒烟:后端单进程不带 `--reload`(venv 启动器 24012 → 服务进程 10544),`Application startup complete`,启动与
+  冒烟全程 0 ERROR / 0 WARNING / 0 Traceback;访问日志 7 行 = 4 条 200 + 3 条 401,全是本轮自己的探活;`/api/health` 200(`{"status":"ok"}`),
+  未登录 `GET /api/auth/me` / `GET /api/admin/authz/reference` 401 在位;live `/openapi.json` **255 路径 / 325 个方法 / 308 个 schema**,与契约快照
+  `openapi.json` **full JSON 逐项相等**(上轮本机 252 / 322 / 299;与 :8188 那轮的 255 / 325 / 308 相同 —— 本轮范围只改描述,契约生成物同步重生);
+  Plate `127.0.0.1:18890` 启动无告警,`/healthz` 200(`m2_pool` pooled、commit `105b782b`;`git_head` 实时读仓库 = `41269b61`),`plate-err.log`
+  只有 4 行启动信息;前端 vite v6.4.6(ready 359 ms),`/` / `/login` / `/admin/authz` / `/runner` 200,代理下 `/api/health` 200、`/api/auth/me` 401、
+  `/plate/healthz` 200,`vite-err.log` 0 字节。后端到 Plate 的调用链:同前几轮,一次性进程里用后端自己的 `plate_client` 只读核对 ——
+  `settings.PLATE_BASE_URL = http://127.0.0.1:18890`,`catalog_service_rows` 3 行(fin-service 23 / jira 2 / platform-service 151),
+  `plate_endpoints_light` 176 条。两个只读审计脚本在迁移之后用新代码各跑一遍:`audit_cross_env_subscriptions` 订阅 0、跨环境 0;
+  `audit_stale_exec_config_bindings` 执行配置 1 行,失效绑定 / 参与者失效 / 服务名重复均 0。另做两项核对:①从入口爬 dev server 模块图,706 个
+  唯一 URL(自有 682:`.vue` 293、`.ts` 189、`.css` 10、字体 2;预打包依赖 18;vite client 2),非 200 为 0、`.ts` / `.vue` 全部
+  `text/javascript`;本轮拉下来的 15 个前端源文件(不含用例)14 个在图内,不在的 1 个是 `api/generated/errorCodes.ts`(纯生成物,编译期擦除);
+  ②真实浏览器(ZCode 内置,1280×720)打开 `/login`:标题 Proof,登录卡完整渲染,167 个资源,0 错误 / 0 告警,无 vite 报错浮层;挂上 error /
+  unhandledrejection / console.error / console.warn 监听后点「立即注册」站内跳到 `/register`,注册页完整渲染(含密码强度条与四条规则),172 个
+  资源,0 错误 / 0 告警;从 `/` 进来被未登录闸门带到 `/login?redirect=/home`。冒烟之后复核 live 库 55 张表,版本仍 0085、逐表行数与升级后相同、
+  在途 0、排队 0、非 public schema 0。**过程里的一个坑,如实记**:从 `/` 进来验闸门时第一遍只等了 3 秒就取 URL,读到的还是 `/`(入口路由首次
+  访问要拉一大片模块,闸门在应用启动、`/api/auth/me` 回 401 之后才跳),把标签页关早了;重开一遍改成轮询 URL,约 1 秒后就到了
+  `/login?redirect=/home`。**没跑 / 没做**:登录后的页面没有在浏览器里走(没有测试账号,不往库里建数据)—— 本轮带上线的界面改动(§3.189 / §3.190
+  的订阅弹窗与集成详情序号守卫、场景集预检、服务管理抽屉 R1 / R7 / R10 / R2、条目缓存写后回刷、执行列表提示、重跑弹窗,§3.191 的删除拦截
+  文案与侧板说明)只有 vitest、vue-tsc 与模块图的覆盖;T01～T03 等真实浏览器走查仍未做。这一轮的日志、脚本与快照都在仓库外
+  `D:\Gimbal\gimbal-tmp\deploy-20261229`,等指示删留。**未提交**:本记录留在工作树,等用户指示。共享开发机 :8188 停在 `3f40aa46`(库在 0085),
+  落后 12 笔(到 `41269b61`:零迁移、零依赖变更,部署前同样要在拉取后的干净树上重跑后端全量、前端重新构建;片 C 前提:排队中的任务须为 0)。
+  回滚:起服校验是严格相等(`current == head`),库比代码新同样拒绝启动(报的仍是 `pg_schema_behind`)—— 所以退代码必须同步降库:退到
+  `3f40aa46`(只退 §3.189～§3.191,都是零迁移)**不用降库**,`git checkout` + 重跑 `restart-services.ps1` 即可;退到 `ff2eaf61`(上一轮本机起服的
+  版本)先 `alembic downgrade 0084_access_token_allow_adhoc`,降完再 `git checkout` + 重跑 `restart-services.ps1`;或者用上面的 dump 重放(§5)。
+  **12-30 00:0x 补记(会话续作,台账 §3.195)**:12-29 23:44:36 Docker Desktop 的引擎与本机三服务一并不在了(机器未重启;与这一轮开工时
+  「三服务与 Docker Desktop 均处停止态」是同一种现象,原因都没有查明)—— 当时在跑 S05 后端全量,两段结论在那之前已落盘,只有脚本末尾的
+  「删一次性库」没跑完。处置:`docker desktop start`(00:03)→ `docker start gimbal-pg`(00:05;PostgreSQL 自动做完崩溃恢复,00:06:40
+  `ready to accept connections`)→ 活库只读核对(迁移头 0085;users 20 / exec_configs 1 / composer_run_schemes 80)→ 删一次性库
+  `gimbal_dep_20261229`(00:06:52)→ `restart-services.ps1`(00:07:40;6 秒内 8000 / 18890 / 5173 监听,`/api/health` / `/plate/healthz` /
+  vite `/` 与代理 `/api/health` 都 200,三份错误日志 0 条)。**本机后端现在跑的是工作树**(含 §3.193 / §3.194 / §3.195 的未提交改动),
+  不再是这一轮记录里的 `41269b61` 那一份。
+
 - **2026-12-29 09:1x — 拉取 `3f40aa46` 原地升级(0083→0085,两步)+ 换包(Plate 未动:Plate 源码零变化;后端全量在部署前跑的)**
   (共享开发机 `test-dev-server` / :8188,用户指示「远端拉取最新代码 重新部署平台前后端」。部署树 `/root/gimbal` 工作树干净、本地头 `ff2eaf61`,
   `git pull --ff-only` 快进 **10 笔、72 个文件**(新增 26、改 46、删 0)到远端头 `3f40aa46`,本地无独有提交。线上后端是 12-28 09:24 从 `6b443a13`
