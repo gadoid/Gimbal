@@ -15,7 +15,7 @@
   serviceBindings.authAlias 不读。
 * 列表计数(2026-12-29 外部评审「引用计数」)= 会取到条目的场景数,模板 /
   scheme / config / service 都算、快照不进,与点开的侧板同口径;删除拦截
-  仍只认本人场景的 template(BLOCKING_KINDS)。指纹缓存覆盖扫描读到的
+  同口径(只看本人场景;2026-12-29 用户裁决「对齐」)。指纹缓存覆盖扫描读到的
   每一张表(场景 / 条目 / 方案 / 执行配置 / 组合)。
 """
 from __future__ import annotations
@@ -337,7 +337,7 @@ async def test_references_cover_scheme_binding_and_exec_config(client):
     项目默认行按作用域报本项目全部场景,其余配置只在被方案固定时报(显式
     选用发生在运行时,静态扫不到)。此前只扫模板与快照:场景经参与者映射
     用这个条目、实际预检通过,反查却是零引用,换账户弹窗的影响范围漏报。
-    列表计数与侧板同口径;删除拦截仍只认 template。"""
+    列表计数与侧板同口径;删除拦截同口径。"""
     from app.models.exec_config import ExecConfig
 
     from tests.helpers import scenario_project_id
@@ -406,10 +406,43 @@ async def test_references_cover_scheme_binding_and_exec_config(client):
     # 项目默认行作用域内的本人场景 sc-own-sch / sc-own-snap / sc-clean = 8
     items = (await client.get("/api/auths", headers=own)).json()["items"]
     assert next(a for a in items if a["id"] == aid)["scenarioRefCount"] == 8
-    # 删除拦截不随计数放宽:仍只认本人场景的模板引用
+    # 删除拦截与计数同口径:本人场景里取到它的 6 个(他人空间的两条不在阻断集)
     r = await client.delete(f"/api/auths/{aid}", headers=own)
     assert r.status_code == 409, r.text
-    assert r.json()["detail"]["ownScenarioIds"] == ["sc-own-tpl"]
+    assert sorted(r.json()["detail"]["ownScenarioIds"]) == [
+        "sc-clean", "sc-own-cfg", "sc-own-sch", "sc-own-sch2", "sc-own-snap",
+        "sc-own-tpl"]
+
+
+async def test_delete_blocked_by_own_runtime_refs_not_only_templates(client):
+    """删除拦截与列表计数同口径(2026-12-29 用户裁决「对齐」):本人场景经方案
+    绑定 / 执行配置 / 服务键取到这个账户装载的条目,删除同样 409 —— 下次运行
+    一样取不到账户;他人场景(名字引用按执行者各自的池解析)与快照照旧不拦。"""
+    from tests.helpers import scenario_project_id
+
+    own, _admin = await _setup(client)
+    aid = await _own_account_id(client, own)
+    own_id = await _uid("own_user")
+    other_id = await _uid("other_user")
+    async with db_module.SessionLocal() as s:
+        for sid, owner, oid in (("sc-own-scheme", "own_user", own_id),
+                                ("sc-other-scheme", "other_user", other_id)):
+            await scenario_store.create(
+                s, ScenarioDraft.model_validate(make_draft(
+                    sid, steps=[_tpl_step("fin.order.get", "static")],
+                    name=sid)),
+                owner=owner, owner_id=oid)
+            s.add(ComposerRunScheme(
+                scheme_id=f"rs-{sid}", scenario_id=sid, name="方案二",
+                project_id=await scenario_project_id(s, sid), is_default=False,
+                payload={"serviceBindings": {"fin-service": {"alias": ALIAS}}}))
+        await s.commit()
+    r = await client.delete(f"/api/auths/{aid}", headers=own)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    # 模板引用的本人场景 + 方案绑定取到它的本人场景;他人那条不在阻断集
+    assert sorted(detail["ownScenarioIds"]) == ["sc-own-scheme", "sc-own-tpl"]
+    assert "方案绑定" in detail["message"]
 
 
 async def test_references_cover_scheme_account_combo(client):
@@ -455,7 +488,7 @@ async def test_references_cover_service_key_default_hit(client):
     """步骤按服务键直接取用同名身份条目(2026-12-26 第三轮评审 P2-01):模板
     里没有任何 ${auth.*},运行时却会注入这个条目(exec_auth_aliases = 模板
     扫描 ∪ 步骤服务键的默认命中)—— 此前反查是零引用,条目改指到不存在的
-    账户后预检即失败。kind 记 service,列表计数也算它;删除拦截仍只认模板。"""
+    账户后预检即失败。kind 记 service,列表计数与删除拦截都算它。"""
     from app.models.environment import Environment
 
     own, _admin = await _setup(client)

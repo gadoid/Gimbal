@@ -275,40 +275,62 @@ async def test_context_graph_shape_is_named(client: AsyncClient) -> None:
     assert body["addresses"] == [] and body["carrySteps"] == []
 
 
-async def test_context_integration_rows_have_no_owner_so_even_holder_is_masked(
+async def test_context_integration_rows_show_names_to_dispatch_principal(
     client: AsyncClient,
 ) -> None:
     """与生产同形的集成执行行:``integration_dispatch`` 建行时不写 ``owner_id``
-    (订阅持有人记在 ``principal_id_snapshot``)—— 「账号名只给发起人本人」在这类
-    行上对谁都不成立:持有人本人读到的也是 ``masked``。方向是过度脱敏(不出
-    账号名);要不要把持有人视同发起人,是待定的口径(台账 §3.189),这里先把现状
-    钉住 —— 上面那条集成用例的种子带 ``owner_id``,与生产不同形。"""
+    (订阅持有人记在 ``principal_id_snapshot``)。2026-12-29 用户裁决:持有人能看
+    自身执行的账号名 —— 「发起人本人」在这类行上按**派发时的主体**认;别的读者
+    仍是 ``masked``;换绑后的新持有人看换绑前派发的执行也 ``masked``(那不是以其
+    为主体派发的)。只改读面的脱敏判定,不动读权与任何能力位(上面那条集成用例
+    的种子带 ``owner_id``,与生产不同形)。"""
     w = await _world(client)
+    reader_id = await _uid(_READER)
     li = await _account(w["owner_id"], w["env"], "li.ctx")
     dto = {"confirmation": "c",
            "accounts": [{"alias": "maker", "account_id": li,
                          "credential_version": 1, "url": None,
                          "token_type": None, "expires_in": None}],
            "slotOverrides": {}, "aliasUrls": {}, "credProjectId": None}
-    async with db_module.SessionLocal() as s:
-        ex = await seed_execution(
-            s, project_id=w["pid"], owner_id=None, status="done",
-            source_type="integration_subscription", source_id="7",
-            principal_id_snapshot=w["owner_id"])
-        s.add(ex)
-        await s.flush()
-        s.add(ExecutionSnapshot(execution_id=ex.id, source_snapshot={},
-                                execution_context_snapshot=dto))
-        await s.commit()
-        ex_id = ex.id
-    r = await client.get(f"/api/executions/{ex_id}/context", headers=w["owner"])
+
+    async def seed(principal: int, source_id: str) -> int:
+        async with db_module.SessionLocal() as s:
+            ex = await seed_execution(
+                s, project_id=w["pid"], owner_id=None, status="done",
+                source_type="integration_subscription", source_id=source_id,
+                principal_id_snapshot=principal)
+            s.add(ex)
+            await s.flush()
+            s.add(ExecutionSnapshot(execution_id=ex.id, source_snapshot={},
+                                    execution_context_snapshot=dto))
+            await s.commit()
+            return ex.id
+
+    mine = await seed(w["owner_id"], "7")      # 以持有人为主体派发
+    theirs = await seed(reader_id, "8")        # 换绑前以另一位为主体派发
+
+    def account(body: dict) -> dict:
+        assert body["shape"] == "integration", body
+        return body["accounts"][0]
+
+    r = await client.get(f"/api/executions/{mine}/context", headers=w["owner"])
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["shape"] == "integration"
-    assert body["accounts"] == [{"entry": "maker", "username": None,
-                                 "masked": True, "exists": True,
+    assert account(r.json()) == {"entry": "maker", "username": "li.ctx",
+                                 "masked": False, "exists": True,
                                  "system": None, "envId": None, "envLabel": None,
-                                 "isDefault": False, "loginUrl": None}]
+                                 "isDefault": False, "loginUrl": None}
+    # 同项目的别的成员:照旧隐去
+    r = await client.get(f"/api/executions/{mine}/context", headers=w["reader"])
+    assert r.status_code == 200, r.text
+    assert account(r.json())["masked"] is True
+    assert account(r.json())["username"] is None
+    # 换绑前以另一位为主体派发的执行:当时的主体看得见,现在的持有人看不见
+    r = await client.get(f"/api/executions/{theirs}/context", headers=w["reader"])
+    assert r.status_code == 200, r.text
+    assert account(r.json())["username"] == "li.ctx"
+    r = await client.get(f"/api/executions/{theirs}/context", headers=w["owner"])
+    assert r.status_code == 200, r.text
+    assert account(r.json())["masked"] is True
 
 
 # ── 纯函数:按步骤排序 ────────────────────────────────────────────

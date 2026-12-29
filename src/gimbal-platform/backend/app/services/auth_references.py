@@ -44,15 +44,13 @@ KIND_CONFIG = "config"
 #           P2-01)。
 KIND_SERVICE = "service"
 
-# 列表行的「N 场景」计数口径(2026-12-29 外部评审「引用计数」):与点开的
-# 侧板同一个「场景会取到这个条目」—— 模板 / 方案绑定 / 执行配置 / 服务键
-# 四类运行依赖都算;只有快照不进(卫生信号,不是依赖;侧板里照旧按 kind 列)。
-# 此前只数模板:条目被方案绑定取用,列表却写「未被引用」,与同页的侧板矛盾。
+# 「场景会取到这个条目」的口径:模板 / 方案绑定 / 执行配置 / 服务键四类运行
+# 依赖都算;只有快照不进(卫生信号,不是依赖;侧板里照旧按 kind 列)。列表行的
+# 「N 场景」计数与删除拦截共用它(2026-12-29 用户裁决「对齐」)—— 此前计数只数
+# 模板(条目被方案绑定取用,列表却写「未被引用」,与同页的侧板矛盾),拦截也只
+# 看模板(经方案绑定 / 执行配置取到这个账户的场景,删了账户照样取不到)。
 COUNTED_KINDS = frozenset({
     KIND_TEMPLATE, KIND_SCHEME, KIND_CONFIG, KIND_SERVICE})
-# 删除拦截另有一道更窄的口径:只看本人场景的模板引用(§1.4.3 / §1.5 拍板,
-# 不随计数放宽 —— 那是「删了谁会当场失效」的另一个问题)。
-BLOCKING_KINDS = frozenset({KIND_TEMPLATE})
 
 
 @dataclass
@@ -74,8 +72,8 @@ async def _scan_scenario_refs(db: AsyncSession) -> dict[str, list[ScenarioRef]]:
     # 模板之外另有三处会取到一个条目 —— 方案绑定、执行配置的换用 / 参与者
     # 映射(2026-12-26 评审 P2-01:此前只扫模板与快照,场景经参与者映射用
     # 这个条目、预检通过,反查却是零引用,换账户弹窗的影响范围漏报)——
-    # 由 _add_resolution_refs 并进同一次结果。列表计数(COUNTED_KINDS)与
-    # 侧板同口径(2026-12-29 起);删除拦截仍只认模板引用(BLOCKING_KINDS)。
+    # 由 _add_resolution_refs 并进同一次结果。列表计数与删除拦截同口径
+    # (COUNTED_KINDS,2026-12-29 起):都是「场景会取到这个条目」。
     scenarios = (await db.execute(select(ComposerScenario))).scalars().all()
 
     by_alias: dict[str, list[ScenarioRef]] = {}
@@ -411,15 +409,16 @@ async def alias_references(
 async def blocking_refs(
     db: AsyncSession, *, user, account: AuthAccount,
 ) -> list[str]:
-    """删除拦截(窄口径):ref 该账户的条目被本人场景 template 引用 —
-    删除会让这些场景下次运行真正失效。快照/他人场景不阻断。"""
+    """删除拦截:ref 该账户的条目被本人场景取到(模板 / 方案绑定 / 执行配置 /
+    服务键,与列表计数同口径)—— 删除会让这些场景下次运行取不到账户。快照 /
+    他人场景不阻断(名字引用按执行者各自的池解析)。"""
     by_alias = await _scan_scenario_refs(db)
     idents = await identities_for_account(db, account)
     blocking: set[str] = set()
     for ident in idents:
         blocking.update(
             r.scenario_id for r in by_alias.get(ident.alias_name, [])
-            if r.owner_id == user.id and (r.kinds & BLOCKING_KINDS))
+            if r.owner_id == user.id and (r.kinds & COUNTED_KINDS))
     return sorted(blocking)
 
 

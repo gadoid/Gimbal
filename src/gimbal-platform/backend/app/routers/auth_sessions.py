@@ -521,8 +521,9 @@ async def delete_auth(
                 "message": (
                     f"账户 {a.username!r} 被身份条目 "
                     f"({'、'.join(i.alias_name for i in idents) or '—'}) "
-                    f"引用,而条目又被 {len(blocking)} 个本人场景引用"
-                    "(模板),删除会让这些场景下次运行失效;"
+                    f"引用,而条目又被 {len(blocking)} 个本人场景取到"
+                    "(模板 / 方案绑定 / 执行配置 / 服务键),删除会让这些场景"
+                    "下次运行取不到账户;"
                     "请先在场景中移除引用后再删除"
                 ),
                 "ownScenarioIds": blocking,

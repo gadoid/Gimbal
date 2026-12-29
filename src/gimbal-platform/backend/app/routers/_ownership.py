@@ -191,6 +191,20 @@ def is_row_owner(user: Any, row: Any) -> bool:
     return is_row_owner_id(getattr(user, "id", None), row)
 
 
+def is_dispatch_principal_id(user_id: Any, row: Any) -> bool:
+    """:func:`is_row_owner_id` 的发起主体形态 —— 「这一行当初是不是以本人为主体
+    派发的」(``principal_id_snapshot``:用户发起写本人、订阅调度写当时的持有人、
+    令牌发起写令牌的问责主体;一经写入不可改)。没有行属主的行(集成订阅建的
+    执行 ``owner_id`` 为空)靠它在读面上认「发起人本人」(2026-12-29 用户裁决:
+    持有人能看自身执行的账号名);只用于读面脱敏判定,不改变读权与任何能力位。"""
+    return user_id is not None and user_id == getattr(
+        row, "principal_id_snapshot", None)
+
+
+def is_dispatch_principal(user: Any, row: Any) -> bool:
+    return is_dispatch_principal_id(getattr(user, "id", None), row)
+
+
 def holder_matches(holder_id: Any, user_id: Any) -> bool:
     """:func:`is_row_owner_id` 的持有人形态 —— 「这一行的持有人是不是本人」的
     单点。订阅行这类以 holder_id 记持有人的对象,行事实(行能力位的跨行装载、

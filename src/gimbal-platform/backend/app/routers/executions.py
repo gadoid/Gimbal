@@ -528,14 +528,14 @@ async def get_execution_context(
 ) -> ExecutionContextOut:
     """执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、
     行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人
-    本人(执行记录的属主;别人看是 ``masked``),不出账户 id 与凭证版本;旧行
-    没有快照 = ``recorded`` 假,不拿现值补历史。Suite 编排执行的快照按单元
-    冻结,这里只点名 ``shape=graph``、不逐单元展开。集成执行建行时不记属主,
-    这类行对谁都是 ``masked``(订阅持有人本人也是)。"""
+    本人 —— 执行记录的属主,或没记属主的行上派发时的主体(集成执行记当时的
+    订阅持有人);别人看是 ``masked``。不出账户 id 与凭证版本;旧行没有快照 =
+    ``recorded`` 假,不拿现值补历史。Suite 编排执行的快照按单元冻结,这里只点名
+    ``shape=graph``、不逐单元展开。"""
     from ..models.auth_account import AuthAccount
     from ..models.environment import Environment
     from ..services import execution_context_read as ecr
-    from ._ownership import is_row_owner
+    from ._ownership import is_dispatch_principal, is_row_owner
 
     data = await execution_store.context_snapshot_of(session, ex.id)
     acc_ids = ecr.referenced_account_ids(data)
@@ -550,9 +550,11 @@ async def get_execution_context(
         env_names = {int(eid): name for eid, name in (
             await session.execute(select(Environment.id, Environment.name)
                                   .where(Environment.id.in_(env_ids)))).all()}
-    # 账号名只给发起人本人:属主判定走 _ownership.is_row_owner 这一口(grep 守卫)
+    # 账号名只给发起人本人:属主判定走 _ownership.is_row_owner 这一口(grep 守卫);
+    # 没记属主的行(集成执行)按派发时的主体认(同一处的发起主体形态)
     out = ecr.project_context(
-        data, mask_usernames=not is_row_owner(user, ex),
+        data, mask_usernames=not (is_row_owner(user, ex)
+                                  or is_dispatch_principal(user, ex)),
         account_rows=account_rows, env_names=env_names)
     return ExecutionContextOut(**out)
 
