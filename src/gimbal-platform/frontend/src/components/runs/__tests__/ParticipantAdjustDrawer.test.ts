@@ -153,7 +153,7 @@ describe('ParticipantAdjustDrawer · 候选与「仅本次使用」', () => {
     await mountDrawer()
     const row = q('[data-testid="pad-cand"][data-alias="qa-maker-2"]') as HTMLElement
     expect(row.textContent).toContain('未配登录口')
-    expect(q('[data-testid="pad-link-faces"]')?.getAttribute('href')).toBe('/service-admin/pay-service?tab=faces')
+    expect(q('[data-testid="pad-link-faces"]')?.getAttribute('href')).toBe('/service-admin/pay-service?tab=faces&target=service')
     expect(q('[data-testid="pad-cand"][data-alias="qa-maker"] [data-testid="pad-link-faces"]')).toBeNull()
   })
 
@@ -224,6 +224,8 @@ describe('ParticipantAdjustDrawer · 没有可用候选时指路', () => {
     const u = entryHrefParams()
     expect(u.get('tab')).toBe('faces')
     expect(u.get('create')).toBe('1')
+    // 目标是服务的注册表:同名基础服务也按服务模式解析(S04 R8)
+    expect(u.get('target')).toBe('service')
     expect(u.get('display')).toBe('制单人')
     // 池里有两个账户:一手不猜,ref 用户名 / 环境留给登记的人选
     expect(u.get('refUser')).toBeNull()

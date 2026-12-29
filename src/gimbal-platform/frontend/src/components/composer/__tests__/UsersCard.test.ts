@@ -176,7 +176,7 @@ describe('UsersCard — 实例 → 身份 → 凭证映射(紧凑行)', () => {
     // 显式维护入口 = 该服务在服务注册里的身份条目注册表;新标签页打开,草稿不丢
     const link = w.find(`[data-testid="uc-cred-maintain-${FIN_ROW}-0"]`)
     expect(link.exists()).toBe(true)
-    expect(link.attributes('href')).toBe('/service-admin/fin?tab=faces')
+    expect(link.attributes('href')).toBe('/service-admin/fin?tab=faces&target=service')
     expect(link.attributes('target')).toBe('_blank')
     // 卡头说明:调用身份全局共享,改绑不在这里做
     expect(w.find('[data-testid="uc-rebind-note"]').text()).toContain('全局共享')

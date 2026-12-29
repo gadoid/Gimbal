@@ -636,7 +636,7 @@ function maintainable(inst: ScopedServiceInstanceView, row: MapRow): boolean {
 
 /** 显式维护入口:该服务在服务注册里的身份条目注册表(账户引用在那里编辑) */
 function maintainHref(inst: ScopedServiceInstanceView): string {
-  return `/service-admin/${encodeURIComponent(inst.service)}?tab=faces`
+  return `/service-admin/${encodeURIComponent(inst.service)}?tab=faces&target=service`
 }
 
 /** 到别处改绑后回来:重拉身份注册表(父级)与凭证池(本卡) */

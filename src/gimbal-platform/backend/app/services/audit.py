@@ -86,6 +86,13 @@ AUDIT_ACTIONS = (
     # 此处只记治理面动作)──────────────────────────────
     "scheme.repair.rebind_combo",
     "scheme.repair.confirm_no_combo",
+    # ── 改造计划 S00 旧写入观测(台账 §3.193):方案 建 / 改 / 删每次成功写入
+    # 一行,严格同事务(不走 record 的 best-effort);detail.source 区分 旧创建 /
+    # 整稿 PUT / 修复命令 / 导入复制(S10 的新编辑命令记 edit),detail.before /
+    # after 是三个绑定标记(hasPin / hasCombo / hasBindings)──────
+    "scheme.create",
+    "scheme.update",
+    "scheme.delete",
     # ── UPC §13.1 生命周期与默认空间(治理面;含 publicize/transfer
     # 等既有项目治理动作沿用 project.* 前缀口径)─────────────────────
     "project.archived",             # 归档(active → archived,§13.1)

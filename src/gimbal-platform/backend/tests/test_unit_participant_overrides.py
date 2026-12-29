@@ -31,6 +31,7 @@ import pytest
 import sqlalchemy as sa
 from app.core import db as db_module
 from app.models.execution import Execution
+from app.models.suite import Suite, SuiteMember
 
 from tests.helpers import wait_until as _wait
 from tests.test_exec_config_chain import _last_cfg
@@ -365,8 +366,9 @@ async def test_an_ambiguous_unit_key_is_refused_not_guessed(
     client, plate_mock: PlateMock, face: str,  # noqa: F811
 ):
     """成员 B 的显式 ref 撞上成员 A 的 scenarioId(A 不设 ref,缺省 ref 就是
-    scenarioId;写入闸只比显式 ref —— 存量口径,存得进来)。按这个键给的调整
-    对上两个单元:422 点名,不按「后写覆盖」静默并进其中一个。"""
+    scenarioId)。按这个键给的调整对上两个单元:422 点名,不按「后写覆盖」
+    静默并进其中一个。写入闸自台账 §3.192 起按生效别名判唯一,撞名在写入面
+    就被拒 —— 发起面守的是闸收紧之前存下的存量,这里直接写库模拟。"""
     h, _uid, sid_a, _scheme_id = await _pair(
         client, "upo_amb", "sc-upo-amb-a", extra=(OTHER,))
     r = await client.post("/api/scenarios", headers=h, json=_draft("sc-upo-amb-b"))
@@ -375,11 +377,23 @@ async def test_an_ambiguous_unit_key_is_refused_not_guessed(
     r = await client.post("/api/suites", headers=h,
                           json={"name": "撞名", "description": ""})
     suite_id = r.json()["suiteId"]
-    r = await client.put(f"/api/suites/{suite_id}/composition", headers=h, json={
+    composition = {
         "rev": 0, "mode": "chain",
         "members": [{"scenarioId": sid_a}, {"scenarioId": sid_b}],
-        "modeConfig": {"units": {sid_b: {"ref": sid_a}}}})
-    assert r.status_code == 200, r.text          # 写入闸只比显式 ref(存量口径)
+        "modeConfig": {"units": {sid_b: {"ref": sid_a}}}}
+    r = await client.put(f"/api/suites/{suite_id}/composition", headers=h,
+                         json=composition)
+    assert r.status_code == 422, r.text          # 写入面就拒(台账 §3.192)
+    assert r.json()["detail"]["code"] == "duplicate_ref"
+    async with db_module.SessionLocal() as s:
+        suite = await s.get(Suite, suite_id)
+        suite.mode = "chain"
+        suite.mode_config = composition["modeConfig"]
+        for i, sid in enumerate((sid_a, sid_b)):
+            s.add(SuiteMember(suite_id=suite_id, scenario_id=sid,
+                              project_id=suite.project_id, sort=i))
+        suite.rev += 1
+        await s.commit()
     r = await client.post(f"/api/suites/{suite_id}/{face}", headers=h,
                           json={"participantOverrides": {sid_a: [_over(OTHER)]}})
     assert r.status_code == 422, r.text

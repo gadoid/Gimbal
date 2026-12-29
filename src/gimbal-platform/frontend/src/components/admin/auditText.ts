@@ -65,6 +65,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'account_combo.delete': '删除账户组合',
   'scheme.repair.rebind_combo': '方案修复:重绑组合',
   'scheme.repair.confirm_no_combo': '方案修复:确认无组合',
+  // 改造计划 S00 旧写入观测(台账 §3.193):方案 建 / 改 / 删每次成功写入一行,
+  // 严格同事务;来源与三个绑定标记的前后值在详情里
+  'scheme.create': '新建运行方案',
+  'scheme.update': '修改运行方案',
+  'scheme.delete': '删除运行方案',
   // UPC §13.1 项目生命周期
   'project.archived': '归档项目',
   'project.restored': '恢复项目',
@@ -316,6 +321,20 @@ function show(v: unknown): string {
 
 const ref: Show = (v) => (v == null ? '（未设）' : `#${String(v)}`)
 
+/** 运行方案写入观测(改造计划 S00)的来源接口与三个绑定标记的中文名。 */
+const SCHEME_WRITE_SOURCE_LABELS: Record<string, string> = {
+  create: '旧创建接口', legacy_put: '整稿保存', edit: '新编辑命令', delete: '删除',
+  repair: '修复命令', import_copy: '导入复制',
+}
+const SCHEME_WRITE_FLAG_LABELS: Record<string, string> = {
+  hasPin: '固定执行配置', hasCombo: '直绑组合', hasBindings: '服务绑定',
+}
+function flagRow(v: unknown): Record<string, boolean> | null {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, boolean>) : null
+}
+const have = (v: unknown): string => (v ? '有' : '无')
+
 /** 名称这类带引号的「前 → 后」;没有前值时只说改成了什么。 */
 function renamed(from: unknown, to: unknown): string {
   return from === undefined ? `改为「${show(to)}」` : `「${show(from)}」→「${show(to)}」`
@@ -549,6 +568,23 @@ export function describeAuditDetail(row: AuditLogRow): string {
         return `${CREDENTIAL_FIELD_LABELS[field] ?? field} ${changed(before[field], after[field])}`
       })
       return `修改项目${who}：${parts.join('；') || '—'}`
+    }
+    // ── 运行方案写入观测(改造计划 S00;台账 §3.193):来源 + 三个绑定标记的前后值 ──
+    case 'scheme.create':
+    case 'scheme.update':
+    case 'scheme.delete': {
+      const source = SCHEME_WRITE_SOURCE_LABELS[s(d.source)] ?? (s(d.source) || '未知来源')
+      const b = flagRow(d.before)
+      const a = flagRow(d.after)
+      const parts = (['hasPin', 'hasCombo', 'hasBindings'] as const).map((k) => {
+        const label = SCHEME_WRITE_FLAG_LABELS[k]
+        // 新建没有前值、删除没有后值:只说有的那一头(不编造「—」)
+        if (b && a) return `${label} ${have(b[k])} → ${have(a[k])}`
+        if (a) return `${label} ${have(a[k])}`
+        if (b) return `${label} 删前 ${have(b[k])}`
+        return `${label} 未知`
+      })
+      return `来源：${source}；${parts.join('；')}`
     }
     // ── 账户组合 ──────────────────────────────────────────────
     case 'account_combo.create':

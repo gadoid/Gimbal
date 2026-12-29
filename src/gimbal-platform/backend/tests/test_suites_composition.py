@@ -145,6 +145,92 @@ async def test_composition_validation(client: AsyncClient) -> None:
     assert r.status_code == 200 and r.json()["rev"] == 1
 
 
+async def test_composition_ref_collision_rejected_at_write(
+    client: AsyncClient,
+) -> None:
+    """写入闸按**生效别名**判唯一(台账 §3.192;用户 2026-12-29 定「保存时拒」)。
+    生效别名 = 显式 ref,没设就是成员的 scenarioId(与 ``_ref_of`` 同一口径)。
+    此前只比显式 ref:成员 B 的显式 ref 撞上成员 A 的 scenarioId 存得进来,
+    之后凡按 ref 定位的面(临时调整、only / stop、重跑失败单元的 ref→sid)
+    都落到错的那一格。整体保存与加成员两条写入路径同一道闸。"""
+    await register_and_login(client, "rc_admin", "rc_admin_pass123")
+    owner = await register_and_login(client, "rc_owner", "rc_owner_pass123")
+    await _mk(client, owner, "sc-rc-a")
+    await _mk(client, owner, "sc-rc-b")
+    await _mk(client, owner, "sc-rc-c")
+    sid = await _mk_suite(client, owner, "撞名集")
+
+    async def put(rev: int, units: dict, members: list[dict] | None = None):
+        return await client.put(
+            f"/api/suites/{sid}/composition", headers=owner,
+            json=_comp(rev, members or [{"scenarioId": "sc-rc-a"},
+                                        {"scenarioId": "sc-rc-b"}],
+                       config={"units": units}))
+
+    async def detail() -> dict:
+        return (await client.get(f"/api/suites/{sid}", headers=owner)).json()
+
+    # 显式撞缺省:B 的 ref = A 的 scenarioId(A 没设 ref)—— 点名两名成员
+    r = await put(0, {"sc-rc-b": {"ref": "sc-rc-a"}})
+    assert r.status_code == 422, r.text
+    d = r.json()["detail"]
+    assert d["code"] == "duplicate_ref"
+    assert d["ref"] == "sc-rc-a"
+    assert sorted(d["members"]) == ["sc-rc-a", "sc-rc-b"]
+    assert "sc-rc-a" in d["message"] and "sc-rc-b" in d["message"]
+    # 缺省撞显式(反着写:A 的 ref = B 的 scenarioId)
+    r = await put(0, {"sc-rc-a": {"ref": "sc-rc-b"}})
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "duplicate_ref"
+    # 显式撞显式(原口径)同样在,现在也点名
+    r = await put(0, {"sc-rc-a": {"ref": "u"}, "sc-rc-b": {"ref": "u"}})
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "duplicate_ref"
+    assert sorted(r.json()["detail"]["members"]) == ["sc-rc-a", "sc-rc-b"]
+    # 校验失败不落库
+    got = await detail()
+    assert got["rev"] == 0 and got["members"] == []
+
+    # 不误拒:对方自带显式别名后,它的场景编号不再是它的生效别名
+    r = await put(0, {"sc-rc-b": {"ref": "sc-rc-a"}, "sc-rc-a": {"ref": "login"}})
+    assert r.status_code == 200, r.text
+    assert r.json()["rev"] == 1
+    # 不误拒:别名等于自己的 scenarioId(把缺省值显式写出来)
+    r = await put(1, {"sc-rc-a": {"ref": "sc-rc-a"}, "sc-rc-b": {"ref": "b"}})
+    assert r.status_code == 200, r.text
+    assert r.json()["rev"] == 2
+    # 已落库的编排改成撞名 → 422,库里的不变
+    r = await put(2, {"sc-rc-a": {"ref": "sc-rc-b"}, "sc-rc-b": {}})
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "duplicate_ref"
+    got = await detail()
+    assert got["rev"] == 2
+    assert got["modeConfig"]["units"] == {"sc-rc-a": {"ref": "sc-rc-a"},
+                                          "sc-rc-b": {"ref": "b"}}
+
+    # 加成员是另一条写入路径:新成员的 scenarioId 撞上已有成员的显式别名
+    # (A 的别名设成 sc-rc-c,此时还不是成员,合法)→ 同样 422、不加人、rev 不动
+    r = await put(2, {"sc-rc-a": {"ref": "sc-rc-c"}, "sc-rc-b": {"ref": "b"}})
+    assert r.status_code == 200 and r.json()["rev"] == 3
+    r = await client.post(f"/api/suites/{sid}/members", headers=owner,
+                          json={"scenarioIds": ["sc-rc-c"]})
+    assert r.status_code == 422, r.text
+    d = r.json()["detail"]
+    assert d["code"] == "duplicate_ref" and d["ref"] == "sc-rc-c"
+    assert sorted(d["members"]) == ["sc-rc-a", "sc-rc-c"]
+    got = await detail()
+    assert [m["scenarioId"] for m in got["members"]] == ["sc-rc-a", "sc-rc-b"]
+    assert got["rev"] == 3
+    # 撞名解除后(把 A 的别名改掉)加成员即过
+    r = await put(3, {"sc-rc-a": {"ref": "a"}, "sc-rc-b": {"ref": "b"}})
+    assert r.status_code == 200 and r.json()["rev"] == 4
+    r = await client.post(f"/api/suites/{sid}/members", headers=owner,
+                          json={"scenarioIds": ["sc-rc-c"]})
+    assert r.status_code == 200, r.text
+    assert [m["scenarioId"] for m in (await detail())["members"]] == [
+        "sc-rc-a", "sc-rc-b", "sc-rc-c"]
+
+
 async def test_remove_member_cleans_config(client: AsyncClient) -> None:
     """约束 6:移除成员同一事务清理 units 条目与他单元 needs,推进 rev。"""
     await register_and_login(client, "rc_admin", "rc_admin_pass123")

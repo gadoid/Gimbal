@@ -351,12 +351,14 @@ function problemText(problem: CandidateProblem | null): string {
 
 const svcBase = computed(() =>
   `/service-admin/${encodeURIComponent(data.value?.baseService ?? props.participant?.service ?? '')}`)
-const facesHref = computed(() => `${svcBase.value}?tab=faces`)
+/** 两条链接都带 target=service:目标是服务的注册表,不是某个同名的身份条目
+ *  (服务的默认条目与服务同名时,不带它页面会按条目模式解析;S04 R8) */
+const facesHref = computed(() => `${svcBase.value}?tab=faces&target=service`)
 /** 「去服务注册登记条目」的深链(2026-12-25 小件):tab=faces 直落条目注册表,
  *  create=1 挂载即开登记表单;带得走的上下文带上 —— 展示名预填参与者的显示
  *  名,池里恰好一个账户就预填 ref 用户名与环境(多于一手不猜,留给登记的人)。 */
 const entryHref = computed(() => {
-  const q = new URLSearchParams({ tab: 'faces', create: '1' })
+  const q = new URLSearchParams({ tab: 'faces', create: '1', target: 'service' })
   if (props.participant?.display) q.set('display', props.participant.display)
   const acc = data.value?.poolAccounts.length === 1 ? data.value.poolAccounts[0] : null
   if (acc) {

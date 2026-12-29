@@ -22,6 +22,7 @@ UPC M2(§16.1 组合绑定读写点收敛):
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import delete as sa_delete
@@ -30,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.composer_run_scheme import ComposerRunScheme
 from ..models.composer_scenario import ComposerScenario
+from . import scheme_write_audit
 
 DEFAULT_SCHEME_NAME = "默认方案"
 
@@ -136,6 +138,36 @@ def _to_wire(row: ComposerRunScheme, *,
     }
 
 
+#: 兼容分类(改造计划 §3.1「存量分类与迁移」;台账 §3.194)。原因的顺序即读面
+#: ``compatReasons`` 的顺序。
+COMPAT_NEW = "new"
+COMPAT = "compat"
+COMPAT_REASON_PIN = "pin"
+COMPAT_REASON_COMBO = "combo"
+COMPAT_REASON_BINDINGS = "bindings"
+COMPAT_REASON_BLOCKED = "blocked"
+
+
+def compat_kind(row: ComposerRunScheme) -> tuple[str, list[str]]:
+    """方案按行上**实际存储的值**分类 —— 每次读取重新识别,不落库、不重写数据:
+
+    * ``("new", [])``:无固定配置 / 直绑组合 / 服务绑定,且 ``ready`` —— 可进
+      新界面(数据、注入、策略与只读生效资源);
+    * ``("compat", [...])``:带哪几类绑定就点名哪几类(pin / combo / bindings);
+      待修复的即便三类绑定都空也算(blocked)—— 先修复,不绕过原修复状态。
+
+    旧客户端整稿 PUT 写回绑定,下一次读取就是 compat;清掉又回 new。只在路由
+    读面随行带出(``compatKind`` / ``compatReasons``),不进执行配方。"""
+    flags = scheme_write_audit.binding_flags(row)
+    reasons = [r for r, on in ((COMPAT_REASON_PIN, flags["hasPin"]),
+                               (COMPAT_REASON_COMBO, flags["hasCombo"]),
+                               (COMPAT_REASON_BINDINGS, flags["hasBindings"]))
+               if on]
+    if row.repair_status != "ready":
+        reasons.append(COMPAT_REASON_BLOCKED)
+    return (COMPAT, reasons) if reasons else (COMPAT_NEW, [])
+
+
 async def ensure_default_scheme(
     db: AsyncSession, scenario_id: str, *, commit: bool = True,
 ) -> None:
@@ -179,7 +211,11 @@ async def create_scheme(
     name: str, payload: dict, is_default: bool = False,
     account_combo_id: int | None = None,
     exec_config_id: int | None = None,
+    actor: scheme_write_audit.Actor | None = None,
 ) -> dict:
+    """新建方案。``actor``(改造计划 S00 旧写入观测;台账 §3.193):给了就在
+    同一事务落一条 ``scheme.create`` 审计行(写入后的三个绑定标记);不给 =
+    系统路径(默认方案物化、场景复制),不落。"""
     if not is_default and name == DEFAULT_SCHEME_NAME:
         raise ValueError("name_conflict")
     exists = (await db.execute(
@@ -203,6 +239,15 @@ async def create_scheme(
         payload=_sanitize_default(payload) if is_default else normalized(payload),
     )
     db.add(row)
+    # scheme_uid 由库默认生成:flush 之后行上才有,审计行才取得到
+    await db.flush()
+    if actor is not None:
+        scheme_write_audit.record(
+            db, action="scheme.create", actor=actor,
+            source=scheme_write_audit.SOURCE_CREATE,
+            scheme_id=row.scheme_id, project_id=row.project_id,
+            scenario_id=row.scenario_id, scheme_uid=row.scheme_uid,
+            before=None, after=scheme_write_audit.binding_flags(row))
     await db.commit()
     return _to_wire(row)
 
@@ -338,6 +383,8 @@ async def update_scheme(
     account_combo_id: Any = _UNSET,
     exec_config_id: Any = _UNSET,
     expected_revision: int | None = None,
+    actor: scheme_write_audit.Actor | None = None,
+    source: str = scheme_write_audit.SOURCE_LEGACY_PUT,
 ) -> dict:
     """方案保存(整稿 PUT)。``account_combo_id``:_UNSET = 调用方未传
     (保留存量);None = 解绑;int = 换绑 —— 绑定与 revision 同事务
@@ -350,7 +397,12 @@ async def update_scheme(
     行锁内校验,不匹配抛 ``ValueError("revision_conflict")``;未传
     维持「最后写入」语义(兼容存量客户端),但评审六轮 P2-3 起写入
     基于**行锁内重读**的当前值 —— 不再是过期快照上的盲覆盖
-    (「200 但未生效」与 revision 重号一并消除)。"""
+    (「200 但未生效」与 revision 重号一并消除)。
+
+    ``actor`` / ``source``(改造计划 S00 旧写入观测;台账 §3.193):给了
+    ``actor`` 就在同一事务落一条 ``scheme.update`` 审计行,记写入前后三个
+    绑定标记(行锁内重读之后、改动之前取前值);``source`` 缺省是整稿 PUT,
+    S10 的新编辑命令走同一入口时另给。"""
     row = await get_row(db, scenario_id, scheme_id)
     # 评审六轮 P2-3:保存**恒取方案行锁** —— 修前仅 CAS 腿刷新
     # FOR UPDATE,无 CAS 保存工作在过期快照上:并发 rebind 提交后,
@@ -362,6 +414,7 @@ async def update_scheme(
     await db.refresh(row, with_for_update=True)
     if expected_revision is not None and expected_revision != row.revision:
         raise ValueError("revision_conflict")
+    before = scheme_write_audit.binding_flags(row)
     if row.is_default:
         if payload is not None:
             row.payload = _sanitize_default(payload)
@@ -393,17 +446,127 @@ async def update_scheme(
         # 先校验;修复状态机只管组合,固定与 blocked 互不相干)
         row.exec_config_id = exec_config_id
     row.revision += 1
+    await db.flush()
+    if actor is not None:
+        scheme_write_audit.record(
+            db, action="scheme.update", actor=actor,
+            source=source, scheme_id=row.scheme_id,
+            project_id=row.project_id, scenario_id=row.scenario_id,
+            scheme_uid=row.scheme_uid, before=before,
+            after=scheme_write_audit.binding_flags(row))
+    await db.commit()
+    return _to_wire(row)
+
+
+#: 新编辑命令开放的字段(白名单;wire 名)。没给的不动。
+EDITABLE_FIELDS = ("name", "dataSetSelection", "injectionEntryIds", "options")
+#: 绑定三字段:新编辑命令不收 —— 改绑定走旧整稿 PUT / 修复命令(S11 起只在兼容区)
+BINDING_FIELDS = ("execConfigId", "accountComboId", "serviceBindings")
+
+
+class SchemeEditRefused(ValueError):
+    """新编辑命令的 422:带了绑定字段 / 没开放的字段 / 默认方案不接受的内容。
+    ``code`` 是回给调用方的错误码,``fields`` 点名字段;一律不落库。"""
+
+    def __init__(self, code: str, fields: list[str]) -> None:
+        self.code = code
+        self.fields = fields
+        super().__init__(f"{code}: {', '.join(fields)}")
+
+
+def check_edit_fields(given: Iterable[str]) -> None:
+    """新编辑命令的字段闸:绑定字段 → ``scheme_edit_binding_forbidden``(即使
+    与现值相同也拒 —— 这条命令不承载绑定语义);白名单之外的别的字段 →
+    ``scheme_edit_field_unknown``。"""
+    given = list(given)
+    binding = [k for k in BINDING_FIELDS if k in given]
+    if binding:
+        raise SchemeEditRefused("scheme_edit_binding_forbidden", binding)
+    unknown = [k for k in given if k not in EDITABLE_FIELDS]
+    if unknown:
+        raise SchemeEditRefused("scheme_edit_field_unknown", unknown)
+
+
+async def edit_scheme(
+    db: AsyncSession, scenario_id: str, scheme_id: str, *,
+    expected_revision: int, expected_scheme_uid: str,
+    name: str | None = None,
+    data_set_selection: list[dict] | None = None,
+    injection_entry_ids: list[str] | None = None,
+    options: dict | None = None,
+    actor: scheme_write_audit.Actor | None = None,
+) -> dict:
+    """新编辑命令(改造计划 S10;台账 §3.194):只改给到的白名单字段,绑定三处
+    (显式两列 + payload 的 ``serviceBindings``)**原值保留** —— 无损保存:三类
+    绑定及混合形态的旧方案改名、改数据不再清绑定。实体 + 修订必带,行锁内
+    校验(``SchemeRevisionConflict``);默认方案的数据限制不变 —— 想改名称 /
+    数据行 / 断言注入就 ``SchemeEditRefused`` 点名,不悄悄丢。成功即修订 +1、
+    同事务落审计行(来源 ``edit``)。字段闸在路由层先过(``check_edit_fields``)。"""
+    row = await get_row(db, scenario_id, scheme_id)
+    # 同 update_scheme:行锁内重读,再比实体与修订;锁内 revision 严格递增
+    await db.refresh(row, with_for_update=True)
+    check_scheme_version(row, expected_revision, expected_scheme_uid)
+    before = scheme_write_audit.binding_flags(row)
+    if row.is_default:
+        restricted = [k for k, v in (
+            ("name", name is not None),
+            ("dataSetSelection", bool(data_set_selection)),
+            ("injectionEntryIds", bool(injection_entry_ids))) if v]
+        if restricted:
+            raise SchemeEditRefused("scheme_edit_default_restricted", restricted)
+    if name is not None and not row.is_default:
+        if name == DEFAULT_SCHEME_NAME:
+            raise ValueError("name_conflict")
+        dup = (await db.execute(
+            select(ComposerRunScheme.id).where(
+                ComposerRunScheme.scenario_id == scenario_id,
+                ComposerRunScheme.name == name,
+                ComposerRunScheme.scheme_id != scheme_id,
+            )
+        )).scalar_one_or_none()
+        if dup is not None:
+            raise ValueError("name_conflict")
+        row.name = name
+    # 没给的部分沿用库里的值;serviceBindings 与两个显式列不在改动之列
+    payload = dict(row.payload or {})
+    if data_set_selection is not None:
+        payload["dataSetSelection"] = data_set_selection
+    if injection_entry_ids is not None:
+        payload["injectionEntryIds"] = injection_entry_ids
+    if options is not None:
+        payload["options"] = options
+    row.payload = normalized(payload)
+    row.revision += 1
+    await db.flush()
+    if actor is not None:
+        scheme_write_audit.record(
+            db, action="scheme.update", actor=actor,
+            source=scheme_write_audit.SOURCE_EDIT, scheme_id=row.scheme_id,
+            project_id=row.project_id, scenario_id=row.scenario_id,
+            scheme_uid=row.scheme_uid, before=before,
+            after=scheme_write_audit.binding_flags(row))
     await db.commit()
     return _to_wire(row)
 
 
 async def delete_scheme(
     db: AsyncSession, scenario_id: str, scheme_id: str,
+    *, actor: scheme_write_audit.Actor | None = None,
 ) -> None:
     row = await get_row(db, scenario_id, scheme_id)
     if row.is_default:
         raise ValueError("default_protected")
+    before = scheme_write_audit.binding_flags(row)
+    # 删除后行上的属性取不到:身份四件先留下
+    ident = (row.scheme_id, row.project_id, row.scenario_id, row.scheme_uid)
     await db.delete(row)
+    await db.flush()
+    if actor is not None:
+        scheme_write_audit.record(
+            db, action="scheme.delete", actor=actor,
+            source=scheme_write_audit.SOURCE_DELETE, scheme_id=ident[0],
+            project_id=ident[1], scenario_id=ident[2], scheme_uid=ident[3],
+            before=before, after=None)
     await db.commit()
 
 

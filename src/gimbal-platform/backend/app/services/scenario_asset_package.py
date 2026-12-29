@@ -49,7 +49,7 @@ from ..models.scheme_repair import (
     REASON_COMBO_CROSS_ZONE, REASON_COMBO_DEPENDENCY_INVALID,
     REASON_COMBO_MISSING,
 )
-from . import scheme_repair, scheme_store
+from . import scheme_repair, scheme_store, scheme_write_audit
 from .scenario_store import (
     create_in_transaction, is_foreign_viewer, strip_builtin_credentials,
     strip_sensitive_columns,
@@ -765,6 +765,15 @@ async def _restore_bundle_once(
             exec_config_id=pin_id)
         db.add(row)
         await db.flush()
+        # 改造计划 S00 旧写入观测(台账 §3.193):导入复制出的方案也可能带旧绑定
+        # (组合 / 固定),与恢复主体同一事务落审计行,来源 import_copy
+        scheme_write_audit.record(
+            db, action="scheme.create",
+            actor=(user.id, getattr(user, "display_name", "") or ""),
+            source=scheme_write_audit.SOURCE_IMPORT_COPY,
+            scheme_id=row.scheme_id, project_id=project_id,
+            scenario_id=target_sid, scheme_uid=row.scheme_uid,
+            before=None, after=scheme_write_audit.binding_flags(row))
         restored_scheme_ids.append(row.scheme_id)
         if row.exec_config_id is not None:
             restored_pins += 1

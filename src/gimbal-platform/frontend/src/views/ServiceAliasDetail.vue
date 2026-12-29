@@ -465,11 +465,17 @@ const aliases = ref<ServiceAliasRow[]>([])
 const catalogNames = ref<string[]>([])
 
 const row = computed(() => aliases.value.find((a) => a.aliasName === key.value) ?? null)
-const isAliasMode = computed(() => row.value !== null)
-const baseService = computed(() => row.value?.baseService ?? key.value)
+/** 深链显式指明目标是服务(?target=service):同名基础服务(服务的默认条目
+ *  与服务同名)按服务模式解析 —— 身份条目注册表只在服务模式,按条目模式解析
+ *  时「去服务注册登记条目」摆不出表单(改造计划 S04 R8;台账 §3.193)。
+ *  不带 target 的链接照旧:键命中条目就是条目模式。 */
+const serviceTargeted = computed(() => String(route.query.target ?? '') === 'service')
+const isAliasMode = computed(() => row.value !== null && !serviceTargeted.value)
+const baseService = computed(() =>
+  (isAliasMode.value && row.value ? row.value.baseService : key.value))
 /** 无后缀条目 = 该服务的默认条目 */
 const isDefaultEntry = computed(() =>
-  row.value !== null && row.value.aliasName === row.value.baseService)
+  isAliasMode.value && row.value !== null && row.value.aliasName === row.value.baseService)
 
 // ── 概览数据(读面;失败降级空表)──────────────────────────────
 const envs = ref<EnvironmentRow[]>([])
@@ -713,7 +719,9 @@ function openFaceCreate(): void {
  *  条目」带 ?tab=faces&create=1[&display=..&refUser=..&envId=..] 过来 ——
  *  服务模式 + 有维护权才生效;挂载即开登记表单,展示名预填参与者的显示名,
  *  带 refUser 的(池里恰好一个账户)连账户引用与环境一起预填。键在页内
- *  切换时按新 query 重放一次;create 参数只在这两处消费,tab 切换不重开。 */
+ *  切换时按新 query 重放一次;create 参数只在这两处消费,tab 切换不重开。
+ *  链接带 target=service 时同名基础服务按服务模式解析,这里的条目模式闸
+ *  才不会把它挡回去(S04 R8)。 */
 function applyCreatePrefill(): void {
   if (String(route.query.create ?? '') !== '1') return
   if (isAliasMode.value || !canManage.value) return

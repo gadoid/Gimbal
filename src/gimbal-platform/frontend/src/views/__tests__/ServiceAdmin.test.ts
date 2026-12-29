@@ -492,11 +492,12 @@ describe('ServiceAdmin — 配置管理抽屉', () => {
     })
     const w = await mountPage()
     await openDrawer(w, 'fin-service', 1)
+    // 有账户只说明「已装载」(S04 R4:装载与拨测分开,拨过才说鉴权有效)
     expect(w.get('[data-testid="face-card-fin-service.admin"]').text())
-      .toContain('鉴权有效')
+      .toContain('已装载')
     // 同标签命中不受影响(username ref,账户 101 在 env 1)
     expect(w.get('[data-testid="face-card-fin-service.merchant-b"]').text())
-      .toContain('鉴权有效')
+      .toContain('已装载')
     w.unmount()
   })
 
@@ -1279,6 +1280,130 @@ describe('跨标签装载的拨测提示(2026-12-29 外部评审「跨标签拨�
     await w.get('[data-testid="cfg-test-all"]').trigger('click')
     await flushPromises()
     expect(w.get('[data-testid="cfg-test-all-result"]').text()).toBe('1/1 正常')
+    w.unmount()
+  })
+})
+
+describe('改造计划 S04 三项补差(2026-12-29;台账 §3.193)', () => {
+  const PROBE_OK = { ok: true, status_code: 200, message: 'ok' } as never
+  const PROBE_401 = { ok: false, status_code: 401, message: '401 Unauthorized' } as never
+  const chipOf = (w: Awaited<ReturnType<typeof mountPage>>, alias: string) =>
+    w.get(`[data-testid="face-probe-chip-${alias}"]`)
+
+  it('R4 · 装载与拨测分开:有账户只说明「已装载」;拨测失败后头上不再是「鉴权有效」,通过才是', async () => {
+    // 同一标签下再放一条没账户的身份(viewer),缺账户的结论照旧
+    const viewer: ServiceAliasRow = { ...ALIASES[0], aliasName: 'fin-service.viewer',
+      slot: 'fin-service.viewer', refUsername: 'viewer', display: '' }
+    vi.mocked(aliasApi.listAliases).mockImplementation((params?: {
+      base?: string; q?: string; page?: number; page_size?: number
+    }) => {
+      const items = params?.base
+        ? [ALIASES[0], viewer].filter((a) => a.baseService === params.base) : [ALIASES[0], viewer]
+      return Promise.resolve({
+        items: params?.page_size === 1 ? [] : items, total: items.length,
+        page: params?.page ?? 1, pageSize: params?.page_size ?? 100,
+      })
+    })
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const alias = 'fin-service.merchant-b'
+    const card = w.get(`[data-testid="face-card-${alias}"]`)
+    expect(chipOf(w, alias).text()).toContain('已装载')
+    expect(card.text()).not.toContain('鉴权有效')
+    // 评审复现:账户所在那一格的登录口 401 —— 失败消息与头部结论要一致
+    vi.spyOn(authApi, 'testConnection').mockResolvedValue(PROBE_401)
+    await w.get(`[data-testid="face-probe-${alias}"]`).trigger('click')
+    await flushPromises()
+    expect(w.get(`[data-testid="face-probe-result-${alias}"]`).text()).toContain('401')
+    expect(chipOf(w, alias).text()).toContain('鉴权失败')
+    expect(chipOf(w, alias).classes()).toContain('danger')
+    expect(chipOf(w, alias).classes()).not.toContain('ok')
+    expect(card.text()).not.toContain('鉴权有效')
+    // 缺账户的条目照旧说「缺账户」
+    expect(chipOf(w, 'fin-service.viewer').text()).toContain('缺账户')
+    w.unmount()
+  })
+
+  it('R4 · 拨测通过才说「鉴权有效」;条目的账户引用变了(编辑 / 换默认账户)→ 结论作废,回到「已装载」', async () => {
+    const { confirmAction } = await import('@/utils/confirmAction')
+    vi.mocked(confirmAction).mockResolvedValue(true)
+    vi.spyOn(authApi, 'testConnection').mockResolvedValue(PROBE_OK)
+    vi.mocked(authApi.setDefault).mockResolvedValue({} as AuthSession)
+    vi.mocked(aliasApi.patchAlias).mockResolvedValue(ALIASES[0])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    const alias = 'fin-service.merchant-b'
+    await w.get(`[data-testid="face-probe-${alias}"]`).trigger('click')
+    await flushPromises()
+    expect(chipOf(w, alias).text()).toContain('鉴权有效')
+    expect(chipOf(w, alias).classes()).toContain('ok')
+    // 编辑条目(ref 可能改了)→ 上一轮结论不再成立
+    await w.get(`[data-testid="face-edit-${alias}"]`).trigger('click')
+    await w.get('[data-testid="alias-form-display"]').setValue('商户B')
+    await w.get('[data-testid="alias-form-save"]').trigger('click')
+    await flushPromises()
+    expect(chipOf(w, alias).text()).toContain('已装载')
+    expect(chipOf(w, alias).text()).not.toContain('鉴权有效')
+    // 换默认账户同理
+    await w.get(`[data-testid="face-probe-${alias}"]`).trigger('click')
+    await flushPromises()
+    expect(chipOf(w, alias).text()).toContain('鉴权有效')
+    await w.get(`[data-testid="face-default-${alias}"]`).trigger('click')
+    await flushPromises()
+    expect(chipOf(w, alias).text()).toContain('已装载')
+    w.unmount()
+  })
+
+  it('R5 · 全槽位汇总的分母是抽屉里全部身份条目:一条缺账户、一条成功 →「1/2 正常 · 缺账户 1」,不提示全部正常', async () => {
+    // 同一标签下两条身份:merchant-b 有账户 101,viewer 没有账户
+    const viewer: ServiceAliasRow = { ...ALIASES[0], aliasName: 'fin-service.viewer',
+      slot: 'fin-service.viewer', refUsername: 'viewer', display: '' }
+    vi.mocked(aliasApi.listAliases).mockImplementation((params?: {
+      base?: string; q?: string; page?: number; page_size?: number
+    }) => {
+      const items = params?.base
+        ? [ALIASES[0], viewer].filter((a) => a.baseService === params.base) : [ALIASES[0], viewer]
+      return Promise.resolve({
+        items: params?.page_size === 1 ? [] : items, total: items.length,
+        page: params?.page ?? 1, pageSize: params?.page_size ?? 100,
+      })
+    })
+    vi.spyOn(authApi, 'testConnection').mockResolvedValue(PROBE_OK)
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    expect(w.findAll('[data-testid^="face-card-"]').length).toBe(2)
+    await w.get('[data-testid="cfg-test-all"]').trigger('click')
+    await flushPromises()
+    // 缺账户的不拨;分母是 2
+    expect(authApi.testConnection).toHaveBeenCalledTimes(1)
+    expect(w.get('[data-testid="cfg-test-all-result"]').text()).toBe('1/2 正常 · 缺账户 1')
+    expect(w.get('[data-testid="cfg-test-all-result"]').classes()).not.toContain('ok')
+    expect(toast.success).not.toHaveBeenCalledWith(expect.stringContaining('全部'))
+    expect(toast.warning).toHaveBeenCalledWith('1 个槽位鉴权未通过(其中 1 个缺账户)')
+    w.unmount()
+  })
+
+  it('R5 · 全部缺账户:仍给结论「0/2 正常 · 缺账户 2」,不是一句 toast 了事', async () => {
+    const viewer: ServiceAliasRow = { ...ALIASES[0], aliasName: 'fin-service.viewer',
+      slot: 'fin-service.viewer', refUsername: 'viewer', display: '' }
+    vi.mocked(aliasApi.listAliases).mockImplementation((params?: {
+      base?: string; q?: string; page?: number; page_size?: number
+    }) => {
+      const items = params?.base
+        ? [ALIASES[0], viewer].filter((a) => a.baseService === params.base) : [ALIASES[0], viewer]
+      return Promise.resolve({
+        items: params?.page_size === 1 ? [] : items, total: items.length,
+        page: params?.page ?? 1, pageSize: params?.page_size ?? 100,
+      })
+    })
+    vi.mocked(authApi.listAll).mockResolvedValue([])
+    const w = await mountPage()
+    await openDrawer(w, 'fin-service', 1)
+    await w.get('[data-testid="cfg-test-all"]').trigger('click')
+    await flushPromises()
+    expect(authApi.testConnection).not.toHaveBeenCalled()
+    expect(w.get('[data-testid="cfg-test-all-result"]').text()).toBe('0/2 正常 · 缺账户 2')
+    expect(toast.warning).toHaveBeenCalledWith('2 个槽位缺账户,没有可拨测的账户')
     w.unmount()
   })
 })

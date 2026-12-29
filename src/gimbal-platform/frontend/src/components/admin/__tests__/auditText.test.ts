@@ -536,4 +536,41 @@ describe('describeAuditDetail — 私有空间行', () => {
       expect(text).not.toContain(hidden)
     }
   })
+
+  it('方案写入观测(改造计划 S00):来源与三个绑定标记的前后值,新建 / 删除只说有的那一头', () => {
+    const base = { resourceType: 'run_scheme', resourceId: 'rs-1' }
+    const pinned = { hasPin: true, hasCombo: false, hasBindings: true }
+    expect(describeAuditDetail(row({
+      ...base, action: 'scheme.create',
+      detail: { source: 'create', before: null, after: pinned },
+    }))).toBe('来源：旧创建接口；固定执行配置 有；直绑组合 无；服务绑定 有')
+    expect(describeAuditDetail(row({
+      ...base, action: 'scheme.update',
+      detail: { source: 'legacy_put', before: pinned,
+                after: { hasPin: false, hasCombo: true, hasBindings: false } },
+    }))).toBe('来源：整稿保存；固定执行配置 有 → 无；直绑组合 无 → 有；服务绑定 有 → 无')
+    expect(describeAuditDetail(row({
+      ...base, action: 'scheme.delete',
+      detail: { source: 'delete', before: { hasPin: false, hasCombo: false, hasBindings: false },
+                after: null },
+    }))).toBe('来源：删除；固定执行配置 删前 无；直绑组合 删前 无；服务绑定 删前 无')
+    // 修复 / 导入复制 / 尚无入口的新编辑命令都有中文名;没见过的来源原样显示,不编造
+    const both = { before: {}, after: {} }
+    for (const [source, text] of [
+      ['repair', '修复命令'], ['import_copy', '导入复制'], ['edit', '新编辑命令'],
+      ['mystery', 'mystery'],
+    ] as const) {
+      const out = describeAuditDetail(row({
+        ...base, action: 'scheme.update', detail: { source, ...both },
+      }))
+      expect(out.startsWith(`来源：${text}；`)).toBe(true)
+    }
+    // 老行缺 before / after 两头都没有:说未知,不猜
+    expect(describeAuditDetail(row({
+      ...base, action: 'scheme.update', detail: { source: 'legacy_put' },
+    }))).toBe('来源：整稿保存；固定执行配置 未知；直绑组合 未知；服务绑定 未知')
+    expect(auditActionLabel('scheme.create')).toBe('新建运行方案')
+    expect(auditActionLabel('scheme.update')).toBe('修改运行方案')
+    expect(auditActionLabel('scheme.delete')).toBe('删除运行方案')
+  })
 })

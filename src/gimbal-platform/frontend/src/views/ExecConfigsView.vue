@@ -310,7 +310,7 @@
                 <p v-if="s.service" class="node-sub">
                   {{ svcDesc(s.service) || '—' }}
                   <router-link
-                    :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces`"
+                    :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces&target=service`"
                     class="svc-link" :data-testid="`ec-goto-faces-${s.service}`"
                   >服务子页 ↗</router-link>
                 </p>
@@ -416,7 +416,7 @@
                   <p v-if="aliasLoad[s.service] === 'loading'" class="hub-note">条目加载中…</p>
                   <p v-else-if="!entriesOf(s).length" class="hub-note">
                     该服务暂无登记的身份条目 ——
-                    <router-link :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces`"
+                    <router-link :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces&target=service`"
                       class="svc-link">去服务子页登记 ↗</router-link>
                   </p>
                   <template v-else>
@@ -779,7 +779,7 @@
                              账户名不可见 → 不判定,没有可信的补录目标 -->
                         <router-link
                           v-if="!r.use"
-                          :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces`"
+                          :to="`/service-admin/${encodeURIComponent(s.service)}?tab=faces&target=service`"
                           class="svc-link warn-link"
                           :data-testid="`ec-goto-faces-${r.alias}`"
                           >去登记 ↗</router-link>

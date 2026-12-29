@@ -759,7 +759,7 @@
             </span>
             <span class="svc-panel-desc" data-testid="cfg-faces-scope">条目名 → 账户引用(系统 × 环境);账户引用是全局的,保存后所有引用该条目的场景同时生效 —— 在这里显式编辑,或到子页管理</span>
             <span class="svc-panel-right">
-              <router-link :to="`/service-admin/${encodeURIComponent(drawer.svc.name)}?tab=faces`"
+              <router-link :to="`/service-admin/${encodeURIComponent(drawer.svc.name)}?tab=faces&target=service`"
                            class="svc-link" data-testid="cfg-faces-link">子页管理 ↗</router-link>
               <Button variant="outline" size="sm" data-testid="cfg-alias-add"
                       @click="openAliasCreate">+ 新增凭据别名</Button>
@@ -821,8 +821,9 @@
                 <span class="mono alias-name">{{ a.aliasName }}</span>
                 <span class="chip weak">{{ a.refMode === 'username'
                   ? `ref ${a.refUsername ?? '?'}` : 'ref 默认账户' }}</span>
-                <span class="chip" :class="accountOf(drawer.svc, a) ? 'ok' : 'warn'">
-                  {{ accountOf(drawer.svc, a) ? '鉴权有效' : '缺账户' }}
+                <span class="chip" :class="probeChip(a).cls"
+                      :data-testid="`face-probe-chip-${a.aliasName}`">
+                  {{ probeChip(a).label }}
                 </span>
               </div>
               <div class="alias-actions">
@@ -2040,6 +2041,7 @@ async function submitAlias(): Promise<void> {
     await ensureAliases(d.svc.name, true)
     await refreshAccounts()
     await refreshAliasTotal()
+    resetProbeResults()
     f.open = false
     toast.success(f.editing ? '条目已更新' : '条目已登记')
   } catch (e) {
@@ -2059,12 +2061,27 @@ async function removeAlias(a: ServiceAliasRow): Promise<void> {
     await deleteAlias(a.aliasName)
     await ensureAliases(d.svc.name, true)
     await refreshAliasTotal()
+    resetProbeResults()
     aliasForm.value.open = false
     toast.success('条目已删除')
   } catch (e) { drawerError.value = msg(e) }
 }
 
 const probeState = ref<Record<string, { running: boolean; result: TestResult | null }>>({})
+/** 条目头上的状态 chip —— 装载与拨测分开(改造计划 S04 R4;台账 §3.193):
+ *  有账户只说明「已装载」,鉴权是否有效以拨测为准;拨测失败后不得仍显示
+ *  「鉴权有效」(改前只看有没有账户,401 之后头上还是「鉴权有效」)。 */
+function probeChip(a: ServiceAliasRow): { label: string; cls: string } {
+  const d = drawer.value
+  if (!d || !accountOf(d.svc, a)) return { label: '缺账户', cls: 'warn' }
+  const st = probeState.value[a.aliasName]
+  if (st?.running) return { label: '拨测中…', cls: 'weak' }
+  if (st?.result) {
+    return st.result.ok ? { label: '鉴权有效', cls: 'ok' }
+      : { label: '鉴权失败', cls: 'danger' }
+  }
+  return { label: '已装载 · 未拨测', cls: 'weak' }
+}
 async function probeAlias(a: ServiceAliasRow): Promise<void> {
   const d = drawer.value
   if (!d) return
@@ -2095,6 +2112,7 @@ async function makeDefaultAccount(a: ServiceAliasRow): Promise<void> {
   try {
     await setDefaultAuth(acc.id)
     await refreshAccounts()
+    resetProbeResults()
     // 0059 起默认按 (池, system) 唯一 —— 跨标签共用同一个默认账户
     toast.success('已设为该系统的默认账户(本系统内跨标签共用)')
   } catch (e) { drawerError.value = msg(e) }
@@ -2103,30 +2121,39 @@ async function makeDefaultAccount(a: ServiceAliasRow): Promise<void> {
 const testAllRunning = ref(false)
 const testAllResult = ref('')
 const testAllOk = ref(false)
+/** 条目的账户引用变了(编辑 / 删除 / 换默认账户)→ 上一轮拨测结论作废:
+ *  结论是对某一个账户下的,留着就是「换了人还是鉴权有效」。 */
+function resetProbeResults(): void {
+  probeState.value = {}
+  testAllResult.value = ''
+}
 async function testAllSlots(): Promise<void> {
   const d = drawer.value
   if (!d) return
-  const list = drawerAliases.value
-    .map((a) => accountOf(d.svc, a))
-    .filter((x): x is AuthSession => !!x)
-  if (!list.length) {
-    toast.warning('没有可拨测的已装载账户')
-    return
-  }
+  // 分母 = 抽屉里全部身份条目(改造计划 S04 R5;台账 §3.193):缺账户的也
+  // 计入并单列 —— 此前只数已装载的,两条里一条缺账户仍报「1/1 正常」
+  const all = drawerAliases.value
+  if (!all.length) return
+  const loaded = all
+    .map((a) => ({ a, acc: accountOf(d.svc, a) }))
+    .filter((x): x is { a: ServiceAliasRow; acc: AuthSession } => !!x.acc)
+  const missing = all.length - loaded.length
   testAllRunning.value = true
   testAllResult.value = ''
   let ok = 0
-  for (const acc of list) {
+  for (const { acc } of loaded) {
     try { if ((await testConnection(acc.id)).ok) ok += 1 } catch { /* 失败计入 */ }
   }
   testAllRunning.value = false
   // 跨标签装载的账户拨的是别的标签那一格:数出来写明(与逐条卡上的坐标同一口径)
-  const cross = list.filter((acc) => envNameOf(acc.envId) !== drawerEnvName.value).length
-  testAllResult.value = `${ok}/${list.length} 正常`
+  const cross = loaded.filter(({ acc }) => envNameOf(acc.envId) !== drawerEnvName.value).length
+  testAllResult.value = `${ok}/${all.length} 正常`
+    + (missing ? ` · 缺账户 ${missing}` : '')
     + (cross ? ` · ${cross} 个账户在别的标签(按账户所在标签的登录口拨测)` : '')
-  testAllOk.value = ok === list.length
-  if (testAllOk.value) toast.success(`全部 ${list.length} 个槽位鉴权正常`)
-  else toast.warning(`${list.length - ok} 个槽位鉴权失败`)
+  testAllOk.value = ok === all.length
+  if (testAllOk.value) toast.success(`全部 ${all.length} 个槽位鉴权正常`)
+  else if (!loaded.length) toast.warning(`${missing} 个槽位缺账户,没有可拨测的账户`)
+  else toast.warning(`${all.length - ok} 个槽位鉴权未通过${missing ? `(其中 ${missing} 个缺账户)` : ''}`)
 }
 
 /** 复制到剪贴板(降级:旧浏览器静默提示)。 */

@@ -541,6 +541,20 @@ describe('ServiceAliasDetail — 深链落点', () => {
     w.unmount()
   })
 
+  it('改造计划 S04 R8:补齐抽屉的登记链接带 target=service,落到同名基础服务上按服务模式解析 —— 登记表单打开、展示名预填', async () => {
+    setAuth(true)
+    vi.spyOn(aliasApi, 'listAllAliases').mockResolvedValue([...ALIAS_ROWS, FACES[0]])
+    const { w } = await mountAt(
+      '/service-admin/fin-service?tab=faces&create=1&target=service&display=%E5%88%B6%E5%8D%95%E4%BA%BA')
+    expect((w.vm as unknown as { activeTab: string }).activeTab).toBe('faces')
+    expect(w.find('[data-testid="faces-form"]').exists()).toBe(true)
+    expect((w.get('[data-testid="face-slot"]').element as HTMLInputElement).value).toBe('制单人')
+    // 页头是服务模式(不带 target 时同一条链接落在条目模式,见上一条)
+    expect(w.text()).toContain('服务详情')
+    expect(w.text()).not.toContain('身份条目详情')
+    w.unmount()
+  })
+
   it('带了 query 的键在条目 ↔ 服务之间切换照旧兜底(点名的 tab 摆不出来 → 概览)', async () => {
     setAuth(false)
     const { w, router } = await mountAt('/service-admin/fin-service-uat?tab=credential')

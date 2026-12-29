@@ -13,7 +13,7 @@ P1 可见性:suite 恒 private(P2 才有发布入口)。读 = 属主 ∨ public 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NoReturn
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -581,6 +581,13 @@ async def add_members(
     await _require_write(db, user, suite)
 
     existing = {m.scenario_id for m in await _ordered_members(db, suite.id)}
+    # 生效别名唯一性在写入面守住(与 _validate_composition 同一口径,台账
+    # §3.192):新成员还没设 ref,生效别名就是它的 scenarioId —— 撞上已有
+    # 成员的显式别名即拒,否则撞名会从加成员这条路存进去
+    units_cfg = (suite.mode_config or {}).get("units") or {}
+    explicit_refs = {
+        u.get("ref"): m for m, u in units_cfg.items()
+        if isinstance(u, dict) and u.get("ref")}
     next_sort = (
         int((await db.execute(
             select(func.max(SuiteMember.sort))
@@ -601,6 +608,9 @@ async def add_members(
                 "code": "suite_member_cap_exceeded",
                 "message": (f"suite member cap is "
                             f"{settings.SUITE_MEMBER_CAP}")})
+        if sid in explicit_refs:
+            await db.rollback()
+            _raise_duplicate_ref(sid, explicit_refs[sid], sid, units_cfg)
         # 同区约束(单点 zone.ensure_member_same_zone;§20.6 复合 FK
         # 兜底):成员与套件同 project_id —— 两个私有空间同属一人也
         # 互斥(§5.1);项目套件可容纳其他成员的场景,跨区 → 422
@@ -680,6 +690,24 @@ def _bad_cfg(message: str, **extra) -> HTTPException:
     return HTTPException(status_code=422, detail=payload)
 
 
+def _raise_duplicate_ref(ref: str, first: str, second: str,
+                         units: dict) -> NoReturn:
+    """422 ``duplicate_ref``,点名对上同一个生效别名的两名成员与各自来源
+    (显式别名 / 缺省别名 = 场景编号)。``members`` 按成员 scenarioId 给,
+    界面可据此定位到行。"""
+    def _how(m: str) -> str:
+        u = units.get(m)
+        has_ref = isinstance(u, dict) and bool(u.get("ref"))
+        return (f"成员 {m} 的显式别名" if has_ref
+                else f"成员 {m} 的缺省别名(即场景编号)")
+    raise HTTPException(422, detail={
+        "code": "duplicate_ref",
+        "message": (f"单元别名 {ref!r} 对上多个单元:{_how(first)}与"
+                    f"{_how(second)}相同,请改掉其中一个"),
+        "ref": ref,
+        "members": [first, second]})
+
+
 def _validate_composition(body: SuiteCompositionIn) -> None:
     """结构校验(第 1 步口径):引用都是成员、ref 唯一、needs 只给依赖
     编排且目标为主体成员、map 为 str→str。变量级校验(悬空引用、同名
@@ -703,19 +731,24 @@ def _validate_composition(body: SuiteCompositionIn) -> None:
             "code": "unknown_unit",
             "message": f"units 引用了非成员场景: {unknown}",
             "unknown": unknown})
-    refs: set[str] = set()
+    # 生效别名 = 显式 ref,没设就是成员的 scenarioId(与 _ref_of 同一口径),
+    # 唯一性按生效别名判、覆盖全部成员。此前只比显式 ref:成员 B 的显式 ref
+    # 撞上成员 A 的 scenarioId 存得进来,之后凡按 ref 定位的面(临时调整、
+    # only / stop、重跑失败单元的 ref→sid)都落到错的那一格 —— 写入面就拒
+    # (台账 §3.192);存量撞名的发起仍由 _merge_unit_overrides 422 点名
+    effective: dict[str, str] = {}
+    for uid in ids:
+        u = units.get(uid)
+        r = u.get("ref") if isinstance(u, dict) else None
+        if r is not None and (not isinstance(r, str) or not r):
+            raise _bad_cfg(f"units.{uid}.ref 须为非空字符串")
+        eff = r or uid
+        if eff in effective:
+            _raise_duplicate_ref(eff, effective[eff], uid, units)
+        effective[eff] = uid
     for uid, u in units.items():
         if not isinstance(u, dict):
             raise _bad_cfg(f"units.{uid} 须为对象")
-        r = u.get("ref")
-        if r is not None:
-            if not isinstance(r, str) or not r:
-                raise _bad_cfg(f"units.{uid}.ref 须为非空字符串")
-            if r in refs:
-                raise HTTPException(422, detail={
-                    "code": "duplicate_ref",
-                    "message": f"单元别名 {r!r} 在 Suite 内不唯一"})
-            refs.add(r)
         mp = u.get("map")
         if mp is not None and (
                 not isinstance(mp, dict)
@@ -1275,9 +1308,10 @@ def _merge_unit_overrides(
     制造「看似生效」的假象);False = 跳过(重跑失败单元回放首发时的调整:
     Suite 此后改过,已不在的单元本身不会再跑)。
     一个键对上多个单元(有成员的显式 ref 撞上另一个没设 ref 的成员的
-    scenarioId —— 缺省 ref 就是 scenarioId;写入闸只比显式 ref,存量口径)
-    同样说不出是哪个单元的:strict 时 422 点名,不按「后写覆盖」静默并进
-    其中一个;回放时跳过这个键。"""
+    scenarioId —— 缺省 ref 就是 scenarioId;写入闸按生效别名判唯一之后
+    新数据存不进来,这里守的是闸收紧之前存下的存量)同样说不出是哪个
+    单元的:strict 时 422 点名,不按「后写覆盖」静默并进其中一个;回放时
+    跳过这个键。"""
     if not overrides:
         return
     by_ref: dict[str, dict] = {}

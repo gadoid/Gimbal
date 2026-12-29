@@ -1098,7 +1098,7 @@ describe('ExecConfigsView', () => {
     // 说明直读主档(services.description;service-meta 兼容层退役)
     expect(node.text()).toContain('交易核心服务')
     expect(w.get('[data-testid="ec-goto-faces-fin-service"]').attributes('href'))
-      .toBe('/service-admin/fin-service?tab=faces')
+      .toBe('/service-admin/fin-service?tab=faces&target=service')
     w.unmount()
   })
 
@@ -1153,7 +1153,7 @@ describe('ExecConfigsView', () => {
     await openTab(w, 'readiness')
     await flushPromises()
     expect(w.get('[data-testid="ec-goto-faces-fin-service.merchant-b"]').attributes('href'))
-      .toBe('/service-admin/fin-service?tab=faces')
+      .toBe('/service-admin/fin-service?tab=faces&target=service')
     expect(w.get('[data-testid="ec-hub-bindings"]').text()).toContain('✕ 未登记')
     w.unmount()
   })
