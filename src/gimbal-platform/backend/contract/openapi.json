@@ -7190,6 +7190,18 @@
             ],
             "title": "Credentialsource"
           },
+          "execConfigContract": {
+            "anyOf": [
+              {
+                "const": "v2",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigcontract"
+          },
           "execConfigId": {
             "anyOf": [
               {
@@ -7418,6 +7430,17 @@
             "title": "Found",
             "type": "boolean"
           },
+          "inputCredential": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputcredential"
+          },
           "loginMissing": {
             "items": {
               "additionalProperties": true,
@@ -7544,6 +7567,17 @@
           "scenarioId": {
             "title": "Scenarioid",
             "type": "string"
+          },
+          "scenarioRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenariorevision"
           },
           "schemeFound": {
             "default": true,
@@ -10020,6 +10054,18 @@
             "title": "Datasetselection",
             "type": "array"
           },
+          "execConfigContract": {
+            "anyOf": [
+              {
+                "const": "v2",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execconfigcontract"
+          },
           "execConfigId": {
             "anyOf": [
               {
@@ -10068,6 +10114,18 @@
             ],
             "title": "Expectedrevision"
           },
+          "expectedScenarioRevision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedscenariorevision"
+          },
           "expectedSchemeUid": {
             "anyOf": [
               {
@@ -10097,6 +10155,18 @@
             },
             "title": "Injectionentryids",
             "type": "array"
+          },
+          "inputCredential": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputcredential"
           },
           "params": {
             "anyOf": [
@@ -10358,6 +10428,27 @@
             ],
             "title": "Accountcomboid"
           },
+          "compatKind": {
+            "enum": [
+              "new",
+              "compat"
+            ],
+            "title": "Compatkind",
+            "type": "string"
+          },
+          "compatReasons": {
+            "items": {
+              "enum": [
+                "pin",
+                "combo",
+                "bindings",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            "title": "Compatreasons",
+            "type": "array"
+          },
           "execConfigId": {
             "anyOf": [
               {
@@ -10411,7 +10502,8 @@
           "name",
           "isDefault",
           "repairStatus",
-          "revision"
+          "revision",
+          "compatKind"
         ],
         "title": "RunSchemeOut",
         "type": "object"
@@ -11095,6 +11187,82 @@
           }
         },
         "title": "ScenarioRefsOut",
+        "type": "object"
+      },
+      "SchemeEditIn": {
+        "additionalProperties": true,
+        "description": "新编辑命令的请求体(改造计划 S10):必带实体 + 修订;开放字段四选若干\n(没给的不动)。绑定三字段与别的字段先收下来(``extra=\"allow\"``),由\n``scheme_store.check_edit_fields`` 422 点名 —— 绑定只能经旧整稿 PUT /\n修复命令改,不走这条命令。只认 wire 名(camelCase)。",
+        "properties": {
+          "dataSetSelection": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DataSetSelection"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetselection"
+          },
+          "expectedRevision": {
+            "minimum": 1.0,
+            "title": "Expectedrevision",
+            "type": "integer"
+          },
+          "expectedSchemeUid": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Expectedschemeuid",
+            "type": "string"
+          },
+          "injectionEntryIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injectionentryids"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          }
+        },
+        "required": [
+          "expectedSchemeUid",
+          "expectedRevision"
+        ],
+        "title": "SchemeEditIn",
         "type": "object"
       },
       "ScopeIn": {
@@ -27968,6 +28136,23 @@
           },
           {
             "in": "query",
+            "name": "execConfigContract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "v2",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Execconfigcontract"
+            }
+          },
+          {
+            "in": "query",
             "name": "participantOverrides",
             "required": false,
             "schema": {
@@ -28362,7 +28547,7 @@
     },
     "/api/runs/preview": {
       "post": {
-        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整\n``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;\n令牌面同款(第五步 5-1,Q06),不合法 409 ``participant_override_invalid``。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。",
+        "description": "S5 生效预览:本次执行将生效的 地址/条目装载/carry(逐值带来源,\n不含明文凭证)。读闸同预检(can_read_scenario_row)。\n\nbody:{scenarioId 必填, schemeId?/serviceBindings?/\ncredentialSource?/execConfigId?(分层②)}\n—— 标签链同执行(§8.2):**有效调用身份标签 > 项目默认 > 平台\n默认**(显式链位不承载,ADR-0003 #21)。\n绑定形态同执行请求(服务键 → {alias};url/authAlias 422)。\n``participantOverrides``(第三步第三片,Q05)= 请求级的临时调整\n``[{key, service, identity}]``,与发起、预检同一个字段、同一次解析;\n令牌面同款(第五步 5-1,Q06),不合法 409 ``participant_override_invalid``。\n解析出的绑定类错误(别名不存在、换用目标被删 / 重指)409,与派发、\n预检同码同明细。\n执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。\n``schemeId=\"raw\"``:零方案裸配方(与执行同款),carry 关闭并带\n``carrySkipped: true``。\n``execConfigContract=\"v2\"``(改造计划 S05):新版交互契约标记 —— 不显式\n选定时解析到的项目默认行按显式语义换用,与预检 / 取数 / 发起同一份解析;\n不带 = 旧规则;令牌面带了 422。",
         "operationId": "preview_effective_config_api_runs_preview_post",
         "requestBody": {
           "content": {
@@ -29641,6 +29826,71 @@
           }
         ],
         "summary": "Delete Run Scheme",
+        "tags": [
+          "run-schemes"
+        ]
+      },
+      "patch": {
+        "description": "新编辑命令(改造计划 S10):白名单字段的无损保存 —— 旧绑定原值保留,\n实体 + 修订必带。旧整稿 PUT 不动。",
+        "operationId": "edit_run_scheme_api_scenarios__scenario_id__run_schemes__scheme_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scheme_id",
+            "required": true,
+            "schema": {
+              "title": "Scheme Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchemeEditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSchemeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Edit Run Scheme",
         "tags": [
           "run-schemes"
         ]

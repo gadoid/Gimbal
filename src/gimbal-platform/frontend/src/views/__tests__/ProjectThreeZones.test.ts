@@ -388,6 +388,7 @@ const schemeRow = {
   schemeUid: 'rs-01HXNE', schemeId: 'sk-1', name: '默认方案',
   isDefault: true, accountComboId: null, repairStatus: 'ready',
   repairReason: null, revision: 3,
+  compatKind: 'new', compatReasons: [],
   dataSetSelection: [{ datasetId: 'ds-1' }], injectionEntryIds: [],
   serviceBindings: {}, options: {},
 }

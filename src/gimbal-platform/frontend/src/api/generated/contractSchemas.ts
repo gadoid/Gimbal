@@ -886,6 +886,27 @@ export const CONTRACT_SCHEMA_DOC =
             ],
             "title": "Accountcomboid"
           },
+          "compatKind": {
+            "enum": [
+              "new",
+              "compat"
+            ],
+            "title": "Compatkind",
+            "type": "string"
+          },
+          "compatReasons": {
+            "items": {
+              "enum": [
+                "pin",
+                "combo",
+                "bindings",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            "title": "Compatreasons",
+            "type": "array"
+          },
           "execConfigId": {
             "anyOf": [
               {
@@ -939,9 +960,86 @@ export const CONTRACT_SCHEMA_DOC =
           "name",
           "isDefault",
           "repairStatus",
-          "revision"
+          "revision",
+          "compatKind"
         ],
         "title": "RunSchemeOut",
+        "type": "object"
+      },
+      "SchemeEditIn": {
+        "additionalProperties": true,
+        "description": "新编辑命令的请求体(改造计划 S10):必带实体 + 修订;开放字段四选若干\n(没给的不动)。绑定三字段与别的字段先收下来(``extra=\"allow\"``),由\n``scheme_store.check_edit_fields`` 422 点名 —— 绑定只能经旧整稿 PUT /\n修复命令改,不走这条命令。只认 wire 名(camelCase)。",
+        "properties": {
+          "dataSetSelection": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/DataSetSelection"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetselection"
+          },
+          "expectedRevision": {
+            "minimum": 1.0,
+            "title": "Expectedrevision",
+            "type": "integer"
+          },
+          "expectedSchemeUid": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Expectedschemeuid",
+            "type": "string"
+          },
+          "injectionEntryIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injectionentryids"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          }
+        },
+        "required": [
+          "expectedSchemeUid",
+          "expectedRevision"
+        ],
+        "title": "SchemeEditIn",
         "type": "object"
       },
       "ServiceBinding": {

@@ -1452,6 +1452,7 @@ export interface PingOut {
 // 「这条用例 × 这个方案」预检入参(执行设计 §1.6)。
 export interface PrecheckItem {
   credentialSource?: "personal" | "project" | null
+  execConfigContract?: unknown | null
   execConfigId?: number | null
   execConfigMode?: unknown | null
   expectedRevision?: number | null
@@ -1479,6 +1480,7 @@ export interface PrecheckResult {
   execConfigId?: number | null
   execConfigSource?: unknown | null
   found?: boolean
+  inputCredential?: unknown | null
   loginMissing?: Array<Record<string, unknown>>
   missingAuths?: Array<unknown>
   notCircled?: Array<unknown>
@@ -1493,6 +1495,7 @@ export interface PrecheckResult {
   repairRevision?: number | null
   resourceVersion?: unknown | null
   scenarioId: unknown
+  scenarioRevision?: number | null
   schemeFound?: boolean
   schemeId: unknown
   schemeValid?: boolean
@@ -2031,13 +2034,16 @@ export interface RunRequest {
   credentialSource?: "personal" | "project" | null
   dataSetIds?: Array<unknown>
   dataSetSelection?: Array<DataSetSelection>
+  execConfigContract?: unknown | null
   execConfigId?: number | null
   execConfigMode?: unknown | null
   expectedResourceVersion?: unknown | null
   expectedRevision?: number | null
+  expectedScenarioRevision?: number | null
   expectedSchemeUid?: unknown | null
   graph?: GraphSpec | null
   injectionEntryIds?: Array<unknown>
+  inputCredential?: unknown | null
   params?: Record<string, unknown> | null
   participantOverrides?: Array<ParticipantOverride> | null
   release?: Record<string, unknown> | null
@@ -2079,6 +2085,8 @@ export interface RunScheme {
 // 唯一键(§11.5)。
 export interface RunSchemeOut {
   accountComboId?: number | null
+  compatKind: "new" | "compat"
+  compatReasons?: Array<"pin" | "combo" | "bindings" | "blocked">
   execConfigId?: number | null
   isDefault: boolean
   name: unknown
@@ -2247,6 +2255,19 @@ export interface ScenarioRefItem {
 export interface ScenarioRefsOut {
   hidden_count?: number
   visible?: Array<ScenarioRefItem>
+}
+
+// 新编辑命令的请求体(改造计划 S10):必带实体 + 修订;开放字段四选若干
+// (没给的不动)。绑定三字段与别的字段先收下来(``extra="allow"``),由
+// ``scheme_store.check_edit_fields`` 422 点名 —— 绑定只能经旧整稿 PUT /
+// 修复命令改,不走这条命令。只认 wire 名(camelCase)。
+export interface SchemeEditIn {
+  dataSetSelection?: Array<DataSetSelection> | null
+  expectedRevision: number
+  expectedSchemeUid: unknown
+  injectionEntryIds?: Array<unknown> | null
+  name?: unknown | null
+  options?: Record<string, unknown> | null
 }
 
 export interface ScopeIn {

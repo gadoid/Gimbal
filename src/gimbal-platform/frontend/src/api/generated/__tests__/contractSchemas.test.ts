@@ -82,6 +82,9 @@ const runSchemeOutFixture = {
   schemeUid: 'rs-01HXNE', schemeId: 'sk-1', name: '默认方案',
   isDefault: true, accountComboId: 12, repairStatus: 'ready',
   repairReason: null, revision: 3,
+  // 改造计划 S10:兼容分类随行(这个夹具带组合与服务绑定 → compat)
+  compatKind: 'compat' as const,
+  compatReasons: ['combo', 'bindings'] as RunSchemeOut['compatReasons'],
   dataSetIds: ['ds-1'],
   dataSetSelection: [{ datasetId: 'ds-1', rowIndexes: [0, 1] }],
   injectionEntryIds: ['ie-1'],
@@ -193,11 +196,24 @@ describe('RunSchemeOut(1A+1B 起带字段,不再是通用 object)', () => {
   it('通用 object(缺信封字段)逐条拒绝 —— 计划点名的历史形状', () => {
     const generic = { schemeId: 'sk-1' }
     const errs = contractErrors('RunSchemeOut', generic)
-    expect(errs.length).toBeGreaterThanOrEqual(5)
+    expect(errs.length).toBeGreaterThanOrEqual(6)
     const blob = errs.join(' ')
-    for (const field of ['schemeUid', 'name', 'isDefault', 'repairStatus', 'revision']) {
+    for (const field of ['schemeUid', 'name', 'isDefault', 'repairStatus', 'revision', 'compatKind']) {
       expect(blob, field).toMatch(new RegExp(field))
     }
+  })
+
+  it('改造计划 S10:compatKind 必填且只认 new / compat;compatReasons 缺省为空、是字符串数组', () => {
+    const noKind = { ...runSchemeOutFixture } as Record<string, unknown>
+    delete noKind.compatKind
+    expect(contractErrors('RunSchemeOut', noKind).join(' ')).toMatch(/compatKind/)
+    expect(contractErrors('RunSchemeOut', { ...runSchemeOutFixture, compatKind: 'legacy' }).join(' '))
+      .toMatch(/compatKind/)
+    expect(contractErrors('RunSchemeOut', { ...runSchemeOutFixture, compatKind: 'new' })).toEqual([])
+    const { compatReasons: _dropped, ...noReasons } = runSchemeOutFixture
+    expect(contractErrors('RunSchemeOut', noReasons)).toEqual([])
+    expect(contractErrors('RunSchemeOut', { ...runSchemeOutFixture, compatReasons: 'pin' }).join(' '))
+      .toMatch(/compatReasons/)
   })
 
   it('accountComboId 可空可整(双向映射;字符串即拒)', () => {
@@ -211,6 +227,29 @@ describe('RunSchemeOut(1A+1B 起带字段,不再是通用 object)', () => {
   it('夹具可赋给生成 TS 类型(编译期桥接)', () => {
     const bridge: RunSchemeOut = runSchemeOutFixture
     expect(bridge.schemeUid).toBe('rs-01HXNE')
+  })
+})
+
+describe('SchemeEditIn(改造计划 S10 新编辑命令;绑定字段的拒绝在服务端语义层,不在 schema)', () => {
+  const base = { expectedSchemeUid: 'rs-01HXNE', expectedRevision: 3 }
+
+  it('实体 + 修订必带且成对;开放字段四选若干、都可省', () => {
+    expect(contractErrors('SchemeEditIn', base)).toEqual([])
+    expect(contractErrors('SchemeEditIn', {
+      ...base, name: '改名', dataSetSelection: [{ datasetId: 'ds-1', rowIndexes: [0] }],
+      injectionEntryIds: ['ie-1'], options: { n_runs: 3 },
+    })).toEqual([])
+    expect(contractErrors('SchemeEditIn', { expectedRevision: 3 }).join(' ')).toMatch(/expectedSchemeUid/)
+    expect(contractErrors('SchemeEditIn', { expectedSchemeUid: 'rs-01HXNE' }).join(' ')).toMatch(/expectedRevision/)
+    expect(contractErrors('SchemeEditIn', { ...base, expectedRevision: 0 }).join(' ')).toMatch(/expectedRevision/)
+    expect(contractErrors('SchemeEditIn', { ...base, name: '' }).join(' ')).toMatch(/name/)
+  })
+
+  it('绑定三字段与别的键 schema 放行(服务端 422 点名,不静默生效)', () => {
+    expect(contractErrors('SchemeEditIn', {
+      ...base, accountComboId: 12, execConfigId: null, serviceBindings: {},
+    })).toEqual([])
+    expect(contractErrors('SchemeEditIn', { ...base, isDefault: true })).toEqual([])
   })
 })
 

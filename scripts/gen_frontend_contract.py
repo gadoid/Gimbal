@@ -59,6 +59,7 @@ _CONTRACT_SEEDS = (
     "ComboEntryDiagnosis",   # 条目逐条诊断(聚合布尔零明文)
     "RunScheme",             # 方案 PUT 整包(§4.2 缺键 = 静默解绑的载体)
     "RunSchemeOut",          # 方案读面(1A+1B 起带字段,非通用 object)
+    "SchemeEditIn",          # 方案新编辑命令(改造计划 S10;绑定字段的拒绝在服务端语义层)
     "ProjectSettingsOut",    # 默认环境读写同面(切片 7)
     "ExecConfigView",        # 项目 ExecConfig 列表面
 )
