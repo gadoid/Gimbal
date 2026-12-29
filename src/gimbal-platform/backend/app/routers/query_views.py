@@ -23,7 +23,7 @@ CurrentUser 鉴权(查询身份是场景执行账号,不是平台用户自己)�
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -140,6 +140,11 @@ async def get_rows(
     exec_config_id: Annotated[int | None, Query(alias="execConfigId")] = None,
     exec_config_mode: Annotated[str | None, Query(
         alias="execConfigMode")] = None,
+    # 改造计划 S05(2026-12-29 用户裁决 ①):新版交互契约标记。"v2" = 不显式
+    # 选定时解析到的项目默认行按显式语义换用,与预检 / 生效预览 / 发起同一份
+    # 解析;不带 = 旧规则。只认这一个值(Literal → 422)。
+    exec_config_contract: Annotated[Literal["v2"] | None, Query(
+        alias="execConfigContract")] = None,
     participant_overrides: Annotated[str | None, Query(
         alias="participantOverrides")] = None,
 ) -> dict:
@@ -172,6 +177,7 @@ async def get_rows(
                 step_index=step_index, scheme_id=scheme_id,
                 query_alias=query_alias, exec_config_id=exec_config_id,
                 exec_config_mode=exec_config_mode,
+                exec_config_contract=exec_config_contract,
                 credential_source=credential_source,
                 participant_overrides=req_overrides)
         except query_context.QueryContextError as e:
@@ -191,11 +197,12 @@ async def get_rows(
     else:
         # 显式直连通道没有场景语境:执行配置与临时调整都无从解析 —— 带了
         # 就拒,不静默丢弃(静默丢弃会制造「看似生效」的假象)
-        if exec_config_id is not None or exec_config_mode is not None:
+        if (exec_config_id is not None or exec_config_mode is not None
+                or exec_config_contract is not None):
             raise HTTPException(status_code=422, detail={
                 "code": "exec_config_invalid",
                 "msg": "显式 service_url 直连通道不解析执行配置,不能带 "
-                       "execConfigId / execConfigMode"})
+                       "execConfigId / execConfigMode / execConfigContract"})
         if req_overrides:
             raise HTTPException(status_code=409, detail={
                 "code": "participant_overrides_unsupported",

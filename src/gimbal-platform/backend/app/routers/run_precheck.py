@@ -64,6 +64,10 @@ DEFAULT_SCHEME_ID = "default"
 _INBOUND_CONTEXT_FIELDS = (
     ("service_bindings", "serviceBindings"),
     ("credential_source", "credentialSource"),
+    # 改造计划 S05(2026-12-29 用户裁决 ①):新版交互契约标记只给 JWT 面 ——
+    # 令牌发起不带它(派发面 _INBOUND_FORBIDDEN_FIELDS 同列),预检若认了
+    # 请求里的标记,结论就不是令牌发起会得到的那一个
+    ("exec_config_contract", "execConfigContract"),
 )
 
 # ── 预检硬门(redesign §8.5)────────────────────────
@@ -101,6 +105,13 @@ class PrecheckItem(BaseModel):
     # 规则)。与 execConfigId 同发 422 exec_config_invalid。
     exec_config_mode: Literal["project_default"] | None = Field(
         default=None, alias="execConfigMode")
+    # 改造计划 S05(2026-12-29 用户裁决 ①):新版交互契约标记。"v2" = 不显式
+    # 选定时解析到的项目默认行按显式语义换用(来源仍报 project_default),
+    # 与发起、取数、生效预览同一份解析;并另签发本次输入凭据
+    # (``inputCredential``)。不带 = 旧规则、不签发。令牌面不得携带(与
+    # serviceBindings / credentialSource 同码 422)。
+    exec_config_contract: Literal["v2"] | None = Field(
+        default=None, alias="execConfigContract")
     # 2026-12-15 第二轮评审 P1-03:右栏的临时换绑与凭证来源随预检下发,
     # 与派发请求同一份(执行器从队列条的同一出处取)—— 生效预览与派发
     # 认的是它们,此前预检只看方案原值。``serviceBindings`` 缺省 None =
@@ -230,6 +241,14 @@ class PrecheckResult(BaseModel):
     resource_version: str | None = Field(default=None, alias="resourceVersion")
     exec_config_source: str | None = Field(default=None,
                                              alias="execConfigSource")
+    # 改造计划 S05:这次预检实际读取的场景行版本(composer_scenarios.revision;
+    # 调用方 v2 发起时经 expectedScenarioRevision 带回)。场景不可读 / 不存在
+    # 的那条结论里为空。
+    scenario_revision: int | None = Field(default=None, alias="scenarioRevision")
+    # v2 预检签发的本次输入凭据(services.precheck_input:HMAC 签名的 JSON、
+    # 无状态;载荷只有版本与 id,没有账户 / 口令 / 地址)。不带 v2 标记的
+    # 预检不签发(None)。v2 发起原样带回(inputCredential),派发段逐项复核。
+    input_credential: str | None = Field(default=None, alias="inputCredential")
     # 生效上下文不可用(2026-12-15 第二轮评审 P1-03):临时绑定的别名失效
     # (binding_alias_unknown / binding_alias_mismatch)、方案绑定的账户
     # 组合已不存在(identity_combo_missing)、选了项目凭证而执行人用不了
@@ -472,6 +491,9 @@ async def _precheck_one(
     注入条目 → 环境 → 凭证来源 → 圈定 → 地址 → 凭证池分类 → 令牌范围。
     哪一段定论了就直接返回,后面的检查不再进行;细则在各自的私有函数里。"""
     result = PrecheckResult(scenario_id=item.scenario_id, scheme_id=item.scheme_id)
+    # 改造计划 S05:回传实际读取的场景行版本(下面每一条结论都带着它;v2
+    # 发起经 expectedScenarioRevision 带回,派发段比的是同一列)
+    result.scenario_revision = int(getattr(scen, "revision", 0) or 0)
     raw_payload = scen.payload or {}
     definition = definition_from_payload(raw_payload)
 
@@ -495,6 +517,22 @@ async def _precheck_one(
     result.resource_version = ctx.resource_version
     result.participant_overrides = list(ctx.participant_override_rows)
     bindings, slot_map, circled = ctx.bindings, ctx.slot_map, ctx.circled
+    # 改造计划 S05(用户裁决 ② 无状态签名令牌):v2 预检签发本次输入凭据 ——
+    # 预检实际消费的那一份输入(场景版本 / 方案实体与修订 / 选择来源与实际行 /
+    # 资源版本 / 凭证池 / 生效的临时调整),v2 发起原样带回、派发段逐项复核。
+    # 上下文取到了才签:取不到的结论(execConfigError / contextError)派发到
+    # 不了复核那一步。schemeId="default" 的回包已换成真实编号,scheme 是那一行。
+    # 凭据绑主体(用户 id),没有主体的调用面不签发。
+    if item.exec_config_contract is not None and user_id is not None:
+        from ..services import precheck_input
+        result.input_credential = precheck_input.issue(
+            user_id=int(user_id),
+            project_id=scen.project_id, scenario_id=scen.scenario_id,
+            scenario_revision=result.scenario_revision, scheme=scheme,
+            config_row=result.exec_config_id, source=ctx.exec_config_source,
+            resource_version=ctx.resource_version,
+            pool=ctx.cred_project_id,
+            overrides=ctx.participant_override_rows)
 
     # ── 数据集存在性(方案引用 × 本场景名下)─────────────────────
     ds_ids = sorted({s.get("datasetId") for s in selection
@@ -699,6 +737,8 @@ async def _resolve_context_for_precheck(
             request_bindings=request_bindings,
             exec_config_id=item.exec_config_id,
             exec_config_mode=item.exec_config_mode,
+            # 改造计划 S05:新版交互契约标记(跟随项目默认也换用;取值在模型)
+            exec_config_contract=item.exec_config_contract,
             load_exec_config=resolve_exec_cfg,
             credential_source=("project" if _ptok_in_project
                                else item.credential_source),

@@ -107,6 +107,7 @@ async def resolve_query_context(
     query_alias: str | None = None,
     exec_config_id: int | None = None,
     exec_config_mode: str | None = None,
+    exec_config_contract: str | None = None,
     credential_source: str | None = None,
     participant_overrides: list[dict] | None = None,
 ) -> QueryContext:
@@ -134,6 +135,9 @@ async def resolve_query_context(
     ``participant_overrides``:与发起、预检、生效预览同一个入参面(含义见
     :func:`execution_context.resolve_effective_context`;互斥与形状在路由层
     先拦)。不带 = 执行面未显式选配置时的那一条链(方案固定 → 项目默认)。
+    ``exec_config_contract``(改造计划 S05):新版交互契约标记 ``"v2"`` ——
+    不显式选定时解析到的项目默认行按显式语义换用,与预检 / 生效预览 / 发起
+    同一份解析(取值在路由层的 ``Literal``);不带 = 旧规则。
     """
     from ..routers._ownership import can_read_scenario_row
     from ..schemas.scenario_composer import scrub_retired_bindings
@@ -227,6 +231,7 @@ async def resolve_query_context(
                 scheme_store.normalized(scheme.payload).get("serviceBindings"))
                 if scheme is not None else None),
             exec_config_id=exec_config_id, exec_config_mode=exec_config_mode,
+            exec_config_contract=exec_config_contract,
             credential_source=credential_source,
             participant_overrides=participant_overrides)
     except CONTEXT_ERRORS as e:

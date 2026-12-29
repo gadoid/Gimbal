@@ -857,12 +857,13 @@ async def dispatch_run(
     env_replay: dict | None = None,
     fresh_launch: bool = True,
     checked_slot_map: dict | None = None,
+    precheck_input_claims: dict | None = None,
 ) -> RunResponse:
     """库中场景的派发入口 = 取场景 → :func:`dispatch_target`(P3 §六)。
 
     对外签名不变(runs 路由 / Suite 成员三处调用零改动);
     临时调用由路由层自行构造 :class:`RunTarget` 直接走第二段。
-    ``fresh_launch``(2026-12-17 第六份评审):重跑路由传 False —— 历史重跑
+    ``fresh_launch``(2026-12-17 第六次评审):重跑路由传 False —— 历史重跑
     不套新鲜发起的严格读取(见 :func:`dispatch_target`)。
     ``exec_replay``(④ 分层):重跑传入的执行配置**终值**快照
     (slotMap/carryOverrides/execConfigId)—— 不回查配置行(§7:
@@ -870,11 +871,14 @@ async def dispatch_run(
     ``env_replay``(§8.2 快照兼容):重跑传入首发环境快照
     (``{environmentId, environmentSource}``)—— 直用不重解析;
     缺键旧行传 None = 按新链正常解析。
-    ``checked_slot_map``(2026-12-17 第七份评审 P1-03;第八份评审扩到
+    ``checked_slot_map``(2026-12-17 第七次评审 P1-03;第八次评审扩到
     整份换算表):令牌面把范围比对用过的那份换算表(声明名 → 实际取用
     的条目:旧换用 ∪ 参与者映射)钉进来 —— 派发这里重新读配置再解析
     一次,两次之间配置可能被改;装载的必须是范围比对放行过的那一份,
     不一致就拒(见 :func:`dispatch_target`)。
+    ``precheck_input_claims``(改造计划 S05):v2 发起带回、路由层已核过签名
+    与主体的预检凭据载荷 —— 这里按实际派发输入逐项复核(见
+    :func:`dispatch_target`);不带标记的发起为 None,整段不参与。
 
     ``preloaded_scenario``: the runs router already loads the scenario
     row for the ownership check — pass it here to avoid querying
@@ -906,7 +910,8 @@ async def dispatch_run(
         token=token, trace=trace,
         exec_replay=exec_replay, env_replay=env_replay,
         fresh_launch=fresh_launch,
-        checked_slot_map=checked_slot_map)
+        checked_slot_map=checked_slot_map,
+        precheck_input_claims=precheck_input_claims)
 
 
 async def dispatch_target(
@@ -922,6 +927,7 @@ async def dispatch_target(
     env_replay: dict | None = None,
     fresh_launch: bool = True,
     checked_slot_map: dict | None = None,
+    precheck_input_claims: dict | None = None,
 ) -> RunResponse:
     """Validate + 入队 + return runId（C11：执行配方进 execution_jobs，
     worker 认领驱动；本函数不再 spawn 进程内 fanout）。
@@ -1043,6 +1049,33 @@ async def dispatch_target(
         raise Conflict(
             "run_resources_changed",
             "执行配置或账户组合在预检后已变化，请重新检查并确认后再运行")
+
+    # 改造计划 S05(台账 §3.195):新版交互契约(v2)的预检证据逐项复核 ——
+    # 预检时看的是哪一份输入(场景版本 / 方案实体与修订 / 选择来源与实际行 /
+    # 资源版本 / 凭证池 / 生效的临时调整),与这次派发实际消费的逐项比。
+    # 上面的资源版本对照是旧客户端自愿带的一个字串;这里比的是整份输入。
+    # 变了 409 precheck_input_changed 并列 changed(界面据它提示「重新
+    # 预检」)。凭据的签名与主体在路由层已核过(422 precheck_input_invalid)。
+    if precheck_input_claims is not None:
+        from . import precheck_input
+        changed = precheck_input.diff(
+            precheck_input_claims,
+            expected_scenario_revision=getattr(
+                req, "expected_scenario_revision", None),
+            scenario_revision=int(getattr(_scen, "revision", 0) or 0),
+            scheme=_gate_scheme,
+            config_row=(_ctx.exec_cfg.config_id
+                        if _ctx is not None and _ctx.exec_cfg is not None else None),
+            source=_ctx.exec_config_source if _ctx is not None else None,
+            resource_version=_ctx.resource_version if _ctx is not None else None,
+            pool=_ctx.cred_project_id if _ctx is not None else None,
+            overrides=(_ctx.participant_override_rows
+                       if _ctx is not None else []))
+        if changed:
+            raise Conflict(
+                "precheck_input_changed",
+                precheck_input.changed_message(changed),
+                extra={"changed": changed})
 
     # 范围比对与派发用同一份换算表(第七份评审 P1-03;第八份评审 P1-01
     # / P2-01):令牌面在路由层解析过一次做范围比对(checked_slot_map =
@@ -1437,6 +1470,9 @@ async def _resolve_dispatch_context(
                 for k, b in (req.service_bindings or {}).items()},
             exec_config_id=getattr(req, "exec_config_id", None),
             exec_config_mode=getattr(req, "exec_config_mode", None),
+            # 改造计划 S05:新版交互契约标记(跟随项目默认也换用;令牌面在
+            # 入口已拒,走到这里的只有 JWT 手动发起)
+            exec_config_contract=getattr(req, "exec_config_contract", None),
             exec_choice_project_id=_proj,
             # 项目令牌的配置只认项目行(第五步 5-1 收紧):负责人本人的个人行
             # 404,与临时调用面(adhoc_run / _resolve_dispatch_exec_cfg)同一规则

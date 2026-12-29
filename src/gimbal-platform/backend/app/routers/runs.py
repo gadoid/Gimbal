@@ -63,6 +63,13 @@ PrincipalIn = Annotated[Principal, Depends(principal_or_user)]
 # serviceBindings.url 可以改写被测地址、把注入的凭证发到任意主机。
 # v4 口径不变(§3.1 ②);graph 为 JWT 专属 —— 令牌带 graph 由
 # 本清单一并拒(422)。
+# 改造计划 S05:v2 发起的预检证据两样,按「带了」判(场景版本 0 是合法值,
+# 不能按真值)—— 禁带清单与入口的「缺一 422 precheck_evidence_missing」
+# 共用这一份。
+_PRECHECK_EVIDENCE_FIELDS = (
+    ("expected_scenario_revision", "expectedScenarioRevision"),
+    ("input_credential", "inputCredential"),
+)
 _INBOUND_FORBIDDEN_FIELDS = (
     ("service_bindings", "serviceBindings"),
     ("data_set_ids", "dataSetIds"),
@@ -83,6 +90,12 @@ _INBOUND_FORBIDDEN_FIELDS = (
     # 编排图与 graph 同发的顶层调整仍是 409 participant_overrides_unsupported
     # —— 编排的调整逐单元给(GraphUnitSpec.participantOverrides,5-3 Q08);
     # 临时调用携带同样 409。
+    # 改造计划 S05(2026-12-29 用户裁决 ① ②):新版交互契约标记
+    # (execConfigContract)与 v2 发起的预检证据两样(expectedScenarioRevision /
+    # inputCredential)只给 JWT 面 —— 令牌发起不带标记(旧规则),证据是
+    # JWT 预检签给本人的凭据,令牌面没有这一步;三样同样 422 拒收。
+    ("exec_config_contract", "execConfigContract"),
+    *_PRECHECK_EVIDENCE_FIELDS,
 )
 # runOptions 只开放 stepTo(截断执行,无地址/凭证语义);其余键任何
 # 非缺省值都拒 —— 尤其 nRuns/parallel(资源面)与 debug(强制 server 链)。
@@ -98,6 +111,11 @@ def _reject_inbound_recipe(body: RunRequest) -> None:
         label for attr, label in _INBOUND_FORBIDDEN_FIELDS
         if getattr(body, attr)
     ]
+    # 证据两样按「带了」判:expectedScenarioRevision=0 / inputCredential="" 是
+    # 真值判不到的合法值(上面真值已收的非空值这里不重复)
+    offenders.extend(
+        label for attr, label in _PRECHECK_EVIDENCE_FIELDS
+        if getattr(body, attr) is not None and not getattr(body, attr))
     opts = body.run_options
     if opts is not None:
         offenders.extend(
@@ -660,6 +678,26 @@ def _preview_exec_choice(principal: Principal,
     return _req_exec, cred_src, _mode
 
 
+def _preview_contract(principal: Principal, body: dict) -> str | None:
+    """改造计划 S05:``execConfigContract`` 只认 ``v2``(其余 422,与
+    execConfigMode 同码);令牌面带了就拒(与派发 / 预检同码 —— 令牌发起不
+    带标记,预览若认了它,看到的就不是令牌发起会得到的那一份)。"""
+    raw = body.get("execConfigContract")
+    if raw is None:
+        return None
+    if principal.is_token:
+        raise HTTPException(422, detail={
+            "code": "inbound_field_not_allowed",
+            "message": ("令牌调用不能携带执行配方,以下字段由服务端按"
+                        "运行方案读取: execConfigContract"),
+            "fields": ["execConfigContract"]})
+    if raw != "v2":
+        raise HTTPException(422, detail={
+            "code": "exec_config_invalid",
+            "message": "execConfigContract 只能是 v2"})
+    return raw
+
+
 async def _resolve_preview_context(db: DbSession, *, principal: Principal,
                                    user, scen, sch, bindings_raw: dict,
                                    has_request_bindings: bool, scheme_b: dict,
@@ -667,6 +705,7 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
                                    exec_mode: str | None,
                                    cred_src,
                                    req_overrides: list[dict] | None = None,
+                                   exec_contract: str | None = None,
                                    ) -> object:
     """生效执行上下文(execution_context 单源,2026-12-15 第二轮评审 P1-03):
     绑定 / 换用 / 圈定 / 标签 / 凭证池与预检、派发取同一份,「先绑定、
@@ -691,7 +730,9 @@ async def _resolve_preview_context(db: DbSession, *, principal: Principal,
             # 项目令牌的配置只认项目行(第五步 5-1 收紧):预览 / 预检与派发
             # 同一个答案(配置行用不了 404)
             project_token=principal.project_id is not None,
-            participant_overrides=req_overrides)
+            participant_overrides=req_overrides,
+            # 改造计划 S05:新版交互契约标记(跟随项目默认也换用)
+            exec_config_contract=exec_contract)
     except CONTEXT_ERRORS as e:
         # 领域错误的码 / 状态 / 话 / 明细只有一处(execution_context.
         # context_error_of,台账 §3.159):预览、预检、派发、编排、取数同一个
@@ -925,18 +966,23 @@ async def preview_effective_config(
     预检同码同明细。
     执行配置:显式选定才携带绑定与 carry 覆盖(项目区仅显式,决策 9)。
     ``schemeId="raw"``:零方案裸配方(与执行同款),carry 关闭并带
-    ``carrySkipped: true``。"""
+    ``carrySkipped: true``。
+    ``execConfigContract="v2"``(改造计划 S05):新版交互契约标记 —— 不显式
+    选定时解析到的项目默认行按显式语义换用,与预检 / 取数 / 发起同一份解析;
+    不带 = 旧规则;令牌面带了 422。"""
     scen = await _preview_scenario(db, principal, body)
     user = principal.user
     bindings_raw, has_request_bindings = _preview_request_bindings(body)
     sch, scheme_b, raw = await _preview_scheme(db, scen.scenario_id, body)
     req_exec, cred_src, exec_mode = _preview_exec_choice(principal, body)
+    exec_contract = _preview_contract(principal, body)
     req_overrides = _preview_participant_overrides(principal, body)
     ctx = await _resolve_preview_context(
         db, principal=principal, user=user, scen=scen, sch=sch,
         bindings_raw=bindings_raw, has_request_bindings=has_request_bindings,
         scheme_b=scheme_b, req_exec=req_exec, exec_mode=exec_mode,
-        cred_src=cred_src, req_overrides=req_overrides)
+        cred_src=cred_src, req_overrides=req_overrides,
+        exec_contract=exec_contract)
     return await _preview_response(db, user=user, scen=scen, ctx=ctx, raw=raw)
 
 
@@ -967,6 +1013,31 @@ def _post_run_entry_gates(principal: Principal, body: RunRequest) -> None:
         # M1:先拒「携带配方」(不依赖场景/方案,尽早失败;graph 一并拒,
         # D20:令牌请求带 graph 一律 422)
         _reject_inbound_recipe(body)
+    # 改造计划 S05(2026-12-29 用户裁决 ① ②):新版交互契约(v2)只配库场景
+    # 的新鲜发起 —— 临时调用没有场景行 / 编排图逐单元各取各的输入,都说不出
+    # 「这一次预检看的是哪一份」(与 participantOverrides 同一个先例:静默丢弃
+    # 会制造「看似生效」的假象);带了标记就必带预检证据两样,缺哪样点哪样
+    if body.exec_config_contract is not None:
+        if body.steps is not None or body.graph is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "exec_config_invalid",
+                    "message": "execConfigContract 只配库场景的发起"
+                               "(临时调用 / 编排图不支持)",
+                })
+        missing = [label for attr, label in _PRECHECK_EVIDENCE_FIELDS
+                   if getattr(body, attr) is None]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "precheck_evidence_missing",
+                    "message": "按新版交互契约发起须带预检证据(重新预检取"
+                               " expectedScenarioRevision 与 inputCredential): "
+                               + "、".join(missing),
+                    "missing": missing,
+                })
     # 请求级的临时调整(第三步第三片):单场景路径在顶层解析它;临时调用
     # 没有场景声明的参与者;编排图的调整**逐单元**给(第五步 5-3,Q08:
     # graph.units / before / after 各自的 participantOverrides),顶层这一份
@@ -1189,6 +1260,22 @@ async def post_run(
         # ⑥ 追溯计算(§7.1):resolvedServices / builtinAuths / outOfScope
         # —— JWT 执行同样写前两者;令牌另带 token 快照
         trace = await _build_trace(db, scen, body, principal, used)
+        # 改造计划 S05(用户裁决 ② 无状态签名令牌):v2 发起带回的预检凭据先核
+        # 签名与主体(用户 + 场景)—— 不对 422 precheck_input_invalid,与「输入
+        # 变了」(派发段逐项复核 409 precheck_input_changed)分开;核过的载荷交
+        # 给派发段比
+        _precheck_claims = None
+        if body.exec_config_contract is not None:
+            from ..services import precheck_input
+            try:
+                _precheck_claims = precheck_input.verify(
+                    body.input_credential, user_id=user.id,
+                    scenario_id=scen.scenario_id)
+            except precheck_input.InputCredentialInvalid as e:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={"code": "precheck_input_invalid",
+                            "message": f"预检凭据无效,请重新预检: {e}"}) from None
         resp = await run_dispatcher.dispatch_run(
             db,
             user_id=user.id,
@@ -1196,8 +1283,9 @@ async def post_run(
             preloaded_scenario=scen,  # 已为归属检查加载,不再二次查询
             token=principal.token if principal.is_token else None,
             trace=trace,
-            # 范围比对用过的那份换算表钉给派发(第七份评审 P1-03)
+            # 范围比对用过的那份换算表钉给派发(第七次评审 P1-03)
             checked_slot_map=_checked_slot_map,
+            precheck_input_claims=_precheck_claims,
         )
     except run_dispatcher.NotFound as e:
         raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})

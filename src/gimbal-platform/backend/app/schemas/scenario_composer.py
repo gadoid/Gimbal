@@ -628,6 +628,23 @@ class RunRequest(BaseModel):
     # 预检解析的执行配置与账户组合版本。缺省兼容旧客户端。
     expected_resource_version: str | None = Field(
         default=None, alias="expectedResourceVersion", max_length=128)
+    # 改造计划 S05(2026-12-29 用户裁决 ①):新版交互契约标记。"v2" = 未显式
+    # 选定执行配置时,解析到的项目默认行按显式语义换用(来源仍报
+    # project_default)—— 与显式选同一行同一个结论;不带 = 旧规则(默认行
+    # 不自动换用),旧客户端 / 令牌 / 场景集 / 图单元不变。与 execConfigMode
+    # 并用不冲突。只配库场景的发起:令牌面禁带(_INBOUND_FORBIDDEN),
+    # 临时调用 / 编排图携带 422 exec_config_invalid(入口给)。
+    exec_config_contract: Literal["v2"] | None = Field(
+        default=None, alias="execConfigContract")
+    # v2 发起的预检证据(改造计划 S05;两样成对,缺一 422
+    # precheck_evidence_missing,入口给):调用方在预检回包里看到的场景版本;
+    # 预检签发的本次输入凭据(inputCredential,HMAC 签名、无状态)。服务端按
+    # 实际派发输入逐项复核,变了 409 precheck_input_changed(并列 changed);
+    # 凭据签名 / 主体不对 422 precheck_input_invalid。令牌面禁带。
+    expected_scenario_revision: int | None = Field(
+        default=None, ge=0, alias="expectedScenarioRevision")
+    input_credential: str | None = Field(
+        default=None, alias="inputCredential", max_length=4096)
     # 批次键(执行设计 §1.2/§6):前端队列逐条顺序发起时共用一个客户端
     # 生成的 batch_id,Execution.batch_id 落列、执行记录据此归并。可选 —
     # 单条发起(运行对话框/重跑)不传;纯归并键,不参与任何分发语义(每条

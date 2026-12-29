@@ -120,6 +120,12 @@ __all__ = [
     "scheme_pinned_exec_config",
 ]
 
+#: 新版交互契约标记(改造计划 S05,2026-12-29 用户裁决 ①):请求带
+#: ``execConfigContract = "v2"`` 时,未显式选定而解析到的项目默认行按显式语义
+#: 换用(「由谁定」仍报 project_default)。取值只有这一个;四面(取数 / 预检 /
+#: 生效预览 / 发起)的入参模型都是 ``Literal["v2"]``,这里只认这一个常量。
+CONTRACT_V2 = "v2"
+
 
 class ComboMissing(Exception):
     """方案显式绑定的账户组合已不存在(派发面 409 identity_combo_missing)。"""
@@ -518,6 +524,7 @@ async def resolve_effective_context(
     default_as_bound: bool = False,
     exec_choice_sink: list | None = None,
     project_token: bool = False,
+    exec_config_contract: str | None = None,
 ) -> EffectiveContext:
     """解析生效执行上下文。顺序固定(= 派发原有顺序):
 
@@ -561,6 +568,12 @@ async def resolve_effective_context(
     版本,与显式绑定是同一件事(0072 起的既有口径,台账 §3.159 接入时
     保住);其余面 False(默认行不自动换用)。圈定与 carry 不看这个开关,
     显式与默认行本来就都吃。
+    ``exec_config_contract``(改造计划 S05,2026-12-29 用户裁决 ①):新版交互
+    契约标记 ``"v2"``(:data:`CONTRACT_V2`)—— 未显式选定时解析到的项目默认行
+    同样按显式语义换用,「由谁定」仍是 project_default;与 ``default_as_bound``
+    同一个效果、两个来源:那个是集成订阅的既有口径,这个是界面自己带的标记。
+    四个请求面(取数 / 预检 / 生效预览 / 派发)按请求原样给;令牌面 / 集成面 /
+    场景集不带 = 旧规则。取值合法性在入参模型(``Literal``),这里只比常量。
     ``exec_choice_sink`` = 调用面给的列表:取到执行配置后把
     ``(配置行 id, 由谁定)`` 追加进去 —— 后面的步骤抛领域错误时调用面仍
     知道该指去哪一行(预检的早退结论据此回传坐标;其余面不传)。
@@ -606,8 +619,9 @@ async def resolve_effective_context(
     if exec_cfg is not None and exec_source is None:
         exec_source = exec_source_of(exec_cfg)
     if (exec_cfg is not None and not exec_cfg.explicit and chosen_id is None
-            and default_as_bound):
+            and (default_as_bound or exec_config_contract == CONTRACT_V2)):
         # 「由谁定」仍是项目默认(上面已定),只把换用语义按绑定行算
+        # (集成订阅 default_as_bound / 新版交互 v2 标记,同一个效果)
         exec_cfg = dataclasses.replace(exec_cfg, explicit=True)
     if exec_choice_sink is not None:
         exec_choice_sink.append(
@@ -629,7 +643,8 @@ async def resolve_effective_context(
         bindings = pad_bindings(bindings, combo)
         combo_version = (combo_id, combo.revision)
 
-    # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用)与圈定。
+    # ④ 换用表(仅显式选定配置的绑定参与;默认行不自动换用 —— 新版交互 v2
+    # 与集成订阅跟随时解析到的默认行在 ① 已按显式算)与圈定。
     # 换用表只从 slot_lookup_overrides 出 —— 出表前复核换用目标的归属
     # (2026-12-17 第八份评审:写面只在保存时校验,之后目标被重指 / 删掉
     # 的不再装载;BindingAliasInvalid 由调用面按原位置映射)
