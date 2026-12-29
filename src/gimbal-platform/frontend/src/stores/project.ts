@@ -35,6 +35,14 @@
  *    auth.clear()/setMe),全部项目的 context 与 draft store 一并清空
  *    (做法同 useUserScopedStorage 现有的按用户名重绑)。切换/卸载
  *    (leave/enter 换绑)取消在飞:seq 递增,落地回调零写入。
+ *
+ * 工作选择(改造计划 S05,2026-12-29;台账 §3.196):「跟随项目默认」('')或
+ * 用户在项目里选定的一个可用配置引用(配置行 id 串,即 ExecConfigPicker 的值)。
+ * 按用户 + 项目记在本标签页(sessionStorage:刷新可恢复、关标签即失效、重登
+ * 回到跟随默认);**只存引用**,不存账户、口令或临时调整;授权请求成功前
+ * 不吐缓存(与 currentContext 同一道闸:项目级失效随之读不到);身份变化全清
+ * (挂在同一个 watch 上)。宿主(项目顶栏 / 执行器 / 工作台 / 编排页)在 S06 接入;
+ * 请求面的翻译只有一个函数(utils/run-precheck 的 execChoiceToRequest)。
  */
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
@@ -42,6 +50,7 @@ import { getProjectContext, type ProjectContext } from '@/api/projects'
 import { ApiError } from '@/api/httpError'
 import { useAuthStore } from '@/stores/auth'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
+import type { ExecChoice } from '@/utils/run-precheck'
 
 /** 项目级失效错误态的对外消息(后端契约:项目不存在或对当前主体不可见)。 */
 const PROJECT_GONE_MSG = '项目不存在或已无权访问'
@@ -97,6 +106,52 @@ function writeLastProject(id: number | null): void {
     else sessionStorage.setItem(LAST_PROJECT_KEY, String(id))
   } catch {
     // 同上:只是失去刷新后的延续
+  }
+}
+
+/** 工作选择的存储键:按用户名 + 项目;值 = 配置行 id 串(跟随 = 不存)。
+ *  sessionStorage 与 LAST_PROJECT_KEY 同款:每标签页一份,身份变化时清。 */
+const WORKING_KEY_PREFIX = 'chrome.working-selection:v1:'
+const WORKING_ID_RE = /^[1-9]\d{0,15}$/
+
+function workingKey(username: string, projectId: number): string {
+  return `${WORKING_KEY_PREFIX}${username}:${projectId}`
+}
+
+/** 读回存的显式选择;没有 / 存坏了(不是配置行 id 串)= 跟随,顺手清掉。 */
+function readWorking(username: string, projectId: number): ExecChoice {
+  try {
+    const v = sessionStorage.getItem(workingKey(username, projectId))
+    if (v === null) return ''
+    if (WORKING_ID_RE.test(v)) return v
+    sessionStorage.removeItem(workingKey(username, projectId))
+    return ''
+  } catch {
+    return ''   // 存储不可用:从跟随开始,不影响主流程
+  }
+}
+
+function writeWorking(username: string, projectId: number, choice: ExecChoice): void {
+  try {
+    const key = workingKey(username, projectId)
+    if (choice) sessionStorage.setItem(key, choice)
+    else sessionStorage.removeItem(key)
+  } catch {
+    // 只是失去刷新后的延续;内存里的值照常
+  }
+}
+
+/** 清掉本标签页记下的全部工作选择(登出 / 换账号:重登回到跟随默认)。 */
+function clearAllWorking(): void {
+  try {
+    const doomed: string[] = []
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i)
+      if (k && k.startsWith(WORKING_KEY_PREFIX)) doomed.push(k)
+    }
+    doomed.forEach((k) => sessionStorage.removeItem(k))
+  } catch {
+    // 同上
   }
 }
 
@@ -293,19 +348,56 @@ export const useProjectStore = defineStore('project', () => {
     return entries.value[projectId]?.modules[key] as T | undefined
   }
 
+  // ── 对外:工作选择(改造计划 S05;见文件头)──────────────────────
+  /** 内存里的当前值(项目 id → 显式选择的配置行 id 串;没有键 = 跟随)。
+   *  sessionStorage 只在第一次读某个项目时看一眼,之后以内存为准。 */
+  const working = ref<Record<number, ExecChoice>>({})
+
+  function currentUsername(): string {
+    return auth.status === 'guest' ? '' : auth.currentUser?.username ?? ''
+  }
+
+  /** 这个项目的工作选择:'' = 跟随项目默认。授权请求成功前读不到缓存(项目
+   *  context 没就绪 = ''),项目级失效后同样读不到 —— 读不到 = 渲染不到。 */
+  function workingChoiceOf(projectId: number): ExecChoice {
+    const e = entries.value[projectId]
+    if (!e || e.state !== 'ready') return ''
+    const mine = working.value[projectId]
+    if (mine !== undefined) return mine
+    const username = currentUsername()
+    if (!username) return ''
+    const stored = readWorking(username, projectId)
+    working.value[projectId] = stored
+    return stored
+  }
+
+  /** 记下这个项目的工作选择(配置行 id 串;'' / 认不出的值 = 回到跟随)。
+   *  只存引用;刷新可恢复,身份变化时随 watch 全清。 */
+  function setWorkingChoice(projectId: number, choice: ExecChoice): void {
+    const value = WORKING_ID_RE.test(choice) ? choice : ''
+    if (value) working.value[projectId] = value
+    else delete working.value[projectId]
+    const username = currentUsername()
+    if (username) writeWorking(username, projectId, value)
+  }
+
   // ── 身份变化全清(挂同一触发源,不靠各处记得调用)─────────────
   // 键 = username(guest = ''):回到 guest 或换了用户都触发 ——
   // 登出、刷新失败(auth.clear)、fetchMe 401、换账号(setMe)都经它。
   // 全部项目 context 与 draft store 一并清空,做法同 useUserScopedStorage
-  // 的按用户名重绑。
+  // 的按用户名重绑。工作选择同在这里清(内存 + 本标签页的存储:重登回到
+  // 跟随默认)。
+  const identityKey = () => (auth.status === 'guest' ? '' : auth.currentUser?.username ?? '')
   watch(
-    () => (auth.status === 'guest' ? '' : auth.currentUser?.username ?? ''),
+    identityKey,
     () => {
       entries.value = {}
       currentId.value = null
       layoutBound.value = false
       resuming.value = null
       writeLastProject(null)
+      working.value = {}
+      clearAllWorking()
       drafts.clearAll()
     },
   )
@@ -334,6 +426,9 @@ export const useProjectStore = defineStore('project', () => {
     putModule,
     moduleOf,
     reload,
+    /** 工作选择(改造计划 S05):读走 currentContext 同一道授权闸 */
+    workingChoiceOf,
+    setWorkingChoice,
     /** 只读入口(诊断/测试):按 id 取条目;非当前绑定项目也可查。 */
     entryOf(projectId: number): Readonly<ProjectEntry> | undefined {
       return entries.value[projectId]

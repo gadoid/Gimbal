@@ -7,12 +7,13 @@
  * - 方案指纹含方案固定的执行配置(换了固定的行,结论要重算);
  * - 可跑判定 = schemeValid 且没有硬门信号,缺槽与歧义按所选凭证池判。
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import {
   DEFAULT_SCHEME_ID, EXEC_CHOICE_FOLLOW, EXEC_CHOICE_PROJECT_DEFAULT, buildPrecheckItem,
   effectiveConfigLabel, execChoiceToRequest, hasGateSignals, isRunnableResult,
   matrixState, schemeSig, selectedVersion,
 } from '@/utils/run-precheck'
+import { contractFields, evidenceFields, execContract } from '@/utils/exec-contract'
 import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 
 const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
@@ -262,5 +263,54 @@ describe('matrixState · 检查矩阵四态(页面稿 P06,v0.43 定稿;台账 §
       result({ schemeValid: false, deadDatasetIds: ['ds-1'], checkError: { code: 'x', message: 'y' } }),
       'personal')).toBe('incomplete')
     expect(matrixState(result({ schemeValid: false }), 'personal')).toBe('incomplete')
+  })
+})
+
+describe('新版交互契约标记与证据(改造计划 S05;台账 §3.196)', () => {
+  afterEach(() => {
+    execContract.enabled = false
+  })
+
+  it('开关缺省关着:请求片段与此前逐字节相同(不带 execConfigContract = 旧规则)', () => {
+    expect(execContract.enabled).toBe(false)
+    expect(contractFields()).toEqual({})
+    expect(execChoiceToRequest('')).toEqual({})
+    expect(execChoiceToRequest('12')).toEqual({ execConfigId: 12 })
+  })
+
+  it('开关开着:选择器的值 → 请求键多一个 execConfigContract = "v2"(跟随 / 显式 / project_default 都带)', () => {
+    execContract.enabled = true
+    expect(contractFields()).toEqual({ execConfigContract: 'v2' })
+    expect(execChoiceToRequest('')).toEqual({ execConfigContract: 'v2' })
+    expect(execChoiceToRequest('12')).toEqual({ execConfigId: 12, execConfigContract: 'v2' })
+    expect(execChoiceToRequest('project_default'))
+      .toEqual({ execConfigMode: 'project_default', execConfigContract: 'v2' })
+    // 认不出的值仍按「跟随」处理:只带标记,不发坏请求
+    expect(execChoiceToRequest('abc')).toEqual({ execConfigContract: 'v2' })
+    expect(execChoiceToRequest('0')).toEqual({ execConfigContract: 'v2' })
+  })
+
+  it('预检入参随开关带标记(预检与发起同一个标记,凭据才会签发)', () => {
+    const args = { scenarioId: 'sc-1', schemeId: 'rs-1', opts: { schemeId: 'rs-1', schemeName: '冒烟' } }
+    expect(buildPrecheckItem(args)).not.toHaveProperty('execConfigContract')
+    execContract.enabled = true
+    expect(buildPrecheckItem(args)).toMatchObject({ execConfigContract: 'v2' })
+    expect(buildPrecheckItem({ ...args, execConfigId: 12 }))
+      .toMatchObject({ execConfigId: 12, execConfigContract: 'v2' })
+  })
+
+  it('证据:预检回包的场景版本 + 输入凭据 → 发起的 expectedScenarioRevision + inputCredential(两样一起)', () => {
+    const issued = result({ scenarioRevision: 3, inputCredential: 'a.b' })
+    expect(evidenceFields(issued)).toEqual({})            // 开关关着:带了也不发
+    execContract.enabled = true
+    expect(evidenceFields(issued)).toEqual({ expectedScenarioRevision: 3, inputCredential: 'a.b' })
+    // 初值 0 是合法的场景版本
+    expect(evidenceFields(result({ scenarioRevision: 0, inputCredential: 'c.d' })))
+      .toEqual({ expectedScenarioRevision: 0, inputCredential: 'c.d' })
+    // 缺任一样都不带:后端要求两样成对(只带一样 422 precheck_evidence_missing)
+    expect(evidenceFields(result({ scenarioRevision: 3 }))).toEqual({})
+    expect(evidenceFields(result({ inputCredential: 'a.b' }))).toEqual({})
+    expect(evidenceFields(null)).toEqual({})
+    expect(evidenceFields(undefined)).toEqual({})
   })
 })

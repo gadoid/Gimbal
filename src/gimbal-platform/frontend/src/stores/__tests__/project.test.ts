@@ -532,3 +532,112 @@ describe('project store — 项目视角跨全局页延续(release / resume)', (
       expect(store.currentContext?.name).toBe('最新')
     })
   })
+
+
+describe('project store — 工作选择(改造计划 S05;台账 §3.196)', () => {
+  // 「跟随项目默认」('')或用户选定的一个配置引用(ExecConfigPicker 的值);按
+  // 用户 + 项目记在本标签页(sessionStorage:刷新可恢复,关标签即失效,重登回到
+  // 跟随默认)。只存引用 —— 不存账户、口令、临时调整。授权请求成功前不吐缓存
+  // (与 currentContext 同一道闸)。
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sessionStorage.clear()
+    login('alice')
+  })
+
+  it('缺省跟随;设了显式配置按项目各记各的,存的只有选择引用', async () => {
+    const store = useProjectStore()
+    expect(store.workingChoiceOf(7)).toBe('')
+    await enterReady(store, 7)
+    store.setWorkingChoice(7, '12')
+    expect(store.workingChoiceOf(7)).toBe('12')
+    expect(store.workingChoiceOf(8)).toBe('')          // 另一个项目互不污染
+    // 键按用户名 + 项目:同一个人在别的项目、别的用户在同一个项目都各记各的
+    expect(sessionStorage.getItem('chrome.working-selection:v1:alice:7')).toBe('12')
+    const raw = JSON.stringify(sessionStorage)
+    expect(raw).toContain('12')
+    expect(raw).not.toMatch(/password|token|override/)
+    store.setWorkingChoice(7, '')
+    expect(store.workingChoiceOf(7)).toBe('')
+    // 认不出的值一律按跟随(不往存储里写坏值)
+    store.setWorkingChoice(7, 'abc')
+    expect(store.workingChoiceOf(7)).toBe('')
+    expect(JSON.stringify(sessionStorage)).not.toContain('abc')
+  })
+
+  it('本标签页内刷新恢复:新 store(同一身份)从 sessionStorage 读回;另一个标签页(清空后)从跟随开始', async () => {
+    await enterReady(useProjectStore(), 7)
+    useProjectStore().setWorkingChoice(7, '12')
+    setActivePinia(createPinia())
+    login('alice')
+    const reloaded = useProjectStore()
+    expect(reloaded.workingChoiceOf(7), '授权前不吐缓存').toBe('')
+    await enterReady(reloaded, 7)
+    expect(reloaded.workingChoiceOf(7)).toBe('12')
+    sessionStorage.clear()                               // 新标签页没有这一份
+    setActivePinia(createPinia())
+    login('alice')
+    const otherTab = useProjectStore()
+    await enterReady(otherTab, 7)
+    expect(otherTab.workingChoiceOf(7)).toBe('')
+  })
+
+  it('存坏了的值(不是配置行 id 串)按跟随读,顺手清掉', async () => {
+    sessionStorage.setItem('chrome.working-selection:v1:alice:7', '{"id":12}')
+    const store = useProjectStore()
+    await enterReady(store, 7)
+    expect(store.workingChoiceOf(7)).toBe('')
+    expect(sessionStorage.getItem('chrome.working-selection:v1:alice:7')).toBeNull()
+  })
+
+  it('按用户隔离:换了账号读不到上一个人的选择;身份变化全清、重登回到跟随默认', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7)
+    store.setWorkingChoice(7, '12')
+    login('bob')
+    await nextTick()
+    expect(store.workingChoiceOf(7)).toBe('')
+    expect(sessionStorage.length, '本标签页的存储一并清掉').toBe(0)
+    // 重新进入同一个项目:内存里也不留上一个人的选择
+    await enterReady(store, 7)
+    expect(store.workingChoiceOf(7), '换了账号后重进同一项目').toBe('')
+    store.setWorkingChoice(7, '9')
+    login('alice')
+    await nextTick()
+    expect(sessionStorage.length).toBe(0)
+    await enterReady(store, 7)
+    expect(store.workingChoiceOf(7), '换回原账号也不留中间那个人的选择').toBe('')
+  })
+
+  it('授权校验前不吐缓存:项目 context 没就绪时读不到缓存的选择,就绪后才读得到;项目级失效随之读不到', async () => {
+    const store = useProjectStore()
+    await enterReady(store, 7)
+    store.setWorkingChoice(7, '12')
+    expect(store.workingChoiceOf(7)).toBe('12')
+    // 重进:loading 期间不吐缓存
+    store.leave(7)
+    store.enter(7)
+    expect(store.entryOf(7)?.state).toBe('loading')
+    expect(store.workingChoiceOf(7)).toBe('')
+    gates[gates.length - 1]!.resolve(ctxOf(7, 'P'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
+    expect(store.workingChoiceOf(7)).toBe('12')
+    // 项目级失效(被移出项目):context 清空,缓存的选择随之读不到
+    store.reportFailure(7, apiErr(404, 'not_found'), 'project')
+    expect(store.workingChoiceOf(7)).toBe('')
+  })
+
+  it('存储不可用(隐私模式 / 配额):只是失去刷新后的延续,不抛、不影响主流程', async () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceeded')
+    })
+    try {
+      const store = useProjectStore()
+      await enterReady(store, 7)
+      expect(() => store.setWorkingChoice(7, '12')).not.toThrow()
+      expect(store.workingChoiceOf(7), '内存里的照常').toBe('12')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})

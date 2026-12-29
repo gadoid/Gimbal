@@ -166,6 +166,27 @@ describe('useRunAssembly — dispatch / 另存(§1.5 收编段)', () => {
     w_unmount_safe()
   })
 
+  it('UA-4e 新版交互契约(改造计划 S05):载荷里的标记与证据两样原样上送;没有 = 不带键(旧客户端形状不变)', async () => {
+    const runScenario = vi.fn().mockResolvedValue({ runId: 'r-4e', executionId: 6 })
+    vi.spyOn(api, 'runScenario').mockImplementation(runScenario)
+    const { asm } = await mountedAssembly()
+
+    await asm.dispatch([], {
+      schemeId: 'rs-1', schemeName: '冒烟', execConfigContract: 'v2',
+      expectedScenarioRevision: 0, inputCredential: 'a.b',
+    })
+    expect(runScenario.mock.calls[0][0]).toMatchObject({
+      execConfigContract: 'v2', expectedScenarioRevision: 0, inputCredential: 'a.b',
+    })
+
+    await asm.dispatch([], { schemeId: 'rs-1', schemeName: '冒烟' })
+    const plain = runScenario.mock.calls[1][0] as Record<string, unknown>
+    expect('execConfigContract' in plain).toBe(false)
+    expect('expectedScenarioRevision' in plain).toBe(false)
+    expect('inputCredential' in plain).toBe(false)
+    w_unmount_safe()
+  })
+
   it('UA-5 saveAsScheme → POST createRunScheme + 重取整表替换', async () => {
     const created: SchemeV2 = { ...DEFAULT_SCHEME, schemeId: 'rs-new', name: '回归', isDefault: false }
     vi.mocked(api.listRunSchemes)

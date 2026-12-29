@@ -67,6 +67,13 @@ export interface RunConfirmOpts {
   expectedRevision?: number
   expectedSchemeUid?: string
   expectedResourceVersion?: string
+  /** 新版交互契约(改造计划 S05;台账 §3.196):标记与预检证据两样 —— 由
+   *  utils/run-precheck 的 execChoiceToRequest(标记)与 utils/exec-contract 的
+   *  evidenceFields(证据)产出,宿主并进载荷;buildRunRequest 原样上送。
+   *  开关关着时三样都不会出现(旧客户端形状不变)。 */
+  execConfigContract?: 'v2'
+  expectedScenarioRevision?: number
+  inputCredential?: string
   /** 请求级的临时调整(第三步第三片,Q05;台账 §3.152):[{key, service,
    *  identity}] —— 场景声明的某个「参与者 × 服务」这一次用哪个身份条目,
    *  仅这次提交:不改执行配置,发起或取消后清除(执行器中按队列条目保留)。预检、生效预览与发起带同一份 */
@@ -108,6 +115,10 @@ export function buildRunRequest(
     ...(opts.expectedRevision != null && opts.expectedSchemeUid
       ? { expectedRevision: opts.expectedRevision, expectedSchemeUid: opts.expectedSchemeUid } : {}),
     ...(opts.expectedResourceVersion ? { expectedResourceVersion: opts.expectedResourceVersion } : {}),
+    // 新版交互契约(改造计划 S05):标记与证据两样原样上送(宿主给了才带)
+    ...(opts.execConfigContract ? { execConfigContract: opts.execConfigContract } : {}),
+    ...(opts.expectedScenarioRevision != null && opts.inputCredential
+      ? { expectedScenarioRevision: opts.expectedScenarioRevision, inputCredential: opts.inputCredential } : {}),
     ...(opts.participantOverrides?.length
       ? { participantOverrides: opts.participantOverrides.map((o) => ({ ...o })) } : {}),
   }

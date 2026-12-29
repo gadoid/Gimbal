@@ -22,6 +22,7 @@
 import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { ExecConfigRow } from '@/api/execConfigs'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
+import { contractFields } from '@/utils/exec-contract'
 
 /** 执行配置选择器的值:'' = 跟随(方案固定了用固定的那一行,否则项目默认)
  *  —— 请求不带两个键;'project_default' = 明确跟随项目默认,压过方案固定;
@@ -31,15 +32,22 @@ export type ExecChoice = string
 export const EXEC_CHOICE_FOLLOW: ExecChoice = ''
 export const EXEC_CHOICE_PROJECT_DEFAULT: ExecChoice = 'project_default'
 
-/** 选择器的值 → 请求键(RunRequest / PrecheckItem / 预览请求同名)。两个键
- *  互斥(同发后端 422),'' 两个都不带。认不出的值按「跟随」处理,不发坏请求 */
+/** 选择器的值 → 请求键(RunRequest / PrecheckItem / 预览请求 / 取数参数同名)。
+ *  两个选择键互斥(同发后端 422),'' 两个都不带。认不出的值按「跟随」处理,
+ *  不发坏请求。改造计划 S05 起这是四个请求面**唯一**的转换函数:新版交互
+ *  契约的标记 execConfigContract 也在这里并入(由 utils/exec-contract 的开关
+ *  控制 —— 关着 = 不带,旧规则;开着 = 跟随 / 显式 / project_default 都带),
+ *  调用方不必各自记得。 */
 export function execChoiceToRequest(
   choice: ExecChoice,
-): Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'> {
-  if (choice === EXEC_CHOICE_FOLLOW) return {}
-  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) return { execConfigMode: 'project_default' }
-  const id = Number(choice)
-  return Number.isInteger(id) && id > 0 ? { execConfigId: id } : {}
+): Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode' | 'execConfigContract'> {
+  let keys: Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'>
+  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) keys = { execConfigMode: 'project_default' }
+  else if (choice !== EXEC_CHOICE_FOLLOW) {
+    const id = Number(choice)
+    keys = Number.isInteger(id) && id > 0 ? { execConfigId: id } : {}
+  } else keys = {}
+  return { ...keys, ...contractFields() }
 }
 
 /** 方案的内容指纹。不只比 revision:不能假设每条写路径都推进它(修复
@@ -87,6 +95,9 @@ export function buildPrecheckItem(args: {
     scenarioId, schemeId,
     ...(execId != null ? { execConfigId: execId } : {}),
     ...(execMode ? { execConfigMode: execMode } : {}),
+    // 新版交互契约的标记(改造计划 S05):与发起请求同一个 —— 预检带了它,
+    // 回包才签发 inputCredential(开关关着 = 不带)
+    ...contractFields(),
     serviceBindings: opts.serviceBindings ?? {},
     // 凭证来源恒带(个人 = 'personal',与缺省同义):执行器的预检体一直是这样,
     // 弹窗沿用同一份形状

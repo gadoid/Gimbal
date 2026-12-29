@@ -408,6 +408,19 @@ export interface RunOverlay {
 /** 执行配方(recipe):Case 层解散后 RunRequest 即配方本身,直接挂 scenario */
 export interface RunRequest {
   expectedResourceVersion?: string
+  /** 新版交互契约标记(改造计划 S05,2026-12-29 用户裁决 ①):"v2" = 跟随
+   *  项目默认时也按显式语义换用,来源仍报 project_default;不带 = 旧规则。
+   *  四个请求面同一个字段;由 utils/run-precheck 的 execChoiceToRequest 统一
+   *  并入(utils/exec-contract 的开关控制)。令牌面禁带(422);临时调用 /
+   *  编排图携带 422 exec_config_invalid。 */
+  execConfigContract?: 'v2'
+  /** v2 发起的预检证据(用户裁决 ②):预检回包里的 scenarioRevision 与
+   *  inputCredential 原样带回,服务端按实际派发输入逐项复核,变了 409
+   *  precheck_input_changed;缺一 422 precheck_evidence_missing;凭据签名 /
+   *  主体不对 422 precheck_input_invalid。两样一起带(utils/exec-contract 的
+   *  evidenceFields),令牌面禁带。 */
+  expectedScenarioRevision?: number
+  inputCredential?: string
   scenarioId: string
   /** 执行指令(M2 RunOptions 生成物形状,W19):stepTo/nRuns/parallel/
    *  debug 四个顶层平铺键退役,统一收进 runOptions(内层键 snake_case,
@@ -763,6 +776,10 @@ export interface PrecheckItem {
   /** Q04:「跟随项目默认」压过方案固定(RunRequest.execConfigMode 同一个
    *  字段);与 execConfigId 同发 422 */
   execConfigMode?: 'project_default'
+  /** 新版交互契约标记(改造计划 S05):与 RunRequest.execConfigContract 同一个
+   *  字段 —— 预检带了它,回包才签发 inputCredential(并随标记按显式语义换用
+   *  跟随到的项目默认行);不带 = 旧规则、不签发。令牌面不得携带(422)。 */
+  execConfigContract?: 'v2'
   /** 2026-12-15 第二轮评审 P1-03:右栏的临时换绑随预检下发,与派发请求
    *  同一份 —— 给了就只认它(空对象 = 明确不带,与派发「只认请求」同款);
    *  缺省 = 不带,后端按方案原值预检。令牌面不得携带(422) */
@@ -783,6 +800,14 @@ export interface PrecheckItem {
 /** 单条预检结论 — 全部是「这条方案配置」的事实,不是用例状态(§1.4) */
 export interface PrecheckResult {
   resourceVersion?: string | null
+  /** 这次预检实际读取的场景行版本(改造计划 S05):调用方 v2 发起时经
+   *  expectedScenarioRevision 原样带回(初值 0 合法)。场景不可读的结论里为空;
+   *  旧后端不带这个键 */
+  scenarioRevision?: number | null
+  /** v2 预检签发的本次输入凭据(改造计划 S05;HMAC 签名的 JSON,无状态:载荷
+   *  只有版本与 id)。预检入参不带 execConfigContract 时不签发(null / 不带);
+   *  v2 发起经 inputCredential 原样带回,服务端逐项复核 */
+  inputCredential?: string | null
   scenarioId: string
   schemeId: string
   /** false = 场景不可读/不存在(不泄露存在性);此时其余字段无意义 */

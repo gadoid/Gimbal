@@ -16,9 +16,10 @@ import type {
 import { ApiError } from '@/api/http'
 import { buildRunRequest, type RunConfirmOpts } from './useRunAssembly'
 import {
-  buildPrecheckItem, isRunnableResult as isRunnablePrecheck,
+  buildPrecheckItem, execChoiceToRequest, isRunnableResult as isRunnablePrecheck,
   schemeSig as schemeSigOf, selectedVersion as selectedVersionOf,
 } from '@/utils/run-precheck'
+import { evidenceFields } from '@/utils/exec-contract'
 
 /** 单条队列项:一次性挑选,不落库(§1.2/§8)。队列条持有这条的运行配置,
  *  分两层存(2026-12-15 第二轮评审 P1-01):
@@ -590,11 +591,15 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
         name: item.name,
         request: freezeRequest({
           ...buildRunRequest(item.scenarioId, selection, opts),
-          // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)
-          ...(cfgId ? { execConfigId: Number(cfgId) } : {}),
+          // 分层②:整批共用的执行配置(显式选定才带;'' = 默认链)。经唯一的
+          // 转换函数:新版交互契约开着时标记随之(改造计划 S05)
+          ...execChoiceToRequest(cfgId),
           ...selectedVersion(item),
           ...(item.precheck?.resourceVersion
             ? { expectedResourceVersion: item.precheck.resourceVersion } : {}),
+          // 新版交互契约的证据(改造计划 S05):条上最近一次预检回包的场景版本
+          // 与输入凭据,与 resourceVersion 同一条链;开关关着 / 回包没凭据 = 不带
+          ...evidenceFields(item.precheck),
           batchId,
         }),
       }
@@ -606,6 +611,10 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     // 执行配置或账户组合在预检后改了、后端拒在副作用之前的条:留在队列,
     // 已按最新内容重跑预检,不计入失败
     const resynced = new Set<QueueItem>()
+    // 新版交互契约下「预检之后输入变了」(场景 / 方案 / 配置选择 / 池 / 调整;
+    // 409 precheck_input_changed,改造计划 S05):与 resynced 同一套处置,汇总里
+    // 单说 —— 变的可能是场景本身,不只是配置
+    const inputChanged = new Set<QueueItem>()
     // 只移除**已成功发起**的队列项 —— 此前
     // clearQueue() 无条件清空,发起失败(409 硬门等)的条也被清走,与
     // 「留在队列等修复」的注释/文案矛盾。按对象身份认条,不按
@@ -638,6 +647,13 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
           resynced.add(entry.item)
           continue
         }
+        // 预检之后输入变了(新版交互契约;后端在副作用之前拒):同上,重检后留在
+        // 队列;变了哪几样在 detail.changed,汇总里点名
+        if (e instanceof ApiError && e.code === 'precheck_input_changed') {
+          await retryPrecheck(entry.item)
+          inputChanged.add(entry.item)
+          continue
+        }
         if (isStaleSchemeRejection(e)) {
           await Promise.all([retryPrecheck(entry.item), refetchFreshSchemes(entry.item)])
           if (entry.item.freshSchemes || hasStalePrecheck(entry.item)) {
@@ -658,13 +674,14 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     const incomplete = left.filter((q) => !q.prechecking && q.precheck?.checkError).length
     const checking = left.filter((q) => q.prechecking).length
     const blocked = left.length - unchecked - incomplete - checking
-    const okCount = plan.length - failures.length - staleItems.size - resynced.size
+    const okCount = plan.length - failures.length - staleItems.size - resynced.size - inputChanged.size
     const parts: string[] = []
-    if (failures.length || staleItems.size || resynced.size) {
+    if (failures.length || staleItems.size || resynced.size || inputChanged.size) {
       const detail: string[] = []
       if (failures.length) detail.push(`${failures.length} 条失败:${failures.join('；')}`)
       if (staleItems.size) detail.push(`${staleItems.size} 条未发起(方案与入队时不同)`)
       if (resynced.size) detail.push(`${resynced.size} 条未发起(执行配置或账户组合有变化)`)
+      if (inputChanged.size) detail.push(`${inputChanged.size} 条未发起(预检之后输入有变化)`)
       parts.push(`${okCount}/${plan.length} 条已发起,${detail.join(',')}`)
     } else {
       parts.push(`已发起 ${plan.length} 条(批次 ${batchId})`)
@@ -677,6 +694,9 @@ export function useRunnerQueue(deps: RunnerQueueDeps) {
     }
     if (resynced.size) {
       parts.push(`${resynced.size} 条的执行配置或账户组合在预检后有变化,未发起:已按最新内容重新检查,看过卡片上的结论后再启动`)
+    }
+    if (inputChanged.size) {
+      parts.push(`${inputChanged.size} 条在预检之后输入有变化(场景 / 方案 / 配置选择 / 凭证池 / 临时调整),未发起:已按最新内容重新检查,看过卡片上的结论后再启动`)
     }
     if (unchecked) parts.push(`${unchecked} 条还没预检(预检服务没应答),已留在队列 —— 点卡片上的「重新预检」`)
     if (incomplete) parts.push(`${incomplete} 条预检没完成,已留在队列 —— 点卡片上的「重新预检」`)
