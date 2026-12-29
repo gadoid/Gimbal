@@ -19442,7 +19442,7 @@
     },
     "/api/executions/{execution_id}/context": {
       "get": {
-        "description": "执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、\n行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人\n本人(执行记录的属主;别人看是 ``masked``),不出账户 id 与凭证版本;旧行\n没有快照 = ``recorded`` 假,不拿现值补历史。Suite 编排执行的快照按单元\n冻结,这里只点名 ``shape=graph``、不逐单元展开。集成执行建行时不记属主,\n这类行对谁都是 ``masked``(订阅持有人本人也是)。",
+        "description": "执行上下文快照的脱敏读面(只读):派发时冻结的账户引用、服务地址、\n行级覆盖、按步骤的 carry 面、配置层的覆盖 / 删除规则。账号名只给发起人\n本人 —— 执行记录的属主,或没记属主的行上派发时的主体(集成执行记当时的\n订阅持有人);别人看是 ``masked``。不出账户 id 与凭证版本;旧行没有快照 =\n``recorded`` 假,不拿现值补历史。Suite 编排执行的快照按单元冻结,这里只点名\n``shape=graph``、不逐单元展开。",
         "operationId": "get_execution_context_api_executions__execution_id__context_get",
         "parameters": [
           {
