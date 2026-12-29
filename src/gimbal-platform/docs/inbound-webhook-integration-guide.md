@@ -97,21 +97,25 @@ v4 没有「两枚凭证组合出身份」的问题:一枚令牌一个身份,`PO
 地址、凭证别名、数据集、注入条目一律由服务端按运行方案读取(方案由
 场景属主在平台维护,是可信来源)。
 
-`POST /api/runs` 的可传字段白名单:
+`POST /api/runs` 的可传字段白名单(下表只列 M2 之前就有的键;M2 起令牌面
+还开放 `execConfigId` / `execConfigMode` / `participantOverrides` /
+`expectedRevision` / `expectedSchemeUid` / `expectedResourceVersion` /
+`batchId` / `reportDefinitionId`,**当前受支持的完整字段清单以令牌页
+「检查调用」弹窗列出的为准**(P13,由后端按模型与闸实时推出)):
 
 | 字段 | 说明 |
 | --- | --- |
 | `scenarioId` | 目标场景(或 `steps` 二选一,见 §8) |
 | `schemeId` | 可选;指定方案,必须属于该场景(否则 422 `scheme_not_owned`);缺省用默认方案;保留字 `"raw"` = 虚拟裸方案(§3.1.1) |
 | `params` | 可选;入站执行参数(§3.1.1),键须命中场景 `paramSlots` 契约 |
-| `runOptions.stepTo` | 可选;只执行到第 N 步(截断,无地址/凭证语义) |
+| `runOptions.step_to` | 可选;只执行到第 N 步(截断,无地址/凭证语义;内层键是模型上的名字,snake_case) |
 | `clientRef` | 可选,≤128,回调原样带回;**(身份, clientRef) 幂等键(§3.1.2)** |
 | `callbackPath` | 可选,回调路径覆盖(§4.1) |
 
 出现以下任一非空字段 → 422 `inbound_field_not_allowed`(列出字段名):
 `serviceBindings`、`dataSetIds`、`dataSetSelection`、`injectionEntryIds`、
-`graph`,以及 `runOptions` 内除 `stepTo` 外的任何键(`debug`、
-`stepFrom`、`subscribe`,`nRuns`/`parallel` 非 1 同样拒)。
+`graph`,以及 `runOptions` 内除 `step_to` 外的任何键(`debug`、
+`step_from`、`subscribe`,`nRuns`/`parallel` 非 1 同样拒)。
 
 **原因**:地址链第①层「显式绑定 url 优先」,调用方带
 `serviceBindings.url` 即可把被测请求连同注入的凭证改发到任意主机。
