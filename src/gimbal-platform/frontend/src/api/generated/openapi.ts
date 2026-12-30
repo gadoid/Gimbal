@@ -5,7 +5,8 @@
 // 账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
 // ``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用
 // 的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409
-// ``account_combo_in_use``。
+// ``account_combo_in_use``。被**配置**引用的组合改 / 换默认归项目管理员
+// (改造计划 S09 评审项):非管理员的 ``edit`` 位为假,端点回 403。
 export interface AccountComboCapabilities {
   delete: boolean
   edit: boolean

@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "AccountComboCapabilities": {
-        "description": "账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用\n的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409\n``account_combo_in_use``。",
+        "description": "账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的\n``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用\n的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409\n``account_combo_in_use``。被**配置**引用的组合改 / 换默认归项目管理员\n(改造计划 S09 评审项):非管理员的 ``edit`` 位为假,端点回 403。",
         "properties": {
           "delete": {
             "title": "Delete",
@@ -28453,7 +28453,7 @@
     },
     "/api/runs/participant-candidates": {
       "get": {
-        "description": "一个「参与者 × 服务」这一次能选哪些身份条目(第三步第三片,Q05;\n实现 ``participants.candidates``):运行弹窗「补齐」抽屉与画布「检查此步」\n取数。\n\n候选 = 同基础服务上的全部登记条目,每个按**这次执行的凭证池**取用一次\n(取得到带账户与登录口;取不到标 account_missing / account_ambiguous);\n``poolAccounts`` = 这个系统下所选池里的全部账户(候选为空而它不为空 =\n「账户登记好了、还没有身份条目指向它」)。JWT 专属(令牌面没有这个交互\n面);读闸同生效预览(读不到 404,不泄露存在性)。``credentialSource=\nproject`` 同执行:须是场景所属普通项目的成员,否则 409\n``credential_source_invalid``。声明的「参与者 × 服务」不在场景里 404\n``participant_not_declared``。不带口令、不带账号扩展字段。",
+        "description": "一个「参与者 × 服务」这一次能选哪些身份条目(第三步第三片,Q05;\n实现 ``participants.candidates``):运行弹窗「补齐」抽屉与画布「检查此步」\n取数。\n\n候选 = 同基础服务上的全部登记条目,每个按**这次执行的凭证池**取用一次\n(取得到带账户与登录口;取不到标 account_missing / account_ambiguous);\n``poolAccounts`` = 这个系统下所选池里的全部账户(候选为空而它不为空 =\n「账户登记好了、还没有身份条目指向它」)。JWT 专属(令牌面没有这个交互\n面);读闸同生效预览(读不到 404,不泄露存在性)。``credentialSource=\nproject`` 同执行:须是场景所属普通项目的成员,否则 409\n``credential_source_invalid``。声明的「参与者 × 服务」不在场景里 404\n``participant_not_declared``。不带口令、不带账号扩展字段。\n\n``execConfigId`` / ``execConfigMode=project_default`` / ``schemeId``\n(改造计划 S09,2026-12-30;台账 §3.200):与生效预览同一组配置选择,\n按「请求显式 > 方案固定 > 项目默认」(``load_choice``,与执行、预览同源)\n取到这次生效的那一行,圈外的条目标 ``not_circled``、回包带 ``circled`` 与\n``execConfigId`` / ``execConfigSource``。两个配置键互斥、取值不对 422\n``exec_config_invalid``(与预览同码);方案不存在 404\n``run_scheme_not_found``;配置行用不了(不存在 / 别人的个人配置 / 别的\n项目的项目配置)404 ``exec_config_not_found``、引用的组合用不了 409 ——\n与预览同码,不降级成「没有配置」(降级 = 悄悄放开圈定)。三个键都不带 =\n与此前逐字节相同(只多出三个取空值的键)。",
         "operationId": "participant_candidates_api_runs_participant_candidates_get",
         "parameters": [
           {
@@ -28507,6 +28507,59 @@
                 }
               ],
               "title": "Credentialsource"
+            }
+          },
+          {
+            "in": "query",
+            "name": "execConfigId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Execconfigid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "execConfigMode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Execconfigmode"
+            }
+          },
+          {
+            "in": "query",
+            "name": "schemeId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Schemeid"
             }
           }
         ],
