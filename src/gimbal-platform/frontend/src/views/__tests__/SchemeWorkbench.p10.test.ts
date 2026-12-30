@@ -20,6 +20,7 @@ import * as runs from '@/api/runs'
 import * as combosApi from '@/api/accountCombos'
 import * as projects from '@/api/projects'
 import { consumeRun } from '@/utils/run-once'
+import { useProjectStore } from '@/stores/project'
 import * as execConfigs from '@/api/execConfigs'
 import * as envs from '@/api/environments'
 import { ApiError } from '@/api/httpError'
@@ -29,6 +30,7 @@ import { composerUrl } from '@/utils/links'
 import type { SchemeV2 } from '@/api/scenario-composer'
 import type { ServiceAliasComboRow } from '@/api/accountCombos'
 import type { PreviewRequest } from '@/api/runs'
+import type { PrecheckItem } from '@/api/scenario-composer'
 import type { ScenarioParticipant } from '@/types/plate'
 import SchemeWorkbench from '@/views/SchemeWorkbench.vue'
 import SchemeListPanel from '@/components/schemes/SchemeListPanel.vue'
@@ -438,10 +440,10 @@ describe('SchemeWorkbench — 账户组合卡(旧模式的兼容路径)', () => 
     w.unmount()
   })
 
-  it('「在项目配置里管理」→ 项目的账户组合模块', async () => {
+  it('「在项目配置里管理」→ 执行配置中心的「账户组合」页签(改造计划 S06 并入;旧模块路径由守卫改写)', async () => {
     const w = await mountWb()
     await w.find(tid('scheme-combo-manage')).trigger('click')
-    expect(push).toHaveBeenCalledWith('/projects/7/account-combos')
+    expect(push).toHaveBeenCalledWith('/projects/7/exec-configs?tab=combos')
     w.unmount()
   })
 
@@ -901,6 +903,167 @@ describe('SchemeWorkbench — 「用令牌检查调用」反向进入(第五步 
     expect(Object.fromEntries(u.searchParams)).toEqual({
       checkCall: 'pick', scenarioId: 'sc-wb', schemeId: 'rs-002',
     })
+    w.unmount()
+  })
+})
+
+describe('本次执行配置的初值 = 场景所属项目的工作选择(改造计划 S06;台账 §3.197)', () => {
+  // 工作选择在 stores/project(按用户 + 项目记在本标签页);工作台只读它当初值。这里的
+  // 改选是「仅本次使用」的临时改选,不写回;「全部恢复」回到工作选择。选项:项目配置
+  // 1(常设,项目默认)/ 我的配置 5(我的 SIT)。
+  const pickerValue = (w: Wrapper) =>
+    (w.find(tid('scheme-temporary-config')).element as HTMLSelectElement).value
+  const runLink = (w: Wrapper) => {
+    void w.find(tid('run-scheme')).trigger('click')
+    return push.mock.calls.at(-1)![0] as string
+  }
+  /** 挂载后把这个项目的工作选择设成 choice(宿主从 store 读;授权闸由 ensureReady 过) */
+  async function mountWithWorking(choice: string): Promise<Wrapper> {
+    const w = await mountWb()
+    useProjectStore().setWorkingChoice(7, choice)
+    await settle()
+    return w
+  }
+
+  it('工作选择是某一套:选择器起初就是它;没改选不出「全部恢复」;「运行此方案」不带 runOnce(编排页自己读工作选择)', async () => {
+    const w = await mountWithWorking('5')
+    expect(pickerValue(w)).toBe('5')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    // 参与者区 / 生效预览按它解析(显式 = 工作选择那一套)
+    expect(previewCalls().at(-1)?.execConfigId).toBe(5)
+    const link = runLink(w)
+    expect(new URL(link, 'http://localhost').searchParams.get('runOnce')).toBeNull()
+    w.unmount()
+  })
+
+  it('改选 → 出「全部恢复」;工作选择没被写回;改选后「运行此方案」带 runOnce;点「全部恢复」回到工作选择', async () => {
+    const w = await mountWithWorking('5')
+    const store = useProjectStore()
+    await w.get(tid('scheme-temporary-config')).setValue('1')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(true)
+    expect(store.workingChoiceOf(7), '不写回工作选择').toBe('5')
+    const token = new URL(runLink(w), 'http://localhost').searchParams.get('runOnce')
+    expect(consumeRun(token, 'sc-wb', 'rs-002')).toMatchObject({ execChoice: '1', overrides: [] })
+    await w.get(tid('scheme-reset-temporary')).trigger('click')
+    expect(pickerValue(w)).toBe('5')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    expect(store.workingChoiceOf(7)).toBe('5')
+    w.unmount()
+  })
+
+  it('工作选择在别处切了:没改选跟着走;改选过的不动,切换方案后按新的来', async () => {
+    const w = await mountWithWorking('5')
+    const store = useProjectStore()
+    store.setWorkingChoice(7, '1')
+    await settle()
+    expect(pickerValue(w), '没改选 → 跟着走').toBe('1')
+    await w.get(tid('scheme-temporary-config')).setValue('5')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(true)
+    store.setWorkingChoice(7, '9')
+    await settle()
+    expect(pickerValue(w), '改选过 → 不动').toBe('5')
+    // 切到另一个方案(默认方案)再切回:临时改选清除,按工作选择
+    await w.findAll('.scheme-item')[0]!.trigger('click')
+    await settle()
+    expect(pickerValue(w)).toBe('9')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择:初值按跟随(用它自己的条件);改选仍是「仅本次」', async () => {
+    const w = await mountWb({ schemes: [DEFAULT, { ...A, compatKind: 'compat', compatReasons: ['pin'], execConfigId: 1 }] })
+    useProjectStore().setWorkingChoice(7, '5')
+    await settle()
+    expect(pickerValue(w), '跟随:方案固定了(1)就用它自己的').toBe('')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    await w.get(tid('scheme-temporary-config')).setValue('5')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('工作选择读不到(授权前)= 跟随:选择器空、照旧可运行', async () => {
+    vi.spyOn(projects, 'getProjectContext').mockRejectedValue(new Error('网关超时'))
+    const w = await mountWb()
+    expect(pickerValue(w)).toBe('')
+    expect(w.find(tid('scheme-reset-temporary')).exists()).toBe(false)
+    expect((w.find(tid('run-scheme')).element as HTMLButtonElement).disabled).toBe(false)
+    w.unmount()
+  })
+})
+
+describe('切换本次执行配置前先看哪些调整会失效(改造计划 S09 评审项;收敛稿 §2.3;台账 §3.201)', () => {
+  // 收敛稿:先展示将失效的调整,确认切换后清理并复检,取消保持原值。工作台的试算 =
+  // 生效预览的入参(方案 / 绑定 / 凭证来源 / 版本对 / 调整)只换配置的两个键。
+  // 选项:项目配置 1(常设)/ 我的配置 5(我的 SIT);工作选择 = 5
+  const pickerValue = (w: Wrapper) =>
+    (w.find(tid('scheme-temporary-config')).element as HTMLSelectElement).value
+  const TEMP = { key: 'auditor', service: 'svc-a', identity: 'a-prod' }
+  async function mountWithAdjust() {
+    const w = await mountWb()
+    useProjectStore().setWorkingChoice(7, '5')
+    await settle()
+    expect(pickerValue(w)).toBe('5')
+    w.findComponent(SchemeParticipantsSection).vm.$emit('update:overrides', [TEMP])
+    await settle()
+    return w
+  }
+  const setOverridesOf = (w: Wrapper) => w.findComponent(SchemeParticipantsSection).props('overrides')
+
+  it('有临时调整、新配置圈外有其中的条目:先问(写配置名与那一项);确认 → 改选、只清掉失效的那项,预览按新的解析', async () => {
+    const w = await mountWithAdjust()
+    const probe = vi.spyOn(api, 'precheckRun')
+      .mockResolvedValue([{ notCircled: ['a-prod'] } as never])
+    vi.mocked(confirmAction).mockClear()
+    await w.get(tid('scheme-temporary-config')).setValue('1')
+    await settle()
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(probe.mock.calls[0][0][0] as PrecheckItem).toMatchObject({
+      scenarioId: 'sc-wb', schemeId: 'rs-002', execConfigId: 1,
+      serviceBindings: { 'svc-a': { alias: 'a-uat' } }, credentialSource: 'personal',
+      participantOverrides: [TEMP],
+      expectedRevision: 7, expectedSchemeUid: 'u-2',
+    })
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    const [message, title, options] = vi.mocked(confirmAction).mock.calls[0]
+    expect(message).toContain('常设')
+    expect(message).toContain('auditor × svc-a → a-prod')
+    expect(title).toBe('切换执行配置')
+    expect(options).toMatchObject({ confirmButtonText: '切换并清掉这 1 项', cancelButtonText: '取消' })
+    expect(pickerValue(w)).toBe('1')
+    expect(w.find(tid('scheme-reset-temporary')).exists(), '改选过:出「全部恢复」').toBe(true)
+    expect(setOverridesOf(w)).toEqual([])
+    expect(previewCalls().at(-1)).toMatchObject({ execConfigId: 1 })
+    expect(previewCalls().at(-1)).not.toHaveProperty('participantOverrides')
+    w.unmount()
+  })
+
+  it('取消:保持原来的配置与调整,预览不变', async () => {
+    const w = await mountWithAdjust()
+    const probe = vi.spyOn(api, 'precheckRun')
+      .mockResolvedValue([{ notCircled: ['a-prod'] } as never])
+    vi.mocked(confirmAction).mockClear()
+    vi.mocked(confirmAction).mockResolvedValueOnce(false)
+    await w.get(tid('scheme-temporary-config')).setValue('1')
+    await settle()
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(pickerValue(w)).toBe('5')
+    expect(setOverridesOf(w)).toEqual([TEMP])
+    expect(previewCalls().at(-1)).toMatchObject({ execConfigId: 5, participantOverrides: [TEMP] })
+    expect(probe).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('没有临时调整:直接切,不发试算、不问', async () => {
+    const w = await mountWb()
+    useProjectStore().setWorkingChoice(7, '5')
+    await settle()
+    const probe = vi.spyOn(api, 'precheckRun').mockResolvedValue([{}] as never)
+    vi.mocked(confirmAction).mockClear()
+    await w.get(tid('scheme-temporary-config')).setValue('1')
+    await settle()
+    expect(pickerValue(w)).toBe('1')
+    expect(probe).not.toHaveBeenCalled()
+    expect(confirmAction).not.toHaveBeenCalled()
     w.unmount()
   })
 })

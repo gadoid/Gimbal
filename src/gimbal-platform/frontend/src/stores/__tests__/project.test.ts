@@ -641,3 +641,115 @@ describe('project store — 工作选择(改造计划 S05;台账 §3.196)', () =
     }
   })
 })
+
+describe('project store — ensureReady(改造计划 S06:项目外的宿主读工作选择前先过授权闸)', () => {
+  // 编排页 / 方案工作台 / 执行器在项目路由之外,读工作选择前把场景所属项目的授权请求
+  // 发出去:条目就绪 workingChoiceOf 才读得到。不动 currentId / layoutBound / resuming、
+  // 不写 LAST_PROJECT_KEY —— 侧栏的项目视角不跟着变。
+  // gates 是整份文件共用的(gates.length 只增不减):一律记动作前的长度再按下标取。
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sessionStorage.clear()
+    login('alice')
+    sessionStorage.setItem('chrome.working-selection:v1:alice:7', '12')
+  })
+
+  it('没绑过的项目:发一次 context 请求,落地后工作选择读得到;侧栏的项目视角不动', async () => {
+    const store = useProjectStore()
+    expect(store.workingChoiceOf(7)).toBe('')          // 授权前不吐缓存
+    const n = gates.length
+    store.ensureReady(7)
+    expect(gates.length).toBe(n + 1)
+    expect(store.entryOf(7)?.state).toBe('loading')
+    expect(store.workingChoiceOf(7), '在途也不吐').toBe('')
+    gates[n]!.resolve(ctxOf(7, 'P'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
+    expect(store.workingChoiceOf(7)).toBe('12')
+    // 没有改变「当前项目」:currentId 仍空、不绑 Layout、不在恢复中、没写最近项目
+    expect(store.currentId).toBeNull()
+    expect(store.layoutBound).toBe(false)
+    expect(store.resuming).toBeNull()
+    expect(sessionStorage.getItem('chrome.last-project:v1')).toBeNull()
+    expect(store.currentContext).toBeNull()            // 壳层照旧没有项目
+  })
+
+  it('已就绪的条目不重取;失败态(网络 / 5xx)再调 = 重试', async () => {
+    const store = useProjectStore()
+    let n = gates.length
+    store.ensureReady(7)
+    expect(gates.length).toBe(n + 1)
+    gates[n]!.reject(new Error('网关超时'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('error'))
+    expect(store.entryOf(7)?.errorKind).toBeNull()      // 不是项目级失效
+    n = gates.length
+    store.ensureReady(7)
+    expect(gates.length).toBe(n + 1)
+    gates[n]!.resolve(ctxOf(7, 'P'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
+    n = gates.length
+    store.ensureReady(7)
+    expect(gates.length).toBe(n)                       // 就绪后不再发
+  })
+
+  it('404 not_found:按项目级失效口径(错误态 kind = project),工作选择读不到', async () => {
+    const store = useProjectStore()
+    const n = gates.length
+    store.ensureReady(7)
+    gates[n]!.reject(apiErr(404, 'not_found'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('error'))
+    expect(store.entryOf(7)?.errorKind).toBe('project')
+    expect(store.workingChoiceOf(7)).toBe('')
+  })
+
+  it('全局页恢复在途(resuming = 该项目)不插手:恢复在途的标记照常清掉', async () => {
+    const store = useProjectStore()
+    const n = gates.length
+    store.resume(7)                                    // bindWithoutLayout:currentId = 7,resuming = 7
+    expect(gates.length).toBe(n + 1)
+    expect(store.resuming).toBe(7)
+    store.ensureReady(7)
+    expect(gates.length, '不另发一次(插手会让 seq 错位,恢复在途的标记清不掉)').toBe(n + 1)
+    gates[n]!.resolve(ctxOf(7, 'P'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
+    await vi.waitFor(() => expect(store.resuming).toBeNull())
+    expect(store.workingChoiceOf(7)).toBe('12')
+  })
+
+  it('Layout 自己的在途(enter 后未落地)不插手;悬挂态(leave 取消在飞)重发、旧回包不落地', async () => {
+    const store = useProjectStore()
+    const n = gates.length
+    store.enter(7)
+    expect(store.layoutBound).toBe(true)
+    expect(gates.length).toBe(n + 1)
+    store.ensureReady(7)
+    expect(gates.length).toBe(n + 1)
+    // 离开项目路由:取消在飞,条目停在 loading(悬挂)—— 此时没有谁在驱动
+    store.leave(7)
+    expect(store.entryOf(7)?.state).toBe('loading')
+    expect(store.layoutBound).toBe(false)
+    store.ensureReady(7)
+    expect(gates.length).toBe(n + 2)
+    gates[n + 1]!.resolve(ctxOf(7, 'P'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
+    expect(store.workingChoiceOf(7)).toBe('12')
+    // leave() 取消的那次晚到:不落地(seq 已变)
+    gates[n]!.resolve(ctxOf(99, '旧'))
+    await nextTick()
+    expect(store.entryOf(7)?.context?.id).toBe(7)
+  })
+
+  it('两个项目互不干扰:给 8 发请求不动 7 的条目;工作选择各读各的', async () => {
+    const store = useProjectStore()
+    sessionStorage.setItem('chrome.working-selection:v1:alice:8', '3')
+    const n = gates.length
+    store.ensureReady(7)
+    store.ensureReady(8)
+    expect(gates.length).toBe(n + 2)
+    gates[n]!.resolve(ctxOf(7, 'P'))
+    gates[n + 1]!.resolve(ctxOf(8, 'Q'))
+    await vi.waitFor(() => expect(store.entryOf(7)?.state).toBe('ready'))
+    await vi.waitFor(() => expect(store.entryOf(8)?.state).toBe('ready'))
+    expect(store.workingChoiceOf(7)).toBe('12')
+    expect(store.workingChoiceOf(8)).toBe('3')
+  })
+})

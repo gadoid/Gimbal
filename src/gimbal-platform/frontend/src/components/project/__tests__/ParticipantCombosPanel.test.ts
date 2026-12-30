@@ -4,7 +4,8 @@
  *
  * 核心验收:
  *  · 列表:系统列、参与者映射摘要、「被 N 套配置引用」、筛选(搜索词 +
- *    引用情况);
+ *    引用情况);被配置引用、而我没有改的权限的行说明「只有项目管理员能改」
+ *    (改造计划 S09 评审项:被配置引用的组合归配置管理);
  *  · 新建:系统(主档)→ 本系统的服务 → 每个服务若干「参与者键 → 身份条目」
  *    行,候选限本服务已登记的条目;本地校验拦下四种,不发请求;
  *  · 保存恒先探测(probe-context,kind = participant):坏行拦、「同名不同
@@ -222,6 +223,27 @@ describe('参与者组合面板(第四步第二片)', () => {
       const e = await mountPanel([])
       expect(tid(e, 'prj-pcb-empty').text()).toContain('项目还没有参与者组合')
       e.unmount()
+    })
+
+    it('被配置引用、而这一行我没有改的权限(成员):说明「只有项目管理员能改」,编辑键不出;没被引用只是没权限的、或被引用但有权限的都不写这句', async () => {
+      const w = await mountPanel([rowOf(1, {
+        configReferenceCount: 2, capabilities: { edit: false, delete: true, setDefault: false },
+      })])
+      expect(tid(w, 'prj-pcb-refs-1').text()).toBe('被 2 套配置引用')
+      expect(tid(w, 'prj-pcb-locked-1').text()).toContain('被配置引用的组合只有项目管理员能改')
+      expect(w.find('[data-testid="prj-pcb-edit-1"]').exists()).toBe(false)
+      w.unmount()
+      const e = await mountPanel([rowOf(2, {
+        capabilities: { edit: false, delete: true, setDefault: false },
+      })])
+      expect(e.find('[data-testid="prj-pcb-locked-2"]').exists()).toBe(false)
+      e.unmount()
+      // 管理员看被引用的:能改,不写这句
+      const a = await mountPanel([rowOf(3, { configReferenceCount: 1 })])
+      expect(tid(a, 'prj-pcb-refs-3').text()).toBe('被 1 套配置引用')
+      expect(a.find('[data-testid="prj-pcb-locked-3"]').exists()).toBe(false)
+      expect(a.find('[data-testid="prj-pcb-edit-3"]').exists()).toBe(true)
+      a.unmount()
     })
 
     it('筛选:搜索词(名称 / 系统 / 参与者键 / 条目名)∧ 引用情况;筛空有提示', async () => {

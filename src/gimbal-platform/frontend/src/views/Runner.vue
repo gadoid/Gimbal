@@ -346,7 +346,11 @@
               :project="projectConfigs"
               :disabled="!queue.length || launching"
             />
-            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 默认链,逐条各按自己的:方案固定了执行配置的,用固定的那一套(与显式选定同样生效);否则用项目的默认配置 —— 只带它的 carry 覆盖和圈定,不自动换用条目(没有默认配置 = 不带配置)。同一批里各条的方案固定可以不同,用的配置也就不同。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
+            <!-- 改选过(本批的临时改选):「恢复」回到选中条所属项目的工作选择(改造计划 S06) -->
+            <Button v-if="batchOverridden" variant="outline" size="sm"
+              data-testid="runner-exec-config-restore" :disabled="launching"
+              @click="batchOverride = null">恢复</Button>
+            <QTip text="执行配置 = 这批执行共用的一套外部条件:条目换用、carry 覆盖和圈定。显式选定一套 = 它的三样都生效。不选 = 默认链,逐条各按自己的:方案固定了执行配置的,用固定的那一套(与显式选定同样生效);否则用项目的默认配置 —— 只带它的 carry 覆盖和圈定,不自动换用条目(没有默认配置 = 不带配置)。同一批里各条的方案固定可以不同,用的配置也就不同。初值是你在选中条所属项目里的工作配置(项目页顶部切换);这里改选只对本批生效,「恢复」回到工作选择。环境不由配置指定,按生效身份的标签解析(条目标签 > 项目默认 > 平台默认)。预览可自证每个值的来路。" />
             <Button v-if="queue.length" variant="outline" size="sm" :disabled="launching"
               data-testid="runner-clear" @click="clearQueue">清空</Button>
             <Button size="sm" data-testid="runner-launch"
@@ -366,6 +370,7 @@ import { conflictUrl } from '@/utils/run-conflicts'
 import { markRepairOut, takeRepairOut } from '@/utils/repair-out'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import { useRouter } from 'vue-router'
 import ListPage from '@/layouts/ListPage.vue'
 import QTip from '@/components/scenario-lib/QTip.vue'
@@ -438,7 +443,26 @@ watch(pickerQuery, (q) => {
 })
 
 // ── 执行配置(整批共用;'' = 默认链)──────────────────────────────
-const execConfigId = ref('')
+// 初值 = 选中条所属项目的工作选择(改造计划 S06,2026-12-30:stores/project,按用户 +
+// 项目记在本标签页,这里只读它;授权请求由下面装配体落地后的 watch 经 ensureReady
+// 发出,授权前读不到 = 跟随)。在启动条里改选是本批的临时改选(不写回),改选过给
+// 「恢复」。选中条换到别的项目:本批的改选可能不属于那个项目 → 作废、改按那个
+// 项目的工作选择;同一个项目里换选中条不动改选。队列可以跨项目,工作选择跟的是
+// 选中条那一条的项目 —— 别的项目的条目带着它预检会被后端拒,恢复或改选即可。
+const projectStore = useProjectStore()
+/** 选中条所属的项目(任何种类;工作选择不限于普通项目);装配体落地后回填 */
+const scenarioProjectId = ref<number | null>(null)
+const workingChoice = computed<string>(() => (scenarioProjectId.value == null
+  ? '' : projectStore.workingChoiceOf(scenarioProjectId.value)))
+/** 本批的临时改选;null = 没改过,按工作选择。选回与工作选择相同的值 = 没改选
+ *  (与调试条 / 工作台同一口径);工作选择后来追平了的也不算 —— 「恢复」按下面派生的来 */
+const batchOverride = ref<string | null>(null)
+const batchOverridden = computed(() =>
+  batchOverride.value !== null && batchOverride.value !== workingChoice.value)
+const execConfigId = computed<string>({
+  get: () => batchOverride.value ?? workingChoice.value,
+  set: (v) => { batchOverride.value = v === workingChoice.value ? null : v },
+})
 /** 本人个人配置(个人面)与选中条所属项目的项目配置 —— 选择器的两组;
  *  预检行的文案(参与者缺口点名当时预检所带的配置)在两份里找 */
 const personalConfigs = ref<ExecConfigRow[]>([])
@@ -482,6 +506,16 @@ watch(runProjectId, async (pid) => {
     const rows = await listProjectExecConfigs(pid)
     if (rows && pid === runProjectId.value) projectConfigs.value = rows
   } catch { /* 非成员 / 不可达 → 该组为空,不阻塞发队列 */ }
+}, { immediate: true })
+// 选中条所属项目 → 工作选择:落地后把那个项目的授权请求发出去(ensureReady:不动
+// 侧栏的项目视角);换到别的项目时本批的改选作废(见上)
+watch(() => {
+  const pid = (assembly.scenario.value as { projectId?: number | null } | null)?.projectId ?? null
+  return pid != null && Number.isInteger(pid) && pid > 0 ? pid : null
+}, (pid, prev) => {
+  scenarioProjectId.value = pid
+  if (pid != null) projectStore.ensureReady(pid)
+  if (prev !== undefined && pid !== prev) batchOverride.value = null
 }, { immediate: true })
 // 选中条的场景变了:装配体里不是这个场景(没装配过,或在途的是别的)才取
 // 数;已经是这个场景(切走了又切回来)不取数,但要把在途的那次作废 ——

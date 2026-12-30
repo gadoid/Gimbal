@@ -8,7 +8,7 @@
  */
 import { createRouter, createWebHistory, type RouteLocationGeneric } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { isModuleKey, legacyTabTarget } from '@/router/projectModules'
+import { isModuleKey, legacyModuleTarget, legacyTabTarget } from '@/router/projectModules'
 
 /** D1 退役路由兜底:旧数据集深链/书签 → 方案工作台(能力承接处),不白屏 */
 const dataSetsFallback = (to: { params: Record<string, string | string[]> }) =>
@@ -383,11 +383,20 @@ router.beforeEach((to) => {
   // 去向」)。守卫是同步的,project kind / 能力是运行时数据 —— 这里只做
   // 静态部分:① 旧 `?tab=<key>` 深链改写到模块路径(目标模块内页签
   // 保留同名 ?tab=);② registry 外的模块段剥回裸路径,由 ProjectLayout
-  // 在 context 就绪后落首个可见模块(kind 不可见的修正也在 Layout)。
+  // 在 context 就绪后落首个可见模块(kind 不可见的修正也在 Layout);
+  // ③ 旧模块段改写到新去处(改造计划 S06:账户组合 → 执行配置中心的页签,
+  // 其余 query 原样带走)。
   if (to.name === 'project') {
     const id = String(to.params.projectId)
     const moduleParam = to.params.module
     if (typeof moduleParam === 'string' && moduleParam !== '') {
+      const legacyModule = legacyModuleTarget(moduleParam)
+      if (legacyModule) {
+        return {
+          path: `/projects/${id}/${legacyModule.module}`,
+          query: { ...to.query, tab: legacyModule.tab },
+        }
+      }
       if (!isModuleKey(moduleParam)) {
         const q = { ...to.query }
         delete q.tab

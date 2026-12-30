@@ -14,6 +14,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
 import type { ParticipantCandidates } from '@/api/runs'
+import { ApiError } from '@/api/httpError'
 
 const candidatesMock = vi.hoisted(() => vi.fn())
 vi.mock('@/api/runs', async (importOriginal) => {
@@ -41,6 +42,7 @@ function face(over: Partial<ParticipantCandidates> = {}): ParticipantCandidates 
     key: 'maker', display: '制单人', service: 'pay-service',
     label: 'p-maker-pay-service', baseService: 'pay-service', system: 'pay',
     credentialSource: 'personal',
+    circled: [], execConfigId: null, execConfigSource: null,
     candidates: [
       { aliasName: 'qa-maker', display: '制单人甲', envId: 1, baseService: 'pay-service',
         refMode: 'username', account: { id: 11, username: 'maker01', envId: 1, isDefault: false },
@@ -382,5 +384,107 @@ describe('ParticipantAdjustDrawer · 重试与读取失败', () => {
     await flushPromises()
     expect(candidatesMock).toHaveBeenCalledTimes(2)
     expect(candidatesMock.mock.calls.at(-1)![0].credentialSource).toBe('project')
+  })
+})
+
+describe('ParticipantAdjustDrawer · 先看差异再应用(改造计划 S09;收敛稿 §2.3;台账 §3.200)', () => {
+  const pick = async (alias: string) => {
+    ;(q(`[data-testid="pad-pick-${alias}"]`) as HTMLInputElement).click()
+    await flushPromises()
+  }
+
+  it('没选条目不出差异块;选了出:从哪一条(账户 · 环境)到哪一条、用于哪几步 —— 同一格两处共用写明一起变化;环境变了单独提示', async () => {
+    const w = await mountDrawer({
+      current: { identity: 'qa-maker', source: 'exec_config', account: { username: 'maker01', envId: 1 } },
+    })
+    expect(q('[data-testid="pad-diff"]')).toBeNull()
+    await pick('qa-maker-2')
+    expect(text('[data-testid="pad-diff-line"]')).toBe('qa-maker(maker01 · SIT) → qa-maker-2(maker02 · UAT)')
+    expect(text('[data-testid="pad-diff-used"]')).toBe('用于 第 1、3 步 —— 两处一起变化')
+    expect(text('[data-testid="pad-diff-env"]')).toContain('环境从 SIT 变为 UAT')
+    w.unmount()
+  })
+
+  it('缺口 → 条目:写「原来是缺口」、没有环境提示;选回现状那一条写「与现在相同」', async () => {
+    const w = await mountDrawer()
+    await pick('qa-maker')
+    expect(text('[data-testid="pad-diff-line"]')).toBe('原来是缺口 → qa-maker(maker01 · SIT)')
+    expect(q('[data-testid="pad-diff-env"]')).toBeNull()
+    expect(text('[data-testid="pad-diff-used"]')).toBe('用于 第 1、3 步 —— 两处一起变化')
+    w.unmount()
+    document.body.innerHTML = ''
+
+    const w2 = await mountDrawer({
+      current: { identity: 'qa-maker', source: 'exec_config', account: { username: 'maker01', envId: 1 } },
+    })
+    await pick('qa-maker')
+    expect(text('[data-testid="pad-diff-line"]')).toBe('qa-maker(maker01 · SIT) → qa-maker(maker01 · SIT)(与现在相同)')
+    w2.unmount()
+  })
+
+  it('圈定外:条目禁选、点明在这次生效的执行配置的圈定之外;标题旁写按哪一套的圈定;没圈定时不出这一句', async () => {
+    const base = face()
+    candidatesMock.mockResolvedValue(face({
+      circled: ['qa-maker'], execConfigId: 9, execConfigSource: 'project_default',
+      candidates: base.candidates.map((c) => (c.aliasName === 'qa-maker-2' ? { ...c, problem: 'not_circled' as const } : c)),
+    }))
+    const w = await mountDrawer()
+    expect(text('[data-testid="pad-cands-title"]')).toContain('可选的身份条目(1 / 4 可用)')
+    const row = q('[data-testid="pad-cand"][data-alias="qa-maker-2"]') as HTMLElement
+    expect(row.textContent).toContain('圈定之外')
+    expect(row.textContent).toContain('maker02')          // 账户照给:拦它的是圈定,不是池
+    expect(q('[data-testid="pad-pick-qa-maker-2"]')?.hasAttribute('disabled')).toBe(true)
+    expect(text('[data-testid="pad-circle-note"]').trim()).toBe('按这次生效的执行配置的圈定(1 个条目)过滤:圈外的条目不可选')
+    w.unmount()
+    document.body.innerHTML = ''
+
+    candidatesMock.mockResolvedValue(face())
+    const plain = await mountDrawer()
+    expect(q('[data-testid="pad-circle-note"]')).toBeNull()
+    plain.unmount()
+  })
+
+  it('候选请求带宿主给的配置选择(execConfigId / execConfigMode / schemeId),配置选择变了重取;没给 = 与此前同形', async () => {
+    const w = await mountDrawer({ execChoice: { execConfigId: 9 }, schemeId: 'rs-1' })
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+    expect(candidatesMock).toHaveBeenCalledWith({
+      scenarioId: 'sc-1', key: 'maker', service: 'pay-service', credentialSource: 'personal',
+      execConfigId: 9, schemeId: 'rs-1',
+    })
+    await w.setProps({ execChoice: { execConfigMode: 'project_default' } })
+    await flushPromises()
+    expect(candidatesMock).toHaveBeenCalledTimes(2)
+    expect(candidatesMock.mock.calls.at(-1)![0]).toEqual({
+      scenarioId: 'sc-1', key: 'maker', service: 'pay-service', credentialSource: 'personal',
+      execConfigMode: 'project_default', schemeId: 'rs-1',
+    })
+    w.unmount()
+  })
+})
+
+describe('ParticipantAdjustDrawer · 负例(改造计划 S09:身份已变 / 跨人跨项目;台账 §3.200)', () => {
+  it('身份已变:选了条目之后它被改挂或圈定变了 —— 重取后选中的那一条不可用了:清掉选择、差异块收起、应用键禁用,不带着坏值去应用', async () => {
+    const w = await mountDrawer()
+    ;(q('[data-testid="pad-pick-qa-maker"]') as HTMLInputElement).click()
+    await flushPromises()
+    expect(q('[data-testid="pad-diff"]')).not.toBeNull()
+    // 条目被重指到别的基础服务(不再是同基础服务的候选)
+    const base = face()
+    candidatesMock.mockResolvedValue(face({ candidates: base.candidates.filter((c) => c.aliasName !== 'qa-maker') }))
+    ;(q('[data-testid="pad-reload"]') as HTMLElement).click()
+    await flushPromises()
+    expect(q('[data-testid="pad-diff"]')).toBeNull()
+    expect((q('[data-testid="pad-apply"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(w.emitted('apply')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('配置行用不了(别人的个人配置 / 别的项目的配置:404 exec_config_not_found):报错 + 重试,不显示成「没有候选」、不出指路', async () => {
+    candidatesMock.mockRejectedValue(new ApiError(404, 'exec_config_not_found', '执行配置不存在或你无权使用'))
+    await mountDrawer({ execChoice: { execConfigId: 77 } })
+    expect(text('[data-testid="pad-error"]')).toContain('执行配置不存在或你无权使用')
+    expect(q('[data-testid="pad-no-candidates"]')).toBeNull()
+    expect(q('[data-testid="pad-guide"]')).toBeNull()
+    expect(q('[data-testid="pad-apply"]')).toBeNull()
   })
 })

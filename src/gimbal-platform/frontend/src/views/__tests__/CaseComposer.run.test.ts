@@ -22,6 +22,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import CaseComposer from '@/views/CaseComposer.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/api/scenario-composer'
+import * as runsApi from '@/api/runs'
+import type { EffectiveConfigPreview, PreviewRequest } from '@/api/runs'
 import { scenarioCaps } from '@/utils/rowActions'
 import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 import type { Scenario } from '@/types/scenario-composer'
@@ -343,6 +345,33 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     w.unmount()
   })
 
+  it('被后端判 409 precheck_input_changed(改造计划 S08):错误码交给弹窗、面板按最新入参重检、弹窗不关,不说成「运行失败」', async () => {
+    const { ApiError } = await import('@/api/httpError')
+    const { toast } = await import('@/utils/toast')
+    const errSpy = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+    const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => 0)
+    vi.spyOn(api, 'listRunSchemes').mockResolvedValue([
+      { ...DEFAULT_SCHEME, revision: 2, schemeUid: 'u-dft' }, SCHEME_B])
+    const precheckRun = vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
+    vi.spyOn(api, 'runScenario')
+      .mockRejectedValueOnce(new ApiError(409, 'precheck_input_changed', '预检之后输入有变化'))
+    const w = await mountComposerWithDraft()
+    const dlg = await openRunDialog(w)
+    await flushPromises()
+    const before = precheckRun.mock.calls.length
+    await dlg.find('[data-testid="run-confirm"]').trigger('click')
+    await flushPromises()
+    expect(w.findComponent({ name: 'RunDialog' }).exists()).toBe(true)
+    expect(w.findComponent({ name: 'RunDialog' }).props('lastRunErrorCode')).toBe('precheck_input_changed')
+    // 面板按当前入参重检(恰好一次由 RunConfigPanel 自己的用例钉;这里弹窗壳重渲可能再多一次)
+    expect(precheckRun.mock.calls.length).toBeGreaterThan(before)
+    expect(dlg.find('[data-testid="run-input-changed"]').exists()).toBe(true)
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(infoSpy).toHaveBeenCalledTimes(1)
+    errSpy.mockRestore(); infoSpy.mockRestore()
+    w.unmount()
+  })
+
   it('深链 ?runScheme=rs-002 → 自动打开运行弹窗并预选该方案,query 即清', async () => {
     mockRoute.query = { runScheme: 'rs-002' }
     vi.spyOn(api, 'getScenario').mockResolvedValue(sampleScenario())
@@ -443,6 +472,67 @@ describe('CaseComposer — RunDialog v2 对接(阶段③)', () => {
     expect(dlg.props('initialCredentialSource')).toBe('personal')
     expect((dlg.find('[data-testid="credential-source"]').element as HTMLSelectElement).value)
       .toBe('personal')
+    w.unmount()
+  })
+})
+
+describe('CaseComposer — 调试与本次提交隔离(改造计划 S09;收敛稿 §2.3;台账 §3.200)', () => {
+  it('运行窗口明确列出带入项;窗口里全部恢复不改画布那一份;关掉(取消)再开仍按画布那一份重新带入', async () => {
+    const LABEL = 'p-maker-fin-service'
+    const sc = sampleScenario()
+    sc.config = { participants: [{ key: 'maker', display: '制单人', services: { 'fin-service': LABEL } }] } as never
+    vi.spyOn(api, 'getScenario').mockResolvedValue(sc)
+    vi.spyOn(api, 'precheckRun').mockResolvedValue([PRECHECK_PASS])
+    // 生效预览:这一格映射到 qa-maker;带了临时调整就按调整解析(与后端同一条规则)
+    vi.spyOn(runsApi, 'previewEffectiveConfig').mockImplementation(async (body: PreviewRequest) => {
+      const over = body.participantOverrides?.[0]
+      return {
+        env: null, services: {}, missingAuths: [], carry: {}, carryDefaults: {}, auths: {},
+        participants: [{
+          key: 'maker', display: '制单人', service: 'fin-service', label: LABEL, steps: [1], hooks: [],
+          identity: over ? over.identity : 'qa-maker',
+          source: over ? 'request_override' : 'exec_config',
+          account: { id: 11, username: 'maker01', envId: 1, isDefault: false },
+        }],
+      } as unknown as EffectiveConfigPreview
+    })
+    // (mountProjectPage 会自己再 mock 一次 getScenario,带参与者的场景要在这里给)
+    const w = mountPage()
+    await flushPromises()
+    ;(w.vm as unknown as { stepIdx: number }).stepIdx = 3      // 步骤编辑:画布在
+    await flushPromises()
+    const debug = w.findComponent({ name: 'CaseComposerCanvas' }).props('debug') as {
+      conditions: { overrides: Array<{ key: string; service: string; identity: string }> }
+      setOverride: (key: string, service: string, identity: string) => void
+    } | null
+    expect(debug).not.toBeNull()
+    debug!.setOverride('maker', 'fin-service', 'qa-temp')
+    const cell = { key: 'maker', service: 'fin-service', identity: 'qa-temp' }
+
+    let dlg = await openRunDialog(w)
+    const carried = w.find('[data-testid="run-participant-carried"]')
+    expect(carried.exists()).toBe(true)                        // 进入运行窗口明确列出带入项
+    expect(carried.text()).toContain('从画布调试条件带入 1 项')
+    expect(carried.text()).toContain('maker × fin-service → qa-temp')
+    // 窗口里全部恢复:三处不再带;画布那一份没动(隔离)
+    await w.find('[data-testid="run-participant-restore-all"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="run-participant-adjust-count"]').exists()).toBe(false)
+    expect(debug!.conditions.overrides).toEqual([cell])
+    // 关掉(取消)= 这次提交的调整清除;画布那一份照旧
+    dlg.vm.$emit('close')
+    await flushPromises()
+    expect(w.findComponent({ name: 'RunDialog' }).exists()).toBe(false)
+    expect(debug!.conditions.overrides).toEqual([cell])
+    // 再开:仍按画布那一份重新带入
+    dlg = await openRunDialog(w)
+    expect(w.find('[data-testid="run-participant-carried"]').text()).toContain('maker × fin-service → qa-temp')
+    // 画布里改了那一份之后:再开带入的是新的
+    dlg.vm.$emit('close')
+    await flushPromises()
+    debug!.setOverride('maker', 'fin-service', 'qa-other')
+    await openRunDialog(w)
+    expect(w.find('[data-testid="run-participant-carried"]').text()).toContain('maker × fin-service → qa-other')
     w.unmount()
   })
 })

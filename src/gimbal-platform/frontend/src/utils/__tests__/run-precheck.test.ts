@@ -10,11 +10,11 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import {
   DEFAULT_SCHEME_ID, EXEC_CHOICE_FOLLOW, EXEC_CHOICE_PROJECT_DEFAULT, buildPrecheckItem,
-  effectiveConfigLabel, execChoiceToRequest, hasGateSignals, isRunnableResult,
-  matrixState, schemeSig, selectedVersion,
+  effectiveConfigLabel, execChoiceName, execChoiceToRequest, hasGateSignals, isRunnableResult,
+  matrixState, schemeSig, selectedVersion, withExecChoice, workingChoiceLabel,
 } from '@/utils/run-precheck'
 import { contractFields, evidenceFields, execContract } from '@/utils/exec-contract'
-import type { PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
+import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-composer'
 
 const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
   schemeId: 'rs-1', name: '冒烟', isDefault: false,
@@ -199,6 +199,32 @@ describe('effectiveConfigLabel · 这次生效的是哪一份、由谁定', () =
   })
 })
 
+describe('workingChoiceLabel · 项目工作选择的那一句(改造计划 S06;台账 §3.197)', () => {
+  const personal = [{ id: 9, name: '我的回归', isDefault: true, revision: 0, systems: [] }]
+  const project = [
+    { id: 1, name: '常设', isDefault: true, revision: 0, systems: [] },
+    { id: 2, name: '上海标准回归', isDefault: false, revision: 0, systems: [] },
+  ]
+  const rows = { personal, project }
+
+  it('跟随看项目默认配置的名字(我的配置有默认也不算);project_default 与 \'\' 同义', () => {
+    expect(workingChoiceLabel('', rows)).toBe('跟随项目默认 · 常设')
+    expect(workingChoiceLabel(EXEC_CHOICE_PROJECT_DEFAULT, rows)).toBe('跟随项目默认 · 常设')
+    expect(workingChoiceLabel('', { personal })).toBe('跟随项目默认(项目没有默认配置)')
+  })
+
+  it('显式:两份清单里找名字,找不到按 id 点名', () => {
+    expect(workingChoiceLabel('2', rows)).toBe('我选的配置 · 上海标准回归')
+    expect(workingChoiceLabel('9', rows)).toBe('我选的配置 · 我的回归')
+    expect(workingChoiceLabel('77', rows)).toBe('我选的配置 · 配置 #77(不在清单里,可能已删除或无权查看)')
+  })
+
+  it('认不出的值按跟随说(与 store 把存坏的值按跟随读同一个口径)', () => {
+    expect(workingChoiceLabel('abc', rows)).toBe('跟随项目默认 · 常设')
+    expect(workingChoiceLabel('0', rows)).toBe('跟随项目默认 · 常设')
+  })
+})
+
 describe('matrixState · 检查矩阵四态(页面稿 P06,v0.43 定稿;台账 §3.171)', () => {
   it('保留值与后端 run_precheck.DEFAULT_SCHEME_ID 是同一个字符串', () => {
     expect(DEFAULT_SCHEME_ID).toBe('default')
@@ -312,5 +338,51 @@ describe('新版交互契约标记与证据(改造计划 S05;台账 §3.196)', (
     expect(evidenceFields(result({ inputCredential: 'a.b' }))).toEqual({})
     expect(evidenceFields(null)).toEqual({})
     expect(evidenceFields(undefined)).toEqual({})
+  })
+})
+
+describe('withExecChoice / execChoiceName · 切换配置前的试算(改造计划 S09 评审项;收敛稿 §2.3;台账 §3.201)', () => {
+  // 切换执行配置之前先试算一次:现有的预检入参 + 新的配置选择,看哪些临时调整会落到
+  // 新配置的圈定之外。只换配置的两个键 —— 调整、绑定、凭证来源、版本对都不动,
+  // 试算与切换后的正式预检才是同一个方案、同一份输入
+  const BASE: PrecheckItem = {
+    scenarioId: 'sc-1', schemeId: 'rs-1', execConfigId: 5, credentialSource: 'project',
+    serviceBindings: { svc: { alias: 'qa-a' } },
+    participantOverrides: [{ key: 'maker', service: 'svc', identity: 'qa-temp' }],
+    expectedRevision: 3, expectedSchemeUid: 'u-1',
+  }
+  const REST = {
+    scenarioId: 'sc-1', schemeId: 'rs-1', credentialSource: 'project',
+    serviceBindings: { svc: { alias: 'qa-a' } },
+    participantOverrides: [{ key: 'maker', service: 'svc', identity: 'qa-temp' }],
+    expectedRevision: 3, expectedSchemeUid: 'u-1',
+  }
+  const FOLLOW = '跟随(方案固定了用它的,否则项目默认)'
+
+  it('withExecChoice:只换配置的两个键,其余原样;跟随 / 认不出的值 = 两个键都不带;入参不动', () => {
+    expect(withExecChoice(BASE, '9')).toEqual({ ...REST, execConfigId: 9 })
+    expect(withExecChoice(BASE, EXEC_CHOICE_PROJECT_DEFAULT))
+      .toEqual({ ...REST, execConfigMode: 'project_default' })
+    expect(withExecChoice(BASE, EXEC_CHOICE_FOLLOW)).toEqual(REST)
+    expect(withExecChoice(BASE, 'abc')).toEqual(REST)       // 与 execChoiceToRequest 同一条规则
+    expect(BASE).toHaveProperty('execConfigId', 5)
+  })
+
+  it('开关开着:试算入参同样带契约标记(走的是同一个换算函数)', () => {
+    execContract.enabled = true
+    try {
+      expect(withExecChoice(BASE, '9')).toEqual({ ...REST, execConfigId: 9, execConfigContract: 'v2' })
+    } finally {
+      execContract.enabled = false
+    }
+  })
+
+  it('execChoiceName:确认文案里的那一句 —— 跟随 / 跟随项目默认 / 清单里的名字(查不到按 id 点名)', () => {
+    const rows = [{ id: 5, name: '我的 SIT' }, { id: 1, name: '常设' }]
+    expect(execChoiceName(EXEC_CHOICE_FOLLOW, rows)).toBe(FOLLOW)
+    expect(execChoiceName(EXEC_CHOICE_PROJECT_DEFAULT, rows)).toBe('跟随项目默认')
+    expect(execChoiceName('5', rows)).toBe('我的 SIT')
+    expect(execChoiceName('77', rows)).toBe('配置 #77')
+    expect(execChoiceName('abc', rows)).toBe(FOLLOW)
   })
 })

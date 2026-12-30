@@ -13,6 +13,14 @@
  * 的编辑期间保留、可恢复;不写入场景(切页自动保存、「保存草稿」都不带它),换
  * 场景即清。运行弹窗打开时拿它当「仅这次提交」的初值(复制一份,之后各管各的)。
  *
+ * 配置清单与参与者组合**未保存的场景也取**(改造计划 S07):首存前就能按当前
+ * 配置在步骤的「执行人」里选人 —— 候选从当前配置的生效映射里来(utils/config-candidates),
+ * 只读已有的两份读面;方案表、结论与取数仍只认已保存的那一份。
+ *
+ * 新版交互契约(改造计划 S05 / S08):开关开着时取数、生效预览、预检三处都带
+ * execConfigContract(utils/exec-contract 的 contractFields,与发起同一份);开关缺省关,
+ * 三处形状与此前逐字节相同。条件一变在途的那一轮按序号作废(角色切换 A→B→A 也一样)。
+ *
  * 结论只认已保存的那一份(后端只认库中场景与方案行):有未保存的改动时标「待
  * 保存后更新」,不追着每次按键重取;保存成功后重取。读失败如实报错 + 重试,
  * 不显示成「没有缺项」。条件(或结论所依据的已保存内容)一变,手里的结论立刻
@@ -22,6 +30,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import type { ExecConfigRow } from '@/api/execConfigs'
 import { listExecConfigs, listProjectExecConfigs } from '@/api/execConfigs'
+import { listAccountCombos } from '@/api/accountCombos'
+import type { ParticipantComboRow } from '@/api/accountCombos'
 import { listEnvironments } from '@/api/environments'
 import { previewEffectiveConfig } from '@/api/runs'
 import type { EffectiveConfigPreview, ParticipantOverride, PreviewRequest } from '@/api/runs'
@@ -42,6 +52,13 @@ import {
 } from '@/utils/composerDebug'
 import type { QueryHint, StepDebugStatus } from '@/utils/composerDebug'
 import { labelOwners, withParticipantOverride } from '@/utils/participants'
+import {
+  overrideOf as findOverride, saveAsBaseOf, saveAsPlanOf,
+  withoutOverride as dropOverride, type SaveAsPlan,
+} from '@/utils/participant-adjust'
+import { contractFields } from '@/utils/exec-contract'
+import { configCandidates, currentConfigOf, mappingFor } from '@/utils/config-candidates'
+import type { ConfigCandidate } from '@/utils/config-candidates'
 
 export interface ComposerDebugConditions {
   /** 执行配置选择器的值('' = 跟随:方案固定了用固定的,否则项目默认) */
@@ -61,7 +78,21 @@ export interface ComposerDebugDeps {
   savedStamp: () => unknown
   /** 有未保存的改动 */
   dirty: () => boolean
+  /** 项目工作选择(改造计划 S06):场景所属项目的那一个('' = 跟随项目默认)。宿主从
+   *  stores/project 读(授权请求成功前读不到 = 跟随);没给 = 恒跟随。调试条里的
+   *  选择器以它为初值,改选 = 本次编辑期间的临时改选,不写回。 */
+  workingChoice?: () => ExecChoice
+  /** 配置清单与参与者组合按哪个项目取(改造计划 S07):场景所属项目,任何种类
+   *  (项目配置与组合的归属就是它);不给 = projectId */
+  configProjectId?: () => number | null
 }
+
+/** 本地结论的形状(localMappingOf):mapped = 配置里指向条目 identity;unmapped = 配置在
+ *  这个服务上没有这一格;unknown = 引用的组合读不到,下不了结论;no-config = 没有当前配置 */
+export type LocalMapping =
+  | { kind: 'mapped'; identity: string; configName: string }
+  | { kind: 'unmapped' | 'unknown'; configName: string }
+  | { kind: 'no-config' }
 
 /** 读失败的形状(码 + 话) */
 export interface DebugError {
@@ -88,8 +119,44 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
   const ready = computed(() => deps.scenarioId() != null)
   /** 场景在普通项目里才选得了项目凭证(与运行弹窗同一个口径) */
   const poolAvailable = computed(() => deps.projectId() != null)
-  // 换了场景:调试期的调整不跟过去(「本次编排调试」只属于这一个场景的编辑期间)
-  watch(() => deps.scenarioId(), () => { conditions.overrides = [] })
+
+  // ── 执行配置的初值 = 项目工作选择(改造计划 S06,2026-12-30)────────────
+  // 调试条里的选择器以工作选择为初值(只读它,不写回):在这里改选是本次编辑期间
+  // 的临时改选,「恢复」回到工作选择。换了场景 / 换了场景所属的项目(切换项目后
+  // 重新校验选择,不携带上个项目的临时条件)→ 改选作废、重新取;工作选择在别处变了
+  // 而这里没改过 → 跟着走(改过的留到恢复)。条件一变,手里的结论照既有纪律立刻
+  // 作废、按新条件重取。
+  const workingChoice = computed<ExecChoice>(() => deps.workingChoice?.() ?? EXEC_CHOICE_FOLLOW)
+  /** 本次编辑期间的临时改选;null = 跟着工作选择 */
+  const sessionChoice = ref<ExecChoice | null>(null)
+  /** 改选过 = 临时改选与工作选择不同(选成一样的、或工作选择后来追平了,都不算) */
+  const execOverridden = computed(() =>
+    sessionChoice.value !== null && sessionChoice.value !== workingChoice.value)
+  function syncExecChoice(): void {
+    conditions.execChoice = sessionChoice.value ?? workingChoice.value
+  }
+  /** 调试条里改选(临时改选;不写回工作选择) */
+  function setExecChoice(v: ExecChoice): void {
+    sessionChoice.value = v === workingChoice.value ? null : v
+    syncExecChoice()
+  }
+  /** 「恢复」:回到项目工作选择 */
+  function restoreExecChoice(): void {
+    sessionChoice.value = null
+    syncExecChoice()
+  }
+  // 换了场景:调试期的调整不跟过去(「本次编排调试」只属于这一个场景的编辑期间),
+  // 临时改选一并作废;换了项目同理
+  watch(() => deps.scenarioId(), () => {
+    conditions.overrides = []
+    sessionChoice.value = null
+    syncExecChoice()
+  })
+  watch(() => deps.projectId(), () => {
+    sessionChoice.value = null
+    syncExecChoice()
+  }, { immediate: true })
+  watch(workingChoice, syncExecChoice)
 
   // ── 清单(名字只是展示;读不到 → 那一组为空)────────────────────
   const personalConfigs = ref<ExecConfigRow[]>([])
@@ -104,19 +171,32 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     return id == null ? null
       : { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
   })
+  /** 本项目的参与者组合(改造计划 S07):当前配置的引用条目要靠它展开候选;读不到
+   *  = 空表,那一条标 unavailable(页面如实说「引用的组合读不到」) */
+  const combos = ref<ParticipantComboRow[]>([])
+  const combosError = ref(false)
+  /** 配置清单与组合按哪个项目取(S07):宿主给了就用它,否则 projectId */
+  const configProjectId = computed(() => deps.configProjectId?.() ?? deps.projectId())
   async function loadLists(): Promise<void> {
     const sid = deps.scenarioId()
-    const pid = deps.projectId()
+    const pid = configProjectId.value
     personalConfigs.value = []
     projectConfigs.value = []
+    combos.value = []
+    combosError.value = false
     schemes.value = []
-    if (!sid) return
+    // 配置清单与组合:未保存的场景也取(S07 —— 首存前就能按当前配置选人)。
+    // 方案表与环境只为结论服务,仍只认已保存的那一份
     listExecConfigs().then((r) => { personalConfigs.value = r }).catch(() => { /* 个人面不可达 → 该组为空 */ })
     if (pid != null) {
       listProjectExecConfigs(pid)
-        .then((r) => { if (deps.projectId() === pid) projectConfigs.value = r })
+        .then((r) => { if (configProjectId.value === pid) projectConfigs.value = r })
         .catch(() => { /* 非成员 / 不可达 → 该组为空 */ })
+      listAccountCombos(pid, 'participant')
+        .then((r) => { if (configProjectId.value === pid) combos.value = r })
+        .catch(() => { if (configProjectId.value === pid) combosError.value = true })
     }
+    if (!sid) return
     listRunSchemes(sid)
       .then((r) => { if (deps.scenarioId() === sid) schemes.value = r })
       .catch(() => { /* 方案读不到 = 没有方案:预览按零方案,预检不出 */ })
@@ -124,18 +204,55 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       .then((rows) => { envNames.value = Object.fromEntries(rows.map((e) => [e.id, e.name])) })
       .catch(() => { /* 环境不可达 → 环境名降级为「环境 #id」 */ })
   }
-  watch(() => [deps.scenarioId(), deps.projectId()], () => { void loadLists() }, { immediate: true })
+  watch(() => [deps.scenarioId(), configProjectId.value], () => { void loadLists() }, { immediate: true })
 
   /** 只重取两份配置清单(方案表与结论不动):抽屉里「另存为执行配置」成功
    *  之后调用 —— 新配置当场出现在顶部的选择器里,不必换一次场景才看得到 */
   function reloadConfigs(): void {
-    const pid = deps.projectId()
+    const pid = configProjectId.value
     listExecConfigs().then((r) => { personalConfigs.value = r }).catch(() => { /* 同上 */ })
     if (pid != null) {
       listProjectExecConfigs(pid)
-        .then((r) => { if (deps.projectId() === pid) projectConfigs.value = r })
+        .then((r) => { if (configProjectId.value === pid) projectConfigs.value = r })
         .catch(() => { /* 同上 */ })
     }
+  }
+
+  // ── 当前配置 → 某个服务上的参与者候选(改造计划 S07)──────────────────
+  /** 当前配置:选择器的值 → 那一行。跟随时方案固定了配置就是固定的那一行(与后端
+   *  解析同一优先级:请求显式 > 方案固定 > 项目默认),否则项目默认行;清单还没到 /
+   *  不在清单里 = null(没有候选)。 */
+  const currentConfig = computed(() => {
+    const pin = pinned.value
+    if (conditions.execChoice === EXEC_CHOICE_FOLLOW && pin) {
+      return allConfigs.value.find((c) => c.id === pin.id) ?? null
+    }
+    return currentConfigOf(conditions.execChoice,
+      { personal: personalConfigs.value, project: projectConfigs.value })
+  })
+  /** 这个服务上的候选:当前配置的生效映射 − 场景已在这个服务上声明的键。
+   *  只读配置与组合,不发请求;未保存的场景一样有。 */
+  function candidatesFor(
+    service: string | null | undefined,
+  ): { candidates: ConfigCandidate[]; unavailable: boolean } {
+    return configCandidates(currentConfig.value, combos.value, service, deps.participants())
+  }
+
+  /** 草稿未保存时的本地结论(改造计划 S08;收敛稿 §2.2 第 5 条):这一格「参与者 ×
+   *  服务」在当前配置里指向哪个身份条目 —— 只是配置里写着的映射,不是账户 / 登录的
+   *  结论,页面一律写「保存后复核」。没有当前配置 = no-config;配置在这个服务上没有
+   *  条目 / 没有这个键 = unmapped;引用的组合读不到 = unknown(本地下不了结论,不冒充
+   *  「未映射」)。 */
+  function localMappingOf(key: string, service: string | null | undefined): LocalMapping {
+    const cfg = currentConfig.value
+    if (!cfg) return { kind: 'no-config' }
+    const m = mappingFor(cfg, combos.value, service)
+    if (!m) return { kind: 'unmapped', configName: cfg.name }
+    if (m.unavailable) return { kind: 'unknown', configName: cfg.name }
+    const identity = m.mapping[key]
+    return identity !== undefined
+      ? { kind: 'mapped', identity, configName: cfg.name }
+      : { kind: 'unmapped', configName: cfg.name }
   }
 
   // ── 条件 → 请求 ───────────────────────────────────────────────
@@ -148,6 +265,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       ...(poolAvailable.value ? { credentialSource: conditions.credentialSource } : {}),
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
+      ...contractFields(),
       ...(conditions.overrides.length
         ? { participantOverrides: conditions.overrides.map((o) => ({ ...o })) } : {}),
     }
@@ -164,6 +282,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       ...(poolAvailable.value ? { credentialSource: conditions.credentialSource } : {}),
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
+      ...contractFields(),
       ...(conditions.overrides.length
         ? { participantOverrides: conditions.overrides.map((o) => ({ ...o })) } : {}),
     }
@@ -177,6 +296,7 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
       credentialSource: conditions.credentialSource,
       ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
       ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
+      ...contractFields(),
       ...(conditions.overrides.length
         ? { participantOverrides: conditions.overrides.map((o) => ({ ...o })) } : {}),
     }
@@ -343,23 +463,27 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     return queryHintOf(status, envNames.value)
   }
 
-  // ── 调试期的临时调整 ───────────────────────────────────────────
+  // ── 调试期的临时调整(增删查与运行弹窗同一份:utils/participant-adjust,
+  //    改造计划 S09)──────────────────────────────────────────────────
   function overrideOf(key: string, service: string): ParticipantOverride | undefined {
-    return conditions.overrides.find((o) => o.key === key && o.service === service)
+    return findOverride(conditions.overrides, key, service)
   }
   function setOverride(key: string, service: string, identity: string): void {
-    const rest = conditions.overrides.filter((o) => !(o.key === key && o.service === service))
-    conditions.overrides = [...rest, { key, service, identity }]
+    conditions.overrides = withParticipantOverride(conditions.overrides, { key, service, identity })
   }
   function restoreOverride(key: string, service: string): void {
-    conditions.overrides = conditions.overrides.filter((o) => !(o.key === key && o.service === service))
+    conditions.overrides = dropOverride(conditions.overrides, key, service)
   }
   function restoreAllOverrides(): void { conditions.overrides = [] }
-  /** 抽屉的「现状」:生效预览里那一格的身份与来源 */
+  /** 抽屉的「现状」:生效预览里那一格的身份、来源与实际取到的账户(差异块
+   *  按它说账户 / 环境变没变) */
   function currentOf(label: string): ParticipantCurrent {
     const row = preview.value?.participants?.find((p) => p.label === label)
     return row?.identity
-      ? { identity: row.identity, source: row.source ?? null, originalIdentity: row.originalIdentity ?? null }
+      ? {
+          identity: row.identity, source: row.source ?? null, originalIdentity: row.originalIdentity ?? null,
+          account: row.account ? { username: row.account.username, envId: row.account.envId } : null,
+        }
       : { identity: null, source: null }
   }
   /** 标签是不是场景声明的参与者标签(这一步点名的身份是不是参与者) */
@@ -367,42 +491,38 @@ export function useComposerDebug(deps: ComposerDebugDeps) {
     return !!label && labelOwners(deps.participants()).has(label)
   }
 
-  // ── 另存为个人执行配置(2026-12-25 小件)──────────────────────────
+  // ── 另存为执行配置的底与计划(与运行弹窗同一份:utils/participant-adjust,
+  //    改造计划 S09;此前两边各写一份,画布这一边不标底是不是项目行)──────────
   /** 当前生效的那套配置(抽屉「另存为执行配置」的底):解析出来的(生效预览
    *  的 execConfigId,最可靠)> 显式选的 > 方案固定 > 项目默认 —— 与后端
    *  load_choice 同一条优先链。算不出 = null(抽屉不出另存键)。 */
-  const saveAsBase = computed<{ id: number; name: string } | null>(() => {
-    const req = execChoiceToRequest(conditions.execChoice)
-    const id = preview.value?.execConfigId
-      ?? req.execConfigId
-      ?? scheme.value?.execConfigId
-      ?? projectConfigs.value.find((c) => c.isDefault)?.id
-      ?? null
-    if (id == null) return null
-    return { id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}` }
-  })
+  const saveAsBase = computed(() => saveAsBaseOf({
+    resolved: [preview.value?.execConfigId != null
+      ? { id: preview.value.execConfigId, source: preview.value.execConfigSource }
+      : null],
+    explicitId: execChoiceToRequest(conditions.execChoice).execConfigId,
+    pinnedId: scheme.value?.execConfigId,
+    defaultId: projectConfigs.value.find((c) => c.isDefault)?.id,
+    configs: allConfigs.value,
+  }))
   /** 抽屉点了另存:抽屉这一格并进调整清单(其余照旧),底交给配套弹窗 */
-  function saveAsPlan(cell: ParticipantOverride): { baseId: number; baseName: string; overrides: ParticipantOverride[]; projectId: number | null } | null {
+  function saveAsPlan(cell: ParticipantOverride): SaveAsPlan | null {
     const base = saveAsBase.value
     if (!base) return null
-    return {
-      baseId: base.id, baseName: base.name,
-      overrides: withParticipantOverride(conditions.overrides, cell),
-      // 底可能是项目配置(跟随项目默认 / 显式选了项目配置 / 方案固定):弹窗按
-      // 场景所属项目走项目入口读
-      projectId: deps.projectId(),
-    }
+    return saveAsPlanOf(base, conditions.overrides, cell, deps.projectId())
   }
 
   return {
     ready, poolAvailable, conditions, conditionsKey, queryParams, previewBody,
     personalConfigs, projectConfigs, envNames, scheme, pinned,
+    workingChoice, execOverridden, setExecChoice, restoreExecChoice,
+    combos, combosError, currentConfig, candidatesFor, localMappingOf,
     stale, projectId: computed(() => deps.projectId()),
     preview, previewError, loading, check, checkError, checkLines, contextErrorLine,
     execConfigErrorLine, blockingCount, checkPassed, summary,
     refresh, stepStatus, queryHint, reloadConfigs,
     overrideOf, setOverride, restoreOverride, restoreAllOverrides, currentOf,
-    isParticipantLabel, saveAsBase, saveAsPlan,
+    isParticipantLabel, saveAsBase, saveAsPlan, precheckItem,
   }
 }
 

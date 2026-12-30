@@ -222,12 +222,24 @@
                 <option v-if="executorRebind" :value="`p:${executor.key}${EXEC_REBIND}`" data-testid="exec-opt-rebind">
                   {{ executorDisplay }} · 参与者(引用的是它在服务 {{ executorMismatch?.service }} 上的标签)
                 </option>
-                <option v-for="p in executorParticipants" :key="p.key" :value="`p:${p.key}`"
-                        :data-testid="`exec-opt-${p.key}`">{{ p.display || p.key }} · 参与者</option>
+                <!-- 分组(改造计划 S07;收敛稿 §2.2 第 2 条):本场景已声明 / 当前配置可用;
+                     同一键只显示一次 —— 已在本服务上声明的只在上一组 -->
+                <optgroup v-if="executorParticipants.length" label="本场景已声明">
+                  <option v-for="p in executorParticipants" :key="p.key" :value="`p:${p.key}`"
+                          :data-testid="`exec-opt-${p.key}`">{{ p.display || p.key }} · 参与者</option>
+                </optgroup>
+                <optgroup v-if="configCands.candidates.length" label="当前配置可用(选中即写入声明)">
+                  <option v-for="c in configCands.candidates" :key="`c:${c.key}`" :value="`${EXEC_CANDIDATE}${c.key}`"
+                          :disabled="!c.keyOk" :data-testid="`exec-cand-${c.key}`"
+                  >{{ c.key }}{{ c.declaredElsewhere ? '(已在场景里声明过,复用同一个人)' : '' }} · 配置里是 {{ c.identity }}{{ c.keyOk ? '' : '(键不合规,不能声明)' }}</option>
+                </optgroup>
                 <option value="__direct__">直接身份 —— 在上方「服务」里选已登记的条目</option>
                 <option v-if="stepService(currentStep)" value="__new__">+ 新增参与者…</option>
               </select>
               <span v-if="executorWarn" class="svc-ref-warn warn" data-testid="exec-warn">{{ executorWarn }}</span>
+              <span v-if="configCands.unavailable" class="svc-ref-warn" data-testid="exec-cand-unavailable">
+                当前配置在这个服务上引用的参与者组合读不到,列不出可用的参与者;保存场景后按调试条件检查。
+              </span>
               <span v-if="executorExtraNote" class="svc-ref-warn" data-testid="exec-extra">{{ executorExtraNote }}</span>
               <span v-if="executorDirectHint" class="svc-ref-warn" data-testid="exec-direct-hint">{{ executorDirectHint }}</span>
             </div>
@@ -239,6 +251,7 @@
               :step="currentStep"
               :step-index="activeStepIdx"
               :identity="queryIdentityOf(currentStep)"
+              :participant="currentParticipant"
               :scenario-id="scenarioId ?? null"
               :scenario-name="scenarioName"
             />
@@ -671,12 +684,45 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <!-- 从当前配置选人(改造计划 S07;收敛稿 §2.2 第 3 条):确认参与者键、可起显示名。
+         确定只把「这一位参与者 × 本服务」写进场景声明,映射留在配置里;取消不写。 -->
+    <Dialog :open="pickOpen" @update:open="pickOpen = $event">
+      <DialogContent class="max-w-[28rem]">
+        <DialogHeader>
+          <DialogTitle data-testid="exec-pick">从配置选人 · 服务 {{ execService || '(未选)' }}</DialogTitle>
+        </DialogHeader>
+        <p class="exec-dlg-hint">
+          配置 <b>{{ currentConfigName }}</b> 里,参与者 <b>{{ pickForm.key }}</b> 在这个服务上指向身份条目
+          <b>{{ pickForm.identity }}</b>。确定后场景只声明「这位参与者 × 这个服务」—— 映射留在配置里,
+          不复制进场景;步骤的请求头引用标签 <b>{{ pickLabel }}</b>。实际用哪个账户、能否登录,要保存场景后才能检查。
+        </p>
+        <div class="exec-dlg-form">
+          <div class="exec-dlg-row">
+            <span>键</span>
+            <span class="exec-pick-key" data-testid="exec-pick-key">{{ pickForm.key }}</span>
+          </div>
+          <div class="exec-dlg-row">
+            <span>显示名</span>
+            <Input v-model="pickForm.display" class="h-8" placeholder="如 制单人(空 = 用键)"
+                   data-testid="exec-pick-display" @update:model-value="pickError = ''" />
+          </div>
+          <p class="exec-dlg-preview" data-testid="exec-pick-preview">认证标签:{{ pickLabel }}</p>
+          <p v-if="pickError" class="exec-dlg-err" data-testid="exec-pick-err">{{ pickError }}</p>
+        </div>
+        <DialogFooter class="mt-1">
+          <Button type="button" variant="outline" data-testid="exec-pick-cancel" @click="pickOpen = false">取消</Button>
+          <Button type="button" data-testid="exec-pick-ok" @click="submitPickDialog">声明并选中</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { toast } from '@/utils/toast'
+import type { ConfigCandidate } from '@/utils/config-candidates'
 import draggable from 'vuedraggable'
 import CaseComposerCatalog from './CaseComposerCatalog.vue'
 import SurfaceNotice from './SurfaceNotice.vue'
@@ -717,7 +763,7 @@ import {
   type DirectStatus, type StepExecutor,
 } from '@/utils/step-executor'
 import {
-  PARTICIPANT_KEY_RE, participantsOnService, participantAddError,
+  PARTICIPANT_KEY_RE, participantsOnService, participantAddError, labelOwners,
   participantLabelFor, withParticipantService,
 } from '@/utils/participants'
 import type { ScenarioParticipant } from '@/types/plate'
@@ -2436,6 +2482,8 @@ function onServiceRefChange(step: StepView, value: string) {
 // 做法:用已登记的身份条目(步骤里已有的,或在「服务」里选)。
 const EXEC_DIRECT = '__direct__'
 const EXEC_NEW = '__new__'
+/** 「当前配置可用」那一组的选项前缀(改造计划 S07):c:<键> —— 选中先确认,才写声明 */
+const EXEC_CANDIDATE = 'c:'
 /** 受管的几处身份对不上时的占位项:只为把当前值如实显示出来(选它没有意义) */
 const EXEC_CONFLICT = '__conflict__'
 /** 占位项的后缀:p:<键>~ = 这个参与者在本步骤的服务上声明了,但步骤引用的是
@@ -2459,6 +2507,19 @@ const executorDisplay = computed(() => {
 /** 在当前步骤的服务上声明了的参与者(候选;保持声明顺序) */
 const executorParticipants = computed(() =>
   participantsOnService(props.participants, stepService(currentStep.value)))
+/** 这一步的执行人是参与者时它的(键, 服务)—— 按步骤引用的标签在声明里认(与后端
+ *  解析同一对);账户行在草稿未保存时按当前配置说这一格的本地结论(改造计划 S08) */
+const currentParticipant = computed<{ key: string; service: string } | null>(() => {
+  const ex = stepExecutorOf(currentStep.value, props.participants)
+  if (ex.kind !== 'participant') return null
+  return (ex.name && labelOwners(props.participants).get(ex.name))
+    || (ex.key ? { key: ex.key, service: stepService(currentStep.value) } : null)
+})
+/** 当前配置在这个步骤的服务上的参与者候选(改造计划 S07):宿主的调试条件按
+ *  当前配置(跟随 = 项目默认,或显式选的那一套)算出来;没有调试条件 = 没有 */
+const configCands = computed<{ candidates: ConfigCandidate[]; unavailable: boolean }>(() =>
+  props.debug?.candidatesFor(stepService(currentStep.value)) ?? { candidates: [], unavailable: false })
+const currentConfigName = computed(() => props.debug?.currentConfig.value?.name ?? '(清单还没到)')
 /** 当前执行人的参与者不在本步骤的服务上(存量手改 / 服务被换过):下拉靠
  *  兜底 option 保留当前值,原因在 executorWarn */
 const executorStale = computed(() => executor.value.kind === 'participant'
@@ -2740,6 +2801,7 @@ function onExecutorChange(value: string): void {
   directHintStep.value = null
   invalidateDirectConfirms()
   if (value === EXEC_NEW) { openExecDialog(); return }
+  if (value.startsWith(EXEC_CANDIDATE)) { openPickDialog(value.slice(EXEC_CANDIDATE.length)); return }
   if (value === EXEC_CONFLICT) return
   const step = currentStep.value
   const svc = stepService(step) ?? ''
@@ -2796,6 +2858,37 @@ function submitExecDialog(): void {
   setStepExecutor(currentStep.value, execLabel.value)
   toast.info(`已新增参与者「${form.display.trim() || form.key.trim()}」—— `
     + '在执行配置里把它的认证标签绑定到身份条目之后,这一步才能运行')
+}
+
+// 从当前配置选人(改造计划 S07):选中先确认 —— 键只读(配置里的键),显示名可填
+// (空 = 用键);键在场景的别的服务上声明过时预填它的显示名。确定 = 声明这一位
+// 参与者 × 本服务并选中;校验与就地新增同一道(本地形态 + 与登记的身份条目撞名)
+const pickOpen = ref(false)
+const pickForm = reactive({ key: '', identity: '', display: '' })
+const pickError = ref('')
+const pickLabel = computed(() => participantLabelFor(pickForm.key, execService.value))
+
+function openPickDialog(key: string): void {
+  const c = configCands.value.candidates.find((x) => x.key === key)
+  if (!c || !c.keyOk) return
+  pickForm.key = c.key
+  pickForm.identity = c.identity
+  pickForm.display = props.participants?.find((p) => p.key === key)?.display ?? ''
+  pickError.value = ''
+  pickOpen.value = true
+}
+
+function submitPickDialog(): void {
+  const form = { key: pickForm.key, display: pickForm.display, service: execService.value }
+  const clash = registeredByName.value.has(pickLabel.value)
+    ? `生成的认证标签 ${pickLabel.value} 与登记的身份条目同名 —— 保存会被拒;换个键` : ''
+  const err = participantAddError(props.participants, form) || clash
+  if (err) { pickError.value = err; return }
+  emit('update:participants', withParticipantService(props.participants, form))
+  pickOpen.value = false
+  setStepExecutor(currentStep.value, pickLabel.value)
+  toast.info(`已按配置「${currentConfigName.value}」声明参与者「${form.key}」—— `
+    + '映射留在配置里;保存场景后复核它在本服务上的匹配')
 }
 
 /** 策略表单候选映射(#2):kind 定字段名 — assertion 用 target,extract 用 expression */

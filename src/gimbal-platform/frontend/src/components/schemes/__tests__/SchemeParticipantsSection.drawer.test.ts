@@ -113,3 +113,25 @@ describe('SchemeParticipantsSection · 条件变化不收抽屉(第三十一轮�
 })
 
 const txtOf = (t: string): string => t.replace(/\s+/g, ' ').trim()
+describe('SchemeParticipantsSection · 抽屉带这次生效的配置选择(改造计划 S09;台账 §3.201)', () => {
+  it('候选请求带方案号与配置选择键(跟随时不带两个键、方案固定由后端取;临时改选带那一套),「现状」带这一格的账户', async () => {
+    preview().mockResolvedValue({ ...CFG, participants: [{ ...GAP_ROW, identity: 'ops-a', source: 'exec_config',
+      account: { id: 11, username: 'ops01', envId: 3, isDefault: false } }] })
+    const candidates = vi.spyOn(runs, 'getParticipantCandidates')
+      .mockResolvedValue({ candidates: [], poolAccounts: [] } as never)
+    const w = mountSection()
+    await flushPromises()
+    await w.get(tid('scheme-adjust-ops')).trigger('click')
+    await flushPromises()
+    // 跟随:不带配置键,方案号给后端(方案固定了配置就按它的圈定)
+    expect(candidates).toHaveBeenLastCalledWith(expect.objectContaining({ schemeId: 'rs-002' }))
+    expect(candidates.mock.calls.at(-1)![0]).not.toHaveProperty('execConfigId')
+    expect(w.findComponent({ name: 'ParticipantAdjustDrawer' }).props('current'))
+      .toMatchObject({ identity: 'ops-a', account: { username: 'ops01', envId: 3 } })
+    // 临时改选了一套:候选请求带那一套
+    await w.setProps({ execChoice: '9' })
+    await flushPromises()
+    expect(candidates.mock.calls.at(-1)![0]).toMatchObject({ execConfigId: 9, schemeId: 'rs-002' })
+    w.unmount()
+  })
+})

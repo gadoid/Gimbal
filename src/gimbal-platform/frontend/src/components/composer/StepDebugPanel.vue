@@ -4,6 +4,11 @@
      按画布顶部的调试条件(宿主 useComposerDebug 的生效预览)说清这一步「用谁的
      身份条目、取得到哪个账户」:
      · 账户行:身份条目 · 账户 · 环境;缺口写「未匹配」,取不到账户如实写;
+     · 草稿未保存(改造计划 S08;收敛稿 §2.2 第 5 条):账户行改说**本地结论** ——
+       执行人是参与者时,当前配置在这一格里指向哪个条目(宿主 localMappingOf),
+       一律缀「保存后复核账户与登录」;没有这一格 / 组合读不到 / 没有当前配置如实写、
+       标缺口色调,不冒充「未匹配」(那是保存后按调试条件解析才有的结论);步骤直引的
+       条目不经执行配置,仍是「保存场景后可检查」。「检查此步」照旧不可点;
      · 执行人是参与者时可「补齐」/「临时调整」/「换一个」/「恢复」—— 抽屉与
        运行弹窗同一个共用件,选中的条目进调试期的调整(不改执行配置、不写入场景,
        当前场景编辑期间保留)。抽屉是传送出去的侧层,画布不动:参数、展开位置与
@@ -14,7 +19,8 @@
   <div class="step-debug" data-testid="step-debug">
     <div class="sd-row">
       <span class="svc-ref-label">账户</span>
-      <span v-if="!ready" class="sd-muted" data-testid="step-account">保存场景后可检查</span>
+      <span v-if="!ready && local" class="sd-account" :class="local.gap ? 'gap' : 'muted'" data-testid="step-account">{{ local.text }}</span>
+      <span v-else-if="!ready" class="sd-muted" data-testid="step-account">保存场景后可检查</span>
       <template v-else>
         <span class="sd-account" :class="status.tone" data-testid="step-account">{{ accountText }}</span>
         <button
@@ -69,6 +75,8 @@
       :participant="status.target"
       :credential-source="conditions.credentialSource"
       :project-id="projectId"
+      :exec-choice="drawerExecChoice"
+      :scheme-id="debug.scheme.value?.schemeId ?? null"
       :current="status.target ? debug.currentOf(status.target.label) : null"
       :env-names="debug.envNames.value"
       :can-save-as="debug.saveAsBase.value != null"
@@ -91,6 +99,7 @@ import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.v
 import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import type { ComposerDebug } from '@/composables/useComposerDebug'
 import type { StepView } from '@/types/plate'
+import { execChoiceToRequest } from '@/utils/run-precheck'
 
 const props = defineProps<{
   debug: ComposerDebug
@@ -102,6 +111,8 @@ const props = defineProps<{
   scenarioId: string | null
   scenarioName?: string
   projectId?: number | null
+  /** 这一步的执行人是参与者时:它的(键, 服务)(按步骤引用的标签认);不是参与者 = null */
+  participant?: { key: string; service: string } | null
 }>()
 
 const MARK = { ok: '✓', muted: '·', gap: '!', bad: '✕' } as const
@@ -132,6 +143,26 @@ const adjustText = computed(() => {
   // 没临时过的:解析出缺口才是「补齐」,其余(含「还不知道」)是「临时调整」
   if (overridden.value) return '换一个'
   return gap.value ? '补齐' : '临时调整'
+})
+
+/** 草稿未保存时的本地结论(改造计划 S08):只说当前配置在这一格里指向哪个条目 ——
+ *  账户与登录要保存后按调试条件解析才作数,这里不说、也不出调整键 */
+const local = computed<{ text: string; gap: boolean } | null>(() => {
+  const who = props.participant
+  if (ready.value || !who) return null
+  const m = debug.localMappingOf(who.key, who.service)
+  const tail = ' · 保存后复核账户与登录'
+  if (m.kind === 'mapped') return { text: `配置「${m.configName}」里指向 ${m.identity}${tail}`, gap: false }
+  if (m.kind === 'unknown') return { text: `配置「${m.configName}」引用的参与者组合读不到${tail}`, gap: true }
+  if (m.kind === 'no-config') return { text: `没有当前配置,这一格没有映射来源${tail}`, gap: true }
+  return { text: `当前配置里没有这一格 · 配置「${m.configName}」${tail}`, gap: true }
+})
+
+/** 抽屉的候选按这次生效的配置选择认圈定(改造计划 S09):与取数 / 预览 /
+ *  预检同一个值 —— 调试条件的选择器换算成请求键(不并契约标记:候选读面不认) */
+const drawerExecChoice = computed(() => {
+  const req = execChoiceToRequest(conditions.execChoice)
+  return { execConfigId: req.execConfigId, execConfigMode: req.execConfigMode }
 })
 
 const show = ref(false)

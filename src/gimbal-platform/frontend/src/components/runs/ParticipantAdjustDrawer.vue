@@ -14,7 +14,15 @@
      「新建身份条目」,只给带上下文的深链 —— 有维护权限的指去服务注册子页的
      登记表单(挂载即开、预填展示名与账户引用,2026-12-25 小件),没权限的给
      一份可复制的问题摘要;登记完回来点「重试」,新出现的条目标「刚登记」并
-     提示「已登记,尚未应用」。 -->
+     提示「已登记,尚未应用」。
+
+     改造计划 S09(2026-12-30;收敛稿 §2.3;台账 §3.200):**先看差异再应用** ——
+     选了条目先出「应用后的变化」(从哪一条、账户 / 环境,到哪一条;用于哪几步,
+     同一格两处共用写明一起变化;环境变了单独提示),再点「{{ applyLabel }}」;
+     候选请求带宿主给的配置选择(``execChoice`` / ``schemeId``,与生效预览同一
+     组),后端据此把这次生效的配置**圈定之外**的条目标 ``not_circled`` —— 禁选并
+     点明去处(此前圈外的条目显示成可用,选上了要到预检才被拦)。差异与另存
+     计划的算法在 ``utils/participant-adjust``(与运行弹窗、画布调试条件共用)。 -->
 <template>
   <Sheet :open="open" @update:open="emit('update:open', $event)">
     <SheetContent
@@ -57,6 +65,9 @@
           <p v-if="!data.candidates.length" class="pad-dim m-0" data-testid="pad-no-candidates">
             服务 {{ data.baseService }} 上还没有登记身份条目。
           </p>
+          <p v-else-if="data.circled?.length" class="pad-dim m-0" data-testid="pad-circle-note">
+            按这次生效的执行配置的圈定({{ data.circled.length }} 个条目)过滤:圈外的条目不可选
+          </p>
 
           <div
             v-for="c in data.candidates"
@@ -83,8 +94,11 @@
                 <span v-if="fresh.some((f) => f.aliasName === c.aliasName)" class="pad-tag" data-testid="pad-tag-fresh">刚登记</span>
                 <span class="pad-dim"> · {{ envName(c.envId) }}</span>
                 <span class="pad-account">
-                  <template v-if="c.account">
-                    账户 <span class="mono">{{ c.account.username }}</span>
+                  <template v-if="c.problem">
+                    {{ problemText(c.problem) }}<template v-if="c.account"> · 账户 <span class="mono">{{ c.account.username }}</span></template>
+                  </template>
+                  <template v-else>
+                    账户 <span class="mono">{{ c.account!.username }}</span>
                     <template v-if="!c.loginUrl">
                       ·<a
                         class="pad-link"
@@ -94,10 +108,19 @@
                       >未配登录口,去补实例 ↗</a>
                     </template>
                   </template>
-                  <template v-else>{{ problemText(c.problem) }}</template>
                 </span>
               </span>
             </label>
+          </div>
+
+          <!-- 先看差异再应用(改造计划 S09):选了条目才出 -->
+          <div v-if="diff" class="pad-diff" data-testid="pad-diff">
+            <p class="pad-diff-title m-0">应用后的变化</p>
+            <p class="m-0" data-testid="pad-diff-line">{{ diffLine }}</p>
+            <p class="m-0" data-testid="pad-diff-used">用于 {{ diff.usedBy || '—' }}<template v-if="diff.shared"> —— 两处一起变化</template></p>
+            <p v-if="diff.changes.includes('env')" class="pad-diff-warn m-0" data-testid="pad-diff-env">
+              环境从 {{ envName(diff.from.envId) }} 变为 {{ envName(diff.to.envId) }} —— 与别的步骤的环境标签对不上时,派发会被拦(标签混拼)
+            </p>
           </div>
 
           <!-- 没有可用候选:说清该去哪 -->
@@ -226,6 +249,7 @@ import { copyText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
 import { projectCredentialsUrl } from '@/utils/links'
 import { markRepairOut } from '@/utils/repair-out'
+import { adjustmentDiff, type AdjustmentSide } from '@/utils/participant-adjust'
 
 /** 抽屉针对的那一格(生效预览参与者行的身份部分) */
 export interface ParticipantTarget {
@@ -237,11 +261,14 @@ export interface ParticipantTarget {
   hooks?: Array<'setup' | 'teardown'>
 }
 
-/** 这一格现在的身份:执行配置的映射 / 本次临时调整(带原条目)/ 缺口 */
+/** 这一格现在的身份:执行配置的映射 / 本次临时调整(带原条目)/ 缺口;
+ *  account = 实际取到的账户(宿主从生效预览那一行拿;差异块按它说账户与
+ *  环境变没变,不知道就不说) */
 export interface ParticipantCurrent {
   identity: string | null
   source: 'exec_config' | 'request_override' | null
   originalIdentity?: string | null
+  account?: { username: string; envId: number } | null
 }
 
 const props = withDefaults(defineProps<{
@@ -265,6 +292,11 @@ const props = withDefaults(defineProps<{
   /** 出「另存为执行配置」键(2026-12-25 小件):宿主算得出当前生效的那套
    *  配置才传 true;拼装与建配置在宿主(配套 ExecConfigSaveAsDialog)。 */
   canSaveAs?: boolean
+  /** 这次生效的配置选择(请求键,与生效预览 / 发起同一份;改造计划 S09):
+   *  候选按它认圈定 —— 显式选的一行,或跟随项目默认压过方案固定 */
+  execChoice?: { execConfigId?: number; execConfigMode?: 'project_default' } | null
+  /** 选的方案(方案固定了配置时后端据此取那一行) */
+  schemeId?: string | null
 }>(), {
   newTab: true,
   scenarioName: '',
@@ -275,6 +307,8 @@ const props = withDefaults(defineProps<{
   applyHint: '「仅本次使用」只用于这一次提交:不改执行配置,发起或取消后清除。'
     + '要长久地换,去维护执行配置里这一格的绑定,或「另存为执行配置」。',
   canSaveAs: false,
+  execChoice: null,
+  schemeId: null,
 })
 
 const emit = defineEmits<{
@@ -341,9 +375,32 @@ function envName(id: number | null): string {
   return props.envNames?.[id] ?? `环境 #${id}`
 }
 
+// ── 先看差异再应用(改造计划 S09):选了条目才算;算法在 utils/participant-adjust
+const pickedCand = computed(() =>
+  data.value?.candidates.find((c) => c.aliasName === picked.value) ?? null)
+const diff = computed(() => {
+  const c = props.current
+  if (!pickedCand.value) return null
+  return adjustmentDiff(props.participant ?? {}, {
+    identity: c?.identity ?? null,
+    account: c?.account?.username ?? null,
+    envId: c?.account?.envId ?? null,
+  }, pickedCand.value)
+})
+function sideText(s: AdjustmentSide): string {
+  return `${s.identity}(${s.account ?? '取不到账户'} · ${envName(s.envId)})`
+}
+const diffLine = computed(() => {
+  const d = diff.value
+  if (!d) return ''
+  const from = d.from.identity ? sideText(d.from) : '原来是缺口'
+  return `${from} → ${sideText(d.to)}${d.changes.length ? '' : '(与现在相同)'}`
+})
+
 const PROBLEM_TEXT: Record<CandidateProblem, string> = {
   account_missing: '所选凭证池里没有它引用的账户',
   account_ambiguous: '账户取用有歧义(同系统多候选,没有同标签的唯一命中)',
+  not_circled: '在这次生效的执行配置的圈定之外 —— 基础配置只承诺圈内的条目;要换到它,先去维护那份配置的圈定',
 }
 function problemText(problem: CandidateProblem | null): string {
   return problem ? PROBLEM_TEXT[problem] : ''
@@ -395,6 +452,9 @@ async function load(): Promise<void> {
     const res = await getParticipantCandidates({
       scenarioId: props.scenarioId, key: p.key, service: p.service,
       credentialSource: props.credentialSource,
+      ...(props.execChoice?.execConfigId != null ? { execConfigId: props.execChoice.execConfigId } : {}),
+      ...(props.execChoice?.execConfigMode ? { execConfigMode: props.execChoice.execConfigMode } : {}),
+      ...(props.schemeId ? { schemeId: props.schemeId } : {}),
     })
     if (my !== seq) return
     data.value = res
@@ -415,7 +475,8 @@ async function load(): Promise<void> {
 let baselineKey = ''
 watch(
   () => [props.open, props.scenarioId, props.participant?.label,
-    props.credentialSource, props.projectId],
+    props.credentialSource, props.projectId,
+    props.execChoice?.execConfigId, props.execChoice?.execConfigMode, props.schemeId],
   () => {
     seq += 1                  // 晚到的旧结果作废
     data.value = null
@@ -495,6 +556,19 @@ async function copySummary(): Promise<void> {
   gap: 0.4rem;
   align-items: flex-start;
 }
+.pad-diff {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.5rem;
+  background: var(--proof-subtle);
+  border: 1px solid var(--proof-primary);
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.pad-diff-title { font-weight: 600; color: var(--sl-ink); }
+.pad-diff-warn { color: var(--sl-warn); }
 .pad-cand {
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--color-border-tertiary);

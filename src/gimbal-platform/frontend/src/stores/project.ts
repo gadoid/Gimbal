@@ -41,7 +41,9 @@
  * 按用户 + 项目记在本标签页(sessionStorage:刷新可恢复、关标签即失效、重登
  * 回到跟随默认);**只存引用**,不存账户、口令或临时调整;授权请求成功前
  * 不吐缓存(与 currentContext 同一道闸:项目级失效随之读不到);身份变化全清
- * (挂在同一个 watch 上)。宿主(项目顶栏 / 执行器 / 工作台 / 编排页)在 S06 接入;
+ * (挂在同一个 watch 上)。宿主自 S06(2026-12-30)接入:项目页顶栏是切换的地方
+ * (读写);编排页 / 方案工作台 / 执行器在项目外,经 ensureReady 让场景所属项目
+ * 的条目过授权闸后只读它当初值,那里的改选是本次 / 本批的临时改选、不写回;
  * 请求面的翻译只有一个函数(utils/run-precheck 的 execChoiceToRequest)。
  */
 import { defineStore } from 'pinia'
@@ -381,6 +383,26 @@ export const useProjectStore = defineStore('project', () => {
     if (username) writeWorking(username, projectId, value)
   }
 
+  /** 项目外的宿主(编排页 / 方案工作台 / 执行器)读工作选择之前,先把场景所属
+   *  项目的授权请求发出去(改造计划 S06):条目没就绪就拉一次 context(seq 护着,
+   *  过期不落地;失败按 fetchContext 既有口径 —— 404 not_found 仍是项目级失效)。
+   *  不动 currentId / layoutBound / resuming、不写 LAST_PROJECT_KEY —— 侧栏的项目
+   *  视角不跟着变,只是让 workingChoiceOf 过得了「授权请求成功前不吐缓存」那道闸。
+   *  已就绪的条目不动;别人正在驱动的在途(Layout 自己的 enter / 全局页的
+   *  bindWithoutLayout)也不插手 —— 插手会让 seq 错位,恢复在途的那枚标记就
+   *  清不掉。其余停在 loading 的(leave() 取消在飞后的悬挂)分不出真在途,重发。 */
+  function ensureReady(projectId: number): void {
+    const e = ensureEntry(projectId)
+    const driven = resuming.value === projectId
+      || (layoutBound.value && currentId.value === projectId)
+    if (e.state === 'ready' || (e.state === 'loading' && driven)) return
+    e.seq += 1
+    e.state = 'loading'
+    e.errorKind = null
+    e.errorMsg = null
+    void fetchContext(projectId, e.seq)
+  }
+
   // ── 身份变化全清(挂同一触发源,不靠各处记得调用)─────────────
   // 键 = username(guest = ''):回到 guest 或换了用户都触发 ——
   // 登出、刷新失败(auth.clear)、fetchMe 401、换账号(setMe)都经它。
@@ -429,6 +451,8 @@ export const useProjectStore = defineStore('project', () => {
     /** 工作选择(改造计划 S05):读走 currentContext 同一道授权闸 */
     workingChoiceOf,
     setWorkingChoice,
+    /** 项目外的宿主读工作选择前调用(S06):让那个项目的条目过授权闸 */
+    ensureReady,
     /** 只读入口(诊断/测试):按 id 取条目;非当前绑定项目也可查。 */
     entryOf(projectId: number): Readonly<ProjectEntry> | undefined {
       return entries.value[projectId]

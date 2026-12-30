@@ -7,12 +7,33 @@
      · 「检查 N」:预检的阻断行逐条列出(与执行器、运行弹窗同一个结论条),参与者
        缺口可就地补齐 —— 抽屉与运行弹窗同一个共用件,选中的条目进调试期的调整;
      · 有未保存的改动时标「保存后更新」,不显示成「没有缺项」;读失败报错 + 重试;
-     · 调试调整只属于当前场景的编辑期间:不改执行配置、不写入场景,可逐项 / 全部恢复。 -->
+     · 调试调整只属于当前场景的编辑期间:不改执行配置、不写入场景,可逐项 / 全部恢复;
+     · 执行配置的初值是项目工作选择(改造计划 S06,2026-12-30):这里改选是本次编辑
+       期间的临时改选,不写回;改选过给「恢复工作选择」;
+     · 未保存的场景也出选择器(改造计划 S07):只为给步骤「执行人」列「当前配置可用」
+       的参与者候选,结论面不出、不发预览与预检。 -->
 <template>
   <div class="debug-bar" data-testid="composer-debug-bar">
     <template v-if="!ready">
+      <!-- 未保存的场景(改造计划 S07):首存前先定「按哪套配置选人」—— 选择器照出
+           (初值 = 项目工作选择,改选是本次编辑期间的临时改选),步骤「执行人」的
+           「当前配置可用」按它列候选;结论面(凭证来源 / 检查 / 生效明细)不出 -->
+      <ExecConfigPicker
+        v-model="execChoice"
+        testid="debug-exec-config"
+        :personal="debug.personalConfigs.value"
+        :project="debug.projectConfigs.value"
+        :pinned="debug.pinned.value"
+      />
+      <button
+        v-if="execOverridden"
+        type="button"
+        class="dbg-btn"
+        data-testid="debug-exec-restore"
+        @click="debug.restoreExecChoice()"
+      >恢复工作选择</button>
       <span class="dbg-muted" data-testid="debug-bar-unsaved">
-        保存场景后才能按调试条件检查身份、环境与地址(取数也按它解析)。
+        场景还没保存:这里的配置只用来给步骤「执行人」列出可用的参与者;身份、环境与地址要保存场景后才能按调试条件检查(取数也按它解析)。
       </span>
     </template>
     <template v-else>
@@ -23,6 +44,14 @@
         :project="debug.projectConfigs.value"
         :pinned="debug.pinned.value"
       />
+      <!-- 改选过(与项目工作选择不同):给「恢复」回到工作选择(改造计划 S06) -->
+      <button
+        v-if="execOverridden"
+        type="button"
+        class="dbg-btn"
+        data-testid="debug-exec-restore"
+        @click="debug.restoreExecChoice()"
+      >恢复工作选择</button>
       <select
         v-if="debug.poolAvailable.value"
         v-model="credentialSource"
@@ -106,6 +135,8 @@
         :current="target ? debug.currentOf(target.label) : null"
         :env-names="debug.envNames.value"
         :can-save-as="debug.saveAsBase.value != null"
+        :exec-choice="drawerExecChoice"
+        :scheme-id="debug.scheme.value?.schemeId ?? null"
         apply-label="调试期间使用"
         apply-hint="「调试期间使用」只在当前场景的编辑期间保留:不改执行配置、不写入场景,可随时恢复;点「运行」时带进运行弹窗,由你在那里确认。要长久地换,去维护执行配置里这一格的绑定,或「另存为执行配置」。"
         @update:open="(o) => { if (!o) target = null }"
@@ -129,7 +160,10 @@ import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.v
 import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import type { ParticipantTarget } from '@/components/runs/ParticipantAdjustDrawer.vue'
 import type { ComposerDebug } from '@/composables/useComposerDebug'
-import type { ExecChoice } from '@/utils/run-precheck'
+import { useExecSwitchGuard } from '@/composables/useExecSwitchGuard'
+import {
+  execChoiceName, execChoiceToRequest, withExecChoice, type ExecChoice,
+} from '@/utils/run-precheck'
 
 const props = defineProps<{
   debug: ComposerDebug
@@ -152,14 +186,40 @@ function go(href: string): void { void router.push(href) }
 const debug = props.debug
 const ready = debug.ready
 const conditions = debug.conditions
+/** 这里改选过执行配置(与项目工作选择不同;改造计划 S06) */
+const execOverridden = debug.execOverridden
 
+/** 切换执行配置前先看哪些调试调整会失效(改造计划 S09 评审项;收敛稿 §2.3):有调整
+ *  就按新的选择试算一次(调试条件的预检入参只换配置的两个键;场景还没保存 = 没有
+ *  方案,试算不了,直接切),圈外的先点名、确认才切并清掉;取消保持原值。切了之后
+ *  预览 / 预检按新的条件重取(复检) */
+const execGuard = useExecSwitchGuard({
+  overrides: () => conditions.overrides,
+  probe: (next) => {
+    const item = props.scenarioId ? debug.precheckItem(props.scenarioId) : null
+    return item ? withExecChoice(item, next) : null
+  },
+  nameOf: (next) => execChoiceName(next, [
+    ...debug.projectConfigs.value, ...debug.personalConfigs.value]),
+  apply: (next, drop) => {
+    debug.setExecChoice(next)
+    for (const o of drop) debug.restoreOverride(o.key, o.service)
+  },
+})
 const execChoice = computed<ExecChoice>({
   get: () => conditions.execChoice,
-  set: (v) => { conditions.execChoice = v },
+  // 改选先过守卫,再走 composable:记成「本次编辑期间的临时改选」,不写回工作选择
+  set: (v) => { void execGuard.request(v) },
 })
 const credentialSource = computed<'personal' | 'project'>({
   get: () => conditions.credentialSource,
   set: (v) => { conditions.credentialSource = v },
+})
+/** 抽屉的候选按这次生效的配置选择认圈定(改造计划 S09):与取数 / 预览 /
+ *  预检同一个值换算成请求键(不并契约标记:候选读面不认) */
+const drawerExecChoice = computed(() => {
+  const req = execChoiceToRequest(conditions.execChoice)
+  return { execConfigId: req.execConfigId, execConfigMode: req.execConfigMode }
 })
 
 const summaryText = computed(() => {

@@ -10,9 +10,10 @@
  * 与权限渲染):入参是 ProjectContext.capabilities(§7 矩阵按 kind 的
  * 投影,None 已序列化为 False),即同一张表对三类空间自动成立:
  *  - scenarios/suites:场景/套件能力(三 kind 全开);
- *  - account-combos:账户组合能力(public 关闭);
- *  - exec-configs:项目 ExecConfig、项目 Carry **任一开启**即可见
- *    (Public 的公共 Carry 因此保留),模块内各区块分别受对应能力控制;
+ *  - exec-configs:执行配置中心(改造计划 S06,2026-12-30 起账户组合并入)——
+ *    可见 = 各页签能力的并集(项目 ExecConfig / 项目 Carry / 项目凭证池 /
+ *    账户组合任一开启),页签各自受对应能力控制:仅有组合权限的项目落组合
+ *    页签,组合可读但配置不可写的成员照样进得来;
  *  - integrations:integration_template(模板与订阅)、report_definition
  *    (报告定义)分别断言,任一开启即可见;执行入口另受 execution
  *    能力约束(组件内);
@@ -25,7 +26,7 @@
 export type ProjectCapabilities = Record<string, boolean>
 
 export type ProjectModuleKey =
-  | 'overview' | 'scenarios' | 'suites' | 'account-combos'
+  | 'overview' | 'scenarios' | 'suites'
   | 'exec-configs' | 'integrations' | 'settings' | 'access'
 
 export interface ProjectModuleDef {
@@ -59,13 +60,15 @@ const def = (
 /** registry 顺序 = 「落首个可见模块」的兜底顺序(概览优先:V1.2 裸
  * 路径 / 切换器默认落概览,docs/project_view/项目概览设计方案-V1.2
  *  §1);可见性细则见文件头。overview 对三类空间恒可见(概览页只
- *  读,不依赖容器能力;空区块按能力降级)。 */
+ *  读,不依赖容器能力;空区块按能力降级)。
+ *  账户组合原是独立模块(切片 13),改造计划 S06(2026-12-30)并入执行配置
+ *  中心的页签 —— 旧模块段由守卫改写(见 LEGACY_MODULE_TO_TAB),不再登记。 */
 export const PROJECT_MODULES: ProjectModuleDef[] = [
   def('overview', '概览', '概览', []),
   def('scenarios', '场景', '场景库', ['scenario'], true),
   def('suites', '场景集', '场景集', ['suite'], true),
-  def('account-combos', '账户组合', '账户组合', ['account_combo'], true),
-  def('exec-configs', '执行配置', '执行配置', ['project_exec_config', 'project_carry']),
+  def('exec-configs', '执行配置中心', '执行配置中心',
+    ['project_exec_config', 'project_carry', 'project_credential_pool', 'account_combo']),
   def('integrations', '集成任务', '集成任务', ['integration_template', 'report_definition'], true),
   def('settings', '项目设置', '项目设置', ['project_default_environment', 'project_lifecycle']),
   def('access', '成员与令牌', '成员与令牌', ['member_management', 'project_token'], true),
@@ -138,4 +141,32 @@ export function legacyTabTarget(
 ): { module: ProjectModuleKey; tab?: string } | null {
   if (!tab) return null
   return LEGACY_TAB_TO_MODULE[tab] ?? null
+}
+
+// ── 旧模块段 → 配置中心页签(改造计划 S06;页面稿 §2「保留旧链接」)────
+/**
+ * 账户组合并入执行配置中心后,旧模块段 `account-combos` 由守卫改写到
+ * `exec-configs?tab=combos`:项目不变、其余 query(筛选 / 选中项)原样带走;
+ * 目标页签在该项目不可见时(没有账户组合能力)由模块落首个可见页签。
+ */
+export const LEGACY_MODULE_TO_TAB: Record<string, { module: ProjectModuleKey; tab: string }> = {
+  'account-combos': { module: 'exec-configs', tab: 'combos' },
+}
+
+/** 守卫用:旧模块段 → 模块 + 页签;null = 不是旧模块段。 */
+export function legacyModuleTarget(
+  moduleParam: string,
+): { module: ProjectModuleKey; tab: string } | null {
+  return LEGACY_MODULE_TO_TAB[moduleParam] ?? null
+}
+
+/** 配置中心「账户组合」页签的可见性(账户组合能力;Public 关闭)。工作台的
+ *  组合卡、共用编辑器的「编辑共享组合 ↗」按它判 —— 模块本身不再按它判。 */
+export function accountComboTabVisible(caps: ProjectCapabilities): boolean {
+  return caps['account_combo'] === true
+}
+
+/** 配置中心某个页签的站内路径(`?tab=`;链接用,守卫不改写它)。 */
+export function configCenterTabPath(projectId: number | string, tab: string): string {
+  return `${modulePath(projectId, 'exec-configs')}?tab=${tab}`
 }

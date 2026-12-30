@@ -3,7 +3,9 @@
      溢出的方案在「方案管理」里。门控全部来自父行的行级能力位:
      edit → 次数 / 并发可改;run → 运行入口(只读成员 = 不可改但可跑)。
      方案清单由宿主预取注入(与行菜单「按方案导出」共用一份缓存)。
-     快捷运行先预检再直发(第三步第二片;见 doRun):列表加载时不预检。 -->
+     快捷运行先预检再直发(第三步第二片;见 doRun):列表加载时不预检。
+     改造计划 S08:新方案按当前用户的工作选择发起(卡片来源如实写),旧兼容方案保持
+     自己的条件;开关开着时带契约标记与预检证据;409 precheck_input_changed 转运行弹窗。 -->
 <template>
   <div class="scheme-panel" @click.stop>
     <SchemeCard
@@ -53,6 +55,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useProjectStore } from '@/stores/project'
 import {
   precheckRun, runScenario, schemeToRunRequest,
   type PrecheckResult, type RunRequest, type SchemeV2,
@@ -60,7 +63,11 @@ import {
 import { ApiError } from '@/api/httpError'
 import { useScenarioRuns } from '@/composables/useScenarioRuns'
 import { useExecConfigNames } from '@/composables/useExecConfigNames'
-import { buildPrecheckItem, isRunnableResult, selectedVersion } from '@/utils/run-precheck'
+import {
+  EXEC_CHOICE_FOLLOW, buildPrecheckItem, execChoiceToRequest, isRunnableResult,
+  schemeKeepsOwnConfig, selectedVersion, type ExecChoice,
+} from '@/utils/run-precheck'
+import { contractFields, evidenceFields } from '@/utils/exec-contract'
 import { composerRunSchemeUrl, scenarioSchemesUrl } from '@/utils/links'
 import { toast } from '@/utils/toast'
 import SchemeCard from '@/components/scenario-lib/SchemeCard.vue'
@@ -88,7 +95,23 @@ const emit = defineEmits<{
 const runs = useScenarioRuns()
 /** 方案卡上「固定 · 某某」的名字(本人个人配置 + 本项目的项目配置;对不上按 id 点名) */
 const { nameOf: execConfigNameOf, project: configs } = useExecConfigNames(computed(() => props.projectId))
+/** 工作选择(改造计划 S06 / S08):快捷运行是交互式发起,这里没有选择面 —— 按「先取
+ *  本次明确选择,再取当前用户在场景所属项目的工作选择,最后由后端解析项目默认」
+ *  (收敛稿 §3 第 1 条)取第二层。授权请求经 ensureReady 发出,授权前读不到 = 跟随。
+ *  旧兼容方案(带固定配置 / 组合 / 绑定)不套工作选择:它保持自己的条件(第 3 条;
+ *  展示差异与确认在 S11)。 */
+const projectStore = useProjectStore()
+const working = computed<ExecChoice>(() => (props.projectId != null
+  ? projectStore.workingChoiceOf(props.projectId) : EXEC_CHOICE_FOLLOW))
+watch(() => props.projectId, (pid) => { if (pid != null) projectStore.ensureReady(pid) }, { immediate: true })
+/** 这个方案按哪套配置发起(请求键):新方案 = 工作选择;旧兼容方案 = 它自己的 */
+const execOf = (scheme: SchemeV2) => (schemeKeepsOwnConfig(scheme) ? {} : execChoiceToRequest(working.value))
 const defaultSource = computed(() => {
+  // 显式的工作选择:来源如实写「我选的配置」(新方案才套,见 execOf)
+  const id = Number(working.value)
+  if (Number.isInteger(id) && id > 0) {
+    return `我选的配置 · ${execConfigNameOf(id) || `配置 #${id}`}`
+  }
   const name = configs.value.find(c => c.isDefault)?.name
   return name ? '项目默认 · ' + name : '跟随项目默认'
 })
@@ -184,16 +207,24 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
   checks.value[checked] = pool + ' · 预检中…'
   let stage: 'precheck' | 'dispatch' = 'precheck'
   try {
+    // 新版交互契约的标记(改造计划 S05 / S08):快捷运行不选配置 = 跟随(方案固定 > 项目
+    // 默认),开关开着时同样带标记 —— 预检入参经 buildPrecheckItem 自带,直发请求在这里并
+    const exec = execOf(scheme)
     const request: RunRequest = {
       ...schemeToRunRequest(scheme, props.scenarioId),
       ...selectedVersion(scheme),
       ...(credentialSource === 'project' ? { credentialSource: 'project' as const } : {}),
+      ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
+      ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
+      ...contractFields(),
     }
     const [p] = await precheckRun([buildPrecheckItem({
       scenarioId: props.scenarioId, schemeId: scheme.schemeId, scheme,
       opts: {
         schemeId: scheme.schemeId, schemeName: scheme.name,
         serviceBindings: request.serviceBindings, credentialSource,
+        ...(exec.execConfigId != null ? { execConfigId: exec.execConfigId } : {}),
+        ...(exec.execConfigMode ? { execConfigMode: exec.execConfigMode } : {}),
       },
     })])
     const verdict = verdictOf(p, credentialSource)
@@ -203,6 +234,9 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
       return
     }
     if (p?.resourceVersion) request.expectedResourceVersion = p.resourceVersion
+    // 新版交互契约的证据两样(改造计划 S05 / S08):与资源版本同出预检回包、同一条链;
+    // 开关关着 / 回包没有凭据 = 不带(后端 422 点名)
+    Object.assign(request, evidenceFields(p))
     stage = 'dispatch'
     const res = await runScenario(request)
     toast.success(`已发起执行 ${res.runId}`)
@@ -222,6 +256,14 @@ async function doRun(scheme: SchemeV2, credentialSource: CredentialSource = 'per
     }
     if (e instanceof ApiError && e.code === 'scheme_revision_conflict') {
       handOffToRunDialog(scheme, credentialSource, 'stale')
+      return
+    }
+    // 新版交互契约(改造计划 S05 / S08):预检之后输入有变化 —— 后端在副作用之前拒的,
+    // 不说成「执行失败」;转运行弹窗按最新内容重新检查、确认后再发起
+    if (e instanceof ApiError && e.code === 'precheck_input_changed') {
+      checks.value[checked] = pool + ' · 输入已变化'
+      toast.info('预检之后输入有变化(场景 / 方案 / 配置选择 / 凭证池 / 临时调整),没有直接发起 — 已转到运行弹窗,重新检查后再发起')
+      void router.push(composerRunSchemeUrl(props.scenarioId, scheme.schemeId, { credentialSource }))
       return
     }
     toast.error(`执行失败: ${(e as Error).message}`)

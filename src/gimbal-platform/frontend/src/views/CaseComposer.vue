@@ -155,6 +155,7 @@
       :credential-source="runProjectId != null ? debug.conditions.credentialSource : undefined"
       :exec-config-id="debugExec.execConfigId ?? undefined"
       :exec-config-mode="debugExec.execConfigMode ?? undefined"
+      :exec-config-contract="debugExec.execConfigContract ?? undefined"
       :participant-overrides="debug.conditions.overrides"
       @close="debugPreviewOpen = false"
     />
@@ -367,7 +368,7 @@ import RunDialog from '@/components/composer/RunDialog.vue'
 import ComposerDebugBar from '@/components/composer/ComposerDebugBar.vue'
 import EffectivePreviewDialog from '@/components/runs/EffectivePreviewDialog.vue'
 import { useComposerDebug } from '@/composables/useComposerDebug'
-import { execChoiceToRequest } from '@/utils/run-precheck'
+import { EXEC_CHOICE_FOLLOW, execChoiceToRequest } from '@/utils/run-precheck'
 import ConstantPoolPanel from '@/components/composer/ConstantPoolPanel.vue'
 import CopyTargetDialog from '@/components/project/CopyTargetDialog.vue'
 import { provideInsertTarget, useInsertTarget } from '@/composables/useInsertTarget'
@@ -377,6 +378,7 @@ import { seedPoolVarIntoDefinition } from '@/utils/pool-var'
 import { deriveSystem } from '@/utils/service-alias'
 import { loadCatalogServiceNames, loadCatalogSystemByService } from '@/utils/catalog-services'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import { useConstantsStore } from '@/stores/constants'
 import { useScenarioComposerStore } from '@/stores/scenario-composer'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
@@ -598,6 +600,26 @@ const runProjectId = computed<number | null>(() => {
   return authStore.projects.some((p) => p.id === raw && p.kind === 'normal')
     ? raw : null
 })
+/** 新建场景不带 ?projectId 时缺省落创建者的默认私有空间(§4 契约规则;创建门在
+ *  首存端点兜底):工作选择与配置清单按它取 —— 首存后场景的 projectId 就是它 */
+const defaultPrivateId = computed<number | null>(() => {
+  const p = authStore.projects.find((x) => x.kind === 'private' && x.isDefault === true)
+  return p ? p.id : null
+})
+/** 工作选择按场景所属的项目(改造计划 S06)—— 含私有空间与公共项目,不像
+ *  runProjectId 只认普通项目(那一个是为项目凭证池)。先把那个项目的授权请求
+ *  发出去(stores/project 的 ensureReady:不动侧栏的项目视角),授权前读不到 =
+ *  跟随。改造计划 S07 起它也是调试条件取配置清单与参与者组合的项目
+ *  (configProjectId):未保存的场景按 ?projectId= 或默认私有空间取,首存前就能
+ *  按当前配置选人。 */
+const projectStore = useProjectStore()
+const workingProjectId = computed<number | null>(() => {
+  const raw = (scenario.value as { projectId?: number | null } | null)
+    ?.projectId ?? createProjectId.value
+    ?? (isNewScenario.value ? defaultPrivateId.value : null) ?? null
+  return raw != null && Number.isInteger(raw) && raw > 0 ? raw : null
+})
+watch(workingProjectId, (pid) => { if (pid != null) projectStore.ensureReady(pid) }, { immediate: true })
 /** 详情回包的行级能力位(GET /scenarios/:id 与每次保存回包都带;以回包替换
  *  scenario 时同步刷新)。缺位一律只读(授权体系切片 2c 删掉了「项目用户」
  *  的旧投影回落,方案 5.5)。 */
@@ -652,13 +674,19 @@ const readonlyTitle = computed(() => {
 /** 调试条件(第三步第三片 · 画布;台账 §3.154):顶栏下面那一条,跨四步保留。
  *  结论只认已保存的那一份 —— 有未保存的改动时标「保存后更新」,保存成功
  *  (lastSavedAt 变)后重取;换场景时调试期的调整清掉(只属于那一个场景的
- *  编辑期间)。点「运行」时当「仅这次提交」的初值带进运行弹窗 */
+ *  编辑期间)。点「运行」时当「仅这次提交」的初值带进运行弹窗。
+ *  执行配置的初值 = 场景所属项目的工作选择(改造计划 S06):调试条里改选是
+ *  本次编辑期间的临时改选,不写回;「恢复工作选择」回去。 */
 const debug = useComposerDebug({
   scenarioId: () => savedScenarioId.value,
   projectId: () => runProjectId.value,
   participants: () => definition.value.config?.participants ?? [],
   savedStamp: () => lastSavedAt.value?.getTime() ?? null,
   dirty: () => saveState.value !== 'clean',
+  workingChoice: () => (workingProjectId.value == null
+    ? EXEC_CHOICE_FOLLOW : projectStore.workingChoiceOf(workingProjectId.value)),
+  // 配置清单与参与者组合按场景所属项目取(改造计划 S07;未保存的场景也取)
+  configProjectId: () => workingProjectId.value,
 })
 const debugPreviewOpen = ref(false)
 /** 「生效明细」弹层的入参与调试预览同一份:选择器的值 → 请求键 */
@@ -1563,7 +1591,13 @@ async function onRunConfirm(
     lastRunError.value = (e as Error).message
     if (e instanceof ApiError && e.code === 'participant_override_conflict') conflicts.value = conflictRows(e.detail)
     lastRunErrorCode.value = e instanceof ApiError ? String(e.code) : null
-    showError('运行', undefined, (e as Error).message)
+    if (e instanceof ApiError && e.code === 'precheck_input_changed') {
+      // 新版交互契约(改造计划 S05 / S08):后端在副作用之前拒的 —— 弹窗里按最新内容
+      // 重检并单说一句(面板的结论条),不说成「运行失败」
+      toast.info('预检之后输入有变化,没有发起 — 已按最新内容重新检查,通过后再确认一次')
+    } else {
+      showError('运行', undefined, (e as Error).message)
+    }
     runDispatching.value = false
   }
 }

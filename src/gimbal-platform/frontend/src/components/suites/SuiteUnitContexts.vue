@@ -102,6 +102,7 @@
       :project-id="projectId"
       :current="target ? currentOf(target.row) : null"
       :env-names="envNames"
+      :exec-choice="target && target.unit.execConfigId != null ? { execConfigId: target.unit.execConfigId } : undefined"
       @update:open="onDrawerOpen"
       @apply="onApply"
       @restore="onRestore"
@@ -148,10 +149,17 @@ const groups = computed(() =>
     .map((role) => ({ role, label: ROLE_LABELS[role], units: props.units.filter((u) => u.role === role) }))
     .filter((g) => g.units.length))
 
-/** 这一格现在的身份 */
+/** 这一格现在的身份 + 实际取到的账户(抽屉的差异块按它说账户 / 环境变没变) */
 function currentOf(row: SuiteUnitParticipant) {
-  return { identity: row.identity, source: row.source, originalIdentity: row.originalIdentity }
+  return {
+    identity: row.identity, source: row.source, originalIdentity: row.originalIdentity,
+    account: row.account && row.account.envId != null
+      ? { username: row.account.username, envId: row.account.envId } : null,
+  }
 }
+// 抽屉的候选按这一单元生效的配置行认圈定(改造计划 S09):校验面已经解析出
+// 这一单元用的是哪一行(方案固定 / 项目默认 / 显式),原样带给候选读面 ——
+// 同一行、同一个圈定;没有配置行就不带
 function targetOf(row: SuiteUnitParticipant): ParticipantTarget {
   return { key: row.key, display: row.display, service: row.service, label: row.label, steps: row.steps }
 }

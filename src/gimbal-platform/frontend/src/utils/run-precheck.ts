@@ -32,6 +32,16 @@ export type ExecChoice = string
 export const EXEC_CHOICE_FOLLOW: ExecChoice = ''
 export const EXEC_CHOICE_PROJECT_DEFAULT: ExecChoice = 'project_default'
 
+/** 这个方案是否保持它自己的条件(收敛稿 §3 第 3 条):旧兼容方案(读面
+ *  compatKind = compat —— 带固定配置 / 组合 / 服务绑定)进入时默认保持原条件,
+ *  当前用户的工作选择不得未经确认包装成请求里的显式选择;新方案才按工作选择来。
+ *  读面没有这个键(旧后端)= 按 new 看。界面一侧(展示差异、确认)在 S11。 */
+export function schemeKeepsOwnConfig(
+  scheme: Pick<SchemeV2, 'compatKind'> | null | undefined,
+): boolean {
+  return scheme?.compatKind === 'compat'
+}
+
 /** 选择器的值 → 请求键(RunRequest / PrecheckItem / 预览请求 / 取数参数同名)。
  *  两个选择键互斥(同发后端 422),'' 两个都不带。认不出的值按「跟随」处理,
  *  不发坏请求。改造计划 S05 起这是四个请求面**唯一**的转换函数:新版交互
@@ -48,6 +58,31 @@ export function execChoiceToRequest(
     keys = Number.isInteger(id) && id > 0 ? { execConfigId: id } : {}
   } else keys = {}
   return { ...keys, ...contractFields() }
+}
+
+/** 切换执行配置前的试算入参(改造计划 S09 评审项;收敛稿 §2.3):现有的预检入参只换
+ *  配置的两个键,其余(调整、绑定、凭证来源、版本对)原样 —— 试算与切换后的正式预检
+ *  才是同一个方案、同一份输入。跟随 / 认不出的值 = 两个键都不带(execChoiceToRequest
+ *  同一条规则);入参不动。 */
+export function withExecChoice(item: PrecheckItem, next: ExecChoice): PrecheckItem {
+  const rest: PrecheckItem = { ...item }
+  delete rest.execConfigId
+  delete rest.execConfigMode
+  return { ...rest, ...execChoiceToRequest(next) }
+}
+
+/** 选择器的值写成一句(切换前的确认文案用;改造计划 S09 评审项):跟随 / 跟随项目
+ *  默认 / 清单里的名字(查不到按 id 点名;认不出的值按跟随说,与 execChoiceToRequest
+ *  同一条规则) */
+export function execChoiceName(
+  choice: ExecChoice, rows: ReadonlyArray<{ id: number; name: string }> = [],
+): string {
+  if (choice === EXEC_CHOICE_PROJECT_DEFAULT) return '跟随项目默认'
+  const id = Number(choice)
+  if (choice === EXEC_CHOICE_FOLLOW || !Number.isInteger(id) || id <= 0) {
+    return '跟随(方案固定了用它的,否则项目默认)'
+  }
+  return rows.find((c) => c.id === id)?.name ?? `配置 #${choice}`
 }
 
 /** 方案的内容指纹。不只比 revision:不能假设每条写路径都推进它(修复
@@ -169,6 +204,31 @@ export function matrixState(
 }
 
 export type ExecConfigSource = NonNullable<PrecheckResult['execConfigSource']>
+
+/** 项目工作选择的两份清单(个人面 + 场景所属项目;与选择器的两组同名)。 */
+export interface WorkingChoiceRows {
+  personal?: ExecConfigRow[]
+  project?: ExecConfigRow[]
+}
+
+/** 工作选择的文字(改造计划 S06;收敛稿 §2.2):跟随 =「跟随项目默认 · 项目
+ *  默认配置的名字」,项目没有默认配置时如实说;显式 =「我选的配置 · 配置的
+ *  名字」,两份清单里都找不到按 id 点名(已删 / 无权查看,选择器里同样留
+ *  「不在清单里」的占位)。认不出的值按跟随说 —— 与 execChoiceToRequest 同一个
+ *  口径(跟随只看**项目**默认配置:我的配置有默认也不算,后端不按个人默认解析)。 */
+export function workingChoiceLabel(choice: ExecChoice, rows: WorkingChoiceRows = {}): string {
+  const personal = rows.personal ?? []
+  const project = rows.project ?? []
+  const id = Number(choice)
+  const follow = (): string => {
+    const d = project.find((c) => c.isDefault)
+    return d ? `跟随项目默认 · ${d.name}` : '跟随项目默认(项目没有默认配置)'
+  }
+  if (choice === EXEC_CHOICE_FOLLOW || choice === EXEC_CHOICE_PROJECT_DEFAULT) return follow()
+  if (!Number.isInteger(id) || id <= 0) return follow()
+  const hit = personal.find((c) => c.id === id) ?? project.find((c) => c.id === id)
+  return hit ? `我选的配置 · ${hit.name}` : `我选的配置 · 配置 #${id}(不在清单里,可能已删除或无权查看)`
+}
 
 /** 「这次生效的是哪份配置、由谁定」的文字(预检结果、生效预览同形):
  *  方案固定 · X / 我的配置 · X / 项目配置 · X / 跟随项目默认 · X;

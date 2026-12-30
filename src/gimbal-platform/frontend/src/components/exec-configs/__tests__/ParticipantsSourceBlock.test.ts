@@ -55,7 +55,7 @@ function mountBlock(props: Props = {}, overrides: Array<{ key: string; target: s
     slots: { direct: '<div data-testid="direct-slot">直接配置的行</div>' },
     global: {
       stubs: {
-        RouterLink: { props: ['to'], template: '<a :data-path="to.path"><slot /></a>' },
+        RouterLink: { props: ['to'], template: '<a :data-path="to.path" :data-query="JSON.stringify(to.query ?? null)"><slot /></a>' },
       },
     },
   })
@@ -99,7 +99,9 @@ describe('参与者映射来源 —— 写面', () => {
     expect(r.findAll('[data-testid="ec-ref-combo"] option').map((o) => o.text()))
       .toEqual(['— 选择参与者组合 —', '标准组 · r6'])
     expect(r.find('[data-testid="ec-ref-detach"]').exists()).toBe(true)
-    expect(tid(r, 'ec-ref-open-combos').attributes('data-path')).toBe('/projects/7/account-combos')
+    // 「编辑共享组合 ↗」去执行配置中心的「账户组合」页签(改造计划 S06:账户组合并入)
+    expect(tid(r, 'ec-ref-open-combos').attributes('data-path')).toBe('/projects/7/exec-configs')
+    expect(tid(r, 'ec-ref-open-combos').attributes('data-query')).toBe('{"tab":"combos"}')
   })
 
   it('新条目选组合(没有可比的映射)→ 直接报切换,不带覆盖', async () => {

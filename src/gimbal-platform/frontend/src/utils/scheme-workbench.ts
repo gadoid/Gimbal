@@ -36,7 +36,9 @@ export function schemeWriteBody(s: SchemeV2): SchemeWriteBody {
   const {
     schemeId: _schemeId, isDefault: _isDefault, schemeUid: _schemeUid,
     repairStatus: _repairStatus, repairReason: _repairReason,
-    revision: _revision, ...rest
+    revision: _revision,
+    compatKind: _compatKind, compatReasons: _compatReasons,
+    ...rest
   } = s
   return rest
 }

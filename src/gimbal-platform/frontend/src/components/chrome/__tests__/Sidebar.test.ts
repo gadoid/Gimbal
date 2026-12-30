@@ -154,11 +154,13 @@ describe('Sidebar — 项目/全局两分组', () => {
     expect(hrefs).toEqual(expect.arrayContaining([
       '/projects/18/scenarios',
       '/projects/18/suites',
-      '/projects/18/account-combos',
       '/projects/18/exec-configs',
       '/projects/18/integrations',
       '/projects/18/settings',
     ]))
+    // 账户组合并入执行配置中心(改造计划 S06):不再单列入口,中心那一条按页面稿 §2 改称
+    expect(hrefs).not.toContain('/projects/18/account-combos')
+    expect(wrapper.find('a[href="/projects/18/exec-configs"]').text()).toContain('执行配置中心')
     expect(hrefs).not.toContain('/projects')
     expect(hrefs).not.toContain('/projects/18/access')
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '分析', '全局'])
@@ -343,10 +345,10 @@ describe('Sidebar — 项目/全局两分组', () => {
     })
     const hrefs = wrapper.findAll('a.nav-item').map((link) => link.attributes('href'))
     expect(hrefs).not.toContain('/projects/18/scenarios')
-    // 在途:项目组出骨架(组标签 + 八模块行;+overview −监控指标 与旧几何同高),全局组紧随其后
+    // 在途:项目组出骨架(组标签 + 七模块行;+overview −监控指标 与旧几何同高),全局组紧随其后
     const skeleton = wrapper.get('[data-testid="sb-project-skeleton"]')
     expect(skeleton.text()).toBe('项目')
-    expect(skeleton.element.children.length).toBe(9)
+    expect(skeleton.element.children.length).toBe(8)
     expect(wrapper.findAll('.group-label').map((label) => label.text())).toEqual(['项目', '分析', '全局'])
     // 身份区同门:新项目 context 未就绪 → 占位态(不含上一个项目的任何信息)
     const block = wrapper.get('[data-testid="sb-project-block"]')

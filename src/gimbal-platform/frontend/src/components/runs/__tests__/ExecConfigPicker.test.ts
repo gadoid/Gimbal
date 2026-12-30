@@ -8,7 +8,9 @@
  * - 选中的行不在清单里 → 留一个不可选的占位,值不被静默改写(否则「选着
  *   一个取不到的配置」会变成「跟随」,发起用的就不是用户选的那一套);
  * - 选了「跟随项目默认」之后换到没固定的方案:这一项还在(此时与「跟随」
- *   同义),下拉不显示空白。
+ *   同义),下拉不显示空白;
+ * - 宿主不接这次改选(切换执行配置前有确认,取消 = 保持原值;改造计划 S09 评审项):
+ *   发过 update:modelValue 之后下拉的显示拨回宿主的值,宿主晚一点接了再跟过去。
  */
 import { describe, it, expect } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -124,6 +126,38 @@ describe('ExecConfigPicker · 选值', () => {
     expect(ph?.attributes('disabled')).toBeDefined()
     expect(w.get('select').element.value).toBe('9')
     expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+})
+
+describe('ExecConfigPicker · 宿主不接这次改选(切换前的确认被取消;改造计划 S09 评审项)', () => {
+  it('只发不收:发过 update:modelValue 之后显示拨回宿主的值;宿主晚一点接了 → 显示跟过去', async () => {
+    const taken: string[] = []
+    const w = mount(ExecConfigPicker, {
+      props: {
+        modelValue: '', personal: PERSONAL, project: PROJECT,
+        // 宿主先不接(试算 / 确认中),只记下发了什么
+        'onUpdate:modelValue': (e: string) => { taken.push(e) },
+      },
+    })
+    await w.get('select').setValue('6')
+    expect(taken).toEqual(['6'])
+    expect(w.get('select').element.value).toBe('')
+    expect(w.emitted('update:modelValue')).toEqual([['6']])       // 只发一次,不因拨回再发
+    await w.setProps({ modelValue: '6' })
+    expect(w.get('select').element.value).toBe('6')
+  })
+
+  it('宿主的值不是「跟随」:拨回的是宿主的那个值', async () => {
+    const taken: string[] = []
+    const w = mount(ExecConfigPicker, {
+      props: {
+        modelValue: '6', personal: PERSONAL, project: PROJECT,
+        'onUpdate:modelValue': (e: string) => { taken.push(e) },
+      },
+    })
+    await w.get('select').setValue('2')
+    expect(taken).toEqual(['2'])
+    expect(w.get('select').element.value).toBe('6')
   })
 })
 

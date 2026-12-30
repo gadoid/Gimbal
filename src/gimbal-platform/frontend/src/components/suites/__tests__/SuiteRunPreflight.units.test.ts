@@ -274,9 +274,10 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
   it('缺口就地补齐:按新的一份重新校验,行上标「本次临时」,发起带同一份', async () => {
     const w = await mountDlg()
     await fillChecker()
-    // 候选按这一单元的场景取
+    // 候选按这一单元的场景取;改造计划 S09 起带这一单元生效的配置行(后端据此认圈定)
     expect(candidatesMock).toHaveBeenLastCalledWith({
       scenarioId: 'sc-a', key: 'checker', service: 'b0-svc', credentialSource: 'personal',
+      execConfigId: 5,
     })
     // 重新校验:请求体带这一单元的调整
     expect(suitesApi.validateSuite).toHaveBeenLastCalledWith(7, undefined, OVER_CHECKER)
@@ -299,8 +300,13 @@ describe('SuiteRunPreflight · 逐单元的临时调整', () => {
     expect(text('[data-testid="pad-title"]')).toBe('临时调整参与者')
     expect(candidatesMock).toHaveBeenLastCalledWith({
       scenarioId: 'sc-a', key: 'maker', service: 'b0-svc', credentialSource: 'personal',
+      execConfigId: 5,
     })
+    expect(text('[data-testid="pad-current"]')).toContain('t24-a')
     await click('pad-pick-t24-b')
+    // 差异块的「现在」一侧带这一格实际取到的账户 maker01 与环境(宿主把账户
+    // 传进了现状;条目名 t24-a 本来就在现状里,要看的是账户名)
+    expect(text('[data-testid="pad-diff-line"]')).toContain('t24-a(maker01 · 上海)')
     await click('pad-apply')
     const maker = text('[data-testid="suite-unit-row-a-p-maker-b0-svc"]')
     expect(maker).toContain('本次临时')

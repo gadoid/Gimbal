@@ -782,3 +782,82 @@ describe('CaseComposerConfig — 参与者(config.participants;映射来源第�
     w.unmount()
   })
 })
+
+describe('CaseComposerConfig — 「执行资源」(改造计划 S08;收敛稿 §2.2 第 4 条;台账 §3.199)', () => {
+  /** 生产用法镜像:父持 config;步骤键 / 每步身份引用透传;凭证卡打桩(这里只看它在不在高级区) */
+  function mountExec(initial: ConfigView, stepKeys: string[] = [], stepAuthRefs: string[][] = []) {
+    const config = ref<ConfigView>(initial)
+    const Parent = defineComponent({
+      setup() {
+        return () => h(CaseComposerConfig, {
+          modelValue: config.value,
+          scenarioId: 'sc-cfg-test',
+          stepServiceKeys: stepKeys,
+          stepAuthRefs,
+          'onUpdate:modelValue': (v: ConfigView) => { config.value = v },
+        })
+      },
+    })
+    return mount(Parent, { global: { plugins: [activePinia], stubs: { UsersCard: true } } })
+  }
+  const cardOf = (w: ReturnType<typeof mountExec>, sel: string) =>
+    w.get(sel).element.closest('.c-card')
+
+  it('一张卡「执行资源」:需求表与参与者在同一张卡里;卡头说清实际身份 / 账户 / 环境由执行配置决定', async () => {
+    const w = mountExec(makeConfig(), ['fin-service'])
+    await flush()
+    const card = cardOf(w, '[data-testid="cfg-requirements"]')
+    expect(card).not.toBeNull()
+    expect(card).toBe(cardOf(w, '[data-testid="cfg-participants"]'))
+    const head = (card as HTMLElement).querySelector('.c-card-head')?.textContent ?? ''
+    expect(head).toContain('执行资源')
+    expect(head).toContain('执行配置')
+    expect(w.text()).not.toContain('服务与参与者')
+    w.unmount()
+  })
+
+  it('高级区默认收起:手动服务范围(选入实例 / 创建实例 / 存量内嵌地址)与旧直引(凭证与调用身份卡)都在里面,写明「范围标签不决定实际环境」', async () => {
+    const w = mountExec(makeConfig(), ['fin-service'])
+    await flush()
+    const adv = w.get('[data-testid="cfg-exec-advanced"]')
+    expect(adv.element.tagName).toBe('DETAILS')
+    expect(adv.attributes('open')).toBeUndefined()
+    expect(adv.get('summary').text()).toContain('高级')
+    expect(adv.text()).toContain('范围标签不决定实际环境')
+    expect(adv.find('[data-testid="cfg-svc-add"]').exists()).toBe(true)
+    expect(adv.findComponent(UsersCard).exists()).toBe(true)
+    // 需求表与参与者区是主路径,不在高级区里
+    expect(adv.find('[data-testid="cfg-requirements"]').exists()).toBe(false)
+    expect(adv.find('[data-testid="cfg-participants"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('有存量内嵌地址声明(保存会被拒)/ 执行标签混拼(派发会 409)时高级区默认展开 —— 要处理的事不藏在收起的面里', async () => {
+    const legacy = makeConfig()
+    legacy.services = { 'old-svc': 'https://old' }
+    const w = mountExec(legacy)
+    await flush()
+    expect(w.get('[data-testid="cfg-exec-advanced"]').attributes('open')).toBeDefined()
+    expect(w.get('[data-testid="cfg-svc-migrate"]').text()).toContain('全部清除')
+    w.unmount()
+    vi.mocked(getServiceResolution).mockResolvedValue({
+      environment: null, envMixed: ['测试', 'uat'], services: [],
+    } as any)
+    const mixed = mountExec(makeConfig())
+    await flush()
+    expect(mixed.get('[data-testid="cfg-exec-advanced"]').attributes('open')).toBeDefined()
+    expect(mixed.get('[data-testid="cfg-svc-env-mixed"]').text()).toContain('混拼')
+    mixed.unmount()
+  })
+
+  it('仍被步骤引用的依赖不可直接删:范围行的 × 禁用并说明;只有手动加的可移', async () => {
+    const initial = makeConfig()
+    initial.service_scope = [{ service: 'extra-svc', envId: 3 }]
+    const w = mountExec(initial, ['fin-service-uat', 'fin-service'])
+    await flush()
+    const required = w.get('[data-testid="cfg-svc-rm-fin-service:g-fin"]')
+    expect(required.attributes('disabled')).toBeDefined()
+    expect(required.attributes('title')).toContain('步骤仍在引用')
+    w.unmount()
+  })
+})

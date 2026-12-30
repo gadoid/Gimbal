@@ -2,7 +2,8 @@
  * ComposerDebugBar —— 编排页顶部的调试条件(第三步第三片 · 画布;页面稿 P07;
  * 台账 §3.154)。用真的 useComposerDebug(接口 mock):条件 → 结论 → 呈现的整条线。
  * 核对:
- * - 未保存不出选择器;已保存出摘要(配置由谁定 · 环境 · 池 · 系统数);
+ * - 未保存只出选择器(改造计划 S07:首存前先定按哪套配置给「执行人」列候选),不出结论;
+ *   已保存出摘要(配置由谁定 · 环境 · 池 · 系统数);
  * - 选执行配置 / 凭证来源 → 预览与预检按新条件重取;
  * - 有未保存的改动标「保存后更新」;读失败报错 + 重试;调整不再适用给「恢复全部」;
  * - 「检查 N」逐行列出,参与者缺口可就地补齐 —— 抽屉是共用件,默认键写「调试期间使用」;
@@ -16,7 +17,10 @@ import { defineComponent, h, reactive } from 'vue'
 import ComposerDebugBar from '@/components/composer/ComposerDebugBar.vue'
 import { useComposerDebug } from '@/composables/useComposerDebug'
 import type { EffectiveConfigPreview } from '@/api/runs'
-import type { PrecheckResult } from '@/api/scenario-composer'
+import type { PrecheckItem, PrecheckResult } from '@/api/scenario-composer'
+
+const confirmMock = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true))
+vi.mock('@/utils/confirmAction', () => ({ confirmAction: confirmMock, promptAction: vi.fn() }))
 
 vi.mock('@/api/execConfigs', () => ({
   listExecConfigs: vi.fn(), listProjectExecConfigs: vi.fn(),
@@ -24,6 +28,7 @@ vi.mock('@/api/execConfigs', () => ({
   getExecConfig: vi.fn(), createExecConfig: vi.fn(),
 }))
 vi.mock('@/api/environments', () => ({ listEnvironments: vi.fn() }))
+vi.mock('@/api/accountCombos', () => ({ listAccountCombos: vi.fn().mockResolvedValue([]) }))
 vi.mock('@/api/scenario-composer', () => ({ listRunSchemes: vi.fn(), precheckRun: vi.fn() }))
 const candidatesMock = vi.hoisted(() => vi.fn())
 vi.mock('@/api/runs', async (importOriginal) => {
@@ -77,9 +82,11 @@ function mkState() {
   return reactive({
     sid: 'sc-1' as string | null, pid: 7 as number | null, stamp: 1, dirty: false,
     participants: [{ key: 'maker', display: '制单人', services: { [SVC]: LABEL } }],
+    /** 项目工作选择(改造计划 S06):宿主从 stores/project 读;缺省跟随 */
+    working: '' as string,
   })
 }
-async function mountBar(init: { sid?: string | null; pid?: number | null } = {}): Promise<Harness> {
+async function mountBar(init: { sid?: string | null; pid?: number | null; working?: string } = {}): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div/>' } }],
@@ -97,6 +104,7 @@ async function mountBar(init: { sid?: string | null; pid?: number | null } = {})
         scenarioId: () => state.sid, projectId: () => state.pid,
         participants: () => state.participants,
         savedStamp: () => state.stamp, dirty: () => state.dirty,
+        workingChoice: () => state.working,
       })
       return () => h(ComposerDebugBar, {
         debug, scenarioId: state.sid, scenarioName: '下单', projectId: state.pid,
@@ -136,12 +144,20 @@ beforeEach(() => {
 })
 
 describe('ComposerDebugBar · 前提与摘要', () => {
-  it('未保存:只说「保存场景后才能检查」,不出选择器、不发请求', async () => {
+  it('未保存(改造计划 S07):出选择器(首存前先定按哪套配置给「执行人」列候选),不出凭证来源 / 检查 / 生效明细,不发预览与预检', async () => {
     const { w } = await mountBar({ sid: null })
     await wait()
     expect(w.find('[data-testid="debug-bar-unsaved"]').text()).toContain('保存场景后')
-    expect(w.find('[data-testid="debug-exec-config"]').exists()).toBe(false)
+    expect(w.find('[data-testid="debug-bar-unsaved"]').text()).toContain('执行人')
+    expect(w.find('[data-testid="debug-exec-config"]').exists()).toBe(true)
+    expect(w.find('[data-testid="debug-exec-config"]').text()).toContain('SIT 标准')
+    expect(w.find('[data-testid="debug-credential-source"]').exists()).toBe(false)
+    expect(w.find('[data-testid="debug-check"]').exists()).toBe(false)
+    expect(w.find('[data-testid="debug-preview"]').exists()).toBe(false)
+    expect(listExecConfigs).toHaveBeenCalledTimes(1)
+    expect(listRunSchemes).not.toHaveBeenCalled()
     expect(previewEffectiveConfig).not.toHaveBeenCalled()
+    expect(precheckRun).not.toHaveBeenCalled()
     w.unmount()
   })
 
@@ -355,6 +371,116 @@ describe('ComposerDebugBar · 读失败与不再适用', () => {
     expect(w.find('[data-testid="debug-error"]').text()).toContain('已不存在')
     await w.find('[data-testid="debug-error-restore"]').trigger('click')
     expect(debug.conditions.overrides).toEqual([])
+    w.unmount()
+  })
+})
+
+describe('ComposerDebugBar — 执行配置的初值是项目工作选择(改造计划 S06;台账 §3.197)', () => {
+  // 切换工作选择只在项目页顶栏;这里的改选是本次编辑期间的临时改选,不写回,改选过
+  // 给「恢复工作选择」。选项:项目配置 9(SIT 标准,项目默认)/ 我的配置 3(我的回归)。
+  const pickerValue = (w: VueWrapper) =>
+    (w.find('[data-testid="debug-exec-config"]').element as HTMLSelectElement).value
+
+  it('初值 = 工作选择;没改选不出「恢复工作选择」', async () => {
+    const { w, debug, state } = await mountBar({ working: '9' })
+    expect(pickerValue(w)).toBe('9')
+    expect(debug.conditions.execChoice).toBe('9')
+    expect(w.find('[data-testid="debug-exec-restore"]').exists()).toBe(false)
+    expect(state.working, '宿主给的工作选择没被这里改').toBe('9')
+    w.unmount()
+  })
+
+  it('改选 → 走 composable 的 setExecChoice(记成临时改选)、出「恢复工作选择」;点它回到工作选择', async () => {
+    const { w, debug, state } = await mountBar({ working: '9' })
+    await w.find('[data-testid="debug-exec-config"]').setValue('3')
+    expect(debug.conditions.execChoice).toBe('3')
+    expect(debug.execOverridden.value).toBe(true)
+    expect(state.working, '不写回工作选择').toBe('9')
+    const restore = w.find('[data-testid="debug-exec-restore"]')
+    expect(restore.exists()).toBe(true)
+    expect(restore.text()).toBe('恢复工作选择')
+    await restore.trigger('click')
+    expect(debug.conditions.execChoice).toBe('9')
+    expect(debug.execOverridden.value).toBe(false)
+    expect(w.find('[data-testid="debug-exec-restore"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('改选成与工作选择相同的值不算改选,恢复键不出;工作选择在别处变了而这里没改过 → 跟着走', async () => {
+    const { w, debug, state } = await mountBar({ working: '9' })
+    await w.find('[data-testid="debug-exec-config"]').setValue('9')
+    expect(debug.execOverridden.value).toBe(false)
+    expect(w.find('[data-testid="debug-exec-restore"]').exists()).toBe(false)
+    state.working = '3'
+    await flushPromises()
+    expect(pickerValue(w)).toBe('3')
+    state.working = '9'
+    await flushPromises()
+    expect(pickerValue(w)).toBe('9')
+    w.unmount()
+  })
+})
+
+describe('ComposerDebugBar — 切换执行配置前先看哪些调整会失效(改造计划 S09 评审项;收敛稿 §2.3;台账 §3.201)', () => {
+  // 收敛稿:先展示将失效的调整,确认切换后清理并复检,取消保持原值。试算 = 调试条件的
+  // 预检入参只换配置的两个键。选项:项目配置 9(SIT 标准)/ 我的配置 3(我的回归)
+  const pickerValue = (w: VueWrapper) =>
+    (w.find('[data-testid="debug-exec-config"]').element as HTMLSelectElement).value
+  const TEMP = { key: 'maker', service: SVC, identity: 'qa-temp' }
+  /** 试算(入参里带着那一格调整)= 新配置圈外有 qa-temp;正式的预检照旧通过 */
+  function circledOutOnProbe() {
+    vi.mocked(precheckRun).mockImplementation(async ([item]) => ([
+      item.participantOverrides?.length ? { ...PASS, notCircled: ['qa-temp'] } as unknown as PrecheckResult : PASS,
+    ]))
+  }
+
+  it('有调试调整、新配置圈外有其中的条目:先问(写配置名与那一项);确认 → 改选、只清掉失效的那项', async () => {
+    const { w, debug } = await mountBar({ working: '9' })
+    await wait()
+    debug.setOverride('maker', SVC, 'qa-temp')
+    await wait()
+    vi.mocked(precheckRun).mockClear()
+    circledOutOnProbe()
+    confirmMock.mockClear()
+    await w.find('[data-testid="debug-exec-config"]').setValue('3')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    const [message, title] = confirmMock.mock.calls[0]
+    expect(message).toContain('我的回归')
+    expect(message).toContain(`maker × ${SVC} → qa-temp`)
+    expect(title).toBe('切换执行配置')
+    // 试算入参:新配置 + 现有的调整
+    const probe = vi.mocked(precheckRun).mock.calls[0][0][0] as PrecheckItem
+    expect(probe).toMatchObject({ execConfigId: 3, participantOverrides: [TEMP] })
+    expect(pickerValue(w)).toBe('3')
+    expect(debug.conditions.execChoice).toBe('3')
+    expect(debug.conditions.overrides).toEqual([])
+    w.unmount()
+  })
+
+  it('取消:保持原来的配置与调整;没有调试调整:直接切,不问', async () => {
+    const { w, debug } = await mountBar({ working: '9' })
+    await wait()
+    debug.setOverride('maker', SVC, 'qa-temp')
+    await wait()
+    circledOutOnProbe()
+    confirmMock.mockClear()
+    confirmMock.mockResolvedValueOnce(false)
+    await w.find('[data-testid="debug-exec-config"]').setValue('3')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(pickerValue(w)).toBe('9')
+    expect(debug.conditions.overrides).toEqual([TEMP])
+
+    // 撤掉调整之后:直接切
+    debug.restoreOverride('maker', SVC)
+    await wait()
+    confirmMock.mockClear()
+    vi.mocked(precheckRun).mockClear()
+    await w.find('[data-testid="debug-exec-config"]').setValue('3')
+    await flushPromises()
+    expect(pickerValue(w)).toBe('3')
+    expect(confirmMock).not.toHaveBeenCalled()
     w.unmount()
   })
 })

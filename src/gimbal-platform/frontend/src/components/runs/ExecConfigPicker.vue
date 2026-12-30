@@ -18,6 +18,7 @@
     :data-testid="testid"
     :disabled="disabled"
     v-model="model"
+    @change="resyncLater"
   >
     <option value="">{{ followText }}</option>
     <!-- 「跟随项目默认」项:方案固定了才有意义(压过固定)。选了它之后换到
@@ -46,7 +47,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 import type { ExecConfigRow } from '@/api/execConfigs'
 import { EXEC_CHOICE_PROJECT_DEFAULT, type ExecChoice } from '@/utils/run-precheck'
 
@@ -73,6 +74,15 @@ const props = withDefaults(defineProps<{
 })
 
 const model = defineModel<ExecChoice>({ required: true })
+
+/** 宿主可能不接这次改选(切换执行配置前有确认,取消 = 保持原值;改造计划 S09 评审项):
+ *  useModel 在宿主给了 modelValue 时只发 update、不改本地值,而原生 select 已经显示成
+ *  新选的那一项 —— 下一拍把显示拨回宿主的值。宿主接了(哪怕晚一点,过了试算与确认)
+ *  会照常渲染成新值 */
+function resyncLater(e: Event): void {
+  const el = e.target as HTMLSelectElement
+  void nextTick(() => { if (el.value !== model.value) el.value = model.value })
+}
 
 const followText = computed(() =>
   props.pinned ? `跟随方案固定 · ${props.pinned.name}` : props.followLabel)

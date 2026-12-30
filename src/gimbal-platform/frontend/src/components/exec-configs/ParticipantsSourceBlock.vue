@@ -265,8 +265,11 @@ const emit = defineEmits<{
 /** 个人变体禁用那一档的说明 —— 后端 422 exec_config_reference_scope 的原话 */
 const PERSONAL_NOTE = '个人配置不能引用参与者组合(组合归属于项目);要共用一份参与者映射,请在项目执行配置里引用'
 
+/** 「编辑共享组合 ↗」的去处:执行配置中心的「账户组合」页签(改造计划 S06 并入;
+ *  旧模块路径守卫会改写,站内链接直接给新路径) */
 const combosTo = computed(() => ({
-  path: `/projects/${props.projectId}/account-combos`,
+  path: `/projects/${props.projectId}/exec-configs`,
+  query: { tab: 'combos' },
 }))
 
 // ── 派生:继承 / 覆盖 / 可用性 ─────────────────────────────────────

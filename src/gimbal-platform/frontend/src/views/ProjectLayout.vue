@@ -35,11 +35,22 @@
      (读不到 = 渲染不到,旧内容即刻让位),入场 150ms 淡入 —— 切项目、
      切模块都是「原位换内容」,页面高度与滚动条状态不抖。
      ⑦ **列表型模块固定骨架** —— registry 标 frame 的模块(场景库 /
-        场景集 / 账户组合 / 集成任务 / 成员与令牌),根挂 .list-frame:
+        场景集 / 集成任务 / 成员与令牌),根挂 .list-frame:
         模块的工具条固定在上、分页条固定在下、列表体吃剩余视口高并在
-        内部滚动;概览 / 执行配置 / 设置 不受影响。 -->
+        内部滚动;概览 / 执行配置中心 / 设置 不受影响 —— 例外是执行配置
+        中心的「账户组合」页签(改造计划 S06 并入):它激活时同样挂
+        .list-frame,组合列表与独立成模块时同形。
+     ⑧ **工作选择栏(改造计划 S06)** —— context 就绪且项目可执行时,页顶
+        先渲染 ProjectWorkingBar:这个用户在这个项目里「按哪套执行配置做
+        交互式的事」,切换只在这里(读写 stores/project 的工作选择);项目外
+        的编排页 / 方案工作台 / 执行器读它当初值。随项目 :key 重挂。 -->
 <template>
   <section class="slib p-layout" :class="{ 'list-frame': framed }">
+    <ProjectWorkingBar
+      v-if="ready && context && executionEntryEnabled(context.capabilities, context.status)"
+      :key="`working-${context.id}`"
+      :context="context"
+    />
     <Transition name="prj-swap" mode="out-in">
       <!-- ① 授权请求在途:不渲染任何缓存内容(同形骨架占位) -->
       <div v-if="!ready && !failed" key="loading" class="prj-loading" data-testid="prj-loading" aria-busy="true">
@@ -108,13 +119,15 @@
 import { computed, onBeforeUnmount, onMounted, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  PROJECT_MODULES, firstVisibleModule, isModuleKey, modulePath, moduleVisible,
+  PROJECT_MODULES, accountComboTabVisible, executionEntryEnabled, firstVisibleModule,
+  isModuleKey, modulePath, moduleVisible,
   type ProjectModuleKey,
 } from '@/router/projectModules'
 import { useProjectStore } from '@/stores/project'
 import { useScenarioDraftStore } from '@/stores/scenario-draft'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import ForbiddenState from '@/components/chrome/ForbiddenState.vue'
+import ProjectWorkingBar from '@/components/project/ProjectWorkingBar.vue'
 import { containerCapabilityLabel } from '@/utils/capabilityText'
 import { PROJECT_KIND_LABEL } from '@/utils/projectKind'
 import type { ProjectKind } from '@/utils/rowActions'
@@ -122,18 +135,17 @@ import type { ProjectKind } from '@/utils/rowActions'
 import OverviewModule from '@/components/project/modules/OverviewModule.vue'
 import ScenariosModule from '@/components/project/modules/ScenariosModule.vue'
 import SuitesModule from '@/components/project/modules/SuitesModule.vue'
-import AccountCombosModule from '@/components/project/modules/AccountCombosModule.vue'
 import ExecConfigsModule from '@/components/project/modules/ExecConfigsModule.vue'
 import IntegrationsModule from '@/components/project/modules/IntegrationsModule.vue'
 import SettingsModule from '@/components/project/modules/SettingsModule.vue'
 import AccessModule from '@/components/project/modules/AccessModule.vue'
 
-/** 模块 key → 组件(八模块注册表的渲染侧;表数据本身在 projectModules)。 */
+/** 模块 key → 组件(七模块注册表的渲染侧;表数据本身在 projectModules。
+ *  账户组合自改造计划 S06 起是执行配置中心的页签,组件由 ExecConfigsModule 渲染)。 */
 const MODULE_COMPONENTS: Record<ProjectModuleKey, Component> = {
   overview: OverviewModule,
   scenarios: ScenariosModule,
   suites: SuitesModule,
-  'account-combos': AccountCombosModule,
   'exec-configs': ExecConfigsModule,
   integrations: IntegrationsModule,
   settings: SettingsModule,
@@ -240,11 +252,16 @@ const firstVisibleLabel = computed(() => (
 
 /** 列表型模块(registry 的 frame 标记):根挂 .list-frame,模块内部用
  *  .list-frame__fill / ListBody / .list-frame__foot 分头 / 体 / 尾
- *  (scenario-lib.css「列表页骨架」);其余模块保持整页滚动。 */
+ *  (scenario-lib.css「列表页骨架」);其余模块保持整页滚动。例外(改造计划
+ *  S06):执行配置中心的「账户组合」页签激活且在该项目可见时同样挂 ——
+ *  URL 的 tab 指向它而项目没有账户组合能力时,模块落首个可见页签,不挂。 */
 const framed = computed(() => {
   const key = module.value
-  return activeComponent.value !== undefined && key !== undefined && isModuleKey(key)
-    && PROJECT_MODULES.find((m) => m.key === key)?.frame === true
+  if (activeComponent.value === undefined || key === undefined || !isModuleKey(key)) return false
+  if (PROJECT_MODULES.find((m) => m.key === key)?.frame === true) return true
+  return key === 'exec-configs'
+    && route.query.tab === 'combos'
+    && accountComboTabVisible(context.value?.capabilities ?? {})
 })
 
 // ── 草稿按项目隔离:离开保护 ─────────────────────────────────────

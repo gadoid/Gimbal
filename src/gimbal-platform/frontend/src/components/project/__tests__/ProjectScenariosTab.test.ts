@@ -62,6 +62,8 @@ vi.mock('@/api/executions', () => ({
 vi.mock('@/stores/scenario-draft', () => ({
   convertDraftToExecutable: vi.fn().mockResolvedValue({ converted: true }),
   schemeToOverlay: (s: { serviceBindings: Record<string, unknown> }) => ({ serviceBindings: s.serviceBindings }),
+  // 方案卡自改造计划 S08 起读 stores/project(工作选择),那个 store 要用到草稿 store 的两个清理方法
+  useScenarioDraftStore: () => ({ clearFor: vi.fn(), clearAll: vi.fn() }),
 }))
 vi.mock('@/utils/download', () => ({ downloadFile: vi.fn() }))
 vi.mock('@/api/suites', () => ({

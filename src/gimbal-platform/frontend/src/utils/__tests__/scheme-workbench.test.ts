@@ -30,14 +30,17 @@ const scheme = (over: Partial<SchemeV2> = {}): SchemeV2 => ({
 })
 
 describe('schemeWriteBody / schemeSaveBody / schemeDuplicateBody · 写入体', () => {
-  it('写入体剥掉读面事实:方案身份、默认标记、修复状态与原因、修订号', () => {
-    const body = schemeWriteBody(scheme()) as Record<string, unknown>
+  it('写入体剥掉读面事实:方案身份、默认标记、修复状态与原因、修订号、兼容判定(改造计划 S08)', () => {
+    const body = schemeWriteBody(scheme({ compatKind: 'compat', compatReasons: ['bindings'] })) as Record<string, unknown>
     expect(body).not.toHaveProperty('schemeId')
     expect(body).not.toHaveProperty('isDefault')
     expect(body).not.toHaveProperty('schemeUid')
     expect(body).not.toHaveProperty('repairStatus')
     expect(body).not.toHaveProperty('repairReason')
     expect(body).not.toHaveProperty('revision')
+    // 读面算出来的兼容判定(旧方案带固定配置 / 组合 / 绑定)同样不回写
+    expect(body).not.toHaveProperty('compatKind')
+    expect(body).not.toHaveProperty('compatReasons')
     // 内容侧与两个显式列照带
     expect(body.name).toBe('冒烟')
     expect(body.accountComboId).toBe(11)

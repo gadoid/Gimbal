@@ -26,16 +26,24 @@ export interface ParticipantOverride {
   identity: string
 }
 
-/** 候选读面的入参(与发起请求的同一份凭证来源:候选按这次执行的池取用) */
+/** 候选读面的入参(与发起请求的同一份凭证来源:候选按这次执行的池取用);
+ *  改造计划 S09 起另带与生效预览同一组配置选择 —— 两个配置键互斥,后端按
+ *  「请求显式 > 方案固定 > 项目默认」取到这次生效的那一行,圈外的条目标
+ *  not_circled;都不带 = 没有圈定可比(与此前逐字节相同) */
 export interface ParticipantCandidatesParams {
   scenarioId: string
   key: string
   service: string
   credentialSource?: 'personal' | 'project'
+  execConfigId?: number
+  execConfigMode?: 'project_default'
+  schemeId?: string
 }
 
-/** 候选里这一个条目在所选池里取用不到账户的原因 */
-export type CandidateProblem = 'account_missing' | 'account_ambiguous'
+/** 候选里这一个条目不可选的原因:所选池里取不到 / 取用有歧义 / 在这次生效
+ *  配置的圈定之外(决策 1「圈定即承诺」,与预检 / 派发的 identity_not_circled
+ *  同一道门 —— 圈外优先于取用原因,账户照给) */
+export type CandidateProblem = 'account_missing' | 'account_ambiguous' | 'not_circled'
 
 export interface CandidateAccount {
   id: number
@@ -73,10 +81,19 @@ export interface ParticipantCandidates {
   /** 这个系统下、所选池里的全部账户 —— 候选为空而它不为空,就是「账户
    *  登记好了、还没有身份条目指向它」 */
   poolAccounts: CandidateAccount[]
+  /** 这次生效的配置行圈定的条目(空 = 未圈定 / 没带配置选择);旧后端不带 */
+  circled?: string[]
+  /** 这次生效的那一行与「由谁定」(personal / project / scheme / project_default);
+   *  没带配置选择且没有项目默认 = null;旧后端不带 */
+  execConfigId?: number | null
+  execConfigSource?: string | null
 }
 
 /** 候选读面:读闸同生效预览(读不到 404);声明的「参与者 × 服务」不在
- *  场景里 404 participant_not_declared;选项目凭证而执行人不是成员 409 */
+ *  场景里 404 participant_not_declared;选项目凭证而执行人不是成员 409
+ *  credential_source_invalid;带了的配置行用不了 404 exec_config_not_found
+ *  (不降级成「没有配置」)、方案不存在 404 run_scheme_not_found、两个配置键
+ *  互斥 422 exec_config_invalid */
 export async function getParticipantCandidates(
   params: ParticipantCandidatesParams,
 ): Promise<ParticipantCandidates> {
@@ -97,6 +114,10 @@ export interface PreviewRequest {
   /** Q04:「跟随项目默认」压过方案固定(与发起请求 execConfigMode 同一个
    *  字段);与 execConfigId 同发 422 */
   execConfigMode?: 'project_default'
+  /** 新版交互契约标记(改造计划 S05;台账 §3.196 契约里已有,§3.199 接上宿主):
+   *  与发起请求 / 预检入参 / 取数参数同一个字段 —— 跟随项目默认时解析到的默认行
+   *  按显式语义换用。由 utils/run-precheck 的 execChoiceToRequest 并入,宿主不手拼 */
+  execConfigContract?: 'v2'
   /** 方案版本校验(2026-12-16 第五份评审,与发起请求同一个字段):带了就与
    *  库里的当前版本比,不一致 409 scheme_revision_conflict(待修复闸之后);
    *  缺省 = 不校验。与 expectedSchemeUid 成对(第六份评审:版本 = 实体 + 修订) */

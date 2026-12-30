@@ -99,6 +99,12 @@
                 被 {{ r.configReferenceCount }} 套配置引用
               </button>
               <span v-else class="muted">—</span>
+              <!-- 被配置引用的组合归项目管理员改(改造计划 S09 评审项):这一行没有
+                   改的权限(成员)时说明一句 —— 编辑键按能力位不出,光少了键不知道为什么 -->
+              <span v-if="(r.configReferenceCount ?? 0) > 0 && !rowActs(r).edit"
+                    class="muted pcb-locked" :data-testid="`prj-pcb-locked-${r.id}`">
+                被配置引用的组合只有项目管理员能改
+              </span>
             </td>
             <td class="mono muted">r{{ r.revision }}</td>
             <td class="c-center" @click.stop>
@@ -936,6 +942,7 @@ function closeDiag(): void {
   cursor: pointer;
 }
 .pcb-chip:hover { text-decoration: underline; }
+.pcb-locked { display: block; margin-top: 0.15rem; font-size: 0.75rem; }
 .act-btn {
   height: 1.6875rem;
   padding: 0 0.625rem;

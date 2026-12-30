@@ -88,6 +88,7 @@ vi.mock('@/api/executions', () => ({
 }))
 vi.mock('@/api/execConfigs', () => ({
   listProjectExecConfigs: vi.fn().mockResolvedValue([]),
+  listExecConfigs: vi.fn().mockResolvedValue([]),
   createProjectExecConfig: vi.fn(),
   deleteProjectExecConfig: vi.fn(),
   setDefaultProjectExecConfig: vi.fn(),
@@ -226,6 +227,20 @@ describe('守卫重定向(计划模块表「旧路由 → 去向」)', () => {
     await router.isReady()
     expect(router.currentRoute.value.path).toBe('/projects/7')
   })
+
+  it('旧模块段 account-combos → 执行配置中心的 combos 页签,其余 query 原样带走(改造计划 S06)', async () => {
+    await router.push('/projects/7/account-combos?sel=42&f=sys%3Aerp')
+    await router.isReady()
+    const r = router.currentRoute.value
+    expect(r.path).toBe('/projects/7/exec-configs')
+    expect(r.query).toEqual({ sel: '42', f: 'sys:erp', tab: 'combos' })
+  })
+
+  it('旧模块段:原 query 里已有的 tab 被页签目标覆盖(不能落到别的页签)', async () => {
+    await router.push('/projects/7/account-combos?tab=exec')
+    await router.isReady()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'combos' })
+  })
 })
 
 // ── Layout 落位修正(context 就绪后按能力)────────────────────────
@@ -355,9 +370,11 @@ describe('ready 门与错误态', () => {
 
 // ── 列表型模块固定骨架:registry frame 标记 → 根挂 .list-frame ─────────
 describe('列表型模块固定骨架(registry frame 标记)', () => {
-  it('带标记的恰是五个列表型模块;场景库模块根挂 list-frame,分页条落底栏', async () => {
+  it('带标记的恰是四个列表型模块;场景库模块根挂 list-frame,分页条落底栏', async () => {
+    // 账户组合并入执行配置中心(改造计划 S06):不再是带 frame 标记的独立模块,
+    // 它的页签激活时由 Layout 另判(见下一例)
     expect(PROJECT_MODULES.filter((m) => m.frame).map((m) => m.key)).toEqual([
-      'scenarios', 'suites', 'account-combos', 'integrations', 'access',
+      'scenarios', 'suites', 'integrations', 'access',
     ])
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
     await mountAt('/projects/7/scenarios')
@@ -370,6 +387,149 @@ describe('列表型模块固定骨架(registry frame 标记)', () => {
     vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
     await mountAt('/projects/7/overview')
     expect(document.querySelector('section.slib.p-layout')!.classList.contains('list-frame')).toBe(false)
+  })
+
+  it('执行配置中心的其余页签整页滚动;「账户组合」页签激活时根挂 list-frame(S06)', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/exec-configs')
+    expect(document.querySelector('section.slib.p-layout')!.classList.contains('list-frame')).toBe(false)
+    await router.push('/projects/7/exec-configs?tab=combos')
+    await flushPromises()
+    expect(document.querySelector('section.slib.p-layout')!.classList.contains('list-frame')).toBe(true)
+    // 页签条在前、组合模块在后,模块根挂 list-frame__fill(头 / 滑轨体 / 分页底栏各就各位;
+    // 测试环境里 <Transition> 是占位元素,父子里外关系以真实渲染为准,这里只看次序与类)
+    const tabs = document.querySelector('[data-testid="prj-xc-tabs"]')!
+    const section = document.querySelector('[data-testid="prj-acb-section"]')!
+    expect(tabs.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(section.classList.contains('list-frame__fill')).toBe(true)
+  })
+})
+
+// ── 改造计划 S06:账户组合并入执行配置中心 ───────────────────────────
+describe('执行配置中心(S06:账户组合并入,按页签能力显示)', () => {
+  it('模块表:七个模块,「执行配置中心」的可见 = 各页签能力的并集', () => {
+    expect(PROJECT_MODULES.map((m) => m.key)).toEqual([
+      'overview', 'scenarios', 'suites', 'exec-configs', 'integrations', 'settings', 'access',
+    ])
+    const center = PROJECT_MODULES.find((m) => m.key === 'exec-configs')!
+    expect(center.label).toBe('执行配置中心')
+    expect(center.caps).toEqual([
+      'project_exec_config', 'project_carry', 'project_credential_pool', 'account_combo',
+    ])
+    // 只有组合能力 / 只有项目凭证池能力,中心照样可见
+    expect(center.visible({ account_combo: true })).toBe(true)
+    expect(center.visible({ project_credential_pool: true })).toBe(true)
+    expect(center.visible({})).toBe(false)
+  })
+
+  it('旧路径落到组合页签:页签高亮、组合模块整段在、页根挂 list-frame', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/account-combos')
+    expect(router.currentRoute.value.fullPath).toBe('/projects/7/exec-configs?tab=combos')
+    const tab = document.querySelector('[data-testid="prj-xc-tab-combos"]') as HTMLElement
+    expect(tab).toBeTruthy()
+    expect(tab.classList.contains('on')).toBe(true)
+    expect(document.querySelector('[data-testid="prj-acb-section"]')).toBeTruthy()
+    expect(document.querySelector('[data-testid="prj-xc-section"]')).toBeNull() // 执行配置页签没在场上
+    // 页签顺序(收敛稿 §2.1):执行配置｜账户组合｜项目凭证｜Carry｜资源检查
+    const labels = [...document.querySelectorAll('[data-testid="prj-xc-tabs"] .tab')].map((t) => t.textContent?.trim())
+    expect(labels).toEqual(['执行配置', '账户组合', '项目凭证', 'Carry', '资源检查'])
+  })
+
+  it('页签切换:?tab=combos ↔ 其余页签,组合页签的选中项不进别的页签', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    await mountAt('/projects/7/exec-configs?tab=combos')
+    expect(document.querySelector('[data-testid="prj-acb-section"]')).toBeTruthy()
+    ;(document.querySelector('[data-testid="prj-xc-tab-exec"]') as HTMLElement).click()
+    await flushPromises()
+    expect(router.currentRoute.value.query.tab).toBe('exec')
+    expect(document.querySelector('[data-testid="prj-acb-section"]')).toBeNull()
+    expect(document.querySelector('[data-testid="prj-xc-section"]')).toBeTruthy()
+  })
+
+  it('没有账户组合能力的项目(public):旧路径照常改写,落首个可见页签,不挂 list-frame', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'public'))
+    await mountAt('/projects/7/account-combos')
+    expect(router.currentRoute.value.fullPath).toBe('/projects/7/exec-configs?tab=combos')
+    expect(document.querySelector('[data-testid="prj-xc-tab-combos"]')).toBeNull()
+    expect(document.querySelector('[data-testid="prj-acb-section"]')).toBeNull()
+    expect(document.querySelector('[data-testid="prj-carry-section"]')).toBeTruthy()
+    expect(document.querySelector('section.slib.p-layout')!.classList.contains('list-frame')).toBe(false)
+  })
+
+  it('仅有组合权限的成员:中心可见、只有「账户组合」页签并落在它上面;配置 / 凭证 / Carry 页签都不出', async () => {
+    const ctx = ctxOf(7, 'normal', {
+      capabilities: { scenario: true, execution: true, account_combo: true },
+    })
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctx)
+    await mountAt('/projects/7/exec-configs')
+    expect(document.querySelector('[data-testid="prj-module-unavailable"]')).toBeNull()
+    const labels = [...document.querySelectorAll('[data-testid="prj-xc-tabs"] .tab')].map((t) => t.textContent?.trim())
+    expect(labels).toEqual(['账户组合'])
+    expect(document.querySelector('[data-testid="prj-xc-tab-combos"]')!.classList.contains('on')).toBe(true)
+    expect(document.querySelector('[data-testid="prj-acb-section"]')).toBeTruthy()
+    expect(document.querySelector('[data-testid="prj-xc-section"]')).toBeNull()
+  })
+
+  it('五项能力都没有的项目:中心不可见,原地说明缺哪些能力', async () => {
+    const ctx = ctxOf(7, 'normal', { capabilities: { scenario: true, execution: true } })
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctx)
+    await mountAt('/projects/7/exec-configs')
+    const blocked = document.querySelector('[data-testid="prj-module-unavailable"]')
+    expect(blocked).toBeTruthy()
+    expect(blocked!.textContent).toContain('执行配置中心')
+  })
+})
+
+// ── 改造计划 S06:项目页顶部的工作选择栏 ─────────────────────────────
+describe('项目页顶部的工作选择栏(S06:切换只在这里)', () => {
+  it('可执行的项目:授权就绪后页顶先出工作选择栏(在模块内容之前);切换写进 store', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7))
+    vi.mocked(execApi.listExecConfigs).mockResolvedValue([])
+    vi.mocked(execApi.listProjectExecConfigs).mockResolvedValue([
+      { id: 5, name: '北京标准回归', isDefault: false, revision: 1, systems: [] },
+    ])
+    await mountAt('/projects/7/overview')
+    const bar = document.querySelector('[data-testid="prj-working-bar"]')
+    expect(bar).toBeTruthy()
+    const layout = document.querySelector('section.slib.p-layout')!
+    expect(layout.firstElementChild).toBe(bar)
+    expect(useProjectStore().workingChoiceOf(7)).toBe('')
+    expect(document.querySelector('[data-testid="prj-working-summary"]')!.textContent)
+      .toBe('跟随项目默认(项目没有默认配置)')
+    const select = document.querySelector('[data-testid="prj-working-choice"]') as HTMLSelectElement
+    await flushPromises() // 两份清单落地(选项在下拉里)
+    select.value = '5'
+    select.dispatchEvent(new Event('change'))
+    await flushPromises()
+    expect(useProjectStore().workingChoiceOf(7)).toBe('5')
+    expect(document.querySelector('[data-testid="prj-working-summary"]')!.textContent)
+      .toBe('我选的配置 · 北京标准回归')
+    // 换模块栏还在(它是项目页的,不属于某个模块)
+    await router.push('/projects/7/suites')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="prj-working-bar"]')).toBeTruthy()
+    expect((document.querySelector('[data-testid="prj-working-choice"]') as HTMLSelectElement).value).toBe('5')
+  })
+
+  it('不开放执行的公共项目、归档项目不出工作选择栏', async () => {
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(7, 'public'))
+    await mountAt('/projects/7/overview')
+    expect(document.querySelector('[data-testid="prj-working-bar"]')).toBeNull()
+    vi.mocked(projectsApi.getProjectContext).mockResolvedValue(ctxOf(8, 'normal', { status: 'archived' }))
+    await mountAt('/projects/8/overview')
+    expect(document.querySelector('[data-testid="prj-working-bar"]')).toBeNull()
+  })
+
+  it('授权在途不渲染工作选择栏(读不到 = 渲染不到);就绪后随项目重挂', async () => {
+    let resolve!: (c: ProjectContext) => void
+    vi.mocked(projectsApi.getProjectContext).mockReturnValue(new Promise<ProjectContext>((r) => { resolve = r }))
+    await mountAt('/projects/7/overview')
+    expect(document.querySelector('[data-testid="prj-loading"]')).toBeTruthy()
+    expect(document.querySelector('[data-testid="prj-working-bar"]')).toBeNull()
+    resolve(ctxOf(7))
+    await flushPromises()
+    expect(document.querySelector('[data-testid="prj-working-bar"]')).toBeTruthy()
   })
 })
 

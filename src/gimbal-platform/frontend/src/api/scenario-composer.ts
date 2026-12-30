@@ -602,6 +602,12 @@ export interface SchemeV2 {
    *  默认行。PUT 是整包替换:保存 / 重命名 / 复制随 wire 整包回传(缺键 =
    *  取消固定)。运行弹窗的选择器据此多一项「跟随方案固定」 */
   execConfigId?: number | null
+  /** 兼容分类(改造计划 S10 后端一片,台账 §3.194;只在读面带,按存储值每次重新
+   *  识别、不落库):new = 无三类绑定的新方案;compat = 带固定配置 / 组合 / 服务
+   *  绑定的旧兼容方案,工作偏好不得未经确认盖过它自己的条件(收敛稿 §3 第 3 条;
+   *  界面在 S11)。旧后端的读面没有这个键 = 按 new 看。写回时剥掉(schemeWriteBody) */
+  compatKind?: 'new' | 'compat'
+  compatReasons?: Array<'pin' | 'combo' | 'bindings' | 'blocked'>
 }
 
 /** 方案 → 执行配方:把方案锁定的选择/绑定/执行指令物化成 RunRequest,

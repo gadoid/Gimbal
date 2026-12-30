@@ -111,21 +111,15 @@ import {
 } from '@/api/execConfigs'
 import { getProjectContext } from '@/api/projects'
 import type { ParticipantOverride } from '@/api/runs'
+import type { SaveAsPlan } from '@/utils/participant-adjust'
 import { systemsWithParticipantOverrides } from '@/utils/participants'
 import { expandReferenceEntries } from '@/utils/exec-config-reference'
 import { toast } from '@/utils/toast'
 
-/** 宿主交给弹窗的另存计划:基础配置 id(解析出来的那一套)+ 展示名 + 要
- *  并进去的调整清单(含抽屉里刚选的这一格 —— 宿主先 withParticipantOverride) */
-export interface SaveAsPlan {
-  baseId: number
-  baseName: string
-  overrides: ParticipantOverride[]
-  /** 场景所属的普通项目(没有 = null / 不传):底是项目行时走它的入口读 */
-  projectId?: number | null
-  /** 宿主已经知道底是项目配置时传 'project';不知道就不传,先按个人读 */
-  baseScope?: 'project'
-}
+/** 宿主交给弹窗的另存计划(形状在 utils/participant-adjust 的 SaveAsPlan:两个
+ *  宿主 —— 运行弹窗与画布调试条件 —— 自改造计划 S09 起用同一份拼装);这里
+ *  原样转出,旧引用不改 */
+export type { SaveAsPlan }
 
 const emit = defineEmits<{
   /** 另存成功(回包 = 新建的那一行,scope 标明个人 / 项目);宿主按 scope

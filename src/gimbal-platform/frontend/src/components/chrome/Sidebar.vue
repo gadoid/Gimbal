@@ -224,7 +224,6 @@ const MODULE_ICONS: Record<ProjectModuleKey, Component> = {
   overview: DashboardIcon,
   scenarios: ArchiveIcon,
   suites: StackIcon,
-  'account-combos': LayersIcon,
   'exec-configs': MixerHorizontalIcon,
   integrations: Share2Icon,
   settings: GearIcon,
@@ -284,8 +283,9 @@ const projectLoading = computed(() =>
 /** 非项目态及切入项目的 120ms 宽限期:上部显示时钟 + 迷你月历。 */
 const showCalendar = computed(() => calendarMode.value || holdCalendar.value)
 
-/** 项目组骨架行数 = 八模块(公共项目少 2–3 行,就绪后全局组会上移几行 ——
- *  比此前整组消失再长回仍少一次跳动)。观测组结构常驻,不吃骨架。 */
+/** 项目组骨架行数 = 七模块(账户组合并入执行配置中心后少一行,改造计划 S06;
+ *  公共项目少 2–3 行,就绪后全局组会上移几行 —— 比此前整组消失再长回仍少一次
+ *  跳动)。观测组结构常驻,不吃骨架。 */
 const SKELETON_ROWS = PROJECT_MODULES.length
 
 const projectEntries = computed<SidebarEntry[]>(() => {

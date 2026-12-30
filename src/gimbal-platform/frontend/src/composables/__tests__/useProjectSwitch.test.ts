@@ -27,7 +27,10 @@ describe('projectSwitchLocation — 五行规则', () => {
   })
 
   it('② 项目模块页:保留模块', () => {
-    for (const mod of ['overview', 'scenarios', 'suites', 'account-combos', 'exec-configs', 'integrations', 'settings', 'access']) {
+    // 账户组合不再是独立模块(改造计划 S06:并入执行配置中心的页签;旧模块段守卫已
+    // 改写,到不了这里)。切项目只拼路径段:配置中心的 ?tab= 不随切换带过去
+    // (交互稿 §4.2「切换项目时重置筛选、分页和选中项」)—— 入参的形状里就没有 query。
+    for (const mod of ['overview', 'scenarios', 'suites', 'exec-configs', 'integrations', 'settings', 'access']) {
       expect(projectSwitchLocation(at(`/projects/18/${mod}`, { projectId: '18', module: mod }), 7))
         .toBe(`/projects/7/${mod}`)
     }

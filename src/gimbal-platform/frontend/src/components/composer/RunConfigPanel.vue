@@ -233,13 +233,17 @@
          配置。与凭证来源同样是执行级的选择,两条方案路径都带 -->
     <section v-if="execPicker && selected" class="run-section">
       <label class="run-label" for="run-exec-config">执行配置 <span class="muted small">(换用、圈定与 carry 覆盖都来自选定的那一套)</span></label>
+      <!-- 改选先过 useExecSwitchGuard(改造计划 S09 评审项;收敛稿 §2.3):有临时调整就
+           按新的选择试算一次,会失效的先点名、确认才切并清掉;取消保持原值 —— 选择器
+           的值在确认之后才变 -->
       <ExecConfigPicker
         id="run-exec-config"
-        v-model="execChoice"
+        :model-value="execChoice"
         testid="run-exec-config"
         :personal="personalConfigs"
         :project="projectConfigs"
         :pinned="pinned"
+        @update:model-value="requestExecChoice"
       />
       <p class="muted small rd-exec-note">
         「跟随」= 方案固定了执行配置就用它的,没有固定就跟项目默认;选一套 = 那一套的换用、圈定与 carry 覆盖都生效。
@@ -259,6 +263,12 @@
           <button type="button" class="ghost-btn rd-recheck" data-testid="run-participant-restore-all" @click="restoreAllOverrides()">全部恢复</button>
         </span>
       </div>
+      <!-- 带入项(改造计划 S09;收敛稿 §2.3「进入运行窗口明确列出带入项」):从画布
+           调试条件带进来的调整逐条列出 —— 带进来的是一份副本,这里的增删 / 恢复不回写
+           画布那一份,关掉窗口也不改它 -->
+      <p v-if="carriedOverrides.length" class="muted small rd-part-note" data-testid="run-participant-carried">
+        从画布调试条件带入 {{ carriedOverrides.length }} 项:{{ carriedOverridesText(carriedOverrides) }} —— 这里的调整与恢复只用于本次提交,不改画布里的那一份。
+      </p>
       <p v-if="participantsLoading" class="muted small rd-part-note" data-testid="run-participants-loading">解析参与者…</p>
       <p v-else-if="participantsError" class="rd-precheck-line rd-part-note" data-testid="run-participants-error">
         参与者解析失败:{{ participantsError }} — 不是「没有参与者」。
@@ -328,6 +338,8 @@
         :current="adjustCurrent"
         :env-names="previewEnvNames"
         :can-save-as="saveAsBase !== null"
+        :exec-choice="{ execConfigId: execReq.execConfigId, execConfigMode: execReq.execConfigMode }"
+        :scheme-id="selected?.schemeId"
         @update:open="(o) => { if (!o) adjustTarget = null }"
         @apply="onParticipantApply"
         @save-as="onParticipantSaveAs"
@@ -401,6 +413,9 @@
           data-testid="run-precheck-refresh-schemes" @click="emit('refreshSchemes')"
         >刷新方案</button>
       </div>
+      <p v-if="inputChanged" class="rd-precheck-line" data-testid="run-input-changed">
+        预检之后输入有变化(场景 / 方案 / 配置选择 / 凭证池 / 临时调整)—— 没有发起,已按最新内容重新检查;通过后再确认一次。
+      </p>
       <p
         v-if="precheckState === 'incomplete' && precheckResult?.checkError"
         class="rd-precheck-line"
@@ -502,6 +517,7 @@
       :credential-source="projectId != null ? credentialSource : undefined"
       :exec-config-id="execReq.execConfigId ?? undefined"
       :exec-config-mode="execReq.execConfigMode ?? undefined"
+      :exec-config-contract="execReq.execConfigContract ?? undefined"
       :expected-revision="selected?.revision"
       :expected-scheme-uid="selected?.schemeUid"
       :participant-overrides="participantOverrides"
@@ -521,6 +537,9 @@ import AccountLoginCheck from '@/components/runs/AccountLoginCheck.vue'
 import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
 import ExecConfigSaveAsDialog from '@/components/runs/ExecConfigSaveAsDialog.vue'
 import {
+  carriedOverridesText, saveAsBaseOf, saveAsPlanOf, withoutOverride as withoutOverrideCell,
+} from '@/utils/participant-adjust'
+import {
   previewEffectiveConfig,
   type ParticipantOverride, type PreviewParticipant, type PreviewRequest,
 } from '@/api/runs'
@@ -531,10 +550,11 @@ import type {
 } from '@/api/scenario-composer'
 import { EMPTY_RUN_OPTIONS, precheckRun } from '@/api/scenario-composer'
 import {
-  EXEC_CHOICE_FOLLOW, buildPrecheckItem, effectiveConfigLabel, execChoiceToRequest,
-  selectedVersion,
+  EXEC_CHOICE_FOLLOW, buildPrecheckItem, effectiveConfigLabel, execChoiceName, execChoiceToRequest,
+  schemeKeepsOwnConfig, selectedVersion, withExecChoice,
   isRunnableResult, schemeSig, type ExecChoice, type ExecConfigSource,
 } from '@/utils/run-precheck'
+import { evidenceFields } from '@/utils/exec-contract'
 import { participantUsedBy } from '@/utils/participants'
 import {
   buildBlockingLines, contextErrorFixHref, contextErrorFixLabel, contextErrorText,
@@ -542,6 +562,7 @@ import {
   type RunnerLineCtx,
 } from '@/views/runner/precheckLines'
 import type { RunConfirmOpts } from '@/composables/useRunAssembly'
+import { useExecSwitchGuard } from '@/composables/useExecSwitchGuard'
 import { conflictUrl } from '@/utils/run-conflicts'
 import { markRepairOut } from '@/utils/repair-out'
 import { scenarioSchemesUrl } from '@/utils/links'
@@ -681,10 +702,34 @@ const pinned = computed<{ id: number; name: string } | null>(() => {
 })
 /** 进请求的两个键:开了选择器 = 选择器的值;没开(右栏内嵌)= 宿主经 prop
  *  给的整批共用配置(只给预览) */
-const execReq = computed<Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode'>>(() =>
-  props.execPicker
+const execReq = computed<Pick<RunConfirmOpts, 'execConfigId' | 'execConfigMode' | 'execConfigContract'>>(
+  () => props.execPicker
+    // 开关开着时 execChoiceToRequest 一并给出契约标记:预检入参、生效预览、发起同一份
     ? execChoiceToRequest(execChoice.value)
     : (props.execConfigId != null ? { execConfigId: props.execConfigId } : {}))
+/** 切换执行配置前先看哪些临时调整会失效(改造计划 S09 评审项;收敛稿 §2.3):有调整
+ *  就按新的选择试算一次(发起的那一份载荷只换配置的两个键),圈外的先点名、确认才切
+ *  并清掉;取消保持原值。切了之后预检 / 预览按新的入参重发(复检) */
+const execGuard = useExecSwitchGuard({
+  overrides: () => participantOverrides.value,
+  probe: (next) => {
+    if (!props.scenario || !selected.value) return null
+    const p = currentPayload()
+    if (!p) return null
+    return withExecChoice(buildPrecheckItem({
+      scenarioId: props.scenario.meta.scenarioId, schemeId: selected.value.schemeId,
+      opts: p.opts, scheme: selected.value,
+    }), next)
+  },
+  nameOf: (next) => execChoiceName(next, allConfigs.value),
+  apply: (next, drop) => {
+    execChoice.value = next
+    for (const o of drop) {
+      participantOverrides.value = withoutOverrideCell(participantOverrides.value, o.key, o.service)
+    }
+  },
+})
+function requestExecChoice(next: ExecChoice): void { void execGuard.request(next) }
 onMounted(() => {
   import('@/api/environments').then(({ listEnvironments }) =>
     listEnvironments()).then((rows) => {
@@ -729,6 +774,12 @@ const emit = defineEmits<{
       expectedRevision?: number
       expectedSchemeUid?: string
       expectedResourceVersion?: string
+      /** 新版交互契约(改造计划 S05 / S08):标记随选择器的值来,证据两样取自预检
+       *  回包(utils/exec-contract 的 evidenceFields)—— 与 expectedResourceVersion
+       *  同一条链;开关关着时三样都不出现 */
+      execConfigContract?: 'v2'
+      expectedScenarioRevision?: number
+      inputCredential?: string
       /** 请求级的临时调整(第三步第三片):与预检、生效预览同一份 */
       participantOverrides?: ParticipantOverride[]
     },
@@ -766,6 +817,17 @@ watch(selectedId, (id, old) => {
     if (props.stagedScheme) execChoice.value = EXEC_CHOICE_FOLLOW
   }
 }, { flush: 'sync' })
+
+// 旧兼容方案(带固定配置 / 组合 / 绑定)默认保持自己的条件(改造计划 S08;收敛稿 §3 第 3
+// 条):宿主给的初值(编排页调试条的值 = 项目工作选择 / 临时改选)不套到它上面 —— 还
+// 没被用户动过的那一套收回到「跟随」(方案固定了就用它自己的);用户在弹窗里改选仍是
+// 明确的动作,不动。展示差异与确认在 S11
+watch(selected, (s) => {
+  if (schemeKeepsOwnConfig(s) && execChoice.value !== EXEC_CHOICE_FOLLOW
+      && execChoice.value === props.initialExecChoice) {
+    execChoice.value = EXEC_CHOICE_FOLLOW
+  }
+}, { immediate: true, flush: 'sync' })
 
 // 深链预选(工作台「▶ 运行此方案」):initialSchemeId 在列表中 → 预选;
 // 选中项被删(宿主整表回填收缩)→ 回默认方案。
@@ -992,18 +1054,29 @@ async function runPrecheck(force = false): Promise<void> {
 /** 发起被后端判「方案对不上」的三码(与执行器同一组):面板手里的方案与库里
  *  的不一致。旧的「通过」就此作废 —— 按当前入参重跑预检,后端给出真实结论
  *  (版本冲突 / 方案已不在 / 待修复),结论条与「刷新方案」键跟着出来 */
-const SCHEME_MISMATCH_CODES = new Set(['run_resources_changed', 'scheme_revision_conflict', 'scheme_not_owned', 'scheme_repair_required'])
+const SCHEME_MISMATCH_CODES = new Set([
+  'run_resources_changed', 'scheme_revision_conflict', 'scheme_not_owned', 'scheme_repair_required',
+  // 新版交互契约(改造计划 S05 / S08):预检之后输入有变化 —— 后端在副作用之前拒的,
+  // 按最新内容重跑预检、留在弹窗(与执行器队列同一套处置)
+  'precheck_input_changed',
+])
+/** 发起被判「预检之后输入有变化」(409 precheck_input_changed):结论条单说一句,
+ *  重新检查通过、再次确认才发起;下一次点确认时收起 */
+const inputChanged = ref(false)
 /** 行级冲突(participant_override_conflict)属于发起被拒那一刻所选的方案:
  *  定位链接按它拼,之后换了方案 chip 不改指到别的方案 */
 const conflictSchemeId = ref<string | null>(null)
-watch(() => props.lastRunErrorCode, (code) => {
+watch(() => props.lastRunErrorCode, (code, prev) => {
   conflictSchemeId.value = code === 'participant_override_conflict'
     ? selected.value?.schemeId ?? null : null
-  if (code && SCHEME_MISMATCH_CODES.has(code)) {
+  inputChanged.value = code === 'precheck_input_changed'
+  // 挂载那一次(immediate)只认状态、不强制重检 —— 挂载本身就会按当前入参预检;
+  // 之后错误码一到才重算(面板被重挂时结论条也还在)
+  if (code && prev !== undefined && SCHEME_MISMATCH_CODES.has(code)) {
     void runPrecheck(true)
     void loadParticipants()
   }
-})
+}, { immediate: true })
 watch(precheckSig, () => { void runPrecheck() }, { immediate: true })
 
 type PrecheckState = 'checking' | 'pass' | 'blocked' | 'incomplete'
@@ -1060,14 +1133,21 @@ function go(href: string) {
 
 // ── 参与者的临时调整(第三步第三片,Q05「仅本次使用」)───────────
 const adjustTarget = ref<PreviewParticipant | null>(null)
-/** 抽屉针对的那一格现在的身份(由谁定、调整前的原条目) */
+/** 抽屉针对的那一格现在的身份(由谁定、调整前的原条目)+ 实际取到的账户
+ *  (改造计划 S09:差异块按它说账户 / 环境变没变) */
 const adjustCurrent = computed(() => adjustTarget.value
   ? {
       identity: adjustTarget.value.identity,
       source: adjustTarget.value.source ?? null,
       originalIdentity: adjustTarget.value.originalIdentity,
+      account: adjustTarget.value.account
+        ? { username: adjustTarget.value.account.username, envId: adjustTarget.value.account.envId }
+        : null,
     }
   : null)
+/** 从画布调试条件带入的调整(进窗口那一刻的一份;改造计划 S09) */
+const carriedOverrides = computed(() => props.initialParticipantOverrides
+  ?? props.initialOpts?.participantOverrides ?? [])
 function openAdjust(p: PreviewParticipant): void { adjustTarget.value = p }
 /** 结论条缺口行的「就地补齐」:打开第一个缺口的抽屉 */
 function openFirstGap(): void {
@@ -1075,7 +1155,7 @@ function openFirstGap(): void {
   if (gap) openAdjust(gap)
 }
 function withoutOverride(p: Pick<PreviewParticipant, 'key' | 'service'>): ParticipantOverride[] {
-  return participantOverrides.value.filter((o) => !(o.key === p.key && o.service === p.service))
+  return withoutOverrideCell(participantOverrides.value, p.key, p.service)
 }
 function onParticipantApply(identity: string): void {
   const p = adjustTarget.value
@@ -1096,24 +1176,21 @@ function onParticipantRestore(): void {
  *  带着 execConfigId);都没跑过按选择链推 —— 显式选的(选择器或宿主 prop)
  *  > 方案固定 > 项目默认,与后端 load_choice 同一条优先链。算不出 = null
  *  (抽屉不出另存键)。 */
-const saveAsBase = computed<{ id: number; name: string; projectScope: boolean } | null>(() => {
-  const explicit = props.execPicker
-    ? execChoiceToRequest(execChoice.value).execConfigId
-    : props.execConfigId
-  const id = precheckResult.value?.execConfigId
-    ?? previewExecConfigId.value
-    ?? explicit
-    ?? pinned.value?.id
-    ?? projectConfigs.value.find((c) => c.isDefault)?.id
-    ?? null
-  if (id == null) return null
-  // 解析结论说了是项目配置 / 项目默认:底是项目行(个人入口读不到,走项目入口)
-  const source = precheckResult.value?.execConfigSource ?? previewExecConfigSource.value
-  return {
-    id, name: allConfigs.value.find((c) => c.id === id)?.name ?? `配置 #${id}`,
-    projectScope: source === 'project' || source === 'project_default',
-  }
-})
+const saveAsBase = computed(() => saveAsBaseOf({
+  // 解析出来的最可靠:预检回包 > 生效预览回包(各自带「由谁定」)
+  resolved: [
+    precheckResult.value?.execConfigId != null
+      ? { id: precheckResult.value.execConfigId, source: precheckResult.value.execConfigSource }
+      : null,
+    previewExecConfigId.value != null
+      ? { id: previewExecConfigId.value, source: previewExecConfigSource.value }
+      : null,
+  ],
+  explicitId: props.execPicker ? execChoiceToRequest(execChoice.value).execConfigId : props.execConfigId,
+  pinnedId: pinned.value?.id,
+  defaultId: projectConfigs.value.find((c) => c.isDefault)?.id,
+  configs: allConfigs.value,
+}))
 const saveAsDlg = ref<InstanceType<typeof ExecConfigSaveAsDialog> | null>(null)
 /** 抽屉点了另存:这一格并进临时调整清单(其余照旧),底与清单交给配套弹窗;
  *  这次执行的选择不被改变 —— 新配置建好了也要自己切过去。 */
@@ -1121,15 +1198,9 @@ function onParticipantSaveAs(identity: string): void {
   const p = adjustTarget.value
   const base = saveAsBase.value
   if (!p || !base) return
-  saveAsDlg.value?.open({
-    baseId: base.id, baseName: base.name,
-    // 底可能是项目配置(跟随项目默认 / 显式选了项目配置 / 方案固定):项目行在
-    // 个人入口按不存在处理,弹窗按范围与场景所属项目走项目入口读
-    projectId: props.projectId ?? null,
-    baseScope: base.projectScope ? 'project' : undefined,
-    overrides: [
-      ...withoutOverride(p), { key: p.key, service: p.service, identity }],
-  })
+  saveAsDlg.value?.open(saveAsPlanOf(
+    base, participantOverrides.value, { key: p.key, service: p.service, identity },
+    props.projectId ?? null))
 }
 /** 另存成功:按回包行的 scope 重取对应清单 —— 选择器里当场选得到
  *  (此前要关掉重开面板才出现;项目档另存后项目清单也要跟上,P05 切片一) */
@@ -1262,9 +1333,13 @@ function onConfirm() {
   if (!s.isDefault && schemeInvalid(s)) return   // 失效禁跑(按钮也禁,双保险)
   if (runGated.value) return                        // 预检没过 / 没完成(按钮也禁)
   const p = currentPayload()
+  inputChanged.value = false
   if (p && precheckResult.value?.resourceVersion) {
     p.opts.expectedResourceVersion = precheckResult.value.resourceVersion
   }
+  // 新版交互契约的证据两样(场景版本 + 输入凭据):与资源版本同出预检回包、同一条链;
+  // 开关关着 / 回包没有凭据 = 不带
+  if (p) Object.assign(p.opts, evidenceFields(precheckResult.value))
   if (p) emit('confirm', p.selection, p.opts)
 }
 

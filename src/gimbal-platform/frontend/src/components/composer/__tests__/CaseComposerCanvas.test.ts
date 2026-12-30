@@ -33,6 +33,9 @@ import type { ComposerDebug } from '@/composables/useComposerDebug'
 import type { EffectiveConfigPreview, ParticipantOverride, PreviewParticipant } from '@/api/runs'
 import { queryHintOf, stepDebugStatus } from '@/utils/composerDebug'
 import type { StepDebugStatus } from '@/utils/composerDebug'
+import { configCandidates, mappingFor } from '@/utils/config-candidates'
+import type { ExecConfigRow } from '@/api/execConfigs'
+import type { ParticipantComboRow } from '@/api/accountCombos'
 
 // ── plate 代理 API mock(挂载即触发的:listStrategyKinds/listAuths) ──
 vi.mock('@/api/scenario-composer', () => ({
@@ -5773,6 +5776,11 @@ function fakeDebug(over: {
       overrides.value = overrides.value.filter((o) => !(o.key === key && o.service === service))
     },
     restoreAllOverrides: () => { overrides.value = [] },
+    // 改造计划 S07:当前配置与候选(缺省没有当前配置 = 没有候选)
+    currentConfig: ref<ExecConfigRow | null>(null),
+    combos: ref<ParticipantComboRow[]>([]),
+    combosError: ref(false),
+    candidatesFor: () => ({ candidates: [], unavailable: false }),
   } as unknown as ComposerDebug
 }
 /** 可取数的步骤(端点 ep-vs:$.a / $.b 带值来源) */
@@ -5960,6 +5968,202 @@ describe('CaseComposerCanvas — 调试条件(第三步第三片 · 画布)', ()
     pend.resolve(dbgRows)
     await flushPromises()
     expect(w.find('tr.vsp-row').exists()).toBe(false)   // 旧条件取回的候选不写进来
+    w.unmount()
+  })
+})
+
+// ── 从当前配置选人(改造计划 S07;收敛稿 §2.2 第 2～3 条;台账 §3.198)────────
+describe('CaseComposerCanvas — 从当前配置选人(改造计划 S07)', () => {
+  const stepOn = (service: string): StepView => ({ ...dbgStep(), call: { ...dbgStep().call, service } } as StepView)
+  const CFG: ExecConfigRow = {
+    id: 9, name: 'SIT 标准', isDefault: true, revision: 1, systems: [
+      { service: 'fin.order', bindings: {}, carryOverrides: {},
+        participants: { creator: 'erp-maker', keeper: 'wms-keeper', auditor: 'erp-auditor' } },
+      { service: 'fin.audit', bindings: {}, carryOverrides: {}, mode: 'reference', comboRef: 2, overrides: {} },
+    ],
+  }
+  const CREATOR: ScenarioParticipant = { key: 'creator', display: '制单人', services: { 'fin.order': 'p-creator-fin-order' } }
+  /** 假的调试条件:当前配置 + 候选走真的纯函数(与 useComposerDebug.candidatesFor 同一实现);
+   *  declared 由用例按父级回写的结果更新 */
+  function debugWith(cfg: ExecConfigRow | null, combos: ParticipantComboRow[] = [], opts: {
+    ready?: boolean; declared?: ScenarioParticipant[]
+  } = {}) {
+    const d = fakeDebug({ ready: opts.ready ?? true })
+    const declared = ref<ScenarioParticipant[]>(opts.declared ?? [])
+    const current = ref<ExecConfigRow | null>(cfg)
+    return Object.assign(d, {
+      currentConfig: current,
+      candidatesFor: (svc: string) => configCandidates(current.value, combos, svc, declared.value),
+      // 改造计划 S08:草稿未保存时的本地结论(与 useComposerDebug.localMappingOf 同一办法)
+      localMappingOf: (key: string, svc: string) => {
+        const cfg = current.value
+        if (!cfg) return { kind: 'no-config' as const }
+        const m = mappingFor(cfg, combos, svc)
+        if (!m) return { kind: 'unmapped' as const, configName: cfg.name }
+        if (m.unavailable) return { kind: 'unknown' as const, configName: cfg.name }
+        return m.mapping[key] !== undefined
+          ? { kind: 'mapped' as const, identity: m.mapping[key], configName: cfg.name }
+          : { kind: 'unmapped' as const, configName: cfg.name }
+      },
+      __declared: declared,
+    }) as unknown as ComposerDebug & { __declared: { value: ScenarioParticipant[] } }
+  }
+  const bodyQ = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
+  const setBody = (sel: string, v: string) => new DOMWrapper(bodyQ(sel)!).setValue(v)
+  const clickBody = async (sel: string) => { bodyQ(sel)!.click(); await flushPromises() }
+  /** 确认弹层整段的文字(标题 + 正文) */
+  const pickText = () => bodyQ('[data-testid="exec-pick"]')!.closest('[role="dialog"]')!.textContent ?? ''
+  const execSelect = (w: ReturnType<typeof mountCanvas>['w']) => w.find('[data-testid="exec-select"]')
+  const execValues = (w: ReturnType<typeof mountCanvas>['w']) =>
+    execSelect(w).findAll('option').map((o) => (o.element as HTMLOptionElement).value)
+  const groupLabels = (w: ReturnType<typeof mountCanvas>['w']) =>
+    execSelect(w).findAll('optgroup').map((g) => g.attributes('label'))
+  const emittedParts = (w: ReturnType<typeof mountCanvas>['w']) =>
+    w.findComponent(CaseComposerCanvas).emitted('update:participants')?.at(-1)?.[0] as ScenarioParticipant[] | undefined
+  afterEach(() => { document.body.innerHTML = '' })
+
+  it('下拉分组:本场景已声明 / 当前配置可用 / 直接身份 / 新增参与者;没有当前配置时与此前相同(不出空组)', async () => {
+    const none = mountCanvas({ steps: [stepOn('fin.order')] }).w
+    await flushPromises()
+    expect(execValues(none)).toEqual(['', '__direct__', '__new__'])
+    expect(groupLabels(none)).toEqual([])
+    none.unmount()
+    const fresh = mountCanvas({ steps: [stepOn('fin.order')], debug: debugWith(CFG) }).w
+    await flushPromises()
+    expect(execValues(fresh)).toEqual(['', 'c:creator', 'c:keeper', 'c:auditor', '__direct__', '__new__'])
+    expect(groupLabels(fresh)).toEqual(['当前配置可用(选中即写入声明)'])
+    expect(fresh.find('[data-testid="exec-cand-creator"]').text()).toBe('creator · 配置里是 erp-maker')
+    fresh.unmount()
+    const declared = mountCanvas({ steps: [stepOn('fin.order')], participants: [CREATOR],
+      debug: debugWith(CFG, [], { declared: [CREATOR] }) }).w
+    await flushPromises()
+    // 同一键只显示一次:creator 已在本服务上声明,只在「本场景已声明」里
+    expect(execValues(declared)).toEqual(['', 'p:creator', 'c:keeper', 'c:auditor', '__direct__', '__new__'])
+    expect(groupLabels(declared)).toEqual(['本场景已声明', '当前配置可用(选中即写入声明)'])
+    declared.unmount()
+  })
+
+  it('选候选 → 确认弹层(键、配置里指向的条目;显示名可填)→ 确定:只把这一位参与者 × 本服务写进声明并选中,映射不进草稿', async () => {
+    const debug = debugWith(CFG)
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], debug })
+    await flushPromises()
+    await execSelect(w).setValue('c:creator')
+    expect(pickText()).toContain('SIT 标准')
+    expect(pickText()).toContain('erp-maker')
+    expect(pickText()).toContain('保存场景后')
+    expect((bodyQ('[data-testid="exec-pick-display"]') as HTMLInputElement).value).toBe('')
+    expect((bodyQ('[data-testid="exec-pick-preview"]')!.textContent)).toContain('p-creator-fin-order')
+    await setBody('[data-testid="exec-pick-display"]', ' 制单人 ')
+    await clickBody('[data-testid="exec-pick-ok"]')
+    expect(bodyQ('[data-testid="exec-pick"]')).toBeNull()
+    expect(emittedParts(w)).toEqual([CREATOR])        // 只写选中的这一位;keeper / auditor 的映射不入草稿
+    const step = (w.findComponent(CaseComposerCanvas).props('steps') as StepView[])[0]
+    expect(step.call?.headers).toEqual({ Authorization: '${auth.p-creator-fin-order.token}' })
+    expect((execSelect(w).element as HTMLSelectElement).value).toBe('p:creator')
+    // 父级回写声明之后(用例里手动同步假的调试条件手里的声明):同一键只在「本场景已声明」里
+    debug.__declared.value = emittedParts(w) ?? []
+    await flushPromises()
+    expect(execValues(w)).toEqual(['', 'p:creator', 'c:keeper', 'c:auditor', '__direct__', '__new__'])
+    w.unmount()
+  })
+
+  it('取消:不写声明,请求头不动,下拉回到原值', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], debug: debugWith(CFG) })
+    await flushPromises()
+    await execSelect(w).setValue('c:keeper')
+    await clickBody('[data-testid="exec-pick-cancel"]')
+    expect(bodyQ('[data-testid="exec-pick"]')).toBeNull()
+    expect(w.findComponent(CaseComposerCanvas).emitted('update:participants')).toBeUndefined()
+    expect((w.findComponent(CaseComposerCanvas).props('steps') as StepView[])[0].call?.headers).toEqual({})
+    expect((execSelect(w).element as HTMLSelectElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('同键复用:键在场景的别的服务上声明过 → 候选注明;显示名预填;确定 = 给同一个人加本服务', async () => {
+    const auditorOnPay: ScenarioParticipant = { key: 'auditor', display: '审核人', services: { 'fin.pay': 'p-auditor-fin-pay' } }
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], participants: [auditorOnPay],
+      debug: debugWith(CFG, [], { declared: [auditorOnPay] }) })
+    await flushPromises()
+    expect(w.find('[data-testid="exec-cand-auditor"]').text()).toContain('已在场景里')
+    await execSelect(w).setValue('c:auditor')
+    expect((bodyQ('[data-testid="exec-pick-display"]') as HTMLInputElement).value).toBe('审核人')
+    await clickBody('[data-testid="exec-pick-ok"]')
+    expect(emittedParts(w)).toEqual([{
+      key: 'auditor', display: '审核人',
+      services: { 'fin.pay': 'p-auditor-fin-pay', 'fin.order': 'p-auditor-fin-order' },
+    }])
+    w.unmount()
+  })
+
+  it('同名不同键不合并:显示名与另一位参与者相同 → 仍是两个参与者(不从名字猜同一个人)', async () => {
+    const auditorHere: ScenarioParticipant = { key: 'auditor', display: '审核人', services: { 'fin.order': 'p-auditor-fin-order' } }
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], participants: [auditorHere],
+      debug: debugWith(CFG, [], { declared: [auditorHere] }) })
+    await flushPromises()
+    await execSelect(w).setValue('c:creator')
+    await setBody('[data-testid="exec-pick-display"]', '审核人')
+    await clickBody('[data-testid="exec-pick-ok"]')
+    expect(emittedParts(w)).toEqual([
+      auditorHere,
+      { key: 'creator', display: '审核人', services: { 'fin.order': 'p-creator-fin-order' } },
+    ])
+    w.unmount()
+  })
+
+  it('未保存的场景(没有 scenarioId):同样能按当前配置选人;账户行只说本地结论(配置里指向哪个条目 · 保存后复核)—— 不伪报账户 / 登录 / 预检通过', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], debug: debugWith(CFG, [], { ready: false }) })
+    await flushPromises()
+    // 还没写执行人:这一步没有参与者那一格,仍是「保存场景后可检查」
+    expect(w.find('[data-testid="step-account"]').text()).toBe('保存场景后可检查')
+    expect(execValues(w)).toEqual(['', 'c:creator', 'c:keeper', 'c:auditor', '__direct__', '__new__'])
+    await execSelect(w).setValue('c:keeper')
+    await clickBody('[data-testid="exec-pick-ok"]')
+    expect(emittedParts(w)).toEqual([{ key: 'keeper', display: 'keeper', services: { 'fin.order': 'p-keeper-fin-order' } }])
+    // 父级回写声明之后(挂载夹具镜像生产用法):账户行按当前配置说这一格的本地结论,
+    // 不出调整键、「检查此步」仍不可点
+    const account = w.find('[data-testid="step-account"]')
+    expect(account.classes()).not.toContain('gap')
+    expect(account.text()).toBe('配置「SIT 标准」里指向 wms-keeper · 保存后复核账户与登录')
+    expect(account.text()).not.toContain('检查通过')
+    expect(w.find('[data-testid="step-account-adjust"]').exists()).toBe(false)
+    expect(w.find('[data-testid="step-check"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('键不合参与者键形态的候选(存量脏数据):列出但禁选,写明原因', async () => {
+    const dirty: ExecConfigRow = { ...CFG, systems: [
+      { service: 'fin.order', bindings: {}, carryOverrides: {}, participants: { 'bad-key': 'x' } },
+    ] }
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], debug: debugWith(dirty) })
+    await flushPromises()
+    const opt = w.find('[data-testid="exec-cand-bad-key"]')
+    expect(opt.attributes('disabled')).toBeDefined()
+    expect(opt.text()).toContain('键不合规')
+    w.unmount()
+  })
+
+  it('引用的参与者组合读不到:这个服务上不出候选,下拉旁如实说一句(不拿别的东西顶上)', async () => {
+    const { w } = mountCanvas({ steps: [stepOn('fin.audit')], debug: debugWith(CFG, []) })
+    await flushPromises()
+    expect(execValues(w)).toEqual(['', '__direct__', '__new__'])
+    expect(w.find('[data-testid="exec-cand-unavailable"]').text()).toContain('引用的参与者组合读不到')
+    w.unmount()
+  })
+
+  it('当前配置变了(工作选择在别处切了 / 这里临时改选):候选随之变;工作选择在别处切了而配置里没有这一格 = 没有候选', async () => {
+    const debug = debugWith(CFG)
+    const { w } = mountCanvas({ steps: [stepOn('fin.order')], debug })
+    await flushPromises()
+    expect(execValues(w)).toContain('c:creator')
+    ;(debug as unknown as { currentConfig: { value: ExecConfigRow | null } }).currentConfig.value = {
+      id: 4, name: '上海', isDefault: false, revision: 1,
+      systems: [{ service: 'fin.order', bindings: {}, carryOverrides: {}, participants: { clerk: 'sh-clerk' } }],
+    }
+    await flushPromises()
+    expect(execValues(w)).toEqual(['', 'c:clerk', '__direct__', '__new__'])
+    ;(debug as unknown as { currentConfig: { value: ExecConfigRow | null } }).currentConfig.value = null
+    await flushPromises()
+    expect(execValues(w)).toEqual(['', '__direct__', '__new__'])
     w.unmount()
   })
 })

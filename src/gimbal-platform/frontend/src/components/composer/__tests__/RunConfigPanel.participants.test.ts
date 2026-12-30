@@ -20,11 +20,17 @@ import type { PrecheckItem, PrecheckResult, SchemeV2 } from '@/api/scenario-comp
 import type { ExecConfigRow } from '@/api/execConfigs'
 import type { ServiceAliasRow } from '@/api/service-aliases'
 import type { ParticipantCandidates, PreviewRequest } from '@/api/runs'
+import ParticipantAdjustDrawer from '@/components/runs/ParticipantAdjustDrawer.vue'
 import type { ScenarioParticipant } from '@/types/plate'
 
 const mocks = vi.hoisted(() => ({
   listAllAliases: vi.fn(), precheckRun: vi.fn(), listExecConfigs: vi.fn(),
   listProjectExecConfigs: vi.fn(), preview: vi.fn(), candidates: vi.fn(),
+  getExecConfig: vi.fn(), getProjectExecConfig: vi.fn(), createExecConfig: vi.fn(),
+  createProjectExecConfig: vi.fn(), getProjectContext: vi.fn(), confirm: vi.fn(),
+}))
+vi.mock('@/utils/confirmAction', () => ({
+  confirmAction: mocks.confirm, promptAction: vi.fn(),
 }))
 vi.mock('@/api/service-aliases', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/api/service-aliases')>()
@@ -39,8 +45,11 @@ vi.mock('@/api/execConfigs', async (importOriginal) => {
   return {
     ...real, listExecConfigs: mocks.listExecConfigs,
     listProjectExecConfigs: mocks.listProjectExecConfigs,
+    getExecConfig: mocks.getExecConfig, getProjectExecConfig: mocks.getProjectExecConfig,
+    createExecConfig: mocks.createExecConfig, createProjectExecConfig: mocks.createProjectExecConfig,
   }
 })
+vi.mock('@/api/projects', () => ({ getProjectContext: mocks.getProjectContext }))
 vi.mock('@/api/environments', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/api/environments')>()
   return { ...real, listEnvironments: vi.fn().mockResolvedValue([{ id: 1, name: 'SIT' }]) }
@@ -176,6 +185,9 @@ beforeEach(() => {
   mocks.listProjectExecConfigs.mockResolvedValue([])
   mocks.preview.mockImplementation(async (body: PreviewRequest) => previewOf(body))
   mocks.candidates.mockResolvedValue(CANDIDATES)
+  // 另存弹窗打开时现取项目 context(判项目档可不可选):缺省读不到 = 按不共享处理
+  mocks.getProjectContext.mockResolvedValue({ kind: 'private', effectivePermissions: {} })
+  mocks.confirm.mockResolvedValue(true)
   // 制单人没有映射 = 缺口(后端:带缺口时 schemeValid=false);带了它的临时调整就没有缺口
   mocks.precheckRun.mockImplementation(async ([item]: PrecheckItem[]) => {
     const gaps = item.participantOverrides?.some((o) => o.key === 'maker')
@@ -221,8 +233,10 @@ describe('RunConfigPanel · 参与者一节', () => {
     const { w } = mountPanel()
     await flushPromises()
     await click(`[data-testid="run-participant-fill-${MAKER}"]`)
+    // 改造计划 S09 起请求另带所选方案的方案号(后端据此认「方案固定了配置」的圈定)
     expect(mocks.candidates).toHaveBeenCalledWith({
       scenarioId: 'sc-1', key: 'maker', service: SVC, credentialSource: 'personal',
+      schemeId: 'rs-def',
     })
     expect(document.body.querySelector('[data-testid="pad-sheet"]')).not.toBeNull()
 
@@ -539,6 +553,205 @@ describe('RunConfigPanel · 继承画布顶部的调试条件(第三步第三片
     expect((document.body.querySelector('[data-testid="run-exec-config"]') as HTMLSelectElement).value).toBe('')
     expect(lastPreview()).not.toHaveProperty('participantOverrides')
     expect(lastPreview()).not.toHaveProperty('execConfigId')
+    w.unmount()
+  })
+})
+
+describe('RunConfigPanel · 逐格调整的统一与带入项(改造计划 S09;收敛稿 §2.3;台账 §3.200)', () => {
+  const q = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
+
+  it('抽屉的候选请求带这次生效的配置选择与方案号(显式选的一套 / 跟随 project_default),与预览、预检同一份', async () => {
+    const { w } = mountPanel({ schemes: [DEFAULT_SCHEME, CUSTOM], initialSchemeId: 'rs-1', initialExecChoice: '5' })
+    await flushPromises()
+    await click(`[data-testid="run-participant-fill-${MAKER}"]`)
+    expect(mocks.candidates).toHaveBeenCalledWith({
+      scenarioId: 'sc-1', key: 'maker', service: SVC, credentialSource: 'personal',
+      execConfigId: 5, schemeId: 'rs-1',
+    })
+    w.unmount()
+    document.body.innerHTML = ''
+
+    const follow = mountPanel({ initialExecChoice: 'project_default' })
+    await flushPromises()
+    await click(`[data-testid="run-participant-adjust-${CHECKER}"]`)
+    expect(mocks.candidates.mock.calls.at(-1)![0]).toEqual({
+      scenarioId: 'sc-1', key: 'checker', service: SVC, credentialSource: 'personal',
+      execConfigMode: 'project_default', schemeId: 'rs-def',
+    })
+    follow.w.unmount()
+  })
+
+  it('抽屉的「现状」带这一格实际取到的账户 —— 差异块据此说账户 / 环境变没变', async () => {
+    const { w } = mountPanel()
+    await flushPromises()
+    await click(`[data-testid="run-participant-adjust-${CHECKER}"]`)
+    expect(w.findComponent(ParticipantAdjustDrawer).props('current'))
+      .toMatchObject({ identity: 'qa-checker', source: 'exec_config', account: { username: 'checker01', envId: 1 } })
+    w.unmount()
+  })
+
+  it('带入项明确列出:从画布调试条件带入的逐条写出、说明这里的增删不改调试那一份;没带入不出这一行', async () => {
+    const { w } = mountPanel({ initialParticipantOverrides: [
+      { key: 'checker', service: SVC, identity: 'qa-temp' }] })
+    await flushPromises()
+    const carried = q('[data-testid="run-participant-carried"]')!
+    expect(carried.textContent).toContain('从画布调试条件带入 1 项')
+    expect(carried.textContent).toContain(`checker × ${SVC} → qa-temp`)
+    expect(carried.textContent).toContain('不改画布里的那一份')
+    w.unmount()
+    document.body.innerHTML = ''
+
+    const none = mountPanel()
+    await flushPromises()
+    expect(q('[data-testid="run-participant-carried"]')).toBeNull()
+    none.w.unmount()
+  })
+
+  it('另存的底按「预检解析值 > 生效预览解析值 > 显式 > 方案固定 > 项目默认」:预检说是项目默认行(9)、预览说是个人行(5)→ 底认预检的 9,标明是项目行 —— 弹窗直接走项目入口读,不去个人入口撞 404', async () => {
+    const projectRow: ExecConfigRow = { id: 9, name: 'SIT 标准', isDefault: false, revision: 0, systems: [] }
+    mocks.listProjectExecConfigs.mockResolvedValue([projectRow])
+    // 生效预览解析出来的是另一行(个人配置 #5):预检回包更可靠,底认预检的
+    mocks.precheckRun.mockResolvedValue([pass({ execConfigId: 9, execConfigSource: 'project_default' })])
+    mocks.getProjectContext.mockResolvedValue({ kind: 'private', effectivePermissions: {} })
+    mocks.getProjectExecConfig.mockResolvedValue(projectRow)
+    mocks.createExecConfig.mockResolvedValue({ ...projectRow, id: 11, name: 'SIT 标准 · 另存', isDefault: false })
+    const { w } = mountPanel()
+    await flushPromises()
+    await click(`[data-testid="run-participant-fill-${MAKER}"]`)
+    await click('[data-testid="pad-pick-qa-temp"]')
+    await click('[data-testid="pad-save-as"]')
+    await flushPromises()
+    expect(q('[data-testid="ecsa-item-base"]')!.textContent).toContain('SIT 标准')
+    ;(q('[data-testid="ecsa-confirm"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(mocks.getProjectExecConfig).toHaveBeenCalledWith(7, 9)
+    expect(mocks.getExecConfig).not.toHaveBeenCalled()       // 不去个人入口碰运气
+    expect(mocks.createExecConfig).toHaveBeenCalledWith({
+      name: 'SIT 标准 · 另存', systems: expect.any(Array),
+    })
+    // 另存不覆盖底:没有任何改底 / 设默认的调用;这次执行的临时调整仍是空
+    expect(mocks.createProjectExecConfig).not.toHaveBeenCalled()
+    expect(q('[data-testid="run-participant-adjust-count"]')).toBeNull()
+    w.unmount()
+  })
+  it('预检回包没说配置、生效预览说了:底认预览解析出来的那一行(不是项目默认行,也不是显式推的)', async () => {
+    mocks.listExecConfigs.mockResolvedValue([{ id: 5, name: '我的 SIT', isDefault: false, revision: 0, systems: [] }])
+    mocks.listProjectExecConfigs.mockResolvedValue([
+      { id: 1, name: '常设', isDefault: true, revision: 0, systems: [] }])
+    mocks.precheckRun.mockResolvedValue([pass()])
+    const { w } = mountPanel()
+    await flushPromises()
+    await click(`[data-testid="run-participant-fill-${MAKER}"]`)
+    await click('[data-testid="pad-pick-qa-temp"]')
+    await click('[data-testid="pad-save-as"]')
+    await flushPromises()
+    expect(q('[data-testid="ecsa-item-base"]')!.textContent).toContain('我的 SIT')
+    expect(q('[data-testid="ecsa-item-base"]')!.textContent).not.toContain('常设')
+    w.unmount()
+  })
+})
+
+describe('RunConfigPanel · 切换执行配置前先看哪些调整会失效(改造计划 S09 评审项;收敛稿 §2.3;台账 §3.201)', () => {
+  // 收敛稿:先展示将失效的调整,确认切换后清理并复检,取消保持原值。试算 = 现有的
+  // 预检入参只换配置的两个键(调整、绑定、凭证来源、版本对都不动)
+  const picker = () => document.body.querySelector('[data-testid="run-exec-config"]') as HTMLSelectElement
+  async function pick(v: string): Promise<void> {
+    picker().value = v
+    picker().dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+  }
+  const INHERITED = [
+    { key: 'maker', service: SVC, identity: 'qa-temp' },
+    { key: 'checker', service: SVC, identity: 'qa-checker' },
+  ]
+  /** 试算(入参里还有 maker 那一格的调整)= 新配置圈外有 qa-temp;正式的预检照旧 */
+  function circledOutOnProbe() {
+    mocks.precheckRun.mockImplementation(async ([item]: PrecheckItem[]) => {
+      if (item.participantOverrides?.some((o) => o.key === 'maker')) {
+        return [pass({ notCircled: ['qa-temp'] })]
+      }
+      const gaps = [{ key: 'maker', display: '制单人', service: SVC, label: MAKER }]
+      return [pass({ participantGaps: gaps, schemeValid: false })]
+    })
+  }
+
+  it('没有调整:直接切,不问;切了按新的入参正式预检一次', async () => {
+    const { w } = mountPanel()
+    await flushPromises()
+    mocks.precheckRun.mockClear()
+    await pick('5')
+    expect(picker().value).toBe('5')
+    expect(mocks.precheckRun).toHaveBeenCalledTimes(1)
+    expect(lastItem()).toMatchObject({ execConfigId: 5 })
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('有调整、新配置圈外有其中的条目:先问(写配置名与那一项);确认 → 切换、只清掉失效的那项并重新检查', async () => {
+    const { w } = mountPanel({ initialParticipantOverrides: INHERITED })
+    await flushPromises()
+    mocks.precheckRun.mockClear()
+    circledOutOnProbe()
+    await pick('5')
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+    const [message, title, options] = mocks.confirm.mock.calls[0]
+    expect(message).toContain('我的 SIT')
+    expect(message).toContain(`maker × ${SVC} → qa-temp`)
+    expect(message).toContain('其余 1 项调整保留')
+    expect(title).toBe('切换执行配置')
+    expect(options).toMatchObject({ confirmButtonText: '切换并清掉这 1 项', cancelButtonText: '取消' })
+    // 试算入参:新配置 + 现有的全部调整
+    expect(mocks.precheckRun.mock.calls[0][0][0])
+      .toMatchObject({ execConfigId: 5, participantOverrides: INHERITED })
+    expect(picker().value).toBe('5')
+    // 正式的预检 / 预览按切换后的入参重发:只剩没失效的那一项
+    expect(lastItem()).toMatchObject({ execConfigId: 5, participantOverrides: [INHERITED[1]] })
+    expect(lastPreview()).toMatchObject({ execConfigId: 5, participantOverrides: [INHERITED[1]] })
+    expect(document.body.querySelector('[data-testid="run-participant-adjust-count"]')!.textContent)
+      .toContain('1 项')
+    w.unmount()
+  })
+
+  it('取消:保持原来的配置与全部调整', async () => {
+    const { w } = mountPanel({ initialParticipantOverrides: INHERITED })
+    await flushPromises()
+    mocks.precheckRun.mockClear()
+    circledOutOnProbe()
+    mocks.confirm.mockResolvedValue(false)
+    await pick('5')
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+    expect(picker().value).toBe('')
+    // 试算是最后一次预检调用:取消之后没有按新配置的正式预检 / 预览;发起的载荷照旧
+    expect(mocks.precheckRun).toHaveBeenCalledTimes(1)
+    expect(lastPreview()).toMatchObject({ participantOverrides: INHERITED })
+    expect(lastPreview()).not.toHaveProperty('execConfigId')
+    await click('[data-testid="run-confirm"]')
+    expect(confirmOpts(w)).toMatchObject({ participantOverrides: INHERITED })
+    expect(confirmOpts(w)).not.toHaveProperty('execConfigId')
+    w.unmount()
+  })
+
+  it('试算失败:不拦切换、不问;调整先都留着,失效的那一格由切换后的正式预检点名', async () => {
+    const { w } = mountPanel({ initialParticipantOverrides: INHERITED })
+    await flushPromises()
+    mocks.precheckRun.mockClear()
+    mocks.precheckRun.mockRejectedValueOnce(new Error('网关超时'))
+    await pick('5')
+    expect(picker().value).toBe('5')
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(mocks.precheckRun.mock.calls[0][0][0]).toMatchObject({ execConfigId: 5, participantOverrides: INHERITED })
+    expect(lastItem()).toMatchObject({ execConfigId: 5, participantOverrides: INHERITED })
+    w.unmount()
+  })
+
+  it('有调整、新配置圈定都覆盖:直接切、调整全留,不问', async () => {
+    const { w } = mountPanel({ initialParticipantOverrides: INHERITED })
+    await flushPromises()
+    mocks.precheckRun.mockClear()
+    await pick('5')
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(picker().value).toBe('5')
+    expect(lastItem()).toMatchObject({ execConfigId: 5, participantOverrides: INHERITED })
     w.unmount()
   })
 })

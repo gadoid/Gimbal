@@ -1,7 +1,7 @@
 <!--
   CaseComposerConfig.vue — ③ 配置 (平面风统一)
-  样式走 composer.css 共享层; 8 个子区块:
-  时间策略 / 重试 / 前置 / 后置 / 变量 / 服务 / 用户认证 / 参与者
+  样式走 composer.css 共享层; 7 个子区块:
+  时间策略 / 重试 / 前置 / 后置 / 变量 / 执行资源(需求表 + 参与者 + 高级区)/ 断言管理
 -->
 <template>
   <div class="c-page c-form">
@@ -209,16 +209,18 @@
       <button class="c-add" @click="addVar">+ 添加变量</button>
     </div>
 
-    <!-- 服务范围(实例层):服务 → 实例(服务×环境) → 调用身份。
+    <!-- 执行资源(改造计划 S08;收敛稿 §2.2 第 4 条):需求表(ServiceRequirements,按顶部
+         调试条件列出 引用步骤 / 实际身份 / 账户 / 环境 / 来源 / 补齐操作)+ 参与者声明
+         + 高级区(手动服务范围:服务 → 实例(服务×环境)→ 调用身份,与旧直引)。
          范围只存 {service, envId} 引用(envId 必填,服务级引用已退役);
          实例事实(URL/登录口/身份)来自 /services/instance-overview,
-         不落场景 payload。 -->
+         不落场景 payload;范围标签不决定实际环境。 -->
     <div class="c-card svc-card">
       <div class="c-card-head">
         <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="M2 8h20M8 2v20"/></svg>
         <div>
-          <h3>服务与参与者</h3>
-          <p class="c-head-desc">步骤和前后置操作决定依赖。下方可补选实例，环境标签仅标记范围，实际匹配以调试条件为准。</p>
+          <h3>执行资源</h3>
+          <p class="c-head-desc">场景里只声明「谁(参与者)× 哪个服务」;实际身份、账户与环境由执行配置决定 —— 下表按顶部调试条件列出每个需求的引用步骤、实际身份、账户、环境、来源与补齐操作;场景未保存时先看本地缺项。手动服务范围与旧直引收在高级区。</p>
         </div>
       </div>
 
@@ -226,331 +228,334 @@
         :hooks="[setupList, teardownList]" :overview="overview" :debug="debug"
         :participants="participantRows" @adjust="emit('adjust', $event)"
         @pick="openPicker" />
-      <h4 class="scope-title">服务范围</h4>
-      <div v-if="overviewFailed || resolutionFailed" class="svc-degraded" data-testid="cfg-svc-degraded">
-        范围事实读取失败 —— 不代表未注册;
-        <Button variant="link" size="sm" @click="reloadScopeFacts">重试</Button>
-      </div>
-      <p v-if="debug?.preview.value?.env?.environmentId != null && !debug.stale.value" class="svc-env-line">
-        调试环境 · {{ debug.envNames.value[debug.preview.value.env.environmentId] || '#' + debug.preview.value.env.environmentId }}
-      </p>
-      <div v-else-if="resolution?.envMixed?.length" class="svc-degraded" data-testid="cfg-svc-env-mixed">
-        执行标签混拼:{{ resolution.envMixed.join('、') }} —— 派发会 409,请在步骤里统一身份条目的环境
-      </div>
-      <p v-else-if="resolution?.environment" class="svc-env-line">
-        场景环境:{{ resolution.environment.envName || `#${resolution.environment.envId}` }}
-        ({{ ENV_SOURCE_LABEL[resolution.environment.source] || resolution.environment.source }})
-      </p>
 
-      <div v-if="!scopeRows.length" class="c-empty">
-        <p>还没有选入服务实例 —— 「选择服务实例」先选服务、再选该服务的实例</p>
-      </div>
-      <table v-else class="users-table slib-table">
-        <thead><tr><th>服务 / 实例</th><th>URL</th><th>调用身份</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="row in scopeRows" :key="row.key" :data-testid="`cfg-svc-row-${row.key}`">
-            <td>
-              <code class="alias">{{ row.service }}</code>
-              <span v-for="tag in row.tags" :key="tag" class="svc-pill">{{ tag }}</span>
-              <span v-if="row.serviceMissing" class="svc-warn" title="服务不在主档 —— 去服务注册登记">服务未注册</span>
-              <span v-else-if="row.missing" class="svc-warn" title="该实例在注册表不存在(可能已删除)">实例不存在</span>
-            </td>
-            <td class="cell-url" :title="row.urls.map((u) => `${u.envName}: ${u.url}`).join('\n') || '缺 API 地址'">
-              <template v-if="row.baseUrl">
-                {{ row.baseUrl }}<span v-if="row.urls.length > 1" class="svc-warn">+{{ row.urls.length - 1 }}</span>
-              </template>
-              <span v-else class="svc-warn">缺地址</span>
-            </td>
-            <td>{{ row.identityCount }} 条
-              <small class="svc-env-line">{{ row.refs.every(isRequired) ? '步骤引用' : row.refs.some(isRequired) ? '含手动添加' : '手动添加' }}</small>
-            </td>
-            <td class="svc-cell-x">
-              <button type="button" class="svc-x"
-                :data-testid="`cfg-svc-rm-${row.key}`"
-                :disabled="row.refs.every(isRequired)"
-                :title="row.refs.every(isRequired) ? '步骤仍在引用此实例' : '移出手动添加的实例，保留步骤引用'"
-                @click="removeScopeRefs(row.refs)">×</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <!-- 参与者(映射来源):场景里的业务角色。步骤在「执行人」里选参与者;「参与者 ×
+           服务」的认证标签绑定到哪个身份条目在执行配置里定 —— 换人只改执行配置,
+           场景不动。键是稳定短名(步骤的模板引用按标签写),显示名只是标签。
+           与需求表同属「执行资源」(改造计划 S08);移除被步骤引用的先确认 -->
+      <div class="exec-participants" data-testid="cfg-participants">
+        <h4 class="scope-title">参与者</h4>
+        <div v-if="!participantRows.length" class="c-empty" data-testid="cfg-part-empty">
+          <p>还没有参与者 —— 在步骤的「执行人」下拉里新增,或点下方添加</p>
+        </div>
+        <table v-else class="users-table slib-table">
+          <thead><tr><th style="width:11rem">显示名</th><th>键</th><th>服务 × 认证标签</th><th style="width:5rem">引用步骤</th><th style="width:8rem"></th></tr></thead>
+          <tbody>
+            <tr v-for="p in participantRows" :key="p.key" :data-testid="`cfg-part-row-${p.key}`">
+              <td><Input v-model="p.display" class="h-8" placeholder="显示名(空 = 用键)"
+                         :data-testid="`cfg-part-display-${p.key}`" /></td>
+              <td><code class="alias">{{ p.key }}</code></td>
+              <td>
+                <span v-for="(label, service) in p.services" :key="service" class="part-svc"
+                      :data-testid="`cfg-part-svc-${p.key}-${service}`"
+                      :title="'步骤请求头里写 ' + '$' + '{auth.' + label + '.token}'">
+                  <span class="mono">{{ service }}</span>
+                  <span class="part-arrow">→</span>
+                  <code class="mono">{{ label }}</code>
+                  <button type="button" class="part-svc-x" :data-testid="`cfg-part-svc-rm-${p.key}-${service}`"
+                          title="移除这个服务(它的认证标签随之移除)"
+                          @click="removeParticipantService(p.key, service)">×</button>
+                </span>
+              </td>
+              <td :data-testid="`cfg-part-refs-${p.key}`">{{ stepCountOf(p) ? `${stepCountOf(p)} 步` : '—' }}</td>
+              <td class="part-ops">
+                <button type="button" class="part-addsvc" :data-testid="`cfg-part-addsvc-${p.key}`"
+                        @click="openPartDialog(p.key)">+ 服务</button>
+                <button type="button" class="svc-x" :data-testid="`cfg-part-rm-${p.key}`"
+                        title="移除参与者" @click="removeParticipant(p.key)">×</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="users-actions">
+          <button type="button" class="c-add" data-testid="cfg-part-add" @click="openPartDialog()">+ 添加参与者</button>
+        </div>
 
-      <div class="users-actions">
-        <button type="button" class="c-add" data-testid="cfg-svc-add" @click="openPicker()">+ 选择服务实例</button>
-        <button v-if="canManage" type="button" class="c-add" data-testid="cfg-svc-create" @click="openCreate()">+ 创建实例</button>
-      </div>
-
-      <!-- 两层选择器:先服务,再实例 -->
-      <Dialog :open="pickerOpen" @update:open="pickerOpen = $event">
-        <DialogContent class="max-w-[44rem]">
-          <DialogHeader>
-            <DialogTitle>{{ pickerStep === 'service' ? '选择服务' : `${pickerService} · 实例` }}</DialogTitle>
-          </DialogHeader>
-          <p class="import-hint">
-            {{ pickerStep === 'service'
-              ? '先选已登记的服务;下一步查看该服务的实例(环境是实例的 tag)。'
-              : '添加到范围后,在下方「凭证与调用身份」按实例映射身份与凭证。' }}
-          </p>
-          <div class="search-row">
-            <Input v-if="pickerStep === 'service'" v-model="scopeQuery" type="search"
-              data-testid="cfg-svc-q" placeholder="搜索 服务 / 系统" class="h-8" />
-            <Button v-else variant="link" size="sm" class="uc-op" data-testid="cfg-svc-back" @click="backToServices">← 返回服务列表</Button>
-          </div>
-          <div v-if="overviewFailed" class="svc-degraded" data-testid="cfg-svc-picker-failed">
-            主档/实例读取失败;<Button variant="link" size="sm" @click="loadOverview">重试</Button>
-          </div>
-          <div v-else-if="overviewLoading || !overview" class="pool-list">
-            <p class="c-empty m-0">候选加载中…</p>
-          </div>
-          <div v-else-if="pickerStep === 'service'" class="pool-list">
-            <p v-if="!pickerServices.length" class="c-empty">
-              没有匹配的服务 —— 去服务注册页登记后回来刷新
-              <Button variant="link" size="sm" class="uc-op" data-testid="cfg-svc-go-registry" @click="goServiceAdmin">去服务注册登记</Button>
+        <!-- 新增参与者 / 给已有参与者加服务:键的形态、数量上限、场景内标签撞名在这里
+             先拦(与后端同一规则的子集);与登记的身份条目撞名、步骤与标签的服务对
+             得上没有,由后端保存面把关 -->
+        <Dialog :open="partOpen" @update:open="partOpen = $event">
+          <DialogContent class="max-w-[30rem]">
+            <DialogHeader>
+              <DialogTitle data-testid="cfg-part-dlg">{{ partTarget ? `给「${partDisplayName}」加服务` : '新增参与者' }}</DialogTitle>
+            </DialogHeader>
+            <p class="import-hint">
+              同一个参与者在每个服务上各有一个认证标签,按「p-键-服务」生成;标签绑定到哪个身份条目在执行配置里定。
             </p>
-            <div v-for="svc in pickerServices" :key="svc.name" class="pool-item">
-              <span class="pool-user">{{ svc.name }}</span>
-              <span class="pool-entries">
-                <span class="svc-pill">{{ svc.instances.length }} 部署</span>
-                <Button variant="link" size="sm" class="uc-op" :data-testid="`cfg-svc-open-${svc.name}`" @click="selectService(svc.name)">查看实例 →</Button>
-              </span>
+            <div class="svc-form">
+              <div v-if="!partTarget" class="svc-form-row">
+                <span class="c-inline-label">键</span>
+                <Input v-model="partForm.key" class="h-8" placeholder="如 creator(字母开头,不含连字符)"
+                       data-testid="cfg-part-dlg-key" @update:model-value="partError = ''" />
+              </div>
+              <div v-if="!partTarget" class="svc-form-row">
+                <span class="c-inline-label">显示名</span>
+                <Input v-model="partForm.display" class="h-8" placeholder="如 制单人(空 = 用键)"
+                       data-testid="cfg-part-dlg-display" />
+              </div>
+              <div class="svc-form-row">
+                <span class="c-inline-label">服务</span>
+                <select v-model="partForm.service" class="svc-native" data-testid="cfg-part-dlg-service">
+                  <option value="" disabled>选择服务</option>
+                  <option v-for="s in serviceCandidates" :key="s" :value="s">{{ s }}</option>
+                </select>
+              </div>
+              <p v-if="!serviceCandidates.length" class="svc-env-line">
+                还没有可选的服务 —— 先给步骤选服务(候选 = 步骤引用的服务键 ∪ 已登记的服务)。
+              </p>
+              <p v-else-if="partForm.service && PARTICIPANT_KEY_RE.test(partForm.key.trim())"
+                 class="svc-env-line" data-testid="cfg-part-dlg-preview">
+                认证标签:{{ participantLabelFor(partForm.key.trim(), partForm.service) }}
+              </p>
+              <p v-if="partError" class="pick-err" data-testid="cfg-part-dlg-err">{{ partError }}</p>
             </div>
-          </div>
-          <div v-else class="pool-list">
-            <p v-if="!pickerGroups.length" class="c-empty">
-              该服务还没有实例 —— 点上方「+ 创建实例」新建
-            </p>
-            <div v-for="g in pickerGroups" :key="g.key" class="pool-item" :data-testid="`cfg-svc-inst-${g.key}`">
-              <span class="pool-user">
-                <span v-for="tag in g.tags" :key="tag" class="svc-pill">{{ tag }}</span>
-              </span>
-              <span class="pool-system cell-url"
-                :title="g.urls.map((u) => `${u.envName}: ${u.url}`).join('\n') || '缺地址'">
-                {{ g.baseUrl || '缺地址' }}
-                <template v-if="g.urls.length > 1">+{{ g.urls.length - 1 }}</template>
-              </span>
-              <span class="pool-entries">
-                <span class="svc-pill">{{ g.identityCount }} 身份</span>
-                <Button variant="link" size="sm" class="uc-op"
-                  :data-testid="`cfg-svc-pick-${g.key}`"
-                  :disabled="groupInScope(pickerService, g.envs)"
-                  @click="addGroup(pickerService, g.envs)">
-                  {{ groupInScope(pickerService, g.envs) ? '已添加' : '添加' }}
-                </Button>
-              </span>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" @click="pickerOpen = false">关闭</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter class="mt-1">
+              <Button type="button" variant="outline" data-testid="cfg-part-dlg-cancel"
+                      @click="partOpen = false">取消</Button>
+              <Button type="button" data-testid="cfg-part-dlg-ok" @click="submitPartDialog">
+                {{ partTarget ? '添加' : '添加参与者' }}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-      <!-- 创建实例(Admin):地址 + 登录口 + 可选默认调用身份 -->
-      <Dialog :open="createOpen" @update:open="createOpen = $event">
-        <DialogContent class="max-w-[36rem]">
-          <DialogHeader><DialogTitle>创建实例{{ createForm.service ? ` · ${createForm.service}` : '' }}</DialogTitle></DialogHeader>
-          <p class="import-hint">
-            实例 = 服务 × 环境(环境是实例的 tag);API 地址落部署表,登录口
-            按「系统 × 环境」共享(修改会影响同系统全部服务),调用身份只
-            建声明、不建凭证。
-          </p>
-          <div class="svc-form">
-            <div class="svc-form-row">
-              <span class="c-inline-label">服务</span>
-              <select v-model="createForm.service" class="svc-native"
-                data-testid="cfg-svc-create-service">
-                <option value="" disabled>选择已登记服务</option>
-                <option v-for="s in overview?.services ?? []" :key="s.name" :value="s.name">
-                  {{ s.name }}
-                </option>
-              </select>
-            </div>
-            <div class="svc-form-row">
-              <span class="c-inline-label">环境</span>
-              <select v-model="createForm.envMode" class="svc-native">
-                <option value="existing">已有环境</option>
-                <option value="tag">新标签</option>
-              </select>
-              <select v-if="createForm.envMode === 'existing'" v-model="createForm.envId" class="svc-native"
-                data-testid="cfg-svc-create-env">
-                <option :value="null" disabled>选择环境</option>
-                <option v-for="e in envs" :key="e.id" :value="e.id">{{ e.name }}{{ e.is_default ? '(默认)' : '' }}</option>
-              </select>
-              <Input v-else v-model="createForm.envTag" class="h-8" placeholder="新环境标签(不存在则自动登记)" />
-            </div>
-            <div class="svc-form-row">
-              <span class="c-inline-label">API 地址</span>
-              <Input v-model="createForm.baseUrl" class="h-8" data-testid="cfg-svc-create-baseurl"
-                :placeholder="PH_URL" />
-            </div>
-            <div class="svc-form-row">
-              <span class="c-inline-label">登录口</span>
-              <Input v-model="createForm.loginUrl" class="h-8" data-testid="cfg-svc-create-login"
-                :placeholder="PH_LOGIN_URL" />
-            </div>
-            <div class="svc-form-row">
-              <span class="c-inline-label">版本线</span>
-              <Input v-model="createForm.line" class="h-8" placeholder="例 v4.4#3(可空)" />
-              <span class="c-inline-label">说明</span>
-              <Input v-model="createForm.note" class="h-8" placeholder="可选" />
-            </div>
-            <div class="svc-form-row">
-              <span class="c-inline-label">调用身份</span>
-              <Switch :model-value="createForm.withIdentity"
-                @update:model-value="(v) => (createForm.withIdentity = !!v)" />
-              <Input v-if="createForm.withIdentity" v-model="createForm.aliasName" class="h-8"
-                data-testid="cfg-svc-create-alias" placeholder="条目名(默认凭证)" />
-            </div>
-            <p v-if="createError" class="pick-err" data-testid="cfg-svc-create-err">{{ createError }}</p>
-          </div>
-          <DialogFooter class="mt-1">
-            <Button type="button" variant="outline" @click="createOpen = false">取消</Button>
-            <Button type="button" :disabled="createSaving" data-testid="cfg-svc-create-submit" @click="submitCreate">
-              {{ createSaving ? '创建中…' : '创建实例' }}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-
-      <!-- 迁移面:存量 authored 声明(② 层退役)—— 只能清除,不能新增 -->
-      <div v-if="declaredRows.length" class="svc-migrate" data-testid="cfg-svc-migrate">
-        <p class="svc-migrate-head">
-          ⚠ 待迁移的内嵌地址声明({{ declaredRows.length }} 键)—— 场景不再持有地址:
-          地址请配置到「服务注册」的部署表(按环境);保存前清除声明,否则 enforce 后保存被拒。
-          <button type="button" class="c-kv-del svc-clear-all" data-testid="cfg-svc-clear-all" @click="clearAllDeclared">全部清除</button>
+        <!-- 移除被步骤引用的参与者 / 服务:确认,不连带改步骤 —— 步骤里的模板引用
+             留给作者换执行人(配置步拿不到步骤,也不该替作者改请求) -->
+        <Dialog :open="partConfirmOpen" @update:open="partConfirmOpen = $event">
+          <DialogContent class="max-w-[30rem]">
+            <DialogHeader><DialogTitle>移除前先确认</DialogTitle></DialogHeader>
+            <p class="import-hint" data-testid="cfg-part-confirm">{{ partConfirmText }}</p>
+            <DialogFooter class="mt-1">
+              <Button type="button" variant="outline" data-testid="cfg-part-confirm-cancel"
+                      @click="partConfirmOpen = false">先不改</Button>
+              <Button type="button" variant="destructive" data-testid="cfg-part-confirm-ok"
+                      @click="confirmPartRemoval">确认移除</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+      <!-- 高级区(改造计划 S08;收敛稿 §2.2 第 4 条):手动服务范围与旧直引收进来,默认
+           收起 —— 范围标签不决定实际环境(环境 / 地址 / 账户按顶部调试条件解析)。
+           有必须处理的事(存量内嵌地址声明不清洗保存被拒、执行标签混拼派发会 409)
+           时默认展开,不藏在收起的面里 -->
+      <details class="exec-advanced" data-testid="cfg-exec-advanced"
+               :open="declaredRows.length > 0 || !!resolution?.envMixed?.length">
+        <summary class="exec-advanced-summary">高级:手动服务范围与旧直引</summary>
+        <p class="svc-env-line exec-advanced-note">范围标签不决定实际环境:环境、地址与账户都按顶部调试条件解析;这里只补选实例、维护旧场景的直接身份引用与存量内嵌地址声明。</p>
+        <h4 class="scope-title">服务范围</h4>
+        <div v-if="overviewFailed || resolutionFailed" class="svc-degraded" data-testid="cfg-svc-degraded">
+          范围事实读取失败 —— 不代表未注册;
+          <Button variant="link" size="sm" @click="reloadScopeFacts">重试</Button>
+        </div>
+        <p v-if="debug?.preview.value?.env?.environmentId != null && !debug.stale.value" class="svc-env-line">
+          调试环境 · {{ debug.envNames.value[debug.preview.value.env.environmentId] || '#' + debug.preview.value.env.environmentId }}
         </p>
-        <div v-for="(s, i) in declaredRows" :key="s.alias" class="c-kv-row svc-row">
-          <span class="mono">{{ s.alias }}</span>
-          <span class="c-kv-sep">→</span>
-          <span class="mono svc-url">{{ s.baseUrl }}</span>
-          <button class="c-kv-del" :data-testid="`cfg-svc-clear-${s.alias}`" @click="removeServiceAt(i)">×</button>
+        <div v-else-if="resolution?.envMixed?.length" class="svc-degraded" data-testid="cfg-svc-env-mixed">
+          执行标签混拼:{{ resolution.envMixed.join('、') }} —— 派发会 409,请在步骤里统一身份条目的环境
         </div>
-      </div>
+        <p v-else-if="resolution?.environment" class="svc-env-line">
+          场景环境:{{ resolution.environment.envName || `#${resolution.environment.envId}` }}
+          ({{ ENV_SOURCE_LABEL[resolution.environment.source] || resolution.environment.source }})
+        </p>
 
-      <!-- 实例与身份映射沿用原有登记和只读权限 -->
-      <UsersCard
-        v-model="local.users"
-        :auth-drafts="authDrafts"
-        :project-id="projectId"
-        :scoped-instances="scopedInstances"
-        :locked="instanceRequired"
-        @update:auth-drafts="emit('update:authDrafts', $event)"
-        @registry-changed="loadOverview"
-        @remove-instance="removeInstanceGroup"
-      />
-
-    </div>
-
-    <!-- 参与者(映射来源):场景里的业务角色。步骤在「执行人」里选参与者;「参与者 ×
-         服务」的认证标签绑定到哪个身份条目在执行配置里定 —— 换人只改执行配置,
-         场景不动。键是稳定短名(步骤的模板引用按标签写),显示名只是标签 -->
-    <div class="c-card participants-card" data-testid="cfg-participants">
-      <div class="c-card-head">
-        <svg class="c-head-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a4 4 0 014-4h6a4 4 0 014 4v2"/><circle cx="18.5" cy="7" r="2.5"/></svg>
-        <div>
-          <h3>参与者</h3>
-          <p class="c-head-desc">场景里的业务角色(如制单人、审核人)—— 步骤的「执行人」选参与者;「参与者 × 服务」绑定到哪个身份条目在执行配置里定,换人只改执行配置、场景不动</p>
+        <div v-if="!scopeRows.length" class="c-empty">
+          <p>还没有选入服务实例 —— 「选择服务实例」先选服务、再选该服务的实例</p>
         </div>
-      </div>
-      <div v-if="!participantRows.length" class="c-empty" data-testid="cfg-part-empty">
-        <p>还没有参与者 —— 在步骤的「执行人」下拉里新增,或点下方添加</p>
-      </div>
-      <table v-else class="users-table slib-table">
-        <thead><tr><th style="width:11rem">显示名</th><th>键</th><th>服务 × 认证标签</th><th style="width:5rem">引用步骤</th><th style="width:8rem"></th></tr></thead>
-        <tbody>
-          <tr v-for="p in participantRows" :key="p.key" :data-testid="`cfg-part-row-${p.key}`">
-            <td><Input v-model="p.display" class="h-8" placeholder="显示名(空 = 用键)"
-                       :data-testid="`cfg-part-display-${p.key}`" /></td>
-            <td><code class="alias">{{ p.key }}</code></td>
-            <td>
-              <span v-for="(label, service) in p.services" :key="service" class="part-svc"
-                    :data-testid="`cfg-part-svc-${p.key}-${service}`"
-                    :title="'步骤请求头里写 ' + '$' + '{auth.' + label + '.token}'">
-                <span class="mono">{{ service }}</span>
-                <span class="part-arrow">→</span>
-                <code class="mono">{{ label }}</code>
-                <button type="button" class="part-svc-x" :data-testid="`cfg-part-svc-rm-${p.key}-${service}`"
-                        title="移除这个服务(它的认证标签随之移除)"
-                        @click="removeParticipantService(p.key, service)">×</button>
-              </span>
-            </td>
-            <td :data-testid="`cfg-part-refs-${p.key}`">{{ stepCountOf(p) ? `${stepCountOf(p)} 步` : '—' }}</td>
-            <td class="part-ops">
-              <button type="button" class="part-addsvc" :data-testid="`cfg-part-addsvc-${p.key}`"
-                      @click="openPartDialog(p.key)">+ 服务</button>
-              <button type="button" class="svc-x" :data-testid="`cfg-part-rm-${p.key}`"
-                      title="移除参与者" @click="removeParticipant(p.key)">×</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="users-actions">
-        <button type="button" class="c-add" data-testid="cfg-part-add" @click="openPartDialog()">+ 添加参与者</button>
-      </div>
+        <table v-else class="users-table slib-table">
+          <thead><tr><th>服务 / 实例</th><th>URL</th><th>调用身份</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="row in scopeRows" :key="row.key" :data-testid="`cfg-svc-row-${row.key}`">
+              <td>
+                <code class="alias">{{ row.service }}</code>
+                <span v-for="tag in row.tags" :key="tag" class="svc-pill">{{ tag }}</span>
+                <span v-if="row.serviceMissing" class="svc-warn" title="服务不在主档 —— 去服务注册登记">服务未注册</span>
+                <span v-else-if="row.missing" class="svc-warn" title="该实例在注册表不存在(可能已删除)">实例不存在</span>
+              </td>
+              <td class="cell-url" :title="row.urls.map((u) => `${u.envName}: ${u.url}`).join('\n') || '缺 API 地址'">
+                <template v-if="row.baseUrl">
+                  {{ row.baseUrl }}<span v-if="row.urls.length > 1" class="svc-warn">+{{ row.urls.length - 1 }}</span>
+                </template>
+                <span v-else class="svc-warn">缺地址</span>
+              </td>
+              <td>{{ row.identityCount }} 条
+                <small class="svc-env-line">{{ row.refs.every(isRequired) ? '步骤引用' : row.refs.some(isRequired) ? '含手动添加' : '手动添加' }}</small>
+              </td>
+              <td class="svc-cell-x">
+                <button type="button" class="svc-x"
+                  :data-testid="`cfg-svc-rm-${row.key}`"
+                  :disabled="row.refs.every(isRequired)"
+                  :title="row.refs.every(isRequired) ? '步骤仍在引用此实例' : '移出手动添加的实例，保留步骤引用'"
+                  @click="removeScopeRefs(row.refs)">×</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
 
-      <!-- 新增参与者 / 给已有参与者加服务:键的形态、数量上限、场景内标签撞名在这里
-           先拦(与后端同一规则的子集);与登记的身份条目撞名、步骤与标签的服务对
-           得上没有,由后端保存面把关 -->
-      <Dialog :open="partOpen" @update:open="partOpen = $event">
-        <DialogContent class="max-w-[30rem]">
-          <DialogHeader>
-            <DialogTitle data-testid="cfg-part-dlg">{{ partTarget ? `给「${partDisplayName}」加服务` : '新增参与者' }}</DialogTitle>
-          </DialogHeader>
-          <p class="import-hint">
-            同一个参与者在每个服务上各有一个认证标签,按「p-键-服务」生成;标签绑定到哪个身份条目在执行配置里定。
+        <div class="users-actions">
+          <button type="button" class="c-add" data-testid="cfg-svc-add" @click="openPicker()">+ 选择服务实例</button>
+          <button v-if="canManage" type="button" class="c-add" data-testid="cfg-svc-create" @click="openCreate()">+ 创建实例</button>
+        </div>
+
+        <!-- 两层选择器:先服务,再实例 -->
+        <Dialog :open="pickerOpen" @update:open="pickerOpen = $event">
+          <DialogContent class="max-w-[44rem]">
+            <DialogHeader>
+              <DialogTitle>{{ pickerStep === 'service' ? '选择服务' : `${pickerService} · 实例` }}</DialogTitle>
+            </DialogHeader>
+            <p class="import-hint">
+              {{ pickerStep === 'service'
+                ? '先选已登记的服务;下一步查看该服务的实例(环境是实例的 tag)。'
+                : '添加到范围后,在下方「凭证与调用身份」按实例映射身份与凭证。' }}
+            </p>
+            <div class="search-row">
+              <Input v-if="pickerStep === 'service'" v-model="scopeQuery" type="search"
+                data-testid="cfg-svc-q" placeholder="搜索 服务 / 系统" class="h-8" />
+              <Button v-else variant="link" size="sm" class="uc-op" data-testid="cfg-svc-back" @click="backToServices">← 返回服务列表</Button>
+            </div>
+            <div v-if="overviewFailed" class="svc-degraded" data-testid="cfg-svc-picker-failed">
+              主档/实例读取失败;<Button variant="link" size="sm" @click="loadOverview">重试</Button>
+            </div>
+            <div v-else-if="overviewLoading || !overview" class="pool-list">
+              <p class="c-empty m-0">候选加载中…</p>
+            </div>
+            <div v-else-if="pickerStep === 'service'" class="pool-list">
+              <p v-if="!pickerServices.length" class="c-empty">
+                没有匹配的服务 —— 去服务注册页登记后回来刷新
+                <Button variant="link" size="sm" class="uc-op" data-testid="cfg-svc-go-registry" @click="goServiceAdmin">去服务注册登记</Button>
+              </p>
+              <div v-for="svc in pickerServices" :key="svc.name" class="pool-item">
+                <span class="pool-user">{{ svc.name }}</span>
+                <span class="pool-entries">
+                  <span class="svc-pill">{{ svc.instances.length }} 部署</span>
+                  <Button variant="link" size="sm" class="uc-op" :data-testid="`cfg-svc-open-${svc.name}`" @click="selectService(svc.name)">查看实例 →</Button>
+                </span>
+              </div>
+            </div>
+            <div v-else class="pool-list">
+              <p v-if="!pickerGroups.length" class="c-empty">
+                该服务还没有实例 —— 点上方「+ 创建实例」新建
+              </p>
+              <div v-for="g in pickerGroups" :key="g.key" class="pool-item" :data-testid="`cfg-svc-inst-${g.key}`">
+                <span class="pool-user">
+                  <span v-for="tag in g.tags" :key="tag" class="svc-pill">{{ tag }}</span>
+                </span>
+                <span class="pool-system cell-url"
+                  :title="g.urls.map((u) => `${u.envName}: ${u.url}`).join('\n') || '缺地址'">
+                  {{ g.baseUrl || '缺地址' }}
+                  <template v-if="g.urls.length > 1">+{{ g.urls.length - 1 }}</template>
+                </span>
+                <span class="pool-entries">
+                  <span class="svc-pill">{{ g.identityCount }} 身份</span>
+                  <Button variant="link" size="sm" class="uc-op"
+                    :data-testid="`cfg-svc-pick-${g.key}`"
+                    :disabled="groupInScope(pickerService, g.envs)"
+                    @click="addGroup(pickerService, g.envs)">
+                    {{ groupInScope(pickerService, g.envs) ? '已添加' : '添加' }}
+                  </Button>
+                </span>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" @click="pickerOpen = false">关闭</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <!-- 创建实例(Admin):地址 + 登录口 + 可选默认调用身份 -->
+        <Dialog :open="createOpen" @update:open="createOpen = $event">
+          <DialogContent class="max-w-[36rem]">
+            <DialogHeader><DialogTitle>创建实例{{ createForm.service ? ` · ${createForm.service}` : '' }}</DialogTitle></DialogHeader>
+            <p class="import-hint">
+              实例 = 服务 × 环境(环境是实例的 tag);API 地址落部署表,登录口
+              按「系统 × 环境」共享(修改会影响同系统全部服务),调用身份只
+              建声明、不建凭证。
+            </p>
+            <div class="svc-form">
+              <div class="svc-form-row">
+                <span class="c-inline-label">服务</span>
+                <select v-model="createForm.service" class="svc-native"
+                  data-testid="cfg-svc-create-service">
+                  <option value="" disabled>选择已登记服务</option>
+                  <option v-for="s in overview?.services ?? []" :key="s.name" :value="s.name">
+                    {{ s.name }}
+                  </option>
+                </select>
+              </div>
+              <div class="svc-form-row">
+                <span class="c-inline-label">环境</span>
+                <select v-model="createForm.envMode" class="svc-native">
+                  <option value="existing">已有环境</option>
+                  <option value="tag">新标签</option>
+                </select>
+                <select v-if="createForm.envMode === 'existing'" v-model="createForm.envId" class="svc-native"
+                  data-testid="cfg-svc-create-env">
+                  <option :value="null" disabled>选择环境</option>
+                  <option v-for="e in envs" :key="e.id" :value="e.id">{{ e.name }}{{ e.is_default ? '(默认)' : '' }}</option>
+                </select>
+                <Input v-else v-model="createForm.envTag" class="h-8" placeholder="新环境标签(不存在则自动登记)" />
+              </div>
+              <div class="svc-form-row">
+                <span class="c-inline-label">API 地址</span>
+                <Input v-model="createForm.baseUrl" class="h-8" data-testid="cfg-svc-create-baseurl"
+                  :placeholder="PH_URL" />
+              </div>
+              <div class="svc-form-row">
+                <span class="c-inline-label">登录口</span>
+                <Input v-model="createForm.loginUrl" class="h-8" data-testid="cfg-svc-create-login"
+                  :placeholder="PH_LOGIN_URL" />
+              </div>
+              <div class="svc-form-row">
+                <span class="c-inline-label">版本线</span>
+                <Input v-model="createForm.line" class="h-8" placeholder="例 v4.4#3(可空)" />
+                <span class="c-inline-label">说明</span>
+                <Input v-model="createForm.note" class="h-8" placeholder="可选" />
+              </div>
+              <div class="svc-form-row">
+                <span class="c-inline-label">调用身份</span>
+                <Switch :model-value="createForm.withIdentity"
+                  @update:model-value="(v) => (createForm.withIdentity = !!v)" />
+                <Input v-if="createForm.withIdentity" v-model="createForm.aliasName" class="h-8"
+                  data-testid="cfg-svc-create-alias" placeholder="条目名(默认凭证)" />
+              </div>
+              <p v-if="createError" class="pick-err" data-testid="cfg-svc-create-err">{{ createError }}</p>
+            </div>
+            <DialogFooter class="mt-1">
+              <Button type="button" variant="outline" @click="createOpen = false">取消</Button>
+              <Button type="button" :disabled="createSaving" data-testid="cfg-svc-create-submit" @click="submitCreate">
+                {{ createSaving ? '创建中…' : '创建实例' }}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+
+        <!-- 迁移面:存量 authored 声明(② 层退役)—— 只能清除,不能新增 -->
+        <div v-if="declaredRows.length" class="svc-migrate" data-testid="cfg-svc-migrate">
+          <p class="svc-migrate-head">
+            ⚠ 待迁移的内嵌地址声明({{ declaredRows.length }} 键)—— 场景不再持有地址:
+            地址请配置到「服务注册」的部署表(按环境);保存前清除声明,否则 enforce 后保存被拒。
+            <button type="button" class="c-kv-del svc-clear-all" data-testid="cfg-svc-clear-all" @click="clearAllDeclared">全部清除</button>
           </p>
-          <div class="svc-form">
-            <div v-if="!partTarget" class="svc-form-row">
-              <span class="c-inline-label">键</span>
-              <Input v-model="partForm.key" class="h-8" placeholder="如 creator(字母开头,不含连字符)"
-                     data-testid="cfg-part-dlg-key" @update:model-value="partError = ''" />
-            </div>
-            <div v-if="!partTarget" class="svc-form-row">
-              <span class="c-inline-label">显示名</span>
-              <Input v-model="partForm.display" class="h-8" placeholder="如 制单人(空 = 用键)"
-                     data-testid="cfg-part-dlg-display" />
-            </div>
-            <div class="svc-form-row">
-              <span class="c-inline-label">服务</span>
-              <select v-model="partForm.service" class="svc-native" data-testid="cfg-part-dlg-service">
-                <option value="" disabled>选择服务</option>
-                <option v-for="s in serviceCandidates" :key="s" :value="s">{{ s }}</option>
-              </select>
-            </div>
-            <p v-if="!serviceCandidates.length" class="svc-env-line">
-              还没有可选的服务 —— 先给步骤选服务(候选 = 步骤引用的服务键 ∪ 已登记的服务)。
-            </p>
-            <p v-else-if="partForm.service && PARTICIPANT_KEY_RE.test(partForm.key.trim())"
-               class="svc-env-line" data-testid="cfg-part-dlg-preview">
-              认证标签:{{ participantLabelFor(partForm.key.trim(), partForm.service) }}
-            </p>
-            <p v-if="partError" class="pick-err" data-testid="cfg-part-dlg-err">{{ partError }}</p>
+          <div v-for="(s, i) in declaredRows" :key="s.alias" class="c-kv-row svc-row">
+            <span class="mono">{{ s.alias }}</span>
+            <span class="c-kv-sep">→</span>
+            <span class="mono svc-url">{{ s.baseUrl }}</span>
+            <button class="c-kv-del" :data-testid="`cfg-svc-clear-${s.alias}`" @click="removeServiceAt(i)">×</button>
           </div>
-          <DialogFooter class="mt-1">
-            <Button type="button" variant="outline" data-testid="cfg-part-dlg-cancel"
-                    @click="partOpen = false">取消</Button>
-            <Button type="button" data-testid="cfg-part-dlg-ok" @click="submitPartDialog">
-              {{ partTarget ? '添加' : '添加参与者' }}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
 
-      <!-- 移除被步骤引用的参与者 / 服务:确认,不连带改步骤 —— 步骤里的模板引用
-           留给作者换执行人(配置步拿不到步骤,也不该替作者改请求) -->
-      <Dialog :open="partConfirmOpen" @update:open="partConfirmOpen = $event">
-        <DialogContent class="max-w-[30rem]">
-          <DialogHeader><DialogTitle>移除前先确认</DialogTitle></DialogHeader>
-          <p class="import-hint" data-testid="cfg-part-confirm">{{ partConfirmText }}</p>
-          <DialogFooter class="mt-1">
-            <Button type="button" variant="outline" data-testid="cfg-part-confirm-cancel"
-                    @click="partConfirmOpen = false">先不改</Button>
-            <Button type="button" variant="destructive" data-testid="cfg-part-confirm-ok"
-                    @click="confirmPartRemoval">确认移除</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <!-- 实例与身份映射沿用原有登记和只读权限 -->
+        <UsersCard
+          v-model="local.users"
+          :auth-drafts="authDrafts"
+          :project-id="projectId"
+          :scoped-instances="scopedInstances"
+          :locked="instanceRequired"
+          @update:auth-drafts="emit('update:authDrafts', $event)"
+          @registry-changed="loadOverview"
+          @remove-instance="removeInstanceGroup"
+        />
+      </details>
     </div>
 
     <!-- 断言管理纯展示列表(spec v3 §5)— 编辑入口搬家至测试数据页;
@@ -1467,7 +1472,15 @@ function addTeardown() { teardownList.value.push({ name: '', kind: '', payload: 
 .scope-title { font-size: .875rem; font-weight: 600; margin: .75rem 0 .375rem; }
 .svc-x:disabled { opacity: .45; cursor: not-allowed; }
 .users-card { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--c-border); }
-.vars-card, .svc-card, .are-entry-card, .participants-card { grid-column: 1 / -1; }
+.vars-card, .svc-card, .are-entry-card { grid-column: 1 / -1; }
+/* 高级区(改造计划 S08):默认收起,一条 summary;展开后与卡内别的区块同款间距 */
+.exec-advanced { margin-top: .75rem; padding-top: .375rem; border-top: 1px dashed var(--c-border); }
+.exec-advanced-summary {
+  cursor: pointer; font-size: .8125rem; font-weight: 600; color: var(--c-text-secondary);
+  user-select: none;
+}
+.exec-advanced-summary:hover { color: var(--sl-ink); }
+.exec-advanced-note { margin-top: .5rem; }
 @media (max-width: 960px) {
   .c-page { grid-template-columns: 1fr; }
 }

@@ -17,7 +17,7 @@ import {
   deleteRunScheme, updateScenario, deleteDataSet, type SchemeV2,
   EMPTY_RUN_OPTIONS,
 } from '@/api/scenario-composer'
-import { getProjectContext, type ProjectContext } from '@/api/projects'
+import type { ProjectContext } from '@/api/projects'
 import { listAccountCombos, type ServiceAliasComboRow } from '@/api/accountCombos'
 import { listEnvironments } from '@/api/environments'
 import { confirmAction, promptAction } from '@/utils/confirmAction'
@@ -28,8 +28,17 @@ import type { ScenarioParticipant } from '@/types/plate'
 import { useRunAssembly } from '@/composables/useRunAssembly'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import { useExecConfigNames } from '@/composables/useExecConfigNames'
+import { useExecSwitchGuard } from '@/composables/useExecSwitchGuard'
 import { scenarioCaps } from '@/utils/rowActions'
-import { modulePath, moduleVisible } from '@/router/projectModules'
+import {
+  accountComboTabVisible, configCenterTabPath, modulePath,
+} from '@/router/projectModules'
+import { useProjectStore } from '@/stores/project'
+import {
+  EXEC_CHOICE_FOLLOW, buildPrecheckItem, execChoiceName, schemeKeepsOwnConfig, withExecChoice,
+  type ExecChoice,
+} from '@/utils/run-precheck'
+import { withoutOverride } from '@/utils/participant-adjust'
 import {
   composerRunSchemeUrl, composerUrl, scenarioAssertionsUrl, tokenCheckCallUrl,
 } from '@/utils/links'
@@ -157,10 +166,66 @@ const participantDecls = computed<ScenarioParticipant[]>(
 /** 凭证来源(与运行弹窗同一个选择):场景在项目里才可选;参与者区与生效
  *  预览共用这一个值 —— 同一次解析不换池。 */
 const credentialSource = ref<CredentialSource>('personal')
-const execChoice = ref('')
+
+// ── 本次执行配置(改造计划 S06,2026-12-30):初值 = 场景所属项目的工作选择 ──
+// 工作选择在 stores/project(按用户 + 项目记在本标签页,只存引用)。这里只读它
+// 当初值:授权请求成功前读不到 = 跟随(先 ensureReady 把那个项目的授权请求发出去)。
+// 在这里改选是「仅本次使用」的临时改选,不写回;「全部恢复」回到工作选择。
+// 换了场景所属的项目(重登 / 换标签页里工作选择变了同理)而这里没改过 → 跟着走;
+// 改过的不动,直到恢复或切换 / 更新方案。
+const projectStore = useProjectStore()
+const workingChoice = computed<ExecChoice>(() =>
+  projectId.value == null ? EXEC_CHOICE_FOLLOW : projectStore.workingChoiceOf(projectId.value))
+const execChoice = ref<ExecChoice>(EXEC_CHOICE_FOLLOW)
+/** 这里改选过(与工作选择不同才算) */
+const execOverridden = ref(false)
+/** 这个方案起初按哪套配置(改造计划 S08;收敛稿 §3 第 3 条):旧兼容方案(带固定
+ *  配置 / 组合 / 绑定)保持它自己的条件 —— 初值按跟随,工作选择不套到它上面;新方案
+ *  按工作选择。展示差异与确认在 S11。 */
+function initialChoiceOf(scheme: SchemeV2 | null): ExecChoice {
+  return schemeKeepsOwnConfig(scheme) ? EXEC_CHOICE_FOLLOW : workingChoice.value
+}
+function adoptWorking(): void {
+  if (!execOverridden.value) execChoice.value = initialChoiceOf(selected.value)
+}
+watch(projectId, (pid) => { if (pid != null) projectStore.ensureReady(pid) }, { immediate: true })
+watch(projectId, () => { execOverridden.value = false; adoptWorking() }, { immediate: true })
+watch(workingChoice, adoptWorking)
+/** 切换本次执行配置前先看哪些临时调整会失效(改造计划 S09 评审项;收敛稿 §2.3):有
+ *  调整就按新的选择试算一次(生效预览的入参只换配置的两个键),圈外的先点名、确认才切
+ *  并清掉;取消保持原值。切了之后参与者区 / 生效预览按新的入参重取(复检) */
+const execGuard = useExecSwitchGuard({
+  overrides: () => overrides.value,
+  probe: (next) => {
+    const scheme = selected.value
+    if (!scheme) return null
+    return withExecChoice(buildPrecheckItem({
+      scenarioId, schemeId: scheme.schemeId, scheme,
+      opts: {
+        schemeId: scheme.schemeId, schemeName: scheme.name,
+        serviceBindings: previewBody.value?.serviceBindings ?? {},
+        credentialSource: credentialSource.value,
+        participantOverrides: overrides.value,
+      },
+    }), next)
+  },
+  nameOf: (next) => execChoiceName(next, [...project.value, ...personal.value]),
+  apply: (next, drop) => {
+    execChoice.value = next
+    // 改选过 = 与这个方案的起初那套不同(新方案 = 工作选择;旧兼容方案 = 跟随)
+    execOverridden.value = next !== initialChoiceOf(selected.value)
+    for (const o of drop) overrides.value = withoutOverride(overrides.value, o.key, o.service)
+  },
+})
+const execChoiceModel = computed<ExecChoice>({
+  get: () => execChoice.value,
+  // 改选先过守卫(有调整时会失效的要先确认),选择器的值在确认之后才变
+  set: (v) => { void execGuard.request(v) },
+})
 const overrides = ref<ParticipantOverride[]>([])
 function resetTemporary() {
-  execChoice.value = ''
+  execOverridden.value = false
+  execChoice.value = initialChoiceOf(selected.value)
   overrides.value = []
 }
 watch(() => [selected.value?.schemeId, selected.value?.schemeUid, selected.value?.revision] as const,
@@ -171,7 +236,8 @@ function runSelected() {
   if (!scheme || dirty.value || selectedBlocked.value || !canRun.value) return
   const schemeId = scheme.schemeId
   let url = composerRunSchemeUrl(scenarioId, schemeId, { credentialSource: credentialSource.value })
-  if (execChoice.value || overrides.value.length) {
+  // 改选了配置或带了调整才预选给运行弹窗;没改选 = 工作选择,编排页自己会读到它
+  if (execOverridden.value || overrides.value.length) {
     url += '&runOnce=' + stageRun({
       scenarioId, schemeId, schemeUid: scheme.schemeUid, revision: scheme.revision,
       execChoice: execChoice.value, overrides: overrides.value,
@@ -193,21 +259,14 @@ const draftComboId = computed<number | null>({
   },
 })
 
-/** 项目上下文(能力位):账户组合那一块只在项目开了组合能力时出现。取不到
- *  = 按没有组合能力处理(待修复的横幅照出,原因来自方案行本身)。 */
-const projectCtx = ref<ProjectContext | null>(null)
-let ctxSeq = 0
-watch(projectId, async (id) => {
-  const my = ++ctxSeq
-  projectCtx.value = null
-  if (id == null) return
-  try {
-    const ctx = await getProjectContext(id)
-    if (my === ctxSeq) projectCtx.value = ctx
-  } catch { /* 取不到能力位 → 不出组合区 */ }
-}, { immediate: true })
+/** 项目上下文(能力位):走 stores/project 里这个项目的条目(S06 起工作选择也读它,
+ *  授权请求由上面那个 watch 发出,不再自己再取一遍)—— 账户组合那一块只在项目开了
+ *  组合能力(= 执行配置中心的「账户组合」页签)时出现。授权前 / 取不到 = 按没有
+ *  组合能力处理(待修复的横幅照出,原因来自方案行本身)。 */
+const projectCtx = computed<ProjectContext | null>(() =>
+  projectId.value == null ? null : projectStore.entryOf(projectId.value)?.context ?? null)
 const comboEnabled = computed(() =>
-  projectCtx.value != null && moduleVisible('account-combos', projectCtx.value.capabilities))
+  projectCtx.value != null && accountComboTabVisible(projectCtx.value.capabilities))
 
 /** 当前项目的组合清单:组合卡与待修复横幅共用一份;读失败报错,不显示成
  *  「项目没有组合」;换项目重取,迟到的那次按序号丢弃。 */
@@ -244,20 +303,23 @@ const comboNameOf = (id: number): string =>
  *  显示真实来源)—— 组合卡未绑定时写它。换了方案先清空,解析到再回填。 */
 const identitySource = ref('')
 
-/** 「去维护执行配置」的去处:方案固定的那一行是本人的个人配置 → 个人配置
- *  页;否则场景在项目里去项目的执行配置模块,没有项目(或模块不可见)去
- *  个人配置页。走 router.push —— 离开保护照常拦未保存的修改。 */
+/** 「去维护执行配置」的去处:方案固定的那一行是本人的个人配置 → 个人配置页;
+ *  否则场景在项目里、且项目开了项目执行配置(执行配置中心的「执行配置」页签,
+ *  改造计划 S06 起模块可见 = 各页签能力的并集,所以这里看页签的能力而不看模块)
+ *  去项目的那一页;没有项目(或那一页签不可见)去个人配置页。走 router.push ——
+ *  离开保护照常拦未保存的修改。 */
 const execManageUrl = computed(() => {
   const pinned = execChoice.value ? Number(execChoice.value) : selected.value?.execConfigId ?? null
   if (pinned != null && execConfigOriginOf(pinned) === 'personal') return '/profile/exec-configs'
-  if (projectId.value != null && projectCtx.value != null
-      && moduleVisible('exec-configs', projectCtx.value.capabilities)) {
+  if (projectId.value != null && projectCtx.value?.capabilities['project_exec_config'] === true) {
     return modulePath(projectId.value, 'exec-configs')
   }
   return '/profile/exec-configs'
 })
+/** 组合管理的去处:执行配置中心的「账户组合」页签(改造计划 S06 并入;旧模块路径
+ *  由守卫改写,站内链接直接给新路径) */
 const comboManageUrl = computed(() =>
-  projectId.value != null ? modulePath(projectId.value, 'account-combos') : '')
+  projectId.value != null ? configCenterTabPath(projectId.value, 'combos') : '')
 
 /** 预览 / 修复被判方案版本不一致(409 scheme_revision_conflict):方案在别处
  *  改过。草稿干净 → 直接重取方案表(参与者区与生效预览按新行重解析);草稿
@@ -778,11 +840,11 @@ async function onDeleteDataSet(datasetId: string) {
             <h4 class="group-title">参与者与组合</h4>
             <div v-if="canRun && !selectedBlocked" class="flex flex-wrap items-center gap-2 text-xs">
               <label>本次执行配置
-                <ExecConfigPicker v-model="execChoice" :personal="personal" :project="project"
+                <ExecConfigPicker v-model="execChoiceModel" :personal="personal" :project="project"
                   :pinned="selected.execConfigId != null ? { id: selected.execConfigId, name: execConfigNameOf(selected.execConfigId) } : null"
                   testid="scheme-temporary-config" />
               </label>
-              <template v-if="execChoice || overrides.length">
+              <template v-if="execOverridden || overrides.length">
                 <span>仅预览和本次运行使用，保存方案不会写入，切换或更新方案后清除。</span>
                 <button type="button" class="underline" data-testid="scheme-reset-temporary" @click="resetTemporary">全部恢复</button>
               </template>

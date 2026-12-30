@@ -1,10 +1,9 @@
-<!-- ExecConfigsModule.vue — 执行配置模块(UPC M4 切片 11 模块表第 4 行;
-     可见 = project_exec_config ∨ project_carry 任一开启,由 registry
-     判定;Public 的公共 Carry 因此保留,模块内各区块分别受对应能力
-     控制 —— 模块表口径)。
+<!-- ExecConfigsModule.vue — 执行配置中心(UPC M4 切片 11 模块表第 4 行;
+     可见 = 各页签能力的并集,由 registry 判定;Public 的公共 Carry 因此
+     保留,模块内各页签分别受对应能力控制 —— 模块表口径)。
 
      区块:
-     ① 项目 ExecConfig(区块门 = project_exec_config;前端从零交付,
+     ① 项目 ExecConfig(页签门 = project_exec_config;前端从零交付,
         后端项目变体 API 切片 7 已有):列表 / 新建 / 置默认 / 删除,
         数据走切片 7 项目路径 `/projects/{id}/exec-configs`(被替代的
         全局 `?projectId=` 参数随切片 12 退役)。集合读取失败按
@@ -13,7 +12,7 @@
         深度编辑器(systems/carryOverrides 逐项编辑)不另做一份:行上的
         「深度编辑」进个人配置页那个编辑器的项目变体(P05 切片二,2026-12-26;
         /profile/exec-configs?projectId=&configId=,带过去落在那一行)。
-     ② 项目 Carry 与装配面(区块门 = project_carry):旧「配置」页签的
+     ② 项目 Carry 与装配面(页签门 = project_carry):旧「配置」页签的
         Carry 部分 —— ProjectConfigPanel 收编(旧页签的默认环境部分
         拆去 settings 模块,面板内已移除该节)。
 
@@ -29,7 +28,16 @@
      -carry / -drift / -credentials 仍可深链(按 hash 落到对应页签)。
      项目凭证页签按容器能力 project_credential_pool 判定(能力矩阵:仅普通
      项目为真)—— 此前面板只按「非公共」判断,私有空间也会渲染出一节,而后端
-     并不给它这个池。 -->
+     并不给它这个池。
+
+     改造计划 S06(2026-12-30;页面稿 §2 / P04):账户组合并入本中心,成第二个
+     页签 ——
+       账户组合  ?tab=combos       原「账户组合」模块整段(AccountCombosModule,
+                                 列表 / 两代组合 / 编辑 / 诊断 / 绑定不变)
+     页签门 = account_combo(仅正常项目与私有空间);只有这一项权限的项目也进得来
+     (中心可见 = 页签能力的并集),落组合页签。旧模块路径 /account-combos 由守卫
+     改写到这里。该页签激活时页根挂 .list-frame(ProjectLayout 判):页签条固定在
+     上,组合列表自己滚、分页条落底,与它独立成模块时同形。 -->
 <template>
   <!-- 页签条(模块内页签 ?tab=,与成员与令牌模块同款) -->
   <nav class="tabs" data-testid="prj-xc-tabs">
@@ -118,7 +126,10 @@
     </template>
   </section>
 
-  <!-- ② 项目凭证(直达页签 ?tab=credentials):页头写明维护的是哪个池 ——
+  <!-- ② 账户组合(改造计划 S06):原账户组合模块整段,行为不变 -->
+  <AccountCombosModule v-else-if="tab === 'combos'" :context="context" />
+
+  <!-- ③ 项目凭证(直达页签 ?tab=credentials):页头写明维护的是哪个池 ——
        与个人中心「我的凭证」是两个池,写入面各走各的端点 -->
   <section
     v-else-if="tab === 'credentials'"
@@ -142,7 +153,7 @@
     />
   </section>
 
-  <!-- ③ Carry / ④ 资源检查(旧「配置」页签的 Carry 部分与装配面;分区由
+  <!-- ④ Carry / ⑤ 资源检查(旧「配置」页签的 Carry 部分与装配面;分区由
        ProjectConfigPanel 按 section 渲染)。:key="tab":两个页签互切时重新挂载 ——
        面板只在挂载时按 section 取数,原地改属性不会重取 -->
   <ProjectConfigPanel
@@ -172,8 +183,10 @@ import { confirmAction } from '@/utils/confirmAction'
 import { execConfigRowActions } from '@/utils/rowCaps'
 import { toast } from '@/utils/toast'
 import { showError } from '@/utils/errorFallback'
+import { accountComboTabVisible } from '@/router/projectModules'
 import ProjectConfigPanel from '@/components/project/ProjectConfigPanel.vue'
 import ProjectCredentialsPanel from '@/components/project/ProjectCredentialsPanel.vue'
+import AccountCombosModule from '@/components/project/modules/AccountCombosModule.vue'
 import type { ProjectContext } from '@/api/projects'
 
 const props = defineProps<{ context: ProjectContext }>()
@@ -187,10 +200,12 @@ const carryCap = computed(() => caps.value['project_carry'] === true)
 const isPublic = computed(() => props.context.kind === 'public')
 /** 项目凭证池(能力矩阵 project_credential_pool:仅普通项目开启) */
 const credentialPoolCap = computed(() => caps.value['project_credential_pool'] === true)
+/** 账户组合页签(改造计划 S06:原账户组合模块的页签门,account_combo) */
+const comboCap = computed(() => accountComboTabVisible(caps.value))
 
 // ── 页签(模块内页签 ?tab=;registry 顺序 = 缺省落首个可见页签)────────
-type TabKey = 'exec' | 'credentials' | 'carry' | 'check'
-const TAB_KEYS: readonly TabKey[] = ['exec', 'credentials', 'carry', 'check']
+type TabKey = 'exec' | 'combos' | 'credentials' | 'carry' | 'check'
+const TAB_KEYS: readonly TabKey[] = ['exec', 'combos', 'credentials', 'carry', 'check']
 /** 旧页内锚点 → 页签(左栏锚点导航撤下后,书签 / 深链仍落到所在页签 ——
  *  只落页签,不滚到分区:分区在页签内自上而下排列,六个 id 全在这张表里) */
 const HASH_TO_TAB: Record<string, TabKey> = {
@@ -200,6 +215,7 @@ const HASH_TO_TAB: Record<string, TabKey> = {
 }
 const visibleTabs = computed<Array<{ key: TabKey; label: string }>>(() => [
   ...(execConfigCap.value ? [{ key: 'exec' as const, label: '执行配置' }] : []),
+  ...(comboCap.value ? [{ key: 'combos' as const, label: '账户组合' }] : []),
   ...(credentialPoolCap.value ? [{ key: 'credentials' as const, label: '项目凭证' }] : []),
   ...(carryCap.value ? [{ key: 'carry' as const, label: 'Carry' }] : []),
   ...(carryCap.value && !isPublic.value ? [{ key: 'check' as const, label: '资源检查' }] : []),

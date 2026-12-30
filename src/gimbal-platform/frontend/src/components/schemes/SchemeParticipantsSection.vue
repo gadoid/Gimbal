@@ -87,6 +87,13 @@ const body = computed<PreviewRequest | null>(() => buildSchemePreviewBody({
   credentialSource: props.projectId != null ? cred.value : undefined,
 }))
 
+/** 抽屉的候选按这次生效的配置选择认圈定(改造计划 S09):与预览同一个请求体里
+ *  的两个配置键(跟随 = 不带,方案固定由后端取) */
+const drawerExecChoice = computed(() => ({
+  execConfigId: body.value?.execConfigId ?? undefined,
+  execConfigMode: body.value?.execConfigMode ?? undefined,
+}))
+
 const rows = ref<PreviewParticipant[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -251,7 +258,11 @@ const gaps = computed(() => rows.value.filter((p) => !p.identity))
     </p>
     <ParticipantAdjustDrawer v-if="target && canAdjust && !stale" :open="true"
       :scenario-id="scenarioId" :participant="target" :credential-source="cred" :project-id="projectId"
-      :current="{ identity: target.identity, source: target.source ?? null, originalIdentity: target.originalIdentity }"
+      :current="{
+        identity: target.identity, source: target.source ?? null, originalIdentity: target.originalIdentity,
+        account: target.account ? { username: target.account.username, envId: target.account.envId } : null,
+      }"
+      :exec-choice="drawerExecChoice" :scheme-id="scheme.schemeId"
       apply-hint="仅用于当前方案的预览和本次运行。切换或更新方案后清除，不会写入方案或共享配置。"
       @update:open="(open) => { if (!open) target = null }" @apply="apply" @restore="apply()" />
   </section>

@@ -18,6 +18,9 @@ export interface QueryDebugConditions {
   credentialSource?: 'personal' | 'project'
   execConfigId?: number
   execConfigMode?: 'project_default'
+  /** 新版交互契约标记(改造计划 S05;§3.199 接上宿主):与预检 / 预览 / 发起同一个
+   *  字段,由 utils/run-precheck 的 execChoiceToRequest 并入 */
+  execConfigContract?: 'v2'
   /** 调试期的临时调整 [{key, service, identity}];GET 没有请求体,以 JSON 串走 */
   participantOverrides?: ParticipantOverride[]
 }
