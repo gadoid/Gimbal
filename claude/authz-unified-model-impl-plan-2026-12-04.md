@@ -764,7 +764,7 @@ async def require_row(db, subject, obj_type: str, bit: str, row) -> None
 | 项目令牌 | `accept` | `token.hold`（现任项目管理员） | 待接任本人 ∧ 令牌未吊销 ∧ 处于待确认 |
 | 项目令牌 | `decline` | `token.holder.decline` | 待接任本人；不要求管理员资格，不检查令牌吊销状态；项目生命周期按收缩档 |
 | 项目凭证 | `edit`、`delete`、`setDefault`、`probe` | `credential.manage` | — |
-| 账户组合 | `edit`、`delete`、`setDefault` | `content.write`（删除为 `content.delete`） | 被引用时删除返回 409，位仍为真 |
+| 账户组合 | `edit`、`delete`、`setDefault` | `content.write`（删除为 `content.delete`） | 被引用时删除返回 409，位仍为真。**改 / 换默认（2026-12-30 产品决定，改造计划 S09 评审、台账 §3.201）：没被配置引用，或项目管理员** —— 参与者组合只给项目配置引用、跟着项目默认配置进所有人的生效映射，被配置引用之后改它等于改配置；上界不动，端点对被引用的另要 `exec_config.manage`（403 `behavior_forbidden`）。两个新行事实：`config_unreferenced`（跨行，组合面批量装载）与内置的 `project_admin`（普通项目 `pad`、私有空间属主、个人域恒真、公共库不命中；校验器里与 `bound_direct` 同样算「能区分主体」） |
 | 执行配置 | `edit`、`delete`、`setDefault` | `exec_config.manage` | — |
 | 集成模板 | `edit`、`delete`、`unbind`（只解绑令牌，切片 2b 按第 1 期出口裁定补登） | `integration.manage`；`unbind` 为收缩键 `integration.unbind` | 表 B `integration_template.write` / `delete`（1f 新增，按 D4 的目标登记，见 4.4）：私有空间属主；普通项目可写角色，属主不留特权；公共库现任维护者，或平台模板的平台 admin；未软删。令牌主体的「注册令牌」是主体类型收窄（§3.6）；解绑只收 JWT |
 | 集成模板 | `subscribe` | `integration.subscribe` | 未软删；公共模板禁直跑、禁订阅。`run`（立即执行）是「我的那份订阅」上的动作，见下「集成订阅」行 |

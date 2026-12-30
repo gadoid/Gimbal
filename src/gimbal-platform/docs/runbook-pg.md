@@ -105,6 +105,65 @@ python scripts/migrate_sqlite_to_pg.py     --source <app.db 副本>     --target
 
 **原地升级记录**:
 
+- **2026-12-30 09:1x — 拉取 `dc444da8` 换包(零迁移;库仍在 0085;Plate 未动:Plate 源码零变化;后端全量在部署前跑的)**
+  (共享开发机 `test-dev-server` / :8188,用户指示「拉取最新实现,以最新实现 部署平台 前后端」。部署树 `/root/gimbal` 工作树干净、本地头 `41269b61`,
+  `git pull --ff-only` 快进 **7 笔、62 个文件**(新增 10、改 52、删 0)到远端头 `dc444da8`,本地无独有提交。线上后端是 12-29 09:16:52 从 `3f40aa46`
+  起的进程(pid 220357),所以这一轮带上线的范围是 `3f40aa46..dc444da8` 共 **19 笔、96 个文件**(新增 15、改 81、删 0)——
+  §3.189 / §3.190(第五步收尾与外部评审整改,后端 `fcd87415` / 前端 `e444c0c7`)、§3.191(两条口径裁决:删除拦截与计数对齐、集成持有人看自身执行的账号名,
+  `d8f13777`)、§3.192～§3.194(场景集写入闸「保存时拒」、S04 三项补差与 S00 旧写入观测、S10 的后端一片,`6331ec3f`)、§3.195(S05 的后端一片:新版交互契约 v2、
+  场景版本与输入凭据,`62919548`)、§3.196(S05 的前端一片,开关缺省关,`e09ad599`),其余是契约生成物与文档(含两份 v1.2 设计稿与状态对齐)。
+  **零迁移**(范围内没有 `alembic/versions` 文件,迁移头仍是 `0085_integration_consent_blocks`,线上库早已在 0085)、**无依赖变更**(requirements / pyproject /
+  package.json / package-lock 未动,没有装包)、没有新的配置项(S05 的输入凭据拿既有的 `JWT_SECRET` 做 HMAC 密钥,`app/core/config.py` 未动)。
+  **Plate**:范围内 `src/gimbal`、`src/gimbal_plate`、`src/gimbal-plate`、`systems/`、`types/`、`plugins/` 零变化,用户这一轮只点了前后端 —— Plate 没有重启
+  (pid 3106114 仍是 12-28 09:25 起的那个),`/healthz` 的 `git_head` 实时读仓库 = `dc444da8`。**部署前只读核对**(连接级 `default_transaction_read_only = on`,
+  写入试探被拒之后才查):live `alembic_version` = `0085_integration_consent_blocks`;public 56 表(比模型多一张库内自留的
+  `auth_sessions_bak_fernet_20261015`);`execution_jobs` 2 行全 `done`(排队 / 在途 0)、执行记录 2 行全 `failed`、集成订阅 0、集成任务 8、访问令牌 0、
+  执行配置 3(项目默认 0)、运行方案 78、项目 25、用户 23、审计 80;非 public 的用户 schema 0;库上的连接只有线上服务的 6 条空闲连接;
+  56 张表逐表行数存档备后比。**有没有人在用**(按 12-29 那轮的教训看 Referer 的端口,不看路径):今天 00:00 起 nginx 共 21 条,全部来自 172.16.18.55
+  (20 条 Referer 是同机另一套站点 `:8088`,1 条不带 Referer);Gimbal(`:8188`)的请求 0 条。**部署前门槛**(全部在拉取后的干净树 `dc444da8` 上、部署之前跑):
+  后端契约三道全绿 `gen_api_contract.py check`、`gen_frontend_contract.py --check`、`check_api_doc.py`(快照 255 路径 / 326 个端点 / 309 个 schema)+ ruff 基线门
+  **2806 / 2806 持平**(远端在 `6331ec3f` 把基线从 2807 重钉到 2806);迁移漂移门(0079 快照 → head 0085,一次性库)**差异 0 项、拦截 0 项**
+  (零迁移,只为确认没动);后端全量 —— 一次性库 `gimbal_deploy_20261230`(本轮自建;`DATABASE_URL` 与 `TEST_DATABASE_URL` 都显式指到它,
+  起跑前 `Settings()` 自证库名):`test_migrations.py` 串行 **25 通过**(34 秒)+ 其余并行 `-n auto` **4839 通过 / 2 跳过 / 0 败**(413 秒);
+  2 条跳过是 `test_run_injectable_wire.py` 模块级「需要真 gimbal CLI」(与此前各轮相同)。前端 vue-tsc 0(45 秒)/ eslint 0(22 秒)/ vitest 全量
+  **314 文件 3854 通过 / 1 跳过**(57 秒,空机,node v22.23.3);vite build 30 秒(输出到仓库外的临时目录,368 个文件)。
+  **停服窗口**(仓库外新写 `deploy_backend_redeploy_dc444da8.sh` —— `deploy_backend_0085.sh` 的零迁移变体:第 3 步由 `alembic upgrade head`
+  换成「只核不迁」,多一步树核对):树核对(HEAD = `dc444da8`,后端目录与 HEAD 无差异)→ 停服前末次空闲核对(09:18:52,排队 / 在途 0)→
+  `systemctl stop gimbal-platform`(09:18:53 开始,09:18:54 停妥,旧进程 220357 优雅退出)→ 备份 `backups/gimbal_pre_redeploy_20261230-091852.dump`
+  (554,120 字节,权限 600,sha256 `fdb3f18e…`;对账 56 / 56 无缺)→ 库版本核对:`alembic current` = `alembic heads` =
+  `0085_integration_consent_blocks`(只核不迁,不执行 upgrade)→ 起服 09:19:03 → 09:19:06 `Application startup complete`;**服务不可用约 12 秒**
+  (09:18:54 停妥 → 09:19:06 起妥;停服命令到起服完成 14 秒)。服务:pid 1770326,单进程 `uvicorn … --workers 1`、不带 `--reload`,NRestarts 0;
+  停服 + 起服的 journal 16 行里 0 ERROR / 0 WARNING / 0 Traceback。冒烟:`/api/health` 直连 18000 与经 :8188 均 200;未登录的 `/api/auth/me`、
+  `/api/admin/authz/reference`、`/api/executions`、`/api/service-aliases`、`/api/projects/7/exec-configs` 经 :8188 均 401;本轮新增的
+  `PATCH /api/scenarios/{id}/run-schemes/{sid}` 未登录 401;新版契约落着的四个请求面(`POST /api/run/precheck`、`POST /api/runs`、
+  `POST /api/runs/preview`、`GET /api/query-views…`)未登录均 401;live `/openapi.json`(直连 18000)**255 路径 / 326 个方法 / 309 个 schema**,
+  完整 JSON 与契约快照**逐项相等**(重启前的旧进程 255 / 325 / 308;相对 `3f40aa46` 只多 1 个操作 —— 方案的 `PATCH`,无删除)。
+  三个只读审计脚本在起服之后用新代码各跑一遍:`audit_cross_env_subscriptions` 订阅 0、跨环境 0;`audit_stale_exec_config_bindings` 执行配置 3 行,
+  各类问题 0;新来的 `scripts/audit_scheme_writes.py`(S00「旧写入观测」的对账,会话级只读)喂 12-29 起导出的 journal:方案写调用 1 条(就是我这次未登录的
+  `PATCH` 探活,401)、审计行无、结论「对平」。后端到 Plate 的调用链:一次性进程里用后端自己的 `plate_client` 只读核对 ——
+  `settings.PLATE_BASE_URL = http://127.0.0.1:8765`,`catalog_service_rows` 3 行(fin-service / jira / platform-service),
+  `plate_endpoints_light` 176 条,与前几轮同。**前端**:新包先拷到 `/opt/gimbal-platform/frontend/dist.new-20261230-092030`、**368 个文件**
+  sha256 与构建产物全同,09:20:31 换入(两次改名相隔毫秒),入口 `index-Cn7x4n75.js`(上轮 `index-BneHaeLe.js`;样式 `index-DJvSGLws.css`
+  哈希未变);旧包留 `dist.bak-20261230-092030`(整目录改名,367 个文件,与换包前记下的线上包清单逐文件一致)。`verify_frontend.py` 经 :8188
+  **19 项全对**(368 个文件逐个取回 sha256 相同、入口 HTML 与 dist 逐字节一致且 `Cache-Control: no-cache`、新入口 200 且带长缓存
+  `max-age=2592000` + `public, immutable`、旧入口 404、`/index.html` `/login` `/home` `/admin/authz` `/projects/7/exec-configs` `/runner` 回落 SPA 壳 200、
+  `/api/health` 200、未登录 401 ×2、`/plate/healthz` 200、经主机地址 `192.168.22.106:8188` 首页与 `/api/health` 均 200)。
+  **浏览器冒烟(只到登录页)**:主机上 Playwright 的 Chromium(无头,1280×720)加载 `/login`,2.4 秒出登录卡(用户名 / 密码 / 登录 / 立即注册),
+  DOM 里挂的是新入口脚本,控制台 0 条、失败请求 0、HTTP ≥ 400 的 0,截图看过。没有登录(没有测试账号,不往共享库建数据),登录后的页面没有实测 ——
+  本轮界面改动(S04 三项:跨标签账户拨测失败不再有成功文案、全槽位统计算上缺账户项、同名新增入口消歧;S05 前端一片:工作选择、执行器的证据链,
+  新版契约的开关缺省关着;以及 §3.189～§3.191 的各处)只有 vitest、vue-tsc 与登录页冒烟的覆盖,真实浏览器走查仍未做。
+  **窗口里的请求**:09:16 起 nginx 共 416 条,全部来自 127.0.0.1(398 条不带 Referer 的 curl 探活 + 18 条带 `:8188` 的无头冒烟),非本机请求 0 条;
+  停服的十几秒里只有我 09:19:07 的一次 `/api/health` 探活,没有人撞上中断;非 2xx / 3xx 共 15 条,全是本轮自己的探活(13 条 401;2 条 404 ——
+  一条是探旧入口,一条是我把预检路径敲成 `/api/runs/precheck`,实际是 `/api/run/precheck`,补探是 401);nginx error.log 今天 1 行(探旧入口的那次)。
+  冒烟之后复核 live 库:版本仍 0085、在途 0、排队 0、非 public 的用户 schema 0,56 张表逐表行数与部署前存档**逐表相同**。
+  **清理**:一次性库 `gimbal_deploy_20261230` 删掉;漂移门的临时库随脚本已删;仓库外的临时构建目录删掉,日志留 `/root/gimbal-deploy-tools/logs/deploy-20261230/`;
+  `gimbal%` 库只剩 `gimbal`、`gimbal_test`、`gimbal_test2`。回滚:**零迁移、库没动**,退代码只需 `git checkout 3f40aa46` + `systemctl restart gimbal-platform`
+  (起服校验是 `current == head`,0085 两边都满足);前端按惯例一起回到旧包 `dist.bak-20261230-092030`(新前端配旧后端没有验证过,不要只回一半)。
+  备份目录现在 19 份库 dump(多出 `gimbal_pre_redeploy_20261230-091852.dump`)、`/opt/gimbal-platform/frontend/` 下 8 份 `dist.bak-*`
+  (多出 `dist.bak-20261230-092030`),按「保留最近两份」最旧的可以删,本轮没有删、等指示。本轮在仓库外新增三个小工具:
+  `deploy_backend_redeploy_dc444da8.sh`(零迁移停服窗口)、`nginx_usage.py`(access.log 按 Referer 端口归类)、`plate_chain_check.py`(后端 → Plate 调用链只读核对)。
+  本记录留在工作树、未提交(用户这一轮只指示了拉取与部署)。
+
 - **2026-12-29 20:0x — 拉取 `41269b61` 本机三服务起服 + 原地升级(0084→0085,一步)+ Plate 重启(Plate 源码零变化;后端全量在部署前跑的;
   Plate 端口沿用 18890;本机 Windows 开发机部署轮,非 :8188 部署契约)**
   (Windows 开发机会话,用户指示「拉取最新实现 部署平台前后端 和Plate服务」。目标即本机三服务,共享开发机 :8188 按上面 09:1x 那轮停在
