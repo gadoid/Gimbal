@@ -490,6 +490,13 @@ async def config_reference_counts(
     return dict(rows)
 
 
+async def config_referenced(db: AsyncSession, combo_id: int) -> bool:
+    """这份组合有没有被任何执行配置引用(关联表里有没有行)。组合写面「改 / 换
+    默认」的闸用(改造计划 S09 评审项:被配置引用的组合归配置管理)—— 与行能力位
+    同一事实,那边走批量计数 :func:`config_reference_counts`。"""
+    return (await config_reference_counts(db, [combo_id])).get(combo_id, 0) > 0
+
+
 class ComboReferenceInvalid(Exception):
     """执行配置条目引用组合的写面闸不通过(调用方映射 422;``code``):
     ``exec_config_reference_conflict`` / ``exec_config_reference_scope`` /

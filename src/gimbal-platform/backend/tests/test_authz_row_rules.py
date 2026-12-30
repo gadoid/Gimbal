@@ -31,7 +31,7 @@ from app.authz import AuthzContext, Subject
 from app.authz import behaviors as B
 from app.authz import row_rules as R
 from app.authz.subjects import TOKEN_PERSONAL, TOKEN_PROJECT, USER
-from app.models.project import Project
+from app.models.project import Project, ProjectMember
 from app.policies import ROW_FEATURES, ROW_TYPE_SWITCH, row_feature_enabled
 from app.routers._ownership import TABLE_B, can_pure, is_row_owner
 from app.services import row_caps
@@ -175,6 +175,12 @@ def _ref(cond, obj_type, user, row, ctx, loaded, direct=False, token=None) -> bo
                 else row.owner_id == user.id),
             "target_scenario_exists": lambda: loaded["target_scenario_exists"],
             "subscription_confirmed": lambda: loaded["subscription_confirmed"],
+            # 账户组合:被配置引用与否(跨行事实)+ 内置的「项目管理员」(普通项目 =
+            # 项目角色 admin;私有空间 = 属主;公共库没有)
+            "config_unreferenced": lambda: loaded["config_unreferenced"],
+            "project_admin": lambda: (
+                ctx["project_roles"].get(row.project_id) == ProjectMember.ROLE_ADMIN
+                or (row.project_id == PRIV and user is OWNER_U)),
         }[rest[0]]()
     left = _ref(rest[0], obj_type, user, row, ctx, loaded, direct, token)
     if tag == "and":
@@ -259,6 +265,13 @@ def _plain_states(pid: int, user):
     yield _Plain(pid), {}
 
 
+def _combo_states(pid: int, user):
+    """账户组合:有没有被执行配置引用 —— 改 / 换默认的位看它(改造计划 S09
+    评审项:被配置引用的组合归配置管理;项目管理员的内置事实按主体算)。"""
+    for referenced in (False, True):
+        yield _Plain(pid), {"config_unreferenced": not referenced}
+
+
 class _Template:
     def __init__(self, project_id: int, user, *, removed: bool, mine: bool,
                  platform: bool, token_id: int | None) -> None:
@@ -313,7 +326,7 @@ _STATES = {"scenario": _content_states, "suite": _content_states,
            "project_token": _token_states,
            "promotion": _request_states, "join_request": _request_states,
            "project_credential": _plain_states, "exec_config": _plain_states,
-           "account_combo": _plain_states,
+           "account_combo": _combo_states,
            "integration_template": _template_states,
            "execution": _execution_states}
 

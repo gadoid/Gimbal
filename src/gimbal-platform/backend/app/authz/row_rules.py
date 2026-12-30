@@ -53,8 +53,8 @@ from .behaviors import ROW, TABLE_C, Cell
 #: 行事实(方案 §3.6 行事实清单 —— 全仓只此一张)。只写名字与含义;求值在
 #: ``services/row_caps``(读行的读取器,或 ``attach`` 批量装载的跨行事实)。
 #: ``has_original`` 是对清单的补充:无原件的存量公共行,下架无对象可回。
-#: ``bound_direct`` 是内置事实(主体 × 项目的关系,不是行上的列):主体直接
-#: 命中该位的上界、非经行级管辖。
+#: ``bound_direct`` / ``project_admin`` 是内置事实(主体 × 项目的关系,不是行上
+#: 的列):前者 = 主体直接命中该位的上界、非经行级管辖;后者 = 主体是项目管理员。
 ROW_FACTS: dict[str, str] = {
     "bound_direct": "主体直接命中该位的上界(命中谓词合取项,非经行级管辖)",
     "row_owner": "行属主本人(owner_id 等于主体 id)",
@@ -81,6 +81,11 @@ ROW_FACTS: dict[str, str] = {
     "subscription_confirmed": "集成来源的执行:主体对这条执行所指的模板有一份"
                               "已确认的订阅(持有人本人,指纹非空;跨行事实,"
                               "由执行面批量装载)",
+    "config_unreferenced": "账户组合没有被任何执行配置引用(configReferenceCount 为 0;"
+                           "跨行事实,由组合面批量装载 —— 改造计划 S09 评审项,"
+                           "用户 2026-12-30 拍板:被配置引用的组合归配置管理)",
+    "project_admin": "主体是行所属项目的项目管理员(表 B 谓词 pad;私有空间 = 属主)—— "
+                     "内置事实,给上界那一格不是 pad 的键写「或是项目管理员」备选用",
 }
 
 #: 对着行区分主体的行事实(方案 §3.6 行事实清单:属主、令牌、发起人、持有人、
@@ -166,6 +171,12 @@ _ALIVE = fact("not_removed")
 #: 可见,我在它下面有一份自己的订阅。可见性一并写进来 —— 这两个键在普通项目
 #: 是行级格,上界不判谁看得到(被移出项目的人可能还留着订阅行)
 _MY_SUBSCRIPTION = both(_ALIVE, both(table_b("read"), fact("holder_subscribed")))
+#: 账户组合的「改 / 换默认」(改造计划 S09 评审项;用户 2026-12-30 拍板收紧;
+#: 台账 §3.201):参与者组合只给项目配置引用,跟着项目默认配置进所有人的生效
+#: 映射 —— 被执行配置引用之后,改它等于改配置,归项目管理员。上界 ``content.write``
+#: 不动(没被引用的照旧可写角色可改),行级条件写「没被引用 ∨ 项目管理员」:
+#: 成员改得了组合却改不了配置,是 S07(§3.198)留下的不对称
+_COMBO_EDIT = either(fact("config_unreferenced"), fact("project_admin"))
 
 #: 主体类型收窄(方案 §3.6 公式的第三项):令牌主体只能操作本令牌注册或发起
 #: 的行。对象类型 → 行事实;非用户主体在该类型的**每一位**上另加这个事实
@@ -259,10 +270,12 @@ ROW_RULES: dict[str, dict[str, RowRule]] = {
         "delete":     RowRule("exec_config.manage", None),
         "setDefault": RowRule("exec_config.manage", None),
     },
+    # 账户组合:改 / 换默认看有没有被配置引用(``_COMBO_EDIT``);删除照旧 ——
+    # 被方案 / 配置引用的组合删不掉是资源态,不进位(位仍为真,端点回 409)
     "account_combo": {
-        "edit":       RowRule("content.write", None),
+        "edit":       RowRule("content.write", _COMBO_EDIT),
         "delete":     RowRule("content.delete", None),
-        "setDefault": RowRule("content.write", None),
+        "setDefault": RowRule("content.write", _COMBO_EDIT),
     },
     # 集成模板(方案 §4.6,授权体系切片 2b)。逐位的容器开关在
     # ``policies.ROW_FEATURES``:执行 / 订阅与暂停、启动只在私有空间和普通项目
@@ -356,12 +369,12 @@ def _validate(rules: dict[str, dict[str, RowRule]]) -> None:
 
     def distinguishes(cond: Cond, *, unbounded: bool = False) -> bool:
         """条件里有没有能区分主体的东西:表 B 谓词、对行区分主体的事实,或
-        (有项目级上界时)「直接命中上界」那个备选 —— 没有上界时它恒真,
-        不算数。"""
+        (有项目级上界时)「直接命中上界」/「项目管理员」那两个内置事实 ——
+        没有上界时它们恒真,不算数。"""
         return any(
             leaf[0] == "table_b"
             or (leaf[0] == "fact" and leaf[1] in SUBJECT_FACTS)
-            or (leaf[0] == "fact" and leaf[1] == "bound_direct"
+            or (leaf[0] == "fact" and leaf[1] in ("bound_direct", "project_admin")
                 and not unbounded)
             for leaf in leaves(cond))
 

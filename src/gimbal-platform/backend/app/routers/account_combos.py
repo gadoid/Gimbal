@@ -22,7 +22,10 @@ Endpoints(前缀 ``/projects/{project_id}/account-combos``,同项目凭证
 读表 C —— 读面 ``project.read``;新建 ``content.create``;改 / 换默认
 ``content.write``;删除 ``content.delete``。归档起读面不冻结、写面 409
 ``project_not_active``。§7 能力矩阵对公共项目关闭账户组合:这是容器约束,
-对谁都回 422 ``account_combo_capability_disabled``。
+对谁都回 422 ``account_combo_capability_disabled``。**被配置引用的组合**
+(``configReferenceCount > 0``,改造计划 S09 评审项;用户 2026-12-30 拍板):改 /
+换默认另要 ``exec_config.manage``(项目管理员;403 ``behavior_forbidden``)——
+参与者组合跟着项目配置进所有人的生效映射,改它等于改配置;没被引用的照旧。
 
 **行能力位**(授权体系切片 2b):列表 / 详情与新建、改、设默认的回包每行带
 ``capabilities{edit, delete, setDefault}``(登记在 ``authz/row_rules`` 的
@@ -115,6 +118,18 @@ async def _load_project_write(
     return await require_project_write(db, user, project_id, key, closed=_NO_COMBOS)
 
 
+async def _require_combo_edit_right(
+    db: AsyncSession, user: CurrentUser, project_id: int, combo: AccountCombo,
+) -> None:
+    """改 / 换默认的第二道门(改造计划 S09 评审项;用户 2026-12-30 拍板):组合被
+    执行配置引用之后归配置管理 —— 另过 ``exec_config.manage``(锁内重验同款)。
+    与行能力位同一事实(``services/row_caps`` 给组合装载 ``config_unreferenced``):
+    位为假这里必拒。没被引用的直接返回,第一道门(``content.write``)说了算。"""
+    if await combo_svc.config_referenced(db, combo.id):
+        await require_project_write(db, user, project_id, "exec_config.manage",
+                                    closed=_NO_COMBOS)
+
+
 async def _load_combo(
     db: AsyncSession, user: CurrentUser, project_id: int, combo_id: int,
 ) -> tuple[Project, AccountCombo]:
@@ -185,7 +200,8 @@ class AccountComboCapabilities(BaseModel):
     """账户组合的行能力位(授权体系切片 2b,登记在 ``authz/row_rules`` 的
     ``account_combo``):与改 / 删 / 设默认三个端点的门同一次登记。被方案引用
     的组合删不掉是资源态,不进位 —— 位仍为真,端点回 409
-    ``account_combo_in_use``。"""
+    ``account_combo_in_use``。被**配置**引用的组合改 / 换默认归项目管理员
+    (改造计划 S09 评审项):非管理员的 ``edit`` 位为假,端点回 403。"""
 
     edit: bool
     delete: bool
@@ -386,6 +402,7 @@ async def update_account_combo(
             status.HTTP_404_NOT_FOUND,
             detail={"code": "account_combo_not_found",
                     "message": f"账户组合不存在: {combo_id}"})
+    await _require_combo_edit_right(db, user, project_id, combo)
     # 审计前值(授权体系切片 2e):改之前的名称、说明、条目与版本 —— 提交
     # 之后行上只剩新值
     name_from, description_from = combo.name, combo.description
@@ -429,6 +446,7 @@ async def set_default_account_combo(
             status.HTTP_404_NOT_FOUND,
             detail={"code": "account_combo_not_found",
                     "message": f"账户组合不存在: {combo_id}"})
+    await _require_combo_edit_right(db, user, project_id, combo)
     combo.updated_by_id = user.id
     try:
         await combo_svc.set_default(db, combo)      # 参与者组合:422 代次不符

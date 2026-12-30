@@ -217,10 +217,13 @@ row_rules:
     edit:       {bound: exec_config.manage, row: null}
     delete:     {bound: exec_config.manage, row: null}
     setDefault: {bound: exec_config.manage, row: null}
+  # 账户组合(改造计划 S09 评审项;用户 2026-12-30 拍板):改 / 换默认 = 没被配置
+  # 引用(跨行事实 config_unreferenced)∨ 项目管理员(内置事实 project_admin);
+  # 上界 content.write 不动。被方案 / 配置引用的组合删除位仍为真,端点回 409
   account_combo:
-    edit:       {bound: content.write,      row: null}
+    edit:       {bound: content.write,      row: [either, [fact, config_unreferenced], [fact, project_admin]]}
     delete:     {bound: content.delete,     row: null}
-    setDefault: {bound: content.write,      row: null}
+    setDefault: {bound: content.write,      row: [either, [fact, config_unreferenced], [fact, project_admin]]}
   # 集成模板(方案 §4.6,授权体系切片 2b):十一个位。逐位的容器开关在
   # policies.ROW_FEATURES(公共库禁直跑 / 禁订阅 / 暂停与启动无对象;fork、转为
   # 平台模板、转移维护者只对公共模板成立;退订在公共库为持有人自己那行留着

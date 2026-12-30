@@ -905,6 +905,13 @@ async def participant_candidates(
     credential_source: Annotated[
         Literal["personal", "project"] | None,
         Query(alias="credentialSource")] = None,
+    exec_config_id: Annotated[int | str | None,
+                              Query(alias="execConfigId")] = None,
+    exec_config_mode: Annotated[str | None,
+                                Query(alias="execConfigMode")] = None,
+    scheme_id: Annotated[str | None,
+                         Query(alias="schemeId", min_length=1,
+                               max_length=128)] = None,
 ) -> dict:
     """一个「参与者 × 服务」这一次能选哪些身份条目(第三步第三片,Q05;
     实现 ``participants.candidates``):运行弹窗「补齐」抽屉与画布「检查此步」
@@ -917,9 +924,28 @@ async def participant_candidates(
     面);读闸同生效预览(读不到 404,不泄露存在性)。``credentialSource=
     project`` 同执行:须是场景所属普通项目的成员,否则 409
     ``credential_source_invalid``。声明的「参与者 × 服务」不在场景里 404
-    ``participant_not_declared``。不带口令、不带账号扩展字段。"""
+    ``participant_not_declared``。不带口令、不带账号扩展字段。
+
+    ``execConfigId`` / ``execConfigMode=project_default`` / ``schemeId``
+    (改造计划 S09,2026-12-30;台账 §3.200):与生效预览同一组配置选择,
+    按「请求显式 > 方案固定 > 项目默认」(``load_choice``,与执行、预览同源)
+    取到这次生效的那一行,圈外的条目标 ``not_circled``、回包带 ``circled`` 与
+    ``execConfigId`` / ``execConfigSource``。两个配置键互斥、取值不对 422
+    ``exec_config_invalid``(与预览同码);方案不存在 404
+    ``run_scheme_not_found``;配置行用不了(不存在 / 别人的个人配置 / 别的
+    项目的项目配置)404 ``exec_config_not_found``、引用的组合用不了 409 ——
+    与预览同码,不降级成「没有配置」(降级 = 悄悄放开圈定)。三个键都不带 =
+    与此前逐字节相同(只多出三个取空值的键)。"""
+    from ..services import exec_config as exec_config_svc
     from ..services import participants as participants_svc
-    from ..services.execution_context import can_use_project_credentials
+    from ..services import scheme_store
+    from ..services.execution_context import (
+        CONTEXT_ERRORS,
+        can_use_project_credentials,
+        context_error_of,
+        exec_source_of,
+        scheme_pinned_exec_config,
+    )
     from ..services.run_dispatcher import definition_from_payload
     from ._ownership import can_read_scenario_row
 
@@ -935,11 +961,54 @@ async def participant_candidates(
             raise HTTPException(409, detail={
                 "code": "credential_source_invalid",
                 "message": "项目凭证只能用于你所在普通项目的场景"})
+    # 配置选择:形状先拒(与 _preview_exec_choice 同码同一组规则)
+    chosen_id: int | None = None
+    if exec_config_id is not None:
+        if isinstance(exec_config_id, bool) or not str(exec_config_id).isdigit():
+            raise HTTPException(422, detail={
+                "code": "exec_config_invalid",
+                "message": "execConfigId 须是整数"})
+        chosen_id = int(exec_config_id)
+    if exec_config_mode is not None and exec_config_mode != "project_default":
+        raise HTTPException(422, detail={
+            "code": "exec_config_invalid",
+            "message": "execConfigMode 只能是 project_default"})
+    if exec_config_mode is not None and chosen_id is not None:
+        raise HTTPException(422, detail={
+            "code": "exec_config_invalid",
+            "message": "execConfigMode=project_default 与 execConfigId 不能同时提供"})
+    scheme = None
+    if scheme_id is not None and scheme_id != run_params.RAW_SCHEME_ID:
+        try:
+            scheme = await scheme_store.get_row(db, scenario_id, scheme_id)
+        except KeyError:
+            raise HTTPException(404, detail={
+                "code": "run_scheme_not_found",
+                "message": f"run scheme {scheme_id} not found"}) from None
+    pinned = (None if exec_config_mode == "project_default"
+              else scheme_pinned_exec_config(scheme))
+    exec_source = None
+    if chosen_id is None and pinned is not None:
+        chosen_id = pinned
+        exec_source = "scheme"
+    try:
+        choice = await exec_config_svc.load_choice(
+            db, user.id, scen.project_id, chosen_id)
+    except CONTEXT_ERRORS as e:
+        shape = context_error_of(e)
+        assert shape is not None
+        raise HTTPException(shape.status, detail={
+            "code": shape.code, "message": shape.message, **shape.extra}) from None
+    if choice is not None and exec_source is None:
+        exec_source = exec_source_of(choice)
     try:
         return await participants_svc.candidates(
             db, definition=definition_from_payload(scen.payload or {}),
             key=key, service=service, user_id=user.id,
-            cred_project_id=cred_project_id)
+            cred_project_id=cred_project_id,
+            circled=choice.circled if choice is not None else None,
+            exec_config_id=choice.config_id if choice is not None else None,
+            exec_source=exec_source)
     except KeyError:
         raise HTTPException(404, detail={
             "code": "participant_not_declared",

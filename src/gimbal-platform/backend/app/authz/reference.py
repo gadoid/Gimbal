@@ -63,6 +63,9 @@ _CONDITIONAL_FACTS: tuple[str, ...] = (
     "initiator_self",
     "target_scenario_exists",
     "subscription_confirmed",
+    # 账户组合「改 / 换默认」看有没有被执行配置引用(改造计划 S09 评审项,用户
+    # 2026-12-30 拍板):没被引用 → 乐观;被引用 → 悲观(那一格只剩项目管理员)
+    "config_unreferenced",
 )
 _PLATFORM_TEMPLATE_KEY = "platform_template"
 _ROW_PROJECT_IDS: dict[str, int] = {
@@ -273,6 +276,7 @@ def _row_verdict(
             "holder_subscribed": optimistic,
             "target_scenario_exists": optimistic,
             "subscription_confirmed": optimistic,
+            "config_unreferenced": optimistic,
         }
         if obj_type == "execution":
             loaded["initiator_self"] = optimistic

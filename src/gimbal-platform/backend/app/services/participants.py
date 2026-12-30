@@ -527,6 +527,8 @@ def clash_message(labels: list[str]) -> str:
 async def candidates(
     db: AsyncSession, *, definition: dict | None, key: str, service: str,
     user_id: int, cred_project_id: int | None = None,
+    circled: frozenset[str] | set[str] | None = None,
+    exec_config_id: int | None = None, exec_source: str | None = None,
 ) -> dict:
     """一个「参与者 × 服务」这一次能选哪些身份条目(候选读面,第三步第三片;
     ``GET /runs/participant-candidates`` 的实现,回包即 wire 形状)。
@@ -545,6 +547,15 @@ async def candidates(
     界面据此把人指去服务注册登记条目,而不是去登记凭证。
 
     声明的「参与者 × 服务」不存在抛 ``KeyError``(调用面 404)。
+
+    ``circled``(改造计划 S09,2026-12-30)= 这次生效的执行配置行的圈定集
+    (决策 1「圈定即承诺」;空 = 未圈定)。非空时圈外的条目标 ``not_circled``
+    —— 临时调整只能指到圈内的条目,与预检 / 派发的 ``identity_not_circled``
+    同一道门(此前读面不知道生效的是哪一套,圈外的条目显示成可用,选上了要到
+    预检才被拦);圈外优先于取用原因(圈定是更硬的一道,补账户也救不回来),
+    账户照给(拦它的是圈定,不是池)。回包带 ``circled`` 与 ``execConfigId`` /
+    ``execConfigSource``,界面据此写「按哪一套配置的圈定」。不带配置选择 =
+    ``circled`` 为空、两个键为 None,候选与此前逐字节相同。
     """
     from sqlalchemy import select as _select
 
@@ -601,6 +612,9 @@ async def candidates(
                 "id": acc.id, "username": acc.username, "envId": acc.env_id,
                 "isDefault": bool(acc.is_default)}
             row["loginUrl"] = urls.get(acc.env_id)
+        if circled and i.alias_name not in circled:
+            # 圈外:取用照算(账户照给,拦它的是圈定不是池),原因换成圈定
+            row["problem"] = "not_circled"
         rows.append(row)
     pool: list[dict] = []
     if system is not None:
@@ -617,7 +631,9 @@ async def candidates(
         "key": key, "display": display, "service": service, "label": label,
         "baseService": base, "system": system,
         "credentialSource": "project" if cred_project_id is not None else "personal",
-        "candidates": rows, "poolAccounts": pool}
+        "candidates": rows, "poolAccounts": pool,
+        "circled": sorted(circled or ()),
+        "execConfigId": exec_config_id, "execConfigSource": exec_source}
 
 
 def _check_steps(definition: dict, owners: dict[str, tuple[str, str, str]]) -> None:

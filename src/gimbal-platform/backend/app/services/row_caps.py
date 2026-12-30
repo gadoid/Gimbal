@@ -36,7 +36,7 @@ from typing import Any, NamedTuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..authz.behaviors import PersonalScope, upper
+from ..authz.behaviors import PersonalScope, ProjectScope, hit, upper
 from ..authz.context import AuthzContext
 from ..authz.row_rules import JWT_ONLY, ROW_RULES, TOKEN_NARROWING, eval_cond
 from ..authz.subjects import USER, Subject, subject_of
@@ -60,6 +60,19 @@ def _subject(user: Any) -> Subject:
 def initiated_token(subject: Subject, _user: Any, row: Any) -> bool:
     """行事实「发起令牌」:这条执行由主体的这枚令牌发起(读取器的三参形态)。"""
     return row.token_id is not None and row.token_id == subject.token_id
+
+
+def _project_admin(subject: Subject, project: Any, *, personal: bool,
+                   ctx: AuthzContext) -> bool:
+    """内置行事实「项目管理员」(``authz.row_rules.ROW_FACTS``,与 ``bound_direct``
+    同一类:主体 × 项目的关系,不是行上的列):普通项目 = 表 B 谓词 ``pad``;私有
+    空间没有项目角色,属主即管理员(谓词 ``o``);个人域(无项目的执行)上界那一关
+    本来就只放属主,算真;公共库没有项目管理员(``pad`` 在那里不命中)。"""
+    if personal:
+        return True
+    scope = ProjectScope(project)
+    return hit("o" if getattr(project, "kind", None) == Project.KIND_PRIVATE else "pad",
+               subject, scope, ctx)
 
 
 #: 行事实读取器:对象类型 → 事实名 → (主体, User, 行) → bool。只登记看行
@@ -181,6 +194,7 @@ def bit(
         hit = cache[rule.bound] = upper(rule.bound, subject, project, ctx)
     allowed, life_frozen, direct = hit
     facts["bound_direct"] = direct
+    facts["project_admin"] = _project_admin(subject, project, personal=personal, ctx=ctx)
     in_public = (not personal and ctx.public_project_id is not None
                  and getattr(row, "project_id", None) == ctx.public_project_id)
     return bool(
@@ -249,6 +263,18 @@ async def _load_public_copies(
     return out
 
 
+async def _load_config_references(
+    db: AsyncSession, _subject: Subject, rows: list[Any],
+) -> dict[Any, Mapping[str, bool]]:
+    """账户组合「改 / 换默认」的位看「有没有被执行配置引用」(改造计划 S09 评审项):
+    一条 group by 取这批组合各自被几套配置引用(``services.account_combo.
+    config_reference_counts``,列表的 ``configReferenceCount`` 同一做法)。不逐行打库。"""
+    from . import account_combo as combo_svc
+
+    counts = await combo_svc.config_reference_counts(db, [r.id for r in rows])
+    return {r.id: {"config_unreferenced": counts.get(r.id, 0) == 0} for r in rows}
+
+
 async def _load_my_subscriptions(
     db: AsyncSession, subject: Subject, rows: list[Any],
 ) -> dict[Any, Mapping[str, bool]]:
@@ -279,13 +305,16 @@ _ROW_TYPES: dict[str, RowType] = {
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
     "join_request": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
-    # 三类项目配置行:没有跨行事实(资源态 —— 被引用 / 被绑定 —— 不进位)
+    # 三类项目配置行:资源态(被引用 / 被绑定 / 在用)不进位,由端点回 409 / 422
+    # —— 唯一的例外是账户组合的「改 / 换默认」:有没有被执行配置引用进位(产品
+    # 决定,改造计划 S09 评审项;批量装载 config_unreferenced)
     "project_credential": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
     "exec_config": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
     "account_combo": RowType(
-        key=lambda r: r.id, project_id=lambda r: r.project_id, load=None),
+        key=lambda r: r.id, project_id=lambda r: r.project_id,
+        load=_load_config_references),
     # 集成模板:订阅面的位要「我的那份订阅」,批量装载
     "integration_template": RowType(
         key=lambda r: r.id, project_id=lambda r: r.project_id,
